@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# tl-datadir: the datadir backend behind scripts/harness/tempo (v0: state in
+# memory, Store Format 1). Every datadir operation the harness makes goes
+# through here, with the harness's own arguments passed on verbatim, so a
+# disk backend can replace this file without touching the CLI front:
+#
+#   tl-datadir store-format                      the "Store Format: N" number
+#   tl-datadir init --chain G --datadir D        (tempo init)
+#   tl-datadir init-from-binary-dump --chain G --datadir D DUMP
+#   tl-datadir regenesis --chain G --datadir D [--sync-validator-config-v2]
+#                                    [--sync-genesis-account ADDR ...]
+#   tl-datadir db-state [--datadir D] [--chain G] state [--format json]
+#                                    [--limit N] ADDR      (tempo db ... state)
+#   tl-datadir node-input --datadir D            the node input's genesis part
+#   tl-datadir genesis --datadir D               path of the genesis the
+#                                    validator's GENESIS argument reads (its
+#                                    DKG from the header genesis's extraData)
+#   tl-datadir run-dir --datadir D               where the validator keeps its
+#                                    journal, block store and mempool file
+#   tl-datadir initialized --datadir D           exit 0 when initialized
+#
+# v0 keeps no chain state on disk: the datadir holds what the node input is
+# built from, under D/tempolang-v0/ (the disk backend owns D/tempolang/):
+#   STORE_FORMAT       1
+#   alloc.json         the genesis given to init: the state (its alloc)
+#   genesis.json       the current header genesis (init's, then regenesis's)
+#   synced/<addr>.json accounts regenesis replaced from its genesis
+#   dump               the state-bloat dump (init-from-binary-dump; linked or
+#                      copied: the harness deletes its file after the import)
+#   run/               the validator's journal and block store, mempool file
+# The node input is genesis.sh's lines for the header genesis with the state
+# alloc (synced accounts replaced), then "F <dump>" when there is a dump.
+# Regenesis, as tempo's: the state stays, block 0's header becomes the new
+# genesis's, and --sync-validator-config-v2 (--sync-genesis-account ADDR)
+# replaces that account with the new genesis's; the run state of the old
+# block 0 (journal, block store) is dropped. Requires bash, jq, coreutils.
+set -euo pipefail
+
+STORE_FORMAT=1
+VCV2=0xcccccccc00000000000000000000000000000001
+H=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+if [ -f "$H/node/genesis.sh" ]; then GENESIS_SH=$H/node/genesis.sh
+else GENESIS_SH=$H/../../src-tl/node/genesis.sh; fi
+
+die() { echo "tl-datadir: $*" >&2; exit 1; }
+
+# the shared options: --datadir, --chain (both "--x v" and "--x=v"), the
+# sync flags, db state's --format and --limit, the positionals
+DATADIR= CHAIN= SYNC=() POS=() FORMAT=json LIMIT=
+parse() {
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --datadir) DATADIR=${2:?--datadir needs a value}; shift 2 ;;
+      --datadir=*) DATADIR=${1#*=}; shift ;;
+      --chain) CHAIN=${2:?--chain needs a value}; shift 2 ;;
+      --chain=*) CHAIN=${1#*=}; shift ;;
+      --sync-validator-config-v2) SYNC+=("$VCV2"); shift ;;
+      --sync-genesis-account) SYNC+=("${2:?--sync-genesis-account needs an address}"); shift 2 ;;
+      --sync-genesis-account=*) SYNC+=("${1#*=}"); shift ;;
+      --format) FORMAT=${2:?}; shift 2 ;;
+      --format=*) FORMAT=${1#*=}; shift ;;
+      --limit) LIMIT=${2:?}; shift 2 ;;
+      --limit=*) LIMIT=${1#*=}; shift ;;
+      -q|--quiet|-v|-vv|-vvv|--verbose) shift ;;
+      --) shift; POS+=("$@"); break ;;
+      -*) echo "tl-datadir: ignoring $1" >&2; shift ;;
+      *) POS+=("$1"); shift ;;
+    esac
+  done
+}
+
+v0() { [ -n "$DATADIR" ] || die "--datadir is required"; echo "$(readlink -m "$DATADIR")/tempolang-v0"; }
+need_init() { [ -f "$(v0)/STORE_FORMAT" ] || die "$DATADIR is not initialized (tempo init --chain G --datadir D)"; }
+chain_file() {
+  [ -n "$CHAIN" ] || die "--chain is required"
+  [ -f "$CHAIN" ] || die "--chain $CHAIN: v0 takes a genesis.json file, not a named chain"
+  jq -e '.alloc and .config' "$CHAIN" > /dev/null || die "$CHAIN is not a genesis.json"
+}
+lc() { printf '%s' "$1" | tr 'A-F' 'a-f'; }
+
+do_init() {
+  chain_file
+  local d; d=$(v0)
+  if [ -f "$d/STORE_FORMAT" ]; then
+    # tempo init on a datadir of the same genesis is a no-op
+    if cmp -s "$d/alloc.json" "$CHAIN"; then echo "tl-datadir: $DATADIR already initialized"; return 0; fi
+    die "$DATADIR is already initialized with another genesis"
+  fi
+  mkdir -p "$d/synced" "$d/run"
+  cp "$CHAIN" "$d/alloc.json"
+  cp "$CHAIN" "$d/genesis.json"
+  echo "$STORE_FORMAT" > "$d/STORE_FORMAT"
+  echo "tl-datadir: initialized $DATADIR (store format $STORE_FORMAT, $(jq '.alloc | length' "$CHAIN") accounts)"
+}
+
+do_dump() {
+  [ ${#POS[@]} = 1 ] || die "init-from-binary-dump takes one dump path"
+  local src=${POS[0]} d
+  [ -f "$src" ] || die "no dump at $src"
+  d=$(v0)
+  [ -f "$d/STORE_FORMAT" ] || do_init
+  rm -f "$d/dump.part"
+  # a hard link when the dump is on the datadir's filesystem, else a copy
+  ln "$src" "$d/dump.part" 2> /dev/null || cp --reflink=auto "$src" "$d/dump.part"
+  mv "$d/dump.part" "$d/dump"
+  echo "tl-datadir: state-bloat dump of $(stat -c %s "$d/dump") bytes kept in $d/dump"
+}
+
+do_regenesis() {
+  need_init; chain_file
+  local d a acct; d=$(v0)
+  for a in ${SYNC[@]+"${SYNC[@]}"}; do
+    a=$(lc "$a")
+    acct=$(jq -c --arg a "$a" '.alloc | to_entries
+      | map(select((.key | ascii_downcase | if startswith("0x") then . else "0x" + . end) == $a))
+      | .[0].value // empty' "$CHAIN")
+    [ -n "$acct" ] || die "$CHAIN has no account $a to sync"
+    printf '%s\n' "$acct" > "$d/synced/$a.json.part"
+    mv "$d/synced/$a.json.part" "$d/synced/$a.json"
+    echo "tl-datadir: synced $a from $CHAIN ($(jq '.storage // {} | length' <<< "$acct") slots)"
+  done
+  cp "$CHAIN" "$d/genesis.json.part" && mv "$d/genesis.json.part" "$d/genesis.json"
+  rm -rf "$d/run"; mkdir -p "$d/run"
+  echo "tl-datadir: block 0 header from $CHAIN"
+}
+
+# the state alloc: alloc.json's with the synced accounts replaced, keys in
+# lower case
+state_alloc() {
+  # writes nothing: db state runs as root on a datadir the node user owns
+  local d f; d=$(v0)
+  {
+    for f in "$d"/synced/*.json; do
+      [ -f "$f" ] || continue
+      jq -c --arg a "$(basename "$f" .json)" '{($a): .}' "$f"
+    done
+  } | jq -cs 'add // {}' | jq -c --slurpfile s /dev/stdin \
+    '.alloc | with_entries(.key |= (ascii_downcase | if startswith("0x") then . else "0x" + . end)) + $s[0]' "$d/alloc.json"
+}
+
+# the genesis the node starts from: the header genesis with the state alloc
+merged_genesis() {
+  local d out; d=$(v0); out=$d/run/genesis.merged.json
+  mkdir -p "$d/run"
+  state_alloc > "$out.alloc"
+  jq -c --slurpfile a "$out.alloc" '.alloc = $a[0]' "$d/genesis.json" > "$out.part"
+  rm -f "$out.alloc"
+  mv "$out.part" "$out"
+  echo "$out"
+}
+
+do_db_state() {
+  need_init
+  [ "$FORMAT" = json ] || die "db state: only --format json"
+  local addr= a
+  for a in ${POS[@]+"${POS[@]}"}; do [ "$a" = state ] || addr=$a; done
+  [ -n "$addr" ] || die "db state needs an address"
+  addr=$(lc "$addr")
+  state_alloc | jq --arg a "$addr" --argjson limit "${LIMIT:-null}" '
+    def w: ascii_downcase | ltrimstr("0x") | "0x" + ("0" * (64 - length)) + .;
+    (.[$a] // {}) as $acct
+    | {address: $a,
+       account: (if .[$a] then {balance: ($acct.balance // "0x0"), nonce: ($acct.nonce // 0),
+                                code: ($acct.code // "0x")} else null end),
+       storage: ([$acct.storage // {} | to_entries[] | {key: (.key | w), value: (.value | w)}
+                  | select(.value != ("0x" + ("0" * 64)))]
+                 | if $limit then .[:$limit] else . end)}'
+}
+
+do_node_input() {
+  need_init
+  local d g; d=$(v0); g=$(merged_genesis)
+  sh "$GENESIS_SH" "$g" -
+  if [ -f "$d/dump" ]; then echo "F $d/dump"; fi
+}
+
+cmd=${1:-}; [ $# -gt 0 ] && shift
+case $cmd in
+  store-format) echo "$STORE_FORMAT" ;;
+  init) parse "$@"; do_init ;;
+  init-from-binary-dump) parse "$@"; do_dump ;;
+  regenesis) parse "$@"; do_regenesis ;;
+  db-state) parse "$@"; do_db_state ;;
+  node-input) parse "$@"; do_node_input ;;
+  genesis) parse "$@"; need_init; merged_genesis ;;
+  run-dir) parse "$@"; need_init; mkdir -p "$(v0)/run"; echo "$(v0)/run" ;;
+  initialized) parse "$@"; [ -f "$(v0)/STORE_FORMAT" ] ;;
+  *) die "usage: tl-datadir store-format|init|init-from-binary-dump|regenesis|db-state|node-input|genesis|run-dir|initialized ..." ;;
+esac

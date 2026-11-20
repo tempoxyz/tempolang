@@ -688,6 +688,17 @@ var pe_x: u64;
     if n_exprs == MAX_EXPRS {
         fail_m(K_LIMIT, line_at(pos), 27, pos, 0);
     }
+    if prp_old {
+        // Inside old() or a when condition: a scalar or cell read is of
+        // the pre-state; a sum has no pre-state form yet.
+        if kind == 3 {
+            kind = 13;
+        } else if kind == 4 {
+            kind = 14;
+        } else if kind == 7 || kind == 8 {
+            fail_m(K_TYPE, line_at(pos), 74, pos, 0);
+        }
+    }
     ek[n_exprs] = kind;
     e_a[n_exprs] = a;
     e_b[n_exprs] = b;
@@ -1046,7 +1057,7 @@ var nd_w: [u8; 8] = "node";
 }
 
 // const NAME: ty = number;
-fn pconst() -> u64 {
+@total fn pconst() -> u64 {
     let kw = expect_word(W_CONST);
     let nt = new_name();
     expect(T_COLON);
@@ -1116,7 +1127,7 @@ fn pconst() -> u64 {
 // guard name: cond before s1, s2;  The condition is skipped here and parsed
 // once per op that writes a guarded state (resolve_guards). 'before' is not
 // reserved, so the condition ends at its first 'before'.
-fn pguard() -> u64 {
+@total fn pguard() -> u64 {
     let kw = expect_word(W_GUARD);
     let nt = new_name();
     expect(T_COLON);
@@ -1189,12 +1200,12 @@ fn pguard() -> u64 {
 }
 
 // The states a statement list may write (bit s).
-fn op_wmask(s: u64) -> u64 {
+@total fn op_wmask(s: u64) -> u64 {
     return op_wmask_d(PS_DEPTH, s);
 }
 
 // op_wmask with a depth budget dep, which the call-depth trap (PS_DEPTH frames) bounds anyway.
-@rec(PS_DEPTH) fn op_wmask_d(dep: u64, s: u64) -> u64 {
+@rec(PS_DEPTH) @total fn op_wmask_d(dep: u64, s: u64) -> u64 {
     if dep == 0 {
         rt_fatal(2);
     }
@@ -1490,6 +1501,227 @@ var pc_rb: [u8; 8] = "rollback";
     return op_rb[o];
 }
 
+// Properties (docs/PROPERTIES.md): an op's 'ensures C [when P]' and
+// 'modifies L' clauses, between its other clauses and its body. Clause c
+// proves atoms prp_ea[c] .. + prp_en[c] on the post-state of every path
+// that returns, assuming atoms prp_wa[c] .. + prp_wn[c] (P, read in the
+// pre-state); old(e) is e in the pre-state (expression kinds 13 and 14,
+// a scalar and a map cell, as 3 and 4). A modifies clause lists the cells
+// the op may change: entry m names state prp_mst[m], at keys prp_mk0[m] and
+// prp_mk1[m], or every key when prp_mk0[m] is NIL. op_pmn is NIL for an op
+// without one.
+const MAX_ENS = 64;
+const MAX_MODS = 64;
+var pc_pw: [u8; 32] = "ensures\0modifies\0when\0old\0";
+const PW_ENSURES = 0;
+const PW_MODIFIES = 8;
+const PW_WHEN = 17;
+const PW_OLD = 22;
+var prp_ea: [u64; MAX_ENS];
+var prp_en: [u64; MAX_ENS];
+var prp_wa: [u64; MAX_ENS];
+var prp_wn: [u64; MAX_ENS];
+var prp_ts: [u64; MAX_ENS];
+var prp_line: [u64; MAX_ENS];
+var prp_te: [u64; MAX_ENS];
+var prp_n: u64;
+var op_pe0: [u64; MAX_OPS];
+var op_pen: [u64; MAX_OPS];
+var prp_mst: [u64; MAX_MODS];
+var prp_mk0: [u64; MAX_MODS];
+var prp_mk1: [u64; MAX_MODS];
+var prp_nm: u64;
+var op_pm0: [u64; MAX_OPS];
+var op_pmn: [u64; MAX_OPS];
+// 1 while parsing an ensures clause (old() is allowed); prp_old is 1 in a
+// when condition and 2 inside old() (state reads are of the pre-state),
+// prp_osv what it was outside the old().
+var prp_ens: u64;
+var prp_old: u64;
+var prp_osv: u64;
+
+// 1 if token t is the word at pc_pw[w..] (not reserved: a name elsewhere).
+@total fn pw_is(t: u64, w: u64) -> u64 {
+    if t >= MAX_TOKS || w >= 24 {
+        fail(K_LIMIT, 0);
+    }
+    if tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if e < s || s > PA_SRC8 {
+        return 0;
+    }
+    let n = e - s;
+    if n > 8 {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel 8 {
+        if src[s + i] != pc_pw[w + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return pc_pw[w + n] == 0;
+}
+
+// 1 if old( starts at token t inside an ensures clause.
+@total fn old_at(t: u64) -> u64 {
+    if !prp_ens || t >= MAX_TOKS || t + 1 >= n_tok {
+        return 0;
+    }
+    return pw_is(t, PW_OLD) && tk_tag[t + 1] == T_LPAREN;
+}
+
+// The state named at token t + 2 when old( starts at token t (not
+// shadowed by a parameter, local or constant), else NIL.
+@total fn old_st(t: u64) -> u64 {
+    if t >= MAX_TOKS {
+        return NIL;
+    }
+    let n = t + 2;
+    if !old_at(t) || n >= n_tok || n >= MAX_TOKS {
+        return NIL;
+    }
+    if tk_tag[n] != T_IDENT {
+        return NIL;
+    }
+    let s = tk_s[n];
+    let e = tk_e[n];
+    if find_param(s, e) != NIL || find_local(s, e) != NIL || find_const(s, e) != NIL {
+        return NIL;
+    }
+    return find_state(s, e);
+}
+
+// Consume old( at token t: what follows reads the pre-state.
+@total fn old_open(t: u64) -> u64 {
+    if t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    if prp_old == 2 {
+        fail_m(K_SYNTAX, tk_line[t], 73, t, 0);
+    }
+    pa_skip(2);
+    prp_osv = prp_old;
+    prp_old = 2;
+    return 0;
+}
+
+@total fn old_close() -> u64 {
+    expect(T_RPAREN);
+    prp_old = prp_osv;
+    return 0;
+}
+
+// An op's ensures and modifies clauses (none, either or both, repeated),
+// at token nt (the op's name).
+fn op_props(nt: u64) -> u64 {
+    let o = n_ops;
+    if o >= MAX_OPS || nt >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    op_pe0[o] = prp_n;
+    op_pen[o] = 0;
+    op_pm0[o] = prp_nm;
+    op_pmn[o] = NIL;
+    let fk = 0;
+    while fk < MAX_TOKS fuel MAX_TOKS {
+        let ct = pos;
+        if ct >= MAX_TOKS {
+            fail(K_LIMIT, 0);
+        }
+        if pw_is(ct, PW_ENSURES) {
+            pa_next();
+            let c = prp_n;
+            if c >= MAX_ENS {
+                fail_m(K_LIMIT, tk_line[ct], 76, ct, 0);
+            }
+            prp_ens = 1;
+            prp_line[c] = tk_line[ct];
+            prp_ts[c] = tk_s[pos];
+            let a0 = n_atoms;
+            cond();
+            if n_atoms < a0 || pos == 0 {
+                fail(K_LIMIT, 0);
+            }
+            prp_ea[c] = a0;
+            prp_en[c] = n_atoms - a0;
+            prp_te[c] = tk_e[pos - 1];
+            prp_wa[c] = n_atoms;
+            prp_wn[c] = 0;
+            if pw_is(pos, PW_WHEN) {
+                pa_next();
+                prp_old = 1;
+                let w0 = n_atoms;
+                cond();
+                prp_old = 0;
+                if n_atoms < w0 || pos == 0 {
+                    fail(K_LIMIT, 0);
+                }
+                prp_wa[c] = w0;
+                prp_wn[c] = n_atoms - w0;
+                prp_te[c] = tk_e[pos - 1];
+            }
+            prp_ens = 0;
+            prp_n = c + 1;
+            let pe = op_pen[o];
+            if pe >= MAX_ENS {
+                fail(K_LIMIT, 0);
+            }
+            op_pen[o] = pe + 1;
+        } else if pw_is(ct, PW_MODIFIES) {
+            pa_next();
+            if op_pmn[o] == NIL {
+                op_pmn[o] = 0;
+            }
+            if op_pmn[o] >= MAX_MODS {
+                fail(K_LIMIT, 0);
+            }
+            let fm = 0;
+            while fm < MAX_MODS fuel MAX_MODS {
+                let mt = expect(T_IDENT);
+                if mt >= MAX_TOKS {
+                    fail(K_LIMIT, 0);
+                }
+                let st = find_state(tk_s[mt], tk_e[mt]);
+                if st == NIL || st >= MAX_STATES {
+                    fail_m(K_NAME, tk_line[mt], 24, mt, 0);
+                }
+                let m = prp_nm;
+                if m >= MAX_MODS {
+                    fail_m(K_LIMIT, tk_line[mt], 76, mt, 0);
+                }
+                prp_mst[m] = st;
+                prp_mk0[m] = NIL;
+                prp_mk1[m] = NO_KEY;
+                if st_kind[st] != 0 && tk_tag[pos] == T_LBRACKET {
+                    map_keys(st);
+                    prp_mk0[m] = mk0;
+                    prp_mk1[m] = mk1;
+                }
+                prp_nm = m + 1;
+                let pm = op_pmn[o];
+                if pm >= MAX_MODS {
+                    fail(K_LIMIT, 0);
+                }
+                op_pmn[o] = pm + 1;
+                if tk_tag[pos] != T_COMMA {
+                    break;
+                }
+                pa_next();
+                fm = fm + 1;
+            }
+        } else {
+            break;
+        }
+        fk = fk + 1;
+    }
+    return 0;
+}
+
 // 1 if src[s..e] is the word cost (not reserved: a name elsewhere).
 @total fn src_is_cost(s: u64, e: u64) -> u64 {
     if e < s || e - s != 4 {
@@ -1631,9 +1863,17 @@ fn op() -> u64 {
         }
         op_cost[n_ops] = limb[n_exprs * 4];
     }
+    op_props(nt);
     blk_depth = 0;
     let body = block();
     for_rules(body);
+    let po = n_ops;
+    if po >= MAX_OPS || nt >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    if (op_pen[po] != 0 || op_pmn[po] != NIL) && has_for(body) {
+        fail_m(K_TYPE, tk_line[nt], 75, nt, 0);
+    }
     if op_cost[n_ops] != NIL && has_for(body) {
         if nt >= MAX_TOKS {
             fail(K_LIMIT, 0);
@@ -1728,16 +1968,16 @@ var pc_in: [u8; 8] = "in";
 }
 
 // 1 if statement list s (and the ifs in it) holds a require.
-fn has_require(s: u64) -> u64 {
+@total fn has_require(s: u64) -> u64 {
     return has_kind_d(PS_DEPTH, s, 0);
 }
 
 // 1 if statement list s holds a for loop.
-fn has_for(s: u64) -> u64 {
+@total fn has_for(s: u64) -> u64 {
     return has_kind_d(PS_DEPTH, s, 4);
 }
 
-@rec(PS_DEPTH) fn has_kind_d(dep: u64, s: u64, k: u64) -> u64 {
+@rec(PS_DEPTH) @total fn has_kind_d(dep: u64, s: u64, k: u64) -> u64 {
     if dep == 0 {
         rt_fatal(2);
     }
@@ -1767,7 +2007,7 @@ fn has_for(s: u64) -> u64 {
 // one that writes state is the body's last statement and holds no require,
 // so every check of the op still comes before its first write (a revert in
 // a later iteration would follow an earlier one's writes).
-fn for_rules(s: u64) -> u64 {
+@total fn for_rules(s: u64) -> u64 {
     let fk = 0;
     while fk < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
         if sk[s] == 4 && s_e[s] != 0 && (s_next[s] != NIL || (s_d[s] != 0 && op_rollback(n_ops) == 0)) {
@@ -2125,7 +2365,7 @@ fn map_keys(st: u64) -> u64 {
 }
 
 // Record a constant or cell key as one of the current op's terms.
-fn add_term(k: u64, line: u64) -> u64 {
+@total fn add_term(k: u64, line: u64) -> u64 {
     let i = 0;
     let fk1691 = 0;
     while fk1691 < MAX_TERMS && i < cur_nt fuel MAX_TERMS {
@@ -2374,7 +2614,7 @@ fn cond() -> u64 {
 
 // Whether token t starts a non-parameter address operand or the literal 0
 // (the right side of an address parameter's equality with a cell or const).
-fn opaque_rhs(t: u64) -> u64 {
+@total fn opaque_rhs(t: u64) -> u64 {
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
@@ -2404,7 +2644,7 @@ fn opaque_rhs(t: u64) -> u64 {
 }
 
 // Whether number token t is the literal 0 (parsed into the free slot).
-fn is_zero_lit(t: u64) -> u64 {
+@total fn is_zero_lit(t: u64) -> u64 {
     let d = n_exprs;
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
@@ -2422,6 +2662,17 @@ var oo_ty: u64;
 // cell of that type, as an expression (its type in oo_ty), else NIL.
 fn opaque_operand() -> u64 {
     let t = pos;
+    if t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    // old(cell) of an address or bytes32 state.
+    let ob = 0;
+    let os = old_st(t);
+    if os != NIL && st_opaque(os) != NIL {
+        old_open(t);
+        ob = 1;
+        t = pos;
+    }
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
@@ -2485,6 +2736,9 @@ fn opaque_operand() -> u64 {
         map_keys(st);
         x = add_expr(4, st, mk0, mk1);
     }
+    if ob {
+        old_close();
+    }
     oo_ty = ty;
     return x;
 }
@@ -2515,6 +2769,37 @@ fn atom() -> u64 {
     let bt = pos;
     if neg {
         bt = peek_at(1);
+    }
+    // old(flag) of a bool state.
+    let ob = 0;
+    let os = old_st(bt);
+    if os != NIL {
+        if os >= MAX_STATES || bt >= MAX_TOKS {
+            fail(K_LIMIT, 0);
+        }
+        if st_bool[os] {
+            ob = 1;
+        }
+    }
+    if ob {
+        if neg {
+            pa_skip(1);
+        }
+        old_open(pos);
+        pa_skip(1);
+        let ocell = 0;
+        if os >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
+        if st_kind[os] == 0 {
+            ocell = add_expr(3, os, 0, 0);
+        } else {
+            map_keys(os);
+            ocell = add_expr(4, os, mk0, mk1);
+        }
+        old_close();
+        let oone = add_small(!neg);
+        return add_atom(0, 4, ocell, oone);
     }
     let bs = bool_state(bt);
     if bs != NIL {
@@ -2674,7 +2959,7 @@ fn factor() -> u64 {
 // a number (except one past 2^64 - 1, a MulV/DivV operand in an op), or a
 // constant name, not a local or parameter, in 1 .. 2^64 - 1 (a larger or
 // zero constant is a MulV/DivV operand).
-fn scale_operand(t: u64) -> u64 {
+@total fn scale_operand(t: u64) -> u64 {
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
@@ -2714,7 +2999,7 @@ fn scale_operand(t: u64) -> u64 {
 
 // The right operand of * or /: a literal expression of a number or numeric
 // constant in 1 .. 2^64 - 1, else a type error.
-fn scale_const() -> u64 {
+@total fn scale_const() -> u64 {
     let t = pos;
     if n_exprs == MAX_EXPRS {
         if t >= MAX_TOKS {
@@ -2815,6 +3100,12 @@ fn term() -> u64 {
         expect(T_RPAREN);
         return e;
     }
+    if tag == T_IDENT && old_at(t) {
+        old_open(t);
+        let oe = expr();
+        old_close();
+        return oe;
+    }
     if tag == T_IDENT && !in_op && is_kw(t, W_SUM) && tk_tag[peek_at(3)] != T_LBRACKET {
         // sum(m) in a linear invariant: the sum of every entry of m.
         let m = sum();
@@ -2907,12 +3198,12 @@ fn term() -> u64 {
 // KeyRef k of operation op in tl syntax, every kind: a param or constant by
 // name, a cell or node as state[key][key] (keys rendered recursively), a
 // scalar by name, KEY_BOUND as bound, NO_KEY as nothing.
-fn put_keyref(op: u64, k: u64) -> u64 {
+@total fn put_keyref(op: u64, k: u64) -> u64 {
     return put_keyref_d(PS_DEPTH, op, k);
 }
 
 // put_keyref with a depth budget dep, which the call-depth trap (PS_DEPTH frames) bounds anyway.
-@rec(PS_DEPTH) fn put_keyref_d(dep: u64, op: u64, k: u64) -> u64 {
+@rec(PS_DEPTH) @total fn put_keyref_d(dep: u64, op: u64, k: u64) -> u64 {
     if dep == 0 {
         rt_fatal(2);
     }
@@ -3027,12 +3318,12 @@ fn put_keyref(op: u64, k: u64) -> u64 {
 
 // A KeyRef as Rust's Display prints it: p, 255, c<i>, cell<s>.<k>; and
 // scalar<s>, node<st>[k0]([k1]) and bound for the lang2 kinds.
-fn put_key(k: u64) -> u64 {
+@total fn put_key(k: u64) -> u64 {
     return put_key_d(PS_DEPTH, k);
 }
 
 // put_key with a depth budget dep, which the call-depth trap (PS_DEPTH frames) bounds anyway.
-@rec(PS_DEPTH) fn put_key_d(dep: u64, k: u64) -> u64 {
+@rec(PS_DEPTH) @total fn put_key_d(dep: u64, k: u64) -> u64 {
     if dep == 0 {
         rt_fatal(2);
     }
@@ -3098,12 +3389,12 @@ fn put_key(k: u64) -> u64 {
     return 0;
 }
 
-fn dump_stmts(s: u64, depth: u64) -> u64 {
+@total fn dump_stmts(s: u64, depth: u64) -> u64 {
     return dump_stmts_d(PS_DEPTH, s, depth);
 }
 
 // dump_stmts with a depth budget dep, which the call-depth trap (PS_DEPTH frames) bounds anyway.
-@rec(PS_DEPTH) fn dump_stmts_d(dep: u64, s: u64, depth: u64) -> u64 {
+@rec(PS_DEPTH) @total fn dump_stmts_d(dep: u64, s: u64, depth: u64) -> u64 {
     if dep == 0 {
         rt_fatal(2);
     }
@@ -3208,7 +3499,7 @@ fn dump_stmts(s: u64, depth: u64) -> u64 {
     return 0;
 }
 
-fn dump() -> u64 {
+@total fn dump() -> u64 {
     put_word(W_LEDGER);
     sp();
     put_src(tk_s[1], tk_e[1]);
@@ -3509,7 +3800,7 @@ var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
 // The op's optional "zone(ZONE)" and "declassifier(ZONE)" clauses (a
 // declassifier is also an op of its zone; two different zones are a type
 // error), then the body's first token.
-fn fl_op_clauses() -> u64 {
+@total fn fl_op_clauses() -> u64 {
     if n_ops >= MAX_OPS {
         fail(K_LIMIT, 0);
     }

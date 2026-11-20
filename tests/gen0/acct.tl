@@ -21,5 +21,7 @@ node account t_acct;
 node slot their_word = 7 field 4 8 account;
 node slot got = 2;
 node slot pad = 4 field 30 1;
+node pad 4 field 0 30 kept;
+node pad 4 field 31 1 kept;
 node entry copy metered;
 node abi_group acct;

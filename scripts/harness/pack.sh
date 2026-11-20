@@ -1,0 +1,66 @@
+#!/bin/sh
+# Packs scripts/harness into ONE self-contained file for the benchmark
+# harness (uploaded as s3://.../tempolang/<sha>/tempo): a bash stub with a
+# tar.gz of the front, tl-datadir, genesis.sh/forks.sh and the static
+# sx_validator_full ELF appended. On first run the stub unpacks next to
+# itself (bin/.tempolang/<id>), or under $HOME/.cache/tempolang or
+# $TMPDIR/tempolang-<uid> when that is not writable, and execs the front.
+# Needs on the host: bash, coreutils, tar, gzip, jq (all on the harness's
+# Ubuntu AMIs; openssl only for consensus show-verification-key).
+#
+#   sh scripts/harness/pack.sh OUT [VALIDATOR_ELF]
+# builds the validator from seed/tlc (scripts/node-devnet/build-validator.sh)
+# when no ELF is given (run scripts/bootstrap.sh first).
+set -eu
+OUT=$1; ELF=${2:-}
+R=$(cd "$(dirname "$0")/../.." && pwd)
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+B=$W/b; mkdir -p "$B/bin" "$B/node"
+if [ -z "$ELF" ]; then
+  ELF=$W/sx_validator_full
+  (cd "$R" && sh scripts/node-devnet/build-validator.sh seed/tlc "$ELF")
+fi
+cp "$ELF" "$B/bin/sx_validator_full"
+cp "$R/scripts/harness/tempo" "$R/scripts/harness/tl-datadir" "$B/"
+cp "$R/src-tl/node/genesis.sh" "$R/src-tl/node/forks.sh" "$B/node/"
+SHA=$(cd "$R" && git rev-parse --short=12 HEAD 2> /dev/null || echo unknown)
+DIRTY=$(cd "$R" && git status --porcelain 2> /dev/null | grep -q . && echo "-dirty" || :)
+echo "0.1.0-tempolang+$SHA$DIRTY" > "$B/VERSION"
+chmod 0755 "$B/tempo" "$B/tl-datadir" "$B/bin/sx_validator_full"
+(cd "$B" && tar --owner=0 --group=0 --numeric-owner --mtime=@0 --sort=name -czf "$W/payload.tgz" .)
+ID=$(sha256sum "$W/payload.tgz" | cut -c1-16)
+# the stub, its payload offset padded to a fixed width so its length is known
+stub() {
+  cat << EOF
+#!/usr/bin/env bash
+# tempolang's tempo (scripts/harness, $(cat "$B/VERSION")): a self-extracting
+# bundle; payload $ID at byte offset $1.
+set -euo pipefail
+id=$ID off=$1
+self=\$(readlink -f "\$0")
+for base in "\${TL_BUNDLE_DIR:-}" "\$(dirname "\$self")/.tempolang" "\${HOME:-/nonexistent}/.cache/tempolang" "\${TMPDIR:-/tmp}/tempolang-\$(id -u)"; do
+  [ -n "\$base" ] || continue
+  d=\$base/\$id
+  if [ ! -x "\$d/tempo" ]; then
+    mkdir -p "\$base" 2> /dev/null || continue
+    t=\$(mktemp -d "\$base/.unpack.XXXXXX" 2> /dev/null) || continue
+    if ! tail -c +"\$off" "\$self" | tar -xzf - -C "\$t" 2> /dev/null; then rm -rf "\$t"; continue; fi
+    chmod 0755 "\$t"
+    mv -T "\$t" "\$d" 2> /dev/null || rm -rf "\$t"
+  fi
+  # a noexec mount: try the next place
+  [ -x "\$d/tempo" ] && "\$d/tl-datadir" store-format > /dev/null 2>&1 || continue
+  exec -a "\$0" "\$d/tempo" "\$@"
+done
+echo "tempo: cannot unpack the tempolang bundle anywhere writable and executable" >&2
+exit 1
+EOF
+}
+stub 0000000000 > "$W/stub0"
+L=$(($(wc -c < "$W/stub0") + 1))
+stub "$(printf '%010d' "$L")" > "$W/stub"
+[ "$(wc -c < "$W/stub")" -eq $((L - 1)) ] || { echo "pack.sh: stub length changed" >&2; exit 1; }
+cat "$W/stub" "$W/payload.tgz" > "$OUT.part"
+chmod 0755 "$OUT.part"
+mv "$OUT.part" "$OUT"
+echo "pack.sh: $OUT ($(wc -c < "$OUT") bytes, $(cat "$B/VERSION"), payload $ID)"
