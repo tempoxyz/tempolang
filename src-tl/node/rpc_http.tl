@@ -36,6 +36,9 @@ var rh_rest: u64;            // and the bytes read past it (the next pipelined r
 var rh_hdr: u64;             // 256 bytes response header
 var rh_n_conn: u64;
 var rh_iov: [u8; 32];
+// rh_serve's struct msghdr { name, namelen, iov, iovlen, control,
+// controllen, flags }: only iov and iovlen are set (sendmsg reads it only)
+var rh_msg: [u8; 56];
 var rh_pre: u64;              // request bytes already in rh_buf (rh_serve)
 
 // A listening TCP socket on rh_addr:port (SO_REUSEADDR, backlog 65535,
@@ -385,13 +388,20 @@ fn rh_send_bad(fd: u64) -> u64 {
     return rh_write(fd, rh_hdr, n);
 }
 
+// Every write to a client is send/sendmsg with MSG_NOSIGNAL: a client that
+// closed before its answer (txgen's request timeout, a pool it dropped) is
+// an EPIPE here, not a SIGPIPE that kills the whole RPC process and its
+// workers; a non-socket fd (ENOTSOCK: a test's stderr) is written plainly.
+// rh_serve sends head and body in one sendmsg, so a kept connection's
+// response leaves in one go rather than its body waiting on the head's ACK.
+const RH_NOSIG = 16384;
+
 fn rh_write(fd: u64, a: u64, n: u64) -> u64 {
     let k = 0;
     while k < n fuel 1048576 {
-        let r = syscall6(1, fd, a + k, n - k, 0, 0, 0);
-        if sk_bad(r) || r == 0 {
-            return 1;
-        }
+        let r = syscall6(44, fd, a + k, n - k, RH_NOSIG, 0, 0);
+        if r == wsub(0, 88) { r = syscall6(1, fd, a + k, n - k, 0, 0, 0); }
+        if sk_bad(r) || r == 0 { return 1; }
         k = k + r;
     }
     return 0;
@@ -522,13 +532,13 @@ fn rh_serve(fd: u64) -> u64 {
     store8(rh_hdr + h + 2, 13);
     store8(rh_hdr + h + 3, 10);
     h = h + 4;
-    // head and body in one writev (20), so a kept connection's response
-    // leaves in one go rather than its body waiting on the head's ACK
     store64(bufaddr(rh_iov), rh_hdr);
     store64(bufaddr(rh_iov) + 8, h);
     store64(bufaddr(rh_iov) + 16, rj);
     store64(bufaddr(rh_iov) + 24, rj_n);
-    let w = syscall6(20, fd, bufaddr(rh_iov), 2, 0, 0, 0);
+    store64(bufaddr(rh_msg) + 16, bufaddr(rh_iov));
+    store64(bufaddr(rh_msg) + 24, 2);
+    let w = syscall6(46, fd, bufaddr(rh_msg), RH_NOSIG, 0, 0, 0);
     if sk_bad(w) {
         return 1;
     }

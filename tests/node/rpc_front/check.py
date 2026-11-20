@@ -177,9 +177,43 @@ try:
         success(mixed[0], 108, h4)
         success(mixed[1], 109, "0x539")
         stats(4, 6, 5)
+
+    chain = {"jsonrpc": "2.0", "id": 110, "method": "eth_chainId", "params": []}
+
+    def chain_id(timeout):
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as c:
+            c.sendall(packet(chain))
+            data = b""
+            while b"0x539" not in data:
+                d = c.recv(4096)
+                assert d, data
+                data += d
+
+    # A client that opens its connection before it has a request (a pool
+    # opened ahead) must not hold the one worker in read: the next client
+    # is answered at once, not after the 5 s receive timeout.
+    import time
+    idle = socket.create_connection(("127.0.0.1", port), timeout=10)
+    time.sleep(0.2)
+    t0 = time.monotonic()
+    chain_id(10)
+    took = time.monotonic() - t0
+    assert took < 2, f"idle connection held the worker {took:.1f} s"
+    idle.close()
+    # A client gone before its pipelined answers: the worker's writes fail
+    # (EPIPE), it must not take a SIGPIPE; the same worker answers after.
+    for _ in range(3):
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as c:
+            c.sendall(packet(chain) * 64)
+            c.shutdown(socket.SHUT_RD)
+        time.sleep(0.2)
+    chain_id(5)
+    got = command("S")
+    assert got[-1] == worker, (got, worker)
+    print("idle_and_gone_clients", f"{took:.3f}", flush=True)
     os.write(write_control, b"Q")
     assert p.wait(timeout=15) == 0
-    print("rpc_front: ok (fresh hashes, fully shed, mixed/malformed/no-id, keepalive/pipeline, unhold)")
+    print("rpc_front: ok (fresh hashes, fully shed, mixed/malformed/no-id, keepalive/pipeline, unhold, idle and gone clients)")
 finally:
     if p is not None and p.poll() is None:
         os.killpg(p.pid, signal.SIGKILL)

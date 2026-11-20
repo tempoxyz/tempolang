@@ -382,7 +382,12 @@ fn rwp_one(c: u64, armed: u64) -> u64 {
 }
 
 // In a worker: take ready connections from the shared set and answer them
-// until a fresh generation took over (or the follower is gone).
+// until a fresh generation took over (or the follower is gone). A connection
+// it accepts is answered at once only when its request is already here;
+// otherwise it goes into the set (one-shot) until it is readable, since a
+// client that opens connections ahead (txgen's pool, up to --max-concurrent)
+// would hold the worker in rh_serve's read for the 5 s receive timeout per
+// idle connection while every other client waits.
 fn rwp_child() -> u64 {
     n_out = 0;
     rwp_role = 1;
@@ -418,7 +423,7 @@ fn rwp_child() -> u64 {
             if fd == lfd || fd == lfd2 {
                 let c = syscall6(43, fd, 0, 0, 0, 0, 0);
                 if sk_bad(c) == 0 {
-                    rwp_one(c, 0);
+                    if rwp_ready(c) == 1 { rwp_one(c, 0); } else { rwp_ctl(1, c, RWP_ONESHOT); }
                 }
             } else {
                 rwp_one(fd, 1);
