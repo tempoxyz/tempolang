@@ -446,6 +446,31 @@ eng_bulk_progress() -> entries
 eng_bulk_finish(meta_ptr, meta_len, root_out32) -> rc
 ```
 
+**Unfinalized block layers** (`src-tl/store/eng_layers.tl`, linked after
+`eng.tl` in place of `tdb_kv.tl`). The datadir thread no longer restages
+everything since the last finalized block on every block root:
+
+```
+eng_stage_end(block) -> rc                     freeze the staged batch as layer block; its root over the layer below
+eng_root_at(block, out32) -> 1|0               a layer's root (or the committed root at eng_block())
+eng_account_at(block, addr20, dst) -> 1|0      layers <= block, then the committed state
+eng_slot_at(block, addr20, slot32, out32) -> 1|0
+eng_code_at(block, hash32, dst, cap) -> len+1|0
+eng_has_slots(addr20) -> 1|0                   committed storage root != empty trie root; no scan
+eng_has_slots_at(block, addr20) -> 1|0
+eng_commit(block) -> rc                        with layers: every layer <= block in one kv_commit
+eng_drop_after(block)                          discard layers > block (a reorg)
+eng_layers() -> n      eng_layer_tip() -> block
+eng_config_layers(mib)                         before the first open: the layers' pool (default ram_budget_mib / 4)
+```
+
+- **Order.** Blocks increase: `eng_stage_end` at or below the newest layer (or the last commit) is rc 13, as is `eng_commit` of a block between layers. `eng_commit` above the newest layer stages the open batch as that block first. With no layers `eng_commit` is v0's (the staged batch as one commit).
+- **Design: per-layer records read through.** A layer holds exactly the kv records a commit of its block would have written: accounts, preimages, slots, `td_stage`'s trie-node puts and deletes, codes, the block's meta, plus one wipe marker per `eng_del_account`. Each record is a version of its `(table, key)` in one skip list ordered as kv orders keys. The view at block v takes a key's newest version <= v, else kv. In the storage tables (leaves, nodes), a wipe at w hides older versions and every kv record under the account; an ordered kv cursor skips the account with one seek. `trie_db.tl` reads only through `tdb_*`, so `td_trie_root` over the newest layer's view computes the next root from that block's writes. The trie nodes of layer N-1 are its records: no copy, no per-layer node delta.
+- **Cost.** One `eng_stage_end` makes the trie reads a commit-per-block engine makes for that block, each O(log records) in the skip list. `eng_dst o` checks that this does not grow with the chain: 128 layers, 4 writes each, over 256 accounts gave 107 trie items a block in the first quarter and 110 in the last.
+- **Commit.** `eng_commit(k)` runs one `td_wipe` per account wiped in a layer <= k, then each key's newest version <= k, then Meta (k, layer k's root) in one `kv_commit`, which is atomic and durable on return. Newer layers and the open batch stay. If the records do not fit kv's batch it returns 10 and changes nothing: commit an older layer first.
+- **Memory.** The layers live in one pool carved once per process from the arena. It is `ram_budget_mib / 4` (at least 1 MiB; kv's page pool takes half) or `eng_config_layers`. A layer that does not fit returns rc 9: the partial layer is dropped, the batch stays staged, and finalizing frees room. The fixed staging caps (`ENG_ACAP` and the rest) now bound one block's writes, not the writes since finalization.
+- **Volatile.** Layers are RAM only: `eng_close`, a crash or a reopen drops them, and the committed state stays.
+
 One process writes a datadir at a time, enforced with `flock`. The node calls
 only `state_*`.
 
@@ -456,6 +481,7 @@ only `state_*`.
 - `eng_dst` runs random blocks of puts, deletes, wipes, re-creates, code and meta. After every commit, reads must match a map model and `eng_root` must match a from-scratch root (`state_root.tl` / `mpt.tl`).
 - In node builds, `state_root` in disk mode must equal `mpt_mem`'s root for the same workload. A differential driver runs both seams side by side, on random workloads and on mainnet replay segments.
 - Bulk import and the staged path must give the same root for the same data.
+- `eng_dst l` runs random chains of layers with forks (`eng_drop_after`), finalization (`eng_commit(k)`), `eng_del_account` inside layers and reopens. After every `eng_stage_end`, `eng_root_at` must equal the model's from-scratch root and every read at a layer must match the model. `eng_dst k` cuts power at a random disk op during `eng_commit(k)`: recovery must give the previous commit or k, whole. `eng_dst o` bounds the trie work per `eng_stage_end` and `eng_dst p` fills the layers' pool. Canaries 6 (a view reads through the layers' deletes) and 7 (a view ignores wipes) must be caught.
 
 **Crash DST.** The engine runs on simdisk with power loss at every op class:
 data page writes, index writes, the superblock, WAL appends, fsyncs, the merge
