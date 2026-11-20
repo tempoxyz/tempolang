@@ -108,6 +108,13 @@ fn gd_key(out32: u64) -> u64 {
     return NP_OK;
 }
 
+// receipt_key[n] (node input receipt_key host gd_key_at): the key gd_store
+// hashed for the receipt of nonce n, metered there.
+fn gd_key_at(k0: u64, out32: u64) -> u64 {
+    hd_copy(out32, gd_bw(15), 32);
+    return NP_OK;
+}
+
 // The generated balanceOf's receipt argument (node abi balance_of, arg key
 // bytes gd_abi_key): the receipt np_arg_bytes left at np_dp, decoded as
 // gd_receipt does (InvalidReceipt when short), and its key into the word
@@ -127,7 +134,10 @@ fn gd_abi_key(d: u64) -> u64 {
 }
 
 // store_blocked(token, originator, to, recovery, amount word, reason, kind,
-// memo32 or 0) for the pending block.
+// memo32 or 0) for the pending block: the nonce word read here seeds the
+// generated store_blocked (node entry store_blocked), which writes the next
+// nonce and the receipt's balance; the receipt hashed here is its key
+// (gd_key_at serves it).
 fn gd_store(tok: u64, amount: u64, kind: u64, memo32: u64) -> u64 {
     gd_pend = 0;
     let k = gd_bw(0);
@@ -143,11 +153,6 @@ fn gd_store(tok: u64, amount: u64, kind: u64, memo32: u64) -> u64 {
     }
     if nonce == 0xffffffffffffffff {
         return fe_panic();
-    }
-    np_u64_32(v, nonce + 1);
-    r = np_sstore(np_a_guard, k, v);
-    if r != NP_OK {
-        return r;
     }
     let at = load64(np_env + BE_TIMESTAMP);
     let rc = gd_rc;
@@ -168,14 +173,13 @@ fn gd_store(tok: u64, amount: u64, kind: u64, memo32: u64) -> u64 {
     if memo32 != 0 {
         hd_copy(rc + 288, memo32, 32);
     }
-    let key = gd_bw(2);
-    r = gd_key(key);
+    r = gd_hash();
     if r != NP_OK {
         return r;
     }
     let av = gd_bw(3);
     w_to_be(av, 0, amount);
-    r = np_sstore(np_a_guard, key, av);
+    r = tlg_receive_policy_guard_do_store_blocked(gd_bw(15), av, gd_reason, kind, v);
     if r != NP_OK {
         return r;
     }

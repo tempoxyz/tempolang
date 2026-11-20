@@ -87,7 +87,7 @@ op store_blocked(key: bytes32, amount: u256, reason: u256, kind: u256) {
     } else {
         nonce += 1;
     }
-    balances[key] += amount;
+    balances[key] = amount;
     escrowed += amount;
 }
 
@@ -143,8 +143,8 @@ node slot nonce = 0 field 24 8;
 node slot balances = 1;
 node ghost balance_out;
 node input receipt_invalid;
-node model escrowed;
-node model receipt_key;
+node ghost escrowed;
+node input receipt_key host gd_key_at metered;
 node model receiver_invalid;
 node model is_recovery_authority;
 node model token_paused;
@@ -154,6 +154,8 @@ node model release_forbidden;
 node model spending_limit_exceeded;
 node model may_burn_blocked;
 node model owner_may_send;
+node entry store_blocked metered seed nonce arg amount word;
 node abi_group PA_GUARD else np_guard_rest;
 node abi balance_of = 0x78415365 arg key bytes gd_abi_key returns balances(key);
 node revert InvalidReceipt = 0xc0098aac;
+node revert UnderOverflow = panic 0x11;

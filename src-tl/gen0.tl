@@ -1468,6 +1468,86 @@ fn g0_bis(t: u64, k: u64) -> u64 {
     return s + i == tk_e[t];
 }
 
+// Node bindings in a table of their own, so the older templates stay
+// exact: "input CELL host FN metered" on a bytes32-valued map (g0_si 2),
+// and an unpacked program's metered entry (me 2), with its "seed CELL".
+// g0_wfrag(k) emits the k-th fragment ('~' ends one, $ is the prefix).
+var g0_wwd: [u8; 8] = "seed|";
+var g0_wf: [u8; 944] = "        if $_err != NP_OK {\n            lr_zero(d);\n            return 0;\n        }\n        let r = ~(k0, $_nw() + 800);\n        if r != NP_OK {\n            $_err = r;\n            lr_zero(d);\n            return 0;\n        }\n        return w_from_be(d, $_nw() + 800, 0, 32~    $_m = 1;\n    $_err = NP_OK;\n~    hd_copy($_nw() + 768, sd, 32);\n    $_sd = 1;\n~    let e = ~(a);\n~    $_sd = 0;\n~    $_m = 0;\n    if $_err != NP_OK {\n        return $_err;\n    }\n    return $_rev(e);\n}\n~    let sl = $_slot(s, k0, k1);\n    if s == ~ && $_sd != 0 {\n        hd_copy(sl + 32, $_nw() + 768, 32);\n    } else if $_m != 0 {\n        lr_zero(d);\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = np_sload(~    if s == ~ {\n        $_sd = 0;\n    }\n~\n// The word of the seed cell the entry's caller loaded (metered), at\n// P_nw() + 768: the op's reads of it until it writes the cell.\nvar $_sd: u64;\n~sd: u64~    hd_zero(~, 32);\n~";
+// A program with a word-valued metered host input (g0_si 2).
+var g0_hasiw: u64;
+// 1 + the cell an entry's "seed CELL" names; 0 when none.
+var g0_sdn: u64;
+
+fn g0_wfrag(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k fuel 16 {
+        while g0_wf[p] != '~' fuel 944 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while g0_wf[p] != '~' fuel 944 {
+        if g0_wf[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_wf[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Whether token t is the word "seed".
+@total fn g0_seedis(t: u64) -> u64 {
+    if t >= n_tok || t >= MAX_TOKS || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if s >= MAX_SRC {
+        return 0;
+    }
+    let i = 0;
+    while i < 8 && g0_wwd[i] != '|' fuel 8 {
+        let j = s + i;
+        if j >= MAX_SRC || j >= e {
+            return 0;
+        }
+        if src[j] != g0_wwd[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return s <= e && i == e - s;
+}
+
+// "entry OP metered [returns G] seed CELL ..": CELL, a scalar unpacked
+// slot cell, into g0_sdn (one per program), before P_get is emitted.
+fn g0_seedscan() -> u64 {
+    let j = 0;
+    while j < n_nd fuel MAX_NODE {
+        let t = nd_t[j];
+        if g0_nis(t, 5) {
+            let q = t + 2;
+            while q + 1 < nd_end[j] fuel MAX_TOKS {
+                if g0_seedis(q) {
+                    let c = g0_nstate(q + 1);
+                    if g0_sdn != 0 || g0_sb[c] != 1 || g0_sp[c] != 0 || st_kind[c] != 0 || g0_hasp || g0_hast {
+                        g0_nbad();
+                    }
+                    g0_sdn = c + 1;
+                }
+                q = q + 1;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 // Whether op o's body names cell s (a token with its name).
 fn g0_bnames(o: u64, s: u64) -> u64 {
     let q = op_bt[o];
@@ -1640,7 +1720,7 @@ fn g0_account_overlap(a: u64, b: u64) -> u64 {
 }
 
 // Whether token t is any keyword of g0_nw.
-fn g0_nkw(t: u64) -> u64 {
+@total fn g0_nkw(t: u64) -> u64 {
     let k = 0;
     while k < 28 fuel 28 {
         if g0_nis(t, k) {
@@ -1652,12 +1732,12 @@ fn g0_nkw(t: u64) -> u64 {
 }
 
 // Whether token t is keyword k of g0_nw.
-fn g0_nis(t: u64, k: u64) -> u64 {
+@total fn g0_nis(t: u64, k: u64) -> u64 {
     if g0_nwk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_nw[i] != 0 fuel 219 {
-            if g0_nw[i] == '|' {
+        while i < 219 && g0_nw[i] != 0 fuel 219 {
+            if g0_nw[i] == '|' && n < 40 {
                 g0_nwk[n] = i + 1;
                 n = n + 1;
             }
@@ -1665,7 +1745,7 @@ fn g0_nis(t: u64, k: u64) -> u64 {
         }
         g0_nwk[0] = 1;
     }
-    if t >= n_tok || tk_tag[t] != T_IDENT {
+    if t >= n_tok || t >= MAX_TOKS || tk_tag[t] != T_IDENT || k >= 40 {
         return 0;
     }
     let p = 0;
@@ -1673,14 +1753,24 @@ fn g0_nis(t: u64, k: u64) -> u64 {
         p = g0_nwk[k];
     }
     let s = tk_s[t];
+    let e = tk_e[t];
+    if s >= MAX_SRC {
+        return 0;
+    }
     let i = 0;
-    while g0_nw[p + i] != '|' fuel 16 {
-        if s + i >= tk_e[t] || src[s + i] != g0_nw[p + i] {
+    let q = p;
+    while q < 219 && i < 16 && g0_nw[q] != '|' fuel 16 {
+        let j = s + i;
+        if j >= MAX_SRC || j >= e {
+            return 0;
+        }
+        if src[j] != g0_nw[q] {
             return 0;
         }
         i = i + 1;
+        q = q + 1;
     }
-    return s + i == tk_e[t];
+    return s <= e && i == e - s;
 }
 
 @total fn g0_ntag(t: u64, tag: u64) -> u64 {
@@ -2441,7 +2531,13 @@ fn g0_node() -> u64 {
                     }
                     g0_sv[s] = g0_ntag(t + 3, T_IDENT);
                     let q = t + 4;
-                    if q < nd_end[i] && g0_nis(q, 24) {
+                    if q < nd_end[i] && g0_nis(q, 24) && st_kind[s] == 1 && st_b32[s] != 0 {
+                        // a bytes32 value: FN(k0, out) returns NP status
+                        // and writes the value's 32 bytes at out
+                        g0_si[s] = 2;
+                        g0_hasiw = 1;
+                        q = q + 1;
+                    } else if q < nd_end[i] && g0_nis(q, 24) {
                         // The status/result convention is deliberately
                         // narrow: a keyed factory predicate, not raw IO.
                         if st_kind[s] != 1 || st_k0ty[s] != 0 || st_bool[s] == 0 {
@@ -2559,6 +2655,13 @@ fn g0_node() -> u64 {
         // Metered entry error translation needs the generated P_rev.
         g0_nbad();
     }
+    // A word-valued host input: an unpacked program's (its writes go
+    // through in order, so nothing is pending at the host call), whose
+    // entries are metered and translate errors with P_rev.
+    if g0_hasiw && (g0_hasp || g0_hast || g0_nfind(7, 0) == NIL) {
+        g0_nbad();
+    }
+    g0_seedscan();
     // packed and transient cells share an abi call (its end flushes the
     // transient word, then the packed one); a metered entry has one
     // call-end store, so not both
@@ -2652,6 +2755,10 @@ fn g0_node() -> u64 {
             if g0_sb[i] == 2 {
                 g0_n(18);
                 g0_ghost(g0_sv[i]);
+            } else if g0_si[i] == 2 {
+                g0_wfrag(0);
+                g0_tok(g0_sv[i]);
+                g0_wfrag(1);
             } else if g0_si[i] != 0 {
                 g0_ifrag(0);
                 // Flush before the account-code load, including the
@@ -2741,7 +2848,13 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
-    g0_n(23);
+    if g0_sdn != 0 {
+        g0_wfrag(8);
+        g0_sname(g0_sdn - 1);
+        g0_wfrag(9);
+    } else {
+        g0_n(23);
+    }
     g0_acct();
     g0_n(24);
     g0_acct();
@@ -2779,6 +2892,11 @@ fn g0_node() -> u64 {
         i = i + 1;
     }
     g0_n(73);
+    if g0_sdn != 0 {
+        g0_wfrag(10);
+        g0_sname(g0_sdn - 1);
+        g0_wfrag(11);
+    }
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_sa[i] == 2 {
@@ -3041,11 +3159,15 @@ fn g0_entry(j: u64) -> u64 {
         g0_nbad();
     }
     if g0_nis(t + 2, 24) {
-        // metered: a packed program's entry runs as its abi calls do
-        if g0_hasp == 0 {
-            g0_nbad();
-        }
+        // metered: a packed program's entry runs as its abi calls do, an
+        // unpacked one's (me 2) as its abi calls do unpacked
         me = 1;
+        if g0_hasp == 0 {
+            if g0_hast || g0_nfind(7, 0) == NIL {
+                g0_nbad();
+            }
+            me = 2;
+        }
         t = t + 1;
         if t + 2 < nd_end[j] && g0_nis(t + 2, 10) {
             // returns CELL: a ghost the op writes, into var P_rd_CELL
@@ -3057,9 +3179,19 @@ fn g0_entry(j: u64) -> u64 {
             t = t + 2;
         }
     }
-    if g0_hasi && me == 0 {
+    if (g0_hasi || g0_hasiw) && me == 0 {
         // An unmetered entry does not reset/return the NP error channel.
         g0_nbad();
+    }
+    if me == 2 && rc != NIL {
+        g0_nbad();
+    }
+    // seed CELL (me 2): the caller loaded CELL's word (metered); P_do_OP
+    // takes it last (sd) and the op's reads of CELL use it (g0_seedscan)
+    let sd = 0;
+    if me == 2 && t + 3 < nd_end[j] && g0_seedis(t + 2) {
+        sd = 1;
+        t = t + 2;
     }
     // arg P TYPE (last): P_do_OP's parameter for P has type TYPE, a unit
     // or sealed type the node declares (tl0c/units.tl), so a caller can
@@ -3067,10 +3199,18 @@ fn g0_entry(j: u64) -> u64 {
     let ne = nd_end[j];
     let ap = NIL;
     let at = 0;
+    let aw = 0;
     if t + 5 <= ne && g0_nis(ne - 3, 17) {
         ap = g0_nparam(o, ne - 2);
         at = g0_ntag(ne - 1, T_IDENT);
         ne = ne - 3;
+        // "arg P word" (me 2): u256 P as a pointer to its 32 big-endian bytes
+        if g0_nis(at, 25) {
+            if me != 2 || pa_ty[op_p0[o] + ap] != 1 {
+                g0_nbad();
+            }
+            aw = 1;
+        }
     }
     if t + 2 < ne {
         w = g0_nparam(o, t + 2);
@@ -3094,6 +3234,9 @@ fn g0_entry(j: u64) -> u64 {
         put_src(st_s[rc], st_e[rc]);
         g0_n(176);
     }
+    if sd {
+        g0_wfrag(12);
+    }
     g0_n(32);
     put_src(op_s[o], op_e[o]);
     put('(');
@@ -3106,7 +3249,7 @@ fn g0_entry(j: u64) -> u64 {
             }
             put('x');
             put_num(i);
-            if i == ap {
+            if i == ap && aw == 0 {
                 put(':');
                 put(' ');
                 g0_tok(at);
@@ -3122,6 +3265,13 @@ fn g0_entry(j: u64) -> u64 {
             nx = nx + 1;
         }
         i = i + 1;
+    }
+    if sd {
+        if op_np[o] != 0 {
+            put(',');
+            put(' ');
+        }
+        g0_wfrag(13);
     }
     g0_n(35);
     if g0_hasck && me == 0 && g0_hast == 0 {
@@ -3146,7 +3296,7 @@ fn g0_entry(j: u64) -> u64 {
             g0_aoff(i);
             g0_cf(19);
         } else {
-            if ty == 0 || ty == 3 {
+            if ty == 0 || ty == 3 || (i == ap && aw) {
                 g0_n(38);
             } else {
                 g0_n(39);
@@ -3157,7 +3307,7 @@ fn g0_entry(j: u64) -> u64 {
             put_num(i);
             if ty == 0 {
                 g0_n(40);
-            } else if ty == 3 {
+            } else if ty == 3 || (i == ap && aw) {
                 g0_n(41);
             } else {
                 g0_n(20);
@@ -3167,6 +3317,33 @@ fn g0_entry(j: u64) -> u64 {
         i = i + 1;
     }
     let ev = g0_nfor(6, o);
+    if me == 2 {
+        if ev != NIL {
+            g0_nbad();
+        }
+        g0_wfrag(2);
+        // the op's scalar ghosts start at zero: each call's own
+        let gi = 0;
+        while gi < n_states fuel MAX_STATES {
+            if g0_sb[gi] == 2 && st_kind[gi] == 0 && g0_bnames(o, gi) {
+                g0_wfrag(14);
+                g0_ghost(g0_sv[gi]);
+                g0_wfrag(15);
+            }
+            gi = gi + 1;
+        }
+        if sd {
+            g0_wfrag(3);
+        }
+        g0_wfrag(4);
+        g0_nopname(o);
+        g0_wfrag(5);
+        if sd {
+            g0_wfrag(6);
+        }
+        g0_wfrag(7);
+        return 0;
+    }
     if me != 0 {
         if ev != NIL {
             g0_nbad();

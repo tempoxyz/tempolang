@@ -671,8 +671,20 @@ module and tests/gen0/bad_list_*.tl the rejected uses (a list read in an
 op or invariant, compared, assigned another cell or copied to a word, a
 list behind a plain abi argument or metered entry, system without mut, a
 raw entry whose op reads a cell).
-`model CELL` binds a cell or extern that only
-hand-written paths use (the guard's claim pre-checks and escrow while
+A metered entry of an unpacked program (no packed or transient cells)
+resets and returns the error channel as a packed one's does, translating
+its reverts with P_rev. "seed CELL" (one scalar slot cell per program)
+makes P_do_OP take the word the caller already loaded, metered, as its
+last argument (sd): the op's reads of CELL decode it until P_put writes
+CELL, so an op the reference runs on one read of the cell (the guard's
+store_blocked reads its nonce once) is charged once. "arg P word" passes
+a u256 argument as a pointer to its 32 big-endian bytes. `input CELL host
+FN metered` on a bytes32-valued map calls FN(k0, out32) for each read,
+which returns an NP status and writes the value's bytes (the guard's
+receipt_key: gd_key_at returns the key gd_store hashed). The op's scalar
+ghosts start at zero on each call (the guard's escrowed, which no slot
+holds). `model CELL` binds a cell or extern that only
+hand-written paths use (the guard's claim pre-checks while
 those stay in pc_guard.tl): it reads as an unsupported path (np_uns(75))
 and no generated call reaches it, which gen0 checks, rejecting a model
 cell that another declaration names or that the body of any op a
@@ -9084,7 +9096,16 @@ balance_of = 0x78415365 arg key bytes gd_abi_key returns balances(key)`):
 gd_abi_key in pc_guard.tl decodes the receipt and derives its key as the
 hand-written path did, and the other selectors go to pc_guard.tl's
 np_guard_rest (`node abi_group PA_GUARD else np_guard_rest`), the cells
-only they use declared `node model`.
+only they use declared `node model`. TIP-20's store of a blocked inbound
+is gen0's too (`node entry store_blocked metered seed nonce arg amount
+word`): gd_store loads the nonce word (metered), raises Panic(0x11) at
+2^64 - 1, hashes the receipt and calls
+tlg_receive_policy_guard_do_store_blocked with that word, which writes the
+next nonce and the receipt's balance (receipt_key is `node input
+receipt_key host gd_key_at metered`, escrowed a ghost); gd_store then
+emits TransferBlocked. tests/node/pcvec/guard_store.txt pins the path:
+first and later receipts, the last nonces, a dirty nonce word and gas
+sweeps across the guard's reads and writes.
 
 **configurable_account** (`configurable_account.rs`,
 `gen_configurable_account.tl`). Genesis: the precompile alone. update_config

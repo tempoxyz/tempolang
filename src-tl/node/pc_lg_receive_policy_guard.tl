@@ -127,11 +127,7 @@ fn tlg_receive_policy_guard_store_blocked(a: u64) -> u64 {
         }
         tlg_receive_policy_guard_put(0, w, w, w + 1152);
     }
-    tlg_receive_policy_guard_get(w + 1056, 1, a, w);
-    if lr_add(w + 1088, w + 1056, a + 32) != 0 {
-        return LR_FAULT;
-    }
-    tlg_receive_policy_guard_put(1, a, w, w + 1088);
+    tlg_receive_policy_guard_put(1, a, w, a + 32);
     tlg_receive_policy_guard_get(w + 1056, 2, w, w);
     if lr_add(w + 1088, w + 1056, a + 32) != 0 {
         return LR_FAULT;
@@ -389,23 +385,27 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_receive_policy_guard_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if s == tlg_receive_policy_guard_S_escrowed {
+        return lr_copy(d, tlg_receive_policy_guard_nw() + 672);
+    }
+    if s == tlg_receive_policy_guard_S_receipt_key {
+        if tlg_receive_policy_guard_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = gd_key_at(k0, tlg_receive_policy_guard_nw() + 800);
+        if r != NP_OK {
+            tlg_receive_policy_guard_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return w_from_be(d, tlg_receive_policy_guard_nw() + 800, 0, 32);
+    }
     if s == tlg_receive_policy_guard_S_receipt_invalid {
         return lr_set(d, tlg_receive_policy_guard_in_receipt_invalid, 0, 0, 0);
     }
     if s == tlg_receive_policy_guard_S_balance_out {
         return lr_copy(d, tlg_receive_policy_guard_nw() + 640);
-    }
-    if s == tlg_receive_policy_guard_S_escrowed {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        lr_zero(d);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_receipt_key {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        lr_zero(d);
-        return 0;
     }
     if s == tlg_receive_policy_guard_S_receiver_invalid {
         // unreachable: a node model cell no generated call reaches (gen0 checks)
@@ -462,7 +462,9 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
         return 0;
     }
     let sl = tlg_receive_policy_guard_slot(s, k0, k1);
-    if tlg_receive_policy_guard_m != 0 {
+    if s == tlg_receive_policy_guard_S_nonce && tlg_receive_policy_guard_sd != 0 {
+        hd_copy(sl + 32, tlg_receive_policy_guard_nw() + 768, 32);
+    } else if tlg_receive_policy_guard_m != 0 {
         lr_zero(d);
         if tlg_receive_policy_guard_err != NP_OK {
             return 0;
@@ -485,18 +487,14 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_receive_policy_guard_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
-    if s == tlg_receive_policy_guard_S_balance_out {
-        return lr_copy(tlg_receive_policy_guard_nw() + 640, v);
+    if s == tlg_receive_policy_guard_S_nonce {
+        tlg_receive_policy_guard_sd = 0;
     }
     if s == tlg_receive_policy_guard_S_escrowed {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        return 0;
+        return lr_copy(tlg_receive_policy_guard_nw() + 672, v);
     }
-    if s == tlg_receive_policy_guard_S_receipt_key {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        return 0;
+    if s == tlg_receive_policy_guard_S_balance_out {
+        return lr_copy(tlg_receive_policy_guard_nw() + 640, v);
     }
     if s == tlg_receive_policy_guard_S_receiver_invalid {
         // unreachable: a node model cell no generated call reaches (gen0 checks)
@@ -568,6 +566,30 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return hd_sstore(np_a_guard, sl, sl + 32);
 }
 
+// The word of the seed cell the entry's caller loaded (metered), at
+// P_nw() + 768: the op's reads of it until it writes the cell.
+var tlg_receive_policy_guard_sd: u64;
+
+fn tlg_receive_policy_guard_do_store_blocked(x0: u64, x1: u64, x2: u64, x3: u64, sd: u64) -> u64 {
+    let a = tlg_receive_policy_guard_nw() + 128;
+    w_from_be(a, x0, 0, 32);
+    w_from_be(a + 32, x1, 0, 32);
+    lr_set(a + 64, x2, 0, 0, 0);
+    lr_set(a + 96, x3, 0, 0, 0);
+    tlg_receive_policy_guard_m = 1;
+    tlg_receive_policy_guard_err = NP_OK;
+    hd_zero(tlg_receive_policy_guard_nw() + 672, 32);
+    hd_copy(tlg_receive_policy_guard_nw() + 768, sd, 32);
+    tlg_receive_policy_guard_sd = 1;
+    let e = tlg_receive_policy_guard_store_blocked(a);
+    tlg_receive_policy_guard_sd = 0;
+    tlg_receive_policy_guard_m = 0;
+    if tlg_receive_policy_guard_err != NP_OK {
+        return tlg_receive_policy_guard_err;
+    }
+    return tlg_receive_policy_guard_rev(e);
+}
+
 // The precompile's call: input inp[0..n].
 fn tlg_receive_policy_guard_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
@@ -611,6 +633,13 @@ fn tlg_receive_policy_guard_abi(c20: u64, inp: u64, n: u64) -> u64 {
 fn tlg_receive_policy_guard_rev(e: u64) -> u64 {
     if e == tlg_receive_policy_guard_E_InvalidReceipt {
         return np_rev(0xc0098aac);
+    }
+    if e == tlg_receive_policy_guard_E_UnderOverflow {
+        np_rev(0x4e487b71);
+        hd_zero(np_o() + 4, 32);
+        store8(np_o() + 35, 0x11);
+        np_out_len = 36;
+        return NP_REV;
     }
     if e != 0 {
         // unreachable: the checker proved the op faults nowhere, and
