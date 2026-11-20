@@ -3834,6 +3834,31 @@ fn g0_aoff(i: u64) -> u64 {
     return 0;
 }
 
+// The byte width of "uintN" at token t (N a multiple of 8 below 256), else 0.
+fn g0_nuint(t: u64) -> u64 {
+    if t >= n_tok || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if e - s < 5 || e - s > 7 || src[s] != 'u' || src[s + 1] != 'i' || src[s + 2] != 'n' || src[s + 3] != 't' {
+        return 0;
+    }
+    let v = 0;
+    let i = s + 4;
+    while i < e fuel 3 {
+        if src[i] < '0' || src[i] > '9' {
+            return 0;
+        }
+        v = 10 * v + src[i] - '0';
+        i = i + 1;
+    }
+    if v == 0 || v >= 256 || v % 8 != 0 {
+        return 0;
+    }
+    return v / 8;
+}
+
 // N for a "bytesN" token t (N 1..32), else 0.
 fn g0_nbytes(t: u64) -> u64 {
     if t >= n_tok || tk_tag[t] != T_IDENT {
@@ -3994,6 +4019,16 @@ fn g0_abi(g: u64) -> u64 {
                 // system N: after np_mut a zero caller is np_uns(N)
                 sy = g0_ntag(p + 1, T_NUMBER);
                 p = p + 2;
+            } else if g0_nis(p, 17) && g0_nuint(p + 2) != 0 {
+                // arg P uintN: the word's low N/8 bytes (a uint128 amount),
+                // as alloy decodes before T11 (np_abi_ok refuses the rest
+                // from T11)
+                let ap = g0_nparam(o, p + 1);
+                if ap >= 32 {
+                    g0_nbad();
+                }
+                g0_abn[ap] = 64 + g0_nuint(p + 2);
+                p = p + 3;
             } else if g0_nis(p, 17) {
                 let ap = g0_nparam(o, p + 1);
                 let an = g0_nbytes(p + 2);
@@ -4215,7 +4250,17 @@ fn g0_abi(g: u64) -> u64 {
                 g0_aoff(i);
                 g0_n(64);
                 put_num(jj);
-                if i < 32 && g0_abn[i] != 0 {
+                if i < 32 && g0_abn[i] > 64 {
+                    // uintN: the low N/8 bytes
+                    put(')');
+                    put(',');
+                    put(' ');
+                    put_num(96 - g0_abn[i]);
+                    put(',');
+                    put(' ');
+                    put_num(g0_abn[i] - 64);
+                    g0_n(109);
+                } else if i < 32 && g0_abn[i] != 0 {
                     g0_n(108);
                     put_num(g0_abn[i]);
                     g0_n(109);

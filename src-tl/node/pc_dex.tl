@@ -75,7 +75,6 @@ var dx_t_pair: u64;
 var dx_u: u64;            // u64 result of the last dx_* getter
 var dx_has: u64;          // bool result
 var dx_nt: u64;           // next_initialized_tick result (biased)
-var dx_ncalls: [u64; 64];
 
 @once fn dx_init() -> u64 {
     if dx_inited == 1 {
@@ -2998,25 +2997,30 @@ fn dx_cancel(sender20: u64, id: u64) -> u64 {
     return NP_OK;
 }
 
-fn dx_withdraw(user20: u64, tok20: u64, amt: u64) -> u64 {
-    let cur = dx_w();
-    let r = dx_bal_read(cur, user20, tok20);
-    if r != NP_OK {
-        return r;
+// withdraw's host steps (examples/precompiles/stablecoin_dex_node.tl): its
+// input kept, preserve_storage_credits before the op's reads (always true:
+// a failure is the call's; the abi's mut ran np_mut), and after its
+// balance write the transfer of the amount from the DEX to the user, the
+// op's arguments (user, token, amount) at a. Neither maps memory (no
+// dx_init: a @run path may not reach mmap, error 61).
+fn np_dex_keep(k0: u64) -> u64 {
+    np_flag = 1;
+    if gas_tempo < Fork.T7 {
+        return NP_OK;
     }
-    if w_lt(cur, amt) {
-        return dx_rev(DXE_INSUF_BAL);
+    return tlg_storage_credits_do_end_budget(np_a_dex);
+}
+
+fn np_dex_wd_send(a: u64) -> u64 {
+    let b = np_tw(56);
+    w_to_be(b, 0, a + 32);
+    let tok = b + 12;
+    if np_is_tip20(tok) == 0 {
+        return np_rev(E_INVALID_TOKEN_T20);
     }
-    r = dx_bal_sub(user20, tok20, amt);
-    if r != NP_OK {
-        return r;
-    }
-    r = dx_transfer(tok20, user20, amt);
-    if r != NP_OK {
-        return r;
-    }
-    np_out_len = 0;
-    return NP_OK;
+    let u = np_tw(57);
+    w_to_be(u, 0, a);
+    return np_t20_transfer(tok, np_a_dex, 0, u + 12, a + 64, 0, 0);
 }
 
 // ---- dispatch ---------------------------------------------------------------------
@@ -3075,7 +3079,6 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let a1 = dx_w();
     if sel == 0xf8856c0f || sel == 0xf0122b75 {
         // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, amount, limit)
-        dx_ncalls[0] = wadd(dx_ncalls[0], 1);
         if np_need(n, 4) == 0 {
             return np_rev_empty();
         }
@@ -3092,7 +3095,6 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0xe7c98f1a || sel == 0x1576fa0e {
         // quoteSwapExactAmountIn / Out(tokenIn, tokenOut, amount)
-        dx_ncalls[1] = wadd(dx_ncalls[1], 1);
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
@@ -3101,7 +3103,6 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x63813125 || sel == 0x922828f1 {
         // place(token, amount, isBid, tick) / placeFlip(..., flipTick)
-        dx_ncalls[2] = wadd(dx_ncalls[2], 1);
         let fl = sel == 0x922828f1;
         if np_need(n, 4 + fl) == 0 {
             return np_rev_empty();
@@ -3129,7 +3130,6 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x81649d06 {
         // cancel(orderId)
-        dx_ncalls[3] = wadd(dx_ncalls[3], 1);
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
@@ -3143,22 +3143,8 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         }
         return dx_cancel(caller20, w_low64(a0));
     }
-    if sel == 0x08fab167 {
-        // withdraw(token, amount)
-        dx_ncalls[4] = wadd(dx_ncalls[4], 1);
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        dx_arg_u128(a0, inp, 1);
-        r = dx_preserve();
-        if r != NP_OK {
-            return r;
-        }
-        return dx_withdraw(caller20, np_arg_addr(inp, 0), a0);
-    }
     if sel == 0x9ccb0744 {
         // createPair(base)
-        dx_ncalls[5] = wadd(dx_ncalls[5], 1);
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }

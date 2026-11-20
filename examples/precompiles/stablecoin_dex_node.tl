@@ -10,6 +10,10 @@
 // Slice 1: the constant views (MIN_TICK .. MAX_PRICE), nextOrderId and
 // balanceOf. A u128 field reads as u128::from_word (Panic(0x11) above it);
 // a view returns its value as a full ABI word.
+// Slice 2: withdraw(token, amount) (mod.rs withdraw, dispatch's mutate):
+// preserve_storage_credits first (the host input kept), the balance read, its
+// check, sub_balance's own read and write, then the TIP-20 transfer from
+// the DEX to the user (node emit, after the write).
 ledger stablecoin_dex_node;
 
 // int16 ticks as ABI words: two's complement, sign-extended
@@ -25,6 +29,9 @@ state balances: map[address][address] u256;
 state next_order_id: u256;
 // the call's return word (a ghost, not storage)
 state out: u256;
+// preserve_storage_credits ran: a host input, read first, whose host step
+// sets the DEX's storage-credit mode and fails as it does (never false)
+extern kept: bool;
 
 op min_tick() {
     out = MIN_TICK_WORD;
@@ -68,10 +75,22 @@ op balance_of(user: address, token: address) {
     out = balances[user][token];
 }
 
+op withdraw(user: address, token: address, amount: u256) {
+    require kept else Unreachable;
+    let bal = balances[user][token];
+    require bal >= amount else InsufficientBalance;
+    // sub_balance reads the balance again
+    let cur = balances[user][token];
+    balances[user][token] = cur - amount;
+}
+
 node account np_a_dex;
 node slot balances = 2 checked 16;
 node slot next_order_id = 3 checked 16;
 node ghost out;
+node input kept host np_dex_keep metered;
+node revert Unreachable = 0xdead0001;
+node revert InsufficientBalance = 0xf4d678b8;
 node abi_group PA_DEX else np_dex_rest;
 node abi min_tick = 0xa1634b14 returns out word;
 node abi max_tick = 0x6882a888 returns out word;
@@ -82,3 +101,5 @@ node abi min_price = 0xad9f20a6 returns out word;
 node abi max_price = 0x01c11d96 returns out word;
 node abi get_next_order_id = 0x2a58b330 returns out word;
 node abi balance_of = 0xf7888aec returns out word;
+node abi withdraw = 0x08fab167 caller user mut arg amount uint128;
+node emit withdraw host np_dex_wd_send;

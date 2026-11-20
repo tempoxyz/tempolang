@@ -566,7 +566,10 @@ failing emit's error is returned; an entry's log stays one plain
 declaration; tests/gen0/ev.tl), `abi_group G` with `abi OP = SEL
 returns CELL` (fn P_abi: selector dispatch, pc_abi.tl's group check,
 static ABI decoding, the op over metered storage, a uint64 result; `arg P
-bytesN` reads a bytesN parameter's first N bytes as a number, `arg P = N`
+bytesN` reads a bytesN parameter's first N bytes as a number, `arg P
+uintN` its last N/8 (a uint128 amount, laxly before T11 as alloy, the
+DEX's withdraw), `returns G word` a ghost as a whole ABI word (a u128,
+a sign-extended int16), `arg P = N`
 passes the constant N as P, not in the calldata (one op behind several
 selectors, such as is_authorized_as behind isAuthorized and the fixed-role
 isAuthorizedSender/Recipient/MintRecipient), `since F`
