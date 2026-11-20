@@ -3386,30 +3386,6 @@ fn dx_cancel_stale(id: u64) -> u64 {
 // Views and entry points not in np_dex's main list; NP_NOTPC when sel is none.
 fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let a0 = dx_w();
-    if sel == 0x269a311d {
-        // tickToPrice(int16)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        dx_arg_i16(inp, 0);
-        let tb = dx_u & 0xffff;              // dx_arg_i16: a biased 16-bit tick
-        if gas_tempo >= Fork.T2 {
-            // tick % 10 != 0 (sign-independent)
-            let t = tb;
-            if t < 32768 {
-                t = 32768 - t;
-            } else {
-                t = t - 32768;
-            }
-            if t % 10 != 0 {
-                return dx_rev(DXE_INVALID_TICK);
-            }
-        }
-        if tb < 32768 && 32768 - tb > 100000 {
-            return np_ret64(0);
-        }
-        return np_ret64(67232 + tb);
-    }
     if sel == 0x87b4e352 {
         // priceToTick(uint32)
         if np_need(n, 1) == 0 {

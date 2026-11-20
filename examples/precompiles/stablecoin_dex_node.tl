@@ -17,7 +17,13 @@
 // Slice 3: books(pairKey) (mod.rs books: a plain read of the Orderbook at
 // slot 0, no existence check): base (word 0), quote (word 1) and the best
 // bid and ask ticks (word 4: int16 at bytes 30..31 and 28..29, below the
-// book id), the ticks sign-extended to their ABI words. Word 4 is read whole
+// book id), the ticks sign-extended to their ABI words.
+// Slice 4: tickToPrice(int16) (mod.rs, orderbook.rs): price = 100000 +
+// tick; from T2 a tick not a multiple of TICK_SPACING is InvalidTick. A tick
+// arrives as its 16 low bits (two's complement), as alloy's int16 before T11
+// (np_abi_ok checks the rest). priceToTick stays in pc_dex.tl: its
+// TickOutOfBounds(int16) argument is computed, and a revert's argument here
+// is a stored cell (a ghost write before the require is a write). Word 4 is read whole
 // and split here, so the program stays unpacked (withdraw's bool host input
 // needs that: gen0 orders it against no pending packed writes).
 ledger stablecoin_dex_node;
@@ -49,6 +55,8 @@ state out_bid: u256;
 // preserve_storage_credits ran: a host input, read first, whose host step
 // sets the DEX's storage-credit mode and fails as it does (never false)
 extern kept: bool;
+// before T2: no TICK_SPACING check on the tick views
+extern pre_t2: bool;
 
 op min_tick() {
     out = MIN_TICK_WORD;
@@ -111,6 +119,24 @@ op books(key: bytes32) {
     }
 }
 
+op tick_to_price(tick: u64) {
+    // tick % 10 == 0 for the signed tick s: s + 32770 is a multiple of 10
+    // too (32770 is), and for s < 0 (tick = s + 65536) s + 32770 = tick - 32766
+    if !pre_t2 {
+        if tick >= 32768 {
+            let shifted = tick - 32766;
+            require shifted == (shifted / 10) * 10 else InvalidTick;
+        } else {
+            require tick == (tick / 10) * 10 else InvalidTick;
+        }
+    }
+    if tick >= 32768 {
+        out = tick + 34464;
+    } else {
+        out = tick + 100000;
+    }
+}
+
 op withdraw(user: address, token: address, amount: u256) {
     require kept else Unreachable;
     let bal = balances[user][token];
@@ -130,7 +156,9 @@ node ghost out;
 node ghost out_base;
 node ghost out_quote;
 node ghost out_bid;
+node revert InvalidTick = 0xce8ef7fc;
 node input kept host np_dex_keep metered;
+node fork_before pre_t2 = T2;
 node revert Unreachable = 0xdead0001;
 node revert InsufficientBalance = 0xf4d678b8;
 node abi_group PA_DEX else np_dex_rest;
@@ -144,5 +172,6 @@ node abi max_price = 0x01c11d96 returns out word;
 node abi get_next_order_id = 0x2a58b330 returns out word;
 node abi balance_of = 0xf7888aec returns out word;
 node abi books = 0x0c0dee70 returns out_base out_quote out_bid out;
+node abi tick_to_price = 0x269a311d arg tick uint16 returns out;
 node abi withdraw = 0x08fab167 caller user mut arg amount uint128;
 node emit withdraw host np_dex_wd_send;
