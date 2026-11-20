@@ -2341,6 +2341,15 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgb_from` | pr_from is 0 or the MP_N * 32-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on 0 and on s >= MP_N |
 | `src-tl/node/val_glue.tl` | `vg_dwbp` | vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0 |
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_load_file` | node/state_full.tl's prestate_load_file (@legacy, not checked yet): reads the NUL-terminated path at p |
+| `src-tl/node/val_glue.tl` | `vgl_sf_file_size` | node/state_full.tl's sf_file_size (@legacy, not checked yet): stat(2) of the NUL-terminated path at p |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_config` | node/state_full.tl's prestate_config (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_bloat_presize` | node/state_full.tl's prestate_bloat_presize (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_sf_bl_entries` | node/state_full.tl's sf_bl_entries (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_sf_bl_slots` | node/state_full.tl's sf_bl_slots (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded |
+| `src-tl/node/val_glue.tl` | `vgl_sf_bl_seal_ms` | node/state_full.tl's sf_bl_seal_ms (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_state_genesis_root` | node/state_full.tl's state_genesis_root (@legacy, not checked yet): writes 32 bytes at out32 |
 | `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_px_getenv` | node/import.tl's imp_px_getenv (@legacy, not checked yet) |
