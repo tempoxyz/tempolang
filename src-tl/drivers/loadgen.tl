@@ -823,7 +823,10 @@ fn main() -> u64 {
         let wrote = next;
         c = 0;
         while c < conns && next < nb && stop == 0 && wait == 0 fuel LG_MAXC {
-            while lg_q[c] < depth && next < nb fuel LG_QD {
+            // lg_write can empty the queue on loss: bound attempts, not occupancy.
+            let issued = 0;
+            while issued < LG_QD && lg_q[c] < depth && next < nb fuel LG_QD {
+                issued = issued + 1;
                 if rate > 0 && (sent + load64(lg_rk + next * 8)) * 1000 > rate * ((now - t0) / 1000000 + 1) {
                     wait = 1;
                     break;

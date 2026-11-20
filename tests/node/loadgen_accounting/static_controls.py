@@ -10,6 +10,8 @@ BASE_SHA='6733e5eb32acc2b0293f44925411f418b051be62945ff923aa814c9a4b9208d8'
 MAX=18446744073709551615
 KEYS=['wr_bytes','wr_calls','wr_reqs','wr_txs','wr_retry0','wr_retryp','wr_pbytes','wr_rreqs','wr_rtxs','wr_preqs','wr_ptxs','wr_sat']
 TEXT=SOURCE.read_text()
+from refill_layer import reverse_refill_layer
+TEXT=reverse_refill_layer(TEXT)
 BLOCK=re.compile(r'^[ \t]*// write-accounting: begin\n.*?^[ \t]*// write-accounting: end\n',re.M|re.S)
 ADDED=BLOCK.findall(TEXT)
 EVENT_BINS_LAYER_SHA256 = 'b72fe5e0b3778fd5db6d1a6b95f020e1360373d8ebf658c8ec9b18e766a13697'

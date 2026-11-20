@@ -13,6 +13,7 @@ export PYTHONDONTWRITEBYTECODE=1
 python3 "$D/static_controls.py"
 python3 "$D/static_event_tests.py"
 python3 "$D/check.py" --self-test
+python3 "$D/refill_controls.py"
 TL0C=${TL0C:-$TLC} sh tests/crypto/tlc.sh build0 \
   src-tl/rt.tl src-tl/drivers/loadgen.tl -o "$OUT/loadgen"
 python3 "$D/check.py" "$OUT/loadgen" --out "$OUT/results"
@@ -20,3 +21,5 @@ python3 "$D/check.py" "$OUT/loadgen" --out "$OUT/results"
 python3 "$D/peer_close.py" "$OUT/loadgen" --out "$OUT/peer-close"
 python3 "$D/blast_clients.py"
 python3 "$D/peer_close.py" "$OUT/loadgen" --out "$OUT/peer-close-abort" --check-cleanup
+# Exact production fill substring + loss mocks: old must SIGILL, fixed must pass.
+python3 "$D/refill_native.py" "${TL0C:-$TLC}" --out "$OUT/refill-harness"

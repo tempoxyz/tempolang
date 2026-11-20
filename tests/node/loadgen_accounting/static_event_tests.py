@@ -5,6 +5,8 @@ import hashlib, importlib.util, json, random, re, unittest
 O=Path(__file__).resolve().parent
 R=O.parents[2]
 SRC=(R/'src-tl/drivers/loadgen.tl').read_text()
+from refill_layer import reverse_refill_layer
+SRC=reverse_refill_layer(SRC)
 
 def original_source(text):
     # Reconstruct c37 only through the pinned, exact-once reviewed layer.
@@ -197,5 +199,6 @@ if __name__=='__main__':
     result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromModule(__import__(__name__)))
     print(json.dumps(dict(scope='Static source + independent Python event-clock model ONLY; no compiler/native/network',
                          passed=result.wasSuccessful(),tests_run=result.testsRun,
-                         source_sha256=hashlib.sha256(SRC.encode()).hexdigest())))
+                         source_sha256=hashlib.sha256((R/'src-tl/drivers/loadgen.tl').read_bytes()).hexdigest(),
+                         event_layer_source_sha256=hashlib.sha256(SRC.encode()).hexdigest())))
     raise SystemExit(not result.wasSuccessful())
