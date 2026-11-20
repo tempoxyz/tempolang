@@ -16,8 +16,8 @@
 //     the numerically larger value wins a key that both the genesis and the
 //     dump hold (RUST_SEMANTICS.md 3.1: reth's ETL merge keeps the larger
 //     CompactU256), done here with a hash table of the genesis slots; equal
-//     keys inside the dump are the engine's bulk dedupe (eng_bulk_finish must
-//     keep the larger value too; generated dumps never repeat a key), and the
+//     keys inside the dump are the engine's bulk dedupe (eng_bulk_finish
+//     keeps the larger value of equal keys, #759), and the
 //     block-0 header keeps the alloc-only root;
 //   - regenesis (bin/tempo/src/regenesis.rs): each synced account's account
 //     and whole storage replaced by the new genesis's, O(changes);
