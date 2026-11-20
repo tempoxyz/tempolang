@@ -27,7 +27,6 @@ build0 < tests/units/ok_catchup.tl
 build0 < tests/units/ok_body.tl
 build0 < tests/units/ok_tx.tl
 build0 < tests/units/ok_intr_order.tl
-
 # Session types (src-tl/tl0c/session.tl, docs/TYPESTATE.md): protocol misuse as
 # compile errors. Each tests/session/reject_X.tl names in its header the
 # "tl0c: error N line L" build0 stops with (its .out); each ok_X.tl builds
