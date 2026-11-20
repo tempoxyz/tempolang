@@ -930,4 +930,3 @@ var enc_plen: [u64; POOL];
     return enc_put(DEC_DEP, i);
 }
 
-@legacy;
