@@ -1269,6 +1269,9 @@ fn it_check_invariants() -> u64 {
             h = i_cmp(0, 2) == 1;
         } else if inv_kind[i] == 2 {
             h = inv_keyed_hold(i);
+        } else if inv_kind[i] >= 3 {
+            // a step invariant is about one op's transition (check.tl)
+            h = 1;
         } else {
             h = inv_atoms_hold(i);
         }

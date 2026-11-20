@@ -141,6 +141,9 @@ extern v1_record: map[u64][bytes32] u256;
 invariant active_slots: sum(v_live) == active_count;
 invariant active_bound: active_count <= validator_count;
 invariant count_bound: validator_count <= 18446744073709551615;
+// Step invariants (docs/PROPERTIES.md): hold across every op.
+invariant count_mono: old(validator_count) <= validator_count;
+invariant init_once: is_init when old(is_init);
 
 // Genesis: the node calls initialize(owner) (fully initialized; no checks, as
 // there). It writes the whole config (Config::new): the migration counters

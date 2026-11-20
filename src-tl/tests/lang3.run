@@ -54,3 +54,9 @@ check tests/lang3/prop_read.tl => tests/golden-tl/lang3/prop_read.out
 !1 check tests/lang3/prop_read_short.tl => tests/golden-tl/lang3/prop_read_short.out
 !1 check tests/lang3/prop_read_skip.tl => tests/golden-tl/lang3/prop_read_skip.out
 !1 check tests/lang3/prop_read_extern.tl => tests/golden-tl/lang3/prop_read_extern.out
+# Step invariants: invariant N: C with old() (and 'when P', the pre-state)
+# holds across every op, not at genesis.
+check tests/lang3/prop_step.tl => tests/golden-tl/lang3/prop_step.out
+!1 check tests/lang3/prop_step_reset.tl => tests/golden-tl/lang3/prop_step_reset.out
+!1 check tests/lang3/prop_step_scalar.tl => tests/golden-tl/lang3/prop_step_scalar.out
+!1 check tests/lang3/prop_step_once.tl => tests/golden-tl/lang3/prop_step_once.out

@@ -69,6 +69,8 @@ extern owner_may_send: bool;                         // policy subject is author
 
 invariant nonce_bound: nonce <= 18446744073709551615;
 invariant solvent: sum(balances) == escrowed;
+// Step invariants (docs/PROPERTIES.md): hold across every op.
+invariant nonce_mono: old(nonce) <= nonce;
 
 op store_blocked(key: bytes32, amount: u256, reason: u256, kind: u256) {
     require reason >= REASON_MIN && reason <= REASON_MAX && kind <= KIND_MAX else InvalidReceipt;
