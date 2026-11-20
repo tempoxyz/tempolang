@@ -35,7 +35,9 @@
 //          must be a name X under "if X != 0 {", "if X == 1 {" or
 //          "if X {", or after "if X == 0 { ... return/break/continue; }"
 //          with no assignment to X since (the validator returns 0 for
-//          invalid; inside the validator itself anything goes)
+//          invalid; inside the validator itself anything goes). A
+//          parameter of a sealed type is checked on entry, since every
+//          call had to pass a checked name.
 //
 // Two more forms: "unit NAME = f;" is a unit only f makes (115 anywhere
 // else), with no invalid value to rule out (no 116; arithmetic on it is
@@ -1222,6 +1224,12 @@ fn un_func(i: u64) -> u64 {
         un_bind(p, un_pu[q]);
         ses_bind(p, 0, 0);
         ses_param(p, un_pu[q], s);
+        // A sealed parameter is checked on entry: every call passes a
+        // name already ruled non-zero (116 at the call), so the callee
+        // need not test it again.
+        if un_sealed(un_pu[q]) {
+            un_chk[p] = 1;
+        }
         k = k + 1;
         if eat_p(P_COMMA) == 0 {
             want_p(P_RP);

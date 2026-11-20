@@ -572,7 +572,11 @@ that struct: `whole` for a whole-record write (the storable macro's store
 loads the word first before T4, keeping the bytes no field holds, and from
 T4 writes it from zero), so every write of one of the word's cells clears
 the pad from T4 (the generated put checks gas_tempo) and keeps it before; `kept` for field
-writes, which leave it. A packed word with bytes neither covers is exit 4
+writes, which leave it. A field write is Packable::store (storage/types/mod.rs),
+which loads the word before splicing the field in, so from T4 a metered write
+of a kept word's cell loads it again (an np_sload of the warm slot) before the
+flush stores it; before T4 the flush's np_group_load is that load (pad_whole
+pins the counts). A packed word with bytes neither covers is exit 4
 at its cell's line, so no program can leave the write mode implied. Past
 bugs it rejects (tests/gen0):
 
@@ -887,7 +891,11 @@ p(x);`, p non-zero when x is valid) a plain argument must be a name X under
 `if p(X) {` (or `!= 0`, `== 1`) or after `if p(X) == 0 { ...; return ...;
 }` (also `if p(X) == 0 || p(Y) == 0 { ...; return ...; }`, proving both)
 with no assignment to X since, else 116; a parameter of type N passes on
-as its caller proved it. Struct
+as its caller proved it. A
+parameter of a sealed type counts as checked on entry, since every call
+had to pass a checked name, so a callee passes it on without testing it
+again; an assignment to it drops that (ok_sealed_param,
+reject_sealed_param_reassigned). Struct
 fields are not tracked yet (the tree has one struct; node records are
 `pv`/`fld` arrays, typed at their accessors). The pass runs from
 `sf_passes` (below) in every function, checked, `@trusted` or `@legacy`
