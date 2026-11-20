@@ -335,6 +335,13 @@ impl Harness for Keychain {
                     "invalid_allow_any_with_scopes" => tl_bool(self.restrict.1),
                     "block_timestamp" => u(self.now),
                     "pre_t2" => tl_bool(!FORK.is_t2()),
+                    "pre_t3" => tl_bool(!FORK.is_t3()),
+                    // update_spending_limit's witness source: its limit_key
+                    // argument is spending_limit_key(sender, key_id) already
+                    "limit_key_of" => match (opw.get(1), opw.get(2)) {
+                        (Some(s), Some(k)) if op == "update_spending_limit" => limit_key(crate::full::tl_to_addr(*s), crate::full::tl_to_addr(*k)),
+                        _ => TlU256::ZERO,
+                    },
                     "pre_t6" => tl_bool(!FORK.is_t6()),
                     "pre_t14" => tl_bool(!FORK.is_t14()),
                     other => panic!("no reference source for account_keychain.tl extern {other}"),

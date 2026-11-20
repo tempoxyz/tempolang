@@ -94,6 +94,20 @@ fn np_kc_host(a: u64) -> u64 {
     return NP_OK;
 }
 
+// updateSpendingLimit's inputs: the block timestamp and limit_key_of,
+// spending_limit_key(sender, key_id) = keccak256(sender || key_id), from
+// the call's arguments at a (sender, key_id, ...: words).
+fn np_kc_host_limit(a: u64) -> u64 {
+    tlg_account_keychain_in_block_timestamp = kc_now();
+    let p = np_pb(57);
+    w_to_be(p, 0, a);
+    w_to_be(p + 32, 0, a + 32);
+    hd_copy(p + 64, p + 12, 20);
+    hd_copy(p + 84, p + 44, 20);
+    keccak256(p + 64, 40, bufaddr(tlg_account_keychain_in_limit_key_of));
+    return NP_OK;
+}
+
 // The generated module's retired_root[k0] (k0 an address word): np_flag set
 // when the root key of k0 is retired (np_retired_root, metered).
 fn np_kc_retired_root(k0: u64) -> u64 {
@@ -239,69 +253,6 @@ fn kc_active(acct20: u64, key20: u64, ks32: u64, v32: u64) -> u64 {
 }
 
 
-// update_spending_limit(msg_sender, keyId, token, newLimit).
-fn kc_update_limit(caller20: u64, key20: u64, tok20: u64, lim32: u64) -> u64 {
-    let r = kc_admin_caller(caller20);
-    if r != NP_OK {
-        return r;
-    }
-    let ks: Packed = kc_w(3);
-    let v = kc_w(5);
-    r = kc_active(caller20, key20, ks, v);
-    if r != NP_OK {
-        return r;
-    }
-    if load8(v + 20) != 0 && gas_tempo < Fork.T14 {
-        return np_rev(KC_E_BAD_KEY_ID);
-    }
-    if load8(v + 22) == 0 {
-        store8(v + 22, 1);
-        r = kc_put_group(ks, v);
-        if r != NP_OK {
-            return r;
-        }
-    }
-    let ls = kc_w(6);
-    kc_limit_slot(caller20, key20, tok20, ls);
-    if gas_tempo >= Fork.T3 {
-        let l0 = kc_w(7);
-        r = np_sload(np_a_kc, ls, l0);
-        if r != NP_OK {
-            return r;
-        }
-        let ls1: Packed = kc_w(8);
-        kc_add(ls1, ls, 1);
-        let l1 = kc_w(9);
-        r = np_sload(np_a_kc, ls1, l1);
-        if r != NP_OK {
-            return r;
-        }
-        if hd_iszero(lim32, 16) == 0 {
-            return np_rev(KC_E_BAD_LIMIT);      // t3_spending_limit_cap
-        }
-        r = np_sstore(np_a_kc, ls, lim32);
-        if r != NP_OK {
-            return r;
-        }
-        hd_copy(l1 + 16, lim32 + 16, 16);
-        r = kc_put_group(ls1, l1);
-    } else {
-        r = np_sstore(np_a_kc, ls, lim32);
-    }
-    if r != NP_OK {
-        return r;
-    }
-    // SpendingLimitUpdated(account, publicKey, token indexed; newLimit)
-    let tp = kc_w(10);
-    hd_copy(tp, kc_t_limit, 32);
-    hd_zero(tp + 32, 96);
-    hd_copy(tp + 44, caller20, 20);
-    hd_copy(tp + 76, key20, 20);
-    hd_copy(tp + 108, tok20, 20);
-    r = np_emit(np_a_kc, 4, tp, lim32, 32);
-    np_out_len = 0;
-    return r;
-}
 
 // key_authorization_witnesses[account][witness] slot into out32.
 fn kc_wit_slot(acct20: u64, wit32: u64, out32: u64) -> u64 {
@@ -879,17 +830,6 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             return r;
         }
         return kc_authorize(caller20, np_arg_addr(inp, 0), sigty, expiry, enforce, is_admin);
-    }
-    if sel == 0xcbbb4480 {
-        // updateSpendingLimit(address keyId, address token, uint256 newLimit)
-        if np_need(n, 3) == 0 {
-            return np_rev_empty();
-        }
-        r = np_mut();
-        if r != NP_OK {
-            return r;
-        }
-        return kc_update_limit(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1), np_arg(inp, 2));
     }
     if sel == 0xb07fbc1a {
         // getTransactionKey()

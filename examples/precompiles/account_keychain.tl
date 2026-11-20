@@ -106,11 +106,17 @@ extern invalid_allow_any_with_scopes: bool;
 // validate_call_scope for a scope on this target.
 extern scope_invalid: map[address] bool;
 extern block_timestamp: u256;
+// spending_limit_key(sender, key_id): keccak256(sender || key_id), the
+// spending_limits and key_scopes row (the host's, from the call's
+// arguments; the abi's witness for limit_key).
+extern limit_key_of: bytes32;
 // The forks ensure_admin_caller reads: before T2 tx_origin is not checked,
 // before T6 a nonzero transaction_key is never an admin, and before T14 an
 // active access key with is_admin set is one (load_active_key clears
 // is_admin from T14, after reading the key).
 extern pre_t2: bool;
+// Before T3 updateSpendingLimit writes the remaining amount alone.
+extern pre_t3: bool;
 extern pre_t6: bool;
 extern pre_t14: bool;
 
@@ -279,7 +285,7 @@ op revoke_key(sender: address, key_id: address) {
     key_admin[sender][key_id] = false;
 }
 
-op update_spending_limit(sender: address, key_id: address, limit_key: bytes32, token: address, new_limit: u256) {
+op update_spending_limit(sender: address, key_id: address, limit_key: bytes32, token: address, new_limit: u256) rollback {
     if transaction_key != 0 {
         require !pre_t6 else UnauthorizedCaller;
         // is_admin_key: the caller's own unretired root, else an active
@@ -295,13 +301,36 @@ op update_spending_limit(sender: address, key_id: address, limit_key: bytes32, t
     } else {
         require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
     }
+    // load_active_key: the key read again (after the admin check), then
+    // revoked, not found, expired; is_admin is an InvalidKeyId before T14
+    // and cleared from T14, so the record written back drops it then.
+    let expiry = key_expiry[sender][key_id];
     require !key_revoked[sender][key_id] else KeyAlreadyRevoked;
-    require key_expiry[sender][key_id] != 0 else KeyNotFound;
-    require block_timestamp < key_expiry[sender][key_id] else KeyExpired;
-    require new_limit <= max_u128 else InvalidSpendingLimit;
-    key_enforce[sender][key_id] = true;
-    limit_remaining[limit_key][token] = new_limit;
-    limit_max[limit_key][token] = new_limit;
+    require expiry != 0 else KeyNotFound;
+    require block_timestamp < expiry else KeyExpired;
+    if pre_t14 {
+        require !key_admin[sender][key_id] else InvalidKeyId;
+    }
+    if !key_enforce[sender][key_id] {
+        key_enforce[sender][key_id] = true;
+        if pre_t14 {
+        } else {
+            key_admin[sender][key_id] = false;
+        }
+    }
+    if pre_t3 {
+        // the remaining amount alone, as stored, any width
+        limit_remaining[limit_key][token] = new_limit;
+    } else {
+        // the whole SpendingLimitState read, then t3_spending_limit_cap,
+        // after the key's write (rollback: a revert undoes it, its gas
+        // spent, as the reference's journal does)
+        let old_remaining = limit_remaining[limit_key][token];
+        let old_max = limit_max[limit_key][token];
+        require new_limit <= max_u128 else InvalidSpendingLimit;
+        limit_remaining[limit_key][token] = new_limit;
+        limit_max[limit_key][token] = new_limit;
+    }
 }
 
 op set_allowed_calls(sender: address, key_id: address, limit_key: bytes32, target: address) {
@@ -513,7 +542,9 @@ node input invalid_duplicate_tokens;
 node input invalid_allow_any_with_scopes;
 node input scope_invalid;
 node input block_timestamp;
+node input limit_key_of;
 node fork_before pre_t2 = T2;
+node fork_before pre_t3 = T3;
 node fork_before pre_t6 = T6;
 node fork_before pre_t14 = T14;
 // revokeKey reads the key again after the admin check (load_active_key,
@@ -526,12 +557,14 @@ node fresh authorize_key key_expiry;
 node fresh authorize_key_with_witness key_expiry;
 node fresh remove_allowed_calls key_revoked;
 node fresh set_allowed_calls key_revoked;
-node fresh update_spending_limit key_revoked;
+node fresh update_spending_limit key_expiry;
 node event revoke_key = 0x14ce4f0c8c12936436b733974fb13d10fc13e8c41c06dc8e19d82001c93d7989 (sender, key_id);
+node event update_spending_limit = 0x2ed96330c6ac81a9996d367bd5d4a227c02b9b3ca4c2b077cb943abc6342d00d (sender, key_id, token) new_limit;
 node event burn_key_authorization_witness = 0x90c05384a0773712c636a71fde10916abfd2af82c26066b33f082119b47786c2 (sender, witness);
 node abi_group PA_KC else np_kc_rest;
 node abi revoke_key = 0x5ae7ab32 caller sender mut host np_kc_host;
 node abi burn_key_authorization_witness = 0xcff31c46 caller sender mut host np_kc_host since T5;
+node abi update_spending_limit = 0xcbbb4480 caller sender witness limit_key = limit_key_of mut host np_kc_host_limit;
 node revert UnauthorizedCaller = 0x5c427cd9;
 node revert KeyNotFound = 0x5f3f479c;
 node revert KeyAlreadyExists = 0xaa1ba2f8;
