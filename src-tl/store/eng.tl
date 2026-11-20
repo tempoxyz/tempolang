@@ -449,16 +449,11 @@ const ENG_MBN = 264;
     return 0;
 }
 
-@trusted("st_keccak256 (@legacy mpt.tl) reads src's n bytes and writes dst's 32") @span(src, n, dst, 32) fn eng_keccak(src: u64, n: u64, dst: u64) -> u64 {
-    st_keccak256(src, n, dst);
-    return 0;
-}
-
-@trusted("mpt_wrap (@legacy mpt.tl) reads p's pl bytes and writes rlp_hlen(pl) + pl bytes at out, checked against ENG_ENCN; halts otherwise") @span(out, ENG_ENCN, p, pl) fn eng_wrap(out: u64, p: u64, pl: u64) -> u64 {
+@span(out, ENG_ENCN, p, pl) fn eng_wrap(out: u64, p: u64, pl: u64) -> u64 {
     if pl > ENG_ENCN || rlp_hlen(pl) + pl > ENG_ENCN {
         eng_halt(ENG_HALT);
     }
-    return mpt_wrap(out, p, pl);
+    return mpt_wrap_s(out, ENG_ENCN, 0, p, pl);
 }
 
 @trusted("kv_mix (@legacy kv.tl): a pure 64-bit mix") fn eng_mix(h: u64) -> u64 {
@@ -567,7 +562,7 @@ fn eng_init() -> u64 {
     store8(eng_mkeyp() + 31, 1);
     let b = eng_bufp();
     store8(b, 0x80);
-    eng_keccak(b, 1, eng_erootp());
+    st_keccak256(b, 1, eng_erootp());
     if eng_cfg_disk == 0 {
         eng_cfg_disk = 4096 * ENG_MIB;
     }
@@ -800,7 +795,7 @@ fn eng_reset() -> u64 {
 @span(addr, 20) fn eng_touch(addr: u64) -> u64 {
     let hk = eng_hkp();
     let ht = eng_htp();
-    eng_keccak(addr, 20, hk);
+    st_keccak256(addr, 20, hk);
     let j = load64(hk) & (ENG_HCAP - 1);
     // linear probing over ENG_HCAP slots, at most ENG_ACAP of them used:
     // an empty slot always comes within ENG_HCAP probes
@@ -884,7 +879,7 @@ fn eng_reset() -> u64 {
     }
     let s = eng_se(eng_ns);
     eng_ns = eng_ns + 1;
-    eng_keccak(slot, 32, s + S_HS);
+    st_keccak256(slot, 32, s + S_HS);
     eng_cp(s + S_RAW, slot, 32);
     eng_cp(s + S_VAL, val, 32);
     store64(s + S_VADDR, s + S_ENC);
@@ -1167,7 +1162,7 @@ fn eng_compute() -> u64 {
     let k = eng_bufp() + 2048;
     eng_cp(k, ch, 32);
     eng_wbe8(k + 32, i);
-    eng_keccak(k, 40, dst);
+    st_keccak256(k, 40, dst);
     return 0;
 }
 
@@ -1391,7 +1386,7 @@ fn eng_block() -> u64 {
 // storage root, code-hash-or-zero: 136 bytes); 1, or 0 when absent.
 @span(addr, 20, dst, 136) fn eng_account(addr: u64, dst: u64) -> u64 {
     let hk = eng_hkp();
-    eng_keccak(addr, 20, hk);
+    st_keccak256(addr, 20, hk);
     let b = eng_bufp();
     let r = eng_kv_get(1, hk, 32, b);
     if r == 0 {
@@ -1411,8 +1406,8 @@ fn eng_block() -> u64 {
 
 @span(addr, 20, slot, 32, out, 32) fn eng_slot(addr: u64, slot: u64, out: u64) -> u64 {
     let k = eng_keyp();
-    eng_keccak(addr, 20, k);
-    eng_keccak(slot, 32, k + 32);
+    st_keccak256(addr, 20, k);
+    st_keccak256(slot, 32, k + 32);
     let b = eng_bufp();
     if eng_kv_get(2, k, 64, b) == 33 {
         eng_cp(out, b, 32);
@@ -1465,7 +1460,7 @@ fn eng_block() -> u64 {
 
 @span(addr, 20) fn eng_slots_iter(addr: u64) -> u64 {
     let ik = eng_itkp();
-    eng_keccak(addr, 20, ik);
+    st_keccak256(addr, 20, ik);
     eng_z(ik + 32, 32);
     eng_it_on = 1;
     eng_it_first = 1;
@@ -1733,7 +1728,7 @@ fn eng_bulk_tick() -> u64 {
         return 12;
     }
     let hk = eng_hkp();
-    eng_keccak(addr, 20, hk);
+    st_keccak256(addr, 20, hk);
     let r = eng_bufp();
     eng_cp(r, addr, 20);
     store64(r + 20, nonce);
@@ -1763,8 +1758,8 @@ fn eng_bulk_tick() -> u64 {
         return 0;
     }
     let k = eng_keyp();
-    eng_keccak(addr, 20, k);
-    eng_keccak(slot, 32, k + 32);
+    st_keccak256(addr, 20, k);
+    st_keccak256(slot, 32, k + 32);
     let v = eng_bufp();
     eng_cp(v, val, 32);
     eng_cp(v + 32, slot, 32);

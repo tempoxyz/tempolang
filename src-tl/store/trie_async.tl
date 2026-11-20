@@ -890,7 +890,7 @@ fn pv_wait_all(off: u64, want: u64) -> u64 {
     store8(p, 0x80);
     p = p + 1;
     let enc = pv_scr + 1024;
-    let l = mpt_wrap(enc, pay, p - pay);
+    let l = mpt_wrap_s(enc, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
     st_keccak256(enc, l, out);
     if cnt < 2 {
         return 1;
@@ -1117,7 +1117,7 @@ const PV_BAMB = 4294967295;
     p = p + rlp_put_bytes_s(pay, 192, p - pay, sroot, 32);
     p = p + rlp_put_bytes_s(pay, 192, p - pay, a + ST_A_CH, 32);
     p = p + st_put_ext(p, a + ST_A_CC);
-    return mpt_wrap(acc, pay, p - pay);
+    return mpt_wrap_s(acc, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
 }
 
 // Phase A, the part that needs no other process: this process's dirty

@@ -160,7 +160,7 @@ fn sd_leaf(k: u64, nonce: u64, bal: u64, code: u64) -> u64 {
         p = p + rlp_put_bytes_s(pay, 1024, p - pay, sd_ech, 32);
     }
     let v = sd_buf + 3072;
-    let l = mpt_wrap(v, pay, p - pay);
+    let l = mpt_wrap_s(v, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
     wt_hkey(sd_a(k), 20, sd_key);
     sd_atrie = wt_put(sd_atrie, sd_key, 64, 0, v, l);
     sd_strie = 0;

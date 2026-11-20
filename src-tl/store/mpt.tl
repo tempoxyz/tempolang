@@ -572,12 +572,6 @@ fn mpt_nib(e: u64, i: u64) -> u64 {
     return h + pl;
 }
 
-// mpt_wrap_s for callers that pass a bare out: out holds the list (its
-// header and pl bytes), so that is its span.
-@trusted("out holds the list, its header and pl bytes (callers size it so), the span mpt_wrap_s is given") @span(p, pl) fn mpt_wrap(out: u64, p: u64, pl: u64) -> u64 {
-    return mpt_wrap_s(out, rlp_hlen(pl) + pl, 0, p, pl);
-}
-
 // mpt_leaves' reference and depth of sorted entry i.
 @span(return, 40) fn mpt_lcr(i: u64) -> u64 {
     let k = mpt_lk;
