@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# tests/store/datadir.sh: tempolang datadir v1 (Store Format 2): the datadir
+# tool (src-tl/store/datadir.tl over the eng_* API, built by
+# scripts/harness/build-datadir.sh), scripts/harness/tl-datadir and
+# node/store_load.tl, on the TEST-ONLY engine stub
+# (src-tl/store/drivers/eng_mem_stub.tl) until src-tl/store/eng.tl lands.
+#
+# Roots are checked against drivers/node_state_full.tl (the node's own state
+# stack) fed with tests/store/datadir_oracle.py's model of what Rust tempo
+# holds (RUST_SEMANTICS.md): genesis U dump non-zero entries, the larger
+# value on a repeated key, regenesis replacing synced accounts whole.
+# db-state is checked byte for byte against the worked example in
+# RUST_SEMANTICS.md 5 (ValidatorConfigV2 of the dev genesis).
+#
+# Usage: bash tests/store/datadir.sh        (about 10 s; 1 core)
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+REPO=$(pwd)
+W=$(mktemp -d)
+trap 'rm -rf "$W"' EXIT
+PASS=0
+FAIL=0
+ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
+bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
+eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2' want '$3'"; fi; }
+
+# ---- builds ----
+TOOL=$W/datadir_tool
+nice sh scripts/harness/build-datadir.sh "$TOOL"
+nice sh tests/store/build_store_load.sh "$W/nsl"
+build_oracle() {
+  local S=src-tl TLC=tests/store/tlc
+  export STATE_FILES=full
+  # shellcheck disable=SC1091
+  . "$S/node/sources.sh" > /dev/null
+  local TD; TD=$(mktemp -d -p "$W")
+  echo 'fn sf_exec_full() -> u64 { return 0; }' > "$TD/sf_exec.tl"
+  # shellcheck disable=SC2154
+  local SF; SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| [^ ]*/sf_exec.tl | $TD/sf_exec.tl |")
+  # shellcheck disable=SC2086
+  nice "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl \
+    $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/store/mpt.tl $S/store/state_root.tl $SF \
+    $S/node/state_full.tl $S/drivers/node_state_full.tl -o "$W/sf"
+}
+build_oracle
+oroot() { "$W/sf" 0 < "$1" | sed -n 's/.*genesis_root=\([0-9a-f]*\).*/0x\1/p' | head -1; }
+troot() { sed -n 's/.* root=\(0x[0-9a-f]*\).*/\1/p' | head -1; }
+tkv() { tr ' ' '\n' | sed -n "s/^$1=//p" | head -1; }
+model() { python3 -I "$REPO/tests/store/datadir_oracle.py" "$@"; }
+gen() { python3 -I "$REPO/tests/store/temposb_gen.py" "$@"; }
+
+G=tests/store/vectors/tempo_dev.json
+sh src-tl/node/genesis.sh "$G" - > "$W/g.lines"
+VEC=$(awk '$1 == "tempo_dev" { print $2 }' tests/store/vectors/state_roots.txt)
+P0=0x20c0000000000000000000000000000000000000
+P1=0x20c0000000000000000000000000000000000001
+FE=0xfeec000000000000000000000000000000000000
+VC2=0xcccccccc00000000000000000000000000000001
+NOSTOR=0x4e4f4e4345000000000000000000000000000000  # nonce precompile: code, no genesis storage
+
+# ---- init ----
+eq "alloc-root of the dev genesis = vector" "$("$TOOL" alloc-root < "$W/g.lines")" "$VEC"
+OUT=$("$TOOL" init "$W/a.kv" < "$W/g.lines")
+eq "init root = vector" "$(echo "$OUT" | troot)" "$VEC"
+eq "init alloc_root = vector" "$(echo "$OUT" | tkv alloc_root)" "$VEC"
+eq "init accounts" "$(echo "$OUT" | tkv accounts)" "$(grep -c '^A' "$W/g.lines")"
+"$TOOL" dump-lines "$W/a.kv" > "$W/a.lines"
+eq "init: dump-lines root (node_state_full) = vector" "$(oroot "$W/a.lines")" "$VEC"
+eq "init: store_load root" "$("$W/nsl" "$W/a.kv" | tkv node_root)" "$VEC"
+
+# ---- a small synthetic dump ----
+# random slots over three genesis tokens/precompiles, two blocks each, zero
+# values and repeated keys inside the dump; then collisions with genesis
+# slots of P0 (one larger, one smaller, one zero) and a block for a genesis
+# account without storage.
+gen "$W/d1.bin" "$P0,$P1,$FE" 1500 --blocks-per-addr 2 --seed 7 --zero-every 7 --dup-every 11
+mapfile -t GS < <(grep "^S $P0 " "$W/g.lines" | awk '$4 !~ /^0+$/ { print $3 }' | head -3)
+python3 -I - "$W/d1.bin" "$P0" "${GS[0]}" "${GS[1]}" "${GS[2]}" "$NOSTOR" <<'EOF'
+import struct, sys
+out, p0, s0, s1, s2, ns = sys.argv[1:]
+def blk(addr, pairs):
+    b = b"TEMPOSB\0" + struct.pack(">HH", 1, 0) + bytes.fromhex(addr[2:]) + struct.pack(">Q", len(pairs))
+    return b + b"".join(bytes.fromhex(s) + v.to_bytes(32, "big") for s, v in pairs)
+with open(out, "ab") as f:
+    f.write(blk(p0, [(s0, (1 << 256) - 1), (s1, 1), (s2, 0)]))
+    f.write(blk(ns, [("00" * 31 + "07", 0x1234), ("00" * 31 + "08", 0)]))
+EOF
+model "$W/g.lines" --dump "$W/d1.bin" > "$W/m1.lines"
+M1=$(oroot "$W/m1.lines")
+NZ=$(python3 -I -c '
+import sys
+d=open(sys.argv[1],"rb").read(); i=0; n=0
+while i < len(d):
+    k=int.from_bytes(d[i+32:i+40],"big"); i+=40
+    for j in range(k):
+        n += d[i+64*j+32:i+64*j+64] != bytes(32)
+    i+=64*k
+print(n)' "$W/d1.bin")
+OUT=$("$TOOL" import "$W/a.kv" "$W/d1.bin" < "$W/g.lines")
+echo "$OUT"
+eq "import root = model root (node_state_full)" "$(echo "$OUT" | troot)" "$M1"
+eq "import alloc_root = vector" "$(echo "$OUT" | tkv alloc_root)" "$VEC"
+eq "import entries = non-zero dump entries" "$(echo "$OUT" | tkv entries)" "$NZ"
+eq "import genesis_collisions" "$(echo "$OUT" | tkv genesis_collisions)" 2
+"$TOOL" dump-lines "$W/a.kv" > "$W/b.lines"
+eq "import: dump-lines root (node_state_full)" "$(oroot "$W/b.lines")" "$M1"
+OUT=$("$W/nsl" "$W/a.kv")
+eq "import: store_load node root" "$(echo "$OUT" | tkv node_root)" "$M1"
+eq "import: store_load slots = model slots" "$(echo "$OUT" | tkv slots)" "$(grep -c '^S' "$W/m1.lines")"
+eq "collision: genesis slot takes the larger dump value" \
+  "$("$TOOL" slots "$W/a.kv" "$P0" | awk -v s="${GS[0]}" '$3 == s { print $4 }')" "$(printf 'f%.0s' $(seq 64))"
+eq "collision: genesis value kept over a smaller dump value" \
+  "$("$TOOL" slots "$W/a.kv" "$P0" | awk -v s="${GS[1]}" '$3 == s { print $4 }')" \
+  "$(awk -v a="$P0" -v s="${GS[1]}" '$1 == "S" && $2 == a && $3 == s { print $4 }' "$W/g.lines")"
+eq "meta" "$("$TOOL" meta "$W/a.kv" | tkv entries)/$("$TOOL" meta "$W/a.kv" | tkv flags)/$("$TOOL" meta "$W/a.kv" | tkv format)" "$NZ/1/2"
+eq "get-account = genesis A line" "$("$TOOL" get-account "$W/a.kv" "$P1" | awk '{ print $2, $4 }')" \
+  "$(grep "^A $P1 " "$W/g.lines" | awk '{ print $2, $4 }')"
+
+# ---- db-state (reth JSON) ----
+cat > "$W/vc2.json" <<'EOF'
+{
+  "account": {
+    "balance": "0",
+    "code_hash": "0x309b8896ee4c1ff7ec1966155373dee42663b6b40c3fedc70ba501684848d2a3",
+    "nonce": 0
+  },
+  "address": "0xCcCCCCcC00000000000000000000000000000001",
+  "block": null,
+  "storage": [
+    {
+      "key": "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563",
+      "value": "0x000000000000000000000001f39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    }
+  ]
+}
+EOF
+cat > "$W/absent.json" <<'EOF'
+{
+  "account": null,
+  "address": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+  "block": null,
+  "storage": []
+}
+EOF
+if "$TOOL" db-state "$W/a.kv" "$VC2" 144 | cmp -s - "$W/vc2.json"; then ok "db-state ValidatorConfigV2 byte for byte"; else bad "db-state ValidatorConfigV2"; fi
+if "$TOOL" db-state "$W/a.kv" 0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed | cmp -s - "$W/absent.json"; then ok "db-state absent account, EIP-55"; else bad "db-state absent account"; fi
+J=$("$TOOL" db-state "$W/a.kv" "$FE" 5)
+eq "db-state --limit 5" "$(echo "$J" | jq '.storage | length')" 5
+eq "db-state keys in hashed order" "$(echo "$J" | jq -r '.storage[].key' | sort -c && echo sorted)" sorted
+eq "db-state --limit 0 gives one entry (reth's check after push)" "$("$TOOL" db-state "$W/a.kv" "$FE" 0 | jq '.storage | length')" 1
+
+# ---- dump errors: exit 3, store untouched ----
+R0=$("$TOOL" meta "$W/a.kv" | troot)
+dump_err() {
+  local name=$1 file=$2 rc=0
+  "$TOOL" import "$W/a.kv" "$file" < "$W/g.lines" > /dev/null 2> "$W/err" || rc=$?
+  if [ "$rc" = 3 ] && [ "$("$TOOL" meta "$W/a.kv" | troot)" = "$R0" ]; then
+    ok "rejects $name ($(sed 's/^tl-datadir: //' "$W/err"))"
+  else
+    bad "rejects $name: rc=$rc $(cat "$W/err")"
+  fi
+}
+hdr() { python3 -I -c '
+import struct, sys
+m, ver, fl, addr, n, body = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], int(sys.argv[5]), int(sys.argv[6])
+sys.stdout.buffer.write(m.encode() + b"\0" * (8 - len(m)) + struct.pack(">HH", ver, fl) + bytes.fromhex(addr[2:]) + struct.pack(">Q", n) + b"\x11" * body)' "$@"; }
+: > "$W/e_empty.bin"; dump_err "an empty dump" "$W/e_empty.bin"
+hdr TEMPOSX 1 0 "$P0" 1 64 > "$W/e1.bin"; dump_err "bad magic" "$W/e1.bin"
+hdr TEMPOSB 2 0 "$P0" 1 64 > "$W/e2.bin"; dump_err "version 2" "$W/e2.bin"
+hdr TEMPOSB 1 1 "$P0" 1 64 > "$W/e3.bin"; dump_err "flags 1" "$W/e3.bin"
+hdr TEMPOSB 1 0 "$P0" 0 0 > "$W/e4.bin"; dump_err "an empty block" "$W/e4.bin"
+hdr TEMPOSB 1 0 "$P0" 2 100 > "$W/e5.bin"; dump_err "a truncated entry" "$W/e5.bin"
+{ cat "$W/d1.bin"; head -c 39 "$W/e1.bin"; } > "$W/e6.bin"; dump_err "a truncated header" "$W/e6.bin"
+hdr TEMPOSB 1 0 0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed 1 64 > "$W/e7.bin"; dump_err "an address missing from genesis" "$W/e7.bin"
+
+# ---- tl-datadir, harness argv ----
+export TL_DATADIR_TOOL=$TOOL
+D=$W/datadir
+H=scripts/harness/tl-datadir
+eq "store-format" "$($H store-format)" 2
+$H init --chain "$G" --datadir "$D" > /dev/null
+$H init-from-binary-dump --chain "$G" --datadir "$D" "$W/d1.bin" > "$W/imp.out"
+eq "tl-datadir import root" "$(troot < "$W/imp.out")" "$M1"
+eq "FORMAT" "$(cat "$D/tempolang/FORMAT")" 2
+eq "import.json root" "$(jq -r .root "$D/tempolang/import.json")" "$M1"
+if $H db-state -q db --datadir "$D" --chain "$G" state --format json --limit 144 "$VC2" | cmp -s - "$W/vc2.json"; then
+  ok "tl-datadir db-state with the harness argv"; else bad "tl-datadir db-state with the harness argv"; fi
+$H node-input --datadir "$D" > "$W/ni"
+eq "node-input ends with F <state.kv>" "$(tail -1 "$W/ni")" "F $D/tempolang/state.kv"
+eq "node-input genesis lines" "$(head -n -1 "$W/ni" | md5sum)" "$(md5sum < "$W/g.lines")"
+G9=$W/other.json
+jq '.config.chainId = 99' "$G" > "$G9"
+rc=0; $H init --chain "$G9" --datadir "$D" 2> /dev/null || rc=$?
+eq "init refuses a different genesis" "$rc" 2
+
+# ---- regenesis ----
+G2=$W/g2.json
+jq --arg vc "$VC2" --arg p0 "$P0" '
+  .alloc[$vc].balance = "0x5" |
+  .alloc[$vc].storage["0x0000000000000000000000000000000000000000000000000000000000000001"] = "0x0000000000000000000000000000000000000000000000000000000000000004" |
+  .alloc[$p0].storage = {"0x0000000000000000000000000000000000000000000000000000000000000009": "0x00000000000000000000000000000000000000000000000000000000000000aa",
+                         "0x000000000000000000000000000000000000000000000000000000000000000a": "0x0000000000000000000000000000000000000000000000000000000000000000"}' "$G" > "$G2"
+sh src-tl/node/genesis.sh "$G2" - > "$W/g2.lines"
+model "$W/g.lines" --dump "$W/d1.bin" --regenesis "$W/g2.lines" "$VC2" "$P0" > "$W/m2.lines"
+M2=$(oroot "$W/m2.lines")
+OUT=$($H regenesis --chain "$G2" --datadir "$D" --sync-validator-config-v2 --sync-genesis-account "$P0,$VC2" 2> "$W/rg.err")
+eq "regenesis root = model root" "$(echo "$OUT" | troot)" "$M2"
+eq "regenesis synced 2 accounts (sorted, deduplicated)" "$(echo "$OUT" | tkv synced)" 2
+eq "regenesis alloc_root = new genesis root" "$(echo "$OUT" | tkv alloc_root)" "$("$TOOL" alloc-root < "$W/g2.lines")"
+if grep -q 'warning: synced account state root differs' "$W/rg.err"; then ok "regenesis warns on the bloated root"; else bad "regenesis warning missing"; fi
+eq "regenesis: P0's bloat replaced by the new genesis storage" "$("$TOOL" slots "$D/tempolang/state.kv" "$P0" | wc -l)" 1
+eq "regenesis: db-state VC2 slots" "$($H db-state -q db --datadir "$D" --chain "$G2" state --format json --limit 144 "$VC2" | jq '.storage | length')" 2
+eq "regenesis: genesis.json is the new genesis" "$(md5sum < "$D/tempolang/genesis.json")" "$(md5sum < "$G2")"
+eq "regenesis: store_load root" "$("$W/nsl" "$D/tempolang/state.kv" | tkv node_root)" "$M2"
+rc=0; $H regenesis --chain "$G2" --datadir "$D" --sync-genesis-account 0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed > /dev/null 2>&1 || rc=$?
+eq "regenesis refuses an account missing from the new alloc" "$rc" 3
+eq "  ... and leaves the store as it was" "$("$TOOL" meta "$D/tempolang/state.kv" | troot)" "$M2"
+
+# ---- put-lines ----
+printf 'S %s %064x %064x\nS %s %064x %064x\nA %s %064x 3 0x6001\nA %s %064x 1 0x\n' "$FE" 5 7 "$P1" 1 0 \
+  0x1111111111111111111111111111111111111111 9 0x2222222222222222222222222222222222222222 10 \
+  | sed '$a A 0x3333333333333333333333333333333333333333 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff 18446744073709551615 0x' \
+  | "$TOOL" put-lines "$W/a.kv" 1 > "$W/put.out"
+"$TOOL" dump-lines "$W/a.kv" > "$W/c.lines"
+eq "put-lines root = node_state_full over dump-lines" "$(troot < "$W/put.out")" "$(oroot "$W/c.lines")"
+eq "db-state code_hash null without code" "$("$TOOL" db-state "$W/a.kv" 0x2222222222222222222222222222222222222222 | jq -r '.account.code_hash')" null
+eq "db-state balance decimal, nonce number" "$("$TOOL" db-state "$W/a.kv" 0x1111111111111111111111111111111111111111 | jq -c '[.account.balance, .account.nonce]')" '["9",3]'
+eq "db-state U256::MAX balance, u64::MAX nonce" "$("$TOOL" db-state "$W/a.kv" 0x3333333333333333333333333333333333333333 | jq -r '.account.balance')/$("$TOOL" db-state "$W/a.kv" 0x3333333333333333333333333333333333333333 | grep -o '"nonce": [0-9]*')" \
+  '115792089237316195423570985008687907853269984665640564039457584007913129639935/"nonce": 18446744073709551615'
+
+# ---- SIGKILL during a bulk import ----
+gen "$W/d2.bin" "$P0,$FE" 120000 --seed 3
+model "$W/g.lines" --dump "$W/d2.bin" > "$W/m3.lines"
+M3=$(oroot "$W/m3.lines")
+"$TOOL" init "$W/k.kv" < "$W/g.lines" > /dev/null
+python3 -I - "$TOOL" "$W/k.kv" "$W/d2.bin" "$W/g.lines" <<'EOF'
+import os, signal, subprocess, sys, time
+t, kv, dump, lines = sys.argv[1:]
+p = subprocess.Popen([t, "import", kv, dump], stdin=open(lines), stdout=subprocess.DEVNULL)
+end = time.time() + 30
+while not os.path.exists(kv + ".bulk") and time.time() < end and p.poll() is None:
+    time.sleep(0.002)
+time.sleep(0.05)
+if p.poll() is None:
+    p.send_signal(signal.SIGKILL)
+p.wait()
+print("killed" if p.returncode == -9 else "finished %d" % p.returncode)
+EOF
+rc=0; "$TOOL" meta "$W/k.kv" > /dev/null 2> "$W/kerr" || rc=$?
+if [ "$rc" = 4 ] && grep -q 'incomplete import' "$W/kerr"; then ok "store after SIGKILL mid-import fails cleanly (incomplete import)"; else bad "after SIGKILL: rc=$rc $(cat "$W/kerr")"; fi
+eq "rerun import after SIGKILL" "$("$TOOL" import "$W/k.kv" "$W/d2.bin" < "$W/g.lines" | troot)" "$M3"
+
+echo "datadir: $PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]

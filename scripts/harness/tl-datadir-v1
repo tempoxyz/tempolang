@@ -1,0 +1,149 @@
+#!/bin/sh
+# tl-datadir: tempolang's datadir v1 (Store Format 2) entry point for the
+# benchmark harness front (scripts/harness/tempo). Design and contract:
+# DATADIR.md (thread a2afb516); Rust reference semantics: RUST_SEMANTICS.md.
+#
+#   tl-datadir store-format                               prints 2
+#   tl-datadir init --chain G --datadir D
+#   tl-datadir init-from-binary-dump --chain G --datadir D DUMP
+#   tl-datadir regenesis --chain G2 --datadir D [--sync-validator-config-v2]
+#       [--sync-genesis-account A[,B...]]...
+#   tl-datadir db-state [-q] [db] --datadir D [--chain G] [state] \
+#       [--format json] [--limit N] ADDR                  reth's JSON
+#   tl-datadir node-input --datadir D [--chain G]          genesis.sh lines of
+#       D/tempolang/genesis.json, then 'F D/tempolang/state.kv'
+# Harness args are taken verbatim, flags in any order.
+#
+# Layout under D/tempolang/: FORMAT ("2"), genesis.json (current genesis),
+# genesis.orig.json (the one init saw), state.kv (the store, through the
+# disk engine's eng_* API), import.json (what init-from-binary-dump did).
+#
+# The tool: $TL_DATADIR_TOOL, else target/datadir_tool, built on first use by
+# scripts/harness/build-datadir.sh.
+set -eu
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+FORMAT=2
+VC2=0xcccccccc00000000000000000000000000000001
+
+die() { echo "tl-datadir: $*" >&2; exit 2; }
+
+tool() {
+  T=${TL_DATADIR_TOOL:-$ROOT/target/datadir_tool}
+  if [ ! -x "$T" ]; then
+    sh "$ROOT/scripts/harness/build-datadir.sh" "$T" >&2
+  fi
+  "$T" "$@"
+}
+
+genesis_lines() { sh "$ROOT/src-tl/node/genesis.sh" "$1" -; }
+
+[ $# -ge 1 ] || die "usage: tl-datadir <init|init-from-binary-dump|regenesis|db-state|node-input|store-format> <args>"
+CMD=$1
+shift
+
+CHAIN= DATADIR= LIMIT=100 FMT=json SYNC_VC2=0 SYNC= POS=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --chain) [ $# -ge 2 ] || die "--chain needs a value"; CHAIN=$2; shift 2 ;;
+    --chain=*) CHAIN=${1#--chain=}; shift ;;
+    --datadir) [ $# -ge 2 ] || die "--datadir needs a value"; DATADIR=$2; shift 2 ;;
+    --datadir=*) DATADIR=${1#--datadir=}; shift ;;
+    --limit|-l) [ $# -ge 2 ] || die "--limit needs a value"; LIMIT=$2; shift 2 ;;
+    --limit=*) LIMIT=${1#--limit=}; shift ;;
+    --format|-f) [ $# -ge 2 ] || die "--format needs a value"; FMT=$2; shift 2 ;;
+    --format=*) FMT=${1#--format=}; shift ;;
+    --sync-validator-config-v2) SYNC_VC2=1; shift ;;
+    --sync-genesis-account) [ $# -ge 2 ] || die "--sync-genesis-account needs a value"; SYNC="$SYNC $(echo "$2" | tr ',' ' ')"; shift 2 ;;
+    --sync-genesis-account=*) SYNC="$SYNC $(echo "${1#--sync-genesis-account=}" | tr ',' ' ')"; shift ;;
+    --block|-b|--block=*) die "db-state: historical state (--block) is not supported" ;;
+    -q|--quiet) shift ;;
+    db|state) if [ "$CMD" = db-state ]; then shift; else POS="$POS $1"; shift; fi ;;
+    --*) die "unknown flag $1" ;;
+    *) POS="$POS $1"; shift ;;
+  esac
+done
+
+TL=
+if [ -n "$DATADIR" ]; then TL=$DATADIR/tempolang; fi
+need_datadir() { [ -n "$DATADIR" ] || die "$CMD: --datadir is required"; }
+need_chain() { [ -n "$CHAIN" ] || die "$CMD: --chain is required"; [ -f "$CHAIN" ] || die "$CMD: no genesis file $CHAIN"; }
+need_store() { [ -f "$TL/FORMAT" ] || die "$CMD: $DATADIR holds no tempolang datadir (run init)"; 
+  f=$(cat "$TL/FORMAT"); [ "$f" = "$FORMAT" ] || die "$CMD: $DATADIR is Store Format $f, this build reads $FORMAT"; }
+
+# an existing datadir must hold the same genesis (reth init's genesis-hash check)
+same_genesis_or_die() {
+  if [ -f "$TL/FORMAT" ] && ! cmp -s "$CHAIN" "$TL/genesis.json"; then
+    die "$CMD: $DATADIR was initialised with a different genesis ($TL/genesis.json)"
+  fi
+}
+
+case $CMD in
+  store-format)
+    echo "$FORMAT"
+    ;;
+
+  init)
+    need_datadir; need_chain
+    same_genesis_or_die
+    if [ -f "$TL/FORMAT" ]; then
+      echo "tl-datadir: $DATADIR already initialised with this genesis" >&2
+      exit 0
+    fi
+    mkdir -p "$TL"
+    rm -f "$TL/state.kv" "$TL/state.kv.tmp" "$TL/state.kv.bulk"
+    genesis_lines "$CHAIN" | tool init "$TL/state.kv"
+    cp "$CHAIN" "$TL/genesis.json.tmp" && mv "$TL/genesis.json.tmp" "$TL/genesis.json"
+    cp "$TL/genesis.json" "$TL/genesis.orig.json"
+    echo "$FORMAT" > "$TL/FORMAT.tmp" && mv "$TL/FORMAT.tmp" "$TL/FORMAT"
+    ;;
+
+  init-from-binary-dump)
+    need_datadir; need_chain
+    set -- $POS
+    [ $# -eq 1 ] || die "init-from-binary-dump: one dump path expected"
+    DUMP=$1
+    [ -f "$DUMP" ] || die "init-from-binary-dump: no dump file $DUMP"
+    same_genesis_or_die
+    mkdir -p "$TL"
+    OUT=$(genesis_lines "$CHAIN" | tool import "$TL/state.kv" "$DUMP")
+    echo "$OUT"
+    if [ ! -f "$TL/FORMAT" ]; then
+      cp "$CHAIN" "$TL/genesis.json.tmp" && mv "$TL/genesis.json.tmp" "$TL/genesis.json"
+      cp "$TL/genesis.json" "$TL/genesis.orig.json"
+      echo "$FORMAT" > "$TL/FORMAT.tmp" && mv "$TL/FORMAT.tmp" "$TL/FORMAT"
+    fi
+    L=$(echo "$OUT" | grep '^import ' | head -1)
+    kv() { echo "$L" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+    printf '{"dump":"%s","bytes":%s,"pairs":%s,"entries":%s,"seconds":%s,"peak_rss_kib":%s,"alloc_root":"%s","root":"%s"}\n' \
+      "$DUMP" "$(kv bytes)" "$(kv pairs)" "$(kv entries)" "$(kv seconds)" "$(kv peak_rss_kib)" \
+      "$(kv alloc_root)" "$(kv root)" > "$TL/import.json.tmp"
+    mv "$TL/import.json.tmp" "$TL/import.json"
+    ;;
+
+  regenesis)
+    need_datadir; need_chain; need_store
+    ADDRS=$SYNC
+    if [ "$SYNC_VC2" = 1 ]; then ADDRS="$ADDRS $VC2"; fi
+    # shellcheck disable=SC2086
+    genesis_lines "$CHAIN" | tool regenesis "$TL/state.kv" $ADDRS
+    cp "$CHAIN" "$TL/genesis.json.tmp" && mv "$TL/genesis.json.tmp" "$TL/genesis.json"
+    ;;
+
+  db-state)
+    need_datadir; need_store
+    [ "$FMT" = json ] || die "db-state: only --format json is supported"
+    set -- $POS
+    [ $# -eq 1 ] || die "db-state: one address expected"
+    tool db-state "$TL/state.kv" "$1" "$LIMIT"
+    ;;
+
+  node-input)
+    need_datadir; need_store
+    genesis_lines "$TL/genesis.json"
+    echo "F $TL/state.kv"
+    ;;
+
+  *)
+    die "unknown command $CMD"
+    ;;
+esac
