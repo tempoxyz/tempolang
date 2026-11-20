@@ -618,8 +618,9 @@ fn line_head(num: u64) -> u64 {
 // prints "deferred_root <num> ok|bad"; a bad one stops snapshots. Returns 1
 // when the state's root is checked (also when nothing was deferred).
 fn root_settle(num: u64) -> u64 {
-    if ta_on == 1 {
-        // the executor's tries are stale (D line): its verifier has the roots
+    if ta_on == 1 || ta_stale == 1 {
+        // the executor's tries are stale once a block shipped (D line), also
+        // after ta_finish: the verifier has the roots (#428)
         return 0;
     }
     if imp_root_deferred == 0 {
@@ -655,7 +656,8 @@ fn root_say(num: u64, ok: u64) -> u64 {
 // trie_async.tl ta_ship clears the dirty marks it ships), so its own root
 // of the state now is not the state's: the verifier's verdict on the last
 // block stands for it, and "deferred_root <num> bad" is printed only when
-// that block's state root was the verifier's bad one. Returns 1 when the
+// that block's state root was the verifier's bad one. root_settle then
+// refuses the stale tries itself (ta_stale), with no flag to clear here. Returns 1 when the
 // verifier found any bad block (exit 44).
 fn root_eof() -> u64 {
     let ta_was = ta_on;
@@ -694,7 +696,6 @@ fn root_eof() -> u64 {
         if imp_have_parent == 1 && imp_root_deferred == 1 && ta_bad == 1 && ta_first_bad == imp_p_number {
             root_say(imp_p_number, 0);
         }
-        imp_root_deferred = 0;
     }
     if imp_have_parent == 1 {
         root_settle(imp_p_number);
@@ -2263,11 +2264,10 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         if ta_on == 1 {
             ta_rq_root = po[fld(inner, I_RECEIPTS_ROOT)];
             ta_rq_bloom = po[fld(inner, I_BLOOM)];
+            ta_stale = 1;
             ta_ship(num, po[fld(inner, I_STATE_ROOT)]);
         }
-    } else if e > 100 && e < 107 {
-        e = e;
-    } else {
+    } else if e <= 100 || e >= 107 {
         state_abort();
     }
     imp_advance(0);

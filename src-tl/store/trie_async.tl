@@ -58,6 +58,10 @@ var ta_buf: u64;
 var ta_n: u64;
 var ta_shm: u64;              // shared page: checked, bad, first bad
 var ta_shipped: u64;
+// 1 once any block's dirty marks went to the verifier (set by the caller of
+// ta_ship): the executor's own tries are stale from then on, also after
+// ta_finish (#428); never cleared
+var ta_stale: u64;
 var ta_checked: u64;
 var ta_bad: u64;
 var ta_first_bad: u64;
