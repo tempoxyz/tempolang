@@ -69,7 +69,10 @@ awk 'f; /^ARGV$/ { f = 1 }' "$out/argv.raw" > "$out/argv"; [ -s "$out/argv" ] ||
 spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
 set --; while IFS= read -r a || [ -n "$a" ]; do set -- "$@" "$a"; done < "$out/argv"
 SB_DIR=$dd sb_start "$log" "$bin" "$@"
-stopped=0; trap '[ $stopped = 1 ] || sb_stop; rm -rf "$dd"' EXIT
+# tempolang's validator forks workers that keep its ports: stop every process
+# whose argv names the copy
+reap() { pkill -f -- "$dd" 2> /dev/null || :; sleep 1; pkill -9 -f -- "$dd" 2> /dev/null || :; }
+stopped=0; trap '[ $stopped = 1 ] || sb_stop; reap; rm -rf "$dd"' EXIT
 ok=0; end=$(( $(sb_now_ms) + READY_TIMEOUT * 1000 ))
 while kill -0 "$SB_PID" 2> /dev/null && [ "$(sb_now_ms)" -lt $end ]; do
   sb_sample > /dev/null
@@ -111,7 +114,7 @@ EOF
     sb_emit "load_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum-$phase"
 done
-sb_stop; stopped=1
+sb_stop; stopped=1; reap
 [ $ok = 1 ] || { echo "storage: load $impl $ds not ready (log $log):" >&2; tail -5 "$log" >&2; }
 sb_emit load "$impl" "$ds" oom "$SB_OOM" bool
 sb_emit load "$impl" "$ds" peak_rss_bytes "$SB_PEAK_RSS" B
