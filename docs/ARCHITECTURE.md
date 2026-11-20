@@ -3887,7 +3887,7 @@ account value and `TLSNAP02` snapshots). An extension Tempo would not decode
 unavailable; the prestate table, which never sees extensions, answers
 unavailable from T14. tl-exec loads each account's registration from it at
 T14+ (`tempo.tl` `tp_cc_load`, behind `RootKeyRetired` and
-`tempo_registered`); an unknown commitment makes the tx unavailable. Writes
+the `tp_reg` table); an unknown commitment makes the tx unavailable. Writes
 go through tl-exec's journal (`tp_cc_set`, journal kind `J_CC`) and back to
 the node at write-back. They come from the ConfigurableAccount precompile at
 0xAACC (`pc_ca.tl`: deriveAccount, getConfigCommitment, updateConfig,
