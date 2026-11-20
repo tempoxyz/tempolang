@@ -531,10 +531,16 @@ against the reference. `src-tl/node/pc_lg_validator_config.tl`, gen0's
 module of examples/precompiles/validator_config.tl (prefix
 tlg_validator_config), is the ValidatorConfig V1 precompile's call path
 (0xcccccccc..): pc.tl calls tlg_validator_config_abi, which answers
-changeOwner, setNextFullDkgCeremony and the views owner,
+changeOwner, setNextFullDkgCeremony, changeValidatorStatus,
+changeValidatorStatusByIndex (from T1) and the views owner,
 getNextFullDkgCeremony, validatorCount and validatorsArray(uint256), and
 passes every other selector to pc_vc.tl's hand-written np_vc_rest
-(`abi_group PA_VC else np_vc_rest`). tests/node/pcvec/valconf.txt checks
+(`abi_group PA_VC else np_vc_rest`). The status ops rewrite a validator's
+record whole through `node record 2 vc_rload vc_rstore` (pc_vc.tl's
+vc_load and vc_store, so the strings' words and T5 tail clearing are the
+twin's), changeValidatorStatus loading it twice as the reference does
+(`node probe`, its existence check), the by-index op reading the array
+element once (`once`). tests/node/pcvec/valconf.txt checks
 it against the reference.
 
 Node declarations (`node KIND ...;` after the program, parse.tl
@@ -638,6 +644,29 @@ bugs it rejects (tests/gen0):
 | bug | runtime fix | rule | test |
 |---|---|---|---|
 | TIP-403 whole-record writes kept a record word's stray unused bytes from T4 (and setReceivePolicy's config word, found by this rule) | #672 | every byte of a packed word is a cell's or a `node pad` with its write mode; `whole` pads are cleared from T4 by construction | bad_pad_unused (exit 4, line 19), pad_whole; tests/node/pcvec registry_padding, registry_recv_padding |
+
+`node record N LOAD STORE` makes the cells of map slot N (keyed by
+address, at most four words) one record, the reference's Storable struct
+read and written whole: a metered call's first access to a key loads it
+with the node's LOAD(a20, w) (the record's words at w, a string's word its
+id: keccak256 of its bytes, 0 when empty), its reads and writes use those
+words, and a node abi call that wrote one stores it once with STORE(a20, w)
+when the op returned (a revert stores nothing). `node probe OP` makes OP's
+first record read a load of its own, not kept, for an op whose reference
+checks the record exists (a struct load) before loading it again. `slot
+CELL = N word K string` is a record word holding a Solidity string's head
+word (short form len*2 inline, long form len*2+1 with the bytes at
+keccak(slot)+i); gen0 lets a program read it only as `CELL[k] = CELL[k]`
+and lets a node abi op write it only that way, so the record's STORE
+writes back the bytes its LOAD read (pc_vc.tl's vc_rstore, through
+vc_store's tail clearing), and rejects a compare, any other read or
+write, a field width, a key use or a string cell outside a record
+(tests/gen0 bad_record_*; record.tl is the accepted shape). A string
+argument written into the record is the next step: it needs an `arg P
+string` host that decodes the string (UTF-8 lossy before T11, strict from
+it) and keeps its bytes for STORE. `once` on a vec cell reads each element
+once per call (the reference reads it into a local), and a write of the
+cell forgets it. A record program has no list cells or `node entry`.
  `view CELL = SEL` returns map cell CELL at the call's address
 argument as a uint64 (metered), so CELL is a field of at most 8 bytes or a
 whole word declared `checked W` with W at most 8, and a `read CELL`'s

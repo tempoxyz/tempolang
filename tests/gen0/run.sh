@@ -75,13 +75,21 @@ if "$T/gen0" "$D/vec.tl" tlv > "$T/vec.mod.tl" && grep -q 'keccak256(b + 96, 32,
 else
   echo "FAIL gen0 vec: gen0 rejects tests/gen0/vec.tl or its module lacks a vec part"; fail=1
 fi
+if "$T/gen0" "$D/record.tl" tlr > "$T/record.mod.tl" && grep -q 'fn tlr_rat(k0: u64)' "$T/record.mod.tl" &&
+   grep -q 'let r = vc_rload(b + 300, w);' "$T/record.mod.tl" && grep -q 'let r = vc_rstore(b + 268, b);' "$T/record.mod.tl" &&
+   grep -q 'return tlr_oget(d, s, k0, k1);' "$T/record.mod.tl" && grep -c 'tlr_rend(e);' "$T/record.mod.tl" | grep -qx 3 &&
+   grep -c 'tlr_rp = 1;' "$T/record.mod.tl" | grep -qx 1; then
+  echo "PASS gen0 record: a record loaded and stored whole, its strings kept, a probe op and a once vec cell"
+else
+  echo "FAIL gen0 record: gen0 rejects tests/gen0/record.tl or its module lacks the record runtime"; fail=1
+fi
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*)
+      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_record_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue
