@@ -64,8 +64,29 @@ extern next_hash_invalid: map[address] bool;
 extern invalid_code: map[address] bool;
 // Step invariants (docs/PROPERTIES.md): hold across every op.
 invariant configurable_once[a: address]: configurable[a] when old(configurable[a]);
+// Once an account has a commitment its version only moves forward
+// (update_config: current.version.checked_add(1); upgrade_account and
+// register never overwrite a nonzero commitment), so an old config can never
+// become current again.
+invariant version_mono[a: address]: old(config_version[a]) <= config_version[a] when old(configurable[a]);
+// The version stays a u64 (checked_add on a u64; register takes a u64).
+invariant version_u64[a: address]: config_version[a] <= U64_MAX when old(config_version[a]) <= U64_MAX;
 
-op update_config(sender: address, current_version: u64) {
+// update_config (mod.rs): only the transaction's outer owner quorum, never
+// the zero address, may update; only its own commitment changes; the current
+// config matched the stored one (configurable, same version); the new
+// version is current.version + 1 and stays a u64.
+
+op update_config(sender: address, current_version: u64)
+    modifies config_version[sender]
+    ensures config_version[sender] == old(config_version[sender]) + 1
+    ensures config_version[sender] == current_version + 1
+    ensures config_version[sender] <= U64_MAX
+    ensures configurable[sender]
+    ensures directly_authorized_account == sender
+    ensures config_version[sender] == old(config_version[sender]) when sender == 0
+    ensures read(directly_authorized_account) && read(configurable[sender])
+{
     require sender != 0 && directly_authorized_account == sender else UnauthorizedConfigurableAccountCaller;
     require configurable[sender] && current_matches[sender] && current_version == config_version[sender] else InvalidConfig;
     require current_version < U64_MAX else InvalidConfig;
@@ -79,14 +100,29 @@ op update_config(sender: address, current_version: u64) {
     config_version[sender] += 1;
 }
 
-op set_authority(origin: address, directly_authorized: address, eligibility: u64) {
+// set_authority seeds exactly the three transient words, nothing else.
+op set_authority(origin: address, directly_authorized: address, eligibility: u64)
+    modifies tx_origin, directly_authorized_account, upgrade_eligibility
+    ensures tx_origin == origin && directly_authorized_account == directly_authorized && upgrade_eligibility == eligibility
+{
     tx_origin = origin;
     directly_authorized_account = directly_authorized;
     upgrade_eligibility = eligibility;
 }
 
 // Returns the new commitment (not state).
-op upgrade_account(sender: address) {
+// upgrade_account (mod.rs): only the transaction's own sender, signing with
+// a primitive root key in a transaction without an authorization list, may
+// migrate itself; an account that already has a commitment is never
+// overwritten; the installed configuration is version one.
+op upgrade_account(sender: address)
+    modifies configurable[sender], config_version[sender]
+    ensures configurable[sender] && config_version[sender] == 1
+    ensures tx_origin == sender
+    ensures upgrade_eligibility == PRIMITIVE_ROOT
+    ensures config_version[sender] == old(config_version[sender]) when configurable[sender]
+    ensures read(tx_origin) && read(upgrade_eligibility) && read(configurable[sender])
+{
     require tx_origin == sender else UpgradeMustBeDirectCall;
     require upgrade_eligibility != HAS_AUTHORIZATION_LIST else UpgradeMustBeDirectCall;
     require upgrade_eligibility == PRIMITIVE_ROOT else PrimitiveRootRequired;
@@ -99,7 +135,15 @@ op upgrade_account(sender: address) {
 }
 
 // A no-op for an account that already has a commitment.
-op register(account: address, version: u64) {
+// register (mod.rs): writes the initial commitment only when the account
+// has none; an existing one is left as it was.
+op register(account: address, version: u64)
+    modifies configurable[account], config_version[account]
+    ensures configurable[account] when !configurable[account]
+    ensures config_version[account] == version when !configurable[account]
+    ensures config_version[account] == old(config_version[account]) when configurable[account]
+    ensures read(configurable[account])
+{
     if !configurable[account] {
         configurable[account] = true;
         config_version[account] = version;

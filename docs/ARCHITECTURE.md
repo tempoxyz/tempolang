@@ -8858,7 +8858,11 @@ the checked-in traces of `tests/oracle/traces.txt` (gzipped v3, recorded from
 the reference) and expects every op matched on both sides and the listed
 cover; checks the mutator; and requires every planted bug of
 `tests/oracle/mutants.txt` to be caught: source edits of each program, and
-flipped jumps in native code that only the native side may report. TL_HEAVY=1
+flipped jumps in native code that only the native side may report. A source
+edit that `tlc check` rejects (a stated property rules it out,
+docs/PROPERTIES.md) is caught before it runs and reported as SKIP; those
+listed in `tests/oracle/static.txt` must stay rejected (`oracle/static` in
+scripts/test.sh; `sh tests/oracle/static.sh` measures them all). TL_HEAVY=1
 replays the programs' traces whole (by default their first 400 ops); TL_REF
 adds live sessions and the live-only mutants (a permit nonce that never
 moves needs a permit that succeeds). FRONT names another tl0 front end: the

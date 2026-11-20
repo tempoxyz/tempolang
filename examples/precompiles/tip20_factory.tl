@@ -58,7 +58,19 @@ invariant tip20_once[id: u64]: is_tip20[id] when old(is_tip20[id]);
 // No deployment lands on an address that already carries a TIP-20.
 guard fresh: !is_tip20[token_id] before is_tip20;
 
-op create_token(sender: address, salt: bytes32, token_id: u64, quote_id: u64, currency: bytes32) {
+// Properties (docs/PROPERTIES.md), from TIP20Factory::create_token: the op
+// deploys exactly the derived, unreserved, not yet deployed id, over a
+// deployed TIP-20 quote (a USD one for a USD token), and charges the two
+// is_tip20 reads (the new address, then the quote).
+op create_token(sender: address, salt: bytes32, token_id: u64, quote_id: u64, currency: bytes32)
+    modifies is_tip20[token_id]
+    ensures is_tip20[token_id] && is_tip20[quote_id]
+    ensures !old(is_tip20[token_id]) && old(is_tip20[quote_id])
+    ensures token_id >= RESERVED_SIZE && token_id == derived_id[sender][salt]
+    ensures quote_has_prefix
+    ensures usd_token[quote_id] when currency == USD_CURRENCY
+    ensures read(is_tip20[token_id]) && read(is_tip20[quote_id])
+{
     require token_id == derived_id[sender][salt] else WitnessMismatch; // WITNESS
     require !is_tip20[token_id] else TokenAlreadyExists;
     require quote_has_prefix && is_tip20[quote_id] else InvalidQuoteToken;
@@ -70,7 +82,17 @@ op create_token(sender: address, salt: bytes32, token_id: u64, quote_id: u64, cu
 }
 
 // A non-empty logo URI is validated before create_token's checks.
-op create_token_with_logo(sender: address, salt: bytes32, token_id: u64, quote_id: u64, currency: bytes32, logo_uri: bytes32) {
+// create_token's properties, and a non-empty URI passed validate_logo_uri.
+op create_token_with_logo(sender: address, salt: bytes32, token_id: u64, quote_id: u64, currency: bytes32, logo_uri: bytes32)
+    modifies is_tip20[token_id]
+    ensures is_tip20[token_id] && is_tip20[quote_id]
+    ensures !old(is_tip20[token_id]) && old(is_tip20[quote_id])
+    ensures token_id >= RESERVED_SIZE && token_id == derived_id[sender][salt]
+    ensures quote_has_prefix
+    ensures usd_token[quote_id] when currency == USD_CURRENCY
+    ensures !logo_uri_too_long[logo_uri] && !logo_uri_invalid[logo_uri] when logo_uri != EMPTY_STRING
+    ensures read(is_tip20[token_id]) && read(is_tip20[quote_id])
+{
     if logo_uri != EMPTY_STRING {
         require !logo_uri_too_long[logo_uri] else LogoURITooLong;
         require !logo_uri_invalid[logo_uri] else InvalidLogoURI;
@@ -87,7 +109,22 @@ op create_token_with_logo(sender: address, salt: bytes32, token_id: u64, quote_i
 
 // pathUSD alone takes quote token address(0); every other quote must be a
 // deployed TIP-20, USD for a USD token.
-op create_token_reserved_address(token_id: u64, quote_id: u64, currency: bytes32) {
+// Properties, from create_token_reserved_address: a prefixed reserved id,
+// deployed once; with a nonzero quote it is not pathUSD and the quote is a
+// deployed TIP-20 (USD for a USD token), read after the target.
+op create_token_reserved_address(token_id: u64, quote_id: u64, currency: bytes32)
+    modifies is_tip20[token_id]
+    ensures is_tip20[token_id] && !old(is_tip20[token_id])
+    ensures token_id < RESERVED_SIZE
+    ensures target_has_prefix
+    ensures read(is_tip20[token_id])
+    ensures is_tip20[quote_id] && quote_has_prefix when !quote_is_zero
+    // pathUSD alone is created with quote address(0): no completing path
+    // creates it with a nonzero quote.
+    ensures 0 == 1 when !quote_is_zero && token_id == PATH_USD_ID
+    ensures usd_token[quote_id] when !quote_is_zero && currency == USD_CURRENCY
+    ensures read(is_tip20[quote_id]) when !quote_is_zero
+{
     require target_has_prefix else InvalidToken;
     require !is_tip20[token_id] else TokenAlreadyExists;
     if !quote_is_zero {

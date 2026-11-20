@@ -70,7 +70,21 @@ guard valid: valid_master[sender] before master;
 guard work: pow_ok[sender][salt] before master;
 guard once: master[master_id] == 0 before master;
 
-op register_virtual_master(sender: address, salt: bytes32, master_id: u64) {
+// A registration is permanent (the reference never clears or moves a
+// masterId): register_virtual_master's ensures old(master[master_id]) == 0
+// states it per op. (The step invariant 'master[k] == old(master[k]) when
+// old(master[k]) != 0' is not provable yet: the checker does not discharge an
+// address != in a keyed step invariant's when at the written key.)
+
+// mod.rs:register_virtual_master: a valid master with a passing proof of
+// work takes the free masterId its hash derives; only that record changes.
+op register_virtual_master(sender: address, salt: bytes32, master_id: u64)
+    modifies master[master_id]
+    ensures master[master_id] == sender && old(master[master_id]) == 0
+    ensures master_id == master_id_of[sender][salt]
+    ensures valid_master[sender] && pow_ok[sender][salt]
+    ensures read(master[master_id])
+{
     require valid_master[sender] else InvalidMasterAddress;
     require pow_ok[sender][salt] else ProofOfWorkFailed;
     require master_id == master_id_of[sender][salt] else WitnessMismatch; // WITNESS
@@ -78,11 +92,27 @@ op register_virtual_master(sender: address, salt: bytes32, master_id: u64) {
     master[master_id] = sender;
 }
 
-op get_master(master_id: u64) {
+// mod.rs:get_master: the stored master (zero when unregistered).
+op get_master(master_id: u64)
+    modifies out_addr
+    ensures out_addr == master[master_id]
+    ensures read(master[master_id])
+{
     out_addr = master[master_id];
 }
 
-op resolve_recipient(to: address) {
+// mod.rs:resolve_recipient: unchanged before T3 and for non-virtual
+// addresses; a virtual address resolves to its registered master.
+op resolve_recipient(to: address)
+    modifies out_addr
+    ensures out_addr == to when pre_t3
+    ensures out_addr == to when !pre_t3 && !is_virtual[to]
+    ensures out_addr == master[virt_id[to]] when !pre_t3 && is_virtual[to]
+    ensures read(master[virt_id[to]]) when !pre_t3 && is_virtual[to]
+    // An unregistered virtual recipient never resolves (it reverts with
+    // VirtualAddressUnregistered): no path completes in that pre-state.
+    ensures 0 == 1 when !pre_t3 && is_virtual[to] && master[virt_id[to]] == ZERO
+{
     if pre_t3 {
         out_addr = to;
     } else {
@@ -95,7 +125,14 @@ op resolve_recipient(to: address) {
     }
 }
 
-op resolve_virtual_address(addr: address) {
+// mod.rs:resolve_virtual_address: the master of a virtual address (zero if
+// unregistered), zero for a non-virtual one.
+op resolve_virtual_address(addr: address)
+    modifies out_addr
+    ensures out_addr == master[virt_id[addr]] when is_virtual[addr]
+    ensures read(master[virt_id[addr]]) when is_virtual[addr]
+    ensures out_addr == ZERO when !is_virtual[addr]
+{
     if is_virtual[addr] {
         out_addr = master[virt_id[addr]];
     } else {
@@ -103,7 +140,12 @@ op resolve_virtual_address(addr: address) {
     }
 }
 
-op is_virtual_address(addr: address) {
+// dispatch.rs isVirtualAddress: decode_virtual().is_some().
+op is_virtual_address(addr: address)
+    modifies out_bool
+    ensures out_bool when is_virtual[addr]
+    ensures !out_bool when !is_virtual[addr]
+{
     if is_virtual[addr] {
         out_bool = true;
     } else {
@@ -111,7 +153,13 @@ op is_virtual_address(addr: address) {
     }
 }
 
-op decode_virtual_address(addr: address) {
+// dispatch.rs decodeVirtualAddress: (true, masterId, userTag) for a virtual
+// address, (false, 0, 0) otherwise.
+op decode_virtual_address(addr: address)
+    modifies out_bool, out_id, out_tag
+    ensures out_bool && out_id == virt_id[addr] && out_tag == virt_tag[addr] when is_virtual[addr]
+    ensures !out_bool && out_id == 0 && out_tag == 0 when !is_virtual[addr]
+{
     if is_virtual[addr] {
         out_bool = true;
         out_id = virt_id[addr];
@@ -123,7 +171,15 @@ op decode_virtual_address(addr: address) {
     }
 }
 
-op is_implicitly_approved(addr: address) {
+// mod.rs:is_implicitly_approved: membership of IMPLICIT_APPROVAL_LIST
+// (fee manager, stablecoin DEX, channel reserve); the op exists from T5.
+op is_implicitly_approved(addr: address)
+    modifies out_bool
+    ensures out_bool when addr == FEE_MANAGER
+    ensures out_bool when addr == DEX
+    ensures out_bool when addr == RESERVE
+    ensures !out_bool when addr != FEE_MANAGER && addr != DEX && addr != RESERVE
+{
     if addr == FEE_MANAGER {
         out_bool = true;
     } else if addr == DEX {

@@ -143,6 +143,9 @@ invariant recv_filter_fit[a: address]: recv_token_filter_id[a] <= 18446744073709
 invariant recv_mode_fit[a: address]: recv_recovery_mode[a] <= MODE_THIRD_PARTY;
 // Step invariants (docs/PROPERTIES.md): hold across every op.
 invariant counter_mono: old(policy_id_counter) <= policy_id_counter;
+// A token's binding, once set, stays set (set_token_transfer_policy and the
+// migrations only set it; nothing clears it).
+invariant binding_once[t: address]: binding_is_set[t] when old(binding_is_set[t]);
 
 // Virtual addresses are never policy members (T3+) and never set a receive policy.
 guard members: !is_virtual[account] before policy_set;
@@ -157,7 +160,20 @@ guard receivers: !is_virtual[sender] before has_receive_policy, recv_sender_poli
 // __Invalid, and admin), then
 // PolicyCreated (the stored type, view_out) and PolicyAdminUpdated. The new
 // id is the ghost created_out.
-op create_policy(sender: address, admin: address, requested_type: u256) {
+// Properties (docs/PROPERTIES.md), from create_policy: the new id is
+// max(counter, 2), the counter moves one past it, and the record at a fresh
+// counter holds the stored type (255 for __Invalid, pre-T2 only) and admin.
+// A completing call never leaves the type past BLACKLIST from T2.
+op create_policy(sender: address, admin: address, requested_type: u256)
+    modifies policy_type, policy_admin, policy_id_counter, created_out, view_out
+    ensures created_out == FIRST_POLICY_ID && policy_id_counter == 3 when policy_id_counter < FIRST_POLICY_ID
+    ensures created_out == old(policy_id_counter) && policy_id_counter == old(policy_id_counter) + 1 when policy_id_counter >= FIRST_POLICY_ID
+    ensures policy_type[FIRST_POLICY_ID] == view_out && policy_admin[FIRST_POLICY_ID] == admin when policy_id_counter < FIRST_POLICY_ID
+    ensures view_out == requested_type when requested_type <= BLACKLIST
+    ensures view_out == 255 when requested_type > BLACKLIST
+    ensures 0 == 1 when !pre_t2 && requested_type > BLACKLIST
+    ensures read(policy_id_counter)
+{
     if !pre_t2 {
         require requested_type <= BLACKLIST else IncompatiblePolicyType;
     }
@@ -236,7 +252,20 @@ op create_policy_with_accounts(sender: address, admin: address, requested_type: 
 // Fresh (node fresh below): each validation reads its sub-policy's word
 // again, as each runs its own get_policy_data (a sub-policy named twice is
 // loaded twice).
-op create_compound_policy(sender: address, sender_policy_id: u64, recipient_policy_id: u64, mint_recipient_policy_id: u64) {
+// Properties, from create_compound_policy (validate_simple_policy per
+// sub-policy): each non-builtin sub-policy exists and is simple; the new id
+// is max(counter, 2), the counter moves one past it, and a record created at
+// id 2 is COMPOUND with no admin and the three sub-policy ids.
+op create_compound_policy(sender: address, sender_policy_id: u64, recipient_policy_id: u64, mint_recipient_policy_id: u64)
+    modifies policy_type, policy_admin, compound_sender, compound_recipient, compound_mint_recipient, policy_id_counter, created_out
+    ensures created_out == FIRST_POLICY_ID && policy_id_counter == 3 when policy_id_counter < FIRST_POLICY_ID
+    ensures created_out == old(policy_id_counter) && policy_id_counter == old(policy_id_counter) + 1 when policy_id_counter >= FIRST_POLICY_ID
+    ensures policy_type[FIRST_POLICY_ID] == COMPOUND && policy_admin[FIRST_POLICY_ID] == ZERO when policy_id_counter < FIRST_POLICY_ID
+    ensures compound_sender[FIRST_POLICY_ID] == sender_policy_id && compound_recipient[FIRST_POLICY_ID] == recipient_policy_id && compound_mint_recipient[FIRST_POLICY_ID] == mint_recipient_policy_id when policy_id_counter < FIRST_POLICY_ID
+    ensures sender_policy_id < old(policy_id_counter) && old(policy_type[sender_policy_id]) <= BLACKLIST when sender_policy_id >= FIRST_POLICY_ID
+    ensures recipient_policy_id < old(policy_id_counter) && old(policy_type[recipient_policy_id]) <= BLACKLIST when recipient_policy_id >= FIRST_POLICY_ID
+    ensures mint_recipient_policy_id < old(policy_id_counter) && old(policy_type[mint_recipient_policy_id]) <= BLACKLIST when mint_recipient_policy_id >= FIRST_POLICY_ID
+{
     if sender_policy_id >= FIRST_POLICY_ID {
         require sender_policy_id < policy_id_counter else PolicyNotFound;
         require policy_type[sender_policy_id] <= BLACKLIST else PolicyNotSimple;
@@ -287,6 +316,9 @@ op set_policy_admin(sender: address, policy_id: u64, admin: address)
     modifies policy_admin[policy_id]
     ensures policy_admin[policy_id] == admin && old(policy_admin[policy_id]) == sender
     ensures read(policy_id_counter) when !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
+    // T2+: an all-zero record (WHITELIST, no admin) past the counter is not a
+    // policy: PolicyNotFound (get_policy_data's existence check).
+    ensures policy_id < policy_id_counter when !pre_t2 && policy_id >= FIRST_POLICY_ID && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
 {
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
         if policy_id >= policy_id_counter {
@@ -297,8 +329,17 @@ op set_policy_admin(sender: address, policy_id: u64, admin: address)
     policy_admin[policy_id] = admin;
 }
 
+// Properties, from modify_policy_whitelist: the admin of a whitelist sets or
+// clears one non-virtual member; nothing else changes.
 op modify_policy_whitelist(sender: address, policy_id: u64, account: address, allowed: u256)
+    modifies policy_set[policy_id][account]
+    ensures policy_set[policy_id][account] when allowed >= 1
+    ensures !policy_set[policy_id][account] when allowed == 0
+    ensures policy_admin[policy_id] == sender && policy_type[policy_id] == WHITELIST && !is_virtual[account]
     ensures read(policy_id_counter) when !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
+    // T2+: an all-zero record (WHITELIST, no admin) past the counter is not a
+    // policy: PolicyNotFound (get_policy_data's existence check).
+    ensures policy_id < policy_id_counter when !pre_t2 && policy_id >= FIRST_POLICY_ID && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
 {
     require !is_virtual[account] else VirtualAddressNotAllowed;
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
@@ -320,8 +361,16 @@ op modify_policy_whitelist(sender: address, policy_id: u64, account: address, al
     }
 }
 
+// Properties, from modify_policy_blacklist: as the whitelist, for a blacklist.
 op modify_policy_blacklist(sender: address, policy_id: u64, account: address, restricted: u256)
+    modifies policy_set[policy_id][account]
+    ensures policy_set[policy_id][account] when restricted >= 1
+    ensures !policy_set[policy_id][account] when restricted == 0
+    ensures policy_admin[policy_id] == sender && policy_type[policy_id] == BLACKLIST && !is_virtual[account]
     ensures read(policy_id_counter) when !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
+    // T2+: an all-zero record (WHITELIST, no admin) past the counter is not a
+    // policy: PolicyNotFound (get_policy_data's existence check).
+    ensures policy_id < policy_id_counter when !pre_t2 && policy_id >= FIRST_POLICY_ID && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
 {
     require !is_virtual[account] else VirtualAddressNotAllowed;
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
@@ -347,7 +396,22 @@ op modify_policy_blacklist(sender: address, policy_id: u64, account: address, re
 
 // validate_receive_policy_id for both ids: built-in 0/1 store their id as the
 // type; others must exist and be simple.
-op set_receive_policy(sender: address, sender_policy_id: u64, token_filter_id: u64, recovery_authority: address) {
+// Properties, from set_receive_policy: the caller's config word is written
+// whole: both ids, each one's cached type (a builtin's id is its type, else
+// the existing simple policy's stored type), and RecoveryMode::encode of the
+// authority; no other account's config changes.
+op set_receive_policy(sender: address, sender_policy_id: u64, token_filter_id: u64, recovery_authority: address)
+    modifies has_receive_policy[sender], recv_sender_policy_id[sender], recv_sender_policy_type[sender], recv_token_filter_id[sender], recv_token_filter_type[sender], recv_recovery_mode[sender], recv_recovery_address[sender]
+    ensures has_receive_policy[sender] && recv_sender_policy_id[sender] == sender_policy_id && recv_token_filter_id[sender] == token_filter_id
+    ensures recv_sender_policy_type[sender] == sender_policy_id when sender_policy_id < FIRST_POLICY_ID
+    ensures recv_sender_policy_type[sender] == policy_type[sender_policy_id] && sender_policy_id < policy_id_counter && policy_type[sender_policy_id] <= BLACKLIST when sender_policy_id >= FIRST_POLICY_ID
+    ensures recv_token_filter_type[sender] == token_filter_id when token_filter_id < FIRST_POLICY_ID
+    ensures recv_token_filter_type[sender] == policy_type[token_filter_id] && token_filter_id < policy_id_counter && policy_type[token_filter_id] <= BLACKLIST when token_filter_id >= FIRST_POLICY_ID
+    ensures recv_recovery_mode[sender] == MODE_ORIGINATOR && recv_recovery_address[sender] == ZERO when recovery_authority == ZERO
+    ensures recv_recovery_mode[sender] == MODE_RECEIVER && recv_recovery_address[sender] == ZERO when recovery_authority == sender && recovery_authority != ZERO
+    ensures recv_recovery_mode[sender] == MODE_THIRD_PARTY && recv_recovery_address[sender] == recovery_authority when recovery_authority != ZERO && recovery_authority != sender
+    ensures !is_virtual[sender] && !invalid_recovery_authority[recovery_authority]
+{
     require !is_virtual[sender] else VirtualAddressNotAllowed;
     require !invalid_recovery_authority[recovery_authority] else InvalidRecoveryAuthority;
     // validate_receive_policy_id per id (the counter, then its policy word,
@@ -406,7 +470,13 @@ op set_receive_policy(sender: address, sender_policy_id: u64, token_filter_id: u
 // abi) and its recovery authority (RecoveryMode::decode: the account itself,
 // the stored third party, or none) into admin_out. A stored type above
 // COMPOUND is InvalidReceivePolicyType; a stored mode is 0..2 (recv_mode_fit).
-op receive_policy(account: address) {
+// Properties, from receivePolicy (RecoveryMode::decode).
+op receive_policy(account: address)
+    modifies admin_out
+    ensures admin_out == account when recv_recovery_mode[account] == MODE_RECEIVER
+    ensures admin_out == recv_recovery_address[account] when recv_recovery_mode[account] == MODE_THIRD_PARTY
+    ensures admin_out == ZERO when recv_recovery_mode[account] == MODE_ORIGINATOR
+{
     require recv_sender_policy_type[account] <= COMPOUND else InvalidReceivePolicyType;
     require recv_token_filter_type[account] <= COMPOUND else InvalidReceivePolicyType;
     if recv_recovery_mode[account] == MODE_RECEIVER {
@@ -431,7 +501,12 @@ op receive_policy(account: address) {
 // and the recovery authority into admin_out: zero for the originator mode,
 // receiver for its own, the stored address (the config's second word, read
 // only then) for a third party. auth_out is whether it passed.
-op check_receive_policy(token: address, sender: address, receiver: address) {
+// Properties: without a receive policy everything passes; a view (answers
+// only).
+op check_receive_policy(token: address, sender: address, receiver: address)
+    modifies auth_out, view_out, admin_out
+    ensures auth_out && view_out == 0 && admin_out == ZERO when !has_receive_policy[receiver]
+{
     if !has_receive_policy[receiver] {
         auth_out = true;
         view_out = 0;
@@ -705,7 +780,15 @@ op migrate_transfer_policy_ids(sender: address, tokens: address[524288]) {
 // does not dispatch a selector and does not change view_out. The reference
 // adapter still calls the Rust batch with one token; include its deletion
 // and whole-binding zero-fill now that both are explicit source state.
-op migrate_transfer_policy_id(sender: address, token: address) {
+// Properties: an unbound TIP-20 token's legacy id moves into its binding
+// (the legacy slot zeroed); a bound or non-TIP-20 token is untouched.
+op migrate_transfer_policy_id(sender: address, token: address)
+    modifies binding_policy_id[token], binding_is_set[token], legacy_transfer_policy_id[token]
+    ensures binding_is_set[token] && binding_policy_id[token] == old(legacy_transfer_policy_id[token]) && legacy_transfer_policy_id[token] == 0 when factory_is_tip20[token] && !binding_is_set[token]
+    ensures binding_policy_id[token] == old(binding_policy_id[token]) && legacy_transfer_policy_id[token] == old(legacy_transfer_policy_id[token]) when binding_is_set[token]
+    ensures binding_policy_id[token] == old(binding_policy_id[token]) && legacy_transfer_policy_id[token] == old(legacy_transfer_policy_id[token]) when !factory_is_tip20[token]
+    ensures !binding_is_set[token] when !factory_is_tip20[token] && !binding_is_set[token]
+{
     if factory_is_tip20[token] && !binding_is_set[token] {
         binding_policy_id[token] = legacy_transfer_policy_id[token];
         binding_is_set[token] = true;
@@ -714,7 +797,12 @@ op migrate_transfer_policy_id(sender: address, token: address) {
 }
 
 // Called by the token itself (its address is token), with no checks of its own.
-op set_token_transfer_policy(token: address, policy_id: u64) {
+// Properties: the token's binding is set to policy_id; its legacy slot is
+// kept (the reference does not delete it).
+op set_token_transfer_policy(token: address, policy_id: u64)
+    modifies binding_policy_id[token], binding_is_set[token]
+    ensures binding_policy_id[token] == policy_id && binding_is_set[token]
+{
     binding_policy_id[token] = policy_id;
     binding_is_set[token] = true;
     // The reference stores a whole TokenTransferPolicy struct, zeroing
@@ -724,7 +812,12 @@ op set_token_transfer_policy(token: address, policy_id: u64) {
 
 // TIP20Token::transfer_policy_id: from T9 the registry's binding when set,
 // else the token's own (legacy) slot; the binding word is read first.
-op token_policy_id(token: address) {
+op token_policy_id(token: address)
+    modifies view_out
+    ensures view_out == binding_policy_id[token] when !pre_t9 && binding_is_set[token]
+    ensures view_out == legacy_transfer_policy_id[token] when !binding_is_set[token]
+    ensures view_out == legacy_transfer_policy_id[token] when pre_t9
+{
     if !pre_t9 && binding_is_set[token] {
         view_out = binding_policy_id[token];
     } else {
@@ -734,7 +827,12 @@ op token_policy_id(token: address) {
 
 // tokenTransferPolicyId(token) (T9+): a TIP-20 token's binding, or its
 // legacy slot while unbound, with isSet into auth_out.
-op token_transfer_policy_id(token: address) {
+op token_transfer_policy_id(token: address)
+    modifies auth_out, view_out
+    ensures factory_is_tip20[token]
+    ensures auth_out && view_out == binding_policy_id[token] when binding_is_set[token]
+    ensures !auth_out && view_out == legacy_transfer_policy_id[token] when !binding_is_set[token]
+{
     require factory_is_tip20[token] else InvalidToken;
     if binding_is_set[token] {
         auth_out = true;
@@ -1037,14 +1135,23 @@ op is_authorized_as(policy_id: u64, user: address, role: u256)
 // in the reference's order: the counter (max(stored, 2)); get_policy_data's
 // base word, then (T2+) the counter when it is all-zero; the compound word.
 
-op get_policy_id_counter() {
+op get_policy_id_counter()
+    modifies view_out
+    ensures view_out == policy_id_counter when policy_id_counter >= FIRST_POLICY_ID
+    ensures view_out == FIRST_POLICY_ID when policy_id_counter < FIRST_POLICY_ID
+{
     view_out = policy_id_counter;
     if view_out < FIRST_POLICY_ID {
         view_out = FIRST_POLICY_ID;
     }
 }
 
-op policy_exists(policy_id: u64) {
+op policy_exists(policy_id: u64)
+    modifies view_out
+    ensures view_out == 1 when policy_id < FIRST_POLICY_ID
+    ensures view_out == 1 when policy_id < policy_id_counter
+    ensures view_out == 0 when policy_id >= FIRST_POLICY_ID && policy_id >= policy_id_counter
+{
     if policy_id < FIRST_POLICY_ID {
         view_out = 1;
     } else if policy_id < policy_id_counter {
@@ -1058,7 +1165,12 @@ op policy_exists(policy_id: u64) {
 // type past BLACKLIST panics (Panic(0x11)); from T2 builtins 0 and 1 are
 // virtual (their id is their type), a missing id is get_policy_data's
 // PolicyNotFound and a stored invalid type (255) is InvalidPolicyType.
-op policy_data(policy_id: u64) {
+op policy_data(policy_id: u64)
+    modifies view_out, admin_out
+    ensures view_out == policy_type[policy_id] && admin_out == policy_admin[policy_id] when pre_t2
+    ensures view_out == policy_id && admin_out == ZERO when !pre_t2 && policy_id < FIRST_POLICY_ID
+    ensures view_out == policy_type[policy_id] && admin_out == policy_admin[policy_id] when policy_id >= FIRST_POLICY_ID
+{
     if pre_t2 {
         if policy_id >= FIRST_POLICY_ID {
             require policy_id < policy_id_counter else PolicyNotFound;
@@ -1082,7 +1194,10 @@ op policy_data(policy_id: u64) {
 // T2+: get_policy_data (its counter read for any all-zero record, builtins
 // too), then a non-compound policy is IncompatiblePolicyType when it exists
 // (the counter read again) and PolicyNotFound when not.
-op compound_policy_data(policy_id: u64) {
+op compound_policy_data(policy_id: u64)
+    modifies view_out
+    ensures view_out == compound_sender[policy_id] && policy_type[policy_id] == COMPOUND
+{
     if policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
         if policy_id >= policy_id_counter {
             require policy_id < FIRST_POLICY_ID else PolicyNotFound;

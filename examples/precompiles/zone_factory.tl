@@ -52,12 +52,32 @@ invariant zone_id_mono: old(next_zone_id) <= next_zone_id;
 
 guard owner_only: sender == owner before owner, next_zone_id, zone_config;
 
-op transfer_ownership(sender: address, new_owner: address) {
+// mod.rs:transfer_ownership: the current owner hands the role to new_owner;
+// nothing else changes.
+op transfer_ownership(sender: address, new_owner: address)
+    modifies owner
+    ensures old(owner) == sender && owner == new_owner
+{
     require sender == owner else NotOwner;
     owner = new_owner;
 }
 
-op create_zone(sender: address, token: address, config: bytes32) {
+// mod.rs:create_zone: only the owner; the new zone takes id next_zone_id,
+// its record holds the call's config, and the counter moves by exactly one.
+// The owner and every other zone record are left alone. A zone is created
+// only from validated inputs: a TIP-20 token with a registered transfer
+// policy and metadata within MAX_TOKEN_METADATA_BYTES, a valid closed-loop
+// config, a non-zero admin and a valid sequencer set.
+// (The new record's value, zone_config[old next_zone_id] == config, is not
+// stateable yet: tl reads an ensures cell key at its pre-state value and
+// refuses a key whose scalar the op writes.)
+op create_zone(sender: address, token: address, config: bytes32)
+    modifies zone_config[next_zone_id], next_zone_id
+    ensures old(owner) == sender && owner == old(owner)
+    ensures is_tip20[token] && transfer_policy_set[token] && !metadata_too_long[token]
+    ensures !closed_loop_invalid[config] && !admin_zero[config] && !sequencer_set_invalid[config]
+    ensures next_zone_id == old(next_zone_id) + 1
+{
     require sender == owner else NotOwner;
     require is_tip20[token] else InvalidToken;
     require transfer_policy_set[token] else TokenTransferPolicyNotSet;

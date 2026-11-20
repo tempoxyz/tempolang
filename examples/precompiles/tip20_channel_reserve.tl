@@ -131,9 +131,17 @@ guard unpaused: !paused[TOKEN] before balance, reserve_balance;
 // Only open, under a seeded transaction context, marks ids used.
 guard seeded: !open_context_unset[sender] before opened_this_tx;
 
+// channel_storage_credits is a Mapping<Address, u64> credited with
+// saturating_add; close_requested_at is a packed u32 (now_u32 saturates).
+invariant credits_fit[a: address]: storage_credits[a] <= U64_MAX;
+invariant close_at_fit[c: bytes32]: close_requested_at[c] <= U32_MAX;
+
 // --- environment: the token's issuer mints (tip20.tl mint) -------------------
 
-op mint(to: address, amount: u256) {
+op mint(to: address, amount: u256)
+    modifies balance[to], held
+    ensures balance[to] == old(balance[to]) + amount && held == old(held) + amount
+{
     require !paused[TOKEN] else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
     require may_receive[to] else PolicyForbids;
@@ -146,7 +154,22 @@ op mint(to: address, amount: u256) {
 
 // --- open --------------------------------------------------------------------
 
-op open(sender: address, payee: address, operator: address, signer: address, channel: bytes32, deposit: u256) {
+// open: a fresh id (no live state, not opened this tx), a valid payee, a
+// nonzero deposit, an active signer, a seeded context hash, the payer's
+// transfer and the payee's receive policy authorized; the deposit moves
+// from the payer to the reserve, the channel opens with deposit and zero
+// settled, and one payer-attributed storage credit is spent when held
+// (write_channel_state_spending_credit).
+op open(sender: address, payee: address, operator: address, signer: address, channel: bytes32, deposit: u256)
+    modifies balance[sender], held, reserve_balance, ch_open[channel], escrow[channel], headroom[channel], storage_credits[sender], opened_this_tx[channel]
+    ensures deposit >= 1 && deposit <= U96_MAX
+    ensures ch_open[channel] && opened_this_tx[channel]
+    ensures escrow[channel] == old(escrow[channel]) + deposit && headroom[channel] + deposit == U96_MAX
+    ensures balance[sender] + deposit == old(balance[sender]) && held + deposit == old(held)
+    ensures reserve_balance == old(reserve_balance) + deposit
+    ensures storage_credits[sender] + 1 == old(storage_credits[sender]) when storage_credits[sender] >= 1
+    ensures storage_credits[sender] == 0 when storage_credits[sender] == 0
+{
     require deposit <= U96_MAX else AbiDecodeError;
     require !invalid_payee[payee][operator] else InvalidPayee;
     require deposit > 0 else ZeroDeposit;
@@ -177,7 +200,22 @@ op open(sender: address, payee: address, operator: address, signer: address, cha
 
 // --- settle ------------------------------------------------------------------
 
-op settle(sender: address, payer: address, payee: address, operator: address, channel: bytes32, cumulative: u256) {
+// settle: a live channel, the payee or a nonzero operator calling, a
+// strictly increasing cumulative within the deposit, a valid voucher, and
+// the delivery authorized; settled becomes cumulative and only the delta
+// moves from the reserve to the payee. Deposit, headroom and the close
+// timer are untouched (settlement neither cancels nor extends a close).
+op settle(sender: address, payer: address, payee: address, operator: address, channel: bytes32, cumulative: u256)
+    modifies reserve_balance, held, balance[payee], escrow[channel], settled[channel]
+    ensures ch_open[channel] && voucher_ok[channel]
+    ensures sender == operator && !is_zero[operator] when sender != payee
+    ensures old(settled[channel]) + 1 <= cumulative && cumulative <= old(settled[channel]) + old(escrow[channel])
+    ensures settled[channel] == cumulative
+    ensures escrow[channel] + cumulative == old(escrow[channel]) + old(settled[channel])
+    ensures balance[payee] + old(settled[channel]) == old(balance[payee]) + cumulative
+    ensures reserve_balance + cumulative == old(reserve_balance) + old(settled[channel])
+    ensures held + old(settled[channel]) == old(held) + cumulative
+{
     require cumulative <= U96_MAX else AbiDecodeError;
     require ch_open[channel] else ChannelNotFound;
     if sender == payee {
@@ -206,7 +244,18 @@ op settle(sender: address, payer: address, payee: address, operator: address, ch
 
 // --- top_up ------------------------------------------------------------------
 
-op top_up(sender: address, payer: address, payee: address, signer: address, channel: bytes32, additional: u256) {
+// top_up: only the payer, on a live channel; adds the deposit (checked
+// against the u96 range) after the same funding checks as open, and always
+// leaves the close timer cancelled (a zero top-up only cancels it).
+op top_up(sender: address, payer: address, payee: address, signer: address, channel: bytes32, additional: u256)
+    modifies balance[sender], held, reserve_balance, escrow[channel], headroom[channel], close_requested_at[channel]
+    ensures ch_open[channel] && sender == payer && additional <= U96_MAX
+    ensures close_requested_at[channel] == 0
+    ensures !signer_retired[payer][signer] && additional <= old(headroom[channel]) when additional >= 1
+    ensures escrow[channel] == old(escrow[channel]) + additional && headroom[channel] + additional == old(headroom[channel])
+    ensures balance[sender] + additional == old(balance[sender]) && held + additional == old(held)
+    ensures reserve_balance == old(reserve_balance) + additional
+{
     require additional <= U96_MAX else AbiDecodeError;
     require ch_open[channel] else ChannelNotFound;
     require sender == payer else NotPayer;
@@ -233,7 +282,15 @@ op top_up(sender: address, payer: address, payee: address, signer: address, chan
 
 // --- request_close -----------------------------------------------------------
 
-op request_close(sender: address, payer: address, channel: bytes32) {
+// request_close: only the payer, on a live channel; starts the timer at
+// now_u32() (saturating) and keeps an active request's original deadline.
+op request_close(sender: address, payer: address, channel: bytes32)
+    modifies close_requested_at[channel]
+    ensures ch_open[channel] && sender == payer
+    ensures close_requested_at[channel] == old(close_requested_at[channel]) when close_requested_at[channel] >= 1
+    ensures close_requested_at[channel] == now when close_requested_at[channel] == 0 && now <= U32_MAX
+    ensures close_requested_at[channel] == U32_MAX when close_requested_at[channel] == 0 && now >= U32_MAX + 1
+{
     require ch_open[channel] else ChannelNotFound;
     require sender == payer else NotPayer;
     if close_requested_at[channel] == 0 {
@@ -247,7 +304,24 @@ op request_close(sender: address, payer: address, channel: bytes32) {
 
 // --- close -------------------------------------------------------------------
 
-op close(sender: address, payer: address, payee: address, operator: address, channel: bytes32, capture: u256) {
+// close: the payee or a nonzero operator; capture in [settled, deposit]
+// and within the voucher; a new voucher only when capturing more than
+// settled; the payee gets capture - settled, the payer the rest of the
+// deposit, the packed state is deleted and the payer credited one slot
+// (credit_channel_storage_slots, saturating).
+op close(sender: address, payer: address, payee: address, operator: address, channel: bytes32, capture: u256)
+    modifies reserve_balance, held, balance[payee], balance[payer], escrow[channel], ch_open[channel], settled[channel], headroom[channel], close_requested_at[channel], storage_credits[payer]
+    ensures sender == operator && !is_zero[operator] when sender != payee
+    ensures old(settled[channel]) <= capture && capture <= old(settled[channel]) + old(escrow[channel])
+    ensures !ch_open[channel] && escrow[channel] == 0 && settled[channel] == 0 && headroom[channel] == 0 && close_requested_at[channel] == 0
+    ensures reserve_balance + old(escrow[channel]) == old(reserve_balance) && held == old(held) + old(escrow[channel])
+    ensures balance[payee] + old(settled[channel]) == old(balance[payee]) + capture when payee != payer
+    // The payer's refund (deposit - capture) follows from this, the
+    // modifies list and holders (sum(balance) == held).
+    ensures balance[payer] == old(balance[payer]) + old(escrow[channel]) when payee == payer
+    ensures storage_credits[payer] == old(storage_credits[payer]) + 1 when storage_credits[payer] < U64_MAX
+    ensures storage_credits[payer] == U64_MAX when storage_credits[payer] == U64_MAX
+{
     require capture <= U96_MAX else AbiDecodeError;
     require ch_open[channel] else ChannelNotFound;
     if sender == payee {
@@ -300,7 +374,17 @@ op close(sender: address, payer: address, payee: address, operator: address, cha
 
 // --- withdraw ----------------------------------------------------------------
 
-op withdraw(sender: address, payer: address, channel: bytes32) {
+// withdraw: only the payer, once the close grace period has elapsed;
+// refunds the unsettled deposit, deletes the state and credits the payer.
+op withdraw(sender: address, payer: address, channel: bytes32)
+    modifies reserve_balance, held, balance[payer], escrow[channel], ch_open[channel], settled[channel], headroom[channel], close_requested_at[channel], storage_credits[payer]
+    ensures sender == payer && old(close_requested_at[channel]) >= 1 && now >= old(close_requested_at[channel]) + CLOSE_GRACE_PERIOD
+    ensures !ch_open[channel] && escrow[channel] == 0 && settled[channel] == 0 && headroom[channel] == 0 && close_requested_at[channel] == 0
+    ensures balance[payer] == old(balance[payer]) + old(escrow[channel]) && held == old(held) + old(escrow[channel])
+    ensures reserve_balance + old(escrow[channel]) == old(reserve_balance)
+    ensures storage_credits[payer] == old(storage_credits[payer]) + 1 when storage_credits[payer] < U64_MAX
+    ensures storage_credits[payer] == U64_MAX when storage_credits[payer] == U64_MAX
+{
     require ch_open[channel] else ChannelNotFound;
     require sender == payer else NotPayer;
     // close_requested_at != 0 && now >= close_requested_at + CLOSE_GRACE_PERIOD.

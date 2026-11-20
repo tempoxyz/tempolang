@@ -160,6 +160,27 @@ tip403 policy types), role and policy rules as guards or step invariants,
 and the read rules of the reference as `ensures read(...)`. A spec PR
 that changes behaviour changes its properties in the same diff.
 
+Status: every op of every spec in examples/precompiles, examples/fees.tl
+and examples/tip20.tl states what the reference (oracle/src/precompiles,
+tempoxyz/tempo) does: the cells it writes and the values it leaves
+(`ensures`), the cells it must not touch (`modifies`), and the program's
+bounds, conservation, monotone counters and one-way flags. The measure is
+the oracle's planted bugs: `sh tests/oracle/static.sh` applies each source
+mutant of tests/oracle/mutants.txt and runs `tlc check`; 96 of 128 are
+now rejected at compile time (3 before), and tests/oracle/static.txt
+lists them as a ratchet (scripts/test.sh's oracle/static fails when one
+compiles again; the oracle reports them as SKIP, the front end rejects).
+Of the 32 still caught only at run time, most narrow a `require` so a valid
+call reverts: `ensures` binds the paths that complete, so stating them
+needs a "completes when P" clause (next), and a few change only a revert
+reason, which no clause names yet. The properties cost check time: tip403
+40 s to 98 s, account_keychain 33 s to 60 s, fees 2.5 s to 10 s.
+
+gen0 must ignore properties; the gen0 regeneration check guards that. An
+`ensures` that reads a list cell (current_committee's `ids == public_keys`)
+changed gen0's output, so that clause is left out until gen0 skips
+property atoms when it classifies list cells.
+
 ## tl0 properties
 
 ### `@ensures` and `@modifies`

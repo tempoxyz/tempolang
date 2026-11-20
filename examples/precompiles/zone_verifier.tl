@@ -35,7 +35,22 @@ extern config_no_proof: map[u64] bool;
 extern proof_empty: map[u64] bool;
 extern attested: map[u64][u64] bool;
 
-op verify(sender: address, zone_id: u64, config: u64, proof: u64) {
+// Properties (docs/PROPERTIES.md), from mod.rs:verify_with_policy: the
+// verdict is a bool; a caller that is not the zone's canonical portal gets
+// false; an empty proof is accepted exactly under the NoProof config; a
+// non-empty proof needs the Nitro config and a valid attestation (proof,
+// PCRs, timestamp skew and batch commitment, folded into attested). Nothing
+// but the verdict is written.
+op verify(sender: address, zone_id: u64, config: u64, proof: u64)
+    modifies verdict
+    ensures verdict <= 1
+    ensures verdict == 0 when sender != portal_of[zone_id]
+    ensures verdict == 1 when sender == portal_of[zone_id] && proof_empty[proof] && config_no_proof[config]
+    ensures verdict == 0 when proof_empty[proof] && !config_no_proof[config]
+    ensures verdict == 0 when !proof_empty[proof] && !config_nitro[config]
+    ensures verdict == 1 when sender == portal_of[zone_id] && !proof_empty[proof] && config_nitro[config] && attested[zone_id][proof]
+    ensures verdict == 0 when !attested[zone_id][proof] && !proof_empty[proof]
+{
     verdict = 0;
     if sender == portal_of[zone_id] {
         if config_nitro[config] && !proof_empty[proof] {

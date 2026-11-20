@@ -556,6 +556,14 @@ if [ -f tests/gen0/run.sh ] && grp oracle && want gen0; then
 fi
 if [ -f tests/oracle/run.sh ] && grp oracle && want oracle; then
   if TL0C="$TL0C" bash tests/oracle/run.sh > "$T/oracle" 2>&1; then ok "oracle ($(grep -c '^PASS' "$T/oracle") checks${SHARD:+, shard $SHARD})"; else bad oracle "$(grep '^FAIL' "$T/oracle" | head -n 3)"; fi
+  # tests/oracle/static.txt: the spec mutants a stated property rejects at
+  # compile time must stay rejected (each that this run reached)
+  s=""
+  for m in $(grep -v '^#' tests/oracle/static.txt 2>/dev/null); do
+    grep -q " $m[: ]" "$T/oracle" || continue
+    grep -q "^SKIP mutant $m: the front end rejects" "$T/oracle" || s="$s $m"
+  done
+  if [ -z "$s" ]; then ok "oracle/static (spec mutants tlc check rejects)"; else bad oracle/static "tlc check accepts again:$s"; fi
   took oracle
 fi
 

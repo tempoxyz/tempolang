@@ -129,8 +129,24 @@ guard admin_caller: tx_origin == sender unless pre_t2 before key_sig_type, key_e
 invariant witness_burned[a: address][w: bytes32]: witnesses[a][w] when old(witnesses[a][w]);
 invariant revoked_once[a: address][k: address]: key_revoked[a][k] when old(key_revoked[a][k]);
 invariant revoked_dead[a: address][k: address]: key_expiry[a][k] == 0 when old(key_revoked[a][k]) && old(key_expiry[a][k]) == 0;
+// A limit's max is a u128 (SpendingLimitState.max: u128; apply_limit and
+// update_spending_limit check InvalidSpendingLimit before writing it).
+invariant max_u128_row[k: bytes32][t: address]: limit_max[k][t] <= max_u128 when old(limit_max[k][t]) <= max_u128;
 
-op authorize_key(sender: address, key_id: address, sig_type: u256, expiry: u256, enforce: u256) {
+op authorize_key(sender: address, key_id: address, sig_type: u256, expiry: u256, enforce: u256)
+    modifies key_sig_type[sender][key_id], key_expiry[sender][key_id], key_enforce[sender][key_id], key_revoked[sender][key_id], key_admin[sender][key_id]
+    ensures key_sig_type[sender][key_id] == sig_type && key_expiry[sender][key_id] == expiry
+    ensures key_expiry[sender][key_id] > block_timestamp
+    ensures !key_revoked[sender][key_id] && !key_admin[sender][key_id]
+    ensures key_enforce[sender][key_id] when enforce != 0
+    ensures !key_enforce[sender][key_id] when enforce == 0
+    ensures old(key_expiry[sender][key_id]) == 0 && !old(key_revoked[sender][key_id])
+    ensures !invalid_parent[sender] && !invalid_duplicate_tokens && !invalid_allow_any_with_scopes
+    ensures sig_type <= CONFIGURABLE_ACCOUNT
+    ensures valid_delegate[key_id] when sig_type == CONFIGURABLE_ACCOUNT
+    ensures !retired_root[key_id] when sig_type != CONFIGURABLE_ACCOUNT
+    ensures tx_origin == sender when !pre_t2
+{
     if transaction_key != 0 {
         require !pre_t6 else UnauthorizedCaller;
         // is_admin_key: the caller's own unretired root, else an active
@@ -175,7 +191,23 @@ op authorize_key(sender: address, key_id: address, sig_type: u256, expiry: u256,
     key_admin[sender][key_id] = false;
 }
 
-op authorize_key_with_witness(sender: address, key_id: address, sig_type: u256, expiry: u256, enforce: u256, witness: bytes32) {
+op authorize_key_with_witness(sender: address, key_id: address, sig_type: u256, expiry: u256, enforce: u256, witness: bytes32)
+    modifies key_sig_type[sender][key_id], key_expiry[sender][key_id], key_enforce[sender][key_id], key_revoked[sender][key_id], key_admin[sender][key_id]
+    ensures key_sig_type[sender][key_id] == sig_type && key_expiry[sender][key_id] == expiry
+    ensures key_expiry[sender][key_id] > block_timestamp
+    ensures !key_revoked[sender][key_id] && !key_admin[sender][key_id]
+    ensures key_enforce[sender][key_id] when enforce != 0
+    ensures !key_enforce[sender][key_id] when enforce == 0
+    ensures old(key_expiry[sender][key_id]) == 0 && !old(key_revoked[sender][key_id])
+    ensures !invalid_parent[sender] && !invalid_duplicate_tokens && !invalid_allow_any_with_scopes
+    ensures sig_type <= CONFIGURABLE_ACCOUNT
+    ensures valid_delegate[key_id] when sig_type == CONFIGURABLE_ACCOUNT
+    ensures !retired_root[key_id] when sig_type != CONFIGURABLE_ACCOUNT
+    ensures tx_origin == sender when !pre_t2
+    // The witness was not burned, and authorizing does not burn it
+    // (mod.rs: ensure_key_authorization_witness_not_burned, then only an event).
+    ensures !witnesses[sender][witness]
+{
     if transaction_key != 0 {
         require !pre_t6 else UnauthorizedCaller;
         // is_admin_key: the caller's own unretired root, else an active
@@ -221,17 +253,33 @@ op authorize_key_with_witness(sender: address, key_id: address, sig_type: u256, 
     key_admin[sender][key_id] = false;
 }
 
-op set_transaction_key(key_id: address) {
+op set_transaction_key(key_id: address)
+    modifies transaction_key
+    ensures transaction_key == key_id
+{
     transaction_key = key_id;
 }
 
-op set_tx_origin(origin: address) {
+op set_tx_origin(origin: address)
+    modifies tx_origin
+    ensures tx_origin == origin
+{
     tx_origin = origin;
 }
 
 // One TokenLimit of the authorizing call (T3): runs after the key row is
 // written, inside the same call.
-op apply_limit(limit_key: bytes32, token: address, amount: u256, period: u64) {
+op apply_limit(limit_key: bytes32, token: address, amount: u256, period: u64)
+    // apply_key_authorization_restrictions (T3): the row is written whole:
+    // remaining and max are the limit (a u128), the period as given, the
+    // period end now + period saturated at u64::MAX, or 0 when one-off.
+    modifies limit_remaining[limit_key][token], limit_max[limit_key][token], limit_period[limit_key][token], limit_period_end[limit_key][token]
+    ensures limit_remaining[limit_key][token] == amount && limit_max[limit_key][token] == amount && limit_period[limit_key][token] == period
+    ensures amount <= max_u128
+    ensures limit_period_end[limit_key][token] == 0 when period == 0
+    ensures limit_period_end[limit_key][token] - block_timestamp == period when period != 0 && block_timestamp <= U64_MAX - period
+    ensures limit_period_end[limit_key][token] == U64_MAX when period != 0 && block_timestamp > U64_MAX - period
+{
     require amount <= max_u128 else InvalidSpendingLimit;
     limit_remaining[limit_key][token] = amount;
     limit_max[limit_key][token] = amount;
@@ -247,7 +295,12 @@ op apply_limit(limit_key: bytes32, token: address, amount: u256, period: u64) {
     }
 }
 
-op burn_key_authorization_witness(sender: address, witness: bytes32) {
+op burn_key_authorization_witness(sender: address, witness: bytes32)
+    // Burns the witness once (mod.rs: burn_key_authorization_witness_value).
+    modifies witnesses[sender][witness]
+    ensures witnesses[sender][witness] && !old(witnesses[sender][witness])
+    ensures tx_origin == sender when !pre_t2
+{
     if transaction_key != 0 {
         require !pre_t6 else UnauthorizedCaller;
         // is_admin_key: the caller's own unretired root, else an active
@@ -267,7 +320,15 @@ op burn_key_authorization_witness(sender: address, witness: bytes32) {
     witnesses[sender][witness] = true;
 }
 
-op revoke_key(sender: address, key_id: address) {
+op revoke_key(sender: address, key_id: address)
+    // revoke_key writes a fresh record { is_revoked: true } over an existing
+    // key (KeyNotFound when expiry == 0).
+    modifies key_sig_type[sender][key_id], key_expiry[sender][key_id], key_enforce[sender][key_id], key_revoked[sender][key_id], key_admin[sender][key_id]
+    ensures key_revoked[sender][key_id] && key_expiry[sender][key_id] == 0 && key_sig_type[sender][key_id] == 0
+    ensures !key_enforce[sender][key_id] && !key_admin[sender][key_id]
+    ensures 0 == 1 when key_expiry[sender][key_id] == 0
+    ensures tx_origin == sender when !pre_t2
+{
     if transaction_key != 0 {
         require !pre_t6 else UnauthorizedCaller;
         // is_admin_key: the caller's own unretired root, else an active
@@ -292,7 +353,17 @@ op revoke_key(sender: address, key_id: address) {
     key_admin[sender][key_id] = false;
 }
 
-op update_spending_limit(sender: address, key_id: address, limit_key: bytes32, token: address, new_limit: u256) rollback {
+op update_spending_limit(sender: address, key_id: address, limit_key: bytes32, token: address, new_limit: u256) rollback
+    // update_spending_limit: an active key, now enforcing limits; the row's
+    // remaining (and from T3 its max, a u128) set to the new limit.
+    modifies key_enforce[sender][key_id], key_admin[sender][key_id], limit_remaining[limit_key][token], limit_max[limit_key][token]
+    ensures key_enforce[sender][key_id] when !key_enforce[sender][key_id]
+    ensures limit_remaining[limit_key][token] == new_limit
+    ensures limit_max[limit_key][token] == new_limit && new_limit <= max_u128 when !pre_t3
+    ensures limit_max[limit_key][token] == old(limit_max[limit_key][token]) when pre_t3
+    ensures !old(key_revoked[sender][key_id]) && block_timestamp < key_expiry[sender][key_id]
+    ensures tx_origin == sender when !pre_t2
+{
     if transaction_key != 0 {
         require !pre_t6 else UnauthorizedCaller;
         // is_admin_key: the caller's own unretired root, else an active
@@ -340,7 +411,15 @@ op update_spending_limit(sender: address, key_id: address, limit_key: bytes32, t
     }
 }
 
-op set_allowed_calls(sender: address, key_id: address, limit_key: bytes32, target: address) {
+op set_allowed_calls(sender: address, key_id: address, limit_key: bytes32, target: address)
+    // set_allowed_calls: an active key; the scope is valid; the target is
+    // allowed and the key is scoped.
+    modifies scope_target[limit_key][target], is_scoped[limit_key]
+    ensures scope_target[limit_key][target] && is_scoped[limit_key]
+    ensures !scope_invalid[target]
+    ensures !old(key_revoked[sender][key_id]) && block_timestamp < key_expiry[sender][key_id]
+    ensures tx_origin == sender when !pre_t2
+{
     if transaction_key != 0 {
         require !pre_t6 else UnauthorizedCaller;
         // is_admin_key: the caller's own unretired root, else an active
@@ -364,7 +443,13 @@ op set_allowed_calls(sender: address, key_id: address, limit_key: bytes32, targe
     is_scoped[limit_key] = true;
 }
 
-op remove_allowed_calls(sender: address, key_id: address, limit_key: bytes32, target: address) {
+op remove_allowed_calls(sender: address, key_id: address, limit_key: bytes32, target: address)
+    // remove_allowed_calls: an active key; a scoped key loses the target.
+    modifies scope_target[limit_key][target]
+    ensures !scope_target[limit_key][target] when is_scoped[limit_key]
+    ensures !old(key_revoked[sender][key_id]) && block_timestamp < key_expiry[sender][key_id]
+    ensures tx_origin == sender when !pre_t2
+{
     if transaction_key != 0 {
         require !pre_t6 else UnauthorizedCaller;
         // is_admin_key: the caller's own unretired root, else an active
@@ -389,7 +474,19 @@ op remove_allowed_calls(sender: address, key_id: address, limit_key: bytes32, ta
 }
 
 // TIP-20 transfer path: a no-op for the root key or a non-origin account.
-op authorize_transfer(account: address, limit_key: bytes32, token: address, amount: u256, next_end: u256) {
+op authorize_transfer(account: address, limit_key: bytes32, token: address, amount: u256, next_end: u256)
+    // verify_and_update_spending: only this limit row changes; the key was
+    // active; a periodic row whose period ended rolls over first, so after a
+    // completed spend the period is current (period_end > now); a periodic
+    // row at the T7 zero sentinel has nothing left this period; a
+    // non-periodic row goes down by exactly the amount.
+    modifies limit_remaining[limit_key][token], limit_period_end[limit_key][token]
+    ensures !key_revoked[account][transaction_key] && block_timestamp < key_expiry[account][transaction_key] when transaction_key != 0 && account == tx_origin
+    ensures limit_period_end[limit_key][token] > block_timestamp when transaction_key != 0 && account == tx_origin && key_enforce[account][transaction_key] && limit_period[limit_key][token] != 0
+    ensures amount == 0 when transaction_key != 0 && account == tx_origin && key_enforce[account][transaction_key] && limit_period[limit_key][token] != 0 && block_timestamp < limit_period_end[limit_key][token] && limit_remaining[limit_key][token] == max_u256
+    ensures limit_remaining[limit_key][token] == old(limit_remaining[limit_key][token]) - (amount) when transaction_key != 0 && account == tx_origin && key_enforce[account][transaction_key] && limit_period[limit_key][token] == 0
+    ensures limit_remaining[limit_key][token] == old(limit_remaining[limit_key][token]) && limit_period_end[limit_key][token] == old(limit_period_end[limit_key][token]) when transaction_key == 0
+{
     if transaction_key != 0 && account == tx_origin {
         require !key_revoked[account][transaction_key] else KeyAlreadyRevoked;
         require key_expiry[account][transaction_key] != 0 else KeyNotFound;
@@ -431,7 +528,20 @@ op authorize_transfer(account: address, limit_key: bytes32, token: address, amou
 }
 
 // TIP-20 approve path: only an approval's increase spends the limit.
-op authorize_approve(account: address, limit_key: bytes32, token: address, old_approval: u256, new_approval: u256, next_end: u256) {
+op authorize_approve(account: address, limit_key: bytes32, token: address, old_approval: u256, new_approval: u256, next_end: u256)
+    // verify_and_update_spending: only this limit row changes; the key was
+    // active; a periodic row whose period ended rolls over first, so after a
+    // completed spend the period is current (period_end > now); a periodic
+    // row at the T7 zero sentinel has nothing left this period; a
+    // non-periodic row goes down by exactly the amount.
+    modifies limit_remaining[limit_key][token], limit_period_end[limit_key][token]
+    ensures !key_revoked[account][transaction_key] && block_timestamp < key_expiry[account][transaction_key] when transaction_key != 0 && account == tx_origin && new_approval > old_approval
+    ensures limit_period_end[limit_key][token] > block_timestamp when transaction_key != 0 && account == tx_origin && new_approval > old_approval && key_enforce[account][transaction_key] && limit_period[limit_key][token] != 0
+    ensures new_approval <= old_approval when transaction_key != 0 && account == tx_origin && new_approval > old_approval && key_enforce[account][transaction_key] && limit_period[limit_key][token] != 0 && block_timestamp < limit_period_end[limit_key][token] && limit_remaining[limit_key][token] == max_u256
+    ensures limit_remaining[limit_key][token] == old(limit_remaining[limit_key][token]) - (new_approval - old_approval) when transaction_key != 0 && account == tx_origin && new_approval > old_approval && key_enforce[account][transaction_key] && limit_period[limit_key][token] == 0
+    ensures limit_remaining[limit_key][token] == old(limit_remaining[limit_key][token]) && limit_period_end[limit_key][token] == old(limit_period_end[limit_key][token]) when transaction_key == 0
+    ensures limit_remaining[limit_key][token] == old(limit_remaining[limit_key][token]) && limit_period_end[limit_key][token] == old(limit_period_end[limit_key][token]) when new_approval <= old_approval
+{
     if transaction_key != 0 && account == tx_origin && new_approval > old_approval {
         let increase = new_approval - old_approval;
         require !key_revoked[account][transaction_key] else KeyAlreadyRevoked;
@@ -474,7 +584,16 @@ op authorize_approve(account: address, limit_key: bytes32, token: address, old_a
 }
 
 // Restores a fee refund; silently skips an inactive or unlimited key.
-op refund_spending_limit(account: address, limit_key: bytes32, token: address, amount: u256) {
+op refund_spending_limit(account: address, limit_key: bytes32, token: address, amount: u256)
+    // refund_spending_limit (T3+): only this row's remaining changes; with a
+    // real max (max != 0) the refunded amount is clamped to it; at the T7
+    // periodic zero sentinel the refund restarts from zero (remaining becomes
+    // the amount, clamped).
+    modifies limit_remaining[limit_key][token]
+    ensures limit_remaining[limit_key][token] <= limit_max[limit_key][token] when transaction_key != 0 && account == tx_origin && !key_revoked[account][transaction_key] && block_timestamp < key_expiry[account][transaction_key] && key_enforce[account][transaction_key] && limit_max[limit_key][token] != 0
+    ensures limit_remaining[limit_key][token] == amount when transaction_key != 0 && account == tx_origin && !key_revoked[account][transaction_key] && block_timestamp < key_expiry[account][transaction_key] && key_enforce[account][transaction_key] && limit_period[limit_key][token] != 0 && limit_remaining[limit_key][token] == max_u256 && limit_max[limit_key][token] == 0
+    ensures limit_remaining[limit_key][token] == old(limit_remaining[limit_key][token]) when transaction_key == 0
+{
     if transaction_key != 0 && account == tx_origin {
         if !key_revoked[account][transaction_key] && key_expiry[account][transaction_key] != 0 && block_timestamp < key_expiry[account][transaction_key] && key_enforce[account][transaction_key] {
             if limit_period[limit_key][token] != 0 && limit_remaining[limit_key][token] == max_u256 {

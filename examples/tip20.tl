@@ -115,10 +115,19 @@ guard signed: permit_signature_ok before permit_nonces;
 guard known_policy: policy_exists[policy_id] before transfer_policy_id;
 // Only a holder of a role's current admin role may change its admin role.
 guard role_admin: roles[sender][role_admins[role]] before role_admins;
+// Step invariant: a permit nonce only ever counts up (permit's += 1 is
+// the only write; the reference rejects the u256 overflow).
+invariant nonce_mono[a: address]: old(permit_nonces[a]) <= permit_nonces[a];
 
 // --- transfers (validate_transfer + _transfer) --------------------------------
 
-op transfer(sender: address, to: address, amount: u256) {
+op transfer(sender: address, to: address, amount: u256)
+    // _transfer: amount moves from sender to to (a self-transfer is a no-op).
+    modifies balance[sender], balance[to]
+    ensures balance[sender] == old(balance[sender]) - amount && balance[to] == old(balance[to]) + amount when sender != to
+    ensures balance[sender] == old(balance[sender]) when sender == to
+    ensures !paused && !invalid_recipient[to] && may_send[sender] && may_receive[to] && !reserved_recipient[to]
+{
     require !paused else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
     require may_send[sender] && may_receive[to] else PolicyForbids;
@@ -128,7 +137,12 @@ op transfer(sender: address, to: address, amount: u256) {
     balance[to] += amount;
 }
 
-op transfer_with_memo(sender: address, to: address, amount: u256, memo: u256) {
+op transfer_with_memo(sender: address, to: address, amount: u256, memo: u256)
+    modifies balance[sender], balance[to]
+    ensures balance[sender] == old(balance[sender]) - amount && balance[to] == old(balance[to]) + amount when sender != to
+    ensures balance[sender] == old(balance[sender]) when sender == to
+    ensures !paused && !invalid_recipient[to] && may_send[sender] && may_receive[to] && !reserved_recipient[to]
+{
     require !paused else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
     require may_send[sender] && may_receive[to] else PolicyForbids;
@@ -138,7 +152,15 @@ op transfer_with_memo(sender: address, to: address, amount: u256, memo: u256) {
     balance[to] += amount;
 }
 
-op transfer_from(sender: address, from: address, to: address, amount: u256) {
+op transfer_from(sender: address, from: address, to: address, amount: u256)
+    // _spend_allowance: an infinite (u256::MAX) allowance is not spent.
+    modifies balance[from], balance[to], allowance[from][sender]
+    ensures allowance[from][sender] == old(allowance[from][sender]) - amount when allowance[from][sender] < max_u256
+    ensures allowance[from][sender] == max_u256 when allowance[from][sender] == max_u256
+    ensures balance[from] == old(balance[from]) - amount && balance[to] == old(balance[to]) + amount when from != to
+    ensures balance[from] == old(balance[from]) when from == to
+    ensures !paused && !invalid_recipient[to] && may_send[from] && may_receive[to] && !reserved_recipient[to]
+{
     require !paused else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
     require may_send[from] && may_receive[to] else PolicyForbids;
@@ -152,7 +174,14 @@ op transfer_from(sender: address, from: address, to: address, amount: u256) {
     balance[to] += amount;
 }
 
-op transfer_from_with_memo(sender: address, from: address, to: address, amount: u256, memo: u256) {
+op transfer_from_with_memo(sender: address, from: address, to: address, amount: u256, memo: u256)
+    modifies balance[from], balance[to], allowance[from][sender]
+    ensures allowance[from][sender] == old(allowance[from][sender]) - amount when allowance[from][sender] < max_u256
+    ensures allowance[from][sender] == max_u256 when allowance[from][sender] == max_u256
+    ensures balance[from] == old(balance[from]) - amount && balance[to] == old(balance[to]) + amount when from != to
+    ensures balance[from] == old(balance[from]) when from == to
+    ensures !paused && !invalid_recipient[to] && may_send[from] && may_receive[to] && !reserved_recipient[to]
+{
     require !paused else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
     require may_send[from] && may_receive[to] else PolicyForbids;
@@ -166,12 +195,21 @@ op transfer_from_with_memo(sender: address, from: address, to: address, amount: 
     balance[to] += amount;
 }
 
-op approve(sender: address, spender: address, amount: u256) {
+op approve(sender: address, spender: address, amount: u256)
+    modifies allowance[sender][spender]
+    ensures allowance[sender][spender] == amount
+{
     allowance[sender][spender] = amount;
 }
 
 // EIP-2612 (T2+). Not paused-gated, no policy check: an approval only.
-op permit(owner: address, spender: address, value: u256, deadline: u256) {
+op permit(owner: address, spender: address, value: u256, deadline: u256)
+    // Under the owner's valid, unexpired signature from a live root key:
+    // the nonce counts up by one and the allowance is set.
+    modifies permit_nonces[owner], allowance[owner][spender]
+    ensures permit_nonces[owner] == old(permit_nonces[owner]) + 1 && allowance[owner][spender] == value
+    ensures permit_signature_ok && !root_key_retired[owner] && block_timestamp <= deadline
+{
     require block_timestamp <= deadline else PermitExpired;
     require permit_signature_ok else InvalidSignature;
     require !root_key_retired[owner] else RootKeyRetired;
@@ -182,7 +220,13 @@ op permit(owner: address, spender: address, value: u256, deadline: u256) {
 
 // --- supply (validate_mint + _mint, _burn, burn_blocked, burn_at) -------------
 
-op mint(sender: address, to: address, amount: u256) {
+op mint(sender: address, to: address, amount: u256)
+    // validate_mint + _mint: total supply and the recipient grow by amount,
+    // within the supply cap.
+    modifies total_supply, balance[to]
+    ensures total_supply == old(total_supply) + amount && balance[to] == old(balance[to]) + amount && total_supply <= supply_cap
+    ensures roles[sender][ISSUER_ROLE] && !paused && !invalid_recipient[to] && may_mint_to[to] && !reserved_recipient[to]
+{
     require roles[sender][ISSUER_ROLE] else Unauthorized;
     require !paused else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
@@ -194,7 +238,11 @@ op mint(sender: address, to: address, amount: u256) {
     balance[to] += amount;
 }
 
-op mint_with_memo(sender: address, to: address, amount: u256, memo: u256) {
+op mint_with_memo(sender: address, to: address, amount: u256, memo: u256)
+    modifies total_supply, balance[to]
+    ensures total_supply == old(total_supply) + amount && balance[to] == old(balance[to]) + amount && total_supply <= supply_cap
+    ensures roles[sender][ISSUER_ROLE] && !paused && !invalid_recipient[to] && may_mint_to[to] && !reserved_recipient[to]
+{
     require roles[sender][ISSUER_ROLE] else Unauthorized;
     require !paused else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
@@ -206,7 +254,11 @@ op mint_with_memo(sender: address, to: address, amount: u256, memo: u256) {
     balance[to] += amount;
 }
 
-op burn(sender: address, amount: u256) {
+op burn(sender: address, amount: u256)
+    modifies balance[sender], total_supply
+    ensures balance[sender] == old(balance[sender]) - amount && total_supply == old(total_supply) - amount
+    ensures roles[sender][ISSUER_ROLE] && !paused
+{
     require !paused else ContractPaused;
     require roles[sender][ISSUER_ROLE] else Unauthorized;
     require amount <= balance[sender] else InsufficientBalance;
@@ -214,7 +266,11 @@ op burn(sender: address, amount: u256) {
     total_supply -= amount;
 }
 
-op burn_with_memo(sender: address, amount: u256, memo: u256) {
+op burn_with_memo(sender: address, amount: u256, memo: u256)
+    modifies balance[sender], total_supply
+    ensures balance[sender] == old(balance[sender]) - amount && total_supply == old(total_supply) - amount
+    ensures roles[sender][ISSUER_ROLE] && !paused
+{
     require !paused else ContractPaused;
     require roles[sender][ISSUER_ROLE] else Unauthorized;
     require amount <= balance[sender] else InsufficientBalance;
@@ -223,7 +279,12 @@ op burn_with_memo(sender: address, amount: u256, memo: u256) {
 }
 
 // Only an owner the policy blocks from sending can be burned.
-op burn_blocked(sender: address, from: address, amount: u256) {
+op burn_blocked(sender: address, from: address, amount: u256)
+    // Only an unprotected owner the policy blocks from sending is burned.
+    modifies balance[from], total_supply
+    ensures balance[from] == old(balance[from]) - amount && total_supply == old(total_supply) - amount
+    ensures roles[sender][BURN_BLOCKED_ROLE] && !paused && !protected[from] && !may_send[from]
+{
     require !paused else ContractPaused;
     require roles[sender][BURN_BLOCKED_ROLE] else Unauthorized;
     require !protected[from] else ProtectedAddress;
@@ -233,7 +294,11 @@ op burn_blocked(sender: address, from: address, amount: u256) {
     total_supply -= amount;
 }
 
-op burn_at(sender: address, from: address, amount: u256) {
+op burn_at(sender: address, from: address, amount: u256)
+    modifies balance[from], total_supply
+    ensures balance[from] == old(balance[from]) - amount && total_supply == old(total_supply) - amount
+    ensures roles[sender][BURN_AT_ROLE] && !paused && !protected[from]
+{
     require !paused else ContractPaused;
     require roles[sender][BURN_AT_ROLE] else Unauthorized;
     require !protected[from] else ProtectedAddress;
@@ -244,43 +309,64 @@ op burn_at(sender: address, from: address, amount: u256) {
 
 // --- configuration ------------------------------------------------------------
 
-op set_supply_cap(sender: address, cap: u256) {
+op set_supply_cap(sender: address, cap: u256)
+    modifies supply_cap
+    ensures supply_cap == cap && roles[sender][DEFAULT_ADMIN_ROLE]
+{
     require roles[sender][DEFAULT_ADMIN_ROLE] else Unauthorized;
     require cap >= total_supply else InvalidSupplyCap;
     require cap <= max_u128 else SupplyCapExceeded;
     supply_cap = cap;
 }
 
-op pause(sender: address) {
+op pause(sender: address)
+    modifies paused
+    ensures paused && roles[sender][PAUSE_ROLE]
+{
     require roles[sender][PAUSE_ROLE] else Unauthorized;
     paused = true;
 }
 
-op unpause(sender: address) {
+op unpause(sender: address)
+    modifies paused
+    ensures !paused && roles[sender][UNPAUSE_ROLE]
+{
     require roles[sender][UNPAUSE_ROLE] else Unauthorized;
     paused = false;
 }
 
-op change_transfer_policy_id(sender: address, policy_id: u64) {
+op change_transfer_policy_id(sender: address, policy_id: u64)
+    modifies transfer_policy_id
+    ensures transfer_policy_id == policy_id && policy_exists[policy_id] && roles[sender][DEFAULT_ADMIN_ROLE]
+{
     require roles[sender][DEFAULT_ADMIN_ROLE] else Unauthorized;
     require policy_exists[policy_id] else InvalidTransferPolicyId;
     transfer_policy_id = policy_id;
 }
 
-op set_logo_uri(sender: address, uri: bytes32) {
+op set_logo_uri(sender: address, uri: bytes32)
+    modifies logo_uri
+    ensures logo_uri == uri && !logo_uri_too_long[uri] && !logo_uri_invalid[uri]
+{
     require roles[sender][DEFAULT_ADMIN_ROLE] else Unauthorized;
     require !logo_uri_too_long[uri] else LogoURITooLong;
     require !logo_uri_invalid[uri] else InvalidLogoURI;
     logo_uri = uri;
 }
 
-op set_next_quote_token(sender: address, token: address) {
+op set_next_quote_token(sender: address, token: address)
+    modifies next_quote_token
+    ensures next_quote_token == token && valid_quote_token[token]
+{
     require roles[sender][DEFAULT_ADMIN_ROLE] else Unauthorized;
     require valid_quote_token[token] else InvalidQuoteToken;
     next_quote_token = token;
 }
 
-op complete_quote_token_update(sender: address) {
+op complete_quote_token_update(sender: address)
+    modifies quote_token
+    ensures quote_token == next_quote_token && !quote_update_cycles
+{
     require roles[sender][DEFAULT_ADMIN_ROLE] else Unauthorized;
     require !quote_update_cycles else InvalidQuoteToken;
     quote_token = next_quote_token;
@@ -289,14 +375,27 @@ op complete_quote_token_update(sender: address) {
 // --- rewards (rewards.rs, T8+) ------------------------------------------------
 
 // From T7 both return before any check or write.
-op distribute_reward(sender: address, amount: u256) {
+op distribute_reward(sender: address, amount: u256)
+    // T7+: returns before any check or write.
+    ensures total_supply == old(total_supply) && balance[sender] == old(balance[sender]) && reward_balance[sender] == old(reward_balance[sender])
+{
 }
 
-op set_reward_recipient(sender: address, recipient: address) {
+op set_reward_recipient(sender: address, recipient: address)
+    ensures total_supply == old(total_supply) && balance[sender] == old(balance[sender]) && reward_balance[sender] == old(reward_balance[sender])
+{
 }
 
 // Pays min(reward_balance[sender], balance[TOKEN]) from the token's balance.
-op claim_rewards(sender: address) {
+op claim_rewards(sender: address)
+    // rewards.rs claim_rewards: check_not_paused and
+    // ensure_transfer_authorized(token, sender) first, then pays
+    // min(reward_balance, the token's own balance) from the token to sender.
+    modifies reward_balance[sender], balance[TOKEN], balance[sender]
+    ensures !paused && may_send[TOKEN] && may_receive[sender]
+    ensures reward_balance[sender] == 0 && balance[sender] == old(balance[sender]) + old(reward_balance[sender]) && balance[TOKEN] == old(balance[TOKEN]) - old(reward_balance[sender]) when reward_balance[sender] <= balance[TOKEN] && sender != TOKEN
+    ensures balance[TOKEN] == 0 && reward_balance[sender] == old(reward_balance[sender]) - old(balance[TOKEN]) && balance[sender] == old(balance[sender]) + old(balance[TOKEN]) when reward_balance[sender] > balance[TOKEN] && sender != TOKEN
+{
     require !paused else ContractPaused;
     require may_send[TOKEN] && may_receive[sender] else PolicyForbids;
     if reward_balance[sender] <= balance[TOKEN] {
@@ -314,22 +413,34 @@ op claim_rewards(sender: address) {
 
 // --- RolesAuth (roles.rs) -----------------------------------------------------
 
-op grant_role(sender: address, role: bytes32, account: address) {
+op grant_role(sender: address, role: bytes32, account: address)
+    modifies roles[account][role]
+    ensures roles[account][role] && old(roles[sender][role_admins[role]])
+{
     require roles[sender][role_admins[role]] else Unauthorized;
     roles[account][role] = true;
 }
 
-op revoke_role(sender: address, role: bytes32, account: address) {
+op revoke_role(sender: address, role: bytes32, account: address)
+    modifies roles[account][role]
+    ensures !roles[account][role] && old(roles[sender][role_admins[role]])
+{
     require roles[sender][role_admins[role]] else Unauthorized;
     roles[account][role] = false;
 }
 
-op renounce_role(sender: address, role: bytes32) {
+op renounce_role(sender: address, role: bytes32)
+    modifies roles[sender][role]
+    ensures !roles[sender][role] && old(roles[sender][role])
+{
     require roles[sender][role] else Unauthorized;
     roles[sender][role] = false;
 }
 
-op set_role_admin(sender: address, role: bytes32, admin_role: bytes32) {
+op set_role_admin(sender: address, role: bytes32, admin_role: bytes32)
+    modifies role_admins[role]
+    ensures role_admins[role] == admin_role
+{
     require roles[sender][role_admins[role]] else Unauthorized;
     role_admins[role] = admin_role;
 }

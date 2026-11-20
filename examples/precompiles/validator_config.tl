@@ -89,12 +89,30 @@ invariant count_mono: old(validator_count) <= validator_count;
 guard owner_only: owner == sender before validator_count, next_dkg_ceremony;
 
 // Genesis: the node calls initialize(owner) once (no checks, as there).
-op initialize(new_owner: address) {
+op initialize(new_owner: address)
+    modifies owner
+    ensures owner == new_owner
+{
     owner = new_owner;
 }
 
 // The record at index validator_count, then the push (element, length).
-op add_validator(sender: address, new_validator: address, public_key: bytes32, inbound: bytes32, outbound: bytes32, active: u256) {
+// Properties (docs/PROPERTIES.md), from add_validator: the owner writes a
+// new record (nonzero key, none there before, both addresses valid) whole at
+// index count, and pushes its address; nothing else changes. Reads charged:
+// the owner, the record's key (validator_exists), the array length.
+op add_validator(sender: address, new_validator: address, public_key: bytes32, inbound: bytes32, outbound: bytes32, active: u256)
+    modifies v_pubkey[new_validator], v_active[new_validator], v_index[new_validator], v_address[new_validator], v_inbound[new_validator], v_outbound[new_validator], validators_array, validator_count
+    ensures v_pubkey[new_validator] == public_key && v_index[new_validator] == old(validator_count) && v_address[new_validator] == new_validator
+    ensures v_inbound[new_validator] == inbound && v_outbound[new_validator] == outbound
+    ensures v_active[new_validator] when active >= 1
+    ensures !v_active[new_validator] when active == 0
+    ensures validator_count == old(validator_count) + 1
+    ensures owner == sender && old(v_pubkey[new_validator]) == 0
+    ensures !ip_port_invalid[inbound] && !ip_port_invalid[outbound]
+    ensures 0 == 1 when public_key == 0
+    ensures read(owner) && read(v_pubkey[new_validator]) && read(validator_count)
+{
     require public_key != 0 else InvalidPublicKey;
     require owner == sender else Unauthorized;
     require v_pubkey[new_validator] == 0 else ValidatorAlreadyExists;
@@ -120,7 +138,27 @@ op add_validator(sender: address, new_validator: address, public_key: bytes32, i
 // address checks (a revert undoes both); the new record keeps the old one's
 // index and active flag. The two rotation branches differ only in the
 // active flag they carry over.
-op update_validator(sender: address, new_validator: address, public_key: bytes32, inbound: bytes32, outbound: bytes32) rollback {
+// Properties, from update_validator: only an existing validator (sender)
+// updates, with a nonzero key and valid addresses. In place: key, index,
+// address (itself) and strings rewritten, active kept. Rotating: the new
+// address must be free, the array slot at the old index names it, the old
+// record is deleted whole and the new one keeps the old index and active
+// flag. The validator count never changes.
+op update_validator(sender: address, new_validator: address, public_key: bytes32, inbound: bytes32, outbound: bytes32) rollback
+    modifies v_pubkey[sender], v_active[sender], v_index[sender], v_address[sender], v_inbound[sender], v_outbound[sender], v_pubkey[new_validator], v_active[new_validator], v_index[new_validator], v_address[new_validator], v_inbound[new_validator], v_outbound[new_validator], validators_array
+    ensures 0 == 1 when public_key == 0
+    ensures 0 == 1 when v_pubkey[sender] == 0
+    ensures !ip_port_invalid[inbound] && !ip_port_invalid[outbound]
+    ensures v_pubkey[new_validator] == public_key && v_index[new_validator] == old(v_index[sender]) && v_address[new_validator] == new_validator
+    ensures v_inbound[new_validator] == inbound && v_outbound[new_validator] == outbound
+    ensures v_active[new_validator] when old(v_active[sender])
+    ensures !v_active[new_validator] when !old(v_active[sender])
+    ensures old(v_pubkey[new_validator]) == 0 when new_validator != sender
+    ensures v_pubkey[sender] == 0 && !v_active[sender] && v_index[sender] == 0 && v_address[sender] == NO_ADDRESS when new_validator != sender
+    ensures v_inbound[sender] == 0 && v_outbound[sender] == 0 when new_validator != sender
+    ensures validator_count == old(validator_count)
+    ensures read(v_pubkey[sender]) && read(v_index[sender])
+{
     require public_key != 0 else InvalidPublicKey;
     require v_pubkey[sender] != 0 else ValidatorNotFound;
     let idx = v_index[sender];
@@ -170,7 +208,16 @@ op update_validator(sender: address, new_validator: address, public_key: bytes32
 }
 
 // The record read, then written back whole with the new active flag.
-op change_validator_status(sender: address, validator: address, active: u256) {
+// Properties, from change_validator_status: the owner flips an existing
+// record's active flag; every other field is written back unchanged.
+op change_validator_status(sender: address, validator: address, active: u256)
+    modifies v_active[validator]
+    ensures v_active[validator] when active >= 1
+    ensures !v_active[validator] when active == 0
+    ensures owner == sender
+    ensures 0 == 1 when v_pubkey[validator] == 0
+    ensures read(owner) && read(v_pubkey[validator])
+{
     require owner == sender else Unauthorized;
     require v_pubkey[validator] != 0 else ValidatorNotFound;
     v_pubkey[validator] = v_pubkey[validator];
@@ -187,7 +234,15 @@ op change_validator_status(sender: address, validator: address, active: u256) {
 
 // No existence check: the element at index names a record (validators_array
 // holds only live addresses), read and written back whole as above.
-op change_validator_status_by_index(sender: address, index: u64, active: u256) {
+// Properties, from change_validator_status_by_index (T1+): the owner flips
+// the active flag of the record the array names at an in-bounds index.
+op change_validator_status_by_index(sender: address, index: u64, active: u256)
+    modifies v_active
+    ensures v_active[validators_array[index]] when active >= 1
+    ensures !v_active[validators_array[index]] when active == 0
+    ensures !pre_t1 && owner == sender && index < validator_count
+    ensures read(owner) && read(validator_count) && read(validators_array[index])
+{
     require !pre_t1 else UnknownFunctionSelector;
     require owner == sender else Unauthorized;
     require index < validator_count else ValidatorNotFound;
@@ -203,12 +258,20 @@ op change_validator_status_by_index(sender: address, index: u64, active: u256) {
     v_outbound[validators_array[index]] = v_outbound[validators_array[index]];
 }
 
-op change_owner(sender: address, new_owner: address) {
+op change_owner(sender: address, new_owner: address)
+    modifies owner
+    ensures owner == new_owner && old(owner) == sender
+    ensures read(owner)
+{
     require owner == sender else Unauthorized;
     owner = new_owner;
 }
 
-op set_next_full_dkg_ceremony(sender: address, epoch: u64) {
+op set_next_full_dkg_ceremony(sender: address, epoch: u64)
+    modifies next_dkg_ceremony
+    ensures next_dkg_ceremony == epoch && owner == sender
+    ensures read(owner)
+{
     require owner == sender else Unauthorized;
     next_dkg_ceremony = epoch;
 }

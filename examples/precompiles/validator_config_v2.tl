@@ -144,11 +144,17 @@ invariant count_bound: validator_count <= 18446744073709551615;
 // Step invariants (docs/PROPERTIES.md): hold across every op.
 invariant count_mono: old(validator_count) <= validator_count;
 invariant init_once: is_init when old(is_init);
+// pubkey_to_index is never deleted: a public key, once used, is never free
+// again (add, rotate and migrate only set entries to an index + 1 >= 1).
+invariant pubkey_once[k: bytes32]: pubkey_index[k] >= 1 when old(pubkey_index[k]) >= 1;
 
 // Genesis: the node calls initialize(owner) (fully initialized; no checks, as
 // there). It writes the whole config (Config::new): the migration counters
 // read 0 after it, as after a call on a contract a migration had begun.
-op initialize(new_owner: address) {
+op initialize(new_owner: address)
+    modifies owner, is_init, cfg
+    ensures owner == new_owner && is_init && cfg[V1_COUNT] == 0 && cfg[SKIPPED] == 0
+{
     owner = new_owner;
     is_init = true;
     cfg[V1_COUNT] = 0;
@@ -157,7 +163,19 @@ op initialize(new_owner: address) {
 
 // --- owner-only -------------------------------------------------------------
 
-op add_validator(sender: address, validator: address, public_key: bytes32, ingress: bytes32, egress: bytes32, fee: bytes32) {
+// Properties (docs/PROPERTIES.md), from add_validator / append_validator:
+// the owner of an initialized contract appends one active record (nonzero,
+// unused key; nonzero, free address; valid, unused ingress) and indexes its
+// key, address and ingress by the new 1-based index; nothing else changes.
+op add_validator(sender: address, validator: address, public_key: bytes32, ingress: bytes32, egress: bytes32, fee: bytes32)
+    modifies ingress_holder[ingress], pubkey_index[public_key], addr_index[validator], addr_active[validator], v_active_idx, v_live, v_pubkey, v_ingress, v_egress, v_fee, active_count, validator_count
+    ensures validator_count == old(validator_count) + 1 && active_count == old(active_count) + 1
+    ensures ingress_holder[ingress] == validator_count && pubkey_index[public_key] == validator_count && addr_index[validator] == validator_count && addr_active[validator]
+    ensures old(pubkey_index[public_key]) == 0 && old(ingress_holder[ingress]) == 0 && !old(addr_active[validator])
+    ensures is_init && owner == sender
+    ensures 0 == 1 when public_key == 0
+    ensures 0 == 1 when validator == 0
+{
     require is_init else NotInitialized;
     require owner == sender else Unauthorized;
     require public_key != 0 else InvalidPublicKey;
@@ -187,14 +205,22 @@ op add_validator(sender: address, validator: address, public_key: bytes32, ingre
     validator_count += 1;
 }
 
-op transfer_ownership(sender: address, new_owner: address) {
+op transfer_ownership(sender: address, new_owner: address)
+    modifies owner
+    ensures owner == new_owner && old(owner) == sender && is_init
+    ensures 0 == 1 when new_owner == 0
+{
     require new_owner != 0 else InvalidOwner;
     require is_init else NotInitialized;
     require owner == sender else Unauthorized;
     owner = new_owner;
 }
 
-op set_network_identity_rotation_epoch(sender: address, epoch: u64) {
+op set_network_identity_rotation_epoch(sender: address, epoch: u64)
+    modifies cfg
+    ensures cfg[NEXT_EPOCH] == epoch && cfg[V1_COUNT] == old(cfg[V1_COUNT]) && cfg[SKIPPED] == old(cfg[SKIPPED])
+    ensures owner == sender && is_init
+{
     require is_init else NotInitialized;
     require owner == sender else Unauthorized;
     cfg[NEXT_EPOCH] = epoch;
@@ -203,7 +229,19 @@ op set_network_identity_rotation_epoch(sender: address, epoch: u64) {
 // --- owner or the validator itself ------------------------------------------
 
 // Not gated on initialization (callable during migration). Swap-and-pop.
-op deactivate_validator(sender: address, idx: u64, validator: address, moved: u64) {
+// Properties, from deactivate_validator: an active record (by the owner or
+// its own address) leaves the active set by swap-and-pop: its slot is
+// cleared, the last slot's record takes its place, its ingress is freed,
+// its height stamped; the record count never changes.
+op deactivate_validator(sender: address, idx: u64, validator: address, moved: u64)
+    modifies ingress_holder, v_deactivated[idx], v_active_idx[idx], v_active_idx[moved], active_count, v_live[idx], addr_active[validator]
+    ensures idx < validator_count && old(v_live[idx]) >= 1
+    ensures v_live[idx] == old(v_live[idx]) - 1 && active_count == old(active_count) - 1
+    ensures v_active_idx[idx] == 0 && v_deactivated[idx] == env[BLOCK_NUMBER] && !addr_active[validator]
+    ensures ingress_holder[v_ingress[idx]] == 0
+    ensures v_active_idx[moved] == old(v_active_idx[idx]) when v_active_idx[idx] != active_count
+    ensures owner == sender when sender != validator
+{
     require idx < validator_count else ValidatorNotFound;
     require v_live[idx] >= 1 else ValidatorAlreadyDeactivated;
     require addr_index[validator] == idx + 1 else WitnessMismatch; // WITNESS
@@ -232,7 +270,19 @@ op deactivate_validator(sender: address, idx: u64, validator: address, moved: u6
 
 // Appends an inactive snapshot of the old identity at validator_count and rewrites
 // slot idx in place with the new key and ingress.
-op rotate_validator(sender: address, idx: u64, public_key: bytes32, ingress: bytes32, egress: bytes32, validator: address) {
+// Properties, from rotate_validator: an active record of an initialized
+// contract takes a new, unused nonzero key and unused ingress in place (the
+// key and ingress indexed at idx + 1); one inactive snapshot is appended.
+op rotate_validator(sender: address, idx: u64, public_key: bytes32, ingress: bytes32, egress: bytes32, validator: address)
+    modifies ingress_holder, v_deactivated, pubkey_index, validator_count, v_pubkey[idx], v_ingress[idx], v_egress[idx]
+    ensures idx < old(validator_count) && v_live[idx] >= 1 && is_init
+    ensures validator_count == old(validator_count) + 1
+    ensures v_pubkey[idx] == public_key && v_ingress[idx] == ingress && v_egress[idx] == egress
+    ensures pubkey_index[public_key] == idx + 1 && ingress_holder[ingress] == idx + 1
+    ensures old(pubkey_index[public_key]) == 0 && old(ingress_holder[ingress]) == 0
+    ensures owner == sender when sender != validator
+    ensures 0 == 1 when public_key == 0
+{
     require idx < validator_count else ValidatorNotFound;
     require v_live[idx] >= 1 else ValidatorAlreadyDeactivated;
     require is_init else NotInitialized;
@@ -262,7 +312,11 @@ op rotate_validator(sender: address, idx: u64, public_key: bytes32, ingress: byt
     pubkey_index[public_key] = idx + 1;
 }
 
-op set_fee_recipient(sender: address, idx: u64, fee: bytes32, validator: address) {
+op set_fee_recipient(sender: address, idx: u64, fee: bytes32, validator: address)
+    modifies v_fee[idx]
+    ensures v_fee[idx] == fee && idx < validator_count && v_live[idx] >= 1 && is_init
+    ensures owner == sender when sender != validator
+{
     require idx < validator_count else ValidatorNotFound;
     require v_live[idx] >= 1 else ValidatorAlreadyDeactivated;
     require is_init else NotInitialized;
@@ -273,7 +327,15 @@ op set_fee_recipient(sender: address, idx: u64, fee: bytes32, validator: address
     v_fee[idx] = fee;
 }
 
-op set_ip_addresses(sender: address, idx: u64, ingress: bytes32, egress: bytes32, validator: address) {
+// Properties, from set_ip_addresses: an active record's endpoints are set;
+// a changed ingress must be unused and moves its index entry.
+op set_ip_addresses(sender: address, idx: u64, ingress: bytes32, egress: bytes32, validator: address)
+    modifies ingress_holder, v_ingress[idx], v_egress[idx]
+    ensures v_egress[idx] == egress && ingress_holder[ingress] == idx + 1
+    ensures v_ingress[idx] == ingress && old(ingress_holder[ingress]) == 0 when ingress_holder[ingress] != idx + 1
+    ensures idx < validator_count && v_live[idx] >= 1 && is_init
+    ensures owner == sender when sender != validator
+{
     require idx < validator_count else ValidatorNotFound;
     require v_live[idx] >= 1 else ValidatorAlreadyDeactivated;
     require is_init else NotInitialized;
@@ -294,7 +356,16 @@ op set_ip_addresses(sender: address, idx: u64, ingress: bytes32, egress: bytes32
     v_egress[idx] = egress;
 }
 
-op transfer_validator_ownership(sender: address, idx: u64, new_address: address, validator: address) {
+// Properties, from transfer_validator_ownership: the record's address index
+// moves from validator to a nonzero address with no active record.
+op transfer_validator_ownership(sender: address, idx: u64, new_address: address, validator: address)
+    modifies addr_index[validator], addr_index[new_address], addr_active[validator], addr_active[new_address]
+    ensures addr_index[new_address] == idx + 1 && addr_active[new_address] && !old(addr_active[new_address])
+    ensures addr_index[validator] == 0 && !addr_active[validator] when validator != new_address
+    ensures idx < validator_count && v_live[idx] >= 1 && is_init
+    ensures owner == sender when sender != validator
+    ensures 0 == 1 when new_address == 0
+{
     require idx < validator_count else ValidatorNotFound;
     require v_live[idx] >= 1 else ValidatorAlreadyDeactivated;
     require is_init else NotInitialized;
@@ -327,7 +398,20 @@ op transfer_validator_ownership(sender: address, idx: u64, new_address: address,
 // Migrates V1 record idx (in reverse index order) or skips it. The new slot's
 // deactivated_at_height = 0 (active) and fee_recipient = Address::ZERO are not
 // written: a slot at validator_count was never written, so both are already 0.
-op migrate_validator(sender: address, idx: u64, validator: address, public_key: bytes32, ingress: bytes32) {
+// Properties, from migrate_validator / require_migration_owner: only before
+// initialization, only V1's owner (copied with V1's nonzero count on the
+// first call), only the next index in reverse order (idx + migrated +
+// skipped + 1 == V1's count), and each call either migrates or skips exactly
+// one record.
+op migrate_validator(sender: address, idx: u64, validator: address, public_key: bytes32, ingress: bytes32)
+    modifies owner, cfg, v_active_idx, v_live, ingress_holder[ingress], active_count, addr_active[validator], v_deactivated, v_pubkey, v_ingress, pubkey_index[public_key], addr_index[validator], validator_count
+    ensures !is_init && owner == sender
+    ensures idx + old(validator_count) + old(cfg[SKIPPED]) + 1 == cfg[V1_COUNT]
+    ensures validator_count + cfg[SKIPPED] == old(validator_count) + old(cfg[SKIPPED]) + 1
+    ensures cfg[V1_COUNT] == v1_config[V1_COUNT] when owner == 0
+    // (cfg[V1_COUNT] unchanged when owner != 0 holds too, but that path sits at
+    // the checker's 64-fact bound, where the owner fact is dropped.)
+{
     require !is_init else AlreadyInitialized;
     if owner == 0 {
         require v1_config[V1_COUNT] != 0 else EmptyV1ValidatorSet;
@@ -409,7 +493,17 @@ op migrate_validator(sender: address, idx: u64, validator: address, public_key: 
     }
 }
 
-op initialize_if_migrated(sender: address) {
+// Properties, from initialize_if_migrated: once every V1 record is migrated
+// or skipped, V1's owner (or the owner migration copied) initializes and
+// copies V1's next DKG epoch.
+op initialize_if_migrated(sender: address)
+    modifies owner, cfg, is_init
+    ensures is_init && owner == sender && cfg[NEXT_EPOCH] == v1_config[V1_NEXT_DKG]
+    ensures 0 == 1 when is_init
+    ensures cfg[SKIPPED] == old(cfg[SKIPPED])
+    ensures cfg[V1_COUNT] == v1_config[V1_COUNT] when owner == 0
+    ensures cfg[V1_COUNT] == old(cfg[V1_COUNT]) when owner != 0
+{
     require !is_init else AlreadyInitialized;
     if owner == 0 {
         require v1_config[V1_COUNT] != 0 else EmptyV1ValidatorSet;

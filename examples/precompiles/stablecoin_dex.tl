@@ -137,6 +137,10 @@ invariant books_bound: book_keys_len <= 4294967295;
 invariant seq_bound: order_seq <= 18446744073709551615;
 // Step invariants (docs/PROPERTIES.md): hold across every op.
 invariant seq_mono: old(order_seq) <= order_seq;
+// book_keys only grows (create_pair / validate_or_create_pair push), and a
+// book's index, set at creation, never changes (T8+).
+invariant books_mono: old(book_keys_len) <= book_keys_len;
+invariant book_once[k: bytes32]: book_pos[k] == old(book_pos[k]) when old(book_pos[k]) >= 1;
 
 // Withdrawals and swap payouts leave only unpaused tokens; the internal
 // balance totals drop only on paths that checked the token's pause flag or
@@ -144,7 +148,11 @@ invariant seq_mono: old(order_seq) <= order_seq;
 
 // --- pairs ---------------------------------------------------------------------
 
-op create_pair(base: address, book: bytes32) {
+op create_pair(base: address, book: bytes32)
+    // book_keys.push(key); book's index + 1 recorded once.
+    modifies book_pos[book], book_keys_len
+    ensures book_pos[book] == old(book_keys_len) + 1 && book_keys_len == old(book_keys_len) + 1 && old(book_pos[book]) == 0 && is_tip20[base] && !pair_not_usd[base]
+{
     require is_tip20[base] else InvalidBaseToken;
     require !pair_not_usd[base] else InvalidCurrency;
     require book_pos[book] == 0 else PairAlreadyExists;
@@ -162,7 +170,17 @@ op set_book_index(index: u64) {
 
 // --- place ---------------------------------------------------------------------
 
-op place_ask(sender: address, amount: u256, tick: u64) {
+op place_ask(sender: address, amount: u256, tick: u64)
+    // place: validates tick and size, checks the non-escrow token (quote)
+    // DEX -> sender and the escrow token sender -> DEX, escrows amount base
+    // (internal balance first) and stores the order under the next key.
+    modifies base_bal[sender], base_bal_total, order_maker[order_seq][sender], ask_rem[order_seq], ask_total, order_seq, book_pos[BOOK], book_keys_len
+    ensures order_seq == old(order_seq) + 1 && ask_total == old(ask_total) + amount
+    ensures amount >= MIN_ORDER_AMOUNT && tick >= MIN_T && tick <= MAX_T && !misaligned[tick] && quote_ok[DEX][sender] && !paused[QUOTE]
+    ensures base_ok[sender][DEX] && !paused[BASE] && book_pos[BOOK] > 0
+    ensures base_bal[sender] == old(base_bal[sender]) - amount when base_bal[sender] >= amount
+    ensures base_bal[sender] == 0 when base_bal[sender] < amount
+{
     // validate_or_create_pair: BASE is a USD TIP-20 whose quote is pathUSD
     // (fixed at token creation), so only the book_keys push can fail.
     if book_pos[BOOK] > 0 {
@@ -200,7 +218,15 @@ op place_ask(sender: address, amount: u256, tick: u64) {
     order_seq += 1;
 }
 
-op place_bid(sender: address, amount: u256, tick: u64, quote_amount: u256) {
+op place_bid(sender: address, amount: u256, tick: u64, quote_amount: u256)
+    // As place_ask, escrowing quote_amount = base_to_quote(amount, tick, Up).
+    modifies quote_bal[sender], quote_bal_total, order_maker[order_seq][sender], bid_rem[order_seq], bid_escrow[order_seq], bid_total, order_seq, book_pos[BOOK], book_keys_len
+    ensures order_seq == old(order_seq) + 1 && bid_total == old(bid_total) + quote_amount
+    ensures amount >= MIN_ORDER_AMOUNT && quote_amount <= max_u128 && tick >= MIN_T && tick <= MAX_T && !misaligned[tick] && base_ok[DEX][sender]
+    ensures !paused[BASE] && quote_ok[sender][DEX] && !paused[QUOTE] && book_pos[BOOK] > 0
+    ensures quote_bal[sender] == old(quote_bal[sender]) - quote_amount when quote_bal[sender] >= quote_amount
+    ensures quote_bal[sender] == 0 when quote_bal[sender] < quote_amount
+{
     // validate_or_create_pair: BASE is a USD TIP-20 whose quote is pathUSD
     // (fixed at token creation), so only the book_keys push can fail.
     if book_pos[BOOK] > 0 {
@@ -244,7 +270,16 @@ op place_bid(sender: address, amount: u256, tick: u64, quote_amount: u256) {
 }
 
 // T5+ (TIP-1030): an ask's flip tick may equal its tick but not exceed it.
-op place_flip_ask(sender: address, amount: u256, tick: u64, flip_tick: u64) {
+op place_flip_ask(sender: address, amount: u256, tick: u64, flip_tick: u64)
+    // TIP-1030 (T5+): flip_tick in range, aligned and <= tick. (No modifies:
+    // tlc allows 64 modifies entries per program; the write set is
+    // place_ask's plus order_flip[order_seq].)
+    ensures order_seq == old(order_seq) + 1 && ask_total == old(ask_total) + amount
+    ensures flip_tick <= tick && flip_tick >= MIN_T && !misaligned[flip_tick] && amount >= MIN_ORDER_AMOUNT && tick <= MAX_T && !misaligned[tick]
+    ensures quote_ok[DEX][sender] && !paused[QUOTE] && base_ok[sender][DEX] && !paused[BASE] && book_pos[BOOK] > 0
+    ensures base_bal[sender] == old(base_bal[sender]) - amount when base_bal[sender] >= amount
+    ensures base_bal[sender] == 0 when base_bal[sender] < amount
+{
     // validate_or_create_pair: BASE is a USD TIP-20 whose quote is pathUSD
     // (fixed at token creation), so only the book_keys push can fail.
     if book_pos[BOOK] > 0 {
@@ -285,7 +320,15 @@ op place_flip_ask(sender: address, amount: u256, tick: u64, flip_tick: u64) {
 }
 
 // T5+: a bid's flip tick may equal its tick but not be below it.
-op place_flip_bid(sender: address, amount: u256, tick: u64, flip_tick: u64, quote_amount: u256) {
+op place_flip_bid(sender: address, amount: u256, tick: u64, flip_tick: u64, quote_amount: u256)
+    // TIP-1030 (T5+): flip_tick in range, aligned and >= tick. (No modifies:
+    // as place_flip_ask; the write set is place_bid's plus order_flip.)
+    ensures order_seq == old(order_seq) + 1 && bid_total == old(bid_total) + quote_amount
+    ensures flip_tick >= tick && flip_tick <= MAX_T && !misaligned[flip_tick] && amount >= MIN_ORDER_AMOUNT && quote_amount <= max_u128 && tick >= MIN_T
+    ensures !misaligned[tick] && base_ok[DEX][sender] && !paused[BASE] && quote_ok[sender][DEX] && !paused[QUOTE] && book_pos[BOOK] > 0
+    ensures quote_bal[sender] == old(quote_bal[sender]) - quote_amount when quote_bal[sender] >= quote_amount
+    ensures quote_bal[sender] == 0 when quote_bal[sender] < quote_amount
+{
     // validate_or_create_pair: BASE is a USD TIP-20 whose quote is pathUSD
     // (fixed at token creation), so only the book_keys push can fail.
     if book_pos[BOOK] > 0 {
@@ -332,7 +375,15 @@ op place_flip_bid(sender: address, amount: u256, tick: u64, flip_tick: u64, quot
 // --- cancel --------------------------------------------------------------------
 
 // refund: base_to_quote(remaining, tick, Up) for a bid (ignored for an ask).
-op cancel(sender: address, id: u64, refund: u256) {
+op cancel(sender: address, id: u64, refund: u256)
+    // Only the maker cancels; the order is deleted and its escrow refunded
+    // to the maker's internal balance (a bid: base_to_quote(remaining, Up),
+    // the rest of the escrow is dust).
+    modifies quote_bal[sender], quote_bal_total, bid_total, bid_escrow[id], bid_rem[id], base_bal[sender], base_bal_total, ask_total, ask_rem[id], order_maker[id][sender], order_flip[id]
+    ensures bid_rem[id] == 0 && !order_maker[id][sender] && !order_flip[id] && old(order_maker[id][sender])
+    ensures quote_bal[sender] == old(quote_bal[sender]) + refund && bid_escrow[id] == 0 && bid_total == old(bid_total) - old(bid_escrow[id]) && price_ok[id] when bid_rem[id] > 0
+    ensures ask_rem[id] == 0 && base_bal[sender] == old(base_bal[sender]) + old(ask_rem[id]) && ask_total == old(ask_total) - old(ask_rem[id]) when bid_rem[id] == 0
+{
     if bid_rem[id] > 0 {
         require order_maker[id][sender] else Unauthorized;
         require price_ok[id] && refund <= bid_escrow[id] else WitnessMismatch;
@@ -355,7 +406,16 @@ op cancel(sender: address, id: u64, refund: u256) {
 
 // Anyone may cancel an order whose maker the escrow token's policy no longer
 // lets send, or (T4+) the payout token's no longer lets receive.
-op cancel_stale_order(id: u64, maker: address, refund: u256) {
+op cancel_stale_order(id: u64, maker: address, refund: u256)
+    // Anyone, but only for a stale order: the maker may not send the
+    // escrow token or (T4+) may not receive the payout token.
+    modifies quote_bal[maker], quote_bal_total, bid_total, bid_escrow[id], bid_rem[id], base_bal[maker], base_bal_total, ask_total, ask_rem[id], order_maker[id][maker], order_flip[id]
+    ensures bid_rem[id] == 0 && !order_maker[id][maker] && !order_flip[id] && old(order_maker[id][maker])
+    ensures quote_bal[maker] == old(quote_bal[maker]) + refund && bid_escrow[id] == 0 && bid_total == old(bid_total) - old(bid_escrow[id]) && price_ok[id] when bid_rem[id] > 0
+    ensures !base_may_receive[maker] when bid_rem[id] > 0 && quote_may_send[maker]
+    ensures ask_rem[id] == 0 && base_bal[maker] == old(base_bal[maker]) + old(ask_rem[id]) && ask_total == old(ask_total) - old(ask_rem[id]) when bid_rem[id] == 0
+    ensures !quote_may_receive[maker] when bid_rem[id] == 0 && base_may_send[maker]
+{
     if bid_rem[id] > 0 {
         // WITNESS: maker is the order's maker.
         require order_maker[id][maker] else WitnessMismatch;
@@ -385,7 +445,10 @@ op cancel_stale_order(id: u64, maker: address, refund: u256) {
 
 // --- withdraw (transfer(token, user, amount) out of the DEX) ------------------
 
-op withdraw_base(sender: address, amount: u256) {
+op withdraw_base(sender: address, amount: u256)
+    modifies base_bal[sender], base_bal_total
+    ensures base_bal[sender] == old(base_bal[sender]) - amount && base_bal_total == old(base_bal_total) - amount && !paused[BASE] && base_ok[DEX][sender]
+{
     require amount <= base_bal[sender] else InsufficientBalance;
     require !paused[BASE] else ContractPaused;
     require base_ok[DEX][sender] else PolicyForbids;
@@ -393,7 +456,10 @@ op withdraw_base(sender: address, amount: u256) {
     base_bal_total -= amount;
 }
 
-op withdraw_quote(sender: address, amount: u256) {
+op withdraw_quote(sender: address, amount: u256)
+    modifies quote_bal[sender], quote_bal_total
+    ensures quote_bal[sender] == old(quote_bal[sender]) - amount && quote_bal_total == old(quote_bal_total) - amount && !paused[QUOTE] && quote_ok[DEX][sender]
+{
     require amount <= quote_bal[sender] else InsufficientBalance;
     require !paused[QUOTE] else ContractPaused;
     require quote_ok[DEX][sender] else PolicyForbids;
@@ -406,7 +472,19 @@ op withdraw_quote(sender: address, amount: u256) {
 // Sell amount_in base into the best bid (id, its maker): the taker gets
 // quote_out = base_to_quote(amount_in, tick, Down) from the bid's escrow and
 // the maker gets amount_in base.
-op swap_exact_in_bid(sender: address, maker: address, id: u64, amount_in: u256, min_out: u256, quote_out: u256) {
+op swap_exact_in_bid(sender: address, maker: address, id: u64, amount_in: u256, min_out: u256, quote_out: u256)
+    // The taker's amount_in base goes to the bid's maker; the taker gets
+    // quote_out >= min_out out of the bid's escrow.
+    modifies base_bal[sender], base_bal[maker], base_bal_total, bid_escrow[id], bid_total, order_maker[id][maker], bid_rem[id]
+    ensures bid_rem[id] == old(bid_rem[id]) - amount_in && quote_out >= min_out && !paused[BASE] && !paused[QUOTE] && base_ok[sender][DEX] && quote_ok[DEX][sender]
+    ensures old(order_maker[id][maker]) && book_pos[BOOK] > 0
+    ensures base_bal[maker] == old(base_bal[maker]) + amount_in when maker != sender
+    ensures base_bal[sender] == old(base_bal[sender]) - amount_in when maker != sender && base_bal[sender] >= amount_in
+    ensures base_bal[sender] == 0 when maker != sender && base_bal[sender] < amount_in
+    ensures base_bal[sender] == old(base_bal[sender]) when maker == sender && base_bal[sender] >= amount_in
+    ensures bid_escrow[id] == old(bid_escrow[id]) - quote_out && bid_total == old(bid_total) - quote_out && order_maker[id][maker] when amount_in < bid_rem[id]
+    ensures bid_escrow[id] == 0 && bid_total == old(bid_total) - old(bid_escrow[id]) && !order_maker[id][maker] when amount_in == bid_rem[id]
+{
     // validate_and_build_route: token_in unpaused (T3+), the pair exists.
     require !paused[BASE] else ContractPaused;
     require book_pos[BOOK] > 0 else PairDoesNotExist;
@@ -448,7 +526,19 @@ op swap_exact_in_bid(sender: address, maker: address, id: u64, amount_in: u256, 
 
 // Buy amount_out base from the best ask (id, its maker): the taker pays
 // amount_in = base_to_quote(amount_out, tick, Up), all of it to the maker.
-op swap_exact_out_ask(sender: address, maker: address, id: u64, amount_out: u256, max_in: u256, amount_in: u256) {
+op swap_exact_out_ask(sender: address, maker: address, id: u64, amount_out: u256, max_in: u256, amount_in: u256)
+    // The taker pays amount_in <= max_in quote, all to the ask's maker, and
+    // gets amount_out base out of the ask.
+    modifies quote_bal[maker], quote_bal[sender], quote_bal_total, order_maker[id][maker], ask_rem[id], ask_total
+    ensures ask_rem[id] == old(ask_rem[id]) - amount_out && ask_total == old(ask_total) - amount_out && amount_in <= max_in && !paused[BASE] && !paused[QUOTE] && quote_ok[sender][DEX]
+    ensures base_ok[DEX][sender] && old(order_maker[id][maker]) && book_pos[BOOK] > 0
+    ensures quote_bal[maker] == old(quote_bal[maker]) + amount_in when maker != sender
+    ensures quote_bal[sender] == old(quote_bal[sender]) - amount_in when maker != sender && quote_bal[sender] >= amount_in
+    ensures quote_bal[sender] == 0 when maker != sender && quote_bal[sender] < amount_in
+    ensures quote_bal[sender] == old(quote_bal[sender]) when maker == sender
+    ensures !order_maker[id][maker] when amount_out == ask_rem[id]
+    ensures order_maker[id][maker] when amount_out < ask_rem[id]
+{
     require !paused[QUOTE] else ContractPaused;
     require book_pos[BOOK] > 0 else PairDoesNotExist;
     // WITNESS: id is the best ask's head order, maker its maker.
