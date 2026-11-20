@@ -166,8 +166,9 @@ var vt_n_build_basefee: u64;       // held: max fee per gas below the base fee (
 var vt_n_build_expired: u64;       // dropped: valid_before passed, expiring replay
 var vt_n_build_fallback: u64;      // builds done again by re-execution
 var vt_build_ms_max: u64;          // the slowest build (ms)
-// The build's work per transaction, measured on builds of PR_EST_MIN
-// transactions and more (moving averages, ns): what the execution takes
+// The build's work per transaction, measured on builds of PR_EST_MIN or
+// more and on capped ones (else a cold build pins the cap; docs/REAL_STATE.md)
+// (moving averages, ns): what the execution takes
 // (pr_xns) and what the rest of the build takes after it (pr_zns: the
 // transactions root, sealing, the block's encoding). The selection takes
 // only as many transactions as these say fit in what is left of
@@ -3134,7 +3135,6 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
     if pr_ms > vt_build_ms_max {
         vt_build_ms_max = pr_ms;
     }
-    // a capped build measures too: else one slow cold build pins the cap (docs/REAL_STATE.md)
     if (pr_nsel >= PR_EST_MIN || (pr_selcap > 0 && pr_selcap < PR_COLD && pr_nsel * 8 >= pr_selcap * 7)) && pr_sb_union == 0 {
         let xs = pr_ms_exec * 1000000 / pr_nsel;
         let zs = 0;
