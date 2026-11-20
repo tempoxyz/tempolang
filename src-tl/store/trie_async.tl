@@ -861,13 +861,14 @@ fn pv_wait_all(off: u64, want: u64) -> u64 {
 }
 
 // The reference of node n (clean) into the shared entry at e.
-@trusted("raw stores of a cached node reference into a shared table entry") fn pv_pub(e: u64, n: u64) -> u64 {
+@span(e, PV_REF) fn pv_pub(e: u64, n: u64) -> u64 {
     if n == 0 {
         store64(e, 0);
         return 0;
     }
-    let rl = mm_w(n, MM_RL);
-    rlp_copy(e + 8, n + 8 * MM_REF, rl);
+    let s = mm_at(n, MM_NB);
+    let rl = load64(s + 8 * MM_RL);
+    rlp_copy_from(e, PV_REF, 8, s, MM_NB, 8 * MM_REF, rl);
     store64(e, rl);
     return 0;
 }
@@ -913,7 +914,7 @@ fn pv_wait_all(off: u64, want: u64) -> u64 {
 
 // Key nibbles k (64) of value v[0..vl) into child g of branch b (vl 0
 // deletes); the child's new subtrie replaces it in b.
-@trusted("mpt_mem insert or delete under child g of branch b, a node of the pool") fn pv_put_child(b: u64, g: u64, k: u64, v: u64, vl: u64) -> u64 {
+@span(k, 64, v, vl) fn pv_put_child(b: u64, g: u64, k: u64, v: u64, vl: u64) -> u64 {
     let c = mm_w(b, MM_CH + g);
     if vl == 0 {
         c = mm_del(c, k, 64, 1);

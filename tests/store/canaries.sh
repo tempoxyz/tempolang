@@ -69,17 +69,18 @@ mutant() {
 mutant ext_prefix_descend mpt_mem.tl 's/if t == MM_EXT && c == pl \{/if t == MM_EXT && c > 0 {/'
 # An insert does not invalidate the cached references on its path, so the
 # root keeps reflecting the pre-insert trie.
-mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = mm_w\(n, 0\);\n)    mm_set\(n, MM_DIRTY, 1\);\n(    if t == MM_BRANCH \{)/$1$2/'
+mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = load64\(s\);\n)    store64\(s \+ 8 \* MM_DIRTY, 1\);\n(    if t == MM_BRANCH \{)/$1$2/'
 # A leaf's new value goes in its old buffer even when it is longer than
 # the buffer, over whatever the pool holds after it.
-mutant value_reuse_overflow mpt_mem.tl 's/if \(vl \+ 8\) \/ 8 > \(mm_w\(n, MM_VL\) \+ 8\) \/ 8 \|\| vp < mm_cow_lim \{/if vl > 1048576 || vp < mm_cow_lim {/'
+mutant value_reuse_overflow mpt_mem.tl 's/if wadd\(vl, 8\) \/ 8 > wadd\(load64\(s \+ 8 \* MM_VL\), 8\) \/ 8 \|\| vp < mm_cow_lim \{/if vl > 1048576 || vp < mm_cow_lim {/'
 # The sync's prefault frees the pool from its start instead of populating
 # the pages above the high-water mark (live nodes read back as zero).
 # (Anchored on mm_prefault's own call: mm_cow_pop's comes first and the
-# canaries fork no root processes, so path copying never runs there.)
-mutant prefault_frees_live mpt_mem.tl 's/syscall6\(28, lo, hi - lo, 23, 0, 0, 0\);\n    mm_popd = hi;/syscall6(28, mm_pool, hi - mm_pool, 4, 0, 0, 0);\n    mm_popd = hi;/'
+# canaries fork no root processes, so path copying never runs there; and
+# mm_madv lets MADV_DONTNEED (4) through.)
+mutant prefault_frees_live mpt_mem.tl 's/mm_madv\(lo, hi - lo, 23\);\n    mm_popd = hi;/mm_madv(mm_pool, wsub(hi, mm_pool), 4);\n    mm_popd = hi;/; s/if adv != 10 && adv != 11 && adv != 23 \{/if adv != 4 && adv != 10 && adv != 11 && adv != 23 {/'
 # Path copying copies a branch as a leaf (its upper children are lost).
-mutant cow_branch_short mpt_mem.tl 's/    if mm_w\(n, 0\) == MM_BRANCH \{\n        sz = 256;/    if mm_w(n, 0) == MM_BRANCH {\n        sz = 128;/'
+mutant cow_branch_short mpt_mem.tl 's/    let sz = mm_nsz\(load64\(s\)\);\n    mm_pp/    let sz = 128;\n    mm_pp/'
 # The batched flush encodes a height's nodes before the hashes of the
 # height below are written (parents embed stale child references).
 # A rebuild's grouped insert loses slots (every one lands on the first).
@@ -98,9 +99,9 @@ mutant sort_one_run mpt.tl 's/if mpt_cmp\(prev, cur\) > 1 \{/if mpt_cmp(prev, cu
 # not start (the reference hashes from the payload's first bytes).
 mutant enc_in_offset mpt_mem.tl 's/    mm_eo = 3 - h;/    mm_eo = 0;/'
 # A clean child's inline reference loses its last byte.
-mutant inline_ref_short mpt_mem.tl 's/                store8\(p \+ 32, load8\(r \+ 32\)\);\n//'
+mutant inline_ref_short mpt_mem.tl 's/                    store8\(out \+ p \+ 32, load8\(r8 \+ 32\)\);\n//'
 # An in-place path's string header counts one byte too many.
-mutant hp_inplace_len mpt_mem.tl 's/    store8\(out, 0x80 \+ o\);/    store8(out, 0x81 + o);/'
+mutant hp_inplace_len mpt_mem.tl 's/    store8\(h, 0x80 \+ o\);/    store8(h, 0x81 + o);/'
 # RLP: the declared length is not checked against the bytes present.
 mutant rlp_no_len_bound rlp.tl 's/    if len > lim - off \{\n        return RLP_E_SHORT;\n    \}\n//'
 # (A bound computed as off + len cannot wrap here: rlp.tl rejects length

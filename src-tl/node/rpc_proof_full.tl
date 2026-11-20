@@ -103,8 +103,9 @@ fn pf_walk(n: u64, k: u64, kl: u64) -> u64 {
     let d = 0;
     while n != 0 fuel 130 {
         let save = mpt_sp;
-        let e = mpt_alloc(mm_bound(n));
-        let el = mm_enc(n, e);
+        let eb = mm_bound(n);
+        let e = mpt_alloc(eb);
+        let el = mm_enc(n, e, eb);
         rj_hex(e, el);
         mpt_sp = save;
         let t = mm_w(n, 0);

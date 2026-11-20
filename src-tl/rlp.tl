@@ -200,20 +200,21 @@ var rd_val: u64;
 }
 
 // Bytes needed for v big-endian with no leading zeros (0 for v == 0).
-@trusted("loop of at most 8: v >> 8 reaches 0") fn rlp_be_len(v: u64) -> u64 {
+@total fn rlp_be_len(v: u64) -> u64 {
+    // v >> 8 reaches 0 within 8 steps, so n < 8 never stops the loop early
     let n = 0;
-    while v > 0 fuel 9 {
+    while v > 0 && n < 8 fuel 9 {
         n = n + 1;
         v = v >> 8;
     }
     return n;
 }
 
-@trusted("rlp_be_len is at most 8") fn rlp_put_hdr_len(len: u64) -> u64 {
+@total fn rlp_put_hdr_len(len: u64) -> u64 {
     if len <= 55 {
         return 1;
     }
-    return 1 + rlp_be_len(len);
+    return wadd(1, rlp_be_len(len));
 }
 
 // ---- checked encoders over spans ----
