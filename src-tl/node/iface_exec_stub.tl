@@ -39,11 +39,11 @@ fn exec_nocow_fresh() -> u64 {
     return 0;
 }
 
-fn exec_par_pf(rec: u64) -> u64 {
+fn exec_par_pf(rec: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_commit(rec: u64, env: u64) -> u64 {
+fn exec_par_commit(rec: u64, n: u64, env: u64) -> u64 {
     return IF_INVALID;
 }
 
@@ -71,6 +71,10 @@ fn exec_par_oclear(on: u64) -> u64 {
     return 0;
 }
 
+fn px_onote_a(a20: u64, what: u64) -> u64 {
+    return 0;
+}
+
 fn exec_par_onote(a20: u64, k32: u64, what: u64) -> u64 {
     return 0;
 }
@@ -79,7 +83,7 @@ fn exec_par_onote(a20: u64, k32: u64, what: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_ofore(rec: u64) -> u64 {
+fn exec_par_ofore(rec: u64, n: u64) -> u64 {
     return 0;
 }
 
@@ -120,16 +124,16 @@ fn exec_par_begin(on: u64) -> u64 {
     return 0;
 }
 
-@total fn exec_par_fidx(x: u64) -> u64 {
+@total fn exec_par_fidx(x: u64, xn: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
+fn exec_par_index(rec: u64, n: u64, out: u64, room: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_wkeys(rec: u64, out: u64, cap: u64) -> u64 {
-    return cap + 1;
+fn exec_par_wkeys(rec: u64, n: u64, out: u64, ob: u64) -> u64 {
+    return ob / 8 + 1;
 }
 
 fn exec_par_kinit(tab: u64, cap: u64) -> u64 {
@@ -140,7 +144,7 @@ fn exec_par_kput(tab: u64, x: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_cls(rec: u64, tabs: u64, stride: u64, n: u64, w: u64) -> u64 {
+fn exec_par_cls(rec: u64, n: u64, tabs: u64, tn: u64, nw: u64, w: u64) -> u64 {
     return 2;
 }
 @legacy;

@@ -880,7 +880,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     pax_gen = ng;
     // the committer's written-key notes stay off (they would miss the
     // block-level writes since the workers' state), so every read is checked
-    pax_par_begin(0);
+    exec_par_begin(0);
     if pax_live == 0 {
         pax_tst(PAX_QUIT, 0);
         let i = 0;
@@ -1320,7 +1320,8 @@ fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
 
 // The committer's node write, noted with its writer (node/handler.tl
 // exec_par_onote, the window owners).
-@trusted("handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32, or 0)") fn pax_onote(a20: u64, k32: u64, what: u64) -> u64 {
+@trusted("handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32), px_onote_a when the slot is 0") fn pax_onote(a20: u64, k32: u64, what: u64) -> u64 {
+    if k32 == 0 { return px_onote_a(a20, what); }
     return exec_par_onote(a20, k32, what);
 }
 
@@ -2021,7 +2022,7 @@ fn pax_sq_resolve() -> u64 {
             if pax_tkind(fld(txs, k)) == 2 {
                 pax_xguess(gk);
             }
-            pax_par_sync();
+            exec_par_sync();
             let pos = pax_pos;
             if PAX_WREG - pos > 65536 {
                 len = pax_par_run(fld(txs, k), pax_snd, env, pax_tab + ro + pos, PAX_WREG - pos);
@@ -2141,7 +2142,7 @@ fn pax_summary() -> u64 {
     pax_put3(0, 11);
     put_num(pax_hint_hits());
     pax_put3(11, 11);
-    put_num(pax_hint_offers());
+    put_num(exec_par_stat(8));
     pax_put3(22, 9);
     put_num(pax_xcount());
     pax_put4(0, 12);
@@ -2445,17 +2446,6 @@ fn pax_tkind(t: u64) -> u64 {
 @trusted("the node state's state_hint_hits") fn pax_hint_hits() -> u64 {
     return state_hint_hits();
 }
-@trusted("handler.tl's exec_par_stat") fn pax_hint_offers() -> u64 {
-    return exec_par_stat(8);
-}
-@trusted("handler.tl's exec_par_begin") fn pax_par_begin(on: u64) -> u64 {
-    return exec_par_begin(on);
-}
-
-@trusted("handler.tl's exec_par_sync") fn pax_par_sync() -> u64 {
-    return exec_par_sync();
-}
-
 @trusted("handler.tl's exec_par_run: tx t's record into cap bytes at rec") fn pax_par_run(t: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     return exec_par_run(t, sender, env, rec, cap);
 }

@@ -1817,7 +1817,7 @@ fn imp_po_resolve(w: u64) -> u64 {
             let s = imp_px_state(hh);
             let o = load64(hh + 24);
             if s == 1 {
-                exec_par_ofore(imp_pa_tab + load64(hh + 8));
+                exec_par_ofore(imp_pa_tab + load64(hh + 8), load64(hh + 16));
             } else if s == 2 {
                 if o != 0 && o <= imp_px_nk && load64(hh + 16) == 1 {
                     imp_po_taint(o - 1);
@@ -3857,7 +3857,7 @@ fn imp_px_bloom(h: u64, rec: u64, len: u64, room: u64) -> u64 {
         used = used + 8 + (tl + 7) / 8 * 8;
         f = 2;
     }
-    let x = exec_par_index(rec, b + used, room - used);
+    let x = exec_par_index(rec, len, b + used, room - used);
     if x != 0 {
         f = f | 1;               // its fast-commit index after them
     }
@@ -3942,7 +3942,7 @@ fn imp_px_shard(w: u64, n: u64) -> u64 {
     while k < n fuel IMP_MAX_TX {
         let h = imp_px_mem + PX_HDR * k;
         if c <= PX_KLN && load64(h) == 1 && (load64(h + 64) & 255) == w + 1 {
-            c = c + exec_par_wkeys(imp_px_mem + load64(h + 8), lst + 8 * c, PX_KLN - c);
+            c = c + exec_par_wkeys(imp_px_mem + load64(h + 8), load64(h + 16), lst + 8 * c, 8 * (PX_KLN - c));
         }
         k = k + 1;
     }
@@ -3988,7 +3988,7 @@ fn imp_px_shard(w: u64, n: u64) -> u64 {
     while k < n fuel IMP_MAX_TX {
         let h = imp_px_mem + PX_HDR * k;
         if load64(h) == 1 && (load64(h + 64) & 255) == w + 1 {
-            store8(h + 53, exec_par_cls(imp_px_mem + load64(h + 8), tabs, PX_KTB, nw, w));
+            store8(h + 53, exec_par_cls(imp_px_mem + load64(h + 8), load64(h + 16), tabs, nw * PX_KTB, nw, w));
         }
         k = k + 1;
     }
@@ -4513,7 +4513,7 @@ fn imp_px_pf(k: u64) -> u64 {
     }
     let h = imp_pa_hdr + PX_HDR * g;
     if imp_px_state(h) == 1 {
-        exec_par_pf(imp_pa_tab + load64(h + 8));
+        exec_par_pf(imp_pa_tab + load64(h + 8), load64(h + 16));
     }
     return 0;
 }
@@ -4574,7 +4574,7 @@ fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
     let ho = px_hon;
     px_hon = 0;
     exec_par_full(1);
-    let r = exec_par_commit(imp_sb_rk[k], env);
+    let r = exec_par_commit(imp_sb_rk[k], (load64(imp_sb_rk[k] + 24) + 15 + load64(imp_sb_rk[k] + load64(imp_sb_rk[k] + 24))) & 18446744073709551608, env);   // its length, as exec_par_run gave it
     exec_par_full(0);
     px_hon = ho;
     if r == IF_OK {
@@ -4755,7 +4755,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             if (load8(h + 55) & 2) != 0 {
                 fx = fx + 8 + (load64(fx) + 7) / 8 * 8;
             }
-            if exec_par_trust(mb + load64(h + 8), env, w + 1, fx) == IF_OK {
+            if exec_par_trust(mb + load64(h + 8), load64(h + 16), env, w + 1, fx, 16 + 8 * load64(fx)) == IF_OK {
                 let t3 = imp_px_us();
                 imp_px_tc = imp_px_tc + t3 - t1;
                 imp_px_rep = imp_px_rep + 1;
@@ -4775,14 +4775,14 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
                 if (load8(h + 55) & 2) != 0 {
                     fx = fx + 8 + (load64(fx) + 7) / 8 * 8;
                 }
-                exec_par_fidx(fx);
+                exec_par_fidx(fx, 16 + 8 * load64(fx));
             }
             imp_px_nfast = imp_px_nfast + 1;
         }
-        let r = exec_par_commit(mb + load64(h + 8), env);
+        let r = exec_par_commit(mb + load64(h + 8), load64(h + 16), env);
         exec_par_own(0);
         if imp_px_on == 2 && r == IF_INVALID {
-            exec_par_ofore(mb + load64(h + 8));  // refused: its writes stay in its worker's state
+            exec_par_ofore(mb + load64(h + 8), load64(h + 16));  // refused: its writes stay in its worker's state
         }
         let t2 = imp_px_us();
         imp_px_tc = imp_px_tc + t2 - t1;
