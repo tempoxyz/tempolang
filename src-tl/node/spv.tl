@@ -75,7 +75,7 @@ fn spv_nap(us: u64) -> u64 {
 // node_start, before the recovery workers start: 1 when the mempool
 // process runs.
 fn spv_start() -> u64 {
-    if vr_on == 0 || vgl_imp_env(bufaddr(spv_k), 12, spv_dflt) != 1 {
+    if vr_on == 0 || st_fetch == 1 || vgl_imp_env(bufaddr(spv_k), 12, spv_dflt) != 1 {
         return 0;
     }
     if spv_role != 0 {

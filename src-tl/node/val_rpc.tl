@@ -706,9 +706,11 @@ fn pl_sink_del(h32: u64) -> u64 {
 var spv_role: u64;            // 0 off, 1 consensus, 2 mempool
 var spv_k: [u8; 16] = "TL_SPLITVAL=";
 var spv_dflt: u64;            // TL_SPLITVAL's default: 1 in the full validator
-                              // (node/val_glue.tl's H line), 0 where no
-                              // node/spv.tl forks the mempool process
+                              // (node/val_glue.tl's H line), 0 where no node/spv.tl forks
+                              // it, and off over a store on disk (st_fetch: node/state_disk.tl;
+                              // a forked reader goes stale at the owner's commits, exit 83)
 fn spv_env() -> u64 {
+    if st_fetch == 1 { return 0; }
     return imp_env(bufaddr(spv_k), 12, spv_dflt);
 }
 var spv_ctl: u64;             // shared words (SPV_C_*)

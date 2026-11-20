@@ -47,8 +47,8 @@
 // Gaps: no eviction (the cache keeps every record a block touched); the
 // staged batch caps (store/eng.tl: 65,536 accounts, 131,072 slot writes,
 // 4,096 codes / 16 MiB per batch) bound the changes between two commits
-// (exit 99 past them); TL_VPX persistent workers must stay off (they keep
-// a stale view of the store across the owner's commits).
+// (exit 99 past them); TL_VPX persistent workers must stay off and TL_SPLITVAL
+// is (node/val_rpc.tl spv_env): both keep a stale view across the owner's commits.
 // Exits: 94 a list is full, 95 a table is full, 96 a code past
 // SDK_CODE_CAP, 90 + rc % 10 an engine call failed.
 
