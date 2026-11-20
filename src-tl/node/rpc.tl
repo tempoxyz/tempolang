@@ -575,8 +575,26 @@ fn rpc_tx_to(t: u64, out20: u64) -> u64 {
     return 1;
 }
 
+// The n bytes at address a inside the open block's record (rpc_open's
+// rpc_rs), where every log rpc_logs_of walks lies; halts outside it.
+@total @span(return, n) fn rpc_lg_at(a: u64, n: u64) -> u64 {
+    let s = rpc_rs;
+    if s < RS_SLOTS {
+        let l = rs_len[s];
+        let b = rs_at(s, 0, l);
+        if a >= b {
+            let o = a - b;
+            if o <= l && n <= l - o {
+                return mem_sl(b, l, o, n);
+            }
+        }
+    }
+    rt_fatal(99);
+    return mem_sl(bufaddr(rs_halt), 128, 0, n);
+}
+
 // One log (RLP [address, [topics], data] at p..lim) as JSON.
-fn rpc_log_json(p: u64, lim: u64, k: u64, li: u64) -> u64 {
+@total fn rpc_log_json(p: u64, lim: u64, k: u64, li: u64) -> u64 {
     rlp_list(p, lim);
     let le = rd_end;
     rlp_fixed(rd_off, le, 20);
@@ -586,17 +604,24 @@ fn rpc_log_json(p: u64, lim: u64, k: u64, li: u64) -> u64 {
     let t = rd_off;
     let te = rd_end;
     rj_obj();
-    rj_key(rk_address); rj_hex(a, 20);
+    rj_key(rk_address); rj_hex(rpc_lg_at(a, 20), 20);
     rj_key(rk_topics);
     rj_arr();
-    while t < te fuel 1048576 {
+    let j = 0;
+    while t < te && j < 1048576 fuel 1048576 {
         rlp_fixed(t, te, 32);
-        rj_hex(rd_off, 32);
+        rj_hex(rpc_lg_at(rd_off, 32), 32);
         t = rd_end;
+        j = j + 1;
     }
     rj_end_arr();
     rlp_str(te, le);
-    rj_key(rk_data); rj_hex(rd_off, rd_len);
+    let dn = rd_len;
+    if dn > 268435456 {
+        rt_fatal(99);                   // never: a log's data is far smaller
+        return 0;
+    }
+    rj_key(rk_data); rj_hex(rpc_lg_at(rd_off, dn), dn);
     rj_key(rk_blockHash); rj_hex(rpc_hdr() + 32, 32);
     rj_key(rk_blockNumber); rj_qty(load64(rpc_hdr()));
     rj_key(rk_blockTimestamp); rj_qty(rpc_ts());
@@ -612,20 +637,26 @@ var rpc_log_removed: u64;    // 1 while node/rpc_ws.tl sends a reorg's dropped l
 // Logs of tx k: the list span (rpc_lg, rpc_lg_end); its log count.
 var rpc_lg: u64;
 var rpc_lg_end: u64;
-fn rpc_logs_of(k: u64) -> u64 {
+@total fn rpc_logs_of(k: u64) -> u64 {
     let e = rpc_txe(k);
-    let p = rpc_hdr() + load64(e + 112);
+    let off = load64(e + 112);
     let n = load64(e + 120);
+    let p = wadd(rpc_hdr(), off);
     rpc_lg = p;
     rpc_lg_end = p;
-    if n == 0 || rlp_list(p, p + n) != 0 {
+    if n == 0 {
+        return 0;
+    }
+    // the record's n bytes at off (halts past the record's end)
+    let b = rs_at(rpc_rs, off, n);
+    if rlp_list(b, wadd(b, n)) != 0 {
         return 0;
     }
     rpc_lg = rd_off;
     rpc_lg_end = rd_end;
     let q = rd_off;
     let c = 0;
-    while q < rpc_lg_end fuel 1048576 {
+    while q < rpc_lg_end && c < 1048576 fuel 1048576 {
         if rlp_list(q, rpc_lg_end) != 0 {
             return c;
         }
@@ -1020,17 +1051,20 @@ var rpc_tp_n: [u64; 4];
 }
 
 // Whether the log at p..lim passes the filter.
-fn rpc_log_match(p: u64, lim: u64) -> u64 {
+@total fn rpc_log_match(p: u64, lim: u64) -> u64 {
     rlp_list(p, lim);
     let le = rd_end;
     rlp_fixed(rd_off, le, 20);
     let a = rd_off;
     let te0 = rd_end;
     if rpc_fa_n > 0 {
+        if rpc_fa == 0 {
+            return 0;                   // never: rpc_filter maps it first
+        }
         let hit = 0;
         let i = 0;
-        while i < rpc_fa_n fuel RPC_FA {
-            if mem_eq(rpc_fa + i * 20, a, 20) == 1 {
+        while i < rpc_fa_n && i < RPC_FA fuel RPC_FA {
+            if mem_eq(rpc_fa + i * 20, rpc_lg_at(a, 20), 20) == 1 {
                 hit = 1;
                 break;
             }
@@ -1044,16 +1078,16 @@ fn rpc_log_match(p: u64, lim: u64) -> u64 {
     let t = rd_off;
     let te = rd_end;
     let j = 0;
-    while j < rpc_ft_k fuel 4 {
+    while j < rpc_ft_k && j < 4 fuel 4 {
         if rpc_ft_n[j] > 0 {
-            if t >= te {
-                return 0;
+            if t >= te || rpc_ft == 0 {
+                return 0;               // rpc_ft: never 0, rpc_filter maps it first
             }
             rlp_fixed(t, te, 32);
-            let tv = rd_off;
+            let tv = rpc_lg_at(rd_off, 32);
             let hit2 = 0;
             let m = 0;
-            while m < rpc_ft_n[j] fuel 16 {
+            while m < rpc_ft_n[j] && m < 16 fuel 16 {
                 if mem_eq(rpc_ft + (j * 16 + m) * 32, tv, 32) == 1 {
                     hit2 = 1;
                     break;
