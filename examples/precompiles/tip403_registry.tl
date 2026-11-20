@@ -280,7 +280,10 @@ op create_compound_policy(sender: address, sender_policy_id: u64, recipient_poli
 // the counter, builtins 0 and 1 too (they have no record, so a cold SLOAD
 // of the counter is charged for them): a missing id is PolicyNotFound.
 
-op set_policy_admin(sender: address, policy_id: u64, admin: address) {
+op set_policy_admin(sender: address, policy_id: u64, admin: address)
+    modifies policy_admin[policy_id]
+    ensures policy_admin[policy_id] == admin && old(policy_admin[policy_id]) == sender
+{
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
         if policy_id >= policy_id_counter {
             require policy_id < FIRST_POLICY_ID else PolicyNotFound;
