@@ -1259,7 +1259,7 @@ fn node_start(gen: u64) -> u64 {
                 inited = 1;
             }
             num = get_dec();
-            get_hex(bh, 64);
+            get_hex(bufaddr(vga_bh), 64);
             get_dec();
             // ends the genesis load on the first block after it (st_load_done)
             vgl_prestate_reset();
@@ -1292,7 +1292,7 @@ fn node_start(gen: u64) -> u64 {
             get_hex(pc, 1048576);
             vgl_prestate_slot(pa, pb, pc);
         } else if tag == 'R' {
-            let n = get_hex(raw, RAW_CAP);
+            let n = get_hex(vg_rawb(), RAW_CAP);
             if vg_anchored == 0 {
                 if num != 0 {
                     vd_die(60);
@@ -1416,7 +1416,7 @@ fn vg_gossip_line() -> u64 {
     if vg_g_keys == 0 {
         vg_g_keys = nd_alloc(32 * VG_GMAX);
     }
-    if get_hex(tmp, 64) == 32 && vg_g_n < VG_GMAX {
+    if get_hex(bufaddr(vga_tmp), 64) == 32 && vg_g_n < VG_GMAX {
         mem_copy(vg_gkey(vg_g_n), tmp, 32);
         vg_g_n = vg_g_n + 1;
     }

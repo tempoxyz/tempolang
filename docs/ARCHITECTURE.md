@@ -1392,7 +1392,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 39.6% of src-tl function lines.
+Ratchet: checked >= 39.7% of src-tl function lines.
 
 Lowered from 39.3% (#754) when the sort-based bulk loader (#759) merged
 main: its external sorter (kv_xs_*), bottom-up build (kv_bulk_*) and
@@ -2575,7 +2575,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
 | `src-tl/node/vectors.tl` | `vec_read` | read(2) from stdin into inb[off..IN_CAP); halts unless off <= IN_CAP |
-| `src-tl/node/vectors.tl` | `get_hex` | decodes the hex at ip into dst with raw stores, at most cap bytes; callers pass dst's length |
 | `src-tl/node/voter.tl` | `vtx_advance0` | node/import.tl's imp_advance (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_seal` | node/import.tl's imp_seal (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_st_mark` | node/import.tl's imp_st_mark (@legacy, not checked yet) |

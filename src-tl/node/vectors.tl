@@ -160,18 +160,26 @@ var hex16_ok: u64;
 // Decodes the hex token at ip into dst and returns its byte count. A token
 // longer than cap bytes is malformed input: exit 5 before any store at or past
 // dst + cap, as every other malformed token here does.
-@trusted("decodes the hex at ip into dst with raw stores, at most cap bytes; callers pass dst's length") fn get_hex(dst: u64, cap: u64) -> u64 {
+@span(dst, cap) fn get_hex(dst: u64, cap: u64) -> u64 {
     skip_sp();
-    if ip + 1 < in_len && inb[ip] == '0' && inb[ip + 1] == 'x' {
-        ip = ip + 2;
+    let len = in_len;
+    if len > IN_CAP {
+        exit(5);
+    }
+    let p = ip;
+    if p > len {
+        return 0;
+    }
+    if p + 1 < len && inb[p] == '0' && inb[p + 1] == 'x' {
+        p = p + 2;
     }
     if hexv_ready == 0 {
         hexv_init();
     }
     let n = 0;
     let base = bufaddr(inb);
-    while ip + 16 <= in_len fuel IN_CAP {
-        let w = hex16(load64(base + ip), load64(base + ip + 8));
+    while p < len && len - p >= 16 fuel IN_CAP {
+        let w = hex16(load64(base + p), load64(base + p + 8));
         if hex16_ok == 0 {
             break;
         }
@@ -180,18 +188,19 @@ var hex16_ok: u64;
         }
         store64(dst + n, w);
         n = n + 8;
-        ip = ip + 16;
+        p = p + 16;
     }
-    while ip < in_len fuel IN_CAP {
-        let c = inb[ip];
-        if c == ' ' || c == '\n' {
+    while p < len fuel IN_CAP {
+        let c = inb[p];
+        if c == ' ' || c == '
+' {
             break;
         }
-        if ip + 1 >= in_len {
+        if p + 1 >= len {
             exit(5);
         }
         let h = hexv_t[c];
-        let l = hexv_t[inb[ip + 1]];
+        let l = hexv_t[inb[p + 1]];
         if h > 15 || l > 15 {
             exit(5);
         }
@@ -200,8 +209,9 @@ var hex16_ok: u64;
         }
         store8(dst + n, h * 16 + l);
         n = n + 1;
-        ip = ip + 2;
+        p = p + 2;
     }
+    ip = p;
     return n;
 }
 
