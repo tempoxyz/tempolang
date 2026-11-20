@@ -1173,7 +1173,13 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 34.6% of src-tl function lines.
+Ratchet: checked >= 36.5% of src-tl function lines.
+
+A gen0 module that gen0 regenerates byte for byte from the program its
+first line names counts as proven, inside the checked share, as the node
+scorecard counts it: its lines come from a program the checker proved, so
+moving a hand-written twin to one no longer lowers the share. Counting the
+six proven modules (6,184 lines) raised the share from 34.5% to 36.5%.
 
 The state engine API v0 (store/eng.tl with its simdisk/filedisk glue, the
 eng_dst DST and the eng_bench driver) adds about 2,300 legacy lines with no
@@ -2266,6 +2272,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc_call.tl` | `rc_al_at` | rc_al_a is 0 or the 32 * RC_ALMAX-byte block rc init allocated (its only assignment); halts on 0 and on i >= RC_ALMAX |
+| `src-tl/node/rpc_fee.tl` | `rf_sink_more` | node/val_rpc.tl's pl_sink_more (@legacy, node/val_harness.tl) or node/rpc_sink_none.tl's |
 | `src-tl/node/rpc_json.tl` | `rj_mem` | rj is 0 or an RJ_CAP-byte mapping: rj_buf (rj_init) or rpc_ws.tl's rw_nb, restored from rw_sv_rj; halts on 0 |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
@@ -2327,6 +2334,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_gossip_in_job` | node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_listen` | node/val_rpc.tl's vr_listen (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vh_addr` | node/val_harness.tl's vh_addr (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vh_line` | node/val_harness.tl's vh_line (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vh_go` | node/val_harness.tl's vh_go (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vh_fin` | node/val_harness.tl's vh_fin (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_poll_until` | node/val_rpc.tl's vr_poll_until (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_has` | node/val_rpc.tl's vr_pool_has (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
