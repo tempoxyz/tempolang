@@ -415,6 +415,53 @@ fn b2v(c: u64) -> u64 {
     return 0;
 }
 
+
+// ---- per-block stage times (TL_STAGES=1) -----------------------------------
+// " st=<dec>,<hdr>,<body>,<snd>,<pre>,<exec>,<end>,<rroot>,<sroot>,<commit>,<fin>"
+// on each blk line: microseconds this block spent in each of import.tl's
+// stages (imp_st_mark), the certificate check (fin_check) taken out of commit.
+var st_prev: [u64; 12];
+var st_d: [u64; 12];
+var fin_last: u64;
+var st_fin: u64;
+var st_kw: [u8; 8] = " st=";
+
+fn st_take() -> u64 {
+    if imp_st_on == 0 {
+        fin_last = 0;
+        return 0;
+    }
+    let i = 1;
+    while i < 11 fuel 16 {
+        st_d[i] = imp_st[i] - st_prev[i];
+        st_prev[i] = imp_st[i];
+        i = i + 1;
+    }
+    if st_d[10] > fin_last {
+        st_d[10] = st_d[10] - fin_last;
+    } else {
+        st_d[10] = 0;
+    }
+    st_fin = fin_last;
+    fin_last = 0;
+    return 0;
+}
+
+fn st_put() -> u64 {
+    if imp_st_on == 0 {
+        return 0;
+    }
+    imp_px_put(bufaddr(st_kw), 4);
+    let i = 1;
+    while i < 11 fuel 16 {
+        put_num(st_d[i]);
+        put(',');
+        i = i + 1;
+    }
+    put_num(st_fin);
+    return 0;
+}
+
 // 0 ok, 1 bad, 2 no certificate (or no identity) for this block.
 fn fin_check(num: u64) -> u64 {
     if have_fin == 0 {
@@ -423,6 +470,7 @@ fn fin_check(num: u64) -> u64 {
     let t0 = fol_now_us();
     let v = nfin_verify(fin, fin_len, bufaddr(imp_hash), num, epoch_len);
     let dt = fol_now_us() - t0;
+    fin_last = fin_last + dt;
     fin_us = fin_us + dt;
     if dt > fin_us_max {
         fin_us_max = dt;
@@ -2280,6 +2328,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     imp_advance(0);
     fol_ring_save();
     imp_st_mark(ST_COMMIT);
+    st_take();
     let t1 = 0;
     let lag = 0;
     if timed {
@@ -2339,6 +2388,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         put_code(first);
         kv(13, t1 - t0);
         kv(14, lag);
+        st_put();
         put('\n');
         ln = n_out - lmark;
         pend_copy(linebuf, bufaddr(out) + lmark, ln);
