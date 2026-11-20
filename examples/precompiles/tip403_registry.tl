@@ -748,8 +748,9 @@ op token_transfer_policy_id(token: address) {
 // authorized; built-in 0 rejects and 1 allows; a compound policy asks its
 // sub-policy for the role (is_authorized_simple: a transfer asks the
 // sender's, then, before T2 always and from T2 only when the sender passed,
-// the recipient's); a simple one is in its set (whitelist) or not
-// (blacklist). Storage is read in the reference's order (the gas it
+// the recipient's, its base word read even when the sender already failed,
+// as is_authorized_simple's get_policy_data reads it); a simple one is in its
+// set (whitelist) or not (blacklist). Storage is read in the reference's order (the gas it
 // charges): the base word, the counter when get_policy_data's record is
 // all-zero (from T2), the compound word, each sub-policy's base word, then
 // policy_set[id][user]. A sub-policy's type is never checked:
@@ -802,6 +803,9 @@ op is_authorized_as(policy_id: u64, user: address, role: u256) {
                             require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
                         }
                         auth_out = false;
+                        if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                            auth_out = false;
+                        }
                         if policy_set[compound_recipient[policy_id]][user] {
                             auth_out = false;
                         }
@@ -848,6 +852,9 @@ op is_authorized_as(policy_id: u64, user: address, role: u256) {
                                     require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
                                 }
                                 auth_out = false;
+                                if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                                    auth_out = false;
+                                }
                                 if policy_set[compound_recipient[policy_id]][user] {
                                     auth_out = false;
                                 }
@@ -868,6 +875,9 @@ op is_authorized_as(policy_id: u64, user: address, role: u256) {
                                     require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
                                 }
                                 auth_out = false;
+                                if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                                    auth_out = false;
+                                }
                                 if policy_set[compound_recipient[policy_id]][user] {
                                     auth_out = false;
                                 }
