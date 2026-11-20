@@ -3229,23 +3229,6 @@ fn dx_view_level(base20: u64, tb: u64, is_bid: u64) -> u64 {
     return NP_OK;
 }
 
-// books(pairKey) -> (base, quote, bestBidTick, bestAskTick).
-fn dx_view_book(key32: u64) -> u64 {
-    let bk = dx_book_new(key32);
-    let r = dx_book_read(bk);
-    if r != NP_OK {
-        return r;
-    }
-    let npo1 = np_o();
-    hd_zero(npo1, 64);
-    hd_copy(npo1 + 12, bk, 20);
-    hd_copy(npo1 + 44, bk + 32, 20);
-    dx_word_tick(npo1 + 64, load64(bk + 64));
-    dx_word_tick(npo1 + 96, load64(bk + 72));
-    np_out_len = 128;
-    return NP_OK;
-}
-
 // getOrder(orderId) -> Order (11 static words).
 fn dx_view_order(id: u64) -> u64 {
     let o = dx_order_new();
@@ -3454,13 +3437,6 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         let tb3 = dx_u;
         dx_arg_bool(inp, 2);
         return dx_view_level(np_arg_addr(inp, 0), tb3, dx_has);
-    }
-    if sel == 0x0c0dee70 {
-        // books(pairKey)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        return dx_view_book(np_arg(inp, 0));
     }
     if sel == 0x117d4128 || sel == 0x928b0e7f {
         // getOrder(orderId) / cancelStaleOrder(orderId)
