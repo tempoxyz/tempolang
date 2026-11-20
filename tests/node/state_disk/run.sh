@@ -52,6 +52,21 @@ for s in $(seq 1 "$SEEDS"); do
   cmp_runs "seed $s" "$W/f.out" "$W/d.out"
 done
 
+# the store is the state: an account only in the run genesis (alloc lines
+# before the F line) must not be in it; a store account must
+X=0x1111111111111111111111111111111111111111
+{ cat "$W/g.lines"
+  echo "A $X 00000000000000000000000000000000000000000000000000000000000f4240 3 0x6001"
+  echo "S $X 0x0000000000000000000000000000000000000000000000000000000000000001 0x0000000000000000000000000000000000000000000000000000000000000007"
+} > "$W/g2.lines"
+cp --sparse=always "$W/a.kv" "$W/e.kv"
+"$W/sd" 20 1 0 16 "$W/e.kv" 1 < "$W/g2.lines" > "$W/e.out" || :
+[ "$(grep '^E ' "$W/e.out")" = "E 0 0" ] && [ "$(sed -n 's/^G //p' "$W/e.out")" = "$ROOT" ] \
+  && ok "run-genesis-only account not in disk state, start root = store root" || bad "run-genesis-only account leaked: $(grep '^[GE] ' "$W/e.out" | tr '\n' ' ')"
+cp --sparse=always "$W/a.kv" "$W/e.kv"
+"$W/sd" 20 1 0 16 "$W/e.kv" 1 < "$W/g.lines" > "$W/e.out" || :
+[ "$(grep '^E ' "$W/e.out")" = "E 1 1" ] && ok "a store account is in disk state (from the store)" || bad "store account: $(grep '^E ' "$W/e.out")"
+
 # restart: the last disk run's store holds its last commit
 LAST=$(grep '^C ' "$W/d.out" | tail -1 | awk '{ print $3 }')
 cp --sparse=always "$W/b.kv" "$W/c.kv"

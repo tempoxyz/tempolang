@@ -50,6 +50,7 @@ var d_print: u64;
 var d_sum: u64;
 var d_gs: u64;            // 52 per genesis slot: address, slot
 @capacity(D_NGS, drop) var d_gsn: u64;
+var d_lasta: u64;         // the last genesis A line's address
 
 
 @total fn d_rand() -> u64 {
@@ -318,6 +319,7 @@ fn main() -> u64 {
     d_full = d_arg_num(4, 16);
     d_print = d_arg_num(6, 0);
     d_gs = arena_alloc(52 * D_NGS);
+    d_lasta = arena_alloc(32);
     prestate_reset();
     let t0 = d_now_us();
     let ga = 0;
@@ -333,6 +335,7 @@ fn main() -> u64 {
             let nonce = get_dec();
             let cl = get_hex(pc, 1048576);
             prestate_account(pa, pb, nonce, pc, cl);
+            rlp_copy(d_lasta, pa, 20);
             if ga < D_NADDR / 2 {
                 rlp_copy(d_addrs + 20 * ga, pa, 20);
             }
@@ -376,6 +379,14 @@ fn main() -> u64 {
         put('G');
         put(' ');
         d_hex(d_head_root, 32);
+        put('\n');
+        // "E <exists> <has storage>" of the last genesis A line's account
+        // (a run-genesis-only account must not be in a disk store's state)
+        put('E');
+        put(' ');
+        put_num(state_exists(d_lasta));
+        put(' ');
+        put_num(state_has_storage(d_lasta));
         put('\n');
     }
     let i = ga;
