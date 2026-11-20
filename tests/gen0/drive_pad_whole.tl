@@ -1,7 +1,8 @@
 // gen0 unit test driver (tests/gen0/run.sh): runs tests/gen0/pad_whole.tl's
 // module (prefix tlh) over the stub node (stub.tl, its gas_tempo the fork): a
 // write of a whole-record word clears its pad from T4 and keeps it before,
-// metered or not; a kept pad stays at every fork.
+// metered or not; a kept pad stays at every fork, and from T4 a metered
+// write of its word loads it again first (the reference's field store).
 
 // map key k's word at slot s, byte i (stub.tl's hd_map)
 fn t_mw(s: u64, k: u64) -> u64 {
@@ -55,6 +56,18 @@ fn t_set_admin(k: u64, a: u64) -> u64 {
     return tlh_err;
 }
 
+// set_lo(x) metered: P_err
+fn t_set_lo(x: u64) -> u64 {
+    let p = tlh_nw() + 128;
+    lr_set(p, x, 0, 0, 0);
+    tlh_m = 1;
+    tlh_err = NP_OK;
+    tlh_set_lo(p);
+    tlh_pflush();
+    tlh_m = 0;
+    return tlh_err;
+}
+
 fn main() -> u64 {
     w_init();
     // before T4: the record's stray bytes stay (the struct store loads the
@@ -85,6 +98,23 @@ fn main() -> u64 {
     tlh_do_set_lo(4);
     t_want(20, t_ff(t_sw(4), 16), 16);
     t_want(21, load8(t_sw(4) + 31), 4);
+    // a kept word's metered write is a field store (Packable::store): from
+    // T4 it loads the word again (one np_sload), then stores it; before T4
+    // the flush's np_group_load is that load. A whole word's write loads
+    // nothing from T4.
+    t_sl = 0;
+    t_gl = 0;
+    t_ss = 0;
+    t_want(30, t_set_lo(5), NP_OK);
+    t_count(31, 1, 1, 1);
+    t_want(34, t_ff(t_sw(4), 16), 16);
+    t_want(35, load8(t_sw(4) + 31), 5);
+    t_want(36, t_set_admin(2, 6), NP_OK);
+    t_count(37, 0, 1, 1);
+    gas_tempo = Fork.T0;
+    t_want(40, t_set_lo(6), NP_OK);
+    t_count(41, 0, 1, 1);
+    t_want(44, load8(t_sw(4) + 31), 6);
     exit(t_fail);
     return t_fail;
 }
