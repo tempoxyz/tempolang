@@ -696,9 +696,31 @@ fn dd_meta_build(entries: u64, pairs: u64, bytes: u64, flags: u64) -> u64 {
 
 var dd_mmagic: [u8; 8] = "TLDDMET1";
 
+// ---- engine sizing ----
+// The engine's kv geometry (page pool) is fixed by the first eng_open or
+// eng_bulk_begin of a process. eng_open gets DD_OPEN_RAM_MIB; a bulk load
+// (init, import) sizes its pool from eng_config_ram: dd_bulk_config sets it
+// (import: the tool's ram argument, TL_DATADIR_RAM_MIB in tl-datadir,
+// default 8192 MiB as eng_bench) and the 256 MiB log, and reserves the arena
+// for the pool and the page table (eng_bench's formula). It must run before
+// the process's first arena_alloc.
+const DD_OPEN_RAM_MIB = 1024;
+const DD_BULK_RAM_MIB = 8192;
+
+fn dd_bulk_config(ram_mib: u64, entries: u64) -> u64 {
+    if ram_mib == 0 {
+        ram_mib = DD_BULK_RAM_MIB;
+    }
+    let disk = (entries * 1024 + 256 * 1048576 + 8388608) / 4096 + 8192;
+    arena_reserve(1073741824 + 2 * ram_mib * 128 * 4096 + disk * 64 + 536870912);
+    eng_config(0, 256);
+    eng_config_ram(ram_mib);
+    return 0;
+}
+
 // Opens the store and reads its meta into dd_meta; exits on failure.
 fn dd_open(path: u64) -> u64 {
-    let rc = eng_open(path, 0);
+    let rc = eng_open(path, DD_OPEN_RAM_MIB);
     if rc == 5 {
         dd_fail(12, 4);
     }
@@ -715,6 +737,7 @@ fn dd_open(path: u64) -> u64 {
 // ---- init ----
 
 fn dd_cmd_init(path: u64) -> u64 {
+    dd_bulk_config(DD_OPEN_RAM_MIB, 1048576);
     dd_init();
     let t0 = dd_now_ms();
     dd_read_stdin();
@@ -1117,7 +1140,17 @@ fn dd_puts(s: u64) -> u64 {
 var dd_kflag: [u8; 16] = " flagged=";
 var dd_hwm: [u8; 8] = "VmHWM:";
 
-fn dd_cmd_import(path: u64, dump: u64) -> u64 {
+fn dd_cmd_import(path: u64, dump: u64, ram_mib: u64) -> u64 {
+    // size the arena from the dump (64 B per entry) before any allocation
+    let sfd = syscall6(2, dump, 0, 0, 0, 0, 0);
+    let est = 0;
+    if slt(sfd, 0) == 0 {
+        let st = mmap(4096);
+        syscall6(5, sfd, st, 0, 0, 0, 0);
+        est = load64(st + 48) / 64;
+        syscall6(3, sfd, 0, 0, 0, 0, 0);
+    }
+    dd_bulk_config(ram_mib, est + 1048576);
     dd_init();
     let t0 = dd_now_ms();
     dd_read_stdin();
