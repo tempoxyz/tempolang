@@ -816,14 +816,6 @@ fn kj_test(r: u64, imm: u64) -> u64 {
     return xj_d32(imm);
 }
 
-fn kj_shrd1(dst: u64, src: u64) -> u64 {
-    xj_rex(1, src, dst);
-    xj_b(0x0f);
-    xj_b(0xac);
-    xj_modrm_rr(src, dst);
-    return xj_b(1);
-}
-
 fn kj_rcr1(r: u64) -> u64 {
     xj_rex(1, 0, r);
     xj_b(0xd1);

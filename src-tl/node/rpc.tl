@@ -1823,6 +1823,11 @@ var rpc_extra_ret: u64;
         rpc_extra_ret = m_get_latest();
         return 1;
     }
+    // a validator's own methods (node/val_rpc.tl; node/rpc_sink_none.tl's
+    // answers none)
+    if mn <= 65536 && pl_sink_more(m, mn) == 1 {
+        return 1;
+    }
     return rpc_more(m, mn);
 }
 

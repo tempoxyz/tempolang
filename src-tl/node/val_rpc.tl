@@ -95,7 +95,16 @@ var vr_hold: u64;                  // 1 while the RPC holds
 var vr_n_hold: u64;                // times it started holding
 var vr_hold_t: u64;                // when it started (us)
 var vr_hold_us: u64;               // time held, before the current hold (us)
+// port | 1 << 32: a second listener (node/val_harness.tl J), after H;
+// 1 << 33: the front workers, once the node input is read
+// (node/val_harness.tl vh_go), so the second listener is in their set.
 fn vr_listen(port: u64) -> u64 {
+    if (port >> 33) != 0 {
+        return vr_fr_go();
+    }
+    if (port >> 32) != 0 {
+        return rh_listen2(port & 65535);
+    }
     mp_enable();
     if rh_listen(port) != 0 {
         return 1;
@@ -107,10 +116,66 @@ fn vr_listen(port: u64) -> u64 {
     vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, 2);
     // TL_SPLITVAL: the front workers share the fd table of the process
     // that starts them, so the mempool process starts them (node/spv.tl)
-    if spv_env() != 1 {
+    // started by vr_fr_go (vr_listen(1 << 33))
+    vr_fr_pend = 1;
+    return 0;
+}
+
+var vr_fr_pend: u64;
+fn vr_fr_go() -> u64 {
+    if vr_fr_pend == 1 && spv_env() != 1 {
         vr_fr_n = rfr_start(vr_fr_k);
     }
+    vr_fr_pend = 0;
     return 0;
+}
+
+// node/rpc.tl rpc_extra's hook: the validator's own methods
+// (node/val_harness.tl vh_method), their pool part here: 1 when m is one,
+// its answer's return in rpc_extra_ret.
+fn pl_sink_more(m: u64, mn: u64) -> u64 {
+    let k = vh_method(m, mn);
+    if k == 0 {
+        return 0;
+    }
+    pl_init();
+    let n = 0;
+    if k == VH_FUND {
+        if rpc_np < 1 {
+            rpc_extra_ret = flt_no_more();
+            return 1;
+        }
+        let bf = 0;
+        if pl_head_env() == 0 {
+            bf = load64(pl_env + BE_BASE_FEE);
+        }
+        vh_ret = 0;
+        let tn = vh_fund(bf);
+        if tn == 0 {
+            rpc_extra_ret = vh_ret;
+            return 1;
+        }
+        mem_copy(pl_buf, bufaddr(vh_e), tn);
+        if pl_admit(tn) != 0 {
+            rpc_extra_ret = 1;
+            return 1;
+        }
+        mem_copy(bufaddr(vh_hs), pl_tw(14), 32);
+        n = 1;
+    } else if k != VH_CVER {
+        // every pool entry removed, the block builder's copy too
+        let i = 0;
+        while i < PL_N fuel PL_N {
+            if pl_used[i] != 0 {
+                pl_sink_del(pl_hash + i * 32);
+                pl_remove(i);
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+    }
+    rpc_extra_ret = vh_answer(k, n);
+    return 1;
 }
 
 // The hold (TL_RPC_HOLD) from the pool's pending count: set at vr_hold_n,

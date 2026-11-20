@@ -25,8 +25,6 @@
 //       strict (canonical offsets, zero padding, no gaps; T11+), validate
 //       (type_check of every value word, UTF-8 strings; T11+ and the account
 //       shim) and trail (trailing bytes allowed after a strict encoding; T12+).
-//   np_abi_u64(inp, i)    word i's low 8 bytes (uint64 before T11: alloy
-//                         keeps the low bits of a dirty word)
 //   np_abi_bool(inp, i)   word i != 0 (bool before T11)
 //   np_abi_utf8(p, len)   1 when p[0..len) is valid UTF-8 (core::str::from_utf8)
 //   np_abi_lossy(p, len)  String::from_utf8_lossy of p[0..len): a buffer
@@ -906,10 +904,6 @@ fn np_abi_ok(gid: u64, inp: u64, n: u64) -> u64 {
     }
     np_abi_bad = v == 0;
     return v;
-}
-
-fn np_abi_u64(inp: u64, i: u64) -> u64 {
-    return np_be(wadd(np_arg(inp, i), 24), 8);
 }
 
 @total fn np_abi_bool(inp: u64, i: u64) -> u64 {
