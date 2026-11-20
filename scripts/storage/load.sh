@@ -44,7 +44,7 @@ tnu() { (cd "$SD/src/tempo" && nu -I "$SD/src/tempo" "$SB_ROOT/scripts/storage/t
 tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --log-dir "$out/node" \
   --keys "$nd/127.0.0.1:8000" --http-port "$PORT" > "$out/argv" 2> "$out/argv.removed"
 spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
-set --; while IFS= read -r a; do set -- "$@" "$a"; done < "$out/argv"
+set --; while IFS= read -r a || [ -n "$a" ]; do set -- "$@" "$a"; done < "$out/argv"
 SB_DIR=$dd sb_start "$log" "$bin" "$@"
 ok=0; end=$(( $(sb_now_ms) + READY_TIMEOUT * 1000 ))
 while kill -0 "$SB_PID" 2> /dev/null && [ "$(sb_now_ms)" -lt $end ]; do
