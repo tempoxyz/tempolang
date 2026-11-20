@@ -8,10 +8,108 @@
 // against state_root.tl's from-scratch root. Also checks the datadir lock
 // (a second flock fails while open).
 //
-//   eng_bench PATH N [RAM_MIB] [OWNERS] [LOG_MIB]
+//   eng_bench PATH N [RAM_MIB] [OWNERS] [LOG_MIB] [DUMP]
+// With DUMP (a TEMPOSB v1 state dump: blocks of a 40-byte header "TEMPOSB\0",
+// version BE16 = 1, flags 0, address 20, pairs BE64, then pairs x (slot 32,
+// value 32)), N and OWNERS are ignored: each block's address becomes an
+// account (nonce 0, balance 0, empty code) and its pairs its slots; the
+// checks are the reopen root and the lock, and peak RSS is printed.
 // Last line: eng_bench ... ok=1; exit 0 iff ok.
 
-var eb_words: [u8; 512] = "eng_bench|entries|owners|import_ms|finish_ms|entries_per_s|bytes_per_entry|file_mib|kv_commits|reopen_ms|ok|root_match|scratch_match|lock_held|rc|log_mib|ram_mib|";
+var eb_words: [u8; 512] = "eng_bench|entries|owners|import_ms|finish_ms|entries_per_s|bytes_per_entry|file_mib|kv_commits|reopen_ms|ok|root_match|scratch_match|lock_held|rc|log_mib|ram_mib|peak_rss_mib|dump_blocks|root64|";
+var eb_dump: [u8; 4096];
+const EB_BUF = 4194304;
+var eb_fd: u64;
+var eb_buf: u64;
+var eb_pos: u64;
+var eb_len: u64;
+var eb_eof: u64;
+
+// The next n (<= 64) bytes of the dump, or 0 at its end.
+fn eb_take(n: u64) -> u64 {
+    if eb_len - eb_pos < n {
+        let k = eb_len - eb_pos;
+        let i = 0;
+        while i < k fuel 64 {
+            store8(eb_buf + i, load8(eb_buf + eb_pos + i));
+            i = i + 1;
+        }
+        eb_pos = 0;
+        eb_len = k;
+        while eb_len < n && eb_eof == 0 fuel 1099511627776 {
+            let r = syscall6(0, eb_fd, eb_buf + eb_len, EB_BUF - eb_len, 0, 0, 0);
+            if r == 0 || r > EB_BUF {
+                eb_eof = 1;
+            } else {
+                eb_len = eb_len + r;
+            }
+        }
+        if eb_len < n {
+            return 0;
+        }
+    }
+    let p = eb_buf + eb_pos;
+    eb_pos = eb_pos + n;
+    return p;
+}
+
+// Import the dump; entries, or 0 on a bad dump.
+fn eb_import_dump(w: u64) -> u64 {
+    let cnt = 0;
+    let blocks = 0;
+    let i = 0;
+    while i < 96 fuel 96 {
+        store8(w + 64 + i, 0);
+        i = i + 1;
+    }
+    st_keccak256(w + 64, 0, w + 128);
+    while 1 == 1 fuel 1099511627776 {
+        let h = eb_take(40);
+        if h == 0 {
+            break;
+        }
+        if load8(h) != 'T' || load8(h + 9) != 1 || load8(h + 8) != 0 {
+            return 0;
+        }
+        let pairs = 0;
+        i = 0;
+        while i < 8 fuel 8 {
+            pairs = (pairs << 8) | load8(h + 32 + i);
+            i = i + 1;
+        }
+        i = 0;
+        while i < 20 fuel 20 {
+            store8(w + 160 + i, load8(h + 12 + i));
+            i = i + 1;
+        }
+        if eng_bulk_account(w + 160, 0, w + 64, w + 128, 0) != 0 {
+            return 0;
+        }
+        blocks = blocks + 1;
+        let k = 0;
+        while k < pairs fuel 1099511627776 {
+            let e = eb_take(64);
+            if e == 0 {
+                return 0;
+            }
+            if eng_bulk_slot(w + 160, e, e + 32) != 0 {
+                return 0;
+            }
+            k = k + 1;
+        }
+        cnt = cnt + pairs;
+    }
+    eb_blocks = blocks;
+    return cnt;
+}
+
+var eb_blocks: u64;
+var eb_st: [u8; 256];
+
+fn eb_rss_mib(w: u64) -> u64 {
+    syscall6(98, 0, w, 0, 0, 0, 0);
+    return load64(w + 32) / 1024;
+}
 var eb_arg: [u8; 64];
 var eb_path: [u8; 4096];
 var eb_ts: [u8; 16];
@@ -118,6 +216,20 @@ fn main() -> u64 {
     let ram = eb_argnum(3, 1024);
     let owners = eb_argnum(4, 5);
     let log = eb_argnum(5, 256);
+    let dump = 0;
+    if argc() > 6 {
+        let dl = argv(6, eb_dump, 0, 4095);
+        eb_dump[dl] = 0;
+        eb_fd = syscall6(2, bufaddr(eb_dump), 0, 0, 0, 0, 0);
+        if eb_fd > 1000000 {
+            exit(66);
+        }
+        dump = 1;
+        // size the datadir from the dump's size (64 B per entry)
+        syscall6(5, eb_fd, bufaddr(eb_st), 0, 0, 0, 0);
+        n = load64(bufaddr(eb_st) + 48) / 64;
+        owners = 1;
+    }
     let disk = (n * 1024 + log * 1048576 + 8388608) / 4096 + 8192;
     arena_reserve(1073741824 + 2 * ram * 128 * 4096 + disk * 64 + 536870912);
     eb_addr = arena_alloc(32 * owners);
@@ -135,13 +247,22 @@ fn main() -> u64 {
         return 1;
     }
     let o = 0;
+    let i = 0;
+    if dump == 1 {
+        eb_buf = arena_alloc(EB_BUF);
+        n = eb_import_dump(w);
+        if n == 0 {
+            rc = 99;
+        }
+        o = owners;
+        i = n;
+    }
     while o < owners fuel 1048576 {
         eb_be(w + 64, 0);
         eb_be(w + 96, 1000 + o);
         rc = rc | eng_bulk_account(eb_owner_addr(o), o, w + 96, w + 128, 0);
         o = o + 1;
     }
-    let i = 0;
     while i < n fuel 1099511627776 {
         eb_be(w, i / owners);
         eb_val(w + 32, i);
@@ -178,7 +299,7 @@ fn main() -> u64 {
     }
     // sample slots
     let k = 0;
-    while k < 1000 && k < n fuel 1000 {
+    while k < 1000 && k < n && dump == 0 fuel 1000 {
         let j = kv_mix(k) % n;
         eb_be(w, j / owners);
         eb_val(w + 64, j);
@@ -188,7 +309,7 @@ fn main() -> u64 {
         k = k + 1;
     }
     let sm = 2;
-    if n <= 200000 {
+    if n <= 200000 && dump == 0 {
         sr_init();
         sr_begin();
         o = 0;
@@ -227,6 +348,8 @@ fn main() -> u64 {
     eb_kv(11, rm);
     eb_kv(12, sm);
     eb_kv(13, held);
+    eb_kv(17, eb_rss_mib(w + 2048));
+    eb_kv(18, eb_blocks);
     eb_kv(10, ok);
     mv_put('\n');
     mv_flush();
