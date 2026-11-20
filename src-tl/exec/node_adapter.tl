@@ -432,14 +432,6 @@ var na_cerr: u64;
     return IF_OK;
 }
 
-fn sto_set_balance(i: u64, w: u64) -> u64 {
-    if i >= SX_MAXA {
-        return na_bad();             // state.tl's account indices are below SX_MAXA
-    }
-    w_copy(acct_balance(i), w);
-    return 0;
-}
-
 // Field positions per type: nonce, gas price / max fee, max priority, gas
 // limit, to, value, data, access list (or 99 when absent), auth list.
 fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {

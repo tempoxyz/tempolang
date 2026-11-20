@@ -1,7 +1,7 @@
 // TCP sockets, clock and randomness for src-tl/net over stage0's syscall6
 // (no new intrinsics): IPv4 only, blocking, with poll for timeouts.
 // Build after rt.tl and sys.tl. Results are Linux's: a negative errno is a
-// wrapped u64 (sk_bad(r) tells). Names sk_.
+// wrapped u64 (sk_bad(r), in lib/mem.tl, tells). Names sk_.
 //   sk_connect(ip, port) -> fd or NS-style U64_ALL   ip as a u32 a.b.c.d =
 //                                                    (a<<24)|(b<<16)|(c<<8)|d
 //   sk_listen(ip, port) -> fd or U64_ALL            SO_REUSEADDR, backlog 16
@@ -28,10 +28,6 @@ var sk_addr: [u8; 16];
 var sk_ts: [u8; 16];
 var sk_pfd: [u8; 8];
 var sk_one: [u8; 8];
-
-@total fn sk_bad(r: u64) -> u64 {
-    return r >= 0xfffffffffffff000;
-}
 
 @total fn sk_sockaddr(ip: u64, port: u64) -> u64 {
     let i = 0;

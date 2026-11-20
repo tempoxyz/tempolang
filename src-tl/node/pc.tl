@@ -143,17 +143,6 @@ var np_v: u64;            // 32-byte value scratch
     return np_w + 32 * k;
 }
 
-// Big-endian u64 of n bytes at p.
-@total @span(p, n) @pre(n <= 8) fn np_be(p: u64, n: u64) -> u64 {
-    let v = 0;
-    let i = 0;
-    while i < n fuel 8 {
-        v = (v << 8) | load8(p + i);
-        i = i + 1;
-    }
-    return v;
-}
-
 // A TIP-20's address (pointer to its 20 bytes): only an address
 // np_is_tip20 was proved of (tl0c/units.tl "sealed NAME = p(x);") is one,
 // so the TIP-20 storage entry points (np_tip20, np_t20_*, tok: Tip20Addr)

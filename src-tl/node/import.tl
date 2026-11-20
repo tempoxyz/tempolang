@@ -1370,7 +1370,7 @@ fn imp_chan_dynamic(p: u64, n: u64, namt: u64) -> u64 {
     if imp_word_ok(q, ow, 24) == 0 {
         return 0;
     }
-    let off = imp_be(q + 32 * ow + 24, 8);
+    let off = np_be(q + 32 * ow + 24, 8);
     if off > m {
         return 0;
     }
@@ -1381,7 +1381,7 @@ fn imp_chan_dynamic(p: u64, n: u64, namt: u64) -> u64 {
     if imp_zero(q + off, 24) == 0 {
         return 0;
     }
-    let len = imp_be(q + off + 24, 8);
+    let len = np_be(q + off + 24, 8);
     if len > rest - 32 {
         return 0;
     }
@@ -1402,17 +1402,6 @@ fn imp_chan_dynamic(p: u64, n: u64, namt: u64) -> u64 {
         return 0;
     }
     return 1;
-}
-
-// Big-endian integer of n <= 8 bytes at a.
-@total @span(a, n) @pre(n <= 8) fn imp_be(a: u64, n: u64) -> u64 {
-    let v = 0;
-    let i = 0;
-    while i < n fuel 8 {
-        v = (v << 8) | load8(a + i);
-        i = i + 1;
-    }
-    return v;
 }
 
 // ITIP20ChannelReserveCalls::is_payment_with_valid_signature.

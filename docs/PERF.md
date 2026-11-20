@@ -100,6 +100,8 @@ Rules (from the last two swarms' mistakes):
 | Load split 16 validator / 8 load CPUs, RATE=60000 | main 21da3878 vs itself | 30,886 ±476 tx/s (N=4); offered 34.6-37.5k, same as with 4 load CPUs; wait_ms ~4,000, short 1.3-1.5M | perf2's f4-metal-small fc36, Nov 19 | load CPUs don't cap the offer |
 | Rate ladder (landed vs offered), default split | main 21da3878 vs itself, N=1 per arm | 20k: landed 20,060 / 19,885 at offered 19,962 (wait_ms 288-302, short 0, p50 9-12k txs, build 124-137 ms); 30k: 29,702 / 29,900 at 30,000 (wait_ms 830-1,452, short 0, p50 16-17k txs, build 188-194 ms); 45k: 32,842 / 31,932 at 36.1-36.4k (wait_ms ~2,525, short ~0.5M, err 11-12k, p50 20-21k txs, build 220-222 ms) | fc36, Nov 19 | blocks are the limit: see below |
 | RPC hold vs blocks (node: lines, arm a run 0) | same runs | 20k: 4-7 holds totalling 2.5-6.5 s per validator, 1.94 blocks/s (271 views in 139 s); 45k: 20-28 holds totalling 46-57 s, 250-305k peers' txs dropped while held, 1.84 blocks/s (366 in 198 s), ~17k txs per block | fc36, Nov 19 | landed = blocks/s x txs per block; RPC hold is backpressure |
+| Build budget BUILD_MS=400 vs 300 | flag on main 746c939c, N=2 | 31,349 ±427 vs 30,781 ±1,077 (b-a -1.81%, CI [-6,407, 5,270]); p50 txs 19-20k -> 22-24k, build 220 -> 250-270 ms, but 1.853 -> 1.729 blocks/s | fc36, Nov 19 | noise: keep 300 |
+| Build budget BUILD_MS=450 vs 300 | same | 30,867 ±347 vs 30,138 ±176 (b-a -2.36%, CI [-5,430, 3,972]); p50 txs +17-25%, 1.871 -> 1.690 blocks/s | fc36, Nov 19 | noise: the interval stretches with the block, so per-transaction critical-path cost, not the budget, sets landed tx/s |
 
 Where the time goes (Nov 15-16 profiles; builder stages Nov 19):
 

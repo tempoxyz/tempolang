@@ -1,6 +1,7 @@
 rt.tl
 lib/mem.tl
 sys.tl
+node/hex.tl
 rlp.tl
 crypto/sha256.tl
 crypto/hmac_sha256.tl
