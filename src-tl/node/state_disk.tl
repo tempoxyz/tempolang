@@ -99,7 +99,7 @@ fn sdk_ms() -> u64 {
 }
 
 // A failed engine call: the node cannot go on with a state it cannot keep.
-fn sdk_die(code: u64) -> u64 {
+@total fn sdk_die(code: u64) -> u64 {
     exit(code);
     return 0;
 }
@@ -219,7 +219,7 @@ var sdk_m_rc: [u8; 28] = "state_disk: engine call    ";
 
 // rc of engine call tag (1 del_account, 2 put_account, 3 put_slot,
 // 4 root_pending, 5 put_code, 6 commit): a message and exit 90 + rc % 10.
-fn sdk_rc2(rc: u64, tag: u64) -> u64 {
+@total fn sdk_rc2(rc: u64, tag: u64) -> u64 {
     if rc != 0 {
         flush();
         let i = 0;
@@ -400,7 +400,7 @@ fn sb_store_load(path: u64) -> u64 {
 
 // The store's block (eng_block): 0 at a fresh datadir, else the last block
 // a node committed into it.
-fn sdk_store_block() -> u64 {
+@total fn sdk_store_block() -> u64 {
     if st_fetch == 0 {
         return 0;
     }
