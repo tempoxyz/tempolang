@@ -175,11 +175,11 @@ const DK_OUTMAX = 18446744073709551551;   // 2^64 - 1 - 64
     return tr_summarize(t, out);
 }
 
-@trusted("call into crypto (ed25519)") @span(sk, 32, ns, nslen, msg, n, out, 64) fn dkx_sign_ns(sk: u64, ns: u64, nslen: u64, msg: u64, n: u64, out: u64) -> u64 {
+@span(sk, 32, ns, nslen, msg, n, out, 64) @pre(nslen <= 1099511627776 && n <= 1099511627776) fn dkx_sign_ns(sk: u64, ns: u64, nslen: u64, msg: u64, n: u64, out: u64) -> u64 {
     return ed25519_sign_ns(sk, ns, nslen, msg, n, out);
 }
 
-@trusted("call into crypto (ed25519)") @span(pk, 32, ns, nslen, msg, n, sig, 64) fn dkx_verify_ns(pk: u64, ns: u64, nslen: u64, msg: u64, n: u64, sig: u64) -> u64 {
+@span(pk, 32, ns, nslen, msg, n, sig, 64) @pre(nslen <= 1099511627776 && n <= 1099511627776) fn dkx_verify_ns(pk: u64, ns: u64, nslen: u64, msg: u64, n: u64, sig: u64) -> u64 {
     return ed25519_verify_ns(pk, ns, nslen, msg, n, sig);
 }
 

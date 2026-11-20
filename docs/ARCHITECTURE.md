@@ -1366,7 +1366,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 39.3% of src-tl function lines.
+Ratchet: checked >= 39.6% of src-tl function lines.
 
 Lowered from 39.3% (#754) when the sort-based bulk loader (#759) merged
 main: its external sorter (kv_xs_*), bottom-up build (kv_bulk_*) and
@@ -1549,8 +1549,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/dkg.tl` | `dkx_tr_resume` | call into crypto (transcript) |
 | `src-tl/consensus/dkg.tl` | `dkx_tr_fork` | call into crypto (transcript) |
 | `src-tl/consensus/dkg.tl` | `dkx_tr_summarize` | call into crypto (transcript) |
-| `src-tl/consensus/dkg.tl` | `dkx_sign_ns` | call into crypto (ed25519) |
-| `src-tl/consensus/dkg.tl` | `dkx_verify_ns` | call into crypto (ed25519) |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_from_u64` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_mul` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_add` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
