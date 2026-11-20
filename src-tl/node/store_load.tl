@@ -242,18 +242,18 @@ fn sb_store_root(path: u64, dst: u64) -> u64 {
     return 1;
 }
 
-fn sb_store_accounts() -> u64 {
+@total fn sb_store_accounts() -> u64 {
     return sb_nacc;
 }
 
-fn sb_store_slots() -> u64 {
+@total fn sb_store_slots() -> u64 {
     return sb_nslots;
 }
 
-fn sb_store_ms_open() -> u64 {
+@total fn sb_store_ms_open() -> u64 {
     return sb_ms_open;
 }
 
-fn sb_store_ms_iter() -> u64 {
+@total fn sb_store_ms_iter() -> u64 {
     return sb_ms_iter;
 }

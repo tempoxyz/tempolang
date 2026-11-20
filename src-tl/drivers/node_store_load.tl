@@ -26,7 +26,7 @@ var nl_path: u64;
 var nl_w: [u8; 160] = "store_load accounts=| slots=| genesis_root=0x| node_root=0x| store_root=0x| ms=| fail | open_ms=| iter_ms=| load_ms=| seal_ms=|";
 var nl_hex: [u8; 16] = "0123456789abcdef";
 
-fn nl_say(k: u64) -> u64 {
+@total fn nl_say(k: u64) -> u64 {
     let base = bufaddr(nl_w);
     let i = 0;
     let c = 0;

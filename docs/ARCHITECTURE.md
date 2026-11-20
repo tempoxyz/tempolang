@@ -1361,7 +1361,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 39.3% of src-tl function lines.
+Ratchet: checked >= 39.0% of src-tl function lines.
+
+Lowered from 39.3% by the datadir v1 store (#744): store/datadir.tl, its
+tool driver and node/store_load.tl add about 2,000 function lines that are
+mostly file and syscall I/O over raw buffers; scripts/autototal.sh --apply
+over the datadir tool's build marks 6 of their functions @total and over
+node_store_load's build 5 more, which leaves the share at 39.08% (main is
+at 39.31%).
 
 A gen0 module that gen0 regenerates byte for byte from the program its
 first line names counts as proven, inside the checked share, as the node

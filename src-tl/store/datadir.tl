@@ -201,7 +201,7 @@ fn dd_now_ms() -> u64 {
 
 // ---- messages (stderr) ----
 
-fn dd_emsg(k: u64) -> u64 {
+@total fn dd_emsg(k: u64) -> u64 {
     let base = bufaddr(dd_msgs);
     let i = 0;
     let c = 0;
@@ -215,6 +215,9 @@ fn dd_emsg(k: u64) -> u64 {
     while j < 1100 && load8(base + j) != '|' fuel 1100 {
         j = j + 1;
     }
+    if j < i {
+        return 0;
+    }
     syscall6(1, 2, bufaddr(dd_pfx), 12, 0, 0, 0);
     syscall6(1, 2, base + i, j - i, 0, 0, 0);
     return 0;
@@ -222,12 +225,12 @@ fn dd_emsg(k: u64) -> u64 {
 
 var dd_pfx: [u8; 16] = "tl-datadir: \n";
 
-fn dd_enl() -> u64 {
+@total fn dd_enl() -> u64 {
     syscall6(1, 2, bufaddr(dd_pfx) + 12, 1, 0, 0, 0);
     return 0;
 }
 
-fn dd_fail(k: u64, code: u64) -> u64 {
+@total fn dd_fail(k: u64, code: u64) -> u64 {
     flush();
     dd_emsg(k);
     dd_enl();
@@ -300,7 +303,7 @@ fn dd_put0x(p: u64, n: u64) -> u64 {
     return dd_put_hex(p, n);
 }
 
-fn dd_put_ms(ms: u64) -> u64 {
+@total fn dd_put_ms(ms: u64) -> u64 {
     put_num(ms / 1000);
     put('.');
     put('0' + (ms / 100) % 10);
@@ -363,7 +366,7 @@ fn dd_read_stdin() -> u64 {
     return dd_in_len;
 }
 
-fn dd_hexv(c: u64) -> u64 {
+@total fn dd_hexv(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }
@@ -1458,7 +1461,7 @@ fn dd_parse_addr_str(s: u64, dst: u64) -> u64 {
     while e < 4000 && load8(s + e) != 0 fuel 4096 {
         e = e + 1;
     }
-    if e - p != 40 {
+    if e < p || e - p != 40 {
         dd_fail(18, 2);
     }
     return dd_hex_fixed(s, p, e, dst, 20);
