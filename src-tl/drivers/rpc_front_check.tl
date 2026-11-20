@@ -62,7 +62,7 @@ fn main() -> u64 {
         } else { skip_line(); }
     }
     // Fork only after genesis, so the worker sees the same funded state.
-    if vr_listen(port) != 0 || vr_fr_n != vr_fr_k || vr_fr_n < 1 || vr_fr_n > 2 { exit(44); }
+    if vr_listen(port) != 0 || vr_listen(1 << 33) != 0 || vr_fr_n != vr_fr_k || vr_fr_n < 1 || vr_fr_n > 2 { exit(44); }
     put('R');
     let w = 0;
     while w < vr_fr_n fuel 2 {
