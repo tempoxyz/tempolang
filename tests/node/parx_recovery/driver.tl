@@ -133,7 +133,7 @@ fn main() -> u64 {
     let prior = pr_mem + 32768;
     pr_write(prior, pr_x, 2);
     exec_par_full(0); exec_par_own(1);
-    pr_want(103, exec_par_commit(prior, imp_env), IF_OK);
+    pr_want(103, exec_par_commit(prior, 152, imp_env), IF_OK);
     exec_par_own(0);
     pr_want(104, px_wreadk(pr_addr, pr_x), 1);
     pr_want(105, px_oread(PX_R_SLOT, pr_addr, pr_x, 1), 0);
@@ -211,7 +211,7 @@ fn main() -> u64 {
     // Native negative control: deliberately omit resolution. The real owner
     // tracker skips X and admits this stale record, proving the gate is live.
     exec_par_full(0); exec_par_own(1);
-    pr_want(601, exec_par_commit(later, imp_env), IF_OK);
+    pr_want(601, exec_par_commit(later, 312, imp_env), IF_OK);
     exec_par_own(0);
     pr_want(602, state_sload(pr_addr, pr_z, pr_read), IF_OK);
     pr_want(603, load8(pr_read + 31), 1);
@@ -220,7 +220,7 @@ fn main() -> u64 {
     imp_po_resolve(0);                 // REAL production resolution, no fake map
     pr_want(301, px_oread(PX_R_SLOT, pr_addr, pr_x, 1), 1);
     exec_par_full(0); exec_par_own(1);
-    pr_want(302, exec_par_commit(later, imp_env), IF_INVALID);
+    pr_want(302, exec_par_commit(later, 312, imp_env), IF_INVALID);
     exec_par_own(0);
     pr_want(121, state_sload(pr_addr, pr_z, pr_read), IF_OK);
     pr_want(303, load8(pr_read + 31), 0);
