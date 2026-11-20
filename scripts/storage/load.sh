@@ -43,7 +43,7 @@ rm -rf "$dd"; cp -a "$src" "$dd"
 tnu() { (cd "$SD/src/tempo" && nu -I "$SD/src/tempo" "$SB_ROOT/scripts/storage/txgen.nu" "$@"); }
 tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --log-dir "$out/node" \
   --keys "$nd/127.0.0.1:8000" --http-port "$PORT" > "$out/argv.raw" 2> "$out/argv.removed"
-sed '1,/^ARGV$/d' "$out/argv.raw" > "$out/argv"; [ -s "$out/argv" ] || sb_die "load: no node argv ($out/argv.raw)"
+awk 'f; /^ARGV$/ { f = 1 }' "$out/argv.raw" > "$out/argv"; [ -s "$out/argv" ] || sb_die "load: no node argv ($out/argv.raw)"
 spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
 set --; while IFS= read -r a || [ -n "$a" ]; do set -- "$@" "$a"; done < "$out/argv"
 SB_DIR=$dd sb_start "$log" "$bin" "$@"
