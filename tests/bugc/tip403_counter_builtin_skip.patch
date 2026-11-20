@@ -1,0 +1,12 @@
+op set_policy_admin(sender: address, policy_id: u64, admin: address) {
+    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
+        if policy_id >= policy_id_counter {
+            require policy_id < FIRST_POLICY_ID else PolicyNotFound;
+        }
+    }
+@@@@
+op set_policy_admin(sender: address, policy_id: u64, admin: address) {
+    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {
+        require policy_id < policy_id_counter else PolicyNotFound;
+    }
+@@@@

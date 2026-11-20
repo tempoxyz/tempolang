@@ -12,3 +12,8 @@
 # Bounded per-call reward work: a distribute_reward that settles every
 # stream in one call is rejected (ops have no loops).
 !1 examples/tip20.tl tests/bugc/tip20_reward_finalise_iterates_streams.patch => tests/bugc/tip20_reward_finalise_iterates_streams.out
+# #670 (bugrev): tip403's set_policy_admin skipping the policy_id_counter
+# read (a cold SLOAD the reference charges) for builtin ids 0 and 1, the
+# spec before the fix; its read obligation policy_data rejects it (diag
+# reads), and gen0 then generates nothing (~30 s).
+examples/precompiles/tip403_registry.tl tests/bugc/tip403_counter_builtin_skip.patch => tests/bugc/tip403_counter_builtin_skip.out

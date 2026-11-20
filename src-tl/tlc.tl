@@ -547,7 +547,7 @@ fn tlc_g(n: u64) -> u64 {
 // lang3 message pieces, NUL-separated: kind names (division_by_zero,
 // cost), then the division and cost texts, the counterexample's, and tlc
 // cost's.
-var tlc_l3s: [u8; 320] = "division_by_zero\0cost\0` is nonzero in `\0`: the worst path does \0 storage operations (\0 reads, \0 writes) but the op declares cost \0\n    counterexample: \0 = \0, \0 storage operations on the worst path (\0 writes)\0; declared cost \0 (incomplete: the op is rejected)\0";
+var tlc_l3s: [u8; 448] = "division_by_zero\0cost\0` is nonzero in `\0`: the worst path does \0 storage operations (\0 reads, \0 writes) but the op declares cost \0\n    counterexample: \0 = \0, \0 storage operations on the worst path (\0 writes)\0; declared cost \0 (incomplete: the op is rejected)\0reads\0`: a path on which `\0` holds at entry does not read `\0` (read obligation `\0";
 
 // tl's own capacity limits (check.tl's CK_LIM_STACK.. as ck_mwhat 6..11),
 // then the texts of the dropped diagnostics' and a failed parse's limit
@@ -594,20 +594,20 @@ fn tlc_lost(path: u64) -> u64 {
 @total fn tlc_l3(n: u64) -> u64 {
     let i = 0;
     let k = 0;
-    if n > 16 {
+    if n > 24 {
         fail(K_LIMIT, 0);
     }
-    while k < n fuel 16 {
-        while i < 320 && tlc_l3s[i] != 0 fuel 320 {
+    while k < n fuel 24 {
+        while i < 448 && tlc_l3s[i] != 0 fuel 448 {
             i = i + 1;
         }
-        if i >= 320 {
+        if i >= 448 {
             fail(K_LIMIT, 0);
         }
         i = i + 1;
         k = k + 1;
     }
-    while i < 320 && tlc_l3s[i] != 0 fuel 320 {
+    while i < 448 && tlc_l3s[i] != 0 fuel 448 {
         put(tlc_l3s[i]);
         i = i + 1;
     }
@@ -682,6 +682,9 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
     if kind > DK_GUARD {
         kk = kind - 1;
     }
+    if kind == DK_READS {
+        kk = 0;
+    }
     let names = TS_K0;
     let k = 0;
     if kk > 8 {
@@ -698,6 +701,8 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
     }
     if kind == DK_GUARD {
         tlc_g(0);
+    } else if kind == DK_READS {
+        tlc_l3(14);
     } else if kind >= DK_DIVZERO {
         tlc_l3(kind - DK_DIVZERO);
     } else {
@@ -795,6 +800,22 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         tlc_l3(2);
         tlc_stmt_text(s);
         put(96);
+    } else if kind == DK_READS {
+        if inv >= MAX_RDS {
+            fail(K_LIMIT, 0);
+        }
+        tlc_l3(15);
+        put_src(rd_ts[inv], rd_te[inv]);
+        tlc_l3(16);
+        let rs = rd_st[inv];
+        if rs >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
+        put_src(st_s[rs], st_e[rs]);
+        tlc_l3(17);
+        put_src(rd_s[inv], rd_e[inv]);
+        put(96);
+        put(41);
     } else if kind == DK_COST {
         tlc_l3(3);
         let cx1 = tlc_f(CK_R_CX + 8);
@@ -994,7 +1015,7 @@ var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc gen <file.tl> <ou
 // failing token's text, '@' the name of the expected tag (pe_x), '&' the
 // expected word (pe_x, a parse.tl word id) and '^' the character at byte pe_t
 // (the lexer's error).
-var tlc_pm: [u8; 2880] = "parse error\0expected @, found '$'\0expected '&', found '$'\0'$' is reserved\0'$' is already declared\0expected 'state', 'invariant' or 'op', found '$'\0more than 32 state variables\0invariant '$': != is not a linear invariant\0unknown state '$'\0sum() needs a map, '$' is a scalar\0'$' is not a scalar\0expected 'address' or 'u256', found '$'\0op '$': more than 12 parameters\0more than 8 let bindings\0cannot assign to '$': only state is mutable\0expected =, += or -=, found '$'\0map key '$' must be an address parameter\0map key '$' must be an address\0addresses compare only with == or !=\0'$' is not an address parameter\0expected a comparison, found '$'\0bad u256 literal '$'\0address '$' used as a number\0map '$' in an invariant: use sum($)\0unknown name '$'\0expected an expression, found '$'\0unexpected character '^'\0more than 65536 expressions\0expression nested more than 256 deep\0more than 65536 conditions\0more than 65536 statements\0'$' values in this map need lang2\0expected 'address', 'bytes32' or 'u64', found '$'\0expected 'address', 'bytes32', 'u64' or 'u256', found '$'\0constant '$' does not fit in u64\0constant '$' does not fit in an address\0more than 16 constants\0guard '$': expected 'before' and the states it guards\0guard on extern '$': no op writes an extern\0more than 256 guards\0more than 65536 guard checks\0more than 4096 invariants\0sum() needs a numeric map, '$' is a bool map\0more than 4096 ops\0cost '$' must be less than 4294967295\0cannot assign to '$': an extern is read-only\0'$' is a bool: assign true or false with =\0'$' does not apply to an address or bytes32: use =\0expected a name of the target's type (address or bytes32), found '$'\0more than 16 map keys in one op\0map key '$' does not have the key's type\0map key '$': a state key is only allowed in an op\0map cell '$' cannot key this map\0map keys nested more than 3 deep\0more than 224 distinct map cell keys\0map '$' read in an invariant without a key variable\0'!' needs a bool state, found '$'\0addresses and bytes32 compare only with == or !=, found '$'\0'$' does not have the left side's type (or is not 0)\0* and / in an invariant need a numeric constant, found '$'\0'$' is not a numeric constant\0constant factor '$' is 0 or does not fit in u64\0sum(m[k]) is only allowed in an invariant\0sum(m[k]) needs a numeric map2, '$' is not one\0'$' is an address or bytes32 constant, not a number\0'$' is a bool, address or bytes32 state, not a number\0more than 32 zones\0zone '$': an op belongs to at most one zone\0more than 1048576 tokens\0for loops are only allowed at an op's top level, not nested\0a for loop that writes state must be the op's last statement and cannot require\0array '$': expected address, u256 or bytes32 elements and a length from 1 to 1048576\0op '$': a cost bound does not cover for loops\0";
+var tlc_pm: [u8; 3200] = "parse error\0expected @, found '$'\0expected '&', found '$'\0'$' is reserved\0'$' is already declared\0expected 'state', 'invariant' or 'op', found '$'\0more than 32 state variables\0invariant '$': != is not a linear invariant\0unknown state '$'\0sum() needs a map, '$' is a scalar\0'$' is not a scalar\0expected 'address' or 'u256', found '$'\0op '$': more than 12 parameters\0more than 8 let bindings\0cannot assign to '$': only state is mutable\0expected =, += or -=, found '$'\0map key '$' must be an address parameter\0map key '$' must be an address\0addresses compare only with == or !=\0'$' is not an address parameter\0expected a comparison, found '$'\0bad u256 literal '$'\0address '$' used as a number\0map '$' in an invariant: use sum($)\0unknown name '$'\0expected an expression, found '$'\0unexpected character '^'\0more than 65536 expressions\0expression nested more than 256 deep\0more than 65536 conditions\0more than 65536 statements\0'$' values in this map need lang2\0expected 'address', 'bytes32' or 'u64', found '$'\0expected 'address', 'bytes32', 'u64' or 'u256', found '$'\0constant '$' does not fit in u64\0constant '$' does not fit in an address\0more than 16 constants\0guard '$': expected 'before' and the states it guards\0guard on extern '$': no op writes an extern\0more than 256 guards\0more than 65536 guard checks\0more than 4096 invariants\0sum() needs a numeric map, '$' is a bool map\0more than 4096 ops\0cost '$' must be less than 4294967295\0cannot assign to '$': an extern is read-only\0'$' is a bool: assign true or false with =\0'$' does not apply to an address or bytes32: use =\0expected a name of the target's type (address or bytes32), found '$'\0more than 16 map keys in one op\0map key '$' does not have the key's type\0map key '$': a state key is only allowed in an op\0map cell '$' cannot key this map\0map keys nested more than 3 deep\0more than 224 distinct map cell keys\0map '$' read in an invariant without a key variable\0'!' needs a bool state, found '$'\0addresses and bytes32 compare only with == or !=, found '$'\0'$' does not have the left side's type (or is not 0)\0* and / in an invariant need a numeric constant, found '$'\0'$' is not a numeric constant\0constant factor '$' is 0 or does not fit in u64\0sum(m[k]) is only allowed in an invariant\0sum(m[k]) needs a numeric map2, '$' is not one\0'$' is an address or bytes32 constant, not a number\0'$' is a bool, address or bytes32 state, not a number\0more than 32 zones\0zone '$': an op belongs to at most one zone\0more than 1048576 tokens\0for loops are only allowed at an op's top level, not nested\0a for loop that writes state must be the op's last statement and cannot require\0array '$': expected address, u256 or bytes32 elements and a length from 1 to 1048576\0op '$': a cost bound does not cover for loops\0reads: expected 'reads name: state in op, op when condition;', found '$'\0reads on extern '$': an extern is not storage\0more than 64 read obligations\0unknown op '$'\0an op has more than 4 read obligations\0more than 4096 read obligation checks\0";
 // src/parse.rs's Tag::name by lex.tl tag.
 var tlc_tags: [u8; 121] = "identifier\0number\0'('\0')'\0'{'\0'}'\0'['\0']'\0':'\0';'\0','\0'='\0'+='\0'-='\0'+'\0'-'\0'=='\0'!='\0'<='\0'<'\0'>='\0'>'\0'&&'\0end of file\0";
 
@@ -1058,14 +1079,14 @@ fn tlc_num(buf: u64, n: u64) -> u64 {
 
 // Message msg (tlc_pm) with token t and operand x, over the tokens lex() made.
 fn tlc_pmsg(msg: u64, t: u64, x: u64) -> u64 {
-    let o = tlc_nth(tlc_pm, 2880, msg);
+    let o = tlc_nth(tlc_pm, 3200, msg);
     let i = 0;
-    if o > 2880 {
+    if o > 3200 {
         fail(K_LIMIT, 0);
     }
     while i < 4096 fuel 4096 {
         let q = o + i;
-        if q >= 2880 {
+        if q >= 3200 {
             fail(K_LIMIT, 0);
         }
         let c = tlc_pm[q];

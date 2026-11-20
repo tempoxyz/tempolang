@@ -73,8 +73,11 @@ const DK_LIMIT = 7;
 // lang3: a divisor not proved nonzero; a path over the op's cost bound.
 const DK_DIVZERO = 8;
 const DK_COST = 9;
+// lang3: a path that skips a state a read obligation requires (parse.tl's
+// 'reads').
+const DK_READS = 10;
 
-var ck_names: [u8; 128] = "underflowoverflowinvariantguardconservationrequire_after_effectgenesislimitthenelsestats diag division_by_zerocost";
+var ck_names: [u8; 128] = "underflowoverflowinvariantguardconservationrequire_after_effectgenesislimitthenelsestats diag division_by_zerocostreads";
 var ck_no: [u64; 16];
 var ck_nl: [u64; 16];
 
@@ -243,9 +246,10 @@ var st_obl: u64;
     ck_nl[11] = 5;
     ck_nl[12] = 16;
     ck_nl[13] = 4;
+    ck_nl[14] = 5;
     let i = 0;
     let o = 0;
-    while i < 14 fuel 14 {
+    while i < 15 fuel 15 {
         ck_no[i] = o;
         o = wadd(o, ck_nl[i]);
         i = i + 1;
@@ -1043,6 +1047,11 @@ fn ck_fail(kind: u64, inv: u64, d: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         put_name(gd_s[inv], gd_e[inv]);
+    } else if kind == DK_READS {
+        if inv >= MAX_RDS {
+            fail(K_LIMIT, 0);
+        }
+        put_name(rd_s[inv], rd_e[inv]);
     } else if inv != NIL {
         if inv >= MAX_INVS {
             fail(K_LIMIT, 0);
@@ -2075,6 +2084,10 @@ fn quotient(d: u64, l: u64, c: u64, id: u64, dst: u64) -> u64 {
 var c_nqd: [u64; CK_DEPTHS];
 var c_qda: [u64; 72];
 var c_crd: [u64; CK_DEPTHS];
+// The non-extern states (bit s) Ctx d's path has read, for the op's read
+// obligations; ck_mk collects one statement's (ck_rd).
+var c_rdm: [u64; CK_DEPTHS];
+var ck_mk: u64;
 var c_cwr: [u64; CK_DEPTHS];
 // Each op's worst path (reads, writes; ck_wset once any path ended) and
 // whether the op has a diagnostic (its count may be incomplete).
@@ -2880,6 +2893,19 @@ fn eval_divv(d: u64, id: u64, dst: u64) -> u64 {
 // a constant or a capacity-typed collection's capacity), and the per-path
 // maximum stays as here.
 
+// Whether reading state s is a storage read (not an extern), noting it in
+// ck_mk for the read obligations.
+fn ck_rd(s: u64) -> u64 {
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if st_ext[s] {
+        return 0;
+    }
+    ck_mk = ck_mk | (1 << s);
+    return 1;
+}
+
 // Storage reads of evaluating KeyRef k: a cell or scalar key reads its
 // state (an extern is an input, not storage), a node its keys too.
 fn cost_key(k: u64) -> u64 {
@@ -2887,10 +2913,10 @@ fn cost_key(k: u64) -> u64 {
         return 0;
     }
     if k < KEY_SCALAR {
-        return !st_ext[(k - KEY_CELL) >> 3];
+        return ck_rd((k - KEY_CELL) >> 3);
     }
     if k < KEY_NODE {
-        return !st_ext[k - KEY_SCALAR];
+        return ck_rd(k - KEY_SCALAR);
     }
     let n = k - KEY_NODE;
     if n >= MAX_KNODES {
@@ -2903,7 +2929,7 @@ fn cost_key(k: u64) -> u64 {
     if sn >= MAX_STATES {
         fail(K_LIMIT, 0);
     }
-    return ck_add(ck_add(!st_ext[sn], cost_key(kn_k0[n])), cost_key(kn_k1[n]));
+    return ck_add(ck_add(ck_rd(sn), cost_key(kn_k0[n])), cost_key(kn_k1[n]));
 }
 
 // Storage reads of evaluating expression id.
@@ -2920,7 +2946,7 @@ fn cost_expr(id: u64) -> u64 {
         if sa >= MAX_STATES {
             fail(K_LIMIT, 0);
         }
-        return !st_ext[sa];
+        return ck_rd(sa);
     }
     if k == 4 {
         if id >= MAX_EXPRS {
@@ -2930,7 +2956,7 @@ fn cost_expr(id: u64) -> u64 {
         if sa >= MAX_STATES {
             fail(K_LIMIT, 0);
         }
-        return ck_add(ck_add(!st_ext[sa], cost_key(e_b[id])), cost_key(e_c[id]));
+        return ck_add(ck_add(ck_rd(sa), cost_key(e_b[id])), cost_key(e_c[id]));
     }
     if k == 5 || k == 6 || k == 11 || k == 12 {
         return ck_add(cost_expr(e_a[id]), cost_expr(e_b[id]));
@@ -2972,6 +2998,7 @@ fn cost_stmt(d: u64, s: u64) -> u64 {
         // own (per iteration); parse.tl refuses a cost bound on such an op
         return 0;
     }
+    ck_mk = 0;
     if t == 0 || t == 3 {
         if d >= CK_DEPTHS || s >= MAX_STMTS {
             fail(K_LIMIT, 0);
@@ -2999,6 +3026,148 @@ fn cost_stmt(d: u64, s: u64) -> u64 {
         c_crd[d] = ck_add(c_crd[d], r);
         c_cwr[d] = ck_inc(c_cwr[d]);
     }
+    c_rdm[d] = c_rdm[d] | ck_mk;
+    return 0;
+}
+
+// ---- lang3: read obligations ----
+//
+// 'reads n: s in op when cond;' (parse.tl): on every path of the op on
+// which cond holds at the op's entry, the path reads state s (an
+// expression, condition or key that reads it, as cost counts reads; a for
+// loop's body does not count for the op's path). run_entry evaluates each
+// obligation's condition in the entry Ctx and keeps its comparisons here;
+// a path's end (ck_cost_end) that has not read s must refute one of them
+// from its facts, else DK_READS. A spec, and the module gen0 makes of it,
+// so cannot skip a read (an SLOAD the reference charges for) on a path the
+// obligation names (#670).
+// ck_rdon: the entry is an op's body (not a loop body's).
+var ck_rdon: u64;
+// Per instance j of the op's obligations: its state, its comparison count
+// (NIL when the condition is statically false), the comparisons' ops and
+// their sides (temp slots, two per comparison).
+var ck_rst: [u64; 4];
+var ck_rnc: [u64; 4];
+var ck_rcop: [u64; 32];
+var ck_rsl: [u64; 32];
+var ck_rsr: [u64; 32];
+
+// Evaluate the op's read obligation conditions in the entry Ctx 0, pushing
+// two slots per comparison (rd_pop pops them).
+fn rd_entry() -> u64 {
+    let o = ck_op;
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let j = 0;
+    while j < op_nr[o] && j < RD_PER_OP fuel RD_PER_OP {
+        let x = op_r0[o] + j;
+        if x >= MAX_ORS {
+            fail(K_LIMIT, 0);
+        }
+        let r = or_r[x];
+        if r >= MAX_RDS {
+            fail(K_LIMIT, 0);
+        }
+        ck_rst[j] = rd_st[r];
+        if eval_cond(0, or_a0[x], or_n[x]) {
+            return 1;
+        }
+        if c_sfalse[0] {
+            ck_rnc[j] = NIL;
+        } else {
+            let nc = c_ncmp[0];
+            if nc > CK_MAX_CMPS {
+                fail(K_LIMIT, 0);
+            }
+            ck_rnc[j] = nc;
+            let i = 0;
+            while i < nc fuel CK_MAX_CMPS {
+                ck_rcop[j * 8 + i] = c_cop[i];
+                let l = ck_push();
+                let rr = ck_push();
+                l_copy(l, CK_CM + 2 * i);
+                l_copy(rr, CK_CM + 2 * i + 1);
+                ck_rsl[j * 8 + i] = l;
+                ck_rsr[j * 8 + i] = rr;
+                i = i + 1;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Whether the op's body runs with read obligations (an if's else splits).
+fn rd_split() -> u64 {
+    if !ck_rdon || ck_op >= MAX_OPS {
+        return 0;
+    }
+    return op_nr[ck_op] > 0;
+}
+
+// Pop the slots rd_entry pushed.
+fn rd_pop() -> u64 {
+    let o = ck_op;
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let j = 0;
+    while j < op_nr[o] && j < RD_PER_OP fuel RD_PER_OP {
+        if ck_rnc[j] != NIL {
+            let i = 0;
+            while i < ck_rnc[j] && i < CK_MAX_CMPS fuel CK_MAX_CMPS {
+                ck_pop();
+                ck_pop();
+                i = i + 1;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// A path of Ctx d ends: every obligation whose condition its facts do not
+// refute must have had its state read.
+fn rd_end(d: u64) -> u64 {
+    if !ck_rdon {
+        return 0;
+    }
+    let o = ck_op;
+    if o >= MAX_OPS || d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
+    if c_dead[d] {
+        return 0;
+    }
+    let j = 0;
+    while j < op_nr[o] && j < RD_PER_OP fuel RD_PER_OP {
+        let st = ck_rst[j];
+        if st >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
+        if ck_rnc[j] != NIL && ((c_rdm[d] >> st) & 1) == 0 {
+            let refuted = 0;
+            let i = 0;
+            while i < ck_rnc[j] && i < CK_MAX_CMPS && !refuted fuel CK_MAX_CMPS {
+                let h = implied(d, negate(ck_rcop[j * 8 + i]), ck_rsl[j * 8 + i], ck_rsr[j * 8 + i]);
+                if h == 2 {
+                    return 1;
+                }
+                refuted = h;
+                i = i + 1;
+            }
+            if !refuted {
+                ck_line = op_line[o];
+                let x = op_r0[o] + j;
+                if x >= MAX_ORS {
+                    fail(K_LIMIT, 0);
+                }
+                return ck_fail(DK_READS, or_r[x], d);
+            }
+        }
+        j = j + 1;
+    }
     return 0;
 }
 
@@ -3007,6 +3176,9 @@ fn cost_stmt(d: u64, s: u64) -> u64 {
 fn ck_cost_end(d: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
+    }
+    if rd_end(d) {
+        return 1;
     }
     let rd = c_crd[d];
     let wr = c_cwr[d];
@@ -3508,6 +3680,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     c_wr[e] = c_wr[d];
     c_crd[e] = c_crd[d];
     c_cwr[e] = c_cwr[d];
+    c_rdm[e] = c_rdm[d];
     c_nqd[e] = c_nqd[d];
     i = 0;
     while i < c_nqd[d] && i < CK_NQ fuel CK_NQ {
@@ -3954,32 +4127,79 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     }
                 }
                 if sf || nc != 0 {
-                    if fork(d, s, 0) {
-                        return 1;
-                    }
-                    if !sf && nc == 1 {
+                    // The else of a condition is the negated conjunction of
+                    // its comparisons, which a Ctx holds only for one
+                    // comparison that is not a numeric ==. In an op with read
+                    // obligations it runs as a partition instead: part p
+                    // assumes comparisons 0 .. p - 1 and the negation of p,
+                    // a numeric == negated as two parts (< and >), so a
+                    // path's end can refute an obligation's condition
+                    // (rd_end).
+                    let split = 0;
+                    if !sf && rd_split() {
                         if d >= 144 / 8 {
                             fail(K_LIMIT, 0);
                         }
-                        if assume_c(d + 1, d, 0, negate(c_cop[d * 8])) {
-                            return 1;
+                        split = nc > 1 || (c_cop[d * 8] == 4 && !c_copq[d * 8]);
+                    }
+                    let parts = 1;
+                    if split {
+                        parts = nc;
+                    }
+                    let p = 0;
+                    while p < parts && p < CK_MAX_CMPS fuel CK_MAX_CMPS {
+                        if d >= 144 / 8 {
+                            fail(K_LIMIT, 0);
                         }
-                    }
-                    let top = ck_ktop;
-                    if s >= MAX_STMTS {
-                        fail(K_LIMIT, 0);
-                    }
-                    let nb = ck_join(s_d[s], rest, kb, k + 1, kn);
-                    if nb == NIL {
-                        return ck_limit(d);
-                    }
-                    if k >= kn {
-                        fail(K_LIMIT, 0);
-                    }
-                    let r = exec_seq(d + 1, nb, 1 + (kn - k));
-                    ck_ktop = top;
-                    if r {
-                        return 1;
+                        let nsub = 1;
+                        if split && c_cop[d * 8 + p] == 4 && !c_copq[d * 8 + p] {
+                            nsub = 2;
+                        }
+                        let u = 0;
+                        while u < nsub fuel 2 {
+                            if fork(d, s, 0) {
+                                return 1;
+                            }
+                            if !split && !sf && nc == 1 {
+                                if assume_c(d + 1, d, 0, negate(c_cop[d * 8])) {
+                                    return 1;
+                                }
+                            }
+                            if split {
+                                let q = 0;
+                                while q < p fuel CK_MAX_CMPS {
+                                    if assume_c(d + 1, d, q, c_cop[d * 8 + q]) {
+                                        return 1;
+                                    }
+                                    q = q + 1;
+                                }
+                                let nop = negate(c_cop[d * 8 + p]);
+                                if nsub == 2 {
+                                    nop = 1 + 2 * u;
+                                }
+                                if assume_c(d + 1, d, p, nop) {
+                                    return 1;
+                                }
+                            }
+                            let top = ck_ktop;
+                            if s >= MAX_STMTS {
+                                fail(K_LIMIT, 0);
+                            }
+                            let nb = ck_join(s_d[s], rest, kb, k + 1, kn);
+                            if nb == NIL {
+                                return ck_limit(d);
+                            }
+                            if k >= kn {
+                                fail(K_LIMIT, 0);
+                            }
+                            let r = exec_seq(d + 1, nb, 1 + (kn - k));
+                            ck_ktop = top;
+                            if r {
+                                return 1;
+                            }
+                            u = u + 1;
+                        }
+                        p = p + 1;
                     }
                 }
                 return 0;
@@ -5116,7 +5336,10 @@ fn run_case() -> u64 {
     }
     ck_lcount = NIL;
     ck_lcap = 0;
-    if run_entry(op_body[ck_op]) {
+    ck_rdon = 1;
+    let rres = run_entry(op_body[ck_op]);
+    ck_rdon = 0;
+    if rres {
         return 1;
     }
     let s = op_body[ck_op];
@@ -5161,6 +5384,7 @@ fn run_entry(body: u64) -> u64 {
     c_kin[0] = 0;
     c_crd[0] = 0;
     c_cwr[0] = 0;
+    c_rdm[0] = 0;
     c_nqd[0] = 0;
     let i = 0;
     while i < MAX_PARAMS fuel MAX_PARAMS {
@@ -5267,7 +5491,15 @@ fn run_entry(body: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     ck_kst[0] = body;
-    return exec_seq(0, 0, 1);
+    if !ck_rdon {
+        return exec_seq(0, 0, 1);
+    }
+    if rd_entry() {
+        return 1;
+    }
+    let res = exec_seq(0, 0, 1);
+    rd_pop();
+    return res;
 }
 
 // 1 if constants a and b have equal values.

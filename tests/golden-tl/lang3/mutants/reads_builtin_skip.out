@@ -1,0 +1,2 @@
+diag reads 19 set_admin|lookup|sender != a|if !pre_t2 && kind[id] == 0 && admin[id] == ZERO && id >= FIRST -> else
+stats 3 3 15 30

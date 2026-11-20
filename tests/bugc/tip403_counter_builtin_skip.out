@@ -1,0 +1,2 @@
+diag reads 324 set_policy_admin|policy_data|sender != admin|if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID -> else; if !pre_t4 -> then
+stats 19 177 16004 107869

@@ -179,6 +179,39 @@ var og_a0: [u64; MAX_OGS];
 var og_n: [u64; MAX_OGS];
 @capacity(MAX_OGS, drop) var n_og: u64;
 
+// Read obligations (lang3): 'reads name: s in op1, op2 when cond;' states
+// that the reference reads state s (an SLOAD, charged gas) on every run of
+// the listed ops in which cond holds at the op's entry. check.tl proves
+// that every path that does not read s refutes cond (DK_READS), so a spec,
+// and the module gen0 makes of it, cannot skip a read the reference charges
+// for (#670). The condition is parsed once per listed op (resolve_reads),
+// against its parameters, as a guard's is per writing op.
+const MAX_RDS = 64;
+const MAX_ORS = 4096;
+// The obligations one op may have (check.tl keeps their entry values).
+const RD_PER_OP = 4;
+var rd_s: [u64; MAX_RDS];
+var rd_e: [u64; MAX_RDS];
+var rd_line: [u64; MAX_RDS];
+var rd_st: [u64; MAX_RDS];
+// The token of the first listed op, and of the condition, and its text.
+var rd_o0: [u64; MAX_RDS];
+var rd_at: [u64; MAX_RDS];
+var rd_ts: [u64; MAX_RDS];
+var rd_te: [u64; MAX_RDS];
+@capacity(MAX_RDS, fatal) var n_rds: u64;
+// Op read obligation instances: or_r (obligation), or_a0/or_n (condition
+// atom run); op o's are or_*[op_r0[o] .. op_r0[o] + op_nr[o]].
+var or_r: [u64; MAX_ORS];
+var or_a0: [u64; MAX_ORS];
+var or_n: [u64; MAX_ORS];
+@capacity(MAX_ORS, fatal) var n_or: u64;
+var op_r0: [u64; MAX_OPS];
+var op_nr: [u64; MAX_OPS];
+// The words of a read obligation (not reserved: names elsewhere): reads at
+// 0, when at 5, in at 9.
+var pc_rdw: [u8; 16] = "readswhenin";
+
 var inv_s: [u64; MAX_INVS];
 var inv_e: [u64; MAX_INVS];
 var inv_line: [u64; MAX_INVS];
@@ -881,6 +914,8 @@ fn program() -> u64 {
             invariant();
         } else if is_kw(pos, W_OP) {
             op();
+        } else if is_rdw(pos, 0, 5) && tk_tag[peek_at(1)] == T_IDENT && tk_tag[peek_at(2)] == T_COLON {
+            preads();
         } else if nd_word(pos) {
             node_decl();
         } else {
@@ -894,6 +929,7 @@ fn program() -> u64 {
         }
     }
     resolve_guards();
+    resolve_reads();
     return 0;
 }
 
@@ -1224,6 +1260,204 @@ fn op_wmask(s: u64) -> u64 {
         }
     }
     return m;
+}
+
+// 1 if src[s..e] is the n-byte word at pc_rdw[o..].
+@total fn src_is_rdw(s: u64, e: u64, o: u64, n: u64) -> u64 {
+    if e < s || e - s != n || n > 5 || o > 9 {
+        return 0;
+    }
+    if s > PA_SRC8 {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel 5 {
+        if src[s + i] != pc_rdw[o + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// 1 if token t is the read obligation word at pc_rdw[o..] (n bytes).
+@total fn is_rdw(t: u64, o: u64, n: u64) -> u64 {
+    if t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    if tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    return src_is_rdw(tk_s[t], tk_e[t], o, n);
+}
+
+// reads name: s in op1, op2 when cond;  The ops are looked up and the
+// condition parsed per op once every op is known (resolve_reads).
+fn preads() -> u64 {
+    let kw = pos;
+    pa_next();
+    let nt = new_name();
+    expect(T_COLON);
+    let t = expect(T_IDENT);
+    if t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    let st = find_state(tk_s[t], tk_e[t]);
+    if st == NIL {
+        fail_m(K_NAME, tk_line[t], 8, t, 0);
+    }
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if st_ext[st] {
+        fail_m(K_TYPE, tk_line[t], 74, t, 0);
+    }
+    if !is_rdw(pos, 9, 2) {
+        fail_m(K_SYNTAX, tk_line[pos], 73, pos, 0);
+    }
+    pa_next();
+    let o0 = pos;
+    let fk = 0;
+    while fk < MAX_TOKS fuel MAX_TOKS {
+        expect(T_IDENT);
+        if tk_tag[pos] != T_COMMA {
+            break;
+        }
+        pa_next();
+        fk = fk + 1;
+    }
+    if !is_rdw(pos, 5, 4) {
+        fail_m(K_SYNTAX, tk_line[pos], 73, pos, 0);
+    }
+    pa_next();
+    let at = pos;
+    let start = tk_s[pos];
+    fk = 0;
+    while fk < MAX_TOKS && tk_tag[pos] != T_SEMI fuel MAX_TOKS {
+        if tk_tag[pos] == T_EOF {
+            fail_m(K_SYNTAX, tk_line[pos], 73, pos, 0);
+        }
+        pa_next();
+        fk = fk + 1;
+    }
+    let te = trim_end(start, tk_s[pos]);
+    expect(T_SEMI);
+    if kw >= MAX_TOKS || nt >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    if n_rds == MAX_RDS {
+        fail_m(K_LIMIT, tk_line[kw], 75, kw, 0);
+    }
+    rd_s[n_rds] = tk_s[nt];
+    rd_e[n_rds] = tk_e[nt];
+    rd_line[n_rds] = tk_line[kw];
+    rd_st[n_rds] = st;
+    rd_o0[n_rds] = o0;
+    rd_at[n_rds] = at;
+    rd_ts[n_rds] = start;
+    rd_te[n_rds] = te;
+    n_rds = n_rds + 1;
+    return 0;
+}
+
+// 1 if read obligation r lists op o.
+@total fn rd_lists(r: u64, o: u64) -> u64 {
+    if r >= MAX_RDS || o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let t = rd_o0[r];
+    let fk = 0;
+    while fk < MAX_OPS fuel MAX_OPS {
+        if t >= PA_TOKS1 {
+            fail(K_LIMIT, 0);
+        }
+        if src_eq(tk_s[t], tk_e[t], op_s[o], op_e[o]) {
+            return 1;
+        }
+        if tk_tag[t + 1] != T_COMMA {
+            return 0;
+        }
+        t = t + 2;
+        fk = fk + 1;
+    }
+    return 0;
+}
+
+// Check every op a read obligation lists exists, then give each op an
+// instance of every obligation that lists it, the condition parsed against
+// the op's parameters (no locals: it holds at the op's entry).
+fn resolve_reads() -> u64 {
+    let end = pos;
+    let r = 0;
+    while r < n_rds fuel MAX_RDS {
+        let t = rd_o0[r];
+        let fk = 0;
+        while fk < MAX_OPS fuel MAX_OPS {
+            if t >= PA_TOKS1 {
+                fail(K_LIMIT, 0);
+            }
+            if find_op(tk_s[t], tk_e[t]) == NIL {
+                fail_m(K_NAME, tk_line[t], 76, t, 0);
+            }
+            if tk_tag[t + 1] != T_COMMA {
+                break;
+            }
+            t = t + 2;
+            fk = fk + 1;
+        }
+        r = r + 1;
+    }
+    let o = 0;
+    while o < n_ops fuel MAX_OPS {
+        op_r0[o] = n_or;
+        op_nr[o] = 0;
+        r = 0;
+        while r < n_rds fuel MAX_RDS {
+            if rd_lists(r, o) {
+                let k = op_nr[o];
+                if k >= RD_PER_OP {
+                    fail_m(K_LIMIT, rd_line[r], 77, rd_at[r], 0);
+                }
+                if n_or == MAX_ORS {
+                    fail_m(K_LIMIT, rd_line[r], 78, rd_at[r], 0);
+                }
+                cur_p0 = op_p0[o];
+                cur_np = op_np[o];
+                cur_l0 = op_l0[o];
+                cur_nl = 0;
+                cur_t0 = op_t0[o];
+                cur_nt = op_nt[o];
+                in_op = 1;
+                let ra = rd_at[r];
+                if ra >= MAX_TOKS {
+                    fail(K_LIMIT, 0);
+                }
+                pos = ra;
+                let a0 = n_atoms;
+                pa_elem = 1;
+                cond();
+                pa_elem = 0;
+                expect(T_SEMI);
+                in_op = 0;
+                op_nt[o] = cur_nt;
+                if n_atoms < a0 {
+                    fail(K_LIMIT, 0);
+                }
+                or_r[n_or] = r;
+                or_a0[n_or] = a0;
+                or_n[n_or] = n_atoms - a0;
+                n_or = n_or + 1;
+                op_nr[o] = k + 1;
+            }
+            r = r + 1;
+        }
+        o = o + 1;
+    }
+    if end >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    pos = end;
+    return 0;
 }
 
 // 1 while resolve_guards parses a guard: a for loop's element (role 3) is

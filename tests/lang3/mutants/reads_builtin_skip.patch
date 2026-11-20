@@ -1,0 +1,14 @@
+    if !pre_t2 && kind[id] == 0 && admin[id] == ZERO {
+        if id >= counter {
+            require id < FIRST else PolicyNotFound;
+        }
+    }
+    require admin[id] == sender else Unauthorized;
+    admin[id] = a;
+@@@@
+    if !pre_t2 && kind[id] == 0 && admin[id] == ZERO && id >= FIRST {
+        require id < counter else PolicyNotFound;
+    }
+    require admin[id] == sender else Unauthorized;
+    admin[id] = a;
+@@@@

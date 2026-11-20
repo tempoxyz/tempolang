@@ -279,6 +279,9 @@ op create_compound_policy(sender: address, sender_policy_id: u64, recipient_poli
 // get_policy_data reads the base word, and only when it is all zero (T2+)
 // the counter, builtins 0 and 1 too (they have no record, so a cold SLOAD
 // of the counter is charged for them): a missing id is PolicyNotFound.
+// The read obligation states it for every admin op, so a spec that skips
+// the counter for builtins (#670) fails check (diag reads).
+reads policy_data: policy_id_counter in set_policy_admin, modify_policy_whitelist, modify_policy_blacklist when !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO;
 
 op set_policy_admin(sender: address, policy_id: u64, admin: address) {
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
