@@ -14,7 +14,9 @@
 #   expect=  the tl0c error number: the first "tl0c: error N line L" must
 #            have N = expect
 #   at=      an extended regex the program's line L must match (the line the
-#            error names, read back from the program tl0c compiled)
+#            error names, read back from the program tl0c compiled), or the
+#            next line that is not blank or a lone brace (a trap site's 65
+#            can name the end of the statement before it)
 #
 # or, for a tl-ledger spec whose stated property (docs/PROPERTIES.md) rules
 # the bug out, instead of file=, build=, expect= and at=:
@@ -164,7 +166,10 @@ one() {
   num=$(echo "$e" | sed -n 's/^tl0c: error \([0-9]*\) line \([0-9]*\).*/\1/p')
   ln=$(echo "$e" | sed -n 's/^tl0c: error \([0-9]*\) line \([0-9]*\).*/\2/p')
   [ "$num" = "$expect" ] || { fail "$name" "want error $expect, got: $e"; return; }
-  if [ -n "$at" ] && ! sed -n "${ln:-0}p" "$d/bin.src" | grep -Eq -- "$at"; then
+  # A trap site's 65 can name the line before its statement (the last token
+  # read before it), so the line after L's blank or brace-only lines counts.
+  nx=$(awk -v L="${ln:-0}" 'NR > L && $0 !~ /^[[:space:]]*[}]?[[:space:]]*$/ { print NR; exit }' "$d/bin.src")
+  if [ -n "$at" ] && ! sed -n "${ln:-0}p" "$d/bin.src" | grep -Eq -- "$at" && ! sed -n "${nx:-0}p" "$d/bin.src" | grep -Eq -- "$at"; then
     fail "$name" "error $num on the wrong line: $(where "$d/bin.src" "$ln" "$f" "$file")"; return
   fi
   pass "$name" "$class: error $num at $(where "$d/bin.src" "$ln" "$f" "$file")"
