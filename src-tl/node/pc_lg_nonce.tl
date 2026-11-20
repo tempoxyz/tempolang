@@ -397,7 +397,7 @@ fn tlg_nonce_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     if sel == 0x89535803 {
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let a = tlg_nonce_nw() + 128;
