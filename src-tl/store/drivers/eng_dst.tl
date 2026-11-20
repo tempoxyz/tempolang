@@ -30,7 +30,7 @@ const ED_CMAX = 3000;
 const ED_SIM = 16777216;
 const ED_FUEL = 1099511627776;
 
-var ed_words: [u8; 512] = "eng_dst|mode|seed|blocks|commits|aborts|crashes|survived|violations|VIOLATION|root|acct|slot|iter|accts|code|meta|open_rc|pending|bulk_root|staged_root|bulk_open|rc5|whole|fresh|reopens|wipes|canary|commit_rc|empty_root|bulk_rc|";
+var ed_words: [u8; 512] = "eng_dst|mode|seed|blocks|commits|aborts|crashes|survived|violations|VIOLATION|root|acct|slot|iter|accts|code|meta|open_rc|pending|bulk_root|staged_root|bulk_open|rc5|whole|fresh|reopens|wipes|canary|commit_rc|empty_root|bulk_rc|acct_sroot|";
 var ed_arg: [u8; 64];
 
 var ed_rng: u64;
@@ -265,6 +265,31 @@ fn ed_root_of(m: u64, out: u64) -> u64 {
     return 0;
 }
 
+// The empty trie's root, keccak(0x80) =
+// 0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421, from
+// the literal (not from the code under test).
+var ed_eroot_hex: [u8; 65] = "56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421";
+var ed_eroot_b: u64;
+
+fn ed_hexv(c: u64) -> u64 {
+    if c >= 'a' {
+        return c - 'a' + 10;
+    }
+    return c - '0';
+}
+
+fn ed_eroot() -> u64 {
+    if ed_eroot_b == 0 {
+        ed_eroot_b = arena_alloc(32);
+        let i = 0;
+        while i < 32 fuel 32 {
+            store8(ed_eroot_b + i, ed_hexv(ed_eroot_hex[2 * i]) * 16 + ed_hexv(ed_eroot_hex[2 * i + 1]));
+            i = i + 1;
+        }
+    }
+    return ed_eroot_b;
+}
+
 // Every read against model m (committed state, nothing staged).
 fn ed_check(m: u64) -> u64 {
     let t = ed_t;
@@ -321,6 +346,10 @@ fn ed_check(m: u64) -> u64 {
         }
         if cnt != nz {
             ed_violation(13, i);
+        }
+        // an account with no slots reports the empty trie's root at +72
+        if f == 1 && nz == 0 && ed_eq(t + 136, ed_eroot(), 32) == 0 {
+            ed_violation(31, i);
         }
         i = i + 1;
     }
@@ -674,9 +703,27 @@ fn ed_crash(scen: u64) -> u64 {
 var ed_ent: u64;
 var ed_nent: u64;
 
+var ed_dupv: u64;
+
+// 1 when big-endian a > b (32 bytes).
+fn ed_gt32(a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        if load8(a + i) != load8(b + i) {
+            if load8(a + i) > load8(b + i) {
+                return 1;
+            }
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn ed_bulk_gen() -> u64 {
     ed_setup(ED_NBA, ED_NBS);
-    ed_ent = arena_alloc(8 * (ED_NBA * (ED_NBS + 20) + 64));
+    ed_ent = arena_alloc(8 * (ED_NBA * (2 * ED_NBS + 20) + 64));
+    ed_dupv = arena_alloc(32 * ED_NBA * ED_NBS);
     ed_nent = 0;
     let i = 0;
     while i < ED_NBA fuel ED_FUEL {
@@ -699,9 +746,19 @@ fn ed_bulk_gen() -> u64 {
         }
         let j = 0;
         while j < ns fuel ED_FUEL {
-            ed_word32(r + 112 + 32 * j);
-            if ed_is0(r + 112 + 32 * j, 32) == 0 && ed_below(20) == 0 {
-                // a duplicate: an earlier stale value, last wins
+            let v = r + 112 + 32 * j;
+            ed_word32(v);
+            if ed_below(12) == 0 {
+                // a duplicate in random order: the larger value wins
+                // (a zero one is skipped like any zero value)
+                let d = ed_dupv + 32 * (i * ED_NBS + j);
+                ed_word32(d);
+                if ed_below(4) == 0 {
+                    ed_zero(d, 32);
+                }
+                if ed_gt32(d, v) == 1 {
+                    ed_cp(v, d, 32);
+                }
                 store64(ed_ent + 8 * ed_nent, 2 | (i << 8) | (j << 24));
                 ed_nent = ed_nent + 1;
             }
@@ -711,8 +768,7 @@ fn ed_bulk_gen() -> u64 {
         }
         i = i + 1;
     }
-    // shuffle, then move each slot's duplicates (kind 2) before its final
-    // entry by swapping when out of order
+    // shuffle: duplicates come before or after the value the model keeps
     i = ed_nent;
     while i > 1 fuel ED_FUEL {
         let j = ed_below(i);
@@ -720,23 +776,6 @@ fn ed_bulk_gen() -> u64 {
         store64(ed_ent + 8 * (i - 1), load64(ed_ent + 8 * j));
         store64(ed_ent + 8 * j, x);
         i = i - 1;
-    }
-    i = 0;
-    while i < ed_nent fuel ED_FUEL {
-        let e = load64(ed_ent + 8 * i);
-        if (e & 255) == 2 {
-            let j = 0;
-            while j < i fuel ED_FUEL {
-                let f = load64(ed_ent + 8 * j);
-                if (f & 255) == 1 && (f >> 8) == (e >> 8) {
-                    store64(ed_ent + 8 * j, e);
-                    store64(ed_ent + 8 * i, f);
-                    break;
-                }
-                j = j + 1;
-            }
-        }
-        i = i + 1;
     }
     let c = 0;
     while c < ED_NC fuel ED_NC {
@@ -770,8 +809,7 @@ fn ed_bulk_run(root: u64) -> u64 {
         } else if (e & 255) == 1 {
             rc = eng_bulk_slot(ed_addr + 32 * a, ed_skey + 32 * j, r + 112 + 32 * j);
         } else {
-            ed_rand(w, 32);
-            rc = eng_bulk_slot(ed_addr + 32 * a, ed_skey + 32 * j, w);
+            rc = eng_bulk_slot(ed_addr + 32 * a, ed_skey + 32 * j, ed_dupv + 32 * (a * ED_NBS + j));
         }
         if rc != 0 {
             return rc;
@@ -793,10 +831,11 @@ fn ed_bulk_run(root: u64) -> u64 {
 
 fn ed_bulk(scen: u64) -> u64 {
     ed_bulk_gen();
-    sd_init(ED_SIM, ed_seed);
-    eng_bulk_chunk = 7;
-    eng_bulk_ach = 2;
-    eng_bulk_p1 = 50;
+    // room past the 16 MiB store for the import's spool
+    eng_sim_size = 2 * ED_SIM;
+    sd_init(eng_sim_size, ed_seed);
+    // tiny sorters: every sorter writes several runs and merges them
+    eng_bulk_mem = 24576;
     let t = ed_t;
     let rc = ed_bulk_run(t + 1700);
     if rc != 0 {
@@ -804,6 +843,12 @@ fn ed_bulk(scen: u64) -> u64 {
         return 0;
     }
     let ops = sd_ops;
+    if kv_xs_g(0, 5) < 2 || kv_xs_g(3, 5) < 2 {
+        ed_violation(30, 9000 + kv_xs_g(0, 5));
+    }
+    if kv_verify() != 0 {
+        ed_violation(30, 8000);
+    }
     ed_root_of(ed_mc, t + 1732);
     if ed_eq(t + 1700, t + 1732, 32) == 0 {
         ed_violation(19, 0);
@@ -901,6 +946,63 @@ fn ed_bulk(scen: u64) -> u64 {
         }
         s = s + 1;
     }
+    ed_bulk_incr(t);
+    return 0;
+}
+
+// A whole import, then random blocks through the incremental path (puts,
+// slot deletes, del_account wipes and re-creates, code, meta), reopens and
+// kv's own check, against the model.
+fn ed_bulk_incr(t: u64) -> u64 {
+    sd_crash_at = 0;
+    let rc = ed_bulk_run(t + 1828);
+    if rc != 0 || ed_eq(t + 1828, t + 1700, 32) == 0 {
+        ed_violation(30, 7000 + rc);
+        return 0;
+    }
+    eng_close();
+    if ed_open() != 0 {
+        return 0;
+    }
+    ed_check(ed_mc);
+    ed_cp(ed_mw, ed_mc, ed_mr * ed_na);
+    let c = 0;
+    while c < ED_NC fuel ED_NC {
+        ed_cw[c] = ed_cc[c];
+        c = c + 1;
+    }
+    store64(ed_metaw, load64(ed_metac));
+    ed_cp(ed_metaw + 8, ed_metac + 8, 256);
+    let b = 1;
+    while b <= 24 fuel 24 {
+        ed_block = b;
+        if ed_stage_block() == 0 {
+            ed_abort();
+        } else {
+            rc = eng_commit(b);
+            if rc != 0 {
+                ed_violation(28, rc);
+                ed_abort();
+            } else {
+                ed_ack();
+                ed_n_commits = ed_n_commits + 1;
+            }
+            ed_check(ed_mc);
+        }
+        if b % 6 == 0 {
+            eng_close();
+            ed_n_reopens = ed_n_reopens + 1;
+            if ed_open() != 0 {
+                return 0;
+            }
+            ed_check(ed_mc);
+            if kv_verify() != 0 {
+                ed_violation(30, 8001);
+            }
+        }
+        b = b + 1;
+    }
+    eng_close();
     return 0;
 }
 
@@ -926,6 +1028,10 @@ fn main() -> u64 {
     eng_config_ram(8);
     if ed_mode == 'b' {
         eng_canary = ed_argnum(3, 0);
+        if eng_canary == 5 {
+            // kv's bulk build drops each table's last partial leaf
+            kv_bk_canary = 1;
+        }
         ed_bulk(20);
     } else {
         eng_canary = ed_argnum(4, 0);

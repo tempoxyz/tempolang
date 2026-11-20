@@ -1178,4 +1178,258 @@ fn td_full_root(out32: u64) -> u64 {
     return n;
 }
 
+// ---- streaming builder (eng.tl's sort-based import) --------------------
+//
+// One trie built from its leaves in ascending key order with a bounded
+// stack: td_sb_begin, td_sb_add per leaf, td_sb_end for the root. When a
+// new key leaves the subtree of the previous one at nibble c, every item
+// under the previous key's first c + 1 nibbles is complete: two or more of
+// them are folded (td_branch at their common prefix l, which stages the
+// branch and every branch under it as node updates in td_puts) into one
+// hash item at l, which td_build treats as the stored branch it is. Items
+// on the stack share strictly fewer nibbles with each next one, at most
+// 16 a depth, so TD_SBN bounds it. The nodes and the root are those
+// td_trie_root builds from the same leaves (wiped), in post-order; the
+// caller drains td_puts (td_pl) after each call. Two builders (id 0, 1)
+// keep their own stacks: storage tries nest inside the account trie.
+const TD_SBN = 2048;
+const TD_SBV = 256;
+var td_sb_it: u64;    // per id: TD_SBN items
+var td_sb_val: u64;   // per id: TD_SBN values of TD_SBV bytes
+var td_sb_n: u64;     // per id: items
+var td_sb_last: u64;  // per id: last key (32)
+var td_sb_pre: u64;   // per id: prefix (32)
+var td_sb_hp: u64;    // per id: 1 when it has a prefix
+var td_sb_tt: u64;    // per id: node table
+var td_sb_items0: u64; // td_init's td_items, put back after every call
+
+fn td_sb_ld(a: u64, id: u64) -> u64 {
+    return load64(a + id * 8);
+}
+
+fn td_sb_use(id: u64) -> u64 {
+    if td_sb_items0 == 0 {
+        td_sb_items0 = td_items;
+    }
+    td_items = td_sb_it + id * TD_SBN * TD_IT;
+    td_tt = td_sb_ld(td_sb_tt, id);
+    td_pre = 0;
+    if td_sb_ld(td_sb_hp, id) == 1 {
+        td_pre = td_sb_pre + id * 32;
+    }
+    return 0;
+}
+
+// Builder id starts a trie whose nodes go to table tt under prefix pre
+// (32 bytes, or 0).
+fn td_sb_done() -> u64 {
+    td_items = td_sb_items0;
+    td_pre = 0;
+    return 0;
+}
+
+fn td_sb_begin(id: u64, tt: u64, pre: u64) -> u64 {
+    td_init();
+    if id > 1 {
+        exit(97);
+    }
+    if td_sb_it == 0 {
+        td_sb_it = arena_alloc(2 * TD_SBN * TD_IT);
+        td_sb_val = arena_alloc(2 * TD_SBN * TD_SBV);
+        td_sb_n = arena_alloc(16);
+        td_sb_last = arena_alloc(64);
+        td_sb_pre = arena_alloc(64);
+        td_sb_hp = arena_alloc(16);
+        td_sb_tt = arena_alloc(16);
+    }
+    store64(td_sb_n + id * 8, 0);
+    store64(td_sb_tt + id * 8, tt);
+    store64(td_sb_hp + id * 8, 0);
+    if pre != 0 {
+        rlp_copy(td_sb_pre + id * 32, pre, 32);
+        store64(td_sb_hp + id * 8, 1);
+    }
+    return 0;
+}
+
+// Folds the items of builder id (selected) under the last key's first
+// d nibbles into one hash item, when there are two or more.
+fn td_sb_fold(id: u64, d: u64) -> u64 {
+    let n = td_sb_ld(td_sb_n, id);
+    let last = td_sb_last + id * 32;
+    let j = n;
+    while j > 0 fuel 2049 {
+        let it = td_items + TD_IT * (j - 1);
+        if load64(it + 8) < d {
+            break;
+        }
+        let same = 1;
+        let i = 0;
+        while i < d fuel 65 {
+            if load8(it + 32 + i) != td_nib(last, i) {
+                same = 0;
+                break;
+            }
+            i = i + 1;
+        }
+        if same == 0 {
+            break;
+        }
+        j = j - 1;
+    }
+    if n - j < 2 {
+        return 0;
+    }
+    let a = td_items + TD_IT * j + 32;
+    let b = td_items + TD_IT * (n - 1) + 32;
+    let ml = load64(td_items + TD_IT * j + 8);
+    let mb = load64(td_items + TD_IT * (n - 1) + 8);
+    if mb < ml {
+        ml = mb;
+    }
+    let l = d;
+    while l < ml fuel 65 {
+        if load8(a + l) != load8(b + l) {
+            break;
+        }
+        l = l + 1;
+    }
+    let ref = td_tmp + 128;
+    td_branch(j, n, l, ref);
+    let it = td_items + TD_IT * j;
+    store64(it, 2);
+    store64(it + 8, l);
+    store64(it + 16, 0);
+    rlp_copy(it + 96, ref + 1, 32);
+    store64(td_sb_n + id * 8, j + 1);
+    td_n_hitems = td_n_hitems + 1;
+    return 0;
+}
+
+// Leaf (k 32 bytes, value v of vl <= TD_SBV bytes) after every earlier one.
+fn td_sb_add(id: u64, k: u64, v: u64, vl: u64) -> u64 {
+    if vl > TD_SBV {
+        exit(97);
+    }
+    td_sb_use(id);
+    let n = td_sb_ld(td_sb_n, id);
+    let last = td_sb_last + id * 32;
+    if n > 0 {
+        if td_cmp32(last, k) != 0 {
+            exit(98);
+        }
+        let c = 0;
+        while c < 64 fuel 65 {
+            if td_nib(last, c) != td_nib(k, c) {
+                break;
+            }
+            c = c + 1;
+        }
+        td_sb_fold(id, c + 1);
+        n = td_sb_ld(td_sb_n, id);
+    }
+    if n >= TD_SBN {
+        exit(94);
+    }
+    let it = td_items + TD_IT * n;
+    let vp = td_sb_val + (id * TD_SBN + n) * TD_SBV;
+    rlp_copy(vp, v, vl);
+    store64(it, 1);
+    store64(it + 8, 64);
+    store64(it + 16, vl);
+    store64(it + 24, vp);
+    let i = 0;
+    while i < 32 fuel 32 {
+        let b = load8(k + i);
+        store8(it + 32 + 2 * i, b >> 4);
+        store8(it + 33 + 2 * i, b & 15);
+        i = i + 1;
+    }
+    store64(td_sb_n + id * 8, n + 1);
+    rlp_copy(last, k, 32);
+    td_n_litems = td_n_litems + 1;
+    td_sb_done();
+    return 0;
+}
+
+// The root of builder id's trie to out32; its last nodes go to td_puts.
+fn td_sb_end(id: u64, out32: u64) -> u64 {
+    td_sb_use(id);
+    let n = td_sb_ld(td_sb_n, id);
+    if n == 0 {
+        rlp_copy(out32, td_eroot, 32);
+        td_sb_done();
+        return 0;
+    }
+    let ref = td_tmp + 128;
+    let rl = td_build(0, n, 0, ref);
+    if rl == 33 {
+        rlp_copy(out32, ref + 1, 32);
+    } else {
+        st_keccak256(ref, rl, out32);
+    }
+    store64(td_sb_n + id * 8, 0);
+    td_n_roots = td_n_roots + 1;
+    td_sb_done();
+    return 0;
+}
+
+var td_sb_ent: u64;
+
+// Moves the staged node puts (td_puts) into sorters x3 (table 3) and x4
+// (table 4) as kv entries: 0, or x + 1 for a sorter without room for its
+// share (nothing moved; the caller spills it and calls again).
+fn td_sb_drain(x3: u64, x4: u64) -> u64 {
+    let b3 = 0;
+    let n3 = 0;
+    let b4 = 0;
+    let n4 = 0;
+    let o = 0;
+    while o < td_pl fuel 1099511627776 {
+        let r = td_puts + o;
+        let vl = load64(r + 16);
+        let sz = 16 + kv_round(load64(r + 8), 8) + kv_round(vl, 8);
+        if load64(r) == 3 {
+            b3 = b3 + sz;
+            n3 = n3 + 1;
+        } else {
+            b4 = b4 + sz;
+            n4 = n4 + 1;
+        }
+        o = o + 104 + ((vl + 7) / 8) * 8;
+    }
+    if n3 > 0 && kv_xs_roomn(x3, b3, n3) == 0 {
+        return x3 + 1;
+    }
+    if n4 > 0 && kv_xs_roomn(x4, b4, n4) == 0 {
+        return x4 + 1;
+    }
+    if td_sb_ent == 0 {
+        td_sb_ent = arena_alloc(16 + KV_KMAX + KV_VMAX + 16);
+    }
+    o = 0;
+    while o < td_pl fuel 1099511627776 {
+        let r = td_puts + o;
+        let kl = load64(r + 8);
+        let vl = load64(r + 16);
+        if kl > KV_KMAX || vl > KV_VMAX {
+            exit(97);
+        }
+        let e = td_sb_ent;
+        store64(e, load64(r));
+        store64(e + 8, kl | (vl << 8));
+        sd_zero(e + 16, KV_KMAX + KV_VMAX + 8);
+        kv_mkw(e + 16, r + 32, kl);
+        sd_copy(e + 16 + kv_round(kl, 8), r + 96, vl);
+        if load64(r) == 3 {
+            kv_xs_add(x3, e);
+        } else {
+            kv_xs_add(x4, e);
+        }
+        o = o + 104 + ((vl + 7) / 8) * 8;
+    }
+    td_pl = 0;
+    return 0;
+}
+
 @legacy;

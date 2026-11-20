@@ -88,3 +88,11 @@ fn eng_dev_create(path: u64, size: u64) -> u64 {
     }
     return 0;
 }
+
+@trusted("filedisk.tl's sd_truncate (@legacy): cuts the file to size bytes when it is longer (the import's spool)") fn eng_dev_trim(size: u64) -> u64 {
+    if size < sd_size {
+        sd_truncate(size);
+        sd_size = size;
+    }
+    return 0;
+}
