@@ -75,6 +75,9 @@ const U64_MAX: u256 = 18446744073709551615;
 const CONFIGURABLE_ACCOUNT: u256 = 3;
 
 // keys[account][transaction_key]: AuthorizedKey.
+// What the last view returned (ghost: no storage).
+state out_addr: address;
+state out_bool: bool;
 state key_sig_type: map[address][address] u256;
 state key_expiry: map[address][address] u256;
 state key_enforce: map[address][address] bool;
@@ -251,6 +254,24 @@ op authorize_key_with_witness(sender: address, key_id: address, sig_type: u256, 
     }
     key_revoked[sender][key_id] = false;
     key_admin[sender][key_id] = false;
+}
+
+// Views: what the call returns goes to the ghost cells out_addr and
+// out_bool (getTransactionKey's transient key, a witness's burned flag).
+op get_transaction_key()
+    modifies out_addr
+{
+    out_addr = transaction_key;
+}
+
+op is_key_authorization_witness_burned(account: address, witness: bytes32)
+    modifies out_bool
+{
+    if witnesses[account][witness] {
+        out_bool = true;
+    } else {
+        out_bool = false;
+    }
 }
 
 op set_transaction_key(key_id: address)
@@ -690,6 +711,10 @@ node event revoke_key = 0x14ce4f0c8c12936436b733974fb13d10fc13e8c41c06dc8e19d820
 node event update_spending_limit = 0x2ed96330c6ac81a9996d367bd5d4a227c02b9b3ca4c2b077cb943abc6342d00d (sender, key_id, token) new_limit;
 node event burn_key_authorization_witness = 0x90c05384a0773712c636a71fde10916abfd2af82c26066b33f082119b47786c2 (sender, witness);
 node abi_group PA_KC else np_kc_rest;
+node ghost out_addr;
+node ghost out_bool;
+node abi get_transaction_key = 0xb07fbc1a returns out_addr;
+node abi is_key_authorization_witness_burned = 0x8e6c7e11 since T5 returns out_bool;
 node abi revoke_key = 0x5ae7ab32 caller sender mut host np_kc_host;
 node abi burn_key_authorization_witness = 0xcff31c46 caller sender mut host np_kc_host since T5;
 node abi update_spending_limit = 0xcbbb4480 caller sender witness limit_key = limit_key_of mut host np_kc_host_limit;
