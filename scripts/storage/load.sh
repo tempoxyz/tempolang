@@ -40,6 +40,17 @@ rm -rf "$dd"; cp -a "$src" "$dd"
 "$bin" regenesis --chain "$nd/genesis.json" --datadir "$dd" --sync-validator-config-v2 > "$log.regenesis" 2>&1 ||
   sb_die "load: regenesis failed ($log.regenesis)"
 "$bin" --version > /dev/null 2>&1 || :
+# txgen-tempo without --gas-weighted-mix, for both implementations: the
+# pipeline always passes it, and it only reweights a mix from eth_simulateV1
+# samples (tempolang's validator RPC has no eth_simulateV1). A one-template
+# preset (tip20: tip20_weight=1.0, the rest 0) generates the same stream
+# either way; a mixed preset would not, so only one-template presets run here.
+cat > "$out/txgen-tempo" << EOF
+#!/bin/sh
+for a; do shift; [ "\$a" = --gas-weighted-mix ] || set -- "\$@" "\$a"; done
+exec "$TXGEN_TEMPO_BIN" "\$@"
+EOF
+chmod +x "$out/txgen-tempo"
 tnu() { (cd "$SD/src/tempo" && nu -I "$SD/src/tempo" "$SB_ROOT/scripts/storage/txgen.nu" "$@"); }
 tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --log-dir "$out/node" \
   --keys "$nd/127.0.0.1:8000" --http-port "$PORT" > "$out/argv.raw" 2> "$out/argv.removed"
@@ -61,7 +72,7 @@ for phase in cold warm; do
   [ $ok = 1 ] && kill -0 "$SB_PID" 2> /dev/null || break
   r0=$(rsect "$dev")
   ( while :; do sb_sample > /dev/null 2>&1 || :; sleep 1; done ) & smp=$!
-  TXGEN_TEMPO_BIN=$TXGEN_TEMPO_BIN TXGEN_BENCH_BIN=$TXGEN_BENCH_BIN tnu pipeline --preset "$PRESET" --preset-path "$spec" \
+  TXGEN_TEMPO_BIN=$out/txgen-tempo TXGEN_BENCH_BIN=$TXGEN_BENCH_BIN tnu pipeline --preset "$PRESET" --preset-path "$spec" \
     --rpc-url "$url" --metrics-url "http://127.0.0.1:$((PORT + 2))/metrics" --report-path "$out/report-$phase.json" \
     --tps "$TPS" --duration "$DURATION" --bloat-mib "$bloat_mib" --phase "$phase" --git-ref "$SB_IMPL_VERSION" \
     > "$out/txgen-$phase.log" 2>&1 || echo "storage: load $impl $ds $phase: txgen exit $? ($out/txgen-$phase.log)" >&2
