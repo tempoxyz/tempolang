@@ -101,22 +101,28 @@ sb_tree_rss() {
 }
 
 # the pids of a process and its descendants
+# (cat, not awk's own file list: awk stops at a process that exits mid-scan
+# and printed nothing, so sb_stop killed nothing and waited on a live node)
 sb_tree_pids() {
-  awk -v root="$1" '
-    FILENAME != fn { fn = FILENAME; pid = fn; sub("/proc/", "", pid); sub("/status", "", pid) }
+  cat /proc/[0-9]*/status 2> /dev/null | awk -v root="$1" '
+    /^Pid:/ { pid = $2 }
     /^PPid:/ { pp[pid] = $2 }
     END { inside[root] = 1
       for (changed = 1; changed; ) { changed = 0
         for (p in pp) if (!(p in inside) && (pp[p] in inside)) { inside[p] = 1; changed = 1 } }
-      for (p in inside) print p }' /proc/[0-9]*/status 2> /dev/null || :
+      for (p in inside) print p }' || :
 }
 
 # a cgroup for one command: SB_CG, or empty when cgroup v2 is not writable
+# under SB_CG_ROOT (default the root cgroup, which needs root): a cgroup
+# delegated to this user with memory and io works without root, such as
+# /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice
+# when this shell runs below it (docs/REAL_STATE.md)
 sb_cg_make() {
-  SB_CG=
-  [ -w /sys/fs/cgroup/cgroup.subtree_control ] || return 0
-  for c in memory io cpu; do echo "+$c" > /sys/fs/cgroup/cgroup.subtree_control 2> /dev/null || :; done
-  SB_CG=/sys/fs/cgroup/storage-sb.$$.$(sb_now_ms)
+  SB_CG=; _cr=${SB_CG_ROOT:-/sys/fs/cgroup}
+  [ -w "$_cr/cgroup.subtree_control" ] || return 0
+  for c in memory io cpu; do echo "+$c" > "$_cr/cgroup.subtree_control" 2> /dev/null || :; done
+  SB_CG=$_cr/storage-sb.$$.$(sb_now_ms)
   mkdir "$SB_CG" 2> /dev/null || { SB_CG=; return 0; }
   # a cgroup without the memory and io controllers (a container's) measures nothing
   [ -f "$SB_CG/memory.peak" ] && [ -f "$SB_CG/io.stat" ] || { rmdir "$SB_CG" 2> /dev/null || :; SB_CG=; }
@@ -139,7 +145,7 @@ sb_cg_io() { # rbytes|wbytes
 sb_start() {
   _log=$1; shift
   [ -z "${CPUS:-}" ] || set -- taskset -c "$CPUS" "$@" # matched cores: CPUS=0-7
-  [ -z "${MEM_CAP:-}" ] || [ -w /sys/fs/cgroup/cgroup.subtree_control ] ||
+  [ -z "${MEM_CAP:-}" ] || [ -w "${SB_CG_ROOT:-/sys/fs/cgroup}/cgroup.subtree_control" ] ||
     echo "storage: MEM_CAP needs root and cgroup v2: not capped" >&2
   [ "${COLD:-0}" != 1 ] || sb_drop_caches || :
   sb_cg_make
