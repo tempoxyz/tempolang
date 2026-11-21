@@ -709,8 +709,7 @@ var spv_dflt: u64;            // TL_SPLITVAL's default: 1 in the full validator
                               // (node/val_glue.tl's H line), 0 where no node/spv.tl forks it;
                               // off over a disk store (st_fetch: a fork's view goes stale)
 fn spv_env() -> u64 {
-    if st_fetch == 1 { return 0; }
-    return imp_env(bufaddr(spv_k), 12, spv_dflt);
+    return imp_env(bufaddr(spv_k), 12, spv_dflt) * (1 - st_fetch);  // st_fetch: 0 or 1
 }
 var spv_ctl: u64;             // shared words (SPV_C_*)
 var spv_rdy: u64;
