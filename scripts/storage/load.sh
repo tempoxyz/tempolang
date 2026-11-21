@@ -94,6 +94,21 @@ for phase in cold warm; do
     --rpc-url "$url" --metrics-url "http://127.0.0.1:$((PORT + 2))/metrics" --report-path "$out/report-$phase.json" \
     --tps "$TPS" --duration "$DURATION" --bloat-mib "$bloat_mib" --phase "$phase" --git-ref "$SB_IMPL_VERSION" \
     > "$out/txgen-$phase.log" 2>&1 || echo "storage: load $impl $ds $phase: txgen exit $? ($out/txgen-$phase.log)" >&2
+  # drain: the phase ends when DRAIN_EMPTY (default 3) blocks in a row carry
+  # no transaction (or after DRAIN_TIMEOUT s, default 300), so its backlog is
+  # counted in it and the next phase starts on an empty pool (else its
+  # transactions collide with the backlog's nonces: 6k of 1.5M included)
+  dend=$(( $(sb_now_ms) + ${DRAIN_TIMEOUT:-300} * 1000 )); de=0; dl=$(sb_head "$url")
+  while [ $de -lt ${DRAIN_EMPTY:-3} ] && [ "$(sb_now_ms)" -lt $dend ] && kill -0 "$SB_PID" 2> /dev/null; do
+    sleep 0.2; dh=$(sb_head "$url"); [ -n "$dh" ] && [ "$dh" -gt "$dl" ] || continue
+    while [ "$dl" -lt "$dh" ]; do
+      dl=$((dl + 1))
+      dn=$(curl -s -m 5 -X POST -H 'content-type: application/json' --data \
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBlockTransactionCountByNumber\",\"params\":[\"$(printf 0x%x "$dl")\"]}" "$url" |
+        sed -n 's/.*"result":"\(0x[0-9a-fA-F]*\)".*/\1/p')
+      if [ -n "$dn" ] && [ $((dn)) = 0 ]; then de=$((de + 1)); else de=0; fi
+    done
+  done
   kill "$smp" 2> /dev/null || :; wait "$smp" 2> /dev/null || :
   r1=$(rsect "$dev")
   python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
