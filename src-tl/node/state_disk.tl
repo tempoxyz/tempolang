@@ -142,6 +142,7 @@ fn sdk_be64(p: u64) -> u64 {
 
 fn sdk_list_a(a: u64) -> u64 {
     if load64(a + ST_A_SRNEW) == 0 {
+        sdk_mark();
         if sdk_lan == SDK_LCAP {
             sdk_die(94);
         }
@@ -154,6 +155,7 @@ fn sdk_list_a(a: u64) -> u64 {
 
 fn sdk_list_s(s: u64) -> u64 {
     if load64(s + ST_S_PSEQ) == 0 {
+        sdk_mark();
         if sdk_lsn == SDK_LCAP {
             sdk_die(94);
         }
@@ -361,11 +363,55 @@ fn st_persist_root(out32: u64) -> u64 {
     return 0;
 }
 
-fn st_persist_block() -> u64 {
+// The lists' lengths when the open block began, for st_persist_abort:
+// taken by the block's first listing (sdk_mark, while state.tl's
+// st_in_block is 1), so every record listed after the mark was listed
+// inside that block; sdk_mark_ok 1 from then until the block ends (kept,
+// aborted) or a commit empties the lists.
+var sdk_mark_a: u64;
+var sdk_mark_s: u64;
+var sdk_mark_ok: u64;
+
+@total fn sdk_mark() -> u64 {
+    if st_in_block == 1 && sdk_mark_ok == 0 {
+        sdk_mark_a = sdk_lan;
+        sdk_mark_s = sdk_lsn;
+        sdk_mark_ok = 1;
+    }
     return 0;
 }
 
+@total fn st_persist_block() -> u64 {
+    sdk_mark_ok = 0;
+    return 0;
+}
+
+// The open block was aborted (state.tl bk_state_abort, after state_revert
+// put every record it wrote back). A record the lists took after the mark
+// was not listed when the block began, so it was not written since the
+// last commit: its value is the store's, and the revert put that value
+// back. It leaves the lists (a destroy it saw, DSL, goes with it), so an
+// aborted execution (the RPC pool's admission runs one per transaction,
+// node/rpc_pool.tl pl_exec) neither stages those records again nor makes
+// sdk_final miss the root the build already staged (sdk_snap).
 fn st_persist_abort() -> u64 {
+    if sdk_mark_ok == 1 && sdk_lan >= sdk_mark_a && sdk_lsn >= sdk_mark_s {
+        let i = sdk_mark_a;
+        while i < sdk_lan fuel SDK_LCAP {
+            let a = load64(sdk_la + 8 * i);
+            store64(a + ST_A_SRNEW, 0);
+            store64(a + ST_A_DSL, 0);
+            i = i + 1;
+        }
+        sdk_lan = sdk_mark_a;
+        i = sdk_mark_s;
+        while i < sdk_lsn fuel SDK_LCAP {
+            store64(load64(sdk_ls + 8 * i) + ST_S_PSEQ, 0);
+            i = i + 1;
+        }
+        sdk_lsn = sdk_mark_s;
+    }
+    sdk_mark_ok = 0;
     return 0;
 }
 
@@ -412,6 +458,7 @@ fn sdk_final(block: u64) -> u64 {
     sdk_lan = 0;
     sdk_lsn = 0;
     sdk_lcn = 0;
+    sdk_mark_ok = 0;
     return 0;
 }
 
