@@ -1,1 +1,1 @@
-examples/fees.tl: ok: 8 ops, 235 alias cases, 339 paths, 4388 proof obligations discharged
+examples/fees.tl: ok: 8 ops, 235 alias cases, 423 paths, 19931 proof obligations discharged

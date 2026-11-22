@@ -611,6 +611,11 @@ fn store_invariants() -> u64 {
                 }
                 ds_bound = ds_bound + 1;
             }
+        } else if inv_kind[i] >= 3 {
+            // A step invariant (old() or when; kind 3, keyed 4) is about one
+            // op's transition, which tlc check proves; a state has nothing
+            // to evaluate (interp.tl's it_check_invariants skips it too).
+            holds = 1;
         } else {
             holds = ds_atoms_hold(i);
         }
