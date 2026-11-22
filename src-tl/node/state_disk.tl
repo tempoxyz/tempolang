@@ -59,6 +59,12 @@ const SDK_CODE_CAP = 16777216;      // one code read
 const SDK_RAM_MIB = 4096;           // the engine's RAM budget: kv's page pool
                                     // is half of it (2 GiB, 524,288 pages),
                                     // its dirty budget half the pool
+const SDK_DIRTY = 131072;           // kv's dirty-page budget: a quarter of
+                                    // the pool (512 MiB of pages), so a
+                                    // checkpoint writes at most that much
+                                    // between two blocks (kv's default, half
+                                    // the pool, held block p99 at ~3.2 s
+                                    // with 6 front workers; docs/REAL_STATE.md)
 const SDK_SNAP = 67108864;          // a packed snapshot of sdk_stage's inputs
 const SB_E_STORE = 13;            // as node/store_load.tl: the store does not open
 
@@ -102,6 +108,7 @@ fn sdk_ms() -> u64 {
     if sdk_ready == 1 {
         return 0;
     }
+    eng_config_dirty(SDK_DIRTY);
     sdk_la = mmap(8 * SDK_LCAP);
     sdk_ls = mmap(8 * SDK_LCAP);
     sdk_lc = mmap(8 * SDK_CCAP);

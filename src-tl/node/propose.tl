@@ -150,6 +150,8 @@ var pr_stg: [u64; PR_G_N];
 var pr_sp_stg: [u64; PR_G_N];
 var pr_pre: u64;                   // the last proposal: 0 built in vt_node_propose, 1 by a forked child, 2 between messages
 var pr_skipped: u64;               // txs the last execution struck
+var pr_b_dl: u64;                  // the last pr_build's deadline (imp_now_ms; 0 none)
+var pr_b_xms: u64;                 // and its execution's ms
 var vt_n_prop_tx: u64;             // transactions in blocks built
 var vt_n_prop_txblk: u64;          // blocks built with transactions
 var vt_n_build_retry: u64;         // executions repeated without a struck tx
@@ -2382,7 +2384,7 @@ fn pr_root(ts: u64, view: u64) -> u64 {
     imp_wm_hand(pr_buf, len);       // TL_WARM_BUILD: on the persistent workers
     e = imp_execute(0);
     imp_wm_done();
-    pr_ms_exec = pr_ms_exec + imp_now_ms() - tx0;
+    pr_ms_exec = pr_ms_exec + pr_build_took(tx0);
     pr_stg[PR_G_ROOT] = pr_stg[PR_G_ROOT] + imp_b_root_us;
     imp_build = 0;
     imp_b_skip = 0;
@@ -3076,6 +3078,27 @@ fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     return 1;
 }
 
+// 1 when executing the block again, as long as the last pr_build's
+// execution took, ends before that build's deadline (or it had none).
+// Past it, imp_execute would run one transaction and cut the rest, so a
+// block that struck a transaction is sealed as built instead: on the
+// 10 GiB real-state load such re-executions sealed one-transaction blocks
+// after a whole block's execution (docs/REAL_STATE.md, the retry cut).
+@total fn pr_retry_fits() -> u64 {
+    if pr_b_dl == 0 || wadd(imp_now_ms(), pr_b_xms) < pr_b_dl {
+        return 1;
+    }
+    return 0;
+}
+
+// pr_build's execution, begun at t0 (imp_now_ms), ended: its ms, kept with
+// the deadline it ran under (imp_b_deadline) for pr_retry_fits.
+@total fn pr_build_took(t0: u64) -> u64 {
+    pr_b_dl = imp_b_deadline;
+    pr_b_xms = wsub(imp_now_ms(), t0);
+    return pr_b_xms;
+}
+
 // The second half: execute the selection, seal it (digest at out). 1, else 0.
 fn pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 {
     let ts = pr_b_ts;
@@ -3083,9 +3106,9 @@ fn pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 {
     imp_sb_n = 0;
     // A struck tx may have held back another at its nonce (a replacement):
     // select again without it, and execute again only when that changes
-    // the block.
+    // the block and the execution still fits (pr_retry_fits).
     let rounds = 0;
-    while e == 0 && pr_skipped > 0 && pr_sb_union == 0 && rounds < PR_ROUNDS fuel PR_ROUNDS {
+    while e == 0 && pr_skipped > 0 && pr_sb_union == 0 && rounds < PR_ROUNDS && pr_retry_fits() == 1 fuel PR_ROUNDS {
         rounds = rounds + 1;
         let n2 = pr_nsel;
         let i = 0;

@@ -55,7 +55,7 @@
 // ENG_SCAP (131,072) slot writes, ENG_CCAP (4,096) codes in ENG_CBUF
 // (16 MiB) (else 9); its kv records must fit kv_batch_cap, about half the
 // log (else 10, checked before anything is staged); one trie's root may
-// touch up to trie_db.tl's TD_ICAP (262,144) items (exit 94 past it). The
+// touch up to trie_db.tl's TD_ICAP (2,097,152) items (exit 94 past it). The
 // datadir file is sized once, at creation: eng_config's disk size, or for
 // an import ENG_BPE (1,024) bytes per expected entry + the log + 8 MiB,
 // sparse; kv never grows it. An import's sorted runs go past that size
@@ -263,6 +263,7 @@ var eng_hdisk: u64;
 var eng_hlog: u64;
 var eng_hflags: u64;
 var eng_cfg_ram: u64;
+var eng_cfg_dirty: u64;     // kv's dirty-page budget for the next kv geometry (0: kv's default, half the pool)
 
 var eng_ai_key: u64;
 var eng_ai_on: u64;
@@ -589,9 +590,9 @@ const ENG_MBN = 264;
     return kv_open();
 }
 
-@trusted("kv_config and kv_tune (@legacy): kv's geometry, once per process") fn eng_kv_config(disk: u64, log: u64, pool: u64) -> u64 {
+@trusted("kv_config and kv_tune (@legacy): kv's geometry, once per process") fn eng_kv_config(disk: u64, log: u64, pool: u64, dirty: u64) -> u64 {
     kv_config(disk, log, pool);
-    kv_tune(0, 1);
+    kv_tune(dirty, 1);
     return 0;
 }
 
@@ -939,7 +940,7 @@ fn eng_kv_geom(disk: u64, log: u64, ram_mib: u64) -> u64 {
         if pool < 256 {
             pool = 256;
         }
-        eng_kv_config(disk, log, pool);
+        eng_kv_config(disk, log, pool, eng_cfg_dirty);
         return 0;
     }
     if kv_disk != disk || kv_log_size != log {
@@ -2206,6 +2207,14 @@ fn eng_forget() -> u64 {
 // kv pool size (MiB) for eng_bulk_begin (eng_open takes its own).
 @total fn eng_config_ram(mib: u64) -> u64 {
     eng_cfg_ram = mib;
+    return 0;
+}
+
+// kv's dirty-page budget for the process's kv geometry (eng_open; before
+// the first one): a commit that leaves more dirty pages checkpoints. 0
+// keeps kv's default, half the pool (the import's).
+@total fn eng_config_dirty(pages: u64) -> u64 {
+    eng_cfg_dirty = pages;
     return 0;
 }
 

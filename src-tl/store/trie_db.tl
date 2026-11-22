@@ -55,9 +55,15 @@ const TD_NONE = 1;     // no stored branch in the region (<= 1 old key)
 const TD_UNK = 2;      // look it up
 const TD_BRANCH = 3;   // a stored branch exactly here, hash known
 const TD_IT = 128;     // item: kind, nlen, vlen, val, nibbles 64, hash 32
-const TD_ICAP = 262144;
+// One trie's root items and one batch's node updates (exit 94 / 95 past
+// them). A changed key costs about 15 items a level of its path, so a
+// block of n TIP-20 transfers (2n new Nonce precompile slots in one trie)
+// takes ~100 n items: 262,144 halted a ~2,900-transfer block on the 10 GiB
+// real-state load (exit 94). Virtual until used: 256 MiB of items, 256 MiB
+// of puts, 64 MiB of deletes.
+const TD_ICAP = 2097152;
 const TD_SCR = 33554432;
-const TD_UCAP = 67108864;
+const TD_UCAP = 268435456;
 const TD_NS = 640;     // node stack slot per depth
 const TD_BS = 2048;    // builder stack slot per depth
 const TD_XS = 640;

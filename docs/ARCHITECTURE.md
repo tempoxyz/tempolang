@@ -4279,7 +4279,7 @@ do) imports devnet_dev with a block every 200 ms while drivers/rpc_bench.tl
 keeps C connections of head reads busy for N requests.
 
 Front workers (the validator's RPC, `node/rpc_workers.tl` rfr_*, TL_RPCW=k,
-default 2, 0 off): the same machinery with one generation forked when the
+default 2, 6 over a disk store, 0 off): the same machinery with one generation forked when the
 validator opens its listener. A worker reads the HTTP and parses the JSON;
 a request made only of eth_sendRawTransaction calls is decoded, hashed and
 its senders recovered in the worker (batched, srq_*, on the generated

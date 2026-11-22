@@ -210,3 +210,88 @@ per arm interleaved, order rotated; the node's own bytes from
   quieter session above: p99 tracks the host as much as the node.
 - Import is unchanged (the bulk loader does not stage records); the
   STATE_FILES=full validator and follower do not link eng.tl.
+
+## Intake: 6 front workers, retry cut, smaller checkpoints (2026-11-22)
+
+Change (disk store only, except the retry gate):
+
+- `node/val_rpc.tl`: TL_RPCW's default is 6 over a disk store (VR_FR_KD;
+  2 otherwise, unchanged). A front worker holds one request until the
+  validator's thread admits its calls between network polls, so k bounds
+  what one poll admits; over a disk store the thread is busy longer per
+  block, and with 2 workers RPC answers took about one block cycle (txgen
+  keeps 500 requests in flight: ~76k sent per cold phase, ~850 answered/s).
+- `node/propose.tl` (pr_retry_fits): after a build struck a transaction,
+  pr_end selected again and re-executed the whole block under the same
+  deadline, which had usually passed, so imp_execute ran one transaction
+  and cut the rest: a 1-transaction block after 200-800 ms of execution.
+  It now re-executes only when the last execution's time still fits before
+  the deadline, else seals the block it built. With 6 workers the bigger
+  backlog struck more transactions: 58-74 retries and 29-90 near-empty
+  slow blocks (t <= 10, x >= 100 ms; 8-33 s of a run) per run, against
+  4-37 retries and 13-24 such blocks (2.6-4.3 s) with the gate.
+- `node/state_disk.tl` + `store/eng.tl` (eng_config_dirty): the node's kv
+  dirty-page budget is 131,072 pages, a quarter of its 2 GiB pool (kv's
+  default, half the pool, is kept for the import). Bigger blocks made the
+  checkpoints that drive p99 bigger (6 workers alone: cold p99 +443 ms).
+- `store/trie_db.tl`: TD_ICAP 262,144 -> 2,097,152 root items and TD_UCAP
+  64 -> 256 MiB (virtual until used): a ~2,900-transfer block (2n new Nonce
+  precompile slots in one trie, ~100 items per transfer) halted the node
+  with exit 94. Blocks past ~20,000 such transfers would still halt it (a
+  gap: the cap is not derived from the block gas limit).
+
+Measured (same method: dev-georgios, 10 GiB dump, CPUS=0-7, MEM_CAP=24G,
+COLD=1, TL_DATADIR_V1=1, arms interleaved, order rotated, N=5 per arm;
+base = main af17abdb with the trie caps, which change nothing at 2
+workers). Session s9 (load average at start: base 7.4, 7.4, 5.7, 5.0, 1.7;
+6 workers + gate 2.6, 6.8, 6.6, 3.3, 6.0; this change 5.8, 2.3, 6.5, 6.7, 5.0):
+
+| Arm | Cold tx/s | Warm tx/s | Cold p50 / p99 | Warm p99 | Node read/tx cold / warm | Node write/tx cold |
+|---|---|---|---|---|---|---|
+| base | 807 [792-816] | 861 [857-921] | 491 / 2,678 ms | 2,591 ms | 20.6 / 3.9 KB | 68.0 KB |
+| 6 workers + retry gate | 1,167 [1,149-1,186] | 872 [852-901] | 469 / 3,223 ms | 2,770 ms | 15.8 / 3.8 KB | 60.5 KB |
+| **this change** (+ dirty budget) | **1,095 [1,064-1,157]** | **940 [875-960]** | 469 / 2,548 ms | 2,475 ms | 16.6 / 3.8 KB | 75.1 KB |
+
+- This change vs base, paired by round: cold +275 / +303 / +319 / +248 /
+  +347 (mean +299, 95% interval [251, 346]); warm +43 [-39, 124] (no
+  claim); cold p99 -223 [-545, 100], warm p99 -160 [-494, 174] (no
+  regression). Against the 2026-11-21 baseline (615 / 720): cold +78%,
+  warm +31%; Rust tempo's 2,246 cold is 2.1x away.
+- 6 workers + gate without the budget: cold +361 [334, 388] but cold p99
+  +443 [142, 743]: not landed. The budget costs it 63 cold tx/s [3, 122]
+  and buys cold p99 -665 ms [-808, -523].
+- Node writes per cold transaction rise about 10% (68.0 -> 75.1 KB: smaller
+  checkpoints rewrite the tree's upper pages more often); reads per
+  transaction fall 19% (bigger blocks share pages).
+- Earlier sessions, same arms (s5, s6, s8): 6 workers alone cold +325 /
+  +372 / +264 tx/s but warm -118 / -86 / -32 (s6: [-133, -39]); the
+  warm loss was the retry cut (above): 6 workers + gate vs 6 workers in
+  s8 warm +65 [-19, 150]. A 65,536-page budget (s6) cut cold p99 by 1.2 s
+  but cost 222 cold tx/s.
+- Blocks (P/F lines, medians, cold): base ~430-500 transactions, execution
+  73-76 ms, root 55 ms, F-P ~100 ms; this change ~300-370 at p50 and
+  ~600 mean (bimodal), execution 132-141 ms, root 86-96 ms, F-P 167-193
+  ms. The deadline now cuts transactions out of blocks (cut 600-2,000 per
+  run): execution, the root and cold reads are the limit, not intake.
+- Confirmation of the built-in default (session s10, this change's exact
+  build without any TL_RPCW in the environment vs base, N=5): cold 799 [793-803] -> 1,097 [1,040-1,118]
+  tx/s, +291 [255, 327]; warm 872 [802-878] -> 929 [898-961], +68 [4,
+  133]; cold p99 2,736 -> 2,740 ms (paired -118 [-269, 34]), warm p99
+  -46 [-480, 388]; node reads per cold transaction -4.1 KB [-4.5, -3.7],
+  writes +6.3 KB [4.9, 7.7]. Load averages at start: base 1.8, 1.9, 6.9,
+  6.8, 5.8; this change 5.5, 7.4, 9.4, 1.9, 2.5.
+- In-memory numbers: state_disk.tl, eng.tl and trie_db.tl link only into
+  STATE_FILES=disk builds. val_rpc.tl's default stays 2 there (st_fetch
+  0). pr_retry_fits changes the full validator only when a re-execution
+  after a struck transaction would not fit before the build deadline
+  (those blocks were cut to one transaction); not measured on the box.
+- Import and datadir unchanged: the import keeps kv's default budget
+  (eng_config_dirty is set only by state_disk.tl), and nothing here
+  touches the bulk loader.
+
+Next (ranked): cold reads in the build (execution 0.4 ms per transaction
+cold, page-at-a-time preads; TL_PAR building is off on the validator by
+default, untested here); the commit and checkpoints off the critical path
+(F-P mean 330-430 ms, p99 still 2.5 s); the build root (86-96 ms); RPC
+admission still on the validator thread (the split mempool process is
+off over a disk store because a forked view of the store goes stale).

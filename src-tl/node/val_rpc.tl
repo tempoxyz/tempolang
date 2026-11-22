@@ -39,7 +39,8 @@
 //                         found (node/val_glue.tl's intake queue).
 //   vr_poll_until(end)    vr_poll for at most until the clock passes end
 //                         (us): node/val_glue.tl node_intake.
-// With TL_RPCW=<k> in the environment (default 2; 0: none) k front worker
+// With TL_RPCW=<k> in the environment (default VR_FR_K, VR_FR_KD over a
+// disk store; 0: none) k front worker
 // processes (node/rpc_workers.tl rfr_*) own the listener: they read the
 // HTTP, parse the JSON and decode, hash and recover the sender of each
 // eth_sendRawTransaction call, and post the calls on their rings; vr_poll
@@ -113,7 +114,6 @@ fn vr_listen(port: u64) -> u64 {
     vr_hold_n = imp_env(bufaddr(vr_k_hold), 12, VR_HOLD);
     rfr_hold_ms = imp_env(bufaddr(vr_k_holdms), 15, VR_HOLD_MS);
     vr_gdeep = imp_env(bufaddr(vr_k_gdeep), 15, VR_GDEEP);
-    vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, 2);
     // TL_SPLITVAL: the front workers share the fd table of the process
     // that starts them, so the mempool process starts them (node/spv.tl)
     // started by vr_fr_go (vr_listen(1 << 33))
@@ -121,8 +121,18 @@ fn vr_listen(port: u64) -> u64 {
     return 0;
 }
 
+// Front workers by default. Each holds one request until the validator's
+// thread has admitted its calls (vr_fr_drain, between its network polls),
+// so k bounds the requests admitted per poll. Over a disk store the
+// thread is busy longer per block (state reads, the root's trie reads,
+// the commit), so more requests wait out each busy stretch staged and
+// recovered: on the 10 GiB real-state load (docs/REAL_STATE.md) 6 against
+// 2 took cold 803 -> 1,147 tx/s. The store is open by now (st_fetch).
+const VR_FR_K = 2;
+const VR_FR_KD = 6;
 var vr_fr_pend: u64;
 fn vr_fr_go() -> u64 {
+    vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, VR_FR_K + (VR_FR_KD - VR_FR_K) * st_fetch);  // st_fetch: 0 or 1
     if vr_fr_pend == 1 && spv_env() != 1 {
         vr_fr_n = rfr_start(vr_fr_k);
     }
