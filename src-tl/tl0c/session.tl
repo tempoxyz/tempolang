@@ -50,6 +50,15 @@
 //          and a token a start that cannot fail made (its body's one
 //          return is its last statement, a non-zero literal) is checked
 //
+// Parking: "parks T;" (T a global u64 array) holds the session's tokens
+// between steps and "drain D;" names the function that empties T before
+// the process exits (both need "outlives;", and D never returns: 120).
+// Only the session's transitions store into T (122; a token stored there
+// is parked: moved); a call that never returns in a function naming T is
+// 124 unless it calls D, and D's own is 124 unless D takes out every slot
+// first (ses_drains: "I = 0; while I < N ..." over T's length calling an
+// unpark, a start of the session, on I).
+//
 // A token known to be 0 (in "if X == 0 { ... }", or on the path past
 // "if X != 0 { ... }" or "if X { ... }") holds nothing and may be dropped:
 // a failed transition returns 0. Arithmetic on a token is plain (a handle
@@ -77,7 +86,24 @@ var ses_wby: u64;
 // session.
 var ses_wout: u64;
 var ses_sout: [u8; SYM_CAP];
-var ses_text: [u8; 32] = "sessionbyoutlives";
+var ses_text: [u8; 32] = "sessionbyoutlivesparksdrain";
+// Parking (docs/TYPESTATE.md): "parks T;" names the global array T that
+// holds the session's tokens between its transitions (a child process's
+// slot in a job table), and "drain D;" the function that empties it before
+// the process exits. Per session: T's and D's symbols + 1, the drain line's
+// line, and whether D's body empties T (ses_park_all). Per global symbol:
+// the session + 1 whose table it is. Per function symbol: the session + 1
+// whose table its body names (it runs while tokens may be parked there).
+var ses_wpark: u64;
+var ses_wdrain: u64;
+var ses_park: [u64; SYM_CAP];
+var ses_drain: [u64; SYM_CAP];
+var ses_dline: [u64; SYM_CAP];
+var ses_dok: [u8; SYM_CAP];
+var ses_ptab: [u64; SYM_CAP];
+var ses_touch: [u64; SYM_CAP];
+// The callee of the last call ses_noret_at found never returns.
+var ses_nrf: u64;
 // Per state symbol: its session + 1, and 1 when a transition leaves it.
 var ses_sid: [u64; SYM_CAP];
 var ses_out: [u8; SYM_CAP];
@@ -139,7 +165,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     if y >= SYM_CAP {
         fail_at(1, 0);
     }
-    if sym_len[y] != n || n > 16 || off > 16 || off + n > 32 {
+    if sym_len[y] != n || n > 16 || off + n > 32 {
         return 0;
     }
     let b = sym_start[y];
@@ -168,6 +194,10 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
             ses_wby = y + 1;
         } else if ses_word(y, 9, 8) {
             ses_wout = y + 1;
+        } else if ses_word(y, 17, 5) {
+            ses_wpark = y + 1;
+        } else if ses_word(y, 22, 5) {
+            ses_wdrain = y + 1;
         }
         y = y + 1;
     }
@@ -204,7 +234,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     if n >= SYM_CAP || sid >= SYM_CAP {
         fail_at(1, 0);
     }
-    if n <= S_NW_LAST || (ses_wby != 0 && n == ses_wby - 1) || (ses_wout != 0 && n == ses_wout - 1) {
+    if n <= S_NW_LAST || (ses_wby != 0 && n == ses_wby - 1) || (ses_wout != 0 && n == ses_wout - 1) || (ses_wpark != 0 && n == ses_wpark - 1) || (ses_wdrain != 0 && n == ses_wdrain - 1) {
         fail_at(114, line);
     }
     if un_kind[n] == 0 {
@@ -264,6 +294,22 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
         if ses_wout != 0 && un_tk(i) == TK_IDENT && un_tv(i) == ses_wout - 1 && un_tp(i + 1, P_SEMI) {
             ses_sout[sid] = 1;
             i = i + 2;
+        } else if ses_wpark != 0 && un_tk(i) == TK_IDENT && un_tv(i) == ses_wpark - 1 && un_tk(i + 1) == TK_IDENT && un_tp(i + 2, P_SEMI) {
+            let g = un_tv(i + 1);
+            if g >= SYM_CAP || ses_park[sid] != 0 || ses_ptab[g] != 0 {
+                fail_at(120, line);
+            }
+            ses_park[sid] = g + 1;
+            ses_ptab[g] = sid + 1;
+            i = i + 3;
+        } else if ses_wdrain != 0 && un_tk(i) == TK_IDENT && un_tv(i) == ses_wdrain - 1 && un_tk(i + 1) == TK_IDENT && un_tp(i + 2, P_SEMI) {
+            let d = un_tv(i + 1);
+            if d >= SYM_CAP || ses_drain[sid] != 0 {
+                fail_at(120, line);
+            }
+            ses_drain[sid] = d + 1;
+            ses_dline[sid] = line;
+            i = i + 3;
         } else if un_tk(i) == TK_IDENT && un_tp(i + 1, P_COLON) {
             let a = un_tv(i);
             if a >= SYM_CAP {
@@ -649,8 +695,259 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
+    ses_nrf = n;
     return n == S_EXIT || ses_noret[n] != 0;
 }
+
+// ---- parking (docs/TYPESTATE.md): "parks T;" and "drain D;" ----
+
+// The token at t after the body whose { is at b: its matching }.
+@total fn ses_body_end(b: u64) -> u64 {
+    let d = 0;
+    let t = b;
+    while t < MAX_TOK && un_tk(t) != TK_EOF fuel MAX_TOK {
+        if d >= MAX_TOK {
+            return t;
+        }
+        if un_tp(t, P_LB) {
+            d = d + 1;
+        } else if un_tp(t, P_RB) {
+            if d <= 1 {
+                return t;
+            }
+            d = d - 1;
+        }
+        t = t + 1;
+    }
+    return t;
+}
+
+// The { of the body of function i (fl_tok, as ses_noret_all finds it), or
+// MAX_TOK.
+@total fn ses_body_of(i: u64) -> u64 {
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let t = fl_tok[i];
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let k = 0;
+    while k < 64 && t + k < MAX_TOK && un_tk(t + k) != TK_EOF && un_tp(t + k, P_LB) == 0 fuel 64 {
+        k = k + 1;
+    }
+    if t + k < MAX_TOK && un_tp(t + k, P_LB) {
+        return t + k;
+    }
+    return MAX_TOK;
+}
+
+// Whether tokens a and b are the same word or number.
+@total fn ses_same_tok(a: u64, b: u64) -> u64 {
+    if a >= MAX_TOK || b >= MAX_TOK {
+        return 0;
+    }
+    return un_tk(a) == un_tk(b) && un_tv(a) == un_tv(b) && (un_tk(a) == TK_IDENT || un_tk(a) == TK_NUM);
+}
+
+// Whether function f is a transition of session sid (either side).
+@total fn ses_trans_of(f: u64, sid: u64) -> u64 {
+    let e = 0;
+    while e < ses_ne && e < SES_E fuel SES_E {
+        if ses_ef[e] == f {
+            let a = ses_ea[e];
+            let b = ses_eb[e];
+            if a != 0 && a <= SYM_CAP && ses_sid[a - 1] == sid + 1 {
+                return 1;
+            }
+            if b != 0 && b <= SYM_CAP && ses_sid[b - 1] == sid + 1 {
+                return 1;
+            }
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
+// Whether function f is a start of session sid ("-> A by f": it takes a
+// token out of the table).
+@total fn ses_unpark_of(f: u64, sid: u64) -> u64 {
+    let e = 0;
+    while e < ses_ne && e < SES_E fuel SES_E {
+        let b = ses_eb[e];
+        if ses_ef[e] == f && ses_ea[e] == 0 && b != 0 && b <= SYM_CAP && ses_sid[b - 1] == sid + 1 {
+            return 1;
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
+// The length token of global array g's declaration ("var g: [TY; N];"),
+// or MAX_TOK.
+@total fn ses_len_tok(g: u64) -> u64 {
+    let t = 0;
+    while t < MAX_TOK && un_tk(t) != TK_EOF fuel MAX_TOK {
+        if t >= MAX_TOK - 16 {
+            return MAX_TOK;
+        }
+        if un_tk(t) == TK_IDENT && un_tv(t) == S_VAR && un_tk(t + 1) == TK_IDENT && un_tv(t + 1) == g && un_tp(t + 2, P_COLON) && un_tp(t + 3, P_LS) {
+            let k = t + 4;
+            let j = 0;
+            while j < 4 && un_tp(k, P_SEMI) == 0 fuel 4 {
+                k = k + 1;
+                j = j + 1;
+            }
+            if un_tp(k, P_SEMI) && un_tp(k + 2, P_RS) {
+                return k + 1;
+            }
+            return MAX_TOK;
+        }
+        t = t + 1;
+    }
+    return MAX_TOK;
+}
+
+// Whether the drain's body (its { at b) empties table g of session sid:
+// a loop "I = 0; while I < N ... { ... }" over the table's declared length
+// N whose body, outside any inner block, takes slot I out ("U(I" with U a
+// start of the session) and ends with "I = I + 1;". Every slot is then
+// taken out and its token ended (the token rules see to the end) before
+// the drain's exit.
+@total fn ses_drains(b: u64, g: u64, sid: u64) -> u64 {
+    let n = ses_len_tok(g);
+    if n >= MAX_TOK || b >= MAX_TOK {
+        return 0;
+    }
+    let e = ses_body_end(b);
+    let t = b + 4;
+    while t < e && t < MAX_TOK fuel MAX_TOK {
+        if t >= MAX_TOK - 8 {
+            return 0;
+        }
+        if t >= 4 && un_tk(t) == TK_IDENT && un_tv(t) == S_WHILE && un_tk(t + 1) == TK_IDENT && un_tp(t + 2, P_LT) && ses_same_tok(t + 3, n) {
+            let iv = un_tv(t + 1);
+            // "I = 0;" just before the loop (or "let I = 0;").
+            let init = un_tk(t - 4) == TK_IDENT && un_tv(t - 4) == iv && un_tp(t - 3, P_EQ) && un_tk(t - 2) == TK_NUM && un_tv(t - 2) == 0 && un_tp(t - 1, P_SEMI);
+            let lb = t + 4;
+            while lb < e && lb < MAX_TOK && un_tp(lb, P_LB) == 0 fuel MAX_TOK {
+                lb = lb + 1;
+            }
+            let le = ses_body_end(lb);
+            let step = le >= 6 && le < MAX_TOK && un_tk(le - 6) == TK_IDENT && un_tv(le - 6) == iv && un_tp(le - 5, P_EQ) && un_tk(le - 4) == TK_IDENT && un_tv(le - 4) == iv && un_tp(le - 3, P_PLUS) && un_tk(le - 2) == TK_NUM && un_tv(le - 2) == 1 && un_tp(le - 1, P_SEMI);
+            if init && step {
+                let d = 0;
+                let k = lb + 1;
+                while k < le && k < MAX_TOK fuel MAX_TOK {
+                    if d >= MAX_TOK || k >= MAX_TOK - 2 {
+                        return 0;
+                    }
+                    if un_tp(k, P_LB) {
+                        d = d + 1;
+                    } else if un_tp(k, P_RB) && d > 0 {
+                        d = d - 1;
+                    } else if d == 0 && un_tk(k) == TK_IDENT && un_tp(k + 1, P_LP) && un_tk(k + 2) == TK_IDENT && un_tv(k + 2) == iv && ses_unpark_of(un_tv(k), sid) {
+                        return 1;
+                    }
+                    k = k + 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// From un_check after ses_noret_all: each park table's session is
+// "outlives;" with a drain that never returns (120); which functions name a
+// table (ses_touch); and whether each drain empties its table (ses_dok).
+@total fn ses_park_all() -> u64 {
+    let any = 0;
+    let sid = 0;
+    while sid < ses_nsess && sid < SYM_CAP fuel SYM_CAP {
+        let g = ses_park[sid];
+        if g != 0 {
+            any = 1;
+            let d = ses_drain[sid];
+            if ses_sout[sid] == 0 || d == 0 || d > SYM_CAP {
+                un_fail(120, ses_dline[sid]);
+                return 0;
+            }
+            if ses_noret[d - 1] == 0 {
+                un_fail(120, ses_dline[sid]);
+                return 0;
+            }
+            // The drain runs while tokens are parked, naming the table or not.
+            ses_touch[d - 1] = sid + 1;
+        } else if ses_drain[sid] != 0 {
+            un_fail(120, ses_dline[sid]);
+            return 0;
+        }
+        sid = sid + 1;
+    }
+    if any == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < n_fl && i < MAX_FN fuel MAX_FN {
+        let s = fl_sym[i];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let b = ses_body_of(i);
+        if b < MAX_TOK {
+            let e = ses_body_end(b);
+            let t = b;
+            while t < e && t < MAX_TOK fuel MAX_TOK {
+                if un_tk(t) == TK_IDENT {
+                    let v = un_tv(t);
+                    if v < SYM_CAP && ses_ptab[v] != 0 {
+                        ses_touch[s] = ses_ptab[v];
+                    }
+                }
+                t = t + 1;
+            }
+            let q = ses_touch[s];
+            if q != 0 && q <= SYM_CAP && ses_drain[q - 1] == s + 1 {
+                let g2 = ses_park[q - 1];
+                if g2 != 0 && g2 <= SYM_CAP {
+                    ses_dok[q - 1] = ses_drains(b, g2 - 1, q - 1);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A call that never returns at line (ses_nrf its callee), in a function
+// that names a park table: the tokens parked there outlive the process
+// (124), unless the call is the table's drain, or this function is the
+// drain and empties the table first (#669: a cancellation left a child
+// running after its parent exited).
+@total fn ses_exit_park(line: u64) -> u64 {
+    let f = un_cfn;
+    if f >= SYM_CAP || ses_dead {
+        return 0;
+    }
+    let q = ses_touch[f];
+    if q == 0 || q > SYM_CAP {
+        return 0;
+    }
+    let d = ses_drain[q - 1];
+    if d != 0 && ses_nrf + 1 == d {
+        return 0;
+    }
+    if d == f + 1 && ses_dok[q - 1] != 0 {
+        return 0;
+    }
+    un_fail(124, line);
+    return 1;
+}
+
+// The statement at tp starts "T[" with T a park table: its store is
+// checked by ses_assign (ses_pstore, the table's session + 1).
+var ses_pstore: u64;
 
 // ---- tokens in a function's body (from tl0c/units.tl's statements) ----
 
@@ -762,6 +1059,13 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     if un_tk(t) == TK_IDENT && un_tp(t + 1, P_EQ) {
         ses_lhs = 1;
     }
+    ses_pstore = 0;
+    if un_tk(t) == TK_IDENT && un_tp(t + 1, P_LS) {
+        let g = un_tv(t);
+        if g < SYM_CAP {
+            ses_pstore = ses_ptab[g];
+        }
+    }
     return 0;
 }
 
@@ -860,8 +1164,26 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
 // x = value: x the target's name + 1 (0 when not a name alone), l its
 // unit; the value's name r, fresh token tm.
 @total fn ses_assign(x: u64, l: u64, r: u64, tm: u64, line: u64) -> u64 {
-    if x > SYM_CAP {
+    if x > SYM_CAP || r > SYM_CAP {
         fail_at(1, 0);
+    }
+    // A store into a park table: only the session's own transitions write
+    // it (122), and a token of the session stored there is parked (moved).
+    let ps = ses_pstore;
+    ses_pstore = 0;
+    if ps != 0 && ps <= SYM_CAP {
+        if ses_trans_of(un_cfn, ps - 1) == 0 {
+            un_fail(122, line);
+            return 0;
+        }
+        if r != 0 {
+            let s = ses_of(r - 1);
+            let u = un_lu[r - 1];
+            if (s == SES_OWN || s == SES_LIVE) && u != 0 && u <= SYM_CAP && ses_sid[u - 1] == ps {
+                ses_set(r - 1, SES_GONE);
+                return 0;
+            }
+        }
     }
     if x != 0 && ses_lin(l) && un_isl[x - 1] != 0 {
         let s = ses_of(x - 1);

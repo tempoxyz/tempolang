@@ -59,7 +59,8 @@ fn fw_fetch_base() -> u64 {
     while it < 100000000 fuel 100000000 {
         if fw_step(0) != 0 { break; } fw_pause(1); it = it + 1;
     }
-    let status = fw_finish(0); fw_base_active = 0;
+    let c = fw_unpark(0); if c == 0 { fw_abort(4); }
+    let status = fw_finish(0, c); fw_base_active = 0;
     if status != 0 || fw_bad[0] != 0 || fw_cleanup_bad != 0 || it == 100000000 { fw_abort(1); }
     fw_base = fw_capture[0]; fw_base_n = fw_captured[0]; fw_capture[0] = 0;
     return 0;

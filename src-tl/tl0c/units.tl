@@ -953,6 +953,10 @@ fn un_stmt() -> u64 {
             fail_at(1, 0);
         }
         if eat_p(P_SEMI) == 0 {
+            // "return F(...);" with F a call that never returns
+            if ses_noret_at(tp) {
+                ses_exit_park(line);
+            }
             let u = un_expr(1);
             let r = un_rname;
             let tm = ses_tmp;
@@ -998,6 +1002,7 @@ fn un_stmt() -> u64 {
     }
     want_p(P_SEMI);
     if nr {
+        ses_exit_park(line);
         ses_exit_live(line);
         ses_dead = 1;
         un_lastx = 1;
@@ -1271,6 +1276,7 @@ fn un_check() -> u64 {
     }
     un_sigs();
     ses_noret_all();
+    ses_park_all();
     ses_sigs();
     let i = 0;
     while i < n_fl fuel MAX_FN {

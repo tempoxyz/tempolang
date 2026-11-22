@@ -16,6 +16,24 @@ var fw_sigfd: u64;
 var fw_envp: u64;
 var fw_fetch_env: u64;
 var fw_av: [u64; 24];
+// A transport child (#669). Each job slot's child waits in fw_pid between
+// scheduler steps, so the table itself is the session's parking
+// (docs/TYPESTATE.md, Parking): fw_fork makes a FwLive, fw_park and
+// fw_unpark are the only writers of fw_pid, fw_finish (SIGKILL to the
+// group, the leader reaped, the group drained) is the only end, and a call
+// that never returns in a function naming fw_pid must be fw_abort, the
+// drain, which takes every slot out and finishes it first: a cancellation
+// cannot exit with a child still parked (124).
+session FwChild {
+    -> FwLive by fw_fork;
+    FwLive -> by fw_park;
+    -> FwLive by fw_unpark;
+    FwLive: fw_drain;
+    FwLive -> by fw_finish;
+    parks fw_pid;
+    drain fw_abort;
+    outlives;
+}
 var fw_pid: [u64; FW_JOBS];
 var fw_rd: [u64; FW_JOBS];
 var fw_capture: [u64; FW_JOBS];
@@ -37,7 +55,7 @@ fn fw_now() -> u64 {
     return load64(bufaddr(fw_clock)) * 1000 + load64(bufaddr(fw_clock) + 8) / 1000000;
 }
 fn fw_pause(ms: u64) -> u64 { syscall6(7, 0, 0, ms, 0, 0, 0); return 0; }
-fn fw_drain(group: u64) -> u64 {
+fn fw_drain(group: FwLive) -> u64 {
     // Use raw clock here to avoid cleanup recursion on clock failure.
     let it = 0;
     while it < 200 fuel 200 {
@@ -117,11 +135,17 @@ fn fw_base_drain() -> u64 {
     }
     return 1;
 }
-fn fw_finish(s: u64) -> u64 {
-    let pid = fw_pid[s]; if pid == 0 { return 0; }
-    syscall6(62, wsub(0, pid), 9, 0, 0, 0, 0);
-    let status = sys_wait(pid); fw_pid[s] = 0;
-    let drained = fw_drain(pid);
+fn fw_park(s: u64, c: FwLive) -> u64 { fw_pid[s] = c; return 0; }
+fn fw_unpark(s: u64) -> FwLive { let c = fw_pid[s]; fw_pid[s] = 0; return c; }
+// Ends slot s's child c (fw_unpark took it out): kill its group, reap the
+// leader (sys_wait's wait4, retried on EINTR), drain the group.
+fn fw_finish(s: u64, c: FwLive) -> u64 {
+    syscall6(62, wsub(0, c), 9, 0, 0, 0, 0);
+    let st = bufaddr(sys_stb); store64(st, 0); let it = 0;
+    while it < 1048576 && syscall6(SYS_WAIT4, c, st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 { it = it + 1; }
+    let w = load64(st) & 65535; let status = 128 + (w & 127);
+    if (w & 127) == 0 { status = (w >> 8) & 255; }
+    let drained = fw_drain(c);
     if fw_base_active != 0 { if fw_base_drain() != 0 { drained = 1; } }
     sys_close(fw_rd[s]);
     if drained != 0 { fw_cleanup_bad = 1; return 1; } return status;
@@ -135,7 +159,11 @@ fn fw_abort(code: u64) -> u64 {
     }
     if fw_parser_pid != 0 { syscall6(62, fw_parser_pid, 9, 0, 0, 0, 0); sys_wait(fw_parser_pid); fw_parser_pid = 0; }
     s = 0;
-    while s < FW_JOBS fuel FW_JOBS { fw_finish(s); s = s + 1; }
+    while s < FW_JOBS fuel FW_JOBS {
+        let c = fw_unpark(s);
+        if c != 0 { fw_finish(s, c); }
+        s = s + 1;
+    }
     return wf_die(code);
 }
 fn fw_cancel() -> u64 {
@@ -174,6 +202,15 @@ fn fw_exec(exe: u64, av: u64, env: u64) -> u64 {
     }
     return U64_ALL;
 }
+// fork(2) for fw_spawn: 0 in the child. In the parent the child gets its own
+// process group (parent-side setpgid closes the fork/exec race; the child
+// sets it too). A fork error closes the three descriptors and aborts.
+fn fw_fork(fd: u64, rd: u64, wr: u64) -> FwLive {
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) { sys_close(fd); sys_close(rd); sys_close(wr); fw_abort(4); }
+    if pid != 0 { syscall6(109, pid, pid, 0, 0, 0, 0); }
+    return pid;
+}
 fn fw_spawn(s: u64, p: u64, n: u64, env: u64, timeout: u64) -> u64 {
     let fd = syscall6(319, bufaddr(fw_memname), 1, 0, 0, 0, 0);
     if slt(fd, 0) { fw_abort(4); }
@@ -181,18 +218,15 @@ fn fw_spawn(s: u64, p: u64, n: u64, env: u64, timeout: u64) -> u64 {
     // CLOEXEC prevents a later child from retaining another job's pipe.
     if syscall6(293, bufaddr(fw_pipe), 524288, 0, 0, 0, 0) != 0 { sys_close(fd); fw_abort(4); }
     let rd = load64(bufaddr(fw_pipe)) & 4294967295; let wr = load64(bufaddr(fw_pipe)) >> 32;
-    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-    if slt(pid, 0) { sys_close(fd); sys_close(rd); sys_close(wr); fw_abort(4); }
-    if pid == 0 {
+    let c = fw_fork(fd, rd, wr);
+    if c == 0 {
         if syscall6(109, 0, 0, 0, 0, 0, 0) != 0 { rt_fatal(127); }
         if slt(syscall6(33, fd, 0, 0, 0, 0, 0), 0) || slt(syscall6(33, wr, 1, 0, 0, 0, 0), 0) { rt_fatal(127); }
         sys_close(fd); sys_close(rd); sys_close(wr);
         syscall6(14, 2, bufaddr(fw_zero), 0, 8, 0, 0);
         fw_exec(fw_av[0], fw_av, env); rt_fatal(127);
     }
-    // Parent-side setpgid closes the fork/exec race; child also sets it.
-    syscall6(109, pid, pid, 0, 0, 0, 0);
-    sys_close(fd); sys_close(wr); fw_pid[s] = pid; fw_rd[s] = rd;
+    sys_close(fd); sys_close(wr); fw_park(s, c); fw_rd[s] = rd;
     if slt(syscall6(72, rd, 4, 2048, 0, 0, 0), 0) { fw_abort(4); }
     if fw_capture[s] == 0 { fw_abort(4); }
     fw_captured[s] = 0; fw_done[s] = 0; fw_eof[s] = 0; fw_bad[s] = 0;
@@ -251,7 +285,8 @@ fn fw_schedule() -> u64 {
                 }
             }
             if fw_pid[s] != 0 && fw_step(s) != 0 {
-                let b = fw_which[s]; let status = fw_finish(s); if fw_cleanup_bad != 0 { fw_abort(4); } let valid = 0;
+                let b = fw_which[s]; let c = fw_unpark(s); if c == 0 { fw_abort(4); }
+                let status = fw_finish(s, c); if fw_cleanup_bad != 0 { fw_abort(4); } let valid = 0;
                 if status == 0 && fw_bad[s] == 0 { if fw_validate(s, b) == 0 { valid = 1; } }
                 if valid {
                     // All capture mappings were allocated before spawning.
