@@ -49,7 +49,10 @@
 // the RPC, the pool and the glue read it.
 //
 // Blocks live in VT_N slots keyed by digest; slots at or below the tip's
-// number are freed when the tip moves.
+// number are freed when the tip moves. vt_used counts the taken slots: a
+// ring by its @capacity, so the one function that takes a slot must also
+// evict when every slot is taken (#59: a lagging node's table filled with
+// blocks near the network's tip and dropped the blocks it commits next).
 
 const VT_N = 256;
 const VT_EMPTY = 0;
@@ -60,6 +63,7 @@ const VT_NONE = 18446744073709551615;
 const VT_DEPTH = 256;
 
 var vt_ready: u64;
+@capacity(VT_N, evict) var vt_used: u64;   // slots not VT_EMPTY
 var vt_dig: [u8; VT_N * 32];            // VT_N * 32
 var vt_par: [u8; VT_N * 32];            // VT_N * 32
 var vt_raw: [u64; VT_N];
@@ -199,7 +203,8 @@ fn vtx_pl(i: u64) -> u64 {
 }
 
 // Every slot taken: frees the one holding the greatest height when that
-// is above num and returns it, else VT_NONE. A node far behind holds
+// is above num and returns it, else VT_NONE (vt_node_block counts it in
+// vt_used). A node far behind holds
 // blocks near the network's tip (proposals, certificates' blocks) that
 // it cannot commit yet; the blocks it commits next, from its tip up,
 // must still fit. An evicted block is fetched again when it is wanted.
@@ -293,14 +298,26 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
     if vt_have_tip == 1 && num <= vt_tip_num {
         return 0;
     }
-    let s = vt_free_slot();
-    if s >= VT_N {
-        s = vt_evict(num);
+    let s = VT_NONE;
+    if vt_used < VT_N {
+        s = vt_free_slot();
     }
     if s >= VT_N {
-        vt_n_full = wadd(vt_n_full, 1);
+        // every slot taken: the highest block above num makes room
+        s = vt_evict(num);
+        if s >= VT_N {
+            vt_n_full = wadd(vt_n_full, 1);
+            return 0;
+        }
+        if vt_used > 0 {
+            vt_used = vt_used - 1;
+        }
+    }
+    if vt_used >= VT_N {
+        rt_fatal(97);
         return 0;
     }
+    vt_used = vt_used + 1;
     let b = vt_keep_slot(s, bytes, len);
     vt_len[s] = len;
     vt_num[s] = num;
@@ -834,6 +851,9 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     while k < VT_N fuel VT_N {
         if vt_st[k] != VT_EMPTY && vt_num[k] <= vt_tip_num {
             vt_st[k] = VT_EMPTY;
+            if vt_used > 0 {
+                vt_used = vt_used - 1;
+            }
         }
         k = k + 1;
     }
@@ -1067,14 +1087,7 @@ fn vt_rx_load(d32: u64) -> u64 {
         vtx_committed(c);
         i = i + 1;
     }
-    // Free every slot at or below the new tip.
-    let k = 0;
-    while k < VT_N fuel VT_N {
-        if vt_st[k] != VT_EMPTY && vt_num[k] <= vt_tip_num {
-            vt_st[k] = VT_EMPTY;
-        }
-        k = k + 1;
-    }
+    vt_free_below();
     vt_rewind();
     return 0;
 }
