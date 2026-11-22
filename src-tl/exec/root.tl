@@ -20,10 +20,15 @@ fn er_init() -> u64 {
     return 0;
 }
 
-fn er_root(out32: u64) -> u64 {
+// The state root visits every cached account and entry: block-level.
+@grant(cachescan) fn er_root(out32: u64) -> u64 {
     let b = bufaddr(er_b);
     er_sr_begin();
     let c = acct_count();
+    let en = sto_count();
+    if en > SX_MAXS {
+        rt_fatal(99); return 0;
+    }
     let i = 0;
     while i < c && i < SX_MAXA fuel SX_MAXA {
         if acct_live(i) {
@@ -32,7 +37,7 @@ fn er_root(out32: u64) -> u64 {
             keccak256(acct_code(i), acct_code_len(i), wadd(b, 64));
             er_sr_account(wadd(b, 12), acct_nonce(i), wadd(b, 32), wadd(b, 64));
             let e = 0;
-            while e < sx_sn fuel SX_MAXS {
+            while e < en fuel SX_MAXS {
                 let a = sx_ent(e);
                 if sx_ef(e, 0) == i && w_is_zero(a + 40) == 0 {
                     w_to_be(b, 96, a + 8);

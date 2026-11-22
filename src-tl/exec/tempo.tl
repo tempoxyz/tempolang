@@ -878,12 +878,23 @@ fn tp_warm_precompiles(fork: u64) -> u64 {
             tp_pcw_hi = 1;
         }
         tp_pcw_on = 1;
-        let i = 0;
-        while i < sx_n && i < SX_MAXA fuel SX_MAXA {
-            if tp_pcw_is(i) == 1 {
-                sx_warm_acct(i);
+        // the precompiles the cache already holds (tp_pcw_is's addresses
+        // 1..pn and 256), each looked up rather than every cached account
+        // visited per transaction (#214's class)
+        let q = 1;
+        while q <= pn + 1 && q <= 65 fuel 65 {
+            let a = q;
+            if q == pn + 1 {
+                a = 256;
             }
-            i = i + 1;
+            if q <= pn || tp_pcw_hi == 1 {
+                w_set64(pw, a);
+                let s1 = sx_lookup(pw);
+                if s1 != 0 && s1 <= SX_MAXA {
+                    sx_warm_acct(s1 - 1);
+                }
+            }
+            q = q + 1;
         }
         pc_count(f);
         return 0;
@@ -2477,6 +2488,25 @@ fn tp_wb_sort() -> u64 {
     return 0;
 }
 
+// The whole cache's accounts and storage entries, the write-back's visit
+// for a transaction whose dirty lists are off (builds without sx_dl_on) or
+// overflowed (sx_dfull: a CREATE over existing storage, or the first
+// transaction after sx_dl_on): the one whole-cache visit on the
+// per-transaction path (#214); a transaction with its lists halts here.
+@grant(cachescan) fn tp_wb_full_na() -> u64 {
+    if sx_lists == 1 && sx_dfull == 0 {
+        rt_fatal(99); return 0;
+    }
+    return acct_count();
+}
+
+@grant(cachescan) fn tp_wb_full_ns() -> u64 {
+    if sx_lists == 1 && sx_dfull == 0 {
+        rt_fatal(99); return 0;
+    }
+    return sto_count();
+}
+
 fn tp_write_back() -> u64 {
     let lists = 0;
     let ne = 0;
@@ -2487,9 +2517,9 @@ fn tp_write_back() -> u64 {
     if sx_lists == 1 {
         sx_nl_clear();
     }
-    let na = acct_count();
-    if lists == 1 {
-        na = tp_wln;
+    let na = tp_wln;
+    if lists == 0 {
+        na = tp_wb_full_na();
     }
     if na > SX_MAXA || ne > SX_MAXS {
         rt_fatal(99); return 0;      // never: the lists hold distinct accounts and entries
@@ -2506,9 +2536,9 @@ fn tp_write_back() -> u64 {
             return IF_UNAVAILABLE;
         }
     }
-    let nsto = sx_sn;
-    if lists == 1 {
-        nsto = ne;
+    let nsto = ne;
+    if lists == 0 {
+        nsto = tp_wb_full_ns();
     }
     tp_wb_alloc();      // a full scan (lists 0) reads neither list, but passes them
     if tp_wb_run(lists, na, tp_wlg(), nsto, tp_elg(), 0, 1) == IF_UNAVAILABLE {

@@ -214,7 +214,7 @@ var hd_ac: [u64; 512];
     let c = 8 * (wmul(r0 ^ wmul(r1, 0x9E3779B97F4A7C15) ^ r2, 0xC2B2AE3D27D4EB4F) >> 58);
     if c + 7 < 512 && hd_ac[c + 7] == 1 && hd_ac[c] == r0 && hd_ac[c + 1] == r1 && hd_ac[c + 2] == r2 {
         let i = hd_ac[c + 6];
-        if i < acct_count() && i < SX_MAXA {
+        if acct_known(i) && i < SX_MAXA {
             let p = acct_addr(i);
             if load64(p) == hd_ac[c + 3] && load64(p + 8) == hd_ac[c + 4] && load64(p + 16) == hd_ac[c + 5] && load64(p + 24) == 0 {
                 tp_hit_acct(i);

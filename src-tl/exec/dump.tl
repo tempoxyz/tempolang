@@ -876,7 +876,7 @@ fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
 }
 
 // Prints the canonical state dump (accounts and storage) then "end".
-fn dp_dump_state() -> u64 {
+@grant(cachescan) fn dp_dump_state() -> u64 {
     let c = acct_count();
     if c > SX_MAXA { rt_fatal(99); return 0; }
     let nb = 8 * c + 8;

@@ -206,6 +206,11 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
     return r;
 }
 
+// The driver checks the cache's size (cachescan).
+@grant(cachescan) fn tt_acct_count() -> u64 {
+    return acct_count();
+}
+
 @grant(rawstate) fn tn_vectors() -> u64 {
     // (11) EIP-6780: a create tx onto a balance-only address X (balance 7 in
     // the node state) whose initcode selfdestructs to 0xbb (60 bb ff). X is
@@ -380,15 +385,15 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
             sx_slot(wl(0, 0xf1e5f1e5, round, k));
             k = k + 1;
         }
-        if acct_count() > maxn {
-            maxn = acct_count();
+        if tt_acct_count() > maxn {
+            maxn = tt_acct_count();
         }
         sx_tx_end();
         chk(1504, tp_write_back(), IF_OK);
         round = round + 1;
     }
     chk(1505, maxn < 65536, 1);
-    chk(1506, acct_count() < 32768, 1);
+    chk(1506, tt_acct_count() < 32768, 1);
     tp_miss = 1;
     sx_tx_begin();
     let cai2 = sx_slot(ca);

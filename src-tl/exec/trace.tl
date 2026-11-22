@@ -537,11 +537,12 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 // sx_tx_end, before its deletes: every account and slot the transaction
 // loaded (record j is state.tl's account / entry j), with its
 // pre-transaction values.
-fn tr_state_pre() -> u64 {
+// Tracing records the whole cache per transaction (a debug mode).
+@grant(cachescan) fn tr_state_pre() -> u64 {
     tr_na = 0;
     tr_ns = 0;
     let i = 0;
-    let na = sx_n;
+    let na = acct_count();
     while i < na fuel SX_MAXA {
         sx_wcopy(tr_ap(i, 0), sx_addr + 32 * i);
         sx_wcopy(tr_ap(i, 32), sx_bal + 32 * i);
@@ -551,7 +552,7 @@ fn tr_state_pre() -> u64 {
         tr_asw(i, 152 / 8, sx_live[i] | (sx_dead[i] << 1));
         i = i + 1;
     }
-    tr_na = sx_n;
+    tr_na = na;
     // walking the journal back, the earliest entry of each kind wins
     let jn = jr_n;
     let c = 0;
@@ -575,7 +576,7 @@ fn tr_state_pre() -> u64 {
         c = c + 1;
     }
     let e = 0;
-    let sn = sx_sn;
+    let sn = sto_count();
     while e < sn fuel SX_MAXS {
         if e >= TR_MAXS {
             tr_over = 1;

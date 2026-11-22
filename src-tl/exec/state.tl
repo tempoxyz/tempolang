@@ -51,10 +51,10 @@ var sx_dead: [u8; SX_MAXA];
 var sx_touch: [u8; SX_MAXA];
 var sx_cmask: [u8; SX_MAXA];  // created over pre-existing storage this tx (sx_mask_created)
 var sx_gone: [u8; SX_MAXA];   // deleted by sx_tx_end and not yet written back (node_adapter)
-@range(65536) var sx_n: u64;
+@range(65536) priv var sx_n: u64;      // the cache's sizes: acct_count, sto_count (cachescan)
 @range(140737488355328) var sx_sto: u64;
 @range(140737488355328) var sx_shash: u64;
-@range(524288) var sx_sn: u64;
+@range(524288) priv var sx_sn: u64;
 @range(140737488355328) var sx_ts: u64;
 @range(140737488355328) var sx_thash: u64;
 @range(2097152) var sx_tn: u64;
@@ -615,8 +615,27 @@ var sx_rs_cnt: u64;      // 1024 words
     return sx_clen[i];
 }
 
-@total fn acct_count() -> u64 {
+// The cache's sizes (#214: tp_write_back rewrote every cached account after
+// each transaction, 15% of a block). sx_n and sx_sn are private to this
+// file; elsewhere a visit of every cached account or storage entry bounds
+// its loop by acct_count or sto_count, which are @effect(cachescan): only a
+// @grant(cachescan) function reaches them (docs/ARCHITECTURE.md, the
+// cachescan row of the effects table): block-level work (the state root,
+// dumps, zone snapshots and roots), tracing, test drivers, and on the
+// per-transaction path only the write-back's fallback for a transaction
+// whose dirty lists are off or overflowed. A per-transaction path that
+// visits the whole cache again is error 90.
+@effect(cachescan) @total fn acct_count() -> u64 {
     return sx_n;
+}
+
+@effect(cachescan) @total fn sto_count() -> u64 {
+    return sx_sn;
+}
+
+// Whether i is a slot the cache handed out (a check, not a visit).
+@total fn acct_known(i: u64) -> u64 {
+    return i < sx_n;
 }
 
 @total @pre(i < SX_MAXA) fn acct_live(i: u64) -> u64 {

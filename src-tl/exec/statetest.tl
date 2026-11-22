@@ -475,6 +475,11 @@ fn st_expected(state: u64, a: u64) -> u64 {
 
 // Compares the state with the expected post state; prints the FAIL line
 // and returns 1 on the first difference.
+// A state test's comparison counts the live accounts of the whole cache.
+@grant(cachescan) fn st_acct_count() -> u64 {
+    return acct_count();
+}
+
 @grant(rawstate) fn st_compare(state: u64) -> u64 {
     let n = j_len(state);
     if n > ST_ACCTS { rt_fatal(99); return 0; }
@@ -580,7 +585,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
     // Every expected account was found live above, at a distinct index, so
     // n live accounts means none extra: skip the O(live * n) search (it
     // timed out on EEST Osaka eip7825 access lists of ~3900 addresses).
-    let c = acct_count();
+    let c = st_acct_count();
     if c > SX_MAXA { rt_fatal(99); return 0; }
     let live = 0;
     let i = 0;

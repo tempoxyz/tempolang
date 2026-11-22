@@ -508,9 +508,10 @@ fn zv_block_reset() -> u64 {
 
 // Block-start snapshots for the state diff (accounts and storage loaded
 // later in the block snapshot themselves at load, zevm_iface.tl).
-fn zv_snapshot() -> u64 {
+// Block-level: every cached account and entry (cachescan).
+@grant(cachescan) fn zv_snapshot() -> u64 {
     let i = 0;
-    while i < sx_n fuel 65536 {
+    while i < acct_count() fuel 65536 {
         zx_bexist[i] = sx_live[i];
         zx_bnonce[i] = sx_nonce[i];
         w_copy(zx_bbal + 32 * i, sx_bal + 32 * i);
@@ -520,12 +521,12 @@ fn zv_snapshot() -> u64 {
         i = i + 1;
     }
     let e = 0;
-    while e < sx_sn fuel 524288 {
+    while e < sto_count() fuel 524288 {
         w_copy(zx_borig + 32 * e, sx_ent(e) + 40);
         e = e + 1;
     }
-    zv_snap_na = sx_n;
-    zv_snap_ns = sx_sn;
+    zv_snap_na = acct_count();
+    zv_snap_ns = sto_count();
     return 0;
 }
 
@@ -969,7 +970,9 @@ fn zv_dep_log() -> u64 {
 // ---- state diff (WitnessDatabase::state_root input) ----
 
 // 0 unchanged / 1 updated / 2 deleted, for account slot i in the last block.
-fn zevm_acct_changed(i: u64) -> u64 {
+// Visits every cached storage entry for account i: called only from the
+// block-level root below (cachescan).
+@grant(cachescan) fn zevm_acct_changed(i: u64) -> u64 {
     if zx_dummy_i == i + 1 || zx_t403_i == i + 1 {
         return 0;                    // sanitize_state drops the registry's transition
     }
@@ -993,7 +996,7 @@ fn zevm_acct_changed(i: u64) -> u64 {
         return 1;
     }
     let e = 0;
-    while e < sx_sn fuel 524288 {
+    while e < sto_count() fuel 524288 {
         let a = sx_ent(e);
         if load64(a) == i && w_eq(a + 40, zx_borig + 32 * e) == 0 {
             return 1;
@@ -1018,7 +1021,8 @@ fn zevm_slot_changed(e: u64) -> u64 {
 
 // WitnessDatabase::state_root(take_bundle()) for the block just executed,
 // through zone_db's diff API. out32 gets the root. Returns 0, or 1 after spf_fail.
-fn zst_state_root(out32: u64) -> u64 {
+// Block-level: the zone's state root over the whole cache (cachescan).
+@grant(cachescan) fn zst_state_root(out32: u64) -> u64 {
     zdb_diff_begin();
     let a20 = zv_tw(9);
     let bal = zv_tw(10);
@@ -1026,7 +1030,7 @@ fn zst_state_root(out32: u64) -> u64 {
     let key = zv_tw(12);
     let val = zv_tw(13);
     let i = 0;
-    while i < sx_n fuel 65536 {
+    while i < acct_count() fuel 65536 {
         let c = zevm_acct_changed(i);
         if c != 0 {
             w_to_be(a20, 0, acct_addr(i));
@@ -1038,7 +1042,7 @@ fn zst_state_root(out32: u64) -> u64 {
             }
             zdb_diff_account(a20 + 12, exists, sx_nonce[i], bal, ch, sx_gone[i]);
             let e = 0;
-            while e < sx_sn fuel 524288 {
+            while e < sto_count() fuel 524288 {
                 let a = sx_ent(e);
                 if load64(a) == i && zevm_slot_changed(e) {
                     w_to_be(key, 0, a + 8);
