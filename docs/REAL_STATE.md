@@ -97,3 +97,81 @@ less memory and writing, but the disk node is 3.7x behind Rust under cold
 load at 10 GiB, and reads 5.9x the bytes per transaction. Make it the default
 once the disk read path closes that gap; until then `TL_DATADIR_V1=1` stays
 opt-in.
+
+## Kv page pool and one root per block (2026-11-22)
+
+Change: `node/state_disk.tl`'s engine RAM budget 512 -> 4096 MiB (kv's page
+pool 256 MiB -> 2 GiB, its dirty budget 32,768 -> 262,144 pages), and the
+root reuse: `sdk_final` commits the batch `st_persist_root` already staged
+and rooted when every input `sdk_stage` reads is byte for byte what it was
+then (`sdk_pack`: the lists and the listed records' fields), instead of
+staging again and recomputing the same root. Thread:
+https://pyramid.tehq.net/threads/181ecf07-b6a2-4148-b015-7c8011a9efd8
+
+Where the time went before it (main 95e989cd, profiled cold run: perf record
+on cores 0-7, syscall tracepoints, the node's P and F lines):
+
+- The validator thread was on CPU 79% of a 60 s cold window, not waiting
+  (the 73 s "node CPU" above undercounts). In that window it made 587k
+  4 KiB preads (2.4 GB, mostly page-cache hits, 15 s), wrote 6.2 GB
+  (1.0M pwrites) and ran 641 fdatasyncs (7.1 s).
+- A block of ~900 transactions cycled in ~1,460 ms: the cadence wait
+  ~540 ms, execution ~150, state root ~115, then the commit at
+  finalization (F - P) ~630 ms, followed by two near-empty blocks. The
+  commit checkpointed every block (the 256 MiB pool is smaller than one
+  block's dirty pages plus the tree's internal pages, ~120 MB of
+  copy-on-write pages per block) and recomputed the root the build had
+  just computed (eng_compute, ~8% of the thread).
+- RPC admission waits for the validator thread (txgen keeps 500 requests
+  in flight), so every busy millisecond of build or commit is lost
+  intake: in a cold run ~11k of ~60k sent transactions expired
+  (expiring nonces) before a block took them.
+
+Measured (dev-georgios, 10 GiB dump, CPUS=0-7, MEM_CAP=24G, COLD=1,
+TL_DATADIR_V1=1, N=3 per arm, arms interleaved in one session with the
+order rotated per round; medians [min-max]):
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 | Warm p99 | Load avg at start |
+|---|---|---|---|---|---|
+| main 95e989cd | 600 [521-612] | 700 [622-720] | 551 / 1,192 ms | 1,120 ms | 2.2, 2.3, 6.4 |
+| pool only | 569 [562-750] | 847 [832-857] | 501 / 1,906 ms | 1,985 ms | 8.6, 9.4, 7.2 |
+| root reuse only | 493 [471-660] | 758 [710-790] | 537 / 1,114 ms | 984 ms | 9.8, 9.1, 7.3 |
+| **both (this change)** | **783 [619-823]** | **892 [869-926]** | 486 / 1,674 ms | 1,713 ms | 10.3, 9.4, 4.4 |
+
+- Both vs main, paired by round: cold +98 / +182 / +211 tx/s (mean +164,
+  95% interval [18, 310]), warm +270 / +206 / +169 (mean +215, [88, 342]).
+  Against the 2026-11-21 baseline (615 / 720): cold +27%, warm +24%.
+  Rust tempo's 2,246 cold is still 2.9x away.
+- Blocks with transactions (P and F lines, medians over the runs): main
+  ~900 transactions, execution 144-156 ms, root 110-117 ms, commit 600-794
+  ms, cadence wait ~540 ms; both: ~530 transactions, execution 75-81 ms,
+  root 56-61 ms, commit 118-177 ms, wait ~410 ms. The commit falls 4x and
+  blocks come every cadence instead of one full block in three.
+- p99 block time rises (cold 1,192 -> 1,674 ms): a checkpoint now writes
+  up to 262,144 dirty pages at once, every few blocks, instead of a
+  smaller one every block.
+- Import and datadir are unchanged (this change is the node's read and
+  commit path only): one import this session took 832 s and left a
+  33.9 GB datadir (main).
+- Disk read per transaction is not comparable this session: md3 was
+  shared with other jobs reading up to 3.5 GB/s (100% busy), and
+  load.sh counts the whole device (medians: main 58.5 KB cold, both
+  42.9 KB; minima 51.8 / 41.0 KB).
+- In-memory numbers: `state_disk.tl` is linked only into STATE_FILES=disk
+  builds; the STATE_FILES=full validator and follower built with and
+  without this change are byte-identical (sha256), so landed tx/s and
+  replay Mgas/s cannot move.
+- Correctness: a check build that recomputed the root next to every reuse
+  matched all 408 reused commits of a full cold + warm run;
+  tests/node/state_disk/run.sh (disk vs full, restart) passes.
+
+txgen needs `UV_OFFLINE=1` on dev-georgios now: its spec reader resolves yq's
+dependencies through uv, and the newest argcomplete is blocked by the
+package policy (the load then fails with txgen exit 1).
+
+Next (ranked): intake, since admission waits for the validator thread
+(answer or admit RPC requests while a build or commit runs, so fewer
+transactions expire); the commit off the critical path (a forked writer,
+or the checkpoint's writes and fsyncs overlapped with the next block);
+fewer Preimages puts (a stored record already has its preimage); the
+build's root (~60 ms per block, trie paths cached across blocks).

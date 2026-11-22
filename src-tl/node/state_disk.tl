@@ -56,7 +56,10 @@
 const SDK_LCAP = 4194304;           // listed accounts / slots between commits
 const SDK_CCAP = 65536;             // new code entries between commits
 const SDK_CODE_CAP = 16777216;      // one code read
-const SDK_RAM_MIB = 512;            // the engine's kv page pool
+const SDK_RAM_MIB = 4096;           // the engine's RAM budget: kv's page pool
+                                    // is half of it (2 GiB, 524,288 pages),
+                                    // its dirty budget half the pool
+const SDK_SNAP = 67108864;          // a packed snapshot of sdk_stage's inputs
 const SB_E_STORE = 13;            // as node/store_load.tl: the store does not open
 
 var sdk_ready: u64;
@@ -75,6 +78,20 @@ var sdk_ms_open: u64;
 var sdk_commits: u64;
 var sdk_ts: u64;
 var sdk_meta: u64;
+// The root reuse: st_persist_root stages every listed record and roots that
+// batch (eng caches the root and its trie nodes); sdk_final commits the
+// state as it stands. When every input sdk_stage reads is byte for byte
+// what it was when the batch was rooted (same lists, same values), staging
+// again would build the same batch and the same root, so sdk_final commits
+// the rooted batch as it is. sdk_snap holds those inputs packed
+// (sdk_pack) as rooted, sdk_snapn their length (0: none, stage again);
+// sdk_cmp is sdk_final's packing to compare against.
+var sdk_snap: u64;
+var sdk_cmp: u64;
+var sdk_snapn: u64;
+var sdk_snapa: u64;
+var sdk_snaps: u64;
+var sdk_reused: u64;
 
 fn sdk_ms() -> u64 {
     syscall6(228, 1, sdk_ts, 0, 0, 0, 0);
@@ -94,6 +111,8 @@ fn sdk_ms() -> u64 {
     sdk_ts = sdk_buf + 1216;
     sdk_meta = sdk_buf + 2048;
     sdk_cbuf = mmap(SDK_CODE_CAP);
+    sdk_snap = mmap(SDK_SNAP);
+    sdk_cmp = mmap(SDK_SNAP);
     sdk_ready = 1;
     return 0;
 }
@@ -240,6 +259,46 @@ var sdk_m_rc: [u8; 28] = "state_disk: engine call    ";
     return 0;
 }
 
+// Every input sdk_stage reads, packed in list order at dst (SDK_SNAP
+// bytes): per listed account its EXISTS, NONCE, BAL, CH, CC (112 bytes)
+// and DSL, PRE; per listed slot its value and its account's EXISTS and DSL.
+// Its length, or 0 when nothing is listed, it does not fit, or an account
+// is destroyed (sdk_stage then also reads that account's slot list).
+fn sdk_pack(dst: u64) -> u64 {
+    let n = 128 * sdk_lan + 48 * sdk_lsn;
+    if n == 0 || n > SDK_SNAP {
+        return 0;
+    }
+    let o = 0;
+    let i = 0;
+    while i < sdk_lan fuel SDK_LCAP {
+        let a = load64(sdk_la + 8 * i);
+        if load64(a + ST_A_DSL) != 0 {
+            return 0;
+        }
+        let w = 0;
+        while w < 112 fuel 14 {
+            store64(dst + o + w, load64(a + ST_A_EXISTS + w));
+            w = w + 8;
+        }
+        store64(dst + o + 112, load64(a + ST_A_DSL));
+        store64(dst + o + 120, load64(a + ST_A_PRE));
+        o = o + 128;
+        i = i + 1;
+    }
+    i = 0;
+    while i < sdk_lsn fuel SDK_LCAP {
+        let s = load64(sdk_ls + 8 * i);
+        let a = load64(s + ST_S_ACCT);
+        st_cp32(dst + o, s + ST_S_VAL);
+        store64(dst + o + 32, load64(a + ST_A_EXISTS));
+        store64(dst + o + 40, load64(a + ST_A_DSL));
+        o = o + 48;
+        i = i + 1;
+    }
+    return n;
+}
+
 // Every listed record at its current value, over the last commit.
 fn sdk_stage() -> u64 {
     eng_abort();
@@ -282,12 +341,16 @@ fn sdk_stage() -> u64 {
 // state.tl's persisted-mode root: the tables' state as they stand.
 fn st_persist_root(out32: u64) -> u64 {
     sdk_init();
+    sdk_snapn = 0;
     if sdk_lan == 0 && sdk_lsn == 0 {
         eng_root(out32);
         return 0;
     }
     sdk_stage();
     sdk_rc2(eng_root_pending(out32), 4);
+    sdk_snapn = sdk_pack(sdk_snap);
+    sdk_snapa = sdk_lan;
+    sdk_snaps = sdk_lsn;
     return 0;
 }
 
@@ -306,7 +369,18 @@ fn sdk_final(block: u64) -> u64 {
     if sdk_lan == 0 && sdk_lsn == 0 && sdk_lcn == 0 {
         return 0;
     }
-    sdk_stage();
+    let same = 0;
+    if sdk_snapn != 0 && sdk_snapa == sdk_lan && sdk_snaps == sdk_lsn {
+        if sdk_pack(sdk_cmp) == sdk_snapn && mem_eq(sdk_snap, sdk_cmp, sdk_snapn) == 1 {
+            same = 1;
+        }
+    }
+    sdk_snapn = 0;
+    if same == 0 {
+        sdk_stage();
+    } else {
+        sdk_reused = sdk_reused + 1;
+    }
     let i = 0;
     while i < sdk_lcn fuel SDK_CCAP {
         let e = load64(sdk_lc + 8 * i);
