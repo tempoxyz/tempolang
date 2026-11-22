@@ -19,7 +19,8 @@
 // Last line: eng_dst ... violations=N; exit 0 iff N == 0. CANARY sets
 // eng_canary (1: del_account skips the storage wipe, 2: a re-created
 // account's storage root keeps the stale storage; 3, crash mode: kv's
-// commit skips its fsync): the DST must fail.
+// commit skips its fsync; 8: a new slot of a stored account gets no
+// preimage): the DST must fail.
 
 const ED_NA = 12;
 const ED_NSD = 20;

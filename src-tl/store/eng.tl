@@ -217,7 +217,7 @@ const S_ENC = 128;
 var eng_ready: u64;
 var eng_isopen: u64;
 var eng_bulk: u64;
-var eng_canary: u64;     // 1: skip td_wipe on delete; 2: storage root of a deleted-then-recreated account over the stale storage; 4: an import keeps the smaller of equal keys
+var eng_canary: u64;     // 1: skip td_wipe on delete; 2: storage root of a deleted-then-recreated account over the stale storage; 4: an import keeps the smaller of equal keys; 8: a new slot of a stored account gets no preimage
 var eng_cfg_disk: u64;
 var eng_cfg_log: u64;
 var eng_accts: u64;
@@ -1563,6 +1563,7 @@ fn eng_stage_recs(layer: u64) -> u64 {
     }
     let b = eng_bufp();
     let k = b + 3072;
+    let vb = eng_sub(b, ENG_BUFN, 4096, KV_VMAX);
     i = 0;
     while i < eng_na fuel ENG_FUEL {
         let ac = eng_ae(i);
@@ -1571,7 +1572,14 @@ fn eng_stage_recs(layer: u64) -> u64 {
         } else {
             let rl = eng_arec(ac, b + 256);
             eng_kv_put(1, ac + A_HK, 32, b + 256, rl);
-            eng_kv_put(7, ac + A_HK, 32, ac + A_ADDR, 20);
+            // A preimage is keccak(x) -> x, put with every account and slot
+            // record and never deleted: a record stored before this batch
+            // (A_WAS, or the slot's table-2 entry in the view this batch
+            // stages over) already has it, so putting it again would write
+            // the same bytes and only dirty a Preimages leaf.
+            if load64(ac + A_WAS) == 0 {
+                eng_kv_put(7, ac + A_HK, 32, ac + A_ADDR, 20);
+            }
             eng_cp(k, ac + A_HK, 32);
             let j = load64(ac + A_HEAD);
             let cnt = 0;
@@ -1581,8 +1589,19 @@ fn eng_stage_recs(layer: u64) -> u64 {
                 if load64(s + S_VLEN) == 0 {
                     eng_kv_del(2, k, 64);
                 } else {
+                    let had = 0;
+                    if load64(ac + A_WAS) == 1 {
+                        had = eng_vget(2, k, 64, vb);
+                        if eng_canary == 8 {
+                            // canary: every slot of a stored account taken
+                            // for stored, so a new slot gets no preimage
+                            had = 1;
+                        }
+                    }
                     eng_kv_put(2, k, 64, s + S_VAL, 32);
-                    eng_kv_put(7, s + S_HS, 32, s + S_RAW, 32);
+                    if had == 0 {
+                        eng_kv_put(7, s + S_HS, 32, s + S_RAW, 32);
+                    }
                 }
                 j = load64(s + S_NEXT);
                 cnt = cnt + 1;

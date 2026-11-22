@@ -175,3 +175,38 @@ transactions expire); the commit off the critical path (a forked writer,
 or the checkpoint's writes and fsyncs overlapped with the next block);
 fewer Preimages puts (a stored record already has its preimage); the
 build's root (~60 ms per block, trie paths cached across blocks).
+
+## No Preimages put for a record already stored (2026-11-22)
+
+Change: `store/eng.tl`'s eng_stage_recs puts the Preimages entry
+(keccak(x) -> x) of an account only when it was not stored before the
+batch (A_WAS 0), and of a slot only when its table-2 entry was not in the
+view the batch stages over. A preimage is written with every record and
+never deleted, so a stored record already has it: the skipped puts wrote
+the same bytes and dirtied a random Preimages leaf each (about 3 of the 5
+slots a TIP-20 transfer writes are balances that already exist). eng_dst's
+canary 8 (a new slot of a stored account left without its preimage) shows
+the DST catches a missing one: slot iteration reads raw keys from
+Preimages, as `db state` does.
+
+Measured on main add25d71 vs this change (dev-georgios, same method, N=5
+per arm interleaved, order rotated; the node's own bytes from
+/proc/<pid>/io, sampled every 2 s, over each phase):
+
+| Arm | Cold tx/s | Warm tx/s | Cold p50 / p99 | Node read/tx cold / warm | Node write/tx cold / warm |
+|---|---|---|---|---|---|
+| main add25d71 | 698 [438-735] | 843 [583-882] | 498 / 3,238 ms | 26.4-38.4 / 7.5-9.7 KB | 68-85 / 63-83 KB |
+| **this change** | **791 [510-807]** | **857 [823-906]** | 484 / 2,767 ms | 20.3-28.9 / 3.9-4.7 KB | 65-70 / 63-74 KB |
+
+- Cold, paired by round: +73 / +72 / +75 / +272 / +81 tx/s (mean +115, 95%
+  interval [5, 224]). Warm: +7 / +281 / +61 / -20 / -26 (interval
+  includes zero: no warm claim).
+- Warm reads per transaction halve (7.5-9.7 -> 3.9-4.7 KB), as the
+  read-path study predicted for the Nonce precompile's random Preimages
+  leaves.
+- Host load averages at run start were 2.5-49 (other jobs; md3 shared):
+  main 9.0, 9.0, 39.8, 49.0, 9.6; this change 2.5, 8.1, 10.7, 9.4, 10.1.
+  p99 this session is ~3 s for both arms, against 1.7 s for main in the
+  quieter session above: p99 tracks the host as much as the node.
+- Import is unchanged (the bulk loader does not stage records); the
+  STATE_FILES=full validator and follower do not link eng.tl.

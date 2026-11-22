@@ -36,7 +36,9 @@
 #     4 an import keeps the smaller of duplicate keys, 5 kv's bulk build
 #     drops each table's last partial leaf page, 6 a layer view reads
 #     through the layers' deletes (a stage_end over the layer below ignores
-#     its deletes), 7 a layer view ignores del_account wipe markers
+#     its deletes), 7 a layer view ignores del_account wipe markers, 8 a
+#     new slot of a stored account gets no preimage (eng_stage_recs puts a
+#     preimage only for records not stored before: iteration's raw keys)
 #   eng_open_bench: reopens that file twice to the same root and refuses a
 #   missing one (the storage scorecard's eng.tl startup).
 #   eng_bench: a 50k-entry bulk import into a real file (filedisk +
@@ -73,7 +75,7 @@ for m in "o 1 128" "p 1"; do
     echo "$out" | tail -n 2
     [ $rc -eq 0 ] || { echo "eng_dst FAIL $m rc=$rc"; fail=1; }
 done
-for c in "d 1 60 1" "d 1 60 2" "d 2 60 2" "c 1 20 3" "b 1 4" "b 2 5" "l 1 60 6" "l 1 60 7" "k 1 20 6"; do
+for c in "d 1 60 1" "d 1 60 2" "d 2 60 2" "c 1 20 3" "b 1 4" "b 2 5" "l 1 60 6" "l 1 60 7" "k 1 20 6" "d 1 60 8" "d 2 60 8"; do
     out=$(run "$T/eng_dst" $c 2>&1); rc=$?
     m=$(num violations "$(echo "$out" | tail -n 1)")
     if [ $rc -eq 0 ] && [ "${m:-0}" = 0 ]; then echo "eng_dst FAIL canary '$c' not caught"; fail=1; else echo "eng_dst canary '$c' caught: rc=$rc violations=${m:-none}"; fi
