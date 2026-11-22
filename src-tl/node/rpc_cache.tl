@@ -197,10 +197,51 @@ var rjc_fills: u64;
     return 0;
 }
 
+// n bytes from offset o of the scratch table (halts outside it).
+@total @span(return, n) fn rjc_tabsl(o: u64, n: u64) -> u64 {
+    if rjc_tab != 0 {
+        return mem_sl(rjc_tab, RJC_TABB, o, n);
+    }
+    rt_fatal(99);
+    return mem_sl(bufaddr(rs_halt), 128, 0, n);
+}
+
+// Cell i (a byte offset) of rjc_at (w 0), rjc_len (1) or rjc_off (2).
+@total @span(return, 8) fn rjc_ix(w: u64, i: u64) -> u64 {
+    if w == 0 && rjc_at != 0 {
+        return mem_sl(rjc_at, RJC_IDXB, i, 8);
+    }
+    if w == 1 && rjc_len != 0 {
+        return mem_sl(rjc_len, RJC_IDXB, i, 8);
+    }
+    if w == 2 && rjc_off != 0 {
+        return mem_sl(rjc_off, RJC_IDXB, i, 8);
+    }
+    rt_fatal(99);
+    return mem_sl(bufaddr(rs_halt), 128, 0, 8);
+}
+
+// The bloom bits of the filter's address i < 14.
+@total @span(return, 256) fn rjc_fbits(i: u64) -> u64 {
+    if rjc_fb != 0 && i < 14 {
+        return mem_sl(rjc_fb, RJC_FBB, i * 256, 256);
+    }
+    rt_fatal(99);
+    return mem_sl(bufaddr(rs_halt), 128, 0, 256);
+}
+
 // Writes part `part` of slot s with the response writer after its current
 // output, copies it into the ring and takes the output back: 1 when held.
 // The block is decoded here (the caller holds no pool mark).
 fn rjc_fill(s: u64, part: u64) -> u64 {
+    if rjc_tab == 0 || rjc_meta == 0 || rjc_at == 0 || rjc_len == 0 || rjc_off == 0 || rs_bloom == 0 || rj == 0 {
+        return 0;
+    }
+    if s >= RS_SLOTS || part >= RJC_PARTS {
+        return 0;
+    }
+    // the writer's output only grows from n0: tp_sub (exec/tempo.tl) halts
+    // on a difference that would wrap
     let n0 = rj_n;
     let need0 = rj_need;
     let ak0 = rj_afterkey;
@@ -223,15 +264,16 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
         let ntx = load64(rpc_hdr() + 8);
         let li = 0;
         let k = 0;
-        while k < ntx && k < RJC_TABN fuel IMP_MAX_TX {
+        while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
             let b = rj_n;
             rpc_receipt_json(k, li);
             if k > 0 {
-                b = b + 1;
+                b = wadd(b, 1);
             }
-            store64(rjc_tab + k * 16, b - n0);
-            store64(rjc_tab + k * 16 + 8, rj_n - b);
-            li = li + rpc_logs_of(k);
+            let ke = rjc_tabsl(k * 16, 16);
+            store64(ke, tp_sub(b, n0));
+            store64(ke + 8, tp_sub(rj_n, b));
+            li = wadd(li, rpc_logs_of(k));
             k = k + 1;
         }
         if ntx > RJC_TABN {
@@ -239,6 +281,10 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
         }
         cnt = ntx;
     } else {
+        if rs_bloom == 0 {
+            rt_fatal(99);               // never: rjc_fill's first test
+            return 0;
+        }
         let i = 0;
         while i < 256 fuel 256 {
             store8(rs_bloom + i, 0);
@@ -246,7 +292,7 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
         }
         let ntx = load64(rpc_hdr() + 8);
         let k = 0;
-        while k < ntx && over == 0 fuel IMP_MAX_TX {
+        while k < ntx && k < IMP_MAX_TX && over == 0 fuel IMP_MAX_TX {
             let nl = rpc_logs_of(k);
             let q = rpc_lg;
             let qe = rpc_lg_end;
@@ -262,10 +308,11 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
                 let b = rj_n;
                 rpc_log_json(q, qe, k, cnt);
                 if cnt > 0 {
-                    b = b + 1;
+                    b = wadd(b, 1);
                 }
-                store64(rjc_tab + cnt * RJC_LENT, b - n0);
-                store64(rjc_tab + cnt * RJC_LENT + 8, rj_n - b);
+                let ce = rjc_tabsl(cnt * RJC_LENT, RJC_LENT);
+                store64(ce, tp_sub(b, n0));
+                store64(ce + 8, tp_sub(rj_n, b));
                 q = next;
                 j = j + 1;
                 cnt = cnt + 1;
@@ -274,15 +321,17 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
             let ln = load64(e + 120);
             if ln > 0 {
                 let lp = rs_at(s, load64(e + 112), ln);
-                imp_logs_bloom(rs_bloom, lp, ln);
+                if rs_bloom != 0 {
+                    imp_logs_bloom(rs_bloom, lp, ln);
+                }
             }
             k = k + 1;
         }
     }
     rs_pool_release();
-    let jn = rj_n - n0;
+    let jn = tp_sub(rj_n, n0);
     let r = 0;
-    if rj_full == 0 && over == 0 && rjc_meta_n <= RJC_METAN {
+    if rj_full == 0 && over == 0 && rjc_meta_n <= RJC_METAN && cnt <= RJC_TABN && jn <= RJ_CAP && n0 <= RJ_CAP - jn {
         let tabn = 0;
         if part == RJC_RCPT {
             tabn = cnt * 16;
@@ -295,30 +344,30 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
         if total < RJC_CAP / 4 {
             let a = rjc_alloc(total);
             let p = rjc_span(a % RJC_CAP, 0, total);
-            mem_copy(p, rj + n0, jn);
-            let t = p + ja;
+            mem_copy(p, mem_sl(rj_mem(), RJ_CAP, n0, jn), jn);
             if part == RJC_RCPT {
-                mem_copy(t, rjc_tab, cnt * 16);
+                mem_copy(mem_sl(p, total, ja, tabn), rjc_tab, cnt * 16);
             }
             if part == RJC_LOGS {
-                store64(t, cnt);
-                store64(t + 8, 0);
-                mem_copy(t + 16, rs_bloom, 256);
                 let mb = RJC_LHDR + cnt * RJC_LENT;
+                let h = mem_sl(p, total, ja, RJC_LHDR);
+                store64(h, cnt);
+                store64(h + 8, 0);
+                mem_copy(h + 16, rs_bloom, 256);
                 let i2 = 0;
                 while i2 < cnt fuel RJC_TABN {
-                    let en = rjc_tab + i2 * RJC_LENT;
-                    store64(en + 16, load64(en + 16) + mb);
+                    let en = rjc_tabsl(i2 * RJC_LENT, RJC_LENT);
+                    store64(en + 16, wadd(load64(en + 16), mb));
                     i2 = i2 + 1;
                 }
-                mem_copy(t + RJC_LHDR, rjc_tab, cnt * RJC_LENT);
-                mem_copy(t + mb, rjc_meta, rjc_meta_n);
+                mem_copy(mem_sl(p, total, ja + RJC_LHDR, cnt * RJC_LENT), rjc_tab, cnt * RJC_LENT);
+                mem_copy(mem_sl(p, total, ja + mb, rjc_meta_n), rjc_meta, rjc_meta_n);
             }
             let i = (s * RJC_PARTS + part) * 8;
-            store64(rjc_at + i, a + 1);
-            store64(rjc_len + i, jn);
-            store64(rjc_off + i, ja);
-            rjc_fills = rjc_fills + 1;
+            store64(rjc_ix(0, i), wadd(a, 1));
+            store64(rjc_ix(1, i), jn);
+            store64(rjc_ix(2, i), ja);
+            rjc_fills = wadd(rjc_fills, 1);
             r = 1;
         }
     }
@@ -349,6 +398,16 @@ fn rjc_get(s: u64, part: u64) -> u64 {
     return rjc_ptr(s, part);
 }
 
+// Writes the n bytes at offset o of the part at ring offset b - 1 (rjc_ptr's
+// value b) into the response: 1, or 0 when n is past a response.
+fn rjc_emit(b: u64, o: u64, n: u64) -> u64 {
+    if b == 0 || n > RJ_CAP {
+        return 0;
+    }
+    rj_json(rjc_span(b - 1, o, n), n);
+    return 1;
+}
+
 // eth_getBlockBy*'s object (full 0 or 1): 1 when answered.
 fn rjc_block(s: u64, full: u64) -> u64 {
     let b = rjc_get(s, full);
@@ -356,6 +415,9 @@ fn rjc_block(s: u64, full: u64) -> u64 {
         return 0;
     }
     let n = rjc_n(s, full);
+    if n > RJ_CAP {
+        return 0;
+    }
     rj_json(rjc_span(b - 1, 0, n), n);
     return 1;
 }
@@ -369,8 +431,15 @@ fn rjc_receipt(s: u64, k: u64) -> u64 {
     if b == 0 {
         return 0;
     }
-    let t = rjc_span(b - 1, rjc_arr(s, RJC_RCPT) + k * 16, 16);
+    let ao = rjc_arr(s, RJC_RCPT);
+    if k >= RJC_TABN || ao > RJC_CAP {
+        return 0;
+    }
+    let t = rjc_span(b - 1, ao + k * 16, 16);
     let n = load64(t + 8);
+    if n > RJ_CAP {
+        return 0;
+    }
     rj_json(rjc_span(b - 1, load64(t), n), n);
     return 1;
 }
@@ -381,8 +450,11 @@ fn rjc_receipts(s: u64) -> u64 {
     if b == 0 {
         return 0;
     }
-    rj_arr();
     let n = rjc_n(s, RJC_RCPT);
+    if n > RJ_CAP {
+        return 0;
+    }
+    rj_arr();
     if n > 0 {
         rj_json(rjc_span(b - 1, 0, n), n);
     }
@@ -391,40 +463,44 @@ fn rjc_receipts(s: u64) -> u64 {
 }
 
 // Whether every bit of bits (256 bytes) is set in bloom.
-@total @span(bloom, 263, bits, 263) fn rjc_has(bloom: u64, bits: u64) -> u64 {
-    let i = 0;
-    while i < 256 fuel 32 {
+@total @span(bloom, 256, bits, 256) fn rjc_has(bloom: u64, bits: u64) -> u64 {
+    let k = 0;
+    while k < 32 fuel 32 {
+        let i = k * 8;
         if (load64(bloom + i) & load64(bits + i)) != load64(bits + i) {
             return 0;
         }
-        i = i + 8;
+        k = k + 1;
     }
     return 1;
 }
 
 // Whether a block with this bloom may hold a log of the filter's
 // addresses (any block when it names none or more than 14).
-fn rjc_bloom_may(bloom: u64) -> u64 {
-    if rpc_fa_n == 0 || rpc_fa_n > 14 {
+@span(bloom, 256) fn rjc_bloom_may(bloom: u64) -> u64 {
+    let fan = rpc_fa_n;
+    if fan == 0 || fan > 14 || rjc_fb == 0 || rpc_fa == 0 {
         return 1;
     }
     if rjc_fb_ok == 0 {
         let i = 0;
-        while i < rpc_fa_n fuel 14 {
-            let d = rjc_fb + i * 256;
+        while i < fan fuel 14 {
+            let d = rjc_fbits(i);
             let j = 0;
             while j < 256 fuel 256 {
                 store8(d + j, 0);
                 j = j + 1;
             }
-            imp_bloom_add(d, rpc_fa + i * 20, 20);
+            if rpc_fa != 0 {
+                imp_bloom_add(d, mem_sl(rpc_fa, RPC_FAB, i * 20, 20), 20);
+            }
             i = i + 1;
         }
         rjc_fb_ok = 1;
     }
     let i = 0;
-    while i < rpc_fa_n fuel 14 {
-        if rjc_has(bloom, rjc_fb + i * 256) == 1 {
+    while i < fan fuel 14 {
+        if rjc_has(bloom, rjc_fbits(i)) == 1 {
             return 1;
         }
         i = i + 1;
@@ -498,11 +574,15 @@ fn rjc_logs(s: u64) -> u64 {
         return 0;
     }
     let ao = rjc_arr(s, RJC_LOGS);
-    if ao > RJC_CAP - b {
+    if b > RJC_CAP {
+        return 0;
+    }
+    let room = RJC_CAP - b;
+    if ao > room {
         return 0;
     }
     // the array runs to the part's end, inside the ring's last tn bytes
-    let tn = RJC_CAP - (b - 1) - ao;
+    let tn = room - ao + 1;
     if tn < RJC_LHDR {
         return 0;
     }
@@ -524,10 +604,15 @@ fn rjc_logs(s: u64) -> u64 {
     }
     if any == 1 {
         let n = rjc_n(s, RJC_LOGS);
-        rj_json(rjc_span(b - 1, 0, n), n);
-        return 1;
+        if n > RJ_CAP {
+            return 0;
+        }
+        return rjc_emit(b, 0, n);
     }
-    if rjc_bloom_may(t + 16) == 0 {
+    if cnt > RJC_TABN {
+        return 0;
+    }
+    if rjc_bloom_may(mem_sl(t, tn, 16, 256)) == 0 {
         return 1;
     }
     let i = 0;
@@ -535,7 +620,10 @@ fn rjc_logs(s: u64) -> u64 {
         if rjc_log_match(t, tn, i) == 1 {
             let ent = mem_sl(t, tn, RJC_LHDR + i * RJC_LENT, RJC_LENT);
             let n = load64(ent + 8);
-            rj_json(rjc_span(b - 1, load64(ent), n), n);
+            if n > RJ_CAP {
+                return 0;
+            }
+            rjc_emit(b, load64(ent), n);
         }
         i = i + 1;
     }
@@ -566,7 +654,7 @@ fn rjc_warm() -> u64 {
             }
             part = part + 1;
         }
-        if did == 1 && n > 0 && rjc_now() - t0 > RJC_WARM_NS {
+        if did == 1 && n > 0 && wsub(rjc_now(), t0) > RJC_WARM_NS {
             break;
         }
         if b == 0 {
@@ -577,4 +665,3 @@ fn rjc_warm() -> u64 {
     }
     return 0;
 }
-@legacy;

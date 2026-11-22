@@ -544,7 +544,11 @@ var rpc_root: u64;          // pool slot of the decoded block being written
 }
 
 // "to" of tx slot t into out20: 1 when it has one, 0 for a create.
-fn rpc_tx_to(t: u64, out20: u64) -> u64 {
+@total fn rpc_tx_to(t: u64, out20: u64) -> u64 {
+    if t >= POOL {
+        rt_fatal(99);                   // never: t is a pool index (rpc_tx_slot)
+        return 0;
+    }
     let ty = TxType(po[t]);
     let s = pv[t];
     let f = 99;
@@ -552,15 +556,28 @@ fn rpc_tx_to(t: u64, out20: u64) -> u64 {
     if ty == TxType.Eip2930 { f = 4; }
     if ty == TxType.Eip1559 || ty == TxType.Eip7702 { f = 5; }
     if ty == TxType.Eip7702 {
-        mem_copy(out20, po[fld(s, 5)], 20);
+        let ta = fld(s, 5);
+        if ta >= POOL {
+            rt_fatal(99);               // never: fld gives a pool index
+            return 0;
+        }
+        mem_copy(out20, po[ta], 20);
         return 1;
     }
     if ty == TxType.Tempo {
         let calls = fld(s, 4);
+        if calls >= POOL {
+            rt_fatal(99);
+            return 0;
+        }
         if pl[calls] == 0 {
             return 0;
         }
         f = fld(pv[calls], 0);
+        if f >= POOL {
+            rt_fatal(99);
+            return 0;
+        }
         if pp[f] == 0 {
             return 0;
         }
@@ -568,6 +585,10 @@ fn rpc_tx_to(t: u64, out20: u64) -> u64 {
         return 1;
     }
     let tf = fld(s, f);
+    if tf >= POOL {
+        rt_fatal(99);
+        return 0;
+    }
     if pp[tf] == 0 {
         return 0;
     }
@@ -679,9 +700,17 @@ fn rpc_first_log(k: u64) -> u64 {
 }
 
 var rpc_to20b: [u8; 32];
-fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
+@total fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
+    if rs_bloom == 0 || rs_tmp == 0 {
+        rt_fatal(99);                   // never: rpc_init maps both
+        return 0;
+    }
     let e = rpc_txe(k);
     let t = rpc_tx_slot(k);
+    if t >= POOL {
+        rt_fatal(99);                   // never: rpc_tx_slot gives a pool index
+        return 0;
+    }
     let bf = rpc_basefee();
     let ep = rpc_eff_price(t, bf);
     let gas = load64(e + 104);
@@ -700,23 +729,32 @@ fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
         rlp_list(q, qe);
         let next = rd_end;
         last = q;
-        rpc_log_json(q, qe, k, first_log + i);
+        rpc_log_json(q, qe, k, wadd(first_log, i));
         q = next;
         i = i + 1;
     }
     rj_end_arr();
     // the receipt's own bloom
+    if rs_bloom == 0 {
+        rt_fatal(99);
+        return 0;
+    }
     i = 0;
     while i < 256 fuel 256 {
         store8(rs_bloom + i, 0);
         i = i + 1;
     }
-    let lp = rpc_hdr() + load64(e + 112);
     let ln = load64(e + 120);
+    let lp = rs_at(rpc_rs, load64(e + 112), ln);
     if ln > 0 {
         imp_logs_bloom(rs_bloom, lp, ln);
     }
-    rj_key(rk_logsBloom); rj_hex(rs_bloom, 256);
+    rj_key(rk_logsBloom);
+    if rs_bloom == 0 {
+        rt_fatal(99);
+        return 0;
+    }
+    rj_hex(rs_bloom, 256);
     rj_key(rk_transactionHash); rj_hex(e + 32, 32);
     rj_key(rk_transactionIndex); rj_qty(k);
     rj_key(rk_blockHash); rj_hex(rpc_hdr() + 32, 32);
@@ -736,17 +774,26 @@ fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
         enc_init();
         let ls = enc_list_begin();
         enc_str(e, 20);
-        enc_u64(pv[fld(pv[t], rpc_f_nonce(TxType(po[t])))]);
+        let nf = fld(pv[t], rpc_f_nonce(TxType(po[t])));
+        if nf >= POOL {
+            rt_fatal(99);               // never: fld gives a pool index
+            return 0;
+        }
+        enc_u64(pv[nf]);
         enc_list_end(ls);
         keccak256(wb, wp, rs_tmp);
-        rj_hex(rs_tmp + 12, 20);
+        if rs_tmp == 0 {
+            rt_fatal(99);
+            return 0;
+        }
+        rj_hex(mem_sl(rs_tmp, 256, 12, 20), 20);
     } else {
         rj_null();
     }
     if ep != 0 && gas != 0 && nl > 0 {
         rlp_list(last, qe);
         rlp_fixed(rd_off, rd_end, 20);
-        rj_key(rk_feeToken); rj_hex(rd_off, 20);
+        rj_key(rk_feeToken); rj_hex(rpc_lg_at(rd_off, 20), 20);
     }
     rj_key(rk_feePayer); rj_hex(e + 64, 20);
     rj_end_obj();
