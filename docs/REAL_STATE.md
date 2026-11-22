@@ -295,3 +295,96 @@ default, untested here); the commit and checkpoints off the critical path
 (F-P mean 330-430 ms, p99 still 2.5 s); the build root (86-96 ms); RPC
 admission still on the validator thread (the split mempool process is
 off over a disk store because a forked view of the store goes stale).
+
+## Root overlay ranges, abort-clean commit lists, growable trie buffers (2026-11-22)
+
+Where the time went first (main f23dbfe7, one profiled cold run: perf at
+499 Hz on cores 0-7 for 60 s, the validator's main thread only, symbols
+from tlc build0 syms):
+
+- The validator thread was on CPU 78% of the window and waiting 22%, most
+  of that in fdatasync (the per-commit log syncs and the checkpoints'
+  syncs: 467 calls, 12.8 s). Shares of its on-CPU samples:
+  td_trie_root 30% (the build's root 25.8%, the commit computing it again
+  4.4%), kv_commit 26.6% (applying the batch to the tree 14.8%, the
+  checkpoint 11.0%, of which fdatasync's own writeback 6.8%), RPC admission
+  15% (pl_exec 11.2%; a 0x76 transaction's sender is recovered on this
+  thread, 2.3%), the build's execution without its root about 9%, and the
+  kernel side of 139k page preads 10.9%.
+- Inside the root, 8% of the thread went to searching the overlay:
+  td_region asked td_changed (a binary search over the whole overlay with
+  prefix compares) for each of the 16 children of every changed branch.
+- The commit staged and rooted every block a second time: RPC admission
+  executes each transaction in a block it aborts (node/rpc_pool.tl
+  pl_exec), and every record it wrote stayed on state_disk.tl's commit
+  lists, so sdk_final's lists no longer matched the ones the build rooted
+  (no root reuse) and the next root walked those unchanged records' paths.
+
+Change:
+
+- store/trie_db.tl: td_region and td_emit_leaves take the overlay range
+  [olo, ohi) of the keys under the prefix; a branch splits it among its
+  children by scanning nibble plen (the range is sorted), so a child with
+  no changed key costs one compare instead of a binary search.
+- node/state_disk.tl: an aborted block leaves the commit lists as they
+  were when it began. The block's first listing marks the lists' lengths
+  (sdk_mark, while state.tl's st_in_block is 1); st_persist_abort drops
+  every record listed after the mark (its value is the store's: it was not
+  listed, so not written since the last commit, and the abort's revert put
+  it back), destroys included. The root reuse then holds after admission.
+- store/trie_db.tl: the root's item stream and its node puts and deletes
+  grow (mremap, doubling, in high-water blocks) instead of halting at
+  TD_ICAP / TD_UCAP (exit 94 / 95). A block's root is now bounded only by
+  what bounds its writes: the block gas limit and store/eng.tl's staged
+  batch caps (exit 9 before any root). tests/store/trie_db_dst.sh roots
+  300,000 new keys in one trie (past both initial buffers, 262,144 items
+  and 8 MiB of puts) and checks the root against the bulk import's
+  streaming builder (td_sb_*); a fixed cap halted there.
+
+Measured (dev-georgios, 10 GiB dump, CPUS=0-7, MEM_CAP=24G, COLD=1,
+TL_DATADIR_V1=1, N=5 per arm interleaved in one session with the order
+rotated per round; base = main f23dbfe7; the root ranges alone (W1) and
+with the abort-clean lists (W1+W2, this change without the buffer fix,
+which changes nothing below its old caps; the measured W2 marked the lists
+from a begin hook in state.tl, the landed one at the block's first listing:
+the same mark)). Session s7a, load averages at
+start: base 7.3, 2.8, 5.8, 9.6, 8.5; W1 13.9, 7.2, 2.9, 6.2, 1.8; W1+W2
+2.0, 6.0, 6.6, 3.9, 3.9:
+
+| Arm | Cold tx/s | Warm tx/s | Cold p50 / p99 | Node read/tx cold | Node write/tx cold | Included, cold + warm |
+|---|---|---|---|---|---|---|
+| base f23dbfe7 | 1,101 [1,046-1,129] | 928 [896-930] | 468 / 2,514 ms | 16.4 KB | 73.8 KB | 185.9k-187.4k |
+| W1 root ranges | 1,139 [1,114-1,193] | 883 [858-910] | 477 / 2,443 ms | 16.0 KB | 75.5 KB | 187.4k-187.9k |
+| **W1+W2 (this change)** | **1,173 [1,106-1,207]** | 858 [807-912] | 467 / 2,510 ms | 15.6 KB | 74.4 KB | 187.5k-188.2k |
+
+- This change vs base, paired by round: cold +91 / +86 / +11 / +106 / +60
+  tx/s (mean +71, 95% interval [24, 117]); cold p99 -43 ms [-360, 274],
+  warm p99 -5 ms [-314, 304]; node reads per cold transaction -734 B
+  [-1,141, -326]. W1 alone +53 [-25, 131], W2 over W1 +18 [-63, 99]:
+  neither alone excludes zero.
+- Blocks (P/F lines, medians over the 5 runs, cold): transactions per
+  block mean 593 -> 645, execution with its root mean 145 -> 133 ms, root
+  93 -> 82 ms (p50 89 -> 71), F-P mean 396 -> 383 ms.
+- **Warm tx/s is capped by the load's funding, not the node.** Every run
+  included 186k-188k transactions over both phases together; the warm
+  phase ends with txgen's accounts out of fee token (most of its failures
+  are "insufficient funds for gas * price + value: have ~27,000 want
+  30,000", -32003): a run that includes more cold leaves less for warm
+  (this change: warm -61 [-113, -9] for +1.1k transactions in all). The
+  warm figures here and in the sections above compare equally funded
+  runs, not warm throughput; a warm comparison needs txgen's accounts
+  funded for the whole load.
+- In-memory numbers: state_disk.tl links only into STATE_FILES=disk
+  builds; full builds link trie_db.tl only for store_load.tl's reads of a
+  v1 store at startup (no root is computed there), so their per-block
+  path is unchanged.
+- Import and datadir unchanged: the bulk import builds its tries with the
+  streaming builder (td_sb_*), not td_region, and writes no commit lists.
+
+Next (ranked by the profile): the checkpoint off the critical path (the
+thread waits in fdatasync 22% of the time; an overlapped checkpoint needs
+the log to keep the commits made while it is in flight, a Store Format
+change); kv's batch apply (14.8%: a descent per record, sorted batches
+could share them); admission's 0x76 sender recovery in the front workers
+(2-4%); page reads at random (fadvise RANDOM, readahead off) and a faster
+sd_copy are in session s7b.
