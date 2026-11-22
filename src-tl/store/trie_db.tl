@@ -55,22 +55,31 @@ const TD_NONE = 1;     // no stored branch in the region (<= 1 old key)
 const TD_UNK = 2;      // look it up
 const TD_BRANCH = 3;   // a stored branch exactly here, hash known
 const TD_IT = 128;     // item: kind, nlen, vlen, val, nibbles 64, hash 32
-// One trie's root items and one batch's node updates (exit 94 / 95 past
-// them). A changed key costs about 15 items a level of its path, so a
-// block of n TIP-20 transfers (2n new Nonce precompile slots in one trie)
-// takes ~100 n items: 262,144 halted a ~2,900-transfer block on the 10 GiB
-// real-state load (exit 94). Virtual until used: 256 MiB of items, 256 MiB
-// of puts, 64 MiB of deletes.
-const TD_ICAP = 2097152;
-const TD_SCR = 33554432;
-const TD_UCAP = 268435456;
+// One trie's root items and one batch's node updates live in buffers that
+// grow (td_grow: mremap, doubling) instead of having a cap: a changed key
+// costs about 15 items a level of its path, so a block of n TIP-20
+// transfers (2n new Nonce precompile slots in one trie) takes ~100 n items,
+// and a fixed cap halted the node on a big enough block (262,144 items at
+// ~2,900 transfers on the 10 GiB real-state load, exit 94; 2,097,152 would
+// at ~20,000). What bounds them now is what bounds a block's writes: the
+// block gas limit, and store/eng.tl's staged batch caps (exit 9 before a
+// root is computed). Only an mremap that fails (no memory) exits (94).
+// Initial sizes: 32 MiB of items, 8 MiB of puts, 2 MiB of deletes.
+const TD_ICAP0 = 262144;
+const TD_SCR = 33554432;    // leaf values one root copies (td_alloc, exit 93
+                            // past it): at most store/eng.tl's staged caps,
+                            // 65,536 accounts and 131,072 slots of at most
+                            // 144 and 40 bytes, 14.7 MB (exit 9 before then)
+const TD_UCAP0 = 8388608;
 const TD_NS = 640;     // node stack slot per depth
 const TD_BS = 2048;    // builder stack slot per depth
 const TD_XS = 640;
 
 var td_ready: u64;
-var td_items: u64;
-@capacity(TD_ICAP, fatal) var td_ni: u64;
+var td_items: u64;     // the items the builder reads: td_ibuf, or td_sb_use's
+var td_ibuf: u64;      // td_trie_root's items, td_icap of them (td_item grows it)
+var td_icap: u64;
+var td_ni: u64;
 var td_scr: u64;
 var td_sp: u64;
 var td_path: u64;
@@ -86,10 +95,12 @@ var td_tt: u64;
 var td_lt: u64;
 var td_pre: u64;
 var td_wiped: u64;
-var td_dels: u64;
+var td_dels: u64;      // td_dcap bytes
 var td_dl: u64;
-var td_puts: u64;
+var td_dcap: u64;
+var td_puts: u64;      // td_pcap bytes
 var td_pl: u64;
+var td_pcap: u64;
 var td_bk: u64;
 var td_bt: u64;
 var td_eroot: u64;
@@ -112,7 +123,9 @@ var td_n_dels_saved: u64;  // deletes td_stage left out (the node is put)
         return 0;
     }
     mpt_init();
-    td_items = arena_alloc(TD_IT * TD_ICAP);
+    td_icap = TD_ICAP0;
+    td_ibuf = mmap(TD_IT * TD_ICAP0);
+    td_items = td_ibuf;
     td_scr = arena_alloc(TD_SCR);
     td_sp = td_scr;
     td_path = arena_alloc(128);
@@ -122,8 +135,10 @@ var td_n_dels_saved: u64;  // deletes td_stage left out (the node is put)
     td_nstk = arena_alloc(TD_NS * 66);
     td_bstk = arena_alloc(TD_BS * 66);
     td_xstk = arena_alloc(TD_XS * 66);
-    td_dels = arena_alloc(TD_UCAP / 4);
-    td_puts = arena_alloc(TD_UCAP);
+    td_dcap = TD_UCAP0 / 4;
+    td_dels = mmap(TD_UCAP0 / 4);
+    td_pcap = TD_UCAP0;
+    td_puts = mmap(TD_UCAP0);
     td_eroot = arena_alloc(32);
     td_tmp = arena_alloc(256);
     store8(td_tmp, 0x80);
@@ -285,9 +300,23 @@ fn td_seek_node(plen: u64) -> u64 {
     return m;
 }
 
-fn td_item(kind: u64) -> u64 {
-    if td_ni == TD_ICAP {
+// The mapping p of n bytes grown to m (its contents kept; it may move):
+// the new address. An mremap that fails (no memory) exits 94.
+fn td_grow(p: u64, n: u64, m: u64) -> u64 {
+    let r = syscall6(25, p, n, m, 1, 0, 0);     // mremap, MREMAP_MAYMOVE
+    if r > 18446744073709547520 {
         exit(94);
+    }
+    return r;
+}
+
+// The next item of td_trie_root's stream (td_items is td_ibuf here): the
+// buffer doubles when full, so no block's root runs out of items.
+fn td_item(kind: u64) -> u64 {
+    if td_icap < td_ni + 1 {
+        td_ibuf = td_grow(td_ibuf, TD_IT * td_icap, 2 * TD_IT * td_icap);
+        td_icap = 2 * td_icap;
+        td_items = td_ibuf;
     }
     let it = td_items + TD_IT * td_ni;
     td_ni = td_ni + 1;
@@ -458,15 +487,22 @@ fn td_emit_leaves(plen: u64, usedb: u64, olo: u64, ohi: u64) -> u64 {
 
 // Record a delete (op 2) or put (op 1) of a trie node key td_kbuf[0..kl).
 fn td_upd(op: u64, kl: u64, v: u64, vl: u64) -> u64 {
+    let need = 104 + ((vl + 7) / 8) * 8;
+    // a buffer that would overflow doubles first (a node update is at most
+    // 104 + 6 + 32 * 17 bytes, far below either initial size)
+    if td_pcap < td_pl + need {
+        td_puts = td_grow(td_puts, td_pcap, 2 * td_pcap);
+        td_pcap = 2 * td_pcap;
+    }
+    if td_dcap < td_dl + need {
+        td_dels = td_grow(td_dels, td_dcap, 2 * td_dcap);
+        td_dcap = 2 * td_dcap;
+    }
     let b = td_puts;
     let o = td_pl;
     if op == 2 {
         b = td_dels;
         o = td_dl;
-    }
-    let need = 104 + ((vl + 7) / 8) * 8;
-    if (op == 1 && o + need > TD_UCAP) || (op == 2 && o + need > TD_UCAP / 4) {
-        exit(95);
     }
     let r = b + o;
     store64(r, td_tt);
@@ -1192,16 +1228,12 @@ var td_sb_last: u64;  // per id: last key (32)
 var td_sb_pre: u64;   // per id: prefix (32)
 var td_sb_hp: u64;    // per id: 1 when it has a prefix
 var td_sb_tt: u64;    // per id: node table
-var td_sb_items0: u64; // td_init's td_items, put back after every call
 
 fn td_sb_ld(a: u64, id: u64) -> u64 {
     return load64(a + id * 8);
 }
 
 fn td_sb_use(id: u64) -> u64 {
-    if td_sb_items0 == 0 {
-        td_sb_items0 = td_items;
-    }
     td_items = td_sb_it + id * TD_SBN * TD_IT;
     td_tt = td_sb_ld(td_sb_tt, id);
     td_pre = 0;
@@ -1214,7 +1246,7 @@ fn td_sb_use(id: u64) -> u64 {
 // Builder id starts a trie whose nodes go to table tt under prefix pre
 // (32 bytes, or 0).
 fn td_sb_done() -> u64 {
-    td_items = td_sb_items0;
+    td_items = td_ibuf;
     td_pre = 0;
     return 0;
 }

@@ -48,5 +48,17 @@ for c in 1 2 3 4; do
     m=$(printf '%s\n' "$out" | tr ' ' '\n' | sed -n 's/^mismatches=//p')
     if [ "${m:-0}" = 0 ]; then echo "trie_db FAIL canary $c not caught"; fail=1; else echo "trie_db canary $c caught: mismatches=$m"; fi
 done
+# one root over 300,000 new keys: past the initial item (262,144) and
+# node-update (8 MiB) buffers, which must grow (trie_db.tl td_grow) and
+# give the streaming builder's root (a fixed cap halted here: exit 94)
+out=$(run "$T/trie_db_dst" wide 300000); rc=$?
+echo "trie_db $out"
+case " $out " in
+    *" equal=1 "*) ;;
+    *) echo "trie_db FAIL wide: roots differ or no result (rc $rc)"; fail=1 ;;
+esac
+ic=$(printf '%s\n' "$out" | tr ' ' '\n' | sed -n 's/^icap=//p')
+pc=$(printf '%s\n' "$out" | tr ' ' '\n' | sed -n 's/^pcap=//p')
+if [ "${ic:-0}" -le 262144 ] || [ "${pc:-0}" -le 8388608 ]; then echo "trie_db FAIL wide: buffers did not grow (icap ${ic:-?} pcap ${pc:-?})"; fail=1; fi
 [ $fail -eq 0 ] && echo "trie_db: all ok" || echo "trie_db: FAILED"
 exit $fail

@@ -55,7 +55,7 @@
 // ENG_SCAP (131,072) slot writes, ENG_CCAP (4,096) codes in ENG_CBUF
 // (16 MiB) (else 9); its kv records must fit kv_batch_cap, about half the
 // log (else 10, checked before anything is staged); one trie's root may
-// touch up to trie_db.tl's TD_ICAP (2,097,152) items (exit 94 past it). The
+// touch any number of items (trie_db.tl's buffers grow; td_grow). The
 // datadir file is sized once, at creation: eng_config's disk size, or for
 // an import ENG_BPE (1,024) bytes per expected entry + the log + 8 MiB,
 // sparse; kv never grows it. An import's sorted runs go past that size
