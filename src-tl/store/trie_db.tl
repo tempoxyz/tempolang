@@ -217,31 +217,6 @@ fn td_ovk(i: u64) -> u64 {
     return load64(td_ov + 8 * i);
 }
 
-// First overlay index whose key's first plen nibbles are >= td_path.
-fn td_ov_lb(plen: u64) -> u64 {
-    let lo = 0;
-    let hi = td_on;
-    while lo < hi fuel 64 {
-        let mid = (lo + hi) / 2;
-        if td_cmpk(load64(td_ov + 8 * mid), plen) == 0 {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    return lo;
-}
-
-fn td_changed(plen: u64) -> u64 {
-    let i = td_ov_lb(plen);
-    if i < td_on {
-        if td_cmpk(td_ovk(i), plen) == 1 {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 // The node key of td_path[0..plen) (or of nibbles at nib) into td_kbuf.
 fn td_nkey_of(nib: u64, plen: u64) -> u64 {
     if plen > 32 {
@@ -404,10 +379,12 @@ fn td_dbcur_in(plen: u64) -> u64 {
     return 0;
 }
 
-// Items for every leaf under td_path[0..plen): the overlay merged with the
-// stored leaves (usedb = 1, unless the trie is wiped), overlay winning.
-fn td_emit_leaves(plen: u64, usedb: u64) -> u64 {
-    let i = td_ov_lb(plen);
+// Items for every leaf under td_path[0..plen): the overlay entries
+// [olo, ohi) (exactly those whose keys start with td_path[0..plen))
+// merged with the stored leaves (usedb = 1, unless the trie is wiped),
+// overlay winning.
+fn td_emit_leaves(plen: u64, usedb: u64, olo: u64, ohi: u64) -> u64 {
+    let i = olo;
     let dbok = 0;
     let base = 0;
     if td_pre != 0 {
@@ -440,10 +417,8 @@ fn td_emit_leaves(plen: u64, usedb: u64) -> u64 {
     }
     while 1 == 1 fuel 1099511627776 {
         let oin = 0;
-        if i < td_on {
-            if td_cmpk(td_ovk(i), plen) == 1 {
-                oin = 1;
-            }
+        if i < ohi {
+            oin = 1;
         }
         if oin == 0 && dbok == 0 {
             break;
@@ -524,8 +499,8 @@ fn td_child_hash(s: u64, c: u64) -> u64 {
     return s + 38 + 32 * k;
 }
 
-fn td_region(plen: u64, hint: u64, hh: u64) -> u64 {
-    if td_changed(plen) == 0 {
+fn td_region(plen: u64, hint: u64, hh: u64, olo: u64, ohi: u64) -> u64 {
+    if olo >= ohi {
         if hint == TD_EMPTY {
             return 0;
         }
@@ -534,7 +509,7 @@ fn td_region(plen: u64, hint: u64, hh: u64) -> u64 {
             return 0;
         }
         if hint == TD_NONE {
-            td_emit_leaves(plen, 1);
+            td_emit_leaves(plen, 1, olo, olo);
             return 0;
         }
         if td_get_node(plen) == 1 {
@@ -546,15 +521,15 @@ fn td_region(plen: u64, hint: u64, hh: u64) -> u64 {
             td_item_hash(rl, td_nbuf + 6);
             return 0;
         }
-        td_emit_leaves(plen, 1);
+        td_emit_leaves(plen, 1, olo, olo);
         return 0;
     }
     if hint == TD_EMPTY {
-        td_emit_leaves(plen, 0);
+        td_emit_leaves(plen, 0, olo, ohi);
         return 0;
     }
     if hint == TD_NONE {
-        td_emit_leaves(plen, 1);
+        td_emit_leaves(plen, 1, olo, ohi);
         return 0;
     }
     if hint == TD_BRANCH && td_canary == 1 {
@@ -569,8 +544,18 @@ fn td_region(plen: u64, hint: u64, hh: u64) -> u64 {
         let tm = td_u16(s + 2);
         let hm = td_u16(s + 4);
         let c = 0;
+        let oi = olo;
         while c < 16 fuel 16 {
             store8(td_path + plen, c);
+            // the entries under child c: the sorted range's next run
+            // with nibble plen = c
+            let oj = oi;
+            while oj < ohi fuel 1099511627776 {
+                if td_nib(td_ovk(oj), plen) != c {
+                    break;
+                }
+                oj = oj + 1;
+            }
             let h = TD_EMPTY;
             if ((sm >> c) & 1) == 1 {
                 if ((hm >> c) & 1) == 1 {
@@ -581,7 +566,8 @@ fn td_region(plen: u64, hint: u64, hh: u64) -> u64 {
                     h = TD_NONE;
                 }
             }
-            td_region(plen + 1, h, td_child_hash(s, c));
+            td_region(plen + 1, h, td_child_hash(s, c), oi, oj);
+            oi = oj;
             c = c + 1;
         }
         return 0;
@@ -592,33 +578,32 @@ fn td_region(plen: u64, hint: u64, hh: u64) -> u64 {
     let rl = td_seek_node(plen);
     if rl > 0 {
         rlp_copy(s, td_nbuf + 6, 32);
-        let i = td_ov_lb(plen);
-        while i < td_on fuel 1099511627776 {
-            let k = td_ovk(i);
-            if td_cmpk(k, plen) != 1 || td_cmpk(k, rl) != 0 {
+        // [olo, ohi) all start with td_path[0..plen): those before the
+        // branch's path td_path[0..rl), those under it, those after it
+        let i = olo;
+        while i < ohi fuel 1099511627776 {
+            if td_cmpk(td_ovk(i), rl) != 0 {
                 break;
             }
             td_emit_ov(i);
             i = i + 1;
         }
-        td_region(rl, TD_BRANCH, s);
-        i = td_ov_lb(rl);
-        while i < td_on fuel 1099511627776 {
-            if td_cmpk(td_ovk(i), rl) != 1 {
+        let m = i;
+        while m < ohi fuel 1099511627776 {
+            if td_cmpk(td_ovk(m), rl) != 1 {
                 break;
             }
-            i = i + 1;
+            m = m + 1;
         }
-        while i < td_on fuel 1099511627776 {
-            if td_cmpk(td_ovk(i), plen) != 1 {
-                break;
-            }
+        td_region(rl, TD_BRANCH, s, i, m);
+        i = m;
+        while i < ohi fuel 1099511627776 {
             td_emit_ov(i);
             i = i + 1;
         }
         return 0;
     }
-    td_emit_leaves(plen, 1);
+    td_emit_leaves(plen, 1, olo, ohi);
     return 0;
 }
 
@@ -849,9 +834,9 @@ fn td_trie_root(tt: u64, lt: u64, pre: u64, ov: u64, n: u64, wiped: u64, out32: 
     let save = td_sp;
     td_n_roots = td_n_roots + 1;
     if wiped == 1 {
-        td_emit_leaves(0, 0);
+        td_emit_leaves(0, 0, 0, n);
     } else {
-        td_region(0, TD_UNK, 0);
+        td_region(0, TD_UNK, 0, 0, n);
     }
     if td_ni == 0 {
         rlp_copy(out32, td_eroot, 32);
@@ -1021,7 +1006,7 @@ fn td_verify_trie(tt: u64, lt: u64, pre: u64) -> u64 {
     td_on = 0;
     td_wiped = 0;
     td_ni = 0;
-    td_emit_leaves(0, 1);
+    td_emit_leaves(0, 1, 0, td_on);
     td_vnl = td_ni;
     if td_ni > 0 {
         td_build(0, td_ni, 0, td_tmp + 64);
