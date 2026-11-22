@@ -23,7 +23,8 @@
 //     set_transaction_key 2, set_tx_origin 2, apply_limit 5,
 //     burn_key_authorization_witness 2, revoke_key 2, update_spending_limit
 //     4, set_allowed_calls 3, remove_allowed_calls 2, authorize_transfer 7,
-//     authorize_approve 4, refund_spending_limit 3; a spending op's amount
+//     authorize_approve 4, refund_spending_limit 3, get_transaction_key 1,
+//     is_admin_key 2; a spending op's amount
 //     is now and then exactly what its limit has left). The key-management ops
 //     are mostly preceded by set_tx_origin(sender) and set_transaction_key(0)
 //     ops (the handler's transient writes) so they pass ensure_admin_caller;
@@ -36,10 +37,10 @@
 // address) pair, address-major (word 4 + a * naddr + k); u64 ids the limit
 // periods.
 
-const GK_NOPS = 13;
-const GK_MSG_LEN = 322;
+const GK_NOPS = 15;
+const GK_MSG_LEN = 353;
 
-var gk_msgs: [u8; GK_MSG_LEN] = "authorize_keyauthorize_key_with_witnessset_transaction_keyset_tx_originapply_limitburn_key_authorization_witnessrevoke_keyupdate_spending_limitset_allowed_callsremove_allowed_callsauthorize_transferauthorize_approverefund_spending_limitkey_expirykey_revokedtransaction_keytx_originlimit_remaininggenesisrestrictionsaccount";
+var gk_msgs: [u8; GK_MSG_LEN] = "authorize_keyauthorize_key_with_witnessset_transaction_keyset_tx_originapply_limitburn_key_authorization_witnessrevoke_keyupdate_spending_limitset_allowed_callsremove_allowed_callsauthorize_transferauthorize_approverefund_spending_limitkey_expirykey_revokedtransaction_keytx_originlimit_remaininggenesisrestrictionsaccountget_transaction_keyis_admin_key";
 var gk_op: [u64; GK_NOPS];
 var gk_wt: [u64; GK_NOPS];
 var gk_st_exp: u64;
@@ -101,6 +102,12 @@ fn gen_account_keychain_init() -> u64 {
     gk_name(rq_w, 215, 21);
     gk_op[12] = lv_need_op_w(rq_w);
     gk_wt[12] = 3;
+    gk_name(rq_w, 322, 19);
+    gk_op[13] = lv_need_op_w(rq_w);
+    gk_wt[13] = 1;
+    gk_name(rq_w, 341, 12);
+    gk_op[14] = lv_need_op_w(rq_w);
+    gk_wt[14] = 2;
     gk_name(rq_w, 236, 10);
     gk_st_exp = lv_need_state_w(rq_w);
     gk_name(rq_w, 246, 11);
@@ -609,6 +616,24 @@ fn gen_account_keychain_step(step: u64) -> u64 {
         lv_wcopy(lv_arg(1), gk_addr(gk_key_of(s)));
         lv_wcopy(lv_arg(3), gk_addr(lv_below(lv_naddr)));
         wit = 1;
+    } else if k == 13 {
+        // get_transaction_key(): the view of the transient key.
+    } else if k == 14 {
+        // is_admin_key(account, key_id): mostly an actor and its own key,
+        // itself (the root) or another address.
+        let a = s;
+        if lv_below(4) == 0 {
+            a = lv_below(lv_naddr);
+        }
+        lv_wcopy(lv_arg(0), gk_addr(a));
+        let r = lv_below(4);
+        let key = gk_key_of(s);
+        if r == 0 {
+            key = a;
+        } else if r == 1 {
+            key = lv_below(lv_naddr);
+        }
+        lv_wcopy(lv_arg(1), gk_addr(key));
     } else {
         // The spending path: account mostly the origin.
         let a = origin;

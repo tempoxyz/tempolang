@@ -211,6 +211,18 @@ edit() {
     my $i = index("\n$s", "\n$f\n"); exit 3 if $i < 0; substr($s, $i, length($f) + 1) = "$t\n"; print $s;' \
     "$1" "$2" "$3" > "$4"
 }
+# unspec IN OUT [NAME...]: IN without its spec clauses (an op's ensures,
+# modifies, completes and reverts lines, its step invariants, those with
+# old() or when, and the invariants NAME), each one line ending in ';' or
+# before the op's '{'. The checker reads them; no op runs them. Other
+# invariants stay: the checker's overflow proofs may rest on them.
+unspec() {
+  local i=$1 o=$2; shift 2
+  perl -ne 'BEGIN { %n = map { $_ => 1 } @ARGV; @ARGV = () }
+    next if /^\s*(ensures|modifies|completes|reverts)\b/ || /^invariant\b.*(\bold\(|\bwhen\b)/;
+    next if /^invariant\s+(\w+)/ && $n{$1};
+    print' "$@" < "$i" > "$o"
+}
 # A nested suffix must not steal a later whole-line mutation. Keep first
 # exact-line replacement, deletion, and absent-line behavior under the gate.
 if want "mutation edit" && job "mutation edit"; then
@@ -356,7 +368,24 @@ if [ -n "${TL_REF:-}" ] && want live; then
     mkdir -p "$T/live-mutant"; m=$T/live-mutant/$(basename "$prog")
     edit "$ROOT/$prog" "$a" "$b" "$m" || { bad "live mutant $name" "line not in $prog"; continue; }
     "$T/live" "$m" "$TL_REF" 15 0x7e577000 1500 < /dev/null > "$T/out" 2>&1
-    if [ $? = 1 ]; then ok "live mutant $name"; else bad "live mutant $name" "survives: $(tail -n 1 "$T/out")"; fi
+    CODE=$?
+    # The program's own spec (an op's ensures, modifies, completes or
+    # reverts clause, an invariant: docs/PROPERTIES.md) may reject the
+    # planted bug before any session runs. That is caught too, but the
+    # canary is the live session's: so the same mutant, without those
+    # clauses (they change no behavior), must still diverge from tl-ref.
+    k=$(sed -n 's/^diag \(ensures\|modifies\|completes\|invariant\) .*/\1/p' "$T/out" | head -n 1)
+    if [ $CODE = 2 ] && [ -n "$k" ]; then
+      # shellcheck disable=SC2046
+      unspec "$m" "$m.unspec.tl" $(sed -n 's/^diag invariant [0-9]* [^|]*|\([A-Za-z0-9_]*\)|.*/\1/p' "$T/out") &&
+        mv "$m.unspec.tl" "$m"
+      "$T/live" "$m" "$TL_REF" 15 0x7e577000 1500 < /dev/null > "$T/out" 2>&1
+      CODE=$?
+      k=" (the spec rejects it: $k)"
+    else
+      k=
+    fi
+    if [ $CODE = 1 ]; then ok "live mutant $name$k"; else bad "live mutant $name" "survives$k: exit $CODE: $(tail -n 1 "$T/out")"; fi
   done < "$D/mutants.txt"
   for p in $LIVE_PROGS; do
     f=examples/precompiles/$p.tl; [ $p = fees ] && f=examples/fees.tl

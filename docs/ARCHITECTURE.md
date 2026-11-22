@@ -8936,7 +8936,13 @@ program.
 Every program of the live gate (and tip20.tl) carries planted bugs of all
 three kinds in mutants.txt, a source edit its trace catches, a flipped jump
 only the native side reports and a source edit a live session catches, and
-the gate's "canary coverage" check fails when a program lacks one.
+the gate's "canary coverage" check fails when a program lacks one. Most
+live canaries now also break a clause of their program's spec (an ensures,
+modifies, completes or reverts clause or an invariant,
+docs/PROPERTIES.md), so the checker rejects them before a session starts;
+the gate then reruns the same mutant without those clauses (they change no
+behavior), and the live session must still diverge from tl-ref, so the
+canary keeps measuring the oracle rather than the checker.
 
 ### Mutants of the programs
 

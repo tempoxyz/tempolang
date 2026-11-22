@@ -53,7 +53,7 @@ use tempo_precompiles::{
     ACCOUNT_KEYCHAIN_ADDRESS,
     account_keychain::{
         AccountKeychain, CallScope, KeyRestrictions, SignatureType, TokenLimit, removeAllowedCallsCall,
-        revokeKeyCall, setAllowedCallsCall, slots, updateSpendingLimitCall, burnKeyAuthorizationWitnessCall,
+        revokeKeyCall, setAllowedCallsCall, getTransactionKeyCall, isKeyAuthorizationWitnessBurnedCall, slots, updateSpendingLimitCall, burnKeyAuthorizationWitnessCall,
     },
     storage::{ConfigCommitmentWriteGas, StorageCtx, hashmap::HashMapStorageProvider},
 };
@@ -119,6 +119,9 @@ pub struct Keychain {
     pub verdicts: Vec<(bool, bool, bool, bool)>,
     /// ENV account edits since genesis, in order: (address, mode).
     pub edits: Vec<(Address, u8)>,
+    /// What the last view returned (the spec's ghost cells out_addr and out_bool).
+    out_addr: Address,
+    out_bool: bool,
 }
 
 /// ENV account's edit of a's account (inside StorageCtx::enter): 1 a
@@ -245,7 +248,16 @@ impl Keychain {
         let now = T0 + seed % 4096;
         let u = universe();
         let verdicts = probe_verdicts(&u, &[]);
-        Keychain { storage: genesis(now), u, now, restrict: (false, false), verdicts, edits: vec![] }
+        Keychain {
+            storage: genesis(now),
+            u,
+            now,
+            restrict: (false, false),
+            verdicts,
+            edits: vec![],
+            out_addr: Address::ZERO,
+            out_bool: false,
+        }
     }
 
     /// (account, key_id) of a universe limit key.
@@ -305,8 +317,16 @@ impl Harness for Keychain {
     }
 
     fn read(&mut self, prog: &Program, cells: &[Cell]) -> Vec<TlU256> {
+        let (oa, ob) = (self.out_addr, self.out_bool);
         StorageCtx::enter(&mut self.storage, || {
-            cells.iter().map(|c| cell(&prog.states[c.0 as usize].name, c.1, c.2)).collect()
+            cells
+                .iter()
+                .map(|c| match prog.states[c.0 as usize].name.as_str() {
+                    "out_addr" => addr_to_tl(oa),
+                    "out_bool" => tl_bool(ob),
+                    name => cell(name, c.1, c.2),
+                })
+                .collect()
         })
     }
 
@@ -434,6 +454,34 @@ impl Harness for Keychain {
                 call_ref(&mut self.storage, move || {
                     AccountKeychain::new().authorize_key(s, k, st, restrictions(expiry, enforce, limits, restrict.1), witness)
                 })
+            }
+            "get_transaction_key" | "is_key_authorization_witness_burned" | "is_admin_key" => {
+                let mut got: Option<(Address, bool)> = None;
+                let r = if name == "is_admin_key" {
+                    let (account, key) = (ad(0), ad(1));
+                    call_ref(&mut self.storage, || {
+                        got = Some((Address::ZERO, AccountKeychain::new().is_admin_key(account, key)?));
+                        Ok(())
+                    })
+                } else if name == "get_transaction_key" {
+                    call_ref(&mut self.storage, || {
+                        got = Some((AccountKeychain::new().get_transaction_key(getTransactionKeyCall {}, Address::ZERO)?, false));
+                        Ok(())
+                    })
+                } else {
+                    let (account, witness) = (ad(0), b32(1));
+                    call_ref(&mut self.storage, || {
+                        let c = isKeyAuthorizationWitnessBurnedCall { account, witness };
+                        got = Some((Address::ZERO, AccountKeychain::new().is_key_authorization_witness_burned(c)?));
+                        Ok(())
+                    })
+                };
+                match got.filter(|_| r.is_ok()) {
+                    Some((k, _)) if name == "get_transaction_key" => self.out_addr = k,
+                    Some((_, b)) => self.out_bool = b,
+                    None => {}
+                }
+                r
             }
             "set_transaction_key" => {
                 let k = ad(0);

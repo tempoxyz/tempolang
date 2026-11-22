@@ -261,6 +261,8 @@ pub const STABLECOIN_DEX: Table = Table {
 /// examples/precompiles/account_keychain.tl
 pub const ACCOUNT_KEYCHAIN: Table = Table {
     states: &[
+        ("out_addr", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("out_bool", StateKind::Scalar, [Ty::U256, Ty::U256], false),
         ("key_sig_type", StateKind::Map2, [Ty::Address, Ty::Address], false),
         ("key_expiry", StateKind::Map2, [Ty::Address, Ty::Address], false),
         ("key_enforce", StateKind::Map2, [Ty::Address, Ty::Address], false),
@@ -286,6 +288,9 @@ pub const ACCOUNT_KEYCHAIN: Table = Table {
     ops: &[
         ("authorize_key", &[Ty::Address, Ty::Address, Ty::U256, Ty::U256, Ty::U256]),
         ("authorize_key_with_witness", &[Ty::Address, Ty::Address, Ty::U256, Ty::U256, Ty::U256, Ty::Bytes32]),
+        ("get_transaction_key", &[]),
+        ("is_key_authorization_witness_burned", &[Ty::Address, Ty::Bytes32]),
+        ("is_admin_key", &[Ty::Address, Ty::Address]),
         ("set_transaction_key", &[Ty::Address]),
         ("set_tx_origin", &[Ty::Address]),
         ("apply_limit", &[Ty::Bytes32, Ty::Address, Ty::U256, Ty::U64]),
