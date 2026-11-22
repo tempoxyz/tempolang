@@ -834,20 +834,13 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         }
         return kc_authorize(caller20, np_arg_addr(inp, 0), sigty, expiry, enforce, is_admin);
     }
-    if sel == 0xbc298553 || sel == 0x9009a18d || sel == 0x0163e7ec {
-        // getKey / isAdminKey / getAllowedCalls (address account, address keyId)
+    if sel == 0xbc298553 || sel == 0x0163e7ec {
+        // getKey / getAllowedCalls (address account, address keyId)
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         if sel == 0xbc298553 {
             return kc_get_key(np_arg_addr(inp, 0), np_arg_addr(inp, 1));
-        }
-        if sel == 0x9009a18d {
-            r = kc_is_admin(np_arg_addr(inp, 0), np_arg_addr(inp, 1));
-            if r != NP_OK {
-                return r;
-            }
-            return np_ret64(np_flag);
         }
         return kc_get_allowed(np_arg_addr(inp, 0), np_arg_addr(inp, 1));
     }

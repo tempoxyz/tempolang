@@ -45,21 +45,22 @@ const tlg_account_keychain_S_pre_t14 = 27;
 const tlg_account_keychain_O_authorize_key = 0;
 const tlg_account_keychain_O_authorize_key_with_witness = 1;
 const tlg_account_keychain_O_get_transaction_key = 2;
-const tlg_account_keychain_O_is_key_authorization_witness_burned = 3;
-const tlg_account_keychain_O_set_transaction_key = 4;
-const tlg_account_keychain_O_set_tx_origin = 5;
-const tlg_account_keychain_O_apply_limit = 6;
-const tlg_account_keychain_O_burn_key_authorization_witness = 7;
-const tlg_account_keychain_O_revoke_key = 8;
-const tlg_account_keychain_O_update_spending_limit = 9;
-const tlg_account_keychain_O_set_allowed_calls = 10;
-const tlg_account_keychain_O_remove_allowed_calls = 11;
-const tlg_account_keychain_O_authorize_transfer = 12;
-const tlg_account_keychain_O_authorize_approve = 13;
-const tlg_account_keychain_O_refund_spending_limit = 14;
+const tlg_account_keychain_O_is_admin_key = 3;
+const tlg_account_keychain_O_is_key_authorization_witness_burned = 4;
+const tlg_account_keychain_O_set_transaction_key = 5;
+const tlg_account_keychain_O_set_tx_origin = 6;
+const tlg_account_keychain_O_apply_limit = 7;
+const tlg_account_keychain_O_burn_key_authorization_witness = 8;
+const tlg_account_keychain_O_revoke_key = 9;
+const tlg_account_keychain_O_update_spending_limit = 10;
+const tlg_account_keychain_O_set_allowed_calls = 11;
+const tlg_account_keychain_O_remove_allowed_calls = 12;
+const tlg_account_keychain_O_authorize_transfer = 13;
+const tlg_account_keychain_O_authorize_approve = 14;
+const tlg_account_keychain_O_refund_spending_limit = 15;
 const tlg_account_keychain_C_U64_MAX = 0;
 const tlg_account_keychain_C_CONFIGURABLE_ACCOUNT = 1;
-const tlg_account_keychain_N_OPS = 15;
+const tlg_account_keychain_N_OPS = 16;
 
 var tlg_account_keychain_aj: [u64; 12];
 var tlg_account_keychain_an: [u64; 12];
@@ -561,6 +562,51 @@ fn tlg_account_keychain_get_transaction_key(a: u64) -> u64 {
     let c = 0;
     tlg_account_keychain_get(w + 1056, 14, w, w);
     tlg_account_keychain_put(0, w, w, w + 1056);
+    return 0;
+}
+
+fn tlg_account_keychain_is_admin_key(a: u64) -> u64 {
+    let w = tlg_account_keychain_ws();
+    let c = 0;
+    tlg_account_keychain_put(1, w, w, w);
+    c = 0;
+    if lr_cmp(a + 32, a) == 1 {
+        tlg_account_keychain_get(w + 1056, 18, a, w);
+        if lr_cmp(w + 1056, w) == 1 {
+            c = 1;
+        }
+    }
+    if c == 1 {
+        lr_set(w + 1056, 1, 0, 0, 0);
+        tlg_account_keychain_put(1, w, w, w + 1056);
+    } else {
+        tlg_account_keychain_get(w + 1056, 3, a, a + 32);
+        lr_copy(w + 32, w + 1056);
+        c = 0;
+        tlg_account_keychain_get(w + 1056, 5, a, a + 32);
+        lr_bool(w + 1056);
+        if lr_cmp(w + 1056, w) == 1 {
+            if lr_cmp(w + 32, w) != 1 {
+                tlg_account_keychain_get(w + 1088, 22, w, w);
+                if lr_cmp(w + 1088, w + 32) == 0 {
+                    tlg_account_keychain_get(w + 1120, 27, w, w);
+                    lr_set(w + 1152, 1, 0, 0, 0);
+                    if lr_cmp(w + 1120, w + 1152) == 1 {
+                        tlg_account_keychain_get(w + 1184, 6, a, a + 32);
+                        lr_bool(w + 1184);
+                        lr_set(w + 1216, 1, 0, 0, 0);
+                        if lr_cmp(w + 1184, w + 1216) == 1 {
+                            c = 1;
+                        }
+                    }
+                }
+            }
+        }
+        if c == 1 {
+            lr_set(w + 1056, 1, 0, 0, 0);
+            tlg_account_keychain_put(1, w, w, w + 1056);
+        }
+    }
     return 0;
 }
 
@@ -1853,39 +1899,42 @@ fn tlg_account_keychain_call(op: u64, a: u64) -> u64 {
         return tlg_account_keychain_get_transaction_key(a);
     }
     if op == 3 {
-        return tlg_account_keychain_is_key_authorization_witness_burned(a);
+        return tlg_account_keychain_is_admin_key(a);
     }
     if op == 4 {
-        return tlg_account_keychain_set_transaction_key(a);
+        return tlg_account_keychain_is_key_authorization_witness_burned(a);
     }
     if op == 5 {
-        return tlg_account_keychain_set_tx_origin(a);
+        return tlg_account_keychain_set_transaction_key(a);
     }
     if op == 6 {
-        return tlg_account_keychain_apply_limit(a);
+        return tlg_account_keychain_set_tx_origin(a);
     }
     if op == 7 {
-        return tlg_account_keychain_burn_key_authorization_witness(a);
+        return tlg_account_keychain_apply_limit(a);
     }
     if op == 8 {
-        return tlg_account_keychain_revoke_key(a);
+        return tlg_account_keychain_burn_key_authorization_witness(a);
     }
     if op == 9 {
-        return tlg_account_keychain_update_spending_limit(a);
+        return tlg_account_keychain_revoke_key(a);
     }
     if op == 10 {
-        return tlg_account_keychain_set_allowed_calls(a);
+        return tlg_account_keychain_update_spending_limit(a);
     }
     if op == 11 {
-        return tlg_account_keychain_remove_allowed_calls(a);
+        return tlg_account_keychain_set_allowed_calls(a);
     }
     if op == 12 {
-        return tlg_account_keychain_authorize_transfer(a);
+        return tlg_account_keychain_remove_allowed_calls(a);
     }
     if op == 13 {
-        return tlg_account_keychain_authorize_approve(a);
+        return tlg_account_keychain_authorize_transfer(a);
     }
     if op == 14 {
+        return tlg_account_keychain_authorize_approve(a);
+    }
+    if op == 15 {
         return tlg_account_keychain_refund_spending_limit(a);
     }
     return LR_FAULT;
@@ -2434,6 +2483,41 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let sel = np_be(inp, 4);
     if np_abi_ok(PA_KC, inp, n) == 0 {
         return np_rev_empty();
+    }
+    if sel == 0x9009a18d && gas_tempo < Fork.T6 {
+        return np_unknown_sel(sel);
+    }
+    if sel == 0x9009a18d {
+        if np_need(n, 2) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_account_keychain_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        r = np_kc_host(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_account_keychain_m = 1;
+        tlg_account_keychain_err = NP_OK;
+        let e = tlg_account_keychain_is_admin_key(a);
+        tlg_account_keychain_m = 0;
+        if e == 0 || tlg_account_keychain_td != 0 {
+            tlg_account_keychain_tflush();
+        }
+        tlg_account_keychain_tl = 0;
+        tlg_account_keychain_td = 0;
+        tlg_account_keychain_tsl = 0;
+        if e == 0 || tlg_account_keychain_pd != 0 {
+            tlg_account_keychain_pflush();
+        }
+        tlg_account_keychain_pl = 0;
+        tlg_account_keychain_pd = 0;
+        r = tlg_account_keychain_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(load64(tlg_account_keychain_nw() + 672));
     }
     if sel == 0xb07fbc1a {
         if np_need(n, 0) == 0 {

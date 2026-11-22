@@ -1501,9 +1501,10 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 43.4% of src-tl function lines.
+Ratchet: checked >= 43.5% of src-tl function lines.
 
-Raised to 43.4% when handler.tl dropped @legacy (139,406 of 320,597
+Raised to 43.5% when keychain isAdminKey became generated (139,538 of
+320,690 function lines, 43.51%). Raised to 43.4% when handler.tl dropped @legacy (139,406 of 320,597
 function lines, 43.48%). Raised to 42.5% when the guard's burnBlockedReceipt and claim became
 generated (135,998 of 319,936 function lines, 42.51%); from 42.2% to the
 measured 42.4% (135,815 of 319,763, rounded down to a tenth as the check

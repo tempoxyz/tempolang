@@ -257,11 +257,29 @@ op authorize_key_with_witness(sender: address, key_id: address, sig_type: u256, 
 }
 
 // Views: what the call returns goes to the ghost cells out_addr and
-// out_bool (getTransactionKey's transient key, a witness's burned flag).
+// out_bool (getTransactionKey's transient key, isAdminKey, a witness's
+// burned flag).
 op get_transaction_key()
     modifies out_addr
 {
     out_addr = transaction_key;
+}
+
+// isAdminKey: the account's own unretired root, else an active key
+// (load_active_key: not revoked, not expired) with is_admin set before
+// T14 (cleared from T14).
+op is_admin_key(account: address, key_id: address)
+    modifies out_bool
+{
+    out_bool = false;
+    if key_id == account && !retired_root[account] {
+        out_bool = true;
+    } else {
+        let expiry = key_expiry[account][key_id];
+        if !key_revoked[account][key_id] && expiry != 0 && block_timestamp < expiry && pre_t14 && key_admin[account][key_id] {
+            out_bool = true;
+        }
+    }
 }
 
 op is_key_authorization_witness_burned(account: address, witness: bytes32)
@@ -718,6 +736,7 @@ node event burn_key_authorization_witness = 0x90c05384a0773712c636a71fde10916abf
 node abi_group PA_KC else np_kc_rest;
 node ghost out_addr;
 node ghost out_bool;
+node abi is_admin_key = 0x9009a18d host np_kc_host since T6 returns out_bool;
 node abi get_transaction_key = 0xb07fbc1a returns out_addr;
 node abi is_key_authorization_witness_burned = 0x8e6c7e11 since T5 returns out_bool;
 node abi revoke_key = 0x5ae7ab32 caller sender mut host np_kc_host;
