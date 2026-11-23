@@ -84,7 +84,7 @@ const V2R_LVB = 2048;             // branches by level: 65 counts, then ids
 const V2R_LVSZ = 264192;          // V2R_LVB + 4 * V2R_CH
 const V2R_NONE = 18446744073709551615;
 const V2R_HALT = 89;
-const V2R_DEF = 1;                // root workers without TL_V2_ROOTW
+const V2R_DEF = 4;                // root workers without TL_V2_ROOTW (bloat10gf loads: 4 ~2x 1)
 const V2R_ENVB = 131072;
 
 var v2r_ready: u64;
