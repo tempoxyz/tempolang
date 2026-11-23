@@ -28,11 +28,12 @@
 // FA (kind 2), accounts sorted by haddr: as FS with entries
 //   sp u8 | haddr[sp..32) | nonce LEB128 | bl u8 | balance's last bl bytes |
 //   fl u8 | code hash 32 if fl & 1 | storage root 32 if fl & 2 |
-//   TIP-1108 commitment 32 if fl & 4
+//   TIP-1108 commitment 32 if fl & 4 | address preimage 20 if fl & 8
 // (an absent code hash is keccak of empty code, an absent root the empty
 // trie's). The record pf_fa_add takes and pf_fa_decode writes is PF_AR
 // bytes: haddr 0 | nonce u64 LE 32 | balance 40 | fl 72 | code hash 80 |
-// root 112 | commitment 144.
+// root 112 | commitment 144 | address 176 (20 bytes, datadir v2 keeps it
+// always) | 196 zero.
 //
 // FP (kind 3), the raw slot keys of an FS run in the same order, keyless:
 // header, the run's first hslot at 48 (PF_FPH = 80), then  rl u8 | raw's last
@@ -66,7 +67,7 @@ const PF_PMAX = 32768;
 const PF_PFUEL = 32769;
 const PF_BAD = 18446744073709551615;
 const PF_HALT = 91;
-const PF_AR = 176;
+const PF_AR = 208;
 const PF_SR = 96;
 const PF_DE = 64;
 const PF_IE = 16;
@@ -682,6 +683,9 @@ var pf_ab: [u8; 32];
     if fl & 4 != 0 {
         s = s + 32;
     }
+    if fl & 8 != 0 {
+        s = s + 20;
+    }
     return s;
 }
 
@@ -700,7 +704,7 @@ var pf_ab: [u8; 32];
         }
     }
     let fl = pf_r8(a, PF_AR, 72);
-    if fl > 7 {
+    if fl > 15 {
         return pf_halt(PF_HALT);
     }
     let esz = pf_fa_esz(a, sp);
@@ -739,6 +743,10 @@ var pf_ab: [u8; 32];
             o = wadd(o, 32);
         }
         f = f + 1;
+    }
+    if fl & 8 != 0 {
+        rlp_copy_from(pg, psz, o, a, PF_AR, 176, 20);
+        o = wadd(o, 20);
     }
     if o != end + esz {
         return pf_halt(PF_HALT);
@@ -796,7 +804,7 @@ var pf_ab: [u8; 32];
         return PF_BAD;
     }
     let fl = pf_r8(pg, psz, o);
-    if fl > 7 {
+    if fl > 15 {
         return PF_BAD;
     }
     pf_w8(a, PF_AR, 72, fl);
@@ -811,6 +819,13 @@ var pf_ab: [u8; 32];
             o = wadd(o, 32);
         }
         f = f + 1;
+    }
+    if fl & 8 != 0 {
+        if o > end || end - o < 20 {
+            return PF_BAD;
+        }
+        rlp_copy_from(a, PF_AR, 176, pg, psz, o, 20);
+        o = wadd(o, 20);
     }
     return wsub(o, off);
 }
