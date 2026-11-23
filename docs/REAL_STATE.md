@@ -566,7 +566,11 @@ Rust 16.7, 5.8, 3.0; tempolang 6.4, 1.7, 11.1):
   rejections (0.07-1.7% of sent) come at the end of the phase, as random
   senders run dry. Its cold figure can be at most a few percent low; an
   exact one needs more fee token per sender (a 4-byte balance changes
-  reth's encoded slot sizes, so not here).
+  reth's encoded slot sizes, so not here). With 2,000 senders per phase
+  instead (6.4M fundable; one run, session s52, load average 13.3 at
+  start) Rust included 2.74M cold at 29,170 tx/s and 2.68M warm at 28,660
+  with no rejection of any kind: funding does not hold it back, and its
+  rate is ~30-35k tx/s either way.
 - **The 2,246 of the first table, and every "N x away" since, was the
   funding cap** (203k included in 90 s, then 4.2M rejections): the gap to
   Rust was ~15x larger than it said.
