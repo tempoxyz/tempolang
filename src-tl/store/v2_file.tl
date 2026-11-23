@@ -86,7 +86,8 @@ var v2d_path: [u8; 4096];
     return 0;
 }
 
-// The file at least size bytes: 0, or 1 when it cannot grow.
+// The file at least size bytes, grown in whole 64 MiB steps (one
+// fallocate per step, not per page): 0, or 1 when it cannot grow.
 fn v2d_grow(size: u64) -> u64 {
     if v2d_isopen == 0 {
         return 1;
@@ -94,10 +95,14 @@ fn v2d_grow(size: u64) -> u64 {
     if size <= v2d_bytes {
         return 0;
     }
-    if v2d_grow_fd(size) != 0 {
+    let want = wmul(wadd(size, 67108863) / 67108864, 67108864);
+    if want < size {
         return 1;
     }
-    v2d_bytes = size;
+    if v2d_grow_fd(want) != 0 {
+        return 1;
+    }
+    v2d_bytes = want;
     return 0;
 }
 
