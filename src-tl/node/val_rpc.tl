@@ -127,9 +127,12 @@ fn vr_listen(port: u64) -> u64 {
 // thread is busy longer per block (state reads, the root's trie reads,
 // the commit), so more requests wait out each busy stretch staged and
 // recovered: on the 10 GiB real-state load (docs/REAL_STATE.md) 6 against
-// 2 took cold 803 -> 1,147 tx/s. The store is open by now (st_fetch).
+// 2 took cold 803 -> 1,147 tx/s, and 32 against 6 cold 1,548 -> 2,011 and
+// warm 1,871 -> 2,406 ("Intake: 32 front workers", 2026-11-23; at most
+// RWP_MAX - 1, node/rpc_workers.tl rfr_start). The store is open by now
+// (st_fetch).
 const VR_FR_K = 2;
-const VR_FR_KD = 6;
+const VR_FR_KD = 32;
 var vr_fr_pend: u64;
 fn vr_fr_go() -> u64 {
     vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, VR_FR_K + (VR_FR_KD - VR_FR_K) * st_fetch);  // st_fetch: 0 or 1

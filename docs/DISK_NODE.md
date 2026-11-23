@@ -379,8 +379,8 @@ epoch. This is what lets admission, prewarm and root workers be processes.
 
 | Stage | Where | Typed as | Takes off the serial chain |
 |---|---|---|---|
-| Intake: decode, ecrecover | RPC front workers (16 → 48: TL_RPCW's cap) | FrontReq (exists) | |
-| Admission: nonce, balance, expiry | one admission process on a reader epoch (the split mempool, TL_SPLITVAL, back on) | `Adm { Seen -> Admitted / Rejected }` | 15% |
+| Intake: decode, ecrecover | RPC front workers (TL_RPCW up to 63; 32 over a disk store) | FrontReq (exists) | |
+| Admission: nonce, balance, expiry | one admission process on a reader epoch (the split mempool, TL_SPLITVAL; on v1 behind TL_SPLITVAL=1, §6.2.1) | `Adm { Seen -> Admitted / Rejected }` | 15% |
 | Prewarm | 4 processes | a `Sent -> by on_done; Sent -> by on_lost` pair, `parks` | first-touch waits |
 | Build | validator | `Build` (exists) | |
 | Roots | 4 root workers, root-ahead | `Sent / on_done` per owner range | 31% |
@@ -392,6 +392,95 @@ The `Blk` session makes "acknowledged before its log flush", "committed twice"
 and "reused a root that was never computed" compile errors. The order of blocks
 (N before N+1) stays a runtime check. Handoffs across processes are plain u64s
 on rings and are not typed; each side's job table is (`parks`, `drain`).
+
+### 6.2.1 The admission process
+
+**On v1, measured.** With `TL_SPLITVAL=1` the disk node forks the split
+mempool process (node/spv.tl), which owns the RPC, the front workers,
+gossip intake, sender recovery and the RPC pool, and runs every admission's
+`pl_exec` on its own copy of the state; the validator thread only drains
+the `ready` ring (`spv_pump`). Its reads go through `store/eng.tl` in reader mode
+(`eng_reader_on`, `kv_reader_on`): its own 512 MiB kv pool over the newest
+valid superblock, every device write refused (exit 68). The owner reuses
+pages a checkpoint freed, so a reader's tree can reach a page that now holds
+something else; the parent record's checksum (seeded with page number and
+gen) catches it, `kv_cslot` marks `kv_bad` instead of exiting, and `eng_vget` /
+`eng_next` reload the newest superblock and read again (at most 64 times in a
+row, then halt 67). Any superblock since the open gives the right value: a
+key written since the open is in the reader's tables (forked with the
+owner's, which never evict, then every block's write set replayed from the
+`state` ring), so a key it reads from disk was not written since the open;
+`sb_store_load` checkpoints at open so no older superblock is read.
+
+Measured on bloat10gf (REAL_STATE.md "Intake: 32 front workers, the split
+mempool over the disk store"): admission leaves the validator thread
+(`vr_poll` 19-25 s per run, against 0.2 s of `spv_pump`), but the build's
+execution went from ~168 to ~220 µs per transaction and the node landed
+less than with 32 front workers on its own thread. Admission had been the
+build's prewarm: its `pl_exec` loaded every record the build then read.
+So the admission process now hands its store reads to the validator
+(`store/warm.tl`): each account or slot it reads from the store goes on the
+`ready` ring ahead of the transaction (type 3) with the block of the superblock
+it was read from, and the validator answers its own misses from those
+entries before the store. It may use an entry only when that block is at
+most its own committed block (`kv_block`): a key missing from its
+never-evicting tables was not written since the open, so its value at any
+superblock since then is its value now; a forked child keeps the `kv_block`
+it was forked at. A check build (`SDK_WCK=1`) reads every entry it uses from
+the store as well and exits 61 on a difference: a bloat1gf run used 235,150
+entries, all equal.
+
+**On v2: the ring protocol.** The three rings stay (one writer, one reader
+each; records `len u64 | type u64 | payload`, padded to 8):
+
+| Ring | Direction | Records |
+|---|---|---|
+| `gin` | validator → admission | peers' transaction batches, as received |
+| `ready` | admission → validator | `WARM` (the keys it read and their values, each with the epoch it read them at), then each transaction that turned pending, in nonce order, with its hash and recovered sender; replaced hashes |
+| `state` | validator → admission | `EPOCH { block, epoch, layer }` per finalized block, and `BLOCK { raw, receipts }` for the RPC |
+
+On v1 the `state` ring carries every block's write set (the mirror stream,
+~40 B per write) because the admission process keeps its own copy of the
+state. On v2 a block's writes are already a delta layer in shared memory
+(§7), so the ring carries only the epoch: the superblock generation plus the
+delta layers up to `block`. The admission process keeps a small record cache
+tagged with the epoch each record was read at, and on an `EPOCH` record drops
+the cached keys the new layer's sorted key list holds. `WARM` entries go into
+the validator's cross-block cache (§3.1) under the same rule as on v1 (an
+entry's epoch no newer than the validator's view), so admission is the
+first prewarm (§3.2) of every transaction it admits.
+
+**Reader epochs without atomics.** A shared table has one cache line per
+reader process, written only by that reader: the epoch it has pinned, or 0.
+The merger reuses a page freed by superblock `g` only once every live slot
+shows 0 or an epoch newer than `g`. tl0 has no fence, and x86 TSO lets a
+reader's page load pass its own pin store, so pins make reuse under a reader
+rare but cannot exclude it. Correctness comes from detection, as on v1: the
+page index holds every page's checksum and gen, a read of a reused page fails
+that check, and the read runs again at the newest epoch. Delta layers are
+memory, not pages, so each layer slot carries a generation word (a seqlock):
+the merger writes it odd, then the layer, then even; a reader loads it, then
+the entries, then again, and retries on a change. Stores stay in order and
+loads stay in order under TSO, so neither needs a fence.
+
+**Session types.** Inside the admission process:
+
+    session AdmView {               // one batch of admissions under one epoch
+        -> Pinned by adm_pin;       // the newest published epoch, pinned in our slot
+        Pinned: adm_read;           // reads need a pinned view
+        Pinned -> by adm_unpin;     // slot back to 0: the merger may reuse
+    }
+    session Adm {                   // one call a front worker posted
+        -> Seen by adm_take;        // taken off its ring
+        Seen -> by adm_admit;       // pending or queued: answered with the hash
+        Seen -> by adm_reject;      // answered with the error
+    }
+
+`AdmView` makes a read without a pinned view, and a pin never released (a
+reader that holds back every merge), compile errors. `Adm` makes a call taken
+off a ring and never answered, or answered twice, compile errors; the worker's
+done word moves past an entry only in `adm_admit` / `adm_reject`. Handoffs over
+the rings stay plain u64s, as everywhere else (§6.2).
 
 ### 6.3 The build itself (shared path)
 

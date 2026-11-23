@@ -931,3 +931,85 @@ Median of the runs' median ms per block [min-max of the three]:
   in the gather (store/uring.tl, QD 64), decoding only a bucket's key range
   of a page (v2_decode decodes the whole page and checks its checksum a
   second time), planning in the workers, and root-ahead.
+
+## Intake: 32 front workers, the split mempool over the disk store (2026-11-23)
+
+docs/DISK_NODE.md §6.2 (M5, intake and admission). Two questions: how many
+front workers the disk node should run now that TL_RPCW may pass 16, and
+whether admission (pl_exec of every arriving transaction, 15% of the
+validator thread in "Ceiling") can leave the validator thread before v2's
+reader epochs exist.
+Thread: https://pyramid.tehq.net/threads/e8508514-cf9d-45e5-8878-298a9631a452
+
+Changes (main 9ba9d28c, 4dddebac, 5b075f3c, 3d7d997a, and the default here):
+
+- `node/rpc_workers.tl`: TL_RPCW's cap is RWP_MAX - 1 (63; the last slot's
+  header line is the hold word), and the hold counters sum every worker.
+- `node/val_rpc.tl`: TL_RPCW's default over a disk store is 32 (VR_FR_KD;
+  was 6). The in-memory node keeps 2.
+- `TL_SPLITVAL=1` over a disk store: the split mempool process reads the v1
+  store as a forked reader (`eng_reader_on`, `kv_reader_on`; a page the owner
+  reused since is caught by its checksum and the read runs again over the
+  newest superblock), and hands every account and slot it read to the
+  validator ahead of the transaction (`store/warm.tl`, ready-ring type 3).
+  Off by default. DISK_NODE.md §6.2.1 has the design and why the values are
+  right.
+
+Method: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+txgen tip20 at 50,000 tx/s, 90 s cold then warm, `TL_DATADIR_V1=1`; arms
+interleaved with the order rotated per round, Rust tempo (697ea978) in the
+same session; every run under `flock ~/rsb/heavy.lock` (four other agents
+queued on it). Bundle: main b191980d with the first three commits (ad9c6bb4:
+the cap raised, the split mempool without warm entries). Arms: W6 (6 front
+workers, main's default), W32 (`TL_RPCW=32`), S6 and S32 (`TL_SPLITVAL=1`, 6
+or 32 workers, without warm entries), R (Rust). Session in2: N=3 for W6 and
+W32, N=2 for S6, S32 and R (their third round was dropped to save the queue
+for the next session). Load averages (1 min) at start: W6 6.75, 10.20,
+6.81; W32 126.12, 5.72, 6.82 (the first W32 run started under another job's
+burst); S6 3.00, 8.37; S32 5.09, 7.78; R 7.79, 4.33. Medians [min-max]:
+
+| Arm | Cold tx/s | Warm tx/s | Cold p50 / p99 | Warm p99 | Read/tx cold | cgroup peak | CPU |
+|---|---|---|---|---|---|---|---|
+| W6 | 1,548 [1,228-1,560] | 1,871 [1,791-1,879] | 452 / 1,353 ms | 1,080 ms | 15.8 KB | 12.6 GB | 102 s |
+| **W32** | **2,011 [1,934-2,105]** | **2,406 [2,369-2,470]** | 431 / 1,321 ms | 1,207 ms | 14.4 KB | 14.4 GB | 163 s |
+| S6 | 1,819 [1,805-1,832] | 2,099 [2,095-2,102] | 685 / 1,284 ms | 1,076 ms | 14.0 KB | 18.3 GB | 230 s |
+| S32 | 1,835 [1,793-1,877] | 2,039 [2,032-2,046] | 685 / 1,330 ms | 1,149 ms | 13.4 KB | 18.5 GB | 237 s |
+| R | 33,729 [33,706-33,751] | 32,883 [32,737-33,030] | 308 / 1,005 ms | 1,003 ms | 0.48 KB | 23.1 GB | 1,269 s |
+
+- **32 front workers.** W32 against W6, paired by round: cold +877 / +451 /
+  +386 (mean +571, 95% interval [-90, 1,233]), warm +614 / +490 / +599 (mean
+  +568 [399, 736]). Warm is a claim, cold is not at 95% (every pair
+  positive; the first W6 run did 1,228, the lowest of the day). It costs
+  memory and CPU: cgroup peak +2.0 GB [0.9, 3.1], CPU +61 s [50, 72] per run
+  (32 processes waking every 5 ms while their requests wait). A pilot
+  session with the cap alone (in1, main f5a3dd96, single runs): W6 1,567 /
+  1,845, W32 2,083 / 2,427 and 1,890 / 2,400, 48 workers 1,932 / 2,340
+  (cold / warm), so 48 is not better than 32.
+- **The split mempool without warm entries loses to W32**: S32 - W32 cold
+  -223 [-1,351, 905], warm -349 [-492, -205]; S6 - W32 warm -289 [-564,
+  -13]. Admission does leave the validator thread: its `vr_poll` time (the
+  stats line's `rpcw` ms) is 18.7-19.9 s per run with 6 workers and
+  24.5-25.1 s with 32, against 0.20-0.21 s of `spv_pump` with the split
+  (the mempool process is busy 36.5-37.3 s instead). But the build gets
+  slower: from the P lines (blocks after the 5th), execution per
+  transaction is 134-180 us (W6) and 165-174 (W32) against 216-222 (S6,
+  S32), root 89-115 and 101-105 against 120-123, and blocks are fewer and
+  bigger (251-256 blocks of ~1,500 transactions against 367-388 of
+  730-1,100) with cold p50 685 ms against 431-452. Admission had been the
+  build's prewarm: its pl_exec put every record the build reads into the
+  validator's tables first. The split also costs 3.9-4.1 GB more cgroup
+  memory (the mempool process's own tables and kv pool).
+- So the split mempool now hands its store reads to the validator (warm
+  entries, 3d7d997a), measured below.
+- In-memory node: box A/B (scripts/bench-box/ab.sh on m4-metal-small FRA,
+  4 validators, 60,000 tx/s offered): b191980d against ad9c6bb4 (cap and
+  split, without warm entries): landed N=3 -264 tx/s [-1,723, 1,194] and N=6
+  -33 [-381, 316], replay N=3 -9.6 Mgas/s [-101, 82]; against cdc646fe (the
+  four commits): landed N=5 +163 [-354, 680], replay N=5 +18 [-3.5, 40.0].
+  No regression. The default change touches only the disk node (st_fetch),
+  so it was not run on the box separately.
+- A check build of the split with warm entries (`SDK_WCK=1`: every entry the
+  validator uses is read from the store as well, exit 61 on a difference;
+  bloat1gf, 45 s phases, `TL_SPLITVAL=1 TL_RPCW=32`): no difference over
+  235,150 entries used (382,158 taken), 0 too new for the view; cold 1,974,
+  warm 2,507 tx/s (the check doubles those reads; not a speed number).
