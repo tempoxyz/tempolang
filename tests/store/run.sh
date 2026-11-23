@@ -170,6 +170,8 @@ for t in kv_keys kv_scen kv_evict; do
 done
 part 2 && [ -f tests/store/state_crash.sh ] && { sh tests/store/state_crash.sh || fail=1; }
 part 2 && [ -f tests/store/eng_dst.sh ] && { sh tests/store/eng_dst.sh || fail=1; }
+# the compact page format (store/pages.tl: FS with optional preimages, FA, FP, TP)
+part 1 && [ -f tests/store/pf_test.sh ] && { sh tests/store/pf_test.sh || fail=1; }
 # STATE_KILL="seeds restarts" scales the real-process kill DST.
 part 2 && [ -f tests/store/state_kill.sh ] && { sh tests/store/state_kill.sh ${STATE_KILL:-2 4} || fail=1; }
 # datadir v1 (tool, tl-datadir, node store load) on the disk engine; needs
