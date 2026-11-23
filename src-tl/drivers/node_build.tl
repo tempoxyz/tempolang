@@ -46,14 +46,16 @@
 // line per block and a summary
 //   RESULT blocks= txs= gas= built= all_built= total_us= tx_per_s=
 //      mgas_per_s= admit_tx_s= select_tx_s= exec_tx_s= root_tx_s=
-//      seal_tx_s= fin_tx_s= p50_txs= max_txs=
+//      seal_tx_s= fin_tx_s= p50_txs= max_txs= lwalk= ...
 // (a stage's tx_s: the transactions over that stage's time alone; tx_per_s
 // over all of them; all_built: 1 when every block was built and became the
-// tip), with TL_PAR set followed by node/import.tl's par_* fields.
+// tip; lwalk: the entries propose.tl's pr_link_to met placing arrivals on
+// their nonce lanes, about one an arrival when they come in order), with
+// TL_PAR set followed by node/import.tl's par_* fields.
 
 var nb_args: [u8; 32];
 const NB_WN = 512;
-var nb_w: [u8; NB_WN] = "admit_us post_us prop_us cls_us lres_us merge_us exec_us root_us seal_us fin_us live blocks txs gas built all_built total_us tx_per_s mgas_per_s admit_tx_s select_tx_s exec_tx_s root_tx_s seal_tx_s fin_tx_s prop_other_us p50_txs max_txs rcw_hit skip cut left wait_us fill_us dump_us e_wait_us s_wait_us apply_tx_s fill_tx_s dump_tx_s pipe s_busy_us sealer k_apply_tx_s k_root_tx_s k_rroot_tx_s k_txr_tx_s k_seal_tx_s k_fin_tx_s k_wait_us k_busy_us e_kwait_us k_slow k_retry k_bad k_reorg k_dead ";
+var nb_w: [u8; NB_WN] = "admit_us post_us prop_us cls_us lres_us merge_us exec_us root_us seal_us fin_us live blocks txs gas built all_built total_us tx_per_s mgas_per_s admit_tx_s select_tx_s exec_tx_s root_tx_s seal_tx_s fin_tx_s prop_other_us p50_txs max_txs rcw_hit skip cut left wait_us fill_us dump_us e_wait_us s_wait_us apply_tx_s fill_tx_s dump_tx_s pipe s_busy_us sealer k_apply_tx_s k_root_tx_s k_rroot_tx_s k_txr_tx_s k_seal_tx_s k_fin_tx_s k_wait_us k_busy_us e_kwait_us k_slow k_retry k_bad k_reorg k_dead lwalk ";
 var nb_clk: u64;
 var nb_e_nonce: u64;        // 8
 var nb_e_ts: u64;
@@ -1839,6 +1841,7 @@ fn main() -> u64 {
     nb_kw(25, nb_sat(t_prop, sel + t_exec + t_root + t_seal));
     nb_kw(26, p50);
     nb_kw(27, maxtx);
+    nb_kw(57, vt_n_lwalk);
     nb_kw(28, vt_n_rcw_hit);
     nb_kw(29, vt_n_build_skip);
     nb_kw(30, vt_n_build_cut);

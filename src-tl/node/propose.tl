@@ -1017,19 +1017,29 @@ fn pr_unlink(s: u64) -> u64 {
 }
 
 // 1 when entry a goes before entry b on lane l: nonce, then arrival (the
-// loose lane: arrival).
+// loose lane: arrival). vt_n_lwalk counts the calls (pr_link_to's steps).
+var vt_n_lwalk: u64;
 fn pr_before(l: u64, a: u64, b: u64) -> u64 {
+    vt_n_lwalk = vt_n_lwalk + 1;
     if l != PR_LOOSE && pr_non[a] != pr_non[b] {
         return pr_non[a] < pr_non[b];
     }
     return pr_seq(a) < pr_seq(b);
 }
 
+// Arrivals come mostly in order, so entry s goes on from the lane's end.
+// A dead entry met on the way (included or dropped: it stays linked until
+// a selection passes it) is unlinked, as pr_lnext does (pr_unlink returns
+// 0; its pr_epv still names the entry before it): once the ring's head
+// passed its slot it reads as the latest arrival (pr_seq), so on the loose
+// lane (every expiring-nonce entry) a block that took the whole lane left
+// a dead tail that each later arrival walked in full, to its place at the
+// head: a third of an offline build of expiring-nonce transfers
+// (tests/node/build_bench's expiring scenario, tests/bugrev/lane_dead_tail).
 fn pr_link_to(l: u64, s: u64) -> u64 {
     pr_eln[s] = l + 1;
-    // arrivals come mostly in order: from the lane's end
     let p = pr_ltl[l];
-    while p != MP_NONE && pr_before(l, s, p) == 1 fuel MP_N {
+    while p != MP_NONE && ((pr_live(p) == 0 && pr_unlink(p) == 0) || pr_before(l, s, p) == 1) fuel MP_N {
         p = pr_epv[p];
     }
     pr_epv[s] = p;

@@ -1,0 +1,18 @@
+# Placing an arrival on its nonce lane (propose.tl pr_link_to) walked from
+# the lane's end past every dead entry there. A block's included entries
+# stay linked until a selection passes them, and once the mempool ring's
+# head passed a dead entry's slot it reads as the latest arrival (pr_seq),
+# so on the loose lane (every expiring-nonce entry: txgen's tip20 load) a
+# block that took the whole lane left a dead tail that each later arrival
+# walked in full: quadratic in the arrivals, a third of an offline build
+# of 80,000 such transfers, and in the validator a classification that ran
+# into half the selection's budget (cls_us ~45-50 ms) and capped blocks at
+# ~4,000-4,600 transfers on bloat1gf. The walk now unlinks the dead entries it
+# meets. Putting back the plain walk makes tests/node/build_bench's
+# expiring scenario meet ~100 entries an arrival (lwalk > 4 txs).
+class=unbounded-cost
+fix="perf(propose): unlink dead lane entries while placing arrivals"
+file=node/propose.tl
+edit='s/\(\(pr_live\(p\) == 0 && pr_unlink\(p\) == 0\) \|\| pr_before\(l, s, p\) == 1\)/pr_before(l, s, p) == 1/'
+test='BUILD_BENCH_ONLY=expiring sh tests/node/build_bench/run.sh "$TL0C"'
+want='expiring lane walk: FAIL'
