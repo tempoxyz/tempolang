@@ -811,3 +811,59 @@ Next (ranked by the profiles above):
   one root per block (5.5%).
 - The in-memory node's warm phase at 24 GB (above): its RPC stops answering
   once the process tree passes the cap.
+
+## io_uring batched page reads: microbenchmark (2026-11-23)
+
+store/uring.tl (docs/DISK_NODE.md 3.3): random 4 KiB-aligned reads of the
+bloat10gf dump (`~/rsb/sd/bloat10gf/state_bloat.bin`, 11.1 GB, read-only)
+from one process, by pread one at a time against the ring at QD 1, 16, 64
+and 256. This measures the read primitive, not the node: nothing in the
+node calls it yet.
+
+- dev-georgios, kernel 6.8.0-149, md3 (RAID1 of two Samsung PM9A3 960 GB,
+  read_ahead_kb 256). `CPUS=0-7`. Each arm in a fresh delegated cgroup with
+  memory.max 2 GiB, so the page cache the run may hold is a fifth of the
+  file (the method's 24G would cache the whole dump), and `COLD=1`
+  (drop_caches and fadvise DONTNEED of the file before each arm). 400,128
+  reads per arm (batches of 256; every arm of a round reads the same
+  offsets), N=3 rounds, arms rotated, serialized under
+  `flock ~/rsb/heavy.lock`. Load averages (1 min) at the start of the arms:
+  6.6, 4.8, 3.2, 3.2, 3.0 (round 1), 3.0, 2.1, 2.1, 1.9, 1.9 (round 2),
+  1.9, 1.9, 1.9, 1.9, 1.9 (round 3).
+
+```
+flock ~/rsb/heavy.lock sh scripts/storage/uring_bench.sh ~/rsb/sd/bloat10gf/state_bloat.bin
+# N=3 ITEMS=400000 CAP=2147483648 CPUS=0-7; each arm runs
+# uring_test 4 FILE 400000 <qd> <0 pread | 1 ring> <seed>
+```
+
+| Arm | Reads/s, median [min-max] | vs pread |
+|---|---|---|
+| pread, one at a time | 15,894 [15,878-16,166] | 1.00x |
+| ring, QD 1 | 16,075 [15,954-16,079] | 1.01x |
+| ring, QD 16 | 197,852 [197,510-199,157] | 12.4x |
+| ring, QD 64 | 302,713 [298,934-304,391] | 19.0x |
+| ring, QD 256 | 348,157 [347,655-349,569] | 21.9x |
+
+- At QD 1 the ring costs nothing over pread (~62 µs per read either way):
+  the gain is queue depth alone. QD 64 reads 19x as fast from one process;
+  QD 256 adds 15% more. mojempo exp-uring's 413-520k at QD 64 were on its
+  own hardware and a 400 GB file.
+- The cgroup's io.stat counted 3.09 GB read per arm for the 1.64 GB asked
+  (1.88x, every arm alike). It is not readahead: a second set with
+  POSIX_FADV_RANDOM on the file (next item) counted 3.05 GB. Likely it is
+  md3's RAID1 layer: the script sums io.stat over every device listed, and
+  a read can be charged on md3 and on the member NVMe device it lands on;
+  if so about 0.94x of the asked bytes reached the device and the rest came
+  from the page cache (not measured: the per-device split is the next
+  run). Peak cgroup memory 1.57 GB, under the 2 GiB cap.
+- With POSIX_FADV_RANDOM on the file (`ADV=1`, the same command and
+  method, N=3; load averages 4.4, 3.4, 2.2, 2.4, 2.4 / 2.4, 1.6, 1.5, 1.5,
+  1.5 / 1.3, 1.4, 1.4, 1.4, 2.6): pread 16,108 [16,077-16,184], ring QD 1
+  16,074 [15,964-16,118], QD 16 198,631 [198,506-198,834], QD 64 303,629
+  [302,357-304,069], QD 256 352,935 [350,185-353,418]: no change, so the
+  ring needs no readahead hint.
+- What it means for the design (est.): at Rust's ~0.12 cold page per
+  transaction and ~11,900 transactions a block, a block's ~1.4k first-touch
+  pages take ~4.6 ms of device time as one QD 64 batch, against ~88 ms read
+  one at a time on the serial thread.

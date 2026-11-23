@@ -178,6 +178,34 @@ never trusted.
   `pread`. Streams (merge, import, WAL) use O_DIRECT, or `DONTNEED` after sync,
   so they don't evict the pages lookups need.
 
+What landed (store/uring.tl, tests/store/uring.sh in `GROUP=store`):
+
+- `ur_get_batch(fd, offs, bufs, n)`: 4 KiB at `offs[i]` into `bufs[i]` for
+  every i < n, in windows of 256 with up to `ur_qd` (default 64, 1-256) in
+  flight; returns how many items came back short (end of file, or an error
+  pread also hit), their tails zeroed. Batches below `ur_min_batch` (2) use
+  pread.
+- Setup tries `SINGLE_ISSUER | DEFER_TASKRUN | SUBMIT_ALL | NO_SQARRAY`, then
+  without NO_SQARRAY (-EINVAL before 6.6). DEFER_TASKRUN is required, not
+  optional: with it the kernel writes CQEs and reads the SQ tail only inside
+  this process's `io_uring_enter`, which is what makes plain 8-byte stores of
+  the u32 ring words safe without atomics. The ring is per process (pid
+  checked per batch), so a forked prewarm or root worker sets up its own.
+- Fallback to pread for every batch on any setup error (-EPERM, -ENOSYS,
+  -EINVAL), a ring layout it does not expect, `TL_URING=0` or
+  `ur_force_off()`; per item on a completion error other than EAGAIN or
+  EINTR, or more than 16 of those. Short completions are resubmitted for the
+  rest of the page. An error from `io_uring_enter` itself other than EINTR,
+  EAGAIN or EBUSY halts (77), as filedisk's pread failure does.
+- The device API: `sd_get_batch(offs, bufs, n)` in simdisk.tl (each item one
+  sd_read, so a batch sees exactly what the crash DSTs model) and, for
+  filedisk.tl, in store/filedisk_batch.tl (the ring on filedisk's fd; item by
+  item under O_DIRECT). Both link only where named: `STATE_FILES=disk` lists
+  them, the full builds do not.
+- Checked: the ring logic is checked tl0; the raw sites are 12 `@trusted`
+  leaves (setup, enter, the two mmaps, the u32 ring loads and stores, the CQE
+  reads, pread, the zero fill, the test scribble, the environment read).
+
 Expected: cold device read per tx 18.5 KB → ≤ 1 KB from §2 alone (est.: the
 random Preimages leaf and the trie-node pages are gone), with first-touch
 latency off the serial thread from §3.2 and §3.3.

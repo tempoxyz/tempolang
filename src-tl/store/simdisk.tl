@@ -616,4 +616,22 @@ fn sd_corrupted() -> u64 {
 @total fn sd_tail_wait() -> u64 { return 0; }
 @total fn sd_sync_send() -> u64 { return 0; }
 
+// The batched page read (store/uring.tl's ur_get_batch on a real file,
+// store/filedisk_batch.tl): SD_BPAGE bytes at offs[i] into bufs[i] for
+// each i < n (n-word arrays), each exactly what sd_read returns (sd_cur:
+// read-your-writes, the durable image after sd_crash), so the crash DSTs
+// see the same bytes a batch reads. A read past the device halts (74), as
+// sd_read does. Returns the items not read whole: 0 here.
+const SD_BPAGE = 4096;
+var sd_batches: u64;
+fn sd_get_batch(offs: u64, bufs: u64, n: u64) -> u64 {
+    sd_batches = sd_batches + 1;
+    let i = 0;
+    while i < n fuel SD_FUEL {
+        sd_read(load64(offs + i * 8), load64(bufs + i * 8), SD_BPAGE);
+        i = i + 1;
+    }
+    return 0;
+}
+
 @legacy;

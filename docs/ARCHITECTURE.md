@@ -2744,6 +2744,22 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/datadir_import.tl` | `dd_sys_fsize` | raw syscall: fstat into its own 256-byte dd_st (a struct stat is 144 bytes); st_size at +48 |
 | `src-tl/store/datadir_import.tl` | `dd_sys_pread` | raw syscall: pread(fd) of at most n bytes at off into the n-byte span p |
 | `src-tl/store/drivers/datadir_tool.tl` | `dt_argv` | argv builtin: argument i into the 4200-byte dt_av, at most 4095 bytes; its length |
+| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_use_arg` | simdisk.tl or filedisk.tl's sd_use_arg (@legacy): program argument i, when given, is the device's path |
+| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_init` | the device's sd_init (@legacy): a fresh, zeroed device of size bytes |
+| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_write` | the device's sd_write (@legacy): n bytes of the n-byte span src at the sector-aligned off, off + n <= SBD_SIZE |
+| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_fsync` | the device's sd_fsync (@legacy) |
+| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_crash` | the device's sd_crash (@legacy): power loss on simdisk, a process crash (close and reopen) on filedisk |
+| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_read` | the device's sd_read (@legacy): n bytes at off into the n-byte span dst, off + n <= SBD_SIZE |
+| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_batch` | the device's sd_get_batch: 4096 bytes at offs[i] into bufs[i] for i < n; every bufs[i] here is a 4096-byte page of sbd_a |
+| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_argv` | argv(i) into its own 40-byte sbd_arg, at most 32 bytes |
+| `src-tl/store/drivers/uring_test.tl` | `ut_open` | raw syscall: open(ut_path, O_RDONLY); ut_path is NUL-terminated within its 4096 bytes (ut_path_arg) |
+| `src-tl/store/drivers/uring_test.tl` | `ut_fsize` | raw syscall: fstat into its own 256-byte ut_st (a struct stat is 144 bytes); st_size at +48 |
+| `src-tl/store/drivers/uring_test.tl` | `ut_pread` | raw syscall: pread(fd) of at most n bytes at off into the n-byte span p |
+| `src-tl/store/drivers/uring_test.tl` | `ut_dontneed` | raw syscall: fadvise64(fd, 0, 0, POSIX_FADV_DONTNEED): no memory argument |
+| `src-tl/store/drivers/uring_test.tl` | `ut_fadv_random` | raw syscall: fadvise64(fd, 0, 0, POSIX_FADV_RANDOM): no memory argument |
+| `src-tl/store/drivers/uring_test.tl` | `ut_alloc` | arena_alloc halts when the arena is full |
+| `src-tl/store/drivers/uring_test.tl` | `ut_path_arg` | argv(i) into its own 4096-byte ut_path, at most 4095 bytes, then a NUL |
+| `src-tl/store/drivers/uring_test.tl` | `ut_argv` | argv(i) into its own 40-byte ut_arg, at most 32 bytes |
 | `src-tl/store/eng.tl` | `eng_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/store/eng.tl` | `eng_sub` | off + k <= n, checked: the k bytes at base + off lie inside base's n; halts otherwise |
 | `src-tl/store/eng.tl` | `eng_cpo` | doff + n <= dn and soff + n <= sn, checked (the checker does not relate an offset and a length); halts otherwise |
@@ -2820,6 +2836,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/eng_file.tl` | `eng_dev_trim` | filedisk.tl's sd_truncate (@legacy): cuts the file to size bytes when it is longer (the import's spool) |
 | `src-tl/store/eng_layers.tl` | `ly_at` | ly_pool..ly_pend is ly_init's arena block (eng_alloc); p + n is checked to lie inside it; halts otherwise |
 | `src-tl/store/eng_sim.tl` | `eng_sim_init` | simdisk.tl's sd_init (@legacy): a fresh in-memory disk of size bytes |
+| `src-tl/store/filedisk_batch.tl` | `fdb_read` | filedisk.tl's sd_read (@legacy): FDB_PAGE bytes at off into the caller's buffer p; sd_get_batch's contract is that every bufs[i] has FDB_PAGE bytes |
 | `src-tl/store/mpt.tl` | `mpt_block` | arena_alloc and mmap halt when they fail, and give at least n bytes |
 | `src-tl/store/mpt.tl` | `mpt_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/store/mpt.tl` | `mpt_slw` | base maps n bytes (its declared span); k <= n / 8 and off <= n - 8 k are checked (halts otherwise), so base + off maps 8 k bytes |
@@ -2860,6 +2877,18 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_verify` | verifier: reads bounded by TA_CAP into the shared message; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `pv_stats` | shared-page stores of the verifier's timing |
 | `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
+| `src-tl/store/uring.tl` | `ur_sys_setup` | raw syscall: io_uring_setup(entries, ur_p): the kernel reads and writes the 120 bytes of struct io_uring_params in its own 128-byte ur_p |
+| `src-tl/store/uring.tl` | `ur_sys_enter` | raw syscall: io_uring_enter(fd, to_submit, min_complete, flags) with no signal mask; the kernel reads the SQEs this file wrote and writes CQEs into the ring mapping |
+| `src-tl/store/uring.tl` | `ur_map_ring` | raw syscall: mmap(MAP_SHARED, read and write) of the ring fd's SQ and CQ rings at offset 0; halts unless it maps n bytes |
+| `src-tl/store/uring.tl` | `ur_map_sqes` | raw syscall: mmap(MAP_SHARED, read and write) of the ring fd's 256 SQEs of 64 bytes at IORING_OFF_SQES; halts unless it maps them |
+| `src-tl/store/uring.tl` | `ur_ld32` | ur_ring is 0 or ur_map_ring's ur_rlen bytes; off % 4 == 0 and off + 8 <= ur_rlen checked; halts otherwise |
+| `src-tl/store/uring.tl` | `ur_st32` | ur_ring is 0 or ur_map_ring's ur_rlen bytes; off % 4 == 0 and off + 8 <= ur_rlen checked, so the aligned word holding the u32 lies inside; halts otherwise; no kernel write races it (DEFER_TASKRUN) |
+| `src-tl/store/uring.tl` | `ur_cqe_ud` | ur_ring holds UR_CQ_N CQEs of 16 bytes at ur_cqes_off, checked against ur_rlen; the index is masked; halts if the ring is unmapped |
+| `src-tl/store/uring.tl` | `ur_cqe_res` | ur_ring holds UR_CQ_N CQEs of 16 bytes at ur_cqes_off, checked against ur_rlen; the index is masked; halts if the ring is unmapped |
+| `src-tl/store/uring.tl` | `ur_sys_pread` | raw syscall: pread(fd) of n bytes into the caller's buffer at p + k, k + n <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes |
+| `src-tl/store/uring.tl` | `ur_zero_tail` | stores into bytes k to UR_PAGE of the caller's buffer p, k <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes |
+| `src-tl/store/uring.tl` | `ur_scribble` | stores into bytes k to UR_PAGE of the caller's buffer p, k <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes |
+| `src-tl/store/uring.tl` | `ur_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own UR_ENVB-byte ur_envb, close; returns the bytes read |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_argv_raw` | copies argument i into sys_arg[0..4095] (4096 bytes): its length |
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |
