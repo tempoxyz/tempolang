@@ -396,9 +396,12 @@ fn spv_child() -> u64 {
     imp_px_pool = 0;
     if_txquiet = 1;
     // the RPC's front workers and the sender recovery workers, this
-    // process's own
+    // process's own, forked without the state they never read
+    // (node/val_glue.tl vg_fork_idle)
+    vg_fork_idle(1);
     vr_fr_n = spvl_rfr_start(vr_fr_k);
     vgl_rcw_start(vg_recw);
+    vg_fork_idle(0);
     vg_inrun = 1;
     let busy = 0;
     let rep = 0;

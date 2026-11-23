@@ -557,10 +557,13 @@ fn vh_go() -> u64 {
     }
     vh_rfd = (vh_pp[0] | (vh_pp[1] << 8) | (vh_pp[2] << 16)) + 1;
     vh_wfd = (vh_pp[4] | (vh_pp[5] << 8) | (vh_pp[6] << 16)) + 1;
+    // it reads no state: it forks without it (node/val_glue.tl vg_fork_idle)
+    vg_fork_idle(1);
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         vh_serve();
     }
+    vg_fork_idle(0);
     // the validator keeps no copy of the listeners or the read end
     syscall6(3, wsub(vh_rfd, 1), 0, 0, 0, 0, 0);
     let k = 0;
