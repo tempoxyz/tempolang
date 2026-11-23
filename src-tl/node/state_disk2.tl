@@ -22,10 +22,11 @@
 //   ST_BK_FINAL    the state as it stands is final: stage everything
 //                  listed, v2_commit(block)
 //
-// The seam M2 replaces (docs/DISK_NODE.md 9): a block's writes are staged
-// (sd2_stage: v2_put_*), rooted (v2_root_pending), committed (v2_commit:
-// synchronous copy-on-write pages and a superblock flip at M1) or dropped
-// (v2_abort). The root reuse, the abort marks and the per-record fields
+// The seam (docs/DISK_NODE.md 9): a block's writes are staged (sd2_stage:
+// v2_put_*), rooted (v2_root_pending), finalized (store/v2_wal.tl
+// v2_finalize, M2: a logical WAL record fdatasynced, then a delta layer;
+// the merger writes the layers into pages every 32 blocks) or dropped
+// (v2_abort). The store opens through v2w_open, which replays the WAL. The root reuse, the abort marks and the per-record fields
 // are state_disk.tl's (see its header). Only the process that opened the
 // store commits (sd2_pid). Exits: 94 a list is full, 95 a table is full,
 // 96 a code past SD2_CODE_CAP, 97 a destroy that needs slot preimages,
@@ -422,7 +423,7 @@ fn sd2_final(block: u64) -> u64 {
         sd2_rc2(v2_put_code(e, load64(e + 32), load64(e + 40)), 5);
         i = i + 1;
     }
-    sd2_rc2(v2_commit(block), 6);
+    sd2_rc2(v2_finalize(block), 6);
     sd2_commits = sd2_commits + 1;
     i = 0;
     while i < sd2_lan fuel 1099511627776 {
@@ -493,7 +494,7 @@ fn sd2_open(path: u64) -> u64 {
         let c = load8(path + i);
         sd2_path[i] = c;
         if c == 0 {
-            return v2_open(bufaddr(sd2_path));
+            return v2w_open(bufaddr(sd2_path));
         }
         i = i + 1;
     }
@@ -538,7 +539,7 @@ fn sb_store_root(path: u64, dst: u64) -> u64 {
         return 0;
     }
     v2_root(dst);
-    v2_close();
+    v2w_drop();
     return 1;
 }
 

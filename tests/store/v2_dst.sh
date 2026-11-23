@@ -1,16 +1,23 @@
 #!/bin/sh
-# Datadir v2 (src-tl/store/v2.tl, docs/DISK_NODE.md M1) against a model over
-# simdisk: store/drivers/v2_dst.tl's three modes (d: random blocks, every
-# staged root against store/mpt_mem.tl's root of the model built from
+# Datadir v2 (src-tl/store/v2.tl, docs/DISK_NODE.md M1 and M2) against a
+# model over simdisk: store/drivers/v2_dst.tl's modes (d: random blocks,
+# every staged root against store/mpt_mem.tl's root of the model built from
 # scratch, reads after commits; c: power loss at a random disk op of a third
 # of the commits, the state after open is the last acknowledged block or the
 # one in flight; x: bit rot and misdirected writes too, detected or exact)
-# over SEEDS seeds, each at the default bucket (512 leaves), 4 and 2 (deep
-# tries, promotion and splits), with and without slot preimages. Then the
-# canaries (store/v2.tl v2_canary 1-4: no fsync before the superblock, a
-# staged delete ignored by the bucket merge, a lifted branch without its
-# path nibble, a wipe that keeps the owner's pages): each must fail at some
-# seed of up to 40 (bucket 2, 120 blocks; most catch within a few).
+# and the same three over M2's path (D, C, X: blocks finalized through the
+# logical WAL into delta layers, merged into pages every 1-7 blocks, reopened
+# by WAL recovery or after a clean close) over SEEDS seeds, each at the
+# default bucket (512 leaves), 4 and 2 (deep tries, promotion and splits),
+# with and without slot preimages. Then the power loss at every disk op of a
+# finalize (C with a fixed op offset 1..64: appends, syncs, merges, the
+# superblock flip). Then the canaries (store/v2.tl v2_canary 1-4: no fsync
+# before the superblock, a staged delete ignored by the bucket merge, a
+# lifted branch without its path nibble, a wipe that keeps the owner's
+# pages; store/v2_wal.tl v2w_canary 1-4 as 11-14: an acknowledgment before
+# the WAL's fdatasync, a replay that drops wipes, a merge that leaves the
+# WAL's low water behind, a merge without the pages' fsync): each must fail
+# at some seed of up to 40 (bucket 2, 120 blocks; most catch within a few).
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -21,14 +28,14 @@ T=${TMPDIR:-/tmp}/tl-store-v2.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_sim.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_sim.tl $S/v2_wal_sim.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
 # the per-block engine benchmark (store/drivers/v2_bench.tl, run by hand on
 # an imported store: docs/REAL_STATE.md): built here so it keeps building
-"$TLC" build0 src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_file.tl $S/drivers/v2_bench.tl -o "$T/v2_bench" >/dev/null || { echo "v2_bench build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_file.tl $S/drivers/v2_bench.tl -o "$T/v2_bench" >/dev/null || { echo "v2_bench build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 fail=0
 runs=0
-for m in d c x; do
+for m in d c x D C X; do
     s=1
     while [ $s -le $SEEDS ]; do
         for b in 0 4 2; do
@@ -47,10 +54,28 @@ for m in d c x; do
     done
 done
 echo "v2_dst runs=$runs"
-for c in 1 2 3 4; do
+# a power loss at every disk op of a finalize (with merges every 1-3 blocks)
+o=1
+swept=0
+while [ $o -le 64 ]; do
+    for s in 1 2; do
+        out=$(run "$T/v2_dst" C $s 40 2 $((o % 2)) 0 1 0 0 0 0 0 $((1 + (o + s) % 3)) $o 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        swept=$((swept + 1))
+        case "$last" in
+            *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL op $o seed $s rc=$rc: $last"; fail=1; } ;;
+            *) echo "v2_dst FAIL op $o seed $s rc=$rc: $last"; fail=1 ;;
+        esac
+    done
+    o=$((o + 1))
+done
+echo "v2_dst every-op runs=$swept"
+for c in 1 2 3 4 11 12 13 14; do
+    m=c
+    [ $c -gt 10 ] && m=C
     s=1; caught=0
     while [ $s -le 40 ] && [ $caught = 0 ]; do
-        last=$(run "$T/v2_dst" c $s 120 2 0 $c 2>&1 | tail -n 1)
+        last=$(run "$T/v2_dst" $m $s 120 2 0 $c 2>&1 | tail -n 1)
         case "$last" in *" fail=0") ;; *) caught=$s ;; esac
         s=$((s + 1))
     done

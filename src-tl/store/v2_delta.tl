@@ -1,0 +1,922 @@
+// v2_delta.tl: datadir v2's delta layers (docs/DISK_NODE.md 5, 7; M2),
+// prefix v2l_. A finalized block's writes, once rooted, become one layer:
+// its accounts as post-state records (sorted by haddr), its slots (sorted
+// by owner, hslot), its new codes and its meta. Every read of the
+// committed state in store/v2.tl (v2_account, v2_slot, v2_code, the bucket
+// leaves a root rebuilds from, the iterators) goes through the layers
+// newest first, then the pages, until the merger (store/v2_merge.tl) folds
+// them into pages and drops them. A layer's wipe (v2_del_account) hides
+// every older slot of its owner, in older layers and on pages.
+//
+// Layer data, in one arena (V2L_ARB, mapped NORESERVE):
+//   accounts  V2L_AE each: the PF_AR record (208: haddr, nonce, balance,
+//             flags, code hash, storage root, cc, address) | op u64
+//             (V2_OP_PUT 1, V2_OP_WIPE 2) | exists u64
+//   slots     V2_SSE each: owner haddr | hslot | value | raw
+//   codes     V2L_CE each: hash | len u64 | arena offset of the bytes
+//   meta      256 bytes
+// The table (V2L_TE per layer): 0 block | 8 na | 16 ns | 24 nc | 32
+// accounts off | 40 slots off | 48 codes off | 56 meta off | 64 metan |
+// 72 end off | 96 root.
+//
+// v2l_off 1 turns the overlay off (the merger stages the layers as one
+// batch over the pages). Checked: the arena, the table and the scratch
+// lists are span globals read through accessors that halt outside them.
+
+const V2L_LCAP = 4096;            // layers
+const V2L_TE = 128;
+const V2L_TB = 524288;            // V2L_LCAP * V2L_TE
+const V2L_ARB = 17179869184;      // the layer arena (NORESERVE)
+const V2L_AE = 224;
+const V2L_CE = 48;
+const V2L_OVCAP = 4194304;        // an iterator's overlay records
+const V2L_OVE = 224;
+const V2L_OVB = 939524096;        // V2L_OVCAP * V2L_OVE
+const V2L_HALT = 89;
+
+var v2l_ready: u64;
+var v2l_ar: u64;                  // V2L_ARB
+var v2l_tab: u64;                 // V2L_TB
+@range(4097) var v2l_n: u64;      // live layers, oldest first
+var v2l_hw: u64;
+var v2l_off: u64;                 // 1: reads see the pages only
+var v2l_wipe: u64;                // v2l_leaves: a wipe hides the pages
+var v2l_ov: u64;                  // V2L_OVB: an iterator's overlay
+var v2l_ov2: u64;                 // V2L_OVB: its merge scratch
+var v2l_nov: u64;
+var v2l_it_on: u64;               // the slot iterator merges the overlay
+var v2l_it_i: u64;
+var v2l_it_wiped: u64;
+var v2l_it_ph: u64;               // 1: a page record is held in v2l_it_pr
+var v2l_it_pend: u64;             // 1: the page stream ended
+var v2l_it_pr: [u8; 96];          // hslot | value | raw of the held record
+var v2l_ai_on: u64;
+var v2l_ai_i: u64;
+var v2l_ai_ph: u64;
+var v2l_ai_pend: u64;
+var v2l_ai_addr: [u8; 32];
+var v2l_ai_rec: [u8; 136];
+var v2l_ai_hk: [u8; 32];
+// counters
+var v2l_appends: u64;
+var v2l_hits: u64;
+
+@total fn v2l_halt(code: u64) -> u64 {
+    exit(code);
+    return 0;
+}
+
+@once fn v2l_init() -> u64 {
+    if v2l_ready == 1 {
+        return 0;
+    }
+    v2l_ar = mpt_block(V2L_ARB, 1);
+    v2l_tab = mpt_block(V2L_TB, 1);
+    v2l_ov = mpt_block(V2L_OVB, 1);
+    v2l_ov2 = mpt_block(V2L_OVB, 1);
+    v2l_ready = 1;
+    return 0;
+}
+
+// Every layer dropped (open, close, and after a merge of all of them).
+@total fn v2l_reset() -> u64 {
+    v2l_n = 0;
+    v2l_hw = 0;
+    v2l_off = 0;
+    v2l_it_on = 0;
+    v2l_ai_on = 0;
+    return 0;
+}
+
+// 1 when reads go through the layers.
+@total fn v2l_on() -> u64 {
+    if v2l_n > 0 && v2l_off == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+@span(return, V2L_TE) fn v2l_tp(l: u64) -> u64 {
+    if v2l_tab == 0 || l >= V2L_LCAP {
+        exit(V2L_HALT);
+    }
+    return mpt_sl(v2l_tab, V2L_TB, l * V2L_TE, V2L_TE);
+}
+
+@span(return, n) fn v2l_at(off: u64, n: u64) -> u64 {
+    if v2l_ar == 0 || off > V2L_ARB || n > V2L_ARB - off {
+        exit(V2L_HALT);
+    }
+    return mpt_sl(v2l_ar, V2L_ARB, off, n);
+}
+
+fn v2l_na(l: u64) -> u64 {
+    return pf_r64(v2l_tp(l), V2L_TE, 8);
+}
+
+fn v2l_ns(l: u64) -> u64 {
+    return pf_r64(v2l_tp(l), V2L_TE, 16);
+}
+
+fn v2l_nc(l: u64) -> u64 {
+    return pf_r64(v2l_tp(l), V2L_TE, 24);
+}
+
+// Account entry i of layer l.
+@span(return, V2L_AE) fn v2l_ae(l: u64, i: u64) -> u64 {
+    if i >= 268435456 {
+        exit(V2L_HALT);
+    }
+    return v2l_at(wadd(pf_r64(v2l_tp(l), V2L_TE, 32), wmul(i, V2L_AE)), V2L_AE);
+}
+
+// Slot entry i of layer l.
+@span(return, V2_SSE) fn v2l_se(l: u64, i: u64) -> u64 {
+    if i >= 268435456 {
+        exit(V2L_HALT);
+    }
+    return v2l_at(wadd(pf_r64(v2l_tp(l), V2L_TE, 40), wmul(i, V2_SSE)), V2_SSE);
+}
+
+@span(return, V2L_CE) fn v2l_ce(l: u64, i: u64) -> u64 {
+    if i >= 268435456 {
+        exit(V2L_HALT);
+    }
+    return v2l_at(wadd(pf_r64(v2l_tp(l), V2L_TE, 48), wmul(i, V2L_CE)), V2L_CE);
+}
+
+@total fn v2l_min(a: u64, b: u64) -> u64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+// Bytes the live layers hold.
+@total fn v2l_bytes() -> u64 {
+    return v2l_hw;
+}
+
+@total fn v2l_count() -> u64 {
+    return v2l_n;
+}
+
+// --- append ---------------------------------------------------------------------
+
+// A bump of n bytes (8-aligned) in the arena: its offset, or V2_NONE when
+// the arena is full.
+fn v2l_bump(n: u64) -> u64 {
+    if n > V2L_ARB {
+        return V2_NONE;
+    }
+    let m = (n + 7) / 8 * 8;
+    if v2l_hw > V2L_ARB || m > V2L_ARB - v2l_hw {
+        return V2_NONE;
+    }
+    let o = v2l_hw;
+    v2l_hw = o + m;
+    return o;
+}
+
+// The staged batch (store/v2.tl, after v2_root_pending: sorted, every
+// account's post-state fields and storage root set) as the newest layer,
+// for block with root: 0, or 9 when the table or the arena is full.
+@span(root, 32) fn v2l_append(block: u64, root: u64) -> u64 {
+    v2l_init();
+    if v2l_n >= V2L_LCAP {
+        return 9;
+    }
+    let na = v2_nsa;
+    let ns = v2_nso;
+    let nc = v2_ncs;
+    let hw0 = v2l_hw;
+    let aoff = v2l_bump(wmul(na, V2L_AE));
+    let soff = v2l_bump(wmul(ns, V2_SSE));
+    let coff = v2l_bump(wmul(nc, V2L_CE));
+    let moff = v2l_bump(256);
+    if aoff == V2_NONE || soff == V2_NONE || coff == V2_NONE || moff == V2_NONE {
+        v2l_hw = hw0;
+        return 9;
+    }
+    let l = v2l_n;
+    let t = v2l_tp(l);
+    pf_zero(t, V2L_TE);
+    pf_w64(t, V2L_TE, 0, block);
+    pf_w64(t, V2L_TE, 8, na);
+    pf_w64(t, V2L_TE, 16, ns);
+    pf_w64(t, V2L_TE, 24, nc);
+    pf_w64(t, V2L_TE, 32, aoff);
+    pf_w64(t, V2L_TE, 40, soff);
+    pf_w64(t, V2L_TE, 48, coff);
+    pf_w64(t, V2L_TE, 56, moff);
+    pf_w64(t, V2L_TE, 64, v2_metan);
+    rlp_copy_from(t, V2L_TE, 96, root, 32, 0, 32);
+    let q = 0;
+    while q < na && q < V2_SACAP fuel V2_SACAP {
+        let a = v2_sap(v2_u32(0, V2_SSCAP + q));
+        let e = v2l_at(wadd(aoff, wmul(q, V2L_AE)), V2L_AE);
+        v2_sa_ar(a, mpt_sl(e, V2L_AE, 0, PF_AR));
+        pf_w64(e, V2L_AE, 208, pf_r64(a, V2_SAE, 64));
+        pf_w64(e, V2L_AE, 216, pf_r64(a, V2_SAE, 216));
+        q = q + 1;
+    }
+    let i = 0;
+    while i < ns && i < V2_SSCAP fuel V2_SSCAP {
+        let r = v2_ssp(v2_u32(0, i));
+        rlp_copy_from(v2l_at(wadd(soff, wmul(i, V2_SSE)), V2_SSE), V2_SSE, 0, r, V2_SSE, 0, V2_SSE);
+        i = i + 1;
+    }
+    let c = 0;
+    while c < nc && c < V2_CSCAP fuel V2_CSCAP {
+        let cs = v2_csp(c);
+        let len = pf_r64(cs, 48, 40);
+        let bo = v2l_bump(len);
+        if bo == V2_NONE || v2_cbuf == 0 || len > V2_CBUF {
+            v2l_hw = hw0;
+            return 9;
+        }
+        let ce = v2l_at(wadd(coff, wmul(c, V2L_CE)), V2L_CE);
+        v2_cp32(ce, cs);
+        pf_w64(ce, V2L_CE, 32, len);
+        pf_w64(ce, V2L_CE, 40, bo);
+        rlp_copy_from(v2l_at(bo, len), len, 0, v2_cbuf, V2_CBUF, pf_r64(cs, 48, 32), len);
+        c = c + 1;
+    }
+    rlp_copy_from(v2l_at(moff, 256), 256, 0, bufaddr(v2_metab), 256, 0, 256);
+    pf_w64(t, V2L_TE, 72, v2l_hw);
+    v2l_n = l + 1;
+    v2l_appends = wadd(v2l_appends, 1);
+    return 0;
+}
+
+// The oldest k layers dropped (they are on pages now): the rest move to
+// the front of the table and the arena.
+fn v2l_drop(k: u64) -> u64 {
+    if k >= v2l_n {
+        return v2l_reset();
+    }
+    if k == 0 {
+        return 0;
+    }
+    let base = pf_r64(v2l_tp(k), V2L_TE, 32);
+    let end = v2l_hw;
+    if base > end {
+        return v2l_halt(V2L_HALT);
+    }
+    let len = end - base;
+    // move the bytes down (ascending: the source is above the target)
+    let ci = 0;
+    while ci < 16384 fuel 16384 {
+        let w = ci * 1048576;
+        if w >= len {
+            break;
+        }
+        let m = v2l_min(len - w, 1048576);
+        rlp_copy_from(v2l_at(w, m), m, 0, v2l_at(wadd(base, w), m), m, 0, m);
+        ci = ci + 1;
+    }
+    let l = k;
+    while l < v2l_n && l < V2L_LCAP fuel V2L_LCAP {
+        let s = v2l_tp(l);
+        let d = v2l_tp(wsub(l, k));
+        rlp_copy_from(d, V2L_TE, 0, s, V2L_TE, 0, V2L_TE);
+        let o = 32;
+        while o <= 72 fuel 6 {
+            pf_w64(d, V2L_TE, o, wsub(pf_r64(d, V2L_TE, o), base));
+            o = o + 8;
+        }
+        let c = 0;
+        let nc = v2l_nc(wsub(l, k));
+        while c < nc && c < V2_CSCAP fuel V2_CSCAP {
+            let ce = v2l_ce(wsub(l, k), c);
+            pf_w64(ce, V2L_CE, 40, wsub(pf_r64(ce, V2L_CE, 40), base));
+            c = c + 1;
+        }
+        l = l + 1;
+    }
+    v2l_n = v2l_n - k;
+    v2l_hw = len;
+    return 0;
+}
+
+// --- lookups --------------------------------------------------------------------
+
+// The account entry of haddr hk in layer l, or V2_NONE.
+@span(hk, 32) fn v2l_afind(l: u64, hk: u64) -> u64 {
+    let lo = 0;
+    let hi = v2l_na(l);
+    let it = 0;
+    while lo < hi && it < 64 fuel 64 {
+        it = it + 1;
+        let mid = wadd(lo, wsub(hi, lo) / 2);
+        let c = pf_cmp(v2l_ae(l, mid), hk);
+        if c == 1 {
+            return mid;
+        }
+        if c == 0 {
+            lo = wadd(mid, 1);
+        } else {
+            hi = mid;
+        }
+    }
+    return V2_NONE;
+}
+
+// 1 when layer l wiped owner hk.
+@span(hk, 32) fn v2l_wiped(l: u64, hk: u64) -> u64 {
+    let i = v2l_afind(l, hk);
+    if i != V2_NONE && (pf_r64(v2l_ae(l, i), V2L_AE, 208) & V2_OP_WIPE) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// 0 if slot entry r's (owner, hslot) < (hk, hs), 1 equal, 2 greater.
+@span(r, V2_SSE, hk, 32, hs, 32) fn v2l_scmp(r: u64, hk: u64, hs: u64) -> u64 {
+    let c = pf_cmp(r, hk);
+    if c != 1 {
+        return c;
+    }
+    return pf_cmp(mpt_sl(r, V2_SSE, 32, 32), hs);
+}
+
+// The first slot entry of layer l at or above (hk, first 8 bytes lo8).
+@span(hk, 32) fn v2l_slo(l: u64, hk: u64, lo8: u64) -> u64 {
+    let lo = 0;
+    let hi = v2l_ns(l);
+    let it = 0;
+    while lo < hi && it < 64 fuel 64 {
+        it = it + 1;
+        let mid = wadd(lo, wsub(hi, lo) / 2);
+        let r = v2l_se(l, mid);
+        let c = pf_cmp(r, hk);
+        if c == 1 {
+            if v2_k8(mpt_sl(r, V2_SSE, 32, 32)) < lo8 {
+                c = 0;
+            } else {
+                c = 2;
+            }
+        }
+        if c == 0 {
+            lo = wadd(mid, 1);
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+// Haddr hk in the layers: 0 not there (the pages answer), 1 it exists
+// (its PF_AR record in store/v2.tl's v2_rec), 2 deleted.
+@span(hk, 32) fn v2l_acct(hk: u64) -> u64 {
+    let l = v2l_n;
+    while l > 0 fuel V2L_LCAP {
+        l = l - 1;
+        let i = v2l_afind(l, hk);
+        if i != V2_NONE {
+            v2l_hits = wadd(v2l_hits, 1);
+            let e = v2l_ae(l, i);
+            if pf_r64(e, V2L_AE, 216) == 0 {
+                return 2;
+            }
+            rlp_copy_from(bufaddr(v2_rec), 256, 0, e, V2L_AE, 0, PF_AR);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Slot (hk, hs) in the layers: 0 not there, else 1 with its value at out
+// (zero: absent, deleted or wiped).
+@span(hk, 32, hs, 32, out, 32) fn v2l_slot(hk: u64, hs: u64, out: u64) -> u64 {
+    let l = v2l_n;
+    while l > 0 fuel V2L_LCAP {
+        l = l - 1;
+        let p = v2l_slo(l, hk, v2_k8(hs));
+        let it = 0;
+        while p < v2l_ns(l) && it < 1048576 fuel 1048576 {
+            it = it + 1;
+            let r = v2l_se(l, p);
+            let c = v2l_scmp(r, hk, hs);
+            if c == 1 {
+                v2_cp32(out, mpt_sl(r, V2_SSE, 64, 32));
+                v2l_hits = wadd(v2l_hits, 1);
+                return 1;
+            }
+            if c == 2 {
+                break;
+            }
+            p = p + 1;
+        }
+        if v2l_wiped(l, hk) == 1 {
+            v2_zero32(out);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// The code with hash in the layers into dst[0..cap): len + 1 (nothing
+// copied when len > cap), or 0 when no layer has it.
+@span(hash, 32, dst, cap) fn v2l_code(hash: u64, dst: u64, cap: u64) -> u64 {
+    let l = v2l_n;
+    while l > 0 fuel V2L_LCAP {
+        l = l - 1;
+        let c = 0;
+        let nc = v2l_nc(l);
+        while c < nc && c < V2_CSCAP fuel V2_CSCAP {
+            let ce = v2l_ce(l, c);
+            if v2_eq32(ce, hash) == 1 {
+                let len = pf_r64(ce, V2L_CE, 32);
+                if len <= cap {
+                    rlp_copy_from(dst, cap, 0, v2l_at(pf_r64(ce, V2L_CE, 40), len), len, 0, len);
+                }
+                return wadd(len, 1);
+            }
+            c = c + 1;
+        }
+    }
+    return 0;
+}
+
+// --- bucket leaves ---------------------------------------------------------------
+
+// Slot entry r as a leaf at lr (vlen 0: a delete).
+@span(r, V2_SSE, lr, V2_LR) fn v2l_slr(r: u64, lr: u64) -> u64 {
+    v2_cp32(lr, mpt_sl(r, V2_SSE, 32, 32));
+    let v = mpt_sl(r, V2_SSE, 64, 32);
+    if v2_z32(v) == 1 {
+        pf_w64(lr, V2_LR, 32, 0);
+    } else {
+        let vl = rlp_put_uint_be_s(lr, V2_LR, 40, v, 32);
+        pf_w64(lr, V2_LR, 32, vl);
+    }
+    return 0;
+}
+
+// Account entry e as a leaf at lr (vlen 0: deleted).
+@span(e, V2L_AE, lr, V2_LR) fn v2l_alr(e: u64, lr: u64) -> u64 {
+    if pf_r64(e, V2L_AE, 216) == 0 {
+        v2_cp32(lr, e);
+        pf_w64(lr, V2_LR, 32, 0);
+        return 0;
+    }
+    return v2_ar_lr(mpt_sl(e, V2L_AE, 0, PF_AR), lr);
+}
+
+// Leaves [0, n) of array 2 (the overlay so far, newer) merged with an
+// older layer's run of m leaves at array 1 [0, m): the newer wins a key;
+// the result back in array 2 (array 0 is the scratch: v2_read_leaves reads
+// the pages after). Its count.
+fn v2l_merge_older(n: u64, m: u64) -> u64 {
+    let i = 0;
+    let j = 0;
+    let k = 0;
+    let it = 0;
+    while (i < n || j < m) && it < 8388608 fuel 8388608 {
+        it = it + 1;
+        let c = 0;
+        if j >= m {
+            c = 0;
+        } else if i >= n {
+            c = 2;
+        } else {
+            c = pf_cmp(v2_lrp(2, i), v2_lrp(1, j));
+        }
+        if k >= V2_LRCAP {
+            return v2_halt(V2_HALT + 11);
+        }
+        if c == 0 || c == 1 {
+            rlp_copy_from(v2_lrp(0, k), V2_LR, 0, v2_lrp(2, i), V2_LR, 0, V2_LR);
+            i = wadd(i, 1);
+            if c == 1 {
+                j = wadd(j, 1);
+            }
+        } else {
+            rlp_copy_from(v2_lrp(0, k), V2_LR, 0, v2_lrp(1, j), V2_LR, 0, V2_LR);
+            j = wadd(j, 1);
+        }
+        k = wadd(k, 1);
+    }
+    let q = 0;
+    while q < k && q < V2_LRCAP fuel V2_LRCAP {
+        rlp_copy_from(v2_lrp(2, q), V2_LR, 0, v2_lrp(0, q), V2_LR, 0, V2_LR);
+        q = q + 1;
+    }
+    return k;
+}
+
+// The layers' leaves of index x (FS: owner's slots; FA: accounts) whose
+// keys' first 8 bytes lie in [lo8, hi8], newest first, as one sorted list
+// in leaf array 2 (vlen 0: deleted): its count. v2l_wipe is 1 when a layer
+// wiped the owner, so the pages hold none of its leaves. Arrays 0 and 1
+// are scratch.
+@span(owner, 32) fn v2l_leaves(x: u64, owner: u64, lo8: u64, hi8: u64) -> u64 {
+    v2l_wipe = 0;
+    let lo = 0;
+    if x == V2X_FS {
+        let l = v2l_n;
+        while l > 0 fuel V2L_LCAP {
+            l = l - 1;
+            if v2l_wiped(l, owner) == 1 {
+                v2l_wipe = 1;
+                lo = l;
+                break;
+            }
+        }
+    }
+    let n = 0;
+    let l2 = v2l_n;
+    while l2 > lo fuel V2L_LCAP {
+        l2 = l2 - 1;
+        let m = 0;
+        if x == V2X_FS {
+            let p = v2l_slo(l2, owner, lo8);
+            let it = 0;
+            while p < v2l_ns(l2) && it < V2_LRCAP fuel V2_LRCAP {
+                it = it + 1;
+                let r = v2l_se(l2, p);
+                if pf_cmp(r, owner) != 1 || v2_k8(mpt_sl(r, V2_SSE, 32, 32)) > hi8 {
+                    break;
+                }
+                v2l_slr(r, v2_lrp(1, m));
+                m = m + 1;
+                p = p + 1;
+            }
+        } else {
+            let na = v2l_na(l2);
+            let lo2 = 0;
+            let hi2 = na;
+            let it2 = 0;
+            while lo2 < hi2 && it2 < 64 fuel 64 {
+                it2 = it2 + 1;
+                let mid = wadd(lo2, wsub(hi2, lo2) / 2);
+                if v2_k8(v2l_ae(l2, mid)) < lo8 {
+                    lo2 = wadd(mid, 1);
+                } else {
+                    hi2 = mid;
+                }
+            }
+            let a = lo2;
+            let it3 = 0;
+            while a < na && it3 < V2_LRCAP fuel V2_LRCAP {
+                it3 = it3 + 1;
+                let e = v2l_ae(l2, a);
+                if v2_k8(e) > hi8 {
+                    break;
+                }
+                v2l_alr(e, v2_lrp(1, m));
+                m = m + 1;
+                a = a + 1;
+            }
+        }
+        if m > 0 {
+            if n == 0 {
+                let q = 0;
+                while q < m && q < V2_LRCAP fuel V2_LRCAP {
+                    rlp_copy_from(v2_lrp(2, q), V2_LR, 0, v2_lrp(1, q), V2_LR, 0, V2_LR);
+                    q = q + 1;
+                }
+                n = m;
+            } else {
+                n = v2l_merge_older(n, m);
+            }
+        }
+    }
+    return n;
+}
+
+// The page leaves (array 1, na) under the overlay (array 2, nc; vlen 0
+// deletes) into array 0: its count.
+fn v2l_apply(na: u64, nc: u64) -> u64 {
+    let i = 0;
+    let j = 0;
+    let k = 0;
+    let it = 0;
+    while (i < na || j < nc) && it < 8388608 fuel 8388608 {
+        it = it + 1;
+        let c = 0;
+        if j >= nc {
+            c = 0;
+        } else if i >= na {
+            c = 2;
+        } else {
+            c = pf_cmp(v2_lrp(1, i), v2_lrp(2, j));
+        }
+        if c == 0 {
+            if k >= V2_LRCAP {
+                return v2_halt(V2_HALT + 11);
+            }
+            rlp_copy_from(v2_lrp(0, k), V2_LR, 0, v2_lrp(1, i), V2_LR, 0, V2_LR);
+            k = k + 1;
+            i = wadd(i, 1);
+        } else {
+            let cl = v2_lrp(2, j);
+            if pf_r64(cl, V2_LR, 32) != 0 {
+                if k >= V2_LRCAP {
+                    return v2_halt(V2_HALT + 11);
+                }
+                rlp_copy_from(v2_lrp(0, k), V2_LR, 0, cl, V2_LR, 0, V2_LR);
+                k = k + 1;
+            }
+            j = wadd(j, 1);
+            if c == 1 {
+                i = wadd(i, 1);
+            }
+        }
+    }
+    return k;
+}
+
+// --- iterators ------------------------------------------------------------------
+
+@span(return, V2L_OVE) fn v2l_ovp(b: u64, i: u64) -> u64 {
+    if i >= V2L_OVCAP {
+        exit(V2L_HALT);
+    }
+    if b == 0 {
+        if v2l_ov == 0 {
+            exit(V2L_HALT);
+        }
+        return mpt_sl(v2l_ov, V2L_OVB, i * V2L_OVE, V2L_OVE);
+    }
+    if v2l_ov2 == 0 {
+        exit(V2L_HALT);
+    }
+    return mpt_sl(v2l_ov2, V2L_OVB, i * V2L_OVE, V2L_OVE);
+}
+
+// The overlay so far (n records in v2l_ov, newer) merged with m records of
+// an older layer in v2l_ov2 from V2L_OVCAP / 2: keys at byte koff (32
+// bytes); the newer wins. The result in v2l_ov: its count.
+fn v2l_ov_merge(n: u64, m: u64, koff: u64) -> u64 {
+    let h = V2L_OVCAP / 2;
+    if n > h || m > h || koff > V2L_OVE - 32 {
+        return v2l_halt(V2L_HALT);
+    }
+    let i = 0;
+    let j = 0;
+    let k = 0;
+    let it = 0;
+    while (i < n || j < m) && it < V2L_OVCAP fuel V2L_OVCAP {
+        it = it + 1;
+        let c = 0;
+        if j >= m {
+            c = 0;
+        } else if i >= n {
+            c = 2;
+        } else {
+            c = pf_cmp(mpt_sl(v2l_ovp(0, i), V2L_OVE, koff, 32), mpt_sl(v2l_ovp(1, wadd(h, j)), V2L_OVE, koff, 32));
+        }
+        if k >= h {
+            return v2l_halt(V2L_HALT);
+        }
+        if c == 0 || c == 1 {
+            rlp_copy_from(v2l_ovp(1, k), V2L_OVE, 0, v2l_ovp(0, i), V2L_OVE, 0, V2L_OVE);
+            i = wadd(i, 1);
+            if c == 1 {
+                j = wadd(j, 1);
+            }
+        } else {
+            rlp_copy_from(v2l_ovp(1, k), V2L_OVE, 0, v2l_ovp(1, wadd(h, j)), V2L_OVE, 0, V2L_OVE);
+            j = wadd(j, 1);
+        }
+        k = wadd(k, 1);
+    }
+    let q = 0;
+    while q < k && q < V2L_OVCAP fuel V2L_OVCAP {
+        rlp_copy_from(v2l_ovp(0, q), V2L_OVE, 0, v2l_ovp(1, q), V2L_OVE, 0, V2L_OVE);
+        q = q + 1;
+    }
+    return k;
+}
+
+// Owner hk's slots in the layers (newest wins), as V2_SSE records in
+// v2l_ov sorted by hslot; v2l_it_wiped 1 when a layer wiped it. 1 when
+// the layers touch the owner at all, else 0 (the pages answer alone).
+@span(hk, 32) fn v2l_it_slots(hk: u64) -> u64 {
+    v2l_it_on = 0;
+    if v2l_on() == 0 {
+        return 0;
+    }
+    v2l_init();
+    v2l_it_wiped = 0;
+    let lo = 0;
+    let touched = 0;
+    let l = v2l_n;
+    while l > 0 fuel V2L_LCAP {
+        l = l - 1;
+        if v2l_wiped(l, hk) == 1 {
+            v2l_it_wiped = 1;
+            touched = 1;
+            lo = l;
+            break;
+        }
+    }
+    let n = 0;
+    let l2 = v2l_n;
+    let h = V2L_OVCAP / 2;
+    while l2 > lo fuel V2L_LCAP {
+        l2 = l2 - 1;
+        let p = v2l_slo(l2, hk, 0);
+        let m = 0;
+        let it = 0;
+        while p < v2l_ns(l2) && it < h fuel V2L_OVCAP {
+            it = it + 1;
+            let r = v2l_se(l2, p);
+            if pf_cmp(r, hk) != 1 {
+                break;
+            }
+            let ob = 1;
+            let oi = wadd(h, m);
+            if n == 0 {
+                ob = 0;
+                oi = m;
+            }
+            rlp_copy_from(v2l_ovp(ob, oi), V2L_OVE, 0, r, V2_SSE, 0, V2_SSE);
+            m = wadd(m, 1);
+            p = p + 1;
+        }
+        if m > 0 {
+            touched = 1;
+            if n == 0 {
+                n = m;
+            } else {
+                n = v2l_ov_merge(n, m, 32);
+            }
+        }
+    }
+    if touched == 0 {
+        return 0;
+    }
+    if n > V2L_OVCAP {
+        return v2l_halt(V2L_HALT);
+    }
+    v2l_nov = n;
+    v2l_it_i = 0;
+    v2l_it_ph = 0;
+    v2l_it_pend = 0;
+    v2l_it_on = 1;
+    return 1;
+}
+
+// The next slot of the merged view (pages through store/v2.tl's
+// v2_next_page, under the overlay): raw key and value; 1, or 0 at the end.
+@span(kout, 32, vout, 32) fn v2l_it_next(kout: u64, vout: u64) -> u64 {
+    let pr = bufaddr(v2l_it_pr);
+    let it = 0;
+    while v2l_it_on == 1 && it < 4294967296 fuel 4294967296 {
+        it = it + 1;
+        if v2l_it_ph == 0 && v2l_it_pend == 0 && v2l_it_wiped == 0 {
+            if v2_next_page(mpt_sl(pr, 96, 64, 32), mpt_sl(pr, 96, 32, 32)) == 1 {
+                v2_cp32(pr, bufaddr(v2_it_hs));
+                v2l_it_ph = 1;
+            } else {
+                v2l_it_pend = 1;
+            }
+        }
+        let ov = 0;
+        if v2l_it_i < v2l_nov {
+            ov = 1;
+        }
+        if v2l_it_ph == 0 && ov == 0 {
+            v2l_it_on = 0;
+            return 0;
+        }
+        let c = 2;
+        if v2l_it_ph == 1 && ov == 1 {
+            c = pf_cmp(pr, mpt_sl(v2l_ovp(0, v2l_it_i), V2L_OVE, 32, 32));
+        } else if v2l_it_ph == 1 {
+            c = 0;
+        }
+        if c == 0 {
+            v2l_it_ph = 0;
+            v2_cp32(kout, mpt_sl(pr, 96, 64, 32));
+            v2_cp32(vout, mpt_sl(pr, 96, 32, 32));
+            return 1;
+        }
+        if c == 1 {
+            v2l_it_ph = 0;
+        }
+        let r = v2l_ovp(0, v2l_it_i);
+        v2l_it_i = wadd(v2l_it_i, 1);
+        if v2_z32(mpt_sl(r, V2L_OVE, 64, 32)) == 0 {
+            v2_cp32(kout, mpt_sl(r, V2L_OVE, 96, 32));
+            v2_cp32(vout, mpt_sl(r, V2L_OVE, 64, 32));
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Every account in the layers (newest wins) as V2L_AE entries in v2l_ov
+// sorted by haddr. 1 when there are any, else 0.
+fn v2l_it_accts() -> u64 {
+    v2l_ai_on = 0;
+    if v2l_on() == 0 {
+        return 0;
+    }
+    v2l_init();
+    let h = V2L_OVCAP / 2;
+    let n = 0;
+    let l = v2l_n;
+    while l > 0 fuel V2L_LCAP {
+        l = l - 1;
+        let na = v2l_na(l);
+        if na > h {
+            return v2l_halt(V2L_HALT);
+        }
+        let a = 0;
+        while a < na && a < h fuel V2L_OVCAP {
+            let ob = 1;
+            let oi = wadd(h, a);
+            if n == 0 {
+                ob = 0;
+                oi = a;
+            }
+            rlp_copy_from(v2l_ovp(ob, oi), V2L_OVE, 0, v2l_ae(l, a), V2L_AE, 0, V2L_AE);
+            a = a + 1;
+        }
+        if na > 0 {
+            if n == 0 {
+                n = na;
+            } else {
+                n = v2l_ov_merge(n, na, 0);
+            }
+        }
+    }
+    if n > V2L_OVCAP {
+        return v2l_halt(V2L_HALT);
+    }
+    v2l_nov = n;
+    v2l_ai_i = 0;
+    v2l_ai_ph = 0;
+    v2l_ai_pend = 0;
+    v2l_ai_on = 1;
+    return 1;
+}
+
+// The next account of the merged view: address and record (eng_account's
+// layout); 1, or 0 at the end.
+@span(aout, 20, dst, 136) fn v2l_ai_next(aout: u64, dst: u64) -> u64 {
+    let pa = bufaddr(v2l_ai_addr);
+    let pd = bufaddr(v2l_ai_rec);
+    let ph = bufaddr(v2l_ai_hk);
+    let it = 0;
+    while v2l_ai_on == 1 && it < 4294967296 fuel 4294967296 {
+        it = it + 1;
+        if v2l_ai_ph == 0 && v2l_ai_pend == 0 {
+            if v2_next_account_page(mpt_sl(pa, 32, 0, 20), pd) == 1 {
+                v2_cp32(ph, bufaddr(v2_ai_hk));
+                v2l_ai_ph = 1;
+            } else {
+                v2l_ai_pend = 1;
+            }
+        }
+        let ov = 0;
+        if v2l_ai_i < v2l_nov {
+            ov = 1;
+        }
+        if v2l_ai_ph == 0 && ov == 0 {
+            v2l_ai_on = 0;
+            return 0;
+        }
+        let c = 2;
+        if v2l_ai_ph == 1 && ov == 1 {
+            c = pf_cmp(ph, mpt_sl(v2l_ovp(0, v2l_ai_i), V2L_OVE, 0, 32));
+        } else if v2l_ai_ph == 1 {
+            c = 0;
+        }
+        if c == 0 {
+            v2l_ai_ph = 0;
+            rlp_copy_from(aout, 20, 0, pa, 32, 0, 20);
+            rlp_copy_from(dst, 136, 0, pd, 136, 0, 136);
+            return 1;
+        }
+        if c == 1 {
+            v2l_ai_ph = 0;
+        }
+        let e = v2l_ovp(0, v2l_ai_i);
+        v2l_ai_i = wadd(v2l_ai_i, 1);
+        if pf_r64(e, V2L_OVE, 216) == 1 {
+            rlp_copy_from(aout, 20, 0, e, V2L_OVE, 176, 20);
+            v2_ar_out(mpt_sl(e, V2L_OVE, 0, PF_AR), dst);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Counters: 0 layers, 1 bytes, 2 appends, 3 reads the layers answered.
+@total fn v2l_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2l_n;
+    }
+    if i == 1 {
+        return v2l_hw;
+    }
+    if i == 2 {
+        return v2l_appends;
+    }
+    return v2l_hits;
+}

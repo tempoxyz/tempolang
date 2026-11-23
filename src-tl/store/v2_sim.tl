@@ -5,6 +5,7 @@
 // @trusted forwarders below.
 
 var v2d_isopen: u64;
+var v2d_resv: u64;                 // bytes at the device's end for the WAL (store/v2_wal_sim.tl)
 
 @trusted("simdisk.tl's sd_size (@legacy): the simulated device's bytes") fn v2d_size() -> u64 {
     return sd_size;
@@ -22,7 +23,8 @@ var v2d_isopen: u64;
 
 // The simulated device has a fixed size: 0 when size fits it, else 1.
 fn v2d_grow(size: u64) -> u64 {
-    if size > v2d_size() {
+    let sz = v2d_size();
+    if v2d_resv > sz || size > sz - v2d_resv {
         return 1;
     }
     return 0;

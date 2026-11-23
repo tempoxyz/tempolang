@@ -177,6 +177,8 @@ part 2 && [ -f tests/store/v2_dst.sh ] && { sh tests/store/v2_dst.sh ${V2_DST:-}
 # datadir v2's roots (store/v2_root.tl): the root workers at R = 1..8 against
 # mpt_mem and oracle/'s tl-trie, a lost worker, the serial reference
 part 1 && [ -f tests/store/v2_root.sh ] && { sh tests/store/v2_root.sh ${V2_ROOT:-} || fail=1; }
+# datadir v2's M2 path (WAL, delta layers, merger) on a real file under SIGKILL
+part 2 && [ -f tests/store/v2_kill.sh ] && { sh tests/store/v2_kill.sh ${V2_KILL:-} || fail=1; }
 # datadir v2 import (store/v2_import.tl, datadir tool V2=1) against datadir v1; needs python3
 part 1 && [ -f tests/store/v2_import.sh ] && command -v python3 >/dev/null && { sh tests/store/v2_import.sh || fail=1; }
 part 2 && [ -f tests/store/eng_reader.sh ] && { sh tests/store/eng_reader.sh || fail=1; }

@@ -2936,6 +2936,17 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_sim.tl` | `v2d_write` | simdisk.tl's sd_write (@legacy) buffers src's n bytes at off (512-byte aligned; a crash may drop, tear or reorder it) |
 | `src-tl/store/v2_sim.tl` | `v2d_sync` | simdisk.tl's sd_fsync (@legacy): every buffered write durable, in order (unless the driver set a crash or a lying fsync) |
 | `src-tl/store/v2_sim.tl` | `v2d_crashed` | simdisk.tl's sd_crashed (@legacy) |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_open_fd` | raw syscalls: open(O_RDWR   O_CLOEXEC, with O_CREAT when create is 1) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes; fstat into its own 256-byte v2wd_st (st_size at +48); close on failure |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_grow_fd` | raw syscalls: fallocate(fd, 0, 0, size), or ftruncate(fd, size) when the filesystem refuses fallocate, on the open WAL file |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_pread1` | raw syscall: pread64 of at most n bytes at off of the WAL file into the n-byte span dst |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_pwrite1` | raw syscall: pwrite64 of at most n bytes of the n-byte span src at off of the WAL file |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_sync` | raw syscall: fdatasync of the open WAL file |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_close` | raw syscall: close of the open WAL file |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_nonce` | raw syscalls: clock_gettime(CLOCK_REALTIME) into its own 16-byte v2wd_ts and getpid, mixed into a WAL id |
+| `src-tl/store/v2_wal_sim.tl` | `v2wd_dev` | simdisk.tl's sd_size (@legacy): the simulated device's bytes |
+| `src-tl/store/v2_wal_sim.tl` | `v2wd_read` | simdisk.tl's sd_read (@legacy) of n bytes at the region's offset off into dst; off and n are 512-byte aligned (v2_wal.tl reads whole sectors) and within the region |
+| `src-tl/store/v2_wal_sim.tl` | `v2wd_write` | simdisk.tl's sd_write (@legacy) buffers src's n bytes at the region's offset off (512-byte aligned; a crash may drop, tear or reorder it) |
+| `src-tl/store/v2_wal_sim.tl` | `v2wd_sync` | simdisk.tl's sd_fsync (@legacy): every buffered write durable, in order (the simulated device has one cache for the state and the WAL) |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_argv_raw` | copies argument i into sys_arg[0..4095] (4096 bytes): its length |
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |

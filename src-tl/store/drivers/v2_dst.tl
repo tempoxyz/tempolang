@@ -17,7 +17,14 @@
 //     misdirected writes as well (simdisk sd_rot_pct, sd_mis_pct 30):
 //     v2_open or a read must report the damage (rc != 0, v2_bad) or the
 //     state must be exact.
-// Argument 6: a store/v2.tl canary (v2_canary), which must make it fail.
+// Modes D, C and X are d, c and x over the M2 path (store/v2_wal.tl): every
+// block finalized through the WAL into a delta layer, merged into pages
+// every 1-7 blocks or past a small layer budget (so crashes land in
+// appends, syncs and merges), reopened from the WAL (recovery) or after a
+// clean close (merged). A crash in a finalize leaves the last acknowledged
+// block or the one in flight, never anything else.
+// Argument 6: a store/v2.tl canary (v2_canary), which must make it fail;
+// 11-14 are store/v2_wal.tl's (v2w_canary 1-4).
 // Arguments 7-11 (store/v2_root.tl, tests/store/v2_root.sh): root workers
 // (default 1), leaves per chunk (0: V2R_CH; a small one sends most jobs
 // to v2_build), 1 for v2.tl's serial roots, a datadir file (the driver
@@ -26,6 +33,17 @@
 // block as oracle/ tl-trie's block lines (H/X/Z, then R and v2's root;
 // TIP-1108 commitments zero, which tl-trie's accounts lack). Argument
 // 12: worker 1 dies at that round (the parent must take its share).
+// Argument 10 "0" is no datadir file. Argument 13 (D, C, X): merge every
+// that many blocks (0: 1-7 by seed). Argument 14 (C): the power loss at
+// exactly that disk op of every third finalize (tests/store/v2_dst.sh
+// sweeps it, so every op of an append, a sync and a merge is hit).
+//   v2_dst K SEED BLOCKS BUCKET PRE PATH  (the build over real files,
+//     store/v2_file.tl and v2_wal_file.tl): the datadir at PATH opened
+//     (recovery) or made; the store's block B checked against the model
+//     rebuilt from blocks 1..B (block b's writes are a function of SEED
+//     and b), then blocks B+1..BLOCKS finalized, each printed as "ack b"
+//     once acknowledged. tests/store/v2_kill.sh kills it with SIGKILL and
+//     restarts it: B must be the last ack or the one after.
 // The last line: "v2_dst mode=M seed= blocks= roots= reads= crashes=
 // detected= fail=", exit status 0 when fail=0.
 
@@ -35,6 +53,8 @@ const VD_SIM = 134217728;
 const VD_AE = 160;              // account: exists u64 | nonce u64 | bal 32 @16 | ch 32 @48 | cc 32 @80 | sroot 32 @112
 
 var vd_rng: u64;
+var vd_wal: u64;                // 1: modes D, C, X, K
+var vd_mode: u64;
 var vd_fail: u64;
 var vd_roots: u64;
 var vd_reads: u64;
@@ -508,9 +528,9 @@ fn vd_restore() -> u64 {
 
 // A fresh store and an empty model (after reported damage).
 fn vd_fresh(seed: u64, pre: u64) -> u64 {
-    v2_close();
+    vd_close();
     sd_init(VD_SIM, seed);
-    vd_ok(v2_create(bufaddr(vd_path), pre) == 0, 33);
+    vd_ok(vd_create(pre) == 0, 33);
     let z = 0;
     while z < VD_NA * VD_AE fuel 1099511627776 {
         store8(vd_ma + z, 0);
@@ -523,6 +543,114 @@ fn vd_fresh(seed: u64, pre: u64) -> u64 {
     }
     vd_ncode = 0;
     vd_save();
+    return 0;
+}
+
+fn vd_create(pre: u64) -> u64 {
+    if vd_wal == 1 {
+        return v2w_create(bufaddr(vd_path), pre);
+    }
+    return v2_create(bufaddr(vd_path), pre);
+}
+
+fn vd_open() -> u64 {
+    if vd_wal == 1 {
+        return v2w_open(bufaddr(vd_path));
+    }
+    return v2_open(bufaddr(vd_path));
+}
+
+// Closed without writing (after a crash; with a WAL, recovery replays).
+fn vd_close() -> u64 {
+    if vd_wal == 1 {
+        return v2w_drop();
+    }
+    return v2_close();
+}
+
+fn vd_commit(b: u64) -> u64 {
+    if vd_wal == 1 {
+        return v2_finalize(b);
+    }
+    return v2_commit(b);
+}
+
+// The kill test (mode K): see the header.
+fn vd_kill(seed: u64, blocks: u64, pre: u64) -> u64 {
+    let n = argv(6, vd_path, 0, 4000);
+    vd_path[n] = 0;
+    v2w_config(3 + seed % 5, 262144, 4194304);
+    let orc = vd_open();
+    if orc == 7 {
+        orc = vd_create(pre);
+    }
+    if orc != 0 {
+        put('o');
+        put_num(orc);
+        put(10);
+        flush();
+        return 2;
+    }
+    let got = v2_block();
+    // the model through block got: every block staged and dropped
+    let b = 1;
+    while b <= got fuel 100000 {
+        vd_rng = seed * 2654435761 + b * 40503 + 12345;
+        vd_block();
+        v2_abort();
+        vd_save();
+        b = b + 1;
+    }
+    let f0 = vd_fail;
+    vd_check_reads();
+    put('o');
+    put('p');
+    put('e');
+    put('n');
+    put(' ');
+    put_num(got);
+    put(' ');
+    if vd_fail == f0 {
+        put('o');
+        put('k');
+    } else {
+        put('F');
+    }
+    put(10);
+    flush();
+    b = got + 1;
+    while b <= blocks fuel 100000 {
+        vd_rng = seed * 2654435761 + b * 40503 + 12345;
+        vd_block();
+        let rc = vd_commit(b);
+        if rc != 0 {
+            put('r');
+            put('c');
+            put_num(rc);
+            put(10);
+            flush();
+            return 2;
+        }
+        vd_save();
+        put('a');
+        put('c');
+        put('k');
+        put(' ');
+        put_num(b);
+        put(10);
+        flush();
+        b = b + 1;
+    }
+    vd_ok(v2w_close() == 0, 43);
+    put('d');
+    put('o');
+    put('n');
+    put('e');
+    put(10);
+    flush();
+    if vd_fail != 0 {
+        return 1;
+    }
     return 0;
 }
 
@@ -553,22 +681,77 @@ fn main() -> u64 {
     let blocks = vd_arg(3, 50);
     let bucket = vd_arg(4, 2);
     let pre = vd_arg(5, 1);
-    v2_canary = vd_arg(6, 0);
+    let can = 0;
+    if mode != 'K' {
+        // (mode K's argument 6 is its path)
+        can = vd_arg(6, 0);
+    }
+    if can > 10 {
+        v2w_canary = can - 10;
+    } else {
+        v2_canary = can;
+    }
     let rw = vd_arg(7, 1);
     v2r_use_ref(vd_arg(9, 0), vd_arg(8, 0));
     vd_orc = vd_arg(11, 0);
     v2r_test_kill(vd_arg(12, 0));
     // last: vd_arg reads each argument through vd_path
     let file = 0;
-    if argc() > 10 {
+    if argc() > 10 && mode != 'K' {
         let pn = argv(10, vd_path, 0, 4000);
         vd_path[pn] = 0;
-        file = 1;
-    } else {
+        if pn != 1 || vd_path[0] != '0' {
+            file = 1;
+        }
+    }
+    if file == 0 {
         vd_path[0] = 0;
     }
     // simdisk: workers forked for each round see its image; a file: once
     v2r_config(rw, 1 - file);
+    vd_mode = mode;
+    if mode == 'K' {
+        vd_wal = 1;
+        mm_init();
+        v2_config(bucket);
+        vd_ma = arena_alloc(VD_NA * VD_AE);
+        vd_ca = arena_alloc(VD_NA * VD_AE);
+        vd_ms = arena_alloc(VD_NA * VD_NS * 32);
+        vd_cs = arena_alloc(VD_NA * VD_NS * 32);
+        vd_addr = arena_alloc(VD_NA * 32);
+        vd_haddr = arena_alloc(VD_NA * 32);
+        vd_raw = arena_alloc(VD_NS * 32);
+        vd_hraw = arena_alloc(VD_NS * 32);
+        vd_tmp = arena_alloc(8192);
+        vd_codes = arena_alloc(64 * 296);
+        vd_ccodes = arena_alloc(64 * 296);
+        vd_rng = seed * 2654435761 + 12345;
+        let i0 = 0;
+        while i0 < VD_NA fuel VD_NA {
+            vd_rand32(vd_addr + 32 * i0, 12);
+            st_keccak256(vd_addr + 32 * i0, 20, vd_haddr + 32 * i0);
+            i0 = i0 + 1;
+        }
+        i0 = 0;
+        while i0 < VD_NS fuel VD_NS {
+            store8(vd_raw + 32 * i0 + 30, i0 >> 8);
+            store8(vd_raw + 32 * i0 + 31, i0 & 255);
+            st_keccak256(vd_raw + 32 * i0, 32, vd_hraw + 32 * i0);
+            i0 = i0 + 1;
+        }
+        v2r_config(1, 0);
+        return vd_kill(seed, blocks, pre);
+    }
+    if mode == 'D' || mode == 'C' || mode == 'X' {
+        vd_wal = 1;
+        mode = mode + 32;
+        v2wd_reserve(8388608);
+        v2w_config(1 + seed % 7, 65536 + (seed % 3) * 262144, 0);
+        if vd_arg(13, 0) != 0 {
+            v2w_config(vd_arg(13, 0), 1073741824, 0);
+        }
+        vd_path[0] = 0;
+    }
     vd_rng = seed * 2654435761 + 12345;
     mm_init();
     v2_config(bucket);
@@ -597,7 +780,7 @@ fn main() -> u64 {
     if mode == 'c' || mode == 'x' {
         v2_config_failstop(0);
     }
-    vd_ok(v2_create(bufaddr(vd_path), pre) == 0, 30);
+    vd_ok(vd_create(pre) == 0, 30);
     i = 0;
     while i < VD_NA fuel VD_NA {
         st_keccak256(vd_addr + 32 * i, 20, vd_haddr + 32 * i);
@@ -641,19 +824,23 @@ fn main() -> u64 {
         vd_roots = vd_roots + 1;
         if (mode == 'c' || mode == 'x') && vd_below(3) == 0 {
             sd_crash_at = sd_ops + 1 + vd_below(80);
+            if vd_arg(14, 0) != 0 {
+                sd_crash_at = sd_ops + vd_arg(14, 0);
+            }
         }
-        let rc = v2_commit(b);
+        let rc = vd_commit(b);
         if sd_crashed == 1 {
             vd_crashes = vd_crashes + 1;
             sd_crash();
             let damaged = sd_flag(6) | sd_flag(7);
-            v2_close();
-            let orc = v2_open(bufaddr(vd_path));
+            vd_close();
+            let orc = vd_open();
             let f0 = vd_fail;
             if orc == 0 {
                 let got = vd_tmp + 2112;
                 v2_root(got);
-                if vd_eq(got, pend, 32) == 1 {
+                // the block number too: a block of codes alone keeps the root
+                if vd_eq(got, pend, 32) == 1 && v2_block() == b {
                     vd_save();
                 } else {
                     vd_restore();
@@ -690,8 +877,12 @@ fn main() -> u64 {
                 }
             }
             if vd_below(10) == 0 {
-                v2_close();
-                let orc2 = v2_open(bufaddr(vd_path));
+                if vd_wal == 1 && vd_below(2) == 0 {
+                    vd_ok(v2w_close() == 0, 41);
+                } else {
+                    vd_close();
+                }
+                let orc2 = vd_open();
                 if mode == 'x' && (orc2 != 0 || v2_bad != 0) {
                     vd_detected = vd_detected + 1;
                     vd_fresh(seed * 7919 + b, pre);
@@ -711,8 +902,12 @@ fn main() -> u64 {
     }
     sd_rot_pct = 0;
     sd_mis_pct = 0;
-    v2_close();
-    let orc3 = v2_open(bufaddr(vd_path));
+    if vd_wal == 1 {
+        vd_ok(v2w_close() == 0, 42);
+    } else {
+        v2_close();
+    }
+    let orc3 = vd_open();
     if mode == 'x' && (orc3 != 0 || v2_bad != 0) {
         vd_detected = vd_detected + 1;
     } else {
@@ -731,7 +926,7 @@ fn main() -> u64 {
         put(10);
     }
     vd_word(0);
-    put(mode);
+    put(vd_mode);
     vd_word(1);
     put_num(seed);
     vd_word(2);

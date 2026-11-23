@@ -47,7 +47,8 @@
 //   v2_abort()                 drop the staged writes
 // Errors: 2 corrupt, 4 the newest commit damaged, 5 an import that did
 // not finish, 6 locked/open, 7 no datadir, 8 slots for an account that does not exist after the batch,
-// 9 a staging cap is full, 12 not open.
+// 9 a staging cap is full, 12 not open, 14 finalized blocks wait in delta
+// layers (store/v2_wal.tl finalizes and merges them).
 //
 // Checked: every buffer is a span global of constant size (v2_setup, mapped
 // NORESERVE: only touched pages cost memory), read through accessors that
@@ -209,6 +210,13 @@ var v2_ai_n: u64;
 // counters
 var v2_reads: u64;
 var v2_writes: u64;
+// The WAL (store/v2_wal.tl) the superblock covers: the ring offset of the
+// first record after its block, and that record's sequence number
+var v2_wal_lw: u64;
+var v2_wal_seq: u64;
+var v2_wal_id: u64;                // the WAL's id: its records name it
+var v2_it_hs: [u8; 32];           // the hslot v2_next_page returned last
+var v2_ai_hk: [u8; 32];           // the haddr v2_next_account_page returned last
 var v2_rehash: u64;
 
 @total fn v2_halt(code: u64) -> u64 {
@@ -1318,10 +1326,27 @@ fn v2_first(x: u64, k1: u64) -> u64 {
     return pos;
 }
 
-// The stored leaves of index x (FS: owner's slots; FA: accounts) whose keys'
-// first 8 bytes lie in [lo8, hi8], appended to leaf array 0 from n: the
-// new count.
+// The leaves of index x (FS: owner's slots; FA: accounts) in the committed
+// state whose keys' first 8 bytes lie in [lo8, hi8], into leaf array 0
+// from n: the new count. With delta layers (store/v2_delta.tl) the pages'
+// leaves go under the layers' (arrays 1 and 2 are scratch then).
 @span(owner, 32) fn v2_read_leaves(x: u64, owner: u64, lo8: u64, hi8: u64, n: u64) -> u64 {
+    if v2l_on() == 1 && n == 0 {
+        let nc = v2l_leaves(x, owner, lo8, hi8);
+        if nc > 0 || v2l_wipe == 1 {
+            let na = 0;
+            if v2l_wipe == 0 {
+                na = v2_read_pages(1, x, owner, lo8, hi8, 0);
+            }
+            return v2l_apply(na, nc);
+        }
+    }
+    return v2_read_pages(0, x, owner, lo8, hi8, n);
+}
+
+// The stored leaves of index x whose keys' first 8 bytes lie in [lo8,
+// hi8], appended to leaf array a from n: the new count.
+@span(owner, 32) fn v2_read_pages(a: u64, x: u64, owner: u64, lo8: u64, hi8: u64, n: u64) -> u64 {
     let k1 = 0;
     if x == V2X_FS {
         k1 = v2_k8(owner);
@@ -1358,14 +1383,14 @@ fn v2_first(x: u64, k1: u64) -> u64 {
                 let r = v2_decr(i);
                 let k8 = v2_k8(r);
                 if k8 >= lo8 && k8 <= hi8 {
-                    v2_sr_lr(mpt_sl(r, 96, 0, 64), v2_lrp(0, m));
+                    v2_sr_lr(mpt_sl(r, 96, 0, 64), v2_lrp(a, m));
                     m = wadd(m, 1);
                 }
             } else {
                 let ar = v2_deca(i);
                 let k8a = v2_k8(ar);
                 if k8a >= lo8 && k8a <= hi8 {
-                    v2_ar_lr(ar, v2_lrp(0, m));
+                    v2_ar_lr(ar, v2_lrp(a, m));
                     m = wadd(m, 1);
                 }
             }
@@ -1454,6 +1479,15 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
 
 // The stored account record of haddr hk into v2_rec (PF_AR): 1, or 0.
 @span(hk, 32) fn v2_acct_rec(hk: u64) -> u64 {
+    if v2l_on() == 1 {
+        let f = v2l_acct(hk);
+        if f == 1 {
+            return 1;
+        }
+        if f == 2 {
+            return 0;
+        }
+    }
     let pos = v2x_find(V2X_FA, 0, v2_k8(hk));
     if pos == V2X_NONE {
         return 0;
@@ -1496,6 +1530,9 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
     let hk = bufaddr(v2_hk);
     st_keccak256(addr, 20, hk);
     st_keccak256(slot, 32, bufaddr(v2_key));
+    if v2l_on() == 1 && v2l_slot(hk, bufaddr(v2_key), out) == 1 {
+        return 1 - v2_z32(out);
+    }
     let k1 = v2_k8(hk);
     let pos = v2x_find(V2X_FS, k1, v2_k8(bufaddr(v2_key)));
     if pos == V2X_NONE {
@@ -1525,6 +1562,12 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
 // The code with hash into dst[0..cap): len + 1, or 0 when absent; len + 1
 // with nothing copied when len > cap.
 @span(hash, 32, dst, cap) fn v2_code(hash: u64, dst: u64, cap: u64) -> u64 {
+    if v2l_on() == 1 {
+        let lc = v2l_code(hash, dst, cap);
+        if lc != 0 {
+            return lc;
+        }
+    }
     let ci = v2_code_find(hash);
     if ci == V2_NONE {
         return 0;
@@ -1625,18 +1668,28 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
     v2_it_i = 0;
     v2_it_n = 0;
     v2_it_on = 1;
+    v2l_it_slots(bufaddr(v2_it_own));
     return 0;
 }
 
 // The next slot of the v2_slots_iter account in hashed order: its raw key
 // (zero when the datadir keeps no preimages) and value; 1, or 0 at the end.
 @span(kout, 32, vout, 32) fn v2_next(kout: u64, vout: u64) -> u64 {
+    if v2l_it_on == 1 {
+        return v2l_it_next(kout, vout);
+    }
+    return v2_next_page(kout, vout);
+}
+
+// The next slot on the pages alone (its hslot in v2_it_hs).
+@span(kout, 32, vout, 32) fn v2_next_page(kout: u64, vout: u64) -> u64 {
     let it = 0;
     while v2_it_on == 1 && it < 4294967296 fuel 4294967296 {
         it = it + 1;
         if v2_it_i < v2_it_n {
             let r = v2_itr(v2_it_i);
             v2_it_i = v2_it_i + 1;
+            v2_cp32(bufaddr(v2_it_hs), mpt_sl(r, 96, 0, 32));
             v2_cp32(kout, mpt_sl(r, 96, 64, 32));
             v2_cp32(vout, mpt_sl(r, 96, 32, 32));
             return 1;
@@ -1685,18 +1738,28 @@ fn v2_accounts_iter() -> u64 {
     v2_ai_i = 0;
     v2_ai_n = 0;
     v2_ai_on = 1;
+    v2l_it_accts();
     return 0;
 }
 
 // The next account in hashed-address order: its address and its record in
 // eng_account's layout; 1, or 0 at the end.
 @span(aout, 20, dst, 136) fn v2_next_account(aout: u64, dst: u64) -> u64 {
+    if v2l_ai_on == 1 {
+        return v2l_ai_next(aout, dst);
+    }
+    return v2_next_account_page(aout, dst);
+}
+
+// The next account on the pages alone (its haddr in v2_ai_hk).
+@span(aout, 20, dst, 136) fn v2_next_account_page(aout: u64, dst: u64) -> u64 {
     let it = 0;
     while v2_ai_on == 1 && it < 4294967296 fuel 4294967296 {
         it = it + 1;
         if v2_ai_i < v2_ai_n {
             let ar = v2_ita(v2_ai_i);
             v2_ai_i = v2_ai_i + 1;
+            v2_cp32(bufaddr(v2_ai_hk), ar);
             rlp_copy_from(aout, 20, 0, ar, PF_AR, 176, 20);
             v2_ar_out(ar, dst);
             return 1;
@@ -1882,9 +1945,14 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     if ai == V2_NONE {
         return 9;
     }
+    st_keccak256(slot, 32, bufaddr(v2_key));
+    return v2_put_slot_h(ai, bufaddr(v2_key), slot, val);
+}
+
+// Slot hs (hashed; raw key slot, zero without preimages) of staged account
+// ai set to val (the WAL's replay and the merger stage hashed keys).
+@span(hs, 32, slot, 32, val, 32) fn v2_put_slot_h(ai: u64, hs: u64, slot: u64, val: u64) -> u64 {
     let hk = mpt_sl(v2_sap(ai), V2_SAE, 32, 32);
-    let hs = bufaddr(v2_key);
-    st_keccak256(slot, 32, hs);
     let h = v2_mix(v2_k8(hk), v2_k8(hs)) % V2_SSMAP;
     let it = 0;
     while it < V2_SSMAP fuel V2_SSMAP {
@@ -2511,7 +2579,9 @@ var v2_bkt_p: u64;
     }
     // store/v2_root.tl: every storage root, then the account trie, in
     // batches over the root workers; below, the serial reference
-    if v2r_on() == 1 {
+    // the root workers read pages alone: while delta layers wait
+    // (store/v2_delta.tl), the serial path reads through them
+    if v2r_on() == 1 && v2l_on() == 0 {
         let rc = v2r_roots(out);
         if rc != 0 {
             return rc;
@@ -3331,8 +3401,8 @@ fn v2_meta_write() -> u64 {
 
 // Superblock (page gen % 2): 0 magic | 8 format | 16 gen | 24 block |
 // 32 root | 64 meta page | 72 meta pages | 80 meta checksum | 88 meta bytes
-// | 96 file pages | 104 flags | 112 import in progress | 504 checksum of
-// bytes 0..504.
+// | 96 file pages | 104 flags | 112 import in progress | 120 WAL low water |
+// 128 its seq | 136 WAL id (store/v2_wal.tl) | 504 checksum of bytes 0..504.
 
 // The bulk import is over: the next commit's superblock opens.
 @total fn v2_import_done() -> u64 {
@@ -3365,6 +3435,9 @@ fn v2_sb_write(gen: u64) -> u64 {
     pf_w64(pg, 4096, 96, v2_np);
     pf_w64(pg, 4096, 104, v2_flags);
     pf_w64(pg, 4096, 112, v2_importing);
+    pf_w64(pg, 4096, 120, v2_wal_lw);
+    pf_w64(pg, 4096, 128, v2_wal_seq);
+    pf_w64(pg, 4096, 136, v2_wal_id);
     pf_w64(pg, 4096, 504, v2_sbsum(mpt_sl(pg, 4096, 0, 512)));
     v2_writes = wadd(v2_writes, 1);
     if v2d_write((gen % 2) * 4096, pg, 4096) != 0 {
@@ -3387,6 +3460,11 @@ fn v2_durable() -> u64 {
         return v2_halt(78);
     }
     v2_gen = g;
+    return v2_free_pending();
+}
+
+// The pages the last durable superblock stopped naming, onto the free list.
+fn v2_free_pending() -> u64 {
     let i = 0;
     while i < v2_npf && i < V2_PFCAP fuel V2_PFCAP {
         if v2_nfl >= V2_FLCAP {
@@ -3405,12 +3483,33 @@ fn v2_commit(block: u64) -> u64 {
     if v2_isopen == 0 {
         return 12;
     }
+    if v2l_n > 0 {
+        // finalized blocks wait in delta layers: store/v2_wal.tl commits
+        return 14;
+    }
     if v2_pending == 0 || v2_root_ver != v2_stage_ver {
         let rc = v2_root_pending(bufaddr(v2_tmp));
         if rc != 0 {
             return rc;
         }
     }
+    let rc3 = v2_commit_data(1);
+    if rc3 != 0 {
+        return rc3;
+    }
+    v2_blk = block;
+    v2_cp32(bufaddr(v2_root_c), bufaddr(v2_pend_root));
+    v2_durable();
+    v2_nbkt = 0;
+    v2_pending = 0;
+    v2_abort();
+    return 0;
+}
+
+// The rooted staged batch as pages (copy-on-write, not yet durable): codes,
+// FS and FA pages, the summaries kept, then (tries 1) the tries promoted,
+// deepened or dropped, and the dirty TT pages and index chunks: 0, or 2.
+fn v2_commit_data(tries: u64) -> u64 {
     v2_undo_on = 0;
     let rc2 = v2_commit_codes();
     if rc2 != 0 {
@@ -3453,18 +3552,14 @@ fn v2_commit(block: u64) -> u64 {
     }
     v2x_ops_apply();
     v2_undo_keep();
-    v2_commit_tries();
+    if tries == 1 {
+        v2_commit_tries();
+    }
     if v2_bad != 0 {
         return 2;
     }
     v2_write_tt();
     v2_write_ix();
-    v2_blk = block;
-    v2_cp32(bufaddr(v2_root_c), bufaddr(v2_pend_root));
-    v2_durable();
-    v2_nbkt = 0;
-    v2_pending = 0;
-    v2_abort();
     return 0;
 }
 
@@ -3490,6 +3585,10 @@ fn v2_commit(block: u64) -> u64 {
 
 fn v2_reset() -> u64 {
     v2_abort();
+    v2l_reset();
+    v2_wal_lw = 0;
+    v2_wal_seq = 0;
+    v2_wal_id = 0;
     v2x_reset();
     v2_ntr = 0;
     v2_ntso = 0;
@@ -3891,6 +3990,9 @@ fn v2_free_map() -> u64 {
     v2_importing = 0;
     v2_gen = pf_r64(sb, 4096, 16);
     v2_blk = pf_r64(sb, 4096, 24);
+    v2_wal_lw = pf_r64(sb, 4096, 120);
+    v2_wal_seq = pf_r64(sb, 4096, 128);
+    v2_wal_id = pf_r64(sb, 4096, 136);
     rlp_copy_from(bufaddr(v2_root_c), 32, 0, sb, 4096, 32, 32);
     let rc2 = v2_load(sb);
     if rc2 == 0 {

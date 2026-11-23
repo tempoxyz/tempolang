@@ -528,6 +528,59 @@ mpt_mem from scratch, canaries), tests/store/v2_import.sh (v1 against v2
 import roots, dump-lines byte for byte), tests/node/state_disk2/run.sh
 (disk2 against full, restart; `GROUP=disk` with v1's state_disk).
 
+### 9.2 M2 as built, stage 1: the WAL, delta layers and an in-process merge
+
+What landed (store/v2_wal.tl, v2_delta.tl, v2_merge.tl, the devices
+v2_wal_file.tl and v2_wal_sim.tl), for the M3-M6 builders:
+
+| Call | What |
+|---|---|
+| `v2w_open(path)`, `v2w_create(path, flags)` | v2_open (or create) plus `wal.v2` beside `state.v2` (made and fallocated, 1 GiB, when missing), then recovery: every whole record after the superblock's block replayed and checked against its root |
+| `v2_finalize(block)` | the staged batch final: rooted (the pending root is reused), its logical record appended and fdatasynced, then kept as a delta layer; returns once durable. Replaces `v2_commit` for the node (`v2_commit` returns 14 while layers wait) |
+| `v2m_merge()` | every layer into pages; `v2_finalize` calls it at `v2w_k` layers (32), `v2w_budget` layer bytes (2 GiB) or half the ring |
+| `v2w_close()`, `v2w_drop()` | a clean close (merge first) or a close that writes nothing (recovery replays) |
+| `v2w_config(k, budget, ring)` | before open |
+
+- **The record** is the block's sorted dirty list after its root: per staged
+  account its first 176 bytes (address, haddr, op, nonce, balance, code
+  hash, cc), per slot its owner's index, hslot, value and raw key (104 B),
+  new codes and the 256-byte meta; a 512-byte header with the WAL id, seq,
+  block, parent root, root and a checksum. Records are 512-byte aligned and
+  mirrored in the two halves of the ring (v1's KvLog does the same), so a
+  copy that rots after its acknowledgment is read from the other instead of
+  ending the log early. The superblock names the WAL id, the low water (the
+  first record after its block) and that record's seq (bytes 120-143).
+- **Delta layers** hold each finalized block's post-state records, sorted:
+  accounts as PF_AR records with op and exists, slots as (owner, hslot,
+  value, raw). Every read of the committed state in v2.tl goes through them
+  newest first: v2_account, v2_slot, v2_code, the iterators (a merge of the
+  page stream and the owner's overlay), and the bucket leaves a root rebuilds
+  from (pages under the layers' leaves). A wipe hides older slots.
+- **Apply** (v2b_apply) keeps the root's summaries and promotes, deepens or
+  drops tries as v2_commit does, before any page is written; the merge only
+  writes pages, TT pages, index chunks and the meta chain, then flips the
+  superblock. Its root over the pages and the collapsed layers must be the
+  committed one, else it halts (exit 116) rather than write another state.
+- **Sessions**: `Blk { -> Built; Built -> Rooted; Rooted -> Logged; Rooted -> Durable (replayed); Rooted -> (dropped); Logged -> Durable; Durable -> Applied }` and `Merge { -> Planned; Planned -> Written; Planned -> (cancelled); Written -> Synced; Synced -> Flipped; Flipped -> (done) }`.
+- **Not yet** (stage 2): the merger is in process (a merge of 32 blocks runs
+  on the block path), the fdatasync is inline (not on the syncer), reader
+  epochs and shared-memory layers wait for forked readers, and a block built
+  before its parent finalized still roots twice (§4.1). The root workers
+  (store/v2_root.tl, M3) read pages alone, so while layers wait
+  v2_root_pending takes the serial path (the merge's root, with the overlay
+  off, still uses the workers); jobs that carry the layers' leaves for
+  their key range are the seam between the two.
+
+Tests: tests/store/v2_dst.sh modes D, C, X (the M2 path: random blocks,
+power loss at a random op of a third of the finalizes, bit rot and
+misdirected writes) at buckets 512, 4 and 2, with and without preimages; a
+power loss at every disk op 1-64 of a finalize; WAL canaries 11-14 (an
+acknowledgment before the fdatasync, a replay that drops wipes, a merge that
+leaves the low water behind, a merge without the pages' fsync), each
+caught. tests/store/v2_kill.sh: SIGKILL at random times on a real file, every
+reopen at the last acknowledged block or the one after, with every read equal
+to the model. tests/node/state_disk2/run.sh runs the node over it.
+
 ## 10. Sources
 
 - Rust tempo and reth: tempo 697ea978, reth 31d05e14. HashedStorages is dupsort
