@@ -388,3 +388,25 @@ change); kv's batch apply (14.8%: a descent per record, sorted batches
 could share them); admission's 0x76 sender recovery in the front workers
 (2-4%); page reads at random (fadvise RANDOM, readahead off) and a faster
 sd_copy are in session s7b.
+
+## Readahead and page copies: no win (2026-11-23)
+
+Three follow-ups to the profile above, each on top of the root ranges and
+abort-clean lists (W2, main 7aac5ec1's node), same method:
+
+- **Page reads at random** (fadvise POSIX_FADV_RANDOM on the datadir after
+  eng_open: no readahead around a missed page). One round (session s7b,
+  stopped): cold 975 tx/s against W2's 1,166 in the same round, node reads
+  per cold transaction 16.5 against 15.7 KB. The default window (md3's
+  read_ahead_kb 256) fetches pages that later reads use: a bulk-imported
+  tree's leaves and internal pages lie in key order, and a trie's nodes
+  under one prefix are adjacent keys. Not pursued.
+- **Twice the readahead** (POSIX_FADV_SEQUENTIAL; session s7c, N=5): cold
+  -9 tx/s [-118, 100], cold p99 +232 ms [112, 353]: no gain, worse p99.
+- **sd_copy four words a step** (filedisk.tl: kv's page and entry copies
+  were ~19 instructions a word; session s7c, N=5): cold -38 tx/s
+  [-138, 63], cold p99 +281 ms [-118, 680]: no measurable gain (the copy
+  is ~6% of the thread but most of it is entry-sized, not page-sized).
+- W2 itself in s7c: cold 1,203 [1,115-1,370] tx/s, p50 469 ms, p99 2,260
+  ms (load averages at start 6.6, 3.0, 7.1, 5.7, 1.7), in line with s7a's
+  1,173.
