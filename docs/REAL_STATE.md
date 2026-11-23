@@ -871,3 +871,63 @@ flock ~/rsb/heavy.lock sh scripts/storage/uring_bench.sh ~/rsb/sd/bloat10gf/stat
   transaction and ~11,900 transactions a block, a block's ~1.4k first-touch
   pages take ~4.6 ms of device time as one QD 64 batch, against ~88 ms read
   one at a time on the serial thread.
+
+## M3 roots: batched rehash and root workers, microbenchmark (2026-11-23)
+
+store/v2_root.tl (docs/DISK_NODE.md 4.2): the state root of datadir v2 per
+block, timed in one process over the bloat10gf v2 datadir. This measures
+v2_root_pending, not the node; the node's load runs come after.
+
+- Datadir: the bloat10gf import that `tempolang@disk2` made on dev-georgios
+  (main 709b0e95's tool, `~/rsb/sd/dd/tempolang@disk2-bloat10gf`, 6.9 GB,
+  173.8M leaves in five tries with buckets), copied to `~/rsb/m3/b10.v2` and
+  opened read-only: each block is staged, rooted and aborted.
+- Blocks (store/drivers/v2_root_bench.tl, seed 9, 12 blocks per run): 4,000
+  new slots (random raw keys into the five owners with buckets, weighted by
+  their leaves: a random holder of a token, or a ring slot) and 666 account
+  nonce updates (about a 700-transfer block); and 24,000 slots and 4,000
+  accounts. Every arm printed the same 12 roots for each block size (the
+  serial v2.tl path, and R = 1, 2, 4, 8 at both commits).
+- dev-georgios, `CPUS=0-7` (taskset), each run under
+  `flock ~/rsb/heavy.lock`, the file's page cache dropped before each run
+  (`dd iflag=nocache count=0`: cold). N=3 rounds, the 10 arms rotated.
+  Load averages (1 min) at the start of the 60 runs: 1.8 to 10.0 (other
+  agents' non-heavy work).
+
+```
+flock ~/rsb/heavy.lock ~/rsb/m3/rb3.sh s1b v2rb.s1 v2rb.s2b
+# each arm: taskset -c 0-7 v2_root_bench b10.v2 12 SLOTS SLOTS/6 R 9 REF
+```
+
+Median of the runs' median ms per block [min-max of the three]:
+
+| Arm | 4,000 slots | 24,000 slots |
+|---|---|---|
+| v2.tl serial roots (709b0e95's path) | 596 [595-598] | 3,075 [3,070-3,113] |
+| aa43f8df, R=1 | 520 [519-530] | 2,621 [2,593-2,621] |
+| aa43f8df, R=2 | 285 [284-286] | 1,405 [1,403-1,407] |
+| aa43f8df, R=4 | 165 [165-165] | 816 [815-818] |
+| aa43f8df, R=8 | 104 [104-105] | 509 [506-511] |
+| 59c24b41, R=1 | 497 [493-497] | 2,515 [2,512-2,535] |
+| 59c24b41, R=2 | 265 [264-266] | 1,318 [1,315-1,330] |
+| 59c24b41, R=4 | 146 [146-146] | 735 [731-745] |
+| 59c24b41, R=8 | 85 [84-88] | 427 [426-435] |
+
+- At R=8, 59c24b41 roots a 4,000-slot block 7.0x as fast as the serial path
+  and 1.22x as fast as aa43f8df. The 4,000 dirty slots land in ~4,000
+  buckets of ~40 leaves each, so the rebuild hashes ~59 nodes per slot
+  (236k keccak256_many messages a block).
+- Where the time goes at R=8 with 4,000 slots (the bench's own counters,
+  medians over the three runs; worker 0 is the calling process). Worker 0's
+  share is 61 ms a block, of which building is 4.4 ms; the rest is cold page
+  reads, one pread at a time per worker. Then the parent's serial tail:
+  applying results and fixing the levels above the buckets took 30.6 ms at
+  aa43f8df and 11.1 ms at 59c24b41 (batched per level with
+  keccak256_many), planning the jobs 6.4 ms (page refs from the RAM
+  index, staged leaves copied), and v2.tl's account pre-pass about 1 ms.
+- Cold reads dominate these runs. In the node, a block's dirty buckets are
+  mostly on pages its execution just read, so the root sees warm pages; a
+  warm series follows. Next steps, from these counters: batched page reads
+  in the gather (store/uring.tl, QD 64), decoding only a bucket's key range
+  of a page (v2_decode decodes the whole page and checks its checksum a
+  second time), planning in the workers, and root-ahead.
