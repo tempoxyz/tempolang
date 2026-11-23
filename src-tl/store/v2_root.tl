@@ -76,6 +76,8 @@ const V2R_GE = 48;                // group: ai @0 | t @8 | wiped @16 | j0 @24 | 
 const V2R_GB = 12582912;
 const V2R_CJE = 32;               // chunk job: job @0 | base @8 | nb @16 | top @24
 const V2R_CJB = 2097152;          // V2R_CH * V2R_CJE
+const V2R_FXE = 64;               // a queued fix: t @0 | k @8 | p @16 | cnt @24 | hash 32 @32
+const V2R_FXB = 4194304;          // V2R_CH * V2R_FXE
 const V2R_LVB = 2048;             // branches by level: 65 counts, then ids
 const V2R_LVSZ = 264192;          // V2R_LVB + 4 * V2R_CH
 const V2R_NONE = 18446744073709551615;
@@ -106,6 +108,10 @@ var v2r_tb: u64;
 var v2r_ta: u64;
 var v2r_th: u64;
 var v2r_nh: u64;
+var v2r_tpl: u64;                 // planning the storage round (ns)
+var v2r_trt: u64;                 // all of v2r_roots (ns)
+var v2r_fx: u64;                  // queued fixes: t | k | p | cnt | hash 32
+@range(65537) var v2r_nfx: u64;
 var v2r_tsb: [u8; 16];
 var v2r_pid: [u64; 16];
 var v2r_ch: [u64; 32];            // worker w's socketpair: the parent's end @2w, its own @2w + 1
@@ -368,6 +374,7 @@ fn v2r_env() -> u64 {
     v2r_kd = mpt_block(V2R_KB, 1);
     v2r_cj = mpt_block(V2R_CJB, 1);
     v2r_lv = mpt_block(V2R_LVSZ, 1);
+    v2r_fx = mpt_block(V2R_FXB, 1);
     v2r_bready = 1;
     return 0;
 }
@@ -1640,59 +1647,248 @@ fn v2r_apply_bucket(t: u64, j: u64) -> u64 {
     return 0;
 }
 
-// Trie t's buckets of jobs [j0, j1) applied and the summaries above them
-// fixed (v2_trie_update's order); its root to out.
-@span(out, 32) fn v2r_apply_trie(t: u64, j0: u64, j1: u64, out: u64) -> u64 {
-    let d = v2_tr_d(v2_trp(t));
+// Trie t's buckets of jobs [j0, j1) into the level arrays.
+fn v2r_apply_buckets(t: u64, j0: u64, j1: u64) -> u64 {
     let q = j0;
     while q < j1 && q < V2R_JCAP fuel V2R_JCAP {
         v2r_apply_bucket(t, q);
         q = q + 1;
     }
-    let k = d;
-    let it4 = 0;
-    while k > 0 && it4 < 7 fuel 7 {
-        it4 = it4 + 1;
-        k = k - 1;
-        let last = V2_NONE;
-        let sh2 = wmul(4, wsub(d, k));
-        if sh2 > 63 {
-            return v2r_halt(V2R_HALT);
-        }
-        let q2 = j0;
-        while q2 < j1 && q2 < V2R_JCAP fuel V2R_JCAP {
-            let p = (pf_r64(v2r_jp(q2), V2R_JE, 24) & 0xFFFFFF) >> sh2;
-            if p != last {
-                v2_fix(t & 0xFFFF, k, p);
-                last = p;
-            }
-            q2 = q2 + 1;
-        }
+    return 0;
+}
+
+// The 16 summaries p * 16 .. p * 16 + 15 of level k (>= 1) of trie t: one
+// span (v2_sp's arithmetic, once for the 16).
+@span(return, 1280) fn v2r_kids(t: u64, k: u64, p: u64) -> u64 {
+    let r = v2_trp(t);
+    let d = v2_tr_d(r);
+    if k == 0 || k > d || d > V2_DMAX || p >= v2_p16(k - 1) {
+        exit(V2_HALT);
     }
-    return v2_sroot(v2_sp(t, 0, 0), out);
+    let off = pf_r64(r, V2_TRE, 48);
+    if v2_lv == 0 || off > V2_LVB {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2_lv, V2_LVB, wadd(off, wmul(wadd(v2_lbase(k), p * 16), V2_SE)), 1280);
+}
+
+@span(return, V2R_FXE) fn v2r_fxp(i: u64) -> u64 {
+    if v2r_fx == 0 || i >= V2R_CH {
+        exit(V2R_HALT);
+    }
+    return mpt_sl(v2r_fx, V2R_FXB, i * V2R_FXE, V2R_FXE);
+}
+
+// The queued fixes' branches hashed (one keccak256_many call) and their
+// summaries put: v2_fix's NODE of two or more children.
+fn v2r_fix_drain() -> u64 {
+    v2r_drain();
+    let i = 0;
+    while i < v2r_nfx && i < V2R_CH fuel V2R_CH {
+        let x = v2r_fxp(i);
+        let s = mpt_sl(bufaddr(v2r_pay), 640, 0, V2_SE);
+        pf_zero(s, V2_SE);
+        v2_cp32(mpt_sl(s, V2_SE, 0, 32), mpt_sl(x, V2R_FXE, 32, 32));
+        let k = v2r_ld(x, V2R_FXE, 8);
+        store8(s + 64, V2_NODE);
+        store8(s + 65, k & 255);
+        store8(s + 66, 1);
+        pf_w32(s, V2_SE, 68, v2r_ld(x, V2R_FXE, 24) & 0xFFFFFFFF);
+        v2_lv_put(v2r_ld(x, V2R_FXE, 0) & 0xFFFF, k & 7, v2r_ld(x, V2R_FXE, 16) & 0xFFFFFF, s);
+        v2_rehash = wadd(v2_rehash, 1);
+        i = i + 1;
+    }
+    v2r_nfx = 0;
+    return 0;
+}
+
+// Summary p of level k of trie t recomputed from its 16 children (level
+// k + 1, final): v2_fix itself for fewer than two, else its branch queued
+// (v2_fix's payload, written into the message scratch) to be hashed with
+// the level's others.
+fn v2r_fix1(t: u64, k: u64, p: u64) -> u64 {
+    if k >= V2_DMAX || p >= 16777216 || t >= V2_TCAP {
+        return v2r_halt(V2R_HALT);
+    }
+    let kids = v2r_kids(t, k + 1, p);
+    let m = 0;
+    let cnt = 0;
+    let c = 0;
+    while c < 16 fuel 16 {
+        let ch = mpt_sl(kids, 1280, c * V2_SE, V2_SE);
+        if v2_s_kind(ch) != V2_EMPTY {
+            m = wadd(m, 1);
+            cnt = wadd(cnt, v2_s_cnt(ch));
+        }
+        c = c + 1;
+    }
+    if m < 2 {
+        return v2_fix(t, k, p);
+    }
+    if v2r_nfx >= V2R_CH || v2r_nk >= V2R_CH {
+        v2r_fix_drain();
+    }
+    let at = v2r_nm;
+    if v2r_mg == 0 || at > V2R_MB640 || v2r_nk >= V2R_CH || v2r_nfx >= V2R_CH {
+        return v2r_halt(V2R_HALT + 5);
+    }
+    let mg = mpt_sl(v2r_mg, V2R_MB, at, 640);
+    let o = 3;
+    let c2 = 0;
+    while c2 < 16 fuel 16 {
+        if o > 560 {
+            return v2r_halt(V2R_HALT + 7);
+        }
+        let ch2 = mpt_sl(kids, 1280, c2 * V2_SE, V2_SE);
+        if v2_s_kind(ch2) != V2_EMPTY && load8(ch2 + 66) == 0 {
+            v2_lazy(t, k + 1, p * 16 + c2);
+        }
+        let rl = v2_sref(ch2, k + 1, mpt_sl(mg, 640, o, 33), 0);
+        if rl > 33 {
+            return v2r_halt(V2R_HALT + 7);
+        }
+        o = o + rl;
+        c2 = c2 + 1;
+    }
+    if o > 600 {
+        return v2r_halt(V2R_HALT + 7);
+    }
+    store8(mg + o, 0x80);
+    o = o + 1;
+    if o > 639 || o < 4 {
+        return v2r_halt(V2R_HALT + 7);
+    }
+    let pl = o - 3;
+    let s = 2;
+    if pl < 56 {
+        store8(mg + 2, 0xc0 + pl);
+    } else if pl < 256 {
+        store8(mg + 1, 0xf8);
+        store8(mg + 2, pl);
+        s = 1;
+    } else {
+        store8(mg, 0xf9);
+        store8(mg + 1, pl >> 8);
+        store8(mg + 2, pl & 255);
+        s = 0;
+    }
+    let x = v2r_fxp(v2r_nfx);
+    v2r_st(x, V2R_FXE, 0, t);
+    v2r_st(x, V2R_FXE, 8, k);
+    v2r_st(x, V2R_FXE, 16, p);
+    v2r_st(x, V2R_FXE, 24, cnt);
+    let nf = v2r_nfx;
+    let nk = v2r_nk;
+    if nf >= V2R_CH || nk >= V2R_CH || at > V2R_MB640 || o > 639 || s > 2 || o < 4 {
+        return v2r_halt(V2R_HALT + 5);
+    }
+    v2r_nfx = nf + 1;
+    v2r_nm = at + o;
+    let a2 = at + s;
+    let n2 = o - s;
+    let dst = x + 32;
+    if v2r_mg == 0 {
+        return v2r_halt(V2R_HALT + 5);
+    }
+    let sl = mpt_sl(v2r_mg, V2R_MB, a2, n2);
+    v2r_kset(nk, sl, n2, dst);
+    v2r_nk = nk + 1;
+    return 0;
+}
+
+// The summaries above the dirty buckets, level by level, deepest first,
+// every level's branches over all the tries in one keccak256_many call
+// (more past V2R_CH): of the storage tries of owner groups [0, v2r_ng)
+// (acct 0), or of the account trie and jobs [0, v2r_nj) (acct 1). The
+// same summaries as v2_trie_update's v2_fix calls: a level reads only the
+// one below it, which the previous pass finished.
+fn v2r_fix_all(acct: u64) -> u64 {
+    v2r_bsetup();
+    v2r_nfx = 0;
+    v2r_nk = 0;
+    v2r_nm = 0;
+    let k = V2_DMAX;
+    let it = 0;
+    while k > 0 && it < 7 fuel 7 {
+        it = it + 1;
+        k = k - 1;
+        let ng = v2r_ng;
+        if acct == 1 {
+            ng = 1;
+        }
+        let g = 0;
+        while g < ng && g < V2R_GCAP fuel V2R_GCAP {
+            let t = 0;
+            let j0 = 0;
+            let j1 = v2r_nj;
+            if acct == 0 {
+                let ge = v2r_gp(g);
+                t = pf_r64(ge, V2R_GE, 8);
+                j0 = pf_r64(ge, V2R_GE, 24);
+                j1 = pf_r64(ge, V2R_GE, 32);
+            }
+            if t != V2_NONE && t < V2_TCAP {
+                let d = v2_tr_d(v2_trp(t));
+                if d > k && d <= V2_DMAX {
+                    let sh2 = 4 * (d - k);
+                    let last = V2_NONE;
+                    let q = j0;
+                    while q < j1 && q < V2R_JCAP fuel V2R_JCAP {
+                        let p = (pf_r64(v2r_jp(q), V2R_JE, 24) & 0xFFFFFF) >> sh2;
+                        if p != last {
+                            v2r_fix1(t, k, p);
+                            last = p;
+                        }
+                        q = q + 1;
+                    }
+                }
+            }
+            g = g + 1;
+        }
+        v2r_fix_drain();
+    }
+    return 0;
 }
 
 // Every storage root into the staged accounts, then the account trie's
 // root to out, as v2_root_pending's serial loops: 0, or 8 for slots of an
 // account that does not exist after the batch.
 @span(out, 32) fn v2r_roots(out: u64) -> u64 {
+    let t0 = v2r_ns();
+    let rc = v2r_roots1(out);
+    v2r_trt = wadd(v2r_trt, wsub(v2r_ns(), t0));
+    return rc;
+}
+
+@span(out, 32) fn v2r_roots1(out: u64) -> u64 {
+    let tp = v2r_ns();
     v2r_begin();
     v2r_plan_storage();
+    v2r_tpl = wadd(v2r_tpl, wsub(v2r_ns(), tp));
     v2r_round();
     let ta = v2r_ns();
     let g = 0;
     while g < v2r_ng && g < V2R_GCAP fuel V2R_GCAP {
         let ge = v2r_gp(g);
-        let a2 = v2_sap(pf_r64(ge, V2R_GE, 0));
         let t = pf_r64(ge, V2R_GE, 8);
-        let j0 = pf_r64(ge, V2R_GE, 24);
-        let sr = mpt_sl(a2, V2_SAE, 176, 32);
         if t != V2_NONE {
-            v2r_apply_trie(t, j0, pf_r64(ge, V2R_GE, 32), sr);
-            pf_w64(a2, V2_SAE, 232, v2_s_cnt(v2_sp(t, 0, 0)));
+            v2r_apply_buckets(t, pf_r64(ge, V2R_GE, 24), pf_r64(ge, V2R_GE, 32));
+        }
+        g = g + 1;
+    }
+    v2r_fix_all(0);
+    g = 0;
+    while g < v2r_ng && g < V2R_GCAP fuel V2R_GCAP {
+        let ge2 = v2r_gp(g);
+        let a2 = v2_sap(pf_r64(ge2, V2R_GE, 0));
+        let t2 = pf_r64(ge2, V2R_GE, 8);
+        let sr = mpt_sl(a2, V2_SAE, 176, 32);
+        if t2 != V2_NONE {
+            v2_sroot(v2_sp(t2, 0, 0), sr);
+            pf_w64(a2, V2_SAE, 232, v2_s_cnt(v2_sp(t2, 0, 0)));
             pf_w64(a2, V2_SAE, 240, 0);
         } else {
-            let o = v2r_op(j0);
+            let o = v2r_op(pf_r64(ge2, V2R_GE, 24));
             rlp_copy_from(sr, 32, 0, o, V2R_OE, 16, 32);
             pf_w64(a2, V2_SAE, 232, pf_r64(o, V2R_OE, 8));
             pf_w64(a2, V2_SAE, 240, 1);
@@ -1714,7 +1910,9 @@ fn v2r_apply_bucket(t: u64, j: u64) -> u64 {
     if v2_tr_d(v2_trp(0)) >= 1 {
         v2r_plan_trie(0, 1, zero, 0, v2_nsa);
         v2r_round();
-        v2r_apply_trie(0, 0, v2r_nj, out);
+        v2r_apply_buckets(0, 0, v2r_nj);
+        v2r_fix_all(1);
+        v2_sroot(v2_sp(0, 0, 0), out);
     } else {
         let jw = v2r_job(1, V2X_FA, 0, 0, zero, 0);
         v2r_take(jw, v2_accts_lr(0, v2_nsa));
@@ -1729,8 +1927,9 @@ fn v2r_apply_bucket(t: u64, j: u64) -> u64 {
 }
 
 // Counters for the drivers: rounds, jobs, workers lost, workers forked,
-// workers running (4); this process's ns in its shares (5), builds (7),
-// applying (8), keccak256_many (9) and its messages (10).
+// workers running (4); this process's ns in its shares (5), planning (6),
+// builds (7), applying (8), keccak256_many (9) and its messages (10), and in
+// v2r_roots (11).
 @total fn v2r_stat(i: u64) -> u64 {
     if i == 0 {
         return v2r_rounds;
@@ -1747,6 +1946,9 @@ fn v2r_apply_bucket(t: u64, j: u64) -> u64 {
     if i == 5 {
         return v2r_tg;
     }
+    if i == 6 {
+        return v2r_tpl;
+    }
     if i == 7 {
         return v2r_tb;
     }
@@ -1755,6 +1957,9 @@ fn v2r_apply_bucket(t: u64, j: u64) -> u64 {
     }
     if i == 9 {
         return v2r_th;
+    }
+    if i == 11 {
+        return v2r_trt;
     }
     if i == 10 {
         return v2r_nh;

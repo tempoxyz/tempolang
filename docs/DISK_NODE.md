@@ -283,9 +283,13 @@ loops (v2_trie_update, v2_owner_root) stay as the reference
   while a round is out (v2_root_pending returns after the collect), and a
   page a commit frees is reused only by a later commit.
 - **The parent's tail.** Results are applied in job order (v2_lv_put, a
-  fresh value slot for a LEAF), the summaries above each trie's dirty
-  buckets are fixed (v2_fix), the storage roots go into the staged
-  accounts, and the account trie's round follows.
+  fresh value slot for a LEAF). The summaries above the dirty buckets are
+  then fixed level by level, deepest first, over every storage trie at
+  once: a level's branches go into one keccak256_many call (v2_fix's
+  payloads and summaries; v2_fix itself for a summary with fewer than two
+  children), reading a parent's 16 children as one span. Then the storage
+  roots go into the staged accounts, and the account trie's round follows
+  the same way.
 - **Failure.** A round sent is collected exactly once (session
   `V2rRound { -> V2rSent by v2r_send; V2rSent -> by v2r_collect; }`). A
   worker that does not answer (a corrupt page under failstop exits 94) is
@@ -307,8 +311,9 @@ loops (v2_trie_update, v2_owner_root) stay as the reference
   be the same at every R and on the reference.
 
 Not yet: root-ahead (the dirty keys streamed while the block executes),
-the summaries above the buckets in the workers, and a cache of hot
-buckets' leaves across blocks.
+batched page reads in the workers' gather (store/uring.tl), a decode of
+only a bucket's key range of a page, and a cache of hot buckets' leaves
+across blocks.
 
 ## 5. Durability
 

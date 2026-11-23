@@ -36,7 +36,7 @@ var vb_ow: [u64; 4096];           // cumulative leaves
 var vb_aaddr: [u8; 1310720];      // VB_ACAP accounts' addresses
 @range(65537) var vb_na: u64;
 var vb_ms: [u64; 4096];           // per-block µs
-var vb_words: [u8; 200] = "v2_root_bench blocks=| slots=| accts=| R=| ms_med=| ms_mean=| ms_p90=| ms_min=| jobs=| owners=| leaves=| eoas=| first_root=| open_ms=|w0_ms share,build,apply,keccak,msgs=|";
+var vb_words: [u8; 220] = "v2_root_bench blocks=| slots=| accts=| R=| ms_med=| ms_mean=| ms_p90=| ms_min=| jobs=| owners=| leaves=| eoas=| first_root=| open_ms=|w0_ms share,build,apply,keccak,msgs,plan,v2r_roots=|";
 
 @trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; microseconds") fn vb_now() -> u64 {
     syscall6(228, 1, bufaddr(vb_ts), 0, 0, 0, 0);
@@ -53,13 +53,13 @@ var vb_words: [u8; 200] = "v2_root_bench blocks=| slots=| accts=| R=| ms_med=| m
 fn vb_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 200 && w < k fuel 200 {
+    while i < 220 && w < k fuel 220 {
         if vb_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 200 && vb_words[i] != '|' fuel 200 {
+    while i < 220 && vb_words[i] != '|' fuel 220 {
         put(vb_words[i]);
         i = i + 1;
     }
@@ -343,6 +343,10 @@ fn main() -> u64 {
     put_num(v2r_stat(9) / 1000000);
     put(' ');
     put_num(v2r_stat(10));
+    put(' ');
+    put_num(v2r_stat(6) / 1000000);
+    put(' ');
+    put_num(v2r_stat(11) / 1000000);
     put(10);
     flush();
     v2_close();
