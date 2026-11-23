@@ -3184,8 +3184,25 @@ var vg_gen_h: [u8; 32];
 
 // --- hooks ------------------------------------------------------------------------
 
+// 1 when this validator's builder has a transaction source: the node
+// input's mempool file (mp_fd), or the JSON-RPC (val_rpc.tl mp_enable) over
+// in-memory state. A validator fed only by its RPC (scripts/harness/tempo
+// with --http, the real-state load) built every proposal inline on its own
+// thread: no speculative child, so no warm build on the workers, and no
+// classification between messages. Over a disk store (st_fetch) a forked
+// child's view goes stale (node/state_disk.tl), so that stays as it was.
+fn vg_mp_src() -> u64 {
+    if mp_fd != 0 {
+        return 1;
+    }
+    if mp_on == 1 && st_fetch == 0 {
+        return 1;
+    }
+    return 0;
+}
+
 fn node_idle(now: u64) -> u64 {
-    if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
+    if vg_inrun == 1 && vg_mp_src() == 1 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
         vg_idle_t = now;
         mp_poll(now);
         vgl_rcw_dispatch();
@@ -3253,7 +3270,7 @@ fn vg_spec_cut() -> u64 {
 // of the same view replaces the one a rebuilt stream forked on.
 fn vg_spec_want(digest: u64, v: u64) -> u64 {
     // sub-block rounds build on the leader's request instead
-    if v == U64_ALL || vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 || vg_sb_cfg() == 1 {
+    if v == U64_ALL || vg_spec == 0 || vg_inrun == 0 || vg_mp_src() == 0 || vg_sb_cfg() == 1 {
         return 0;
     }
     if sx_hook_epoch < vg_sp_epoch || (sx_hook_epoch == vg_sp_epoch && vg_sp_any == 1 && (v < vg_sp_pview || (v == vg_sp_pview && (vg_co == 0 || mem_eq(bufaddr(vg_sp_par), digest, 32) == 1)))) {
