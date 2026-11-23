@@ -398,9 +398,8 @@ fn st_persist_abort() -> u64 {
     if sdk_mark_ok == 1 && sdk_lan >= sdk_mark_a && sdk_lsn >= sdk_mark_s {
         let i = sdk_mark_a;
         while i < sdk_lan fuel SDK_LCAP {
-            let a = load64(sdk_la + 8 * i);
-            store64(a + ST_A_SRNEW, 0);
-            store64(a + ST_A_DSL, 0);
+            store64(load64(sdk_la + 8 * i) + ST_A_SRNEW, 0);
+            store64(load64(sdk_la + 8 * i) + ST_A_DSL, 0);
             i = i + 1;
         }
         sdk_lan = sdk_mark_a;
@@ -544,19 +543,19 @@ fn sb_store_root(path: u64, dst: u64) -> u64 {
     return 1;
 }
 
-fn sb_store_accounts() -> u64 {
+@total fn sb_store_accounts() -> u64 {
     return 0;
 }
 
-fn sb_store_slots() -> u64 {
+@total fn sb_store_slots() -> u64 {
     return 0;
 }
 
-fn sb_store_ms_open() -> u64 {
+@total fn sb_store_ms_open() -> u64 {
     return sdk_ms_open;
 }
 
-fn sb_store_ms_iter() -> u64 {
+@total fn sb_store_ms_iter() -> u64 {
     return sdk_commits;
 }
 @legacy;

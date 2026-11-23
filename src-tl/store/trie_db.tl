@@ -918,7 +918,7 @@ fn td_wipe(hk32: u64) -> u64 {
     return 0;
 }
 
-fn td_mix(h: u64) -> u64 {
+@total fn td_mix(h: u64) -> u64 {
     let z = wmul(h ^ (h >> 31), 0x7FB5D329728EA185);
     z = wmul(z ^ (z >> 27), 0x81DADEF4BC2DD44D);
     return z ^ (z >> 33);

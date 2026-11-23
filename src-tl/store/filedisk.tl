@@ -160,7 +160,7 @@ fn sd_init(size: u64, seed: u64) -> u64 {
     return 0;
 }
 
-fn sd_clear_targets() -> u64 {
+@total fn sd_clear_targets() -> u64 {
     sd_crash_at = 0;
     sd_crash_wr = 0;
     sd_crash_fs = 0;

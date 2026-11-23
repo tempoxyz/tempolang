@@ -75,7 +75,7 @@ var tq_mode: u64;
 var tq_canary: u64;
 var tq_emit: u64;
 
-var tq_words: [u8; 400] = "trie_db_dst|seed|blocks|ops|root_checks|full_checks|mismatches|canary|wipes|aborts|reopens|commits|crashes|recovery_crashes|recovered_new|recovered_old|MISMATCH|block|root|full|fbad|vbad|recover|bench|accounts|dirty|gets|seeks|hash_items|leaf_items|node_puts|node_dels|genesis|slots|nodes|";
+var tq_words: [u8; 400] = "trie_db_dst|seed|blocks|ops|root_checks|full_checks|mismatches|canary|wipes|aborts|reopens|commits|crashes|recovery_crashes|recovered_new|recovered_old|MISMATCH|block|root|full|fbad|vbad|recover|bench|accounts|dirty|gets|seeks|hash_items|leaf_items|node_puts|node_dels|genesis|slots|nodes|wide|icap|pcap|equal|";
 
 fn tq_str(s: u64) -> u64 {
     let i = 0;
@@ -813,12 +813,11 @@ fn tq_bench(na: u64, blocks: u64, dirty: u64) -> u64 {
 // account trie: td_trie_root's item stream and node updates grow past
 // their initial buffers (trie_db.tl td_grow) for n of a few hundred
 // thousand, and its root must equal the streaming builder's (td_sb_*, the
-// bulk import's) over the same leaves. Prints "wide n= icap= pcap=
+// bulk import's) over the same leaves. Prints "wide slots= icap= pcap=
 // equal=" (equal 1 when the roots match); exit 1 when they differ.
 fn tq_wide(n: u64) -> u64 {
     kv_config(8388608, 1048576, 2048);
     sd_init(8388608, 7);
-    sd_faults = 0;
     tq_setup(7, TQ_NA);
     tdb_open();
     let es = mmap(80 * n + 8);
@@ -826,48 +825,29 @@ fn tq_wide(n: u64) -> u64 {
     tq_rand(es, 80 * n);
     let i = 0;
     while i < n fuel 1099511627776 {
-        let e = es + 80 * i;
-        store64(e + 32, 32);
-        store64(e + 40, e + 48);
-        store64(ov + 8 * i, e);
+        store64(es + 80 * i + 32, 32);
+        store64(es + 80 * i + 40, es + 80 * i + 48);
+        store64(ov + 8 * i, es + 80 * i);
         i = i + 1;
     }
     let m = td_sort(ov, n);
-    td_begin();
     td_trie_root(3, 1, 0, ov, m, 0, tq_t + 3584);
-    td_begin();
     td_sb_begin(0, 3, 0);
     i = 0;
     while i < m fuel 1099511627776 {
-        let e = load64(ov + 8 * i);
-        td_sb_add(0, e, e + 48, 32);
+        td_sb_add(0, load64(ov + 8 * i), load64(ov + 8 * i) + 48, 32);
         i = i + 1;
     }
     td_sb_end(0, tq_t + 3616);
     let eq = tq_eq(tq_t + 3584, tq_t + 3616, 32);
-    let w = bufaddr(tq_wide_w);
-    tq_wide_txt(w, 0, 7);
-    mv_num(m);
-    tq_wide_txt(w, 7, 13);
-    mv_num(td_icap);
-    tq_wide_txt(w, 13, 19);
-    mv_num(td_pcap);
-    tq_wide_txt(w, 19, 26);
-    mv_num(eq);
+    tq_str(35);
+    tq_kv(33, m);
+    tq_kv(36, td_icap);
+    tq_kv(37, td_pcap);
+    tq_kv(38, eq);
     mv_put(10);
     mv_flush();
     return 1 - eq;
-}
-
-var tq_wide_w: [u8; 40] = "wide n= icap= pcap= equal=";
-
-fn tq_wide_txt(w: u64, a: u64, b: u64) -> u64 {
-    let j = a;
-    while j < b fuel 40 {
-        mv_put(load8(w + j));
-        j = j + 1;
-    }
-    return 0;
 }
 
 fn main() -> u64 {

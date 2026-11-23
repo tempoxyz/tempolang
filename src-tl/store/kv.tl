@@ -344,7 +344,7 @@ fn kv_init() -> u64 {
     return 0;
 }
 
-fn kv_mix(h: u64) -> u64 {
+@total fn kv_mix(h: u64) -> u64 {
     let z = h;
     z = wmul(z ^ (z >> 33), 0xFF51AFD7ED558CCD);
     z = wmul(z ^ (z >> 33), 0xC4CEB9FE1A85EC53);
@@ -2141,7 +2141,7 @@ fn kv_stale_ahead(abs: u64, off: u64) -> u64 {
 
 // Inverse of kv_mix (murmur3's fmix64 is a bijection), so a sector tag
 // names the checksum it was made for: kv_untag(kv_tag(cs, i), i) == cs.
-fn kv_unmix(h: u64) -> u64 {
+@total fn kv_unmix(h: u64) -> u64 {
     let z = h ^ (h >> 33);
     z = wmul(z, 0x9CB4B2F8129337DB);
     z = z ^ (z >> 33);
