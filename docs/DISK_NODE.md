@@ -618,6 +618,20 @@ so that destroy stops the node (exit 97) instead of guessing. Post-Cancun
 SELFDESTRUCT only destroys accounts created in the same transaction and
 EIP-161 only deletes empty accounts, so a live chain does not reach it.
 
+Measured at M1 (docs/REAL_STATE.md, "Datadir v2, M1", bloat10gf at
+d4dfb20a, N=3 against Rust): import 101 s (Rust 529), datadir 6.91 GB
+(27.7), but the load is 424 cold / 432 warm tx/s (Rust 33,752 / 33,536; v1
+1,326 / 1,628) with the node reading 26 KB per cold transaction. The
+profile is the next milestones' list: v2_root_pending is 73% of the
+validator thread, each root rebuilds every dirty bucket from its pages
+(leaf rehash 47%, page decode 19%), and one state is rooted up to three
+times per block (begin, build, finality). Open takes 3.5 s (every index
+chunk and TT page, 470 MB, and the summaries' rehash). What M1 leaves:
+level arrays and trie slots are a bump allocator (a rebuilt or wiped trie
+leaks its old space until restart); the meta chain is rewritten whole per
+commit; v2 keeps no page cache of its own; genesis_collisions is not
+counted on v2 imports; db-state and dump-lines need slot preimages.
+
 Tests: tests/store/v2_dst.sh (crash DST over simdisk, every root against
 mpt_mem from scratch, canaries), tests/store/v2_import.sh (v1 against v2
 import roots, dump-lines byte for byte), tests/node/state_disk2/run.sh

@@ -1013,3 +1013,100 @@ burst); S6 3.00, 8.37; S32 5.09, 7.78; R 7.79, 4.33. Medians [min-max]:
   bloat1gf, 45 s phases, `TL_SPLITVAL=1 TL_RPCW=32`): no difference over
   235,150 entries used (382,158 taken), 0 too new for the view; cold 1,974,
   warm 2,507 tx/s (the check doubles those reads; not a speed number).
+
+## Datadir v2, M1: layout, parallel import and the disk2 node (2026-11-23)
+
+Milestone M1 of docs/DISK_NODE.md (§9.1): datadir v2 (store/v2.tl: FS and
+FA pages, a page index in RAM, bucketed tries with summaries above the
+bucket depth, synchronous copy-on-write commits), its parallel import
+(store/v2_import.tl) and the `STATE_FILES=disk2` validator
+(node/state_disk2.tl, v1's binding over v2), on v1's in-order block
+pipeline. Bundle: `STATE_FILES=disk2 sh scripts/harness/pack.sh` at main
+d4dfb20a (0.1.0-tempolang+d4dfb20ab4d3), before M2's WAL and delta layers
+(c91ed8ac), run as `tempolang@disk2` so its datadir is its own
+(`$SD/dd/tempolang@disk2-bloat10gf`). Thread:
+https://pyramid.tehq.net/threads/a0031ded-6ded-470d-90f9-e7ef4771ea32
+
+- dev-georgios, kernel 6.8.0-149, the method above: `CPUS=0-7`,
+  `MEM_CAP=24G`, `COLD=1`, bloat10gf, txgen `tip20` at 50,000 tx/s offered
+  for 90 s cold then warm, 1,000 senders a phase. Every run serialized under
+  `flock ~/rsb/heavy.lock` with the other builders' runs. Load rounds
+  interleaved with Rust tempo and rotated: round 1 Rust then tempolang,
+  round 2 tempolang then Rust, round 3 Rust then tempolang. Load averages
+  (1 min) at the start: imports 7.1, 15.0, 4.4; loads Rust 4.8, 6.6, 7.0,
+  tempolang 2.0, 2.8, 4.5. Other jobs (nanocode-sim) used the host
+  throughout.
+
+```
+export SD=~/rsb/sd TL_FRONT_DISK2=<disk2 bundle> TL_DATADIR_V1=1 CPUS=0-7 MEM_CAP=24G COLD=1 \
+  SB_CG_ROOT=... TXGEN_TEMPO_BIN=... TXGEN_BENCH_BIN=... UV_OFFLINE=1
+flock ~/rsb/heavy.lock sh scripts/storage/run.sh bloat10gf "import disk startup" tempolang@disk2   # x3
+flock ~/rsb/heavy.lock env DURATION=90 TPS=50000 READY_TIMEOUT=1800 \
+  sh scripts/storage/run.sh bloat10gf load reth            # and tempolang@disk2, x3 each, rotated
+```
+
+| Metric | Rust tempo | tempolang v1 disk | **tempolang v2 (M1, d4dfb20a)** |
+|---|---|---|---|
+| Import wall time | 519 s [506-521] (bloat10g, N=3); 529 s (bloat10gf, one run) | 864 s | **101 s [96.9-104]** |
+| Import CPU | 702 s | 783 s | 398 s [398-399] |
+| Import peak RSS (the tool's own) | 14.1 GB | 4.26 GB | 1.83 GB |
+| Device bytes written by the import | 90.0 GB | 75.8 GB | 25.1 GB [25.1-25.6] (2.26x the dump) |
+| **Datadir** | 27.7 GB | 33.9 GB | **6.91 GB** (39.8 B/slot) |
+| Startup to ready | 0.265 s | 0.272 s | 3.53 s [3.52-3.54] |
+| Startup bytes read | 183 MB | 23 MB | 470 MB |
+| **Load, cold: tx/s** | **33,752 [33,647-34,430]** | 1,326 [1,318-1,373] | **424 [401-443]** |
+| Load, warm: tx/s | 33,536 [33,064-33,578] | 1,628 [1,621-1,633] | 432 [407-438] |
+| Cold block p50 / p99 | 313 / 980 ms | 464 / 1,138 ms | 555 / 1,502 ms |
+| Warm block p50 / p99 | 319 / 890 ms | 495 / 1,085 ms | 571 / 1,536 ms |
+| Included, cold / warm | 3.1M / 3.1M | 123k / 150k | 41.5k / 41.2k |
+| Device read per cold transaction (md3, every process) | 540 B [532-688] | 18.5 KB | 38.4 KB [37.1-66.3] |
+| The node's own read per cold / warm transaction | | 14.0 KB / | 26.0 KB / 1.57 KB (round 3, /proc/<pid>/io over the phases' blocks) |
+| Node CPU, both phases | 1,300 s | 93 s | 173 s [172-180] |
+| Peak RSS under load | 0.35 GB | 2.13 GB | 4.48 GB |
+| OOM kills | 0 | 0 | 0 |
+
+tempolang v2's column and Rust's load rows are this session's. Rust's
+import, datadir and startup rows are the first table's (bloat10g, whose
+stored sizes are bloat10gf's), and v1's column is the funded re-baseline
+above (main f900ca1b, same method; its import, datadir and startup the
+first table's): neither was rerun here.
+
+- **Import and datadir beat Rust**: 5.1x faster than Rust's import (8.5x
+  v1's), with less CPU (398 s against 702) and 28% of Rust's device writes;
+  the datadir is a quarter of Rust's (6.91 GB against 27.7). The root is v1's,
+  0x992c75...b3f8, over the same 173,772,156 entries. 101 of the 103 s are
+  eng_bulk_dump (header walk, the forked workers' hash and spool, their
+  sort, pages and bucket summaries, the index); block 0's commit takes
+  0.9-2 s. A first import at 709b0e95 took 133.6 s: its block-0 commit
+  grew the file one fallocate per page (31.3 s), which d4dfb20a removed.
+  The datadir is 39.8 B per slot against the design's ~44 (est.).
+- **The load is ~3x slower than v1's and ~80x slower than Rust.** M1's root
+  and commit are synchronous, as designed, but this is further below v1
+  than "pipeline-bound" suggested. A 20 s perf profile of the cold phase
+  (bloat1gf, the same binding; symbols from `tlc build0 syms`,
+  scripts/prof.sh) puts **v2_root_pending at 73% of the validator thread**:
+  every root rebuilds each dirty bucket from its leaves (v2_build's leaf
+  rehash 47%, decoding the bucket's pages in v2_read_leaves 19%), and the
+  same state is rooted up to three times per block (at the block's begin,
+  st_begin_one's state_root, 13-15%; at the build's end; and again inside
+  v2_commit at finality, 23-28%) because the next block's staging drops the
+  rooted batch. Reusing an unchanged rooted batch in the binding (tried,
+  not landed) changed nothing measurable (bloat1gf 372 / 432 tx/s against
+  388 / 385): by then the state differs. That is M2's one root per block and
+  M3's batched rehash (keccak256_many), root workers and resident top.
+- **A dirty bucket costs its leaf count.** store/drivers/v2_bench.tl on a
+  hosted Hand (two owners of 1.6M slots, 1,800 slot writes a block): root
+  1.1 s with ~390 leaves per bucket (18k page reads, 235k branch hashes)
+  against 0.11 s with ~24 (`TL_V2_BUCKET=32`); commit ~0.1 s either way
+  (Hand numbers). bloat10gf's token tries have ~40 leaves per bucket (D = 5).
+- **Reads:** the node itself read 26.0 KB per cold transaction (round 3),
+  above v1's 14.0: every root reads each dirty bucket's pages again through
+  pread, and v2 keeps no page cache of its own. Warm it reads 1.57 KB. The
+  device figure counts every process on md3 (38.4 KB median).
+- **Startup** is 3.5 s against v1's 0.27: open reads every index chunk and
+  TT page (470 MB) and rehashes the summaries above each bucket depth.
+  Memory under load is 4.48 GB: the summaries of five tries at D = 4-5
+  (80 bytes each) and the level arrays.
+- A bloat1gf smoke on the same bundle: import 12.0 s (v1 74.5 s), the same
+  root as v1 (0xe50a6d...66e1), 1.02 GB datadir (44.6 B/slot), startup
+  0.41 s.
