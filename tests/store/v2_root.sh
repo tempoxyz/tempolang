@@ -1,0 +1,104 @@
+#!/bin/sh
+# Datadir v2's roots (src-tl/store/v2_root.tl, docs/DISK_NODE.md 4, M3):
+# the batched bucket rebuild and the root workers against the model, at
+# worker counts 1..8.
+#  - simdisk (store/drivers/v2_dst.tl over store/v2_sim.tl, workers forked
+#    for each round): modes d (random blocks with deletions, wipes,
+#    re-creations and promotions; every staged root against
+#    store/mpt_mem.tl's root of the model from scratch), c (power loss) and
+#    x (bit rot, misdirected writes), at R = 1..8, buckets 0/4/2, slot
+#    preimages on and off, and a chunk of 3 leaves at even R (most jobs
+#    then go to v2.tl's v2_build: the scalar path inside the same round);
+#  - a real file (v2_dst over store/v2_file.tl, workers forked once and
+#    reading the file across commits and reopens), mode d at R = 1..8:
+#    every staged root against mpt_mem, every committed root against
+#    oracle/'s tl-trie (alloy-trie, the root Rust tempo computes) when it
+#    is built or cargo builds it offline (ORACLE=off skips it);
+#  - a lost worker (worker 1 exits instead of answering): the parent runs
+#    its share, roots still exact;
+#  - v2.tl's serial roots (v2r_use_ref) on the same seeds, the reference.
+# Usage: sh tests/store/v2_root.sh [SEEDS] [BLOCKS]
+set -u
+cd "$(dirname "$0")/../.."
+TLC=${TLC:-tests/store/tlc}
+SEEDS=${1:-1}
+BLOCKS=${2:-60}
+T=${TMPDIR:-/tmp}/tl-store-v2root.$$
+mkdir -p "$T"
+trap 'rm -rf "$T"' EXIT
+S=src-tl/store
+L="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl"
+# shellcheck disable=SC2086
+"$TLC" build0 $L $S/v2_sim.tl $S/drivers/v2_dst.tl -o "$T/sim" >/dev/null || { echo "v2_root build (simdisk) FAILED"; exit 1; }
+# shellcheck disable=SC2086
+"$TLC" build0 $L $S/v2_file.tl $S/drivers/v2_dst.tl -o "$T/file" >/dev/null || { echo "v2_root build (file) FAILED"; exit 1; }
+ORACLE=${TL_TRIE:-${ORACLE:-oracle/target/release/tl-trie}}
+if [ "$ORACLE" != off ] && [ ! -x "$ORACLE" ] && command -v cargo >/dev/null 2>&1; then
+    cargo build -q --release --offline --manifest-path oracle/Cargo.toml --bin tl-trie >/dev/null 2>&1 || :
+fi
+[ -x "$ORACLE" ] || ORACLE=off
+fail=0
+runs=0
+orc=0
+check() {
+    # check NAME OUTPUT RC: the last line ends fail=0 and the run exited 0
+    last=$(echo "$2" | tail -n 1)
+    runs=$((runs + 1))
+    case "$last" in
+        *" fail=0") [ "$3" -eq 0 ] && return 0 ;;
+    esac
+    echo "v2_root FAIL $1 rc=$3: $last"; echo "$2" | grep -v '^v2_' | head -3
+    fail=1
+    return 1
+}
+r=1
+while [ $r -le 8 ]; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        set -- 0 4 2
+        shift $(( (r + s) % 3 ))
+        b=${1:-0}
+        p=$(( (r + s) % 2 ))
+        cap=0
+        [ $((r % 2)) -eq 0 ] && cap=3
+        for m in d c x; do
+            seed=$((r * 100 + s))
+            out=$("$T/sim" $m $seed $BLOCKS $b $p 0 $r $cap 2>&1); rc=$?
+            check "sim $m seed $seed bucket $b pre $p R $r cap $cap" "$out" $rc
+        done
+        seed=$((r * 100 + s + 50))
+        rm -f "$T/d.v2"
+        if [ "$ORACLE" != off ]; then
+            out=$("$T/file" d $seed $BLOCKS $b $p 0 $r $cap 0 "$T/d.v2" 1 2>&1); rc=$?
+            check "file seed $seed bucket $b pre $p R $r cap $cap" "$out" $rc
+            o=$(echo "$out" | "$ORACLE" 2>&1 >/dev/null | tail -n 1)
+            case "$o" in
+                *" input_mismatch=0") orc=$((orc + $(echo "$o" | sed 's/^oracle roots=\([0-9]*\) .*/\1/'))) ;;
+                *) echo "v2_root FAIL oracle seed $seed R $r: $o"; fail=1 ;;
+            esac
+        else
+            out=$("$T/file" d $seed $BLOCKS $b $p 0 $r $cap 0 "$T/d.v2" 2>&1); rc=$?
+            check "file seed $seed bucket $b pre $p R $r cap $cap" "$out" $rc
+        fi
+        s=$((s + 1))
+    done
+    r=$((r + 1))
+done
+# a lost worker: on simdisk worker 1 dies in every round (each round forks
+# a fresh one), on a file at its third round (and the restarted one's)
+out=$("$T/sim" d 7 $BLOCKS 2 0 0 4 0 0 "" 0 1 2>&1); rc=$?
+check "lost worker (simdisk)" "$out" $rc
+rm -f "$T/k.v2"
+out2=$("$T/file" d 8 $BLOCKS 2 0 0 4 0 0 "$T/k.v2" 0 3 2>&1); rc2=$?
+check "lost worker (file)" "$out2" $rc2
+for o in "$out" "$out2"; do
+    case "$(echo "$o" | grep '^v2_root ')" in
+        *" lost=0 "*|"") echo "v2_root FAIL: no worker was lost: $(echo "$o" | grep '^v2_root ')"; fail=1 ;;
+    esac
+done
+# the serial reference
+out=$("$T/sim" d 101 $BLOCKS 4 1 0 1 0 1 2>&1); rc=$?
+check "serial reference" "$out" $rc
+echo "v2_root runs=$runs oracle_roots=$orc oracle=$ORACLE"
+[ $fail -eq 0 ] && echo "v2_root PASS"
+exit $fail

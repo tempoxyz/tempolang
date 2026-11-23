@@ -13,7 +13,7 @@
 # TRIE_DST="seeds ops" scales the trie DST, TRIE_ORACLE="tests seed" the
 # oracle run, TRIE_ORACLE_DB="blocks maxops seeds" the trie_db block run,
 # TL_TRIE the tl-trie binary, ORACLE=off skips it), KV_DST="seeds ops" the
-# KV crash DST, V2_DST="seeds blocks" the datadir v2 DST, STATE_KILL="seeds restarts" the real-process kill DST,
+# KV crash DST, V2_DST="seeds blocks" the datadir v2 DST, V2_ROOT="seeds blocks" its roots at R = 1..8, STATE_KILL="seeds restarts" the real-process kill DST,
 # SHARD=i/n only the checks of slice i (part K below: (K - 1) % n + 1 = i;
 # CI runs two, each about half the time).
 set -u
@@ -174,6 +174,9 @@ part 2 && [ -f tests/store/eng_dst.sh ] && { sh tests/store/eng_dst.sh || fail=1
 part 1 && [ -f tests/store/pf_test.sh ] && { sh tests/store/pf_test.sh || fail=1; }
 # datadir v2 (store/v2.tl): crash DST and mpt_mem root differential, canaries
 part 2 && [ -f tests/store/v2_dst.sh ] && { sh tests/store/v2_dst.sh ${V2_DST:-} || fail=1; }
+# datadir v2's roots (store/v2_root.tl): the root workers at R = 1..8 against
+# mpt_mem and oracle/'s tl-trie, a lost worker, the serial reference
+part 1 && [ -f tests/store/v2_root.sh ] && { sh tests/store/v2_root.sh ${V2_ROOT:-} || fail=1; }
 # datadir v2 import (store/v2_import.tl, datadir tool V2=1) against datadir v1; needs python3
 part 1 && [ -f tests/store/v2_import.sh ] && command -v python3 >/dev/null && { sh tests/store/v2_import.sh || fail=1; }
 # STATE_KILL="seeds restarts" scales the real-process kill DST.

@@ -2509,6 +2509,18 @@ var v2_bkt_p: u64;
         }
         q = q + 1;
     }
+    // store/v2_root.tl: every storage root, then the account trie, in
+    // batches over the root workers; below, the serial reference
+    if v2r_on() == 1 {
+        let rc = v2r_roots(out);
+        if rc != 0 {
+            return rc;
+        }
+        v2_cp32(bufaddr(v2_pend_root), out);
+        v2_pending = 1;
+        v2_root_ver = v2_stage_ver;
+        return 0;
+    }
     // storage roots, owner by owner
     let i = 0;
     let it = 0;
@@ -3914,6 +3926,8 @@ fn v2_close() -> u64 {
     if v2_isopen == 0 {
         return 0;
     }
+    // the root workers hold the datadir's fd (and its flock)
+    v2r_stop();
     v2_abort();
     v2d_close();
     v2_isopen = 0;

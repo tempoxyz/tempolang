@@ -2760,6 +2760,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/uring_test.tl` | `ut_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/store/drivers/uring_test.tl` | `ut_path_arg` | argv(i) into its own 4096-byte ut_path, at most 4095 bytes, then a NUL |
 | `src-tl/store/drivers/uring_test.tl` | `ut_argv` | argv(i) into its own 40-byte ut_arg, at most 32 bytes |
+| `src-tl/store/drivers/v2_root_bench.tl` | `vb_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; microseconds |
+| `src-tl/store/drivers/v2_root_bench.tl` | `vb_argv` | the argv intrinsic: at most cap <= 4000 bytes of argument i into the 4096-byte vb_arg; its length |
 | `src-tl/store/eng.tl` | `eng_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/store/eng.tl` | `eng_sub` | off + k <= n, checked: the k bytes at base + off lie inside base's n; halts otherwise |
 | `src-tl/store/eng.tl` | `eng_cpo` | doff + n <= dn and soff + n <= sn, checked (the checker does not relate an offset and a length); halts otherwise |
@@ -2913,6 +2915,19 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_import.tl` | `v2i_ncpu` | raw syscall: sched_getaffinity(0, 64, mask) into its own 64-byte v2i_hdr; the number of CPUs this process may run on (at least 1) |
 | `src-tl/store/v2_import.tl` | `v2i_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2i_ms |
 | `src-tl/store/v2_import.tl` | `v2i_hash` | keccak256_many over the caller arrays v2i_srcs, v2i_lens and v2i_dsts (V2I_CH words each, v2i_wbufs mapped them), whose cnt <= V2I_CH entries name 32-byte slots and digests inside v2i_run |
+| `src-tl/store/v2_root.tl` | `v2r_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
+| `src-tl/store/v2_root.tl` | `v2r_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent; 0 with v2r_ms[0] = 1 when it fails |
+| `src-tl/store/v2_root.tl` | `v2r_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
+| `src-tl/store/v2_root.tl` | `v2r_getpid` | raw syscall: getpid |
+| `src-tl/store/v2_root.tl` | `v2r_exit` | raw syscall: exit_group(code): a worker ends without the runtime's exit path (its output buffer is the parent's copy) |
+| `src-tl/store/v2_root.tl` | `v2r_reap` | raw syscalls: kill(pid, SIGKILL), then wait4(pid, &status, 0, NULL) into its own 16-byte v2r_ms, retried on EINTR |
+| `src-tl/store/v2_root.tl` | `v2r_pair` | raw syscall: socketpair(AF_UNIX, SOCK_SEQPACKET   SOCK_CLOEXEC, 0, sv) into its own 16-byte v2r_ms; the two fds into v2r_ch at 2w (the parent's end) and 2w + 1 (the worker's; w < V2R_WMAX checked); 1 when it fails |
+| `src-tl/store/v2_root.tl` | `v2r_close` | raw syscall: close(fd) |
+| `src-tl/store/v2_root.tl` | `v2r_wmsg` | raw syscall: sendto(fd, the 16 bytes of v2r_msg, MSG_NOSIGNAL) on a SOCK_SEQPACKET socket (one message; a gone peer is EPIPE, no SIGPIPE), retried on EINTR; the bytes sent |
+| `src-tl/store/v2_root.tl` | `v2r_rmsg` | raw syscall: read(fd) of at most 16 bytes into v2r_msg (64 bytes), retried on EINTR; the bytes read (0: the other end is gone) |
+| `src-tl/store/v2_root.tl` | `v2r_hash` | keccak256_many over the caller arrays v2r_ks, v2r_kl and v2r_kd (V2R_CH words each, v2r_bsetup mapped them), whose first cnt <= V2R_CH entries v2r_kset filled: messages inside v2r_mg, 32-byte digests inside v2r_lref, v2r_br or the result region |
+| `src-tl/store/v2_root.tl` | `v2r_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2R_ENVB-byte v2r_envb, close; returns the bytes read |
+| `src-tl/store/v2_root.tl` | `v2r_ns` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2r_tsb; nanoseconds |
 | `src-tl/store/v2_sim.tl` | `v2d_size` | simdisk.tl's sd_size (@legacy): the simulated device's bytes |
 | `src-tl/store/v2_sim.tl` | `v2d_read` | simdisk.tl's sd_read (@legacy) writes dst's n bytes from the device's current image; off and n are 512-byte aligned (v2.tl writes whole pages) |
 | `src-tl/store/v2_sim.tl` | `v2d_write` | simdisk.tl's sd_write (@legacy) buffers src's n bytes at off (512-byte aligned; a crash may drop, tear or reorder it) |

@@ -243,6 +243,73 @@ own block. A block built before its parent finalized keeps its rooted batch in
 an unfinalized delta layer (§7), so the 22% of big blocks that root twice today
 (5.5% of the thread) root once.
 
+### 4.2 M3 as built: store/v2_root.tl
+
+v2_root_pending (store/v2.tl) prepares the staged accounts, then calls
+`v2r_roots`: every storage root, then the account trie. v2.tl's serial
+loops (v2_trie_update, v2_owner_root) stay as the reference
+(`v2r_use_ref(1)`; tests/store/v2_root.sh runs it beside the new path).
+
+- **Jobs.** A root is a list of jobs: one per dirty bucket of a trie with
+  D >= 1 (its summary), and one per owner rebuilt whole (D = 0, new, wiped:
+  its root and leaf count), then the same for the account trie. A job is
+  self-contained: the staged leaves of its key range (the sorted dirty set,
+  as v2_slots_lr and v2_accts_lr make them) and the ids and checksums of
+  the pages that hold its stored leaves, which the parent looks up in the
+  RAM page index. Whoever runs a job reads those pages (checked against the
+  checksums), merges and rebuilds.
+- **Batched rehash.** A worker builds a chunk of jobs (up to 65,536 merged
+  leaves) at once: every leaf node of the chunk is encoded straight into a
+  message buffer and hashed in one keccak256_many call (the 8-way AVX-512
+  path), then the branches level by level, deepest first, one call per
+  level and one for the extensions above it. The bytes are v2_build's (a
+  job past the chunk runs v2_build itself); the tests compare roots, not
+  just summaries.
+- **Workers.** R root workers (`TL_V2_ROOTW`, 1..16, default 1 until
+  M3's load runs pick one): worker 0 is the calling process, workers
+  1..R-1 are forked once and wait on a SOCK_SEQPACKET socketpair (sent with
+  MSG_NOSIGNAL, so a dead worker is an end of stream, never a SIGPIPE). Job
+  j belongs to worker `(b * R) >> 8`, b the first byte of its key range:
+  keccak(slot) of a bucket, keccak(addr) of an owner rebuilt whole. This is
+  a static partition by key, not by owner as first written above, because
+  a block's writes sit in a few owners (txgen's four tokens and the nonce
+  ring): by owner, four workers would get one token each at best.
+- **Shared memory.** The jobs, their leaves and page refs, and the results
+  are MAP_SHARED regions mapped before the fork (the import's v2i_shm
+  pattern), so pointers match in every process; the parent's index, level
+  arrays and staging stay private, which is why a job carries its page refs
+  instead of the workers reading a memfd over the arena. A worker reads
+  pages with its own pread on the inherited datadir fd. No commit runs
+  while a round is out (v2_root_pending returns after the collect), and a
+  page a commit frees is reused only by a later commit.
+- **The parent's tail.** Results are applied in job order (v2_lv_put, a
+  fresh value slot for a LEAF), the summaries above each trie's dirty
+  buckets are fixed (v2_fix), the storage roots go into the staged
+  accounts, and the account trie's round follows.
+- **Failure.** A round sent is collected exactly once (session
+  `V2rRound { -> V2rSent by v2r_send; V2rSent -> by v2r_collect; }`). A
+  worker that does not answer (a corrupt page under failstop exits 94) is
+  lost: the parent runs its share and meets the same page; the workers
+  restart next round. A worker in soft mode reports v2_bad in its answer.
+  A process forked from the one that started the workers (a speculative
+  build) roots in-line over private copies of the regions; v2_close stops
+  the workers (they hold the datadir's fd and flock). Over simdisk the
+  workers are forked for each round (`v2r_config(R, 1)`), since one forked
+  earlier would not see the device's new image.
+- **Tests** (tests/store/v2_root.sh, `GROUP=store`): store/drivers/v2_dst.tl
+  at R = 1..8 over simdisk (modes d, c, x; buckets 0/4/2; preimages on and
+  off; a 3-leaf chunk at even R, so most jobs take v2_build's path), over a
+  real file with workers forked once across commits and reopens, every
+  staged root against store/mpt_mem.tl and every committed root against
+  oracle/'s tl-trie (alloy-trie); a lost worker on both; the serial
+  reference. store/drivers/v2_root_bench.tl times v2_root_pending per block
+  over a real datadir, read-only, and prints each block's root, which must
+  be the same at every R and on the reference.
+
+Not yet: root-ahead (the dirty keys streamed while the block executes),
+the summaries above the buckets in the workers, and a cache of hot
+buckets' leaves across blocks.
+
 ## 5. Durability
 
 - **An acknowledged finalized block is durable**, as in v1. Finalization

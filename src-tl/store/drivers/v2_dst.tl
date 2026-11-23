@@ -18,6 +18,14 @@
 //     v2_open or a read must report the damage (rc != 0, v2_bad) or the
 //     state must be exact.
 // Argument 6: a store/v2.tl canary (v2_canary), which must make it fail.
+// Arguments 7-11 (store/v2_root.tl, tests/store/v2_root.sh): root workers
+// (default 1), leaves per chunk (0: V2R_CH; a small one sends most jobs
+// to v2_build), 1 for v2.tl's serial roots, a datadir file (the driver
+// built over store/v2_file.tl, mode d: workers forked once and reading
+// the file across commits and reopens), and 1 to print each committed
+// block as oracle/ tl-trie's block lines (H/X/Z, then R and v2's root;
+// TIP-1108 commitments zero, which tl-trie's accounts lack). Argument
+// 12: worker 1 dies at that round (the parent must take its share).
 // The last line: "v2_dst mode=M seed= blocks= roots= reads= crashes=
 // detected= fail=", exit status 0 when fail=0.
 
@@ -47,18 +55,19 @@ var vd_codes: u64;              // up to 64 codes: len u64 | hash 32 | 256 bytes
 var vd_ncode: u64;
 var vd_ccodes: u64;
 var vd_cncode: u64;
-var vd_words: [u8; 128] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|";
+var vd_orc: u64;                // 1: print tl-trie block lines
+var vd_words: [u8; 160] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|";
 
 fn vd_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 128 && w < k fuel 128 {
+    while i < 160 && w < k fuel 160 {
         if vd_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 128 && vd_words[i] != '|' fuel 128 {
+    while i < 160 && vd_words[i] != '|' fuel 160 {
         put(vd_words[i]);
         i = i + 1;
     }
@@ -251,6 +260,9 @@ fn vd_put_acct(a: u64) -> u64 {
     } else {
         vd_rand32(m + 80, 32);
     }
+    if vd_orc == 1 {
+        vd_rand32(m + 80, 32);
+    }
     vd_ok(v2_put_account(vd_addr + 32 * a, load64(m + 8), m + 16, m + 48, m + 80) == 0, 1);
     return 0;
 }
@@ -402,6 +414,82 @@ fn vd_check_reads() -> u64 {
     return 0;
 }
 
+fn vd_hex(p: u64, n: u64) -> u64 {
+    put(' ');
+    let i = 0;
+    while i < n fuel 64 {
+        let b = load8(p + i);
+        let hi = b >> 4;
+        let lo = b & 15;
+        if hi < 10 {
+            put('0' + hi);
+        } else {
+            put('a' + hi - 10);
+        }
+        if lo < 10 {
+            put('0' + lo);
+        } else {
+            put('a' + lo - 10);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The block just committed as tl-trie block lines (the model against its
+// last committed copy), then R and v2's root, which tl-trie checks.
+fn vd_oracle() -> u64 {
+    let a = 0;
+    while a < VD_NA fuel VD_NA {
+        let m = vd_acc(a);
+        let c = vd_ca + a * VD_AE;
+        let hk = vd_haddr + 32 * a;
+        if load64(c) == 1 && load64(m) == 0 {
+            put('X');
+            vd_hex(hk, 32);
+            put(10);
+        }
+        if load64(m) == 1 {
+            if load64(c) == 0 || load64(c + 8) != load64(m + 8) || vd_eq(c + 16, m + 16, 64) == 0 {
+                put('H');
+                vd_hex(hk, 32);
+                let nb = vd_tmp + 6000;
+                store64(nb, 0);
+                let k = 0;
+                while k < 8 fuel 8 {
+                    store8(nb + k, (load64(m + 8) >> (56 - 8 * k)) & 255);
+                    k = k + 1;
+                }
+                vd_hex(nb, 8);
+                vd_hex(m + 16, 32);
+                vd_hex(m + 48, 32);
+                put(10);
+            }
+            let s = 0;
+            while s < VD_NS fuel VD_NS {
+                let v = vd_slot(a, s);
+                let cv = vd_cs + (a * VD_NS + s) * 32;
+                if load64(c) == 0 || vd_eq(v, cv, 32) == 0 {
+                    put('Z');
+                    vd_hex(hk, 32);
+                    vd_hex(vd_hraw + 32 * s, 32);
+                    vd_hex(v, 32);
+                    put(10);
+                }
+                s = s + 1;
+            }
+        }
+        a = a + 1;
+    }
+    let root = vd_tmp + 6100;
+    v2_root(root);
+    put('R');
+    vd_hex(root, 32);
+    put(10);
+    flush();
+    return 0;
+}
+
 fn vd_save() -> u64 {
     vd_cp(vd_ca, vd_ma, VD_NA * VD_AE);
     vd_cp(vd_cs, vd_ms, VD_NA * VD_NS * 32);
@@ -466,7 +554,21 @@ fn main() -> u64 {
     let bucket = vd_arg(4, 2);
     let pre = vd_arg(5, 1);
     v2_canary = vd_arg(6, 0);
-    vd_path[0] = 0;
+    let rw = vd_arg(7, 1);
+    v2r_use_ref(vd_arg(9, 0), vd_arg(8, 0));
+    vd_orc = vd_arg(11, 0);
+    v2r_test_kill(vd_arg(12, 0));
+    // last: vd_arg reads each argument through vd_path
+    let file = 0;
+    if argc() > 10 {
+        let pn = argv(10, vd_path, 0, 4000);
+        vd_path[pn] = 0;
+        file = 1;
+    } else {
+        vd_path[0] = 0;
+    }
+    // simdisk: workers forked for each round see its image; a file: once
+    v2r_config(rw, 1 - file);
     vd_rng = seed * 2654435761 + 12345;
     mm_init();
     v2_config(bucket);
@@ -574,6 +676,9 @@ fn main() -> u64 {
         } else {
             sd_crash_at = 0;
             vd_ok(rc == 0, 37);
+            if vd_orc == 1 {
+                vd_oracle();
+            }
             vd_save();
             if vd_below(4) == 0 {
                 let f1 = vd_fail;
@@ -613,6 +718,17 @@ fn main() -> u64 {
     } else {
         vd_ok(orc3 == 0, 40);
         vd_check_reads();
+    }
+    if rw > 1 {
+        vd_word(11);
+        put_num(v2r_stat(0));
+        vd_word(12);
+        put_num(v2r_stat(1));
+        vd_word(13);
+        put_num(v2r_stat(2));
+        vd_word(14);
+        put_num(v2r_stat(3));
+        put(10);
     }
     vd_word(0);
     put(mode);
