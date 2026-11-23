@@ -2652,43 +2652,31 @@ fn kv_open1() -> u64 {
     if best != 0 {
         kv_gen = best;
         let hgt = load64(kv_sbuf + 32);
-        if hgt > KV_MAXH {
-            exit(82);
-        }
+        if hgt > KV_MAXH { exit(82); }
         kv_height = hgt;
         kv_hw = load64(kv_sbuf + 104);
         let rpg = load64(kv_sbuf + 24);
         let rcs = load64(kv_sbuf + 80);
-        if rpg == 0 || rpg >= kv_hw {
-            return 2;
-        }
+        if rpg == 0 || rpg >= kv_hw { return 2; }
         if kv_lazy == 0 {
             kv_prescan();
-            if kv_scan2(rpg, kv_height, rcs, 0) != 0 || kv_live != load64(kv_sbuf + 40) {
-                return 2;
-            }
+            if kv_scan2(rpg, kv_height, rcs, 0) != 0 || kv_live != load64(kv_sbuf + 40) { return 2; }
         }
         kv_live = load64(kv_sbuf + 40);
-        if kv_load_fl() != 0 {
-            return 2;
-        }
+        if kv_load_fl() != 0 { return 2; }
         if kv_lazy == 0 {
             // Every page below the high-water mark is in the tree, the
             // free list or the list's own pages.
             i = 1;
             while i < kv_hw fuel KV_FUEL {
-                if load8(kv_used + i) == 0 {
-                    return 2;
-                }
+                if load8(kv_used + i) == 0 { return 2; }
                 i = i + 1;
             }
         }
         let rs = kv_salloc();
         let rp = kv_pg(rs);
         sd_read(kv_pgoff(rpg), rp, KV_PAGE);
-        if kv_chk_page(rp, rpg, rcs, kv_height) != 0 {
-            return 2;
-        }
+        if kv_chk_page(rp, rpg, rcs, kv_height) != 0 { return 2; }
         store64(kv_spg + rs * 8, rpg);
         store64(kv_scs + rs * 8, rcs);
         kv_root = rs;
@@ -2705,9 +2693,7 @@ fn kv_open1() -> u64 {
     let mok = 0;
     if kv_marker_ok() == 1 && kv_canary != 8 {
         let mg = load64(kv_mbuf + 8);
-        if mg > kv_gen || (mg == kv_gen && load64(kv_mbuf + 16) != kv_sbcs) {
-            return 3;
-        }
+        if mg > kv_gen || (mg == kv_gen && load64(kv_mbuf + 16) != kv_sbcs) { return 3; }
         if mg == kv_gen {
             mok = 1;
         }
@@ -2801,61 +2787,41 @@ fn kv_vfy1(s: u64, h: u64, lo: u64, hi: u64, isroot: u64) -> u64 {
     let p = kv_pg(s);
     let n = kv_n(p);
     let clean = load64(kv_sdirty + s * 8) == 0;
-    if clean && load64(kv_spg + s * 8) == 0 {
-        return 4;
-    }
+    if clean && load64(kv_spg + s * 8) == 0 { return 4; }
     let i = 0;
     if h == 1 {
-        if (load64(p) & 255) != 1 || (n == 0 && isroot == 0) {
-            return 3;
-        }
+        if (load64(p) & 255) != 1 || (n == 0 && isroot == 0) { return 3; }
         while i < n fuel KV_PAGE {
             let e = p + kv_dir(p, i);
             if lo != 0 {
-                if kv_cmp(e, lo) == 0 {
-                    return 1;
-                }
+                if kv_cmp(e, lo) == 0 { return 1; }
             }
             if hi != 0 {
-                if kv_cmp(e, hi) != 0 {
-                    return 1;
-                }
+                if kv_cmp(e, hi) != 0 { return 1; }
             }
             if i > 0 {
-                if kv_cmp(p + kv_dir(p, i - 1), e) != 0 {
-                    return 1;
-                }
+                if kv_cmp(p + kv_dir(p, i - 1), e) != 0 { return 1; }
             }
             i = i + 1;
         }
         kv_vcount = kv_vcount + n;
         return 0;
     }
-    if (load64(p) & 255) != 2 || n == 0 || n > KV_IMAX || (isroot == 1 && n < 2) {
-        return 3;
-    }
+    if (load64(p) & 255) != 2 || n == 0 || n > KV_IMAX || (isroot == 1 && n < 2) { return 3; }
     while i < n fuel 128 {
         let w = kv_child(p, i);
         if (w & KV_RES) != 0 {
-            if clean && load64(kv_sdirty + (w ^ KV_RES) * 8) != 0 {
-                return 4;
-            }
-            if load64(kv_spar + (w ^ KV_RES) * 8) != s {
-                return 4;
-            }
+            if clean && load64(kv_sdirty + (w ^ KV_RES) * 8) != 0 { return 4; }
+            if load64(kv_spar + (w ^ KV_RES) * 8) != s { return 4; }
         }
         let clo = lo;
         if i > 0 {
             clo = kv_ikey(p, i);
             if lo != 0 {
-                if kv_cmp(clo, lo) == 0 {
-                    return 1;
-                }
+                if kv_cmp(clo, lo) == 0 { return 1; }
             }
             if i > 1 {
-                if kv_cmp(kv_ikey(p, i - 1), clo) != 0 {
-                    return 1;
-                }
+                if kv_cmp(kv_ikey(p, i - 1), clo) != 0 { return 1; }
             }
         }
         let chi = hi;
@@ -2864,9 +2830,7 @@ fn kv_vfy1(s: u64, h: u64, lo: u64, hi: u64, isroot: u64) -> u64 {
         }
         kv_epoch = kv_epoch + 1;
         let r = kv_vfy(kv_cslot(s, i, h - 1), h - 1, clo, chi, 0);
-        if r != 0 {
-            return r;
-        }
+        if r != 0 { return r; }
         i = i + 1;
     }
     return 0;
@@ -2877,12 +2841,8 @@ fn kv_vfy1(s: u64, h: u64, lo: u64, hi: u64, isroot: u64) -> u64 {
 fn kv_verify() -> u64 {
     kv_vcount = 0;
     let r = kv_vfy(kv_root, kv_height, 0, 0, 1);
-    if r != 0 {
-        return r;
-    }
-    if kv_vcount != kv_live {
-        return 2;
-    }
+    if r != 0 { return r; }
+    if kv_vcount != kv_live { return 2; }
     let dn = 0;
     let si = 0;
     while si < kv_pool_n fuel KV_FUEL {
@@ -2891,9 +2851,7 @@ fn kv_verify() -> u64 {
         }
         si = si + 1;
     }
-    if dn != kv_ndirty {
-        return 4;
-    }
+    if dn != kv_ndirty { return 4; }
     sd_zero(kv_ient, 64);
     let cnt = 0;
     let t = 0;
@@ -2903,9 +2861,7 @@ fn kv_verify() -> u64 {
         while ok == 1 fuel KV_FUEL {
             let e = kv_cur_ent();
             if have != 0 {
-                if kv_cmp(kv_vprev, e) != 0 {
-                    return 5;
-                }
+                if kv_cmp(kv_vprev, e) != 0 { return 5; }
             }
             kv_ekey(kv_vprev, e);
             have = 1;
@@ -2914,9 +2870,7 @@ fn kv_verify() -> u64 {
         }
         t = t + 1;
     }
-    if cnt != kv_live {
-        return 5;
-    }
+    if cnt != kv_live { return 5; }
     return 0;
 }
 // ---- bulk build (eng.tl's sort-based import) ---------------------------
@@ -2963,9 +2917,7 @@ fn kv_ld(a: u64, t: u64) -> u64 {
 }
 
 fn kv_bulk_begin() -> u64 {
-    if kv_batch_len != 0 {
-        exit(74);
-    }
+    if kv_batch_len != 0 { exit(74); }
     if kv_bk == 0 {
         kv_bk = arena_alloc(KV_BT * (KV_MAXH + 1) * KV_PAGE);
         kv_bk_last = arena_alloc(KV_BT * KV_KS);
