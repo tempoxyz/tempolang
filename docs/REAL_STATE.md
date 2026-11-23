@@ -659,3 +659,155 @@ Next (ranked by these runs):
   the rate more than the commit.
 - The checkpoint's page writes (41 ms a big block, ~17,000 pages), and
   the build's root (~80 ms a block).
+
+## Ceiling: the in-memory node on the same load, and where Rust tempo's CPU goes (2026-11-23)
+
+How much of the gap to Rust tempo is the disk store, and how much the
+validator loop, intake and load path every tempolang node shares? The
+STATE_FILES=full validator (the in-memory node of the harness builds,
+docs/PERF.md's ~31.6k landed tx/s) run on the same load as the disk node.
+Thread: https://pyramid.tehq.net/threads/181ecf07-b6a2-4148-b015-7c8011a9efd8
+
+- **It does not fit bloat10gf under the cap.** With a v0 datadir (the dump
+  linked, `F <dump>` in the node input: the whole state loaded into the
+  node's tables at start) the node was OOM-killed at MEM_CAP=24G while
+  loading: RSS 25.4 GB after 9.0 of the dump's 11.1 GB (~2.8 bytes of RSS
+  per dump byte, so at least ~31 GB for all of it); dev-georgios has ~32
+  GB free beside its other jobs, so no larger cap was safe. The largest
+  dataset run is therefore `bloat1gf`: `SIZE_MIB=1024
+  BLOAT_BALANCE=16777215 sh scripts/storage/setup.sh bloat1gf` (22.8M
+  slots, a 1.46 GB dump, the same funding as bloat10gf), imported by Rust
+  tempo, the disk node (v1) and as a v0 datadir.
+- **TL_PAR does not enter.** On a lone validator neither node runs blocks
+  on TL_PAR workers (`par blocks/rep/run 0/0/0` in both: the validator's
+  default workers verify peers' blocks, and builds stay sequential,
+  TL_PAR_BUILD 0), so the disk node "at the in-memory node's TL_PAR
+  settings" is the disk node as measured. What the in-memory node has
+  that the disk node turns off is TL_SPLITVAL (admission in its own
+  mempool process; off over a disk store, whose forked view goes stale)
+  and in-memory state and tries.
+
+Measured (dev-georgios, bloat1gf, CPUS=0-7, MEM_CAP=24G, COLD=1, 1,000
+senders per phase; main 0e85fb91; N=3 per arm, interleaved, order rotated
+per round (session s61); medians [min-max]; load averages at start: Rust
+12.7, 8.0, 8.5; in-memory 3.3, 12.5, 13.7; disk 7.5, 23.6, 13.6):
+
+| Metric | Rust tempo | tempolang in memory (STATE_FILES=full) | tempolang disk (STATE_FILES=disk) |
+|---|---|---|---|
+| **Load, cold: tx/s** | **30,678 [29,587-31,276]** | **16,927 [13,788-19,328]** | **1,659 [1,334-1,665]** |
+| Load, warm: tx/s | 30,514 [30,503-30,560] | not measured (below) | 1,985 [1,702-1,995] |
+| Cold block p50 / p99 | 315 / 1,046 ms | 380 / 574 ms | 437 / 1,153 ms |
+| Node CPU, both phases | 1,229 s | 267 s (warm phase hung) | 109 s |
+| Transactions per block, cold (mean) | ~11,200 | ~6,450 | ~760 (37% of blocks under 100, both phases) |
+| Build per transaction (P lines: execution + roots + seal) | - | 36 us (root 9) | 147 us (root 89) |
+
+- **The disk store is 10x, the shared path 1.8x.** On the same 1 GiB state
+  and the same loop the in-memory node includes 10.2x the disk node's
+  cold rate, and Rust tempo 1.8x the in-memory node's. The disk node is
+  as slow at 1 GiB as at 10 GiB (1,659 here, 1,532 on bloat10gf): the
+  state's size is not what limits it.
+- The in-memory node is cap-bound: its blocks hold what the 300 ms build
+  deadline fits (selection cap c = transactions t), ~6,800 at 36 us each.
+  It is sensitive to the host's load (13,788 at load 13.7, 19,328 at 3.3).
+  After the cold phase its RPC stopped answering (blocks empty, txgen's
+  sender waiting on its requests) with the cgroup's OOM flag set: the
+  validator's tables, the mempool process's copy and the RPC's block ring
+  pass 24 GB in the warm phase, so warm is not a number here.
+- **The disk node's validator thread is saturated**, not idle. A
+  main-thread profile on bloat10gf (perf, 60 s of the cold phase, host
+  load 15-28 at the time; the thread on CPU 95% of the window): the build 46% (state root 31: the
+  trie walk td_region 22.5, of it kv lookups of trie nodes 10.4 and kv
+  seeks 6.4; execution 11.5), finalization 26% (kv_commit 16.7: applying
+  the batch 7.3, checkpoint pages 5.7; the second root of a block built
+  before its parent finalized 5.5), RPC admission 15% (pl_exec of every
+  arriving transaction 11.2, of it the expiring-nonce slot reads ~5),
+  the rest 13%. That is ~640 us of the thread per included transfer: the
+  node's 93-109 s of CPU is one saturated thread plus mostly idle
+  workers. Its near-empty blocks after big ones follow from that thread
+  having had no time to admit, not from the selection stopping at a job
+  still with a recovery worker (17-27 such stops in a whole run of ~460
+  blocks).
+- **Front workers, single runs**: TL_RPCW=16 (rfr_start's cap) cold
+  1,567, warm 1,985, as main; 48 workers (the cap raised to RWP_MAX)
+  1,776 / 2,131, above every main run of the day (1,320-1,541 cold). One
+  run each: a lead, not a claim (Next below).
+
+Where Rust tempo's CPU goes (bloat10gf, one run, cold 28,172 / warm
+28,390 tx/s; per-thread CPU from /proc/<pid>/task over both phases, 366
+s, 1,193 s of CPU, 3.3 cores on average; thread names with digits
+folded):
+
+| Threads | CPU s | Share | What |
+|---|---|---|---|
+| tokio-rt (20) | 419 | 35.1% | the async runtime: the RPC and the transaction pool's validation |
+| rayon (8) | 193 | 16.2% | the parallel work pool |
+| prewarm (8) | 116 | 9.7% | the block's transactions executed ahead to load their state |
+| storage (16) + proof-strg (32) + proof-acct (32) | 186 | 15.6% | the state root's storage and account proof workers |
+| payload-builder | 59 | 5.0% | building the block (sequential execution) |
+| persistence | 54 | 4.5% | writing finalized blocks to the database, off the block path |
+| mdbx-rs-txn-mgr, builder-roots, sparse-trie, state-ovly (4), txpool maintenance, engine, trie-hashing | 113 | 9.5% | the rest of the block path |
+
+- Rust's serial chain (payload builder, engine, sparse trie, builder
+  roots: ~105 s) is a tenth of its CPU. Intake runs on 20 threads, state
+  is loaded by 8 prewarm threads while the block executes, the storage
+  roots run on ~80 proof and storage workers, and persistence has its
+  own thread: what tempolang's disk node does on one thread, in order.
+
+### A write-through cache of trie nodes: no cold win (not landed)
+
+The root's kv lookups of trie nodes (10.4% of the thread above) read the
+same upper nodes of the same tries every block. A direct-mapped cache in
+front of tdb_get for tables 3 and 4 (eng_layers.tl, checked code: an entry
+holds what kv holds for its key; the trie-node puts and deletes eng_commit0
+stages land in it as staged under the batch's tag and count once the kv
+commit is in, fills wait while a batch is staged, and every open, close,
+reopen, layer commit and import empties it; on in state_disk.tl only). An
+invalidate-only first version gained nothing (a commit rewrites every node
+on a changed path, so invalidation emptied exactly what the next root
+reads); written through, 54% of lookups hit with 65,536 entries and 73.5%
+with 262,144 (instrumented single runs). eng_dst passes with the cache on
+odd seeds and catches its canary (a staged write that leaves the entry as
+it was); the node's gates passed (1,100/0, state_disk, trie_db_dst,
+kv_file).
+
+Measured (dev-georgios, bloat10gf, same method as above; T = main
+0e85fb91, C = the cache; medians [min-max]):
+
+| Session | Arm | Cold tx/s | Warm tx/s | Cold / warm p99 |
+|---|---|---|---|---|
+| s64 (65,536 entries, N=5; load 4.3-14.7) | T | 1,417 [1,320-1,531] | 1,809 [1,754-1,870] | - |
+| | C | 1,468 [1,445-1,481] | 1,802 [1,772-1,838] | - |
+| s65 (262,144 entries, N=6; load 2.9-9.7) | T | 1,480 [1,446-1,541] | 1,786 [1,749-1,841] | 1,187 / 1,130 ms |
+| | C | 1,491 [1,396-1,533] | 1,851 [1,747-1,906] | 1,137 / 1,111 ms |
+
+- Paired by round: s64 cold +45 [-40, 129]; s65 cold -1 [-56, 54], warm
+  +54 [-4, 113]. No cold claim, so it is not landed (the patch is kept
+  with the climb's notes on dev-georgios, ~/rsb/climb/l6-ncache.patch).
+- Why cold does not move: in the cold phase the thread's page reads are
+  first touches (sd_pread 9.8% of the thread cold, 3.2% warm), which a
+  cache of committed nodes cannot save; warm, where the nodes repeat, is
+  where it gains.
+
+Next (ranked by the profiles above):
+
+- **Preimages under their account.** Every new slot (two expiring-nonce
+  entries per transfer) puts keccak(slot) -> slot into Preimages, keyed by
+  the slot's hash alone: a random leaf of ~170M entries per put, read on
+  the commit's path (lead 5's prefetch only overlaps it). Rust tempo's
+  slots sit under their account (0.47 KB read per cold transaction against
+  18.5). Keying table 7 like table 2 (keccak(address) | keccak(slot)), or
+  the raw slot beside the value in table 2, makes those puts land on the
+  account's few hot pages; a datadir format change and a re-import.
+- **Intake past 16 front workers.** rfr_start caps TL_RPCW at 16; with the
+  cap at RWP_MAX and 48 workers one run did cold 1,776 / warm 2,131 (16
+  workers: 1,567 / 1,985). rpc_workers.tl is shared with the in-memory
+  node, so it needs a box A/B (bench-box/ab.sh); the member's box quota
+  was full today.
+- The root over the disk store (31%): a trie kept in memory across blocks,
+  of which the cache above is the first piece, or storage roots in
+  parallel workers; admission off the validator thread (15%: the split
+  mempool over the store, through eng's block layers so a forked view is
+  not stale); the commit's apply and checkpoint off the block path (17%);
+  one root per block (5.5%).
+- The in-memory node's warm phase at 24 GB (above): its RPC stops answering
+  once the process tree passes the cap.
