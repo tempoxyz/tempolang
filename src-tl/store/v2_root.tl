@@ -8,8 +8,10 @@
 // a trie with D = 0, a new owner, a wiped one; its root and leaf count).
 // A job carries everything its rebuild reads besides the pages: the
 // staged leaves of its key range (store/v2.tl's v2_slots_lr and
-// v2_accts_lr, copied) and the ids and checksums of the pages that hold
-// its stored leaves, looked up in the page index here. Whoever runs it
+// v2_accts_lr, copied) over the delta layers' leaves of that range
+// (store/v2_delta.tl, finalized blocks not merged yet: v2r_overlay), and
+// the ids and checksums of the pages that hold its stored leaves, looked
+// up in the page index here (none when a layer wiped the owner). Whoever runs it
 // reads those pages (checked against the checksums), merges, and builds
 // the subtrie from the leaves: a chunk of jobs at a time, every leaf node
 // of the chunk hashed in one keccak256_many call, then the branches level
@@ -636,6 +638,82 @@ fn v2r_take(j: u64, n: u64) -> u64 {
     return 0;
 }
 
+// With delta layers (store/v2_delta.tl), job j's staged leaves become
+// staged over the layers' leaves of its key range (newer wins a key; a
+// delete stays a delete, so it still removes the page leaf below it), the
+// same leaves v2_read_leaves gives the serial path. 1 when a layer wiped
+// the owner: the pages hold none of its leaves, and the job gets no page
+// refs. Arrays 0, 1 and 2 are scratch.
+@span(owner, 32) fn v2r_overlay(j: u64, x: u64, owner: u64, lo8: u64, hi8: u64) -> u64 {
+    if v2l_on() == 0 {
+        return 0;
+    }
+    let nl = v2l_leaves(x, owner, lo8, hi8);
+    let wipe = v2l_wipe;
+    if nl == 0 {
+        return wipe;
+    }
+    let e = v2r_jp(j);
+    let lf = pf_r64(e, V2R_JE, 32);
+    let ln = pf_r64(e, V2R_JE, 40);
+    if lf > v2r_nl || ln > v2r_nl - lf || ln > V2_LRCAP {
+        return v2r_halt(V2R_HALT + 2);
+    }
+    // the staged leaves (newer) to array 1
+    let q = 0;
+    while q < ln && q < V2_LRCAP fuel V2_LRCAP {
+        rlp_copy_from(v2_lrp(1, q), V2_LR, 0, v2r_lp(wadd(lf, q)), V2_LR, 0, V2_LR);
+        q = q + 1;
+    }
+    // staged (array 1) over the layers (array 2) into array 0
+    let i = 0;
+    let k = 0;
+    let m = 0;
+    let it = 0;
+    while (i < ln || k < nl) && it < 8388608 fuel 8388608 {
+        it = it + 1;
+        let c = 0;
+        if k >= nl {
+            c = 0;
+        } else if i >= ln {
+            c = 2;
+        } else {
+            c = pf_cmp(v2_lrp(1, i), v2_lrp(2, k));
+        }
+        if m >= V2_LRCAP {
+            return v2r_halt(V2_HALT + 11);
+        }
+        if c == 2 {
+            rlp_copy_from(v2_lrp(0, m), V2_LR, 0, v2_lrp(2, k), V2_LR, 0, V2_LR);
+            k = wadd(k, 1);
+        } else {
+            rlp_copy_from(v2_lrp(0, m), V2_LR, 0, v2_lrp(1, i), V2_LR, 0, V2_LR);
+            i = wadd(i, 1);
+            if c == 1 {
+                k = wadd(k, 1);
+            }
+        }
+        m = wadd(m, 1);
+    }
+    // the job's leaves rewritten (they are the last ones taken)
+    if wadd(lf, ln) != v2r_nl {
+        return v2r_halt(V2R_HALT + 2);
+    }
+    v2r_nl = lf;
+    pf_w64(e, V2R_JE, 40, 0);
+    let q2 = 0;
+    while q2 < m && q2 < V2_LRCAP fuel V2_LRCAP {
+        if v2r_nl >= V2R_JCAP {
+            return v2r_halt(V2R_HALT + 2);
+        }
+        rlp_copy_from(v2r_lp(v2r_nl), V2_LR, 0, v2_lrp(0, q2), V2_LR, 0, V2_LR);
+        v2r_nl = v2r_nl + 1;
+        q2 = q2 + 1;
+    }
+    pf_w64(e, V2R_JE, 40, m);
+    return wipe;
+}
+
 // Jobs of trie t (D >= 1; kind 0 an owner's slots, 1 the accounts) for the
 // sorted staged items [i, j): one per bucket a run of them falls in, as
 // v2_trie_update rebuilds them.
@@ -668,7 +746,9 @@ fn v2r_take(j: u64, n: u64) -> u64 {
             nc = v2_accts_lr(s, e);
         }
         v2r_take(jb, nc);
-        v2r_refs(jb, x, owner, v2_lo8(b, d), v2_hi8(b, d));
+        if v2r_overlay(jb, x, owner, v2_lo8(b, d), v2_hi8(b, d)) == 0 {
+            v2r_refs(jb, x, owner, v2_lo8(b, d), v2_hi8(b, d));
+        }
         s = e;
     }
     return 0;
@@ -715,7 +795,8 @@ fn v2r_plan_storage() -> u64 {
         } else {
             let jw = v2r_job(1, V2X_FS, 0, 0, owner, wiped);
             v2r_take(jw, v2_slots_lr(i, j, wiped));
-            if wiped == 0 {
+            // a staged wipe hides the layers too
+            if wiped == 0 && v2r_overlay(jw, V2X_FS, owner, 0, 18446744073709551615) == 0 {
                 v2r_refs(jw, V2X_FS, owner, 0, 18446744073709551615);
             }
         }
@@ -1916,7 +1997,9 @@ fn v2r_fix_all(acct: u64) -> u64 {
     } else {
         let jw = v2r_job(1, V2X_FA, 0, 0, zero, 0);
         v2r_take(jw, v2_accts_lr(0, v2_nsa));
-        v2r_refs(jw, V2X_FA, zero, 0, 18446744073709551615);
+        if v2r_overlay(jw, V2X_FA, zero, 0, 18446744073709551615) == 0 {
+            v2r_refs(jw, V2X_FA, zero, 0, 18446744073709551615);
+        }
         v2r_round();
         let o2 = v2r_op(jw);
         v2_acct_n = pf_r64(o2, V2R_OE, 8);

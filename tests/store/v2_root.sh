@@ -6,7 +6,9 @@
 #    for each round): modes d (random blocks with deletions, wipes,
 #    re-creations and promotions; every staged root against
 #    store/mpt_mem.tl's root of the model from scratch), c (power loss) and
-#    x (bit rot, misdirected writes), at R = 1..8, buckets 0/4/2, slot
+#    x (bit rot, misdirected writes), and D, C, X (the same over M2's
+#    path: finalized blocks in delta layers until a merge, which the jobs
+#    carry over their pages), at R = 1..8, buckets 0/4/2, slot
 #    preimages on and off, and a chunk of 3 leaves at even R (most jobs
 #    then go to v2.tl's v2_build: the scalar path inside the same round);
 #  - a real file (v2_dst over store/v2_file.tl, workers forked once and
@@ -14,6 +16,7 @@
 #    every staged root against mpt_mem, every committed root against
 #    oracle/'s tl-trie (alloy-trie, the root Rust tempo computes) when it
 #    is built or cargo builds it offline (ORACLE=off skips it);
+#  - M2 on a real file (mode K, 4 persistent workers), then its reopen;
 #  - a lost worker (worker 1 exits instead of answering): the parent runs
 #    its share, roots still exact;
 #  - v2.tl's serial roots (v2r_use_ref) on the same seeds, the reference.
@@ -61,7 +64,7 @@ while [ $r -le 8 ]; do
         p=$(( (r + s) % 2 ))
         cap=0
         [ $((r % 2)) -eq 0 ] && cap=3
-        for m in d c x; do
+        for m in d c x D C X; do
             seed=$((r * 100 + s))
             out=$("$T/sim" $m $seed $BLOCKS $b $p 0 $r $cap 2>&1); rc=$?
             check "sim $m seed $seed bucket $b pre $p R $r cap $cap" "$out" $rc
@@ -94,6 +97,18 @@ check "lost worker (file)" "$out2" $rc2
 for o in "$out" "$out2"; do
     case "$(echo "$o" | grep '^v2_root ')" in
         *" lost=0 "*|"") echo "v2_root FAIL: no worker was lost: $(echo "$o" | grep '^v2_root ')"; fail=1 ;;
+    esac
+done
+# the M2 path on a real file (mode K: finalized blocks in delta layers
+# until a merge, the jobs carry the layers' leaves) with 4 persistent
+# workers: a first run, then a reopen (WAL replay) that finishes
+rm -rf "$T/k"; mkdir -p "$T/k"
+for n in 40 120; do
+    out=$("$T/file" K 5 $n 2 1 "$T/k/state.v2" 4 2>&1); rc=$?
+    runs=$((runs + 1))
+    case "$(echo "$out" | tail -n 1)" in
+        done) [ $rc -eq 0 ] || { echo "v2_root FAIL K $n rc=$rc"; fail=1; } ;;
+        *) echo "v2_root FAIL K $n rc=$rc: $(echo "$out" | grep -v '^ack' | head -3)"; fail=1 ;;
     esac
 done
 # the serial reference

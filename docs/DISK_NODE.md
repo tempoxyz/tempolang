@@ -250,6 +250,12 @@ v2_root_pending (store/v2.tl) prepares the staged accounts, then calls
 loops (v2_trie_update, v2_owner_root) stay as the reference
 (`v2r_use_ref(1)`; tests/store/v2_root.sh runs it beside the new path).
 
+- **Delta layers (M2).** While finalized blocks wait in layers
+  (store/v2_delta.tl), the parent merges each job's staged leaves over the
+  layers' leaves of its key range (`v2r_overlay` over `v2l_leaves`; a
+  delete stays a delete, so it removes the page leaf under it), and a job
+  whose owner a layer wiped gets no page refs: the same leaves
+  v2_read_leaves gives the serial path.
 - **Jobs.** A root is a list of jobs: one per dirty bucket of a trie with
   D >= 1 (its summary), and one per owner rebuilt whole (D = 0, new, wiped:
   its root and leaf count), then the same for the account trie. A job is
@@ -566,10 +572,9 @@ v2_wal_file.tl and v2_wal_sim.tl), for the M3-M6 builders:
   on the block path), the fdatasync is inline (not on the syncer), reader
   epochs and shared-memory layers wait for forked readers, and a block built
   before its parent finalized still roots twice (§4.1). The root workers
-  (store/v2_root.tl, M3) read pages alone, so while layers wait
-  v2_root_pending takes the serial path (the merge's root, with the overlay
-  off, still uses the workers); jobs that carry the layers' leaves for
-  their key range are the seam between the two.
+  (store/v2_root.tl, M3) read pages, and each job carries the layers'
+  leaves for its key range (§4.2), so v2_root_pending uses them with or
+  without layers.
 
 Tests: tests/store/v2_dst.sh modes D, C, X (the M2 path: random blocks,
 power loss at a random op of a third of the finalizes, bit rot and

@@ -2579,9 +2579,8 @@ var v2_bkt_p: u64;
     }
     // store/v2_root.tl: every storage root, then the account trie, in
     // batches over the root workers; below, the serial reference
-    // the root workers read pages alone: while delta layers wait
-    // (store/v2_delta.tl), the serial path reads through them
-    if v2r_on() == 1 && v2l_on() == 0 {
+    // (the jobs carry the delta layers' leaves over their pages: v2r_overlay)
+    if v2r_on() == 1 {
         let rc = v2r_roots(out);
         if rc != 0 {
             return rc;
