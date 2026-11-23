@@ -58,6 +58,10 @@ var st_pmode: u64;    // 1: the root comes from st_persist_root
 // asks st_back (ST_BK_*) for the record, writes and new code are reported
 // to it. 0 (memory mode, state_kv.tl): st_back is never called.
 var st_fetch: u64;
+// Forked readers of a persisted store (node/state_disk.tl): 0 none, 1 the
+// store serves them, 3 in the split mempool process forked over it
+// (node/spv.tl), which reads it as one.
+var st_fork_rd: u64;
 const ST_BK_ACCT = 1;     // (addr20, cell): the account's record, created from the store
 const ST_BK_SLOT = 2;     // (a, e): fill new slot record e from the store
 const ST_BK_LOADALL = 3;  // (a, wipe): every stored slot of a into the tables

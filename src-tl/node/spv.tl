@@ -75,10 +75,9 @@ fn spv_nap(us: u64) -> u64 {
 // node_start, before the recovery workers start: 1 when the mempool
 // process runs.
 fn spv_start() -> u64 {
-    if vr_on == 0 || st_fetch == 1 || vgl_imp_env(bufaddr(spv_k), 12, spv_dflt) != 1 {
-        return 0;
-    }
-    if spv_role != 0 {
+    // over a disk store: with TL_SPLITVAL=1, when the store serves forked
+    // readers (st_fork_rd 1, node/state_disk.tl)
+    if vr_on == 0 || spv_role != 0 || st_fetch > st_fork_rd || vgl_imp_env(bufaddr(spv_k), 12, wmul(spv_dflt, wsub(1, st_fetch))) != 1 {
         return 0;
     }
     spv_ctl = nd_shm(4096);
@@ -389,6 +388,7 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
 
 fn spv_child() -> u64 {
     spv_role = 2;
+    st_fork_rd = wmul(st_fork_rd, 3);   // a reader of the disk store (node/state_disk.tl sdk_reader)
     imp_pdeath(spv_ppid);
     store64(spv_ctlp() + SPV_C_PID, nd_getpid());
     ovl_mirror(0, 0, 0, 0, 0);
