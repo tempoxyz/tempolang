@@ -2728,6 +2728,16 @@ fn eng_bk_drain(id: u64, x: u64) -> u64 {
     return 0;
 }
 
+// store/datadir_import.tl's hook: 0, this engine takes the dump pair by
+// pair (eng_bulk_slot); datadir v2's store/v2_eng.tl imports it itself.
+@total fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
+    return 0;
+}
+
+@total fn eng_bulk_entries() -> u64 {
+    return 0;
+}
+
 @span(meta, mlen, root_out, 32) fn eng_bulk_finish(meta: u64, mlen: u64, root_out: u64) -> u64 {
     if eng_bulk_ok() != 0 {
         return 12;

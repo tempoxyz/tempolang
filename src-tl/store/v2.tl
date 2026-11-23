@@ -1598,18 +1598,20 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
 
 // --- iteration ----------------------------------------------------------------
 
+// The iterators decode into separate halves of v2_itb, so a slot
+// iteration inside an account iteration (dump-lines) keeps both.
 @span(return, 96) fn v2_itr(i: u64) -> u64 {
-    if v2_itb == 0 || i >= 10922 {
+    if v2_itb == 0 || i >= 5461 {
         exit(V2_HALT);
     }
     return mpt_sl(v2_itb, 1048576, i * 96, 96);
 }
 
 @span(return, PF_AR) fn v2_ita(i: u64) -> u64 {
-    if v2_itb == 0 || i >= 5041 {
+    if v2_itb == 0 || i >= 2520 {
         exit(V2_HALT);
     }
-    return mpt_sl(v2_itb, 1048576, i * PF_AR, PF_AR);
+    return mpt_sl(v2_itb, 1048576, 524288 + i * PF_AR, PF_AR);
 }
 
 @span(addr, 20) fn v2_slots_iter(addr: u64) -> u64 {
@@ -1660,7 +1662,7 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
         if v2_itb == 0 {
             exit(V2_HALT);
         }
-        let d = pf_fs_decode_r(pg, 4096, v2_itb, 1048576, 96);
+        let d = pf_fs_decode_r(pg, 4096, mpt_sl(v2_itb, 1048576, 0, 524288), 524288, 96);
         if d == PF_BAD {
             v2_corrupt(2);
             v2_it_on = 0;
@@ -1711,7 +1713,7 @@ fn v2_accounts_iter() -> u64 {
         if v2_itb == 0 {
             exit(V2_HALT);
         }
-        let d = pf_fa_decode(pg, 4096, v2_itb, 1048576);
+        let d = pf_fa_decode(pg, 4096, mpt_sl(v2_itb, 1048576, 524288, 524288), 524288);
         if d == PF_BAD {
             v2_corrupt(2);
             v2_ai_on = 0;
@@ -2392,6 +2394,65 @@ fn v2_sk8(kind: u64, s: u64) -> u64 {
 
 var v2_acct_n: u64;               // the account trie's leaves (D = 0)
 
+// The bulk table (store/v2_import.tl): owners whose slots an import wrote
+// as pages, with their storage roots, sorted by haddr (entries haddr 32 |
+// root 32 | leaves u64 | 0 u64). v2_root_pending takes a new account's
+// storage root from it when the batch stages no slot for it; the commit
+// empties it.
+const V2_BKCAP = 1048576;
+const V2_BKE = 80;
+const V2_BKB = 83886080;
+var v2_bkt_p: u64;
+@range(1048577) var v2_nbkt: u64;
+
+@span(return, V2_BKE) fn v2_bktp(i: u64) -> u64 {
+    if v2_bkt_p == 0 || i >= V2_BKCAP {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2_bkt_p, V2_BKB, i * V2_BKE, V2_BKE);
+}
+
+// Owner hk's storage root (and leaf count n) into the bulk table, in haddr
+// order: 0, or 9 when it is full or out of order.
+@span(hk, 32, root, 32) fn v2_bulk_add(hk: u64, root: u64, n: u64) -> u64 {
+    if v2_bkt_p == 0 {
+        v2_bkt_p = mpt_block(V2_BKB, 1);
+    }
+    if v2_nbkt >= V2_BKCAP {
+        return 9;
+    }
+    if v2_nbkt > 0 && pf_cmp(v2_bktp(v2_nbkt - 1), hk) != 0 {
+        return 9;
+    }
+    let e = v2_bktp(v2_nbkt);
+    v2_cp32(e, hk);
+    v2_cp32(mpt_sl(e, V2_BKE, 32, 32), root);
+    pf_w64(e, V2_BKE, 64, n);
+    v2_nbkt = v2_nbkt + 1;
+    return 0;
+}
+
+// The bulk table's entry of owner hk, or V2_NONE.
+@span(hk, 32) fn v2_bulk_find(hk: u64) -> u64 {
+    let lo = 0;
+    let hi = v2_nbkt;
+    let it = 0;
+    while lo < hi && it < 64 fuel 64 {
+        it = it + 1;
+        let mid = wadd(lo, wsub(hi, lo) / 2);
+        let c = pf_cmp(v2_bktp(mid), hk);
+        if c == 1 {
+            return mid;
+        }
+        if c == 0 {
+            lo = wadd(mid, 1);
+        } else {
+            hi = mid;
+        }
+    }
+    return V2_NONE;
+}
+
 // The state root with the staged writes, to out: 0, 8 (slots for an
 // account that does not exist after the batch) or 12.
 @span(out, 32) fn v2_root_pending(out: u64) -> u64 {
@@ -2428,6 +2489,12 @@ var v2_acct_n: u64;               // the account trie's leaves (D = 0)
             }
         } else {
             v2_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
+            if st == 0 && (op & V2_OP_WIPE) == 0 && v2_nbkt > 0 {
+                let bi = v2_bulk_find(hk);
+                if bi != V2_NONE {
+                    v2_cp32(mpt_sl(a, V2_SAE, 176, 32), mpt_sl(v2_bktp(bi), V2_BKE, 32, 32));
+                }
+            }
         }
         let ex = 0;
         if (op & V2_OP_PUT) != 0 || ((op & V2_OP_WIPE) == 0 && st == 1) {
@@ -2960,6 +3027,64 @@ fn v2_acct_trie_rebuild(d: u64) -> u64 {
     return v2_trie_fill(0);
 }
 
+// Summary s as a TT page stores it (V2_TE bytes at te): the key of a LEAF,
+// else the hash | kind u8 | lcp u8 | 0 u16 | cnt u32.
+@span(s, V2_SE, te, V2_TE) fn v2_tt_enc(s: u64, te: u64) -> u64 {
+    if v2_s_kind(s) == V2_LEAF {
+        rlp_copy_from(te, V2_TE, 0, s, V2_SE, 32, 32);
+    } else {
+        rlp_copy_from(te, V2_TE, 0, s, V2_SE, 0, 32);
+    }
+    pf_w8(te, V2_TE, 32, v2_s_kind(s));
+    pf_w8(te, V2_TE, 33, v2_s_lcp(s));
+    pf_w16(te, V2_TE, 34, 0);
+    pf_w32(te, V2_TE, 36, v2_s_cnt(s));
+    return 0;
+}
+
+// Bucket b of trie t (depth d2) from its TT entry te: 0, or 2 (corrupt).
+// A LEAF's value and a NODE's key above an extension stay unknown until
+// v2_lazy reads the bucket's leaves.
+@span(te, V2_TE) fn v2_tt_dec(t: u64, d2: u64, b: u64, te: u64) -> u64 {
+    let s = v2_sp(t, d2, b);
+    pf_zero(s, V2_SE);
+    let kind = pf_r8(te, V2_TE, 32);
+    let lcp = pf_r8(te, V2_TE, 33);
+    if kind > 2 || (kind == V2_NODE && (lcp < d2 || lcp > 63)) {
+        v2_corrupt(2);
+        return 2;
+    }
+    store8(s + 64, kind);
+    store8(s + 65, lcp);
+    pf_w32(s, V2_SE, 68, pf_r32(te, V2_TE, 36));
+    if kind == V2_LEAF {
+        rlp_copy_from(s, V2_SE, 32, te, V2_TE, 0, 32);
+    } else {
+        rlp_copy_from(s, V2_SE, 0, te, V2_TE, 0, 32);
+    }
+    if kind == V2_NODE && lcp == d2 {
+        store8(s + 66, 1);
+    }
+    return 0;
+}
+
+// Every summary above trie t's buckets recomputed, deepest level first.
+fn v2_fix_up(t: u64) -> u64 {
+    let k = v2_tr_d(v2_trp(t));
+    let it6 = 0;
+    while k > 0 && it6 < 7 fuel 7 {
+        it6 = it6 + 1;
+        k = k - 1;
+        let m = v2_p16(k);
+        let i2 = 0;
+        while i2 < m && i2 < 16777216 fuel 16777216 {
+            v2_fix(t, k, i2);
+            i2 = i2 + 1;
+        }
+    }
+    return 0;
+}
+
 // Every dirty TT page of every live trie written (copy-on-write).
 fn v2_write_tt() -> u64 {
     let t = 0;
@@ -2978,16 +3103,7 @@ fn v2_write_tt() -> u64 {
                     let i = 0;
                     let b0 = j * V2_TPP;
                     while i < V2_TPP && b0 + i < nb fuel V2_TPP {
-                        let s = v2_sp(t, d, b0 + i);
-                        let o = PF_HDR + i * V2_TE;
-                        if v2_s_kind(s) == V2_LEAF {
-                            rlp_copy_from(pg, 4096, o, s, V2_SE, 32, 32);
-                        } else {
-                            rlp_copy_from(pg, 4096, o, s, V2_SE, 0, 32);
-                        }
-                        pf_w8(pg, 4096, o + 32, v2_s_kind(s));
-                        pf_w8(pg, 4096, o + 33, v2_s_lcp(s));
-                        pf_w32(pg, 4096, o + 36, v2_s_cnt(s));
+                        v2_tt_enc(v2_sp(t, d, b0 + i), mpt_sl(pg, 4096, PF_HDR + i * V2_TE, V2_TE));
                         i = i + 1;
                     }
                     pf_w16(pg, 4096, 2, i);
@@ -3325,6 +3441,7 @@ fn v2_commit(block: u64) -> u64 {
     v2_blk = block;
     v2_cp32(bufaddr(v2_root_c), bufaddr(v2_pend_root));
     v2_durable();
+    v2_nbkt = 0;
     v2_pending = 0;
     v2_abort();
     return 0;
@@ -3373,6 +3490,7 @@ fn v2_reset() -> u64 {
     v2_undo_on = 0;
     v2_it_on = 0;
     v2_ai_on = 0;
+    v2_nbkt = 0;
     return 0;
 }
 
@@ -3606,42 +3724,14 @@ fn v2_load_pages() -> u64 {
                 let i = 0;
                 let b0 = j * V2_TPP;
                 while i < V2_TPP && b0 + i < nb fuel V2_TPP {
-                    let o = PF_HDR + i * V2_TE;
-                    let s = v2_sp(t, d2, b0 + i);
-                    pf_zero(s, V2_SE);
-                    let kind = pf_r8(pg2, 4096, o + 32);
-                    let lcp = pf_r8(pg2, 4096, o + 33);
-                    if kind > 2 || (kind == V2_NODE && (lcp < d2 || lcp > 63)) {
-                        v2_corrupt(2);
+                    if v2_tt_dec(t, d2, b0 + i, mpt_sl(pg2, 4096, PF_HDR + i * V2_TE, V2_TE)) != 0 {
                         return 2;
-                    }
-                    store8(s + 64, kind);
-                    store8(s + 65, lcp);
-                    pf_w32(s, V2_SE, 68, pf_r32(pg2, 4096, o + 36));
-                    if kind == V2_LEAF {
-                        rlp_copy_from(s, V2_SE, 32, pg2, 4096, o, 32);
-                    } else {
-                        rlp_copy_from(s, V2_SE, 0, pg2, 4096, o, 32);
-                    }
-                    if kind == V2_NODE && lcp == d2 {
-                        store8(s + 66, 1);
                     }
                     i = i + 1;
                 }
                 j = j + 1;
             }
-            let k = d2;
-            let it6 = 0;
-            while k > 0 && it6 < 7 fuel 7 {
-                it6 = it6 + 1;
-                k = k - 1;
-                let m = v2_p16(k);
-                let i2 = 0;
-                while i2 < m && i2 < 16777216 fuel 16777216 {
-                    v2_fix(t, k, i2);
-                    i2 = i2 + 1;
-                }
-            }
+            v2_fix_up(t);
         }
         t = t + 1;
     }

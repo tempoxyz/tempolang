@@ -336,7 +336,14 @@ var dd_hwm: [u8; 8] = "VmHWM:";
     let blocks = dd_blocks;
     let t1 = dd_now_ms();
     eng_bulk_begin(path, wadd(wadd(pairs, dd_gslots), 1));
-    let entries = dd_sb_stream(fd);
+    // an engine that imports the dump itself (datadir v2, store/v2_eng.tl:
+    // in parallel) answers 1; datadir v1 (eng.tl) takes it pair by pair
+    let entries = 0;
+    if eng_bulk_dump(fd, size) == 1 {
+        entries = eng_bulk_entries();
+    } else {
+        entries = dd_sb_stream(fd);
+    }
     dd_sys_close(fd);
     let t2 = dd_now_ms();
     // genesis after the dump (import.rs appends genesis storage after it)

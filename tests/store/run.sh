@@ -174,6 +174,8 @@ part 2 && [ -f tests/store/eng_dst.sh ] && { sh tests/store/eng_dst.sh || fail=1
 part 1 && [ -f tests/store/pf_test.sh ] && { sh tests/store/pf_test.sh || fail=1; }
 # datadir v2 (store/v2.tl): crash DST and mpt_mem root differential, canaries
 part 2 && [ -f tests/store/v2_dst.sh ] && { sh tests/store/v2_dst.sh ${V2_DST:-} || fail=1; }
+# datadir v2 import (store/v2_import.tl, datadir tool V2=1) against datadir v1; needs python3
+part 1 && [ -f tests/store/v2_import.sh ] && command -v python3 >/dev/null && { sh tests/store/v2_import.sh || fail=1; }
 # STATE_KILL="seeds restarts" scales the real-process kill DST.
 part 2 && [ -f tests/store/state_kill.sh ] && { sh tests/store/state_kill.sh ${STATE_KILL:-2 4} || fail=1; }
 # datadir v1 (tool, tl-datadir, node store load) on the disk engine; needs
