@@ -57,11 +57,11 @@ for r in 1 2 3; do for i in reth tempolang; do
 | Startup to ready | 0.265 s [0.256-0.270] | 0.272 s [0.269-0.283] |
 | Startup bytes read | 183 MB | 23 MB |
 | Steady RSS after start | 0.32 GB | 1.01 GB |
-| **Load, cold: tx/s** | **2,246 [2,211-2,248]** | **615 [600-618]** |
+| **Load, cold: tx/s** | **2,246 [2,211-2,248]** (funding-capped: see the funded re-baseline, 2026-11-23) | **615 [600-618]** |
 | Load, cold: Mgas/s | 117.5 | 32.2 |
 | Load, cold: block p50 / p99 | 468 / 1,226 ms | 551 / 1,052 ms |
 | Load, cold: disk read per tx | 5.9 KB | 34.8 KB |
-| Load, warm: tx/s | 201 [200-201] (see below) | 720 [710-723] |
+| Load, warm: tx/s | 201 [200-201] (funding-capped, see below) | 720 [710-723] |
 | Load, warm: block p50 / p99 | 465 / 1,291 ms | 551 / 1,032 ms |
 | Load, warm: disk read per tx | 2.0 KB | 8.7 KB |
 | Node CPU over both phases | 540 s | 73 s |
@@ -500,3 +500,76 @@ mean ~280 ms: kv's batch apply, a descent per record, and writing up to
 admission's 0x76 sender recovery on the validator thread; and, before any
 cold claim against Rust, a re-baseline of both implementations with more
 funded senders.
+
+## Funded re-baseline: Rust tempo is ~25x ahead (2026-11-23)
+
+Rust tempo's 2,246 cold tx/s (first table, and every "N x away" since) was
+the load's funding cap, not Rust's speed. This section re-measures both
+implementations on a load that neither runs out of. Thread:
+https://pyramid.tehq.net/threads/181ecf07-b6a2-4148-b015-7c8011a9efd8
+
+- **More senders on bloat10g do not un-cap it.** The dump gives 10,000
+  signable accounts 1,000,000 pathUSD each (~186 transfers per sender at
+  ~5,230 a transfer). With LOAD_ACCOUNTS=5000 (each phase its own 5,000,
+  ~930k transfers), Rust included all 932k fundable transfers of the cold
+  phase in 97 s (9,627 tx/s, 3.03M insufficient-funds rejections) and all
+  929k of the warm one in 41 s (22,524 tx/s): still capped.
+- **More senders also change what cold means.** Each sender's balances
+  are state the cold phase reads first: with 5,000 senders tempolang did
+  611 cold tx/s against 1,053 with 1,000 in the same session (single runs,
+  load averages 15.0 and 8.5 at start). Earlier rows all used 1,000.
+- **bloat10gf: the same dump, funded.** `scripts/storage/setup.sh` takes
+  `BLOAT_BALANCE` (generate-state-bloat `--balance`). bloat10gf is
+  bloat10g with every holder's balance 16,777,215 instead of 1,000,000:
+  still a 3-byte value, so every stored size is unchanged (the datadirs
+  are 27.7 / 33.9 GB, as on bloat10g); the phases keep 1,000 senders each
+  (cold first-touches the same accounts as every earlier row); each sender
+  now carries ~3,200 transfers, ~3.2M per phase.
+
+```
+SIZE_MIB=10240 BLOAT_BALANCE=16777215 sh scripts/storage/setup.sh bloat10gf
+TL_FRONT=<bundle> GROUP=g sh scripts/storage/run.sh bloat10gf "import disk startup" reth tempolang
+# then per run, arms interleaved and rotated per round (dev-georgios: UV_OFFLINE=1)
+DURATION=90 TPS=50000 READY_TIMEOUT=1800 GROUP=g sh scripts/storage/run.sh bloat10gf load reth
+DURATION=90 TPS=50000 READY_TIMEOUT=1800 GROUP=g sh scripts/storage/run.sh bloat10gf load tempolang
+```
+(with the environment of "Commands" above: CPUS=0-7, MEM_CAP=24G, COLD=1,
+TL_DATADIR_V1=1, SB_CG_ROOT, the txgen binaries; LOAD_ACCOUNTS default 1000).
+
+Measured (dev-georgios, bloat10gf, CPUS=0-7, MEM_CAP=24G, COLD=1, 1,000
+senders per phase, N=3 per implementation interleaved in session s51 with
+the order rotated per round; medians [min-max]; load averages at start:
+Rust 16.7, 5.8, 3.0; tempolang 6.4, 1.7, 11.1):
+
+| Metric | Rust tempo | tempolang (main f900ca1b) |
+|---|---|---|
+| **Load, cold: tx/s** | **34,663 [34,637-35,490]** | **1,326 [1,318-1,373]** |
+| Load, warm: tx/s | 33,405 [26,908-34,700] | 1,628 [1,621-1,633] |
+| Cold block p50 / p99 | 309 / 923 ms | 464 / 1,138 ms |
+| Warm block p50 / p99 | 316 / 911 ms | 495 / 1,085 ms |
+| Included, cold / warm | 3.15M / 3.05M | 123k / 150k |
+| Cold Mgas/s | 1,813 | 69.4 |
+| Insufficient-funds rejections, cold / warm | 4,098 [2,310-56,088] / 1 [0-4,547] | 0 / 0 |
+| Other rejections, cold / warm | none | 238-575 / 82-245 (`valid_before` too close, connection errors) |
+| Node CPU, both phases | 1,278 s | 93 s |
+| Peak RSS under load | 0.35 GB | 2.13 GB |
+| Device read per cold transaction | 0.47 KB | 18.5 KB (the node's own: 14.0 KB) |
+| Import wall time (one run each) | 529 s | 864 s |
+| Datadir | 27.7 GB | 33.9 GB |
+
+- **Rust tempo includes 26x tempolang's cold rate**: blocks of ~11,900
+  transfers every ~310 ms against ~620 every ~450 ms. Its warm rate is
+  its cold one: 3M transfers in a phase amortize the first reads (0.47 KB
+  read per transaction).
+- **Rust is at the edge of this funding too.** It spends 98-100% of the
+  phase's ~3.2M fundable transfers; the 2,310-56,088 insufficient-funds
+  rejections (0.07-1.7% of sent) come at the end of the phase, as random
+  senders run dry. Its cold figure can be at most a few percent low; an
+  exact one needs more fee token per sender (a 4-byte balance changes
+  reth's encoded slot sizes, so not here).
+- **The 2,246 of the first table, and every "N x away" since, was the
+  funding cap** (203k included in 90 s, then 4.2M rejections): the gap to
+  Rust was ~15x larger than it said.
+- tempolang on bloat10gf matches bloat10g (cold 1,326 here, 1,360-1,395
+  in session s42 on the same code): the balances' values change nothing
+  it does. Import and datadir are bloat10g's (same sizes, same code).
