@@ -12,7 +12,8 @@
 # taskset -c $CPUS, MEM_CAP and COLD as every axis. The copy is deleted after.
 # Then two txgen phases of DURATION s (default 90) at TPS offered (default
 # 50000), bench-e2e.nu's PRESET (default tip20) through its own
-# txgen-run-preset-pipeline (txgen.nu pipeline; accounts funded by the dump):
+# txgen-run-preset-pipeline (txgen.nu pipeline; accounts funded by the dump,
+# each phase its own 1,000, below):
 #   cold  right after the node answers (COLD=1: page cache dropped at start)
 #   warm  on the same running node, right after cold
 # Per phase, from the node's own blocks over RPC (load_sum.py; txgen's report
@@ -67,6 +68,21 @@ tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --
   --keys "$nd/127.0.0.1:8000" --http-port "$PORT" > "$out/argv.raw" 2> "$out/argv.removed"
 awk 'f; /^ARGV$/ { f = 1 }' "$out/argv.raw" > "$out/argv"; [ -s "$out/argv" ] || sb_die "load: no node argv ($out/argv.raw)"
 spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
+# Each phase signs from its own LOAD_ACCOUNTS (txgen.nu pipeline's --accounts,
+# 1,000) of the dump's funded accounts: generate-state-bloat gives the first
+# 10,000 of txgen's mnemonic 1,000,000 of each token, and a TIP-20 transfer
+# pays ~5,230 pathUSD in fees, so 1,000 senders carry ~191k transactions.
+# With one range for both phases warm ran out of fee token ("insufficient
+# funds for gas * price + value", -32003) after ~187k included in all, so warm
+# measured what cold had left. Phase k (cold 0, warm 1) uses accounts
+# [k * LOAD_ACCOUNTS, (k + 1) * LOAD_ACCOUNTS): cold is bench-e2e.nu's own range, warm
+# the same spec with the users pool moved (txgen's include + merge, same file
+# name so the pipeline sees the same preset). A phase that includes more than
+# ~191k still runs out: funding_failures counts its rejections.
+LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-1000}
+mkdir -p "$out/warm"
+printf 'include:\n  - %s\nmerge:\n  accounts:\n    users:\n      range:\n        - %s\n        - %s\n' \
+  "$spec" "$LOAD_ACCOUNTS" $((LOAD_ACCOUNTS * 2)) > "$out/warm/$(basename "$spec")"
 set --; while IFS= read -r a || [ -n "$a" ]; do set -- "$@" "$a"; done < "$out/argv"
 SB_DIR=$dd sb_start "$log" "$bin" "$@"
 # tempolang's validator (and the workers it forks) runs as sx_validator_full
@@ -90,8 +106,9 @@ for phase in cold warm; do
   [ $ok = 1 ] && kill -0 "$SB_PID" 2> /dev/null || break
   r0=$(rsect "$dev"); h0=$(sb_head "$url")
   ( while :; do sb_sample > /dev/null 2>&1 || :; sleep 1; done ) & smp=$!
-  TXGEN_TEMPO_BIN=$out/txgen-tempo TXGEN_BENCH_BIN=$out/bench tnu pipeline --preset "$PRESET" --preset-path "$spec" \
-    --rpc-url "$url" --metrics-url "http://127.0.0.1:$((PORT + 2))/metrics" --report-path "$out/report-$phase.json" \
+  pspec=$spec; [ $phase = cold ] || pspec=$out/warm/$(basename "$spec")
+  TXGEN_TEMPO_BIN=$out/txgen-tempo TXGEN_BENCH_BIN=$out/bench tnu pipeline --preset "$PRESET" --preset-path "$pspec" \
+    --accounts "$LOAD_ACCOUNTS" --rpc-url "$url" --metrics-url "http://127.0.0.1:$((PORT + 2))/metrics" --report-path "$out/report-$phase.json" \
     --tps "$TPS" --duration "$DURATION" --bloat-mib "$bloat_mib" --phase "$phase" --git-ref "$SB_IMPL_VERSION" \
     > "$out/txgen-$phase.log" 2>&1 || echo "storage: load $impl $ds $phase: txgen exit $? ($out/txgen-$phase.log)" >&2
   # drain: the phase ends when DRAIN_EMPTY (default 3) blocks in a row carry
@@ -113,6 +130,8 @@ for phase in cold warm; do
   r1=$(rsect "$dev")
   python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
   [ $sok = 1 ] || { echo "storage: load $impl $ds $phase: no summary ($out/sum-$phase)" >&2; continue; }
+  # submissions rejected for want of fee token (0 unless the phase outran its accounts' funding)
+  sb_emit "load_$phase" "$impl" "$ds" funding_failures "$(grep -c 'insufficient funds' "$out/txgen-$phase.log" || :)" 1
   while read -r m v; do
     case $m in blocks | txs) u=1 ;; span_s) u=s ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms) u=ms ;; *) u=B ;; esac
     sb_emit "load_$phase" "$impl" "$ds" "$m" "$v" "$u"
