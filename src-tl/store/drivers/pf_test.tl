@@ -397,7 +397,7 @@ fn pt_gen_acct(recs: u64, n: u64) -> u64 {
             store8(a + 40 + j, 0);
             j = j + 1;
         }
-        store8(a + 72, pt_r() % 8);
+        store8(a + 72, pt_r() % 16);
         store8(a + 73, 0);
         store8(a + 74, 0);
         store8(a + 75, 0);
@@ -415,6 +415,14 @@ fn pt_gen_acct(recs: u64, n: u64) -> u64 {
                 }
             }
             f = f + 1;
+        }
+        // the address preimage (fl & 8) and the record's zero tail
+        let z2 = 0;
+        while z2 < 32 fuel 32 {
+            if z2 >= 20 || (load8(a + 72) & 8) == 0 {
+                store8(a + 176 + z2, 0);
+            }
+            z2 = z2 + 1;
         }
         i = i + 1;
     }

@@ -2890,6 +2890,17 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/uring.tl` | `ur_zero_tail` | stores into bytes k to UR_PAGE of the caller's buffer p, k <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes |
 | `src-tl/store/uring.tl` | `ur_scribble` | stores into bytes k to UR_PAGE of the caller's buffer p, k <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes |
 | `src-tl/store/uring.tl` | `ur_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own UR_ENVB-byte ur_envb, close; returns the bytes read |
+| `src-tl/store/v2_file.tl` | `v2d_open_fd` | raw syscalls: open(O_RDWR   O_CREAT   O_CLOEXEC) of v2d_path, which v2d_open NUL-terminates within its 4096 bytes; flock(LOCK_EX   LOCK_NB); fstat into its own 256-byte v2d_st (st_size at +48); close on failure |
+| `src-tl/store/v2_file.tl` | `v2d_grow_fd` | raw syscalls: fallocate(fd, 0, 0, size), or ftruncate(fd, size) when the filesystem refuses fallocate, on the open datadir file |
+| `src-tl/store/v2_file.tl` | `v2d_pread1` | raw syscall: pread64 of at most n bytes at off into the n-byte span dst |
+| `src-tl/store/v2_file.tl` | `v2d_pwrite1` | raw syscall: pwrite64 of at most n bytes of the n-byte span src at off |
+| `src-tl/store/v2_file.tl` | `v2d_sync` | raw syscall: fdatasync of the open datadir file |
+| `src-tl/store/v2_file.tl` | `v2d_close` | raw syscall: close of the open datadir file (its flock goes with it) |
+| `src-tl/store/v2_sim.tl` | `v2d_size` | simdisk.tl's sd_size (@legacy): the simulated device's bytes |
+| `src-tl/store/v2_sim.tl` | `v2d_read` | simdisk.tl's sd_read (@legacy) writes dst's n bytes from the device's current image; off and n are 512-byte aligned (v2.tl writes whole pages) |
+| `src-tl/store/v2_sim.tl` | `v2d_write` | simdisk.tl's sd_write (@legacy) buffers src's n bytes at off (512-byte aligned; a crash may drop, tear or reorder it) |
+| `src-tl/store/v2_sim.tl` | `v2d_sync` | simdisk.tl's sd_fsync (@legacy): every buffered write durable, in order (unless the driver set a crash or a lying fsync) |
+| `src-tl/store/v2_sim.tl` | `v2d_crashed` | simdisk.tl's sd_crashed (@legacy) |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_argv_raw` | copies argument i into sys_arg[0..4095] (4096 bytes): its length |
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |

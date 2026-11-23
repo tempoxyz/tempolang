@@ -1,0 +1,646 @@
+// v2_dst.tl: datadir v2 (store/v2.tl) against a model, over simdisk.
+//
+//   v2_dst d SEED BLOCKS [BUCKET [PRE]]  random blocks: slot puts (a quarter
+//     zero: deletes), account puts, del_account wipes (some re-created in
+//     the same block), runs of slots into one owner (tries grow from D = 0
+//     through promotion and deeper buckets), codes, meta, aborts and
+//     reopens. Every staged root equals the model's root built with
+//     store/mpt_mem.tl (one trie per owner, then the account trie), and
+//     after commits every account, slot, code and (PRE 1) the slot
+//     iteration matches the model.
+//   v2_dst c SEED BLOCKS [BUCKET [PRE]]  the same with a power loss at a
+//     random disk op of a third of the commits (simdisk: lost, torn,
+//     reordered and partial writes): after v2_open the state is the model
+//     at the last acknowledged block or the one in flight, never anything
+//     else, and every read matches it.
+//   v2_dst x SEED BLOCKS [BUCKET [PRE]]  crashes with bit rot and
+//     misdirected writes as well (simdisk sd_rot_pct, sd_mis_pct 30):
+//     v2_open or a read must report the damage (rc != 0, v2_bad) or the
+//     state must be exact.
+// Argument 6: a store/v2.tl canary (v2_canary), which must make it fail.
+// The last line: "v2_dst mode=M seed= blocks= roots= reads= crashes=
+// detected= fail=", exit status 0 when fail=0.
+
+const VD_NA = 24;
+const VD_NS = 400;
+const VD_SIM = 134217728;
+const VD_AE = 160;              // account: exists u64 | nonce u64 | bal 32 @16 | ch 32 @48 | cc 32 @80 | sroot 32 @112
+
+var vd_rng: u64;
+var vd_fail: u64;
+var vd_roots: u64;
+var vd_reads: u64;
+var vd_crashes: u64;
+var vd_detected: u64;
+var vd_ma: u64;                 // model accounts (working)
+var vd_ms: u64;                 // model slots: VD_NA * VD_NS * 32 (working)
+var vd_ca: u64;                 // committed copies
+var vd_cs: u64;
+var vd_addr: u64;               // VD_NA * 32
+var vd_raw: u64;                // VD_NS * 32 raw slot keys
+var vd_hraw: u64;               // keccak of each raw key
+var vd_haddr: u64;              // keccak of each address
+var vd_tmp: u64;
+var vd_path: [u8; 4096];
+var vd_nib: [u8; 64];
+var vd_codes: u64;              // up to 64 codes: len u64 | hash 32 | 256 bytes
+var vd_ncode: u64;
+var vd_ccodes: u64;
+var vd_cncode: u64;
+var vd_words: [u8; 128] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|";
+
+fn vd_word(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 128 && w < k fuel 128 {
+        if vd_words[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 128 && vd_words[i] != '|' fuel 128 {
+        put(vd_words[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn vd_r() -> u64 {
+    let x = vd_rng;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    vd_rng = x;
+    return x;
+}
+
+fn vd_below(n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    return vd_r() % n;
+}
+
+fn vd_ok(c: u64, tag: u64) -> u64 {
+    if c == 0 {
+        vd_fail = vd_fail + 1;
+        if vd_fail < 12 {
+            put('F');
+            put('A');
+            put('I');
+            put('L');
+            put(' ');
+            put_num(tag);
+            put(10);
+            flush();
+        }
+    }
+    return 0;
+}
+
+fn vd_cp(d: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 1099511627776 {
+        store8(d + i, load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn vd_eq(a: u64, b: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 1099511627776 {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn vd_z(p: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 1099511627776 {
+        if load8(p + i) != 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn vd_rand32(p: u64, lz: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        if i < lz {
+            store8(p + i, 0);
+        } else {
+            store8(p + i, vd_r() & 255);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn vd_acc(a: u64) -> u64 {
+    return vd_ma + a * VD_AE;
+}
+
+fn vd_slot(a: u64, s: u64) -> u64 {
+    return vd_ms + (a * VD_NS + s) * 32;
+}
+
+fn vd_nibs(k: u64) -> u64 {
+    let i = 0;
+    while i < 64 fuel 64 {
+        let b = load8(k + i / 2);
+        if i % 2 == 0 {
+            vd_nib[i] = b >> 4;
+        } else {
+            vd_nib[i] = b & 15;
+        }
+        i = i + 1;
+    }
+    return bufaddr(vd_nib);
+}
+
+fn vd_sroot(a: u64, out: u64) -> u64 {
+    mm_reset();
+    let n = 0;
+    let s = 0;
+    while s < VD_NS fuel VD_NS {
+        let v = vd_slot(a, s);
+        if vd_z(v, 32) == 0 {
+            let w = rlp_put_uint_be_s(vd_tmp, 4096, 0, v, 32);
+            mm_put(vd_nibs(vd_hraw + 32 * s), 64, vd_tmp, w);
+            n = n + 1;
+        }
+        s = s + 1;
+    }
+    if n == 0 {
+        vd_cp(out, bufaddr(v2_eroot), 32);
+        return 0;
+    }
+    mm_root(out);
+    return 0;
+}
+
+fn vd_ref_root(out: u64) -> u64 {
+    let a = 0;
+    while a < VD_NA fuel VD_NA {
+        let m = vd_acc(a);
+        if load64(m) == 1 {
+            vd_sroot(a, m + 112);
+        }
+        a = a + 1;
+    }
+    mm_reset();
+    let n = 0;
+    a = 0;
+    while a < VD_NA fuel VD_NA {
+        let m2 = vd_acc(a);
+        if load64(m2) == 1 {
+            let pay = vd_tmp + 1024;
+            let o = rlp_put_u64_s(pay, 400, 0, load64(m2 + 8));
+            o = o + rlp_put_uint_be_s(pay, 400, o, m2 + 16, 32);
+            store8(pay + o, 0xa0);
+            vd_cp(pay + o + 1, m2 + 112, 32);
+            o = o + 33;
+            store8(pay + o, 0xa0);
+            vd_cp(pay + o + 1, m2 + 48, 32);
+            o = o + 33;
+            if vd_z(m2 + 80, 32) == 0 {
+                store8(pay + o, 0xa1);
+                store8(pay + o + 1, 0);
+                vd_cp(pay + o + 2, m2 + 80, 32);
+                o = o + 34;
+            }
+            let w = mpt_wrap_s(vd_tmp, 1024, 0, pay, o);
+            mm_put(vd_nibs(vd_haddr + 32 * a), 64, vd_tmp, w);
+            n = n + 1;
+        }
+        a = a + 1;
+    }
+    if n == 0 {
+        vd_cp(out, bufaddr(v2_eroot), 32);
+        return 0;
+    }
+    mm_root(out);
+    return 0;
+}
+
+fn vd_exists(a: u64) -> u64 {
+    return load64(vd_acc(a));
+}
+
+fn vd_put_acct(a: u64) -> u64 {
+    let m = vd_acc(a);
+    store64(m, 1);
+    store64(m + 8, vd_below(1000));
+    if vd_below(10) == 0 {
+        store64(m + 8, 18446744073709551615 - vd_below(3));
+    }
+    vd_rand32(m + 16, 20 + vd_below(13));
+    if vd_below(3) == 0 {
+        vd_cp(m + 48, bufaddr(v2_kempty), 32);
+    } else {
+        vd_rand32(m + 48, 0);
+    }
+    if vd_below(4) == 0 {
+        vd_rand32(m + 80, 0);
+    } else {
+        vd_rand32(m + 80, 32);
+    }
+    vd_ok(v2_put_account(vd_addr + 32 * a, load64(m + 8), m + 16, m + 48, m + 80) == 0, 1);
+    return 0;
+}
+
+fn vd_put_slot(a: u64, s: u64) -> u64 {
+    let v = vd_slot(a, s);
+    if vd_below(4) == 0 {
+        vd_rand32(v, 32);
+    } else {
+        vd_rand32(v, 29 + vd_below(4));
+        if vd_z(v, 32) == 1 {
+            store8(v + 31, 1);
+        }
+    }
+    vd_ok(v2_put_slot(vd_addr + 32 * a, vd_raw + 32 * s, v) == 0, 2);
+    return 0;
+}
+
+fn vd_del(a: u64) -> u64 {
+    let m = vd_acc(a);
+    store64(m, 0);
+    let s = 0;
+    while s < VD_NS fuel VD_NS {
+        vd_rand32(vd_slot(a, s), 32);
+        s = s + 1;
+    }
+    vd_ok(v2_del_account(vd_addr + 32 * a) == 0, 3);
+    return 0;
+}
+
+fn vd_block() -> u64 {
+    let ops = 1 + vd_below(40);
+    let k = 0;
+    while k < ops fuel 1000 {
+        let a = vd_below(VD_NA);
+        let w = vd_below(100);
+        if w < 8 {
+            vd_put_acct(a);
+        } else if w < 10 && vd_exists(a) == 1 {
+            vd_del(a);
+            if vd_below(2) == 0 {
+                vd_put_acct(a);
+            }
+        } else if w < 13 && vd_exists(a) == 1 {
+            let n = 20 + vd_below(120);
+            let j = 0;
+            while j < n fuel 200 {
+                vd_put_slot(a, vd_below(VD_NS));
+                j = j + 1;
+            }
+        } else if w < 14 && vd_ncode < 64 {
+            let c = vd_codes + vd_ncode * 296;
+            let len = 1 + vd_below(250);
+            if vd_below(5) == 0 {
+                len = 0;
+            }
+            store64(c, len);
+            let i = 0;
+            while i < len fuel 256 {
+                store8(c + 40 + i, vd_r() & 255);
+                i = i + 1;
+            }
+            st_keccak256(c + 40, len, c + 8);
+            vd_ok(v2_put_code(c + 8, c + 40, len) == 0, 4);
+            // a code already stored (or staged) is not counted twice
+            let dup = 0;
+            let q = 0;
+            while q < vd_ncode fuel 64 {
+                if vd_eq(vd_codes + q * 296 + 8, c + 8, 32) == 1 {
+                    dup = 1;
+                }
+                q = q + 1;
+            }
+            if dup == 0 {
+                vd_ncode = vd_ncode + 1;
+            }
+        } else if vd_exists(a) == 1 {
+            vd_put_slot(a, vd_below(VD_NS));
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn vd_check_reads() -> u64 {
+    let root = vd_tmp + 2048;
+    let want = vd_tmp + 2080;
+    v2_root(root);
+    vd_ref_root(want);
+    vd_ok(vd_eq(root, want, 32), 10);
+    let dst = vd_tmp + 2200;
+    let a = 0;
+    while a < VD_NA fuel VD_NA {
+        let m = vd_acc(a);
+        let f = v2_account(vd_addr + 32 * a, dst);
+        vd_reads = vd_reads + 1;
+        vd_ok(f == load64(m), 11);
+        if f == 1 && load64(m) == 1 {
+            vd_ok(load64(dst) == load64(m + 8), 12);
+            vd_ok(vd_eq(dst + 8, m + 16, 32), 13);
+            vd_ok(vd_eq(dst + 40, m + 48, 32), 14);
+            vd_ok(vd_eq(dst + 72, m + 112, 32), 15);
+            vd_ok(vd_eq(dst + 104, m + 80, 32), 16);
+        }
+        let s = 0;
+        let live = 0;
+        while s < VD_NS fuel VD_NS {
+            let v = vd_tmp + 2400;
+            let g = v2_slot(vd_addr + 32 * a, vd_raw + 32 * s, v);
+            vd_reads = vd_reads + 1;
+            let mv = vd_slot(a, s);
+            if load64(m) == 0 {
+                vd_ok(g == 0, 17);
+            } else {
+                vd_ok(vd_eq(v, mv, 32), 18);
+                if vd_z(mv, 32) == 0 {
+                    live = live + 1;
+                }
+            }
+            s = s + 1;
+        }
+        if (v2_flags & 1) == 1 && load64(m) == 1 {
+            v2_slots_iter(vd_addr + 32 * a);
+            let n = 0;
+            let kk = vd_tmp + 2500;
+            let vv = vd_tmp + 2532;
+            while v2_next(kk, vv) == 1 fuel 100000 {
+                let idx = load8(kk + 30) * 256 + load8(kk + 31);
+                vd_ok(vd_z(kk, 30) == 1 && idx < VD_NS, 19);
+                if idx < VD_NS {
+                    vd_ok(vd_eq(vv, vd_slot(a, idx), 32), 20);
+                }
+                n = n + 1;
+            }
+            vd_ok(n == live, 21);
+        }
+        a = a + 1;
+    }
+    let c = 0;
+    while c < vd_ncode fuel 64 {
+        let e = vd_codes + c * 296;
+        let got = v2_code(e + 8, vd_tmp + 3000, 512);
+        vd_ok(got == load64(e) + 1, 22);
+        if got == load64(e) + 1 {
+            vd_ok(vd_eq(vd_tmp + 3000, e + 40, load64(e)), 23);
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
+fn vd_save() -> u64 {
+    vd_cp(vd_ca, vd_ma, VD_NA * VD_AE);
+    vd_cp(vd_cs, vd_ms, VD_NA * VD_NS * 32);
+    vd_cp(vd_ccodes, vd_codes, 64 * 296);
+    vd_cncode = vd_ncode;
+    return 0;
+}
+
+fn vd_restore() -> u64 {
+    vd_cp(vd_ma, vd_ca, VD_NA * VD_AE);
+    vd_cp(vd_ms, vd_cs, VD_NA * VD_NS * 32);
+    vd_cp(vd_codes, vd_ccodes, 64 * 296);
+    vd_ncode = vd_cncode;
+    return 0;
+}
+
+// A fresh store and an empty model (after reported damage).
+fn vd_fresh(seed: u64, pre: u64) -> u64 {
+    v2_close();
+    sd_init(VD_SIM, seed);
+    vd_ok(v2_create(bufaddr(vd_path), pre) == 0, 33);
+    let z = 0;
+    while z < VD_NA * VD_AE fuel 1099511627776 {
+        store8(vd_ma + z, 0);
+        z = z + 1;
+    }
+    z = 0;
+    while z < VD_NA * VD_NS * 32 fuel 1099511627776 {
+        store8(vd_ms + z, 0);
+        z = z + 1;
+    }
+    vd_ncode = 0;
+    vd_save();
+    return 0;
+}
+
+fn vd_arg(i: u64, d: u64) -> u64 {
+    if argc() <= i {
+        return d;
+    }
+    let n = argv(i, vd_path, 0, 64);
+    let v = 0;
+    let j = 0;
+    while j < n fuel 64 {
+        let c = vd_path[j];
+        if c >= '0' && c <= '9' {
+            v = v * 10 + c - '0';
+        }
+        j = j + 1;
+    }
+    return v;
+}
+
+fn main() -> u64 {
+    let mode = 'd';
+    if argc() > 1 {
+        argv(1, vd_path, 0, 8);
+        mode = vd_path[0];
+    }
+    let seed = vd_arg(2, 1);
+    let blocks = vd_arg(3, 50);
+    let bucket = vd_arg(4, 2);
+    let pre = vd_arg(5, 1);
+    v2_canary = vd_arg(6, 0);
+    vd_path[0] = 0;
+    vd_rng = seed * 2654435761 + 12345;
+    mm_init();
+    v2_config(bucket);
+    vd_ma = arena_alloc(VD_NA * VD_AE);
+    vd_ca = arena_alloc(VD_NA * VD_AE);
+    vd_ms = arena_alloc(VD_NA * VD_NS * 32);
+    vd_cs = arena_alloc(VD_NA * VD_NS * 32);
+    vd_addr = arena_alloc(VD_NA * 32);
+    vd_haddr = arena_alloc(VD_NA * 32);
+    vd_raw = arena_alloc(VD_NS * 32);
+    vd_hraw = arena_alloc(VD_NS * 32);
+    vd_tmp = arena_alloc(8192);
+    vd_codes = arena_alloc(64 * 296);
+    vd_ccodes = arena_alloc(64 * 296);
+    let i = 0;
+    while i < VD_NA fuel VD_NA {
+        vd_rand32(vd_addr + 32 * i, 12);
+        i = i + 1;
+    }
+    sd_init(VD_SIM, seed);
+    sd_faults = 1;
+    if mode == 'x' {
+        sd_rot_pct = 30;
+        sd_mis_pct = 30;
+    }
+    if mode == 'c' || mode == 'x' {
+        v2_config_failstop(0);
+    }
+    vd_ok(v2_create(bufaddr(vd_path), pre) == 0, 30);
+    i = 0;
+    while i < VD_NA fuel VD_NA {
+        st_keccak256(vd_addr + 32 * i, 20, vd_haddr + 32 * i);
+        i = i + 1;
+    }
+    i = 0;
+    while i < VD_NS fuel VD_NS {
+        store8(vd_raw + 32 * i + 30, i >> 8);
+        store8(vd_raw + 32 * i + 31, i & 255);
+        st_keccak256(vd_raw + 32 * i, 32, vd_hraw + 32 * i);
+        i = i + 1;
+    }
+    vd_save();
+    let root = vd_tmp + 2048;
+    let want = vd_tmp + 2080;
+    let pend = vd_tmp + 2160;
+    let b = 1;
+    while b <= blocks fuel 100000 {
+        vd_restore();
+        vd_block();
+        if vd_below(8) == 0 {
+            // an aborted block: the model goes back
+            v2_root_pending(root);
+            v2_abort();
+            vd_restore();
+            vd_block();
+        }
+        let prc = v2_root_pending(root);
+        vd_ref_root(want);
+        if mode == 'x' && v2_bad != 0 {
+            // damage read while rooting: reported
+            vd_detected = vd_detected + 1;
+            vd_fresh(seed * 7919 + b, pre);
+            vd_block();
+            prc = v2_root_pending(root);
+            vd_ref_root(want);
+        }
+        vd_ok(prc == 0, 31);
+        vd_ok(vd_eq(root, want, 32), 32);
+        vd_cp(pend, want, 32);
+        vd_roots = vd_roots + 1;
+        if (mode == 'c' || mode == 'x') && vd_below(3) == 0 {
+            sd_crash_at = sd_ops + 1 + vd_below(80);
+        }
+        let rc = v2_commit(b);
+        if sd_crashed == 1 {
+            vd_crashes = vd_crashes + 1;
+            sd_crash();
+            let damaged = sd_flag(6) | sd_flag(7);
+            v2_close();
+            let orc = v2_open(bufaddr(vd_path));
+            let f0 = vd_fail;
+            if orc == 0 {
+                let got = vd_tmp + 2112;
+                v2_root(got);
+                if vd_eq(got, pend, 32) == 1 {
+                    vd_save();
+                } else {
+                    vd_restore();
+                }
+                vd_check_reads();
+            }
+            if damaged != 0 && (orc != 0 || v2_bad != 0) {
+                // reported damage: never a silent wrong state
+                vd_fail = f0;
+                vd_detected = vd_detected + 1;
+                vd_fresh(seed * 7919 + b, pre);
+            } else {
+                vd_ok(orc == 0, 34);
+                vd_ok(v2_bad == 0, 36);
+            }
+        } else if mode == 'x' && rc == 2 && v2_bad != 0 {
+            sd_crash_at = 0;
+            vd_detected = vd_detected + 1;
+            vd_fresh(seed * 7919 + b, pre);
+        } else {
+            sd_crash_at = 0;
+            vd_ok(rc == 0, 37);
+            vd_save();
+            if vd_below(4) == 0 {
+                let f1 = vd_fail;
+                vd_check_reads();
+                if mode == 'x' && v2_bad != 0 {
+                    vd_fail = f1;
+                    vd_detected = vd_detected + 1;
+                    vd_fresh(seed * 7919 + b, pre);
+                }
+            }
+            if vd_below(10) == 0 {
+                v2_close();
+                let orc2 = v2_open(bufaddr(vd_path));
+                if mode == 'x' && (orc2 != 0 || v2_bad != 0) {
+                    vd_detected = vd_detected + 1;
+                    vd_fresh(seed * 7919 + b, pre);
+                } else {
+                    vd_ok(orc2 == 0, 38);
+                    vd_check_reads();
+                }
+            }
+        }
+        if vd_below(6) == 0 {
+            let mb = vd_tmp + 4000;
+            store64(mb, b);
+            store64(mb + 8, seed);
+            vd_ok(v2_set_meta(mb, 16) == 0, 39);
+        }
+        b = b + 1;
+    }
+    sd_rot_pct = 0;
+    sd_mis_pct = 0;
+    v2_close();
+    let orc3 = v2_open(bufaddr(vd_path));
+    if mode == 'x' && (orc3 != 0 || v2_bad != 0) {
+        vd_detected = vd_detected + 1;
+    } else {
+        vd_ok(orc3 == 0, 40);
+        vd_check_reads();
+    }
+    vd_word(0);
+    put(mode);
+    vd_word(1);
+    put_num(seed);
+    vd_word(2);
+    put_num(blocks);
+    vd_word(3);
+    put_num(vd_roots);
+    vd_word(4);
+    put_num(vd_reads);
+    vd_word(5);
+    put_num(vd_crashes);
+    vd_word(6);
+    put_num(vd_detected);
+    vd_word(7);
+    put_num(v2_stat(5));
+    vd_word(8);
+    put_num(v2_stat(3));
+    vd_word(9);
+    put_num(v2_stat(2));
+    vd_word(10);
+    put_num(vd_fail);
+    put(10);
+    flush();
+    if vd_fail != 0 {
+        return 1;
+    }
+    return 0;
+}
+@legacy;

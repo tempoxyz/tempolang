@@ -1,0 +1,57 @@
+#!/bin/sh
+# Datadir v2 (src-tl/store/v2.tl, docs/DISK_NODE.md M1) against a model over
+# simdisk: store/drivers/v2_dst.tl's three modes (d: random blocks, every
+# staged root against store/mpt_mem.tl's root of the model built from
+# scratch, reads after commits; c: power loss at a random disk op of a third
+# of the commits, the state after open is the last acknowledged block or the
+# one in flight; x: bit rot and misdirected writes too, detected or exact)
+# over SEEDS seeds, each at the default bucket (512 leaves), 4 and 2 (deep
+# tries, promotion and splits), with and without slot preimages. Then the
+# canaries (store/v2.tl v2_canary 1-4: no fsync before the superblock, a
+# staged delete ignored by the bucket merge, a lifted branch without its
+# path nibble, a wipe that keeps the owner's pages): each must fail at some
+# seed of up to 40 (bucket 2, 120 blocks; most catch within a few).
+# Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
+set -u
+cd "$(dirname "$0")/../.."
+TLC=${TLC:-tests/store/tlc}
+SEEDS=${1:-4}
+BLOCKS=${2:-60}
+T=${TMPDIR:-/tmp}/tl-store-v2.$$
+mkdir -p "$T"
+trap 'rm -rf "$T"' EXIT
+S=src-tl/store
+"$TLC" build0 src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_sim.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
+run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
+fail=0
+runs=0
+for m in d c x; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        for b in 0 4 2; do
+            for p in 0 1; do
+                out=$(run "$T/v2_dst" $m $s $BLOCKS $b $p 2>&1); rc=$?
+                last=$(echo "$out" | tail -n 1)
+                runs=$((runs + 1))
+                case "$last" in
+                    *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL $m seed $s bucket $b pre $p rc=$rc: $last"; fail=1; } ;;
+                    *) echo "v2_dst FAIL $m seed $s bucket $b pre $p rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+                esac
+            done
+        done
+        [ $b = 2 ] && [ $p = 1 ] && echo "$last"
+        s=$((s + 1))
+    done
+done
+echo "v2_dst runs=$runs"
+for c in 1 2 3 4; do
+    s=1; caught=0
+    while [ $s -le 40 ] && [ $caught = 0 ]; do
+        last=$(run "$T/v2_dst" c $s 120 2 0 $c 2>&1 | tail -n 1)
+        case "$last" in *" fail=0") ;; *) caught=$s ;; esac
+        s=$((s + 1))
+    done
+    if [ $caught = 0 ]; then echo "v2_dst canary $c NOT caught in 40 seeds"; fail=1; else echo "v2_dst canary $c caught (seed $caught)"; fi
+done
+[ $fail -eq 0 ] && echo "v2_dst PASS"
+exit $fail

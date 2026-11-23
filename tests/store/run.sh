@@ -13,7 +13,7 @@
 # TRIE_DST="seeds ops" scales the trie DST, TRIE_ORACLE="tests seed" the
 # oracle run, TRIE_ORACLE_DB="blocks maxops seeds" the trie_db block run,
 # TL_TRIE the tl-trie binary, ORACLE=off skips it), KV_DST="seeds ops" the
-# KV crash DST, STATE_KILL="seeds restarts" the real-process kill DST,
+# KV crash DST, V2_DST="seeds blocks" the datadir v2 DST, STATE_KILL="seeds restarts" the real-process kill DST,
 # SHARD=i/n only the checks of slice i (part K below: (K - 1) % n + 1 = i;
 # CI runs two, each about half the time).
 set -u
@@ -172,6 +172,8 @@ part 2 && [ -f tests/store/state_crash.sh ] && { sh tests/store/state_crash.sh |
 part 2 && [ -f tests/store/eng_dst.sh ] && { sh tests/store/eng_dst.sh || fail=1; }
 # the compact page format (store/pages.tl: FS with optional preimages, FA, FP, TP)
 part 1 && [ -f tests/store/pf_test.sh ] && { sh tests/store/pf_test.sh || fail=1; }
+# datadir v2 (store/v2.tl): crash DST and mpt_mem root differential, canaries
+part 2 && [ -f tests/store/v2_dst.sh ] && { sh tests/store/v2_dst.sh ${V2_DST:-} || fail=1; }
 # STATE_KILL="seeds restarts" scales the real-process kill DST.
 part 2 && [ -f tests/store/state_kill.sh ] && { sh tests/store/state_kill.sh ${STATE_KILL:-2 4} || fail=1; }
 # datadir v1 (tool, tl-datadir, node store load) on the disk engine; needs
