@@ -1018,7 +1018,7 @@ var mm_pf_code: u64;
 }
 
 // madvise(2) of [at, at + len) with advice adv.
-@trusted("madvise(2): 23 (MADV_POPULATE_WRITE) of pool pages keeps them mapped and zero; 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), so the pool stays mapped in every process that reads it") fn mm_madv(at: u64, len: u64, adv: u64) -> u64 {
+@trusted("madvise(2): 23 (MADV_POPULATE_WRITE) of pool pages keeps them mapped and zero; 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), so they stay mapped in every process that reads them") fn mm_madv(at: u64, len: u64, adv: u64) -> u64 {
     if adv != 10 && adv != 11 && adv != 23 {
         exit(81);
     }
@@ -1059,6 +1059,24 @@ fn mm_fork_skip(on: u64) -> u64 {
         return 0;
     }
     mm_madv(mm_pool, mm_map(), adv);
+    return 0;
+}
+
+// Around the forks of processes that read no state at all (node/val_harness.tl
+// vh_fork_idle): on 1 makes [at, at + len) MADV_DONTFORK, the range
+// store/state.tl's st_init mapped the pool, the tables and the slabs in,
+// on 0 MADV_DOFORK again; len 0 (no such range) the pool alone, as
+// mm_fork_skip. madvise(2) advises every mapping in the range and answers
+// ENOMEM for the holes between st_init's 1 GiB-aligned mappings.
+fn mm_fork_idle(on: u64, at: u64, len: u64) -> u64 {
+    if len == 0 {
+        return mm_fork_skip(on);
+    }
+    let adv = 11;
+    if on == 1 {
+        adv = 10;
+    }
+    mm_madv(at, len, adv);
     return 0;
 }
 

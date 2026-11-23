@@ -1011,7 +1011,9 @@ fn vg_vx_prewarm() -> u64 {
     }
     vg_vx_pw = 1;
     flush();
+    vh_fork_idle(1);
     vgl_rcw_start(vg_recw);
+    vh_fork_idle(0);
     let t0 = sk_now_ms();
     let it0 = 0;
     while it0 < 1000000 && mp_poll(t0) > 0 fuel 1000000 {
@@ -1387,7 +1389,9 @@ fn node_start(gen: u64) -> u64 {
     if mp_fd != 0 || vr_on == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
         flush();
+        vh_fork_idle(1);
         let nw = vgl_rcw_start(vg_recw);
+        vh_fork_idle(0);
         vga_puts(bufaddr(vg_m_node), 16);
         vga_puts(bufaddr(vg_m_rw), 24);
         put_num(nw);

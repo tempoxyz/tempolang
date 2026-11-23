@@ -545,6 +545,25 @@ fn vh_serve() -> u64 {
     return 0;
 }
 
+// Around the forks of processes that read no state at all (the sender
+// recovery workers, the RPC's front workers, this file's metrics
+// process): on 1 leaves store/state.tl's fixed range (st_init's pool, tables
+// and slabs, from ST_FIX up to st_fixp; the pool alone when it is not at
+// ST_FIX) out of the next forks (store/mpt_mem.tl mm_fork_idle), on 0
+// gives it back. Forked over a loaded state-bloat dump, such children held
+// the state's pages as they were at the fork, so every page the validator
+// and its mempool process (node/spv.tl, replaying the same writes) then
+// wrote was copied while the seven idle children kept the originals: on
+// bloat1gf (22.8M slots, ~13 GB of state) the process tree passed
+// MEM_CAP=24G within 90 s of txgen's load (docs/REAL_STATE.md, "Build
+// path").
+fn vh_fork_idle(on: u64) -> u64 {
+    if mm_pool != ST_FIX || st_fixp <= ST_FIX {
+        return mm_fork_idle(on, 0, 0);
+    }
+    return mm_fork_idle(on, ST_FIX, st_fixp - ST_FIX);
+}
+
 // Before the mempool process forks (node/val_glue.tl, before spv_start,
 // after the RPC's front workers): the metrics process when X or Y listens.
 fn vh_go() -> u64 {
@@ -557,10 +576,13 @@ fn vh_go() -> u64 {
     }
     vh_rfd = (vh_pp[0] | (vh_pp[1] << 8) | (vh_pp[2] << 16)) + 1;
     vh_wfd = (vh_pp[4] | (vh_pp[5] << 8) | (vh_pp[6] << 16)) + 1;
+    // it reads no state: it forks without it (vh_fork_idle)
+    vh_fork_idle(1);
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         vh_serve();
     }
+    vh_fork_idle(0);
     // the validator keeps no copy of the listeners or the read end
     syscall6(3, wsub(vh_rfd, 1), 0, 0, 0, 0, 0);
     let k = 0;
