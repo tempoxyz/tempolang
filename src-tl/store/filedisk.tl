@@ -365,6 +365,7 @@ fn sd_crash() -> u64 {
 // hands it nothing (the caller runs the tail) once sd_fd names another
 // file (fstat's st_dev and st_ino, sd_tid).
 const SD_TMSG = 1040;
+const SD_SYNC1 = 18446744073709551615;   // a message's superblock offset: fsync only
 var sd_tid: u64;
 var sd_tq: u64;
 var sd_tr: u64;
@@ -409,12 +410,14 @@ fn sd_syncer(rq: u64, ws: u64, parent: u64) -> u64 {
             }
             k = k + r * (1 - sd_neg(r));
         }
+        let only = 0;
+        if load64(sd_tmsg) == SD_SYNC1 { only = 1; }
         store64(st, syscall6(SD_SYS_FDATASYNC, sd_fd, 0, 0, 0, 0, 0));
-        if load64(st) == 0 {
+        if load64(st) == 0 && only == 0 {
             sd_pwrite(sd_tmsg + 16, 512, load64(sd_tmsg));
             store64(st, syscall6(SD_SYS_FDATASYNC, sd_fd, 0, 0, 0, 0, 0));
         }
-        if load64(st) == 0 {
+        if load64(st) == 0 && only == 0 {
             sd_pwrite(sd_tmsg + 528, 512, load64(sd_tmsg + 8));
             store64(st, syscall6(SD_SYS_FDATASYNC, sd_fd, 0, 0, 0, 0, 0));
         }
@@ -440,6 +443,16 @@ fn sd_tail_send(sboff: u64, sb: u64, mkoff: u64, mk: u64) -> u64 {
     if syscall6(1, sd_tq, sd_tmsg, SD_TMSG, 0, 0, 0) != SD_TMSG {
         exit(78);
     }
+    sd_n_tails = sd_n_tails + 1;
+    return 1;
+}
+
+// 1 when the syncer took an fsync alone (sd_tail_wait reads its status);
+// 0 without one (the caller fsyncs).
+fn sd_sync_send() -> u64 {
+    if sd_tq == 0 || sd_file_id() != sd_tid { return 0; }
+    store64(sd_tmsg, SD_SYNC1);
+    if syscall6(1, sd_tq, sd_tmsg, SD_TMSG, 0, 0, 0) != SD_TMSG { exit(78); }
     sd_n_tails = sd_n_tails + 1;
     return 1;
 }

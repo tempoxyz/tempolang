@@ -1894,16 +1894,31 @@ fn kv_ck_end(t: KvCkFly) -> u64 {
     return 0;
 }
 
+// A commit's log on its way to the media: with kv_defer_on the log's fsync
+// runs on the device's syncer (sd_sync_send) while the commit applies its
+// batch in memory, and kv_log_wait, which the commit calls before it
+// returns or starts a checkpoint, waits for it: an acknowledged commit is
+// durable as before (kv_log_async: 1 while the syncer has it).
+var kv_log_async: u64;
+session KvLog {
+    -> KvLogFly by kv_log_append;
+    KvLogFly -> by kv_log_wait;
+}
+
 // Writes a commit's sectors to both log halves at log offset off, then
-// fsyncs (canary 1: no fsync).
-fn kv_log_append(q: KvQuiet, off: u64, region: u64) -> u64 {
+// fsyncs them, here or on the syncer (canary 1: no fsync).
+fn kv_log_append(q: KvQuiet, off: u64, region: u64) -> KvLogFly {
     kv_write_run(KV_LOG_OFF + off, kv_lbuf, region);
     kv_write_run(KV_LOG_OFF + kv_half + off, kv_lbuf, region);
+    kv_log_async = 0;
     if kv_canary != 1 {
-        sd_fsync();
+        if kv_defer != 0 { kv_log_async = sd_sync_send(); }
+        if kv_log_async == 0 { sd_fsync(); }
     }
-    return 0;
+    return 1;
 }
+
+fn kv_log_wait(t: KvLogFly) -> u64 { if kv_log_async == 1 { kv_log_async = 0; sd_tail_wait(); } return 0; }
 
 fn kv_commit(block: u64) -> u64 {
     let nsec = (KV_HDR + kv_batch_len + KV_SP - 1) / KV_SP;
@@ -1943,12 +1958,13 @@ fn kv_commit(block: u64) -> u64 {
         if (w & 255) == 1 { pf = pf + kv_round(w >> 24, 8); }
         pr = pr + 1;
     }
-    kv_log_append(q, kv_tail, region);
+    let lf = kv_log_append(q, kv_tail, region);
     // Applying the batch splits, merges and frees nodes: an open cursor's
     // path would name stale pool slots (kv_next would read, and load
     // children into, slots now holding other nodes).
     kv_cur_ok = 0;
     kv_recs(kv_batch, kv_batch_len, kv_batch_n, 1);
+    kv_log_wait(lf);
     kv_seq = kv_seq + 1;
     kv_block = block;
     kv_prev = cs;

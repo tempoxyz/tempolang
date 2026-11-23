@@ -614,5 +614,6 @@ fn sd_corrupted() -> u64 {
 @total fn sd_syncer_start() -> u64 { return 0; }
 @total fn sd_tail_send(sboff: u64, sb: u64, mkoff: u64, mk: u64) -> u64 { return 0; }
 @total fn sd_tail_wait() -> u64 { return 0; }
+@total fn sd_sync_send() -> u64 { return 0; }
 
 @legacy;
