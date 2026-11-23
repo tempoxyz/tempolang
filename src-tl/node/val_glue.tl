@@ -1005,13 +1005,34 @@ var vga_tmp: [u8; 64];       // the 64 bytes tmp points at (node_start)
     return syscall6(35, ts, 0, 0, 0, 0, 0);
 }
 var vg_m_vxp: [u8; 16] = " prewarm ";
+// Around the forks of processes that read no state at all (the sender
+// recovery workers, the RPC's front workers, node/val_harness.tl's metrics
+// process): on 1 leaves store/state.tl's fixed range (st_init's pool, tables
+// and slabs, from ST_FIX up to st_fixp; the pool alone when it is not at
+// ST_FIX) out of the next forks (store/mpt_mem.tl mm_fork_idle), on 0
+// gives it back. Forked over a loaded state-bloat dump, such children held
+// the state's pages as they were at the fork, so every page the validator
+// and its mempool process (node/spv.tl, replaying the same writes) then
+// wrote was copied while the seven idle children kept the originals: on
+// bloat1gf (22.8M slots, ~13 GB of state) the process tree passed
+// MEM_CAP=24G within 90 s of txgen's load (docs/REAL_STATE.md, "Build
+// path").
+fn vg_fork_idle(on: u64) -> u64 {
+    if mm_pool != ST_FIX || st_fixp <= ST_FIX {
+        return mm_fork_idle(on, 0, 0);
+    }
+    return mm_fork_idle(on, ST_FIX, st_fixp - ST_FIX);
+}
+
 fn vg_vx_prewarm() -> u64 {
     if vg_vx_pw == 1 || mp_fd == 0 {
         return 0;
     }
     vg_vx_pw = 1;
     flush();
+    vg_fork_idle(1);
     vgl_rcw_start(vg_recw);
+    vg_fork_idle(0);
     let t0 = sk_now_ms();
     let it0 = 0;
     while it0 < 1000000 && mp_poll(t0) > 0 fuel 1000000 {
@@ -1387,7 +1408,9 @@ fn node_start(gen: u64) -> u64 {
     if mp_fd != 0 || vr_on == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
         flush();
+        vg_fork_idle(1);
         let nw = vgl_rcw_start(vg_recw);
+        vg_fork_idle(0);
         vga_puts(bufaddr(vg_m_node), 16);
         vga_puts(bufaddr(vg_m_rw), 24);
         put_num(nw);
