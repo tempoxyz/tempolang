@@ -1,0 +1,388 @@
+# The disk node, redesigned from the hardware up
+
+This is the design of tempolang's second disk-backed node: a new store
+(datadir v2) and a new node path (`STATE_FILES=disk2`). The goal is to beat
+Rust tempo on real state, not to tune the v1 store. Where it and
+docs/STORAGE.md disagree, this document wins; STORAGE.md stays the record of
+v1. Every measured number names its source. "(est.)" marks arithmetic.
+Thread: https://pyramid.tehq.net/threads/8d060f72-3edb-40d5-b20b-d620719cf187
+
+## 0. Targets
+
+Against Rust tempo `tempo/v1.19.0` (697ea978, which pins reth rev 31d05e14),
+on the docs/REAL_STATE.md method: dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`,
+`COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s cold then warm, N≥3
+interleaved.
+
+| Metric | Rust tempo | tempolang v1 disk (main 21725555) | Target |
+|---|---|---|---|
+| Cold tx/s, bloat10gf | 34,663 | 1,532 | **≥ 41,600** (1.2x) |
+| Warm tx/s, bloat10gf | 33,405 | 1,865 | **≥ 40,100** (1.2x) |
+| Import, bloat10g(f) | 529 s | 864 s | **≤ 529 s**; aim ≤ 180 s |
+| Datadir, bloat10g(f) | 27.7 GB | 33.9 GB | **≤ 27.7 GB**; aim ≤ 10 GB |
+| Cold device read per tx | 0.47 KB | 18.5 KB | ≤ 0.5 KB |
+| 100 GiB (1.64B slots) | ~250 GB datadir (est.) | not run | the same four ratios |
+| In-memory node (docs/PERF.md) | | ~31.6k landed tx/s | **no regression** |
+
+The budget that follows: at 41.6k tx/s the serial chain (the work no other core
+can take) gets at most **24 µs per transaction**, and steady-state reads at
+most ~0.5 KB per transaction (about one 4 KiB page per eight transfers, ~20
+MB/s). Today the disk node's validator thread spends ~640 µs per included
+transfer (REAL_STATE.md, "Ceiling"): 27x over budget.
+
+## 1. Where the 640 µs go, and what removes each piece
+
+The main-thread profile (bloat10gf, perf, 60 s of cold; REAL_STATE.md
+"Ceiling"), in µs per included transfer, against this design. "After" is the
+serial cost left on the validator thread.
+
+| Share | µs/tx now | What it is | Design piece | Serial µs/tx after (est.) |
+|---|---|---|---|---|
+| 31% | 198 | root: td_region trie walk 22.5, of it kv trie-node lookups 10.4 and seeks 6.4 | §2.4 no stored nodes below bucket depth, §4 resident top, root workers, root-ahead | 2 |
+| 11.5% | 74 | execution, reads through eng → kv → pread | §3 cross-block cache, prewarm, batched reads | 15-20 (§6.3) |
+| 16.7% | 107 | kv_commit: apply 7.3, checkpoint pages 5.7 | §7 logical WAL, forked merger | 1 |
+| 5.5% | 35 | second root of a block built before its parent finalized | §4.1 one root per block | 0 |
+| 15% | 96 | admission: pl_exec of every arriving tx | §6.2 admission process on a reader epoch | 1 |
+| 13% | 83 | selection, seal, RPC glue | §6 pipeline | 3 |
+| off-CPU | | cold page waits (18.5 KB/tx) | §2 preimages under the owner, §3 prewarm | 0 on the serial path |
+| | **~640** | | | **~22-27** |
+
+The last row is the honest part. Storage alone takes the disk node from ~1.5k
+tx/s to about the in-memory node's rate: that node builds at 36 µs per
+transaction (root 9) and did 16.9k on bloat1gf against Rust's 30.7k
+(REAL_STATE.md "Ceiling"). 1.2x Rust also needs the shared build path at
+≤ 20 µs/tx (§6.3). That is shared code which moves the in-memory node, so it
+lands only with a box A/B that shows no regression.
+
+## 2. On-disk layout (datadir v2)
+
+### 2.1 Principles
+
+- **One read per cold key.** A lookup is a binary search of a RAM page index,
+  then one 4 KiB page read. No B+tree descent, and no one tree for all data.
+- **Co-location by owner.** An account's slots, sorted by `keccak(slot)`,
+  and their preimages when kept, sit on the account's own pages. A block's new
+  slots for one account (the expiring-nonce ring: 2-3 per transfer) land on
+  that account's few hot pages. In v1 they land on a random leaf among ~170M
+  Preimages entries (table 7, keyed by `keccak(slot)` alone), which is why v1
+  reads 18.5 KB per cold transfer. reth's HashedStorages is dupsort under
+  `keccak(addr)` for the same reason.
+- **Store no trie node that can be recomputed from a page already read.**
+  reth stores every branch. mojempo exp-disk5 stores none below a per-owner
+  bucket depth, and measured device reads per tx 9.8 → 1.4 and build root -68%
+  at 100 GiB.
+- **Bytes are encoding.** v1's 33.9 GB is a 32 B owner in every entry (5.6 GB),
+  unstripped values (5.0), entry headers (4.2), duplicated node hashes (2.0)
+  and one byte per nibble in keys.
+
+### 2.2 Files
+
+The datadir is `state.v2`, one file grown with fallocate in 1 GiB steps, and
+`wal.v2`, an append-only ring of logical block records (§5). `state.v2` holds:
+
+- a **double superblock** (2 × 4 KiB): format version 2, the last applied block
+  and its state root, the page index's extents and checksum, the top table's
+  extents, the WAL position it covers, and opaque meta (256 B);
+- **pages**, 4 KiB, of four kinds: FA (accounts), FS (slots), CODE, and TT (top
+  table). 16 KiB pages are a format constant to measure.
+
+### 2.3 Page format (from PR #763, src-tl/store/pages.tl)
+
+Every page has a 48 B header (kind, flags, count, the owner for FS, gen,
+checksum, first key), entries packed from the front and a u16 directory from
+the back. The page index also holds the page's checksum, so a lost, stale or
+misdirected write is caught.
+
+- **FS (slots).** Sorted by `(owner = keccak(addr), hslot = keccak(slot))`,
+  with the owner stored once per page. An entry is `shared-prefix u8 | hslot
+  suffix | vlen u8 | value with leading zeros stripped`, plus its 2 B directory
+  slot. A bloat slot (a 3 B value) costs ~36 B; #763 measured **41.2 B/slot for
+  FS+FA** on bloat1g. **Strict fences:** no 8-byte key prefix straddles two
+  pages, so one page always answers a lookup.
+- **Slot preimages, optional.** With `--preimages` the raw slot (32 B,
+  zero-stripped) follows the value in the same entry, so the put lands on the
+  page the write already dirtied. Rust keeps none (hashed state only), and only
+  `db state --format json` needs them, so they are **off by default**.
+- **FA (accounts).** Sorted by `keccak(addr)`: a varint nonce, the stripped
+  balance, a flags byte, then the code hash, storage root and TIP-1108
+  commitment when present, and the 20 B address preimage, always. An EOA is
+  ~43 B (est.).
+- **CODE.** By code hash, chunked.
+
+### 2.4 The trie: a resident top table and buckets
+
+- Each trie (the account trie, and one per owner) has a **bucket depth** D: the
+  shallowest nibble depth at which every subtree has ≤ 512 leaves (mojempo's
+  `BK_BUCKET_TARGET`). A small trie is one bucket (D = 0).
+- A **bucket** is the run of FS (or FA) entries under one D-nibble prefix: a few
+  consecutive pages, with page starts aligned to bucket starts. Its first page's
+  header holds the bucket's top branch (a state mask and 16 × 32 B child
+  hashes). The nodes below it are not stored: a dirty bucket's subtrie is
+  rebuilt from its leaves, on pages the value reads already loaded.
+- Nodes **above** D live in the **top table**: `state_mask u16 | packed ext
+  nibbles | 32 B per branch child`, with no own hash (it is in the parent, and
+  the root is in the superblock). It is read into RAM at open with one
+  sequential read and stays resident: ~0.2 GB at 10 GiB, ~2 GB at 100 GiB
+  (est.).
+- A bucket past 2,048 leaves (adversarial growth) splits 16 ways and D grows
+  for that subtree; the top table records each subtree's depth.
+
+Expected size at bloat10g (163.8M slots): FS+FA 41.2 B, bucket headers ~2 B,
+index 0.2 B: **~44 B/slot, ~7.5 GB** (est.) against Rust's 27.7 GB, and
+~13 GB with preimages. At 100 GiB, ~75 GB against ~250 GB (est.).
+
+### 2.5 Page index
+
+A sorted array with one 16 B entry per page, `(first key prefix 8 B, page id
+u32, checksum u32)`: ~2M entries (32 MB) at 10 GiB, ~25M (0.4 GB) at 100 GiB.
+It is loaded at open; a lookup is a binary search, then one page read. Open is
+O(index + top table): ≤ 1 s at 10 GiB, ≤ 5 s at 100 GiB.
+
+## 3. The read path
+
+The reads that reach the disk are first touches; a cache of committed trie
+nodes gave no cold win (REAL_STATE.md, "A write-through cache of trie nodes").
+So the read path moves first touches off the serial thread and batches them.
+
+### 3.1 Cross-block state cache
+
+A record cache keyed by `addr` and `(addr, slot)`, absent values included, in
+the validator process. It is refreshed with every block's post-state and shared
+by build and verification. It is state.tl's slab cache with eviction added and
+a budget inside MEM_CAP (default 4 GiB, Rust's cross-block cache size). On
+txgen's load the hot set (1,000 senders, 4 tokens, the nonce ring: ~6k slots
+and ~1k accounts) is resident after the first block, which is why Rust reads
+0.47 KB per tx.
+
+### 3.2 Prewarm
+
+While block N executes, P prewarm processes (default 4) execute the selected
+transactions 16 ahead on a read-only view and record the keys they touch; the
+executor then issues one batched read for the misses. A prewarm process needs a
+consistent view (§6.1). Until reader epochs exist, it may still issue `pread`
+or `fadvise(WILLNEED)` hints: the kernel page cache is shared, and a hint is
+never trusted.
+
+### 3.3 Batched I/O: io_uring
+
+- A new `store/uring.tl`: `io_uring_setup` and `io_uring_enter` (425, 426)
+  through `syscall6`, the SQ and CQ rings and SQEs mmapped from the ring fd, and
+  the SQ tail published with a plain store after the SQE stores (x86 TSO). One
+  ring per process (`SINGLE_ISSUER | DEFER_TASKRUN`), 256 entries, QD 64-256,
+  buffered reads. Each raw syscall site is `@trusted` with a row in
+  ARCHITECTURE.md's table.
+- A pread fallback when setup returns -EPERM or -ENOSYS, and the same
+  `get_batch(keys) -> pages` API in simdisk.tl, so the crash DSTs cover it.
+- mojempo exp-uring measured 413-520k IOPS per process at QD 64 against 13-15k
+  with pread, and buffered reads as fast as O_DIRECT. Single reads stay plain
+  `pread`. Streams (merge, import, WAL) use O_DIRECT, or `DONTNEED` after sync,
+  so they don't evict the pages lookups need.
+
+Expected: cold device read per tx 18.5 KB → ≤ 1 KB from §2 alone (est.: the
+random Preimages leaf and the trie-node pages are gone), with first-touch
+latency off the serial thread from §3.2 and §3.3.
+
+## 4. State roots: incremental and parallel
+
+- **A sorted dirty set per block.** The block's writes, already in RAM, sorted
+  by `(owner, hslot)`. A storage trie's dirty buckets are runs of that list.
+- **Bucket rehash.** For each dirty bucket, whose pages are resident because
+  its values were read to execute, rebuild its subtrie from the leaves, hashing
+  level by level with `keccak256_many` (crypto/keccak.tl:267, the AVX-512 path
+  that mpt_mem uses and trie_db does not).
+- **Top table update** in RAM: the dirty paths above D, the storage root into
+  the account's FA leaf, then the account trie the same way.
+- **Parallel.** Storage roots are independent. R root workers (forked, default
+  4) take owners partitioned statically by `keccak(addr)` nibble range (tl0 has
+  no CAS, so no work stealing). The top table and bucket pages they read are
+  shared memory (a memfd mapped `MAP_FIXED` over the arena range before fork,
+  as `st_share_slab` does), and each worker writes only its own owners'
+  hashes. The account trie runs after, on worker 0.
+- **Root-ahead.** Each transaction's dirty keys stream to the root workers
+  while the block executes (Rust's sparse-trie task, zempo's root_ahead), so the
+  serial tail is only the last transactions plus the account trie.
+
+Expected: the root's 31% (~198 µs/tx) → ~2 µs/tx serial, and ~5 µs/tx of
+worker CPU (est., from the in-memory node's 9 µs at 36 µs/tx without the
+trie_db walk).
+
+### 4.1 One root per block
+
+The built block's post-state, dirty list and root go straight to finalization
+(Rust's InsertExecutedBlock): the proposer never re-executes or re-roots its
+own block. A block built before its parent finalized keeps its rooted batch in
+an unfinalized delta layer (§7), so the 22% of big blocks that root twice today
+(5.5% of the thread) root once.
+
+## 5. Durability
+
+- **An acknowledged finalized block is durable**, as in v1. Finalization
+  appends the block's logical record to `wal.v2` (block number, parent root,
+  root, and the sorted dirty list as `(key, new value)`, ~40 B per write) and
+  waits for its `fdatasync`, which runs on the syncer process while the next
+  block executes (v1's KvLog shape took the log step from 28 to 2.6 ms). Rust is
+  weaker: it acknowledges after batched persistence every ~25 blocks and relies
+  on consensus to re-deliver what a crash lost.
+- **Checkpoints are merges.** The merger (§7) writes new pages copy-on-write,
+  fsyncs them, flips the superblock to the new index and top table, and moves
+  the WAL's low-water mark. A page is reused only once the superblock that freed
+  it is durable **and** no reader epoch older than that superblock is alive.
+- **Recovery** reads the newest valid superblock, loads the index and top table,
+  and replays the `wal.v2` records after its block, recomputing each root and
+  checking it against the record. The replay is bounded: the merger runs every
+  K = 32 blocks or 256 MiB of WAL. Recovery yields a prefix of the acknowledged
+  blocks.
+- **Verified by** a crash DST over simdisk at every op class (torn, lost,
+  reordered and misdirected writes, bit rot; kv_dst's canaries ported), a kill
+  test on a real file, and a differential: the same random workload on v2,
+  mpt_mem and the reference (the oracle) gives the same roots.
+
+## 6. Processes and pipeline
+
+tl0 has no threads, so every stage off the validator thread is a forked process
+that talks over `MAP_SHARED` SPSC rings with futex wake (the rfr_* and spv_*
+pattern). Handoffs inside the validator process are typed with session types.
+
+```mermaid
+flowchart LR
+  RPC[RPC front workers x16-48: decode, ecrecover] --> ADM[admission process: pool checks on a reader epoch]
+  ADM -->|ring| SEL
+  subgraph VAL[validator process: the serial chain]
+    SEL[select] --> EX[execute block N, state cache] --> SEAL[seal, finalize N]
+  end
+  EX -->|keys ahead| PW[prewarm x4: io_uring batched reads]
+  PW -->|pages| EX
+  EX -->|dirty keys per tx| RW[root workers x4: buckets, keccak256_many]
+  RW -->|storage roots| SEAL
+  SEAL -->|logical record| WAL[(wal.v2, fdatasync on the syncer)]
+  SEAL -->|delta layer| MG[merger: CoW pages, superblock flip]
+  MG --> SV[(state.v2)]
+```
+
+### 6.1 Reader epochs
+
+Forked readers are off on the v1 disk node because a child's view goes stale
+and a freed page can be reused under it. v2 fixes both by construction. Pages
+are immutable once written (copy-on-write). Every reader process holds an
+epoch: the superblock generation it reads plus the delta layers newer than it,
+all in shared memory. The merger reuses a page only below the oldest live
+epoch. This is what lets admission, prewarm and root workers be processes.
+
+### 6.2 Stages
+
+| Stage | Where | Typed as | Takes off the serial chain |
+|---|---|---|---|
+| Intake: decode, ecrecover | RPC front workers (16 → 48: TL_RPCW's cap) | FrontReq (exists) | |
+| Admission: nonce, balance, expiry | one admission process on a reader epoch (the split mempool, TL_SPLITVAL, back on) | `Adm { Seen -> Admitted / Rejected }` | 15% |
+| Prewarm | 4 processes | a `Sent -> by on_done; Sent -> by on_lost` pair, `parks` | first-touch waits |
+| Build | validator | `Build` (exists) | |
+| Roots | 4 root workers, root-ahead | `Sent / on_done` per owner range | 31% |
+| Seal, finalize | validator | `Blk { -> Built; Built -> Rooted; Rooted -> Logged; Logged -> Durable; Durable -> Applied }` | |
+| WAL fsync | syncer | KvLog's shape | |
+| Merge, checkpoint | merger process | `Merge { Planned -> Written -> Synced -> Flipped }` | 26% |
+
+The `Blk` session makes "acknowledged before its log flush", "committed twice"
+and "reused a root that was never computed" compile errors. The order of blocks
+(N before N+1) stays a runtime check. Handoffs across processes are plain u64s
+on rings and are not typed; each side's job table is (`parks`, `drain`).
+
+### 6.3 The build itself (shared path)
+
+With the stages above, the serial chain is selection, execution and seal. The
+in-memory node spends 36 µs per transaction there (root 9). To reach ≤ 24 µs:
+
+- **Continuous building:** build block N+1 while N is rooted, logged and merged.
+  Today the cadence waits (VG_BLOCK_MS 550, build deadline 300 ms).
+- **Parallel build:** the TL_PAR / vpx workers (verification only today,
+  TL_PAR_BUILD 0) execute the selected transactions on a reader epoch, and the
+  builder replays the records whose reads still match. TIP-20 transfers between
+  distinct senders conflict only on fee and token totals.
+
+These touch propose.tl, import.tl and vpx.tl, which the in-memory node links.
+They land only with a box A/B (scripts/bench-box/ab.sh, 95% interval above
+zero), and should help both nodes.
+
+## 7. Writes, delta and merge
+
+- A finalized block's writes become one **delta layer** in shared memory:
+  eng_layers.tl's skip list, rehomed into a memfd so the merger and the readers
+  see it, ordered by `(owner, hslot)`. A read checks the cache, then the delta
+  layers newest first, then the pages.
+- The **merger**, a forked process on its own core, runs every K blocks. It
+  takes the oldest layers and collapses repeated writes (Rust's masking: a hot
+  key written every block hits the disk once per merge). It rewrites only the
+  touched pages (split at 100%, join below 50%), their bucket headers and the
+  top table's changed pages, writes them with O_DIRECT in ascending runs,
+  fsyncs, flips the superblock and frees the layers. It never blocks a block:
+  if it falls behind, the layers grow up to a budget (default 2 GiB); past it,
+  finalization waits, and a counter shows it.
+
+Expected: commit and checkpoint, 26% of the thread → ~1 µs/tx (the append).
+Device writes per transfer from ~75 KB (v1: random 4 KiB copy-on-write leaves
+and node pages) to ~2 KB (est.: hot pages rewritten once per merge).
+
+## 8. Import
+
+- **Parallel by partition.** W workers (default 8) read the dump in stripes,
+  hash keys with `keccak256_many`, and spool records to 4,096 partitions by
+  owner and the top nibbles of `keccak(slot)` (STORAGE.md 3.6; mojempo's
+  waves).
+- Each partition is sorted in RAM, cut into FS/FA pages and buckets, its
+  subtries built bottom-up, and its sealed pages written at their final
+  offsets. The top table is merged last.
+- No trie nodes below D, no per-slot history (Rust writes ~100 of its 159.5
+  B/slot as block-0 changesets and history), no Preimages table.
+
+Expected: v1 takes 864 s on one core at 201k entries/s. mojempo's import does
+1.29M entries/s and #763's page build 0.9M slots/s per core, so 10 GiB becomes
+disk-bound: ~7.5 GB written once plus the spool, **≤ 180 s** (est.), writing
+≤ 1.6x the final size.
+
+## 9. Code map and landing order
+
+New files link only into `STATE_FILES=disk2` (node/sources.sh), so the full
+validator and follower stay sha256-identical, and every landing shows it. New
+store code is checked tl0 (`@total`, `@span`), never `@legacy`.
+
+| File | What |
+|---|---|
+| store/pages.tl | FA, FS and CODE pages (from #763), strict fences |
+| store/v2_index.tl | page index, top table, bucket depth |
+| store/v2_root.tl | bucket rehash, top-table update, root workers |
+| store/v2_wal.tl | logical WAL and recovery |
+| store/v2_delta.tl | shared delta layers, reader epochs |
+| store/v2_merge.tl | the merger process |
+| store/v2_import.tl | parallel import |
+| store/uring.tl | io_uring with a pread fallback; simdisk's batch API |
+| store/v2.tl | the engine API the node calls |
+| node/state_disk2.tl | the node binding (`STATE_FILES=disk2`) |
+| tests/store/v2_*.sh | crash DST, kill test, root differential against mpt_mem and the oracle |
+
+Landing order, each stage measured and recorded in REAL_STATE.md before the
+next:
+
+1. **M1, layout and import:** pages, index, buckets, the full root from pages,
+   parallel import, and the node binding on v1's in-order pipeline. Scoreboard:
+   datadir, import, cold read per tx, tx/s.
+2. **M2, persistence off the block path:** WAL, delta layers, merger, one root
+   per block.
+3. **M3, roots:** resident top, bucket rehash, root workers, root-ahead.
+4. **M4, reads:** cross-block cache, prewarm, io_uring.
+5. **M5, admission and intake:** reader epochs, the admission process, front
+   workers past 16 (shared code: box A/B).
+6. **M6, build:** continuous and parallel build (shared code: box A/B).
+7. **75-100 GiB**, which needs ~450 GB free (dev-georgios has 119 GB free on
+   2026-11-23: a box, or space freed), then networked on AWS.
+
+## 10. Sources
+
+- Rust tempo and reth: tempo 697ea978, reth 31d05e14. HashedStorages is dupsort
+  under `keccak(addr)`; AccountsTrie and StoragesTrie are packed
+  (BranchNodeCompact, 6 B of masks plus 32 B per hash); 8 prewarm threads run
+  16 transactions ahead into a cross-block cache; the sparse trie is kept
+  across blocks, with 32+32 proof workers; persistence runs on its own thread
+  every ~25 blocks.
+- mojempo exp-disk5 (5db296b), exp-store and exp-uring; zempo
+  docs/MULTI-REGION.md.
+- tempolang PR #763 (pages.tl: 54.87 B/slot without preimages, 88.85 with them,
+  on bloat1g), eng_layers.tl (c17d77e7), docs/STORAGE.md, docs/REAL_STATE.md.
