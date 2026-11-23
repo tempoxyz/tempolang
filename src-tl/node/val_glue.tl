@@ -227,6 +227,7 @@ var vg_sp_pview: u64;
 var vg_sp_epoch: u64;
 var vg_sp_any: u64;               // 1 once a speculative build was wanted
 var vg_m_sp: [u8; 24] = " spec built/used ";
+var vg_m_eager: [u8; 24] = " pace waited/eager ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
 var vg_m_px: [u8; 32] = " par blocks/rep/run ";      // with TL_PAR: verified, rebuilt and built (children's included)
@@ -462,6 +463,12 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
         na_enum(vt_n_spec_lost);
         na_eputs(vg_m_skip, 32);
         na_enum(vg_n_sp_skip);
+        if vg_n_eager != 0 {
+            na_eputs(vg_m_eager, 24);
+            na_enum(vg_n_pace);
+            na_eput('/');
+            na_enum(vg_n_eager);
+        }
         if vg_co != 0 {
             na_eputs(vg_m_co, 24);
             na_enum(vg_n_co_sent);
@@ -3470,9 +3477,28 @@ fn vgc_failed(d: u64) -> u64 {
     return 0;
 }
 
+// 1 when the pool holds at least what a build fits (its measured work per
+// transaction, propose.tl pr_xns + pr_zns + pr_mns, over the build
+// deadline): the cadence below waits for the pool to gather a block, and
+// a pool that already holds one gathers nothing the block can take while
+// it waits. A lone validator fed by its RPC (docs/REAL_STATE.md's load)
+// waited 210-285 ms of each ~440 ms view that way with 16,000-19,000
+// transactions pooled and ~10,000 fitting, so it built a third of the
+// time; under such a backlog blocks follow each other as fast as they
+// build. On a devnet past ~30k tx/s the cadence never waits (pace_ms 0,
+// docs/PERF.md), so only a backlog below that changes anything.
+var vg_n_eager: u64;         // proposals the backlog built without waiting
+fn vg_backlog() -> u64 {
+    let per = wadd(wadd(pr_xns, pr_zns), pr_mns);
+    if per == 0 || vg_build_ms == 0 {
+        return 0;
+    }
+    return mp_live >= wmul(vg_build_ms, 1000000) / per;
+}
+
 // ms until a block on parent is due to be built (the cadence above), 0
 // when now: its timestamp plus vg_block_ms, less the last build's time
-// (at most half the cadence).
+// (at most half the cadence); 0 under a backlog (vg_backlog).
 fn vg_pace_wait(parent: u64, now: u64) -> u64 {
     if vg_block_ms == 0 {
         return 0;
@@ -3500,6 +3526,10 @@ fn vg_pace_wait(parent: u64, now: u64) -> u64 {
     }
     let due = wadd(pms, wsub(vg_block_ms, lead));
     if now >= due {
+        return 0;
+    }
+    if vg_backlog() == 1 {
+        vg_n_eager = wadd(vg_n_eager, 1);
         return 0;
     }
     return due - now;
