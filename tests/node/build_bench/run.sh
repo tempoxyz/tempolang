@@ -34,7 +34,15 @@
 # And warm (TL_WARM_BUILD=1, two TL_PAR workers): the builds executed by
 # the persistent workers (node/vpx.tl, wm_hands > 0, none refused), with
 # the same checks.
+# Expiring: 0x76 transfers on expiring nonces (MIX kind 4, txgen's tip20
+# load), which share one nonce lane (propose.tl's loose lane). Every block
+# takes the whole lane, and placing the next block's arrivals must meet
+# about one entry each (lwalk <= 4 an arrival): a block's included entries
+# stay linked until a selection passes them, and when pr_link_to walked
+# past them from the lane's end, each arrival met all of them (lwalk
+# ~360,000 for 1,800 transfers here; 20% of an offline build of 80,000).
 # usage: tests/node/build_bench/run.sh <tlc>   (a stdin build0 like seed/tlc)
+# env: BUILD_BENCH_ONLY (run only the scenarios whose name contains it)
 set -eu
 TL0C=$1
 export TL0C
@@ -70,8 +78,11 @@ capture() {
 }
 fail=0
 S=${SIGNERS:-4}
+skip=0
 run() { # run <name> <env...>: the bench's output in $o
   n=$1; shift
+  skip=0
+  case $n in *"${BUILD_BENCH_ONLY:-}"*) ;; *) skip=1; return 0 ;; esac
   scenario=$((scenario + 1))
   if [ -n "$keep" ]; then
     d=$keep/$(printf '%02d' "$scenario")
@@ -84,6 +95,7 @@ run() { # run <name> <env...>: the bench's output in $o
   echo "== $n"; echo "$o"
 }
 want() { # want <name> <pattern>
+  [ $skip = 0 ] || return 0
   if echo "$o" | grep -q "$2"; then
     [ -z "$keep" ] || printf 'PASS %s\n' "$1" >> "$d/assertions.log"
   else
@@ -105,6 +117,14 @@ want "cold check" '^RESULT check all_ok=1 blocks=8$'
 run warm $B PAR=2 TL_PAR_MIN=1 TL_PAR_TIME=1 TL_WARM_BUILD=1
 want "warm builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0 .* wm_hands=[1-9][0-9]* wm_miss=0 '
 want "warm check" '^RESULT check all_ok=1 blocks=[1-9]'
+run expiring $B MIX="0 0 0 0 1" VALID=25
+want "expiring builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0$'
+want "expiring check" '^RESULT check all_ok=1 blocks=[1-9]'
+if [ $skip = 0 ]; then
+  lw=$(echo "$o" | sed -n 's/^RESULT blocks=.* txs=\([0-9]*\) .* lwalk=\([0-9]*\) .*/\1 \2/p')
+  if [ -n "$lw" ] && [ "${lw#* }" -le $((4 * ${lw% *})) ]; then echo "expiring lane walk: ok (txs lwalk: $lw)"
+  else echo "expiring lane walk: FAIL (txs lwalk: ${lw:-none}, want lwalk <= 4 txs)"; fail=1; fi
+fi
 run "parent hash" $B BH=1 PIPE=1 NB_SEAL_LAG=20000
 want "parent hash builder" '^RESULT pipe=1 blocks=[0-9]* txs=1800 .* all_built=1 .* k_retry=[1-9][0-9]* k_bad=0 k_reorg=0 k_dead=0 .* skip=0 cut=0 left=0'
 want "parent hash check" '^RESULT check all_ok=1 blocks=[1-9]'
