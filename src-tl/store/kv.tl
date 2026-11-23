@@ -84,7 +84,14 @@
 // checksum, free list head and its checksum, high-water mark, free count,
 // its checksum at 120) to slot (gen + 1) % 2, fsync, then the gen
 // marker of gen + 1, fsync; only then do pending pages become free, and
-// the log restarts at offset 512 under the new gen.
+// the log restarts at offset 512 under the new gen. kv_defer_on (the node)
+// leaves a checkpoint that a commit's dirty budget started in flight after
+// its pages and free list are written: the tail from the first fsync on
+// runs on filedisk's syncer process (or, on simdisk, when the checkpoint
+// ends), and the next commit or checkpoint ends it before writing
+// anything (session KvCkpt below). The device sees the same writes in the
+// same order as a synchronous checkpoint, so the format and recovery do
+// not change; the commit that started it was durable before it began.
 //
 // Recovery (kv_open): take the valid superblock with the highest gen
 // (none: an empty tree, gen 0), scan the tree from its root on disk,
@@ -259,6 +266,15 @@ var kv_ftmp: u64;
 var kv_fi: u64;
 var kv_fj: u64;
 var kv_bad: u64;
+// Deferred checkpoints (kv_defer_on): the in-flight one parked here (session
+// KvCkpt), its gen and superblock checksum, and whether the device's
+// syncer runs its tail.
+var kv_defer: u64;
+var kv_ck_park: [u64; 1];
+var kv_ck_ng: u64;
+var kv_ck_sbcs: u64;
+var kv_ck_async: u64;
+var kv_n_deferred: u64;
 
 // Sizes for kv_init (bytes, bytes, slots); call before kv_init/kv_open.
 // The dirty-node budget above which a commit checkpoints (0: half the
@@ -266,7 +282,7 @@ var kv_bad: u64;
 // list (pages are then verified when first read; a bad one stops the
 // process, exit 83, except while kv_open replays the log: it then
 // returns error 2). Call before kv_open.
-fn kv_tune(budget: u64, lazy: u64) -> u64 {
+@total fn kv_tune(budget: u64, lazy: u64) -> u64 {
     kv_dbudget = budget;
     kv_lazy = lazy;
     return 0;
@@ -274,7 +290,7 @@ fn kv_tune(budget: u64, lazy: u64) -> u64 {
 
 // The pool is a cache of nodes: it must hold the dirty budget plus what
 // one commit dirties, and the tree's height; clean nodes are evicted.
-fn kv_config(disk: u64, log: u64, pool: u64) -> u64 {
+@total fn kv_config(disk: u64, log: u64, pool: u64) -> u64 {
     if kv_pool != 0 {
         exit(80);
     }
@@ -364,7 +380,7 @@ fn kv_csum(a: u64, n: u64, h: u64) -> u64 {
 }
 
 // The checksum seed of page pg written by the checkpoint of gen g.
-fn kv_page_seed(pg: u64, g: u64) -> u64 {
+@total fn kv_page_seed(pg: u64, g: u64) -> u64 {
     return kv_mix(KV_CS_SEED ^ wmul(pg, 0x9E3779B97F4A7C15) ^ wmul(g, 0xC2B2AE3D27D4EB4F));
 }
 
@@ -797,6 +813,7 @@ fn kv_snew(kind: u64) -> u64 {
 // A page that left the tree: free only once a superblock without it is
 // durable (canary 5: at once).
 fn kv_page_gone(pg: u64) -> u64 {
+    if kv_ck_flying() == 1 { kv_ck_drain(89); }
     if pg != 0 {
         if kv_canary == 5 {
             kv_fpush(pg);
@@ -1724,7 +1741,61 @@ fn kv_marker_ok() -> u64 {
     return 1;
 }
 
-fn kv_checkpoint() -> u64 {
+// A checkpoint in two steps. kv_ck_begin writes every dirty node and the
+// free list (sd_write: this process reads them back like any page) and
+// builds the superblock of gen + 1 and its gen marker; kv_ck_end runs the
+// durability tail (fsync, the superblock, fsync, the marker, fsync), or
+// waits for the device's syncer to have run it (sd_tail_send: filedisk's
+// forked syncer, off this thread), then frees the pages that superblock
+// released and restarts the log under the new gen. kv_checkpoint does both
+// at once. With kv_defer_on, a commit over the dirty budget parks the
+// checkpoint in flight (kv_ck_park) and returns; the store is then read,
+// and written by nothing but the tail: kv_quiet ends it before any commit
+// or checkpoint writes, so the device sees the synchronous checkpoint's
+// writes in the same order and recovery is unchanged (a crash leaves gen
+// kv_gen with its log, every acknowledged commit, or gen + 1). Nothing
+// frees a page while one is in flight (only a commit's apply and spills
+// do; kv_page_gone halts, exit 89, if one did), so the pages kv_ck_end
+// frees are exactly the ones its superblock lists as free once durable.
+// A KvQuiet (made only by kv_quiet, once no checkpoint is in flight) lets
+// its holder write the log; starting a checkpoint consumes it, so nothing
+// writes the log while that checkpoint (a KvCkFly) is in flight.
+session KvCkpt {
+    -> KvQuiet by kv_quiet;
+    KvQuiet: kv_log_append;
+    KvQuiet -> KvCkFly by kv_ck_begin;
+    KvQuiet -> by kv_quiet_end;
+    KvCkFly -> by kv_ck_park1;
+    -> KvCkFly by kv_ck_unpark;
+    KvCkFly -> by kv_ck_end;
+    KvCkFly -> by kv_ck_lost;
+    parks kv_ck_park;
+    drain kv_ck_drain;
+    outlives;
+}
+
+// Commits over the dirty budget leave their checkpoint in flight (the node).
+fn kv_defer_on() -> u64 { kv_defer = 1; return sd_syncer_start(); }
+fn kv_quiet() -> KvQuiet { let t = kv_ck_unpark(0); if t != 0 { kv_ck_end(t); } return 1; }
+
+@total fn kv_quiet_end(q: KvQuiet) -> u64 { return 0; }
+// A crash took the in-flight checkpoint (DST: kv_open in the same process).
+@total fn kv_ck_lost(t: KvCkFly) -> u64 { return 0; }
+fn kv_ck_park1(i: u64, t: KvCkFly) -> u64 { kv_ck_park[i] = t; return 0; }
+@total fn kv_ck_flying() -> u64 { if kv_ck_park[0] != 0 { return 1; } return 0; }
+fn kv_ck_unpark(i: u64) -> KvCkFly { let t = kv_ck_park[i]; kv_ck_park[i] = 0; return t; }
+
+// Ends the in-flight checkpoint, then exits with code.
+fn kv_ck_drain(code: u64) -> u64 {
+    let i = 0;
+    while i < 1 fuel 1 { let t = kv_ck_unpark(i); if t != 0 { kv_ck_end(t); } i = i + 1; }
+    return kv_exit(code);
+}
+@total fn kv_exit(code: u64) -> u64 { exit(code); return 0; }
+
+fn kv_checkpoint() -> u64 { let q = kv_quiet(); let t = kv_ck_begin(q); kv_ck_end(t); return 0; }
+
+fn kv_ck_begin(q: KvQuiet) -> KvCkFly {
     let ng = kv_gen + 1;
     kv_wgen = ng;
     let before = kv_n_pages;
@@ -1742,9 +1813,6 @@ fn kv_checkpoint() -> u64 {
         kv_n_ckpt_max = kv_n_pages - before;
     }
     kv_wflush();
-    if kv_canary != 3 {
-        sd_fsync();
-    }
     sd_zero(kv_sbuf, 512);
     store64(kv_sbuf, KV_MAGIC_SB);
     store64(kv_sbuf + 8, ng);
@@ -1763,34 +1831,62 @@ fn kv_checkpoint() -> u64 {
     store64(kv_sbuf + 112, kv_flc);
     let sbcs = kv_csum(kv_sbuf, KV_SBC, KV_CS_SEED);
     store64(kv_sbuf + KV_SBC, sbcs);
-    sd_write((ng % 2) * 512, kv_sbuf, 512);
-    if kv_canary == 3 {
-        let d = 0;
-        while d < kv_dn fuel 65 {
-            sd_write(kv_pgoff(load64(kv_dpg + d * 8)), kv_dbuf + d * KV_PAGE, KV_PAGE);
-            d = d + 1;
-        }
-    }
-    sd_fsync();
     // The durable record of the newest gen, apart from the superblock.
     kv_marker_set(ng, sbcs);
-    sd_write(KV_LOG_OFF, kv_mbuf, 512);
-    sd_fsync();
+    kv_ck_ng = ng;
+    kv_ck_sbcs = sbcs;
+    kv_ck_async = 0;
+    if kv_canary != 3 {
+        kv_ck_async = sd_tail_send((ng % 2) * 512, kv_sbuf, KV_LOG_OFF, kv_mbuf);
+    }
+    return 1;
+}
+
+fn kv_ck_end(t: KvCkFly) -> u64 {
+    let ng = kv_ck_ng;
+    if kv_ck_async != 0 {
+        sd_tail_wait();
+    } else {
+        if kv_canary != 3 {
+            sd_fsync();
+        }
+        sd_write((ng % 2) * 512, kv_sbuf, 512);
+        if kv_canary == 3 {
+            let d = 0;
+            while d < kv_dn fuel 65 {
+                sd_write(kv_pgoff(load64(kv_dpg + d * 8)), kv_dbuf + d * KV_PAGE, KV_PAGE);
+                d = d + 1;
+            }
+        }
+        sd_fsync();
+        sd_write(KV_LOG_OFF, kv_mbuf, 512);
+        sd_fsync();
+    }
     kv_fmerge();
     kv_gen = ng;
-    kv_sbcs = sbcs;
-    kv_prev = sbcs;
+    kv_sbcs = kv_ck_sbcs;
+    kv_prev = kv_ck_sbcs;
     kv_tail = KV_LOG_DATA;
     kv_n_checkpoints = kv_n_checkpoints + 1;
+    return 0;
+}
+
+// Writes a commit's sectors to both log halves at log offset off, then
+// fsyncs (canary 1: no fsync).
+fn kv_log_append(q: KvQuiet, off: u64, region: u64) -> u64 {
+    kv_write_run(KV_LOG_OFF + off, kv_lbuf, region);
+    kv_write_run(KV_LOG_OFF + kv_half + off, kv_lbuf, region);
+    if kv_canary != 1 {
+        sd_fsync();
+    }
     return 0;
 }
 
 fn kv_commit(block: u64) -> u64 {
     let nsec = (KV_HDR + kv_batch_len + KV_SP - 1) / KV_SP;
     let region = nsec * 512;
-    if kv_tail + region > kv_lend {
-        kv_checkpoint();
-    }
+    let q = kv_quiet();
+    if kv_tail + region > kv_lend { let t0 = kv_ck_begin(q); kv_ck_end(t0); q = kv_quiet(); }
     let h = kv_cbuf;
     store64(h, KV_MAGIC_C);
     store64(h + 8, kv_gen);
@@ -1813,11 +1909,7 @@ fn kv_commit(block: u64) -> u64 {
         store64(kv_lbuf + i * 512 + KV_SP, kv_tag(cs, i));
         i = i + 1;
     }
-    kv_write_run(KV_LOG_OFF + kv_tail, kv_lbuf, region);
-    kv_write_run(KV_LOG_OFF + kv_half + kv_tail, kv_lbuf, region);
-    if kv_canary != 1 {
-        sd_fsync();
-    }
+    kv_log_append(q, kv_tail, region);
     // Applying the batch splits, merges and frees nodes: an open cursor's
     // path would name stale pool slots (kv_next would read, and load
     // children into, slots now holding other nodes).
@@ -1836,9 +1928,13 @@ fn kv_commit(block: u64) -> u64 {
         budget = kv_pool_n / 2;
     }
     if kv_ndirty > budget {
-        // Dirty-page budget: the commit is durable; write the tree now.
-        kv_checkpoint();
+        // Dirty-page budget: the commit is durable; write the tree now
+        // (kv_defer: its tail in flight until the next write).
+        let t = kv_ck_begin(q);
+        if kv_defer != 0 { kv_ck_park1(0, t); kv_n_deferred = kv_n_deferred + 1; } else { kv_ck_end(t); }
         kv_n_budget_ckpts = kv_n_budget_ckpts + 1;
+    } else {
+        kv_quiet_end(q);
     }
     return 1;
 }
@@ -2500,6 +2596,8 @@ fn kv_zero_sector(abs: u64) -> u64 {
 // Recovery. 0 ok, 2 the newest superblock's tree is corrupt.
 // 3 the log proves an acknowledged commit or the newest superblock was lost.
 fn kv_open() -> u64 {
+    let lost = kv_ck_unpark(0);
+    if lost != 0 { kv_ck_lost(lost); }
     kv_soft = 1;
     kv_bad = 0;
     let rc = kv_open1();

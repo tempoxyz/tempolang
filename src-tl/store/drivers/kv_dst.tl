@@ -784,6 +784,11 @@ fn kd_run_seed(seed: u64, ops: u64) -> u64 {
     if kd_mode == 4 {
         sd_lie = 50;
     }
+    // Odd seeds leave budget checkpoints in flight (the node's kv_defer: on
+    // simdisk the next commit runs the tail) under a small dirty budget, and
+    // read the whole store while one is in flight.
+    kv_defer = seed & 1;
+    kv_dbudget = kv_defer * (8 + seed % 64);
     kv_open();
     kd_reset_model();
     let commit_p = 50 + kvr_below(kd_rng, 250);
@@ -821,6 +826,9 @@ fn kd_run_seed(seed: u64, ops: u64) -> u64 {
                     }
                 } else {
                     kd_commit_ack();
+                    if kv_ck_flying() == 1 && (op & 3) == 0 && kd_check(kd_acked, 0) == 0 {
+                        return kd_violation(24);
+                    }
                     kd_lc_ok = 1;
                     kd_lc_off = t0;
                     if kv_n_checkpoints != nck {

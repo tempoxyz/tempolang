@@ -264,6 +264,7 @@ var eng_hlog: u64;
 var eng_hflags: u64;
 var eng_cfg_ram: u64;
 var eng_cfg_dirty: u64;     // kv's dirty-page budget for the next kv geometry (0: kv's default, half the pool)
+var eng_cfg_defer: u64;     // 1: budget checkpoints end at the next write (kv_defer_on), their tail on filedisk's syncer
 
 var eng_ai_key: u64;
 var eng_ai_on: u64;
@@ -590,9 +591,12 @@ const ENG_MBN = 264;
     return kv_open();
 }
 
-@trusted("kv_config and kv_tune (@legacy): kv's geometry, once per process") fn eng_kv_config(disk: u64, log: u64, pool: u64, dirty: u64) -> u64 {
+@trusted("kv_config, kv_tune and kv_defer_on (@legacy): kv's geometry and checkpoint mode, once per process") fn eng_kv_config(disk: u64, log: u64, pool: u64, dirty: u64, defer: u64) -> u64 {
     kv_config(disk, log, pool);
     kv_tune(dirty, 1);
+    if defer != 0 {
+        kv_defer_on();
+    }
     return 0;
 }
 
@@ -940,7 +944,7 @@ fn eng_kv_geom(disk: u64, log: u64, ram_mib: u64) -> u64 {
         if pool < 256 {
             pool = 256;
         }
-        eng_kv_config(disk, log, pool, eng_cfg_dirty);
+        eng_kv_config(disk, log, pool, eng_cfg_dirty, eng_cfg_defer);
         return 0;
     }
     if kv_disk != disk || kv_log_size != log {
@@ -2215,6 +2219,13 @@ fn eng_forget() -> u64 {
 // keeps kv's default, half the pool (the import's).
 @total fn eng_config_dirty(pages: u64) -> u64 {
     eng_cfg_dirty = pages;
+    return 0;
+}
+
+// Budget checkpoints left in flight until the next commit (kv.tl's
+// kv_defer_on), for the next kv geometry: the node's.
+@total fn eng_config_defer(on: u64) -> u64 {
+    eng_cfg_defer = on;
     return 0;
 }
 

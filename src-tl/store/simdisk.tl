@@ -144,7 +144,7 @@ fn sd_zero(dst: u64, n: u64) -> u64 {
 
 // filedisk.tl takes program argument i as its file; the simulated disk
 // has none.
-fn sd_use_arg(i: u64) -> u64 {
+@total fn sd_use_arg(i: u64) -> u64 {
     return 0;
 }
 
@@ -195,7 +195,7 @@ fn sd_init(size: u64, seed: u64) -> u64 {
     return 0;
 }
 
-fn sd_clear_targets() -> u64 {
+@total fn sd_clear_targets() -> u64 {
     sd_crash_at = 0;
     sd_crash_wr = 0;
     sd_crash_fs = 0;
@@ -606,4 +606,10 @@ fn sd_stale(lo: u64, hi: u64, n: u64, c: u64) -> u64 {
 fn sd_corrupted() -> u64 {
     return sd_flag(6) | sd_flag(7);
 }
+// The syncer of filedisk.tl's deferred checkpoint tails: none here (kv.tl
+// runs a deferred tail itself when it ends the checkpoint).
+@total fn sd_syncer_start() -> u64 { return 0; }
+@total fn sd_tail_send(sboff: u64, sb: u64, mkoff: u64, mk: u64) -> u64 { return 0; }
+@total fn sd_tail_wait() -> u64 { return 0; }
+
 @legacy;

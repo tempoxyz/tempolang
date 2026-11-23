@@ -1613,6 +1613,10 @@ fn main() -> u64 {
     eng_sim_seed = ed_seed;
     eng_config(16, 2);
     eng_config_ram(8);
+    // Even seeds leave budget checkpoints in flight under a small dirty
+    // budget (the node's eng_config_defer; simdisk runs each tail at the
+    // next commit, so power losses land in it).
+    if ed_seed % 2 == 0 { eng_config_dirty(16 + ed_seed % 48); eng_config_defer(1); }
     if ed_mode == 'p' {
         eng_config_layers(1);
     }

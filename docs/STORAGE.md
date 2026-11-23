@@ -315,6 +315,21 @@ in it.
 - Startup costs the 0.4 GB index read plus a replay of at most one merge interval of blocks.
 - When a fast restart matters, the merge interval is capped at 64 blocks of work, or by time.
 
+**Deferred checkpoint tails (kv.tl today, the node's datadir v1).** A
+checkpoint that a commit's dirty budget starts writes its pages and free
+list on the block path, then hands the durability tail (fsync, superblock,
+fsync, gen marker, fsync) to a syncer process (filedisk.tl, forked at
+open, sharing only the file) and returns; the next commit or checkpoint
+waits for it before writing anything (session `KvCkpt`: a `KvQuiet`
+token, made only once no checkpoint is in flight, is what lets a commit
+write the log, and starting a checkpoint consumes it). The device sees
+the synchronous checkpoint's writes in the same order, so the on-disk
+format and recovery are unchanged; what moves off the block path is the
+writeback and the three device flushes, overlapped with the next block's
+build. Commits made while a checkpoint is in flight (a log that keeps
+them across the gen change) would overlap the commit too; that is a
+format change, not made yet.
+
 Bulk import sets `import-in-progress` in the superblock first. It clears the
 flag only in the last superblock write, after every page and the index are
 fsynced. `eng_open` returns 5 for a store that still carries the flag.

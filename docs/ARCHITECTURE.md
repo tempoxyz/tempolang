@@ -2783,7 +2783,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/eng.tl` | `eng_kv_commit` | kv_commit (@legacy): writes kv's batch |
 | `src-tl/store/eng.tl` | `eng_kv_ckpt` | kv_checkpoint (@legacy) |
 | `src-tl/store/eng.tl` | `eng_kv_open1` | kv_open (@legacy): recovery over the attached disk |
-| `src-tl/store/eng.tl` | `eng_kv_config` | kv_config and kv_tune (@legacy): kv's geometry, once per process |
+| `src-tl/store/eng.tl` | `eng_kv_config` | kv_config, kv_tune and kv_defer_on (@legacy): kv's geometry and checkpoint mode, once per process |
 | `src-tl/store/eng.tl` | `eng_sd_read` | sd_read (@legacy disk) writes dst's n bytes |
 | `src-tl/store/eng.tl` | `eng_sd_write` | sd_write and sd_fsync (@legacy disk): reads src's n bytes |
 | `src-tl/store/eng.tl` | `eng_bkep` | eng_bk_ent0 is 0 or eng_bulk_begin's ENG_EN-byte block; halts on 0 |

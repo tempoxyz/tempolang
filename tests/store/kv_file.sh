@@ -10,7 +10,8 @@
 # kv_commit returns; it is killed with SIGKILL after a random 0.05..2.5 s,
 # and a new process must recover exactly commits 1..k (kv_open rc 0,
 # kv_verify, every key and value, nothing past) with
-# last_acked <= k <= last_acked + 1.
+# last_acked <= k <= last_acked + 1; again with deferred checkpoints
+# (their tails on filedisk's syncer process).
 # A SIGKILL does not drop the page cache: this checks process-crash
 # consistency (what reached pwrite(2) survives), not power loss; the
 # simulated disk's DST (kv_dst.sh) covers power loss.
@@ -65,14 +66,14 @@ for dir in 0 1; do
     rm -f "$D/r.db"
 done
 
-# killrun iterations ack: sets viol, plus1, zero
+# killrun iterations ack [defer]: sets viol, plus1, zero
 killrun() {
 viol=0 plus1=0 zero=0 it=0
 while [ $it -lt "$1" ]; do
     it=$((it + 1))
     rm -f "$D/k.db"
     # writer: 10M keys in batches of 100, 64 MiB disk, 256 KiB log, killed long before it ends
-    "$BIN" 0 "$D/k.db" 10000000 100 32 64 256 4000 0 "$2" > "$D/w.out" 2>&1 &
+    "$BIN" 0 "$D/k.db" 10000000 100 32 64 256 4000 0 "$2" "${3:-0}" > "$D/w.out" 2>&1 &
     pid=$!
     r=$(od -An -N2 -tu2 /dev/urandom | tr -d ' ')
     sleep "$(awk -v r="$r" 'BEGIN { printf "%.3f", 0.05 + 2.45 * r / 65535 }')"
@@ -99,6 +100,12 @@ done
 killrun "$KILLS" 1
 echo "kv_file kill iterations=$KILLS violations=$viol recovered_unacked_commit=$plus1 killed_before_format=$zero (process crash, page cache kept)"
 v1=$viol
+# Deferred checkpoints (kv_defer_on, the node's mode): a 200-node dirty
+# budget leaves each checkpoint's durability tail to filedisk's syncer, a
+# forked process the kill takes down with the writer (PR_SET_PDEATHSIG).
+killrun "$KILLS" 1 1
+echo "kv_file kill deferred iterations=$KILLS violations=$viol recovered_unacked_commit=$plus1 killed_before_format=$zero"
+v1=$((v1 + viol))
 # Canary: the writer acknowledges each commit 50 ms before calling kv_commit.
 killrun 8 2
 if [ $viol -eq 0 ]; then echo "kv_file FAIL kill canary (early ack) not caught"; fail=1; else echo "kv_file kill canary caught: violations=$viol of 8"; fi

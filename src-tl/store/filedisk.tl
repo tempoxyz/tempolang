@@ -94,7 +94,7 @@ fn sd_zero(dst: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn sd_neg(r: u64) -> u64 {
+@total fn sd_neg(r: u64) -> u64 {
     return slt(r, 0);
 }
 
@@ -339,7 +339,122 @@ fn sd_crash() -> u64 {
 }
 
 // Media corruption never happens on a file here.
-fn sd_corrupted() -> u64 {
+@total fn sd_corrupted() -> u64 {
     return 0;
+}
+// The syncer (kv.tl's deferred checkpoints): a process forked by
+// sd_syncer_start that runs a checkpoint's durability tail off the
+// caller's thread. sd_tail_send hands it the superblock and gen marker
+// (one 1,040-byte pipe write, atomic); it runs fdatasync, the superblock's
+// pwrite, fdatasync, the marker's pwrite, fdatasync, in that order, on the
+// same open file, and answers one status byte; sd_tail_wait reads it (a
+// failure or a dead syncer exits 78, as a failed fsync does). The caller
+// writes nothing to the file in between (kv_quiet), so the device sees
+// the synchronous checkpoint's order. The syncer dies with its caller
+// (PR_SET_PDEATHSIG SIGKILL): a power loss or kill at any point of the
+// tail is a crash at that point. Started after sd_attach, not O_DIRECT;
+// 1 once running. It syncs the file open when it started: sd_tail_send
+// hands it nothing (the caller runs the tail) once sd_fd names another
+// file (fstat's st_dev and st_ino, sd_tid).
+const SD_TMSG = 1040;
+var sd_tid: u64;
+var sd_tq: u64;
+var sd_tr: u64;
+var sd_tmsg: u64;
+var sd_n_tails: u64;
+
+fn sd_syncer_start() -> u64 {
+    if sd_tq != 0 || sd_direct == 1 {
+        return sd_tq != 0;
+    }
+    sd_tmsg = arena_alloc(SD_TMSG + 160);
+    sd_tid = sd_file_id();
+    let p = sd_tmsg + SD_TMSG;
+    if syscall6(22, p, 0, 0, 0, 0, 0) != 0 || syscall6(22, p + 8, 0, 0, 0, 0, 0) != 0 {
+        exit(75);
+    }
+    let parent = syscall6(39, 0, 0, 0, 0, 0, 0);
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 {
+        sd_syncer(load64(p) & 0xFFFFFFFF, load64(p + 8) >> 32, parent);
+    }
+    if sd_neg(pid) == 1 {
+        exit(75);
+    }
+    syscall6(SD_SYS_CLOSE, load64(p) & 0xFFFFFFFF, 0, 0, 0, 0, 0);
+    syscall6(SD_SYS_CLOSE, load64(p + 8) >> 32, 0, 0, 0, 0, 0);
+    sd_tq = load64(p) >> 32;
+    sd_tr = load64(p + 8) & 0xFFFFFFFF;
+    return 1;
+}
+
+// The syncer's loop: never returns (exits when the request pipe ends).
+fn sd_syncer(rq: u64, ws: u64, parent: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);
+    let st = sd_tmsg + SD_TMSG;
+    while syscall6(110, 0, 0, 0, 0, 0, 0) == parent fuel SD_FUEL {
+        let k = 0;
+        while k < SD_TMSG fuel SD_FUEL {
+            let r = syscall6(0, rq, sd_tmsg + k, SD_TMSG - k, 0, 0, 0);
+            if r == 0 || (sd_neg(r) == 1 && r != wsub(0, 4)) {
+                exit(0);
+            }
+            k = k + r * (1 - sd_neg(r));
+        }
+        store64(st, syscall6(SD_SYS_FDATASYNC, sd_fd, 0, 0, 0, 0, 0));
+        if load64(st) == 0 {
+            sd_pwrite(sd_tmsg + 16, 512, load64(sd_tmsg));
+            store64(st, syscall6(SD_SYS_FDATASYNC, sd_fd, 0, 0, 0, 0, 0));
+        }
+        if load64(st) == 0 {
+            sd_pwrite(sd_tmsg + 528, 512, load64(sd_tmsg + 8));
+            store64(st, syscall6(SD_SYS_FDATASYNC, sd_fd, 0, 0, 0, 0, 0));
+        }
+        store64(st, load64(st) != 0);
+        if syscall6(1, ws, st, 1, 0, 0, 0) != 1 {
+            exit(0);
+        }
+    }
+    exit(0);
+    return 0;
+}
+
+// 1 when the syncer took the tail (superblock sb to sboff, marker mk to
+// mkoff); 0 without one (the caller runs it).
+fn sd_tail_send(sboff: u64, sb: u64, mkoff: u64, mk: u64) -> u64 {
+    if sd_tq == 0 || sd_file_id() != sd_tid {
+        return 0;
+    }
+    store64(sd_tmsg, sboff);
+    store64(sd_tmsg + 8, mkoff);
+    sd_copy(sd_tmsg + 16, sb, 512);
+    sd_copy(sd_tmsg + 528, mk, 512);
+    if syscall6(1, sd_tq, sd_tmsg, SD_TMSG, 0, 0, 0) != SD_TMSG {
+        exit(78);
+    }
+    sd_n_tails = sd_n_tails + 1;
+    return 1;
+}
+
+fn sd_tail_wait() -> u64 {
+    let st = sd_tmsg + SD_TMSG;
+    store64(st, 1);
+    let r = wsub(0, 4);
+    while r == wsub(0, 4) fuel SD_FUEL {
+        r = syscall6(0, sd_tr, st, 1, 0, 0, 0);
+    }
+    if r != 1 || (load64(st) & 255) != 0 {
+        exit(78);
+    }
+    return 0;
+}
+
+// sd_fd's file: st_dev and st_ino (fstat), mixed.
+fn sd_file_id() -> u64 {
+    let st = sd_tmsg + SD_TMSG + 16;
+    if syscall6(5, sd_fd, st, 0, 0, 0, 0) != 0 {
+        exit(75);
+    }
+    return wmul(load64(st), 0x9E3779B97F4A7C15) ^ load64(st + 8);
 }
 @legacy;

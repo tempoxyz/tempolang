@@ -184,6 +184,7 @@ fn main() -> u64 {
     let pool = kf_num(8, 8000);
     let direct = kf_num(9, 0);
     let ack = kf_num(10, 0);
+    let defer = kf_num(11, 0);
     if kf_vlen > KV_VMAX || kf_vlen < 8 || batch == 0 || direct > 1 {
         exit(64);
     }
@@ -194,6 +195,9 @@ fn main() -> u64 {
     kv_config(disk, log, pool);
     if mode == 0 {
         sd_init(disk, 0);
+        // defer: commits over a 200-node budget leave their checkpoint's tail
+        // to filedisk's syncer (the node's mode), a forked process.
+        if defer == 1 { kv_tune(200, 0); kv_defer_on(); }
         let rc = kv_open();
         if rc != 0 {
             exit(65);
