@@ -220,20 +220,14 @@ fn vr_hold_tick() -> u64 {
 
 // The time held so far (ms), the current hold included.
 fn vr_hold_ms() -> u64 {
-    if vr_hold == 1 {
-        return (vr_hold_us + (imp_now_us() - vr_hold_t)) / 1000;
-    }
+    if vr_hold == 1 { return (vr_hold_us + (imp_now_us() - vr_hold_t)) / 1000; }
     return vr_hold_us / 1000;
 }
 
 // 1 when the pool's pending subpool is at least TL_GOSSIP_DEEP deep.
 fn vr_backlog() -> u64 {
-    if vr_gdeep == 0 {
-        return 0;
-    }
-    if pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] >= vr_gdeep {
-        return 1;
-    }
+    if vr_gdeep == 0 { return 0; }
+    if pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] >= vr_gdeep { return 1; }
     return 0;
 }
 var vr_fr_k: u64;                  // front workers asked for (TL_RPCW)
@@ -262,9 +256,7 @@ fn vr_fr_one(e: u64) -> u64 {
         store64(e + 80, rpc_eneg);
         store64(e + 88, rpc_ecode);
         let mn = rpc_emsg_n;
-        if mn > 4096 {
-            mn = 4096;
-        }
+        if mn > 4096 { mn = 4096; }
         store64(e + 96, mn);
         mem_copy(e + RFR_EMSG, rpc_emsg, mn);
         store64(e + 104, rpc_edata_on);
@@ -272,9 +264,7 @@ fn vr_fr_one(e: u64) -> u64 {
         let dn = 0;
         if rpc_edata_on == 1 {
             dn = rpc_edata_n;
-            if dn > 4096 {
-                dn = 4096;
-            }
+            if dn > 4096 { dn = 4096; }
             mem_copy(e + RFR_EDATA, rpc_edata, dn);
         }
         store64(e + 120, dn);
@@ -704,7 +694,10 @@ fn pl_sink_del(h32: u64) -> u64 {
 //   ready  mempool -> consensus: what pl_sink_add hands the builder, in
 //          the pool's nonce order, decoded and hashed, with the sender the
 //          pool recovered (its sender cache entry); and pl_sink_del's
-//          hashes. The builder drains it between network polls
+//          hashes. Over a disk store each is preceded by the accounts and
+//          slots the pool read from the store since the last (type 3,
+//          store/warm.tl), which the consensus process keeps for its own
+//          reads (spv_rget). The builder drains it between network polls
 //          (spv_pump), gossips and announces the new ones.
 //   state  consensus -> mempool: state_full.tl's mirror stream
 //          (ovl_mirror2: seals, commits, drops, write sets) and each
@@ -727,6 +720,7 @@ var spv_rdy: u64;
 var spv_gin: u64;
 var spv_hdr: [u8; 16];
 var spv_rh: [u8; 152];        // a ready record's header
+var spv_wq: [u8; 8];          // where a reader's store entries are (type 3, node/state_disk.tl)
 var spv_ob: u64;              // op 6's payload scratch
 var spv_n_rput: u64;          // ready records written (mempool)
 var spv_n_rdrop: u64;         // and refused, the ring full
@@ -830,10 +824,14 @@ fn spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 {
         spv_cg(base, cap, r + 16, dst, spv_rn);
     }
     store64(spv_ctl + cr, r + len);
+    if typ == 3 && st_fetch == 1 {
+        st_back(ST_BK_WARM, 0, dst, spv_rn);
+    }
     return typ;
 }
 
-// pl_sink_add in the mempool process: the transaction on the ready ring
+// pl_sink_add in the mempool process: the transaction on the ready ring,
+// over a disk store after what the pool read from it (type 3, store/warm.tl)
 // (type 1: flags u64 (1 gossip and announce it, 2 the sender cache entry
 // follows, 4 the pool's sender, 8 announce it only), hash 32, sender 20 (+4), sender cache
 // entry 80, its length u64, then its bytes).
@@ -865,6 +863,12 @@ fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
     }
     store64(rh, f);
     store64(rh + 144, n);
+    if st_fetch == 1 {
+        let wn = st_back(ST_BK_WARM, bufaddr(spv_wq), 0, 0);
+        if wn > 0 {
+            spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 3, load64(bufaddr(spv_wq)), wn, 0, 0);
+        }
+    }
     if spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, 152, p, n) == 0 {
         // counted (pl_sink_lost): the pool offers it again after the block
         spv_n_rdrop = spv_n_rdrop + 1;

@@ -143,7 +143,7 @@ if [ "${STATE_FILES:-}" = full ]; then
   if [ "$SF_DISK" = 1 ]; then
     # store/uring.tl (io_uring batched page reads, pread fallback) and its
     # filedisk glue (sd_get_batch) link only into disk builds.
-    STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/uring.tl $T/filedisk_batch.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $S/node/state_disk.tl"
+    STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/uring.tl $T/filedisk_batch.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $T/warm.tl $S/node/state_disk.tl"
   elif [ "$SF_DISK" = 2 ]; then
     STATE_FILES="$STATE_FILES $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_file.tl $S/node/state_disk2.tl"
   elif [ "${STORE_LOAD:-}" = 1 ] && [ -f "$S/node/store_load.tl" ] && [ -f "$T/eng.tl" ]; then

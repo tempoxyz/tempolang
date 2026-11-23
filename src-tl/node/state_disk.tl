@@ -113,6 +113,10 @@ var sdk_snapa: u64;
 var sdk_snaps: u64;
 var sdk_reused: u64;
 var sdk_rd: u64;                    // 1: this process is a reader (sdk_reader)
+var sdk_wm: u64;                    // 1: a reader's entries arrived (store/warm.tl)
+// 1 (a check build only): every entry used is read from the store as well
+// and compared, exit 61 on a difference
+const SDK_WCK = 0;
 const SDK_RD_PAGES = 131072;        // a reader's kv pool: 512 MiB of pages
 
 fn sdk_ms() -> u64 {
@@ -194,7 +198,22 @@ fn sdk_acct(addr20: u64, h: u64) -> u64 {
     }
     st_keccak256(addr20, 20, e + ST_A_HKEY);
     let b = sdk_buf;
-    if eng_account(addr20, b) == 1 {
+    // the split mempool process's reads (store/warm.tl): answered from its
+    // entries when it read the account first, noted when this is it
+    let w = 0;
+    if sdk_wm == 1 {
+        w = wm_acct(addr20, b, kv_block);
+        if SDK_WCK == 1 && w != 0 && (2 - eng_account(addr20, b + 1024) != w || (w == 1 && mem_eq(b, b + 1024, 136) == 0)) {
+            sdk_die(61);
+        }
+    }
+    if w == 0 {
+        w = 2 - eng_account(addr20, b);
+        if sdk_rd == 1 {
+            wm_note_acct(addr20, b, 2 - w, kv_block);
+        }
+    }
+    if w == 1 {
         // nonce @0, balance @8, code hash @40, storage root @72, cc @104
         store64(e + ST_A_EXISTS, 1);
         store64(e + ST_A_NONCE, load64(b));
@@ -460,6 +479,9 @@ fn sdk_final(block: u64) -> u64 {
     }
     sdk_rc2(eng_commit(block), 6);
     sdk_commits = sdk_commits + 1;
+    if sdk_wm == 1 && (sdk_commits & 63) == 0 {
+        sdk_wm_line();
+    }
     i = 0;
     while i < sdk_lan fuel 1099511627776 {
         let a = load64(sdk_la + 8 * i);
@@ -477,6 +499,25 @@ fn sdk_final(block: u64) -> u64 {
     sdk_lsn = 0;
     sdk_lcn = 0;
     sdk_mark_ok = 0;
+    return 0;
+}
+
+// Every 64th commit with a reader's entries on: "state_disk warm <taken>
+// <misses answered> <too new>" (store/warm.tl's counters).
+var sdk_m_wm: [u8; 16] = "state_disk warm ";
+fn sdk_wm_line() -> u64 {
+    let i = 0;
+    while i < 16 fuel 16 {
+        put(load8(bufaddr(sdk_m_wm) + i));
+        i = i + 1;
+    }
+    put_num(wm_n_put);
+    put(' ');
+    put_num(wm_n_hit);
+    put(' ');
+    put_num(wm_n_late);
+    put(10);
+    flush();
     return 0;
 }
 
@@ -499,9 +540,33 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
     }
     if op == ST_BK_SLOT {
         if load64(x + ST_A_PRE) == 1 {
-            eng_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL);
+            let w = 0;
+            if sdk_wm == 1 {
+                w = wm_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL, kv_block);
+                if SDK_WCK == 1 && w != 0 {
+                    eng_slot(x + ST_A_ADDR, y + ST_S_RAW, sdk_buf + 2048);
+                    if mem_eq(y + ST_S_VAL, sdk_buf + 2048, 32) == 0 {
+                        sdk_die(61);
+                    }
+                }
+            }
+            if w == 0 {
+                eng_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL);
+                if sdk_rd == 1 {
+                    wm_note_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL, kv_block);
+                }
+            }
         }
         return 0;
+    }
+    if op == ST_BK_WARM {
+        // a reader takes its entries (x: where their address goes), the
+        // owner keeps a reader's (y, z) for its own misses
+        if x != 0 {
+            return wm_take(x);
+        }
+        sdk_wm = 1;
+        return wm_put(y, z);
     }
     if op == ST_BK_LOADALL {
         return sdk_loadall(x, y);
