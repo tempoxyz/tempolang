@@ -20,8 +20,13 @@
 #   bloat<N>   tempo-xtask generate-localnet (zempo tools/e2e/run.sh's: two
 #              validators 127.0.0.2:8000,127.0.0.3:8100, seed 42, 4 accounts)
 #              -> genesis.json; generate-state-bloat --size $SIZE_MIB (default
-#              1024) --token 0..3 -> state_bloat.bin. ACCOUNTS/SLOTS count the
-#              genesis alloc plus one slot per dump entry.
+#              1024) --token 0..3 --balance $BLOAT_BALANCE (each holder's
+#              balance of each token, default 1,000,000) -> state_bloat.bin.
+#              ACCOUNTS/SLOTS count the genesis alloc plus one slot per dump
+#              entry. bloat10gf (docs/REAL_STATE.md): SIZE_MIB=10240
+#              BLOAT_BALANCE=16777215, the 10 GiB dump with every balance
+#              still 3 bytes but 16.8x larger, so the load's senders never
+#              run out of fee token.
 #   mainnet    scripts/node-replay/tempo-snap.sh KEEP=1: tempo's newest
 #              snapshot (block B) as a reth datadir (reth/) and the tempolang
 #              snapshot of B (snap.bin); zempo's legacy-import of it (zempo/);
@@ -94,7 +99,7 @@ bloat() {
   if [ ! -f "$out/state_bloat.bin" ]; then
     log "generating a $mib MiB state-bloat dump"
     "$SD/bin/tempo-xtask" generate-state-bloat --size "$mib" --out "$out/state_bloat.bin.tmp" \
-      --token 0 --token 1 --token 2 --token 3 > "$SD/logs/bloat-$1.log" 2>&1
+      --token 0 --token 1 --token 2 --token 3 --balance "${BLOAT_BALANCE:-1000000}" > "$SD/logs/bloat-$1.log" 2>&1
     mv "$out/state_bloat.bin.tmp" "$out/state_bloat.bin"
   fi
   e=$(dump_entries "$out/state_bloat.bin")

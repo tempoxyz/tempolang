@@ -69,16 +69,18 @@ tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --
 awk 'f; /^ARGV$/ { f = 1 }' "$out/argv.raw" > "$out/argv"; [ -s "$out/argv" ] || sb_die "load: no node argv ($out/argv.raw)"
 spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
 # Each phase signs from its own LOAD_ACCOUNTS (txgen.nu pipeline's --accounts,
-# 1,000) of the dump's funded accounts: generate-state-bloat gives the first
-# 10,000 of txgen's mnemonic 1,000,000 of each token, and a TIP-20 transfer
-# pays ~5,230 pathUSD in fees, so 1,000 senders carry ~191k transactions.
-# With one range for both phases warm ran out of fee token ("insufficient
-# funds for gas * price + value", -32003) after ~187k included in all, so warm
-# measured what cold had left. Phase k (cold 0, warm 1) uses accounts
-# [k * LOAD_ACCOUNTS, (k + 1) * LOAD_ACCOUNTS): cold is bench-e2e.nu's own range, warm
-# the same spec with the users pool moved (txgen's include + merge, same file
-# name so the pipeline sees the same preset). A phase that includes more than
-# ~191k still runs out: funding_failures counts its rejections.
+# 1,000) of the dump's signable accounts: generate-state-bloat derives the
+# first 10,000 of txgen's mnemonic and gives every holder BLOAT_BALANCE of
+# each token (setup.sh), and a TIP-20 transfer pays ~5,230 pathUSD in fees
+# (txgen admits one only while 30,000 are left). On bloat10g (1,000,000 each)
+# 1,000 senders carry ~191k transactions, which Rust tempo spends in ~20 s;
+# bloat10gf (16,777,215 each) carries ~3.2M per 1,000 senders, so neither
+# implementation runs out in a 90 s phase. Phase k (cold 0, warm 1) uses
+# accounts [k * LOAD_ACCOUNTS, (k + 1) * LOAD_ACCOUNTS): cold is
+# bench-e2e.nu's own range, warm the same spec with the users pool moved
+# (txgen's include + merge, same file name so the pipeline sees the same
+# preset). funding_failures counts a phase's insufficient-funds rejections
+# ("insufficient funds for gas * price + value", -32003).
 LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-1000}
 mkdir -p "$out/warm"
 printf 'include:\n  - %s\nmerge:\n  accounts:\n    users:\n      range:\n        - %s\n        - %s\n' \
