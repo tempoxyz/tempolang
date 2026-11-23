@@ -330,6 +330,21 @@ build. Commits made while a checkpoint is in flight (a log that keeps
 them across the gen change) would overlap the commit too; that is a
 format change, not made yet.
 
+**The commit's log flush on the syncer, and its leaf prefetch (kv.tl,
+the node).** With `kv_defer_on` a commit writes its log sectors (both
+halves), hands the `fdatasync` to the same syncer (`sd_sync_send`: a
+message that only flushes) and applies its batch in memory meanwhile;
+`kv_log_wait` waits for the flush before the commit returns or starts a
+checkpoint (session `KvLog`: `kv_log_append` makes a `KvLogFly` and only
+`kv_log_wait` ends it, so no commit returns with its log in flight). An
+acknowledged commit is durable as before and the device sees the same
+writes in the same order: no format change. Before the log write the
+commit also starts reading the leaves of its records in the tables
+`kv_pf_tables` names (`kv_pf`: the internal nodes load as a get loads
+them, the leaf page gets `posix_fadvise(WILLNEED)`); the node names
+Preimages (table 7), whose hashed keys put a block's new slots on leaves
+nothing else read. A hint: nothing on disk changes.
+
 Bulk import sets `import-in-progress` in the superblock first. It clears the
 flag only in the last superblock write, after every page and the index are
 fsynced. `eng_open` returns 5 for a store that still carries the flag.

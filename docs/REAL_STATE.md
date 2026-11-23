@@ -573,3 +573,85 @@ Rust 16.7, 5.8, 3.0; tempolang 6.4, 1.7, 11.1):
 - tempolang on bloat10gf matches bloat10g (cold 1,326 here, 1,360-1,395
   in session s42 on the same code): the balances' values change nothing
   it does. Import and datadir are bloat10g's (same sizes, same code).
+
+## A commit's preimage leaves read ahead, its log flushed on the syncer (2026-11-23)
+
+Where a block's commit went (main, a build that prints each commit's
+staging, log write + fdatasync, apply and checkpoint times and its page
+loads; bloat10g, 1,000 senders; blocks of more than 3,000 trie-node
+records): 250 ms mean = staging 61 (median 19: 22% of these blocks root
+their batch again, see Next) + log 28 + apply 121 + checkpoint 41. The
+apply loaded 1,287 pages per block from disk, nearly all leaves of
+Preimages (table 7): every new slot (one expiring-nonce entry per
+transfer) puts `keccak(slot) -> slot` there, a key that lands anywhere in
+~170M entries no read of the block touched; the off-CPU trace put 36% of
+the validator's cold read waits (73% of warm) in that apply.
+
+Two changes (store/kv.tl, filedisk.tl, eng.tl; node/state_disk.tl):
+
+- **Preimage leaves read ahead.** Before it writes its log, kv_commit
+  walks its batch and, for the tables `kv_pf_tables` names, starts each
+  record's leaf read (`kv_pf`: the internal nodes load as a get loads
+  them, the leaf page gets `posix_fadvise(WILLNEED)`). The node names
+  Preimages only (`eng_config_prefetch(128)`): the other tables' leaves
+  were read by the block's execution and root. A hint: the store, the
+  batch and the log are what they were.
+- **The log's flush on the syncer.** The commit's `fdatasync` goes to the
+  checkpoint tails' syncer process while the commit applies its batch,
+  and `kv_log_wait` waits for it before the commit returns (session
+  `KvLog`, docs/STORAGE.md 3.5): acknowledged commits are as durable as
+  before, the device sees the same writes in the same order.
+
+Instrumented (bloat10g, single runs): prefetching every table cut the
+apply from 121 to 36 ms but the walk itself cost 27 ms; Preimages only,
+apply 41 ms and ~13 ms of walk (with the internal pages it loads); with
+the flush on the syncer the log step fell from 28 to 2.6 ms and the
+commit's median from 175 to 99 ms.
+
+Measured (dev-georgios, bloat10gf, CPUS=0-7, MEM_CAP=24G, COLD=1,
+TL_DATADIR_V1=1, N=5 per arm interleaved with Rust in session s51, order
+rotated per round; load averages at start: main 6.4, 1.7, 11.1, 6.4, 7.5;
+this change 8.0, 9.2, 11.4, 7.6, 8.7):
+
+| Arm | Cold tx/s | Warm tx/s | Cold p50 / p99 | Warm p99 | Node read / write per cold tx |
+|---|---|---|---|---|---|
+| main f900ca1b | 1,318 [1,307-1,373] | 1,621 [1,323-1,633] | 467 / 1,220 ms | 1,116 ms | 14.1 / 74.6 KB |
+| **this change** | **1,532 [1,440-1,581]** | **1,865 [1,754-1,907]** | 440 / 989 ms | 1,039 ms | 12.9 / 74.7 KB |
+
+- Paired by round: cold +205 / +197 / +263 / +130 / +139 tx/s (mean
+  +187, 95% interval [119, 254], +14%); warm +302 [208, 395]; cold p99
+  -66 ms [-253, 122]; warm p99 -113 ms [-201, -26].
+- Blocks (P and F lines, cold, per run): finalization after proposal
+  (F-P) p50 150-172 -> 90-104 ms, mean 293-330 -> 232-254 ms; transactions
+  per block mean 601-623 -> 677-716; the cadence (P-P mean 445-475 ms)
+  is unchanged: the gain is fuller blocks.
+- Funding: no insufficient-funds rejection in any run (bloat10gf).
+- In-memory numbers: kv.tl, filedisk.tl, eng.tl and state_disk.tl link
+  only into STATE_FILES=disk builds; the STATE_FILES=full validator and
+  follower built with and without this change are byte-identical
+  (sha256), so landed tx/s and replay Mgas/s cannot move.
+- Import and datadir unchanged: the bulk import sets neither (its
+  commits are synchronous, nothing names a table to prefetch).
+- Against the re-baseline above: cold 1,532 is 1/23 of Rust tempo's
+  34,663.
+
+Next (ranked by these runs):
+
+- **One block root, not two, when the next block is built first.** 22% of
+  the big blocks root their batch twice: when a block's build ends after
+  the cadence, the next proposal is built (and stages the lists again,
+  eng_abort) before this block's finalization is processed, so sdk_final
+  finds its rooted batch gone and recomputes the root, ~160 ms (35 ms a
+  block on average). On a network of validators every block is built
+  before its parent finalizes, so every commit would. Keep the rooted
+  batch of an unfinalized block across the next build (eng's block layers,
+  or the staged batch and trie updates kept beside the snapshot).
+- **Empty slots in the cadence.** 36% of the cold blocks carry fewer than
+  100 transfers (10 on average; this change's instrumented run) while
+  ~18% of admitted transfers expire
+  in the pool (valid for 10 s): a proposal right after a big block finds
+  the arrivals still with the RPC front workers, and selection stops at
+  the first one pending (RCW_WAIT_MS). Intake and classification now cap
+  the rate more than the commit.
+- The checkpoint's page writes (41 ms a big block, ~17,000 pages), and
+  the build's root (~80 ms a block).
