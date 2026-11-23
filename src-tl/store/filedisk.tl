@@ -68,6 +68,10 @@ var sd_n_crashes: u64;
 var sd_n_lies: u64;
 var sd_bytes_written: u64;
 var sd_bytes_read: u64;
+// 1 in a reader (kv.tl kv_reader_on): a process that shares the device with
+// the store's owner may not write it, so a write or an fsync stops it (exit
+// 68) before the call (the syncer's tails and truncation follow writes).
+var sd_ro: u64;
 
 fn sd_copy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
@@ -248,6 +252,9 @@ fn sd_attach(size: u64) -> u64 {
 }
 
 fn sd_write(off: u64, src: u64, n: u64) -> u64 {
+    if sd_ro == 1 {
+        exit(68);
+    }
     if off % SD_SECTOR != 0 || n % SD_SECTOR != 0 || n == 0 || off + n > sd_size {
         exit(73);
     }
@@ -273,6 +280,9 @@ fn sd_write(off: u64, src: u64, n: u64) -> u64 {
 }
 
 fn sd_fsync() -> u64 {
+    if sd_ro == 1 {
+        exit(68);
+    }
     if sd_tick(1) == 1 {
         return 0;
     }

@@ -524,7 +524,86 @@ const ENG_MBN = 264;
     if ly_view() == 1 {
         return ly_get(ly_vb, table, key, klen, dst);
     }
-    return eng_kv_get(table, key, klen, dst);
+    if eng_rd == 0 {
+        return eng_kv_get(table, key, klen, dst);
+    }
+    let t = 0;
+    while t <= ENG_RD_TRIES fuel ENG_RD_FUEL {
+        let r = eng_kv_get(table, key, klen, dst);
+        if eng_kv_bad() == 0 || eng_rd_canary == 1 {
+            return r;
+        }
+        eng_rd_again(t);
+        t = t + 1;
+    }
+    return 0;
+}
+
+// --- a reader ---------------------------------------------------------------------
+//
+// eng_reader_on(pages): this process, forked from the store's owner, only
+// reads from now on: the newest durable superblock's committed state, in
+// a kv pool of at most pages nodes (16 .. ENG_RD_POOL, else ENG_RD_POOL:
+// 512 MiB), and its device
+// refuses writes (kv.tl kv_reader_on; node/state_disk.tl's split mempool
+// process). Its staged batch and block layers are dropped. A read that
+// crossed a page the owner reused since (kv_bad) refreshes to the newest
+// superblock and runs again (eng_vget, eng_next), up to ENG_RD_TRIES times
+// in a row; past that the tree is corrupt, not moved on: halt
+// ENG_HALT_RD. eng_rd_epoch() counts the refreshes, so a caller that reads
+// in several calls can tell its view moved between them.
+const ENG_RD_TRIES = 64;
+const ENG_RD_POOL = 131072;
+const ENG_RD_FUEL = 65;
+const ENG_HALT_RD = 67;
+var eng_rd: u64;
+var eng_rd_gen: u64;
+var eng_rd_sv: [u8; 64];
+var eng_rd_canary: u64;           // tests/store/eng_reader.sh: 1 skips the read again
+
+@trusted("kv_reader_on (@legacy): caps kv's pool at pages nodes, then its first refresh (reads only; the device refuses writes from then on)") fn eng_kv_reader_on(pages: u64) -> u64 {
+    return kv_reader_on(pages);
+}
+
+@trusted("kv_reader_refresh (@legacy): reads the superblocks and the root page into kv's pool") fn eng_kv_refresh() -> u64 {
+    return kv_reader_refresh();
+}
+
+@trusted("kv.tl's kv_bad word, read and cleared") fn eng_kv_bad() -> u64 {
+    let b = kv_bad;
+    kv_bad = 0;
+    return b;
+}
+
+fn eng_reader_on(pages: u64) -> u64 {
+    if eng_isopen == 0 {
+        return 12;
+    }
+    let n = pages;
+    if n < 16 || n > ENG_RD_POOL {
+        n = ENG_RD_POOL;
+    }
+    eng_reset();
+    ly_reset();
+    eng_rd = 1;
+    eng_kv_reader_on(n);
+    eng_kv_bad();
+    return 0;
+}
+
+@total fn eng_rd_epoch() -> u64 {
+    return eng_rd_gen;
+}
+
+// The t-th refresh in a row of one read; halts past ENG_RD_TRIES.
+fn eng_rd_again(t: u64) -> u64 {
+    if t >= ENG_RD_TRIES {
+        eng_halt(ENG_HALT_RD);
+    }
+    eng_kv_refresh();
+    eng_kv_bad();
+    eng_rd_gen = eng_add(eng_rd_gen, 1);
+    return 0;
 }
 
 // The staged writes: into kv's batch, or (ly_won, during eng_stage_end)
@@ -2029,6 +2108,31 @@ fn eng_block() -> u64 {
 // Next slot of the eng_slots_iter account: raw key and value; 1, or 0 at
 // the end. Seeks again each call (other reads may run in between).
 @span(kout, 32, vout, 32) fn eng_next(kout: u64, vout: u64) -> u64 {
+    if eng_rd == 0 {
+        return eng_next1(kout, vout);
+    }
+    // a reader: a step that crossed a moved page runs again from the same
+    // position after the refresh (each step seeks again anyway)
+    let ik = eng_itkp();
+    let on = eng_it_on;
+    let first = eng_it_first;
+    eng_cp(bufaddr(eng_rd_sv), ik, 64);
+    let t = 0;
+    while t <= ENG_RD_TRIES fuel ENG_RD_FUEL {
+        let r = eng_next1(kout, vout);
+        if eng_kv_bad() == 0 {
+            return r;
+        }
+        eng_cp(ik, bufaddr(eng_rd_sv), 64);
+        eng_it_on = on;
+        eng_it_first = first;
+        eng_rd_again(t);
+        t = t + 1;
+    }
+    return 0;
+}
+
+@span(kout, 32, vout, 32) fn eng_next1(kout: u64, vout: u64) -> u64 {
     if eng_it_on == 0 {
         return 0;
     }

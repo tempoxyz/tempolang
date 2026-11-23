@@ -2773,6 +2773,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/eng.tl` | `eng_td_wipe` | td_wipe (@legacy) reads hk32's 32 bytes and stages deletes |
 | `src-tl/store/eng.tl` | `eng_mix` | kv_mix (@legacy kv.tl): a pure 64-bit mix |
 | `src-tl/store/eng.tl` | `eng_kv_get` | kv_getk (@legacy) reads key's klen bytes and copies the value, at most KV_VMAX bytes (kv_rec's limit), to dst |
+| `src-tl/store/eng.tl` | `eng_kv_reader_on` | kv_reader_on (@legacy): caps kv's pool at pages nodes, then its first refresh (reads only; the device refuses writes from then on) |
+| `src-tl/store/eng.tl` | `eng_kv_refresh` | kv_reader_refresh (@legacy): reads the superblocks and the root page into kv's pool |
+| `src-tl/store/eng.tl` | `eng_kv_bad` | kv.tl's kv_bad word, read and cleared |
 | `src-tl/store/eng.tl` | `eng_kv_put` | kv_putk (@legacy) copies key's klen and val's vlen bytes into kv's batch (kv_rec exits past KV_KMAX or KV_VMAX); ly_put reads the same spans |
 | `src-tl/store/eng.tl` | `eng_kv_puto` | kv_putk (@legacy) of the n value bytes at v + voff, inside v[0..vn): voff + n <= vn, checked; halts otherwise |
 | `src-tl/store/eng.tl` | `eng_kv_del` | kv_delk (@legacy) copies key's klen bytes into kv's batch; ly_del reads the same span |

@@ -107,6 +107,9 @@ var sd_mis_pct: u64;
 var sd_partial_pct: u64;
 var sd_n_crashes: u64;
 var sd_n_lies: u64;
+// kv.tl kv_reader_on's flag (filedisk.tl refuses a reader's writes; no
+// simulated disk has a reader).
+var sd_ro: u64;
 var sd_n_lost: u64;
 var sd_n_torn: u64;
 var sd_n_garbage: u64;

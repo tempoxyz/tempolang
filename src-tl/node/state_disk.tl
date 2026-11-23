@@ -44,11 +44,25 @@
 // Only the process that opened the store commits (sdk_pid): forked children
 // (TL_PAR block workers, proposal children) read the store and stage roots
 // in their own memory, and their ST_BK_FINAL does nothing.
+// A reader: the split mempool process (TL_SPLITVAL over a disk store,
+// node/spv.tl; st_fork_rd 3 there) reads the store and never writes it. At
+// its first st_back it stops listing and switches the engine to reader mode (store/eng.tl eng_reader_on: the newest durable
+// superblock's tree in its own small pool, a read that crosses a page the
+// owner reused since runs again over the newer superblock, every write
+// refused), and lists nothing after. Why a superblock newer or older than
+// its view gives the right value: a key a block wrote since the store
+// opened is in the owner's tables (they never evict), so in the reader's
+// copy of them or in a write set it replays (the mirror stream); a key
+// missing there was not written since the open, and every superblock since
+// holds the value it had then. sb_store_load checkpoints at open, so no
+// superblock older than the open (a log replayed over it) is ever read.
+// Pre-Cancun destroys could wipe a stored account's slots without a record
+// each; the node runs Osaka (EIP-6780), where none can.
 // Gaps: no eviction (the cache keeps every record a block touched); the
 // staged batch caps (store/eng.tl: 65,536 accounts, 131,072 slot writes,
 // 4,096 codes / 16 MiB per batch) bound the changes between two commits
-// (exit 99 past them); TL_VPX persistent workers must stay off and TL_SPLITVAL
-// is (node/val_rpc.tl spv_env): both keep a stale view across the owner's commits.
+// (exit 99 past them); TL_VPX persistent workers must stay off: they keep
+// a stale view across the owner's commits.
 // Exits: 94 a list is full, 95 a table is full, 96 a code past
 // SDK_CODE_CAP, 90 + rc % 10 an engine call failed.
 
@@ -98,6 +112,8 @@ var sdk_snapn: u64;
 var sdk_snapa: u64;
 var sdk_snaps: u64;
 var sdk_reused: u64;
+var sdk_rd: u64;                    // 1: this process is a reader (sdk_reader)
+const SDK_RD_PAGES = 131072;        // a reader's kv pool: 512 MiB of pages
 
 fn sdk_ms() -> u64 {
     syscall6(228, 1, sdk_ts, 0, 0, 0, 0);
@@ -143,7 +159,7 @@ fn sdk_be64(p: u64) -> u64 {
 }
 
 fn sdk_list_a(a: u64) -> u64 {
-    if load64(a + ST_A_SRNEW) == 0 {
+    if load64(a + ST_A_SRNEW) == 0 && sdk_rd == 0 {
         sdk_mark();
         if sdk_lan == SDK_LCAP {
             sdk_die(94);
@@ -156,7 +172,7 @@ fn sdk_list_a(a: u64) -> u64 {
 }
 
 fn sdk_list_s(s: u64) -> u64 {
-    if load64(s + ST_S_PSEQ) == 0 {
+    if load64(s + ST_S_PSEQ) == 0 && sdk_rd == 0 {
         sdk_mark();
         if sdk_lsn == SDK_LCAP {
             sdk_die(94);
@@ -248,7 +264,8 @@ fn sdk_code(ch32: u64, h: u64) -> u64 {
 var sdk_m_rc: [u8; 28] = "state_disk: engine call    ";
 
 // rc of engine call tag (1 del_account, 2 put_account, 3 put_slot,
-// 4 root_pending, 5 put_code, 6 commit): a message and exit 90 + rc % 10.
+// 4 root_pending, 5 put_code, 6 commit, 7 reader_on): a message and exit
+// 90 + rc % 10.
 @total fn sdk_rc2(rc: u64, tag: u64) -> u64 {
     if rc != 0 {
         flush();
@@ -463,8 +480,20 @@ fn sdk_final(block: u64) -> u64 {
     return 0;
 }
 
+// The split mempool process's first st_back: it reads, never commits, so
+// it lists nothing from here on (the lists it was forked with stay as
+// they are, unused), and the engine reads the newest durable superblock.
+fn sdk_reader() -> u64 {
+    sdk_rd = 1;
+    sdk_rc2(eng_reader_on(SDK_RD_PAGES), 7);
+    return 0;
+}
+
 // state.tl's hook (ST_BK_*).
 fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
+    if st_fork_rd == 3 && sdk_rd == 0 {
+        sdk_reader();
+    }
     if op == ST_BK_ACCT {
         return sdk_acct(x, y);
     }
@@ -487,6 +516,9 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
         return sdk_list_s(x);
     }
     if op == ST_BK_NEWCODE {
+        if sdk_rd == 1 {
+            return 0;
+        }
         if sdk_lcn == SDK_CCAP {
             sdk_die(94);
         }
@@ -512,6 +544,11 @@ fn sb_store_load(path: u64) -> u64 {
     if eng_open(path, SDK_RAM_MIB) != 0 {
         return SB_E_STORE;
     }
+    // a checkpoint, so the durable superblock holds every block the store
+    // has (kv_open replayed its log over an older one): a forked reader
+    // (sdk_reader) never reads a superblock older than this open
+    eng_kv_ckpt();
+    st_fork_rd = 1;
     sdk_ms_open = sdk_ms() - t0;
     sdk_pid = syscall6(39, 0, 0, 0, 0, 0, 0);
     sdk_lan = 0;

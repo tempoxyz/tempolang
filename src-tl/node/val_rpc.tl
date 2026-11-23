@@ -717,9 +717,10 @@ var spv_role: u64;            // 0 off, 1 consensus, 2 mempool
 var spv_k: [u8; 16] = "TL_SPLITVAL=";
 var spv_dflt: u64;            // TL_SPLITVAL's default: 1 in the full validator
                               // (node/val_glue.tl's H line), 0 where no node/spv.tl forks it;
-                              // off over a disk store (st_fetch: a fork's view goes stale)
+                              // over a disk store (st_fetch) 0, and on only when the store
+                              // serves forked readers (st_fork_rd, node/state_disk.tl)
 fn spv_env() -> u64 {
-    return imp_env(bufaddr(spv_k), 12, spv_dflt) * (1 - st_fetch);  // st_fetch: 0 or 1
+    return imp_env(bufaddr(spv_k), 12, spv_dflt * (1 - st_fetch)) * (1 - st_fetch + st_fetch * st_fork_rd);  // st_fetch, st_fork_rd: 0 or 1
 }
 var spv_ctl: u64;             // shared words (SPV_C_*)
 var spv_rdy: u64;

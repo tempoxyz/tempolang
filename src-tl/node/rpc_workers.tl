@@ -637,7 +637,7 @@ fn rfr_wake(s: u64) -> u64 {
 
 // Holding under a backlog (node/val_rpc.tl vr_hold_tick): the validator
 // sets the hold word (the control line after the workers' headers,
-// rfr_hdr(RWP_MAX - 1); 16 workers at most) while its pool's pending
+// rfr_hdr(RWP_MAX - 1); RWP_MAX - 1 workers at most) while its pool's pending
 // subpool is TL_RPC_HOLD deep or more. A front worker then takes no new
 // request with an eth_sendRawTransaction call: it waits on the word
 // (FUTEX_WAIT, 2 ms at a time; the validator wakes it as the word clears)
@@ -931,8 +931,9 @@ fn rfr_start(k: u64) -> u64 {
     if k == 0 || rh_lfd == 0 || rwp_n != 0 {
         return 0;
     }
-    if k > 16 {
-        k = 16;
+    // slot RWP_MAX - 1's header line is the hold word (rfr_hold_word)
+    if k > RWP_MAX - 1 {
+        k = RWP_MAX - 1;
     }
     rwp_front = 1;
     rwp_n = k;
