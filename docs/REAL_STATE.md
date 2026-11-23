@@ -410,3 +410,93 @@ abort-clean lists (W2, main 7aac5ec1's node), same method:
 - W2 itself in s7c: cold 1,203 [1,115-1,370] tx/s, p50 469 ms, p99 2,260
   ms (load averages at start 6.6, 3.0, 7.1, 5.7, 1.7), in line with s7a's
   1,173.
+
+## Funded warm phase; checkpoint tails off the block path (2026-11-23)
+
+Two changes, measured together against main f04dd52d's node in one
+session (s42).
+
+**The load funds each phase on its own** (scripts/storage/load.sh). The
+dump gives the first 10,000 accounts of txgen's mnemonic 1,000,000 of each
+token, and a TIP-20 transfer pays ~5,230 pathUSD in fees, so 1,000 senders
+carry ~191k transactions. Both phases used the same 1,000, so warm ran out
+of fee token after ~187k included in all ("insufficient funds", -32003) and
+measured what cold had left. Now phase k signs from accounts
+[1,000 k, 1,000 (k + 1)): cold keeps bench-e2e.nu's own range (cold
+figures stay comparable with every earlier row and with Rust's), warm uses
+the same spec with the users pool moved. Each phase reports
+funding_failures (txgen's insufficient-funds rejections). In s42 every
+cold phase had 0 and every warm phase 9-25 of ~150k (0.01%: random sender
+choice exhausts a few accounts at ~150k). Warm figures from here on are not
+comparable with the warm figures above (858-940 tx/s): those were
+funding-capped.
+
+Two consequences for the goals:
+
+- **Rust's 2,246 cold tx/s is itself the funding cap of this load.** Its
+  three cold runs included 203k transactions each (fee ~4,900 per
+  transaction there) with 4.2M insufficient-funds rejections, and warm
+  then included 18k (the 201 tx/s in the first table): Rust spent its
+  1,000 senders' balance in the cold phase. With 1,000 senders no
+  implementation can pass ~191k-204k included per phase (~2,100-2,250 tx/s
+  over 90 s); beating 2,246 needs both implementations measured with more
+  senders (LOAD_ACCOUNTS=2000 gives each phase 2,000 of the 10,000 funded
+  accounts), which changes the workload and needs Rust re-measured.
+- tempolang's warm phase now runs at ~1,650 tx/s, about 150k included,
+  within ~20% of the cap: a warm gain past ~1,900 tx/s will show up as
+  funding_failures first.
+
+**Checkpoint durability tails off the block path** (store/kv.tl,
+store/filedisk.tl; on for the node through eng_config_defer, which
+state_disk.tl sets). A commit over the dirty budget wrote every dirty page,
+then waited for fdatasync, the superblock, fdatasync, the gen marker,
+fdatasync before returning (the profile above: 22% of the validator
+thread waiting, mostly here). The checkpoint now writes its pages and free
+list, hands the tail to a syncer process (forked at open, sharing only the
+file; it dies with the node, PR_SET_PDEATHSIG) and returns; the next
+commit or checkpoint waits for it before writing anything. The device sees
+the same writes in the same order, so the format and recovery do not
+change (docs/STORAGE.md 3.5). The in-flight checkpoint is a session the
+compiler checks (KvCkpt): a KvQuiet token, made only once no checkpoint is
+in flight, is what lets a commit write the log, and starting a checkpoint
+consumes it (writing the log after kv_ck_begin is error 123, a log write
+without one 121, a begun checkpoint never ended 124). kv_dst runs every
+odd seed deferred under a small dirty budget and reads the whole store
+while a checkpoint is in flight (200 seeds, 22,073 crashes, 0 violations;
+a tail that skips the superblock is caught, 92 violations in 40 seeds);
+eng_dst runs every even seed deferred; kv_file adds a kill pass with the
+syncer process (30 kills, 0 violations).
+
+Measured (dev-georgios, 10 GiB dump, CPUS=0-7, MEM_CAP=24G, COLD=1,
+TL_DATADIR_V1=1, both arms with this load.sh, interleaved, order rotated,
+N=5 per arm; load averages at start: main 5.7, 7.1, 2.5, 1.6, 4.5; this
+change 3.2, 7.2, 9.5, 2.6, 4.8):
+
+| Arm | Cold tx/s | Warm tx/s | Cold p50 / p99 | Warm p99 | Node read/write per cold tx |
+|---|---|---|---|---|---|
+| main f04dd52d | 1,360 [1,346-1,408] | 1,632 [1,590-1,651] | 474 / 1,843 ms | 1,705 ms | 14.1 / 73.8 KB |
+| **this change** | **1,395 [1,370-1,436]** | 1,646 [1,631-1,678] | 464 / 1,133 ms | 905 ms | 13.7 / 73.5 KB |
+
+- Paired by round: cold +10 / +48 / +43 / +28 / +30 tx/s (mean +32, 95%
+  interval [14, 50]); cold p99 -659 ms [-856, -462]; warm p99 -730 ms
+  [-946, -514]; warm +27 [-10, 64] (no claim).
+- Blocks (P/F lines, cold, per run): blocks with transactions 180-189 ->
+  200-203; block interval (P-P) mean 485-508 -> 448-458 ms, p99
+  1,590-1,843 -> 820-986 ms; F-P p99 1,607-2,247 -> 1,117-1,343 ms. The
+  commit that starts a checkpoint no longer stalls the next block; the
+  checkpoint's page writes (still on the thread) remain.
+- main itself measured 1,360 cold this session against 1,173-1,203 in the
+  sessions above (same node; the host was quieter): compare arms within a
+  session.
+- In-memory numbers: kv.tl, filedisk.tl, eng.tl and state_disk.tl link
+  only into STATE_FILES=disk builds; load.sh is the disk benchmark's.
+- Import and datadir unchanged: the bulk import never sets
+  eng_config_defer (its checkpoints stay synchronous), and the format is
+  the same.
+
+Next (ranked): the checkpoint's page writes and the commit itself (F-P
+mean ~280 ms: kv's batch apply, a descent per record, and writing up to
+131,072 pages on the thread); the build root (~75-80 ms mean); RPC
+admission's 0x76 sender recovery on the validator thread; and, before any
+cold claim against Rust, a re-baseline of both implementations with more
+funded senders.
