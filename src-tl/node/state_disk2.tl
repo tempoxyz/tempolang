@@ -1,0 +1,560 @@
+// state_disk2.tl: STATE_FILES=disk2, the node over datadir v2
+// (store/v2.tl; docs/DISK_NODE.md, milestone M1). The binding is
+// node/state_disk.tl's, one for one, over v2's engine API instead of
+// eng.tl's: tl-store's tables (store/state.tl) are a cache over the store,
+// kept by node/state_full.tl as in STATE_FILES=full, and every miss asks
+// st_back here:
+//
+//   ST_BK_ACCT     an account record from v2_account (absent ones too, as
+//                  a negative cache); one whose storage root is empty, or
+//                  that the store lacks, is complete
+//   ST_BK_SLOT     a new slot record's value from v2_slot
+//   ST_BK_LOADALL  every stored slot of an account being destroyed, by raw
+//                  key: only a datadir with slot preimages has them, so
+//                  without preimages a destroy of a stored account with
+//                  storage halts (exit 97) rather than guess. Post-Cancun
+//                  SELFDESTRUCT destroys only accounts created in the same
+//                  transaction, and EIP-161 deletes only empty accounts, so
+//                  a live chain does not reach it.
+//   ST_BK_CODE     a code entry from v2_code
+//   ST_BK_DIRTY_A / ST_BK_DIRTY_S / ST_BK_NEWCODE
+//                  list what changed since the last commit (once each)
+//   ST_BK_FINAL    the state as it stands is final: stage everything
+//                  listed, v2_commit(block)
+//
+// The seam M2 replaces (docs/DISK_NODE.md 9): a block's writes are staged
+// (sd2_stage: v2_put_*), rooted (v2_root_pending), committed (v2_commit:
+// synchronous copy-on-write pages and a superblock flip at M1) or dropped
+// (v2_abort). The root reuse, the abort marks and the per-record fields
+// are state_disk.tl's (see its header). Only the process that opened the
+// store commits (sd2_pid). Exits: 94 a list is full, 95 a table is full,
+// 96 a code past SD2_CODE_CAP, 97 a destroy that needs slot preimages,
+// 90 + rc % 10 an engine call failed.
+
+const SD2_LCAP = 4194304;           // listed accounts / slots between commits
+const SD2_CCAP = 65536;             // new code entries between commits
+const SD2_CODE_CAP = 16777216;      // one code read
+const SD2_SNAP = 67108864;          // a packed snapshot of sd2_stage's inputs
+const SB_E_STORE = 13;            // as node/store_load.tl: the store does not open
+
+var sd2_ready: u64;
+var sd2_pid: u64;
+var sd2_la: u64;                    // listed account records
+@capacity(SD2_LCAP, fatal) var sd2_lan: u64;
+var sd2_ls: u64;                    // listed slot records
+@capacity(SD2_LCAP, fatal) var sd2_lsn: u64;
+var sd2_lc: u64;                    // new code entries
+@capacity(SD2_CCAP, fatal) var sd2_lcn: u64;
+var sd2_buf: u64;                   // v2_account record (136) + scratch
+var sd2_k: u64;                     // v2_next key
+var sd2_v: u64;                     // v2_next value
+var sd2_cbuf: u64;
+var sd2_ms_open: u64;
+var sd2_commits: u64;
+var sd2_ts: u64;
+var sd2_meta: u64;
+// The root reuse: st_persist_root stages every listed record and roots that
+// batch (eng caches the root and its trie nodes); sd2_final commits the
+// state as it stands. When every input sd2_stage reads is byte for byte
+// what it was when the batch was rooted (same lists, same values), staging
+// again would build the same batch and the same root, so sd2_final commits
+// the rooted batch as it is. sd2_snap holds those inputs packed
+// (sd2_pack) as rooted, sd2_snapn their length (0: none, stage again);
+// sd2_cmp is sd2_final's packing to compare against.
+var sd2_snap: u64;
+var sd2_cmp: u64;
+var sd2_snapn: u64;
+var sd2_snapa: u64;
+var sd2_snaps: u64;
+var sd2_reused: u64;
+
+fn sd2_ms() -> u64 {
+    syscall6(228, 1, sd2_ts, 0, 0, 0, 0);
+    return load64(sd2_ts) * 1000 + load64(sd2_ts + 8) / 1000000;
+}
+
+@once fn sd2_init() -> u64 {
+    if sd2_ready == 1 {
+        return 0;
+    }
+    sd2_la = mmap(8 * SD2_LCAP);
+    sd2_ls = mmap(8 * SD2_LCAP);
+    sd2_lc = mmap(8 * SD2_CCAP);
+    sd2_buf = mmap(4096);
+    sd2_k = sd2_buf + 1024;
+    sd2_v = sd2_buf + 1088;
+    sd2_ts = sd2_buf + 1216;
+    sd2_meta = sd2_buf + 2048;
+    sd2_cbuf = mmap(SD2_CODE_CAP);
+    sd2_snap = mmap(SD2_SNAP);
+    sd2_cmp = mmap(SD2_SNAP);
+    sd2_ready = 1;
+    return 0;
+}
+
+// A failed engine call: the node cannot go on with a state it cannot keep.
+var sd2_m_pre: [u8; 64] = "\nstate_disk2: a destroy needs slot preimages\n";
+
+@total fn sd2_die(code: u64) -> u64 {
+    if code == 97 {
+        let i = 0;
+        while i < 64 && sd2_m_pre[i] != 0 fuel 64 {
+            put(sd2_m_pre[i]);
+            i = i + 1;
+        }
+    }
+    flush();
+    exit(code);
+    return 0;
+}
+
+fn sd2_be64(p: u64) -> u64 {
+    let v = 0;
+    let i = 0;
+    while i < 8 fuel 8 {
+        v = (v << 8) | load8(p + i);
+        i = i + 1;
+    }
+    return v;
+}
+
+fn sd2_list_a(a: u64) -> u64 {
+    if load64(a + ST_A_SRNEW) == 0 {
+        sd2_mark();
+        if sd2_lan == SD2_LCAP {
+            sd2_die(94);
+        }
+        store64(a + ST_A_SRNEW, 1);
+        store64(sd2_la + 8 * sd2_lan, a);
+        sd2_lan = sd2_lan + 1;
+    }
+    return 0;
+}
+
+fn sd2_list_s(s: u64) -> u64 {
+    if load64(s + ST_S_PSEQ) == 0 {
+        sd2_mark();
+        if sd2_lsn == SD2_LCAP {
+            sd2_die(94);
+        }
+        store64(s + ST_S_PSEQ, 1);
+        store64(sd2_ls + 8 * sd2_lsn, s);
+        sd2_lsn = sd2_lsn + 1;
+    }
+    return 0;
+}
+
+// The account record of addr20 from the store (st_tmp holds its table key
+// and h its table cell, from st_aget / st_amk).
+fn sd2_acct(addr20: u64, h: u64) -> u64 {
+    sd2_init();
+    let e = st_anew(h);
+    if e == ST_FULL {
+        sd2_die(95);
+    }
+    st_keccak256(addr20, 20, e + ST_A_HKEY);
+    let b = sd2_buf;
+    if v2_account(addr20, b) == 1 {
+        // nonce @0, balance @8, code hash @40, storage root @72, cc @104
+        store64(e + ST_A_EXISTS, 1);
+        store64(e + ST_A_NONCE, load64(b));
+        st_cp32(e + ST_A_BAL, b + 8);
+        if st_is_zero32(b + 40) == 0 {
+            st_cp32(e + ST_A_CH, b + 40);
+        }
+        st_cp32(e + ST_A_CC, b + 104);
+        store64(e + ST_A_PRE, 1);
+        if st_eq(b + 72, mpt_eroot, 32) == 1 {
+            store64(e + ST_A_PSEQ, 1);
+        }
+    } else {
+        store64(e + ST_A_PSEQ, 1);
+    }
+    return e;
+}
+
+// Every stored slot of account record a into the tables (records already
+// there keep their values); a is complete after it. wipe: it is being
+// destroyed (sticky until the next commit).
+fn sd2_loadall(a: u64, wipe: u64) -> u64 {
+    if wipe == 1 {
+        store64(a + ST_A_DSL, 1);
+        sd2_list_a(a);
+    }
+    if load64(a + ST_A_PSEQ) == 1 {
+        return 0;
+    }
+    store64(a + ST_A_PSEQ, 1);
+    if load64(a + ST_A_PRE) == 0 {
+        return 0;
+    }
+    if (v2_flags & 1) == 0 {
+        // the store has slots under this account (it is not complete) but
+        // no raw keys to make their records with
+        sd2_die(97);
+    }
+    v2_slots_iter(a + ST_A_ADDR);
+    while v2_next(sd2_k, sd2_v) == 1 fuel 4294967296 {
+        let k = st_skey(a, sd2_k);
+        let c = st_sfind(k, 1);
+        if load64(c) == 0 {
+            let e = st_snew(a, sd2_k, c);
+            if e == ST_FULL {
+                sd2_die(95);
+            }
+            st_keccak256(sd2_k, 32, e + ST_S_HSLOT);
+            st_cp32(e + ST_S_VAL, sd2_v);
+        }
+    }
+    return 0;
+}
+
+fn sd2_code(ch32: u64, h: u64) -> u64 {
+    sd2_init();
+    let n = v2_code(ch32, sd2_cbuf, SD2_CODE_CAP);
+    if n == 0 {
+        return 0;
+    }
+    if n > SD2_CODE_CAP + 1 {
+        sd2_die(96);
+    }
+    let e = st_cnew_ent(ch32, n - 1, h);
+    if e == ST_FULL {
+        sd2_die(95);
+    }
+    rlp_copy(load64(e + 32), sd2_cbuf, n - 1);
+    return e;
+}
+
+var sd2_m_rc: [u8; 28] = "state_disk: engine call    ";
+
+// rc of engine call tag (1 del_account, 2 put_account, 3 put_slot,
+// 4 root_pending, 5 put_code, 6 commit): a message and exit 90 + rc % 10.
+@total fn sd2_rc2(rc: u64, tag: u64) -> u64 {
+    if rc != 0 {
+        flush();
+        let i = 0;
+        while i < 27 fuel 27 {
+            put(load8(bufaddr(sd2_m_rc) + i));
+            i = i + 1;
+        }
+        put_num(tag);
+        put(' ');
+        put('r');
+        put('c');
+        put(' ');
+        put_num(rc);
+        put(10);
+        flush();
+        sd2_die(90 + rc % 10);
+    }
+    return 0;
+}
+
+// Every input sd2_stage reads, packed in list order at dst (SD2_SNAP
+// bytes): per listed account its EXISTS, NONCE, BAL, CH, CC (112 bytes)
+// and DSL, PRE; per listed slot its value and its account's EXISTS and DSL.
+// Its length, or 0 when nothing is listed, it does not fit, or an account
+// is destroyed (sd2_stage then also reads that account's slot list).
+fn sd2_pack(dst: u64) -> u64 {
+    let n = 128 * sd2_lan + 48 * sd2_lsn;
+    if n == 0 || n > SD2_SNAP {
+        return 0;
+    }
+    let o = 0;
+    let i = 0;
+    while i < sd2_lan fuel SD2_LCAP {
+        let a = load64(sd2_la + 8 * i);
+        if load64(a + ST_A_DSL) != 0 {
+            return 0;
+        }
+        let w = 0;
+        while w < 112 fuel 14 {
+            store64(dst + o + w, load64(a + ST_A_EXISTS + w));
+            w = w + 8;
+        }
+        store64(dst + o + 112, load64(a + ST_A_DSL));
+        store64(dst + o + 120, load64(a + ST_A_PRE));
+        o = o + 128;
+        i = i + 1;
+    }
+    i = 0;
+    while i < sd2_lsn fuel SD2_LCAP {
+        let s = load64(sd2_ls + 8 * i);
+        let a = load64(s + ST_S_ACCT);
+        st_cp32(dst + o, s + ST_S_VAL);
+        store64(dst + o + 32, load64(a + ST_A_EXISTS));
+        store64(dst + o + 40, load64(a + ST_A_DSL));
+        o = o + 48;
+        i = i + 1;
+    }
+    return n;
+}
+
+// Every listed record at its current value, over the last commit.
+fn sd2_stage() -> u64 {
+    v2_abort();
+    let i = 0;
+    while i < sd2_lan fuel 1099511627776 {
+        let a = load64(sd2_la + 8 * i);
+        let addr = a + ST_A_ADDR;
+        let ex = load64(a + ST_A_EXISTS);
+        if load64(a + ST_A_DSL) == 1 {
+            sd2_rc2(v2_del_account(addr), 1);
+            if ex == 1 {
+                sd2_rc2(v2_put_account(addr, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC), 2);
+                let s = load64(a + ST_A_SLOTS);
+                while s != 0 fuel 1099511627776 {
+                    if st_is_zero32(s + ST_S_VAL) == 0 {
+                        sd2_rc2(v2_put_slot(addr, s + ST_S_RAW, s + ST_S_VAL), 3);
+                    }
+                    s = load64(s + ST_S_NEXT);
+                }
+            }
+        } else if ex == 1 {
+            sd2_rc2(v2_put_account(addr, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC), 2);
+        } else if load64(a + ST_A_PRE) == 1 {
+            sd2_rc2(v2_del_account(addr), 1);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < sd2_lsn fuel 1099511627776 {
+        let s = load64(sd2_ls + 8 * i);
+        let a = load64(s + ST_S_ACCT);
+        if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 {
+            sd2_rc2(v2_put_slot(a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL), 3);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// state.tl's persisted-mode root: the tables' state as they stand.
+fn st_persist_root(out32: u64) -> u64 {
+    sd2_init();
+    sd2_snapn = 0;
+    if sd2_lan == 0 && sd2_lsn == 0 {
+        v2_root(out32);
+        return 0;
+    }
+    sd2_stage();
+    sd2_rc2(v2_root_pending(out32), 4);
+    sd2_snapn = sd2_pack(sd2_snap);
+    sd2_snapa = sd2_lan;
+    sd2_snaps = sd2_lsn;
+    return 0;
+}
+
+// The lists' lengths when the open block began, for st_persist_abort:
+// taken by the block's first listing (sd2_mark, while state.tl's
+// st_in_block is 1), so every record listed after the mark was listed
+// inside that block; sd2_mark_ok 1 from then until the block ends (kept,
+// aborted) or a commit empties the lists.
+var sd2_mark_a: u64;
+var sd2_mark_s: u64;
+var sd2_mark_ok: u64;
+
+@total fn sd2_mark() -> u64 {
+    if st_in_block == 1 && sd2_mark_ok == 0 {
+        sd2_mark_a = sd2_lan;
+        sd2_mark_s = sd2_lsn;
+        sd2_mark_ok = 1;
+    }
+    return 0;
+}
+
+@total fn st_persist_block() -> u64 {
+    sd2_mark_ok = 0;
+    return 0;
+}
+
+// The open block was aborted (state.tl bk_state_abort, after state_revert
+// put every record it wrote back). A record the lists took after the mark
+// was not listed when the block began, so it was not written since the
+// last commit: its value is the store's, and the revert put that value
+// back. It leaves the lists (a destroy it saw, DSL, goes with it), so an
+// aborted execution (the RPC pool's admission runs one per transaction,
+// node/rpc_pool.tl pl_exec) neither stages those records again nor makes
+// sd2_final miss the root the build already staged (sd2_snap).
+fn st_persist_abort() -> u64 {
+    if sd2_mark_ok == 1 && sd2_lan >= sd2_mark_a && sd2_lsn >= sd2_mark_s {
+        let i = sd2_mark_a;
+        while i < sd2_lan fuel SD2_LCAP {
+            store64(load64(sd2_la + 8 * i) + ST_A_SRNEW, 0);
+            store64(load64(sd2_la + 8 * i) + ST_A_DSL, 0);
+            i = i + 1;
+        }
+        sd2_lan = sd2_mark_a;
+        i = sd2_mark_s;
+        while i < sd2_lsn fuel SD2_LCAP {
+            store64(load64(sd2_ls + 8 * i) + ST_S_PSEQ, 0);
+            i = i + 1;
+        }
+        sd2_lsn = sd2_mark_s;
+    }
+    sd2_mark_ok = 0;
+    return 0;
+}
+
+fn sd2_final(block: u64) -> u64 {
+    if syscall6(39, 0, 0, 0, 0, 0, 0) != sd2_pid {
+        return 0;
+    }
+    if sd2_lan == 0 && sd2_lsn == 0 && sd2_lcn == 0 {
+        return 0;
+    }
+    let same = 0;
+    if sd2_snapn != 0 && sd2_snapa == sd2_lan && sd2_snaps == sd2_lsn {
+        if sd2_pack(sd2_cmp) == sd2_snapn && mem_eq(sd2_snap, sd2_cmp, sd2_snapn) == 1 {
+            same = 1;
+        }
+    }
+    sd2_snapn = 0;
+    if same == 0 {
+        sd2_stage();
+    } else {
+        sd2_reused = sd2_reused + 1;
+    }
+    let i = 0;
+    while i < sd2_lcn fuel SD2_CCAP {
+        let e = load64(sd2_lc + 8 * i);
+        sd2_rc2(v2_put_code(e, load64(e + 32), load64(e + 40)), 5);
+        i = i + 1;
+    }
+    sd2_rc2(v2_commit(block), 6);
+    sd2_commits = sd2_commits + 1;
+    i = 0;
+    while i < sd2_lan fuel 1099511627776 {
+        let a = load64(sd2_la + 8 * i);
+        store64(a + ST_A_SRNEW, 0);
+        store64(a + ST_A_DSL, 0);
+        store64(a + ST_A_PRE, load64(a + ST_A_EXISTS));
+        i = i + 1;
+    }
+    i = 0;
+    while i < sd2_lsn fuel 1099511627776 {
+        store64(load64(sd2_ls + 8 * i) + ST_S_PSEQ, 0);
+        i = i + 1;
+    }
+    sd2_lan = 0;
+    sd2_lsn = 0;
+    sd2_lcn = 0;
+    sd2_mark_ok = 0;
+    return 0;
+}
+
+// state.tl's hook (ST_BK_*).
+fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
+    if op == ST_BK_ACCT {
+        return sd2_acct(x, y);
+    }
+    if op == ST_BK_SLOT {
+        if load64(x + ST_A_PRE) == 1 {
+            v2_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL);
+        }
+        return 0;
+    }
+    if op == ST_BK_LOADALL {
+        return sd2_loadall(x, y);
+    }
+    if op == ST_BK_CODE {
+        return sd2_code(x, y);
+    }
+    if op == ST_BK_DIRTY_A {
+        return sd2_list_a(x);
+    }
+    if op == ST_BK_DIRTY_S {
+        return sd2_list_s(x);
+    }
+    if op == ST_BK_NEWCODE {
+        if sd2_lcn == SD2_CCAP {
+            sd2_die(94);
+        }
+        store64(sd2_lc + 8 * sd2_lcn, x);
+        sd2_lcn = sd2_lcn + 1;
+        return 0;
+    }
+    if op == ST_BK_FINAL {
+        return sd2_final(x);
+    }
+    if op == ST_BK_BLOCK {
+        return v2_block();
+    }
+    return z;
+}
+
+var sd2_path: [u8; 4096];
+
+// v2_open of the NUL-terminated path (within 4096 bytes): 0, or its code.
+fn sd2_open(path: u64) -> u64 {
+    let i = 0;
+    while i < 4095 fuel 4095 {
+        let c = load8(path + i);
+        sd2_path[i] = c;
+        if c == 0 {
+            return v2_open(bufaddr(sd2_path));
+        }
+        i = i + 1;
+    }
+    return 7;
+}
+
+// The node input's F line of a v2 store: the store is the state. 0, or
+// SB_E_STORE when it does not open.
+fn sb_store_load(path: u64) -> u64 {
+    sd2_init();
+    let t0 = sd2_ms();
+    st_tab_reset();
+    if sd2_open(path) != 0 {
+        return SB_E_STORE;
+    }
+    sd2_ms_open = sd2_ms() - t0;
+    sd2_pid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    sd2_lan = 0;
+    sd2_lsn = 0;
+    sd2_lcn = 0;
+    st_pmode = 1;
+    st_fetch = 1;
+    // "state file ok <entries>": the store's dump entries (datadir.tl meta)
+    let n = v2_meta(sd2_meta);
+    if n >= 64 {
+        sf_bl_n = sd2_be64(sd2_meta + 56);
+    }
+    return 0;
+}
+
+// The store's block (eng_block): 0 at a fresh datadir, else the last block
+// a node committed into it.
+@total fn sd2_store_block() -> u64 {
+    if st_fetch == 0 {
+        return 0;
+    }
+    return v2_block();
+}
+
+fn sb_store_root(path: u64, dst: u64) -> u64 {
+    if sd2_open(path) != 0 {
+        return 0;
+    }
+    v2_root(dst);
+    v2_close();
+    return 1;
+}
+
+@total fn sb_store_accounts() -> u64 {
+    return 0;
+}
+
+@total fn sb_store_slots() -> u64 {
+    return 0;
+}
+
+@total fn sb_store_ms_open() -> u64 {
+    return sd2_ms_open;
+}
+
+@total fn sb_store_ms_iter() -> u64 {
+    return sd2_commits;
+}
+@legacy;

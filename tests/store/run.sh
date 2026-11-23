@@ -182,6 +182,8 @@ part 2 && [ -f tests/store/state_kill.sh ] && { sh tests/store/state_kill.sh ${S
 # bash, python3 and jq.
 if part 2 && [ -f tests/store/datadir.sh ] && command -v python3 >/dev/null && command -v jq >/dev/null; then
     bash tests/store/datadir.sh || fail=1
+    # the same on datadir v2 (Store Format 3, the tool over store/v2.tl)
+    DATADIR_V2=1 bash tests/store/datadir.sh || fail=1
 fi
 # io_uring batched page reads (store/uring.tl) and the device batch API.
 part 2 && [ -f tests/store/uring.sh ] && { sh tests/store/uring.sh || fail=1; }

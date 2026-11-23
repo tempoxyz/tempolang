@@ -101,6 +101,7 @@ var v2i_dfd: u64;
 var v2i_dsize: u64;
 var v2i_pairs: u64;
 var v2i_entries: u64;
+var v2i_rstride: u64;             // runs per worker the offset tables hold
 var v2i_sumhw: u64;
 var v2i_ixhw: u64;
 var v2i_sfd: [u64; 32];           // spool fds
@@ -148,6 +149,18 @@ var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
         exit(V2I_HALT);
     }
     return pid;
+}
+
+@trusted("raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone") fn v2i_pdeath(ppid: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);
+    if syscall6(110, 0, 0, 0, 0, 0, 0) != ppid {
+        exit(V2I_HALT + 13);
+    }
+    return 0;
+}
+
+@trusted("raw syscall: getpid") fn v2i_getpid() -> u64 {
+    return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
 @trusted("raw syscall: wait4(pid, &status, 0, NULL) into its own 16-byte v2i_ms, retried on EINTR; the child's exit status, or 255 when it did not exit normally") fn v2i_wait(pid: u64) -> u64 {
@@ -348,7 +361,10 @@ fn v2i_wsw(k: u64, w: u64, v: u64) -> u64 {
 // index into w's spool.
 fn v2i_off_at(w: u64, r: u64, p: u64) -> u64 {
     let np1 = wadd(v2i_np, 1);
-    let i = wadd(wmul(wadd(wmul(w, V2I_RCAP), r), np1), p);
+    if r >= v2i_rstride {
+        exit(V2I_HALT + 6);
+    }
+    let i = wadd(wmul(wadd(wmul(w, v2i_rstride), r), np1), p);
     if v2i_offs == 0 || i >= V2I_OFFB / 8 {
         exit(V2I_HALT);
     }
@@ -837,7 +853,7 @@ fn v2i_wbufs1() -> u64 {
 // v2i_run2 and appended to its spool at record soff: the new soff.
 fn v2i_flush_run(w: u64, n: u64, soff: u64) -> u64 {
     let r = v2i_ws(0, w);
-    if r >= V2I_RCAP {
+    if r >= V2I_RCAP || r >= v2i_rstride {
         return v2i_halt(V2I_HALT + 6);
     }
     let np = v2i_np;
@@ -1405,6 +1421,7 @@ fn v2i_run_phase(ph: u64) -> u64 {
     }
     let pa = 0;
     let acc2 = 0;
+    let me = v2i_getpid();
     let w3 = 0;
     while w3 < v2i_w && w3 < V2I_WMAX fuel V2I_WMAX {
         let lo = wmul(v2i_pairs / v2i_w, w3);
@@ -1426,6 +1443,7 @@ fn v2i_run_phase(ph: u64) -> u64 {
         }
         let pid = v2i_fork();
         if pid == 0 {
+            v2i_pdeath(me);
             v2_config_failstop(1);
             if ph == 1 {
                 v2i_p1(w3, lo, hi);
@@ -1567,6 +1585,17 @@ var v2i_sfx: [u8; 8] = ".spool.";
         w = 1;
     }
     v2i_w = w;
+    // the offset tables: each worker's runs (a run takes at least
+    // V2I_RUN - V2I_CH pairs, the last fewer) times the partitions
+    let rs = v2i_pairs / w / (V2I_RUN - V2I_CH) + 2;
+    if rs > V2I_RCAP {
+        return 9;
+    }
+    let tab = wmul(wmul(w, rs), wmul(wadd(v2i_np, 1), 8));
+    if tab > V2I_OFFB {
+        return 9;
+    }
+    v2i_rstride = rs;
     // spool files next to the datadir: path.spool.<w>, unlinked at once
     let n = 0;
     while n < 4080 && load8(path + n) != 0 fuel 4080 {

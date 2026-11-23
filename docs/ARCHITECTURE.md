@@ -2892,7 +2892,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/uring.tl` | `ur_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own UR_ENVB-byte ur_envb, close; returns the bytes read |
 | `src-tl/store/v2_eng.tl` | `v2e_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2E_ENVB-byte v2e_env, close; the bytes read |
 | `src-tl/store/v2_eng.tl` | `v2e_cc_in` | cc is 0 or a caller's 32-byte TIP-1108 commitment (eng_put_account's contract, as eng.tl's eng_bulk_cc) |
-| `src-tl/store/v2_file.tl` | `v2d_open_fd` | raw syscalls: open(O_RDWR   O_CREAT   O_CLOEXEC) of v2d_path, which v2d_open NUL-terminates within its 4096 bytes; flock(LOCK_EX   LOCK_NB); fstat into its own 256-byte v2d_st (st_size at +48); close on failure |
+| `src-tl/store/v2_file.tl` | `v2d_open_fd` | raw syscalls: open(O_RDWR   O_CLOEXEC, with O_CREAT when create is 1) of v2d_path, which v2d_open NUL-terminates within its 4096 bytes; flock(LOCK_EX   LOCK_NB), retried 50 times 20 ms apart (nanosleep on its own 16-byte v2d_ts) while another process holds it; fstat into its own 256-byte v2d_st (st_size at +48); close on failure |
 | `src-tl/store/v2_file.tl` | `v2d_grow_fd` | raw syscalls: fallocate(fd, 0, 0, size), or ftruncate(fd, size) when the filesystem refuses fallocate, on the open datadir file |
 | `src-tl/store/v2_file.tl` | `v2d_pread1` | raw syscall: pread64 of at most n bytes at off into the n-byte span dst |
 | `src-tl/store/v2_file.tl` | `v2d_pwrite1` | raw syscall: pwrite64 of at most n bytes of the n-byte span src at off |
@@ -2900,6 +2900,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_file.tl` | `v2d_close` | raw syscall: close of the open datadir file (its flock goes with it) |
 | `src-tl/store/v2_import.tl` | `v2i_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/v2_import.tl` | `v2i_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, halts when it fails |
+| `src-tl/store/v2_import.tl` | `v2i_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
+| `src-tl/store/v2_import.tl` | `v2i_getpid` | raw syscall: getpid |
 | `src-tl/store/v2_import.tl` | `v2i_wait` | raw syscall: wait4(pid, &status, 0, NULL) into its own 16-byte v2i_ms, retried on EINTR; the child's exit status, or 255 when it did not exit normally |
 | `src-tl/store/v2_import.tl` | `v2i_pipe` | raw syscall: pipe2(fds, O_CLOEXEC) into its own 16-byte v2i_ms; halts when it fails |
 | `src-tl/store/v2_import.tl` | `v2i_wmsg` | raw syscall: write(fd) of the 16 bytes of v2i_msg (a pipe message, under PIPE_BUF: atomic) |

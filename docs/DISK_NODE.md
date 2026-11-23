@@ -403,6 +403,59 @@ next:
 7. **75-100 GiB**, which needs ~450 GB free (dev-georgios has 119 GB free on
    2026-11-23: a box, or space freed), then networked on AWS.
 
+### 9.1 M1 as built: the engine API (store/v2.tl)
+
+What M1 landed, for the M2 and M3 builders. Return 0 is ok; other codes
+follow store/eng.tl's (2 corrupt, 4 the newest commit damaged, 6 locked or
+open, 7 no datadir, 8 slots for an account that does not exist after the
+batch, 9 a staging cap, 12 not open). A page whose checksum differs from the
+one its parent holds sets `v2_bad` and, by default, exits 94.
+
+| Call | What |
+|---|---|
+| `v2_create(path, flags)` | a fresh datadir committed at block 0 (flags 1: slot preimages) |
+| `v2_open(path)`, `v2_close()` | open loads the superblock, the meta chain, every index chunk and TT page, rebuilds the summaries above each bucket depth, frees the pages nothing names, and recomputes the root against the superblock's |
+| `v2_account(addr, dst136)`, `v2_slot(addr, slot, out32)`, `v2_code(hash, dst, cap)` | committed reads: an index bisect in RAM, then one 4 KiB page |
+| `v2_slots_iter` / `v2_next`, `v2_accounts_iter` / `v2_next_account` | hashed order; raw slot keys only with preimages |
+| `v2_put_account`, `v2_del_account` (the account and all its slots), `v2_put_slot` (zero deletes), `v2_put_code`, `v2_set_meta` | **stage**: a block's writes, in RAM (262,144 accounts, 4,194,304 slots, 65,536 codes or 16 MiB per batch) |
+| `v2_root_pending(out32)` | **root**: dirty buckets rebuilt from their leaves (pages read through the index), the summaries on their paths fixed, storage roots into the account leaves, then the account trie; reversible (an undo log) |
+| `v2_commit(block)` | **commit**: touched FS and FA pages rewritten copy-on-write, dirty TT pages and index chunks, the meta chain, fsync, the other superblock, fsync. M2 replaces this with the WAL append and the merger |
+| `v2_abort()` | drop the staged writes |
+| `v2_root(out32)`, `v2_block()`, `v2_meta(dst256)` | the committed root, block and meta |
+
+As built, against §2: index entries are 24 bytes (owner k1 8 | first key k2
+8 | page id u32 | checksum u32), so one sorted run serves every owner;
+buckets are key ranges of the owner's run, not page-aligned (a bucket of 40
+leaves would waste most of a page); a trie gets D ≥ 1 once it has more than
+2 × 512 leaves, D the least depth with at most 512 leaves per bucket on
+average, and its summaries at depths 0..D are in RAM (80 bytes each), level
+D's on TT pages (40 bytes each, 101 per page). The account trie is a trie
+like the others (t = 0). The meta chain names the index chunks, every live
+trie's TT pages, the codes and 256 bytes of meta, and is rewritten whole by
+each commit.
+
+Import (store/v2_import.tl) is §8 with forked workers and no holes: page ids
+come from the parent per partition over a pipe. The datadir tool runs on v2
+through store/v2_eng.tl (eng.tl's API over v2; `scripts/harness/build-datadir.sh`
+with `V2=1`), and `STATE_FILES=disk2` bundles (`scripts/harness/pack.sh`)
+carry it with `bin/DATADIR_V2`, so tl-datadir makes Store Format 3
+datadirs (`D/tempolang/state.v2`; `TL_DATADIR_V2=1` from the repository).
+Knobs: `TL_V2_WORKERS` (default: the CPUs the process may use),
+`TL_V2_BUCKET` (512), `TL_V2_PREIMAGES` (off).
+
+The node binding, node/state_disk2.tl, is node/state_disk.tl one for one
+over this API (the cache over the store, the root reuse, the abort marks),
+on v1's in-order pipeline. One difference: v1 makes every stored slot of a
+destroyed account a record by its raw key; without preimages v2 has none,
+so that destroy stops the node (exit 97) instead of guessing. Post-Cancun
+SELFDESTRUCT only destroys accounts created in the same transaction and
+EIP-161 only deletes empty accounts, so a live chain does not reach it.
+
+Tests: tests/store/v2_dst.sh (crash DST over simdisk, every root against
+mpt_mem from scratch, canaries), tests/store/v2_import.sh (v1 against v2
+import roots, dump-lines byte for byte), tests/node/state_disk2/run.sh
+(disk2 against full, restart; `GROUP=disk` with v1's state_disk).
+
 ## 10. Sources
 
 - Rust tempo and reth: tempo 697ea978, reth 31d05e14. HashedStorages is dupsort

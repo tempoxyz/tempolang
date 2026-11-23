@@ -11,15 +11,35 @@ var v2d_fd: u64;
 var v2d_isopen: u64;
 var v2d_bytes: u64;
 var v2d_st: [u8; 256];
+var v2d_ts: [u8; 16];
 var v2d_path: [u8; 4096];
 
-// 0 opened with data, 1 opened empty (new), 6 locked, 7 cannot open.
-@trusted("raw syscalls: open(O_RDWR | O_CREAT | O_CLOEXEC) of v2d_path, which v2d_open NUL-terminates within its 4096 bytes; flock(LOCK_EX | LOCK_NB); fstat into its own 256-byte v2d_st (st_size at +48); close on failure") fn v2d_open_fd() -> u64 {
-    let fd = syscall6(2, bufaddr(v2d_path), 524354, 420, 0, 0, 0);
+// 0 opened with data, 1 opened empty (new), 6 locked, 7 cannot open (or
+// missing, without create).
+@trusted("raw syscalls: open(O_RDWR | O_CLOEXEC, with O_CREAT when create is 1) of v2d_path, which v2d_open NUL-terminates within its 4096 bytes; flock(LOCK_EX | LOCK_NB), retried 50 times 20 ms apart (nanosleep on its own 16-byte v2d_ts) while another process holds it; fstat into its own 256-byte v2d_st (st_size at +48); close on failure") fn v2d_open_fd(create: u64) -> u64 {
+    let fl = 524290;
+    if create == 1 {
+        fl = 524354;
+    }
+    let fd = syscall6(2, bufaddr(v2d_path), fl, 420, 0, 0, 0);
     if slt(fd, 0) == 1 {
         return 7;
     }
-    if syscall6(73, fd, 6, 0, 0, 0, 0) != 0 {
+    // a process that just died (an import's workers after a kill) may
+    // hold the lock for a moment
+    let t = 0;
+    let locked = 1;
+    while t < 50 && locked == 1 fuel 50 {
+        if syscall6(73, fd, 6, 0, 0, 0, 0) == 0 {
+            locked = 0;
+        } else {
+            store64(bufaddr(v2d_ts), 0);
+            store64(bufaddr(v2d_ts) + 8, 20000000);
+            syscall6(35, bufaddr(v2d_ts), 0, 0, 0, 0, 0);
+        }
+        t = t + 1;
+    }
+    if locked == 1 {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 6;
     }
@@ -36,7 +56,8 @@ var v2d_path: [u8; 4096];
     return 0;
 }
 
-@span(path, 4096) fn v2d_open(path: u64) -> u64 {
+// create 1: make the file when it is missing (v2_create); else 7.
+@span(path, 4096) fn v2d_open(path: u64, create: u64) -> u64 {
     if v2d_isopen == 1 {
         return 6;
     }
@@ -45,7 +66,7 @@ var v2d_path: [u8; 4096];
         let c = load8(path + i);
         v2d_path[i] = c;
         if c == 0 {
-            return v2d_open_fd();
+            return v2d_open_fd(create & 1);
         }
         i = i + 1;
     }

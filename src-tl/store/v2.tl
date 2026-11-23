@@ -45,11 +45,11 @@
 //                              other superblock and fsync (M2 replaces this
 //                              with a WAL record and a merger)
 //   v2_abort()                 drop the staged writes
-// Errors: 2 corrupt, 4 the newest commit damaged, 6 locked/open, 7 no
-// datadir, 8 slots for an account that does not exist after the batch,
+// Errors: 2 corrupt, 4 the newest commit damaged, 5 an import that did
+// not finish, 6 locked/open, 7 no datadir, 8 slots for an account that does not exist after the batch,
 // 9 a staging cap is full, 12 not open.
 //
-// Checked: every buffer is a span global of constant size (v2_init, mapped
+// Checked: every buffer is a span global of constant size (v2_setup, mapped
 // NORESERVE: only touched pages cost memory), read through accessors that
 // halt outside it. A page read is checked against the checksum its parent
 // holds (index entry, TT list, meta chain, superblock); a mismatch is
@@ -119,6 +119,7 @@ var v2_canary: u64;
 var v2_bad: u64;
 var v2_bucket: u64;               // leaves per bucket (0: 512)
 var v2_flags: u64;                // 1: slot preimages
+var v2_importing: u64;            // 1: a bulk import is in progress (superblock word at 112)
 var v2_gen: u64;
 var v2_blk: u64;
 var v2_np: u64;                   // pages in the file
@@ -215,7 +216,7 @@ var v2_rehash: u64;
     return 0;
 }
 
-@once fn v2_init() -> u64 {
+@once fn v2_setup() -> u64 {
     if v2_ready == 1 {
         return 0;
     }
@@ -3318,7 +3319,14 @@ fn v2_meta_write() -> u64 {
 
 // Superblock (page gen % 2): 0 magic | 8 format | 16 gen | 24 block |
 // 32 root | 64 meta page | 72 meta pages | 80 meta checksum | 88 meta bytes
-// | 96 file pages | 104 flags | 504 checksum of bytes 0..504.
+// | 96 file pages | 104 flags | 112 import in progress | 504 checksum of
+// bytes 0..504.
+
+// The bulk import is over: the next commit's superblock opens.
+@total fn v2_import_done() -> u64 {
+    v2_importing = 0;
+    return 0;
+}
 @total @span(p, 512) fn v2_sbsum(p: u64) -> u64 {
     let s = 0x6A09E667F3BCC909;
     let i = 0;
@@ -3344,6 +3352,7 @@ fn v2_sb_write(gen: u64) -> u64 {
     pf_w64(pg, 4096, 88, v2_mbn);
     pf_w64(pg, 4096, 96, v2_np);
     pf_w64(pg, 4096, 104, v2_flags);
+    pf_w64(pg, 4096, 112, v2_importing);
     pf_w64(pg, 4096, 504, v2_sbsum(mpt_sl(pg, 4096, 0, 512)));
     v2_writes = wadd(v2_writes, 1);
     if v2d_write((gen % 2) * 4096, pg, 4096) != 0 {
@@ -3497,16 +3506,19 @@ fn v2_reset() -> u64 {
 // A fresh, empty datadir at path (flags 1: keep slot preimages), committed
 // at block 0 with the empty root: 0, or 6/7 as v2d_open.
 @span(path, 4096) fn v2_create(path: u64, flags: u64) -> u64 {
-    v2_init();
+    v2_setup();
     if v2_isopen == 1 {
         return 6;
     }
-    let rc = v2d_open(path);
+    let rc = v2d_open(path, 1);
     if rc > 1 {
         return rc;
     }
     v2_reset();
     v2_flags = flags & 1;
+    // flags 2: a bulk import follows; the datadir does not open (5) until
+    // the commit that ends it (v2_import_done)
+    v2_importing = (flags >> 1) & 1;
     v2_np = 2;
     if v2d_grow(8192) != 0 {
         v2d_close();
@@ -3828,11 +3840,11 @@ fn v2_free_map() -> u64 {
 // index and TT pages, checked; the account trie's root against the
 // superblock's. 0, 4 the newest commit damaged, 6, 7.
 @span(path, 4096) fn v2_open(path: u64) -> u64 {
-    v2_init();
+    v2_setup();
     if v2_isopen == 1 {
         return 6;
     }
-    let rc = v2d_open(path);
+    let rc = v2d_open(path, 0);
     if rc == 1 {
         v2d_close();
         return 7;
@@ -3860,6 +3872,11 @@ fn v2_free_map() -> u64 {
         si = 6;
     }
     let sb = v2_pgb(si);
+    if pf_r64(sb, 4096, 112) != 0 {
+        v2d_close();
+        return 5;
+    }
+    v2_importing = 0;
     v2_gen = pf_r64(sb, 4096, 16);
     v2_blk = pf_r64(sb, 4096, 24);
     rlp_copy_from(bufaddr(v2_root_c), 32, 0, sb, 4096, 32, 32);

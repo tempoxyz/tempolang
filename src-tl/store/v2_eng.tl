@@ -253,7 +253,7 @@ fn eng_bulk_begin(path: u64, expected: u64) -> u64 {
     }
     v2e_knobs();
     let pre = v2e_getenv(bufaddr(v2e_n_pre), 16, 0);
-    let rc = v2_create(bufaddr(v2e_path), pre & 1);
+    let rc = v2_create(bufaddr(v2e_path), (pre & 1) | 2);
     if rc != 0 {
         return rc;
     }
@@ -339,6 +339,7 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
         i = i + 1;
     }
     v2_set_meta(meta, mlen);
+    v2_import_done();
     let rc = v2_commit(0);
     if rc != 0 {
         return rc;

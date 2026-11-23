@@ -3,7 +3,8 @@
 # STATE_FILES mode (full: node/store_load.tl walks the store into the
 # tables; disk: node/state_disk.tl opens it), as
 # tests/store/build_store_load.sh builds node_store_load.
-# Usage: sh tests/node/state_disk/build.sh full|disk OUT
+# disk2: node/state_disk2.tl over datadir v2 (store/v2.tl).
+# Usage: sh tests/node/state_disk/build.sh full|disk|disk2 OUT
 set -eu
 cd "$(dirname "$0")/../../.."
 MODE=$1
@@ -21,9 +22,14 @@ TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
 echo 'fn sf_exec_full() -> u64 { return 0; }' > "$TMPD/sf_exec.tl"
 # shellcheck disable=SC2154
-SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| $S/node/state_disk.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| $S/node/state_disk2*.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
 EXTRA=$S/node/store_load.tl
 if [ "$MODE" = disk ]; then EXTRA=$S/node/state_disk.tl; fi
+if [ "$MODE" = disk2 ]; then
+  # the driver checks the store's root through eng.tl's eng_root
+  echo '@span(out, 32) fn eng_root(out: u64) -> u64 { return v2_root(out); }' > "$TMPD/eng_root_v2.tl"
+  EXTRA="$S/node/state_disk2.tl $TMPD/eng_root_v2.tl"
+fi
 # shellcheck disable=SC2086
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
   $S/node/state_full.tl $S/node/state_api.tl $EXTRA $S/drivers/node_state_disk.tl -o "$OUT"

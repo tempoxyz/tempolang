@@ -120,8 +120,11 @@ PC="$PC$DEX_MODULES"
 # store (node/state_disk.tl over store/eng.tl): tl-store's tables are a
 # cache over the store that the node input's F line opens, not the whole
 # state (design: STATE_DISK.md, thread a2afb516).
+# STATE_FILES=disk2: the same over datadir v2 (node/state_disk2.tl over
+# store/v2.tl; docs/DISK_NODE.md). Its files link only into disk2 builds.
 SF_DISK=0
 if [ "${STATE_FILES:-}" = disk ]; then SF_DISK=1; STATE_FILES=full; fi
+if [ "${STATE_FILES:-}" = disk2 ]; then SF_DISK=2; STATE_FILES=full; fi
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"
   if [ "$SF_DISK" = 0 ] && [ -f "$T/drivers/state_kv_stub.tl" ]; then STATE_FILES="$STATE_FILES $T/drivers/state_kv_stub.tl"; fi
@@ -141,6 +144,8 @@ if [ "${STATE_FILES:-}" = full ]; then
     # store/uring.tl (io_uring batched page reads, pread fallback) and its
     # filedisk glue (sd_get_batch) link only into disk builds.
     STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/uring.tl $T/filedisk_batch.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $S/node/state_disk.tl"
+  elif [ "$SF_DISK" = 2 ]; then
+    STATE_FILES="$STATE_FILES $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_file.tl $S/node/state_disk2.tl"
   elif [ "${STORE_LOAD:-}" = 1 ] && [ -f "$S/node/store_load.tl" ] && [ -f "$T/eng.tl" ]; then
     STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $S/node/store_load.tl"
   else

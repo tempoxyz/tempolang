@@ -76,6 +76,15 @@ STORE_FORMAT_V1=2
 V1_DEFAULT=0
 VCV2=0xcccccccc00000000000000000000000000000001
 H=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# datadir v2 (Store Format 3, docs/DISK_NODE.md: store/v2.tl, the node's
+# STATE_FILES=disk2): a bundle packed with STATE_FILES=disk2 carries
+# bin/DATADIR_V2 and a datadir tool built over v2; TL_DATADIR_V2=1 selects
+# it from the repository (target/datadir_tool_v2). It is the v1 backend
+# below with state.v2 for state.kv; new datadirs are v2.
+SF=state.kv TOOL_NAME=datadir_tool TOOL_V2=
+if [ -f "$H/bin/DATADIR_V2" ] || [ "${TL_DATADIR_V2:-0}" = 1 ]; then
+  STORE_FORMAT_V1=3; V1_DEFAULT=1; SF=state.v2; TOOL_NAME=datadir_tool_v2; TOOL_V2=1
+fi
 if [ -f "$H/node/genesis.sh" ]; then GENESIS_SH=$H/node/genesis.sh
 else GENESIS_SH=$H/../../src-tl/node/genesis.sh; fi
 
@@ -250,8 +259,8 @@ tool() {
   if [ -z "$t" ]; then
     if [ -x "$H/bin/datadir_tool" ]; then t=$H/bin/datadir_tool
     else
-      t=$H/../../target/datadir_tool
-      [ -x "$t" ] || sh "$H/build-datadir.sh" "$t" >&2
+      t=$H/../../target/$TOOL_NAME
+      [ -x "$t" ] || V2=$TOOL_V2 sh "$H/build-datadir.sh" "$t" >&2
     fi
   fi
   "$t" "$@"
@@ -283,8 +292,8 @@ v1_init() {
   same_genesis_or_die
   if [ -f "$d/FORMAT" ]; then echo "tl-datadir: $DATADIR already initialized"; return 0; fi
   mkdir -p "$d"
-  rm -f "$d/state.kv" "$d/state.kv.tmp" "$d/state.kv.bulk"
-  genesis_lines "$CHAIN" | tool init "$d/state.kv"
+  rm -f "$d/$SF" "$d/$SF.tmp" "$d/$SF.bulk"
+  genesis_lines "$CHAIN" | tool init "$d/$SF"
   v1_finish_init
 }
 
@@ -296,7 +305,9 @@ v1_dump() {
   d=$(v1)
   same_genesis_or_die
   mkdir -p "$d"
-  out=$(genesis_lines "$CHAIN" | tool import "$d/state.kv" "$dump" "${TL_DATADIR_RAM_MIB:-8192}")
+  # re-import: v2 makes a fresh store (v1's bulk load replaces the file too)
+  [ -z "$TOOL_V2" ] || rm -f "$d/$SF"
+  out=$(genesis_lines "$CHAIN" | tool import "$d/$SF" "$dump" "${TL_DATADIR_RAM_MIB:-8192}")
   echo "$out"
   [ -f "$d/FORMAT" ] || v1_finish_init
   l=$(echo "$out" | grep '^import ' | head -1)
@@ -315,7 +326,7 @@ v1_regenesis() {
   # the store first: it refuses an account missing from the new alloc, and
   # then changes nothing
   # shellcheck disable=SC2046
-  genesis_lines "$CHAIN" | tool regenesis "$d/state.kv" $(sync_addrs)
+  genesis_lines "$CHAIN" | tool regenesis "$d/$SF" $(sync_addrs)
   save_synced "$d" >&2
   cp "$CHAIN" "$d/genesis.json.part" && mv "$d/genesis.json.part" "$d/genesis.json"
   rm -rf "$d/run"; mkdir -p "$d/run"
@@ -325,7 +336,7 @@ v1_db_state() {
   need_v1
   [ "$FORMAT" = json ] || die1 "db state: only --format json"
   local addr; addr=$(db_addr)
-  tool db-state "$(v1)/state.kv" "$addr" "${LIMIT:-100}"
+  tool db-state "$(v1)/$SF" "$addr" "${LIMIT:-100}"
 }
 
 # the L line: the state's sizes from the store's meta, as store_load.tl's
@@ -333,7 +344,7 @@ v1_db_state() {
 # default), the trie node pool)
 v1_sizes() {
   local m acc sl
-  m=$(tool meta "$(v1)/state.kv")
+  m=$(tool meta "$(v1)/$SF")
   kv() { echo "$m" | tr ' ' '
 ' | sed -n "s/^$1=//p"; }
   acc=$(kv meta_accounts); sl=$(( $(kv entries) + $(kv genesis_slots) ))
@@ -345,7 +356,7 @@ v1_node_input() {
   need_v1
   v1_sizes
   genesis_lines "$(v1)/genesis.json"
-  echo "F $(v1)/state.kv"
+  echo "F $(v1)/$SF"
 }
 
 cmd=${1:-}; [ $# -gt 0 ] && shift

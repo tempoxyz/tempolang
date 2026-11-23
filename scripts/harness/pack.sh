@@ -2,7 +2,7 @@
 # Packs scripts/harness into ONE self-contained file for the benchmark
 # harness (uploaded as s3://.../tempolang/<sha>/tempo): a bash stub with a
 # tar.gz of the front, tl-datadir and its datadir tool (bin/datadir_tool,
-# for Store Format 2 datadirs), genesis.sh/forks.sh and the static
+# for Store Format 2 datadirs, or 3 with STATE_FILES=disk2), genesis.sh/forks.sh and the static
 # sx_validator_full ELF appended. On first run the stub unpacks next to
 # itself (bin/.tempolang/<id>), or under $HOME/.cache/tempolang or
 # $TMPDIR/tempolang-<uid> when that is not writable, and execs the front.
@@ -22,7 +22,14 @@ if [ -z "$ELF" ]; then
   (cd "$R" && sh scripts/node-devnet/build-validator.sh seed/tlc "$ELF")
 fi
 cp "$ELF" "$B/bin/sx_validator_full"
-(cd "$R" && sh scripts/harness/build-datadir.sh "$B/bin/datadir_tool")
+# STATE_FILES=disk2: the node opens datadir v2, so the tool is v2's and
+# tl-datadir makes v2 datadirs (bin/DATADIR_V2)
+if [ "${STATE_FILES:-}" = disk2 ]; then
+  (cd "$R" && V2=1 sh scripts/harness/build-datadir.sh "$B/bin/datadir_tool")
+  echo 3 > "$B/bin/DATADIR_V2"
+else
+  (cd "$R" && sh scripts/harness/build-datadir.sh "$B/bin/datadir_tool")
+fi
 cp "$R/scripts/harness/tempo" "$R/scripts/harness/tl-datadir" "$B/"
 cp "$R/src-tl/node/genesis.sh" "$R/src-tl/node/forks.sh" "$B/node/"
 SHA=$(cd "$R" && git rev-parse --short=12 HEAD 2> /dev/null || echo unknown)

@@ -12,7 +12,7 @@ var v2d_isopen: u64;
 
 // 0 opened (the device keeps whatever it holds; v2.tl tells new from old by
 // its superblocks), 7 when the driver made no device.
-@span(path, 4096) fn v2d_open(path: u64) -> u64 {
+@span(path, 4096) fn v2d_open(path: u64, create: u64) -> u64 {
     if v2d_size() == 0 {
         return 7;
     }
