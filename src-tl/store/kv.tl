@@ -742,7 +742,7 @@ fn kv_cslot(s: u64, i: u64, hc: u64) -> u64 {
     let p = kv_pg(c);
     let cs = ecs;
     if w == 0 || w >= kv_npages {
-        if kv_soft == 0 {
+        if kv_soft == 0 && kv_reader == 0 {
             exit(83);
         }
         kv_bad = 1;
@@ -755,12 +755,13 @@ fn kv_cslot(s: u64, i: u64, hc: u64) -> u64 {
         let bad = kv_chk_page(p, w, ecs, hc);
         kv_genok = 0;
         if bad != 0 {
-            if kv_soft == 0 {
+            if kv_soft == 0 && kv_reader == 0 {
                 exit(83);
             }
             // Inside kv_open (lazy replay): note it and go on with a
             // stand-in, so kv_open returns error 2 instead of the process
-            // stopping.
+            // stopping. In a reader (kv_reader_on) the owner reused the
+            // page since: the caller refreshes and reads again.
             kv_bad = 1;
             kv_stand_in(p, hc, w, ecs);
             cs = ecs;
@@ -2658,9 +2659,9 @@ fn kv_open() -> u64 {
     return rc;
 }
 
-fn kv_open1() -> u64 {
-    kv_init();
-    // Slot 0 is never used: 0 means "no new sibling" in kv_t_put.
+// Every pool slot free, nothing dirty (kv_open1, kv_reader_refresh). Slot
+// 0 is never used: 0 means "no new sibling" in kv_t_put.
+fn kv_pool_reset() -> u64 {
     let i = 0;
     while i < kv_pool_n - 1 fuel KV_FUEL {
         store64(kv_sfree + i * 8, kv_pool_n - 1 - i);
@@ -2676,6 +2677,90 @@ fn kv_open1() -> u64 {
     kv_ndirty = 0;
     kv_hand = 1;
     kv_epoch = kv_epoch + 1;
+    return 0;
+}
+
+// The newer valid superblock loaded into kv_sbuf: its gen, 0 when neither
+// slot holds one.
+fn kv_sb_best() -> u64 {
+    let g0 = kv_sb_read(0);
+    let g1 = kv_sb_read(1);
+    if g0 > g1 {
+        kv_sb_read(0);
+        return g0;
+    }
+    if g1 != 0 {
+        kv_sb_read(1);
+        return g1;
+    }
+    return 0;
+}
+
+// ---- reader -------------------------------------------------------------
+//
+// A reader (kv_reader_on) is a process forked from the store's owner that
+// shares its file and only reads: the split mempool process over a disk
+// store (node/spv.tl, node/state_disk.tl). It keeps none of the owner's
+// nodes: kv_reader_refresh forgets the pool (clean and dirty nodes alike:
+// a reader writes nothing, so nothing is lost) and loads the root of the
+// newest valid superblock, without the log (the commits after it are the
+// owner's; node/state_disk.tl's reader holds what they wrote in its tables).
+// The owner frees pages at a checkpoint and may reuse them once its
+// superblock is durable, so a reader's tree can reach a page that holds
+// something else by then: kv_chk_page finds a checksum, gen or page number
+// that is not the parent's record (the seed mixes page and gen), and
+// kv_cslot sets kv_bad and goes on over a stand-in (an operation through
+// one finds nothing) instead of stopping the process (exit 83). The caller
+// then refreshes and runs the operation again (store/eng.tl eng_vget). A
+// reader's device refuses every write (sd_ro: exit 68), and its pool holds
+// at most pages nodes (store/eng.tl keeps it in 16 .. 131,072).
+var kv_reader: u64;
+var kv_n_refresh: u64;
+
+fn kv_reader_on(pages: u64) -> u64 {
+    kv_reader = 1;
+    sd_ro = 1;
+    if kv_pool_n > pages {
+        kv_pool_n = pages;
+    }
+    return kv_reader_refresh();
+}
+
+// A reader's view (kv_reader_on first): the newest valid superblock's
+// tree, with an empty pool: 0, or 1 when there is none or its root page
+// fails its checks (an empty tree then: every read finds nothing, and
+// kv_bad is set).
+fn kv_reader_refresh() -> u64 {
+    kv_n_refresh = kv_n_refresh + 1;
+    kv_pool_reset();
+    kv_cur_ok = 0;
+    let best = kv_sb_best();
+    let rs = kv_salloc();
+    let rp = kv_pg(rs);
+    kv_root = rs;
+    let rpg = load64(kv_sbuf + 24);
+    let hgt = load64(kv_sbuf + 32);
+    if best != 0 && rpg != 0 && rpg < kv_npages && hgt <= KV_MAXH {
+        kv_gen = best;
+        sd_read(kv_pgoff(rpg), rp, KV_PAGE);
+        if kv_chk_page(rp, rpg, load64(kv_sbuf + 80), hgt) == 0 {
+            store64(kv_spg + rs * 8, rpg);
+            store64(kv_scs + rs * 8, load64(kv_sbuf + 80));
+            kv_height = hgt;
+            kv_block = load64(kv_sbuf + 56);
+            return 0;
+        }
+    }
+    kv_stand_in(rp, 1, 0, 0);
+    kv_height = 1;
+    kv_bad = 1;
+    return 1;
+}
+
+fn kv_open1() -> u64 {
+    kv_init();
+    kv_pool_reset();
+    let i = 0;
     kv_nfl = 0;
     kv_hw = 1;
     sd_zero(kv_used, kv_round(kv_npages, 8));
@@ -2689,16 +2774,7 @@ fn kv_open1() -> u64 {
     kv_seq = 0;
     kv_block = 0;
     kv_cur_ok = 0;
-    let g0 = kv_sb_read(0);
-    let g1 = kv_sb_read(1);
-    let best = 0;
-    if g0 > g1 {
-        best = g0;
-        kv_sb_read(0);
-    } else if g1 != 0 {
-        best = g1;
-        kv_sb_read(1);
-    }
+    let best = kv_sb_best();
     if best != 0 {
         kv_gen = best;
         let hgt = load64(kv_sbuf + 32);
