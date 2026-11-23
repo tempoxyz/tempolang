@@ -337,6 +337,9 @@ fn sd_fsync() -> u64 {
     return 1;
 }
 
+// filedisk's read hint: the simulated device has no cache to fill.
+fn sd_willneed(off: u64, n: u64) -> u64 { return 0; }
+
 fn sd_read(off: u64, dst: u64, n: u64) -> u64 {
     if off + n > sd_size {
         exit(74);

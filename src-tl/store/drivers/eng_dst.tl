@@ -1617,6 +1617,8 @@ fn main() -> u64 {
     // budget (the node's eng_config_defer; simdisk runs each tail at the
     // next commit, so power losses land in it).
     if ed_seed % 2 == 0 { eng_config_dirty(16 + ed_seed % 48); eng_config_defer(1); }
+    // Every third seed prefetches the commits' records (the node's: Preimages).
+    if ed_seed % 3 == 0 { eng_config_prefetch(254); }
     if ed_mode == 'p' {
         eng_config_layers(1);
     }

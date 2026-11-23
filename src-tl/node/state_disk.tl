@@ -110,6 +110,7 @@ fn sdk_ms() -> u64 {
     }
     eng_config_dirty(SDK_DIRTY);
     eng_config_defer(1);
+    eng_config_prefetch(128);
     sdk_la = mmap(8 * SDK_LCAP);
     sdk_ls = mmap(8 * SDK_LCAP);
     sdk_lc = mmap(8 * SDK_CCAP);

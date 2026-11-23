@@ -187,6 +187,9 @@ var kv_root: u64;
 @capacity(KV_MAXH, fatal) var kv_height: u64;
 var kv_ent: u64;
 var kv_sk: u64;
+var kv_pk: u64;     // kv_pf's key
+var kv_n_pf: u64;   // leaf reads kv_pf started
+var kv_pf_tables: u64;  // bit t: kv_commit prefetches table t's records (kv_pf_on)
 var kv_sep: u64;
 var kv_ient: u64;
 var kv_scr: u64;
@@ -336,6 +339,7 @@ fn kv_init() -> u64 {
         kv_used = arena_alloc(kv_round(kv_npages, 8) + 8);
         kv_ent = arena_alloc(KV_KS + KV_VMAX + 64);
         kv_sk = arena_alloc(KV_KS + 16);
+        kv_pk = arena_alloc(KV_KS + 16);
         kv_sep = arena_alloc(KV_KS + 16);
         kv_ient = arena_alloc(KV_IE + 16);
         kv_scr = arena_alloc(KV_PAGE + 8);
@@ -1171,6 +1175,24 @@ fn kv_getk(table: u64, key: u64, klen: u64, dst: u64) -> u64 {
     return vlen + 1;
 }
 
+// Starts reading the leaf that holds (table, key) when it is not in the
+// pool: the internal nodes above it load as a get loads them, the leaf's
+// page gets sd_willneed (the kernel reads it into its cache in the
+// background), so the get or put that needs it later finds it there.
+fn kv_pf(table: u64, key: u64, klen: u64) -> u64 {
+    kv_epoch = kv_epoch + 1;
+    kv_mk(kv_pk, table, key, klen);
+    let s = kv_root;
+    let h = kv_height;
+    while h > 2 fuel KV_MAXH { s = kv_cslot(s, kv_int_ix(kv_pg(s), kv_pk), h - 1); h = h - 1; }
+    if h < 2 { return 0; }
+    let w = load64(kv_pg(s) + KV_PH + kv_int_ix(kv_pg(s), kv_pk) * KV_IE);
+    if (w & KV_RES) != 0 || w == 0 || w >= kv_npages { return 0; }
+    sd_willneed(kv_pgoff(w), KV_PAGE);
+    kv_n_pf = kv_n_pf + 1;
+    return 1;
+}
+
 fn kv_get(table: u64, key: u64, dst: u64) -> u64 {
     return kv_getk(table, key, KV_KEY, dst);
 }
@@ -1775,6 +1797,7 @@ session KvCkpt {
 }
 
 // Commits over the dirty budget leave their checkpoint in flight (the node).
+fn kv_pf_on(tables: u64) -> u64 { kv_pf_tables = tables; return 0; }
 fn kv_defer_on() -> u64 { kv_defer = 1; return sd_syncer_start(); }
 fn kv_quiet() -> KvQuiet { let t = kv_ck_unpark(0); if t != 0 { kv_ck_end(t); } return 1; }
 
@@ -1908,6 +1931,17 @@ fn kv_commit(block: u64) -> u64 {
         sd_copy(kv_lbuf + i * 512, h + i * KV_SP, KV_SP);
         store64(kv_lbuf + i * 512 + KV_SP, kv_tag(cs, i));
         i = i + 1;
+    }
+    // The leaves the batch lands in start loading while the log is written.
+    let pf = 0;
+    let pr = 0;
+    while kv_pf_tables != 0 && pr < kv_batch_n && pf + 8 <= kv_batch_len fuel KV_FUEL {
+        let w = load64(kv_batch + pf);
+        let t = (w >> 8) & 255;
+        if t < 64 && ((kv_pf_tables >> t) & 1) == 1 { kv_pf(t, kv_batch + pf + 8, (w >> 16) & 255); }
+        pf = pf + 8 + kv_round((w >> 16) & 255, 8);
+        if (w & 255) == 1 { pf = pf + kv_round(w >> 24, 8); }
+        pr = pr + 1;
     }
     kv_log_append(q, kv_tail, region);
     // Applying the batch splits, merges and frees nodes: an open cursor's

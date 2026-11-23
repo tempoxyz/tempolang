@@ -322,6 +322,14 @@ fn sd_read(off: u64, dst: u64, n: u64) -> u64 {
     return n;
 }
 
+// posix_fadvise(POSIX_FADV_WILLNEED): the kernel starts reading [off,
+// off + n) into its page cache and returns; a hint, so its result is not
+// checked (O_DIRECT bypasses that cache: nothing to do).
+fn sd_willneed(off: u64, n: u64) -> u64 {
+    if sd_direct == 0 { syscall6(221, sd_fd, off, n, 3, 0, 0); }
+    return 0;
+}
+
 fn sd_flag(c: u64) -> u64 { return load64(sd_fl + c * 8); }
 fn sd_events(c: u64) -> u64 { return load64(sd_ev + c * 8); }
 fn sd_crashes_with(c: u64) -> u64 { return load64(sd_cx + c * 8); }

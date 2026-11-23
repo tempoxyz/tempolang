@@ -789,6 +789,10 @@ fn kd_run_seed(seed: u64, ops: u64) -> u64 {
     // read the whole store while one is in flight.
     kv_defer = seed & 1;
     kv_dbudget = kv_defer * (8 + seed % 64);
+    // Every third seed prefetches each record's leaf at every commit (the
+    // node's eng_config_prefetch): kv_pf's loads, evictions and spills run
+    // before the log write.
+    kv_pf_tables = 18446744073709551615 * (seed % 3 == 0);
     kv_open();
     kd_reset_model();
     let commit_p = 50 + kvr_below(kd_rng, 250);

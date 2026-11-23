@@ -264,6 +264,7 @@ var eng_hlog: u64;
 var eng_hflags: u64;
 var eng_cfg_ram: u64;
 var eng_cfg_dirty: u64;     // kv's dirty-page budget for the next kv geometry (0: kv's default, half the pool)
+var eng_cfg_pf: u64;        // kv tables whose commit records kv_commit prefetches (kv_pf_on)
 var eng_cfg_defer: u64;     // 1: budget checkpoints end at the next write (kv_defer_on), their tail on filedisk's syncer
 
 var eng_ai_key: u64;
@@ -591,9 +592,10 @@ const ENG_MBN = 264;
     return kv_open();
 }
 
-@trusted("kv_config, kv_tune and kv_defer_on (@legacy): kv's geometry and checkpoint mode, once per process") fn eng_kv_config(disk: u64, log: u64, pool: u64, dirty: u64, defer: u64) -> u64 {
+@trusted("kv_config, kv_tune, kv_defer_on and kv_pf_on (@legacy): kv's geometry, checkpoint mode and commit prefetch, once per process") fn eng_kv_config(disk: u64, log: u64, pool: u64, dirty: u64, defer: u64, pf: u64) -> u64 {
     kv_config(disk, log, pool);
     kv_tune(dirty, 1);
+    kv_pf_on(pf);
     if defer != 0 {
         kv_defer_on();
     }
@@ -944,7 +946,7 @@ fn eng_kv_geom(disk: u64, log: u64, ram_mib: u64) -> u64 {
         if pool < 256 {
             pool = 256;
         }
-        eng_kv_config(disk, log, pool, eng_cfg_dirty, eng_cfg_defer);
+        eng_kv_config(disk, log, pool, eng_cfg_dirty, eng_cfg_defer, eng_cfg_pf);
         return 0;
     }
     if kv_disk != disk || kv_log_size != log {
@@ -2226,6 +2228,15 @@ fn eng_forget() -> u64 {
 // kv_defer_on), for the next kv geometry: the node's.
 @total fn eng_config_defer(on: u64) -> u64 {
     eng_cfg_defer = on;
+    return 0;
+}
+
+// The tables (bit t: table t) whose records kv_commit starts reading
+// before it writes the log (kv_pf), for the next kv geometry: the node's
+// Preimages (7), keyed by hashes, so a block's new slots land on leaves no
+// read before the commit touched.
+@total fn eng_config_prefetch(tables: u64) -> u64 {
+    eng_cfg_pf = tables;
     return 0;
 }
 
