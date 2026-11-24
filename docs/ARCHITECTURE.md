@@ -465,7 +465,17 @@ kc_new, whose hosts np_t20_kc_old and np_t20_kc_new run np_kc_approve
 where the op writes them, the write, Approval and true) and
 transferPolicyId (the abi's host np_t20_pid_in: TIP403Registry
 token_policy_id, metered) are generated too; tests/node/pcvec/tip20_approve
-pins them at T0 .. T15.
+pins them at T0 .. T15. So are the calls of transfer, transferWithMemo,
+transferFrom, transferFromWithMemo, mint, mintWithMemo, burn and
+burnWithMemo: the abi decodes them (three ops behind eight selectors, the
+form a constant kind argument), and each op's emit host (np_t20_xfer_em,
+np_t20_mint_em, np_t20_burn_em) runs pc_tip20.tl's np_t20_transfer,
+np_t20_mint or np_t20_burn on its arguments after the op, which is still
+the hand-written body (validation, TIP-403, keychain, receive policy, the
+move through tip20_core.tl's module from T8, and the events);
+tests/node/pcvec/tip20_xfer pins the eight at T0 .. T15 (dirty words,
+short and extra calldata, zero, whole, past-balance and all-ones amounts,
+max allowances, cap edges, paused and policy-0 tokens).
 The node links nine (account_keychain, nonce, address_registry,
 storage_credits, tip20_core, tip403_registry, current_committee,
 zone_factory, zone_verifier). `src-tl/node/pc_lg_tip403_registry.tl`,
@@ -1572,7 +1582,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 46.0% of src-tl function lines.
+Ratchet: checked >= 46.2% of src-tl function lines.
 
 Raised to 43.7% when node/rpc_cache.tl dropped @legacy (with
 rpc_receipt_json and rpc_tx_to checked; 140,353 of 321,156 function

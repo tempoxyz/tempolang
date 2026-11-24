@@ -532,7 +532,7 @@ fn ch_auth_as(tok: u64, who20: u64, role: u64) -> u64 {
 
 // TIP20 transfer(self, {to, amount}): the reserve sends amount word.
 fn ch_send(tok: Tip20Addr, to20: u64, amount: u64) -> u64 {
-    return np_t20_transfer(tok, ch_a, 0, to20, amount, 0, 0);
+    return np_t20_transfer(tok, ch_a, 0, to20, amount, 0);
 }
 
 // Common prologue: preserve, channel id, existing state.

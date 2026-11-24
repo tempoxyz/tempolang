@@ -368,10 +368,6 @@ fn np_t20_move(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
     return np_t20_ev(tok, np_t_transfer, from20, to20, 2, amount);
 }
 
-fn np_ret_true() -> u64 {
-    return np_ret64(1);
-}
-
 // ---- the checked ledger (examples/tip20_core.tl, node/pc_lg_tip20_core.tl)
 // From T8, _transfer to a nonzero address, mint and burn run gen0's module
 // of tip20_core.tl after the metered checks above; its balance, supply and
@@ -664,7 +660,7 @@ fn np_lg_burn(tok: Tip20Addr, sender20: u64, amount: u64) -> u64 {
 
 // ---- ops ---------------------------------------------------------------------
 
-fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, to20: u64, amount: u64, memo32: u64, ret: u64) -> u64 {
+fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, to20: u64, amount: u64, memo32: u64) -> u64 {
     let r = np_t20_validate(tok, spender20, from20, to20, amount);
     if r != NP_OK {
         return r;
@@ -677,9 +673,6 @@ fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, to20: u64, amoun
         r = gd_store(tok, amount, 0, memo32);
         if r != NP_OK {
             return r;
-        }
-        if ret {
-            return np_ret_true();
         }
         np_out_len = 0;
         return NP_OK;
@@ -697,9 +690,6 @@ fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, to20: u64, amoun
     r = np_t20_hop(tok, amount);
     if r != NP_OK {
         return r;
-    }
-    if ret {
-        return np_ret_true();
     }
     np_out_len = 0;
     return NP_OK;
@@ -1109,6 +1099,76 @@ fn np_t20_kc_new(v: u64) -> u64 {
     return np_kc_approve(np_t20_c, np_t20_a, np_tw(4), v);
 }
 
+// The module's transfer, mint and burn (its emit hosts, after the op):
+// the op's argument words at a, as BE words at np_t20_xb (an address at
+// + 12), the amount at np_tw(11), the form (kind) the last word.
+var np_t20_xb: u64;
+
+fn np_t20_xw(a: u64, n: u64) -> u64 {
+    if np_t20_xb == 0 {
+        np_t20_xb = nd_alloc(128);
+    }
+    let i = 0;
+    while i < n && i < 4 fuel 4 {
+        w_to_be(np_t20_xb + 32 * i, 0, a + 32 * i);
+        i = i + 1;
+    }
+    return np_t20_xb;
+}
+
+// transfer(from, to, amount, memo, kind): bit 0 of kind the memo forms,
+// bit 1 transferFrom's, whose spender is the caller.
+fn np_t20_xfer_em(a: u64) -> u64 {
+    let k = load64(a + 128);
+    let b = np_t20_xw(a, 4);
+    w_copy(np_tw(11), a + 64);
+    let sp = 0;
+    if k >= 2 {
+        sp = np_t20_c;
+    }
+    let memo = 0;
+    if (k & 1) != 0 {
+        memo = b + 96;
+    }
+    let tok = np_t20_a;
+    if np_is_tip20(tok) {
+        return np_t20_transfer(tok, b + 12, sp, b + 44, np_tw(11), memo);
+    }
+    return np_uns(163);                      // unreachable: np_dispatch sets np_t20_a to a TIP-20
+}
+
+// mint(sender, to, amount, memo, kind): kind 1 mintWithMemo.
+fn np_t20_mint_em(a: u64) -> u64 {
+    let k = load64(a + 128);
+    let b = np_t20_xw(a, 4);
+    w_copy(np_tw(11), a + 64);
+    let memo = 0;
+    if k != 0 {
+        memo = b + 96;
+    }
+    let tok = np_t20_a;
+    if np_is_tip20(tok) {
+        return np_t20_mint(tok, b + 12, b + 44, np_tw(11), memo);
+    }
+    return np_uns(163);                      // unreachable: np_dispatch sets np_t20_a to a TIP-20
+}
+
+// burn(sender, amount, memo, kind): kind 1 burnWithMemo.
+fn np_t20_burn_em(a: u64) -> u64 {
+    let k = load64(a + 96);
+    let b = np_t20_xw(a, 3);
+    w_copy(np_tw(11), a + 32);
+    let memo = 0;
+    if k != 0 {
+        memo = b + 64;
+    }
+    let tok = np_t20_a;
+    if np_is_tip20(tok) {
+        return np_t20_burn(tok, b + 12, np_tw(11), memo);
+    }
+    return np_uns(163);                      // unreachable: np_dispatch sets np_t20_a to a TIP-20
+}
+
 // transferPolicyId's input: TIP403Registry token_policy_id (metered).
 fn np_t20_pid_in(a: u64) -> u64 {
     let r = tlg_tip403_registry_do_token_policy_id(np_t20_a);
@@ -1163,72 +1223,6 @@ fn np_tip20_rest(c20: u64, inp: u64, n: u64, sel: u64) -> u64 {
 fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, op: u64) -> u64 {
     let r = NP_OK;
     let am = np_tw(11);
-    if op == 0 || op == 2 {
-        // transfer(to, amount) / transferWithMemo(to, amount, memo)
-        let na = 2 + (op == 2);
-        if np_need(n, na) == 0 {
-            return np_rev_empty();
-        }
-        w_from_be(am, np_arg(inp, 1), 0, 32);
-        let memo = 0;
-        if op == 2 {
-            memo = np_arg(inp, 2);
-        }
-        let ms = np_mut();
-        if ms != NP_OK {
-            return ms;
-        }
-        return np_t20_transfer(tok, caller20, 0, np_arg_addr(inp, 0), am, memo, op == 0);
-    }
-    if op == 1 || op == 3 {
-        // transferFrom(from, to, amount) / transferFromWithMemo(from, to, amount, memo)
-        let nb = 3 + (op == 3);
-        if np_need(n, nb) == 0 {
-            return np_rev_empty();
-        }
-        w_from_be(am, np_arg(inp, 2), 0, 32);
-        let memo2 = 0;
-        if op == 3 {
-            memo2 = np_arg(inp, 3);
-        }
-        let ms = np_mut();
-        if ms != NP_OK {
-            return ms;
-        }
-        return np_t20_transfer(tok, np_arg_addr(inp, 0), caller20, np_arg_addr(inp, 1), am, memo2, 1);
-    }
-    if op == 5 || op == 6 {
-        let nc = 2 + (op == 6);
-        if np_need(n, nc) == 0 {
-            return np_rev_empty();
-        }
-        w_from_be(am, np_arg(inp, 1), 0, 32);
-        let memo3 = 0;
-        if op == 6 {
-            memo3 = np_arg(inp, 2);
-        }
-        let ms = np_mut();
-        if ms != NP_OK {
-            return ms;
-        }
-        return np_t20_mint(tok, caller20, np_arg_addr(inp, 0), am, memo3);
-    }
-    if op == 7 || op == 8 {
-        let nd = 1 + (op == 8);
-        if np_need(n, nd) == 0 {
-            return np_rev_empty();
-        }
-        w_from_be(am, np_arg(inp, 0), 0, 32);
-        let memo4 = 0;
-        if op == 8 {
-            memo4 = np_arg(inp, 1);
-        }
-        let ms = np_mut();
-        if ms != NP_OK {
-            return ms;
-        }
-        return np_t20_burn(tok, caller20, am, memo4);
-    }
     let k = np_tb(20);
     let v = np_tb(21);
     if op == 16 {

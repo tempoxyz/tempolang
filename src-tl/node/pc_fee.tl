@@ -355,7 +355,7 @@ fn fe_dist_send(a: u64) -> u64 {
     let vb = fe_bw(16);
     w_to_be(vb, 0, a);
     let val20 = vb + 12;
-    let r = np_t20_transfer(tok, hd_a_fm, 0, val20, amt, 0, 0);
+    let r = np_t20_transfer(tok, hd_a_fm, 0, val20, amt, 0);
     if r != NP_OK {
         return r;
     }
@@ -526,7 +526,7 @@ fn fe_rebalance(caller20: u64, ut: u64, vt: u64, aout: u64, to20: u64) -> u64 {
     if np_is_tip20(ut) == 0 {
         return np_rev(FE_E_INVALID_TOKEN);
     }
-    r = np_t20_transfer(ut, hd_a_fm, 0, to20, aout, 0, 0);
+    r = np_t20_transfer(ut, hd_a_fm, 0, to20, aout, 0);
     if r != NP_OK {
         return r;
     }
@@ -684,11 +684,11 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
     if np_is_tip20(ut) == 0 || np_is_tip20(vt) == 0 {   // fe_usd proved both; Tip20Addr wants it here
         return np_rev(FE_E_INVALID_TOKEN);
     }
-    r = np_t20_transfer(ut, hd_a_fm, 0, to20, au, 0, 0);
+    r = np_t20_transfer(ut, hd_a_fm, 0, to20, au, 0);
     if r != NP_OK {
         return r;
     }
-    r = np_t20_transfer(vt, hd_a_fm, 0, to20, av, 0, 0);
+    r = np_t20_transfer(vt, hd_a_fm, 0, to20, av, 0);
     if r != NP_OK {
         return r;
     }

@@ -26,6 +26,9 @@
 // write, Approval(owner, spender, amount) and true; transferPolicyId()
 // (TIP403Registry token_policy_id: T9+ the registry's record, before it
 // slot 7's policy id; a metered host input of the abi).
+// Slice 3: the calls of transfer, transferFrom, mint, burn and their memo
+// forms (the abi's decoding; the reference's body stays the node's
+// np_t20_transfer, np_t20_mint and np_t20_burn, each op's emit host).
 ledger tip20_node;
 
 const DECIMALS: u256 = 6;
@@ -147,6 +150,26 @@ op transfer_policy_id() {
     out = policy_id;
 }
 
+// transfer, transferWithMemo, transferFrom and transferFromWithMemo (kind
+// 0..3: bit 0 the memo form, bit 1 the allowance form, whose spender is the
+// caller (np_t20_c); the plain forms' from is it): the reference's transfer runs in
+// the node's step after the op (np_t20_xfer_em: validate_transfer, the
+// keychain or allowance spend, the receive policy, the move and its events)
+op transfer(from: address, to: address, amount: u256, memo: bytes32, kind: u64) {
+    out = 1;
+}
+
+// mint and mintWithMemo (kind 0, 1): validate_mint and _mint in the node's
+// step after the op (np_t20_mint_em)
+op mint(sender: address, to: address, amount: u256, memo: bytes32, kind: u64) {
+}
+
+// burn and burnWithMemo (kind 0, 1): the paused and ISSUER_ROLE checks and
+// the burn in the node's step after the op (np_t20_burn_em)
+op burn(sender: address, amount: u256, memo: bytes32, kind: u64) {
+    out = 0;
+}
+
 node account np_t20_a;
 node slot roles = 0;
 node slot role_admins = 1;
@@ -186,3 +209,14 @@ node abi approve = 0x095ea7b3 caller owner mut returns out word;
 node hook approve kc_old host np_t20_kc_old;
 node hook approve kc_new host np_t20_kc_new;
 node abi transfer_policy_id = 0x9c4bad29 host np_t20_pid_in returns out word;
+node abi transfer = 0xa9059cbb caller from arg memo = 0 arg kind = 0 mut returns out word;
+node abi transfer = 0x95777d59 caller from arg kind = 1 mut;
+node abi transfer = 0x23b872dd arg memo = 0 arg kind = 2 mut returns out word;
+node abi transfer = 0x929c2539 arg kind = 3 mut returns out word;
+node emit transfer host np_t20_xfer_em;
+node abi mint = 0x40c10f19 caller sender arg memo = 0 arg kind = 0 mut;
+node abi mint = 0xe44f0b12 caller sender arg kind = 1 mut;
+node emit mint host np_t20_mint_em;
+node abi burn = 0x42966c68 caller sender arg memo = 0 arg kind = 0 mut;
+node abi burn = 0x38f23b0b caller sender arg kind = 1 mut;
+node emit burn host np_t20_burn_em;
