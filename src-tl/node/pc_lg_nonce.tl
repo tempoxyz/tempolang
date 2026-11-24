@@ -418,6 +418,9 @@ fn tlg_nonce_abi(c20: u64, inp: u64, n: u64) -> u64 {
 
 // An op's result as the call's: a declared error's revert, P_err.
 fn tlg_nonce_rev(e: u64) -> u64 {
+    if tlg_nonce_err != NP_OK {
+        return tlg_nonce_err;
+    }
     if e == tlg_nonce_E_ProtocolNonceNotSupported {
         return np_rev(0x1bc81ca9);
     }

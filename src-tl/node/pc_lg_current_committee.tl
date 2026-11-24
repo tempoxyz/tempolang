@@ -339,6 +339,9 @@ fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> u64 {
 
 // An op's result as the call's: a declared error's revert, P_err.
 fn tlg_current_committee_rev(e: u64) -> u64 {
+    if tlg_current_committee_err != NP_OK {
+        return tlg_current_committee_err;
+    }
     if e == tlg_current_committee_E_Unauthorized {
         return np_rev(0x82b42900);
     }

@@ -26,7 +26,9 @@ if [ -n "${GEN0_BASELINE:-}" ]; then
     for name in packed packed_abi cond acct acct_write input_host migrate_batch arr ev rb; do
         "$GEN0_BASELINE" "$D/$name.tl" tlold > "$T/old.tl"
         "$T/gen0" "$D/$name.tl" tlold > "$T/new.tl"
-        cmp "$T/old.tl" "$T/new.tl"
+        # P_rev's out-of-gas check aside (rev_norm.sh)
+        sh "$D/rev_norm.sh" < "$T/old.tl" > "$T/old.n.tl"
+        sh "$D/rev_norm.sh" < "$T/new.tl" | cmp "$T/old.n.tl" -
     done
 fi
 "$T/gen0" "$D/typed_read.tl" tlrda > "$T/read.tl"

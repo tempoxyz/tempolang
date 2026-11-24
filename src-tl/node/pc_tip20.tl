@@ -1234,9 +1234,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, op: u64) -> u64 {
     if op == 18 {
         return np_t20_view_string(tok, 4);
     }
-    if op >= 24 && op <= 27 {
-        return np_t20_roles(tok, caller20, op, inp, n);
-    }
     if op == 28 {
         // changeTransferPolicyId(uint64): before T11 alloy keeps the low 8 bytes
         if np_need(n, 1) == 0 {
@@ -1247,25 +1244,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, op: u64) -> u64 {
             return ms;
         }
         return np_t20_set_policy(tok, caller20, np_be(wadd(np_arg(inp, 0), 24), 8));
-    }
-    if op == 29 {
-        // setSupplyCap(uint256)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        let ms = np_mut();
-        if ms != NP_OK {
-            return ms;
-        }
-        return np_t20_set_cap(tok, caller20, np_arg(inp, 0));
-    }
-    if op == 30 || op == 31 {
-        // pause() / unpause()
-        let ms = np_mut();
-        if ms != NP_OK {
-            return ms;
-        }
-        return np_t20_set_paused(tok, caller20, op == 30);
     }
     if op == 32 || op == 38 {
         // burnBlocked(from, amount) / burnAt(from, amount)
@@ -1609,47 +1587,6 @@ fn np_t20_move_pre_t8(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u6
     return np_t20_ev(tok, np_t_transfer, from20, np_t20_evto(to20), 2, amount);
 }
 
-
-// ---- roles (tip20/roles.rs grant_role, revoke_role, renounce_role,
-// set_role_admin) ---------------------------------------------------------------
-
-var np_t_rmu: u64;       // RoleMembershipUpdated(role, account, sender indexed, hasRole)
-var np_t_rau: u64;       // RoleAdminUpdated(role, newAdminRole, sender indexed)
-
-// np_t_rmu and the constants made with it, on first use.
-@once fn np_t_rmu_once() -> u64 {
-    if np_t_rmu == 0 {
-        np_t_rmu = np_c32(0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
-        
-    }
-    return 0;
-}
-
-// roles[acct][role32] = has (bool), then RoleMembershipUpdated.
-fn np_t20_set_role(tok: Tip20Addr, acct20: u64, role32: u64, sender20: u64, has: u64) -> u64 {
-    let k1 = np_tb(2);
-    hd_map(k1, acct20, 20, T20_ROLES);
-    let k2 = np_tb(3);
-    hd_map2(k2, role32, 32, k1);
-    let v = np_tb(4);
-    np_u64_32(v, has);
-    let r = np_sstore(tok, k2, v);
-    if r != NP_OK {
-        return r;
-    }
-    np_t_rmu_once();
-    let tp = np_ev;
-    hd_copy(tp, np_t_rmu, 32);
-    hd_copy(tp + 32, role32, 32);
-    hd_zero(tp + 64, 64);
-    hd_copy(tp + 76, acct20, 20);
-    hd_copy(tp + 108, sender20, 20);
-    np_u64_32(np_evd, has);
-    np_out_len = 0;
-    return np_emit(tok, 4, tp, np_evd, 32);
-}
-
-// op 24 grantRole, 25 revokeRole, 26 renounceRole, 27 setRoleAdmin.
 // changeTransferPolicyId (tip20/mod.rs change_transfer_policy_id): the
 // caller holds DEFAULT_ADMIN_ROLE; the policy exists (built-in 0 and 1, or
 // below TIP-403's policy_id_counter), else InvalidTransferPolicyId; T9+ the
@@ -1715,168 +1652,17 @@ fn np_t20_set_policy(tok: Tip20Addr, caller20: u64, pid: u64) -> u64 {
     return np_emit(tok, 3, tp, np_evd, 0);
 }
 
-// setSupplyCap (tip20/mod.rs set_supply_cap): DEFAULT_ADMIN_ROLE; a cap
-// below total_supply is InvalidSupplyCap, above u128 max SupplyCapExceeded;
-// supply_cap 13 written; SupplyCapUpdate(updater indexed, cap indexed).
-// Mainnet block 2357271 is the first.
-const E_INVALID_CAP = 0xc0d76d92;
-var np_t_scu: u64;
-var np_t_psu: u64;
-var np_t_prole: u64;
-var np_t_urole: u64;
-
-// np_t_scu and the constants made with it, on first use.
-@once fn np_t_scu_once() -> u64 {
-    if np_t_scu == 0 {
-        np_t_scu = np_c32(0x6d7e6630766134be, 0x7e051b11b8882e6f, 0x47926ddd2fd1268b, 0xebd168c30f055c4f);
-        
-    }
-    return 0;
-}
-
-fn np_t20_set_cap(tok: Tip20Addr, caller20: u64, cap32: u64) -> u64 {
-    let z = np_tb(5);
-    hd_zero(z, 32);
-    let r = np_t20_role(tok, caller20, z);
-    if r != NP_OK {
-        return r;
-    }
-    let k = np_tb(6);
-    let v = np_tb(7);
-    np_slot(k, T20_TOTAL);
-    r = np_sload(tok, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    let tw = np_tw(11);
-    w_from_be(tw, v, 0, 32);
-    let cw = np_tw(12);
-    w_from_be(cw, cap32, 0, 32);
-    if w_lt(cw, tw) {
-        return np_rev(E_INVALID_CAP);
-    }
-    if hd_iszero(cap32, 16) == 0 {
-        return np_rev(E_SUPPLY_CAP);
-    }
-    np_slot(k, T20_CAP);
-    hd_copy(v, cap32, 32);
-    r = np_sstore(tok, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    np_t_scu_once();
-    let tp = np_ev;
-    hd_copy(tp, np_t_scu, 32);
-    hd_zero(tp + 32, 12);
-    hd_copy(tp + 44, caller20, 20);
-    hd_copy(tp + 64, cap32, 32);
-    np_out_len = 0;
-    return np_emit(tok, 3, tp, np_evd, 0);
-}
-
-// pause / unpause (tip20/mod.rs): PAUSE_ROLE / UNPAUSE_ROLE; paused 12
-// written; PauseStateUpdate(updater indexed, bool isPaused).
+// The BURN_BLOCKED_ROLE and BURN_AT_ROLE words (burnBlocked, burnAt).
 var np_r_bblocked: u64;  // BURN_BLOCKED_ROLE
 var np_r_burnat: u64;    // BURN_AT_ROLE
 
-// The role and event constants, made once.
+// The role constants, made once.
 @once fn np_t20_role_consts() -> u64 {
-    if np_t_psu == 0 {
-        np_t_psu = np_c32(0xf79595a776ff7135, 0x6be9e7ff196226a1, 0x6d0f4d637ff39031, 0x256c0eafd7af6b5e);
-        np_t_prole = np_c32(0x139c2898040ef169, 0x10dc9f44dc697df7, 0x9363da767d8bc92f, 0x2e310312b816e46d);
-        np_t_urole = np_c32(0x265b220c5a8891ef, 0xdd9e1b1b7fa72f25, 0x7bd5169f8d87e319, 0xcf3dad6ff52b94ae);
+    if np_r_bblocked == 0 {
         np_r_bblocked = np_c32(0x7408fdc0d31c7bcb, 0x349eab611f5d1168, 0xacd4303574993f8c, 0xdc98b1cd18c41cae);
         np_r_burnat = np_c32(0x39f6ee57cf2acaf8, 0xeab1056c2dcc3068, 0xf1f3d6a61e4777cf, 0x2bfdad7b1df90a27);
     }
     return 0;
-}
-
-fn np_t20_set_paused(tok: Tip20Addr, caller20: u64, on: u64) -> u64 {
-    np_t20_role_consts();
-    let role = np_t_urole;
-    if on == 1 {
-        role = np_t_prole;
-    }
-    let r = np_t20_role(tok, caller20, role);
-    if r != NP_OK {
-        return r;
-    }
-    let k = np_tb(6);
-    let v = np_tb(7);
-    np_slot(k, T20_PAUSED);
-    np_u64_32(v, on);
-    r = np_sstore(tok, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    let tp = np_ev;
-    hd_copy(tp, np_t_psu, 32);
-    hd_zero(tp + 32, 12);
-    hd_copy(tp + 44, caller20, 20);
-    np_u64_32(np_evd, on);
-    np_out_len = 0;
-    return np_emit(tok, 2, tp, np_evd, 32);
-}
-
-// np_t_rau and the constants made with it, on first use.
-@once fn np_t_rau_once() -> u64 {
-    if np_t_rau == 0 {
-        np_t_rau = np_c32(0x70d85637458e639f, 0x63e6106179309ead, 0xde21dacce320d954, 0x9168d49d0a9d6982);
-        
-    }
-    return 0;
-}
-
-fn np_t20_roles(tok: Tip20Addr, caller20: u64, op: u64, inp: u64, n: u64) -> u64 {
-    let na = 2;
-    if op == 26 {
-        na = 1;
-    }
-    if np_need(n, na) == 0 {
-        return np_rev_empty();
-    }
-    let r = np_mut();
-    if r != NP_OK {
-        return r;
-    }
-    let role = np_tb(23);
-    hd_copy(role, np_arg(inp, 0), 32);
-    if op == 26 {
-        r = np_t20_role(tok, caller20, role);
-        if r != NP_OK {
-            return r;
-        }
-        return np_t20_set_role(tok, caller20, role, caller20, 0);
-    }
-    let k = np_tb(24);
-    hd_map(k, role, 32, T20_ROLE_ADMINS);
-    let adm = np_tb(25);
-    r = np_sload(tok, k, adm);
-    if r != NP_OK {
-        return r;
-    }
-    r = np_t20_role(tok, caller20, adm);
-    if r != NP_OK {
-        return r;
-    }
-    if op == 24 || op == 25 {
-        return np_t20_set_role(tok, np_arg_addr(inp, 1), role, caller20, op == 24);
-    }
-    let na32 = np_tb(26);
-    hd_copy(na32, np_arg(inp, 1), 32);
-    r = np_sstore(tok, k, na32);
-    if r != NP_OK {
-        return r;
-    }
-    np_t_rau_once();
-    let tp = np_ev;
-    hd_copy(tp, np_t_rau, 32);
-    hd_copy(tp + 32, role, 32);
-    hd_copy(tp + 64, na32, 32);
-    hd_zero(tp + 96, 12);
-    hd_copy(tp + 108, caller20, 20);
-    np_out_len = 0;
-    return np_emit(tok, 4, tp, np_evd, 0);
 }
 
 

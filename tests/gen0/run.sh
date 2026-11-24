@@ -32,7 +32,8 @@ chmod +x "$T/gen0"
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
   if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ] && [ "$1" != view_field ] && [ "$1" != revert_let ] && [ "$1" != ev_ghost ] && [ "$1" != abi_host ] && [ "$1" != hook2 ]; then
-    if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! cmp -s "$T/$1.old.tl" "$T/$1.mod.tl"; then
+    # P_rev's out-of-gas check aside (rev_norm.sh), byte for byte
+    if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! { sh "$D/rev_norm.sh" < "$T/$1.old.tl" > "$T/$1.old.n.tl" && sh "$D/rev_norm.sh" < "$T/$1.mod.tl" | cmp -s - "$T/$1.old.n.tl"; }; then
       echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
     fi
   fi

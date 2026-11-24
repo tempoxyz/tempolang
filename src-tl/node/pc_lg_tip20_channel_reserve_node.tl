@@ -456,6 +456,9 @@ fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
 
 // An op's result as the call's: a declared error's revert, P_err.
 fn tlg_tip20_channel_reserve_node_rev(e: u64) -> u64 {
+    if tlg_tip20_channel_reserve_node_err != NP_OK {
+        return tlg_tip20_channel_reserve_node_err;
+    }
     if e != 0 {
         // unreachable: the checker proved the op faults nowhere, and
         // every error it can revert with is declared

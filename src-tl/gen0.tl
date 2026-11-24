@@ -4610,10 +4610,9 @@ fn g0_abi(g: u64) -> u64 {
         g0_n(77);
     }
     g0_n(69);
-    if g0_hasi {
-        // A host OOG must not become a predicate's declared revert.
-        g0_ifrag(4);
-    }
+    // A failed metered read or host input (out of gas) must not become a
+    // declared revert: the reference's ? returns it before the require.
+    g0_ifrag(4);
     j = g0_nfind(9, 0);
     while j != NIL fuel MAX_NODE {
         let t = nd_t[j];
@@ -4646,7 +4645,12 @@ fn g0_abi(g: u64) -> u64 {
     j = g0_nfind(8, 0);
     while j != NIL fuel MAX_NODE {
         let o = g0_nop(nd_t[j] + 1);
-        if g0_nfor(6, o) != NIL {
+        // one P_log_OP per op: the first of its abi declarations emits it
+        let f = g0_nfind(8, 0);
+        while f != NIL && g0_nop(nd_t[f] + 1) != o fuel MAX_NODE {
+            f = g0_nfind(8, f + 1);
+        }
+        if f == j && g0_nfor(6, o) != NIL {
             g0_evlog(o);
         }
         j = g0_nfind(8, j + 1);

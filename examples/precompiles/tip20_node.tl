@@ -29,21 +29,30 @@
 // Slice 3: the calls of transfer, transferFrom, mint, burn and their memo
 // forms (the abi's decoding; the reference's body stays the node's
 // np_t20_transfer, np_t20_mint and np_t20_burn, each op's emit host).
+// Slice 4: grantRole, revokeRole, renounceRole, setRoleAdmin (roles.rs),
+// pause, unpause and setSupplyCap (mod.rs): the role checks, the writes and
+// their events, with no hand-written body left; the role constants and
+// role_admins are bytes32, so a role's admin keys roles directly, and their
+// views return the ghost out_role.
 ledger tip20_node;
 
 const DECIMALS: u256 = 6;
 // keccak256("PAUSE_ROLE"), "UNPAUSE_ROLE", "ISSUER_ROLE",
 // "BURN_BLOCKED_ROLE", "BURN_AT_ROLE" (roles.rs, mod.rs)
-const PAUSE_ROLE: u256 = 8869852433380650728159551495298996872176142317753676298730017449461910266989;
-const UNPAUSE_ROLE: u256 = 17348906321488394533951696364807228209147389490132821613036366320581948970158;
-const ISSUER_ROLE: u256 = 7827939756359045106484003464028499975400280143021696036101825111661675716898;
-const BURN_BLOCKED_ROLE: u256 = 52484176552545237234391475310330438735944236775325080557236641740083958127790;
-const BURN_AT_ROLE: u256 = 26218121730144811215848039491541554805459584461919609051829869396508267842087;
+const PAUSE_ROLE: bytes32 = 8869852433380650728159551495298996872176142317753676298730017449461910266989;
+const UNPAUSE_ROLE: bytes32 = 17348906321488394533951696364807228209147389490132821613036366320581948970158;
+const ISSUER_ROLE: bytes32 = 7827939756359045106484003464028499975400280143021696036101825111661675716898;
+const BURN_BLOCKED_ROLE: bytes32 = 52484176552545237234391475310330438735944236775325080557236641740083958127790;
+const BURN_AT_ROLE: bytes32 = 26218121730144811215848039491541554805459584461919609051829869396508267842087;
 // 2^160: an address is a word's value below it
+// DEFAULT_ADMIN_ROLE (roles.rs): the zero word
+const DEFAULT_ADMIN_ROLE: bytes32 = 0;
+// u128::MAX, the largest supply cap
+const U128_MAX: u256 = 340282366920938463463374607431768211455;
 const ADDR_MOD: u256 = 1461501637330902918203684832716283019655932542976;
 
 state roles: map[address][bytes32] u256;
-state role_admins: map[bytes32] u256;
+state role_admins: map[bytes32] bytes32;
 state quote_word: u256;
 state next_quote_word: u256;
 state total_supply: u256;
@@ -58,6 +67,8 @@ state out: u256;
 // approve's keychain step: the old allowance, then the new one (hook ghosts)
 state kc_old: u256;
 state kc_new: u256;
+// a bytes32 view's word: a role constant or a role's admin role
+state out_role: bytes32;
 // the token's transfer policy id (TIP403Registry token_policy_id, a u64)
 extern policy_id: u256;
 
@@ -112,27 +123,27 @@ op has_role(account: address, role: bytes32) {
 }
 
 op get_role_admin(role: bytes32) {
-    out = role_admins[role];
+    out_role = role_admins[role];
 }
 
 op pause_role() {
-    out = PAUSE_ROLE;
+    out_role = PAUSE_ROLE;
 }
 
 op unpause_role() {
-    out = UNPAUSE_ROLE;
+    out_role = UNPAUSE_ROLE;
 }
 
 op issuer_role() {
-    out = ISSUER_ROLE;
+    out_role = ISSUER_ROLE;
 }
 
 op burn_blocked_role() {
-    out = BURN_BLOCKED_ROLE;
+    out_role = BURN_BLOCKED_ROLE;
 }
 
 op burn_at_role() {
-    out = BURN_AT_ROLE;
+    out_role = BURN_AT_ROLE;
 }
 
 op get_global_reward_per_token() {
@@ -170,6 +181,53 @@ op burn(sender: address, amount: u256, memo: bytes32, kind: u64) {
     out = 0;
 }
 
+// grantRole(role, account) and revokeRole(role, account) (roles.rs
+// grant_role, revoke_role; has 1 and 0): the caller holds the role's admin
+// role (role_admins[role], then roles[caller][admin]); roles[account][role]
+// = has; RoleMembershipUpdated(role, account, sender, has).
+op set_role(sender: address, role: bytes32, account: address, has: u64) {
+    require roles[sender][role_admins[role]] != 0 else Unauthorized;
+    roles[account][role] = has;
+}
+
+// renounceRole(role) (roles.rs renounce_role): the caller holds role;
+// roles[caller][role] = 0; RoleMembershipUpdated(role, caller, caller, false).
+op renounce_role(sender: address, role: bytes32) {
+    require roles[sender][role] != 0 else Unauthorized;
+    roles[sender][role] = 0;
+}
+
+// setRoleAdmin(role, adminRole) (roles.rs set_role_admin): the caller holds
+// the role's current admin role; role_admins[role] = adminRole;
+// RoleAdminUpdated(role, adminRole, sender).
+op set_role_admin(sender: address, role: bytes32, admin_role: bytes32) {
+    require roles[sender][role_admins[role]] != 0 else Unauthorized;
+    role_admins[role] = admin_role;
+}
+
+// pause() and unpause() (mod.rs pause, unpause): PAUSE_ROLE or UNPAUSE_ROLE;
+// paused = true or false (the whole word 1 or 0); PauseStateUpdate(updater,
+// isPaused).
+op pause(sender: address) {
+    require roles[sender][PAUSE_ROLE] != 0 else Unauthorized;
+    paused_word = 1;
+}
+
+op unpause(sender: address) {
+    require roles[sender][UNPAUSE_ROLE] != 0 else Unauthorized;
+    paused_word = 0;
+}
+
+// setSupplyCap(newSupplyCap) (mod.rs set_supply_cap): DEFAULT_ADMIN_ROLE; a
+// cap below total_supply is InvalidSupplyCap, one past u128::MAX
+// SupplyCapExceeded; supply_cap = cap; SupplyCapUpdate(updater, cap).
+op set_supply_cap(sender: address, cap: u256) {
+    require roles[sender][DEFAULT_ADMIN_ROLE] != 0 else Unauthorized;
+    require cap >= total_supply else InvalidSupplyCap;
+    require cap <= U128_MAX else SupplyCapExceeded;
+    supply_cap = cap;
+}
+
 node account np_t20_a;
 node slot roles = 0;
 node slot role_admins = 1;
@@ -185,6 +243,7 @@ node slot global_reward_per_token = 15;
 node ghost out;
 node ghost kc_old;
 node ghost kc_new;
+node ghost out_role;
 node input policy_id u64;
 node event approve = 0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925 (owner, spender) amount;
 node abi_group PA_TIP20 else np_tip20_rest host np_t20_pre;
@@ -198,12 +257,12 @@ node abi quote_token = 0x217a4b70 returns out word;
 node abi next_quote_token = 0x7d0819b7 returns out word;
 node abi nonces = 0x7ecebe00 since T2 returns out word;
 node abi has_role = 0xac4ab3fb returns out word;
-node abi get_role_admin = 0x248a9ca3 returns out word;
-node abi pause_role = 0x389ed267 returns out word;
-node abi unpause_role = 0x309756fb returns out word;
-node abi issuer_role = 0x82aefa24 returns out word;
-node abi burn_blocked_role = 0x32ad9be8 returns out word;
-node abi burn_at_role = 0xc6990381 since T12 returns out word;
+node abi get_role_admin = 0x248a9ca3 returns out_role word;
+node abi pause_role = 0x389ed267 returns out_role word;
+node abi unpause_role = 0x309756fb returns out_role word;
+node abi issuer_role = 0x82aefa24 returns out_role word;
+node abi burn_blocked_role = 0x32ad9be8 returns out_role word;
+node abi burn_at_role = 0xc6990381 since T12 returns out_role word;
 node abi get_global_reward_per_token = 0x726ce324 returns out word;
 node abi approve = 0x095ea7b3 caller owner mut returns out word;
 node hook approve kc_old host np_t20_kc_old;
@@ -220,3 +279,19 @@ node emit mint host np_t20_mint_em;
 node abi burn = 0x42966c68 caller sender arg memo = 0 arg kind = 0 mut;
 node abi burn = 0x38f23b0b caller sender arg kind = 1 mut;
 node emit burn host np_t20_burn_em;
+node revert Unauthorized = 0x82b42900;
+node revert InvalidSupplyCap = 0xc0d76d92;
+node revert SupplyCapExceeded = 0xf58f733a;
+node abi set_role = 0x2f2ff15d caller sender arg has = 1 mut;
+node abi set_role = 0xd547741f caller sender arg has = 0 mut;
+node event set_role = 0x4811f35680ba814bed6b0b926a2949c8a1000f4f2443cfe9978745d46a251aec (role, account, sender) has;
+node abi renounce_role = 0x8bb9c5bf caller sender mut;
+node event renounce_role = 0x4811f35680ba814bed6b0b926a2949c8a1000f4f2443cfe9978745d46a251aec (role, sender, sender) 0;
+node abi set_role_admin = 0x1e4e0091 caller sender mut;
+node event set_role_admin = 0x70d85637458e639f63e6106179309eadde21dacce320d9549168d49d0a9d6982 (role, admin_role, sender);
+node abi pause = 0x8456cb59 caller sender mut;
+node event pause = 0xf79595a776ff71356be9e7ff196226a16d0f4d637ff39031256c0eafd7af6b5e (sender) 1;
+node abi unpause = 0x3f4ba83a caller sender mut;
+node event unpause = 0xf79595a776ff71356be9e7ff196226a16d0f4d637ff39031256c0eafd7af6b5e (sender) 0;
+node abi set_supply_cap = 0xb6a3f59a caller sender mut;
+node event set_supply_cap = 0x6d7e6630766134be7e051b11b8882e6f47926ddd2fd1268bebd168c30f055c4f (sender, cap);

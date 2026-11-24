@@ -475,7 +475,18 @@ the hand-written body (validation, TIP-403, keychain, receive policy, the
 move through tip20_core.tl's module from T8, and the events);
 tests/node/pcvec/tip20_xfer pins the eight at T0 .. T15 (dirty words,
 short and extra calldata, zero, whole, past-balance and all-ones amounts,
-max allowances, cap edges, paused and policy-0 tokens).
+max allowances, cap edges, paused and policy-0 tokens). grantRole,
+revokeRole, renounceRole, setRoleAdmin, pause, unpause and setSupplyCap
+are the program's whole (set_role behind grant and revoke with has 1 and
+0, renounce_role, set_role_admin, pause, unpause, set_supply_cap: the role
+check, InvalidSupplyCap below total_supply and SupplyCapExceeded past
+u128::MAX, the write and RoleMembershipUpdated, RoleAdminUpdated,
+PauseStateUpdate or SupplyCapUpdate); tests/node/pcvec/tip20_roles pins
+them at T0 .. T15, with a proxy calling at a fixed gas swept across each
+call's reads and writes. Every module's P_rev returns P_err (a metered
+read's or host input's out of gas) before a declared revert, as the
+reference's ? returns it before the require; tests/gen0's baseline
+comparison sets that check aside (tests/gen0/rev_norm.sh).
 The node links nine (account_keychain, nonce, address_registry,
 storage_credits, tip20_core, tip403_registry, current_committee,
 zone_factory, zone_verifier). `src-tl/node/pc_lg_tip403_registry.tl`,
@@ -1582,7 +1593,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 46.2% of src-tl function lines.
+Ratchet: checked >= 46.3% of src-tl function lines.
 
 Raised to 43.7% when node/rpc_cache.tl dropped @legacy (with
 rpc_receipt_json and rpc_tx_to checked; 140,353 of 321,156 function
