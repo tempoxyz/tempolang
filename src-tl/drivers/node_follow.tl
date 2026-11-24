@@ -1774,31 +1774,19 @@ fn ys_fork(eb: u64, s: u64, w: u64, off: u64, cnt: u64) -> YsLive {
         }
         ys_child(w, off, cnt);
     }
-    if slt(pid, 0) == 1 {
-        return 0;
-    }
+    if slt(pid, 0) == 1 { return 0; }
     return pid;
 }
-fn ys_park(w: u64, c: YsLive) -> u64 {
-    ys_pid[w] = c;
-    return 0;
-}
-fn ys_unpark(w: u64) -> YsLive {
-    let c = ys_pid[w];
-    ys_pid[w] = 0;
-    return c;
-}
+@total fn ys_park(w: u64, c: YsLive) -> u64 { ys_pid[w % YS_MAXW] = c; return 0; }
+@total fn ys_unpark(w: u64) -> YsLive { let c = ys_pid[w % YS_MAXW]; ys_pid[w % YS_MAXW] = 0; return c; }
 // Kills worker c and reaps it.
 fn ys_end(c: YsLive) -> u64 {
     syscall6(62, c, 9, 0, 0, 0, 0);
-    while syscall6(61, c, ys_st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
-    }
+    while syscall6(61, c, ys_st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 { }
     return 0;
 }
 // Worker c exited and was reaped (ys_take's wait4).
-fn ys_reaped(c: YsLive) -> u64 {
-    return 0;
-}
+@total fn ys_reaped(c: YsLive) -> u64 { return 0; }
 
 // Block k's hints into imp_hint (imp_hint_n), from its worker; inline (no
 // hints) when the workers are off or the block's worker is gone.
@@ -1818,9 +1806,7 @@ fn ys_take(k: u64) -> u64 {
                 store64(ys_st, 0);
                 if syscall6(61, ys_pid[w], ys_st, 1, 0, 0, 0) == ys_pid[w] {
                     let c = ys_unpark(w);
-                    if c != 0 {
-                        ys_reaped(c);
-                    }
+                    if c != 0 { ys_reaped(c); }
                     if load64(s) != k + 1 {
                         ys_wait = ys_wait + fol_now_us() - t0;
                         ys_stop();
@@ -1855,9 +1841,7 @@ fn ys_stop() -> u64 {
     let w = 0;
     while w < YS_MAXW fuel YS_MAXW {
         let c = ys_unpark(w);
-        if c != 0 {
-            ys_end(c);
-        }
+        if c != 0 { ys_end(c); }
         w = w + 1;
     }
     if ys_n != 0 {
@@ -1873,40 +1857,22 @@ fn ys_exit(code: u64) -> u64 {
     let w = 0;
     while w < YS_MAXW fuel YS_MAXW {
         let c = ys_unpark(w);
-        if c != 0 {
-            ys_end(c);
-        }
+        if c != 0 { ys_end(c); }
         w = w + 1;
     }
     return rt_fatal(code);
 }
 
+// " <word k>=<v>" on the ysenders line.
+fn ys_kv(k: u64, v: u64) -> u64 { put(' '); ys_word(k); put('='); return put_num(v); }
 fn ys_report(n: u64, h0: u64) -> u64 {
     ys_word(0);
-    put(' ');
-    ys_word(1);
-    put('=');
-    put_num(n);
-    put(' ');
-    ys_word(2);
-    put('=');
-    put_num(ys_blocks);
-    put(' ');
-    ys_word(3);
-    put('=');
-    put_num(imp_hinted - h0);
-    put(' ');
-    ys_word(4);
-    put('=');
-    put_num(ys_fall);
-    put(' ');
-    ys_word(5);
-    put('=');
-    put_num(ys_wait / 1000);
-    put(' ');
-    ys_word(6);
-    put('=');
-    put_num(ys_execd);
+    ys_kv(1, n);
+    ys_kv(2, ys_blocks);
+    ys_kv(3, imp_hinted - h0);
+    ys_kv(4, ys_fall);
+    ys_kv(5, ys_wait / 1000);
+    ys_kv(6, ys_execd);
     put('\n');
     flush();
     return 0;
