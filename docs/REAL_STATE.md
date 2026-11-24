@@ -75,6 +75,70 @@ DURATION=90 TPS=50000 READY_TIMEOUT=1800 sh scripts/storage/run.sh bloat10gf loa
   1,278 s) and the same block cadence; whether txgen or the cores set the
   difference was not separated.
 
+## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
+
+Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
+"Current" above; 100 GiB is its own section below
+(scripts/storage/stage100.sh). Thread:
+https://pyramid.tehq.net/threads/315c369a-5954-469f-b500-fb8219f93303
+
+- Two boxctl m4-metal-small boxes in FRA, one per implementation, created
+  together (a box lives at most 2 h, which one import of each and their
+  loads do not fit): Rust on an AMD EPYC 4244P, disk2 on an EPYC 4245P
+  (6 cores / 12 threads, 46 GB RAM, two 894 GB NVMe each, `SD` on the
+  second, XFS with reflinks). Same plan, different machines: the ratio is
+  across two hosts of one model.
+- bloat75gf: `SIZE_MIB=76800 BLOAT_BALANCE=16777215`, generated on each
+  box with the same arguments (1,264,291,332 slots, 80.9 GB dump; same
+  counts on both).
+- Rust tempo 1.19.0; disk2 bundle 0.1.0-tempolang+9660aeb139f4 (main
+  9660aeb1 with the import index room of 60975970, which main 709e99f9's
+  importer lacks: it halts at exit 107 past ~63 GiB).
+- `CPUS=0-7`, `TXGEN_CPUS=8-11`, `MEM_CAP=24G`, `COLD=1`, txgen `tip20`
+  at 50,000 tx/s offered, 90 s cold then warm, 1,000 senders a phase.
+  One import each (disk2: two), then loads N=3 on the same box, then
+  startup (Rust after its loads; disk2's on its first import, before a
+  re-import for the loads).
+
+```
+# per box, as root (load.sh at 314d5384 raises txgen's nofile to the hard limit)
+SIZE_MIB=76800 BLOAT_BALANCE=16777215 sh scripts/storage/setup.sh bloat75gf
+sh scripts/storage/run.sh bloat75gf "import disk" <reth | tempolang@disk2>
+DURATION=90 TPS=50000 READY_TIMEOUT=1800 sh scripts/storage/run.sh bloat75gf load <impl>   # x3
+sh scripts/storage/run.sh bloat75gf startup <impl>
+```
+
+| Metric | Rust tempo | tempolang disk2 |
+|---|---|---|
+| **Load, cold: tx/s** | **25,807 [25,705-25,852]** | **3,178 [3,140-3,203]** (8.1x behind) |
+| **Load, warm: tx/s** | **24,930 [24,790-25,004]** | **3,178 [3,142-3,181]** (7.8x behind) |
+| Cold Mgas/s | 1,350 | 166 |
+| Block p50 / p99, cold | 295 / 398 ms | 319 / 737 ms |
+| Block p50 / p99, warm | 297 / 392 ms | 328 / 692 ms |
+| Device read per transaction, cold / warm | 393 / 213 B | 1,858 / 410 B |
+| Funding failures | 0 | 0 |
+| Node CPU, both phases | 1,318 s | 576 s |
+| Peak RSS under load (process tree) | 0.35 GB | 34.9 GB (cgroup peak 15.2 GB) |
+| **Import wall time** | 3,730 s | **753 s [742-763]** (5.0x faster) |
+| Import peak RSS | 25.2 GB | 6.74 GB |
+| Write amplification (device / dump) | 7.97x | 2.22x |
+| **Datadir** | 197.3 GB (156 B/slot) | **48.3 GB (38.2 B/slot)** |
+| Startup to ready | 0.22 s | 4.70 s [4.59-4.81] |
+
+- **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
+  29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
+  model. disk2's blocks hold their ~320 ms cadence but its p99 doubles (420
+  to 737 ms), and each transaction reads 1,858 B cold against 2,505 B at
+  10 GiB: the loss is not more device reads per transaction.
+- **Import and size scale for disk2**: 38.2 B per slot (39.8 at 10 GiB),
+  5.0x faster than Rust, a quarter of its datadir, 3.6x less written.
+- disk2's process-tree RSS counts shared mappings once per worker (the
+  cgroup peak, 15.2 GB, is what it held); no OOM kill in either.
+- Box-only issues met on the way, fixed or worked around: tempo's txgen
+  pipeline `ulimit -Sn unlimited` (fixed in load.sh, 314d5384); the box
+  needs `git` (tempo's helpers.nu calls it); a disk2 load on a copy of a
+  datadir that startup ran exits 64, so startup runs last.
+
 ## Method
 
 - Host: dev-georgios (32 cores, 62 GB RAM, NVMe md RAID). It is shared: other
