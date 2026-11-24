@@ -1510,6 +1510,13 @@ Medians [min-max] of the three runs:
   the 2,303 of 42fb1cea's R=8 arm, on a bundle that differs in the six
   commits above (v2-core reported a regression from 49105d0e); this
   section does not attribute it.
+- These numbers are main 3c591329. It has dbc08aea (root-ahead only
+  inside a block) but not M2's later e9c534ab (a root kept between blocks
+  only when nothing is kept), 709e99f9 (records a kept finalization made
+  committed are unlisted), 37f83d09 or 7eb4673d. M2 reported 4,297 cold
+  and 4,336 warm tx/s at its 95422505 against Rust tempo's 34,620 and
+  34,091, in one 30 s smoke round, not N=3; that commit is not on main as
+  of cf7702ef.
 - Root-ahead still leads at main, by 4.7% cold and 7.5% warm on the
   medians, but the ranges overlap in both phases (at 42fb1cea it led by
   41% with ranges apart). It stays on.
