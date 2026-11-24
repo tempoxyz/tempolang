@@ -1456,6 +1456,18 @@ var px_ot: u64;               // entries: key hash bits | last writer (0: empty)
 const PX_OTB = 4194304;       // px_ot's bytes, 8 * PX_ON: a span global (nd_alloc, its only assignment)
 const PX_OLOG = 262144;       // entries px_olg logs: a window that filled no more is cleared by its log
 var px_olg: u64;              // the indices of px_ot's first PX_OLOG filled entries this window
+// A bit per key hash (bits 32 to 51) of the keys px_ot holds: a clear bit
+// is a key no one wrote this window, which px_oother answers without a
+// probe of the 4 MB table (95% of its lookups on synth 200 x 16000); 128 KB
+// stay in the committer's L2.
+var px_obm: [u64; 16384];
+// exec_par_onote's last account storage key put: the address's three
+// words and its writer (px_omv 1: px_ot holds it so)
+var px_om0: u64;
+var px_om1: u64;
+var px_om2: u64;
+var px_omo: u64;
+var px_omv: u64;
 const PX_OLB = 2097152;       // px_olg's bytes, 8 * PX_OLOG: likewise
 @capacity(PX_OMAX, drop) var px_onn: u64;
 var px_odn: u64;              // 1: a destruction was noted this window (a slot read looks at it)
@@ -1575,6 +1587,11 @@ fn px_nonce_set(sender: u64) -> u64 {
 // Empties px_ot: the entries px_olg logs, or all of them past PX_OLOG.
 fn px_oempty() -> u64 {
     let ot = px_otg();
+    let b = 0;
+    while b < 16384 fuel 16384 {
+        px_obm[b] = 0;
+        b = b + 1;
+    }
     if px_onn <= PX_OLOG && px_olg != 0 {
         let olg = px_olgg();
         let z = 0;
@@ -1606,6 +1623,7 @@ fn exec_par_oclear(on: u64) -> u64 {
     }
     px_onn = 0;
     px_odn = 0;
+    px_omv = 0;
     px_oon = 0;
     if on == 1 && px_omode != 0 {
         px_oon = 1;
@@ -1643,6 +1661,8 @@ fn px_oput(h: u64, o: u64) -> u64 {
             if px_onn >= PX_OMAX {
                 return exec_par_ooff();
             }
+            let bw = (h >> 38) & 16383;
+            px_obm[bw] = px_obm[bw] | (1 << ((h >> 32) & 63));
             span_st64(ot, PX_ON, i, kp | (o & 255));
             if px_onn < PX_OLOG && px_olg != 0 {
                 span_st64(px_olgg(), PX_OLOG, px_onn, i);
@@ -1658,6 +1678,9 @@ fn px_oput(h: u64, o: u64) -> u64 {
 
 // 1 when the key hash h's last writer is neither nobody nor w1
 fn px_oother(h: u64, w1: u64) -> u64 {
+    if (px_obm[(h >> 38) & 16383] & (1 << ((h >> 32) & 63))) == 0 {
+        return 0;                // no one wrote the key this window
+    }
     let ot = px_otg();
     let kp = (h | 256) & PX_OKEY;
     let i = (h >> 8) & (PX_ON - 1);
@@ -1692,7 +1715,20 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         o = PX_OFOR;
     }
     px_oput(px_whk(a20, k32, 3), o);
+    // the account's storage key: once per run of one writer's slot writes
+    // to one account (a token's balances, a record after a record)
+    let a0 = load64(a20);
+    let a1 = load64(a20 + 8);
+    let a2 = load64(a20 + 12);
+    if px_omv == 1 && a0 == px_om0 && a1 == px_om1 && a2 == px_om2 && o == px_omo {
+        return 0;
+    }
     px_oput(px_wha(a20, 4), o);
+    px_om0 = a0;
+    px_om1 = a1;
+    px_om2 = a2;
+    px_omo = o;
+    px_omv = px_oon;
     return 0;
 }
 
@@ -1712,6 +1748,7 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     px_oput(px_wha(a20, 1), o);
     if what == 1 {
         px_odn = 1;
+        px_omv = 0;
         px_oput(px_wha(a20, 2), o);
         px_oput(px_wha(a20, 4), o);
         px_oput(px_wha(a20, 5), o);
