@@ -933,9 +933,71 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     return 1;
 }
 
+// A forked build's receipts for the validator (node/propose.tl
+// pr_fx_child, pr_fx_take), in the n-byte mapping q: block d32's kept
+// receipts (vt_rx_load) at offset ro (their count, log bytes and block
+// number, then the senders, the kept words and the logs) and ro at offset
+// at; 1 when written.
+var vt_rxh: [u8; 24];
+@span(d32, 32, q, n) fn vt_rx_put(d32: u64, q: u64, n: u64, ro: u64, at: u64) -> u64 {
+    if imp_keep == 0 || n < 8 || at > n - 8 || ro < 8 || ro > n || vt_rx_load(d32) == 0 {
+        return 0;
+    }
+    let m = n - ro;
+    let kn = imp_kept_n;
+    let ku = imp_kept_used;
+    if kn > IMP_MAX_TX || ku > IMP_KEPT_CAP || m < 24 || kn * 64 + ku > m - 24 {
+        return 0;
+    }
+    let kum: u64 = imp_kept_num;
+    store64(bufaddr(vt_rxh), kn);
+    store64(bufaddr(vt_rxh) + 8, ku);
+    store64(bufaddr(vt_rxh) + 16, kum);
+    let r = q + ro;
+    mem_copy(r, bufaddr(vt_rxh), 24);
+    mem_copy(r + 24, imp_senders, kn * 32);
+    mem_copy(r + 24 + kn * 32, imp_kept, kn * 32);
+    mem_copy(r + 24 + kn * 64, imp_kept_logs, ku);
+    store64(q + at, ro);
+    return 1;
+}
+
+// The receipts vt_rx_put wrote in q (n bytes, their offset at offset at,
+// 0 none), kept for block d32 as its own execution's would be
+// (vt_rx_save); 1 when kept.
+@span(d32, 32, q, n) fn vt_rx_take(d32: u64, q: u64, n: u64, at: u64) -> u64 {
+    if imp_keep == 0 || n < 8 || at > n - 8 {
+        return 0;
+    }
+    let ro = load64(q + at);
+    if ro < 8 || ro > n {
+        return 0;
+    }
+    let m = n - ro;
+    if m < 24 {
+        return 0;
+    }
+    let r = q + ro;
+    mem_copy(bufaddr(vt_rxh), r, 24);
+    let kn = load64(bufaddr(vt_rxh));
+    let ku = load64(bufaddr(vt_rxh) + 8);
+    if kn > IMP_MAX_TX || ku > IMP_KEPT_CAP || kn * 64 + ku > m - 24 {
+        return 0;
+    }
+    mem_copy(imp_senders, r + 24, kn * 32);
+    mem_copy(imp_kept, r + 24 + kn * 32, kn * 32);
+    mem_copy(imp_kept_logs, r + 24 + kn * 64, ku);
+    imp_kept_n = kn;
+    imp_kept_used = ku;
+    imp_kept_num = load64(bufaddr(vt_rxh) + 16);
+    imp_kept_over = 0;
+    imp_exec_reached = 2;
+    return vt_rx_save(d32, 3);
+}
+
 // The kept receipts of block d32 back where rpc_after_block reads them;
 // 1 found.
-fn vt_rx_load(d32: u64) -> u64 {
+@span(d32, 32) fn vt_rx_load(d32: u64) -> u64 {
     if VT_RX == 0 {
         return 0;
     }

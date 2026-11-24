@@ -165,10 +165,6 @@ fn jm_putdec(v: u64) -> u64 {
     return x;
 }
 
-@trusted("raw getpid(2)") fn jm_getpid() -> u64 {
-    return syscall6(39, 0, 0, 0, 0, 0, 0);
-}
-
 // O_WRONLY | O_CREAT | O_APPEND, mode 0644
 @trusted("raw open(2) of the NUL-terminated path jm_open wrote into jm_line") fn jm_open_line() -> u64 {
     return syscall6(2, bufaddr(jm_line), 1089, 420, 0, 0, 0);
@@ -196,7 +192,7 @@ fn jm_open() -> u64 {
         jm_putc(jm_tmp[i]);
         i = i + 1;
     }
-    jm_putdec(jm_getpid());
+    jm_putdec(syscall6(39, 0, 0, 0, 0, 0, 0));
     i = 0;
     while i < 7 && jm_ext[i] != 0 fuel 7 {
         jm_putc(jm_ext[i]);

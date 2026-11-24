@@ -1951,7 +1951,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/hooks.tl` | `sha256` | call into crypto (sha256.tl) |
 | `src-tl/crypto/jit_map.tl` | `jm_env_read` | raw mmap, open, read, close and munmap (2) of /proc/self/environ into its own 1 MiB mapping; n < cap holds for the scan |
 | `src-tl/crypto/jit_map.tl` | `jm_halt` | halts: exit(70), it never returns |
-| `src-tl/crypto/jit_map.tl` | `jm_getpid` | raw getpid(2) |
 | `src-tl/crypto/jit_map.tl` | `jm_open_line` | raw open(2) of the NUL-terminated path jm_open wrote into jm_line |
 | `src-tl/crypto/jit_map.tl` | `jm_write_line` | raw write(2) of jm_line[0..jm_len) to the map, jm_len <= 255 (jm_putc) |
 | `src-tl/crypto/jit_map.tl` | `jm_nb` | raw load of byte i of the caller's NUL-terminated names, i at most its NUL |

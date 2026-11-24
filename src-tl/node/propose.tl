@@ -2661,11 +2661,7 @@ fn pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected {
     pr_t0 = imp_now_ms();
     vt_n_propose = vt_n_propose + 1;
     pr_pre = 0;
-    let g = 0;
-    while g < PR_G_N fuel PR_G_N {
-        pr_stg[g] = 0;
-        g = g + 1;
-    }
+    pr_stg0();
     let n = pr_at_parent(parent);
     if n == VT_NONE {
         return pr_fail(vt_propose_code);
@@ -2921,11 +2917,7 @@ fn pr_pipe_select(ts_ms: u64, view: u64) -> u64 {
     vt_init();
     pr_init();
     pr_t0 = imp_now_ms();
-    let g = 0;
-    while g < PR_G_N fuel PR_G_N {
-        pr_stg[g] = 0;
-        g = g + 1;
-    }
+    pr_stg0();
     pr_pid = pr_pid + 1;
     pr_nanc = 1;
     pr_pon = 1;
@@ -3039,11 +3031,7 @@ fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_init();
     pr_init();
     pr_t0 = imp_now_ms();
-    let g = 0;
-    while g < PR_G_N fuel PR_G_N {
-        pr_stg[g] = 0;
-        g = g + 1;
-    }
+    pr_stg0();
     vt_n_propose = vt_n_propose + 1;
     let keep = pr_nsel;
     let n = pr_at_parent(parent);
@@ -3080,10 +3068,7 @@ fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         state_dirty_drop();
     }
     vt_propose_code = 0;
-    if pr_nsel > 0 {
-        vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
-        vt_n_prop_txblk = vt_n_prop_txblk + 1;
-    }
+    pr_ntx();
     pr_ms = imp_now_ms() - pr_t0;
     return 1;
 }
@@ -3169,10 +3154,7 @@ fn pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 {
         return pr_fail(vt_propose_code);
     }
     vt_propose_code = 0;
-    if pr_nsel > 0 {
-        vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
-        vt_n_prop_txblk = vt_n_prop_txblk + 1;
-    }
+    pr_ntx();
     pr_ms = imp_now_ms() - pr_t0;
     if pr_ms > vt_build_ms_max {
         vt_build_ms_max = pr_ms;
@@ -3289,6 +3271,7 @@ const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
 const PR_FX_WAIT_MS = 200;         // past the build deadline, the child is not waited for
 const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)
+const PR_FX_RX = 296;              // header: where the child's receipts are (0: none): count, log bytes, number, senders, kept, logs
 const PR_FX_SEL = 125829120;       // PR_FX_SZ less 8 MiB: the streamed selection
 const PR_FX_SELCAP = 8388400;      // val_glue VG_ST_CAP less its header
 var pr_fx_st: u64;                 // 1: the child streams its selection (val_glue overlap)
@@ -3374,6 +3357,25 @@ fn pr_fx_sel() -> u64 {
     return h + PR_FX_SEL;
 }
 
+// A built block's transactions in the counters.
+fn pr_ntx() -> u64 {
+    if pr_nsel > 0 {
+        vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
+        vt_n_prop_txblk = vt_n_prop_txblk + 1;
+    }
+    return 0;
+}
+
+// The build's stage times (pr_stg) back to 0.
+fn pr_stg0() -> u64 {
+    let g = 0;
+    while g < PR_G_N fuel PR_G_N {
+        pr_stg[g] = 0;
+        g = g + 1;
+    }
+    return 0;
+}
+
 // The child: builds and reports, then exits.
 fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     if imp_wm_box != 0 && imp_px_pool == 1 {
@@ -3425,6 +3427,10 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
                     g = g + 1;
                 }
                 st = 2;
+                // its receipts (pr_seal's vt_rx_save) after the write set:
+                // the validator keeps them for its RPC, so vt_fin_ovl
+                // commits the block without executing it again for them
+                vt_rx_put(h + 136, h, PR_FX_SEL, PR_FX_HDR + PR_FX_RAW + (w + 7) / 8 * 8, PR_FX_RX);
             }
         }
     }
@@ -3461,6 +3467,7 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     mem_copy(h + 104, parent, 32);
     store64(h + 272, 0);
     store64(h + 288, 0);
+    store64(h + PR_FX_RX, 0);
     pr_fx_t0 = imp_now_ms();
     pr_ppid = nd_getpid();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
@@ -3538,6 +3545,8 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         vt_code[s] = 0;
         vt_n_self = vt_n_self + 1;
     }
+    // the child's receipts, kept as pr_seal keeps a build's
+    vt_rx_take(dig, h, PR_FX_SEL, PR_FX_RX);
     mem_copy(out, dig, 32);
     pr_ms = load64(h + 64);
     pr_ms_sel = load64(h + 72);
@@ -3552,10 +3561,7 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pr_pre = 1;
     vt_propose_code = 0;
     vt_n_spec_used = vt_n_spec_used + 1;
-    if pr_nsel > 0 {
-        vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
-        vt_n_prop_txblk = vt_n_prop_txblk + 1;
-    }
+    pr_ntx();
     return 1;
 }
 
@@ -3584,10 +3590,7 @@ fn vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
             vt_propose_code = 0;
             vt_n_spec_used = vt_n_spec_used + 1;
             vt_n_propose = vt_n_propose + 1;
-            if pr_nsel > 0 {
-                vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
-                vt_n_prop_txblk = vt_n_prop_txblk + 1;
-            }
+            pr_ntx();
             return 1;
         }
     }
