@@ -24,7 +24,14 @@ done
 TL0C=$C /bin/sh scripts/build0.sh -o "$OUT/edges" $E
 "$OUT/edges"
 python3 tests/mixnet/follow/differential.py --native "$OUT/follow"
-# No ratchet lowering or new trusted rows is allowed to make this pass.
-TL0C=$C /bin/sh scripts/meter.sh --check > "$OUT/meter.log" 2>&1
 sha256sum "$C" "$OUT/production.tl" "$OUT/edges.tl" "$OUT/follow" "$OUT/edges" > "$OUT/SHA256SUMS"
-echo 'mixnet_follow: check0 scoped36/37, 63 edges, 17 parity, meter passed'
+# No ratchet lowering or new trusted rows is allowed to make this pass.
+# MF_METER=0: the caller runs the meter itself (tests/node/mixnet_follow/
+# run.sh, after its 180 s budget: meter.sh regenerates every gen0 module,
+# minutes on its own since 4707757e).
+if [ "${MF_METER:-1}" = 0 ]; then
+  echo 'mixnet_follow: check0 scoped36/37, 63 edges, 17 parity'
+else
+  TL0C=$C /bin/sh scripts/meter.sh --check > "$OUT/meter.log" 2>&1
+  echo 'mixnet_follow: check0 scoped36/37, 63 edges, 17 parity, meter passed'
+fi
