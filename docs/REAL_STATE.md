@@ -2294,3 +2294,37 @@ rounds rotated (A, B, Rust / B, Rust, A / Rust, A, B):
 ~/rsb/v2core/plan8.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/run-{A,B}.sh load {reth,tempolang@disk2} p8-r<n>-<arm>
 ~/rsb/v2core/diag13.sh m2a TL_PERFMAP=1   # the profile
 ```
+
+## M2 complete: the WAL's fdatasync on a syncer (2026-11-24)
+
+"perf(store): disk2 M2: the WAL's fdatasync on a syncer process" (landed as
+9066a0d5) against its parent 3eca9828 and Rust tempo, by the method of "M2
+stage 2" above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+`COLD=1`, 50,000 tx/s offered, 90 s cold then 90 s warm, N=3 with Rust and
+disk2 rotated, each run under `flock ~/rsb/heavy.lock`, TL_SPLITVAL on (the
+disk2 launcher's default). Load averages (1 min) at the start of the disk2
+runs: x 7.5, 8.9, 10.2; w2 9.3, 10.3, 15.9. Results:
+`~/rsb/sd/results/m2-{x,w2}-load-r{1,2,3}.jsonl`.
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | Peak RSS GiB |
+|---|---|---|---|---|---|---|
+| Rust tempo (w2's rounds) | 34,171 [32,609-34,177] | 33,741 [33,615-33,860] | 309 / 968 | 314 / 743 | 514 / 165 | 0.3 |
+| disk2, 3eca9828 (x) | 9,162 [8,795-9,200] | 9,198 [8,995-9,249] | 392 / 632 | 394 / 533 | 1,798 / 42 | 20.3 |
+| disk2, with the syncer (w2) | 9,251 [9,059-9,305] | 9,272 [9,252-9,512] | 391 / 575 | 392 / 537 | 1,825 / 120 | 20.7 |
+
+- Throughput is within noise: +1.0% cold and +0.8% warm, with the ranges
+  overlapping. The WAL's fdatasync was 3.3 ms a block at p50 and 4.9 ms at
+  p90 on the main thread (strace over 20 s of a load at stage 2), against a
+  ~390 ms block.
+- The cold block p99 falls 9%, from 632 to 575 ms, with the ranges apart
+  (627-634 against 560-579): the sync's tail (up to 356 ms in that strace)
+  no longer lands on a block. The warm p99 does not move.
+- Rust in x's rounds: 34,245 / 33,794. disk2 is at 27% of Rust's cold rate.
+- No node exited in the six disk2 loads or the two smokes (x 9,079 / 9,252,
+  w2 9,325 / 9,455).
+- Where the main thread goes at 3eca9828 (perf over 30 s of x's cold
+  phase, main thread only, 13,713 samples): node_propose 86% (pr_build 66%,
+  of it root-ahead's sd2_ahead and v2r_ah_go 26% and 22%, and v2_slot reads
+  13%; pr_seal 12%), node_finalized 11% (the finalization itself 3.7%, the
+  merge's adoption 1.0%). Keeping each block's layer (sd2_keep) is 10%,
+  most of it v2lu_add merging the layer into the union (7.9%).
