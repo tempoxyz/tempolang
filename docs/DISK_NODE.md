@@ -833,8 +833,7 @@ to the model. tests/node/state_disk2/run.sh runs the node over it.
   free list only once every pinned reader holds a later generation. Each
   slot word has one writer at a time (x86 TSO, no atomics). A reader's
   view is the node's state at its fork (index and layers, copy-on-write);
-  a reader that must follow new blocks forks again, until layers live in
-  shared memory.
+  a reader that must follow new blocks advances (§9.6).
 - **Fixed with it:** a superblock written by `v2w_open` for a datadir
   without a WAL (an import's) named meta page 0 when the process had not
   written the meta chain itself, so a node stopped before its first merge
@@ -901,36 +900,86 @@ canaries 17 and 18; tests/node/state_disk2/run.sh's overlay workload
 STATE_FILES=full, ending with 48 pipelined blocks of which at least 40 must
 be finalized from their kept roots (47 in every seed run).
 
-### 9.5 Forked readers without an epoch, as built (§6.1)
+### 9.5 Forked readers, as built (§6.1)
 
-The split mempool process (TL_SPLITVAL, node/spv.tl) reads the disk2 store:
-node/state_disk2.tl sets `st_fork_rd` 1 at open, and in the forked process
-(`st_fork_rd` 3) its first `st_back` makes it a reader
-(node/state_disk2_rd.tl): it lists nothing, plans no root-ahead (the root
-workers are the node's) and refuses new codes. It holds no reader epoch.
-A merge the node adopts may reuse a page its view names; the page's
-checksum catches it (`v2_pget`, soft in a reader: `v2_rd_on`), and the read
-runs again over the newest durable superblock (`v2_rd_refresh`: its index,
-meta chain, codes and tries; every layer and the page cache dropped), up
-to 8 times (exit 98 past them). The value is right for every key the
-reader asks for: a key a block wrote since the node opened is in its tables
-(copied at the fork, or a write set the mirror stream replays), so the
-store is asked only for keys no block wrote since the open, which every
-superblock since holds (v1's `sdk_reader` argument). A reader that must
-see the newest layers (the deferred sealer) needs §6.1's shared-memory
-layers, which are not built yet.
+The split mempool process (TL_SPLITVAL, node/spv.tl; on by default for a
+disk2 bundle, scripts/harness/tempo) reads the disk2 store. At open
+node/state_disk2.tl sets `st_fork_rd` 1, and when TL_SPLITVAL=1 reserves
+the reader's slot (`v2e_reserve`: its pins hold the pages and the delta
+layers the reader will be forked with; the slot is given back if no
+process takes it within 8 adoptions). In the forked process (`st_fork_rd` 3)
+the first `st_back` makes it a reader (node/state_disk2_rd.tl): it lists
+nothing, plans no root-ahead (the root workers are the node's), refuses
+new codes, takes the slot (`v2e_hold`) and moves to the node's newest view
+(`v2e_advance`, §9.6). It advances again at every adoption, so the node
+can free what older views held. A read that meets a page freed in a race
+(a checksum mismatch, soft in a reader) reads again after an advance, up
+to 8 times (exit 98 past them). The view may lag the node's by up to a
+merge. That is enough because the reader's tables hold every key a block
+wrote since the open (copied at the fork, or a write set the mirror stream
+replays), so the store is asked only for keys no block wrote since.
 
-Tests: tests/store/v2_kill.sh's mode D on a file forks, every other time, a
-reader without an epoch while the blocks write only the upper half of the
-accounts. After two adoptions it reads the lower half against the model
-at its fork; at least one such reader must match after a refresh, and
-canary 30 (it never refreshes) must fail.
+### 9.6 Shared delta layers and reader views, as built (M2 stage 2)
 
-Also: a pop of a kept layer (store/v2_delta.tl `v2l_pop_top`) leaves the
-delta-layer union stale and rebuilds it at its next use, so dropping every
-kept layer rebuilds it once, not once per layer (build-path's profile at
-5ba20abf: `v2lu_rebuild` under `sd2_kdrop` was 44% of the node's main
-thread).
+store/v2_delta.tl's arena (16 GiB, NORESERVE), its layer table and a
+64 KiB control page are `MAP_SHARED`, mapped at `v2_open` before anything
+forks. Only the process that mapped them writes them (`v2l_mine`); in any
+other process (the forked merger, a reader) a reset, pop or drop changes
+its own view only.
+
+- **Ids.** Every layer gets an id that is never reused and lives in table
+  slot id % 4096. A process's view is a private list of ids
+  (`v2l_ids`). A drop shifts the list and moves no bytes (it used to
+  compact the arena).
+- **The ring.** The arena is a ring written at `v2l_hw`. Bytes are reused,
+  and their pages freed (`madvise(MADV_REMOVE)`), only below the oldest
+  retained id: the node's oldest live layer, or the oldest one a live
+  reader pins, as of the reclaim before the last (a reader's pin store may
+  still be in its store buffer). A pop gives its bytes back only while
+  no reader pins anything. A pin whose process is gone is cleared.
+  Past 4,096 retained ids, or a full ring, an append returns 9.
+- **The published view.** After every push, pop, promote, drop and
+  adoption the node writes its view to the control page under a
+  seqlock: generation, layer count, finalized count, pending layer, the
+  oldest live id, and the id of every layer.
+- **Reader API** (store/v2_merge.tl). `v2e_reserve()` (node, before the fork)
+  pins the generation and the oldest layer the child inherits.
+  `v2e_take(slot)` or `v2e_hold(slot)` (reader) records its pid.
+  `v2e_advance(slot)` (reader) pins the published view's oldest layer and
+  generation, loads that generation's index when it changed
+  (`v2_rd_load`), then takes the view's layers as its own and rebuilds
+  its union, retrying a torn view or a page freed before its pin was seen.
+  `v2e_view(out)` returns generation, layers, finalized layers, the pending
+  layer's id + 1 and block, and the newest block. `v2e_unpin` (reader) and
+  `v2e_release` (node, after the reap) clear the pins. A pin may be held
+  as long as a reader needs, such as a sealer holding its parent's view
+  for about 2 blocks; the node just reuses nothing it holds.
+- **The pending layer.** `v2_pub_pending(block)` (node) writes the staged batch,
+  sorted as a root sorts it, as a layer that is not one of the node's
+  layers, and publishes its id. Its slot entries and every PUT account's
+  fields are final. A non-PUT account's fields and every storage root are
+  set only when the batch is rooted. A reader reads it with `v2l_id_na`,
+  `v2l_id_ns`, `v2l_id_ae`, `v2l_id_se` and `v2l_id_block`. The next append clears it.
+- **Not yet:** a reader's index reload on a generation change reads every
+  index chunk and TT page again (as an open does). The pending layer is
+  not called from node/state_disk2.tl yet: build-path's sealer
+  (node/sealer2.tl) will publish it and hand the kept layer back
+  (`sd2_keep_from`).
+
+Tests: tests/store/v2_kill.sh's mode D on a file forks a reader every few
+blocks, alternating two kinds. Epoch readers check their fork-time view
+after two adoptions. Advancing readers move to the newest view until two
+adoptions and check a digest of every account and slot against the one
+the node published for the view's newest block. When a view names a
+pending layer, its slot entries must equal that block's final layer. At
+least one advancing reader must match across an adoption, and at least
+one pending layer must be checked. Canary 23 (the node ignores pins) and
+canary 30 (an advance keeps the old generation's index) are caught at
+seed 1. tests/store/v2_dst.sh's modes, including the kept-root ones, give
+the same results as before.
+
+Also: a pop of a kept layer leaves the delta-layer union stale and
+rebuilds it at its next use (37f83d09).
 
 ## 10. Sources
 

@@ -2966,6 +2966,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/uring.tl` | `ur_zero_tail` | stores into bytes k to UR_PAGE of the caller's buffer p, k <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes |
 | `src-tl/store/uring.tl` | `ur_scribble` | stores into bytes k to UR_PAGE of the caller's buffer p, k <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes |
 | `src-tl/store/uring.tl` | `ur_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own UR_ENVB-byte ur_envb, close; returns the bytes read |
+| `src-tl/store/v2_delta.tl` | `v2l_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
+| `src-tl/store/v2_delta.tl` | `v2l_getpid` | raw syscall: getpid |
+| `src-tl/store/v2_delta.tl` | `v2l_alive` | raw syscall: kill(pid, 0): 1 when pid is a live process, else 0 |
+| `src-tl/store/v2_delta.tl` | `v2l_punch_raw` | raw syscall: madvise(p, n, MADV_REMOVE) of the n-byte span p, a page-aligned range of the shared layer arena (v2l_punch passes it through v2l_at): only those pages are freed, and they read back as zeros |
 | `src-tl/store/v2_eng.tl` | `v2e_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2E_ENVB-byte v2e_env, close; the bytes read |
 | `src-tl/store/v2_eng.tl` | `v2e_cc_in` | cc is 0 or a caller's 32-byte TIP-1108 commitment (eng_put_account's contract, as eng.tl's eng_bulk_cc) |
 | `src-tl/store/v2_file.tl` | `v2d_open_fd` | raw syscalls: open(O_RDWR   O_CLOEXEC, with O_CREAT when create is 1) of v2d_path, which v2d_open NUL-terminates within its 4096 bytes; flock(LOCK_EX   LOCK_NB), retried 50 times 20 ms apart (nanosleep on its own 16-byte v2d_ts) while another process holds it; fstat into its own 256-byte v2d_st (st_size at +48); close on failure |

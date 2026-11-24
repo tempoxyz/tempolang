@@ -34,6 +34,9 @@ if [ "$MODE" = disk2 ]; then
   # the driver checks the store's root through eng.tl's eng_root
   echo '@span(out, 32) fn eng_root(out: u64) -> u64 { return v2_root(out); }' > "$TMPD/eng_root_v2.tl"
   echo 'fn eng_kept_fast() -> u64 { return v2u_stat(1); }' >> "$TMPD/eng_root_v2.tl"
+  # node/import.tl's environment lookup (the driver forks no split mempool
+  # reader, so TL_SPLITVAL reads as unset)
+  echo 'fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }' >> "$TMPD/eng_root_v2.tl"
   EXTRA="$S/node/state_disk2.tl $TMPD/eng_root_v2.tl"
 fi
 # shellcheck disable=SC2086

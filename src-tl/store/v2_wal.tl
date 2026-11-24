@@ -736,6 +736,8 @@ fn v2w_recover() -> u64 {
         v2w_drop();
         return rc2;
     }
+    // readers forked from here see this generation and the replayed layers
+    v2l_publish();
     return 0;
 }
 

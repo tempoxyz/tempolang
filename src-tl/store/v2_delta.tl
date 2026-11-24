@@ -17,11 +17,26 @@
 //   meta      256 bytes
 // The table (V2L_TE per layer): 0 block | 8 na | 16 ns | 24 nc | 32
 // accounts off | 40 slots off | 48 codes off | 56 meta off | 64 metan |
-// 72 end off | 96 root.
+// 72 end off | 80 id | 88 first byte (ring) | 96 root.
 //
 // v2l_off 1 turns the overlay off (the merger stages the layers as one
 // batch over the pages). Checked: the arena, the table and the scratch
 // lists are span globals read through accessors that halt outside them.
+//
+// Shared with forked readers (docs/DISK_NODE.md 9.6, M2 stage 2): the
+// arena, the table and a control page are MAP_SHARED, mapped before any
+// fork, and only the process that mapped them (v2l_pid) writes them. Every
+// layer gets an id (v2l_next, never reused) and lives in table slot id %
+// V2L_LCAP; layer l of this process's view is id v2l_ids[l] (private). The
+// arena is a ring: a layer's bytes are never moved (a drop does not compact),
+// and bytes are reused, and their pages freed (madvise MADV_REMOVE), only
+// below the oldest retained id: the oldest live layer, or the oldest layer a
+// reader pins (store/v2_merge.tl v2e_advance), whichever is older, as of the
+// reclaim before the last one (a reader's pin may still sit in its store
+// buffer). The control page holds the node's view under a seqlock: 0 seq
+// (odd while it changes) | 8 gen | 16 n | 24 fin | 32 pending id + 1 | 40
+// pending block | 48 oldest live id | 56 next id | 1024 + 16 i: reader slot
+// i's layer pin (id + 1) | its pid | 8192 + 8 l: layer l's id.
 
 const V2L_LCAP = 4096;            // layers
 const V2L_TE = 128;
@@ -33,6 +48,10 @@ const V2L_OVCAP = 4194304;        // an iterator's overlay records
 const V2L_OVE = 224;
 const V2L_OVB = 939524096;        // V2L_OVCAP * V2L_OVE
 const V2L_HALT = 89;
+const V2L_CB = 65536;             // the control page (shared)
+const V2L_PINS = 1024;
+const V2L_NPIN = 64;              // store/v2_merge.tl's V2E_SLOTS
+const V2L_IDS = 8192;
 
 var v2l_ready: u64;
 var v2l_ar: u64;                  // V2L_ARB
@@ -41,7 +60,19 @@ var v2l_tab: u64;                 // V2L_TB
 @range(4097) var v2l_fin: u64;    // the finalized ones: layers [0, v2l_fin)
                                   // (above them: store/v2_wal.tl's kept,
                                   // unfinalized rooted batches)
-var v2l_hw: u64;
+var v2l_hw: u64;                  // the ring's write position
+var v2l_lo: u64;                  // its oldest retained byte (v2l_lo == v2l_hw: empty)
+var v2l_ctl: u64;                 // V2L_CB, shared
+var v2l_pid: u64;                 // the process that writes the shared regions
+var v2l_ids: [u64; 4096];         // layer l's id (private)
+var v2l_next: u64;                // the next layer's id
+var v2l_r0p: u64;                 // the oldest retained id at the reclaim before
+var v2l_pz: u64;                  // the ring is freed up to here
+var v2l_zero: [u8; 32];
+var v2l_pend: u64;                // the pending layer's id + 1 (0: none)
+var v2l_pendb: u64;
+var v2l_punched: u64;             // bytes freed
+var v2l_rewinds: u64;             // pops that gave their bytes back
 var v2l_off: u64;                 // 1: reads see the pages only
 var v2l_wipe: u64;                // v2l_leaves: a wipe hides the pages
 var v2l_ov: u64;                  // V2L_OVB: an iterator's overlay
@@ -75,8 +106,10 @@ var v2l_hits: u64;
     if v2l_ready == 1 {
         return 0;
     }
-    v2l_ar = mpt_block(V2L_ARB, 1);
-    v2l_tab = mpt_block(V2L_TB, 1);
+    v2l_ar = v2l_shm(V2L_ARB);
+    v2l_tab = v2l_shm(V2L_TB);
+    v2l_ctl = v2l_shm(V2L_CB);
+    v2l_pid = v2l_getpid();
     v2l_ov = mpt_block(V2L_OVB, 1);
     v2l_ov2 = mpt_block(V2L_OVB, 1);
     v2lu_init();
@@ -84,18 +117,261 @@ var v2l_hits: u64;
     return 0;
 }
 
-// Every layer dropped (open, close, and after a merge of all of them).
-@total fn v2l_reset() -> u64 {
+// --- the shared regions ----------------------------------------------------------
+
+@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn v2l_shm(n: u64) -> u64 {
+    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
+    if slt(p, 0) == 1 || p == 0 {
+        exit(78);
+    }
+    return p;
+}
+
+@trusted("raw syscall: getpid") fn v2l_getpid() -> u64 {
+    return syscall6(39, 0, 0, 0, 0, 0, 0);
+}
+
+@trusted("raw syscall: kill(pid, 0): 1 when pid is a live process, else 0") fn v2l_alive(pid: u64) -> u64 {
+    if pid == 0 || pid > 4194304 {
+        return 0;
+    }
+    if syscall6(62, pid, 0, 0, 0, 0, 0) == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+@trusted("raw syscall: madvise(p, n, MADV_REMOVE) of the n-byte span p, a page-aligned range of the shared layer arena (v2l_punch passes it through v2l_at): only those pages are freed, and they read back as zeros") @span(p, n) fn v2l_punch_raw(p: u64, n: u64) -> u64 {
+    return syscall6(28, p, n, 9, 0, 0, 0);
+}
+
+// 1 in the process that writes the shared regions.
+fn v2l_mine() -> u64 {
+    if v2l_pid != 0 && v2l_getpid() == v2l_pid {
+        return 1;
+    }
+    return 0;
+}
+
+fn v2l_cr(off: u64) -> u64 {
+    if v2l_ctl == 0 {
+        return 0;
+    }
+    return pf_r64(v2l_ctl, V2L_CB, off);
+}
+
+fn v2l_cw(off: u64, v: u64) -> u64 {
+    if v2l_ctl == 0 {
+        return 0;
+    }
+    pf_w64(v2l_ctl, V2L_CB, off, v);
+    return 0;
+}
+
+// Layer l's id.
+fn v2l_id(l: u64) -> u64 {
+    if l >= V2L_LCAP {
+        exit(V2L_HALT);
+    }
+    return v2l_ids[l];
+}
+
+fn v2l_set_id(l: u64, id: u64) -> u64 {
+    if l >= V2L_LCAP {
+        exit(V2L_HALT);
+    }
+    v2l_ids[l] = id;
+    return 0;
+}
+
+@span(return, V2L_TE) fn v2l_tpid(id: u64) -> u64 {
+    if v2l_tab == 0 {
+        exit(V2L_HALT);
+    }
+    return mpt_sl(v2l_tab, V2L_TB, (id % V2L_LCAP) * V2L_TE, V2L_TE);
+}
+
+// The first byte of layer id's data in the ring.
+fn v2l_start(id: u64) -> u64 {
+    return pf_r64(v2l_tpid(id), V2L_TE, 88);
+}
+
+// Reader slot i's pinned layer id + 1 (0: none) and its pid.
+fn v2l_pin(i: u64) -> u64 {
+    if i >= V2L_NPIN {
+        return 0;
+    }
+    return v2l_cr(V2L_PINS + 16 * i);
+}
+
+fn v2l_pin_pid(i: u64) -> u64 {
+    if i >= V2L_NPIN {
+        return 0;
+    }
+    return v2l_cr(V2L_PINS + 16 * i + 8);
+}
+
+// Slot i pinned at id (id + 1 stored; 0 clears it) by process pid.
+fn v2l_pin_set(i: u64, idp1: u64, pid: u64) -> u64 {
+    if i >= V2L_NPIN {
+        return 0;
+    }
+    v2l_cw(V2L_PINS + 16 * i + 8, pid);
+    v2l_cw(V2L_PINS + 16 * i, idp1);
+    return 0;
+}
+
+// The node's oldest live id (the next id when no layer lives).
+fn v2l_oldest() -> u64 {
+    if v2l_n == 0 {
+        return v2l_next;
+    }
+    return v2l_id(0);
+}
+
+// The oldest id a live reader pins, else none (V2_NONE); a pin whose
+// process is gone is cleared (the node writes it then).
+fn v2l_minpin() -> u64 {
+    let m = V2_NONE;
+    if v2l_canary == 3 {
+        return m;
+    }
+    let i = 0;
+    while i < V2L_NPIN fuel V2L_NPIN {
+        let p = v2l_pin(i);
+        if p != 0 {
+            let pid = v2l_pin_pid(i);
+            if pid != 0 && v2l_alive(pid) == 0 {
+                v2l_pin_set(i, 0, 0);
+            } else if p - 1 < m {
+                m = p - 1;
+            }
+        }
+        i = i + 1;
+    }
+    return m;
+}
+
+// The node's view, published under the seqlock.
+fn v2l_publish() -> u64 {
+    if v2l_ctl == 0 || v2l_mine() == 0 {
+        return 0;
+    }
+    let sq = v2l_cr(0);
+    v2l_cw(0, wadd(sq | 1, 0));
+    v2l_cw(8, v2_gen);
+    v2l_cw(16, v2l_n);
+    v2l_cw(24, v2l_fin);
+    v2l_cw(32, v2l_pend);
+    v2l_cw(40, v2l_pendb);
+    v2l_cw(48, v2l_oldest());
+    v2l_cw(56, v2l_next);
+    let l = 0;
+    while l < v2l_n && l < V2L_LCAP fuel V2L_LCAP {
+        v2l_cw(V2L_IDS + 8 * l, v2l_id(l));
+        l = l + 1;
+    }
+    v2l_cw(0, wadd(sq | 1, 1));
+    return 0;
+}
+
+// Bytes [a, b) of the ring freed, whole pages inside it only.
+fn v2l_punch(a: u64, b: u64) -> u64 {
+    let x = wadd(a, 4095) / 4096 * 4096;
+    let y = b / 4096 * 4096;
+    if y > x && y <= V2L_ARB {
+        let len = y - x;
+        let q = v2l_at(x, len);
+        v2l_punch_raw(q, len);
+        v2l_punched = wadd(v2l_punched, len);
+    }
+    return 0;
+}
+
+// The ring's oldest retained byte moved up to what the node and its
+// readers still need; the bytes below freed.
+fn v2l_reclaim() -> u64 {
+    if v2l_ar == 0 || v2l_mine() == 0 {
+        return 0;
+    }
+    let r0 = v2l_oldest();
+    let mp = v2l_minpin();
+    if mp < r0 {
+        r0 = mp;
+    }
+    let use = r0;
+    if v2l_r0p < use {
+        use = v2l_r0p;
+    }
+    v2l_r0p = r0;
+    let lo = v2l_hw;
+    if use < v2l_next {
+        lo = v2l_start(use);
+    }
+    if lo > V2L_ARB {
+        return v2l_halt(V2L_HALT + 2);
+    }
+    let old = v2l_pz;
+    if lo >= old {
+        v2l_punch(old, lo);
+    } else {
+        v2l_punch(old, V2L_ARB);
+        v2l_punch(0, lo);
+    }
+    v2l_pz = lo;
+    v2l_lo = lo;
+    return 0;
+}
+
+// Every layer dropped (open, close, and after a merge of all of them). In
+// a process that does not own the shared regions, only its own view.
+fn v2l_reset() -> u64 {
     v2l_n = 0;
     v2l_fin = 0;
     v2lu_na = 0;
     v2lu_ns = 0;
     v2lu_stale = 0;
-    v2l_hw = 0;
     v2l_off = 0;
     v2l_it_on = 0;
     v2l_ai_on = 0;
+    if v2l_mine() == 1 {
+        v2l_pend = 0;
+        v2l_publish();
+        v2l_reclaim();
+    }
     return 0;
+}
+
+// In a reader: the layers of a published view (n ids from the control page,
+// fin finalized) as this process's own; the union rebuilt.
+fn v2l_view_set(n: u64, fin: u64) -> u64 {
+    if n > V2L_LCAP || fin > n {
+        return 1;
+    }
+    let l = 0;
+    while l < n && l < V2L_LCAP fuel V2L_LCAP {
+        v2l_set_id(l, v2l_cr(V2L_IDS + 8 * l));
+        l = l + 1;
+    }
+    v2l_n = n;
+    v2l_fin = fin;
+    v2l_off = 0;
+    v2l_it_on = 0;
+    v2l_ai_on = 0;
+    v2lu_rebuild();
+    return 0;
+}
+
+// The published view's words (a reader copies them under the seqlock).
+fn v2l_view_seq() -> u64 {
+    return v2l_cr(0);
+}
+
+fn v2l_view_word(i: u64) -> u64 {
+    if i > 7 {
+        return 0;
+    }
+    return v2l_cr(8 * i);
 }
 
 // 1 when reads go through the layers.
@@ -110,7 +386,7 @@ var v2l_hits: u64;
     if v2l_tab == 0 || l >= V2L_LCAP {
         exit(V2L_HALT);
     }
-    return mpt_sl(v2l_tab, V2L_TB, l * V2L_TE, V2L_TE);
+    return v2l_tpid(v2l_id(l));
 }
 
 @span(return, n) fn v2l_at(off: u64, n: u64) -> u64 {
@@ -155,6 +431,33 @@ fn v2l_nc(l: u64) -> u64 {
     return v2l_at(wadd(pf_r64(v2l_tp(l), V2L_TE, 48), wmul(i, V2L_CE)), V2L_CE);
 }
 
+// Layer id's counts and entries (a reader's pending layer: v2e_view).
+fn v2l_id_na(id: u64) -> u64 {
+    return pf_r64(v2l_tpid(id), V2L_TE, 8);
+}
+
+fn v2l_id_ns(id: u64) -> u64 {
+    return pf_r64(v2l_tpid(id), V2L_TE, 16);
+}
+
+fn v2l_id_block(id: u64) -> u64 {
+    return pf_r64(v2l_tpid(id), V2L_TE, 0);
+}
+
+@span(return, V2L_AE) fn v2l_id_ae(id: u64, i: u64) -> u64 {
+    if i >= v2l_id_na(id) {
+        exit(V2L_HALT);
+    }
+    return v2l_at(wadd(pf_r64(v2l_tpid(id), V2L_TE, 32), wmul(i, V2L_AE)), V2L_AE);
+}
+
+@span(return, V2_SSE) fn v2l_id_se(id: u64, i: u64) -> u64 {
+    if i >= v2l_id_ns(id) {
+        exit(V2L_HALT);
+    }
+    return v2l_at(wadd(pf_r64(v2l_tpid(id), V2L_TE, 40), wmul(i, V2_SSE)), V2_SSE);
+}
+
 @total fn v2l_min(a: u64, b: u64) -> u64 {
     if a < b {
         return a;
@@ -162,9 +465,17 @@ fn v2l_nc(l: u64) -> u64 {
     return b;
 }
 
-// Bytes the live layers hold.
-@total fn v2l_bytes() -> u64 {
-    return v2l_hw;
+// Bytes the live layers hold (from the oldest live layer's first byte to
+// the ring's write position).
+fn v2l_bytes() -> u64 {
+    if v2l_n == 0 {
+        return 0;
+    }
+    let s0 = v2l_start(v2l_id(0));
+    if v2l_hw >= s0 {
+        return v2l_hw - s0;
+    }
+    return wadd(wsub(V2L_ARB, s0), v2l_hw);
 }
 
 @total fn v2l_count() -> u64 {
@@ -192,11 +503,18 @@ fn v2l_pop_top() -> u64 {
         return v2l_halt(V2L_HALT);
     }
     let l = v2l_n - 1;
-    v2l_hw = pf_r64(v2l_tp(l), V2L_TE, 32);
+    let id = v2l_id(l);
     v2l_n = l;
+    // its bytes are given back only while no reader pins a view (one may
+    // hold this layer) and it is the newest thing in the ring
+    if v2l_mine() == 1 && v2l_minpin() == V2_NONE && v2l_pend == 0 && wadd(id, 1) == v2l_next {
+        v2l_hw = v2l_start(id);
+        v2l_rewinds = wadd(v2l_rewinds, 1);
+    }
     // the union is rebuilt at its next use: a binding that drops every
     // kept layer pops several in a row (node/state_disk2.tl sd2_kdrop)
     v2lu_stale = 1;
+    v2l_publish();
     return 0;
 }
 
@@ -206,6 +524,7 @@ fn v2l_promote() -> u64 {
         return v2l_halt(V2L_HALT);
     }
     v2l_fin = v2l_fin + 1;
+    v2l_publish();
     return 0;
 }
 
@@ -218,12 +537,28 @@ fn v2l_bump(n: u64) -> u64 {
         return V2_NONE;
     }
     let m = (n + 7) / 8 * 8;
-    if v2l_hw > V2L_ARB || m > V2L_ARB - v2l_hw {
+    if v2l_hw > V2L_ARB || v2l_lo > V2L_ARB {
         return V2_NONE;
     }
-    let o = v2l_hw;
-    v2l_hw = o + m;
-    return o;
+    if v2l_hw >= v2l_lo {
+        if m <= V2L_ARB - v2l_hw {
+            let o = v2l_hw;
+            v2l_hw = o + m;
+            return o;
+        }
+        // wrap: the ring's start, below its oldest retained byte
+        if m < v2l_lo {
+            v2l_hw = m;
+            return 0;
+        }
+        return V2_NONE;
+    }
+    if m < v2l_lo - v2l_hw {
+        let o = v2l_hw;
+        v2l_hw = o + m;
+        return o;
+    }
+    return V2_NONE;
 }
 
 // The staged batch (store/v2.tl, after v2_root_pending: sorted, every
@@ -232,6 +567,47 @@ fn v2l_bump(n: u64) -> u64 {
 @span(root, 32) fn v2l_append(block: u64, root: u64) -> u64 {
     v2l_init();
     if v2l_n >= V2L_LCAP {
+        return 9;
+    }
+    if v2l_write(block, root, 0) != 0 {
+        return 9;
+    }
+    v2l_n = v2l_n + 1;
+    v2l_pend = 0;
+    v2l_appends = wadd(v2l_appends, 1);
+    v2l_publish();
+    v2lu_fresh();
+    return v2lu_add(v2l_n - 1);
+}
+
+// Block's staged batch published as the pending layer (not one of the
+// node's layers: a reader's view names it beside them, store/v2_merge.tl
+// v2e_view). Sorted as a root sorts it; its slot entries and every PUT
+// account's fields are final, while a non-PUT account's fields and every
+// storage root are not set until the batch is rooted. 0, or 9 when the
+// table or the arena is full, or 12 in a process that does not own them.
+fn v2_pub_pending(block: u64) -> u64 {
+    v2l_init();
+    if v2l_mine() == 0 {
+        return 12;
+    }
+    v2_sort_staged();
+    let z = bufaddr(v2l_zero);
+    if v2l_write(block, z, 1) != 0 {
+        return 9;
+    }
+    v2l_publish();
+    return 0;
+}
+
+// The staged batch written as layer id v2l_next (pend 0: layer v2l_n of
+// the node's view; 1: the pending layer): 0, or 9 when full.
+@span(root, 32) fn v2l_write(block: u64, root: u64, pend: u64) -> u64 {
+    if v2l_mine() == 0 {
+        return 9;
+    }
+    v2l_reclaim();
+    if wsub(v2l_next, v2l_r0p) >= V2L_LCAP - 1 || v2l_next > 18446744073709551000 {
         return 9;
     }
     let na = v2_nsa;
@@ -246,8 +622,8 @@ fn v2l_bump(n: u64) -> u64 {
         v2l_hw = hw0;
         return 9;
     }
-    let l = v2l_n;
-    let t = v2l_tp(l);
+    let id = v2l_next;
+    let t = v2l_tpid(id);
     pf_zero(t, V2L_TE);
     pf_w64(t, V2L_TE, 0, block);
     pf_w64(t, V2L_TE, 8, na);
@@ -292,14 +668,21 @@ fn v2l_bump(n: u64) -> u64 {
     }
     rlp_copy_from(v2l_at(moff, 256), 256, 0, bufaddr(v2_metab), 256, 0, 256);
     pf_w64(t, V2L_TE, 72, v2l_hw);
-    v2l_n = l + 1;
-    v2l_appends = wadd(v2l_appends, 1);
-    v2lu_fresh();
-    return v2lu_add(l);
+    pf_w64(t, V2L_TE, 80, id);
+    pf_w64(t, V2L_TE, 88, aoff);
+    v2l_next = wadd(id, 1);
+    if pend == 1 {
+        v2l_pend = wadd(id, 1);
+        v2l_pendb = block;
+    } else {
+        v2l_set_id(v2l_n, id);
+    }
+    return 0;
 }
 
 // The oldest k layers dropped (they are on pages now): the rest move to
-// the front of the table and the arena.
+// the front of this process's view. Their bytes stay where they are; the
+// ring frees them once no reader pins them (v2l_reclaim).
 fn v2l_drop(k: u64) -> u64 {
     if k >= v2l_n {
         return v2l_reset();
@@ -307,52 +690,18 @@ fn v2l_drop(k: u64) -> u64 {
     if k == 0 {
         return 0;
     }
-    let base = pf_r64(v2l_tp(k), V2L_TE, 32);
-    let end = v2l_hw;
-    if base > end {
-        return v2l_halt(V2L_HALT);
-    }
-    let len = end - base;
-    // move the bytes down (ascending: the source is above the target)
-    let ci = 0;
-    while ci < 16384 fuel 16384 {
-        let w = ci * 1048576;
-        if w >= len {
-            break;
-        }
-        let m = v2l_min(len - w, 1048576);
-        rlp_copy_from(v2l_at(w, m), m, 0, v2l_at(wadd(base, w), m), m, 0, m);
-        ci = ci + 1;
-    }
-    let l = k;
-    while l < v2l_n && l < V2L_LCAP fuel V2L_LCAP {
-        let s = v2l_tp(l);
-        let d = v2l_tp(wsub(l, k));
-        rlp_copy_from(d, V2L_TE, 0, s, V2L_TE, 0, V2L_TE);
-        // the arena offsets (accounts, slots, codes, meta, end; 64 is the
-        // meta's length)
-        let o = 32;
-        while o <= 72 fuel 6 {
-            if o != 64 {
-                pf_w64(d, V2L_TE, o, wsub(pf_r64(d, V2L_TE, o), base));
-            }
-            o = o + 8;
-        }
-        let c = 0;
-        let nc = v2l_nc(wsub(l, k));
-        while c < nc && c < V2_CSCAP fuel V2_CSCAP {
-            let ce = v2l_ce(wsub(l, k), c);
-            pf_w64(ce, V2L_CE, 40, wsub(pf_r64(ce, V2L_CE, 40), base));
-            c = c + 1;
-        }
-        l = l + 1;
-    }
-    v2l_n = v2l_n - k;
-    v2l_hw = len;
     if k > v2l_fin {
         return v2l_halt(V2L_HALT);
     }
+    let l = k;
+    while l < v2l_n && l < V2L_LCAP fuel V2L_LCAP {
+        v2l_set_id(wsub(l, k), v2l_id(l));
+        l = l + 1;
+    }
+    v2l_n = v2l_n - k;
     v2l_fin = v2l_fin - k;
+    v2l_publish();
+    v2l_reclaim();
     return v2lu_rebuild();
 }
 

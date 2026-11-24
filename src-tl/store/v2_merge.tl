@@ -261,6 +261,11 @@ var v2m_tm: u64;                  // V2_TCAP bytes: tries matched by the adoptio
 var v2m_own: [u8; 32];
 var v2m_sb: [u8; 4096];
 var v2e_tab: u64;                 // V2E_TB, shared with forked readers
+var v2e_rgen: u64;                // in a reader: the generation its index is
+var v2e_pend: u64;                // in a reader: its view's pending layer id + 1
+var v2e_pendb: u64;
+var v2e_advances: u64;
+var v2e_canary: u64;              // 1: an advance keeps the index of the old generation (must be caught)
 // counters
 var v2m_forks: u64;
 var v2m_adopts: u64;
@@ -308,6 +313,8 @@ fn v2e_reserve() -> u64 {
         if pf_r64(s, 16, 8) == 0 {
             pf_w64(s, 16, 0, wadd(v2_gen, 1));
             pf_w64(s, 16, 8, 1);
+            // and the delta layers it will inherit (store/v2_delta.tl)
+            v2l_pin_set(i, wadd(v2l_oldest(), 1), 0);
             return i + 1;
         }
         i = i + 1;
@@ -323,13 +330,32 @@ fn v2e_take(slot: u64) -> Pinned {
     if pf_r64(v2e_sp(slot - 1), 16, 0) == 0 {
         return 0;
     }
+    // this process holds the layer pin now: a pin whose process is gone is
+    // cleared by the node
+    v2l_pin_set(slot - 1, v2l_pin(slot - 1), v2l_getpid());
+    v2e_rgen = v2_gen;
     return slot;
+}
+
+// In a reader that holds slot until it dies (the node clears a pin whose
+// process is gone): 1 when the slot was reserved for it, else 0.
+fn v2e_hold(slot: u64) -> u64 {
+    if slot == 0 || slot > V2E_SLOTS {
+        return 0;
+    }
+    if pf_r64(v2e_sp(slot - 1), 16, 0) == 0 {
+        return 0;
+    }
+    v2l_pin_set(slot - 1, v2l_pin(slot - 1), v2l_getpid());
+    v2e_rgen = v2_gen;
+    return 1;
 }
 
 // In the reader: it reads no more pages.
 fn v2e_unpin(p: Pinned) -> u64 {
     if p >= 1 && p <= V2E_SLOTS {
         pf_w64(v2e_sp(p - 1), 16, 0, 0);
+        v2l_pin_set(p - 1, 0, 0);
     }
     return 0;
 }
@@ -340,7 +366,75 @@ fn v2e_release(slot: u64) -> u64 {
         let s = v2e_sp(slot - 1);
         pf_w64(s, 16, 0, 0);
         pf_w64(s, 16, 8, 0);
+        v2l_pin_set(slot - 1, 0, 0);
     }
+    return 0;
+}
+
+// In a reader holding slot (v2e_reserve's id + 1, taken): its view moved
+// to the node's newest one, published under store/v2_delta.tl's seqlock.
+// It pins the view's oldest layer and its superblock generation first (the
+// node frees nothing a pin holds), then loads that generation's index when
+// it changed (v2_rd_load) and takes the view's layers as its own. A torn or
+// changing view, or a page freed before the pin was seen, is tried again.
+// 0, or 1 when no view was taken in V2E_TRIES tries.
+const V2E_TRIES = 256;
+
+fn v2e_advance(slot: u64) -> u64 {
+    if slot == 0 || slot > V2E_SLOTS {
+        return 1;
+    }
+    let i = slot - 1;
+    let me = v2l_getpid();
+    let t = 0;
+    while t < V2E_TRIES fuel V2E_TRIES {
+        t = t + 1;
+        let s1 = v2l_view_seq();
+        if (s1 & 1) == 1 {
+            v2wd_nap(50);
+        } else {
+            let g = v2l_view_word(1);
+            let n = v2l_view_word(2);
+            let fin = v2l_view_word(3);
+            let o = v2l_view_word(6);
+            v2l_pin_set(i, wadd(o, 1), me);
+            pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
+            let ok = 1;
+            if g != v2e_rgen && v2e_canary != 1 {
+                if v2_rd_load(g) != 0 {
+                    ok = 0;
+                    v2e_rgen = V2_NONE;
+                } else {
+                    v2e_rgen = g;
+                }
+            }
+            if ok == 1 && v2l_view_set(n, fin) == 0 && v2l_view_seq() == s1 {
+                v2e_pend = v2l_view_word(4);
+                v2e_pendb = v2l_view_word(5);
+                v2e_advances = wadd(v2e_advances, 1);
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+// The view a reader holds (after v2e_advance) into out: 0 its superblock
+// generation | 8 layers | 16 finalized ones | 24 the pending layer's id + 1
+// (0: none; read it with store/v2_delta.tl's v2l_id_* accessors) | 32 its
+// block | 40 the newest layer's block (the superblock's when none).
+@span(out, 48) fn v2e_view(out: u64) -> u64 {
+    pf_w64(out, 48, 0, v2_gen);
+    pf_w64(out, 48, 8, v2l_count());
+    pf_w64(out, 48, 16, v2l_fcount());
+    pf_w64(out, 48, 24, v2e_pend);
+    pf_w64(out, 48, 32, v2e_pendb);
+    let b = v2_blk;
+    let n = v2l_count();
+    if n > 0 {
+        b = v2l_block(n - 1);
+    }
+    pf_w64(out, 48, 40, b);
     return 0;
 }
 
@@ -873,6 +967,7 @@ fn v2m_adopt() -> u64 {
     v2_wal_seq = pf_r64(sb, 4096, 128);
     v2_npf = 0;
     v2l_drop(v2m_kfork);
+    v2l_publish();
     v2m_merges = wadd(v2m_merges, 1);
     v2m_adopts = wadd(v2m_adopts, 1);
     if v2e_tab != 0 {
