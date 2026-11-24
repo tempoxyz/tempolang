@@ -1923,6 +1923,7 @@ var v2r_xep: [u64; 4];            // the planner: the node's epoch at the last p
 var v2r_xview: u64;               // the planner: 1 while its view is the node's of that pass
 var v2r_xsyncs: u64;
 var v2r_xlost: u64;
+var v2r_xwhy: u64;                // the node: why its last planner was lost
 var v2r_xskip: u64;               // passes the planner did not plan (its view was not the node's)
 var v2r_xvseq: u64;               // the planner: the published view its own is
 var v2r_xgen: u64;                // the planner: the generation it was forked at
@@ -2825,8 +2826,9 @@ fn v2r_x_lost() -> u64 {
     return 0;
 }
 
-fn v2r_x_lose() -> u64 {
-    v2r_xw(80, 1);
+fn v2r_x_lose(why: u64) -> u64 {
+    v2r_xw(80, why);
+    v2r_xwhy = why;
     v2r_xlost = wadd(v2r_xlost, 1);
     v2r_ahepok = 0;
     return 0;
@@ -2844,14 +2846,18 @@ fn v2r_x_slot() -> u64 {
     while wsub(put, v2r_xg(8)) >= V2R_XCAP && it < 1099511627776 fuel 1099511627776 {
         it = it + 1;
         if it % 4096 == 0 {
-            if v2l_alive(v2r_xg(72)) == 0 || wsub(v2r_ns(), t0) > V2R_XWAIT {
-                v2r_x_lose();
+            if v2l_alive(v2r_xg(72)) == 0 {
+                v2r_x_lose(1);
+                return 0;
+            }
+            if wsub(v2r_ns(), t0) > V2R_XWAIT {
+                v2r_x_lose(2);
                 return 0;
             }
         }
     }
     if wsub(put, v2r_xg(8)) >= V2R_XCAP {
-        v2r_x_lose();
+        v2r_x_lose(2);
         return 0;
     }
     return wadd(put, 1);
@@ -2939,14 +2945,18 @@ fn v2r_x_sync() -> u64 {
         while v2r_xg(24) != tok && it < 100000000 fuel 100000000 {
             it = it + 1;
             if it % 4096 == 0 {
-                if v2l_alive(pid) == 0 || wsub(v2r_ns(), t0) > V2R_XWAIT {
-                    v2r_x_lose();
+                if v2l_alive(pid) == 0 {
+                    v2r_x_lose(3);
+                    return 1;
+                }
+                if wsub(v2r_ns(), t0) > V2R_XWAIT {
+                    v2r_x_lose(4);
                     return 1;
                 }
             }
         }
         if v2r_xg(24) != tok {
-            v2r_x_lose();
+            v2r_x_lose(4);
             return 1;
         }
     }
@@ -2959,8 +2969,11 @@ fn v2r_x_sync() -> u64 {
     return 0;
 }
 
-// Counters: syncs, planners lost, passes not planned, planners forked.
-@total fn v2r_x_stat(i: u64) -> u64 {
+// Counters: syncs (0), planners lost (1), planners forked (3); and the
+// planner's, on the ring's control page: why the last one was lost (4: 1
+// or 3 gone, 2 a full ring, 4 no answer), passes it planned (5) and passes
+// it did not (2, 6).
+fn v2r_x_stat(i: u64) -> u64 {
     if i == 0 {
         return v2r_xsyncs;
     }
@@ -2970,7 +2983,16 @@ fn v2r_x_sync() -> u64 {
     if i == 3 {
         return v2r_xforks;
     }
-    return v2r_xskip;
+    if v2r_xc == 0 {
+        return 0;
+    }
+    if i == 4 {
+        return v2r_xwhy;
+    }
+    if i == 5 {
+        return v2r_xg(96);
+    }
+    return v2r_xg(104);
 }
 
 // The ahead job whose summary trie t's bucket b may reuse, its staged

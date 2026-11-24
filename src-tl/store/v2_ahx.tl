@@ -61,6 +61,7 @@ fn v2r_x_advance(slot: u64) -> u64 {
     if ask != 0 && ask != v2r_xg(24) && idx < ask {
         // the node waits for its root: what is left is the root's
         v2r_xskip = wadd(v2r_xskip, 1);
+        v2r_xw(104, v2r_xskip);
         return 0;
     }
     v2r_xep[0] = pf_r64(e, V2R_XE, 16);
@@ -73,21 +74,25 @@ fn v2r_x_advance(slot: u64) -> u64 {
         // another generation: its tries are not the ones forked (the node
         // forks another planner)
         v2r_xskip = wadd(v2r_xskip, 1);
+        v2r_xw(104, v2r_xskip);
         return 0;
     }
     if v2r_xvseq != seq {
         if v2r_x_advance(v2r_xslot) != 0 {
             v2r_xvseq = 0;
             v2r_xskip = wadd(v2r_xskip, 1);
+        v2r_xw(104, v2r_xskip);
             return 0;
         }
         v2r_xvseq = v2l_view_seq();
     }
     if v2r_xvseq != seq || v2_gen != v2r_xgen {
         v2r_xskip = wadd(v2r_xskip, 1);
+        v2r_xw(104, v2r_xskip);
         return 0;
     }
     v2r_xview = 1;
+    v2r_xw(96, wadd(v2r_xg(96), 1));
     return v2r_ah_go();
 }
 
