@@ -222,7 +222,7 @@ fn spv_pump(now: u64) -> u64 {
 }
 
 var spv_m_stale: [u8; 48] = "node: splitval mempool process stale ";
-var spv_m_st: [u8; 96] = " spv blk/drop take/add gin/drop st/bad/stale pump_ms mp_busy_ms/rep_ms ";
+var spv_m_st: [u8; 96] = " spv blk/drop take/add gin/drop st/bad/stale pump_ms mp_busy_ms/rep_ms/cls_take/cls_chk ";
 
 // The consensus process's part of the stats line.
 @total fn spv_stats() -> u64 {
@@ -253,6 +253,10 @@ var spv_m_st: [u8; 96] = " spv blk/drop take/add gin/drop st/bad/stale pump_ms m
     na_enum(spv_c_busy / 1000);
     na_eput(47);
     na_enum(spv_c_rep / 1000);
+    na_eput(47);
+    na_enum(vt_n_cls_take);
+    na_eput(47);
+    na_enum(vt_n_cls_chk);
     return 0;
 }
 
