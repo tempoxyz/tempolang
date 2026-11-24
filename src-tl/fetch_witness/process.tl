@@ -32,6 +32,7 @@ session FwChild {
     FwLive -> by fw_finish;
     parks fw_pid;
     drain fw_abort;
+    callers;
     outlives;
 }
 var fw_pid: [u64; FW_JOBS];

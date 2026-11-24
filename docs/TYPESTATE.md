@@ -98,6 +98,7 @@ child still in fetch_witness's job table):
         FwLive -> by fw_finish;
         parks fw_pid;
         drain fw_abort;
+        callers;
         outlives;
     }
 
@@ -105,17 +106,30 @@ child still in fetch_witness's job table):
 |---|---|
 | 120 | `parks` without `outlives;` and `drain D;`, or a drain that returns (its body must end in a call that never returns, as fw_abort's `return wf_die(code);`) |
 | 122 | a store into T outside the session's own transitions (clearing a slot elsewhere forgets a running child) |
-| 124 | a call that never returns in a function whose body names T (it runs while tokens are parked), unless it calls D; in D itself, unless D empties T first |
+| 124 | a call that never returns in a function that reaches T (its body names T, or, with `callers;`, names a function that reaches T: it runs while tokens are parked), unless it calls D; in D itself, unless D empties T first |
 
 Storing a token of the session into T inside one of its transitions parks
 it (the token is moved, as into a transition). D empties T when its body
 has a loop `I = 0; while I < N ... { ... U(I ...) ... I = I + 1; }` over
 the length N of T's declaration, calling a start U of the session (the
 unpark) outside any inner block: every slot is taken out, and the token
-rules make each taken token end. Exits in helpers that neither name T nor
-hold a token (a JSON or allocation failure deep in a parser) are not
+rules make each taken token end.
+
+Callers of the table: in a session with a line `callers;`, a function that
+names a function reaching T reaches T as well (rounds to a fixed point; the drain and the session's own
+transitions are not followed, since naming the drain is how such a
+function ends, and a transition's caller holds the token it moves, which
+the token rules follow, so a fork's child branch is not a caller). Its
+exits are then the drain's too: a base fetch that gives up on its child
+by exiting from fw_fetch_base, which reaches fw_pid only through fw_step,
+is 124 (FwChild declares it: bugrev/fetch_base_exit_669; tests/session
+reject_park_caller, ok_park_caller). It is a line rather than the default
+because store/kv.tl's KvCkpt reaches its table from 50 functions through
+its status query kv_ck_flying, seven of whose exits it would reject. Exits in callees that reach neither T nor a token (a
+JSON or allocation failure deep in a parser, a flush that fails) are not
 covered: a static rule over every callee would flag the shared libraries'
-fatal paths too (tests/session ok_park, reject_park_exit,
+fatal paths too (in drivers/node_follow.tl, 1,464 functions may exit
+through flush alone) (tests/session ok_park, reject_park_exit,
 reject_park_drain, reject_park_store).
 
 ## From Hydro
@@ -151,7 +165,7 @@ storage handles (store/).
 | session | where | states and steps | bug it keeps out |
 |---|---|---|---|
 | FrontReq | node/rpc_workers.tl | `-> Staged by rfr_staged; Staged -> by rfr_answer;` a front worker's staged admissions are replayed once, only when there are some | #644 (bugrev/rfr_unstaged: 127) |
-| FwChild | fetch_witness/process.tl, drivers/fetch_witness.tl | `-> FwLive by fw_fork; FwLive -> by fw_park; -> FwLive by fw_unpark; FwLive: fw_drain; FwLive -> by fw_finish; parks fw_pid; drain fw_abort; outlives;` a transport child waits in the fw_pid job table between scheduler steps; only fw_park and fw_unpark write the table, only fw_finish (group kill, leader reap, group drain) ends a child, and the scheduler and the base fetch exit only through fw_abort, which takes every slot out and finishes it | #669 (bugrev/fetch_cancel_669: 124 at the drain's exit; bugrev/fetch_retry_exit_669: 124 at the scheduler's exit) |
+| FwChild | fetch_witness/process.tl, drivers/fetch_witness.tl | `-> FwLive by fw_fork; FwLive -> by fw_park; -> FwLive by fw_unpark; FwLive: fw_drain; FwLive -> by fw_finish; parks fw_pid; drain fw_abort; callers; outlives;` a transport child waits in the fw_pid job table between scheduler steps; only fw_park and fw_unpark write the table, only fw_finish (group kill, leader reap, group drain) ends a child, and the scheduler and the base fetch exit only through fw_abort, which takes every slot out and finishes it | #669 (bugrev/fetch_cancel_669: 124 at the drain's exit; bugrev/fetch_retry_exit_669: 124 at the scheduler's exit) |
 | WfChild | witness_fix/process.tl wf_run | `-> WfLive by wf_fork; WfLive: wf_exited; WfLive: wf_group_drain; WfLive -> by wf_end; outlives;` a tool child, once forked, ends only by wf_end: SIGKILL to its process group, the leader reaped, the group drained, also before any exit | #665 (bugrev/witness_group_wait: 122; bugrev/witness_exit_live: 124) |
 | TxJournal | node/handler.tl hd_aa | `-> TxOpen by hd_tx_open; TxOpen -> by hd_tx_drop; TxOpen -> by hd_tx_close;` a transaction's journal, once opened, is on every path either reverted and ended (22 invalid or unavailable exits) or kept | none fixed yet (preventive: a forgotten revert would let a rejected transaction's writes reach the block; 124 for a forgotten end, 123 for a second) |
 | Build | node/propose.tl, node/val_glue.tl, drivers/node_build.tl | `-> Selected by pr_begin; Selected -> by pr_end;` (val_glue adds its vgl_ wrappers as the same steps) a block's selection is executed and sealed once, only when pr_begin succeeded | none fixed yet (preventive: sealing a failed or previous selection, or a build left half done; 127, 123, 124) |

@@ -54,7 +54,9 @@
 // between steps and "drain D;" names the function that empties T before
 // the process exits (both need "outlives;", and D never returns: 120).
 // Only the session's transitions store into T (122; a token stored there
-// is parked: moved); a call that never returns in a function naming T is
+// is parked: moved); a call that never returns in a function reaching T
+// (naming T, or, with "callers;", naming a function that reaches it:
+// ses_touch_up) is
 // 124 unless it calls D, and D's own is 124 unless D takes out every slot
 // first (ses_drains: "I = 0; while I < N ..." over T's length calling an
 // unpark, a start of the session, on I).
@@ -86,7 +88,7 @@ var ses_wby: u64;
 // session.
 var ses_wout: u64;
 var ses_sout: [u8; SYM_CAP];
-var ses_text: [u8; 32] = "sessionbyoutlivesparksdrain";
+var ses_text: [u8; 40] = "sessionbyoutlivesparksdraincallers";
 // Parking (docs/TYPESTATE.md): "parks T;" names the global array T that
 // holds the session's tokens between its transitions (a child process's
 // slot in a job table), and "drain D;" the function that empties it before
@@ -96,6 +98,9 @@ var ses_text: [u8; 32] = "sessionbyoutlivesparksdrain";
 // whose table its body names (it runs while tokens may be parked there).
 var ses_wpark: u64;
 var ses_wdrain: u64;
+// "callers;": the table's callers exit through the drain too (ses_touch_up).
+var ses_wcall: u64;
+var ses_scall: [u8; SYM_CAP];
 var ses_park: [u64; SYM_CAP];
 var ses_drain: [u64; SYM_CAP];
 var ses_dline: [u64; SYM_CAP];
@@ -165,7 +170,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     if y >= SYM_CAP {
         fail_at(1, 0);
     }
-    if sym_len[y] != n || n > 16 || off + n > 32 {
+    if sym_len[y] != n || n > 16 || off + n > 40 {
         return 0;
     }
     let b = sym_start[y];
@@ -173,7 +178,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     while k < n fuel 16 {
         let p = b + k;
         let q = off + k;
-        if p >= POOL_CAP || q >= 32 {
+        if p >= POOL_CAP || q >= 40 {
             fail_at(1, 0);
         }
         if sym_pool[p] != ses_text[q] {
@@ -198,6 +203,8 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
             ses_wpark = y + 1;
         } else if ses_word(y, 22, 5) {
             ses_wdrain = y + 1;
+        } else if ses_word(y, 27, 7) {
+            ses_wcall = y + 1;
         }
         y = y + 1;
     }
@@ -234,7 +241,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     if n >= SYM_CAP || sid >= SYM_CAP {
         fail_at(1, 0);
     }
-    if n <= S_NW_LAST || (ses_wby != 0 && n == ses_wby - 1) || (ses_wout != 0 && n == ses_wout - 1) || (ses_wpark != 0 && n == ses_wpark - 1) || (ses_wdrain != 0 && n == ses_wdrain - 1) {
+    if n <= S_NW_LAST || (ses_wby != 0 && n == ses_wby - 1) || (ses_wout != 0 && n == ses_wout - 1) || (ses_wpark != 0 && n == ses_wpark - 1) || (ses_wdrain != 0 && n == ses_wdrain - 1) || (ses_wcall != 0 && n == ses_wcall - 1) {
         fail_at(114, line);
     }
     if un_kind[n] == 0 {
@@ -293,6 +300,9 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
         let line = ses_line(i);
         if ses_wout != 0 && un_tk(i) == TK_IDENT && un_tv(i) == ses_wout - 1 && un_tp(i + 1, P_SEMI) {
             ses_sout[sid] = 1;
+            i = i + 2;
+        } else if ses_wcall != 0 && un_tk(i) == TK_IDENT && un_tv(i) == ses_wcall - 1 && un_tp(i + 1, P_SEMI) {
+            ses_scall[sid] = 1;
             i = i + 2;
         } else if ses_wpark != 0 && un_tk(i) == TK_IDENT && un_tv(i) == ses_wpark - 1 && un_tk(i + 1) == TK_IDENT && un_tp(i + 2, P_SEMI) {
             let g = un_tv(i + 1);
@@ -879,7 +889,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
             }
             // The drain runs while tokens are parked, naming the table or not.
             ses_touch[d - 1] = sid + 1;
-        } else if ses_drain[sid] != 0 {
+        } else if ses_drain[sid] != 0 || ses_scall[sid] != 0 {
             un_fail(120, ses_dline[sid]);
             return 0;
         }
@@ -916,6 +926,65 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
             }
         }
         i = i + 1;
+    }
+    ses_touch_up();
+    return 0;
+}
+
+// In a session with a "callers;" line, a function that names a function
+// running while tokens are parked (one that names the table, or names such
+// a function) runs while they are parked too: its caller's exit leaves them running as the callee's would
+// (#651: a follower's block check exited past the worker teardown, in a
+// function that reaches the worker table only through its callees). The
+// drain and the session's own transitions are not followed: naming the
+// drain is how such a function ends, and a transition's caller holds the
+// token it moves, which the token rules follow (a fork's child branch,
+// which exits holding none, is not a caller of the table). Rounds
+// until nothing changes; a call chain past SES_UPR rounds is 120 at the
+// first drain's line, so no caller is left unmarked.
+const SES_UPR = 64;
+@total fn ses_touch_up() -> u64 {
+    let ch = 1;
+    let r = 0;
+    while ch == 1 && r < SES_UPR fuel SES_UPR {
+        ch = 0;
+        let i = 0;
+        while i < n_fl && i < MAX_FN fuel MAX_FN {
+            let s = fl_sym[i];
+            if s >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            let b = ses_body_of(i);
+            if ses_touch[s] == 0 && b < MAX_TOK {
+                let e = ses_body_end(b);
+                let t = b;
+                while t < e && t < MAX_TOK && ses_touch[s] == 0 fuel MAX_TOK {
+                    if un_tk(t) == TK_IDENT {
+                        let v = un_tv(t);
+                        if v < SYM_CAP && v != s && ses_touch[v] != 0 {
+                            let q = ses_touch[v];
+                            if q != 0 && q <= SYM_CAP && ses_scall[q - 1] != 0 && ses_drain[q - 1] != v + 1 && ses_trans_of(v, q - 1) == 0 {
+                                ses_touch[s] = q;
+                                ch = 1;
+                            }
+                        }
+                    }
+                    t = t + 1;
+                }
+            }
+            i = i + 1;
+        }
+        r = r + 1;
+    }
+    if ch == 1 {
+        let sid = 0;
+        while sid < ses_nsess && sid < SYM_CAP fuel SYM_CAP {
+            if ses_park[sid] != 0 {
+                un_fail(120, ses_dline[sid]);
+                return 0;
+            }
+            sid = sid + 1;
+        }
     }
     return 0;
 }

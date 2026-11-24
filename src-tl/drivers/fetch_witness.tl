@@ -65,7 +65,10 @@ fn fw_fetch_base() -> u64 {
     fw_base = fw_capture[0]; fw_base_n = fw_captured[0]; fw_capture[0] = 0;
     return 0;
 }
-fn main() -> u64 {
+// The arguments and environment, before any child starts: its exits need
+// no drain (main reaches the job table through fw_schedule, so an exit of
+// main's own is fw_abort's: docs/TYPESTATE.md, Parking).
+fn fw_args() -> u64 {
     if argc() < 5 || argc() > 15 { wf_die(2); }
     wf_heap = rt_mmap(134217728); wf_buf = rt_mmap(WF_CAP); j_init();
     fw_batch = 40; fw_jobs = 4; fw_attempts = 60; fw_retry_ms = 2000; fw_child_ms = 121000;
@@ -86,6 +89,10 @@ fn main() -> u64 {
     }
     if fw_batch == 0 || fw_batch > 1000 || fw_jobs == 0 || fw_jobs > FW_JOBS || fw_attempts == 0 || fw_attempts > 60 || fw_retry_ms > 2000 || fw_child_ms == 0 || fw_child_ms > 121000 { wf_die(2); }
     if load8(fw_fetch) != '/' || wf_strlen(fw_curl) == 0 { wf_die(2); }
+    return 0;
+}
+fn main() -> u64 {
+    fw_args();
     fw_process_init(); fw_fetch_base(); fw_plan(); fw_batches();
     let b = 0;
     while b < fw_bn fuel FW_BATCHES { fw_result[b] = rt_mmap(JS_CAP); b = b + 1; }
