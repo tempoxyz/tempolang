@@ -423,9 +423,14 @@ fn st_persist_root(out32: u64) -> u64 {
     sd2_snaps = sd2_lsn;
     sd2_snapc = sd2_lcn;
     // a root between blocks (a block's check of its parent, after an
-    // overlay switch) is kept too: the next block then stages only its own
-    // writes over it, and a finalization of that state finds it
-    if st_in_block == 0 && sd2_snapn != 0 && (sd2_stan > 0 || sd2_stsn > 0) && sd2k_count() < SD2K_LMAX && syscall6(39, 0, 0, 0, 0, 0, 0) == sd2_pid {
+    // overlay switch) is kept too when nothing is kept (the chain recovers
+    // after a block that could not be kept): the next block then stages
+    // only its own writes over it, and a finalization of that state finds
+    // it. Over kept layers such a state is another fork's or the
+    // finalized head's (the proposer's rewind after sealing): keeping it
+    // would bury the kept blocks under a layer that undoes them, and their
+    // finalizations would drop every layer and root again
+    if st_in_block == 0 && sd2_snapn != 0 && (sd2_stan > 0 || sd2_stsn > 0) && sd2k_count() == 0 && syscall6(39, 0, 0, 0, 0, 0, 0) == sd2_pid {
         sd2_keep_staged(st_number);
     }
     return 0;

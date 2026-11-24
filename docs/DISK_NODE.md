@@ -839,8 +839,13 @@ rooted batch instead of dropping it when the next block is built:
   `v2_seg_base`, `v2_seg_pop`, `v2_seg_keep`), so a later root undoes only
   its own changes. The binding keeps a batch when the block is sealed with
   the root it computed still valid, and also at a root between blocks (a
-  block's check of its parent after an overlay switch), so the chain
-  recovers after a block that could not be kept. A batch with a wipe is
+  block's check of its parent after an overlay switch) while nothing is
+  kept, so the chain recovers after a block that could not be kept. Over
+  kept layers a root between blocks is not kept: that state is another
+  fork's or the finalized head's (the proposer rewinds after sealing), and
+  a layer that undoes the kept blocks made their finalizations fail (on
+  bloat10gf, 49 such layers per 65 blocks, and 35 of 65 finalizations
+  rooted again from staging). A batch with a wipe is
   never kept (a later batch that puts the account back would not bring back
   the slots the wipe hides; a destroy also halts without preimages).
 - **The invariant.** The tables' state is the store's committed state, then
