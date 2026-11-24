@@ -1724,6 +1724,13 @@ fn imp_execute(blk: u64) -> u64 {
 const PX_HDR = 72;
 const PX_WREG = 268435456;
 const PX_MAXW = 16;
+// Workers imp_px_nk may count: TL_PARX's (exec/par_ahead.tl PAX_MAXW) as
+// well as TL_PAR's PX_MAXW, the length of imp_px_pid and imp_px_unk. A loop
+// over imp_px_nk takes this much fuel: with PX_MAXW, a TL_PARX committer
+// waiting for 17 or more workers (TL_PARX_WAIT=1, the default once
+// pax_place gives each a core) ran its dead-worker check out of fuel and
+// trapped.
+const PX_MAXK = 64;
 const PX_BAR_SPIN = 8;            // sched_yield looks before imp_px_bar sleeps on a futex
 const PX_QSTEP = 16;              // slot entries moved per look while the committer waits (st_q_step)
 const PX_NAP_SPIN = 8;            // sched_yield looks before the committer sleeps on a record (imp_px_nap)
@@ -1734,9 +1741,9 @@ const PX_HTN = 131072;      // sender table slots (twice IMP_MAX_TX)
 var imp_px_w: u64;          // workers (0: off)
 var imp_px_min: u64;
 var imp_px_mem: u64;        // shared mapping: headers, then a region per worker
-var imp_px_pid: [u64; 64];  // live workers (0: reaped; exec/par_ahead.tl's too)
+var imp_px_pid: [u64; PX_MAXK];  // live workers (0: reaped; exec/par_ahead.tl's too)
 var imp_px_nk: u64;         // workers forked for this block
-var imp_px_unk: [u64; 64];  // 1: worker w is still being forked (imp_px_spawn), its pid not read yet
+var imp_px_unk: [u64; PX_MAXK];  // 1: worker w is still being forked (imp_px_spawn), its pid not read yet
 var imp_px_pg: u64;         // the workers' process group (worker 0's pid; 0: none)
 var imp_px_ppid: u64;       // the committer's pid: the block's workers die with it (imp_pdeath)
 var imp_px_ch: [u64; 8];    // imp_px_dead's chain of forkers
@@ -4403,7 +4410,7 @@ fn imp_px_stop() -> u64 {
         }
     }
     let w = 0;
-    while w < PX_MAXW fuel PX_MAXW {
+    while w < PX_MAXK fuel PX_MAXK {
         imp_px_unk[w] = 0;
         if pg != 0 {
             imp_px_pid[w] = 0;
@@ -4411,7 +4418,7 @@ fn imp_px_stop() -> u64 {
         w = w + 1;
     }
     w = 0;
-    while w < imp_px_nk fuel PX_MAXW {
+    while w < imp_px_nk && w < PX_MAXK fuel PX_MAXK {
         let pid = imp_px_pid[w];
         if pid != 0 {
             syscall6(62, pid, 9, 0, 0, 0, 0);
@@ -4432,7 +4439,7 @@ fn imp_px_stop() -> u64 {
 fn imp_px_anydead() -> u64 {
     let w = 0;
     let live = 0;
-    while w < imp_px_nk fuel PX_MAXW {
+    while w < imp_px_nk && w < PX_MAXK fuel PX_MAXK {
         if imp_px_dead(w) == 0 {
             live = live + 1;
         }

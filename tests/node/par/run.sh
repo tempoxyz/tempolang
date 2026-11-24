@@ -172,6 +172,14 @@ ok=$(sum all_ok "$OUT/x"); nw=$(sum parx_workers "$OUT/x"); nc=$(nproc)
 echo "parx placed: all_ok=$ok parx_workers=$nw cpus=$nc parx_rep=$(sum parx_rep "$OUT/x")"
 blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx placed: blk lines differ from sequential"; fail=1; }
 [ "$ok" = 1201 ] && [ "${nw:-0}" -ge 1 ] && { [ "$nc" -lt 2 ] || [ "$nw" -lt "$nc" ]; } || { echo "parx placed: all_ok or parx_workers wrong"; fail=1; }
+# more workers than TL_PAR's 16 (PX_MAXW), waiting for each record: the
+# committer's dead-worker check walks all of them (node/import.tl PX_MAXK;
+# with fuel PX_MAXW it trapped at the first wait past block 78, as the
+# placed run above does on a box of 18 or more cores)
+TL_PARX=17 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x17" 2> /dev/null || echo "parx17: exit $?"
+ok=$(sum all_ok "$OUT/x17")
+echo "parx17 wait=1: all_ok=$ok parx_workers=$(sum parx_workers "$OUT/x17")"
+blk "$OUT/x17" | cmp -s "$OUT/yseq.blk" - && [ "$ok" = 1201 ] || { echo "parx17: FAIL"; fail=1; }
 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
