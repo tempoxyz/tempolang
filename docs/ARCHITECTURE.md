@@ -6436,7 +6436,17 @@ account. With 16 workers (unplaced, on 4 CPUs) the largest group drops
 from 4,973 (the cap) to 1,203 transactions, refused records from 7.1% to
 2.9%, and the busiest worker's share of a slice from 25% to 6.3% (a fair
 share is 6.25%); with 48 the ring's group (3 shares) bounds a slice at
-16.8x. TL_PX_SDUMP=1 prints each slice's groups to stderr ("PXG n <txs>
+16.8x. Since the workers guess the ring's pointer (TL_PAR_XPTR, below),
+the ring is no longer a key: a ring transaction stays with its sender's
+other transactions, and a 2D-nonce transaction, which bumps no nonce but
+whose record reads its sender's account, uses the sender's nonce key as a
+read (additive: it joins the sender's transactions up to their last nonce
+use, and only when the sender has any). Before, both were placed away
+from their senders, and on synth 200x16000 at 16 cores (11 workers) all
+190,486 refused records (5.9%) were those sender-account reads (52% 2D
+nonces, 43% expiring), with their reruns 22% of the committer's CPU (hd_aa
+under exec_tx); now 2,992 are refused and replay is +23.6% (docs/PERF.md).
+TL_PX_SDUMP=1 prints each slice's groups to stderr ("PXG n <txs>
 big <largest> <its ring transactions> <mints> <burns> w <busiest worker>
 s <group sizes>"); 2 prints a refused record's predicted flags after
 TL_PAR_CANARY=2's PXI line. The

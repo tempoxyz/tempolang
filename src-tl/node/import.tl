@@ -2452,11 +2452,10 @@ fn imp_px_owner(t: u64, s: u64) -> u64 {
 const PXS_EW = 4;
 const PXS_E = 1;
 const PXS_A = 2;
-const PXS_NOSND = 2;     // flags: a 2D nonce (a nonce no other transaction uses)
+const PXS_NOSND = 2;     // flags: a 2D nonce (it reads the sender's account, bumps no nonce)
 const PXS_SBX = 8;       // flags: the sender's balance is read as a value (else only in delta windows)
 const PXS_NK = 6510615555426900560;  // xored into the sender's key for its nonce
 const PXS_EXP = 4;       // flags: an expiring nonce (one ring every sender shares)
-const PXS_EXPK = 4996832062410935872;  // the ring's key word ("EXPIRING", low bits clear)
 const PXS_FMINT = 16;    // flags: a TIP-20 mint (TL_PX_SDUMP diagnostics)
 const PXS_FBURN = 32;    // flags: a TIP-20 burn (TL_PX_SDUMP diagnostics)
 var pxs_sx: u64;         // TL_PX_SDUMP + 1 once read
@@ -2818,151 +2817,123 @@ fn imp_px_sched(hdr0: u64, sk: u64, g0: u64, n: u64, nw: u64, capp: u64, gen: u6
         cap = 64;
     }
     let a = pxs_arr;
-    // The ring's group: grouped first with each ring transaction's sender
-    // nonce; when that group passes a worker's fair share (the senders of
-    // ring transactions chain their other transactions into it: issuers'
-    // mints and burns), the slice is grouped again with a transaction on an
-    // expiring nonce leaving out its sender's nonce, so the ring's group
-    // holds only the ring (a record of it still reads the sender's account:
-    // the few that another worker's transaction of its sender moved rerun).
+    // Keys: the sender's nonce (a 2D nonce's only as a read: it joins
+    // the sender's other transactions up to their last nonce use, as its
+    // record reads the sender's account), the sender's balance and the
+    // predicted keys. The expiring ring's pointer is guessed per worker
+    // (exec/par_ahead.tl pax_xguess), so ring transactions stay with
+    // their senders rather than in one group.
     let ss = pxs_ss;
-    let rdrop = 0;
-    let att = 0;
     let i = 0;
-    while att < 2 fuel 2 {
-        // pass 1: keys, each key's last exact use in the slice
-        i = 0;
-        while i < n fuel 1048576 {
-            let h = hdr0 + PX_HDR * (g0 + i);
-            let kb = a + 8 * PXS_TXW * i;
-            let z = 0;
-            while z < 6 fuel 6 {
-                store64(kb + 8 * z, 0);
-                z = z + 1;
+    // pass 1: keys, each key's last exact use in the slice
+    while i < n fuel 1048576 {
+        let h = hdr0 + PX_HDR * (g0 + i);
+        let kb = a + 8 * PXS_TXW * i;
+        let z = 0;
+        while z < 6 fuel 6 {
+            store64(kb + 8 * z, 0);
+            z = z + 1;
+        }
+        if load64(h + 24) != 0 {
+            let e = sk + 8 * PXS_EW * (g0 + i);
+            let fl = load64(e);
+            // the sender's nonce (a 2D one only reads it) and balance
+            let nf = PXS_E;
+            if (fl & 1) == 1 && (fl & PXS_NOSND) != 0 {
+                nf = PXS_A;
             }
-            if load64(h + 24) != 0 {
-                let e = sk + 8 * PXS_EW * (g0 + i);
-                let fl = load64(e);
-                let j = 0;
-                // the sender's nonce (unless a 2D one) and balance
-                if ((fl & 1) == 0 || (fl & PXS_NOSND) == 0) && (rdrop == 0 || (fl & PXS_EXP) == 0) {
-                    store64(kb, imp_pxs_hash(h + 32, PXS_E) ^ PXS_NK);
-                    j = 1;
-                }
-                if (fl & 1) == 0 || (fl & PXS_SBX) != 0 {
-                    store64(kb + 8 * j, imp_pxs_hash(h + 32, PXS_E));
-                } else {
-                    store64(kb + 8 * j, imp_pxs_hash(h + 32, PXS_A));
-                }
-                j = j + 1;
-                if (fl & 1) == 1 {
-                    if (fl & PXS_EXP) != 0 {
-                        store64(kb + 8 * j, PXS_EXPK | PXS_E);
+            store64(kb, imp_pxs_hash(h + 32, nf) ^ PXS_NK);
+            let j = 1;
+            if (fl & 1) == 0 || (fl & PXS_SBX) != 0 {
+                store64(kb + 8 * j, imp_pxs_hash(h + 32, PXS_E));
+            } else {
+                store64(kb + 8 * j, imp_pxs_hash(h + 32, PXS_A));
+            }
+            j = j + 1;
+            if (fl & 1) == 1 {
+                let q = 1;
+                while q < PXS_EW && j < 6 fuel 4 {
+                    let x = load64(e + 8 * q);
+                    if x != 0 {
+                        store64(kb + 8 * j, x);
                         j = j + 1;
                     }
-                    let q = 1;
-                    while q < PXS_EW && j < 6 fuel 4 {
-                        let x = load64(e + 8 * q);
-                        if x != 0 {
-                            store64(kb + 8 * j, x);
-                            j = j + 1;
+                    q = q + 1;
+                }
+            }
+            let jj = 0;
+            while jj < 6 fuel 6 {
+                let x = load64(kb + 8 * jj);
+                store64(kb + 48 + 8 * jj, 0);
+                if x != 0 {
+                    let s = imp_pxs_slot(x);
+                    if s == PXS_NONE {
+                        store64(kb + 8 * jj, 0);
+                    } else {
+                        store64(kb + 48 + 8 * jj, s + 1);
+                        let en = pxs_ht + 32 * s;
+                        let w2 = load64(en + 16);
+                        if (w2 >> 32) != ss {
+                            store64(en + 16, (ss << 32) | (w2 & 4294967295));
+                            store64(en + 24, 0);
                         }
-                        q = q + 1;
+                        if (x & PXS_E) != 0 {
+                            store64(en + 24, (load64(en + 24) & 18446744069414584320) | (i + 1));
+                        }
                     }
                 }
-                let jj = 0;
-                while jj < 6 fuel 6 {
-                    let x = load64(kb + 8 * jj);
-                    store64(kb + 48 + 8 * jj, 0);
-                    if x != 0 {
-                        let s = imp_pxs_slot(x);
-                        if s == PXS_NONE {
-                            store64(kb + 8 * jj, 0);
+                jj = jj + 1;
+            }
+        }
+        i = i + 1;
+    }
+    // pass 2: groups, and the pins earlier slices of the window left
+    i = 0;
+    while i < n fuel 1048576 {
+        let h = hdr0 + PX_HDR * (g0 + i);
+        let kb = a + 8 * PXS_TXW * i;
+        if load64(h + 24) == 0 {
+            store64(kb + 96, PXS_NONE);
+        } else {
+            store64(kb + 96, i);
+            store64(kb + 104, 1);
+            store64(kb + 112, 0);
+            store64(kb + 120, 0);
+            let jj = 0;
+            while jj < 6 fuel 6 {
+                let x = load64(kb + 8 * jj);
+                let s1 = load64(kb + 48 + 8 * jj);
+                if x != 0 && s1 != 0 {
+                    let en = pxs_ht + 32 * (s1 - 1);
+                    let w3 = load64(en + 24);
+                    let le = w3 & 4294967295;
+                    let fe = x & PXS_E;
+                    if fe != 0 || i + 1 <= le {
+                        let rep = w3 >> 32;
+                        if rep == 0 {
+                            store64(en + 24, ((i + 1) << 32) | le);
                         } else {
-                            store64(kb + 48 + 8 * jj, s + 1);
-                            let en = pxs_ht + 32 * s;
-                            let w2 = load64(en + 16);
-                            if (w2 >> 32) != ss {
-                                store64(en + 16, (ss << 32) | (w2 & 4294967295));
-                                store64(en + 24, 0);
-                            }
-                            if (x & PXS_E) != 0 {
-                                store64(en + 24, (load64(en + 24) & 18446744069414584320) | (i + 1));
-                            }
+                            imp_pxs_union(i, rep - 1, cap);
                         }
                     }
-                    jj = jj + 1;
-                }
-            }
-            i = i + 1;
-        }
-        // pass 2: groups, and the pins earlier slices of the window left
-        i = 0;
-        while i < n fuel 1048576 {
-            let h = hdr0 + PX_HDR * (g0 + i);
-            let kb = a + 8 * PXS_TXW * i;
-            if load64(h + 24) == 0 {
-                store64(kb + 96, PXS_NONE);
-            } else {
-                store64(kb + 96, i);
-                store64(kb + 104, 1);
-                store64(kb + 112, 0);
-                store64(kb + 120, 0);
-                let jj = 0;
-                while jj < 6 fuel 6 {
-                    let x = load64(kb + 8 * jj);
-                    let s1 = load64(kb + 48 + 8 * jj);
-                    if x != 0 && s1 != 0 {
-                        let en = pxs_ht + 32 * (s1 - 1);
-                        let w3 = load64(en + 24);
-                        let le = w3 & 4294967295;
-                        let fe = x & PXS_E;
-                        if fe != 0 || i + 1 <= le {
-                            let rep = w3 >> 32;
-                            if rep == 0 {
-                                store64(en + 24, ((i + 1) << 32) | le);
-                            } else {
-                                imp_pxs_union(i, rep - 1, cap);
-                            }
-                        }
-                        let w1 = load64(en + 8);
-                        let pv1 = w1 & 4294967295;
-                        let sw = load64(en + 16) & 4294967295;
-                        let known = 0;
-                        if sw != 0 && (sw == wn || sw + 1 == wn) {
-                            known = 1;
-                        }
-                        if pv1 != 0 && (w1 >> 32) == wn && (fe != 0 || known == 1) {
-                            let r = imp_pxs_find(i);
-                            if load64(a + 8 * (PXS_TXW * r + 14)) == 0 {
-                                store64(a + 8 * (PXS_TXW * r + 14), pv1);
-                            }
+                    let w1 = load64(en + 8);
+                    let pv1 = w1 & 4294967295;
+                    let sw = load64(en + 16) & 4294967295;
+                    let known = 0;
+                    if sw != 0 && (sw == wn || sw + 1 == wn) {
+                        known = 1;
+                    }
+                    if pv1 != 0 && (w1 >> 32) == wn && (fe != 0 || known == 1) {
+                        let r = imp_pxs_find(i);
+                        if load64(a + 8 * (PXS_TXW * r + 14)) == 0 {
+                            store64(a + 8 * (PXS_TXW * r + 14), pv1);
                         }
                     }
-                    jj = jj + 1;
                 }
+                jj = jj + 1;
             }
-            i = i + 1;
         }
-        att = att + 1;
-        if rdrop == 1 {
-            break;
-        }
-        let fe = PXS_NONE;
-        i = 0;
-        while i < n && fe == PXS_NONE fuel 1048576 {
-            let h = hdr0 + PX_HDR * (g0 + i);
-            if load64(h + 24) != 0 && (load64(sk + 8 * PXS_EW * (g0 + i)) & (PXS_EXP | 1)) == (PXS_EXP | 1) {
-                fe = i;
-            }
-            i = i + 1;
-        }
-        if fe == PXS_NONE || load64(a + 8 * (PXS_TXW * imp_pxs_find(fe) + 13)) * nw <= n {
-            break;
-        }
-        rdrop = 1;
-        pxs_ss = (pxs_ss % 4294967295) + 1;
-        ss = pxs_ss;
+        i = i + 1;
     }
     // pass 3: each group to a worker, in order of first transaction
     let w = 0;

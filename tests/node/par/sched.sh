@@ -14,11 +14,12 @@
 #     waiting, a loaded host's committer may pass every worker).
 #  2. an adversarial chain (scripts/node-replay/synth.sh: every transaction
 #     on an expiring nonce, so all of a block's transactions share the
-#     nonce ring and conflict, paid to one merchant): sequential and
+#     nonce ring's pointer, paid to one merchant): sequential and
 #     TL_PARX=3 with TL_PX_SCHED=0, 1, 2 give the same blk lines and
-#     all_ok; with 1 no block splits into groups (parx_smax at least the
-#     largest block's transactions: a slice may hold several blocks) and the committer reruns fewer records than
-#     with 0 or 2 (TL_PARX_WAIT=1).
+#     all_ok; the workers guess the pointer (TL_PAR_XPTR), so with 1 the
+#     ring is no group (each transaction stays with its sender: parx_smax
+#     under a tenth of the largest block) and the committer reruns no
+#     record (TL_PARX_WAIT=1).
 #  3. a mint/burn-heavy chain (synth.sh: 8 issuers, calls 30% transfers,
 #     35% mints, 35% burns of pathUSD, the default envelopes: the issuers'
 #     fees by the T13 fallback, some on expiring nonces): sequential and
@@ -85,8 +86,8 @@ for s in 0 1 2; do
   blk "$OUT/a$s" | cmp -s "$OUT/aseq.blk" - || { echo "adversarial sched=$s: blk lines differ from sequential"; fail=1; }
   [ "$ok" = "$N" ] || { echo "adversarial sched=$s: all_ok is not $N"; fail=1; }
 done
-[ "$(sum parx_smax "$OUT/a1")" -ge "$mx" ] || { echo "adversarial: a block split into groups"; fail=1; }
-[ "$inv1" -lt "$inv0" ] && [ "$inv1" -lt "$inv2" ] || { echo "adversarial: grouping did not cut reruns (parx_inv sched=1 $inv1, 0 $inv0, 2 $inv2)"; fail=1; }
+[ $((10 * $(sum parx_smax "$OUT/a1"))) -lt "$mx" ] || { echo "adversarial: the ring is a group (parx_smax $(sum parx_smax "$OUT/a1"), max_txs $mx)"; fail=1; }
+[ "$inv1" = 0 ] || { echo "adversarial: records refused (parx_inv sched=1 $inv1, 0 $inv0, 2 $inv2)"; fail=1; }
 # the mint/burn chain
 BLOCKS=3 TXS=1500 ACCOUNTS=8192 MERCHANTS=64 HOT=20 HOTSEND=0 CALLS="30 0 35 35" CHECK=0 NF="$OUT/nf" \
   sh scripts/node-replay/synth.sh "$OUT/mb" > "$OUT/synth-mb.log" 2>&1 || { echo "mint/burn chain: synth failed: $(tail -2 "$OUT/synth-mb.log")"; exit 1; }
