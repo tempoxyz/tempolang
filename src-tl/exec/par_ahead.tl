@@ -204,7 +204,7 @@ var pax_wdef: u64;           // 1: TL_PARX_WAIT unset
 var pax_wauto: u64;          // 1: pax_place gave the committer and each worker a CPU, 8+ allowed
 var pax_ps: u64;             // TL_PX_PERSIST (default 0): the committer forks worker 0 alone, the rest fork in a tree (pax_tree); 2 the canary (no death signal in the tree)
 var pax_pp: u64;             // TL_PX_PERSIST: shared pid slots, worker w's in word w (0 not yet forked, PAX_NONE its fork failed)
-var pax_cpid: u64;           // TL_PX_PERSIST: the committer's pid (every worker dies with it)
+var pax_cpid: u64;           // the committer's pid (every worker and the roots helper die with it)
 var pax_hpid: u64;           // committer: the roots helper's pid, 0 none (pax_helper)
 var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
@@ -942,9 +942,11 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
             w = pax_tree(ng);    // 0 when the tree failed: no workers, as a failed fork below
             tr = 1;
         }
+        pax_cpid = nd_getpid();
         while w < pax_w && tr == 0 fuel PAX_MAXW {
             let pid = nd_fork();
             if pid == 0 {
+                imp_pdeath(pax_cpid);    // dies with the committer, as the tree's workers do
                 pax_pinw(w);
                 if pax_nc != 0 {
                     pax_fresh();

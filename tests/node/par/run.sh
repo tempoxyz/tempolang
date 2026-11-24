@@ -251,6 +251,25 @@ done
 TL_PX_PERSIST=1 TL_PARX=3 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "persist canary: caught (all_ok=$c)"; else echo "persist canary: NOT caught"; fail=1; fi
+# killed, the workers forked one by one (the default) die with the
+# committer: before, a committer that died (a trap, SIGKILL) left them
+# polling for a window that never comes, on their pinned CPUs
+TL_PARX=5 TL_PARX_WIN=16 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > /dev/null 2>&1 &
+np=$!
+i=0; while [ "$(pgrep -P $np | wc -l)" -lt 5 ] && [ $i -lt 3000 ]; do i=$((i + 1)); done
+kill -STOP $np 2> /dev/null || true
+wk=$(pgrep -P $np | tr '
+' ' ')
+kill -9 $np 2> /dev/null || true; wait $np 2> /dev/null || true
+left=""; i=0
+while [ $i -lt 20 ]; do
+  left=""; for q in $wk; do kill -0 "$q" 2> /dev/null && left="$left $q"; done
+  [ -z "$left" ] && break
+  sleep 0.1; i=$((i + 1))
+done
+echo "parx pdeath: workers before kill=$(echo $wk | wc -w) left=${left:-none}"
+[ "$(echo $wk | wc -w)" -ge 5 ] || { echo "parx pdeath: the workers never ran"; fail=1; }
+[ -z "$left" ] || { echo "parx pdeath: FAIL, workers outlive the committer"; kill -9 $left 2> /dev/null; fail=1; }
 # killed, the tree's workers die with the committer (TL_PX_PERSIST=2: they
 # must not, each left spinning on a window that never comes); they are the
 # committer's children (CLONE_PARENT), so pgrep -P finds them
