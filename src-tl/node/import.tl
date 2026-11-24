@@ -2566,6 +2566,7 @@ var pxs_used: u64;
 var pxs_ss: u64;
 var pxs_rr: u64;
 var pxs_ld: [u64; 64];
+var pxs_cut: u64;        // TL_PX_W0CUT (par_ahead.tl): worker 0, which groups, takes this percent less than an even share
 var pxs_ntx: u64;
 var pxs_ngrp: u64;
 var pxs_nmax: u64;
@@ -2796,13 +2797,13 @@ fn imp_pxs_slot(k: u64) -> u64 {
 }
 
 // The least loaded worker for a group of s (round robin among those under
-// the even share).
+// the even share, worker 0 under pxs_cut percent less).
 fn imp_pxs_least(nw: u64, tot: u64, s: u64) -> u64 {
     let target = (tot + s) / nw + 1;
     let j = 0;
     while j < nw fuel 64 {
         let w = (pxs_rr + j) % nw;
-        if pxs_ld[w] < target {
+        if pxs_ld[w] < target && (w != 0 || pxs_cut == 0 || pxs_ld[0] < target / 100 * (100 - pxs_cut)) {
             pxs_rr = w + 1;
             return w;
         }
@@ -2811,7 +2812,7 @@ fn imp_pxs_least(nw: u64, tot: u64, s: u64) -> u64 {
     let b = 0;
     let w = 1;
     while w < nw fuel 64 {
-        if pxs_ld[w] < pxs_ld[b] {
+        if pxs_ld[w] < pxs_ld[b] || (b == 0 && pxs_cut != 0) {
             b = w;
         }
         w = w + 1;

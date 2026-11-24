@@ -162,6 +162,36 @@ var pax_k13: [u8; 16] = "TL_PARX_SPEC=";
 var pax_spec: u64;           // TL_PARX_SPEC (default 1): workers speculate a sender's nonce (handler.tl exec_par_run)
 var pax_lbl5: [u8; 32] = " parx_spec= parx_specbad=";
 var pax_k14: [u8; 16] = "TL_PX_PERSIST=";
+var pax_k15: [u8; 16] = "TL_PX_EARLY=";
+var pax_k16: [u8; 16] = "TL_PX_EARLY_S=";
+var pax_k17: [u8; 16] = "TL_PX_W0CUT=";
+var pax_lbl7: [u8; 16] = " parx_early=";
+// TL_PX_EARLY=e (default 3, 0 off): with e window blocks left the committer
+// stages the next window (pax_stage, into the staging buffer of its
+// parity, free since the workers replayed the log two windows back) and
+// publishes it at PAX_NXT; a worker idle in the log of its window
+// (pax_follow) once its part of it ran does phase 1 of the next window's
+// first TL_PX_EARLY_S slices (default 2; pax_early), and worker 0 groups
+// them, so at the window's start phase 2 waits only for the log's tail.
+// Window g's headers then start at (g % 2) * PAX_HALF (pax_hb): the
+// committer still reads window g's while the next one's are written.
+const PAX_NXT = 1200;        // TL_PX_EARLY: the window staged ahead (pax_stage)
+const PAX_HALF = 524288;     // TL_PX_EARLY: headers per window parity
+var pax_ex: u64;             // TL_PX_EARLY
+var pax_es: u64;             // TL_PX_EARLY_S
+var pax_nx: u64;             // committer: the window staged ahead, 0 none
+var pax_ncnt: u64;           // its blocks
+var pax_ntx: u64;            // its transactions
+var pax_ntry: u64;           // the window whose next one was staged or tried (1 + generation)
+var pax_npre: u64;           // windows published staged ahead
+var pax_cok: u64;            // worker: 1 when its part of the window ran whole (pax_child)
+var pax_eg: u64;             // worker: the window phase 1 ran early for (0 none)
+var pax_ef: u64;             // its slices done
+var pax_efg: u64;            // window transactions (from pax_hb) before slice pax_ef
+var pax_esn: u64;            // worker 0: its slices grouped
+var pax_esg: u64;            // worker 0: window transactions before slice pax_esn
+var pax_exn: u64;            // the expiring-nonce count so far (pax_xn)
+var pax_ebad: u64;           // 1: a block of it did not decode
 var pax_lbl6: [u8; 48] = " parx_wwait_us= parx_waits=";
 // An unset TL_PARX_WAIT waits for each record once pax_place has put the
 // committer and every worker on a CPU of its own with at least 8 CPUs
@@ -601,6 +631,9 @@ fn pax_init() -> u64 {
     exec_par_omode(pax_getenv(b, n, bufaddr(pax_k12), 12, 1));
     pax_spec = pax_getenv(b, n, bufaddr(pax_k13), 13, 1);
     pax_ps = pax_getenv(b, n, bufaddr(pax_k14), 14, 0);
+    pax_ex = pax_getenv(b, n, bufaddr(pax_k15), 12, 3);
+    pax_es = pax_getenv(b, n, bufaddr(pax_k16), 14, 2);
+    let cut = pax_getenv(b, n, bufaddr(pax_k17), 12, 100);
     exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;
@@ -624,6 +657,13 @@ fn pax_init() -> u64 {
     if pax_wdef == 1 && pax_wauto == 1 {
         imp_pa_wait = 1;
     }
+    if cut == 100 {
+        cut = 0;                 // unset: worker 0 groups for 8 or more (pax_sched_try)
+        if w >= 8 {
+            cut = 30;
+        }
+    }
+    pxs_cut = cut % 100;
     let m = nd_shm(PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG);
     let s = nd_shm(2 * PAX_SSZ);
     let l = nd_shm(2 * PAX_LOGCAP);
@@ -717,6 +757,9 @@ fn pax_txmax(b0: u64) -> u64 {
     }
     if t > PAX_CAP - IMP_MAX_TX {
         t = PAX_CAP - IMP_MAX_TX;
+    }
+    if pax_ex != 0 && t > PAX_HALF - IMP_MAX_TX {
+        t = PAX_HALF - IMP_MAX_TX;
     }
     if t == 0 {
         t = 1;
@@ -824,6 +867,20 @@ fn pax_await(g: u64) -> u64 {
 // for the workers (forking them first when none run); the committer then
 // imports them in order with pax_before / pax_after around each.
 fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
+    if pax_w != 0 && pax_live != 0 && pax_i < pax_cnt {
+        return pax_stage(base, cnt, txs);    // TL_PX_EARLY: the window still runs
+    }
+    let pre = 0;
+    let g1 = pax_gen;
+    if g1 == PAX_NONE {
+        return pax_bad();
+    }
+    if base == 0 && pax_nx != 0 && pax_nx == g1 + 1 {
+        pre = 1;                 // staged ahead (pax_stage)
+        cnt = pax_ncnt;
+        txs = pax_ntx;
+    }
+    pax_nx = 0;
     pax_i = 0;
     pax_g = 0;
     pax_cnt = 0;
@@ -846,21 +903,17 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     if pax_live != 0 && ng >= 2 && pax_await(ng - 2) == 0 {
         pax_stop();
     }
-    let o = span_ld64(pax_g_off(), 131072, 2 * (cnt - 1));
-    let ol = span_ld64(pax_g_off(), 131072, 2 * (cnt - 1) + 1);
-    if o > PAX_STAGE || ol > PAX_STAGE - o {
+    let p = ng % 2;
+    if pre == 0 && pax_copy(ng, base, cnt, txs) == 0 {
         return 0;
     }
-    let len = o + ol;
-    let p = ng % 2;
-    let sb = pax_stg + p * PAX_SSZ;
-    pax_spop(p, len);
-    sx_bytes_copy(sb, base, len);
-    sx_bytes_copy(sb + PAX_STAGE, pax_off, 16 * cnt);
-    pax_tst(PAX_CNT + 8 * p, cnt);
-    pax_tst(PAX_TXN + 8 * p, txs);
-    pax_tst(PAX_LOGN + 8 * p, 0);
+    let np = pax_npre;
+    if np < 4294967296 {
+        pax_npre = np + pre;
+    }
+    pax_g = pax_hb(ng);
     pax_gen = ng;
+    cr_mark(CR_WIN, ng);
     // the committer's written-key notes stay off (they would miss the
     // block-level writes since the workers' state), so every read is checked
     exec_par_begin(0);
@@ -952,8 +1005,117 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     return 0;
 }
 
+// Window g's first header (TL_PX_EARLY: by its parity).
+fn pax_hb(g: u64) -> u64 {
+    if pax_ex == 0 {
+        return 0;
+    }
+    return (g % 2) * PAX_HALF;
+}
+
+// Window ng's cnt blocks from base (pax_off's slots) into the staging
+// buffer of its parity: 0 when they do not fit.
+fn pax_copy(ng: u64, base: u64, cnt: u64, txs: u64) -> u64 {
+    if cnt == 0 || cnt > 65536 {
+        return 0;
+    }
+    let o = span_ld64(pax_g_off(), 131072, 2 * (cnt - 1));
+    let ol = span_ld64(pax_g_off(), 131072, 2 * (cnt - 1) + 1);
+    if o > PAX_STAGE || ol > PAX_STAGE - o {
+        return 0;
+    }
+    let len = o + ol;
+    let p = ng % 2;
+    let sb = pax_stg + p * PAX_SSZ;
+    pax_spop(p, len);
+    sx_bytes_copy(sb, base, len);
+    sx_bytes_copy(sb + PAX_STAGE, pax_off, 16 * cnt);
+    pax_tst(PAX_CNT + 8 * p, cnt);
+    pax_tst(PAX_TXN + 8 * p, txs);
+    pax_tst(PAX_LOGN + 8 * p, 0);
+    return 1;
+}
+
+// 1 when every worker replayed the log of window g.
+fn pax_acked(g: u64) -> u64 {
+    let w = 0;
+    while w < pax_live fuel PAX_MAXW {
+        if pax_tld(PAX_ACK + 8 * w) < g {
+            return 0;
+        }
+        w = w + 1;
+    }
+    return 1;
+}
+
+// TL_PX_EARLY: the next window staged while this one runs (pax_start from
+// pax_next's yf_window); published at PAX_NXT for the workers' phase 1.
+fn pax_stage(base: u64, cnt: u64, txs: u64) -> u64 {
+    if pax_gen >= 18446744073709551614 {
+        return pax_bad();
+    }
+    let ng = pax_gen + 1;
+    if ng < 2 || pax_acked(ng - 2) == 0 || pax_copy(ng, base, cnt, txs) == 0 {
+        return 0;
+    }
+    pax_ncnt = cnt;
+    pax_ntx = txs;
+    pax_nx = ng;
+    pax_tst(PAX_NXT, ng);
+    return 0;
+}
+
+// The window blocks the committer has not imported yet.
+fn pax_left() -> u64 {
+    if pax_i >= pax_cnt {
+        return 0;
+    }
+    return pax_cnt - pax_i;
+}
+
+// The driver's window step before each block (drivers/node_follow.tl):
+// 0 nothing to read; 1 the window ended (or none runs) and the next is read
+// from the next block (yf_window, then pax_start); 1 + q (TL_PX_EARLY) the
+// window has pax_ex blocks left, q bytes of them, and the next window is
+// read past them and staged now. A window staged ahead starts here. Off
+// (0) without workers or when piped (off != 0: pipelined verification).
+fn pax_next(off: u64) -> u64 {
+    if pax_w == 0 || off != 0 {
+        return 0;
+    }
+    let g1 = pax_gen;
+    if g1 == PAX_NONE {
+        return pax_bad();
+    }
+    if pax_after() == 1 {
+        if pax_nx != 0 && pax_nx == g1 + 1 {
+            pax_start(0, 0, 0);
+            return 0;
+        }
+        return 1;
+    }
+    let left = pax_left();
+    if pax_ex == 0 || pax_nx != 0 || pax_live == 0 || left == 0 || left > pax_ex || pax_ntry == g1 + 1 {
+        return 0;
+    }
+    if g1 < 1 || pax_acked(g1 - 1) == 0 || pax_cnt > 65536 || pax_cnt == 0 || pax_i >= pax_cnt {
+        return 0;
+    }
+    pax_ntry = g1 + 1;
+    let a = span_ld64(pax_g_off(), 131072, 2 * pax_i);
+    let o = span_ld64(pax_g_off(), 131072, 2 * (pax_cnt - 1));
+    let ol = span_ld64(pax_g_off(), 131072, 2 * (pax_cnt - 1) + 1);
+    if o > PAX_STAGE || ol > PAX_STAGE - o || a > o {
+        return 0;
+    }
+    let d = o - a;
+    let e = d + ol;
+    return e + 1;
+}
+
 // Ends the workers (the Y line's end, or a log they cannot follow).
 fn pax_stop() -> u64 {
+    pax_nx = 0;
     if pax_tab != 0 {
         pax_tst(PAX_QUIT, 1);
     }
@@ -1450,6 +1612,8 @@ fn pax_follow(g: u64) -> u64 {
             i = 0;
         } else if fin == 1 {
             break;
+        } else if g < 18446744073709551615 && pax_early(g + 1) == 1 {
+            i = 0;
         } else if i < 64 || pax_tri(pax_w) == 0 {
             pax_quit();
             cr_nap(i, 0);
@@ -1584,15 +1748,10 @@ const PAX_SUBTX = 4096;
 var pax_bad_blk: u64;       // worker: a block did not decode or open
 var pax_bn: u64;            // worker: per window block, its transactions (phase 1)
 
-@pre(w < PAX_MAXW) fn pax_child(w: u64, cnt: u64) -> u64 {
-    pax_pos = 0;
-    pax_bad_blk = 0;
-    if cnt > 65536 {
-        return pax_bad();        // a window holds at most 65536 blocks
-    }
+// Blocks per slice of a window of cnt blocks and tn transactions.
+fn pax_subof(cnt: u64, tn: u64) -> u64 {
     let sub = PAX_SUB;
-    let tn = pax_tld(PAX_TXN + 8 * (pax_gen % 2));
-    if tn > 0 && tn <= PAX_CAP {
+    if tn > 0 && tn <= PAX_CAP && cnt <= 65536 {
         sub = PAX_SUBTX * cnt / tn;
         if sub == 0 {
             sub = 1;
@@ -1601,25 +1760,45 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
             sub = PAX_SUB;
         }
     }
+    return sub;
+}
+
+@pre(w < PAX_MAXW) fn pax_child(w: u64, cnt: u64) -> u64 {
+    pax_pos = 0;
+    pax_bad_blk = 0;
+    pax_cok = 0;
+    if cnt > 65536 {
+        return pax_bad();        // a window holds at most 65536 blocks
+    }
+    let sub = pax_subof(cnt, pax_tld(PAX_TXN + 8 * (pax_gen % 2)));
     let ns = (cnt + sub - 1) / sub;
     pax_xn = 0;
     pax_x0v = 0;
     exec_par_smode(pax_spec, 1);
     pax_wid = w;
     pax_trn = w;
-    pax_cf = 0;
     pax_csub = sub;
     pax_ccnt = cnt;
     pax_sn = 0;
-    pax_sg = 0;
+    pax_sg = pax_hb(pax_gen);
     let la = 0;                  // TL_PX_SCHED: phase 1 a slice ahead of phase 2
     if pax_sched != 0 {
         la = sub;
     }
     let f = 0;                   // slices this worker did phase 1 of
-    let fg = 0;                  // window transactions before slice f
+    let fg = pax_sg;             // window transactions before slice f
     let pb = 0;                  // the next block of phase 2
-    let pg = 0;                  // window transactions before it
+    let pg = fg;                 // window transactions before it
+    if pax_eg != 0 && pax_eg == pax_gen {
+        f = pax_ef;              // TL_PX_EARLY: done before the window started (pax_early)
+        fg = pax_efg;
+        pax_sn = pax_esn;
+        pax_sg = pax_esg;
+        pax_xn = pax_exn;
+        pax_bad_blk = pax_ebad;
+    }
+    pax_eg = 0;
+    pax_cf = f;
     while pb < cnt && pax_bad_blk == 0 fuel 18446744073709551615 {
         let cb = 0;
         let cp = pax_tld(PAX_POSB);
@@ -1661,7 +1840,116 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
             }
         }
     }
+    if pb >= cnt && pax_bad_blk == 0 {
+        pax_cok = 1;
+    }
     return 0;
+}
+
+// TL_PX_EARLY: a worker idle in the log of window ng - 1 (pax_follow) once
+// its part of that window ran whole: phase 1 of the next slice of window
+// ng (at most pax_es), which the committer staged ahead (pax_stage), and
+// worker 0 groups what every worker did of it. pax_child takes it up from
+// there. 1 when it did any.
+fn pax_early(ng: u64) -> u64 {
+    if pax_ex == 0 || pax_cok == 0 || ng == 0 || pax_tld(PAX_NXT) != ng {
+        return 0;
+    }
+    if pax_tld(PAX_GEN) != ng - 1 {
+        return 0;
+    }
+    let p = ng % 2;
+    let cnt = pax_tld(PAX_CNT + 8 * p);
+    if cnt == 0 || cnt > 65536 {
+        return 0;
+    }
+    let sub = pax_subof(cnt, pax_tld(PAX_TXN + 8 * p));
+    let ns = (cnt + sub - 1) / sub;
+    if pax_eg != ng {
+        pax_eg = ng;
+        pax_ef = 0;
+        pax_efg = pax_hb(ng);
+        pax_esn = 0;
+        pax_esg = pax_efg;
+        pax_exn = 0;
+        pax_ebad = 0;
+    }
+    let lim = pax_es;
+    if lim > ns {
+        lim = ns;
+    }
+    let run = 0;
+    if pax_ef < lim && pax_ebad == 0 {
+        run = 1;
+    }
+    if run == 0 && (pax_wid != 0 || pax_esn >= pax_ef) {
+        return 0;
+    }
+    let g0 = pax_gen;
+    let b0 = pax_base;
+    let o0 = pax_off;
+    let c0 = pax_ccnt;
+    let s0 = pax_csub;
+    let n0 = pax_sn;
+    let sg0 = pax_sg;
+    let f0 = pax_cf;
+    let x0 = pax_xn;
+    pax_gen = ng;
+    pax_base = pax_stg + p * PAX_SSZ;
+    pax_off = pax_base + PAX_STAGE;
+    pax_ccnt = cnt;
+    pax_csub = sub;
+    pax_sn = pax_esn;
+    pax_sg = pax_esg;
+    pax_cf = pax_ef;
+    pax_xn = pax_exn;
+    pax_bad_blk = 0;
+    let did = 0;
+    let f = pax_ef;
+    let w = pax_wid;
+    if f >= 65536 || sub == 0 || sub > PAX_SUB || w >= PAX_MAXW {
+        return pax_bad();        // f < ns, a slice holds 1 to PAX_SUB blocks
+    }
+    if run == 1 {
+        cr_ev(CR_WEXEC, ng);
+        let e = f * sub + sub;
+        if e > cnt {
+            e = cnt;
+        }
+        let fg = pax_p1(w, f * sub, e, pax_efg);
+        if pax_bad_blk != 0 {
+            pax_ebad = 1;
+        } else {
+            pax_efg = fg;
+            pax_ef = f + 1;
+            pax_cf = f + 1;
+            pax_tst(8 * w, (ng << 24) | (f + 1));
+        }
+        did = 1;
+    }
+    if pax_wid == 0 {
+        pax_sched_try();
+        if pax_sn != pax_esn {
+            did = 1;
+        }
+    }
+    pax_esn = pax_sn;
+    pax_esg = pax_sg;
+    pax_exn = pax_xn;
+    pax_gen = g0;
+    pax_base = b0;
+    pax_off = o0;
+    pax_ccnt = c0;
+    pax_csub = s0;
+    pax_sn = n0;
+    pax_sg = sg0;
+    pax_cf = f0;
+    pax_xn = x0;
+    pax_bad_blk = 0;
+    if did == 1 {
+        cr_ev(CR_WAPPLY, g0);
+    }
+    return did;
 }
 
 // TL_PX_SCHED, worker 0: groups (import.tl imp_px_sched) every slice that
@@ -2124,6 +2412,14 @@ fn pax_summary() -> u64 {
     put_num(pax_lnmax);
     pax_put2(70, 14);
     put_num(pax_txmax(0));
+    if pax_ex != 0 {
+        let q = 0;
+        while q < 12 fuel 12 {
+            put(pax_lbl7[q]);
+            q = q + 1;
+        }
+        put_num(pax_npre);
+    }
     let ti = 0;
     while ti < 4 fuel 4 {
         put(32); put(119); put(116); put(48 + ti); put(61);    // " wt<i>="

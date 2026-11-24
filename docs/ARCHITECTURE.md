@@ -6439,6 +6439,32 @@ the committer's log in mid-window behind a lossy own-write table) was
 removed on Nov 24: it stayed off, inside noise or a loss on every box
 measurement (docs/PERF.md), and once records were no longer refused for
 their senders' accounts the windows' ends cost little.
+Window starts (exec/par_ahead.tl pax_next, pax_stage, pax_early;
+TL_PX_EARLY, default 3; TL_PX_W0CUT). At 16 cores the committer waited
+~90 ms in the first block of every window (1.6 s of a 17.5 s synth
+200x16000 replay, TL_CRIT=1): each worker replayed the log's tail, did
+phase 1 of slices 0 and 1, then waited for worker 0 to group slice 0, and
+worker 0, which groups every slice on top of its share of the records,
+reached the window ~35 ms after the others (it slept 0.2 s of the replay,
+they 1.6-1.8 s). With TL_PX_EARLY=e window blocks left, the committer
+reads the next window past them (drivers/node_follow.tl yf_window from q
+bytes on) and stages it into the staging buffer of its parity, free once
+every worker replayed the log two windows back (pax_acked), and publishes
+it at PAX_NXT; at the window's end it starts without staging. A worker
+idle in its window's log (pax_follow) once its own part of that window
+ran whole does phase 1 of the next window's slices, at most
+TL_PX_EARLY_S (default 2), and worker 0 groups them, each slice with the
+window's variables swapped in and restored after; pax_child takes up from
+there. The committer still reads window g's headers while window g + 1's
+are written, so under TL_PX_EARLY window g's transactions take headers
+from (g % 2) x PAX_HALF and a window holds at most PAX_HALF - IMP_MAX_TX.
+With 8 or more workers worker 0 also takes TL_PX_W0CUT percent (default
+30) less than an even share of a slice's unpinned groups (node/import.tl
+imp_pxs_least); a group pinned to it, by a key it wrote earlier in the
+window, stays with it, since elsewhere its record would be refused. The
+committer's wait at window starts dropped from 1.6 s to ~45 ms
+(docs/PERF.md). The summary gains parx_early, the windows started from a
+staged one.
 Transactions roots off the committer (exec/par_ahead.tl pax_tri,
 node/import.tl imp_pa_txok): a worker idle in its window's log (pax_follow,
 past 64 looks) decodes the next block of the window it takes (blocks w,

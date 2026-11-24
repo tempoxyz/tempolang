@@ -1087,8 +1087,9 @@ fn yf_ntx(a: u64, total: u64) -> u64 {
 // TL_PARX (exec/par_ahead.tl): the next window's blocks, buffered whole,
 // to the workers before the first of them imports: at most the blocks the
 // Y line has left, and past its first block only while their transactions
-// fit pax_txmax (so every one gets a header).
-fn yf_window(cnt: u64, done: u64) -> u64 {
+// fit pax_txmax (so every one gets a header); from q bytes past the next
+// block (TL_PX_EARLY: the window still running has them, par_ahead.tl pax_next).
+fn yf_window(cnt: u64, done: u64, q: u64) -> u64 {
     let m = pax_max();
     if cnt != 0 && cnt - done < m {
         m = cnt - done;
@@ -1102,7 +1103,7 @@ fn yf_window(cnt: u64, done: u64) -> u64 {
         yf_e = yf_e - yf_s;
         yf_s = 0;
     }
-    let p = 0;
+    let p = q;
     let i = 0;
     let nt = 0;
     let tmax = 0;
@@ -1136,12 +1137,12 @@ fn yf_window(cnt: u64, done: u64) -> u64 {
             break;
         }
         nt = nt + bt;
-        store64(sl + 16 * i, p);
+        store64(sl + 16 * i, p - q);
         store64(sl + 16 * i + 8, total);
         p = p + total;
         i = i + 1;
     }
-    pax_start(yf_buf + yf_s, i, nt);
+    pax_start(yf_buf + yf_s + q, i, nt);
     return 0;
 }
 
@@ -1971,10 +1972,10 @@ fn yf_import() -> u64 {
     let ysn = ys_n;
     let bad = 0;
     while (cnt == 0 || done < cnt) && yf_need(1) == 1 fuel 1099511627776 {
-        if pax_on() != 0 && pe == 0 && pipe_child == 0 && pax_after() == 1 {
+        let q = pax_next(pe | pipe_child);
+        if q != 0 {
             let crd = cr_ev(CR_DISP, 0);
-            yf_window(cnt, done);
-            cr_mark(CR_WIN, done);
+            yf_window(cnt, done + pax_left(), q - 1);
             cr_back(crd);
         }
         let b = load8(yf_buf + yf_s);
