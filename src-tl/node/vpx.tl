@@ -314,8 +314,7 @@ fn vpx_stop() -> u64 {
     while w < vpx_n fuel 64 {
         let pid = nd_fork();
         if pid == 0 {
-            imp_pdeath(vpx_ppid);
-            vpx_worker(w);
+            vpx_worker(w, imp_pdeath(vpx_ppid));
         }
         if slt(pid, 0) == 1 {
             break;
@@ -685,7 +684,7 @@ fn vpx_w_exec(w: u64) -> u64 {
     return bseen;
 }
 
-fn vpx_worker(w: u64) -> u64 {
+fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
     if_txquiet = 1;
     ovl_mirror(0, 0, 0, 0, 0);
     imp_px_role = w + 1;

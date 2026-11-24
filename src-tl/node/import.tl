@@ -4192,7 +4192,15 @@ fn imp_px_forker(x: u64) -> u64 {
 // the prctl (the child then belongs to init or a subreaper). Workers in a
 // process group of their own (imp_px_spawn) outlive a killed group
 // otherwise, holding the node's sockets (a devnet's next start fails).
-@trusted("prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments") fn imp_pdeath(pp: u64) -> u64 {
+//
+// Its result is a PdArmed, which only imp_pdeath makes (115 elsewhere):
+// every forked worker's entry (pax_worker, pax_helper, imp_px_spawn,
+// fpx_worker, vpx_worker, rcw_worker, pr_fx_child) takes one, so a fork
+// child that reaches its work without its death signal is a compile error
+// (#518: TL_PARX's per-worker forks had none and outlived a killed
+// committer).
+unit PdArmed = imp_pdeath;
+@trusted("prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments") fn imp_pdeath(pp: u64) -> PdArmed {
     syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL
     if nd_getppid() != pp { syscall6(231, 9, 0, 0, 0, 0, 0); }    // exit_group
     return 0;
@@ -4204,7 +4212,7 @@ fn imp_px_forker(x: u64) -> u64 {
 // of the other forks run beside it. Each fork's pid goes to its slot
 // before the forker does anything else; a failed fork marks its whole
 // subtree failed.
-fn imp_px_spawn(txs: u64, n: u64, env: u64) -> u64 {
+fn imp_px_spawn(txs: u64, n: u64, env: u64, armed: PdArmed) -> u64 {
     syscall6(109, 0, 0, 0, 0, 0, 0);    // setpgid(0, 0)
     let sl = imp_px_slots();
     let lo = 0;
@@ -4216,7 +4224,7 @@ fn imp_px_spawn(txs: u64, n: u64, env: u64) -> u64 {
             pid = syscall6(56, 32785, 0, 0, 0, 0, 0);   // clone(CLONE_PARENT | SIGCHLD)
         }
         if pid == 0 {
-            imp_pdeath(imp_px_ppid);                    // the committer's child too
+            armed = imp_pdeath(imp_px_ppid);            // the committer's child too
             lo = mid;
         } else {
             if slt(pid, 0) == 1 {
@@ -4294,8 +4302,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     imp_px_ppid = nd_getpid();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
-        imp_pdeath(imp_px_ppid);
-        imp_px_spawn(txs, n, env);
+        imp_px_spawn(txs, n, env, imp_pdeath(imp_px_ppid));
     }
     exec_fork_wipe(0);
     if slt(pid, 0) == 0 {

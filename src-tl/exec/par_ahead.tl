@@ -946,12 +946,12 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         while w < pax_w && tr == 0 fuel PAX_MAXW {
             let pid = nd_fork();
             if pid == 0 {
-                imp_pdeath(pax_cpid);    // dies with the committer, as the tree's workers do
+                let a = imp_pdeath(pax_cpid);    // first: a killed committer takes it (#518)
                 pax_pinw(w);
                 if pax_nc != 0 {
                     pax_fresh();
                 }
-                pax_worker(w, ng);
+                pax_worker(w, ng, a);
             }
             if slt(pid, 0) == 1 {
                 break;
@@ -962,10 +962,9 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         pax_live = w;
         imp_px_nk = w;
         if pax_dp == 1 && w == pax_w && pax_hpid == 0 {
-            pax_cpid = nd_getpid();
             let hp = nd_fork();
             if hp == 0 {
-                pax_helper(ng);
+                pax_helper(ng, imp_pdeath(pax_cpid));
             }
             if slt(hp, 0) == 0 {
                 pax_hpid = hp;
@@ -1254,9 +1253,7 @@ fn pax_tree(ng: u64) -> u64 {
 // child's pid goes to its slot before anything else (PAX_NONE when the
 // fork failed, whose subtree then never forks); then it works.
 fn pax_spawn(ng: u64) -> u64 {
-    if pax_ps != 2 {
-        imp_pdeath(pax_cpid);
-    }
+    let a = imp_pdeath(pax_cpid);
     let me = 0;
     let s = 0;
     while s < 7 fuel 8 {
@@ -1271,8 +1268,11 @@ fn pax_spawn(ng: u64) -> u64 {
         }
         let pid = pax_clonep();
         if pid == 0 {
+            // its own death signal (a fork clears it), but for the canary
+            // TL_PX_PERSIST=2, where worker 0's token, inherited, stands in:
+            // a PdArmed made before a fork proves nothing of the child
             if pax_ps != 2 {
-                imp_pdeath(pax_cpid);    // TL_PX_PERSIST=2, the canary: none
+                a = imp_pdeath(pax_cpid);
             }
             me = c;
         } else {
@@ -1290,7 +1290,7 @@ fn pax_spawn(ng: u64) -> u64 {
     if pax_nc != 0 {
         pax_fresh();
     }
-    pax_worker(me, ng);
+    pax_worker(me, ng, a);
     return 0;
 }
 
@@ -1513,7 +1513,7 @@ fn pax_lg_destroy(a20: u64) -> u64 {
 // Worker w (forked for window g0) until the committer ends it: runs its
 // part of each window it reaches before the committer moved past it, then
 // replays the window's log; never flushes anything.
-@pre(w < PAX_MAXW) fn pax_worker(w: u64, g0: u64) -> u64 {
+@pre(w < PAX_MAXW) fn pax_worker(w: u64, g0: u64, armed: PdArmed) -> u64 {
     if_txquiet = 1;
     cr_self(CR_WSLOT + w);
     pax_wl = 0;
@@ -1675,8 +1675,7 @@ fn pax_tri(nw: u64) -> u64 {
 // blocks ahead of the committer's (pax_tri), until pax_stop. A window's
 // staging buffer is overwritten only for window g + 2, when the committer
 // is past every block of g, so a root it gives late is never read.
-fn pax_helper(g0: u64) -> u64 {
-    imp_pdeath(pax_cpid);
+fn pax_helper(g0: u64, armed: PdArmed) -> u64 {
     pax_affine(bufaddr(pax_dm));
     let g = g0;
     let i = 0;

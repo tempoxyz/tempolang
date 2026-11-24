@@ -1737,7 +1737,7 @@ var vt_n_sel_wait: u64;           // selections that left recent arrivals to the
 // ec_recover_batch's two shared inversions) and the jobs are marked done
 // in order.
 var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 recovered at once
-fn rcw_worker(w: u64) -> u64 {
+fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
     if imp_p_hash == 0 {
         imp_p_hash = arena_alloc(32);         // forked before imp_init
     }
@@ -1946,8 +1946,7 @@ fn rcw_start(n: u64) -> u64 {
     while i < n fuel RCW_MAXW {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
-            imp_pdeath(pr_ppid);
-            rcw_worker(i);
+            rcw_worker(i, imp_pdeath(pr_ppid));
         }
         if pid > 18446744073709547520 {
             // a worker that did not start leaves its positions unserved:
@@ -3380,7 +3379,7 @@ fn pr_stg0() -> u64 {
 }
 
 // The child: builds and reports, then exits.
-fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
+fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     if imp_wm_box != 0 && imp_px_pool == 1 {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
     } else {
@@ -3475,8 +3474,7 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     pr_ppid = nd_getpid();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
-        imp_pdeath(pr_ppid);
-        pr_fx_child(parent, view, ts_ms);
+        pr_fx_child(parent, view, ts_ms, imp_pdeath(pr_ppid));
     }
     if pid > 18446744073709547520 {
         return pr_sp_build(parent, view, ts_ms);

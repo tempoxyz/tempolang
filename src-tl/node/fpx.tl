@@ -176,8 +176,7 @@ fn fpx_start() -> u64 {
     while w < fpx_n fuel 64 {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
-            imp_pdeath(fpx_ppid);
-            fpx_worker(w);
+            fpx_worker(w, imp_pdeath(fpx_ppid));
         }
         if slt(pid, 0) == 1 {
             break;
@@ -431,7 +430,7 @@ fn fpx_w_exec(w: u64) -> u64 {
     return 1;
 }
 
-fn fpx_worker(w: u64) -> u64 {
+fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
     if_txquiet = 1;
     ovl_mirror(0, 0, 0, 0, 0);
     state_pool_prefault();
