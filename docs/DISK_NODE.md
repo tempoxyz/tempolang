@@ -277,10 +277,12 @@ loops (v2_trie_update, v2_owner_root) stay as the reference
   level and one for the extensions above it. The bytes are v2_build's (a
   job past the chunk runs v2_build itself); the tests compare roots, not
   just summaries.
-- **Workers.** R root workers (`TL_V2_ROOTW`, 1..16, default 4: M3's
-  bloat10gf loads at 59c24b41, N=3, did 1,454 cold and 1,522 warm tx/s
-  at R=4 against 743 and 750 at R=1, ranges apart; REAL_STATE.md "M3
-  roots: disk2 load with root workers"): worker 0 is the calling process, workers
+- **Workers.** R root workers (`TL_V2_ROOTW`, 1..16, default 8: on
+  bloat10gf, N=3, R=8 beat R=4 in both phases with ranges apart, without
+  root-ahead at 3dda87e6 (1,811 against 1,463 cold, 1,897 against 1,573
+  warm tx/s) and with it at 42fb1cea (2,303 against 2,158 cold, 2,325
+  against 2,199 warm); R=4 had beaten R=1 at 59c24b41; REAL_STATE.md "M3
+  roots: more root workers" and "M3 roots: root-ahead"): worker 0 is the calling process, workers
   1..R-1 are forked once and wait on a SOCK_SEQPACKET socketpair (sent with
   MSG_NOSIGNAL, so a dead worker is an end of stream, never a SIGPIPE). Job
   j belongs to worker `(b * R) >> 8`, b the first byte of its key range:

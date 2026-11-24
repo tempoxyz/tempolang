@@ -1373,3 +1373,63 @@ flock ~/rsb/heavy.lock env DURATION=90 TPS=50000 READY_TIMEOUT=1800 \
 - Peak RSS is A's 17.4 GB (M1 measured 4.48 GB at d4dfb20a: the root
   workers' and delta layers' memory since) plus 1.3 GB for B; the 24G
   cap held, no OOM kill.
+
+## M3 roots: more root workers (2026-11-23)
+
+The disk2 node at `TL_V2_ROOTW=4`, `6` and `8` against Rust tempo on the
+REAL_STATE.md method: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+`COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s cold then 90 s
+warm, N=3 rounds with the four arms rotated, each run under
+`flock ~/rsb/heavy.lock`. Bundle `~/rsb/m3/tl-disk2`
+(0.1.0-tempolang+3dda87e6ec40: main 3dda87e6, M2's WAL and delta layers
+in, no root-ahead). Load averages (1 min) at the start: Rust 6.36, 7.50,
+12.83; R=4 5.81, 2.12, 12.49; R=6 5.49, 12.96, 9.60; R=8 7.22, 7.41, 3.49.
+
+```
+~/rsb/m3/loads2.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s2-r<n>-<arm> <impl> [TL_V2_ROOTW=n]
+```
+
+Medians [min-max] of the three runs:
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx |
+|---|---|---|---|---|---|
+| Rust tempo | 34,277 [34,183-35,101] | 33,803 [33,438-33,871] | 310 / 932 | 312 / 881 | 521 / 202 |
+| disk2, R=4 | 1,463 [1,434-1,478] | 1,573 [1,385-1,574] | 523 / 3,414 | 506 / 3,535 | 10,766 / 741 |
+| disk2, R=6 | 1,675 [1,648-1,822] | 1,777 [1,735-1,831] | 470 / 3,378 | 447 / 3,185 | 8,537 / 1,604 |
+| disk2, R=8 | 1,811 [1,782-1,861] | 1,897 [1,870-1,977] | 438 / 3,296 | 474 / 3,334 | 8,157 / 1,639 |
+
+- R=8 beats R=4 in both phases with ranges apart (+24% cold, +21% warm);
+  R=6 sits between them and overlaps R=8 cold. `V2R_DEF` goes to 8. Still
+  5.3% of Rust's cold rate.
+- Block p99 is 3.0-3.6 s in every disk2 arm here, against 1.1-1.5 s at
+  59c24b41 ("M3 roots: disk2 load with root workers"). This bundle adds
+  M2's WAL, delta layers and in-process merge every 32 blocks
+  (c91ed8ac); this section does not attribute the tail.
+
+## M3 roots: root-ahead (2026-11-23)
+
+Root-ahead (DISK_NODE.md 4.3) on the same method and dataset, N=3 rounds
+with four arms rotated: Rust tempo; disk2 at R=4 with `TL_V2_AHEAD=0`;
+R=4 with root-ahead; R=8 with root-ahead. Bundle `~/rsb/m3/tl-disk2-ah`
+(0.1.0-tempolang+42fb1ceaaea4: main 42fb1cea). Load averages (1 min) at
+the start: Rust 10.40, 2.27, 7.55; R=4 off 5.76, 4.73, 9.08; R=4 ahead
+10.95, 8.13, 15.19; R=8 ahead 3.73, 11.60, 9.48.
+
+```
+~/rsb/m3/loads3.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s3-r<n>-<arm> <impl> TL_FRONT_DISK2=~/rsb/m3/tl-disk2-ah [TL_V2_ROOTW=n TL_V2_AHEAD=0|1]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx |
+|---|---|---|---|---|---|
+| Rust tempo | 34,023 [33,801-34,142] | 33,745 [33,728-33,926] | 310 / 981 | 314 / 887 | 506 / 156 |
+| disk2, R=4, ahead off | 1,535 [1,534-1,536] | 1,628 [1,596-1,639] | 444 / 3,493 | 448 / 3,387 | 12,209 / 544 |
+| disk2, R=4, root-ahead | 2,158 [2,155-2,230] | 2,199 [2,166-2,239] | 410 / 3,546 | 415 / 3,581 | 7,157 / 2,193 |
+| disk2, R=8, root-ahead | 2,303 [2,299-2,329] | 2,325 [2,241-2,377] | 419 / 3,187 | 421 / 3,197 | 7,255 / 529 |
+
+- Root-ahead wins both phases at R=4, with ranges apart: +41% cold and
+  +35% warm over the same bundle with it off. With R=8 the disk2 node
+  does 2,303 cold and 2,325 warm tx/s, 6.8% and 6.9% of Rust's.
+- R=8 beats R=4 with root-ahead too, cold clearly (2,299-2,329 against
+  2,155-2,230) and warm by a hair (2,241 against 2,239 at the edges).
+- Block p99 stays at 3.1-3.6 s with root-ahead: it shortens the typical
+  block (p50 444 to 410-419 ms) but not the tail.
