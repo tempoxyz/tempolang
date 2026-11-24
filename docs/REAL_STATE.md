@@ -2252,4 +2252,45 @@ budget check per commit.
 
 ```
 ~/rsb/v2core/plan9.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p9-r<n>-<arm> <bundle> [TL_V2_CACHE_MIB=256]; Rust via run-A.sh
+
+## Disk2 at 177e2f74: the validator thread, and page-cache lookups by reference (2026-11-24, not landed)
+
+A bloat10gf load profile of main 177e2f74's disk2 (one run, 9,285 cold /
+9,307 warm tx/s; the bundle's default `TL_SPLITVAL=1` takes admission off
+the validator thread, `node_intake` 0.4%), validator thread only:
+
+| Share of the thread | What | Owner |
+|---|---|---|
+| 26.0% | root-ahead, `sd2_ahead` (`v2r_ah_plan` 15.5%, `v2r_ah_order` 6.3%) | M3 |
+| 25.6% | execution, `hd_exec_tx`: the expiring-nonce precompile 14.4%, its slot misses (`hd_sload`) 12.2% | v2-core |
+| 12.9% | slot misses' store reads, `v2_slot`: page get 6.0% (`pread` 2.5%, checksum 2.1%, the 4 KiB copy 1.4%), delta union 3.6%, keccak 1.4%, page find 1.1% | v2-core, M2 (union) |
+| 11.2% | `pr_seal` | M2 |
+| 9.8% | `state_root` (`st_persist_root`) | M3, M2 |
+| 10.3% | keccak (generated code, callers not unwound) | spread |
+
+The change: `v2_pref` verifies a page in the page cache and the lookups
+(`v2_slot`, `v2_acct_rec`) read it there instead of copying it out
+(`v2_pget` is `v2_pref` plus the copy), and `v2_slot` reuses the last
+address's hash. Same method as above, A main 177e2f74, B the change, three
+rounds rotated (A, B, Rust / B, Rust, A / Rust, A, B):
+
+| Arm | cold tx/s | warm tx/s |
+|---|---|---|
+| Rust tempo | 32,892 [25,962-34,281] | 33,507 [33,199-34,093] |
+| disk2 A (main 177e2f74) | 9,330 [9,317-9,475] | 9,369 [9,297-9,391] |
+| disk2 B (+ lookups by reference) | 9,522 [9,339-9,722] | 9,543 [9,397-9,711] |
+
+- B +2.1% cold and +1.9% warm at the medians, but the cold ranges overlap
+  and the warm ones nearly touch, so it was not landed (local branch
+  `wip/v2core-pref`, 937f928c).
+- A 65,536-page cache (256 MiB, from 8,192) on top of B ran one bloat10gf
+  load at 4,977 cold / 5,534 warm tx/s: every fork (merge, root workers)
+  copies the page tables of what the process maps, and the cache's pages
+  are written after each fork. Not pursued.
+- Load averages (1 min) at the start: A 5.77, 9.18, 9.78; B 7.93, 7.93,
+  4.48; Rust 12.61, 7.23, 5.68.
+
+```
+~/rsb/v2core/plan8.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/run-{A,B}.sh load {reth,tempolang@disk2} p8-r<n>-<arm>
+~/rsb/v2core/diag13.sh m2a TL_PERFMAP=1   # the profile
 ```
