@@ -1145,19 +1145,13 @@ fn ch_write_spending(payer20: u64) -> u64 {
 
 // ---- dispatch ------------------------------------------------------------------
 
-fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
+// The channel reserve's selectors the generated module
+// (pc_lg_tip20_channel_reserve_node.tl, examples/precompiles/
+// tip20_channel_reserve_node.tl) does not run: it has charged the input,
+// checked the selector's ABI and found sel none of its own.
+fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     ch_init();
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        return np_nosel();
-    }
-    let sel = np_be(inp, 4);
-    if np_abi_ok(PA_CHAN, inp, n) == 0 {
-        return np_rev_empty();
-    }
+    let r = NP_OK;
     inp = ch_canon(inp, n, sel);
     if sel == 0xdc48471e || sel == 0x675402e5 || sel == 0x97fb5104 || sel == 0x73b57f74 || sel == 0x41e2c664 {
         let na = 7;
@@ -1203,20 +1197,6 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return r;
     }
-    if sel == 0xd18da8b1 {
-        // getChannelState(bytes32)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        hd_copy(ch_id, np_arg(inp, 0), 32);
-        r = ch_load();
-        if r != NP_OK {
-            return r;
-        }
-        ch_state_out(np_o());
-        np_out_len = 96;
-        return NP_OK;
-    }
     if sel == 0xeef95313 {
         // getChannel(descriptor)
         if np_need(n, 7) == 0 {
@@ -1236,23 +1216,6 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 320;
         return NP_OK;
     }
-    if sel == 0x4d65338b && gas_tempo >= Fork.T7 {
-        // storageCredits(address)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        let k = ch_bw(28);
-        hd_map(k, np_arg_addr(inp, 0), 20, 1);
-        r = np_sload(ch_a, k, ch_bw(29));
-        if r != NP_OK {
-            return r;
-        }
-        r = ch_credits_fit(ch_bw(29));
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret32(ch_bw(29));
-    }
     if sel == 0x185eeeac {
         // computeChannelId(payer, payee, operator, token, salt, signer, nonceHash)
         if np_need(n, 7) == 0 {
@@ -1271,12 +1234,6 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         return np_ret32(ch_bw(31));
-    }
-    if sel == 0x956c8327 {
-        return np_ret64(900);                   // CLOSE_GRACE_PERIOD()
-    }
-    if sel == 0x94739e87 {
-        return np_ret32(ch_vth);                // VOUCHER_TYPEHASH()
     }
     if sel == 0xf3b349e8 {
         // getVoucherDigest(bytes32 channelId, uint96 cumulativeAmount)

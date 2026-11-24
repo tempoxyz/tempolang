@@ -32,6 +32,10 @@
 // host step where the op writes it) the amount kept for the emit step after
 // the op: TIP20Token::from_address (InvalidToken), the transfer to the
 // validator and FeesDistributed, in the reference's order.
+// Slice 4: getPoolId(userToken, validatorToken) and getPool (amm.rs
+// pool_id: keccak256 of the two padded addresses, unmetered; the abi's
+// witness pool_id, which fe_pid_host computes into pool_id_of), getPool the
+// pools view at it.
 ledger fee_manager_node;
 
 const M: u256 = 9970;
@@ -61,6 +65,8 @@ state out_addr: address;
 extern is_tip20: map[address] bool;
 extern is_usd: map[address] bool;
 extern is_coinbase: map[address] bool;
+// pool_id(user_token, validator_token), the abi's witness (tl has no hashing)
+extern pool_id_of: bytes32;
 // distribute_fees' first step (np_nomint), true
 extern dist_begin: map[address] bool;
 // before T3: setUserToken writes without reading first
@@ -99,6 +105,14 @@ op collected_fee(validator: address, token: address) {
 }
 
 op pool(pool_id: bytes32) {
+    out = pool_user[pool_id];
+    out_b = pool_validator[pool_id];
+}
+
+op get_pool_id(utoken: address, vtoken: address, pool_id: bytes32) {
+}
+
+op get_pool(utoken: address, vtoken: address, pool_id: bytes32) {
     out = pool_user[pool_id];
     out_b = pool_validator[pool_id];
 }
@@ -156,6 +170,7 @@ node ghost out_b;
 node ghost out_addr;
 node ghost step;
 node input dist_begin host fe_dist_begin metered;
+node input pool_id_of;
 node revert Unreachable = 0xdead0002;
 node input is_tip20 host fe_tip20_in metered;
 node input is_usd host fe_usd_in metered;
@@ -182,3 +197,5 @@ node abi set_validator_token = 0xb60d2ddb caller sender mut;
 node abi distribute_fees = 0xa6c07924 mut;
 node hook distribute_fees step host fe_dist_paid;
 node emit distribute_fees host fe_dist_send;
+node abi get_pool_id = 0x2ef61c21 witness pool_id = pool_id_of host fe_pid_host returns pool_id bytes32;
+node abi get_pool = 0x531aa03e witness pool_id = pool_id_of host fe_pid_host returns out out_b;

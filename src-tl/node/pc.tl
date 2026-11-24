@@ -708,7 +708,8 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_zv_abi(caller20, inp, n);
         }
         if hi == 0x4d505000 {
-            return np_chan(caller20, inp, n);
+            ch_init();                          // ch_a, the module's account
+            return tlg_tip20_channel_reserve_node_abi(caller20, inp, n);
         }
         if hi == 0xaaaaaaaa {
             return tlg_account_keychain_abi(caller20, inp, n);
@@ -720,7 +721,8 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return tlg_stablecoin_dex_node_abi(caller20, inp, n);
         }
         if hi == 0x20fc0000 {
-            return np_factory(caller20, inp, n);
+            tf_init();                          // tf_a, the module's account
+            return tlg_tip20_factory_node_abi(caller20, inp, n);
         }
         if hi == 0xcccccccc {
             return tlg_validator_config_abi(caller20, inp, n);

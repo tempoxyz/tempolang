@@ -423,10 +423,29 @@ off (fe_dist_begin), the op zeroes nonzero collected fees and writes the
 amount to its hook ghost (fe_dist_paid keeps it), and the emit step after
 it (fe_dist_send) checks the token's prefix (InvalidToken), transfers to the
 validator and logs FeesDistributed, in the reference's order. Its
-abi_group's else is pc_fee.tl np_fee_rest (getPoolId, getPool, mint, burn,
-rebalanceSwap). tests/node/pcvec/fee_views, fee_set and fee_dist pin them
+getPoolId and getPool take the pool id as the abi's witness, which
+fe_pid_host hashes from the two tokens. Its abi_group's else is pc_fee.tl
+np_fee_rest (mint, burn, rebalanceSwap). tests/node/pcvec/fee_views, fee_set and fee_dist pin them
 at T0 .. T15 against tl-evm-ref, dirty stored words, short and dirty
 calldata included.
+`src-tl/node/pc_lg_tip20_channel_reserve_node.tl`, gen0's module of
+examples/precompiles/tip20_channel_reserve_node.tl, runs the channel
+reserve's (0x4d505..) CLOSE_GRACE_PERIOD and VOUCHER_TYPEHASH,
+getChannelState (the packed state word's settled, deposit and
+close_requested_at fields, one SLOAD) and storageCredits (T7+, `checked 8`:
+Panic(0x11) above u64); pc.tl runs ch_init first (the module's account
+ch_a), and its abi_group's else is pc_chan.tl np_chan_rest, which
+canonicalizes the calldata before T11 as before. tests/node/pcvec/chan_views
+pins it at T0 .. T15 against tl-evm-ref.
+`src-tl/node/pc_lg_tip20_factory_node.tl`, gen0's module of
+examples/precompiles/tip20_factory_node.tl, runs the TIP-20 factory's
+isTIP20 (a keyed metered host input, np_403_migration_tip20: the prefix,
+then the account's code) and getTokenAddress (the abi's host tf_addr_host
+sets the token id from keccak256(sender || salt); below 1024
+AddressReserved; the address is 0x20c0 << 144 plus the id); pc.tl runs
+tf_init first (the module's account tf_a), and its abi_group's else is
+pc_sys.tl np_factory_rest (createToken). tests/node/pcvec/factory_views pins
+it at T0 .. T15 against tl-evm-ref.
 The node links nine (account_keychain, nonce, address_registry,
 storage_credits, tip20_core, tip403_registry, current_committee,
 zone_factory, zone_verifier). `src-tl/node/pc_lg_tip403_registry.tl`,
@@ -1531,7 +1550,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 45.6% of src-tl function lines.
+Ratchet: checked >= 45.8% of src-tl function lines.
 
 Raised to 43.7% when node/rpc_cache.tl dropped @legacy (with
 rpc_receipt_json and rpc_tx_to checked; 140,353 of 321,156 function
@@ -2588,7 +2607,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_receive_policy_guard.tl` | `tlg_receive_policy_guard_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_stablecoin_dex_node.tl` | `tlg_stablecoin_dex_node_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_tip20_channel_reserve_node.tl` | `tlg_tip20_channel_reserve_node_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_tip20_factory_node.tl` | `tlg_tip20_factory_node_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_validator_config.tl` | `tlg_validator_config_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_zone_factory.tl` | `tlg_zone_factory_ws` | the words of this program, allocated here on first use |

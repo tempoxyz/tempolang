@@ -1297,19 +1297,26 @@ fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
     return np_ret_addr(tok);
 }
 
-fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
+// getTokenAddress's host (the generated module's token_id input): the id
+// of compute_tip20_address(sender at a, salt at a + 32).
+fn tf_addr_host(a: u64) -> u64 {
     tf_init();
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        return np_nosel();
-    }
-    let sel = np_be(inp, 4);
-    if np_abi_ok(PA_FACTORY, inp, n) == 0 {
-        return np_rev_empty();
-    }
+    let s20 = tf_w(28);
+    w_to_be(s20, 0, a);
+    let salt = tf_w(29);
+    w_to_be(salt, 0, a + 32);
+    let t = tf_w(10);
+    tlg_tip20_factory_node_in_token_id = tf_addr(s20 + 12, salt, t);
+    return NP_OK;
+}
+
+// The factory's selectors the generated module (pc_lg_tip20_factory_node.tl,
+// examples/precompiles/tip20_factory_node.tl: isTIP20, getTokenAddress) does
+// not run: it has charged the input, checked the selector's ABI and found
+// sel none of its own.
+fn np_factory_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+    tf_init();
+    let r = NP_OK;
     if sel == 0x68130445 {
         return tf_create(caller20, inp, n);
     }
@@ -1353,30 +1360,6 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         return np_ret_addr(tok);
-    }
-    if sel == 0x35ec42c9 {
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        let a = np_arg_addr(inp, 0);
-        if np_is_tip20(a) == 0 {
-            return np_ret64(0);
-        }
-        r = np_acct_code(a);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(np_flag);
-    }
-    if sel == 0x9ed7cd64 {
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        let t = tf_w(10);
-        if tf_addr(np_arg_addr(inp, 0), np_arg(inp, 1), t) < 1024 {
-            return np_rev(TF_E_RESERVED);
-        }
-        return np_ret_addr(t);
     }
     // createToken(..., logoURI) before T5, or not in ITIP20Factory
     return np_unknown_sel(sel);

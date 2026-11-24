@@ -10,10 +10,10 @@
 //
 // Modelled (the constants and storage views are gen0's,
 // pc_lg_fee_manager_node.tl, as are setUserToken and setValidatorToken over
-// the hosts below, and distributeFees over its host steps): getPoolId,
-// getPool, mint, burn, rebalanceSwap. rebalanceSwap (after the validator-token
-// pull) and distributeFees turn TIP-1060 credit minting off for the rest of
-// the call (pc.tl np_nomint).
+// the hosts below, distributeFees over its host steps, and getPoolId and
+// getPool over fe_pid_host's witness): mint, burn, rebalanceSwap.
+// rebalanceSwap (after the validator-token pull) and distributeFees turn
+// TIP-1060 credit minting off for the rest of the call (pc.tl np_nomint).
 
 const FE_E_INVALID_TOKEN = 0xc1ab6dc1;
 const FE_E_INVALID_CURRENCY = 0xf5993428;
@@ -308,6 +308,19 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
 
 // distributeFees(validator, token): TIP-1060 credit minting off for the
 // rest of the call (a no-op before T7, which has no credits).
+// getPoolId's and getPool's witness: the pool id of the user and validator
+// tokens at a and a + 32 into the module's pool_id_of (fe_pool_id's scratch
+// is fe_b + 512, so the tokens sit in words 4 and 5, mint's).
+fn fe_pid_host(a: u64) -> u64 {
+    fe_init();
+    let b = fe_bw(4);
+    w_to_be(b, 0, a);
+    let c = fe_bw(5);
+    w_to_be(c, 0, a + 32);
+    fe_pool_id(b + 12, c + 12, bufaddr(tlg_fee_manager_node_in_pool_id_of));
+    return NP_OK;
+}
+
 // distributeFees is gen0's (pc_lg_fee_manager_node.tl distribute_fees); its
 // host steps: first, credit minting off for the rest of the call (pc.tl
 // np_nomint), true;
@@ -363,31 +376,6 @@ fn fe_dist_send(a: u64) -> u64 {
 // the input, checked the selector's ABI and found sel none of its own.
 fn np_fee_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     fe_init();
-    if sel == 0x2ef61c21 || sel == 0x531aa03e {
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        let a0 = np_arg_addr(inp, 0);
-        let a1 = np_arg_addr(inp, 1);
-        let pid = fe_bw(23);
-        fe_pool_id(a0, a1, pid);
-        if sel == 0x2ef61c21 {
-            return np_ret32(pid);
-        }
-        let k = fe_bw(21);
-        let v = fe_bw(20);
-        hd_map(k, pid, 32, 3);
-        let r = np_sload(hd_a_fm, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        let npo1 = np_o();
-        hd_zero(npo1, 64);
-        hd_copy(npo1 + 16, v + 16, 16);
-        hd_copy(npo1 + 48, v, 16);
-        np_out_len = 64;
-        return NP_OK;
-    }
     if sel == 0xf1aa8cb8 {
         // mint(userToken, validatorToken, amountValidatorToken, to)
         if np_need(n, 4) == 0 {
