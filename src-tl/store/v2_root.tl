@@ -164,6 +164,7 @@ var v2r_envpath: [u8; 32] = "/proc/self/environ";
 var v2r_envb: [u8; 131072];
 var v2r_key: [u8; 16] = "TL_V2_ROOTW=";
 var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
+var v2r_key3: [u8; 16] = "TL_V2_SEAL2=";
 
 @total fn v2r_halt(code: u64) -> u64 {
     exit(code);
@@ -289,7 +290,7 @@ var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
     return k;
 }
 
-// Key sel (0 TL_V2_ROOTW=, 1 TL_V2_AHEAD=) from the environment, in
+// Key sel (0 TL_V2_ROOTW=, 1 TL_V2_AHEAD=, 2 TL_V2_SEAL2=) from the environment, in
 // [lo, hi], else def.
 fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     let n = v2r_env_read();
@@ -307,6 +308,8 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
                 let kc = v2r_key[k];
                 if sel == 1 {
                     kc = v2r_key2[k];
+                } else if sel == 2 {
+                    kc = v2r_key3[k];
                 }
                 if q >= n || q >= V2R_ENVB || v2r_envb[q] != kc {
                     ok = 0;
@@ -372,6 +375,12 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
         v2r_ahen = 1 + v2r_envv(1, 1, 0, 1);
     }
     v2r_ready = 1;
+    if v2r_ahen == 2 && v2r_ahx == 0 {
+        // TL_V2_SEAL2=1: root-ahead in a planner process (v2r_ahx)
+        if v2r_envv(2, 0, 0, 1) == 1 {
+            v2r_x_config();
+        }
+    }
     return 0;
 }
 
@@ -1586,6 +1595,10 @@ fn v2r_start() -> u64 {
     if v2r_live > 1 {
         return 0;
     }
+    if v2r_xborrow == 1 {
+        // a planner starts none: the node's are gone, it builds here
+        return 1;
+    }
     v2r_smap();
     if v2r_ahen == 2 {
         v2r_ah_map();
@@ -1632,6 +1645,11 @@ fn v2r_start() -> u64 {
 // started them; a forked copy just forgets them).
 fn v2r_stop() -> u64 {
     if v2r_inw == 1 {
+        return 0;
+    }
+    if v2r_xborrow == 1 {
+        // the node's workers: a planner only forgets them
+        v2r_live = 0;
         return 0;
     }
     if v2r_live > 1 && v2r_getpid() == v2r_owner {
@@ -1753,6 +1771,10 @@ fn v2r_round() -> u64 {
 // now when they are not running), else private.
 fn v2r_begin() -> u64 {
     v2r_setup();
+    if v2r_ahx == 1 {
+        // the workers are idle once the planner synced
+        v2r_x_sync();
+    }
     v2r_nj = 0;
     v2r_nl = 0;
     v2r_nr = 0;
@@ -1872,6 +1894,49 @@ var v2r_ahhits: u64;
 var v2r_ahmiss: u64;
 var v2r_ahns: u64;
 
+// --- root-ahead in a planner process (docs/DISK_NODE.md 9.7) ----------------------
+// With a planner (TL_V2_SEAL2=1) the node plans
+// no root-ahead itself: v2r_ah_note, v2r_ah_go and v2r_ah_clear put their
+// notes, passes (with the node's epoch and published view) and drops on a
+// shared ring, and the planner, forked from the node, takes them in order
+// and plans and hands the jobs to the node's root workers (borrowed: their
+// sockets are the node's, used by one process at a time) while the block
+// goes on executing. Before any root round the node syncs (v2r_x_sync): the
+// planner takes every entry put so far, collects its outstanding rounds
+// and publishes the epoch its plans read, and the root reuses them only
+// when that is the node's epoch, as for a plan of its own. The bucket map,
+// its entries and the staged leaves a hit compares are shared then
+// (v2r_ah_setup), so the root reads the planner's. A planner that is gone,
+// or does not answer a sync, plans nothing more: the roots build every
+// bucket, as with TL_V2_AHEAD=0.
+const V2R_XCAP = 131072;          // ring entries
+const V2R_XE = 128;               // entry: kind @0 | key @8 | addr 20 @16 | slot 32 @48 | val 32 @80
+const V2R_XRB = 16777216;         // V2R_XCAP * V2R_XE
+const V2R_XCB = 4096;             // control: put @0 | taken @8 | sync asked @16 | done @24 | epoch @32..56 | epok @64 | planner pid @72 | lost @80 | view seq @88
+const V2R_XWAIT = 2000000000;     // ns a sync waits for the planner
+var v2r_ahx: u64;                 // 0 off, 1 the node (entries to the ring), 2 the planner
+var v2r_xr: u64;
+var v2r_xc: u64;
+var v2r_xborrow: u64;             // the planner: the workers are the node's
+var v2r_xslot: u64;               // the planner's reader slot (v2e_reserve's id + 1)
+var v2r_xep: [u64; 4];            // the planner: the node's epoch at the last pass taken
+var v2r_xview: u64;               // the planner: 1 while its view is the node's of that pass
+var v2r_xsyncs: u64;
+var v2r_xlost: u64;
+var v2r_xskip: u64;               // passes the planner did not plan (its view was not the node's)
+var v2r_xvseq: u64;               // the planner: the published view its own is
+var v2r_xgen: u64;                // the planner: the generation it was forked at
+var v2r_xs: u64;                  // the node: a pass's notes, staged here (private) until the pass
+@range(65537) var v2r_xsn: u64;
+var v2r_xpid: u64;                // the node: its planner (0: none)
+var v2r_xslotn: u64;              // the node: its planner's reader slot
+var v2r_xfgen: u64;               // the node: what its planner was forked over
+var v2r_xftm: u64;
+var v2r_xffk: u64;
+var v2r_xforks: u64;              // planners forked
+const V2R_XSCAP = 65536;
+const V2R_XSB = 8388608;          // V2R_XSCAP * V2R_XE
+
 // Tests: root-ahead on (in-line when no worker runs) or off.
 @total fn v2r_ah_config(on: u64) -> u64 {
     if on == 1 {
@@ -1892,9 +1957,15 @@ var v2r_ahns: u64;
     v2r_anm = mpt_block(V2R_NMB, 1);
     v2r_ids = mpt_block(V2R_IDB, 1);
     v2r_ids2 = mpt_block(V2R_IDB, 1);
-    v2r_bm = mpt_block(V2R_BMB, 1);
-    v2r_be = mpt_block(V2R_BEB, 1);
-    v2r_as = mpt_block(V2R_ASB, 1);
+    if v2r_ahx != 0 {
+        v2r_bm = v2r_shm(V2R_BMB);
+        v2r_be = v2r_shm(V2R_BEB);
+        v2r_as = v2r_shm(V2R_ASB);
+    } else {
+        v2r_bm = mpt_block(V2R_BMB, 1);
+        v2r_be = mpt_block(V2R_BEB, 1);
+        v2r_as = mpt_block(V2R_ASB, 1);
+    }
     v2r_ahready = 1;
     return 0;
 }
@@ -2036,6 +2107,9 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
     if key == 0 || v2r_ah_ok() == 0 {
         return 0;
     }
+    if v2r_ahx == 1 {
+        return v2r_x_note(key, addr, slot, val);
+    }
     v2r_ah_setup();
     let h = v2_mix(key, 3) % V2R_NMAP;
     let it = 0;
@@ -2084,6 +2158,9 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
 
 // Every note dropped (the node's lists were emptied or cut back).
 fn v2r_ah_clear() -> u64 {
+    if v2r_ahx == 1 {
+        return v2r_x_mark(3);
+    }
     if v2r_ahready == 0 {
         return 0;
     }
@@ -2217,6 +2294,12 @@ fn v2r_ah_order() -> u64 {
 // --- the epoch and the bucket map ---
 
 fn v2r_ah_epoch_same() -> u64 {
+    if v2r_ahx == 2 {
+        if v2r_ahepok == 1 && v2r_ahep[0] == v2r_xep[0] && v2r_ahep[1] == v2r_xep[1] && v2r_ahep[2] == v2r_xep[2] && v2r_ahep[3] == v2r_xep[3] {
+            return 1;
+        }
+        return 0;
+    }
     if v2r_ahepok == 1 && v2r_ahep[0] == v2_gen && v2r_ahep[1] == v2l_count() && v2r_ahep[2] == v2l_bytes() && v2r_ahep[3] == v2l_on() {
         return 1;
     }
@@ -2224,6 +2307,14 @@ fn v2r_ah_epoch_same() -> u64 {
 }
 
 fn v2r_ah_epoch_set() -> u64 {
+    if v2r_ahx == 2 {
+        v2r_ahep[0] = v2r_xep[0];
+        v2r_ahep[1] = v2r_xep[1];
+        v2r_ahep[2] = v2r_xep[2];
+        v2r_ahep[3] = v2r_xep[3];
+        v2r_ahepok = 1;
+        return 0;
+    }
     v2r_ahep[0] = v2_gen;
     v2r_ahep[1] = v2l_count();
     v2r_ahep[2] = v2l_bytes();
@@ -2585,6 +2676,9 @@ fn v2r_ah_go() -> u64 {
     if v2r_ah_ok() == 0 {
         return 0;
     }
+    if v2r_ahx == 1 {
+        return v2r_x_mark(2);
+    }
     let t0 = v2r_ns();
     v2r_ah_setup();
     if v2r_workers() > 1 && v2r_fresh == 0 && v2r_live <= 1 && (v2r_ahj == 0 || v2r_getpid() == v2r_ahpid) {
@@ -2632,11 +2726,251 @@ fn v2r_ah_final() -> u64 {
     if v2r_getpid() != v2r_ahpid {
         return 0;
     }
+    if v2r_ahx == 1 && v2r_x_sync() != 0 {
+        return 0;
+    }
     v2r_ah_wait();
     if v2r_ah_epoch_same() == 1 {
         v2r_ahuse = 1;
     }
     return 0;
+}
+
+// --- the planner ring (above v2r_ahx) ---
+
+@span(return, V2R_XE) fn v2r_xp(i: u64) -> u64 {
+    if v2r_xr == 0 {
+        exit(V2R_HALT);
+    }
+    return mpt_sl(v2r_xr, V2R_XRB, (i % V2R_XCAP) * V2R_XE, V2R_XE);
+}
+
+@span(return, V2R_XE) fn v2r_xsp(i: u64) -> u64 {
+    if v2r_xs == 0 || i >= V2R_XSCAP {
+        exit(V2R_HALT);
+    }
+    return mpt_sl(v2r_xs, V2R_XSB, i * V2R_XE, V2R_XE);
+}
+
+fn v2r_xg(off: u64) -> u64 {
+    if v2r_xc == 0 || off > V2R_XCB - 8 {
+        exit(V2R_HALT);
+    }
+    return pf_r64(v2r_xc, V2R_XCB, off);
+}
+
+fn v2r_xw(off: u64, v: u64) -> u64 {
+    if v2r_xc == 0 || off > V2R_XCB - 8 {
+        exit(V2R_HALT);
+    }
+    return pf_w64(v2r_xc, V2R_XCB, off, v);
+}
+
+// The node, at open (before anything forks or notes): root-ahead goes to a
+// planner. 0, or 1 when it is too late (the ahead maps are private).
+fn v2r_x_config() -> u64 {
+    if v2r_ahx != 0 {
+        return 0;
+    }
+    if v2r_ahready == 1 {
+        return 1;
+    }
+    v2r_ahx = 1;
+    v2r_xr = v2r_shm(V2R_XRB);
+    v2r_xc = v2r_shm(V2R_XCB);
+    v2r_xs = mpt_block(V2R_XSB, 1);
+    return 0;
+}
+
+@total fn v2r_x_on() -> u64 {
+    if v2r_ahx == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// The node, before forking a planner: the ahead maps set up (shared), the
+// bucket map and the ring empty.
+fn v2r_x_reset() -> u64 {
+    if v2r_ahx != 1 {
+        return 0;
+    }
+    v2r_ah_setup();
+    let i = 0;
+    while i < V2R_BMAP fuel V2R_BMAP {
+        v2r_bmw(i, 0);
+        i = i + 1;
+    }
+    let k = 0;
+    while k < 16 fuel 16 {
+        v2r_xw(8 * k, 0);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The node: planner pid took the ring (0: none).
+fn v2r_x_started(pid: u64) -> u64 {
+    if v2r_ahx == 1 {
+        v2r_xw(72, pid);
+    }
+    return 0;
+}
+
+// The node: 1 when the planner was lost (it plans nothing more).
+fn v2r_x_lost() -> u64 {
+    if v2r_ahx == 1 && v2r_xg(80) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn v2r_x_lose() -> u64 {
+    v2r_xw(80, 1);
+    v2r_xlost = wadd(v2r_xlost, 1);
+    v2r_ahepok = 0;
+    return 0;
+}
+
+// The node: the ring's next entry's index + 1, once there is room, or 0
+// when the planner is lost or none runs.
+fn v2r_x_slot() -> u64 {
+    if v2r_xg(80) != 0 || v2r_xg(72) == 0 {
+        return 0;
+    }
+    let put = v2r_xg(0);
+    let t0 = v2r_ns();
+    let it = 0;
+    while wsub(put, v2r_xg(8)) >= V2R_XCAP && it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
+        if it % 4096 == 0 {
+            if v2l_alive(v2r_xg(72)) == 0 || wsub(v2r_ns(), t0) > V2R_XWAIT {
+                v2r_x_lose();
+                return 0;
+            }
+        }
+    }
+    if wsub(put, v2r_xg(8)) >= V2R_XCAP {
+        v2r_x_lose();
+        return 0;
+    }
+    return wadd(put, 1);
+}
+
+// The node: the entry v2r_x_slot gave put.
+fn v2r_x_push() -> u64 {
+    v2r_xw(0, wadd(v2r_xg(0), 1));
+    return 0;
+}
+
+// The node: one entry on the ring, kind 1 a note (slot at value val of
+// addr under key), 2 a pass (with the node's epoch and published view), 3
+// every note dropped.
+@span(addr, 20, slot, 32, val, 32) fn v2r_x_note(key: u64, addr: u64, slot: u64, val: u64) -> u64 {
+    if v2r_xs == 0 || v2r_xsn >= V2R_XSCAP {
+        return 0;
+    }
+    let e = v2r_xsp(v2r_xsn);
+    v2r_xsn = v2r_xsn + 1;
+    pf_w64(e, V2R_XE, 0, 1);
+    pf_w64(e, V2R_XE, 8, key);
+    rlp_copy_from(e, V2R_XE, 16, addr, 20, 0, 20);
+    v2_cp32(mpt_sl(e, V2R_XE, 48, 32), slot);
+    v2_cp32(mpt_sl(e, V2R_XE, 80, 32), val);
+    return 0;
+}
+
+fn v2r_x_mark(kind: u64) -> u64 {
+    if v2r_getpid() != v2r_ahpid {
+        // a forked copy of the node (a speculative build) has no planner
+        v2r_xsn = 0;
+        return 0;
+    }
+    if kind == 3 {
+        v2r_xsn = 0;
+    } else {
+        let i = 0;
+        while i < v2r_xsn && i < V2R_XSCAP fuel V2R_XSCAP {
+            let q = v2r_x_slot();
+            if q == 0 {
+                break;
+            }
+            rlp_copy_from(v2r_xp(q - 1), V2R_XE, 0, v2r_xsp(i), V2R_XE, 0, V2R_XE);
+            v2r_x_push();
+            i = i + 1;
+        }
+        v2r_xsn = 0;
+    }
+    let p = v2r_x_slot();
+    if p == 0 {
+        return 0;
+    }
+    let e = v2r_xp(p - 1);
+    pf_w64(e, V2R_XE, 0, kind);
+    pf_w64(e, V2R_XE, 8, 0);
+    if kind == 2 {
+        pf_w64(e, V2R_XE, 16, v2_gen);
+        pf_w64(e, V2R_XE, 24, v2l_count());
+        pf_w64(e, V2R_XE, 32, v2l_bytes());
+        pf_w64(e, V2R_XE, 40, v2l_on());
+        pf_w64(e, V2R_XE, 48, v2l_view_seq());
+    }
+    return v2r_x_push();
+}
+
+// The node, before a root round: the planner took every entry put so far
+// and collected its rounds, and the epoch its plans read is copied for
+// v2r_ah_epoch_same. 0, or 1 when the planner is lost (nothing ahead
+// holds).
+fn v2r_x_sync() -> u64 {
+    if v2r_ahx != 1 || v2r_getpid() != v2r_ahpid {
+        return 0;
+    }
+    v2r_ahepok = 0;
+    let pid = v2r_xg(72);
+    if v2r_xg(80) != 0 || pid == 0 {
+        return 1;
+    }
+    let tok = wadd(v2r_xg(0), 1);
+    if v2r_xg(24) != tok {
+        v2r_xw(16, tok);
+        let t0 = v2r_ns();
+        let it = 0;
+        while v2r_xg(24) != tok && it < 100000000 fuel 100000000 {
+            it = it + 1;
+            if it % 4096 == 0 {
+                if v2l_alive(pid) == 0 || wsub(v2r_ns(), t0) > V2R_XWAIT {
+                    v2r_x_lose();
+                    return 1;
+                }
+            }
+        }
+        if v2r_xg(24) != tok {
+            v2r_x_lose();
+            return 1;
+        }
+    }
+    v2r_ahep[0] = v2r_xg(32);
+    v2r_ahep[1] = v2r_xg(40);
+    v2r_ahep[2] = v2r_xg(48);
+    v2r_ahep[3] = v2r_xg(56);
+    v2r_ahepok = v2r_xg(64);
+    v2r_xsyncs = wadd(v2r_xsyncs, 1);
+    return 0;
+}
+
+// Counters: syncs, planners lost, passes not planned, planners forked.
+@total fn v2r_x_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2r_xsyncs;
+    }
+    if i == 1 {
+        return v2r_xlost;
+    }
+    if i == 3 {
+        return v2r_xforks;
+    }
+    return v2r_xskip;
 }
 
 // The ahead job whose summary trie t's bucket b may reuse, its staged

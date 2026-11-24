@@ -444,7 +444,9 @@ fn v2_finalize(block: u64) -> u64 {
     if ap == 0 {
         return 2;
     }
-    return v2m_after();
+    let rc = v2m_after();
+    v2r_x_tick();
+    return rc;
 }
 
 // --- open, recovery, close ------------------------------------------------------
@@ -1093,7 +1095,9 @@ fn v2_finalize_kept(block: u64) -> u64 {
     if ap == 0 {
         return 2;
     }
-    return v2m_after();
+    let rc = v2m_after();
+    v2r_x_tick();
+    return rc;
 }
 
 // Kept-root counters: 0 kept, 1 finalized kept, 2 popped.
