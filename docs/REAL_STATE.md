@@ -1612,7 +1612,7 @@ https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
   (6,401 dump blocks), 1,683,721,732 slots with the genesis.
 - Rust tempo: the release `tempo-reth` 1.19.0. disk2: bundle
   0.1.0-tempolang+f37241d5e74f, main 709e99f9 plus the import index fix
-  (49d144e2 on main: the same change).
+  (60975970 on main: the same change).
 
 ```
 # on the box, as root, from a tempolang checkout (scripts/storage/stage100.sh)
@@ -1647,7 +1647,7 @@ DATA_DEVS="/dev/nvme2n1 /dev/nvme3n1" BIN_FROM=<tempo-reth, tempo-xtask, txgen-t
 - **The first disk2 import halted at 100 GiB** (exit 107, `V2I_HALT + 12`,
   after 165 s, at main 709e99f9): store/v2_import.tl's page index room,
   V2I_IXCAP, held 33.5M entries and bloat100gf needs ~52.7M (one per 32
-  records plus one per owner run). 49d144e2 raises it to 2^27; the buffer
+  records plus one per owner run). 60975970 raises it to 2^27; the buffer
   is MAP_NORESERVE, so only the written entries take memory.
 - **disk2's import ends in one serial process.** For its last minutes one
   process ran at 100% CPU while the eight workers waited, reading ~167
