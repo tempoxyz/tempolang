@@ -122,9 +122,14 @@ const PF_FS_PRE = 2;
     return 0;
 }
 
+// p[i..i + 4) as a little-endian u32: one word load when 8 bytes from i
+// are inside the span (x86-64 is little-endian), else the bytes.
 @total @span(p, n) fn pf_r32(p: u64, n: u64, i: u64) -> u64 {
     if i >= n || n - i < 4 {
         return pf_halt(PF_HALT);
+    }
+    if n - i >= 8 {
+        return load64(p + i) & 0xFFFFFFFF;
     }
     return load8(p + i) | (load8(p + i + 1) << 8) | (load8(p + i + 2) << 16) | (load8(p + i + 3) << 24);
 }
@@ -142,20 +147,22 @@ const PF_FS_PRE = 2;
 
 // v as 8 little-endian bytes at p[i..i + 8).
 @total @span(p, n) fn pf_w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
-    pf_w32(p, n, i, v & 0xFFFFFFFF);
     if i > n || n - i < 8 {
+        if i < n && n - i >= 4 {
+            pf_w32(p, n, i, v & 0xFFFFFFFF);
+        }
         return pf_halt(PF_HALT);
     }
-    pf_w32(p, n, i + 4, v >> 32);
+    store64(p + i, v);
     return 0;
 }
 
+// p[i..i + 8) as a little-endian u64: one word load.
 @total @span(p, n) fn pf_r64(p: u64, n: u64, i: u64) -> u64 {
-    let lo = pf_r32(p, n, i);
     if i > n || n - i < 8 {
         return pf_halt(PF_HALT);
     }
-    return lo | (pf_r32(p, n, i + 4) << 32);
+    return load64(p + i);
 }
 
 // n zero bytes at p[0..n): words, then the tail bytes.
@@ -199,6 +206,16 @@ const PF_FS_PRE = 2;
 // 0 if a < b, 1 if equal, 2 if a > b (32-byte keys, big-endian order).
 @total @span(a, 32, b, 32) fn pf_cmp(a: u64, b: u64) -> u64 {
     let i = 0;
+    // the equal leading words by word loads, then the first unequal word's
+    // bytes
+    let w = 0;
+    while w < 4 fuel 4 {
+        if load64(a + 8 * w) != load64(b + 8 * w) {
+            break;
+        }
+        w = w + 1;
+    }
+    i = 8 * w;
     while i < 32 fuel 32 {
         let x = load8(a + i);
         let y = load8(b + i);

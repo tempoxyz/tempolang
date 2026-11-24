@@ -1838,3 +1838,49 @@ v2c-diag-m5a).
 Next: TL_SPLITVAL=1 with t measured together; shared-memory delta layers
 (DISK_NODE.md 9.5) for the deferred sealer; the WAL's fdatasync on the
 syncer.
+
+## Disk2 page reads by word loads, mpt.tl ahead of the store: +27% (2026-11-24)
+
+A bloat10gf load profile of main 70ab9389's disk2 validator thread (one
+run, 4,396 cold / 4,388 warm tx/s, `TL_PERFMAP=1` for the generated
+code) had 21% of the thread in four span accessors: `pf_r32` 9.6% self,
+`mpt_sl` 6.5%, `pf_r64` 3.2% and `pf_cmp` 1.9%. They are called from
+every hot store path (the kept layers' `sd2k_find`, the delta union,
+root-ahead's `v2r_ah_plan`, the index). `pf_r32` assembled 4 bytes and
+`pf_r64` called it twice; `mpt_sl` (a bounds check and an add) was never
+inlined because store/mpt.tl linked after the state files, and tl0c
+inlines a function only into callers after it (533 call sites).
+
+- store/pages.tl: `pf_r64` is one `load64`, `pf_w64` one `store64`,
+  `pf_r32` one masked `load64` when 8 bytes from i are inside the span,
+  `pf_cmp` skips equal leading words with word loads. Same results and the
+  same halts (checked: tl0 check0, 0 violations on pf_test's files).
+- src-tl/node/sources.sh: in `STATE_FILES=disk2` builds store/mpt.tl links
+  ahead of the state files, so `mpt_sl` and `mpt_slw` inline everywhere in
+  the store (0 calls left). Other builds keep their order: the
+  `STATE_FILES=full` validator and follower are sha256-identical.
+
+Method as above: dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, txgen `tip20` at 50,000 tx/s offered, 90 s cold then warm,
+every run under `flock ~/rsb/heavy.lock`, three rounds rotated (A, B,
+Rust / B, Rust, A / Rust, A, B). A is main 70ab9389
+(0.1.0-tempolang+70ab93894727), B the same plus the change.
+
+| Arm | cold tx/s | warm tx/s | cold block p99 |
+|---|---|---|---|
+| Rust tempo | 34,000 [33,338-34,243] | 33,536 [32,958-33,671] | 994 ms |
+| disk2 A (main 70ab9389) | 4,356 [4,336-4,410] | 4,414 [3,872-4,487] | 455 ms |
+| **disk2 B (+ word loads, mpt.tl ahead)** | **5,551 [5,403-5,608]** | **5,627 [5,426-5,647]** | 428 ms |
+
+- B +27.4% cold and +27.5% warm at the medians, with no overlap in either
+  phase. Rust tempo is still 6.1x faster cold.
+- Load averages (1 min) at the start: A 7.64, 12.85, 11.03; B 8.47,
+  8.60, 4.08; Rust 3.74, 12.69, 5.70.
+- The rest of the thread at 70ab9389: root-ahead (`sd2_ahead`) 24%,
+  admission 15% plus 9% secp256k1 recovery, the slot misses' store reads
+  8.5%, `sd2_keep` 10%, `state_root` 8.8%, keccak 6.9%.
+
+```
+~/rsb/v2core/plan7.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/run-{A,B}.sh load {reth,tempolang@disk2} p7-r<n>-<arm>
+~/rsb/v2core/diag11.sh m0b TL_PERFMAP=1   # the profile: perf -g on 30 s of the cold phase
+```

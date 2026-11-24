@@ -163,6 +163,19 @@ if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$STATE_FILES $SD/sf_exec.tl"
 fi
 ST=${STATE_FILES:-$S/node/witness.tl $S/node/state_store.tl}
+# STATE_FILES=disk2: store/mpt.tl (from EXEC or TRIE) links ahead of the
+# state files, so its span accessors mpt_sl and mpt_slw, which the store's
+# hot paths (pages.tl, v2*.tl, state.tl) call, inline there (tl0c inlines
+# a function only into callers after it). Other builds keep their order.
+if [ "$SF_DISK" = 2 ]; then
+  MPT=""
+  for f in $EXEC $TRIE; do case "$f" in */store/mpt.tl) MPT=$f;; esac; done
+  if [ -n "$MPT" ]; then
+    EXEC=$(echo " $EXEC " | sed "s| $MPT | |; s|^ *||; s| *$||")
+    TRIE=$(echo " $TRIE " | sed "s| $MPT | |; s|^ *||; s| *$||")
+    ST="$MPT $ST"
+  fi
+fi
 # handler.tl and pc*.tl run on tl-exec, so a stub-exec build leaves them out.
 if [ -z "${HANDLER_FILES+x}" ] && [ -f "$S/node/handler.tl" ] && [ -f "$X/node_adapter.tl" ]; then HANDLER_FILES="$S/node/handler.tl $S/node/handler_key.tl $S/node/handler_fee.tl $S/node/handler_par.tl $S/node/handler_par_tail.tl"; fi
 # The T15 boundary DKG check (node/dkg.tl) needs ed25519 and the BLS12-381
