@@ -2011,11 +2011,15 @@ fn px_wbegin(on: u64) -> u64 {
         px_wput(px_wha(a20, 5));
         return 0;
     }
-    px_wput(px_wha(a20, 1));
+    let h1 = px_wha(a20, 1);
+    px_wput(h1);
     if what == 1 {
         px_wput(px_wha(a20, 2));
         px_wput(px_wha(a20, 4));
         px_wput(px_wha(a20, 5));
+    } else {
+        px_hm_aa = a20;
+        px_hm_h1 = h1;
     }
     return 0;
 }
@@ -2024,10 +2028,28 @@ fn px_wbegin(on: u64) -> u64 {
     if px_wson == 0 {
         return 0;
     }
-    px_wput(px_whk(a20, k32, 3));
-    px_wput(px_wha(a20, 4));
+    let hk = px_whk(a20, k32, 3);
+    let h4 = px_wha(a20, 4);
+    px_wput(hk);
+    px_wput(h4);
+    px_hm_a = a20;
+    px_hm_k = k32;
+    px_hm_hk = hk;
+    px_hm_h4 = h4;
     return 0;
 }
+
+// The key hashes of the write px_wnotek (px_wnote) noted last, by its
+// address and slot pointers: the window owners' note of the same write
+// (node/handler_par_tail.tl exec_par_onote, px_onote_a, as the node write
+// goes through) takes them instead of hashing the key again. One use: the
+// owners' note clears them (0: none; a hash is never 0).
+var px_hm_a: u64;
+var px_hm_k: u64;
+var px_hm_hk: u64;
+var px_hm_h4: u64;
+var px_hm_aa: u64;
+var px_hm_h1: u64;
 
 // 1 when a record's read must be checked: kind PX_R_ACCT, PX_R_EXISTS,
 // PX_R_HASST, PX_R_CC of the account; px_wreadk: PX_R_SLOT of slot k32.

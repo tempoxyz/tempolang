@@ -1630,6 +1630,8 @@ fn exec_par_oclear(on: u64) -> u64 {
     }
     px_ocur = 0;
     px_ow = 0;
+    px_hm_hk = 0;                // no block note's hashes kept across windows
+    px_hm_h1 = 0;
     return 0;
 }
 
@@ -1707,6 +1709,13 @@ fn px_oother(h: u64, w1: u64) -> u64 {
 // destruction, 2 its config commitment.
 // (A slot's: an account's goes to px_onote_a; what unused here.)
 @span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn exec_par_onote(a20: u64, k32: u64, what: u64) -> u64 {
+    let hk = 0;                  // the block note's hashes of this write (exec/tempo.tl px_hm_*)
+    let h4 = 0;
+    if px_hm_hk != 0 && a20 == px_hm_a && k32 == px_hm_k {
+        hk = px_hm_hk;
+        h4 = px_hm_h4;
+    }
+    px_hm_hk = 0;
     if px_oon == 0 {
         return 0;
     }
@@ -1714,7 +1723,10 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     if o == 0 {
         o = PX_OFOR;
     }
-    px_oput(px_whk(a20, k32, 3), o);
+    if hk == 0 {
+        hk = px_whk(a20, k32, 3);
+    }
+    px_oput(hk, o);
     // the account's storage key: once per run of one writer's slot writes
     // to one account (a token's balances, a record after a record)
     let a0 = load64(a20);
@@ -1723,7 +1735,10 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     if px_omv == 1 && a0 == px_om0 && a1 == px_om1 && a2 == px_om2 && o == px_omo {
         return 0;
     }
-    px_oput(px_wha(a20, 4), o);
+    if h4 == 0 {
+        h4 = px_wha(a20, 4);
+    }
+    px_oput(h4, o);
     px_om0 = a0;
     px_om1 = a1;
     px_om2 = a2;
@@ -1734,6 +1749,11 @@ fn px_oother(h: u64, w1: u64) -> u64 {
 
 // exec_par_onote of an account (k32 0).
 @span(a20, 20) @pre(a20 < TP_ADDR_MAX) fn px_onote_a(a20: u64, what: u64) -> u64 {
+    let h1 = 0;                  // px_wnote's hash of this account write (exec/tempo.tl px_hm_h1)
+    if px_hm_h1 != 0 && a20 == px_hm_aa {
+        h1 = px_hm_h1;
+    }
+    px_hm_h1 = 0;
     if px_oon == 0 {
         return 0;
     }
@@ -1745,7 +1765,10 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         px_oput(px_wha(a20, 5), o);
         return 0;
     }
-    px_oput(px_wha(a20, 1), o);
+    if h1 == 0 {
+        h1 = px_wha(a20, 1);
+    }
+    px_oput(h1, o);
     if what == 1 {
         px_odn = 1;
         px_omv = 0;
