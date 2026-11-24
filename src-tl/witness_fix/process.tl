@@ -159,7 +159,26 @@ fn wf_cmd(path: u64) -> u64 {
 
 // The parser/schema validator executes TL only, never tools, but still gets
 // a deadline. WNOWAIT prevents PID reuse before this exact child is reaped.
-fn wf_schema_wait(pid: u64) -> u64 {
+// A schema child: a batch's JSON is parsed and checked in a fork, so the
+// parent's memory stays untouched until the batch validates. Once forked it
+// is a linear WfParsing token (docs/TYPESTATE.md) that only wf_schema_wait
+// ends (reaped once it exits, or killed and reaped past its 10 s deadline),
+// on every path and before any exit ("outlives;": a child left running
+// keeps parsing and its pipes open, the class of #665).
+session WfParse {
+    -> WfParsing by wf_parse_fork;
+    WfParsing -> by wf_schema_wait;
+    outlives;
+}
+// fork(2): the child's pid in the parent, 0 in the child; a failed fork
+// exits 4.
+fn wf_parse_fork() -> WfParsing {
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) { wf_die(4); }
+    return pid;
+}
+fn wf_schema_wait(c: WfParsing) -> u64 {
+    let pid = c + 0;       // the pid, as a plain number (c ends at return)
     let deadline = wf_now() + 10000; let it = 0;
     while it < 1000000 fuel 1000000 {
         ex_zero_s(bufaddr(wf_wait) + 16, 8);

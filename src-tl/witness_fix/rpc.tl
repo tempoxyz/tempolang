@@ -183,8 +183,7 @@ fn wf_post(request: u64, n: u64, lo: u64, hi: u64) -> u64 {
         if wf_status == 0 {
             // Parse/schema errors in the validator child are retryable too.
             // Parent memory remains untouched until a whole batch validates.
-            let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-            if slt(pid, 0) { wf_die(4); }
+            let pid = wf_parse_fork();
             if pid == 0 { wf_schema(lo, hi); rt_fatal(0); }
             if wf_schema_wait(pid) == 0 { wf_schema(lo, hi); return 0; }
         }

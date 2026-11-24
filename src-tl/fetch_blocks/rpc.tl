@@ -50,8 +50,7 @@ fn fb_post() -> u64 {
     while tries < 60 fuel 60 {
         if fb_curl(120) == 0 {
             // Bad JSON and null/per-call results are retryable, like jq -e.
-            let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-            if slt(pid, 0) { return wf_die(4); }
+            let pid = wf_parse_fork();
             if pid == 0 { fb_parse(1); rt_fatal(0); }
             if wf_schema_wait(pid) == 0 { fb_parse(1); fb_root = fb_parse_root; return 0; }
         }
