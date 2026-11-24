@@ -160,6 +160,18 @@ txgen's load the hot set (1,000 senders, 4 tokens, the nonce ring: ~6k slots
 and ~1k accounts) is resident after the first block, which is why Rust reads
 0.47 KB per tx.
 
+As built (2026-11-24): the cache is state.tl's tables, with no eviction,
+in the validator and again in the TL_SPLITVAL mempool process. Their slot
+hash table is sized by tl-datadir's L line, capped at `TL_V2_SLOTS`
+(67,108,864 slots: a 1 GiB table per process), not by the store, which made
+it 32 GiB per process at 100 GiB (REAL_STATE.md, "disk2 memory"). Until
+eviction lands, the cap is also the records a run may load before the
+node halts (exit 95). The memory budget at 100 GiB, measured: the two
+tables 2.1 GB, delta layers 1.3 GB (budget 2 GiB), the page index's chunk
+images 1.0 GB and the bucket summaries 0.74 GB over their copies (the only
+parts that grow with the state), records 0.64 GB, the RPC block store 0.59
+GB, a load cgroup peak of 16.2 GB under the 24 GiB cap.
+
 ### 3.2 Prewarm
 
 While block N executes, P prewarm processes (default 4) execute the selected
@@ -649,10 +661,11 @@ next:
    100 GiB runs on a box with scripts/storage/stage100.sh: on 2026-11-24
    disk2 imported bloat100gf in 1,235 s into a 64.1 GB datadir (38.1
    B/slot), while Rust's import had not finished after 3,131 s and 449 GB
-   (REAL_STATE.md, "100 GiB"). Its load is OOM-killed at MEM_CAP=24G
-   (uncapped: 2,646 cold and 2,692 warm tx/s, a 47.3 GB cgroup peak), so
-   the node's resident state must stop growing with the dataset first.
-   Without memory pressure the validator thread shows no read waits, so
+   (REAL_STATE.md, "100 GiB"). Its load was OOM-killed at MEM_CAP=24G
+   until the record cache's table stopped growing with the store
+   (173c2d18); it now does 4,596 cold and 4,580 warm tx/s at 24G with a
+   16.2 GB peak (REAL_STATE.md, "disk2 memory"). The validator thread shows
+   no read waits, so
    store/uring.tl's batch reads stay unwired. Rust's 100 GiB import does not
    finish inside a box's 2 h, and a datadir cannot move between boxes.
 

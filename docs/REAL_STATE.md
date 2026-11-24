@@ -1951,3 +1951,113 @@ MEM_CAP= sh scripts/storage/stage100.sh load tempolang@disk2     # after a fresh
   copy_files streams through Pyramid, not 450+ GB. It needs a host
   with ~1.2 TB free (dump 108 GB, datadir > 449 GB, the load's copy as
   much again) for ~2.5 h: dev-georgios has 89 GB free.
+
+## disk2 memory: the record cache bounded, 100 GiB at MEM_CAP=24G (2026-11-24)
+
+What the disk2 node's memory is, per allocation, and the one structure
+that grew with the dataset. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- **Accounting.** The node runs under `strace -f -e trace=mmap,munmap,mremap`
+  (every allocation the node and its forks make, in order and with its
+  size), and scripts/storage/memacct.py reads every node process's smaps
+  every 5 s, splitting merged VMAs by allocation through /proc/PID/pagemap.
+  Each allocation's memory is its Pss summed over the processes: a page a
+  fork shares counts once, a page each process wrote counts in each.
+  Allocations are named by their size and order against the source
+  (`mpt_block` and `st_fmap` sites). `ACCT=1 sh scripts/storage/stage100.sh
+  load tempolang@disk2` does all of it.
+- **Found: state.tl's slot hash table, st_stab.** tl-datadir's L line sized
+  the record tables from the store (slots = entries x 1.25 + 16.8M), so the
+  table is 8 B x pow2(2 x slots): 4 GiB at bloat10gf, 32 GiB at bloat100gf.
+  Its huge pages (MADV_HUGEPAGE) and random probes make it all resident
+  within a minute of load, and the validator and the TL_SPLITVAL mempool
+  process each hold one. That is the 100 GiB OOM above: two 32 GiB tables
+  under a 24 GiB cap. The records themselves (st_sslab, 152 B each) grow
+  only with what the run touches.
+- **Fix: 173c2d18.** For Store Format 3 the L line caps slots at
+  `TL_V2_SLOTS` (default 67,108,864): a 1 GiB table per process. It is in
+  scripts/harness/tl-datadir, which only disk bundles use; the STATE_FILES=full
+  validator and follower are unchanged. Records are still never evicted, so
+  the cap is also how many slot records a run may load before the node
+  halts (exit 95). At bloat10gf's measured rate (the mempool process held
+  4.7M records after 2 x 90 s at 50,000 tx/s offered) that is about 40 min
+  of saturated load (est.). The store-sized table allowed about 150 min at
+  10 GiB (est.), but OOMs at 100 GiB. Eviction (DISK_NODE.md 3.1) is v2-core's,
+  who were told in their thread.
+
+### bloat10gf, before and after (dev-georgios, N=1 each)
+
+The method above (`CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen `tip20` at
+50,000 tx/s for 90 s cold then warm), main e3c2cf4f with and without the
+cap, serialized under `flock ~/rsb/heavy.lock`. Load averages (1 min) at
+the start: 7.40 and 8.08.
+
+| | before | cap (173c2d18) |
+|---|---|---|
+| Load cgroup peak | 22.69 GB | 16.26 GB |
+| cgroup anon / file / shmem at its peak | 16.8 / 5.5 / 1.67 GB | 10.2 / 5.5 / 1.67 GB |
+| Node Pss, summed over its 46 processes | 14.66 GB | 10.69 GB |
+| st_stab (validator + mempool process) | 8.99 GB (4.29 + 4.29) | 2.44 GB |
+| Cold / warm tx/s | 8,525 / 8,110 | 8,474 / 8,200 |
+
+### bloat100gf at MEM_CAP=24G (a box, N=3)
+
+- Box: boxctl m4-metal-large in FRA2 (pyramid-prd-s100m-bf7f), AMD EPYC 9254,
+  377 GiB, kernel 6.8.0-151; the data on an ext4 RAID0 of two 3.5 TB disks
+  behind a PERC H755N controller (the earlier 100 GiB boxes had two PM9A3
+  NVMe disks and kernel 7.0). Bundle 0.1.0-tempolang+c172a7b04221: the
+  cap on main 6fafb7b4 (173c2d18 is the same change). bloat100gf generated in 112 s,
+  imported in 1,124 s (64.09 GB). Then one load with the accounting, and
+  three without it, each on a fresh copy of the imported datadir. Load
+  averages (1 min) at the start of the three: 0.34, 2.56, 2.91.
+
+```
+sh scripts/storage/stage100.sh prep; sh scripts/storage/stage100.sh data
+sh scripts/storage/stage100.sh import tempolang@disk2
+ACCT=1 sh scripts/storage/stage100.sh load tempolang@disk2           # the accounting run
+PROFILE=0 sh scripts/storage/stage100.sh load tempolang@disk2        # x3, the results
+```
+
+| Metric | disk2 at 24G, N=3 |
+|---|---|
+| **Cold tx/s** | **4,596 [4,566-4,644]** |
+| **Warm tx/s** | **4,580 [4,517-4,588]** |
+| Cold block p50 / p99 | 384 [383-387] / 1,178 [1,170-1,186] ms |
+| Warm block p50 / p99 | 391 [390-392] / 1,198 [1,193-1,201] ms |
+| Cold / warm device read per tx | 3,478 [3,460-3,531] / 413.6 [407-415] B |
+| Load cgroup peak | 16.17 GB [16.05-16.20] |
+| OOM kills | 0 |
+
+The accounting run did 4,311 cold and 4,159 warm tx/s (strace on the
+node). Its memory at the node's peak (t = 309 s, 47 processes, 8.65 GB Pss;
+the cgroup's own peak was 10.0 GB anon, 5.7 GB page cache, 1.45 GB shmem):
+
+| Allocation | Reserved | Pss at 100 GiB | Grows with |
+|---|---|---|---|
+| st_stab, the record cache's slot table | 1 GiB | 2,078 MB (mempool 1,074, validator 708) | TL_V2_SLOTS |
+| v2l_ar, delta layers | 16 GiB | 1,335 MB over 23 processes | workload; v2w_budget 2 GiB |
+| a 1 GiB buffer the mempool process allocates (not identified) | 1 GiB | 1,072 MB | |
+| v2x_cb, page index chunk images | 4 GiB | 1,016 MB (mempool 504, validator 206, the rest forks) | pages: the only O(state) one, ~0.4 GB a copy |
+| split-mempool shared memory | 1 GiB | 882 MB | workload |
+| v2_lv, bucket summaries (levels 0..D) | 16 GiB | 737 MB (mempool 360, validator 147) | buckets: ~0.36 GB a copy at D = 5 |
+| st_sslab, slot records | 9.5 GiB | 639 MB | records touched |
+| rs_mem, the RPC block store | 64 GiB | 588 MB (mempool) | blocks served; RS_CAP 6 GiB |
+| v2w_buf, a WAL record | 1 GiB | 476 MB (validator) | the largest record |
+
+- **The 100 GiB load fits the method now**: 16.2 GB peak against the 24 GiB
+  cap, and nothing in the table grows with the dataset but the page index
+  and the bucket summaries (about 0.4 GB a copy each at 100 GiB).
+- **Against the uncapped run above** (2,646 cold and 2,692 warm tx/s on the
+  NVMe box, cgroup peak 47.3 GB), disk2 is 1.7x faster. Most of that is the
+  cap (no reclaim of a 32 GiB table), but the boxes' disks differ, so this
+  section does not split it.
+- **No read waits on the validator thread at 24G**, so ur_get_batch stays
+  unwired. 30 s of the accounting run's cold phase, sampled every 10 ms:
+  running 90.5%, sleeping 9.3%, in D 0.2%. Its switch-outs: fdatasync
+  2,064, socket reads 1,246, page faults 193, file reads 43.
+- Rust tempo at 100 GiB is unchanged: it cannot finish on a 2 h box (above).
+- **Gate note:** GROUP=store failed on main before 177e2f74, at b10059bc
+  among others: tests/store/build_store_load.sh's node_store_load build was
+  rejected by tl0c (error 30). 177e2f74 fixed it; which commit broke it was
+  not established.

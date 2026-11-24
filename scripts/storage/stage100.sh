@@ -39,7 +39,10 @@
 #   (ca43732), PROFILE (1: during tempolang's cold phase, PROFILE_AT s (20)
 #   after its RPC answers, sample the validator thread's state and wait
 #   channel every 10 ms for PROFILE_S s (30), plus a perf cpu-clock and
-#   sched_switch record of it: $SD/results/$GROUP.prof.*).
+#   sched_switch record of it: $SD/results/$GROUP.prof.*), ACCT (1: the load's
+#   node runs under strace of its mmaps and scripts/storage/memacct.py
+#   writes its resident memory per allocation and process every 5 s to
+#   $SD/results/$GROUP.acct/; root only).
 set -eu
 cd "$(dirname "$0")/../.."
 export SD=${SD:-/data/storage} DS=${DS:-bloat100gf}
@@ -82,10 +85,10 @@ prep_disk() {
 
 prep_pkgs() {
   need=
-  for c in jq curl git cc python3 taskset perf; do command -v "$c" > /dev/null || need=1; done
+  for c in jq curl git cc python3 taskset perf strace; do command -v "$c" > /dev/null || need=1; done
   if [ -n "$need" ]; then
     $SUDO apt-get update -qq
-    p="build-essential clang pkg-config libssl-dev jq curl git util-linux python3 time sysstat"
+    p="build-essential clang pkg-config libssl-dev jq curl git util-linux python3 time sysstat strace"
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $p "linux-tools-$(uname -r)" linux-tools-common > /dev/null 2>&1 ||
       $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $p > /dev/null
   fi
@@ -211,12 +214,21 @@ profile() { # impl
   ) &
 }
 
+# ACCT=1: the disk2 node under strace (mmap, munmap, mremap) and memacct.py
+acct() {
+  w=$SD/bundle/tl-acct; d=$SD/results/$GROUP.strace; rm -rf "$d"; mkdir -p "$d"
+  printf '#!/bin/sh\nif [ "${1:-}" = node ]; then exec strace -f -qq --seccomp-bpf -e trace=mmap,munmap,mremap -o %s/node.$$ %s "$@"; fi\nexec %s "$@"\n' "$d" "$TL_FRONT_DISK2" "$TL_FRONT_DISK2" > "$w"
+  chmod +x "$w"; export TL_FRONT_DISK2=$w
+  python3 -I scripts/storage/memacct.py "$d" "$SD/results/$GROUP.acct" 5 > "$SD/results/$GROUP.acct.log" 2>&1 &
+}
+
 case $step in
 prep) host_line; prep_pkgs; prep_disk; prep_bins; host_line ;;
 data) host_line; data ;;
 import) for i in $impls; do axis "${AXES:-import disk}" "$i"; done ;;
 startup) for i in $impls; do axis startup "$i"; done ;;
-load) for i in $impls; do profile "$i"; axis load "$i" DURATION="${DURATION:-90}" TPS="${TPS:-50000}" READY_TIMEOUT="${READY_TIMEOUT:-3600}"; done ;;
+load) [ "${ACCT:-0}" != 1 ] || acct
+  for i in $impls; do profile "$i"; axis load "$i" DURATION="${DURATION:-90}" TPS="${TPS:-50000}" READY_TIMEOUT="${READY_TIMEOUT:-3600}"; done ;;
 all)
   host_line; prep_pkgs; prep_disk; prep_bins; data
   for i in $impls; do axis "${AXES:-import disk}" "$i"; done
