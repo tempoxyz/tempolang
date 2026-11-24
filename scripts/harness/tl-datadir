@@ -349,6 +349,16 @@ v1_sizes() {
 ' | sed -n "s/^$1=//p"; }
   acc=$(kv meta_accounts); sl=$(( $(kv entries) + $(kv genesis_slots) ))
   sl=$(( sl + sl / 4 + 16777216 ))
+  # Store Format 3 (disk2): the record tables cache the records a run
+  # touches; the store holds the state. Sized from the store they grow
+  # with it: state.tl's slot hash table is 8 B x pow2(2 x slots), huge
+  # pages and random probes make all of it resident within a minute, and
+  # the validator and the TL_SPLITVAL mempool process each hold one (4 GiB
+  # each at bloat10gf, 32 GiB at bloat100gf: REAL_STATE.md "disk2 memory").
+  # TL_V2_SLOTS caps them (default 67,108,864: a 1 GiB table per process).
+  # Records are not evicted yet, so it is also how many slot records a run
+  # may load before the node halts (exit 95).
+  if [ "$TOOL_V2" = 1 ] && [ "$sl" -gt "${TL_V2_SLOTS:-67108864}" ]; then sl=${TL_V2_SLOTS:-67108864}; fi
   echo "L $(( acc + acc / 4 + 4194304 )) $sl 262144 0 $(( 8589934592 + 512 * sl ))"
 }
 
