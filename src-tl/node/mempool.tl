@@ -730,12 +730,50 @@ fn mp_poll(now: u64) -> u64 {
     return added;
 }
 
-// The transactions of the decoded block in pool slot blk were included:
-// drop them and remember their hashes.
-@effect(final) fn mp_seen(blk: u64) -> u64 {
-    if mp_on == 0 {
-        return 0;
+// The hashes of the transactions of the decoded block in pool slot blk,
+// into mp_hx (mp_hxp(k): transaction k's); their count. Up to MP_HXB at a
+// time, their EIP-2718 encodings go into enc's buffer one after another and
+// keccak256_many hashes them together (eight at once on AVX-512) instead of
+// one encode and one keccak256 each. Kept for the block mp_hx_for named
+// last: the same block's next mp_txh hashes nothing, so a block's
+// verification (voter.tl vt_mempool_hints) and its finalization (mp_seen)
+// hash its transactions once between them.
+const MP_HXN = 65536;             // node/import.tl's IMP_MAX_TX: a larger block halts (97)
+const MP_HXB = 256;               // a keccak256_many batch
+const MP_HXBYTES = 2097152;       // MP_HXN * 32
+var mp_hx: [u8; MP_HXBYTES];
+var mp_hx_n: u64;                 // hashes in mp_hx
+var mp_hx_ok: u64;                // 1: mp_hx holds block mp_hx_d's
+var mp_hx_d: [u8; 32];
+var mp_hx_key: [u8; 32];          // the block the next mp_txh is for, when mp_hx_kon
+var mp_hx_kon: u64;
+var mp_hx_src: [u8; 2048];       // MP_HXB words each: keccak256_many's arrays
+var mp_hx_len: [u8; 2048];
+var mp_hx_dst: [u8; 2048];
+var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashes kept
+
+// The next mp_txh is for the block with hash d32 (its hashes are kept for it).
+@span(d32, 32) fn mp_hx_for(d32: u64) -> u64 {
+    mem_copy(bufaddr(mp_hx_key), d32, 32);
+    mp_hx_kon = 1;
+    return 0;
+}
+
+// Transaction k's hash in mp_hx.
+@span(return, 32) @pre(k < MP_HXN) fn mp_hxp(k: u64) -> u64 {
+    return mem_sl(bufaddr(mp_hx), MP_HXBYTES, 32 * k, 32);
+}
+
+// keccak256_many over the first m entries of mp_hx_src / mp_hx_len /
+// mp_hx_dst (mp_txh fills them).
+@pre(m <= MP_HXB) fn mp_hx_hash(m: u64) -> u64 {
+    if m > 0 {
+        keccak256_many(m, bufaddr(mp_hx_src), bufaddr(mp_hx_len), bufaddr(mp_hx_dst));
     }
+    return 0;
+}
+
+fn mp_txh(blk: u64) -> u64 {
     // fld(blk, B_TXS), with its traps as halts
     if blk >= POOL {
         rt_fatal(99);
@@ -749,27 +787,102 @@ fn mp_poll(now: u64) -> u64 {
     }
     let n = pl[txs];
     let base = pv[txs];
-    let hh = mp_hhp();
-    let k = 0;
-    while k < n && k < 65536 fuel 65536 {
+    if n > MP_HXN {
+        rt_fatal(97);                       // where the old loop ran out of fuel
+        return 0;
+    }
+    let key = mp_hx_kon;
+    mp_hx_kon = 0;
+    if key == 1 && mp_hx_ok == 1 && mp_hx_n == n && mem_eq(bufaddr(mp_hx_d), bufaddr(mp_hx_key), 32) == 1 {
+        mp_n_hxhit = wadd(mp_n_hxhit, 1);
+        return n;
+    }
+    mp_hx_ok = 0;
+    let nb = (n + MP_HXB - 1) / MP_HXB;
+    let bi = 0;
+    while bi < nb && bi < MP_HXN / MP_HXB fuel 256 {
+        let k = bi * MP_HXB;
         enc_init();
-        let q = wadd(base, k);
-        if q < base {
-            rt_fatal(99);                   // where the old sum trapped
-            return 0;
+        let m = 0;                          // encodings waiting for keccak256_many
+        let j = 0;
+        while j < MP_HXB && k + j < n fuel MP_HXB {
+            if wp >= ENC_CAP / 2 {
+                // the buffer is half full: hash what it holds and start
+                // it again (a transaction is at most MP_MAXTX bytes)
+                mp_hx_hash(m);
+                m = 0;
+                enc_init();
+            }
+            if m >= MP_HXB || k + j >= MP_HXN {
+                rt_fatal(99);               // m <= j < MP_HXB and k + j < n <= MP_HXN
+                return 0;
+            }
+            let q = wadd(base, k + j);
+            if q < base {
+                rt_fatal(99);               // where the old sum trapped
+                return 0;
+            }
+            let o = wp;
+            enc_tx_2718(q);
+            if wp < o {
+                rt_fatal(99);               // the writers only append
+                return 0;
+            }
+            mem_st64(bufaddr(mp_hx_src), MP_HXB, m, wb + o);
+            mem_st64(bufaddr(mp_hx_len), MP_HXB, m, wp - o);
+            mem_st64(bufaddr(mp_hx_dst), MP_HXB, m, mp_hxp(k + j));
+            m = m + 1;
+            j = j + 1;
         }
-        enc_tx_2718(q);
-        keccak256(wb, wp, hh);
+        mp_hx_hash(m);
+        bi = bi + 1;
+    }
+    mp_hx_n = n;
+    if key == 1 {
+        mem_copy(bufaddr(mp_hx_d), bufaddr(mp_hx_key), 32);
+        mp_hx_ok = 1;
+    }
+    return n;
+}
+
+// The transactions of the decoded block in pool slot blk were included:
+// drop them and remember their hashes.
+@effect(final) fn mp_seen(blk: u64) -> u64 {
+    if mp_on == 0 {
+        return 0;
+    }
+    return mp_seen_n(mp_txh(blk));
+}
+
+// mp_seen for the block mp_hx_for named, without decoding it, when mp_hx
+// still holds its hashes (its verification's, voter.tl vt_mempool_hints):
+// 1 done, 0 not kept (the caller decodes it and calls mp_seen, which keys
+// its hashes to that block as mp_hx_for asked).
+@effect(final) fn mp_seen_kept() -> u64 {
+    if mp_on == 0 {
+        mp_hx_kon = 0;
+        return 1;
+    }
+    if mp_hx_kon == 0 || mp_hx_ok == 0 || mem_eq(bufaddr(mp_hx_d), bufaddr(mp_hx_key), 32) == 0 {
+        return 0;
+    }
+    mp_hx_kon = 0;
+    mp_n_hxhit = wadd(mp_n_hxhit, 1);
+    return mp_seen_n(mp_hx_n);
+}
+
+// The first n hashes of mp_hx were included.
+@effect(final) fn mp_seen_n(n: u64) -> u64 {
+    let k = 0;
+    while k < n && k < MP_HXN fuel MP_HXN {
+        let h = mp_hxp(k);
         if mp_tr != 0 {
-            mp_tr_tx('C', hh);
+            mp_tr_tx('C', h);
         }
-        mp_include(hh);
+        mp_include(h);
         k = k + 1;
     }
-    if k == 65536 && k < n {
-        rt_fatal(97);                       // where the old loop ran out of fuel
-    }
-    return 0;
+    return 1;
 }
 
 

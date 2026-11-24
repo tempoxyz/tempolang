@@ -484,14 +484,19 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
         return 0;
     }
     let hf1 = imp_hf_at(imp_u(hdr, I_TIMESTAMP)) + 1;
+    // the transactions' hashes, batched and kept for the finalization's
+    // mp_seen (mempool.tl mp_txh)
+    mp_hx_for(bufaddr(imp_hash));
+    if mp_txh(0) != n {
+        rt_fatal(70);       // the same block's transaction list
+        return 0;
+    }
     let got = 0;
     let k = 0;
-    while k < n fuel IMP_MAX_TX {
+    while k < n && k < MP_HXN fuel IMP_MAX_TX {
         vtx_hint_flag(k, 1);
-        enc_init();
-        enc_tx_2718(t0 + k);
-        keccak256(wb, wp, mp_hh);
-        let s = mp_find(mp_hhp());
+        let h = mp_hxp(k);
+        let s = mp_find(h);
         if s < MP_N && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
             vtx_hint_flag(k, 0);
             mem_copy(vtx_hint_from(k), pr_from + s * 32, 20);
@@ -499,7 +504,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
         } else {
             // not classified (yet): the sender cache's (mempool.tl sc_get),
             // else the recovery worker's job for the entry
-            let e = sc_get(mp_hhp());
+            let e = sc_get(h);
             if e != 0 {
                 vtx_hint_flag(k, 0);
                 mem_copy(vtx_hint_from(k), vtx_sc_from(e), 20);
@@ -1091,9 +1096,14 @@ var vt_rxh: [u8; 24];
             break;
         }
         vt_code[c] = 0;
-        if mp_on == 1 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
+        // its transactions leave the mempool: by the hashes its
+        // verification kept (mempool.tl mp_seen_kept), else decoded again
+        if mp_on == 1 {
             mp_tr_num = vt_num[c];
-            mp_seen(0);
+            mp_hx_for(d);
+            if mp_seen_kept() == 0 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
+                mp_seen(0);
+            }
         }
         vt_set_tip(c);
         vt_st[c] = VT_VALID;
@@ -1157,6 +1167,7 @@ var vt_rxh: [u8; 24];
         // verified or proposed may still be nullified, and its
         // transactions must stay to be proposed again)
         mp_tr_num = vt_num[c];
+        mp_hx_for(bufaddr(vt_dig) + c * 32);
         mp_seen(0);
         vtx_state_commit();
         vt_set_tip(c);
