@@ -3492,10 +3492,12 @@ fn imp_px_xnote(txs: u64, n: u64) -> u64 {
     return 0;
 }
 
-// 1 when txs j and k are of one lane.
+// 1 when txs j and k are of one lane. With TL_PAR_XPTR a sender's
+// expiring nonce txs share its protocol nonce lane (tags 1 and 0): both
+// read its account, so they run on one worker in order.
 fn imp_px_leq(j: u64, k: u64) -> u64 {
     let g = load64(imp_px_tg + 8 * k);
-    if load64(imp_px_tg + 8 * j) != g {
+    if load64(imp_px_tg + 8 * j) != g && (imp_px_xptr == 0 || (load64(imp_px_tg + 8 * j) | g) != 1) {
         return 0;
     }
     if g == PX_TEXP && imp_px_xptr == 0 {
@@ -3512,7 +3514,7 @@ fn imp_px_leq(j: u64, k: u64) -> u64 {
 // The first slot of tx k's lane in a PX_HTN table.
 fn imp_px_lh(k: u64) -> u64 {
     let g = load64(imp_px_tg + 8 * k);
-    let x = g;
+    let x = g & (18446744073709551615 - imp_px_xptr);   // with TL_PAR_XPTR, PX_TEXP hashes as 0 (imp_px_leq)
     if g != PX_TEXP || imp_px_xptr == 1 {
         let s = imp_senders + k * 32;
         x = x ^ load64(s) ^ load64(s + 8) ^ load64(s + 12);
