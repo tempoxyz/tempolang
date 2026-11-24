@@ -1692,16 +1692,18 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
 // holds; a key deleted or a batch aborted leaves its bits (a false
 // positive: the pages are asked). An owner gets a filter after V2F_HOT
 // misses while V2F_N are free; one whose keys pass V2F_MAXK (past which a
-// filter answers little) or whose build fails goes back to the pages
+// filter answers little), with more than V2F_MAXP slot pages (a build
+// would stall the node), or whose build fails goes back to the pages
 // (state 3). v2f_on: only the store's owner process (node/state_disk2.tl),
 // never a forked reader, whose view may lag the node's.
 const V2F_N = 4;
-const V2F_BITS = 16777216;          // per owner, a power of two (2 MiB)
-const V2F_BB = 2097152;             // V2F_BITS / 8
-const V2F_B = 8912896;              // V2F_N * V2F_BB + V2F_DB
+const V2F_BITS = 134217728;         // per owner, a power of two (16 MiB)
+const V2F_BB = 16777216;            // V2F_BITS / 8
+const V2F_B = 67633152;             // V2F_N * V2F_BB + V2F_DB
 const V2F_DB = 524288;              // the page decode buffer
-const V2F_MAXK = 1677721;           // V2F_BITS / 10: 4 hashes, under 1.2% false
+const V2F_MAXK = 13421772;          // V2F_BITS / 10: 4 hashes, under 1.2% false
 const V2F_HOT = 32;
+const V2F_MAXP = 4096;              // pages a build reads before it gives up
 // 1 in a check build: every miss a filter answers absent is looked up as
 // before too, and a key found there halts (V2F_HALT)
 const V2F_CHECK = 0;
@@ -1816,6 +1818,10 @@ fn v2f_bit(o: u64, h: u64, put: u64) -> u64 {
         let e = v2x_at(V2X_FS, pos);
         if v2x_k1(e) != k1 {
             break;
+        }
+        if it > V2F_MAXP || v2f_st[o] == 3 {
+            // a big owner (a bloated token's balances): the pages answer it
+            return 0;
         }
         let pg = v2_pgb(7);
         if v2_pget(v2x_pid(e), v2x_cs(e), PF_FS, pg) == 0 {
