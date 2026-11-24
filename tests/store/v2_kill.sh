@@ -19,6 +19,10 @@
 #  3. A WAL file copied from another datadir is refused (code 16; canary
 #     19, v2w_canary 9, accepts it), and a datadir not named state.v2 gets
 #     its own WAL beside it (<name>.wal).
+#     Every other forked reader of mode D holds no epoch: it reads frozen
+#     accounts again over the newest superblock when a page it named was
+#     reused (store/v2.tl v2_rd_refresh); at least one must match after a
+#     refresh, and canary 30 (it never refreshes) must fail.
 #  4. The adoption canaries (v2w_canary 5, 6 as 15, 16: reader epochs
 #     ignored; TT page ids kept from the fork): each must fail at some seed
 #     of up to 12.
@@ -99,6 +103,7 @@ case "$o" in "open "*" ok") ;; *) echo "v2_kill FAIL reopen after the WAL checks
 echo "v2_kill wal owner checked"
 # mode D on a file: forked merges and readers
 runs=0
+fresh=0
 s=1
 while [ $s -le $SEEDS ]; do
     for b in 2 4; do
@@ -107,6 +112,8 @@ while [ $s -le $SEEDS ]; do
             out=$("$T/v2k" D $s 150 $b $p 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
             last=$(echo "$out" | tail -n 1)
             runs=$((runs + 1))
+            f=$(echo "$out" | sed -n 's/^v2_dst merges .* fresh=\([0-9]*\).*/\1/p')
+            fresh=$((fresh + ${f:-0}))
             case "$last" in
                 *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL D seed $s bucket $b pre $p rc=$rc: $last"; fail=1; } ;;
                 *) echo "v2_kill FAIL D seed $s bucket $b pre $p rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
@@ -116,8 +123,9 @@ while [ $s -le $SEEDS ]; do
     echo "$out" | grep '^v2_dst merges'
     s=$((s + 1))
 done
-echo "v2_kill file D runs=$runs"
-for c in 15 16; do
+echo "v2_kill file D runs=$runs fresh readers=$fresh"
+[ "$SEEDS" -eq 0 ] || [ "$fresh" -gt 0 ] || { echo "v2_kill FAIL no reader without an epoch matched after a refresh"; fail=1; }
+for c in 15 16 30; do
     s=1; caught=0
     while [ $s -le 12 ] && [ $caught = 0 ]; do
         rm -f "$T/f.v2" "$T/f.v2.wal"

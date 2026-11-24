@@ -94,6 +94,16 @@ var vd_rslot: u64;
 var vd_readers: u64;
 var vd_rbad: u64;
 var vd_rgood: u64;              // readers that checked everything and matched
+// Every other reader holds no epoch (store/v2.tl v2_rd_refresh): while it
+// runs the blocks write only accounts vd_rfz and up, and it checks the
+// accounts below against the model at its fork after two adoptions, each
+// read run again over the newest superblock when it met a reused page.
+// vd_rfresh: such readers that matched after at least one refresh;
+// vd_rcan 1 (canary 30): the reader never refreshes, and must fail.
+var vd_rfz: u64;
+var vd_rkind: u64;
+var vd_rfresh: u64;
+var vd_rcan: u64;
 var vd_mode: u64;
 var vd_fail: u64;
 var vd_roots: u64;
@@ -487,6 +497,9 @@ fn vd_block1() -> u64 {
     let k = 0;
     while k < ops fuel 1000 {
         let a = vd_below(VD_NA);
+        if vd_rfz > 0 && vd_rfz < VD_NA {
+            a = vd_rfz + a % (VD_NA - vd_rfz);
+        }
         let w = vd_below(100);
         if w < 8 {
             vd_put_acct(a);
@@ -779,6 +792,84 @@ fn vd_commit(b: u64) -> u64 {
     return v2_commit(b);
 }
 
+// A refreshing reader's read of every frozen account (below vd_rfz) and
+// its slots against the model at the fork; a read that met a page the
+// node reused runs again over the newest superblock.
+fn vd_rd_tries() -> u64 {
+    if v2_rd_bad() == 0 {
+        return 0;
+    }
+    if vd_rcan == 1 {
+        return 0;
+    }
+    v2_rd_refresh();
+    return 1;
+}
+
+fn vd_check_frozen() -> u64 {
+    let dst = vd_tmp + 2200;
+    let a = 0;
+    while a < vd_rfz && a < VD_NA fuel VD_NA {
+        let m = vd_acc(a);
+        let f = 0;
+        let t = 0;
+        let again = 1;
+        while again == 1 && t < 8 fuel 8 {
+            v2_rd_clear();
+            f = v2_account(vd_addr + 32 * a, dst);
+            again = vd_rd_tries();
+            t = t + 1;
+        }
+        vd_ok(v2_rd_bad() == 0 && f == load64(m), 51);
+        if f == 1 && load64(m) == 1 {
+            vd_ok(load64(dst) == load64(m + 8), 52);
+            vd_ok(vd_eq(dst + 8, m + 16, 32), 53);
+        }
+        let s = 0;
+        while s < VD_NS fuel VD_NS {
+            let v = vd_tmp + 2400;
+            let g = 0;
+            t = 0;
+            again = 1;
+            while again == 1 && t < 8 fuel 8 {
+                v2_rd_clear();
+                g = v2_slot(vd_addr + 32 * a, vd_raw + 32 * s, v);
+                again = vd_rd_tries();
+                t = t + 1;
+            }
+            vd_reads = vd_reads + 1;
+            if load64(m) == 1 {
+                vd_ok(v2_rd_bad() == 0 && vd_eq(v, vd_slot(a, s), 32) == 1, 54);
+            }
+            s = s + 1;
+        }
+        a = a + 1;
+    }
+    return 0;
+}
+
+// A refreshing reader: no epoch; exits 0 when every frozen read matched
+// after a refresh, 4 when it matched with none needed, 1 on a mismatch.
+fn vd_reader_fresh(ppid: u64) -> u64 {
+    v2wd_pdeath(ppid);
+    v2_rd_on();
+    let a0 = v2e_adoptions();
+    let i = 0;
+    while i < 5000 && v2e_adoptions() < a0 + 2 fuel 5000 {
+        v2wd_nap(2000);
+        i = i + 1;
+    }
+    let f0 = vd_fail;
+    vd_check_frozen();
+    if vd_fail != f0 {
+        return v2wd_exit(1);
+    }
+    if v2_rd_refreshes() == 0 {
+        return v2wd_exit(4);
+    }
+    return v2wd_exit(0);
+}
+
 // In a forked reader: its view is the store and the model at the fork;
 // once two merges were adopted after it (or 10 s passed), every read is
 // checked against that model. Exits 0 when all match (never returns).
@@ -817,6 +908,16 @@ fn vd_reader_reap(wait: u64, kill: u64) -> u64 {
     if st == V2WD_RUN {
         return 0;
     }
+    if vd_rslot == 0 {
+        // a refreshing reader (no epoch)
+        vd_rfz = 0;
+        if kill == 0 && st == 0 {
+            vd_rfresh = vd_rfresh + 1;
+        }
+        if kill == 0 && st == 4 {
+            st = 0;
+        }
+    }
     if kill == 0 && st != 0 {
         vd_rbad = vd_rbad + 1;
         vd_ok(0, 50);
@@ -824,7 +925,9 @@ fn vd_reader_reap(wait: u64, kill: u64) -> u64 {
     if kill == 0 && st == 0 {
         vd_rgood = vd_rgood + 1;
     }
-    v2e_release(vd_rslot);
+    if vd_rslot != 0 {
+        v2e_release(vd_rslot);
+    }
     vd_rpid = 0;
     vd_rslot = 0;
     return 0;
@@ -833,6 +936,21 @@ fn vd_reader_reap(wait: u64, kill: u64) -> u64 {
 // A reader forked now, when none runs (the model is the committed state).
 fn vd_reader_fork() -> u64 {
     if vd_rpid != 0 || vd_file == 0 {
+        return 0;
+    }
+    vd_rkind = 1 - vd_rkind;
+    if vd_rkind == 0 {
+        flush();
+        let ppid0 = v2wd_getpid();
+        vd_rfz = VD_NA / 2;
+        let pid0 = v2wd_fork();
+        if pid0 == 0 {
+            vd_reader_fresh(ppid0);
+            return 0;
+        }
+        vd_rpid = pid0;
+        vd_rslot = 0;
+        vd_readers = vd_readers + 1;
         return 0;
     }
     let slot = v2e_reserve();
@@ -852,7 +970,7 @@ fn vd_reader_fork() -> u64 {
     return 0;
 }
 
-var vd_mwords: [u8; 80] = "v2_dst merges forks=| adopts=| stalls=| retired=| readers=| checked=|";
+var vd_mwords: [u8; 96] = "v2_dst merges forks=| adopts=| stalls=| retired=| readers=| checked=| fresh=|";
 
 fn vd_mword(k: u64) -> u64 {
     let i = 0;
@@ -883,6 +1001,8 @@ fn vd_mstats() -> u64 {
     put_num(vd_readers);
     vd_mword(5);
     put_num(vd_rgood);
+    vd_mword(6);
+    put_num(vd_rfresh);
     put(10);
     flush();
     return 0;
@@ -1269,7 +1389,9 @@ fn main() -> u64 {
     } else {
         can = vd_arg(10, 0);
     }
-    if can > 20 {
+    if can >= 30 {
+        vd_rcan = can - 29;
+    } else if can > 20 {
         v2l_canary = can - 20;
     } else if can > 10 {
         v2w_canary = can - 10;

@@ -878,6 +878,37 @@ canaries 17 and 18; tests/node/state_disk2/run.sh's overlay workload
 STATE_FILES=full, ending with 48 pipelined blocks of which at least 40 must
 be finalized from their kept roots (47 in every seed run).
 
+### 9.5 Forked readers without an epoch, as built (§6.1)
+
+The split mempool process (TL_SPLITVAL, node/spv.tl) reads the disk2 store:
+node/state_disk2.tl sets `st_fork_rd` 1 at open, and in the forked process
+(`st_fork_rd` 3) its first `st_back` makes it a reader
+(node/state_disk2_rd.tl): it lists nothing, plans no root-ahead (the root
+workers are the node's) and refuses new codes. It holds no reader epoch.
+A merge the node adopts may reuse a page its view names; the page's
+checksum catches it (`v2_pget`, soft in a reader: `v2_rd_on`), and the read
+runs again over the newest durable superblock (`v2_rd_refresh`: its index,
+meta chain, codes and tries; every layer and the page cache dropped), up
+to 8 times (exit 98 past them). The value is right for every key the
+reader asks for: a key a block wrote since the node opened is in its tables
+(copied at the fork, or a write set the mirror stream replays), so the
+store is asked only for keys no block wrote since the open, which every
+superblock since holds (v1's `sdk_reader` argument). A reader that must
+see the newest layers (the deferred sealer) needs §6.1's shared-memory
+layers, which are not built yet.
+
+Tests: tests/store/v2_kill.sh's mode D on a file forks, every other time, a
+reader without an epoch while the blocks write only the upper half of the
+accounts. After two adoptions it reads the lower half against the model
+at its fork; at least one such reader must match after a refresh, and
+canary 30 (it never refreshes) must fail.
+
+Also: a pop of a kept layer (store/v2_delta.tl `v2l_pop_top`) leaves the
+delta-layer union stale and rebuilds it at its next use, so dropping every
+kept layer rebuilds it once, not once per layer (build-path's profile at
+5ba20abf: `v2lu_rebuild` under `sd2_kdrop` was 44% of the node's main
+thread).
+
 ## 10. Sources
 
 - Rust tempo and reth: tempo 697ea978, reth 31d05e14. HashedStorages is dupsort

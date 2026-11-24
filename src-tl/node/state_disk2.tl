@@ -28,9 +28,10 @@
 // the merger writes the layers into pages every 32 blocks) or dropped
 // (v2_abort). The store opens through v2w_open, which replays the WAL. The root reuse, the abort marks and the per-record fields
 // are state_disk.tl's (see its header). Only the process that opened the
-// store commits (sd2_pid). Exits: 94 a list is full, 95 a table is full,
-// 96 a code past SD2_CODE_CAP, 97 a destroy that needs slot preimages,
-// 90 + rc % 10 an engine call failed.
+// store commits (sd2_pid); a forked reader (node/state_disk2_rd.tl) only
+// reads. Exits: 94 a list is full, 95 a table is full, 96 a code past
+// SD2_CODE_CAP, 97 a destroy that needs slot preimages, 98 a reader's
+// read kept meeting reused pages, 90 + rc % 10 an engine call failed.
 
 const SD2_LCAP = 4194304;           // listed accounts / slots between commits
 const SD2_CCAP = 65536;             // new code entries between commits
@@ -136,7 +137,7 @@ fn sd2_be64(p: u64) -> u64 {
 }
 
 fn sd2_list_a(a: u64) -> u64 {
-    if load64(a + ST_A_SRNEW) == 0 {
+    if load64(a + ST_A_SRNEW) == 0 && sd2r_is() == 0 {
         sd2_mark();
         if sd2_lan == SD2_LCAP {
             sd2_die(94);
@@ -149,7 +150,7 @@ fn sd2_list_a(a: u64) -> u64 {
 }
 
 fn sd2_list_s(s: u64) -> u64 {
-    if load64(s + ST_S_PSEQ) == 0 {
+    if load64(s + ST_S_PSEQ) == 0 && sd2r_is() == 0 {
         sd2_mark();
         if sd2_lsn == SD2_LCAP {
             sd2_die(94);
@@ -171,7 +172,7 @@ fn sd2_acct(addr20: u64, h: u64) -> u64 {
     }
     st_keccak256(addr20, 20, e + ST_A_HKEY);
     let b = sd2_buf;
-    if v2_account(addr20, b) == 1 {
+    if sd2r_account(addr20, b) == 1 {
         // nonce @0, balance @8, code hash @40, storage root @72, cc @104
         store64(e + ST_A_EXISTS, 1);
         store64(e + ST_A_NONCE, load64(b));
@@ -210,25 +211,34 @@ fn sd2_loadall(a: u64, wipe: u64) -> u64 {
         // no raw keys to make their records with
         sd2_die(97);
     }
-    v2_slots_iter(a + ST_A_ADDR);
-    while v2_next(sd2_k, sd2_v) == 1 fuel 4294967296 {
-        let k = st_skey(a, sd2_k);
-        let c = st_sfind(k, 1);
-        if load64(c) == 0 {
-            let e = st_snew(a, sd2_k, c);
-            if e == ST_FULL {
-                sd2_die(95);
+    // a reader runs the iteration again when it met a reused page: the
+    // records it made before it are right (store/v2.tl v2_rd_refresh)
+    let t = 0;
+    let again = 1;
+    while again == 1 && t < 8 fuel 8 {
+        sd2r_begin();
+        v2_slots_iter(a + ST_A_ADDR);
+        while v2_next(sd2_k, sd2_v) == 1 fuel 4294967296 {
+            let k = st_skey(a, sd2_k);
+            let c = st_sfind(k, 1);
+            if load64(c) == 0 {
+                let e = st_snew(a, sd2_k, c);
+                if e == ST_FULL {
+                    sd2_die(95);
+                }
+                st_keccak256(sd2_k, 32, e + ST_S_HSLOT);
+                st_cp32(e + ST_S_VAL, sd2_v);
             }
-            st_keccak256(sd2_k, 32, e + ST_S_HSLOT);
-            st_cp32(e + ST_S_VAL, sd2_v);
         }
+        again = sd2r_retry(t);
+        t = t + 1;
     }
     return 0;
 }
 
 fn sd2_code(ch32: u64, h: u64) -> u64 {
     sd2_init();
-    let n = v2_code(ch32, sd2_cbuf, SD2_CODE_CAP);
+    let n = sd2r_code(ch32, sd2_cbuf, SD2_CODE_CAP);
     if n == 0 {
         return 0;
     }
@@ -744,6 +754,10 @@ var sd2_ah_seen: u64;
 var sd2_ah_at: u64;
 
 fn sd2_ahead() -> u64 {
+    if sd2r_is() == 1 {
+        // a reader's root workers are the node's
+        return 0;
+    }
     if sd2_lsn < sd2_ah_seen {
         v2r_ah_clear();
         sd2_ah_at = 0;
@@ -775,12 +789,17 @@ fn sd2_ahead() -> u64 {
 
 // state.tl's hook (ST_BK_*).
 fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
+    if st_fork_rd == 3 && sd2r_is() == 0 {
+        // the split mempool process (node/spv.tl): a reader from here on
+        // (node/state_disk2_rd.tl)
+        sd2r_start();
+    }
     if op == ST_BK_ACCT {
         return sd2_acct(x, y);
     }
     if op == ST_BK_SLOT {
         if load64(x + ST_A_PRE) == 1 {
-            v2_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL);
+            sd2r_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL);
         }
         return 0;
     }
@@ -798,6 +817,9 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
         return sd2_ahead();
     }
     if op == ST_BK_NEWCODE {
+        if sd2r_is() == 1 {
+            return 0;
+        }
         if sd2_lcn == SD2_CCAP {
             sd2_die(94);
         }
@@ -848,6 +870,9 @@ fn sb_store_load(path: u64) -> u64 {
     sd2_fin_inb = 0;
     st_pmode = 1;
     st_fetch = 1;
+    // forked readers (TL_SPLITVAL's mempool process) read it:
+    // node/state_disk2_rd.tl
+    st_fork_rd = 1;
     // "state file ok <entries>": the store's dump entries (datadir.tl meta)
     let n = v2_meta(sd2_meta);
     if n >= 64 {

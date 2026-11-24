@@ -145,7 +145,7 @@ if [ "${STATE_FILES:-}" = full ]; then
     # filedisk glue (sd_get_batch) link only into disk builds.
     STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/uring.tl $T/filedisk_batch.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $T/warm.tl $S/node/state_disk.tl"
   elif [ "$SF_DISK" = 2 ]; then
-    STATE_FILES="$STATE_FILES $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $S/node/state_disk2.tl $S/node/state_disk2_kept.tl"
+    STATE_FILES="$STATE_FILES $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $S/node/state_disk2.tl $S/node/state_disk2_kept.tl $S/node/state_disk2_rd.tl"
   elif [ "${STORE_LOAD:-}" = 1 ] && [ -f "$S/node/store_load.tl" ] && [ -f "$T/eng.tl" ]; then
     STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $S/node/store_load.tl"
   else

@@ -4197,6 +4197,75 @@ fn v2_free_map() -> u64 {
     return 0;
 }
 
+// --- a reader ---------------------------------------------------------------------
+// A process forked from the node that only reads (node/state_disk2_rd.tl,
+// the split mempool process; docs/DISK_NODE.md 9.5). It holds no reader
+// epoch, so a merge the node adopts may reuse a page its view names: the
+// read checks the page against the checksum its parent holds (v2_pget), so
+// corruption is soft here (v2_bad, no exit) and the read runs again over
+// the newest durable superblock (v2_rd_refresh), every layer dropped. That
+// gives the right value only for a key no block wrote since the node
+// opened, which every superblock since holds; the binding's tables hold
+// every other key, so the reader never asks the store for it.
+var v2_rd_n: u64;                 // refreshes
+
+@total fn v2_rd_on() -> u64 {
+    v2_soft = 1;
+    v2_bad = 0;
+    return 0;
+}
+
+@total fn v2_rd_clear() -> u64 {
+    v2_bad = 0;
+    return 0;
+}
+
+@total fn v2_rd_bad() -> u64 {
+    return v2_bad;
+}
+
+@total fn v2_rd_refreshes() -> u64 {
+    return v2_rd_n;
+}
+
+// The view moved to the newest durable superblock: its index, meta chain,
+// codes and tries, every layer and the page cache dropped: 0, or 4 when no
+// whole superblock or page was read (the caller reads again).
+fn v2_rd_refresh() -> u64 {
+    v2_rd_n = wadd(v2_rd_n, 1);
+    let s0 = v2_pgb(5);
+    let s1 = v2_pgb(6);
+    let ok0 = 0;
+    let ok1 = 0;
+    if v2d_read(0, s0, 4096) == 0 {
+        ok0 = v2_sb_ok(s0);
+    }
+    if v2d_read(4096, s1, 4096) == 0 {
+        ok1 = v2_sb_ok(s1);
+    }
+    if ok0 == 0 && ok1 == 0 {
+        return 4;
+    }
+    let si = 5;
+    if ok1 == 1 && (ok0 == 0 || pf_r64(s1, 4096, 16) > pf_r64(s0, 4096, 16)) {
+        si = 6;
+    }
+    let sb = v2_pgb(si);
+    v2_reset();
+    v2_soft = 1;
+    v2_gen = pf_r64(sb, 4096, 16);
+    v2_blk = pf_r64(sb, 4096, 24);
+    rlp_copy_from(bufaddr(v2_root_c), 32, 0, sb, 4096, 32, 32);
+    let rc = v2_load(sb);
+    if rc == 0 {
+        rc = v2_load_pages();
+    }
+    if rc != 0 || v2_bad != 0 {
+        return 4;
+    }
+    return 0;
+}
+
 fn v2_close() -> u64 {
     if v2_isopen == 0 {
         return 0;
