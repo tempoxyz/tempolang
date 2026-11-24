@@ -41,6 +41,8 @@
 #     These run unplaced (TL_PARX_PIN=0: the worker counts asked for);
 #     TL_PARX=64 placed (the default) must give the same blk lines with
 #     fewer workers than CPUs (parx_workers).
+#     Killed with SIGKILL while its workers run (TL_PARX=5, forked one by
+#     one, the default), no worker is left within 2 s (parx pdeath).
 #     The critical-path tracer (TL_CRIT=1) with the async root verifier
 #     alone and split in two (D 0 1, D 0 2): blk lines as untraced, a crit
 #     line per process, its path within 2% of the wall time and tl-crit.bin
