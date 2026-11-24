@@ -116,68 +116,45 @@ const PX_PNB = 1048576;   // px_pn's bytes, 16 * PX_PNMAX: a span global (nd_all
     return 0;
 }
 
-const PX_ONES = 18446744073709551615;
-
 // Delta-window arithmetic on 32-byte big-endian words, mod 2^256: out =
-// a - b (px_dsub) and out = a + d (px_dadd), in 64 bits when the values
-// fit (a fee slot's), else through exec/word.tl with the 64-byte scratch w.
+// a - b (px_dsub) and out = a + d (px_dadd), limb by limb from the low one
+// with a borrow or carry (out may be a; w, 64 bytes, is not used: a token
+// balance above 2^64 took exec/word.tl's conversions, 9.7% of a replay's
+// committer). Each limb is read before out's same limb is written.
 @total @span(out, 32, a, 32, b, 32, w, 64) fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
-    if (load64(a) | load64(a + 8) | load64(a + 16) | load64(b) | load64(b + 8) | load64(b + 16)) == 0 {
-        let x = w_bswap(load64(a + 24));
-        let y = w_bswap(load64(b + 24));
-        let hi = 0;
-        let lo = 0;
-        if x >= y {
-            lo = x - y;
-        } else {
-            hi = PX_ONES;
-            lo = wsub(0, y - x);
+    let br = 0;
+    let i = 0;
+    while i < 4 fuel 4 {
+        let o = 24 - 8 * i;
+        let x = w_bswap(load64(a + o));
+        let y = w_bswap(load64(b + o));
+        let nb = 0;
+        if x < y || (br == 1 && x == y) {
+            nb = 1;
         }
-        store64(out, hi);
-        store64(out + 8, hi);
-        store64(out + 16, hi);
-        store64(out + 24, w_bswap(lo));
-        return 0;
+        store64(out + o, w_bswap(wsub(wsub(x, y), br)));
+        br = nb;
+        i = i + 1;
     }
-    w_from_be(w, a, 0, 32);
-    w_from_be(w + 32, b, 0, 32);
-    w_sub(w, w, w + 32);
-    w_to_be(out, 0, w);
     return 0;
 }
 
 @total @span(out, 32, a, 32, d, 32, w, 64) fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
-    let dh = load64(d);
-    if (load64(a) | load64(a + 8) | load64(a + 16)) == 0 && load64(d + 8) == dh && load64(d + 16) == dh && (dh == 0 || dh == PX_ONES) {
-        let x = w_bswap(load64(a + 24));
-        let y = w_bswap(load64(d + 24));
-        if dh == 0 && x <= PX_ONES - y {
-            store64(out, 0);
-            store64(out + 8, 0);
-            store64(out + 16, 0);
-            store64(out + 24, w_bswap(wadd(x, y)));
-            return 0;
+    let c = 0;
+    let i = 0;
+    while i < 4 fuel 4 {
+        let o = 24 - 8 * i;
+        let x = w_bswap(load64(a + o));
+        let s = wadd(x, w_bswap(load64(d + o)));
+        let s2 = wadd(s, c);
+        let nc = 0;
+        if s < x || s2 < s {
+            nc = 1;
         }
-        if dh == PX_ONES && y != 0 {
-            let neg = (PX_ONES - y) + 1;     // a + d = a - neg
-            if x >= neg {
-                store64(out, 0);
-                store64(out + 8, 0);
-                store64(out + 16, 0);
-                store64(out + 24, w_bswap(x - neg));
-            } else {
-                store64(out, PX_ONES);
-                store64(out + 8, PX_ONES);
-                store64(out + 16, PX_ONES);
-                store64(out + 24, w_bswap(wadd(x, y)));
-            }
-            return 0;
-        }
+        store64(out + o, w_bswap(s2));
+        c = nc;
+        i = i + 1;
     }
-    w_from_be(w, a, 0, 32);
-    w_from_be(w + 32, d, 0, 32);
-    w_add(w, w, w + 32);
-    w_to_be(out, 0, w);
     return 0;
 }
 
@@ -440,8 +417,13 @@ var px_full: u64;
             return px_why(p);
         }
         let d = dk + 96 * px_dn;
-        ev_move(d, p + 16, 24);
-        ev_move(d + 32, p + 40, 32);
+        store64(d, load64(p + 16));          // the address (24 bytes), then the slot
+        store64(d + 8, load64(p + 24));
+        store64(d + 16, load64(p + 32));
+        store64(d + 32, load64(p + 40));
+        store64(d + 40, load64(p + 48));
+        store64(d + 48, load64(p + 56));
+        store64(d + 56, load64(p + 64));
         px_dsub(d + 64, t, p + 80, t + 64);
         px_dn = px_dn + 1;
     } else if px_cmp_word(st == IF_OK, t, p + 80) == 0 {
