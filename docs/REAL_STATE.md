@@ -2118,3 +2118,49 @@ averages (1 min) at the start of the disk2 runs: 11.6, 10.9, 6.8. Results:
   empty, and the exit tracer saw no nonzero status). Peak RSS equals s1's,
   20.3 GiB.
 - One 30 s smoke before the rounds: 9,483 cold / 8,231 warm.
+## M3 roots: root-ahead's note pass and more workers (2026-11-24)
+
+A profile of the disk2 validator at main be1d68e1 (bloat10gf, perf -g on
+the main process, 30 s of the cold phase, 25,653 samples; that run did
+4,347 cold and 4,372 warm tx/s, root_us p50 34 ms and p99 45 ms per block)
+put `v2_root_pending` at 5.8% of the thread and root-ahead's own work on
+the thread at 25.3%. Of that, `sd2_ahead` rescanned every listed slot
+every 256 listings (sd2k_skip 8.3%), and `v2r_ah_go` planned the buckets
+(15%). daee73f5 notes only the slots written since the last pass. One
+profiled run at daee73f5 put `sd2_ahead`'s own share at ~1.8%, while
+`v2r_ah_go` stayed at 16.9%. The same commit fixes a deadlock: the
+parent sent ahead rounds without reading their answers until the root,
+so with frequent passes both socket buffers filled and the parent and
+every worker blocked in sendto. At most 4 rounds are now in flight per
+worker.
+
+N=3 on the REAL_STATE.md method (dev-georgios, bloat10gf, `CPUS=0-7`,
+`MEM_CAP=24G`, `COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s
+cold then 90 s warm), four arms rotated under `flock ~/rsb/heavy.lock`.
+Bundle `~/rsb/m3/tl-disk2-d5` (0.1.0-tempolang+daee73f51df5). Load
+averages (1 min) at the start: Rust 6.84, 9.41, 15.46; defaults (R=8,
+root-ahead) 8.32, 14.55, 3.06; `TL_V2_AHEAD=0` 10.20, 6.83, 5.11;
+`TL_V2_ROOTW=12` 6.92, 7.22, 5.98. root_us is the node log's per-block
+root time (`~/rsb/m3/rootus.py`), medians of the three runs' p50 / p99.
+
+```
+~/rsb/m3/loads5.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s5-r<n>-<arm> <impl> TL_FRONT_DISK2=~/rsb/m3/tl-disk2-d5 [env]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold / warm block p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms |
+|---|---|---|---|---|---|
+| Rust tempo | 34,421 [34,254-34,864] | 33,163 [28,668-33,985] | 938 / 835 | 607 / 100 | |
+| disk2, defaults | 4,691 [4,661-4,767] | 4,742 [4,466-4,764] | 424 / 427 | 4,415 / 317 | 17.3 / 48.6 |
+| disk2, root-ahead off | 4,569 [4,551-4,580] | 4,620 [4,596-4,659] | 428 / 423 | 5,774 / 245 | 55.8 / 173.2 |
+| disk2, R=12 | 4,607 [4,518-4,633] | 4,730 [4,710-4,753] | 427 / 423 | 4,242 / 1,099 | 19.0 / 48.3 |
+
+- disk2 does 13.6% of Rust's cold rate and 14.3% of its warm. Block
+  p50 is 305-322 ms in every disk2 run: the blocks are paced (the 300 ms
+  cadence), not root-bound.
+- Root-ahead cuts the root a block waits for to a third (p50 56 to 17 ms,
+  p99 173 to 49 ms) and wins cold with ranges apart (+2.7%). Warm is +2.6%
+  on the medians, but one default run (4,466) falls below off's range.
+- R=12 does not beat R=8 (cold 4,607 against 4,691, ranges overlapping),
+  so `V2R_DEF` stays 8.
+- Next on the thread is root-ahead's planning (`v2r_ah_go`, ~17% of the
+  thread in the daee73f5 profile).
