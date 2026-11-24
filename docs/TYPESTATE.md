@@ -88,7 +88,11 @@ transitions: `Pending -> by queue_push; -> Pending by queue_pop;`.
 A token that waits in a table between steps (a child process in a job
 slot) names the table with a line `parks T;`, where T is a global array of
 u64, and, when the session is `outlives;`, the function that empties it before
-the process exits with `drain D;` (#669: a cancellation exited with a curl
+the process exits with `drain D;`. Without `outlives;` (tokens that end
+with the process, such as a WebSocket subscription) there is no drain and
+no exit check: only the stores into T are the session's (122;
+tests/session ok_park_noout, reject_park_noout_store,
+reject_park_noout_drain) (#669: a cancellation exited with a curl
 child still in fetch_witness's job table):
 
     session FwChild {
@@ -104,7 +108,7 @@ child still in fetch_witness's job table):
 
 | error | what it rejects |
 |---|---|
-| 120 | `parks` without `outlives;` and `drain D;`, `callers;` or `callees;` without `parks`, `callees;` without `callers;`, or a drain that returns (its body must end in a call that never returns, as fw_abort's `return wf_die(code);`) |
+| 120 | `parks` with `outlives;` but no `drain D;`, `parks` without `outlives;` but with a drain, `callers;` or `callees;`, `callers;` or `callees;` without `parks`, `callees;` without `callers;`, or a drain that returns (its body must end in a call that never returns, as fw_abort's `return wf_die(code);`) |
 | 122 | a store into T outside the session's own transitions (clearing a slot elsewhere forgets a running child) |
 | 124 | a call that never returns in a function that reaches T (its body names T, or, with `callers;`, names a function that reaches T: it runs while tokens are parked), unless it calls D; in D itself, unless D empties T first |
 
@@ -205,6 +209,7 @@ storage handles (store/).
 | YsWorker | drivers/node_follow.tl | `-> YsLive by ys_fork; YsLive -> by ys_park; -> YsLive by ys_unpark; YsLive -> by ys_end; YsLive -> by ys_reaped; parks ys_pid; drain ys_exit; callers; callees; outlives;` a Y sender worker waits in ys_pid from its fork until ys_end (SIGKILL, reap) or ys_reaped (ys_take's poll reaped it); yf_import, which starts them, stops them (ys_stop, an emptier) before each return, and its block loop's callees in the follower's file (do_block, pipe_fork) exit only through ys_exit, which ends every slot | #651 (bugrev/ys_exit_651: 124 at do_block's exit 7); #518's class (bugrev/ys_import_leak_518: 124 when the loop's stop is missing); the follower's ELF keeps its 4,398,141 bytes (text +1,525 bytes: the transitions and the drain are calls) |
 | WfChild | witness_fix/process.tl wf_run | `-> WfLive by wf_fork; WfLive: wf_exited; WfLive: wf_group_drain; WfLive -> by wf_end; outlives;` a tool child, once forked, ends only by wf_end: SIGKILL to its process group, the leader reaped, the group drained, also before any exit | #665 (bugrev/witness_group_wait: 122; bugrev/witness_exit_live: 124) |
 | WfParse | witness_fix/process.tl, witness_fix/rpc.tl, fetch_blocks/rpc.tl | `-> WfParsing by wf_parse_fork; WfParsing -> by wf_schema_wait; outlives;` a batch's schema child (its JSON parsed in a fork so the parent's memory is untouched until it validates) is reaped, or killed and reaped past its deadline, on every path and before any exit | none fixed yet (preventive: an exit or retry between the fork and its wait leaves the child running, the class of #665; 124; the ELFs keep their sizes, 153,294 and 107,594 bytes) |
+| WsSub | node/rpc_ws.tl | `-> WsSubOn by rw_sub_on; WsSubOn -> by rw_sub_park; -> WsSubOn by rw_sub_unpark; WsSubOn -> by rw_sub_end; parks rw_kind;` a subscription (its kind) waits in rw_kind from eth_subscribe until eth_unsubscribe or its connection's close takes it out and rw_sub_end counts it out; no `outlives;`, so no drain | none fixed yet (preventive: a slot freed elsewhere would leave rw_nsub counting a subscription that is gone; 122). Validator text +1,107 bytes (0x4b5b8a to 0x4b5fdd), all in eth_subscribe, eth_unsubscribe and the connection close; notification paths only read rw_kind |
 | TxJournal | node/handler.tl hd_aa | `-> TxOpen by hd_tx_open; TxOpen -> by hd_tx_drop; TxOpen -> by hd_tx_close;` a transaction's journal, once opened, is on every path either reverted and ended (22 invalid or unavailable exits) or kept | none fixed yet (preventive: a forgotten revert would let a rejected transaction's writes reach the block; 124 for a forgotten end, 123 for a second) |
 | Build | node/propose.tl, node/val_glue.tl, drivers/node_build.tl | `-> Selected by pr_begin; Selected -> by pr_end;` (val_glue adds its vgl_ wrappers as the same steps) a block's selection is executed and sealed once, only when pr_begin succeeded | none fixed yet (preventive: sealing a failed or previous selection, or a build left half done; 127, 123, 124) |
 

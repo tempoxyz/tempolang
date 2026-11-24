@@ -60,13 +60,63 @@ var rw_snew: [u64; 16];          // syncing subscriptions made by the request
 var rw_nsnew: u64;               // being answered, notified after its answer
 var rw_cur: u64;                 // the connection being answered + 1
 var rw_nconn: u64;
-var rw_kind: [u64; RW_SUBS];     // 0 free
+var rw_kind: [u64; RW_SUBS];     // 0 free: the WsSub park table
 var rw_conn: [u64; RW_SUBS];
 var rw_jlen: [u64; RW_SUBS];
 var rw_id: u64;                  // RW_SUBS x 16
 var rw_json: u64;                // RW_SUBS x RW_JCAP: a logs filter
 var rw_nsub: u64;
 var rw_nb: u64;                  // notification buffer
+
+// A subscription as a session (docs/TYPESTATE.md, "Parking"): its token is
+// its kind (a SubKind other than Free), parked in rw_kind from
+// eth_subscribe until eth_unsubscribe or its connection's close takes it
+// out and ends it. Only these transitions store into rw_kind (122), so a
+// slot cannot be freed without rw_sub_end counting the subscription out,
+// nor taken without rw_sub_on. The tokens end with the process (no
+// "outlives;"), so an exit with subscriptions parked is not an error and
+// the table needs no drain.
+session WsSub {
+    -> WsSubOn by rw_sub_on;
+    WsSubOn -> by rw_sub_park;
+    -> WsSubOn by rw_sub_unpark;
+    WsSubOn -> by rw_sub_end;
+    parks rw_kind;
+}
+
+// A new subscription of kind k (0 for Free: none).
+fn rw_sub_on(k: u64) -> WsSubOn {
+    return k;
+}
+
+// Subscription t parked in slot j.
+fn rw_sub_park(j: u64, t: WsSubOn) -> u64 {
+    if j >= RW_SUBS {
+        rt_fatal(99);
+        return 0;
+    }
+    rw_kind[j] = t;
+    return 0;
+}
+
+// The subscription in slot j taken out (0 when the slot is free).
+fn rw_sub_unpark(j: u64) -> WsSubOn {
+    if j >= RW_SUBS {
+        rt_fatal(99);
+        return 0;
+    }
+    let t = rw_kind[j];
+    rw_kind[j] = 0;
+    return t;
+}
+
+// Subscription t ended: counted out.
+fn rw_sub_end(t: WsSubOn) -> u64 {
+    if rw_nsub > 0 {
+        rw_nsub = rw_nsub - 1;
+    }
+    return 0;
+}
 var rw_hd: u64;                  // 512: response head / frame header
 var rw_sv_rj: u64;
 var rw_sv_n: u64;
@@ -301,9 +351,9 @@ fn rw_close(i: u64) -> u64 {
     let j = 0;
     while j < RW_SUBS fuel RW_SUBS {
         if SubKind(rw_kind[j]) != SubKind.Free && rw_conn[j] == i {
-            rw_kind[j] = 0;
-            if rw_nsub > 0 {
-                rw_nsub = rw_nsub - 1;
+            let t = rw_sub_unpark(j);
+            if t != 0 {
+                rw_sub_end(t);
             }
         }
         j = j + 1;
@@ -778,7 +828,11 @@ fn m_subscribe() -> u64 {
     if j >= RW_SUBS {
         return rw_internal();
     }
-    rw_kind[j] = kind;
+    let t = rw_sub_on(kind);
+    if t == 0 {
+        return rw_internal();          // never: kind is not Free here
+    }
+    rw_sub_park(j, t);
     rw_conn[j] = cur - 1;
     rw_jlen[j] = jn;
     if jn > 0 {
@@ -844,9 +898,9 @@ fn m_unsubscribe() -> u64 {
             rj_need = sneed;
             rj_afterkey = saft;
             if same == 1 {
-                rw_kind[j] = 0;
-                if rw_nsub > 0 {
-                    rw_nsub = rw_nsub - 1;
+                let t = rw_sub_unpark(j);
+                if t != 0 {
+                    rw_sub_end(t);
                 }
                 return rj_bool(1);
             }

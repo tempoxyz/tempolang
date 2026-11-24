@@ -52,7 +52,10 @@
 //
 // Parking: "parks T;" (T a global u64 array) holds the session's tokens
 // between steps and "drain D;" names the function that empties T before
-// the process exits (both need "outlives;", and D never returns: 120).
+// the process exits ("outlives;" needs both, and D never returns: 120).
+// Without "outlives;" the tokens end with the process: no drain (a drain,
+// "callers;" or "callees;" line is 120) and no exit check, only 122 for a
+// store into T outside the transitions (node/rpc_ws.tl's WsSub).
 // Only the session's transitions store into T (122; a token stored there
 // is parked: moved); a call that never returns in a function reaching T
 // (naming T, or, with "callers;", naming a function that reaches it:
@@ -924,16 +927,26 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
         if g != 0 {
             any = 1;
             let d = ses_drain[sid];
-            if ses_sout[sid] == 0 || d == 0 || d > SYM_CAP {
-                un_fail(120, ses_dline[sid]);
-                return 0;
+            if ses_sout[sid] == 0 {
+                // Parked tokens that end with the process (no "outlives;"):
+                // only the stores into the table are checked (122), so no
+                // drain, and no callers or callees to send through one.
+                if d != 0 || ses_scall[sid] != 0 || ses_scallee[sid] != 0 {
+                    un_fail(120, ses_dline[sid]);
+                    return 0;
+                }
+            } else {
+                if d == 0 || d > SYM_CAP {
+                    un_fail(120, ses_dline[sid]);
+                    return 0;
+                }
+                if ses_noret[d - 1] == 0 {
+                    un_fail(120, ses_dline[sid]);
+                    return 0;
+                }
+                // The drain runs while tokens are parked, naming the table or not.
+                ses_touch[d - 1] = sid + 1;
             }
-            if ses_noret[d - 1] == 0 {
-                un_fail(120, ses_dline[sid]);
-                return 0;
-            }
-            // The drain runs while tokens are parked, naming the table or not.
-            ses_touch[d - 1] = sid + 1;
         } else if ses_drain[sid] != 0 || ses_scall[sid] != 0 || ses_scallee[sid] != 0 {
             un_fail(120, ses_dline[sid]);
             return 0;
@@ -1330,6 +1343,10 @@ const SES_UPR = 64;
     }
     let q = ses_touch[f];
     if q == 0 || q > SYM_CAP {
+        return 0;
+    }
+    // tokens that end with the process may be parked at an exit
+    if ses_sout[q - 1] == 0 {
         return 0;
     }
     let d = ses_drain[q - 1];
