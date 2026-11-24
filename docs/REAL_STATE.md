@@ -2328,3 +2328,53 @@ runs: x 7.5, 8.9, 10.2; w2 9.3, 10.3, 15.9. Results:
   13%; pr_seal 12%), node_finalized 11% (the finalization itself 3.7%, the
   merge's adoption 1.0%). Keeping each block's layer (sd2_keep) is 10%,
   most of it v2lu_add merging the layer into the union (7.9%).
+
+## M3 roots: root-ahead planned by bucket groups (2026-11-24)
+
+The commit after the base cache (4eca9e9f, store/v2_root.tl, "root-ahead
+plans by bucket groups, no per-pass sort of every note") targets
+root-ahead's planning. In the 4a3a503a profile the root itself was 10.2%
+of the validator thread, and root-ahead's planning (`v2r_ah_go`) 23.2%:
+`v2r_ah_order` (a sort of every note each pass) 5.9% and the plan's scan
+4.9%. Each note now joins its owner's bucket group when it is noted, a
+changed value marks only its group, and a pass plans the marked groups,
+sorting only each group's notes. Measured against main 123e463e without
+it, and main with root-ahead off (`TL_V2_AHEAD=0`), on the REAL_STATE.md
+method: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+txgen `tip20` at 50,000 tx/s offered, 90 s cold then 90 s warm, N=3
+rounds of four rotated arms under `flock ~/rsb/heavy.lock`. Bundles
+`~/rsb/m3/tl-disk2-m7` (123e463e) and `~/rsb/m3/tl-disk2-grp` (123e463e
+with the change, as pushed in 4eca9e9f). Load averages (1 min) at the
+start: Rust 6.42, 9.89, 9.62; groups 7.43, 9.25, 10.11; main 12.02, 8.50,
+9.58; off 9.21, 9.41, 5.58. root_us is the root a block waits for, from
+the node log (`~/rsb/m3/rootus.py`).
+
+```
+~/rsb/m3/loads7.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s7-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>] [TL_V2_AHEAD=0]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms |
+|---|---|---|---|---|---|---|
+| Rust tempo | 33,845 [33,176-35,147] | 33,389 [30,713-34,133] | 311 / 1,024 | 313 / 944 | 522 / 151 | |
+| disk2 123e463e | 9,219 [8,056-9,246] | 8,798 [8,091-9,377] | 391 / 579 | 392 / 546 | 1,854 / 145 | 35.6 / 50.0 |
+| disk2 123e463e + groups | 9,683 [9,673-9,855] | 9,629 [9,590-9,630] | 376 / 541 | 384 / 546 | 1,727 / 281 | 36.9 / 53.2 |
+| disk2 123e463e, TL_V2_AHEAD=0 | 9,061 [9,061-9,163] | 8,962 [8,838-9,264] | 392 / 560 | 395 / 543 | 1,713 / 243 | 143.9 / 198.3 |
+
+- Groups beat main: +5.0% cold and +9.4% warm on the medians, with the
+  ranges apart in both phases (groups' slowest run above main's fastest).
+  Main's third run (s7-r3-main, the slowest: 8,056 cold, read 2,721 B per
+  tx, cold p99 820 ms) overlapped another load on the box; without it
+  the gap is still 4.6% cold (9,246 best main against 9,673 slowest
+  groups). Cold blocks go from 391 to 376 ms at p50.
+- The root a block waits for is the same (36-37 ms p50), as expected:
+  the change moves planning cost off the validator thread between roots,
+  not the root.
+- Root-ahead still pays at main: off is 1.7% below main cold and 1.9%
+  above it warm on the medians, with the ranges overlapping in both
+  phases, but its root is 4x longer (144 ms p50 against 36 ms). Off does
+  not win either phase with the ranges apart, so the default stays on.
+- Against Rust: disk2 with groups does 28.6% of Rust's cold rate and
+  28.8% of its warm. Rust's root time is not in its logs on this method,
+  so there is no root comparison. Since then, d8630e8c (root workers
+  take ahead bases as readers) and ccdfa3db (disk2 M3: root-ahead
+  planned by a planner process) landed; their own N=3 runs follow.
