@@ -610,7 +610,14 @@ another arg form; the guard's balanceOf, whose host gd_abi_key decodes the
 claim receipt and hashes its key), and `returns G [bytesN] ..` over ghosts returns a view's
 words in order: an address or number right-aligned, bytesN left-aligned)
 and `revert ERR = SEL` (`revert ERR = panic K`: Solidity's Panic(uint256 K),
-such as the reference's checked-arithmetic 0x11). `arg P bool` decodes an
+such as the reference's checked-arithmetic 0x11; `revert ERR = SEL (CELL P)`
+reverts ERR(CELL[P]), the cell read after the op; `revert ERR = SEL (let
+NAME)` reverts ERR(x) for a computed x, the value the op's let NAME holds
+at the require that reverts, which that require's failing branch copies
+for the abi branch: the DEX's priceToTick, whose TickOutOfBounds(int16) is
+(price as i32 - 100000) as i16; the let must be set on every path to each
+require of ERR, before it and outside a loop body, else gen0 stops with
+error[revert_let], tests/gen0 revert_let and bad_revert_let_*). `arg P bool` decodes an
 ABI bool parameter (from T11 a word above 1 reverts empty, before any
 nonzero word is true), and `slot CELL = N word K field OFF WIDTH` packs a
 cell into the K-th word of a struct, K slots past its map slot. An assignment from the storage cell the require

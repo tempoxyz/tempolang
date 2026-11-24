@@ -656,7 +656,9 @@ fn g0_block(s: u64) -> u64 {
         }
         g0_rl = 0;
         if k == 4 {
+            let lm = g0_lmask;
             g0_for(s);
+            g0_lmask = lm;
         } else if k == 0 {
             g0_rq = 1;
             g0_cond(s_a[s], s_b[s]);
@@ -665,6 +667,7 @@ fn g0_block(s: u64) -> u64 {
             g0_f(25);
             g0_nl();
             g0_dep = g0_dep + 1;
+            g0_rvcopy(s);
             g0_ind();
             g0_f(41);
             put_num(g_req_k[s]);
@@ -713,6 +716,9 @@ fn g0_block(s: u64) -> u64 {
             g0_loc(l);
             g0_f(39);
             g0_nl();
+            if s_a[s] < 64 {
+                g0_lmask = g0_lmask | (1 << s_a[s]);
+            }
         } else if k == 2 {
             let v = rv;
             if rv == 0 {
@@ -784,9 +790,11 @@ fn g0_block(s: u64) -> u64 {
             g0_ind();
             g0_f(26);
             g0_nl();
+            let lm0 = g0_lmask;
             g0_dep = g0_dep + 1;
             g0_block(s_c[s]);
             g0_dep = g0_dep - 1;
+            g0_lmask = lm0;
             if s_d[s] != NIL {
                 g0_cs = cs1;
                 g0_ind();
@@ -795,6 +803,7 @@ fn g0_block(s: u64) -> u64 {
                 g0_dep = g0_dep + 1;
                 g0_block(s_d[s]);
                 g0_dep = g0_dep - 1;
+                g0_lmask = lm0;
             }
             g0_cs = cs0;
             g0_cl = cl0;
@@ -914,6 +923,7 @@ fn gen0(px: u64, path: u64) -> u64 {
         g0_tb = G0_T0;
         g0_fo = g0_fr[o];
         g0_cop = o;
+        g0_lmask = 0;
         g0_block(op_body[o]);
         g0_fo = 0;
         g0_ind();
@@ -924,6 +934,9 @@ fn gen0(px: u64, path: u64) -> u64 {
         g0_nl();
         g0_nl();
         o = o + 1;
+    }
+    if g0_hasrvl() {
+        g0_lvf(2);
     }
     // var P_w: u64;  @once @trusted(..) @span(return, N) fn P_ws() -> u64 { if P_w == 0 { P_w = arena_alloc(N); lr_zero(P_w); } return P_w; }
     // (@once: a first-use initializer, so @run code may reach it)
@@ -4369,7 +4382,23 @@ fn g0_abi(g: u64) -> u64 {
         let k = g0_nfind(9, 0);
         while k != NIL fuel MAX_NODE {
             let tk = nd_t[k];
-            if tk + 4 != nd_end[k] && g0_nis(tk + 3, 27) == 0 {
+            if tk + 4 != nd_end[k] && g0_nis(tk + 3, 27) == 0 && g0_islet(tk + 5) {
+                // "(let NAME)": the value P_rv holds, op o's let NAME at
+                // the require that reverted
+                g0_ntag(tk + 4, T_LPAREN);
+                g0_ntag(tk + 6, T_IDENT);
+                g0_ntag(tk + 7, T_RPAREN);
+                if tk + 8 != nd_end[k] {
+                    g0_nbad();
+                }
+                if g0_lfind(o, tk + 6) != NIL {
+                    g0_n(94);
+                    g0_tok(tk + 1);
+                    g0_lvf(1);
+                    g0_tok(g0_ntag(tk + 3, T_NUMBER));
+                    g0_n(98);
+                }
+            } else if tk + 4 != nd_end[k] && g0_nis(tk + 3, 27) == 0 {
                 g0_ntag(tk + 4, T_LPAREN);
                 let cs = g0_nstate(tk + 5);
                 g0_ntag(tk + 7, T_RPAREN);
@@ -5353,5 +5382,125 @@ fn g0_rhook(k: u64) -> u64 {
         g0_sname(g0_ronce - 1);
         g0_rf(24);
     }
+    return 0;
+}
+
+// ---- revert arguments from lets: "node revert ERR = SEL (let NAME);" ----
+// ERR(x) for a computed x, such as the DEX's TickOutOfBounds(int16) of a
+// price: x is the value op's let NAME holds at the require that reverts
+// with ERR. That require's failing branch copies the let to P_rv, and the
+// op's abi branch returns it as the error's argument word. The let must be
+// set on every path to each require of ERR (before it, in its block or an
+// enclosing one, not inside a loop body), else error[revert_let].
+var g0_lmask: u64;
+var g0_lvx: [u8; 505] = "lr_copy(bufaddr($_rv), ~ {\n            if $_err != NP_OK {\n                return $_err;\n            }\n            let t = $_nw() + 384;\n            lr_copy(t, bufaddr($_rv));\n            np_rev(~// The argument of a revert declared (let NAME): that let's value at the\n// require that reverted.\nvar $_rv: [u8; 32];\n\n~gen0: line ~: error[revert_let]: ~ reverts with let `~`, which is not set on every path to this require: set it before the require, in its block or an enclosing one, outside a loop body\n~";
+var g0_lvk: [u64; 16];
+
+fn g0_lvf(k: u64) -> u64 {
+    if g0_lvk[0] == 0 {
+        let i = 0;
+        let n = 1;
+        while g0_lvx[i] != 0 && n < 16 fuel 505 {
+            if g0_lvx[i] == '~' {
+                g0_lvk[n] = i + 1;
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+        g0_lvk[0] = 1;
+    }
+    let p = 0;
+    if k > 0 && k < 16 {
+        p = g0_lvk[k];
+    }
+    while g0_lvx[p] != '~' fuel 505 {
+        if g0_lvx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_lvx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Whether token t is the word let.
+fn g0_islet(t: u64) -> u64 {
+    if t >= n_tok || tk_tag[t] != T_IDENT || tk_e[t] != tk_s[t] + 3 {
+        return 0;
+    }
+    let s = tk_s[t];
+    return src[s] == 'l' && src[s + 1] == 'e' && src[s + 2] == 't';
+}
+
+// The NAME token of error e1's (1-based) "(let NAME)" revert declaration,
+// else NIL.
+fn g0_rvl(e1: u64) -> u64 {
+    if e1 == 0 || e1 > g_n_errs {
+        return NIL;
+    }
+    let j = g0_nfind(9, 0);
+    while j != NIL fuel MAX_NODE {
+        let t = nd_t[j];
+        if t + 8 == nd_end[j] && tk_tag[t + 4] == T_LPAREN && g0_islet(t + 5) && src_eq(g_err_s[e1 - 1], g_err_e[e1 - 1], tk_s[t + 1], tk_e[t + 1]) {
+            return t + 6;
+        }
+        j = g0_nfind(9, j + 1);
+    }
+    return NIL;
+}
+
+// Whether any revert is declared (let NAME).
+fn g0_hasrvl() -> u64 {
+    let j = g0_nfind(9, 0);
+    while j != NIL fuel MAX_NODE {
+        let t = nd_t[j];
+        if t + 8 == nd_end[j] && tk_tag[t + 4] == T_LPAREN && g0_islet(t + 5) {
+            return 1;
+        }
+        j = g0_nfind(9, j + 1);
+    }
+    return 0;
+}
+
+// The index of op o's let named by token t, else NIL.
+fn g0_lfind(o: u64, t: u64) -> u64 {
+    let j = 0;
+    while j < op_nl[o] fuel MAX_LOCALS {
+        let l = op_l0[o] + j;
+        if src_eq(la_s[l], la_e[l], tk_s[t], tk_e[t]) {
+            return j;
+        }
+        j = j + 1;
+    }
+    return NIL;
+}
+
+// Require s of the op being written: when its error is declared (let
+// NAME), copy that let to P_rv, or stop with error[revert_let] when the
+// let is not set on every path here.
+fn g0_rvcopy(s: u64) -> u64 {
+    let t = g0_rvl(g_req_k[s]);
+    if t == NIL {
+        return 0;
+    }
+    let j = g0_lfind(g0_cop, t);
+    if j == NIL || j >= 64 || ((g0_lmask >> j) & 1) == 0 {
+        n_out = 0;
+        g0_lvf(3);
+        put_num(s_line[s]);
+        g0_lvf(4);
+        g0_tok(t - 5);
+        g0_lvf(5);
+        g0_tok(t);
+        g0_lvf(6);
+        tlc_eflush();
+        exit(4);
+    }
+    g0_ind();
+    g0_lvf(0);
+    g0_loc(1 + j);
+    g0_f(39);
+    g0_nl();
     return 0;
 }

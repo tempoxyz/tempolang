@@ -3165,13 +3165,6 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
 
 // ---- views and the remaining entry points ---------------------------------------------
 
-// int16 return word.
-@total fn dx_ret_tick(tb: u64) -> u64 {
-    dx_word_tick(np_o(), tb);
-    np_out_len = 32;
-    return NP_OK;
-}
-
 // getTickLevel(base, tick, isBid) -> (head, tail, totalLiquidity).
 fn dx_view_level(base20: u64, tb: u64, is_bid: u64) -> u64 {
     if np_is_tip20(base20) == 0 {
@@ -3374,24 +3367,6 @@ fn dx_cancel_stale(id: u64) -> u64 {
 // Views and entry points not in np_dex's main list; NP_NOTPC when sel is none.
 fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let a0 = dx_w();
-    if sel == 0x87b4e352 {
-        // priceToTick(uint32)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        dx_arg_u32(inp, 0);
-        let price = dx_u & 0xffffffff;       // dx_arg_u32: 4 bytes
-        if price < 98000 || price > 102000 {
-            // (price as i32 - 100000) as i16
-            let tv = (price + 0x100000000 - 100000) & 0xffff;
-            return dx_rev_tick(DXE_TICK_OOB, tv ^ 0x8000);
-        }
-        let tb2 = price - 67232;
-        if gas_tempo >= Fork.T2 && (tb2 - DX_MIN_TB) % 10 != 0 {
-            return dx_rev(DXE_INVALID_TICK);
-        }
-        return dx_ret_tick(tb2);
-    }
     if sel == 0x949bc662 {
         // getTickLevel(base, tick, isBid)
         if np_need(n, 3) == 0 {

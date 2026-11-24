@@ -21,11 +21,15 @@
 // Slice 4: tickToPrice(int16) (mod.rs, orderbook.rs): price = 100000 +
 // tick; from T2 a tick not a multiple of TICK_SPACING is InvalidTick. A tick
 // arrives as its 16 low bits (two's complement), as alloy's int16 before T11
-// (np_abi_ok checks the rest). priceToTick stays in pc_dex.tl: its
-// TickOutOfBounds(int16) argument is computed, and a revert's argument here
-// is a stored cell (a ghost write before the require is a write). Word 4 is read whole
+// (np_abi_ok checks the rest). Word 4 is read whole
 // and split here, so the program stays unpacked (withdraw's bool host input
 // needs that: gen0 orders it against no pending packed writes).
+// Slice 5: priceToTick(uint32) (mod.rs price_to_tick): outside MIN_PRICE ..
+// MAX_PRICE, TickOutOfBounds with the computed (price as i32 - 100000) as
+// i16, a let the revert declares (node revert ERR = SEL (let NAME)); from T2
+// a price not a multiple of TICK_SPACING is InvalidTick; else the tick
+// price - 100000 as an int16 word. A price arrives as its 4 low bytes, as
+// alloy's uint32 before T11.
 ledger stablecoin_dex_node;
 
 // int16 ticks as ABI words: two's complement, sign-extended
@@ -38,6 +42,8 @@ const MIN_PRICE: u256 = 98000;
 const MAX_PRICE: u256 = 102000;
 // 2^256 - 65536: an int16 below zero, stored as its 16-bit two's complement
 // t, is the ABI word t + NEG16
+// 2^256 - 100000: a price below PRICE_SCALE, less it, as an int16 ABI word
+const NEG_SCALE: u256 = 115792089237316195423570985008687907853269984665640564039457584007913129539936;
 const NEG16: u256 = 115792089237316195423570985008687907853269984665640564039457584007913129574400;
 
 state book_base: map[bytes32] address;
@@ -137,6 +143,26 @@ op tick_to_price(tick: u64) {
     }
 }
 
+// priceToTick(uint32) (mod.rs price_to_tick): from T2 a price not a
+// multiple of TICK_SPACING is InvalidTick; outside MIN_PRICE..MAX_PRICE it
+// is TickOutOfBounds((price as i32 - 100000) as i16): the 16 low bits of
+// price - 100000 (price + 31072, as 2^17 is 0 mod 2^16), sign-extended.
+op price_to_tick(price: u64) {
+    let s = price + 31072;
+    let t16 = s - (s / 65536) * 65536;
+    let tw = t16 + (t16 / 32768) * NEG16;
+    require price >= MIN_PRICE else TickOutOfBounds;
+    require price <= MAX_PRICE else TickOutOfBounds;
+    if !pre_t2 {
+        require price == (price / 10) * 10 else InvalidTick;
+    }
+    if price >= PRICE_SCALE {
+        out = price - PRICE_SCALE;
+    } else {
+        out = price + NEG_SCALE;
+    }
+}
+
 op withdraw(user: address, token: address, amount: u256) {
     require kept else Unreachable;
     let bal = balances[user][token];
@@ -157,6 +183,7 @@ node ghost out_base;
 node ghost out_quote;
 node ghost out_bid;
 node revert InvalidTick = 0xce8ef7fc;
+node revert TickOutOfBounds = 0xb549f7dd (let tw);
 node input kept host np_dex_keep metered;
 node fork_before pre_t2 = T2;
 node revert Unreachable = 0xdead0001;
@@ -173,5 +200,6 @@ node abi get_next_order_id = 0x2a58b330 returns out word;
 node abi balance_of = 0xf7888aec returns out word;
 node abi books = 0x0c0dee70 returns out_base out_quote out_bid out;
 node abi tick_to_price = 0x269a311d arg tick uint16 returns out;
+node abi price_to_tick = 0x87b4e352 arg price uint32 returns out word;
 node abi withdraw = 0x08fab167 caller user mut arg amount uint128;
 node emit withdraw host np_dex_wd_send;

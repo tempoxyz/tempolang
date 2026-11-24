@@ -10,7 +10,8 @@
 # (drive_checked.tl), bool_word.tl's bool reads (drive_bool_word.tl), bytes_arg.tl's host-decoded bytes argument and model
 # cell (drive_bytes_arg.tl), input_word.tl's word-wide plain inputs
 # (drive_input_word.tl), view_field.tl's field cell views
-# (drive_view_field.tl); gen0 rejects each bad_*.tl.
+# (drive_view_field.tl), revert_let.tl's computed revert arguments
+# (drive_revert_let.tl); gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
 # built pre-change gen0 executable; compare all original fixtures byte-for-byte.
 set -eu
@@ -27,7 +28,7 @@ chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
-  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ] && [ "$1" != view_field ]; then
+  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ] && [ "$1" != view_field ] && [ "$1" != revert_let ]; then
     if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! cmp -s "$T/$1.old.tl" "$T/$1.mod.tl"; then
       echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
     fi
@@ -55,6 +56,7 @@ run view_field tlv drive_view_field "scalar views of field cells: one metered sl
 run checked tlk drive_checked "checked narrow reads: Panic(0x11) above the width, metered and unmetered; packed unchecked"
 run bool_word tlo drive_bool_word "a bool cell is its stored word's != 0: a whole word or packed byte of 2 reads true"
 run input_word tlw drive_input_word "plain inputs as wide as their externs: an address and a bytes32 read whole"
+run revert_let tlj drive_revert_let "a revert's computed argument: the let at its require, as the error's word"
 # list.tl: list cells, a scalar view, system N and a raw entry (gen0 accepts
 # it; the node runs the generated current_committee module, whose behavior
 # tests/node/pcvec/committee.txt checks against the reference)
@@ -92,7 +94,7 @@ for b in "$D"/bad_*.tl; do
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*)
+      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*|bad_revert_let_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue
@@ -102,6 +104,12 @@ for b in "$D"/bad_*.tl; do
     if [ "$(basename "$b")" = bad_pad_unused.tl ] && ! grep -q '^gen0: line 19: the packed word of typ has bytes no cell holds' "$T/err"; then
       echo "FAIL gen0 bad_pad_unused.tl: wanted line 19's unused-bytes error, got: $(head -c 300 "$T/err")"; fail=1; continue
     fi
+    # a revert's let must be set on every path to its require
+    case "$(basename "$b")" in bad_revert_let_*)
+      if ! grep -q 'error\[revert_let\]: TooBig reverts with let .d.' "$T/err"; then
+        echo "FAIL gen0 $(basename "$b"): wanted error[revert_let], got: $(head -c 300 "$T/err")"; fail=1; continue
+      fi ;;
+    esac
     echo "PASS gen0 rejects $(basename "$b")"
   fi
 done
