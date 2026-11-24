@@ -200,8 +200,11 @@ var vg_sel_ms: u64;
 // starts no earlier. Not for the re-proposal of an epoch's last block,
 // nor on a parent this validator holds neither as a candidate nor as its
 // finalized tip. The node
-// input's "T <ms>" sets it (0: propose at once, as before).
-const VG_BLOCK_MS = 550;
+// input's "T <ms>" sets it (0: propose at once, as before). 400 rather
+// than tempo's 550: a lone validator fed by its RPC (docs/REAL_STATE.md's
+// load) waited 111-116 ms of each ~350 ms block at 550 and 59-61 ms at
+// 400, landing 32,148 -> 35,738 tx/s on the box A/B (docs/PERF.md).
+const VG_BLOCK_MS = 400;
 var vg_block_ms: u64;
 var vg_n_pace: u64;          // proposals that waited for the cadence
 var vg_pace_v: u64;          // the view the wait began in, + 1
