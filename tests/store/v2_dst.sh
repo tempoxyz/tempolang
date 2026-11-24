@@ -25,7 +25,9 @@
 # (v2w_canary 7, 8: finalizing a kept layer keeps the segments above it
 # too; a batch with a wipe kept) run in mode U, canary 22 (the delta
 # layers' union forgets wipes) in mode D; every read check in the WAL modes
-# also compares the union's answers with a search of every layer.
+# also compares the union's answers with a search of every layer. Canary
+# 20 (v2w_canary 10: the syncer's answer taken without the sync, so a block
+# is acknowledged before its record is durable) runs in mode C.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -78,10 +80,11 @@ while [ $o -le 64 ]; do
     o=$((o + 1))
 done
 echo "v2_dst every-op runs=$swept"
-for c in 1 2 3 4 11 12 13 14 17 18 22; do
+for c in 1 2 3 4 11 12 13 14 17 18 20 22; do
     m=c
     [ $c -gt 10 ] && m=C
     [ $c -gt 16 ] && m=U
+    [ $c = 20 ] && m=C
     [ $c -gt 20 ] && m=D
     s=1; caught=0
     while [ $s -le 40 ] && [ $caught = 0 ]; do

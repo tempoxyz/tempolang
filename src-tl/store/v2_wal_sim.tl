@@ -52,8 +52,33 @@ var v2wd_ctr: u64;
     return 0;
 }
 
+// The simulated syncer: the sync runs at the wait, so a crash between
+// the send and the wait loses what a real syncer may not have synced yet.
+var v2wd_sfly: u64;
+
+@total fn v2wd_sync_send() -> u64 {
+    if v2wd_isopen == 0 {
+        return 0;
+    }
+    v2wd_sfly = 1;
+    return 1;
+}
+
+fn v2wd_sync_wait() -> u64 {
+    if v2wd_sfly == 0 {
+        return 0;
+    }
+    v2wd_sfly = 0;
+    if v2w_canary == 10 {
+        // canary: acknowledged without the sync (must be caught)
+        return 0;
+    }
+    return v2wd_sync();
+}
+
 @total fn v2wd_close() -> u64 {
     v2wd_isopen = 0;
+    v2wd_sfly = 0;
     return 0;
 }
 

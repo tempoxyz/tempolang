@@ -57,6 +57,9 @@ session Blk {
     Rooted -> by v2b_drop;
     Logged -> Durable by v2b_sync;
     Durable -> Applied by v2b_apply;
+    Logged -> WalSync by v2b_send;
+    WalSync -> WalApplied by v2b_apply_fly;
+    WalApplied -> Applied by v2b_land;
 }
 
 var v2w_ready: u64;
@@ -77,6 +80,8 @@ var v2w_hdr: [u8; 512];
 var v2w_path: [u8; 4096];
 
 // counters
+var v2w_fly: u64;                 // 1: the record's sync is with the syncer
+var v2w_async: u64;               // syncs the syncer ran
 var v2w_records: u64;
 var v2w_bytes: u64;
 var v2w_replayed: u64;
@@ -385,6 +390,35 @@ fn v2b_sync(l: Logged) -> Durable {
     return 1;
 }
 
+// The record's fdatasync handed to the WAL's syncer (store/v2_wal_file.tl;
+// in place when there is none): it runs while the finalization applies the
+// layer and starts a merge, and the block is acknowledged only once it
+// landed (v2b_land).
+fn v2b_send(l: Logged) -> WalSync {
+    v2w_fly = 0;
+    if v2w_canary != 1 {
+        if v2wd_sync_send() == 1 {
+            v2w_fly = 1;
+            v2w_async = wadd(v2w_async, 1);
+        } else if v2wd_sync() != 0 {
+            return v2_halt(78);
+        }
+        v2w_syncs = wadd(v2w_syncs, 1);
+    }
+    return 1;
+}
+
+// The applied block's record durable: the block is acknowledged after this.
+fn v2b_land(s: WalApplied) -> Applied {
+    if v2w_fly == 1 {
+        v2w_fly = 0;
+        if v2wd_sync_wait() != 0 {
+            return v2_halt(78);
+        }
+    }
+    return 1;
+}
+
 // A record recovery read back: durable already.
 fn v2b_replayed(r: Rooted) -> Durable {
     v2w_replayed = wadd(v2w_replayed, 1);
@@ -394,6 +428,16 @@ fn v2b_replayed(r: Rooted) -> Durable {
 // The batch kept as the newest delta layer; the summaries kept, tries
 // promoted, deepened or dropped; the block and root committed in RAM.
 fn v2b_apply(d: Durable) -> Applied {
+    return v2b_apply_do();
+}
+
+// The same while its record's sync is in flight (all in RAM: a crash
+// before it lands loses the block, which was not acknowledged).
+fn v2b_apply_fly(f: WalSync) -> WalApplied {
+    return v2b_apply_do();
+}
+
+fn v2b_apply_do() -> u64 {
     if v2_unfin() != 0 {
         return v2_halt(V2_HALT + 25);
     }
@@ -436,15 +480,22 @@ fn v2_finalize(block: u64) -> u64 {
     if l == 0 {
         return v2w_rc;
     }
-    let d = v2b_sync(l);
-    if d == 0 {
+    let f = v2b_send(l);
+    if f == 0 {
         return 2;
     }
-    let ap = v2b_apply(d);
+    let s = v2b_apply_fly(f);
+    if s == 0 {
+        return 2;
+    }
+    // a merge may start while the record lands: what it makes durable
+    // already holds the block
+    let rc = v2m_after();
+    let ap = v2b_land(s);
     if ap == 0 {
         return 2;
     }
-    return v2m_after();
+    return rc;
 }
 
 // --- open, recovery, close ------------------------------------------------------
@@ -820,6 +871,7 @@ fn v2w_close() -> u64 {
 session Blk {
     Built -> Rooted by v2b_kept;
     Durable -> Applied by v2b_promote;
+    WalSync -> WalApplied by v2b_promote_fly;
 }
 
 const V2U_MAX = 64;
@@ -1040,6 +1092,14 @@ fn v2b_kept(b: Built) -> Rooted {
 // The bottom kept layer final: its segment permanent, the layers above it
 // one place down, the block and root committed in RAM.
 fn v2b_promote(d: Durable) -> Applied {
+    return v2b_promote_do();
+}
+
+fn v2b_promote_fly(f: WalSync) -> WalApplied {
+    return v2b_promote_do();
+}
+
+fn v2b_promote_do() -> u64 {
     let k = v2_unfin();
     if k == 0 || k > V2U_MAX {
         return v2_halt(V2_HALT + 25);
@@ -1085,15 +1145,20 @@ fn v2_finalize_kept(block: u64) -> u64 {
     if l == 0 {
         return v2w_rc;
     }
-    let d = v2b_sync(l);
-    if d == 0 {
+    let f = v2b_send(l);
+    if f == 0 {
         return 2;
     }
-    let ap = v2b_promote(d);
+    let s = v2b_promote_fly(f);
+    if s == 0 {
+        return 2;
+    }
+    let rc = v2m_after();
+    let ap = v2b_land(s);
     if ap == 0 {
         return 2;
     }
-    return v2m_after();
+    return rc;
 }
 
 // Kept-root counters: 0 kept, 1 finalized kept, 2 popped.

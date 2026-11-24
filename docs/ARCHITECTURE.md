@@ -3009,6 +3009,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_file.tl` | `v2d_pread1` | raw syscall: pread64 of at most n bytes at off into the n-byte span dst |
 | `src-tl/store/v2_file.tl` | `v2d_pwrite1` | raw syscall: pwrite64 of at most n bytes of the n-byte span src at off |
 | `src-tl/store/v2_file.tl` | `v2d_sync` | raw syscall: fdatasync of the open datadir file |
+| `src-tl/store/v2_file.tl` | `v2d_drop_fd` | raw syscall: close of this process's datadir fd, in a forked child that never reads the store (the WAL's syncer): its reference to the file, and so to the node's flock, goes |
 | `src-tl/store/v2_file.tl` | `v2d_close` | raw syscall: close of the open datadir file (its flock goes with it) |
 | `src-tl/store/v2_import.tl` | `v2i_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/v2_import.tl` | `v2i_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, halts when it fails |
@@ -3048,6 +3049,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_wal_file.tl` | `v2wd_pread1` | raw syscall: pread64 of at most n bytes at off of the WAL file into the n-byte span dst |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_pwrite1` | raw syscall: pwrite64 of at most n bytes of the n-byte span src at off of the WAL file |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_sync` | raw syscall: fdatasync of the open WAL file |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_syncer_loop` | raw syscalls, in the forked syncer only: read 8 bytes from the request pipe rq into its own 8-byte v2wd_sm (retried on EINTR), fdatasync of the open WAL file, write one status byte to the answer pipe ws; exit_group(0) on EOF, a short read or a 0 request; never returns |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_syncer_start` | raw syscalls: two pipe2(O_CLOEXEC) into its own 16-byte v2wd_sp, fork; the child (prctl PR_SET_PDEATHSIG through v2wd_pdeath, the datadir fd dropped) closes the ends it does not use and runs v2wd_syncer_loop; the parent closes the child's ends and keeps the request write end and the answer read end. 0, or 1 when a pipe or the fork failed (the caller syncs in place) |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_sync_req` | raw syscall: write of 8 bytes of its own 8-byte v2wd_sm to the syncer's request pipe: 1 when all were written |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_sync_ans` | raw syscall: read of the syncer's status byte from its answer pipe into its own 8-byte v2wd_sm, retried on EINTR: 0 when it synced, 1 when it failed or is gone |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_sync_close_fds` | raw syscalls: close of the syncer's two pipe ends |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_close` | raw syscall: close of the open WAL file |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_nonce` | raw syscalls: clock_gettime(CLOCK_REALTIME) into its own 16-byte v2wd_ts and getpid, mixed into a WAL id |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, halts (78) when it fails |

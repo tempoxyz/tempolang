@@ -396,8 +396,11 @@ without buckets ahead, and the layers' lookups in planning (M2).
 - **An acknowledged finalized block is durable**, as in v1. Finalization
   appends the block's logical record to `wal.v2` (block number, parent root,
   root, and the sorted dirty list as `(key, new value)`, ~40 B per write) and
-  waits for its `fdatasync`, which runs on the syncer process while the next
-  block executes (v1's KvLog shape took the log step from 28 to 2.6 ms). Rust is
+  waits for its `fdatasync`, which runs on the syncer process (as built,
+  store/v2_wal_file.tl: forked at the first finalization, one request and
+  one status byte over two pipes) while the finalization applies the layer
+  and starts a merge, and is waited for before `v2_finalize` returns (v1's
+  KvLog shape took the log step from 28 to 2.6 ms). Rust is
   weaker: it acknowledges after batched persistence every ~25 blocks and relies
   on consensus to re-deliver what a crash lost.
 - **Checkpoints are merges.** The merger (§7) writes new pages copy-on-write,
@@ -758,7 +761,7 @@ v2_wal_file.tl and v2_wal_sim.tl), for the M3-M6 builders:
 | Call | What |
 |---|---|
 | `v2w_open(path)`, `v2w_create(path, flags)` | v2_open (or create) plus `wal.v2` beside `state.v2` (`<name>.wal` beside any other name; made and fallocated, 1 GiB and its header page, when missing), then recovery: every whole record after the superblock's block replayed and checked against its root; 16 when the WAL file's header names another datadir |
-| `v2_finalize(block)` | the staged batch final: rooted (the pending root is reused), its logical record appended and fdatasynced, then kept as a delta layer; returns once durable. Replaces `v2_commit` for the node (`v2_commit` returns 14 while layers wait) |
+| `v2_finalize(block)` | the staged batch final: rooted (the pending root is reused), its logical record appended, its fdatasync handed to the WAL's syncer while it is kept as a delta layer and a merge may start; returns once the syncer answered (durable). The simulated device syncs at that wait (canary 20 skips it). Replaces `v2_commit` for the node (`v2_commit` returns 14 while layers wait) |
 | `v2m_merge()` | every layer into pages; `v2_finalize` calls it at `v2w_k` layers (32), `v2w_budget` layer bytes (2 GiB) or half the ring |
 | `v2w_close()`, `v2w_drop()` | a clean close (merge first) or a close that writes nothing (recovery replays) |
 | `v2w_config(k, budget, ring)` | before open |

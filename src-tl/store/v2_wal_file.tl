@@ -30,6 +30,7 @@ var v2wd_path: [u8; 4096];
     }
     v2wd_fd = fd;
     v2wd_isopen = 1;
+    v2wd_sown = syscall6(39, 0, 0, 0, 0, 0, 0);
     v2wd_bytes = load64(bufaddr(v2wd_st) + 48) / 4096 * 4096;
     return 0;
 }
@@ -133,7 +134,151 @@ fn v2wd_grow(size: u64) -> u64 {
     return 0;
 }
 
+// --- the syncer --------------------------------------------------------------------
+// A process of its own, forked at the first v2wd_sync_send of the process
+// that opened the WAL, that fdatasyncs the WAL file on request, so the
+// finalization that wrote a record goes on (its layer, a merge's start)
+// while the record reaches the media: 8 bytes on its request pipe ask
+// for one fdatasync (0: exit), one status byte on its answer pipe (0: done,
+// 1: it failed) answers it. It dies with the process that forked it
+// (PR_SET_PDEATHSIG), and holds no reference to the datadir file, so its
+// flock goes with the node (v2d_drop_fd).
+var v2wd_spid: u64;               // the syncer, or 0
+var v2wd_sq: u64;                 // its request pipe (write end)
+var v2wd_sa: u64;                 // its answer pipe (read end)
+var v2wd_sown: u64;               // the process that may start it (opened the WAL)
+var v2wd_sfly: u64;               // 1: a request is not answered yet
+var v2wd_sp: [u8; 16];
+var v2wd_sm: [u8; 8];
+
+@trusted("raw syscalls, in the forked syncer only: read 8 bytes from the request pipe rq into its own 8-byte v2wd_sm (retried on EINTR), fdatasync of the open WAL file, write one status byte to the answer pipe ws; exit_group(0) on EOF, a short read or a 0 request; never returns") fn v2wd_syncer_loop(rq: u64, ws: u64) -> u64 {
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        it = it + 1;
+        let r = syscall6(0, rq, bufaddr(v2wd_sm), 8, 0, 0, 0);
+        if r == V2WD_EINTR {
+            r = 0;
+        } else {
+            if r != 8 || load64(bufaddr(v2wd_sm)) == 0 {
+                syscall6(231, 0, 0, 0, 0, 0, 0);
+            }
+            store8(bufaddr(v2wd_sm), 0);
+            if syscall6(75, v2wd_fd, 0, 0, 0, 0, 0) != 0 {
+                store8(bufaddr(v2wd_sm), 1);
+            }
+            syscall6(1, ws, bufaddr(v2wd_sm), 1, 0, 0, 0);
+        }
+    }
+    syscall6(231, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+@trusted("raw syscalls: two pipe2(O_CLOEXEC) into its own 16-byte v2wd_sp, fork; the child (prctl PR_SET_PDEATHSIG through v2wd_pdeath, the datadir fd dropped) closes the ends it does not use and runs v2wd_syncer_loop; the parent closes the child's ends and keeps the request write end and the answer read end. 0, or 1 when a pipe or the fork failed (the caller syncs in place)") fn v2wd_syncer_start() -> u64 {
+    let p = bufaddr(v2wd_sp);
+    if syscall6(293, p, 524288, 0, 0, 0, 0) != 0 {
+        return 1;
+    }
+    let rq = load64(p) & 0xFFFFFFFF;
+    let wq = load64(p) >> 32;
+    if syscall6(293, p, 524288, 0, 0, 0, 0) != 0 {
+        syscall6(3, rq, 0, 0, 0, 0, 0);
+        syscall6(3, wq, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    let ra = load64(p) & 0xFFFFFFFF;
+    let wa = load64(p) >> 32;
+    let parent = syscall6(39, 0, 0, 0, 0, 0, 0);
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 {
+        v2wd_pdeath(parent);
+        v2d_drop_fd();
+        syscall6(3, wq, 0, 0, 0, 0, 0);
+        syscall6(3, ra, 0, 0, 0, 0, 0);
+        v2wd_syncer_loop(rq, wa);
+    }
+    syscall6(3, rq, 0, 0, 0, 0, 0);
+    syscall6(3, wa, 0, 0, 0, 0, 0);
+    if slt(pid, 0) == 1 {
+        syscall6(3, wq, 0, 0, 0, 0, 0);
+        syscall6(3, ra, 0, 0, 0, 0, 0);
+        return 1;
+    }
+    v2wd_spid = pid;
+    v2wd_sq = wq;
+    v2wd_sa = ra;
+    return 0;
+}
+
+@trusted("raw syscall: write of 8 bytes of its own 8-byte v2wd_sm to the syncer's request pipe: 1 when all were written") fn v2wd_sync_req(v: u64) -> u64 {
+    store64(bufaddr(v2wd_sm), v);
+    if syscall6(1, v2wd_sq, bufaddr(v2wd_sm), 8, 0, 0, 0) == 8 {
+        return 1;
+    }
+    return 0;
+}
+
+@trusted("raw syscall: read of the syncer's status byte from its answer pipe into its own 8-byte v2wd_sm, retried on EINTR: 0 when it synced, 1 when it failed or is gone") fn v2wd_sync_ans() -> u64 {
+    let t = 0;
+    while t < 1000000 fuel 1000000 {
+        t = t + 1;
+        let r = syscall6(0, v2wd_sa, bufaddr(v2wd_sm), 1, 0, 0, 0);
+        if r == 1 {
+            return load8(bufaddr(v2wd_sm)) & 1;
+        }
+        if r != V2WD_EINTR {
+            return 1;
+        }
+    }
+    return 1;
+}
+
+@trusted("raw syscalls: close of the syncer's two pipe ends") fn v2wd_sync_close_fds() -> u64 {
+    syscall6(3, v2wd_sq, 0, 0, 0, 0, 0);
+    syscall6(3, v2wd_sa, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// The fdatasync of what was written handed to the syncer (started at the
+// first call): 1 when it has it (v2wd_sync_wait answers), 0 when the
+// caller must sync in place (not the WAL's own process, or no syncer).
+fn v2wd_sync_send() -> u64 {
+    if v2wd_isopen == 0 || v2wd_sfly == 1 || v2wd_getpid() != v2wd_sown {
+        return 0;
+    }
+    if v2wd_spid == 0 && v2wd_syncer_start() != 0 {
+        return 0;
+    }
+    if v2wd_sync_req(1) == 0 {
+        return 0;
+    }
+    v2wd_sfly = 1;
+    return 1;
+}
+
+// The syncer's answer to the request in flight: 0 when the WAL is synced.
+fn v2wd_sync_wait() -> u64 {
+    if v2wd_sfly == 0 {
+        return 0;
+    }
+    v2wd_sfly = 0;
+    return v2wd_sync_ans();
+}
+
+// The syncer stopped and reaped (the WAL closes).
+fn v2wd_syncer_stop() -> u64 {
+    if v2wd_spid == 0 || v2wd_getpid() != v2wd_sown {
+        return 0;
+    }
+    v2wd_sync_wait();
+    v2wd_sync_req(0);
+    v2wd_sync_close_fds();
+    v2wd_wait(v2wd_spid, 0);
+    v2wd_spid = 0;
+    return 0;
+}
+
 @trusted("raw syscall: close of the open WAL file") fn v2wd_close() -> u64 {
+    v2wd_syncer_stop();
     if v2wd_isopen == 1 {
         syscall6(3, v2wd_fd, 0, 0, 0, 0, 0);
         v2wd_isopen = 0;
