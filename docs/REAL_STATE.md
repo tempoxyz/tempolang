@@ -5,6 +5,76 @@ state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each. Thread:
 https://pyramid.tehq.net/threads/315c369a-5954-469f-b500-fb8219f93303
 
+## Current: bloat10gf, Rust tempo vs disk2 at main 709e99f9 (2026-11-24)
+
+The headline comparison as it stands, re-measured on one idle host with the
+corrected (funded) load of "Funded re-baseline" below. Sections after this
+one are history, each on its own commit.
+
+- Host: boxctl box `pyramid-prd-rs-calib-68f8` (m4-metal-small, FRA: AMD
+  EPYC 4245P, 6 cores / 12 threads, 46 GB RAM, two 894 GB NVMe), nothing else
+  running. `SD` on the second NVMe, XFS with reflinks (each load's datadir
+  copy is a reflink).
+- Rust tempo 1.19.0 (697ea978); tempolang `STATE_FILES=disk2` bundle at
+  main 709e99f9 (0.1.0-tempolang+709e99f9e9f6), run as `tempolang@disk2`.
+- bloat10gf (`SIZE_MIB=10240 BLOAT_BALANCE=16777215`), generated on the box;
+  its genesis is byte-identical to dev-georgios's.
+- `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen `tip20` at 50,000 tx/s
+  offered, 90 s cold then 90 s warm, 1,000 senders a phase. **txgen ran on
+  `TXGEN_CPUS=8-11` (4 threads), against 8 cores on dev-georgios**, so
+  absolute rates here are this host's and are not comparable with the
+  dev-georgios rows below; the ratio is the result.
+- One import per implementation; loads N=3, rotated (Rust, disk2 / disk2,
+  Rust / Rust, disk2). Load averages (1 min) at load start: Rust 0.1, 1.7,
+  9.6; disk2 8.2, 2.4, 9.2 (the previous run's node winding down).
+- Box-specific: bash refuses `ulimit -Sn unlimited` as root, which
+  bench-e2e.nu's pipeline runs; the box's copy of tempo's
+  `contrib/bench/txgen/helpers.nu` says `ulimit -Sn hard`. disk2's
+  startup axis commits blocks into the imported datadir (a copy then exits
+  64, "disk state ahead of the block store"), so loads run on an import
+  made without the startup axis, and startup is measured after them.
+
+```
+export SD=/data/sd TL_FRONT_DISK2=<disk2 bundle> TL_DATADIR_V1=1 CPUS=0-7 TXGEN_CPUS=8-11 \
+  MEM_CAP=24G COLD=1 TXGEN_TEMPO_BIN=... TXGEN_BENCH_BIN=...     # as root
+SIZE_MIB=10240 BLOAT_BALANCE=16777215 sh scripts/storage/setup.sh bloat10gf
+sh scripts/storage/run.sh bloat10gf "import disk" reth
+sh scripts/storage/run.sh bloat10gf "import disk" tempolang@disk2
+DURATION=90 TPS=50000 READY_TIMEOUT=1800 sh scripts/storage/run.sh bloat10gf load reth   # x3, rotated
+DURATION=90 TPS=50000 READY_TIMEOUT=1800 sh scripts/storage/run.sh bloat10gf load tempolang@disk2
+```
+
+| Metric | Rust tempo | tempolang disk2 (709e99f9) |
+|---|---|---|
+| **Load, cold: tx/s** | **26,300 [26,231-26,303]** | **4,460 [4,430-4,468]** (5.9x behind) |
+| **Load, warm: tx/s** | **25,457 [25,405-25,510]** | **4,489 [4,488-4,491]** (5.7x behind) |
+| Cold Mgas/s | 1,376 | 233 |
+| Block p50 / p99, cold | 296 / 430 ms | 289 / 420 ms |
+| Block p50 / p99, warm | 297 / 427 ms | 289 / 418 ms |
+| Included per block, cold | ~7,900 | ~1,390 |
+| Device read per transaction, cold / warm | 380 / 103 B | 2,505 / 58 B |
+| Funding failures | 0 | 0 |
+| Node CPU, both phases | 1,313 s | 425 s |
+| Peak RSS under load | 0.35 GB | 20.6 GB |
+| Import wall time | 485 s | **82 s [81-83]** (N=2) |
+| Import peak RSS | 14.1 GB | 3.68 GB |
+| Write amplification (device / dump) | 8.07x | 2.25x |
+| Datadir | 27.7 GB | **6.91 GB** |
+| Startup to ready (after the loads) | 0.22 s | 2.78 s |
+
+- **disk2 is 5.9x behind Rust cold and 5.7x warm on the same host.**
+  Both cut blocks every ~290 ms; Rust puts ~5.7x more transfers in each, at
+  3.1x disk2's node CPU. disk2 reads 6.6x Rust's bytes per cold
+  transaction, and less than Rust once warm (58 vs 103 B): the warm gap is
+  not the disk.
+- **Import and size are disk2's**: 5.9x faster, a quarter of the
+  datadir, 3.6x less written.
+- Peak RSS under load is 20.6 GB of the 24 GiB cap (no OOM kill).
+- Rust's 26,300 here against 34,663 on dev-georgios: this host's txgen had 4
+  threads and its cores differ. Its node used the same CPU (1,313 s vs
+  1,278 s) and the same block cadence; whether txgen or the cores set the
+  difference was not separated.
+
 ## Method
 
 - Host: dev-georgios (32 cores, 62 GB RAM, NVMe md RAID). It is shared: other
