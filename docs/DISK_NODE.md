@@ -644,7 +644,12 @@ next:
    workers past 16 (shared code: box A/B).
 6. **M6, build:** continuous and parallel build (shared code: box A/B).
 7. **75-100 GiB**, which needs ~450 GB free (dev-georgios has 119 GB free on
-   2026-11-23: a box, or space freed), then networked on AWS.
+   2026-11-23: a box, or space freed), then networked on AWS. The 75 GiB
+   stage reruns on every disk2 milestone in the real-state bench thread.
+   100 GiB runs on a box with scripts/storage/stage100.sh: on 2026-11-24
+   disk2 imported bloat100gf in 1,235 s into a 64.1 GB datadir (38.1
+   B/slot), while Rust's import had not finished after 3,131 s and 449 GB
+   (REAL_STATE.md, "100 GiB"). The load is still to run there.
 
 ### 9.1 M1 as built: the engine API (store/v2.tl)
 

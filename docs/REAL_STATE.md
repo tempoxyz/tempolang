@@ -1592,3 +1592,96 @@ Medians [min-max] of the three runs:
   41% with ranges apart). It stays on.
 - One off-arm run read 74 KB per cold transaction against 8.0-8.8 KB in
   the others; the median above excludes nothing.
+
+## 100 GiB: bloat100gf import and datadir on a box (2026-11-24)
+
+The 100 GiB stage of docs/DISK_NODE.md (§9, step 7): bloat100gf imported by
+Rust tempo and the disk2 node on one box, with the method above (`CPUS=0-7`,
+`MEM_CAP=24G`, `COLD=1`). The import and the datadir are measured; the load
+is not (below). Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- Box: boxctl m4-metal-large in FRA2 (pyramid-prd-s100t-f9e4), AMD EPYC
+  9254 (24 cores, 48 CPUs), 377 GiB RAM, Ubuntu 24.04.5, kernel 7.0.0-43;
+  the data on an ext4 RAID0 of two Samsung MZQL23T8HCLS (PM9A3, 3.84 TB)
+  NVMe disks. One box only, so the arms ran one after the other, not
+  interleaved: Rust first, then disk2 twice. Load averages (1 min) at the
+  start: Rust 7.36; disk2 4.45 and 0.05.
+- Dataset: `SIZE_MIB=102400 BLOAT_BALANCE=16777215 setup.sh bloat100gf`,
+  generated on the box in 56 s: a 107.76 GB dump of 1,683,721,596 entries
+  (6,401 dump blocks), 1,683,721,732 slots with the genesis.
+- Rust tempo: the release `tempo-reth` 1.19.0. disk2: bundle
+  0.1.0-tempolang+f37241d5e74f, main 709e99f9 plus the import index fix
+  (49d144e2 on main: the same change).
+
+```
+# on the box, as root, from a tempolang checkout (scripts/storage/stage100.sh)
+DATA_DEVS="/dev/nvme2n1 /dev/nvme3n1" BIN_FROM=<tempo-reth, tempo-xtask, txgen-tempo, bench> \
+  GROUP=s100 sh scripts/storage/stage100.sh all reth tempolang@disk2
+# what ran: prep, data, then import+disk for each impl (run.sh bloat100gf "import disk" <impl>)
+```
+
+| Metric | Rust tempo | **disk2** (N=2) |
+|---|---|---|
+| **Import wall time** | **> 3,131 s: stopped unfinished** | **1,235 s [1,233-1,237]** |
+| Import entries/s | | 1.36M |
+| Import CPU | 6,283 s by the stop | 5,738 s [5,732-5,745] |
+| Import peak RSS (process tree) | 20.8 GB | 7.91 GB |
+| Device bytes written | 692.5 GB by the stop | 239.2 GB (2.22x the dump; the other run 372.9, see below) |
+| **Datadir** | **> 449.0 GB at the stop** | **64.09 GB (38.1 B/slot)** |
+| disk2 startup to ready | | 6.14 s, 1.38 GB read |
+
+- **Both targets are met at 100 GiB**: disk2 imports in under 40% of the
+  time Rust had spent when it was stopped, and its datadir is under a
+  seventh of what Rust had written by then. 38.1 B per slot is the 10 GiB
+  figure (39.8): the layout scales.
+- **Rust's import did not finish inside the box's 2 h.** It collected the
+  dump's 6,401 blocks in 24.7 min, wrote its changesets and hashed storage by 37.6 min, then hashed
+  accounts and storage history; history was at 40% at 49.3 min, gaining
+  10% every ~6.1 min, and the state root had not started when it was
+  stopped (SIGTERM) at 52.2 min to leave the box's last hour to disk2. At
+  that pace history alone ends near 86 min (est.), and at 10 GiB the root
+  was 122 s of 529. The datadir and write figures are at the stop, so
+  they are lower bounds. import.sh recorded `ok=1` for that run because
+  the tool exited 0 on SIGTERM; it was not a finished import.
+- **The first disk2 import halted at 100 GiB** (exit 107, `V2I_HALT + 12`,
+  after 165 s, at main 709e99f9): store/v2_import.tl's page index room,
+  V2I_IXCAP, held 33.5M entries and bloat100gf needs ~52.7M (one per 32
+  records plus one per owner run). 49d144e2 raises it to 2^27; the buffer
+  is MAP_NORESERVE, so only the written entries take memory.
+- **disk2's import ends in one serial process.** For its last minutes one
+  process ran at 100% CPU while the eight workers waited, reading ~167
+  MB/s, with the cgroup at the 24 GiB cap. A 10 s perf sample of it
+  (symbols from a byte-identical build of the tool, sha256 608accf9...):
+  pf_r32 25%, ct_keccak_f 17% (scalar keccak), v2_hp 16%, v2i_sep 8%,
+  v2i_tries 7%, rlp_copy 7%, v2i_ecmp 5%, v2i_sort 4%: the per-owner trie
+  and summary pass. It is the next import cost to take off one core.
+- Device writes: the second disk2 run wrote 239.2 GB to md, the first 372.9
+  GB. The first ran right after Rust's import was stopped, so it likely
+  carries the write-back of Rust's datadir; its process tree wrote 477.6 GB
+  either time (the spool, most of it deleted before it reached the disks).
+- Startup RSS reads 59.9 GB summed over the node's process tree, which
+  counts each shared mapping once per process; the cgroup's peak was 2.97
+  GB.
+- **The load is not measured.** txgen's setup pipeline (tempo's
+  contrib/bench/txgen/helpers.nu: `ulimit -Sn unlimited && ...`) exited 1
+  in both phases on the box (`ulimit: open files: cannot modify limit:
+  Invalid argument`), with the box's nu 0.117.0 and again with nu
+  0.108.0. The node was up and took no transactions. The same pipeline
+  runs on dev-georgios; why it differs on the box (it ran as root under
+  sudo, hard nofile 524,288) is not established. So no 100 GiB load
+  profile exists, and ur_get_batch stays unwired (the condition was read
+  waits on the validator thread in such a profile). The profile the script
+  took was of the idle node: 93.8% of samples asleep in poll.
+- **A disk2 load after a startup fails**: the startup axis runs the node on
+  the imported datadir, and a load on a copy of it then exits with
+  `disk state ahead of the block store` (sx_validator fail 64), on
+  bloat1gf (dev-georgios, at 709e99f9) and on bloat100gf. stage100.sh runs
+  import and disk, then the load, then startup.
+- The script was smoke-tested end to end on dev-georgios with bloat1gf
+  (`DATA_DEVS=none`, 20 s phases, under `flock ~/rsb/heavy.lock`). That
+  is a Hand, so its numbers are not results.
+
+Next: the load on a box with txgen's open-files limit fixed. Start Rust's
+import at the box's creation, since at ~1.5 h (est.) it leaves little of
+the box's 2 h.
