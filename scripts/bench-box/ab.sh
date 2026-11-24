@@ -2,7 +2,7 @@
 # A/B node benchmark on one box: builds two git refs (or one ref twice with
 # different environments) and measures them interleaved, N rounds, the
 # arms' order alternating each round (a b, b a, ...) so drift on the box
-# falls on both. Two modes (MODES, default "landed replay"):
+# falls on both. Three modes (MODES, default "landed replay"):
 #
 #   landed  landed tx/s on a devnet of VALIDATORS full-state tl validators
 #           (scripts/mixnet/up.sh VALS="tl tl tl tl" TL_HTTP=1, from
@@ -23,6 +23,16 @@
 #           Valid when the validators agree on every
 #           finalized view's digest (conflicts=0), none failed a block import
 #           (fail=0) and blocks landed.
+#   lone    the same as landed for one validator, as docs/REAL_STATE.md's
+#           load runs it: WORK/localnet1 (setup.sh), the validator fed only
+#           by its RPC (TL_MEMPOOL=0: no mempool file, so no speculative
+#           child, and arrivals admitted by its mempool process), on
+#           LONE_CPUS (default 0-7, REAL_STATE.md's CPUS), the blast at
+#           LONE_RATE (default 50000, txgen's rate there) from LONE_SENDERS
+#           senders (default 48) into its one RPC. This is the mode for the
+#           build path (selection, execution, roots, seal on the leader's
+#           thread); landed stays the no-regression check for the network
+#           path (transport, peers' verify).
 #   replay  Mgas/s replaying scripts/node-replay/synth.sh's chain (BLOCKS x
 #           TXS payments-like transactions, built once by arm a's builder)
 #           into each arm's full-state follower from the genesis snapshot,
@@ -69,6 +79,7 @@ ENV_A=${ENV_A:-}; ENV_B=${ENV_B:-}; BLAST_ENV=${BLAST_ENV:-}
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 L=$WORK/localnet
 case " $MODES " in *" landed "*) [ -s "$L/funded" ] || { echo "ab.sh: no funded localnet at $L: run scripts/bench-box/setup.sh first" >&2; exit 2; };; esac
+case " $MODES " in *" lone "*) [ -s "$WORK/localnet1/funded" ] || { echo "ab.sh: no funded localnet at $WORK/localnet1: run scripts/bench-box/setup.sh first" >&2; exit 2; };; esac
 
 # --- build each arm in its own worktree, keyed by commit ---
 git fetch -q origin '+refs/heads/*:refs/remotes/origin/*' '+refs/pull/*/head:refs/remotes/pr/*' 2> /dev/null || true
@@ -95,7 +106,7 @@ ID=$(date -u +%Y%m%dT%H%M%SZ)-${SA:0:8}-${SB:0:8}; O=$WORK/runs/$ID; mkdir -p "$
 {
   echo "ab a=$A ($SA)${ENV_A:+ env: $ENV_A} b=$B ($SB)${ENV_B:+ env: $ENV_B}"
   echo "box host=$(hostname) cpus=$P mem_gb=$(free -g | awk '/^Mem/ { print $2 }') cpu=\"$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo)\" kernel=$(uname -r)"
-  echo "settings N=$N modes=\"$MODES\" validators=$NV rate=$RATE mix=\"$MIX\" valid=$VALID secs=$SECS warm=$WARM val_cpus=$VAL_CPUS load_cpus=$LOAD_CPUS replay_cores=$RC synth=${BLOCKS}x$TXS/$SACC"
+  echo "settings N=$N modes=\"$MODES\" validators=$NV rate=$RATE mix=\"$MIX\" valid=$VALID secs=$SECS warm=$WARM val_cpus=$VAL_CPUS load_cpus=$LOAD_CPUS lone_cpus=${LONE_CPUS:-0-7} lone_rate=${LONE_RATE:-50000} lone_senders=${LONE_SENDERS:-48} replay_cores=$RC synth=${BLOCKS}x$TXS/$SACC"
   [ ! -s "$L/funded" ] || echo "localnet $(cat "$L/funded") genesis=$(sha256sum < "$L/genesis.json" | cut -c1-16)"
 } | tee "$O/header"
 [ "${BUILD_ONLY:-0}" != 1 ] || exit 0
@@ -104,14 +115,19 @@ env_of() { if [ "$1" = a ]; then echo "$ENV_A"; else echo "$ENV_B"; fi; }
 
 # --- landed: one devnet run from genesis ---
 NET=$WORK/net
+lone() { # lone <arm> <round>: landed on one validator (bash's locals reach landed)
+  local L=$WORK/localnet1 NV=1 KIND=lone VAL_CPUS=${LONE_CPUS:-0-7} RATE=${LONE_RATE:-50000}
+  local LANDED_ENV="TL_MEMPOOL=0" BLAST_ENV="SENDERS=${LONE_SENDERS:-48} $BLAST_ENV"
+  landed "$@"
+}
 landed() { # landed <arm> <round>
-  local arm=$1 r=$2 sha rpcs d t0 a0 a1 ll="" tps=0 blocks conf fail pfail bs v=1 ok bl lg=$O/landed-$arm-$r
+  local arm=$1 r=$2 sha rpcs d t0 a0 a1 ll="" tps=0 blocks conf fail pfail bs v=1 ok bl lg=$O/${KIND:-landed}-$arm-$r
   sha=$(sha_of "$arm"); mkdir -p "$lg"
   export MIXNET=$NET
   [ ! -d "$NET/run" ] || sh scripts/mixnet/down.sh > /dev/null 2>&1 || true
   rm -rf "$NET"; mkdir -p "$NET"
   # the validators inherit up.sh's CPU list
-  env $(env_of "$arm") VALS="$(printf 'tl %.0s' $(seq 1 "$NV"))" FOLS="" TL_HTTP=1 TL_VAL_BIN="$WORK/bin/$sha/val" \
+  env ${LANDED_ENV:-} $(env_of "$arm") VALS="$(printf 'tl %.0s' $(seq 1 "$NV"))" FOLS="" TL_HTTP=1 TL_VAL_BIN="$WORK/bin/$sha/val" \
     taskset -c "$VAL_CPUS" sh scripts/mixnet/up.sh "$L" > "$lg/up.log" 2>&1 || v=0
   rpcs=$(cat "$NET"/run/v*/http 2> /dev/null | paste -sd, -)
   t0=$(date +%s)
@@ -124,7 +140,7 @@ landed() { # landed <arm> <round>
   done
   if [ "$v" = 1 ]; then
     env MIX="$MIX" VALID="$VALID" $BLAST_ENV RATE="$RATE" ACCOUNTS="$ACCOUNTS" FIRST="$FIRST" SETTLE="$SETTLE" BLAST_CPUS="$LOAD_CPUS" \
-      BLAST_DIR="$lg/blast" SIGN_DIR="$WORK/sig-$RATE-$SECS-$ACCOUNTS" \
+      BLAST_DIR="$lg/blast" SIGN_DIR="$WORK/sig-${KIND:-landed}-$RATE-$SECS-$ACCOUNTS" \
       bash scripts/mixnet/blast.sh "$rpcs" "$SECS" > "$lg/blast.log" 2>&1 || v=0
     if [ -s "$lg/blast/acc" ]; then
       a0=$(awk 'NR == 1 { print $1 }' "$lg/blast/acc"); a1=$(awk 'END { print $1 }' "$lg/blast/acc")
@@ -145,7 +161,7 @@ landed() { # landed <arm> <round>
     | sort -k1,1 -k2,2n | awk '{ v[$1, ++n[$1]] = $2 } END { printf "p50_txs=%d p50_build_ms=%d p50_exec_ms=%d", v["t", int((n["t"] + 1) / 2)], v["b", int((n["b"] + 1) / 2)], v["x", int((n["x"] + 1) / 2)] }')
   pfail=$(cat "$NET"/run/v*/out 2> /dev/null | grep -c '^P [0-9]* fail' || true)
   bl=$(grep '^blast offered=' "$lg/blast.log" 2> /dev/null | tail -1 | tr ' ' '\n' | grep -E '^(offered|ok|err|landed|acc|wait_ms|short)=' | paste -sd' ' - || true)
-  echo "landed $arm $r $tps $v conflicts=$conf fail=$fail pfail=$pfail ${ll#landed_log } $bs $bl" | tee -a "$RES"
+  echo "${KIND:-landed} $arm $r $tps $v conflicts=$conf fail=$fail pfail=$pfail ${ll#landed_log } $bs $bl" | tee -a "$RES"
 }
 
 # --- replay: the synth chain, built once with arm a's tree ---

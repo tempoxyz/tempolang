@@ -38,7 +38,12 @@ runs N rounds, arms alternating (a b, b a, ...):
   (docs/REAL_STATE.md) is all expiring nonces. Expiring nonces are signed
   again each run (~4.5 min on a 12-CPU box), on the clock signing ends at.
   Runs before Nov 24 used MIX="1" (EIP-1559 only): a separate series, not
-  comparable with later ones; MIX=1 still selects it. Value: finalized transactions in blocks built from
+  comparable with later ones; MIX=1 still selects it.
+- lone (MODES=lone): the same for one validator fed only by its RPC, as
+  docs/REAL_STATE.md's load runs it (setup.sh's one-validator localnet,
+  no mempool file and so no speculative child, CPUs 0-7, 50,000 tx/s from
+  48 senders). It measures the build path; landed measures the network
+  path. In both, Value: finalized transactions in blocks built from
   the blast's first second + WARM (15 s) to its last, per second
   (scripts/mixnet/landed.sh over the validators' logs). Valid when every
   validator's F line for a view names the same digest, no import failed and
@@ -135,6 +140,8 @@ Rules (from the last two swarms' mistakes):
 | A/B blast with expiring nonces (ab.sh MIX="1 0 0 0 1" VALID=240: half 0x76 transfers on expiring nonces; blast.sh signs them on the clock signing ends at, estimated from one group signed alone) | this change | the first try signed on the clock signing started at: signing all 3.6M took 250 s of the 240 s validity, so the expiring half was refused (err=1,339,405 of 2,674,500 sent). Fixed: err 5,000-8,000 a run. Landed falls to ~13.7k tx/s (from ~21.5k with MIX=1 on the same box class): p50 7.7-8.2k txs a block in ~235 ms of build (~29 us a transfer against ~18) | m4-metal-small 29ea (EPYC 4244P, 12 CPUs), Nov 24 | landed: a new series (earlier rows are MIX=1) |
 | Lane fix (ad351868) on the expiring-nonce blast | 3dda87e6 vs ad351868, N=3 | 13,704 ±165 -> 13,840 ±115 tx/s (b-a +0.99%, CI [-221, 492]); offered 19.2-19.7k, wait_ms ~8,300 (the RPCs hold), p50 txs 7.7-8.2k in both arms | 29ea, Nov 24 | noise: on the devnet the mempool process (TL_SPLITVAL) and the speculative child place arrivals off the critical path, so the walk that capped the lone RPC-fed validator does not show; the devnet's limit is the expiring transfer's cost |
 | Warm workers for inline builds (vpx_wm_tick before a validator fed only by its RPC builds on its own thread) | branch wip/build-path-wm 41c9f0b3 | bloat1gf, lone validator, one run: every block built on the 2 TL_PAR workers (par blocks/rep/run 103/863,097/0), execution 167 ms for 8,337 transfers (20 us each, against ~22 sequential); OOM-killed at MEM_CAP=24G (the workers copy the state pages they write) | dev-georgios, Nov 24 | rejected: replaying a record costs the committer about what executing the transfer does |
+| Lone-validator mode for the box A/B (ab.sh MODES=lone: one RPC-fed validator from setup.sh's one-validator localnet, TL_MEMPOOL=0 so no mempool file and no speculative child, CPUs 0-7, 50,000 tx/s offered from 48 senders, the expiring-nonce blast): the build path as docs/REAL_STATE.md's load runs it; MODES=landed stays the network path's no-regression check | this change | see the next row: the lane fix, noise on landed, is a win here | m4-metal-small 67b4 (EPYC 4245P, 12 CPUs), Nov 24 | landed |
+| Lane fix (ad351868) in lone mode | 3dda87e6 vs ad351868, MODES=lone N=3 | 21,324 ±152 -> 31,251 ±898 tx/s (b-a +46.6%, CI [7,577, 12,277]); p50 txs a block 8.1k -> 11.8k, classification 44 -> 22 ms a block, cadence wait 166 -> 122 ms; offered 25.3-26.4k -> 32.8-34.7k, err 0 | 67b4, Nov 24 | win (already on main) |
 
 Where the time goes (Nov 15-16 profiles; builder stages and the landed interval Nov 19):
 

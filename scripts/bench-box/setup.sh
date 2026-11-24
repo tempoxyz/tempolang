@@ -9,7 +9,9 @@
 #     genesis gas limit set to GAS_LIMIT and ACCOUNTS mnemonic accounts from
 #     index FIRST funded (scripts/mixnet/fund.sh), so every run of both arms
 #     starts from the same genesis
-# Everything is skipped when already there; FORCE=1 remakes the localnet.
+#   - WORK/localnet1: the same with one validator (ab.sh's lone mode;
+#     LONE=0 skips it, LOCALNET1=<dir> copies one)
+# Everything is skipped when already there; FORCE=1 remakes the localnets.
 # usage: scripts/bench-box/setup.sh   (from the repository root)
 # env: WORK (default ~/bench-box), LOCALNET, GAS_LIMIT (default 1500000000),
 #      ACCOUNTS (default 10000), FIRST (default 10), VALIDATORS (default 4),
@@ -38,10 +40,11 @@ if [ ! -x "$HOME/devnet/bin/age" ]; then
   cp "$t/age/age" "$t/age/age-keygen" "$HOME/devnet/bin/"; cp "$t/age/age" "$HOME/.local/bin/"; rm -rf "$t"
 fi
 command -v cast > /dev/null || curl -sfL https://github.com/foundry-rs/foundry/releases/download/stable/foundry_stable_linux_amd64.tar.gz | tar -xz -C "$HOME/.local/bin" cast
-L=$WORK/localnet
+mkln() { # mkln <dir> <validators> <a localnet to copy, or empty>
+L=$1; NV=$2
 if [ "${FORCE:-0}" = 1 ] || [ ! -s "$L/funded" ]; then
   rm -rf "$L"
-  if [ -n "${LOCALNET:-}" ]; then cp -r "$LOCALNET" "$L"
+  if [ -n "$3" ]; then cp -r "$3" "$L"
   else
     X=$WORK/tempo-src/target/release/tempo-xtask
     if [ ! -x "$X" ]; then
@@ -58,3 +61,7 @@ if [ "${FORCE:-0}" = 1 ] || [ ! -s "$L/funded" ]; then
   echo "accounts=$ACCOUNTS first=$FIRST gas_limit=$GAS_LIMIT validators=$NV tag=$TAG hardfork=$HF seed=$SEED" > "$L/funded"
 fi
 echo "setup: $(cat "$L/funded") genesis=$(sha256sum < "$L/genesis.json" | cut -c1-16) cpus=$(nproc) mem_gb=$(free -g | awk '/^Mem/ { print $2 }')"
+}
+mkln "$WORK/localnet" "$NV" "${LOCALNET:-}"
+# and a one-validator localnet for ab.sh's lone mode (LONE=0: none)
+[ "${LONE:-1}" = 0 ] || mkln "$WORK/localnet1" 1 "${LOCALNET1:-}"
