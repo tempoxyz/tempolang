@@ -75,6 +75,34 @@ DURATION=90 TPS=50000 READY_TIMEOUT=1800 sh scripts/storage/run.sh bloat10gf loa
   1,278 s) and the same block cadence; whether txgen or the cores set the
   difference was not separated.
 
+### Rerun at main d8630e8c on the same box model (2026-11-24)
+
+Same method and box model (m4-metal-small FRA, AMD EPYC 4245P, 6 cores /
+12 threads, `pyramid-prd-rr10-bf7a`), disk2 bundle 0.1.0-tempolang+d8630e8cc98a
+(includes 9066a0d5, the M2 WAL syncer). bloat10gf generated on the box;
+imports N=1, loads N=3 rotated, startup last. Load averages at load start
+3.5-11.2 (the previous node winding down).
+
+| Metric | Rust tempo | disk2 709e99f9 (above) | **disk2 d8630e8c** |
+|---|---|---|---|
+| Load, cold: tx/s | 25,727 [25,659-25,874] | 4,460 | **4,064 [4,048-4,086]** (6.3x behind) |
+| Load, warm: tx/s | 25,006 [24,856-25,062] | 4,489 | **3,945 [3,887-4,007]** (6.3x behind) |
+| Block p50 / p99, cold | 298 / 414 ms | 289 / 420 ms | 383 / 1,583 ms |
+| Device read per tx, cold / warm | 388 / 105 B | 2,505 / 58 B | 2,614 / 75 B |
+| Node CPU, both phases | 1,312 s | 425 s | 928 s |
+| Peak cgroup memory under load | 19.4 GB | 12.9 GB | 15.7 GB |
+| Import | 494 s | 82 s | 76 s |
+| Datadir | 27.7 GB | 6.91 GB | 6.91 GB |
+
+- **On this box d8630e8c's disk2 is 9% below 709e99f9's, not 2x above it**:
+  dev-georgios measured 9,251 cold for 9066a0d5 (Rust 34,171 there). Its
+  node now spends 2.2x the CPU (928 s against 425 s) across many more
+  processes (split mempool, 32 front workers, 8 root workers), and
+  `CPUS=0-7` on a 6-core box is 4 cores and their hyperthreads; blocks
+  slowed from 289 to 383 ms p50, with a 1.6 s p99. Likely CPU-bound on
+  this host (not profiled here). The next run is on an m4-metal-large
+  (24 cores), where `CPUS=0-7` are 8 cores, as on dev-georgios.
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
