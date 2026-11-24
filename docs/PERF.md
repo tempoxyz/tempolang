@@ -32,8 +32,13 @@ runs N rounds, arms alternating (a b, b a, ...):
 
 - landed: a fresh 4-validator devnet from the same funded genesis (1.5G
   gas, 10,000 senders), validators pinned to all but the last nproc/6 CPUs,
-  the pre-signed open-loop blast (scripts/mixnet/blast.sh, RATE=60000,
-  SECS=60) on the rest. Value: finalized transactions in blocks built from
+  the open-loop blast (scripts/mixnet/blast.sh, RATE=60000, SECS=60) on
+  the rest: half EIP-1559 TIP-20 transfers, half 0x76 transfers on
+  expiring nonces (MIX="1 0 0 0 1", VALID=240), as the real-state load
+  (docs/REAL_STATE.md) is all expiring nonces. Expiring nonces are signed
+  again each run (~4.5 min on a 12-CPU box), on the clock signing ends at.
+  Runs before Nov 24 used MIX="1" (EIP-1559 only): a separate series, not
+  comparable with later ones; MIX=1 still selects it. Value: finalized transactions in blocks built from
   the blast's first second + WARM (15 s) to its last, per second
   (scripts/mixnet/landed.sh over the validators' logs). Valid when every
   validator's F line for a view names the same digest, no import failed and
@@ -127,6 +132,9 @@ Rules (from the last two swarms' mistakes):
 | Build at once when the pool holds a block (val_glue: no cadence wait while the pool holds what a build fits) | branch wip/build-path a475fff2 | box landed, N=3: 21,544 ±126 -> 21,305 ±148 tx/s (b-a -1.11%, CI [-890, 412]); p50 txs 13.8k -> 13.0k, 90-92 -> 93-96 blocks a run. bloat1gf, lone validator: blocks alternate ~2.5k (built at once) and ~10k (after a wait); one run each, not a claim: 23,576 tx/s with it, 22,422 without (REAL_STATE.md "Build path") | 6d02 / dev-georgios, Nov 23 | not landed: once a build fills its deadline (after the lane fix) the cadence, 550 ms less the last build's time capped at half, rarely waits, so there is little left to remove |
 | Fork the processes that read no state without it (val_glue vg_fork_idle, store/mpt_mem.tl mm_fork_idle: MADV_DONTFORK of state.tl's fixed range, its pool, tables and slabs, around the forks of the sender recovery workers, the RPC front workers and the metrics process) | this change | box landed (measured on top of the cadence change above, which did not land), N=3: 26,283 ±124 -> 25,912 ±359 tx/s (b-a -1.41%, CI [-1,432, 688]); the devnet's state is small, so there is nothing to save there. The full-state follower gains only mm_fork_idle, which it never calls (every other function the same size) | m4-metal-small 3200 (EPYC 4245P, 12 CPUs), Nov 23 | landed: neutral on the box; on bloat1gf it keeps the in-memory node under MEM_CAP=24G (REAL_STATE.md "Build path") |
 | Speculative builds for a validator fed only by its RPC (vg_spec_want without a mempool file: the forked child builds on the warm TL_PAR workers) | branch wip/build-path-spec d70d021a | bloat1gf, lone validator, one run: 7,723 tx/s against 22,422 without; every transaction replayed from a worker record (par rep 718,815, run 0) but 63 us of execution a transaction against 21 sequentially, so the fitted cap fell to ~4,600 a block | dev-georgios, Nov 23 | rejected as built: the child is forked per block from a 13 GB process and copies what it writes |
+| A/B blast with expiring nonces (ab.sh MIX="1 0 0 0 1" VALID=240: half 0x76 transfers on expiring nonces; blast.sh signs them on the clock signing ends at, estimated from one group signed alone) | this change | the first try signed on the clock signing started at: signing all 3.6M took 250 s of the 240 s validity, so the expiring half was refused (err=1,339,405 of 2,674,500 sent). Fixed: err 5,000-8,000 a run. Landed falls to ~13.7k tx/s (from ~21.5k with MIX=1 on the same box class): p50 7.7-8.2k txs a block in ~235 ms of build (~29 us a transfer against ~18) | m4-metal-small 29ea (EPYC 4244P, 12 CPUs), Nov 24 | landed: a new series (earlier rows are MIX=1) |
+| Lane fix (ad351868) on the expiring-nonce blast | 3dda87e6 vs ad351868, N=3 | 13,704 ±165 -> 13,840 ±115 tx/s (b-a +0.99%, CI [-221, 492]); offered 19.2-19.7k, wait_ms ~8,300 (the RPCs hold), p50 txs 7.7-8.2k in both arms | 29ea, Nov 24 | noise: on the devnet the mempool process (TL_SPLITVAL) and the speculative child place arrivals off the critical path, so the walk that capped the lone RPC-fed validator does not show; the devnet's limit is the expiring transfer's cost |
+| Warm workers for inline builds (vpx_wm_tick before a validator fed only by its RPC builds on its own thread) | branch wip/build-path-wm 41c9f0b3 | bloat1gf, lone validator, one run: every block built on the 2 TL_PAR workers (par blocks/rep/run 103/863,097/0), execution 167 ms for 8,337 transfers (20 us each, against ~22 sequential); OOM-killed at MEM_CAP=24G (the workers copy the state pages they write) | dev-georgios, Nov 24 | rejected: replaying a record costs the committer about what executing the transfer does |
 
 Where the time goes (Nov 15-16 profiles; builder stages and the landed interval Nov 19):
 
