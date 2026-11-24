@@ -19,6 +19,48 @@ fn v2r_x_planner(slot: u64) -> u64 {
     return 0;
 }
 
+// The planner: the published view's layers (n, fin finalized) as its own,
+// as store/v2_delta.tl's v2l_view_set takes them, but a view that only
+// adds layers above the ones held adds them to the union, so a block
+// costs its own layer rather than a rebuild of every live one's. 0, or 1.
+fn v2r_x_view_set(n: u64, fin: u64) -> u64 {
+    if n > V2L_LCAP || fin > n {
+        return 1;
+    }
+    let m = v2l_n;
+    let same = 1;
+    if m > n || v2lu_stale == 1 {
+        same = 0;
+    }
+    let l = 0;
+    while l < m && l < V2L_LCAP && same == 1 fuel V2L_LCAP {
+        if v2l_id(l) != v2l_cr(V2L_IDS + 8 * l) {
+            same = 0;
+        }
+        l = l + 1;
+    }
+    if same == 0 {
+        return v2l_view_set(n, fin);
+    }
+    let k = m;
+    while k < n && k < V2L_LCAP fuel V2L_LCAP {
+        v2l_set_id(k, v2l_cr(V2L_IDS + 8 * k));
+        k = k + 1;
+    }
+    v2l_n = n;
+    v2l_fin = fin;
+    v2l_off = 0;
+    v2l_it_on = 0;
+    v2l_ai_on = 0;
+    let j = m;
+    while j < n && j < V2L_LCAP fuel V2L_LCAP {
+        v2lu_add(j);
+        j = j + 1;
+    }
+    v2r_xw(168, wadd(v2r_xg(168), 1));
+    return 0;
+}
+
 // The planner's view moved to the node's newest, as store/v2_merge.tl's
 // v2e_advance moves a reader's, within the generation it was forked at
 // (it never loads another's index): its oldest layer and generation
@@ -44,7 +86,7 @@ fn v2r_x_advance(slot: u64) -> u64 {
             let o = v2l_view_word(6);
             v2l_pin_set(i, wadd(o, 1), me);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
-            if v2l_view_set(n, fin) == 0 && v2l_view_seq() == s1 {
+            if v2r_x_view_set(n, fin) == 0 && v2l_view_seq() == s1 {
                 return 0;
             }
         } else {
