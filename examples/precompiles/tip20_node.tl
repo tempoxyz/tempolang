@@ -34,6 +34,11 @@
 // their events, with no hand-written body left; the role constants and
 // role_admins are bytes32, so a role's admin keys roles directly, and their
 // views return the ghost out_role.
+// Slice 5: changeTransferPolicyId (mod.rs change_transfer_policy_id):
+// DEFAULT_ADMIN_ROLE, a policy id from 2 below the registry's counter (the
+// input policy_known, whose host reads it), the write (before T9 slot 7's
+// bytes 4..11, from T9 the registry's record through a hook's host) and
+// TransferPolicyUpdate(updater, newPolicyId).
 ledger tip20_node;
 
 const DECIMALS: u256 = 6;
@@ -50,6 +55,9 @@ const DEFAULT_ADMIN_ROLE: bytes32 = 0;
 // u128::MAX, the largest supply cap
 const U128_MAX: u256 = 340282366920938463463374607431768211455;
 const ADDR_MOD: u256 = 1461501637330902918203684832716283019655932542976;
+// 2^224: slot 7's bytes 0..3 are its word's from it
+const HI_MOD: u256 = 26959946667150639794667015087019630673637144422540572481103610249216;
+const U256_MAX: u256 = 115792089237316195423570985008687907853269984665640564039457584007913129639935;
 
 state roles: map[address][bytes32] u256;
 state role_admins: map[bytes32] bytes32;
@@ -71,6 +79,12 @@ state kc_new: u256;
 state out_role: bytes32;
 // the token's transfer policy id (TIP403Registry token_policy_id, a u64)
 extern policy_id: u256;
+// changeTransferPolicyId: whether a policy id is below the registry's
+// policy id counter (a metered read of it), and the hook ghost whose write
+// of an id writes the token's record in the registry (T9+)
+extern policy_known: map[u64] bool;
+state reg_pid: u256;
+extern pre_t9: bool;
 
 op balance_of(who: address) {
     out = balances[who];
@@ -228,6 +242,33 @@ op set_supply_cap(sender: address, cap: u256) {
     supply_cap = cap;
 }
 
+// changeTransferPolicyId(newPolicyId) (mod.rs change_transfer_policy_id):
+// DEFAULT_ADMIN_ROLE; an id from 2 at or past the registry's policy id
+// counter is InvalidTransferPolicyId (0 and 1, the built-in policies,
+// always exist); before T9 the id is bytes 4..11 of slot 7 (next_quote's
+// word, read and written back), from T9 the registry's token_policy record
+// (TIP403Registry set_token_policy_id); TransferPolicyUpdate(updater, id).
+op change_policy(sender: address, pid: u64) {
+    require roles[sender][DEFAULT_ADMIN_ROLE] != 0 else Unauthorized;
+    if pid >= 2 {
+        require policy_known[pid] else InvalidPolicy;
+    }
+    if pre_t9 {
+        // bytes 4..11 of the word become pid; bytes 0..3 (top) and the
+        // next quote token's 12..31 stay. top + low never wraps (top is
+        // at most 2^256 - 2^224, low below 2^224): the test is the
+        // checker's bound, always true
+        let w = next_quote_word;
+        let low = (w - (w / ADDR_MOD) * ADDR_MOD) + pid * ADDR_MOD;
+        let top = (w / HI_MOD) * HI_MOD;
+        if top <= U256_MAX - low {
+            next_quote_word = top + low;
+        }
+    } else {
+        reg_pid = pid;
+    }
+}
+
 node account np_t20_a;
 node slot roles = 0;
 node slot role_admins = 1;
@@ -246,6 +287,9 @@ node ghost kc_new;
 node ghost out_role;
 node input policy_id u64;
 node event approve = 0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925 (owner, spender) amount;
+node ghost reg_pid;
+node input policy_known host np_t20_pol_in metered;
+node fork_before pre_t9 = T9;
 node abi_group PA_TIP20 else np_tip20_rest host np_t20_pre;
 node abi balance_of = 0x70a08231 returns out word;
 node abi allowance_of = 0xdd62ed3e returns out word;
@@ -294,4 +338,8 @@ node event pause = 0xf79595a776ff71356be9e7ff196226a16d0f4d637ff39031256c0eafd7a
 node abi unpause = 0x3f4ba83a caller sender mut;
 node event unpause = 0xf79595a776ff71356be9e7ff196226a16d0f4d637ff39031256c0eafd7af6b5e (sender) 0;
 node abi set_supply_cap = 0xb6a3f59a caller sender mut;
+node revert InvalidPolicy = 0x7b94a16b;
+node abi change_policy = 0xfd5e9420 caller sender mut;
+node hook change_policy reg_pid host np_t20_reg_pid;
+node event change_policy = 0xa870ab07b4f8e8e92e8876245ea0ec666bc09ccf6814a1fb6a8e6984b1932cce (sender, pid);
 node event set_supply_cap = 0x6d7e6630766134be7e051b11b8882e6f47926ddd2fd1268bebd168c30f055c4f (sender, cap);

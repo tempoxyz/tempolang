@@ -483,7 +483,14 @@ check, InvalidSupplyCap below total_supply and SupplyCapExceeded past
 u128::MAX, the write and RoleMembershipUpdated, RoleAdminUpdated,
 PauseStateUpdate or SupplyCapUpdate); tests/node/pcvec/tip20_roles pins
 them at T0 .. T15, with a proxy calling at a fixed gas swept across each
-call's reads and writes. Every module's P_rev returns P_err (a metered
+call's reads and writes. changeTransferPolicyId is the program's too
+(change_policy: DEFAULT_ADMIN_ROLE; from id 2 the input policy_known,
+whose host np_t20_pol_in reads TIP-403's policy_id_counter, metered, else
+InvalidTransferPolicyId; before T9 the op splices the id into bytes 4..11
+of slot 7, from T9 the hook reg_pid's host np_t20_reg_pid writes the
+registry's token_transfer_policies record; TransferPolicyUpdate);
+tests/node/pcvec/tip20_policy pins it at T0 .. T15, with the same gas
+sweep at T0, T4, T9 and T15. Every module's P_rev returns P_err (a metered
 read's or host input's out of gas) before a declared revert, as the
 reference's ? returns it before the require; tests/gen0's baseline
 comparison sets that check aside (tests/gen0/rev_norm.sh).
@@ -652,7 +659,8 @@ oracle's replay drops them and keeps its own g0m_get and g0m_put):
 `account A` (the precompile's address global), `slot CELL = N` (Solidity
 layout: a scalar at N, a map at keccak(key . N), a map2 at keccak(key1 .
 keccak(key0 . N)), an address key its 20 bytes), `ghost CELL` (a word of
-the module, at most four, at P_nw() + 640 past the log's words: an op's
+the module, at most eight: the first four at P_nw() + 640 past the log's
+words, the rest in a buffer of their own, var P_gx (tests/gen0/ghost6.tl); an op's
 arguments, its loops' elements among them, are at most eight words at
 P_nw() + 128), `input CELL [u64]` (an extern read from var P_in_CELL, as
 wide as the extern's value: a u64 for a bool or u64, its bytes ([u8; 20]
@@ -856,7 +864,8 @@ a u256 argument as a pointer to its 32 big-endian bytes. `input CELL host
 FN metered` on a bytes32-valued map calls FN(k0, out32) for each read,
 which returns an NP status and writes the value's bytes (the guard's
 receipt_key: gd_key_at returns the key gd_store hashed). On a bool extern
-(scalar, or map[address] bool) the same declaration is a lazy, ordered,
+(scalar, map[address] bool, or in an unpacked program map[u64] bool, FN
+reading the key's word: tip20_node's policy_known) the same declaration is a lazy, ordered,
 metered verdict: FN(k0) runs where the op reads it, returns an NP status
 (a failure, or a revert FN raised itself, is the call's) and leaves the
 value in np_flag; an unpacked program may hold such inputs (its writes are
@@ -1593,9 +1602,10 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 46.3% of src-tl function lines.
+Ratchet: checked >= 46.4% of src-tl function lines.
 
-Raised to 43.7% when node/rpc_cache.tl dropped @legacy (with
+Raised to 46.4% when TIP-20 changeTransferPolicyId became generated
+(160,816 of 346,061 function lines, 46.47%). Raised to 43.7% when node/rpc_cache.tl dropped @legacy (with
 rpc_receipt_json and rpc_tx_to checked; 140,353 of 321,156 function
 lines, 43.70%). Raised to 43.5% when keychain isAdminKey became generated (139,538 of
 320,690 function lines, 43.51%). Raised to 43.4% when handler.tl dropped @legacy (139,406 of 320,597

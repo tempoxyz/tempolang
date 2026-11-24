@@ -1675,6 +1675,7 @@ fn g0_bnames(o: u64, s: u64) -> u64 {
 // it.
 var g0_hw: [u8; 16] = "hook|emit|";
 var g0_hasis: u64;  // a scalar bool host input (node input C host FN metered)
+var g0_hasiu: u64;  // a u64-keyed bool host input (node input C host FN metered)
 var g0_hx: [u8; 432] = "var $_hk: u64;\n~    if s == ~ && $_hk == ~ {\n        return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);\n    }\n~ {\n        if $_err == NP_OK {\n            let r = ~(v);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        return 0;\n    }\n~        $_hk = ~;\n~        $_hk = 0;\n~        r = ~(a);\n        if r != NP_OK {\n            return r;\n        }\n~";
 // hook j: its op, its cell and FN's token; emit j: its op and FN's token
 var g0_hko: [u64; 4];
@@ -2176,10 +2177,44 @@ fn g0_nkey(ty: u64) -> u64 {
 }
 
 // The ghost word g: P_nw() + 640 + 32 g (past the log's words: an op's
-// arguments, at P_nw() + 128, may run to P_nw() + 384)
+// arguments, at P_nw() + 128, may run to P_nw() + 384), ghosts 4..7 at
+// bufaddr(P_gx) + 32 (g - 4), a buffer of their own (P_nw() + 768.. holds
+// the transient words)
 fn g0_ghost(g: u64) -> u64 {
+    if g >= 4 {
+        g0_gxfrag(0);
+        return put_num(32 * (g - 4));
+    }
     g0_n(2);
     return put_num(640 + 32 * g);
+}
+
+// "bufaddr($_gx) + ", "var $_gx: [u8; 128];" and "    if lr_cmp(": ghosts
+// 4..7 (g0_ghost), the var only when the program has more than four ghosts
+// (g0_ngh), and an event's "when G N" test of one.
+var g0_gx: [u8; 60] = "bufaddr($_gx) + ~var $_gx: [u8; 128];\n~    if lr_cmp(~";
+var g0_ngh: u64;
+
+// Fragment k (0..2) of g0_gx, "$" the prefix.
+fn g0_gxfrag(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k && n < 2 fuel 2 {
+        while p < 60 && g0_gx[p] != '~' fuel 60 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while p < 60 && g0_gx[p] != '~' fuel 60 {
+        if g0_gx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_gx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
 }
 
 fn g0_pf(k: u64) -> u64 {
@@ -3015,9 +3050,15 @@ fn g0_node() -> u64 {
                     } else if q < nd_end[i] && g0_nis(q, 24) {
                         // The status/result convention is deliberately
                         // narrow: a keyed factory predicate, not raw IO.
-                        // A scalar bool too (no key: FN ignores k0).
-                        if st_bool[s] == 0 || (st_kind[s] != 0 && (st_kind[s] != 1 || st_k0ty[s] != 0)) {
+                        // A scalar bool too (no key: FN ignores k0), and
+                        // in an unpacked program one keyed by a u64 (FN
+                        // reads the key's word at k0, such as whether a
+                        // policy id is below the registry's counter).
+                        if st_bool[s] == 0 || (st_kind[s] != 0 && (st_kind[s] != 1 || (st_k0ty[s] != 0 && st_k0ty[s] != 2))) {
                             g0_nbad();
+                        }
+                        if st_kind[s] == 1 && st_k0ty[s] == 2 {
+                            g0_hasiu = 1;
                         }
                         g0_si[s] = 1;
                         g0_hasi = 1;
@@ -3045,9 +3086,10 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
-    if ng > 4 {
+    if ng > 8 {
         g0_nbad();
     }
+    g0_ngh = ng;
     g0_hook();
     g0_rdecls();
     // an op's arguments are 8 words at P_nw() + 128 (with its loops'
@@ -3135,7 +3177,7 @@ fn g0_node() -> u64 {
     if (g0_hasaw || (g0_hasi && g0_hast)) && g0_hasp == 0 {
         g0_nbad();
     }
-    if g0_hasis && g0_hasp {
+    if (g0_hasis || g0_hasiu) && g0_hasp {
         g0_nbad();
     }
     if g0_hasi && g0_nfind(7, 0) == NIL {
@@ -3162,6 +3204,9 @@ fn g0_node() -> u64 {
         g0_rcheck();
     }
     g0_n(3);
+    if g0_ngh > 4 {
+        g0_gxfrag(1);
+    }
     if g0_nhk != 0 {
         g0_hxfrag(0);
     }
@@ -4775,8 +4820,13 @@ fn g0_evlog(o: u64) -> u64 {
                 g0_tok(g0_ewn);
                 g0_ef(9);
                 if g0_ewg != NIL {
-                    g0_lvf(7);
-                    put_num(640 + 32 * g0_sv[g0_ewg]);
+                    if g0_sv[g0_ewg] >= 4 {
+                        g0_gxfrag(2);
+                        g0_ghost(g0_sv[g0_ewg]);
+                    } else {
+                        g0_lvf(7);
+                        put_num(640 + 32 * g0_sv[g0_ewg]);
+                    }
                 } else {
                     g0_ef(10);
                     g0_aoff(g0_ewp);

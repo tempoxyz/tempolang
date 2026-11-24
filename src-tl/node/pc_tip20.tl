@@ -1234,17 +1234,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, op: u64) -> u64 {
     if op == 18 {
         return np_t20_view_string(tok, 4);
     }
-    if op == 28 {
-        // changeTransferPolicyId(uint64): before T11 alloy keeps the low 8 bytes
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        let ms = np_mut();
-        if ms != NP_OK {
-            return ms;
-        }
-        return np_t20_set_policy(tok, caller20, np_be(wadd(np_arg(inp, 0), 24), 8));
-    }
     if op == 32 || op == 38 {
         // burnBlocked(from, amount) / burnAt(from, amount)
         if np_need(n, 2) == 0 {
@@ -1587,69 +1576,27 @@ fn np_t20_move_pre_t8(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u6
     return np_t20_ev(tok, np_t_transfer, from20, np_t20_evto(to20), 2, amount);
 }
 
-// changeTransferPolicyId (tip20/mod.rs change_transfer_policy_id): the
-// caller holds DEFAULT_ADMIN_ROLE; the policy exists (built-in 0 and 1, or
-// below TIP-403's policy_id_counter), else InvalidTransferPolicyId; T9+ the
-// registry's token_transfer_policies[token] = { pid, is_set }, before T9 the
-// token's slot 7 offset 20 (read-modify-write); TransferPolicyUpdate(updater
-// indexed, newPolicyId indexed). Mainnet block 2354501 is the first.
-const E_INVALID_POLICY = 0x7b94a16b;
-var np_t_tpu: u64;
-
-// np_t_tpu and the constants made with it, on first use.
-@once fn np_t_tpu_once() -> u64 {
-    if np_t_tpu == 0 {
-        np_t_tpu = np_c32(0xa870ab07b4f8e8e9, 0x2e8876245ea0ec66, 0x6bc09ccf6814a1fb, 0x6a8e6984b1932cce);
-        
+// changeTransferPolicyId's hosts (examples/precompiles/tip20_node.tl
+// change_policy): policy_known[pid] for an id from 2, whether it is below
+// TIP-403's policy_id_counter (a metered read), into np_flag; from T9 the
+// write of the registry's token_transfer_policies[token] = { pid, is_set }.
+fn np_t20_pol_in(k0: u64) -> u64 {
+    let pid = load64(k0);
+    let r = tlg_tip403_registry_do_get_policy_id_counter();
+    if r != NP_OK {
+        return r;
     }
-    return 0;
+    np_flag = pid < tlg_tip403_registry_rd_view_out;
+    return NP_OK;
 }
 
-fn np_t20_set_policy(tok: Tip20Addr, caller20: u64, pid: u64) -> u64 {
-    let z = np_tb(5);
-    hd_zero(z, 32);
-    let r = np_t20_role(tok, caller20, z);
-    if r != NP_OK {
-        return r;
-    }
-    if pid >= 2 {
-        r = tlg_tip403_registry_do_get_policy_id_counter();
-        if r != NP_OK {
-            return r;
-        }
-        if pid >= tlg_tip403_registry_rd_view_out {
-            return np_rev(E_INVALID_POLICY);
-        }
-    }
+fn np_t20_reg_pid(v: u64) -> u64 {
     let k = np_tb(6);
-    let v = np_tb(7);
-    if gas_tempo >= Fork.T9 {
-        hd_map(k, tok, 20, 4);
-        np_u64_32(v, pid);
-        store8(v + 23, 1);
-        r = np_sstore(np_a_403, k, v);
-    } else {
-        np_u64_32(k, 7);
-        r = np_sload(tok, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        let w = np_tb(8);
-        np_u64_32(w, pid);
-        hd_copy(v + 4, w + 24, 8);
-        r = np_sstore(tok, k, v);
-    }
-    if r != NP_OK {
-        return r;
-    }
-    np_t_tpu_once();
-    let tp = np_ev;
-    hd_copy(tp, np_t_tpu, 32);
-    hd_zero(tp + 32, 12);
-    hd_copy(tp + 44, caller20, 20);
-    np_u64_32(tp + 64, pid);
-    np_out_len = 0;
-    return np_emit(tok, 3, tp, np_evd, 0);
+    let w = np_tb(7);
+    hd_map(k, np_t20_a, 20, 4);
+    np_u64_32(w, load64(v));
+    store8(w + 23, 1);
+    return np_sstore(np_a_403, k, w);
 }
 
 // The BURN_BLOCKED_ROLE and BURN_AT_ROLE words (burnBlocked, burnAt).
