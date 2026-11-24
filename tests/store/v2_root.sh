@@ -20,7 +20,10 @@
 #  - root-ahead (store/v2_root.tl 4.3; v2_dst argument 15): d, D, C over
 #    simdisk at every R (in-line), d over a file at odd R (the workers'
 #    op 2, every committed root against tl-trie), mode K at 4 and 8
-#    workers, a lost worker while ahead rounds are out, and mode A's
+#    workers (readers that take each job's base at its plan's view,
+#    store/v2_root_rd.tl: mutants that skip the view check and the advance,
+#    or drop the layers' leaves, fail it), a lost worker while ahead
+#    rounds are out, and mode A's
 #    directed checks (a plan over a base that moved, a stale value, a plan
 #    that holds), each of which a mutant of the reuse check fails;
 #  - a lost worker (worker 1 exits instead of answering): the parent runs
@@ -151,6 +154,12 @@ for w in 4 8; do
         case "$(echo "$out" | tail -n 1)" in
             done) [ $rc -eq 0 ] || { echo "v2_root FAIL K ahead R $w $n rc=$rc"; fail=1; } ;;
             *) echo "v2_root FAIL K ahead R $w $n rc=$rc: $(echo "$out" | grep -v '^ack' | head -3)"; fail=1 ;;
+        esac
+        # the workers are readers: each took its jobs' bases at their
+        # plan's view (store/v2_root_rd.tl), and roots reused them
+        ahits "K ahead R $w $n" "$out"
+        case "$(echo "$out" | grep '^v2_ahead ' | tail -n 1)" in
+            *" based=0"|"") echo "v2_root FAIL K ahead R $w $n: no builder took a base: $(echo "$out" | grep '^v2_ahead ' | tail -n 1)"; fail=1 ;;
         esac
     done
 done
