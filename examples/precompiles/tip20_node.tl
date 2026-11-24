@@ -18,6 +18,14 @@
 // constants none), each returned as a full ABI word: a bool as its stored
 // word != 0 (a stored 0x100 is true), an address as the word's low 20
 // bytes, as the reference reads them.
+// Slice 2: approve(spender, amount) (mod.rs approve): the allowance read,
+// the keychain's spending step (AccountKeychain authorize_approve: the
+// transaction key's limit spends what the new allowance adds, after its
+// transient key and origin reads; two hook host steps, kc_old where the op
+// keeps the old allowance and kc_new where it hands over the new one), the
+// write, Approval(owner, spender, amount) and true; transferPolicyId()
+// (TIP403Registry token_policy_id: T9+ the registry's record, before it
+// slot 7's policy id; a metered host input of the abi).
 ledger tip20_node;
 
 const DECIMALS: u256 = 6;
@@ -44,6 +52,11 @@ state supply_cap: u256;
 state global_reward_per_token: u256;
 // the call's return word (a ghost, not storage)
 state out: u256;
+// approve's keychain step: the old allowance, then the new one (hook ghosts)
+state kc_old: u256;
+state kc_new: u256;
+// the token's transfer policy id (TIP403Registry token_policy_id, a u64)
+extern policy_id: u256;
 
 op balance_of(who: address) {
     out = balances[who];
@@ -123,6 +136,17 @@ op get_global_reward_per_token() {
     out = global_reward_per_token;
 }
 
+op approve(owner: address, spender: address, amount: u256) {
+    kc_old = allowances[owner][spender];
+    kc_new = amount;
+    allowances[owner][spender] = amount;
+    out = 1;
+}
+
+op transfer_policy_id() {
+    out = policy_id;
+}
+
 node account np_t20_a;
 node slot roles = 0;
 node slot role_admins = 1;
@@ -136,6 +160,10 @@ node slot paused_word = 12;
 node slot supply_cap = 13;
 node slot global_reward_per_token = 15;
 node ghost out;
+node ghost kc_old;
+node ghost kc_new;
+node input policy_id u64;
+node event approve = 0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925 (owner, spender) amount;
 node abi_group PA_TIP20 else np_tip20_rest host np_t20_pre;
 node abi balance_of = 0x70a08231 returns out word;
 node abi allowance_of = 0xdd62ed3e returns out word;
@@ -154,3 +182,7 @@ node abi issuer_role = 0x82aefa24 returns out word;
 node abi burn_blocked_role = 0x32ad9be8 returns out word;
 node abi burn_at_role = 0xc6990381 since T12 returns out word;
 node abi get_global_reward_per_token = 0x726ce324 returns out word;
+node abi approve = 0x095ea7b3 caller owner mut returns out word;
+node hook approve kc_old host np_t20_kc_old;
+node hook approve kc_new host np_t20_kc_new;
+node abi transfer_policy_id = 0x9c4bad29 host np_t20_pid_in returns out word;

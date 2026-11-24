@@ -12,7 +12,8 @@
 # (drive_input_word.tl), view_field.tl's field cell views
 # (drive_view_field.tl), revert_let.tl's computed revert arguments
 # (drive_revert_let.tl), ev_ghost.tl's when on a ghost (drive_ev_ghost.tl),
-# abi_host.tl's abi group prelude host (drive_abi_host.tl);
+# abi_host.tl's abi group prelude host (drive_abi_host.tl), hook2.tl's two
+# hooks on one op (drive_hook2.tl);
 # gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
 # built pre-change gen0 executable; compare all original fixtures byte-for-byte.
@@ -30,7 +31,7 @@ chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
-  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ] && [ "$1" != view_field ] && [ "$1" != revert_let ] && [ "$1" != ev_ghost ] && [ "$1" != abi_host ]; then
+  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ] && [ "$1" != view_field ] && [ "$1" != revert_let ] && [ "$1" != ev_ghost ] && [ "$1" != abi_host ] && [ "$1" != hook2 ]; then
     if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! cmp -s "$T/$1.old.tl" "$T/$1.mod.tl"; then
       echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
     fi
@@ -73,6 +74,7 @@ else
 fi
 run bytes_arg tlx drive_bytes_arg "a bytes argument decoded by a host before the op, a model cell"
 run hook tlo drive_hook "lazy bool host inputs in an unpacked op, a hook at a ghost's write, an emit after the op"
+run hook2 tlh2 drive_hook2 "two hooks on one op, both armed, each at its ghost's write"
 # vec.tl: a vec cell (element i at keccak256(pad32(N)) + i), its view with
 # the reference's Panic(0x32) and Panic(0x11), and an address alone in its
 # word (field 12 20 whole: written whole, no group load); the node runs the

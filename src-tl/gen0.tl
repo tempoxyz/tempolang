@@ -1740,7 +1740,8 @@ fn g0_hxfrag(k: u64) -> u64 {
 // falls between the op's reads and writes as the op orders them); FN's
 // failure is the call's P_err, after which the op's metered accesses do
 // nothing. Every other op and entry keeps the ghost. One per op and cell,
-// at most four, and OP has an abi declaration.
+// at most four, and OP has an abi declaration; an op's several hooks (on
+// different cells) are all armed in its call, each running at its write.
 // "emit OP host FN": once OP's metered abi call succeeds (after any event
 // declarations of it), FN(a), the op's arguments at a, emits a log no
 // event declaration expresses (its words from the host); its failure is
@@ -1789,14 +1790,59 @@ fn g0_hook() -> u64 {
     return 0;
 }
 
-// The P_get (wr 0) or P_put (wr 1) branches of the hooks' cells.
+// " && ($_hk & ~) != 0": hook j's test when its op has several hooks.
+var g0_hy: [u8; 24] = " && ($_hk & ~) != 0~";
+
+// Fragment k (0, 1) of g0_hy, "$" the prefix.
+fn g0_hyfrag(k: u64) -> u64 {
+    let p = 0;
+    if k == 1 {
+        while p < 24 && g0_hy[p] != '~' fuel 24 {
+            p = p + 1;
+        }
+        p = p + 1;
+    }
+    while p < 24 && g0_hy[p] != '~' fuel 24 {
+        if g0_hy[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_hy[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// The bits of op o's hooks (hook j is bit 1 << j), which its abi call arms
+// together: 0 when it has none.
+fn g0_hk_mask(o: u64) -> u64 {
+    let m = 0;
+    let j = 0;
+    while j < g0_nhk && j < 4 fuel 4 {
+        if g0_hko[j] == o {
+            m = m | (1 << j);
+        }
+        j = j + 1;
+    }
+    return m;
+}
+
+// The P_get (wr 0) or P_put (wr 1) branches of the hooks' cells: hook j's
+// branch runs while its bit is armed ($_hk == bit when it is its op's only
+// hook, else the bit is tested), so every hook of an op runs in its call.
 fn g0_hook_br(wr: u64) -> u64 {
     let j = 0;
     while j < g0_nhk && j < 4 fuel 4 {
         g0_hxfrag(1);
         g0_sname(g0_hkc[j]);
-        g0_hxfrag(2);
-        put_num(j + 1);
+        if g0_hk_mask(g0_hko[j]) == (1 << j) {
+            g0_hxfrag(2);
+            put_num(1 << j);
+        } else {
+            g0_hyfrag(0);
+            put_num(1 << j);
+            g0_hyfrag(1);
+        }
         if wr != 0 {
             g0_hxfrag(4);
             g0_tok(g0_hkf[j]);
@@ -1809,21 +1855,22 @@ fn g0_hook_br(wr: u64) -> u64 {
     return 0;
 }
 
-// Op o's abi call: arm its hook (at 1), disarm it (at 0), or run its emit
-// (at 2).
+// Op o's abi call: arm its hooks (at 1, every one of them: g0_hk_mask),
+// disarm them (at 0), or run its emit (at 2).
 fn g0_hook_call(o: u64, at: u64) -> u64 {
+    let m = g0_hk_mask(o);
+    if at < 2 && m != 0 {
+        if at == 1 {
+            g0_hxfrag(6);
+            put_num(m);
+            g0_hxfrag(7);
+        } else {
+            g0_hxfrag(8);
+        }
+        return 0;
+    }
     let j = 0;
     while j < 4 fuel 4 {
-        if at < 2 && j < g0_nhk && g0_hko[j] == o {
-            if at == 1 {
-                g0_hxfrag(6);
-                put_num(j + 1);
-                g0_hxfrag(7);
-            } else {
-                g0_hxfrag(8);
-            }
-            return 0;
-        }
         if at == 2 && j < g0_nem && g0_emo[j] == o {
             g0_hxfrag(9);
             g0_tok(g0_emf[j]);

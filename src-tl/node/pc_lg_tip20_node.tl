@@ -12,6 +12,9 @@ const tlg_tip20_node_S_paused_word = 8;
 const tlg_tip20_node_S_supply_cap = 9;
 const tlg_tip20_node_S_global_reward_per_token = 10;
 const tlg_tip20_node_S_out = 11;
+const tlg_tip20_node_S_kc_old = 12;
+const tlg_tip20_node_S_kc_new = 13;
+const tlg_tip20_node_S_policy_id = 14;
 const tlg_tip20_node_O_balance_of = 0;
 const tlg_tip20_node_O_allowance_of = 1;
 const tlg_tip20_node_O_get_total_supply = 2;
@@ -29,6 +32,8 @@ const tlg_tip20_node_O_issuer_role = 13;
 const tlg_tip20_node_O_burn_blocked_role = 14;
 const tlg_tip20_node_O_burn_at_role = 15;
 const tlg_tip20_node_O_get_global_reward_per_token = 16;
+const tlg_tip20_node_O_approve = 17;
+const tlg_tip20_node_O_transfer_policy_id = 18;
 const tlg_tip20_node_C_DECIMALS = 0;
 const tlg_tip20_node_C_PAUSE_ROLE = 1;
 const tlg_tip20_node_C_UNPAUSE_ROLE = 2;
@@ -36,7 +41,7 @@ const tlg_tip20_node_C_ISSUER_ROLE = 3;
 const tlg_tip20_node_C_BURN_BLOCKED_ROLE = 4;
 const tlg_tip20_node_C_BURN_AT_ROLE = 5;
 const tlg_tip20_node_C_ADDR_MOD = 6;
-const tlg_tip20_node_N_OPS = 17;
+const tlg_tip20_node_N_OPS = 19;
 
 var tlg_tip20_node_aj: [u64; 12];
 var tlg_tip20_node_an: [u64; 12];
@@ -220,6 +225,26 @@ fn tlg_tip20_node_get_global_reward_per_token(a: u64) -> u64 {
     return 0;
 }
 
+fn tlg_tip20_node_approve(a: u64) -> u64 {
+    let w = tlg_tip20_node_ws();
+    let c = 0;
+    tlg_tip20_node_get(w + 1056, 6, a, a + 32);
+    tlg_tip20_node_put(12, w, w, w + 1056);
+    tlg_tip20_node_put(13, w, w, a + 64);
+    tlg_tip20_node_put(6, a, a + 32, a + 64);
+    lr_set(w + 1056, 1, 0, 0, 0);
+    tlg_tip20_node_put(11, w, w, w + 1056);
+    return 0;
+}
+
+fn tlg_tip20_node_transfer_policy_id(a: u64) -> u64 {
+    let w = tlg_tip20_node_ws();
+    let c = 0;
+    tlg_tip20_node_get(w + 1056, 14, w, w);
+    tlg_tip20_node_put(11, w, w, w + 1056);
+    return 0;
+}
+
 var tlg_tip20_node_w: u64;
 
 @once @trusted("the words of this program, allocated here on first use") @span(return, 1216) fn tlg_tip20_node_ws() -> u64 {
@@ -293,6 +318,12 @@ fn tlg_tip20_node_call(op: u64, a: u64) -> u64 {
     if op == 16 {
         return tlg_tip20_node_get_global_reward_per_token(a);
     }
+    if op == 17 {
+        return tlg_tip20_node_approve(a);
+    }
+    if op == 18 {
+        return tlg_tip20_node_transfer_policy_id(a);
+    }
     return LR_FAULT;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
@@ -300,6 +331,8 @@ fn tlg_tip20_node_call(op: u64, a: u64) -> u64 {
 var tlg_tip20_node_nb: u64;
 var tlg_tip20_node_m: u64;
 var tlg_tip20_node_err: u64;
+var tlg_tip20_node_hk: u64;
+var tlg_tip20_node_in_policy_id: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
 fn tlg_tip20_node_nw() -> u64 {
@@ -370,8 +403,23 @@ fn tlg_tip20_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_tip20_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if s == tlg_tip20_node_S_kc_old && (tlg_tip20_node_hk & 1) != 0 {
+        return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    }
+    if s == tlg_tip20_node_S_kc_new && (tlg_tip20_node_hk & 2) != 0 {
+        return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    }
     if s == tlg_tip20_node_S_out {
         return lr_copy(d, tlg_tip20_node_nw() + 640);
+    }
+    if s == tlg_tip20_node_S_kc_old {
+        return lr_copy(d, tlg_tip20_node_nw() + 672);
+    }
+    if s == tlg_tip20_node_S_kc_new {
+        return lr_copy(d, tlg_tip20_node_nw() + 704);
+    }
+    if s == tlg_tip20_node_S_policy_id {
+        return lr_set(d, tlg_tip20_node_in_policy_id, 0, 0, 0);
     }
     let sl = tlg_tip20_node_slot(s, k0, k1);
     if tlg_tip20_node_m != 0 {
@@ -391,8 +439,32 @@ fn tlg_tip20_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_tip20_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if s == tlg_tip20_node_S_kc_old && (tlg_tip20_node_hk & 1) != 0 {
+        if tlg_tip20_node_err == NP_OK {
+            let r = np_t20_kc_old(v);
+            if r != NP_OK {
+                tlg_tip20_node_err = r;
+            }
+        }
+        return 0;
+    }
+    if s == tlg_tip20_node_S_kc_new && (tlg_tip20_node_hk & 2) != 0 {
+        if tlg_tip20_node_err == NP_OK {
+            let r = np_t20_kc_new(v);
+            if r != NP_OK {
+                tlg_tip20_node_err = r;
+            }
+        }
+        return 0;
+    }
     if s == tlg_tip20_node_S_out {
         return lr_copy(tlg_tip20_node_nw() + 640, v);
+    }
+    if s == tlg_tip20_node_S_kc_old {
+        return lr_copy(tlg_tip20_node_nw() + 672, v);
+    }
+    if s == tlg_tip20_node_S_kc_new {
+        return lr_copy(tlg_tip20_node_nw() + 704, v);
     }
     let sl = tlg_tip20_node_slot(s, k0, k1);
     w_to_be(sl, 32, v);
@@ -745,6 +817,59 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 32;
         return NP_OK;
     }
+    if sel == 0x095ea7b3 {
+        if np_need(n, 2) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_tip20_node_nw() + 128;
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(a, c20, 0, 20);
+        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        tlg_tip20_node_hk = 3;
+        tlg_tip20_node_m = 1;
+        tlg_tip20_node_err = NP_OK;
+        let e = tlg_tip20_node_approve(a);
+        tlg_tip20_node_m = 0;
+        tlg_tip20_node_hk = 0;
+        r = tlg_tip20_node_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        r = tlg_tip20_node_log_approve(a);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_tip20_node_nw() + 640);
+        np_out_len = 32;
+        return NP_OK;
+    }
+    if sel == 0x9c4bad29 {
+        if np_need(n, 0) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_tip20_node_nw() + 128;
+        r = np_t20_pid_in(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_tip20_node_m = 1;
+        tlg_tip20_node_err = NP_OK;
+        let e = tlg_tip20_node_transfer_policy_id(a);
+        tlg_tip20_node_m = 0;
+        r = tlg_tip20_node_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_tip20_node_nw() + 640);
+        np_out_len = 32;
+        return NP_OK;
+    }
     return np_tip20_rest(c20, inp, n, sel);
 }
 
@@ -756,6 +881,18 @@ fn tlg_tip20_node_rev(e: u64) -> u64 {
         return np_uns(2);
     }
     return tlg_tip20_node_err;
+}
+
+fn tlg_tip20_node_log_approve(a: u64) -> u64 {
+    let t = tlg_tip20_node_nw() + 384;
+    hd_put64be(t, 0x8c5be1e5ebec7d5b);
+    hd_put64be(t + 8, 0xd14f71427d1e84f3);
+    hd_put64be(t + 16, 0xdd0314c0f7b2291e);
+    hd_put64be(t + 24, 0x5b200ac8c7c3b925);
+    w_to_be(t, 32, a);
+    w_to_be(t, 64, a + 32);
+    w_to_be(t, 128, a + 64);
+    return np_emit(np_t20_a, 3, t, t + 128, 32);
 }
 // ---- end of node bindings ----
 @legacy;

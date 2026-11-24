@@ -705,32 +705,6 @@ fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, to20: u64, amoun
     return NP_OK;
 }
 
-fn np_t20_approve(tok: Tip20Addr, owner20: u64, spender20: u64, amount: u64) -> u64 {
-    let k = np_tb(11);
-    np_allow_slot(k, owner20, spender20);
-    let v = np_tb(12);
-    let r = np_sload(tok, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    let old = np_tw(4);
-    w_from_be(old, v, 0, 32);
-    r = np_kc_approve(owner20, tok, old, amount);
-    if r != NP_OK {
-        return r;
-    }
-    w_to_be(v, 0, amount);
-    r = np_sstore(tok, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    r = np_t20_ev(tok, np_t_approval, owner20, spender20, 2, amount);
-    if r != NP_OK {
-        return r;
-    }
-    return np_ret_true();
-}
-
 fn np_t20_mint(tok: Tip20Addr, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u64 {
     // validate_mint
     let r = np_t20_recipient(to0);
@@ -1121,12 +1095,36 @@ fn np_need(n: u64, nargs: u64) -> u64 {
 // gen0's module of examples/precompiles/tip20_node.tl
 // (node/pc_lg_tip20_node.tl), whose prelude and else below read it.
 var np_t20_a: u64;
+// The call's caller (np_t20_pre keeps it), approve's owner.
+var np_t20_c: u64;
+
+// approve's keychain step (the module's hooks): the old allowance kept at
+// kc_old's write, then at kc_new's np_kc_approve(owner, token, old, new).
+@total @span(v, 32) fn np_t20_kc_old(v: u64) -> u64 {
+    lr_copy(np_tw(4), v);
+    return NP_OK;
+}
+
+fn np_t20_kc_new(v: u64) -> u64 {
+    return np_kc_approve(np_t20_c, np_t20_a, np_tw(4), v);
+}
+
+// transferPolicyId's input: TIP403Registry token_policy_id (metered).
+fn np_t20_pid_in(a: u64) -> u64 {
+    let r = tlg_tip403_registry_do_token_policy_id(np_t20_a);
+    if r != NP_OK {
+        return r;
+    }
+    tlg_tip20_node_in_policy_id = tlg_tip403_registry_rd_view_out;
+    return NP_OK;
+}
 
 // The module's prelude (its abi_group's host), after the input's gas: the
 // token's initialized check (tip20/dispatch.rs), then, for a selector,
 // UnknownFunctionSelector for one dispatch.rs does not schedule at this
 // fork. NP_OK: the module goes on to np_abi_ok and the selector.
 fn np_t20_pre(c20: u64, inp: u64, n: u64) -> u64 {
+    np_t20_c = c20;
     let r = np_acct_code(np_t20_a);
     if r != NP_OK {
         // tip20/dispatch.rs: before T4 a failed is_initialized (too little
@@ -1199,17 +1197,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, op: u64) -> u64 {
         }
         return np_t20_transfer(tok, np_arg_addr(inp, 0), caller20, np_arg_addr(inp, 1), am, memo2, 1);
     }
-    if op == 4 {
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        w_from_be(am, np_arg(inp, 1), 0, 32);
-        let ms = np_mut();
-        if ms != NP_OK {
-            return ms;
-        }
-        return np_t20_approve(tok, caller20, np_arg_addr(inp, 0), am);
-    }
     if op == 5 || op == 6 {
         let nc = 2 + (op == 6);
         if np_need(n, nc) == 0 {
@@ -1244,13 +1231,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, op: u64) -> u64 {
     }
     let k = np_tb(20);
     let v = np_tb(21);
-    if op == 14 {
-        r = tlg_tip403_registry_do_token_policy_id(tok);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(tlg_tip403_registry_rd_view_out);
-    }
     if op == 16 {
         return np_t20_view_string(tok, 2);
     }

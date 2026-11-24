@@ -459,7 +459,13 @@ before n < 4 and the selector) is pc_tip20.tl np_t20_pre, the token's
 initialized check and dispatch.rs's fork-gated selectors, and its else is
 np_tip20_rest, the rest of np_tip20. tests/node/pcvec/tip20_views pins it at
 T0 .. T15 against tl-evm-ref (a stored 0x100 reads true, as the
-reference's, where the hand-written views read the low byte).
+reference's, where the hand-written views read the low byte). Its approve
+(the allowance read, the keychain's spending step as two hooks, kc_old and
+kc_new, whose hosts np_t20_kc_old and np_t20_kc_new run np_kc_approve
+where the op writes them, the write, Approval and true) and
+transferPolicyId (the abi's host np_t20_pid_in: TIP403Registry
+token_policy_id, metered) are generated too; tests/node/pcvec/tip20_approve
+pins them at T0 .. T15.
 The node links nine (account_keychain, nonce, address_registry,
 storage_credits, tip20_core, tip403_registry, current_committee,
 zone_factory, zone_verifier). `src-tl/node/pc_lg_tip403_registry.tl`,
@@ -851,7 +857,9 @@ per op, at most four) runs FN(a), the op's arguments at a, once OP's
 metered abi call succeeds, after its event declarations: a log whose words
 come from the host, which an event declaration cannot express (the guard's
 ReceiptBurned, and claim's transfer to the resolved destination with its
-ReceiptClaimed). tests/gen0/hook.tl drives both with lazy scalar and keyed
+ReceiptClaimed). An op's hooks on several cells are all armed in its call
+(hook j is bit 1 << j of P_hk; tests/gen0/hook2.tl, as tip20_node.tl's
+approve). tests/gen0/hook.tl drives both with lazy scalar and keyed
 inputs, and tests/gen0/bad_hook_*.tl and bad_input_host_scalar*.tl are the
 rejected forms. `model CELL` binds a cell or extern that only
 hand-written paths use: it reads as an unsupported path (np_uns(75))
@@ -1564,7 +1572,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 45.9% of src-tl function lines.
+Ratchet: checked >= 46.0% of src-tl function lines.
 
 Raised to 43.7% when node/rpc_cache.tl dropped @legacy (with
 rpc_receipt_json and rpc_tx_to checked; 140,353 of 321,156 function
