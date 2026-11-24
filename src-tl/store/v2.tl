@@ -1702,6 +1702,10 @@ const V2F_B = 8912896;              // V2F_N * V2F_BB + V2F_DB
 const V2F_DB = 524288;              // the page decode buffer
 const V2F_MAXK = 1677721;           // V2F_BITS / 10: 4 hashes, under 1.2% false
 const V2F_HOT = 32;
+// 1 in a check build: every miss a filter answers absent is looked up as
+// before too, and a key found there halts (V2F_HALT)
+const V2F_CHECK = 0;
+const V2F_HALT = 77;
 var v2f_mem: u64;                   // V2F_B (pages touched as filters fill)
 var v2f_on: u64;
 var v2f_own: [u8; 128];             // owner i's hashed address at 32 i
@@ -1924,9 +1928,22 @@ fn v2f_bit(o: u64, h: u64, put: u64) -> u64 {
     let hk = bufaddr(v2_hk);
     st_keccak256(addr, 20, hk);
     st_keccak256(slot, 32, bufaddr(v2_key));
+    let fab = 0;
     if v2f_on == 1 && v2f_absent_hs(hk, bufaddr(v2_key)) == 1 {
-        return 0;
+        if V2F_CHECK == 0 {
+            return 0;
+        }
+        fab = 1;
     }
+    let f = v2_slot_lookup(hk, out);
+    if fab == 1 && f != 0 {
+        exit(V2F_HALT);
+    }
+    return f;
+}
+
+// v2_slot's lookup of slot v2_key (hashed) of hk in the layers and pages.
+@span(hk, 32, out, 32) fn v2_slot_lookup(hk: u64, out: u64) -> u64 {
     if v2l_on() == 1 && v2l_slot(hk, bufaddr(v2_key), out) == 1 {
         return 1 - v2_z32(out);
     }
