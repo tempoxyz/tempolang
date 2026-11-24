@@ -24,6 +24,13 @@
 # block device holding the datadir read over the phase per included tx (read
 # amplification: the state bytes a payment costs from disk). Needs
 # TXGEN_TEMPO_BIN, TXGEN_BENCH_BIN and nu; the reference's source at $SD/src/tempo.
+# A node that ends on its own before the harness stops it (a halt, a crash, a
+# signal) is reported as such: "the node exited during <phase> (status N)" on
+# stderr with its log's last lines, load_<phase> node_exited 1, the phases
+# after it skipped, and load node_exit N (null when the node ran to the stop).
+# Without it a node gone mid-phase looked like a txgen fault: every send
+# refused, and txgen-<phase>.log's first lines ("count=Some(0)", "Total Sent:
+# 0") are only the pipeline's setup check, printed by every phase.
 set -eu
 . "$(dirname "$0")/lib.sh"; . "$(dirname "$0")/impl.sh"
 impl=$1; ds=$2
@@ -97,17 +104,30 @@ reap() {
   for _p in "$dd" "$nd/127.0.0.1:8000"; do pkill -9 -f -- "$_p" 2> /dev/null || :; done
 }
 stopped=0; trap '[ $stopped = 1 ] || sb_stop; reap; rm -rf "$dd"' EXIT
+# node_gone <when>: 1 while the node runs; else 0, its exit status kept in
+# NODE_EXIT and reported once
+NODE_EXIT=
+node_gone() {
+  ! kill -0 "$SB_PID" 2> /dev/null || return 1
+  if [ -z "$NODE_EXIT" ]; then
+    NODE_EXIT=0; wait "$SB_PID" 2> /dev/null || NODE_EXIT=$?
+    echo "storage: load $impl $ds: the node exited during $1 (status $NODE_EXIT; log $log):" >&2
+    grep -v '^[PFV] ' "$log" | tail -n 5 >&2
+  fi
+  return 0
+}
 ok=0; end=$(( $(sb_now_ms) + READY_TIMEOUT * 1000 ))
 while kill -0 "$SB_PID" 2> /dev/null && [ "$(sb_now_ms)" -lt $end ]; do
   sb_sample > /dev/null
   h=$(sb_head "$url"); [ -z "$h" ] || [ "$h" -lt 1 ] || { ok=1; break; }
   sleep "$SB_TICK"
 done
+[ $ok = 1 ] || ! node_gone startup || :
 sb_emit load "$impl" "$ds" ok $ok bool
 dev=$(sb_dev "$dd")
 rsect() { awk -v d="$1" '$3 == d { print $6; exit }' /proc/diskstats; }
 for phase in ${PHASES:-cold warm}; do
-  [ $ok = 1 ] && kill -0 "$SB_PID" 2> /dev/null || break
+  [ $ok = 1 ] && ! node_gone "the gap before $phase" || break
   r0=$(rsect "$dev"); h0=$(sb_head "$url")
   ( while :; do sb_sample > /dev/null 2>&1 || :; sleep 1; done ) & smp=$!
   pspec=$spec; [ $phase = cold ] || pspec=$out/warm/$(basename "$spec")
@@ -131,6 +151,7 @@ for phase in ${PHASES:-cold warm}; do
     done
   done
   kill "$smp" 2> /dev/null || :; wait "$smp" 2> /dev/null || :
+  if node_gone "$phase"; then sb_emit "load_$phase" "$impl" "$ds" node_exited 1 bool; break; fi
   r1=$(rsect "$dev")
   python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
   [ $sok = 1 ] || { echo "storage: load $impl $ds $phase: no summary ($out/sum-$phase)" >&2; continue; }
@@ -144,6 +165,7 @@ done
 sb_stop; stopped=1; reap
 [ $ok = 1 ] || { echo "storage: load $impl $ds not ready (log $log):" >&2; tail -5 "$log" >&2; }
 sb_emit load "$impl" "$ds" oom "$SB_OOM" bool
+sb_emit load "$impl" "$ds" node_exit "$NODE_EXIT" 1
 sb_emit load "$impl" "$ds" peak_rss_bytes "$SB_PEAK_RSS" B
 sb_emit load "$impl" "$ds" cgroup_peak_bytes "$SB_CG_PEAK" B
 sb_emit load "$impl" "$ds" cpu_ms "$SB_CPU_MS" ms
