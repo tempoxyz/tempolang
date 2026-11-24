@@ -33,7 +33,12 @@
 // block as oracle/ tl-trie's block lines (H/X/Z, then R and v2's root;
 // TIP-1108 commitments zero, which tl-trie's accounts lack). Argument
 // 12: worker 1 dies at that round (the parent must take its share).
-// Argument 10 "0" is no datadir file. Argument 13 (D, C, X): merge every
+//   v2_dst A SEED 0 BUCKET PRE  root-ahead's reuse checks, directed
+//     (vd_ahead_unit below); the last line as d's.
+// Argument 15: 1 turns root-ahead on (store/v2_root.tl: every slot put
+// noted, planned every 8 puts and at each block's end, built in-line over
+// simdisk or by the persistent workers over a file; notes dropped every
+// third block, so stale ones must only miss). Argument 10 "0" is no datadir file. Argument 13 (D, C, X): merge every
 // that many blocks (0: 1-7 by seed). Argument 14 (C): the power loss at
 // exactly that disk op of every third finalize (tests/store/v2_dst.sh
 // sweeps it, so every op of an append, a sync and a merge is hit).
@@ -76,18 +81,21 @@ var vd_ncode: u64;
 var vd_ccodes: u64;
 var vd_cncode: u64;
 var vd_orc: u64;                // 1: print tl-trie block lines
-var vd_words: [u8; 160] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|";
+var vd_ahead: u64;              // argument 15: root-ahead on
+var vd_ahn: u64;
+var vd_ahblk: u64;
+var vd_words: [u8; 240] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|v2_ahead rounds=| jobs=| hits=| misses=|";
 
 fn vd_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 160 && w < k fuel 160 {
+    while i < 240 && w < k fuel 240 {
         if vd_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 160 && vd_words[i] != '|' fuel 160 {
+    while i < 240 && vd_words[i] != '|' fuel 240 {
         put(vd_words[i]);
         i = i + 1;
     }
@@ -298,6 +306,14 @@ fn vd_put_slot(a: u64, s: u64) -> u64 {
         }
     }
     vd_ok(v2_put_slot(vd_addr + 32 * a, vd_raw + 32 * s, v) == 0, 2);
+    if vd_ahead == 1 {
+        // root-ahead (store/v2_root.tl): noted at once, planned every 8
+        v2r_ah_note(1 + a * VD_NS + s, vd_addr + 32 * a, vd_raw + 32 * s, v);
+        vd_ahn = vd_ahn + 1;
+        if vd_ahn % 8 == 0 {
+            v2r_ah_go();
+        }
+    }
     return 0;
 }
 
@@ -313,7 +329,125 @@ fn vd_del(a: u64) -> u64 {
     return 0;
 }
 
+// Mode A: root-ahead's reuse checks, directed (store/v2_root.tl). Owner 0
+// gets 200 slots (bucket 2: depth 2, ~256 buckets) and two slots s1, s2 of
+// one bucket are found. (1) The base moves under a plan: s1 = X planned
+// ahead and dropped (abort), s2 changed and committed, then s1 = X again
+// unplanned: the same staged leaves over another base, which must not
+// reuse. (2) A stale value: s1 = Z planned, then s1 = W unplanned, same
+// keys and lengths. (3) A plan that holds is reused. Every root against
+// mpt_mem's; the hit counter must move only in (3).
+fn vd_aroot(tag: u64) -> u64 {
+    let root = vd_tmp + 2048;
+    let want = vd_tmp + 2080;
+    vd_ok(v2_root_pending(root) == 0, tag);
+    vd_ref_root(want);
+    vd_ok(vd_eq(root, want, 32), tag + 1);
+    vd_roots = vd_roots + 1;
+    return 0;
+}
+
+fn vd_aput(s: u64, src: u64, note: u64) -> u64 {
+    let v = vd_slot(0, s);
+    vd_cp(v, src, 32);
+    vd_ok(v2_put_slot(vd_addr, vd_raw + 32 * s, v) == 0, 60);
+    if note == 1 {
+        v2r_ah_note(1 + s, vd_addr, vd_raw + 32 * s, v);
+    }
+    return 0;
+}
+
+fn vd_ahead_unit() -> u64 {
+    v2r_ah_config(1);
+    vd_put_acct(0);
+    let s = 0;
+    while s < 200 fuel 200 {
+        vd_put_slot(0, s);
+        s = s + 1;
+    }
+    vd_aroot(61);
+    vd_ok(vd_commit(1) == 0, 63);
+    vd_save();
+    let t = v2_trie_find(vd_haddr);
+    vd_ok(t != V2_NONE, 64);
+    if t == V2_NONE {
+        return 1;
+    }
+    let d = v2_tr_d(v2_trp(t));
+    vd_ok(d >= 1 && d <= 6, 65);
+    let sh = 64 - 4 * d;
+    let s1 = 0;
+    let s2 = 0;
+    let i = 0;
+    while i < 200 && s2 == 0 fuel 200 {
+        let j = i + 1;
+        while j < 200 && s2 == 0 fuel 200 {
+            if (v2_k8(vd_hraw + 32 * i) >> sh) == (v2_k8(vd_hraw + 32 * j) >> sh) {
+                s1 = i;
+                s2 = j;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    vd_ok(s2 != 0, 66);
+    let x = vd_tmp + 5000;
+    let y = vd_tmp + 5032;
+    vd_rand32(x, 0);
+    vd_rand32(y, 0);
+    // (1) planned, aborted; s2 committed; s1 = X again, unplanned
+    vd_aput(s1, x, 1);
+    v2r_ah_go();
+    v2_abort();
+    vd_restore();
+    vd_aput(s2, y, 0);
+    vd_aroot(67);
+    vd_ok(vd_commit(2) == 0, 69);
+    vd_save();
+    let h0 = v2r_stat(14);
+    vd_aput(s1, x, 0);
+    vd_aroot(70);
+    vd_ok(v2r_stat(14) == h0, 72);
+    vd_ok(vd_commit(3) == 0, 73);
+    vd_save();
+    // (2) a stale value
+    vd_rand32(x, 0);
+    vd_rand32(y, 0);
+    vd_aput(s1, x, 1);
+    v2r_ah_go();
+    vd_aput(s1, y, 0);
+    vd_aroot(74);
+    vd_ok(v2r_stat(14) == h0, 76);
+    vd_ok(vd_commit(4) == 0, 77);
+    vd_save();
+    // (3) a plan that holds
+    vd_rand32(x, 0);
+    vd_aput(s1, x, 1);
+    v2r_ah_go();
+    vd_aroot(78);
+    vd_ok(v2r_stat(14) > h0, 80);
+    vd_ok(vd_commit(5) == 0, 81);
+    vd_save();
+    vd_check_reads();
+    return 0;
+}
+
 fn vd_block() -> u64 {
+    if vd_ahead == 1 {
+        // notes kept across two blocks of three: stale ones must only miss
+        vd_ahblk = vd_ahblk + 1;
+        if vd_ahblk % 3 == 0 {
+            v2r_ah_clear();
+        }
+    }
+    let rc0 = vd_block1();
+    if vd_ahead == 1 {
+        v2r_ah_go();
+    }
+    return rc0;
+}
+
+fn vd_block1() -> u64 {
     let ops = 1 + vd_below(40);
     let k = 0;
     while k < ops fuel 1000 {
@@ -695,6 +829,10 @@ fn main() -> u64 {
     v2r_use_ref(vd_arg(9, 0), vd_arg(8, 0));
     vd_orc = vd_arg(11, 0);
     v2r_test_kill(vd_arg(12, 0));
+    vd_ahead = vd_arg(15, 0);
+    if vd_ahead == 1 {
+        v2r_ah_config(1);
+    }
     // last: vd_arg reads each argument through vd_path
     let file = 0;
     if argc() > 10 && mode != 'K' {
@@ -794,10 +932,17 @@ fn main() -> u64 {
         i = i + 1;
     }
     vd_save();
+    if mode == 'A' {
+        vd_ahead_unit();
+        blocks = 5;
+    }
     let root = vd_tmp + 2048;
     let want = vd_tmp + 2080;
     let pend = vd_tmp + 2160;
     let b = 1;
+    if mode == 'A' {
+        b = blocks + 1;
+    }
     while b <= blocks fuel 100000 {
         vd_restore();
         vd_block();
@@ -923,6 +1068,17 @@ fn main() -> u64 {
         put_num(v2r_stat(2));
         vd_word(14);
         put_num(v2r_stat(3));
+        put(10);
+    }
+    if vd_ahead == 1 {
+        vd_word(15);
+        put_num(v2r_stat(12));
+        vd_word(16);
+        put_num(v2r_stat(13));
+        vd_word(17);
+        put_num(v2r_stat(14));
+        vd_word(18);
+        put_num(v2r_stat(15));
         put(10);
     }
     vd_word(0);

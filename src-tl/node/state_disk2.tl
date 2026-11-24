@@ -445,6 +445,41 @@ fn sd2_final(block: u64) -> u64 {
     return 0;
 }
 
+// Root-ahead (store/v2_root.tl, docs/DISK_NODE.md 4.3): every SD2_AHEAD
+// slot listings, every listed slot of a live account is noted at its
+// current value (a destroyed account's owner is rooted whole) and the
+// buckets whose notes changed are planned for the root workers while the
+// block goes on executing. Values may be mid-transaction: the root reuses
+// an ahead bucket only when its staged leaves are byte for byte the ones
+// planned, over the same base. The notes are dropped whenever the lists
+// were emptied or cut back since the last pass.
+const SD2_AHEAD = 256;
+var sd2_ah_seen: u64;
+var sd2_ah_at: u64;
+
+fn sd2_ahead() -> u64 {
+    if sd2_lsn < sd2_ah_seen {
+        v2r_ah_clear();
+        sd2_ah_at = 0;
+    }
+    sd2_ah_seen = sd2_lsn;
+    if sd2_lsn < sd2_ah_at + SD2_AHEAD {
+        return 0;
+    }
+    sd2_ah_at = sd2_lsn;
+    let i = 0;
+    while i < sd2_lsn fuel SD2_LCAP {
+        let s = load64(sd2_ls + 8 * i);
+        let a = load64(s + ST_S_ACCT);
+        if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 {
+            v2r_ah_note(s, a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL);
+        }
+        i = i + 1;
+    }
+    v2r_ah_go();
+    return 0;
+}
+
 // state.tl's hook (ST_BK_*).
 fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
     if op == ST_BK_ACCT {
@@ -466,7 +501,8 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
         return sd2_list_a(x);
     }
     if op == ST_BK_DIRTY_S {
-        return sd2_list_s(x);
+        sd2_list_s(x);
+        return sd2_ahead();
     }
     if op == ST_BK_NEWCODE {
         if sd2_lcn == SD2_CCAP {

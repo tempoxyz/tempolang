@@ -2926,8 +2926,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_root.tl` | `v2r_reap` | raw syscalls: kill(pid, SIGKILL), then wait4(pid, &status, 0, NULL) into its own 16-byte v2r_ms, retried on EINTR |
 | `src-tl/store/v2_root.tl` | `v2r_pair` | raw syscall: socketpair(AF_UNIX, SOCK_SEQPACKET   SOCK_CLOEXEC, 0, sv) into its own 16-byte v2r_ms; the two fds into v2r_ch at 2w (the parent's end) and 2w + 1 (the worker's; w < V2R_WMAX checked); 1 when it fails |
 | `src-tl/store/v2_root.tl` | `v2r_close` | raw syscall: close(fd) |
-| `src-tl/store/v2_root.tl` | `v2r_wmsg` | raw syscall: sendto(fd, the 16 bytes of v2r_msg, MSG_NOSIGNAL) on a SOCK_SEQPACKET socket (one message; a gone peer is EPIPE, no SIGPIPE), retried on EINTR; the bytes sent |
-| `src-tl/store/v2_root.tl` | `v2r_rmsg` | raw syscall: read(fd) of at most 16 bytes into v2r_msg (64 bytes), retried on EINTR; the bytes read (0: the other end is gone) |
+| `src-tl/store/v2_root.tl` | `v2r_wmsg` | raw syscall: sendto(fd, the 32 bytes of v2r_msg, MSG_NOSIGNAL) on a SOCK_SEQPACKET socket (one message; a gone peer is EPIPE, no SIGPIPE), retried on EINTR; the bytes sent |
+| `src-tl/store/v2_root.tl` | `v2r_rmsg` | raw syscall: read(fd) of at most 32 bytes into v2r_msg (64 bytes), retried on EINTR; the bytes read (0: the other end is gone) |
 | `src-tl/store/v2_root.tl` | `v2r_hash` | keccak256_many over the caller arrays v2r_ks, v2r_kl and v2r_kd (V2R_CH words each, v2r_bsetup mapped them), whose first cnt <= V2R_CH entries v2r_kset filled: messages inside v2r_mg, 32-byte digests inside v2r_lref, v2r_br or the result region |
 | `src-tl/store/v2_root.tl` | `v2r_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2R_ENVB-byte v2r_envb, close; returns the bytes read |
 | `src-tl/store/v2_root.tl` | `v2r_ns` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2r_tsb; nanoseconds |
