@@ -772,7 +772,7 @@ var sd2_ah_full: u64;               // 1: the next pass notes every listed slot
 fn sd2_ah_one(s: u64) -> u64 {
     let a = load64(s + ST_S_ACCT);
     if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 && sd2k_skip(s, 2) == 0 {
-        v2r_ah_note(s, a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL);
+        v2r_ah_note_h(s, s + ST_S_VAL, a + ST_A_HKEY, s + ST_S_HSLOT);
     }
     return 0;
 }
@@ -783,6 +783,7 @@ fn sd2_ahead(s: u64) -> u64 {
         return 0;
     }
     if sd2_lsn < sd2_ah_seen {
+        v2r_ah_begin();
         v2r_ah_clear();
         sd2_ah_full = 1;
         sd2_ah_tn = 0;
@@ -806,6 +807,8 @@ fn sd2_ahead(s: u64) -> u64 {
     if sd2_ah_tn < SD2_AHEAD && sd2_ah_full == 0 {
         return 0;
     }
+    // the notes go to root-ahead's planner process when one runs
+    v2r_ah_begin();
     if sd2_ah_full == 1 {
         let i = 0;
         while i < sd2_lsn fuel SD2_LCAP {

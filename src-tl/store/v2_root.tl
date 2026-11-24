@@ -164,6 +164,7 @@ var v2r_envpath: [u8; 32] = "/proc/self/environ";
 var v2r_envb: [u8; 131072];
 var v2r_key: [u8; 16] = "TL_V2_ROOTW=";
 var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
+var v2r_key3: [u8; 16] = "TL_V2_PLANR=";
 
 @total fn v2r_halt(code: u64) -> u64 {
     exit(code);
@@ -307,6 +308,8 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
                 let kc = v2r_key[k];
                 if sel == 1 {
                     kc = v2r_key2[k];
+                } else if sel == 2 {
+                    kc = v2r_key3[k];
                 }
                 if q >= n || q >= V2R_ENVB || v2r_envb[q] != kc {
                     ok = 0;
@@ -370,6 +373,9 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     }
     if v2r_ahen == 0 {
         v2r_ahen = 1 + v2r_envv(1, 1, 0, 1);
+    }
+    if v2r_plcfg == 0 {
+        v2r_plcfg = 1 + v2r_envv(2, 1, 0, 1);
     }
     v2r_ready = 1;
     return 0;
@@ -763,7 +769,7 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
         }
         let ah = V2_NONE;
         if kind == 0 && v2r_ahuse == 1 {
-            ah = v2r_ah_hit(t, b, nc);
+            ah = v2r_ah_hit(owner, d, b, nc);
         }
         if ah != V2_NONE {
             // built ahead from these very leaves over this base
@@ -1791,7 +1797,7 @@ fn v2r_rd_move() -> u64 {
 // In a worker, at an ahead round: its view moved when the node's
 // published one differs (so its pins never hold much the node would free).
 fn v2r_rd_sync() -> u64 {
-    if v2r_inw == 0 || v2r_rheld == 0 {
+    if (v2r_inw == 0 && v2r_inp == 0) || v2r_rheld == 0 {
         return 0;
     }
     let n = v2l_view_word(2);
@@ -1889,6 +1895,7 @@ fn v2r_start() -> u64 {
         w = w + 1;
     }
     v2r_live = r;
+    v2r_pl_start(me);
     return 0;
 }
 
@@ -1897,6 +1904,14 @@ fn v2r_start() -> u64 {
 fn v2r_stop() -> u64 {
     if v2r_inw == 1 {
         return 0;
+    }
+    if v2r_inp == 1 {
+        // in the planner: the node stops everything at its next root
+        v2r_pllost = 1;
+        return 0;
+    }
+    if v2r_pid[0] != 0 && v2r_getpid() == v2r_owner {
+        v2r_pl_stop();
     }
     if v2r_live > 1 && v2r_getpid() == v2r_owner {
         let w = 1;
@@ -1915,7 +1930,7 @@ fn v2r_stop() -> u64 {
         }
     }
     if v2r_getpid() == v2r_owner {
-        let w2 = 1;
+        let w2 = 0;
         while w2 < V2R_WMAX fuel V2R_WMAX {
             if v2r_rslot[w2] != 0 {
                 v2r_rd_release(v2r_rslot[w2]);
@@ -2098,7 +2113,7 @@ fn v2r_end() -> u64 {
 // stays as it was.
 
 const V2R_NCAP = 262144;          // notes
-const V2R_NE = 192;               // note: key @0 | changed @8 | hk 32 @16 | hs 32 @48 | val 32 @80 | raw 32 @112 | addr 20 @144 | map slot @168 | next in group (note + 1) @176 | group + 1 @184
+const V2R_NE = 192;               // note: key @0 | changed @8 | hk 32 @16 | hs 32 @48 | val 32 @80 | map slot @168 | next in group (note + 1) @176 | group + 1 @184
 const V2R_GRCAP = 262144;         // note groups (a bucket of an owner)
 const V2R_GRE = 80;               // group: hk 32 @8 | d @40 | b @48 | first note + 1 @56 | map slot @64 | marked @72
 const V2R_GRB = 20971520;
@@ -2112,8 +2127,8 @@ const V2R_IDB = 1048576;          // V2R_NCAP u32 ids
 const V2R_BMAP = 524288;          // bucket map: u32 entry + 1
 const V2R_BMB = 2097152;
 const V2R_BECAP = 262144;
-const V2R_BEE = 96;               // entry: key @0 | job @8 | staged off @16 | staged n @24 | map slot @32 | base kept @40 | layer leaves off @48 | n @56 | wipe @64 | refs off @72 | n @80
-const V2R_BEB = 25165824;
+const V2R_BEE = 128;               // entry: d << 32 | b @0 | job @8 | staged off @16 | staged n @24 | map slot @32 | base kept @40 | layer leaves off @48 | n @56 | wipe @64 | refs off @72 | n @80 | owner 32 @96
+const V2R_BEB = 33554432;
 const V2R_LLCAP = 1048576;        // layer leaves kept per bucket and epoch
 const V2R_LLB = 201326592;        // V2R_LLCAP * V2_LR
 const V2R_ASCAP = 2097152;        // staged leaves kept for the comparison
@@ -2179,6 +2194,9 @@ var v2r_myvh: u64;                // in a worker: the view it holds (v2r_vh), 0 
 var v2r_plvh: u64;                // the view this plan is at (0: the plan takes every base)
 var v2r_ndvh: u64;                // in the node, building ahead jobs in-line: its view, 0 not yet
 var v2r_rdbase: u64;              // ahead jobs whose builder took the base
+var v2r_nhk: [u8; 32];
+var v2r_z32: [u8; 32];
+var v2r_nhs: [u8; 32];
 var v2r_me: u64;                  // in a worker: its index
 var v2r_nbase: u64;               // v2r_base: the page leaves it took
 
@@ -2202,10 +2220,7 @@ var v2r_nbase: u64;               // v2r_base: the page leaves it took
     v2r_anm = mpt_block(V2R_NMB, 1);
     v2r_ids = mpt_block(V2R_IDB, 1);
     v2r_ids2 = mpt_block(V2R_IDB, 1);
-    v2r_bm = mpt_block(V2R_BMB, 1);
-    v2r_be = mpt_block(V2R_BEB, 1);
     v2r_ll = mpt_block(V2R_LLB, 1);
-    v2r_as = mpt_block(V2R_ASB, 1);
     v2r_gr = mpt_block(V2R_GRB, 1);
     v2r_grm = mpt_block(V2R_GRMB, 1);
     v2r_gdl = mpt_block(V2R_DLB, 1);
@@ -2223,8 +2238,23 @@ var v2r_nbase: u64;               // v2r_base: the page leaves it took
     v2r_ahrf = v2r_shm(V2R_RB);
     v2r_aho = v2r_shm(V2R_OB);
     v2r_ahh = v2r_shm(V2R_HB);
+    // the bucket map and the staged leaves kept: the planner process
+    // writes them, the node reads them at a root (store/v2_root.tl's planner)
+    v2r_bm = v2r_shm(V2R_BMB);
+    v2r_be = v2r_shm(V2R_BEB);
+    v2r_as = v2r_shm(V2R_ASB);
+    v2r_rg = v2r_shm(V2R_RGB);
+    v2r_rgh = v2r_shm(V2R_RGHB);
     v2r_ahpid = v2r_getpid();
     return 0;
+}
+
+// Ahead job j's entry (whatever the cursors point at).
+@span(return, V2R_JE) fn v2r_ajp(j: u64) -> u64 {
+    if v2r_ahj == 0 || j >= V2R_JCAP {
+        exit(V2R_HALT);
+    }
+    return mpt_sl(v2r_ahj, V2R_JB, j * V2R_JE, V2R_JE);
 }
 
 // 1 when this process may plan ahead.
@@ -2350,6 +2380,26 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
     if key == 0 || v2r_ah_ok() == 0 {
         return 0;
     }
+    let hk = bufaddr(v2r_nhk);
+    let hs = bufaddr(v2r_nhs);
+    st_keccak256(addr, 20, hk);
+    st_keccak256(slot, 32, hs);
+    return v2r_ah_note_h(key, val, hk, hs);
+}
+
+// v2r_ah_note with the trie keys given: hk = keccak(addr), hs =
+// keccak(slot) (the node's records hold both: store/state.tl ST_A_HKEY,
+// ST_S_HSLOT). A wrong one only costs a rebuild: the root compares the
+// staged leaves it planned with its own.
+@span(val, 32, hk, 32, hs, 32) fn v2r_ah_note_h(key: u64, val: u64, hk: u64, hs: u64) -> u64 {
+    v2r_setup();
+    if key == 0 || v2r_ah_ok() == 0 {
+        return 0;
+    }
+    if v2r_plpost == 1 {
+        // the planner notes it
+        return v2r_rg_post(1, key, hk, hs, val);
+    }
     v2r_ah_setup();
     let h = v2_mix(key, 3) % V2R_NMAP;
     let it = 0;
@@ -2361,13 +2411,11 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
         }
         let e = v2r_np(v - 1);
         if v2r_ld(e, V2R_NE, 0) == key {
-            if v2r_eqn(mpt_sl(e, V2R_NE, 144, 20), addr, 20) == 0 || v2_eq32(mpt_sl(e, V2R_NE, 112, 32), slot) == 0 {
+            if v2_eq32(mpt_sl(e, V2R_NE, 16, 32), hk) == 0 || v2_eq32(mpt_sl(e, V2R_NE, 48, 32), hs) == 0 {
                 // the key names another slot now (its place in the order too)
                 v2r_regroup = 1;
-                rlp_copy_from(e, V2R_NE, 144, addr, 20, 0, 20);
-                v2_cp32(mpt_sl(e, V2R_NE, 112, 32), slot);
-                st_keccak256(addr, 20, mpt_sl(e, V2R_NE, 16, 32));
-                st_keccak256(slot, 32, mpt_sl(e, V2R_NE, 48, 32));
+                v2_cp32(mpt_sl(e, V2R_NE, 16, 32), hk);
+                v2_cp32(mpt_sl(e, V2R_NE, 48, 32), hs);
                 v2_cp32(mpt_sl(e, V2R_NE, 80, 32), val);
                 v2r_st(e, V2R_NE, 8, 1);
             } else if v2_eq32(mpt_sl(e, V2R_NE, 80, 32), val) == 0 {
@@ -2389,11 +2437,9 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
     let e2 = v2r_np(i);
     v2r_st(e2, V2R_NE, 0, key);
     v2r_st(e2, V2R_NE, 8, 1);
-    rlp_copy_from(e2, V2R_NE, 144, addr, 20, 0, 20);
-    v2_cp32(mpt_sl(e2, V2R_NE, 112, 32), slot);
     v2_cp32(mpt_sl(e2, V2R_NE, 80, 32), val);
-    st_keccak256(addr, 20, mpt_sl(e2, V2R_NE, 16, 32));
-    st_keccak256(slot, 32, mpt_sl(e2, V2R_NE, 48, 32));
+    v2_cp32(mpt_sl(e2, V2R_NE, 16, 32), hk);
+    v2_cp32(mpt_sl(e2, V2R_NE, 48, 32), hs);
     v2r_st(e2, V2R_NE, 168, h);
     v2r_nmw(h, i + 1);
     v2r_nn = i + 1;
@@ -2405,6 +2451,9 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
 
 // Every note dropped (the node's lists were emptied or cut back).
 fn v2r_ah_clear() -> u64 {
+    if v2r_plpost == 1 {
+        v2r_rg_clear();
+    }
     if v2r_ahready == 0 {
         return 0;
     }
@@ -2687,9 +2736,9 @@ fn v2r_ah_epoch_set() -> u64 {
 }
 
 // The entry of trie t's bucket b, or V2_NONE.
-fn v2r_ah_get(t: u64, b: u64) -> u64 {
-    let key = ((t + 1) << 32) | (b & 0xFFFFFFFF);
-    let h = v2_mix(key, 7) % V2R_BMAP;
+@span(hk, 32) fn v2r_ah_get(hk: u64, d: u64, b: u64) -> u64 {
+    let key = (d << 32) | (b & 0xFFFFFFFF);
+    let h = v2_mix(v2_k8(hk) ^ key, 7) % V2R_BMAP;
     let it = 0;
     while it < V2R_BMAP fuel V2R_BMAP {
         it = it + 1;
@@ -2697,7 +2746,8 @@ fn v2r_ah_get(t: u64, b: u64) -> u64 {
         if v == 0 {
             return V2_NONE;
         }
-        if v2r_ld(v2r_bep(v - 1), V2R_BEE, 0) == key {
+        let e = v2r_bep(v - 1);
+        if v2r_ld(e, V2R_BEE, 0) == key && v2_eq32(mpt_sl(e, V2R_BEE, 96, 32), hk) == 1 {
             return v - 1;
         }
         h = (h + 1) % V2R_BMAP;
@@ -2705,10 +2755,12 @@ fn v2r_ah_get(t: u64, b: u64) -> u64 {
     return V2_NONE;
 }
 
-// Trie t's bucket b is ahead job j, its staged leaves kept at [off, off + n).
-fn v2r_ah_put(t: u64, b: u64, j: u64, off: u64, n: u64) -> u64 {
-    let key = ((t + 1) << 32) | (b & 0xFFFFFFFF);
-    let h = v2_mix(key, 7) % V2R_BMAP;
+// Owner hk's bucket b at depth d is ahead job j, its staged leaves kept
+// at [off, off + n). By owner rather than trie index: the planner process
+// (a reader) numbers its tries apart from the node.
+@span(hk, 32) fn v2r_ah_put(hk: u64, d: u64, b: u64, j: u64, off: u64, n: u64) -> u64 {
+    let key = (d << 32) | (b & 0xFFFFFFFF);
+    let h = v2_mix(v2_k8(hk) ^ key, 7) % V2R_BMAP;
     let it = 0;
     while it < V2R_BMAP fuel V2R_BMAP {
         it = it + 1;
@@ -2717,7 +2769,7 @@ fn v2r_ah_put(t: u64, b: u64, j: u64, off: u64, n: u64) -> u64 {
             break;
         }
         let e = v2r_bep(v - 1);
-        if v2r_ld(e, V2R_BEE, 0) == key {
+        if v2r_ld(e, V2R_BEE, 0) == key && v2_eq32(mpt_sl(e, V2R_BEE, 96, 32), hk) == 1 {
             v2r_st(e, V2R_BEE, 8, j);
             v2r_st(e, V2R_BEE, 16, off);
             v2r_st(e, V2R_BEE, 24, n);
@@ -2736,6 +2788,7 @@ fn v2r_ah_put(t: u64, b: u64, j: u64, off: u64, n: u64) -> u64 {
     v2r_st(e2, V2R_BEE, 24, n);
     v2r_st(e2, V2R_BEE, 32, h);
     v2r_st(e2, V2R_BEE, 40, 0);
+    v2_cp32(mpt_sl(e2, V2R_BEE, 96, 32), hk);
     v2r_bmw(h, i + 1);
     v2r_nbe = i + 1;
     return 0;
@@ -2860,7 +2913,7 @@ fn v2r_ah_out() -> u64 {
     if v2r_plvh != 0 {
         // its builder takes the base, at this plan's view
         v2r_st(v2r_jp(jb), V2R_JE, 80, v2r_plvh);
-        v2r_ah_put(t, b, jb, off, m);
+        v2r_ah_put(hk, d, b, jb, off, m);
         v2r_rdbase = wadd(v2r_rdbase, 1);
         v2r_ahjobs = wadd(v2r_ahjobs, 1);
         return 0;
@@ -2868,7 +2921,7 @@ fn v2r_ah_out() -> u64 {
     // the bucket's base (the layers' leaves of its range and its page
     // refs) depends only on the epoch, which every entry shares: taken
     // once per bucket and epoch, then reused by every later plan of it
-    let ei = v2r_ah_get(t, b);
+    let ei = v2r_ah_get(hk, d, b);
     if ei != V2_NONE && v2r_ld(v2r_bep(ei), V2R_BEE, 40) == 1 {
         let be = v2r_bep(ei);
         let lo = v2r_ld(be, V2R_BEE, 48);
@@ -2889,7 +2942,7 @@ fn v2r_ah_out() -> u64 {
             v2r_st(je, V2R_JE, 48, v2r_ld(be, V2R_BEE, 72));
             v2r_st(je, V2R_JE, 56, v2r_ld(be, V2R_BEE, 80));
         }
-        v2r_ah_put(t, b, jb, off, m);
+        v2r_ah_put(hk, d, b, jb, off, m);
         v2r_ahbase = wadd(v2r_ahbase, 1);
         v2r_ahjobs = wadd(v2r_ahjobs, 1);
         return 0;
@@ -2922,8 +2975,8 @@ fn v2r_ah_out() -> u64 {
         v2r_refs(jb, V2X_FS, hk, v2_lo8(b, d), v2_hi8(b, d));
     }
     let rn = wsub(v2r_nr, rf);
-    v2r_ah_put(t, b, jb, off, m);
-    let ei2 = v2r_ah_get(t, b);
+    v2r_ah_put(hk, d, b, jb, off, m);
+    let ei2 = v2r_ah_get(hk, d, b);
     if keep == 1 && ei2 != V2_NONE {
         let be2 = v2r_bep(ei2);
         v2r_st(be2, V2R_BEE, 48, lo2);
@@ -3068,6 +3121,13 @@ fn v2r_ah_go() -> u64 {
     if v2r_getpid() != v2r_ahpid {
         return 0;
     }
+    if v2r_plon == 1 {
+        // the planner notes, plans and sends: it is told the ring moved
+        v2r_pl_kick();
+        v2r_plpost = v2r_plon;
+        v2r_ahns = wadd(v2r_ahns, wsub(v2r_ns(), t0));
+        return 0;
+    }
     if v2r_ah_epoch_same() == 0 || v2r_anj > V2R_AHALF || v2r_anl > V2R_AHALF || v2r_anr > V2R_RCAP / 2 || v2r_nas > V2R_ASCAP / 2 || v2r_nbe > V2R_BECAP / 2 || v2r_nll > V2R_LLCAP / 2 {
         v2r_ah_flush();
     }
@@ -3100,6 +3160,13 @@ fn v2r_ah_final() -> u64 {
     if v2r_getpid() != v2r_ahpid {
         return 0;
     }
+    if v2r_plon == 1 {
+        if v2r_pl_quiesce() == 0 {
+            v2r_ahvh = v2r_vh();
+            v2r_ahuse = 1;
+        }
+        return 0;
+    }
     v2r_ah_wait();
     if v2r_ah_epoch_same() == 1 {
         v2r_ahuse = 1;
@@ -3109,8 +3176,8 @@ fn v2r_ah_final() -> u64 {
 
 // The ahead job whose summary trie t's bucket b may reuse, its staged
 // leaves being array 2's [0, nc), or V2_NONE.
-fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
-    let ei = v2r_ah_get(t, b);
+@span(hk, 32) fn v2r_ah_hit(hk: u64, d: u64, b: u64, nc: u64) -> u64 {
+    let ei = v2r_ah_get(hk, d, b);
     if ei == V2_NONE {
         v2r_ahmiss = wadd(v2r_ahmiss, 1);
         return V2_NONE;
@@ -3119,6 +3186,11 @@ fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
     let j = v2r_ld(e, V2R_BEE, 8);
     let off = v2r_ld(e, V2R_BEE, 16);
     if v2r_ld(e, V2R_BEE, 24) != nc || j >= V2R_JCAP || v2r_ld(v2r_aop(j), V2R_OE, 0) != 1 {
+        v2r_ahmiss = wadd(v2r_ahmiss, 1);
+        return V2_NONE;
+    }
+    if v2r_plon == 1 && v2r_ld(v2r_ajp(j), V2R_JE, 80) != v2r_ahvh {
+        // planned over another view than this root's
         v2r_ahmiss = wadd(v2r_ahmiss, 1);
         return V2_NONE;
     }
@@ -3139,6 +3211,322 @@ fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
     }
     v2r_ahhits = wadd(v2r_ahhits, 1);
     return j;
+}
+
+// --- the planner (root-ahead off the node's thread) --------------------------------
+// With reader workers (store/v2_root_rd.tl), one more forked process plans
+// root-ahead: the node only writes each noted slot (its record as the key,
+// its trie keys from the record, its value) to a shared ring (v2r_rg_post)
+// and, at the end of each pass, tells the planner the ring moved (a
+// message it may drop when the socket is full: the planner reads the
+// whole ring each time). The planner is a reader of the node's view like
+// the workers: it notes, groups and plans (v2r_ah_note_h, v2r_ah_plan at
+// its view, every job carrying that view's hash) and sends the rounds to
+// the workers over the node's own sockets (it inherits their ends). The
+// bucket map and the staged leaves it keeps are shared regions. At a root
+// the node asks it to stop (v2r_pl_quiesce): it waits for every round it
+// sent and answers, and until the node's next message it touches neither
+// the sockets nor the shared map, which the node reads (v2r_ah_hit, which
+// also wants the job's view to be the root's). A worker the planner lost,
+// or a planner gone, stops every process at that root; they start again
+// at the next pass. TL_V2_PLANR=0 plans in the node instead.
+
+const V2R_RGCAP = 65536;          // ring entries
+const V2R_RGE = 128;              // entry: op @0 (1 note, 2 clear) | key @8 | hk 32 @16 | hs 32 @48 | val 32 @80
+const V2R_RGB = 8388608;
+const V2R_RGHB = 4096;            // ring header: head @0 | tail @8 | clear @16 | the planner's rounds @64 | jobs @72 | based @80 | base reused @88
+
+var v2r_rg: u64;
+var v2r_rgh: u64;
+var v2r_plcfg: u64;               // 0 unset, 1 off, 2 on (TL_V2_PLANR, default on)
+var v2r_plon: u64;                // in the node: 1 while a planner runs
+var v2r_plpost: u64;              // in the node: 1 when this pass posts to the ring
+var v2r_inp: u64;                 // 1 in the planner
+var v2r_pllost: u64;              // in the planner: a worker it sent to is gone
+var v2r_plbad: u64;               // in the node: the planner's socket failed
+var v2r_ahvh: u64;                // in the node: the view of the root (v2r_ah_final)
+var v2r_pllast: u64;              // in the planner: the view its entries are at
+var v2r_rgdrop: u64;              // notes the full ring dropped
+var v2r_plforks: u64;
+
+@trusted("raw syscall: sendto(fd, the 32 bytes of v2r_msg, MSG_NOSIGNAL and MSG_DONTWAIT) on a SOCK_SEQPACKET socket, retried on EINTR; the bytes sent, or the error (-11 when the socket is full)") fn v2r_wmsg_nb(fd: u64) -> u64 {
+    let it = 0;
+    while it < 1024 fuel 1024 {
+        let r = syscall6(44, fd, bufaddr(v2r_msg), 32, 16448, 0, 0);
+        if r != 18446744073709551612 {
+            return r;
+        }
+        it = it + 1;
+    }
+    return 0;
+}
+
+@span(return, V2R_RGHB) fn v2r_rghp() -> u64 {
+    if v2r_rgh == 0 {
+        exit(V2R_HALT);
+    }
+    return mpt_sl(v2r_rgh, V2R_RGHB, 0, V2R_RGHB);
+}
+
+fn v2r_rgst(off: u64) -> u64 {
+    if v2r_rgh == 0 || off > V2R_RGHB - 8 {
+        return 0;
+    }
+    return pf_r64(v2r_rghp(), V2R_RGHB, off);
+}
+
+@span(return, V2R_RGE) fn v2r_rgp(i: u64) -> u64 {
+    if v2r_rg == 0 || i >= V2R_RGCAP {
+        exit(V2R_HALT);
+    }
+    return mpt_sl(v2r_rg, V2R_RGB, i * V2R_RGE, V2R_RGE);
+}
+
+// In the node: entry (op, key, hk, hs, val) on the ring: 0, or 1 when it is
+// full (the entry dropped: a note the planner misses only costs a rebuild).
+@span(hk, 32, hs, 32, val, 32) fn v2r_rg_post(op: u64, key: u64, hk: u64, hs: u64, val: u64) -> u64 {
+    if v2r_rg == 0 || v2r_rgh == 0 {
+        return 1;
+    }
+    let hd = pf_r64(v2r_rghp(), V2R_RGHB, 0);
+    let tl = pf_r64(v2r_rghp(), V2R_RGHB, 8);
+    if wsub(hd, tl) >= V2R_RGCAP {
+        v2r_rgdrop = wadd(v2r_rgdrop, 1);
+        return 1;
+    }
+    let e = v2r_rgp(hd % V2R_RGCAP);
+    pf_w64(e, V2R_RGE, 0, op);
+    pf_w64(e, V2R_RGE, 8, key);
+    v2_cp32(mpt_sl(e, V2R_RGE, 16, 32), hk);
+    v2_cp32(mpt_sl(e, V2R_RGE, 48, 32), hs);
+    v2_cp32(mpt_sl(e, V2R_RGE, 80, 32), val);
+    // the entry first, then the head (x86 keeps stores in order)
+    pf_w64(v2r_rghp(), V2R_RGHB, 0, wadd(hd, 1));
+    return 0;
+}
+
+// In the node: a clear on the ring, or (no room) the flag the planner
+// reads before the ring.
+fn v2r_rg_clear() -> u64 {
+    let z = bufaddr(v2r_z32);
+    if v2r_rg_post(2, 1, z, z, z) != 0 && v2r_rgh != 0 {
+        pf_w64(v2r_rghp(), V2R_RGHB, 16, 1);
+    }
+    return 0;
+}
+
+// In the node, before a pass of notes (and a clear): whether they go to
+// the planner (a forked copy of the node, a speculative build, never posts).
+fn v2r_ah_begin() -> u64 {
+    v2r_plpost = 0;
+    if v2r_plon == 1 && v2r_inp == 0 && v2r_getpid() == v2r_owner {
+        v2r_plpost = 1;
+    }
+    return 0;
+}
+
+// In the node: the ring moved.
+fn v2r_pl_kick() -> u64 {
+    pf_w64(bufaddr(v2r_msg), 64, 0, 1);
+    let r = v2r_wmsg_nb(v2r_ch[0]);
+    if r != 32 && r != 18446744073709551605 {
+        v2r_plbad = 1;
+    }
+    return 0;
+}
+
+// In the node, at a root: the planner's rounds all answered and the
+// planner waiting: 0; else every process stopped, 1.
+fn v2r_pl_quiesce() -> u64 {
+    if v2r_plbad == 0 {
+        pf_w64(bufaddr(v2r_msg), 64, 0, 3);
+        if v2r_wmsg(v2r_ch[0]) == 32 {
+            let it = 0;
+            while it < 1048576 fuel 1048576 {
+                it = it + 1;
+                if v2r_rmsg(v2r_ch[0]) != 32 {
+                    break;
+                }
+                if pf_r64(bufaddr(v2r_msg), 64, 0) == 3 {
+                    if pf_r64(bufaddr(v2r_msg), 64, 8) == 0 {
+                        return 0;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    v2r_lost = wadd(v2r_lost, 1);
+    v2r_stop();
+    return 1;
+}
+
+// In the node, once the workers run (v2r_start): the planner forked over
+// a reader slot of its own, or none (the node plans).
+fn v2r_pl_start(me: u64) -> u64 {
+    v2r_plon = 0;
+    v2r_plpost = 0;
+    v2r_plbad = 0;
+    if v2r_rdw != 1 || v2r_plcfg != 2 || v2r_rg == 0 || v2r_rgh == 0 || v2r_pid[0] != 0 {
+        return 0;
+    }
+    let slot = v2r_rd_reserve();
+    if slot == 0 {
+        return 0;
+    }
+    if v2r_pair(0) != 0 {
+        v2r_rd_release(slot);
+        return 0;
+    }
+    pf_zero(mpt_sl(v2r_rgh, V2R_RGHB, 0, V2R_RGHB), V2R_RGHB);
+    v2r_rslot[0] = slot;
+    let pid = v2r_fork();
+    if pid == 0 && v2r_ms[0] == 0 {
+        v2r_pdeath(me);
+        v2r_close(v2r_ch[0]);
+        v2r_pl_serve();
+    }
+    v2r_close(v2r_ch[1]);
+    if pid == 0 {
+        v2r_close(v2r_ch[0]);
+        v2r_rd_release(slot);
+        v2r_rslot[0] = 0;
+        return 0;
+    }
+    v2r_pid[0] = pid;
+    v2r_plforks = wadd(v2r_plforks, 1);
+    v2r_plon = 1;
+    return 0;
+}
+
+// The bucket map from empty: nothing planned before holds.
+fn v2r_bm_wipe() -> u64 {
+    if v2r_bm != 0 {
+        pf_zero(mpt_sl(v2r_bm, V2R_BMB, 0, V2R_BMB), V2R_BMB);
+    }
+    v2r_nbe = 0;
+    v2r_nas = 0;
+    v2r_nll = 0;
+    v2r_anj = 0;
+    v2r_anl = 0;
+    v2r_anr = 0;
+    v2r_ahepok = 0;
+    return 0;
+}
+
+// In the node (v2r_stop): the planner killed and reaped, its counters
+// kept, and the map it wrote forgotten.
+fn v2r_pl_stop() -> u64 {
+    v2r_close(v2r_ch[0]);
+    v2r_reap(v2r_pid[0]);
+    v2r_pid[0] = 0;
+    v2r_ahrounds = wadd(v2r_ahrounds, v2r_rgst(64));
+    v2r_ahjobs = wadd(v2r_ahjobs, v2r_rgst(72));
+    v2r_rdbase = wadd(v2r_rdbase, v2r_rgst(80));
+    v2r_ahbase = wadd(v2r_ahbase, v2r_rgst(88));
+    if v2r_rgh != 0 {
+        pf_zero(mpt_sl(v2r_rgh, V2R_RGHB, 0, V2R_RGHB), V2R_RGHB);
+    }
+    v2r_bm_wipe();
+    v2r_plon = 0;
+    v2r_plpost = 0;
+    v2r_plbad = 0;
+    return 0;
+}
+
+// In the planner: its counters where the node reads them.
+fn v2r_pl_pub() -> u64 {
+    if v2r_rgh != 0 {
+        pf_w64(v2r_rghp(), V2R_RGHB, 64, v2r_ahrounds);
+        pf_w64(v2r_rghp(), V2R_RGHB, 72, v2r_ahjobs);
+        pf_w64(v2r_rghp(), V2R_RGHB, 80, v2r_rdbase);
+        pf_w64(v2r_rghp(), V2R_RGHB, 88, v2r_ahbase);
+    }
+    return 0;
+}
+
+// In the planner: the ring read (its notes), the marked groups planned at
+// its view and sent to the workers.
+fn v2r_pl_go() -> u64 {
+    v2r_radv = 0;
+    v2r_rd_sync();
+    let vh = v2r_myvh;
+    if vh != v2r_pllast || v2r_anj > V2R_AHALF || v2r_anl > V2R_AHALF || v2r_anr > V2R_RCAP / 2 || v2r_nas > V2R_ASCAP / 2 || v2r_nbe > V2R_BECAP / 2 {
+        v2r_ah_flush();
+        v2r_pllast = vh;
+    }
+    if v2r_rgst(16) != 0 {
+        pf_w64(v2r_rghp(), V2R_RGHB, 16, 0);
+        v2r_ah_clear();
+    }
+    let hd = v2r_rgst(0);
+    let tl = v2r_rgst(8);
+    let it = 0;
+    while tl < hd && it < V2R_RGCAP fuel V2R_RGCAP {
+        it = it + 1;
+        let e = v2r_rgp(tl % V2R_RGCAP);
+        let op = pf_r64(e, V2R_RGE, 0);
+        if op == 2 {
+            v2r_ah_clear();
+        } else if op == 1 {
+            v2r_ah_note_h(pf_r64(e, V2R_RGE, 8), mpt_sl(e, V2R_RGE, 80, 32), mpt_sl(e, V2R_RGE, 16, 32), mpt_sl(e, V2R_RGE, 48, 32));
+        }
+        tl = tl + 1;
+    }
+    // read: the node may write these entries again
+    pf_w64(v2r_rghp(), V2R_RGHB, 8, tl);
+    if vh != 0 && (v2r_ndl != 0 || v2r_regroup != 0) {
+        v2r_ah_in();
+        v2r_plvh = vh;
+        let j0 = v2r_nj;
+        v2r_ah_plan();
+        let j1 = v2r_nj;
+        v2r_ah_out();
+        if j1 > j0 {
+            v2r_ah_send(j0, j1);
+        }
+    }
+    v2r_pl_pub();
+    return 0;
+}
+
+// The planner: go (1) and quiesce (3) until op 0 or a closed socket.
+fn v2r_pl_serve() -> u64 {
+    v2r_inp = 1;
+    v2r_plon = 0;
+    v2r_plpost = 0;
+    v2r_owner = v2r_getpid();
+    v2r_ahpid = v2r_owner;
+    v2r_ahrounds = 0;
+    v2r_ahjobs = 0;
+    v2r_rdbase = 0;
+    v2r_ahbase = 0;
+    v2r_rd_take(0);
+    v2r_ah_setup();
+    v2r_bm_wipe();
+    v2r_ah_clear();
+    v2r_pllast = 0;
+    v2r_pl_pub();
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        it = it + 1;
+        if v2r_rmsg(v2r_ch[1]) != 32 || v2r_msg[0] == 0 {
+            return v2r_exit(0);
+        }
+        let op = pf_r64(bufaddr(v2r_msg), 64, 0);
+        if op == 3 {
+            v2r_ah_wait();
+            v2r_pl_pub();
+            pf_w64(bufaddr(v2r_msg), 64, 0, 3);
+            pf_w64(bufaddr(v2r_msg), 64, 8, v2r_pllost);
+            if v2r_wmsg(v2r_ch[1]) != 32 {
+                return v2r_exit(0);
+            }
+        } else {
+            v2r_pl_go();
+        }
+    }
+    return v2r_exit(0);
 }
 
 // --- applying the results (the parent) ------------------------------------------
@@ -3477,10 +3865,10 @@ fn v2r_fix_all(acct: u64) -> u64 {
         return v2r_trt;
     }
     if i == 12 {
-        return v2r_ahrounds;
+        return wadd(v2r_ahrounds, v2r_rgst(64));
     }
     if i == 13 {
-        return v2r_ahjobs;
+        return wadd(v2r_ahjobs, v2r_rgst(72));
     }
     if i == 14 {
         return v2r_ahhits;
@@ -3492,10 +3880,16 @@ fn v2r_fix_all(acct: u64) -> u64 {
         return v2r_ahns;
     }
     if i == 17 {
-        return v2r_ahbase;
+        return wadd(v2r_ahbase, v2r_rgst(88));
     }
     if i == 18 {
-        return v2r_rdbase;
+        return wadd(v2r_rdbase, v2r_rgst(80));
+    }
+    if i == 19 {
+        return v2r_rgdrop;
+    }
+    if i == 20 {
+        return v2r_plforks;
     }
     if i == 10 {
         return v2r_nh;
