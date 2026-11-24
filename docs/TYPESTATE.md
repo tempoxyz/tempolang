@@ -210,4 +210,12 @@ storage handles (store/).
 
 Not a session: #629 (a vpx worker read the build generation after the
 fork instead of before) is an order between a read and fork(2); a token
-does not stop the worker from reading the mailbox again itself.
+does not stop the worker from reading the mailbox again itself. It is an
+effect instead: the mailbox accessor (node/vpx.tl vpx_boxp) is
+`@effect(wmbox)` and the worker's body holds no grant, so it reaches the
+mailbox only through vpx_bpoll, its loop's poll (bugrev/vpx_bseen_629).
+The other out-of-order rows of docs/BUGS.md close the same way where the
+fix made one function the right way in (`@effect`: #549's lane note,
+#573's strike), with `@after` where one step must precede another (#159's
+F line after the commit) and with an exhaustive `match` where a state was
+forgotten (#119's held block in vt_node_certify).

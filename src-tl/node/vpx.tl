@@ -101,7 +101,13 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if vpx_eh == 0 { rt_fatal(70); return 0; }
     return vpx_eh;
 }
-@trusted("imp_wm_box is 0 or the 4096-byte shared mailbox vpx_init maps with nd_shm (its only nonzero assignment; never unmapped); halts on 0") @span(return, 4096) fn vpx_boxp() -> u64 {
+// The warm-build mailbox. @effect(wmbox): its readers and writers are a
+// list of grants, so a forked worker cannot read the mailbox on its own.
+// #629: vpx_worker read the build generation itself after the fork, could
+// run after the builder's first post, took that build as seen and left
+// its transactions to nobody; vpx_start reads it before forking
+// (bugrev/vpx_bseen_629).
+@effect(wmbox) @trusted("imp_wm_box is 0 or the 4096-byte shared mailbox vpx_init maps with nd_shm (its only nonzero assignment; never unmapped); halts on 0") @span(return, 4096) fn vpx_boxp() -> u64 {
     if imp_wm_box == 0 { rt_fatal(70); return 0; }
     return imp_wm_box;
 }
@@ -210,14 +216,14 @@ fn vpx_init() -> u64 {
 }
 
 // The generation counter, shared with warm builders (imp_wm_box word 0).
-fn vpx_gen_sync() -> u64 {
+@grant(wmbox) fn vpx_gen_sync() -> u64 {
     if imp_wm_box != 0 {
         vpx_gen = vpx_ld64(vpx_boxp(), 512, 0);
     }
     return vpx_gen;
 }
 
-fn vpx_gen_set(g: u64) -> u64 {
+@grant(wmbox) fn vpx_gen_set(g: u64) -> u64 {
     vpx_gen = g;
     if imp_wm_box != 0 {
         vpx_st64(vpx_boxp(), 512, 0, g);
@@ -274,7 +280,7 @@ fn vpx_stop() -> u64 {
 
 // Forks the workers over the verifier's state now (between hooks: the
 // committed head, every kept overlay); 1 started.
-fn vpx_start() -> u64 {
+@grant(wmbox) fn vpx_start() -> u64 {
     if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || vpx_ctl == 0 {
         return 0;
     }
@@ -587,7 +593,7 @@ fn vpx_w_exec(w: u64) -> u64 {
 }
 
 // Its part of a warm build (imp_wm_pay): 0 done, 1 stopped short.
-fn vpx_w_build(w: u64) -> u64 {
+@grant(wmbox) fn vpx_w_build(w: u64) -> u64 {
     let t0 = imp_now_us();
     let p = vpx_wpayp();
     let g = vpx_ld64(p, WM_PAY / 8, 0);
@@ -669,6 +675,16 @@ fn vpx_w_build(w: u64) -> u64 {
     return 1;
 }
 
+// A worker's poll of the mailbox's build generation: compared with the
+// one it saw (vpx_bfork, read before the fork, then each build it took),
+// never taken as seen without a build.
+@grant(wmbox) fn vpx_bpoll(bseen: u64) -> u64 {
+    if imp_wm_box != 0 {
+        return vpx_ld64(vpx_boxp(), 512, 1);
+    }
+    return bseen;
+}
+
 fn vpx_worker(w: u64) -> u64 {
     if_txquiet = 1;
     ovl_mirror(0, 0, 0, 0, 0);
@@ -681,10 +697,7 @@ fn vpx_worker(w: u64) -> u64 {
     while 1 fuel 18446744073709551615 {
         // the build's generation before the ring's level: a builder posts
         // after the seal of its parent is in the ring
-        let bg = bseen;
-        if imp_wm_box != 0 {
-            bg = vpx_ld64(vpx_boxp(), 512, 1);
-        }
+        let bg = vpx_bpoll(bseen);
         let wl = vpx_ld64(vpx_ctlp(), 512, 0);
         if wl == vpx_rd && bg != bseen {
             // a warm build, once the mirror is replayed (its parent's seal

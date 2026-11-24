@@ -2443,7 +2443,10 @@ fn pr_root(ts: u64, view: u64) -> u64 {
 // lands: struck, a burst of those dropped a sender's next nonces from the
 // pool and held every later one of its transactions back for good. The
 // nonce is the parent's as this selection read it, else the state's now.
-fn pr_strike(s: u64) -> u64 {
+// The only strike of the build paths (@grant(strike); mempool.tl
+// mp_strike is @effect(strike)): a skip loop calling mp_strike itself is
+// error 90 (bugrev/strike_later_573).
+@grant(strike) fn pr_strike(s: u64) -> u64 {
     if pr_eln[s] != 0 {
         let l = pr_eln[s] - 1;
         if l != PR_LOOSE {

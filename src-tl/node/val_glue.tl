@@ -3771,6 +3771,27 @@ var vg_pa_ms: u64;
     return 1;
 }
 
+// The F line's head, "F <view> <digest>" and " *" when we finalized it.
+// @after(vt_node_finalized), the commit's core, which vg_commit runs on
+// every path (so vg_commit counts as it): every path to the line commits
+// first, so nothing the commit prints lands inside it, and the rest of the
+// line (n=, fail=, pend) reads the commit's tip (#159: vg_commit ran after
+// the line; bugrev/fline_commit_159). Named rather than vg_commit, whose
+// spans tl0c infers from its callers (a function an attribute names gets
+// none inferred).
+@after(vt_node_finalized) @span(digest, 32) fn vg_fline(view: u64, digest: u64, mine: u64) -> u64 {
+    put('F');
+    put(' ');
+    put_num(view);
+    put(' ');
+    vd_puthex(digest, 32);
+    if mine == 1 {
+        put(' ');
+        put('*');
+    }
+    return 0;
+}
+
 @span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vd_fin = wadd(vd_fin, 1);
     if vd_tr != 0 {
@@ -3797,15 +3818,7 @@ var vg_pa_ms: u64;
     if vd_tr != 0 {
         vd_tr_ev('c', view, 0);
     }
-    put('F');
-    put(' ');
-    put_num(view);
-    put(' ');
-    vd_puthex(digest, 32);
-    if mine == 1 {
-        put(' ');
-        put('*');
-    }
+    vg_fline(view, digest, mine);
     if vt_have_tip == 1 && mem_eq(bufaddr(vt_tip), digest, 32) == 1 {
         vg_fin_ok = wadd(vg_fin_ok, 1);
         // committed: its certificate to the devp2p peers (tempo/1), as
@@ -4103,12 +4116,14 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
     let i = 0;
     while i < n && i < VT_DEPTH fuel VT_DEPTH {
         let c = vt_chain[i];
-        if c >= VT_N {
+        // no return before vt_node_finalized: every path that returns
+        // commits, so vg_commit counts as it (vg_fline's @after)
+        if c < VT_N {
+            vg_cs[i] = c;
+            vg_ch[i] = vt_num[c];
+        } else {
             rt_fatal(70);
-            return 0;
         }
-        vg_cs[i] = c;
-        vg_ch[i] = vt_num[c];
         i = i + 1;
     }
     let tip0 = vt_tip_num;

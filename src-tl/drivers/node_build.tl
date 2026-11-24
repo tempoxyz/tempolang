@@ -526,8 +526,10 @@ fn nbp_nap(ns: u64) -> u64 {
 
 // Selector: result k (the block of selection k) applied: its entries out of
 // flight (included ones dropped, struck ones struck, cut ones back), its
-// write set on the state.
-fn nbp_apply(k: u64) -> u64 {
+// write set on the state. Its strikes mirror the executor's pr_strike
+// verdicts (a 0 flag is an entry pr_strike struck there), so it holds the
+// grant (mempool.tl mp_strike is @effect(strike)).
+@grant(strike) fn nbp_apply(k: u64) -> u64 {
     let res = nbp_res(k);
     let sl = nbp_ls + (k % NBP_D) * PR_MAXTX * 8;
     let n = load64(res + 8);
@@ -1300,8 +1302,12 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         let res = nbp_res(seq);
         let i = 0;
         while i < n fuel PR_MAXTX {
+            // struck (0) only when this build's pr_strike struck it (its
+            // mp_strk, 0 from nbp_fill): one it kept, above its sender's
+            // nonce (#573), goes back like a cut one, and the selector,
+            // which owns the mempool, keeps it too
             let f = 0;
-            if i >= imp_b_cut {
+            if i >= imp_b_cut || mp_strk[i] == 0 {
                 f = 2;
             }
             store8(res + 64 + i, f);

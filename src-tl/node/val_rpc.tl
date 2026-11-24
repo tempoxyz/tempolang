@@ -146,7 +146,7 @@ fn vr_fr_go() -> u64 {
 // node/rpc.tl rpc_extra's hook: the validator's own methods
 // (node/val_harness.tl vh_method), their pool part here: 1 when m is one,
 // its answer's return in rpc_extra_ret.
-fn pl_sink_more(m: u64, mn: u64) -> u64 {
+@grant(lanegap) fn pl_sink_more(m: u64, mn: u64) -> u64 {
     let k = vh_method(m, mn);
     if k == 0 {
         return 0;

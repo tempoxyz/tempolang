@@ -59,6 +59,17 @@ const VT_EMPTY = 0;
 const VT_HAVE = 1;     // bytes kept, not verified
 const VT_VALID = 2;
 const VT_INVALID = 3;
+// A slot's state as an enum (the same values as VT_EMPTY..VT_INVALID), for
+// the answers that must decide every state: vt_node_certify matches on it
+// without a _ arm, so a state it forgets is error 80 (#119: a held block,
+// never verified, fell through to "pending" and was never certified;
+// bugrev/certify_held_119).
+enum VtSt {
+    Empty,
+    Have,
+    Valid,
+    Invalid,
+}
 const VT_NONE = 18446744073709551615;
 const VT_DEPTH = 256;
 
@@ -788,16 +799,25 @@ fn vt_prune() -> u64 {
     if s >= VT_N {
         return 2;
     }
-    if vt_st[s] == VT_INVALID {
-        return 0;
-    }
-    // held, never verified (notarized by others while our own notarize
-    // vote came from the journal): verify it on its parent now
-    if vt_st[s] == VT_HAVE {
-        mem_copy(bufaddr(vt_h), bufaddr(vt_par) + s * 32, 32);
-        let r = vt_node_verify(bufaddr(vt_h), digest);
-        if r != 1 {
-            return r;
+    // every state decided (no _ arm: a new or forgotten state is 80)
+    match VtSt(vt_st[s]) {
+        VtSt.Invalid => {
+            return 0;
+        }
+        VtSt.Have => {
+            // held, never verified (notarized by others while our own
+            // notarize vote came from the journal): verify it on its
+            // parent now
+            mem_copy(bufaddr(vt_h), bufaddr(vt_par) + s * 32, 32);
+            let r = vt_node_verify(bufaddr(vt_h), digest);
+            if r != 1 {
+                return r;
+            }
+        }
+        VtSt.Valid => {
+        }
+        VtSt.Empty => {
+            return 2;               // vt_find takes no empty slot
         }
     }
     if vt_st[s] != VT_VALID {

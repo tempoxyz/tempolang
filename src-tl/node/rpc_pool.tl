@@ -1404,8 +1404,14 @@ fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
     return 0;
 }
 
-// Drops entry i from the pool.
-fn pl_remove(i: u64) -> u64 {
+// Drops entry i from the pool. @effect(lanegap): a drop that may leave
+// the entry's nonce lane a gap must remember it (pl_lost_remove), so the
+// lane's later transactions are shed rather than fill the queued subpool
+// (#549); the grants are the drops that open none: mined or below the
+// state nonce (rpool_on_block, pl_sender_pass), an expiring nonce (no
+// lane), replaced at its nonce (pl_admit), every entry at once (val_rpc
+// pl_sink_more).
+@effect(lanegap) fn pl_remove(i: u64) -> u64 {
     if pl_used[i] == 0 {
         return 0;
     }
@@ -1541,7 +1547,7 @@ fn pl_place(i: u64, sn: u64) -> u64 {
 // Sender a20's entries against the head state, once per block pass: those
 // whose nonce the state used are dropped, and the chains are found again
 // from each lane's state nonce.
-fn pl_sender_pass(a20: u64) -> u64 {
+@grant(lanegap) fn pl_sender_pass(a20: u64) -> u64 {
     let f = pl_afirst(a20);
     if f == PL_NONE || pl_gen[f] == pl_blk {
         return 0;
@@ -1865,8 +1871,14 @@ fn pl_cut(i: u64) -> u64 {
     return 0;
 }
 
+// Entry i dropped for room: its lane remembers the nonce it lost
+// (pl_lost_note) and the block builder's copy goes too.
+@grant(lanegap) fn pl_lost_remove(i: u64) -> u64 { pl_lost_note(pl_l64[i], pl_nonce[i]); pl_sink_del(pl_hash + i * 32); return pl_remove(i); }
+
 // Evicts entry i, which pl_trim chose from subpool sub (a pending one an
 // eviction before it in the same trim demoted is counted as pending).
+// Through pl_lost_remove: a plain pl_remove here is error 90
+// (bugrev/evict_gap_549).
 fn pl_evict(i: u64, sub: u64) -> u64 {
     if pl_used[i] == 0 {
         return 0;
@@ -1881,9 +1893,7 @@ fn pl_evict(i: u64, sub: u64) -> u64 {
     } else {
         pl_n_evq = pl_n_evq + 1;
     }
-    pl_lost_note(pl_l64[i], pl_nonce[i]);
-    pl_sink_del(pl_hash + i * 32);
-    return pl_remove(i);
+    return pl_lost_remove(i);
 }
 
 // Evicts entries of subpool sub (gossiped ones only, when gonly) whose key
@@ -2147,7 +2157,7 @@ fn pl_fit(i: u64) -> u64 {
 // the head): drop the entries it included, then classify its senders'
 // entries against the new head, every entry's subpool when the base fee
 // moved, and drop expiring nonces past their valid_before.
-fn rpool_on_block() -> u64 {
+@grant(lanegap) fn rpool_on_block() -> u64 {
     if pl_count == 0 {
         return 0;
     }
@@ -2340,7 +2350,7 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
 
 // Admits the n bytes at pl_buf (their hash at pl_tw(14)): 0, else 1 with
 // the error set (rpc_fail).
-fn pl_admit(n: u64) -> u64 {
+@grant(lanegap) fn pl_admit(n: u64) -> u64 {
     if pl_head_env() != 0 {
         return rpc_fail(1, 32000, pm_nostate, 24);
     }

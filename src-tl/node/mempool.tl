@@ -801,8 +801,12 @@ fn mp_poll(now: u64) -> u64 {
     return 0;
 }
 
-// A build failed on entry s: drop it after MP_STRIKES.
-fn mp_strike(s: u64) -> u64 {
+// A build failed on entry s: drop it after MP_STRIKES. @effect(strike):
+// only a caller that knows the build's own failure left s out may strike
+// it (propose.tl pr_strike, which keeps an entry above its sender's nonce,
+// #573; node_build's selector, mirroring the executor's pr_strike); a
+// strike of every skipped entry dropped a sender's later nonces.
+@effect(strike) fn mp_strike(s: u64) -> u64 {
     if s >= MP_N {
         rt_fatal(99);
         return 0;
