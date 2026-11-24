@@ -672,6 +672,13 @@ fn t0_lex() -> u64 {
             } else if b1 != 256 && b2 == '\'' {
                 lx_push(TK_NUM, b1, 0, line);
                 i = i + 3;
+                // a newline written as itself ends a line too
+                if b1 == '\n' {
+                    if line > MAX_SRC {
+                        fail_at(1, 0);
+                    }
+                    line = line + 1;
+                }
             } else {
                 fail_at(4, line);
             }

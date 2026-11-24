@@ -59,7 +59,12 @@
 // ses_touch_up) is
 // 124 unless it calls D, and D's own is 124 unless D takes out every slot
 // first (ses_drains: "I = 0; while I < N ..." over T's length calling an
-// unpark, a start of the session, on I).
+// unpark, a start of the session whose body names T, on I). With
+// "callers;", a function that ends every token it parked before each
+// return (always-ends, ses_aend: an emptier with the drain's loop, or one
+// whose returns an emptier's call dominates past every call that parks)
+// does not make its callers reach T; with "callees;" too, the functions of
+// T's file called while tokens may be parked reach T (ses_touch_down).
 //
 // A token known to be 0 (in "if X == 0 { ... }", or on the path past
 // "if X != 0 { ... }" or "if X { ... }") holds nothing and may be dropped:
@@ -88,7 +93,7 @@ var ses_wby: u64;
 // session.
 var ses_wout: u64;
 var ses_sout: [u8; SYM_CAP];
-var ses_text: [u8; 40] = "sessionbyoutlivesparksdraincallers";
+var ses_text: [u8; 48] = "sessionbyoutlivesparksdraincallerscallees";
 // Parking (docs/TYPESTATE.md): "parks T;" names the global array T that
 // holds the session's tokens between its transitions (a child process's
 // slot in a job table), and "drain D;" the function that empties it before
@@ -101,6 +106,31 @@ var ses_wdrain: u64;
 // "callers;": the table's callers exit through the drain too (ses_touch_up).
 var ses_wcall: u64;
 var ses_scall: [u8; SYM_CAP];
+// "callees;" (with "callers;"): the functions of the table's own file that a
+// function running while tokens are parked names run while they are parked
+// too (ses_touch_down). Per session: the table's file + 1.
+var ses_wcallee: u64;
+var ses_scallee: [u8; SYM_CAP];
+var ses_pfile: [u64; SYM_CAP];
+// Per function symbol: its body names a park table (ses_base); it empties
+// that table, by the drain's loop, before any of its returns (ses_empt); it
+// runs while tokens may be parked and may return with tokens parked, so its
+// callers run while they are parked (ses_leak: not always-ends, ses_aend);
+// its file + 1 (ses_ffile).
+var ses_base: [u8; SYM_CAP];
+var ses_empt: [u8; SYM_CAP];
+var ses_leak: [u64; SYM_CAP];
+var ses_ffile: [u64; SYM_CAP];
+// Per function symbol: it may start while tokens are parked (it names the
+// table, empties it, or ses_touch_down reached it), so all of its body runs
+// while they may be; a function marked only for naming one that parks
+// (ses_touch_up) runs while they are parked only past such a call.
+var ses_epark: [u8; SYM_CAP];
+// Per function symbol: ses_touch_down alone marked it (its exits are
+// checked when they are exit itself or a function of the table's file).
+var ses_down: [u8; SYM_CAP];
+// ses_drains: the while token of the loop it found.
+var ses_dpos: u64;
 var ses_park: [u64; SYM_CAP];
 var ses_drain: [u64; SYM_CAP];
 var ses_dline: [u64; SYM_CAP];
@@ -170,7 +200,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     if y >= SYM_CAP {
         fail_at(1, 0);
     }
-    if sym_len[y] != n || n > 16 || off + n > 40 {
+    if sym_len[y] != n || n > 16 || off + n > 48 {
         return 0;
     }
     let b = sym_start[y];
@@ -178,7 +208,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     while k < n fuel 16 {
         let p = b + k;
         let q = off + k;
-        if p >= POOL_CAP || q >= 40 {
+        if p >= POOL_CAP || q >= 48 {
             fail_at(1, 0);
         }
         if sym_pool[p] != ses_text[q] {
@@ -205,6 +235,8 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
             ses_wdrain = y + 1;
         } else if ses_word(y, 27, 7) {
             ses_wcall = y + 1;
+        } else if ses_word(y, 34, 7) {
+            ses_wcallee = y + 1;
         }
         y = y + 1;
     }
@@ -241,7 +273,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     if n >= SYM_CAP || sid >= SYM_CAP {
         fail_at(1, 0);
     }
-    if n <= S_NW_LAST || (ses_wby != 0 && n == ses_wby - 1) || (ses_wout != 0 && n == ses_wout - 1) || (ses_wpark != 0 && n == ses_wpark - 1) || (ses_wdrain != 0 && n == ses_wdrain - 1) || (ses_wcall != 0 && n == ses_wcall - 1) {
+    if n <= S_NW_LAST || (ses_wby != 0 && n == ses_wby - 1) || (ses_wout != 0 && n == ses_wout - 1) || (ses_wpark != 0 && n == ses_wpark - 1) || (ses_wdrain != 0 && n == ses_wdrain - 1) || (ses_wcall != 0 && n == ses_wcall - 1) || (ses_wcallee != 0 && n == ses_wcallee - 1) {
         fail_at(114, line);
     }
     if un_kind[n] == 0 {
@@ -303,6 +335,9 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
             i = i + 2;
         } else if ses_wcall != 0 && un_tk(i) == TK_IDENT && un_tv(i) == ses_wcall - 1 && un_tp(i + 1, P_SEMI) {
             ses_scall[sid] = 1;
+            i = i + 2;
+        } else if ses_wcallee != 0 && un_tk(i) == TK_IDENT && un_tv(i) == ses_wcallee - 1 && un_tp(i + 1, P_SEMI) {
+            ses_scallee[sid] = 1;
             i = i + 2;
         } else if ses_wpark != 0 && un_tk(i) == TK_IDENT && un_tv(i) == ses_wpark - 1 && un_tk(i + 1) == TK_IDENT && un_tp(i + 2, P_SEMI) {
             let g = un_tv(i + 1);
@@ -818,6 +853,15 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     return MAX_TOK;
 }
 
+// Whether start f takes its token out of the table: its body names it (a
+// start that forks names none).
+@total fn ses_unpark_named(f: u64) -> u64 {
+    if f >= SYM_CAP {
+        return 0;
+    }
+    return ses_base[f] != 0;
+}
+
 // Whether the drain's body (its { at b) empties table g of session sid:
 // a loop "I = 0; while I < N ... { ... }" over the table's declared length
 // N whose body, outside any inner block, takes slot I out ("U(I" with U a
@@ -856,7 +900,8 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
                         d = d + 1;
                     } else if un_tp(k, P_RB) && d > 0 {
                         d = d - 1;
-                    } else if d == 0 && un_tk(k) == TK_IDENT && un_tp(k + 1, P_LP) && un_tk(k + 2) == TK_IDENT && un_tv(k + 2) == iv && ses_unpark_of(un_tv(k), sid) {
+                    } else if d == 0 && un_tk(k) == TK_IDENT && un_tp(k + 1, P_LP) && un_tk(k + 2) == TK_IDENT && un_tv(k + 2) == iv && ses_unpark_of(un_tv(k), sid) && ses_unpark_named(un_tv(k)) {
+                        ses_dpos = t;
                         return 1;
                     }
                     k = k + 1;
@@ -889,9 +934,19 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
             }
             // The drain runs while tokens are parked, naming the table or not.
             ses_touch[d - 1] = sid + 1;
-        } else if ses_drain[sid] != 0 || ses_scall[sid] != 0 {
+        } else if ses_drain[sid] != 0 || ses_scall[sid] != 0 || ses_scallee[sid] != 0 {
             un_fail(120, ses_dline[sid]);
             return 0;
+        }
+        if ses_scallee[sid] != 0 && ses_scall[sid] == 0 {
+            un_fail(120, ses_dline[sid]);
+            return 0;
+        }
+        if g != 0 && g <= SYM_CAP {
+            let gt = ses_len_tok(g - 1);
+            if gt < MAX_TOK {
+                ses_pfile[sid] = un_file_of(gt) + 1;
+            }
         }
         sid = sid + 1;
     }
@@ -905,6 +960,9 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
             fail_at(1, 0);
         }
         let b = ses_body_of(i);
+        if i < MAX_FN && fl_tok[i] < MAX_TOK {
+            ses_ffile[s] = un_file_of(fl_tok[i]) + 1;
+        }
         if b < MAX_TOK {
             let e = ses_body_end(b);
             let t = b;
@@ -913,16 +971,45 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
                     let v = un_tv(t);
                     if v < SYM_CAP && ses_ptab[v] != 0 {
                         ses_touch[s] = ses_ptab[v];
+                        ses_base[s] = 1;
+                        ses_epark[s] = 1;
                     }
                 }
                 t = t + 1;
             }
-            let q = ses_touch[s];
-            if q != 0 && q <= SYM_CAP && ses_drain[q - 1] == s + 1 {
-                let g2 = ses_park[q - 1];
+        }
+        i = i + 1;
+    }
+    // The drain's loop (ses_drains), in the drain or in any other function:
+    // one with no return before it empties the table whenever it returns
+    // (an emptier, such as a worker stop). Its unpark names the table, so
+    // the base marks above come first.
+    i = 0;
+    while i < n_fl && i < MAX_FN fuel MAX_FN {
+        let s = fl_sym[i];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let b = ses_body_of(i);
+        if b < MAX_TOK {
+            let q2 = 0;
+            while q2 < ses_nsess && q2 < SYM_CAP fuel SYM_CAP {
+                let g2 = ses_park[q2];
                 if g2 != 0 && g2 <= SYM_CAP {
-                    ses_dok[q - 1] = ses_drains(b, g2 - 1, q - 1);
+                    ses_dpos = MAX_TOK;
+                    let dr = ses_drains(b, g2 - 1, q2);
+                    if ses_drain[q2] == s + 1 {
+                        ses_dok[q2] = dr;
+                    }
+                    if dr != 0 && ses_dpos < MAX_TOK && ses_ret_in(b, ses_dpos) == 0 {
+                        ses_empt[s] = 1;
+                        ses_epark[s] = 1;
+                        if ses_touch[s] == 0 {
+                            ses_touch[s] = q2 + 1;
+                        }
+                    }
                 }
+                q2 = q2 + 1;
             }
         }
         i = i + 1;
@@ -961,10 +1048,91 @@ const SES_UPR = 64;
                 while t < e && t < MAX_TOK && ses_touch[s] == 0 fuel MAX_TOK {
                     if un_tk(t) == TK_IDENT {
                         let v = un_tv(t);
-                        if v < SYM_CAP && v != s && ses_touch[v] != 0 {
-                            let q = ses_touch[v];
-                            if q != 0 && q <= SYM_CAP && ses_scall[q - 1] != 0 && ses_drain[q - 1] != v + 1 && ses_trans_of(v, q - 1) == 0 {
+                        if v < SYM_CAP && v != s && ses_leak[v] != 0 {
+                            let q = ses_leak[v];
+                            if q != 0 && q <= SYM_CAP && ses_scall[q - 1] != 0 && ses_leaker(t, s, q) && ses_trans_of(v, q - 1) == 0 {
                                 ses_touch[s] = q;
+                                ch = 1;
+                            }
+                        }
+                    }
+                    t = t + 1;
+                }
+            }
+            // A function that may return with tokens parked: its callers
+            // run while they are parked. One that parks tokens (calls a
+            // transition that stores into the table) but reaches the table
+            // no other way is not itself marked: a fork's child branch
+            // (fw_spawn) exits holding none.
+            let q = ses_touch[s];
+            if q == 0 && b < MAX_TOK && ses_leak[s] == 0 {
+                q = ses_parks_in(b, s);
+            }
+            if q != 0 && q <= SYM_CAP && b < MAX_TOK && ses_scall[q - 1] != 0 && ses_leak[s] == 0 && ses_drain[q - 1] != s + 1 && ses_trans_of(s, q - 1) == 0 {
+                if ses_aend(b, s, q) == 0 {
+                    ses_leak[s] = q;
+                    ch = 1;
+                }
+            }
+            i = i + 1;
+        }
+        r = r + 1;
+    }
+    if ch == 1 {
+        return ses_park_fail();
+    }
+    return ses_touch_down();
+}
+
+// 120 at the first park session's drain line: a call chain too long to
+// follow, so no function is left unmarked.
+@total fn ses_park_fail() -> u64 {
+    let sid = 0;
+    while sid < ses_nsess && sid < SYM_CAP fuel SYM_CAP {
+        if ses_park[sid] != 0 {
+            un_fail(120, ses_dline[sid]);
+            return 0;
+        }
+        sid = sid + 1;
+    }
+    return 0;
+}
+
+// In a session with a "callees;" line, a function of the table's own file
+// named by a function that runs while tokens may be parked runs while they
+// are parked too (#651: the follower's block import do_block exited past
+// the Y workers' teardown; it names no table and no function that parks,
+// but yf_import, which runs the workers, calls it for each block). Its
+// exits are then the drain's. The drain and the session's transitions are
+// not followed (the token rules follow a transition's caller), and other
+// files' functions are not either: a shared library's fatal paths (a
+// failed flush) know nothing of the table.
+@total fn ses_touch_down() -> u64 {
+    let ch = 1;
+    let r = 0;
+    while ch == 1 && r < SES_UPR fuel SES_UPR {
+        ch = 0;
+        let i = 0;
+        while i < n_fl && i < MAX_FN fuel MAX_FN {
+            let s = fl_sym[i];
+            if s >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            let q = ses_touch[s];
+            let b = ses_body_of(i);
+            if q != 0 && q <= SYM_CAP && b < MAX_TOK && ses_scallee[q - 1] != 0 && ses_drain[q - 1] != s + 1 && ses_trans_of(s, q - 1) == 0 {
+                let e = ses_body_end(b);
+                let t = b;
+                while t < e && t < MAX_TOK fuel MAX_TOK {
+                    if un_tk(t) == TK_IDENT && un_tp(t + 1, P_LP) {
+                        let v = un_tv(t);
+                        if v < SYM_CAP && v != s && ses_epark[v] == 0 && ses_ffile[v] != 0 && ses_ffile[v] == ses_pfile[q - 1] && ses_drain[q - 1] != v + 1 && ses_trans_of(v, q - 1) == 0 && (ses_touch[v] == 0 || ses_touch[v] == q) {
+                            if ses_epark[s] != 0 || ses_clean_at(b, e, t, s, q) == 0 {
+                                if ses_touch[v] == 0 {
+                                    ses_down[v] = 1;
+                                }
+                                ses_touch[v] = q;
+                                ses_epark[v] = 1;
                                 ch = 1;
                             }
                         }
@@ -977,16 +1145,177 @@ const SES_UPR = 64;
         r = r + 1;
     }
     if ch == 1 {
-        let sid = 0;
-        while sid < ses_nsess && sid < SYM_CAP fuel SYM_CAP {
-            if ses_park[sid] != 0 {
-                un_fail(120, ses_dline[sid]);
-                return 0;
-            }
-            sid = sid + 1;
-        }
+        return ses_park_fail();
     }
     return 0;
+}
+
+// The session + 1 of a transition that stores into its table named in the
+// body of function s (its { at b), or 0.
+@total fn ses_parks_in(b: u64, s: u64) -> u64 {
+    let e = ses_body_end(b);
+    let t = b;
+    while t < e && t < MAX_TOK fuel MAX_TOK {
+        if un_tk(t) == TK_IDENT {
+            let v = un_tv(t);
+            if v < SYM_CAP && v != s && ses_base[v] != 0 {
+                let q = ses_touch[v];
+                if q != 0 && q <= SYM_CAP && ses_trans_of(v, q - 1) && ses_unpark_of(v, q - 1) == 0 {
+                    return q;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Whether the body whose { is at b has a return before token x.
+@total fn ses_ret_in(b: u64, x: u64) -> u64 {
+    let t = b;
+    while t < x && t < MAX_TOK fuel MAX_TOK {
+        if un_tk(t) == TK_IDENT && un_tv(t) == S_RETURN {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// The name at t, in function s's body, parks tokens of session q (its
+// index + 1) or may return with them parked: a function that leaks
+// (ses_leak), or a transition of the session whose body names the table
+// other than a start (fw_park, ys_park: a store into the table).
+@total fn ses_leaker(t: u64, s: u64, q: u64) -> u64 {
+    if t >= MAX_TOK || un_tk(t) != TK_IDENT || q == 0 || q > SYM_CAP {
+        return 0;
+    }
+    let v = un_tv(t);
+    if v >= SYM_CAP || v == s || ses_drain[q - 1] == v + 1 {
+        return 0;
+    }
+    if ses_trans_of(v, q - 1) {
+        return ses_touch[v] == q && ses_base[v] != 0 && ses_unpark_of(v, q - 1) == 0;
+    }
+    return ses_leak[v] == q;
+}
+
+// The name at x is a call, as a statement of its own, of a function that
+// empties session q's table (ses_empt).
+@total fn ses_empt_call(x: u64, q: u64) -> u64 {
+    if x < 1 || x >= MAX_TOK || un_tk(x) != TK_IDENT || un_tp(x + 1, P_LP) == 0 {
+        return 0;
+    }
+    let v = un_tv(x);
+    if v >= SYM_CAP || ses_empt[v] == 0 || ses_touch[v] != q {
+        return 0;
+    }
+    return un_tp(x - 1, P_SEMI) || un_tp(x - 1, P_LB) || un_tp(x - 1, P_RB);
+}
+
+// The { of the innermost block around token x, in the body whose { is b.
+@total fn ses_block_of(b: u64, x: u64) -> u64 {
+    let d = 0;
+    let k = 1;
+    while k <= x && k < MAX_TOK fuel MAX_TOK {
+        let t = x - k;
+        if t <= b || d >= MAX_TOK {
+            return b;
+        }
+        if un_tp(t, P_RB) {
+            d = d + 1;
+        } else if un_tp(t, P_LB) {
+            if d == 0 {
+                return t;
+            }
+            d = d - 1;
+        }
+        k = k + 1;
+    }
+    return b;
+}
+
+// Whether the statement at x runs on every path to token r: x is before r
+// in a block that holds r (structured code: no jump into a block).
+@total fn ses_dominates(b: u64, x: u64, r: u64) -> u64 {
+    if x >= r {
+        return 0;
+    }
+    let ob = ses_block_of(b, x);
+    return ob < r && r <= ses_body_end(ob);
+}
+
+// Whether tokens x and y (and z, unless it is MAX_TOK) are in the body of
+// one loop of the body b .. e.
+@total fn ses_one_loop(b: u64, e: u64, x: u64, y: u64, z: u64) -> u64 {
+    let t = b;
+    while t < e && t < MAX_TOK fuel MAX_TOK {
+        if un_tk(t) == TK_IDENT && un_tv(t) == S_WHILE {
+            let lb = t + 1;
+            while lb < e && lb < MAX_TOK && un_tp(lb, P_LB) == 0 fuel MAX_TOK {
+                lb = lb + 1;
+            }
+            let le = ses_body_end(lb);
+            if lb < x && x < le && lb < y && y < le && (z == MAX_TOK || (lb < z && z < le)) {
+                return 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Whether session q's table holds none of the tokens function s parked at
+// token r (a return, or its body's closing brace; the body b .. e): every
+// call that may park (ses_leaker) and can run before r (earlier, or later
+// in a loop around r) is followed, on every path to r, by a call to an
+// emptier that runs on every path to r (ses_dominates).
+@total fn ses_clean_at(b: u64, e: u64, r: u64, s: u64, q: u64) -> u64 {
+    let p = b;
+    while p < e && p < MAX_TOK fuel MAX_TOK {
+        if ses_leaker(p, s, q) && (p < r || ses_one_loop(b, e, p, r, MAX_TOK)) {
+            let ok = 0;
+            let x = b;
+            while x < r && x < MAX_TOK && ok == 0 fuel MAX_TOK {
+                if ses_empt_call(x, q) && ses_dominates(b, x, r) && (p < x || (p > r && ses_one_loop(b, e, p, r, x))) {
+                    ok = 1;
+                }
+                x = x + 1;
+            }
+            if ok == 0 {
+                return 0;
+            }
+        }
+        p = p + 1;
+    }
+    return 1;
+}
+
+// Always-ends: function s (its body's { at b, session q) leaves no token of
+// its own parked when it returns. An emptier does (ses_empt); a function
+// that names the table otherwise does not; any other does when each of its
+// returns, and its end, is clean (ses_clean_at): yf_import starts the Y
+// workers and stops them before each return, so its callers (the
+// follower's main) do not run while they are parked.
+@total fn ses_aend(b: u64, s: u64, q: u64) -> u64 {
+    if s >= SYM_CAP || b >= MAX_TOK {
+        return 0;
+    }
+    if ses_empt[s] != 0 {
+        return 1;
+    }
+    if ses_base[s] != 0 {
+        return 0;
+    }
+    let e = ses_body_end(b);
+    let t = b;
+    while t < e && t < MAX_TOK fuel MAX_TOK {
+        if un_tk(t) == TK_IDENT && un_tv(t) == S_RETURN && ses_clean_at(b, e, t, s, q) == 0 {
+            return 0;
+        }
+        t = t + 1;
+    }
+    return ses_clean_at(b, e, e, s, q);
 }
 
 // A call that never returns at line (ses_nrf its callee), in a function
@@ -1005,6 +1334,11 @@ const SES_UPR = 64;
     }
     let d = ses_drain[q - 1];
     if d != 0 && ses_nrf + 1 == d {
+        return 0;
+    }
+    // A function only ses_touch_down marked: another file's fatal path (a
+    // stub's exit, a failed flush) is that file's, as its callees are.
+    if ses_down[f] != 0 && ses_nrf != S_EXIT && (ses_nrf >= SYM_CAP || ses_ffile[ses_nrf] != ses_pfile[q - 1]) {
         return 0;
     }
     if d == f + 1 && ses_dok[q - 1] != 0 {

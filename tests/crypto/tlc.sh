@@ -13,6 +13,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$out" ] || { echo "tlc.sh: no -o" >&2; exit 2; }
 tl0c=${TL0C:-$root/seed/tlc}
+# KEEP_SRC=FILE: also the program tl0c reads, in FILE (tests/bugrev/run.sh)
+if [ -n "${KEEP_SRC:-}" ]; then for f in $files; do cat "$f"; printf '\n\034'; done > "$KEEP_SRC"; fi
 for f in $files; do cat "$f"; printf '\n\034'; done | "$tl0c" build0 > "$out.tmp.$$" || { rm -f "$out.tmp.$$"; echo "tlc.sh: $tl0c rejected$files" >&2; exit 1; }
 chmod +x "$out.tmp.$$"
 mv "$out.tmp.$$" "$out"

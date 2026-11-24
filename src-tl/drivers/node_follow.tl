@@ -856,7 +856,7 @@ fn pipe_fork(num: u64) -> u64 {
     flush();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if slt(pid, 0) == 1 {
-        exit(43);
+        ys_exit(43);
     }
     if pid != 0 {
         pipe_live = pipe_live + 1;
@@ -881,13 +881,13 @@ fn pipe_fork(num: u64) -> u64 {
     store8(p + k, 0);
     let fd = syscall6(2, pipe_log, 577, 420, 0, 0, 0);
     if slt(fd, 0) == 1 {
-        exit(43);
+        ys_exit(43);
     }
     syscall6(33, fd, 1, 0, 0, 0, 0);
     syscall6(33, fd, 2, 0, 0, 0, 0);
     let yf = syscall6(2, yf_path, 0, 0, 0, 0, 0);
     if slt(yf, 0) == 1 || syscall6(8, yf, yf_base + yf_e, 0, 0, 0, 0) != yf_base + yf_e {
-        exit(43);
+        ys_exit(43);
     }
     yf_fd = yf;
     n_blocks = 0;
@@ -1171,7 +1171,30 @@ var ys_ahead: u64;
 var ys_mem: u64;            // header page, slots, hint regions
 var ys_len: u64;
 var ys_hb: u64;             // first hint region
-var ys_pid: [u64; 16];
+// Each worker is a YsWorker token from its fork until it is killed and
+// reaped, and waits in ys_pid (the session's park table) between the two:
+// only ys_park and ys_unpark write a slot, only ys_end (SIGKILL, then the
+// reap) or ys_reaped (ys_take's poll reaped it) ends a worker, and the code
+// that runs while workers are parked (yf_import's block loop and the
+// functions of this file it calls, such as do_block: "callees;") exits only
+// through the drain ys_exit, which ends every slot first (#651: a first bad
+// block exited past the workers' teardown). ys_stop empties the table on
+// every return, so yf_import ends every worker before it returns and the
+// follower's main does not run while any is parked (docs/TYPESTATE.md,
+// Parking).
+session YsWorker {
+    -> YsLive by ys_fork;
+    YsLive -> by ys_park;
+    -> YsLive by ys_unpark;
+    YsLive -> by ys_end;
+    YsLive -> by ys_reaped;
+    parks ys_pid;
+    drain ys_exit;
+    callers;
+    callees;
+    outlives;
+}
+var ys_pid: [u64; YS_MAXW];
 var ys_ppid: u64;
 var ys_ts: u64;             // arena 16: nanosleep
 var ys_st: u64;             // arena 8: wait4 status
@@ -1711,20 +1734,11 @@ fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
             ys_execblk(s, ffd, w, off, cnt);
             ys_execd = w + 1;
         }
-        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-        if pid == 0 {
-            if eb != 0 {
-                // re-exec at once: no page of the parent's state is ever
-                // shared (its large mappings are not even in this child)
-                syscall6(59, s + 64, s, s + 16, 0, 0, 0);
-                syscall6(231, 127, 0, 0, 0, 0, 0);
-            }
-            ys_child(w, off, cnt);
-        }
-        if slt(pid, 0) == 1 {
+        let c = ys_fork(eb, s, w, off, cnt);
+        if c == 0 {
             break;
         }
-        ys_pid[w] = pid;
+        ys_park(w, c);
         w = w + 1;
     }
     if eb != 0 {
@@ -1746,6 +1760,46 @@ fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
     return 0;
 }
 
+// Forks worker w (s: its exec block when eb != 0): the worker's pid, 0
+// when the fork failed. The child re-executes at once, or runs ys_child,
+// and never returns.
+fn ys_fork(eb: u64, s: u64, w: u64, off: u64, cnt: u64) -> YsLive {
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 {
+        if eb != 0 {
+            // re-exec at once: no page of the parent's state is ever
+            // shared (its large mappings are not even in this child)
+            syscall6(59, s + 64, s, s + 16, 0, 0, 0);
+            syscall6(231, 127, 0, 0, 0, 0, 0);
+        }
+        ys_child(w, off, cnt);
+    }
+    if slt(pid, 0) == 1 {
+        return 0;
+    }
+    return pid;
+}
+fn ys_park(w: u64, c: YsLive) -> u64 {
+    ys_pid[w] = c;
+    return 0;
+}
+fn ys_unpark(w: u64) -> YsLive {
+    let c = ys_pid[w];
+    ys_pid[w] = 0;
+    return c;
+}
+// Kills worker c and reaps it.
+fn ys_end(c: YsLive) -> u64 {
+    syscall6(62, c, 9, 0, 0, 0, 0);
+    while syscall6(61, c, ys_st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+    }
+    return 0;
+}
+// Worker c exited and was reaped (ys_take's wait4).
+fn ys_reaped(c: YsLive) -> u64 {
+    return 0;
+}
+
 // Block k's hints into imp_hint (imp_hint_n), from its worker; inline (no
 // hints) when the workers are off or the block's worker is gone.
 fn ys_take(k: u64) -> u64 {
@@ -1763,7 +1817,10 @@ fn ys_take(k: u64) -> u64 {
             if q % 1024 == 0 && load64(s) != k + 1 {
                 store64(ys_st, 0);
                 if syscall6(61, ys_pid[w], ys_st, 1, 0, 0, 0) == ys_pid[w] {
-                    ys_pid[w] = 0;
+                    let c = ys_unpark(w);
+                    if c != 0 {
+                        ys_reaped(c);
+                    }
                     if load64(s) != k + 1 {
                         ys_wait = ys_wait + fol_now_us() - t0;
                         ys_stop();
@@ -1795,23 +1852,33 @@ fn ys_take(k: u64) -> u64 {
 
 // Stops and reaps the workers, unmaps the ring.
 fn ys_stop() -> u64 {
-    if ys_n == 0 {
-        return 0;
-    }
     let w = 0;
-    while w < ys_n fuel YS_MAXW {
-        let pid = ys_pid[w];
-        if pid != 0 {
-            syscall6(62, pid, 9, 0, 0, 0, 0);
-            while syscall6(61, pid, ys_st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
-            }
-            ys_pid[w] = 0;
+    while w < YS_MAXW fuel YS_MAXW {
+        let c = ys_unpark(w);
+        if c != 0 {
+            ys_end(c);
         }
         w = w + 1;
     }
-    syscall6(11, ys_mem, ys_len, 0, 0, 0, 0);
-    ys_n = 0;
+    if ys_n != 0 {
+        syscall6(11, ys_mem, ys_len, 0, 0, 0, 0);
+        ys_n = 0;
+    }
     return 0;
+}
+
+// The drain: an exit while workers may be running (do_block's first bad
+// block, a pipelined verifier's fork failing) ends every worker first.
+fn ys_exit(code: u64) -> u64 {
+    let w = 0;
+    while w < YS_MAXW fuel YS_MAXW {
+        let c = ys_unpark(w);
+        if c != 0 {
+            ys_end(c);
+        }
+        w = w + 1;
+    }
+    return rt_fatal(code);
 }
 
 fn ys_report(n: u64, h0: u64) -> u64 {
@@ -2388,12 +2455,13 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         // do_block can stop inside Y, before its ordinary worker teardown.
         // Reap those workers before closing the async verifier's input: a
         // fork may hold a copy of its pipe. Keep this block's verdict and
-        // exit 7, rather than EOF's root accounting or exit 44.
+        // exit 7 (through the drain), rather than EOF's root accounting or
+        // exit 44.
         ys_stop();
         pax_stop();
         ta_finish();
         summary();
-        exit(7);
+        ys_exit(7);
     }
     if all_ok && snap_on == 1 && snap_bad == 0 && snap_every != 0 && (num - snap_base) % snap_every == 0 && root_settle(num) == 1 {
         if pend_n == 0 {

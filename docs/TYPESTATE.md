@@ -104,7 +104,7 @@ child still in fetch_witness's job table):
 
 | error | what it rejects |
 |---|---|
-| 120 | `parks` without `outlives;` and `drain D;`, or a drain that returns (its body must end in a call that never returns, as fw_abort's `return wf_die(code);`) |
+| 120 | `parks` without `outlives;` and `drain D;`, `callers;` or `callees;` without `parks`, `callees;` without `callers;`, or a drain that returns (its body must end in a call that never returns, as fw_abort's `return wf_die(code);`) |
 | 122 | a store into T outside the session's own transitions (clearing a slot elsewhere forgets a running child) |
 | 124 | a call that never returns in a function that reaches T (its body names T, or, with `callers;`, names a function that reaches T: it runs while tokens are parked), unless it calls D; in D itself, unless D empties T first |
 
@@ -125,8 +125,44 @@ by exiting from fw_fetch_base, which reaches fw_pid only through fw_step,
 is 124 (FwChild declares it: bugrev/fetch_base_exit_669; tests/session
 reject_park_caller, ok_park_caller). It is a line rather than the default
 because store/kv.tl's KvCkpt reaches its table from 50 functions through
-its status query kv_ck_flying, seven of whose exits it would reject. Exits in callees that reach neither T nor a token (a
-JSON or allocation failure deep in a parser, a flush that fails) are not
+its status query kv_ck_flying, seven of whose exits it would reject.
+
+Always-ends: a function that leaves none of the tokens it parked in T when
+it returns does not make its callers reach T. tl0c calls it so when it is
+an emptier (its body has the drain's loop, over T's length taking every
+slot out with an unpark, and no return before it, such as a worker stop),
+or when, naming T no other way, each of its returns and its end is clean:
+every call that parks (a transition that stores into T, or a function that
+may return with tokens parked) that can run before it, earlier or later in
+a loop around it, is followed on every path by a call to an emptier, as a
+statement of a block that holds the return. Otherwise it may return with
+tokens parked and its callers reach T. A function that parks but names T
+no other way (fw_spawn, ys_start) is itself checked only as before: its
+fork's child branch exits holding nothing. The follower's yf_import starts
+the Y workers and stops them (ys_stop) before each return, so its callers,
+the follower's main among them, exit freely (tests/session ok_park_aend,
+reject_park_aend: a return inside the loop past the stop is 124 at main's
+exit).
+
+Callees: with a line `callees;` (and `callers;`), a function of T's own
+file called while tokens may be parked reaches T too, and so do the
+functions of that file it calls: any call in a function that names T or
+was reached this way, and, in a function that reaches T only by naming a
+function that parks, a call that can run past such a call (no emptier
+since). Its exits are then the drain's, unless the call that never returns
+is to a function of another file (a stub's exit, a failed flush: that
+file's fatal paths know nothing of T, as above). This is #651's shape: the
+follower's do_block names no worker slot, but yf_import calls it for each
+block while the workers run, and its exit 7 on a first bad block skipped
+their teardown (tests/session ok_park_callee, reject_park_callee;
+bugrev/ys_exit_651).
+
+An unpark, in the drain's loop or an emptier's, is a start of the session
+whose body names T (a start that forks, such as ys_fork, names none, so a
+loop that forks a token per slot does not empty the table).
+
+Exits in callees of other files that reach neither T nor a token (a JSON
+or allocation failure deep in a parser, a flush that fails) are not
 covered: a static rule over every callee would flag the shared libraries'
 fatal paths too (in drivers/node_follow.tl, 1,464 functions may exit
 through flush alone) (tests/session ok_park, reject_park_exit,
@@ -166,6 +202,7 @@ storage handles (store/).
 |---|---|---|---|
 | FrontReq | node/rpc_workers.tl | `-> Staged by rfr_staged; Staged -> by rfr_answer;` a front worker's staged admissions are replayed once, only when there are some | #644 (bugrev/rfr_unstaged: 127) |
 | FwChild | fetch_witness/process.tl, drivers/fetch_witness.tl | `-> FwLive by fw_fork; FwLive -> by fw_park; -> FwLive by fw_unpark; FwLive: fw_drain; FwLive -> by fw_finish; parks fw_pid; drain fw_abort; callers; outlives;` a transport child waits in the fw_pid job table between scheduler steps; only fw_park and fw_unpark write the table, only fw_finish (group kill, leader reap, group drain) ends a child, and the scheduler and the base fetch exit only through fw_abort, which takes every slot out and finishes it | #669 (bugrev/fetch_cancel_669: 124 at the drain's exit; bugrev/fetch_retry_exit_669: 124 at the scheduler's exit) |
+| YsWorker | drivers/node_follow.tl | `-> YsLive by ys_fork; YsLive -> by ys_park; -> YsLive by ys_unpark; YsLive -> by ys_end; YsLive -> by ys_reaped; parks ys_pid; drain ys_exit; callers; callees; outlives;` a Y sender worker waits in ys_pid from its fork until ys_end (SIGKILL, reap) or ys_reaped (ys_take's poll reaped it); yf_import, which starts them, stops them (ys_stop, an emptier) before each return, and its block loop's callees in the follower's file (do_block, pipe_fork) exit only through ys_exit, which ends every slot | #651 (bugrev/ys_exit_651: 124 at do_block's exit 7); #518's class (bugrev/ys_import_leak_518: 124 when the loop's stop is missing); the follower's ELF keeps its 4,398,141 bytes (text +1,525 bytes: the transitions and the drain are calls) |
 | WfChild | witness_fix/process.tl wf_run | `-> WfLive by wf_fork; WfLive: wf_exited; WfLive: wf_group_drain; WfLive -> by wf_end; outlives;` a tool child, once forked, ends only by wf_end: SIGKILL to its process group, the leader reaped, the group drained, also before any exit | #665 (bugrev/witness_group_wait: 122; bugrev/witness_exit_live: 124) |
 | WfParse | witness_fix/process.tl, witness_fix/rpc.tl, fetch_blocks/rpc.tl | `-> WfParsing by wf_parse_fork; WfParsing -> by wf_schema_wait; outlives;` a batch's schema child (its JSON parsed in a fork so the parent's memory is untouched until it validates) is reaped, or killed and reaped past its deadline, on every path and before any exit | none fixed yet (preventive: an exit or retry between the fork and its wait leaves the child running, the class of #665; 124; the ELFs keep their sizes, 153,294 and 107,594 bytes) |
 | TxJournal | node/handler.tl hd_aa | `-> TxOpen by hd_tx_open; TxOpen -> by hd_tx_drop; TxOpen -> by hd_tx_close;` a transaction's journal, once opened, is on every path either reverted and ended (22 invalid or unavailable exits) or kept | none fixed yet (preventive: a forgotten revert would let a rejected transaction's writes reach the block; 124 for a forgotten end, 123 for a second) |
