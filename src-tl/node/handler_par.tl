@@ -122,6 +122,31 @@ const PX_PNB = 1048576;   // px_pn's bytes, 16 * PX_PNMAX: a span global (nd_all
 // balance above 2^64 took exec/word.tl's conversions, 9.7% of a replay's
 // committer). Each limb is read before out's same limb is written.
 @total @span(out, 32, a, 32, b, 32, w, 64) fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
+    if (load64(a) | load64(a + 8) | load64(b) | load64(b + 8)) == 0 {
+        // both below 2^128 (token balances): the two low limbs, the high
+        // ones all borrow or none (a w_bswap is ~35 instructions)
+        let x0 = w_bswap(load64(a + 24));
+        let y0 = w_bswap(load64(b + 24));
+        let x1 = w_bswap(load64(a + 16));
+        let y1 = w_bswap(load64(b + 16));
+        let b0 = 0;
+        if x0 < y0 {
+            b0 = 1;
+        }
+        let b1 = 0;
+        if x1 < y1 || (b0 == 1 && x1 == y1) {
+            b1 = 1;
+        }
+        let hi = 0;
+        if b1 == 1 {
+            hi = 18446744073709551615;
+        }
+        store64(out + 24, w_bswap(wsub(x0, y0)));
+        store64(out + 16, w_bswap(wsub(wsub(x1, y1), b0)));
+        store64(out + 8, hi);
+        store64(out, hi);
+        return 0;
+    }
     let br = 0;
     let i = 0;
     while i < 4 fuel 4 {
@@ -140,6 +165,28 @@ const PX_PNB = 1048576;   // px_pn's bytes, 16 * PX_PNMAX: a span global (nd_all
 }
 
 @total @span(out, 32, a, 32, d, 32, w, 64) fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
+    if (load64(a) | load64(a + 8) | load64(d) | load64(d + 8)) == 0 {
+        // both below 2^128, as px_dsub's: a carry out of the low limbs is
+        // the third limb's 1
+        let x0 = w_bswap(load64(a + 24));
+        let x1 = w_bswap(load64(a + 16));
+        let s0 = wadd(x0, w_bswap(load64(d + 24)));
+        let s1 = wadd(x1, w_bswap(load64(d + 16)));
+        let c0 = 0;
+        if s0 < x0 {
+            c0 = 1;
+        }
+        let s2 = wadd(s1, c0);
+        let c1 = 0;
+        if s1 < x1 || s2 < s1 {
+            c1 = 1;
+        }
+        store64(out + 24, w_bswap(s0));
+        store64(out + 16, w_bswap(s2));
+        store64(out + 8, w_bswap(c1));
+        store64(out, 0);
+        return 0;
+    }
     let c = 0;
     let i = 0;
     while i < 4 fuel 4 {
