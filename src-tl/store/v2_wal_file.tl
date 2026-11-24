@@ -1,8 +1,10 @@
 // v2_wal_file.tl: store/v2_wal.tl's device on a real file (prefix v2wd_),
-// wal.v2 beside state.v2. The raw syscalls sit in the @trusted functions
-// below (rows in ARCHITECTURE.md's trusted table). The state file's flock
+// wal.v2 beside state.v2 (or <name>.wal: store/v2_wal.tl v2w_walpath). The
+// raw syscalls sit in the @trusted functions below (rows in
+// ARCHITECTURE.md's trusted table). The state file's flock
 // (store/v2_file.tl) keeps a second process out of the datadir, and so out
-// of its WAL. The ring is the whole file, grown once with fallocate.
+// of its WAL. The ring is the file but its last page (the header that names
+// the datadir's WAL id), grown once with fallocate.
 
 const V2WD_EINTR = 18446744073709551612;   // -4
 

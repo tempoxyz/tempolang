@@ -16,7 +16,10 @@
 #     model, reopens that kill a merge in flight, and forked readers that
 #     check their stale view after two adoptions; SEEDS seeds at buckets 2
 #     and 4, with and without preimages.
-#  3. The adoption canaries (v2w_canary 5, 6 as 15, 16: reader epochs
+#  3. A WAL file copied from another datadir is refused (code 16; canary
+#     19, v2w_canary 9, accepts it), and a datadir not named state.v2 gets
+#     its own WAL beside it (<name>.wal).
+#  4. The adoption canaries (v2w_canary 5, 6 as 15, 16: reader epochs
 #     ignored; TT page ids kept from the fork): each must fail at some seed
 #     of up to 12.
 # Usage: sh tests/store/v2_kill.sh [KILLS] [BLOCKS] [SEED] [SEEDS]
@@ -57,7 +60,10 @@ while [ $k -le $KILLS ]; do
             got=$(echo "$first" | cut -d' ' -f2)
             if [ "$got" -lt "$acked" ] || [ "$got" -gt $((acked + 1)) ]; then
                 echo "v2_kill FAIL kill $k: opened at $got, last ack $acked"; fail=1
-            fi ;;
+            fi
+            # the open is durable too: a run killed after its next block's
+            # commit but before that ack reopens one past it
+            acked=$got ;;
         "") ;;
         *) echo "v2_kill FAIL kill $k: $first"; fail=1 ;;
     esac
@@ -73,13 +79,31 @@ case "$first" in "open "*" ok") ;; *) echo "v2_kill FAIL last open: $first"; fai
 if [ "$rc" -ne 0 ] || [ "$(tail -n 1 "$T/out.end")" != done ]; then echo "v2_kill FAIL last run rc=$rc: $(tail -n 1 "$T/out.end")"; fail=1; fi
 if [ "$got" -lt "$acked" ] 2>/dev/null || [ "$got" -gt $((acked + 1)) ] 2>/dev/null; then echo "v2_kill FAIL last open at $got, last ack $acked"; fail=1; fi
 echo "v2_kill kills=$KILLS last_ack=$acked reopened=$got blocks=$BLOCKS $(grep '^v2_dst merges' "$T/out.end" | cut -d' ' -f3-)"
+# a WAL file that holds another datadir's records is refused (16), and
+# canary 19 (v2w_canary 9: accepted) must be caught; a second datadir in
+# the same directory gets its own WAL (x.v2.wal), never the first one's
+mkdir -p "$T/e"
+"$T/v2k" K $SEED 0 2 1 "$T/e/state.v2" 1 1 >/dev/null 2>&1
+o=$("$T/v2k" K $SEED 0 2 1 "$T/e/state.v2" 2>&1 | head -n 1)
+[ "$o" = "open 0 ok" ] || { echo "v2_kill FAIL second datadir open: $o"; fail=1; }
+"$T/v2k" K $SEED 0 2 1 "$T/d/x.v2" 1 1 >/dev/null 2>&1
+o=$("$T/v2k" K $SEED 0 2 1 "$T/d/x.v2" 2>&1 | head -n 1)
+[ "$o" = "open 0 ok" ] && [ -f "$T/d/x.v2.wal" ] || { echo "v2_kill FAIL datadir beside state.v2: $o"; fail=1; }
+cp "$T/d/wal.v2" "$T/e/wal.v2"
+o=$("$T/v2k" K $SEED 0 2 1 "$T/e/state.v2" 2>&1 | head -n 1)
+[ "$o" = "o16" ] || { echo "v2_kill FAIL another datadir's WAL: $o"; fail=1; }
+o=$("$T/v2k" K $SEED 0 2 1 "$T/e/state.v2" 1 0 0 19 2>&1 | head -n 1)
+[ "$o" = "o16" ] && { echo "v2_kill canary 19 NOT caught"; fail=1; }
+o=$("$T/v2k" K $SEED 0 2 1 "$T/d/state.v2" 2>&1 | head -n 1)
+case "$o" in "open "*" ok") ;; *) echo "v2_kill FAIL reopen after the WAL checks: $o"; fail=1 ;; esac
+echo "v2_kill wal owner checked"
 # mode D on a file: forked merges and readers
 runs=0
 s=1
 while [ $s -le $SEEDS ]; do
     for b in 2 4; do
         for p in 0 1; do
-            rm -f "$T/f.v2" "$T/wal.v2"
+            rm -f "$T/f.v2" "$T/f.v2.wal"
             out=$("$T/v2k" D $s 150 $b $p 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
             last=$(echo "$out" | tail -n 1)
             runs=$((runs + 1))
@@ -96,7 +120,7 @@ echo "v2_kill file D runs=$runs"
 for c in 15 16; do
     s=1; caught=0
     while [ $s -le 12 ] && [ $caught = 0 ]; do
-        rm -f "$T/f.v2" "$T/wal.v2"
+        rm -f "$T/f.v2" "$T/f.v2.wal"
         last=$("$T/v2k" D $s 150 2 1 $c 1 0 0 "$T/f.v2" 2>&1 | tail -n 1)
         case "$last" in *" fail=0") ;; *) caught=$s ;; esac
         s=$((s + 1))

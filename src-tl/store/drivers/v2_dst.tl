@@ -25,6 +25,7 @@
 // block or the one in flight, never anything else.
 // Argument 6: a store/v2.tl canary (v2_canary), which must make it fail;
 // 11-14 are store/v2_wal.tl's (v2w_canary 1-4), 17-18 its kept-root ones,
+// 19 its WAL-owner one (tests/store/v2_kill.sh, mode K's argument 10),
 // 22 store/v2_delta.tl's (v2l_canary 2: the layers' union forgets wipes).
 // Every read check also compares the union's answers with a search of
 // every layer (vd_check_union).
@@ -66,6 +67,8 @@
 //     restarts it: B must be the last ack or the one after. Argument 8 1:
 //     only make a datadir without a WAL (as an import leaves one) and exit,
 //     so the next run's open writes its WAL id from a fresh process.
+//     Argument 10: a canary (as argument 6 of the other modes); an open
+//     that fails prints "o" and its code.
 //   v2_dst D SEED BLOCKS BUCKET PRE 0 R CAP 0 PATH (the file build): mode D
 //     on a real file, where merges run in a forked process and are adopted
 //     at later blocks (store/v2_merge.tl); a reopen kills a merge in
@@ -1263,6 +1266,8 @@ fn main() -> u64 {
     if mode != 'K' {
         // (mode K's argument 6 is its path)
         can = vd_arg(6, 0);
+    } else {
+        can = vd_arg(10, 0);
     }
     if can > 20 {
         v2l_canary = can - 20;

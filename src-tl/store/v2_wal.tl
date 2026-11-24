@@ -9,7 +9,8 @@
 // flips the superblock, which then names the WAL position after them.
 //
 // The ring: wal.v2 (store/v2_wal_file.tl) or the simulated device's tail
-// (store/v2_wal_sim.tl), records 512-byte aligned. A record:
+// (store/v2_wal_sim.tl) but its last page (v2w_hdr_write: the WAL id),
+// records 512-byte aligned. A record:
 //   header (V2W_HDR): 0 magic | 8 WAL id | 16 seq | 24 block | 32 bytes
 //   (header and body, padded) | 40 na | 48 ns | 56 nc | 64 parent root |
 //   96 root | 128 metan | 136 body bytes | 504 checksum of the header's
@@ -37,7 +38,8 @@
 // fdatasync before the acknowledgment, 2 the replay drops wipes, 3 the
 // merge leaves the low water where it was, 4 the merge skips the fsync of
 // the pages before the superblock; 7 finalizing a kept layer keeps the
-// segments above it too, 8 a batch with a wipe kept.
+// segments above it too, 8 a batch with a wipe kept, 9 a WAL file that
+// names another datadir accepted.
 
 const V2W_MAGIC = 0x314C41573256544C;
 const V2W_HDR = 512;
@@ -71,8 +73,9 @@ var v2w_rc: u64;
 var v2w_block: u64;               // the block the open Blk steps are for
 var v2w_canary: u64;
 var v2w_root: [u8; 32];
-var v2w_path: [u8; 4096];
 var v2w_hdr: [u8; 512];
+var v2w_path: [u8; 4096];
+
 // counters
 var v2w_records: u64;
 var v2w_bytes: u64;
@@ -446,8 +449,10 @@ fn v2_finalize(block: u64) -> u64 {
 
 // --- open, recovery, close ------------------------------------------------------
 
-// wal.v2 beside the state file at path (NUL-terminated within 4096) into
-// v2w_path: 0, or 7.
+// The WAL file of the datadir at path (NUL-terminated within 4096) into
+// v2w_path: wal.v2 beside a state.v2 (a node's datadir directory), else the
+// state file's own name with .wal after it, so datadirs that share a
+// directory never share a WAL. 0, or 7.
 @span(path, 4096) fn v2w_walpath(path: u64) -> u64 {
     let n = 0;
     let slash = 0;
@@ -463,21 +468,73 @@ fn v2_finalize(block: u64) -> u64 {
     if has == 1 {
         base = slash + 1;
     }
-    if base > 4080 {
+    if n > 4080 || base > n {
         return 7;
     }
     let i = 0;
-    while i < base && i < 4080 fuel 4080 {
+    while i < n && i < 4080 fuel 4080 {
         v2w_path[i] = load8(path + i);
         i = i + 1;
     }
-    v2w_path[base] = 'w';
-    v2w_path[base + 1] = 'a';
-    v2w_path[base + 2] = 'l';
-    v2w_path[base + 3] = '.';
-    v2w_path[base + 4] = 'v';
-    v2w_path[base + 5] = '2';
-    v2w_path[base + 6] = 0;
+    let st = 0;
+    if n - base == 8 && v2w_path[base] == 's' && v2w_path[base + 1] == 't' && v2w_path[base + 2] == 'a' && v2w_path[base + 3] == 't' && v2w_path[base + 4] == 'e' && v2w_path[base + 5] == '.' && v2w_path[base + 6] == 'v' && v2w_path[base + 7] == '2' {
+        st = 1;
+    }
+    if st == 1 {
+        v2w_path[base] = 'w';
+        v2w_path[base + 1] = 'a';
+        v2w_path[base + 2] = 'l';
+        v2w_path[base + 3] = '.';
+        v2w_path[base + 4] = 'v';
+        v2w_path[base + 5] = '2';
+        v2w_path[base + 6] = 0;
+        return 0;
+    }
+    v2w_path[n] = '.';
+    v2w_path[n + 1] = 'w';
+    v2w_path[n + 2] = 'a';
+    v2w_path[n + 3] = 'l';
+    v2w_path[n + 4] = 0;
+    return 0;
+}
+
+// The WAL file's header (its last 512 bytes, in the 4096 after the ring):
+// magic | the WAL id | a check word. It names the datadir whose records the ring holds, so a datadir
+// never replays (or silently misses) another one's.
+const V2W_HMAGIC = 0x4844524C41573256;
+
+fn v2w_hdr_off() -> u64 {
+    if v2wd_size() < 512 {
+        return 0;
+    }
+    return wsub(v2wd_size(), 512) / 512 * 512;
+}
+
+// 0 no header, 1 ours (id), 2 another datadir's.
+fn v2w_hdr_check(id: u64) -> u64 {
+    let h = bufaddr(v2w_hdr);
+    if v2wd_read(v2w_hdr_off(), h, 512) != 0 {
+        return 0;
+    }
+    if pf_r64(h, 512, 0) != V2W_HMAGIC || pf_r64(h, 512, 16) != wmul(pf_r64(h, 512, 8), 0x9E3779B97F4A7C15) {
+        return 0;
+    }
+    if pf_r64(h, 512, 8) == id {
+        return 1;
+    }
+    return 2;
+}
+
+// The header names id, durable.
+fn v2w_hdr_write(id: u64) -> u64 {
+    let h = bufaddr(v2w_hdr);
+    pf_zero(h, 512);
+    pf_w64(h, 512, 0, V2W_HMAGIC);
+    pf_w64(h, 512, 8, id);
+    pf_w64(h, 512, 16, wmul(id, 0x9E3779B97F4A7C15));
+    if v2wd_write(v2w_hdr_off(), h, 512) != 0 || v2wd_sync() != 0 {
+        return v2_halt(78);
+    }
     return 0;
 }
 
@@ -593,7 +650,8 @@ fn v2w_recover() -> u64 {
 }
 
 // The datadir at path with its WAL (created when missing) and every
-// record after the superblock replayed: 0, or v2_open's codes, 4, 7.
+// record after the superblock replayed: 0, or v2_open's codes, 4, 7, 16
+// (the WAL file holds another datadir's records).
 @span(path, 4096) fn v2w_open(path: u64) -> u64 {
     v2w_init();
     let rc = v2_open(path);
@@ -612,13 +670,44 @@ fn v2w_recover() -> u64 {
     if ring == 0 {
         ring = V2W_RING;
     }
-    if v2wd_size() < ring && v2_wal_id == 0 {
+    let ringx = wadd(ring, 4096);
+    if v2wd_size() < ringx && v2_wal_id == 0 {
         // a device of fixed size (the simulated one) keeps its own
-        if v2wd_grow(ring) != 0 {
+        if v2wd_grow(ringx) != 0 {
             v2w_rc = 7;
         }
     }
-    v2w_size = v2wd_size() / 1024 * 512;
+    if v2wd_size() < 4096 {
+        v2wd_close();
+        v2_close();
+        return 7;
+    }
+    if v2_wal_id != 0 {
+        let hc = v2w_hdr_check(v2_wal_id);
+        if hc == 2 && v2w_canary != 9 {
+            // the WAL file holds another datadir's records: refuse
+            v2wd_close();
+            v2_close();
+            return 16;
+        }
+        if hc == 0 {
+            // a WAL from before the header (its rings were whole MiB): its
+            // ring keeps its layout (halves of size / 2) and the header goes
+            // in a page added after it. Growing to the same size again is a
+            // no-op, so a crash before the header is written leaves the
+            // layout as it was.
+            let mib = v2wd_size() / 1048576 * 1048576;
+            if wsub(v2wd_size(), mib) > 4096 || v2wd_grow(wadd(mib, 4096)) != 0 {
+                v2wd_close();
+                v2_close();
+                return 7;
+            }
+            v2w_hdr_write(v2_wal_id);
+        }
+    }
+    // two mirrored halves, then the header's page (the file's size is
+    // read in whole pages)
+    v2w_size = wsub(v2wd_size(), 4096) / 1024 * 512;
     if v2w_size < 1048576 {
         v2wd_close();
         v2_close();
@@ -627,8 +716,10 @@ fn v2w_recover() -> u64 {
     v2w_on = 1;
     v2e_init();
     if v2_wal_id == 0 {
-        // a datadir without a WAL yet: its id durable before any record
+        // a datadir without a WAL yet: its id durable (in the WAL's header,
+        // then the superblock) before any record
         v2_wal_id = v2wd_nonce();
+        v2w_hdr_write(v2_wal_id);
         v2_wal_lw = 0;
         v2_wal_seq = 1;
         let g = wadd(v2_gen, 1);

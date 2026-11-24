@@ -16,6 +16,9 @@
 # v1 disk node run with the same seed reaches the same commits, and a
 # second workload on each reopened store (full mode walking the v1 one,
 # disk2 opening the v2 one) is alike.
+# Kills: each seed's disk2 run, on a fresh copy, killed (SIGKILL) early,
+# before its first merge, and later; the reopened store starts at the
+# import's root or one of the seed's commits and passes a second workload.
 # Without preimages: a run either matches full mode or stops with exit 97
 # (a destroy of a stored account with storage, which needs raw slot keys),
 # never anything else.
@@ -67,6 +70,21 @@ for s in $(seq 1 "$SEEDS"); do
   # kept roots (all but the first, which follows the random phase's)
   k=$(sed -n 's/^K //p' "$W/d.out")
   [ -n "$k" ] && [ "$k" -ge 40 ] && ok "seed $s: $k of 48 pipelined blocks finalized from kept roots" || bad "seed $s: kept-root finalizations $k"
+  # kills: the same run on a fresh copy (no WAL yet), killed with SIGKILL
+  # once early (before its first merge, as a node stopped after a few
+  # blocks) and once later; reopened, the store starts at the import's
+  # root or one of this seed's commits and a second workload passes
+  for ms in $(( (s * 397) % 250 + 40 )) $(( (s * 211) % 500 + 450 )); do
+    cp --sparse=always "$W/a.v2" "$W/k.v2"; rm -f "$W/k.v2.wal"
+    "$W/s2" "$STEPS" "$s" 0 16 "$W/k.v2" 1 < "$W/g.lines" > /dev/null 2>&1 & kp=$!
+    sleep "0.$(printf '%03d' "$ms")"; kill -9 "$kp" 2>/dev/null || :; wait "$kp" 2>/dev/null || :
+    rk=0
+    "$W/s2" "$STEPS" 99 0 16 "$W/k.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
+    g=$(sed -n 's/^G //p' "$W/k.out")
+    if [ "$rk" = 0 ] && [ -n "$g" ] && { [ "$g" = "$ROOT" ] || grep -q "^C [0-9]* $g\$" "$W/f.out"; }; then
+      ok "seed $s: killed at $ms ms, reopened at a commit and passes"
+    else bad "seed $s: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/k.out" | tr '\n' ' ')"; fi
+  done
 done
 
 # restart: the last disk2 run's store holds its last commit; the v1 disk

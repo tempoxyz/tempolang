@@ -78,7 +78,13 @@ lands only with a box A/B that shows no regression.
 ### 2.2 Files
 
 The datadir is `state.v2`, one file grown with fallocate in 1 GiB steps, and
-`wal.v2`, an append-only ring of logical block records (§5). `state.v2` holds:
+`wal.v2`, an append-only ring of logical block records (§5). A state file with
+another name (tests keep several in one directory) gets its own WAL,
+`<name>.wal`, never the directory's `wal.v2`. The WAL's last page holds a
+header naming the WAL id the superblock names; an open whose WAL file names
+another datadir's id is refused (`v2w_open` 16) instead of replaying or
+missing its records, and a WAL made before the header keeps its ring's layout
+with the header in a page added after it. `state.v2` holds:
 
 - a **double superblock** (2 × 4 KiB): format version 2, the last applied block
   and its state root, the page index's extents and checksum, the top table's
@@ -712,7 +718,7 @@ v2_wal_file.tl and v2_wal_sim.tl), for the M3-M6 builders:
 
 | Call | What |
 |---|---|
-| `v2w_open(path)`, `v2w_create(path, flags)` | v2_open (or create) plus `wal.v2` beside `state.v2` (made and fallocated, 1 GiB, when missing), then recovery: every whole record after the superblock's block replayed and checked against its root |
+| `v2w_open(path)`, `v2w_create(path, flags)` | v2_open (or create) plus `wal.v2` beside `state.v2` (`<name>.wal` beside any other name; made and fallocated, 1 GiB and its header page, when missing), then recovery: every whole record after the superblock's block replayed and checked against its root; 16 when the WAL file's header names another datadir |
 | `v2_finalize(block)` | the staged batch final: rooted (the pending root is reused), its logical record appended and fdatasynced, then kept as a delta layer; returns once durable. Replaces `v2_commit` for the node (`v2_commit` returns 14 while layers wait) |
 | `v2m_merge()` | every layer into pages; `v2_finalize` calls it at `v2w_k` layers (32), `v2w_budget` layer bytes (2 GiB) or half the ring |
 | `v2w_close()`, `v2w_drop()` | a clean close (merge first) or a close that writes nothing (recovery replays) |
