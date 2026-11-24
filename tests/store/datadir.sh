@@ -43,6 +43,8 @@ build_oracle() {
   . "$S/node/sources.sh" > /dev/null
   local TD; TD=$(mktemp -d -p "$W")
   echo 'fn sf_exec_full() -> u64 { return 0; }' > "$TD/sf_exec.tl"
+  # node/iface.tl's if_nohist, which node/state_full.tl reads (f60d20c9): this build links no iface.tl
+  echo 'var if_nohist: u64;' >> "$TD/sf_exec.tl"
   # shellcheck disable=SC2154
   local SF; SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| [^ ]*/sf_exec.tl | $TD/sf_exec.tl |")
   # shellcheck disable=SC2086

@@ -21,6 +21,8 @@ K="$S/crypto/keccak.tl $S/crypto/keccak_f.tl"
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
 echo 'fn sf_exec_full() -> u64 { return 0; }' > "$TMPD/sf_exec.tl"
+# node/iface.tl's if_nohist, which node/state_full.tl reads (f60d20c9): this build links no iface.tl
+echo 'var if_nohist: u64;' >> "$TMPD/sf_exec.tl"
 # shellcheck disable=SC2154
 SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| $S/node/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| $S/node/state_disk2*.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
 # eng_kept_fast: blocks the store finalized from a kept root (disk2's one
