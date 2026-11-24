@@ -3,10 +3,11 @@
 // (prefix wm_). node/state_disk.tl is the only caller: with TL_SPLITVAL=1
 // over a disk store the split mempool process (a reader, node/spv.tl)
 // executes every arriving transaction before the validator builds it, and
-// reads the same accounts and slots from disk first. Without this the
-// validator read them all again in its build (on the 10 GiB load its
-// execution took 229 us per transaction against 172 with admission on its
-// own thread: admission had been the build's prewarm).
+// reads the same accounts and slots from disk first; the validator then
+// reads them again in its build. On the 10 GiB load (docs/REAL_STATE.md,
+// "The split mempool with warm entries") the entries answered ~360k of the
+// validator's misses per run but did not change its execution time per
+// transaction: the split's slower build comes from double roots, not reads.
 //
 // An entry is one key's committed value as of block b, the block of the
 // superblock the reader read it from (its kv_block). The owner may use it

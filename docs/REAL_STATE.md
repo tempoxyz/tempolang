@@ -1005,12 +1005,12 @@ burst); S6 3.00, 8.37; S32 5.09, 7.78; R 7.79, 4.33. Medians [min-max]:
   transaction is 134-180 us (W6) and 165-174 (W32) against 216-222 (S6,
   S32), root 89-115 and 101-105 against 120-123, and blocks are fewer and
   bigger (251-256 blocks of ~1,500 transactions against 367-388 of
-  730-1,100) with cold p50 685 ms against 431-452. Admission had been the
-  build's prewarm: its pl_exec put every record the build reads into the
-  validator's tables first. The split also costs 3.9-4.1 GB more cgroup
-  memory (the mempool process's own tables and kv pool).
-- So the split mempool now hands its store reads to the validator (warm
-  entries, 3d7d997a), measured below.
+  730-1,100) with cold p50 685 ms against 431-452. The split also costs
+  3.9-4.1 GB more cgroup memory (the mempool process's own tables and kv
+  pool). The first guess, that admission had been the build's prewarm (its
+  pl_exec put every record the build reads into the validator's tables),
+  led to the warm entries (3d7d997a); session in3 below does not support
+  it.
 - In-memory node: box A/B (scripts/bench-box/ab.sh on m4-metal-small FRA,
   4 validators, 60,000 tx/s offered): b191980d against ad9c6bb4 (cap and
   split, without warm entries): landed N=3 -264 tx/s [-1,723, 1,194] and N=6
@@ -1280,3 +1280,42 @@ Next (ranked by the profile):
   classifies only other types): 13% of the thread.
 - The cadence wait (85 ms of a 340 ms view) and finalization (12%): build
   block N+1 while N finalizes.
+
+### The split mempool with warm entries (2026-11-24)
+
+Same method, bundle cdc646fe (the four commits, before the default
+change), session in3: W32 (`TL_RPCW=32`) and S32W (`TL_RPCW=32
+TL_SPLITVAL=1`, warm entries on), N=3, alternating order. Load averages at
+start: W32 1.90, 13.18, 10.09; S32W 3.96, 5.97, 8.85.
+
+| Arm | Cold tx/s | Warm tx/s | Cold p50 / p99 | Warm p99 | cgroup peak | CPU |
+|---|---|---|---|---|---|---|
+| **W32** | **1,967 [1,949-2,024]** | **2,331 [2,242-2,436]** | 442 / 1,301 ms | 1,137 ms | 14.2 GB | 161 s |
+| S32W | 1,821 [1,700-1,852] | 2,052 [1,923-2,115] | 676 / 1,329 ms | 1,307 ms | 18.5 GB | 242 s |
+
+- S32W - W32, paired: cold -172 / -249 / -146 (mean -189, [-321, -56]),
+  warm -191 / -320 / -407 (mean -306 [-577, -35]). The split loses with
+  warm entries too, so TL_SPLITVAL stays off over a disk store and 32 front
+  workers on the validator thread are the default.
+- The entries work: each S32W run took 656k-690k of them and answered
+  359k-363k of the validator's misses (none too new for its view). But
+  execution per transaction did not move: 220-232 us (S32W) against
+  216-222 without entries (in2), 172-176 for W32. So the build did not slow
+  down for want of records in the validator's tables.
+- Where the split's validator thread goes instead: perf of the main thread
+  (`perf record -F 499 -g -t`, 40 s from the cold phase's first block of 100
+  transactions or more, bloat1gf, 60 s phases, one run each; load averages
+  5.61 and 9.43 at start; symbols from `tlc build0 syms` of the bundle's
+  exact source, scripts/prof.sh report). State roots (`eng_compute0`) are
+  61.9% of its samples in S32W against 45.8% in W32: the block's root
+  (`st_persist_root`) 39.8% against 34.2%, and a second root at
+  finalization (`sdk_final` restaging a batch that a block built before its
+  parent finalized dropped, DISK_NODE.md §4.1) about 22% against 11.5%.
+  Execution (`imp_execute`) is 46.3% against 42.0%, `kv_commit` 19.2%. With
+  admission gone the thread builds bigger blocks back to back (1,430-1,480
+  transactions against 1,050-1,080), more of them before their parent
+  finalized, and roots them twice; that, not the reads, takes what
+  admission gave back.
+- So on v1 admission off the thread needs one root per block first (v2,
+  DISK_NODE.md §4.1). The pieces stay in the tree behind `TL_SPLITVAL=1`:
+  the forked reader, the warm entries and their check build.

@@ -418,9 +418,13 @@ Measured on bloat10gf (REAL_STATE.md "Intake: 32 front workers, the split
 mempool over the disk store"): admission leaves the validator thread
 (`vr_poll` 19-25 s per run, against 0.2 s of `spv_pump`), but the build's
 execution went from ~168 to ~220 µs per transaction and the node landed
-less than with 32 front workers on its own thread. Admission had been the
-build's prewarm: its `pl_exec` loaded every record the build then read.
-So the admission process now hands its store reads to the validator
+less than with 32 front workers on its own thread (cold -189 tx/s [-321,
+-56], warm -306 [-577, -35], N=3). The split's validator thread spends 62%
+of its time in state roots against 46%: it builds bigger blocks back to
+back, more of them before their parent finalized, and roots those twice
+(§4.1). On v1 the split stays behind `TL_SPLITVAL=1` until one root per
+block exists. The admission process also hands its store reads to the
+validator
 (`store/warm.tl`): each account or slot it reads from the store goes on the
 `ready` ring ahead of the transaction (type 3) with the block of the superblock
 it was read from, and the validator answers its own misses from those
