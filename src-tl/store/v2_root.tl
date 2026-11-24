@@ -1827,6 +1827,7 @@ const V2R_ASCAP = 2097152;        // staged leaves kept for the comparison
 const V2R_ASB = 402653184;        // V2R_ASCAP * V2_LR
 const V2R_AHALF = 2228224;        // V2R_JCAP / 2: the ahead regions start over past it
 const V2R_SKIP = 255;             // a reused job's worker: nobody builds it
+const V2R_AHQ = 4;                // ahead rounds in flight per worker
 
 var v2r_ahen: u64;                // 0 unset, 1 off, 2 on (TL_V2_AHEAD, default on)
 var v2r_ahforce: u64;             // tests: ahead without workers, in-line
@@ -2500,8 +2501,23 @@ fn v2r_ah_send(j0: u64, j1: u64) -> u64 {
     v2r_ahrounds = wadd(v2r_ahrounds, 1);
     if v2r_live > 1 && v2r_live <= V2R_WMAX && v2r_fresh == 0 && v2r_getpid() == v2r_owner {
         v2r_gen = wadd(v2r_gen, 1);
+        let lost = 0;
         let w = 1;
         while w < v2r_live && w < V2R_WMAX fuel V2R_WMAX {
+            // at most V2R_AHQ rounds in flight per worker: its answers
+            // read first, so neither side's socket buffer fills (a worker
+            // blocked sending an answer reads no request)
+            let it = 0;
+            while v2r_pid[w] != 0 && v2r_ahq[w] >= V2R_AHQ && it < 1048576 fuel 1048576 {
+                it = it + 1;
+                if v2r_rmsg(v2r_ch[2 * w]) == 32 && pf_r64(bufaddr(v2r_msg), 64, 16) == 2 {
+                    v2r_ahq[w] = wsub(v2r_ahq[w], 1);
+                } else {
+                    v2r_pid[w] = 0;
+                    v2r_ahq[w] = 0;
+                    lost = 1;
+                }
+            }
             pf_w64(bufaddr(v2r_msg), 64, 0, 2);
             pf_w64(bufaddr(v2r_msg), 64, 8, v2r_gen);
             pf_w64(bufaddr(v2r_msg), 64, 16, j0);
@@ -2512,6 +2528,10 @@ fn v2r_ah_send(j0: u64, j1: u64) -> u64 {
                 v2r_pid[w] = 0;
             }
             w = w + 1;
+        }
+        if lost == 1 {
+            v2r_lost = wadd(v2r_lost, 1);
+            v2r_stop();
         }
         return 0;
     }

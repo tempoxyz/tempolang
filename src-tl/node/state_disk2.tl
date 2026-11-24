@@ -742,47 +742,77 @@ fn sd2_final(block: u64) -> u64 {
 }
 
 // Root-ahead (store/v2_root.tl, docs/DISK_NODE.md 4.3): every SD2_AHEAD
-// slot listings, every listed slot of a live account is noted at its
-// current value (a destroyed account's owner is rooted whole) and the
+// slot writes, the slots written since the last pass, of live accounts,
+// are noted at their current value (a destroyed account's owner is rooted whole) and the
 // buckets whose notes changed are planned for the root workers while the
 // block goes on executing. Values may be mid-transaction: the root reuses
 // an ahead bucket only when its staged leaves are byte for byte the ones
 // planned, over the same base. The notes are dropped whenever the lists
 // were emptied or cut back since the last pass.
+// A pass notes only the slot records written since the last one (state.tl
+// stores the value before it lists the write, and lists every write), so
+// a block costs one note per write rather than a rescan of every listed
+// slot per pass; the first pass after the notes were dropped (or past the
+// touched list's room) notes every listed slot.
 const SD2_AHEAD = 256;
+const SD2_AHT = 65536;              // writes remembered between passes
 var sd2_ah_seen: u64;
-var sd2_ah_at: u64;
+var sd2_ah_tl: [u64; 65536];
+@capacity(SD2_AHT, drop) var sd2_ah_tn: u64;
+var sd2_ah_full: u64;               // 1: the next pass notes every listed slot
 
-fn sd2_ahead() -> u64 {
+fn sd2_ah_one(s: u64) -> u64 {
+    let a = load64(s + ST_S_ACCT);
+    if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 && sd2k_skip(s, 2) == 0 {
+        v2r_ah_note(s, a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL);
+    }
+    return 0;
+}
+
+fn sd2_ahead(s: u64) -> u64 {
     if sd2r_is() == 1 {
         // a reader's root workers are the node's
         return 0;
     }
     if sd2_lsn < sd2_ah_seen {
         v2r_ah_clear();
-        sd2_ah_at = 0;
+        sd2_ah_full = 1;
+        sd2_ah_tn = 0;
     }
     sd2_ah_seen = sd2_lsn;
     if st_in_block == 0 {
         // positioning (ovl_home, an overlay switch: sf_unapply and
         // sf_apply write every record back): no root of that state is due,
         // and once a block's batch was kept the lists start empty, so each
-        // record would be noted again; the block's first write catches up
+        // record would be noted again; the block's first pass catches up
+        sd2_ah_full = 1;
+        sd2_ah_tn = 0;
         return 0;
     }
-    if sd2_lsn < sd2_ah_at + SD2_AHEAD {
+    if sd2_ah_tn < SD2_AHT {
+        sd2_ah_tl[sd2_ah_tn] = s;
+        sd2_ah_tn = sd2_ah_tn + 1;
+    } else {
+        sd2_ah_full = 1;
+    }
+    if sd2_ah_tn < SD2_AHEAD && sd2_ah_full == 0 {
         return 0;
     }
-    sd2_ah_at = sd2_lsn;
-    let i = 0;
-    while i < sd2_lsn fuel SD2_LCAP {
-        let s = load64(sd2_ls + 8 * i);
-        let a = load64(s + ST_S_ACCT);
-        if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 && sd2k_skip(s, 2) == 0 {
-            v2r_ah_note(s, a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL);
+    if sd2_ah_full == 1 {
+        let i = 0;
+        while i < sd2_lsn fuel SD2_LCAP {
+            sd2_ah_one(load64(sd2_ls + 8 * i));
+            i = i + 1;
         }
-        i = i + 1;
+    } else {
+        let j = 0;
+        while j < sd2_ah_tn && j < SD2_AHT fuel SD2_AHT {
+            sd2_ah_one(sd2_ah_tl[j]);
+            j = j + 1;
+        }
     }
+    sd2_ah_full = 0;
+    sd2_ah_tn = 0;
     v2r_ah_go();
     return 0;
 }
@@ -814,7 +844,7 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
     }
     if op == ST_BK_DIRTY_S {
         sd2_list_s(x);
-        return sd2_ahead();
+        return sd2_ahead(x);
     }
     if op == ST_BK_NEWCODE {
         if sd2r_is() == 1 {
