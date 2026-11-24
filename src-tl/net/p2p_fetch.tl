@@ -166,7 +166,9 @@ fn pf_mul(a: u64, b: u64) -> u64 {
     return pf_c;
 }
 
-@span(m, n) fn pf_send(id: u64, m: u64, n: u64) -> u64 {
+// One frame to the peer. Only the session's steps and senders hold the
+// grant (session PfPeer).
+@effect(pfframe) @span(m, n) fn pf_send(id: u64, m: u64, n: u64) -> u64 {
     return dp_send(pf_cg(), pf_fd, id, m, n);
 }
 
@@ -174,26 +176,75 @@ fn pf_recv(ms: u64) -> u64 {
     return dp_recv(pf_cg(), pf_fd, ms);
 }
 
-@span(rnd, RX_RND) fn pf_handshake(rnd: u64) -> u64 {
-    return dp_dial(pf_cg(), pf_fd, rnd);
-}
-
-@span(b, DP_MSG) fn pf_hello(b: u64) -> u64 {
-    return dp_hello_tempo(b, pf_cg() + RX_PUB);
-}
-
 fn pf_read_hello() -> u64 {
     let mn = dp_n;
     return dp_read_hello(dw_in_msg(dp_msg, mn), mn);
 }
 
-fn pf_status_msg(b: u64, fh: u64, fnx: u64) -> u64 {
-    return dp_status(b, pf_net, pf_gen, pf_gen, fh, fnx);
-}
-
 fn pf_read_status() -> u64 {
     let mn = dp_n;
     return dp_read_status(dw_in_msg(dp_msg, mn), mn);
+}
+
+// A dial as a session (docs/TYPESTATE.md): the RLPx handshake, our Hello,
+// the peer's Hello, the Status exchange (theirs first when the genesis is
+// taken from the first peer), then live. pf_dial threads the tokens; each
+// step takes the token of the state it leaves and gives the next one (0
+// when it failed, and pf_why says why), and records the phase in the park
+// table pf_ph, which only these steps store (122). A frame is sealed only
+// by pf_send, @effect(pfframe), granted to the steps that send Hello and
+// Status, to pf_send_p2p (Ping, Pong: once our Hello is out) and to
+// pf_send_eth, which takes a PfUp: pf_up_of's, non-zero only once
+// pf_go_up checked the peer's Status. An eth or tempo/1 message before the
+// handshake completed does not compile (90) or sends nothing: before, the
+// replies to a peer's requests while its Status was awaited (GENESISHEX
+// "-") went out ahead of our own Status.
+session PfPeer {
+    -> PfNew by pf_open;
+    PfNew -> PfSec by pf_handshake;
+    PfSec -> PfHelloW by pf_hello_out;
+    PfHelloW -> PfPeerOk by pf_hello_in;
+    PfPeerOk -> PfTheirs by pf_status_first;
+    PfTheirs -> PfStatusOk by pf_status_reply;
+    PfPeerOk -> PfStatusW by pf_status_out;
+    PfStatusW -> PfStatusOk by pf_status_got;
+    PfStatusOk -> by pf_go_up;
+    -> PfUp by pf_up_of;
+    PfUp: pf_send_eth;
+    parks pf_ph;
+}
+const PF_NEW = 1;
+const PF_SEC = 2;
+const PF_HELLO = 3;
+const PF_PEER = 4;
+const PF_STATUS = 5;
+const PF_UP = 6;
+var pf_ph: [u64; 1];          // the dial's phase: the PfPeer park table
+var pf_why: u64;              // a failed step's pf_dial code
+
+// The live peer's licence for eth and tempo/1 messages (0: not live).
+fn pf_up_of() -> PfUp {
+    if pf_ph[0] == PF_UP && pf_fd != U64_ALL {
+        return 1;
+    }
+    return 0;
+}
+
+// An eth or tempo/1 message to the live peer (DP_E_HS, nothing sent, when
+// u is 0).
+@grant(pfframe) @span(m, n) fn pf_send_eth(u: PfUp, id: u64, m: u64, n: u64) -> u64 {
+    if u == 0 {
+        return DP_E_HS;
+    }
+    return pf_send(id, m, n);
+}
+
+// Ping or Pong once our Hello is out (DP_E_HS, nothing sent, before).
+@grant(pfframe) @span(m, n) fn pf_send_p2p(id: u64, m: u64, n: u64) -> u64 {
+    if id > 3 || pf_ph[0] < PF_HELLO {
+        return DP_E_HS;
+    }
+    return pf_send(id, m, n);
 }
 
 @span(keys, 512, rpub, 64) fn pf_session(keys: u64, rpub: u64) -> u64 {
@@ -648,7 +699,7 @@ fn pf_empty_reply(id: u64) -> u64 {
     pf_empty[2 + k] = 0xc0;
     pf_empty[1] = 0xc0 + k + 1;
     let sn = k + 2;
-    return pf_send(id, mem_sl(bufaddr(pf_empty), 64, 1, sn), sn);
+    return pf_send_eth(pf_up_of(), id, mem_sl(bufaddr(pf_empty), 64, 1, sn), sn);
 }
 
 var pf_pong: [u8; 8];
@@ -656,7 +707,7 @@ var pf_pong: [u8; 8];
 fn pf_other(id: u64) -> u64 {
     if id == 2 {
         pf_pong[0] = 0xc0;
-        return pf_send(3, bufaddr(pf_pong), 1);
+        return pf_send_p2p(3, bufaddr(pf_pong), 1);
     }
     if id == DP_NEW_FIN {
         let mn = dp_n;
@@ -699,64 +750,176 @@ fn pf_status_in() -> u64 {
     return 1;
 }
 
-// Dial peer i: handshake, Hello, Status. 0 when live.
-@span(keys, 512) @pre(i < PF_MAXP) fn pf_dial(i: u64, keys: u64) -> u64 {
-    pf_n_dial = pf_inc(pf_n_dial);
+// The steps of a dial (session PfPeer). Each returns its token, or 0
+// with pf_why set to pf_dial's code.
+var pf_dnow: u64;
+
+// Peer i's socket and a fresh RLPx state; the phase starts over.
+@span(keys, 512) @pre(i < PF_MAXP) fn pf_open(i: u64, keys: u64) -> PfNew {
+    pf_ph[0] = PF_NEW;
     pf_fd = sk_connect(pf_pip[i], pf_pport[i]);
     if pf_fd == U64_ALL {
-        return 1;
+        pf_why = 1;
+        return 0;
     }
     sk_random(keys, 512);
     mem_st8(keys, 512, 0, mem_ld8(keys, 512, 0) & 127);
     mem_st8(keys, 512, 32, mem_ld8(keys, 512, 32) & 127);
     mem_st8(keys, 512, 96, mem_ld8(keys, 512, 96) & 127);
     pf_c = pf_session(keys, mem_sl(bufaddr(pf_pkey), 2048, i * 64, 64));
-    if pf_handshake(mem_sl(keys, 512, 96, RX_RND)) != 0 {
-        return 2;
+    return 1;
+}
+
+// auth sent and ack read: the frames are keyed.
+@span(rnd, RX_RND) fn pf_handshake(t: PfNew, rnd: u64) -> PfSec {
+    if dp_dial(pf_cg(), pf_fd, rnd) != 0 {
+        pf_why = 2;
+        return 0;
     }
+    pf_ph[0] = PF_SEC;
+    return t;
+}
+
+@grant(pfframe) fn pf_hello_out(t: PfSec) -> PfHelloW {
     let b = pf_tmp();
-    let n = pf_hello(b);
+    let n = dp_hello_tempo(b, pf_cg() + RX_PUB);
+    pf_ph[0] = PF_HELLO;
     if pf_send(0, b, n) != 0 {
-        return 3;
+        pf_why = 3;
+        return 0;
     }
+    return t;
+}
+
+// The peer's Hello: eth/68 offered (tempo/1 noted, snappy from p2p v5).
+fn pf_hello_in(t: PfHelloW) -> PfPeerOk {
     if pf_recv(10000) != 0 || dp_id != 0 {
-        return 4;
+        pf_why = 4;
+        return 0;
     }
     if pf_read_hello() != 0 || dp_has68 == 0 {
-        return 5;
+        pf_why = 5;
+        return 0;
     }
     pf_tempo = dp_has_tempo;
     if dp_pver >= 5 {
         pf_snappy_on();
     }
-    let now = sk_now_ms();
-    // GENESISHEX "-": the first peer's genesis is taken (its Status read
-    // before ours is sent); the follower checks block 0 against the alloc
-    let early = pf_anygen;
-    if early == 1 {
-        if pf_status_in() != 0 {
-            return 7;
-        }
-        pf_cp(bufaddr(pf_gen), dw_in_msg(dp_sgen, 32), 32);
-        pf_anygen = 0;
-    }
-    let fh = fi_compute(bufaddr(pf_gen), 0, 0, now / 1000);
+    pf_ph[0] = PF_PEER;
+    return t;
+}
+
+// Our Status (its fork id at pf_dnow).
+@effect(pfframe) fn pf_status_send() -> u64 {
+    let b = pf_tmp();
+    let fh = fi_compute(bufaddr(pf_gen), 0, 0, pf_dnow / 1000);
     let fnx = fi_next;
-    n = pf_status_msg(b, fh, fnx);
-    if pf_send(0x10, b, n) != 0 {
-        return 6;
+    let n = dp_status(b, pf_net, pf_gen, pf_gen, fh, fnx);
+    return pf_send(0x10, b, n);
+}
+
+// GENESISHEX "-": the first peer's Status read before ours is sent, and
+// its genesis taken (the follower checks block 0 against the alloc).
+fn pf_status_first(t: PfPeerOk) -> PfTheirs {
+    if pf_status_in() != 0 {
+        pf_why = 7;
+        return 0;
     }
-    if early == 0 && pf_status_in() != 0 {
-        return 7;
+    pf_cp(bufaddr(pf_gen), dw_in_msg(dp_sgen, 32), 32);
+    pf_anygen = 0;
+    return t;
+}
+
+@grant(pfframe) fn pf_status_reply(t: PfTheirs) -> PfStatusOk {
+    pf_ph[0] = PF_STATUS;
+    if pf_status_send() != 0 {
+        pf_why = 6;
+        return 0;
+    }
+    return t;
+}
+
+@grant(pfframe) fn pf_status_out(t: PfPeerOk) -> PfStatusW {
+    pf_ph[0] = PF_STATUS;
+    if pf_status_send() != 0 {
+        pf_why = 6;
+        return 0;
+    }
+    return t;
+}
+
+// The peer's Status, after ours: its genesis must be ours.
+fn pf_status_got(t: PfStatusW) -> PfStatusOk {
+    if pf_status_in() != 0 {
+        pf_why = 7;
+        return 0;
     }
     // (dp_sgen points into the receive buffer, which our send reused)
-    if (early == 0 && pf_eq(dw_in_msg(dp_sgen, 32), bufaddr(pf_gen)) == 0) || dp_snet != pf_net {
+    if pf_eq(dw_in_msg(dp_sgen, 32), bufaddr(pf_gen)) == 0 {
+        pf_why = 9;
+        return 0;
+    }
+    return t;
+}
+
+// The peer's network and fork id checked: live (0), else pf_dial's code.
+fn pf_go_up(t: PfStatusOk) -> u64 {
+    if dp_snet != pf_net {
         return 9;
     }
-    if fi_validate(bufaddr(pf_gen), 0, 0, now / 1000, dp_fhash, dp_fnext) != 0 {
+    if fi_validate(bufaddr(pf_gen), 0, 0, pf_dnow / 1000, dp_fhash, dp_fnext) != 0 {
         return 10;
     }
-    pf_last_ping = now;
+    pf_ph[0] = PF_UP;
+    return 0;
+}
+
+// Dial peer i: handshake, Hello, Status. 0 when live.
+@span(keys, 512) @pre(i < PF_MAXP) fn pf_dial(i: u64, keys: u64) -> u64 {
+    pf_n_dial = pf_inc(pf_n_dial);
+    let o = pf_open(i, keys);
+    if o == 0 {
+        return pf_why;
+    }
+    let s = pf_handshake(o, mem_sl(keys, 512, 96, RX_RND));
+    if s == 0 {
+        return pf_why;
+    }
+    let h = pf_hello_out(s);
+    if h == 0 {
+        return pf_why;
+    }
+    let p = pf_hello_in(h);
+    if p == 0 {
+        return pf_why;
+    }
+    pf_dnow = sk_now_ms();
+    let r = 0;
+    if pf_anygen == 1 {
+        let th = pf_status_first(p);
+        if th == 0 {
+            return pf_why;
+        }
+        let k = pf_status_reply(th);
+        if k == 0 {
+            return pf_why;
+        }
+        r = pf_go_up(k);
+    } else {
+        let w = pf_status_out(p);
+        if w == 0 {
+            return pf_why;
+        }
+        let k = pf_status_got(w);
+        if k == 0 {
+            return pf_why;
+        }
+        r = pf_go_up(k);
+    }
+    if r != 0 {
+        return r;
+    }
+    pf_last_ping = pf_dnow;
     na_eputs(bufaddr(pf_s_up), 16);
     na_enum(i);
     pf_ekv(bufaddr(pf_s_tempo), 8, pf_tempo);
@@ -784,7 +947,7 @@ fn pf_pump(want: u64, ms: u64) -> u64 {
         let now = sk_now_ms();
         if now >= pf_add(pf_last_ping, 15000) {
             pf_pong[0] = 0xc0;
-            if pf_send(2, bufaddr(pf_pong), 1) != 0 {
+            if pf_send_p2p(2, bufaddr(pf_pong), 1) != 0 {
                 return 2;
             }
             pf_last_ping = now;
@@ -856,7 +1019,7 @@ fn pf_get_headers(oh: u64, on: u64, amount: u64) -> u64 {
     let xh = rlp_put_hdr_s(pf_rq, 256, 176, 0xc0, all);
     pf_cp(mem_sl(b, 256, pf_add(176, xh), all), mem_sl(b, 256, 96, all), all);
     let xn = pf_add(xh, all);
-    if pf_send(0x13, mem_sl(b, 256, 176, xn), xn) != 0 {
+    if pf_send_eth(pf_up_of(), 0x13, mem_sl(b, 256, 176, xn), xn) != 0 {
         return 2;
     }
     return pf_pump(0x14, PF_REQ_MS);
@@ -1016,7 +1179,7 @@ fn pf_batch_run() -> u64 {
         let ob = pf_sub(8, ah);
         rlp_put_hdr_s(pf_tb, 65536, ob, 0xc0, all);
         let bn = pf_add(ah, all);
-        if pf_send(0x15, mem_sl(bufaddr(pf_tb), 65536, ob, bn), bn) != 0 {
+        if pf_send_eth(pf_up_of(), 0x15, mem_sl(bufaddr(pf_tb), 65536, ob, bn), bn) != 0 {
             return 17;
         }
         if pf_pump(0x16, PF_REQ_MS) != 0 {

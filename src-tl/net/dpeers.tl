@@ -88,6 +88,48 @@ const DW_HELLO = 4;     // Hello sent, waiting for theirs
 const DW_STATUS = 5;    // Status sent, waiting for theirs
 const DW_LIVE = 6;
 
+// A connection's handshake as a session (docs/TYPESTATE.md, "Parking"):
+// slot i's state waits in the park table dw_st between polls, and only
+// the session's steps store it (122). A token is the slot + 1: a peek
+// (dw_dial_of ... dw_live_of) gives one only while the slot is in that
+// state, 0 otherwise. Each step takes the token of the state it leaves,
+// so the RLPx auth -> ack -> Hello -> Status order cannot be skipped,
+// repeated or reordered (112, 123, 124): Hello is queued only by the step
+// that read ack or auth (the secrets derived), Status only by the step
+// that took the peer's Hello, and a slot turns live only from Status. A
+// frame is sealed only by dw_send, @effect(dwframe), granted to those
+// steps, to dw_send_p2p (Ping, Pong, Disconnect: once frames are keyed)
+// and to dw_send_eth, which takes a DwUp, a peek that is non-zero only
+// while the slot is live: an eth or tempo/1 message sent another way does
+// not compile (90), and one before the peer's Status sends nothing.
+// Tokens end with the process (no "outlives;"); dw_close ends each state
+// its own way (a DwLive counts itself out of dw_n_live).
+session DwPeer {
+    -> DwFree by dw_slot;
+    -> DwDial by dw_dial_of;
+    -> DwAckW by dw_ackw_of;
+    -> DwAuthW by dw_authw_of;
+    -> DwHelloW by dw_hellow_of;
+    -> DwStatusW by dw_statusw_of;
+    -> DwLive by dw_live_of;
+    -> DwUp by dw_up_of;
+    DwFree -> by dw_go_dial;
+    DwFree -> by dw_go_accept;
+    DwDial -> by dw_go_auth;
+    DwAckW -> by dw_go_ack;
+    DwAuthW -> by dw_go_authed;
+    DwHelloW -> by dw_go_status;
+    DwStatusW -> by dw_go_live;
+    DwDial -> by dw_end_dial;
+    DwAckW -> by dw_end_ackw;
+    DwAuthW -> by dw_end_authw;
+    DwHelloW -> by dw_end_hellow;
+    DwStatusW -> by dw_end_statusw;
+    DwLive -> by dw_end_live;
+    DwUp: dw_send_eth;
+    parks dw_st;
+}
+
 var dw_on: u64;
 var dw_cfg: u64;
 var dw_kpath: [u8; 512];
@@ -363,16 +405,6 @@ fn dw_mul(a: u64, b: u64) -> u64 {
         return 0;
     }
     return dw_eqs(a + ao, an - ao, b + bo, bn - bo, n);
-}
-
-// The received message dp_msg[0..dp_n] (dp_take set both: a slot's input
-// frame or dp_tmp); the RLP readers keep every item inside it.
-@trusted("dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise") @span(return, n) fn dw_in_msg(a: u64, n: u64) -> u64 {
-    if a < dp_msg || n > dp_n || a - dp_msg > dp_n - n {
-        rt_fatal(70);
-        return 0;
-    }
-    return a;
 }
 
 // The bytes node_dw_block / node_dw_get left at dw_gp (gn of them).
@@ -766,8 +798,8 @@ fn dw_listen(port: u64) -> u64 {
 // --- slots ------------------------------------------------------------------
 
 // A free slot with its buffers (allocated once) and a fresh RLPx state
-// (keeping its cipher and MAC contexts), or U64_ALL.
-fn dw_slot(now: u64) -> u64 {
+// (keeping its cipher and MAC contexts): its DwFree token, or 0.
+fn dw_slot(now: u64) -> DwFree {
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
         if dw_st[i] == DW_FREE {
@@ -815,11 +847,11 @@ fn dw_slot(now: u64) -> u64 {
             dw_tg[i] = U64_ALL;
             dw_out[i] = 0;
             dw_hask[i] = 0;
-            return i;
+            return i + 1;
         }
         i = i + 1;
     }
-    return U64_ALL;
+    return 0;
 }
 
 // Slot i's connection: dw_c[i] is 0 or the RX_SIZE-byte block dw_slot
@@ -878,13 +910,123 @@ fn dw_ecies_rnd() -> u64 {
     return b;
 }
 
-@pre(i < DW_MAX) fn dw_close(i: u64) -> u64 {
-    if dw_st[i] == DW_LIVE {
-        dw_n_live = mem_sub(dw_n_live, 1);
+// Slot i's token while it is in state st, else 0.
+fn dw_is(i: u64, st: u64) -> u64 {
+    if i < DW_MAX && dw_st[i] == st {
+        return i + 1;
     }
+    return 0;
+}
+
+fn dw_dial_of(i: u64) -> DwDial {
+    return dw_is(i, DW_CONN);
+}
+
+fn dw_ackw_of(i: u64) -> DwAckW {
+    return dw_is(i, DW_ACKW);
+}
+
+fn dw_authw_of(i: u64) -> DwAuthW {
+    return dw_is(i, DW_AUTHW);
+}
+
+fn dw_hellow_of(i: u64) -> DwHelloW {
+    return dw_is(i, DW_HELLO);
+}
+
+fn dw_statusw_of(i: u64) -> DwStatusW {
+    return dw_is(i, DW_STATUS);
+}
+
+fn dw_live_of(i: u64) -> DwLive {
+    return dw_is(i, DW_LIVE);
+}
+
+// Live slot i's licence for eth and tempo/1 messages (0: not live).
+fn dw_up_of(i: u64) -> DwUp {
+    return dw_is(i, DW_LIVE);
+}
+
+// The slot of token value t (the slot + 1), halting on 0 or past DW_MAX.
+fn dw_ix(t: u64) -> u64 {
+    if t == 0 || t > DW_MAX {
+        rt_fatal(70);
+        return 0;
+    }
+    return t - 1;
+}
+
+// Slot i's socket closed and counted (its state already freed).
+@pre(i < DW_MAX) fn dw_shut(i: u64) -> u64 {
     sys_close(dw_fd[i]);
-    dw_st[i] = DW_FREE;
     dw_n_drop = mem_inc(dw_n_drop);
+    return 0;
+}
+
+// Each state's close: the slot freed (a live one counted out).
+fn dw_end_dial(t: DwDial) -> u64 {
+    let i = dw_ix(t + 0);
+    dw_st[i] = DW_FREE;
+    return dw_shut(i);
+}
+
+fn dw_end_ackw(t: DwAckW) -> u64 {
+    let i = dw_ix(t + 0);
+    dw_st[i] = DW_FREE;
+    return dw_shut(i);
+}
+
+fn dw_end_authw(t: DwAuthW) -> u64 {
+    let i = dw_ix(t + 0);
+    dw_st[i] = DW_FREE;
+    return dw_shut(i);
+}
+
+fn dw_end_hellow(t: DwHelloW) -> u64 {
+    let i = dw_ix(t + 0);
+    dw_st[i] = DW_FREE;
+    return dw_shut(i);
+}
+
+fn dw_end_statusw(t: DwStatusW) -> u64 {
+    let i = dw_ix(t + 0);
+    dw_st[i] = DW_FREE;
+    return dw_shut(i);
+}
+
+fn dw_end_live(t: DwLive) -> u64 {
+    let i = dw_ix(t + 0);
+    dw_n_live = mem_sub(dw_n_live, 1);
+    dw_st[i] = DW_FREE;
+    return dw_shut(i);
+}
+
+// Close slot i in whatever state it is in (a free slot stays free).
+@pre(i < DW_MAX) fn dw_close(i: u64) -> u64 {
+    let l = dw_live_of(i);
+    if l != 0 {
+        return dw_end_live(l);
+    }
+    let s = dw_statusw_of(i);
+    if s != 0 {
+        return dw_end_statusw(s);
+    }
+    let h = dw_hellow_of(i);
+    if h != 0 {
+        return dw_end_hellow(h);
+    }
+    let a = dw_ackw_of(i);
+    if a != 0 {
+        return dw_end_ackw(a);
+    }
+    let w = dw_authw_of(i);
+    if w != 0 {
+        return dw_end_authw(w);
+    }
+    let d = dw_dial_of(i);
+    if d != 0 {
+        return dw_end_dial(d);
+    }
     return 0;
 }
 
@@ -972,8 +1114,9 @@ fn dw_ecies_rnd() -> u64 {
 }
 
 // One message (id, payload) to slot i, sealed into its output buffer: 1
-// queued, 0 dropped (no room: the stream stays whole).
-@span(data, n) @pre(i < DW_MAX) fn dw_send(i: u64, id: u64, data: u64, n: u64) -> u64 {
+// queued, 0 dropped (no room: the stream stays whole). Only the session's
+// steps and senders hold the grant (session DwPeer).
+@effect(dwframe) @span(data, n) @pre(i < DW_MAX) fn dw_send(i: u64, id: u64, data: u64, n: u64) -> u64 {
     dp_bufs();
     if n > DP_CAP {
         return 0;
@@ -1003,12 +1146,30 @@ fn dw_ecies_rnd() -> u64 {
     return 1;
 }
 
+// A devp2p base message (Ping, Pong, Disconnect) to slot i once its
+// frames are keyed (our Hello queued), else nothing: 1 queued.
+@grant(dwframe) @span(data, n) @pre(i < DW_MAX) fn dw_send_p2p(i: u64, id: u64, data: u64, n: u64) -> u64 {
+    if id > 3 || dw_st[i] < DW_HELLO {
+        return 0;
+    }
+    return dw_send(i, id, data, n);
+}
+
+// An eth or tempo/1 message to the live slot u names (u is 0, and nothing
+// is sent, unless the slot was live when dw_up_of looked).
+@grant(dwframe) @span(data, n) fn dw_send_eth(u: DwUp, id: u64, data: u64, n: u64) -> u64 {
+    if u == 0 {
+        return 0;
+    }
+    return dw_send(dw_ix(u + 0), id, data, n);
+}
+
 // Disconnect (reason; 255: none) and close.
 @pre(i < DW_MAX && reason <= 255) fn dw_drop(i: u64, reason: u64) -> u64 {
-    if dw_st[i] >= DW_HELLO && reason != 255 {
+    if reason != 255 {
         dw_one[0] = 0xc1;
         dw_one[1] = reason;
-        if dw_send(i, 1, dw_one, 2) == 1 {
+        if dw_send_p2p(i, 1, dw_one, 2) == 1 {
             if dw_flush(i) == 1 {
                 return 0;
             }
@@ -1019,7 +1180,8 @@ fn dw_ecies_rnd() -> u64 {
 }
 
 var dw_ping0: [u8; 8];
-@pre(i < DW_MAX) fn dw_hello(i: u64) -> u64 {
+// Our Hello, queued by the step that keyed the frames.
+@effect(dwframe) @pre(i < DW_MAX) fn dw_hello(i: u64) -> u64 {
     dp_bufs();
     let n = dp_hello_tempo(dw_bld, dw_pub);
     if n > DW_BLDN {
@@ -1027,11 +1189,12 @@ var dw_ping0: [u8; 8];
         return 0;
     }
     dw_send(i, 0, dw_bld, n);
-    dw_st[i] = DW_HELLO;
     return 0;
 }
 
-@pre(i < DW_MAX) fn dw_status(i: u64) -> u64 {
+// The peer's Hello taken: our Status queued, then the peer's awaited.
+@grant(dwframe) fn dw_go_status(t: DwHelloW) -> u64 {
+    let i = dw_ix(t + 0);
     let fh = fi_compute(dw_gen, dw_gtime, dw_headn, dw_now / 1000);
     let n = dp_status(dw_bld, dw_net, dw_head, dw_gen, fh, fi_next);
     if n > DW_BLDN {
@@ -1040,6 +1203,36 @@ var dw_ping0: [u8; 8];
     }
     dw_send(i, 0x10, dw_bld, n);
     dw_st[i] = DW_STATUS;
+    return 0;
+}
+
+// The peer's Status taken: live, the queued announcements flushed to the
+// other peers first, then the pool and the newest certificate to it.
+fn dw_go_live(t: DwStatusW) -> u64 {
+    let i = dw_ix(t + 0);
+    dw_st[i] = DW_LIVE;
+    dw_n_live = mem_inc(dw_n_live);
+    dw_n_lived = mem_inc(dw_n_lived);
+    // the queued announcements go to every live peer first, so the
+    // queue carries only the pool's for this one
+    dw_flush_ann();
+    dw_live(i);
+    dw_fin_to(i);
+    return 0;
+}
+
+// The peer's ack read (the session's secrets derived) and our Hello
+// queued; 1 when the slot was closed (a bad ack).
+@grant(dwframe) @span(p, pn) fn dw_go_ack(t: DwAckW, p: u64, pn: u64) -> u64 {
+    let i = dw_ix(t + 0);
+    if rx_read_ack(dw_conn(i), p, pn) != 0 {
+        dw_n_bad = mem_inc(dw_n_bad);
+        dw_end_ackw(t);
+        return 1;
+    }
+    dw_hello(i);
+    dw_st[i] = DW_HELLO;
+    dw_t0[i] = dw_now;
     return 0;
 }
 
@@ -1057,12 +1250,18 @@ var dw_ping0: [u8; 8];
         dw_n_dfail = mem_inc(dw_n_dfail);
         return 0;
     }
-    let i = dw_slot(dw_now);
-    if i >= DW_MAX {
-        // U64_ALL: no free slot
+    let f = dw_slot(dw_now);
+    if f == 0 {
+        // no free slot
         sys_close(fd);
         return 0;
     }
+    return dw_go_dial(f, fd, t);
+}
+
+// A free slot dialing target t on socket fd.
+@pre(t < DW_TGT) fn dw_go_dial(f: DwFree, fd: u64, t: u64) -> u64 {
+    let i = dw_ix(f + 0);
     dw_fd[i] = fd;
     dw_st[i] = DW_CONN;
     dw_tg[i] = t;
@@ -1076,15 +1275,24 @@ var dw_ping0: [u8; 8];
 
 // A dial's socket turned writable: the connect's result, then auth.
 @pre(i < DW_MAX) fn dw_connected(i: u64) -> u64 {
+    let d = dw_dial_of(i);
+    if d == 0 {
+        return 0;
+    }
     mem_st64(dw_sol, 2, 0, 0);
     mem_st64(dw_sol, 2, 1, 4);
     dw_sys_soerr(dw_fd[i]);
     if mem_ld64(dw_sol, 2, 0) & 0xffffffff != 0 {
         dw_n_dfail = mem_inc(dw_n_dfail);
-        dw_close(i);
-        return 0;
+        return dw_end_dial(d);
     }
     dw_nodelay(dw_fd[i]);
+    return dw_go_auth(d);
+}
+
+// Connected: our auth queued, then the peer's ack awaited.
+fn dw_go_auth(t: DwDial) -> u64 {
+    let i = dw_ix(t + 0);
     let c = dw_conn(i);
     dw_ecies_rnd();
     let n = rx_auth(c, dw_rnd, 200);
@@ -1095,8 +1303,7 @@ var dw_ping0: [u8; 8];
     }
     if n == 0 || dw_queue(i, c + RX_AUTH, n) == 0 {
         dw_n_bad = mem_inc(dw_n_bad);
-        dw_close(i);
-        return 0;
+        return dw_end_dial(t);
     }
     dw_st[i] = DW_ACKW;
     dw_t0[i] = dw_now;
@@ -1137,6 +1344,16 @@ fn dw_rate_ok(ip: u64) -> u64 {
     return 1;
 }
 
+// A free slot taking accepted socket fd: the peer's auth awaited.
+fn dw_go_accept(f: DwFree, fd: u64) -> u64 {
+    let i = dw_ix(f + 0);
+    dw_nodelay(fd);
+    dw_fd[i] = fd;
+    dw_st[i] = DW_AUTHW;
+    dw_n_in = mem_inc(dw_n_in);
+    return 0;
+}
+
 fn dw_accept() -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -1151,15 +1368,12 @@ fn dw_accept() -> u64 {
             dw_n_rate = mem_inc(dw_n_rate);
             sys_close(fd);
         } else {
-            let i = dw_slot(dw_now);
-            if i >= DW_MAX {
-                // U64_ALL: no free slot
-                sys_close(fd);
+            let f = dw_slot(dw_now);
+            if f != 0 {
+                dw_go_accept(f, fd);
             } else {
-                dw_nodelay(fd);
-                dw_fd[i] = fd;
-                dw_st[i] = DW_AUTHW;
-                dw_n_in = mem_inc(dw_n_in);
+                // no free slot
+                sys_close(fd);
             }
         }
         k = k + 1;
@@ -1289,7 +1503,7 @@ fn dw_msg_end() -> u64 {
     let h = rlp_hlen(k);
     rlp_put_hdr_s(dw_bld, DW_BLDN, 16 - h, 0xc0, k);
     let sn = mem_add(k, h);
-    dw_send(i, id, dw_bld_at(mem_sub(16, h), sn), sn);
+    dw_send_eth(dw_up_of(i), id, dw_bld_at(mem_sub(16, h), sn), sn);
     return 0;
 }
 
@@ -1386,7 +1600,7 @@ fn dw_msg_end() -> u64 {
         let h = rlp_hlen(k);
         rlp_put_hdr_s(dw_bld, DW_BLDN, 16 - h, 0xc0, k);
         let sn = mem_add(k, h);
-        if dw_send(i, 0x19, dw_bld_at(mem_sub(16, h), sn), sn) == 1 {
+        if dw_send_eth(dw_up_of(i), 0x19, dw_bld_at(mem_sub(16, h), sn), sn) == 1 {
             dw_n_req = mem_add(dw_n_req, m);
         }
         s = s + m;
@@ -1597,7 +1811,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
     dw_cp2(dw_bld, DW_BLDN, mem_add(st, h0), dw_rnd, 512, 0, rl);
     rlp_put_hdr_s(dw_bld, DW_BLDN, mem_add(mem_add(st, h0), rl), 0xc0, k);
     let sn = mem_add(h0, pl);
-    dw_send(i, id, dw_bld_at(st, sn), sn);
+    dw_send_eth(dw_up_of(i), id, dw_bld_at(st, sn), sn);
     return 0;
 }
 
@@ -1661,7 +1875,7 @@ var dw_fcn: u64;
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
         if dw_st[i] == DW_LIVE && dw_tp[i] == 1 {
-            dw_send(i, DP_NEW_FIN, dw_fc, n);
+            dw_send_eth(dw_up_of(i), DP_NEW_FIN, dw_fc, n);
             dw_n_fin = mem_inc(dw_n_fin);
         }
         i = i + 1;
@@ -1677,7 +1891,7 @@ var dw_fcn: u64;
         return 0;
     }
     if fcn != 0 && dw_tp[i] == 1 {
-        dw_send(i, DP_NEW_FIN, dw_fc, fcn);
+        dw_send_eth(dw_up_of(i), DP_NEW_FIN, dw_fc, fcn);
         dw_n_fin = mem_inc(dw_n_fin);
     }
     return 0;
@@ -1706,7 +1920,7 @@ fn dw_read_status() -> u64 {
     }
     if id == 2 {
         dw_ping0[0] = 0xc0;
-        dw_send(i, 3, dw_ping0, 1);
+        dw_send_p2p(i, 3, dw_ping0, 1);
         return 0;
     }
     if id == 3 {
@@ -1732,7 +1946,10 @@ fn dw_read_status() -> u64 {
         if dp_pver >= 5 {
             rx_st(dw_conn(i), RX_SNAPPY, 1);
         }
-        dw_status(i);
+        let h = dw_hellow_of(i);
+        if h != 0 {
+            dw_go_status(h);
+        }
         return 0;
     }
     if dw_st[i] == DW_STATUS {
@@ -1759,14 +1976,10 @@ fn dw_read_status() -> u64 {
             }
             j = j + 1;
         }
-        dw_st[i] = DW_LIVE;
-        dw_n_live = mem_inc(dw_n_live);
-        dw_n_lived = mem_inc(dw_n_lived);
-        // the queued announcements go to every live peer first, so the
-        // queue carries only the pool's for this one
-        dw_flush_ann();
-        dw_live(i);
-        dw_fin_to(i);
+        let s = dw_statusw_of(i);
+        if s != 0 {
+            dw_go_live(s);
+        }
         return 0;
     }
     if dw_st[i] != DW_LIVE {
@@ -1801,6 +2014,36 @@ fn dw_read_status() -> u64 {
         return 0;
     }
     return n;
+}
+
+// The peer's auth read, our ack queued (the session's secrets derived)
+// and our Hello; 1 when the slot was closed (a bad auth, no room).
+@grant(dwframe) @span(p, pn) fn dw_go_authed(t: DwAuthW, p: u64, pn: u64) -> u64 {
+    let i = dw_ix(t + 0);
+    let c = dw_conn(i);
+    if rx_read_auth(c, p, pn) != 0 {
+        dw_n_bad = mem_inc(dw_n_bad);
+        dw_end_authw(t);
+        return 1;
+    }
+    dw_cp2(dw_keys, 1024, 64 * i, c, RX_SIZE, RX_RPUB, 64);
+    dw_hask[i] = 1;
+    dw_ecies_rnd();
+    let an = rx_ack(c, dw_rnd, 100);
+    if an > RX_PKT {
+        // rx_wrap_s keeps a packet inside its slot
+        rt_fatal(70);
+        return 1;
+    }
+    if an == 0 || dw_queue(i, c + RX_ACK, an) == 0 {
+        dw_n_bad = mem_inc(dw_n_bad);
+        dw_end_authw(t);
+        return 1;
+    }
+    dw_hello(i);
+    dw_st[i] = DW_HELLO;
+    dw_t0[i] = dw_now;
+    return 0;
 }
 
 // Read what slot i's socket holds and handle every complete handshake
@@ -1849,36 +2092,23 @@ fn dw_read_status() -> u64 {
             if have < sz + 2 {
                 break;
             }
-            if st == DW_ACKW {
-                if rx_read_ack(c, dw_in_at(i, pos, pn), pn) != 0 {
-                    dw_n_bad = mem_inc(dw_n_bad);
-                    dw_close(i);
+            let a = dw_ackw_of(i);
+            if a != 0 {
+                if dw_go_ack(a, dw_in_at(i, pos, pn), pn) == 1 {
                     return 1;
                 }
             } else {
-                if rx_read_auth(c, dw_in_at(i, pos, pn), pn) != 0 {
-                    dw_n_bad = mem_inc(dw_n_bad);
-                    dw_close(i);
-                    return 1;
-                }
-                dw_cp2(dw_keys, 1024, 64 * i, c, RX_SIZE, RX_RPUB, 64);
-                dw_hask[i] = 1;
-                dw_ecies_rnd();
-                let an = rx_ack(c, dw_rnd, 100);
-                if an > RX_PKT {
-                    // rx_wrap_s keeps a packet inside its slot
+                let w = dw_authw_of(i);
+                if w == 0 {
+                    // st is one of the two
                     rt_fatal(70);
                     return 1;
                 }
-                if an == 0 || dw_queue(i, c + RX_ACK, an) == 0 {
-                    dw_n_bad = mem_inc(dw_n_bad);
-                    dw_close(i);
+                if dw_go_authed(w, dw_in_at(i, pos, pn), pn) == 1 {
                     return 1;
                 }
             }
             pos = mem_add(pos, sz + 2);
-            dw_hello(i);
-            dw_t0[i] = dw_now;
         } else {
             if dw_fsz[i] == U64_ALL {
                 if have < 32 {
@@ -2052,7 +2282,7 @@ fn dw_flush_ann() -> u64 {
             dw_n_askip = mem_add(dw_n_askip, m);
         } else if dw_st[i] == DW_LIVE && (dw_apeer == 0 || dw_apeer == i + 1) {
             let sn = mem_add(k, h);
-            if dw_send(i, 0x18, dw_bld_at(mem_sub(16, h), sn), sn) == 1 {
+            if dw_send_eth(dw_up_of(i), 0x18, dw_bld_at(mem_sub(16, h), sn), sn) == 1 {
                 dw_n_aout = mem_add(dw_n_aout, m);
             }
         }
@@ -2269,7 +2499,7 @@ fn dw_poll(now: u64) -> u64 {
             } else {
                 if st == DW_LIVE && now >= mem_add(dw_ping[i], DW_PING_MS) {
                     dw_ping0[0] = 0xc0;
-                    dw_send(i, 2, dw_ping0, 1);
+                    dw_send_p2p(i, 2, dw_ping0, 1);
                     dw_ping[i] = now;
                 }
                 if dw_ot[i] > dw_oh[i] && dw_st[i] != DW_CONN {

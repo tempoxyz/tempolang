@@ -198,6 +198,16 @@ var dp_ib: [u8; 16];
     return 0;
 }
 
+// The received message dp_msg[0..dp_n] (dp_take set both: a slot's input
+// frame or dp_tmp); the RLP readers keep every item inside it.
+@trusted("dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise") @span(return, n) fn dw_in_msg(a: u64, n: u64) -> u64 {
+    if a < dp_msg || n > dp_n || a - dp_msg > dp_n - n {
+        rt_fatal(70);
+        return 0;
+    }
+    return a;
+}
+
 @span(c, RX_SIZE) fn dp_recv(c: u64, fd: u64, ms: u64) -> u64 {
     dp_bufs();
     let ib = dp_inb();
