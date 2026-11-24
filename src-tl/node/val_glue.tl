@@ -3632,6 +3632,10 @@ var vg_pa_ms: u64;
         }
         vt_stream = 0;
     } else {
+        // TL_WARM_BUILD: the persistent workers this build runs on (a
+        // validator fed only by its RPC builds here, with no speculative
+        // child to start them)
+        vpx_wm_tick();
         r = vgl_vt_node_propose(parent, view, ts_ms, out);
     }
     vt_extra_n = 0;
