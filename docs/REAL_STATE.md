@@ -1433,3 +1433,37 @@ the start: Rust 10.40, 2.27, 7.55; R=4 off 5.76, 4.73, 9.08; R=4 ahead
   2,155-2,230) and warm by a hair (2,241 against 2,239 at the edges).
 - Block p99 stays at 3.1-3.6 s with root-ahead: it shortens the typical
   block (p50 444 to 410-419 ms) but not the tail.
+
+## Disk2 slot misses from the pages alone: +6.8% before M2's layer union, neutral after (2026-11-24, not landed)
+
+A bloat10gf load profile of main a5347af1's disk2 (one run, 2,156 cold /
+2,094 warm tx/s, validator thread 90-99% on-CPU) put execution at 16.5%
+of the thread, 12.9% under the expiring-nonce precompile: the ring's new
+slots and new holders miss the record tables on nearly every transfer,
+and v2_slot searched every delta layer before the pages (8.1% of the
+thread). Since the tables never free a record, a key they never saw is in
+no layer the owner process finalized itself, so the change read such
+slots from the pages alone (in the owner process, and only when no layer
+was replayed from the WAL at open; a check build compared every such read
+with the layered one and caught a skip let past replayed layers).
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated: Rust, A, B / A, B, Rust / B, Rust, A):
+
+| Base | Rust cold / warm | A cold / warm | B (+ the change) cold / warm |
+|---|---|---|---|
+| main 226e03ba (per-layer bisect) | 34,386 [33,856-34,611] / 33,614 [33,011-34,174] | 1,104 [1,087-1,117] / 1,129 [1,019-1,129] | 1,179 [1,155-1,193] / 1,157 [1,155-1,174] |
+| main 3c591329 (28a74c6a's layer union) | 32,861 [32,190-35,363] / 33,380 [33,117-35,088] | 1,942 [1,935-1,988] / 1,939 [1,906-1,959] | 1,963 [1,948-2,020] / 1,886 [1,842-2,031] |
+
+- On 226e03ba B won both phases with no overlap (cold +6.8%). Before it
+  landed, M2's 28a74c6a replaced the per-layer search with one lookup in
+  a union of the live layers, which removes most of what the change
+  skipped: on 3c591329 the ranges overlap in both phases (cold +1.1%,
+  warm -2.7% at the medians), so it was not landed.
+- 226e03ba is also where main's disk2 fell to ~1,100 tx/s (from 2,156 at
+  a5347af1; M2's 49105d0e, their own smoke run 1,044); 3c591329 is back
+  near 1,940.
+- Load averages (1 min) at the start: 226e03ba rounds Rust 6.7, 7.9, 8.8;
+  A 5.4, 8.2, 3.4; B 2.8, 10.7, 4.7. 3c591329 rounds Rust 3.5, 6.3, 8.1;
+  A 10.2, 8.8, 8.0; B 11.8, 8.9, 12.2.
