@@ -1,0 +1,160 @@
+// TIP Fee Manager / Fee AMM, node-bound (gen0): the selectors of Tempo's
+// TipFeeManager (crates/precompiles/src/tip_fee_manager/{mod,amm,
+// dispatch}.rs) that the node runs from this program, over the reference's
+// real storage layout, one slice at a time; node/pc_fee.tl keeps the rest
+// (node abi_group PA_FEE else np_fee_rest). examples/fees.tl is the model
+// of the fee path the oracle checks; this program binds storage, so its
+// cells are the reference's fields:
+//   slot 0 validator_tokens: Mapping<Address, Address>
+//   slot 1 user_tokens: Mapping<Address, Address>
+//   slot 2 collected_fees: Mapping<Address, Mapping<Address, U256>>
+//   slot 3 pools: Mapping<B256, Pool> (reserve_user_token u128 at bytes
+//          16..31, reserve_validator_token u128 at bytes 0..15)
+//   slot 4 total_supply: Mapping<B256, U256>
+//   slot 5 liquidity_balances: Mapping<B256, Mapping<Address, U256>>
+// Slice 1: the AMM constants (M, N, SCALE, MIN_LIQUIDITY) and the storage
+// views: userTokens, validatorTokens (PATH_USD when unset: mod.rs
+// get_validator_token's unwrap_or), collectedFees, pools, totalSupply and
+// liquidityBalances. A view returns its cell as the reference's getter
+// does: an address as its 20 low bytes, a U256 whole, a pool's two u128
+// halves as two words, each read one metered SLOAD.
+// Slice 2: setUserToken and setValidatorToken (mod.rs set_user_token,
+// set_validator_token): the token is a deployed TIP-20 (TIP20Factory::
+// is_tip20: its prefix and code, a metered host input), for a validator not
+// this block's beneficiary (CannotChangeWithinBlock), and a USD one
+// (validate_usd_currency: currency() == "USD", every chunk of the string
+// metered); then the write and its event. From T3 setUserToken first reads
+// the user's token and, when it is the same, neither writes nor logs
+// (changed, the ghost the event's when reads).
+ledger fee_manager_node;
+
+const M: u256 = 9970;
+const N: u256 = 9985;
+const SCALE: u256 = 10000;
+const MIN_LIQUIDITY: u256 = 1000;
+const PATH_USD: address = 0x20c0000000000000000000000000000000000000;
+
+state validator_tokens: map[address] address;
+state user_tokens: map[address] address;
+state collected_fees: map[address][address] u256;
+state pool_user: map[bytes32] u256;
+state pool_validator: map[bytes32] u256;
+state total_supply: map[bytes32] u256;
+state liquidity_balances: map[bytes32][address] u256;
+// set_user_token wrote its cell (the event's when)
+state changed: u256;
+// the call's return words (ghosts, not storage)
+state out: u256;
+state out_b: u256;
+state out_addr: address;
+
+// TIP20Factory::is_tip20(token), validate_usd_currency's currency check,
+// and the block's beneficiary (host inputs, read as the ops reach them)
+extern is_tip20: map[address] bool;
+extern is_usd: map[address] bool;
+extern is_coinbase: map[address] bool;
+// before T3: setUserToken writes without reading first
+extern pre_t3: bool;
+
+op m() {
+    out = M;
+}
+
+op n() {
+    out = N;
+}
+
+op scale() {
+    out = SCALE;
+}
+
+op min_liquidity() {
+    out = MIN_LIQUIDITY;
+}
+
+op user_token(user: address) {
+    out_addr = user_tokens[user];
+}
+
+// get_validator_token: the stored token, else PATH_USD
+op validator_token(validator: address) {
+    out_addr = validator_tokens[validator];
+    if out_addr == 0 {
+        out_addr = PATH_USD;
+    }
+}
+
+op collected_fee(validator: address, token: address) {
+    out = collected_fees[validator][token];
+}
+
+op pool(pool_id: bytes32) {
+    out = pool_user[pool_id];
+    out_b = pool_validator[pool_id];
+}
+
+op get_total_supply(pool_id: bytes32) {
+    out = total_supply[pool_id];
+}
+
+op liquidity_balance(pool_id: bytes32, user: address) {
+    out = liquidity_balances[pool_id][user];
+}
+
+op set_user_token(sender: address, token: address) {
+    require is_tip20[token] else InvalidToken;
+    require is_usd[token] else InvalidCurrency;
+    if pre_t3 {
+        user_tokens[sender] = token;
+        changed = 1;
+    } else {
+        if user_tokens[sender] == token {
+            changed = 0;
+        } else {
+            user_tokens[sender] = token;
+            changed = 1;
+        }
+    }
+}
+
+op set_validator_token(sender: address, token: address) {
+    require is_tip20[token] else InvalidToken;
+    require !is_coinbase[sender] else CannotChangeWithinBlock;
+    require is_usd[token] else InvalidCurrency;
+    validator_tokens[sender] = token;
+}
+
+node account hd_a_fm;
+node slot validator_tokens = 0 field 12 20 whole;
+node slot user_tokens = 1 field 12 20 whole;
+node slot collected_fees = 2;
+node slot pool_user = 3 field 16 16;
+node slot pool_validator = 3 field 0 16;
+node slot total_supply = 4;
+node slot liquidity_balances = 5;
+node ghost out;
+node ghost out_b;
+node ghost out_addr;
+node ghost changed;
+node input is_tip20 host fe_tip20_in metered;
+node input is_usd host fe_usd_in metered;
+node input is_coinbase host fe_coinbase_in;
+node fork_before pre_t3 = T3;
+node revert InvalidToken = 0xc1ab6dc1;
+node revert InvalidCurrency = 0xf5993428;
+node revert CannotChangeWithinBlock = 0x82946ea1;
+node event set_user_token = 0xabc7758d4ca817ce0d125eb731121a1304c36077b791253be835b95472368856 (sender, token) when changed 1;
+node event set_validator_token = 0x6eb51f8f7e857fb2caf4257da4219a86adeed7128412764e41334968165f5f0c (sender, token);
+node abi_group PA_FEE else np_fee_rest;
+node abi m = 0x693f917e returns out word;
+node abi n = 0xc9e525df returns out word;
+node abi scale = 0xeced5526 returns out word;
+node abi min_liquidity = 0x21b77d63 returns out word;
+node abi user_token = 0xed498fa8 returns out_addr;
+node abi validator_token = 0x6dc54a7a returns out_addr;
+node abi collected_fee = 0x4c97f766 returns out word;
+node abi pool = 0xb5217bb4 returns out out_b;
+node abi get_total_supply = 0xb524abcf returns out word;
+node abi liquidity_balance = 0x4fb5bf7f returns out word;
+node abi set_user_token = 0xe7897444 caller sender mut;
+node abi set_validator_token = 0xb60d2ddb caller sender mut;

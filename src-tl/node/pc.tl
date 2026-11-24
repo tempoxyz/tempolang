@@ -714,7 +714,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return tlg_account_keychain_abi(caller20, inp, n);
         }
         if hi == 0xfeec0000 {
-            return np_fee_manager(caller20, inp, n);
+            return tlg_fee_manager_node_abi(caller20, inp, n);
         }
         if hi == 0xdec00000 {
             return tlg_stablecoin_dex_node_abi(caller20, inp, n);

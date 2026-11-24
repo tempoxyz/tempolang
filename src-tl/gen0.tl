@@ -1277,6 +1277,7 @@ var g0_endata: u64;
 var g0_eeach: u64;
 var g0_ewp: u64;
 var g0_ewn: u64;
+var g0_ewg: u64;
 var g0_eend: u64;
 // the event being emitted (its loop variable's name, e<i>)
 var g0_eix: u64;
@@ -3872,7 +3873,7 @@ fn g0_entry(j: u64) -> u64 {
         g0_n(45);
     }
     g0_evbody(ev, o);
-    if g0_necnt(o) != 1 || g0_eeach != NIL || g0_ewp != NIL {
+    if g0_necnt(o) != 1 || g0_eeach != NIL || g0_ewp != NIL || g0_ewg != NIL {
         // an entry's log is one plain declaration's
         g0_nbad();
     }
@@ -4590,12 +4591,14 @@ fn g0_abi(g: u64) -> u64 {
 
 // The tail of op o's event declaration ev after its data list: "each XS"
 // (XS an array parameter: one log per element, XS in the topics and data
-// naming it) and "when P N" (only when parameter P is N), into g0_eeach,
-// g0_ewp and g0_ewn; g0_eend the token the data list ends at.
+// naming it) and "when P N" (only when parameter P, or ghost P the op set,
+// is N), into g0_eeach, g0_ewp (g0_ewg for a ghost) and g0_ewn; g0_eend the
+// token the data list ends at.
 fn g0_evtail(ev: u64, o: u64) -> u64 {
     g0_eeach = NIL;
     g0_ewp = NIL;
     g0_ewn = NIL;
+    g0_ewg = NIL;
     g0_eend = nd_end[ev];
     let p = g0_ntag(nd_t[ev] + 4, T_LPAREN);
     while p < nd_end[ev] && tk_tag[p] != T_RPAREN fuel 32 {
@@ -4615,14 +4618,22 @@ fn g0_evtail(ev: u64, o: u64) -> u64 {
             g0_eeach = q;
             p = p + 2;
         } else if g0_nis(p, 30) {
-            if g0_ewp != NIL {
+            if g0_ewp != NIL || g0_ewg != NIL {
                 g0_nbad();
             }
-            g0_ewp = g0_nparam(o, p + 1);
+            g0_ntag(p + 1, T_IDENT);
+            let ws = find_state(tk_s[p + 1], tk_e[p + 1]);
+            if ws != NIL && g0_sb[ws] == 2 {
+                // "when G N": a ghost cell the op set, such as whether a
+                // setter changed its cell
+                g0_ewg = ws;
+            } else {
+                g0_ewp = g0_nparam(o, p + 1);
+                if pa_role[op_p0[o] + g0_ewp] == 1 {
+                    g0_nbad();
+                }
+            }
             g0_ewn = g0_ntag(p + 2, T_NUMBER);
-            if pa_role[op_p0[o] + g0_ewp] == 1 {
-                g0_nbad();
-            }
             p = p + 3;
         } else {
             g0_nbad();
@@ -4672,7 +4683,7 @@ fn g0_evlog(o: u64) -> u64 {
     g0_n(103);
     let ev = g0_nfor(6, o);
     g0_evtail(ev, o);
-    if g0_necnt(o) == 1 && g0_eeach == NIL && g0_ewp == NIL {
+    if g0_necnt(o) == 1 && g0_eeach == NIL && g0_ewp == NIL && g0_ewg == NIL {
         g0_evbody(ev, o);
         g0_n(104);
         g0_acct();
@@ -4690,12 +4701,17 @@ fn g0_evlog(o: u64) -> u64 {
         if g0_nop(nd_t[j] + 1) == o {
             g0_eix = i;
             g0_evtail(j, o);
-            if g0_ewp != NIL {
+            if g0_ewp != NIL || g0_ewg != NIL {
                 g0_ef(8);
                 g0_tok(g0_ewn);
                 g0_ef(9);
-                g0_ef(10);
-                g0_aoff(g0_ewp);
+                if g0_ewg != NIL {
+                    g0_lvf(7);
+                    put_num(640 + 32 * g0_sv[g0_ewg]);
+                } else {
+                    g0_ef(10);
+                    g0_aoff(g0_ewp);
+                }
                 g0_ef(11);
             }
             if g0_eeach != NIL {
@@ -4724,7 +4740,7 @@ fn g0_evlog(o: u64) -> u64 {
                 put_num(i);
                 g0_ef(19);
             }
-            if g0_ewp != NIL {
+            if g0_ewp != NIL || g0_ewg != NIL {
                 g0_ef(20);
             }
             i = i + 1;
@@ -5393,14 +5409,14 @@ fn g0_rhook(k: u64) -> u64 {
 // set on every path to each require of ERR (before it, in its block or an
 // enclosing one, not inside a loop body), else error[revert_let].
 var g0_lmask: u64;
-var g0_lvx: [u8; 505] = "lr_copy(bufaddr($_rv), ~ {\n            if $_err != NP_OK {\n                return $_err;\n            }\n            let t = $_nw() + 384;\n            lr_copy(t, bufaddr($_rv));\n            np_rev(~// The argument of a revert declared (let NAME): that let's value at the\n// require that reverted.\nvar $_rv: [u8; 32];\n\n~gen0: line ~: error[revert_let]: ~ reverts with let `~`, which is not set on every path to this require: set it before the require, in its block or an enclosing one, outside a loop body\n~";
+var g0_lvx: [u8; 529] = "lr_copy(bufaddr($_rv), ~ {\n            if $_err != NP_OK {\n                return $_err;\n            }\n            let t = $_nw() + 384;\n            lr_copy(t, bufaddr($_rv));\n            np_rev(~// The argument of a revert declared (let NAME): that let's value at the\n// require that reverted.\nvar $_rv: [u8; 32];\n\n~gen0: line ~: error[revert_let]: ~ reverts with let `~`, which is not set on every path to this require: set it before the require, in its block or an enclosing one, outside a loop body\n~    if lr_cmp($_nw() + ~";
 var g0_lvk: [u64; 16];
 
 fn g0_lvf(k: u64) -> u64 {
     if g0_lvk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_lvx[i] != 0 && n < 16 fuel 505 {
+        while g0_lvx[i] != 0 && n < 16 fuel 529 {
             if g0_lvx[i] == '~' {
                 g0_lvk[n] = i + 1;
                 n = n + 1;
@@ -5413,7 +5429,7 @@ fn g0_lvf(k: u64) -> u64 {
     if k > 0 && k < 16 {
         p = g0_lvk[k];
     }
-    while g0_lvx[p] != '~' fuel 505 {
+    while g0_lvx[p] != '~' fuel 529 {
         if g0_lvx[p] == '$' {
             g0_pre();
         } else {

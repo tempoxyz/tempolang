@@ -409,6 +409,19 @@ replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
 nonce module diverges on 502 of its 4,000 ops).
 
+`src-tl/node/pc_lg_fee_manager_node.tl`, gen0's module of
+examples/precompiles/fee_manager_node.tl (prefix tlg_fee_manager_node),
+runs the fee manager's (0xfeec..) constants and storage views (userTokens
+and validatorTokens as the address's 20 low bytes, as the reference's
+Address read, validatorTokens pathUSD when unset; collectedFees, pools,
+totalSupply, liquidityBalances) and setUserToken and setValidatorToken
+over three host inputs in pc_fee.tl (fe_tip20_in: TIP20Factory::is_tip20,
+metered; fe_usd_in: the currency string, metered; fe_coinbase_in: the
+block's beneficiary), from T3 setUserToken's unchanged token neither written
+nor logged; its abi_group's else is pc_fee.tl np_fee_rest (getPoolId,
+getPool, mint, burn, rebalanceSwap, distributeFees).
+tests/node/pcvec/fee_views and fee_set pin them at T0 .. T15 against
+tl-evm-ref, dirty stored words, short and dirty calldata included.
 The node links nine (account_keychain, nonce, address_registry,
 storage_credits, tip20_core, tip403_registry, current_committee,
 zone_factory, zone_verifier). `src-tl/node/pc_lg_tip403_registry.tl`,
@@ -587,7 +600,9 @@ in declaration order, as the reference's emits after its writes: `each XS`
 emits one log per element of the array parameter XS, XS in its topics and
 data naming the element, and `when P N` only when parameter P is N, such as
 createPolicyWithAccounts' PolicyCreated, PolicyAdminUpdated and one
-WhitelistUpdated or BlacklistUpdated per account by its type; the first
+WhitelistUpdated or BlacklistUpdated per account by its type, or ghost P
+the op set is N, such as the fee manager's UserTokenSet, logged only when
+setUserToken wrote (tests/gen0/ev_ghost.tl); the first
 failing emit's error is returned; an entry's log stays one plain
 declaration; tests/gen0/ev.tl), `abi_group G` with `abi OP = SEL
 returns CELL` (fn P_abi: selector dispatch, pc_abi.tl's group check,
@@ -1508,7 +1523,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 43.7% of src-tl function lines.
+Ratchet: checked >= 45.6% of src-tl function lines.
 
 Raised to 43.7% when node/rpc_cache.tl dropped @legacy (with
 rpc_receipt_json and rpc_tx_to checked; 140,353 of 321,156 function
@@ -2563,6 +2578,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_address_registry.tl` | `tlg_address_registry_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_current_committee.tl` | `tlg_current_committee_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_dex_price_kernel.tl` | `tlg_dex_price_kernel_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_fee_manager_node.tl` | `tlg_fee_manager_node_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_receive_policy_guard.tl` | `tlg_receive_policy_guard_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_stablecoin_dex_node.tl` | `tlg_stablecoin_dex_node_ws` | the words of this program, allocated here on first use |

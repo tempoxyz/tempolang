@@ -8,7 +8,9 @@
 //
 // pending_fee_swap_reservation 6 (transient u128, T1C+).
 //
-// Modelled: the views, setUserToken, setValidatorToken, mint, burn,
+// Modelled (the constants and storage views are gen0's,
+// pc_lg_fee_manager_node.tl, as are setUserToken and setValidatorToken over
+// the hosts below): getPoolId, getPool, mint, burn,
 // rebalanceSwap, distributeFees. rebalanceSwap (after the validator-token
 // pull) and distributeFees turn TIP-1060 credit minting off for the rest of
 // the call (pc.tl np_nomint).
@@ -26,8 +28,6 @@ const FE_E_INSUFF_RES = 0x945e9268;
 var fe_inited: u64;
 var fe_b: u64;           // 1024 scratch bytes
 var fe_t_mint: u64;
-var fe_t_user: u64;
-var fe_t_val: u64;
 var fe_t_dist: u64;
 var fe_t_burn: u64;
 var fe_t_rebal: u64;
@@ -39,8 +39,6 @@ var fe_t_rebal: u64;
     fe_inited = 1;
     fe_b = nd_alloc(1024);
     fe_t_mint = np_c32(0xf114ca9eb82947af, 0x39f957fa726280fd, 0x3d5d81c3d7635a4a, 0xeb5c302962856eba);
-    fe_t_user = np_c32(0xabc7758d4ca817ce, 0x0d125eb731121a13, 0x04c36077b791253b, 0xe835b95472368856);
-    fe_t_val = np_c32(0x6eb51f8f7e857fb2, 0xcaf4257da4219a86, 0xadeed7128412764e, 0x41334968165f5f0c);
     fe_t_dist = np_c32(0xfe29ed2b7edbf126, 0xf3c1660fa23703a1, 0xc600aff44409f07b, 0x3c848bbb03631f95);
     fe_t_burn = np_c32(0xa1306df62797fd30, 0x333308e15e2db0ae, 0xd324580be7f22c12, 0x4614a44310ec7fcc);
     fe_t_rebal = np_c32(0x1e9bc167ac8bc86f, 0x20f6d5c4c24338e5, 0x54a9ae0f92faa67d, 0x1e2f59fe4a89c97f);
@@ -98,79 +96,37 @@ fn fe_auth1(pid: u64, user20: u64, role: u64) -> u64 {
     return NP_OK;
 }
 
-fn fe_set_user(caller20: u64, tok: u64) -> u64 {
-    let r = fe_is_tip20(tok);
-    if r != NP_OK {
-        return r;
-    }
-    if np_flag == 0 {
-        return np_rev(FE_E_INVALID_TOKEN);
-    }
-    r = fe_usd(tok);
-    if r != NP_OK {
-        return r;
-    }
-    let k = fe_bw(2);
-    hd_map(k, caller20, 20, 1);
-    let v = fe_bw(3);
-    if gas_tempo >= Fork.T3 {
-        r = np_sload(hd_a_fm, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        if hd_iszero(v, 12) && hd_eq(v + 12, tok, 20) {
-            np_out_len = 0;
-            return NP_OK;
-        }
-    }
-    hd_zero(v, 12);
-    hd_copy(v + 12, tok, 20);
-    r = np_sstore(hd_a_fm, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    let tp = fe_b + 768;
-    hd_copy(tp, fe_t_user, 32);
-    hd_zero(tp + 32, 12);
-    hd_copy(tp + 44, caller20, 20);
-    hd_zero(tp + 64, 12);
-    hd_copy(tp + 76, tok, 20);
-    np_out_len = 0;
-    return np_emit(hd_a_fm, 3, tp, fe_b, 0);
+// setUserToken and setValidatorToken are gen0's (pc_lg_fee_manager_node.tl);
+// their host inputs, each at the token's (or the caller's) key word k0:
+// TIP20Factory::is_tip20 (prefix and code, metered) into np_flag,
+fn fe_tip20_in(k0: u64) -> u64 {
+    fe_init();
+    let p = fe_bw(19);
+    w_to_be(p, 0, k0);
+    return fe_is_tip20(p + 12);
 }
 
-fn fe_set_validator(caller20: u64, tok: u64) -> u64 {
-    let r = fe_is_tip20(tok);
-    if r != NP_OK {
-        return r;
+// validate_usd_currency's currency() == "USD" (every chunk of the string
+// metered) into np_flag, for a token is_tip20 has passed (so its prefix
+// check, TIP20Token::from_address, holds),
+fn fe_usd_in(k0: u64) -> u64 {
+    fe_init();
+    let p = fe_bw(19);
+    w_to_be(p, 0, k0);
+    let t = p + 12;
+    np_flag = 0;
+    if np_is_tip20(t) == 0 {
+        return NP_OK;
     }
-    if np_flag == 0 {
-        return np_rev(FE_E_INVALID_TOKEN);
-    }
-    if hd_eq(caller20, np_env + BE_COINBASE, 20) {
-        return np_rev(FE_E_SAME_BLOCK);
-    }
-    r = fe_usd(tok);
-    if r != NP_OK {
-        return r;
-    }
-    let k = fe_bw(2);
-    hd_map(k, caller20, 20, 0);
-    let v = fe_bw(3);
-    hd_zero(v, 12);
-    hd_copy(v + 12, tok, 20);
-    r = np_sstore(hd_a_fm, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    let tp = fe_b + 768;
-    hd_copy(tp, fe_t_val, 32);
-    hd_zero(tp + 32, 12);
-    hd_copy(tp + 44, caller20, 20);
-    hd_zero(tp + 64, 12);
-    hd_copy(tp + 76, tok, 20);
-    np_out_len = 0;
-    return np_emit(hd_a_fm, 3, tp, fe_b, 0);
+    return np_t20_is_usd(t);
+}
+
+// and whether the caller is this block's beneficiary (unmetered).
+fn fe_coinbase_in(k0: u64) -> u64 {
+    fe_init();
+    let p = fe_bw(19);
+    w_to_be(p, 0, k0);
+    return hd_eq(p + 12, np_env + BE_COINBASE, 20);
 }
 
 fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
@@ -394,47 +350,12 @@ fn fe_distribute(val20: u64, tok: u64) -> u64 {
     return np_emit(hd_a_fm, 3, tp, d, 32);
 }
 
-fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
+// The fee manager's selectors the generated module (pc_lg_fee_manager_node.tl,
+// examples/precompiles/fee_manager_node.tl) does not run: it has charged
+// the input, checked the selector's ABI and found sel none of its own.
+fn np_fee_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     fe_init();
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        return np_nosel();
-    }
-    let sel = np_be(inp, 4);
-    if np_abi_ok(PA_FEE, inp, n) == 0 {
-        return np_rev_empty();
-    }
-    let v = fe_bw(20);
-    let k = fe_bw(21);
-    if sel == 0xed498fa8 || sel == 0x6dc54a7a || sel == 0xe7897444 || sel == 0xb60d2ddb {
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        let a = np_arg_addr(inp, 0);
-        if sel == 0xe7897444 || sel == 0xb60d2ddb {
-            let ms = np_mut();
-            if ms != NP_OK {
-                return ms;
-            }
-        }
-        if sel == 0xe7897444 { return fe_set_user(caller20, a); }
-        if sel == 0xb60d2ddb { return fe_set_validator(caller20, a); }
-        let slot = 1;
-        if sel == 0x6dc54a7a { slot = 0; }
-        hd_map(k, a, 20, slot);
-        r = np_sload(hd_a_fm, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        if sel == 0x6dc54a7a && hd_iszero(v, 32) {
-            return np_ret_addr(hd_a_path);
-        }
-        return np_ret32(v);
-    }
-    if sel == 0x4c97f766 || sel == 0xa6c07924 || sel == 0x2ef61c21 || sel == 0x531aa03e {
+    if sel == 0xa6c07924 || sel == 0x2ef61c21 || sel == 0x531aa03e {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
@@ -447,23 +368,15 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
             }
             return fe_distribute(a0, a1);
         }
-        if sel == 0x4c97f766 {
-            let b = fe_bw(22);
-            hd_map(b, a0, 20, 2);
-            hd_map2(k, a1, 20, b);
-            r = np_sload(hd_a_fm, k, v);
-            if r != NP_OK {
-                return r;
-            }
-            return np_ret32(v);
-        }
         let pid = fe_bw(23);
         fe_pool_id(a0, a1, pid);
         if sel == 0x2ef61c21 {
             return np_ret32(pid);
         }
+        let k = fe_bw(21);
+        let v = fe_bw(20);
         hd_map(k, pid, 32, 3);
-        r = np_sload(hd_a_fm, k, v);
+        let r = np_sload(hd_a_fm, k, v);
         if r != NP_OK {
             return r;
         }
@@ -474,44 +387,6 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 64;
         return NP_OK;
     }
-    if sel == 0xb5217bb4 || sel == 0xb524abcf {
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        let slot2 = 3;
-        if sel == 0xb524abcf { slot2 = 4; }
-        hd_map(k, np_arg(inp, 0), 32, slot2);
-        r = np_sload(hd_a_fm, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        if sel == 0xb524abcf {
-            return np_ret32(v);
-        }
-        let npo2 = np_o();
-        hd_zero(npo2, 64);
-        hd_copy(npo2 + 16, v + 16, 16);
-        hd_copy(npo2 + 48, v, 16);
-        np_out_len = 64;
-        return NP_OK;
-    }
-    if sel == 0x4fb5bf7f {
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        let b2 = fe_bw(22);
-        hd_map(b2, np_arg(inp, 0), 32, 5);
-        hd_map2(k, np_arg_addr(inp, 1), 20, b2);
-        r = np_sload(hd_a_fm, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret32(v);
-    }
-    if sel == 0x693f917e { return np_ret64(9970); }
-    if sel == 0xc9e525df { return np_ret64(9985); }
-    if sel == 0xeced5526 { return np_ret64(10000); }
-    if sel == 0x21b77d63 { return np_ret64(1000); }
     if sel == 0xf1aa8cb8 {
         // mint(userToken, validatorToken, amountValidatorToken, to)
         if np_need(n, 4) == 0 {

@@ -11,7 +11,8 @@
 # cell (drive_bytes_arg.tl), input_word.tl's word-wide plain inputs
 # (drive_input_word.tl), view_field.tl's field cell views
 # (drive_view_field.tl), revert_let.tl's computed revert arguments
-# (drive_revert_let.tl); gen0 rejects each bad_*.tl.
+# (drive_revert_let.tl), ev_ghost.tl's when on a ghost (drive_ev_ghost.tl);
+# gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
 # built pre-change gen0 executable; compare all original fixtures byte-for-byte.
 set -eu
@@ -28,7 +29,7 @@ chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
-  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ] && [ "$1" != view_field ] && [ "$1" != revert_let ]; then
+  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ] && [ "$1" != view_field ] && [ "$1" != revert_let ] && [ "$1" != ev_ghost ]; then
     if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! cmp -s "$T/$1.old.tl" "$T/$1.mod.tl"; then
       echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
     fi
@@ -56,6 +57,7 @@ run view_field tlv drive_view_field "scalar views of field cells: one metered sl
 run checked tlk drive_checked "checked narrow reads: Panic(0x11) above the width, metered and unmetered; packed unchecked"
 run bool_word tlo drive_bool_word "a bool cell is its stored word's != 0: a whole word or packed byte of 2 reads true"
 run input_word tlw drive_input_word "plain inputs as wide as their externs: an address and a bytes32 read whole"
+run ev_ghost tlg drive_ev_ghost "an event whose when names a ghost: a log only when the op set it"
 run revert_let tlj drive_revert_let "a revert's computed argument: the let at its require, as the error's word"
 # list.tl: list cells, a scalar view, system N and a raw entry (gen0 accepts
 # it; the node runs the generated current_committee module, whose behavior
