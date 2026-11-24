@@ -2086,6 +2086,16 @@ fn v2r_end() -> u64 {
 // TL_V2_AHEAD=0, and without workers (v2r_ah_config forces it in-line for
 // the tests). A process other than the one that mapped the ahead regions
 // (a forked speculative build) neither plans nor reuses.
+//
+// With workers, a plan names only the staged leaves and the view it was at
+// (v2r_vh, job @80): the workers are readers of the node's view
+// (store/v2_root_rd.tl: a reader slot reserved before each fork, held by
+// the worker, released at its reap), move to the node's newest view at
+// each ahead round, and take each job's base themselves (v2r_base: the
+// layers' leaves of its range, then its pages unless a layer wiped the
+// owner; v2r_merge3 merges the three). A builder that cannot hold the
+// job's view marks it bad (never reused); the epoch check at the root
+// stays as it was.
 
 const V2R_NCAP = 262144;          // notes
 const V2R_NE = 192;               // note: key @0 | changed @8 | hk 32 @16 | hs 32 @48 | val 32 @80 | raw 32 @112 | addr 20 @144 | map slot @168 | next in group (note + 1) @176 | group + 1 @184
