@@ -3249,7 +3249,7 @@ var v2r_pllast: u64;              // in the planner: the view its entries are at
 var v2r_rgdrop: u64;              // notes the full ring dropped
 var v2r_plforks: u64;
 
-@trusted("raw syscall: sendto(fd, the 32 bytes of v2r_msg, MSG_NOSIGNAL | MSG_DONTWAIT) on a SOCK_SEQPACKET socket, retried on EINTR; the bytes sent, or the error (-11 when the socket is full)") fn v2r_wmsg_nb(fd: u64) -> u64 {
+@trusted("raw syscall: sendto(fd, the 32 bytes of v2r_msg, MSG_NOSIGNAL and MSG_DONTWAIT) on a SOCK_SEQPACKET socket, retried on EINTR; the bytes sent, or the error (-11 when the socket is full)") fn v2r_wmsg_nb(fd: u64) -> u64 {
     let it = 0;
     while it < 1024 fuel 1024 {
         let r = syscall6(44, fd, bufaddr(v2r_msg), 32, 16448, 0, 0);
