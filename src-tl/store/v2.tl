@@ -270,6 +270,7 @@ var v2_rehash: u64;
     v2_tmp[0] = 0;
     v2_pc = mpt_block(V2_PCB, 1);
     v2_pct = mpt_block(V2_PCT, 1);
+    v2o_mem = mpt_block(V2O_B, 1);
     v2_ready = 1;
     return 0;
 }
@@ -1699,7 +1700,7 @@ const V2O_SB = 1048576;             // V2O_CAP * V2O_E: one owner's cells
 const V2O_DB = 524288;              // the page decode buffer
 const V2O_B = 8912896;              // V2O_N * V2O_SB + V2O_DB
 const V2O_HOT = 32;
-var v2o_mem: u64;                   // V2O_B, mapped at the first use
+var v2o_mem: u64;                   // V2O_B (pages touched as sets are built)
 var v2o_on: u64;
 var v2o_own: [u8; 256];             // owner i's hashed address at 32 i
 var v2o_st: [u64; 8];               // 0 free, 1 counting misses, 2 built, 3 too big
@@ -1760,9 +1761,6 @@ var v2o_builds: u64;
 @span(hk, 32) fn v2o_build(o: u64, hk: u64) -> u64 {
     if o >= V2O_N {
         return 0;
-    }
-    if v2o_mem == 0 {
-        v2o_mem = mpt_block(V2O_B, 1);
     }
     if v2o_mem == 0 {
         return 0;
