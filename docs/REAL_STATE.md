@@ -1467,3 +1467,51 @@ three rounds rotated: Rust, A, B / A, B, Rust / B, Rust, A):
 - Load averages (1 min) at the start: 226e03ba rounds Rust 6.7, 7.9, 8.8;
   A 5.4, 8.2, 3.4; B 2.8, 10.7, 4.7. 3c591329 rounds Rust 3.5, 6.3, 8.1;
   A 10.2, 8.8, 8.0; B 11.8, 8.9, 12.2.
+
+## M3 roots: the block p99 was the in-process merge (2026-11-24)
+
+The 3.1-3.6 s block p99 in every disk2 arm of "M3 roots: more root workers"
+and "M3 roots: root-ahead" was M2's merge on the block path (c91ed8ac).
+In the R=8 root-ahead run of round 3 at 42fb1cea, the block interval was
+2,332 ms on average at height 4 mod 32 and 238-692 ms at every other
+residue. The six slowest blocks, 2.6-3.3 s, were all at 4 mod 32 (one at
+3 mod 32). On those blocks root_us (3-25 ms), merge_us and seal_us were
+normal: the time went in the finalize that merged 32 layers in-process.
+M2's b1dd9c68 forks the merge into a child and adopts its superblock at a
+later block; current main carries it.
+
+The same method on main 3c591329 (forked merger, R=8 by default,
+root-ahead on by default; also 49105d0e one root per block, 28a74c6a
+layer lookups, dcaaef31 a WAL per datadir, 7cfdd032 a 400 ms cadence):
+dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen
+`tip20` at 50,000 tx/s offered, 90 s cold then 90 s warm, N=3 rounds of
+three rotated arms under `flock ~/rsb/heavy.lock`. Bundle
+`~/rsb/m3/tl-disk2-main` (0.1.0-tempolang+3c591329ebb3). Load averages
+(1 min) at the start: Rust 16.23, 11.10, 4.01; disk2 5.99, 2.73, 9.19;
+disk2 with `TL_V2_AHEAD=0` 3.85, 11.50, 6.11.
+
+```
+~/rsb/m3/loads4.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s4-r<n>-<arm> <impl> TL_FRONT_DISK2=~/rsb/m3/tl-disk2-main [TL_V2_AHEAD=0]
+python3 ~/rsb/m3/gaps.py <node log>   # block-interval percentiles and the mean interval by height mod 32
+```
+
+Medians [min-max] of the three runs:
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx |
+|---|---|---|---|---|---|
+| Rust tempo | 34,567 [33,847-35,080] | 32,889 [31,035-34,876] | 311 / 1,011 | 315 / 962 | 613 / 250 |
+| disk2, defaults | 1,938 [1,874-1,981] | 1,991 [1,907-1,997] | 346 / 830 [802-848] | 351 / 878 [839-1,002] | 8,761 / 2,191 |
+| disk2, root-ahead off | 1,851 [1,825-1,886] | 1,852 [1,822-1,919] | 336 / 904 [829-916] | 349 / 868 [822-921] | 8,763 / 469 |
+
+- The p99 fell from 3.1-3.6 s to 0.80-1.0 s, at or under Rust's 0.85-1.19 s.
+  None of the six disk2 runs has a 32-block pattern: the slowest block
+  interval per run is 836-1,164 ms.
+- disk2 does 5.6% of Rust's cold rate and 6.1% of its warm. That is below
+  the 2,303 of 42fb1cea's R=8 arm, on a bundle that differs in the six
+  commits above (v2-core reported a regression from 49105d0e); this
+  section does not attribute it.
+- Root-ahead still leads at main, by 4.7% cold and 7.5% warm on the
+  medians, but the ranges overlap in both phases (at 42fb1cea it led by
+  41% with ranges apart). It stays on.
+- One off-arm run read 74 KB per cold transaction against 8.0-8.8 KB in
+  the others; the median above excludes nothing.
