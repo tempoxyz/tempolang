@@ -925,6 +925,16 @@ Median of the runs' median ms per block [min-max of the three]:
   aa43f8df and 11.1 ms at 59c24b41 (batched per level with
   keccak256_many), planning the jobs 6.4 ms (page refs from the RAM
   index, staged leaves copied), and v2.tl's account pre-pass about 1 ms.
+- Warm (the same bench, arms and blocks, page cache kept: one untimed pass
+  at R=8 over the same blocks first; `~/rsb/m3/rb3w.sh w1b v2rb.s1
+  v2rb.s2b`, N=3 rotated, load averages 3.0 to 12.9), median ms per block
+  [min-max]: serial 222 [222-223] / 1,287 [1,285-1,291]; aa43f8df R=1 142
+  [142-159] / 807 [807-808], R=2 94 [93-94] / 494 [492-495], R=4 67
+  [66-67] / 338 [336-339], R=8 53 [53-54] / 261 [260-262]; 59c24b41 R=1
+  121 [121-133] / 727 [720-739], R=2 73 [73-75] / 411 [408-414], R=4 47
+  [47-48] / 255 [254-260], R=8 33 [33-41] / 179 [178-220] (4,000 / 24,000
+  slots). Warm, 59c24b41 at R=8 is 6.7x the serial path for 4,000 slots
+  and 7.2x for 24,000; every arm printed the same 12 roots per size.
 - Cold reads dominate these runs. In the node, a block's dirty buckets are
   mostly on pages its execution just read, so the root sees warm pages; a
   warm series follows. Next steps, from these counters: batched page reads
@@ -1110,3 +1120,43 @@ first table's): neither was rerun here.
 - A bloat1gf smoke on the same bundle: import 12.0 s (v1 74.5 s), the same
   root as v1 (0xe50a6d...66e1), 1.02 GB datadir (44.6 B/slot), startup
   0.41 s.
+
+## M3 roots: disk2 load with root workers (2026-11-23)
+
+The disk2 node (`STATE_FILES=disk2`) with store/v2_root.tl's root workers
+at `TL_V2_ROOTW=1` and `4`, against Rust tempo, on the REAL_STATE.md
+method: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+txgen `tip20` at 50,000 tx/s offered, 90 s cold then 90 s warm, N=3 rounds
+with the three arms rotated, each run under `flock ~/rsb/heavy.lock`.
+Bundle `~/rsb/m3/tl-disk2` (0.1.0-tempolang+59c24b4133bb: main 59c24b41,
+before M2's WAL and delta layers, so every block commits synchronously).
+Load averages (1 min) at the start of the runs: round 1 Rust 2.35, R=1
+8.91, R=4 8.72; round 2 R=1 6.08, R=4 7.25, Rust 9.98; round 3 R=4 8.95,
+Rust 8.38, R=1 5.34 (other agents' work on the host).
+
+```
+~/rsb/m3/loads.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh <tag> <impl> [TL_V2_ROOTW=n]
+# load.sh: GROUP=m3-<tag> DURATION=90 TPS=50000 sh scripts/storage/run.sh bloat10gf load <impl>
+```
+
+Medians [min-max] of the three runs:
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx |
+|---|---|---|---|---|---|
+| Rust tempo | 33,321 [33,258-33,955] | 33,842 [32,342-33,899] | 315 / 993 | 319 / 954 | 648 / 253 |
+| disk2, R=1 | 743 [717-752] | 750 [696-770] | 525 / 1,486 | 550 / 1,545 | 24,722 / 1,965 |
+| disk2, R=4 | 1,454 [1,451-1,509] | 1,522 [1,505-1,544] | 540 / 1,081 | 550 / 1,246 | 15,187 / 1,052 |
+
+- Four root workers double the node: 1.96x cold and 2.03x warm, with
+  ranges that do not overlap. That is why `V2R_DEF` is 4 (7d9b0d34, from
+  rounds 1-2; round 3 agrees). The disk2 node at M1 (d4dfb20a, serial
+  roots) did 424 cold in the "Datadir v2, M1" section.
+- Still 4.4% of Rust's cold rate. The block p50 sits at the 550 ms
+  cadence (`VG_BLOCK_MS`) in every disk2 arm: blocks are paced, and each
+  carries ~800 transfers. The root is not yet off the serial chain (no
+  root-ahead), a block built before its parent finalized roots twice
+  (DISK_NODE.md 4.1), 59c24b41 commits synchronously, and cold reads cost
+  15-25 KB per transaction against Rust's 0.65 KB.
+- Ranges per run: R=4 cold p99 837-1,207 ms, warm read 400-3,451 B/tx;
+  R=1 warm read 514-11,421 B/tx (one round's warm phase read far more).
+
