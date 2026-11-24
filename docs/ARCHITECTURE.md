@@ -2428,6 +2428,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/devp2p.tl` | `dp_inb` | dp_in is 0 or the DP_IN-byte block dp_bufs made (its only assignment); halts on 0 |
 | `src-tl/net/devp2p.tl` | `dp_outb` | dp_out is 0 or the DP_OUT-byte block dp_bufs made (its only assignment); halts on 0 |
 | `src-tl/net/devp2p.tl` | `dp_tmpb` | dp_tmp is 0 or the DP_TMP-byte block dp_bufs made (its only assignment); halts on 0 |
+| `src-tl/net/devp2p.tl` | `dw_in_msg` | dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise |
 | `src-tl/net/dpeers.tl` | `dw_sys_recv` | recvfrom(2) of at most n bytes into buf, MSG_DONTWAIT |
 | `src-tl/net/dpeers.tl` | `dw_sys_send` | sendto(2) of n bytes from buf, MSG_DONTWAIT   MSG_NOSIGNAL |
 | `src-tl/net/dpeers.tl` | `dw_sys_opt` | setsockopt(2) of the 4-byte int at dw_one |
@@ -2446,7 +2447,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/dpeers.tl` | `dw_live` | the program's hook node_dw_live: slot i turned live |
 | `src-tl/net/dpeers.tl` | `dw_block` | the program's hook node_dw_block: a held block's length by hash or number (dw_gp its bytes, dw_gn their count) |
 | `src-tl/net/dpeers.tl` | `dw_cpw` | halts unless word i (bytes 8i..8i+8) lies inside the n-byte spans dst and src |
-| `src-tl/net/dpeers.tl` | `dw_in_msg` | dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise |
 | `src-tl/net/dpeers.tl` | `dw_gp_at` | dw_gp maps dw_gn bytes (dw_get / dw_block recorded the hook's length); gn == dw_gn and a..a+n inside it are checked here; halts otherwise |
 | `src-tl/net/dpeers.tl` | `dw_bld_at` | dw_bld maps DW_BLDN bytes (its declaration); off + n <= DW_BLDN is checked here; halts otherwise |
 | `src-tl/net/dpeers.tl` | `dw_conn` | dw_c[i] is 0 or the RX_SIZE-byte rt_alloc block dw_slot made (its only assignment); halts on 0 or i >= DW_MAX |
