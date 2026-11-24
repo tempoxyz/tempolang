@@ -731,7 +731,6 @@ fn px_fd_flush() -> u64 {
     }
     let fx = px_fidx;
     px_fidx = 0;
-    let ow = 32;
     if fast == 1 && fx != 0 && px_canary == 0 {
         // the worker's index (exec_par_index, in px_fxb): only the
         // delta-window slot reads are checked, then straight to the writes
@@ -747,8 +746,7 @@ fn px_fd_flush() -> u64 {
             }
             j = j + 1;
         }
-        ow = px_fxw(1);
-        off = ow;
+        off = px_fxw(1);
     }
     let it4 = 0;
     while it4 < PX_SCAN fuel PX_SCAN {
@@ -757,8 +755,8 @@ fn px_fd_flush() -> u64 {
             exit(70);
         }
         let k = load64(rec + off);
-        if k == PX_END {
-            break;
+        if k == PX_END || k >= PX_W_DESTROY {
+            break;               // the writes: a record's reads all come first (exec/tempo.tl px_rhead)
         }
         if n - off < 40 {
             exit(70);
@@ -879,7 +877,6 @@ fn px_fd_flush() -> u64 {
         px_pn_keep(rec, n);
         note = 0;
     }
-    off = ow;
     px_ocur = px_ow;             // the node writes below are this record's worker's
     let it5 = 0;
     while it5 < PX_SCAN fuel PX_SCAN {

@@ -1330,15 +1330,15 @@ const PX_SCAN = 1048576;     // entries a record scan visits at most
 
 // The length of a record entry of kind k; c is its code length (PX_W_CODE).
 fn px_klen(k: u64, c: u64) -> u64 {
+    if k == PX_R_SLOT { return 160; }     // the most common kinds first
+    if k == PX_W_SLOT { return 104; }
     if k == PX_R_ACCT { return 136; }
-    if k == PX_R_SLOT { return 160; }
+    if k == PX_W_ACCT { return 112; }
     if k == PX_R_EXISTS || k == PX_R_HASST { return 40; }
     if k == PX_R_CC { return 72; }
     if k == PX_W_DESTROY { return 32; }
     if k == PX_W_CODE { return tp_add(40, tp_add(c, 7) & 18446744073709551608); }
-    if k == PX_W_ACCT { return 112; }
     if k == PX_W_CC { return 64; }
-    if k == PX_W_SLOT { return 104; }
     return 8;
 }
 
