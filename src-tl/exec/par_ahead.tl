@@ -175,6 +175,7 @@ var pax_wauto: u64;          // 1: pax_place gave the committer and each worker 
 var pax_ps: u64;             // TL_PX_PERSIST (default 0): the committer forks worker 0 alone, the rest fork in a tree (pax_tree); 2 the canary (no death signal in the tree)
 var pax_pp: u64;             // TL_PX_PERSIST: shared pid slots, worker w's in word w (0 not yet forked, PAX_NONE its fork failed)
 var pax_cpid: u64;           // TL_PX_PERSIST: the committer's pid (every worker dies with it)
+var pax_hpid: u64;           // committer: the roots helper's pid, 0 none (pax_helper)
 var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
 var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
@@ -900,6 +901,16 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         }
         pax_live = w;
         imp_px_nk = w;
+        if pax_dp == 1 && w == pax_w && pax_hpid == 0 {
+            pax_cpid = nd_getpid();
+            let hp = nd_fork();
+            if hp == 0 {
+                pax_helper(ng);
+            }
+            if slt(hp, 0) == 0 {
+                pax_hpid = hp;
+            }
+        }
         if pax_nc != 0 {
             pax_fresh();
         }
@@ -963,6 +974,10 @@ fn pax_stop() -> u64 {
             imp_px_pid[w] = 0;
         }
         w = w + 1;
+    }
+    if pax_hpid != 0 {
+        nd_reap(pax_hpid, bufaddr(imp_px_st));
+        pax_hpid = 0;
     }
     pax_live = 0;
     imp_px_nk = 0;
@@ -1435,7 +1450,7 @@ fn pax_follow(g: u64) -> u64 {
             i = 0;
         } else if fin == 1 {
             break;
-        } else if i < 64 || pax_tri() == 0 {
+        } else if i < 64 || pax_tri(pax_w) == 0 {
             pax_quit();
             cr_nap(i, 0);
             pax_nap(i);
@@ -1447,13 +1462,14 @@ fn pax_follow(g: u64) -> u64 {
     return 0;
 }
 
-// Idle in the log of its window (pax_follow): the transactions root of
-// the next block of the window this worker checks (blocks pax_wid, + nw,
-// ...) two or more ahead of the committer's, off the committer; a match
-// leaves the window in the block's word (import.tl imp_pa_txok). 1 when it
-// checked one.
-var pax_trn: u64;            // the next block, from pax_wid (pax_child)
-fn pax_tri() -> u64 {
+// The transactions root of the next block of the window this process
+// checks (pax_trn, then every nw-th: a worker idle in the log of its
+// window, pax_follow, takes blocks pax_wid, + pax_w, ...; the roots
+// helper, pax_helper, every block) ahead of the committer's, off the
+// committer; a match leaves the window in the block's word (import.tl
+// imp_pa_txok). 1 when it checked one.
+var pax_trn: u64;            // the next block (pax_child, pax_helper)
+fn pax_tri(nw: u64) -> u64 {
     let cp = pax_tld(PAX_POSB);
     let cb = 0;
     if (cp >> 32) > pax_gen {
@@ -1463,16 +1479,15 @@ fn pax_tri() -> u64 {
         cb = cp & 4294967295;
     }
     let i = pax_trn;
-    let nw = pax_w;
     let cn = pax_ccnt;
     if cn > IMP_PA_TRB {
         cn = IMP_PA_TRB;
     }
-    let lo = cb + 2;
-    if i < lo && nw > 0 {
+    let lo = cb + 1;
+    if i < lo && nw > 0 && nw <= PAX_MAXW {
         i = i + (lo - i + nw - 1) / nw * nw;     // still this worker's: i % nw
     }
-    if i >= cn || nw == 0 {
+    if i >= cn || nw == 0 || nw > PAX_MAXW {
         pax_trn = i;
         return 0;
     }
@@ -1481,6 +1496,40 @@ fn pax_tri() -> u64 {
         pax_tst(IMP_PA_TROOT + 8 * ((pax_gen % 2) * IMP_PA_TRB + i), pax_gen);
     }
     return 1;
+}
+
+// The roots helper (pax_start forks it beside the workers when a roots
+// verifier was placed, onto that verifier's CPUs, idle most of a replay):
+// from each window the committer publishes, the transactions roots of its
+// blocks ahead of the committer's (pax_tri), until pax_stop. A window's
+// staging buffer is overwritten only for window g + 2, when the committer
+// is past every block of g, so a root it gives late is never read.
+fn pax_helper(g0: u64) -> u64 {
+    imp_pdeath(pax_cpid);
+    pax_affine(bufaddr(pax_dm));
+    let g = g0;
+    let i = 0;
+    while 1 == 1 fuel 18446744073709551615 {
+        pax_quit();
+        let cur = pax_tld(PAX_GEN);
+        if cur >= g && cur != PAX_NONE {
+            let p = cur % 2;
+            pax_gen = cur;
+            pax_base = pax_stg + p * PAX_SSZ;
+            pax_off = pax_base + PAX_STAGE;
+            pax_ccnt = pax_tld(PAX_CNT + 8 * p);
+            pax_trn = 0;
+            while pax_tri(1) == 1 && pax_tld(PAX_GEN) == cur fuel 18446744073709551615 {
+                pax_quit();
+            }
+            g = cur + 1;
+            i = 0;
+        } else {
+            pax_nap(i);
+            i = pax_napn(i);
+        }
+    }
+    return 0;
 }
 
 // Log entries [off, n) of log lb written to this worker's state: n.

@@ -6403,7 +6403,14 @@ imp_body takes a word holding its window's generation as the root checked
 and computes the root itself otherwise. Each root was 14% of the
 committer at 16 cores; workers are idle only once their window's records
 are in, so about 30% of the blocks get theirs from a worker (61 of 200 on
-synth 200x16000).
+synth 200x16000). When a roots verifier is placed (16 or more CPUs),
+pax_start also forks a roots helper (pax_helper) onto the verifier's
+CPUs, which are idle most of a replay: from each window the committer
+publishes it checks every block's root ahead of the committer's, in
+order, until pax_stop reaps it (it dies with the committer:
+PR_SET_PDEATHSIG). Window g's staging buffer is overwritten only for
+window g + 2, when the committer is past every block of g, so a root the
+helper gives late is never read.
 Conflict groups (TL_PX_SCHED, default 1; node/import.tl imp_px_keys and
 imp_px_sched). Owners by sender leave the workers blind to what their
 transactions share: on the synthetic h200 chain 13% of records came back
