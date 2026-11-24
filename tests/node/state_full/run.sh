@@ -34,6 +34,8 @@ if [ -f "$T/keccak.tl" ]; then K="$T/keccak.tl"; else K="$S/crypto/keccak.tl $S/
 # The state driver links no exec seam: sources.sh's generated sf_exec.tl
 # becomes a no-op there.
 echo 'fn sf_exec_full() -> u64 { return 0; }' > "$OUT/sf_exec.tl"
+# node/iface.tl's if_nohist, which node/state_full.tl reads (f60d20c9): this build links no iface.tl
+echo 'var if_nohist: u64;' >> "$OUT/sf_exec.tl"
 SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| [^ ]*/sf_exec.tl | $OUT/sf_exec.tl |")
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
   $S/node/state_full.tl $S/node/state_api.tl $S/drivers/node_state_full.tl -o "$OUT/sf" > /dev/null
