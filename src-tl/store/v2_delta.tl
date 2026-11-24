@@ -90,6 +90,7 @@ var v2l_hits: u64;
     v2l_fin = 0;
     v2lu_na = 0;
     v2lu_ns = 0;
+    v2lu_stale = 0;
     v2l_hw = 0;
     v2l_off = 0;
     v2l_it_on = 0;
@@ -193,7 +194,10 @@ fn v2l_pop_top() -> u64 {
     let l = v2l_n - 1;
     v2l_hw = pf_r64(v2l_tp(l), V2L_TE, 32);
     v2l_n = l;
-    return v2lu_rebuild();
+    // the union is rebuilt at its next use: a binding that drops every
+    // kept layer pops several in a row (node/state_disk2.tl sd2_kdrop)
+    v2lu_stale = 1;
+    return 0;
 }
 
 // The bottom unfinalized layer becomes a finalized one.
@@ -290,6 +294,7 @@ fn v2l_bump(n: u64) -> u64 {
     pf_w64(t, V2L_TE, 72, v2l_hw);
     v2l_n = l + 1;
     v2l_appends = wadd(v2l_appends, 1);
+    v2lu_fresh();
     return v2lu_add(l);
 }
 
@@ -1091,6 +1096,15 @@ var v2lu_ready: u64;
 @range(2) var v2lu_sc: u64;       // which slot array (0 s, 1 s2)
 var v2lu_adds: u64;
 var v2lu_rebuilds: u64;
+var v2lu_stale: u64;              // 1: layers were popped since the union was built
+
+// The union as the live layers make it (rebuilt when a pop left it stale).
+fn v2lu_fresh() -> u64 {
+    if v2lu_stale == 1 {
+        v2lu_rebuild();
+    }
+    return 0;
+}
 
 @once fn v2lu_init() -> u64 {
     if v2lu_ready == 1 {
@@ -1272,6 +1286,7 @@ fn v2lu_add(l: u64) -> u64 {
 
 // The union rebuilt from the live layers.
 fn v2lu_rebuild() -> u64 {
+    v2lu_stale = 0;
     v2lu_na = 0;
     v2lu_ns = 0;
     let l = 0;
@@ -1285,6 +1300,7 @@ fn v2lu_rebuild() -> u64 {
 
 // The union's account position of haddr hk, or V2_NONE.
 @span(hk, 32) fn v2lu_afind(hk: u64) -> u64 {
+    v2lu_fresh();
     let lo = 0;
     let hi = v2lu_na;
     let it = 0;
@@ -1306,6 +1322,7 @@ fn v2lu_rebuild() -> u64 {
 
 // The first union slot position at or above (hk, hslot first 8 bytes lo8).
 @span(hk, 32) fn v2lu_slo(hk: u64, lo8: u64) -> u64 {
+    v2lu_fresh();
     let lo = 0;
     let hi = v2lu_ns;
     let it = 0;
