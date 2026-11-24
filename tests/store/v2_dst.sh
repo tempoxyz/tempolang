@@ -23,7 +23,9 @@
 # aborted or popped; the bottom kept layer finalized without a root or
 # from staging; V with power loss in the finalizations. Canaries 17 and 18
 # (v2w_canary 7, 8: finalizing a kept layer keeps the segments above it
-# too; a batch with a wipe kept) run in mode U.
+# too; a batch with a wipe kept) run in mode U, canary 22 (the delta
+# layers' union forgets wipes) in mode D; every read check in the WAL modes
+# also compares the union's answers with a search of every layer.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -76,10 +78,11 @@ while [ $o -le 64 ]; do
     o=$((o + 1))
 done
 echo "v2_dst every-op runs=$swept"
-for c in 1 2 3 4 11 12 13 14 17 18; do
+for c in 1 2 3 4 11 12 13 14 17 18 22; do
     m=c
     [ $c -gt 10 ] && m=C
     [ $c -gt 16 ] && m=U
+    [ $c -gt 20 ] && m=D
     s=1; caught=0
     while [ $s -le 40 ] && [ $caught = 0 ]; do
         last=$(run "$T/v2_dst" $m $s 120 2 0 $c 2>&1 | tail -n 1)

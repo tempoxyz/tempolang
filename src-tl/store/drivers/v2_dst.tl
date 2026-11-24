@@ -24,7 +24,10 @@
 // clean close (merged). A crash in a finalize leaves the last acknowledged
 // block or the one in flight, never anything else.
 // Argument 6: a store/v2.tl canary (v2_canary), which must make it fail;
-// 11-14 are store/v2_wal.tl's (v2w_canary 1-4).
+// 11-14 are store/v2_wal.tl's (v2w_canary 1-4), 17-18 its kept-root ones,
+// 22 store/v2_delta.tl's (v2l_canary 2: the layers' union forgets wipes).
+// Every read check also compares the union's answers with a search of
+// every layer (vd_check_union).
 // Arguments 7-11 (store/v2_root.tl, tests/store/v2_root.sh): root workers
 // (default 1), leaves per chunk (0: V2R_CH; a small one sends most jobs
 // to v2_build), 1 for v2.tl's serial roots, a datadir file (the driver
@@ -530,7 +533,42 @@ fn vd_block1() -> u64 {
     return 0;
 }
 
+// The layers' union (store/v2_delta.tl) against a search of every layer:
+// every account and slot of the model, the same answer and value.
+fn vd_check_union() -> u64 {
+    if v2l_on() == 0 {
+        return 0;
+    }
+    let a = 0;
+    while a < VD_NA fuel VD_NA {
+        let hk = vd_haddr + 32 * a;
+        let f1 = v2l_acct(hk);
+        let r1 = vd_tmp + 5200;
+        vd_cp(r1, bufaddr(v2_rec), 208);
+        let f2 = v2l_acct_scan(hk);
+        vd_ok(f1 == f2, 80);
+        if f1 == 1 && f2 == 1 {
+            vd_ok(vd_eq(r1, bufaddr(v2_rec), 208), 81);
+        }
+        let s = 0;
+        while s < VD_NS fuel VD_NS {
+            let v1 = vd_tmp + 5500;
+            let v2 = vd_tmp + 5540;
+            let g1 = v2l_slot(hk, vd_hraw + 32 * s, v1);
+            let g2 = v2l_slot_scan(hk, vd_hraw + 32 * s, v2);
+            vd_ok(g1 == g2, 82);
+            if g1 == 1 && g2 == 1 {
+                vd_ok(vd_eq(v1, v2, 32), 83);
+            }
+            s = s + 1;
+        }
+        a = a + 1;
+    }
+    return 0;
+}
+
 fn vd_check_reads() -> u64 {
+    vd_check_union();
     let root = vd_tmp + 2048;
     let want = vd_tmp + 2080;
     v2_root(root);
@@ -1226,7 +1264,9 @@ fn main() -> u64 {
         // (mode K's argument 6 is its path)
         can = vd_arg(6, 0);
     }
-    if can > 10 {
+    if can > 20 {
+        v2l_canary = can - 20;
+    } else if can > 10 {
         v2w_canary = can - 10;
     } else {
         v2_canary = can;

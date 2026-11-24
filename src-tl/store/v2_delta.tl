@@ -62,6 +62,8 @@ var v2l_ai_rec: [u8; 136];
 var v2l_ai_hk: [u8; 32];
 // counters
 var v2l_appends: u64;
+var v2l_canary: u64;              // 1: v2l_leaves merges the layers one by one;
+                                  // 2: the union forgets wipes (must be caught)
 var v2l_hits: u64;
 
 @total fn v2l_halt(code: u64) -> u64 {
@@ -77,6 +79,7 @@ var v2l_hits: u64;
     v2l_tab = mpt_block(V2L_TB, 1);
     v2l_ov = mpt_block(V2L_OVB, 1);
     v2l_ov2 = mpt_block(V2L_OVB, 1);
+    v2lu_init();
     v2l_ready = 1;
     return 0;
 }
@@ -85,6 +88,8 @@ var v2l_hits: u64;
 @total fn v2l_reset() -> u64 {
     v2l_n = 0;
     v2l_fin = 0;
+    v2lu_na = 0;
+    v2lu_ns = 0;
     v2l_hw = 0;
     v2l_off = 0;
     v2l_it_on = 0;
@@ -188,7 +193,7 @@ fn v2l_pop_top() -> u64 {
     let l = v2l_n - 1;
     v2l_hw = pf_r64(v2l_tp(l), V2L_TE, 32);
     v2l_n = l;
-    return 0;
+    return v2lu_rebuild();
 }
 
 // The bottom unfinalized layer becomes a finalized one.
@@ -285,7 +290,7 @@ fn v2l_bump(n: u64) -> u64 {
     pf_w64(t, V2L_TE, 72, v2l_hw);
     v2l_n = l + 1;
     v2l_appends = wadd(v2l_appends, 1);
-    return 0;
+    return v2lu_add(l);
 }
 
 // The oldest k layers dropped (they are on pages now): the rest move to
@@ -343,7 +348,7 @@ fn v2l_drop(k: u64) -> u64 {
         return v2l_halt(V2L_HALT);
     }
     v2l_fin = v2l_fin - k;
-    return 0;
+    return v2lu_rebuild();
 }
 
 // --- lookups --------------------------------------------------------------------
@@ -416,6 +421,21 @@ fn v2l_drop(k: u64) -> u64 {
 // Haddr hk in the layers: 0 not there (the pages answer), 1 it exists
 // (its PF_AR record in store/v2.tl's v2_rec), 2 deleted.
 @span(hk, 32) fn v2l_acct(hk: u64) -> u64 {
+    let p = v2lu_afind(hk);
+    if p == V2_NONE {
+        return 0;
+    }
+    v2l_hits = wadd(v2l_hits, 1);
+    let e = v2lu_ae(v2lu_rd(v2lu_ac, p));
+    if pf_r64(e, V2L_AE, 216) == 0 {
+        return 2;
+    }
+    rlp_copy_from(bufaddr(v2_rec), 256, 0, e, V2L_AE, 0, PF_AR);
+    return 1;
+}
+
+// v2l_acct by a search of every layer (the union's reference).
+@span(hk, 32) fn v2l_acct_scan(hk: u64) -> u64 {
     let l = v2l_n;
     while l > 0 fuel V2L_LCAP {
         l = l - 1;
@@ -436,6 +456,31 @@ fn v2l_drop(k: u64) -> u64 {
 // Slot (hk, hs) in the layers: 0 not there, else 1 with its value at out
 // (zero: absent, deleted or wiped).
 @span(hk, 32, hs, 32, out, 32) fn v2l_slot(hk: u64, hs: u64, out: u64) -> u64 {
+    let p = v2lu_slo(hk, v2_k8(hs));
+    let it = 0;
+    while p < v2lu_ns && it < V2LU_CAP fuel V2LU_CAP {
+        it = it + 1;
+        let r = v2lu_se(v2lu_rd(2 + v2lu_sc, p));
+        let c = v2l_scmp(r, hk, hs);
+        if c == 1 {
+            v2_cp32(out, mpt_sl(r, V2_SSE, 64, 32));
+            v2l_hits = wadd(v2l_hits, 1);
+            return 1;
+        }
+        if c == 2 {
+            break;
+        }
+        p = p + 1;
+    }
+    if v2lu_wiped(hk) == 1 {
+        v2_zero32(out);
+        return 1;
+    }
+    return 0;
+}
+
+// v2l_slot by a search of every layer (the union's reference).
+@span(hk, 32, hs, 32, out, 32) fn v2l_slot_scan(hk: u64, hs: u64, out: u64) -> u64 {
     let l = v2l_n;
     while l > 0 fuel V2L_LCAP {
         l = l - 1;
@@ -559,6 +604,57 @@ fn v2l_merge_older(n: u64, m: u64) -> u64 {
 // wiped the owner, so the pages hold none of its leaves. Arrays 0 and 1
 // are scratch.
 @span(owner, 32) fn v2l_leaves(x: u64, owner: u64, lo8: u64, hi8: u64) -> u64 {
+    if v2l_canary == 1 {
+        return v2l_leaves_scan(x, owner, lo8, hi8);
+    }
+    v2l_wipe = 0;
+    let n = 0;
+    if x == V2X_FS {
+        v2l_wipe = v2lu_wiped(owner);
+        let p = v2lu_slo(owner, lo8);
+        let it = 0;
+        while p < v2lu_ns && it < V2_LRCAP fuel V2_LRCAP {
+            it = it + 1;
+            let r = v2lu_se(v2lu_rd(2 + v2lu_sc, p));
+            if pf_cmp(r, owner) != 1 || v2_k8(mpt_sl(r, V2_SSE, 32, 32)) > hi8 {
+                break;
+            }
+            v2l_slr(r, v2_lrp(2, n));
+            n = n + 1;
+            p = p + 1;
+        }
+        return n;
+    }
+    let lo = 0;
+    let hi = v2lu_na;
+    let it2 = 0;
+    while lo < hi && it2 < 64 fuel 64 {
+        it2 = it2 + 1;
+        let mid = wadd(lo, wsub(hi, lo) / 2);
+        if v2_k8(v2lu_ae(v2lu_rd(v2lu_ac, mid))) < lo8 {
+            lo = wadd(mid, 1);
+        } else {
+            hi = mid;
+        }
+    }
+    let a = lo;
+    let it3 = 0;
+    while a < v2lu_na && it3 < V2_LRCAP fuel V2_LRCAP {
+        it3 = it3 + 1;
+        let e = v2lu_ae(v2lu_rd(v2lu_ac, a));
+        if v2_k8(e) > hi8 {
+            break;
+        }
+        v2l_alr(e, v2_lrp(2, n));
+        n = n + 1;
+        a = a + 1;
+    }
+    return n;
+}
+
+// v2l_leaves by a merge of every layer's run (the union's reference, and
+// canary 1: the DSTs must agree either way).
+@span(owner, 32) fn v2l_leaves_scan(x: u64, owner: u64, lo8: u64, hi8: u64) -> u64 {
     v2l_wipe = 0;
     let lo = 0;
     if x == V2X_FS {
@@ -966,4 +1062,293 @@ fn v2l_it_accts() -> u64 {
         return v2l_appends;
     }
     return v2l_hits;
+}
+
+
+// --- the union of the live layers (every lookup in one search) ------------------
+// Two sorted arrays of references to layer entries, the newest entry of each
+// key: accounts by haddr, slots by (owner, hslot). A reference is l << 32 | i
+// (entry i of layer l); an account reference's bit 63 is set when a layer
+// wiped the owner since the pages (its older slots, in older layers and on
+// pages, are hidden: a wipe drops them from the slot union). Each append
+// merges its layer in (v2lu_add: the size of the union plus the layer's); a
+// drop (an adoption) or a pop rebuilds it from the layers that are left. A
+// lookup (v2l_acct, v2l_slot, v2l_leaves) is then one binary search, not one
+// per layer.
+
+const V2LU_CAP = 8388608;
+const V2LU_B = 67108864;          // V2LU_CAP * 8
+const V2LU_W = 9223372036854775808;
+
+var v2lu_a: u64;                  // V2LU_B: account references
+var v2lu_a2: u64;                 // V2LU_B: the next one being merged
+var v2lu_s: u64;                  // V2LU_B: slot references
+var v2lu_s2: u64;
+@range(8388609) var v2lu_na: u64;
+@range(8388609) var v2lu_ns: u64;
+var v2lu_ready: u64;
+@range(2) var v2lu_ac: u64;       // which account array is the union (0 a, 1 a2)
+@range(2) var v2lu_sc: u64;       // which slot array (0 s, 1 s2)
+var v2lu_adds: u64;
+var v2lu_rebuilds: u64;
+
+@once fn v2lu_init() -> u64 {
+    if v2lu_ready == 1 {
+        return 0;
+    }
+    v2lu_a = mpt_block(V2LU_B, 1);
+    v2lu_a2 = mpt_block(V2LU_B, 1);
+    v2lu_s = mpt_block(V2LU_B, 1);
+    v2lu_s2 = mpt_block(V2LU_B, 1);
+    v2lu_ready = 1;
+    return 0;
+}
+
+// Reference i of array b (0 v2lu_a, 1 v2lu_a2, 2 v2lu_s, 3 v2lu_s2).
+fn v2lu_rd(b: u64, i: u64) -> u64 {
+    if i >= V2LU_CAP {
+        exit(V2L_HALT);
+    }
+    if b == 0 {
+        if v2lu_a == 0 {
+            exit(V2L_HALT);
+        }
+        return pf_r64(v2lu_a, V2LU_B, 8 * i);
+    }
+    if b == 1 {
+        if v2lu_a2 == 0 {
+            exit(V2L_HALT);
+        }
+        return pf_r64(v2lu_a2, V2LU_B, 8 * i);
+    }
+    if b == 2 {
+        if v2lu_s == 0 {
+            exit(V2L_HALT);
+        }
+        return pf_r64(v2lu_s, V2LU_B, 8 * i);
+    }
+    if v2lu_s2 == 0 {
+        exit(V2L_HALT);
+    }
+    return pf_r64(v2lu_s2, V2LU_B, 8 * i);
+}
+
+fn v2lu_wr(b: u64, i: u64, v: u64) -> u64 {
+    if i >= V2LU_CAP {
+        exit(V2L_HALT);
+    }
+    if b == 0 {
+        if v2lu_a == 0 {
+            exit(V2L_HALT);
+        }
+        return pf_w64(v2lu_a, V2LU_B, 8 * i, v);
+    }
+    if b == 1 {
+        if v2lu_a2 == 0 {
+            exit(V2L_HALT);
+        }
+        return pf_w64(v2lu_a2, V2LU_B, 8 * i, v);
+    }
+    if b == 2 {
+        if v2lu_s == 0 {
+            exit(V2L_HALT);
+        }
+        return pf_w64(v2lu_s, V2LU_B, 8 * i, v);
+    }
+    if v2lu_s2 == 0 {
+        exit(V2L_HALT);
+    }
+    return pf_w64(v2lu_s2, V2LU_B, 8 * i, v);
+}
+
+@span(return, V2L_AE) fn v2lu_ae(r: u64) -> u64 {
+    return v2l_ae((r >> 32) & 0xFFFF, r & 0xFFFFFFFF);
+}
+
+@span(return, V2_SSE) fn v2lu_se(r: u64) -> u64 {
+    return v2l_se((r >> 32) & 0xFFFF, r & 0xFFFFFFFF);
+}
+
+// Layer l merged into the union.
+fn v2lu_add(l: u64) -> u64 {
+    v2lu_init();
+    if l >= V2L_LCAP {
+        return v2l_halt(V2L_HALT);
+    }
+    let na = v2l_na(l);
+    let ns = v2l_ns(l);
+    if na > V2LU_CAP || ns > V2LU_CAP || v2lu_na > V2LU_CAP - na || v2lu_ns > V2LU_CAP - ns {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    // accounts: the layer's entry replaces the union's; a wipe sticks
+    let i = 0;
+    let j = 0;
+    let k = 0;
+    let it = 0;
+    while (i < v2lu_na || j < na) && it < V2LU_CAP fuel V2LU_CAP {
+        it = it + 1;
+        let c = 0;
+        if j >= na {
+            c = 0;
+        } else if i >= v2lu_na {
+            c = 2;
+        } else {
+            c = pf_cmp(v2lu_ae(v2lu_rd(v2lu_ac, i)), v2l_ae(l, j));
+        }
+        if c == 0 {
+            v2lu_wr(1 - v2lu_ac, k, v2lu_rd(v2lu_ac, i));
+            i = wadd(i, 1);
+        } else {
+            let r = (l << 32) | j;
+            let w = 0;
+            if (pf_r64(v2l_ae(l, j), V2L_AE, 208) & V2_OP_WIPE) != 0 && v2l_canary != 2 {
+                w = V2LU_W;
+            }
+            if c == 1 {
+                w = w | (v2lu_rd(v2lu_ac, i) & V2LU_W);
+                i = wadd(i, 1);
+            }
+            v2lu_wr(1 - v2lu_ac, k, r | w);
+            j = wadd(j, 1);
+        }
+        k = wadd(k, 1);
+    }
+    v2lu_ac = 1 - v2lu_ac;
+    if k > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    v2lu_na = k;
+    // slots: an owner the layer wipes loses its older slots
+    i = 0;
+    j = 0;
+    k = 0;
+    it = 0;
+    let wo = 0;                    // the last owner checked: 1 + wiped
+    let wl = bufaddr(v2l_ai_hk);
+    while (i < v2lu_ns || j < ns) && it < V2LU_CAP fuel V2LU_CAP {
+        it = it + 1;
+        let c2 = 0;
+        if j >= ns {
+            c2 = 0;
+        } else if i >= v2lu_ns {
+            c2 = 2;
+        } else {
+            let a = v2lu_se(v2lu_rd(2 + v2lu_sc, i));
+            let b = v2l_se(l, j);
+            c2 = pf_cmp(a, b);
+            if c2 == 1 {
+                c2 = pf_cmp(mpt_sl(a, V2_SSE, 32, 32), mpt_sl(b, V2_SSE, 32, 32));
+            }
+        }
+        if c2 == 0 {
+            let r0 = v2lu_rd(2 + v2lu_sc, i);
+            let o = v2lu_se(r0);
+            if wo == 0 || v2_eq32(o, wl) == 0 {
+                v2_cp32(wl, o);
+                wo = 1 + v2l_wiped(l, o);
+            }
+            if wo == 1 {
+                v2lu_wr(3 - v2lu_sc, k, r0);
+                k = wadd(k, 1);
+            }
+            i = wadd(i, 1);
+        } else {
+            v2lu_wr(3 - v2lu_sc, k, (l << 32) | j);
+            k = wadd(k, 1);
+            j = wadd(j, 1);
+            if c2 == 1 {
+                i = wadd(i, 1);
+            }
+        }
+    }
+    v2lu_sc = 1 - v2lu_sc;
+    if k > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    v2lu_ns = k;
+    v2lu_adds = wadd(v2lu_adds, 1);
+    return 0;
+}
+
+// The union rebuilt from the live layers.
+fn v2lu_rebuild() -> u64 {
+    v2lu_na = 0;
+    v2lu_ns = 0;
+    let l = 0;
+    while l < v2l_n && l < V2L_LCAP fuel V2L_LCAP {
+        v2lu_add(l);
+        l = l + 1;
+    }
+    v2lu_rebuilds = wadd(v2lu_rebuilds, 1);
+    return 0;
+}
+
+// The union's account position of haddr hk, or V2_NONE.
+@span(hk, 32) fn v2lu_afind(hk: u64) -> u64 {
+    let lo = 0;
+    let hi = v2lu_na;
+    let it = 0;
+    while lo < hi && it < 64 fuel 64 {
+        it = it + 1;
+        let mid = wadd(lo, wsub(hi, lo) / 2);
+        let c = pf_cmp(v2lu_ae(v2lu_rd(v2lu_ac, mid)), hk);
+        if c == 1 {
+            return mid;
+        }
+        if c == 0 {
+            lo = wadd(mid, 1);
+        } else {
+            hi = mid;
+        }
+    }
+    return V2_NONE;
+}
+
+// The first union slot position at or above (hk, hslot first 8 bytes lo8).
+@span(hk, 32) fn v2lu_slo(hk: u64, lo8: u64) -> u64 {
+    let lo = 0;
+    let hi = v2lu_ns;
+    let it = 0;
+    while lo < hi && it < 64 fuel 64 {
+        it = it + 1;
+        let mid = wadd(lo, wsub(hi, lo) / 2);
+        let r = v2lu_se(v2lu_rd(2 + v2lu_sc, mid));
+        let c = pf_cmp(r, hk);
+        if c == 1 {
+            if v2_k8(mpt_sl(r, V2_SSE, 32, 32)) < lo8 {
+                c = 0;
+            } else {
+                c = 2;
+            }
+        }
+        if c == 0 {
+            lo = wadd(mid, 1);
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+// 1 when a layer wiped owner hk since the pages.
+@span(hk, 32) fn v2lu_wiped(hk: u64) -> u64 {
+    let p = v2lu_afind(hk);
+    if p != V2_NONE && (v2lu_rd(v2lu_ac, p) & V2LU_W) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Counters: 0 merges into the union, 1 rebuilds, 2 accounts, 3 slots.
+@total fn v2lu_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2lu_adds;
+    }
+    if i == 1 {
+        return v2lu_rebuilds;
+    }
+    if i == 2 {
+        return v2lu_na;
+    }
+    return v2lu_ns;
 }

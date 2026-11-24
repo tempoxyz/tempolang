@@ -732,7 +732,15 @@ v2_wal_file.tl and v2_wal_sim.tl), for the M3-M6 builders:
   value, raw). Every read of the committed state in v2.tl goes through them
   newest first: v2_account, v2_slot, v2_code, the iterators (a merge of the
   page stream and the owner's overlay), and the bucket leaves a root rebuilds
-  from (pages under the layers' leaves). A wipe hides older slots.
+  from (pages under the layers' leaves). A wipe hides older slots. Those
+  lookups go through one union of the live layers (store/v2_delta.tl
+  `v2lu_*`): two sorted arrays of references to each key's newest entry,
+  accounts by haddr (with a bit for an owner a layer wiped) and slots by
+  (owner, hslot), merged with each appended layer (the union's size plus
+  the layer's) and rebuilt after a drop or a pop. A lookup or a bucket's
+  leaves is one binary search, not one per layer: v2-core's profile at
+  7d9b0d34 put 29% of the validator thread in per-layer searches during
+  root planning, with up to 32 layers live.
 - **Apply** (v2b_apply) keeps the root's summaries and promotes, deepens or
   drops tries as v2_commit does, before any page is written; the merge only
   writes pages, TT pages, index chunks and the meta chain, then flips the
