@@ -17,8 +17,10 @@
 #     The workers fork as a tree (worker 0 forks the rest): the same with
 #     TL_PAR=5, and with TL_PAR=6 and 7 (affinity and round robin) where
 #     TL_PAR_NOFORK fails one fork and its subtree, so the committer runs
-#     their txs itself. TL_PAR=8 TL_PAR_SHARD=2 runs more workers than
-#     most hosts have cores, so the workers' barrier sleeps on its futex.
+#     their txs itself (under affinity without par_rep>0 or par_skip>0:
+#     whether any record lands first races the forks). TL_PAR=8
+#     TL_PAR_SHARD=2 runs more workers than most hosts have cores, so the
+#     workers' barrier sleeps on its futex.
 #     These run with TL_PAR_TRUST=0; with the trusted commit (the default
 #     under sender affinity, node/handler.tl exec_par_trust) TL_PAR=2 and
 #     3 give the same blk lines with par_trust>0, round robin the same
@@ -124,7 +126,17 @@ for p in 2 3 r2 s3 t5 f5 g5 s8 w8; do
   ok=$(sum all_ok "$OUT/par$l"); rep=$(sum par_rep "$OUT/par$l"); run=$(sum par_run "$OUT/par$l"); skip=$(sum par_skip "$OUT/par$l")
   echo "par$l: all_ok=$ok par_rep=$rep par_run=$run par_skip=$skip"
   cmp -s "$OUT/seq.blk" "$OUT/par$l.blk" || { echo "par$l: blk lines differ from sequential"; fail=1; }
-  [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] && [ "${skip:-0}" -gt 0 ] || { echo "par$l: all_ok, par_rep or par_skip wrong"; fail=1; }
+  # f5 (sender affinity, worker 3's fork failed): the assignment counts
+  # every worker and phase 1 waits on each one's recoveries, so the
+  # committer runs the rest of a block itself (imp_px_dall) at its first
+  # dead check once the failure is in; how many records land before that
+  # is a race with the forks (0 to 3 on an idle 16-CPU box, hundreds on an
+  # oversubscribed one), so f5 asks only for the same blk lines and all_ok
+  if [ $l = f5 ]; then
+    [ "$ok" = 1201 ] || { echo "par$l: all_ok wrong"; fail=1; }
+  else
+    [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] && [ "${skip:-0}" -gt 0 ] || { echo "par$l: all_ok, par_rep or par_skip wrong"; fail=1; }
+  fi
   fast=$(sum par_fast "$OUT/par$l")
   [ $nf = 0 ] || [ "${fast:-0}" -gt 0 ] || { echo "par$l: sharded commit took no record (par_fast=$fast)"; fail=1; }
 done
