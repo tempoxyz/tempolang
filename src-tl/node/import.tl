@@ -1725,7 +1725,6 @@ const PX_MAXW = 16;
 const PX_BAR_SPIN = 8;            // sched_yield looks before imp_px_bar sleeps on a futex
 const PX_QSTEP = 16;              // slot entries moved per look while the committer waits (st_q_step)
 const PX_NAP_SPIN = 8;            // sched_yield looks before the committer sleeps on a record (imp_px_nap)
-const PX_AH_NAP_NS = 10000;      // TL_PX_AHEAD=2: the committer's sleep between looks at a record it waits for
 const PX_NAP_NS = 500000;         // the longest such sleep (a missed wake)
 const PX_DONE_OFF = 512;          // node/vpx.tl done words at imp_px_slots() + PX_DONE_OFF + 8 w (past imp_px_nap's wake word at 16 * PX_MAXW)
 var imp_px_nts: [u8; 16];          // imp_px_nap's timespec
@@ -1748,7 +1747,6 @@ var imp_px_blocks: u64;
 var imp_px_lbl: [u8; 128] = " par_blocks= par_rep= par_run= par_wait_us= par_commit_us= par_local_us= par_wr= par_wx= par_cr= par_cw= par_skip= par_chk=";
 var imp_px_tw: u64;         // committer time waiting for records (us)
 var imp_px_ww: u64;         // the same on the monotonic clock whatever TL_PAR_TIME says (us): only records not in at the first look
-var imp_ah_nap: u64;        // TL_PX_AHEAD=2 (exec/par_ahead.tl sets it): the waiting committer sleeps between looks
 var imp_px_wn: u64;         // records the committer waited for (TL_PARX_WAIT)
 var imp_px_tc: u64;         // checking and replaying records
 var imp_px_tl: u64;         // running txs itself
@@ -4633,13 +4631,6 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             i = 0;
         } else if nap == 1 {
             imp_px_nap(h);
-        } else if imp_px_on == 2 && imp_ah_nap == 1 && i > PX_NAP_SPIN {
-            // TL_PX_AHEAD=2: a short sleep instead of spinning, so a host
-            // short of CPUs gives the workers the committer's core
-            let ts = bufaddr(imp_px_nts);
-            store64(ts, 0);
-            store64(ts + 8, PX_AH_NAP_NS);
-            syscall6(35, ts, 0, 0, 0, 0, 0);
         } else {
             syscall6(24, 0, 0, 0, 0, 0, 0);
         }
@@ -6249,106 +6240,3 @@ var imp_rc_m: [u8; 128];
     return 0;
 }
 
-// ---- TL_PX_AHEAD: a worker's own writes in its window (exec/par_ahead.tl pax_ahf) ----
-// A worker running ahead takes the committer's log into its state as it
-// grows (pax_ahf), except a key it wrote itself at or after the log block's
-// first transaction: its own pending write is the later one. Keys are kept
-// as 64-bit fingerprints in an open-addressed table, lossy on purpose: a
-// collision or a full probe only leaves a read stale, which the committer
-// refuses like any other (every record is validated in order).
-const IMP_AH_N = 1048576;            // slots, a power of two
-var imp_ah_t: u64;                   // worker: IMP_AH_N slots of 16 bytes: fingerprint, window << 32 | last write's window tx + 1
-var imp_ah_gen: u64;                 // the window the slots belong to (older ones read as empty)
-
-fn imp_ah_fp(a20: u64, k32: u64) -> u64 {
-    let h = wmul(load64(a20) ^ 0x9e3779b97f4a7c15, 0xff51afd7ed558ccd);
-    h = wmul(h ^ load64(a20 + 8), 0xc4ceb9fe1a85ec53);
-    h = wmul(h ^ load64(a20 + 12), 0xff51afd7ed558ccd);
-    if k32 != 0 {
-        h = wmul(h ^ load64(k32), 0xc4ceb9fe1a85ec53);
-        h = wmul(h ^ load64(k32 + 8), 0xff51afd7ed558ccd);
-        h = wmul(h ^ load64(k32 + 16), 0xc4ceb9fe1a85ec53);
-        h = wmul(h ^ load64(k32 + 24), 0xff51afd7ed558ccd);
-    } else {
-        h = wmul(h ^ 1, 0xc4ceb9fe1a85ec53);
-    }
-    h = h ^ (h >> 29);
-    if h == 0 {
-        h = 1;
-    }
-    return h;
-}
-
-// The slot holding fingerprint fp, else the free (or older window's) one it
-// goes in; 0 when 64 probes found neither.
-fn imp_ah_slot(fp: u64) -> u64 {
-    if imp_ah_t == 0 {
-        return 0;
-    }
-    let i = fp & (IMP_AH_N - 1);
-    let n = 0;
-    while n < 64 fuel 64 {
-        let e = imp_ah_t + 16 * i;
-        let f = load64(e);
-        if f == fp || f == 0 || (load64(e + 8) >> 32) != imp_ah_gen {
-            return e;
-        }
-        i = (i + 1) & (IMP_AH_N - 1);
-        n = n + 1;
-    }
-    return 0;
-}
-
-// Window g starts: the table (made on first use, in the worker) is empty.
-fn imp_ah_begin(g: u64) -> u64 {
-    if imp_ah_t == 0 {
-        let m = syscall6(9, 0, 16 * IMP_AH_N, 3, 16418, 18446744073709551615, 0);
-        if m > 18446744073709547520 {
-            return 0;                // no table: every log entry is taken
-        }
-        imp_ah_t = m;
-    }
-    imp_ah_gen = g + 1;
-    return 0;
-}
-
-fn imp_ah_put(fp: u64, gk: u64) -> u64 {
-    let e = imp_ah_slot(fp);
-    if e != 0 && gk < 4294967295 {
-        store64(e, fp);
-        store64(e + 8, (imp_ah_gen << 32) | (gk + 1));
-    }
-    return 0;
-}
-
-// The writes of record rec (window transaction gk) noted as the worker's own.
-fn imp_ah_note(rec: u64, gk: u64) -> u64 {
-    if imp_ah_t == 0 {
-        return 0;
-    }
-    let p = rec + 32;
-    while load64(p) != PX_END fuel 1048576 {
-        let k = load64(p);
-        if k == PX_W_SLOT {
-            imp_ah_put(imp_ah_fp(p + 8, p + 32), gk);
-        } else if k >= PX_W_DESTROY && k < PX_END {
-            imp_ah_put(imp_ah_fp(p + 8, 0), gk);
-        }
-        p = p + px_oplen(p);
-    }
-    return 0;
-}
-
-// 1 when the worker wrote the key (address a20, slot k32 or 0) at window
-// transaction b or later: a log entry of a block starting at b stays out.
-fn imp_ah_own(a20: u64, k32: u64, b: u64) -> u64 {
-    let fp = imp_ah_fp(a20, k32);
-    let e = imp_ah_slot(fp);
-    if e == 0 || load64(e) != fp || (load64(e + 8) >> 32) != imp_ah_gen {
-        return 0;
-    }
-    if (load64(e + 8) & 4294967295) > b {
-        return 1;
-    }
-    return 0;
-}

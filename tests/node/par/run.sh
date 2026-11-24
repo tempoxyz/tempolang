@@ -57,12 +57,6 @@
 #     break the chain. Killed with SIGKILL while its workers run, no process
 #     of the binary is left within 2 s; the canary TL_PX_PERSIST=2 (no death
 #     signal in the tree's workers) must leave some.
-#     TL_PX_AHEAD=1 (par_ahead.tl pax_ahf): workers run ahead over long
-#     windows, taking the committer's log in as it grows: with 2 and 3
-#     workers, waiting and not, the same blk lines, all_ok=1201,
-#     parx_ahead=1, and waiting, parx_waits>0 with parx_late=0;
-#     TL_PAR_CANARY=1 under it (records accepted unchecked) must break the
-#     chain.
 #  5. building in parallel: the voter driver (node_propose builds every
 #     block from its mempool, tests/node/val_full) over tests/node/devnet's
 #     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
@@ -249,20 +243,6 @@ done
 TL_PX_PERSIST=1 TL_PARX=3 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "persist canary: caught (all_ok=$c)"; else echo "persist canary: NOT caught"; fail=1; fi
-# TL_PX_AHEAD: run ahead over long windows (600 blocks: two of them)
-for wt in 1 0; do
-  for p in 2 3; do
-    TL_PX_AHEAD=1 TL_PX_PERSIST=1 TL_PARX=$p TL_PARX_WIN=600 TL_PARX_WAIT=$wt TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
-    ok=$(sum all_ok "$OUT/x"); ah=$(sum parx_ahead "$OUT/x"); nwt=$(sum parx_waits "$OUT/x"); lt=$(sum parx_late "$OUT/x")
-    echo "ahead parx$p wait=$wt: all_ok=$ok parx_ahead=$ah parx_waits=$nwt parx_late=$lt parx_rep=$(sum parx_rep "$OUT/x") parx_run=$(sum parx_run "$OUT/x") parx_inv=$(sum parx_inv "$OUT/x")"
-    blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "ahead parx$p wait=$wt: blk lines differ from sequential"; fail=1; }
-    [ "$ok" = 1201 ] && [ "$ah" = 1 ] || { echo "ahead parx$p wait=$wt: all_ok or parx_ahead wrong"; fail=1; }
-    if [ $wt = 1 ]; then [ "${nwt:-0}" -gt 0 ] && [ "$lt" = 0 ] || { echo "ahead parx$p wait=1: parx_waits or parx_late wrong"; fail=1; }; fi
-  done
-done
-TL_PX_AHEAD=1 TL_PX_PERSIST=1 TL_PARX=3 TL_PARX_WIN=600 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
-c=$(sum all_ok "$OUT/xcan")
-if [ "${c:-0}" -lt 1201 ]; then echo "ahead canary: caught (all_ok=$c)"; else echo "ahead canary: NOT caught"; fail=1; fi
 # killed, the tree's workers die with the committer (TL_PX_PERSIST=2: they
 # must not, each left spinning on a window that never comes); they are the
 # committer's children (CLONE_PARENT), so pgrep -P finds them

@@ -2143,9 +2143,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_ent` | pax_lg_at: pax_lgm maps 2 * PAX_LOGCAP bytes; halts unless e >= pax_lgm and the n bytes at e - pax_lgm lie inside them |
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32), px_onote_a when the slot is 0 |
-| `src-tl/exec/par_ahead.tl` | `pax_ahown` | import.tl's imp_ah_own of a log entry's address (20 bytes) and slot (32, or 0) |
-| `src-tl/exec/par_ahead.tl` | `pax_ahnote` | import.tl's imp_ah_note: the writes of the record at rec (pax_par_run's, in this worker's region) as this worker's own |
-| `src-tl/exec/par_ahead.tl` | `pax_ahbegin` | import.tl's imp_ah_begin: the worker's own-write table emptied for window g |
 | `src-tl/exec/par_ahead.tl` | `pax_getenv` | import.tl's imp_px_getenv: the decimal value of variable key (klen bytes) in the n environment bytes at e, else def |
 | `src-tl/exec/par_ahead.tl` | `pax_read` | open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable |
 | `src-tl/exec/par_ahead.tl` | `pax_affine` | sched_setaffinity(2) of this process to the 128-byte mask m |
@@ -6390,31 +6387,11 @@ tests/node/par/run.sh runs it with 2, 3 and 5 workers, waiting and not
 (blk lines identical, parx_forks=1), TL_PAR_CANARY=1 under it must break
 the chain, and killed with SIGKILL its workers are gone within 2 s, while
 the canary TL_PX_PERSIST=2 (no death signal in the tree) must leave some.
-Running ahead (TL_PX_AHEAD, default 0; exec/par_ahead.tl pax_ahf,
-node/import.tl imp_ah_). Under TL_PX_AHEAD=1 the window is as long as
-PAX_CAP and the stage allow (no window end stops the workers), and before
-each record a worker takes in the committer's log as it has grown so far,
-each block of it marked with its first window transaction: an entry for a
-key the worker wrote itself at or after that transaction stays out (its
-own pending write is the later one; kept as 64-bit fingerprints in a
-lossy table, so a miss only leaves a read stale and the committer refuses
-it). The committer still validates every record in order. TL_PX_AHEAD=2
-also makes a committer waiting on a record (TL_PARX_WAIT=1) sleep 10 us
-between looks instead of spinning. TL_PARX_WAIT was always honored
-(parx_late and parx_self are 0 under it); parx_wait_us counts only under
-TL_PAR_TIME=1, so parx_wwait_us and parx_waits now count the committer's
-waits whatever it says. Moderato 350001-355000 on the Hand (5 CPUs, a
-4-CPU quota, TL_PARX=3, D 0 1, tracer on), medians of 3 interleaved
-rounds: refused records 44k (flags off) to 7.9k (TL_PX_AHEAD=1); with
-TL_PARX_WAIT=1 committer-run transactions 116k to 6.7k and committer work
-10.0 to 6.4 s, but wall time 10.0 to 13.1 s: the workers' execution
-becomes the critical path (worker.wexec) on a host short of CPUs, and the
-waiting committer's spin takes their quota. Without waiting the workers
-trail the committer (96k late) and nothing changes. The box (16 to 48
-cores) has the workers' cores; q/bj-ahead.sh measures it there.
-tests/node/par/run.sh runs it with 2 and 3 workers, waiting and not (blk
-lines identical, all_ok=1201, parx_late=0 when waiting) and TL_PAR_CANARY=1
-under it must break the chain.
+Running ahead (TL_PX_AHEAD: one window as long as PAX_CAP, workers taking
+the committer's log in mid-window behind a lossy own-write table) was
+removed on Nov 24: it stayed off, inside noise or a loss on every box
+measurement (docs/PERF.md), and once records were no longer refused for
+their senders' accounts the windows' ends cost little.
 Conflict groups (TL_PX_SCHED, default 1; node/import.tl imp_px_keys and
 imp_px_sched). Owners by sender leave the workers blind to what their
 transactions share: on the synthetic h200 chain 13% of records came back

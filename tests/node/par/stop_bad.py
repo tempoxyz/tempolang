@@ -95,7 +95,7 @@ def active(result):
     need(result["tl_environment"] == {
         "TL_PAR": "0", "TL_VPX": "0", "TL_PARX": "2", "TL_PARX_WIN": "32768",
         "TL_PARX_WAIT": "1", "TL_PARX_PIN": "0", "TL_PX_PERSIST": "0",
-        "TL_PX_AHEAD": "0", **({"TL_PAR_CANARY": "1"} if "TL_PAR_CANARY" in result["tl_environment"] else {})},
+        **({"TL_PAR_CANARY": "1"} if "TL_PAR_CANARY" in result["tl_environment"] else {})},
          "WAIT1 child environment changed")
     need(c.get("parx_workers") == 2 and c.get("parx_forks") == 1
          and c.get("parx_rep", 0) > 0 and c.get("parx_late") == 0,
@@ -120,7 +120,7 @@ def main():
              "external-hash sequential fixture failed")
         switches = {"TL_PAR": "0", "TL_VPX": "0", "TL_PARX": "2",
                     "TL_PARX_WIN": "32768", "TL_PARX_WAIT": "1", "TL_PARX_PIN": "0",
-                    "TL_PX_PERSIST": "0", "TL_PX_AHEAD": "0"}
+                    "TL_PX_PERSIST": "0"}
         good, good_text = run_case(gate, out, binary, "wait1", stream, switches)
         active(good)
         need(good["returncode"] == 0 and good["counters"].get("all_ok") == 1201
