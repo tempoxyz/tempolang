@@ -723,7 +723,10 @@ var spv_rdy: u64;
 var spv_gin: u64;
 var spv_hdr: [u8; 16];
 var spv_rh: [u8; 152];        // a ready record's header
-var spv_wq: [u8; 8];          // where a reader's store entries are (type 3, node/state_disk.tl)
+var spv_wq: [u8; 8];
+var spv_cxo: [u8; 728];       // a transaction's classification (type 4, node/propose.tl PR_CB)
+var vr_cls: u64;              // 0 unread, 1 off, 2 on (TL_CLS_SHIP, default 1)
+var vr_k_cls: [u8; 16] = "TL_CLS_SHIP=";          // where a reader's store entries are (type 3, node/state_disk.tl)
 var spv_ob: u64;              // op 6's payload scratch
 var spv_n_rput: u64;          // ready records written (mempool)
 var spv_n_rdrop: u64;         // and refused, the ring full
@@ -830,6 +833,7 @@ fn spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 {
     if typ == 3 && st_fetch == 1 {
         st_back(ST_BK_WARM, 0, dst, spv_rn);
     }
+    if typ == 4 { pr_cls_put(dst, spv_rn); }
     return typ;
 }
 
@@ -871,6 +875,12 @@ fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
         if wn > 0 {
             spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 3, load64(bufaddr(spv_wq)), wn, 0, 0);
         }
+    }
+    // its classification first (node/propose.tl pr_cls_ship; TL_CLS_SHIP=0: none)
+    if vr_cls == 0 { vr_cls = 1 + imp_env(bufaddr(vr_k_cls), 12, 1); }
+    if vr_cls == 2 && pl_sink_new == 1 {
+        let cn = pr_cls_ship(p, n, h32, bufaddr(spv_cxo));
+        if cn > 0 { spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 4, bufaddr(spv_cxo), cn, 0, 0); }
     }
     if spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, 152, p, n) == 0 {
         // counted (pl_sink_lost): the pool offers it again after the block
