@@ -198,6 +198,10 @@ fn v2r_x_tick() -> u64 {
     if v2r_ahx != 1 || v2r_live <= 1 || v2r_live > V2R_WMAX {
         return 0;
     }
+    if v2r_getpid() != v2r_ahpid {
+        // a forked copy of the node forks none
+        return 0;
+    }
     if v2r_xpid != 0 && v2r_xg(80) == 0 && v2r_xfgen == v2_gen && v2r_xftm == v2_ntr && v2r_xffk == v2r_forks {
         if v2l_alive(v2r_xpid) == 1 {
             return 0;
