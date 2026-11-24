@@ -446,6 +446,20 @@ AddressReserved; the address is 0x20c0 << 144 plus the id); pc.tl runs
 tf_init first (the module's account tf_a), and its abi_group's else is
 pc_sys.tl np_factory_rest (createToken). tests/node/pcvec/factory_views pins
 it at T0 .. T15 against tl-evm-ref.
+`src-tl/node/pc_lg_tip20_node.tl`, gen0's module of
+examples/precompiles/tip20_node.tl, runs every TIP-20 token's (0x20c0..)
+plain views: balanceOf, allowance, totalSupply, supplyCap, paused,
+decimals, quoteToken, nextQuoteToken, nonces (T2+), hasRole, getRoleAdmin,
+the five role constants (BURN_AT_ROLE T12+) and globalRewardPerToken, one
+metered SLOAD each over the called token's storage (a bool its stored word
+!= 0, an address the word's low 20 bytes). pc.tl's np_dispatch sets the
+module's account np_t20_a to the token; its abi_group's host
+(gen0's "abi_group G else F host H": H(c20, inp, n) after the input's gas,
+before n < 4 and the selector) is pc_tip20.tl np_t20_pre, the token's
+initialized check and dispatch.rs's fork-gated selectors, and its else is
+np_tip20_rest, the rest of np_tip20. tests/node/pcvec/tip20_views pins it at
+T0 .. T15 against tl-evm-ref (a stored 0x100 reads true, as the
+reference's, where the hand-written views read the low byte).
 The node links nine (account_keychain, nonce, address_registry,
 storage_credits, tip20_core, tip403_registry, current_committee,
 zone_factory, zone_verifier). `src-tl/node/pc_lg_tip403_registry.tl`,
@@ -1550,7 +1564,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 45.8% of src-tl function lines.
+Ratchet: checked >= 45.9% of src-tl function lines.
 
 Raised to 43.7% when node/rpc_cache.tl dropped @legacy (with
 rpc_receipt_json and rpc_tx_to checked; 140,353 of 321,156 function
@@ -2610,6 +2624,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_tip20_channel_reserve_node.tl` | `tlg_tip20_channel_reserve_node_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip20_factory_node.tl` | `tlg_tip20_factory_node_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_tip20_node.tl` | `tlg_tip20_node_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_validator_config.tl` | `tlg_validator_config_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_zone_factory.tl` | `tlg_zone_factory_ws` | the words of this program, allocated here on first use |

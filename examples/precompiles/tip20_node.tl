@@ -1,0 +1,156 @@
+// TIP-20 token, node-bound (gen0): the selectors of Tempo's TIP20Token
+// (crates/precompiles/src/tip20/{mod,dispatch,roles}.rs) that the node
+// runs from this program, over the reference's storage layout of the
+// called token (np_dispatch sets np_t20_a, the module's account, to it);
+// node/pc_tip20.tl keeps the rest (node abi_group PA_TIP20 else
+// np_tip20_rest) and the prelude every selector runs first (host
+// np_t20_pre: the token's initialized check, then the selector's fork
+// gate, as dispatch.rs). examples/tip20_core.tl is the model of the
+// balance-moving surface the oracle checks; this program binds storage, so
+// its cells are the reference's fields (tip20/mod.rs #[contract]):
+//   slot 0 roles: Mapping<Address, Mapping<B256, bool>>
+//   slot 1 role_admins: Mapping<B256, B256>
+//   slot 6 quote_token: Address; slot 7 next_quote_token: Address (bytes
+//          12..31, the transfer policy id beside it)
+//   slot 8 total_supply, 9 balances, 10 allowances, 11 permit_nonces (T2+),
+//   slot 12 paused: bool, 13 supply_cap, 15 global_reward_per_token
+// Slice 1: the plain views, one metered SLOAD each (decimals and the role
+// constants none), each returned as a full ABI word: a bool as its stored
+// word != 0 (a stored 0x100 is true), an address as the word's low 20
+// bytes, as the reference reads them.
+ledger tip20_node;
+
+const DECIMALS: u256 = 6;
+// keccak256("PAUSE_ROLE"), "UNPAUSE_ROLE", "ISSUER_ROLE",
+// "BURN_BLOCKED_ROLE", "BURN_AT_ROLE" (roles.rs, mod.rs)
+const PAUSE_ROLE: u256 = 8869852433380650728159551495298996872176142317753676298730017449461910266989;
+const UNPAUSE_ROLE: u256 = 17348906321488394533951696364807228209147389490132821613036366320581948970158;
+const ISSUER_ROLE: u256 = 7827939756359045106484003464028499975400280143021696036101825111661675716898;
+const BURN_BLOCKED_ROLE: u256 = 52484176552545237234391475310330438735944236775325080557236641740083958127790;
+const BURN_AT_ROLE: u256 = 26218121730144811215848039491541554805459584461919609051829869396508267842087;
+// 2^160: an address is a word's value below it
+const ADDR_MOD: u256 = 1461501637330902918203684832716283019655932542976;
+
+state roles: map[address][bytes32] u256;
+state role_admins: map[bytes32] u256;
+state quote_word: u256;
+state next_quote_word: u256;
+state total_supply: u256;
+state balances: map[address] u256;
+state allowances: map[address][address] u256;
+state permit_nonces: map[address] u256;
+state paused_word: u256;
+state supply_cap: u256;
+state global_reward_per_token: u256;
+// the call's return word (a ghost, not storage)
+state out: u256;
+
+op balance_of(who: address) {
+    out = balances[who];
+}
+
+op allowance_of(owner: address, spender: address) {
+    out = allowances[owner][spender];
+}
+
+op get_total_supply() {
+    out = total_supply;
+}
+
+op get_supply_cap() {
+    out = supply_cap;
+}
+
+op is_paused() {
+    if paused_word != 0 {
+        out = 1;
+    } else {
+        out = 0;
+    }
+}
+
+op decimals() {
+    out = DECIMALS;
+}
+
+op quote_token() {
+    let w = quote_word;
+    out = w - (w / ADDR_MOD) * ADDR_MOD;
+}
+
+op next_quote_token() {
+    let w = next_quote_word;
+    out = w - (w / ADDR_MOD) * ADDR_MOD;
+}
+
+op nonces(who: address) {
+    out = permit_nonces[who];
+}
+
+op has_role(account: address, role: bytes32) {
+    if roles[account][role] != 0 {
+        out = 1;
+    } else {
+        out = 0;
+    }
+}
+
+op get_role_admin(role: bytes32) {
+    out = role_admins[role];
+}
+
+op pause_role() {
+    out = PAUSE_ROLE;
+}
+
+op unpause_role() {
+    out = UNPAUSE_ROLE;
+}
+
+op issuer_role() {
+    out = ISSUER_ROLE;
+}
+
+op burn_blocked_role() {
+    out = BURN_BLOCKED_ROLE;
+}
+
+op burn_at_role() {
+    out = BURN_AT_ROLE;
+}
+
+op get_global_reward_per_token() {
+    out = global_reward_per_token;
+}
+
+node account np_t20_a;
+node slot roles = 0;
+node slot role_admins = 1;
+node slot quote_word = 6;
+node slot next_quote_word = 7;
+node slot total_supply = 8;
+node slot balances = 9;
+node slot allowances = 10;
+node slot permit_nonces = 11;
+node slot paused_word = 12;
+node slot supply_cap = 13;
+node slot global_reward_per_token = 15;
+node ghost out;
+node abi_group PA_TIP20 else np_tip20_rest host np_t20_pre;
+node abi balance_of = 0x70a08231 returns out word;
+node abi allowance_of = 0xdd62ed3e returns out word;
+node abi get_total_supply = 0x18160ddd returns out word;
+node abi get_supply_cap = 0x8f770ad0 returns out word;
+node abi is_paused = 0x5c975abb returns out word;
+node abi decimals = 0x313ce567 returns out word;
+node abi quote_token = 0x217a4b70 returns out word;
+node abi next_quote_token = 0x7d0819b7 returns out word;
+node abi nonces = 0x7ecebe00 since T2 returns out word;
+node abi has_role = 0xac4ab3fb returns out word;
+node abi get_role_admin = 0x248a9ca3 returns out word;
+node abi pause_role = 0x389ed267 returns out word;
+node abi unpause_role = 0x309756fb returns out word;
+node abi issuer_role = 0x82aefa24 returns out word;
+node abi burn_blocked_role = 0x32ad9be8 returns out word;
+node abi burn_at_role = 0xc6990381 since T12 returns out word;
+node abi get_global_reward_per_token = 0x726ce324 returns out word;

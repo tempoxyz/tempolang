@@ -947,18 +947,6 @@ fn np_t20_burn_evs(tok: Tip20Addr, sender20: u64, amount: u64, memo32: u64) -> u
     return NP_OK;
 }
 
-// A view of one plain slot, returned as the whole word.
-fn np_t20_view_slot(tok: Tip20Addr, s: u64) -> u64 {
-    let k = np_tb(17);
-    let v = np_tb(18);
-    np_slot(k, s);
-    let r = np_sload(tok, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    return np_ret32(v);
-}
-
 // ---- string fields (storage/types/bytes_like.rs load_bytes_like) ----------
 
 const NP_STR_MAX = 16777088;             // NP_OUTCAP - 128: longest string read
@@ -1128,12 +1116,17 @@ fn np_need(n: u64, nargs: u64) -> u64 {
     return 0;
 }
 
-fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    r = np_acct_code(tok);
+// The token np_dispatch runs (a pointer to its 20 bytes): the account of
+// gen0's module of examples/precompiles/tip20_node.tl
+// (node/pc_lg_tip20_node.tl), whose prelude and else below read it.
+var np_t20_a: u64;
+
+// The module's prelude (its abi_group's host), after the input's gas: the
+// token's initialized check (tip20/dispatch.rs), then, for a selector,
+// UnknownFunctionSelector for one dispatch.rs does not schedule at this
+// fork. NP_OK: the module goes on to np_abi_ok and the selector.
+fn np_t20_pre(c20: u64, inp: u64, n: u64) -> u64 {
+    let r = np_acct_code(np_t20_a);
     if r != NP_OK {
         // tip20/dispatch.rs: before T4 a failed is_initialized (too little
         // gas for the account read) counts as an uninitialized token: a
@@ -1147,10 +1140,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(E_UNINITIALIZED);
     }
     if n < 4 {
-        if gas_tempo >= Fork.T1 {
-            return np_rev_empty();
-        }
-        return NP_OOG;
+        return np_nosel();
     }
     let sel = np_be(inp, 4);
     let op = np_t20_opi(sel);
@@ -1158,9 +1148,21 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     if op == 63 || gas_tempo < np_t20_since(op) {
         return np_unknown_sel(sel);
     }
-    if np_abi_ok(PA_TIP20, inp, n) == 0 {
-        return np_rev_empty();
+    return NP_OK;
+}
+
+// The module's else: the selectors it does not run, past its prelude and
+// np_abi_ok.
+fn np_tip20_rest(c20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+    let tok = np_t20_a;
+    if np_is_tip20(tok) {
+        return np_tip20(tok, c20, inp, n, np_t20_opi(sel));
     }
+    return np_uns(163);                      // unreachable: np_dispatch sets np_t20_a to a TIP-20
+}
+
+fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, op: u64) -> u64 {
+    let r = NP_OK;
     let am = np_tw(11);
     if op == 0 || op == 2 {
         // transfer(to, amount) / transferWithMemo(to, amount, memo)
@@ -1241,51 +1243,12 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let k = np_tb(20);
     let v = np_tb(21);
-    if op == 9 {
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        np_bal_slot(k, np_arg_addr(inp, 0));
-        r = np_sload(tok, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret32(v);
-    }
-    if op == 10 {
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        np_allow_slot(k, np_arg_addr(inp, 0), np_arg_addr(inp, 1));
-        r = np_sload(tok, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret32(v);
-    }
-    if op == 11 {
-        return np_t20_view_slot(tok, T20_TOTAL);
-    }
-    if op == 12 {
-        return np_t20_view_slot(tok, T20_CAP);
-    }
-    if op == 13 {
-        np_slot(k, T20_PAUSED);
-        r = np_sload(tok, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(load8(v + 31) != 0);
-    }
     if op == 14 {
         r = tlg_tip403_registry_do_token_policy_id(tok);
         if r != NP_OK {
             return r;
         }
         return np_ret64(tlg_tip403_registry_rd_view_out);
-    }
-    if op == 15 {
-        return np_ret64(6);
     }
     if op == 16 {
         return np_t20_view_string(tok, 2);
@@ -1295,57 +1258,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if op == 18 {
         return np_t20_view_string(tok, 4);
-    }
-    if op == 19 {
-        np_slot(k, 6);
-        r = np_sload(tok, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret_addr(v + 12);
-    }
-    if op == 20 {
-        np_slot(k, 7);
-        r = np_sload(tok, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret_addr(v + 12);
-    }
-    if op == 21 {
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        hd_map(k, np_arg_addr(inp, 0), 20, T20_NONCES);
-        r = np_sload(tok, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret32(v);
-    }
-    if op == 22 {
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        let k1 = np_tb(22);
-        hd_map(k1, np_arg_addr(inp, 0), 20, T20_ROLES);
-        hd_map2(k, np_arg(inp, 1), 32, k1);
-        r = np_sload(tok, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(load8(v + 31) != 0);
-    }
-    if op == 23 {
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        hd_map(k, np_arg(inp, 0), 32, T20_ROLE_ADMINS);
-        r = np_sload(tok, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret32(v);
     }
     if op >= 24 && op <= 27 {
         return np_t20_roles(tok, caller20, op, inp, n);
@@ -1394,15 +1306,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_t20_burn_at(tok, caller20, np_arg_addr(inp, 0), am);
         }
         return np_t20_burn_blocked(tok, caller20, np_arg_addr(inp, 0), am);
-    }
-    if op >= 33 && op <= 37 {
-        // PAUSE_ROLE() UNPAUSE_ROLE() ISSUER_ROLE() BURN_BLOCKED_ROLE() BURN_AT_ROLE()
-        np_t20_role_consts();
-        if op == 33 { return np_ret32(np_t_prole); }
-        if op == 34 { return np_ret32(np_t_urole); }
-        if op == 35 { return np_ret32(np_r_issuer); }
-        if op == 36 { return np_ret32(np_r_bblocked); }
-        return np_ret32(np_r_burnat);
     }
     if op == 39 {
         return np_t20_view_string(tok, 5);   // logoURI()
@@ -1492,9 +1395,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if op == 48 {
         return np_t20_view_opted(tok);
-    }
-    if op == 49 {
-        return np_t20_view_slot(tok, T20_GRPT);
     }
     if op == 50 || op == 51 {
         if np_need(n, 1) == 0 {

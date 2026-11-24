@@ -11,7 +11,8 @@
 # cell (drive_bytes_arg.tl), input_word.tl's word-wide plain inputs
 # (drive_input_word.tl), view_field.tl's field cell views
 # (drive_view_field.tl), revert_let.tl's computed revert arguments
-# (drive_revert_let.tl), ev_ghost.tl's when on a ghost (drive_ev_ghost.tl);
+# (drive_revert_let.tl), ev_ghost.tl's when on a ghost (drive_ev_ghost.tl),
+# abi_host.tl's abi group prelude host (drive_abi_host.tl);
 # gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
 # built pre-change gen0 executable; compare all original fixtures byte-for-byte.
@@ -29,7 +30,7 @@ chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
-  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ] && [ "$1" != view_field ] && [ "$1" != revert_let ] && [ "$1" != ev_ghost ]; then
+  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ] && [ "$1" != view_field ] && [ "$1" != revert_let ] && [ "$1" != ev_ghost ] && [ "$1" != abi_host ]; then
     if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! cmp -s "$T/$1.old.tl" "$T/$1.mod.tl"; then
       echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
     fi
@@ -59,6 +60,7 @@ run bool_word tlo drive_bool_word "a bool cell is its stored word's != 0: a whol
 run input_word tlw drive_input_word "plain inputs as wide as their externs: an address and a bytes32 read whole"
 run ev_ghost tlg drive_ev_ghost "an event whose when names a ghost: a log only when the op set it"
 run revert_let tlj drive_revert_let "a revert's computed argument: the let at its require, as the error's word"
+run abi_host tlu drive_abi_host "an abi group's prelude host: after the input's gas, before n < 4 and the selector; its failure is the call's"
 # list.tl: list cells, a scalar view, system N and a raw entry (gen0 accepts
 # it; the node runs the generated current_committee module, whose behavior
 # tests/node/pcvec/committee.txt checks against the reference)
@@ -96,7 +98,7 @@ for b in "$D"/bad_*.tl; do
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*|bad_revert_let_*)
+      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*|bad_revert_let_*|bad_abi_host_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue

@@ -685,7 +685,8 @@ fn np_ret_addr(a20: u64) -> u64 {
 
 fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     if np_is_tip20(addr20) {
-        return np_tip20(addr20, caller20, inp, n);
+        np_t20_a = addr20;                  // the module's account
+        return tlg_tip20_node_abi(caller20, inp, n);
     }
     let hi = np_be(addr20, 4);
     if hi == 0xcccccccc && hd_iszero(addr20 + 4, 15) && load8(addr20 + 19) == 1 {
