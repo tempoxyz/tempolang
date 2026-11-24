@@ -9,11 +9,18 @@
 #           scripts/bench-box/setup.sh's funded localnet: the same genesis
 #           every run), the validators pinned to VAL_CPUS, the pre-signed
 #           blast (scripts/mixnet/blast.sh, open loop at RATE tx/s into every
-#           validator's RPC for SECS s, its senders on LOAD_CPUS, the signed
-#           groups shared by every run). The value: transactions in finalized
+#           validator's RPC for SECS s, its senders on LOAD_CPUS; expiring
+#           nonces are signed again for each run, their valid_before from
+#           its clock). The value: transactions in finalized
 #           blocks built inside the steady window (the blast's first second
 #           + WARM to its last), per second (scripts/mixnet/landed.sh from
-#           the validators' logs). Valid when the validators agree on every
+#           the validators' logs). The blast's transactions are half
+#           EIP-1559 TIP-20 transfers and half 0x76 transfers on expiring
+#           nonces (MIX "1 0 0 0 1", valid VALID s ahead), as the real-state
+#           load (txgen's tip20 preset, docs/REAL_STATE.md) is all of the
+#           second kind: the build path's expiring-nonce lane shows here
+#           (before Nov 24 the blast was MIX "1": a separate series).
+#           Valid when the validators agree on every
 #           finalized view's digest (conflicts=0), none failed a block import
 #           (fail=0) and blocks landed.
 #   replay  Mgas/s replaying scripts/node-replay/synth.sh's chain (BLOCKS x
@@ -41,7 +48,9 @@
 #      seconds for the devnet to finalize its first blocks, default 120),
 #      ACCOUNTS / FIRST (the funded senders, setup.sh's), VAL_CPUS /
 #      LOAD_CPUS (taskset lists; default the last max(4, nproc/6) CPUs for
-#      the load, the rest for the validators), BLAST_ENV (extra blast.sh
+#      the load, the rest for the validators), MIX / VALID (the blast's
+#      kinds, default "1 0 0 0 1", and the expiring nonces' valid_before
+#      in s, default 240: at most 300 ahead from T11), BLAST_ENV (extra blast.sh
 #      environment), REPLAY_CORES (default min(16, nproc)), BLOCKS / TXS /
 #      SYNTH_ACCOUNTS (synth.sh's, default 200 / 16000 / 100000),
 #      BUILD_ONLY=1 (build both arms and stop)
@@ -49,6 +58,7 @@ set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R"
 A=${1:?usage: ab.sh <ref a> <ref b>}; B=${2:?usage: ab.sh <ref a> <ref b>}
 WORK=${WORK:-$HOME/bench-box}; N=${N:-3}; MODES=${MODES:-landed replay}
+MIX=${MIX:-1 0 0 0 1}; VALID=${VALID:-240}
 NV=${VALIDATORS:-4}; RATE=${RATE:-60000}; SECS=${SECS:-60}; WARM=${WARM:-15}; SETTLE=${SETTLE:-10}
 START_S=${START_S:-120}; ACCOUNTS=${ACCOUNTS:-10000}; FIRST=${FIRST:-10}
 P=$(nproc); NL=$((P / 6)); [ "$NL" -ge 4 ] || NL=4
@@ -85,7 +95,7 @@ ID=$(date -u +%Y%m%dT%H%M%SZ)-${SA:0:8}-${SB:0:8}; O=$WORK/runs/$ID; mkdir -p "$
 {
   echo "ab a=$A ($SA)${ENV_A:+ env: $ENV_A} b=$B ($SB)${ENV_B:+ env: $ENV_B}"
   echo "box host=$(hostname) cpus=$P mem_gb=$(free -g | awk '/^Mem/ { print $2 }') cpu=\"$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo)\" kernel=$(uname -r)"
-  echo "settings N=$N modes=\"$MODES\" validators=$NV rate=$RATE secs=$SECS warm=$WARM val_cpus=$VAL_CPUS load_cpus=$LOAD_CPUS replay_cores=$RC synth=${BLOCKS}x$TXS/$SACC"
+  echo "settings N=$N modes=\"$MODES\" validators=$NV rate=$RATE mix=\"$MIX\" valid=$VALID secs=$SECS warm=$WARM val_cpus=$VAL_CPUS load_cpus=$LOAD_CPUS replay_cores=$RC synth=${BLOCKS}x$TXS/$SACC"
   [ ! -s "$L/funded" ] || echo "localnet $(cat "$L/funded") genesis=$(sha256sum < "$L/genesis.json" | cut -c1-16)"
 } | tee "$O/header"
 [ "${BUILD_ONLY:-0}" != 1 ] || exit 0
@@ -113,7 +123,7 @@ landed() { # landed <arm> <round>
     sleep 2
   done
   if [ "$v" = 1 ]; then
-    env $BLAST_ENV RATE="$RATE" ACCOUNTS="$ACCOUNTS" FIRST="$FIRST" SETTLE="$SETTLE" BLAST_CPUS="$LOAD_CPUS" \
+    env MIX="$MIX" VALID="$VALID" $BLAST_ENV RATE="$RATE" ACCOUNTS="$ACCOUNTS" FIRST="$FIRST" SETTLE="$SETTLE" BLAST_CPUS="$LOAD_CPUS" \
       BLAST_DIR="$lg/blast" SIGN_DIR="$WORK/sig-$RATE-$SECS-$ACCOUNTS" \
       bash scripts/mixnet/blast.sh "$rpcs" "$SECS" > "$lg/blast.log" 2>&1 || v=0
     if [ -s "$lg/blast/acc" ]; then

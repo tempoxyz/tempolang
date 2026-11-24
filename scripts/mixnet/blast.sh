@@ -178,10 +178,25 @@ if [ -f "$G/done" ]; then SIGNED=reused
 else
   SIGNED=fresh; rm -rf "$G"; mkdir -p "$G"
   awk -v n="$NGROUPS" -v g="$G" '{ print > (g "/k" ((NR - 1) % n)) }' "$W/k"
-  seq 0 $((NGROUPS - 1)) | xargs -P "$SIGNERS" -I{} sh -c '
-    c=$(( $(wc -l < "$1/k{}") * $2 ))
-    { echo "C $3 $4 $5 $6 $c $(({} * 100000000)) $7"; cat "$1/k{}"; } | nice -n 5 "$8" | grep "^X " > "$1/tx{}"' _ \
-    "$G" "$PER" "$CID" "$MAXFEE" "$GAS" "$NOW" "$VALID $MIX6 $TOKEN $FEE_TOKEN $MIXX" "$W/node_load"
+  sign() { # sign <now> <group...>: the groups, SIGNERS at once, on that clock
+    s_now=$1; shift
+    printf '%s\n' "$@" | xargs -P "$SIGNERS" -I{} sh -c '
+      c=$(( $(wc -l < "$1/k{}") * $2 ))
+      { echo "C $3 $4 $5 $6 $c $(({} * 100000000)) $7"; cat "$1/k{}"; } | nice -n 5 "$8" | grep "^X " > "$1/tx{}"' _ \
+      "$G" "$PER" "$CID" "$MAXFEE" "$GAS" "$s_now" "$VALID $MIX6 $TOKEN $FEE_TOKEN $MIXX" "$W/node_load"
+  }
+  # an expiring nonce's valid_before is the signing clock plus VALID (at
+  # most 300 s ahead of its block from T11), and signing every group fresh
+  # took 250 s on a 12-CPU box (RATE 60000, SECS 60): signed on the clock
+  # signing started at, half the blast had expired before it was sent. So
+  # timed groups are signed on the clock signing ends at, estimated from
+  # group 0 signed alone (signed again with the others)
+  SNOW=$NOW
+  if [ "$TIMED" -gt 0 ] && [ "$NGROUPS" -gt 1 ]; then
+    a=$(date +%s.%N); sign "$NOW" 0; b=$(date +%s.%N)
+    SNOW=$(awk -v a="$a" -v b="$b" -v g="$NGROUPS" -v p="$SIGNERS" 'BEGIN { printf "%d", b + (b - a) * int((g + p - 1) / p) * 1.1 + 1 }')
+  fi
+  sign "$SNOW" $(seq 0 $((NGROUPS - 1)))
   n=$(cat "$G"/tx* | wc -l)
   [ "$n" = $((ACCOUNTS * PER)) ] || { echo "blast.sh: signed $n of $((ACCOUNTS * PER))" >&2; exit 1; }
   touch "$G/done"
@@ -197,7 +212,7 @@ while [ "$s" -lt "$SENDERS" ]; do
   fi
   s=$((s + 1))
 done
-echo "blast: rpcs=${ADDRS[*]} chain=$CID senders=$SENDERS conns=$CONNS depth=$DEPTH batch=$BATCH cpus=${BLAST_CPUS:-any} rate=$RATE accounts=$ACCOUNTS groups=$NGROUPS per=$PER mix=[$MIX6 $MIXX] signed=$(cat "$W"/tx[0-9]* | wc -l) $SIGNED in ${SIGN}s"
+echo "blast: rpcs=${ADDRS[*]} chain=$CID senders=$SENDERS conns=$CONNS depth=$DEPTH batch=$BATCH cpus=${BLAST_CPUS:-any} rate=$RATE accounts=$ACCOUNTS groups=$NGROUPS per=$PER mix=[$MIX6 $MIXX] signed=$(cat "$W"/tx[0-9]* | wc -l) $SIGNED in ${SIGN}s clock=${SNOW:-$NOW}"
 B0=0; [ "$OFFLINE" = 1 ] || B0=$(printf '%d' "$(q1 eth_blockNumber)")
 times > "$W/times1"
 # client-completeness: begin
