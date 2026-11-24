@@ -72,6 +72,11 @@ exec ${TXGEN_CPUS:+taskset -c $TXGEN_CPUS} "$TXGEN_BENCH_BIN" "\$@"
 EOF
 chmod +x "$out/bench"
 chmod +x "$out/txgen-tempo"
+# tempo's txgen pipeline runs `ulimit -Sn unlimited`, which bash refuses
+# where the hard nofile limit is finite (always for root: boxes); `hard` is
+# what it asks for. Patched in the checkout setup.sh made (both stages).
+_h=$SD/src/tempo/contrib/bench/txgen/helpers.nu
+! grep -q 'ulimit -Sn unlimited' "$_h" 2> /dev/null || sed -i 's/ulimit -Sn unlimited/ulimit -Sn hard/' "$_h"
 tnu() { (cd "$SD/src/tempo" && nu -I "$SD/src/tempo" "$SB_ROOT/scripts/storage/txgen.nu" "$@"); }
 tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --log-dir "$out/node" \
   --keys "$nd/127.0.0.1:8000" --http-port "$PORT" > "$out/argv.raw" 2> "$out/argv.removed"
