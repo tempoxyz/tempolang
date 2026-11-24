@@ -1496,15 +1496,19 @@ fn pax_lg_destroy(a20: u64) -> u64 {
 
 // ---- workers ----
 
-// Window block i decoded in place (the parse tables' block 0): its
-// transaction count, or 2^64 - 1 when it does not decode.
-@pre(i < 65536) fn pax_decode(i: u64) -> u64 {
+// Window block i decoded in place (the parse tables' block 0; lazy 1: its
+// transactions decoded when read, codec.tl dec_txl): its transaction count, or
+// 2^64 - 1 when it does not decode.
+@pre(i < 65536) fn pax_decode(i: u64, lazy: u64) -> u64 {
     let o = span_ld64(pax_g_off(), 131072, 2 * i);
     let len = span_ld64(pax_g_off(), 131072, 2 * i + 1);
     if o > PAX_STAGE || len > PAX_STAGE - o {
         return pax_bad();        // the committer staged the window's blocks inside PAX_STAGE
     }
-    if pax_dec(pax_base + o, len) != 0 {
+    dec_lazy = lazy;             // its transactions kept as their bytes (codec.tl)
+    let d = pax_dec(pax_base + o, len);
+    dec_lazy = 0;
+    if d != 0 {
         return 18446744073709551615;
     }
     return pax_l(fld(0, B_TXS));
@@ -1663,7 +1667,7 @@ fn pax_tri(nw: u64) -> u64 {
         return 0;
     }
     pax_trn = i + nw;
-    if pax_decode(i) != 18446744073709551615 && pax_blk(0, 1) == 1 {
+    if pax_decode(i, 0) != 18446744073709551615 && pax_blk(0, 1) == 1 {
         pax_tst(IMP_PA_TROOT + 8 * ((pax_gen % 2) * IMP_PA_TRB + i), pax_gen);
     }
     return 1;
@@ -2172,7 +2176,7 @@ fn pax_sq_resolve() -> u64 {
     pax_sqn = 0;
     let past = 0;
     while i < e fuel 65536 {
-        let n = pax_decode(i);
+        let n = pax_decode(i, 1);
         if n == 18446744073709551615 {
             pax_bad_blk = 1;
             pax_sq_resolve();
@@ -2194,6 +2198,11 @@ fn pax_sq_resolve() -> u64 {
                 if pax_xn < PAX_CAP && pax_tkind(fld(txs, k)) == 2 {
                     pax_xn = pax_xn + 1;   // at most one per window transaction
                 }
+            }
+            if gk % nw == w && dec_txl(fld(txs, k)) != 0 {
+                pax_bad_blk = 1;         // this worker's transaction does not decode
+                pax_sq_resolve();
+                return g;
             }
             if gk < PAX_CAP && gk % nw == w && gk >= past {
                 // the committer's transaction, read again only once it
@@ -2259,7 +2268,7 @@ fn pax_sq_resolve() -> u64 {
 // own state.
 @pre(w < PAX_MAXW && e <= 65536) fn pax_p2(w: u64, i: u64, e: u64, g: u64) -> u64 {
     while i < e fuel 65536 {
-        let n = pax_decode(i);
+        let n = pax_decode(i, 1);
         if n == 18446744073709551615 {
             pax_bad_blk = 1;
             return 0;
@@ -2320,6 +2329,10 @@ fn pax_sq_resolve() -> u64 {
                 z = z + 1;
             }
             let len = 0;
+            if dec_txl(fld(txs, k)) != 0 {
+                pax_bad_blk = 1;         // phase 1 decoded only its own worker's
+                return 0;
+            }
             if pax_tkind(fld(txs, k)) == 2 {
                 pax_xguess(gk);
             }
@@ -2709,6 +2722,13 @@ fn pax_eq(a: u64, b: u64) -> u64 {
 // 1 for a system transaction; with TL_PAR_XPTR, 2 for an expiring-nonce
 // one (its record the committer checks in full); 0 otherwise
 fn pax_tkind(t: u64) -> u64 {
+    let ty = dec_txl_type(t);
+    if ty != 0 && ty != 0x76 && ty < 256 {
+        return 0;                // neither legacy (a system tx) nor 0x76 (an expiring nonce)
+    }
+    if dec_txl(t) != 0 {
+        return 0;                // its worker (phase 1) finds it does not decode
+    }
     let k = pax_is_system(t);
     if (k & 1) == 1 {
         return 1;

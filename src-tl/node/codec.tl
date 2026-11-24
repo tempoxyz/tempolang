@@ -24,6 +24,7 @@ const K_TOPT = 13;    // alloy trailing(canonical) option: 0x80 = None only when
 const K_NZU64 = 14;   // canonical nonzero u64 (NonZeroU64); arg != 0: must equal arg
 const K_ENUM = 15;    // canonical integer <= arg (u8 enums such as SignatureType)
 const K_SIG = 16;     // signature bytes checked by sig_check(dep, off, len, arg) (sig.tl)
+const K_TXL = 17;     // a block's transaction kept as its bytes (dec_lazy; po, pl its item): dec_txl decodes it
 
 const MAX_SCH = 64;
 const MAX_SE = 512;
@@ -44,6 +45,10 @@ var po: [u64; POOL];
 var pl: [u64; POOL];
 var pp: [u64; POOL];
 var pn: u64;
+// 1: dec_listof keeps each K_TX item as its bytes (K_TXL), decoded when
+// read (dec_txl): TL_PARX workers run ~1/12 of a block's transactions
+// (exec/par_ahead.tl pax_dec).
+var dec_lazy: u64;
 
 // Depth budgets of the decode cycle (dec_field, dec_field_strict, dec_struct,
 // dec_listof, tempo.tl's dec_tx and sig.tl's sig_check chain, @rec) and of
@@ -148,6 +153,50 @@ var codec_err_at: u64;
 @total @bound(16) fn pool_k(i: u64) -> u64 {
     if i >= POOL { exit(99); }
     return pk[i];
+}
+
+// Slot t, a transaction dec_listof kept as its bytes (K_TXL), decoded in
+// place as dec_listof would have (dec_field's K_TX over its item): 0 when
+// it decodes whole or was decoded already, else 1.
+fn dec_txl(t: u64) -> u64 {
+    if t >= POOL { exit(99); }
+    if pk[t] != K_TXL {
+        return 0;
+    }
+    let n = pl[t];
+    let p = pool_span(t, n);
+    let e = dec_field(DEC_DEP, K_TX, 0, t, p, n);
+    if e != 0 || rd_end != wadd(p, n) {
+        return 1;
+    }
+    return 0;
+}
+
+// The type byte of slot t's transaction (TxType: a list is legacy, 0),
+// read from a K_TXL slot's bytes (an item dec_listof's rlp_hdr checked)
+// without decoding it; 256 when they hold no type byte.
+fn dec_txl_type(t: u64) -> u64 {
+    if t >= POOL { exit(99); }
+    if pk[t] != K_TXL {
+        return po[t];
+    }
+    let n = pl[t];
+    if n < 2 {
+        return 256;
+    }
+    let p = pool_span(t, n);
+    let b = mem_ld8(p, n, 0);
+    if b >= 0xc0 {
+        return 0;
+    }
+    let o = 1;
+    if b >= 0xb8 {
+        o = b - 0xb6;            // past the 1 + (b - 0xb7) header bytes
+    }
+    if b < 0x80 || o >= n {
+        return 256;
+    }
+    return mem_ld8(p, n, o);
 }
 
 // The n bytes of slot f's span (n must be pl[f]).
@@ -609,9 +658,22 @@ var codec_err_at: u64;
         if s >= POOL || qo > eo {
             return fail(RLP_E_CAP, p);  // never: pool_alloc(cnt) reserved c .. c + cnt
         }
-        e = dec_field(dep - 1, kind, arg, s, p + qo, eo - qo);
-        if e != 0 {
-            return e;
+        if dec_lazy == 1 && kind == K_TX {
+            // the item's header only; dec_txl decodes the rest when read
+            e = rlp_hdr(p + qo, end);
+            if e != 0 {
+                return fail(e, wadd(p, qo));
+            }
+            pk[s] = K_TXL;
+            pv[s] = 0;
+            po[s] = p + qo;
+            pl[s] = wsub(rd_end, p + qo);
+            pp[s] = 1;
+        } else {
+            e = dec_field(dep - 1, kind, arg, s, p + qo, eo - qo);
+            if e != 0 {
+                return e;
+            }
         }
         let r = rd_end;
         if r < p {
