@@ -664,6 +664,12 @@ fn v2r_take(j: u64, n: u64) -> u64 {
     if nl == 0 {
         return wipe;
     }
+    return v2r_ov_merge(j, nl, wipe);
+}
+
+// Job j's staged leaves (the last ones taken) merged over the layers'
+// leaves at array 2 [0, nl): wipe back.
+fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
     let e = v2r_jp(j);
     let lf = pf_r64(e, V2R_JE, 32);
     let ln = pf_r64(e, V2R_JE, 40);
@@ -1821,8 +1827,10 @@ const V2R_IDB = 1048576;          // V2R_NCAP u32 ids
 const V2R_BMAP = 524288;          // bucket map: u32 entry + 1
 const V2R_BMB = 2097152;
 const V2R_BECAP = 262144;
-const V2R_BEE = 40;               // entry: key @0 | job @8 | staged off @16 | staged n @24 | map slot @32
-const V2R_BEB = 10485760;
+const V2R_BEE = 96;               // entry: key @0 | job @8 | staged off @16 | staged n @24 | map slot @32 | base kept @40 | layer leaves off @48 | n @56 | wipe @64 | refs off @72 | n @80
+const V2R_BEB = 25165824;
+const V2R_LLCAP = 1048576;        // layer leaves kept per bucket and epoch
+const V2R_LLB = 201326592;        // V2R_LLCAP * V2_LR
 const V2R_ASCAP = 2097152;        // staged leaves kept for the comparison
 const V2R_ASB = 402653184;        // V2R_ASCAP * V2_LR
 const V2R_AHALF = 2228224;        // V2R_JCAP / 2: the ahead regions start over past it
@@ -1844,6 +1852,9 @@ var v2r_as: u64;
 var v2r_resort: u64;              // 1: a note changed its key
 @range(262145) var v2r_nbe: u64;
 @range(2097153) var v2r_nas: u64;
+var v2r_ll: u64;
+@range(1048577) var v2r_nll: u64;
+var v2r_ahbase: u64;              // ahead jobs that reused a bucket's base
 var v2r_ahj: u64;                 // the ahead regions (shared)
 var v2r_ahl: u64;
 var v2r_ahrf: u64;
@@ -1894,6 +1905,7 @@ var v2r_ahns: u64;
     v2r_ids2 = mpt_block(V2R_IDB, 1);
     v2r_bm = mpt_block(V2R_BMB, 1);
     v2r_be = mpt_block(V2R_BEB, 1);
+    v2r_ll = mpt_block(V2R_LLB, 1);
     v2r_as = mpt_block(V2R_ASB, 1);
     v2r_ahready = 1;
     return 0;
@@ -2281,6 +2293,7 @@ fn v2r_ah_put(t: u64, b: u64, j: u64, off: u64, n: u64) -> u64 {
     v2r_st(e2, V2R_BEE, 16, off);
     v2r_st(e2, V2R_BEE, 24, n);
     v2r_st(e2, V2R_BEE, 32, h);
+    v2r_st(e2, V2R_BEE, 40, 0);
     v2r_bmw(h, i + 1);
     v2r_nbe = i + 1;
     return 0;
@@ -2297,6 +2310,7 @@ fn v2r_ah_flush() -> u64 {
     }
     v2r_nbe = 0;
     v2r_nas = 0;
+    v2r_nll = 0;
     v2r_anj = 0;
     v2r_anl = 0;
     v2r_anr = 0;
@@ -2322,6 +2336,7 @@ fn v2r_ah_drop() -> u64 {
     }
     v2r_nbe = 0;
     v2r_nas = 0;
+    v2r_nll = 0;
     v2r_anj = 0;
     v2r_anl = 0;
     v2r_anr = 0;
@@ -2403,12 +2418,83 @@ fn v2r_ah_out() -> u64 {
     }
     v2r_st(v2r_op(jb), V2R_OE, 0, 0);
     v2r_take(jb, m);
-    if v2r_overlay(jb, V2X_FS, hk, v2_lo8(b, d), v2_hi8(b, d)) == 0 {
+    // the bucket's base (the layers' leaves of its range and its page
+    // refs) depends only on the epoch, which every entry shares: taken
+    // once per bucket and epoch, then reused by every later plan of it
+    let ei = v2r_ah_get(t, b);
+    if ei != V2_NONE && v2r_ld(v2r_bep(ei), V2R_BEE, 40) == 1 {
+        let be = v2r_bep(ei);
+        let lo = v2r_ld(be, V2R_BEE, 48);
+        let ln = v2r_ld(be, V2R_BEE, 56);
+        if lo > V2R_LLCAP || ln > V2R_LLCAP - lo || ln > V2_LRCAP {
+            return v2r_halt(V2R_HALT + 2);
+        }
+        let q = 0;
+        while q < ln && q < V2_LRCAP fuel V2_LRCAP {
+            rlp_copy_from(v2_lrp(2, q), V2_LR, 0, v2r_llp(wadd(lo, q)), V2_LR, 0, V2_LR);
+            q = q + 1;
+        }
+        if ln > 0 {
+            v2r_ov_merge(jb, ln, 0);
+        }
+        if v2r_ld(be, V2R_BEE, 64) == 0 {
+            let je = v2r_jp(jb);
+            v2r_st(je, V2R_JE, 48, v2r_ld(be, V2R_BEE, 72));
+            v2r_st(je, V2R_JE, 56, v2r_ld(be, V2R_BEE, 80));
+        }
+        v2r_ah_put(t, b, jb, off, m);
+        v2r_ahbase = wadd(v2r_ahbase, 1);
+        v2r_ahjobs = wadd(v2r_ahjobs, 1);
+        return 0;
+    }
+    let nl = 0;
+    let wipe = 0;
+    if v2l_on() == 1 {
+        nl = v2l_leaves(V2X_FS, hk, v2_lo8(b, d), v2_hi8(b, d));
+        wipe = v2l_wipe;
+    }
+    let keep = 0;
+    let lo2 = v2r_nll;
+    if nl <= V2_LRCAP && lo2 <= V2R_LLCAP && nl <= V2R_LLCAP - lo2 {
+        keep = 1;
+        let q2 = 0;
+        while q2 < nl && q2 < V2_LRCAP fuel V2_LRCAP {
+            rlp_copy_from(v2r_llp(wadd(lo2, q2)), V2_LR, 0, v2_lrp(2, q2), V2_LR, 0, V2_LR);
+            q2 = q2 + 1;
+        }
+        let nll = wadd(lo2, nl);
+        if nll <= V2R_LLCAP {
+            v2r_nll = nll;
+        }
+    }
+    if nl > 0 {
+        v2r_ov_merge(jb, nl, wipe);
+    }
+    let rf = v2r_nr;
+    if wipe == 0 {
         v2r_refs(jb, V2X_FS, hk, v2_lo8(b, d), v2_hi8(b, d));
     }
+    let rn = wsub(v2r_nr, rf);
     v2r_ah_put(t, b, jb, off, m);
+    let ei2 = v2r_ah_get(t, b);
+    if keep == 1 && ei2 != V2_NONE {
+        let be2 = v2r_bep(ei2);
+        v2r_st(be2, V2R_BEE, 48, lo2);
+        v2r_st(be2, V2R_BEE, 56, nl);
+        v2r_st(be2, V2R_BEE, 64, wipe);
+        v2r_st(be2, V2R_BEE, 72, rf);
+        v2r_st(be2, V2R_BEE, 80, rn);
+        v2r_st(be2, V2R_BEE, 40, 1);
+    }
     v2r_ahjobs = wadd(v2r_ahjobs, 1);
     return 0;
+}
+
+@span(return, V2_LR) fn v2r_llp(i: u64) -> u64 {
+    if v2r_ll == 0 || i >= V2R_LLCAP {
+        exit(V2R_HALT);
+    }
+    return mpt_sl(v2r_ll, V2R_LLB, i * V2_LR, V2_LR);
 }
 
 // Jobs for the changed buckets of the sorted notes [0, n).
@@ -2594,7 +2680,7 @@ fn v2r_ah_go() -> u64 {
     if v2r_getpid() != v2r_ahpid {
         return 0;
     }
-    if v2r_ah_epoch_same() == 0 || v2r_anj > V2R_AHALF || v2r_anl > V2R_AHALF || v2r_anr > V2R_RCAP / 2 || v2r_nas > V2R_ASCAP / 2 || v2r_nbe > V2R_BECAP / 2 {
+    if v2r_ah_epoch_same() == 0 || v2r_anj > V2R_AHALF || v2r_anl > V2R_AHALF || v2r_anr > V2R_RCAP / 2 || v2r_nas > V2R_ASCAP / 2 || v2r_nbe > V2R_BECAP / 2 || v2r_nll > V2R_LLCAP / 2 {
         v2r_ah_flush();
     }
     let n = v2r_nn;
@@ -3022,6 +3108,9 @@ fn v2r_fix_all(acct: u64) -> u64 {
     }
     if i == 16 {
         return v2r_ahns;
+    }
+    if i == 17 {
+        return v2r_ahbase;
     }
     if i == 10 {
         return v2r_nh;
