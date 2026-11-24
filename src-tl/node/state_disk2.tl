@@ -698,6 +698,13 @@ fn sd2_ahead() -> u64 {
         sd2_ah_at = 0;
     }
     sd2_ah_seen = sd2_lsn;
+    if st_in_block == 0 {
+        // positioning (ovl_home, an overlay switch: sf_unapply and
+        // sf_apply write every record back): no root of that state is due,
+        // and once a block's batch was kept the lists start empty, so each
+        // record would be noted again; the block's first write catches up
+        return 0;
+    }
     if sd2_lsn < sd2_ah_at + SD2_AHEAD {
         return 0;
     }
