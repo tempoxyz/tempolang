@@ -1884,3 +1884,70 @@ Rust / B, Rust, A / Rust, A, B). A is main 70ab9389
 ~/rsb/v2core/plan7.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/run-{A,B}.sh load {reth,tempolang@disk2} p7-r<n>-<arm>
 ~/rsb/v2core/diag11.sh m0b TL_PERFMAP=1   # the profile: perf -g on 30 s of the cold phase
 ```
+
+## 100 GiB: the disk2 load on a box, OOM at 24G (2026-11-24)
+
+The load half of "100 GiB: bloat100gf import and datadir on a box" above, on a second box (the first expired),
+with disk2 at main a34bb9ce (bundle 0.1.0-tempolang+a34bb9ce4a50-dirty:
+the dirty file is scripts/storage/stage100.sh's profile output, which the
+ELF does not include; sx_validator_full sha256 dcbf8a7e...). Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- Box: boxctl m4-metal-large in FRA2 (pyramid-prd-s100l-f0d3), the same
+  hardware as that section (EPYC 9254, 377 GiB, ext4 RAID0 of two PM9A3 NVMe
+  disks, kernel 7.0.0-43). bloat100gf generated in 57 s. `CPUS=0-7`,
+  `COLD=1`, txgen `tip20` at 50,000 tx/s offered for 90 s cold then warm,
+  1,000 senders a phase. Load averages (1 min) at the start: imports 10.25
+  and 0.31, loads 2.14 (24G) and 1.05 (no cap).
+
+```
+sh scripts/storage/stage100.sh prep; sh scripts/storage/stage100.sh data
+sh scripts/storage/stage100.sh import tempolang@disk2
+sh scripts/storage/stage100.sh load tempolang@disk2              # MEM_CAP=24G, the method
+MEM_CAP= sh scripts/storage/stage100.sh load tempolang@disk2     # after a fresh import: no cap
+```
+
+| Metric | disk2, a34bb9ce |
+|---|---|
+| Import wall time (N=2) | 1,225 s [1,221-1,229] |
+| Datadir | 64.09 GB (38.1 B/slot) |
+| **Load at MEM_CAP=24G** | **OOM-killed in the cold phase, at block 29** |
+| Load without a cap: cold tx/s | 2,646 (246,764 txs in 258 blocks) |
+| Load without a cap: warm tx/s | 2,692 (251,325 txs in 251 blocks) |
+| Cold / warm block p50 / p99 | 344 / 1,220 ms; 356 / 1,264 ms |
+| Cold / warm device read per tx | 5,206 B / 690 B |
+| Load cgroup peak (no cap) | 47.3 GB |
+
+- **At the method's 24 GiB cap the disk2 node does not survive 100 GiB.**
+  The kernel's memcg OOM killer took sx_validator_full with 24.6 GB of
+  anonymous memory (cgroup anon 25.5 GB at the 25,165,824 kB limit). Without a
+  cap the node's cgroup peaked at 47.3 GB. At 10 GiB disk2 runs inside
+  24G, so its resident state grows with the dataset. That is what to fix
+  before 100 GiB can be measured on the method.
+- **No read waits on the validator thread without memory pressure, so
+  ur_get_batch stays unwired.** Uncapped, 30 s of the cold phase sampled
+  every 10 ms: running 88.3%, sleeping 11.5% (poll, the RPC socket), in D
+  0.2%. Its switch-outs: poll 1,691, fsync 784, socket reads 341, and none
+  in pread or a page fault. On CPU (cpu-clock, symbols from a
+  byte-identical build): kernel 10.9%, vgl_vt_node_propose 12.9%, pf_r32
+  10.1% (page decode), rlp_copy 4.0%, mpt_sl 3.7%, the delta-layer union
+  v2lu_slo / v2lu_add 5.3%, RPC JSON rj_b / rj_hex / rj_mem 6.5%, kept-record
+  lookups sd2k_ptr / sd2k_find 3.6%.
+- **At the 24G cap the thread's waits were reclaim, not reads.** In the
+  20 s before the kill, 99.6% of its CPU samples were in the kernel (LRU
+  lock unlocks 33%, page zeroing 9%, shrink_folio_list and evict_folios),
+  and of its 18,037 switch-outs 12,363 were page faults on file-backed
+  pages (filemap_fault, mostly in rlp_copy, ct_fp_mul2 and mpt_sl: the
+  binary's own text and data evicted and read back), 4,138 were memcg
+  charges, and 2 were pread. v2 reads pages with pread, so ur_get_batch
+  would not reach these waits.
+- An arm at MEM_CAP=64G is not reported: the startup axis ran at the same
+  time, on the same port and datadir, and its node took txgen's
+  transactions until it was OOM-killed. The uncapped arm ran alone, on a fresh import.
+- Rust tempo at 100 GiB stays as in that section: import > 3,131 s, unfinished,
+  449 GB written. It cannot be completed on boxctl. keep_alive is at most
+  2 h, which Rust's import (~1.5 h, est.) plus its load does not fit. A
+  datadir cannot move to a second box either: boxes have no shared storage, and
+  copy_files streams through Pyramid, not 450+ GB. It needs a host
+  with ~1.2 TB free (dump 108 GB, datadir > 449 GB, the load's copy as
+  much again) for ~2.5 h: dev-georgios has 89 GB free.

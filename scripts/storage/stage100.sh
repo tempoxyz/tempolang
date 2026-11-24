@@ -195,6 +195,11 @@ profile() { # impl
     awk '{ n++; s[$1]++; if ($1 != "R") w[$1 " " $2]++ }
       END { for (k in s) printf "state %s %d %.1f%%\n", k, s[k], 100 * s[k] / n
             for (k in w) printf "wait %s %d %.1f%%\n", k, w[k], 100 * w[k] / n }' "$out.states" | sort -k3 -nr > "$out.summary"
+    # text copies that outlive the box: the on-CPU samples by address (map
+    # them with the validator's tlc build0 syms) and the switch-out stacks
+    [ ! -f "$out.cpu.data" ] || perf script -i "$out.cpu.data" -F ip 2> /dev/null | sort | uniq -c | sort -nr > "$out.cpu.ips"
+    [ ! -f "$out.sw.data" ] || perf script -i "$out.sw.data" -F ip,sym 2> /dev/null > "$out.sw.txt"
+    cp "/proc/$pid/exe" "$out.elf" 2> /dev/null || :
     if [ -f "$out.sw.data" ]; then
       # switches out of the thread, by the first kernel path in the stack that blocks
       perf script -i "$out.sw.data" -F ip,sym 2> /dev/null | awk '

@@ -649,7 +649,12 @@ next:
    100 GiB runs on a box with scripts/storage/stage100.sh: on 2026-11-24
    disk2 imported bloat100gf in 1,235 s into a 64.1 GB datadir (38.1
    B/slot), while Rust's import had not finished after 3,131 s and 449 GB
-   (REAL_STATE.md, "100 GiB"). The load is still to run there.
+   (REAL_STATE.md, "100 GiB"). Its load is OOM-killed at MEM_CAP=24G
+   (uncapped: 2,646 cold and 2,692 warm tx/s, a 47.3 GB cgroup peak), so
+   the node's resident state must stop growing with the dataset first.
+   Without memory pressure the validator thread shows no read waits, so
+   store/uring.tl's batch reads stay unwired. Rust's 100 GiB import does not
+   finish inside a box's 2 h, and a datadir cannot move between boxes.
 
 ### 9.1 M1 as built: the engine API (store/v2.tl)
 
