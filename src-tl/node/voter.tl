@@ -341,10 +341,25 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
 // Rewinds the state to the finalized tip and makes the tip the import's
 // parent record.
 fn vt_rewind() -> u64 {
+    return vt_rewind_to(0);
+}
+
+// vt_rewind for the voter's own paths, whose next import decodes its block
+// first: the tip's parent record kept from its last advance (vt_ad_take)
+// instead of decoding the tip into pool slot 0 again. (vt_rewind's other
+// callers may read the tip's decoded block or imp_hash after it.)
+fn vt_rewind_rec() -> u64 {
+    return vt_rewind_to(1);
+}
+
+fn vt_rewind_to(rec: u64) -> u64 {
     vtx_state_abort();
     vtx_ovl_home();
     if vt_have_tip == 0 {
         imp_have_parent = 0;
+        return 0;
+    }
+    if rec == 1 && vt_ad_take(bufaddr(vt_tip)) == 1 {
         return 0;
     }
     if vt_decode(vt_tip_raw, vt_tip_len) != 0 {
@@ -352,6 +367,7 @@ fn vt_rewind() -> u64 {
         return 0;
     }
     vtx_advance0();
+    vt_ad_save();
     return 0;
 }
 
@@ -428,6 +444,7 @@ fn vt_ctx_ok() -> u64 {
         return e;
     }
     vtx_advance0();
+    vt_ad_save();
     imp_st_mark(ST_COMMIT);
     return 0;
 }
@@ -589,6 +606,68 @@ fn vt_path(s: u64) -> u64 {
     return n;
 }
 
+// The parent records (node/import.tl imp_advance's imp_p_*) of the last
+// VT_ADN blocks advanced past, by block hash: vt_parent_at takes one instead
+// of decoding the parent again (a whole block, only for its header).
+const VT_ADN = 8;
+var vt_ad_d: [u8; 256];          // VT_ADN * 32: the blocks' hashes
+var vt_ad_sr: [u8; 256];         // their state roots
+var vt_ad_ok: [u64; VT_ADN];
+var vt_ad_num: [u64; VT_ADN];
+var vt_ad_ms: [u64; VT_ADN];
+var vt_ad_gl: [u64; VT_ADN];
+var vt_ad_gu: [u64; VT_ADN];
+var vt_ad_bf: [u64; VT_ADN];
+var vt_ad_ex: [u64; VT_ADN];
+var vt_ad_bu: [u64; VT_ADN];
+var vt_ad_next: u64;
+var vt_n_adhit: u64;             // vt_parent_at calls that decoded nothing
+
+// After vtx_advance0: keeps the parent record it set.
+fn vt_ad_save() -> u64 {
+    let i = vt_ad_next % VT_ADN;
+    vt_ad_next = wadd(vt_ad_next, 1);
+    vt_ad_ok[i] = 0;
+    mem_copy(bufaddr(vt_ad_d) + 32 * i, imp_p_hash, 32);
+    mem_copy(bufaddr(vt_ad_sr) + 32 * i, imp_p_state_root, 32);
+    vt_ad_num[i] = imp_p_number;
+    vt_ad_ms[i] = imp_p_ms;
+    vt_ad_gl[i] = imp_p_gas_limit;
+    vt_ad_gu[i] = imp_p_gas_used;
+    vt_ad_bf[i] = imp_p_base_fee;
+    vt_ad_ex[i] = imp_p_excess;
+    vt_ad_bu[i] = imp_p_blob_used;
+    vt_ad_ok[i] = 1;
+    return 0;
+}
+
+// The parent record of the block with hash d32 made current as
+// vtx_advance0 would after decoding it: 1, else 0 (not kept).
+@span(d32, 32) fn vt_ad_take(d32: u64) -> u64 {
+    let i = 0;
+    while i < VT_ADN fuel VT_ADN {
+        if vt_ad_ok[i] == 1 && mem_eq(bufaddr(vt_ad_d) + 32 * i, d32, 32) == 1 {
+            imp_have_parent = 1;
+            mem_copy(imp_p_hash, d32, 32);
+            if imp_b_defer == 0 {
+                if_bh_put(vt_ad_num[i], d32);
+            }
+            mem_copy(imp_p_state_root, bufaddr(vt_ad_sr) + 32 * i, 32);
+            imp_p_number = vt_ad_num[i];
+            imp_p_ms = vt_ad_ms[i];
+            imp_p_gas_limit = vt_ad_gl[i];
+            imp_p_gas_used = vt_ad_gu[i];
+            imp_p_base_fee = vt_ad_bf[i];
+            imp_p_excess = vt_ad_ex[i];
+            imp_p_blob_used = vt_ad_bu[i];
+            vt_n_adhit = wadd(vt_n_adhit, 1);
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // The parent record at block vt_chain[k - 1] (k == 0: the tip) without
 // executing: the block hashes of the chain below it, then its header.
 fn vt_parent_at(k: u64) -> u64 {
@@ -604,6 +683,13 @@ fn vt_parent_at(k: u64) -> u64 {
         }
         i = i + 1;
     }
+    // the parent's record as its last advance left it, else decoded again
+    if k == 0 && vt_have_tip == 1 && vt_ad_take(bufaddr(vt_tip)) == 1 {
+        return 0;
+    }
+    if k > 0 && vt_ad_take(bufaddr(vt_dig) + vt_link(k - 1) * 32) == 1 {
+        return 0;
+    }
     let e = 0;
     if k == 0 {
         e = vt_decode(vt_tip_raw, vt_tip_len);
@@ -614,6 +700,7 @@ fn vt_parent_at(k: u64) -> u64 {
         return e;
     }
     vtx_advance0();
+    vt_ad_save();
     return 0;
 }
 
@@ -650,7 +737,7 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
         }
     }
     if ov == 0 {
-        vt_rewind();
+        vt_rewind_rec();
     }
     let i = k;
     while i < n fuel VT_DEPTH {
@@ -785,7 +872,7 @@ fn vt_prune() -> u64 {
         return 0;
     }
     let e = vt_at(n, 1, 1);
-    vt_rewind();
+    vt_rewind_rec();
     vt_last_code = e;
     let r = vt_verdict(e);
     if r == 1 {
@@ -1119,7 +1206,7 @@ var vt_rxh: [u8; 24];
     }
     vt_free_below();
     vt_prune();
-    vt_rewind();
+    vt_rewind_rec();
     return 0;
 }
 
@@ -1179,6 +1266,6 @@ var vt_rxh: [u8; 24];
         i = i + 1;
     }
     vt_free_below();
-    vt_rewind();
+    vt_rewind_rec();
     return 0;
 }
