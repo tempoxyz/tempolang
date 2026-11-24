@@ -1319,3 +1319,57 @@ start: W32 1.90, 13.18, 10.09; S32W 3.96, 5.97, 8.85.
 - So on v1 admission off the thread needs one root per block first (v2,
   DISK_NODE.md §4.1). The pieces stay in the tree behind `TL_SPLITVAL=1`:
   the forked reader, the warm entries and their check build.
+
+## Disk2 page decode by words and a verified-page cache (2026-11-24)
+
+store/pages.tl and store/v2.tl at 7b6f8c80 (measured as 7d9b0d34 plus the
+two files, before M2's forked merger b1dd9c68 and M3's root-ahead
+42fb1cea landed under it). A bloat10gf load profile of main's disk2 (main
+72373318, `TL_V2_ROOTW=4`, perf 30 s of the cold phase, symbols from
+`tlc build0 syms`) showed the read path is not what limits it: the
+validator thread was 85-98% on-CPU through the phases (2-15% off-CPU, the
+most in the cold phase's first ~25 s), cold and warm rates were alike
+(1,496 / 1,410 tx/s), and what it spent on CPU was mostly roots: v2_root
+work 67%, of it M2's delta-layer lookups in root planning 29%. In
+store/v2.tl and store/pages.tl it spent 11.2% decoding whole pages
+(byte-wise zeroing and copies, five 32-byte copies per entry through
+scratch buffers, a second checksum of a page v2_pget had checked) and
+3.3% in v2_pget (pread and checksum). The change decodes by words straight
+into the records, checks a page's checksum once, and keeps each process's
+last 8,192 verified pages, tagged with the page id and the checksum its
+parent names (a hit is the check a device read makes; an open empties it).
+
+- dev-georgios, the method above (`CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+  bloat10gf, txgen `tip20` at 50,000 tx/s offered, 90 s cold then warm,
+  1,000 senders a phase), every run under `flock ~/rsb/heavy.lock`. A is
+  main 7d9b0d34's disk2 bundle (4 root workers), B the same with this
+  change; both open the M1 bloat10gf v2 datadir (copied per run). Rounds
+  rotated: Rust, A, B / A, B, Rust / B, Rust, A. Load averages (1 min) at
+  the start: Rust 4.1, 3.1, 2.4; A 12.9, 7.6, 10.9; B 10.0, 6.6, 8.6.
+
+```
+export SD=~/rsb/sd TL_FRONT_DISK2=<A or B bundle> TL_DATADIR_V1=1 CPUS=0-7 MEM_CAP=24G COLD=1 SB_CG_ROOT=... UV_OFFLINE=1
+flock ~/rsb/heavy.lock env DURATION=90 TPS=50000 READY_TIMEOUT=1800 \
+  sh scripts/storage/run.sh bloat10gf load tempolang@disk2      # and reth; 3 rounds rotated
+```
+
+| Metric | Rust tempo | disk2 A (main 7d9b0d34) | **disk2 B (+ this change)** |
+|---|---|---|---|
+| **Load, cold: tx/s** | 33,273 [31,937-33,998] | 1,479 [1,443-1,494] | **1,797 [1,659-1,810]** (+21.5%) |
+| **Load, warm: tx/s** | 33,272 [33,019-34,510] | 1,555 [1,528-1,558] | **1,723 [1,702-1,744]** (+10.8%) |
+| Cold block p50 | 312 ms | 505 ms | 446 ms |
+| Warm block p50 | 316 ms | 494 ms | 477 ms |
+| Device read per cold transaction | 768 B | 11.0 KB | 9.0 KB |
+| Node CPU, both phases | 1,277 s | 344 s | 338 s |
+| Peak RSS under load | 0.35 GB | 17.4 GB | 18.8 GB |
+
+- The ranges do not overlap in either phase. The cold gain is larger
+  than the per-block bench suggested (root 3-4% and commit 10-14% faster
+  on a hosted Hand): with up to three roots of one state per block, the
+  root workers and the parent read the same bucket pages again, and those
+  reads now come from the cache instead of pread and a checksum.
+- That share of the gain shrinks as M2's one root per block lands; the
+  decode by words does not depend on it.
+- Peak RSS is A's 17.4 GB (M1 measured 4.48 GB at d4dfb20a: the root
+  workers' and delta layers' memory since) plus 1.3 GB for B; the 24G
+  cap held, no OOM kill.
