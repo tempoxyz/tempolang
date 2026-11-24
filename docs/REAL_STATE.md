@@ -2164,3 +2164,42 @@ root time (`~/rsb/m3/rootus.py`), medians of the three runs' p50 / p99.
   so `V2R_DEF` stays 8.
 - Next on the thread is root-ahead's planning (`v2r_ah_go`, ~17% of the
   thread in the daee73f5 profile).
+
+## M3 roots: root-ahead's base kept per epoch (2026-11-24)
+
+The commit after the note pass (store/v2_root.tl, "root-ahead plans a
+bucket's base once per epoch") targets root-ahead's planning: in the
+daee73f5 profile `v2r_ah_job` was 8.8% of the validator thread, of it
+`v2r_overlay` 5.3% and `v2r_refs` 2.7%, redone for a hot bucket every
+pass. The first plan of a bucket in an epoch now keeps the layers' leaves
+of its range and its page refs, and later plans reuse them. Measured
+against main 8ebe8272 without it, on the REAL_STATE.md method:
+dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen
+`tip20` at 50,000 tx/s offered, 90 s cold then 90 s warm, N=3 rounds of
+three rotated arms under `flock ~/rsb/heavy.lock`. Bundles
+`~/rsb/m3/tl-disk2-m6` (8ebe8272) and `~/rsb/m3/tl-disk2-base` (8ebe8272
+with the change). Load averages (1 min) at the start: Rust 8.44, 9.39,
+4.12; base cache 9.43, 9.88, 6.73; main 13.81, 7.10, 5.06.
+
+```
+~/rsb/m3/loads6.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s6-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms |
+|---|---|---|---|---|---|---|
+| Rust tempo | 33,561 [33,399-34,509] | 33,921 [33,112-34,043] | 306 / 1,136 | 311 / 782 | 535 / 117 | |
+| disk2 8ebe8272 | 9,477 [9,427-9,533] | 9,442 [8,702-9,457] | 400 / 540 | 402 / 531 | 1,741 / 336 | 36.0 / 49.5 |
+| disk2 8ebe8272 + base cache | 9,331 [9,317-9,499] | 9,390 [9,321-9,445] | 403 / 555 | 402 / 530 | 1,537 / 77 | 36.5 / 49.8 |
+
+- Neutral: the base cache is 1.5% below main cold and 0.6% below warm on
+  the medians, with the ranges overlapping in both phases, and the root a
+  block waits for is the same (36 ms p50). It stays in, since nothing
+  measured favors either.
+- disk2 at 8ebe8272 does 28.2% of Rust's cold rate and 27.8% of its warm,
+  up from 13.6% at daee73f5 ("M3 roots: root-ahead's note pass and more
+  workers"), with the commits between (M2's shared layers among them),
+  not this change. Blocks sit at the 400 ms p50 in every disk2 run.
+- The per-block root rose from 17 ms (p50 at daee73f5) to 36 ms with
+  blocks of about 3,800 transfers against about 1,500 then (est.: tx/s
+  times the block interval); the next root cut is per-block work that
+  grows with the block, not the planning this change touched.
