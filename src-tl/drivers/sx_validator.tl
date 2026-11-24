@@ -1409,10 +1409,11 @@ fn vd_sync(now: u64) -> u64 {
     // gap blocks (rv_sy_gap: heights no member has a finalization for,
     // fetched by digest from the block above) have none: the run ends at
     // its last finalization, whose check vouches for every block below it
-    k = rv_sy_trim(k);
-    if k == 0 {
+    let run = rv_sy_cut(k);
+    if run == 0 {
         return 0;
     }
+    k = rv_sy_len(run);
     if k > VD_SY_BATCH {
         // never: rv_sy_run returns at most the batch it was given
         rt_fatal(70);
@@ -1420,9 +1421,10 @@ fn vd_sync(now: u64) -> u64 {
     }
     let gap = rv_sy_rgap;
     // the finalizations, tagged; each names its block (bad: the first
-    // that does not decode or name it)
+    // that does not decode or name it; the top, cut after the last
+    // finalization, holds one)
     let good = 1;
-    let bad = k - 1;
+    let bad = rv_sy_fin(mem_sub(k, 1));
     let i = 0;
     let ix = 0;
     while ix < k && ix < VD_SY_BATCH fuel VD_SY_BATCH {
@@ -1444,14 +1446,20 @@ fn vd_sync(now: u64) -> u64 {
         sx_copy(mem_sl(vd_syc(i), 256, 1, scl), vd_syin(rv_sy_c, scl), scl);
         if cw_decode_cert(vd_syc(i), scl + 1) == 0 || cw_kind != VoteKind.Finalize || ns_eq(cw_payload_s(), vd_sydig(), 32) == 0 {
             if good == 1 {
-                bad = i;
+                bad = rv_sy_fin(i);
             }
             good = 0;
         }
         i = i + 1;
     }
     if k == 0 {
-        rv_sy_done(0, now);
+        // the base's finalization is too long to be one
+        let f0 = rv_sy_fin(0);
+        if f0 == 0 {
+            rt_fatal(70);
+            return 0;
+        }
+        rv_sy_refuse(run, f0, now);
         return 0;
     }
     vd_sync_batches = wadd(vd_sync_batches, 1);
@@ -1470,7 +1478,11 @@ fn vd_sync(now: u64) -> u64 {
     // the base, a gap block, would keep the bad one held)
     if ok == 0 && gap == 1 {
         vd_cert_bad = wadd(vd_cert_bad, 1);
-        rv_sy_fail_at(bad, now);
+        if bad == 0 {
+            rt_fatal(70);
+            return 0;
+        }
+        rv_sy_refuse(run, bad, now);
         return 0;
     }
     if ok == 0 {
@@ -1497,10 +1509,19 @@ fn vd_sync(now: u64) -> u64 {
             }
             if ok == 0 {
                 vd_cert_bad = wadd(vd_cert_bad, 1);
-                rv_sy_done(0, now);
+                let f0 = rv_sy_fin(0);
+                if f0 == 0 {
+                    rt_fatal(70);
+                    return 0;
+                }
+                rv_sy_refuse(run, f0, now);
                 return 0;
             }
         }
+    }
+    let rok = rv_sy_accept(run, ok);
+    if rok == 0 {
+        return 0;
     }
     i = 0;
     while i < ok fuel VD_SY_BATCH {
@@ -1524,13 +1545,13 @@ fn vd_sync(now: u64) -> u64 {
             cl = 0;
         }
         if vd_node_commit(vd_sydig(), rv_sy_base, ep, v, vd_syc(i), cl) == 0 {
-            rv_sy_done(0, now);
+            rv_sy_unapplied(rok, now);
             return i;
         }
         if cl == 0 {
-            rv_sy_done_anc(now);
+            rv_sy_apply(rok, 1, now);
         } else {
-            rv_sy_done(1, now);
+            rv_sy_apply(rok, 0, now);
         }
         vd_sync_ok = wadd(vd_sync_ok, 1);
         i = i + 1;

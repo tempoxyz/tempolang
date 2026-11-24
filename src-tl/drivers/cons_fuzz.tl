@@ -747,14 +747,15 @@ fn cf_take(seed: u64) -> u64 {
     if k == 0 {
         return 0;
     }
-    k = rv_sy_trim(k);
-    if k == 0 {
+    let run = rv_sy_cut(k);
+    if run == 0 {
         return 0;
     }
+    k = rv_sy_len(run);
     cf_runs = cf_runs + 1;
     let gap = rv_sy_rgap;
     let good = 1;
-    let bad = k - 1;
+    let bad = rv_sy_fin(mem_sub(k, 1));
     let i = 0;
     while i < k fuel 32 {
         rv_sy_pick_at(i);
@@ -770,7 +771,7 @@ fn cf_take(seed: u64) -> u64 {
             rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
             if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 {
                 if good == 1 {
-                    bad = i;
+                    bad = rv_sy_fin(i);
                 }
                 good = 0;
             }
@@ -778,7 +779,12 @@ fn cf_take(seed: u64) -> u64 {
         i = i + 1;
     }
     if k == 0 {
-        rv_sy_done(0, cf_now);
+        let f0 = rv_sy_fin(0);
+        if f0 == 0 {
+            rt_fatal(70);
+            return 0;
+        }
+        rv_sy_refuse(run, f0, cf_now);
         return 0;
     }
     let ok = 0;
@@ -788,7 +794,11 @@ fn cf_take(seed: u64) -> u64 {
         top = 1;
     }
     if ok == 0 && gap == 1 {
-        rv_sy_fail_at(bad, cf_now);
+        if bad == 0 {
+            rt_fatal(70);
+            return 0;
+        }
+        rv_sy_refuse(run, bad, cf_now);
         return 0;
     }
     if ok == 0 {
@@ -801,9 +811,18 @@ fn cf_take(seed: u64) -> u64 {
             ok = ok + 1;
         }
         if ok == 0 {
-            rv_sy_done(0, cf_now);
+            let f0 = rv_sy_fin(0);
+            if f0 == 0 {
+                rt_fatal(70);
+                return 0;
+            }
+            rv_sy_refuse(run, f0, cf_now);
             return 0;
         }
+    }
+    let rok = rv_sy_accept(run, ok);
+    if rok == 0 {
+        return 0;
     }
     i = 0;
     while i < ok fuel 32 {
@@ -822,9 +841,9 @@ fn cf_take(seed: u64) -> u64 {
         }
         cf_commits = cf_commits + 1;
         if top == 1 && i + 1 < ok {
-            rv_sy_done_anc(cf_now);
+            rv_sy_apply(rok, 1, cf_now);
         } else {
-            rv_sy_done(1, cf_now);
+            rv_sy_apply(rok, 0, cf_now);
         }
         i = i + 1;
     }

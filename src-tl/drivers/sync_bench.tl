@@ -486,14 +486,15 @@ var sb_dv_bad: u64;
 var sb_dv_us: u64;
 fn sb_run_top(cb: u64, k: u64, now: u64) -> u64 {
     // gap blocks: the run ends at its last finalization
-    k = rv_sy_trim(k);
-    if k == 0 {
+    let run = rv_sy_cut(k);
+    if run == 0 {
         return 0;
     }
+    k = rv_sy_len(run);
     let gap = rv_sy_rgap;
     let t = sb_us();
     let good = 1;
-    let bad = k - 1;
+    let bad = rv_sy_fin(mem_sub(k, 1));
     let i = 0;
     while i < k fuel SB_BATCH {
         rv_sy_pick_at(i);
@@ -505,7 +506,7 @@ fn sb_run_top(cb: u64, k: u64, now: u64) -> u64 {
             rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
             if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 {
                 if good == 1 {
-                    bad = i;
+                    bad = rv_sy_fin(i);
                 }
                 good = 0;
             }
@@ -523,7 +524,11 @@ fn sb_run_top(cb: u64, k: u64, now: u64) -> u64 {
     if ok == 0 && gap == 1 {
         sb_bfail = sb_bfail + 1;
         sb_bls_us = sb_bls_us + sb_us() - t;
-        rv_sy_fail_at(bad, now);
+        if bad == 0 {
+            rt_fatal(70);
+            return 0;
+        }
+        rv_sy_refuse(run, bad, now);
         return 0;
     }
     if ok == 0 {
@@ -540,7 +545,16 @@ fn sb_run_top(cb: u64, k: u64, now: u64) -> u64 {
     }
     sb_bls_us = sb_bls_us + sb_us() - t;
     if ok == 0 {
-        rv_sy_done(0, now);
+        let f0 = rv_sy_fin(0);
+        if f0 == 0 {
+            rt_fatal(70);
+            return 0;
+        }
+        rv_sy_refuse(run, f0, now);
+        return 0;
+    }
+    let rok = rv_sy_accept(run, ok);
+    if rok == 0 {
         return 0;
     }
     let topok = 0;
@@ -562,13 +576,13 @@ fn sb_run_top(cb: u64, k: u64, now: u64) -> u64 {
         }
         let done = sb_commit(rv_sy_d, rv_sy_b, rv_sy_bl, view, c, cl);
         if done == 0 {
-            rv_sy_done(0, now);
+            rv_sy_unapplied(rok, now);
             return 0;
         }
         if cl == 0 {
-            rv_sy_done_anc(now);
+            rv_sy_apply(rok, 1, now);
         } else {
-            rv_sy_done(1, now);
+            rv_sy_apply(rok, 0, now);
         }
         if vt_tip_num == sb_n {
             return 1;
@@ -640,6 +654,77 @@ const SB_BATCH = 32;
 var sb_len: [u64; SB_BATCH];
 var sb_batches: u64;
 var sb_bfail: u64;
+// MODE 1's run: its finalizations checked as one batch (one by one when
+// it fails) and committed up to the first bad one; 1 at block N.
+fn sb_run_batch(cb: u64, k: u64, now: u64) -> u64 {
+    let run = rv_sy_cut(k);
+    if run == 0 {
+        return 0;
+    }
+    k = rv_sy_len(run);
+    let t = sb_us();
+    cwv_batch_reset();
+    let good = 1;
+    let i = 0;
+    while i < k fuel SB_BATCH {
+        rv_sy_pick_at(i);
+        let c = cb + 256 * i;
+        sb_len[i] = rv_sy_cl + 1;
+        store8(c, VoteKind.Finalize);
+        rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
+        if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_batch_add() != 1 {
+            good = 0;
+        }
+        i = i + 1;
+    }
+    sb_batches = sb_batches + 1;
+    let ok = 0;
+    if good == 1 && cwv_batch_check(sb_ident) == 1 {
+        ok = k;
+    } else {
+        // one by one, up to the first bad one
+        sb_bfail = sb_bfail + 1;
+        while ok < k fuel SB_BATCH {
+            rv_sy_pick_at(ok);
+            let c = cb + 256 * ok;
+            if cw_decode_cert(c, sb_len[ok]) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(sb_ident) != 1 {
+                break;
+            }
+            ok = ok + 1;
+        }
+    }
+    sb_bls_us = sb_bls_us + sb_us() - t;
+    if ok == 0 {
+        let f0 = rv_sy_fin(0);
+        if f0 == 0 {
+            rt_fatal(70);
+            return 0;
+        }
+        rv_sy_refuse(run, f0, now);
+        return 0;
+    }
+    let rok = rv_sy_accept(run, ok);
+    if rok == 0 {
+        return 0;
+    }
+    i = 0;
+    while i < ok fuel SB_BATCH {
+        rv_sy_pick_at(0);
+        let c = cb + 256 * i;
+        cw_decode_cert(c, sb_len[i]);
+        if sb_commit(rv_sy_d, rv_sy_b, rv_sy_bl, cw_view, c, sb_len[i]) == 0 {
+            rv_sy_unapplied(rok, now);
+            return 0;
+        }
+        rv_sy_apply(rok, 0, now);
+        if vt_tip_num == sb_n {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn sb_window(t0: u64) -> u64 {
     let cb = arena_alloc(256 * SB_BATCH);
     let now = t0;
@@ -662,55 +747,8 @@ fn sb_window(t0: u64) -> u64 {
             }
             rv_sy_set(vt_tip_num + 1, bufaddr(vt_tip));
         } else if k > 0 {
-            let t = sb_us();
-            cwv_batch_reset();
-            let good = 1;
-            let i = 0;
-            while i < k fuel SB_BATCH {
-                rv_sy_pick_at(i);
-                let c = cb + 256 * i;
-                sb_len[i] = rv_sy_cl + 1;
-                store8(c, VoteKind.Finalize);
-                rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
-                if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_batch_add() != 1 {
-                    good = 0;
-                }
-                i = i + 1;
-            }
-            sb_batches = sb_batches + 1;
-            let ok = 0;
-            if good == 1 && cwv_batch_check(sb_ident) == 1 {
-                ok = k;
-            } else {
-                // one by one, up to the first bad one
-                sb_bfail = sb_bfail + 1;
-                while ok < k fuel SB_BATCH {
-                    rv_sy_pick_at(ok);
-                    let c = cb + 256 * ok;
-                    if cw_decode_cert(c, sb_len[ok]) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(sb_ident) != 1 {
-                        break;
-                    }
-                    ok = ok + 1;
-                }
-            }
-            sb_bls_us = sb_bls_us + sb_us() - t;
-            if ok == 0 {
-                rv_sy_done(0, now);
-            }
-            i = 0;
-            while i < ok fuel SB_BATCH {
-                rv_sy_pick_at(0);
-                let c = cb + 256 * i;
-                cw_decode_cert(c, sb_len[i]);
-                let done = sb_commit(rv_sy_d, rv_sy_b, rv_sy_bl, cw_view, c, sb_len[i]);
-                rv_sy_done(done, now);
-                if done == 0 {
-                    break;
-                }
-                if vt_tip_num == sb_n {
-                    return 1;
-                }
-                i = i + 1;
+            if sb_run_batch(cb, k, now) == 1 {
+                return 1;
             }
             rv_sy_set(vt_tip_num + 1, bufaddr(vt_tip));
         }

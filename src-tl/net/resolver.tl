@@ -2744,7 +2744,7 @@ var rv_sy_rgap: u64;
 
 // The held height base + k answered badly (its finalization fails): its
 // peer is shunned and the height asked again. 1 when it was held.
-@run @bound(200) fn rv_sy_fail_at(k: u64, now: u64) -> u64 {
+@run @bound(200) @effect(syend) fn rv_sy_fail_at(k: u64, now: u64) -> u64 {
     let base = rv_sy_base;
     let hk = wadd(base, k);
     if hk < base {
@@ -2774,7 +2774,7 @@ var rv_sy_rgap: u64;
     return bs_put(rv_sy_base, rv_sy_digg() + 32 * s, mem_sl(p, RV_SY_SLOT, 0, cl), cl, p + rv_sy_scl[s], rv_sy_sbl[s]);
 }
 
-@run fn rv_sy_done(ok: u64, now: u64) -> u64 {
+@run @effect(syend) fn rv_sy_done(ok: u64, now: u64) -> u64 {
     let s = rv_sy_base % RV_SY_W;
     if rv_sy_on == 0 || rv_sy_st[s] != 3 {
         return 0;
@@ -2847,7 +2847,7 @@ const RV_DV_BUFN = 65536;
     return rv_dv_buf;
 }
 
-fn rv_sy_done_anc(now: u64) -> u64 {
+@effect(syend) fn rv_sy_done_anc(now: u64) -> u64 {
     let s = rv_sy_base % RV_SY_W;
     if rv_sy_on == 0 || rv_sy_st[s] != 3 {
         return 0;
@@ -2884,6 +2884,86 @@ fn rv_sy_done_anc(now: u64) -> u64 {
     rv_sy_base = mem_inc(rv_sy_base);
     rv_sy_app = mem_inc(rv_sy_app);
     return 1;
+}
+
+// --- a catch-up run as a session (#192) -----------------------------------------
+
+// A run (rv_sy_cut: rv_sy_run's held heights from base, cut after the
+// last finalization by rv_sy_trim) ends exactly once: refused at a height
+// that holds a finalization (rv_sy_refuse, with a SyFin, which only
+// rv_sy_fin makes and only for such a height), or accepted for its first
+// ok heights (rv_sy_accept), which the caller then applies one at a time
+// from base (rv_sy_apply; rv_sy_unapplied when the caller could not commit
+// it). The primitives that end a held height (rv_sy_done, rv_sy_done_anc,
+// rv_sy_fail_at) are @effect(syend), granted only to these steps, so no
+// caller fails the base of a run by hand: #192 failed the base (a gap
+// block, which holds no finalization) instead of the height whose
+// finalization failed, and catch-up stalled on the bad one.
+session SyRun {
+    -> SyRun by rv_sy_cut;
+    SyRun: rv_sy_len;
+    SyRun -> by rv_sy_refuse;
+    SyRun -> SyOk by rv_sy_accept;
+    SyOk: rv_sy_apply;
+    SyOk: rv_sy_unapplied;
+}
+// A held height of the run, base + f - 1, that holds a finalization.
+sealed SyFin = rv_sy_fin;
+var rv_sy_rk: u64;
+
+// The run of the k held heights rv_sy_run found, cut after its last
+// finalization (rv_sy_trim); 0 when it holds none.
+fn rv_sy_cut(k: u64) -> SyRun {
+    let n = rv_sy_trim(k);
+    rv_sy_rk = n;
+    return n;
+}
+
+// The run's length.
+fn rv_sy_len(r: SyRun) -> u64 {
+    return rv_sy_rk;
+}
+
+// i + 1 when the run's height base + i holds a finalization, else 0.
+fn rv_sy_fin(i: u64) -> SyFin {
+    if i >= rv_sy_rk || i >= RV_SY_W {
+        return 0;
+    }
+    if rv_sy_scl[mem_add(rv_sy_base, i) % RV_SY_W] == 0 {
+        return 0;
+    }
+    return i + 1;
+}
+
+// The finalization at f failed: its height is asked again of another
+// member (rv_sy_fail_at), the run ends.
+@grant(syend) fn rv_sy_refuse(r: SyRun, f: SyFin, now: u64) -> u64 {
+    rv_sy_rk = 0;
+    return rv_sy_fail_at(mem_sub(f, 1), now);
+}
+
+// The run's first ok heights checked: the caller applies them from base.
+fn rv_sy_accept(r: SyRun, ok: u64) -> SyOk {
+    if ok == 0 || ok > rv_sy_rk {
+        rt_fatal(70);
+        return 0;
+    }
+    rv_sy_rk = 0;
+    return ok;
+}
+
+// The block at base committed: stored with its finalization (anc 0) or
+// as an ancestor with it deferred (anc 1, rv_sy_done_anc), base moves up.
+@grant(syend) fn rv_sy_apply(o: SyOk, anc: u64, now: u64) -> u64 {
+    if anc == 1 {
+        return rv_sy_done_anc(now);
+    }
+    return rv_sy_done(1, now);
+}
+
+// The block at base was not committed: asked again of another member.
+@grant(syend) fn rv_sy_unapplied(o: SyOk, now: u64) -> u64 {
+    return rv_sy_done(0, now);
 }
 
 fn rv_dv_count() -> u64 {
