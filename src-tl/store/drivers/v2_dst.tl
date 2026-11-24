@@ -42,6 +42,18 @@
 // that many blocks (0: 1-7 by seed). Argument 14 (C): the power loss at
 // exactly that disk op of every third finalize (tests/store/v2_dst.sh
 // sweeps it, so every op of an append, a sync and a merge is hit).
+//   v2_dst U SEED BLOCKS [BUCKET [PRE]]  kept roots (store/v2_wal.tl
+//     v2_keep_root, docs/DISK_NODE.md 4.1) over simdisk: each block is
+//     staged and rooted over the kept layers of the blocks before it (its
+//     root against mpt_mem's of the model), then kept, aborted, or the top
+//     kept layers popped (the model back to the state below); the bottom
+//     kept layer is finalized without a root (v2_finalize_kept: the
+//     committed root must be that block's), or every kept layer is dropped
+//     and the bottom block's state staged whole and finalized from
+//     staging; reads go through the kept layers; reopens drop them. V: the
+//     same with a power loss at a random disk op of a third of the
+//     finalizes: after the reopen the state is the last finalized block or
+//     the one in flight.
 //   v2_dst K SEED BLOCKS BUCKET PRE PATH  (the build over real files,
 //     store/v2_file.tl and v2_wal_file.tl): the datadir at PATH opened
 //     (recovery) or made; the store's block B checked against the model
@@ -835,6 +847,259 @@ fn vd_mstats() -> u64 {
     return 0;
 }
 
+// --- mode U / V: kept roots ----------------------------------------------------
+
+const VD_KMAX = 8;
+const VD_KS = 330000;           // a model state: accounts, slots, codes, ncode
+var vd_kst: u64;                // VD_KMAX + 1 model states (slot VD_KMAX: committed)
+var vd_kblk: [u64; 8];
+@capacity(VD_KMAX, drop) var vd_kn: u64;
+var vd_kkept: u64;
+var vd_kfin: u64;
+var vd_kfall: u64;
+var vd_kpop: u64;
+var vd_krefused: u64;
+
+fn vd_kslot(i: u64) -> u64 {
+    return vd_kst + i * VD_KS;
+}
+
+fn vd_kput(i: u64) -> u64 {
+    let d = vd_kslot(i);
+    vd_cp(d, vd_ma, VD_NA * VD_AE);
+    vd_cp(d + VD_NA * VD_AE, vd_ms, VD_NA * VD_NS * 32);
+    vd_cp(d + VD_NA * VD_AE + VD_NA * VD_NS * 32, vd_codes, 64 * 296);
+    store64(d + VD_KS - 8, vd_ncode);
+    return 0;
+}
+
+fn vd_kget(i: u64) -> u64 {
+    let d = vd_kslot(i);
+    vd_cp(vd_ma, d, VD_NA * VD_AE);
+    vd_cp(vd_ms, d + VD_NA * VD_AE, VD_NA * VD_NS * 32);
+    vd_cp(vd_codes, d + VD_NA * VD_AE + VD_NA * VD_NS * 32, 64 * 296);
+    vd_ncode = load64(d + VD_KS - 8);
+    return 0;
+}
+
+// The model state at the top of the kept stack (or the committed one).
+fn vd_ktop() -> u64 {
+    if vd_kn == 0 {
+        return vd_kget(VD_KMAX);
+    }
+    return vd_kget(vd_kn - 1);
+}
+
+// Every account and slot of the model staged (a block's whole state over
+// the committed one), the codes too.
+fn vd_kstage_all() -> u64 {
+    let a = 0;
+    while a < VD_NA fuel VD_NA {
+        let m = vd_acc(a);
+        let addr = vd_addr + 32 * a;
+        vd_ok(v2_del_account(addr) == 0, 60);
+        if load64(m) == 1 {
+            vd_ok(v2_put_account(addr, load64(m + 8), m + 16, m + 48, m + 80) == 0, 61);
+            let s = 0;
+            while s < VD_NS fuel VD_NS {
+                let v = vd_slot(a, s);
+                if vd_z(v, 32) == 0 {
+                    vd_ok(v2_put_slot(addr, vd_raw + 32 * s, v) == 0, 62);
+                }
+                s = s + 1;
+            }
+        }
+        a = a + 1;
+    }
+    let c = 0;
+    while c < vd_ncode fuel 64 {
+        let e = vd_codes + c * 296;
+        vd_ok(v2_put_code(e + 8, e + 40, load64(e)) == 0, 63);
+        c = c + 1;
+    }
+    return 0;
+}
+
+// The kept stack emptied in the store and the model (a reopen, a crash).
+fn vd_kclear() -> u64 {
+    vd_kn = 0;
+    vd_kget(VD_KMAX);
+    return 0;
+}
+
+// After a reopen: the store's state is the committed model state or (in
+// flight) pend's block; the model follows, every read checked.
+fn vd_kreopen(b: u64, inflight: u64) -> u64 {
+    vd_close();
+    let orc = vd_open();
+    vd_ok(orc == 0, 64);
+    if orc != 0 {
+        return 0;
+    }
+    if inflight != VD_KMAX + 1 && v2_block() == b {
+        vd_kget(inflight);
+        vd_kput(VD_KMAX);
+    }
+    vd_kclear();
+    let root = vd_tmp + 2048;
+    let want = vd_tmp + 2080;
+    v2_root(root);
+    vd_ref_root(want);
+    vd_ok(vd_eq(root, want, 32), 65);
+    vd_check_reads();
+    return 0;
+}
+
+fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
+    vd_kst = arena_alloc((VD_KMAX + 1) * VD_KS);
+    vd_kput(VD_KMAX);
+    vd_kn = 0;
+    let root = vd_tmp + 2048;
+    let want = vd_tmp + 2080;
+    let b = 1;
+    while b <= blocks fuel 100000 {
+        // pop the top kept layers now and then (a switch to another parent)
+        if vd_kn > 0 && vd_below(7) == 0 {
+            let k = 1 + vd_below(vd_kn);
+            let j = 0;
+            while j < k fuel VD_KMAX {
+                vd_ok(v2_unfin_pop() == 0, 66);
+                vd_kn = vd_kn - 1;
+                vd_kpop = vd_kpop + 1;
+                j = j + 1;
+            }
+            vd_ok(v2_unfin() == vd_kn, 67);
+        }
+        vd_ktop();
+        vd_block();
+        let prc = v2_root_pending(root);
+        vd_ref_root(want);
+        vd_ok(prc == 0, 68);
+        vd_ok(vd_eq(root, want, 32), 69);
+        vd_roots = vd_roots + 1;
+        if vd_below(8) == 0 {
+            v2_abort();
+        } else if vd_kn < VD_KMAX && v2_keep_root(b) != 0 {
+            // refused (a wipe of an owner with a trie): not kept
+            v2_abort();
+            vd_krefused = vd_krefused + 1;
+        } else if vd_kn < VD_KMAX {
+            vd_kput(vd_kn);
+            vd_kblk[vd_kn] = b;
+            vd_kn = vd_kn + 1;
+            vd_kkept = vd_kkept + 1;
+            if vd_below(5) == 0 {
+                vd_ktop();
+                vd_check_reads_top();
+            }
+        } else {
+            v2_abort();
+        }
+        // finalize the bottom kept layer, or drop them all and finalize it
+        // from staging
+        if vd_kn > 0 && (vd_kn >= 3 || vd_below(3) == 0) {
+            let fb = vd_kblk[0];
+            if crash == 1 && vd_below(3) == 0 {
+                sd_crash_at = sd_ops + 1 + vd_below(60);
+            }
+            let rc = 0;
+            let fall = 0;
+            if vd_below(5) == 0 {
+                fall = 1;
+                v2_unfin_drop();
+                vd_kget(0);
+                vd_kstage_all();
+                rc = vd_commit(fb);
+            } else {
+                rc = v2_finalize_kept(fb);
+            }
+            if sd_crashed == 1 {
+                vd_crashes = vd_crashes + 1;
+                sd_crash();
+                vd_kreopen(fb, 0);
+            } else {
+                sd_crash_at = 0;
+                vd_ok(rc == 0, 71);
+                vd_kget(0);
+                vd_kput(VD_KMAX);
+                let got = vd_tmp + 2112;
+                v2_root(got);
+                vd_ref_root(want);
+                vd_ok(vd_eq(got, want, 32), 72);
+                vd_ok(v2_block() == fb, 73);
+                if fall == 1 {
+                    vd_kfall = vd_kfall + 1;
+                    vd_kclear();
+                } else {
+                    vd_kfin = vd_kfin + 1;
+                    let i = 1;
+                    while i < vd_kn fuel VD_KMAX {
+                        let d = vd_kslot(i - 1);
+                        vd_cp(d, vd_kslot(i), VD_KS);
+                        vd_kblk[i - 1] = vd_kblk[i];
+                        i = i + 1;
+                    }
+                    vd_kn = vd_kn - 1;
+                    vd_ok(v2_unfin() == vd_kn, 74);
+                }
+            }
+        }
+        if vd_below(12) == 0 {
+            vd_kreopen(0, VD_KMAX + 1);
+        }
+        b = b + 1;
+    }
+    v2_unfin_drop();
+    vd_kclear();
+    vd_ok(v2w_close() == 0, 75);
+    vd_kreopen(0, VD_KMAX + 1);
+    put('k');
+    put('e');
+    put('p');
+    put('t');
+    put(' ');
+    put_num(vd_kkept);
+    put(' ');
+    put_num(vd_kfin);
+    put(' ');
+    put_num(vd_kfall);
+    put(' ');
+    put_num(vd_kpop);
+    put(' ');
+    put_num(vd_krefused);
+    put(10);
+    return 0;
+}
+
+// Reads against the model's top state (the kept layers included).
+fn vd_check_reads_top() -> u64 {
+    let f0 = vd_fail;
+    let dst = vd_tmp + 2200;
+    let a = 0;
+    while a < VD_NA fuel VD_NA {
+        let m = vd_acc(a);
+        let f = v2_account(vd_addr + 32 * a, dst);
+        vd_reads = vd_reads + 1;
+        vd_ok(f == load64(m), 76);
+        if f == 1 && load64(m) == 1 {
+            vd_ok(load64(dst) == load64(m + 8), 77);
+            vd_ok(vd_eq(dst + 8, m + 16, 32), 78);
+        }
+        let s = 0;
+        while s < VD_NS fuel VD_NS {
+            let v = vd_tmp + 2400;
+            v2_slot(vd_addr + 32 * a, vd_raw + 32 * s, v);
+            vd_reads = vd_reads + 1;
+            if load64(m) == 1 {
+                vd_ok(vd_eq(v, vd_slot(a, s), 32), 79);
+            }
+            s = s + 1;
+        }
+        a = a + 1;
+    }
+    return vd_fail - f0;
+}
+
 // The kill test (mode K): see the header.
 fn vd_kill(seed: u64, blocks: u64, pre: u64) -> u64 {
     let plain = vd_arg(8, 0);
@@ -1022,6 +1287,16 @@ fn main() -> u64 {
         v2r_config(1, 0);
         return vd_kill(seed, blocks, pre);
     }
+    let kmode = 0;
+    if mode == 'U' || mode == 'V' {
+        kmode = 1;
+        if mode == 'V' {
+            kmode = 2;
+            mode = 'C';
+        } else {
+            mode = 'D';
+        }
+    }
     if mode == 'D' || mode == 'C' || mode == 'X' {
         vd_wal = 1;
         mode = mode + 32;
@@ -1076,6 +1351,10 @@ fn main() -> u64 {
         i = i + 1;
     }
     vd_save();
+    if kmode != 0 {
+        vd_kept_run(seed, blocks, kmode - 1);
+        blocks = 0;
+    }
     if mode == 'A' {
         vd_ahead_unit();
         blocks = 5;

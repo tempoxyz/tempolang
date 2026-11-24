@@ -51,6 +51,7 @@ var d_sum: u64;
 var d_gs: u64;            // 52 per genesis slot: address, slot
 @capacity(D_NGS, drop) var d_gsn: u64;
 var d_lasta: u64;         // the last genesis A line's address
+var d_nokill: u64;        // 1: d_block destroys nothing (the pipeline phase)
 
 
 @total fn d_rand() -> u64 {
@@ -235,7 +236,7 @@ fn d_block(step: u64) -> u64 {
                 d_fold(if_code, if_code_len);
             }
         } else if k == 13 {
-            if d_rand() % 3 == 0 {
+            if d_rand() % 3 == 0 && d_nokill == 0 {
                 state_destroy(a);
             }
         } else if k == 14 {
@@ -509,6 +510,67 @@ fn main() -> u64 {
     ovl_open(0);
     ovl_drop(0);
     d_check(d_head_root, 'E', 0);
+    // the validator's pipeline: each block built on the newest sealed one (no
+    // destroys: a wipe is never kept),
+    // the oldest committed once two are sealed (a block built before its
+    // parent finalized: STATE_FILES=disk2 roots it once, docs/DISK_NODE.md
+    // 4.1); then the rest committed
+    let q0 = 0;
+    let qn = 0;
+    let pk = 0;
+    let kf0 = eng_kept_fast();
+    d_nokill = 1;
+    while pk < 48 fuel 48 {
+        let par = SD_OV;
+        if qn > 0 {
+            par = (q0 + qn - 1) % 4;
+        }
+        if ovl_open(d_parent_dig(par)) != IF_OK {
+            d_fail('o', pk);
+        }
+        let num = steps + 10 + pk;
+        if state_begin_block(num, d_parent_root(par)) != IF_OK {
+            d_fail('b', pk);
+        }
+        d_block(num);
+        let slot = (q0 + qn) % 4;
+        d_word(d_dig + 32 * slot, 32);
+        store64(d_dig + 32 * slot, num);
+        store64(d_dig + 32 * slot + 8, 0x919E);
+        state_root(d_root + 32 * slot);
+        if ovl_seal(d_dig + 32 * slot) != IF_OK {
+            d_fail('s', pk);
+        }
+        d_check(d_root + 32 * slot, 'z', pk);
+        qn = qn + 1;
+        let left = 0;
+        if pk == 47 {
+            left = 1;
+        }
+        while (qn >= 2 || (left == 1 && qn > 0)) fuel 8 {
+            if ovl_commit(d_dig + 32 * q0) != IF_OK {
+                d_fail('c', pk);
+            }
+            st_cp32(d_head_root, d_root + 32 * q0);
+            d_commit_print(num);
+            q0 = (q0 + 1) % 4;
+            qn = qn - 1;
+        }
+        pk = pk + 1;
+    }
+    d_nokill = 0;
+    ovl_open(0);
+    ovl_drop(0);
+    d_check(d_head_root, 'e', 0);
+    // "K <n>": how many of those blocks the store finalized from a kept
+    // root (disk2; 0 elsewhere)
+    if d_print == 1 {
+        put('K');
+        put(' ');
+        put_num(eng_kept_fast() - kf0);
+        put('
+');
+    }
     // stacked blocks (the voter's path): three pending blocks, each on
     // the previous one's root, aborted together; the same writes replayed
     // give the same roots and are committed together

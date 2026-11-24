@@ -952,22 +952,123 @@ fn v2_vfree(i: u64) -> u64 {
 
 // The pending root's summary changes undone (newest first).
 fn v2_undo() -> u64 {
+    return v2_undo_to(v2_ubn, v2_uba, v2_ubf);
+}
+
+// The summary changes above marks (n undo entries, a values allocated, f
+// values freed) undone, newest first.
+fn v2_undo_to(n0: u64, a0: u64, f0: u64) -> u64 {
+    if n0 > v2_nun || a0 > v2_nua || f0 > v2_nuf {
+        return v2_halt(V2_HALT + 24);
+    }
     let n = v2_nun;
-    let j = 0;
+    let j = n0;
     while j < n && j < V2_UCAP fuel V2_UCAP {
-        let u = v2_up(wsub(wsub(n, 1), j));
+        let u = v2_up(wsub(wsub(wadd(n, n0), 1), j));
         let s = v2_sp(pf_r64(u, V2_UE, 0), pf_r64(u, V2_UE, 8), pf_r64(u, V2_UE, 16));
         v2_s_cp(s, mpt_sl(u, V2_UE, 24, V2_SE));
         j = j + 1;
     }
-    v2_nun = 0;
-    let i = 0;
+    v2_nun = n0;
+    let i = a0;
     while i < v2_nua && i < V2_VCAP fuel V2_VCAP {
         v2_vfree(v2_u32(4, i));
         i = i + 1;
     }
-    v2_nua = 0;
-    v2_nuf = 0;
+    v2_nua = a0;
+    v2_nuf = f0;
+    return 0;
+}
+
+// Kept segments (store/v2_wal.tl's unfinalized layers): the summary
+// changes of rooted batches kept below these marks; v2_undo stops at them.
+@range(4194305) var v2_ubn: u64;
+@range(4194305) var v2_uba: u64;
+@range(4194305) var v2_ubf: u64;
+
+// No kept segment: v2_undo undoes every change in the log.
+@total fn v2_seg_clear() -> u64 {
+    v2_ubn = 0;
+    v2_uba = 0;
+    v2_ubf = 0;
+    return 0;
+}
+
+// The open changes become a kept segment: v2_undo stops above them.
+@total fn v2_seg_base() -> u64 {
+    v2_ubn = v2_nun;
+    v2_uba = v2_nua;
+    v2_ubf = v2_nuf;
+    return 0;
+}
+
+// The kept segments above marks (n, a, f) undone (their layers popped).
+fn v2_seg_pop(n0: u64, a0: u64, f0: u64) -> u64 {
+    if n0 > V2_UCAP || a0 > V2_VCAP || f0 > V2_VCAP {
+        return v2_halt(V2_HALT + 24);
+    }
+    v2_ubn = 0;
+    v2_uba = 0;
+    v2_ubf = 0;
+    v2_undo_to(n0, a0, f0);
+    v2_ubn = n0;
+    v2_uba = a0;
+    v2_ubf = f0;
+    return 0;
+}
+
+// The bottom kept segment (marks n, a, f) made permanent, as v2_undo_keep
+// does for the whole log; the segments above it move down.
+fn v2_seg_keep(n0: u64, a0: u64, f0: u64) -> u64 {
+    if n0 > v2_ubn || a0 > v2_uba || f0 > v2_ubf {
+        return v2_halt(V2_HALT + 24);
+    }
+    let j = 0;
+    while j < n0 && j < V2_UCAP fuel V2_UCAP {
+        v2_undo_tt(v2_up(j));
+        j = j + 1;
+    }
+    let i = 0;
+    while i < f0 && i < V2_VCAP fuel V2_VCAP {
+        v2_vfree(v2_u32(5, i));
+        i = i + 1;
+    }
+    let k = n0;
+    while k < v2_nun && k < V2_UCAP fuel V2_UCAP {
+        rlp_copy_from(v2_up(wsub(k, n0)), V2_UE, 0, v2_up(k), V2_UE, 0, V2_UE);
+        k = k + 1;
+    }
+    let q = a0;
+    while q < v2_nua && q < V2_VCAP fuel V2_VCAP {
+        v2_u32w(4, wsub(q, a0), v2_u32(4, q));
+        q = q + 1;
+    }
+    let r = f0;
+    while r < v2_nuf && r < V2_VCAP fuel V2_VCAP {
+        v2_u32w(5, wsub(r, f0), v2_u32(5, r));
+        r = r + 1;
+    }
+    if n0 > v2_nun || a0 > v2_nua || f0 > v2_nuf {
+        return v2_halt(V2_HALT + 24);
+    }
+    v2_nun = v2_nun - n0;
+    v2_nua = v2_nua - a0;
+    v2_nuf = v2_nuf - f0;
+    v2_ubn = v2_ubn - n0;
+    v2_uba = v2_uba - a0;
+    v2_ubf = v2_ubf - f0;
+    return 0;
+}
+
+// Undo entry u's TT page dirty when it changed a bucket summary.
+@span(u, V2_UE) fn v2_undo_tt(u: u64) -> u64 {
+    let t = pf_r64(u, V2_UE, 0);
+    let k = pf_r64(u, V2_UE, 8);
+    let r = v2_trp(t);
+    if k == v2_tr_d(r) && k >= 1 && pf_r64(r, V2_TRE, 80) == 1 {
+        let e = v2_ttp(t, pf_r64(u, V2_UE, 16) / V2_TPP);
+        pf_w64(e, 16, 8, 1);
+    }
     return 0;
 }
 
@@ -3660,6 +3761,9 @@ fn v2_reset() -> u64 {
     v2_nun = 0;
     v2_nua = 0;
     v2_nuf = 0;
+    v2_ubn = 0;
+    v2_uba = 0;
+    v2_ubf = 0;
     v2_bad = 0;
     v2_pending = 0;
     v2_undo_on = 0;

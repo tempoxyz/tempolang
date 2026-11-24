@@ -38,7 +38,7 @@ fn v2m_plan() -> Planned {
         return 0;
     }
     v2l_off = 1;
-    let n = v2l_count();
+    let n = v2l_fcount();
     let l = 0;
     while l < n && l < V2L_LCAP fuel V2L_LCAP {
         let na = v2l_na(l);
@@ -164,7 +164,7 @@ fn v2m_done(f: Flipped) -> u64 {
 // Every layer merged into pages: 0, 6 (writes staged), 9, 12, or a
 // commit's code.
 fn v2m_merge() -> u64 {
-    if v2l_count() == 0 {
+    if v2l_fcount() == 0 {
         return 0;
     }
     let p = v2m_plan();
@@ -375,6 +375,9 @@ fn v2e_adoptions() -> u64 {
 // In the child: the merge, then exit with its code (never returns).
 fn v2m_child(ppid: u64) -> u64 {
     v2wd_pdeath(ppid);
+    // the kept (unfinalized) segments are this copy's to undo: the merge
+    // roots the finalized state
+    v2_seg_clear();
     let rc = v2m_merge();
     return v2wd_exit(rc);
 }
@@ -470,7 +473,7 @@ fn v2m_tt_clean() -> u64 {
 
 // A merge of every layer, forked when the device allows: 0, or a code.
 fn v2m_start() -> u64 {
-    if v2l_count() == 0 || v2m_busy == 1 {
+    if v2l_fcount() == 0 || v2m_busy == 1 {
         return 0;
     }
     if v2wd_can_fork() == 0 {
@@ -480,7 +483,7 @@ fn v2m_start() -> u64 {
     // root-ahead rounds (store/v2_root.tl) read pages the free list may now
     // hold, planned over an index an adoption replaced: all answered first
     v2r_ah_wait();
-    v2m_kfork = v2l_count();
+    v2m_kfork = v2l_fcount();
     v2m_gfork = v2_gen;
     v2m_rst = V2WD_RUN;
     let c = v2m_fork();
@@ -537,7 +540,8 @@ fn v2m_stop() -> u64 {
 // After each finalize: start, wait for or adopt merges (see above).
 fn v2m_after() -> u64 {
     if v2wd_can_fork() == 0 {
-        if v2l_count() >= v2w_kk() || v2l_bytes() > v2w_bud() || v2w_live() > v2w_size / 2 {
+        // in-line: only with no kept layer above (it would undo theirs)
+        if v2l_count() == v2l_fcount() && (v2l_fcount() >= v2w_kk() || v2l_bytes() > v2w_bud() || v2w_live() > v2w_size / 2) {
             return v2m_merge();
         }
         return 0;
@@ -551,7 +555,7 @@ fn v2m_after() -> u64 {
         if k4 > V2L_LCAP - 8 {
             k4 = V2L_LCAP - 8;
         }
-        if v2l_count() >= k4 || v2l_bytes() > v2w_bud() || v2w_live() > v2w_size / 2 {
+        if v2l_fcount() >= k4 || v2l_bytes() > v2w_bud() || v2w_live() > v2w_size / 2 {
             v2m_stalls = wadd(v2m_stalls, 1);
             let rc2 = v2m_poll(1);
             if rc2 != 0 {
@@ -559,7 +563,7 @@ fn v2m_after() -> u64 {
             }
         }
     }
-    if v2m_busy == 0 && (v2l_count() >= v2w_kk() || v2l_bytes() > v2w_bud() / 2 || v2w_live() > v2w_size / 4) {
+    if v2m_busy == 0 && (v2l_fcount() >= v2w_kk() || v2l_bytes() > v2w_bud() / 2 || v2w_live() > v2w_size / 4) {
         return v2m_start();
     }
     return 0;

@@ -8,7 +8,10 @@
 # parents, checkpoints and reverts, seals, aborts, drops, finality commits,
 # a 1,048,576-write block, reads folded into a checksum, destroys) per
 # seed: every root check and commit line alike, and in disk2 the store's
-# own root after every commit the head's.
+# own root after every commit the head's. The workload ends with 48
+# pipelined blocks (each built on the newest sealed one, the oldest
+# committed once two are sealed): disk2 must finalize at least 40 of them
+# from the root it kept when it built them (DISK_NODE.md 4.1).
 # Restart: disk2's store, reopened, starts at its last commit's root; the
 # v1 disk node run with the same seed reaches the same commits, and a
 # second workload on each reopened store (full mode walking the v1 one,
@@ -60,6 +63,10 @@ for s in $(seq 1 "$SEEDS"); do
   if [ "$rf/$rd" = 0/0 ]; then ok "seed $s: both runs pass their own checks"; else bad "seed $s: exit full=$rf disk2=$rd"; fi
   [ "$(sed -n 's/^G //p' "$W/d.out")" = "$ROOT" ] && ok "seed $s: disk2 start root = store root" || bad "seed $s: disk2 start root"
   cmp_runs "seed $s" "$W/f.out" "$W/d.out"
+  # one root per block: the pipeline phase's blocks finalized from their
+  # kept roots (all but the first, which follows the random phase's)
+  k=$(sed -n 's/^K //p' "$W/d.out")
+  [ -n "$k" ] && [ "$k" -ge 40 ] && ok "seed $s: $k of 48 pipelined blocks finalized from kept roots" || bad "seed $s: kept-root finalizations $k"
 done
 
 # restart: the last disk2 run's store holds its last commit; the v1 disk

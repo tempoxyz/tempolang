@@ -2606,6 +2606,14 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/spv.tl` | `spv_m2p` | spv_m2 is 0 or the SPV_M2-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_sbp` | spv_sb is 0 or the SPV_SB-byte nd_mmap mapping spv_start made (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_ehp` | spv_eh is 0 or the SPV_EH-byte arena block spv_start allocated (its only assignment; the arena never frees); halts on 0 |
+| `src-tl/node/state_disk2_kept.tl` | `sd2k_rec_a` | a is a state.tl account record (ST_A_SIZE bytes, ST_A_EXISTS + 112 <= ST_A_SIZE): its exists, nonce, balance, code hash and commitment words copied to the 112-byte span dst |
+| `src-tl/node/state_disk2_kept.tl` | `sd2k_rec_s` | s is a state.tl slot record (ST_S_SIZE bytes): its 32-byte value at ST_S_VAL, then 80 zero bytes, to the 112-byte span dst |
+| `src-tl/node/state_disk2_kept.tl` | `sd2k_listed` | p is a state.tl record of kind 1 (account) or 2 (slot): 1 when node/state_disk2.tl's lists hold it (ST_A_SRNEW, ST_S_PSEQ nonzero) |
+| `src-tl/node/state_disk2_kept.tl` | `sd2k_pre` | a is a state.tl account record: its ST_A_PRE word |
+| `src-tl/node/state_disk2_kept.tl` | `sd2k_jn` | state.tl's journal (st_j, st_jn records of ST_J_REC bytes): its record count |
+| `src-tl/node/state_disk2_kept.tl` | `sd2k_jkind` | j < st_jn: journal record j's kind (1 account, 2 slot) |
+| `src-tl/node/state_disk2_kept.tl` | `sd2k_jptr` | j < st_jn: journal record j's record pointer |
+| `src-tl/node/state_disk2_kept.tl` | `sd2k_jval` | j < st_jn: journal record j's value before (exists, nonce, balance, code hash, commitment of an account; a slot's value, then zeros) to the 112-byte span dst, laid out as sd2k_rec_a / sd2k_rec_s |
 | `src-tl/node/val_glue.tl` | `vg_empty_root` | node/import.tl's imp_empty_root: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vg_empty_ommers` | node/import.tl's imp_empty_ommers: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |

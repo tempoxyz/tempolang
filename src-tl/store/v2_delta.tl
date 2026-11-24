@@ -38,6 +38,9 @@ var v2l_ready: u64;
 var v2l_ar: u64;                  // V2L_ARB
 var v2l_tab: u64;                 // V2L_TB
 @range(4097) var v2l_n: u64;      // live layers, oldest first
+@range(4097) var v2l_fin: u64;    // the finalized ones: layers [0, v2l_fin)
+                                  // (above them: store/v2_wal.tl's kept,
+                                  // unfinalized rooted batches)
 var v2l_hw: u64;
 var v2l_off: u64;                 // 1: reads see the pages only
 var v2l_wipe: u64;                // v2l_leaves: a wipe hides the pages
@@ -81,6 +84,7 @@ var v2l_hits: u64;
 // Every layer dropped (open, close, and after a merge of all of them).
 @total fn v2l_reset() -> u64 {
     v2l_n = 0;
+    v2l_fin = 0;
     v2l_hw = 0;
     v2l_off = 0;
     v2l_it_on = 0;
@@ -159,6 +163,41 @@ fn v2l_nc(l: u64) -> u64 {
 
 @total fn v2l_count() -> u64 {
     return v2l_n;
+}
+
+// Finalized layers (the ones the WAL holds and merges write).
+@total fn v2l_fcount() -> u64 {
+    return v2l_fin;
+}
+
+// Layer l's block and root (at out).
+fn v2l_block(l: u64) -> u64 {
+    return pf_r64(v2l_tp(l), V2L_TE, 0);
+}
+
+@span(out, 32) fn v2l_root(l: u64, out: u64) -> u64 {
+    rlp_copy_from(out, 32, 0, v2l_tp(l), V2L_TE, 96, 32);
+    return 0;
+}
+
+// The top layer dropped (an unfinalized one only).
+fn v2l_pop_top() -> u64 {
+    if v2l_n == 0 || v2l_n <= v2l_fin {
+        return v2l_halt(V2L_HALT);
+    }
+    let l = v2l_n - 1;
+    v2l_hw = pf_r64(v2l_tp(l), V2L_TE, 32);
+    v2l_n = l;
+    return 0;
+}
+
+// The bottom unfinalized layer becomes a finalized one.
+fn v2l_promote() -> u64 {
+    if v2l_fin >= v2l_n {
+        return v2l_halt(V2L_HALT);
+    }
+    v2l_fin = v2l_fin + 1;
+    return 0;
 }
 
 // --- append ---------------------------------------------------------------------
@@ -280,9 +319,13 @@ fn v2l_drop(k: u64) -> u64 {
         let s = v2l_tp(l);
         let d = v2l_tp(wsub(l, k));
         rlp_copy_from(d, V2L_TE, 0, s, V2L_TE, 0, V2L_TE);
+        // the arena offsets (accounts, slots, codes, meta, end; 64 is the
+        // meta's length)
         let o = 32;
         while o <= 72 fuel 6 {
-            pf_w64(d, V2L_TE, o, wsub(pf_r64(d, V2L_TE, o), base));
+            if o != 64 {
+                pf_w64(d, V2L_TE, o, wsub(pf_r64(d, V2L_TE, o), base));
+            }
             o = o + 8;
         }
         let c = 0;
@@ -296,6 +339,10 @@ fn v2l_drop(k: u64) -> u64 {
     }
     v2l_n = v2l_n - k;
     v2l_hw = len;
+    if k > v2l_fin {
+        return v2l_halt(V2L_HALT);
+    }
+    v2l_fin = v2l_fin - k;
     return 0;
 }
 

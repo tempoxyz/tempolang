@@ -18,6 +18,12 @@
 # the WAL's fdatasync, a replay that drops wipes, a merge that leaves the
 # WAL's low water behind, a merge without the pages' fsync): each must fail
 # at some seed of up to 40 (bucket 2, 120 blocks; most catch within a few).
+# Modes U and V are kept roots (one root per block, DISK_NODE.md 4.1): each
+# block rooted over the kept layers of the blocks before it and kept,
+# aborted or popped; the bottom kept layer finalized without a root or
+# from staging; V with power loss in the finalizations. Canaries 17 and 18
+# (v2w_canary 7, 8: finalizing a kept layer keeps the segments above it
+# too; a batch with a wipe kept) run in mode U.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -35,7 +41,7 @@ S=src-tl/store
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 fail=0
 runs=0
-for m in d c x D C X; do
+for m in d c x D C X U V; do
     s=1
     while [ $s -le $SEEDS ]; do
         for b in 0 4 2; do
@@ -70,9 +76,10 @@ while [ $o -le 64 ]; do
     o=$((o + 1))
 done
 echo "v2_dst every-op runs=$swept"
-for c in 1 2 3 4 11 12 13 14; do
+for c in 1 2 3 4 11 12 13 14 17 18; do
     m=c
     [ $c -gt 10 ] && m=C
+    [ $c -gt 16 ] && m=U
     s=1; caught=0
     while [ $s -le 40 ] && [ $caught = 0 ]; do
         last=$(run "$T/v2_dst" $m $s 120 2 0 $c 2>&1 | tail -n 1)

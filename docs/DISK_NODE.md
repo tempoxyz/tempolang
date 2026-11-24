@@ -241,7 +241,7 @@ The built block's post-state, dirty list and root go straight to finalization
 (Rust's InsertExecutedBlock): the proposer never re-executes or re-roots its
 own block. A block built before its parent finalized keeps its rooted batch in
 an unfinalized delta layer (§7), so the 22% of big blocks that root twice today
-(5.5% of the thread) root once.
+(5.5% of the thread) root once. As built: §9.4.
 
 ### 4.2 M3 as built: store/v2_root.tl
 
@@ -739,9 +739,9 @@ v2_wal_file.tl and v2_wal_sim.tl), for the M3-M6 builders:
   superblock. Its root over the pages and the collapsed layers must be the
   committed one, else it halts (exit 116) rather than write another state.
 - **Sessions**: `Blk { -> Built; Built -> Rooted; Rooted -> Logged; Rooted -> Durable (replayed); Rooted -> (dropped); Logged -> Durable; Durable -> Applied }` and `Merge { -> Planned; Planned -> Written; Planned -> (cancelled); Written -> Synced; Synced -> Flipped; Flipped -> (done) }`.
-- **Not yet:** the fdatasync is inline (not on the syncer), shared-memory
-  layers, and a block built before its parent finalized still roots twice
-  (§4.1). The forked merger and reader epochs are §9.3. The root workers
+- **Not yet:** the fdatasync is inline (not on the syncer) and layers are
+  not in shared memory. The forked merger and reader epochs are §9.3, one
+  root per block §9.4. The root workers
   (store/v2_root.tl, M3) read pages, and each job carries the layers'
   leaves for its key range (§4.2), so v2_root_pending uses them with or
   without layers.
@@ -811,6 +811,51 @@ their stale view after two adoptions) at buckets 2 and 4, with and without
 preimages; canaries 15 (adoption ignores reader epochs) and 16 (adoption
 keeps the TT page ids of the fork), each caught. tests/store/v2_dst.sh
 keeps the in-line merge under every crash class.
+
+### 9.4 One root per block, as built (§4.1)
+
+node/state_disk2.tl and node/state_disk2_kept.tl keep every sealed block's
+rooted batch instead of dropping it when the next block is built:
+
+- **Kept layers.** `v2_keep_root` (store/v2_wal.tl) turns the rooted staged
+  batch into an unfinalized delta layer above the finalized ones; its
+  summary changes become a kept segment of the undo log (store/v2.tl
+  `v2_seg_base`, `v2_seg_pop`, `v2_seg_keep`), so a later root undoes only
+  its own changes. The binding keeps a batch when the block is sealed with
+  the root it computed still valid, and also at a root between blocks (a
+  block's check of its parent after an overlay switch), so the chain
+  recovers after a block that could not be kept. A batch with a wipe is
+  never kept (a later batch that puts the account back would not bring back
+  the slots the wipe hides; a destroy also halts without preimages).
+- **The invariant.** The tables' state is the store's committed state, then
+  the kept layers in order, then every listed record at its current value:
+  a keep empties the lists, every write and every overlay switch lists what
+  it changes. So a root stages only the listed records whose value is not
+  the kept layers' (`sd2k_skip`): the next block stages its own writes, not
+  its parent's again.
+- **Finalization without a root.** At a finalization the binding proves the
+  finalized state is the committed state plus the bottom kept layer: every
+  listed record, and every unlisted record of the layers above it, holds
+  the value it has with only the bottom layer applied (its value after in
+  that layer; else its value before in the lowest layer above that holds
+  it, known from that layer's base or from the block's journal). Then
+  `v2_finalize_kept` appends the record encoded from the layer, fdatasyncs
+  it and makes the segment permanent; nothing is rooted. Otherwise every
+  kept layer is dropped (its segment undone, its records listed again) and
+  the block is rooted and finalized from staging, as before.
+- **Not kept:** trie promotion, deepening and drops happen only at a
+  finalization from staging with no kept layer (the kept segments' undo
+  entries name trie records), so an owner that grows past two buckets while
+  every block is kept stays a whole trie (correct, slower to root).
+- **Measured:** not yet on bloat10gf (see REAL_STATE.md).
+
+Tests: tests/store/v2_dst.sh modes U and V (kept roots over simdisk, roots
+against mpt_mem, pops, finalization from a kept layer or from staging,
+reads through the kept layers, power loss in the finalizations) and
+canaries 17 and 18; tests/node/state_disk2/run.sh's overlay workload
+(random parents, switches, drops, aborts, finality, restarts) against
+STATE_FILES=full, ending with 48 pipelined blocks of which at least 40 must
+be finalized from their kept roots (47 in every seed run).
 
 ## 10. Sources
 

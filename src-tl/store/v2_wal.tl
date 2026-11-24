@@ -36,7 +36,8 @@
 // Canaries (tests/store/v2_dst.sh, each must be caught): v2w_canary 1 no
 // fdatasync before the acknowledgment, 2 the replay drops wipes, 3 the
 // merge leaves the low water where it was, 4 the merge skips the fsync of
-// the pages before the superblock.
+// the pages before the superblock; 7 finalizing a kept layer keeps the
+// segments above it too, 8 a batch with a wipe kept.
 
 const V2W_MAGIC = 0x314C41573256544C;
 const V2W_HDR = 512;
@@ -337,9 +338,17 @@ fn v2b_drop(r: Rooted) -> u64 {
 }
 
 // Its record in the ring (not yet synced).
+// The record for block: from the bottom kept layer, or from staging.
+fn v2w_encode_any(block: u64) -> u64 {
+    if v2w_kept == 1 {
+        return v2w_encode_layer(block);
+    }
+    return v2w_encode(block);
+}
+
 fn v2b_log(r: Rooted) -> Logged {
-    let n = v2w_encode(v2w_block);
-    if n == 0 || n > v2w_size {
+    let n = v2w_encode_any(v2w_block);
+    if n == 0 || n > v2w_size || n > V2W_BUFB {
         v2w_rc = 9;
         return 0;
     }
@@ -382,11 +391,15 @@ fn v2b_replayed(r: Rooted) -> Durable {
 // The batch kept as the newest delta layer; the summaries kept, tries
 // promoted, deepened or dropped; the block and root committed in RAM.
 fn v2b_apply(d: Durable) -> Applied {
+    if v2_unfin() != 0 {
+        return v2_halt(V2_HALT + 25);
+    }
     if v2l_append(v2w_block, bufaddr(v2w_root)) != 0 {
         // durable in the WAL but not kept: recovery replays it
         flush();
         return v2_halt(V2_HALT + 21);
     }
+    v2l_promote();
     // the summaries kept: what the tries' changes write is not undone
     v2_undo_on = 0;
     v2_undo_keep();
@@ -404,6 +417,10 @@ fn v2b_apply(d: Durable) -> Applied {
 // layers reach v2w_k blocks, v2w_budget bytes or half the ring. 0, or 8,
 // 9 (a record or a layer that does not fit), 12, or the merger's code.
 fn v2_finalize(block: u64) -> u64 {
+    if v2_unfin() != 0 {
+        // kept layers above the finalized ones: v2_finalize_kept, or drop them
+        return 15;
+    }
     let b = v2b_built(block);
     if b == 0 {
         return v2w_rc;
@@ -563,7 +580,7 @@ fn v2w_recover() -> u64 {
         seq = wadd(seq, 1);
         v2w_pos = pos;
         v2w_seq = seq;
-        if v2l_count() >= v2w_kk() || v2l_bytes() > v2w_bud() || v2w_live() > v2w_size / 2 {
+        if v2l_fcount() >= v2w_kk() || v2l_bytes() > v2w_bud() || v2w_live() > v2w_size / 2 {
             let mrc = v2m_merge();
             if mrc != 0 {
                 return mrc;
@@ -657,8 +674,9 @@ fn v2w_close() -> u64 {
     let rc = 0;
     if v2w_on == 1 && v2_isopen == 1 {
         v2_abort();
+        v2_unfin_drop();
         rc = v2m_poll(1);
-        if rc == 0 && v2l_count() > 0 {
+        if rc == 0 && v2l_fcount() > 0 {
             rc = v2m_start();
             if rc == 0 {
                 rc = v2m_poll(1);
@@ -688,4 +706,310 @@ fn v2w_close() -> u64 {
         return v2m_merges;
     }
     return v2w_live();
+}
+
+
+// --- kept roots: one root per block (docs/DISK_NODE.md 4.1) -------------------
+// A rooted batch can be kept instead of dropped: v2_keep_root makes it an
+// unfinalized delta layer above the finalized ones, with its summary changes
+// a kept segment of the undo log (store/v2.tl v2_seg_base), so the next
+// block is staged and rooted over it. v2_finalize_kept then makes the
+// bottom kept layer final without rooting it again: its logical record,
+// encoded from the layer, appended and fdatasynced, its segment made
+// permanent (v2_seg_keep), the layer counted finalized, under the number
+// the finalization gives (a layer's own block is a hint). v2_unfin_pop drops
+// the top kept layer and undoes its segment. Tries are promoted, deepened
+// or dropped only when a block is finalized from staging with no kept
+// layer (v2b_apply): their record ids are what the kept segments' undo
+// entries name. The caller (node/state_disk2.tl) proves the state it
+// finalizes is the bottom layer's before it calls v2_finalize_kept.
+
+session Blk {
+    Built -> Rooted by v2b_kept;
+    Durable -> Applied by v2b_promote;
+}
+
+const V2U_MAX = 64;
+var v2u_marks: [u64; 192];         // per kept layer: its segment's start (n, a, f)
+var v2w_kept: u64;                 // 1: v2b_log encodes the bottom kept layer
+// counters
+var v2u_keeps: u64;
+var v2u_finals: u64;
+var v2u_pops: u64;
+
+@total fn v2_unfin() -> u64 {
+    if v2l_count() < v2l_fcount() {
+        return 0;
+    }
+    return wsub(v2l_count(), v2l_fcount());
+}
+
+// The state's root with every kept layer applied (the top one's), or the
+// committed root with none, to out.
+@span(out, 32) fn v2_unfin_root(out: u64) -> u64 {
+    if v2_unfin() == 0 {
+        return v2_root(out);
+    }
+    return v2l_root(wsub(v2l_count(), 1), out);
+}
+
+// Kept layer i's block (0 the bottom one), or V2_NONE.
+fn v2_unfin_block(i: u64) -> u64 {
+    if i >= v2_unfin() {
+        return V2_NONE;
+    }
+    return v2l_block(wadd(v2l_fcount(), i));
+}
+
+// The rooted staged batch kept as the newest unfinalized layer of block:
+// 0, or 9 (no valid pending root, no room, or a wipe: such a batch is
+// finalized from staging), 12.
+fn v2_keep_root(block: u64) -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    let k = v2_unfin();
+    if k >= V2U_MAX || v2_pending == 0 || v2_root_ver != v2_stage_ver {
+        return 9;
+    }
+    // no wipe is kept: a wipe of an owner with a trie drops the trie only at
+    // a commit from staging (v2_commit_tries), and a later batch that puts
+    // the account back (an overlay switch) would not bring back the slots
+    // the wipe hides
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        let sa = v2_sap(q);
+        if (pf_r64(sa, V2_SAE, 64) & V2_OP_WIPE) != 0 && v2w_canary != 8 {
+            return 9;
+        }
+        q = q + 1;
+    }
+    let n0 = v2_ubn;
+    let a0 = v2_uba;
+    let f0 = v2_ubf;
+    if v2l_append(block, bufaddr(v2_pend_root)) != 0 {
+        return 9;
+    }
+    v2u_marks[3 * k] = n0;
+    v2u_marks[3 * k + 1] = a0;
+    v2u_marks[3 * k + 2] = f0;
+    v2_undo_on = 0;
+    v2_seg_base();
+    v2_pending = 0;
+    v2_abort();
+    v2u_keeps = wadd(v2u_keeps, 1);
+    return 0;
+}
+
+// The top kept layer dropped, its summary changes undone: 0, or 9 when
+// there is none.
+fn v2_unfin_pop() -> u64 {
+    let k = v2_unfin();
+    if k == 0 || k > V2U_MAX {
+        return 9;
+    }
+    v2_abort();
+    let i = k - 1;
+    v2_seg_pop(v2u_marks[3 * i], v2u_marks[3 * i + 1], v2u_marks[3 * i + 2]);
+    v2l_pop_top();
+    v2u_pops = wadd(v2u_pops, 1);
+    return 0;
+}
+
+// Every kept layer dropped.
+fn v2_unfin_drop() -> u64 {
+    let it = 0;
+    while v2_unfin() > 0 && it < V2U_MAX fuel V2U_MAX {
+        v2_unfin_pop();
+        it = it + 1;
+    }
+    return 0;
+}
+
+// The bottom kept layer's record into v2w_buf (as v2w_encode makes one from
+// staging): its padded length, or 0 when it does not fit.
+fn v2w_encode_layer(block: u64) -> u64 {
+    let l = v2l_fcount();
+    let na = v2l_na(l);
+    let ns = v2l_ns(l);
+    let nc = v2l_nc(l);
+    if na > V2_SACAP || ns > V2_SSCAP || nc > V2_CSCAP {
+        return 0;
+    }
+    let o = V2W_HDR;
+    let q = 0;
+    let rec = bufaddr(v2w_rec);
+    while q < na && q < V2_SACAP fuel V2_SACAP {
+        if o > V2W_BUFB - V2W_AE {
+            return 0;
+        }
+        let e = v2l_ae(l, q);
+        let w = v2w_at(o, V2W_AE);
+        pf_zero(w, V2W_AE);
+        rlp_copy_from(w, V2W_AE, 0, e, V2L_AE, 176, 20);
+        rlp_copy_from(w, V2W_AE, 32, e, V2L_AE, 0, 32);
+        pf_w64(w, V2W_AE, 64, pf_r64(e, V2L_AE, 208));
+        v2_ar_out(mpt_sl(e, V2L_AE, 0, PF_AR), rec);
+        pf_w64(w, V2W_AE, 72, load64(rec));
+        rlp_copy_from(w, V2W_AE, 80, rec, 136, 8, 32);
+        rlp_copy_from(w, V2W_AE, 112, rec, 136, 40, 32);
+        rlp_copy_from(w, V2W_AE, 144, rec, 136, 104, 32);
+        o = wadd(o, V2W_AE);
+        q = q + 1;
+    }
+    let cur = 0;
+    let i = 0;
+    while i < ns && i < V2_SSCAP fuel V2_SSCAP {
+        if o > V2W_BUFB - V2W_SE {
+            return 0;
+        }
+        let r = v2l_se(l, i);
+        let it = 0;
+        while cur < na && it < V2_SACAP fuel V2_SACAP {
+            it = it + 1;
+            if pf_cmp(v2l_ae(l, cur), r) != 0 {
+                break;
+            }
+            cur = cur + 1;
+        }
+        if cur >= na {
+            return v2_halt(V2_HALT + 20);
+        }
+        let e2 = v2w_at(o, V2W_SE);
+        pf_w64(e2, V2W_SE, 0, cur);
+        rlp_copy_from(e2, V2W_SE, 8, r, V2_SSE, 32, 96);
+        o = wadd(o, V2W_SE);
+        i = i + 1;
+    }
+    let c = 0;
+    while c < nc && c < V2_CSCAP fuel V2_CSCAP {
+        let ce = v2l_ce(l, c);
+        let len = pf_r64(ce, V2L_CE, 32);
+        if len > V2_CBUF {
+            return 0;
+        }
+        let pl = (len + 7) / 8 * 8;
+        if o > V2W_BUFB - 40 - pl {
+            return 0;
+        }
+        let e3 = v2w_at(o, 40);
+        v2_cp32(e3, ce);
+        pf_w64(e3, 40, 32, len);
+        o = wadd(o, 40);
+        pf_zero(v2w_at(o, pl), pl);
+        rlp_copy_from(v2w_at(o, pl), pl, 0, v2l_at(pf_r64(ce, V2L_CE, 40), len), len, 0, len);
+        o = wadd(o, pl);
+        c = c + 1;
+    }
+    if o > V2W_BUFB - 256 - 512 {
+        return 0;
+    }
+    let t = v2l_tp(l);
+    rlp_copy_from(v2w_at(o, 256), 256, 0, v2l_at(pf_r64(t, V2L_TE, 56), 256), 256, 0, 256);
+    o = wadd(o, 256);
+    let body = wsub(o, V2W_HDR);
+    let tot = wadd(o, 511) / 512 * 512;
+    let pad = wsub(tot, o);
+    pf_zero(v2w_at(o, pad), pad);
+    let h = v2w_at(0, V2W_HDR);
+    pf_zero(h, V2W_HDR);
+    pf_w64(h, V2W_HDR, 0, V2W_MAGIC);
+    pf_w64(h, V2W_HDR, 8, v2_wal_id);
+    pf_w64(h, V2W_HDR, 16, v2w_seq);
+    pf_w64(h, V2W_HDR, 24, block);
+    pf_w64(h, V2W_HDR, 32, tot);
+    pf_w64(h, V2W_HDR, 40, na);
+    pf_w64(h, V2W_HDR, 48, ns);
+    pf_w64(h, V2W_HDR, 56, nc);
+    rlp_copy_from(h, V2W_HDR, 64, bufaddr(v2_root_c), 32, 0, 32);
+    rlp_copy_from(h, V2W_HDR, 96, t, V2L_TE, 96, 32);
+    pf_w64(h, V2W_HDR, 128, pf_r64(t, V2L_TE, 64));
+    pf_w64(h, V2W_HDR, 136, body);
+    let s = v2w_sum(0x6A09E667F3BCC909, 0, 504);
+    s = v2w_sum(s, V2W_HDR, wadd(body, 7) / 8 * 8);
+    pf_w64(h, V2W_HDR, 504, s);
+    return tot;
+}
+
+var v2w_rec: [u8; 136];
+
+// The bottom kept layer's root (rooted when it was kept).
+fn v2b_kept(b: Built) -> Rooted {
+    if v2_unfin() == 0 {
+        v2w_rc = 15;
+        return 0;
+    }
+    v2l_root(v2l_fcount(), bufaddr(v2w_root));
+    v2w_kept = 1;
+    return 1;
+}
+
+// The bottom kept layer final: its segment permanent, the layers above it
+// one place down, the block and root committed in RAM.
+fn v2b_promote(d: Durable) -> Applied {
+    let k = v2_unfin();
+    if k == 0 || k > V2U_MAX {
+        return v2_halt(V2_HALT + 25);
+    }
+    let n1 = v2_ubn;
+    let a1 = v2_uba;
+    let f1 = v2_ubf;
+    if k >= 2 && v2w_canary != 7 {
+        n1 = v2u_marks[3];
+        a1 = v2u_marks[4];
+        f1 = v2u_marks[5];
+    }
+    v2_seg_keep(n1, a1, f1);
+    let i = 1;
+    while i < k && i < V2U_MAX fuel V2U_MAX {
+        v2u_marks[3 * (i - 1)] = wsub(v2u_marks[3 * i], n1);
+        v2u_marks[3 * (i - 1) + 1] = wsub(v2u_marks[3 * i + 1], a1);
+        v2u_marks[3 * (i - 1) + 2] = wsub(v2u_marks[3 * i + 2], f1);
+        i = i + 1;
+    }
+    v2l_promote();
+    v2_blk = v2w_block;
+    v2_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
+    v2u_finals = wadd(v2u_finals, 1);
+    return 1;
+}
+
+// The bottom kept layer final as block's state without another root (the
+// caller proved the state is that layer's): 0, or 9, 12, 15 (none is
+// kept), or the merger's code.
+fn v2_finalize_kept(block: u64) -> u64 {
+    v2_abort();
+    let b = v2b_built(block);
+    if b == 0 {
+        return v2w_rc;
+    }
+    let r = v2b_kept(b);
+    if r == 0 {
+        return v2w_rc;
+    }
+    let l = v2b_log(r);
+    v2w_kept = 0;
+    if l == 0 {
+        return v2w_rc;
+    }
+    let d = v2b_sync(l);
+    if d == 0 {
+        return 2;
+    }
+    let ap = v2b_promote(d);
+    if ap == 0 {
+        return 2;
+    }
+    return v2m_after();
+}
+
+// Kept-root counters: 0 kept, 1 finalized kept, 2 popped.
+@total fn v2u_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2u_keeps;
+    }
+    if i == 1 {
+        return v2u_finals;
+    }
+    return v2u_pops;
 }

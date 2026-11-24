@@ -68,6 +68,19 @@ var sd2_snapn: u64;
 var sd2_snapa: u64;
 var sd2_snaps: u64;
 var sd2_reused: u64;
+var sd2_snapc: u64;                 // codes listed when the batch was rooted
+// One root per block (node/state_disk2_kept.tl, docs/DISK_NODE.md 4.1):
+// the records the last sd2_stage staged, with 1 when the record was first
+// listed inside the open block (sd2_sta, sd2_sts: ptr | in-block), and
+// sd2_fin_inb 1 once a block was finalized while open (bk_state_commit's
+// order: nothing to keep after it).
+var sd2_sta: u64;
+@capacity(SD2_LCAP, fatal) var sd2_stan: u64;
+var sd2_sts: u64;
+@capacity(SD2_LCAP, fatal) var sd2_stsn: u64;
+var sd2_fin_inb: u64;
+var sd2_kfast: u64;
+var sd2_kfall: u64;
 
 fn sd2_ms() -> u64 {
     syscall6(228, 1, sd2_ts, 0, 0, 0, 0);
@@ -89,6 +102,9 @@ fn sd2_ms() -> u64 {
     sd2_cbuf = mmap(SD2_CODE_CAP);
     sd2_snap = mmap(SD2_SNAP);
     sd2_cmp = mmap(SD2_SNAP);
+    sd2_sta = mmap(16 * SD2_LCAP);
+    sd2_sts = mmap(16 * SD2_LCAP);
+    sd2k_init();
     sd2_ready = 1;
     return 0;
 }
@@ -292,15 +308,50 @@ fn sd2_pack(dst: u64) -> u64 {
     return n;
 }
 
-// Every listed record at its current value, over the last commit.
+// The staged record r (accounts: sd2_sta, slots: sd2_sts) at list index i.
+fn sd2_st_a(a: u64, i: u64) -> u64 {
+    let inb = 0;
+    if sd2_mark_ok == 1 && i >= sd2_mark_a {
+        inb = 1;
+    }
+    if sd2_stan == SD2_LCAP {
+        sd2_die(94);
+    }
+    store64(sd2_sta + 16 * sd2_stan, a);
+    store64(sd2_sta + 16 * sd2_stan + 8, inb);
+    sd2_stan = sd2_stan + 1;
+    return 0;
+}
+
+fn sd2_st_s(s: u64, i: u64) -> u64 {
+    let inb = 0;
+    if sd2_mark_ok == 1 && i >= sd2_mark_s {
+        inb = 1;
+    }
+    if sd2_stsn == SD2_LCAP {
+        sd2_die(94);
+    }
+    store64(sd2_sts + 16 * sd2_stsn, s);
+    store64(sd2_sts + 16 * sd2_stsn + 8, inb);
+    sd2_stsn = sd2_stsn + 1;
+    return 0;
+}
+
+// Every listed record at its current value, over the last commit and the
+// kept layers (a record that holds the kept layers' value is not staged).
 fn sd2_stage() -> u64 {
     v2_abort();
+    sd2_stan = 0;
+    sd2_stsn = 0;
     let i = 0;
     while i < sd2_lan fuel 1099511627776 {
         let a = load64(sd2_la + 8 * i);
         let addr = a + ST_A_ADDR;
         let ex = load64(a + ST_A_EXISTS);
-        if load64(a + ST_A_DSL) == 1 {
+        if load64(a + ST_A_DSL) == 0 && sd2k_skip(a, 1) == 1 {
+            // as the kept layers have it
+        } else if load64(a + ST_A_DSL) == 1 {
+            sd2_st_a(a, i);
             sd2_rc2(v2_del_account(addr), 1);
             if ex == 1 {
                 sd2_rc2(v2_put_account(addr, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC), 2);
@@ -313,9 +364,15 @@ fn sd2_stage() -> u64 {
                 }
             }
         } else if ex == 1 {
+            sd2_st_a(a, i);
             sd2_rc2(v2_put_account(addr, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC), 2);
         } else if load64(a + ST_A_PRE) == 1 {
+            sd2_st_a(a, i);
             sd2_rc2(v2_del_account(addr), 1);
+        } else {
+            // created and gone since: nothing to stage, but its PRE goes with
+            // a kept batch
+            sd2_st_a(a, i);
         }
         i = i + 1;
     }
@@ -323,9 +380,21 @@ fn sd2_stage() -> u64 {
     while i < sd2_lsn fuel 1099511627776 {
         let s = load64(sd2_ls + 8 * i);
         let a = load64(s + ST_S_ACCT);
-        if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 {
+        if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 && sd2k_skip(s, 2) == 0 {
+            sd2_st_s(s, i);
             sd2_rc2(v2_put_slot(a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL), 3);
         }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The listed codes staged (they go with the batch, kept or finalized).
+fn sd2_stage_codes() -> u64 {
+    let i = 0;
+    while i < sd2_lcn fuel SD2_CCAP {
+        let e = load64(sd2_lc + 8 * i);
+        sd2_rc2(v2_put_code(e, load64(e + 32), load64(e + 40)), 5);
         i = i + 1;
     }
     return 0;
@@ -336,15 +405,183 @@ fn st_persist_root(out32: u64) -> u64 {
     sd2_init();
     sd2_snapn = 0;
     if sd2_lan == 0 && sd2_lsn == 0 {
-        v2_root(out32);
+        v2_abort();
+        v2_unfin_root(out32);
         return 0;
     }
     sd2_stage();
+    if sd2_stan == 0 && sd2_stsn == 0 && sd2_lcn == 0 {
+        // every listed record holds the kept layers' value
+        v2_abort();
+        v2_unfin_root(out32);
+        return 0;
+    }
+    sd2_stage_codes();
     sd2_rc2(v2_root_pending(out32), 4);
     sd2_snapn = sd2_pack(sd2_snap);
     sd2_snapa = sd2_lan;
     sd2_snaps = sd2_lsn;
+    sd2_snapc = sd2_lcn;
+    // a root between blocks (a block's check of its parent, after an
+    // overlay switch) is kept too: the next block then stages only its own
+    // writes over it, and a finalization of that state finds it
+    if st_in_block == 0 && sd2_snapn != 0 && (sd2_stan > 0 || sd2_stsn > 0) && sd2k_count() < SD2K_LMAX && syscall6(39, 0, 0, 0, 0, 0, 0) == sd2_pid {
+        sd2_keep_staged(st_number);
+    }
     return 0;
+}
+
+// The lists emptied after a batch was kept or finalized: every account's
+// PRE is whether it exists in that new base.
+fn sd2_lists_done() -> u64 {
+    let i = 0;
+    while i < sd2_lan fuel 1099511627776 {
+        let a = load64(sd2_la + 8 * i);
+        store64(a + ST_A_SRNEW, 0);
+        store64(a + ST_A_DSL, 0);
+        store64(a + ST_A_PRE, load64(a + ST_A_EXISTS));
+        i = i + 1;
+    }
+    i = 0;
+    while i < sd2_lsn fuel 1099511627776 {
+        store64(load64(sd2_ls + 8 * i) + ST_S_PSEQ, 0);
+        i = i + 1;
+    }
+    sd2_lan = 0;
+    sd2_lsn = 0;
+    sd2_lcn = 0;
+    sd2_snapn = 0;
+    sd2_mark_ok = 0;
+    return 0;
+}
+
+// The sealed block's rooted batch kept (node/state_disk2_kept.tl) when its
+// root is the last thing computed over the lists as they stand; a block that
+// wrote nothing keeps an empty batch. Otherwise its records stay listed and
+// go with the next root.
+fn sd2_keep() -> u64 {
+    if sd2k_count() >= SD2K_LMAX {
+        return 0;
+    }
+    if sd2_lan == 0 && sd2_lsn == 0 && sd2_lcn == 0 {
+        v2_abort();
+        sd2_stan = 0;
+        sd2_stsn = 0;
+        sd2_rc2(v2_root_pending(sd2_buf + 512), 4);
+    } else {
+        if sd2_snapn == 0 || sd2_snapa != sd2_lan || sd2_snaps != sd2_lsn || sd2_snapc != sd2_lcn {
+            return 0;
+        }
+        if sd2_pack(sd2_cmp) != sd2_snapn || mem_eq(sd2_snap, sd2_cmp, sd2_snapn) != 1 {
+            return 0;
+        }
+    }
+    return sd2_keep_staged(st_number);
+}
+
+// The rooted staged batch (sd2_stage's records, the listed codes) kept as
+// block's layer, the lists emptied; on a refusal the records stay listed
+// and the batch stays staged.
+fn sd2_keep_staged(block: u64) -> u64 {
+    sd2k_begin();
+    let i = 0;
+    while i < sd2_stan fuel SD2_LCAP {
+        if sd2k_add(load64(sd2_sta + 16 * i), 1, load64(sd2_sta + 16 * i + 8)) != 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < sd2_stsn fuel SD2_LCAP {
+        if sd2k_add(load64(sd2_sts + 16 * i), 2, load64(sd2_sts + 16 * i + 8)) != 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < sd2_lcn fuel SD2_CCAP {
+        if sd2k_code(load64(sd2_lc + 8 * i)) != 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    if sd2k_commit(block) != 0 {
+        // not kept (a wipe, no room): the records stay listed, and the
+        // rooted batch stays staged for the finalization to reuse
+        return 0;
+    }
+    sd2_lists_done();
+    return 0;
+}
+
+// Every kept layer dropped, newest first: its batch undone in the engine,
+// each account's PRE as it was before it, every record and code it staged
+// listed again (the base no longer holds them).
+fn sd2_kdrop() -> u64 {
+    let it = 0;
+    while sd2k_count() > 0 && it < SD2K_LMAX fuel SD2K_LMAX {
+        it = it + 1;
+        sd2_rc2(v2_unfin_pop(), 7);
+        let n = sd2k_top_n();
+        let j = 0;
+        while j < n fuel SD2_LCAP {
+            let p = sd2k_top_ptr(j);
+            if sd2k_top_kind(j) == 1 {
+                store64(p + ST_A_PRE, sd2k_top_pre(j));
+                sd2_list_a(p);
+            } else {
+                sd2_list_s(p);
+            }
+            j = j + 1;
+        }
+        let c = sd2k_top_cn();
+        j = 0;
+        while j < c fuel SD2_CCAP {
+            if sd2_lcn == SD2_CCAP {
+                sd2_die(94);
+            }
+            store64(sd2_lc + 8 * sd2_lcn, sd2k_top_code(j));
+            sd2_lcn = sd2_lcn + 1;
+            j = j + 1;
+        }
+        sd2k_drop_top();
+        sd2_kfall = sd2_kfall + 1;
+    }
+    sd2_snapn = 0;
+    return 0;
+}
+
+// Block final with its state the bottom kept layer's: made durable from
+// that layer, no root (v2_finalize_kept). 1 when it was, else 0.
+fn sd2_final_kept(block: u64) -> u64 {
+    // the bottom layer's own block number does not matter: the checks
+    // prove the state, and it is finalized as block
+    if sd2k_count() == 0 || st_in_block == 1 || sd2_lcn != 0 {
+        return 0;
+    }
+    if sd2k_chk_layers() == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < sd2_lan fuel 1099511627776 {
+        if sd2k_chk_listed(load64(sd2_la + 8 * i), 1) == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < sd2_lsn fuel 1099511627776 {
+        if sd2k_chk_listed(load64(sd2_ls + 8 * i), 2) == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    sd2_rc2(v2_finalize_kept(block), 6);
+    sd2k_drop_bottom();
+    sd2_commits = sd2_commits + 1;
+    sd2_kfast = sd2_kfast + 1;
+    sd2_snapn = 0;
+    return 1;
 }
 
 // The lists' lengths when the open block began, for st_persist_abort:
@@ -365,7 +602,14 @@ var sd2_mark_ok: u64;
     return 0;
 }
 
-@total fn st_persist_block() -> u64 {
+// The open block's state as it stands is kept (state.tl st_commit_one: an
+// overlay sealed, or a block committed after its finalization).
+fn st_persist_block() -> u64 {
+    if sd2_fin_inb == 1 {
+        sd2_fin_inb = 0;
+    } else if st_in_block == 1 && sd2_ready == 1 && syscall6(39, 0, 0, 0, 0, 0, 0) == sd2_pid {
+        sd2_keep();
+    }
     sd2_mark_ok = 0;
     return 0;
 }
@@ -402,6 +646,15 @@ fn sd2_final(block: u64) -> u64 {
     if syscall6(39, 0, 0, 0, 0, 0, 0) != sd2_pid {
         return 0;
     }
+    if st_in_block == 1 {
+        sd2_fin_inb = 1;
+    }
+    if sd2_final_kept(block) == 1 {
+        return 0;
+    }
+    if sd2k_count() > 0 {
+        sd2_kdrop();
+    }
     if sd2_lan == 0 && sd2_lsn == 0 && sd2_lcn == 0 {
         return 0;
     }
@@ -411,37 +664,19 @@ fn sd2_final(block: u64) -> u64 {
             same = 1;
         }
     }
+    if same == 1 && sd2_snapc != sd2_lcn {
+        same = 0;
+    }
     sd2_snapn = 0;
     if same == 0 {
         sd2_stage();
+        sd2_stage_codes();
     } else {
         sd2_reused = sd2_reused + 1;
     }
-    let i = 0;
-    while i < sd2_lcn fuel SD2_CCAP {
-        let e = load64(sd2_lc + 8 * i);
-        sd2_rc2(v2_put_code(e, load64(e + 32), load64(e + 40)), 5);
-        i = i + 1;
-    }
     sd2_rc2(v2_finalize(block), 6);
     sd2_commits = sd2_commits + 1;
-    i = 0;
-    while i < sd2_lan fuel 1099511627776 {
-        let a = load64(sd2_la + 8 * i);
-        store64(a + ST_A_SRNEW, 0);
-        store64(a + ST_A_DSL, 0);
-        store64(a + ST_A_PRE, load64(a + ST_A_EXISTS));
-        i = i + 1;
-    }
-    i = 0;
-    while i < sd2_lsn fuel 1099511627776 {
-        store64(load64(sd2_ls + 8 * i) + ST_S_PSEQ, 0);
-        i = i + 1;
-    }
-    sd2_lan = 0;
-    sd2_lsn = 0;
-    sd2_lcn = 0;
-    sd2_mark_ok = 0;
+    sd2_lists_done();
     return 0;
 }
 
@@ -471,7 +706,7 @@ fn sd2_ahead() -> u64 {
     while i < sd2_lsn fuel SD2_LCAP {
         let s = load64(sd2_ls + 8 * i);
         let a = load64(s + ST_S_ACCT);
-        if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 {
+        if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 && sd2k_skip(s, 2) == 0 {
             v2r_ah_note(s, a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL);
         }
         i = i + 1;
@@ -551,6 +786,8 @@ fn sb_store_load(path: u64) -> u64 {
     sd2_lan = 0;
     sd2_lsn = 0;
     sd2_lcn = 0;
+    sd2k_reset();
+    sd2_fin_inb = 0;
     st_pmode = 1;
     st_fetch = 1;
     // "state file ok <entries>": the store's dump entries (datadir.tl meta)

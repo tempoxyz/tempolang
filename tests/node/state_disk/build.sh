@@ -23,11 +23,15 @@ trap 'rm -rf "$TMPD"' EXIT
 echo 'fn sf_exec_full() -> u64 { return 0; }' > "$TMPD/sf_exec.tl"
 # shellcheck disable=SC2154
 SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| $S/node/state_disk2*.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
-EXTRA=$S/node/store_load.tl
-if [ "$MODE" = disk ]; then EXTRA=$S/node/state_disk.tl; fi
+# eng_kept_fast: blocks the store finalized from a kept root (disk2's one
+# root per block; 0 elsewhere)
+echo 'fn eng_kept_fast() -> u64 { return 0; }' > "$TMPD/kept0.tl"
+EXTRA="$S/node/store_load.tl $TMPD/kept0.tl"
+if [ "$MODE" = disk ]; then EXTRA="$S/node/state_disk.tl $TMPD/kept0.tl"; fi
 if [ "$MODE" = disk2 ]; then
   # the driver checks the store's root through eng.tl's eng_root
   echo '@span(out, 32) fn eng_root(out: u64) -> u64 { return v2_root(out); }' > "$TMPD/eng_root_v2.tl"
+  echo 'fn eng_kept_fast() -> u64 { return v2u_stat(1); }' >> "$TMPD/eng_root_v2.tl"
   EXTRA="$S/node/state_disk2.tl $TMPD/eng_root_v2.tl"
 fi
 # shellcheck disable=SC2086
