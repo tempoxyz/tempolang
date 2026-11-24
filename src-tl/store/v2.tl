@@ -270,7 +270,7 @@ var v2_rehash: u64;
     v2_tmp[0] = 0;
     v2_pc = mpt_block(V2_PCB, 1);
     v2_pct = mpt_block(V2_PCT, 1);
-    v2o_mem = mpt_block(V2O_B, 1);
+    v2f_mem = mpt_block(V2F_B, 1);
     v2_ready = 1;
     return 0;
 }
@@ -1679,94 +1679,126 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
     return 1;
 }
 
-// --- owner slot sets ------------------------------------------------------------
-// A slot miss of an owner with few stored slots (the expiring-nonce
-// precompile: every transaction asks it for a key it never stored) is
-// answered from that owner's stored slots, decoded once into a hash set by
-// hashed slot, instead of an index search, a page read and a page search
-// each time. A set holds the owner's slot pages as of the superblock
-// generation it was built at (v2o_gen, + 1) and is built again at the next
-// miss after the generation changes (a merge adopted, a commit), so it is
-// what the pages hold now; the delta layers are asked first, as for pages.
-// An owner gets a set after V2O_HOT misses, while V2O_N are free, and only
-// when it has at most V2O_MAX stored slots (else st 3: pages as before).
-// v2o_on: only the store's owner process (node/state_disk2.tl), never a
-// forked reader, whose pages may be reused under it.
-const V2O_N = 8;
-const V2O_CAP = 16384;              // cells per owner, a power of two
-const V2O_MAX = 8192;               // stored slots an owner's set takes
-const V2O_E = 64;                   // hslot 32, value 32
-const V2O_SB = 1048576;             // V2O_CAP * V2O_E: one owner's cells
-const V2O_DB = 524288;              // the page decode buffer
-const V2O_B = 8912896;              // V2O_N * V2O_SB + V2O_DB
-const V2O_HOT = 32;
-var v2o_mem: u64;                   // V2O_B (pages touched as sets are built)
-var v2o_on: u64;
-var v2o_own: [u8; 256];             // owner i's hashed address at 32 i
-var v2o_st: [u64; 8];               // 0 free, 1 counting misses, 2 built, 3 too big
-var v2o_gen: [u64; 8];
-var v2o_miss: [u64; 8];
-var v2o_hits: u64;
-var v2o_builds: u64;
+// --- owner key filters -----------------------------------------------------------
+// A slot miss of a hot owner whose key it never stored (the expiring-nonce
+// precompile: every transaction asks it for a fresh hash) is answered as
+// absent from a Bloom filter of every key the owner has in the pages, the
+// delta layers or the open staging, without a layer lookup, an index search
+// or a page read. The filter holds a superset of those keys: built from all
+// three (v2f_build), then every key staged in this process (v2_put_slot_h:
+// the node's batches, the WAL's replay, a merge) is added. Pages and layers
+// gain keys only from a staged batch of this process (a commit, a kept
+// root) or from a merge of layers it already covered, so the superset
+// holds; a key deleted or a batch aborted leaves its bits (a false
+// positive: the pages are asked). An owner gets a filter after V2F_HOT
+// misses while V2F_N are free; one whose keys pass V2F_MAXK (past which a
+// filter answers little) or whose build fails goes back to the pages
+// (state 3). v2f_on: only the store's owner process (node/state_disk2.tl),
+// never a forked reader, whose view may lag the node's.
+const V2F_N = 4;
+const V2F_BITS = 16777216;          // per owner, a power of two (2 MiB)
+const V2F_BB = 2097152;             // V2F_BITS / 8
+const V2F_B = 8912896;              // V2F_N * V2F_BB + V2F_DB
+const V2F_DB = 524288;              // the page decode buffer
+const V2F_MAXK = 1677721;           // V2F_BITS / 10: 4 hashes, under 1.2% false
+const V2F_HOT = 32;
+var v2f_mem: u64;                   // V2F_B (pages touched as filters fill)
+var v2f_on: u64;
+var v2f_own: [u8; 128];             // owner i's hashed address at 32 i
+var v2f_st: [u64; 4];               // 0 free, 1 counting misses, 2 built, 3 pages only
+var v2f_miss: [u64; 4];
+var v2f_keys: [u64; 4];
+var v2f_absent: u64;                // misses the filters answered
+var v2f_builds: u64;
 
-@total fn v2o_enable(on: u64) -> u64 {
-    v2o_on = on;
+@total fn v2f_enable(on: u64) -> u64 {
+    v2f_on = on;
     return 0;
 }
 
-@total fn v2o_clear() -> u64 {
+@total fn v2f_clear() -> u64 {
     let i = 0;
-    while i < V2O_N fuel V2O_N {
-        v2o_st[i] = 0;
-        v2o_gen[i] = 0;
-        v2o_miss[i] = 0;
+    while i < V2F_N fuel V2F_N {
+        v2f_st[i] = 0;
+        v2f_miss[i] = 0;
+        v2f_keys[i] = 0;
         i = i + 1;
     }
     return 0;
 }
 
-@span(return, V2O_E) fn v2o_cell(o: u64, i: u64) -> u64 {
-    if v2o_mem == 0 || o >= V2O_N || i >= V2O_CAP {
-        exit(V2_HALT);
+// Owner i's slot of hk (i < V2F_N, state set), else V2F_N.
+@span(hk, 32) fn v2f_of(hk: u64) -> u64 {
+    let i = 0;
+    while i < V2F_N fuel V2F_N {
+        if v2f_st[i] != 0 && pf_cmp(mpt_sl(bufaddr(v2f_own), 128, 32 * i, 32), hk) == 1 {
+            return i;
+        }
+        i = i + 1;
     }
-    return mpt_sl(v2o_mem, V2O_B, o * V2O_SB + i * V2O_E, V2O_E);
+    return V2F_N;
 }
 
-@span(c, V2O_E) fn v2o_empty(c: u64) -> u64 {
-    if pf_r64(c, V2O_E, 0) == 0 && pf_r64(c, V2O_E, 8) == 0 && pf_r64(c, V2O_E, 16) == 0 && pf_r64(c, V2O_E, 24) == 0 {
+// Bit h of owner o's filter: 1 when set; set it with put 1.
+fn v2f_bit(o: u64, h: u64, put: u64) -> u64 {
+    if v2f_mem == 0 || o >= V2F_N {
+        exit(V2_HALT);
+    }
+    let b = h & (V2F_BITS - 1);
+    let p = mpt_sl(v2f_mem, V2F_B, o * V2F_BB + (b >> 3), 1);
+    let m = 1 << (b & 7);
+    let v = pf_r8(p, 1, 0);
+    if put == 1 {
+        pf_w8(p, 1, 0, v | m);
+        return 1;
+    }
+    if (v & m) != 0 {
         return 1;
     }
     return 0;
 }
 
-// The cell of hslot hs in owner o's set: its own, or the empty one where it
-// goes; V2O_CAP when the set is full (it never is: at most V2O_MAX of
-// V2O_CAP cells are used).
-@span(hs, 32) fn v2o_find(o: u64, hs: u64) -> u64 {
-    let i = pf_r64(hs, 32, 0) & (V2O_CAP - 1);
-    let n = 0;
-    while n < V2O_CAP fuel V2O_CAP {
-        let c = v2o_cell(o, i);
-        if v2o_empty(c) == 1 || pf_cmp(mpt_sl(c, V2O_E, 0, 32), hs) == 1 {
-            return i;
+// hs into owner o's filter (put 1), or 1 when every bit of hs is set: its
+// four hashes are hs's words (a keccak, so uniform).
+@span(hs, 32) fn v2f_hs(o: u64, hs: u64, put: u64) -> u64 {
+    let k = 0;
+    while k < 4 fuel 4 {
+        if v2f_bit(o, pf_r64(hs, 32, 8 * k), put) == 0 {
+            return 0;
         }
-        i = (i + 1) & (V2O_CAP - 1);
-        n = n + 1;
+        k = k + 1;
     }
-    return V2O_CAP;
+    if put == 1 {
+        v2f_keys[o] = wadd(v2f_keys[o], 1);
+        if v2f_keys[o] > V2F_MAXK {
+            v2f_st[o] = 3;
+        }
+    }
+    return 1;
 }
 
-// Owner o's set built from the slot pages of hk: 1, or 0 when it has more
-// than V2O_MAX stored slots or a page does not check (pages as before).
-@span(hk, 32) fn v2o_build(o: u64, hk: u64) -> u64 {
-    if o >= V2O_N {
+// A staged slot of hk (hashed hs): into hk's filter, when it has one.
+@span(hk, 32, hs, 32) fn v2f_add(hk: u64, hs: u64) -> u64 {
+    if v2f_on == 0 {
         return 0;
     }
-    if v2o_mem == 0 {
+    let o = v2f_of(hk);
+    if o < V2F_N && v2f_st[o] == 2 {
+        v2f_hs(o, hs, 1);
+    }
+    return 0;
+}
+
+// Owner o's filter from every key of hk in the pages, the live layers and
+// the open staging: 1, or 0 when a page does not check.
+@span(hk, 32) fn v2f_build(o: u64, hk: u64) -> u64 {
+    if v2f_mem == 0 || o >= V2F_N {
         return 0;
     }
-    pf_zero(mpt_sl(v2o_mem, V2O_B, o * V2O_SB, V2O_SB), V2O_SB);
-    let buf = mpt_sl(v2o_mem, V2O_B, V2O_N * V2O_SB, V2O_DB);
+    pf_zero(mpt_sl(v2f_mem, V2F_B, o * V2F_BB, V2F_BB), V2F_BB);
+    v2f_keys[o] = 0;
+    v2f_st[o] = 2;
+    let buf = mpt_sl(v2f_mem, V2F_B, V2F_N * V2F_BB, V2F_DB);
     let k1 = v2_k8(hk);
     let pos = v2x_find(V2X_FS, k1, 0);
     if pos == V2X_NONE {
@@ -1774,7 +1806,6 @@ var v2o_builds: u64;
     } else if v2x_k1(v2x_at(V2X_FS, pos)) != k1 {
         pos = v2x_next(V2X_FS, pos);
     }
-    let m = 0;
     let it = 0;
     while pos != V2X_NONE && it < 4294967296 fuel 4294967296 {
         it = it + 1;
@@ -1787,86 +1818,99 @@ var v2o_builds: u64;
             return 0;
         }
         if pf_cmp(mpt_sl(pg, 4096, 16, 32), hk) == 1 {
-            let d = pf_fs_decode_r(pg, 4096, buf, V2O_DB, 96);
+            let d = pf_fs_decode_r(pg, 4096, buf, V2F_DB, 96);
             if d == PF_BAD {
                 v2_corrupt(2);
                 return 0;
             }
             let i = 0;
             while i < d && i < 5461 fuel 5461 {
-                if m >= V2O_MAX {
-                    return 0;
-                }
-                let r = mpt_sl(buf, V2O_DB, 96 * i, 96);
-                let j = v2o_find(o, mpt_sl(r, 96, 0, 32));
-                if j >= V2O_CAP {
-                    return 0;
-                }
-                let c = v2o_cell(o, j);
-                rlp_copy_from(c, V2O_E, 0, r, 96, 0, 64);
-                m = m + 1;
+                v2f_hs(o, mpt_sl(mpt_sl(buf, V2F_DB, 96 * i, 96), 96, 0, 32), 1);
                 i = i + 1;
             }
         }
         pos = v2x_next(V2X_FS, pos);
     }
-    v2o_builds = wadd(v2o_builds, 1);
+    let l = 0;
+    while l < v2l_count() && l < 4096 fuel 4096 {
+        let ns = v2l_ns(l);
+        let j = 0;
+        while j < ns fuel 268435456 {
+            let r = v2l_se(l, j);
+            if v2_eq32(r, hk) == 1 {
+                v2f_hs(o, mpt_sl(r, V2_SSE, 32, 32), 1);
+            }
+            j = j + 1;
+        }
+        l = l + 1;
+    }
+    let s = 0;
+    while s < v2_nss && s < V2_SSCAP fuel V2_SSCAP {
+        let r2 = v2_ssp(s);
+        if v2_eq32(r2, hk) == 1 {
+            v2f_hs(o, mpt_sl(r2, V2_SSE, 32, 32), 1);
+        }
+        s = s + 1;
+    }
+    v2f_builds = wadd(v2f_builds, 1);
     return 1;
 }
 
-// Slot hs of owner hk from its set: 1 found (value to out), 0 absent, 2 no
-// set (ask the pages).
-@span(hk, 32, hs, 32, out, 32) fn v2o_slot(hk: u64, hs: u64, out: u64) -> u64 {
-    let o = V2O_N;
-    let fr = V2O_N;
-    let i = 0;
-    while i < V2O_N fuel V2O_N {
-        if v2o_st[i] == 0 {
-            if fr == V2O_N {
-                fr = i;
+// 1 when slot hs of owner hk is surely absent (no stored, layered or staged
+// key of hk is hs), else 0.
+@span(hk, 32, hs, 32) fn v2f_absent_hs(hk: u64, hs: u64) -> u64 {
+    let o = v2f_of(hk);
+    if o == V2F_N {
+        let i = 0;
+        while i < V2F_N fuel V2F_N {
+            if v2f_st[i] == 0 {
+                rlp_copy_from(bufaddr(v2f_own), 128, 32 * i, hk, 32, 0, 32);
+                v2f_st[i] = 1;
+                v2f_miss[i] = 1;
+                return 0;
             }
-        } else if o == V2O_N && pf_cmp(mpt_sl(bufaddr(v2o_own), 256, 32 * i, 32), hk) == 1 {
-            o = i;
+            i = i + 1;
         }
-        i = i + 1;
-    }
-    if o == V2O_N {
-        if fr == V2O_N {
-            return 2;
-        }
-        rlp_copy_from(bufaddr(v2o_own), 256, 32 * fr, hk, 32, 0, 32);
-        v2o_st[fr] = 1;
-        v2o_miss[fr] = 1;
-        return 2;
-    }
-    if v2o_st[o] == 3 {
-        return 2;
-    }
-    if v2o_st[o] == 1 {
-        v2o_miss[o] = wadd(v2o_miss[o], 1);
-        if v2o_miss[o] < V2O_HOT {
-            return 2;
-        }
-    }
-    if v2o_st[o] == 1 || v2o_gen[o] != wadd(v2_gen, 1) {
-        if v2o_build(o, hk) == 0 {
-            v2o_st[o] = 3;
-            return 2;
-        }
-        v2o_st[o] = 2;
-        v2o_gen[o] = wadd(v2_gen, 1);
-    }
-    let j = v2o_find(o, hs);
-    if j >= V2O_CAP {
-        return 2;
-    }
-    v2o_hits = wadd(v2o_hits, 1);
-    let c = v2o_cell(o, j);
-    if v2o_empty(c) == 1 {
         return 0;
     }
-    rlp_copy_from(out, 32, 0, c, V2O_E, 32, 32);
-    return 1 - v2_z32(out);
+    if v2f_st[o] == 3 {
+        return 0;
+    }
+    if v2f_st[o] == 1 {
+        v2f_miss[o] = wadd(v2f_miss[o], 1);
+        if v2f_miss[o] < V2F_HOT {
+            return 0;
+        }
+        if v2f_build(o, hk) == 0 {
+            v2f_st[o] = 3;
+            return 0;
+        }
+    }
+    if v2f_st[o] != 2 || v2f_hs(o, hs, 0) == 1 {
+        return 0;
+    }
+    v2f_absent = wadd(v2f_absent, 1);
+    return 1;
+}
+
+// Counters: 0 misses answered absent, 1 filters built, 2 owners filtered, 3
+// owners back on the pages.
+@total fn v2f_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2f_absent;
+    }
+    if i == 1 {
+        return v2f_builds;
+    }
+    let n = 0;
+    let j = 0;
+    while j < V2F_N fuel V2F_N {
+        if (i == 2 && v2f_st[j] == 2) || (i == 3 && v2f_st[j] == 3) {
+            n = n + 1;
+        }
+        j = j + 1;
+    }
+    return n;
 }
 
 @span(addr, 20, slot, 32, out, 32) fn v2_slot(addr: u64, slot: u64, out: u64) -> u64 {
@@ -1877,14 +1921,11 @@ var v2o_builds: u64;
     let hk = bufaddr(v2_hk);
     st_keccak256(addr, 20, hk);
     st_keccak256(slot, 32, bufaddr(v2_key));
+    if v2f_on == 1 && v2f_absent_hs(hk, bufaddr(v2_key)) == 1 {
+        return 0;
+    }
     if v2l_on() == 1 && v2l_slot(hk, bufaddr(v2_key), out) == 1 {
         return 1 - v2_z32(out);
-    }
-    if v2o_on == 1 {
-        let f = v2o_slot(hk, bufaddr(v2_key), out);
-        if f != 2 {
-            return f;
-        }
     }
     let k1 = v2_k8(hk);
     let pos = v2x_find(V2X_FS, k1, v2_k8(bufaddr(v2_key)));
@@ -2306,6 +2347,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 // ai set to val (the WAL's replay and the merger stage hashed keys).
 @span(hs, 32, slot, 32, val, 32) fn v2_put_slot_h(ai: u64, hs: u64, slot: u64, val: u64) -> u64 {
     let hk = mpt_sl(v2_sap(ai), V2_SAE, 32, 32);
+    v2f_add(hk, hs);
     let h = v2_mix(v2_k8(hk), v2_k8(hs)) % V2_SSMAP;
     let it = 0;
     while it < V2_SSMAP fuel V2_SSMAP {
@@ -3937,7 +3979,7 @@ fn v2_commit_data(tries: u64) -> u64 {
 
 fn v2_reset() -> u64 {
     v2_pc_clear();
-    v2o_clear();
+    v2f_clear();
     v2_abort();
     v2l_reset();
     v2_wal_lw = 0;

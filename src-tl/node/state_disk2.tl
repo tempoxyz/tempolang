@@ -904,9 +904,9 @@ fn sb_store_load(path: u64) -> u64 {
     }
     sd2_ms_open = sd2_ms() - t0;
     sd2_pid = syscall6(39, 0, 0, 0, 0, 0, 0);
-    // slot misses of small owners from their decoded pages (store/v2.tl
-    // v2o_*): in this process only, never in a forked reader
-    v2o_enable(1);
+    // slot misses of hot owners answered from key filters (store/v2.tl
+    // v2f_*): in this process only, never in a forked reader
+    v2f_enable(1);
     sd2_lan = 0;
     sd2_lsn = 0;
     sd2_lcn = 0;
