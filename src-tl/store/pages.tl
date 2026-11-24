@@ -158,9 +158,13 @@ const PF_FS_PRE = 2;
     return lo | (pf_r32(p, n, i + 4) << 32);
 }
 
-// n zero bytes at p[0..n).
+// n zero bytes at p[0..n): words, then the tail bytes.
 @total @span(p, n) fn pf_zero(p: u64, n: u64) -> u64 {
     let i = 0;
+    while i < n && n - i >= 8 && i < PF_LMAX fuel PF_LMAX {
+        store64(p + i, 0);
+        i = i + 8;
+    }
     while i < n && i < PF_LMAX fuel PF_LMAX {
         store8(p + i, 0);
         i = i + 1;
@@ -431,9 +435,10 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
     if vl > 32 || wsub(wsub(end, off), 2 + kl) < vl {
         return PF_BAD;
     }
-    rlp_copy_from(key, 32, 0, base, 32, 0, sp);
+    // the base's 32 bytes (words; base may be key), then the suffix over them
+    rlp_copy_from(key, 32, 0, base, 32, 0, 32);
     rlp_copy_from(key, 32, sp, pg, psz, off + 1, kl);
-    pf_zero(val, 32 - vl);
+    pf_zero(val, 32);
     rlp_copy_from(val, 32, 32 - vl, pg, psz, off + 2 + kl, vl);
     pf_zero(bufaddr(pf_dr), 32);
     if (pf_r8(pg, psz, 1) & PF_FS_PRE) == 0 {
@@ -464,6 +469,17 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
     if pf_page_ok(pg, psz, PF_FS) == 0 {
         return PF_BAD;
     }
+    return pf_fs_decode_v(pg, psz, out, ocap, rsz);
+}
+
+// pf_fs_decode_r of a page whose kind and checksum the caller checked
+// (store/v2.tl v2_pget): every layout, directory and order check, not the
+// checksum again. Entries decode straight into their records; the order
+// check compares each key with the previous record's.
+@span(pg, psz, out, ocap) fn pf_fs_decode_v(pg: u64, psz: u64, out: u64, ocap: u64, rsz: u64) -> u64 {
+    if pf_psz_ok(psz) == 0 || pf_r8(pg, psz, 0) != PF_FS {
+        return PF_BAD;
+    }
     if rsz != PF_DE && rsz != 96 {
         return pf_halt(PF_HALT);
     }
@@ -484,11 +500,16 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
         if off != pos {
             return PF_BAD;
         }
+        let r = mpt_sl(out, ocap, i * rsz, rsz);
+        let k = mpt_sl(r, rsz, 0, 32);
+        // the base: mode 1 the first key (record 0), mode 0 the previous key
         let sz = 0;
-        if mode == 1 {
-            sz = pf_fs_ent(pg, psz, off, end, bufaddr(pf_df), bufaddr(pf_dk), bufaddr(pf_dv));
+        if i == 0 {
+            sz = pf_fs_ent(pg, psz, off, end, bufaddr(pf_df), k, mpt_sl(r, rsz, 32, 32));
+        } else if mode == 1 {
+            sz = pf_fs_ent(pg, psz, off, end, mpt_sl(out, ocap, 0, 32), k, mpt_sl(r, rsz, 32, 32));
         } else {
-            sz = pf_fs_ent(pg, psz, off, end, bufaddr(pf_dp), bufaddr(pf_dk), bufaddr(pf_dv));
+            sz = pf_fs_ent(pg, psz, off, end, mpt_sl(out, ocap, (i - 1) * rsz, 32), k, mpt_sl(r, rsz, 32, 32));
         }
         if sz == PF_BAD {
             return PF_BAD;
@@ -497,14 +518,9 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
             if pf_r8(pg, psz, off) != 0 {
                 return PF_BAD;
             }
-            rlp_copy_from(bufaddr(pf_df), 32, 0, bufaddr(pf_dk), 32, 0, 32);
-        } else if pf_cmp(bufaddr(pf_dp), bufaddr(pf_dk)) != 0 {
+        } else if pf_cmp(mpt_sl(out, ocap, (i - 1) * rsz, 32), k) != 0 {
             return PF_BAD;
         }
-        rlp_copy_from(bufaddr(pf_dp), 32, 0, bufaddr(pf_dk), 32, 0, 32);
-        let r = mpt_sl(out, ocap, i * rsz, rsz);
-        rlp_copy_from(r, rsz, 0, bufaddr(pf_dk), 32, 0, 32);
-        rlp_copy_from(r, rsz, 32, bufaddr(pf_dv), 32, 0, 32);
         if rsz == 96 {
             rlp_copy_from(r, rsz, 64, bufaddr(pf_dr), 32, 0, 32);
         }
@@ -513,6 +529,11 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
     }
     if pos != end {
         return PF_BAD;
+    }
+    // as the byte-wise decode left them: pf_df the first key, pf_dp the last
+    if n > 0 {
+        rlp_copy_from(bufaddr(pf_df), 32, 0, out, ocap, 0, 32);
+        rlp_copy_from(bufaddr(pf_dp), 32, 0, out, ocap, (n - 1) * rsz, 32);
     }
     return n;
 }
@@ -834,6 +855,14 @@ var pf_ab: [u8; 32];
 // or PF_BAD.
 @span(pg, psz, out, ocap) fn pf_fa_decode(pg: u64, psz: u64, out: u64, ocap: u64) -> u64 {
     if pf_page_ok(pg, psz, PF_FA) == 0 {
+        return PF_BAD;
+    }
+    return pf_fa_decode_v(pg, psz, out, ocap);
+}
+
+// pf_fa_decode of a page whose kind and checksum the caller checked.
+@span(pg, psz, out, ocap) fn pf_fa_decode_v(pg: u64, psz: u64, out: u64, ocap: u64) -> u64 {
+    if pf_psz_ok(psz) == 0 || pf_r8(pg, psz, 0) != PF_FA {
         return PF_BAD;
     }
     let n = pf_n(pg, psz);

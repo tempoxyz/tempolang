@@ -268,6 +268,8 @@ var v2_rehash: u64;
     v2_tmp[0] = 0x80;
     st_keccak256(bufaddr(v2_tmp), 1, bufaddr(v2_eroot));
     v2_tmp[0] = 0;
+    v2_pc = mpt_block(V2_PCB, 1);
+    v2_pct = mpt_block(V2_PCT, 1);
     v2_ready = 1;
     return 0;
 }
@@ -569,12 +571,62 @@ fn v2_plw(a: u64, i: u64, v: u64) -> u64 {
     return v2d_read(pid * 4096, dst, 4096);
 }
 
+// The page cache (per process: forked root workers keep their own): the
+// last V2_PCN verified pages, direct-mapped by page id, each tagged with
+// its id and the checksum its parent named when it was read. A hit needs
+// the same id and checksum, the check a read from the device makes, so a
+// reused id whose parent names the new page misses. v2_reset empties it,
+// so after an open (a crash, in the DSTs) every page is read again.
+const V2_PCN = 8192;
+const V2_PCB = 33554432;          // V2_PCN * 4096
+const V2_PCT = 65536;             // V2_PCN * 8: tags, pid << 32 | cs (0: empty)
+var v2_pc: u64;                   // V2_PCB
+var v2_pct: u64;                  // V2_PCT
+var v2_pc_hits: u64;
+
+@span(return, 4096) fn v2_pcp(s: u64) -> u64 {
+    if v2_pc == 0 || s >= V2_PCN {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2_pc, V2_PCB, s * 4096, 4096);
+}
+
+fn v2_pc_tag(s: u64) -> u64 {
+    if v2_pct == 0 || s >= V2_PCN {
+        exit(V2_HALT);
+    }
+    return pf_r64(v2_pct, V2_PCT, s * 8);
+}
+
+fn v2_pc_set(s: u64, t: u64) -> u64 {
+    if v2_pct == 0 || s >= V2_PCN {
+        exit(V2_HALT);
+    }
+    return pf_w64(v2_pct, V2_PCT, s * 8, t);
+}
+
+fn v2_pc_clear() -> u64 {
+    if v2_pct != 0 {
+        pf_zero(v2_pct, V2_PCT);
+    }
+    return 0;
+}
+
 // Page pid, which its parent says has kind and checksum cs, into dst: 1,
 // or 0 when it does not (v2_corrupt).
 @span(dst, 4096) fn v2_pget(pid: u64, cs: u64, kind: u64, dst: u64) -> u64 {
-    if pid < 2 || pid >= v2_np {
+    if pid < 2 || pid >= v2_np || pid > 4294967295 || cs > 4294967295 {
         v2_corrupt(2);
         return 0;
+    }
+    let s = pid & (V2_PCN - 1);
+    let tag = (pid << 32) | cs;
+    if v2_pc_tag(s) == tag {
+        rlp_copy_from(dst, 4096, 0, v2_pcp(s), 4096, 0, 4096);
+        if pf_r8(dst, 4096, 0) == kind {
+            v2_pc_hits = wadd(v2_pc_hits, 1);
+            return 1;
+        }
     }
     if v2_pread(pid, dst) != 0 {
         v2_corrupt(2);
@@ -584,6 +636,8 @@ fn v2_plw(a: u64, i: u64, v: u64) -> u64 {
         v2_corrupt(2);
         return 0;
     }
+    rlp_copy_from(v2_pcp(s), 4096, 0, dst, 4096, 0, 4096);
+    v2_pc_set(s, tag);
     return 1;
 }
 
@@ -1271,7 +1325,8 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
         if v2_dec == 0 {
             exit(V2_HALT);
         }
-        let d = pf_fs_decode_r(pg, 4096, v2_dec, 1048576, 96);
+        // pg came through v2_pget, which checked its kind and checksum
+        let d = pf_fs_decode_v(pg, 4096, v2_dec, 1048576, 96);
         if d == PF_BAD {
             v2_corrupt(2);
             return 0;
@@ -1281,7 +1336,7 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
     if v2_dec == 0 {
         exit(V2_HALT);
     }
-    let d2 = pf_fa_decode(pg, 4096, v2_dec, 1048576);
+    let d2 = pf_fa_decode_v(pg, 4096, v2_dec, 1048576);
     if d2 == PF_BAD {
         v2_corrupt(2);
         return 0;
@@ -3583,6 +3638,7 @@ fn v2_commit_data(tries: u64) -> u64 {
 // --- open, create, close --------------------------------------------------------
 
 fn v2_reset() -> u64 {
+    v2_pc_clear();
     v2_abort();
     v2l_reset();
     v2_wal_lw = 0;
