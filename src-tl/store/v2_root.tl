@@ -1819,7 +1819,13 @@ fn v2r_end() -> u64 {
 // (a forked speculative build) neither plans nor reuses.
 
 const V2R_NCAP = 262144;          // notes
-const V2R_NE = 192;               // note: key @0 | changed @8 | hk 32 @16 | hs 32 @48 | val 32 @80 | raw 32 @112 | addr 20 @144 | map slot @168
+const V2R_NE = 192;               // note: key @0 | changed @8 | hk 32 @16 | hs 32 @48 | val 32 @80 | raw 32 @112 | addr 20 @144 | map slot @168 | next in group (note + 1) @176 | group + 1 @184
+const V2R_GRCAP = 262144;         // note groups (a bucket of an owner)
+const V2R_GRE = 80;               // group: hk 32 @8 | d @40 | b @48 | first note + 1 @56 | map slot @64 | marked @72
+const V2R_GRB = 20971520;
+const V2R_GRMAP = 524288;
+const V2R_GRMB = 2097152;
+const V2R_DLB = 1048576;          // marked groups, u32
 const V2R_NB = 50331648;          // V2R_NCAP * V2R_NE
 const V2R_NMAP = 524288;          // note map: u32 note + 1
 const V2R_NMB = 2097152;
@@ -1848,8 +1854,12 @@ var v2r_bm: u64;
 var v2r_be: u64;
 var v2r_as: u64;
 @range(262145) var v2r_nn: u64;
-@range(262145) var v2r_nsorted: u64;  // ids[0, v2r_nsorted) are in (hk, hs) order
-var v2r_resort: u64;              // 1: a note changed its key
+var v2r_gr: u64;
+var v2r_grm: u64;
+var v2r_gdl: u64;
+@range(262145) var v2r_ngr: u64;
+@range(262145) var v2r_ndl: u64;
+var v2r_regroup: u64;             // 1: rebuild the groups at the next pass
 @range(262145) var v2r_nbe: u64;
 @range(2097153) var v2r_nas: u64;
 var v2r_ll: u64;
@@ -1907,6 +1917,9 @@ var v2r_ahns: u64;
     v2r_be = mpt_block(V2R_BEB, 1);
     v2r_ll = mpt_block(V2R_LLB, 1);
     v2r_as = mpt_block(V2R_ASB, 1);
+    v2r_gr = mpt_block(V2R_GRB, 1);
+    v2r_grm = mpt_block(V2R_GRMB, 1);
+    v2r_gdl = mpt_block(V2R_DLB, 1);
     v2r_ahready = 1;
     return 0;
 }
@@ -2061,7 +2074,7 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
         if v2r_ld(e, V2R_NE, 0) == key {
             if v2r_eqn(mpt_sl(e, V2R_NE, 144, 20), addr, 20) == 0 || v2_eq32(mpt_sl(e, V2R_NE, 112, 32), slot) == 0 {
                 // the key names another slot now (its place in the order too)
-                v2r_resort = 1;
+                v2r_regroup = 1;
                 rlp_copy_from(e, V2R_NE, 144, addr, 20, 0, 20);
                 v2_cp32(mpt_sl(e, V2R_NE, 112, 32), slot);
                 st_keccak256(addr, 20, mpt_sl(e, V2R_NE, 16, 32));
@@ -2071,6 +2084,10 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
             } else if v2_eq32(mpt_sl(e, V2R_NE, 80, 32), val) == 0 {
                 v2_cp32(mpt_sl(e, V2R_NE, 80, 32), val);
                 v2r_st(e, V2R_NE, 8, 1);
+                let gp = v2r_ld(e, V2R_NE, 184);
+                if gp != 0 && gp <= V2R_GRCAP {
+                    v2r_gr_dirty(gp - 1);
+                }
             }
             return 0;
         }
@@ -2091,6 +2108,9 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
     v2r_st(e2, V2R_NE, 168, h);
     v2r_nmw(h, i + 1);
     v2r_nn = i + 1;
+    if v2r_regroup == 0 {
+        v2r_gr_link(i);
+    }
     return 0;
 }
 
@@ -2105,7 +2125,8 @@ fn v2r_ah_clear() -> u64 {
         i = i + 1;
     }
     v2r_nn = 0;
-    v2r_nsorted = 0;
+    v2r_gr_reset();
+    v2r_regroup = 0;
     return 0;
 }
 
@@ -2176,53 +2197,185 @@ fn v2r_ah_sort(base: u64, n: u64) -> u64 {
     return 0;
 }
 
-// Every note in ids[0, nn), sorted: the notes added since the last pass
-// sorted alone and merged with the ones already in order (a note that
-// changed its key sorts them all again).
-fn v2r_ah_order() -> u64 {
-    let n = v2r_nn;
-    let ns = v2r_nsorted;
-    if v2r_resort == 1 || ns > n {
-        ns = 0;
+// --- note groups: each bucket's notes, so a pass plans only the buckets
+// whose notes changed (no sort or scan of every note per pass) ---
+
+@span(return, V2R_GRE) fn v2r_grp(i: u64) -> u64 {
+    if v2r_gr == 0 || i >= V2R_GRCAP {
+        exit(V2R_HALT);
     }
-    let i = ns;
-    while i < n && i < V2R_NCAP fuel V2R_NCAP {
-        v2r_idw(0, i, i);
+    return mpt_sl(v2r_gr, V2R_GRB, i * V2R_GRE, V2R_GRE);
+}
+
+fn v2r_grmg(s: u64) -> u64 {
+    if v2r_grm == 0 || s >= V2R_GRMAP {
+        exit(V2R_HALT);
+    }
+    return pf_r32(v2r_grm, V2R_GRMB, 4 * s);
+}
+
+fn v2r_grmw(s: u64, v: u64) -> u64 {
+    if v2r_grm == 0 || s >= V2R_GRMAP {
+        exit(V2R_HALT);
+    }
+    return pf_w32(v2r_grm, V2R_GRMB, 4 * s, v & 0xFFFFFFFF);
+}
+
+fn v2r_dlg(i: u64) -> u64 {
+    if v2r_gdl == 0 || i >= V2R_GRCAP {
+        exit(V2R_HALT);
+    }
+    return pf_r32(v2r_gdl, V2R_DLB, 4 * i);
+}
+
+fn v2r_dlw(i: u64, v: u64) -> u64 {
+    if v2r_gdl == 0 || i >= V2R_GRCAP {
+        exit(V2R_HALT);
+    }
+    return pf_w32(v2r_gdl, V2R_DLB, 4 * i, v & 0xFFFFFFFF);
+}
+
+// Group g to plan at the next pass.
+fn v2r_gr_dirty(g: u64) -> u64 {
+    let e = v2r_grp(g);
+    if v2r_ld(e, V2R_GRE, 72) == 0 && v2r_ndl < V2R_GRCAP {
+        v2r_st(e, V2R_GRE, 72, 1);
+        v2r_dlw(v2r_ndl, g);
+        v2r_ndl = v2r_ndl + 1;
+    }
+    return 0;
+}
+
+// Note i into the group of its owner's bucket (an owner whose trie has
+// buckets), marked to plan; a note of any other owner joins none.
+fn v2r_gr_link(i: u64) -> u64 {
+    let e = v2r_np(i);
+    v2r_st(e, V2R_NE, 176, 0);
+    v2r_st(e, V2R_NE, 184, 0);
+    let hk = mpt_sl(e, V2R_NE, 16, 32);
+    let t = v2_trie_find(hk);
+    if t == V2_NONE {
+        return 0;
+    }
+    let d = v2_tr_d(v2_trp(t));
+    if d < 1 || d > V2_DMAX {
+        return 0;
+    }
+    let b = v2_k8(mpt_sl(e, V2R_NE, 48, 32)) >> (64 - 4 * d);
+    let h = v2_mix(v2_k8(hk) ^ (d << 56), b) % V2R_GRMAP;
+    let g = V2_NONE;
+    let it = 0;
+    while it < V2R_GRMAP fuel V2R_GRMAP {
+        it = it + 1;
+        let v = v2r_grmg(h);
+        if v == 0 {
+            break;
+        }
+        let ge = v2r_grp(v - 1);
+        if v2r_ld(ge, V2R_GRE, 40) == d && v2r_ld(ge, V2R_GRE, 48) == b && v2_eq32(mpt_sl(ge, V2R_GRE, 8, 32), hk) == 1 {
+            g = v - 1;
+            break;
+        }
+        h = (h + 1) % V2R_GRMAP;
+    }
+    if g == V2_NONE {
+        if v2r_ngr >= V2R_GRCAP || v2r_ngr >= V2R_GRMAP / 2 {
+            return 0;
+        }
+        g = v2r_ngr;
+        let ne = v2r_grp(g);
+        v2_cp32(mpt_sl(ne, V2R_GRE, 8, 32), hk);
+        v2r_st(ne, V2R_GRE, 40, d);
+        v2r_st(ne, V2R_GRE, 48, b);
+        v2r_st(ne, V2R_GRE, 56, 0);
+        v2r_st(ne, V2R_GRE, 64, h);
+        v2r_st(ne, V2R_GRE, 72, 0);
+        v2r_grmw(h, g + 1);
+        v2r_ngr = g + 1;
+    }
+    let ge2 = v2r_grp(g);
+    v2r_st(e, V2R_NE, 176, v2r_ld(ge2, V2R_GRE, 56));
+    v2r_st(e, V2R_NE, 184, g + 1);
+    v2r_st(ge2, V2R_GRE, 56, i + 1);
+    v2r_gr_dirty(g);
+    return 0;
+}
+
+// Every group dropped.
+fn v2r_gr_reset() -> u64 {
+    let g = 0;
+    while g < v2r_ngr && g < V2R_GRCAP fuel V2R_GRCAP {
+        v2r_grmw(v2r_ld(v2r_grp(g), V2R_GRE, 64) % V2R_GRMAP, 0);
+        g = g + 1;
+    }
+    v2r_ngr = 0;
+    v2r_ndl = 0;
+    return 0;
+}
+
+// The groups rebuilt from every note (each marked to plan): after a note
+// changed its key, or when tries may have changed (an epoch move).
+fn v2r_gr_rebuild() -> u64 {
+    v2r_gr_reset();
+    let i = 0;
+    while i < v2r_nn && i < V2R_NCAP fuel V2R_NCAP {
+        v2r_gr_link(i);
         i = i + 1;
     }
-    if ns == 0 {
-        v2r_ah_sort(0, n);
-    } else if n > ns {
-        v2r_ah_sort(ns, wsub(n, ns));
-        let a = 0;
-        let b = ns;
-        let k = 0;
-        while k < n && k < V2R_NCAP fuel V2R_NCAP {
-            let take = 0;
-            if a < ns && b < n {
-                if v2r_ncmp(v2r_idg(0, b), v2r_idg(0, a)) == 0 {
-                    take = 1;
-                }
-            } else if b < n {
-                take = 1;
-            }
-            if take == 1 {
-                v2r_idw(1, k, v2r_idg(0, b));
-                b = wadd(b, 1);
-            } else {
-                v2r_idw(1, k, v2r_idg(0, a));
-                a = wadd(a, 1);
-            }
-            k = k + 1;
-        }
-        let q = 0;
-        while q < n && q < V2R_NCAP fuel V2R_NCAP {
-            v2r_idw(0, q, v2r_idg(1, q));
-            q = q + 1;
-        }
+    v2r_regroup = 0;
+    return 0;
+}
+
+// Jobs for every group marked since the last pass: its notes sorted by
+// hslot, planned as one bucket (a bucket holding one slot twice, under two
+// keys, is not planned: the root rebuilds it).
+fn v2r_ah_plan() -> u64 {
+    if v2r_regroup == 1 {
+        v2r_gr_rebuild();
     }
-    v2r_nsorted = n;
-    v2r_resort = 0;
+    let q = 0;
+    while q < v2r_ndl && q < V2R_GRCAP fuel V2R_GRCAP {
+        let g = v2r_dlg(q);
+        let ge = v2r_grp(g);
+        v2r_st(ge, V2R_GRE, 72, 0);
+        let hk = mpt_sl(ge, V2R_GRE, 8, 32);
+        let d = v2r_ld(ge, V2R_GRE, 40);
+        let b = v2r_ld(ge, V2R_GRE, 48);
+        let t = v2_trie_find(hk);
+        if t == V2_NONE || v2_tr_d(v2_trp(t)) != d {
+            // the trie moved under the group: regrouped at the next pass
+            v2r_regroup = 1;
+        } else {
+            let m = 0;
+            let x = v2r_ld(ge, V2R_GRE, 56);
+            let it = 0;
+            while x != 0 && m < V2R_NCAP && it < V2R_NCAP fuel V2R_NCAP {
+                it = it + 1;
+                v2r_idw(0, m, x - 1);
+                m = m + 1;
+                x = v2r_ld(v2r_np(x - 1), V2R_NE, 176);
+            }
+            v2r_ah_sort(0, m);
+            let dup = 0;
+            let k = 1;
+            while k < m && k < V2R_NCAP fuel V2R_NCAP {
+                if v2_eq32(mpt_sl(v2r_np(v2r_idg(0, k)), V2R_NE, 48, 32), mpt_sl(v2r_np(v2r_idg(0, k - 1)), V2R_NE, 48, 32)) == 1 {
+                    dup = 1;
+                }
+                k = k + 1;
+            }
+            if dup == 0 && m > 0 {
+                v2r_ah_job(t, d, b, hk, 0, m);
+            }
+            let k2 = 0;
+            while k2 < m && k2 < V2R_NCAP fuel V2R_NCAP {
+                v2r_st(v2r_np(v2r_idg(0, k2)), V2R_NE, 8, 0);
+                k2 = k2 + 1;
+            }
+        }
+        q = q + 1;
+    }
+    v2r_ndl = 0;
     return 0;
 }
 
@@ -2314,11 +2467,8 @@ fn v2r_ah_flush() -> u64 {
     v2r_anj = 0;
     v2r_anl = 0;
     v2r_anr = 0;
-    let k = 0;
-    while k < v2r_nn && k < V2R_NCAP fuel V2R_NCAP {
-        v2r_st(v2r_np(k), V2R_NE, 8, 1);
-        k = k + 1;
-    }
+    // tries may have changed: every group rebuilt and planned
+    v2r_regroup = 1;
     v2r_ah_epoch_set();
     return 0;
 }
@@ -2497,65 +2647,6 @@ fn v2r_ah_out() -> u64 {
     return mpt_sl(v2r_ll, V2R_LLB, i * V2_LR, V2_LR);
 }
 
-// Jobs for the changed buckets of the sorted notes [0, n).
-fn v2r_ah_plan(n: u64) -> u64 {
-    let p = 0;
-    let it = 0;
-    while p < n && it < V2R_NCAP fuel V2R_NCAP {
-        it = it + 1;
-        let hk = mpt_sl(v2r_np(v2r_idg(0, p)), V2R_NE, 16, 32);
-        let q = wadd(p, 1);
-        let it2 = 0;
-        while q < n && v2_eq32(mpt_sl(v2r_np(v2r_idg(0, q)), V2R_NE, 16, 32), hk) == 1 && it2 < V2R_NCAP fuel V2R_NCAP {
-            q = q + 1;
-            it2 = it2 + 1;
-        }
-        let t = v2_trie_find(hk);
-        if t != V2_NONE {
-            let d = v2_tr_d(v2_trp(t));
-            if d >= 1 && d <= V2_DMAX {
-                let sh = 64 - 4 * d;
-                let u = p;
-                let it3 = 0;
-                while u < q && it3 < V2R_NCAP fuel V2R_NCAP {
-                    it3 = it3 + 1;
-                    let b = v2_k8(mpt_sl(v2r_np(v2r_idg(0, u)), V2R_NE, 48, 32)) >> sh;
-                    let v = wadd(u, 1);
-                    let it4 = 0;
-                    while v < q && (v2_k8(mpt_sl(v2r_np(v2r_idg(0, v)), V2R_NE, 48, 32)) >> sh) == b && it4 < V2R_NCAP fuel V2R_NCAP {
-                        v = v + 1;
-                        it4 = it4 + 1;
-                    }
-                    let chg = 0;
-                    let dup = 0;
-                    let k = u;
-                    while k < v && k < V2R_NCAP fuel V2R_NCAP {
-                        let ek = v2r_np(v2r_idg(0, k));
-                        if v2r_ld(ek, V2R_NE, 8) != 0 {
-                            chg = 1;
-                        }
-                        if k > u && v2_eq32(mpt_sl(ek, V2R_NE, 48, 32), mpt_sl(v2r_np(v2r_idg(0, k - 1)), V2R_NE, 48, 32)) == 1 {
-                            dup = 1;
-                        }
-                        k = k + 1;
-                    }
-                    if chg == 1 && dup == 0 {
-                        v2r_ah_job(t, d, b, hk, u, v);
-                    }
-                    u = v;
-                }
-            }
-        }
-        let k2 = p;
-        while k2 < q && k2 < V2R_NCAP fuel V2R_NCAP {
-            v2r_st(v2r_np(v2r_idg(0, k2)), V2R_NE, 8, 0);
-            k2 = k2 + 1;
-        }
-        p = q;
-    }
-    return 0;
-}
-
 // Ahead jobs [j0, j1) of worker w (V2R_WMAX: all) built: status 1, or 2
 // when a page it named failed its check.
 fn v2r_ah_mark(w: u64, j0: u64, j1: u64) -> u64 {
@@ -2683,22 +2774,12 @@ fn v2r_ah_go() -> u64 {
     if v2r_ah_epoch_same() == 0 || v2r_anj > V2R_AHALF || v2r_anl > V2R_AHALF || v2r_anr > V2R_RCAP / 2 || v2r_nas > V2R_ASCAP / 2 || v2r_nbe > V2R_BECAP / 2 || v2r_nll > V2R_LLCAP / 2 {
         v2r_ah_flush();
     }
-    let n = v2r_nn;
-    let ch = 0;
-    let i = 0;
-    while i < n && i < V2R_NCAP && ch == 0 fuel V2R_NCAP {
-        if v2r_ld(v2r_np(i), V2R_NE, 8) != 0 {
-            ch = 1;
-        }
-        i = i + 1;
-    }
-    if ch == 0 {
+    if v2r_ndl == 0 && v2r_regroup == 0 {
         return 0;
     }
-    v2r_ah_order();
     v2r_ah_in();
     let j0 = v2r_nj;
-    v2r_ah_plan(n);
+    v2r_ah_plan();
     let j1 = v2r_nj;
     v2r_ah_out();
     if j1 > j0 {
