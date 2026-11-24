@@ -511,7 +511,8 @@ fn main() -> u64 {
     ovl_drop(0);
     d_check(d_head_root, 'E', 0);
     // the validator's pipeline: each block built on the newest sealed one (no
-    // destroys: a wipe is never kept),
+    // destroys: a wipe is never kept), home after each seal as the proposer
+    // goes,
     // the oldest committed once two are sealed (a block built before its
     // parent finalized: STATE_FILES=disk2 roots it once, docs/DISK_NODE.md
     // 4.1); then the rest committed
@@ -542,6 +543,11 @@ fn main() -> u64 {
             d_fail('s', pk);
         }
         d_check(d_root + 32 * slot, 'z', pk);
+        // the proposer's rewind after sealing (voter.tl vt_rewind): home,
+        // every record of the sealed blocks written back
+        if ovl_home() != IF_OK {
+            d_fail('h', pk);
+        }
         qn = qn + 1;
         let left = 0;
         if pk == 47 {

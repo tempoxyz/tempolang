@@ -583,10 +583,56 @@ fn sd2_final_kept(block: u64) -> u64 {
     }
     sd2_rc2(v2_finalize_kept(block), 6);
     sd2k_drop_bottom();
+    sd2_lists_prune();
     sd2_commits = sd2_commits + 1;
     sd2_kfast = sd2_kfast + 1;
     sd2_snapn = 0;
     return 1;
+}
+
+// After a finalization from the bottom kept layer: every listed record was
+// in a kept layer and held its value with only the bottom one applied, so
+// one that no layer left holds is at its committed value now, and is listed
+// no more (as sd2_lists_done leaves it). Otherwise the next finalization
+// would find it listed in no layer, its value unknown to the kept layers,
+// and drop them all; and every root would stage it again. A destroyed
+// account and its slots stay listed.
+fn sd2_lists_prune() -> u64 {
+    let i = 0;
+    let k = 0;
+    while i < sd2_lan fuel 1099511627776 {
+        let a = load64(sd2_la + 8 * i);
+        if load64(a + ST_A_DSL) == 0 && sd2k_top(a) == SD2K_NONE {
+            store64(a + ST_A_SRNEW, 0);
+            store64(a + ST_A_PRE, load64(a + ST_A_EXISTS));
+        } else {
+            store64(sd2_la + 8 * k, a);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    if k > SD2_LCAP {
+        sd2_die(94);
+    }
+    sd2_lan = k;
+    i = 0;
+    k = 0;
+    while i < sd2_lsn fuel 1099511627776 {
+        let s = load64(sd2_ls + 8 * i);
+        if load64(load64(s + ST_S_ACCT) + ST_A_DSL) == 0 && sd2k_top(s) == SD2K_NONE {
+            store64(s + ST_S_PSEQ, 0);
+        } else {
+            store64(sd2_ls + 8 * k, s);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    if k > SD2_LCAP {
+        sd2_die(94);
+    }
+    sd2_lsn = k;
+    sd2_mark_ok = 0;
+    return 0;
 }
 
 // The lists' lengths when the open block began, for st_persist_abort:
