@@ -45,6 +45,7 @@
 #   --tl.vxlog 1 "U 1"   --tl.rpc-ring N  (H's ring bytes)
 #   --tl.timeout-ms N (2000)  --tl.fetch-ms N (300)  --tl.alone-ms N (20000)
 #   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's
+#   TL_SPLITVAL               defaults to 1 for a disk2 bundle (bin/DATADIR_V2)
 #   --tl.dry-run              print the argv and node input, do not start
 set -euo pipefail
 
@@ -289,6 +290,12 @@ run_node() {
     return 0
   fi
   [ -x "$BIN" ] || die "no validator at $BIN (TL_VALIDATOR_BIN, or a packed tempo)"
+  # a disk2 bundle (bin/DATADIR_V2) splits admission into its own process
+  # unless TL_SPLITVAL says otherwise: on bloat10gf it took disk2 from
+  # 4,282 to 5,403 cold tx/s (docs/REAL_STATE.md "M2: forked merger, one
+  # root per block, layer union"). The binary's own default stays 0 over a
+  # disk store, so the full validator is unchanged.
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_SPLITVAL:-}" ]; then export TL_SPLITVAL=1; fi
   exec "${argv[@]}" < "$input"
 }
 

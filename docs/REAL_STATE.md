@@ -1749,3 +1749,92 @@ DATA_DEVS="/dev/nvme2n1 /dev/nvme3n1" BIN_FROM=<tempo-reth, tempo-xtask, txgen-t
 Next: the load on a box with txgen's open-files limit fixed. Start Rust's
 import at the box's creation, since at ~1.5 h (est.) it leaves little of
 the box's 2 h.
+
+## M2: forked merger, one root per block, layer union: disk2 load (2026-11-24)
+
+The disk2 node (`STATE_FILES=disk2`) at each M2 step against Rust tempo,
+on the method above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+`COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s cold then 90 s warm,
+N=3 rounds (Rust and disk2 rotated within each plan), each run under
+`flock ~/rsb/heavy.lock`. The host was shared: other agents' runs queued
+on the same lock, a nanocode-sim workload and a nanofactory node pinned to
+CPUs 0-15. Load averages (1 min) at the start of the disk2 runs: b
+5.1-9.7, c 3.1-11.7, f 3.4-13.6, h 1.5-11.9, s0 7.3-10.0, s1 3.8-8.4, t
+6.4-18.0. Results: `~/rsb/sd/results/m2-<arm>-load-r{1,2,3}.jsonl`.
+Thread: https://pyramid.tehq.net/threads/df08c461-3e36-47b2-849a-da972efefc90
+
+```
+flock ~/rsb/heavy.lock ~/rsb/m2/run.sh load <impl> <arm>-load-r<n> [TL_SPLITVAL=0|1]
+# run.sh: DURATION=90 TPS=50000 GROUP=m2-<tag> sh scripts/storage/run.sh bloat10gf load <impl>
+```
+
+The arms:
+
+- **b** b1dd9c68: the forked merger, adopted at later blocks; reader epochs.
+- **c** 49105d0e: plus one root per block (kept roots). N=2.
+- **f** dbc08aea: c plus root-ahead only inside a block.
+- **h** 95422505: f plus e9c534ab (a root between blocks kept only when
+  nothing is kept) and 709e99f9 (the lists pruned after a kept
+  finalization), before main's 3c591329 (eight root workers) and 7cfdd032
+  (a 400 ms cadence).
+- **s0, s1** 7eb4673d: main with those, 37f83d09 (the layer union rebuilt
+  once after pops) and forked readers for disk2; `TL_SPLITVAL=0` and `=1`.
+- **t** 8b513026: 7eb4673d plus root-ahead notes only the slots listed
+  since its last pass (also 0bb9f5dd, a gen0 change, and a docs commit).
+  `TL_SPLITVAL=0`.
+
+Medians [min-max]:
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | Peak RSS GiB |
+|---|---|---|---|---|---|---|
+| Rust tempo (h's rounds) | 33,936 [33,403-34,620] | 33,300 [32,287-34,091] | 311 / 1,053 | 316 / 998 | 542 / 141 | 0.3 |
+| b | 2,012 [2,010-2,033] | 1,954 [1,769-1,973] | 430 / 734 | 433 / 709 | 8,136 / 2,809 | 16.2 |
+| c (N=2) | 1,130 [1,104-1,155] | 1,141 [1,140-1,142] | 455 / 786 | 451 / 818 | 13,692 / 2,678 | 17.4 |
+| f | 1,843 [1,813-1,874] | 1,843 [1,760-1,958] | 399 / 1,108 | 407 / 1,063 | 15,333 / 930 | 17.4 |
+| h | 4,253 [3,842-4,297] | 4,293 [4,270-4,336] | 371 / 566 | 368 / 570 | 4,380 / 943 | 17.4 |
+| s0 | 4,282 [4,117-4,351] | 4,462 [4,432-4,468] | 298 / 453 | 290 / 454 | 5,212 / 117 | 19.2 |
+| s1 | 5,403 [5,389-5,465] | 5,362 [5,088-5,416] | 398 / 554 | 402 / 552 | 2,688 / 2,058 | 20.3 |
+| t | 4,739 [4,623-4,774] | 4,757 [4,664-4,923] | 311 / 426 | 316 / 421 | 3,434 / 525 | 19.2 |
+
+Rust in the other plans: b 34,416 / 33,796, c 33,595 / 33,605 (N=2), f
+33,658 / 33,755 cold / warm; s and t had no Rust arm. Against the earlier
+rows: M3 R=4 1,454 / 1,522, a5347af1 2,156 / 2,094 (v2-core's
+v2c-diag-m5a).
+
+- **49105d0e halved disk2** (2,012 to 1,130 cold). perf over 30 s of c's
+  cold phase (~/rsb/m2/prof on dev-georgios: c.rep against a5347af1's
+  a.rep): once a sealed block's batch was kept the lists started empty, so
+  the proposer's rewind after sealing (vt_rewind, ovl_home, sf_unapply)
+  listed every record again, and root-ahead planned that home state every
+  256 slots: ovl_home 0.03% to 22.3% of samples, pr_seal 0.3% to 23.0%.
+  dbc08aea (f) runs root-ahead only inside a block. Uprobe counts over 30 s
+  of f then showed half the finalizations falling back from the kept
+  layer: 21 of 65 failed the layer check (a root between blocks was kept
+  over the kept layers, 49 per 65 blocks; fixed by e9c534ab), and then 25 of
+  52 failed the slot check (records the finalized layer made committed
+  stayed listed; fixed by 709e99f9). Together h is 2.3x f cold.
+- **TL_SPLITVAL=1 wins on disk2**: s1 over s0 is +26% cold and +20% warm,
+  ranges apart (5,389-5,465 against 4,117-4,351; 5,088-5,416 against
+  4,432-4,468). Admission was 14.5% of the main thread (build-path's
+  profile at 709e99f9). Its blocks are larger: p50 398 ms against 298. A
+  disk2 bundle's launcher (scripts/harness/tempo) now sets it unless the
+  environment does; the binary's default is unchanged.
+- **t wins over s0**: +11% cold, +7% warm, ranges apart (4,623-4,774
+  against 4,117-4,351; 4,664-4,923 against 4,432-4,468), block p99 426 ms
+  against 453. Not landed: main has daee73f5 (thread
+  https://pyramid.tehq.net/threads/d73efb6b-f055-45c5-891b-ff76076feff7),
+  the same pass that also notes slots written again since their note, with
+  a fix for root-ahead rounds filling the workers' sockets. Neither is
+  measured here with TL_SPLITVAL=1.
+- disk2 is now at 16% of Rust's cold rate (s1). Cold reads are 2.7-5.2
+  KB a transaction against Rust's 0.5 KB, and the RSS is 19-20 GiB against
+  0.3.
+- Smokes (one 30 s run each, not results): c91ed8ac 435 / 475, b 1,914 /
+  2,275, c 1,044 / 1,198, f 1,819 / 1,918, 9ebcf251 2,035 / 1,760, h 4,208
+  cold. In h's smoke the node exited on its own 13 s into the warm phase,
+  with no message and its status lost; none of the 12 later disk2 load runs
+  repeated it.
+
+Next: TL_SPLITVAL=1 with t measured together; shared-memory delta layers
+(DISK_NODE.md 9.5) for the deferred sealer; the WAL's fdatasync on the
+syncer.
