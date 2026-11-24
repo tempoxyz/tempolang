@@ -210,7 +210,7 @@ var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
 var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
 var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers (k >= 2: on k)
-var pax_dauto: u64;          // set before pax_init: 1 lets an unset TL_PARX_D split each root over 4 when 16 or more CPUs are allowed (drivers/node_follow.tl, no D line)
+var pax_dauto: u64;          // set before pax_init: 1 lets an unset TL_PARX_D split each root over 3 when 16 to 23 CPUs are allowed, over 4 from 24 (drivers/node_follow.tl, no D line)
 var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed; pax_dpin: the verifier's
 var pax_co: [u8; 128];       // pax_dpin: the committer's (its core)
 var pax_dp: u64;             // 1: the verifier is pinned beside the committer's core
@@ -423,12 +423,17 @@ fn pax_zero(m: u64) -> u64 {
     if w > wmax {
         w = wmax;
     }
-    // An unset TL_PARX_D on 16 or more allowed CPUs splits each root over
+    // An unset TL_PARX_D on 24 or more allowed CPUs splits each root over
     // 4 processes (Moderato 350001-355000 replay, median Mgas/s: 6,173
     // against 5,184 with one root process at 16 cores, 6,051 against 5,458
-    // at 48).
+    // at 48), on 16 to 23 over 3: the fourth core runs a worker instead
+    // (synth 200x16000 at 16 cores, 11 workers busy 98% of the replay and
+    // the verifier's 4 CPUs idle ~70%: 10,080 -> 10,462 Mgas/s, 12 workers).
     if pax_dauto == 1 && na >= 16 {
         pax_d = 4;
+        if na < 24 {
+            pax_d = 3;
+        }
     }
     let s = bufaddr(pax_sm);     // the committer's core
     pax_cpus(c0, bufaddr(pax_st), 30, s);
@@ -616,7 +621,7 @@ fn pax_init() -> u64 {
     let smt = pax_getenv(b, n, bufaddr(pax_k5), 12, 0);
     pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1099511627776);
     if pax_d == 1099511627776 {
-        pax_d = 1;               // unset: pax_place may raise it to 4 (pax_dauto)
+        pax_d = 1;               // unset: pax_place may raise it to 3 or 4 (pax_dauto)
         if imp_rc != 0 && pax_dline > pax_d {
             pax_d = pax_dline;   // TL_RC (default on): a core for each of a D line's root processes
         }

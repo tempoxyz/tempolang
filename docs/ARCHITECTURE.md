@@ -5591,9 +5591,12 @@ TL_PARX_D=k (k >= 2) starts the verifier with k processes: the placement
 gives the last workers' cores to it until k are free (or two workers are
 left), and the verifier forks its helpers once the first block is in the
 pipe, so they inherit the CPUs it was pinned to. With TL_PARX_D unset and no D
-line, a replay on 16 or more allowed CPUs runs as TL_PARX_D=4 (Moderato
+line, a replay on 24 or more allowed CPUs runs as TL_PARX_D=4 (Moderato
 350001-355000, median Mgas/s: 6,173 against 5,184 with one root process at
-16 cores, 6,051 against 5,458 at 48); below 16 the default stays 1.
+16 cores, 6,051 against 5,458 at 48), on 16 to 23 as TL_PARX_D=3 (synth
+200x16000 at 16 cores: the 11 workers were busy 98% of the replay and the
+verifier's 4 CPUs idle ~70%, so the fourth runs a twelfth worker: docs/PERF.md);
+below 16 the default stays 1.
 
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
