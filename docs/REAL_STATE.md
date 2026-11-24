@@ -2090,3 +2090,31 @@ So Rust tempo has no 100 GiB baseline beyond the unfinished import above.
 It needs a Linux host with ~1.2 TB of free NVMe that stays up for 3 h, such as
 verda-b300 once it is online with the disk and without its inference load,
 or a longer-lived machine from outside boxctl.
+
+## M2 stage 2: shared delta layers, the split mempool reader on them (2026-11-24)
+
+Main 177e2f74 plus "feat(store): v2 delta layers in shared memory; readers
+advance their view" (landed as 109811c7; measured as cb9bc83b, bundle `tl-m2g`), against
+Rust tempo, by the method of "M2: forked merger, one root per block, layer
+union" above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+`COLD=1`, 50,000 tx/s offered, 90 s cold then 90 s warm, N=3 rotated, each
+run under `flock ~/rsb/heavy.lock`. TL_SPLITVAL is on through the disk2
+bundle's launcher: the split mempool process ran over the shared layers
+(the smoke's `mpool` line: 601,576 ready transactions put, 0 dropped). Load
+averages (1 min) at the start of the disk2 runs: 11.6, 10.9, 6.8. Results:
+`~/rsb/sd/results/m2-u-load-r{1,2,3}.jsonl`.
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | Peak RSS GiB |
+|---|---|---|---|---|---|---|
+| Rust tempo | 33,479 [33,456-33,856] | 33,366 [33,079-34,365] | 311 / 1,006 | 318 / 819 | 544 / 238 | 0.3 |
+| disk2 (u) | 9,157 [9,082-9,220] | 9,185 [9,118-9,231] | 394 / 587 | 395 / 562 | 1,689 / 118 | 20.3 |
+
+- disk2 is at 27% of Rust's cold rate, from 16% for s1 (7eb4673d with
+  TL_SPLITVAL=1: 5,403 / 5,362). The arms differ by more than stage 2: u also
+  has main's changes since 7eb4673d, among them daee73f5 (incremental
+  root-ahead) and 5888bbcc (a per-account storage index). No arm isolates
+  stage 2 on the same base, so its own share is not measured.
+- No node exited in the three loads or the smoke (load.sh's node_exit is
+  empty, and the exit tracer saw no nonzero status). Peak RSS equals s1's,
+  20.3 GiB.
+- One 30 s smoke before the rounds: 9,483 cold / 8,231 warm.
