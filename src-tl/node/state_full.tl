@@ -905,8 +905,8 @@ fn sf_store_block() -> u64 {
 
 fn bk_state_commit() -> u64 {
     sf_init();
-    if st_in_block == 1 && sf_gen == 0 {
-        sfh_file_journal();
+    if st_in_block == 1 && sf_gen == 0 && if_nohist == 0 {
+        sfh_file_journal();      // only node/rpc_proof_full.tl reads it
     }
     if st_in_block == 1 && ((sf_ml != 0 && sf_mlc == 1) || sf_m2 != 0) {
         sf_ml_commit();

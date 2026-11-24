@@ -2724,6 +2724,7 @@ fn main() -> u64 {
             // all ok, no TXG lines.
             quiet = 1;
             if_txquiet = 1;
+            if_nohist = 1 - rjm_on;      // with no RPC, no older blocks' proofs to file
             sum_every = get_dec();
             if sum_every == 0 {
                 sum_every = SUMMARY_EVERY;
@@ -2736,6 +2737,7 @@ fn main() -> u64 {
             // L: live (after a replay): one blk line per block again,
             // a summary every SUMMARY_EVERY blocks.
             quiet = 0;
+            if_nohist = 0;
             sum_every = SUMMARY_EVERY;
         } else if tag == 'R' || tag == 'N' {
             // N <hints> <raw block>: the block with its senders recovered by
@@ -2868,6 +2870,7 @@ fn main() -> u64 {
             let nwk = get_dec();
             rjc_no = get_dec();
             rjm_on = 1;
+            if_nohist = 0;
             if nwk <= 64 {
                 rwp_n = nwk;
             }
@@ -2883,6 +2886,7 @@ fn main() -> u64 {
         } else if tag == 'J' {
             // J <one-line JSON-RPC request or batch>: answered on stdout
             // as "rpc <response>" between the blk lines
+            if_nohist = 0;
             rpc_line();
         } else if tag == '#' {
             skip_line();

@@ -53,6 +53,7 @@ var if_extra: u64;      // the block's header extra data (import.tl, before exec
 var if_extra_len: u64;
 var if_epoch_len: u64;  // the chain's epoch length (the follower's E line; 0: 21600, presto)
 var if_txquiet: u64;   // 1: exec_tx prints no TXG debug lines (replay)
+var if_nohist: u64;    // 1: commits file no history for older-block proofs (a replay with no RPC)
 var if_gas_used: u64;
 var if_logs: u64;
 var if_logs_len: u64;
