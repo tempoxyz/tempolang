@@ -864,7 +864,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 // Any non-zero storage (EIP-7610 collision). Cached slots first; with
 // tp_miss on, slots never loaded live in the node state (tempo.tl).
-@total fn sx_has_storage(i: u64) -> u64 {
+@effect(cachescan) @total fn sx_has_storage(i: u64) -> u64 {
     let e = 0;
     let en = sx_sn;
     while e < en fuel SX_MAXS {
@@ -938,7 +938,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return jr_w + 32 * j;
 }
 
-@total fn jr_revert(snap: u64) -> u64 {
+@grant(cachescan) @total fn jr_revert(snap: u64) -> u64 {
     let c = 0;
     while c < SX_JMAX fuel SX_JMAX {
         let j = jr_n;
@@ -1111,7 +1111,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@total @pre(i < SX_MAXA) fn sx_mask_created(i: u64) -> u64 {
+@effect(cachescan) @total @pre(i < SX_MAXA) fn sx_mask_created(i: u64) -> u64 {
     if sx_cmask[i] == 1 {
         return 0;
     }
@@ -1134,7 +1134,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 // at zero gets its prior value back (it was never committed), one it left
 // non-zero keeps it; originals return to the prior ones either way, so a
 // node write-back sees what changed.
-@total @pre(i < SX_MAXA) fn sx_unmask(i: u64, keep: u64) -> u64 {
+@effect(cachescan) @total @pre(i < SX_MAXA) fn sx_unmask(i: u64, keep: u64) -> u64 {
     sx_cmask[i] = 0;
     let e = 0;
     let en = sx_sn;
@@ -1177,7 +1177,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@total @pre(i < SX_MAXA) fn sx_delete(i: u64) -> u64 {
+@effect(cachescan) @total @pre(i < SX_MAXA) fn sx_delete(i: u64) -> u64 {
     sx_live[i] = 0;
     sx_gone[i] = 1;
     sx_nonce[i] = 0;
@@ -1274,7 +1274,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return load64(sx_dla + 8 * q);
 }
 
-fn sx_tx_end() -> u64 {
+@grant(cachescan) fn sx_tx_end() -> u64 {
     if tr_on == 1 {
         sx_h_tr_pre();               // trace.tl
     }

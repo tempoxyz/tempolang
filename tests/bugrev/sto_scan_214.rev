@@ -1,0 +1,16 @@
+# #214, the storage side: a whole-cache visit per transaction is the class
+# (tp_write_back rewrote every cached account after each transaction). The
+# cache's per-account storage helpers in exec/state.tl (sx_has_storage,
+# sx_mask_created, sx_unmask, sx_delete) each visit every cached storage
+# entry (sx_sn of them, all accounts'), so they are @effect(cachescan) too,
+# granted only to the audited callers (ev_do_create1's collision check and
+# created-account mask, jr_revert, sx_tx_end). Put a per-account storage
+# check on the per-transaction write-back's account list (every written
+# account, each a visit of every cached entry): 90.
+class=unbounded-cost
+fix="#214 (650e64f2)"
+file=exec/tempo.tl
+edit='s/        if acct_gone\(i\) == 1 \{\n            return 1;/        if acct_gone(i) == 1 && sx_has_storage(i) == 1 {\n            return 1;/'
+build=validator
+expect=90
+at='sx_has_storage\(i\) == 1'
