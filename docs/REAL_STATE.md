@@ -2061,3 +2061,32 @@ the cgroup's own peak was 10.0 GB anon, 5.7 GB page cache, 1.45 GB shmem):
   among others: tests/store/build_store_load.sh's node_store_load build was
   rejected by tl0c (error 30). 177e2f74 fixed it; which commit broke it was
   not established.
+
+## 100 GiB: no host for a Rust tempo baseline (2026-11-24)
+
+Rust tempo's bloat100gf import does not finish inside a boxctl box (it
+had run 3,131 s and written 449 GB when stopped, "100 GiB: bloat100gf
+import and datadir on a box" above), so the baseline needs a host with
+~1.2 TB free (dump 108 GB, datadir > 449 GB, the load's copy as much
+again) for ~2.5 h (est.), on the same `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`
+method. None was found:
+
+- **boxctl**: keep_alive is at most 2 h (create_box and patch_box both
+  refuse more), and the largest plan offered, m4-metal-large (EPYC 9254,
+  377 GiB, two 3.5 TB disks), is the one the stage already used. No plan
+  lives longer.
+- **gak-9**: an Apple M1 Max laptop with 32 GB of memory, running macOS
+  (inspect_hand). It is not the x86-64 Linux that tempo-reth 1.19.0 and the
+  harness (cgroup v2 MEM_CAP, taskset) need.
+- **verda-b300**: Linux, AMD EPYC Turin, 240 cores, 2 TB of memory and
+  eight B300 GPUs. It was offline on 2026-11-24, so its free disk could not
+  be read (inspect_hand reports no disk), and its last report shows an
+  sglang inference server running. A benchmark there would share the host
+  with that workload.
+- **dev-georgios**: 96 GB free; nothing of other agents was deleted to
+  make room.
+
+So Rust tempo has no 100 GiB baseline beyond the unfinished import above.
+It needs a Linux host with ~1.2 TB of free NVMe that stays up for 3 h, such as
+verda-b300 once it is online with the disk and without its inference load,
+or a longer-lived machine from outside boxctl.
