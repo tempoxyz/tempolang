@@ -2724,6 +2724,7 @@ var tp_bser: u64;        // the lists' serial: marks equal to it are listed
 @capacity(SX_MAXS, fatal) var tp_ben: u64;
 @range(140737488355328) var tp_beo: u64;   // 32 per entry: its value at the block's start
 var tp_bat_cn: u64;      // canary: 1 armed, 2 spent
+var tp_bat_every: u64;   // a flush once this many entries are listed (0: at the block's end)
 var tp_n_flush: u64;     // flushes (a count)
 
 const TP_BEOB = 16777216;   // 32 * SX_MAXS
@@ -2768,6 +2769,12 @@ const TP_BEOB = 16777216;   // 32 * SX_MAXS
         tp_beo = rt_alloc(32 * SX_MAXS);
     }
     tp_bat = 1;
+    tp_bat_every = 0;
+    if on > 1 {
+        // a build flushes as it goes (TL_WBTX=N, N > 1), so the root's
+        // planner (store/v2_ahx.tl) sees its writes while it executes
+        tp_bat_every = on - 1;
+    }
     return 0;
 }
 
@@ -2860,7 +2867,7 @@ fn tp_bat_flush() -> u64 {
 
 // tp_cache_bound, with the block's writes flushed before a cache reset.
 fn tp_bat_bound() -> u64 {
-    if sx_over_half() == 1 {
+    if sx_over_half() == 1 || (tp_bat_every != 0 && tp_ben >= tp_bat_every) {
         if tp_bat_flush() == IF_UNAVAILABLE {
             return IF_UNAVAILABLE;
         }

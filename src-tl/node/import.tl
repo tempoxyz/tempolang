@@ -4823,14 +4823,14 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
 // non-deferred path. Sub-block records/unions and warm builds (current worker
 // generation or pending posted build) are excluded, including hot-veto fallback.
 @total @bound(64) fn imp_block_writeback(build: u64, defer: u64, par: u64, per_tx: u64, subblocks: u64, record: u64) -> u64 {
-    if par != 0 || per_tx != 0 {
+    if par != 0 || per_tx == 1 {
         return 0;
     }
     if build == 0 {
         return 1;
     }
     if build == 1 && defer == 0 && subblocks == 0 && record == 0 {
-        return 1;
+        return 1 + (per_tx & 0xFFFFFF);  // TL_WBTX=N > 1: flushed every N entries
     }
     return 0;
 }
