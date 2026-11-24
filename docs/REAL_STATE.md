@@ -2203,3 +2203,53 @@ with the change). Load averages (1 min) at the start: Rust 8.44, 9.39,
   blocks of about 3,800 transfers against about 1,500 then (est.: tx/s
   times the block interval); the next root cut is per-block work that
   grows with the block, not the planning this change touched.
+
+## Disk2 record cache: a budget, emptied at quiet commits (2026-11-24)
+
+The record cache (state.tl's tables, DISK_NODE.md 3.1) never freed a record,
+so a disk2 node grew without bound under load. On bloat10gf the validator
+held 2.2M records and the split mempool process 4.7M after 2x90 s (uring
+thread). node/state_disk2_ev.tl adds a budget, TL_V2_CACHE_MIB (default
+4096). Past it, the node empties the tables at the next commit with nothing
+above the store's committed state: no block open, no overlay, no kept
+layer, nothing listed, an empty journal. The table pages are dropped with
+MADV_DONTNEED. The split mempool process does the same after moving its
+view to the node's newest. Without such a commit the slabs fill as before
+(exit 95). tests/node/state_disk2/run.sh runs two seeds with a 1 MiB budget
+(2-4 evictions each), alike with full mode. A canary that evicts with
+overlays live fails there.
+
+Method as above: dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, txgen `tip20` at 50,000 tx/s offered, 90 s cold then warm,
+every run under `flock ~/rsb/heavy.lock`, three rounds rotated (A, B,
+Rust / B, Rust, A / Rust, A, B). A is main be40f53f
+(0.1.0-tempolang+be40f53f8acd). B is A plus the budget, run at
+`TL_V2_CACHE_MIB=256` so that it evicts within a 90 s phase. At the
+default 4096 MiB nothing evicts on this load, and B runs A's paths plus one
+budget check per commit.
+
+| Arm | cold tx/s | warm tx/s | cgroup peak |
+|---|---|---|---|
+| Rust tempo | 33,954 [33,090-34,853] | 33,279 [32,448-33,639] | 23.04 GB |
+| disk2 A (main be40f53f) | 9,288 [9,255-9,468] | 9,320 [9,303-9,349] | 16.65 GB [16.58-16.65] |
+| disk2 B (+ budget, 256 MiB) | 8,944 [8,856-8,978] | 9,266 [9,133-9,305] | 15.71 GB [15.56-15.75] |
+
+- Each B run evicted twice in the validator and twice in the mempool
+  process, at 1.8-3.4M slot records, taking 13-46 ms each. (Unlinking each
+  record took 41-371 ms for 0.4-1.2M records before the table pages were
+  dropped whole.)
+- B costs 3.7% cold, with no overlap; the hot set is read again after each
+  eviction. Warm is 0.6% lower, with overlapping ranges. The cgroup peak is
+  0.94 GB lower, with no overlap. Peak RSS falls from 5.09 to 4.79 GB in the
+  validator and from 6.46 to 5.93 GB in the mempool process.
+- What stays: st_stab, sized from the store (4 GiB at bloat10gf). It is
+  fully resident again within seconds of an eviction (huge pages, random
+  probes), so the table cap, not the record count, sets the floor. The
+  uring thread's TL_V2_SLOTS cap should be sized from the budget
+  (TL_V2_CACHE_MIB * 2^20 / 152 * 4/3 slots).
+- Load averages (1 min) at the start: A 9.99, 5.60, 8.31; B 6.47, 3.31,
+  5.91; Rust 8.38, 3.89, 8.51.
+
+```
+~/rsb/v2core/plan9.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p9-r<n>-<arm> <bundle> [TL_V2_CACHE_MIB=256]; Rust via run-A.sh
+```

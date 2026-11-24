@@ -210,7 +210,7 @@ fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
     return 0;
 }
 
-fn witness_node(p: u64, n: u64) -> u64 {
+@total fn witness_node(p: u64, n: u64) -> u64 {
     return 0;
 }
 
@@ -686,8 +686,13 @@ fn ovl_commit(d32: u64) -> u64 {
     if sf_ml != 0 {
         sf_ml_op(2, d32, d32, 0, 0, 0);
     }
+    if st_fetch == 1 { st_back(ST_BK_IDLE, 0, 0, 0); }
     return IF_OK;
 }
+
+// ovl_commit ends with ST_BK_IDLE on a disk store (st_fetch 1), as
+// store/state.tl's st_commit_one does: the commit is over, and
+// STATE_FILES=disk2 may empty the tables there (node/state_disk2_ev.tl).
 
 // Moves the live overlays' records to the front of the pool, in pool order
 // (each moves down, so a forward word copy is safe), and frees the rest.

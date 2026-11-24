@@ -2698,6 +2698,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/spv.tl` | `spv_m2p` | spv_m2 is 0 or the SPV_M2-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_sbp` | spv_sb is 0 or the SPV_SB-byte nd_mmap mapping spv_start made (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_ehp` | spv_eh is 0 or the SPV_EH-byte arena block spv_start allocated (its only assignment; the arena never frees); halts on 0 |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own SD2E_ENVB-byte sd2e_envb, close; returns the bytes read, at most SD2E_ENVB |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_now` | node/state_disk2.tl's sd2_ms (@legacy, not checked yet): CLOCK_MONOTONIC in ms |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_reset` | store/state.tl's st_q_flush and st_tab_reset (@legacy, not checked yet), its tables first dropped whole: madvise(MADV_DONTNEED) of st_atab, st_stab and st_ctab (8 * cap bytes each, private anonymous mappings st_init made, so they read as zeros after), then the record counts 0 so st_tab_reset unlinks nothing and resets the rest; st_pmode 1 and st_number as they were, as node/state_disk2.tl's sb_store_load leaves them |
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_rec_a` | a is a state.tl account record (ST_A_SIZE bytes, ST_A_EXISTS + 112 <= ST_A_SIZE): its exists, nonce, balance, code hash and commitment words copied to the 112-byte span dst |
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_rec_s` | s is a state.tl slot record (ST_S_SIZE bytes): its 32-byte value at ST_S_VAL, then 80 zero bytes, to the 112-byte span dst |
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_listed` | p is a state.tl record of kind 1 (account) or 2 (slot): 1 when node/state_disk2.tl's lists hold it (ST_A_SRNEW, ST_S_PSEQ nonzero) |

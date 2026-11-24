@@ -72,6 +72,7 @@ const ST_BK_NEWCODE = 7;  // (e): code entry e was created by a write
 const ST_BK_FINAL = 8;    // (block): the state as it stands is final: commit it
 const ST_BK_BLOCK = 9;    // (): the store's last committed block
 const ST_BK_WARM = 10;    // (out, 0, 0) a reader's entries taken; (0, p, n) the owner keeps them (store/warm.tl)
+const ST_BK_IDLE = 11;    // (): a commit is over (st_commit_one, node/state_full.tl ovl_commit): disk2 may empty the tables
 // The table caps (st_acap, st_scap, st_ccap: powers of two at least twice
 // their slab's records) stay below ST_CAP_MAX, so the configured record
 // counts stay at most ST_CFG_MAX (st_init halts with exit 84 otherwise).
@@ -1534,6 +1535,7 @@ fn st_commit_one() -> u64 {
     st_jn = 0;
     st_jep = st_jep + 1;
     st_in_block = 0;
+    if st_fetch == 1 { st_back(ST_BK_IDLE, 0, 0, 0); }
     return IF_OK;
 }
 

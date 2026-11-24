@@ -19,6 +19,8 @@
 # Kills: each seed's disk2 run, on a fresh copy, killed (SIGKILL) early,
 # before its first merge, and later; the reopened store starts at the
 # import's root or one of the seed's commits and passes a second workload.
+# Eviction: with a 1 MiB record budget (TL_V2_CACHE_MIB) the runs stay
+# alike and the tables are emptied at least once.
 # Without preimages: a run either matches full mode or stops with exit 97
 # (a destroy of a stored account with storage, which needs raw slot keys),
 # never anything else.
@@ -85,6 +87,19 @@ for s in $(seq 1 "$SEEDS"); do
       ok "seed $s: killed at $ms ms, reopened at a commit and passes"
     else bad "seed $s: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/k.out" | tr '\n' ' ')"; fi
   done
+done
+
+# eviction (node/state_disk2_ev.tl): a 1 MiB record budget empties the
+# tables at every commit with nothing above the store's state; the runs
+# stay alike, and each seed evicts at least once
+for s in 1 2; do
+  cp --sparse=always "$W/a.v2" "$W/e.v2"; rm -f "$W/e.v2.wal"
+  rf=0; re=0
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
+  TL_V2_CACHE_MIB=1 "$W/s2" "$STEPS" "$s" 0 16 "$W/e.v2" 1 < "$W/g.lines" > "$W/e.out" || re=$?
+  ne=$(grep -c '^state_disk2: evicted ' "$W/e.out" || :)
+  if [ "$rf/$re" = 0/0 ] && [ "$ne" -ge 1 ]; then cmp_runs "evict seed $s ($ne evictions)" "$W/f.out" "$W/e.out"
+  else bad "evict seed $s: exit full=$rf disk2=$re, $ne evictions"; fi
 done
 
 # restart: the last disk2 run's store holds its last commit; the v1 disk

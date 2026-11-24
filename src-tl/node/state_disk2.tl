@@ -871,6 +871,9 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
     if op == ST_BK_BLOCK {
         return v2_block();
     }
+    if op == ST_BK_IDLE {
+        return sd2e_idle();
+    }
     return z;
 }
 

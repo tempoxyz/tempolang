@@ -160,6 +160,20 @@ txgen's load the hot set (1,000 senders, 4 tokens, the nonce ring: ~6k slots
 and ~1k accounts) is resident after the first block, which is why Rust reads
 0.47 KB per tx.
 
+What landed (node/state_disk2_ev.tl): a budget, not yet an eviction order.
+Past TL_V2_CACHE_MIB of records (default 4096: accounts, slots, codes and
+their bytes) or three quarters of a table's configured records, the node
+empties the tables at the next commit with nothing above the store's
+committed state (no block open, no overlay, no kept layer, nothing listed,
+an empty journal; store/state.tl's st_commit_one and node/state_full.tl's
+ovl_commit end with ST_BK_IDLE), so no read changes; the table pages are
+dropped (MADV_DONTNEED) and the hot set is read again on its next misses.
+The split mempool process does the same after it moves its view to the
+node's newest (its tables then add nothing to the store either). Without
+such a commit the slabs fill as before (exit 95). An LRU over the slab
+(keeping the hot set across an eviction) needs record moves that every
+holder of a record pointer follows, and is next.
+
 As built (2026-11-24): the cache is state.tl's tables, with no eviction,
 in the validator and again in the TL_SPLITVAL mempool process. Their slot
 hash table is sized by tl-datadir's L line, capped at `TL_V2_SLOTS`
