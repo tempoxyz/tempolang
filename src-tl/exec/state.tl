@@ -76,7 +76,9 @@ var sx_gen: u64;           // bumped by sx_reset: code addresses are stable with
 // cache holds, which made a block's cost grow with the square of its
 // transactions. sx_nl lists the accounts loaded since the last write-back
 // (written back once, as the full scan did). A CREATE over existing
-// storage (J_CMASK) masks entries without journaling each: sx_dfull makes
+// storage (J_CMASK) masks entries without journaling each: it lists the
+// account and each entry it masks (sx_mask_created, and sx_sfind_s for
+// one loaded later). sx_dfull (the first transaction after sx_dl_on) makes
 // the next boundaries scan everything, as do builds without sx_dl_on.
 var sx_lists: u64;
 var sx_dfull: u64;
@@ -91,6 +93,23 @@ var sx_nl: u64;
 var sx_nlm: u64;
 @range(65536) var sx_nln: u64;
 var sx_nser: u64;
+// The per-account storage index: account i's cached storage entries are a
+// chain from sx_shead[i] through sx_snext (index + 1, 0 ends it). Entries
+// are only ever appended (sx_slookup, the one place an entry gets its
+// account) and only ever dropped all at once (sx_reset), so each new entry
+// is pushed on its account's chain where it is made and the chains empty
+// where the table empties: a chain holds exactly its account's entries,
+// newest first (entry indices strictly falling along it). Both arrays are
+// private to this file, so nothing else can break that; every chain walk
+// checks each link (sx_snx: an entry of another account, or one not below
+// the last, halts with 95) and sx_sidx_check walks the whole table at
+// doubling sizes (sx_sidx_due). A CREATE's mask, a revert's unmask, a
+// selfdestruct and the EIP-7610 check visit only the account's chain
+// instead of every cached entry (a CREATE cost O(cache): quadratic in a
+// block's creates).
+priv var sx_shead: [u64; SX_MAXA];
+priv var sx_snext: [u64; SX_MAXS];
+priv var sx_sidx_at: u64;     // sx_sn at which sx_sidx_due next checks the whole index
 
 fn sx_init() -> u64 {
     if sx_inited == 1 {
@@ -709,6 +728,9 @@ const SX_NEW = 4294967296;
         sx_h_miss_slot(n);   // tempo.tl: lazy load from the node state
         if i < SX_MAXA && sx_cmask[i] == 1 {
             sx_mask_ent(n);
+            if sx_lists == 1 {
+                sx_dl_ent(n);
+            }
         }
         return n + 1;
     }
@@ -731,12 +753,14 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
                 return 0;
             }
             let n = sx_sn;
-            if n >= SX_MAXS {
+            if n >= SX_MAXS || i >= SX_MAXA {
                 rt_fatal(95); return 0;
             }
             sx_sn = n + 1;
             let a = (sx_sto + SX_SE * n);
             sx_ef_set(n, 0, i);
+            sx_snext[n] = sx_shead[i];
+            sx_shead[i] = n + 1;
             sx_wcopy(a + 8, k);
             sx_wzero(a + 40);
             sx_wzero(a + 72);
@@ -801,6 +825,78 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return sx_ts + SX_TE * e;
 }
 
+// The first link of account i's storage chain (index + 1, 0: none).
+@total @pre(i < SX_MAXA) fn sx_shd(i: u64) -> u64 {
+    return sx_shead[i];
+}
+
+// The link after entry e1 - 1 on account i's chain, checked: e1 names an
+// entry of i below sx_sn, and the next link is below e1 (so a walk ends).
+@total fn sx_snx(i: u64, e1: u64) -> u64 {
+    if e1 == 0 || e1 > sx_sn || e1 > SX_MAXS {
+        rt_fatal(95); return 0;
+    }
+    if sx_ef(e1 - 1, 0) != i {
+        rt_fatal(95); return 0;
+    }
+    let x = sx_snext[e1 - 1];
+    if x >= e1 {
+        rt_fatal(95); return 0;
+    }
+    return x;
+}
+
+// The whole index against the table: every chain's links hold its own
+// account's entries, strictly falling, and the chains together hold
+// sx_sn entries, so each entry is on its account's chain exactly once.
+// 1 when it holds.
+@effect(cachescan) @total fn sx_sidx_check() -> u64 {
+    let tot = 0;
+    let i = 0;
+    while i < SX_MAXA fuel SX_MAXA {
+        let e1 = sx_shead[i];
+        let last = SX_MAXS + 1;
+        let c1 = 0;
+        while e1 != 0 && c1 < SX_MAXS fuel SX_MAXS {
+            if e1 > sx_sn || e1 > SX_MAXS || e1 >= last {
+                return 0;
+            }
+            if sx_ef(e1 - 1, 0) != i {
+                return 0;
+            }
+            if tot < SX_MAXS {
+                tot = tot + 1;
+            }
+            last = e1;
+            e1 = sx_snext[e1 - 1];
+            c1 = c1 + 1;
+        }
+        if e1 != 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return tot == sx_sn;
+}
+
+// sx_sidx_check each time the table has doubled since the last check (and
+// from 64 entries after a reset): amortized O(1) per entry made. Halts
+// with 95 when the index is broken.
+@grant(cachescan) @total fn sx_sidx_due() -> u64 {
+    if sx_sn < sx_sidx_at {
+        return 0;
+    }
+    if sx_sidx_check() == 0 {
+        rt_fatal(95); return 0;
+    }
+    if sx_sn < 32 {
+        sx_sidx_at = 64;
+    } else {
+        sx_sidx_at = 2 * sx_sn;
+    }
+    return 0;
+}
+
 @effect(rawstate) fn sto_set(i: u64, k: u64, v: u64) -> u64 {
     let e1 = sx_sfind(0, i, k, 1);
     if e1 == 0 || e1 > SX_MAXS {
@@ -826,29 +922,48 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 }
 
 @total fn sto_count_nonzero(i: u64) -> u64 {
+    if i >= SX_MAXA {
+        return 0;
+    }
     let c = 0;
-    let e = 0;
-    let en = sx_sn;
-    while e < en fuel SX_MAXS {
-        let a = (sx_sto + SX_SE * e);
-        if sx_ef(e, 0) == i && w_is_zero(a + 40) == 0 {
+    let e1 = sx_shd(i);
+    let c1 = 0;
+    while e1 != 0 && c1 < SX_MAXS fuel SX_MAXS {
+        if e1 > SX_MAXS {
+            rt_fatal(95); return 0;
+        }
+        if w_is_zero((sx_sto + SX_SE * (e1 - 1)) + 40) == 0 {
             if c < SX_MAXS {
                 c = c + 1;
             }
         }
-        e = e + 1;
+        e1 = sx_snx(i, e1);
+        c1 = c1 + 1;
     }
     return c;
 }
 
+// The k-th non-zero slot of account i in entry order (oldest first): the
+// chain is newest first, so it is the (count - 1 - k)-th on the chain.
 @total fn sto_slot(i: u64, k: u64, key_out: u64, val_out: u64) -> u64 {
+    let n = sto_count_nonzero(i);
+    if k >= n {
+        return 0;
+    }
+    if i >= SX_MAXA {
+        return 0;
+    }
+    let want = wsub(n, wadd(k, 1));     // k < n
     let c = 0;
-    let e = 0;
-    let en = sx_sn;
-    while e < en fuel SX_MAXS {
-        let a = (sx_sto + SX_SE * e);
-        if sx_ef(e, 0) == i && w_is_zero(a + 40) == 0 {
-            if c == k {
+    let e1 = sx_shd(i);
+    let c1 = 0;
+    while e1 != 0 && c1 < SX_MAXS fuel SX_MAXS {
+        if e1 > SX_MAXS {
+            rt_fatal(95); return 0;
+        }
+        let a = (sx_sto + SX_SE * (e1 - 1));
+        if w_is_zero(a + 40) == 0 {
+            if c == want {
                 sx_wcopy(key_out, a + 8);
                 sx_wcopy(val_out, a + 40);
                 return 1;
@@ -857,22 +972,30 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
                 c = c + 1;
             }
         }
-        e = e + 1;
+        e1 = sx_snx(i, e1);
+        c1 = c1 + 1;
     }
     return 0;
 }
 
-// Any non-zero storage (EIP-7610 collision). Cached slots first; with
-// tp_miss on, slots never loaded live in the node state (tempo.tl).
-@effect(cachescan) @total fn sx_has_storage(i: u64) -> u64 {
-    let e = 0;
-    let en = sx_sn;
-    while e < en fuel SX_MAXS {
-        let a = (sx_sto + SX_SE * e);
-        if sx_ef(e, 0) == i && w_is_zero(a + 40) == 0 {
+// Any non-zero storage (EIP-7610 collision). Cached slots first (i's
+// chain); with tp_miss on, slots never loaded live in the node state
+// (tempo.tl).
+@total fn sx_has_storage(i: u64) -> u64 {
+    if i >= SX_MAXA {
+        rt_fatal(95); return 0;
+    }
+    let e1 = sx_shd(i);
+    let c1 = 0;
+    while e1 != 0 && c1 < SX_MAXS fuel SX_MAXS {
+        if e1 > SX_MAXS {
+            rt_fatal(95); return 0;
+        }
+        if w_is_zero((sx_sto + SX_SE * (e1 - 1)) + 40) == 0 {
             return 1;
         }
-        e = e + 1;
+        e1 = sx_snx(i, e1);
+        c1 = c1 + 1;
     }
     return tp_miss_has_storage(i);
 }
@@ -900,9 +1023,14 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     let en = sx_sn;
     while e < en fuel SX_MAXS {
         sx_sh_set(sx_ef(e, 14) & SX_SMASK, 0);
+        let ai = sx_ef(e, 0);
+        if ai < SX_MAXA {
+            sx_shead[ai] = 0;
+        }
         e = e + 1;
     }
     sx_sn = 0;
+    sx_sidx_at = 64;
     sx_tclear();
     sx_htop = 0;
     jr_n = 0;
@@ -929,8 +1057,6 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     if sx_lists == 1 {
         if k == J_STO || k == J_WARMS {
             sx_dl_ent(a);
-        } else if k == J_CMASK {
-            sx_dfull = 1;
         } else if k != J_TSTO && k != J_REFUND {
             sx_dl_acct(a);
         }
@@ -938,7 +1064,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return jr_w + 32 * j;
 }
 
-@grant(cachescan) @total fn jr_revert(snap: u64) -> u64 {
+@total fn jr_revert(snap: u64) -> u64 {
     let c = 0;
     while c < SX_JMAX fuel SX_JMAX {
         let j = jr_n;
@@ -1111,20 +1237,30 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@effect(cachescan) @total @pre(i < SX_MAXA) fn sx_mask_created(i: u64) -> u64 {
+// The mask's entries go on the dirty entry list (J_CMASK lists the
+// account), so the transaction's boundaries and write-back still visit
+// only its lists.
+@total @pre(i < SX_MAXA) fn sx_mask_created(i: u64) -> u64 {
     if sx_cmask[i] == 1 {
         return 0;
     }
     jr_push(J_CMASK, i, 0);
     sx_cmask[i] = 1;
-    let e = 0;
-    let en = sx_sn;
-    while e < en fuel SX_MAXS {
-        let a = (sx_sto + SX_SE * e);
-        if sx_ef(e, 0) == i && sx_ef(e, 15) == 0 {
-            sx_mask_ent(e);
+    let e1 = sx_shd(i);
+    let c1 = 0;
+    while e1 != 0 && c1 < SX_MAXS fuel SX_MAXS {
+        if e1 > SX_MAXS {
+            rt_fatal(95); return 0;
         }
-        e = e + 1;
+        let e = e1 - 1;
+        if sx_ef(e, 15) == 0 {
+            sx_mask_ent(e);
+            if sx_lists == 1 {
+                sx_dl_ent(e);
+            }
+        }
+        e1 = sx_snx(i, e1);
+        c1 = c1 + 1;
     }
     return 0;
 }
@@ -1134,20 +1270,25 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 // at zero gets its prior value back (it was never committed), one it left
 // non-zero keeps it; originals return to the prior ones either way, so a
 // node write-back sees what changed.
-@effect(cachescan) @total @pre(i < SX_MAXA) fn sx_unmask(i: u64, keep: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_unmask(i: u64, keep: u64) -> u64 {
     sx_cmask[i] = 0;
-    let e = 0;
-    let en = sx_sn;
-    while e < en fuel SX_MAXS {
+    let e1 = sx_shd(i);
+    let c1 = 0;
+    while e1 != 0 && c1 < SX_MAXS fuel SX_MAXS {
+        if e1 > SX_MAXS {
+            rt_fatal(95); return 0;
+        }
+        let e = e1 - 1;
         let a = (sx_sto + SX_SE * e);
-        if sx_ef(e, 0) == i && sx_ef(e, 15) == 1 {
+        if sx_ef(e, 15) == 1 {
             sx_ef_set(e, 15, 0);
             if keep == 0 || w_is_zero(a + 40) {
                 sx_wcopy(a + 40, a + 128);
             }
             sx_wcopy(a + 72, a + 160);
         }
-        e = e + 1;
+        e1 = sx_snx(i, e1);
+        c1 = c1 + 1;
     }
     return 0;
 }
@@ -1177,35 +1318,53 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@effect(cachescan) @total @pre(i < SX_MAXA) fn sx_delete(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn sx_delete(i: u64) -> u64 {
     sx_live[i] = 0;
     sx_gone[i] = 1;
     sx_nonce[i] = 0;
     sx_code[i] = 0;
     sx_clen[i] = 0;
     sx_wzero(sx_bal + 32 * i);
-    let e = 0;
-    let en = sx_sn;
-    while e < en fuel SX_MAXS {
-        let a = (sx_sto + SX_SE * e);
-        if sx_ef(e, 0) == i {
-            sx_wzero(a + 40);
-            sx_wzero(a + 72);
+    let e1 = sx_shd(i);
+    let c1 = 0;
+    while e1 != 0 && c1 < SX_MAXS fuel SX_MAXS {
+        if e1 > SX_MAXS {
+            rt_fatal(95); return 0;
         }
-        e = e + 1;
+        let a = (sx_sto + SX_SE * (e1 - 1));
+        sx_wzero(a + 40);
+        sx_wzero(a + 72);
+        e1 = sx_snx(i, e1);
+        c1 = c1 + 1;
     }
     return 0;
 }
 
-// Start of a transaction: originals := current, nothing warm, transient cleared.
-@total fn sx_clear_marks(i: u64) -> u64 {
-    let e = 0;
-    let en = sx_sn;
-    while e < en fuel SX_MAXS {
-        if sx_ef(e, 0) == i {
-            sx_ef_set(e, 15, 0);
+// A destroyed created account's mask marks go (sx_tx_end).
+@total @pre(i < SX_MAXA) fn sx_clear_marks(i: u64) -> u64 {
+    let e1 = sx_shd(i);
+    let c1 = 0;
+    while e1 != 0 && c1 < SX_MAXS fuel SX_MAXS {
+        if e1 > SX_MAXS {
+            rt_fatal(95); return 0;
         }
-        e = e + 1;
+        sx_ef_set(e1 - 1, 15, 0);
+        e1 = sx_snx(i, e1);
+        c1 = c1 + 1;
+    }
+    return 0;
+}
+
+// The end of a transaction's mask for account i: kept where it is still
+// live, dropped (marks cleared) where the transaction destroyed it.
+@total @pre(i < SX_MAXA) fn sx_end_mask(i: u64) -> u64 {
+    if sx_cmask[i] == 1 {
+        if sx_live[i] == 1 {
+            sx_unmask(i, 1);
+        } else {
+            sx_cmask[i] = 0;
+            sx_clear_marks(i);
+        }
     }
     return 0;
 }
@@ -1274,7 +1433,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return load64(sx_dla + 8 * q);
 }
 
-@grant(cachescan) fn sx_tx_end() -> u64 {
+fn sx_tx_end() -> u64 {
     if tr_on == 1 {
         sx_h_tr_pre();               // trace.tl
     }
@@ -1291,8 +1450,17 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
             }
             q = q + 1;
         }
+        q = 0;
+        while q < sx_dln && q < SX_MAXA fuel SX_MAXA {
+            let x = sx_dla_at(q);
+            if x < SX_MAXA {
+                sx_end_mask(x);
+            }
+            q = q + 1;
+        }
         sx_tclear();
         jr_n = 0;
+        sx_sidx_due();
         if tr_on == 1 {
             sx_h_tr_post();
         }
@@ -1312,18 +1480,12 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     }
     i = 0;
     while i < n fuel SX_MAXA {
-        if sx_cmask[i] == 1 {
-            if sx_live[i] == 1 {
-                sx_unmask(i, 1);
-            } else {
-                sx_cmask[i] = 0;
-                sx_clear_marks(i);
-            }
-        }
+        sx_end_mask(i);
         i = i + 1;
     }
     sx_tclear();
     jr_n = 0;
+    sx_sidx_due();
     if tr_on == 1 {
         sx_h_tr_post();
     }

@@ -34,7 +34,9 @@
 # (TL_PAR values, default "2 4 8"), PARX (TL_PARX values, "2 4"), FORKS
 # (1: every stream crosses T8, T11 and T14 with the CurrentCommittee
 # block-end call, gen.sh <forks>; 0: none; default every odd seed; an
-# EXTRA_VR builder from before "X" lines needs 0), JOBS (seeds run at once, 2), KEEP (dir:
+# EXTRA_VR builder from before "X" lines needs 0), CREATES (the percentage
+# of transactions that are CREATE2 factory calls, gen.sh: default 50 on
+# every third seed, 0 on the others; an EXTRA_VR builder needs no change), JOBS (seeds run at once, 2), KEEP (dir:
 # the input of every diverging seed is kept there, shrunk to a minimal
 # repro: transactions dropped while the same mode still diverges).
 # A canary (TL_PAR_CANARY=1: the parallel committer takes every record
@@ -66,7 +68,8 @@ for e in ${EXTRA_VR:-}; do EXTRA_X="$EXTRA_X y:$e"; done
 KEEP=${KEEP:-}
 [ -z "$KEEP" ] || mkdir -p "$KEEP"
 FORKS=${FORKS:-2}
-export OUT MODES PARX EXTRA_X BLOCKS TXS KEEP FORKS
+CREATES=${CREATES:-}
+export OUT MODES PARX EXTRA_X BLOCKS TXS KEEP FORKS CREATES
 cat > "$OUT/one.sh" <<'EOF'
 # one seed: "seed <n> blocks=<b> txs=<t> div=<d> [mode@block ...]"
 set -u
@@ -121,7 +124,8 @@ shrink() { # ddmin over the J lines of $1, keeping the P lines
   mv "$f.try" "$f"
 }
 fk=$FORKS; [ "$fk" != 2 ] || fk=$((s % 2))
-TMPDIR_DF=$W sh tests/node/difffuzz/gen.sh "$OUT/sign" "$s" "$BLOCKS" "$TXS" "$fk" > "$W/in"
+cr=${CREATES:-}; [ -n "$cr" ] || { [ $((s % 3)) = 0 ] && cr=50 || cr=0; }
+CREATES=$cr TMPDIR_DF=$W sh tests/node/difffuzz/gen.sh "$OUT/sign" "$s" "$BLOCKS" "$TXS" "$fk" > "$W/in"
 cat "$OUT/genesis" "$W/in" | "$OUT/vr" o > "$W/vr.log" 2> /dev/null
 nb=$(grep -c '^O B ' "$W/vr.log"); nt=$(grep -o 'txs_built=[0-9]*' "$W/vr.log" | cut -d= -f2)
 div=0; ds=

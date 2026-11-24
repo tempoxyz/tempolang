@@ -56,9 +56,20 @@
 # (the next one carries the whole outcome).
 # These draws use a second generator, so the transactions stay those of
 # <forks> 0 for the same seed.
+# With CREATES=<p> (env, a percentage) block 1 also deploys a CREATE2
+# factory (key 9, nonce 3: calldata word 0 a salt, the rest init code; it
+# runs CREATE2(salt) and CREATE2(salt + 1) and then reverts when salt bit 8
+# is set) and each transaction is, with probability p, a call into it with
+# a salt from 0..3 and init code that stores and stops, stores and
+# self-destructs (so a later CREATE2 with that salt re-creates the address
+# over its cached storage: exec/state.tl's mask), stores and reverts, reads
+# the new account's storage, or stores a random slot and self-destructs:
+# many creates per block over the same few addresses, with reverts at
+# every depth (state.tl's per-account storage index, sx_mask_created,
+# sx_unmask, sx_delete).
 set -eu
 SIGN=$1; SEED=$2; NB=$3; NT=$4; FORKS=${5:-0}
-awk -v seed="$SEED" -v nb="$NB" -v nt="$NT" -v fk="$FORKS" '
+awk -v seed="$SEED" -v nb="$NB" -v nt="$NT" -v fk="$FORKS" -v cr="${CREATES:-0}" '
 function rnd(n) { st = (st * 16807) % 2147483647; return st % n }
 function rnd2(n) { st2 = (st2 * 48271) % 2147483647; return st2 % n }
 function rb2(n,   s) { s = ""; while (n-- > 0) s = s hx(rnd2(256), 2); return s }
@@ -173,6 +184,8 @@ BEGIN {
   INIT = "604b80600b6000396000f3600035600716805460203501905560003560206000a136606011603a576060360360606000376000600060603603600060006040355af16008555b600035608016604557005b60006000fd"
   NS = split("e7c98f1a 1576fa0e 2a58b330 cd27ca82 f7888aec a1634b14 6882a888 46ca626b c33f59d3 40bf2aa4", SEL, " ")
   NG = split("0x000000000022d473030f116ddee9f6b43ac78ba3 0xca11bde05977b3631167028862be2a173976ca11 0x914d7fec6aac8cd542e72bca78b30650d45643d7 0x4e59b44847b379578588920ca78fbf26c0b4956c 0x5a4d000000000000000000000000000000000000 0x403c000000000000000000000000000000000000 0x1234567890abcdef1234567890abcdef12345678", GEN, " ")
+  FAC = "0x8ce361602b935680e8dec218b820ff5056beb7af"
+  FINIT = "61003780600c6000396000f36020360360206000376000356020360360006000f5506000356001016020360360006000f55060003561010016603157005b60006000fd"
   DEX = "0xdec0000000000000000000000000000000000000"; KC = "0xaaaaaaaa00000000000000000000000000000000"; FM = "0xfeec000000000000000000000000000000000000"
   cn = 0; nk = 1 + rnd(1000000) * 1000; po = 0
   st2 = seed % 2147483646 + 7; ep = 0
@@ -186,10 +199,16 @@ BEGIN {
   for (b = 1; b <= nb; b++) {
     if (b == 1) {
       for (i = 0; i < 3; i++) print "E", CK, 1337, cn++, 1000000000, 40000000000, 1000000, "0x", 0, "0x" INIT
+      if (cr > 0) print "E", CK, 1337, cn++, 1000000000, 40000000000, 1000000, "0x", 0, "0x" FINIT
       for (i = 2; i <= 4; i++) tx(1, DEX, "9ccb0744" w(substr(TOK[i], 3)), TOK[2])
       for (i = 1; i <= 3; i++) { NK = nk++; print "Z", KEY[i], 1337, NK, 0, 1000000000, 40000000000, 2000000, TOK[2], 0, TOK[2], 0, "0xa9059cbb" w(addr()) w(hx(rnd(5000), 4)), AKA[i], 4102444800, TOK[1], 5000000 + rnd(50000000), TOK[2], 20000 + rnd(50000) }
     }
     for (t = 0; t < nt; t++) {
+      if (cr > 0 && rnd2(100) < cr) {
+        q = rnd(5); sl = rnd(4) + (rnd(5) == 0 ? 256 : 0)
+        ic = q == 0 ? "6001600055600260015500" : q == 1 ? "600160005533ff" : q == 2 ? "600160005560006000fd" : q == 3 ? "60005460010160015500" : "60" hx(rnd(255) + 1, 2) "60" hx(rnd(8), 2) "5533ff"
+        tx(rnd(5) + 1, FAC, w(hx(sl, 4)) ic, fee()); continue
+      }
       r = rnd(32); ki = rnd(5) + 1
       if (r >= 28 && r < 30) {
         d = code(); g = gas(800000 + 16 * length(d))
