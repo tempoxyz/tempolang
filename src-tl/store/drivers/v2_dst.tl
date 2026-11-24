@@ -48,7 +48,18 @@
 //     rebuilt from blocks 1..B (block b's writes are a function of SEED
 //     and b), then blocks B+1..BLOCKS finalized, each printed as "ack b"
 //     once acknowledged. tests/store/v2_kill.sh kills it with SIGKILL and
-//     restarts it: B must be the last ack or the one after.
+//     restarts it: B must be the last ack or the one after. Argument 8 1:
+//     only make a datadir without a WAL (as an import leaves one) and exit,
+//     so the next run's open writes its WAL id from a fresh process.
+//   v2_dst D SEED BLOCKS BUCKET PRE 0 R CAP 0 PATH (the file build): mode D
+//     on a real file, where merges run in a forked process and are adopted
+//     at later blocks (store/v2_merge.tl); a reopen kills a merge in
+//     flight. Every few blocks a forked reader pins the generation it was
+//     forked at (v2e_take), waits for two adoptions, then checks every read
+//     of its stale view against the model as it was at its fork: a page
+//     reused under it reads wrong or fails its checksum (canary 15: the
+//     adoption ignores reader epochs; 16: it keeps the TT page ids it had
+//     at the fork).
 // The last line: "v2_dst mode=M seed= blocks= roots= reads= crashes=
 // detected= fail=", exit status 0 when fail=0.
 
@@ -59,6 +70,12 @@ const VD_AE = 160;              // account: exists u64 | nonce u64 | bal 32 @16 
 
 var vd_rng: u64;
 var vd_wal: u64;                // 1: modes D, C, X, K
+var vd_file: u64;               // 1: a datadir file (the file build)
+var vd_rpid: u64;               // a forked reader, its slot and its result
+var vd_rslot: u64;
+var vd_readers: u64;
+var vd_rbad: u64;
+var vd_rgood: u64;              // readers that checked everything and matched
 var vd_mode: u64;
 var vd_fail: u64;
 var vd_roots: u64;
@@ -709,11 +726,134 @@ fn vd_commit(b: u64) -> u64 {
     return v2_commit(b);
 }
 
+// In a forked reader: its view is the store and the model at the fork;
+// once two merges were adopted after it (or 10 s passed), every read is
+// checked against that model. Exits 0 when all match (never returns).
+fn vd_reader(slot: u64, ppid: u64) -> u64 {
+    v2wd_pdeath(ppid);
+    let p = v2e_take(slot);
+    if p == 0 {
+        return v2wd_exit(3);
+    }
+    let a0 = v2e_adoptions();
+    let i = 0;
+    while i < 5000 && v2e_adoptions() < a0 + 2 fuel 5000 {
+        v2wd_nap(2000);
+        i = i + 1;
+    }
+    let f0 = vd_fail;
+    vd_check_reads();
+    let bad = 0;
+    if vd_fail != f0 || v2_bad != 0 {
+        bad = 1;
+    }
+    v2e_unpin(p);
+    return v2wd_exit(bad);
+}
+
+// The forked reader, if any, reaped (wait 1: waiting for it; kill 1:
+// killed first, its result ignored).
+fn vd_reader_reap(wait: u64, kill: u64) -> u64 {
+    if vd_rpid == 0 {
+        return 0;
+    }
+    if kill == 1 {
+        v2wd_kill(vd_rpid);
+    }
+    let st = v2wd_wait(vd_rpid, 1 - wait);
+    if st == V2WD_RUN {
+        return 0;
+    }
+    if kill == 0 && st != 0 {
+        vd_rbad = vd_rbad + 1;
+        vd_ok(0, 50);
+    }
+    if kill == 0 && st == 0 {
+        vd_rgood = vd_rgood + 1;
+    }
+    v2e_release(vd_rslot);
+    vd_rpid = 0;
+    vd_rslot = 0;
+    return 0;
+}
+
+// A reader forked now, when none runs (the model is the committed state).
+fn vd_reader_fork() -> u64 {
+    if vd_rpid != 0 || vd_file == 0 {
+        return 0;
+    }
+    let slot = v2e_reserve();
+    if slot == 0 {
+        return 0;
+    }
+    flush();
+    let ppid = v2wd_getpid();
+    let pid = v2wd_fork();
+    if pid == 0 {
+        vd_reader(slot, ppid);
+        return 0;
+    }
+    vd_rpid = pid;
+    vd_rslot = slot;
+    vd_readers = vd_readers + 1;
+    return 0;
+}
+
+var vd_mwords: [u8; 80] = "v2_dst merges forks=| adopts=| stalls=| retired=| readers=| checked=|";
+
+fn vd_mword(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 80 && w < k fuel 80 {
+        if vd_mwords[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 80 && vd_mwords[i] != '|' && vd_mwords[i] != 0 fuel 80 {
+        put(vd_mwords[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn vd_mstats() -> u64 {
+    vd_mword(0);
+    put_num(v2m_stat(0));
+    vd_mword(1);
+    put_num(v2m_stat(1));
+    vd_mword(2);
+    put_num(v2m_stat(2));
+    vd_mword(3);
+    put_num(v2m_stat(3));
+    vd_mword(4);
+    put_num(vd_readers);
+    vd_mword(5);
+    put_num(vd_rgood);
+    put(10);
+    flush();
+    return 0;
+}
+
 // The kill test (mode K): see the header.
 fn vd_kill(seed: u64, blocks: u64, pre: u64) -> u64 {
+    let plain = vd_arg(8, 0);
     let n = argv(6, vd_path, 0, 4000);
     vd_path[n] = 0;
     v2w_config(3 + seed % 5, 262144, 4194304);
+    if plain == 1 {
+        let crc = v2_create(bufaddr(vd_path), pre);
+        v2_close();
+        put('m');
+        put('a');
+        put('d');
+        put('e');
+        put(' ');
+        put_num(crc);
+        put(10);
+        flush();
+        return crc;
+    }
     let orc = vd_open();
     if orc == 7 {
         orc = vd_create(pre);
@@ -776,6 +916,7 @@ fn vd_kill(seed: u64, blocks: u64, pre: u64) -> u64 {
         b = b + 1;
     }
     vd_ok(v2w_close() == 0, 43);
+    vd_mstats();
     put('d');
     put('o');
     put('n');
@@ -845,6 +986,7 @@ fn main() -> u64 {
     if file == 0 {
         vd_path[0] = 0;
     }
+    vd_file = file;
     // simdisk: workers forked for each round see its image; a file: once
     v2r_config(rw, 1 - file);
     vd_mode = mode;
@@ -888,7 +1030,9 @@ fn main() -> u64 {
         if vd_arg(13, 0) != 0 {
             v2w_config(vd_arg(13, 0), 1073741824, 0);
         }
-        vd_path[0] = 0;
+        if file == 0 {
+            vd_path[0] = 0;
+        }
     }
     vd_rng = seed * 2654435761 + 12345;
     mm_init();
@@ -1012,6 +1156,12 @@ fn main() -> u64 {
                 vd_oracle();
             }
             vd_save();
+            if vd_wal == 1 && vd_file == 1 {
+                vd_reader_reap(0, 0);
+                if vd_below(12) == 0 {
+                    vd_reader_fork();
+                }
+            }
             if vd_below(4) == 0 {
                 let f1 = vd_fail;
                 vd_check_reads();
@@ -1022,6 +1172,7 @@ fn main() -> u64 {
                 }
             }
             if vd_below(10) == 0 {
+                vd_reader_reap(1, 1);
                 if vd_wal == 1 && vd_below(2) == 0 {
                     vd_ok(v2w_close() == 0, 41);
                 } else {
@@ -1047,8 +1198,10 @@ fn main() -> u64 {
     }
     sd_rot_pct = 0;
     sd_mis_pct = 0;
+    vd_reader_reap(1, 0);
     if vd_wal == 1 {
         vd_ok(v2w_close() == 0, 42);
+        vd_mstats();
     } else {
         v2_close();
     }

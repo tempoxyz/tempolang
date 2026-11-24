@@ -152,3 +152,82 @@ fn v2wd_grow(size: u64) -> u64 {
 @total fn v2wd_reserve(n: u64) -> u64 {
     return 0;
 }
+
+// --- processes: the forked merger and forked readers (store/v2_merge.tl) ---
+
+var v2wd_st4: [u8; 16];
+const V2WD_RUN = 18446744073709551615;
+
+// 1: merges run in a forked process (a real file is shared with it).
+@total fn v2wd_can_fork() -> u64 {
+    return 1;
+}
+
+@trusted("raw syscall: fork; 0 in the child, the child's pid in the parent, halts (78) when it fails") fn v2wd_fork() -> u64 {
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) == 1 {
+        exit(78);
+    }
+    return pid;
+}
+
+// pid's exit status (0-255; 255 when a signal ended it), or V2WD_RUN when
+// nohang is 1 and it is still running.
+@trusted("raw syscall: wait4(pid, &status, WNOHANG when nohang is 1, NULL) into its own 16-byte v2wd_st4, retried on EINTR") fn v2wd_wait(pid: u64, nohang: u64) -> u64 {
+    let t = 0;
+    while t < 1000000 fuel 1000000 {
+        t = t + 1;
+        let r = syscall6(61, pid, bufaddr(v2wd_st4), nohang & 1, 0, 0, 0);
+        if r == 0 && nohang == 1 {
+            return V2WD_RUN;
+        }
+        if r == pid {
+            let st = load64(bufaddr(v2wd_st4)) & 0xFFFFFFFF;
+            if (st & 127) != 0 {
+                return 255;
+            }
+            return (st >> 8) & 255;
+        }
+        if r != 18446744073709551612 {
+            return 255;
+        }
+    }
+    return 255;
+}
+
+@trusted("raw syscall: kill(pid, SIGKILL)") fn v2wd_kill(pid: u64) -> u64 {
+    syscall6(62, pid, 9, 0, 0, 0, 0);
+    return 0;
+}
+
+@trusted("raw syscall: getpid") fn v2wd_getpid() -> u64 {
+    return syscall6(39, 0, 0, 0, 0, 0, 0);
+}
+
+@trusted("raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a forked merger or reader dies with the process that forked it, and exits at once (exit_group 79) if that one is already gone") fn v2wd_pdeath(ppid: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);
+    if syscall6(110, 0, 0, 0, 0, 0, 0) != ppid {
+        syscall6(231, 79, 0, 0, 0, 0, 0);
+    }
+    return 0;
+}
+
+@trusted("raw syscall: exit_group(code), without flushing the output buffer the forking process still owns") fn v2wd_exit(code: u64) -> u64 {
+    syscall6(231, code & 255, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts (78) when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn v2wd_shm(n: u64) -> u64 {
+    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
+    if slt(p, 0) == 1 || p == 0 {
+        exit(78);
+    }
+    return p;
+}
+
+@trusted("raw syscall: nanosleep of us microseconds (below 1 s) on its own 16-byte v2wd_ts") fn v2wd_nap(us: u64) -> u64 {
+    store64(bufaddr(v2wd_ts), 0);
+    store64(bufaddr(v2wd_ts) + 8, (us % 1000000) * 1000);
+    syscall6(35, bufaddr(v2wd_ts), 0, 0, 0, 0, 0);
+    return 0;
+}

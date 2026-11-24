@@ -68,3 +68,46 @@ var v2wd_ctr: u64;
     v2d_resv = n / 512 * 512;
     return 0;
 }
+
+// --- processes: the simulated device is this process's memory, so merges
+// run in-line (store/v2_merge.tl) and nothing forks ---
+
+const V2WD_RUN = 18446744073709551615;
+
+@total fn v2wd_can_fork() -> u64 {
+    return 0;
+}
+
+@total fn v2wd_fork() -> u64 {
+    exit(78);
+    return 0;
+}
+
+@total fn v2wd_wait(pid: u64, nohang: u64) -> u64 {
+    return 255;
+}
+
+@total fn v2wd_kill(pid: u64) -> u64 {
+    return 0;
+}
+
+@total fn v2wd_getpid() -> u64 {
+    return 1;
+}
+
+@total fn v2wd_pdeath(ppid: u64) -> u64 {
+    return 0;
+}
+
+@total fn v2wd_exit(code: u64) -> u64 {
+    exit(code & 255);
+    return 0;
+}
+
+@span(return, n) fn v2wd_shm(n: u64) -> u64 {
+    return mpt_block(n, 1);
+}
+
+@total fn v2wd_nap(us: u64) -> u64 {
+    return 0;
+}

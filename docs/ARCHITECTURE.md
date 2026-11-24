@@ -2943,6 +2943,14 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_wal_file.tl` | `v2wd_sync` | raw syscall: fdatasync of the open WAL file |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_close` | raw syscall: close of the open WAL file |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_nonce` | raw syscalls: clock_gettime(CLOCK_REALTIME) into its own 16-byte v2wd_ts and getpid, mixed into a WAL id |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, halts (78) when it fails |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_wait` | raw syscall: wait4(pid, &status, WNOHANG when nohang is 1, NULL) into its own 16-byte v2wd_st4, retried on EINTR |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_kill` | raw syscall: kill(pid, SIGKILL) |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_getpid` | raw syscall: getpid |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a forked merger or reader dies with the process that forked it, and exits at once (exit_group 79) if that one is already gone |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_exit` | raw syscall: exit_group(code), without flushing the output buffer the forking process still owns |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts (78) when it fails, so the result maps n bytes shared with the processes forked after it |
+| `src-tl/store/v2_wal_file.tl` | `v2wd_nap` | raw syscall: nanosleep of us microseconds (below 1 s) on its own 16-byte v2wd_ts |
 | `src-tl/store/v2_wal_sim.tl` | `v2wd_dev` | simdisk.tl's sd_size (@legacy): the simulated device's bytes |
 | `src-tl/store/v2_wal_sim.tl` | `v2wd_read` | simdisk.tl's sd_read (@legacy) of n bytes at the region's offset off into dst; off and n are 512-byte aligned (v2_wal.tl reads whole sectors) and within the region |
 | `src-tl/store/v2_wal_sim.tl` | `v2wd_write` | simdisk.tl's sd_write (@legacy) buffers src's n bytes at the region's offset off (512-byte aligned; a crash may drop, tear or reorder it) |

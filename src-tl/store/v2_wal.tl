@@ -424,10 +424,7 @@ fn v2_finalize(block: u64) -> u64 {
     if ap == 0 {
         return 2;
     }
-    if v2l_count() >= v2w_kk() || v2l_bytes() > v2w_bud() || v2w_live() > v2w_size / 2 {
-        return v2m_merge();
-    }
-    return 0;
+    return v2m_after();
 }
 
 // --- open, recovery, close ------------------------------------------------------
@@ -611,6 +608,7 @@ fn v2w_recover() -> u64 {
         return 7;
     }
     v2w_on = 1;
+    v2e_init();
     if v2_wal_id == 0 {
         // a datadir without a WAL yet: its id durable before any record
         v2_wal_id = v2wd_nonce();
@@ -645,6 +643,7 @@ fn v2w_recover() -> u64 {
 
 // Closed without writing (after a crash, or to reopen from the WAL).
 fn v2w_drop() -> u64 {
+    v2m_stop();
     v2l_reset();
     v2wd_close();
     v2w_on = 0;
@@ -656,9 +655,15 @@ fn v2w_drop() -> u64 {
 // nothing the superblock does not cover).
 fn v2w_close() -> u64 {
     let rc = 0;
-    if v2w_on == 1 && v2_isopen == 1 && v2l_count() > 0 {
+    if v2w_on == 1 && v2_isopen == 1 {
         v2_abort();
-        rc = v2m_merge();
+        rc = v2m_poll(1);
+        if rc == 0 && v2l_count() > 0 {
+            rc = v2m_start();
+            if rc == 0 {
+                rc = v2m_poll(1);
+            }
+        }
     }
     v2w_drop();
     return rc;

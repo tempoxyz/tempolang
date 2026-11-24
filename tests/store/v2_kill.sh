@@ -1,19 +1,32 @@
 #!/bin/sh
-# Datadir v2's M2 path on a real file under SIGKILL (docs/DISK_NODE.md 5):
-# store/drivers/v2_dst.tl's mode K built over store/v2_file.tl and
-# v2_wal_file.tl finalizes blocks into state.v2 and wal.v2, printing
-# "ack b" once each is acknowledged; it is killed at random times and
-# restarted KILLS times. Each restart replays the WAL and must open at the
-# last acknowledged block or the one after it, with every root, account,
-# slot and code equal to the model rebuilt from blocks 1..B; then a last run
-# finishes all BLOCKS and closes clean.
-# Usage: sh tests/store/v2_kill.sh [KILLS] [BLOCKS] [SEED]
+# Datadir v2's M2 path on a real file (docs/DISK_NODE.md 5, 7): merges in a
+# forked process, adopted at later blocks, and forked readers on epochs.
+#  1. store/drivers/v2_dst.tl's mode K (built over store/v2_file.tl and
+#     v2_wal_file.tl) finalizes blocks into state.v2 and wal.v2, printing
+#     "ack b" once each is acknowledged; it is killed (SIGKILL) at random
+#     times and restarted KILLS times. Each restart replays the WAL and must
+#     open at the last acknowledged block or the one after it, with every
+#     root, account, slot and code equal to the model rebuilt from blocks
+#     1..B; then a last run finishes all BLOCKS and closes clean. The
+#     datadir starts without a WAL (as an import leaves it), so the first
+#     open writes its WAL id from a fresh process; it is opened twice with
+#     no blocks before the kills (the superblock that names the WAL must
+#     name the meta chain too).
+#  2. Mode D on a file: every root against mpt_mem, reads against the
+#     model, reopens that kill a merge in flight, and forked readers that
+#     check their stale view after two adoptions; SEEDS seeds at buckets 2
+#     and 4, with and without preimages.
+#  3. The adoption canaries (v2w_canary 5, 6 as 15, 16: reader epochs
+#     ignored; TT page ids kept from the fork): each must fail at some seed
+#     of up to 12.
+# Usage: sh tests/store/v2_kill.sh [KILLS] [BLOCKS] [SEED] [SEEDS]
 set -u
 cd "$(dirname "$0")/../.."
 TLC=${TLC:-tests/store/tlc}
 KILLS=${1:-20}
 BLOCKS=${2:-3000}
 SEED=${3:-5}
+SEEDS=${4:-3}
 T=${TMPDIR:-/tmp}/tl-store-v2k.$$
 mkdir -p "$T/d"
 trap 'rm -rf "$T"' EXIT
@@ -21,6 +34,14 @@ S=src-tl/store
 "$TLC" build0 src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_file.tl $S/v2_wal_file.tl $S/drivers/v2_dst.tl -o "$T/v2k" >/dev/null || { echo "v2_kill build FAILED"; exit 1; }
 fail=0
 acked=0
+made=$("$T/v2k" K $SEED $BLOCKS 2 1 "$T/d/state.v2" 1 1 2>&1)
+[ "$made" = "made 0" ] || { echo "v2_kill FAIL making the datadir: $made"; fail=1; }
+# an open that adds the WAL and finalizes nothing, then another open: the
+# superblock that names the WAL must name the meta chain too
+for i in 1 2; do
+    o=$("$T/v2k" K $SEED 0 2 1 "$T/d/state.v2" 2>&1 | head -n 1)
+    [ "$o" = "open 0 ok" ] || { echo "v2_kill FAIL open $i without blocks: $o"; fail=1; }
+done
 k=1
 while [ $k -le $KILLS ]; do
     "$T/v2k" K $SEED $BLOCKS 2 1 "$T/d/state.v2" > "$T/out.$k" 2>&1 &
@@ -51,6 +72,36 @@ got=$(echo "$first" | cut -d' ' -f2)
 case "$first" in "open "*" ok") ;; *) echo "v2_kill FAIL last open: $first"; fail=1 ;; esac
 if [ "$rc" -ne 0 ] || [ "$(tail -n 1 "$T/out.end")" != done ]; then echo "v2_kill FAIL last run rc=$rc: $(tail -n 1 "$T/out.end")"; fail=1; fi
 if [ "$got" -lt "$acked" ] 2>/dev/null || [ "$got" -gt $((acked + 1)) ] 2>/dev/null; then echo "v2_kill FAIL last open at $got, last ack $acked"; fail=1; fi
-echo "v2_kill kills=$KILLS last_ack=$acked reopened=$got blocks=$BLOCKS"
+echo "v2_kill kills=$KILLS last_ack=$acked reopened=$got blocks=$BLOCKS $(grep '^v2_dst merges' "$T/out.end" | cut -d' ' -f3-)"
+# mode D on a file: forked merges and readers
+runs=0
+s=1
+while [ $s -le $SEEDS ]; do
+    for b in 2 4; do
+        for p in 0 1; do
+            rm -f "$T/f.v2" "$T/wal.v2"
+            out=$("$T/v2k" D $s 150 $b $p 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            runs=$((runs + 1))
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL D seed $s bucket $b pre $p rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_kill FAIL D seed $s bucket $b pre $p rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+            esac
+        done
+    done
+    echo "$out" | grep '^v2_dst merges'
+    s=$((s + 1))
+done
+echo "v2_kill file D runs=$runs"
+for c in 15 16; do
+    s=1; caught=0
+    while [ $s -le 12 ] && [ $caught = 0 ]; do
+        rm -f "$T/f.v2" "$T/wal.v2"
+        last=$("$T/v2k" D $s 150 2 1 $c 1 0 0 "$T/f.v2" 2>&1 | tail -n 1)
+        case "$last" in *" fail=0") ;; *) caught=$s ;; esac
+        s=$((s + 1))
+    done
+    if [ $caught = 0 ]; then echo "v2_kill canary $c NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary $c caught (seed $caught)"; fi
+done
 [ $fail -eq 0 ] && echo "v2_kill PASS"
 exit $fail

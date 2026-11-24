@@ -3662,11 +3662,25 @@ fn v2_reset() -> u64 {
 
 // The meta chain of superblock sb into v2_mb and parsed: 0, or 2 corrupt.
 @span(sb, 4096) fn v2_load(sb: u64) -> u64 {
+    let rc = v2_load_chain(sb);
+    if rc != 0 {
+        return rc;
+    }
+    return v2_parse();
+}
+
+// The meta chain of superblock sb into v2_mb (its pages in v2_mpl, its
+// first page in v2_meta_pid/np/cs, as the next superblock written names
+// it), and the file's pages from it: 0, or 2 corrupt.
+@span(sb, 4096) fn v2_load_chain(sb: u64) -> u64 {
     let pid = pf_r64(sb, 4096, 64);
     let np = pf_r64(sb, 4096, 72);
     let cs = pf_r64(sb, 4096, 80);
     let bytes = pf_r64(sb, 4096, 88);
     v2_np = pf_r64(sb, 4096, 96);
+    v2_meta_pid = pid;
+    v2_meta_np = np;
+    v2_meta_cs = cs;
     if np == 0 || np > 1048576 || bytes > V2_MBB || v2_mb == 0 || v2_mpl == 0 {
         return 2;
     }
@@ -3697,7 +3711,7 @@ fn v2_reset() -> u64 {
         return 2;
     }
     v2_mbn = bytes;
-    return v2_parse();
+    return 0;
 }
 
 var v2_mrp: u64;                  // the meta stream's read position

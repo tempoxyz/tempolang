@@ -739,10 +739,9 @@ v2_wal_file.tl and v2_wal_sim.tl), for the M3-M6 builders:
   superblock. Its root over the pages and the collapsed layers must be the
   committed one, else it halts (exit 116) rather than write another state.
 - **Sessions**: `Blk { -> Built; Built -> Rooted; Rooted -> Logged; Rooted -> Durable (replayed); Rooted -> (dropped); Logged -> Durable; Durable -> Applied }` and `Merge { -> Planned; Planned -> Written; Planned -> (cancelled); Written -> Synced; Synced -> Flipped; Flipped -> (done) }`.
-- **Not yet** (stage 2): the merger is in process (a merge of 32 blocks runs
-  on the block path), the fdatasync is inline (not on the syncer), reader
-  epochs and shared-memory layers wait for forked readers, and a block built
-  before its parent finalized still roots twice (§4.1). The root workers
+- **Not yet:** the fdatasync is inline (not on the syncer), shared-memory
+  layers, and a block built before its parent finalized still roots twice
+  (§4.1). The forked merger and reader epochs are §9.3. The root workers
   (store/v2_root.tl, M3) read pages, and each job carries the layers'
   leaves for its key range (§4.2), so v2_root_pending uses them with or
   without layers.
@@ -756,6 +755,62 @@ leaves the low water behind, a merge without the pages' fsync), each
 caught. tests/store/v2_kill.sh: SIGKILL at random times on a real file, every
 reopen at the last acknowledged block or the one after, with every read equal
 to the model. tests/node/state_disk2/run.sh runs the node over it.
+
+### 9.3 M2 as built, stage 2: the forked merger and reader epochs
+
+- **The merge is off the block path** on a real file (store/v2_merge.tl).
+  A finalize starts a merge at `v2w_k` layers (32), half the layer budget
+  or a quarter of the ring by forking: the child holds the node's state as
+  of the fork, merges every layer it has into pages taken only from the
+  free list (the block path writes no pages, so nothing else allocates),
+  fsyncs, flips the superblock and exits. The node keeps finalizing into
+  newer layers and reading through its old index, whose pages the child
+  never writes. At a later block boundary, once the child has exited with
+  status 0, the node adopts the new superblock (`v2m_adopt`): it reloads
+  the index, the codes and the meta chain, takes the TT page ids of every
+  trie it still has as of the fork (TT dirty flags are cleared at the fork,
+  so a page changed since is rewritten by the next merge; tries made,
+  rebuilt or deepened since get every TT page rewritten), drops the merged
+  layers and recomputes the free list. A finalize waits for a running merge
+  only past 4 `v2w_k` layers, the whole budget or half the ring
+  (`v2m_stat(2)` counts those stalls). Before it forks, every root-ahead
+  round (§4.3) is answered (`v2r_ah_wait`): a round planned over an index
+  an adoption replaced may read pages the free list now holds. A close
+  waits and merges the rest;
+  a close that writes nothing (`v2w_drop`) kills the child, and recovery
+  finds whichever superblock it made durable. The job is typed: `V2MJob {
+  -> MjLive by v2m_fork; MjLive -> park / unpark; MjLive: v2m_exited; MjLive
+  -> by v2m_reap; MjLive -> by v2m_kill; parks v2m_job; drain v2m_abort;
+  outlives; }`. On simdisk (one process's memory) merges stay in-line.
+- **Reader epochs** (§6.1). A process forked from the node keeps the index
+  of the superblock generation the node had adopted and reads its pages.
+  Before forking one, the node reserves it a slot in a shared table
+  (`v2e_reserve`, already pinned at that generation, so no adoption can
+  race the reader's start); the reader takes it (`v2e_take`) and gives it
+  back (`v2e_unpin`), typed `V2Pin { -> Pinned by v2e_take; Pinned -> by
+  v2e_unpin; }`; the node releases the slot after reaping the reader
+  (`v2e_release`). At each adoption a page the new superblock stops
+  naming is retired with the generation that last named it, and joins the
+  free list only once every pinned reader holds a later generation. Each
+  slot word has one writer at a time (x86 TSO, no atomics). A reader's
+  view is the node's state at its fork (index and layers, copy-on-write);
+  a reader that must follow new blocks forks again, until layers live in
+  shared memory.
+- **Fixed with it:** a superblock written by `v2w_open` for a datadir
+  without a WAL (an import's) named meta page 0 when the process had not
+  written the meta chain itself, so a node stopped before its first merge
+  left a datadir that did not open (rc 4). `v2_load_chain` now sets the
+  meta pointers from the superblock it opens.
+
+Tests: tests/store/v2_kill.sh: the datadir is made without a WAL and opened
+twice with no blocks, then SIGKILL at random times (merges in flight, with
+4 root workers), every reopen at the last acknowledged block or the one
+after; mode D on a file (every root against mpt_mem, reads against the
+model, reopens that kill a merge in flight, forked readers that check
+their stale view after two adoptions) at buckets 2 and 4, with and without
+preimages; canaries 15 (adoption ignores reader epochs) and 16 (adoption
+keeps the TT page ids of the fork), each caught. tests/store/v2_dst.sh
+keeps the in-line merge under every crash class.
 
 ## 10. Sources
 

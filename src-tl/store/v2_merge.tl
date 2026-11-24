@@ -10,6 +10,7 @@
 // (v2_wal.tl v2b_apply), so the merge writes pages, TT pages, index chunks
 // and the meta chain only. Its root over the pages and the collapsed batch
 // must be the newest layer's: a merge that would make another state halts.
+// On a real file it runs in a forked process (the section below).
 
 session Merge {
     -> Planned by v2m_plan;
@@ -187,4 +188,711 @@ fn v2m_merge() -> u64 {
         return 2;
     }
     return v2m_done(f);
+}
+
+
+// --- the forked merger (docs/DISK_NODE.md 7) ------------------------------------
+// On a real file (v2wd_can_fork 1) a merge runs in a forked process while
+// the node goes on finalizing blocks into newer layers: the child has the
+// parent's state at the fork (a copy-on-write image), merges every layer it
+// has into pages written only at pages the durable superblock does not
+// name (the free list at the fork: nothing else allocates pages, since the
+// block path no longer writes any), fsyncs, flips the superblock and exits.
+// The parent's reads keep the old index meanwhile, whose pages the child
+// never writes. Once the child is gone with status 0 the parent adopts the
+// new superblock at a block boundary (v2m_adopt): it reloads the index, the
+// codes and the meta chain from it, takes each TT page id of a trie it still
+// has unchanged since the fork (TT dirty flags are cleared at the fork, so a
+// page dirtied since is rewritten by the next merge), drops the merged
+// layers and recomputes the free list. On the simulated device (one
+// process's memory) merges run in-line, as before.
+//
+// The child's pid is parked in v2m_job between blocks (session V2MJob: a
+// job is reaped, adopted or killed exactly once). A finalize starts a merge
+// at v2w_k layers, half the layer budget or a quarter of the ring; while one
+// runs, a finalize waits for it only past 4 v2w_k layers, the whole budget
+// or half the ring (v2m_stalls counts those waits).
+//
+// Page reuse and reader epochs (docs/DISK_NODE.md 6.1). A process forked
+// from the node keeps the index of the superblock generation the node had
+// adopted then, and reads its pages. Before forking a reader the node
+// reserves it a slot in a shared epoch table (v2e_reserve: the slot holds
+// that generation); the reader takes it (v2e_take, session V2Pin) and gives
+// it back when it reads no more (v2e_unpin); the node releases the slot once
+// the reader is reaped (v2e_release). A page the new superblock no longer
+// names is retired, tagged with the generation that last named it, and
+// joins the free list only once every pinned reader holds a later one. Each
+// slot word has one writer at a time (the node before the fork, the reader
+// after; x86 TSO), so no atomics are needed.
+
+session V2MJob {
+    -> MjLive by v2m_fork;
+    MjLive -> by v2m_park;
+    -> MjLive by v2m_unpark;
+    MjLive: v2m_exited;
+    MjLive -> by v2m_reap;
+    MjLive -> by v2m_kill;
+    parks v2m_job;
+    drain v2m_abort;
+    outlives;
+}
+
+session V2Pin {
+    -> Pinned by v2e_take;
+    Pinned -> by v2e_unpin;
+}
+
+const V2E_SLOTS = 64;
+const V2E_TB = 4096;              // 0 adoptions | 64 + 16 i: epoch (gen + 1) | state
+const V2M_RTCAP = 67108864;       // retired pages: pid | tag << 32
+const V2M_RTB = 536870912;
+const V2M_BMB = 67108864;         // a byte per page (8 * V2_PSET pages)
+
+var v2m_job: [u64; 1];
+var v2m_busy: u64;                // 1: a job is parked
+var v2m_pid: u64;                 // its process
+var v2m_kfork: u64;               // the layers it merges
+var v2m_gfork: u64;               // v2_gen at its fork
+var v2m_rst: u64;                 // its status once v2m_exited saw it end
+var v2m_rt: u64;                  // V2M_RTB
+@range(67108865) var v2m_nrt: u64;
+var v2m_b: u64;                   // V2M_BMB
+var v2m_tm: u64;                  // V2_TCAP bytes: tries matched by the adoption
+var v2m_own: [u8; 32];
+var v2m_sb: [u8; 4096];
+var v2e_tab: u64;                 // V2E_TB, shared with forked readers
+// counters
+var v2m_forks: u64;
+var v2m_adopts: u64;
+var v2m_stalls: u64;
+var v2m_retired: u64;
+
+var v2m_ready: u64;
+
+@once fn v2m_init() -> u64 {
+    if v2m_ready == 1 {
+        return 0;
+    }
+    v2m_rt = mpt_block(V2M_RTB, 1);
+    v2m_b = mpt_block(V2M_BMB, 1);
+    v2m_tm = mpt_block(V2_TCAP, 1);
+    v2m_rst = V2WD_RUN;
+    v2m_ready = 1;
+    return 0;
+}
+
+// --- reader epochs ---------------------------------------------------------------
+
+// The shared epoch table (v2w_open, before anything forks).
+fn v2e_init() -> u64 {
+    if v2e_tab == 0 {
+        v2e_tab = v2wd_shm(V2E_TB);
+    }
+    return 0;
+}
+
+@span(return, 16) fn v2e_sp(i: u64) -> u64 {
+    if v2e_tab == 0 || i >= V2E_SLOTS {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2e_tab, V2E_TB, 64 + i * 16, 16);
+}
+
+// A slot for a reader about to be forked, pinned at the node's generation
+// (the index the reader will inherit): its id + 1, or 0 when all are taken.
+fn v2e_reserve() -> u64 {
+    v2e_init();
+    let i = 0;
+    while i < V2E_SLOTS fuel V2E_SLOTS {
+        let s = v2e_sp(i);
+        if pf_r64(s, 16, 8) == 0 {
+            pf_w64(s, 16, 0, wadd(v2_gen, 1));
+            pf_w64(s, 16, 8, 1);
+            return i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// In the reader: its reserved slot (id + 1 from v2e_reserve), pinned.
+fn v2e_take(slot: u64) -> Pinned {
+    if slot == 0 || slot > V2E_SLOTS {
+        return 0;
+    }
+    if pf_r64(v2e_sp(slot - 1), 16, 0) == 0 {
+        return 0;
+    }
+    return slot;
+}
+
+// In the reader: it reads no more pages.
+fn v2e_unpin(p: Pinned) -> u64 {
+    if p >= 1 && p <= V2E_SLOTS {
+        pf_w64(v2e_sp(p - 1), 16, 0, 0);
+    }
+    return 0;
+}
+
+// In the node, once the reader is reaped.
+fn v2e_release(slot: u64) -> u64 {
+    if slot >= 1 && slot <= V2E_SLOTS && v2e_tab != 0 {
+        let s = v2e_sp(slot - 1);
+        pf_w64(s, 16, 0, 0);
+        pf_w64(s, 16, 8, 0);
+    }
+    return 0;
+}
+
+// The oldest generation a pinned reader holds, or g when none is older.
+fn v2e_min(g: u64) -> u64 {
+    if v2e_tab == 0 {
+        return g;
+    }
+    let m = g;
+    let i = 0;
+    while i < V2E_SLOTS fuel V2E_SLOTS {
+        let s = v2e_sp(i);
+        let e = pf_r64(s, 16, 0);
+        if pf_r64(s, 16, 8) == 1 && e != 0 && e - 1 < m {
+            m = e - 1;
+        }
+        i = i + 1;
+    }
+    return m;
+}
+
+// Adoptions so far (readers in tests wait on it).
+fn v2e_adoptions() -> u64 {
+    if v2e_tab == 0 {
+        return 0;
+    }
+    return pf_r64(v2e_tab, V2E_TB, 0);
+}
+
+// --- the job ---------------------------------------------------------------------
+
+// In the child: the merge, then exit with its code (never returns).
+fn v2m_child(ppid: u64) -> u64 {
+    v2wd_pdeath(ppid);
+    let rc = v2m_merge();
+    return v2wd_exit(rc);
+}
+
+fn v2m_fork() -> MjLive {
+    flush();
+    let ppid = v2wd_getpid();
+    let pid = v2wd_fork();
+    if pid == 0 {
+        v2m_child(ppid);
+        return 0;
+    }
+    v2m_pid = pid;
+    return pid;
+}
+
+fn v2m_park(c: MjLive) -> u64 {
+    v2m_job[0] = c;
+    return 0;
+}
+
+fn v2m_unpark(i: u64) -> MjLive {
+    if i >= 1 {
+        return 0;
+    }
+    let c = v2m_job[i];
+    v2m_job[i] = 0;
+    return c;
+}
+
+// 1 once the child has ended (its status kept for v2m_reap).
+fn v2m_exited(c: MjLive) -> u64 {
+    if v2m_rst != V2WD_RUN {
+        return 1;
+    }
+    let st = v2wd_wait(v2m_pid, 1);
+    if st == V2WD_RUN {
+        return 0;
+    }
+    v2m_rst = st;
+    return 1;
+}
+
+// The child's exit status, waiting for it.
+fn v2m_reap(c: MjLive) -> u64 {
+    if v2m_rst == V2WD_RUN {
+        v2m_rst = v2wd_wait(v2m_pid, 0);
+    }
+    let st = v2m_rst;
+    v2m_rst = V2WD_RUN;
+    return st;
+}
+
+fn v2m_kill(c: MjLive) -> u64 {
+    if v2m_rst == V2WD_RUN {
+        v2wd_kill(v2m_pid);
+        v2wd_wait(v2m_pid, 0);
+    }
+    v2m_rst = V2WD_RUN;
+    return 0;
+}
+
+fn v2m_abort(code: u64) -> u64 {
+    let i = 0;
+    while i < 1 fuel 1 {
+        let c = v2m_unpark(i);
+        if c != 0 {
+            v2m_kill(c);
+        }
+        i = i + 1;
+    }
+    v2m_busy = 0;
+    return v2_halt(code);
+}
+
+// Every live trie's TT pages clean: the child writes the dirty ones.
+fn v2m_tt_clean() -> u64 {
+    let t = 0;
+    while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
+        let r = v2_trp(t);
+        if pf_r64(r, V2_TRE, 80) == 1 {
+            let ttn = pf_r64(r, V2_TRE, 64);
+            let j = 0;
+            while j < ttn && j < V2_TTCAP fuel V2_TTCAP {
+                pf_w64(v2_ttp(t, j), 16, 8, 0);
+                j = j + 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// A merge of every layer, forked when the device allows: 0, or a code.
+fn v2m_start() -> u64 {
+    if v2l_count() == 0 || v2m_busy == 1 {
+        return 0;
+    }
+    if v2wd_can_fork() == 0 {
+        return v2m_merge();
+    }
+    v2m_init();
+    // root-ahead rounds (store/v2_root.tl) read pages the free list may now
+    // hold, planned over an index an adoption replaced: all answered first
+    v2r_ah_wait();
+    v2m_kfork = v2l_count();
+    v2m_gfork = v2_gen;
+    v2m_rst = V2WD_RUN;
+    let c = v2m_fork();
+    if c == 0 {
+        return 0;
+    }
+    v2m_tt_clean();
+    v2_npf = 0;
+    v2m_park(c);
+    v2m_busy = 1;
+    v2m_forks = wadd(v2m_forks, 1);
+    return 0;
+}
+
+// The parked job, if it has ended (block 1: waiting for it), reaped and
+// adopted: 0, or adoption's code. A job that failed stops the node with
+// its status (its merge could not be made durable).
+fn v2m_poll(block: u64) -> u64 {
+    if v2m_busy == 0 {
+        return 0;
+    }
+    let c = v2m_unpark(0);
+    if c == 0 {
+        v2m_busy = 0;
+        return 0;
+    }
+    if block == 0 && v2m_exited(c) == 0 {
+        v2m_park(c);
+        return 0;
+    }
+    let st = v2m_reap(c);
+    v2m_busy = 0;
+    if st != 0 {
+        flush();
+        return v2_halt(st);
+    }
+    return v2m_adopt();
+}
+
+// The parked job killed (a close that writes nothing): what it made
+// durable, if anything, recovery finds.
+fn v2m_stop() -> u64 {
+    if v2m_busy == 0 {
+        return 0;
+    }
+    let c = v2m_unpark(0);
+    v2m_busy = 0;
+    if c != 0 {
+        v2m_kill(c);
+    }
+    return 0;
+}
+
+// After each finalize: start, wait for or adopt merges (see above).
+fn v2m_after() -> u64 {
+    if v2wd_can_fork() == 0 {
+        if v2l_count() >= v2w_kk() || v2l_bytes() > v2w_bud() || v2w_live() > v2w_size / 2 {
+            return v2m_merge();
+        }
+        return 0;
+    }
+    let rc = v2m_poll(0);
+    if rc != 0 {
+        return rc;
+    }
+    if v2m_busy == 1 {
+        let k4 = wmul(v2w_kk(), 4);
+        if k4 > V2L_LCAP - 8 {
+            k4 = V2L_LCAP - 8;
+        }
+        if v2l_count() >= k4 || v2l_bytes() > v2w_bud() || v2w_live() > v2w_size / 2 {
+            v2m_stalls = wadd(v2m_stalls, 1);
+            let rc2 = v2m_poll(1);
+            if rc2 != 0 {
+                return rc2;
+            }
+        }
+    }
+    if v2m_busy == 0 && (v2l_count() >= v2w_kk() || v2l_bytes() > v2w_bud() / 2 || v2w_live() > v2w_size / 4) {
+        return v2m_start();
+    }
+    return 0;
+}
+
+// --- adoption ----------------------------------------------------------------------
+
+fn v2m_bget(p: u64) -> u64 {
+    if v2m_b == 0 || p >= V2M_BMB {
+        exit(V2_HALT);
+    }
+    return load8(v2m_b + p);
+}
+
+fn v2m_bset(p: u64, v: u64) -> u64 {
+    if v2m_b == 0 || p >= V2M_BMB {
+        exit(V2_HALT);
+    }
+    store8(v2m_b + p, v & 255);
+    return 0;
+}
+
+// 1 when page p is marked in v2_pset (named by the adopted superblock).
+fn v2m_named(p: u64) -> u64 {
+    if v2_pset == 0 || p >= 8 * V2_PSET {
+        exit(V2_HALT);
+    }
+    return (load8(v2_pset + p / 8) >> (p % 8)) & 1;
+}
+
+fn v2m_rt_get(i: u64) -> u64 {
+    if v2m_rt == 0 || i >= V2M_RTCAP {
+        exit(V2_HALT);
+    }
+    return pf_r64(v2m_rt, V2M_RTB, i * 8);
+}
+
+fn v2m_rt_put(i: u64, w: u64) -> u64 {
+    if v2m_rt == 0 || i >= V2M_RTCAP {
+        exit(V2_HALT);
+    }
+    return pf_w64(v2m_rt, V2M_RTB, i * 8, w);
+}
+
+fn v2m_fl_push(p: u64) -> u64 {
+    if v2_nfl >= V2_FLCAP {
+        return v2_halt(V2_HALT + 2);
+    }
+    v2_plw(0, v2_nfl, p);
+    v2_nfl = v2_nfl + 1;
+    return 0;
+}
+
+// The free list from the adopted superblock's page set (v2_pset), the free
+// list at the fork and the retired pages: gold is the generation the fork
+// had, emin the oldest one a pinned reader holds.
+fn v2m_free(gold: u64, emin: u64) -> u64 {
+    let np = v2_np;
+    if np > V2M_BMB || np > 8 * V2_PSET {
+        return 2;
+    }
+    let i = 0;
+    while i < v2_nfl && i < V2_FLCAP fuel V2_FLCAP {
+        v2m_bset(v2_pl(0, i), 1);
+        i = i + 1;
+    }
+    // retired pages: 2 kept, 3 released
+    let nr = 0;
+    let j = 0;
+    while j < v2m_nrt && j < V2M_RTCAP fuel V2M_RTCAP {
+        let w = v2m_rt_get(j);
+        let p = w & 0xFFFFFFFF;
+        let tag = w >> 32;
+        if p < np && v2m_named(p) == 0 {
+            if tag < emin || v2w_canary == 5 {
+                v2m_bset(p, 3);
+            } else {
+                v2m_bset(p, 2);
+                v2m_rt_put(nr, w);
+                nr = wadd(nr, 1);
+            }
+        }
+        j = j + 1;
+    }
+    v2_nfl = 0;
+    let k = np;
+    let it = 0;
+    while k > 2 && it < V2M_BMB fuel V2M_BMB {
+        it = it + 1;
+        k = k - 1;
+        let b = v2m_bget(k);
+        if v2m_named(k) == 0 {
+            if b == 1 || b == 3 {
+                v2m_fl_push(k);
+            } else if b == 0 {
+                // named by the superblock the fork had
+                if gold < emin || v2w_canary == 5 {
+                    v2m_fl_push(k);
+                } else {
+                    if nr >= V2M_RTCAP {
+                        return v2_halt(V2_HALT + 2);
+                    }
+                    v2m_rt_put(nr, k | (gold << 32));
+                    nr = wadd(nr, 1);
+                    v2m_retired = wadd(v2m_retired, 1);
+                }
+            }
+        }
+        v2m_bset(k, 0);
+    }
+    v2m_bset(0, 0);
+    v2m_bset(1, 0);
+    if nr > V2M_RTCAP {
+        return v2_halt(V2_HALT + 2);
+    }
+    v2m_nrt = nr;
+    return 0;
+}
+
+// The meta stream of the adopted superblock (v2_mb) taken in: the index,
+// the codes, the TT page ids of the tries kept since the fork; every page
+// it names marked in v2_pset. 0, or 2 corrupt.
+fn v2m_parse() -> u64 {
+    v2_mrp = 0;
+    if v2_mr8() != 0x324154454D3256 || v2_mr8() != V2_FMT {
+        return 2;
+    }
+    v2_mr8();
+    let nfa = v2_mr8();
+    let nfs = v2_mr8();
+    let ntr = v2_mr8();
+    let ncd = v2_mr8();
+    let ncp = v2_mr8();
+    let metan = v2_mr8();
+    if nfa > V2X_DCAP || nfs > V2X_DCAP || ntr > V2_TCAP || ntr == 0 || ncd > V2_CCAP || ncp > V2_CPCAP || metan > 256 {
+        return 2;
+    }
+    if v2_np > 8 * V2_PSET || v2_pset == 0 || v2m_tm == 0 {
+        return 2;
+    }
+    pf_zero(v2_pset, V2_PSET);
+    pf_zero(v2m_tm, V2_TCAP);
+    let bad = v2_mark(0) | v2_mark(1);
+    v2x_reset();
+    let x = 0;
+    while x < 2 fuel 2 {
+        let nc = nfa;
+        if x == 1 {
+            nc = nfs;
+        }
+        let ci = 0;
+        while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
+            let k1 = v2_mr8();
+            let k2 = v2_mr8();
+            let w = v2_mr8();
+            v2x_load_dir(x, ci, k1, k2, w & 0xFFFFFFFF, w >> 32);
+            ci = ci + 1;
+        }
+        x = x + 1;
+    }
+    let own = bufaddr(v2m_own);
+    let t = 0;
+    while t < ntr && t < V2_TCAP fuel V2_TCAP {
+        v2_mr32(own);
+        let d = v2_mr8();
+        let kind = v2_mr8();
+        let ttn = v2_mr8();
+        if d > V2_DMAX || kind > 1 || ttn > V2_TTCAP {
+            return 2;
+        }
+        let tp = V2_NONE;
+        if kind == 1 {
+            tp = 0;
+        } else {
+            tp = v2_trie_find(own);
+        }
+        if tp != V2_NONE {
+            let r = v2_trp(tp);
+            if pf_r64(r, V2_TRE, 80) != 1 || v2_tr_d(r) != d || pf_r64(r, V2_TRE, 64) != ttn || pf_r64(r, V2_TRE, 40) != kind {
+                tp = V2_NONE;
+            }
+        }
+        if tp != V2_NONE && tp < V2_TCAP {
+            store8(v2m_tm + tp, 1);
+        }
+        let j = 0;
+        while j < ttn && j < V2_TTCAP fuel V2_TTCAP {
+            let w2 = v2_mr8();
+            bad = bad | v2_mark(w2 & 0xFFFFFFFF);
+            if tp != V2_NONE && v2w_canary != 6 {
+                let e = v2_ttp(tp, j);
+                pf_w32(e, 16, 0, w2 & 0xFFFFFFFF);
+                pf_w32(e, 16, 4, w2 >> 32);
+            }
+            j = j + 1;
+        }
+        t = t + 1;
+    }
+    let c = 0;
+    while c < ncd && c < V2_CCAP fuel V2_CCAP {
+        let ce = v2_cdp(c);
+        v2_mr32(ce);
+        pf_w64(ce, V2_CE, 32, v2_mr8());
+        pf_w64(ce, V2_CE, 40, v2_mr8());
+        c = c + 1;
+    }
+    v2_ncd = ncd;
+    if v2_cp == 0 || v2_mpl == 0 {
+        exit(V2_HALT);
+    }
+    let p = 0;
+    while p < ncp && p < V2_CPCAP fuel V2_CPCAP {
+        let w3 = v2_mr8();
+        pf_w64(v2_cp, V2_CPB, p * 8, w3);
+        bad = bad | v2_mark(w3 & 0xFFFFFFFF);
+        p = p + 1;
+    }
+    v2_cphw = ncp;
+    let m = 0;
+    while m < 32 fuel 32 {
+        v2_mr8();
+        m = m + 1;
+    }
+    if v2_bad != 0 || v2_mrp != v2_mbn {
+        return 2;
+    }
+    let q = 0;
+    while q < v2_nmpl && q < 1048576 fuel 1048576 {
+        bad = bad | v2_mark(pf_r32(v2_mpl, 4194304, 4 * q));
+        q = q + 1;
+    }
+    // the index chunks, read and checked, and the data pages they name
+    let x2 = 0;
+    while x2 < 2 fuel 2 {
+        let nc2 = v2x_nchunks(x2);
+        let ci2 = 0;
+        while ci2 < nc2 && ci2 < V2X_DCAP fuel V2X_DCAP {
+            let de = v2x_de(x2, ci2);
+            let pg = v2_pgb(4);
+            let cp = pf_r32(de, V2X_DE, 24);
+            if v2_pget(cp, pf_r32(de, V2X_DE, 28), PF_IX, pg) == 0 {
+                return 2;
+            }
+            if v2x_load_chunk(x2, ci2, pg) != 0 {
+                return 2;
+            }
+            bad = bad | v2_mark(cp);
+            let cpg = v2x_cpage(x2, ci2);
+            let n = v2x_dn(v2x_de(x2, ci2));
+            let i = 0;
+            while i < n && i < V2X_ICAP fuel V2X_ICAP {
+                bad = bad | v2_mark(v2x_pid(v2x_ent(cpg, i)));
+                i = i + 1;
+            }
+            ci2 = ci2 + 1;
+        }
+        x2 = x2 + 1;
+    }
+    if bad != 0 {
+        return 2;
+    }
+    // the tries made, rebuilt or deepened since the fork: every TT page
+    // rewritten by the next merge
+    let t2 = 0;
+    while t2 < v2_ntr && t2 < V2_TCAP fuel V2_TCAP {
+        let r2 = v2_trp(t2);
+        if pf_r64(r2, V2_TRE, 80) == 1 && load8(v2m_tm + t2) == 0 {
+            let ttn2 = pf_r64(r2, V2_TRE, 64);
+            let j2 = 0;
+            while j2 < ttn2 && j2 < V2_TTCAP fuel V2_TTCAP {
+                let e2 = v2_ttp(t2, j2);
+                pf_w32(e2, 16, 0, 0);
+                pf_w32(e2, 16, 4, 0);
+                pf_w64(e2, 16, 8, 1);
+                j2 = j2 + 1;
+            }
+        }
+        t2 = t2 + 1;
+    }
+    return 0;
+}
+
+// The superblock the reaped child flipped to, adopted (see the section's
+// header): 0, or 4 when it is not there or does not parse.
+fn v2m_adopt() -> u64 {
+    let g = wadd(v2m_gfork, 1);
+    let sb = bufaddr(v2m_sb);
+    if v2d_read((g % 2) * 4096, sb, 4096) != 0 || v2_sb_ok(sb) == 0 {
+        v2_corrupt(2);
+        return 4;
+    }
+    if pf_r64(sb, 4096, 16) != g || pf_r64(sb, 4096, 136) != v2_wal_id {
+        v2_corrupt(2);
+        return 4;
+    }
+    if v2_load_chain(sb) != 0 || v2m_parse() != 0 {
+        v2_corrupt(2);
+        return 4;
+    }
+    let emin = v2e_min(g);
+    if v2m_free(v2m_gfork, emin) != 0 {
+        v2_corrupt(2);
+        return 4;
+    }
+    v2_gen = g;
+    v2_wal_lw = pf_r64(sb, 4096, 120);
+    v2_wal_seq = pf_r64(sb, 4096, 128);
+    v2_npf = 0;
+    v2l_drop(v2m_kfork);
+    v2m_merges = wadd(v2m_merges, 1);
+    v2m_adopts = wadd(v2m_adopts, 1);
+    if v2e_tab != 0 {
+        pf_w64(v2e_tab, V2E_TB, 0, wadd(pf_r64(v2e_tab, V2E_TB, 0), 1));
+    }
+    if v2_bad != 0 {
+        return 2;
+    }
+    return 0;
+}
+
+// Counters: 0 forks, 1 adoptions, 2 stalls, 3 pages retired, 4 retired now.
+@total fn v2m_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2m_forks;
+    }
+    if i == 1 {
+        return v2m_adopts;
+    }
+    if i == 2 {
+        return v2m_stalls;
+    }
+    if i == 3 {
+        return v2m_retired;
+    }
+    return v2m_nrt;
 }
