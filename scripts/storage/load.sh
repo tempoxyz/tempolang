@@ -16,6 +16,8 @@
 # each phase its own 1,000, below):
 #   cold  right after the node answers (COLD=1: page cache dropped at start)
 #   warm  on the same running node, right after cold
+# (PHASES: the phases to run, default "cold warm"; PHASES=cold for a node
+# whose warm phase is not a number, docs/REAL_STATE.md "Ceiling")
 # Per phase, from the node's own blocks over RPC (load_sum.py; txgen's report
 # exists only when every transaction was included): tps, mgas_s, block time
 # p50/p99 over the blocks after the first 5, and read_b_per_tx: bytes the
@@ -104,7 +106,7 @@ done
 sb_emit load "$impl" "$ds" ok $ok bool
 dev=$(sb_dev "$dd")
 rsect() { awk -v d="$1" '$3 == d { print $6; exit }' /proc/diskstats; }
-for phase in cold warm; do
+for phase in ${PHASES:-cold warm}; do
   [ $ok = 1 ] && kill -0 "$SB_PID" 2> /dev/null || break
   r0=$(rsect "$dev"); h0=$(sb_head "$url")
   ( while :; do sb_sample > /dev/null 2>&1 || :; sleep 1; done ) & smp=$!

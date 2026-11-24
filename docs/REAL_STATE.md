@@ -1160,3 +1160,123 @@ Medians [min-max] of the three runs:
 - Ranges per run: R=4 cold p99 837-1,207 ms, warm read 400-3,451 B/tx;
   R=1 warm read 514-11,421 B/tx (one round's warm phase read far more).
 
+## Build path: the lane walk, idle forks and the cadence (2026-11-23)
+
+M6 (docs/DISK_NODE.md 6.3) on the in-memory node (STATE_FILES=full), the
+stand-in for the serial build path every tempolang node shares, on the
+"Ceiling" load: bloat1gf, txgen tip20 (every transfer an expiring nonce,
+the loose nonce lane in node/propose.tl). Thread:
+https://pyramid.tehq.net/threads/685a66a2-a167-4cfe-bedf-a2aec76f700b
+
+What capped it before (main b191980d, single runs s1-s3; P lines of the
+validator, means over blocks with transactions):
+
+- **Blocks were capped by classification, not execution.** Each selection
+  spent cls_us 44-50 ms, half of VG_SEL_MS, classifying arrivals, so a
+  block took ~4,000-4,700 transfers against a fitted cap of ~10,800, built
+  in ~170 ms, and the validator then waited 225 ms of each ~440 ms view for
+  the cadence (pace_ms). The classification was placing arrivals on the
+  loose lane: pr_link_to walked from the lane's end past every dead entry
+  a block left there, so each arrival walked the whole tail (docs/BUGS.md;
+  the offline builder met 544,719,998 entries placing 80,000 such
+  transfers, a third of its build: docs/PERF.md).
+- **With the walk fixed the node ran out of memory.** The fix alone (one
+  run, s1) and with the cadence change (one run, s2) both had their
+  mempool process OOM-killed at MEM_CAP=24G after ~85 s of the cold phase
+  while including ~24k tx/s (per-second sums of the P lines). Per-process
+  PSS (smaps_rollup every 5 s): the validator 1.3 -> 7.1 GB, its mempool
+  process (node/spv.tl) 1.3 -> 4.9 GB, seven idle children (two recovery
+  workers each for the validator and the mempool process, the mempool
+  process's two front workers, the metrics process) 1.4 GB each, all
+  holding the ~13 GB state (st_init's pool and tables, 8.4 + 4.6 GB RSS)
+  as it was at their fork. Every page the validator and the mempool
+  process wrote was copied while the idle children kept the original.
+  Fixed by forking them without the state (MADV_DONTFORK of state.tl's
+  fixed range, node/val_harness.tl vh_fork_idle).
+
+Measured (dev-georgios, bloat1gf, CPUS=0-7, MEM_CAP=24G, COLD=1, the cold
+phase only: `PHASES=cold`, as the in-memory node's warm phase is not a
+number, "Ceiling"; 1,000 senders, 50,000 tx/s offered for 90 s; sessions
+s5 and s6, arms rotated per round, every run under
+`flock ~/rsb/heavy.lock`; medians [min-max]). B is main b191980d
+(validator sha256 697ac102...), L the lane fix and the idle forks on it
+(b1d80611, validator 8e367d2c...; the landed commits moved vh_fork_idle
+from val_glue.tl into val_harness.tl, so their validator has the same
+functions of the same sizes in another order), Rust tempo as "Ceiling".
+Load averages at the start (1, 5, 15 min): L 1.94, 8.50, 12.07 / 11.77,
+15.47, 13.04 / 16.09, 17.10, 12.58; Rust 2.32, 5.87, 7.81 / 6.76, 6.42, 7.38 /
+9.66, 8.48, 9.24; B
+8.52, 10.44, 10.97 / 13.74, 16.18, 12.67 / 7.20, 7.23, 8.92.
+
+| Metric | Rust tempo | B: main | L: lane fix + idle forks |
+|---|---|---|---|
+| **Cold tx/s** | **34,751 [28,390-35,159]** | **12,042 [9,661-15,241]** | **22,422 [22,080-22,452]** |
+| Block p50 / p99 | 309 / 932 ms | 429 / 481 ms | 340 / 571 ms |
+| Transactions per block (mean) | 11,708 | 4,973 | 8,295 |
+| Node CPU, cold phase | 642 s [544-660] | 150 s [130-176] | 231 s [230-233] |
+| OOM | 0 of 3 | 0 of 3 | 0 of 3 |
+
+```
+# dev-georgios, ~/rsb/bp2; each arm's bundle packed from its worktree
+sh scripts/harness/pack.sh ~/rsb/bp2/tl-<arm>
+export SD=~/rsb/sd TL_FRONT=<bundle> TL_FRONT_MEM=<bundle> TL_DATADIR_V1=0 CPUS=0-7 MEM_CAP=24G COLD=1 \
+  SB_CG_ROOT=/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice \
+  TXGEN_TEMPO_BIN=<txgen>/release/txgen-tempo TXGEN_BENCH_BIN=<txgen>/release/bench UV_OFFLINE=1 PHASES=cold
+flock ~/rsb/heavy.lock env DURATION=90 TPS=50000 GROUP=bp2-<tag> \
+  sh scripts/storage/run.sh bloat1gf load tempolang@mem    # or reth
+```
+
+- **L includes 1.86x B's cold rate** (medians) and every L run the same
+  ~2.0M transactions in ~240 blocks: it is bound by its own view, not the
+  host's load, where B moved 9.7k-15.2k with it. Rust tempo includes 1.55x
+  L's. The process tree's PSS peaked at 21.6 GB in L's run (s5 r0) for
+  2.0M transactions, against 21.0 GB for B's 1.0M (s3).
+
+Where L's view goes (s5, P lines, means over blocks with transactions;
+B's from s3 for comparison):
+
+| Per block | B | L |
+|---|---|---|
+| Transactions (fitted cap) | 4,674 (10,846) | 8,318 (11,610) |
+| Build (b=) | 169 ms | 240 ms (28.9 us/tx) |
+| execution (x=) | 106 ms | 183 ms (22.0 us/tx) |
+| state root (root_us) | 31 ms | 49 ms (5.9 us/tx) |
+| classification (cls_us) | 44 ms | 20 ms (2.4 us/tx) |
+| seal (seal_us) | 8 ms | 14 ms (1.7 us/tx) |
+| cadence wait (pace_ms) | 225 ms | 85 ms |
+| block p50 | 428-444 ms | 339-340 ms (40.8 us/tx) |
+
+- The view is ~340 ms for ~8,300 transfers: the build 240 ms, the cadence
+  wait 85 ms, and finalization, consensus and intake the rest.
+- A main-thread profile of the same build with the cadence change below
+  (`perf record -p` 30 s into the cold phase, cpu-clock at 4 kHz, symbols
+  from `tlc build0 syms`; 23,725 tx/s in that run): the thread on CPU 97%
+  of the window; node_propose 82% (execution 60, of it the expiring-nonce
+  check 11.2 and the TIP-20 transfer 7.2; the state root 14.6; pr_classify
+  13.4, of it decoding the single transaction 10.7); finalization 11.6;
+  generated code (keccak) 17.4% of all samples. Nothing of the build runs
+  off this thread on a lone validator (par blocks/rep/run 0/0/0).
+- **The cadence change** (build at once while the pool holds what a build
+  fits; docs/PERF.md, not landed): one run, s4, 23,576 tx/s, its blocks
+  alternating ~2,500 (built at once) and ~10,000 (after a wait), pace_ms 46.
+  One run each is not a claim.
+- **Speculative builds on the warm workers** (the forked child a validator
+  with a mempool file already uses, enabled for one fed only by its RPC;
+  branch wip/build-path-spec): one run, 7,723 tx/s. Every transaction was
+  replayed from a worker record (par rep 718,815, run 0) but execution
+  took 63 us a transaction against 22 on the thread, so the fitted cap fell
+  to ~4,600: the child is forked per block from a 13 GB process and copies
+  what it writes. Not landed.
+
+Next (ranked by the profile):
+
+- Execution off the serial thread: 22 us of the 28.9 us build. The warm
+  workers as built lose (above); a persistent builder process with its own
+  view (the reader epochs of DISK_NODE.md 6.1) instead of a per-block fork.
+- Keccak, 17% of the thread: mapping slots (expiring-nonce ring, TIP-20
+  balances) and each 0x76 transfer's replay hash, computed in
+  classification and again in execution.
+- Classification of 0x76 transactions on the recovery workers (rcw_cls
+  classifies only other types): 13% of the thread.
+- The cadence wait (85 ms of a 340 ms view) and finalization (12%): build
+  block N+1 while N finalizes.

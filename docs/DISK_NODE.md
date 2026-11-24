@@ -500,6 +500,34 @@ These touch propose.tl, import.tl and vpx.tl, which the in-memory node links.
 They land only with a box A/B (scripts/bench-box/ab.sh, 95% interval above
 zero), and should help both nodes.
 
+Measured (REAL_STATE.md "Build path", 2026-11-23), and what it changes:
+
+- On txgen's load the in-memory node's blocks were capped by classification
+  (a quadratic walk of the expiring-nonce lane, fixed), not by execution or
+  the cadence. With it fixed and the idle children forked without the state
+  (else the in-memory node passes MEM_CAP=24G on bloat1gf), the build is
+  **28.9 µs per transaction** at ~8,300 a block: execution 22.0, root 5.9,
+  classification 2.4, seal 1.7. The view is ~40.8 µs a transaction: the
+  cadence still waits 85 ms of each 340 ms view, and finalization takes 12%
+  of the thread.
+- Execution is the lever: 22 of the 24 µs budget. The parallel build as it
+  exists (a speculative child forked per block, building on the warm TL_PAR
+  workers) loses on a 13 GB state (63 µs of execution a transaction: the
+  fork copies what the child writes), so the parallel build needs a
+  persistent builder process on a reader epoch (6.1), not a per-block fork.
+- Keccak is 17% of the thread (mapping slots and each 0x76 transfer's
+  replay hash, which classification and execution both compute), and 0x76
+  classification (13%) runs on the thread because the recovery workers
+  classify only other types.
+- Continuous building, as "build at once while the pool holds a block",
+  changes little once builds fill their deadline (one run: +5%, blocks
+  alternating ~2,500 and ~10,000); the remaining gain is overlapping
+  finalization and the root with the next block's execution.
+- Constraint: docs/scorecard.txt's hand_written_lines (49,487) and
+  trusted_fns (954) are at their maxima, so new build-path code goes in
+  checked files, and a checked file that calls into propose.tl or import.tl
+  (@legacy) needs a @trusted forwarder, which the cap leaves no room for.
+
 ## 7. Writes, delta and merge
 
 - A finalized block's writes become one **delta layer** in shared memory:
