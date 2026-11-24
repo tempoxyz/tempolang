@@ -418,10 +418,15 @@ totalSupply, liquidityBalances) and setUserToken and setValidatorToken
 over three host inputs in pc_fee.tl (fe_tip20_in: TIP20Factory::is_tip20,
 metered; fe_usd_in: the currency string, metered; fe_coinbase_in: the
 block's beneficiary), from T3 setUserToken's unchanged token neither written
-nor logged; its abi_group's else is pc_fee.tl np_fee_rest (getPoolId,
-getPool, mint, burn, rebalanceSwap, distributeFees).
-tests/node/pcvec/fee_views and fee_set pin them at T0 .. T15 against
-tl-evm-ref, dirty stored words, short and dirty calldata included.
+nor logged; distributeFees too: a first host input turns credit minting
+off (fe_dist_begin), the op zeroes nonzero collected fees and writes the
+amount to its hook ghost (fe_dist_paid keeps it), and the emit step after
+it (fe_dist_send) checks the token's prefix (InvalidToken), transfers to the
+validator and logs FeesDistributed, in the reference's order. Its
+abi_group's else is pc_fee.tl np_fee_rest (getPoolId, getPool, mint, burn,
+rebalanceSwap). tests/node/pcvec/fee_views, fee_set and fee_dist pin them
+at T0 .. T15 against tl-evm-ref, dirty stored words, short and dirty
+calldata included.
 The node links nine (account_keychain, nonce, address_registry,
 storage_credits, tip20_core, tip403_registry, current_committee,
 zone_factory, zone_verifier). `src-tl/node/pc_lg_tip403_registry.tl`,
@@ -574,7 +579,10 @@ pc_zone.tl's np_zf_rest (`abi_group PA_ZF else np_zf_rest`), which does not
 charge the input again: createZone, which deploys a portal and messenger
 and writes the 5-word zones record (the spec models the record as
 zone_config, not the deployments), and pc_sys.tl's np_zone_factory for the
-views zones() and isZonePortal(). tests/node/pcvec/zones.txt checks it against the reference.
+view zones(). isZonePortal() is the program's op is_zone_portal (`arg p
+uint160`: the address as its number, prefix and id by division, one read of
+next_zone_id for a portal-shaped address). tests/node/pcvec/zones.txt and
+zone_portal.txt check it against the reference.
 
 Node declarations (`node KIND ...;` after the program, parse.tl
 node_decl; the checker, interpreter and prover skip them: they bind cells

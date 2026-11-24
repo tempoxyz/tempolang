@@ -25,7 +25,13 @@
 // (validate_usd_currency: currency() == "USD", every chunk of the string
 // metered); then the write and its event. From T3 setUserToken first reads
 // the user's token and, when it is the same, neither writes nor logs
-// (changed, the ghost the event's when reads).
+// (step, the ghost the event's when reads).
+// Slice 3: distributeFees(validator, token) (mod.rs distribute_fees): TIP-1060
+// credit minting off for the rest of the call (dist_begin, a host input read
+// first), the collected fees read; when nonzero, zeroed, then (step, a hook
+// host step where the op writes it) the amount kept for the emit step after
+// the op: TIP20Token::from_address (InvalidToken), the transfer to the
+// validator and FeesDistributed, in the reference's order.
 ledger fee_manager_node;
 
 const M: u256 = 9970;
@@ -41,8 +47,10 @@ state pool_user: map[bytes32] u256;
 state pool_validator: map[bytes32] u256;
 state total_supply: map[bytes32] u256;
 state liquidity_balances: map[bytes32][address] u256;
-// set_user_token wrote its cell (the event's when)
-state changed: u256;
+// a per-call word (gen0 has four ghost words): set_user_token's 1 when it
+// wrote its cell (the event's when), distribute_fees' amount (a hook host
+// step there, node hook)
+state step: u256;
 // the call's return words (ghosts, not storage)
 state out: u256;
 state out_b: u256;
@@ -53,6 +61,8 @@ state out_addr: address;
 extern is_tip20: map[address] bool;
 extern is_usd: map[address] bool;
 extern is_coinbase: map[address] bool;
+// distribute_fees' first step (np_nomint), true
+extern dist_begin: map[address] bool;
 // before T3: setUserToken writes without reading first
 extern pre_t3: bool;
 
@@ -106,13 +116,13 @@ op set_user_token(sender: address, token: address) {
     require is_usd[token] else InvalidCurrency;
     if pre_t3 {
         user_tokens[sender] = token;
-        changed = 1;
+        step = 1;
     } else {
         if user_tokens[sender] == token {
-            changed = 0;
+            step = 0;
         } else {
             user_tokens[sender] = token;
-            changed = 1;
+            step = 1;
         }
     }
 }
@@ -122,6 +132,15 @@ op set_validator_token(sender: address, token: address) {
     require !is_coinbase[sender] else CannotChangeWithinBlock;
     require is_usd[token] else InvalidCurrency;
     validator_tokens[sender] = token;
+}
+
+op distribute_fees(validator: address, token: address) {
+    require dist_begin[token] else Unreachable;
+    let amount = collected_fees[validator][token];
+    if amount > 0 {
+        collected_fees[validator][token] = 0;
+        step = amount;
+    }
 }
 
 node account hd_a_fm;
@@ -135,7 +154,9 @@ node slot liquidity_balances = 5;
 node ghost out;
 node ghost out_b;
 node ghost out_addr;
-node ghost changed;
+node ghost step;
+node input dist_begin host fe_dist_begin metered;
+node revert Unreachable = 0xdead0002;
 node input is_tip20 host fe_tip20_in metered;
 node input is_usd host fe_usd_in metered;
 node input is_coinbase host fe_coinbase_in;
@@ -143,7 +164,7 @@ node fork_before pre_t3 = T3;
 node revert InvalidToken = 0xc1ab6dc1;
 node revert InvalidCurrency = 0xf5993428;
 node revert CannotChangeWithinBlock = 0x82946ea1;
-node event set_user_token = 0xabc7758d4ca817ce0d125eb731121a1304c36077b791253be835b95472368856 (sender, token) when changed 1;
+node event set_user_token = 0xabc7758d4ca817ce0d125eb731121a1304c36077b791253be835b95472368856 (sender, token) when step 1;
 node event set_validator_token = 0x6eb51f8f7e857fb2caf4257da4219a86adeed7128412764e41334968165f5f0c (sender, token);
 node abi_group PA_FEE else np_fee_rest;
 node abi m = 0x693f917e returns out word;
@@ -158,3 +179,6 @@ node abi get_total_supply = 0xb524abcf returns out word;
 node abi liquidity_balance = 0x4fb5bf7f returns out word;
 node abi set_user_token = 0xe7897444 caller sender mut;
 node abi set_validator_token = 0xb60d2ddb caller sender mut;
+node abi distribute_fees = 0xa6c07924 mut;
+node hook distribute_fees step host fe_dist_paid;
+node emit distribute_fees host fe_dist_send;

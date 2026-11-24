@@ -37,6 +37,8 @@ ledger zone_factory;
 state owner: address;
 state next_zone_id: u256;
 state zone_config: map[u64] bytes32;
+// isZonePortal's answer (a ghost, not storage)
+state portal_out: u256;
 
 extern is_tip20: map[address] bool;
 extern transfer_policy_set: map[address] bool;
@@ -104,18 +106,39 @@ op create_zone(sender: address, token: address, config: bytes32)
     next_zone_id += 1;
 }
 
+// mod.rs:is_zone_portal(addr): a portal address is 0x5ad0, ten zero bytes,
+// then a zone id (u64, big-endian) below next_zone_id; id 0 is no zone. The
+// address arrives as its number (arg p uint160), so the 8 bytes above the id
+// are top = p / 2^64 and the prefix check is top == 0x5ad0 * 2^80; only a
+// portal-shaped address reads next_zone_id.
+op is_zone_portal(p: u256) {
+    let top = p / 18446744073709551616;
+    let id = p - top * 18446744073709551616;
+    if top == 28105107454400899053569179648 && id != 0 {
+        if id < next_zone_id {
+            portal_out = 1;
+        } else {
+            portal_out = 0;
+        }
+    } else {
+        portal_out = 0;
+    }
+}
+
 // The node's binding (gen0, src-tl/node/pc_lg_zone_factory.tl). Slot 0
 // packs next_zone_id (u32, bytes 28..31) and owner (bytes 8..27); bytes
 // 0..7 are unused and every write of the word keeps them (the reference
 // stores each field alone). zone_config stands for the 5-word zones record
 // at slot 1; owner() and nextZoneId() are views of the two fields;
-// createZone, zones() and isZonePortal() stay hand-written (pc_zone.tl's
-// np_zf_rest), so the inputs below are never read by a generated call.
+// isZonePortal() is generated too; createZone and zones() stay hand-written
+// (pc_zone.tl's np_zf_rest), so the inputs below are never read by a
+// generated call.
 node account np_zf_addr;
 node slot owner = 0 field 8 20;
 node slot next_zone_id = 0 field 28 4;
 node pad 0 field 0 8 kept;
 node slot zone_config = 1;
+node ghost portal_out;
 node input is_tip20;
 node input transfer_policy_set;
 node input metadata_too_long;
@@ -127,6 +150,7 @@ node abi_group PA_ZF else np_zf_rest;
 node abi transfer_ownership = 0xf2fde38b caller sender mut;
 node view owner = 0x8da5cb5b;
 node view next_zone_id = 0x266db436;
+node abi is_zone_portal = 0x01b290d3 arg p uint160 returns portal_out;
 node revert NotOwner = 0x30cd7471;
 node revert InvalidToken = 0xc1ab6dc1;
 node revert TokenTransferPolicyNotSet = 0x8074d401;

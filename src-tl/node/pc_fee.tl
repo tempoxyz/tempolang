@@ -10,8 +10,8 @@
 //
 // Modelled (the constants and storage views are gen0's,
 // pc_lg_fee_manager_node.tl, as are setUserToken and setValidatorToken over
-// the hosts below): getPoolId, getPool, mint, burn,
-// rebalanceSwap, distributeFees. rebalanceSwap (after the validator-token
+// the hosts below, and distributeFees over its host steps): getPoolId,
+// getPool, mint, burn, rebalanceSwap. rebalanceSwap (after the validator-token
 // pull) and distributeFees turn TIP-1060 credit minting off for the rest of
 // the call (pc.tl np_nomint).
 
@@ -308,33 +308,41 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
 
 // distributeFees(validator, token): TIP-1060 credit minting off for the
 // rest of the call (a no-op before T7, which has no credits).
-fn fe_distribute(val20: u64, tok: u64) -> u64 {
+// distributeFees is gen0's (pc_lg_fee_manager_node.tl distribute_fees); its
+// host steps: first, credit minting off for the rest of the call (pc.tl
+// np_nomint), true;
+
+fn fe_dist_begin(k0: u64) -> u64 {
+    fe_init();
     np_nomint = 1;
-    let b = fe_bw(13);
-    hd_map(b, val20, 20, 2);
-    let k = fe_bw(14);
-    hd_map2(k, tok, 20, b);
-    let v = fe_bw(15);
-    let r = np_sload(hd_a_fm, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    np_out_len = 0;
-    if hd_iszero(v, 32) {
+    w_zero(fe_bw(18));
+    np_flag = 1;
+    return NP_OK;
+}
+
+// where the op writes paid, the nonzero amount it zeroed (kept);
+fn fe_dist_paid(v: u64) -> u64 {
+    w_copy(fe_bw(18), v);
+    return NP_OK;
+}
+
+// after the op, for a kept amount: TIP20Token::from_address(token), the
+// transfer to the validator, FeesDistributed(validator, token, amount).
+fn fe_dist_send(a: u64) -> u64 {
+    let amt = fe_bw(18);
+    if w_is_zero(amt) {
         return NP_OK;
     }
-    let amt = np_tw(48);
-    w_from_be(amt, v, 0, 32);
-    let z = fe_bw(16);
-    hd_zero(z, 32);
-    r = np_sstore(hd_a_fm, k, z);
-    if r != NP_OK {
-        return r;
-    }
+    let b = fe_bw(17);
+    w_to_be(b, 0, a + 32);
+    let tok = b + 12;
     if np_is_tip20(tok) == 0 {
         return np_rev(FE_E_INVALID_TOKEN);
     }
-    r = np_t20_transfer(tok, hd_a_fm, 0, val20, amt, 0, 0);
+    let vb = fe_bw(16);
+    w_to_be(vb, 0, a);
+    let val20 = vb + 12;
+    let r = np_t20_transfer(tok, hd_a_fm, 0, val20, amt, 0, 0);
     if r != NP_OK {
         return r;
     }
@@ -345,7 +353,7 @@ fn fe_distribute(val20: u64, tok: u64) -> u64 {
     hd_zero(tp + 64, 12);
     hd_copy(tp + 76, tok, 20);
     let d = fe_b + 640;
-    hd_copy(d, v, 32);
+    w_to_be(d, 0, amt);
     np_out_len = 0;
     return np_emit(hd_a_fm, 3, tp, d, 32);
 }
@@ -355,19 +363,12 @@ fn fe_distribute(val20: u64, tok: u64) -> u64 {
 // the input, checked the selector's ABI and found sel none of its own.
 fn np_fee_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     fe_init();
-    if sel == 0xa6c07924 || sel == 0x2ef61c21 || sel == 0x531aa03e {
+    if sel == 0x2ef61c21 || sel == 0x531aa03e {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let a0 = np_arg_addr(inp, 0);
         let a1 = np_arg_addr(inp, 1);
-        if sel == 0xa6c07924 {
-            let ms = np_mut();
-            if ms != NP_OK {
-                return ms;
-            }
-            return fe_distribute(a0, a1);
-        }
         let pid = fe_bw(23);
         fe_pool_id(a0, a1, pid);
         if sel == 0x2ef61c21 {

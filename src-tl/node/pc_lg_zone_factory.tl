@@ -11,15 +11,17 @@ const tlg_zone_factory_E_UnderOverflow = 8;
 const tlg_zone_factory_S_owner = 0;
 const tlg_zone_factory_S_next_zone_id = 1;
 const tlg_zone_factory_S_zone_config = 2;
-const tlg_zone_factory_S_is_tip20 = 3;
-const tlg_zone_factory_S_transfer_policy_set = 4;
-const tlg_zone_factory_S_metadata_too_long = 5;
-const tlg_zone_factory_S_closed_loop_invalid = 6;
-const tlg_zone_factory_S_admin_zero = 7;
-const tlg_zone_factory_S_sequencer_set_invalid = 8;
+const tlg_zone_factory_S_portal_out = 3;
+const tlg_zone_factory_S_is_tip20 = 4;
+const tlg_zone_factory_S_transfer_policy_set = 5;
+const tlg_zone_factory_S_metadata_too_long = 6;
+const tlg_zone_factory_S_closed_loop_invalid = 7;
+const tlg_zone_factory_S_admin_zero = 8;
+const tlg_zone_factory_S_sequencer_set_invalid = 9;
 const tlg_zone_factory_O_transfer_ownership = 0;
 const tlg_zone_factory_O_create_zone = 1;
-const tlg_zone_factory_N_OPS = 2;
+const tlg_zone_factory_O_is_zone_portal = 2;
+const tlg_zone_factory_N_OPS = 3;
 
 var tlg_zone_factory_aj: [u64; 12];
 var tlg_zone_factory_an: [u64; 12];
@@ -50,7 +52,7 @@ fn tlg_zone_factory_create_zone(a: u64) -> u64 {
         return 1;
     }
     c = 0;
-    tlg_zone_factory_get(w + 1056, 3, a + 32, w);
+    tlg_zone_factory_get(w + 1056, 4, a + 32, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -59,7 +61,7 @@ fn tlg_zone_factory_create_zone(a: u64) -> u64 {
         return 2;
     }
     c = 0;
-    tlg_zone_factory_get(w + 1056, 4, a + 32, w);
+    tlg_zone_factory_get(w + 1056, 5, a + 32, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -68,7 +70,7 @@ fn tlg_zone_factory_create_zone(a: u64) -> u64 {
         return 3;
     }
     c = 0;
-    tlg_zone_factory_get(w + 1056, 6, a + 64, w);
+    tlg_zone_factory_get(w + 1056, 7, a + 64, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -76,7 +78,7 @@ fn tlg_zone_factory_create_zone(a: u64) -> u64 {
         return 4;
     }
     c = 0;
-    tlg_zone_factory_get(w + 1056, 7, a + 64, w);
+    tlg_zone_factory_get(w + 1056, 8, a + 64, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -84,7 +86,7 @@ fn tlg_zone_factory_create_zone(a: u64) -> u64 {
         return 5;
     }
     c = 0;
-    tlg_zone_factory_get(w + 1056, 8, a + 64, w);
+    tlg_zone_factory_get(w + 1056, 9, a + 64, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -92,7 +94,7 @@ fn tlg_zone_factory_create_zone(a: u64) -> u64 {
         return 6;
     }
     c = 0;
-    tlg_zone_factory_get(w + 1056, 5, a + 32, w);
+    tlg_zone_factory_get(w + 1056, 6, a + 32, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -119,6 +121,48 @@ fn tlg_zone_factory_create_zone(a: u64) -> u64 {
     return 0;
 }
 
+fn tlg_zone_factory_is_zone_portal(a: u64) -> u64 {
+    let w = tlg_zone_factory_ws();
+    let c = 0;
+    lr_set(w + 1056, 0, 1, 0, 0);
+    if lr_iszero(w + 1056) != 0 {
+        return LR_FAULT;
+    }
+    lr_div(w + 1088, a, w + 1056);
+    lr_copy(w + 32, w + 1088);
+    lr_set(w + 1056, 0, 1, 0, 0);
+    if lr_mul(w + 1088, w + 32, w + 1056) != 0 {
+        return LR_FAULT;
+    }
+    if lr_sub(w + 1120, a, w + 1088) != 0 {
+        return LR_FAULT;
+    }
+    lr_copy(w + 64, w + 1120);
+    c = 0;
+    lr_set(w + 1056, 0, 1523580928, 0, 0);
+    if lr_cmp(w + 32, w + 1056) == 1 {
+        if lr_cmp(w + 64, w) != 1 {
+            c = 1;
+        }
+    }
+    if c == 1 {
+        c = 0;
+        tlg_zone_factory_get(w + 1056, 1, w, w);
+        if lr_cmp(w + 64, w + 1056) == 0 {
+            c = 1;
+        }
+        if c == 1 {
+            lr_set(w + 1056, 1, 0, 0, 0);
+            tlg_zone_factory_put(3, w, w, w + 1056);
+        } else {
+            tlg_zone_factory_put(3, w, w, w);
+        }
+    } else {
+        tlg_zone_factory_put(3, w, w, w);
+    }
+    return 0;
+}
+
 var tlg_zone_factory_w: u64;
 
 @once @trusted("the words of this program, allocated here on first use") @span(return, 1152) fn tlg_zone_factory_ws() -> u64 {
@@ -139,6 +183,9 @@ fn tlg_zone_factory_call(op: u64, a: u64) -> u64 {
     }
     if op == 1 {
         return tlg_zone_factory_create_zone(a);
+    }
+    if op == 2 {
+        return tlg_zone_factory_is_zone_portal(a);
     }
     return LR_FAULT;
 }
@@ -187,6 +234,9 @@ fn tlg_zone_factory_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_zone_factory_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if s == tlg_zone_factory_S_portal_out {
+        return lr_copy(d, tlg_zone_factory_nw() + 640);
+    }
     if s == tlg_zone_factory_S_is_tip20 {
         return lr_set(d, tlg_zone_factory_in_is_tip20, 0, 0, 0);
     }
@@ -229,6 +279,9 @@ fn tlg_zone_factory_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_zone_factory_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if s == tlg_zone_factory_S_portal_out {
+        return lr_copy(tlg_zone_factory_nw() + 640, v);
+    }
     if s == tlg_zone_factory_S_owner {
         let pw = tlg_zone_factory_pword(s, k0, k1, 0);
         if tlg_zone_factory_m != 0 && gas_tempo >= Fork.T4 && tlg_zone_factory_err == NP_OK {
@@ -410,6 +463,27 @@ fn tlg_zone_factory_abi(c20: u64, inp: u64, n: u64) -> u64 {
         }
         np_out_len = 0;
         return NP_OK;
+    }
+    if sel == 0x01b290d3 {
+        if np_need(n, 1) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_zone_factory_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        tlg_zone_factory_m = 1;
+        tlg_zone_factory_err = NP_OK;
+        let e = tlg_zone_factory_is_zone_portal(a);
+        tlg_zone_factory_m = 0;
+        if e == 0 || tlg_zone_factory_pd != 0 {
+            tlg_zone_factory_pflush();
+        }
+        tlg_zone_factory_pl = 0;
+        tlg_zone_factory_pd = 0;
+        r = tlg_zone_factory_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(load64(tlg_zone_factory_nw() + 640));
     }
     if sel == 0x8da5cb5b {
         let o = np_o();

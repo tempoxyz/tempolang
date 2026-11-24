@@ -3398,21 +3398,6 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         }
         return dx_cancel_stale(w_low64(a0));
     }
-    if sel == 0x4d65338b {
-        // storageCredits(user), T7+
-        if gas_tempo < Fork.T7 {
-            return np_unknown_sel(sel);
-        }
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        let v = dx_alloc(32);
-        let r2 = dx_sload(dx_cslot(np_arg_addr(inp, 0)), v);
-        if r2 != NP_OK {
-            return r2;
-        }
-        return np_ret32(v);
-    }
     if sel == 0x61285475 || sel == 0x3c047a7a || sel == 0xaecbd005 {
         // bookIndexForKey(bytes32) / bookKeyForIndex(uint32) / setBookIndex(uint32), T8+
         if gas_tempo < Fork.T8 {

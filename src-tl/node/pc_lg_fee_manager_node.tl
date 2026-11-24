@@ -3,6 +3,7 @@
 const tlg_fee_manager_node_E_InvalidToken = 1;
 const tlg_fee_manager_node_E_InvalidCurrency = 2;
 const tlg_fee_manager_node_E_CannotChangeWithinBlock = 3;
+const tlg_fee_manager_node_E_Unreachable = 4;
 const tlg_fee_manager_node_S_validator_tokens = 0;
 const tlg_fee_manager_node_S_user_tokens = 1;
 const tlg_fee_manager_node_S_collected_fees = 2;
@@ -10,14 +11,15 @@ const tlg_fee_manager_node_S_pool_user = 3;
 const tlg_fee_manager_node_S_pool_validator = 4;
 const tlg_fee_manager_node_S_total_supply = 5;
 const tlg_fee_manager_node_S_liquidity_balances = 6;
-const tlg_fee_manager_node_S_changed = 7;
+const tlg_fee_manager_node_S_step = 7;
 const tlg_fee_manager_node_S_out = 8;
 const tlg_fee_manager_node_S_out_b = 9;
 const tlg_fee_manager_node_S_out_addr = 10;
 const tlg_fee_manager_node_S_is_tip20 = 11;
 const tlg_fee_manager_node_S_is_usd = 12;
 const tlg_fee_manager_node_S_is_coinbase = 13;
-const tlg_fee_manager_node_S_pre_t3 = 14;
+const tlg_fee_manager_node_S_dist_begin = 14;
+const tlg_fee_manager_node_S_pre_t3 = 15;
 const tlg_fee_manager_node_O_m = 0;
 const tlg_fee_manager_node_O_n = 1;
 const tlg_fee_manager_node_O_scale = 2;
@@ -30,12 +32,13 @@ const tlg_fee_manager_node_O_get_total_supply = 8;
 const tlg_fee_manager_node_O_liquidity_balance = 9;
 const tlg_fee_manager_node_O_set_user_token = 10;
 const tlg_fee_manager_node_O_set_validator_token = 11;
+const tlg_fee_manager_node_O_distribute_fees = 12;
 const tlg_fee_manager_node_C_M = 0;
 const tlg_fee_manager_node_C_N = 1;
 const tlg_fee_manager_node_C_SCALE = 2;
 const tlg_fee_manager_node_C_MIN_LIQUIDITY = 3;
 const tlg_fee_manager_node_C_PATH_USD = 4;
-const tlg_fee_manager_node_N_OPS = 12;
+const tlg_fee_manager_node_N_OPS = 13;
 
 var tlg_fee_manager_node_aj: [u64; 12];
 var tlg_fee_manager_node_an: [u64; 12];
@@ -152,7 +155,7 @@ fn tlg_fee_manager_node_set_user_token(a: u64) -> u64 {
         return 2;
     }
     c = 0;
-    tlg_fee_manager_node_get(w + 1056, 14, w, w);
+    tlg_fee_manager_node_get(w + 1056, 15, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -208,6 +211,31 @@ fn tlg_fee_manager_node_set_validator_token(a: u64) -> u64 {
         return 2;
     }
     tlg_fee_manager_node_put(0, a, w, a + 32);
+    return 0;
+}
+
+fn tlg_fee_manager_node_distribute_fees(a: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    let c = 0;
+    c = 0;
+    tlg_fee_manager_node_get(w + 1056, 14, a + 32, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    tlg_fee_manager_node_get(w + 1056, 2, a, a + 32);
+    lr_copy(w + 32, w + 1056);
+    c = 0;
+    if lr_cmp(w + 32, w) == 2 {
+        c = 1;
+    }
+    if c == 1 {
+        tlg_fee_manager_node_put(2, a, a + 32, w);
+        tlg_fee_manager_node_put(7, w, w, w + 32);
+    }
     return 0;
 }
 
@@ -267,6 +295,9 @@ fn tlg_fee_manager_node_call(op: u64, a: u64) -> u64 {
     if op == 11 {
         return tlg_fee_manager_node_set_validator_token(a);
     }
+    if op == 12 {
+        return tlg_fee_manager_node_distribute_fees(a);
+    }
     return LR_FAULT;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
@@ -274,6 +305,7 @@ fn tlg_fee_manager_node_call(op: u64, a: u64) -> u64 {
 var tlg_fee_manager_node_nb: u64;
 var tlg_fee_manager_node_m: u64;
 var tlg_fee_manager_node_err: u64;
+var tlg_fee_manager_node_hk: u64;
 var tlg_fee_manager_node_pb: u64;
 var tlg_fee_manager_node_pl: u64;
 var tlg_fee_manager_node_pd: u64;
@@ -334,7 +366,10 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_fee_manager_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
-    if s == tlg_fee_manager_node_S_changed {
+    if s == tlg_fee_manager_node_S_step && tlg_fee_manager_node_hk == 1 {
+        return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    }
+    if s == tlg_fee_manager_node_S_step {
         return lr_copy(d, tlg_fee_manager_node_nw() + 736);
     }
     if s == tlg_fee_manager_node_S_out {
@@ -387,6 +422,25 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_fee_manager_node_S_is_coinbase {
         return lr_set(d, fe_coinbase_in(k0), 0, 0, 0);
     }
+    if s == tlg_fee_manager_node_S_dist_begin {
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        tlg_fee_manager_node_pflush();
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = fe_dist_begin(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_fee_manager_node_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
     if s == tlg_fee_manager_node_S_pre_t3 {
         return lr_set(d, gas_tempo < Fork.T3, 0, 0, 0);
     }
@@ -420,7 +474,16 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_fee_manager_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
-    if s == tlg_fee_manager_node_S_changed {
+    if s == tlg_fee_manager_node_S_step && tlg_fee_manager_node_hk == 1 {
+        if tlg_fee_manager_node_err == NP_OK {
+            let r = fe_dist_paid(v);
+            if r != NP_OK {
+                tlg_fee_manager_node_err = r;
+            }
+        }
+        return 0;
+    }
+    if s == tlg_fee_manager_node_S_step {
         return lr_copy(tlg_fee_manager_node_nw() + 736, v);
     }
     if s == tlg_fee_manager_node_S_out {
@@ -870,6 +933,39 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 0;
         return NP_OK;
     }
+    if sel == 0xa6c07924 {
+        if np_need(n, 2) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_fee_manager_node_nw() + 128;
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        tlg_fee_manager_node_hk = 1;
+        tlg_fee_manager_node_m = 1;
+        tlg_fee_manager_node_err = NP_OK;
+        let e = tlg_fee_manager_node_distribute_fees(a);
+        tlg_fee_manager_node_m = 0;
+        tlg_fee_manager_node_hk = 0;
+        if e == 0 || tlg_fee_manager_node_pd != 0 {
+            tlg_fee_manager_node_pflush();
+        }
+        tlg_fee_manager_node_pl = 0;
+        tlg_fee_manager_node_pd = 0;
+        r = tlg_fee_manager_node_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        r = fe_dist_send(a);
+        if r != NP_OK {
+            return r;
+        }
+        np_out_len = 0;
+        return NP_OK;
+    }
     return np_fee_rest(c20, inp, n, sel);
 }
 
@@ -877,6 +973,9 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
 fn tlg_fee_manager_node_rev(e: u64) -> u64 {
     if tlg_fee_manager_node_err != NP_OK {
         return tlg_fee_manager_node_err;
+    }
+    if e == tlg_fee_manager_node_E_Unreachable {
+        return np_rev(0xdead0002);
     }
     if e == tlg_fee_manager_node_E_InvalidToken {
         return np_rev(0xc1ab6dc1);

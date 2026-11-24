@@ -7,6 +7,7 @@
 // storage, so its cells are the reference's fields:
 //   slot 2 balances: Mapping<Address, Mapping<Address, u128>>
 //   slot 3 next_order_id: u128
+//   slot 5 dex_storage_credits: Mapping<Address, u64>
 // Slice 1: the constant views (MIN_TICK .. MAX_PRICE), nextOrderId and
 // balanceOf. A u128 field reads as u128::from_word (Panic(0x11) above it);
 // a view returns its value as a full ABI word.
@@ -30,6 +31,8 @@
 // a price not a multiple of TICK_SPACING is InvalidTick; else the tick
 // price - 100000 as an int16 word. A price arrives as its 4 low bytes, as
 // alloy's uint32 before T11.
+// Slice 6: storageCredits(user) (T7+, mod.rs storage_credits): the user's
+// TIP-1060 DEX credits, a u64 read with from_word (Panic(0x11) above it).
 ledger stablecoin_dex_node;
 
 // int16 ticks as ABI words: two's complement, sign-extended
@@ -52,6 +55,7 @@ state book_quote: map[bytes32] address;
 state book_ticks: map[bytes32] u256;
 state balances: map[address][address] u256;
 state next_order_id: u256;
+state dex_storage_credits: map[address] u256;
 // the call's return word (a ghost, not storage)
 state out: u256;
 // books' return words
@@ -163,6 +167,10 @@ op price_to_tick(price: u64) {
     }
 }
 
+op storage_credits_of(user: address) {
+    out = dex_storage_credits[user];
+}
+
 op withdraw(user: address, token: address, amount: u256) {
     require kept else Unreachable;
     let bal = balances[user][token];
@@ -178,6 +186,7 @@ node slot book_quote = 0 word 1 field 12 20;
 node slot book_ticks = 0 word 4;
 node slot balances = 2 checked 16;
 node slot next_order_id = 3 checked 16;
+node slot dex_storage_credits = 5 checked 8;
 node ghost out;
 node ghost out_base;
 node ghost out_quote;
@@ -201,5 +210,6 @@ node abi balance_of = 0xf7888aec returns out word;
 node abi books = 0x0c0dee70 returns out_base out_quote out_bid out;
 node abi tick_to_price = 0x269a311d arg tick uint16 returns out;
 node abi price_to_tick = 0x87b4e352 arg price uint32 returns out word;
+node abi storage_credits_of = 0x4d65338b since T7 returns out word;
 node abi withdraw = 0x08fab167 caller user mut arg amount uint128;
 node emit withdraw host np_dex_wd_send;

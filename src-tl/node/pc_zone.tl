@@ -1,7 +1,7 @@
 // node pc_zone.tl: ZoneFactory 0x5af2.. (TIP-1091, T10+) createZone at the
-// node level; transferOwnership, owner() and nextZoneId() are generated
-// (pc_lg_zone_factory.tl), the views zones() and isZonePortal() are
-// pc_sys.tl's np_zone_factory. Reference: tempoxyz/tempo
+// node level; transferOwnership, owner(), nextZoneId() and isZonePortal()
+// are generated (pc_lg_zone_factory.tl), the view zones() is pc_sys.tl's
+// np_zone_factory. Reference: tempoxyz/tempo
 // crates/precompiles/src/zone_factory/{mod.rs,dispatch.rs,portal.rs}.
 //
 // Layout (#[contract] ZoneFactory): slot 0 next_zone_id u32 bytes 28..31 |
@@ -9,8 +9,7 @@
 
 // The calls tlg_zone_factory_abi (pc_lg_zone_factory.tl, generated from
 // examples/precompiles/zone_factory.tl) leaves here, after it charged the
-// input and checked the selector's arguments: createZone, zones() and
-// isZonePortal().
+// input and checked the selector's arguments: createZone and zones().
 fn np_zf_rest(c20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if sel == 0x89677d9e {
         return zc_create(c20, inp, n);
