@@ -66,7 +66,8 @@ fn np_allow_slot(k32: u64, owner20: u64, spender20: u64) -> u64 {
     return hd_map2(k32, spender20, 20, k1);
 }
 
-// np_flag = paused (check_not_paused reads it).
+// np_flag = paused (check_not_paused reads it): a bool is its stored word
+// != 0, as the reference reads it, so a stored 0x100 is paused.
 fn np_t20_paused(tok: Tip20Addr) -> u64 {
     let k = np_tb(0);
     let v = np_tb(1);
@@ -75,11 +76,11 @@ fn np_t20_paused(tok: Tip20Addr) -> u64 {
     if r != NP_OK {
         return r;
     }
-    np_flag = load8(v + 31) != 0;
+    np_flag = hd_iszero(v, 32) == 0;
     return NP_OK;
 }
 
-// check_role(account, role32).
+// check_role(account, role32): the role word != 0, as for paused.
 fn np_t20_role(tok: Tip20Addr, acct20: u64, role32: u64) -> u64 {
     let k1 = np_tb(2);
     hd_map(k1, acct20, 20, T20_ROLES);
@@ -90,7 +91,7 @@ fn np_t20_role(tok: Tip20Addr, acct20: u64, role32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if load8(v + 31) == 0 {
+    if hd_iszero(v, 32) != 0 {
         return np_rev(E_UNAUTHORIZED);
     }
     return NP_OK;

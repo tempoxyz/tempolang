@@ -943,14 +943,14 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 }
 
 // 1 when the fee token is paused (TIP20 transfer_fee_pre_tx check_not_paused,
-// tip20/mod.rs:1472: FeeTokenPaused), read without warming.
+// tip20/mod.rs:1472: FeeTokenPaused), read without warming; the word != 0.
 @grant(rawstate) @effect(txstate) @span(a20, 20) fn hd_paused_peek(a20: u64) -> u64 {
     let k = hd_tw(17);
     hd_zero(k, 32);
     store8(k + 31, HD_T20_PAUSED);
     let v = hd_tw(18);
     hd_peek(a20, k, v);
-    return load8(v + 31) != 0;
+    return hd_iszero(v, 32) == 0;
 }
 
 // d = ceil(gas * price / 1e12) (calc_gas_balance_spending), price a word.
