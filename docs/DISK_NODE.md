@@ -784,8 +784,11 @@ v2_wal_file.tl and v2_wal_sim.tl), for the M3-M6 builders:
   lookups go through one union of the live layers (store/v2_delta.tl
   `v2lu_*`): two sorted arrays of references to each key's newest entry,
   accounts by haddr (with a bit for an owner a layer wiped) and slots by
-  (owner, hslot), merged with each appended layer (the union's size plus
-  the layer's) and rebuilt after a drop or a pop. A lookup or a bucket's
+  (owner, hslot), merged with each appended layer and rebuilt after a drop
+  or a pop. The merge finds each layer entry by galloping from the last one
+  and copies the union's references between them in bulk, so an append
+  costs a few comparisons per layer entry rather than one per union entry;
+  a layer's wipe of an owner skips that owner's older slots the same way. A lookup or a bucket's
   leaves is one binary search, not one per layer: v2-core's profile at
   7d9b0d34 put 29% of the validator thread in per-layer searches during
   root planning, with up to 32 layers live.

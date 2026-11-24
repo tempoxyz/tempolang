@@ -1425,7 +1425,8 @@ fn v2l_it_accts() -> u64 {
 // (entry i of layer l); an account reference's bit 63 is set when a layer
 // wiped the owner since the pages (its older slots, in older layers and on
 // pages, are hidden: a wipe drops them from the slot union). Each append
-// merges its layer in (v2lu_add: the size of the union plus the layer's); a
+// merges its layer in (v2lu_add: a gallop per layer entry, the union's runs
+// between them copied in bulk); a
 // drop (an adoption) or a pop rebuilds it from the layers that are left. A
 // lookup (v2l_acct, v2l_slot, v2l_leaves) is then one binary search, not one
 // per layer.
@@ -1433,6 +1434,7 @@ fn v2l_it_accts() -> u64 {
 const V2LU_CAP = 8388608;
 const V2LU_B = 67108864;          // V2LU_CAP * 8
 const V2LU_W = 9223372036854775808;
+const V2LU_EV = 16777218;         // v2lu_add's slot events: 2 V2LU_CAP + 2
 
 var v2lu_a: u64;                  // V2LU_B: account references
 var v2lu_a2: u64;                 // V2LU_B: the next one being merged
@@ -1532,7 +1534,109 @@ fn v2lu_wr(b: u64, i: u64, v: u64) -> u64 {
     return v2l_se((r >> 32) & 0xFFFF, r & 0xFFFFFFFF);
 }
 
-// Layer l merged into the union.
+// The base of array b (0 v2lu_a, 1 v2lu_a2, 2 v2lu_s, 3 v2lu_s2).
+@span(return, V2LU_B) fn v2lu_base(b: u64) -> u64 {
+    if b == 0 && v2lu_a != 0 {
+        return mpt_sl(v2lu_a, V2LU_B, 0, V2LU_B);
+    }
+    if b == 1 && v2lu_a2 != 0 {
+        return mpt_sl(v2lu_a2, V2LU_B, 0, V2LU_B);
+    }
+    if b == 2 && v2lu_s != 0 {
+        return mpt_sl(v2lu_s, V2LU_B, 0, V2LU_B);
+    }
+    if b != 3 || v2lu_s2 == 0 {
+        exit(V2L_HALT);
+    }
+    return mpt_sl(v2lu_s2, V2LU_B, 0, V2LU_B);
+}
+
+// References [si, si + n) of array sb copied to [di, di + n) of array db.
+fn v2lu_cp(sb: u64, si: u64, db: u64, di: u64, n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    if si > V2LU_CAP || di > V2LU_CAP || n > V2LU_CAP - si || n > V2LU_CAP - di {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    let d = v2lu_base(db);
+    let s = v2lu_base(sb);
+    rlp_copy_from(d, V2LU_B, wmul(di, 8), s, V2LU_B, wmul(si, 8), wmul(n, 8));
+    return 0;
+}
+
+// 1 when union reference x of array b sorts before the key: kind 0, the
+// account with haddr k; kind 1, the slot (k, hs); kind 2, any slot of owner
+// k (before the owner's first slot); kind 3, the owner's slots too (before
+// the next owner's).
+@span(k, 32, hs, 32) fn v2lu_before(kind: u64, b: u64, x: u64, k: u64, hs: u64) -> u64 {
+    let r = v2lu_rd(b, x);
+    if kind == 0 {
+        if pf_cmp(v2lu_ae(r), k) == 0 {
+            return 1;
+        }
+        return 0;
+    }
+    let e = v2lu_se(r);
+    if kind == 1 {
+        if v2l_scmp(e, k, hs) == 0 {
+            return 1;
+        }
+        return 0;
+    }
+    let c = pf_cmp(e, k);
+    if c == 0 || (kind == 3 && c == 1) {
+        return 1;
+    }
+    return 0;
+}
+
+// The first position in [lo, n) of array b whose reference does not sort
+// before the key (v2lu_before), found by galloping from lo: a key that
+// lands close to the last one costs a few comparisons, and the references
+// passed over are copied in bulk by the caller.
+@span(k, 32, hs, 32) fn v2lu_gallop(kind: u64, b: u64, lo: u64, n: u64, k: u64, hs: u64) -> u64 {
+    if lo >= n || v2lu_before(kind, b, lo, k, hs) == 0 {
+        return lo;
+    }
+    // lo sorts before; find hi that does not (or n)
+    let prev = lo;
+    let step = 1;
+    let hi = n;
+    let t = 0;
+    while t < 64 fuel 64 {
+        t = t + 1;
+        let x = wadd(lo, step);
+        if x >= n {
+            hi = n;
+            break;
+        }
+        if v2lu_before(kind, b, x, k, hs) == 0 {
+            hi = x;
+            break;
+        }
+        prev = x;
+        step = wmul(step, 2);
+    }
+    // prev sorts before, hi does not (or is n)
+    let a = wadd(prev, 1);
+    let it = 0;
+    while a < hi && it < 64 fuel 64 {
+        it = it + 1;
+        let mid = wadd(a, wsub(hi, a) / 2);
+        if v2lu_before(kind, b, mid, k, hs) == 1 {
+            a = wadd(mid, 1);
+        } else {
+            hi = mid;
+        }
+    }
+    return a;
+}
+
+// Layer l merged into the union: each of its entries found in the union by
+// galloping from the last one, the union's references between them copied
+// in bulk (an append costs the layer's entries times a few comparisons,
+// not one comparison per union entry, as the old two-way merge did).
 fn v2lu_add(l: u64) -> u64 {
     v2lu_init();
     if l >= V2L_LCAP {
@@ -1543,91 +1647,97 @@ fn v2lu_add(l: u64) -> u64 {
     if na > V2LU_CAP || ns > V2LU_CAP || v2lu_na > V2LU_CAP - na || v2lu_ns > V2LU_CAP - ns {
         return v2l_halt(V2L_HALT + 1);
     }
+    let z = bufaddr(v2l_ai_addr);
     // accounts: the layer's entry replaces the union's; a wipe sticks
+    let sb = v2lu_ac;
+    let db = 1 - sb;
+    let n = v2lu_na;
     let i = 0;
-    let j = 0;
     let k = 0;
-    let it = 0;
-    while (i < v2lu_na || j < na) && it < V2LU_CAP fuel V2LU_CAP {
-        it = it + 1;
-        let c = 0;
-        if j >= na {
-            c = 0;
-        } else if i >= v2lu_na {
-            c = 2;
-        } else {
-            c = pf_cmp(v2lu_ae(v2lu_rd(v2lu_ac, i)), v2l_ae(l, j));
+    let j = 0;
+    while j < na && j < V2LU_CAP fuel V2LU_CAP {
+        let e = v2l_ae(l, j);
+        let key = mpt_sl(e, V2L_AE, 0, 32);
+        let p = v2lu_gallop(0, sb, i, n, key, z);
+        v2lu_cp(sb, i, db, k, wsub(p, i));
+        k = wadd(k, wsub(p, i));
+        i = p;
+        let w = 0;
+        if (pf_r64(e, V2L_AE, 208) & V2_OP_WIPE) != 0 && v2l_canary != 2 {
+            w = V2LU_W;
         }
-        if c == 0 {
-            v2lu_wr(1 - v2lu_ac, k, v2lu_rd(v2lu_ac, i));
+        if i < n && pf_cmp(v2lu_ae(v2lu_rd(sb, i)), key) == 1 {
+            w = w | (v2lu_rd(sb, i) & V2LU_W);
             i = wadd(i, 1);
-        } else {
-            let r = (l << 32) | j;
-            let w = 0;
-            if (pf_r64(v2l_ae(l, j), V2L_AE, 208) & V2_OP_WIPE) != 0 && v2l_canary != 2 {
-                w = V2LU_W;
-            }
-            if c == 1 {
-                w = w | (v2lu_rd(v2lu_ac, i) & V2LU_W);
-                i = wadd(i, 1);
-            }
-            v2lu_wr(1 - v2lu_ac, k, r | w);
-            j = wadd(j, 1);
         }
+        v2lu_wr(db, k, (l << 32) | j | w);
         k = wadd(k, 1);
+        j = j + 1;
     }
-    v2lu_ac = 1 - v2lu_ac;
+    v2lu_cp(sb, i, db, k, wsub(n, i));
+    k = wadd(k, wsub(n, i));
     if k > V2LU_CAP {
         return v2l_halt(V2L_HALT + 1);
     }
+    v2lu_ac = db;
     v2lu_na = k;
-    // slots: an owner the layer wipes loses its older slots
+    // slots: an owner the layer wipes loses its older slots (a wipe sorts
+    // before the owner's slots, so the layer's own slots of it stay)
+    let ssb = 2 + v2lu_sc;
+    let sdb = 3 - v2lu_sc;
+    n = v2lu_ns;
     i = 0;
-    j = 0;
     k = 0;
-    it = 0;
-    let wo = 0;                    // the last owner checked: 1 + wiped
-    let wl = bufaddr(v2l_ai_hk);
-    while (i < v2lu_ns || j < ns) && it < V2LU_CAP fuel V2LU_CAP {
+    let ja = 0;
+    let js = 0;
+    let it = 0;
+    while it < V2LU_EV fuel V2LU_EV {
         it = it + 1;
-        let c2 = 0;
-        if j >= ns {
-            c2 = 0;
-        } else if i >= v2lu_ns {
-            c2 = 2;
-        } else {
-            let a = v2lu_se(v2lu_rd(2 + v2lu_sc, i));
-            let b = v2l_se(l, j);
-            c2 = pf_cmp(a, b);
-            if c2 == 1 {
-                c2 = pf_cmp(mpt_sl(a, V2_SSE, 32, 32), mpt_sl(b, V2_SSE, 32, 32));
+        // the next account of the layer that wipes its owner
+        let t = 0;
+        while ja < na && (pf_r64(v2l_ae(l, ja), V2L_AE, 208) & V2_OP_WIPE) == 0 && t < V2LU_CAP fuel V2LU_CAP {
+            ja = wadd(ja, 1);
+            t = t + 1;
+        }
+        let wipe = 0;
+        if ja < na {
+            if js >= ns {
+                wipe = 1;
+            } else if pf_cmp(mpt_sl(v2l_ae(l, ja), V2L_AE, 0, 32), mpt_sl(v2l_se(l, js), V2_SSE, 0, 32)) != 2 {
+                wipe = 1;
             }
         }
-        if c2 == 0 {
-            let r0 = v2lu_rd(2 + v2lu_sc, i);
-            let o = v2lu_se(r0);
-            if wo == 0 || v2_eq32(o, wl) == 0 {
-                v2_cp32(wl, o);
-                wo = 1 + v2l_wiped(l, o);
-            }
-            if wo == 1 {
-                v2lu_wr(3 - v2lu_sc, k, r0);
-                k = wadd(k, 1);
-            }
-            i = wadd(i, 1);
-        } else {
-            v2lu_wr(3 - v2lu_sc, k, (l << 32) | j);
-            k = wadd(k, 1);
-            j = wadd(j, 1);
-            if c2 == 1 {
+        if wipe == 1 {
+            let ow = mpt_sl(v2l_ae(l, ja), V2L_AE, 0, 32);
+            let p0 = v2lu_gallop(2, ssb, i, n, ow, z);
+            v2lu_cp(ssb, i, sdb, k, wsub(p0, i));
+            k = wadd(k, wsub(p0, i));
+            i = v2lu_gallop(3, ssb, p0, n, ow, z);
+            ja = wadd(ja, 1);
+        } else if js < ns {
+            let s = v2l_se(l, js);
+            let o = mpt_sl(s, V2_SSE, 0, 32);
+            let h = mpt_sl(s, V2_SSE, 32, 32);
+            let p1 = v2lu_gallop(1, ssb, i, n, o, h);
+            v2lu_cp(ssb, i, sdb, k, wsub(p1, i));
+            k = wadd(k, wsub(p1, i));
+            i = p1;
+            if i < n && v2l_scmp(v2lu_se(v2lu_rd(ssb, i)), o, h) == 1 {
                 i = wadd(i, 1);
             }
+            v2lu_wr(sdb, k, (l << 32) | js);
+            k = wadd(k, 1);
+            js = wadd(js, 1);
+        } else {
+            break;
         }
+    }
+    v2lu_cp(ssb, i, sdb, k, wsub(n, i));
+    k = wadd(k, wsub(n, i));
+    if k > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
     }
     v2lu_sc = 1 - v2lu_sc;
-    if k > V2LU_CAP {
-        return v2l_halt(V2L_HALT + 1);
-    }
     v2lu_ns = k;
     v2lu_adds = wadd(v2lu_adds, 1);
     return 0;
