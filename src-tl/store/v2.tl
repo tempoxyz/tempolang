@@ -1758,8 +1758,14 @@ var v2o_builds: u64;
 // Owner o's set built from the slot pages of hk: 1, or 0 when it has more
 // than V2O_MAX stored slots or a page does not check (pages as before).
 @span(hk, 32) fn v2o_build(o: u64, hk: u64) -> u64 {
+    if o >= V2O_N {
+        return 0;
+    }
     if v2o_mem == 0 {
         v2o_mem = mpt_block(V2O_B, 1);
+    }
+    if v2o_mem == 0 {
+        return 0;
     }
     pf_zero(mpt_sl(v2o_mem, V2O_B, o * V2O_SB, V2O_SB), V2O_SB);
     let buf = mpt_sl(v2o_mem, V2O_B, V2O_N * V2O_SB, V2O_DB);
