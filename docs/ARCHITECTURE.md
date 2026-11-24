@@ -2164,7 +2164,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_blk_open` | import.tl's imp_block_env and imp_u, the state's state_begin_block, then exec_block_begin on the env |
 | `src-tl/exec/par_ahead.tl` | `pax_dec` | node codec's dec_field over the len bytes at p into the parse tables' block 0: 0 when the block decodes whole |
 | `src-tl/exec/par_ahead.tl` | `pax_owner` | import.tl's imp_px_owner: the owner word of parse slot t from sender word s |
-| `src-tl/exec/par_ahead.tl` | `pax_kblk` | import.tl's imp_px_kblk: the decoded block's fork for the keys of its transactions |
+| `src-tl/exec/par_ahead.tl` | `pax_blk` | import.tl's imp_pa_blk on the decoded block: with keys 1 its fork for the keys of its transactions (imp_px_kblk); with root 1, 1 when its transactions root matches its header's |
 | `src-tl/exec/par_ahead.tl` | `pax_keys` | import.tl's imp_px_keys: parse slot t's predicted keys into side-table entry gk |
 | `src-tl/exec/par_ahead.tl` | `pax_sslice` | import.tl's imp_px_sched: owners for window transactions [g, g + n) from their headers and side-table entries |
 | `src-tl/exec/par_ahead.tl` | `pax_sched_put` | import.tl's imp_px_sched_put: the summary's TL_PX_SCHED counters |
@@ -6392,6 +6392,18 @@ the committer's log in mid-window behind a lossy own-write table) was
 removed on Nov 24: it stayed off, inside noise or a loss on every box
 measurement (docs/PERF.md), and once records were no longer refused for
 their senders' accounts the windows' ends cost little.
+Transactions roots off the committer (exec/par_ahead.tl pax_tri,
+node/import.tl imp_pa_txok): a worker idle in its window's log (pax_follow,
+past 64 looks) decodes the next block of the window it takes (blocks w,
+w + n, ...) two or more ahead of the committer's, computes its
+transactions root and, when it matches the header's, writes the window's
+generation into the block's word of the control page (IMP_PA_TROOT, before
+the headers; window g's block i at (g % 2) x 1024 + i). The committer's
+imp_body takes a word holding its window's generation as the root checked
+and computes the root itself otherwise. Each root was 14% of the
+committer at 16 cores; workers are idle only once their window's records
+are in, so about 30% of the blocks get theirs from a worker (61 of 200 on
+synth 200x16000).
 Conflict groups (TL_PX_SCHED, default 1; node/import.tl imp_px_keys and
 imp_px_sched). Owners by sender leave the workers blind to what their
 transactions share: on the synthetic h200 chain 13% of records came back

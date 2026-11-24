@@ -71,7 +71,7 @@
 // mappings of their own.
 const PAX_MAXW = 64;
 const PAX_CAP = 1048576;
-const PAX_HDR0 = 4096;
+const PAX_HDR0 = 20480;      // the control page, then the transactions-root words (import.tl IMP_PA_TROOT, 2 x IMP_PA_TRB)
 const PAX_ACK = 512;         // per worker: the last window whose log it replayed
 const PAX_GEN = 1024;        // the window the committer runs
 const PAX_CNT = 1032;        // blocks of window g, at PAX_CNT + 8 * (g % 2)
@@ -88,7 +88,7 @@ const PAX_SSZ = 135266304;   // a staging buffer: PAX_STAGE bytes, then 65536 sl
 const PAX_LOGCAP = 1073741824;
 const PAX_WREG = 1073741824;   // record bytes per worker and window (touched as used)
 const PAX_NONE = 18446744073709551615;
-const PAX_TABW = 9437696;    // words of the control page and the headers: (PAX_HDR0 + PX_HDR * PAX_CAP) / 8
+const PAX_TABW = 9439744;    // words of the control page and the headers: (PAX_HDR0 + PX_HDR * PAX_CAP) / 8
 const PAX_HW = 9;            // words per header (PX_HDR / 8)
 const PAX_BAD = 96;          // exit code of the halting checks below
 @range(64) var pax_w: u64;   // workers (0: off)
@@ -1122,6 +1122,7 @@ fn pax_before() -> u64 {
     imp_pa_g = pax_g;
     imp_pa_cap = PAX_CAP;
     imp_pa_gen = pax_gen;
+    imp_pa_bi = pax_i;
     imp_pa_n = 18446744073709551615;
     pax_tst(PAX_POS, (pax_gen << 32) | pax_g);
     pax_tst(PAX_POSB, (pax_gen << 32) | pax_i);
@@ -1434,7 +1435,7 @@ fn pax_follow(g: u64) -> u64 {
             i = 0;
         } else if fin == 1 {
             break;
-        } else {
+        } else if i < 64 || pax_tri() == 0 {
             pax_quit();
             cr_nap(i, 0);
             pax_nap(i);
@@ -1444,6 +1445,42 @@ fn pax_follow(g: u64) -> u64 {
     cr_ev(CR_WAPPLY, g);
     pax_settle();
     return 0;
+}
+
+// Idle in the log of its window (pax_follow): the transactions root of
+// the next block of the window this worker checks (blocks pax_wid, + nw,
+// ...) two or more ahead of the committer's, off the committer; a match
+// leaves the window in the block's word (import.tl imp_pa_txok). 1 when it
+// checked one.
+var pax_trn: u64;            // the next block, from pax_wid (pax_child)
+fn pax_tri() -> u64 {
+    let cp = pax_tld(PAX_POSB);
+    let cb = 0;
+    if (cp >> 32) > pax_gen {
+        return 0;
+    }
+    if (cp >> 32) == pax_gen {
+        cb = cp & 4294967295;
+    }
+    let i = pax_trn;
+    let nw = pax_w;
+    let cn = pax_ccnt;
+    if cn > IMP_PA_TRB {
+        cn = IMP_PA_TRB;
+    }
+    let lo = cb + 2;
+    if i < lo && nw > 0 {
+        i = i + (lo - i + nw - 1) / nw * nw;     // still this worker's: i % nw
+    }
+    if i >= cn || nw == 0 {
+        pax_trn = i;
+        return 0;
+    }
+    pax_trn = i + nw;
+    if pax_decode(i) != 18446744073709551615 && pax_blk(0, 1) == 1 {
+        pax_tst(IMP_PA_TROOT + 8 * ((pax_gen % 2) * IMP_PA_TRB + i), pax_gen);
+    }
+    return 1;
 }
 
 // Log entries [off, n) of log lb written to this worker's state: n.
@@ -1520,6 +1557,7 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
     pax_x0v = 0;
     exec_par_smode(pax_spec, 1);
     pax_wid = w;
+    pax_trn = w;
     pax_cf = 0;
     pax_csub = sub;
     pax_ccnt = cnt;
@@ -1799,7 +1837,7 @@ fn pax_sq_resolve() -> u64 {
         }
         span_st64(pax_g_bn(), 65536, i, n);
         if pax_sched != 0 {
-            pax_kblk();
+            pax_blk(1, 0);
         }
         let txs = fld(0, B_TXS);
         if n > IMP_MAX_TX || g >= 18446744069414584320 {
@@ -2292,8 +2330,8 @@ fn pax_summary() -> u64 {
     return imp_px_owner(t, s);
 }
 
-@trusted("import.tl's imp_px_kblk: the decoded block's fork for the keys of its transactions") fn pax_kblk() -> u64 {
-    return imp_px_kblk(0);
+@trusted("import.tl's imp_pa_blk on the decoded block: with keys 1 its fork for the keys of its transactions (imp_px_kblk); with root 1, 1 when its transactions root matches its header's") fn pax_blk(keys: u64, root: u64) -> u64 {
+    return imp_pa_blk(keys, root);
 }
 
 @trusted("import.tl's imp_px_keys: parse slot t's predicted keys into side-table entry gk") @pre(gk < PAX_CAP) fn pax_keys(t: u64, gk: u64) -> u64 {

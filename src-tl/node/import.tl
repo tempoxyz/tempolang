@@ -602,6 +602,8 @@ fn imp_body(blk: u64) -> u64 {
             return E_TX_ROOT;
         }
         imp_tx_root_checked = 1;
+    } else if imp_pa_txok() == 1 {
+        imp_tx_root_checked = 1;         // a TL_PARX worker matched it
     } else if imp_list_root(txs, 1, imp_root) == IF_OK {
         if mem_eq(txr, imp_root, 32) == 0 {
             return E_TX_ROOT;
@@ -1761,6 +1763,7 @@ var imp_pa_hdr: u64;
 var imp_pa_g: u64;
 var imp_pa_cap: u64;
 var imp_pa_gen: u64;
+var imp_pa_bi: u64;          // the block's place in its window
 var imp_pa_n: u64;
 var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose record is not in (recovering its sender when that is not in either)
 // Window owners (TL_PARX_OWN; node/handler.tl exec_par_own): window
@@ -2468,6 +2471,38 @@ fn imp_pxs_sx() -> u64 {
         pxs_sx = imp_env(bufaddr(pxs_k1), 12, 0) + 1;
     }
     return pxs_sx - 1;
+}
+
+// The control page's transactions-root words (exec/par_ahead.tl, before
+// the headers): window g's block i < IMP_PA_TRB at word (g % 2) *
+// IMP_PA_TRB + i holds g once a worker matched its transactions root.
+const IMP_PA_TROOT = 4096;
+const IMP_PA_TRB = 1024;
+
+// TL_PARX phase 1 on decoded block 0 (exec/par_ahead.tl pax_blk): with
+// keys 1 its fork for the keys of its transactions; with root 1, 1 when its
+// transactions root matches its header's.
+fn imp_pa_blk(keys: u64, root: u64) -> u64 {
+    if keys == 1 {
+        imp_px_kblk(0);
+    }
+    let txs = fld(0, B_TXS);
+    if root == 0 || pl[txs] == 0 || imp_list_root(txs, 1, imp_root) != IF_OK {
+        return 0;
+    }
+    return mem_eq(po[fld(imp_inner(fld(0, 0)), I_TX_ROOT)], imp_root, 32);
+}
+
+// The committer (imp_body): 1 when a worker matched this window block's
+// transactions root.
+fn imp_pa_txok() -> u64 {
+    if imp_pa_on == 0 || imp_pa_bi >= IMP_PA_TRB {
+        return 0;
+    }
+    if load64(imp_pa_tab + IMP_PA_TROOT + 8 * ((imp_pa_gen % 2) * IMP_PA_TRB + imp_pa_bi)) != imp_pa_gen {
+        return 0;
+    }
+    return 1;
 }
 
 // Phase 1 (exec/par_ahead.tl pax_p1): the fork of the block at parse
