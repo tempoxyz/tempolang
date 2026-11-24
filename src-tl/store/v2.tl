@@ -1831,16 +1831,19 @@ fn v2f_bit(o: u64, h: u64, put: u64) -> u64 {
         }
         pos = v2x_next(V2X_FS, pos);
     }
+    // each live layer's slots of hk (sorted by owner, then hashed slot)
     let l = 0;
     while l < v2l_count() && l < 4096 fuel 4096 {
-        let ns = v2l_ns(l);
-        let j = 0;
-        while j < ns fuel 268435456 {
-            let r = v2l_se(l, j);
-            if v2_eq32(r, hk) == 1 {
-                v2f_hs(o, mpt_sl(r, V2_SSE, 32, 32), 1);
+        let p = v2l_slo(l, hk, 0);
+        let it2 = 0;
+        while p < v2l_ns(l) && it2 < 268435456 fuel 268435456 {
+            it2 = it2 + 1;
+            let r = v2l_se(l, p);
+            if v2_eq32(r, hk) == 0 {
+                break;
             }
-            j = j + 1;
+            v2f_hs(o, mpt_sl(r, V2_SSE, 32, 32), 1);
+            p = p + 1;
         }
         l = l + 1;
     }
@@ -1894,7 +1897,7 @@ fn v2f_bit(o: u64, h: u64, put: u64) -> u64 {
 }
 
 // Counters: 0 misses answered absent, 1 filters built, 2 owners filtered, 3
-// owners back on the pages.
+// owners back on the pages (2 and 3 count the owners in that state).
 @total fn v2f_stat(i: u64) -> u64 {
     if i == 0 {
         return v2f_absent;
@@ -1905,8 +1908,8 @@ fn v2f_bit(o: u64, h: u64, put: u64) -> u64 {
     let n = 0;
     let j = 0;
     while j < V2F_N fuel V2F_N {
-        if (i == 2 && v2f_st[j] == 2) || (i == 3 && v2f_st[j] == 3) {
-            n = n + 1;
+        if v2f_st[j] == i {
+            n = wadd(n, 1);
         }
         j = j + 1;
     }

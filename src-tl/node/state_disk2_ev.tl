@@ -266,10 +266,38 @@ fn sd2e_evict() -> u64 {
     return 0;
 }
 
+var sd2e_m6: [u8; 32] = "state_disk2: filters absent ";
+var sd2e_m7: [u8; 16] = " built ";
+var sd2e_m8: [u8; 16] = " on ";
+var sd2e_m9: [u8; 16] = " off ";
+var sd2e_nidle: u64;
+
+// Every 1024 commits of the store's owner: the owner key filters'
+// counters (store/v2.tl v2f_*), once one was built.
+fn sd2e_flog() -> u64 {
+    sd2e_nidle = wadd(sd2e_nidle, 1);
+    if sd2e_nidle % 1024 != 0 || v2f_stat(1) == 0 {
+        return 0;
+    }
+    sd2e_puts(bufaddr(sd2e_m6), 32);
+    put_num(v2f_stat(0));
+    sd2e_puts(bufaddr(sd2e_m7), 16);
+    put_num(v2f_stat(1));
+    sd2e_puts(bufaddr(sd2e_m8), 16);
+    put_num(v2f_stat(2));
+    sd2e_puts(bufaddr(sd2e_m9), 16);
+    put_num(v2f_stat(3));
+    put(10);
+    return 0;
+}
+
 // ST_BK_IDLE: a commit ended (node/state_full.tl).
 fn sd2e_idle() -> u64 {
     if sd2_ready == 0 {
         return 0;
+    }
+    if sd2r_is() == 0 && syscall6(39, 0, 0, 0, 0, 0, 0) == sd2_pid {
+        sd2e_flog();
     }
     let rd = sd2r_is();
     if rd == 0 && syscall6(39, 0, 0, 0, 0, 0, 0) != sd2_pid {
