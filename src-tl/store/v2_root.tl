@@ -2381,6 +2381,9 @@ fn v2r_ah_put(t: u64, b: u64, j: u64, off: u64, n: u64) -> u64 {
 // Every ahead round answered, then every entry dropped, the ahead regions
 // from the start, every note to plan again, and the epoch as it is now.
 fn v2r_ah_flush() -> u64 {
+    if v2r_ahx == 2 {
+        v2r_xw(152, wadd(v2r_xg(152), 1));
+    }
     v2r_ah_wait();
     let i = 0;
     while i < v2r_nbe && i < V2R_BECAP fuel V2R_BECAP {
@@ -2803,7 +2806,7 @@ fn v2r_x_reset() -> u64 {
         i = i + 1;
     }
     let k = 0;
-    while k < 16 fuel 16 {
+    while k < 32 fuel 32 {
         v2r_xw(8 * k, 0);
         k = k + 1;
     }
@@ -2989,10 +2992,11 @@ fn v2r_x_stat(i: u64) -> u64 {
     if i == 4 {
         return v2r_xwhy;
     }
-    if i == 5 {
-        return v2r_xg(96);
+    if i >= 5 && i < 18 {
+        // 5 planned, 6 not, 7..10 not by reason, 11 advances, 12 flushes, 13 its ns planning
+        return v2r_xg(96 + 8 * (i - 5));
     }
-    return v2r_xg(104);
+    return 0;
 }
 
 // The ahead job whose summary trie t's bucket b may reuse, its staged

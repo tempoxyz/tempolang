@@ -56,13 +56,22 @@ fn v2r_x_advance(slot: u64) -> u64 {
 
 // The planner: a pass the node put (entry e, index idx), planned when its
 // view is the node's of that pass and no sync waits on it.
+// The planner: a pass not planned, for reason why (0 a sync waits on it,
+// 1 another generation, 2 no view taken, 3 its view is not the pass's).
+fn v2r_x_skipped(why: u64) -> u64 {
+    v2r_xskip = wadd(v2r_xskip, 1);
+    v2r_xw(104, v2r_xskip);
+    if why < 4 {
+        v2r_xw(112 + 8 * why, wadd(v2r_xg(112 + 8 * why), 1));
+    }
+    return 0;
+}
+
 @span(e, V2R_XE) fn v2r_x_pass(e: u64, idx: u64) -> u64 {
     let ask = v2r_xg(16);
     if ask != 0 && ask != v2r_xg(24) && idx < ask {
         // the node waits for its root: what is left is the root's
-        v2r_xskip = wadd(v2r_xskip, 1);
-        v2r_xw(104, v2r_xskip);
-        return 0;
+        return v2r_x_skipped(0);
     }
     v2r_xep[0] = pf_r64(e, V2R_XE, 16);
     v2r_xep[1] = pf_r64(e, V2R_XE, 24);
@@ -71,29 +80,26 @@ fn v2r_x_advance(slot: u64) -> u64 {
     let seq = pf_r64(e, V2R_XE, 48);
     v2r_xview = 0;
     if v2r_xep[0] != v2r_xgen {
-        // another generation: its tries are not the ones forked (the node
+        // another generation: its index is not the one forked (the node
         // forks another planner)
-        v2r_xskip = wadd(v2r_xskip, 1);
-        v2r_xw(104, v2r_xskip);
-        return 0;
+        return v2r_x_skipped(1);
     }
     if v2r_xvseq != seq {
+        v2r_xw(144, wadd(v2r_xg(144), 1));
         if v2r_x_advance(v2r_xslot) != 0 {
             v2r_xvseq = 0;
-            v2r_xskip = wadd(v2r_xskip, 1);
-        v2r_xw(104, v2r_xskip);
-            return 0;
+            return v2r_x_skipped(2);
         }
         v2r_xvseq = v2l_view_seq();
     }
     if v2r_xvseq != seq || v2_gen != v2r_xgen {
-        v2r_xskip = wadd(v2r_xskip, 1);
-        v2r_xw(104, v2r_xskip);
-        return 0;
+        return v2r_x_skipped(3);
     }
     v2r_xview = 1;
     v2r_xw(96, wadd(v2r_xg(96), 1));
-    return v2r_ah_go();
+    v2r_ah_go();
+    v2r_xw(160, v2r_ahns);
+    return 0;
 }
 
 // The planner: the entries put since, in order, and a sync answered once
