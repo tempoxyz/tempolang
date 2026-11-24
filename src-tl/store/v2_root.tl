@@ -55,7 +55,7 @@
 // ARCHITECTURE.md's trusted table).
 
 const V2R_WMAX = 16;
-const V2R_JE = 128;               // job: kind @0 | x @8 | d @16 | b @24 | lf @32 | ln @40 | rf @48 | rn @56 | w @64 | wiped @72 | owner 32 @96
+const V2R_JE = 128;               // job: kind @0 | x @8 | d @16 | b @24 | lf @32 | ln @40 | rf @48 | rn @56 | w @64 | wiped @72 | view @80 | bad @88 | owner 32 @96
 const V2R_JCAP = 4456448;         // V2_SSCAP + V2_SACAP
 const V2R_JB = 570425344;         // V2R_JCAP * V2R_JE
 const V2R_LB = 855638016;         // V2R_JCAP * V2_LR: staged leaves
@@ -954,6 +954,118 @@ fn v2r_merge(na: u64, nc: u64, base: u64) -> u64 {
     return wsub(k, base);
 }
 
+// v2r_merge, or v2r_merge3 for a job whose builder took its base (vh).
+fn v2r_mergej(j: u64, vh: u64, na: u64, nc: u64, nl: u64, base: u64) -> u64 {
+    if vh != 0 {
+        return v2r_merge3(j, na, nl, base);
+    }
+    return v2r_merge(na, nc, base);
+}
+
+// Ahead job j's base, taken by its builder at its plan's view (store/v2_root_rd.tl):
+// the layers' leaves of its range into array 2 (their count back) and,
+// unless a layer wiped the owner, the pages' leaves into array 0
+// (v2r_nbase), as v2r_overlay and v2r_refs would have named them.
+fn v2r_base(j: u64) -> u64 {
+    let e = v2r_jp(j);
+    let owner = mpt_sl(e, V2R_JE, 96, 32);
+    let d = v2r_ld(e, V2R_JE, 16);
+    let b = v2r_ld(e, V2R_JE, 24);
+    let lo8 = v2_lo8(b, d);
+    let hi8 = v2_hi8(b, d);
+    let nl = 0;
+    let wipe = 0;
+    if v2l_on() == 1 {
+        nl = v2l_leaves(V2X_FS, owner, lo8, hi8);
+        wipe = v2l_wipe;
+    }
+    v2r_nbase = 0;
+    if wipe == 0 {
+        v2r_nbase = v2_read_pages(0, V2X_FS, owner, lo8, hi8, 0);
+    }
+    return nl;
+}
+
+// v2r_merge3's heads: 1 the stored leaf i, 2 the layers' k, else the staged q.
+@span(return, V2_LR) fn v2r_m3p(src: u64, i: u64, k: u64, q: u64) -> u64 {
+    if src == 1 {
+        return v2_lrp(0, i);
+    }
+    if src == 2 {
+        return v2_lrp(2, k);
+    }
+    return v2r_lp(q);
+}
+
+// Into array 1 from base: job j's staged leaves (newest) over the layers'
+// (array 2, nl) over the stored ones (array 0, na), as v2r_ov_merge then
+// v2r_merge give them (a delete removes the key; canary 2 keeps a stored
+// leaf a delete meets). The count written.
+fn v2r_merge3(j: u64, na: u64, nl: u64, base: u64) -> u64 {
+    let e = v2r_jp(j);
+    let lf = v2r_ld(e, V2R_JE, 32);
+    let ln = v2r_ld(e, V2R_JE, 40);
+    if lf > V2R_JCAP || ln > V2R_JCAP - lf || ln > V2_LRCAP || na > V2_LRCAP || nl > V2_LRCAP {
+        return v2r_halt(V2R_HALT + 2);
+    }
+    let i = 0;
+    let k = 0;
+    let s = 0;
+    let o = base;
+    let it = 0;
+    while (i < na || k < nl || s < ln) && it < 16777216 fuel 16777216 {
+        it = it + 1;
+        // the smallest key, from its newest source
+        let q = wadd(lf, s);
+        let src = 0;
+        if s < ln {
+            src = 3;
+        }
+        if k < nl && (src == 0 || pf_cmp(v2_lrp(2, k), v2r_lp(q)) == 0) {
+            src = 2;
+        }
+        if i < na && (src == 0 || pf_cmp(v2_lrp(0, i), v2r_m3p(src, i, k, q)) == 0) {
+            src = 1;
+        }
+        let m = v2r_m3p(src, i, k, q);
+        let ea = 0;
+        if i < na && pf_cmp(v2_lrp(0, i), m) == 1 {
+            ea = 1;
+        }
+        let ek = 0;
+        if k < nl && pf_cmp(v2_lrp(2, k), m) == 1 {
+            ek = 1;
+        }
+        let es = 0;
+        if s < ln && pf_cmp(v2r_lp(wadd(lf, s)), m) == 1 {
+            es = 1;
+        }
+        let out = 0;
+        if src == 1 || pf_r64(m, V2_LR, 32) != 0 {
+            out = src;
+        } else if ea == 1 && v2_canary == 2 {
+            out = 1;
+        }
+        if out != 0 {
+            if o >= V2_LRCAP {
+                return v2r_halt(V2_HALT + 11);
+            }
+            rlp_copy_from(v2_lrp(1, o), V2_LR, 0, v2r_m3p(out, i, k, q), V2_LR, 0, V2_LR);
+            o = o + 1;
+        }
+        if ea == 1 {
+            i = wadd(i, 1);
+        }
+        if ek == 1 {
+            k = wadd(k, 1);
+        }
+        if es == 1 {
+            s = wadd(s, 1);
+        }
+    }
+    return wsub(o, base);
+}
+
 // The LEAF summary of leaf lr into result o, its value beside it.
 @span(lr, V2_LR, o, V2R_OE) fn v2r_leaf_sum(lr: u64, o: u64) -> u64 {
     let s = mpt_sl(o, V2R_OE, 48, V2_SE);
@@ -1456,6 +1568,7 @@ fn v2r_part(w: u64) -> u64 {
 fn v2r_part_r(w: u64, j0: u64, n: u64) -> u64 {
     let tp = v2r_ns();
     v2r_bsetup();
+    v2r_ndvh = 0;
     v2r_ncj = 0;
     let cap = v2r_chunk();
     let base = 0;
@@ -1466,17 +1579,44 @@ fn v2r_part_r(w: u64, j0: u64, n: u64) -> u64 {
             if v2r_ahm == 1 {
                 v2_bad = 0;
             }
-            let na = v2r_gather(j);
-            if v2r_ahm == 1 && v2_bad != 0 {
-                v2r_st(v2r_jp(j), V2R_JE, 88, 1);
-                v2_bad = 0;
+            let vh = v2r_ld(ej, V2R_JE, 80);
+            let na = 0;
+            let nc = 0;
+            let nl = 0;
+            if vh != 0 {
+                if v2r_ld(ej, V2R_JE, 0) != 0 || v2r_base_ok(vh) == 0 {
+                    // its plan's view is gone: never reused
+                    v2r_st(ej, V2R_JE, 88, 1);
+                    v2_bad = 0;
+                } else {
+                    // canary 1's layer scan uses array 1, the chunk's
+                    if v2l_canary == 1 && base > 0 {
+                        v2r_flush();
+                        base = 0;
+                    }
+                    nl = v2r_base(j);
+                    na = v2r_nbase;
+                    if v2_bad != 0 {
+                        v2r_st(ej, V2R_JE, 88, 1);
+                        v2_bad = 0;
+                    }
+                    nc = wadd(v2r_ld(ej, V2R_JE, 40), nl);
+                }
+            } else {
+                na = v2r_gather(j);
+                if v2r_ahm == 1 && v2_bad != 0 {
+                    v2r_st(v2r_jp(j), V2R_JE, 88, 1);
+                    v2_bad = 0;
+                }
+                nc = v2r_staged(j);
             }
-            let nc = v2r_staged(j);
             let up = wadd(na, nc);
-            if up > cap {
+            if vh != 0 && v2r_ld(ej, V2R_JE, 88) != 0 {
+                // nothing to build
+            } else if up > cap {
                 v2r_flush();
                 base = 0;
-                v2r_big(j, v2r_merge(na, nc, 0));
+                v2r_big(j, v2r_mergej(j, vh, na, nc, nl, 0));
             } else {
                 if wadd(base, up) > cap || v2r_ncj >= V2R_CH {
                     let t2 = v2r_ns();
@@ -1484,7 +1624,7 @@ fn v2r_part_r(w: u64, j0: u64, n: u64) -> u64 {
                     v2r_tb = wadd(v2r_tb, wsub(v2r_ns(), t2));
                     base = 0;
                 }
-                let nb = v2r_merge(na, nc, base);
+                let nb = v2r_mergej(j, vh, na, nc, nl, base);
                 if v2r_ncj >= V2R_CH {
                     return v2r_halt(V2R_HALT + 8);
                 }
@@ -1534,6 +1674,8 @@ fn v2r_serve(w: u64) -> u64 {
             v2r_rf = v2r_ahrf;
             v2r_o = v2r_aho;
             v2r_h = v2r_ahh;
+            v2r_radv = 0;
+            v2r_rd_sync();
             let ha = v2r_hp();
             v2_np = pf_r64(ha, V2R_HB, 8);
             v2_canary = pf_r64(ha, V2R_HB, 24);
@@ -1572,6 +1714,120 @@ fn v2r_serve(w: u64) -> u64 {
     return v2r_exit(0);
 }
 
+// --- the workers as readers (store/v2_root_rd.tl) ---
+
+// The view a base is taken at: the superblock generation, the layers by
+// id, and whether reads go through them.
+fn v2r_vh() -> u64 {
+    let n = v2l_count();
+    let h = v2_mix(v2_gen, wadd(n, 1));
+    h = v2_mix(h, v2l_on());
+    let l = 0;
+    while l < n && l < V2L_LCAP fuel V2L_LCAP {
+        h = v2_mix(h, v2l_id(l));
+        l = l + 1;
+    }
+    return h | 1;
+}
+
+// Before forking workers 1..r - 1 with root-ahead on: a reader slot for
+// each (v2r_rdw 1), or none.
+fn v2r_rd_slots(r: u64) -> u64 {
+    v2r_rdw = 0;
+    if v2r_ahen != 2 || v2r_fresh != 0 || r <= 1 || v2l_ctl == 0 || v2l_mine() == 0 {
+        return 0;
+    }
+    let ok = 1;
+    let w = 1;
+    while w < r && w < V2R_WMAX fuel V2R_WMAX {
+        v2r_rslot[w] = v2r_rd_reserve();
+        if v2r_rslot[w] == 0 {
+            ok = 0;
+        }
+        w = w + 1;
+    }
+    if ok == 1 {
+        v2r_rdw = 1;
+        return 0;
+    }
+    let w2 = 1;
+    while w2 < V2R_WMAX fuel V2R_WMAX {
+        if v2r_rslot[w2] != 0 {
+            v2r_rd_release(v2r_rslot[w2]);
+        }
+        v2r_rslot[w2] = 0;
+        w2 = w2 + 1;
+    }
+    return 0;
+}
+
+// In worker w, at its start: it holds its slot, at the view it was forked with.
+fn v2r_rd_take(w: u64) -> u64 {
+    v2r_rheld = 0;
+    v2r_myvh = 0;
+    v2r_me = w;
+    if v2r_rdw == 1 && w < V2R_WMAX && v2r_rslot[w] != 0 && v2r_rd_hold(v2r_rslot[w]) == 1 {
+        v2r_rheld = 1;
+        v2r_myvh = v2r_vh();
+    }
+    return 0;
+}
+
+// In a worker: its view moved to the node's newest (once a round): its
+// v2r_myvh, 0 when no view was taken.
+fn v2r_rd_move() -> u64 {
+    if v2r_radv == 1 || v2r_rheld == 0 {
+        return v2r_myvh;
+    }
+    v2r_radv = 1;
+    v2r_myvh = 0;
+    let w = v2r_me;
+    if w < V2R_WMAX && v2r_rd_advance(v2r_rslot[w]) == 0 {
+        v2r_myvh = v2r_vh();
+    }
+    return v2r_myvh;
+}
+
+// In a worker, at an ahead round: its view moved when the node's
+// published one differs (so its pins never hold much the node would free).
+fn v2r_rd_sync() -> u64 {
+    if v2r_inw == 0 || v2r_rheld == 0 {
+        return 0;
+    }
+    let n = v2l_view_word(2);
+    let same = 0;
+    if v2l_view_word(1) == v2_gen && n == v2l_count() {
+        same = 1;
+        if n > 0 && n <= V2L_LCAP && v2l_cr(V2L_IDS + 8 * (n - 1)) != v2l_id(n - 1) {
+            same = 0;
+        }
+    }
+    if same == 0 {
+        v2r_rd_move();
+    }
+    return 0;
+}
+
+// 1 when this builder holds view vh (a worker moves to the newest once if not).
+fn v2r_base_ok(vh: u64) -> u64 {
+    if v2r_inw == 1 {
+        if v2r_myvh != vh {
+            v2r_rd_move();
+        }
+        if v2r_myvh == vh {
+            return 1;
+        }
+        return 0;
+    }
+    if v2r_ndvh == 0 {
+        v2r_ndvh = v2r_vh();
+    }
+    if v2r_ndvh == vh {
+        return 1;
+    }
+    return 0;
+}
+
 // The final rounds' shared regions, mapped once.
 @once fn v2r_smap() -> u64 {
     if v2r_sj != 0 {
@@ -1599,6 +1855,7 @@ fn v2r_start() -> u64 {
     let me = v2r_getpid();
     v2r_owner = me;
     let r = v2r_workers();
+    v2r_rd_slots(r);
     let w = 1;
     while w < r && w < V2R_WMAX fuel V2R_WMAX {
         if v2r_pair(w) != 0 {
@@ -1615,6 +1872,7 @@ fn v2r_start() -> u64 {
             v2r_o = v2r_so;
             v2r_h = v2r_sh;
             v2r_close(v2r_ch[2 * w]);
+            v2r_rd_take(w);
             v2r_serve(w);
         }
         // only the worker holds its end: when it dies, the parent's reads
@@ -1656,6 +1914,17 @@ fn v2r_stop() -> u64 {
             w = w + 1;
         }
     }
+    if v2r_getpid() == v2r_owner {
+        let w2 = 1;
+        while w2 < V2R_WMAX fuel V2R_WMAX {
+            if v2r_rslot[w2] != 0 {
+                v2r_rd_release(v2r_rslot[w2]);
+            }
+            v2r_rslot[w2] = 0;
+            w2 = w2 + 1;
+        }
+    }
+    v2r_rdw = 0;
     v2r_live = 0;
     return 0;
 }
@@ -1817,6 +2086,16 @@ fn v2r_end() -> u64 {
 // TL_V2_AHEAD=0, and without workers (v2r_ah_config forces it in-line for
 // the tests). A process other than the one that mapped the ahead regions
 // (a forked speculative build) neither plans nor reuses.
+//
+// With workers, a plan names only the staged leaves and the view it was at
+// (v2r_vh, job @80): the workers are readers of the node's view
+// (store/v2_root_rd.tl: a reader slot reserved before each fork, held by
+// the worker, released at its reap), move to the node's newest view at
+// each ahead round, and take each job's base themselves (v2r_base: the
+// layers' leaves of its range, then its pages unless a layer wiped the
+// owner; v2r_merge3 merges the three). A builder that cannot hold the
+// job's view marks it bad (never reused); the epoch check at the root
+// stays as it was.
 
 const V2R_NCAP = 262144;          // notes
 const V2R_NE = 192;               // note: key @0 | changed @8 | hk 32 @16 | hs 32 @48 | val 32 @80 | raw 32 @112 | addr 20 @144 | map slot @168 | next in group (note + 1) @176 | group + 1 @184
@@ -1892,6 +2171,16 @@ var v2r_ahjobs: u64;
 var v2r_ahhits: u64;
 var v2r_ahmiss: u64;
 var v2r_ahns: u64;
+var v2r_rslot: [u64; 16];         // worker w's reader slot (store/v2_root_rd.tl): id + 1, or 0
+var v2r_rdw: u64;                 // 1: the workers are readers, an ahead job's builder takes its base
+var v2r_rheld: u64;               // in a worker: 1 once it holds its slot
+var v2r_radv: u64;                // in a worker: 1 once its view moved this round
+var v2r_myvh: u64;                // in a worker: the view it holds (v2r_vh), 0 when none
+var v2r_plvh: u64;                // the view this plan is at (0: the plan takes every base)
+var v2r_ndvh: u64;                // in the node, building ahead jobs in-line: its view, 0 not yet
+var v2r_rdbase: u64;              // ahead jobs whose builder took the base
+var v2r_me: u64;                  // in a worker: its index
+var v2r_nbase: u64;               // v2r_base: the page leaves it took
 
 // Tests: root-ahead on (in-line when no worker runs) or off.
 @total fn v2r_ah_config(on: u64) -> u64 {
@@ -2568,6 +2857,14 @@ fn v2r_ah_out() -> u64 {
     }
     v2r_st(v2r_op(jb), V2R_OE, 0, 0);
     v2r_take(jb, m);
+    if v2r_plvh != 0 {
+        // its builder takes the base, at this plan's view
+        v2r_st(v2r_jp(jb), V2R_JE, 80, v2r_plvh);
+        v2r_ah_put(t, b, jb, off, m);
+        v2r_rdbase = wadd(v2r_rdbase, 1);
+        v2r_ahjobs = wadd(v2r_ahjobs, 1);
+        return 0;
+    }
     // the bucket's base (the layers' leaves of its range and its page
     // refs) depends only on the epoch, which every entry shares: taken
     // once per bucket and epoch, then reused by every later plan of it
@@ -2778,6 +3075,10 @@ fn v2r_ah_go() -> u64 {
         return 0;
     }
     v2r_ah_in();
+    v2r_plvh = 0;
+    if v2r_rdw == 1 && v2r_live > 1 {
+        v2r_plvh = v2r_vh();
+    }
     let j0 = v2r_nj;
     v2r_ah_plan();
     let j1 = v2r_nj;
@@ -3192,6 +3493,9 @@ fn v2r_fix_all(acct: u64) -> u64 {
     }
     if i == 17 {
         return v2r_ahbase;
+    }
+    if i == 18 {
+        return v2r_rdbase;
     }
     if i == 10 {
         return v2r_nh;

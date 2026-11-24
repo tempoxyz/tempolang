@@ -135,7 +135,7 @@ var vd_orc: u64;                // 1: print tl-trie block lines
 var vd_ahead: u64;              // argument 15: root-ahead on
 var vd_ahn: u64;
 var vd_ahblk: u64;
-var vd_words: [u8; 240] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|v2_ahead rounds=| jobs=| hits=| misses=|";
+var vd_words: [u8; 240] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|v2_ahead rounds=| jobs=| hits=| misses=| based=|";
 
 fn vd_word(k: u64) -> u64 {
     let i = 0;
@@ -1088,7 +1088,27 @@ fn vd_mword(k: u64) -> u64 {
     return 0;
 }
 
+// Root-ahead's rounds, jobs, reuses, misses and jobs whose builder took
+// the base (store/v2_root.tl).
+fn vd_astats() -> u64 {
+    if vd_ahead == 1 {
+        vd_word(15);
+        put_num(v2r_stat(12));
+        vd_word(16);
+        put_num(v2r_stat(13));
+        vd_word(17);
+        put_num(v2r_stat(14));
+        vd_word(18);
+        put_num(v2r_stat(15));
+        vd_word(19);
+        put_num(v2r_stat(18));
+        put(10);
+    }
+    return 0;
+}
+
 fn vd_mstats() -> u64 {
+    vd_astats();
     vd_mword(0);
     put_num(v2m_stat(0));
     vd_mword(1);
@@ -1553,7 +1573,8 @@ fn main() -> u64 {
             st_keccak256(vd_raw + 32 * i0, 32, vd_hraw + 32 * i0);
             i0 = i0 + 1;
         }
-        v2r_config(1, 0);
+        // argument 7: root workers (tests/store/v2_root.sh), else in-line
+        v2r_config(rw, 0);
         return vd_kill(seed, blocks, pre);
     }
     let kmode = 0;
@@ -1780,17 +1801,7 @@ fn main() -> u64 {
         put_num(v2r_stat(3));
         put(10);
     }
-    if vd_ahead == 1 {
-        vd_word(15);
-        put_num(v2r_stat(12));
-        vd_word(16);
-        put_num(v2r_stat(13));
-        vd_word(17);
-        put_num(v2r_stat(14));
-        vd_word(18);
-        put_num(v2r_stat(15));
-        put(10);
-    }
+    vd_astats();
     vd_word(0);
     put(vd_mode);
     vd_word(1);
