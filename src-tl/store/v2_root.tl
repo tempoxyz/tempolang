@@ -1849,7 +1849,7 @@ const V2R_ASCAP = 2097152;        // staged leaves kept for the comparison
 const V2R_ASB = 402653184;        // V2R_ASCAP * V2_LR
 const V2R_AHALF = 2228224;        // V2R_JCAP / 2: the ahead regions start over past it
 const V2R_SKIP = 255;             // a reused job's worker: nobody builds it
-const V2R_AHQ = 4;                // ahead rounds in flight per worker
+const V2R_AHQ = 16;               // ahead rounds in flight per worker
 
 var v2r_ahen: u64;                // 0 unset, 1 off, 2 on (TL_V2_AHEAD, default on)
 var v2r_ahforce: u64;             // tests: ahead without workers, in-line
@@ -1926,6 +1926,9 @@ var v2r_xlost: u64;
 var v2r_xwhy: u64;                // the node: why its last planner was lost
 var v2r_xskip: u64;               // passes the planner did not plan (its view was not the node's)
 var v2r_xvseq: u64;               // the planner: the published view its own is
+@range(17) var v2r_xcoal: u64;    // the planner: passes in a row left to a later one
+const V2R_XLAG = 1024;            // entries queued behind a pass the planner leaves to a later one
+const V2R_XCOAL = 16;             // at most this many in a row
 var v2r_xgen: u64;                // the planner: the generation it was forked at
 var v2r_xs: u64;                  // the node: a pass's notes, staged here (private) until the pass
 @range(65537) var v2r_xsn: u64;

@@ -115,6 +115,14 @@ fn v2r_x_skipped(why: u64) -> u64 {
         // the node waits for its root: what is left is the root's
         return v2r_x_skipped(0);
     }
+    if wsub(v2r_xg(0), idx) > V2R_XLAG && v2r_xcoal < V2R_XCOAL {
+        // more notes and passes are queued behind it: a later pass plans
+        // these notes with them
+        v2r_xcoal = v2r_xcoal + 1;
+        v2r_xw(176, wadd(v2r_xg(176), 1));
+        return 0;
+    }
+    v2r_xcoal = 0;
     v2r_xep[0] = pf_r64(e, V2R_XE, 16);
     v2r_xep[1] = pf_r64(e, V2R_XE, 24);
     v2r_xep[2] = pf_r64(e, V2R_XE, 32);
