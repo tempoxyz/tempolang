@@ -82,6 +82,9 @@ var sd2_sts: u64;
 var sd2_fin_inb: u64;
 var sd2_kfast: u64;
 var sd2_kfall: u64;
+var sd2_spk: [u8; 16] = "TL_SPLITVAL=";
+var sd2_rslot: u64;                 // the split mempool reader's slot (v2e_reserve's id + 1)
+var sd2_radopt: u64;
 
 fn sd2_ms() -> u64 {
     syscall6(228, 1, sd2_ts, 0, 0, 0, 0);
@@ -212,7 +215,7 @@ fn sd2_loadall(a: u64, wipe: u64) -> u64 {
         sd2_die(97);
     }
     // a reader runs the iteration again when it met a reused page: the
-    // records it made before it are right (store/v2.tl v2_rd_refresh)
+    // records it made before it are right
     let t = 0;
     let again = 1;
     while again == 1 && t < 8 fuel 8 {
@@ -710,6 +713,11 @@ fn sd2_final(block: u64) -> u64 {
     if st_in_block == 1 {
         sd2_fin_inb = 1;
     }
+    // a reader slot no process took within 8 adoptions is given back
+    if sd2_rslot != 0 && v2l_pin_pid(sd2_rslot - 1) == 0 && v2e_adoptions() > wadd(sd2_radopt, 8) {
+        v2e_release(sd2_rslot);
+        sd2_rslot = 0;
+    }
     if sd2_final_kept(block) == 1 {
         return 0;
     }
@@ -821,8 +829,8 @@ fn sd2_ahead(s: u64) -> u64 {
 fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
     if st_fork_rd == 3 && sd2r_is() == 0 {
         // the split mempool process (node/spv.tl): a reader from here on
-        // (node/state_disk2_rd.tl)
-        sd2r_start();
+        // (node/state_disk2_rd.tl), over the slot reserved at open
+        sd2r_start(sd2_rslot);
     }
     if op == ST_BK_ACCT {
         return sd2_acct(x, y);
@@ -901,8 +909,14 @@ fn sb_store_load(path: u64) -> u64 {
     st_pmode = 1;
     st_fetch = 1;
     // forked readers (TL_SPLITVAL's mempool process) read it:
-    // node/state_disk2_rd.tl
+    // node/state_disk2_rd.tl. Its slot is reserved now, so its pins hold
+    // what it is forked with (released if it never takes it)
     st_fork_rd = 1;
+    sd2_rslot = 0;
+    if imp_env(bufaddr(sd2_spk), 12, 0) == 1 {
+        sd2_rslot = v2e_reserve();
+        sd2_radopt = v2e_adoptions();
+    }
     // "state file ok <entries>": the store's dump entries (datadir.tl meta)
     let n = v2_meta(sd2_meta);
     if n >= 64 {

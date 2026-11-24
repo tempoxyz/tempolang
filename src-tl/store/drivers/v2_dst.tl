@@ -94,16 +94,22 @@ var vd_rslot: u64;
 var vd_readers: u64;
 var vd_rbad: u64;
 var vd_rgood: u64;              // readers that checked everything and matched
-// Every other reader holds no epoch (store/v2.tl v2_rd_refresh): while it
-// runs the blocks write only accounts vd_rfz and up, and it checks the
-// accounts below against the model at its fork after two adoptions, each
-// read run again over the newest superblock when it met a reused page.
-// vd_rfresh: such readers that matched after at least one refresh;
-// vd_rcan 1 (canary 30): the reader never refreshes, and must fail.
-var vd_rfz: u64;
+// Every other reader advances (store/v2_merge.tl v2e_advance) to the
+// node's newest view (up to VD_ADV times, until two adoptions were seen),
+// and checks a digest of every account and slot it reads against the one
+// the node published for the view's newest block (vd_dig). When its view
+// names a pending layer (store/v2_delta.tl v2_pub_pending) it keeps a
+// digest of that layer's slot entries and, once the block is a layer of a
+// later view, checks that layer's entries give the same one (vd_pchk).
+// vd_rfresh: such readers that matched across an adoption. Canary 30
+// (v2e_canary 1): an advance keeps the old generation's index; 23
+// (v2l_canary 3): the node ignores every pin. Each must be caught.
+const VD_ADV = 40;
 var vd_rkind: u64;
+var vd_rcur: u64;               // the running reader's kind (1: advancing)
 var vd_rfresh: u64;
-var vd_rcan: u64;
+var vd_dig: u64;                // 65536 shared: 16 per block b % 2048 (b + 1 | digest); 40000 + 8 i: slot i's pending checks
+var vd_pchk: u64;
 var vd_mode: u64;
 var vd_fail: u64;
 var vd_roots: u64;
@@ -497,9 +503,6 @@ fn vd_block1() -> u64 {
     let k = 0;
     while k < ops fuel 1000 {
         let a = vd_below(VD_NA);
-        if vd_rfz > 0 && vd_rfz < VD_NA {
-            a = vd_rfz + a % (VD_NA - vd_rfz);
-        }
         let w = vd_below(100);
         if w < 8 {
             vd_put_acct(a);
@@ -792,79 +795,181 @@ fn vd_commit(b: u64) -> u64 {
     return v2_commit(b);
 }
 
-// A refreshing reader's read of every frozen account (below vd_rfz) and
-// its slots against the model at the fork; a read that met a page the
-// node reused runs again over the newest superblock.
-fn vd_rd_tries() -> u64 {
-    if v2_rd_bad() == 0 {
-        return 0;
-    }
-    if vd_rcan == 1 {
-        return 0;
-    }
-    v2_rd_refresh();
-    return 1;
+@total fn vd_mix(h: u64, w: u64) -> u64 {
+    let x = wmul(h ^ w, 0x9E3779B97F4A7C15);
+    return x ^ (x >> 29);
 }
 
-fn vd_check_frozen() -> u64 {
-    let dst = vd_tmp + 2200;
+fn vd_mix32(h: u64, p: u64) -> u64 {
+    let x = vd_mix(h, load64(p));
+    x = vd_mix(x, load64(p + 8));
+    x = vd_mix(x, load64(p + 16));
+    return vd_mix(x, load64(p + 24));
+}
+
+// The model's digest: every account's fields and, when it exists, its
+// slots (the committed state after the last commit).
+fn vd_digest_model() -> u64 {
+    let h = 7;
     let a = 0;
-    while a < vd_rfz && a < VD_NA fuel VD_NA {
+    while a < VD_NA fuel VD_NA {
         let m = vd_acc(a);
-        let f = 0;
-        let t = 0;
-        let again = 1;
-        while again == 1 && t < 8 fuel 8 {
-            v2_rd_clear();
-            f = v2_account(vd_addr + 32 * a, dst);
-            again = vd_rd_tries();
-            t = t + 1;
-        }
-        vd_ok(v2_rd_bad() == 0 && f == load64(m), 51);
-        if f == 1 && load64(m) == 1 {
-            vd_ok(load64(dst) == load64(m + 8), 52);
-            vd_ok(vd_eq(dst + 8, m + 16, 32), 53);
-        }
-        let s = 0;
-        while s < VD_NS fuel VD_NS {
-            let v = vd_tmp + 2400;
-            let g = 0;
-            t = 0;
-            again = 1;
-            while again == 1 && t < 8 fuel 8 {
-                v2_rd_clear();
-                g = v2_slot(vd_addr + 32 * a, vd_raw + 32 * s, v);
-                again = vd_rd_tries();
-                t = t + 1;
+        let ex = load64(m);
+        h = vd_mix(h, ex);
+        if ex == 1 {
+            h = vd_mix(h, load64(m + 8));
+            h = vd_mix32(h, m + 16);
+            h = vd_mix32(h, m + 48);
+            h = vd_mix32(h, m + 80);
+            let s = 0;
+            while s < VD_NS fuel VD_NS {
+                h = vd_mix32(h, vd_slot(a, s));
+                s = s + 1;
             }
-            vd_reads = vd_reads + 1;
-            if load64(m) == 1 {
-                vd_ok(v2_rd_bad() == 0 && vd_eq(v, vd_slot(a, s), 32) == 1, 54);
-            }
-            s = s + 1;
         }
         a = a + 1;
     }
+    return h;
+}
+
+// The same digest from the store's reads.
+fn vd_digest_store() -> u64 {
+    let dst = vd_tmp + 2200;
+    let v = vd_tmp + 2400;
+    let h = 7;
+    let a = 0;
+    while a < VD_NA fuel VD_NA {
+        let ex = v2_account(vd_addr + 32 * a, dst);
+        h = vd_mix(h, ex);
+        if ex == 1 {
+            h = vd_mix(h, load64(dst));
+            h = vd_mix32(h, dst + 8);
+            h = vd_mix32(h, dst + 40);
+            h = vd_mix32(h, dst + 104);
+            let s = 0;
+            while s < VD_NS fuel VD_NS {
+                v2_slot(vd_addr + 32 * a, vd_raw + 32 * s, v);
+                h = vd_mix32(h, v);
+                vd_reads = vd_reads + 1;
+                s = s + 1;
+            }
+        }
+        a = a + 1;
+    }
+    return h;
+}
+
+// Layer id's slot entries (owner, slot, value), as one digest.
+fn vd_digest_slots(id: u64) -> u64 {
+    let h = 11;
+    let n = v2l_id_ns(id);
+    let i = 0;
+    while i < n && i < 1048576 fuel 1048576 {
+        let e = v2l_id_se(id, i);
+        h = vd_mix32(h, e);
+        h = vd_mix32(h, e + 32);
+        h = vd_mix32(h, e + 64);
+        i = i + 1;
+    }
+    return vd_mix(h, n);
+}
+
+// The node, after block b's commit: the model's digest for it.
+fn vd_dig_put(b: u64) -> u64 {
+    if vd_dig == 0 {
+        return 0;
+    }
+    let o = 16 * (b % 2048);
+    store64(vd_dig + o + 8, vd_digest_model());
+    store64(vd_dig + o, b + 1);
     return 0;
 }
 
-// A refreshing reader: no epoch; exits 0 when every frozen read matched
-// after a refresh, 4 when it matched with none needed, 1 on a mismatch.
-fn vd_reader_fresh(ppid: u64) -> u64 {
-    v2wd_pdeath(ppid);
-    v2_rd_on();
-    let a0 = v2e_adoptions();
-    let i = 0;
-    while i < 5000 && v2e_adoptions() < a0 + 2 fuel 5000 {
+// In a reader: block b's digest as the node published it (it waits up to
+// a second for it), or V2_NONE.
+fn vd_dig_get(b: u64) -> u64 {
+    let o = 16 * (b % 2048);
+    let t = 0;
+    while t < 500 fuel 500 {
+        if load64(vd_dig + o) == b + 1 {
+            let d = load64(vd_dig + o + 8);
+            if load64(vd_dig + o) == b + 1 {
+                return d;
+            }
+        }
         v2wd_nap(2000);
-        i = i + 1;
+        t = t + 1;
     }
-    let f0 = vd_fail;
-    vd_check_frozen();
-    if vd_fail != f0 {
-        return v2wd_exit(1);
+    return V2_NONE;
+}
+
+// An advancing reader (see vd_rkind): exits 0 when every view it took
+// matched and one came after an adoption, 4 when all matched without
+// one, 1 on a mismatch, 3 when its slot or an advance failed.
+fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
+    v2wd_pdeath(ppid);
+    let p = v2e_take(slot);
+    if p == 0 {
+        return v2wd_exit(3);
     }
-    if v2_rd_refreshes() == 0 {
+    let g0 = v2_gen;
+    let gens = 0;
+    let bad = 0;
+    let pb = V2_NONE;
+    let pd = 0;
+    let pc = 0;
+    let vw = vd_tmp + 3000;
+    let k = 0;
+    // until two adoptions were seen, at four views at least
+    while k < VD_ADV && bad == 0 && (gens < 2 || k < 4 || (pc == 0 && k < 24)) fuel VD_ADV {
+        let sq = v2l_view_seq();
+        let w = 0;
+        while w < 500 && v2l_view_seq() == sq fuel 500 {
+            v2wd_nap(2000);
+            w = w + 1;
+        }
+        if v2e_advance(slot) != 0 {
+            bad = 3;
+        } else {
+            if v2_gen != g0 {
+                gens = gens + 1;
+                g0 = v2_gen;
+            }
+            v2e_view(vw);
+            let top = load64(vw + 40);
+            let d = vd_dig_get(top);
+            if d != V2_NONE && d != vd_digest_store() {
+                bad = 1;
+            }
+            // the pending layer, then the same block as a layer
+            let n = v2l_count();
+            if pb != V2_NONE {
+                let l = 0;
+                while l < n fuel 4096 {
+                    if v2l_block(l) == pb {
+                        if vd_digest_slots(v2l_id(l)) != pd {
+                            bad = 1;
+                        } else {
+                            pc = pc + 1;
+                        }
+                        pb = V2_NONE;
+                    }
+                    l = l + 1;
+                }
+            }
+            if pb == V2_NONE && load64(vw + 24) != 0 {
+                pb = load64(vw + 32);
+                pd = vd_digest_slots(load64(vw + 24) - 1);
+            }
+        }
+        k = k + 1;
+    }
+    store64(vd_dig + 40000 + 8 * (slot % 64), pc);
+    v2e_unpin(p);
+    if bad != 0 {
+        return v2wd_exit(bad);
+    }
+    if gens == 0 {
         return v2wd_exit(4);
     }
     return v2wd_exit(0);
@@ -908,14 +1013,17 @@ fn vd_reader_reap(wait: u64, kill: u64) -> u64 {
     if st == V2WD_RUN {
         return 0;
     }
-    if vd_rslot == 0 {
-        // a refreshing reader (no epoch)
-        vd_rfz = 0;
+    if vd_rcur == 1 {
+        // an advancing reader
         if kill == 0 && st == 0 {
             vd_rfresh = vd_rfresh + 1;
         }
         if kill == 0 && st == 4 {
             st = 0;
+        }
+        if vd_dig != 0 {
+            vd_pchk = vd_pchk + load64(vd_dig + 40000 + 8 * (vd_rslot % 64));
+            store64(vd_dig + 40000 + 8 * (vd_rslot % 64), 0);
         }
     }
     if kill == 0 && st != 0 {
@@ -925,9 +1033,7 @@ fn vd_reader_reap(wait: u64, kill: u64) -> u64 {
     if kill == 0 && st == 0 {
         vd_rgood = vd_rgood + 1;
     }
-    if vd_rslot != 0 {
-        v2e_release(vd_rslot);
-    }
+    v2e_release(vd_rslot);
     vd_rpid = 0;
     vd_rslot = 0;
     return 0;
@@ -938,30 +1044,24 @@ fn vd_reader_fork() -> u64 {
     if vd_rpid != 0 || vd_file == 0 {
         return 0;
     }
-    vd_rkind = 1 - vd_rkind;
-    if vd_rkind == 0 {
-        flush();
-        let ppid0 = v2wd_getpid();
-        vd_rfz = VD_NA / 2;
-        let pid0 = v2wd_fork();
-        if pid0 == 0 {
-            vd_reader_fresh(ppid0);
-            return 0;
-        }
-        vd_rpid = pid0;
-        vd_rslot = 0;
-        vd_readers = vd_readers + 1;
-        return 0;
-    }
     let slot = v2e_reserve();
     if slot == 0 {
         return 0;
     }
+    if vd_dig == 0 {
+        vd_dig = v2wd_shm(65536);
+    }
+    vd_rkind = 1 - vd_rkind;
+    vd_rcur = vd_rkind;
     flush();
     let ppid = v2wd_getpid();
     let pid = v2wd_fork();
     if pid == 0 {
-        vd_reader(slot, ppid);
+        if vd_rcur == 1 {
+            vd_reader_adv(slot, ppid);
+        } else {
+            vd_reader(slot, ppid);
+        }
         return 0;
     }
     vd_rpid = pid;
@@ -970,18 +1070,18 @@ fn vd_reader_fork() -> u64 {
     return 0;
 }
 
-var vd_mwords: [u8; 96] = "v2_dst merges forks=| adopts=| stalls=| retired=| readers=| checked=| fresh=|";
+var vd_mwords: [u8; 96] = "v2_dst merges forks=| adopts=| stalls=| retired=| readers=| checked=| fresh=| pending=|";
 
 fn vd_mword(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 80 && w < k fuel 80 {
+    while i < 96 && w < k fuel 96 {
         if vd_mwords[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 80 && vd_mwords[i] != '|' && vd_mwords[i] != 0 fuel 80 {
+    while i < 96 && vd_mwords[i] != '|' && vd_mwords[i] != 0 fuel 96 {
         put(vd_mwords[i]);
         i = i + 1;
     }
@@ -1003,6 +1103,8 @@ fn vd_mstats() -> u64 {
     put_num(vd_rgood);
     vd_mword(6);
     put_num(vd_rfresh);
+    vd_mword(7);
+    put_num(vd_pchk);
     put(10);
     flush();
     return 0;
@@ -1390,7 +1492,7 @@ fn main() -> u64 {
         can = vd_arg(10, 0);
     }
     if can >= 30 {
-        vd_rcan = can - 29;
+        v2e_canary = can - 29;
     } else if can > 20 {
         v2l_canary = can - 20;
     } else if can > 10 {
@@ -1557,6 +1659,14 @@ fn main() -> u64 {
         vd_ok(vd_eq(root, want, 32), 32);
         vd_cp(pend, want, 32);
         vd_roots = vd_roots + 1;
+        if vd_wal == 1 && vd_file == 1 && vd_below(2) == 0 {
+            // the batch published for readers before it is final
+            vd_ok(v2_pub_pending(b) == 0, 55);
+            if vd_rpid != 0 && vd_rcur == 1 {
+                // room for an advancing reader to take a view that names it
+                v2wd_nap(4000);
+            }
+        }
         if (mode == 'c' || mode == 'x') && vd_below(3) == 0 {
             sd_crash_at = sd_ops + 1 + vd_below(80);
             if vd_arg(14, 0) != 0 {
@@ -1603,6 +1713,7 @@ fn main() -> u64 {
             }
             vd_save();
             if vd_wal == 1 && vd_file == 1 {
+                vd_dig_put(b);
                 vd_reader_reap(0, 0);
                 if vd_below(12) == 0 {
                     vd_reader_fork();
