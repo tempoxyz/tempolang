@@ -2179,6 +2179,8 @@ var v2r_myvh: u64;                // in a worker: the view it holds (v2r_vh), 0 
 var v2r_plvh: u64;                // the view this plan is at (0: the plan takes every base)
 var v2r_ndvh: u64;                // in the node, building ahead jobs in-line: its view, 0 not yet
 var v2r_rdbase: u64;              // ahead jobs whose builder took the base
+var v2r_nhk: [u8; 32];
+var v2r_nhs: [u8; 32];
 var v2r_me: u64;                  // in a worker: its index
 var v2r_nbase: u64;               // v2r_base: the page leaves it took
 
@@ -2350,6 +2352,22 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
     if key == 0 || v2r_ah_ok() == 0 {
         return 0;
     }
+    let hk = bufaddr(v2r_nhk);
+    let hs = bufaddr(v2r_nhs);
+    st_keccak256(addr, 20, hk);
+    st_keccak256(slot, 32, hs);
+    return v2r_ah_note_h(key, addr, slot, val, hk, hs);
+}
+
+// v2r_ah_note with the trie keys given: hk = keccak(addr), hs =
+// keccak(slot) (the node's records hold both: store/state.tl ST_A_HKEY,
+// ST_S_HSLOT). A wrong one only costs a rebuild: the root compares the
+// staged leaves it planned with its own.
+@span(addr, 20, slot, 32, val, 32, hk, 32, hs, 32) fn v2r_ah_note_h(key: u64, addr: u64, slot: u64, val: u64, hk: u64, hs: u64) -> u64 {
+    v2r_setup();
+    if key == 0 || v2r_ah_ok() == 0 {
+        return 0;
+    }
     v2r_ah_setup();
     let h = v2_mix(key, 3) % V2R_NMAP;
     let it = 0;
@@ -2366,8 +2384,8 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
                 v2r_regroup = 1;
                 rlp_copy_from(e, V2R_NE, 144, addr, 20, 0, 20);
                 v2_cp32(mpt_sl(e, V2R_NE, 112, 32), slot);
-                st_keccak256(addr, 20, mpt_sl(e, V2R_NE, 16, 32));
-                st_keccak256(slot, 32, mpt_sl(e, V2R_NE, 48, 32));
+                v2_cp32(mpt_sl(e, V2R_NE, 16, 32), hk);
+                v2_cp32(mpt_sl(e, V2R_NE, 48, 32), hs);
                 v2_cp32(mpt_sl(e, V2R_NE, 80, 32), val);
                 v2r_st(e, V2R_NE, 8, 1);
             } else if v2_eq32(mpt_sl(e, V2R_NE, 80, 32), val) == 0 {
@@ -2392,8 +2410,8 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
     rlp_copy_from(e2, V2R_NE, 144, addr, 20, 0, 20);
     v2_cp32(mpt_sl(e2, V2R_NE, 112, 32), slot);
     v2_cp32(mpt_sl(e2, V2R_NE, 80, 32), val);
-    st_keccak256(addr, 20, mpt_sl(e2, V2R_NE, 16, 32));
-    st_keccak256(slot, 32, mpt_sl(e2, V2R_NE, 48, 32));
+    v2_cp32(mpt_sl(e2, V2R_NE, 16, 32), hk);
+    v2_cp32(mpt_sl(e2, V2R_NE, 48, 32), hs);
     v2r_st(e2, V2R_NE, 168, h);
     v2r_nmw(h, i + 1);
     v2r_nn = i + 1;

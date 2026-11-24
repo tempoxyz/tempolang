@@ -772,7 +772,7 @@ var sd2_ah_full: u64;               // 1: the next pass notes every listed slot
 fn sd2_ah_one(s: u64) -> u64 {
     let a = load64(s + ST_S_ACCT);
     if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 && sd2k_skip(s, 2) == 0 {
-        v2r_ah_note(s, a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL);
+        v2r_ah_note_h(s, a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL, a + ST_A_HKEY, s + ST_S_HSLOT);
     }
     return 0;
 }
