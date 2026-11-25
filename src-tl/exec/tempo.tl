@@ -1396,9 +1396,8 @@ const PX_DMAX = 16;
 @trusted("raw byte compare: callers pass n-byte buffers (record and row fields)") @pre(n <= 32) fn px_eqb(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 32 {
-        if load8(a + i) != load8(b + i) {
-            return 0;
-        }
+        if n - i >= 8 && load64(a + i) == load64(b + i) { i = i + 8; continue; }   // a word at a time while they agree
+        if load8(a + i) != load8(b + i) { return 0; }
         i = i + 1;
     }
     return 1;

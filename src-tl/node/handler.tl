@@ -161,9 +161,8 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 @trusted("raw byte loop: callers pass two n-byte buffers") fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1048576 {
-        if load8(a + i) != load8(b + i) {
-            return 0;
-        }
+        if n - i >= 8 && load64(a + i) == load64(b + i) { i = i + 8; continue; }   // a word at a time while they agree
+        if load8(a + i) != load8(b + i) { return 0; }
         i = i + 1;
     }
     return 1;
