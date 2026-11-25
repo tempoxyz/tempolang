@@ -166,6 +166,31 @@ var sx_faults: [u64; 20];
 @range(32) var sv_cfin: [u64; 256];
 @range(32) var sv_mynotar: [u64; 256];
 var sv_mynull: [u64; 256];
+// Our nullify and finalize of a view exclude each other (Simplex: a
+// validator that nullified a view never finalizes it, and one that
+// finalized never nullifies it). Each is a park session over its table
+// whose open token (the slot + 1) sx_open_n / sx_open_f give only while
+// the slot holds neither vote: the votes (sx_vote_nullify,
+// sx_vote_finalize) and the journal's replay of them (sx_jr_null,
+// sx_jr_fin) take it, a slot cleared for a new view ends what it held
+// (sx_clear_n, sx_clear_f), and any other store into the tables is 122
+// (docs/TYPESTATE.md, SvNull and SvFin).
+session SvNull {
+    -> SvOpenN by sx_open_n;
+    SvOpenN -> by sx_vote_nullify;
+    SvOpenN -> by sx_jr_null;
+    -> SvSetN by sx_setn_of;
+    SvSetN -> by sx_clear_n;
+    parks sv_mynull;
+}
+session SvFin {
+    -> SvOpenF by sx_open_f;
+    SvOpenF -> by sx_vote_finalize;
+    SvOpenF -> by sx_jr_fin;
+    -> SvSetF by sx_setf_of;
+    SvSetF -> by sx_clear_f;
+    parks sv_myfin;
+}
 @range(32) var sv_myfin: [u64; 256];
 var sv_certify: [u64; 256];
 var sv_rep: [u64; 256];
@@ -447,6 +472,69 @@ fn sxv_slot(v: u64) -> u64 {
     return SX_W * SX_NI;
 }
 
+// The open tokens: slot s + 1 while it holds neither our nullify nor our
+// finalize (sx_open_f lets SXM_FIN_AFTER_NULL, the DST's planted bug,
+// finalize after a nullify), else 0; the set ones while it holds that vote.
+fn sx_open_n(s: u64) -> SvOpenN {
+    if s < SX_NS && sv_mynull[s] == 0 && sv_myfin[s] == 0 {
+        return s + 1;
+    }
+    return 0;
+}
+fn sx_open_f(s: u64) -> SvOpenF {
+    if s < SX_NS && sv_myfin[s] == 0 && (sv_mynull[s] == 0 || sx_mutant == SXM_FIN_AFTER_NULL) {
+        return s + 1;
+    }
+    return 0;
+}
+fn sx_setn_of(s: u64) -> SvSetN {
+    if s < SX_NS && sv_mynull[s] != 0 {
+        return s + 1;
+    }
+    return 0;
+}
+fn sx_setf_of(s: u64) -> SvSetF {
+    if s < SX_NS && sv_myfin[s] != 0 {
+        return s + 1;
+    }
+    return 0;
+}
+// The slot of token value t (SX_NS for 0 or past it).
+@total fn sx_tslot(t: u64) -> u64 {
+    if t == 0 || t > SX_NS {
+        return SX_NS;
+    }
+    return t - 1;
+}
+fn sx_jr_null(t: SvOpenN) -> u64 {
+    let s = sx_tslot(t + 0);
+    if s < SX_NS {
+        sv_mynull[s] = 1;
+    }
+    return 0;
+}
+fn sx_jr_fin(t: SvOpenF, k1: u64) -> u64 {
+    let s = sx_tslot(t + 0);
+    if s < SX_NS {
+        sv_myfin[s] = k1;
+    }
+    return 0;
+}
+fn sx_clear_n(t: SvSetN) -> u64 {
+    let s = sx_tslot(t + 0);
+    if s < SX_NS {
+        sv_mynull[s] = 0;
+    }
+    return 0;
+}
+fn sx_clear_f(t: SvSetF) -> u64 {
+    let s = sx_tslot(t + 0);
+    if s < SX_NS {
+        sv_myfin[s] = 0;
+    }
+    return 0;
+}
+
 @pre(s < SX_NS && v < SX_VLIM) fn sx_slot_clear(s: u64, v: u64) -> u64 {
     sv_view[s] = v;
     sv_np[s] = 0;
@@ -454,8 +542,14 @@ fn sxv_slot(v: u64) -> u64 {
     sv_cnull[s] = 0;
     sv_cfin[s] = 0;
     sv_mynotar[s] = 0;
-    sv_mynull[s] = 0;
-    sv_myfin[s] = 0;
+    let cn = sx_setn_of(s);
+    if cn != 0 {
+        sx_clear_n(cn);
+    }
+    let cf = sx_setf_of(s);
+    if cf != 0 {
+        sx_clear_f(cf);
+    }
     sv_certify[s] = 0;
     sv_rep[s] = 0;
     sv_leader[s] = 0;
@@ -1181,7 +1275,11 @@ fn sx_enter(v: u64) -> u64 {
     return 1;
 }
 
-@pre(s < SX_NS) fn sx_vote_nullify(s: u64) -> u64 {
+fn sx_vote_nullify(t: SvOpenN) -> u64 {
+    let s = sx_tslot(t + 0);
+    if s >= SX_NS {
+        return 0;
+    }
     let me = sx_me[sx_inst];
     sv_mynull[s] = 1;
     if me < SX_NMAX {
@@ -1193,7 +1291,11 @@ fn sx_enter(v: u64) -> u64 {
     return 1;
 }
 
-@pre(s < SX_NS && k < SX_P) fn sx_vote_finalize(s: u64, k: u64) -> u64 {
+fn sx_vote_finalize(t: SvOpenF, k: u64) -> u64 {
+    let s = sx_tslot(t + 0);
+    if s >= SX_NS || k >= SX_P {
+        return 0;
+    }
     let me = sx_me[sx_inst];
     sv_myfin[s] = k + 1;
     if me < SX_NMAX {
@@ -1444,9 +1546,15 @@ fn sx_step_round() -> u64 {
                 eq = 1;
             }
             if sv_certify[s] == 1 && nl == 0 && eq == 0 {
-                sx_vote_finalize(s, k);
-            } else if sv_certify[s] == 3 && sv_mynull[s] == 0 {
-                sx_vote_nullify(s);
+                let tf = sx_open_f(s);
+                if tf != 0 {
+                    sx_vote_finalize(tf, k);
+                }
+            } else if sv_certify[s] == 3 {
+                let tn = sx_open_n(s);
+                if tn != 0 {
+                    sx_vote_nullify(tn);
+                }
             }
         }
         // A finalized view needs no certification of ours (its 2f+1
@@ -1707,8 +1815,9 @@ fn sx_begin(now: u64) -> u64 {
         return 0;
     }
     if sx_passive[sx_inst] == 0 && now >= sx_deadline[sx_inst] {
-        if sv_mynull[s] == 0 && sv_myfin[s] == 0 {
-            sx_vote_nullify(s);
+        let tn = sx_open_n(s);
+        if tn != 0 {
+            sx_vote_nullify(tn);
             sx_tally(s);
         } else {
             // Still stuck: retransmit this view's votes and those of the
@@ -1934,7 +2043,10 @@ fn sx_restore(now: u64) -> u64 {
         }
         if s < SX_NS {
             if kind == VoteKind.Nullify {
-                sv_mynull[s] = 1;
+                let jn = sx_open_n(s);
+                if jn != 0 {
+                    sx_jr_null(jn);
+                }
                 if me < SX_NMAX {
                     vt_null[s * SX_NMAX + me] = 1;
                 } else {
@@ -1951,7 +2063,10 @@ fn sx_restore(now: u64) -> u64 {
                             rt_fatal(70);
                         }
                     } else {
-                        sv_myfin[s] = k1;
+                        let jf = sx_open_f(s);
+                        if jf != 0 {
+                            sx_jr_fin(jf, k1);
+                        }
                         if me < SX_NMAX {
                             vt_fin[s * SX_NMAX + me] = k1;
                         } else {

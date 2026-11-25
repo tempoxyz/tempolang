@@ -181,6 +181,14 @@ store into rv_st, which could free one still in flight: 122) and
 bugrev/rv_retry_waiting (a request asked again for an entry that is not in
 flight: 112).
 
+## Planted consensus vote bugs (no past bug)
+
+Our nullify and finalize of a view exclude each other (docs/TYPESTATE.md,
+SvNull and SvFin); these cases put the votes back as plain slot calls in
+the real consensus/simplex.tl: bugrev/sx_fin_after_null (a finalize past
+our nullify, the DST's SXM_FIN_AFTER_NULL as source: 121) and
+bugrev/sx_null_after_fin (a deadline's nullify past our finalize: 121).
+
 ## Planted bugs (tests/oracle/mutants.txt)
 
 The oracle's mutants are bugs on purpose: each must make the tl precompile
