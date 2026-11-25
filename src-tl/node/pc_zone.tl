@@ -138,7 +138,7 @@ const ZC_T_CREATED = 5;
     return nd_mmap(m);
 }
 
-fn zc_scratch(nb: u64) -> u64 {
+@total fn zc_scratch(nb: u64) -> u64 {
     if nb > zc_scr_cap {
         zc_scr = zc_region(nb);
         zc_scr_cap = nb;
