@@ -133,6 +133,11 @@ var pr_ms: u64;                    // the last build's time (ms)
 var pr_ms_sel: u64;                // of it: the first selection's (ms)
 var pr_ms_exec: u64;               // of it: build execution (imp_execute, ms)
 var pr_fx_kid: u64;                // 1 in the forked child (pr_fx_child)
+// 1: pr_fx_take's next call loads the overlay of the child's block, which
+// it finds again by the block's digest (pr_fx + 136), never by a slot kept
+// across calls: the slot may have been dropped and reused meanwhile. A
+// flag, so a slot index stored here does not compile.
+@range(1) var pr_fx_ps: u64;
 // The build's stages in us (pr_begin zeroes them; a forked child's come
 // back through its header, an inline speculative build's through
 // pr_sp_stg): PR_G_CLS the selection's classification of new arrivals,
@@ -3523,7 +3528,7 @@ fn pr_fx_spawn(parent: u64, view: u64, ts_ms: u64) -> FxLive {
 // view on parent (the glue set the consensus context): 1 started; else
 // the build runs here (pr_sp_build).
 fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
-    pr_fx_reap();
+    pr_fx_reap(); pr_fx_ps = 0;                    // a new child: no deferred load of the last one's block
     pr_sp_ok = 0;
     if ovl_on() == 0 || vt_self_check != 0 {
         return pr_sp_build(parent, view, ts_ms);
@@ -3566,7 +3571,6 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
 // when it was built and is now a verified candidate, else 0.
 var pr_fx_hs: u64;                 // the taken child's head start: the view's ts less its fork's (ms)
 var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's load waits for the block's broadcast
-var pr_fx_ps: u64;                 // that block's slot + 1: pr_fx_take's next call loads it
 // The taken block's overlay from the child's write set (slot s, its parent
 // parent): 1 when it holds it (VT_VALID), else 0 (counted as lost).
 fn pr_fx_load(s: u64, parent: u64) -> u64 {
@@ -3587,11 +3591,11 @@ fn pr_fx_load(s: u64, parent: u64) -> u64 {
 }
 
 // Takes the child's block for view on parent (1, its digest at out), else
-// 0. With pr_fx_dd its overlay is left to the next call (pr_fx_ps), which
+// 0. With pr_fx_dd its overlay is left to the next call (pr_fx_ps: found by its digest), which
 // node_propose makes after it broadcast the block: the peers start their
 // verification without waiting for the load.
 fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
-    if pr_fx_ps != 0 && mem_eq(bufaddr(vt_par) + (pr_fx_ps - 1) * 32, parent, 32) == 1 { return pr_fx_load(pr_fx_ps - 1, parent); }
+    if pr_fx_ps == 1 && vt_find(pr_fx + 136) != VT_NONE && mem_eq(bufaddr(vt_par) + vt_find(pr_fx + 136) * 32, parent, 32) == 1 { return pr_fx_load(vt_find(pr_fx + 136), parent); }
     pr_fx_ps = 0;
     if pr_fx_pid[0] == 0 {
         return 0;
@@ -3628,7 +3632,7 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         vt_n_spec_lost = vt_n_spec_lost + 1;
         return 0;
     }
-    if vt_st[s] != VT_VALID && pr_fx_dd == 1 { pr_fx_ps = s + 1; } else if pr_fx_load(s, parent) == 0 { return 0; }
+    if vt_st[s] != VT_VALID && pr_fx_dd == 1 { pr_fx_ps = 1; } else if pr_fx_load(s, parent) == 0 { return 0; }
     // the child's receipts, kept as pr_seal keeps a build's
     vt_rx_take(dig, h, PR_FX_SEL, PR_FX_RX);
     mem_copy(out, dig, 32);

@@ -162,7 +162,11 @@ marked verified by a direct store into vt_st: 122),
 bugrev/vt_verdict_unchecked (an invalid verdict given to a slot not
 checked to still hold its block, as after an eviction: 127) and
 bugrev/vt_invalid_to_valid (a slot marked verified from any taken slot,
-so an invalid block could flip to verified: 112).
+so an invalid block could flip to verified: 112). Beside the session,
+bugrev/fx_slot_kept puts back propose.tl's deferred overlay load keeping
+its block's slot index across calls (a slot dropped and reused meanwhile
+would take the child's write set for another block): pr_fx_ps is a
+@range(1) flag and the load finds the block by digest, so the index is 71.
 
 ## Planted worker table bugs (#518's class)
 
