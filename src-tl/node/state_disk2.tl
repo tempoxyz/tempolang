@@ -920,7 +920,7 @@ fn sb_store_load(path: u64) -> u64 {
     // node/state_disk2_rd.tl. Its slot is reserved now, so its pins hold
     // what it is forked with (released if it never takes it)
     st_fork_rd = 1;
-    sd2_rslot = 0;
+    sd2_rslot = sl2_open();
     if imp_env(bufaddr(sd2_spk), 12, 0) == 1 {
         sd2_rslot = v2e_reserve();
         sd2_radopt = v2e_adoptions();
