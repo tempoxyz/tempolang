@@ -3285,6 +3285,20 @@ fn v2r_sl_drain(upto: u64) -> u64 {
     return n;
 }
 
+// The sealer, at a root: v2r_sl_drain's notes without the planning, so the
+// root waits for no round the drain would send; the buckets they change
+// are built by the root (a note marks its group for the next plan).
+fn v2r_sl_drain_np(upto: u64) -> u64 {
+    if v2r_rg_on() == 0 {
+        return 0;
+    }
+    if v2r_sl_attach() != 0 {
+        return 0;
+    }
+    v2r_sldrains = wadd(v2r_sldrains, 1);
+    return wadd(v2r_sl_drain1(0, upto), v2r_sl_drain1(1, upto));
+}
+
 // The sealer, after a pop or a re-fork: its notes dropped (its plans are
 // dropped at the next epoch check). The rings read on from their tails.
 fn v2r_sl_reset() -> u64 {

@@ -657,7 +657,13 @@ fn vd_block() -> u64 {
     } else if vd_ahead == 2 {
         v2r_rg_block(vd_ahblk, 0);
         v2r_rg_test(0);
-        v2r_sl_drain(vd_ahblk);
+        // at the block's end: notes only (v2r_sl_drain_np) every other
+        // block, as a sealer's root-time drain may
+        if vd_ahblk % 2 == 0 {
+            v2r_sl_drain_np(vd_ahblk);
+        } else {
+            v2r_sl_drain(vd_ahblk);
+        }
     }
     return rc0;
 }
