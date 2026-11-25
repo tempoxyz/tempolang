@@ -114,6 +114,8 @@ var v2r_tpl: u64;                 // planning the storage round (ns)
 var v2r_trt: u64;                 // all of v2r_roots (ns)
 var v2r_fx: u64;                  // queued fixes: t | k | p | cnt | hash 32
 var v2r_nhk: [u8; 32];
+var v2r_epw: [u64; 8];            // roots whose epoch moved, by part (v2r_ah_epwhy)
+var v2r_mw: [u64; 8];             // ahead misses: 0 no entry, 1 other leaf count, 2 not built, 3 other leaves
 var v2r_nhs: [u8; 32];
 @range(65537) var v2r_nfx: u64;
 var v2r_tsb: [u8; 16];
@@ -2418,6 +2420,32 @@ fn v2r_ah_idh(n: u64) -> u64 {
     return h;
 }
 
+// Why a root found the epoch moved: one count per part that differs
+// (0 none was set, 1 generation, 2 layer count, 3 layer bytes, 4 overlay
+// switch, 5 layer ids).
+fn v2r_ah_epwhy() -> u64 {
+    if v2r_ahepok == 0 {
+        v2r_epw[0] = wadd(v2r_epw[0], 1);
+        return 0;
+    }
+    if v2r_ahep[0] != v2_gen {
+        v2r_epw[1] = wadd(v2r_epw[1], 1);
+    }
+    if v2r_ahep[1] != v2l_count() {
+        v2r_epw[2] = wadd(v2r_epw[2], 1);
+    }
+    if v2r_ahep[2] != v2l_bytes() {
+        v2r_epw[3] = wadd(v2r_epw[3], 1);
+    }
+    if v2r_ahep[3] != v2l_on() {
+        v2r_epw[4] = wadd(v2r_epw[4], 1);
+    }
+    if v2r_ah_idh(v2l_count()) != v2r_ahidh {
+        v2r_epw[5] = wadd(v2r_epw[5], 1);
+    }
+    return 0;
+}
+
 fn v2r_ah_epoch_set() -> u64 {
     v2r_ahidh = v2r_ah_idh(v2l_count());
     v2r_ahep[0] = v2_gen;
@@ -2833,6 +2861,8 @@ fn v2r_ah_final() -> u64 {
     v2r_ah_wait();
     if v2r_ah_epoch_same() == 1 {
         v2r_ahuse = 1;
+    } else {
+        v2r_ah_epwhy();
     }
     return 0;
 }
@@ -2843,6 +2873,7 @@ fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
     let ei = v2r_ah_get(t, b);
     if ei == V2_NONE {
         v2r_ahmiss = wadd(v2r_ahmiss, 1);
+        v2r_mw[0] = wadd(v2r_mw[0], 1);
         return V2_NONE;
     }
     let e = v2r_bep(ei);
@@ -2850,6 +2881,11 @@ fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
     let off = v2r_ld(e, V2R_BEE, 16);
     if v2r_ld(e, V2R_BEE, 24) != nc || j >= V2R_JCAP || v2r_ld(v2r_aop(j), V2R_OE, 0) != 1 {
         v2r_ahmiss = wadd(v2r_ahmiss, 1);
+        if v2r_ld(e, V2R_BEE, 24) != nc {
+            v2r_mw[1] = wadd(v2r_mw[1], 1);
+        } else {
+            v2r_mw[2] = wadd(v2r_mw[2], 1);
+        }
         return V2_NONE;
     }
     let k = 0;
@@ -2859,10 +2895,12 @@ fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
         let vl = v2r_ld(a, V2_LR, 32);
         if v2_eq32(a, c) == 0 || vl != v2r_ld(c, V2_LR, 32) || vl > V2_VMAX {
             v2r_ahmiss = wadd(v2r_ahmiss, 1);
+            v2r_mw[3] = wadd(v2r_mw[3], 1);
             return V2_NONE;
         }
         if v2r_eqn(mpt_sl(a, V2_LR, 40, vl), mpt_sl(c, V2_LR, 40, vl), vl) == 0 {
             v2r_ahmiss = wadd(v2r_ahmiss, 1);
+            v2r_mw[3] = wadd(v2r_mw[3], 1);
             return V2_NONE;
         }
         k = k + 1;
@@ -3441,6 +3479,16 @@ fn v2r_fix_all(acct: u64) -> u64 {
     }
     if i == 17 {
         return v2r_ahbase;
+    }
+    if i >= 24 && i < 30 {
+        // roots whose epoch moved: 24 none set, 25 generation, 26 layer
+        // count, 27 layer bytes, 28 overlay switch, 29 layer ids
+        return v2r_epw[i - 24];
+    }
+    if i >= 30 && i < 34 {
+        // misses: 30 no entry, 31 another leaf count, 32 not built, 33
+        // other leaves
+        return v2r_mw[i - 30];
     }
     if i == 10 {
         return v2r_nh;
