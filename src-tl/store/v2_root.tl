@@ -55,7 +55,7 @@
 // ARCHITECTURE.md's trusted table).
 
 const V2R_WMAX = 16;
-const V2R_JE = 128;               // job: kind @0 | x @8 | d @16 | b @24 | lf @32 | ln @40 | rf @48 | rn @56 | w @64 | wiped @72 | owner 32 @96
+const V2R_JE = 128;               // job: kind @0 | x @8 | d @16 | b @24 | lf @32 | ln @40 | rf @48 | rn @56 | w @64 | wiped @72 | ahead result + 1 @80 (kind 2) | bad @88 | owner 32 @96
 const V2R_JCAP = 4456448;         // V2_SSCAP + V2_SACAP
 const V2R_JB = 570425344;         // V2R_JCAP * V2R_JE
 const V2R_LB = 855638016;         // V2R_JCAP * V2_LR: staged leaves
@@ -597,6 +597,31 @@ fn v2r_kset(k: u64, src: u64, len: u64, dst: u64) -> u64 {
     return j;
 }
 
+// A reused job (kind 2) for bucket b at depth d of index x: ahead job ah's
+// result is its own (@80, ah + 1; v2r_apply_bucket reads it there). Only
+// the fields a reused job is read by are written.
+fn v2r_job_hit(x: u64, d: u64, b: u64, ah: u64) -> u64 {
+    if v2r_nj >= V2R_JCAP || ah >= V2R_JCAP {
+        return v2r_halt(V2R_HALT + 1);
+    }
+    let j = v2r_nj;
+    let e = v2r_jp(j);
+    store64(e, 2);
+    store64(e + 8, x);
+    store64(e + 16, d);
+    store64(e + 24, b);
+    store64(e + 32, v2r_nl);
+    store64(e + 40, 0);
+    store64(e + 48, v2r_nr);
+    store64(e + 56, 0);
+    store64(e + 64, V2R_SKIP);
+    store64(e + 72, 0);
+    store64(e + 80, ah + 1);
+    store64(e + 88, 0);
+    v2r_nj = j + 1;
+    return j;
+}
+
 // The first n leaves of v2.tl's array 2 as job j's staged leaves.
 fn v2r_take(j: u64, n: u64) -> u64 {
     let e = v2r_jp(j);
@@ -766,10 +791,9 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
             ah = v2r_ah_hit(t, b, nc);
         }
         if ah != V2_NONE {
-            // built ahead from these very leaves over this base
-            let jc = v2r_job(2, x, d, b, owner, 0);
-            v2r_st(v2r_jp(jc), V2R_JE, 64, V2R_SKIP);
-            rlp_copy_from(v2r_op(jc), V2R_OE, 0, v2r_aop(ah), V2R_OE, 0, V2R_OE);
+            // built ahead from these very leaves over this base: applied
+            // from the ahead result itself
+            v2r_job_hit(x, d, b, ah);
         } else {
             let jb = v2r_job(0, x, d, b, owner, 0);
             v2r_take(jb, nc);
@@ -2857,11 +2881,23 @@ fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
 
 // --- applying the results (the parent) ------------------------------------------
 
+// Job j's result: its own, or a reused job's ahead result (v2r_job_hit).
+@span(return, V2R_OE) fn v2r_resp(j: u64) -> u64 {
+    if pf_r64(v2r_jp(j), V2R_JE, 0) == 2 {
+        let ah = pf_r64(v2r_jp(j), V2R_JE, 80);
+        if ah == 0 || ah > V2R_JCAP {
+            exit(V2R_HALT + 1);
+        }
+        return v2r_aop(ah - 1);
+    }
+    return v2r_op(j);
+}
+
 // Job j's summary (a bucket of trie t) into the level arrays; a LEAF gets
 // a fresh value slot.
 fn v2r_apply_bucket(t: u64, j: u64) -> u64 {
     let e = v2r_jp(j);
-    let o = v2r_op(j);
+    let o = v2r_resp(j);
     let r = mpt_sl(o, V2R_OE, 48, V2_SE);
     if v2_s_kind(r) != V2_LEAF {
         // the result's summary as it is (a LEAF's needs its value slot)
