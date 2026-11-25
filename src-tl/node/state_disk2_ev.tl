@@ -240,6 +240,10 @@ fn sd2e_log(a: u64, s: u64, c: u64, ms: u64) -> u64 {
     return 0;
 }
 
+@trusted("node/state_disk2_pf.tl's sd2p_drop (@legacy, not checked yet): what was read ahead of the ring is not used after the tables are emptied") fn sd2e_pf_drop() -> u64 {
+    return sd2p_drop();
+}
+
 // Every record dropped (the caller checked sd2e_quiet).
 fn sd2e_evict() -> u64 {
     let t0 = sd2e_now();
@@ -250,6 +254,7 @@ fn sd2e_evict() -> u64 {
     sd2e_rs = wadd(sd2e_rs, ns);
     sd2e_rc = wadd(sd2e_rc, nc);
     sd2e_reset();
+    sd2e_pf_drop();
     state_hint_set(0);
     sd2e_forget();
     v2r_ah_clear();

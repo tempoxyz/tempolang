@@ -836,7 +836,8 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
         return sd2_acct(x, y);
     }
     if op == ST_BK_SLOT {
-        if load64(x + ST_A_PRE) == 1 {
+        // the expiring-nonce ring read ahead (node/state_disk2_pf.tl)
+        if load64(x + ST_A_PRE) == 1 && sd2p_hint(x, y) == 0 {
             sd2r_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL);
         }
         return 0;
