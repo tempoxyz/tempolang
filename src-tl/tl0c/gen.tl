@@ -4278,6 +4278,17 @@ fn gen_func_body(i: u64) -> u64 {
     asm_b3(0x48, 0x3d, 0x00);
     asm_b3(0xf0, 0xff, 0xff);
     asm_jcc(ASM_CC_A, t0_g_trap);
+    // The mapping asks for transparent huge pages (madvise(base, len,
+    // MADV_HUGEPAGE), its answer ignored; rsi still holds len): push rax;
+    // mov rdi, rax; mov edx, 14; mov eax, 28; syscall; pop rax.
+    asm_byte(0x50);
+    asm_b3(0x48, 0x89, 0xc7);
+    asm_byte(0xba);
+    asm_u32(14);
+    asm_byte(0xb8);
+    asm_u32(28);
+    asm_syscall();
+    asm_byte(0x58);
     asm_ret();
     // arena_alloc: rax = bytes -> rax = zeroed, 8-aligned memory.
     let have = asm_label();
@@ -4375,6 +4386,20 @@ fn gen_program() -> u64 {
     if rt_used {
         asm_movabs_rcx(t0_rt_at(16));
         asm_b3(0x48, 0x89, 0x21);
+        // The RW segment (vaddr 0x10000000, data_size bytes, mostly zero
+        // pages) asks for transparent huge pages, the answer ignored:
+        // mov edi, 0x10000000; movabs rsi, data_size; mov edx, 14;
+        // mov eax, 28; syscall (before the carry register is set: it
+        // clobbers rcx and r11).
+        asm_byte(0xbf);
+        asm_u32(0x10000000);
+        asm_b2(0x48, 0xbe);
+        asm_u64(data_size);
+        asm_byte(0xba);
+        asm_u32(14);
+        asm_byte(0xb8);
+        asm_u32(28);
+        asm_syscall();
     }
     if cy_used {
         // The carry register starts at 0: xor r11d, r11d.
