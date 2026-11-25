@@ -426,13 +426,14 @@ fn pax_zero(m: u64) -> u64 {
     // An unset TL_PARX_D on 24 or more allowed CPUs splits each root over
     // 4 processes (Moderato 350001-355000 replay, median Mgas/s: 6,173
     // against 5,184 with one root process at 16 cores, 6,051 against 5,458
-    // at 48), on 16 to 23 over 3: the fourth core runs a worker instead
-    // (synth 200x16000 at 16 cores, 11 workers busy 98% of the replay and
-    // the verifier's 4 CPUs idle ~70%: 10,080 -> 10,462 Mgas/s, 12 workers).
+    // at 48), on 16 to 23 over 2: the other cores run workers instead
+    // (synth 200x16000 at 16 cores, the workers busy ~96% of the replay and
+    // the root processes' CPUs idle ~45% with the shared rings, store/
+    // trie_async.tl: 11,700 -> 11,930 Mgas/s, 13 workers).
     if pax_dauto == 1 && na >= 16 {
         pax_d = 4;
         if na < 24 {
-            pax_d = 3;
+            pax_d = 2;
         }
     }
     let s = bufaddr(pax_sm);     // the committer's core
