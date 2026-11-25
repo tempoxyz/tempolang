@@ -4130,9 +4130,8 @@ fn v2_parse() -> u64 {
     return 0;
 }
 
-// The index chunks and TT pages the meta names, read and checked; the
-// summaries above each trie's buckets rebuilt.
-fn v2_load_pages() -> u64 {
+// The index chunks the meta names, read and checked.
+fn v2_load_index() -> u64 {
     let x = 0;
     while x < 2 fuel 2 {
         let nc = v2x_nchunks(x);
@@ -4150,6 +4149,16 @@ fn v2_load_pages() -> u64 {
             ci = ci + 1;
         }
         x = x + 1;
+    }
+    return 0;
+}
+
+// The index chunks and TT pages the meta names, read and checked; the
+// summaries above each trie's buckets rebuilt.
+fn v2_load_pages() -> u64 {
+    let rc = v2_load_index();
+    if rc != 0 {
+        return rc;
     }
     let t = 0;
     while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
@@ -4360,6 +4369,19 @@ fn v2_free_map() -> u64 {
     return 0;
 }
 
+// A reader that never roots (node/state_disk2_rd.tl: the split mempool
+// process, TL_PAR's workers): its reads go through the index, the pages and
+// the delta layers, never the tries (v2_account, v2_slot, v2_code), so an
+// advance to a new generation loads only the index chunks (v2_load_index),
+// not every TT page (an open's second's worth on a 10 GB store). Its tries
+// are left empty: it must not root, export or merge.
+var v2_rd_idx: u64;
+
+@total fn v2_rd_index_only() -> u64 {
+    v2_rd_idx = 1;
+    return 0;
+}
+
 @total fn v2_rd_clear() -> u64 {
     v2_bad = 0;
     return 0;
@@ -4388,7 +4410,9 @@ fn v2_rd_load(g: u64) -> u64 {
     v2_blk = pf_r64(sb, 4096, 24);
     rlp_copy_from(bufaddr(v2_root_c), 32, 0, sb, 4096, 32, 32);
     let rc = v2_load(sb);
-    if rc == 0 {
+    if rc == 0 && v2_rd_idx == 1 {
+        rc = v2_load_index();
+    } else if rc == 0 {
         rc = v2_load_pages();
     }
     let bad = v2_bad;

@@ -980,8 +980,13 @@ its own view only.
   fields are final. A non-PUT account's fields and every storage root are
   set only when the batch is rooted. A reader reads it with `v2l_id_na`,
   `v2l_id_ns`, `v2l_id_ae`, `v2l_id_se` and `v2l_id_block`. The next append clears it.
-- **Not yet:** a reader's index reload on a generation change reads every
-  index chunk and TT page again (as an open does). The pending layer is
+- **A reader's reload.** On a generation change a reader reloads the new
+  generation's index chunks. One that never roots (node/state_disk2_rd.tl's
+  readers: the split mempool process, TL_PAR's workers) skips the TT pages
+  and the summaries above them (store/v2.tl `v2_rd_index_only`): its reads
+  go through the index, the pages and the layers, never the tries. A
+  reader that roots reloads every TT page too, as an open does (about 1.1 s
+  on bloat10gf). The pending layer is
   not called from node/state_disk2.tl yet: build-path's sealer
   (node/sealer2.tl) will publish it and hand the kept layer back
   (`sd2_keep_from`).

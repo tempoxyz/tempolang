@@ -994,6 +994,11 @@ fn vd_dig_get(b: u64) -> u64 {
 // one, 1 on a mismatch, 3 when its slot or an advance failed.
 fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
     v2wd_pdeath(ppid);
+    if (slot & 1) == 1 {
+        // half of them load only the index on an advance, as the node's
+        // readers do (store/v2.tl v2_rd_index_only)
+        v2_rd_index_only();
+    }
     let p = v2e_take(slot);
     if p == 0 {
         return v2wd_exit(3);
