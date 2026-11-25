@@ -494,6 +494,7 @@ fn bk_state_has_storage(addr20: u64) -> u64 {
 fn state_fork_skip(on: u64) -> u64 {
     return 0;
 }
+fn state_cow_own() -> u64 { return 0; }
 
 // Record hints (store/state.tl state_hint_*): none here, so every read
 // probes as before.

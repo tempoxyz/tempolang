@@ -1489,6 +1489,11 @@ fn state_fork_skip(on: u64) -> u64 {
     return mm_fork_skip(on);
 }
 
+// A forked builder (node/propose.tl pr_fx_child): its trie inserts copy
+// the paths they change into fresh pages instead of writing the ones it
+// shares with its parent (store/mpt_mem.tl mm_cow_mark).
+fn state_cow_own() -> u64 { return mm_cow_mark(); }
+
 fn state_root(out32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;

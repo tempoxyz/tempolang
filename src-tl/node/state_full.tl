@@ -347,8 +347,7 @@ fn sf_position(x: u64) -> u64 {
     }
     sf_tat();
     while sf_depth > p fuel SF_OV_MAX {
-        sf_depth = sf_depth - 1;
-        sf_unapply(sf_path[sf_depth]); sf_tat();
+        sf_depth = sf_depth - 1; sf_unapply(sf_path[sf_depth]); sf_tat();
     }
     while sf_depth < n fuel SF_OV_MAX {
         sf_apply(sf_tp[sf_depth]); sf_path[sf_depth] = sf_tp[sf_depth];

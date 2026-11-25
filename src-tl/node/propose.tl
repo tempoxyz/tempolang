@@ -3458,7 +3458,7 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     }
     ovl_mirror(0, 0, 0, 0, 0);                     // its seals are not the verifier's (node/vpx.tl)
     rcw_ro = 1; pr_fx_kid = 1;                     // the recovery ring's posts are the validator's; pr_seal leaves the state at the block
-    rcw_own();                                     // and its workers
+    rcw_own(); state_cow_own();                    // and its workers; its trie writes copy the paths it shares
     let h = pr_fx;
     let st = 3;
     let pb = imp_px_blocks;
