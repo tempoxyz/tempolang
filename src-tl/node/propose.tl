@@ -1016,12 +1016,26 @@ fn pr_unlink(s: u64) -> u64 {
 // 1 when entry a goes before entry b on lane l: nonce, then arrival (the
 // loose lane: arrival). vt_n_lwalk counts the calls (pr_link_to's steps).
 var vt_n_lwalk: u64;
-fn pr_before(l: u64, a: u64, b: u64) -> u64 {
+fn pr_before(l: u64, a: u64, b: LnLive) -> u64 {
+    if b == MP_NONE { return 1; }                 // unlinked by pr_keep: walk past it
     vt_n_lwalk = vt_n_lwalk + 1;
     if l != PR_LOOSE && pr_non[a] != pr_non[b] {
         return pr_non[a] < pr_non[b];
     }
     return pr_seq(a) < pr_seq(b);
+}
+
+// Entry p as a lane entry an order may be read of (LnLive): p when it is
+// live and classified for this selection; a dead one is unlinked here and
+// gives MP_NONE (its pr_epv still names the entry before it), which
+// pr_before walks past. A dead entry's pr_seq reads as the latest arrival,
+// so comparing it where it was met made every later arrival walk the same
+// dead tail again (bugrev/lane_dead_tail: 115 for an order read of a plain
+// entry).
+unit LnLive = pr_keep;
+fn pr_keep(p: u64) -> LnLive {
+    if pr_live(p) == 0 { pr_unlink(p); return MP_NONE; }
+    return p;
 }
 
 // Arrivals come mostly in order, so entry s goes on from the lane's end.
@@ -1036,7 +1050,7 @@ fn pr_before(l: u64, a: u64, b: u64) -> u64 {
 fn pr_link_to(l: u64, s: u64) -> u64 {
     pr_eln[s] = l + 1;
     let p = pr_ltl[l];
-    while p != MP_NONE && ((pr_live(p) == 0 && pr_unlink(p) == 0) || pr_before(l, s, p) == 1) fuel MP_N {
+    while p != MP_NONE && pr_before(l, s, pr_keep(p)) == 1 fuel MP_N {
         p = pr_epv[p];
     }
     pr_epv[s] = p;
@@ -1705,6 +1719,33 @@ var vt_n_rcw_cls: u64;             // classifications that took a worker's
 const RCW_MAXW = 16;
 const RCW_WAIT_MS = 100;           // a job older than this is not waited for
 var rcw_n: u64;                    // workers (0: none)
+var rcw_pid: [u64; RCW_MAXW];      // worker w's pid (0: none, or not this process's)
+// A recovery worker's pid waits in rcw_pid from its fork (rcw_fork) on;
+// only rcw_park and rcw_unpark store into the table (122), and a fork whose
+// worker is neither parked nor ended is 124. The workers run until the
+// validator dies (each takes a PdArmed); the build child's copy of the
+// table names its parent's workers and is forgotten (rcw_not_ours) before
+// it builds (docs/TYPESTATE.md, RcWorker).
+session RcWorker {
+    -> RcLive by rcw_fork;
+    RcLive -> by rcw_park;
+    -> RcLive by rcw_unpark;
+    RcLive -> by rcw_not_ours;
+    parks rcw_pid;
+}
+@total fn rcw_park(w: u64, c: RcLive) -> u64 { rcw_pid[w % RCW_MAXW] = c; return 0; }
+@total fn rcw_unpark(w: u64) -> RcLive { let c = rcw_pid[w % RCW_MAXW]; rcw_pid[w % RCW_MAXW] = 0; return c; }
+@total fn rcw_not_ours(c: RcLive) -> u64 { return 0; }
+// A forked child forgets its parent's workers.
+@total fn rcw_own() -> u64 {
+    let w = 0;
+    while w < RCW_MAXW fuel RCW_MAXW {
+        let c = rcw_unpark(w);
+        if c != 0 { rcw_not_ours(c); }
+        w = w + 1;
+    }
+    return 0;
+}
 var rcw_base: u64;                 // the shared ring
 var rcw_post: u64;                 // next position to post at
 var rcw_q: u64;                    // mempool ring position dispatched up to
@@ -1941,11 +1982,8 @@ fn rcw_start(n: u64) -> u64 {
     let i = 0;
     pr_ppid = nd_getpid();
     while i < n fuel RCW_MAXW {
-        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-        if pid == 0 {
-            rcw_worker(i, imp_pdeath(pr_ppid));
-        }
-        if pid > 18446744073709547520 {
+        let c = rcw_fork(i);
+        if c == 0 {
             // a worker that did not start leaves its positions unserved:
             // the validator classifies them itself after RCW_WAIT_MS
             rcw_n = i;
@@ -1954,9 +1992,19 @@ fn rcw_start(n: u64) -> u64 {
             }
             return i;
         }
+        rcw_park(i, c);
         i = i + 1;
     }
     return n;
+}
+
+// Forks worker i (rcw_worker serves its positions until the validator
+// dies): its pid, 0 when the fork failed.
+fn rcw_fork(i: u64) -> RcLive {
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 { rcw_worker(i, imp_pdeath(pr_ppid)); }
+    if pid > 18446744073709547520 { return 0; }
+    return pid;
 }
 
 // Posts the mempool's new entries to the workers.
@@ -3276,7 +3324,21 @@ const PR_FX_SELCAP = 8388400;      // val_glue VG_ST_CAP less its header
 var pr_fx_st: u64;                 // 1: the child streams its selection (val_glue overlap)
 var pr_fx: u64;                    // the shared mapping, 0 none
 var pr_ppid: u64;                  // the validator's pid: rcw workers and the build child die with it
-var pr_fx_pid: u64;                // the building (or exited) child, 0 none
+var pr_fx_pid: [u64; 1];           // the building (or exited) child, 0 none
+// The build child (pr_fork's) waits in pr_fx_pid from its fork until
+// pr_fx_reap takes it out, and that token must end: killed and reaped
+// (pr_fx_end). Only pr_fx_park and pr_fx_unpark store into the slot (122),
+// so the slot cannot be cleared or overwritten while a child still builds
+// into pr_fx; a fork whose child is neither parked nor ended is 124. No
+// outlives: the child takes a PdArmed, so the validator's exit kills it
+// (docs/TYPESTATE.md, FxChild).
+session FxChild {
+    -> FxLive by pr_fx_spawn;
+    FxLive -> by pr_fx_park;
+    -> FxLive by pr_fx_unpark;
+    FxLive -> by pr_fx_end;
+    parks pr_fx_pid;
+}
 var pr_fx_gen: u64;
 var pr_fx_t0: u64;
 var pr_fx_ts: u64;                 // nanosleep's timespec
@@ -3302,15 +3364,19 @@ fn pr_fx_est() -> u64 {
 }
 
 fn pr_fx_reap() -> u64 {
-    if pr_fx_pid != 0 {
+    if pr_fx_pid[0] != 0 {
         pr_fx_est();
         imp_wm_done1();                            // its warm build's workers stop
-        syscall6(62, pr_fx_pid, 9, 0, 0, 0, 0);    // kill, SIGKILL
-        syscall6(61, pr_fx_pid, 0, 0, 0, 0, 0);    // wait4
-        pr_fx_pid = 0;
+        let c = pr_fx_unpark();
+        if c != 0 { pr_fx_end(c); }
     }
     return 0;
 }
+
+@total fn pr_fx_park(c: FxLive) -> u64 { pr_fx_pid[0] = c; return 0; }
+@total fn pr_fx_unpark() -> FxLive { let c = pr_fx_pid[0]; pr_fx_pid[0] = 0; return c; }
+// The child c killed and reaped.
+fn pr_fx_end(c: FxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, 0, 0, 0, 0, 0); return 0; }   // SIGKILL, wait4
 
 // The child's selection (pr_sel after pr_begin) for the glue to stream
 // (pr_fx_st): its count and per transaction hash, length and, while they
@@ -3349,7 +3415,7 @@ fn pr_fx_selrec(h: u64) -> u64 {
 var pr_fx_sel_n: u64;
 fn pr_fx_sel() -> u64 {
     let h = pr_fx;
-    if pr_fx_pid == 0 || h == 0 || load64(h) != pr_fx_gen || load64(h + 288) != 1 {
+    if pr_fx_pid[0] == 0 || h == 0 || load64(h) != pr_fx_gen || load64(h + 288) != 1 {
         return 0;
     }
     pr_fx_sel_n = load64(h + 272);
@@ -3357,16 +3423,16 @@ fn pr_fx_sel() -> u64 {
 }
 
 // A built block's transactions in the counters.
-fn pr_ntx() -> u64 {
+@total fn pr_ntx() -> u64 {
     if pr_nsel > 0 {
-        vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
-        vt_n_prop_txblk = vt_n_prop_txblk + 1;
+        vt_n_prop_tx = wadd(vt_n_prop_tx, pr_nsel);
+        vt_n_prop_txblk = wadd(vt_n_prop_txblk, 1);
     }
     return 0;
 }
 
 // The build's stage times (pr_stg) back to 0.
-fn pr_stg0() -> u64 {
+@total fn pr_stg0() -> u64 {
     let g = 0;
     while g < PR_G_N fuel PR_G_N {
         pr_stg[g] = 0;
@@ -3384,6 +3450,7 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     }
     ovl_mirror(0, 0, 0, 0, 0);                     // its seals are not the verifier's (node/vpx.tl)
     rcw_ro = 1;                                    // the recovery ring's posts are the validator's
+    rcw_own();                                     // and its workers
     let h = pr_fx;
     let st = 3;
     let pb = imp_px_blocks;
@@ -3438,6 +3505,16 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     return 0;
 }
 
+// Forks the build child (pr_fx_child builds and exits): its pid, 0 when
+// the fork failed.
+fn pr_fx_spawn(parent: u64, view: u64, ts_ms: u64) -> FxLive {
+    pr_ppid = nd_getpid();
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 { pr_fx_child(parent, view, ts_ms, imp_pdeath(pr_ppid)); }
+    if pid > 18446744073709547520 { return 0; }
+    return pid;
+}
+
 // Starts the child building the block this validator would propose at
 // view on parent (the glue set the consensus context): 1 started; else
 // the build runs here (pr_sp_build).
@@ -3468,18 +3545,14 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     store64(h + 288, 0);
     store64(h + PR_FX_RX, 0);
     pr_fx_t0 = imp_now_ms();
-    pr_ppid = nd_getpid();
-    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-    if pid == 0 {
-        pr_fx_child(parent, view, ts_ms, imp_pdeath(pr_ppid));
-    }
-    if pid > 18446744073709547520 {
+    let c = pr_fx_spawn(parent, view, ts_ms);
+    if c == 0 {
         return pr_sp_build(parent, view, ts_ms);
     }
     if imp_wm_box != 0 {
         imp_px_pub = 0;            // the child's warm build may take the workers' records
     }
-    pr_fx_pid = pid;
+    pr_fx_park(c);
     vt_n_spec_forks = vt_n_spec_forks + 1;
     vt_n_spec_built = vt_n_spec_built + 1;
     return 1;
@@ -3516,7 +3589,7 @@ fn pr_fx_load(s: u64, parent: u64) -> u64 {
 fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if pr_fx_ps != 0 && mem_eq(bufaddr(vt_par) + (pr_fx_ps - 1) * 32, parent, 32) == 1 { return pr_fx_load(pr_fx_ps - 1, parent); }
     pr_fx_ps = 0;
-    if pr_fx_pid == 0 {
+    if pr_fx_pid[0] == 0 {
         return 0;
     }
     let h = pr_fx;

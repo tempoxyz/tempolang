@@ -8,11 +8,14 @@
 # of 80,000 such transfers, and in the validator a classification that ran
 # into half the selection's budget (cls_us ~45-50 ms) and capped blocks at
 # ~4,000-4,600 transfers on bloat1gf. The walk now unlinks the dead entries it
-# meets. Putting back the plain walk makes tests/node/build_bench's
-# expiring scenario meet ~100 entries an arrival (lwalk > 4 txs).
+# meets. The order (pr_before) is read only of an LnLive, which only
+# pr_keep makes, unlinking a dead entry as it goes; putting back the plain
+# walk passes a plain entry: 115. (tests/node/build_bench's expiring
+# scenario still bounds the entries a placement meets at run time.)
 class=unbounded-cost
 fix="perf(propose): unlink dead lane entries while placing arrivals"
 file=node/propose.tl
-edit='s/\(\(pr_live\(p\) == 0 && pr_unlink\(p\) == 0\) \|\| pr_before\(l, s, p\) == 1\)/pr_before(l, s, p) == 1/'
-test='BUILD_BENCH_ONLY=expiring sh tests/node/build_bench/run.sh "$TL0C"'
-want='expiring lane walk: FAIL'
+edit='s/pr_before\(l, s, pr_keep\(p\)\) == 1/pr_before(l, s, p) == 1/'
+build=validator
+expect=115
+at='pr_before\(l, s, p\) == 1'

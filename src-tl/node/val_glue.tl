@@ -2237,7 +2237,7 @@ fn vg_co_send() -> u64 {
 // node_propose for the view the child builds: its selection streamed
 // first, waiting for it (bounded) when the child has not made it yet.
 fn vg_co_wait(view: u64) -> u64 {
-    if vg_co == 0 || pr_fx_pid == 0 || pr_fx == 0 || pr_fx_gen == vg_co_gen {
+    if vg_co == 0 || pr_fx_pid[0] == 0 || pr_fx == 0 || pr_fx_gen == vg_co_gen {
         return 0;
     }
     let h = vpx_fxp();
@@ -3216,7 +3216,7 @@ var vg_n_sp_skip: u64;             // speculative builds not started or cut shor
 // The forked child still building for a view that another validator
 // turned out to lead (its seed came after the fork): stop it.
 fn vg_spec_cut() -> u64 {
-    if pr_fx_pid == 0 || pr_fx == 0 || mem_ld64(vpx_fxp(), PR_FX_SZ / 8, 1) != 1 {
+    if pr_fx_pid[0] == 0 || pr_fx == 0 || mem_ld64(vpx_fxp(), PR_FX_SZ / 8, 1) != 1 {
         return 0;
     }
     if vg_other_leads(mem_ld64(vpx_fxp(), PR_FX_SZ / 8, 4)) == 0 {

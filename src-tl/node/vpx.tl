@@ -234,7 +234,7 @@ fn vpx_init() -> u64 {
 // 1 while this verifier's forked speculative builder may run a warm build
 // on the workers: no block is handed to them meanwhile.
 fn vpx_wm_busy() -> u64 {
-    if imp_wm_box == 0 || pr_fx_pid == 0 || pr_fx == 0 {
+    if imp_wm_box == 0 || pr_fx_pid[0] == 0 || pr_fx == 0 {
         return 0;
     }
     if vpx_ld64(vpx_fxp(), PR_FX_SZ / 8, 1) == 1 {
