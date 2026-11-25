@@ -23,6 +23,9 @@
 // it was forked at. A new child is forked when ptr comes within SD2P_M of
 // the read window's end and no child runs.
 
+// 1 in a check build: every value taken from a table is read from the store
+// too, and a difference halts (exit 76)
+const SD2P_CHECK = 0;
 const SD2P_W = 8192;                // ring entries a child reads ahead
 const SD2P_M = 4096;                // margin left when the next child starts
 const SD2P_CAP = 32768;             // cells per table (a power of two)
@@ -268,6 +271,13 @@ fn sd2p_hint(a: u64, e: u64) -> u64 {
     }
     st_cp32(e + ST_S_VAL, c + 32);
     sd2p_hits = sd2p_hits + 1;
+    if SD2P_CHECK == 1 {
+        let v = bufaddr(sd2p_val);
+        sd2r_slot(a + ST_A_ADDR, e + ST_S_RAW, v);
+        if st_eq(v, e + ST_S_VAL, 32) == 0 {
+            exit(76);
+        }
+    }
     return 1;
 }
 
