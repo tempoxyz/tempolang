@@ -52,14 +52,22 @@ var sl2_kbase: u64;
 var sl2_rw: [u8; 16] = "TL_V2_SEALW=";
 var sl2_rwn: u64;
 var sl2_sroots: u64;              // the sealer: roots it made
-var sl2_lbl: [u8; 96] = "sealer: roots drains/backlog/notes/dropped ahead hits/misses ";
+var sl2_rdn: u64;                 // the sealer: ring entries read at a root's drain
+var sl2_idn: u64;                 // ... and by the drains while idle
+
+fn sl2_idrain() -> u64 {
+    let n = v2r_sl_drain(sl2_upto());
+    sl2_idn = wadd(sl2_idn, n);
+    return n;
+}
+var sl2_lbl: [u8; 128] = "sealer: roots drains/backlog/notes/dropped entries at-root/idle ahead hits/misses epoch-moved 24..29 misses 30..33 ";
 
 // The sealer's line, every 64 roots: its root-ahead's drains, ring backlog,
 // notes read and entries the node dropped, and its root's ahead hits and
 // misses (store/v2_root.tl v2r_sl_stat, v2r_stat).
 fn sl2_report() -> u64 {
     let i = 0;
-    while i < 96 && sl2_lbl[i] != 0 fuel 96 {
+    while i < 128 && sl2_lbl[i] != 0 fuel 128 {
         put(sl2_lbl[i]);
         i = i + 1;
     }
@@ -73,9 +81,23 @@ fn sl2_report() -> u64 {
     put(47);
     put_num(v2r_sl_stat(0));
     put(32);
+    put_num(sl2_rdn);
+    put(47);
+    put_num(sl2_idn);
+    put(32);
     put_num(v2r_stat(14));
     put(47);
     put_num(v2r_stat(15));
+    let k = 24;
+    while k < 34 fuel 10 {
+        if k == 24 || k == 30 {
+            put(32);
+        } else {
+            put(47);
+        }
+        put_num(v2r_stat(k));
+        k = k + 1;
+    }
     put(10);
     flush();
     return 0;
@@ -150,7 +172,7 @@ fn sl2_do(i: u64) -> u64 {
         let h = sl2_eg(i, 2) % 2;
         let n = 0;
         // the block's every note (the node marked its end before asking)
-        v2r_sl_drain(block);
+        sl2_rdn = wadd(sl2_rdn, v2r_sl_drain(block));
         if v2e_advance(sl2_slot) == 0 {
             if v2_stage_pending() == 0 {
                 if v2_root_pending(bufaddr(sl2_out)) == 0 {
@@ -238,7 +260,7 @@ fn sl2_serve(ppid: u64) -> u64 {
             sl2_do(t);
             sl2_cw(8, wadd(t, 1));
             idle = 0;
-        } else if v2r_sl_drain(sl2_upto()) > 0 {
+        } else if sl2_idrain() > 0 {
             // the executing block's notes, planned while it executes
             idle = 0;
         } else {
