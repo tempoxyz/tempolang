@@ -116,6 +116,15 @@ fn sl2_report() -> u64 {
     put_num(v2r_rg_head());
     put(47);
     put_num(v2r_rgh);
+    // its tail, the highest block it read, its upto, its pid
+    put(32);
+    put_num(wsub(v2r_rg_head(), v2r_sl_stat(4)));
+    put(47);
+    put_num(v2r_sl_stat(3));
+    put(47);
+    put_num(sl2_upto());
+    put(47);
+    put_num(v2r_getpid());
     put(10);
     flush();
     return 0;
