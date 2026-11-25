@@ -182,7 +182,7 @@ fn v2_vlen(slot: u64) -> u64 {
         return r;
     }
     if hd_iszero(v, 28) == 0 {
-        return np_uns(141);                     // unreachable: Rust Panic(0x11) past u32; vecs only grow by push
+        return np_t20_ovf();                    // Panic(0x11) past u32, as the reference's checked length
     }
     np_pid = np_be(v + 24, 8);
     return NP_OK;
@@ -214,7 +214,8 @@ fn v2_cfg_init() -> u64 {
     return load8(v2_cfg + 11) != 0;
 }
 
-// A u64 mapping value (address_to_index 2 / pubkey_to_index 3) into np_pid.
+// A u64 mapping value (address_to_index 2 / pubkey_to_index 3) into np_pid:
+// Panic(0x11) past u64, as the reference's checked read.
 fn v2_map_u64(key: u64, klen: u64, slot: u64) -> u64 {
     let k = v2_w(5);
     let v = v2_w(6);
@@ -222,6 +223,9 @@ fn v2_map_u64(key: u64, klen: u64, slot: u64) -> u64 {
     let r = np_sload(v2_a, k, v);
     if r != NP_OK {
         return r;
+    }
+    if hd_iszero(v, 24) == 0 {
+        return np_t20_ovf();
     }
     np_pid = np_be(v + 24, 8);
     return NP_OK;
@@ -606,38 +610,21 @@ fn v2_pk_ok(pk32: u64) -> u64 {
     return ed_decode(ED_PA, pk32);
 }
 
-// require_new_pubkey(pk32)
-fn v2_new_pubkey(pk32: u64) -> u64 {
-    if hd_iszero(pk32, 32) {
-        return np_rev(V2_E_PUBKEY);
-    }
-    let r = v2_map_u64(pk32, 32, 3);
-    if r != NP_OK {
-        return r;
-    }
-    if np_pid != 0 {
-        return np_rev(V2_E_PK_EXISTS);
-    }
-    return NP_OK;
-}
-
-// require_new_address(a20)
-fn v2_new_address(a20: u64) -> u64 {
-    if hd_iszero(a20, 20) {
-        return np_rev(V2_E_VADDR);
-    }
+// np_flag = 1 when a20 has no active validator: its address_to_index (a
+// u64, Panic(0x11) past it), then, when set, that record's
+// deactivated_at_height alone.
+fn v2_addr_free(a20: u64) -> u64 {
     let r = v2_map_u64(a20, 20, 2);
     if r != NP_OK {
         return r;
     }
+    np_flag = 1;
     if np_pid != 0 {
         r = v2_deact_of(np_pid - 1);
         if r != NP_OK {
             return r;
         }
-        if np_pid == 0 {
-            return np_rev(V2_E_ADDR_HAS);
-        }
+        np_flag = np_pid != 0;
     }
     return NP_OK;
 }
@@ -895,18 +882,12 @@ fn v2_migrate(caller20: u64, idx: u64) -> u64 {
         }
     }
     if skip == 0 {
-        r = v2_map_u64(v2_ad, 20, 2);
+        r = v2_addr_free(v2_ad);
         if r != NP_OK {
             return r;
         }
-        if np_pid != 0 {
-            r = v2_deact_of(np_pid - 1);
-            if r != NP_OK {
-                return r;
-            }
-            if np_pid == 0 {
-                return np_rev(V2_E_ADDR_HAS);
-            }
+        if np_flag == 0 {
+            return np_rev(V2_E_ADDR_HAS);
         }
     }
     let ik = v2_w(29);
@@ -1011,97 +992,6 @@ fn v2_init_migrated(caller20: u64) -> u64 {
     return v2_emit(V2_T_INIT, 1, 32);
 }
 
-// addValidator(validatorAddress, publicKey, ingress, egress, feeRecipient, signature)
-fn v2_add(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 6) == 0 {
-        return np_rev_empty();
-    }
-    let k1 = vc_arg_str(inp, n, 2);
-    if k1 == 1 {
-        k1 = vc_str_utf8(vc_lz0);
-    }
-    let ip = vc_sp;
-    let il = vc_sn;
-    let k2 = vc_arg_str(inp, n, 3);
-    if k2 == 1 {
-        k2 = vc_str_utf8(vc_lz1);
-    }
-    let ep = vc_sp;
-    let el = vc_sn;
-    if k1 == 0 || k2 == 0 {
-        return np_rev_empty();
-    }
-    if np_arg_bytes(inp, n, 5) == 0 {
-        return np_rev_empty();
-    }
-    if k1 == 2 || k2 == 2 {
-        return np_uns(149);                     // unreachable: see vc_arg_str
-    }
-    let sig = np_dp;
-    let sl = np_dn;
-    let r = np_mut();
-    if r != NP_OK {
-        return r;
-    }
-    let va = np_arg_addr(inp, 0);
-    let pk = np_arg(inp, 1);
-    let fee = np_arg_addr(inp, 4);
-    r = v2_auth(caller20, 1, 0);
-    if r != NP_OK {
-        return r;
-    }
-    r = v2_new_pubkey(pk);
-    if r != NP_OK {
-        return r;
-    }
-    r = v2_new_address(va);
-    if r != NP_OK {
-        return r;
-    }
-    r = v2_validate(ip, il, ep, el);
-    if r != NP_OK {
-        return r;
-    }
-    let ik = v2_w(29);
-    r = v2_unique_ingress(ip, il, ik);
-    if r != NP_OK {
-        return r;
-    }
-    r = v2_verify(pk, sig, sl, va, ip, il, ep, el, fee);
-    if r != NP_OK {
-        return r;
-    }
-    r = v2_ingress_set(ik, 1);
-    if r != NP_OK {
-        return r;
-    }
-    hd_copy(v2_pk, pk, 32);
-    hd_copy(v2_ad, va, 20);
-    hd_copy(v2_in, ip, il);
-    v2_inl = il;
-    hd_copy(v2_eg, ep, el);
-    v2_egl = el;
-    hd_copy(v2_fee, fee, 20);
-    v2_added = load64(np_env + BE_NUMBER);
-    v2_deact = 0;
-    r = v2_append();
-    if r != NP_OK {
-        return r;
-    }
-    let index = np_pid;
-    // ValidatorAdded(index, validatorAddress, publicKey, ingress, egress, feeRecipient)
-    v2_t_u64(1, index);
-    v2_t_addr(2, va);
-    hd_copy(v2_ev, pk, 32);
-    v2_d_addr(96, fee);
-    let dn = v2_d_strs(4, 1, 2, ip, il, ep, el);
-    r = v2_emit(V2_T_ADDED, 3, dn);
-    if r != NP_OK {
-        return r;
-    }
-    return np_ret64(index);
-}
-
 // deactivateValidator(uint64 idx)
 fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
     let r = v2_get_active(idx);
@@ -1198,6 +1088,68 @@ fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
     v2_t_addr(2, va);
     np_out_len = 0;
     return v2_emit(V2_T_DEACT, 3, 0);
+}
+
+// addValidator's step (node hook add_validator add_step), given the
+// address, after require_new_address: validate_endpoints,
+// require_unique_ingress, verify_validator_signature (with the fee
+// recipient), active_ingress_ips[key] set and append_validator, whose index
+// the op reads (node input add_index).
+fn v2_add_step(v: u64) -> u64 {
+    if v2_big != 0 {
+        return np_uns(149);                     // unreachable: see vc_arg_str
+    }
+    let va = v2_w(30);
+    w_to_be(va, 0, v);
+    let pk = np_arg(v2_inp, 1);
+    let fee = np_arg_addr(v2_inp, 4);
+    let ip = v2_sp[0];
+    let il = v2_sn[0];
+    let ep = v2_sp[1];
+    let el = v2_sn[1];
+    let r = v2_validate(ip, il, ep, el);
+    if r != NP_OK {
+        return r;
+    }
+    let ik = v2_w(29);
+    r = v2_unique_ingress(ip, il, ik);
+    if r != NP_OK {
+        return r;
+    }
+    r = v2_verify(pk, v2_sgp, v2_sgn, va + 12, ip, il, ep, el, fee);
+    if r != NP_OK {
+        return r;
+    }
+    r = v2_ingress_set(ik, 1);
+    if r != NP_OK {
+        return r;
+    }
+    hd_copy(v2_pk, pk, 32);
+    hd_copy(v2_ad, va + 12, 20);
+    hd_copy(v2_in, ip, il);
+    v2_inl = il;
+    hd_copy(v2_eg, ep, el);
+    v2_egl = el;
+    hd_copy(v2_fee, fee, 20);
+    v2_added = load64(np_env + BE_NUMBER);
+    v2_deact = 0;
+    r = v2_append();
+    if r != NP_OK {
+        return r;
+    }
+    tlg_validator_config_v2_node_in_add_index = np_pid;
+    return NP_OK;
+}
+
+// ValidatorAdded(index, validatorAddress, publicKey, ingress, egress,
+// feeRecipient), after an addValidator call (node emit).
+fn v2_add_log(a: u64) -> u64 {
+    v2_t_u64(1, tlg_validator_config_v2_node_in_add_index);
+    v2_t_addr(2, v2_w(30) + 12);
+    hd_copy(v2_ev, np_arg(v2_inp, 1), 32);
+    v2_d_addr(96, np_arg_addr(v2_inp, 4));
+    let dn = v2_d_strs(4, 1, 2, v2_sp[0], v2_sn[0], v2_sp[1], v2_sn[1]);
+    return v2_emit(V2_T_ADDED, 3, dn);
 }
 
 // rotateValidator's signature (node abi .. arg signature bytes
@@ -1304,34 +1256,13 @@ fn v2_rot_log(a: u64) -> u64 {
 }
 
 // transferValidatorOwnership's require_new_address lookup (the generated
-// module's host input addr_free; its op checks zero first): np_flag = 1
-// when the address at key word k0 has no active validator: its
-// address_to_index (a u64, Panic(0x11) past it), then, when set, that
-// record's deactivated_at_height alone.
+// module's host input addr_free; its op checks zero first): v2_addr_free
+// of the address at key word k0.
 fn v2_addr_free_in(k0: u64) -> u64 {
     v2_init();
     let a = v2_w(35);
-    let k = v2_w(5);
-    let v = v2_w(6);
     w_to_be(a, 0, k0);
-    hd_map(k, a + 12, 20, 2);
-    let r = np_sload(v2_a, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_iszero(v, 24) == 0 {
-        return np_t20_ovf();
-    }
-    np_flag = 1;
-    let i1 = np_be(v + 24, 8);
-    if i1 != 0 {
-        r = v2_deact_of(i1 - 1);
-        if r != NP_OK {
-            return r;
-        }
-        np_flag = np_pid != 0;
-    }
-    return NP_OK;
+    return v2_addr_free(a + 12);
 }
 
 // String argument jj of a generated call (node abi .. arg P string
@@ -1435,9 +1366,6 @@ fn np_vc2_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     v2_init();
     vc_init();
     let r = NP_OK;
-    if sel == 0x6dcf616a {
-        return v2_add(caller20, inp, n);
-    }
     if sel == 0x8f289544 || sel == 0xc8e73200 {
         // deactivateValidator / migrateValidator (uint64)
         if np_need(n, 1) == 0 {

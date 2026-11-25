@@ -90,6 +90,19 @@
 // Its strings are string arguments as setIpAddresses', its signature an
 // ABI bytes argument (arg P bytes: checked with the others, kept by
 // v2_sig_arg for the host step).
+// Slice 7: addValidator(validatorAddress, publicKey, ingress, egress,
+// feeRecipient, signature) (mod.rs add_validator: config.read(),
+// require_init and require_owner; require_new_pubkey as rotateValidator's;
+// require_new_address as transferValidatorOwnership's (InvalidValidator
+// Address for zero, then addr_free); then the host step add_step
+// (v2_add_step), given the address: validate_endpoints,
+// require_unique_ingress, the ed25519 signature over the address, the
+// endpoints and the fee recipient, active_ingress_ips[key] set, and
+// append_validator (active_indices pushed, the record pushed INIT with
+// added_at_height the block's, pubkey_to_index and address_to_index set to
+// count + 1), its index the input add_index; ValidatorAdded(index, address,
+// publicKey, ingress, egress, feeRecipient), the host's log (v2_add_log);
+// the index returned as a uint64).
 ledger validator_config_v2_node;
 
 const NO_ADDRESS: address = 0;
@@ -136,6 +149,10 @@ state rot_check: address;
 state rot_push: u256;
 // the block's height (node input height u64: np_valconf2 sets it)
 extern height: u256;
+// addValidator's host step (a ghost, node hook), given the address, and the
+// index it appended at (node input add_index u64: the step sets it)
+state add_step: address;
+extern add_index: u256;
 
 // isInitialized(): the is_init byte as a bool (nonzero is true)
 op is_initialized() {
@@ -221,6 +238,19 @@ op rotate_validator(sender: address, idx: u64, public_key: bytes32, ingress: byt
     pubkey_to_index[public_key] = idx + 1;
 }
 
+// ingress and egress: string arguments as set_ip_addresses'; signature:
+// an ABI bytes argument the host step reads
+op add_validator(sender: address, addr: address, public_key: bytes32, ingress: bytes32, egress: bytes32, fee: address, signature: bytes32) {
+    require is_init != 0 else NotInitialized;
+    require owner == sender else Unauthorized;
+    require public_key != 0 else InvalidPublicKey;
+    require pubkey_to_index[public_key] == 0 else PublicKeyAlreadyExists;
+    require addr != NO_ADDRESS else InvalidValidatorAddress;
+    require addr_free[addr] else AddressAlreadyHasValidator;
+    add_step = addr;
+    out = add_index;
+}
+
 op validator_by_index(index: u64) {
     require index < validator_count else ValidatorNotFound;
     at = index;
@@ -303,3 +333,8 @@ node emit rotate_validator host v2_rot_log;
 node abi rotate_validator = 0x82f20dbe caller sender mut arg ingress string v2_str_arg arg egress string v2_str_arg arg signature bytes v2_sig_arg;
 node revert InvalidPublicKey = 0xa2d0fee8;
 node revert PublicKeyAlreadyExists = 0xbfa96094;
+node ghost add_step;
+node input add_index u64;
+node hook add_validator add_step host v2_add_step;
+node emit add_validator host v2_add_log;
+node abi add_validator = 0x6dcf616a caller sender mut arg ingress string v2_str_arg arg egress string v2_str_arg arg signature bytes v2_sig_arg returns out;

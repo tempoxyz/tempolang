@@ -1623,9 +1623,11 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 46.8% of src-tl function lines.
+Ratchet: checked >= 46.9% of src-tl function lines.
 
-Raised to 46.8% when Validator Config V2's setFeeRecipient became generated
+Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
+and addValidator became generated (164,279 of 349,896 function lines,
+46.95%). Raised to 46.8% when Validator Config V2's setFeeRecipient became generated
 (163,484 of 349,069 function lines, 46.83%). Raised to 46.7% when Validator Config V2's record views (validatorByIndex,
 validatorByAddress, validatorByPublicKey, getActiveValidators) became
 generated (162,494 of 347,801 function lines, 46.72%). Raised to 46.6% when the TIP-20 reward views and Validator Config V2's
