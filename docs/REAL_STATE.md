@@ -2789,3 +2789,82 @@ symbols from `tlc build0 syms` of the bundle's source; `~/rsb/intake/q11.sh`,
   329 ms build. build-path's bp2-sealer moves it off the thread
   (`TL_V2_SEAL2=1`: build 342 to 288 ms per block in its runs); with it, the
   next cuts are the block's root and the reads, M3's and v2-core's.
+
+## M3 roots: root workers against the validator's CPUs (2026-11-24)
+
+d8630e8c halved disk2's rate ("M3 roots: reader-worker bases regressed,
+reverted"), and the first guess was CPU starvation: eight root workers on
+the validator's eight CPUs. This run tests that on its own: d8630e8c at 4
+and 6 root workers (`TL_V2_ROOTW`), against its parent 99f2a153 at 8 (the
+default) and 4. Method as in the sections above: dev-georgios,
+bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen `tip20` at 50,000
+tx/s offered, 90 s cold then 90 s warm, N=3 rounds of four rotated arms
+under `flock ~/rsb/heavy.lock` (interleaved with other threads' runs).
+Bundles `~/rsb/m3/tl-disk2-p5` (99f2a153) and `~/rsb/m3/tl-disk2-rdr`
+(d8630e8c). Load averages (1 min) at the start: main8 6.50, 8.71, 9.97;
+main4 10.01, 10.02, 11.10; rdr4 9.88, 13.60, 13.08; rdr6 8.25, 10.46, 7.26.
+
+```
+~/rsb/m3/loads10.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s10-r<n>-<arm> tempolang@disk2 TL_FRONT_DISK2=<bundle> [TL_V2_ROOTW=4|6]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| 99f2a153, 8 workers | 8,848 [8,495-9,239] | 8,767 [8,301-8,904] | 389 / 584 | 390 / 549 | 1,925 / 154 | 38.9 / 54.2 | 3,770 | 680 |
+| 99f2a153, 4 workers | 7,704 [7,605-8,078] | 7,752 [7,542-7,856] | 392 / 584 | 392 / 512 | 1,970 / 90 | 35.1 / 47.2 | 3,201 | 604 |
+| d8630e8c, 4 workers | 3,918 [3,887-3,969] | 3,899 [3,830-3,945] | 398 / 1,328 | 400 / 1,341 | 4,014 / 795 | 25.9 / 37.4 | 1,930 | 606 |
+| d8630e8c, 6 workers | 4,158 [4,130-4,235] | 4,139 [4,102-4,216] | 402 / 1,385 | 399 / 1,396 | 3,774 / 286 | 22.4 / 39.6 | 2,011 | 824 |
+
+- Starvation is not the cause. d8630e8c at 4 workers used the same CPU as
+  its parent at 4 (606 s against 604 s) and did half its rate (3,918
+  against 7,704 cold); at 6 workers it is no better (4,158). Its blocks
+  still carry half the transactions, its block p99 stays near 1.3 s and
+  its cold reads near 4 KB per transaction, at any worker count.
+- What d8630e8c still changes at any count: its workers hold reader
+  slots, and an idle worker moves its view only at an ahead round, so its
+  pins can hold old views and pages the node would otherwise free; the
+  extra reads per transaction fit that, but no run here isolated it.
+- 99f2a153 is faster at 8 workers than at 4: 14.8% cold and 13.1% warm,
+  ranges apart. The default stays 8.
+
+## M3 roots: bucket bases kept across layers, shared with the workers (2026-11-24)
+
+The retry after the revert (branch `wip/m3-base-epochs`, 753edbae, on top
+of bddfdbd4) keeps a bucket's base across finalized blocks: a layer
+appended no longer drops the kept bases, which are extended at their next
+plan with the new layers' leaves, and the kept layer leaves sit in shared
+memory so an ahead job names its slice and the worker merges it. In its
+profile (p8-kb, one run with perf, 8,593 cold tx/s) root-ahead is still
+18.46% of the validator thread (p5 at 99f2a153: 19.05%; p6 at d8630e8c:
+7.58%), `v2r_ah_go` 13.87% and `v2r_ah_job` 12.95% (p5: 13.61%). Fresh base
+reads halved (`v2l_leaves` 6.87% to 3.21%, `v2r_refs` 2.39% to 1.12%,
+`v2r_ov_merge` gone), but extending a kept base each block costs 5.82%
+(`v2r_ll_ext`, which copies the kept leaves and merges the new layer's
+over them). N=3 against main bddfdbd4 and Rust, method as above; bundles
+`~/rsb/m3/tl-disk2-bdd` (bddfdbd4) and `~/rsb/m3/tl-disk2-kb` (753edbae).
+Load averages (1 min) at the start: Rust 11.90, 4.54, 10.28; bddfdbd4
+10.81, 10.91, 17.02; kb8 19.56, 10.33, 11.21; kb6 11.40, 4.35, 17.99; kb4
+4.00, 4.23, 7.49.
+
+```
+~/rsb/m3/loads11.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s11-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>] [TL_V2_ROOTW=6|4]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| Rust tempo | 30,984 [30,821-31,491] | 31,309 [28,958-31,377] | 310 / 1,036 | 315 / 847 | 580 / 95 | | | 1,297 |
+| disk2 bddfdbd4 | 8,808 [7,996-8,972] | 8,804 [7,886-8,854] | 390 / 606 | 392 / 563 | 1,915 / 183 | 39.2 / 55.2 | 3,698 | 687 |
+| 753edbae, 8 workers | 8,575 [8,569-8,587] | 8,548 [8,515-8,622] | 388 / 564 | 390 / 540 | 1,865 / 150 | 38.0 / 53.6 | 3,705 | 691 |
+| 753edbae, 6 workers | 8,547 [8,529-9,125] | 8,548 [8,366-8,555] | 386 / 579 | 387 / 559 | 1,792 / 241 | 37.4 / 56.4 | 3,679 | 685 |
+| 753edbae, 4 workers | 7,329 [7,317-7,474] | 7,305 [7,295-7,362] | 387 / 584 | 388 / 587 | 2,254 / 185 | 34.3 / 47.8 | 3,100 | 605 |
+
+- Not landed: no arm beats bddfdbd4 with the ranges apart. At 8 workers
+  the retry is 2.6% below it cold and 2.9% warm on the medians, ranges
+  overlapping (bddfdbd4's third run, at a 17.02 load average and 3,065
+  read B per tx, is its slowest); at 4 workers it is 16.8% below. Its
+  root is the same (38 ms p50) but its root maximum rose (115-135 ms
+  against 57-71 ms).
+- disk2 at bddfdbd4 does 28.4% of Rust's cold rate and 28.1% of its warm.
+- What it shows: after the revert, root-ahead's cost on the validator
+  thread is its planning (`v2r_ah_go`, 13.9%), not the bases; keeping
+  bases moves the cost into extending them. The branch stays as it is.
