@@ -27,7 +27,7 @@ var pu_lm: [u64; SYM_CAP];
 var pu_np: u64;
 
 @total fn pu_intrinsic_pure(n: u64) -> u64 {
-    return n == S_WADD || n == S_WSUB || n == S_WMUL || n == S_SAR || n == S_SLT || n == S_NEG || n == S_LOAD64 || n == S_LOAD8 || n == S_ARGC || n == S_BUFADDR || n == S_MULHI || n == S_CARRY || n == S_ROTL || n == S_ROTR || n == S_NOT;
+    return n == S_WADD || n == S_WSUB || n == S_WMUL || n == S_SAR || n == S_SLT || n == S_NEG || n == S_LOAD64 || n == S_LOAD8 || n == S_ARGC || n == S_BUFADDR || n == S_MULHI || n == S_CARRY || n == S_ROTL || n == S_ROTR || n == S_NOT || n == S_BSWAP;
 }
 
 // Whether a call to the name n has no effect.

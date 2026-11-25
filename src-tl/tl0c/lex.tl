@@ -54,7 +54,7 @@ const P_AT = 31;
 const P_NONE = 99;
 
 // Symbols of kw_text's words: the keywords (S_CONST..S_CONTINUE), the type
-// names, main and the intrinsics (S_EXIT..S_NOT).
+// names, main and the intrinsics (S_EXIT..S_PREFETCH).
 const S_CONST = 0;
 const S_STRUCT = 1;
 const S_VAR = 2;
@@ -101,7 +101,9 @@ const S_CARRY = 40;
 const S_ROTL = 41;
 const S_ROTR = 42;
 const S_NOT = 43;
-const S_NW_LAST = S_NOT;
+const S_BSWAP = 44;       // bswap(x): x's eight bytes in reverse order
+const S_PREFETCH = 45;    // prefetch(a): asks for a's cache line, never faults; 0
+const S_NW_LAST = S_PREFETCH;
 
 const MAX_TOK = 2097152;
 const SYM_CAP = 131072;
@@ -126,7 +128,7 @@ var sym_pool: [u8; POOL_CAP];
 var str_pool: [u8; STR_CAP];
 @capacity(STR_CAP, fatal) var n_str: u64;
 
-var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not ";
+var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch ";
 
 // ---- errors ----
 // A compile error writes "tl0c: error <code> line <line>" to stderr and

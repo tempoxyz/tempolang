@@ -1186,7 +1186,7 @@ fn t0_ub_bound(d: u64, m: u64, c: u64) -> u64 {
 }
 
 @total fn t0_pure_call(s: u64) -> u64 {
-    return s == S_WADD || s == S_WSUB || s == S_WMUL || s == S_SAR || s == S_SLT || s == S_NEG || s == S_MULHI || s == S_ADC || s == S_SBB || s == S_CARRY || s == S_ROTL || s == S_ROTR || s == S_NOT;
+    return s == S_WADD || s == S_WSUB || s == S_WMUL || s == S_SAR || s == S_SLT || s == S_NEG || s == S_MULHI || s == S_ADC || s == S_SBB || s == S_CARRY || s == S_ROTL || s == S_ROTR || s == S_NOT || s == S_BSWAP;
 }
 @total fn t0_hoist(t: u64, xs: u64, d: u64, m: u64, c: u64, n: u64) -> u64 {
     if d == 0 || n == 0 {
@@ -3152,7 +3152,7 @@ var t0_nret: u64;
     // 5 three pushed (mprotect, call2), 6 seven pushed (syscall6), 7 a buffer
     // (bufaddr).
     let kind = 0;
-    if n == S_NOT || n == S_ARENA_RESERVE {
+    if n == S_NOT || n == S_ARENA_RESERVE || n == S_BSWAP || n == S_PREFETCH {
         kind = 1;
     } else if n == S_MULHI || n == S_ROTL || n == S_ROTR {
         kind = 2;
@@ -3310,6 +3310,13 @@ var t0_nret: u64;
         } else if n == S_NOT {
             // not rax
             asm_b3(0x48, 0xf7, 0xd0);
+        } else if n == S_BSWAP {
+            // bswap rax
+            asm_b3(0x48, 0x0f, 0xc8);
+        } else if n == S_PREFETCH {
+            // prefetcht0 [rax]; xor eax, eax (a hint: no fault, no result)
+            asm_b3(0x0f, 0x18, 0x08);
+            asm_b2(0x31, 0xc0);
         } else if n == S_ARENA_RESERVE {
             // Trap on 0 bytes or an arena already mapped; [rt_vars + 24] =
             // rax; rax = 0.

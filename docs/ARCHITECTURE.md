@@ -951,8 +951,10 @@ recursion deeper than a fixed limit.
 A program is several files concatenated in order (no imports), each followed
 by the separator byte 0x1c; `priv` before an item (fn, var, const, struct)
 keeps its name private to its file. Intrinsic names (the syscalls, the arena,
-`mulhi`, `adc`, `sbb`, `carry`, `rotl`, `rotr`, `not`, ...) are
-reserved. An argument naming a global array or struct passes its address.
+`mulhi`, `adc`, `sbb`, `carry`, `rotl`, `rotr`, `not`, `bswap`,
+`prefetch`, ...) are reserved: `bswap(x)` is one bswap instruction and
+`prefetch(a)` one prefetcht0 of a's line (a hint, so any address; it
+returns 0). An argument naming a global array or struct passes its address.
 tl0c keeps each function's nine hottest locals in registers (rbx, r12-r15,
 r8-r11), weighted by loop depth (a loop's condition and fuel counter count
 as inside it), and the adc/sbb carry in r11. It inlines small functions
