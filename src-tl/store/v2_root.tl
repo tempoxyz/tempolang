@@ -113,6 +113,8 @@ var v2r_nh: u64;
 var v2r_tpl: u64;                 // planning the storage round (ns)
 var v2r_trt: u64;                 // all of v2r_roots (ns)
 var v2r_fx: u64;                  // queued fixes: t | k | p | cnt | hash 32
+var v2r_nhk: [u8; 32];
+var v2r_nhs: [u8; 32];
 @range(65537) var v2r_nfx: u64;
 var v2r_tsb: [u8; 16];
 var v2r_pid: [u64; 16];
@@ -164,6 +166,7 @@ var v2r_envpath: [u8; 32] = "/proc/self/environ";
 var v2r_envb: [u8; 131072];
 var v2r_key: [u8; 16] = "TL_V2_ROOTW=";
 var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
+var v2r_key3: [u8; 16] = "TL_V2_SEAL2=";
 
 @total fn v2r_halt(code: u64) -> u64 {
     exit(code);
@@ -307,6 +310,8 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
                 let kc = v2r_key[k];
                 if sel == 1 {
                     kc = v2r_key2[k];
+                } else if sel == 2 {
+                    kc = v2r_key3[k];
                 }
                 if q >= n || q >= V2R_ENVB || v2r_envb[q] != kc {
                     ok = 0;
@@ -2062,6 +2067,21 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
     if key == 0 || v2r_ah_ok() == 0 {
         return 0;
     }
+    let hk = bufaddr(v2r_nhk);
+    let hs = bufaddr(v2r_nhs);
+    st_keccak256(addr, 20, hk);
+    st_keccak256(slot, 32, hs);
+    return v2r_ah_note_h(key, val, hk, hs);
+}
+
+// v2r_ah_note with the trie keys given: hk = keccak(addr), hs =
+// keccak(slot). A wrong one only costs a rebuild: the root compares the
+// staged leaves a plan used with its own.
+@span(val, 32, hk, 32, hs, 32) fn v2r_ah_note_h(key: u64, val: u64, hk: u64, hs: u64) -> u64 {
+    v2r_setup();
+    if key == 0 || v2r_ah_ok() == 0 {
+        return 0;
+    }
     v2r_ah_setup();
     let h = v2_mix(key, 3) % V2R_NMAP;
     let it = 0;
@@ -2073,13 +2093,11 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
         }
         let e = v2r_np(v - 1);
         if v2r_ld(e, V2R_NE, 0) == key {
-            if v2r_eqn(mpt_sl(e, V2R_NE, 144, 20), addr, 20) == 0 || v2_eq32(mpt_sl(e, V2R_NE, 112, 32), slot) == 0 {
+            if v2_eq32(mpt_sl(e, V2R_NE, 16, 32), hk) == 0 || v2_eq32(mpt_sl(e, V2R_NE, 48, 32), hs) == 0 {
                 // the key names another slot now (its place in the order too)
                 v2r_regroup = 1;
-                rlp_copy_from(e, V2R_NE, 144, addr, 20, 0, 20);
-                v2_cp32(mpt_sl(e, V2R_NE, 112, 32), slot);
-                st_keccak256(addr, 20, mpt_sl(e, V2R_NE, 16, 32));
-                st_keccak256(slot, 32, mpt_sl(e, V2R_NE, 48, 32));
+                v2_cp32(mpt_sl(e, V2R_NE, 16, 32), hk);
+                v2_cp32(mpt_sl(e, V2R_NE, 48, 32), hs);
                 v2_cp32(mpt_sl(e, V2R_NE, 80, 32), val);
                 v2r_st(e, V2R_NE, 8, 1);
             } else if v2_eq32(mpt_sl(e, V2R_NE, 80, 32), val) == 0 {
@@ -2101,11 +2119,9 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
     let e2 = v2r_np(i);
     v2r_st(e2, V2R_NE, 0, key);
     v2r_st(e2, V2R_NE, 8, 1);
-    rlp_copy_from(e2, V2R_NE, 144, addr, 20, 0, 20);
-    v2_cp32(mpt_sl(e2, V2R_NE, 112, 32), slot);
     v2_cp32(mpt_sl(e2, V2R_NE, 80, 32), val);
-    st_keccak256(addr, 20, mpt_sl(e2, V2R_NE, 16, 32));
-    st_keccak256(slot, 32, mpt_sl(e2, V2R_NE, 48, 32));
+    v2_cp32(mpt_sl(e2, V2R_NE, 16, 32), hk);
+    v2_cp32(mpt_sl(e2, V2R_NE, 48, 32), hs);
     v2r_st(e2, V2R_NE, 168, h);
     v2r_nmw(h, i + 1);
     v2r_nn = i + 1;
@@ -2853,6 +2869,217 @@ fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
     }
     v2r_ahhits = wadd(v2r_ahhits, 1);
     return j;
+}
+
+// --- root-ahead in the sealer (node/sealer2.tl) -------------------------------------
+// With the sealer (TL_V2_SEAL2=1), the node plans no root-ahead: it writes
+// each listed slot's trie keys (from its records: no keccak) and value to a
+// shared ring (v2r_rg_post), with block marks (v2r_rg_block: the first call
+// for N starts it, a repeat ends it). The sealer, a reader of the node's
+// view, reads the ring (v2r_sl_drain): it notes every slot of the blocks
+// up to the one whose parent it holds, leaving later blocks in the ring,
+// and plans the changed buckets for its own root workers at its view. Its
+// root (v2_root_pending) reuses a planned bucket only under the checks a
+// node's own plan has (the epoch with the layers' ids, the staged leaves
+// byte for byte). The node never waits on the sealer's plans or workers:
+// a full ring drops the entry (counted); notes are hints.
+
+const V2R_RGCAP = 262144;         // ring entries
+const V2R_RGE = 128;              // entry: kind @0 (1 note, 2 block mark, 3 clear) | block @8 | seq @16 | hk 32 @32 | hs 32 @64 | val 32 @96
+const V2R_RGB = 33554432;         // V2R_RGCAP * V2R_RGE
+const V2R_RGHB = 4096;            // header: head @0 (the node's) | tail @8 (the sealer's) | dropped @16 | the node's open block @24
+
+var v2r_rg: u64;
+var v2r_rgh: u64;
+var v2r_slblk: u64;               // the sealer: the block of the notes it reads
+var v2r_slmax: u64;               // the sealer: the highest block it planned
+var v2r_slnotes: u64;
+var v2r_sldrains: u64;
+
+// At open, before the sealer forks: the ring mapped (shared), empty.
+fn v2r_rg_init() -> u64 {
+    if v2r_rg != 0 {
+        return 0;
+    }
+    v2r_rg = v2r_shm(V2R_RGB);
+    v2r_rgh = v2r_shm(V2R_RGHB);
+    return 0;
+}
+
+@total fn v2r_rg_on() -> u64 {
+    if v2r_rg != 0 && v2r_rgh != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+@span(return, V2R_RGHB) fn v2r_rghp() -> u64 {
+    if v2r_rgh == 0 {
+        exit(V2R_HALT);
+    }
+    return mpt_sl(v2r_rgh, V2R_RGHB, 0, V2R_RGHB);
+}
+
+@span(return, V2R_RGE) fn v2r_rgp(i: u64) -> u64 {
+    if v2r_rg == 0 {
+        exit(V2R_HALT);
+    }
+    return mpt_sl(v2r_rg, V2R_RGB, (i % V2R_RGCAP) * V2R_RGE, V2R_RGE);
+}
+
+// The node: the next entry, or 0 when the ring is full (dropped, counted).
+fn v2r_rg_slot() -> u64 {
+    if v2r_rg_on() == 0 {
+        return 0;
+    }
+    let h = v2r_rghp();
+    let hd = pf_r64(h, V2R_RGHB, 0);
+    if wsub(hd, pf_r64(h, V2R_RGHB, 8)) >= V2R_RGCAP {
+        pf_w64(h, V2R_RGHB, 16, wadd(pf_r64(h, V2R_RGHB, 16), 1));
+        return 0;
+    }
+    return wadd(hd, 1);
+}
+
+// The node: the entry v2r_rg_slot gave published (written first, then the
+// head; x86 keeps stores in order).
+fn v2r_rg_push() -> u64 {
+    let h = v2r_rghp();
+    pf_w64(h, V2R_RGHB, 0, wadd(pf_r64(h, V2R_RGHB, 0), 1));
+    return 0;
+}
+
+// The node: slot hs of owner hk at value val listed (0, or 1 when dropped).
+@span(hk, 32, hs, 32, val, 32) fn v2r_rg_post(hk: u64, hs: u64, val: u64) -> u64 {
+    let q = v2r_rg_slot();
+    if q == 0 {
+        return 1;
+    }
+    let e = v2r_rgp(q - 1);
+    store64(e, 1);
+    store64(e + 8, pf_r64(v2r_rghp(), V2R_RGHB, 24));
+    v2_cp32(mpt_sl(e, V2R_RGE, 32, 32), hk);
+    v2_cp32(mpt_sl(e, V2R_RGE, 64, 32), hs);
+    v2_cp32(mpt_sl(e, V2R_RGE, 96, 32), val);
+    return v2r_rg_push();
+}
+
+// The node: block n starts (its first call) or ends (a repeat), at the
+// published view seq.
+fn v2r_rg_block(n: u64, seq: u64) -> u64 {
+    if v2r_rg_on() == 0 {
+        return 0;
+    }
+    pf_w64(v2r_rghp(), V2R_RGHB, 24, n);
+    let q = v2r_rg_slot();
+    if q == 0 {
+        return 1;
+    }
+    let e = v2r_rgp(q - 1);
+    store64(e, 2);
+    store64(e + 8, n);
+    store64(e + 16, seq);
+    return v2r_rg_push();
+}
+
+// The node: every note so far is stale (its lists were cut back).
+fn v2r_rg_clear() -> u64 {
+    let q = v2r_rg_slot();
+    if q == 0 {
+        return 1;
+    }
+    let e = v2r_rgp(q - 1);
+    store64(e, 3);
+    store64(e + 8, pf_r64(v2r_rghp(), V2R_RGHB, 24));
+    return v2r_rg_push();
+}
+
+// The sealer: r root workers of its own (from the node's TL_V2_ROOTW
+// otherwise), started at its first plan or root.
+@total fn v2r_sl_config(r: u64) -> u64 {
+    if r >= 1 && r <= V2R_WMAX {
+        v2r_r = r;
+    }
+    return 0;
+}
+
+// A note's key for the note map, from its trie keys (never 0).
+@span(hk, 32, hs, 32) fn v2r_sl_key(hk: u64, hs: u64) -> u64 {
+    return v2_mix(v2_k8(hk), v2_k8(hs) ^ v2_k8(mpt_sl(hs, 32, 8, 8))) | 1;
+}
+
+// The sealer, holding the parent of block upto: every entry of blocks up to
+// upto noted (later blocks stay in the ring), then the changed buckets
+// planned at its view and sent to its root workers. The entries read.
+fn v2r_sl_drain(upto: u64) -> u64 {
+    if v2r_rg_on() == 0 {
+        return 0;
+    }
+    v2r_sldrains = wadd(v2r_sldrains, 1);
+    let h = v2r_rghp();
+    let hd = pf_r64(h, V2R_RGHB, 0);
+    let tl = pf_r64(h, V2R_RGHB, 8);
+    let n = 0;
+    let it = 0;
+    while tl < hd && it < V2R_RGCAP fuel V2R_RGCAP {
+        it = it + 1;
+        let e = v2r_rgp(tl);
+        let kind = load64(e);
+        let b = load64(e + 8);
+        if b > upto {
+            // a later block: left for a later drain
+            break;
+        }
+        if kind == 1 {
+            let hk = mpt_sl(e, V2R_RGE, 32, 32);
+            let hs = mpt_sl(e, V2R_RGE, 64, 32);
+            v2r_ah_note_h(v2r_sl_key(hk, hs), mpt_sl(e, V2R_RGE, 96, 32), hk, hs);
+            v2r_slnotes = wadd(v2r_slnotes, 1);
+        } else if kind == 3 {
+            v2r_ah_clear();
+        }
+        if b > v2r_slmax {
+            v2r_slmax = b;
+        }
+        tl = tl + 1;
+        n = n + 1;
+    }
+    pf_w64(h, V2R_RGHB, 8, tl);
+    if n > 0 {
+        v2r_ah_go();
+    }
+    return n;
+}
+
+// The sealer, after a pop or a re-fork: its notes dropped (its plans are
+// dropped at the next epoch check). The ring reads on from its tail.
+fn v2r_sl_reset() -> u64 {
+    v2r_ah_clear();
+    return 0;
+}
+
+// Counters: entries the node dropped (0), drains (1), notes read (2), the
+// highest block read (3), the ring's backlog (4).
+fn v2r_sl_stat(i: u64) -> u64 {
+    if v2r_rg_on() == 0 {
+        return 0;
+    }
+    if i == 0 {
+        return pf_r64(v2r_rghp(), V2R_RGHB, 16);
+    }
+    if i == 1 {
+        return v2r_sldrains;
+    }
+    if i == 2 {
+        return v2r_slnotes;
+    }
+    if i == 3 {
+        return v2r_slmax;
+    }
+    if i == 4 {
+        return wsub(pf_r64(v2r_rghp(), V2R_RGHB, 0), pf_r64(v2r_rghp(), V2R_RGHB, 8));
+    }
+    return 0;
 }
 
 // --- applying the results (the parent) ------------------------------------------
