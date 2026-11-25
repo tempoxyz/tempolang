@@ -992,6 +992,10 @@ fn sd2_open(path: u64) -> u64 {
 // The node input's F line of a v2 store: the store is the state. 0, or
 // SB_E_STORE when it does not open.
 fn sb_store_load(path: u64) -> u64 {
+    // TL_V2_SEAL2: root-ahead off here before the open can start root
+    // workers (v2r_start maps the ahead regions when it is on), so they stay
+    // the sealer's to map (node/sealer2.tl)
+    sl2_open();
     sd2_init();
     let t0 = sd2_ms();
     st_tab_reset();

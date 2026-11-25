@@ -98,6 +98,19 @@ fn sl2_report() -> u64 {
         put_num(v2r_stat(k));
         k = k + 1;
     }
+    // diagnostics: ahead enabled / ok / ready / mapped / mine / workers
+    put(32);
+    put_num(v2r_ahen);
+    put(47);
+    put_num(v2r_ah_ok());
+    put(47);
+    put_num(v2r_ahready);
+    put(47);
+    put_num(v2r_ahj != 0);
+    put(47);
+    put_num(v2r_getpid() == v2r_ahpid);
+    put(47);
+    put_num(v2r_workers());
     put(10);
     flush();
     return 0;
