@@ -178,6 +178,29 @@ load start 2.6-13.3.
 - +2% cold, +2% warm over 5f46c19d, ranges overlapping (the same
   validator-thread cap): the build-path changes hold, no regression.
 
+### m4-metal-large at main 09ebed8a (2026-11-25)
+
+Same method (`CPUS=0-7`, `TXGEN_CPUS=8-15`, N=3 rotated), disk2 bundle
+0.1.0-tempolang+09ebed8a (5fcbcccf's radix staged sort, d5a93381's galloping
+union, 09ebed8a's reader index reload, 8233c757/988508b0's kept-root export).
+Box `pyramid-prd-rrl-2cb1`: the same EPYC 9254 but its disks are SSDs behind a
+Dell PERC H755N (`SD` on one 3.5 TB volume), not direct NVMe as on the
+earlier m4-metal-large boxes, so Rust is ~5% lower here; compare the arms
+within this box.
+
+| Metric | Rust tempo | **disk2 09ebed8a** | disk2 5aea7b1b (other box) |
+|---|---|---|---|
+| Load, cold: tx/s | 22,872 [22,856-23,025] | **6,439 [6,412-6,443]** (3.6x behind) | 5,512 |
+| Load, warm: tx/s | 22,826 [22,760-22,997] | **6,465 [6,413-6,473]** (3.5x behind) | 5,981 |
+| Block p50 / p99, cold | 289 / 433 ms | 370 / 557 ms | 379 / 579 ms |
+| Device read per tx, cold / warm | 428 / 72 B | 2,283 / 41 B | 1,809 / 50 B |
+| Node CPU, both phases | 1,440 s | 746 s | 718 s |
+| Import / datadir | 693 s / 27.7 GB | 99 s / 6.91 GB | 97 s |
+
+- disk2 +17% cold, +8% warm over 5aea7b1b (other box) while Rust lost 5%
+  between the boxes: the store work since 5aea7b1b is the gain. The gap to
+  Rust narrows from 4.4x to 3.6x.
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
@@ -256,6 +279,12 @@ N=3: cold **4,958 [4,901-4,959]**, warm **4,960 [4,918-4,993]** tx/s (+10% / +2%
 over 5f46c19d); block p50/p99 cold 383 / 1,059 ms; device read per tx 1,111 /
 212 B; import 767 s into 48.3 GB; startup 4.96 s. From 10 to 75 GiB it loses
 10% cold (5,512 to 4,958).
+
+**disk2 at main 09ebed8a (2026-11-25)**, `pyramid-prd-rrl-2cb1` (EPYC 9254, PERC
+SSDs), N=3: cold **5,285 [5,245-5,313]**, warm **5,307 [5,280-5,346]** tx/s
+(+7% over 5aea7b1b's 4,958 on another box); block p50/p99 cold 378 / 1,035
+ms; device read per tx 1,472 / 286 B; import 789 s into 48.3 GB; startup
+4.65 s. From 10 to 75 GiB it loses 18% cold (6,439 to 5,285).
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
