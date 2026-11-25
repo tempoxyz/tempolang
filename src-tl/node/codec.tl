@@ -49,6 +49,14 @@ var pn: u64;
 // read (dec_txl): TL_PARX workers run ~1/12 of a block's transactions
 // (exec/par_ahead.tl pax_dec).
 var dec_lazy: u64;
+// dec_lazy 2 (TL_PARX phase 2, which reads only its own transactions):
+// dec_listof walks no K_TX item; it takes dec_lz_n items, each a K_TXL of
+// no bytes until dec_txl_at gives it the span phase 1 found (offset from
+// the list's payload, dec_lz_p up to dec_lz_e, which every lazy decode
+// sets).
+var dec_lz_n: u64;
+var dec_lz_p: u64;
+var dec_lz_e: u64;
 
 // Depth budgets of the decode cycle (dec_field, dec_field_strict, dec_struct,
 // dec_listof, tempo.tl's dec_tx and sig.tl's sig_check chain, @rec) and of
@@ -172,6 +180,35 @@ fn dec_txl(t: u64) -> u64 {
     return 0;
 }
 
+// Slot t of a dec_lazy 2 list: the transaction of n bytes at offset o of
+// the list's payload (dec_lz_p), kept as its bytes; 1 when that is not
+// inside the payload.
+fn dec_txl_at(t: u64, o: u64, n: u64) -> u64 {
+    if t >= POOL { exit(99); }
+    let m = wsub(dec_lz_e, dec_lz_p);
+    if dec_lz_e < dec_lz_p || n < 2 || o > m || n > m - o {
+        return 1;
+    }
+    pk[t] = K_TXL;
+    po[t] = wadd(dec_lz_p, o);   // at most dec_lz_e (checked above)
+    pl[t] = n;
+    pp[t] = 1;
+    pv[t] = dec_txl_tbyte(t);
+    return 0;
+}
+
+// Slot t's span as dec_txl_at takes it, its offset from the list's
+// payload << 24 | its length; 0 when it is not kept as bytes there.
+fn dec_txl_off(t: u64) -> u64 {
+    if t >= POOL { exit(99); }
+    let o = po[t];
+    let n = pl[t];
+    if pk[t] != K_TXL || o < dec_lz_p || n >= 16777216 || o - dec_lz_p >= 1099511627776 {
+        return 0;
+    }
+    return ((o - dec_lz_p) << 24) | n;
+}
+
 // Slot t, decoded first when it is a legacy transaction kept as its bytes
 // (a system transaction is legacy: node/import.tl imp_is_system).
 fn dec_txl_leg(t: u64) -> u64 {
@@ -290,7 +327,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 }
 
 // The n bytes of slot f's span (n must be pl[f]).
-@trusted("dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes, which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here)") @span(return, n) fn pool_span(f: u64, n: u64) -> u64 {
+@trusted("dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes (dec_txl_at inside the list payload dec_listof recorded), which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here)") @span(return, n) fn pool_span(f: u64, n: u64) -> u64 {
     if f >= POOL || n != pl[f] { exit(99); }
     return po[f];
 }
@@ -717,6 +754,36 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     }
     let kind = se_kind[f0];
     let arg = se_arg[f0];
+    if dec_lazy != 0 && kind == K_TX {
+        dec_lz_p = q;
+        dec_lz_e = end;
+    }
+    if dec_lazy == 2 && kind == K_TX {
+        // phase 1 walked these bytes: dec_lz_n items, each without its
+        // span until dec_txl_at (one read before that does not decode)
+        let c2 = pool_alloc(dec_lz_n);
+        if c2 >= POOL {
+            return fail(RLP_E_CAP, p);
+        }
+        pk[i] = K_LISTOF;
+        pv[i] = c2;
+        po[i] = sc;
+        pl[i] = dec_lz_n;
+        pp[i] = 1;
+        let j = 0;
+        while j < dec_lz_n && j < POOL fuel POOL {
+            let s2 = c2 + j;
+            if s2 >= POOL {
+                return fail(RLP_E_CAP, p);  // never: pool_alloc reserved c2 .. c2 + dec_lz_n
+            }
+            pk[s2] = K_TXL;
+            pl[s2] = 0;
+            pv[s2] = 256;
+            j = j + 1;
+        }
+        rd_end = end;
+        return 0;
+    }
     // Count the items first so the children are contiguous.
     let cnt = 0;
     while cnt < 67108864 fuel 67108864 {

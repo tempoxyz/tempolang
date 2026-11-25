@@ -1641,6 +1641,7 @@ fn exec_par_oclear(on: u64) -> u64 {
         px_olg = nd_alloc(PX_OLB);
         px_onn = 0;
     }
+    px_oqn = 0;                  // the last window's notes, gone with its table
     if px_onn != 0 {
         px_oempty();
     }
@@ -1666,6 +1667,45 @@ fn exec_par_oclear(on: u64) -> u64 {
     }
     px_oon = 0;
     px_ow = 0;
+    return 0;
+}
+
+// The TL_PARX committer (exec/par_ahead.tl pax_start sets px_oqon) puts a
+// note's entry only at the next lookup (px_oread) or once PX_OQN wait,
+// having asked for its px_ot cell when the note came (crypto/x86_jit.tl
+// xj_prefetch): a note's cell is mostly cold, and each put waited on it.
+const PX_OQN = 32;
+var px_oqon: u64;
+var px_oqh: [u64; 32];
+var px_oqo: [u64; 32];
+var px_oqn: u64;
+fn px_oq(h: u64, o: u64) -> u64 {
+    if px_oqon == 0 || px_ot == 0 {
+        return px_oput(h, o);
+    }
+    if px_oqn >= PX_OQN {
+        px_oq_flush();
+    }
+    let n = px_oqn;
+    if n >= PX_OQN {
+        return px_oput(h, o);
+    }
+    px_oqh[n] = h;
+    px_oqo[n] = o;
+    px_oqn = n + 1;
+    xj_prefetch(wadd(px_ot, 8 * ((h >> 8) & (PX_ON - 1))), 0);
+    return 0;
+}
+
+// The waiting entries put, in order.
+fn px_oq_flush() -> u64 {
+    let n = px_oqn;
+    px_oqn = 0;
+    let i = 0;
+    while i < n && i < PX_OQN fuel PX_OQN {
+        px_oput(px_oqh[i], px_oqo[i]);
+        i = i + 1;
+    }
     return 0;
 }
 
@@ -1749,7 +1789,7 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     if hk == 0 {
         hk = px_whk(a20, k32, 3);
     }
-    px_oput(hk, o);
+    px_oq(hk, o);
     // the account's storage key: once per run of one writer's slot writes
     // to one account (a token's balances, a record after a record)
     let a0 = load64(a20);
@@ -1761,7 +1801,7 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     if h4 == 0 {
         h4 = px_wha(a20, 4);
     }
-    px_oput(h4, o);
+    px_oq(h4, o);
     px_om0 = a0;
     px_om1 = a1;
     px_om2 = a2;
@@ -1785,19 +1825,19 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         o = PX_OFOR;
     }
     if what == 2 {
-        px_oput(px_wha(a20, 5), o);
+        px_oq(px_wha(a20, 5), o);
         return 0;
     }
     if h1 == 0 {
         h1 = px_wha(a20, 1);
     }
-    px_oput(h1, o);
+    px_oq(h1, o);
     if what == 1 {
         px_odn = 1;
         px_omv = 0;
-        px_oput(px_wha(a20, 2), o);
-        px_oput(px_wha(a20, 4), o);
-        px_oput(px_wha(a20, 5), o);
+        px_oq(px_wha(a20, 2), o);
+        px_oq(px_wha(a20, 4), o);
+        px_oq(px_wha(a20, 5), o);
     }
     return 0;
 }
@@ -1809,6 +1849,9 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     }
     if px_omode == 2 {
         return 0;                // the canary: every plain read taken as seen
+    }
+    if px_oqn != 0 {
+        px_oq_flush();
     }
     if kind == PX_R_SLOT {
         if px_oother(px_whk(a20, k32, 3), w1) == 1 {

@@ -1001,6 +1001,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     pax_cnt = cnt;
     // window owners (node/handler.tl): from here every node write is noted
     // with this log, and the workers start window ng on the state as of now
+    px_oqon = 1;                 // the committer's owner notes wait for their cells (handler_par_tail.tl px_oq)
     exec_par_oclear(1);
     imp_po_clear();
     let d = pax_since(t0);
@@ -1513,6 +1514,8 @@ fn pax_lg_destroy(a20: u64) -> u64 {
 // Window block i decoded in place (the parse tables' block 0; lazy 1: its
 // transactions decoded when read, codec.tl dec_txl): its transaction count, or
 // 2^64 - 1 when it does not decode.
+// (lazy 2: phase 2's, which takes each of its own transactions' spans
+// from phase 1's pax_tsp instead of walking the list again.)
 @pre(i < 65536) fn pax_decode(i: u64, lazy: u64) -> u64 {
     let o = span_ld64(pax_g_off(), 131072, 2 * i);
     let len = span_ld64(pax_g_off(), 131072, 2 * i + 1);
@@ -1520,6 +1523,7 @@ fn pax_lg_destroy(a20: u64) -> u64 {
         return pax_bad();        // the committer staged the window's blocks inside PAX_STAGE
     }
     dec_lazy = lazy;             // its transactions kept as their bytes (codec.tl)
+    dec_lz_n = span_ld64(pax_g_bn(), 65536, i);   // lazy 2: phase 1's count of them
     let d = pax_dec(pax_base + o, len);
     dec_lazy = 0;
     if d != 0 {
@@ -1725,10 +1729,39 @@ fn pax_apply(lb: u64, off: u64, n: u64) -> u64 {
     if n > PAX_LOGCAP {
         return pax_bad();        // the committer's log stays inside PAX_LOGCAP
     }
+    let pf = off;                // entries before pf had their state records prefetched
     while off < n fuel 18446744073709551615 {
+        let c = 0;
+        while pf < n && pf < wadd(off, PAX_PFB) && c < 64 fuel 64 {
+            pf = wadd(pf, pax_pf1(lb, pf));
+            c = c + 1;
+        }
         off = off + pax_apply1(lb, off);
     }
     return off;
+}
+
+// The log entry at lb + off: its hint (the committer's state record of the
+// key, store/state.tl) prefetched so pax_apply1's write finds it in cache:
+// its length. Entries this far ahead of the one applied are.
+const PAX_PFB = 1024;
+fn pax_pf1(lb: u64, off: u64) -> u64 {
+    let e = pax_lg_ent(lb + off, 16);
+    let k = span_ld64(e, 2, 0);
+    let len = span_ld64(e, 2, 1);
+    if len > PAX_LOGCAP || len < 16 {
+        return pax_bad();        // pax_lg_put writes 8-aligned entries of at least 40 bytes
+    }
+    let h = 0;
+    if k == 1 {
+        h = span_ld64(pax_lg_ent(lb + off, 120), 15, 14);
+    } else if k == 2 {
+        h = span_ld64(pax_lg_ent(lb + off, 112), 14, 13);
+    }
+    if h != 0 {
+        xj_prefetch(h, wadd(h, 64));
+    }
+    return len;
 }
 
 // Log entry lb + off written to this worker's state: its length.
@@ -2095,6 +2128,7 @@ fn pax_bar(s: u64) -> u64 {
 // record (import.tl imp_px_exec: full), so a wrong guess (a ring wrap, an
 // expiring transaction that failed) only sends it back.
 var pax_xc: [u64; 1048576];  // per window transaction: expiring-nonce transactions before it
+var pax_tsp: [u64; 1048576]; // per window transaction: its span in its block's list (codec.tl dec_txl_off), for phase 2
 @capacity(PAX_CAP, drop) var pax_xn: u64;   // phase 1 running count; full (never: one per window transaction) stops counting
 var pax_x0: u64;             // the pointer at the window's start
 var pax_x0v: u64;            // 1 once pax_x0 is read
@@ -2210,6 +2244,7 @@ fn pax_sq_resolve() -> u64 {
         while k < n fuel IMP_MAX_TX {
             let gk = g + k;
             if gk < PAX_CAP {
+                pax_tsp[gk] = dec_txl_off(fld(txs, k));
                 pax_xc[gk] = pax_xn;     // expiring-nonce transactions before gk in the window
                 if pax_xn < PAX_CAP && pax_tkind(fld(txs, k)) == 2 {
                     pax_xn = pax_xn + 1;   // at most one per window transaction
@@ -2284,7 +2319,7 @@ fn pax_sq_resolve() -> u64 {
 // own state.
 @pre(w < PAX_MAXW && e <= 65536) fn pax_p2(w: u64, i: u64, e: u64, g: u64) -> u64 {
     while i < e fuel 65536 {
-        let n = pax_decode(i, 1);
+        let n = pax_decode(i, 2);
         if n == 18446744073709551615 {
             pax_bad_blk = 1;
             return 0;
@@ -2345,7 +2380,8 @@ fn pax_sq_resolve() -> u64 {
                 z = z + 1;
             }
             let len = 0;
-            if dec_txl(fld(txs, k)) != 0 {
+            let sp = pax_tsp[gk];        // phase 1 walked the list (pax_decode lazy 2)
+            if dec_txl_at(fld(txs, k), sp >> 24, sp & 16777215) != 0 || dec_txl(fld(txs, k)) != 0 {
                 pax_bad_blk = 1;         // phase 1 decoded only its own worker's
                 return 0;
             }
