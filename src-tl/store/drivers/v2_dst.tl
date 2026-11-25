@@ -1323,6 +1323,13 @@ fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
         }
         vd_ktop();
         vd_block();
+        if v2k_xk == 1 {
+            // the batch restaged from the pending layer it is published as,
+            // as a sealer process stages it (store/v2_wal.tl v2_stage_pending)
+            vd_ok(v2_pub_pending(b) == 0, 120);
+            v2e_pend = v2l_pend;
+            vd_ok(v2_stage_pending() == 0, 121);
+        }
         let prc = v2_root_pending(root);
         vd_ref_root(want);
         vd_ok(prc == 0, 68);
