@@ -61,6 +61,7 @@ fn sd2r_start(slot: u64) -> u64 {
 fn sd2r_start_w(slot: u64) -> u64 {
     sd2r_on = 1;
     v2_rd_on();
+    v2_rd_index_only();
     if v2e_hold_idle(slot) == 0 {
         exit(98);
     }
