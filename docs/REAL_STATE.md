@@ -178,6 +178,29 @@ load start 2.6-13.3.
 - +2% cold, +2% warm over 5f46c19d, ranges overlapping (the same
   validator-thread cap): the build-path changes hold, no regression.
 
+### m4-metal-large at main 09ebed8a (2026-11-25)
+
+Same method (`CPUS=0-7`, `TXGEN_CPUS=8-15`, N=3 rotated), disk2 bundle
+0.1.0-tempolang+09ebed8a (5fcbcccf's radix staged sort, d5a93381's galloping
+union, 09ebed8a's reader index reload, 8233c757/988508b0's kept-root export).
+Box `pyramid-prd-rrl-2cb1`: the same EPYC 9254 but its disks are SSDs behind a
+Dell PERC H755N (`SD` on one 3.5 TB volume), not direct NVMe as on the
+earlier m4-metal-large boxes, so Rust is ~5% lower here; compare the arms
+within this box.
+
+| Metric | Rust tempo | **disk2 09ebed8a** | disk2 5aea7b1b (other box) |
+|---|---|---|---|
+| Load, cold: tx/s | 22,872 [22,856-23,025] | **6,439 [6,412-6,443]** (3.6x behind) | 5,512 |
+| Load, warm: tx/s | 22,826 [22,760-22,997] | **6,465 [6,413-6,473]** (3.5x behind) | 5,981 |
+| Block p50 / p99, cold | 289 / 433 ms | 370 / 557 ms | 379 / 579 ms |
+| Device read per tx, cold / warm | 428 / 72 B | 2,283 / 41 B | 1,809 / 50 B |
+| Node CPU, both phases | 1,440 s | 746 s | 718 s |
+| Import / datadir | 693 s / 27.7 GB | 99 s / 6.91 GB | 97 s |
+
+- disk2 +17% cold, +8% warm over 5aea7b1b (other box) while Rust lost 5%
+  between the boxes: the store work since 5aea7b1b is the gain. The gap to
+  Rust narrows from 4.4x to 3.6x.
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
@@ -256,6 +279,12 @@ N=3: cold **4,958 [4,901-4,959]**, warm **4,960 [4,918-4,993]** tx/s (+10% / +2%
 over 5f46c19d); block p50/p99 cold 383 / 1,059 ms; device read per tx 1,111 /
 212 B; import 767 s into 48.3 GB; startup 4.96 s. From 10 to 75 GiB it loses
 10% cold (5,512 to 4,958).
+
+**disk2 at main 09ebed8a (2026-11-25)**, `pyramid-prd-rrl-2cb1` (EPYC 9254, PERC
+SSDs), N=3: cold **5,285 [5,245-5,313]**, warm **5,307 [5,280-5,346]** tx/s
+(+7% over 5aea7b1b's 4,958 on another box); block p50/p99 cold 378 / 1,035
+ms; device read per tx 1,472 / 286 B; import 789 s into 48.3 GB; startup
+4.65 s. From 10 to 75 GiB it loses 18% cold (6,439 to 5,285).
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
@@ -3080,3 +3109,142 @@ s once). Load averages (1 min) at the start: Rust 11.86, 6.08, 7.64; main
 - disk2 at 6260dc88 does 30.7% of Rust's cold rate and 29.8% of its warm
   here; with the radix sort (5fcbcccf, "M3 roots: staged sort by radix")
   main's root is 35.1 ms.
+
+## Disk2 on a bench box against dev-georgios: single-thread speed (2026-11-25)
+
+Why disk2 loses more than Rust on bench boxes (bench thread: ~5.4k cold on
+an m4-metal-large against ~8.8k on dev-georgios, while Rust drops 34k to
+24k). The same commit, method and stage tracing on both hosts. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- Hosts: dev-georgios (AMD EPYC 4585PX, Zen 5, ext4 on md RAID1) and a
+  boxctl m4-metal-large (`pyramid-prd-cmp-994c`, FRA2: AMD EPYC 9254, Zen 4,
+  one NUMA node, schedutil, boost on, kernel 6.8.0-151, ext4 on an md RAID0
+  of two disks behind a PERC H755N). Both: main 7a7a2a09
+  (0.1.0-tempolang+7a7a2a098c04), bloat10gf freshly imported under its own
+  label, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, two loads each with
+  `TL_TRACE=1` and the /proc thread sampler (`stage100.sh PROFILE_PERF=0`,
+  30 s from 30 s after the node answers). The CPU clocks of CPUs 0-7 were read
+  every second. dev-georgios under `flock ~/rsb/heavy.lock`, load averages
+  (1 min) 9.72 and 13.65; the box 3.12 and 3.45.
+- Calibration: one validator compile (`build-validator.sh seed/tlc`, single
+  threaded) pinned to CPU 2, three times.
+
+| | dev-georgios | m4-metal-large | box / host |
+|---|---|---|---|
+| Calibration (one core) | 210.9 s [210.4-211.7] | 252.8 s [252.7-252.8] | 1.20x slower |
+| CPUs 0-7 under load (median) | 4,768-4,830 MHz | 4,050 MHz | 0.84x |
+| Cold / warm tx/s | 7,870 / 8,713; 8,765 / 8,766 | 6,120 / 6,211; 6,158 / 6,242 | 0.70x cold (best runs) |
+| Transactions per loaded block | 3,342; 3,443 | 2,633; 2,669 | 0.78x |
+| Build b to p (median) | 326; 321 ms | 337; 337 ms | 1.04x |
+| execution x / root_us / seal_us | 257 / 40 / 28; 249 / 40 / 27 ms | 270 / 43 / 30; 271 / 43 / 30 ms | |
+| Build time per transaction | 97; 93 us | 128; 126 us | 1.34x |
+| Gap p to b (finalization) | 47; 45 ms | 42; 43 ms | |
+| Validator thread running / asleep / in D | 93.4 / 5.0 / 1.6%; 92.8 / 5.9 / 1.3% | 93.5 / 6.4 / 0.1%; 92.7 / 7.1 / 0.2% | |
+
+- **What scales is the serial validator thread's single-core speed.** The
+  build runs to its deadline on both hosts (~325-337 ms against
+  VG_BUILD_MS 300 plus the seal), so a block holds as many transactions as
+  the thread executes in that time. On the box each transaction costs 1.34x
+  the time. The single-thread calibration is 1.20x slower and its cores run
+  at 0.84x the clock, and the rest is likely memory latency (not measured).
+  The thread is running 93% of the time on both and almost never waits on
+  the disk (D 0.1-1.6%), so it is not I/O, the filesystem (ext4 on both
+  here) or the import (fresh on both).
+- **Rust loses less because it is parallel**: its node used ~3x disk2's
+  CPU on the earlier boxes, spread over many threads. A slower core hurts
+  disk2's one critical thread directly. That is DISK_NODE.md 6.3's
+  continuous and parallel build (M6), not a host setting to fix.
+- **Bench-box numbers are the comparable ones.** Box against box, disk2 is
+  ~0.70x of its dev-georgios rate and Rust ~0.71-0.75x of its own (24k
+  against 31-34k), so the ratio between them holds within a few percent.
+  disk2 on this box (6,158 cold at 7a7a2a09) is above the bench thread's
+  5,401 at 5f46c19d.
+## A root right after kept-layer pops read a stale union (2026-11-25, fixed in 372bd4e5)
+
+From 37f83d09 (Nov 24) until 372bd4e5, a pop of kept layers left the
+delta-layer union stale until its next use through `v2lu_afind` or
+`v2lu_slo`. `v2l_leaves`' account branch read the union directly, so a
+root computed right after pops (node/state_disk2.tl `sd2_kdrop`, then a
+root from staging) saw the popped layers' accounts and came out wrong.
+tests/store/v2_dst.sh swept seeds 1-4 only; mode U fails at seed 6
+(FAIL 69, 72) on every commit from 37f83d09 to 15740b8e, found while
+testing the sealer's deferred keep (thread
+https://pyramid.tehq.net/threads/df08c461-3e36-47b2-849a-da972efefc90).
+
+No landed bench number ran through it. Pops happen only when a
+finalization cannot use the bottom kept layer (sd2_kdrop) or on an
+overlay switch to another fork. A lone validator on txgen's load makes
+neither: a 90 s cold+warm run of the disk2 bundle (dev-georgios,
+bloat10gf, wip/disk2-par 0d139e84 with its pop counters printed, session
+p-g0) finalized 639 blocks, every one from its kept layer, with 0 pops.
+The networked (4-validator) runs can fork, so a block finalized after an
+overlay switch could have been rooted wrong. Such a root makes the
+proposer's block fail its peers' verification, not slow it down.
+
+v2_dst.sh now also runs a rotating block of seeds past 1..SEEDS for every
+commit, taken from HEAD's hash and repeatable with `TL_V2DST_BASE=n`:
+8 more for the kept-root modes (U, V, u) and 2 more for the WAL modes
+(D, C, X), at buckets 2 and 0. That's 60 runs, about a minute on the
+hosted Hand. The seed-6 U run stays as a fixed regression.
+
+## Disk2 staging with the records' hashed keys: root time -27% (2026-11-25)
+
+M3 measured `sd2_stage` (node/state_disk2.tl) at 12-16 ms of each ~38 ms
+root. Part of that was hashing work the records had already done:
+`v2_put_account`, `v2_del_account` and `v2_put_slot` hashed each address
+and slot again, though state.tl's records hold both hashes (`ST_A_HKEY`,
+`ST_S_HSLOT`). store/v2.tl now has hashed-key forms (`v2_sa_get_h`,
+`v2_put_account_h`, `v2_del_account_h`, `v2_put_slot_hh`). The old calls
+keep their signatures and hash, then call the new forms. `sd2_stage` passes
+the records' hashes. The staged batch is the same byte for byte:
+tests/node/state_disk2/run.sh and tests/store/v2_dst.sh pass.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+42838b51, B the same plus the change. Root time is the node's
+`root_us` over built blocks (its P lines) in each run's log:
+
+| Arm | cold tx/s | warm tx/s | root_us mean per run |
+|---|---|---|---|
+| Rust tempo | 29,413 [29,127-29,527] | 30,053 [29,686-30,306] | |
+| disk2 A (main 42838b51) | 9,277 [9,130-9,321] | 9,152 [8,836-9,162] | 10,550 / 8,158 / 7,481 |
+| disk2 B (+ hashed keys) | 9,321 [9,272-9,817] | 9,240 [9,171-9,439] | 7,206 / 5,793 / 5,950 |
+
+- Root time: every B run is below every A run. The medians are 5,950 against
+  8,158 us (-27%), with no overlap. The median root (about 340 us) does not
+  change: the gain is in the blocks that stage many records.
+- Throughput +0.5% cold and +1.0% warm at the medians, with overlapping
+  ranges: no loss.
+- Load averages (1 min) at the start: A 13.32, 10.79, 14.61; B 11.31,
+  15.61, 9.95; Rust 12.21, 6.00, 12.40.
+
+```
+~/rsb/v2core/plan11.sh    # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p11-r<n>-<arm> <bundle>; Rust via run-A.sh
+~/rsb/v2core/rootus.py    # root_us and seal_us per run from the node logs' P lines
+```
+
+## Disk2 expiring-nonce ring read ahead: slower (2026-11-25, not landed)
+
+The expiring-nonce precompile causes three store misses per transaction on
+disk2: `ring[ptr]` and `seen[ring[ptr]]` (both stored), and `seen[new
+hash]` (absent). The owner key filters (see above, neutral alone) answer
+the absent one. Branch `wip/v2core-nonce` adds reader processes, each with
+a reader slot, forked once at open. They read the ring window
+`ring[ptr .. ptr + 32768)` and the seen slots it names into shared tables
+ahead of the node. A check build compared every value read ahead with the
+store's and held under load with evictions.
+
+- One reader lagged: about 5.3 s per 32k-entry window, against the 3.6 s
+  the node takes to use one up at ~9k tx/s. Four readers still took ~4.2 s
+  (each reloads the index on every merge adoption). The read-ahead served
+  0.7-1.2M of about 3.5M stored-key misses.
+- The readers compete with the node for its 8 CPUs (`CPUS=0-7`): smoke
+  runs fell to 7,232-8,631 cold, against main's ~9,300.
+- Two readers on M2's index-only reload (09ebed8a) ran 1,975 cold, and
+  neither the filters' nor the reader's counters printed: that build is
+  broken and was not pursued.
+- A child forked per window (an earlier version) cost the node more in
+  page-table copies and copy-on-write faults (kernel 12.6% of its thread,
+  from ~7%) than it saved.

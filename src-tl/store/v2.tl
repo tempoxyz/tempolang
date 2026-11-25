@@ -2031,6 +2031,12 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 @span(addr, 20) fn v2_sa_get(addr: u64) -> u64 {
     let hk = bufaddr(v2_key2);
     st_keccak256(addr, 20, hk);
+    return v2_sa_get_h(addr, hk);
+}
+
+// v2_sa_get with the hashed address hk = keccak(addr) given (the node's
+// records hold it).
+@span(addr, 20, hk, 32) fn v2_sa_get_h(addr: u64, hk: u64) -> u64 {
     let i = v2_sa_find(hk);
     if i != V2_NONE {
         return i;
@@ -2058,7 +2064,16 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     if v2_isopen == 0 {
         return 12;
     }
-    let i = v2_sa_get(addr);
+    st_keccak256(addr, 20, bufaddr(v2_key2));
+    return v2_put_account_h(addr, bufaddr(v2_key2), nonce, bal, ch, cc);
+}
+
+// v2_put_account with hk = keccak(addr) given.
+@span(addr, 20, hk, 32, bal, 32, ch, 32, cc, 32) fn v2_put_account_h(addr: u64, hk: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    if v2_isopen == 0 {
+        return 12;
+    }
+    let i = v2_sa_get_h(addr, hk);
     if i == V2_NONE {
         return 9;
     }
@@ -2078,16 +2093,25 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     if v2_isopen == 0 {
         return 12;
     }
-    let i = v2_sa_get(addr);
+    st_keccak256(addr, 20, bufaddr(v2_key2));
+    return v2_del_account_h(addr, bufaddr(v2_key2));
+}
+
+// v2_del_account with hk = keccak(addr) given.
+@span(addr, 20, hk, 32) fn v2_del_account_h(addr: u64, hk: u64) -> u64 {
+    if v2_isopen == 0 {
+        return 12;
+    }
+    let i = v2_sa_get_h(addr, hk);
     if i == V2_NONE {
         return 9;
     }
     let a = v2_sap(i);
     pf_w64(a, V2_SAE, 64, V2_OP_WIPE);
-    let hk = mpt_sl(a, V2_SAE, 32, 32);
+    let ak = mpt_sl(a, V2_SAE, 32, 32);
     let j = 0;
     while j < v2_nss && j < V2_SSCAP fuel V2_SSCAP {
-        if v2_eq32(v2_ssp(j), hk) == 1 {
+        if v2_eq32(v2_ssp(j), ak) == 1 {
             v2_dead_set(j, 1);
         }
         j = j + 1;
@@ -2106,6 +2130,19 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     }
     st_keccak256(slot, 32, bufaddr(v2_key));
     return v2_put_slot_h(ai, bufaddr(v2_key), slot, val);
+}
+
+// v2_put_slot with hk = keccak(addr) and hs = keccak(slot) given (the
+// node's records hold both).
+@span(addr, 20, hk, 32, slot, 32, hs, 32, val, 32) fn v2_put_slot_hh(addr: u64, hk: u64, slot: u64, hs: u64, val: u64) -> u64 {
+    if v2_isopen == 0 {
+        return 12;
+    }
+    let ai = v2_sa_get_h(addr, hk);
+    if ai == V2_NONE {
+        return 9;
+    }
+    return v2_put_slot_h(ai, hs, slot, val);
 }
 
 // Slot hs (hashed; raw key slot, zero without preimages) of staged account

@@ -68,6 +68,34 @@ for m in d c x D C X U V u; do
     done
 done
 echo "v2_dst runs=$runs"
+# A rotating block of seeds past the fixed ones, different for every commit
+# (from HEAD's hash; TL_V2DST_BASE=n repeats a run), so a bug only some
+# seed reaches cannot sit unseen behind seeds 1..SEEDS (the seed-6 union
+# bug below sat for a day): 8 more for the kept-root modes (U, V, u),
+# cheap, and 2 more for the WAL modes (D, C, X), at bucket 2 and 0.
+base=${TL_V2DST_BASE:-$(( ( $(printf '%d' 0x$(git rev-parse --short=7 HEAD 2>/dev/null || date +%j)) % 900000 ) + 100 ))}
+echo "v2_dst rotating seeds from $base"
+rot=0
+for m in U V u D C X; do
+    k=8
+    case $m in D|C|X) k=2 ;; esac
+    i=0
+    while [ $i -lt $k ]; do
+        s=$((base + i))
+        for b in 2 0; do
+            p=$(( (s + b) % 2 ))
+            out=$(run "$T/v2_dst" $m $s $BLOCKS $b $p 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            rot=$((rot + 1))
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL $m seed $s bucket $b pre $p rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_dst FAIL $m seed $s bucket $b pre $p rc=$rc: $last (TL_V2DST_BASE=$base)"; echo "$out" | head -3; fail=1 ;;
+            esac
+        done
+        i=$((i + 1))
+    done
+done
+echo "v2_dst rotating runs=$rot"
 # regression (37f83d09): after kept-layer pops the account leaves of a root
 # read a stale union (store/v2_delta.tl v2l_leaves); seed 6 hits it
 for b in 0 2; do
