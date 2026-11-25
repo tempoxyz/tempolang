@@ -1553,11 +1553,7 @@ fn v2r_serve(w: u64) -> u64 {
             v2r_ah_mark(w, j0, j1);
             v2r_ahm = 0;
             v2_bad = 0;
-            v2r_j = v2r_sj;
-            v2r_l = v2r_sl;
-            v2r_rf = v2r_srf;
-            v2r_o = v2r_so;
-            v2r_h = v2r_sh;
+            v2r_fin_use();
         } else {
             let h = v2r_hp();
             v2_np = pf_r64(h, V2R_HB, 8);
@@ -1592,6 +1588,54 @@ fn v2r_serve(w: u64) -> u64 {
     return 0;
 }
 
+// The sealer's own final regions (v2r_sl_config): mapped in the sealer,
+// so its workers never share a round's regions with the node's, which a
+// sealer forked after the node's first root inherits.
+var v2r_sown: u64;
+var v2r_sj2: u64;
+var v2r_sl2: u64;
+var v2r_srf2: u64;
+var v2r_so2: u64;
+var v2r_sh2: u64;
+
+@once fn v2r_smap2() -> u64 {
+    if v2r_sj2 != 0 {
+        return 0;
+    }
+    v2r_sj2 = v2r_shm(V2R_JB);
+    v2r_sl2 = v2r_shm(V2R_LB);
+    v2r_srf2 = v2r_shm(V2R_RB);
+    v2r_so2 = v2r_shm(V2R_OB);
+    v2r_sh2 = v2r_shm(V2R_HB);
+    return 0;
+}
+
+// The final rounds' regions as the cursors: the sealer's own, or the ones
+// mapped at the first start.
+fn v2r_fin_use() -> u64 {
+    if v2r_sown == 1 && v2r_sj2 != 0 {
+        v2r_j = v2r_sj2;
+        v2r_l = v2r_sl2;
+        v2r_rf = v2r_srf2;
+        v2r_o = v2r_so2;
+        v2r_h = v2r_sh2;
+        return 0;
+    }
+    v2r_j = v2r_sj;
+    v2r_l = v2r_sl;
+    v2r_rf = v2r_srf;
+    v2r_o = v2r_so;
+    v2r_h = v2r_sh;
+    return 0;
+}
+
+fn v2r_fin_j() -> u64 {
+    if v2r_sown == 1 && v2r_sj2 != 0 {
+        return v2r_sj2;
+    }
+    return v2r_sj;
+}
+
 // The shared regions, and workers 1..R - 1 forked over them: 0, or 1 when
 // a socketpair or fork failed (the ones started stop; the rounds run here).
 fn v2r_start() -> u64 {
@@ -1616,11 +1660,7 @@ fn v2r_start() -> u64 {
         let pid = v2r_fork();
         if pid == 0 && v2r_ms[0] == 0 {
             v2r_pdeath(me);
-            v2r_j = v2r_sj;
-            v2r_l = v2r_sl;
-            v2r_rf = v2r_srf;
-            v2r_o = v2r_so;
-            v2r_h = v2r_sh;
+            v2r_fin_use();
             v2r_close(v2r_ch[2 * w]);
             v2r_serve(w);
         }
@@ -1743,7 +1783,7 @@ fn v2r_round() -> u64 {
     pf_w64(h, V2R_HB, 48, v2r_cap);
     v2r_rounds = wadd(v2r_rounds, 1);
     v2r_jobs = wadd(v2r_jobs, v2r_nj);
-    if v2r_live <= 1 || v2r_nj < 2 || v2r_j != v2r_sj {
+    if v2r_live <= 1 || v2r_nj < 2 || v2r_j != v2r_fin_j() {
         v2r_part(V2R_WMAX);
         return 0;
     }
@@ -1788,11 +1828,7 @@ fn v2r_begin() -> u64 {
     if v2r_live <= 1 && v2r_start() != 0 {
         return 0;
     }
-    v2r_j = v2r_sj;
-    v2r_l = v2r_sl;
-    v2r_rf = v2r_srf;
-    v2r_o = v2r_so;
-    v2r_h = v2r_sh;
+    v2r_fin_use();
     return 0;
 }
 
@@ -3041,10 +3077,14 @@ fn v2r_rg_clear() -> u64 {
 
 // The sealer: r root workers of its own (from the node's TL_V2_ROOTW
 // otherwise), started at its first plan or root.
-@total fn v2r_sl_config(r: u64) -> u64 {
+fn v2r_sl_config(r: u64) -> u64 {
     if r >= 1 && r <= V2R_WMAX {
         v2r_r = r;
     }
+    // its own final regions: a sealer forked after the node's first root
+    // inherits the node's, which the node's workers serve
+    v2r_smap2();
+    v2r_sown = 1;
     return 0;
 }
 
