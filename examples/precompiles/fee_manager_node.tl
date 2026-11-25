@@ -36,6 +36,19 @@
 // pool_id: keccak256 of the two padded addresses, unmetered; the abi's
 // witness pool_id, which fe_pid_host computes into pool_id_of), getPool the
 // pools view at it.
+// Slice 5: rebalanceSwap(userToken, validatorToken, amountOut, to) (amm.rs
+// rebalance_swap): InvalidAmount for 0; the pool read (one metered SLOAD of
+// its packed word); amount_in = amount_out * N / SCALE + 1 (Panic(0x11) for
+// the product past u256); InvalidAmount for amount_in or amount_out past
+// u128; InsufficientReserves for the validator reserve's sum past u128;
+// InvalidAmount for a user reserve below amount_out; from T1C
+// InsufficientLiquidity below the pool's pending fee-swap reservation (a
+// metered host input, transient slot 6); the pool written (its struct
+// store: pre-T4 its group loaded first); then the node's step after the op
+// (node/pc_fee.tl fe_rebal_em): TIP20Token::from_address(validatorToken)
+// (InvalidToken), system_transfer_from(fee manager, caller, amount_in),
+// credit minting off, TIP20Token::from_address(userToken), its transfer of
+// amount_out to to, RebalanceSwap; amount_in returned.
 ledger fee_manager_node;
 
 const M: u256 = 9970;
@@ -71,6 +84,12 @@ extern pool_id_of: bytes32;
 extern dist_begin: map[address] bool;
 // before T3: setUserToken writes without reading first
 extern pre_t3: bool;
+// pending_fee_swap_reservation[pool] (transient slot 6, read from T1C; 0
+// before), a metered host input
+extern reserved: map[bytes32] u256;
+// a pool's reserves are u128s (the packed word's halves)
+invariant pool_user_u128[k: bytes32]: pool_user[k] <= 340282366920938463463374607431768211455;
+invariant pool_validator_u128[k: bytes32]: pool_validator[k] <= 340282366920938463463374607431768211455;
 
 op m() {
     out = M;
@@ -148,6 +167,24 @@ op set_validator_token(sender: address, token: address) {
     validator_tokens[sender] = token;
 }
 
+// rebalanceSwap (amm.rs rebalance_swap): the checks and the pool's write;
+// the transfers and the event are the node's step after the op
+op rebalance_swap(utoken: address, vtoken: address, amount_out: u256, to: address, sender: address, pool_id: bytes32) {
+    require amount_out != 0 else InvalidAmount;
+    let rv = pool_validator[pool_id];
+    let ru = pool_user[pool_id];
+    require amount_out <= 11596603829475833292295541813589174547147720046634007415068360942204619893 else UnderOverflow;
+    let amount_in = amount_out * N / SCALE + 1;
+    require amount_in <= 340282366920938463463374607431768211455 else InvalidAmount;
+    require amount_out <= 340282366920938463463374607431768211455 else InvalidAmount;
+    require rv + amount_in <= 340282366920938463463374607431768211455 else InsufficientReserves;
+    require ru >= amount_out else InvalidAmount;
+    require rv + amount_in >= reserved[pool_id] else InsufficientLiquidity;
+    pool_validator[pool_id] = rv + amount_in;
+    pool_user[pool_id] = ru - amount_out;
+    out = amount_in;
+}
+
 op distribute_fees(validator: address, token: address) {
     require dist_begin[token] else Unreachable;
     let amount = collected_fees[validator][token];
@@ -199,3 +236,10 @@ node hook distribute_fees step host fe_dist_paid;
 node emit distribute_fees host fe_dist_send;
 node abi get_pool_id = 0x2ef61c21 witness pool_id = pool_id_of host fe_pid_host returns pool_id bytes32;
 node abi get_pool = 0x531aa03e witness pool_id = pool_id_of host fe_pid_host returns out out_b;
+node input reserved host fe_resv_in metered;
+node revert InvalidAmount = 0x2c5211c6;
+node revert InsufficientReserves = 0x945e9268;
+node revert InsufficientLiquidity = 0xbb55fd27;
+node revert UnderOverflow = panic 0x11;
+node abi rebalance_swap = 0x1bd94ac7 caller sender witness pool_id = pool_id_of host fe_pid_host mut returns out word;
+node emit rebalance_swap host fe_rebal_em;

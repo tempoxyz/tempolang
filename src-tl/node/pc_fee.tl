@@ -389,8 +389,8 @@ fn np_fee_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         }
         return fe_mint(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1), am, np_arg_addr(inp, 3));
     }
-    if sel == 0xfa291e53 || sel == 0x1bd94ac7 {
-        // burn / rebalanceSwap(userToken, validatorToken, uint256, to)
+    if sel == 0xfa291e53 {
+        // burn(userToken, validatorToken, liquidity, to)
         if np_need(n, 4) == 0 {
             return np_rev_empty();
         }
@@ -400,10 +400,7 @@ fn np_fee_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if ms2 != NP_OK {
             return ms2;
         }
-        if sel == 0xfa291e53 {
-            return fe_burn(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1), am2, np_arg_addr(inp, 3));
-        }
-        return fe_rebalance(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1), am2, np_arg_addr(inp, 3));
+        return fe_burn(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1), am2, np_arg_addr(inp, 3));
     }
     return np_unknown_sel(sel);                 // not in IFeeManager / ITIPFeeAMM
 }
@@ -454,67 +451,64 @@ fn fe_pool_store(pk: Packed, ru: u64, rv: u64) -> u64 {
     return np_group_store(hd_a_fm, pk, pool);
 }
 
-// rebalanceSwap(userToken, validatorToken, amountOut, to) (amm.rs rebalance_swap).
-fn fe_rebalance(caller20: u64, ut: u64, vt: u64, aout: u64, to20: u64) -> u64 {
-    if w_is_zero(aout) {
-        return np_rev(FE_E_INVALID_AMOUNT);
+// rebalanceSwap's reservation (node input reserved host fe_resv_in
+// metered): pending_fee_swap_reservation[pool at k0] (transient slot 6, a
+// u128: the word's low 16 bytes) at out32 from T1C, 0 before.
+fn fe_resv_in(k0: u64, out32: u64) -> u64 {
+    fe_init();
+    hd_zero(out32, 32);
+    if gas_tempo < Fork.T1C {
+        return NP_OK;
     }
-    let pid32 = fe_bw(4);
-    fe_pool_id(ut, vt, pid32);
-    let pk: Packed = fe_bw(5);
-    hd_map(pk, pid32, 32, 3);
-    let pool = fe_bw(6);
-    let r = np_sload(hd_a_fm, pk, pool);
+    let p = fe_bw(25);
+    w_to_be(p, 0, k0);
+    let k = fe_bw(26);
+    hd_map(k, p, 32, 6);
+    let v = fe_bw(27);
+    let r = np_tload(hd_a_fm, k, v);
     if r != NP_OK {
         return r;
     }
-    let ru = np_tw(41);
-    w_zero(ru);
-    w_from_be(ru, pool, 16, 16);
-    let rv = np_tw(42);
-    w_zero(rv);
-    w_from_be(rv, pool, 0, 16);
+    hd_copy(out32 + 16, v + 16, 16);
+    return NP_OK;
+}
+
+// rebalanceSwap's step after the op (gen0's rebalance_swap: the checks and
+// the pool's write; a: userToken, validatorToken, amountOut, to, the
+// caller): TIP20Token::from_address(validatorToken),
+// system_transfer_from(fee manager, caller, amount_in), credit minting
+// off, TIP20Token::from_address(userToken), the transfer of amountOut to
+// to, RebalanceSwap(userToken, validatorToken, caller, amount_in,
+// amountOut). amount_in = amountOut * N / SCALE + 1 again (amountOut is
+// a u128 here).
+fn fe_rebal_em(a: u64) -> u64 {
+    fe_init();
+    let ub = fe_bw(16);
+    w_to_be(ub, 0, a);
+    let ut = ub + 12;
+    let vb = fe_bw(17);
+    w_to_be(vb, 0, a + 32);
+    let vt = vb + 12;
+    let tb = fe_bw(18);
+    w_to_be(tb, 0, a + 96);
+    let to20 = tb + 12;
+    let cb = fe_bw(19);
+    w_to_be(cb, 0, a + 128);
+    let caller20 = cb + 12;
+    let aout = a + 64;
     let ain = np_tw(43);
     let t = np_tw(44);
     w_set64(t, 9985);
-    if fe_mul_ok(ain, aout, t) == 0 {
-        return np_t20_ovf();
-    }
+    w_mul(ain, aout, t);
     w_set64(t, 10000);
     w_div(ain, ain, t);
     w_set64(t, 1);
     w_add(ain, ain, t);
-    if w_is_zero(ain) {
-        return np_t20_ovf();                    // checked_add wrapped
-    }
-    if fe_fits128(ain) == 0 || fe_fits128(aout) == 0 {
-        return np_rev(FE_E_INVALID_AMOUNT);
-    }
-    w_add(rv, rv, ain);
-    if fe_fits128(rv) == 0 {
-        return np_rev(FE_E_INSUFF_RES);
-    }
-    if w_lt(ru, aout) {
-        return np_rev(FE_E_INVALID_AMOUNT);
-    }
-    w_sub(ru, ru, aout);
-    let res = np_tw(45);
-    r = fe_reserved(pid32, res);
-    if r != NP_OK {
-        return r;
-    }
-    if w_lt(rv, res) {
-        return np_rev(FE_E_INSUFF_LIQ);
-    }
-    r = fe_pool_store(pk, ru, rv);
-    if r != NP_OK {
-        return r;
-    }
     if np_is_tip20(vt) == 0 {
         return np_rev(FE_E_INVALID_TOKEN);
     }
     // system_transfer_from(fee manager, caller, amount_in) on the validator token
-    r = np_t20_validate(vt, 0, caller20, hd_a_fm, ain);
+    let r = np_t20_validate(vt, 0, caller20, hd_a_fm, ain);
     if r != NP_OK {
         return r;
     }
@@ -541,13 +535,7 @@ fn fe_rebalance(caller20: u64, ut: u64, vt: u64, aout: u64, to20: u64) -> u64 {
     let d = fe_b + 640;
     w_to_be(d, 0, ain);
     w_to_be(d, 32, aout);
-    r = np_emit(hd_a_fm, 4, tp, d, 64);
-    if r != NP_OK {
-        return r;
-    }
-    w_to_be(np_o(), 0, ain);
-    np_out_len = 32;
-    return NP_OK;
+    return np_emit(hd_a_fm, 4, tp, d, 64);
 }
 
 // burn(userToken, validatorToken, liquidity, to) (amm.rs burn).
