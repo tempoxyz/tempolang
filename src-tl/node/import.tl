@@ -1905,10 +1905,10 @@ var imp_po_nt: u64;         // taints (summary parx_otaint)
     return 0;
 }
 
-fn imp_po_taint(w: u64) -> u64 {
+@total fn imp_po_taint(w: u64) -> u64 {
     if w < 64 && imp_po_tn[w] == 0 {
         imp_po_tn[w] = 1;
-        imp_po_nt = imp_po_nt + 1;
+        imp_po_nt = wadd(imp_po_nt, 1);
     }
     return 0;
 }
@@ -4601,8 +4601,8 @@ fn imp_px_anydead() -> u64 {
 }
 
 // Worker w kept writes the committer did not take as recorded.
-fn imp_px_leave(w: u64) -> u64 {
-    if imp_px_div[w] == 0 {
+@total fn imp_px_leave(w: u64) -> u64 {
+    if w < 16 && imp_px_div[w] == 0 {
         imp_px_div[w] = 1;
         imp_px_ndiv = wadd(imp_px_ndiv, 1);
     }

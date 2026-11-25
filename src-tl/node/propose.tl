@@ -1127,9 +1127,9 @@ fn pr_lcompact() -> u64 {
 
 // Entries classified under another fork: no lanes, and every live entry is
 // classified again (pr_select, pr_preclassify) under hf.
-fn pr_lreset(hf: u64) -> u64 {
+@total fn pr_lreset(hf: u64) -> u64 {
     pr_lclear();
-    pr_lhf = hf + 1;
+    pr_lhf = wadd(hf, 1);
     pr_pcq = mp_head;
     return 0;
 }
@@ -1149,7 +1149,10 @@ fn pr_link(s: u64) -> u64 {
 }
 
 // 1 when entry s is live and classified for this selection.
-fn pr_live(s: u64) -> u64 {
+@total fn pr_live(s: u64) -> u64 {
+    if s >= MP_N {
+        return 0;
+    }
     return mp_st[s] == MP_OK && pr_hf[s] == pr_lhf;
 }
 
@@ -1234,8 +1237,8 @@ fn pr_hpop() -> u64 {
 }
 
 // Counts entry s parked ahead of its lane's next nonce (once).
-fn pr_gap(s: u64) -> u64 {
-    if pr_gapc[s] == 0 {
+@total fn pr_gap(s: u64) -> u64 {
+    if s < MP_N && pr_gapc[s] == 0 {
         pr_gapc[s] = 1;
         vt_n_build_gap = wadd(vt_n_build_gap, 1);
     }
@@ -2644,11 +2647,11 @@ fn pr_seal_t(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
     return v;
 }
 
-fn pr_fail(code: u64) -> u64 {
+@total fn pr_fail(code: u64) -> u64 {
     vt_rewind();
     vt_propose_code = code;
-    vt_n_propose_fail = vt_n_propose_fail + 1;
-    pr_ms = imp_now_ms() - pr_t0;
+    vt_n_propose_fail = wadd(vt_n_propose_fail, 1);
+    pr_ms = wsub(imp_now_ms(), pr_t0);
     return 0;
 }
 
