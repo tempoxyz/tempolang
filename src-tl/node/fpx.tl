@@ -141,7 +141,7 @@ fn fpx_stop() -> u64 {
             syscall6(62, pid, 9, 0, 0, 0, 0);
             while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
             }
-            imp_px_pid[w] = 0;
+            px_gone(w);
         }
         w = w + 1;
     }
@@ -181,7 +181,7 @@ fn fpx_start() -> u64 {
         if slt(pid, 0) == 1 {
             break;
         }
-        imp_px_pid[w] = pid;
+        px_set(w, pid);
         w = w + 1;
     }
     fpx_forks = fpx_forks + 1;

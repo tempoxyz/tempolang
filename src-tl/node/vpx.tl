@@ -267,7 +267,7 @@ fn vpx_stop() -> u64 {
         let pid = imp_px_pid[w];
         if pid != 0 {
             nd_reap(pid, bufaddr(imp_px_st));
-            imp_px_pid[w] = 0;
+            px_gone(w);
         }
         w = w + 1;
     }
@@ -319,7 +319,7 @@ fn vpx_stop() -> u64 {
         if slt(pid, 0) == 1 {
             break;
         }
-        imp_px_pid[w] = pid;
+        px_set(w, pid);
         w = w + 1;
     }
     vpx_forks = wadd(vpx_forks, 1);

@@ -67,8 +67,8 @@ fn pr_done() -> u64 {
         pr_want(902, r, pr_b);
         if r == pr_b || r == wsub(0, 10) { pr_b = 0; }
     }
-    imp_px_pid[0] = 0;
-    imp_px_pid[1] = 0;
+    px_gone(0);                          // reaped above (or never forked)
+    px_gone(1);
     imp_px_nk = 0;
     put_num(pr_checks); put(32); put_num(pr_failed); put(10);
     flush();
@@ -177,7 +177,7 @@ fn main() -> u64 {
     pr_b = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pr_b == 0 { imp_pdeath(parent); syscall6(231, 0, 0, 0, 0, 0, 0); }
     if slt(pr_b, 0) == 1 { pr_b = 0; pr_want(110, 0, 1); return pr_done(); }
-    imp_px_pid[0] = pr_a; imp_px_pid[1] = pr_b;
+    px_set(0, pr_a); px_set(1, pr_b);
     pr_want(111, pr_wait(pr_mem + 2048, 1), 1);
     if pr_failed != 0 { return pr_done(); }
     store8(imp_px_need, 1);
@@ -203,7 +203,7 @@ fn main() -> u64 {
     let ar = pr_reap(apid, 0);
     pr_want(118, ar, apid);
     pr_want(119, load64(bufaddr(imp_px_st)) & 65535, 0);
-    if ar == apid || ar == wsub(0, 10) { pr_a = 0; imp_px_pid[0] = 0; }
+    if ar == apid || ar == wsub(0, 10) { pr_a = 0; px_gone(0); }
     if ar != apid { return pr_done(); }
     pr_want(120, imp_px_state(pr_h), 1);
     let later = pr_mem + 33792;

@@ -957,7 +957,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
             if slt(pid, 0) == 1 {
                 break;
             }
-            imp_px_pid[w] = pid;
+            px_set(w, pid);
             w = w + 1;
         }
         pax_live = w;
@@ -1140,7 +1140,7 @@ fn pax_stop() -> u64 {
         let pid = imp_px_pid[w];
         if pid != 0 {
             nd_reap(pid, bufaddr(imp_px_st));
-            imp_px_pid[w] = 0;
+            px_gone(w);
         }
         w = w + 1;
     }
@@ -1207,7 +1207,7 @@ fn pax_tree(ng: u64) -> u64 {
     if slt(pid, 0) == 1 {
         return 0;
     }
-    imp_px_pid[0] = pid;
+    px_set(0, pid);
     let ok = 1;
     let w = 1;
     while w < pax_w && w < PAX_MAXW fuel PAX_MAXW {
@@ -1234,7 +1234,7 @@ fn pax_tree(ng: u64) -> u64 {
             ok = 0;
             p = 0;
         }
-        imp_px_pid[w] = p;
+        px_set(w, p);
         w = w + 1;
     }
     if ok == 0 {

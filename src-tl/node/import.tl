@@ -1735,6 +1735,53 @@ var imp_px_w: u64;          // workers (0: off)
 var imp_px_min: u64;
 var imp_px_mem: u64;        // shared mapping: headers, then a region per worker
 var imp_px_pid: [u64; PX_MAXK];  // live workers (0: reaped; exec/par_ahead.tl's too)
+// A worker's pid waits in imp_px_pid from its fork (or its tree forker's
+// report) until it is taken out by px_unpark, whose token must then end:
+// reaped (wait4 gave it, or its group was reaped, px_reaped) or, in a
+// forked child's copy of the table, not this process's (px_not_ours).
+// Only px_park and px_unpark store into the table (122); a slot cleared
+// without ending its worker is a dropped token (124). TL_PAR's workers
+// (here), TL_PARX's (exec/par_ahead.tl), the verifier's (node/vpx.tl) and
+// the follower's (node/fpx.tl) all go through px_set, px_gone and
+// px_forget (docs/TYPESTATE.md, PxWorker).
+session PxWorker {
+    -> PxLive by px_pid;
+    PxLive -> by px_park;
+    -> PxLive by px_unpark;
+    PxLive -> by px_reaped;
+    PxLive -> by px_not_ours;
+    parks imp_px_pid;
+}
+@total fn px_pid(p: u64) -> PxLive { return p; }
+@total fn px_park(w: u64, c: PxLive) -> u64 { imp_px_pid[w % PX_MAXK] = c; return 0; }
+@total fn px_unpark(w: u64) -> PxLive { let c = imp_px_pid[w % PX_MAXK]; imp_px_pid[w % PX_MAXK] = 0; return c; }
+@total fn px_reaped(c: PxLive) -> u64 { return 0; }
+@total fn px_not_ours(c: PxLive) -> u64 { return 0; }
+// Worker w's pid p into its slot (nothing for 0: a fork or report that
+// failed leaves the slot empty).
+@total fn px_set(w: u64, p: u64) -> u64 {
+    let c = px_pid(p);
+    if c != 0 {
+        px_park(w, c);
+    }
+    return 0;
+}
+// Worker w was reaped (or never ran): its slot empties.
+@total fn px_gone(w: u64) -> u64 {
+    let c = px_unpark(w);
+    if c != 0 {
+        px_reaped(c);
+    }
+    return 0;
+}
+// A forked child's copy of slot w names its parent's worker: dropped.
+@total fn px_forget(w: u64) -> u64 {
+    let c = px_unpark(w);
+    if c != 0 {
+        px_not_ours(c);
+    }
+    return 0;
+}
 @range(PX_MAXK) var imp_px_nk: u64;         // workers forked for this block (TL_PAR's or TL_PARX's): a loop over it takes PX_MAXK fuel (119)
 var imp_px_unk: [u64; PX_MAXK];  // 1: worker w is still being forked (imp_px_spawn), its pid not read yet
 var imp_px_pg: u64;         // the workers' process group (worker 0's pid; 0: none)
@@ -2164,7 +2211,7 @@ fn imp_px_pdone(w: u64) -> u64 {
     }
     let pid = imp_px_pid[w];
     if pid == 0 || syscall6(61, pid, bufaddr(imp_px_st), 1, 0, 0, 0) == pid {
-        imp_px_pid[w] = 0;
+        px_gone(w);
         imp_px_bad = 1;
         return 1;
     }
@@ -4162,8 +4209,8 @@ fn imp_px_own() -> u64 {
     }
     imp_px_mem = m;
     let w = 0;
-    while w < PX_MAXW fuel PX_MAXW {
-        imp_px_pid[w] = 0;
+    while w < PX_MAXK fuel PX_MAXK {
+        px_forget(w);
         w = w + 1;
     }
     imp_px_nk = 0;
@@ -4327,7 +4374,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     if slt(pid, 0) == 0 {
         syscall6(109, pid, pid, 0, 0, 0, 0);    // setpgid, also done by worker 0 itself
         imp_px_pg = pid;
-        imp_px_pid[0] = pid;
+        px_set(0, pid);
         w = 1;
         while w < imp_px_w fuel PX_MAXW {
             imp_px_unk[w] = 1;
@@ -4387,7 +4434,7 @@ fn imp_px_dead(w: u64) -> u64 {
                 imp_px_bad = 1;
                 p = 0;
             }
-            imp_px_pid[a] = p;
+            px_set(a, p);
         }
     }
     if imp_px_unk[w] == 1 {
@@ -4405,7 +4452,7 @@ fn imp_px_reap(w: u64) -> u64 {
         if (load64(bufaddr(imp_px_st)) & 65535) != 0 {
             imp_px_bad = 1;      // a signal or an exit code: it stopped short
         }
-        imp_px_pid[w] = 0;
+        px_gone(w);
         return 1;
     }
     return 0;
@@ -4441,7 +4488,7 @@ fn imp_px_stop() -> u64 {
     while w < PX_MAXK fuel PX_MAXK {
         imp_px_unk[w] = 0;
         if pg != 0 {
-            imp_px_pid[w] = 0;
+            px_gone(w);          // the group's kill and wait took it
         }
         w = w + 1;
     }
@@ -4452,7 +4499,7 @@ fn imp_px_stop() -> u64 {
             syscall6(62, pid, 9, 0, 0, 0, 0);
             while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
             }
-            imp_px_pid[w] = 0;
+            px_gone(w);
         }
         w = w + 1;
     }

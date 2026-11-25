@@ -164,6 +164,14 @@ checked to still hold its block, as after an eviction: 127) and
 bugrev/vt_invalid_to_valid (a slot marked verified from any taken slot,
 so an invalid block could flip to verified: 112).
 
+## Planted worker table bugs (#518's class)
+
+The parallel workers' table (docs/TYPESTATE.md, PxWorker) is #518's
+class (workers outliving what ran them); these cases put the slot-level
+bugs into the real tree: bugrev/px_slot_store (vpx_stop empties a slot by
+a direct store into imp_px_pid: 122) and bugrev/px_unpark_drop (px_gone
+takes a worker out and never says it ended: 124).
+
 ## Planted bugs (tests/oracle/mutants.txt)
 
 The oracle's mutants are bugs on purpose: each must make the tl precompile
