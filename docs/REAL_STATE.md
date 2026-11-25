@@ -2754,3 +2754,38 @@ B, C, Rust, A / C, Rust, A, B). Bundle 0.1.0-tempolang+79da456a751b (main
   transactions. Its last two rounds were dropped.
 - disk2 is at 28% of Rust's cold rate on this host this evening (Rust ran
   ~31k here, against 34k earlier in the day).
+
+## Disk2 build: the selection cap and where execution's time goes (2026-11-25)
+
+One profiled run of disk2's default bundle at main af85b685 (dev-georgios,
+bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, 50,000 tx/s offered, 90 s
+cold; load average 12.4 at the start; 9,084 cold tx/s). perf -g of the
+validator's main process for 30 s of the cold phase (75,929 samples),
+symbols from `tlc build0 syms` of the bundle's source; `~/rsb/intake/q11.sh`,
+`~/rsb/intake/fold.py`, `~/rsb/intake/cat.py`.
+
+- **The time-fitted cap does not overestimate.** Of 237 blocks over 500
+  transactions, 222 stopped at the cap, and the build took 329 ms on
+  average against VG_BUILD_MS 300 (189 over it, 19 under 270). Blocks came
+  every 400 ms (the cadence). The estimate runs slightly under, and
+  the thread is full, so a larger cap would push the build further past the
+  deadline, not fill blocks.
+- **Execution (imp_execute1) is 44.4% of the thread, ~72 us per
+  transaction.** Of it:
+
+| Part | Share of execution |
+|---|---|
+| root-ahead on the node's thread (sd2_ahead, under st_dirty_s) | 31% |
+| the block's root (st_persist_root) | 18% |
+| store reads (v2_slot through sd2r_slot, 15%; the expiring-nonce ring's tlg_nonce_get, 25% inclusive, mostly reads) | ~25% |
+| the transfer itself: handler, fees, TIP-20 precompile, receipts, write batch | ~25% |
+
+- The transfer's own CPU is ~18 us per transaction. Its largest parts are
+  fee pre/post (~4%), the transaction's signing hash (1.9%), receipts
+  encoding (1.2%), the transactions/receipts trie (1.1%), warm precompiles
+  (1.0%) and TIP-403 policy reads (0.9%), each a few ms per block. None of
+  them would change a run by more than the host's noise.
+- The largest piece on the thread is root-ahead's planning, ~79 ms of a
+  329 ms build. build-path's bp2-sealer moves it off the thread
+  (`TL_V2_SEAL2=1`: build 342 to 288 ms per block in its runs); with it, the
+  next cuts are the block's root and the reads, M3's and v2-core's.
