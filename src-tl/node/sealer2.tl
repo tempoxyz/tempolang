@@ -127,14 +127,18 @@ fn sl2_report() -> u64 {
     put(47);
     put_num(v2r_rgh0);
     // per root: us in its drain, advance and restage, root, export
+    let d = sl2_sroots * 1000;
+    if d == 0 {
+        d = 1000;
+    }
     put(32);
-    put_num(sl2_tdrain / 1000 / sl2_sroots);
+    put_num(sl2_tdrain / d);
     put(47);
-    put_num(sl2_tstage / 1000 / sl2_sroots);
+    put_num(sl2_tstage / d);
     put(47);
-    put_num(sl2_troot / 1000 / sl2_sroots);
+    put_num(sl2_troot / d);
     put(47);
-    put_num(sl2_texp / 1000 / sl2_sroots);
+    put_num(sl2_texp / d);
     // its tail, the highest block it read, its upto, its pid
     put(32);
     put_num(wsub(v2r_rg_head(), v2r_sl_stat(4)));
