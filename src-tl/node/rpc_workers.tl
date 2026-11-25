@@ -419,15 +419,11 @@ fn rwp_one(c: u64, armed: u64) -> u64 {
 // client that opens connections ahead (txgen's pool, up to --max-concurrent)
 // would hold the worker in rh_serve's read for the 5 s receive timeout per
 // idle connection while every other client waits.
-fn rwp_child() -> u64 {
+// armed: its death signal (imp_pdeath: it dies with the follower, at once
+// when the follower died before the prctl), made after the clone (#518)
+fn rwp_child(armed: PdArmed) -> u64 {
     n_out = 0;
     rwp_role = 1;
-    // die with the follower (PR_SET_PDEATHSIG SIGKILL), at once when it
-    // died before the prctl
-    syscall6(157, 1, 9, 0, 0, 0, 0);
-    if syscall6(110, 0, 0, 0, 0, 0, 0) != rwp_ppid {
-        syscall6(231, 9, 0, 0, 0, 0, 0);
-    }
     let lfd = rh_lfd - 1;
     let lfd2 = 4294967295;
     if rh_lfd2 != 0 {
@@ -557,7 +553,7 @@ fn rwp_fresh() -> u64 {
             if rwp_front == 1 {
                 pc_jit_init();
             }
-            rwp_child();
+            rwp_child(imp_pdeath(rwp_ppid));
         }
         if sk_bad(pid) {
             syscall6(3, a, 0, 0, 0, 0, 0);

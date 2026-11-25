@@ -97,7 +97,7 @@ fn spv_start() -> u64 {
     spv_ppid = nd_getpid();
     let pid = nd_fork();
     if pid == 0 {
-        spv_child();
+        spv_child(imp_pdeath(spv_ppid));
     }
     if pid > 18446744073709547520 {
         vr_fr_n = spvl_rfr_start(vr_fr_k);
@@ -386,10 +386,10 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
     return 0;
 }
 
-fn spv_child() -> u64 {
+// armed: its death signal, made after the fork (#518)
+fn spv_child(armed: PdArmed) -> u64 {
     spv_role = 2;
     st_fork_rd = wmul(st_fork_rd, 3);   // a reader of the disk store (node/state_disk.tl sdk_reader)
-    imp_pdeath(spv_ppid);
     store64(spv_ctlp() + SPV_C_PID, nd_getpid());
     ovl_mirror(0, 0, 0, 0, 0);
     imp_px_vpx = 0;
