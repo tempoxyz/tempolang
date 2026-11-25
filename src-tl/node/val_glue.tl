@@ -4560,7 +4560,7 @@ session Build {
 @trusted("node/propose.tl's pr_end (@legacy, not checked yet)") fn vgl_pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 { return pr_end(b, parent, view, out); }
 @trusted("node/propose.tl's pr_fork (@legacy, not checked yet)") fn vgl_pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 { return pr_fork(parent, view, ts_ms); }
 @trusted("node/propose.tl's pr_fx_sel (@legacy, not checked yet)") fn vgl_pr_fx_sel() -> u64 { return pr_fx_sel(); }
-@trusted("node/propose.tl's pr_fx_reap (@legacy, not checked yet)") fn vgl_pr_fx_reap() -> u64 { return pr_fx_reap(); }
+@trusted("node/propose.tl's pr_fx_reap (@legacy, not checked yet)") fn vgl_pr_fx_reap() -> u64 { return pr_fx_reap(0); }
 @trusted("node/propose.tl's pr_fx_take (@legacy, not checked yet)") fn vgl_pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 { return pr_fx_take(parent, view, ts_ms, out); }
 @trusted("node/propose.tl's pr_init (@legacy, not checked yet)") fn vgl_pr_init() -> u64 { return pr_init(); }
 @trusted("node/propose.tl's pr_preclassify (@legacy, not checked yet)") fn vgl_pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 { return pr_preclassify(ts_ms, max_ms); }

@@ -1789,7 +1789,8 @@ var imp_px_opid: u64;       // the process whose workers imp_px_pid names (px_pa
 // table's drain counts as both). A forked process's copy (not
 // pr_fx_opid's: a worker forked while the child builds) names its
 // parent's child and only forgets it.
-var pr_fx_pid: [u64; 1];           // the building (or exited) child, 0 none
+const PR_FX_Z = 4;                 // pr_fx_pid's slots: the child, then finished ones not reaped yet (propose.tl pr_fx_zpark)
+var pr_fx_pid: [u64; PR_FX_Z];     // 0: the building (or exited) child, 0 none; 1..: finished children to reap
 var pr_fx_opid: u64;               // the process that parked it (pr_fx_park)
 var pr_fx_wst: [u8; 16];           // its wait4 status
 session FxChild {
@@ -1801,7 +1802,7 @@ session FxChild {
     callers;
     outlives;
 }
-@total fn pr_fx_unpark(i: u64) -> FxLive { let c = pr_fx_pid[i % 1]; pr_fx_pid[i % 1] = 0; return c; }
+@total fn pr_fx_unpark(i: u64) -> FxLive { let c = pr_fx_pid[i % PR_FX_Z]; pr_fx_pid[i % PR_FX_Z] = 0; return c; }
 // The child c killed and reaped.
 @total fn pr_fx_end(c: FxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, bufaddr(pr_fx_wst), 0, 0, 0, 0); return 0; }   // SIGKILL, wait4
 @total fn pr_fx_not_ours(c: FxLive) -> u64 { return 0; }
@@ -1811,7 +1812,7 @@ session FxChild {
 @total fn fx_exit(code: u64) -> u64 {
     let own = pr_fx_opid == nd_getpid();
     let i = 0;
-    while i < 1 fuel 1 {
+    while i < PR_FX_Z fuel PR_FX_Z {
         let c = pr_fx_unpark(i);
         if c != 0 {
             if own {

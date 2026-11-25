@@ -3334,18 +3334,25 @@ const PR_FX_SELCAP = 8388400;      // val_glue VG_ST_CAP less its header
 var pr_fx_st: u64;                 // 1: the child streams its selection (val_glue overlap)
 var pr_fx: u64;                    // the shared mapping, 0 none
 var pr_ppid: u64;                  // the validator's pid: rcw workers and the build child die with it
-// The build child (pr_fork's) waits in pr_fx_pid (node/import.tl) from its
-// fork until pr_fx_reap takes it out, and that token must end: killed and
-// reaped (pr_fx_end). Only pr_fx_park and pr_fx_unpark store into the slot
-// (122), so the slot cannot be cleared or overwritten while a child still
-// builds into pr_fx; a fork whose child is neither parked nor ended is 124.
-// outlives (import.tl's half): an exit of code that reaches the slot goes
-// through px_exit, which ends in fx_exit, the slot's drain (124), so the
-// child dies before the validator even without its death signal
-// (docs/TYPESTATE.md, FxChild).
+// The build child (pr_fork's) waits in pr_fx_pid[0] (node/import.tl)
+// from its fork until pr_fx_reap takes it out, and that token must end:
+// killed and reaped (pr_fx_end), or, a child that finished (it wrote its
+// state word and exits on its own, writing nothing more), parked again in
+// slot 1.. until a wait4 that does not block finds it gone (pr_fx_zpoll:
+// pr_fx_reaped). The reap of a finished child waited for its memory's
+// teardown, ~38 ms of every taken build on m4-metal-large before the
+// leader broadcast the block. Only pr_fx_park, pr_fx_zpark and
+// pr_fx_unpark store into the slots (122), so a slot cannot be cleared or
+// overwritten while a child still builds into pr_fx; a fork whose child is
+// neither parked nor ended is 124. outlives (import.tl's half): an exit of
+// code that reaches the slots goes through px_exit, which ends in fx_exit,
+// the slots' drain (124), so no child, building or finished, outlives the
+// validator even without its death signal (docs/TYPESTATE.md, FxChild).
 session FxChild {
     -> FxLive by pr_fx_spawn;
     FxLive -> by pr_fx_park;
+    FxLive -> by pr_fx_zpark;
+    FxLive -> by pr_fx_reaped;
 }
 var pr_fx_gen: u64;
 var pr_fx_t0: u64;
@@ -3371,17 +3378,63 @@ fn pr_fx_est() -> u64 {
     return 1;
 }
 
-fn pr_fx_reap() -> u64 {
+// Its state st (pr_fx_take's read: 2 built, 3 failed, after which the
+// child exits on its own; 1 or 0 still building, or unread): a finished
+// child is reaped later, off the proposal's path (pr_fx_zpoll; no free
+// slot 1..: now, waiting); one still building is killed and reaped now.
+fn pr_fx_reap(st: u64) -> u64 {
     if pr_fx_pid[0] != 0 {
         pr_fx_est();
         imp_wm_done1();                            // its warm build's workers stop
         let c = pr_fx_unpark(0);
-        if c != 0 { pr_fx_end(c); }
+        if c != 0 { if st < 2 || pr_fx_zfree() == 0 { pr_fx_end(c); } else { pr_fx_zpark(c); } }
+    }
+    return 0;
+}
+
+// A free slot 1.. of pr_fx_pid (the gone children reaped first), 0 none.
+@total fn pr_fx_zfree() -> u64 {
+    pr_fx_zpoll();
+    let i = 1;
+    while i < PR_FX_Z fuel PR_FX_Z {
+        if pr_fx_pid[i] == 0 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 1 when the finished child in slot i (1..) is gone: a wait4 that does not
+// block (WNOHANG) reaped it, or it is not ours.
+@total fn pr_fx_zgone(i: u64) -> u64 {
+    if i == 0 || i >= PR_FX_Z {
+        return 0;
+    }
+    if syscall6(61, pr_fx_pid[i], bufaddr(pr_fx_wst), 1, 0, 0, 0) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// The finished children whose exit came: reaped.
+@total fn pr_fx_zpoll() -> u64 {
+    let i = 1;
+    while i < PR_FX_Z fuel PR_FX_Z {
+        if pr_fx_pid[i] != 0 && pr_fx_zgone(i) == 1 {
+            let c = pr_fx_unpark(i);
+            if c != 0 { pr_fx_reaped(c); }
+        }
+        i = i + 1;
     }
     return 0;
 }
 
 @total fn pr_fx_park(c: FxLive) -> u64 { pr_fx_pid[0] = c; pr_fx_opid = pr_ppid; return 0; }   // pr_fx_spawn set pr_ppid to this process
+@total fn pr_fx_zpark(c: FxLive) -> u64 { pr_fx_pid[pr_fx_zslot() % PR_FX_Z] = c; return 0; }   // a free slot 1.. (pr_fx_reap checked one is free)
+@total fn pr_fx_zslot() -> u64 { let i = pr_fx_zfree(); if i == 0 { return 1; } return i; }
+// Finished child c, which a wait4 reaped (or which was not ours).
+@total fn pr_fx_reaped(c: FxLive) -> u64 { return 0; }
 
 // The child's selection (pr_sel after pr_begin) for the glue to stream
 // (pr_fx_st): its count and per transaction hash, length and, while they
@@ -3525,7 +3578,7 @@ fn pr_fx_spawn(parent: u64, view: u64, ts_ms: u64) -> FxLive {
 // view on parent (the glue set the consensus context): 1 started; else
 // the build runs here (pr_sp_build).
 fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
-    pr_fx_reap(); pr_fx_ps = 0;                    // a new child: no deferred load of the last one's block
+    pr_fx_reap(0); pr_fx_ps = 0;                    // a new child: no deferred load of the last one's block
     pr_sp_ok = 0;
     if ovl_on() == 0 || vt_self_check != 0 {
         return pr_sp_build(parent, view, ts_ms);
@@ -3614,7 +3667,7 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         }
     }
     let st = load64(h + 8);
-    pr_fx_reap();
+    pr_fx_reap(st);
     if st != 2 {
         vt_n_spec_lost = vt_n_spec_lost + 1;
         return 0;
