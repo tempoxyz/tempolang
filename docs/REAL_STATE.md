@@ -3392,3 +3392,40 @@ measured blocks a round:
 - Receipts (a diagnostic bundle with per-block timers, not landed): the
   receipt encode, bloom and trie writes take ~0.85 us a transaction and the
   receipts trie root ~0.6 us, about 10% of the build at these sizes.
+## Disk2 build: where the receipts go (2026-11-25, nothing landed)
+
+The receipts root was named as a cut (~5-6 ms a block on the build path).
+Measured with the build bench and a diagnostic bundle that times each
+receipt's bloom, encode and trie write (node/import.tl imp_receipt_enc)
+and the build's receipts trie root (trie_root, store/mpt.tl mpt_root), per
+block. That bundle (branch diag-rr, not pushed) is not landed. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+dev-georgios, bloat10gf, scripts/storage/buildbench.sh (`TL_SPEC=0`), main
+a8d34062 plus the timers, two rounds under `flock ~/rsb/heavy.lock` (load
+average 16.55). The timers' clock reads add ~2-3 us a transaction (the
+rounds' execution 13.1-14.1 us/tx against 11.4 without them), so the split
+is a guide, not a cost. In a full block of 13,889 transfers:
+
+| Per transaction, with the timers | us |
+|---|---|
+| Logs bloom (receipt bloom zeroed, its items' bits, ORed into the block's) | 0.60 |
+| Receipt RLP encode (list reserved and moved, 256-byte bloom copied) | 0.49 |
+| trie_put (key and value copied into mpt_data) | 0.27 |
+| Receipts trie root at the build's end (sort, leaves, keccak256_many, branches) | 0.81 |
+| Execution, for scale | 15.3 |
+
+- **Receipts are ~2 us of a ~15-17 us build transaction (about 12%), in
+  four pieces of similar size, none dominant.** The bloom keccaks are already
+  memoized (import.tl imp_bloom_add's imp_bm) and the trie already hashes
+  leaves in batches (mpt.tl mpt_leaves, keccak256_many). The remaining
+  candidates (no reserve-and-move in the receipt's list header, encoding
+  straight into mpt_data, an ordered-index root without the sort) each
+  save a fraction of a microsecond: under 2% of the build (est.), below
+  what scripts/bench-box/ab.sh resolves for the in-memory node. import.tl
+  is in the full builds, whose hand_written_lines is at its scorecard cap,
+  so a change there must also be line-neutral.
+- **Not landed.** The larger gap is elsewhere: the bench's builder executes
+  at 11.4 us a transaction where a loaded block costs ~77 (the expiring-nonce
+  precompile, intake on the validator thread, txgen on the host; "Build
+  bench" above).
