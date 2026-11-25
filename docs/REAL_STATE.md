@@ -2507,3 +2507,56 @@ PROFILE_PERF=0 sh scripts/storage/stage100.sh load tempolang@ur     # x3
   50-54% asleep in a socket receive. d8630e8c and ccdfa3db were reverted in
   5e5402f3 (see "Rerun at main d8630e8c" at the top). Those runs are not
   in the table.
+
+## M3 roots: reader-worker bases regressed, reverted (2026-11-24)
+
+d8630e8c (store/v2_root.tl, "root workers take root-ahead bases as readers
+of the node's view") moved each ahead bucket's base (the delta layers'
+leaves of its range and its pages) from the validator thread to the root
+workers, which became readers of the node's view. In the profiled runs it
+did what it aimed at on the thread and halved the rate: root-ahead went
+from 19.05% of the validator thread (p5 at 99f2a153, `v2r_ah_job` 13.61%:
+`v2l_leaves` 6.87%, `v2r_refs` 2.39%, `v2r_ov_merge` 1.69%; notes 3.50%)
+to 7.58% (p6 at d8630e8c: notes 4.18%, `v2r_ah_go` 2.43%), while cold
+tx/s went from 9,766 (p5) to 4,582 (p6), one run each with perf attached.
+The N=3 runs below confirm it. d8630e8c and ccdfa3db (the planner process,
+which runs only over d8630e8c's reader workers) were reverted on main in
+5e5402f3, whose source is 99f2a153's. Method as in the sections above:
+dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen
+`tip20` at 50,000 tx/s offered, 90 s cold then 90 s warm, N=3 rounds of
+three rotated arms under `flock ~/rsb/heavy.lock`. Bundles
+`~/rsb/m3/tl-disk2-p5` (99f2a153, the revert's source) and
+`~/rsb/m3/tl-disk2-rdr` (d8630e8c). Load averages (1 min) at the start:
+Rust 10.74, 10.00, 13.68; 99f2a153 13.81, 15.08, 16.52; d8630e8c 9.67,
+11.90, 11.44.
+
+```
+~/rsb/m3/loads8.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s8-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| Rust tempo | 31,355 [30,767-33,343] | 31,230 [30,577-33,352] | 311 / 922 | 317 / 821 | 566 / 156 | | | 1,286 |
+| disk2 99f2a153 (= 5e5402f3) | 8,783 [8,557-8,876] | 8,601 [8,413-8,861] | 392 / 576 | 391 / 548 | 1,796 / 278 | 38.7 / 53.4 | 3,592 | 674 |
+| disk2 d8630e8c | 4,027 [3,998-4,100] | 3,918 [3,853-4,056] | 392 / 1,493 | 401 / 1,484 | 3,736 / 376 | 22.2 / 42.8 | 1,608 | 970 |
+
+- d8630e8c does 45.8% of its parent's cold rate and 45.6% of its warm,
+  with the ranges far apart (its fastest run, 4,100, is under half the
+  parent's slowest, 8,557). Against Rust: the parent does 28.0% of Rust's
+  cold rate and 27.5% of its warm; d8630e8c 12.8% and 12.5%.
+- What was measured: the node used 44% more CPU (970 s against 674 s on
+  the medians, 8 CPUs for both), blocks carried half the transactions
+  (1,608 against 3,592 at p50) at the same 392 ms block p50, cold reads
+  doubled (3,736 against 1,796 B per tx), and the block p99 went from
+  576 to 1,493 ms (the wait for a block's root work at p99 from 0.44 to
+  1.34 s in the node log). The root itself got shorter (22 ms p50, from
+  39 ms) because each block is smaller.
+- Likely cause, not isolated by a run: with eight root workers on eight
+  CPUs, the workers' extra work starves the validator thread. They take
+  every hot bucket's base again on each pass, reading its pages and the
+  layers' leaves, where the node kept a bucket's base once per epoch
+  (78b3b9cf), and they move their views. The thread's own profile share
+  fell, but its CPU time did not stay its own.
+- Any later version must keep the per-epoch base cache (or take the base
+  once per bucket and epoch in the workers), and pass a load run against
+  its parent before it lands.
