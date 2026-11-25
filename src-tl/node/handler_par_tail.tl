@@ -781,6 +781,7 @@ fn px_fd_flush() -> u64 {
         if k == PX_END || k >= PX_W_DESTROY {
             break;               // the writes: a record's reads all come first (exec/tempo.tl px_rhead)
         }
+        let kk4 = k;             // its kind (k is cleared below for a read taken as seen)
         if n - off < 40 {
             exit(70);
         }
@@ -814,12 +815,16 @@ fn px_fd_flush() -> u64 {
                     exit(70);
                 }
                 let q8 = rec + off;
-                wd = px_wreadk(q8 + 16, q8 + 40);
+                if px_wson == 1 {
+                    wd = px_wreadk(q8 + 16, q8 + 40);   // block notes (off under TL_PARX: 1)
+                }
                 if wd != 0 && px_ow != 0 && dw != 1 {
                     od = px_oread(kind, q8 + 16, q8 + 40, px_ow);
                 }
             } else {
-                wd = px_wread(kind, p4 + 8);
+                if px_wson == 1 {
+                    wd = px_wread(kind, p4 + 8);
+                }
                 if wd != 0 && px_ow != 0 && dw != 1 {
                     od = px_oread(kind, p4 + 8, bufaddr(px_zk), px_ow);
                 }
@@ -890,7 +895,15 @@ fn px_fd_flush() -> u64 {
                 return px_whyr(rec, n, off);
             }
         }
-        off = px_rnext(rec, n, off);
+        // the common kinds' lengths (exec/tempo.tl px_klen) without its calls
+        let rm4 = wsub(n, off);  // off <= n (checked at the top)
+        if kk4 == PX_R_SLOT && rm4 >= 160 {
+            off = wadd(off, 160);       // at most n (checked)
+        } else if kk4 == PX_R_ACCT && rm4 >= 136 {
+            off = wadd(off, 136);       // at most n (checked)
+        } else {
+            off = px_rnext(rec, n, off);
+        }
     }
     let pt1 = px_now();
     px_c1 = wadd(px_c1, wsub(pt1, pt0));
@@ -914,6 +927,7 @@ fn px_fd_flush() -> u64 {
         if n - off < 40 {
             exit(70);
         }
+        let kk5 = k;
         let p5 = rec + off;
         let ka = 0;
         if k == PX_W_ACCT {
@@ -1025,7 +1039,14 @@ fn px_fd_flush() -> u64 {
             }
             px_ocur = ocs;
         }
-        off = px_rnext(rec, n, off);
+        let rm5 = wsub(n, off);
+        if kk5 == PX_W_SLOT && rm5 >= 104 {
+            off = wadd(off, 104);       // at most n (checked)
+        } else if kk5 == PX_W_ACCT && rm5 >= 112 {
+            off = wadd(off, 112);       // at most n (checked)
+        } else {
+            off = px_rnext(rec, n, off);
+        }
     }
     px_ocur = 0;
     px_dirty = 1;
