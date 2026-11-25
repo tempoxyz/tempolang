@@ -109,6 +109,7 @@ fn sd2_ms() -> u64 {
     sd2_sta = mmap(16 * SD2_LCAP);
     sd2_sts = mmap(16 * SD2_LCAP);
     sd2k_init();
+    sd2p_init();
     sd2_ready = 1;
     return 0;
 }

@@ -31,6 +31,7 @@ const SD2P_HDR = 64;                // state, epoch, lo, hi, entries
 const SD2P_TB = 2359360;            // SD2P_HDR + SD2P_CAP * SD2P_E
 const SD2P_B = 4718720;             // two tables
 
+var sd2p_ready: u64;
 var sd2p_mem: u64;
 var sd2p_cur: u64;                  // the table the node reads (0, 1; 2 none)
 var sd2p_pid: u64;                  // the running child, 0 none
@@ -45,14 +46,12 @@ var sd2p_key: [u8; 64];
 var sd2p_raw: [u8; 32];
 var sd2p_val: [u8; 32];
 
-fn sd2p_init() -> u64 {
-    if sd2p_mem != 0 {
+@once fn sd2p_init() -> u64 {
+    if sd2p_ready == 1 {
         return 0;
     }
+    sd2p_ready = 1;
     sd2p_mem = nd_shm(SD2P_B);
-    if sd2p_mem == 0 {
-        return 0;
-    }
     sd2p_cur = 2;
     // 0x4e4f4e4345, then zeros: node/handler.tl hd_a_nonce
     sd2p_addr[0] = 0x4e;
