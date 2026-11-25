@@ -1034,7 +1034,21 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
                 if un_tk(t) == TK_IDENT {
                     let v = un_tv(t);
                     if v < SYM_CAP && ses_ptab[v] != 0 {
-                        ses_touch[s] = ses_ptab[v];
+                        // the last table the function names, but an
+                        // outlives one is not replaced by one whose tokens
+                        // end with the process: its exits stay that table's
+                        // drain's (pr_fx_take names pr_fx_pid, then vt_st)
+                        let q0 = ses_touch[s];
+                        let q1 = ses_ptab[v];
+                        let keep = 0;
+                        if q0 != 0 && q0 <= SYM_CAP && q1 != 0 && q1 <= SYM_CAP {
+                            if ses_sout[q0 - 1] != 0 && ses_sout[q1 - 1] == 0 {
+                                keep = 1;
+                            }
+                        }
+                        if keep == 0 {
+                            ses_touch[s] = q1;
+                        }
                         ses_base[s] = 1;
                         ses_epark[s] = 1;
                     }
