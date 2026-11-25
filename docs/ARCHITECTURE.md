@@ -1619,9 +1619,11 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 46.6% of src-tl function lines.
+Ratchet: checked >= 46.7% of src-tl function lines.
 
-Raised to 46.6% when the TIP-20 reward views and Validator Config V2's
+Raised to 46.7% when Validator Config V2's record views (validatorByIndex,
+validatorByAddress, validatorByPublicKey, getActiveValidators) became
+generated (162,494 of 347,801 function lines, 46.72%). Raised to 46.6% when the TIP-20 reward views and Validator Config V2's
 config views, transferOwnership and setNetworkIdentityRotationEpoch became
 generated (161,834 of 346,835 function lines, 46.66%). Raised to 46.5% when TIP-20 setNextQuoteToken became generated (160,987
 of 346,181 function lines, 46.50%). Raised to 46.4% when TIP-20 changeTransferPolicyId became generated

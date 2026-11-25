@@ -98,13 +98,26 @@ if "$T/gen0" "$D/record.tl" tlr > "$T/record.mod.tl" && grep -q 'fn tlr_rat(k0: 
 else
   echo "FAIL gen0 record: gen0 rejects tests/gen0/record.tl or its module lacks the record runtime"; fail=1
 fi
+# rec.tl: record view cells (node slot C = N rec W word K: element i's word
+# K at keccak256(pad32(N)) + W i, a field, a whole word, a string, a hidden
+# field), an abi's returns rec G and a view rec .. each over a packed list;
+# the node runs the generated validator_config_v2_node module, which
+# tests/node/pcvec/vc2_records.txt checks against the reference
+if "$T/gen0" "$D/rec.tl" tlrc > "$T/rec.mod.tl" && grep -q 'fn tlrc_vrec(i: u64, at: u64)' "$T/rec.mod.tl" &&
+   grep -c 'n = tlrc_vstr(b + 32, at + t);' "$T/rec.mod.tl" | grep -qx 1 && grep -q 'hd_copy(o + 108, b + 64 + 4, 20);' "$T/rec.mod.tl" &&
+   grep -q 'let g = np_be(b + 64 + 28 - 4 \* (i % 8), 4);' "$T/rec.mod.tl" && grep -q 'return tlrc_vone(tlrc_nw() + 640);' "$T/rec.mod.tl" &&
+   grep -q 'return tlrc_veach();' "$T/rec.mod.tl" && ! grep -q 'S_r_key {' "$T/rec.mod.tl"; then
+  echo "PASS gen0 rec: record view cells, returns rec G and a view rec each"
+else
+  echo "FAIL gen0 rec: gen0 rejects tests/gen0/rec.tl or its module lacks the record views"; fail=1
+fi
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*|bad_revert_let_*|bad_abi_host_*)
+      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*|bad_rec_*|bad_revert_let_*|bad_abi_host_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue

@@ -24,6 +24,21 @@
 // setNetworkIdentityRotationEpoch (mod.rs: config.read(), require_init,
 // require_owner, the epoch read and written, and
 // NetworkIdentityRotationEpochSet(previous, next)).
+// Slice 2, the record views: validatorByIndex (validator_count read, then
+// the record; ValidatorNotFound at or past it), validatorByAddress and
+// validatorByPublicKey (the 1-based address_to_index / pubkey_to_index
+// word, Panic(0x11) past u64; ValidatorNotFound for 0), each the whole
+// record read (mod.rs read_validator_at: its six words, a string's head
+// then its data words) and returned as IValidatorConfigV2::Validator, and
+// getActiveValidators (active_indices' length, then each entry, a 1-based
+// record index, and its record), over
+//   slot 1 validators: record i at keccak(1) + 6 i: +0 public_key, +1
+//          validator_address bytes 12..31, +2 ingress, +3 egress (strings),
+//          +4 fee_recipient bytes 12..31 | index bytes 4..11, +5
+//          active_idx bytes 24..31 | added_at_height bytes 16..23 |
+//          deactivated_at_height bytes 8..15
+//   slot 2 address_to_index, slot 3 pubkey_to_index (1-based u64s)
+//   slot 6 active_indices: Vec<u64> packed four to a slot
 ledger validator_config_v2_node;
 
 state owner: address;
@@ -37,6 +52,22 @@ state next_epoch: u256;
 // storage)
 state prev_epoch: u256;
 state out: u256;
+state address_to_index: map[address] u256;
+state pubkey_to_index: map[bytes32] u256;
+// the record's fields (strings by their id), the tuple's in this order
+state v_public_key: map[u64] bytes32;
+state v_address: map[u64] address;
+state v_ingress: map[u64] bytes32;
+state v_egress: map[u64] bytes32;
+state v_fee_recipient: map[u64] address;
+state v_index: map[u64] u256;
+state v_active_idx: map[u64] u256;
+state v_added_at: map[u64] u256;
+state v_deactivated_at: map[u64] u256;
+state active_count: u256;
+state active_indices: map[u64] u256;
+// the record a view returns (a ghost)
+state at: u256;
 
 // isInitialized(): the is_init byte as a bool (nonzero is true)
 op is_initialized() {
@@ -63,6 +94,23 @@ op set_epoch(sender: address, epoch: u64) {
     next_epoch = epoch;
 }
 
+op validator_by_index(index: u64) {
+    require index < validator_count else ValidatorNotFound;
+    at = index;
+}
+
+op validator_by_address(addr: address) {
+    let idx1 = address_to_index[addr];
+    require idx1 > 0 else ValidatorNotFound;
+    at = idx1 - 1;
+}
+
+op validator_by_public_key(key: bytes32) {
+    let idx1 = pubkey_to_index[key];
+    require idx1 > 0 else ValidatorNotFound;
+    at = idx1 - 1;
+}
+
 node account np_a_vc2;
 node slot owner = 0 field 12 20;
 node slot is_init = 0 field 11 1;
@@ -84,6 +132,25 @@ node abi transfer_ownership = 0xf2fde38b caller sender mut;
 node event transfer_ownership = 0x8be0079c531659141344cd1fd0a4f28419497f9722a3daafe3b4186f6b6457e0 (sender, new_owner);
 node abi set_epoch = 0xcb8425d2 caller sender mut;
 node event set_epoch = 0x713bea732fe97c115b54c1b99ac96d7439806000ff4970322cc60f240180e3d0 (prev_epoch, epoch);
+node slot address_to_index = 2 checked 8;
+node slot pubkey_to_index = 3 checked 8;
+node slot v_public_key = 1 rec 6 word 0;
+node slot v_address = 1 rec 6 word 1 field 12 20;
+node slot v_ingress = 1 rec 6 word 2 string;
+node slot v_egress = 1 rec 6 word 3 string;
+node slot v_fee_recipient = 1 rec 6 word 4 field 12 20;
+node slot v_index = 1 rec 6 word 4 field 4 8;
+node slot v_active_idx = 1 rec 6 word 5 field 24 8 hidden;
+node slot v_added_at = 1 rec 6 word 5 field 16 8;
+node slot v_deactivated_at = 1 rec 6 word 5 field 8 8;
+node slot active_count = 6 checked 4;
+node slot active_indices = 6 packed 8;
+node ghost at;
+node abi validator_by_index = 0xecb14a34 returns rec at;
+node abi validator_by_address = 0x1a6dda94 returns rec at;
+node abi validator_by_public_key = 0x1b425d5e returns rec at;
+node view rec = 0x9de70258 each active_indices active_count;
+node revert ValidatorNotFound = 0x580e542f;
 node revert InvalidOwner = 0x49e27cff;
 node revert NotInitialized = 0x87138d5c;
 node revert Unauthorized = 0x82b42900;

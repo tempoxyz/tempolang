@@ -727,35 +727,6 @@ fn v2_d_strs(nh: u64, oi: u64, oe: u64, ip: u64, il: u64, ep: u64, el: u64) -> u
     return wadd(at, v2_d_str(at, ep, el));
 }
 
-// ---- ABI output ---------------------------------------------------------------
-
-// The loaded record as an ABI Validator tuple at np_out + at; returns the
-// bytes written.
-fn v2_put_val(at: u64) -> u64 {
-    let d = np_o() + at;
-    hd_copy(d, v2_pk, 32);
-    hd_zero(d + 32, 12);
-    hd_copy(d + 44, v2_ad, 20);
-    np_u64_32(d + 64, 256);
-    hd_zero(d + 128, 12);
-    hd_copy(d + 140, v2_fee, 20);
-    np_u64_32(d + 160, v2_idx);
-    np_u64_32(d + 192, v2_added);
-    np_u64_32(d + 224, v2_deact);
-    let w = wadd(256, vc_put_str(wadd(at, 256), v2_in, v2_inl));
-    np_u64_32(d + 96, w);
-    return wadd(w, vc_put_str(wadd(at, w), v2_eg, v2_egl));
-}
-
-fn v2_ret_val() -> u64 {
-    if 32 + 256 + 64 + v2_inl + v2_egl + 64 > NP_OUTCAP {
-        return np_uns(148);                     // unreachable: stored strings are at most VC_STRCAP
-    }
-    np_u64_32(np_out, 32);
-    np_out_len = 32 + v2_put_val(32);
-    return NP_OK;
-}
-
 // ---- mutators ------------------------------------------------------------------
 
 // append_validator(the record in v2_*; index and active_idx set here): the
@@ -1512,88 +1483,6 @@ fn np_vc2_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     v2_init();
     vc_init();
     let r = NP_OK;
-    let k = v2_w(36);
-    let v = v2_w(37);
-    if sel == 0xecb14a34 {
-        // validatorByIndex(uint64)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        let i = np_be(np_arg(inp, 0) + 24, 8);
-        r = v2_vlen(1);
-        if r != NP_OK {
-            return r;
-        }
-        if i >= np_pid {
-            return np_rev(V2_E_NOT_FOUND);
-        }
-        r = v2_rec_load(i);
-        if r != NP_OK {
-            return r;
-        }
-        return v2_ret_val();
-    }
-    if sel == 0x1a6dda94 || sel == 0x1b425d5e {
-        // validatorByAddress(address) / validatorByPublicKey(bytes32)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        if sel == 0x1a6dda94 {
-            r = v2_map_u64(np_arg_addr(inp, 0), 20, 2);
-        } else {
-            r = v2_map_u64(np_arg(inp, 0), 32, 3);
-        }
-        if r != NP_OK {
-            return r;
-        }
-        if np_pid == 0 {
-            return np_rev(V2_E_NOT_FOUND);
-        }
-        r = v2_rec_load(np_pid - 1);
-        if r != NP_OK {
-            return r;
-        }
-        return v2_ret_val();
-    }
-    if sel == 0x9de70258 {
-        // getActiveValidators()
-        r = v2_vlen(6);
-        if r != NP_OK {
-            return r;
-        }
-        let cnt = np_pid;
-        if 64 + 32 * cnt > NP_OUTCAP {
-            return np_uns(148);                 // unreachable: 524k active validators cost more gas than exists
-        }
-        let npo1 = np_o();
-        np_u64_32(npo1, 32);
-        np_u64_32(npo1 + 32, cnt);
-        let at = 64 + 32 * cnt;
-        let i = 0;
-        while i < cnt fuel 4294967296 {
-            v2_ai_slot(i, k);
-            r = np_sload(v2_a, k, v);
-            if r != NP_OK {
-                return r;
-            }
-            let g = np_be(v + v2_ai_off(i), 8);
-            if g == 0 {
-                return np_uns(150);             // unreachable: active_indices entries are 1-based
-            }
-            r = v2_rec_load(g - 1);
-            if r != NP_OK {
-                return r;
-            }
-            if at + 256 + 64 + v2_inl + v2_egl + 64 > NP_OUTCAP {
-                return np_uns(148);             // unreachable: 16 MiB of records read costs over 1G gas
-            }
-            np_u64_32(np_o() + 64 + 32 * i, at - 64);
-            at = at + v2_put_val(at);
-            i = i + 1;
-        }
-        np_out_len = at;
-        return NP_OK;
-    }
     if sel == 0x6dcf616a {
         return v2_add(caller20, inp, n);
     }
