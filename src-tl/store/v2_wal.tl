@@ -1018,6 +1018,18 @@ var v2k_refused: u64;
 var v2k_xk: u64;                  // 1 (tests): every keep goes through an export and an import
 var v2k_canary: u64;              // 1 (tests, v2_dst canary 40): the import drops the accounts' rooted fields
 var v2k_s: [u8; 80];              // a summary being imported
+var v2k_why: [u64; 6];            // imports refused by reason (v2k_stat 3..8, v2k_refuse)
+
+// An import refused: 1 not an export of this block (magic, block), 2 the
+// staged accounts' or summaries' counts, 3 an account this staging lacks,
+// 4 a summary's trie or its owner differs (or out of range), 5 cut short.
+@total fn v2k_refuse(r: u64) -> u64 {
+    v2k_refused = wadd(v2k_refused, 1);
+    if r < 6 {
+        v2k_why[r] = wadd(v2k_why[r], 1);
+    }
+    return 0;
+}
 
 // The shared buffer, mapped before the store's processes fork (v2w_open).
 fn v2k_init() -> u64 {
@@ -1114,32 +1126,29 @@ fn v2_seg_export(block: u64, h: u64) -> u64 {
 // (v2_seg_export): 0; 9 when the export is not of block or does not match
 // this process's staging or tries (nothing changed then: root it here);
 // else v2_keep_root's codes.
-fn v2_keep_import(block: u64, h: u64) -> u64 {
-    if v2_isopen == 0 || v2w_on == 0 {
-        return 12;
-    }
+// Whether the export in half h fits this process's staging and tries for
+// block's batch, changing nothing (v2_keep_import checks it first): 0, or
+// the reason it would be refused (v2k_refuse: 1..5, counted).
+fn v2_seg_check(block: u64, h: u64) -> u64 {
     let p = v2_seg_buf(h);
     if pf_r64(p, V2K_HALF, 0) != V2K_MAGIC || pf_r64(p, V2K_HALF, 64) != block {
-        v2k_refused = wadd(v2k_refused, 1);
-        return 9;
+        v2k_refuse(1);
+        return 1;
     }
     let ns = pf_r64(p, V2K_HALF, 8);
     let na = pf_r64(p, V2K_HALF, 16);
     if na != v2_nsa || na > V2_SACAP || ns > V2_UCAP {
-        v2k_refused = wadd(v2k_refused, 1);
-        return 9;
+        v2k_refuse(2);
+        return 2;
     }
-    v2_undo();
-    v2_pending = 0;
-    v2_sort_staged();
     // checked before anything changes: every staged account is the
     // exporter's, every summary names a trie of the same owner here
     let o = V2K_HDR;
     let q = 0;
     while q < na && q < V2_SACAP fuel V2_SACAP {
         if o > V2K_HALF - V2K_AE || v2_sa_find(mpt_sl(p, V2K_HALF, o, 32)) == V2_NONE {
-            v2k_refused = wadd(v2k_refused, 1);
-            return 9;
+            v2k_refuse(3);
+            return 3;
         }
         o = o + V2K_AE;
         q = q + 1;
@@ -1148,15 +1157,15 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
     let j = 0;
     while j < ns && j < V2_UCAP fuel V2_UCAP {
         if o2 > V2K_HALF - V2K_SE - V2_VE {
-            v2k_refused = wadd(v2k_refused, 1);
-            return 9;
+            v2k_refuse(4);
+            return 4;
         }
         let e = mpt_sl(p, V2K_HALF, o2, V2K_SE);
         let t = pf_r64(e, V2K_SE, 0);
         let k = pf_r64(e, V2K_SE, 8);
         if t >= v2_ntr || k > v2_tr_d(v2_trp(t)) || pf_r64(e, V2K_SE, 16) >= v2_p16(k) || v2_eq32(v2_trp(t), mpt_sl(e, V2K_SE, 24, 32)) == 0 {
-            v2k_refused = wadd(v2k_refused, 1);
-            return 9;
+            v2k_refuse(4);
+            return 4;
         }
         o2 = o2 + V2K_SE;
         if v2_s_kind(mpt_sl(e, V2K_SE, 56, V2_SE)) == V2_LEAF {
@@ -1164,10 +1173,26 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
         }
         j = j + 1;
     }
+    return 0;
+}
+
+fn v2_keep_import(block: u64, h: u64) -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    if v2_seg_check(block, h) != 0 {
+        return 9;
+    }
+    let p = v2_seg_buf(h);
+    let ns = pf_r64(p, V2K_HALF, 8);
+    let na = pf_r64(p, V2K_HALF, 16);
+    v2_undo();
+    v2_pending = 0;
+    v2_sort_staged();
+    let o = V2K_HDR;
+    let q = 0;
     // applied as v2_root_pending would: undo records, fresh value slots
     v2_undo_on = 1;
-    o = V2K_HDR;
-    q = 0;
     while q < na && q < V2_SACAP fuel V2_SACAP {
         if o > V2K_HALF - V2K_AE {
             return v2_halt(V2_HALT + 30);
@@ -1184,7 +1209,7 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
         q = q + 1;
     }
     let s = bufaddr(v2k_s);
-    j = 0;
+    let j = 0;
     while j < ns && j < V2_UCAP fuel V2_UCAP {
         if o > V2K_HALF - V2K_SE - V2_VE {
             return v2_halt(V2_HALT + 30);
@@ -1394,8 +1419,12 @@ fn v2_final_kept_mirror() -> u64 {
     return 0;
 }
 
-// Counters: 0 exports, 1 imports, 2 imports refused.
+// Counters: 0 exports, 1 imports, 2 imports refused, 3 + r refused for
+// reason r (v2k_refuse: 1..5).
 @total fn v2k_stat(i: u64) -> u64 {
+    if i >= 3 && i < 9 {
+        return v2k_why[i - 3];
+    }
     if i == 0 {
         return v2k_exports;
     }
