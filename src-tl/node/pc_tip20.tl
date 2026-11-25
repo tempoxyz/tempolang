@@ -1324,18 +1324,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, op: u64) -> u64 {
         }
         return np_t20_set_rr(tok, caller20, np_arg_addr(inp, 0));
     }
-    if op == 48 {
-        return np_t20_view_opted(tok);
-    }
-    if op == 50 || op == 51 {
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        if op == 50 {
-            return np_t20_view_uri(tok, np_arg_addr(inp, 0));
-        }
-        return np_t20_view_pending(tok, np_arg_addr(inp, 0));
-    }
     return np_uns(2);                        // unreachable: every ITIP20 selector has a branch above
 }
 
@@ -1989,88 +1977,6 @@ fn np_t20_distribute(tok: Tip20Addr, sender20: u64, amount: u64) -> u64 {
     np_t_rdist_once();
     np_out_len = 0;
     return np_t20_ev(tok, np_t_rdist, sender20, 0, 1, amount);
-}
-
-// optedInSupply() -> uint128.
-fn np_t20_view_opted(tok: Tip20Addr) -> u64 {
-    let k = np_rx(1);
-    let v = np_rx(8);
-    np_slot(k, T20_OPTED);
-    let r = np_sload(tok, k, v);
-    if r != NP_OK { return r; }
-    hd_zero(v, 16);
-    return np_ret32(v);
-}
-
-// userRewardInfo(account) -> (address, uint256, uint256).
-fn np_t20_view_uri(tok: Tip20Addr, a20: u64) -> u64 {
-    let kb = np_rx(3);
-    let b = np_rx(4);
-    let r = np_t20_uri_rd(tok, a20, kb, b);
-    if r != NP_OK { return r; }
-    let npo1 = np_o();
-    hd_zero(npo1, 12);
-    hd_copy(npo1 + 12, b + 12, 20);
-    hd_copy(npo1 + 32, b + 32, 64);
-    np_out_len = 96;
-    return NP_OK;
-}
-
-// getPendingRewards(account) -> uint128.
-fn np_t20_view_pending(tok: Tip20Addr, a20: u64) -> u64 {
-    let kb = np_rx(3);
-    let b = np_rx(4);
-    let r = np_t20_uri_rd(tok, a20, kb, b);
-    if r != NP_OK { return r; }
-    let pw = np_rx(7);
-    w_from_be(pw, b + 64, 0, 32);
-    if gas_tempo < Fork.T8 && hd_eq(b + 12, a20, 20) {
-        let hb = np_rx(8);
-        r = np_t20_bal_rd(tok, a20, hb);
-        if r != NP_OK { return r; }
-        let hw = np_rx(9);
-        w_from_be(hw, hb, 0, 32);
-        if w_is_zero(hw) == 0 {
-            let k = np_rx(1);
-            let g = np_rx(10);
-            np_slot(k, T20_GRPT);
-            r = np_sload(tok, k, g);
-            if r != NP_OK { return r; }
-            let gw = np_rx(11);
-            w_from_be(gw, g, 0, 32);
-            let uw = np_rx(12);
-            w_from_be(uw, b + 32, 0, 32);
-            if w_lt(gw, uw) {
-                return np_t20_ovf();
-            }
-            let dw = np_rx(13);
-            w_sub(dw, gw, uw);
-            if w_is_zero(dw) == 0 {
-                let q = np_rx(14);
-                w_mul(q, hw, dw);
-                let back = np_rx(15);
-                w_div(back, q, dw);
-                if w_eq(back, hw) == 0 {
-                    return np_t20_ovf();
-                }
-                let e18 = np_rx(16);
-                w_set64(e18, 1000000000000000000);
-                w_div(q, q, e18);
-                let s = np_rx(17);
-                w_add(s, pw, q);
-                if w_lt(s, pw) {
-                    return np_t20_ovf();
-                }
-                w_copy(pw, s);
-            }
-        }
-    }
-    let o = np_rx(18);
-    w_to_be(o, 0, pw);
-    if hd_iszero(o, 16) == 0 {
-        return np_t20_ovf();
-    }
-    return np_ret32(o);
 }
 
 // ---- quote token (tip20/mod.rs set_next_quote_token,

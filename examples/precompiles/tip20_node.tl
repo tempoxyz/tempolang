@@ -45,6 +45,13 @@
 // a USD quote for a USD token (self_usd and quote_usd, whose hosts read the
 // currency strings), the write of slot 7's bytes 12..31 through a hook's
 // host and NextQuoteTokenSet(updater, nextQuoteToken).
+// Slice 7: the reward views (rewards.rs, pre-T8 accrual included):
+// optedInSupply (slot 16, a u128 read with from_word: Panic(0x11) above it),
+// userRewardInfo(account) (the UserRewardInfo struct at slot 17: its three
+// words read in order, the recipient as its word's low 20 bytes) and
+// getPendingRewards(account) (the struct, then before T8 for a
+// self-delegated holder with a balance the accrual balance * (global -
+// own reward per token) / 1e18, checked; the result a u128, checked).
 ledger tip20_node;
 
 const DECIMALS: u256 = 6;
@@ -64,6 +71,8 @@ const ADDR_MOD: u256 = 1461501637330902918203684832716283019655932542976;
 // 2^224: slot 7's bytes 0..3 are its word's from it
 const HI_MOD: u256 = 26959946667150639794667015087019630673637144422540572481103610249216;
 const U256_MAX: u256 = 115792089237316195423570985008687907853269984665640564039457584007913129639935;
+// ACC_PRECISION (rewards.rs)
+const ACC_PRECISION: u256 = 1000000000000000000;
 
 state roles: map[address][bytes32] u256;
 state role_admins: map[bytes32] bytes32;
@@ -100,6 +109,13 @@ extern quote_ok: map[address] bool;
 extern self_usd: bool;
 extern quote_usd: map[address] bool;
 state nq_set: address;
+// rewards (slots 16, 17): opted_in_supply, and user_reward_info's words
+state opted_in_supply: u256;
+state uri_recipient: map[address] address;
+state out_rcpt: address;
+state uri_rpt: map[address] u256;
+state uri_bal: map[address] u256;
+extern pre_t8: bool;
 
 op balance_of(who: address) {
     out = balances[who];
@@ -177,6 +193,58 @@ op burn_at_role() {
 
 op get_global_reward_per_token() {
     out = global_reward_per_token;
+}
+
+op get_opted_in_supply() {
+    out = opted_in_supply;
+}
+
+// userRewardInfo(account): the struct read whole (three words, in order);
+// the recipient is its word's low 20 bytes (a field), the other two return
+// as read
+op user_reward_info(account: address) {
+    out_rcpt = uri_recipient[account];
+    let rpt = uri_rpt[account];
+    let bal = uri_bal[account];
+}
+
+// getPendingRewards(account) (rewards.rs get_pending_rewards): the struct
+// (recipient first), then from T8 the stored balance; before it, for a
+// self-delegated holder with a balance, the accrual added, checked
+op get_pending_rewards(account: address) {
+    if uri_recipient[account] == account {
+        let rpt = uri_rpt[account];
+        let pending = uri_bal[account];
+        if pre_t8 {
+            let hb = balances[account];
+            if hb != 0 {
+                let g = global_reward_per_token;
+                require g >= rpt else UnderOverflow;
+                let delta = g - rpt;
+                if delta >= 1 {
+                    require hb <= U256_MAX / delta else UnderOverflow;
+                    let accrued = (hb * delta) / ACC_PRECISION;
+                    require pending <= U256_MAX - accrued else UnderOverflow;
+                    require pending + accrued <= U128_MAX else UnderOverflow;
+                    out = pending + accrued;
+                } else {
+                    require pending <= U128_MAX else UnderOverflow;
+                    out = pending;
+                }
+            } else {
+                require pending <= U128_MAX else UnderOverflow;
+                out = pending;
+            }
+        } else {
+            require pending <= U128_MAX else UnderOverflow;
+            out = pending;
+        }
+    } else {
+        let other_rpt = uri_rpt[account];
+        let stored = uri_bal[account];
+        require stored <= U128_MAX else UnderOverflow;
+        out = stored;
+    }
 }
 
 op approve(owner: address, spender: address, amount: u256) {
@@ -310,6 +378,13 @@ node slot permit_nonces = 11;
 node slot paused_word = 12;
 node slot supply_cap = 13;
 node slot global_reward_per_token = 15;
+node slot opted_in_supply = 16 checked 16;
+node slot uri_recipient = 17 field 12 20;
+node ghost out_rcpt;
+node slot uri_rpt = 17 word 1;
+node slot uri_bal = 17 word 2;
+node fork_before pre_t8 = T8;
+node revert UnderOverflow = panic 0x11;
 node ghost out;
 node ghost kc_old;
 node ghost kc_new;
@@ -337,6 +412,9 @@ node abi issuer_role = 0x82aefa24 returns out_role word;
 node abi burn_blocked_role = 0x32ad9be8 returns out_role word;
 node abi burn_at_role = 0xc6990381 since T12 returns out_role word;
 node abi get_global_reward_per_token = 0x726ce324 returns out word;
+node abi get_opted_in_supply = 0x8ef39dce returns out word;
+node abi user_reward_info = 0x360b8ed9 returns out_rcpt uri_rpt(account) uri_bal(account);
+node abi get_pending_rewards = 0xf6ed2017 returns out word;
 node abi approve = 0x095ea7b3 caller owner mut returns out word;
 node hook approve kc_old host np_t20_kc_old;
 node hook approve kc_new host np_t20_kc_new;
