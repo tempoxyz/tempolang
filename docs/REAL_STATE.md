@@ -3080,3 +3080,54 @@ s once). Load averages (1 min) at the start: Rust 11.86, 6.08, 7.64; main
 - disk2 at 6260dc88 does 30.7% of Rust's cold rate and 29.8% of its warm
   here; with the radix sort (5fcbcccf, "M3 roots: staged sort by radix")
   main's root is 35.1 ms.
+
+## Disk2 on a bench box against dev-georgios: single-thread speed (2026-11-25)
+
+Why disk2 loses more than Rust on bench boxes (bench thread: ~5.4k cold on
+an m4-metal-large against ~8.8k on dev-georgios, while Rust drops 34k to
+24k). The same commit, method and stage tracing on both hosts. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- Hosts: dev-georgios (AMD EPYC 4585PX, Zen 5, ext4 on md RAID1) and a
+  boxctl m4-metal-large (`pyramid-prd-cmp-994c`, FRA2: AMD EPYC 9254, Zen 4,
+  one NUMA node, schedutil, boost on, kernel 6.8.0-151, ext4 on an md RAID0
+  of two disks behind a PERC H755N). Both: main 7a7a2a09
+  (0.1.0-tempolang+7a7a2a098c04), bloat10gf freshly imported under its own
+  label, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, two loads each with
+  `TL_TRACE=1` and the /proc thread sampler (`stage100.sh PROFILE_PERF=0`,
+  30 s from 30 s after the node answers). The CPU clocks of CPUs 0-7 were read
+  every second. dev-georgios under `flock ~/rsb/heavy.lock`, load averages
+  (1 min) 9.72 and 13.65; the box 3.12 and 3.45.
+- Calibration: one validator compile (`build-validator.sh seed/tlc`, single
+  threaded) pinned to CPU 2, three times.
+
+| | dev-georgios | m4-metal-large | box / host |
+|---|---|---|---|
+| Calibration (one core) | 210.9 s [210.4-211.7] | 252.8 s [252.7-252.8] | 1.20x slower |
+| CPUs 0-7 under load (median) | 4,768-4,830 MHz | 4,050 MHz | 0.84x |
+| Cold / warm tx/s | 7,870 / 8,713; 8,765 / 8,766 | 6,120 / 6,211; 6,158 / 6,242 | 0.70x cold (best runs) |
+| Transactions per loaded block | 3,342; 3,443 | 2,633; 2,669 | 0.78x |
+| Build b to p (median) | 326; 321 ms | 337; 337 ms | 1.04x |
+| execution x / root_us / seal_us | 257 / 40 / 28; 249 / 40 / 27 ms | 270 / 43 / 30; 271 / 43 / 30 ms | |
+| Build time per transaction | 97; 93 us | 128; 126 us | 1.34x |
+| Gap p to b (finalization) | 47; 45 ms | 42; 43 ms | |
+| Validator thread running / asleep / in D | 93.4 / 5.0 / 1.6%; 92.8 / 5.9 / 1.3% | 93.5 / 6.4 / 0.1%; 92.7 / 7.1 / 0.2% | |
+
+- **What scales is the serial validator thread's single-core speed.** The
+  build runs to its deadline on both hosts (~325-337 ms against
+  VG_BUILD_MS 300 plus the seal), so a block holds as many transactions as
+  the thread executes in that time. On the box each transaction costs 1.34x
+  the time. The single-thread calibration is 1.20x slower and its cores run
+  at 0.84x the clock, and the rest is likely memory latency (not measured).
+  The thread is running 93% of the time on both and almost never waits on
+  the disk (D 0.1-1.6%), so it is not I/O, the filesystem (ext4 on both
+  here) or the import (fresh on both).
+- **Rust loses less because it is parallel**: its node used ~3x disk2's
+  CPU on the earlier boxes, spread over many threads. A slower core hurts
+  disk2's one critical thread directly. That is DISK_NODE.md 6.3's
+  continuous and parallel build (M6), not a host setting to fix.
+- **Bench-box numbers are the comparable ones.** Box against box, disk2 is
+  ~0.70x of its dev-georgios rate and Rust ~0.71-0.75x of its own (24k
+  against 31-34k), so the ratio between them holds within a few percent.
+  disk2 on this box (6,158 cold at 7a7a2a09) is above the bench thread's
+  5,401 at 5f46c19d.
