@@ -113,7 +113,18 @@ if "$T/gen0" "$D/rec.tl" tlrc > "$T/rec.mod.tl" && grep -q 'fn tlrc_vrec(i: u64,
    grep -q 'fn tlx_vstr(s32: u64, at: u64)' "$T/text.mod.tl" && ! grep -q 'fn tlx_vrec' "$T/text.mod.tl"; then
   echo "PASS gen0 rec: record view cells, returns rec G, a view rec each and text views"
 else
-  echo "FAIL gen0 rec: gen0 rejects tests/gen0/rec.tl or its module lacks the record views"; fail=1
+  echo "FAIL gen0 rec: gen0 rejects tests/gen0/rec.tl or text.tl, or a module lacks the record views"; fail=1
+fi
+# recaddr.tl: a node record's cells as the record views' fields (by
+# address; the node runs the generated validator_config module, which
+# tests/node/pcvec/valconf_records.txt checks against the reference)
+if "$T/gen0" "$D/recaddr.tl" tlra > "$T/recaddr.mod.tl" && grep -q 'fn tlra_vrec(k: u64, at: u64, kf: u64)' "$T/recaddr.mod.tl" &&
+   grep -q 'store8(o + 63, hd_iszero(b + 64 + 31, 1) == 0);' "$T/recaddr.mod.tl" && grep -q 'hd_map(b, k + 12, 20, 2);' "$T/recaddr.mod.tl" &&
+   grep -q 'let n = tlra_vrec(bufaddr(tlra_vkey), at, 1);' "$T/recaddr.mod.tl" && grep -q 'return tlra_vone(tlra_nw() + ' "$T/recaddr.mod.tl" &&
+   grep -q 'hd_copy(o + 108, k + 12, 20);' "$T/recaddr.mod.tl" && grep -q 'let r = vc_rload(b + 300, w);' "$T/recaddr.mod.tl"; then
+  echo "PASS gen0 recaddr: a node record's cells as the record views, by address, with a key field"
+else
+  echo "FAIL gen0 recaddr: gen0 rejects tests/gen0/recaddr.tl or its module lacks the record views"; fail=1
 fi
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then

@@ -14,6 +14,11 @@
 //                                      (dispatch.rs: since T1)
 //   change_owner                       mod.rs:change_owner
 //   set_next_full_dkg_ceremony         mod.rs:set_next_full_dkg_ceremony
+//   validators_of                      mod.rs:validators (a view: the
+//                                      record at the address, read whole;
+//                                      the node's getValidators reads each
+//                                      validators_array element's record,
+//                                      its validatorAddress the element)
 //
 // Conventions (as in tip20.tl): a parameter named sender is msg.sender;
 // events are not state (V1 emits none); error names are IValidatorConfig's.
@@ -73,6 +78,8 @@ state v_address: map[address] address;
 state v_inbound: map[address] bytes32;
 state v_outbound: map[address] bytes32;
 state next_dkg_ceremony: u256;
+// the address whose record a view returns (a ghost)
+state at: address;
 
 const NO_ADDRESS: address = 0;
 const NO_WORD: bytes32 = 0;
@@ -288,6 +295,10 @@ op set_next_full_dkg_ceremony(sender: address, epoch: u64)
 // fields at their word offsets; the string ids are bound to their head
 // words only for gen0 to read the program (no generated selector reaches
 // them yet).
+op validators_of(validator: address) {
+    at = validator;
+}
+
 node account np_a_vc;
 node slot owner = 0 field 12 20 whole;
 node slot validators_array = 1 vec field 12 20 whole once;
@@ -313,5 +324,8 @@ node view owner = 0x8da5cb5b;
 node view next_dkg_ceremony = 0x281a69ec;
 node view validator_count = 0x0f43a677;
 node view validators_array = 0x031fadbd;
+node ghost at;
+node abi validators_of = 0xfa52c7d8 returns rec at;
+node view rec = 0xb7ab4db5 each validators_array validator_count key v_address;
 node revert Unauthorized = 0x82b42900;
 node revert ValidatorNotFound = 0x580e542f;

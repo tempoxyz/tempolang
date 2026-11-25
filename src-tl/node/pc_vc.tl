@@ -425,23 +425,6 @@ fn vc_panic(code: u64) -> u64 {
     return NP_REV;
 }
 
-// The loaded record as an ABI Validator tuple at np_out + at, with
-// validatorAddress a20; returns the bytes written.
-fn vc_put_val(at: u64, a20: u64) -> u64 {
-    let d = np_o() + at;
-    hd_copy(d, vc_pk, 32);
-    hd_zero(d + 32, 32);
-    store8(d + 63, load8(vc_s1 + 31) != 0);
-    hd_zero(d + 64, 24);
-    hd_copy(d + 88, vc_s1 + 23, 8);
-    hd_zero(d + 96, 12);
-    hd_copy(d + 108, a20, 20);
-    np_u64_32(d + 128, 192);
-    let w = 192 + vc_put_str(at + 192, vc_in, vc_in_len);
-    np_u64_32(d + 160, w);
-    return w + vc_put_str(at + w, vc_out, vc_out_len);
-}
-
 // addValidator(newValidatorAddress, publicKey, active, inbound, outbound)
 fn vc_add(caller20: u64, inp: u64, n: u64) -> u64 {
     if np_need(n, 5) == 0 {
@@ -644,64 +627,6 @@ fn vc_rstore(a20: u64, w: u64) -> u64 {
 }
 fn np_vc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     vc_init();
-    let r = NP_OK;
-    let k = vc_w(6);
-    let v = vc_w(7);
-    if sel == 0xfa52c7d8 {
-        // validators(address)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        vc_base(np_arg_addr(inp, 0), k);
-        r = vc_load(k);
-        if r != NP_OK {
-            return r;
-        }
-        let a20 = vc_w(17);
-        hd_copy(a20, vc_s1 + 3, 20);
-        np_u64_32(np_o(), 32);
-        np_out_len = 32 + vc_put_val(32, a20);
-        return NP_OK;
-    }
-    if sel == 0xb7ab4db5 {
-        // getValidators()
-        r = vc_len();
-        if r != NP_OK {
-            return r;
-        }
-        let cnt = np_pid;
-        if 64 + 32 * cnt > NP_OUTCAP {
-            return np_uns(128);                 // unreachable: 524k validators cost more gas than exists
-        }
-        let npo1 = np_o();
-        np_u64_32(npo1, 32);
-        np_u64_32(npo1 + 32, cnt);
-        let at = 64 + 32 * cnt;
-        let i = 0;
-        let a20 = vc_w(17);
-        while i < cnt fuel 4294967296 {
-            vc_elem_slot(i, k);
-            r = np_sload(vc_a, k, v);
-            if r != NP_OK {
-                return r;
-            }
-            hd_copy(a20, v + 12, 20);
-            let b = vc_w(8);
-            vc_base(a20, b);
-            r = vc_load(b);
-            if r != NP_OK {
-                return r;
-            }
-            if at + 192 + 64 + vc_in_len + vc_out_len + 64 > NP_OUTCAP {
-                return np_uns(128);             // unreachable: 16 MiB of records read costs over 1G gas
-            }
-            np_u64_32(np_o() + 64 + 32 * i, at - 64);
-            at = at + vc_put_val(at, a20);
-            i = i + 1;
-        }
-        np_out_len = at;
-        return NP_OK;
-    }
     if sel == 0xffb4822e {
         return vc_add(caller20, inp, n);
     }
