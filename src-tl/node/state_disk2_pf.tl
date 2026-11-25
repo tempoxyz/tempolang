@@ -85,7 +85,7 @@ fn sd2p_find(t: u64, k: u64) -> u64 {
         if load64(c) == load64(k) && load64(c + 8) == load64(k + 8) && load64(c + 16) == load64(k + 16) && load64(c + 24) == load64(k + 24) {
             return c;
         }
-        i = i + 1;
+        i = (i & (SD2P_CAP - 1)) + 1;
         n = n + 1;
     }
     return 0;
@@ -169,9 +169,9 @@ fn sd2p_reap() -> u64 {
     if sd2p_pid == 0 {
         return 0;
     }
-    let t = 1 - sd2p_cur;
-    if sd2p_cur == 2 {
-        t = 0;
+    let t = 0;
+    if sd2p_cur == 0 {
+        t = 1;
     }
     let done = load64(sd2p_tab(t));
     let r = syscall6(61, sd2p_pid, 0, 1, 0, 0, 0);
@@ -189,15 +189,39 @@ fn sd2p_reap() -> u64 {
     v2e_release(sd2p_slot);
     sd2p_pid = 0;
     sd2p_slot = 0;
+    if sd2p_forks % 16 == 0 {
+        sd2p_log();
+    }
+    return 0;
+}
+
+var sd2p_m0: [u8; 48] = "state_disk2: ring read ahead hits ";
+var sd2p_m1: [u8; 16] = " forks ";
+
+// "state_disk2: ring read ahead hits <h> forks <f>"
+fn sd2p_log() -> u64 {
+    let i = 0;
+    while i < 48 && sd2p_m0[i] != 0 fuel 48 {
+        put(sd2p_m0[i]);
+        i = i + 1;
+    }
+    put_num(sd2p_hits);
+    i = 0;
+    while i < 16 && sd2p_m1[i] != 0 fuel 16 {
+        put(sd2p_m1[i]);
+        i = i + 1;
+    }
+    put_num(sd2p_forks);
+    put(10);
     return 0;
 }
 
 // A child forked for ring [lo, lo + SD2P_W) into the table the node does
 // not read.
 fn sd2p_fork(lo: u64) -> u64 {
-    let t = 1 - sd2p_cur;
-    if sd2p_cur == 2 {
-        t = 0;
+    let t = 0;
+    if sd2p_cur == 0 {
+        t = 1;
     }
     let slot = v2e_reserve();
     if slot == 0 {
