@@ -85,6 +85,13 @@ var sd2_kfall: u64;
 var sd2_spk: [u8; 16] = "TL_SPLITVAL=";
 var sd2_rslot: u64;                 // the split mempool reader's slot (v2e_reserve's id + 1)
 var sd2_radopt: u64;
+// TL_PAR's workers (node/vpx.tl, imp_px_role w + 1 in worker w) read the
+// store as forked readers too, each over an idle slot reserved at open
+// (store/v2_merge.tl v2e_reserve_idle: it pins nothing until a worker takes
+// it), so a worker forked again after a restart takes its index's slot
+// again.
+const SD2_WSLOTS = 16;
+var sd2_wslot: [u64; 16];
 
 fn sd2_ms() -> u64 {
     syscall6(228, 1, sd2_ts, 0, 0, 0, 0);
@@ -831,6 +838,13 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
         // the split mempool process (node/spv.tl): a reader from here on
         // (node/state_disk2_rd.tl), over the slot reserved at open
         sd2r_start(sd2_rslot);
+    } else if imp_px_role != 0 && sd2r_is() == 0 {
+        // a TL_PAR worker (node/vpx.tl): a reader over its index's slot
+        let w = imp_px_role - 1;
+        if w >= SD2_WSLOTS {
+            exit(98);
+        }
+        sd2r_start_w(sd2_wslot[w]);
     }
     if op == ST_BK_ACCT {
         return sd2_acct(x, y);
@@ -919,6 +933,11 @@ fn sb_store_load(path: u64) -> u64 {
     if imp_env(bufaddr(sd2_spk), 12, 0) == 1 {
         sd2_rslot = v2e_reserve();
         sd2_radopt = v2e_adoptions();
+    }
+    let w = 0;
+    while w < SD2_WSLOTS fuel SD2_WSLOTS {
+        sd2_wslot[w] = v2e_reserve_idle();
+        w = w + 1;
     }
     // "state file ok <entries>": the store's dump entries (datadir.tl meta)
     let n = v2_meta(sd2_meta);

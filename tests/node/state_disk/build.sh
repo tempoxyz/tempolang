@@ -37,6 +37,8 @@ if [ "$MODE" = disk2 ]; then
   # node/import.tl's environment lookup (the driver forks no split mempool
   # reader, so TL_SPLITVAL reads as unset)
   echo 'fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }' >> "$TMPD/eng_root_v2.tl"
+  # node/import.tl's TL_PAR worker index (the driver forks no workers)
+  echo 'var imp_px_role: u64;' >> "$TMPD/eng_root_v2.tl"
   EXTRA="$S/node/state_disk2.tl $TMPD/eng_root_v2.tl"
 fi
 # shellcheck disable=SC2086

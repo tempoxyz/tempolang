@@ -322,6 +322,34 @@ fn v2e_reserve() -> u64 {
     return 0;
 }
 
+// A slot for readers forked later, one after another (STATE_FILES=disk2's
+// TL_PAR workers, node/state_disk2.tl sd2_wslot): owned but pinning
+// nothing until a reader takes it (v2e_hold_idle), so an untaken one holds
+// no page back. Its id + 1, or 0 when all are taken.
+fn v2e_reserve_idle() -> u64 {
+    let s = v2e_reserve();
+    if s != 0 {
+        pf_w64(v2e_sp(s - 1), 16, 0, 0);
+        v2l_pin_set(s - 1, 0, 0);
+    }
+    return s;
+}
+
+// In a reader forked over a v2e_reserve_idle slot: 1 when the slot is
+// owned. It pins nothing yet: the caller advances at once (v2e_advance
+// pins the view it takes before it reads), so nothing is read through the
+// index inherited at the fork, which the node may have freed since.
+fn v2e_hold_idle(slot: u64) -> u64 {
+    if slot == 0 || slot > V2E_SLOTS {
+        return 0;
+    }
+    if pf_r64(v2e_sp(slot - 1), 16, 8) != 1 {
+        return 0;
+    }
+    v2e_rgen = v2_gen;
+    return 1;
+}
+
 // In the reader: its reserved slot (id + 1 from v2e_reserve), pinned.
 fn v2e_take(slot: u64) -> Pinned {
     if slot == 0 || slot > V2E_SLOTS {
