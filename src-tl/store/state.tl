@@ -992,7 +992,7 @@ fn st_smk(a: u64, slot32: u64) -> u64 {
     }
     e = st_snew(a, slot32, c);
     if e != ST_FULL {
-        st_keccak256(slot32, 32, e + ST_S_HSLOT);
+        st_hslot(slot32, e + ST_S_HSLOT);
         if st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
             st_back(ST_BK_SLOT, a, e, 0);
         }
