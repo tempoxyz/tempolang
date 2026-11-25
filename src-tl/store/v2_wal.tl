@@ -766,6 +766,7 @@ fn v2w_recover() -> u64 {
     }
     v2w_on = 1;
     v2e_init();
+    v2k_init();
     if v2_wal_id == 0 {
         // a datadir without a WAL yet: its id durable (in the WAL's header,
         // then the superblock) before any record
@@ -910,6 +911,13 @@ fn v2_unfin_block(i: u64) -> u64 {
 // 0, or 9 (no valid pending root, no room, or a wipe: such a batch is
 // finalized from staging), 12.
 fn v2_keep_root(block: u64) -> u64 {
+    if v2k_xk == 1 && v2_pending == 1 && v2_root_ver == v2_stage_ver && v2_isopen == 1 && v2w_on == 1 {
+        return v2_keep_xk(block);
+    }
+    return v2_keep_root1(block);
+}
+
+fn v2_keep_root1(block: u64) -> u64 {
     if v2_isopen == 0 || v2w_on == 0 {
         return 12;
     }
@@ -969,6 +977,268 @@ fn v2_unfin_drop() -> u64 {
         it = it + 1;
     }
     return 0;
+}
+
+// --- a root computed in another process (docs/DISK_NODE.md 4.1) ----------------
+// A process forked from the node (node/sealer2.tl, TL_SEAL2) stages the
+// same batch, roots it (v2_root_pending) and keeps it itself; before the
+// keep, v2_seg_export writes what the root changed into one half of a
+// buffer shared with the node (v2_seg_buf, mapped at open before anything
+// forks): the root, every staged account's rooted fields (V2_SAE bytes
+// 72..248: the stored fields of an account the batch does not PUT, its
+// storage root and leaf count, the flags v2l_write and v2b_apply read) and
+// the summaries its undo log recorded since the kept segments, each as it
+// stands now (a LEAF with its value): all a root sets that a keep or a
+// finalize reads. The node, with the same batch staged, applies them over
+// its own tries with v2_keep_import, recording them in its undo log as
+// v2_root_pending would (a pop undoes them; a finalize makes them
+// permanent and marks their TT pages dirty), then keeps the batch as
+// v2_keep_root does. Trie ids are positions in the trie table: both
+// processes must create and drop tries alike (v2b_apply, at finalizes from
+// staging); each summary carries its trie's owner, which the import checks
+// before it changes anything, so a divergence refuses the import (root it
+// on the node) rather than corrupt the tries. The merger and the WAL read
+// nothing else a root sets.
+//
+// An export (half h): header V2K_HDR (0 magic, 8 summaries, 16 accounts,
+// 24 v2_acct_n, 32 root, 64 the block it was exported for), then the
+// accounts (V2K_AE: owner hash, the 176 rooted bytes), then the summaries
+// (V2K_SE: trie, level, index, owner, summary; a LEAF adds its V2_VE value
+// bytes).
+const V2K_MAGIC = 0x7632736567;   // "v2seg"
+const V2K_HDR = 128;
+const V2K_AE = 208;
+const V2K_SE = 136;
+const V2K_HALF = 134217728;
+const V2K_XB = 268435456;         // two halves: one export in flight while the next is written
+var v2k_buf: u64;                 // 0, or the shared buffer (v2k_init, at open)
+var v2k_exports: u64;
+var v2k_imports: u64;
+var v2k_refused: u64;
+var v2k_xk: u64;                  // 1 (tests): every keep goes through an export and an import
+var v2k_canary: u64;              // 1 (tests, v2_dst canary 40): the import drops the accounts' rooted fields
+var v2k_s: [u8; 80];              // a summary being imported
+
+// The shared buffer, mapped before the store's processes fork (v2w_open).
+fn v2k_init() -> u64 {
+    if v2k_buf == 0 {
+        v2k_buf = v2wd_shm(V2K_XB);
+    }
+    return 0;
+}
+
+// Half h (0 or 1) of the shared export buffer.
+@span(return, V2K_HALF) fn v2_seg_buf(h: u64) -> u64 {
+    v2k_init();
+    if v2k_buf == 0 || h > 1 {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2k_buf, V2K_XB, h * V2K_HALF, V2K_HALF);
+}
+
+// The pending root's changes (block's batch) into half h: their bytes, or 0
+// when there is no valid pending root, they do not fit, or a changed LEAF's
+// value is not loaded (the node roots it itself then).
+fn v2_seg_export(block: u64, h: u64) -> u64 {
+    if v2_isopen == 0 || v2_pending == 0 || v2_root_ver != v2_stage_ver {
+        return 0;
+    }
+    let out = v2_seg_buf(h);
+    let o = V2K_HDR;
+    let na = 0;
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        if o > V2K_HALF - V2K_AE {
+            return 0;
+        }
+        let a = v2_sap(q);
+        let w = mpt_sl(out, V2K_HALF, o, V2K_AE);
+        rlp_copy_from(w, V2K_AE, 0, a, V2_SAE, 32, 32);
+        rlp_copy_from(w, V2K_AE, 32, a, V2_SAE, 72, 176);
+        o = o + V2K_AE;
+        na = na + 1;
+        q = q + 1;
+    }
+    let ns = 0;
+    let j = v2_ubn;
+    while j < v2_nun && j < V2_UCAP fuel V2_UCAP {
+        let u = v2_up(j);
+        let t = pf_r64(u, V2_UE, 0);
+        let s = v2_sp(t, pf_r64(u, V2_UE, 8), pf_r64(u, V2_UE, 16));
+        let leaf = 0;
+        if v2_s_kind(s) == V2_LEAF {
+            if ((pf_r64(s, V2_SE, 64) >> 16) & 255) != 1 {
+                return 0;
+            }
+            leaf = 1;
+        }
+        if o > V2K_HALF - V2K_SE - V2_VE {
+            return 0;
+        }
+        let w2 = mpt_sl(out, V2K_HALF, o, V2K_SE);
+        rlp_copy_from(w2, V2K_SE, 0, u, V2_UE, 0, 24);
+        rlp_copy_from(w2, V2K_SE, 24, v2_trp(t), V2_TRE, 0, 32);
+        v2_s_cp(mpt_sl(w2, V2K_SE, 56, V2_SE), s);
+        o = o + V2K_SE;
+        if leaf == 1 {
+            rlp_copy_from(mpt_sl(out, V2K_HALF, o, V2_VE), V2_VE, 0, v2_vp(pf_r64(s, V2_SE, 72)), V2_VE, 0, V2_VE);
+            o = o + V2_VE;
+        }
+        ns = ns + 1;
+        j = j + 1;
+    }
+    let hd = mpt_sl(out, V2K_HALF, 0, V2K_HDR);
+    pf_zero(hd, V2K_HDR);
+    pf_w64(hd, V2K_HDR, 0, V2K_MAGIC);
+    pf_w64(hd, V2K_HDR, 8, ns);
+    pf_w64(hd, V2K_HDR, 16, na);
+    pf_w64(hd, V2K_HDR, 24, v2_acct_n);
+    v2_cp32(mpt_sl(hd, V2K_HDR, 32, 32), bufaddr(v2_pend_root));
+    pf_w64(hd, V2K_HDR, 64, block);
+    v2k_exports = wadd(v2k_exports, 1);
+    return o;
+}
+
+// The root an export in half h carries, to out: 0, or 9 when h holds none.
+@span(out, 32) fn v2_seg_root(h: u64, out: u64) -> u64 {
+    let b = v2_seg_buf(h);
+    if pf_r64(b, V2K_HALF, 0) != V2K_MAGIC {
+        return 9;
+    }
+    v2_cp32(out, mpt_sl(b, V2K_HALF, 32, 32));
+    return 0;
+}
+
+// The staged batch kept as block's newest unfinalized layer with the root
+// and changes another process exported for the same batch into half h
+// (v2_seg_export): 0; 9 when the export is not of block or does not match
+// this process's staging or tries (nothing changed then: root it here);
+// else v2_keep_root's codes.
+fn v2_keep_import(block: u64, h: u64) -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    let p = v2_seg_buf(h);
+    if pf_r64(p, V2K_HALF, 0) != V2K_MAGIC || pf_r64(p, V2K_HALF, 64) != block {
+        v2k_refused = wadd(v2k_refused, 1);
+        return 9;
+    }
+    let ns = pf_r64(p, V2K_HALF, 8);
+    let na = pf_r64(p, V2K_HALF, 16);
+    if na != v2_nsa || na > V2_SACAP || ns > V2_UCAP {
+        v2k_refused = wadd(v2k_refused, 1);
+        return 9;
+    }
+    v2_undo();
+    v2_pending = 0;
+    v2_sort_staged();
+    // checked before anything changes: every staged account is the
+    // exporter's, every summary names a trie of the same owner here
+    let o = V2K_HDR;
+    let q = 0;
+    while q < na && q < V2_SACAP fuel V2_SACAP {
+        if o > V2K_HALF - V2K_AE || v2_sa_find(mpt_sl(p, V2K_HALF, o, 32)) == V2_NONE {
+            v2k_refused = wadd(v2k_refused, 1);
+            return 9;
+        }
+        o = o + V2K_AE;
+        q = q + 1;
+    }
+    let o2 = o;
+    let j = 0;
+    while j < ns && j < V2_UCAP fuel V2_UCAP {
+        if o2 > V2K_HALF - V2K_SE - V2_VE {
+            v2k_refused = wadd(v2k_refused, 1);
+            return 9;
+        }
+        let e = mpt_sl(p, V2K_HALF, o2, V2K_SE);
+        let t = pf_r64(e, V2K_SE, 0);
+        let k = pf_r64(e, V2K_SE, 8);
+        if t >= v2_ntr || k > v2_tr_d(v2_trp(t)) || pf_r64(e, V2K_SE, 16) >= v2_p16(k) || v2_eq32(v2_trp(t), mpt_sl(e, V2K_SE, 24, 32)) == 0 {
+            v2k_refused = wadd(v2k_refused, 1);
+            return 9;
+        }
+        o2 = o2 + V2K_SE;
+        if v2_s_kind(mpt_sl(e, V2K_SE, 56, V2_SE)) == V2_LEAF {
+            o2 = o2 + V2_VE;
+        }
+        j = j + 1;
+    }
+    // applied as v2_root_pending would: undo records, fresh value slots
+    v2_undo_on = 1;
+    o = V2K_HDR;
+    q = 0;
+    while q < na && q < V2_SACAP fuel V2_SACAP {
+        if o > V2K_HALF - V2K_AE {
+            return v2_halt(V2_HALT + 30);
+        }
+        let w = mpt_sl(p, V2K_HALF, o, V2K_AE);
+        let ai = v2_sa_find(mpt_sl(w, V2K_AE, 0, 32));
+        if ai == V2_NONE {
+            return v2_halt(V2_HALT + 30);
+        }
+        if v2k_canary != 1 {
+            rlp_copy_from(v2_sap(ai), V2_SAE, 72, w, V2K_AE, 32, 176);
+        }
+        o = o + V2K_AE;
+        q = q + 1;
+    }
+    let s = bufaddr(v2k_s);
+    j = 0;
+    while j < ns && j < V2_UCAP fuel V2_UCAP {
+        if o > V2K_HALF - V2K_SE - V2_VE {
+            return v2_halt(V2_HALT + 30);
+        }
+        let e2 = mpt_sl(p, V2K_HALF, o, V2K_SE);
+        v2_s_cp(s, mpt_sl(e2, V2K_SE, 56, V2_SE));
+        o = o + V2K_SE;
+        if v2_s_kind(s) == V2_LEAF {
+            let vi = v2_valloc();
+            rlp_copy_from(v2_vp(vi), V2_VE, 0, mpt_sl(p, V2K_HALF, o, V2_VE), V2_VE, 0, V2_VE);
+            pf_w64(s, V2_SE, 72, vi);
+            o = o + V2_VE;
+        }
+        v2_lv_put(pf_r64(e2, V2K_SE, 0), pf_r64(e2, V2K_SE, 8), pf_r64(e2, V2K_SE, 16), s);
+        j = j + 1;
+    }
+    v2_acct_n = pf_r64(p, V2K_HALF, 24);
+    v2_cp32(bufaddr(v2_pend_root), mpt_sl(p, V2K_HALF, 32, 32));
+    v2_pending = 1;
+    v2_root_ver = v2_stage_ver;
+    v2k_imports = wadd(v2k_imports, 1);
+    return v2_keep_root1(block);
+}
+
+// v2k_xk (tests): a keep's root changes exported, undone, the staged
+// accounts' rooted fields cleared, and imported again, as the node takes a
+// root another process made.
+fn v2_keep_xk(block: u64) -> u64 {
+    if v2_seg_export(block, block & 1) == 0 {
+        return v2_keep_root1(block);
+    }
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        pf_zero(mpt_sl(v2_sap(q), V2_SAE, 72, 176), 176);
+        q = q + 1;
+    }
+    v2_acct_n = 0;
+    let r0 = v2k_refused;
+    let rc = v2_keep_import(block, block & 1);
+    if v2k_refused != r0 {
+        return v2_halt(V2_HALT + 30);
+    }
+    return rc;
+}
+
+// Counters: 0 exports, 1 imports, 2 imports refused.
+@total fn v2k_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2k_exports;
+    }
+    if i == 1 {
+        return v2k_imports;
+    }
+    return v2k_refused;
 }
 
 // The bottom kept layer's record into v2w_buf (as v2w_encode makes one from
