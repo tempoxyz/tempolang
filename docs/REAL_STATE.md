@@ -3032,8 +3032,8 @@ once). Load averages (1 min) at the start: Rust 6.86, 11.77, 9.39; main
 - The root a block waits for is 4.2 ms shorter at p50 (10.7%), with the
   ranges apart (the radix sort's slowest, 35.7 ms, under main's fastest,
   39.3 ms), and 3.8 ms at p99. Throughput is 1.8% higher cold and 3.3%
-  warm on the medians, ranges overlapping. Landed as the commit after
-  this section.
+  warm on the medians, ranges overlapping. Landed in 5fcbcccf
+  ("perf(store): disk2 M3: the staged sort by radix").
 - disk2 does 35.6% of Rust's cold rate and 31.2% of its warm on the
   medians. Rust's own runs swung 23.3k-29.4k cold and 14.1k-30.1k warm.
 - The one-process root bench (`~/rsb/m3/rb4.log`, 12 blocks of 7,400 slots
