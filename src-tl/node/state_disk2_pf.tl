@@ -57,6 +57,7 @@ var sd2p_out: u64;                  // of those, with ptr outside the window
 var sd2p_fms: u64;                  // the reader's fill time, every window
 var sd2p_forks: u64;                // windows asked for
 var sd2p_ts: [u8; 16];
+var sd2p_tc: [u8; 16];
 var sd2p_addr: [u8; 32];            // the nonce precompile, zero padded
 var sd2p_key: [u8; 64];
 var sd2p_raw: [u8; 32];
@@ -161,7 +162,8 @@ fn sd2p_fill(t: u64, lo: u64) -> u64 {
         i = i + 8;
     }
     store64(tb + 32, 0);
-    let ts0 = bufaddr(sd2p_ts);
+    // its own clock buffer: sd2p_ts is the poll's timespec
+    let ts0 = bufaddr(sd2p_tc);
     syscall6(228, 1, ts0, 0, 0, 0, 0);
     let t0 = load64(ts0) * 1000 + load64(ts0 + 8) / 1000000;
     sd2r_advance();
