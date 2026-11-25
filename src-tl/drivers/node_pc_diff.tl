@@ -539,7 +539,7 @@ fn df_num() -> u64 {
         df_ip = df_ip + 1;
     }
     let v = 0;
-    while df_ip < len && src[df_ip] >= 48 && src[df_ip] <= 57 fuel 21 {
+    while df_ip < len && src[df_ip] >= 48 && src[df_ip] <= 57 fuel MAX_SRC {
         v = v * 10 + (src[df_ip] - 48);
         df_ip = df_ip + 1;
     }
