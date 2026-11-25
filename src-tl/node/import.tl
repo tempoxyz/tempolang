@@ -1843,7 +1843,11 @@ fn imp_po_taint(w: u64) -> u64 {
     return 0;
 }
 
-@total fn imp_po_push(gk: u64) -> u64 {
+// Only after the committer's wait for the record ended (cr_resume, the
+// critical-path tracer's resume, runs on every exit of imp_px_exec's wait
+// loop): registered inside the loop, a fallback raced a live owner still
+// waiting at the phase-1 barrier for a dead sibling (#654; 132).
+@after(cr_resume) @total fn imp_po_push(gk: u64) -> u64 {
     if imp_pon >= IMP_PO_MAX {
         return exec_par_ooff();
     }
