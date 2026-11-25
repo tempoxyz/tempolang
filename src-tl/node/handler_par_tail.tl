@@ -406,6 +406,19 @@ fn px_fd_flush() -> u64 {
     return 1;
 }
 
+// 1 when (a20, k32) is the expiring-nonce ring pointer: the NONCE
+// precompile's slot 3 (node/import.tl imp_px_xinit), the one read a
+// TL_PAR_XPTR worker ran on a guess (exec_par_full(2)). Its literal key:
+// no other slot takes exec_par_trust's value check in place of the
+// other-worker check.
+@total @span(a20, 20, k32, 32) fn px_tr_xkey(a20: u64, k32: u64) -> u64 {
+    // "NONCE" then 15 zero bytes; slot 3, big-endian
+    if load64(a20) != 297481949006 || load64(a20 + 8) != 0 || load64(a20 + 12) != 0 || load64(k32) != 0 || load64(k32 + 8) != 0 || load64(k32 + 16) != 0 || load64(k32 + 24) != 216172782113783808 {
+        return 0;
+    }
+    return 1;
+}
+
 // 1 when slot (a20, k32) is one of the nd delta-window reads px_fxb lists
 // for the record rec of n bytes.
 @span(rec, n, a20, 20, k32, 32) fn px_tr_isd(rec: u64, n: u64, nd: u64, a20: u64, k32: u64) -> u64 {
@@ -479,7 +492,11 @@ fn px_fd_flush() -> u64 {
 // Committer: the record at rec (n bytes) of worker wr - 1, with its
 // fast-commit index at fx (fxn bytes, exec_par_index), taken as above:
 // IF_OK as exec_par_commit's; else IF_INVALID with nothing written and
-// trust off for the rest of the block.
+// trust off for the rest of the block. After exec_par_full(2) (an
+// expiring-nonce record on a guessed ring pointer) its read of the ring
+// pointer (px_tr_xkey) is checked by value against the buffer or node
+// instead (TL_PAR_TRUST=3, tests: not checked), and its plain slot writes
+// are taken: every other read is checked as any record's.
 @span(rec, n, env, 8, fx, fxn) fn exec_par_trust(rec: u64, n: u64, env: u64, wr: u64, fx: u64, fxn: u64) -> u64 {
     if px_tr_off == 1 || px_fdn != 0 || fxn == 0 || px_canary != 0 || px_full == 1 {
         return px_tr_no();
@@ -530,8 +547,8 @@ fn px_fd_flush() -> u64 {
                 exit(70);
             }
             let q3 = rec + off;
-            if px_tr_isd(rec, n, nd, q3 + 8, q3 + 32) == 0 {
-                return px_tr_no();
+            if px_full != 2 && px_tr_isd(rec, n, nd, q3 + 8, q3 + 32) == 0 {
+                return px_tr_no();       // a plain slot write: an expiring-nonce record's only
             }
         }
         off = px_rnext(rec, n, off);
@@ -553,7 +570,13 @@ fn px_fd_flush() -> u64 {
                 exit(70);
             }
             let q4 = rec + off;
-            if (load64(q4 + 112) & 1) == 0 && px_tr_other(PX_W_SLOT, q4 + 16, q4 + 40, wr) == 1 {
+            if (load64(q4 + 112) & 1) == 0 && px_full == 2 && px_tr_xkey(q4 + 16, q4 + 40) == 1 {
+                // the guessed ring pointer, which every worker writes: its
+                // value now (buffer, else node), whoever wrote it
+                if px_tr_can != 2 && px_rslot(q4, t, dk) != 0 {
+                    return px_tr_no();
+                }
+            } else if (load64(q4 + 112) & 1) == 0 && px_tr_other(PX_W_SLOT, q4 + 16, q4 + 40, wr) == 1 {
                 return px_tr_no();
             }
         } else if k == PX_R_ACCT || k == PX_R_EXISTS {
@@ -592,7 +615,7 @@ fn px_fd_flush() -> u64 {
                 x = px_bw_findh(hq, PX_W_SLOT, q + 16, q + 40);
             }
         }
-        if x != 0 && px_tr_can == 0 {
+        if x != 0 && px_tr_can != 1 {
             let e = px_bwe(x - 1);
             if load64(e + 128) != wr {
                 ev_move(t, e + 64, 32);

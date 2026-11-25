@@ -93,11 +93,15 @@
 #     localnet run, blocks 379 and 706 full of expiring-nonce txs) with
 #     TL_PAR=2 TL_PAR_HOT=0 (those blocks handed to the workers): blk lines
 #     identical to the sequential import, all_ok=707, par_rep=705 and
-#     par_run=0 (every expiring tx's guessed ring pointer right).
+#     par_run=0 (every expiring tx's guessed ring pointer right), each
+#     record taken by the trusted commit with its ring pointer read checked
+#     by value (par_trust=705, node/handler.tl px_tr_xkey).
 #     TL_PAR_CANARY=5 (every guess one too high) the same blk lines with
-#     par_run=705 (each record sent back by the commit's exact read of
-#     slot 3); TL_PAR_CANARY=6 (the same guesses, reads unchecked) must
-#     break the chain.
+#     par_run=705 (each record sent back by that value check, then by the
+#     commit's exact read of slot 3); TL_PAR_CANARY=6 (the same guesses,
+#     reads unchecked) must break the chain, and so must TL_PAR_CANARY=5
+#     with TL_PAR_TRUST=3 (the trusted commit's value check of the ring
+#     pointer skipped: the check is what keeps those records right).
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -373,14 +377,16 @@ done
 gzip -dc tests/node/par/xnonce.txt.gz > "$OUT/xn.txt"
 TL_PAR=0 "$OUT/nf" < "$OUT/xn.txt" > "$OUT/xs" 2> /dev/null
 blk "$OUT/xs" > "$OUT/xn.blk"
-for cn in 0 5 6; do
-  TL_PAR=2 TL_PAR_HOT=0 TL_PAR_CANARY=$cn "$OUT/nf" < "$OUT/xn.txt" > "$OUT/xp" 2> /dev/null || true
-  ok=$(sum all_ok "$OUT/xp"); rep=$(sum par_rep "$OUT/xp"); run=$(sum par_run "$OUT/xp")
-  echo "xptr canary=$cn: all_ok=$ok par_rep=$rep par_run=$run"
-  case $cn in
-    0) blk "$OUT/xp" | cmp -s "$OUT/xn.blk" - && [ "$ok" = 707 ] && [ "$rep" = 705 ] && [ "$run" = 0 ] || { echo "xptr: FAIL"; fail=1; };;
-    5) blk "$OUT/xp" | cmp -s "$OUT/xn.blk" - && [ "$ok" = 707 ] && [ "$run" = 705 ] || { echo "xptr canary 5: FAIL"; fail=1; };;
-    6) if [ "${ok:-0}" -lt 707 ]; then echo "xptr canary 6: caught"; else echo "xptr canary 6: NOT caught"; fail=1; fi;;
+for cn in 0 5 6 t5; do
+  tr=1
+  case $cn in t*) cn=5; tr=3;; esac
+  TL_PAR=2 TL_PAR_HOT=0 TL_PAR_CANARY=$cn TL_PAR_TRUST=$tr "$OUT/nf" < "$OUT/xn.txt" > "$OUT/xp" 2> /dev/null || true
+  ok=$(sum all_ok "$OUT/xp"); rep=$(sum par_rep "$OUT/xp"); run=$(sum par_run "$OUT/xp"); tru=$(sum par_trust "$OUT/xp")
+  echo "xptr canary=$cn trust=$tr: all_ok=$ok par_rep=$rep par_run=$run par_trust=$tru"
+  case $cn.$tr in
+    0.1) blk "$OUT/xp" | cmp -s "$OUT/xn.blk" - && [ "$ok" = 707 ] && [ "$rep" = 705 ] && [ "$run" = 0 ] && [ "$tru" = 705 ] || { echo "xptr: FAIL"; fail=1; };;
+    5.1) blk "$OUT/xp" | cmp -s "$OUT/xn.blk" - && [ "$ok" = 707 ] && [ "$run" = 705 ] || { echo "xptr canary 5: FAIL"; fail=1; };;
+    *) if [ "${ok:-0}" -lt 707 ]; then echo "xptr canary $cn trust=$tr: caught"; else echo "xptr canary $cn trust=$tr: NOT caught"; fail=1; fi;;
   esac
 done
 [ $fail = 0 ] && echo "par: ok"

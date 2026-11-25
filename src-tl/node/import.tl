@@ -3316,8 +3316,8 @@ fn imp_px_init() -> u64 {
     imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
     imp_px_nofk = imp_px_getenv(b, n, bufaddr(imp_px_k8), 14, 0);
     imp_px_trust = imp_px_getenv(b, n, bufaddr(imp_px_k9), 13, 1);
-    if imp_px_trust == 2 {
-        exec_par_trust_canary(1);
+    if imp_px_trust == 2 || imp_px_trust == 3 {
+        exec_par_trust_canary(imp_px_trust - 1);   // 3: the ring pointer's read unchecked
         imp_px_trust = 1;
     }
     imp_px_nowk = imp_px_getenv(b, n, bufaddr(imp_px_k10), 14, 0);
@@ -4734,7 +4734,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         full = full | imp_px_div[w];
     }
     if imp_px_xptr == 1 && ((imp_px_mt & 2) != 0 || (pk[t] != K_TXL && imp_px_ltag(t) == PX_TEXP)) {
-        full = 1;                // its read of the ring pointer was a guess: every read checked
+        full = 2 - full;                 // its read of the ring pointer a guess: 1 (already full) every read checked, 2 that one by value in the trusted commit
     }
     if load8(imp_px_need + k) == 1 {
         if (st != 0 || (imp_px_on == 2 && load64(h + 64) == imp_pa_gen)) && st != 3 && load64(h + 24) != 0 {
@@ -4782,7 +4782,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             imp_px_tm = imp_px_tm + tm1 - tm0;
             t1 = tm1;
         }
-        if imp_px_on == 1 && imp_px_trust == 1 && imp_px_aff == 1 && full == 0 && imp_px_run == imp_px_run0 && imp_px_ndiv == imp_px_ndiv0 && imp_px_dall == 0 && (load8(h + 55) & 1) == 1 {
+        if imp_px_on == 1 && imp_px_trust == 1 && imp_px_aff == 1 && full != 1 && imp_px_run == imp_px_run0 && imp_px_ndiv == imp_px_ndiv0 && imp_px_dall == 0 && (load8(h + 55) & 1) == 1 {
             let fx = imp_px_mem + load64(h + 8) + load64(h + 16) + 256;
             if (load8(h + 55) & 2) != 0 {
                 fx = fx + 8 + (load64(fx) + 7) / 8 * 8;

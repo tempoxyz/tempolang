@@ -365,7 +365,7 @@ const PX_TFN = 131072;        // PX_TFB / 8
 }
 var px_tr_off: u64;           // 1: not for the rest of the block
 var px_ntr: u64;              // records taken here
-var px_tr_can: u64;           // TL_PAR_TRUST=2 (tests): other workers' writes ignored, which must break a chain with conflicts
+var px_tr_can: u64;           // TL_PAR_TRUST=2 (tests): other workers' writes ignored, which must break a chain with conflicts; 3 (px_tr_can 2): the ring pointer's read unchecked
 
 @total fn exec_par_trust_canary(on: u64) -> u64 {
     px_tr_can = on;
@@ -413,7 +413,8 @@ var px_full: u64;
 
 // Committer: on 1 the next record has every read checked (its worker's
 // state left the committer's, so a key no tx wrote here may read otherwise
-// there).
+// there); on 2 too, except that exec_par_trust may take it with its read
+// of the expiring ring pointer checked by value (a TL_PAR_XPTR guess).
 @total fn exec_par_full(on: u64) -> u64 {
     px_full = on;
     return 0;
