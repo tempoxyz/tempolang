@@ -353,6 +353,8 @@ fn sd2_st_s(s: u64, i: u64) -> u64 {
 // Every listed record at its current value, over the last commit and the
 // kept layers (a record that holds the kept layers' value is not staged).
 fn sd2_stage() -> u64 {
+    // the records hold keccak(addr) (ST_A_HKEY) and keccak(slot)
+    // (ST_S_HSLOT): staged with them, not hashed again
     v2_abort();
     sd2_stan = 0;
     sd2_stsn = 0;
@@ -365,23 +367,23 @@ fn sd2_stage() -> u64 {
             // as the kept layers have it
         } else if load64(a + ST_A_DSL) == 1 {
             sd2_st_a(a, i);
-            sd2_rc2(v2_del_account(addr), 1);
+            sd2_rc2(v2_del_account_h(addr, a + ST_A_HKEY), 1);
             if ex == 1 {
-                sd2_rc2(v2_put_account(addr, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC), 2);
+                sd2_rc2(v2_put_account_h(addr, a + ST_A_HKEY, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC), 2);
                 let s = load64(a + ST_A_SLOTS);
                 while s != 0 fuel 1099511627776 {
                     if st_is_zero32(s + ST_S_VAL) == 0 {
-                        sd2_rc2(v2_put_slot(addr, s + ST_S_RAW, s + ST_S_VAL), 3);
+                        sd2_rc2(v2_put_slot_hh(addr, a + ST_A_HKEY, s + ST_S_RAW, s + ST_S_HSLOT, s + ST_S_VAL), 3);
                     }
                     s = load64(s + ST_S_NEXT);
                 }
             }
         } else if ex == 1 {
             sd2_st_a(a, i);
-            sd2_rc2(v2_put_account(addr, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC), 2);
+            sd2_rc2(v2_put_account_h(addr, a + ST_A_HKEY, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC), 2);
         } else if load64(a + ST_A_PRE) == 1 {
             sd2_st_a(a, i);
-            sd2_rc2(v2_del_account(addr), 1);
+            sd2_rc2(v2_del_account_h(addr, a + ST_A_HKEY), 1);
         } else {
             // created and gone since: nothing to stage, but its PRE goes with
             // a kept batch
@@ -395,7 +397,7 @@ fn sd2_stage() -> u64 {
         let a = load64(s + ST_S_ACCT);
         if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 && sd2k_skip(s, 2) == 0 {
             sd2_st_s(s, i);
-            sd2_rc2(v2_put_slot(a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL), 3);
+            sd2_rc2(v2_put_slot_hh(a + ST_A_ADDR, a + ST_A_HKEY, s + ST_S_RAW, s + ST_S_HSLOT, s + ST_S_VAL), 3);
         }
         i = i + 1;
     }

@@ -3187,3 +3187,64 @@ commit, taken from HEAD's hash and repeatable with `TL_V2DST_BASE=n`:
 8 more for the kept-root modes (U, V, u) and 2 more for the WAL modes
 (D, C, X), at buckets 2 and 0. That's 60 runs, about a minute on the
 hosted Hand. The seed-6 U run stays as a fixed regression.
+
+## Disk2 staging with the records' hashed keys: root time -27% (2026-11-25)
+
+M3 measured `sd2_stage` (node/state_disk2.tl) at 12-16 ms of each ~38 ms
+root. Part of that was hashing work the records had already done:
+`v2_put_account`, `v2_del_account` and `v2_put_slot` hashed each address
+and slot again, though state.tl's records hold both hashes (`ST_A_HKEY`,
+`ST_S_HSLOT`). store/v2.tl now has hashed-key forms (`v2_sa_get_h`,
+`v2_put_account_h`, `v2_del_account_h`, `v2_put_slot_hh`). The old calls
+keep their signatures and hash, then call the new forms. `sd2_stage` passes
+the records' hashes. The staged batch is the same byte for byte:
+tests/node/state_disk2/run.sh and tests/store/v2_dst.sh pass.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+42838b51, B the same plus the change. Root time is the node's
+`root_us` over built blocks (its P lines) in each run's log:
+
+| Arm | cold tx/s | warm tx/s | root_us mean per run |
+|---|---|---|---|
+| Rust tempo | 29,413 [29,127-29,527] | 30,053 [29,686-30,306] | |
+| disk2 A (main 42838b51) | 9,277 [9,130-9,321] | 9,152 [8,836-9,162] | 10,550 / 8,158 / 7,481 |
+| disk2 B (+ hashed keys) | 9,321 [9,272-9,817] | 9,240 [9,171-9,439] | 7,206 / 5,793 / 5,950 |
+
+- Root time: every B run is below every A run. The medians are 5,950 against
+  8,158 us (-27%), with no overlap. The median root (about 340 us) does not
+  change: the gain is in the blocks that stage many records.
+- Throughput +0.5% cold and +1.0% warm at the medians, with overlapping
+  ranges: no loss.
+- Load averages (1 min) at the start: A 13.32, 10.79, 14.61; B 11.31,
+  15.61, 9.95; Rust 12.21, 6.00, 12.40.
+
+```
+~/rsb/v2core/plan11.sh    # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p11-r<n>-<arm> <bundle>; Rust via run-A.sh
+~/rsb/v2core/rootus.py    # root_us and seal_us per run from the node logs' P lines
+```
+
+## Disk2 expiring-nonce ring read ahead: slower (2026-11-25, not landed)
+
+The expiring-nonce precompile causes three store misses per transaction on
+disk2: `ring[ptr]` and `seen[ring[ptr]]` (both stored), and `seen[new
+hash]` (absent). The owner key filters (see above, neutral alone) answer
+the absent one. Branch `wip/v2core-nonce` adds reader processes, each with
+a reader slot, forked once at open. They read the ring window
+`ring[ptr .. ptr + 32768)` and the seen slots it names into shared tables
+ahead of the node. A check build compared every value read ahead with the
+store's and held under load with evictions.
+
+- One reader lagged: about 5.3 s per 32k-entry window, against the 3.6 s
+  the node takes to use one up at ~9k tx/s. Four readers still took ~4.2 s
+  (each reloads the index on every merge adoption). The read-ahead served
+  0.7-1.2M of about 3.5M stored-key misses.
+- The readers compete with the node for its 8 CPUs (`CPUS=0-7`): smoke
+  runs fell to 7,232-8,631 cold, against main's ~9,300.
+- Two readers on M2's index-only reload (09ebed8a) ran 1,975 cold, and
+  neither the filters' nor the reader's counters printed: that build is
+  broken and was not pursued.
+- A child forked per window (an earlier version) cost the node more in
+  page-table copies and copy-on-write faults (kernel 12.6% of its thread,
+  from ~7%) than it saved.
