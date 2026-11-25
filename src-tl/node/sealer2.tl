@@ -371,6 +371,9 @@ fn sl2_fork() -> u64 {
     }
     sl2_slot = slot;
     let me = v2r_getpid();
+    // the output written so far goes out now: a child that prints (its
+    // report) would otherwise print the node's buffered lines again
+    flush();
     let pid = v2r_fork();
     if pid == 0 && v2r_ms[0] == 0 {
         sl2_serve(me);
