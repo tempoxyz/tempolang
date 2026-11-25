@@ -1885,6 +1885,7 @@ var v2r_ahq: [u64; 16];           // ahead rounds a worker has not answered
 var v2r_ahpid: u64;               // the process that mapped the ahead regions
 var v2r_ahep: [u64; 4];
 var v2r_ahepok: u64;
+var v2r_ahidh: u64;               // the epoch's layer ids, hashed
 var v2r_ahm: u64;                 // 1 while ahead jobs are built: a bad page marks the job
 var v2r_ahuse: u64;               // 1 while a root may reuse ahead results
 var v2r_ahrounds: u64;
@@ -2382,13 +2383,27 @@ fn v2r_ah_plan() -> u64 {
 // --- the epoch and the bucket map ---
 
 fn v2r_ah_epoch_same() -> u64 {
-    if v2r_ahepok == 1 && v2r_ahep[0] == v2_gen && v2r_ahep[1] == v2l_count() && v2r_ahep[2] == v2l_bytes() && v2r_ahep[3] == v2l_on() {
+    // the layers by id, not only their count and bytes: a kept layer
+    // popped and another of the same size kept in its place moves the base
+    if v2r_ahepok == 1 && v2r_ahep[0] == v2_gen && v2r_ahep[1] == v2l_count() && v2r_ahep[2] == v2l_bytes() && v2r_ahep[3] == v2l_on() && v2r_ah_idh(v2l_count()) == v2r_ahidh {
         return 1;
     }
     return 0;
 }
 
+// The ids of layers [0, n), hashed.
+fn v2r_ah_idh(n: u64) -> u64 {
+    let h = v2_mix(n, 11);
+    let l = 0;
+    while l < n && l < V2L_LCAP fuel V2L_LCAP {
+        h = v2_mix(h, v2l_id(l));
+        l = l + 1;
+    }
+    return h;
+}
+
 fn v2r_ah_epoch_set() -> u64 {
+    v2r_ahidh = v2r_ah_idh(v2l_count());
     v2r_ahep[0] = v2_gen;
     v2r_ahep[1] = v2l_count();
     v2r_ahep[2] = v2l_bytes();

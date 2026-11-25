@@ -39,6 +39,8 @@
 // 12: worker 1 dies at that round (the parent must take its share).
 //   v2_dst A SEED 0 BUCKET PRE  root-ahead's reuse checks, directed
 //     (vd_ahead_unit below); the last line as d's.
+//   v2_dst Y SEED 0 BUCKET PRE  root-ahead over kept layers, directed
+//     (vd_ahead_pop below: a kept layer replaced by one of the same size).
 // Argument 15: 1 turns root-ahead on (store/v2_root.tl: every slot put
 // noted, planned every 8 puts and at each block's end, built in-line over
 // simdisk or by the persistent workers over a file; notes dropped every
@@ -478,6 +480,85 @@ fn vd_ahead_unit() -> u64 {
     vd_aroot(78);
     vd_ok(v2r_stat(14) > h0, 80);
     vd_ok(vd_commit(5) == 0, 81);
+    vd_save();
+    vd_check_reads();
+    return 0;
+}
+
+// Mode Y: root-ahead over kept layers (store/v2_wal.tl v2_keep_root,
+// v2_unfin_pop; store/v2_root.tl's bases kept across appended layers).
+// s2 = Y is kept as a layer, s1 = X is planned over it (its bucket's base
+// holds s2 = Y) and aborted, the kept layer is popped and s2 = Z kept in
+// its place with no ahead pass between (as many layers as before), then
+// s1 = X is planned again: its root must see s2 = Z, so the base kept over
+// the popped layer must not be used. Every root against mpt_mem's.
+fn vd_ahead_pop() -> u64 {
+    v2r_ah_config(1);
+    vd_put_acct(0);
+    let s = 0;
+    while s < 200 fuel 200 {
+        vd_put_slot(0, s);
+        s = s + 1;
+    }
+    vd_aroot(90);
+    vd_ok(vd_commit(1) == 0, 92);
+    vd_save();
+    let t = v2_trie_find(vd_haddr);
+    vd_ok(t != V2_NONE, 93);
+    if t == V2_NONE {
+        return 1;
+    }
+    let d = v2_tr_d(v2_trp(t));
+    let sh = 64 - 4 * d;
+    let s1 = 0;
+    let s2 = 0;
+    let i = 0;
+    while i < 200 && s2 == 0 fuel 200 {
+        let j = i + 1;
+        while j < 200 && s2 == 0 fuel 200 {
+            if (v2_k8(vd_hraw + 32 * i) >> sh) == (v2_k8(vd_hraw + 32 * j) >> sh) {
+                s1 = i;
+                s2 = j;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    vd_ok(s2 != 0, 94);
+    let x = vd_tmp + 5000;
+    let y = vd_tmp + 5032;
+    let z = vd_tmp + 5064;
+    let w = vd_tmp + 5096;
+    vd_rand32(x, 0);
+    vd_rand32(y, 0);
+    vd_rand32(z, 0);
+    vd_cp(w, vd_slot(0, s2), 32);
+    // block 2: s2 = Y, kept
+    vd_aput(s2, y, 0);
+    vd_aroot(95);
+    vd_ok(v2_keep_root(2) == 0, 97);
+    vd_save();
+    // block 3 over it: s1 = X planned, aborted
+    vd_aput(s1, x, 1);
+    v2r_ah_go();
+    v2_abort();
+    vd_restore();
+    // the kept layer popped, s2 = Z kept in its place, no pass between
+    vd_ok(v2_unfin_pop() == 0, 98);
+    vd_cp(vd_slot(0, s2), w, 32);
+    vd_save();
+    vd_aput(s2, z, 0);
+    vd_aroot(99);
+    vd_ok(v2_keep_root(3) == 0, 101);
+    vd_save();
+    // block 4: s1 = X planned again, rooted over s2 = Z
+    vd_aput(s1, x, 1);
+    v2r_ah_go();
+    vd_aroot(102);
+    // block 4 dropped, block 3 finalized: the run's last checks see it
+    v2_abort();
+    vd_restore();
+    vd_ok(v2_finalize_kept(3) == 0, 104);
     vd_save();
     vd_check_reads();
     return 0;
@@ -1566,6 +1647,12 @@ fn main() -> u64 {
             mode = 'D';
         }
     }
+    if mode == 'Y' {
+        // root-ahead over kept layers (vd_ahead_pop): the WAL's layers
+        vd_wal = 1;
+        v2wd_reserve(8388608);
+        v2w_config(8, 1073741824, 0);
+    }
     if mode == 'D' || mode == 'C' || mode == 'X' {
         vd_wal = 1;
         mode = mode + 32;
@@ -1628,11 +1715,15 @@ fn main() -> u64 {
         vd_ahead_unit();
         blocks = 5;
     }
+    if mode == 'Y' {
+        vd_ahead_pop();
+        blocks = 4;
+    }
     let root = vd_tmp + 2048;
     let want = vd_tmp + 2080;
     let pend = vd_tmp + 2160;
     let b = 1;
-    if mode == 'A' {
+    if mode == 'A' || mode == 'Y' {
         b = blocks + 1;
     }
     while b <= blocks fuel 100000 {

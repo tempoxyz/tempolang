@@ -22,7 +22,9 @@
 #    op 2, every committed root against tl-trie), mode K at 4 and 8
 #    workers, a lost worker while ahead rounds are out, and mode A's
 #    directed checks (a plan over a base that moved, a stale value, a plan
-#    that holds), each of which a mutant of the reuse check fails;
+#    that holds), each of which a mutant of the reuse check fails, and
+#    mode Y's (a kept layer replaced by one of the same size: an epoch
+#    without the layers' ids fails it);
 #  - a lost worker (worker 1 exits instead of answering): the parent runs
 #    its share, roots still exact;
 #  - v2.tl's serial roots (v2r_use_ref) on the same seeds, the reference.
@@ -139,6 +141,11 @@ done
 for s in 1 2 3; do
     out=$("$T/sim" A $s 0 2 0 2>&1); rc=$?
     check "ahead A seed $s" "$out" $rc
+    # mode Y: a kept layer popped and one of the same size kept in its
+    # place, no ahead pass between: the root must not reuse the plan made
+    # over the popped one (an epoch by layer count and bytes alone fails)
+    out=$("$T/sim" Y $s 0 2 0 2>&1); rc=$?
+    check "ahead Y seed $s" "$out" $rc
 done
 rm -f "$T/k2.v2"
 out=$("$T/file" d 9 $BLOCKS 2 0 0 4 0 0 "$T/k2.v2" 0 5 0 0 1 2>&1); rc=$?
