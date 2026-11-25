@@ -892,17 +892,17 @@ fn v2_deact_step(v: u64) -> u64 {
 // recipient), active_ingress_ips[key] set and append_validator, whose index
 // the op reads (node input add_index).
 fn v2_add_step(v: u64) -> u64 {
-    if v2_big != 0 {
+    if vc_big != 0 {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
     let va = v2_w(30);
     w_to_be(va, 0, v);
     let pk = np_arg(v2_inp, 1);
     let fee = np_arg_addr(v2_inp, 4);
-    let ip = v2_sp[0];
-    let il = v2_sn[0];
-    let ep = v2_sp[1];
-    let el = v2_sn[1];
+    let ip = vc_ap[0];
+    let il = vc_an[0];
+    let ep = vc_ap[1];
+    let el = vc_an[1];
     let r = v2_validate(ip, il, ep, el);
     if r != NP_OK {
         return r;
@@ -944,7 +944,7 @@ fn v2_add_log(a: u64) -> u64 {
     v2_t_addr(2, v2_w(30) + 12);
     hd_copy(v2_ev, np_arg(v2_inp, 1), 32);
     v2_d_addr(96, np_arg_addr(v2_inp, 4));
-    let dn = v2_d_strs(4, 1, 2, v2_sp[0], v2_sn[0], v2_sp[1], v2_sn[1]);
+    let dn = v2_d_strs(4, 1, 2, vc_ap[0], vc_an[0], vc_ap[1], vc_an[1]);
     return v2_emit(V2_T_ADDED, 3, dn);
 }
 
@@ -965,7 +965,7 @@ var v2_sgn: u64;
 // require_unique_ingress, verify_validator_signature and
 // update_ingress_ip_tracking(the record's ingress, the new one).
 fn v2_rot_check(v: u64) -> u64 {
-    if v2_big != 0 {
+    if vc_big != 0 {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
     let op = tlg_validator_config_v2_node_vsp(2);
@@ -974,9 +974,9 @@ fn v2_rot_check(v: u64) -> u64 {
     }
     let va = v2_w(30);
     w_to_be(va, 0, v);
-    let ip = v2_sp[0];
-    let il = v2_sn[0];
-    let r = v2_validate(ip, il, v2_sp[1], v2_sn[1]);
+    let ip = vc_ap[0];
+    let il = vc_an[0];
+    let r = v2_validate(ip, il, vc_ap[1], vc_an[1]);
     if r != NP_OK {
         return r;
     }
@@ -984,7 +984,7 @@ fn v2_rot_check(v: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = v2_verify(np_arg(v2_inp, 1), v2_sgp, v2_sgn, va + 12, ip, il, v2_sp[1], v2_sn[1], 0);
+    r = v2_verify(np_arg(v2_inp, 1), v2_sgp, v2_sgn, va + 12, ip, il, vc_ap[1], vc_an[1], 0);
     if r != NP_OK {
         return r;
     }
@@ -1047,7 +1047,7 @@ fn v2_rot_log(a: u64) -> u64 {
     hd_copy(v2_ev, v2_w(34), 32);
     hd_copy(v2_ev + 32, np_arg(v2_inp, 1), 32);
     v2_d_addr(128, c + 12);
-    let dn = v2_d_strs(5, 2, 3, v2_sp[0], v2_sn[0], v2_sp[1], v2_sn[1]);
+    let dn = v2_d_strs(5, 2, 3, vc_ap[0], vc_an[0], vc_ap[1], vc_an[1]);
     return v2_emit(V2_T_ROTATED, 4, dn);
 }
 
@@ -1063,59 +1063,35 @@ fn v2_addr_free_in(k0: u64) -> u64 {
 
 // String argument jj of a generated call (node abi .. arg P string
 // v2_str_arg), the declaration's string k (0 or 1): 1 with its bytes'
-// address at o and their count at o + 8, kept for the host steps
-// (v2_sp, v2_sn), or 0 on a decode error (vc_arg_str; from T11 invalid
-// UTF-8, vc_str_utf8, which before T11 replaces it in buffer k).
-var v2_sp: [u64; 2];
-var v2_sn: [u64; 2];
-var v2_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str)
+// address at o and their count at o + 8, kept for the host steps in
+// vc_ap, vc_an (pc_vc.tl's vc_str_arg, V1 addValidator's too), or 0 on a
+// decode error.
 var v2_inp: u64;         // the call's input, for rotateValidator's host steps
 
 fn v2_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
     v2_init();
-    vc_init();
     if k == 0 {
-        v2_big = 0;
         v2_inp = inp;
     }
-    let r = vc_arg_str(inp, n, jj);
-    if r == 1 {
-        if k == 0 {
-            r = vc_str_utf8(vc_lz0);
-        } else {
-            r = vc_str_utf8(vc_lz1);
-        }
-    }
-    if r == 2 {
-        v2_big = 1;
-        vc_sp = inp;
-        vc_sn = 0;
-    } else if r == 0 {
-        return 0;
-    }
-    v2_sp[k & 1] = vc_sp;
-    v2_sn[k & 1] = vc_sn;
-    store64(o, vc_sp);
-    store64(o + 8, vc_sn);
-    return 1;
+    return vc_str_arg(inp, n, jj, k, o);
 }
 
 // setIpAddresses' host step (node hook set_ip_addresses step), after
 // its authorization: validate_endpoints(ingress, egress), then
 // update_ingress_ip_tracking(the record's ingress, the new one).
 fn v2_ip_step(v: u64) -> u64 {
-    if v2_big != 0 {
+    if vc_big != 0 {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
     let op = tlg_validator_config_v2_node_vsp(2);
     if op == 0 {
         return np_uns(77);                      // unreachable: the op reads its record first
     }
-    let r = v2_validate(v2_sp[0], v2_sn[0], v2_sp[1], v2_sn[1]);
+    let r = v2_validate(vc_ap[0], vc_an[0], vc_ap[1], vc_an[1]);
     if r != NP_OK {
         return r;
     }
-    return v2_track_ingress(op, tlg_validator_config_v2_node_vsn(2), v2_sp[0], v2_sn[0]);
+    return v2_track_ingress(op, tlg_validator_config_v2_node_vsn(2), vc_ap[0], vc_an[0]);
 }
 
 // IpAddressesUpdated(index, ingress, egress, caller), after a setIpAddresses
@@ -1127,7 +1103,7 @@ fn v2_ip_log(a: u64) -> u64 {
     w_to_be(x, 0, a + 32);
     v2_t_u64(1, np_be(x + 24, 8));
     v2_d_addr(64, c + 12);
-    let dn = v2_d_strs(3, 0, 1, v2_sp[0], v2_sn[0], v2_sp[1], v2_sn[1]);
+    let dn = v2_d_strs(3, 0, 1, vc_ap[0], vc_an[0], vc_ap[1], vc_an[1]);
     return v2_emit(V2_T_IP, 2, dn);
 }
 

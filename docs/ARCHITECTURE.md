@@ -622,18 +622,26 @@ dispatch, calldata shapes, the cap and its gas against the reference.
 against the reference. `src-tl/node/pc_lg_validator_config.tl`, gen0's
 module of examples/precompiles/validator_config.tl (prefix
 tlg_validator_config), is the ValidatorConfig V1 precompile's call path
-(0xcccccccc..): pc.tl calls tlg_validator_config_abi, which answers
-changeOwner, setNextFullDkgCeremony, changeValidatorStatus,
-changeValidatorStatusByIndex (from T1) and the views owner,
-getNextFullDkgCeremony, validatorCount and validatorsArray(uint256), and
-passes every other selector to pc_vc.tl's hand-written np_vc_rest
-(`abi_group PA_VC else np_vc_rest`). The status ops rewrite a validator's
-record whole through `node record 2 vc_rload vc_rstore` (pc_vc.tl's
-vc_load and vc_store, so the strings' words and T5 tail clearing are the
-twin's), changeValidatorStatus loading it twice as the reference does
-(`node probe`, its existence check), the by-index op reading the array
-element once (`once`). tests/node/pcvec/valconf.txt checks
-it against the reference.
+(0xcccccccc..): pc.tl calls tlg_validator_config_abi, which answers every
+selector (`abi_group PA_VC`): addValidator, updateValidator,
+changeValidatorStatus, changeValidatorStatusByIndex (from T1),
+changeOwner, setNextFullDkgCeremony and the views. The ops rewrite a
+validator's record whole through `node record 2 vc_rload vc_rstore delete
+vc_rdel` (pc_vc.tl's vc_load, vc_store and vc_delete, so the strings'
+words and T5 tail clearing are the twin's), changeValidatorStatus and
+updateValidator loading it twice as the reference does (`node probe`,
+its existence check), the by-index op reading the array element once and
+addValidator the length (`once`: kept until a write outside the record,
+so the push reads it again). addValidator's and updateValidator's strings
+are string arguments (`arg P string vc_str_arg`: the op writes their
+markers, vc_rstore stores their bytes), ensure_address_is_ip_port is a
+host input (vc_ip_bad) and NotHostPort / NotIpPort host-built reverts
+(`node revert ERR = host F`). updateValidator's rotation reads a second
+record (the new address's existence check) and zeroes the caller's,
+which deletes it there (vc_rdel, before the address checks, as the
+reference); the new record is stored at the op's end.
+tests/node/pcvec/valconf.txt, vc1_add.txt and vc1_upd.txt check it
+against the reference.
 `src-tl/node/pc_lg_zone_factory.tl`, gen0's module of
 examples/precompiles/zone_factory.tl (prefix tlg_zone_factory), is the
 ZoneFactory's (0x5af2..) entry: pc.tl calls tlg_zone_factory_abi, which
@@ -9621,10 +9629,10 @@ getNextFullDkgCeremony, validatorCount and validatorsArray
 (src-tl/node/pc_lg_validator_config.tl); its views revert Panic(0x11) on a
 DKG word past u64 or a length past u32, as the reference does (the twin
 returned the DKG word's low 8 bytes and answered the length unsupported).
-Still hand-written behind `else np_vc_rest` in pc_vc.tl and pc_vc2.tl:
-validators, getValidators, addValidator, updateValidator and the two
-status changes, which need the strings' codec (Solidity short and long
-string storage, T5's tail clearing) and the whole-record rewrite.
+Every V1 selector is generated now; pc_vc.tl keeps the record's load,
+store and delete (the strings' codec: Solidity short and long string
+storage, T5's tail clearing), the string arguments and the address checks
+as host steps.
 
 **validator_config_v2** (examples/precompiles/validator_config_v2.tl
 against ValidatorConfigV2, with ValidatorConfig V1 in the same storage as

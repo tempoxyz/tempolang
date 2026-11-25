@@ -1,4 +1,5 @@
-// gen0 must reject (tests/gen0/run.sh): once on a cell that is not a vec.
+// gen0 must reject (tests/gen0/run.sh): once on a field cell (a vec's
+// element, or a scalar word read whole, may be once).
 
 ledger validator_config;
 state owner: address;
