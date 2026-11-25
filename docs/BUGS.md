@@ -153,6 +153,17 @@ real net/dpeers.tl so the rule is shown where it holds: bugrev/dw_status_before_
 bugrev/dw_eth_unlive (a tempo/1 certificate sealed without the slot's DwUp:
 90).
 
+## Planted voter slot bugs (no past bug)
+
+The voter's slot table (docs/TYPESTATE.md, VtSlot) has no fixed bug of its
+own beyond #119 (an exhaustive match); these cases put plausible ones into
+the real node/voter.tl: bugrev/vt_verdict_store (a finalized block
+marked verified by a direct store into vt_st: 122),
+bugrev/vt_verdict_unchecked (an invalid verdict given to a slot not
+checked to still hold its block, as after an eviction: 127) and
+bugrev/vt_invalid_to_valid (a slot marked verified from any taken slot,
+so an invalid block could flip to verified: 112).
+
 ## Planted bugs (tests/oracle/mutants.txt)
 
 The oracle's mutants are bugs on purpose: each must make the tl precompile

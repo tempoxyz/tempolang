@@ -70,6 +70,22 @@ enum VtSt {
     Valid,
     Invalid,
 }
+// A slot's state moves only by these steps: a block's bytes are held only
+// in a free slot (vt_hold), a verdict goes only to a slot holding a block
+// not judged invalid (vt_ok, vt_bad: an evicted or reused slot, or a block
+// known invalid, takes none), and only a taken slot is freed (vt_drop). Any
+// other store into vt_st is error 122 (docs/TYPESTATE.md, VtSlot). A token
+// is the slot + 1, 0 unless the slot is in that state.
+session VtSlot {
+    -> VtFree by vt_free_of;
+    -> VtHeld by vt_held_of;
+    -> VtOcc by vt_occ_of;
+    VtFree -> by vt_hold;
+    VtHeld -> by vt_ok;
+    VtHeld -> by vt_bad;
+    VtOcc -> by vt_drop;
+    parks vt_st;
+}
 const VT_NONE = 18446744073709551615;
 const VT_DEPTH = 256;
 
@@ -85,6 +101,67 @@ var vt_ms: [u64; VT_N];
 var vt_st: [u64; VT_N];
 var vt_code: [u64; VT_N];   // import code of the last verification
 var vt_chain: [u64; VT_DEPTH];
+
+// Slot s + 1 while its state is one of mask m's bits (1 << VT_*), else 0.
+@total fn vt_in(s: u64, m: u64) -> u64 {
+    if s < VT_N && vt_st[s] < 4 && ((m >> vt_st[s]) & 1) == 1 {
+        return s + 1;
+    }
+    return 0;
+}
+fn vt_free_of(s: u64) -> VtFree { return vt_in(s, 1); }
+fn vt_held_of(s: u64) -> VtHeld { return vt_in(s, 6); }     // VT_HAVE, VT_VALID
+fn vt_occ_of(s: u64) -> VtOcc { return vt_in(s, 14); }      // any but VT_EMPTY
+// The slot of token value t (VT_NONE for 0 or past VT_N).
+@total fn vt_slot_of(t: u64) -> u64 {
+    if t == 0 || t > VT_N {
+        return VT_NONE;
+    }
+    return t - 1;
+}
+fn vt_hold(t: VtFree) -> u64 {
+    let s = vt_slot_of(t + 0);
+    if s < VT_N {
+        vt_st[s] = VT_HAVE;
+    }
+    return 0;
+}
+fn vt_ok(t: VtHeld) -> u64 {
+    let s = vt_slot_of(t + 0);
+    if s < VT_N {
+        vt_st[s] = VT_VALID;
+    }
+    return 0;
+}
+fn vt_bad(t: VtHeld) -> u64 {
+    let s = vt_slot_of(t + 0);
+    if s < VT_N {
+        vt_st[s] = VT_INVALID;
+    }
+    return 0;
+}
+// Slot s's verdict, when it still holds a block not judged invalid.
+fn vt_mark_ok(s: u64) -> u64 {
+    let hv = vt_held_of(s);
+    if hv != 0 {
+        vt_ok(hv);
+    }
+    return 0;
+}
+fn vt_mark_bad(s: u64) -> u64 {
+    let hb = vt_held_of(s);
+    if hb != 0 {
+        vt_bad(hb);
+    }
+    return 0;
+}
+fn vt_drop(t: VtOcc) -> u64 {
+    let s = vt_slot_of(t + 0);
+    if s < VT_N {
+        vt_st[s] = VT_EMPTY;
+    }
+    return 0;
+}
 
 var vt_have_tip: u64;
 var vt_tip: [u8; 32];            // 32: the finalized tip's digest
@@ -231,7 +308,10 @@ fn vt_evict(num: u64) -> u64 {
     if f == 0 || vt_num[m] <= num {
         return VT_NONE;
     }
-    vt_st[m] = VT_EMPTY;
+    let o = vt_occ_of(m);
+    if o != 0 {
+        vt_drop(o);
+    }
     vt_n_evict = wadd(vt_n_evict, 1);
     return m;
 }
@@ -333,7 +413,12 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
     vt_ms[s] = imp_ms(hdr);
     mem_copy(bufaddr(vt_dig) + s * 32, digest, 32);
     mem_copy(bufaddr(vt_par) + s * 32, vtx_po(fld(imp_inner(hdr), I_PARENT)), 32);
-    vt_st[s] = VT_HAVE;
+    let fr = vt_free_of(s);
+    if fr == 0 {
+        rt_fatal(97);           // vt_free_slot and vt_evict give a free slot
+        return 0;
+    }
+    vt_hold(fr);
     vt_code[s] = 0;
     return 0;
 }
@@ -759,9 +844,9 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
             vt_code[c] = e;
             let v = vt_verdict(e);
             if v == 0 {
-                vt_st[c] = VT_INVALID;
+                vt_mark_bad(c);
             } else if v == 1 {
-                vt_st[c] = VT_VALID;
+                vt_mark_ok(c);
             }
         }
         if e != 0 {
@@ -853,7 +938,7 @@ fn vt_prune() -> u64 {
             }
         }
         if ok == 1 {
-            vt_st[s] = VT_VALID;
+            vt_mark_ok(s);
             vt_n_valid = wadd(vt_n_valid, 1);
             return 1;
         }
@@ -867,7 +952,7 @@ fn vt_prune() -> u64 {
         return 2;
     }
     if n == VT_DEPTH + VT_INVALID {
-        vt_st[s] = VT_INVALID;
+        vt_mark_bad(s);
         vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
     }
@@ -960,7 +1045,10 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     let k = 0;
     while k < VT_N fuel VT_N {
         if vt_st[k] != VT_EMPTY && vt_num[k] <= vt_tip_num {
-            vt_st[k] = VT_EMPTY;
+            let o = vt_occ_of(k);
+            if o != 0 {
+                vt_drop(o);
+            }
             if vt_used > 0 {
                 vt_used = vt_used - 1;
             }
@@ -1193,7 +1281,7 @@ var vt_rxh: [u8; 24];
             }
         }
         vt_set_tip(c);
-        vt_st[c] = VT_VALID;
+        vt_mark_ok(c);
         vt_n_final = wadd(vt_n_final, 1);
         vtx_committed(c);
         i = i + 1;
@@ -1258,7 +1346,7 @@ var vt_rxh: [u8; 24];
         mp_seen(0);
         vtx_state_commit();
         vt_set_tip(c);
-        vt_st[c] = VT_VALID;
+        vt_mark_ok(c);
         vt_n_final = wadd(vt_n_final, 1);
         // committed: the JSON-RPC's head moves (node/val_rpc.tl; no-op in
         // node/val_rpc_none.tl)

@@ -2555,7 +2555,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
                 if imp_exec_reached == 2 && imp_b_defer == 0 {
                     vt_rx_save(out, 3);
                 }
-                vt_st[s] = VT_VALID;
+                vt_mark_ok(s);
                 vt_code[s] = 0;
                 vt_n_self = vt_n_self + 1;
                 vt_rewind();
@@ -3503,7 +3503,7 @@ fn pr_fx_load(s: u64, parent: u64) -> u64 {
     if ovl_open(at) == IF_OK && state_begin_block(vt_num[s], 0) == IF_OK && ovl_load(h + PR_FX_HDR + PR_FX_RAW, load64(h + 24)) == IF_OK && ovl_seal(h + 136) == IF_OK { ok = 1; }
     vt_rewind();
     if ok == 0 { vt_n_spec_lost = vt_n_spec_lost + 1; return 0; }
-    vt_st[s] = VT_VALID;
+    vt_mark_ok(s);
     vt_code[s] = 0;
     vt_n_self = vt_n_self + 1;
     return 1;
