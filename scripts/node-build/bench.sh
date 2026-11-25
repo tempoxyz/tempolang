@@ -96,8 +96,11 @@ if [ ! -s "$IN" ]; then
     while [ $i -lt $n ]; do "$4" $((g + i * $3)) 1 >> "$1/k$g"; i=$((i + 1)); done
     { echo "C 1337 40000000000 $5 0 $((n * $6)) 0 ${11} $tok 0x20c0000000000000000000000000000000000001"; awk "{ \$4 = 1; print }" "$1/k$g"; } |
       "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load" "$BH" $BHC1 $BHC2 "$VALID $MIX6"
+  # genesis.sh first, on its own: in a pipeline its failure (no jq on the
+  # box) went unseen and node_build failed later on a chain with no genesis
+  sh src-tl/node/genesis.sh "$W/genesis.json" - > "$W/genesis.v" || { echo "bench: genesis.sh failed" >&2; exit 1; }
   {
-    sh src-tl/node/genesis.sh "$W/genesis.json" - | awk -v gl="$GAS_LIMIT" '$1 == "E" { $4 = gl } $1 == "G" { $4 = gl } { print }'
+    awk -v gl="$GAS_LIMIT" '$1 == "E" { $4 = gl } $1 == "G" { $4 = gl } { print }' "$W/genesis.v"
     cat "$D"/k* | awk '{ print "F", $3 }'
     paste -d '\n' $(seq 0 $((NG - 1)) | sed "s|^|$D/x|") | grep '^X '
   } > "$IN.tmp"

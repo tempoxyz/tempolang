@@ -22,6 +22,9 @@
 # (tempoxyz/tempo crates/chainspec/src/genesis/{presto,moderato}.json). With
 # count > 1, blocks 1..count-1 follow as fetch.sh lines (PRE=1 prestate).
 set -eu
+# jq reads genesis.json: without it every vector below is missing, so stop
+# here rather than print a partial genesis a caller's pipeline would hide.
+command -v jq > /dev/null || { echo "genesis.sh: jq not found (apt-get install jq)" >&2; exit 2; }
 G=$1; RPC=$2; COUNT=${3:-1}
 D=$(dirname "$0")
 TMP=$(mktemp)
