@@ -164,6 +164,7 @@ var v2r_envpath: [u8; 32] = "/proc/self/environ";
 var v2r_envb: [u8; 131072];
 var v2r_key: [u8; 16] = "TL_V2_ROOTW=";
 var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
+var v2r_key3: [u8; 16] = "TL_V2_SEAL2=";
 
 @total fn v2r_halt(code: u64) -> u64 {
     exit(code);
@@ -307,6 +308,8 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
                 let kc = v2r_key[k];
                 if sel == 1 {
                     kc = v2r_key2[k];
+                } else if sel == 2 {
+                    kc = v2r_key3[k];
                 }
                 if q >= n || q >= V2R_ENVB || v2r_envb[q] != kc {
                     ok = 0;

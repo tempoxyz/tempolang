@@ -468,7 +468,7 @@ fn sd2k_commit(block: u64) -> u64 {
     if sd2k_m >= SD2K_LMAX {
         return 9;
     }
-    let rc = v2_keep_root(block);
+    let rc = sl2_keep(block);
     if rc != 0 {
         return rc;
     }
