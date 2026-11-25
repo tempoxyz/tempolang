@@ -10,9 +10,13 @@
 // ta_ship(num, root32) moves that block's dirty account and slot records
 // (state.tl st_da / st_ds: every record the block wrote, reverted writes
 // included, with its value now) into a buffer as plain keys and values,
-// clears their dirty marks, and writes the buffer down a pipe once it holds
-// TA_FLUSH bytes, so the verifier takes many blocks per wakeup (a batch of
-// K blocks, every one of them still checked). The verifier applies each
+// clears their dirty marks, and sends the verifier a 16-byte token (where,
+// how many bytes) once TA_FLUSH bytes are pending, so it takes many blocks
+// per wakeup (a batch of K blocks, every one of them still checked). The
+// buffer is a ring both share (ta_room): the verifier reads the records in
+// place and publishes how far it has taken them, so the committer copies
+// each record once and never through a pipe (a pipe's write(2) of a
+// block's ~13 MB cost it ~1.5 s of a 16 s replay, with bigger pipes more). The verifier applies each
 // block's records to its own copy (st_delta_*, which mark them dirty
 // there), computes the state root with state.tl's incremental root (the
 // same st_sync and batched hashing as a synchronous replay) and compares it
@@ -23,16 +27,16 @@
 // (ta_checked, ta_bad, ta_first_bad). At the first bad root the verifier
 // stops; the executor ignores SIGPIPE, so its later writes just fail.
 //
-// Message per block: number u64, accounts u64, slots u64, receipts bytes
-// u64 (0: none), header state root 32; per account: address 32 (zero
-// padded), exists u64, nonce u64, balance 32, code hash 32, config
-// commitment 32, trie key 32; per slot: address 32, slot 32, value 32, trie
-// key 32, the account's trie key's first 8 bytes; then, with the receipts
-// staged (node/import.tl imp_rq), the header's receipts root 32 and logs
-// bloom 256, the count u64, 0 u64, and node/import.tl's entries. The
-// verifier checks the receipts after the block's state root: their trie
-// root and the OR of their blooms (imp_rq_roots) against the header's, so
-// the executor neither hashes nor blooms a receipt either.
+// Message per block: number u64, accounts u64, slots u64, 0 u64, header
+// state root 32; per account: address 32 (zero padded), exists u64, nonce
+// u64, balance 32, code hash 32, config commitment 32, trie key 32; per
+// slot: address 32, slot 32, value 32, trie key 32, the account's trie
+// key's first 8 bytes. With the receipts staged (node/import.tl imp_rq), a
+// receipts message goes to the receipts verifier: the header's receipts
+// root 32 and logs bloom 256, the count u64, 0 u64, and node/import.tl's
+// entries; it checks their trie root and the OR of their blooms
+// (imp_rq_roots) against the header's, so the executor neither hashes nor
+// blooms a receipt either.
 // ta_canary (tests only): 1 flips a bit of a record in the message (the
 // last slot value, or else the first account's balance, of the first block
 // from the 5th shipped on that wrote any), 2 a bit of the 5th block's header
@@ -69,9 +73,9 @@ var ta_tmp: u64;
 var ta_wr_us: u64;            // executor: wall time in the pipe's write(2) (the verifier behind)
 var ta_vbusy_us: u64;         // verifier: time applying records and checking roots (from its shared page)
 var ta_vidle_us: u64;         // verifier: time waiting for the next block's bytes
-// The receipts verifier (imp_rq_split, TL_DRCPT_SPLIT=1, the default): the
-// receipts roots and blooms are checked by a second process of their own,
-// fed through its own pipe, so the state verifier does state work only.
+// The receipts verifier: the receipts roots and blooms are checked by a
+// second process of their own, fed through its own ring and pipe, so the
+// state verifier does state work only.
 const TA_RHDR = 16;           // receipts message: number u64, bytes u64, then the receipts section
 var ta_rsp: u64;              // 1: the receipts verifier runs
 var ta_rfd: u64;
@@ -81,6 +85,18 @@ var ta_rn: u64;
 var ta_rshipped: u64;
 var ta_rbusy_us: u64;         // receipts verifier: time checking (from the shared page)
 var ta_pfa: u64;               // ta_apply's scratch
+// The rings, by channel (0 the state's, 1 the receipts'): the bytes up to
+// which tokens went, the linear position of the ring's start (TA_CAP a lap)
+// and of the last lap's unused end; the reader publishes the linear end of
+// what it took in the shared page (offset 112 + 8 * channel).
+var ta_f: [u64; 2];
+var ta_wl: [u64; 2];
+var ta_gap: [u64; 2];
+var ta_cp: u64;               // reader: the next message
+var ta_cl: u64;               // reader: its linear position
+var ta_cn: u64;               // reader: its token's bytes from there
+var ta_cz: u64;               // reader: the bytes of the message at ta_cp, once used
+var ta_tk: [u8; 16];          // writer: a token (position, bytes)
 
 @trusted("raw write(2) loop of n bytes from a caller buffer at p") fn ta_write_all(fd: u64, p: u64, n: u64) -> u64 {
     let t0 = imp_now_us();
@@ -106,36 +122,35 @@ var ta_pfa: u64;               // ta_apply's scratch
     return 0;
 }
 
-// n bytes from fd at p; 0 when they all came, 1 at EOF or an error.
-@trusted("raw read(2) loop of n bytes into a caller buffer at p") fn ta_read_all(fd: u64, p: u64, n: u64) -> u64 {
-    cr_wk(CR_BLOCK, 0);
-    while n > 0 fuel 1099511627776 {
-        let r = syscall6(0, fd, p, n, 0, 0, 0);
+// Reader of channel c (0 the state's, 1 the receipts') on pipe fd: first
+// the last message's ta_cz bytes go back to the writer (their end published
+// in the shared page), then 0 with the next message at ta_cp (ta_cn >= min
+// bytes of its token from there), 1 at EOF or an error.
+@trusted("read(2) of a 16-byte token into ta_tmp, bounded to the ring; a shared-page store") fn ta_take(c: u64, fd: u64, buf: u64, min: u64) -> u64 {
+    ta_cl = ta_cl + ta_cz;
+    ta_cn = ta_cn - ta_cz;
+    ta_cz = 0;
+    store64(ta_shm + 112 + 8 * c, ta_cl);
+    let n = 0;
+    while ta_cn == 0 && n < 16 fuel 1099511627776 {
+        cr_wk(CR_BLOCK, 0);
+        let r = syscall6(0, fd, ta_tmp + 32 + n, 16 - n, 0, 0, 0);
+        cr_resume();
         if r == wsub(0, 4) {
             r = 0;
         } else if slt(r, 0) == 1 || r == 0 {
-            cr_resume();
             return 1;
         }
-        p = p + r;
-        n = n - r;
+        n = n + r;
+        if n == 16 {
+            ta_cl = load64(ta_tmp + 32);
+            ta_cn = load64(ta_tmp + 40);
+        }
     }
-    cr_resume();
-    return 0;
-}
-
-// The receipts section at p (after a block's records): their trie root and
-// the OR of their blooms against the header's; 0 when both match, 2 a bad
-// receipts root, 3 a bad bloom. Uses ta_tmp (root) and ta_tmp + 128 (bloom).
-@trusted("raw loads of the receipts section, bounded by the reader's TA_CAP check") fn ta_rq_check(p: u64) -> u64 {
-    let root = ta_tmp;
-    let bl = ta_tmp + 128;
-    if imp_rq_roots(p + TA_RQH, load64(p + 288), root, bl) != 0 || st_eq(root, p, 32) == 0 {
-        return 2;
+    if ta_cn < min || ta_cn > TA_CAP || (ta_cl & (TA_CAP - 1)) + ta_cn > TA_CAP {
+        exit(46);
     }
-    if st_eq(bl, p + 32, 256) == 0 {
-        return 3;
-    }
+    ta_cp = buf + (ta_cl & (TA_CAP - 1));
     return 0;
 }
 
@@ -156,7 +171,7 @@ var ta_pfa: u64;               // ta_apply's scratch
 }
 
 // The verifier: reads blocks until EOF, checks each one's root; exits.
-@trusted("verifier child: raw loads of records read into ta_buf, bounded by TA_CAP before the read; shared-page stores; exits") fn ta_verify() -> u64 {
+@trusted("verifier child: raw loads of the records ta_take finds in the ring, bounded by its token before use; shared-page stores; exits") fn ta_verify() -> u64 {
     // the helpers fork once the first block is in the pipe, so they inherit
     // the CPUs the executor pinned the verifier to after ta_start
     // (exec/par_ahead.tl pax_dpin)
@@ -167,21 +182,18 @@ var ta_pfa: u64;               // ta_apply's scratch
     let root = ta_tmp;
     let want = ta_tmp + 64;
     let t0 = pv_now();
-    while ta_read_all(ta_fd, ta_buf, TA_HDR) == 0 fuel 1099511627776 {
-        let num = load64(ta_buf);
-        let na = load64(ta_buf + 8);
-        let ns = load64(ta_buf + 16);
-        let rq = load64(ta_buf + 24);
-        st_cp32(want, ta_buf + 32);
-        if na > TA_CAP / TA_ACC || ns > TA_CAP / TA_SLOT || rq > TA_CAP || TA_ACC * na + TA_SLOT * ns + rq > TA_CAP || (rq != 0 && rq < TA_RQH) {
-            exit(46);
-        }
-        if ta_read_all(ta_fd, ta_buf, TA_ACC * na + TA_SLOT * ns + rq) == 1 {
+    while ta_take(0, ta_fd, ta_buf, TA_HDR) == 0 fuel 1099511627776 {
+        let m = ta_cp;
+        let num = load64(m);
+        let na = load64(m + 8);
+        let ns = load64(m + 16);
+        st_cp32(want, m + 32);
+        if na > TA_CAP / TA_ACC || ns > TA_CAP / TA_SLOT || TA_HDR + TA_ACC * na + TA_SLOT * ns > ta_cn {
             exit(46);
         }
         cr_ev(CR_VAPPLY, num);
         let t1 = pv_now();
-        ta_apply(ta_buf, na, ns, 0);
+        ta_apply(m + TA_HDR, na, ns, 0);
         ta_idle_us = ta_idle_us + t1 - t0;
         cr_ev(CR_VROOT, num);
         cr_slowdown();
@@ -197,17 +209,7 @@ var ta_pfa: u64;               // ta_apply's scratch
             pv_stats();
             exit(45);
         }
-        if rq != 0 {
-            // the receipts (bad 2: their root, 3: the bloom), checked
-            // after the state root so a bad one counts its block unchecked
-            let rb = ta_rq_check(ta_buf + TA_ACC * na + TA_SLOT * ns);
-            if rb != 0 {
-                store64(ta_shm + 8, rb);
-                store64(ta_shm + 16, num);
-                pv_stats();
-                exit(45);
-            }
-        }
+        ta_cz = TA_HDR + TA_ACC * na + TA_SLOT * ns;
         store64(ta_shm, load64(ta_shm) + 1);
     }
     pv_stats();
@@ -219,21 +221,18 @@ var ta_pfa: u64;               // ta_apply's scratch
 // bloom against its header's, in order; at the first bad one its code (2
 // the root, 3 the bloom) and block go to the shared page (offsets 40, 48)
 // and it stops; checked blocks at 56, busy microseconds at 64.
-@trusted("receipts verifier child: raw loads of messages read into ta_rbuf, bounded by TA_CAP before the read; shared-page stores; exits") fn ta_rverify() -> u64 {
+@trusted("receipts verifier child: raw loads of the messages ta_take finds in the ring, bounded by its token before use; shared-page stores; exits") fn ta_rverify() -> u64 {
     let root = ta_tmp;
     let bl = ta_tmp + 128;
-    while ta_read_all(ta_rfd, ta_rbuf, TA_RHDR) == 0 fuel 1099511627776 {
-        let num = load64(ta_rbuf);
-        let rq = load64(ta_rbuf + 8);
-        if rq > TA_CAP || rq < TA_RQH {
-            exit(46);
-        }
-        if ta_read_all(ta_rfd, ta_rbuf, rq) == 1 {
+    while ta_take(1, ta_rfd, ta_rbuf, TA_RHDR) == 0 fuel 1099511627776 {
+        let num = load64(ta_cp);
+        let rq = load64(ta_cp + 8);
+        if rq > TA_CAP || rq < TA_RQH || TA_RHDR + rq > ta_cn {
             exit(46);
         }
         cr_ev(CR_RWORK, num);
         let t1 = imp_now_us();
-        let p = ta_rbuf;
+        let p = ta_cp + TA_RHDR;
         if imp_rq_roots(p + TA_RQH, load64(p + 288), root, bl) != 0 || st_eq(root, p, 32) == 0 {
             store64(ta_shm + 40, 2);
             store64(ta_shm + 48, num);
@@ -244,6 +243,7 @@ var ta_pfa: u64;               // ta_apply's scratch
             store64(ta_shm + 48, num);
             exit(45);
         }
+        ta_cz = TA_RHDR + rq;
         store64(ta_shm + 64, load64(ta_shm + 64) + (imp_now_us() - t1));
         store64(ta_shm + 56, load64(ta_shm + 56) + 1);
     }
@@ -254,12 +254,17 @@ var ta_pfa: u64;               // ta_apply's scratch
 
 // Forks the verifier (call with no block open, after flush()); 1 when the
 // pipe or fork failed (nothing changed: roots stay synchronous).
-@trusted("mmap of ta_buf and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits") fn ta_start() -> u64 {
+@trusted("mmap of the rings and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits") fn ta_start() -> u64 {
     if ta_on == 1 {
         return 0;
     }
     if ta_buf == 0 {
-        ta_buf = mmap(TA_CAP);
+        // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE: the ring the verifier reads
+        ta_buf = syscall6(9, 0, TA_CAP, 3, 0x4021, wsub(0, 1), 0);
+        if slt(ta_buf, 0) == 1 {
+            ta_buf = 0;
+            return 1;
+        }
         ta_tmp = arena_alloc(384);
         // TL_ROOTCOPY (default 1): the root processes copy the trie nodes
         // they change instead of writing the pages they share (store/
@@ -275,7 +280,7 @@ var ta_pfa: u64;               // ta_apply's scratch
         ta_shm = m;
     }
     let z = 0;
-    while z < 112 fuel 14 {
+    while z < 128 fuel 16 {
         store64(ta_shm + z, 0);
         z = z + 8;
     }
@@ -320,16 +325,24 @@ var ta_pfa: u64;               // ta_apply's scratch
     ta_rsp = 0;
     ta_rpid = 0;
     ta_rn = 0;
+    ta_f[0] = 0;
+    ta_f[1] = 0;
+    ta_wl[0] = 0;
+    ta_wl[1] = 0;
+    ta_gap[0] = 1;
+    ta_gap[1] = 1;
     ta_rshipped = 0;
     ta_on = 1;
-    if imp_rq_split == 1 && imp_rq_dis != 0 {
+    if imp_rq_dis != 0 {
         // the receipts verifier: forked after the state verifier, so only it
-        // holds the state pipe's write end, which it closes
+        // holds the state pipe's write end, which it closes; without it the
+        // committer checks the receipts (imp_rq_start)
+        imp_rq_dis = 0;
         if ta_rbuf == 0 {
-            ta_rbuf = mmap(TA_CAP);
+            ta_rbuf = syscall6(9, 0, TA_CAP, 3, 0x4021, wsub(0, 1), 0);
         }
         store64(fds, 0);
-        if syscall6(293, fds, 0x80000, 0, 0, 0, 0) == 0 {
+        if slt(ta_rbuf, 0) == 0 && syscall6(293, fds, 0x80000, 0, 0, 0, 0) == 0 {
             let rr = load64(fds) & 0xffffffff;
             let rw = load64(fds) >> 32;
             syscall6(72, rw, 1031, 1048576, 0, 0, 0);
@@ -348,58 +361,94 @@ var ta_pfa: u64;               // ta_apply's scratch
                 ta_rfd = rw;
                 ta_rpid = rp;
                 ta_rsp = 1;
+                imp_rq_dis = 1;
             }
         }
     }
     return 0;
 }
 
+// Each ring's bytes since its last token to its reader, as a token.
 @total fn ta_flush() -> u64 {
-    if ta_n > 0 {
-        ta_write_all(ta_fd, ta_buf, ta_n);
-        ta_n = 0;
+    if ta_n != ta_f[0] {
+        ta_tok(ta_fd, wadd(ta_wl[0], ta_f[0]), wsub(ta_n, ta_f[0]));
+        ta_f[0] = ta_n;
     }
-    if ta_rn > 0 {
-        ta_write_all(ta_rfd, ta_rbuf, ta_rn);
-        ta_rn = 0;
+    if ta_rn != ta_f[1] {
+        ta_tok(ta_rfd, wadd(ta_wl[1], ta_f[1]), wsub(ta_rn, ta_f[1]));
+        ta_f[1] = ta_rn;
     }
     return 0;
+}
+
+@total fn ta_tok(fd: u64, at: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        ta_tk[i] = (at >> (8 * i)) & 255;
+        ta_tk[8 + i] = (n >> (8 * i)) & 255;
+        i = i + 1;
+    }
+    return ta_write_all(fd, bufaddr(ta_tk), 16);
+}
+
+// The offset of channel c's ring to write need bytes at, n the next free
+// one: the ring's start (a new lap, after flushing) when they do not fit
+// before its end or the reader took everything; first waits until the
+// reader took the bytes they would overwrite, unless it is gone.
+@trusted("poll(2) of the pipe's write end in ta_tmp; a load of the shared page") fn ta_room(c: u64, n: u64, need: u64) -> u64 {
+    let rd = ta_shm + 112 + 8 * c;
+    if n + need > TA_CAP || (n > 0 && n == ta_f[c] && load64(rd) == ta_wl[c] + n) {
+        ta_flush();
+        ta_gap[c] = ta_wl[c] + n;
+        ta_wl[c] = ta_wl[c] + TA_CAP;
+        ta_f[c] = 0;
+        n = 0;
+    }
+    let fd = ta_fd;
+    if c == 1 {
+        fd = ta_rfd;
+    }
+    let t0 = imp_now_us();
+    let r = load64(rd);
+    while ta_wl[c] + n + need > TA_CAP + r && r != ta_gap[c] fuel 1099511627776 {
+        // POLLERR: the reader is gone, so nobody reads the bytes
+        store64(ta_tmp + 48, fd);
+        if syscall6(7, ta_tmp + 48, 1, 0, 0, 0, 0) == 1 {
+            return n;
+        }
+        syscall6(24, 0, 0, 0, 0, 0, 0);
+        r = load64(rd);
+    }
+    ta_wr_us = ta_wr_us + (imp_now_us() - t0);
+    return n;
 }
 
 // After a committed block (executor): its dirty records to the verifier,
 // with the header's state root root32, and its staged receipts with
 // ta_rq_root and ta_rq_bloom; clears the dirty lists and the staging.
-@trusted("raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP") fn ta_ship(num: u64, root32: u64) -> u64 {
+@trusted("raw stores of dirty records and receipts into the rings; halts (exit 83) past TA_CAP") fn ta_ship(num: u64, root32: u64) -> u64 {
     let crs = cr_ev(CR_SHIP, 0);
     // the block's staged receipts (node/import.tl imp_rq_on): the header's
     // receipts root and bloom, the count, the entries
+    // (staged only while the receipts verifier runs: ta_start)
     let rq = 0;
     if imp_rq_on == 1 {
         rq = TA_RQH + imp_rq_n;
-    }
-    // with the receipts verifier the state message carries no receipts
-    let rqs = rq;
-    if ta_rsp == 1 {
-        rqs = 0;
-        if TA_RHDR + rq > TA_CAP {
+        if ta_rsp == 0 || TA_RHDR + rq > TA_CAP {
             exit(83);
         }
-        if ta_rn + TA_RHDR + rq > TA_CAP {
-            ta_flush();
-        }
+        ta_rn = ta_room(1, ta_rn, TA_RHDR + rq);
     }
-    let need = TA_HDR + TA_ACC * st_dan + TA_SLOT * st_dsn + rqs;
+    let need = TA_HDR + TA_ACC * st_dan + TA_SLOT * st_dsn;
     if need > TA_CAP {
         exit(83);
     }
-    if ta_n + need > TA_CAP {
-        ta_flush();
-    }
+    ta_n = ta_room(0, ta_n, need);
     let h = ta_buf + ta_n;
     store64(h, num);
     store64(h + 8, st_dan);
     store64(h + 16, st_dsn);
-    store64(h + 24, rqs);
+    store64(h + 24, 0);
     st_cp32(h + 32, root32);
     let p = h + TA_HDR;
     let i = 0;
@@ -441,13 +490,10 @@ var ta_pfa: u64;               // ta_apply's scratch
         }
     }
     if rq != 0 {
-        let q = p;
-        if ta_rsp == 1 {
-            let rh = ta_rbuf + ta_rn;
-            store64(rh, num);
-            store64(rh + 8, rq);
-            q = rh + TA_RHDR;
-        }
+        let q = ta_rbuf + ta_rn;
+        store64(q, num);
+        store64(q + 8, rq);
+        q = q + TA_RHDR;
         st_cp32(q, ta_rq_root);
         mem_copy(q + 32, ta_rq_bloom, 256);
         store64(q + 288, imp_rq_cnt);
@@ -459,19 +505,15 @@ var ta_pfa: u64;               // ta_apply's scratch
         if ta_canary == 4 && ta_shipped == 5 {
             store8(q + 33, load8(q + 33) ^ 1);
         }
-        if ta_rsp == 1 {
-            ta_rn = ta_rn + TA_RHDR + rq;
-            ta_rshipped = ta_rshipped + 1;
-        } else {
-            p = p + rq;
-        }
+        ta_rn = ta_rn + TA_RHDR + rq;
+        ta_rshipped = ta_rshipped + 1;
         imp_rq_n = 0;
         imp_rq_cnt = 0;
     }
     st_dan = 0;
     st_dsn = 0;
     ta_n = p - ta_buf;
-    if ta_hold == 0 && (ta_n >= TA_FLUSH || ta_rn >= TA_FLUSH) {
+    if ta_hold == 0 && (ta_n - ta_f[0] >= TA_FLUSH || ta_rn - ta_f[1] >= TA_FLUSH) {
         ta_flush();
     }
     cr_back(crs);
@@ -1340,10 +1382,10 @@ const PV_BAMB = 4294967295;
     return 0;
 }
 
-// The verifier's check of block j (number num, header root at want,
-// receipts verdict rb): the account root from the 16 references of j's
-// parity against want; exits 45 at a bad one.
-@trusted("raw loads of shared references; shared-page stores; exits") fn pv_check(j: u64, num: u64, want: u64, rb: u64) -> u64 {
+// The verifier's check of block j (number num, header root at want): the
+// account root from the 16 references of j's parity against want; exits 45
+// at a bad one.
+@trusted("raw loads of shared references; shared-page stores; exits") fn pv_check(j: u64, num: u64, want: u64) -> u64 {
     let root = pv_scr + 2048;
     let bad = pv_branch(pv_ref(j % 2, PV_BIGCAP * 16), root);
     let f = load64(pv_shm + PV_FAIL);
@@ -1352,13 +1394,6 @@ const PV_BAMB = 4294967295;
     }
     if bad == 1 || st_eq(root, want, 32) == 0 {
         store64(ta_shm + 8, 1);
-        store64(ta_shm + 16, num);
-        pv_stats();
-        store64(pv_shm + PV_QUIT, 1);
-        exit(45);
-    }
-    if rb != 0 {
-        store64(ta_shm + 8, rb);
         store64(ta_shm + 16, num);
         pv_stats();
         store64(pv_shm + PV_QUIT, 1);
@@ -1373,34 +1408,26 @@ const PV_BAMB = 4294967295;
 // references every process published before this block's barrier), so
 // no process waits for the slowest one's phase A; the last block's root
 // after every process is done.
-@trusted("verifier: reads bounded by TA_CAP into the shared message; shared-page stores; exits") fn pv_verify() -> u64 {
+@trusted("verifier: messages ta_take finds in the ring, bounded by their token, copied into the shared message; shared-page stores; exits") fn pv_verify() -> u64 {
     let want = ta_tmp + 64;
     let pwant = pv_scr + 2112;
     let pnum = 0;
-    let prb = 0;
     let k = 0;
     let t0 = pv_now();
-    while ta_read_all(ta_fd, pv_msg, TA_HDR) == 0 fuel 1099511627776 {
-        let num = load64(pv_msg);
-        let na = load64(pv_msg + 8);
-        let ns = load64(pv_msg + 16);
-        let rq = load64(pv_msg + 24);
-        st_cp32(want, pv_msg + 32);
-        if na > TA_CAP / TA_ACC || ns > TA_CAP / TA_SLOT || rq > TA_CAP || TA_ACC * na + TA_SLOT * ns + rq + TA_HDR > TA_CAP || (rq != 0 && rq < TA_RQH) {
+    while ta_take(0, ta_fd, ta_buf, TA_HDR) == 0 fuel 1099511627776 {
+        let num = load64(ta_cp);
+        let na = load64(ta_cp + 8);
+        let ns = load64(ta_cp + 16);
+        st_cp32(want, ta_cp + 32);
+        if na > TA_CAP / TA_ACC || ns > TA_CAP / TA_SLOT || TA_ACC * na + TA_SLOT * ns + TA_HDR > ta_cn {
             exit(46);
         }
-        if ta_read_all(ta_fd, pv_msg + TA_HDR, TA_ACC * na + TA_SLOT * ns + rq) == 1 {
-            exit(46);
-        }
+        // a copy the helpers read (pv_msg), so the ring's bytes go back at once
+        ta_cz = TA_HDR + TA_ACC * na + TA_SLOT * ns;
+        mem_copy(pv_msg, ta_cp, ta_cz);
         cr_ev(CR_VWORK, num);
         let t1 = pv_now();
         ta_idle_us = ta_idle_us + t1 - t0;
-        // the receipts (bad 2: their root, 3: the bloom), reported after
-        // the block's state root
-        let rb = 0;
-        if rq != 0 {
-            rb = ta_rq_check(pv_msg + TA_HDR + TA_ACC * na + TA_SLOT * ns);
-        }
         k = k + 1;
         store64(pv_shm + PV_SEQ, k);
         cr_ev(CR_VROOT, num);
@@ -1408,12 +1435,11 @@ const PV_BAMB = 4294967295;
         pv_block(k);
         if k > 1 {
             cr_ev(CR_VCHECK, CR_SEQ | (k - 1));
-            pv_check(k - 1, pnum, pwant, prb);
+            pv_check(k - 1, pnum, pwant);
             cr_mark(CR_VDONE, pnum);
         }
         pnum = num;
         st_cp32(pwant, want);
-        prb = rb;
         t0 = pv_now();
         ta_root_us = ta_root_us + t0 - t1;
         if t0 - t1 > ta_max_us {
@@ -1423,7 +1449,7 @@ const PV_BAMB = 4294967295;
     if k > 0 {
         pv_wait_all(PV_DA, k);
         cr_ev(CR_VCHECK, CR_SEQ | k);
-        pv_check(k, pnum, pwant, prb);
+        pv_check(k, pnum, pwant);
         cr_mark(CR_VDONE, pnum);
     }
     cr_ev(CR_END, 0);

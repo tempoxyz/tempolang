@@ -938,8 +938,6 @@ var imp_rq: u64;
 var imp_rq_on: u64;          // this block's receipts are staged (imp_rq, not building)
 var imp_rq_dis: u64;         // TL_DRCPT (default 1; imp_px_init): 0 keeps the receipts on the committer
 var imp_rq_k: [u8; 16] = "TL_DRCPT=";
-var imp_rq_split: u64;       // TL_DRCPT_SPLIT (default 1; imp_px_init): the receipts checked by a process of their own (store/trie_async.tl)
-var imp_rq_sk: [u8; 24] = "TL_DRCPT_SPLIT=";
 var imp_rq_buf: u64;
 var imp_rq_n: u64;           // bytes this block
 var imp_rq_cnt: u64;         // receipts this block
@@ -3339,7 +3337,6 @@ fn imp_px_init() -> u64 {
     imp_wm = imp_px_getenv(b, n, bufaddr(imp_wm_k), 14, wd);
     exec_par_hints(imp_px_getenv(b, n, bufaddr(imp_px_k14), 11, 1));
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
-    imp_rq_split = imp_px_getenv(b, n, bufaddr(imp_rq_sk), 15, 1);
     if imp_px_tim < 3 {
         exec_par_time(imp_px_tim);
     }

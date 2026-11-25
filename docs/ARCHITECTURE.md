@@ -2966,13 +2966,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/simdisk.tl` | `sd_bread` | simdisk.tl's sd_read (@legacy): SD_BPAGE bytes at off into the caller's buffer p; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
-| `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |
-| `src-tl/store/trie_async.tl` | `ta_rq_check` | raw loads of the receipts section, bounded by the reader's TA_CAP check |
+| `src-tl/store/trie_async.tl` | `ta_take` | read(2) of a 16-byte token into ta_tmp, bounded to the ring; a shared-page store |
 | `src-tl/store/trie_async.tl` | `ta_await` | poll(2) on the verifier's pipe with a scratch pollfd in ta_tmp |
-| `src-tl/store/trie_async.tl` | `ta_verify` | verifier child: raw loads of records read into ta_buf, bounded by TA_CAP before the read; shared-page stores; exits |
-| `src-tl/store/trie_async.tl` | `ta_rverify` | receipts verifier child: raw loads of messages read into ta_rbuf, bounded by TA_CAP before the read; shared-page stores; exits |
-| `src-tl/store/trie_async.tl` | `ta_start` | mmap of ta_buf and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits |
-| `src-tl/store/trie_async.tl` | `ta_ship` | raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP |
+| `src-tl/store/trie_async.tl` | `ta_verify` | verifier child: raw loads of the records ta_take finds in the ring, bounded by its token before use; shared-page stores; exits |
+| `src-tl/store/trie_async.tl` | `ta_rverify` | receipts verifier child: raw loads of the messages ta_take finds in the ring, bounded by its token before use; shared-page stores; exits |
+| `src-tl/store/trie_async.tl` | `ta_start` | mmap of the rings and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits |
+| `src-tl/store/trie_async.tl` | `ta_room` | poll(2) of the pipe's write end in ta_tmp; a load of the shared page |
+| `src-tl/store/trie_async.tl` | `ta_ship` | raw stores of dirty records and receipts into the rings; halts (exit 83) past TA_CAP |
 | `src-tl/store/trie_async.tl` | `ta_finish` | close and wait4 on the verifier, raw loads of the shared page |
 | `src-tl/store/trie_async.tl` | `ta_apply` | raw loads of the message records (bounded by the reader) and of table cells; prefetch calls |
 | `src-tl/store/trie_async.tl` | `pv_now` | clock_gettime(CLOCK_MONOTONIC) into a scratch word pair |
@@ -2994,7 +2994,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_helper` | prctl(PR_SET_PDEATHSIG); raw loads of the shared page; exits |
 | `src-tl/store/trie_async.tl` | `pv_setup` | mmap of the shared page, message and tables; raw node and record loads; fork |
 | `src-tl/store/trie_async.tl` | `pv_check` | raw loads of shared references; shared-page stores; exits |
-| `src-tl/store/trie_async.tl` | `pv_verify` | verifier: reads bounded by TA_CAP into the shared message; shared-page stores; exits |
+| `src-tl/store/trie_async.tl` | `pv_verify` | verifier: messages ta_take finds in the ring, bounded by their token, copied into the shared message; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `pv_stats` | shared-page stores of the verifier's timing |
 | `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
 | `src-tl/store/uring.tl` | `ur_sys_setup` | raw syscall: io_uring_setup(entries, ur_p): the kernel reads and writes the 120 bytes of struct io_uring_params in its own 128-byte ur_p |
@@ -6718,9 +6718,10 @@ for bytes) and rbusy_us (below). On h200's first 40 blocks at 4 CPUs
 of a 40.4 s replay and the committer blocked 11.6 s on the pipe; perf put a
 quarter of the verifier's samples in the receipts (imp_receipt_enc,
 imp_bloom_add). So the receipts roots and blooms now have a process of
-their own (TL_DRCPT_SPLIT, default 1): ta_start forks it after the state
-verifier with its own pipe and buffer, ta_ship sends each block's receipts
-section there and the state message carries none, and ta_finish merges the
+their own: ta_start forks it after the state verifier with its own ring
+and pipe (without it, the committer checks the receipts itself: imp_rq_start
+stays off), ta_ship sends each block's receipts section there and the state
+message carries none, and ta_finish merges the
 two verdicts as one verifier would (the first bad block of either; checked
 counts the blocks before it), so tests/node/snap's canaries 3 and 4 are
 still caught (bad=2, bad=3). Under TL_PARX both are pinned to the
@@ -6729,6 +6730,19 @@ one lower than before, with a D line. On 20 h200 blocks at 4 CPUs the
 state verifier's busy time went from 5.27 to 4.30 s (rbusy_us 2.33 s
 moved off). q/bj-rs2.sh measures it against main on Moderato at 8, 16 and
 48 cores.
+
+The records and receipts no longer go through the pipes: each channel's
+buffer is a ring the committer and its reader share (MAP_SHARED before the
+fork), and the pipe carries a 16-byte token (linear position, bytes) per
+flush. The reader takes each message in place (the helpers' copy, pv_msg,
+from the ring) and publishes in the shared page the linear end of what it
+took; ta_room starts a message at the ring's start when it does not fit
+before its end or the reader took everything (so the touched pages stay
+about one block's), and waits only when the reader is a lap behind, or
+stops waiting once the pipe reports it gone (POLLERR). Each block's
+~13 MB through a 1 MiB pipe had cost the committer ~1.5 s of a 16 s synth
+replay at 16 cores (wr_us; 64 MiB pipes made it 2.0 s: the cost was the
+copy into pipe pages, not the wait); with the rings wr_us is ~2 ms.
 
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,
