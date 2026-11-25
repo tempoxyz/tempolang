@@ -150,6 +150,20 @@ if "$T/gen0" "$D/strarg.tl" tlsa > "$T/strarg.mod.tl" && grep -q 'fn tlsa_vsa(h:
 else
   echo "FAIL gen0 strarg: gen0 rejects tests/gen0/strarg.tl or its module lacks the string argument"; fail=1
 fi
+# fields.tl: a fields op's field writes at any record, a base 1 record cell
+# and a base 1 list an op pops, and an unsupported revert (the node runs the
+# generated validator_config_v2_node module's deactivateValidator, which
+# tests/node/pcvec/vc2_deact.txt checks)
+if "$T/gen0" "$D/fields.tl" tlrf > "$T/fields.mod.tl" &&
+   grep -q 'fn tlrf_vfw(k0: u64, v: u64, k: u64, off: u64, wd: u64, base: u64) -> u64 {' "$T/fields.mod.tl" &&
+   grep -q 'return tlrf_vfw(k0, v, 2, 24, 8, 1);' "$T/fields.mod.tl" && grep -q 'if tlrf_vf != 0 && s == tlrf_S_r_at {' "$T/fields.mod.tl" &&
+   grep -q 'return tlrf_lget(d, k0);' "$T/fields.mod.tl" && grep -q 'return tlrf_lput(k0, v);' "$T/fields.mod.tl" &&
+   grep -q 'return 28 - 4 \* (i % 8);' "$T/fields.mod.tl" && grep -q 'tlrf_vf = 1;' "$T/fields.mod.tl" &&
+   grep -A3 'if e == tlrf_E_Empty {' "$T/fields.mod.tl" | grep -q 'return np_uns(150);'; then
+  echo "PASS gen0 fields: field writes at any record, base 1 cells, a list's pop, an unsupported revert"
+else
+  echo "FAIL gen0 fields: gen0 rejects tests/gen0/fields.tl or its module lacks the field writes"; fail=1
+fi
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1

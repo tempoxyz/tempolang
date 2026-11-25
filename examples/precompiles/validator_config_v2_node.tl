@@ -103,6 +103,24 @@
 // count + 1), its index the input add_index; ValidatorAdded(index, address,
 // publicKey, ingress, egress, feeRecipient), the host's log (v2_add_log);
 // the index returned as a uint64).
+// Slice 8: deactivateValidator(idx) (mod.rs deactivate_validator:
+// get_active_validator, then config.read() and require_owner_or_validator,
+// with no require_init; the host step step, node/pc_vc2.tl v2_deact_step:
+// active_ingress_ips[ingress_key(the record's ingress)] deleted, NotIpPort
+// for a stored ingress that does not parse; then field writes (node fields:
+// each field's word loaded and stored, the record not stored whole):
+// deactivated_at_height set to the block's height, active_indices'
+// swap-and-pop (its length read, then for a record not at the end the last
+// entry moved into the record's position and that entry's record's
+// active_idx set to it; the pop's length read, the last entry read and
+// cleared, the length written) and active_idx cleared;
+// ValidatorDeactivated(index, address)). The list and the moved record are
+// keyed by the 1-based indexes they store (node slot .. base 1:
+// active_indices by position, v_active_at by record), so the op keys them
+// by those cells; its reads of active_count in the if are its condition's
+// one read (the pop's), and out = active_count before it is the swap's.
+// An empty list (the reference's len - 1 would wrap) is unsupported, as a
+// 1-based index of 0 is.
 ledger validator_config_v2_node;
 
 const NO_ADDRESS: address = 0;
@@ -140,19 +158,25 @@ state old_addr: address;
 // address_to_index, then that record's deactivated_at_height read alone,
 // one SLOAD: a host input, as the record's own key is the op's)
 extern addr_free: map[address] bool;
-// setIpAddresses' host step: the endpoints validated and the ingress
-// tracked (a ghost, node hook)
-state ip_step: u256;
-// rotateValidator's host steps (ghosts, node hook): the checks, given the
-// record's address, and the old identity's push, given the index
-state rot_check: address;
-state rot_push: u256;
+// The host steps (ghosts, node hook; each op's hooks its own): step, given
+// an index, setIpAddresses' (the endpoints validated and the ingress
+// tracked), rotateValidator's push of the old identity and
+// deactivateValidator's (the ingress untracked); step_addr, given an
+// address, rotateValidator's checks and addValidator's step
+state step: u256;
+state step_addr: address;
 // the block's height (node input height u64: np_valconf2 sets it)
 extern height: u256;
-// addValidator's host step (a ghost, node hook), given the address, and the
-// index it appended at (node input add_index u64: the step sets it)
-state add_step: address;
+// the index addValidator's host step appended at (node input add_index
+// u64: the step sets it)
 extern add_index: u256;
+// the list's entries and the records' active_idx are u64s (8-byte fields)
+invariant entry_u64[k: u64]: active_indices[k] <= 18446744073709551615;
+invariant active_idx_u64[k: u64]: v_active_idx[k] <= 18446744073709551615;
+invariant active_count_u32: active_count <= 4294967295;
+// active_idx keyed by 1-based record index (node slot .. base 1): the
+// record whose index the active list holds, written by field writes alone
+state v_active_at: map[u64] u256;
 
 // isInitialized(): the is_init byte as a bool (nonzero is true)
 op is_initialized() {
@@ -213,7 +237,7 @@ op set_ip_addresses(sender: address, idx: u64, ingress: bytes32, egress: bytes32
     if owner != sender {
         require v_address[idx] == sender else Unauthorized;
     }
-    ip_step = idx;
+    step = idx;
     v_ingress[idx] = ingress;
     v_egress[idx] = egress;
 }
@@ -229,8 +253,8 @@ op rotate_validator(sender: address, idx: u64, public_key: bytes32, ingress: byt
     }
     require public_key != 0 else InvalidPublicKey;
     require pubkey_to_index[public_key] == 0 else PublicKeyAlreadyExists;
-    rot_check = v_address[idx];
-    rot_push = idx;
+    step_addr = v_address[idx];
+    step = idx;
     v_public_key[idx] = public_key;
     v_ingress[idx] = ingress;
     v_egress[idx] = egress;
@@ -247,8 +271,40 @@ op add_validator(sender: address, addr: address, public_key: bytes32, ingress: b
     require pubkey_to_index[public_key] == 0 else PublicKeyAlreadyExists;
     require addr != NO_ADDRESS else InvalidValidatorAddress;
     require addr_free[addr] else AddressAlreadyHasValidator;
-    add_step = addr;
+    step_addr = addr;
     out = add_index;
+}
+
+// deactivateValidator(idx) (mod.rs deactivate_validator): the record read
+// whole (get_active_validator), then field writes (node fields), the
+// list's and records' keys their stored 1-based indexes (base 1)
+op deactivate_validator(sender: address, idx: u64) rollback {
+    require idx < validator_count else ValidatorNotFound;
+    require v_deactivated_at[idx] == 0 else ValidatorAlreadyDeactivated;
+    if owner != sender {
+        require v_address[idx] == sender else Unauthorized;
+    }
+    old_addr = v_address[idx];
+    step = idx;
+    v_deactivated_at[idx] = height;
+    // the swap's active_indices.len(); the if's read of it is the pop's
+    out = active_count;
+    if active_count != v_active_idx[idx] {
+        require active_count > 0 else ListEmpty;
+        // validators[moved - 1].active_idx = active_idx, where moved is the
+        // last entry; active_indices[active_idx - 1] = moved
+        v_active_at[active_indices[active_count]] = v_active_idx[idx];
+        active_indices[v_active_idx[idx]] = active_indices[active_count];
+        active_indices[active_count] = 0;
+        active_count = active_count - 1;
+    } else {
+        require active_count > 0 else ListEmpty;
+        // the pop's read of the last entry
+        prev_epoch = active_indices[active_count];
+        active_indices[active_count] = 0;
+        active_count = active_count - 1;
+    }
+    v_active_idx[idx] = 0;
 }
 
 op validator_by_index(index: u64) {
@@ -300,8 +356,9 @@ node slot v_index = 1 rec 6 word 4 field 4 8;
 node slot v_active_idx = 1 rec 6 word 5 field 24 8 hidden;
 node slot v_added_at = 1 rec 6 word 5 field 16 8;
 node slot v_deactivated_at = 1 rec 6 word 5 field 8 8;
+node slot v_active_at = 1 rec 6 word 5 field 24 8 base 1;
 node slot active_count = 6 checked 4;
-node slot active_indices = 6 packed 8;
+node slot active_indices = 6 packed 8 base 1;
 node ghost at;
 node ghost old_addr;
 node input addr_free host v2_addr_free_in metered;
@@ -320,21 +377,24 @@ node event set_fee_recipient = 0x22b6921469e5c41d4013782fda1738d3f501be71802a083
 node revert InvalidOwner = 0x49e27cff;
 node revert NotInitialized = 0x87138d5c;
 node revert Unauthorized = 0x82b42900;
-node ghost ip_step;
-node hook set_ip_addresses ip_step host v2_ip_step;
+node ghost step;
+node ghost step_addr;
+node hook set_ip_addresses step host v2_ip_step;
 node emit set_ip_addresses host v2_ip_log;
 node abi set_ip_addresses = 0x55f25dc6 caller sender mut arg ingress string v2_str_arg arg egress string v2_str_arg;
-node ghost rot_check;
-node ghost rot_push;
 node input height u64;
-node hook rotate_validator rot_check host v2_rot_check;
-node hook rotate_validator rot_push host v2_rot_push;
+node hook rotate_validator step_addr host v2_rot_check;
+node hook rotate_validator step host v2_rot_push;
 node emit rotate_validator host v2_rot_log;
 node abi rotate_validator = 0x82f20dbe caller sender mut arg ingress string v2_str_arg arg egress string v2_str_arg arg signature bytes v2_sig_arg;
 node revert InvalidPublicKey = 0xa2d0fee8;
 node revert PublicKeyAlreadyExists = 0xbfa96094;
-node ghost add_step;
 node input add_index u64;
-node hook add_validator add_step host v2_add_step;
+node hook add_validator step_addr host v2_add_step;
 node emit add_validator host v2_add_log;
 node abi add_validator = 0x6dcf616a caller sender mut arg ingress string v2_str_arg arg egress string v2_str_arg arg signature bytes v2_sig_arg returns out;
+node hook deactivate_validator step host v2_deact_step;
+node fields deactivate_validator;
+node abi deactivate_validator = 0x8f289544 caller sender mut;
+node event deactivate_validator = 0x67d2695de7744d47781e04f4e6e3c98540bd3efdf5eba283c32734701cf0d240 (idx, old_addr);
+node revert ListEmpty = unsupported 150;

@@ -60,7 +60,6 @@ const V2_E_NOT_FOUND = 0x580e542f;       // ValidatorNotFound()
 // ValidatorMigrated, NetworkIdentityRotationEpochSet, Initialized,
 // SkippedValidatorMigration, ValidatorRotated.
 const V2_T_ADDED = 0;
-const V2_T_DEACT = 1;
 const V2_T_FEE = 2;
 const V2_T_IP = 3;
 const V2_T_VOWN = 4;
@@ -422,46 +421,6 @@ fn v2_deact_of(i: u64) -> u64 {
     }
     np_pid = np_be(v + 8, 8);
     return NP_OK;
-}
-
-// get_active_validator(idx): the record into v2_*.
-fn v2_get_active(idx: u64) -> u64 {
-    let r = v2_vlen(1);
-    if r != NP_OK {
-        return r;
-    }
-    if idx >= np_pid {
-        return np_rev(V2_E_NOT_FOUND);
-    }
-    r = v2_rec_load(idx);
-    if r != NP_OK {
-        return r;
-    }
-    if v2_deact != 0 {
-        return np_rev(V2_E_DEACTIVATED);
-    }
-    return NP_OK;
-}
-
-// config.read() then require_init (need_init) and require_owner_or_validator
-// (val20 = 0: require_owner).
-fn v2_auth(caller20: u64, need_init: u64, val20: u64) -> u64 {
-    let r = v2_cfg_read();
-    if r != NP_OK {
-        return r;
-    }
-    if need_init == 1 && v2_cfg_init() == 0 {
-        return np_rev(V2_E_NOT_INIT);
-    }
-    if hd_eq(v2_cfg + 12, caller20, 20) {
-        return NP_OK;
-    }
-    if val20 != 0 {
-        if hd_eq(val20, caller20, 20) {
-            return NP_OK;
-        }
-    }
-    return np_rev(V2_E_UNAUTH);
 }
 
 // ---- endpoints (ip.rs, std SocketAddr / IpAddr parsing) --------------------
@@ -992,105 +951,26 @@ fn v2_init_migrated(caller20: u64) -> u64 {
     return v2_emit(V2_T_INIT, 1, 32);
 }
 
-// deactivateValidator(uint64 idx)
-fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
-    let r = v2_get_active(idx);
-    if r != NP_OK {
-        return r;
-    }
-    let va = v2_w(30);
-    hd_copy(va, v2_ad, 20);
-    r = v2_auth(caller20, 0, va);
-    if r != NP_OK {
-        return r;
+// deactivateValidator's step (node hook deactivate_validator step), after
+// the checks: active_ingress_ips[ingress_key(the record's ingress)]
+// deleted (a stored ingress that does not parse reverts NotIpPort, as
+// ingress_key's ?).
+fn v2_deact_step(v: u64) -> u64 {
+    v2_init();
+    vc_init();
+    let ip = tlg_validator_config_v2_node_vsp(2);
+    if ip == 0 {
+        return np_uns(77);                      // unreachable: the op reads its record first
     }
     let ik = v2_w(29);
-    r = v2_ingress_key(v2_in, v2_inl, ik);
+    let r = v2_ingress_key(ip, tlg_validator_config_v2_node_vsn(2), ik);
     if r != NP_OK {
         return r;
     }
-    r = v2_ingress_set(ik, 0);
-    if r != NP_OK {
-        return r;
-    }
-    let h = load64(np_env + BE_NUMBER);
-    let s = v2_w(31);
-    v2_rec_base(idx, s);
-    vc_slot(s, s, 5);
-    r = v2_put_packed(s, 8, 8, h);
-    if r != NP_OK {
-        return r;
-    }
-    if v2_aidx == 0 {
-        return np_uns(150);                     // unreachable: an active record has active_idx >= 1
-    }
-    let ai = v2_aidx - 1;
-    r = v2_vlen(6);
-    if r != NP_OK {
-        return r;
-    }
-    if np_pid == 0 {
-        return np_uns(150);                     // unreachable: active_indices holds the active record
-    }
-    let last = np_pid - 1;
-    let as = v2_w(32);
-    let v = v2_w(33);
-    if ai != last {
-        v2_ai_slot(last, as);
-        r = np_sload(v2_a, as, v);
-        if r != NP_OK {
-            return r;
-        }
-        let moved = np_be(v + v2_ai_off(last), 8);
-        v2_ai_slot(ai, as);
-        r = v2_put_packed(as, v2_ai_off(ai), 8, moved);
-        if r != NP_OK {
-            return r;
-        }
-        if moved == 0 {
-            return np_uns(150);             // unreachable: active_indices entries are 1-based
-        }
-        v2_rec_base(moved - 1, s);
-        vc_slot(s, s, 5);
-        r = v2_put_packed(s, 24, 8, ai + 1);
-        if r != NP_OK {
-            return r;
-        }
-    }
-    // active_indices.pop()
-    r = v2_vlen(6);
-    if r != NP_OK {
-        return r;
-    }
-    let pl = np_pid;
-    if pl > 0 {
-        v2_ai_slot(pl - 1, as);
-        r = np_sload(v2_a, as, v);
-        if r != NP_OK {
-            return r;
-        }
-        r = v2_put_packed(as, v2_ai_off(pl - 1), 8, 0);
-        if r != NP_OK {
-            return r;
-        }
-        r = v2_set_len(6, pl - 1);
-        if r != NP_OK {
-            return r;
-        }
-    }
-    v2_rec_base(idx, s);
-    vc_slot(s, s, 5);
-    r = v2_put_packed(s, 24, 8, 0);
-    if r != NP_OK {
-        return r;
-    }
-    v2_t_u64(1, idx);
-    v2_t_addr(2, va);
-    np_out_len = 0;
-    return v2_emit(V2_T_DEACT, 3, 0);
+    return v2_ingress_set(ik, 0);
 }
 
-// addValidator's step (node hook add_validator add_step), given the
+// addValidator's step (node hook add_validator step_addr), given the
 // address, after require_new_address: validate_endpoints,
 // require_unique_ingress, verify_validator_signature (with the fee
 // recipient), active_ingress_ips[key] set and append_validator, whose index
@@ -1164,7 +1044,7 @@ fn v2_sig_arg(d: u64) -> u64 {
     return NP_OK;
 }
 
-// rotateValidator's checks (node hook rotate_validator rot_check), given
+// rotateValidator's checks (node hook rotate_validator step_addr), given
 // the record's address, after require_new_pubkey: validate_endpoints,
 // require_unique_ingress, verify_validator_signature and
 // update_ingress_ip_tracking(the record's ingress, the new one).
@@ -1196,7 +1076,7 @@ fn v2_rot_check(v: u64) -> u64 {
 }
 
 // rotateValidator's push of the old identity (node hook rotate_validator
-// rot_push), given the index: validators[idx].read() (the reference reads
+// step), given the index: validators[idx].read() (the reference reads
 // it after the push; every write here and after is apart from the others'
 // slots, so reading it first leaves the gas as is), the record pushed with
 // index validators.len() and deactivated at the block's height (INIT), and
@@ -1304,7 +1184,7 @@ fn v2_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
     return 1;
 }
 
-// setIpAddresses' host step (node hook set_ip_addresses ip_step), after
+// setIpAddresses' host step (node hook set_ip_addresses step), after
 // its authorization: validate_endpoints(ingress, egress), then
 // update_ingress_ip_tracking(the record's ingress, the new one).
 fn v2_ip_step(v: u64) -> u64 {
@@ -1366,8 +1246,8 @@ fn np_vc2_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     v2_init();
     vc_init();
     let r = NP_OK;
-    if sel == 0x8f289544 || sel == 0xc8e73200 {
-        // deactivateValidator / migrateValidator (uint64)
+    if sel == 0xc8e73200 {
+        // migrateValidator(uint64)
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
@@ -1375,11 +1255,7 @@ fn np_vc2_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let x = np_be(np_arg(inp, 0) + 24, 8);
-        if sel == 0x8f289544 {
-            return v2_deactivate(caller20, x);
-        }
-        return v2_migrate(caller20, x);
+        return v2_migrate(caller20, np_be(np_arg(inp, 0) + 24, 8));
     }
     if sel == 0x2f88bb4f {
         // initializeIfMigrated()
