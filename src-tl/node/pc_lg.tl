@@ -121,4 +121,3 @@ var lr_k: [u8; 32]; // one process-lifetime scratch word (constant operands)
     w_div(d, a, lr_kw(c));
     return 0;
 }
-@legacy;

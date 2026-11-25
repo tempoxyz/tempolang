@@ -26,7 +26,7 @@ const RG_E_UNREG = 0xda56842c;          // VirtualAddressUnregistered()
 // its bytes 4..7.
 var rg_hb: [u8; 96];
 
-fn tlg_address_registry_host_register_virtual_master(a: u64) -> u64 {
+@span(a, 64) fn tlg_address_registry_host_register_virtual_master(a: u64) -> u64 {
     let p = bufaddr(rg_hb);
     w_to_be(p, 0, a);
     w_to_be(p, 32, a + 32);
@@ -57,4 +57,3 @@ fn np_reg_decode(a: u64) -> u64 {
     }
     return NP_OK;
 }
-@legacy;
