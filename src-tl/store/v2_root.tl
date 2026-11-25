@@ -55,7 +55,7 @@
 // ARCHITECTURE.md's trusted table).
 
 const V2R_WMAX = 16;
-const V2R_JE = 128;               // job: kind @0 | x @8 | d @16 | b @24 | lf @32 | ln @40 | rf @48 | rn @56 | w @64 | wiped @72 | owner 32 @96
+const V2R_JE = 128;               // job: kind @0 | x @8 | d @16 | b @24 | lf @32 | ln @40 | rf @48 | rn @56 | w @64 | wiped @72 | kept base @80 | bad @88 | owner 32 @96
 const V2R_JCAP = 4456448;         // V2_SSCAP + V2_SACAP
 const V2R_JB = 570425344;         // V2R_JCAP * V2R_JE
 const V2R_LB = 855638016;         // V2R_JCAP * V2_LR: staged leaves
@@ -954,6 +954,110 @@ fn v2r_merge(na: u64, nc: u64, base: u64) -> u64 {
     return wsub(k, base);
 }
 
+// An ahead job's kept base (@80, v2r_ah_job): its layer leaves [lo, lo +
+// n) of the kept leaves (v2r_ll, shared), lo + 1 in the low 32 bits, n
+// above, and whether a layer wiped the owner (no pages) in the top bit.
+@total fn v2r_kb_pack(lo: u64, n: u64, wipe: u64) -> u64 {
+    return (wadd(lo, 1) & 0xFFFFFFFF) | ((n & 0x7FFFFFFF) << 32) | ((wipe & 1) << 63);
+}
+
+// Job j's kept base's layer leaves into array 2: their count.
+fn v2r_kb_leaves(j: u64) -> u64 {
+    let kb = v2r_ld(v2r_jp(j), V2R_JE, 80);
+    let lo = wsub(kb & 0xFFFFFFFF, 1);
+    let n = (kb >> 32) & 0x7FFFFFFF;
+    if lo > V2R_LLCAP || n > V2R_LLCAP - lo || n > V2_LRCAP {
+        return v2r_halt(V2R_HALT + 2);
+    }
+    let q = 0;
+    while q < n && q < V2_LRCAP fuel V2_LRCAP {
+        rlp_copy_from(v2_lrp(2, q), V2_LR, 0, v2r_llp(wadd(lo, q)), V2_LR, 0, V2_LR);
+        q = q + 1;
+    }
+    return n;
+}
+
+// v2r_merge3's heads: 1 the stored leaf i, 2 the layers' k, else the staged q.
+@span(return, V2_LR) fn v2r_m3p(src: u64, i: u64, k: u64, q: u64) -> u64 {
+    if src == 1 {
+        return v2_lrp(0, i);
+    }
+    if src == 2 {
+        return v2_lrp(2, k);
+    }
+    return v2r_lp(q);
+}
+
+// Into array 1 from base: job j's staged leaves (newest) over the layers'
+// (array 2, nl) over the stored ones (array 0, na), as v2r_ov_merge then
+// v2r_merge give them (a delete removes the key; canary 2 keeps a stored
+// leaf a delete meets). The count written.
+fn v2r_merge3(j: u64, na: u64, nl: u64, base: u64) -> u64 {
+    let e = v2r_jp(j);
+    let lf = v2r_ld(e, V2R_JE, 32);
+    let ln = v2r_ld(e, V2R_JE, 40);
+    if lf > V2R_JCAP || ln > V2R_JCAP - lf || ln > V2_LRCAP || na > V2_LRCAP || nl > V2_LRCAP {
+        return v2r_halt(V2R_HALT + 2);
+    }
+    let i = 0;
+    let k = 0;
+    let s = 0;
+    let o = base;
+    let it = 0;
+    while (i < na || k < nl || s < ln) && it < 16777216 fuel 16777216 {
+        it = it + 1;
+        // the smallest key, from its newest source
+        let q = wadd(lf, s);
+        let src = 0;
+        if s < ln {
+            src = 3;
+        }
+        if k < nl && (src == 0 || pf_cmp(v2_lrp(2, k), v2r_lp(q)) == 0) {
+            src = 2;
+        }
+        if i < na && (src == 0 || pf_cmp(v2_lrp(0, i), v2r_m3p(src, i, k, q)) == 0) {
+            src = 1;
+        }
+        let m = v2r_m3p(src, i, k, q);
+        let ea = 0;
+        if i < na && pf_cmp(v2_lrp(0, i), m) == 1 {
+            ea = 1;
+        }
+        let ek = 0;
+        if k < nl && pf_cmp(v2_lrp(2, k), m) == 1 {
+            ek = 1;
+        }
+        let es = 0;
+        if s < ln && pf_cmp(v2r_lp(wadd(lf, s)), m) == 1 {
+            es = 1;
+        }
+        let out = 0;
+        if src == 1 || pf_r64(m, V2_LR, 32) != 0 {
+            out = src;
+        } else if ea == 1 && v2_canary == 2 {
+            out = 1;
+        }
+        if out != 0 {
+            if o >= V2_LRCAP {
+                return v2r_halt(V2_HALT + 11);
+            }
+            rlp_copy_from(v2_lrp(1, o), V2_LR, 0, v2r_m3p(out, i, k, q), V2_LR, 0, V2_LR);
+            o = o + 1;
+        }
+        if ea == 1 {
+            i = wadd(i, 1);
+        }
+        if ek == 1 {
+            k = wadd(k, 1);
+        }
+        if es == 1 {
+            s = wadd(s, 1);
+        }
+    }
+    return wsub(o, base);
+}
+
+
 // The LEAF summary of leaf lr into result o, its value beside it.
 @span(lr, V2_LR, o, V2R_OE) fn v2r_leaf_sum(lr: u64, o: u64) -> u64 {
     let s = mpt_sl(o, V2R_OE, 48, V2_SE);
@@ -1471,12 +1575,26 @@ fn v2r_part_r(w: u64, j0: u64, n: u64) -> u64 {
                 v2r_st(v2r_jp(j), V2R_JE, 88, 1);
                 v2_bad = 0;
             }
-            let nc = v2r_staged(j);
+            // an ahead job over a kept base: its staged leaves over the
+            // kept layer leaves over the pages, merged here
+            let kb = v2r_ld(ej, V2R_JE, 80);
+            let nl = 0;
+            let nc = 0;
+            if kb != 0 {
+                nl = v2r_kb_leaves(j);
+                nc = wadd(v2r_ld(ej, V2R_JE, 40), nl);
+            } else {
+                nc = v2r_staged(j);
+            }
             let up = wadd(na, nc);
             if up > cap {
                 v2r_flush();
                 base = 0;
-                v2r_big(j, v2r_merge(na, nc, 0));
+                if kb != 0 {
+                    v2r_big(j, v2r_merge3(j, na, nl, 0));
+                } else {
+                    v2r_big(j, v2r_merge(na, nc, 0));
+                }
             } else {
                 if wadd(base, up) > cap || v2r_ncj >= V2R_CH {
                     let t2 = v2r_ns();
@@ -1484,7 +1602,12 @@ fn v2r_part_r(w: u64, j0: u64, n: u64) -> u64 {
                     v2r_tb = wadd(v2r_tb, wsub(v2r_ns(), t2));
                     base = 0;
                 }
-                let nb = v2r_merge(na, nc, base);
+                let nb = 0;
+                if kb != 0 {
+                    nb = v2r_merge3(j, na, nl, base);
+                } else {
+                    nb = v2r_merge(na, nc, base);
+                }
                 if v2r_ncj >= V2R_CH {
                     return v2r_halt(V2R_HALT + 8);
                 }
@@ -1919,7 +2042,6 @@ var v2r_ahns: u64;
     v2r_ids2 = mpt_block(V2R_IDB, 1);
     v2r_bm = mpt_block(V2R_BMB, 1);
     v2r_be = mpt_block(V2R_BEB, 1);
-    v2r_ll = mpt_block(V2R_LLB, 1);
     v2r_as = mpt_block(V2R_ASB, 1);
     v2r_gr = mpt_block(V2R_GRB, 1);
     v2r_grm = mpt_block(V2R_GRMB, 1);
@@ -1938,6 +2060,8 @@ var v2r_ahns: u64;
     v2r_ahrf = v2r_shm(V2R_RB);
     v2r_aho = v2r_shm(V2R_OB);
     v2r_ahh = v2r_shm(V2R_HB);
+    // the kept layer leaves: ahead jobs name them, their builders read them
+    v2r_ll = v2r_shm(V2R_LLB);
     v2r_ahpid = v2r_getpid();
     return 0;
 }
@@ -2636,6 +2760,8 @@ fn v2r_ah_out() -> u64 {
             return v2r_halt(V2R_HALT + 2);
         }
         let nl = ln;
+        let kept = 1;
+        let klo = lo;
         let n0 = v2r_ld(be, V2R_BEE, 88);
         let n = v2l_count();
         if v2l_on() == 1 && n0 < n {
@@ -2660,18 +2786,17 @@ fn v2r_ah_out() -> u64 {
                 v2r_st(be, V2R_BEE, 48, lo3);
                 v2r_st(be, V2R_BEE, 56, nl);
                 v2r_st(be, V2R_BEE, 88, n);
+                klo = lo3;
             } else {
                 v2r_st(be, V2R_BEE, 40, 0);
+                kept = 0;
             }
             v2r_ahext = wadd(v2r_ahext, 1);
-        } else {
-            let q = 0;
-            while q < ln && q < V2_LRCAP fuel V2_LRCAP {
-                rlp_copy_from(v2_lrp(2, q), V2_LR, 0, v2r_llp(wadd(lo, q)), V2_LR, 0, V2_LR);
-                q = q + 1;
-            }
         }
-        if nl > 0 {
+        if kept == 1 {
+            // its builder merges the kept leaves (shared) itself
+            v2r_st(v2r_jp(jb), V2R_JE, 80, v2r_kb_pack(klo, nl, v2r_ld(be, V2R_BEE, 64)));
+        } else if nl > 0 {
             v2r_ov_merge(jb, nl, v2r_ld(be, V2R_BEE, 64));
         }
         if v2r_ld(be, V2R_BEE, 64) == 0 {
@@ -2704,7 +2829,9 @@ fn v2r_ah_out() -> u64 {
             v2r_nll = nll;
         }
     }
-    if nl > 0 {
+    if keep == 1 {
+        v2r_st(v2r_jp(jb), V2R_JE, 80, v2r_kb_pack(lo2, nl, wipe));
+    } else if nl > 0 {
         v2r_ov_merge(jb, nl, wipe);
     }
     let rf = v2r_nr;
