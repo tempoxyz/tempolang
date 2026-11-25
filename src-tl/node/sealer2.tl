@@ -161,7 +161,7 @@ fn sl2_do(i: u64) -> u64 {
         sl2_cw(24, n);
         sl2_cw(16, wadd(i, 1));
         sl2_sroots = wadd(sl2_sroots, 1);
-        if (sl2_sroots & 63) == 0 {
+        if (sl2_sroots & 15) == 0 {
             sl2_report();
         }
     } else if kind == 2 {
