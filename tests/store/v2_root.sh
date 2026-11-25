@@ -57,13 +57,17 @@ ahits() {
         *" hits=0 "*|"") echo "v2_root FAIL $1: nothing reused ahead: $(echo "$2" | grep '^v2_ahead ')"; fail=1 ;;
     esac
 }
-# ringok NAME OUTPUT: the ring's notes all read, none dropped or left
+# ringok NAME OUTPUT: the rings' notes all read (the node's and the build
+# child's), none dropped or left, some refused (a third writer)
 ringok() {
     l=$(echo "$2" | grep '^v2_ring ')
     p=$(echo "$l" | sed 's/.*posted=\([0-9]*\).*/\1/')
     n=$(echo "$l" | sed 's/.*noted=\([0-9]*\).*/\1/')
+    c=$(echo "$l" | sed 's/.*child=\([0-9]*\).*/\1/')
+    f=$(echo "$l" | sed 's/.*refused=\([0-9]*\).*/\1/')
     case "$l" in
-        *" dropped=0 backlog=0") [ -n "$p" ] && [ "$p" = "$n" ] && [ "$p" != 0 ] && return 0 ;;
+        *" dropped=0 backlog=0 "*)
+            [ -n "$p" ] && [ "$p" = "$n" ] && [ "$p" != 0 ] && [ "$c" != 0 ] && [ "$f" != 0 ] && return 0 ;;
     esac
     echo "v2_root FAIL $1: ring $l"; fail=1
 }

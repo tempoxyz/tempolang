@@ -2948,72 +2948,112 @@ fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
 // --- root-ahead in the sealer (node/sealer2.tl) -------------------------------------
 // With the sealer (TL_V2_SEAL2=1), the node plans no root-ahead: it writes
 // each listed slot's trie keys (from its records: no keccak) and value to a
-// shared ring (v2r_rg_post), with block marks (v2r_rg_block: the first call
-// for N starts it, a repeat ends it). The sealer, a reader of the node's
-// view, reads the ring (v2r_sl_drain): it notes every slot of the blocks
-// up to the one whose parent it holds, leaving later blocks in the ring,
-// and plans the changed buckets for its own root workers at its view. Its
-// root (v2_root_pending) reuses a planned bucket only under the checks a
-// node's own plan has (the epoch with the layers' ids, the staged leaves
-// byte for byte). The node never waits on the sealer's plans or workers:
-// a full ring drops the entry (counted); notes are hints.
+// shared ring (v2r_rg_post), with block marks (v2r_rg_block). The sealer, a
+// reader of the node's view, reads the rings (v2r_sl_drain): it notes every
+// slot of the blocks up to the one whose parent it holds, leaving later
+// blocks in the ring, and plans the changed buckets for its own root
+// workers at its view. Its root (v2_root_pending) reuses a planned bucket
+// only under the checks a node's own plan has (the epoch with the layers'
+// ids, the staged leaves byte for byte). The node never waits on the
+// sealer's plans or workers: a full ring drops the entry (counted); notes
+// are hints.
+//
+// Two rings, each with one writer, since tl0 has no atomic add: ring 0 the
+// process that mapped them (the node), ring 1 the build child that claimed
+// it (v2r_rg_child: node/propose.tl's pr_fork child, which executes the
+// block the node proposes; the node kills and reaps a child before forking
+// the next, so one writes at a time). Any other process forked from the
+// node (a worker, a reader) posts nothing (counted as refused).
 
-const V2R_RGCAP = 262144;         // ring entries
+const V2R_RGCAP = 262144;         // entries per ring
 const V2R_RGE = 128;              // entry: kind @0 (1 note, 2 block mark, 3 clear) | block @8 | seq @16 | hk 32 @32 | hs 32 @64 | val 32 @96
 const V2R_RGB = 33554432;         // V2R_RGCAP * V2R_RGE
-const V2R_RGHB = 4096;            // header: head @0 (the node's) | tail @8 (the sealer's) | dropped @16 | the node's open block @24
+const V2R_RGHB = 4096;            // header per ring: head @0 (its writer's) | tail @8 (the sealer's) | dropped @16 | the writer's open block @24 | refused @32
 
-var v2r_rg: u64;
-var v2r_rgh: u64;
-var v2r_rgpid: u64;               // the ring's one writer (the node)
-var v2r_slblk: u64;               // the sealer: the block of the notes it reads
-var v2r_slmax: u64;               // the sealer: the highest block it planned
+var v2r_rg0: u64;
+var v2r_rg1: u64;
+var v2r_rgh0: u64;
+var v2r_rgh1: u64;
+var v2r_rgpid: u64;               // ring 0's writer (the node)
+var v2r_rgkpid: u64;              // ring 1's writer (the build child that claimed it), 0 none
+var v2r_slmax: u64;               // the sealer: the highest block it read
 var v2r_slnotes: u64;
 var v2r_sldrains: u64;
 
-// At open, before the sealer forks: the ring mapped (shared), empty.
+// At open, before the sealer forks: the rings mapped (shared), empty.
 fn v2r_rg_init() -> u64 {
-    if v2r_rg != 0 {
+    if v2r_rg0 != 0 {
         return 0;
     }
-    v2r_rg = v2r_shm(V2R_RGB);
-    v2r_rgh = v2r_shm(V2R_RGHB);
+    v2r_rg0 = v2r_shm(V2R_RGB);
+    v2r_rgh0 = v2r_shm(V2R_RGHB);
+    v2r_rg1 = v2r_shm(V2R_RGB);
+    v2r_rgh1 = v2r_shm(V2R_RGHB);
     v2r_rgpid = v2r_getpid();
     return 0;
 }
 
 @total fn v2r_rg_on() -> u64 {
-    if v2r_rg != 0 && v2r_rgh != 0 {
+    if v2r_rg0 != 0 && v2r_rgh0 != 0 && v2r_rg1 != 0 && v2r_rgh1 != 0 {
         return 1;
     }
     return 0;
 }
 
-@span(return, V2R_RGHB) fn v2r_rghp() -> u64 {
-    if v2r_rgh == 0 {
-        exit(V2R_HALT);
-    }
-    return mpt_sl(v2r_rgh, V2R_RGHB, 0, V2R_RGHB);
+// In the build child the node just forked (node/propose.tl pr_fx_child):
+// this process writes ring 1 from now on.
+fn v2r_rg_child() -> u64 {
+    v2r_rgkpid = v2r_getpid();
+    return 0;
 }
 
-@span(return, V2R_RGE) fn v2r_rgp(i: u64) -> u64 {
-    if v2r_rg == 0 {
+@span(return, V2R_RGHB) fn v2r_rghp(r: u64) -> u64 {
+    if r == 0 {
+        if v2r_rgh0 == 0 {
+            exit(V2R_HALT);
+        }
+        return mpt_sl(v2r_rgh0, V2R_RGHB, 0, V2R_RGHB);
+    }
+    if r > 1 || v2r_rgh1 == 0 {
         exit(V2R_HALT);
     }
-    return mpt_sl(v2r_rg, V2R_RGB, (i % V2R_RGCAP) * V2R_RGE, V2R_RGE);
+    return mpt_sl(v2r_rgh1, V2R_RGHB, 0, V2R_RGHB);
 }
 
-// The node: the next entry, or 0 when the ring is full (dropped, counted).
-fn v2r_rg_slot() -> u64 {
+@span(return, V2R_RGE) fn v2r_rgp(r: u64, i: u64) -> u64 {
+    if r == 0 {
+        if v2r_rg0 == 0 {
+            exit(V2R_HALT);
+        }
+        return mpt_sl(v2r_rg0, V2R_RGB, (i % V2R_RGCAP) * V2R_RGE, V2R_RGE);
+    }
+    if r > 1 || v2r_rg1 == 0 {
+        exit(V2R_HALT);
+    }
+    return mpt_sl(v2r_rg1, V2R_RGB, (i % V2R_RGCAP) * V2R_RGE, V2R_RGE);
+}
+
+// The ring this process writes: 0, 1, or 2 when it writes none (a refusal
+// counted on ring 0).
+fn v2r_rg_mine() -> u64 {
     if v2r_rg_on() == 0 {
+        return 2;
+    }
+    let me = v2r_getpid();
+    if me == v2r_rgpid {
         return 0;
     }
-    if v2r_getpid() != v2r_rgpid {
-        // a forked copy of the node (a speculative build, a worker): the
-        // ring has one writer, the process that mapped it
-        return 0;
+    if v2r_rgkpid != 0 && me == v2r_rgkpid {
+        return 1;
     }
-    let h = v2r_rghp();
+    let h = v2r_rghp(0);
+    pf_w64(h, V2R_RGHB, 32, wadd(pf_r64(h, V2R_RGHB, 32), 1));
+    return 2;
+}
+
+// Ring r's next entry index + 1, or 0 when it is full (dropped, counted).
+fn v2r_rg_slot(r: u64) -> u64 {
+    let h = v2r_rghp(r);
     let hd = pf_r64(h, V2R_RGHB, 0);
     if wsub(hd, pf_r64(h, V2R_RGHB, 8)) >= V2R_RGCAP {
         pf_w64(h, V2R_RGHB, 16, wadd(pf_r64(h, V2R_RGHB, 16), 1));
@@ -3022,61 +3062,92 @@ fn v2r_rg_slot() -> u64 {
     return wadd(hd, 1);
 }
 
-// The node: the entry v2r_rg_slot gave published (written first, then the
+// Ring r's entry v2r_rg_slot gave published (written first, then the
 // head; x86 keeps stores in order).
-fn v2r_rg_push() -> u64 {
-    let h = v2r_rghp();
+fn v2r_rg_push(r: u64) -> u64 {
+    let h = v2r_rghp(r);
     pf_w64(h, V2R_RGHB, 0, wadd(pf_r64(h, V2R_RGHB, 0), 1));
     return 0;
 }
 
-// The node: slot hs of owner hk at value val listed (0, or 1 when dropped).
+// The node or its build child: slot hs of owner hk at value val listed (0,
+// or 1 when dropped or refused).
 @span(hk, 32, hs, 32, val, 32) fn v2r_rg_post(hk: u64, hs: u64, val: u64) -> u64 {
-    let q = v2r_rg_slot();
+    let r = v2r_rg_mine();
+    if r > 1 {
+        return 1;
+    }
+    let q = v2r_rg_slot(r);
     if q == 0 {
         return 1;
     }
-    let e = v2r_rgp(q - 1);
+    let e = v2r_rgp(r, q - 1);
     store64(e, 1);
-    store64(e + 8, pf_r64(v2r_rghp(), V2R_RGHB, 24));
+    store64(e + 8, pf_r64(v2r_rghp(r), V2R_RGHB, 24));
     v2_cp32(mpt_sl(e, V2R_RGE, 32, 32), hk);
     v2_cp32(mpt_sl(e, V2R_RGE, 64, 32), hs);
     v2_cp32(mpt_sl(e, V2R_RGE, 96, 32), val);
-    return v2r_rg_push();
+    return v2r_rg_push(r);
 }
 
-// The node: block n starts (its first call) or ends (a repeat), at the
-// published view seq.
+// The node or its build child: block n starts or ends, at the published
+// view seq (the notes after it are n's).
 fn v2r_rg_block(n: u64, seq: u64) -> u64 {
-    if v2r_rg_on() == 0 || v2r_getpid() != v2r_rgpid {
+    let r = v2r_rg_mine();
+    if r > 1 {
         return 0;
     }
-    pf_w64(v2r_rghp(), V2R_RGHB, 24, n);
-    let q = v2r_rg_slot();
+    pf_w64(v2r_rghp(r), V2R_RGHB, 24, n);
+    let q = v2r_rg_slot(r);
     if q == 0 {
         return 1;
     }
-    let e = v2r_rgp(q - 1);
+    let e = v2r_rgp(r, q - 1);
     store64(e, 2);
     store64(e + 8, n);
     store64(e + 16, seq);
-    return v2r_rg_push();
+    return v2r_rg_push(r);
 }
 
-// The node: every note so far is stale (its lists were cut back).
+// The node or its build child: every note so far is stale (its lists were
+// cut back).
 fn v2r_rg_clear() -> u64 {
-    let q = v2r_rg_slot();
+    let r = v2r_rg_mine();
+    if r > 1 {
+        return 0;
+    }
+    let q = v2r_rg_slot(r);
     if q == 0 {
         return 1;
     }
-    let e = v2r_rgp(q - 1);
+    let e = v2r_rgp(r, q - 1);
     store64(e, 3);
-    store64(e + 8, pf_r64(v2r_rghp(), V2R_RGHB, 24));
-    return v2r_rg_push();
+    store64(e + 8, pf_r64(v2r_rghp(r), V2R_RGHB, 24));
+    return v2r_rg_push(r);
+}
+
+// Tests (tests/store/v2_root.sh): this process posts as the node (m 0),
+// as the build child (1, ring 1), or as a process that writes no ring (2).
+var v2r_rgpid0: u64;
+
+fn v2r_rg_test(m: u64) -> u64 {
+    if v2r_rgpid0 == 0 {
+        v2r_rgpid0 = v2r_rgpid;
+    }
+    v2r_rgpid = v2r_rgpid0;
+    v2r_rgkpid = 0;
+    if m == 1 {
+        v2r_rgpid = 0;
+        v2r_rgkpid = v2r_getpid();
+    } else if m == 2 {
+        v2r_rgpid = 0;
+    }
+    return 0;
 }
 
 // The sealer: r root workers of its own (from the node's TL_V2_ROOTW
-// otherwise), started at its first plan or root.
+// otherwise), started at its first plan or root, over round regions of
+// its own.
 fn v2r_sl_config(r: u64) -> u64 {
     if r >= 1 && r <= V2R_WMAX {
         v2r_r = r;
@@ -3093,22 +3164,17 @@ fn v2r_sl_config(r: u64) -> u64 {
     return v2_mix(v2_k8(hk), v2_k8(hs) ^ v2_k8(mpt_sl(hs, 32, 8, 8))) | 1;
 }
 
-// The sealer, holding the parent of block upto: every entry of blocks up to
-// upto noted (later blocks stay in the ring), then the changed buckets
-// planned at its view and sent to its root workers. The entries read.
-fn v2r_sl_drain(upto: u64) -> u64 {
-    if v2r_rg_on() == 0 {
-        return 0;
-    }
-    v2r_sldrains = wadd(v2r_sldrains, 1);
-    let h = v2r_rghp();
+// The sealer: ring r's entries of blocks up to upto noted (later blocks
+// stay in it); the entries read.
+fn v2r_sl_drain1(r: u64, upto: u64) -> u64 {
+    let h = v2r_rghp(r);
     let hd = pf_r64(h, V2R_RGHB, 0);
     let tl = pf_r64(h, V2R_RGHB, 8);
     let n = 0;
     let it = 0;
     while tl < hd && it < V2R_RGCAP fuel V2R_RGCAP {
         it = it + 1;
-        let e = v2r_rgp(tl);
+        let e = v2r_rgp(r, tl);
         let kind = load64(e);
         let b = load64(e + 8);
         if b > upto {
@@ -3130,6 +3196,18 @@ fn v2r_sl_drain(upto: u64) -> u64 {
         n = n + 1;
     }
     pf_w64(h, V2R_RGHB, 8, tl);
+    return n;
+}
+
+// The sealer, holding the parent of block upto: both rings' entries of
+// blocks up to upto noted, then the changed buckets planned at its view and
+// sent to its root workers. The entries read.
+fn v2r_sl_drain(upto: u64) -> u64 {
+    if v2r_rg_on() == 0 {
+        return 0;
+    }
+    v2r_sldrains = wadd(v2r_sldrains, 1);
+    let n = wadd(v2r_sl_drain1(0, upto), v2r_sl_drain1(1, upto));
     if n > 0 {
         v2r_ah_go();
     }
@@ -3137,20 +3215,22 @@ fn v2r_sl_drain(upto: u64) -> u64 {
 }
 
 // The sealer, after a pop or a re-fork: its notes dropped (its plans are
-// dropped at the next epoch check). The ring reads on from its tail.
+// dropped at the next epoch check). The rings read on from their tails.
 fn v2r_sl_reset() -> u64 {
     v2r_ah_clear();
     return 0;
 }
 
-// Counters: entries the node dropped (0), drains (1), notes read (2), the
-// highest block read (3), the ring's backlog (4).
+// Counters: entries dropped on a full ring (0), drains (1), notes read
+// (2), the highest block read (3), the rings' backlog (4), posts refused
+// by a process that writes no ring (5), entries the build child posted to
+// ring 1 (6).
 fn v2r_sl_stat(i: u64) -> u64 {
     if v2r_rg_on() == 0 {
         return 0;
     }
     if i == 0 {
-        return pf_r64(v2r_rghp(), V2R_RGHB, 16);
+        return wadd(pf_r64(v2r_rghp(0), V2R_RGHB, 16), pf_r64(v2r_rghp(1), V2R_RGHB, 16));
     }
     if i == 1 {
         return v2r_sldrains;
@@ -3162,7 +3242,15 @@ fn v2r_sl_stat(i: u64) -> u64 {
         return v2r_slmax;
     }
     if i == 4 {
-        return wsub(pf_r64(v2r_rghp(), V2R_RGHB, 0), pf_r64(v2r_rghp(), V2R_RGHB, 8));
+        let b0 = wsub(pf_r64(v2r_rghp(0), V2R_RGHB, 0), pf_r64(v2r_rghp(0), V2R_RGHB, 8));
+        let b1 = wsub(pf_r64(v2r_rghp(1), V2R_RGHB, 0), pf_r64(v2r_rghp(1), V2R_RGHB, 8));
+        return wadd(b0, b1);
+    }
+    if i == 5 {
+        return pf_r64(v2r_rghp(0), V2R_RGHB, 32);
+    }
+    if i == 6 {
+        return pf_r64(v2r_rghp(1), V2R_RGHB, 0);
     }
     return 0;
 }

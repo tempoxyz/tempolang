@@ -140,7 +140,7 @@ var vd_ccodes: u64;
 var vd_cncode: u64;
 var vd_orc: u64;                // 1: print tl-trie block lines
 var vd_rgposts: u64;            // ring notes posted (argument 15 = 2)
-var vd_rgw: [u8; 48] = "v2_ring posted=| noted=| dropped=| backlog=|";
+var vd_rgw: [u8; 72] = "v2_ring posted=| noted=| dropped=| backlog=| refused=| child=|";
 var vd_ahead: u64;              // argument 15: root-ahead on
 var vd_ahn: u64;
 var vd_ahblk: u64;
@@ -379,8 +379,9 @@ fn vd_put_slot(a: u64, s: u64) -> u64 {
         // block's notes wait in the ring)
         st_keccak256(vd_addr + 32 * a, 20, vd_tmp + 6000);
         st_keccak256(vd_raw + 32 * s, 32, vd_tmp + 6032);
-        v2r_rg_post(vd_tmp + 6000, vd_tmp + 6032, v);
-        vd_rgposts = vd_rgposts + 1;
+        if v2r_rg_post(vd_tmp + 6000, vd_tmp + 6032, v) == 0 {
+            vd_rgposts = vd_rgposts + 1;
+        }
         vd_ahn = vd_ahn + 1;
         if vd_ahn % 8 == 0 {
             v2r_sl_drain(wsub(vd_ahblk, (vd_ahn / 8) % 2));
@@ -586,13 +587,13 @@ fn vd_ahead_pop() -> u64 {
 fn vd_rgword(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 48 && w < k fuel 48 {
+    while i < 72 && w < k fuel 72 {
         if vd_rgw[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 48 && vd_rgw[i] != '|' fuel 48 {
+    while i < 72 && vd_rgw[i] != '|' fuel 72 {
         put(vd_rgw[i]);
         i = i + 1;
     }
@@ -608,6 +609,9 @@ fn vd_block() -> u64 {
         }
     } else if vd_ahead == 2 {
         vd_ahblk = vd_ahblk + 1;
+        // blocks posted by the node, by the build child (ring 1), and by a
+        // process that writes no ring (refused: those blocks only miss)
+        v2r_rg_test(vd_ahblk % 3);
         v2r_rg_block(vd_ahblk, 0);
         if vd_ahblk % 3 == 0 {
             v2r_rg_clear();
@@ -618,6 +622,7 @@ fn vd_block() -> u64 {
         v2r_ah_go();
     } else if vd_ahead == 2 {
         v2r_rg_block(vd_ahblk, 0);
+        v2r_rg_test(0);
         v2r_sl_drain(vd_ahblk);
     }
     return rc0;
@@ -1963,6 +1968,10 @@ fn main() -> u64 {
         put_num(v2r_sl_stat(0));
         vd_rgword(3);
         put_num(v2r_sl_stat(4));
+        vd_rgword(4);
+        put_num(v2r_sl_stat(5));
+        vd_rgword(5);
+        put_num(v2r_sl_stat(6));
         put(10);
     }
     vd_word(0);
