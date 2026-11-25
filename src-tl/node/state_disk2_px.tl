@@ -42,7 +42,7 @@ var sd2x_head: u64;              // this process's last committed block + 1 (ST_
 var sd2x_hits: u64;
 var sd2x_misses: u64;
 var sd2x_puts: u64;
-var sd2x_lbl: [u8; 128] = "state_disk2: shared reads hits/misses/puts, pops/kept/staged, seal roots/imports/here/forks/wait_ms/dropped ahead-calls/posts/refused/ring-head ";
+var sd2x_lbl: [u8; 192] = "state_disk2: shared reads hits/misses/puts, pops/kept/staged, seal roots/imports/here/forks/wait_ms/dropped ahead-calls/posts/refused/ring-head ";
 var sd2x_zk: [u8; 32];           // an account's key has no slot
 
 // TL_SD2X_CHK=1: every entry the node takes is checked against the store
@@ -85,7 +85,7 @@ fn sd2x_final(b: u64) -> u64 {
     sd2x_head = wadd(b, 1);
     if sd2x_tab != 0 && imp_px_role == 0 && sd2r_is() == 0 && (b & 63) == 0 && wadd(sd2x_hits, sd2x_misses) != 0 {
         let i = 0;
-        while i < 128 && sd2x_lbl[i] != 0 fuel 128 {
+        while i < 192 && sd2x_lbl[i] != 0 fuel 192 {
             put(sd2x_lbl[i]);
             i = i + 1;
         }
