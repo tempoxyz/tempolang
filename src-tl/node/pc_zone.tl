@@ -72,6 +72,7 @@ var zc_str: u64;         // name, symbol, currency (3 x 32), lengths in zc_sl
 var zc_sl: [u64; 3];
 var zc_scr: u64;         // grown scratch: sort records and flags
 var zc_scr_cap: u64;
+var zc_halt: [u8; 8];                   // zc_region's span after rt_fatal (never reached)
 var zc_flg: u64;         // per list entry: 1 when an earlier entry of its list is equal
 // decoded lists: pointer to the first element word and count
 var zc_al: u64;
@@ -122,18 +123,19 @@ const ZC_T_CREATED = 5;
 }
 
 // A region of at least nb bytes (regions only grow; sized by calldata).
-fn zc_region(nb: u64) -> u64 {
+@total @span(return, nb) fn zc_region(nb: u64) -> u64 {
     let c = 65536;
     let k = 0;
     while k < 47 && c < nb fuel 64 {
         c = wmul(c, 2);
         k = k + 1;
     }
-    if c < nb {
+    let m = c;                          // the size mapped: a span of m bytes covers nb only when nb <= m
+    if m < nb {
         rt_fatal(97);                   // nb above 2^63: halts where the old doubling overflowed
-        return 0;
+        return mem_sl(bufaddr(zc_halt), 8, 0, nb);
     }
-    return mmap(c);
+    return nd_mmap(m);
 }
 
 fn zc_scratch(nb: u64) -> u64 {

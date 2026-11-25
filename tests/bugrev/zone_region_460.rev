@@ -1,0 +1,14 @@
+# #460: zc_region (node/pc_zone.tl) doubled its size from 64 KiB until it
+# covered nb; for nb above 2^63 the doubling stopped short (k reached 47 and
+# the next wmul would wrap) and it mapped a region smaller than nb, so the
+# zone call wrote past it instead of halting with rt_fatal(97). zc_region is
+# @total and returns @span(return, nb) from nd_mmap(m): without the m < nb
+# halt the span of m bytes it maps does not cover nb. Put back the
+# fall-through.
+class=capacity
+fix="#460 (f7e06ea4)"
+file=node/pc_zone.tl
+edit='s/    if m < nb \{\n        rt_fatal\(97\);[^\n]*\n[^\n]*\n    \}\n//'
+build=validator
+expect=65
+at='return nd_mmap\(m\)'

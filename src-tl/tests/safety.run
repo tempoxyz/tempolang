@@ -437,6 +437,12 @@ build0 < tests/safety/ok_loop_continue.tl
 check0 < tests/safety/ok_loop_continue.tl => tests/safety/ok_loop_continue.report
 build0 < tests/safety/ok_once_grow.tl
 check0 < tests/safety/ok_once_grow.tl => tests/safety/ok_once_grow.report
+# A high-water block whose callee maps through an allocation wrapper
+# (nd_mmap, as @total code must) is a guarded block too; unguarded, 61.
+build0 < tests/safety/ok_grow_wrapped.tl
+check0 < tests/safety/ok_grow_wrapped.tl => tests/safety/ok_grow_wrapped.report
+!1 build0 < tests/safety/reject_grow_wrapped.tl => tests/safety/reject_grow_wrapped.out
+!1 check0 < tests/safety/reject_grow_wrapped.tl => tests/safety/reject_grow_wrapped.report
 !1 build0 < tests/safety/reject_once_reset.tl => tests/safety/reject_once_reset.out
 !1 check0 < tests/safety/reject_once_reset.tl => tests/safety/reject_once_reset.report
 !1 build0 < tests/safety/reject_once_partial.tl => tests/safety/reject_once_partial.out

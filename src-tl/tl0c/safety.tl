@@ -1635,7 +1635,9 @@ fn sf_once_assigns() -> u64 {
 
 // ---- high-water and first-use blocks ----
 //
-// An allocation (or a call) inside "if T || T ... { ... }" where every
+// An allocation (or a call of a function whose own body allocates, or
+// calls a fresh allocation wrapper such as nd_mmap) inside
+// "if T || T ... { ... }" where every
 // term T is "P == 0", "P < X" or "X > P", P a global var or a global
 // array's element (A[k], k one token), and the block assigns that P (an
 // allocation, a fresh function's result or a local
@@ -1815,8 +1817,10 @@ fn sf_blk_allocs(i: u64, b: u64, m: u64) -> u64 {
     return 0;
 }
 
-// Whether function f's own body calls an allocation (cached in sf_dalc:
-// 1 no, 2 yes).
+// Whether function f's own body calls an allocation, or a fresh user
+// function (sf_fresh: an allocation wrapper such as node/hex.tl's nd_mmap,
+// which @total code calls instead of the intrinsic), cached in sf_dalc:
+// 1 no, 2 yes.
 var sf_dalc: [u8; SF_FN];
 fn sf_fn_allocs(f: u64) -> u64 {
     if f >= SF_FN {
@@ -1831,6 +1835,10 @@ fn sf_fn_allocs(f: u64) -> u64 {
         }
         while j < e fuel MAX_TOK {
             if tok_kind[j] == TK_IDENT && sf_isp(j + 1, P_LP) && !sf_user(tok_val[j]) && sf_alloc_at_in(f, j) {
+                sf_dalc[f] = 2;
+                return 1;
+            }
+            if tok_kind[j] == TK_IDENT && sf_isp(j + 1, P_LP) && sf_user(tok_val[j]) && sf_fresh(tok_val[j]) {
                 sf_dalc[f] = 2;
                 return 1;
             }
