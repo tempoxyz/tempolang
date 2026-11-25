@@ -2921,3 +2921,54 @@ The Rust arm alone ranged 17,549 to 26,965 cold.
   replaced is at most the first round's 1.7 ms. The next root cuts are
   the storage apply and fixes (9.9 ms, serial on the validator thread),
   the staged sort and prep (6.6 ms) and planning (6.4 ms).
+
+## Disk2's ~385 ms between proposals: build plus finalization, no wait (2026-11-25)
+
+What sets the gap between a lone disk2 validator's proposals on bloat10gf.
+`TL_TRACE=1` makes the node print a microsecond line per stage of each
+view: b (node_propose called), p (proposal sent), n and k (our notarize and
+finalize votes), f (finalization seen) and c (committed). A diagnostic bundle
+also printed every poll of the validator loop that may sleep, with its
+timeout (o / i: drivers/sx_validator.tl's np_poll; not landed). Each run
+wrote its node's stdout to its own file, headed by the settings it saw.
+Thread: https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- dev-georgios, the method above, main a5aec7fa (t1, t2) and a5aec7fa plus
+  the poll lines (t3), one load each under `flock ~/rsb/heavy.lock`. Load
+  averages (1 min) at the start: 17.15, 11.75, 15.39. Their rates (8,585 /
+  7,459, 6,642 / 6,940 and 6,845 / 5,589 tx/s, cold / warm) are low for this
+  host: with tracing on and the host loaded, they are not throughput results.
+- Per loaded view (more than 2,500 transactions in it and the next), in ms,
+  median [p10-p90], t1 (353 views) and t3 (215):
+
+| Stretch | t1 | t3 |
+|---|---|---|
+| build: b(v+1) to p(v+1) | 322 [268-369] | 331 [288-382] |
+| p(v) to our notarize n(v) | 7.4 [6.7-8.7] | 7.6 [6.9-9.3] |
+| p(v) to f(v-1) | 9.0 [8.1-13.3] | 9.1 [8.5-13.1] |
+| f(v-1) to c(v-1): the commit | 18.9 [15.3-27.1] | 18.9 [15.7-27.5] |
+| c(v-1) to b(v+1) | 16.0 [3.0-21.8] | 16.1 [6.1-19.7] |
+| gap: p(v) to b(v+1) | 43.5 [30.8-72.5] | 44.1 [36.9-80.2] |
+| polls that may sleep, b(v+1) to p(v+1) | | 0 |
+
+- **No wait sits between two loaded proposals.** The node calls
+  node_propose once per loaded view and builds at once. The loop does not
+  poll between the commit and the next build. The ~44 ms gap is work on the
+  validator thread: the finalize vote and certificate for the view before
+  (9 ms), its commit (19 ms), and 16 ms after the commit before consensus
+  calls node_propose (the rest of node_finalized after its c line, then
+  sx_step). Removing it means moving the finalization of v-1 off the
+  thread while v+1 builds (DISK_NODE.md 6, M2 and v2-core's finalize path),
+  not a timer change.
+- **The "14% in poll" above was the profile window, not the load.** In t3
+  the thread slept 14.0% of the stretch from the first to the last loaded
+  view, and 92% of that sleep was in views with few or no transactions:
+  between the cold and warm phases, node_propose returns early on the
+  cadence (vg_pace_wait) and the loop polls 20 ms between tries. The
+  section above sampled 30 s from 75 s after the node answered, which runs
+  past the 90 s cold phase into that drain. Within loaded views the thread
+  does not poll.
+- `TL_BLOCK_MS=300` reached t2's node (its header and 332 P lines with
+  pace_ms). Loaded views built 296 ms against t1's 321, and the gap stayed
+  44 ms (t2's gap median 43.9 [37.6-88.0]). This is why the 300 ms cadence
+  above did not move the rate.
