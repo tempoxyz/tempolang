@@ -343,10 +343,42 @@ fn v2l_reset() -> u64 {
 }
 
 // In a reader: the layers of a published view (n ids from the control page,
-// fin finalized) as this process's own; the union rebuilt.
+// fin finalized) as this process's own. When the view only appends layers
+// to the ones it holds (the same ids first, its union current), the new
+// layers are merged into its union one by one, as the node's appends are
+// (v2lu_add); otherwise the union is rebuilt from every layer. A reader
+// advances at every kept block (a sealer twice), and a rebuild over a few
+// dozen layers of a busy chain took tens of ms each time.
 fn v2l_view_set(n: u64, fin: u64) -> u64 {
     if n > V2L_LCAP || fin > n {
         return 1;
+    }
+    let ext = 0;
+    if n >= v2l_n && v2l_n <= V2L_LCAP && v2lu_stale == 0 {
+        ext = 1;
+        let k = 0;
+        while k < v2l_n && k < V2L_LCAP fuel V2L_LCAP {
+            if v2l_id(k) != v2l_cr(V2L_IDS + 8 * k) {
+                ext = 0;
+                break;
+            }
+            k = k + 1;
+        }
+    }
+    v2l_off = 0;
+    v2l_it_on = 0;
+    v2l_ai_on = 0;
+    v2l_fin = fin;
+    if ext == 1 {
+        let a = v2l_n;
+        while a < n && a < V2L_LCAP fuel V2L_LCAP {
+            v2l_set_id(a, v2l_cr(V2L_IDS + 8 * a));
+            v2l_n = a + 1;
+            v2lu_add(a);
+            a = a + 1;
+        }
+        v2l_vadds = wadd(v2l_vadds, 1);
+        return 0;
     }
     let l = 0;
     while l < n && l < V2L_LCAP fuel V2L_LCAP {
@@ -354,13 +386,10 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
         l = l + 1;
     }
     v2l_n = n;
-    v2l_fin = fin;
-    v2l_off = 0;
-    v2l_it_on = 0;
-    v2l_ai_on = 0;
     v2lu_rebuild();
     return 0;
 }
+var v2l_vadds: u64;               // views a reader took by merging only the appended layers
 
 // The published view's words (a reader copies them under the seqlock).
 fn v2l_view_seq() -> u64 {
