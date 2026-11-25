@@ -63,7 +63,7 @@ const V2R_RCAP = 16777216;        // page refs: pid u32 | cs u32
 const V2R_RB = 134217728;
 const V2R_OE = 320;               // result: n @8 | root 32 @16 | summary 80 @48 | value 160 @128
 const V2R_OB = 1426063360;        // V2R_JCAP * V2R_OE
-const V2R_HB = 4096;              // header: jobs @0 | np @8 | gen @16 | canary @24 | soft @32 | flags @40 | cap @48
+const V2R_HB = 4096;              // header: jobs @0 | np @8 | gen @16 | canary @24 | soft @32 | flags @40 | cap @48 | first job @56
 const V2R_CH = 65536;             // leaves of one chunk (merged)
 const V2R_BE = 240;               // branch: lcp @0 | p @8 | first leaf @16 | top @24 | 16 children @32 | hash 32 @160 | ref len @192 | ref 33 @200
 const V2R_BB = 15728640;          // V2R_CH * V2R_BE
@@ -113,6 +113,11 @@ var v2r_nh: u64;
 var v2r_tpl: u64;                 // planning the storage round (ns)
 var v2r_trt: u64;                 // all of v2r_roots (ns)
 var v2r_fx: u64;                  // queued fixes: t | k | p | cnt | hash 32
+var v2r_rj0: u64;                 // the round's first job (the account trie's second round)
+var v2r_apass: u64;               // account buckets planned: 0 all, 1 no slot owner's, 2 the others
+var v2r_afj0: u64;                // the account trie's first job (v2r_fix_all(1))
+var v2r_amark: [u8; 262144];      // staged account (V2_SACAP) whose slots change: 1
+var v2r_aearly: u64;              // account buckets built in the storage round
 @range(65537) var v2r_nfx: u64;
 var v2r_tsb: [u8; 16];
 var v2r_pid: [u64; 16];
@@ -755,7 +760,20 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
             e = e + 1;
             it3 = it3 + 1;
         }
+        let skip = 0;
+        if kind == 1 && v2r_apass != 0 {
+            // pass 1: buckets no account with staged slots is in (their
+            // leaves are final now); pass 2: the others
+            let dep = v2r_adep(s, e);
+            if (v2r_apass == 1 && dep == 1) || (v2r_apass == 2 && dep == 0) {
+                skip = 1;
+            }
+        }
         let nc = 0;
+        if skip == 1 {
+            s = e;
+            continue;
+        }
         if kind == 0 {
             nc = v2_slots_lr(s, e, 0);
         } else {
@@ -778,6 +796,34 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
             }
         }
         s = e;
+    }
+    return 0;
+}
+
+// 1 when a staged account of sorted positions [i, j) has staged slots
+// (its storage root is set by this root's storage round).
+fn v2r_adep(i: u64, j: u64) -> u64 {
+    let s = i;
+    while s < j && s < V2_SACAP fuel V2_SACAP {
+        let ai = v2_u32(0, V2_SSCAP + s);
+        if ai < V2_SACAP && v2r_amark[ai] == 1 {
+            return 1;
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+// The staged accounts of owner groups [0, v2r_ng) marked (on 1) or
+// unmarked (on 0).
+fn v2r_amark_groups(on: u64) -> u64 {
+    let g = 0;
+    while g < v2r_ng && g < V2R_GCAP fuel V2R_GCAP {
+        let ai = pf_r64(v2r_gp(g), V2R_GE, 0);
+        if ai < V2_SACAP {
+            v2r_amark[ai] = on & 1;
+        }
+        g = g + 1;
     }
     return 0;
 }
@@ -1447,7 +1493,8 @@ fn v2r_flush() -> u64 {
 
 // Worker w's jobs (V2R_WMAX: every job) built, a chunk at a time.
 fn v2r_part(w: u64) -> u64 {
-    return v2r_part_r(w, 0, pf_r64(v2r_hp(), V2R_HB, 0));
+    let h = v2r_hp();
+    return v2r_part_r(w, pf_r64(h, V2R_HB, 56), pf_r64(h, V2R_HB, 0));
 }
 
 // Worker w's jobs among [j0, j1) (V2R_WMAX: all of them) built; a reused
@@ -1734,9 +1781,10 @@ fn v2r_round() -> u64 {
     pf_w64(h, V2R_HB, 32, v2_soft);
     pf_w64(h, V2R_HB, 40, v2_flags);
     pf_w64(h, V2R_HB, 48, v2r_cap);
+    pf_w64(h, V2R_HB, 56, v2r_rj0);
     v2r_rounds = wadd(v2r_rounds, 1);
-    v2r_jobs = wadd(v2r_jobs, v2r_nj);
-    if v2r_live <= 1 || v2r_nj < 2 || v2r_j != v2r_sj {
+    v2r_jobs = wadd(v2r_jobs, wsub(v2r_nj, v2r_rj0));
+    if v2r_live <= 1 || wsub(v2r_nj, v2r_rj0) < 2 || v2r_j != v2r_sj {
         v2r_part(V2R_WMAX);
         return 0;
     }
@@ -1759,6 +1807,8 @@ fn v2r_round() -> u64 {
 // now when they are not running), else private.
 fn v2r_begin() -> u64 {
     v2r_setup();
+    v2r_rj0 = 0;
+    v2r_apass = 0;
     v2r_nj = 0;
     v2r_nl = 0;
     v2r_nr = 0;
@@ -3045,7 +3095,7 @@ fn v2r_fix_all(acct: u64) -> u64 {
         let g = 0;
         while g < ng && g < V2R_GCAP fuel V2R_GCAP {
             let t = 0;
-            let j0 = 0;
+            let j0 = v2r_afj0;
             let j1 = v2r_nj;
             if acct == 0 {
                 let ge = v2r_gp(g);
@@ -3091,6 +3141,23 @@ fn v2r_fix_all(acct: u64) -> u64 {
     v2r_ah_final();
     v2r_begin();
     v2r_plan_storage();
+    // the account trie's buckets that no account with staged slots is in:
+    // their leaves are final now, so they build in the storage round
+    let zero = bufaddr(v2_key2);
+    v2_zero32(zero);
+    let ad = v2_tr_d(v2_trp(0));
+    let aj0 = v2r_nj;
+    let aj1 = aj0;
+    let early = 0;
+    if ad >= 1 && v2r_ref == 0 {
+        early = 1;
+        v2r_amark_groups(1);
+        v2r_apass = 1;
+        v2r_plan_trie(0, 1, zero, 0, v2_nsa);
+        v2r_apass = 0;
+        aj1 = v2r_nj;
+        v2r_aearly = wadd(v2r_aearly, wsub(aj1, aj0));
+    }
     v2r_tpl = wadd(v2r_tpl, wsub(v2r_ns(), tp));
     v2r_round();
     let ta = v2r_ns();
@@ -3122,6 +3189,9 @@ fn v2r_fix_all(acct: u64) -> u64 {
         }
         pf_w64(a2, V2_SAE, 208, 1);
         if pf_r64(a2, V2_SAE, 216) == 0 && v2_eq32(sr, bufaddr(v2_eroot)) == 0 {
+            if early == 1 {
+                v2r_amark_groups(0);
+            }
             v2r_end();
             return 8;
         }
@@ -3129,18 +3199,37 @@ fn v2r_fix_all(acct: u64) -> u64 {
     }
     v2r_ta = wadd(v2r_ta, wsub(v2r_ns(), ta));
     // the account trie
-    v2r_nj = 0;
-    v2r_nl = 0;
-    v2r_nr = 0;
-    let zero = bufaddr(v2_key2);
-    v2_zero32(zero);
-    if v2_tr_d(v2_trp(0)) >= 1 {
+    if early == 1 {
+        // its first buckets came with the storage round; the rest (the
+        // accounts whose storage roots were just set) in a round of their own
+        v2r_apply_buckets(0, aj0, aj1);
+        v2r_rj0 = v2r_nj;
+        v2r_apass = 2;
+        v2r_plan_trie(0, 1, zero, 0, v2_nsa);
+        v2r_apass = 0;
+        v2r_amark_groups(0);
+        if v2r_nj > v2r_rj0 {
+            v2r_round();
+            v2r_apply_buckets(0, v2r_rj0, v2r_nj);
+        }
+        v2r_rj0 = 0;
+        v2r_afj0 = aj0;
+        v2r_fix_all(1);
+        v2r_afj0 = 0;
+        v2_sroot(v2_sp(0, 0, 0), out);
+    } else if v2_tr_d(v2_trp(0)) >= 1 {
+        v2r_nj = 0;
+        v2r_nl = 0;
+        v2r_nr = 0;
         v2r_plan_trie(0, 1, zero, 0, v2_nsa);
         v2r_round();
         v2r_apply_buckets(0, 0, v2r_nj);
         v2r_fix_all(1);
         v2_sroot(v2_sp(0, 0, 0), out);
     } else {
+        v2r_nj = 0;
+        v2r_nl = 0;
+        v2r_nr = 0;
         let jw = v2r_job(1, V2X_FA, 0, 0, zero, 0);
         v2r_take(jw, v2_accts_lr(0, v2_nsa));
         if v2r_overlay(jw, V2X_FA, zero, 0, 18446744073709551615) == 0 {
@@ -3207,6 +3296,9 @@ fn v2r_fix_all(acct: u64) -> u64 {
     }
     if i == 17 {
         return v2r_ahbase;
+    }
+    if i == 23 {
+        return v2r_aearly;
     }
     if i == 10 {
         return v2r_nh;
