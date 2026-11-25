@@ -29,15 +29,15 @@
 // 1 in a check build: every value taken from a table is read from the store
 // too, and a difference halts (exit 76)
 const SD2P_CHECK = 0;
-const SD2P_W = 8192;                // ring entries a child reads ahead
-const SD2P_M = 4096;                // margin left when the next child starts
-const SD2P_CAP = 32768;             // cells per table (a power of two)
+const SD2P_W = 32768;               // ring entries the reader reads ahead
+const SD2P_M = 16384;               // margin left when the next window is asked for
+const SD2P_CAP = 131072;            // cells per table (a power of two)
 const SD2P_E = 72;                  // raw key 32, value 32, used 8
 const SD2P_HDR = 64;                // state, epoch, lo, hi, entries
-const SD2P_TB = 2359360;            // SD2P_HDR + SD2P_CAP * SD2P_E
-const SD2P_B = 4718720;             // two tables
-const SD2P_CTL = 4718720;           // then the request: seq, table, lo, epoch, reader pid
-const SD2P_MB = 4722816;            // SD2P_B + 4096
+const SD2P_TB = 9437248;            // SD2P_HDR + SD2P_CAP * SD2P_E
+const SD2P_B = 18874496;            // two tables
+const SD2P_CTL = 18874496;           // then the request: seq, table, lo, epoch, reader pid
+const SD2P_MB = 18878592;           // SD2P_B + 4096
 
 var sd2p_ready: u64;
 var sd2p_mem: u64;
@@ -85,7 +85,7 @@ fn sd2p_cell(t: u64, i: u64) -> u64 {
 fn sd2p_find(t: u64, k: u64) -> u64 {
     let i = load64(k + 8);
     let n = 0;
-    while n < SD2P_CAP fuel 32768 {
+    while n < SD2P_CAP fuel 131072 {
         let c = sd2p_cell(t, i);
         if load64(c + 64) == 0 {
             return c;
@@ -161,7 +161,7 @@ fn sd2p_fill(t: u64, lo: u64) -> u64 {
     let raw = bufaddr(sd2p_raw);
     let val = bufaddr(sd2p_val);
     let k = 0;
-    while k < SD2P_W fuel 8192 {
+    while k < SD2P_W fuel 32768 {
         sd2p_int_key(lo + k, 2, raw);
         sd2r_slot(a, raw, val);
         sd2p_put(t, raw, val);
@@ -239,7 +239,7 @@ fn sd2p_reap() -> u64 {
         sd2p_hi = load64(sd2p_tab(t) + 24);
     }
     sd2p_req = 0;
-    if sd2p_forks % 16 == 0 {
+    if sd2p_forks % 4 == 0 {
         sd2p_log();
     }
     return 0;
