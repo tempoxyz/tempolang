@@ -838,7 +838,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
             pend_release(pend_n, 0, num, 11);
         }
         summary();
-        exit(7);
+        px_exit(7);
     }
     if all_ok && snap_on == 1 && snap_bad == 0 && snap_every != 0 && num % snap_every == 0 {
         if pend_n == 0 {
@@ -995,7 +995,7 @@ fn main() -> u64 {
         if tag == 'V' {
             // V <fork ordinal> <activation timestamp | n>: the chain spec
             if imp_v_line() != 0 {
-                exit(41);
+                px_exit(41);
             }
         } else if tag == 'C' {
             chain = get_dec();
@@ -1017,7 +1017,7 @@ fn main() -> u64 {
             }
         } else if tag == 'T' {
             if nt >= MAX_TX {
-                exit(6);
+                px_exit(6);
             }
             get_hex(txh + nt * 32, 32);
             nt = nt + 1;
@@ -1102,7 +1102,7 @@ fn main() -> u64 {
             }
             snap_get_path(1);
             if snap_load() != 0 {
-                exit(9);
+                px_exit(9);
             }
             if sn_epoch_len != 0 {
                 epoch_len = sn_epoch_len;
@@ -1129,7 +1129,7 @@ fn main() -> u64 {
         } else if tag == '#' {
             skip_line();
         } else {
-            exit(4);
+            px_exit(4);
         }
     }
     // blocks still held at EOF were never proven: given up, and the state
