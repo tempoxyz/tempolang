@@ -3163,20 +3163,16 @@ fn v2r_rg_block(n: u64, seq: u64) -> u64 {
     return v2r_rg_push(r);
 }
 
-<<<<<<< HEAD
-// The ring's head (diagnostics), 0 when it is not mapped.
+// Ring 0's head (diagnostics), 0 when the rings are not mapped.
 fn v2r_rg_head() -> u64 {
     if v2r_rg_on() == 0 {
         return 0;
     }
-    return pf_r64(v2r_rghp(), V2R_RGHB, 0);
+    return pf_r64(v2r_rghp(0), V2R_RGHB, 0);
 }
 
-// The node: every note so far is stale (its lists were cut back).
-=======
 // The node or its build child: every note so far is stale (its lists were
 // cut back).
->>>>>>> origin/wip/m3-sealer-plan
 fn v2r_rg_clear() -> u64 {
     let r = v2r_rg_mine();
     if r > 1 {

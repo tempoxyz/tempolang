@@ -124,7 +124,7 @@ fn sd2x_final(b: u64) -> u64 {
         put(47);
         put_num(v2r_rg_head());
         put(47);
-        put_num(v2r_rgh);
+        put_num(v2r_rgh0);
         put(10);
     }
     return 0;
