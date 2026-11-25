@@ -20,7 +20,11 @@
 #  - root-ahead (store/v2_root.tl 4.3; v2_dst argument 15): d, D, C over
 #    simdisk at every R (in-line), d over a file at odd R (the workers'
 #    op 2, every committed root against tl-trie), mode K at 4 and 8
-#    workers, a lost worker while ahead rounds are out, and mode A's
+#    workers (bucket bases kept across appended layers, extended over
+#    them, and merged by the workers from shared memory: mutants that use
+#    a kept base without the new layers, or drop its leaves in the
+#    builder, fail D, C, U, V or K), a lost worker while ahead rounds are
+#    out, and mode A's
 #    directed checks (a plan over a base that moved, a stale value, a plan
 #    that holds), each of which a mutant of the reuse check fails, and
 #    mode Y's (a kept layer replaced by one of the same size: an epoch
@@ -158,6 +162,12 @@ for w in 4 8; do
         case "$(echo "$out" | tail -n 1)" in
             done) [ $rc -eq 0 ] || { echo "v2_root FAIL K ahead R $w $n rc=$rc"; fail=1; } ;;
             *) echo "v2_root FAIL K ahead R $w $n rc=$rc: $(echo "$out" | grep -v '^ack' | head -3)"; fail=1 ;;
+        esac
+        # the workers built over kept bases (shared: their layer leaves),
+        # kept across appended layers and extended over them
+        ahits "K ahead R $w $n" "$out"
+        case "$(echo "$out" | grep '^v2_ahead ' | tail -n 1)" in
+            *" based=0 "*|*" soft=0 "*|*" extended=0"|"") echo "v2_root FAIL K ahead R $w $n: no base kept across layers: $(echo "$out" | grep '^v2_ahead ' | tail -n 1)"; fail=1 ;;
         esac
     done
 done

@@ -368,6 +368,20 @@ refs, in a second set of shared regions. Workers 1..R-1 build these jobs
 never builds an ahead job when workers run. The notes stay sorted: each
 pass merges the new ones in.
 
+A bucket's base (the delta layers' leaves of its range and its page
+refs) is kept once it is taken. A finalized block appends a layer, which
+used to move the epoch and drop every kept base each block; now an epoch
+that moved only by layers appended on top (the same generation and
+overlay switch, the epoch's layers still the bottom ones by id) keeps
+them: every ahead job planned before is forgotten, and a kept base is
+extended at its next plan with the new layers' leaves of its range (a
+layer that wiped the owner drops the kept leaves and the pages). The
+kept layer leaves live in shared memory: an ahead job names its slice of
+them, and the worker merges its staged leaves over them over its pages,
+so the node neither copies nor merges a kept base. The bucket map
+matches the owner and depth too, since a trie id can hold another owner
+or depth across epochs.
+
 At the root, a storage bucket reuses an ahead summary only when four things
 hold: the base is the one the plan read (superblock generation, delta layer
 count and bytes, overlay switch: the epoch; a pass that sees it move waits
