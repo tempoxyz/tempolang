@@ -139,6 +139,8 @@ var vd_ncode: u64;
 var vd_ccodes: u64;
 var vd_cncode: u64;
 var vd_orc: u64;                // 1: print tl-trie block lines
+var vd_rgposts: u64;            // ring notes posted (argument 15 = 2)
+var vd_rgw: [u8; 48] = "v2_ring posted=| noted=| dropped=| backlog=|";
 var vd_ahead: u64;              // argument 15: root-ahead on
 var vd_ahn: u64;
 var vd_ahblk: u64;
@@ -371,6 +373,18 @@ fn vd_put_slot(a: u64, s: u64) -> u64 {
         if vd_ahn % 8 == 0 {
             v2r_ah_go();
         }
+    } else if vd_ahead == 2 {
+        // the sealer's ring (store/v2_root.tl v2r_rg_post): posted at once,
+        // drained every 8 puts up to this block or the one before (so this
+        // block's notes wait in the ring)
+        st_keccak256(vd_addr + 32 * a, 20, vd_tmp + 6000);
+        st_keccak256(vd_raw + 32 * s, 32, vd_tmp + 6032);
+        v2r_rg_post(vd_tmp + 6000, vd_tmp + 6032, v);
+        vd_rgposts = vd_rgposts + 1;
+        vd_ahn = vd_ahn + 1;
+        if vd_ahn % 8 == 0 {
+            v2r_sl_drain(wsub(vd_ahblk, (vd_ahn / 8) % 2));
+        }
     }
     return 0;
 }
@@ -569,6 +583,22 @@ fn vd_ahead_pop() -> u64 {
     return 0;
 }
 
+fn vd_rgword(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 48 && w < k fuel 48 {
+        if vd_rgw[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 48 && vd_rgw[i] != '|' fuel 48 {
+        put(vd_rgw[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn vd_block() -> u64 {
     if vd_ahead == 1 {
         // notes kept across two blocks of three: stale ones must only miss
@@ -576,10 +606,19 @@ fn vd_block() -> u64 {
         if vd_ahblk % 3 == 0 {
             v2r_ah_clear();
         }
+    } else if vd_ahead == 2 {
+        vd_ahblk = vd_ahblk + 1;
+        v2r_rg_block(vd_ahblk, 0);
+        if vd_ahblk % 3 == 0 {
+            v2r_rg_clear();
+        }
     }
     let rc0 = vd_block1();
     if vd_ahead == 1 {
         v2r_ah_go();
+    } else if vd_ahead == 2 {
+        v2r_rg_block(vd_ahblk, 0);
+        v2r_sl_drain(vd_ahblk);
     }
     return rc0;
 }
@@ -1607,8 +1646,12 @@ fn main() -> u64 {
     vd_orc = vd_arg(11, 0);
     v2r_test_kill(vd_arg(12, 0));
     vd_ahead = vd_arg(15, 0);
-    if vd_ahead == 1 {
+    if vd_ahead == 1 || vd_ahead == 2 {
         v2r_ah_config(1);
+    }
+    if vd_ahead == 2 {
+        // argument 15 = 2: the sealer's ring, drained in this process
+        v2r_rg_init();
     }
     // last: vd_arg reads each argument through vd_path
     let file = 0;
@@ -1898,7 +1941,7 @@ fn main() -> u64 {
         put_num(v2r_stat(3));
         put(10);
     }
-    if vd_ahead == 1 {
+    if vd_ahead != 0 {
         vd_word(15);
         put_num(v2r_stat(12));
         vd_word(16);
@@ -1907,6 +1950,17 @@ fn main() -> u64 {
         put_num(v2r_stat(14));
         vd_word(18);
         put_num(v2r_stat(15));
+        put(10);
+    }
+    if vd_ahead == 2 {
+        vd_rgword(0);
+        put_num(vd_rgposts);
+        vd_rgword(1);
+        put_num(v2r_sl_stat(2));
+        vd_rgword(2);
+        put_num(v2r_sl_stat(0));
+        vd_rgword(3);
+        put_num(v2r_sl_stat(4));
         put(10);
     }
     vd_word(0);

@@ -57,6 +57,16 @@ ahits() {
         *" hits=0 "*|"") echo "v2_root FAIL $1: nothing reused ahead: $(echo "$2" | grep '^v2_ahead ')"; fail=1 ;;
     esac
 }
+# ringok NAME OUTPUT: the ring's notes all read, none dropped or left
+ringok() {
+    l=$(echo "$2" | grep '^v2_ring ')
+    p=$(echo "$l" | sed 's/.*posted=\([0-9]*\).*/\1/')
+    n=$(echo "$l" | sed 's/.*noted=\([0-9]*\).*/\1/')
+    case "$l" in
+        *" dropped=0 backlog=0") [ -n "$p" ] && [ "$p" = "$n" ] && [ "$p" != 0 ] && return 0 ;;
+    esac
+    echo "v2_root FAIL $1: ring $l"; fail=1
+}
 check() {
     # check NAME OUTPUT RC: the last line ends fail=0 and the run exited 0
     last=$(echo "$2" | tail -n 1)
@@ -160,6 +170,26 @@ for w in 4 8; do
             *) echo "v2_root FAIL K ahead R $w $n rc=$rc: $(echo "$out" | grep -v '^ack' | head -3)"; fail=1 ;;
         esac
     done
+done
+# the sealer's ring (argument 15 = 2, store/v2_root.tl v2r_rg_post and
+# v2r_sl_drain in one process): every note posted is read once its block
+# is drained (later blocks wait in the ring), none dropped, and roots reuse
+# what the drains planned, exact against the model (a drain that skips a
+# later block's notes instead of leaving them fails noted=)
+for m in d D C; do
+    for w in 1 4; do
+        out=$("$T/sim" $m $((w * 100 + 31)) $BLOCKS 2 1 0 $w 0 0 0 0 0 0 0 2 2>&1); rc=$?
+        check "ring $m R $w" "$out" $rc
+        ahits "ring $m R $w" "$out"
+        ringok "ring $m R $w" "$out"
+    done
+done
+for w in 4 8; do
+    rm -f "$T/rg.v2"
+    out=$("$T/file" d $((w * 100 + 41)) $BLOCKS 2 1 0 $w 0 0 "$T/rg.v2" 0 0 0 0 2 2>&1); rc=$?
+    check "ring file R $w" "$out" $rc
+    ahits "ring file R $w" "$out"
+    ringok "ring file R $w" "$out"
 done
 # the serial reference
 out=$("$T/sim" d 101 $BLOCKS 4 1 0 1 0 1 2>&1); rc=$?
