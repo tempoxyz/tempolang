@@ -2454,3 +2454,56 @@ the node log (`~/rsb/m3/rootus.py`).
   so there is no root comparison. Since then, d8630e8c (root workers
   take ahead bases as readers) and ccdfa3db (disk2 M3: root-ahead
   planned by a planner process) landed; their own N=3 runs follow.
+
+## Disk2's validator thread at ~9k tx/s: no read waits (2026-11-24)
+
+Whether the validator thread waits on page reads now that disk2 runs about
+9k tx/s on bloat10gf (lead, 2026-11-24 12:15 HST: wire store/uring.tl's
+`ur_get_batch` into v2's read path only if pread and page-fault waits pass
+~5%). Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- Method as above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+  `COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s cold then warm,
+  each run a fresh import under `flock ~/rsb/heavy.lock`. Main 5e5402f3
+  (0.1.0-tempolang+5e5402f367f0-dirty; the dirty file is
+  scripts/storage/stage100.sh, which the bundle does not include). N=3.
+  Load averages (1 min) at the start: 7.87, 14.95, 12.20.
+- The profile: from 75 s after the node answers (the cold phase), for
+  30 s, the validator thread's state and wait channel every 10 ms, and its
+  fault counts and schedstat (run and runqueue time) at both ends. perf was
+  off: attaching `perf -g` to the thread roughly halves disk2's rate on
+  this load (m3's and intake's perf-profiled runs on main also did ~4.6k).
+
+```
+PROFILE_PERF=0 sh scripts/storage/stage100.sh import tempolang@ur   # SD=~/rsb/sd DS=bloat10gf, TL_FRONT_UR=<bundle>
+PROFILE_PERF=0 sh scripts/storage/stage100.sh load tempolang@ur     # x3
+```
+
+| Run | Cold / warm tx/s | Running | Sleeping | In D | Of D: page reads (folio_wait) / journal (jbd2) | Major faults |
+|---|---|---|---|---|---|---|
+| q1 | 8,814 / 8,710 | 81.0% | 18.2% | 0.9% | 0.3% / 0.5% | 0 |
+| q2 | 8,889 / 9,310 | 82.2% | 17.3% | 0.5% | 0.1% / 0.3% | 0 |
+| q3 | 8,895 / 8,662 | 82.2% | 17.1% | 0.7% | 0.4% / 0.3% | 0 |
+
+- **No read waits: `ur_get_batch` stays unwired.** The thread waits on a
+  page read 0.1-0.4% of the window and takes no major fault. Its reads
+  are page-cache hits through pread, which count as running (the 177e2f74
+  profile above puts pread at 2.5% of its CPU). It sleeps 17-18% of the
+  window, 14-15% of it in poll (waiting for work). Its runqueue time
+  (schedstat) is 1.7-1.9 s of the 30 s, about 6%: CPU contention on the
+  shared host, not I/O.
+- **The record cache's slot cap is no longer a halt.** Eviction (98f29132,
+  v2-core) empties the tables at a quiet commit once they pass
+  `TL_V2_CACHE_MIB` (4096) or 3/4 of a table's records. With
+  `TL_V2_SLOTS` at 67,108,864, 3/4 is ~50M slot records (7.6 GB at 152 B),
+  past the 4 GiB budget, so the byte budget fires first. Sizing the slot
+  count from the budget as v2-core proposed (37.7M) gives the same 1 GiB
+  table, because the table rounds up to a power of two, so v1_sizes is
+  unchanged. The node still halts (exit 95) only if the slabs fill with
+  no quiet commit.
+- **d8630e8c measured half rate.** Seven loads at main d8630e8c on
+  this host (four perf-free) did 3,802-4,450 cold tx/s, with the thread
+  50-54% asleep in a socket receive. d8630e8c and ccdfa3db were reverted in
+  5e5402f3 (see "Rerun at main d8630e8c" at the top). Those runs are not
+  in the table.

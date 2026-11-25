@@ -39,7 +39,9 @@
 #   (ca43732), PROFILE (1: during tempolang's cold phase, PROFILE_AT s (20)
 #   after its RPC answers, sample the validator thread's state and wait
 #   channel every 10 ms for PROFILE_S s (30), plus a perf cpu-clock and
-#   sched_switch record of it: $SD/results/$GROUP.prof.*), ACCT (1: the load's
+#   sched_switch record of it: $SD/results/$GROUP.prof.*; PROFILE_PERF=0
+#   skips perf, which halves disk2's rate; PROFILE_IV the state sampling
+#   interval, default 0.01 s), ACCT (1: the load's
 #   node runs under strace of its mmaps and scripts/storage/memacct.py
 #   writes its resident memory per allocation and process every 5 s to
 #   $SD/results/$GROUP.acct/; root only).
@@ -184,16 +186,25 @@ profile() { # impl
     sleep "$at"
     pid=$(pgrep -o -f sx_validator_full || :); [ -n "$pid" ] || exit 0
     log "profile: validator thread $pid for $s s"
-    if command -v perf > /dev/null; then
+    # PROFILE_PERF=0: no perf (attaching perf -g halves disk2's rate on
+    # bloat10gf, so the thread then mostly waits for work); the /proc
+    # samples below cost nothing measurable
+    if [ "${PROFILE_PERF:-1}" = 1 ] && command -v perf > /dev/null; then
       perf record -q -e cpu-clock -F 999 -g -t "$pid" -o "$out.cpu.data" -- sleep "$s" > /dev/null 2>&1 &
       perf record -q -e sched:sched_switch -g -t "$pid" -o "$out.sw.data" -- sleep "$s" > /dev/null 2>&1 &
     fi
+    # the thread's faults, block-I/O delay (delayacct ticks) and run / runqueue
+    # times at the start and end of the window
+    awk '{ print "stat0 minflt", $10, "majflt", $12, "blkio_ticks", $42 }' "/proc/$pid/task/$pid/stat" > "$out.counters" 2> /dev/null || :
+    echo "schedstat0 $(cat /proc/$pid/task/$pid/schedstat 2> /dev/null)" >> "$out.counters"
     # the thread's state (R running, S sleeping, D waiting on I/O) and wait channel
     t=$(( $(date +%s) + s ))
     while [ "$(date +%s)" -lt $t ] && [ -r "/proc/$pid/task/$pid/stat" ]; do
       echo "$(cut -d' ' -f3 "/proc/$pid/task/$pid/stat" 2> /dev/null) $(cat "/proc/$pid/task/$pid/wchan" 2> /dev/null)"
-      sleep 0.01
+      sleep "${PROFILE_IV:-0.01}"
     done > "$out.states"
+    awk '{ print "stat1 minflt", $10, "majflt", $12, "blkio_ticks", $42 }' "/proc/$pid/task/$pid/stat" >> "$out.counters" 2> /dev/null || :
+    echo "schedstat1 $(cat /proc/$pid/task/$pid/schedstat 2> /dev/null)" >> "$out.counters"
     wait
     awk '{ n++; s[$1]++; if ($1 != "R") w[$1 " " $2]++ }
       END { for (k in s) printf "state %s %d %.1f%%\n", k, s[k], 100 * s[k] / n
