@@ -270,13 +270,15 @@ var sd2e_m6: [u8; 32] = "state_disk2: filters absent ";
 var sd2e_m7: [u8; 16] = " built ";
 var sd2e_m8: [u8; 16] = " on ";
 var sd2e_m9: [u8; 16] = " off ";
+var sd2e_m10: [u8; 16] = " pages ";
+var sd2e_m11: [u8; 16] = " restarts ";
 var sd2e_nidle: u64;
 
 // Every 1024 commits of the store's owner: the owner key filters'
 // counters (store/v2.tl v2f_*), once one was built.
 fn sd2e_flog() -> u64 {
     sd2e_nidle = wadd(sd2e_nidle, 1);
-    if sd2e_nidle % 1024 != 0 || v2f_stat(1) == 0 {
+    if sd2e_nidle % 256 != 0 || v2f_stat(4) == 0 {
         return 0;
     }
     sd2e_puts(bufaddr(sd2e_m6), 32);
@@ -287,6 +289,10 @@ fn sd2e_flog() -> u64 {
     put_num(v2f_stat(2));
     sd2e_puts(bufaddr(sd2e_m9), 16);
     put_num(v2f_stat(3));
+    sd2e_puts(bufaddr(sd2e_m10), 16);
+    put_num(v2f_stat(4));
+    sd2e_puts(bufaddr(sd2e_m11), 16);
+    put_num(v2f_stat(5));
     put(10);
     return 0;
 }
