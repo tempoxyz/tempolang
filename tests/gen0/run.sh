@@ -137,6 +137,19 @@ if "$T/gen0" "$D/recop.tl" tlro > "$T/recop.mod.tl" && grep -q 'fn tlro_vld(k0: 
 else
   echo "FAIL gen0 recop: gen0 rejects tests/gen0/recop.tl or its module lacks the op record runtime"; fail=1
 fi
+# strarg.tl: an abi op's string argument written to its record's string
+# cell (the node runs the generated validator_config_v2_node module's
+# setIpAddresses, which tests/node/pcvec/vc2_ip.txt checks), and P_vend
+# forgetting the record before its stores (a failed store's call too)
+if "$T/gen0" "$D/strarg.tl" tlsa > "$T/strarg.mod.tl" && grep -q 'fn tlsa_vsa(h: u64, t: u64, k: u64)' "$T/strarg.mod.tl" &&
+   grep -q 'if np_need(n, 2) == 0 || t_str(inp, n, 1, 0, bufaddr(tlsa_sa) + 0) == 0 {' "$T/strarg.mod.tl" &&
+   grep -q 'lr_set(a + 32, 0xffffffffffffff01, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);' "$T/strarg.mod.tl" &&
+   grep -q 'if s == tlsa_S_r_name && tlsa_vsa(w + 32, t, 1) {' "$T/strarg.mod.tl" &&
+   grep -A4 'fn tlsa_vend(e: u64)' "$T/strarg.mod.tl" | grep -q 'tlsa_vll = 0;'; then
+  echo "PASS gen0 strarg: a string argument written to the op record's string"
+else
+  echo "FAIL gen0 strarg: gen0 rejects tests/gen0/strarg.tl or its module lacks the string argument"; fail=1
+fi
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1

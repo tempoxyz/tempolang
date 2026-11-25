@@ -1194,6 +1194,9 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              instead takes (numeric_key, out20), writing
 //                              exactly 20 bytes only on NP_OK
 // An abi's "arg P = N" passes the constant N as P (not in the calldata).
+// An abi's "arg P string FN" decodes P, a bytes32 parameter, as an ABI
+// string through the host FN, for a string cell of the op's record
+// (g0_sxarg).
 // An abi op's u64 parameter is an ABI uint64 and "arg P enum K" a uint8
 // below K (from T11 a dirty word, or K and above, reverts empty; before,
 // the low bytes).
@@ -1797,6 +1800,16 @@ fn g0_hook() -> u64 {
             g0_emo[g0_nem] = o;
             g0_emf[g0_nem] = f;
             g0_nem = g0_nem + 1;
+        } else if g0_nis(t, 8) {
+            // an abi declaration's "arg P string FN": the op record
+            // runtime's string arguments (g0_sx)
+            let q = t + 2;
+            while q + 2 < nd_end[i] fuel MAX_TOKS {
+                if g0_nis(q, 17) && g0_nis(q + 2, 35) {
+                    g0_hassa = 1;
+                }
+                q = q + 1;
+            }
         }
         i = i + 1;
     }
@@ -2963,7 +2976,7 @@ var g0_qrm: u64;
 // 1 when an abi op reads or writes rec cells (the op record runtime)
 var g0_qops: u64;
 var g0_qkt: u64;
-var g0_qx: [u8; 13931] = "\n// ---- record views (gen0: node slot C = N rec W word K .., packed B) ----\n// Records: element i of a Vec of W-word structs at slot N, its word K at\n// keccak256(pad32(N)) + W i + K, read whole as the reference's Storable\n// load (each word metered in order, a string's head word, then its data\n// words) and returned as an ABI tuple: a static field right-aligned in its\n// word, a string as its offset and tail. $_vb: the record's base slot 0,\n// word slot 32, word 64, string data base 96, data slot 128, data word\n// 160, list base 192, list slot 224.\nvar $_vb: u64;\nvar $_verr: u64;\n\nfn $_vbuf() -> u64 {\n    if $_vb == 0 {\n        $_vb = nd_alloc(256);\n        hd_zero($_vb, 256);\n    }\n    return $_vb;\n}\n\n// The string whose head word is slot s32, as an ABI string at np_o() + at\n// (bytes_like.rs: a short one in its head, its length half of byte 31; a\n// long one's length half its head, its data from keccak256(s32)): the\n// bytes written, or 0 with $_verr set.\nfn $_vstr(s32: u64, at: u64) -> u64 {\n    let b = $_vbuf();\n    let r = np_sload(#, s32, b + 64);\n    if r != NP_OK {\n        $_verr = r;\n        return 0;\n    }\n    let o = np_o();\n    if at > NP_OUTCAP - 64 {\n        // unreachable: a read past 16 MiB of output costs more gas than a block holds\n        $_verr = np_uns(148);\n        return 0;\n    }\n    if (load8(b + 95) & 1) == 0 {\n        let l = load8(b + 95) / 2;\n        if l > 31 {\n            // unreachable: Rust Fatal (a short head's length); only the precompile writes heads\n            $_verr = np_uns(142);\n            return 0;\n        }\n        np_u64_32(o + at, l);\n        if l == 0 {\n            return 32;\n        }\n        hd_zero(o + at + 32, 32);\n        hd_copy(o + at + 32, b + 64, l);\n        return 64;\n    }\n    if hd_iszero(b + 64, 24) == 0 || np_be(b + 88, 8) / 2 > 0xffffffff {\n        // a length past u32: Panic(0x11), as the reference's checked load\n        np_rev(0x4e487b71);\n        hd_zero(np_o() + 4, 32);\n        store8(np_o() + 35, 17);\n        np_out_len = 36;\n        $_verr = NP_REV;\n        return 0;\n    }\n    let l = np_be(b + 88, 8) / 2;\n    let w = (l + 31) / 32 * 32;\n    if at + 32 + w > NP_OUTCAP {\n        // unreachable: a string past 16 MiB costs more gas than a block holds\n        $_verr = np_uns(148);\n        return 0;\n    }\n    np_u64_32(o + at, l);\n    keccak256(s32, 32, b + 96);\n    let i = 0;\n    while i * 32 < l fuel 524288 {\n        np_slot_add(b + 128, b + 96, i);\n        r = np_sload(#, b + 128, b + 160);\n        if r != NP_OK {\n            $_verr = r;\n            return 0;\n        }\n        let c = l - i * 32;\n        if c > 32 {\n            c = 32;\n        }\n        hd_zero(o + at + 32 + i * 32, 32);\n        hd_copy(o + at + 32 + i * 32, b + 160, c);\n        i = i + 1;\n    }\n    return 32 + w;\n}\n~\n// Record i as its ABI tuple at np_o() + at: its bytes, or 0 with $_verr\n// set.\nfn $_vrec(i: u64, at: u64) -> u64 {\n    let b = $_vbuf();\n    let o = np_o() + at;\n    if at > NP_OUTCAP - ~ {\n        // unreachable: a read past 16 MiB of output costs more gas than a block holds\n        $_verr = np_uns(148);\n        return 0;\n    }\n    hd_u64_32(b + 32, ~);\n    keccak256(b + 32, 32, b);\n    let k = 0;\n    while k < ~ fuel ~ {\n        np_slot_add(b, b, i);\n        k = k + 1;\n    }\n    let t = ~;\n~    let r = NP_OK;\n~    let n = 0;\n~    np_slot_add(b + 32, b, ~);\n    np_u64_32(o + ~, t);\n    n = $_vstr(b + 32, at + t);\n    if n == 0 {\n        return 0;\n    }\n    t = t + n;\n~);\n    r = np_sload(#, b + 32, b + 64);\n    if r != NP_OK {\n        $_verr = r;\n        return 0;\n    }\n~    hd_zero(o + ~, ~);\n~    hd_copy(o + ~, b + 64 + ~    return t;\n}\n\n// An abi's returns rec G: record G (a u64 the op set) as the call's one\n// tuple.\nfn $_vone(g: u64) -> u64 {\n    if load64(g + 8) != 0 || load64(g + 16) != 0 || load64(g + 24) != 0 {\n        // unreachable: the op sets G to a u64 index\n        return np_uns(148);\n    }\n    $_verr = NP_OK;\n    np_u64_32(np_o(), 32);\n    let n = $_vrec(load64(g), 32);\n    if $_verr != NP_OK {\n        return $_verr;\n    }\n    np_out_len = 32 + n;\n    return NP_OK;\n}\n~        return $_vone(~);\n    }\n~    if sel == ~ {\n        return $_veach();\n    }\n~\n// view rec = SEL each L C: the records list L names, as an ABI tuple[]:\n// L a Vec of B-byte values packed 32 / B to a slot (element j in slot\n// keccak256(pad32(LN)) + j / (32 / B), its low-order bytes first), each a\n// record's 1-based index; C its length (Panic(0x11) past u32).\nfn $_veach() -> u64 {\n    let b = $_vbuf();\n    let o = np_o();\n    hd_u64_32(b + 224, ~);\n    let r = np_sload(#, b + 224, b + 64);\n    if r != NP_OK {\n        return r;\n    }\n    if hd_iszero(b + 64, 28) == 0 {\n        // a length past u32: Panic(0x11), as the reference's checked load\n        np_rev(0x4e487b71);\n        hd_zero(np_o() + 4, 32);\n        store8(np_o() + 35, 17);\n        np_out_len = 36;\n        return NP_REV;\n    }\n    let cnt = np_be(b + 88, 8);\n    if 64 + 32 * cnt > NP_OUTCAP {\n        // unreachable: 524k records cost more gas than a block holds\n        return np_uns(148);\n    }\n    np_u64_32(o, 32);\n    np_u64_32(o + 32, cnt);\n    hd_u64_32(b + 224, ~);\n    keccak256(b + 224, 32, b + 192);\n    let at = 64 + 32 * cnt;\n    let i = 0;\n    while i < cnt fuel 524288 {\n        np_slot_add(b + 224, b + 192, i / ~);\n        r = np_sload(#, b + 224, b + 64);\n        if r != NP_OK {\n            return r;\n        }\n        let g = np_be(b + 64 + ~ - ~ * (i % ~), ~);\n        if g == 0 {\n            // unreachable: the list's record indexes are 1-based\n            return np_uns(150);\n        }\n        np_u64_32(o + 64 + 32 * i, at - 64);\n        $_verr = NP_OK;\n        let n = $_vrec(g - 1, at);\n        if $_verr != NP_OK {\n            return $_verr;\n        }\n        at = at + n;\n        i = i + 1;\n    }\n    np_out_len = at;\n    return NP_OK;\n}\n~\n// A text cell's view (view text C = SEL): the string whose head is slot\n// n as the call's one ABI string.\nfn $_vtext(n: u64) -> u64 {\n    let b = $_vbuf();\n    hd_u64_32(b + 32, n);\n    $_verr = NP_OK;\n    np_u64_32(np_o(), 32);\n    let l = $_vstr(b + 32, 32);\n    if $_verr != NP_OK {\n        return $_verr;\n    }\n    np_out_len = 32 + l;\n    return NP_OK;\n}\n~ {\n        return $_vtext(~\n// Record k (the word at k holds its address key) as its ABI tuple at\n// np_o() + at; kf: its key field from the key (an each view's element):\n// its bytes, or 0 with $_verr set.\nvar $_vkey: [u8; 32];\n\nfn $_vrec(k: u64, at: u64, kf: u64) -> u64 {\n    let b = $_vbuf();\n    let o = np_o() + at;\n    if at > NP_OUTCAP - ~ {\n        // unreachable: a read past 16 MiB of output costs more gas than a block holds\n        $_verr = np_uns(148);\n        return 0;\n    }\n    hd_map(b, k + 12, 20, ~);\n    let t = ~    hd_zero(o + ~, 32);\n    store8(o + ~, hd_iszero(b + 64 + ~) == 0);\n~    if kf != 0 {\n        hd_zero(o + ~, 12);\n        hd_copy(o + ~, k + 12, 20);\n    }\n~\n// An abi's returns rec G (G an address): record G as the call's one\n// tuple.\nfn $_vone(g: u64) -> u64 {\n    w_to_be(bufaddr($_vkey), 0, g);\n    $_verr = NP_OK;\n    np_u64_32(np_o(), 32);\n    let n = $_vrec(bufaddr($_vkey), 32, 0);\n    if $_verr != NP_OK {\n        return $_verr;\n    }\n    np_out_len = 32 + n;\n    return NP_OK;\n}\n~    return t;\n}\n~\n// view rec = SEL each L C [key F]: the records the address vec L names\n// (element j at keccak256(pad32(LN)) + j, its low 20 bytes), C its length\n// (Panic(0x11) past u32), as an ABI tuple[]; key F: field F is the element.\nfn $_veach() -> u64 {\n    let b = $_vbuf();\n    let o = np_o();\n    hd_u64_32(b + 224, ~);\n    let r = np_sload(#, b + 224, b + 64);\n    if r != NP_OK {\n        return r;\n    }\n    if hd_iszero(b + 64, 28) == 0 {\n        // a length past u32: Panic(0x11), as the reference's checked load\n        np_rev(0x4e487b71);\n        hd_zero(np_o() + 4, 32);\n        store8(np_o() + 35, 17);\n        np_out_len = 36;\n        return NP_REV;\n    }\n    let cnt = np_be(b + 88, 8);\n    if 64 + 32 * cnt > NP_OUTCAP {\n        // unreachable: 524k records cost more gas than a block holds\n        return np_uns(148);\n    }\n    np_u64_32(o, 32);\n    np_u64_32(o + 32, cnt);\n    hd_u64_32(b + 224, ~);\n    keccak256(b + 224, 32, b + 192);\n    let at = 64 + 32 * cnt;\n    let i = 0;\n    while i < cnt fuel 524288 {\n        np_slot_add(b + 224, b + 192, i);\n        r = np_sload(#, b + 224, bufaddr($_vkey));\n        if r != NP_OK {\n            return r;\n        }\n        np_u64_32(o + 64 + 32 * i, at - 64);\n        $_verr = NP_OK;\n        let n = $_vrec(bufaddr($_vkey), at, ~);\n        if $_verr != NP_OK {\n            return $_verr;\n        }\n        at = at + n;\n        i = i + 1;\n    }\n    np_out_len = at;\n    return NP_OK;\n}\n~\n// An op's record (an abi op reads or writes rec cells): the record at the\n// op's one key, loaded whole at its first access as the views read it\n// (each word metered in order, a string's head and then its data words),\n// its words at $_vwb(), its strings' bytes at $_vs + 65536 K, and stored\n// whole at the op's end when it wrote and returned (the reference's\n// validators[i].write(v): a whole word stored as is; a word of fields\n// loaded again before T4, its bytes no field holds zeroed from T4; a\n// string FULL, np_store_str).\nvar $_vw: u64;\nvar $_vs: u64;\nvar $_vl: [u64; 64];\nvar $_vll: u64;\nvar $_vk: u64;\nvar $_vd: u64;\n\n@once fn $_vwb() -> u64 {\n    if $_vw == 0 {\n        $_vw = nd_alloc(~);\n        $_vs = nd_mmap(~);\n    }\n    return $_vw;\n}\n\n// The string whose head is slot s32: its head into h32, its bytes into\n// $_vs + 65536 k, its length into $_vl[k]: NP status.\nfn $_vlds(s32: u64, h32: u64, k: u64) -> u64 {\n    let r = np_sload(#, s32, h32);\n    if r != NP_OK {\n        return r;\n    }\n    let d = $_vs + 65536 * (k & 63);\n    if (load8(h32 + 31) & 1) == 0 {\n        let l = load8(h32 + 31) / 2;\n        if l > 31 {\n            // unreachable: Rust Fatal (a short head's length); only the precompile writes heads\n            return np_uns(142);\n        }\n        hd_copy(d, h32, l);\n        $_vl[k & 63] = l;\n        return NP_OK;\n    }\n    if hd_iszero(h32, 24) == 0 || np_be(h32 + 24, 8) / 2 > 0xffffffff {\n        // a length past u32: Panic(0x11), as the reference's checked load\n        np_rev(0x4e487b71);\n        hd_zero(np_o() + 4, 32);\n        store8(np_o() + 35, 17);\n        np_out_len = 36;\n        return NP_REV;\n    }\n    let l = np_be(h32 + 24, 8) / 2;\n    if l > 65536 {\n        // unreachable: only calldata-bounded strings are stored\n        return np_uns(143);\n    }\n    let b = $_vbuf();\n    keccak256(s32, 32, b + 96);\n    let i = 0;\n    while i * 32 < l fuel 2048 {\n        np_slot_add(b + 128, b + 96, i);\n        r = np_sload(#, b + 128, b + 160);\n        if r != NP_OK {\n            return r;\n        }\n        let c = l - i * 32;\n        if c > 32 {\n            c = 32;\n        }\n        hd_copy(d + i * 32, b + 160, c);\n        i = i + 1;\n    }\n    $_vl[k & 63] = l;\n    return NP_OK;\n}\n\n// Record slot base of key i at b (keccak256(pad32(N)) + W i).\nfn $_vbase(b: u64, i: u64) -> u64 {\n    hd_u64_32(b + 32, ~);\n    keccak256(b + 32, 32, b);\n    let k = 0;\n    while k < ~ fuel ~ {\n        np_slot_add(b, b, i);\n        k = k + 1;\n    }\n    return 0;\n}\n\n// The op's record at key word k0, loaded on its first access.\nfn $_vld(k0: u64) -> u64 {\n    if $_err != NP_OK {\n        return 0;\n    }\n    if load64(k0 + 8) != 0 || load64(k0 + 16) != 0 || load64(k0 + 24) != 0 {\n        // unreachable: a record's key is a u64\n        $_err = np_uns(77);\n        return 0;\n    }\n    let i = load64(k0);\n    if $_vll != 0 {\n        if $_vk != i {\n            // unreachable: an op reads one record\n            $_err = np_uns(77);\n        }\n        return 0;\n    }\n    $_vll = 1;\n    $_vk = i;\n    let w = $_vwb();\n    let b = $_vbuf();\n    $_vbase(b, i);\n    let r = NP_OK;\n~    np_slot_add(b + 32, b, ~);\n    r = np_sload(#, b + 32, w + ~);\n    if r != NP_OK {\n        $_err = r;\n        return 0;\n    }\n~);\n    r = $_vlds(b + 32, w + ~);\n    if r != NP_OK {\n        $_err = r;\n        return 0;\n    }\n~    return 0;\n}\n\n@grant(rawstate) fn $_vget(d: u64, s: u64, k0: u64) -> u64 {\n    lr_zero(d);\n    $_vld(k0);\n    if $_err != NP_OK {\n        return 0;\n    }\n    let w = $_vwb();\n~    if s == ~ {\n        return w_from_be(d, w, ~);\n    }\n~    return 0;\n}\n\n@grant(rawstate) fn $_vput(s: u64, k0: u64, v: u64) -> u64 {\n    $_vld(k0);\n    if $_err != NP_OK {\n        return 0;\n    }\n    let w = $_vwb();\n    let t = $_vbuf() + 192;\n    w_to_be(t, 0, v);\n    $_vd = 1;\n~ {\n        if hd_eq(w + ~, t, 32) == 0 {\n            // unreachable: a string's word is only copied to itself\n            $_err = np_uns(76);\n        }\n        return 0;\n    }\n~ {\n        hd_copy(w + ~, t + ~);\n        return 0;\n    }\n~    return 0;\n}\n\n// The op's end: its record stored whole when it wrote and returned.\nfn $_vend(e: u64) -> u64 {\n    if $_vd != 0 && e == 0 && $_err == NP_OK {\n        let w = $_vwb();\n        let b = $_vbuf();\n        $_vbase(b, $_vk);\n        let r = NP_OK;\n~        np_slot_add(b + 32, b, ~);\n        r = np_sstore(#, b + 32, w + ~);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n~);\n        if gas_tempo < Fork.T4 {\n            r = np_sload(#, b + 32, b + 64);\n            if r != NP_OK {\n                $_err = r;\n                return 0;\n            }\n        } else {\n~            hd_zero(w + ~);\n~        }\n        r = np_sstore(#, b + 32, w + ~);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n~);\n        r = np_store_str(#, b + 32, $_vs + 65536 * ~);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n~    }\n    $_vll = 0;\n    $_vd = 0;\n    return 0;\n}\n~    if $_m != 0 && $_vis(s) {\n        return $_vget(d, s, k0);\n    }\n~    if $_m != 0 && $_vis(s) {\n        return $_vput(s, k0, v);\n    }\n~        $_vend(e);\n~\nfn $_vis(s: u64) -> u64 {\n    return ~ || ~;\n}\n~";
+var g0_qx: [u8; 14049] = "\n// ---- record views (gen0: node slot C = N rec W word K .., packed B) ----\n// Records: element i of a Vec of W-word structs at slot N, its word K at\n// keccak256(pad32(N)) + W i + K, read whole as the reference's Storable\n// load (each word metered in order, a string's head word, then its data\n// words) and returned as an ABI tuple: a static field right-aligned in its\n// word, a string as its offset and tail. $_vb: the record's base slot 0,\n// word slot 32, word 64, string data base 96, data slot 128, data word\n// 160, list base 192, list slot 224.\nvar $_vb: u64;\nvar $_verr: u64;\n\nfn $_vbuf() -> u64 {\n    if $_vb == 0 {\n        $_vb = nd_alloc(256);\n        hd_zero($_vb, 256);\n    }\n    return $_vb;\n}\n\n// The string whose head word is slot s32, as an ABI string at np_o() + at\n// (bytes_like.rs: a short one in its head, its length half of byte 31; a\n// long one's length half its head, its data from keccak256(s32)): the\n// bytes written, or 0 with $_verr set.\nfn $_vstr(s32: u64, at: u64) -> u64 {\n    let b = $_vbuf();\n    let r = np_sload(#, s32, b + 64);\n    if r != NP_OK {\n        $_verr = r;\n        return 0;\n    }\n    let o = np_o();\n    if at > NP_OUTCAP - 64 {\n        // unreachable: a read past 16 MiB of output costs more gas than a block holds\n        $_verr = np_uns(148);\n        return 0;\n    }\n    if (load8(b + 95) & 1) == 0 {\n        let l = load8(b + 95) / 2;\n        if l > 31 {\n            // unreachable: Rust Fatal (a short head's length); only the precompile writes heads\n            $_verr = np_uns(142);\n            return 0;\n        }\n        np_u64_32(o + at, l);\n        if l == 0 {\n            return 32;\n        }\n        hd_zero(o + at + 32, 32);\n        hd_copy(o + at + 32, b + 64, l);\n        return 64;\n    }\n    if hd_iszero(b + 64, 24) == 0 || np_be(b + 88, 8) / 2 > 0xffffffff {\n        // a length past u32: Panic(0x11), as the reference's checked load\n        np_rev(0x4e487b71);\n        hd_zero(np_o() + 4, 32);\n        store8(np_o() + 35, 17);\n        np_out_len = 36;\n        $_verr = NP_REV;\n        return 0;\n    }\n    let l = np_be(b + 88, 8) / 2;\n    let w = (l + 31) / 32 * 32;\n    if at + 32 + w > NP_OUTCAP {\n        // unreachable: a string past 16 MiB costs more gas than a block holds\n        $_verr = np_uns(148);\n        return 0;\n    }\n    np_u64_32(o + at, l);\n    keccak256(s32, 32, b + 96);\n    let i = 0;\n    while i * 32 < l fuel 524288 {\n        np_slot_add(b + 128, b + 96, i);\n        r = np_sload(#, b + 128, b + 160);\n        if r != NP_OK {\n            $_verr = r;\n            return 0;\n        }\n        let c = l - i * 32;\n        if c > 32 {\n            c = 32;\n        }\n        hd_zero(o + at + 32 + i * 32, 32);\n        hd_copy(o + at + 32 + i * 32, b + 160, c);\n        i = i + 1;\n    }\n    return 32 + w;\n}\n~\n// Record i as its ABI tuple at np_o() + at: its bytes, or 0 with $_verr\n// set.\nfn $_vrec(i: u64, at: u64) -> u64 {\n    let b = $_vbuf();\n    let o = np_o() + at;\n    if at > NP_OUTCAP - ~ {\n        // unreachable: a read past 16 MiB of output costs more gas than a block holds\n        $_verr = np_uns(148);\n        return 0;\n    }\n    hd_u64_32(b + 32, ~);\n    keccak256(b + 32, 32, b);\n    let k = 0;\n    while k < ~ fuel ~ {\n        np_slot_add(b, b, i);\n        k = k + 1;\n    }\n    let t = ~;\n~    let r = NP_OK;\n~    let n = 0;\n~    np_slot_add(b + 32, b, ~);\n    np_u64_32(o + ~, t);\n    n = $_vstr(b + 32, at + t);\n    if n == 0 {\n        return 0;\n    }\n    t = t + n;\n~);\n    r = np_sload(#, b + 32, b + 64);\n    if r != NP_OK {\n        $_verr = r;\n        return 0;\n    }\n~    hd_zero(o + ~, ~);\n~    hd_copy(o + ~, b + 64 + ~    return t;\n}\n\n// An abi's returns rec G: record G (a u64 the op set) as the call's one\n// tuple.\nfn $_vone(g: u64) -> u64 {\n    if load64(g + 8) != 0 || load64(g + 16) != 0 || load64(g + 24) != 0 {\n        // unreachable: the op sets G to a u64 index\n        return np_uns(148);\n    }\n    $_verr = NP_OK;\n    np_u64_32(np_o(), 32);\n    let n = $_vrec(load64(g), 32);\n    if $_verr != NP_OK {\n        return $_verr;\n    }\n    np_out_len = 32 + n;\n    return NP_OK;\n}\n~        return $_vone(~);\n    }\n~    if sel == ~ {\n        return $_veach();\n    }\n~\n// view rec = SEL each L C: the records list L names, as an ABI tuple[]:\n// L a Vec of B-byte values packed 32 / B to a slot (element j in slot\n// keccak256(pad32(LN)) + j / (32 / B), its low-order bytes first), each a\n// record's 1-based index; C its length (Panic(0x11) past u32).\nfn $_veach() -> u64 {\n    let b = $_vbuf();\n    let o = np_o();\n    hd_u64_32(b + 224, ~);\n    let r = np_sload(#, b + 224, b + 64);\n    if r != NP_OK {\n        return r;\n    }\n    if hd_iszero(b + 64, 28) == 0 {\n        // a length past u32: Panic(0x11), as the reference's checked load\n        np_rev(0x4e487b71);\n        hd_zero(np_o() + 4, 32);\n        store8(np_o() + 35, 17);\n        np_out_len = 36;\n        return NP_REV;\n    }\n    let cnt = np_be(b + 88, 8);\n    if 64 + 32 * cnt > NP_OUTCAP {\n        // unreachable: 524k records cost more gas than a block holds\n        return np_uns(148);\n    }\n    np_u64_32(o, 32);\n    np_u64_32(o + 32, cnt);\n    hd_u64_32(b + 224, ~);\n    keccak256(b + 224, 32, b + 192);\n    let at = 64 + 32 * cnt;\n    let i = 0;\n    while i < cnt fuel 524288 {\n        np_slot_add(b + 224, b + 192, i / ~);\n        r = np_sload(#, b + 224, b + 64);\n        if r != NP_OK {\n            return r;\n        }\n        let g = np_be(b + 64 + ~ - ~ * (i % ~), ~);\n        if g == 0 {\n            // unreachable: the list's record indexes are 1-based\n            return np_uns(150);\n        }\n        np_u64_32(o + 64 + 32 * i, at - 64);\n        $_verr = NP_OK;\n        let n = $_vrec(g - 1, at);\n        if $_verr != NP_OK {\n            return $_verr;\n        }\n        at = at + n;\n        i = i + 1;\n    }\n    np_out_len = at;\n    return NP_OK;\n}\n~\n// A text cell's view (view text C = SEL): the string whose head is slot\n// n as the call's one ABI string.\nfn $_vtext(n: u64) -> u64 {\n    let b = $_vbuf();\n    hd_u64_32(b + 32, n);\n    $_verr = NP_OK;\n    np_u64_32(np_o(), 32);\n    let l = $_vstr(b + 32, 32);\n    if $_verr != NP_OK {\n        return $_verr;\n    }\n    np_out_len = 32 + l;\n    return NP_OK;\n}\n~ {\n        return $_vtext(~\n// Record k (the word at k holds its address key) as its ABI tuple at\n// np_o() + at; kf: its key field from the key (an each view's element):\n// its bytes, or 0 with $_verr set.\nvar $_vkey: [u8; 32];\n\nfn $_vrec(k: u64, at: u64, kf: u64) -> u64 {\n    let b = $_vbuf();\n    let o = np_o() + at;\n    if at > NP_OUTCAP - ~ {\n        // unreachable: a read past 16 MiB of output costs more gas than a block holds\n        $_verr = np_uns(148);\n        return 0;\n    }\n    hd_map(b, k + 12, 20, ~);\n    let t = ~    hd_zero(o + ~, 32);\n    store8(o + ~, hd_iszero(b + 64 + ~) == 0);\n~    if kf != 0 {\n        hd_zero(o + ~, 12);\n        hd_copy(o + ~, k + 12, 20);\n    }\n~\n// An abi's returns rec G (G an address): record G as the call's one\n// tuple.\nfn $_vone(g: u64) -> u64 {\n    w_to_be(bufaddr($_vkey), 0, g);\n    $_verr = NP_OK;\n    np_u64_32(np_o(), 32);\n    let n = $_vrec(bufaddr($_vkey), 32, 0);\n    if $_verr != NP_OK {\n        return $_verr;\n    }\n    np_out_len = 32 + n;\n    return NP_OK;\n}\n~    return t;\n}\n~\n// view rec = SEL each L C [key F]: the records the address vec L names\n// (element j at keccak256(pad32(LN)) + j, its low 20 bytes), C its length\n// (Panic(0x11) past u32), as an ABI tuple[]; key F: field F is the element.\nfn $_veach() -> u64 {\n    let b = $_vbuf();\n    let o = np_o();\n    hd_u64_32(b + 224, ~);\n    let r = np_sload(#, b + 224, b + 64);\n    if r != NP_OK {\n        return r;\n    }\n    if hd_iszero(b + 64, 28) == 0 {\n        // a length past u32: Panic(0x11), as the reference's checked load\n        np_rev(0x4e487b71);\n        hd_zero(np_o() + 4, 32);\n        store8(np_o() + 35, 17);\n        np_out_len = 36;\n        return NP_REV;\n    }\n    let cnt = np_be(b + 88, 8);\n    if 64 + 32 * cnt > NP_OUTCAP {\n        // unreachable: 524k records cost more gas than a block holds\n        return np_uns(148);\n    }\n    np_u64_32(o, 32);\n    np_u64_32(o + 32, cnt);\n    hd_u64_32(b + 224, ~);\n    keccak256(b + 224, 32, b + 192);\n    let at = 64 + 32 * cnt;\n    let i = 0;\n    while i < cnt fuel 524288 {\n        np_slot_add(b + 224, b + 192, i);\n        r = np_sload(#, b + 224, bufaddr($_vkey));\n        if r != NP_OK {\n            return r;\n        }\n        np_u64_32(o + 64 + 32 * i, at - 64);\n        $_verr = NP_OK;\n        let n = $_vrec(bufaddr($_vkey), at, ~);\n        if $_verr != NP_OK {\n            return $_verr;\n        }\n        at = at + n;\n        i = i + 1;\n    }\n    np_out_len = at;\n    return NP_OK;\n}\n~\n// An op's record (an abi op reads or writes rec cells): the record at the\n// op's one key, loaded whole at its first access as the views read it\n// (each word metered in order, a string's head and then its data words),\n// its words at $_vwb(), its strings' bytes at $_vs + 65536 K, and stored\n// whole at the op's end when it wrote and returned (the reference's\n// validators[i].write(v): a whole word stored as is; a word of fields\n// loaded again before T4, its bytes no field holds zeroed from T4; a\n// string FULL, np_store_str).\nvar $_vw: u64;\nvar $_vs: u64;\nvar $_vl: [u64; 64];\nvar $_vll: u64;\nvar $_vk: u64;\nvar $_vd: u64;\n\n@once fn $_vwb() -> u64 {\n    if $_vw == 0 {\n        $_vw = nd_alloc(~);\n        $_vs = nd_mmap(~);\n    }\n    return $_vw;\n}\n\n// The string whose head is slot s32: its head into h32, its bytes into\n// $_vs + 65536 k, its length into $_vl[k]: NP status.\nfn $_vlds(s32: u64, h32: u64, k: u64) -> u64 {\n    let r = np_sload(#, s32, h32);\n    if r != NP_OK {\n        return r;\n    }\n    let d = $_vs + 65536 * (k & 63);\n    if (load8(h32 + 31) & 1) == 0 {\n        let l = load8(h32 + 31) / 2;\n        if l > 31 {\n            // unreachable: Rust Fatal (a short head's length); only the precompile writes heads\n            return np_uns(142);\n        }\n        hd_copy(d, h32, l);\n        $_vl[k & 63] = l;\n        return NP_OK;\n    }\n    if hd_iszero(h32, 24) == 0 || np_be(h32 + 24, 8) / 2 > 0xffffffff {\n        // a length past u32: Panic(0x11), as the reference's checked load\n        np_rev(0x4e487b71);\n        hd_zero(np_o() + 4, 32);\n        store8(np_o() + 35, 17);\n        np_out_len = 36;\n        return NP_REV;\n    }\n    let l = np_be(h32 + 24, 8) / 2;\n    if l > 65536 {\n        // unreachable: only calldata-bounded strings are stored\n        return np_uns(143);\n    }\n    let b = $_vbuf();\n    keccak256(s32, 32, b + 96);\n    let i = 0;\n    while i * 32 < l fuel 2048 {\n        np_slot_add(b + 128, b + 96, i);\n        r = np_sload(#, b + 128, b + 160);\n        if r != NP_OK {\n            return r;\n        }\n        let c = l - i * 32;\n        if c > 32 {\n            c = 32;\n        }\n        hd_copy(d + i * 32, b + 160, c);\n        i = i + 1;\n    }\n    $_vl[k & 63] = l;\n    return NP_OK;\n}\n\n// Record slot base of key i at b (keccak256(pad32(N)) + W i).\nfn $_vbase(b: u64, i: u64) -> u64 {\n    hd_u64_32(b + 32, ~);\n    keccak256(b + 32, 32, b);\n    let k = 0;\n    while k < ~ fuel ~ {\n        np_slot_add(b, b, i);\n        k = k + 1;\n    }\n    return 0;\n}\n\n// The op's record at key word k0, loaded on its first access.\nfn $_vld(k0: u64) -> u64 {\n    if $_err != NP_OK {\n        return 0;\n    }\n    if load64(k0 + 8) != 0 || load64(k0 + 16) != 0 || load64(k0 + 24) != 0 {\n        // unreachable: a record's key is a u64\n        $_err = np_uns(77);\n        return 0;\n    }\n    let i = load64(k0);\n    if $_vll != 0 {\n        if $_vk != i {\n            // unreachable: an op reads one record\n            $_err = np_uns(77);\n        }\n        return 0;\n    }\n    $_vll = 1;\n    $_vk = i;\n    let w = $_vwb();\n    let b = $_vbuf();\n    $_vbase(b, i);\n    let r = NP_OK;\n~    np_slot_add(b + 32, b, ~);\n    r = np_sload(#, b + 32, w + ~);\n    if r != NP_OK {\n        $_err = r;\n        return 0;\n    }\n~);\n    r = $_vlds(b + 32, w + ~);\n    if r != NP_OK {\n        $_err = r;\n        return 0;\n    }\n~    return 0;\n}\n\n@grant(rawstate) fn $_vget(d: u64, s: u64, k0: u64) -> u64 {\n    lr_zero(d);\n    $_vld(k0);\n    if $_err != NP_OK {\n        return 0;\n    }\n    let w = $_vwb();\n~    if s == ~ {\n        return w_from_be(d, w, ~);\n    }\n~    return 0;\n}\n\n@grant(rawstate) fn $_vput(s: u64, k0: u64, v: u64) -> u64 {\n    $_vld(k0);\n    if $_err != NP_OK {\n        return 0;\n    }\n    let w = $_vwb();\n    let t = $_vbuf() + 192;\n    w_to_be(t, 0, v);\n    $_vd = 1;\n~ {\n        if hd_eq(w + ~, t, 32) == 0 {\n            // unreachable: a string's word is only copied to itself\n            $_err = np_uns(76);\n        }\n        return 0;\n    }\n~ {\n        hd_copy(w + ~, t + ~);\n        return 0;\n    }\n~    return 0;\n}\n\n// The op's end: its record stored whole when it wrote and returned.\nfn $_vend(e: u64) -> u64 {\n    // the call's record is forgotten on every path, a failed store's too\n    let d = $_vd;\n    $_vll = 0;\n    $_vd = 0;\n    if d != 0 && e == 0 && $_err == NP_OK {\n        let w = $_vwb();\n        let b = $_vbuf();\n        $_vbase(b, $_vk);\n        let r = NP_OK;\n~        np_slot_add(b + 32, b, ~);\n        r = np_sstore(#, b + 32, w + ~);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n~);\n        if gas_tempo < Fork.T4 {\n            r = np_sload(#, b + 32, b + 64);\n            if r != NP_OK {\n                $_err = r;\n                return 0;\n            }\n        } else {\n~            hd_zero(w + ~);\n~        }\n        r = np_sstore(#, b + 32, w + ~);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n~);\n        r = np_store_str(#, b + 32, $_vs + 65536 * ~);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n~    }\n    $_vll = 0;\n    $_vd = 0;\n    return 0;\n}\n~    if $_m != 0 && $_vis(s) {\n        return $_vget(d, s, k0);\n    }\n~    if $_m != 0 && $_vis(s) {\n        return $_vput(s, k0, v);\n    }\n~        $_vend(e);\n~\nfn $_vis(s: u64) -> u64 {\n    return ~ || ~;\n}\n~";
 // Whether token t is keyword k of g0_qkw (0 rec, 1 packed, 2 hidden, 3
 // text, 4 key).
 fn g0_qis(t: u64, k: u64) -> u64 {
@@ -2995,13 +3008,13 @@ fn g0_qf(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 90 {
-        while g0_qx[p] != '~' fuel 13931 {
+        while g0_qx[p] != '~' fuel 14049 {
             p = p + 1;
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_qx[p] != '~' fuel 13931 {
+    while g0_qx[p] != '~' fuel 14049 {
         if g0_qx[p] == '$' {
             g0_pre();
         } else if g0_qx[p] == '#' {
@@ -3487,6 +3500,190 @@ fn g0_qwk(k: u64) -> u64 {
     return r;
 }
 
+// ---- string arguments: "arg P string FN" (g0_sxarg) ----
+// An abi op's bytes32 parameter P is an ABI string: the call checks it,
+// with the other arguments and before np_mut, by FN(inp, n, JJ, K, o), a
+// host function given its calldata word JJ and K (the declaration's
+// string arguments counted from 0, at most four): 1 when it decodes, its
+// bytes' address stored at o and their count at o + 8, else 0 (the call
+// reverts empty). P's word is K's marker (P_sa), and the op may only write
+// it to a string cell of its record (node slot C = N rec W word K string,
+// the op record runtime), where P_vsa copies the bytes in; a host step
+// reads the record's old string with P_vsp and P_vsn. g0_sxf(k) emits
+// fragment k of g0_sx ('~' ends one, $ is the prefix).
+var g0_sx: [u8; 1625] = "\n// The op's string arguments (node abi .. arg P string FN): argument K's\n// bytes at word 2 K of $_sa, word 2 K + 1 of them, as FN decoded it. P's word is\n// K's marker, 31 bytes 0xff then 2 K + 1, which no record string's head\n// word loads as (a long head's length past u32 is Panic(0x11)).\nvar $_sa: [u8; 64];\n\n// A write of the word at t to the op record's string k (its head word at\n// h): 1 when the word is a string argument's marker, whose bytes become\n// the string, else 0.\nfn $_vsa(h: u64, t: u64, k: u64) -> u64 {\n    let i = 0;\n    while i < 31 fuel 31 {\n        if load8(t + i) != 255 {\n            return 0;\n        }\n        i = i + 1;\n    }\n    let j = load8(t + 31);\n    if (j & 1) == 0 || j > 7 {\n        return 0;\n    }\n    let l = load64(bufaddr($_sa) + 8 * (j & 7));\n    if l > 65536 {\n        // unreachable: the program bounds its string arguments in a host step before it stores them (VC2's endpoints: 255 bytes), as the record's loads stop past 64 KiB\n        $_err = np_uns(143);\n        return 1;\n    }\n    hd_copy($_vs + 65536 * (k & 63), load64(bufaddr($_sa) + 8 * ((j - 1) & 7)), l);\n    $_vl[k & 63] = l;\n    hd_copy(h, t, 32);\n    return 1;\n}\n\n// String k of the op's record, for a host step: its bytes (0 before the\n// record loads) and (P_vsn) how many.\nfn $_vsp(k: u64) -> u64 {\n    if $_vll == 0 {\n        return 0;\n    }\n    return $_vs + 65536 * (k & 63);\n}\n\nfn $_vsn(k: u64) -> u64 {\n    return $_vl[k & 63];\n}\n~ && $_vsa(w + ~) {\n        return 0;\n    }\n~ || ~(inp, n, ~, ~, bufaddr($_sa) + ~) == 0~, 0xffffffffffffff0~, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);\n~";
+// a string argument in any abi declaration (g0_hook's scan)
+var g0_hassa: u64;
+// the declaration's string parameters: 1 + K, and FN's token
+var g0_ast: [u64; 32];
+var g0_asf: [u64; 32];
+var g0_nsa: u64;
+// g0_sxstm's op and its string parameters' bits
+var g0_xm: u64;
+
+fn g0_sxf(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k fuel 10 {
+        while g0_sx[p] != '~' fuel 1625 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while g0_sx[p] != '~' fuel 1625 {
+        if g0_sx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_sx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// "arg P string FN" at token p of abi declaration j (op o).
+fn g0_sxarg(j: u64, o: u64, p: u64) -> u64 {
+    let ap = g0_nparam(o, p + 1);
+    let f = g0_ntag(p + 3, T_IDENT);
+    if g0_qops == 0 || g0_nsa >= 4 || ap >= 32 || g0_ast[ap] != 0 || pa_ty[op_p0[o] + ap] != 3 || pa_role[op_p0[o] + ap] != 0 || g0_nkw(f) || g0_bis(f, 0) || g0_bis(f, 1) {
+        g0_nbad();
+    }
+    g0_ast[ap] = g0_nsa + 1;
+    g0_asf[ap] = f;
+    g0_nsa = g0_nsa + 1;
+    return p + 4;
+}
+
+// Op o's string parameters (bits m): each is used only as "C[k] = P;", C a
+// string cell of the op's record.
+fn g0_sxuse(o: u64, m: u64) -> u64 {
+    g0_xm = m;
+    return g0_sxstm(op_body[o]);
+}
+
+fn g0_xuse(p: u64) -> u64 {
+    if p < 32 && ((g0_xm >> p) & 1) != 0 {
+        g0_nbad();
+    }
+    return 0;
+}
+
+fn g0_xkey(k: u64) -> u64 {
+    if k == NO_KEY || k == KEY_BOUND || k == KEY_BOUND2 {
+        return 0;
+    }
+    if k < KEY_CONST {
+        return g0_xuse(k);
+    }
+    if k < KEY_CELL {
+        return 0;
+    }
+    if k < KEY_SCALAR {
+        return g0_xuse((k - KEY_CELL) & 7);
+    }
+    if k < KEY_NODE {
+        return 0;
+    }
+    let n = k - KEY_NODE;
+    g0_xkey(kn_k0[n]);
+    return g0_xkey(kn_k1[n]);
+}
+
+fn g0_xexp(id: u64) -> u64 {
+    let k = ek[id];
+    if k == 1 {
+        return g0_xuse(e_a[id]);
+    }
+    if k == 4 {
+        g0_xkey(e_b[id]);
+        return g0_xkey(e_c[id]);
+    }
+    if k == 5 || k == 6 || k == 11 || k == 12 {
+        g0_xexp(e_a[id]);
+        return g0_xexp(e_b[id]);
+    }
+    if k == 9 || k == 10 {
+        return g0_xexp(e_a[id]);
+    }
+    if k != 0 && k != 2 && k != 3 {
+        g0_nbad();
+    }
+    return 0;
+}
+
+fn g0_xatoms(a0: u64, n: u64) -> u64 {
+    let k = a0;
+    while k < a0 + n fuel MAX_ATOMS {
+        if ak[k] == 1 {
+            g0_xuse(a_y[k]);
+            g0_xuse(a_z[k]);
+        } else {
+            g0_xexp(a_y[k]);
+            g0_xexp(a_z[k]);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn g0_sxstm(s: u64) -> u64 {
+    while s != NIL fuel MAX_STMTS {
+        let k = sk[s];
+        if k == 0 {
+            g0_xatoms(s_a[s], s_b[s]);
+        } else if k == 1 {
+            g0_xexp(s_b[s]);
+        } else if k == 2 {
+            if s_a[s] != 0 {
+                g0_xkey(s_c[s]);
+                g0_xkey(s_d[s]);
+            }
+            let f = s_f[s];
+            if s_a[s] == 0 || s_e[s] != 0 || g0_qs[s_b[s]] != 1 || g0_qt[s_b[s]] == 0 || ek[f] != 1 {
+                g0_xexp(f);
+            }
+        } else if k == 3 {
+            g0_xatoms(s_a[s], s_b[s]);
+            g0_sxstm(s_c[s]);
+            g0_sxstm(s_d[s]);
+        } else if k == 4 {
+            g0_sxstm(s_c[s]);
+        } else {
+            g0_nbad();
+        }
+        s = s_next[s];
+    }
+    return 0;
+}
+
+// Parameter i of the declaration (caller c, witness w), a string argument
+// at calldata word jj: its check (wr 0) or its word (wr 1).
+fn g0_sxdo(i: u64, c: u64, w: u64, jj: u64, wr: u64) -> u64 {
+    if i == c || i == w || g0_afx[i] != NIL || g0_abn[i] != 0 || g0_aen[i] != 0 || g0_abo[i] != 0 || g0_alst[i] != 0 {
+        g0_nbad();
+    }
+    let k = g0_ast[i] - 1;
+    if wr == 0 {
+        g0_sxf(3);
+        g0_tok(g0_asf[i]);
+        g0_sxf(4);
+        put_num(jj);
+        g0_sxf(5);
+        put_num(k);
+        g0_sxf(6);
+        put_num(16 * k);
+        g0_sxf(7);
+    } else {
+        g0_n(170);
+        g0_aoff(i);
+        g0_sxf(8);
+        put_num(2 * k + 1);
+        g0_sxf(9);
+    }
+    return 0;
+}
+
 // The op record runtime (g0_qops): P_vwb, P_vlds, P_vbase, P_vld, P_vget,
 // P_vput, P_vend and P_vis.
 fn g0_qops_rt() -> u64 {
@@ -3542,6 +3739,20 @@ fn g0_qops_rt() -> u64 {
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_qs[i] == 1 {
+            if g0_qt[i] != 0 && g0_hassa {
+                // a string argument's marker: its bytes (P_vsa)
+                g0_qf(61);
+                g0_sname(i);
+                g0_sxf(1);
+                put_num(32 * g0_qk[i]);
+                put(',');
+                put(' ');
+                put('t');
+                put(',');
+                put(' ');
+                put_num(g0_qk[i]);
+                g0_sxf(2);
+            }
             g0_qf(61);
             g0_sname(i);
             if g0_qt[i] != 0 {
@@ -3638,7 +3849,11 @@ fn g0_qops_rt() -> u64 {
         }
         i = i + 1;
     }
-    return g0_qf(87);
+    g0_qf(87);
+    if g0_hassa {
+        g0_sxf(0);
+    }
+    return 0;
 }
 
 // "view rec = SEL each L C;" (declaration j): the abi's branch.
@@ -4883,8 +5098,10 @@ fn g0_abi(g: u64) -> u64 {
             g0_aen[i] = 0;
             g0_abo[i] = 0;
             g0_afx[i] = NIL;
+            g0_ast[i] = 0;
             i = i + 1;
         }
+        g0_nsa = 0;
         let p = t + 4;
         while p < nd_end[j] && g0_nis(p, 10) == 0 fuel 16 {
             if g0_nis(p, 11) {
@@ -4926,6 +5143,8 @@ fn g0_abi(g: u64) -> u64 {
                 p = p + 4;
             } else if g0_nis(p, 17) && g0_bis(p + 2, 0) {
                 p = g0_barg(j, o, p);
+            } else if g0_nis(p, 17) && g0_nis(p + 2, 35) {
+                p = g0_sxarg(j, o, p);
             } else if g0_nis(p, 17) && g0_nis(p + 2, 26) {
                 let ap = g0_nparam(o, p + 1);
                 if ap >= 32 || pa_ty[op_p0[o] + ap] != 1 {
@@ -4972,6 +5191,17 @@ fn g0_abi(g: u64) -> u64 {
         }
         if (g0_lpar[o] != 0 && g0_alst[g0_lpar[o] - 1] == 0) || (sy != NIL && (mu == 0 || c == NIL)) {
             g0_nbad();
+        }
+        if g0_nsa != 0 {
+            let sm = 0;
+            i = 0;
+            while i < 32 fuel 32 {
+                if g0_ast[i] != 0 {
+                    sm = sm | (1 << i);
+                }
+                i = i + 1;
+            }
+            g0_sxuse(o, sm);
         }
         // no "returns": the call returns no data
         let nore = 0;
@@ -5084,6 +5314,9 @@ fn g0_abi(g: u64) -> u64 {
             } else if g0_bxj == j + 1 && i == g0_bxp {
                 g0_bdo(i, c, w, jj, 0);
                 jj = jj + 1;
+            } else if i < 32 && g0_ast[i] != 0 {
+                g0_sxdo(i, c, w, jj, 0);
+                jj = jj + 1;
             } else if i == c {
                 if ty != 0 {
                     g0_nbad();
@@ -5152,6 +5385,9 @@ fn g0_abi(g: u64) -> u64 {
                 jj = jj + 1;
             } else if g0_bxj == j + 1 && i == g0_bxp {
                 g0_bdo(i, c, w, jj, 1);
+                jj = jj + 1;
+            } else if i < 32 && g0_ast[i] != 0 {
+                g0_sxdo(i, c, w, jj, 1);
                 jj = jj + 1;
             } else if i == c {
                 g0_n(63);

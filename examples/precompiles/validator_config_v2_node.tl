@@ -56,6 +56,19 @@
 // written whole with the new address (its slots apart from the map's, so
 // the order of the stores does not change their gas);
 // ValidatorOwnershipTransferred(index, old, new, caller)).
+// Slice 5, string arguments: setIpAddresses(idx, ingress, egress) (mod.rs
+// set_ip_addresses: get_active_validator, config.read(), require_init and
+// require_owner_or_validator as setFeeRecipient; then, as the host step
+// ip_step (node/pc_vc2.tl v2_ip_step), validate_endpoints(ingress, egress)
+// (NotIpPort, NotIp and from T14 InvalidIp, each with its input and the
+// parse error's message) and update_ingress_ip_tracking(the record's
+// ingress, the new one) (IngressAlreadyExists(ingress), then
+// active_ingress_ips[old] deleted and [new] set); the record written whole
+// with the new strings; IpAddressesUpdated(index, ingress, egress, caller),
+// a log of the host's (v2_ip_log)). Its two strings are ABI strings the
+// host decodes (arg P string: a decode error, or from T11 invalid UTF-8,
+// reverts empty before the static-call check; before T11 invalid UTF-8 is
+// replaced).
 ledger validator_config_v2_node;
 
 const NO_ADDRESS: address = 0;
@@ -93,6 +106,9 @@ state old_addr: address;
 // address_to_index, then that record's deactivated_at_height read alone,
 // one SLOAD: a host input, as the record's own key is the op's)
 extern addr_free: map[address] bool;
+// setIpAddresses' host step: the endpoints validated and the ingress
+// tracked (a ghost, node hook)
+state ip_step: u256;
 
 // isInitialized(): the is_init byte as a bool (nonzero is true)
 op is_initialized() {
@@ -142,6 +158,20 @@ op transfer_validator_ownership(sender: address, idx: u64, new_addr: address) {
     address_to_index[v_address[idx]] = 0;
     address_to_index[new_addr] = idx + 1;
     v_address[idx] = new_addr;
+}
+
+// ingress and egress: string arguments (their words stand for the
+// strings, which the record's string cells take)
+op set_ip_addresses(sender: address, idx: u64, ingress: bytes32, egress: bytes32) {
+    require idx < validator_count else ValidatorNotFound;
+    require v_deactivated_at[idx] == 0 else ValidatorAlreadyDeactivated;
+    require is_init != 0 else NotInitialized;
+    if owner != sender {
+        require v_address[idx] == sender else Unauthorized;
+    }
+    ip_step = idx;
+    v_ingress[idx] = ingress;
+    v_egress[idx] = egress;
 }
 
 op validator_by_index(index: u64) {
@@ -213,3 +243,7 @@ node event set_fee_recipient = 0x22b6921469e5c41d4013782fda1738d3f501be71802a083
 node revert InvalidOwner = 0x49e27cff;
 node revert NotInitialized = 0x87138d5c;
 node revert Unauthorized = 0x82b42900;
+node ghost ip_step;
+node hook set_ip_addresses ip_step host v2_ip_step;
+node emit set_ip_addresses host v2_ip_log;
+node abi set_ip_addresses = 0x55f25dc6 caller sender mut arg ingress string v2_str_arg arg egress string v2_str_arg;
