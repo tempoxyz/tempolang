@@ -98,16 +98,6 @@ fn gd_hash() -> u64 {
     return NP_OK;
 }
 
-// receipt_key as the balances slot into out32.
-fn gd_key(out32: u64) -> u64 {
-    let r = gd_hash();
-    if r != NP_OK {
-        return r;
-    }
-    hd_map(out32, gd_bw(15), 32, 1);
-    return NP_OK;
-}
-
 // receipt_key[n] (node input receipt_key host gd_key_at): the key gd_store
 // hashed for the receipt of nonce n, metered there.
 fn gd_key_at(k0: u64, out32: u64) -> u64 {

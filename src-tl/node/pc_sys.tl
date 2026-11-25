@@ -786,22 +786,6 @@ var np_zf_addr: u64;
 
 // ---- TIP403Registry mutators (tip403_registry/mod.rs) ------------------------
 
-var np_t_wl: u64;         // WhitelistUpdated / BlacklistUpdated / PolicyCreated / PolicyAdminUpdated topics
-var np_t_bl: u64;
-var np_t_pcreated: u64;
-var np_t_padmin: u64;
-
-@once fn np_403_init() -> u64 {
-    if np_t_wl != 0 {
-        return 0;
-    }
-    np_t_wl = np_c32(0xb15f514df899cf1b, 0x4ef0dc78f930c10d, 0x98883756fa3a1a88, 0x53a98132e7f4c5a6);
-    np_t_bl = np_c32(0x94c23f8f319426f2, 0xda63b46b024acbc5, 0x5fe44a5c59dc4c00, 0xd11b792515083c54);
-    np_t_pcreated = np_c32(0x718d87917f0c4cfd, 0x1263707ef0e77c65, 0x6ed8d8bfaca06152, 0xbdb0b8094142ec27);
-    np_t_padmin = np_c32(0x98925cfb1bc09c5b, 0x43dd0dd56d3d95aa, 0x04fb3300927580cc, 0x588c3f5dd58c15e1);
-    return 0;
-}
-
 // The model's is_virtual input at the key word k0 (TIP-1022, from T3; the
 // generated module's per-key host reading, node input ... host).
 fn np_403_virtual(k0: u64) -> u64 {

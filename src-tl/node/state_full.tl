@@ -1669,7 +1669,6 @@ var sf_al_sealed: u64;        // 1: sf_al_to set
 var sf_al_from: u64;          // 32: the alloc-only root (block 0's header)
 var sf_al_to: u64;            // 32: the bloated root (block 1's parent state)
 var sf_bl_n: u64;             // dump entries read (stats)
-var sf_bl_merged: u64;        // of which on a slot already set
 
 // parent_root32 as the state block number must start from (the alias).
 fn sf_parent_root(number: u64, parent_root32: u64) -> u64 {
@@ -1747,7 +1746,6 @@ fn sf_bl_slot_rec(a: u64, key32: u64, hkey32: u64, val32: u64) -> u64 {
     let c = st_sfind(k, 1);
     let e = load64(c);
     if e != 0 {
-        sf_bl_merged = sf_bl_merged + 1;
         if sf_gt32(val32, e + ST_S_VAL) == 1 {
             st_cp32(e + ST_S_VAL, val32);
         }
@@ -1985,13 +1983,11 @@ fn prestate_load_file(path: u64) -> u64 {
     return sb_store_load(path);
 }
 
-@total fn sf_bl_merges() -> u64 { return sf_bl_merged; }
 @total fn sf_bl_root() -> u64 {
     if sf_al_sealed == 0 {
         return 0;
     }
     return sf_al_to;
 }
-@total fn sf_bl_root0() -> u64 { return sf_al_from; }
 
 @legacy;
