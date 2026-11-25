@@ -248,16 +248,16 @@ fn px_bw_clear() -> u64 {
             z = z + 1;
         }
     }
-    // empty the table through its entries, the last added first: each
-    // one's probe still passes only the entries added before it (emptied
-    // first, an earlier one would end a later one's probe at its slot and
-    // leave the later one in the table, which then filled up)
-    let j = px_bwn;
-    while j > 0 fuel PX_BWMAX {
-        j = j - 1;
+    // empty the table through its entries, each at the slot px_bw_putw
+    // recorded in it (at 136): no probe, so the order does not matter
+    // (#432: probing again while emptying, an earlier entry's emptied slot
+    // ended a later one's probe and left it in the table, which then
+    // filled up; the probe is @effect(bwprobe), which this holds no grant of)
+    let j = 0;
+    while j < px_bwn && j < PX_BWMAX fuel PX_BWMAX {
         let e = px_bwe(j);
-        let i = px_bw_slot(load64(e), e + 8, e + 32);
-        store64(px_bwtg() + 8 * (i & (PX_BWTAB - 1)), 0);
+        store64(px_bwtg() + 8 * (load64(e + 136) & (PX_BWTAB - 1)), 0);
+        j = j + 1;
     }
     px_bwn = 0;
     return 0;
@@ -274,7 +274,7 @@ fn px_bw_clear() -> u64 {
 // one it would take. A table word is the hash's high half over the
 // entry's index + 1, so a probe past another key rarely loads its entry.
 // An account's key has k32 zero (px_zk).
-@span(a20, 20, k32, 32) fn px_bw_sloth(h: u64, kind: u64, a20: u64, k32: u64) -> u64 {
+@effect(bwprobe) @span(a20, 20, k32, 32) fn px_bw_sloth(h: u64, kind: u64, a20: u64, k32: u64) -> u64 {
     let t = px_bwtg();
     let i = h & (PX_BWTAB - 1);
     let tg = h >> 32;
@@ -294,12 +294,9 @@ fn px_bw_clear() -> u64 {
     return 0;
 }
 
-@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_bw_slot(kind: u64, a20: u64, k32: u64) -> u64 {
-    return px_bw_sloth(px_bw_hash(kind, a20, k32), kind, a20, k32);
-}
 
 // The key's entry index + 1 (h its px_bw_hash), 0 when it holds none.
-@span(a20, 20, k32, 32) fn px_bw_findh(h: u64, kind: u64, a20: u64, k32: u64) -> u64 {
+@grant(bwprobe) @span(a20, 20, k32, 32) fn px_bw_findh(h: u64, kind: u64, a20: u64, k32: u64) -> u64 {
     if px_bwn == 0 {
         return 0;
     }
@@ -312,7 +309,7 @@ fn px_bw_clear() -> u64 {
     return px_bw_putw(kind, a20, k32, PX_WR_ANY);
 }
 
-@span(a20, 20, k32, 32, return, PX_BWE) @pre(a20 < TP_ADDR_MAX) fn px_bw_putw(kind: u64, a20: u64, k32: u64, wr: u64) -> u64 {
+@grant(bwprobe) @span(a20, 20, k32, 32, return, PX_BWE) @pre(a20 < TP_ADDR_MAX) fn px_bw_putw(kind: u64, a20: u64, k32: u64, wr: u64) -> u64 {
     if px_bwn >= PX_BWMAX {
         px_bw_flush();
         px_bwn = 0;
@@ -334,6 +331,7 @@ fn px_bw_clear() -> u64 {
             ev_move(e + 32, k32, 32);
         }
         store64(e + 128, wr);
+        store64(e + 136, i);     // its table slot: px_bw_clear empties it without a probe
         px_tf_set(h);
         if kind == PX_W_SLOT {
             px_tf_set(px_wha(a20, 4));     // the account has storage written (px_wnote's tag 4)

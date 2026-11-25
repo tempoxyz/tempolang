@@ -218,7 +218,7 @@ const PX_PNB = 1048576;   // px_pn's bytes, 16 * PX_PNMAX: a span global (nd_all
 // or the balance), code hash (32): 128 bytes.
 const PX_BWMAX = 262144;
 const PX_BWTAB = 524288;     // a power of 2, twice PX_BWMAX
-const PX_BWE = 160;          // entry bytes: the fields above, then at 128 the writer (exec_par_trust)
+const PX_BWE = 160;          // entry bytes: the fields above, then at 128 the writer (exec_par_trust), at 136 its table slot
 var px_bw: u64;
 var px_bwt: u64;             // the hash table: entry index + 1 (0 empty)
 const PX_BWB = 41943040;     // px_bw's bytes, PX_BWE * PX_BWMAX: a span global (nd_alloc, its only assignment)
