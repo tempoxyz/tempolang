@@ -1,0 +1,70 @@
+#!/bin/sh
+# Networked disk2 against Rust tempo on AWS: a 4-validator devnet of each on
+# bloat10g state, through tempoxyz/tempo-multi-region-benchmark's
+# bench-e2e-multi-region workflow on its test branch tempolang-bench-test
+# (never merged there), which builds tempolang:disk2@REF with
+# STATE_FILES=disk2 scripts/harness/pack.sh, uploads it to the benchmark S3
+# bucket and runs it as a prebuilt zempo-interface client. That workflow runs
+# one implementation per run (baseline and feature both tempolang, or
+# neither), so disk2 and Rust are separate runs, alternated ROUNDS times so a
+# drift of the cloud falls on both.
+#
+# Spends AWS money (the workflow's own role, benchmark-runner in account
+# 934822761402): it only prints the gh commands unless GO=1.
+#
+#   sh scripts/netbench/aws.sh                  # print the plan
+#   GO=1 sh scripts/netbench/aws.sh             # dispatch, watch, download
+#
+# env: TL_REF (default main: the tempolang commit, packed as disk2), RUST_REF
+#      (default tempo/v1.19.0, docs/REAL_STATE.md's reference), ROUNDS
+#      (default 3), VALIDATORS (4), REGIONS (us-east-1), BLOAT (10, GiB),
+#      TPS (50000), DURATION (90), ACCOUNTS (1000), MCR (2000: txgen's
+#      max-concurrent-requests, spread over the validators; the repository's
+#      AGENTS.md asks for at most ~500 per validator), PRESET (tip20),
+#      HARDFORK (T13: tempolang runs up to T13, so Rust runs T13 too),
+#      PAIRS (1: run-pairs per run), OUT (default results/netbench-<utc>)
+# Needs gh logged in with workflow dispatch on that repository; nothing else
+# local: the workflow assumes its AWS role through OIDC and fetches a
+# tempoxyz/tempolang token through STS.
+set -eu
+R=tempoxyz/tempo-multi-region-benchmark
+WF=bench-e2e-multi-region.yml
+BR=tempolang-bench-test
+TL_REF=${TL_REF:-main}; RUST_REF=${RUST_REF:-tempo/v1.19.0}; ROUNDS=${ROUNDS:-3}
+VALIDATORS=${VALIDATORS:-4}; REGIONS=${REGIONS:-us-east-1}; BLOAT=${BLOAT:-10}; TPS=${TPS:-50000}
+DURATION=${DURATION:-90}; ACCOUNTS=${ACCOUNTS:-1000}; MCR=${MCR:-2000}; PRESET=${PRESET:-tip20}
+HARDFORK=${HARDFORK:-T13}; PAIRS=${PAIRS:-1}
+OUT=${OUT:-results/netbench-$(date -u +%Y%m%dT%H%M%SZ)}
+case "$TL_REF" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;; *) TL_REF=$(git rev-parse --verify "origin/$TL_REF^{commit}" 2> /dev/null || echo "$TL_REF") ;; esac
+dispatch() { # name ref
+  set -- gh workflow run "$WF" -R "$R" --ref "$BR" -f cloud=aws -f baseline="$2" -f feature="$2" \
+    -f baseline-hardfork="$HARDFORK" -f feature-hardfork="$HARDFORK" -f preset="$PRESET" -f duration="$DURATION" \
+    -f bloat="$BLOAT" -f validator-count="$VALIDATORS" -f regions="$REGIONS" -f tps="$TPS" -f accounts="$ACCOUNTS" \
+    -f max-concurrent-requests="$MCR" -f run-pairs="$PAIRS"
+  if [ "${GO:-0}" != 1 ]; then echo "$*"; return 0; fi
+  t0=$(date -u +%Y-%m-%dT%H:%M:%SZ); "$@"
+  id=; i=0
+  while [ -z "$id" ] && [ $i -lt 60 ]; do
+    sleep 5; i=$((i + 1))
+    id=$(gh run list -R "$R" --workflow "$WF" --branch "$BR" --event workflow_dispatch --json databaseId,createdAt \
+      -q "[.[] | select(.createdAt >= \"$t0\")] | sort_by(.createdAt) | .[0].databaseId // empty")
+  done
+  [ -n "$id" ] || { echo "netbench: $1: no run found after dispatch" >&2; return 1; }
+  echo "netbench: $1 https://github.com/$R/actions/runs/$id" | tee -a "$OUT/runs"
+  gh run watch "$id" -R "$R" --exit-status > "$OUT/$1.watch" 2>&1 || echo "netbench: $1 run $id failed (see $OUT/$1.watch)" >&2
+  gh run download "$id" -R "$R" -D "$OUT/$1" > /dev/null 2>&1 || :
+  gh run view "$id" -R "$R" --log > "$OUT/$1.log" 2>&1 || :
+}
+mkdir -p "$OUT"
+echo "netbench: disk2 tempolang:disk2@$TL_REF vs Rust $RUST_REF, $VALIDATORS validators in $REGIONS, bloat ${BLOAT} GiB, $TPS tx/s for ${DURATION} s, $ROUNDS rounds" | tee "$OUT/plan"
+r=1
+while [ $r -le "$ROUNDS" ]; do
+  # alternate which goes first
+  if [ $((r % 2)) = 1 ]; then
+    dispatch "r$r-disk2" "tempolang:disk2@$TL_REF"; dispatch "r$r-rust" "$RUST_REF"
+  else
+    dispatch "r$r-rust" "$RUST_REF"; dispatch "r$r-disk2" "tempolang:disk2@$TL_REF"
+  fi
+  r=$((r + 1))
+done
+[ "${GO:-0}" = 1 ] || echo "netbench: printed only (GO=1 dispatches: each run provisions $((VALIDATORS + 1)) c6id.8xlarge hosts)"
