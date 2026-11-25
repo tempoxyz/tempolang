@@ -157,6 +157,27 @@ interleaved and rotated; load averages at load start 3.0-15.4.
   rate on this host. The affinity of b83c634f logged no errors under the
   `CPUS=0-7` cgroup.
 
+### m4-metal-large at main 5aea7b1b (2026-11-25)
+
+Same box model and method (`pyramid-prd-rrl-b520`, EPYC 9254, `CPUS=0-7`,
+`TXGEN_CPUS=8-15`), disk2 bundle 0.1.0-tempolang+5aea7b1b (adds 2047cb48's
+build child at its block and ba746d40's path-copying forked builder since
+5f46c19d). Rust tempo 1.19.0 (the release binary) and txgen ca43732, rebuilt
+on the hosted Hand (same versions as above). Arms rotated; load averages at
+load start 2.6-13.3.
+
+| Metric | Rust tempo | **disk2 5aea7b1b** | disk2 5f46c19d (above) |
+|---|---|---|---|
+| Load, cold: tx/s | 24,168 [24,094-24,357] | **5,512 [5,505-5,996]** (4.4x behind) | 5,401 [5,384-5,420] |
+| Load, warm: tx/s | 23,809 [23,745-23,904] | **5,981 [5,961-5,982]** (4.0x behind) | 5,856 [5,838-5,893] |
+| Block p50 / p99, cold | 291 / 471 ms | 379 / 579 ms | 374 / 575 ms |
+| Device read per tx, cold / warm | 419 / 122 B | 1,809 / 50 B | 1,804 / 52 B |
+| Node CPU, both phases | 1,437 s | 718 s | 724 s |
+| Import / datadir | 674 s / 27.7 GB | 97 s / 6.91 GB | 97 s / 6.91 GB |
+
+- +2% cold, +2% warm over 5f46c19d, ranges overlapping (the same
+  validator-thread cap): the build-path changes hold, no regression.
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
@@ -229,6 +250,12 @@ warm **4,856 [4,753-4,911]** tx/s; block p50/p99 cold 380 / 1,090 ms; device
 read per tx 1,225 / 217 B cold / warm; import 765 s into 48.3 GB; startup
 5.10 s. From 10 to 75 GiB it loses 17% (5,401 to 4,509 cold); against the
 m4-metal-small Rust 75 GiB row (25,807 cold) that is 5.7x, across two hosts.
+
+**disk2 at main 5aea7b1b on an m4-metal-large (2026-11-25)**, `pyramid-prd-rrl-b520`,
+N=3: cold **4,958 [4,901-4,959]**, warm **4,960 [4,918-4,993]** tx/s (+10% / +2%
+over 5f46c19d); block p50/p99 cold 383 / 1,059 ms; device read per tx 1,111 /
+212 B; import 767 s into 48.3 GB; startup 4.96 s. From 10 to 75 GiB it loses
+10% cold (5,512 to 4,958).
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
