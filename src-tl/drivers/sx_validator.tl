@@ -1416,7 +1416,7 @@ fn vd_sync(now: u64) -> u64 {
     k = rv_sy_len(run);
     if k > VD_SY_BATCH {
         // never: rv_sy_run returns at most the batch it was given
-        rt_fatal(70);
+        px_exit(70);
         return 0;
     }
     let gap = rv_sy_rgap;
@@ -1456,7 +1456,7 @@ fn vd_sync(now: u64) -> u64 {
         // the base's finalization is too long to be one
         let f0 = rv_sy_fin(0);
         if f0 == 0 {
-            rt_fatal(70);
+            px_exit(70);
             return 0;
         }
         rv_sy_refuse(run, f0, now);
@@ -1479,7 +1479,7 @@ fn vd_sync(now: u64) -> u64 {
     if ok == 0 && gap == 1 {
         vd_cert_bad = wadd(vd_cert_bad, 1);
         if bad == 0 {
-            rt_fatal(70);
+            px_exit(70);
             return 0;
         }
         rv_sy_refuse(run, bad, now);
@@ -1511,7 +1511,7 @@ fn vd_sync(now: u64) -> u64 {
                 vd_cert_bad = wadd(vd_cert_bad, 1);
                 let f0 = rv_sy_fin(0);
                 if f0 == 0 {
-                    rt_fatal(70);
+                    px_exit(70);
                     return 0;
                 }
                 rv_sy_refuse(run, f0, now);

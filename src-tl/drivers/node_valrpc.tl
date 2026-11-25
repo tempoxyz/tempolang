@@ -302,7 +302,7 @@ fn main() -> u64 {
     pr_init();
     // the RPC store and pool (no listener: J lines only), the pool's sink on
     if vr_listen(0) != 0 {
-        exit(42);
+        px_exit(42);
     }
     vr_on = 1;
     read_in();
@@ -316,7 +316,7 @@ fn main() -> u64 {
         }
         if tag == 'V' {
             if imp_v_line() != 0 {
-                exit(41);
+                px_exit(41);
             }
         } else if tag == 'C' {
             chain = get_dec();

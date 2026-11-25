@@ -64,6 +64,7 @@ build0 < tests/units/ok_fuel_range.tl
 !1 build0 < tests/session/reject_park_callee.tl => tests/session/reject_park_callee.out
 !1 build0 < tests/session/reject_park_noout_store.tl => tests/session/reject_park_noout_store.out
 !1 build0 < tests/session/reject_park_noout_drain.tl => tests/session/reject_park_noout_drain.out
+!1 build0 < tests/session/reject_park_tail.tl => tests/session/reject_park_tail.out
 !1 build0 < tests/session/reject_handshake_skip.tl => tests/session/reject_handshake_skip.out
 !1 build0 < tests/session/reject_handshake_drop.tl => tests/session/reject_handshake_drop.out
 build0 < tests/session/ok_flow.tl
@@ -74,5 +75,6 @@ build0 < tests/session/ok_park_caller.tl
 build0 < tests/session/ok_park_aend.tl
 build0 < tests/session/ok_park_callee.tl
 build0 < tests/session/ok_park_noout.tl
+build0 < tests/session/ok_park_tail.tl
 build0 < tests/session/ok_handshake.tl
 !1 build0 < tests/units/reject_fuel_nounit.tl => tests/units/reject_fuel_nounit.out

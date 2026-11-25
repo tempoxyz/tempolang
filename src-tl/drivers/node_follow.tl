@@ -1861,7 +1861,7 @@ fn ys_exit(code: u64) -> u64 {
         if c != 0 { ys_end(c); }
         w = w + 1;
     }
-    return rt_fatal(code);
+    return px_exit(code);           // and the parallel workers (PxWorker)
 }
 
 // " <word k>=<v>" on the ysenders line.
@@ -2655,7 +2655,7 @@ fn main() -> u64 {
         if tag == 'V' {
             // V <fork ordinal> <activation timestamp | n>: the chain spec
             if imp_v_line() != 0 {
-                exit(41);
+                px_exit(41);
             }
         } else if tag == 'C' {
             chain = get_dec();
@@ -2677,7 +2677,7 @@ fn main() -> u64 {
             }
         } else if tag == 'T' {
             if nt >= MAX_TX {
-                exit(6);
+                px_exit(6);
             }
             get_hex(txh + nt * 32, 32);
             nt = nt + 1;
@@ -2811,7 +2811,7 @@ fn main() -> u64 {
                 inited = 1;
             }
             if yf_import() != 0 {
-                exit(42);
+                px_exit(42);
             }
         } else if tag == 'P' {
             // P <every> <path> [keep]: write snapshots (node/snap.tl) to path
@@ -2846,7 +2846,7 @@ fn main() -> u64 {
             sn_par = get_dec();
             sn_split = get_dec();
             if snap_load() != 0 {
-                exit(9);
+                px_exit(9);
             }
             if sn_epoch_len != 0 {
                 epoch_len = sn_epoch_len;
@@ -2916,7 +2916,7 @@ fn main() -> u64 {
                 tc_code_cap = codeb;
             }
             if rh_listen(port) != 0 {
-                exit(42);
+                px_exit(42);
             }
         } else if tag == 'J' {
             // J <one-line JSON-RPC request or batch>: answered on stdout
@@ -2926,7 +2926,7 @@ fn main() -> u64 {
         } else if tag == '#' {
             skip_line();
         } else {
-            exit(4);
+            px_exit(4);
         }
     }
     if par_n > 0 {
@@ -2945,7 +2945,7 @@ fn main() -> u64 {
     summary();
     if ta_fail == 1 {
         flush();
-        exit(44);
+        px_exit(44);
     }
     if imp_hinted > 0 {
         // senders taken from N lines instead of recovered here

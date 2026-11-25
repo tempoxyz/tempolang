@@ -1750,10 +1750,38 @@ session PxWorker {
     -> PxLive by px_unpark;
     PxLive -> by px_reaped;
     PxLive -> by px_not_ours;
+    PxLive -> by px_kill;
     parks imp_px_pid;
+    drain px_exit;
+    callers;
+    outlives;
 }
+var imp_px_opid: u64;       // the process whose workers imp_px_pid names (px_park's)
 @total fn px_pid(p: u64) -> PxLive { return p; }
-@total fn px_park(w: u64, c: PxLive) -> u64 { imp_px_pid[w % PX_MAXK] = c; return 0; }
+@total fn px_park(w: u64, c: PxLive) -> u64 { imp_px_pid[w % PX_MAXK] = c; imp_px_opid = nd_getpid(); return 0; }
+// Worker c killed and reaped (wait4 gives ECHILD at once for one forked
+// by a tree's forker rather than this process).
+@total fn px_kill(c: PxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, bufaddr(imp_px_st), 0, 0, 0, 0); return 0; }
+// The drain: an exit of code that reaches the table (its callers) kills
+// and reaps every worker first, so none outlives the process even without
+// its death signal; a forked process's copy (not imp_px_opid's) names its
+// parent's workers and is only forgotten.
+@total fn px_exit(code: u64) -> u64 {
+    let own = imp_px_opid == nd_getpid();
+    let w = 0;
+    while w < PX_MAXK fuel PX_MAXK {
+        let c = px_unpark(w);
+        if c != 0 {
+            if own {
+                px_kill(c);
+            } else {
+                px_not_ours(c);
+            }
+        }
+        w = w + 1;
+    }
+    return rt_fatal(code);
+}
 @total fn px_unpark(w: u64) -> PxLive { let c = imp_px_pid[w % PX_MAXK]; imp_px_pid[w % PX_MAXK] = 0; return c; }
 @total fn px_reaped(c: PxLive) -> u64 { return 0; }
 @total fn px_not_ours(c: PxLive) -> u64 { return 0; }

@@ -189,6 +189,11 @@ var ses_zero: u64;
 // literal).
 var ses_noret: [u8; SYM_CAP];
 var ses_always: [u8; SYM_CAP];
+// Per function symbol: G + 1 when its only call that never returns is
+// its last statement, "return G(...);" (its only return): a call to it is
+// a call to G for a park table's drain (the follower's ys_exit drains its
+// Y workers and ends in px_exit, the parallel workers' drain).
+var ses_tail: [u64; SYM_CAP];
 // The function whose call made the fresh token ses_tmp.
 var ses_tmpf: u64;
 // The path ended at such a call: what follows in its block is not reached.
@@ -666,7 +671,53 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
         }
         r = r + 1;
     }
+    let j = 0;
+    while j < n_fl && j < MAX_FN fuel MAX_FN {
+        let s = fl_sym[j];
+        let t = fl_tok[j];
+        if s >= SYM_CAP || t >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        let k = 0;
+        while k < 64 && t + k < MAX_TOK && un_tk(t + k) != TK_EOF && un_tp(t + k, P_LB) == 0 fuel 64 {
+            k = k + 1;
+        }
+        if un_tp(t + k, P_LB) {
+            let f = ses_ret_call(t + k);
+            if f != 0 && f <= SYM_CAP && ses_noret[f - 1] != 0 && ses_nr_calls(t + k) == 1 {
+                ses_tail[s] = f;
+            }
+        }
+        j = j + 1;
+    }
     return 0;
+}
+
+// The body whose { is at b: how many calls in it never return.
+@total fn ses_nr_calls(b: u64) -> u64 {
+    let d = 0;
+    let n = 0;
+    let t = b;
+    while t < MAX_TOK && un_tk(t) != TK_EOF fuel MAX_TOK {
+        if d >= MAX_TOK || n >= MAX_TOK {
+            return MAX_TOK;
+        }
+        if un_tp(t, P_LB) {
+            d = d + 1;
+        } else if un_tp(t, P_RB) {
+            if d <= 1 {
+                return n;
+            }
+            d = d - 1;
+        } else if un_tk(t) == TK_IDENT && un_tp(t + 1, P_LP) {
+            let v = un_tv(t);
+            if v == S_EXIT || (v < SYM_CAP && ses_noret[v] != 0) {
+                n = n + 1;
+            }
+        }
+        t = t + 1;
+    }
+    return n;
 }
 
 // The body whose { is at b: when its only return is its last statement and
@@ -1351,6 +1402,10 @@ const SES_UPR = 64;
     }
     let d = ses_drain[q - 1];
     if d != 0 && ses_nrf + 1 == d {
+        return 0;
+    }
+    // a function whose one call that never returns is its tail, the drain
+    if d != 0 && ses_nrf < SYM_CAP && ses_tail[ses_nrf] == d {
         return 0;
     }
     // A function only ses_touch_down marked: another file's fatal path (a

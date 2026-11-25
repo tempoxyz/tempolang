@@ -1187,7 +1187,7 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE
     let m = syscall6(9, 0, 4096 + NBP_D * (NBP_SEL + NBP_RES), 3, 16417, 18446744073709551615, 0);
     if m > 18446744073709547520 {
-        exit(70);
+        px_exit(70);
     }
     nbp = m;
     nbp_ts = arena_alloc(16);
@@ -1198,14 +1198,14 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         nbp_selector(bms, feed, nw, maxb, ts0);
     }
     if pid > 18446744073709547520 {
-        exit(70);
+        px_exit(70);
     }
     mp_on = 0;                  // the selector's mempool: blocks drop nothing here
     sf_ws_code = 1;             // the selector reads nonces and balances, never code
     if nbk_on == 1 {
         let km = syscall6(9, 0, NBK_HDR + NBP_D * IMP_RQ_CAP, 3, 16417, 18446744073709551615, 0);
         if km > 18446744073709547520 {
-            exit(70);
+            px_exit(70);
         }
         nbs = km;
         mem_copy(nbs + PR_DK_H, bufaddr(vt_tip), 32);   // block 0's (built before the forks)
@@ -1215,7 +1215,7 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
             nbk_sealer(bms, ts0);
         }
         if kp > 18446744073709547520 {
-            exit(70);
+            px_exit(70);
         }
         pr_dk = nbs;
         pr_dk_pid = kp;
@@ -1569,7 +1569,7 @@ fn main() -> u64 {
         }
         if tag == 'V' {
             if imp_v_line() != 0 {
-                exit(41);
+                px_exit(41);
             }
         } else if tag == 'C' {
             chain = get_dec();
@@ -1601,12 +1601,12 @@ fn main() -> u64 {
         } else if tag == 'X' {
             if anchored == 0 {
                 if inited == 0 {
-                    exit(60);
+                    px_exit(60);
                 }
                 prestate_reset();
                 let n0 = nb_gen_synth();
                 if vt_anchor(raw, n0) != 0 {
-                    exit(60);
+                    px_exit(60);
                 }
                 anchored = 1;
                 if nb_chain == 1 {
@@ -1622,7 +1622,7 @@ fn main() -> u64 {
         }
     }
     if anchored == 0 {
-        exit(60);
+        px_exit(60);
     }
     flush();
     nb_pull();

@@ -3536,7 +3536,7 @@ fn sf_unary() -> u64 {
 // A syscall6 whose number (the argument at stack index base) is one value
 // the table knows, with every buffer it passes the kernel inside a region
 // (tl0c/region.tl) as long as the kernel may touch: close, dup2, fork,
-// exit and exit_group pass none; read and write (fd, b, n) n bytes at b
+// kill, exit and exit_group pass none; read and write (fd, b, n) n bytes at b
 // (or b = x + y and n = m - y with x m bytes, rg_subspan_ok);
 // pipe2 eight at fds; wait4 four at status, with no rusage; poll eight per
 // pollfd; socket and listen none; accept and accept4 none (a zero address
@@ -3554,7 +3554,7 @@ fn sf_sys_ok(base: u64) -> u64 {
     if v != sf_ash[base] {
         return 0;
     }
-    if v == 3 || v == 33 || v == 57 || v == 60 || v == 231 {
+    if v == 3 || v == 33 || v == 57 || v == 60 || v == 62 || v == 231 {
         return 1;
     }
     if v == 0 || v == 1 {

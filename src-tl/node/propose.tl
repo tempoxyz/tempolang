@@ -3376,7 +3376,8 @@ fn pr_fx_reap() -> u64 {
 @total fn pr_fx_park(c: FxLive) -> u64 { pr_fx_pid[0] = c; return 0; }
 @total fn pr_fx_unpark() -> FxLive { let c = pr_fx_pid[0]; pr_fx_pid[0] = 0; return c; }
 // The child c killed and reaped.
-fn pr_fx_end(c: FxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, 0, 0, 0, 0, 0); return 0; }   // SIGKILL, wait4
+@total fn pr_fx_end(c: FxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, bufaddr(pr_fx_wst), 0, 0, 0, 0); return 0; }   // SIGKILL, wait4
+var pr_fx_wst: [u8; 16];          // its wait4 status
 
 // The child's selection (pr_sel after pr_begin) for the glue to stream
 // (pr_fx_st): its count and per transaction hash, length and, while they

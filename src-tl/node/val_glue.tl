@@ -1331,7 +1331,7 @@ fn node_start(gen: u64) -> u64 {
         it = it + 1;
     }
     if it == 100000000 {
-        rt_fatal(99);   // the old loop's fuel ran out
+        px_exit(99);   // the old loop's fuel ran out
     }
     if vg_anchored == 0 && vg_e_on == 1 {
         vgl_prestate_reset();
@@ -1613,7 +1613,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
         while q <= n && n - q >= 8 && it < 1048576 fuel 1048576 {
             let rest = n - q;
             if rest < 8 {
-                rt_fatal(99);   // the loop's condition
+                px_exit(99);   // the loop's condition
             }
             let m = load64(mem_sl(p, n, q, 8));
             if m == 0 || m > rest - 8 {
@@ -1625,7 +1625,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
             it = it + 1;
         }
         if it == 1048576 && q <= n && n - q >= 8 {
-            rt_fatal(99);   // the old loop's fuel ran out
+            px_exit(99);   // the old loop's fuel ran out
         }
         return a;
     }
@@ -1638,7 +1638,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
         while q <= n && n - q >= 28 && it < 1048576 fuel 1048576 {
             let rest = n - q;
             if rest < 28 {
-                rt_fatal(99);   // the loop's condition
+                px_exit(99);   // the loop's condition
             }
             let m = load64(mem_sl(p, n, q, 8));
             if m == 0 || m > rest - 28 {
@@ -1650,7 +1650,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
             it = it + 1;
         }
         if it == 1048576 && q <= n && n - q >= 28 {
-            rt_fatal(99);   // the old loop's fuel ran out
+            px_exit(99);   // the old loop's fuel ran out
         }
         return a;
     }
@@ -2329,7 +2329,7 @@ fn vg_st_try() -> u64 {
     }
     let b = vgb_blk(2, VG_ST_CAP);
     let n = vg_st_rxn;
-    if n > VG_ST_CAP { rt_fatal(99); return 0; }   // vg_st_in keeps n <= VG_ST_CAP
+    if n > VG_ST_CAP { px_exit(99); return 0; }   // vg_st_in keeps n <= VG_ST_CAP
     let xn = load64(b + 118);
     if xn > n || 126 + xn + 8 > n {
         vg_st_have = 0;
@@ -2384,7 +2384,7 @@ fn vg_st_try() -> u64 {
     i = 0;
     h = qo;
     while i < k fuel PR_MAXTX {
-        if h > VG_ST_CAP { rt_fatal(99); return 0; }
+        if h > VG_ST_CAP { px_exit(99); return 0; }
         let s = mp_find(mem_sl(b, VG_ST_CAP, h, 32));
         if s == MP_NONE {
             vg_n_st_miss = wadd(vg_n_st_miss, 1);
@@ -2623,7 +2623,7 @@ fn vg_sb_bcap() -> u64 {
     vt_build_ms = vg_sb_bms;
     vt_sel_ms = vg_sb_bms / 3;
     pr_sb_np = np;
-    if vd_me >= 64 { rt_fatal(99); return 0; }   // vg_sb_try and vg_sb_lead keep vd_me < VG_SB_NMAX
+    if vd_me >= 64 { px_exit(99); return 0; }   // vg_sb_try and vg_sb_lead keep vd_me < VG_SB_NMAX
     pr_sb_mask = 1 << vd_me;
     pr_sb_cap = vg_sb_bcap();
     let t0 = sk_now_ms();
@@ -2829,11 +2829,11 @@ fn vg_sb_try() -> u64 {
         let b = vgb_blk(4, VG_ST_CAP);
         rlp_copy(mem_sl(b, VG_ST_CAP, 0, 134), mem_sl(vgb_blk(3, VG_SB_CAP), VG_SB_CAP, 0, 134), 134);
         vg_sb_rqhave = 0;
-        if vd_me >= VG_SB_NMAX { rt_fatal(99); return 0; }   // vg_sb_len[vd_me] traps past VG_SB_NMAX
+        if vd_me >= VG_SB_NMAX { px_exit(99); return 0; }   // vg_sb_len[vd_me] traps past VG_SB_NMAX
         vg_sb_len[vd_me] = vg_sb_build(vgb_blk(8 + vd_me, VG_SB_CAP));
         return 0;
     }
-    if vg_sb_np > VG_SB_NMAX { rt_fatal(99); return 0; }   // the loop below traps past VG_SB_NMAX
+    if vg_sb_np > VG_SB_NMAX { px_exit(99); return 0; }   // the loop below traps past VG_SB_NMAX
     let q = 0;
     let due = 0;
     while q < vg_sb_np && q < VG_SB_NMAX fuel VG_SB_NMAX {
@@ -2993,7 +2993,7 @@ fn vg_sb_count(q: u64) -> u64 {
         q = q + 1;
     }
     if bc > U64_ALL / VG_SB_NMAX {
-        rt_fatal(70);
+        px_exit(70);
     }
     pr_sb_cap = bc * nm;
     if nm == 0 {
@@ -4128,7 +4128,7 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
             vg_cs[i] = c;
             vg_ch[i] = vt_num[c];
         } else {
-            rt_fatal(70);
+            px_exit(70);
         }
         i = i + 1;
     }

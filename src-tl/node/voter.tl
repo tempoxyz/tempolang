@@ -487,7 +487,7 @@ fn vt_ctx_ok() -> u64 {
 // not committed). 0 when every check and root matches.
 @roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
     if s >= VT_N {
-        rt_fatal(70);
+        px_exit(70);
         return 0;
     }
     imp_st_mark(ST_IO);
@@ -799,7 +799,7 @@ fn vt_parent_at(k: u64) -> u64 {
 // the state rewound to the tip.
 fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
     if n > VT_DEPTH {
-        rt_fatal(70);
+        px_exit(70);
         return 0;
     }
     let k = 0;
@@ -835,7 +835,7 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
         let e = vt_apply(c, cx);
         let t1 = imp_now_us();
         if t1 < t0 {
-            rt_fatal(70);       // imp_now_us went back
+            px_exit(70);       // imp_now_us went back
             return 0;
         }
         vt_vx_note(e, t1 - t0);
@@ -1232,7 +1232,7 @@ var vt_rxh: [u8; 24];
 // execution's were not kept (vt_rx_load).
 @effect(final) fn vt_fin_ovl(n: u64) -> u64 {
     if n > VT_DEPTH {
-        rt_fatal(70);
+        px_exit(70);
         return 0;
     }
     let e = vt_at(n, 0, 0);
@@ -1318,7 +1318,7 @@ var vt_rxh: [u8; 24];
         return 0;
     }
     if n > VT_DEPTH {
-        rt_fatal(70);       // vt_path's chain is at most VT_DEPTH long
+        px_exit(70);       // vt_path's chain is at most VT_DEPTH long
         return 0;
     }
     if ovl_on() == 1 {

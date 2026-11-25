@@ -164,3 +164,7 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 @trusted("node hook: the resolver fetch request") fn hs_rv_want(d: u64, at: u64) -> u64 {
     return rv_want(d, at);
 }
+
+// node/import.tl's drain of the parallel workers (PxWorker): the stub
+// node forks none, so vd_sync's exits only exit.
+@total fn px_exit(code: u64) -> u64 { return rt_fatal(code); }

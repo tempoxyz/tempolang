@@ -556,7 +556,7 @@ fn main() -> u64 {
         if tag == 'V' {
             // V <fork ordinal> <activation timestamp | n>: the chain spec
             if imp_v_line() != 0 {
-                exit(41);
+                px_exit(41);
             }
         } else if tag == 'C' {
             chain = get_dec();
@@ -606,7 +606,7 @@ fn main() -> u64 {
             do_block(num, n);
             flush();
         } else {
-            exit(4);
+            px_exit(4);
         }
     }
     wvw(0);
