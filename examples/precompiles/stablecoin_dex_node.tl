@@ -39,6 +39,12 @@
 // (bool, uint32)) and bookKeyForIndex(index) (book_key_for_index, Vec::at
 // of book_keys at slot 4: its length, Panic(0x11) past u32, then
 // PairDoesNotExist at or past it, else element index).
+// Slice 8 (T8+): setBookIndex(index) (mod.rs set_book_index, a mutate:
+// preserve_storage_credits first, the host input kept): book_key_for_index
+// (as bookKeyForIndex), then book_key_index (the book read whole, as
+// bookIndexForKey); a set index equal to it returns, any other is
+// IndexAlreadySet; else book_id := index + 1, a packed field write (word 4
+// loaded again, then stored with its other bytes).
 ledger stablecoin_dex_node;
 
 // int16 ticks as ABI words: two's complement, sign-extended
@@ -78,6 +84,8 @@ state out_key: bytes32;
 extern kept: bool;
 // before T2: no TICK_SPACING check on the tick views
 extern pre_t2: bool;
+// setBookIndex's witness: the key at its index, peeked by the host
+extern book_key_at: bytes32;
 
 op min_tick() {
     out = MIN_TICK_WORD;
@@ -144,6 +152,35 @@ op book_key_for_index(index: u64) {
     let n = book_keys_len;
     require index < n else PairDoesNotExist;
     out_key = book_keys[index];
+}
+
+// set_book_index(index, key): key is the abi's witness, book_keys[index]
+// as np_dex_sbi_key peeks it (unmetered; zero past the length); the op
+// reads the length and the element metered, as the reference, and the
+// element is the key. The id's field (bytes 4..7 from the low end of word
+// 4) is replaced, the word's other bytes kept.
+op set_book_index(index: u64, key: bytes32) rollback {
+    require kept else Unreachable;
+    let n = book_keys_len;
+    require index < n else PairDoesNotExist;
+    require key == book_keys[index] else Unreachable;
+    out_base = book_base[key];
+    out_quote = book_quote[key];
+    let w = book_ticks[key];
+    require out_base != NO_TOKEN else PairDoesNotExist;
+    let lo = w / 4294967296;
+    let id = lo - (lo / 4294967296) * 4294967296;
+    if id > 0 {
+        require id - 1 == index else IndexAlreadySet;
+    } else {
+        // the field write loads word 4 again; its id bytes cleared, the
+        // index + 1 (below 2^32: index < n, a u32) cannot carry past them
+        let w2 = book_ticks[key];
+        let lo2 = w2 / 4294967296;
+        let kept_w = w2 - (lo2 - (lo2 / 4294967296) * 4294967296) * 4294967296;
+        require kept_w <= max_u256 - (index + 1) * 4294967296 else Unreachable;
+        book_ticks[key] = kept_w + (index + 1) * 4294967296;
+    }
 }
 
 op books(key: bytes32) {
@@ -253,5 +290,8 @@ node abi storage_credits_of = 0x4d65338b since T7 returns out word;
 node abi book_index_for_key = 0x61285475 since T8 returns out_bid out;
 node abi book_key_for_index = 0x3c047a7a arg index uint32 since T8 returns out_key word;
 node revert PairDoesNotExist = 0xc5fc4bf4;
+node revert IndexAlreadySet = 0x1918c05d;
+node input book_key_at;
+node abi set_book_index = 0xaecbd005 arg index uint32 witness key = book_key_at host np_dex_sbi_key mut since T8;
 node abi withdraw = 0x08fab167 caller user mut arg amount uint128;
 node emit withdraw host np_dex_wd_send;

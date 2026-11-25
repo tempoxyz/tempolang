@@ -3023,6 +3023,28 @@ fn np_dex_wd_send(a: u64) -> u64 {
     return np_t20_transfer(tok, np_a_dex, 0, u + 12, a + 64, 0);
 }
 
+// setBookIndex's witness (node abi set_book_index, witness key =
+// book_key_at): book_keys[index] (index at a) peeked, neither metered nor
+// warmed, into book_key_at; zero at or past the length, where the
+// generated op's own metered reads revert first. The op reads the length
+// and the element metered and checks the element is the key.
+@grant(rawstate) fn np_dex_sbi_key(a: u64) -> u64 {
+    let k = np_tw(45);
+    let v = np_tw(46);
+    let d = bufaddr(tlg_stablecoin_dex_node_in_book_key_at);
+    hd_zero(d, 32);
+    hd_u64_32(k, DX_KEYS);
+    hd_peek(np_a_dex, k, v);
+    let i = load64(a);
+    if hd_iszero(v, 24) == 0 || i >= np_be(v + 24, 8) {
+        return NP_OK;
+    }
+    keccak256(k, 32, v);
+    np_slot_add(k, v, i);
+    hd_peek(np_a_dex, k, d);
+    return NP_OK;
+}
+
 // ---- dispatch ---------------------------------------------------------------------
 
 // Argument decoders: the word's low bytes, as alloy decodes before T11;
@@ -3244,47 +3266,6 @@ fn dx_view_order(id: u64) -> u64 {
     return NP_OK;
 }
 
-// book_key_index(key): PairDoesNotExist for an uninitialized book; the
-// 1-based book id into dx_u (0: unset).
-fn dx_key_index(key32: u64) -> u64 {
-    let bk = dx_book_new(key32);
-    let r = dx_book_read(bk);
-    if r != NP_OK {
-        return r;
-    }
-    if dx_book_init(bk) == 0 {
-        return dx_rev(DXE_PAIR_NONE);
-    }
-    dx_u = load64(bk + 80);
-    return NP_OK;
-}
-
-fn dx_set_book_index(index: u64) -> u64 {
-    let key = dx_alloc(32);
-    let r = dx_key_for_index(index, key);
-    if r != NP_OK {
-        return r;
-    }
-    r = dx_key_index(key);
-    if r != NP_OK {
-        return r;
-    }
-    if dx_u != 0 {
-        if dx_u - 1 == index {
-            np_out_len = 0;
-            return NP_OK;
-        }
-        return dx_rev(DXE_INDEX_SET);
-    }
-    let bk = dx_book_new(key);
-    r = dx_fwrite64(dx_bslot(bk, 4), 4, 4, index + 1);
-    if r != NP_OK {
-        return r;
-    }
-    np_out_len = 0;
-    return NP_OK;
-}
-
 // is_authorized_for_token(token, user, role) -> tlg_tip403_registry_rd_auth_out: a policy lookup
 // error (is_policy_lookup_error: T2+ PolicyNotFound or InvalidPolicyType,
 // before T2 Panic(0x11)) reads as false; other reverts propagate.
@@ -3358,12 +3339,6 @@ fn dx_cancel_stale(id: u64) -> u64 {
     return NP_OK;
 }
 
-// uint32 argument into dx_u.
-@total fn dx_arg_u32(inp: u64, i: u64) -> u64 {
-    dx_u = np_be(np_arg(inp, i) + 28, 4);
-    return 1;
-}
-
 // Views and entry points not in np_dex's main list; NP_NOTPC when sel is none.
 fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let a0 = dx_w();
@@ -3397,23 +3372,6 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             return dx_view_order(w_low64(a0));
         }
         return dx_cancel_stale(w_low64(a0));
-    }
-    if sel == 0xaecbd005 {
-        // setBookIndex(uint32), T8+ (bookIndexForKey and bookKeyForIndex are
-        // the generated module's)
-        if gas_tempo < Fork.T8 {
-            return np_unknown_sel(sel);
-        }
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        dx_arg_u32(inp, 0);
-        let index = dx_u;
-        let r5 = dx_preserve();
-        if r5 != NP_OK {
-            return r5;
-        }
-        return dx_set_book_index(index);
     }
     return NP_NOTPC;
 }
