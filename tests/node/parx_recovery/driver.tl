@@ -136,7 +136,7 @@ fn main() -> u64 {
     pr_want(103, exec_par_commit(prior, 152, imp_env), IF_OK);
     exec_par_own(0);
     pr_want(104, px_wreadk(pr_addr, pr_x), 1);
-    pr_want(105, px_oread(PX_R_SLOT, pr_addr, pr_x, 1), 0);
+    pr_want(105, px_oread(PX_R_SLOT, pr_addr, pr_x, 1, 0), 0);
     pr_want(106, px_oon, 1);
 
     imp_px_on = 2; imp_pa_gen = 1; imp_pa_g = 2;
@@ -218,7 +218,7 @@ fn main() -> u64 {
     pr_word(pr_value, 0);
     pr_want(604, state_sstore(pr_addr, pr_z, pr_value), IF_OK);
     imp_po_resolve(0);                 // REAL production resolution, no fake map
-    pr_want(301, px_oread(PX_R_SLOT, pr_addr, pr_x, 1), 1);
+    pr_want(301, px_oread(PX_R_SLOT, pr_addr, pr_x, 1, 0), 1);
     exec_par_full(0); exec_par_own(1);
     pr_want(302, exec_par_commit(later, 312, imp_env), IF_INVALID);
     exec_par_own(0);

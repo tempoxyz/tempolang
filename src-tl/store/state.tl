@@ -558,9 +558,20 @@ fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
     return 0;
 }
 
-// The offers taken so far.
-@total fn state_hint_hits() -> u64 {
-    return st_hint_n;
+// The offers taken so far (i 0); the slot slab's base (1) and its
+// records' end (2) in memory mode, where a record stays at its address
+// for good (0 under a disk store: st_back's tables may be emptied).
+@total fn state_hint_info(i: u64) -> u64 {
+    if i == 0 {
+        return st_hint_n;
+    }
+    if st_ready == 0 || st_fetch != 0 || i > 2 {
+        return 0;
+    }
+    if i == 1 {
+        return st_sslab;
+    }
+    return wadd(st_sslab, wmul(ST_S_SIZE, st_sn));
 }
 
 fn st_aget(addr20: u64) -> u64 {

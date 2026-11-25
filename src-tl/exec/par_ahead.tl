@@ -939,6 +939,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         }
         let w = 0;
         let tr = 0;
+        exec_par_dspan(pax_hint_info(1), pax_hint_info(2));   // the slot records every worker shares (handler_par_tail.tl px_dso)
         if pax_ps != 0 && pax_w >= 2 {
             w = pax_tree(ng);    // 0 when the tree failed: no workers, as a failed fork below
             tr = 1;
@@ -1451,7 +1452,7 @@ fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
 }
 
 fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
-    pax_onote(a20, k32, 0);
+    pax_onote(a20, k32, if_rec);
     let p = pax_lg_put(2, 112);
     if p != 0 {
         let e = pax_lg_ent(p, 112);
@@ -2515,7 +2516,7 @@ fn pax_summary() -> u64 {
     pax_put2(96, 12);
     put_num(imp_px_wx);
     pax_put3(0, 11);
-    put_num(pax_hint_hits());
+    put_num(pax_hint_info(0));
     pax_put3(11, 11);
     put_num(exec_par_stat(8));
     pax_put3(22, 9);
@@ -2816,8 +2817,8 @@ fn pax_tkind(t: u64) -> u64 {
     return imp_sigbatch();
 }
 
-@trusted("the node state's state_hint_hits") fn pax_hint_hits() -> u64 {
-    return state_hint_hits();
+@trusted("the node state's state_hint_info") fn pax_hint_info(i: u64) -> u64 {
+    return state_hint_info(i);
 }
 @trusted("handler.tl's exec_par_run: tx t's record into cap bytes at rec") fn pax_par_run(t: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     return exec_par_run(t, sender, env, rec, cap);

@@ -819,14 +819,14 @@ fn px_fd_flush() -> u64 {
                     wd = px_wreadk(q8 + 16, q8 + 40);   // block notes (off under TL_PARX: 1)
                 }
                 if wd != 0 && px_ow != 0 && dw != 1 {
-                    od = px_oread(kind, q8 + 16, q8 + 40, px_ow);
+                    od = px_oread(kind, q8 + 16, q8 + 40, px_ow, load64(q8 + 152));
                 }
             } else {
                 if px_wson == 1 {
                     wd = px_wread(kind, p4 + 8);
                 }
                 if wd != 0 && px_ow != 0 && dw != 1 {
-                    od = px_oread(kind, p4 + 8, bufaddr(px_zk), px_ow);
+                    od = px_oread(kind, p4 + 8, bufaddr(px_zk), px_ow, 0);
                 }
             }
             if wd == 0 {
@@ -1024,7 +1024,7 @@ fn px_fd_flush() -> u64 {
                 // a delta-window sum, or held back: the committer's value
                 // from here, not the worker's (exec_par_onote)
                 px_ocur = 0;
-                exec_par_onote(q15 + 8, q15 + 32, 0);
+                exec_par_onote(q15 + 8, q15 + 32, px_srec(load64(q15 + 96), q15 + 8, q15 + 32));
             }
             if e != 0 {
                 ev_move(e + 56, v, 32);
@@ -1505,6 +1505,21 @@ var px_olg: u64;              // the indices of px_ot's first PX_OLOG filled ent
 // probe of the 4 MB table (95% of its lookups on synth 200 x 16000); 128 KB
 // stay in the committer's L2.
 var px_obm: [u64; 16384];
+// Slot owners by state record: a slot whose record was in the committer's
+// slab when the workers forked (store/state.tl state_hint_info 1 to 2) has
+// it at the same address in every worker, so an owner byte per record
+// (one per 128 slab bytes: a record is 152) stands for the key, read by
+// the hint (px_hints) a worker noted in its slot read without hashing the
+// key, and 2 MB of them stay in the committer's L2 where px_ot's 4 MB did
+// not. A slot made since the fork has no such record in either, so it
+// stays in px_ot like the accounts' keys.
+const PX_DSN = 2097152;       // px_dso's bytes: records of the first 256 MB of the slab
+var px_dso: [u8; 2097152];    // writer + 1, or PX_OFOR (0: nobody this window)
+const PX_DSL = 131072;
+var px_dsl: [u64; 131072];    // indices set this window, the first PX_DSL of them
+var px_dsn: u64;
+var px_dsb: u64;              // the slab's base at the fork (0: no record owners)
+var px_dse: u64;              // the end of its records then
 // exec_par_onote's last account storage key put: the address's three
 // words and its writer (px_omv 1: px_ot holds it so)
 var px_om0: u64;
@@ -1523,6 +1538,41 @@ var px_oskip: u64;            // reads not checked (exec_par_ostat 0)
 var px_ochk: u64;             // reads checked under TL_PARX (1)
 var px_ooff: u64;             // windows whose notes went off (2)
 var px_rok: u64;              // worker: the last exec_par_run ran with writes and gave no record
+
+// The slot records the workers about to fork share: from b to e (0: none,
+// as when no hints are noted).
+@total fn exec_par_dspan(b: u64, e: u64) -> u64 {
+    px_dsb = 0;
+    px_dse = 0;
+    if px_hon == 1 && b != 0 && e > b {
+        px_dsb = b;
+        px_dse = e;
+        if e - b > 128 * PX_DSN {
+            px_dse = wadd(b, 128 * PX_DSN);
+        }
+    }
+    return 0;
+}
+
+// px_dso's index of state record r, PX_DSN when r is not a shared one.
+@total fn px_dsi(r: u64) -> u64 {
+    if px_dsb == 0 || r < px_dsb || r >= px_dse {
+        return PX_DSN;
+    }
+    return (r - px_dsb) >> 7;
+}
+
+// The committer's record of a slot a worker's write entry names: its hint
+// (a worker's record below px_dse is the committer's), else the probe's.
+@span(a20, 20, k32, 32) fn px_srec(h: u64, a20: u64, k32: u64) -> u64 {
+    if px_dsb == 0 {
+        return 0;
+    }
+    if px_hon == 1 && h != 0 {
+        return h;
+    }
+    return px_hint_find(a20, k32);
+}
 
 @total fn exec_par_omode(m: u64) -> u64 {
     px_omode = m;
@@ -1656,6 +1706,28 @@ fn px_oempty() -> u64 {
     return 0;
 }
 
+// Empties px_dso: the bytes px_dsl logs, or all of them past PX_DSL.
+@total fn px_dempty() -> u64 {
+    if px_dsn <= PX_DSL {
+        let z = 0;
+        while z < px_dsn && z < PX_DSL fuel PX_DSL {
+            let i = px_dsl[z];
+            if i < PX_DSN {
+                px_dso[i] = 0;
+            }
+            z = z + 1;
+        }
+    } else {
+        let i = 0;
+        while i < PX_DSN fuel PX_DSN {
+            px_dso[i] = 0;
+            i = i + 1;
+        }
+    }
+    px_dsn = 0;
+    return 0;
+}
+
 fn exec_par_oclear(on: u64) -> u64 {
     if on == 1 && px_ot == 0 {
         px_ot = nd_alloc(PX_OTB);
@@ -1665,6 +1737,9 @@ fn exec_par_oclear(on: u64) -> u64 {
     px_oqn = 0;                  // the last window's notes, gone with its table
     if px_onn != 0 {
         px_oempty();
+    }
+    if px_dsn != 0 {
+        px_dempty();
     }
     px_onn = 0;
     px_odn = 0;
@@ -1791,8 +1866,9 @@ fn px_oother(h: u64, w1: u64) -> u64 {
 // The committer's node write (par_ahead.tl pax_lg_*), tagged as px_wnote:
 // a slot (k32 nonzero), else what 0 the account's fields or code, 1 its
 // destruction, 2 its config commitment.
-// (A slot's: an account's goes to px_onote_a; what unused here.)
-@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn exec_par_onote(a20: u64, k32: u64, what: u64) -> u64 {
+// (A slot's: an account's goes to px_onote_a; rec is the committer's
+// state record of the slot, 0 when not known.)
+@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn exec_par_onote(a20: u64, k32: u64, rec: u64) -> u64 {
     let hk = 0;                  // the block note's hashes of this write (exec/tempo.tl px_hm_*)
     let h4 = 0;
     if px_hm_hk != 0 && a20 == px_hm_a && k32 == px_hm_k {
@@ -1807,10 +1883,21 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     if o == 0 {
         o = PX_OFOR;
     }
-    if hk == 0 {
-        hk = px_whk(a20, k32, 3);
+    let di = px_dsi(rec);
+    if di < PX_DSN {
+        if px_dso[di] == 0 {
+            if px_dsn < PX_DSL {
+                px_dsl[px_dsn] = di;
+            }
+            px_dsn = wadd(px_dsn, 1);
+        }
+        px_dso[di] = o & 255;
+    } else {
+        if hk == 0 {
+            hk = px_whk(a20, k32, 3);
+        }
+        px_oq(hk, o);
     }
-    px_oq(hk, o);
     // the account's storage key: once per run of one writer's slot writes
     // to one account (a token's balances, a record after a record)
     let a0 = load64(a20);
@@ -1863,8 +1950,9 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     return 0;
 }
 
-// 1 when a read of worker w1 - 1's record must be checked (px_wread's kinds)
-@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_oread(kind: u64, a20: u64, k32: u64, w1: u64) -> u64 {
+// 1 when a read of worker w1 - 1's record must be checked (px_wread's kinds;
+// a slot read's hint h)
+@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_oread(kind: u64, a20: u64, k32: u64, w1: u64, h: u64) -> u64 {
     if px_oon == 0 || w1 == 0 {
         return 1;
     }
@@ -1875,7 +1963,16 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         px_oq_flush();
     }
     if kind == PX_R_SLOT {
-        if px_oother(px_whk(a20, k32, 3), w1) == 1 {
+        if px_hon == 0 {
+            h = px_hint_find(a20, k32);
+        }
+        let di = px_dsi(h);      // a hint of 0 or past px_dse: no shared record, px_ot's key
+        if di < PX_DSN {
+            let ow = px_dso[di];
+            if ow != 0 && ow != w1 {
+                return 1;
+            }
+        } else if px_oother(px_whk(a20, k32, 3), w1) == 1 {
             return 1;
         }
         if px_odn == 0 {
@@ -1946,7 +2043,7 @@ fn px_oother(h: u64, w1: u64) -> u64 {
                 exit(70);
             }
             let q26 = rec + off;
-            exec_par_onote(q26 + 8, q26 + 32, 0);
+            exec_par_onote(q26 + 8, q26 + 32, px_srec(load64(q26 + 96), q26 + 8, q26 + 32));
         }
         off = px_rnext(rec, n, off);
     }

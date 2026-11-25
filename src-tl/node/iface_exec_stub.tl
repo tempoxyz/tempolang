@@ -63,6 +63,10 @@ fn exec_par_oclear(on: u64) -> u64 {
     return 0;
 }
 
+@total fn exec_par_dspan(b: u64, e: u64) -> u64 {
+    return 0;
+}
+
 @total fn exec_par_ooff() -> u64 {
     return 0;
 }

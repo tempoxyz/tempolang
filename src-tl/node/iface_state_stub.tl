@@ -74,7 +74,7 @@ fn state_hint_set(h: u64) -> u64 {
     return 0;
 }
 
-fn state_hint_hits() -> u64 {
+fn state_hint_info(i: u64) -> u64 {
     return 0;
 }
 
