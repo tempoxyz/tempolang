@@ -164,13 +164,26 @@ if "$T/gen0" "$D/fields.tl" tlrf > "$T/fields.mod.tl" &&
 else
   echo "FAIL gen0 fields: gen0 rejects tests/gen0/fields.tl or its module lacks the field writes"; fail=1
 fi
+# flush.tl: node flush OP CELL, a mid-op store of the packed word kept
+# loaded, and a numeric metered host input in a packed program, which
+# flushes the pending word first (the node runs the generated
+# validator_config_v2_node module's initializeIfMigrated, which
+# tests/node/pcvec/vc2_init.txt checks)
+if "$T/gen0" "$D/flush.tl" tlfl > "$T/flush.mod.tl" && grep -q 'fn tlfl_pstore() -> u64 {' "$T/flush.mod.tl" &&
+   grep -A4 'if tlfl_pf == 1 && s == tlfl_S_owner {' "$T/flush.mod.tl" | grep -q 'return tlfl_pstore();' &&
+   grep -B6 'let r = t_word(k0, tlfl_nw() + 800);' "$T/flush.mod.tl" | grep -q 'tlfl_pflush();' &&
+   grep -c 'tlfl_pf = 1;' "$T/flush.mod.tl" | grep -qx 2; then
+  echo "PASS gen0 flush: a mid-op store kept loaded, a numeric metered host input in a packed program"
+else
+  echo "FAIL gen0 flush: gen0 rejects tests/gen0/flush.tl or its module lacks the mid-op store"; fail=1
+fi
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*|bad_rec_*|bad_revert_let_*|bad_abi_host_*)
+      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*|bad_rec_*|bad_revert_let_*|bad_abi_host_*|bad_flush_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue

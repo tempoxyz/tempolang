@@ -44,7 +44,6 @@ const V2_E_PUBKEY = 0xa2d0fee8;          // InvalidPublicKey()
 const V2_E_SIG = 0x8baa579f;             // InvalidSignature()
 const V2_E_SIG_FMT = 0x8529df1f;         // InvalidSignatureFormat()
 const V2_E_VADDR = 0x713ce511;           // InvalidValidatorAddress()
-const V2_E_MIG_INCOMPLETE = 0xcf45835b;  // MigrationNotComplete()
 const V2_E_NOT_INIT = 0x87138d5c;        // NotInitialized()
 const V2_E_NOT_IP = 0xda00093e;          // NotIp(string,string)
 const V2_E_NOT_IPPORT = 0x443ba5f5;      // NotIpPort(string,string)
@@ -66,7 +65,6 @@ const V2_T_VOWN = 4;
 const V2_T_OWN = 5;
 const V2_T_MIGRATED = 6;
 const V2_T_EPOCH = 7;
-const V2_T_INIT = 8;
 const V2_T_SKIP = 9;
 const V2_T_ROTATED = 10;
 const V2_NT = 11;
@@ -908,47 +906,28 @@ fn v2_migrate(caller20: u64, idx: u64) -> u64 {
     return v2_emit(V2_T_MIGRATED, 3, 32);
 }
 
-// initializeIfMigrated()
-fn v2_init_migrated(caller20: u64) -> u64 {
-    let r = v2_mig_owner(caller20);
-    if r != NP_OK {
-        return r;
-    }
+// V1's word k for initializeIfMigrated (node input v1_word host v2_v1_word
+// metered), at out32: validators_array's length (slot 1, validator_count():
+// Panic(0x11) past u32) or next_full_dkg_ceremony (slot 3,
+// get_next_full_dkg_ceremony(): Panic(0x11) past u64).
+fn v2_v1_word(k0: u64, out32: u64) -> u64 {
+    v2_init();
     vc_init();
-    let v1n = load8(v2_cfg + 1);
-    if v1n == 0 {
-        return np_rev(V2_E_MIG_INCOMPLETE);
-    }
-    r = v2_vlen(1);
-    if r != NP_OK {
-        return r;
-    }
-    if np_pid + load8(v2_cfg + 2) < v1n {
-        return np_rev(V2_E_MIG_INCOMPLETE);
-    }
     let k = v2_w(26);
-    let v = v2_w(27);
-    np_u64_32(k, 3);
-    r = np_sload(vc_a, k, v);               // v1.get_next_full_dkg_ceremony()
+    let n = load64(k0);
+    np_u64_32(k, n);
+    let r = np_sload(vc_a, k, out32);
     if r != NP_OK {
         return r;
     }
-    np_u64_32(k, 4);
-    np_u64_32(v, np_be(v + 24, 8));
-    r = np_sstore(v2_a, k, v);
-    if r != NP_OK {
-        return r;
+    let hi = 24;
+    if n == 1 {
+        hi = 28;
     }
-    let h = load64(np_env + BE_NUMBER);
-    hd_put64be(v2_cfg + 3, h);
-    store8(v2_cfg + 11, 1);
-    r = v2_cfg_write();
-    if r != NP_OK {
-        return r;
+    if hd_iszero(out32, hi) == 0 {
+        return vc_panic(0x11);
     }
-    np_u64_32(v2_ev, h);
-    np_out_len = 0;
-    return v2_emit(V2_T_INIT, 1, 32);
+    return NP_OK;
 }
 
 // deactivateValidator's step (node hook deactivate_validator step), after
@@ -1256,14 +1235,6 @@ fn np_vc2_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             return r;
         }
         return v2_migrate(caller20, np_be(np_arg(inp, 0) + 24, 8));
-    }
-    if sel == 0x2f88bb4f {
-        // initializeIfMigrated()
-        r = np_mut();
-        if r != NP_OK {
-            return r;
-        }
-        return v2_init_migrated(caller20);
     }
     return np_unknown_sel(sel);
 }

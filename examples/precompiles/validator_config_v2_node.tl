@@ -121,9 +121,24 @@
 // one read (the pop's), and out = active_count before it is the swap's.
 // An empty list (the reference's len - 1 would wrap) is unsupported, as a
 // 1-based index of 0 is.
+// Slice 9: initializeIfMigrated() (mod.rs initialize_if_migrated:
+// require_migration_owner, then the count, V1's DKG epoch and the config
+// written initialized). The config is written twice when it has no owner:
+// require_migration_owner writes a fresh one (V1's owner and count, the
+// rest zero; node flush stores it at the owner's write) while the op goes
+// on with the one it read, V1's owner and count in it, so the skipped
+// count it checks and writes back is the read one (ghost out). V1's owner
+// is an account cell (slot 0 of 0xcccc..00) and its validators_array
+// length and next_full_dkg_ceremony a metered host input (v2_v1_word),
+// Panic(0x11) past u32 and u64 as validator_count() and
+// get_next_full_dkg_ceremony() read them.
 ledger validator_config_v2_node;
 
 const NO_ADDRESS: address = 0;
+// Validator Config V1 (initializeIfMigrated's source) and its slots
+const V1: address = 0xcccccccc00000000000000000000000000000000;
+const V1_COUNT: u64 = 1;
+const V1_DKG: u64 = 3;
 
 state owner: address;
 state is_init: u256;
@@ -170,6 +185,15 @@ extern height: u256;
 // the index addValidator's host step appended at (node input add_index
 // u64: the step sets it)
 extern add_index: u256;
+// V1's owner (slot 0's address, node slot .. account) and its words (node
+// input v1_word host v2_v1_word metered): validators_array's length (slot
+// 1, Panic(0x11) past u32) and next_full_dkg_ceremony (slot 3, Panic(0x11)
+// past u64)
+extern v1_owner: map[address] address;
+extern v1_word: map[u64] u256;
+// the count and the skipped count are u32 and u8 (a checked read, a byte)
+invariant validator_count_u32: validator_count <= 4294967295;
+invariant skipped_u8: skipped <= 255;
 // the list's entries and the records' active_idx are u64s (8-byte fields)
 invariant entry_u64[k: u64]: active_indices[k] <= 18446744073709551615;
 invariant active_idx_u64[k: u64]: v_active_idx[k] <= 18446744073709551615;
@@ -307,6 +331,38 @@ op deactivate_validator(sender: address, idx: u64) rollback {
     v_active_idx[idx] = 0;
 }
 
+// initializeIfMigrated() (mod.rs initialize_if_migrated):
+// require_migration_owner (config.read(), require_not_init; with no owner
+// V1's owner and validator_count, EmptyV1ValidatorSet for none, and a
+// fresh config written then, node flush; require_owner), over the config
+// as read with V1's owner and count (out keeps its skipped count, which
+// the fresh one zeroes, for the count and the last write);
+// MigrationNotComplete unless V1's count is reached (the records plus the
+// skipped ones); V1's next_full_dkg_ceremony written as the epoch; the
+// config written initialized at the block's height; Initialized(height)
+op initialize_if_migrated(sender: address) rollback {
+    require is_init == 0 else AlreadyInitialized;
+    out = skipped;
+    if owner == NO_ADDRESS {
+        old_addr = v1_owner[V1];
+        at = v1_word[V1_COUNT];
+        require at != 0 else EmptyV1ValidatorSet;
+        v1_count = at;
+        is_init = 0;
+        init_at_height = 0;
+        skipped = 0;
+        owner = old_addr;
+    }
+    require owner == sender else Unauthorized;
+    require v1_count != 0 else MigrationNotComplete;
+    require validator_count + out >= v1_count else MigrationNotComplete;
+    next_epoch = v1_word[V1_DKG];
+    skipped = out;
+    init_at_height = height;
+    is_init = 1;
+    out = height;
+}
+
 op validator_by_index(index: u64) {
     require index < validator_count else ValidatorNotFound;
     at = index;
@@ -398,3 +454,11 @@ node fields deactivate_validator;
 node abi deactivate_validator = 0x8f289544 caller sender mut;
 node event deactivate_validator = 0x67d2695de7744d47781e04f4e6e3c98540bd3efdf5eba283c32734701cf0d240 (idx, old_addr);
 node revert ListEmpty = unsupported 150;
+node slot v1_owner = 0 field 12 20 account;
+node input v1_word host v2_v1_word metered;
+node flush initialize_if_migrated owner;
+node abi initialize_if_migrated = 0x2f88bb4f caller sender mut;
+node event initialize_if_migrated = 0xc7f505b2f371ae2175ee4913f4499e1f2633a7b5936321eed1cdaeb6115181d2 () out;
+node revert AlreadyInitialized = 0x0dc149f0;
+node revert EmptyV1ValidatorSet = 0x77c218dd;
+node revert MigrationNotComplete = 0xcf45835b;

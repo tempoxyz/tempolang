@@ -10,6 +10,9 @@ const tlg_validator_config_v2_node_E_AddressAlreadyHasValidator = 7;
 const tlg_validator_config_v2_node_E_InvalidPublicKey = 8;
 const tlg_validator_config_v2_node_E_PublicKeyAlreadyExists = 9;
 const tlg_validator_config_v2_node_E_ListEmpty = 10;
+const tlg_validator_config_v2_node_E_AlreadyInitialized = 11;
+const tlg_validator_config_v2_node_E_EmptyV1ValidatorSet = 12;
+const tlg_validator_config_v2_node_E_MigrationNotComplete = 13;
 const tlg_validator_config_v2_node_S_owner = 0;
 const tlg_validator_config_v2_node_S_is_init = 1;
 const tlg_validator_config_v2_node_S_init_at_height = 2;
@@ -39,7 +42,9 @@ const tlg_validator_config_v2_node_S_step = 25;
 const tlg_validator_config_v2_node_S_step_addr = 26;
 const tlg_validator_config_v2_node_S_height = 27;
 const tlg_validator_config_v2_node_S_add_index = 28;
-const tlg_validator_config_v2_node_S_v_active_at = 29;
+const tlg_validator_config_v2_node_S_v1_owner = 29;
+const tlg_validator_config_v2_node_S_v1_word = 30;
+const tlg_validator_config_v2_node_S_v_active_at = 31;
 const tlg_validator_config_v2_node_O_is_initialized = 0;
 const tlg_validator_config_v2_node_O_transfer_ownership = 1;
 const tlg_validator_config_v2_node_O_set_epoch = 2;
@@ -49,11 +54,15 @@ const tlg_validator_config_v2_node_O_set_ip_addresses = 5;
 const tlg_validator_config_v2_node_O_rotate_validator = 6;
 const tlg_validator_config_v2_node_O_add_validator = 7;
 const tlg_validator_config_v2_node_O_deactivate_validator = 8;
-const tlg_validator_config_v2_node_O_validator_by_index = 9;
-const tlg_validator_config_v2_node_O_validator_by_address = 10;
-const tlg_validator_config_v2_node_O_validator_by_public_key = 11;
+const tlg_validator_config_v2_node_O_initialize_if_migrated = 9;
+const tlg_validator_config_v2_node_O_validator_by_index = 10;
+const tlg_validator_config_v2_node_O_validator_by_address = 11;
+const tlg_validator_config_v2_node_O_validator_by_public_key = 12;
 const tlg_validator_config_v2_node_C_NO_ADDRESS = 0;
-const tlg_validator_config_v2_node_N_OPS = 12;
+const tlg_validator_config_v2_node_C_V1 = 1;
+const tlg_validator_config_v2_node_C_V1_COUNT = 2;
+const tlg_validator_config_v2_node_C_V1_DKG = 3;
+const tlg_validator_config_v2_node_N_OPS = 13;
 
 var tlg_validator_config_v2_node_aj: [u64; 12];
 var tlg_validator_config_v2_node_an: [u64; 12];
@@ -482,7 +491,7 @@ fn tlg_validator_config_v2_node_deactivate_validator(a: u64) -> u64 {
         }
         tlg_validator_config_v2_node_get(w + 1088, 17, a + 32, w);
         tlg_validator_config_v2_node_get(w + 1120, 21, w + 1056, w);
-        tlg_validator_config_v2_node_put(29, w + 1120, w, w + 1088);
+        tlg_validator_config_v2_node_put(31, w + 1120, w, w + 1088);
         tlg_validator_config_v2_node_get(w + 1088, 21, w + 1056, w);
         tlg_validator_config_v2_node_get(w + 1120, 17, a + 32, w);
         tlg_validator_config_v2_node_put(21, w + 1120, w, w + 1088);
@@ -510,6 +519,86 @@ fn tlg_validator_config_v2_node_deactivate_validator(a: u64) -> u64 {
         tlg_validator_config_v2_node_put(20, w, w, w + 1120);
     }
     tlg_validator_config_v2_node_put(17, a + 32, w, w);
+    return 0;
+}
+
+fn tlg_validator_config_v2_node_initialize_if_migrated(a: u64) -> u64 {
+    let w = tlg_validator_config_v2_node_ws();
+    let c = 0;
+    c = 0;
+    tlg_validator_config_v2_node_get(w + 1056, 1, w, w);
+    if lr_cmp(w + 1056, w) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 11;
+    }
+    tlg_validator_config_v2_node_get(w + 1056, 3, w, w);
+    tlg_validator_config_v2_node_put(8, w, w, w + 1056);
+    c = 0;
+    tlg_validator_config_v2_node_get(w + 1056, 0, w, w);
+    if lr_cmp(w + 1056, w) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        tlg_validator_config_v2_node_get(w + 1088, 29, w + 576, w);
+        tlg_validator_config_v2_node_put(23, w, w, w + 1088);
+        tlg_validator_config_v2_node_get(w + 1088, 30, w + 608, w);
+        tlg_validator_config_v2_node_put(22, w, w, w + 1088);
+        c = 0;
+        tlg_validator_config_v2_node_get(w + 1088, 22, w, w);
+        if lr_cmp(w + 1088, w) != 1 {
+            c = 1;
+        }
+        if c == 0 {
+            return 12;
+        }
+        tlg_validator_config_v2_node_put(4, w, w, w + 1088);
+        tlg_validator_config_v2_node_put(1, w, w, w);
+        tlg_validator_config_v2_node_put(2, w, w, w);
+        tlg_validator_config_v2_node_put(3, w, w, w);
+        tlg_validator_config_v2_node_get(w + 1088, 23, w, w);
+        tlg_validator_config_v2_node_put(0, w, w, w + 1088);
+    }
+    c = 0;
+    tlg_validator_config_v2_node_get(w + 1056, 0, w, w);
+    if lr_cmp(w + 1056, a) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 3;
+    }
+    c = 0;
+    tlg_validator_config_v2_node_get(w + 1056, 4, w, w);
+    if lr_cmp(w + 1056, w) != 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 13;
+    }
+    c = 0;
+    tlg_validator_config_v2_node_get(w + 1056, 5, w, w);
+    tlg_validator_config_v2_node_get(w + 1088, 8, w, w);
+    if lr_add(w + 1120, w + 1056, w + 1088) != 0 {
+        return LR_FAULT;
+    }
+    tlg_validator_config_v2_node_get(w + 1152, 4, w, w);
+    if lr_cmp(w + 1120, w + 1152) != 0 {
+        c = 1;
+    }
+    if c == 0 {
+        return 13;
+    }
+    tlg_validator_config_v2_node_get(w + 1056, 30, w + 640, w);
+    tlg_validator_config_v2_node_put(6, w, w, w + 1056);
+    tlg_validator_config_v2_node_get(w + 1056, 8, w, w);
+    tlg_validator_config_v2_node_put(3, w, w, w + 1056);
+    tlg_validator_config_v2_node_get(w + 1056, 27, w, w);
+    tlg_validator_config_v2_node_put(2, w, w, w + 1056);
+    lr_set(w + 1056, 1, 0, 0, 0);
+    tlg_validator_config_v2_node_put(1, w, w, w + 1056);
+    tlg_validator_config_v2_node_get(w + 1056, 27, w, w);
+    tlg_validator_config_v2_node_put(8, w, w, w + 1056);
     return 0;
 }
 
@@ -570,11 +659,14 @@ fn tlg_validator_config_v2_node_validator_by_public_key(a: u64) -> u64 {
 
 var tlg_validator_config_v2_node_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1152) fn tlg_validator_config_v2_node_ws() -> u64 {
+@once @trusted("the words of this program, allocated here on first use") @span(return, 1184) fn tlg_validator_config_v2_node_ws() -> u64 {
     if tlg_validator_config_v2_node_w == 0 {
-        tlg_validator_config_v2_node_w = arena_alloc(1152);
+        tlg_validator_config_v2_node_w = arena_alloc(1184);
         lr_zero(tlg_validator_config_v2_node_w);
         lr_set(tlg_validator_config_v2_node_w + 544, 0, 0, 0, 0);
+        lr_set(tlg_validator_config_v2_node_w + 576, 0, 0, 3435973836, 0);
+        lr_set(tlg_validator_config_v2_node_w + 608, 1, 0, 0, 0);
+        lr_set(tlg_validator_config_v2_node_w + 640, 3, 0, 0, 0);
     }
     return tlg_validator_config_v2_node_w;
 }
@@ -612,12 +704,15 @@ fn tlg_validator_config_v2_node_call(op: u64, a: u64) -> u64 {
         return tlg_validator_config_v2_node_deactivate_validator(a);
     }
     if op == 9 {
-        return tlg_validator_config_v2_node_validator_by_index(a);
+        return tlg_validator_config_v2_node_initialize_if_migrated(a);
     }
     if op == 10 {
-        return tlg_validator_config_v2_node_validator_by_address(a);
+        return tlg_validator_config_v2_node_validator_by_index(a);
     }
     if op == 11 {
+        return tlg_validator_config_v2_node_validator_by_address(a);
+    }
+    if op == 12 {
         return tlg_validator_config_v2_node_validator_by_public_key(a);
     }
     return LR_FAULT;
@@ -1506,6 +1601,24 @@ fn tlg_validator_config_v2_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_validator_config_v2_node_S_add_index {
         return lr_set(d, tlg_validator_config_v2_node_in_add_index, 0, 0, 0);
     }
+    if s == tlg_validator_config_v2_node_S_v1_word {
+        if tlg_validator_config_v2_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        tlg_validator_config_v2_node_pflush();
+        if tlg_validator_config_v2_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = v2_v1_word(k0, tlg_validator_config_v2_node_nw() + 800);
+        if r != NP_OK {
+            tlg_validator_config_v2_node_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return w_from_be(d, tlg_validator_config_v2_node_nw() + 800, 0, 32);
+    }
     if s == tlg_validator_config_v2_node_S_owner {
         return w_from_be(d, tlg_validator_config_v2_node_pword(s, k0, k1, 1), 12, 20);
     }
@@ -1520,6 +1633,25 @@ fn tlg_validator_config_v2_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     }
     if s == tlg_validator_config_v2_node_S_v1_count {
         return w_from_be(d, tlg_validator_config_v2_node_pword(s, k0, k1, 1), 1, 1);
+    }
+    if s == tlg_validator_config_v2_node_S_v1_owner {
+        let b = tlg_validator_config_v2_node_nw();
+        w_to_be(b, 0, k0);
+        hd_u64_32(b + 64, 0);
+        if tlg_validator_config_v2_node_m != 0 {
+            lr_zero(d);
+            if tlg_validator_config_v2_node_err != NP_OK {
+                return 0;
+            }
+            let r = np_sload(b + 12, b + 64, b + 96);
+            if r != NP_OK {
+                tlg_validator_config_v2_node_err = r;
+                return 0;
+            }
+        } else {
+            hd_sload(b + 12, b + 64, b + 96);
+        }
+        return w_from_be(d, b + 64, 44, 20);
     }
     let sl = tlg_validator_config_v2_node_slot(s, k0, k1);
     if tlg_validator_config_v2_node_m != 0 {
@@ -1569,6 +1701,12 @@ fn tlg_validator_config_v2_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_validator_config_v2_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if tlg_validator_config_v2_node_pf == 1 && s == tlg_validator_config_v2_node_S_owner {
+        tlg_validator_config_v2_node_pf = 0;
+        tlg_validator_config_v2_node_put(s, k0, k1, v);
+        tlg_validator_config_v2_node_pf = 1;
+        return tlg_validator_config_v2_node_pstore();
+    }
     if s == tlg_validator_config_v2_node_S_step && tlg_validator_config_v2_node_hk == 1 {
         if tlg_validator_config_v2_node_err == NP_OK {
             let r = v2_ip_step(v);
@@ -1807,6 +1945,27 @@ fn tlg_validator_config_v2_node_pflush() -> u64 {
     }
     tlg_validator_config_v2_node_pd = 0;
     tlg_validator_config_v2_node_pl = 0;
+    return 0;
+}
+
+// Mid-op stores (node flush OP CELL): OP's write of CELL stores the pending
+// packed word at once (the reference's struct write there: its group load,
+// then one SSTORE), and the word stays loaded as written, the reference's
+// local struct; a later write stores it again at the op's end.
+var tlg_validator_config_v2_node_pf: u64;
+
+fn tlg_validator_config_v2_node_pstore() -> u64 {
+    if tlg_validator_config_v2_node_pd != 0 && tlg_validator_config_v2_node_err == NP_OK {
+        let b = tlg_validator_config_v2_node_pbuf();
+        let r = np_group_load(np_a_vc2, b);
+        if r == NP_OK {
+            r = np_sstore(np_a_vc2, b, b + 32);
+        }
+        if r != NP_OK {
+            tlg_validator_config_v2_node_err = r;
+        }
+    }
+    tlg_validator_config_v2_node_pd = 0;
     return 0;
 }
 
@@ -2197,6 +2356,39 @@ fn tlg_validator_config_v2_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 0;
         return NP_OK;
     }
+    if sel == 0x2f88bb4f {
+        if np_need(n, 0) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_validator_config_v2_node_nw() + 128;
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(a, c20, 0, 20);
+        tlg_validator_config_v2_node_pf = 1;
+        tlg_validator_config_v2_node_m = 1;
+        tlg_validator_config_v2_node_err = NP_OK;
+        let e = tlg_validator_config_v2_node_initialize_if_migrated(a);
+        tlg_validator_config_v2_node_m = 0;
+        tlg_validator_config_v2_node_pf = 0;
+        if e == 0 || tlg_validator_config_v2_node_pd != 0 {
+            tlg_validator_config_v2_node_pflush();
+        }
+        tlg_validator_config_v2_node_pl = 0;
+        tlg_validator_config_v2_node_pd = 0;
+        tlg_validator_config_v2_node_vend(e);
+        r = tlg_validator_config_v2_node_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        r = tlg_validator_config_v2_node_log_initialize_if_migrated(a);
+        if r != NP_OK {
+            return r;
+        }
+        np_out_len = 0;
+        return NP_OK;
+    }
     if sel == 0x8da5cb5b {
         let o = np_o();
         r = np_sload(np_a_vc2, tlg_validator_config_v2_node_slot(tlg_validator_config_v2_node_S_owner, 0, 0), o);
@@ -2295,6 +2487,15 @@ fn tlg_validator_config_v2_node_rev(e: u64) -> u64 {
         // = unsupported N), which no valid block gets to
         return np_uns(150);
     }
+    if e == tlg_validator_config_v2_node_E_AlreadyInitialized {
+        return np_rev(0x0dc149f0);
+    }
+    if e == tlg_validator_config_v2_node_E_EmptyV1ValidatorSet {
+        return np_rev(0x77c218dd);
+    }
+    if e == tlg_validator_config_v2_node_E_MigrationNotComplete {
+        return np_rev(0xcf45835b);
+    }
     if e != 0 {
         // unreachable: the checker proved the op faults nowhere, and
         // every error it can revert with is declared
@@ -2359,6 +2560,16 @@ fn tlg_validator_config_v2_node_log_deactivate_validator(a: u64) -> u64 {
     w_to_be(t, 32, a + 32);
     w_to_be(t, 64, tlg_validator_config_v2_node_nw() + 736);
     return np_emit(np_a_vc2, 3, t, t + 128, 0);
+}
+
+fn tlg_validator_config_v2_node_log_initialize_if_migrated(a: u64) -> u64 {
+    let t = tlg_validator_config_v2_node_nw() + 384;
+    hd_put64be(t, 0xc7f505b2f371ae21);
+    hd_put64be(t + 8, 0x75ee4913f4499e1f);
+    hd_put64be(t + 16, 0x2633a7b5936321ee);
+    hd_put64be(t + 24, 0xd1cdaeb6115181d2);
+    w_to_be(t, 128, tlg_validator_config_v2_node_nw() + 672);
+    return np_emit(np_a_vc2, 1, t, t + 128, 32);
 }
 
 // A checked cell's stored word does not fit its value (from_word's
