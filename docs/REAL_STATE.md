@@ -2596,7 +2596,7 @@ Rust 10.74, 10.00, 13.68; 99f2a153 13.81, 15.08, 16.52; d8630e8c 9.67,
   once per bucket and epoch in the workers), and pass a load run against
   its parent before it lands.
 
-## Disk2: the delta-layer union merged by galloping (2026-11-24, not landed)
+## Disk2: the delta-layer union merged by galloping (2026-11-24, landed as d5a93381)
 
 store/v2_delta.tl's v2lu_add merged every appended layer into the union of
 the live layers with a two-way merge, one comparison per union entry. The
@@ -2627,6 +2627,11 @@ y plus the change:
   finding at eb9906b3: selection classifies fresh arrivals, cls_us ~50 ms).
   So the change waits for a main-thread profile of z, to show the merge's
   share fell, or for the intake cap to move.
+- Landed as d5a93381 on CPU grounds: a main thread profile of z (same
+  method as y's) puts v2lu_add at 3.8% of the thread (from 15.0%), sd2_keep
+  at 6.6% (16.7%), pr_seal at 9.1% (18.8%) and v2m_adopt at 0.9% (3.7%), at
+  unchanged throughput. The thread's largest parts left are sd2_ahead
+  (20.4%, M3), v2_slot (14.7%) and node_finalized (11.7%).
 
 ## Selection's classification shipped from the admission process: no gain (2026-11-25)
 
