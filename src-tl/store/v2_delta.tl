@@ -962,6 +962,9 @@ fn v2l_merge_older(n: u64, m: u64) -> u64 {
         return v2l_leaves_scan(x, owner, lo8, hi8);
     }
     v2l_wipe = 0;
+    // the union as the live layers make it: the account branch below reads
+    // it directly (a pop leaves it stale until its next use, v2lu_fresh)
+    v2lu_fresh();
     let n = 0;
     if x == V2X_FS {
         v2l_wipe = v2lu_wiped(owner);

@@ -68,6 +68,12 @@ for m in d c x D C X U V u; do
     done
 done
 echo "v2_dst runs=$runs"
+# regression (37f83d09): after kept-layer pops the account leaves of a root
+# read a stale union (store/v2_delta.tl v2l_leaves); seed 6 hits it
+for b in 0 2; do
+    last=$(run "$T/v2_dst" U 6 60 $b 0 2>&1 | tail -n 1)
+    case "$last" in *" fail=0") ;; *) echo "v2_dst FAIL U seed 6 bucket $b (union after pops): $last"; fail=1 ;; esac
+done
 # a power loss at every disk op of a finalize (with merges every 1-3 blocks)
 o=1
 swept=0
