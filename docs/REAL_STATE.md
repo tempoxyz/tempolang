@@ -2592,3 +2592,40 @@ y plus the change:
   finding at eb9906b3: selection classifies fresh arrivals, cls_us ~50 ms).
   So the change waits for a main-thread profile of z, to show the merge's
   share fell, or for the intake cap to move.
+
+## Selection's classification shipped from the admission process: no gain (2026-11-25)
+
+build-path's sealer branch (bp2-sealer, `TL_V2_SEAL2=1 TL_WBTX=2048`)
+reported the pool running dry on disk2 at ~9.5k tx/s, with selection
+classifying fresh arrivals on the validator thread (cls_us). Branch
+wip/intake-cls (node/pr_cls.tl, checked) has the split mempool process run
+the same pr_classify on each new transaction and send the fields as a ready
+record (type 4) ahead of it; the builder takes them instead of decoding and
+re-encoding. `TL_CLS_SHIP=0` turns it off. A check build (`PR_CLS_CHK=1`:
+the builder classifies as well and exits 62 on a difference; bloat10gf, 30 s
+cold) compared 144,306 classifications with no difference.
+
+Method: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+50,000 tx/s offered, 90 s cold then warm, rotated, every run under
+`flock ~/rsb/heavy.lock`; bundle `~/rsb/intake/v/tl-clssc` (bp2-sealer
+00a8c80b plus the branch). Two rounds (the third was stopped: both pairs
+already lost). Load averages at the start 6.6-17.8.
+
+| Arm | Cold tx/s | Warm tx/s | cls ms per block | spv_pump ms per run |
+|---|---|---|---|---|
+| Rust tempo | 31,592, 31,213 | 31,372, 31,116 | | |
+| sealer, shipping off | 9,423, 9,022 | 8,950, 8,715 | 4.4, 5.2 | 957, 970 |
+| sealer, shipping on | 8,994, 8,676 | 8,334, 7,385 | 2.6, 2.7 | 1,828, 1,675 |
+
+- Shipping loses: cold -429 and -346 tx/s, warm -616 and -1,330. Not landed;
+  the branch stays.
+- Classification was not the cap on this bundle: pr_preclassify already
+  classifies most arrivals between blocks (1.25-1.35M of ~1.7M per run), so
+  selection spent 4-5 ms per block on it, not ~50. Shipping cut that to
+  ~2.6 ms but doubled the ready ring's records, and the validator thread's
+  drain of them (spv_pump) went from ~960 to ~1,750 ms per run. The admission
+  process was busier too (mp_busy 174.5 s to 186 s per run).
+- The arms on main 8a035b20 plus the branch ran at ~3k tx/s (root 298 ms per
+  block): that base carries d8630e8c, which halved disk2's load rate and was
+  reverted in 5e5402f3 ("disk2 M3 reader-worker bases halved the load rate"),
+  so they say nothing about shipping.
