@@ -1,8 +1,8 @@
 // TIP Fee Manager / Fee AMM, node-bound (gen0): the selectors of Tempo's
 // TipFeeManager (crates/precompiles/src/tip_fee_manager/{mod,amm,
 // dispatch}.rs) that the node runs from this program, over the reference's
-// real storage layout, one slice at a time; node/pc_fee.tl keeps the rest
-// (node abi_group PA_FEE else np_fee_rest). examples/fees.tl is the model
+// real storage layout, every selector (node abi_group PA_FEE); node/pc_fee.tl
+// keeps the host steps. examples/fees.tl is the model
 // of the fee path the oracle checks; this program binds storage, so its
 // cells are the reference's fields:
 //   slot 0 validator_tokens: Mapping<Address, Address>
@@ -49,6 +49,37 @@
 // (InvalidToken), system_transfer_from(fee manager, caller, amount_in),
 // credit minting off, TIP20Token::from_address(userToken), its transfer of
 // amount_out to to, RebalanceSwap; amount_in returned.
+// Slice 6: burn(userToken, validatorToken, liquidity, to) (amm.rs burn):
+// IdenticalAddresses, InvalidAmount for 0; validate_usd_currency of each
+// (usd_ok: InvalidToken for a non-TIP-20 prefix, then currency(), metered);
+// from T8 the caller authorized as a sender under each token's policy
+// (sender_ok: PolicyForbids, metered; true before); the caller's LP balance
+// (InsufficientLiquidity below liquidity); the pool and total_supply read
+// (calculate_burn_amounts: liquidity * reserve / total_supply, Panic(0x11)
+// for either product past u256 or a zero supply); InvalidAmount for the
+// validator amount past u128, InsufficientReserves past its reserve, from
+// T1C InsufficientLiquidity below the reservation; the LP balance written,
+// total_supply read again and written (Panic(0x11) below liquidity); then
+// the user amount's (InvalidAmount, InsufficientReserves) and the pool
+// written. The transfers to to and the Burn event are the node's step after
+// the op (fe_burn_em); the two amounts returned.
+// Slice 7: mint(userToken, validatorToken, amountValidatorToken, to)
+// (amm.rs mint): IdenticalAddresses, InvalidAmount for 0, validate_usd_currency
+// of each (usd_ok); from T8 the user token's policy authorizing the caller
+// as a sender and the fee manager and to as recipients, the validator
+// token's to as a recipient (mint_ut_ok, mint_vt_ok: PolicyForbids,
+// metered); the pool and total_supply read; for an empty pool
+// InsufficientLiquidity for half the amount at most MIN_LIQUIDITY, the
+// supply plus MIN_LIQUIDITY (Panic(0x11) past u256) written and the
+// liquidity half less it; else amount * supply / (V + N * U / SCALE)
+// (DivisionByZero for a zero denominator, InvalidSwapCalculation for the
+// product past u256); InsufficientLiquidity for none; the host step step
+// (fe_mint_xfer: system_transfer_from(fee manager, caller, amount) on the
+// validator token) where the reference transfers; InvalidAmount for the
+// amount or the validator reserve past u128; the pool written, the supply
+// plus the liquidity and to's LP balance plus it (Panic(0x11) past u256).
+// The Mint event is the node's step after the op (fe_mint_em); the
+// liquidity returned.
 ledger fee_manager_node;
 
 const M: u256 = 9970;
@@ -87,6 +118,17 @@ extern pre_t3: bool;
 // pending_fee_swap_reservation[pool] (transient slot 6, read from T1C; 0
 // before), a metered host input
 extern reserved: map[bytes32] u256;
+// burn's validate_usd_currency(token) (InvalidToken for a non-TIP-20
+// prefix, the host's revert; else currency() == "USD", metered) and, from
+// T8, the caller authorized as a sender under the token's policy
+// (PolicyForbids, the host's revert; true before T8), metered host inputs
+extern usd_ok: map[address] bool;
+extern sender_ok: map[address] bool;
+// mint's T8 authorizations (PolicyForbids, the host's revert; true before
+// T8): the user token's (caller sender, fee manager and to recipients) and
+// the validator token's (to recipient), metered host inputs
+extern mint_ut_ok: map[address] bool;
+extern mint_vt_ok: map[address] bool;
 // a pool's reserves are u128s (the packed word's halves)
 invariant pool_user_u128[k: bytes32]: pool_user[k] <= 340282366920938463463374607431768211455;
 invariant pool_validator_u128[k: bytes32]: pool_validator[k] <= 340282366920938463463374607431768211455;
@@ -185,6 +227,86 @@ op rebalance_swap(utoken: address, vtoken: address, amount_out: u256, to: addres
     out = amount_in;
 }
 
+// burn (amm.rs burn): the checks and the LP balance's, total supply's and
+// pool's writes; the transfers and the event are the node's step after the
+// op
+op burn(utoken: address, vtoken: address, liquidity: u256, to: address, sender: address, pool_id: bytes32) rollback {
+    require utoken != vtoken else IdenticalAddresses;
+    require liquidity != 0 else InvalidAmount;
+    require usd_ok[utoken] else InvalidCurrency;
+    require usd_ok[vtoken] else InvalidCurrency;
+    require sender_ok[utoken] else Unreachable;
+    require sender_ok[vtoken] else Unreachable;
+    let bal = liquidity_balances[pool_id][sender];
+    require bal >= liquidity else InsufficientLiquidity;
+    let ru = pool_user[pool_id];
+    let rv = pool_validator[pool_id];
+    let ts = total_supply[pool_id];
+    if ru > 0 {
+        require liquidity <= max_u256 / ru else UnderOverflow;
+    }
+    require ts > 0 else UnderOverflow;
+    let au = liquidity * ru / ts;
+    if rv > 0 {
+        require liquidity <= max_u256 / rv else UnderOverflow;
+    }
+    let av = liquidity * rv / ts;
+    require av <= 340282366920938463463374607431768211455 else InvalidAmount;
+    require rv >= av else InsufficientReserves;
+    require rv - av >= reserved[pool_id] else InsufficientLiquidity;
+    liquidity_balances[pool_id][sender] = bal - liquidity;
+    let ts2 = total_supply[pool_id];
+    require ts2 >= liquidity else UnderOverflow;
+    total_supply[pool_id] = ts2 - liquidity;
+    require au <= 340282366920938463463374607431768211455 else InvalidAmount;
+    require ru >= au else InsufficientReserves;
+    pool_user[pool_id] = ru - au;
+    pool_validator[pool_id] = rv - av;
+    out = au;
+    out_b = av;
+}
+
+// mint (amm.rs mint): the checks, the liquidity and the writes; the
+// validator token's transfer is the host step step (where the reference
+// transfers), the event the node's step after the op; out the liquidity,
+// out_b the supply it adds to
+op mint(utoken: address, vtoken: address, amount: u256, to: address, sender: address, pool_id: bytes32) rollback {
+    require utoken != vtoken else IdenticalAddresses;
+    require amount != 0 else InvalidAmount;
+    require usd_ok[utoken] else InvalidCurrency;
+    require usd_ok[vtoken] else InvalidCurrency;
+    require mint_ut_ok[utoken] else Unreachable;
+    require mint_vt_ok[vtoken] else Unreachable;
+    let ru = pool_user[pool_id];
+    let rv = pool_validator[pool_id];
+    let ts = total_supply[pool_id];
+    if ru == 0 && rv == 0 {
+        require amount / 2 > MIN_LIQUIDITY else InsufficientLiquidity;
+        require ts <= max_u256 - MIN_LIQUIDITY else UnderOverflow;
+        total_supply[pool_id] = ts + MIN_LIQUIDITY;
+        out_b = ts + MIN_LIQUIDITY;
+        out = amount / 2 - MIN_LIQUIDITY;
+    } else {
+        let denom = rv + N * ru / SCALE;
+        require denom > 0 else DivisionByZero;
+        if ts > 0 {
+            require amount <= max_u256 / ts else InvalidSwapCalculation;
+        }
+        out_b = ts;
+        out = amount * ts / denom;
+    }
+    require out != 0 else InsufficientLiquidity;
+    step = amount;
+    require amount <= 340282366920938463463374607431768211455 else InvalidAmount;
+    require rv + amount <= 340282366920938463463374607431768211455 else InvalidAmount;
+    pool_validator[pool_id] = rv + amount;
+    require out_b <= max_u256 - out else UnderOverflow;
+    total_supply[pool_id] = out_b + out;
+    let lb = liquidity_balances[pool_id][to];
+    require lb <= max_u256 - out else UnderOverflow;
+    liquidity_balances[pool_id][to] = lb + out;
+}
+
 op distribute_fees(validator: address, token: address) {
     require dist_begin[token] else Unreachable;
     let amount = collected_fees[validator][token];
@@ -218,7 +340,7 @@ node revert InvalidCurrency = 0xf5993428;
 node revert CannotChangeWithinBlock = 0x82946ea1;
 node event set_user_token = 0xabc7758d4ca817ce0d125eb731121a1304c36077b791253be835b95472368856 (sender, token) when step 1;
 node event set_validator_token = 0x6eb51f8f7e857fb2caf4257da4219a86adeed7128412764e41334968165f5f0c (sender, token);
-node abi_group PA_FEE else np_fee_rest;
+node abi_group PA_FEE;
 node abi m = 0x693f917e returns out word;
 node abi n = 0xc9e525df returns out word;
 node abi scale = 0xeced5526 returns out word;
@@ -243,3 +365,15 @@ node revert InsufficientLiquidity = 0xbb55fd27;
 node revert UnderOverflow = panic 0x11;
 node abi rebalance_swap = 0x1bd94ac7 caller sender witness pool_id = pool_id_of host fe_pid_host mut returns out word;
 node emit rebalance_swap host fe_rebal_em;
+node input usd_ok host fe_usd_chk metered;
+node input sender_ok host fe_sender_in metered;
+node revert IdenticalAddresses = 0xbd969eb0;
+node abi burn = 0xfa291e53 caller sender witness pool_id = pool_id_of host fe_pid_args mut returns out out_b;
+node emit burn host fe_burn_em;
+node input mint_ut_ok host fe_mint_ut_in metered;
+node input mint_vt_ok host fe_mint_vt_in metered;
+node revert DivisionByZero = 0x23d359a3;
+node revert InvalidSwapCalculation = 0x337e5a83;
+node abi mint = 0xf1aa8cb8 caller sender witness pool_id = pool_id_of host fe_pid_args mut returns out word;
+node hook mint step host fe_mint_xfer;
+node emit mint host fe_mint_em;

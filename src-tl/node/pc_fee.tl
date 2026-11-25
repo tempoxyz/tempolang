@@ -49,22 +49,6 @@ var fe_t_rebal: u64;
     return fe_b + 32 * k;      // k < 32
 }
 
-// validate_usd_currency(token): TIP20Token::from_address, then currency()
-// (the whole string, every chunk of a long one metered) == "USD".
-fn fe_usd(tok: u64) -> u64 {
-    if np_is_tip20(tok) == 0 {
-        return np_rev(FE_E_INVALID_TOKEN);
-    }
-    let r = np_t20_is_usd(tok);
-    if r != NP_OK {
-        return r;
-    }
-    if np_flag == 0 {
-        return np_rev(FE_E_INVALID_CURRENCY);
-    }
-    return NP_OK;
-}
-
 // TIP20Factory::is_tip20(token): prefix and deployed code, into np_flag.
 fn fe_is_tip20(tok: u64) -> u64 {
     np_flag = 0;
@@ -129,182 +113,6 @@ fn fe_coinbase_in(k0: u64) -> u64 {
     return hd_eq(p + 12, np_env + BE_COINBASE, 20);
 }
 
-fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
-    if hd_eq(ut, vt, 20) {
-        return np_rev(FE_E_IDENTICAL);
-    }
-    if w_is_zero(amount) {
-        return np_rev(FE_E_INVALID_AMOUNT);
-    }
-    let r = fe_usd(ut);
-    if r != NP_OK {
-        return r;
-    }
-    r = fe_usd(vt);
-    if r != NP_OK {
-        return r;
-    }
-    if gas_tempo >= Fork.T8 {
-        r = tlg_tip403_registry_do_token_policy_id(ut);
-        if r != NP_OK {
-            return r;
-        }
-        let pid = tlg_tip403_registry_rd_view_out;
-        r = fe_auth1(pid, caller20, NP_ROLE_SENDER);
-        if r != NP_OK {
-            return r;
-        }
-        r = fe_auth1(pid, hd_a_fm, NP_ROLE_RECIPIENT);
-        if r != NP_OK {
-            return r;
-        }
-        r = fe_auth1(pid, to20, NP_ROLE_RECIPIENT);
-        if r != NP_OK {
-            return r;
-        }
-        r = tlg_tip403_registry_do_token_policy_id(vt);
-        if r != NP_OK {
-            return r;
-        }
-        r = fe_auth1(tlg_tip403_registry_rd_view_out, to20, NP_ROLE_RECIPIENT);
-        if r != NP_OK {
-            return r;
-        }
-    }
-    let pid32 = fe_bw(4);
-    fe_pool_id(ut, vt, pid32);
-    let pk: Packed = fe_bw(5);
-    hd_map(pk, pid32, 32, 3);
-    let pool = fe_bw(6);
-    r = np_sload(hd_a_fm, pk, pool);
-    if r != NP_OK {
-        return r;
-    }
-    let tk = fe_bw(7);
-    hd_map(tk, pid32, 32, 4);
-    let tsv = fe_bw(8);
-    r = np_sload(hd_a_fm, tk, tsv);
-    if r != NP_OK {
-        return r;
-    }
-    let ts = np_tw(40);
-    w_from_be(ts, tsv, 0, 32);
-    let ru = np_tw(41);
-    w_zero(ru);
-    w_from_be(ru, pool, 16, 16);
-    let rv = np_tw(42);
-    w_zero(rv);
-    w_from_be(rv, pool, 0, 16);
-    let liq = np_tw(43);
-    let t = np_tw(44);
-    if w_is_zero(ru) && w_is_zero(rv) {
-        w_set64(t, 2);
-        w_div(liq, amount, t);
-        w_set64(t, 1000);
-        if w_gt(liq, t) == 0 {
-            return np_rev(FE_E_INSUFF_LIQ);
-        }
-        w_add(ts, ts, t);
-        w_to_be(tsv, 0, ts);
-        r = np_sstore(hd_a_fm, tk, tsv);
-        if r != NP_OK {
-            return r;
-        }
-        w_sub(liq, liq, t);
-    } else {
-        let prod = np_tw(45);
-        w_set64(t, 9985);
-        w_mul(prod, ru, t);
-        w_set64(t, 10000);
-        w_div(prod, prod, t);
-        let den = np_tw(46);
-        w_add(den, rv, prod);
-        if w_is_zero(den) {
-            return np_rev(FE_E_DIV_ZERO);
-        }
-        w_mul(liq, amount, ts);
-        if w_is_zero(ts) == 0 {
-            w_div(t, liq, ts);
-            if w_eq(t, amount) == 0 {
-                return np_rev(FE_E_SWAP_CALC);
-            }
-        }
-        w_div(liq, liq, den);
-    }
-    if w_is_zero(liq) {
-        return np_rev(FE_E_INSUFF_LIQ);
-    }
-    // system_transfer_from(fee manager, caller, amount) on the validator token
-    if np_is_tip20(vt) == 0 {                    // fe_usd(vt) proved it; Tip20Addr wants it here
-        return np_rev(FE_E_INVALID_TOKEN);
-    }
-    r = np_t20_validate(vt, 0, caller20, hd_a_fm, amount);
-    if r != NP_OK {
-        return r;
-    }
-    r = np_t20_move(vt, caller20, hd_a_fm, amount);
-    if r != NP_OK {
-        return r;
-    }
-    let ab = fe_bw(9);
-    w_to_be(ab, 0, amount);
-    if hd_iszero(ab, 16) == 0 {
-        return np_rev(FE_E_INVALID_AMOUNT);
-    }
-    w_add(rv, rv, amount);
-    w_to_be(ab, 0, rv);
-    if hd_iszero(ab, 16) == 0 {
-        return np_rev(FE_E_INVALID_AMOUNT);
-    }
-    hd_copy(pool, ab + 16, 16);
-    r = np_group_store(hd_a_fm, pk, pool);
-    if r != NP_OK {
-        return r;
-    }
-    w_add(ts, ts, liq);
-    w_to_be(tsv, 0, ts);
-    r = np_sstore(hd_a_fm, tk, tsv);
-    if r != NP_OK {
-        return r;
-    }
-    let lb = fe_bw(10);
-    hd_map(lb, pid32, 32, 5);
-    let lk = fe_bw(11);
-    hd_map2(lk, to20, 20, lb);
-    let lv = fe_bw(12);
-    r = np_sload(hd_a_fm, lk, lv);
-    if r != NP_OK {
-        return r;
-    }
-    let lw = np_tw(47);
-    w_from_be(lw, lv, 0, 32);
-    w_add(lw, lw, liq);
-    w_to_be(lv, 0, lw);
-    r = np_sstore(hd_a_fm, lk, lv);
-    if r != NP_OK {
-        return r;
-    }
-    let tp = fe_b + 768;
-    hd_copy(tp, fe_t_mint, 32);
-    hd_zero(tp + 32, 12);
-    hd_copy(tp + 44, to20, 20);
-    hd_zero(tp + 64, 12);
-    hd_copy(tp + 76, ut, 20);
-    hd_zero(tp + 96, 12);
-    hd_copy(tp + 108, vt, 20);
-    let d = fe_b + 640;
-    hd_zero(d, 12);
-    hd_copy(d + 12, caller20, 20);
-    w_to_be(d, 32, amount);
-    w_to_be(d, 64, liq);
-    r = np_emit(hd_a_fm, 4, tp, d, 96);
-    if r != NP_OK {
-        return r;
-    }
-    w_to_be(np_o(), 0, liq);
-    np_out_len = 32;
-    return NP_OK;
-}
 
 // distributeFees(validator, token): TIP-1060 credit minting off for the
 // rest of the call (a no-op before T7, which has no credits).
@@ -371,85 +179,6 @@ fn fe_dist_send(a: u64) -> u64 {
     return np_emit(hd_a_fm, 3, tp, d, 32);
 }
 
-// The fee manager's selectors the generated module (pc_lg_fee_manager_node.tl,
-// examples/precompiles/fee_manager_node.tl) does not run: it has charged
-// the input, checked the selector's ABI and found sel none of its own.
-fn np_fee_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
-    fe_init();
-    if sel == 0xf1aa8cb8 {
-        // mint(userToken, validatorToken, amountValidatorToken, to)
-        if np_need(n, 4) == 0 {
-            return np_rev_empty();
-        }
-        let am = np_tw(49);
-        w_from_be(am, np_arg(inp, 2), 0, 32);
-        let ms = np_mut();
-        if ms != NP_OK {
-            return ms;
-        }
-        return fe_mint(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1), am, np_arg_addr(inp, 3));
-    }
-    if sel == 0xfa291e53 {
-        // burn(userToken, validatorToken, liquidity, to)
-        if np_need(n, 4) == 0 {
-            return np_rev_empty();
-        }
-        let am2 = np_tw(49);
-        w_from_be(am2, np_arg(inp, 2), 0, 32);
-        let ms2 = np_mut();
-        if ms2 != NP_OK {
-            return ms2;
-        }
-        return fe_burn(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1), am2, np_arg_addr(inp, 3));
-    }
-    return np_unknown_sel(sel);                 // not in IFeeManager / ITIPFeeAMM
-}
-
-// 1 when word w fits in u128.
-@total fn fe_fits128(w: u64) -> u64 {
-    let b = fe_bw(24);
-    w_to_be(b, 0, w);
-    return hd_iszero(b, 16);
-}
-
-// d = a * b, checked: 1 when it did not overflow.
-@total @span(d, 32, a, 32, b, 32) fn fe_mul_ok(d: u64, a: u64, b: u64) -> u64 {
-    w_mul(d, a, b);
-    if w_is_zero(a) {
-        return 1;
-    }
-    let q = np_tw(50);
-    w_div(q, d, a);
-    return w_eq(q, b);
-}
-
-// pending_fee_swap_reservation[pid] (transient, slot 6) into out word (T1C+).
-fn fe_reserved(pid32: u64, out: u64) -> u64 {
-    w_zero(out);
-    if gas_tempo < Fork.T1C {
-        return NP_OK;
-    }
-    let k = fe_bw(25);
-    hd_map(k, pid32, 32, 6);
-    let v = fe_bw(26);
-    let r = np_tload(hd_a_fm, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    w_from_be(out, v, 16, 16);
-    return NP_OK;
-}
-
-// pools[pk] = (ru, rv) (struct store: pre-T4 group load first).
-fn fe_pool_store(pk: Packed, ru: u64, rv: u64) -> u64 {
-    let pool = fe_bw(27);
-    let ab = fe_bw(28);
-    w_to_be(ab, 0, rv);
-    hd_copy(pool, ab + 16, 16);
-    w_to_be(ab, 0, ru);
-    hd_copy(pool + 16, ab + 16, 16);
-    return np_group_store(hd_a_fm, pk, pool);
-}
 
 // rebalanceSwap's reservation (node input reserved host fe_resv_in
 // metered): pending_fee_swap_reservation[pool at k0] (transient slot 6, a
@@ -538,141 +267,183 @@ fn fe_rebal_em(a: u64) -> u64 {
     return np_emit(hd_a_fm, 4, tp, d, 64);
 }
 
-// burn(userToken, validatorToken, liquidity, to) (amm.rs burn).
-fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
-    if hd_eq(ut, vt, 20) {
-        return np_rev(FE_E_IDENTICAL);
-    }
-    if w_is_zero(liq) {
-        return np_rev(FE_E_INVALID_AMOUNT);
-    }
-    let r = fe_usd(ut);
-    if r != NP_OK {
-        return r;
-    }
-    r = fe_usd(vt);
-    if r != NP_OK {
-        return r;
-    }
-    if gas_tempo >= Fork.T8 {
-        r = tlg_tip403_registry_do_token_policy_id(ut);
-        if r != NP_OK {
-            return r;
-        }
-        r = fe_auth1(tlg_tip403_registry_rd_view_out, caller20, NP_ROLE_SENDER);
-        if r != NP_OK {
-            return r;
-        }
-        r = tlg_tip403_registry_do_token_policy_id(vt);
-        if r != NP_OK {
-            return r;
-        }
-        r = fe_auth1(tlg_tip403_registry_rd_view_out, caller20, NP_ROLE_SENDER);
-        if r != NP_OK {
-            return r;
-        }
-    }
-    let pid32 = fe_bw(4);
-    fe_pool_id(ut, vt, pid32);
-    let lb = fe_bw(10);
-    hd_map(lb, pid32, 32, 5);
-    let lk = fe_bw(11);
-    hd_map2(lk, caller20, 20, lb);
-    let lv = fe_bw(12);
-    r = np_sload(hd_a_fm, lk, lv);
-    if r != NP_OK {
-        return r;
-    }
-    let bal = np_tw(47);
-    w_from_be(bal, lv, 0, 32);
-    if w_lt(bal, liq) {
-        return np_rev(FE_E_INSUFF_LIQ);
-    }
-    let pk: Packed = fe_bw(5);
-    hd_map(pk, pid32, 32, 3);
-    let pool = fe_bw(6);
-    r = np_sload(hd_a_fm, pk, pool);
-    if r != NP_OK {
-        return r;
-    }
-    let ru = np_tw(41);
-    w_zero(ru);
-    w_from_be(ru, pool, 16, 16);
-    let rv = np_tw(42);
-    w_zero(rv);
-    w_from_be(rv, pool, 0, 16);
-    // calculate_burn_amounts
-    let tk = fe_bw(7);
-    hd_map(tk, pid32, 32, 4);
-    let tsv = fe_bw(8);
-    r = np_sload(hd_a_fm, tk, tsv);
-    if r != NP_OK {
-        return r;
-    }
-    let ts = np_tw(40);
-    w_from_be(ts, tsv, 0, 32);
-    let au = np_tw(43);
-    let av = np_tw(44);
-    if fe_mul_ok(au, liq, ru) == 0 || w_is_zero(ts) {
-        return np_t20_ovf();
-    }
-    w_div(au, au, ts);
-    if fe_mul_ok(av, liq, rv) == 0 {
-        return np_t20_ovf();
-    }
-    w_div(av, av, ts);
-    if fe_fits128(av) == 0 {
-        return np_rev(FE_E_INVALID_AMOUNT);
-    }
-    if w_lt(rv, av) {
-        return np_rev(FE_E_INSUFF_RES);
-    }
-    let avail = np_tw(45);
-    w_sub(avail, rv, av);
-    let res = np_tw(46);
-    r = fe_reserved(pid32, res);
-    if r != NP_OK {
-        return r;
-    }
-    if w_lt(avail, res) {
-        return np_rev(FE_E_INSUFF_LIQ);
-    }
-    w_sub(bal, bal, liq);
-    w_to_be(lv, 0, bal);
-    r = np_sstore(hd_a_fm, lk, lv);
-    if r != NP_OK {
-        return r;
-    }
-    r = np_sload(hd_a_fm, tk, tsv);
-    if r != NP_OK {
-        return r;
-    }
-    w_from_be(ts, tsv, 0, 32);
-    if w_lt(ts, liq) {
-        return np_t20_ovf();
-    }
-    w_sub(ts, ts, liq);
-    w_to_be(tsv, 0, ts);
-    r = np_sstore(hd_a_fm, tk, tsv);
-    if r != NP_OK {
-        return r;
-    }
-    if fe_fits128(au) == 0 {
-        return np_rev(FE_E_INVALID_AMOUNT);
-    }
-    if w_lt(ru, au) {
-        return np_rev(FE_E_INSUFF_RES);
-    }
-    w_sub(ru, ru, au);
-    w_sub(rv, rv, av);
-    r = fe_pool_store(pk, ru, rv);
-    if r != NP_OK {
-        return r;
-    }
-    if np_is_tip20(ut) == 0 || np_is_tip20(vt) == 0 {   // fe_usd proved both; Tip20Addr wants it here
+// burn's and mint's inputs (gen0's, node input .. host .. metered), at the
+// token's key word k0: validate_usd_currency (InvalidToken for a non-TIP-20
+// prefix, else currency() == "USD" into np_flag), and from T8 the
+// authorizations under the token's policy (PolicyForbids; np_flag 1, and
+// before T8 with no read) of the call's arguments (fe_args, the witness
+// host's: userToken, validatorToken, amount, to, the caller).
+var fe_args: u64;
+
+fn fe_usd_chk(k0: u64) -> u64 {
+    fe_init();
+    let p = fe_bw(19);
+    w_to_be(p, 0, k0);
+    let t = p + 12;
+    if np_is_tip20(t) == 0 {
         return np_rev(FE_E_INVALID_TOKEN);
     }
-    r = np_t20_transfer(ut, hd_a_fm, 0, to20, au, 0);
+    return np_t20_is_usd(t);
+}
+
+// The policy of the token at k0 (T8+): its id into
+// tlg_tip403_registry_rd_view_out; np_uns(164) before the witness host.
+fn fe_pol_in(k0: u64) -> u64 {
+    if fe_args == 0 {
+        return np_uns(164);                     // unreachable: the witness host sets it first
+    }
+    let p = fe_bw(19);
+    w_to_be(p, 0, k0);
+    return tlg_tip403_registry_do_token_policy_id(p + 12);
+}
+
+// Argument word k's address (fe_args + 32 k) at scratch word s.
+fn fe_arg20(k: u64, s: u64) -> u64 {
+    let b = fe_bw(s);
+    w_to_be(b, 0, fe_args + 32 * k);
+    return b + 12;
+}
+
+// burn: the caller a sender.
+fn fe_sender_in(k0: u64) -> u64 {
+    fe_init();
+    np_flag = 1;
+    if gas_tempo < Fork.T8 {
+        return NP_OK;
+    }
+    let r = fe_pol_in(k0);
+    if r != NP_OK {
+        return r;
+    }
+    r = fe_auth1(tlg_tip403_registry_rd_view_out, fe_arg20(4, 20), NP_ROLE_SENDER);
+    np_flag = 1;
+    return r;
+}
+
+// mint, the user token: the caller a sender, the fee manager and to
+// recipients.
+fn fe_mint_ut_in(k0: u64) -> u64 {
+    fe_init();
+    np_flag = 1;
+    if gas_tempo < Fork.T8 {
+        return NP_OK;
+    }
+    let r = fe_pol_in(k0);
+    if r != NP_OK {
+        return r;
+    }
+    let pid = tlg_tip403_registry_rd_view_out;
+    r = fe_auth1(pid, fe_arg20(4, 20), NP_ROLE_SENDER);
+    if r != NP_OK {
+        return r;
+    }
+    r = fe_auth1(pid, hd_a_fm, NP_ROLE_RECIPIENT);
+    if r != NP_OK {
+        return r;
+    }
+    r = fe_auth1(pid, fe_arg20(3, 21), NP_ROLE_RECIPIENT);
+    np_flag = 1;
+    return r;
+}
+
+// mint, the validator token: to a recipient.
+fn fe_mint_vt_in(k0: u64) -> u64 {
+    fe_init();
+    np_flag = 1;
+    if gas_tempo < Fork.T8 {
+        return NP_OK;
+    }
+    let r = fe_pol_in(k0);
+    if r != NP_OK {
+        return r;
+    }
+    r = fe_auth1(tlg_tip403_registry_rd_view_out, fe_arg20(3, 21), NP_ROLE_RECIPIENT);
+    np_flag = 1;
+    return r;
+}
+
+// burn's and mint's witness host: the pool id (fe_pid_host), and the
+// arguments for their inputs and host steps.
+fn fe_pid_args(a: u64) -> u64 {
+    fe_args = a;
+    return fe_pid_host(a);
+}
+
+// mint's host step (node hook mint step, v the amount), where the reference
+// transfers: system_transfer_from(fee manager, caller, amount) on the
+// validator token.
+fn fe_mint_xfer(v: u64) -> u64 {
+    fe_init();
+    let vt = fe_arg20(1, 17);
+    let caller20 = fe_arg20(4, 20);
+    if np_is_tip20(vt) == 0 {                    // usd_ok proved it; Tip20Addr wants it here
+        return np_rev(FE_E_INVALID_TOKEN);
+    }
+    let r = np_t20_validate(vt, 0, caller20, hd_a_fm, v);
+    if r != NP_OK {
+        return r;
+    }
+    return np_t20_move(vt, caller20, hd_a_fm, v);
+}
+
+// mint's step after the op: Mint(caller, to, userToken, validatorToken,
+// amount, liquidity), the liquidity in the ghost out.
+fn fe_mint_em(a: u64) -> u64 {
+    fe_init();
+    fe_args = 0;
+    let ub = fe_bw(16);
+    w_to_be(ub, 0, a);
+    let vb = fe_bw(17);
+    w_to_be(vb, 0, a + 32);
+    let tb = fe_bw(18);
+    w_to_be(tb, 0, a + 96);
+    let cb = fe_bw(20);
+    w_to_be(cb, 0, a + 128);
+    let liq = np_tw(43);
+    tlg_fee_manager_node_get(liq, tlg_fee_manager_node_S_out, a, a);
+    let tp = fe_b + 768;
+    hd_copy(tp, fe_t_mint, 32);
+    hd_zero(tp + 32, 12);
+    hd_copy(tp + 44, tb + 12, 20);
+    hd_zero(tp + 64, 12);
+    hd_copy(tp + 76, ub + 12, 20);
+    hd_zero(tp + 96, 12);
+    hd_copy(tp + 108, vb + 12, 20);
+    let d = fe_b + 640;
+    hd_zero(d, 12);
+    hd_copy(d + 12, cb + 12, 20);
+    w_to_be(d, 32, a + 64);
+    w_to_be(d, 64, liq);
+    return np_emit(hd_a_fm, 4, tp, d, 96);
+}
+
+// burn's step after the op (gen0's burn: the checks and the writes; a:
+// userToken, validatorToken, liquidity, to, the caller; the amounts in its
+// ghosts out and out_b): the user token's transfer of its amount to to,
+// the validator token's, Burn(caller, userToken, validatorToken, amounts,
+// liquidity, to).
+fn fe_burn_em(a: u64) -> u64 {
+    fe_init();
+    fe_args = 0;
+    let ub = fe_bw(16);
+    w_to_be(ub, 0, a);
+    let ut = ub + 12;
+    let vb = fe_bw(17);
+    w_to_be(vb, 0, a + 32);
+    let vt = vb + 12;
+    let tb = fe_bw(18);
+    w_to_be(tb, 0, a + 96);
+    let to20 = tb + 12;
+    let cb = fe_bw(20);
+    w_to_be(cb, 0, a + 128);
+    let au = np_tw(43);
+    let av = np_tw(44);
+    tlg_fee_manager_node_get(au, tlg_fee_manager_node_S_out, a, a);
+    tlg_fee_manager_node_get(av, tlg_fee_manager_node_S_out_b, a, a);
+    if np_is_tip20(ut) == 0 || np_is_tip20(vt) == 0 {   // usd_ok proved both; Tip20Addr wants it here
+        return np_rev(FE_E_INVALID_TOKEN);
+    }
+    let r = np_t20_transfer(ut, hd_a_fm, 0, to20, au, 0);
     if r != NP_OK {
         return r;
     }
@@ -683,7 +454,7 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
     let tp = fe_b + 768;
     hd_copy(tp, fe_t_burn, 32);
     hd_zero(tp + 32, 12);
-    hd_copy(tp + 44, caller20, 20);
+    hd_copy(tp + 44, cb + 12, 20);
     hd_zero(tp + 64, 12);
     hd_copy(tp + 76, ut, 20);
     hd_zero(tp + 96, 12);
@@ -691,20 +462,10 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
     let d = fe_b + 640;
     w_to_be(d, 0, au);
     w_to_be(d, 32, av);
-    w_to_be(d, 64, liq);
+    w_to_be(d, 64, a + 64);
     hd_zero(d + 96, 12);
     hd_copy(d + 108, to20, 20);
-    r = np_emit(hd_a_fm, 4, tp, d, 128);
-    if r != NP_OK {
-        return r;
-    }
-    let npo1 = np_o();
-    w_to_be(npo1, 0, au);
-    w_to_be(npo1, 32, av);
-    np_out_len = 64;
-    return NP_OK;
+    return np_emit(hd_a_fm, 4, tp, d, 128);
 }
-
-
 
 @legacy;
