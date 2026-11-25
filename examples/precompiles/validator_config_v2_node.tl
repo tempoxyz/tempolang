@@ -46,7 +46,19 @@
 // require_init and require_owner_or_validator; the record written whole
 // with the new fee recipient (validators[idx].write(v)); and
 // FeeRecipientUpdated(index, feeRecipient, caller)).
+// Slice 4: transferValidatorOwnership(idx, newAddress) (mod.rs
+// transfer_validator_ownership: get_active_validator, config.read(),
+// require_init and require_owner_or_validator as setFeeRecipient; then
+// require_new_address: InvalidValidatorAddress for zero, then addr_free
+// (its address_to_index read and, when set, that record's
+// deactivated_at_height read alone), AddressAlreadyHasValidator when it is
+// active; address_to_index[old] deleted and [new] set to idx + 1; the record
+// written whole with the new address (its slots apart from the map's, so
+// the order of the stores does not change their gas);
+// ValidatorOwnershipTransferred(index, old, new, caller)).
 ledger validator_config_v2_node;
+
+const NO_ADDRESS: address = 0;
 
 state owner: address;
 state is_init: u256;
@@ -75,6 +87,12 @@ state active_count: u256;
 state active_indices: map[u64] u256;
 // the record a view returns (a ghost)
 state at: u256;
+// transferValidatorOwnership's old address (a ghost, for its event)
+state old_addr: address;
+// require_new_address's lookup: the address has no active validator (its
+// address_to_index, then that record's deactivated_at_height read alone,
+// one SLOAD: a host input, as the record's own key is the op's)
+extern addr_free: map[address] bool;
 
 // isInitialized(): the is_init byte as a bool (nonzero is true)
 op is_initialized() {
@@ -109,6 +127,21 @@ op set_fee_recipient(sender: address, idx: u64, fee: address) {
         require v_address[idx] == sender else Unauthorized;
     }
     v_fee_recipient[idx] = fee;
+}
+
+op transfer_validator_ownership(sender: address, idx: u64, new_addr: address) {
+    require idx < validator_count else ValidatorNotFound;
+    require v_deactivated_at[idx] == 0 else ValidatorAlreadyDeactivated;
+    require is_init != 0 else NotInitialized;
+    if owner != sender {
+        require v_address[idx] == sender else Unauthorized;
+    }
+    require new_addr != NO_ADDRESS else InvalidValidatorAddress;
+    require addr_free[new_addr] else AddressAlreadyHasValidator;
+    old_addr = v_address[idx];
+    address_to_index[v_address[idx]] = 0;
+    address_to_index[new_addr] = idx + 1;
+    v_address[idx] = new_addr;
 }
 
 op validator_by_index(index: u64) {
@@ -163,12 +196,18 @@ node slot v_deactivated_at = 1 rec 6 word 5 field 8 8;
 node slot active_count = 6 checked 4;
 node slot active_indices = 6 packed 8;
 node ghost at;
+node ghost old_addr;
+node input addr_free host v2_addr_free_in metered;
 node abi validator_by_index = 0xecb14a34 returns rec at;
 node abi validator_by_address = 0x1a6dda94 returns rec at;
 node abi validator_by_public_key = 0x1b425d5e returns rec at;
 node view rec = 0x9de70258 each active_indices active_count;
 node revert ValidatorNotFound = 0x580e542f;
 node revert ValidatorAlreadyDeactivated = 0xfb1ba7c3;
+node revert InvalidValidatorAddress = 0x713ce511;
+node revert AddressAlreadyHasValidator = 0x77a6ca7e;
+node abi transfer_validator_ownership = 0x9e38a5f1 caller sender mut;
+node event transfer_validator_ownership = 0x424eaa11c8177b4916856bb34ad6fb8843c76b6c3a3ef340925dc733e3203fac (idx, old_addr, new_addr) sender;
 node abi set_fee_recipient = 0x572e4068 caller sender mut;
 node event set_fee_recipient = 0x22b6921469e5c41d4013782fda1738d3f501be71802a08377c25987f0a2a68c0 (idx) fee sender;
 node revert InvalidOwner = 0x49e27cff;

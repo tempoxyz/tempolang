@@ -1324,59 +1324,35 @@ fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
     return v2_emit(V2_T_ROTATED, 4, dn);
 }
 
-// transferValidatorOwnership(idx, address) (setFeeRecipient is the generated
-// module's)
-fn v2_idx_addr(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 2) == 0 {
-        return np_rev_empty();
-    }
-    let r = np_mut();
-    if r != NP_OK {
-        return r;
-    }
-    let idx = np_be(np_arg(inp, 0) + 24, 8);
-    let a = np_arg_addr(inp, 1);
-    r = v2_get_active(idx);
-    if r != NP_OK {
-        return r;
-    }
-    let va = v2_w(30);
-    hd_copy(va, v2_ad, 20);
-    r = v2_auth(caller20, 1, va);
-    if r != NP_OK {
-        return r;
-    }
-    // transferValidatorOwnership
-    let na = v2_w(35);
-    hd_copy(na, a, 20);
-    r = v2_new_address(na);
-    if r != NP_OK {
-        return r;
-    }
-    hd_copy(v2_ad, na, 20);
-    r = v2_rec_store(idx, 0);
-    if r != NP_OK {
-        return r;
-    }
+// transferValidatorOwnership's require_new_address lookup (the generated
+// module's host input addr_free; its op checks zero first): np_flag = 1
+// when the address at key word k0 has no active validator: its
+// address_to_index (a u64, Panic(0x11) past it), then, when set, that
+// record's deactivated_at_height alone.
+fn v2_addr_free_in(k0: u64) -> u64 {
+    v2_init();
+    let a = v2_w(35);
     let k = v2_w(5);
-    let z = v2_w(6);
-    hd_map(k, va, 20, 2);
-    hd_zero(z, 32);
-    r = np_sstore(v2_a, k, z);
+    let v = v2_w(6);
+    w_to_be(a, 0, k0);
+    hd_map(k, a + 12, 20, 2);
+    let r = np_sload(v2_a, k, v);
     if r != NP_OK {
         return r;
     }
-    r = v2_map_put(na, 20, 2, wadd(idx, 1));     // idx < count (v2_get_active)
-    if r != NP_OK {
-        return r;
+    if hd_iszero(v, 24) == 0 {
+        return np_t20_ovf();
     }
-    // ValidatorOwnershipTransferred(index, oldAddress, newAddress, caller)
-    v2_t_u64(1, idx);
-    v2_t_addr(2, va);
-    v2_t_addr(3, na);
-    v2_d_addr(0, caller20);
-    np_out_len = 0;
-    return v2_emit(V2_T_VOWN, 4, 32);
+    np_flag = 1;
+    let i1 = np_be(v + 24, 8);
+    if i1 != 0 {
+        r = v2_deact_of(i1 - 1);
+        if r != NP_OK {
+            return r;
+        }
+        np_flag = np_pid != 0;
+    }
+    return NP_OK;
 }
 
 // setIpAddresses(idx, ingress, egress)
@@ -1476,9 +1452,6 @@ fn np_vc2_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x82f20dbe {
         return v2_rotate(caller20, inp, n);
-    }
-    if sel == 0x9e38a5f1 {
-        return v2_idx_addr(caller20, inp, n);
     }
     if sel == 0x55f25dc6 {
         return v2_set_ip(caller20, inp, n);
