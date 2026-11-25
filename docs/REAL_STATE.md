@@ -3131,3 +3131,30 @@ https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
   against 31-34k), so the ratio between them holds within a few percent.
   disk2 on this box (6,158 cold at 7a7a2a09) is above the bench thread's
   5,401 at 5f46c19d.
+## A root right after kept-layer pops read a stale union (2026-11-25, fixed in 372bd4e5)
+
+From 37f83d09 (Nov 24) until 372bd4e5, a pop of kept layers left the
+delta-layer union stale until its next use through `v2lu_afind` or
+`v2lu_slo`. `v2l_leaves`' account branch read the union directly, so a
+root computed right after pops (node/state_disk2.tl `sd2_kdrop`, then a
+root from staging) saw the popped layers' accounts and came out wrong.
+tests/store/v2_dst.sh swept seeds 1-4 only; mode U fails at seed 6
+(FAIL 69, 72) on every commit from 37f83d09 to 15740b8e, found while
+testing the sealer's deferred keep (thread
+https://pyramid.tehq.net/threads/df08c461-3e36-47b2-849a-da972efefc90).
+
+No landed bench number ran through it. Pops happen only when a
+finalization cannot use the bottom kept layer (sd2_kdrop) or on an
+overlay switch to another fork. A lone validator on txgen's load makes
+neither: a 90 s cold+warm run of the disk2 bundle (dev-georgios,
+bloat10gf, wip/disk2-par 0d139e84 with its pop counters printed, session
+p-g0) finalized 639 blocks, every one from its kept layer, with 0 pops.
+The networked (4-validator) runs can fork, so a block finalized after an
+overlay switch could have been rooted wrong. Such a root makes the
+proposer's block fail its peers' verification, not slow it down.
+
+v2_dst.sh now also runs a rotating block of seeds past 1..SEEDS for every
+commit, taken from HEAD's hash and repeatable with `TL_V2DST_BASE=n`:
+8 more for the kept-root modes (U, V, u) and 2 more for the WAL modes
+(D, C, X), at buckets 2 and 0. That's 60 runs, about a minute on the
+hosted Hand. The seed-6 U run stays as a fixed regression.
