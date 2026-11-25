@@ -272,7 +272,7 @@ What tl-ledger expresses beyond scalars, maps and linear arithmetic:
   `guard g: cond unless exempt before states;` holds where either run does:
   a check a fork skips (account_keychain.tl's `tx_origin == sender unless
   pre_t2`, as ensure_admin_caller checks the origin only from T2).
-- Bounds: 32 states, 12 parameters (u256, u128, u64, address, bytes32), 16
+- Bounds: 64 states, 12 parameters (u256, u128, u64, address, bytes32), 16
   key terms per operation; the prover works with up to 64 symbolic values and
   256 facts per path.
 
