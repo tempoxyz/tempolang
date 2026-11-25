@@ -49,6 +49,7 @@ var sd2p_epoch: u64;
 var sd2p_lo: u64;                   // the window the node reads: ring [lo, hi)
 var sd2p_hi: u64;
 var sd2p_hits: u64;
+var sd2p_miss: u64;                 // the nonce owner's slot misses
 var sd2p_forks: u64;                // windows asked for
 var sd2p_ts: [u8; 16];
 var sd2p_addr: [u8; 32];            // the nonce precompile, zero padded
@@ -267,6 +268,7 @@ fn sd2p_ask(lo: u64) -> u64 {
 
 var sd2p_m0: [u8; 48] = "state_disk2: ring read ahead hits ";
 var sd2p_m1: [u8; 16] = " windows ";
+var sd2p_m2: [u8; 16] = " misses ";
 
 // "state_disk2: ring read ahead hits <h> windows <w>"
 fn sd2p_log() -> u64 {
@@ -282,6 +284,12 @@ fn sd2p_log() -> u64 {
         i = i + 1;
     }
     put_num(sd2p_forks);
+    i = 0;
+    while i < 16 && sd2p_m2[i] != 0 fuel 16 {
+        put(sd2p_m2[i]);
+        i = i + 1;
+    }
+    put_num(sd2p_miss);
     put(10);
     return 0;
 }
@@ -313,6 +321,7 @@ fn sd2p_hint(a: u64, e: u64) -> u64 {
         return 0;
     }
     sd2p_init();
+    sd2p_miss = sd2p_miss + 1;
     if sd2p_mem == 0 {
         return 0;
     }
