@@ -1619,9 +1619,11 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 46.5% of src-tl function lines.
+Ratchet: checked >= 46.6% of src-tl function lines.
 
-Raised to 46.5% when TIP-20 setNextQuoteToken became generated (160,987
+Raised to 46.6% when the TIP-20 reward views and Validator Config V2's
+config views, transferOwnership and setNetworkIdentityRotationEpoch became
+generated (161,834 of 346,835 function lines, 46.66%). Raised to 46.5% when TIP-20 setNextQuoteToken became generated (160,987
 of 346,181 function lines, 46.50%). Raised to 46.4% when TIP-20 changeTransferPolicyId became generated
 (160,816 of 346,061 function lines, 46.47%). Raised to 43.7% when node/rpc_cache.tl dropped @legacy (with
 rpc_receipt_json and rpc_tx_to checked; 140,353 of 321,156 function
@@ -2683,6 +2685,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_tip20_node.tl` | `tlg_tip20_node_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_validator_config.tl` | `tlg_validator_config_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_validator_config_v2_node.tl` | `tlg_validator_config_v2_node_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_zone_factory.tl` | `tlg_zone_factory_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_zone_verifier.tl` | `tlg_zone_verifier_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_nitro.tl` | `zv_c` | word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults |

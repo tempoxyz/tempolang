@@ -40,7 +40,6 @@ const V2_E_ALREADY_INIT = 0x0dc149f0;    // AlreadyInitialized()
 const V2_E_INGRESS = 0x8591b353;         // IngressAlreadyExists(string)
 const V2_E_EMPTY_V1 = 0x77c218dd;        // EmptyV1ValidatorSet()
 const V2_E_MIG_INDEX = 0x34e4bb70;       // InvalidMigrationIndex()
-const V2_E_OWNER = 0x49e27cff;           // InvalidOwner()
 const V2_E_PUBKEY = 0xa2d0fee8;          // InvalidPublicKey()
 const V2_E_SIG = 0x8baa579f;             // InvalidSignature()
 const V2_E_SIG_FMT = 0x8529df1f;         // InvalidSignatureFormat()
@@ -1485,57 +1484,36 @@ fn v2_set_ip(caller20: u64, inp: u64, n: u64) -> u64 {
 
 // ---- dispatch -------------------------------------------------------------------
 
+// The precompile's call: before T2 an empty contract (every call succeeds
+// with empty output, the input charged); from T2 gen0's module
+// (examples/precompiles/validator_config_v2_node.tl), which passes the
+// selectors it does not run to np_vc2_rest.
+var np_a_vc2: u64;        // 0xcccccccc00..01, the module's account
+
 fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
-    v2_init();
-    vc_init();
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
+    if np_a_vc2 == 0 {
+        np_a_vc2 = np_c20(0xcccccccc);
+        store8(np_a_vc2 + 19, 1);
     }
     if gas_tempo < Fork.T2 {
-        np_out_len = 0;                         // pre-T2: an empty contract
+        let r = np_use(np_input_cost(n));
+        if r != NP_OK {
+            return r;
+        }
+        np_out_len = 0;
         return NP_OK;
     }
-    if n < 4 {
-        return np_rev_empty();
-    }
-    let sel = np_be(inp, 4);
-    if np_abi_ok(PA_VC2, inp, n) == 0 {
-        return np_rev_empty();
-    }
+    return tlg_validator_config_v2_node_abi(caller20, inp, n);
+}
+
+// The selectors gen0's module does not run, past its input charge and
+// np_abi_ok.
+fn np_vc2_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+    v2_init();
+    vc_init();
+    let r = NP_OK;
     let k = v2_w(36);
     let v = v2_w(37);
-    if sel == 0x8da5cb5b || sel == 0xf926b083 || sel == 0x392e53cd {
-        // owner() / getInitializedAtHeight() / isInitialized()
-        r = v2_cfg_read();
-        if r != NP_OK {
-            return r;
-        }
-        if sel == 0x8da5cb5b {
-            return np_ret_addr(v2_cfg + 12);
-        }
-        if sel == 0xf926b083 {
-            return np_ret64(np_be(v2_cfg + 3, 8));
-        }
-        return np_ret64(v2_cfg_init());
-    }
-    if sel == 0x0f43a677 {
-        // validatorCount()
-        r = v2_vlen(1);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(np_pid);
-    }
-    if sel == 0x42739f79 {
-        // getNextNetworkIdentityRotationEpoch()
-        np_u64_32(k, 4);
-        r = np_sload(v2_a, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(np_be(v + 24, 8));
-    }
     if sel == 0xecb14a34 {
         // validatorByIndex(uint64)
         if np_need(n, 1) == 0 {
@@ -1628,8 +1606,8 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0x55f25dc6 {
         return v2_set_ip(caller20, inp, n);
     }
-    if sel == 0x8f289544 || sel == 0xc8e73200 || sel == 0xcb8425d2 {
-        // deactivateValidator / migrateValidator / setNetworkIdentityRotationEpoch (uint64)
+    if sel == 0x8f289544 || sel == 0xc8e73200 {
+        // deactivateValidator / migrateValidator (uint64)
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
@@ -1641,57 +1619,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
         if sel == 0x8f289544 {
             return v2_deactivate(caller20, x);
         }
-        if sel == 0xc8e73200 {
-            return v2_migrate(caller20, x);
-        }
-        r = v2_auth(caller20, 1, 0);
-        if r != NP_OK {
-            return r;
-        }
-        np_u64_32(k, 4);
-        r = np_sload(v2_a, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        let prev = np_be(v + 24, 8);
-        np_u64_32(v, x);
-        r = np_sstore(v2_a, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        v2_t_u64(1, prev);
-        v2_t_u64(2, x);
-        np_out_len = 0;
-        return v2_emit(V2_T_EPOCH, 3, 0);
-    }
-    if sel == 0xf2fde38b {
-        // transferOwnership(address)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        r = np_mut();
-        if r != NP_OK {
-            return r;
-        }
-        let no = np_arg_addr(inp, 0);
-        if hd_iszero(no, 20) {
-            return np_rev(V2_E_OWNER);
-        }
-        r = v2_auth(caller20, 1, 0);
-        if r != NP_OK {
-            return r;
-        }
-        let oo = v2_w(38);
-        hd_copy(oo, v2_cfg + 12, 20);
-        hd_copy(v2_cfg + 12, no, 20);
-        r = v2_cfg_write();
-        if r != NP_OK {
-            return r;
-        }
-        v2_t_addr(1, oo);
-        v2_t_addr(2, no);
-        np_out_len = 0;
-        return v2_emit(V2_T_OWN, 3, 0);
+        return v2_migrate(caller20, x);
     }
     if sel == 0x2f88bb4f {
         // initializeIfMigrated()
