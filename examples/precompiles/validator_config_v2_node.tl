@@ -69,6 +69,27 @@
 // host decodes (arg P string: a decode error, or from T11 invalid UTF-8,
 // reverts empty before the static-call check; before T11 invalid UTF-8 is
 // replaced).
+// Slice 6: rotateValidator(idx, publicKey, ingress, egress, signature)
+// (mod.rs rotate_validator: get_active_validator, config.read(),
+// require_init and require_owner_or_validator as setFeeRecipient;
+// require_new_pubkey: InvalidPublicKey for zero, PublicKeyAlreadyExists
+// when pubkey_to_index (Panic(0x11) past u64) has it; then the host step
+// rot_check (node/pc_vc2.tl v2_rot_check): validate_endpoints,
+// require_unique_ingress, the ed25519 signature over the record's address
+// and the new endpoints (InvalidSignatureFormat, InvalidSignature) and
+// update_ingress_ip_tracking; the host step rot_push (v2_rot_push): the old
+// identity pushed as a record deactivated at the block's height
+// (validators.len() read, the record stored INIT at its end, the length
+// written), pubkey_to_index[old key] set to it, and the record read again
+// (validators[idx].read(), its gas: every write after the checks is
+// apart from the others' slots, so their order leaves the gas as is);
+// the record written whole with the new key, strings and added_at_height
+// (the block's height, the input height); pubkey_to_index[new key] set to
+// idx + 1; ValidatorRotated(index, deactivatedIndex, address, oldPublicKey,
+// newPublicKey, ingress, egress, caller), the host's log (v2_rot_log)).
+// Its strings are string arguments as setIpAddresses', its signature an
+// ABI bytes argument (arg P bytes: checked with the others, kept by
+// v2_sig_arg for the host step).
 ledger validator_config_v2_node;
 
 const NO_ADDRESS: address = 0;
@@ -109,6 +130,12 @@ extern addr_free: map[address] bool;
 // setIpAddresses' host step: the endpoints validated and the ingress
 // tracked (a ghost, node hook)
 state ip_step: u256;
+// rotateValidator's host steps (ghosts, node hook): the checks, given the
+// record's address, and the old identity's push, given the index
+state rot_check: address;
+state rot_push: u256;
+// the block's height (node input height u64: np_valconf2 sets it)
+extern height: u256;
 
 // isInitialized(): the is_init byte as a bool (nonzero is true)
 op is_initialized() {
@@ -172,6 +199,26 @@ op set_ip_addresses(sender: address, idx: u64, ingress: bytes32, egress: bytes32
     ip_step = idx;
     v_ingress[idx] = ingress;
     v_egress[idx] = egress;
+}
+
+// ingress and egress: string arguments as set_ip_addresses'; signature:
+// an ABI bytes argument the host steps read
+op rotate_validator(sender: address, idx: u64, public_key: bytes32, ingress: bytes32, egress: bytes32, signature: bytes32) {
+    require idx < validator_count else ValidatorNotFound;
+    require v_deactivated_at[idx] == 0 else ValidatorAlreadyDeactivated;
+    require is_init != 0 else NotInitialized;
+    if owner != sender {
+        require v_address[idx] == sender else Unauthorized;
+    }
+    require public_key != 0 else InvalidPublicKey;
+    require pubkey_to_index[public_key] == 0 else PublicKeyAlreadyExists;
+    rot_check = v_address[idx];
+    rot_push = idx;
+    v_public_key[idx] = public_key;
+    v_ingress[idx] = ingress;
+    v_egress[idx] = egress;
+    v_added_at[idx] = height;
+    pubkey_to_index[public_key] = idx + 1;
 }
 
 op validator_by_index(index: u64) {
@@ -247,3 +294,12 @@ node ghost ip_step;
 node hook set_ip_addresses ip_step host v2_ip_step;
 node emit set_ip_addresses host v2_ip_log;
 node abi set_ip_addresses = 0x55f25dc6 caller sender mut arg ingress string v2_str_arg arg egress string v2_str_arg;
+node ghost rot_check;
+node ghost rot_push;
+node input height u64;
+node hook rotate_validator rot_check host v2_rot_check;
+node hook rotate_validator rot_push host v2_rot_push;
+node emit rotate_validator host v2_rot_log;
+node abi rotate_validator = 0x82f20dbe caller sender mut arg ingress string v2_str_arg arg egress string v2_str_arg arg signature bytes v2_sig_arg;
+node revert InvalidPublicKey = 0xa2d0fee8;
+node revert PublicKeyAlreadyExists = 0xbfa96094;

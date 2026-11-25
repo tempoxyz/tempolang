@@ -1200,75 +1200,67 @@ fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
     return v2_emit(V2_T_DEACT, 3, 0);
 }
 
-// rotateValidator(idx, publicKey, ingress, egress, signature)
-fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 5) == 0 {
-        return np_rev_empty();
-    }
-    let k1 = vc_arg_str(inp, n, 2);
-    if k1 == 1 {
-        k1 = vc_str_utf8(vc_lz0);
-    }
-    let ip = vc_sp;
-    let il = vc_sn;
-    let k2 = vc_arg_str(inp, n, 3);
-    if k2 == 1 {
-        k2 = vc_str_utf8(vc_lz1);
-    }
-    let ep = vc_sp;
-    let el = vc_sn;
-    if k1 == 0 || k2 == 0 {
-        return np_rev_empty();
-    }
-    if np_arg_bytes(inp, n, 4) == 0 {
-        return np_rev_empty();
-    }
-    if k1 == 2 || k2 == 2 {
+// rotateValidator's signature (node abi .. arg signature bytes
+// v2_sig_arg): its bytes as np_arg_bytes left them, kept for v2_rot_check
+// (Signature::decode is a step of the verification there).
+var v2_sgp: u64;
+var v2_sgn: u64;
+
+fn v2_sig_arg(d: u64) -> u64 {
+    v2_sgp = np_dp;
+    v2_sgn = np_dn;
+    return NP_OK;
+}
+
+// rotateValidator's checks (node hook rotate_validator rot_check), given
+// the record's address, after require_new_pubkey: validate_endpoints,
+// require_unique_ingress, verify_validator_signature and
+// update_ingress_ip_tracking(the record's ingress, the new one).
+fn v2_rot_check(v: u64) -> u64 {
+    if v2_big != 0 {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
-    let sig = np_dp;
-    let sl = np_dn;
-    let r = np_mut();
-    if r != NP_OK {
-        return r;
-    }
-    let idx = np_be(np_arg(inp, 0) + 24, 8);
-    let pk = np_arg(inp, 1);
-    r = v2_get_active(idx);
-    if r != NP_OK {
-        return r;
+    let op = tlg_validator_config_v2_node_vsp(2);
+    if op == 0 {
+        return np_uns(77);                      // unreachable: the op reads its record first
     }
     let va = v2_w(30);
-    hd_copy(va, v2_ad, 20);
-    r = v2_auth(caller20, 1, va);
+    w_to_be(va, 0, v);
+    let ip = v2_sp[0];
+    let il = v2_sn[0];
+    let r = v2_validate(ip, il, v2_sp[1], v2_sn[1]);
     if r != NP_OK {
         return r;
     }
-    r = v2_new_pubkey(pk);
+    r = v2_unique_ingress(ip, il, v2_w(29));
     if r != NP_OK {
         return r;
     }
-    r = v2_validate(ip, il, ep, el);
+    r = v2_verify(np_arg(v2_inp, 1), v2_sgp, v2_sgn, va + 12, ip, il, v2_sp[1], v2_sn[1], 0);
     if r != NP_OK {
         return r;
     }
-    let ik = v2_w(29);
-    r = v2_unique_ingress(ip, il, ik);
+    return v2_track_ingress(op, tlg_validator_config_v2_node_vsn(2), ip, il);
+}
+
+// rotateValidator's push of the old identity (node hook rotate_validator
+// rot_push), given the index: validators[idx].read() (the reference reads
+// it after the push; every write here and after is apart from the others'
+// slots, so reading it first leaves the gas as is), the record pushed with
+// index validators.len() and deactivated at the block's height (INIT), and
+// pubkey_to_index[old key] set to it. v2_rk_app and v2_w(34) (the old key)
+// stay for the log.
+var v2_rk_app: u64;
+
+fn v2_rot_push(v: u64) -> u64 {
+    let x = v2_w(31);
+    w_to_be(x, 0, v);
+    let r = v2_rec_load(np_be(x + 24, 8));
     if r != NP_OK {
         return r;
     }
-    r = v2_verify(pk, sig, sl, va, ip, il, ep, el, 0);
-    if r != NP_OK {
-        return r;
-    }
-    r = v2_track_ingress(v2_in, v2_inl, ip, il);
-    if r != NP_OK {
-        return r;
-    }
-    let h = load64(np_env + BE_NUMBER);
     let opk = v2_w(34);
     hd_copy(opk, v2_pk, 32);
-    // validators.push(snapshot of the old identity, deactivated now)
     r = v2_vlen(1);
     if r != NP_OK {
         return r;
@@ -1278,9 +1270,10 @@ fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
+    v2_rk_app = app;
     v2_idx = app;
     v2_aidx = 0;
-    v2_deact = h;
+    v2_deact = load64(np_env + BE_NUMBER);
     r = v2_rec_store(app, 1);
     if r != NP_OK {
         return r;
@@ -1289,38 +1282,24 @@ fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = v2_map_put(opk, 32, 3, app + 1);
-    if r != NP_OK {
-        return r;
-    }
-    r = v2_rec_load(idx);
-    if r != NP_OK {
-        return r;
-    }
-    hd_copy(v2_pk, pk, 32);
-    hd_copy(v2_in, ip, il);
-    v2_inl = il;
-    hd_copy(v2_eg, ep, el);
-    v2_egl = el;
-    v2_added = h;
-    r = v2_rec_store(idx, 0);
-    if r != NP_OK {
-        return r;
-    }
-    r = v2_map_put(pk, 32, 3, idx + 1);
-    if r != NP_OK {
-        return r;
-    }
-    // ValidatorRotated(index, deactivatedIndex, validatorAddress, oldPublicKey,
-    // newPublicKey, ingress, egress, caller)
-    v2_t_u64(1, idx);
-    v2_t_u64(2, app);
-    v2_t_addr(3, va);
-    hd_copy(v2_ev, opk, 32);
-    hd_copy(v2_ev + 32, pk, 32);
-    v2_d_addr(128, caller20);
-    let dn = v2_d_strs(5, 2, 3, ip, il, ep, el);
-    np_out_len = 0;
+    return v2_map_put(opk, 32, 3, app + 1);
+}
+
+// ValidatorRotated(index, deactivatedIndex, validatorAddress, oldPublicKey,
+// newPublicKey, ingress, egress, caller), after a rotateValidator call
+// (node emit); its arguments at a, the address v2_rot_check read.
+fn v2_rot_log(a: u64) -> u64 {
+    let c = v2_w(32);
+    w_to_be(c, 0, a);
+    let x = v2_w(31);
+    w_to_be(x, 0, a + 32);
+    v2_t_u64(1, np_be(x + 24, 8));
+    v2_t_u64(2, v2_rk_app);
+    v2_t_addr(3, v2_w(30) + 12);
+    hd_copy(v2_ev, v2_w(34), 32);
+    hd_copy(v2_ev + 32, np_arg(v2_inp, 1), 32);
+    v2_d_addr(128, c + 12);
+    let dn = v2_d_strs(5, 2, 3, v2_sp[0], v2_sn[0], v2_sp[1], v2_sn[1]);
     return v2_emit(V2_T_ROTATED, 4, dn);
 }
 
@@ -1363,12 +1342,14 @@ fn v2_addr_free_in(k0: u64) -> u64 {
 var v2_sp: [u64; 2];
 var v2_sn: [u64; 2];
 var v2_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str)
+var v2_inp: u64;         // the call's input, for rotateValidator's host steps
 
 fn v2_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
     v2_init();
     vc_init();
     if k == 0 {
         v2_big = 0;
+        v2_inp = inp;
     }
     let r = vc_arg_str(inp, n, jj);
     if r == 1 {
@@ -1444,6 +1425,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 0;
         return NP_OK;
     }
+    tlg_validator_config_v2_node_in_height = load64(np_env + BE_NUMBER);
     return tlg_validator_config_v2_node_abi(caller20, inp, n);
 }
 
@@ -1455,9 +1437,6 @@ fn np_vc2_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let r = NP_OK;
     if sel == 0x6dcf616a {
         return v2_add(caller20, inp, n);
-    }
-    if sel == 0x82f20dbe {
-        return v2_rotate(caller20, inp, n);
     }
     if sel == 0x8f289544 || sel == 0xc8e73200 {
         // deactivateValidator / migrateValidator (uint64)
