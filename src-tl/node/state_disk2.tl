@@ -971,6 +971,7 @@ fn sb_store_load(path: u64) -> u64 {
         sd2_radopt = v2e_adoptions();
     }
     sd2x_init();
+    sd2x_chk = imp_env(bufaddr(sd2x_ck), 12, 0);
     let w = 0;
     while w < SD2_WSLOTS fuel SD2_WSLOTS {
         sd2_wslot[w] = v2e_reserve_idle();

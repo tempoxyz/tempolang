@@ -56,7 +56,6 @@ fn sd2x_init() -> u64 {
     if sd2x_tab == 0 {
         sd2x_tab = v2wd_shm(SD2X_TB);
     }
-    sd2x_chk = imp_env(bufaddr(sd2x_ck), 12, 0);
     return 0;
 }
 
