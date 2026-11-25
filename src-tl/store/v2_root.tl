@@ -1938,7 +1938,7 @@ const V2R_XCAP = 131072;          // ring entries
 const V2R_XE = 128;               // entry: kind @0 | key @8 | addr 20 @16 | slot 32 @48 | val 32 @80
 const V2R_XRB = 16777216;         // V2R_XCAP * V2R_XE
 const V2R_XCB = 4096;             // control: put @0 | taken @8 | sync asked @16 | done @24 | epoch @32..56 | epok @64 | planner pid @72 | lost @80 | view seq @88
-const V2R_XWAIT = 2000000000;     // ns a sync waits for the planner
+const V2R_XWAIT = 100000000;      // ns a sync waits for the planner before it is lost
 var v2r_ahx: u64;                 // 0 off, 1 the node (entries to the ring), 2 the planner
 var v2r_xr: u64;
 var v2r_xc: u64;
@@ -1949,6 +1949,7 @@ var v2r_xview: u64;               // the planner: 1 while its view is the node's
 var v2r_xsyncs: u64;
 var v2r_xlost: u64;
 var v2r_xwhy: u64;                // the node: why its last planner was lost
+var v2r_xsyncns: u64;             // the node: ns its root rounds waited on the planner
 var v2r_xskip: u64;               // passes the planner did not plan (its view was not the node's)
 var v2r_xvseq: u64;               // the planner: the published view its own is
 @range(17) var v2r_xcoal: u64;    // the planner: passes in a row left to a later one
@@ -3038,22 +3039,9 @@ fn v2r_x_slot() -> u64 {
         return 0;
     }
     let put = v2r_xg(0);
-    let t0 = v2r_ns();
-    let it = 0;
-    while wsub(put, v2r_xg(8)) >= V2R_XCAP && it < 1099511627776 fuel 1099511627776 {
-        it = it + 1;
-        if it % 4096 == 0 {
-            if v2l_alive(v2r_xg(72)) == 0 {
-                v2r_x_lose(1);
-                return 0;
-            }
-            if wsub(v2r_ns(), t0) > V2R_XWAIT {
-                v2r_x_lose(2);
-                return 0;
-            }
-        }
-    }
     if wsub(put, v2r_xg(8)) >= V2R_XCAP {
+        // a full ring: the planner is lost at once (missing passes only
+        // cost misses; waiting for room would stall the block)
         v2r_x_lose(2);
         return 0;
     }
@@ -3134,6 +3122,7 @@ fn v2r_x_sync() -> u64 {
     if v2r_xg(80) != 0 || pid == 0 {
         return 1;
     }
+    let ts = v2r_ns();
     let tok = wadd(v2r_xg(0), 1);
     if v2r_xg(24) != tok {
         v2r_xw(16, tok);
@@ -3157,6 +3146,7 @@ fn v2r_x_sync() -> u64 {
             return 1;
         }
     }
+    v2r_xsyncns = wadd(v2r_xsyncns, wsub(v2r_ns(), ts));
     v2r_ahep[0] = v2r_xg(32);
     v2r_ahep[1] = v2r_xg(40);
     v2r_ahep[2] = v2r_xg(48);
@@ -3176,6 +3166,9 @@ fn v2r_x_sync() -> u64 {
 // or 3 gone, 2 a full ring, 4 no answer), passes it planned (5) and passes
 // it did not (2, 6).
 fn v2r_x_stat(i: u64) -> u64 {
+    if i == 18 {
+        return v2r_xsyncns;
+    }
     if i == 0 {
         return v2r_xsyncs;
     }
