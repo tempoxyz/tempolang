@@ -345,22 +345,27 @@ fn sf_position(x: u64) -> u64 {
     while p < n && p < sf_depth && sf_path[p] == sf_tp[p] fuel SF_OV_MAX {
         p = p + 1;
     }
+    sf_tat();
     while sf_depth > p fuel SF_OV_MAX {
         sf_depth = sf_depth - 1;
-        sf_unapply(sf_path[sf_depth]);
+        sf_unapply(sf_path[sf_depth]); sf_tat();
     }
     while sf_depth < n fuel SF_OV_MAX {
-        sf_apply(sf_tp[sf_depth]);
-        sf_path[sf_depth] = sf_tp[sf_depth];
-        sf_depth = sf_depth + 1;
+        sf_apply(sf_tp[sf_depth]); sf_path[sf_depth] = sf_tp[sf_depth];
+        sf_depth = sf_depth + 1; sf_tat();
     }
-    let want = 1;
-    if x != SF_NONE {
-        want = x + 2;
-    }
-    if sf_tpos == want && sf_tgen == st_tgen && st_in_block == 0 && st_pmode == 0 {
-        sf_tclean();
-    }
+    return 0;
+}
+
+// Each position sf_position passes through (the committed head, or the
+// overlay at the end of sf_path[0..sf_depth)): when it is sf_tpos and the
+// tries are unchanged since, sf_tclean drops the marks there, so only the
+// records written after it stay dirty (the tries at an ancestor of the
+// target leave the next root just the overlays above it to insert).
+fn sf_tat() -> u64 {
+    let at = 1;
+    if sf_depth > 0 { at = sf_path[sf_depth - 1] + 2; }
+    if sf_tpos == at && sf_tgen == st_tgen && st_in_block == 0 && st_pmode == 0 { sf_tclean(); }
     return 0;
 }
 
@@ -528,11 +533,8 @@ fn ovl_seal(d32: u64) -> u64 {
     sf_path[sf_depth] = slot;
     sf_depth = sf_depth + 1;
     sf_open = 0;
-    sf_tpos = 0;
-    if tok == 1 {
-        sf_tpos = slot + 2;
-        sf_tgen = st_tgen;
-    }
+    // without a root the tries stay where they were (sf_tpos, still live)
+    if tok == 1 { sf_tpos = slot + 2; sf_tgen = st_tgen; }
     if sf_ml != 0 {
         let pd = sf_head;
         if sf_open_par != SF_NONE {
