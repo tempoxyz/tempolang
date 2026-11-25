@@ -191,6 +191,15 @@ fn sd2_acct(addr20: u64, h: u64) -> u64 {
     }
     if g != 0 {
         r = g - 1;
+        if sd2x_chk == 1 {
+            let r2 = sd2r_account(addr20, bufaddr(sd2x_cb));
+            if r2 != r {
+                sd2x_bad();
+            }
+            if r == 1 {
+                sd2x_same(b, 136);
+            }
+        }
     } else {
         r = sd2r_account(addr20, b);
         if imp_px_role != 0 && sd2r_is() == 1 {
@@ -868,6 +877,10 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
         if load64(x + ST_A_PRE) == 1 {
             if sd2r_is() == 0 && sd2x_get(SD2X_SLOT, x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL, 32) != 0 {
                 // a TL_PAR worker read it at this commit (node/state_disk2_px.tl)
+                if sd2x_chk == 1 {
+                    sd2r_slot(x + ST_A_ADDR, y + ST_S_RAW, bufaddr(sd2x_cb));
+                    sd2x_same(y + ST_S_VAL, 32);
+                }
                 return 0;
             }
             let r = sd2r_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL);

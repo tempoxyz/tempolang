@@ -45,10 +45,38 @@ var sd2x_puts: u64;
 var sd2x_lbl: [u8; 48] = "state_disk2: shared reads hits/misses/puts ";
 var sd2x_zk: [u8; 32];           // an account's key has no slot
 
+// TL_SD2X_CHK=1: every entry the node takes is checked against the store
+// (exit 89 when it differs).
+var sd2x_chk: u64;
+var sd2x_ck: [u8; 16] = "TL_SD2X_CHK=";
+var sd2x_cb: [u8; 136];
+
 // The tables, at open (node/state_disk2.tl sb_store_load).
 fn sd2x_init() -> u64 {
     if sd2x_tab == 0 {
         sd2x_tab = v2wd_shm(SD2X_TB);
+    }
+    sd2x_chk = imp_env(bufaddr(sd2x_ck), 12, 0);
+    return 0;
+}
+
+var sd2x_m_bad: [u8; 48] = "\nstate_disk2: a shared read differs\n";
+
+fn sd2x_bad() -> u64 {
+    let i = 0;
+    while i < 48 && sd2x_m_bad[i] != 0 fuel 48 {
+        put(sd2x_m_bad[i]);
+        i = i + 1;
+    }
+    flush();
+    exit(89);
+    return 0;
+}
+
+// TL_SD2X_CHK: the value taken (n bytes at v) is the store's (sd2x_cb).
+@span(v, n) fn sd2x_same(v: u64, n: u64) -> u64 {
+    if n > 136 || mem_eq(v, mpt_sl(bufaddr(sd2x_cb), 136, 0, n), n) == 0 {
+        sd2x_bad();
     }
     return 0;
 }
@@ -89,16 +117,16 @@ fn sd2x_final(b: u64) -> u64 {
 
 // The key's first entry (slot: 0 for an account).
 @span(addr, 20, slot, 32) fn sd2x_hash(kind: u64, addr: u64, slot: u64) -> u64 {
-    let h = wmul(pf_r64(addr, 20, 0) ^ wmul(pf_r64(addr, 20, 1), 11400714819323198485), 14029467366897019727);
+    let h = wmul(pf_r64(addr, 20, 0) ^ wmul(pf_r64(addr, 20, 8), 11400714819323198485), 14029467366897019727);
     if kind == SD2X_SLOT {
-        h = wmul(h ^ pf_r64(slot, 32, 0) ^ wmul(pf_r64(slot, 32, 3), 1609587929392839161), 11400714819323198485);
+        h = wmul(h ^ pf_r64(slot, 32, 0) ^ wmul(pf_r64(slot, 32, 24), 1609587929392839161), 11400714819323198485);
     }
     return (h >> 17) & (SD2X_N - 1);
 }
 
 // 1 when entry e holds the key.
 @span(e, SD2X_E, addr, 20, slot, 32) fn sd2x_is(e: u64, kind: u64, addr: u64, slot: u64) -> u64 {
-    if pf_r64(e, SD2X_E, 1) != kind || mem_eq(mpt_sl(e, SD2X_E, 24, 20), addr, 20) == 0 {
+    if pf_r64(e, SD2X_E, 8) != kind || mem_eq(mpt_sl(e, SD2X_E, 24, 20), addr, 20) == 0 {
         return 0;
     }
     if kind == SD2X_SLOT && mem_eq(mpt_sl(e, SD2X_E, 56, 32), slot, 32) == 0 {
@@ -123,15 +151,15 @@ fn sd2x_final(b: u64) -> u64 {
         }
         if t != tag {
             pf_w64(e, SD2X_E, 0, 0);
-            pf_w64(e, SD2X_E, 1, kind);
-            pf_w64(e, SD2X_E, 2, rc);
+            pf_w64(e, SD2X_E, 8, kind);
+            pf_w64(e, SD2X_E, 16, rc);
             mem_copy(mpt_sl(e, SD2X_E, 24, 20), addr, 20);
             if kind == SD2X_SLOT {
                 mem_copy(mpt_sl(e, SD2X_E, 56, 32), slot, 32);
             }
             mem_copy(mpt_sl(e, SD2X_E, 88, vlen), val, vlen);
             pf_w64(e, SD2X_E, 0, tag);
-            pf_w64(sd2x_tb(), SD2X_TB, w, 1);
+            pf_w64(sd2x_tb(), SD2X_TB, w * 8, 1);
             sd2x_puts = wadd(sd2x_puts, 1);
             return 0;
         }
@@ -150,12 +178,12 @@ fn sd2x_final(b: u64) -> u64 {
     let i0 = sd2x_hash(kind, addr, slot);
     let w = 0;
     while w < SD2X_W fuel SD2X_W {
-        if pf_r64(sd2x_tb(), SD2X_TB, w) == 1 {
+        if pf_r64(sd2x_tb(), SD2X_TB, w * 8) == 1 {
             let p = 0;
             while p < SD2X_PROBE fuel SD2X_PROBE {
                 let e = sd2x_ent(w, (i0 + p) & (SD2X_N - 1));
                 if pf_r64(e, SD2X_E, 0) == tag && sd2x_is(e, kind, addr, slot) == 1 {
-                    let rc = pf_r64(e, SD2X_E, 2);
+                    let rc = pf_r64(e, SD2X_E, 16);
                     mem_copy(out, mpt_sl(e, SD2X_E, 88, vlen), vlen);
                     if pf_r64(e, SD2X_E, 0) == tag && sd2x_is(e, kind, addr, slot) == 1 {
                         sd2x_hits = wadd(sd2x_hits, 1);
