@@ -296,7 +296,7 @@ fn sl2_fork() -> u64 {
     sl2_pid = pid;
     sl2_stale = 0;
     sl2_fgen = v2e_adoptions();
-    sl2_fcom = sd2_commits;
+    sl2_fcom = wsub(sd2_commits, sd2_kfast);   // finalizations from staging (a kept one is mirrored)
     sl2_k = v2u_stat(0);
     sl2_f = v2u_stat(1);
     sl2_p = v2u_stat(2);
@@ -340,7 +340,7 @@ fn sl2_sync() -> u64 {
 // The node: a sealer that holds what the node holds, forked when needed.
 fn sl2_ready() -> u64 {
     let ok = 0;
-    if sl2_pid != 0 && sl2_stale == 0 && sl2_fgen == v2e_adoptions() && sl2_fcom == sd2_commits && sl2_k == v2u_stat(0) {
+    if sl2_pid != 0 && sl2_stale == 0 && sl2_fgen == v2e_adoptions() && sl2_fcom == wsub(sd2_commits, sd2_kfast) && sl2_k == v2u_stat(0) {
         if v2l_alive(sl2_pid) == 1 {
             ok = 1;
         }
