@@ -265,6 +265,12 @@ m4-metal-small Rust 75 GiB row (25,807 cold) that is 5.7x, across two hosts.
   blocks after the first 5.
 - N=3 per implementation, alternating reth / tempolang. Medians, with
   [min-max] ranges. No run was dropped.
+- Profiling: do not attach `perf record -g` to the disk2 validator during a
+  load. It roughly halves disk2's rate on bloat10gf (about 4.5k against
+  about 9k tx/s), so the profile shows a thread waiting for work. Sample its
+  state from /proc instead: `PROFILE_PERF=0 sh scripts/storage/stage100.sh
+  load ...` writes the thread's state, wait channel, faults and schedstat
+  ("Disk2's validator thread at ~9k tx/s" below).
 
 ## Commands
 
@@ -2705,3 +2711,46 @@ three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
 ```
 ~/rsb/v2core/plan10.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p10-r<n>-<arm> <bundle>; Rust via run-A.sh
 ```
+
+## Disk2's poll idle and the block cadence: no win at 300 ms (2026-11-25)
+
+The validator thread sleeps ~14% of the cold phase in poll ("validator thread
+at ~9k tx/s" above). Its loop polls the network with a 0-20 ms timeout
+when nothing is pending (drivers/sx_validator.tl), and the node log's P lines
+put blocks ~400 ms apart against a build of 210-365 ms. That pointed at the
+cadence wait, vg_pace_wait (VG_BLOCK_MS 400). Tested: the disk2 node at
+`TL_BLOCK_MS=300` and at `TL_BLOCK_MS=0` (no pace wait) against main.
+Thread: https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+Method as above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+`COLD=1`, txgen `tip20` at 50,000 tx/s, 90 s cold then warm, every load
+under `flock ~/rsb/heavy.lock`, one import, rounds rotated (A, B, C, Rust /
+B, C, Rust, A / C, Rust, A, B). Bundle 0.1.0-tempolang+79da456a751b (main
+79da456a). Load averages (1 min) at the start: A 16.52, 13.60, 10.46; B
+10.04, 11.25, 8.71; Rust 9.49, 18.13, 10.02.
+
+```
+~/rsb/ca/plan.sh   # per load: flock ~/rsb/heavy.lock env [TL_BLOCK_MS=300|0] GROUP=ca-<tag> sh scripts/storage/run.sh bloat10gf load tempolang@ca (or reth)
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx |
+|---|---|---|---|---|---|
+| Rust tempo | 31,105 [30,835-31,802] | 31,684 [30,848-32,466] | 310 / 985 | 315 / 828 | 621 / 138 |
+| disk2 A, main (400 ms) | 8,813 [8,590-8,833] | 8,846 [8,633-8,852] | 387 / 596 | 394 / 543 | 1,857 / 64 |
+| disk2 B, `TL_BLOCK_MS=300` | 8,940 [8,824-8,940] | 8,776 [8,772-8,824] | 382 / 549 | 385 / 559 | 1,779 / 276 |
+| disk2 C, `TL_BLOCK_MS=0` | none: no transaction included | | | | |
+
+- **No win, so nothing landed.** B is +1.4% cold and -0.8% warm at the
+  medians, with the ranges overlapping in both phases. Its block p50 stays at
+  382-393 ms, like A's 377-390: a 300 ms cadence does not shorten the
+  blocks. So the ~400 ms interval, and the thread's poll idle, are not set
+  by the pace wait alone. What else holds the next proposal is not
+  established (consensus's view change after finalization is the next
+  suspect). This section did not confirm, from the node's own lines, that
+  `T 300` reached B's node: the shared log directory interleaves other
+  threads' loads.
+- **C is not a configuration.** With no pace wait at all the node proposed
+  13,296 blocks in 393 s, every one empty, and included none of txgen's
+  transactions. Its last two rounds were dropped.
+- disk2 is at 28% of Rust's cold rate on this host this evening (Rust ran
+  ~31k here, against 34k earlier in the day).
