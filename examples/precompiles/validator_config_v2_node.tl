@@ -39,6 +39,13 @@
 //          deactivated_at_height bytes 8..15
 //   slot 2 address_to_index, slot 3 pubkey_to_index (1-based u64s)
 //   slot 6 active_indices: Vec<u64> packed four to a slot
+// Slice 3, the record's first write: setFeeRecipient(idx, feeRecipient)
+// (mod.rs set_fee_recipient: get_active_validator, the count read and the
+// record read whole, ValidatorNotFound at or past the count and
+// ValidatorAlreadyDeactivated for a deactivated one; then config.read(),
+// require_init and require_owner_or_validator; the record written whole
+// with the new fee recipient (validators[idx].write(v)); and
+// FeeRecipientUpdated(index, feeRecipient, caller)).
 ledger validator_config_v2_node;
 
 state owner: address;
@@ -92,6 +99,16 @@ op set_epoch(sender: address, epoch: u64) {
     require owner == sender else Unauthorized;
     prev_epoch = next_epoch;
     next_epoch = epoch;
+}
+
+op set_fee_recipient(sender: address, idx: u64, fee: address) {
+    require idx < validator_count else ValidatorNotFound;
+    require v_deactivated_at[idx] == 0 else ValidatorAlreadyDeactivated;
+    require is_init != 0 else NotInitialized;
+    if owner != sender {
+        require v_address[idx] == sender else Unauthorized;
+    }
+    v_fee_recipient[idx] = fee;
 }
 
 op validator_by_index(index: u64) {
@@ -151,6 +168,9 @@ node abi validator_by_address = 0x1a6dda94 returns rec at;
 node abi validator_by_public_key = 0x1b425d5e returns rec at;
 node view rec = 0x9de70258 each active_indices active_count;
 node revert ValidatorNotFound = 0x580e542f;
+node revert ValidatorAlreadyDeactivated = 0xfb1ba7c3;
+node abi set_fee_recipient = 0x572e4068 caller sender mut;
+node event set_fee_recipient = 0x22b6921469e5c41d4013782fda1738d3f501be71802a08377c25987f0a2a68c0 (idx) fee sender;
 node revert InvalidOwner = 0x49e27cff;
 node revert NotInitialized = 0x87138d5c;
 node revert Unauthorized = 0x82b42900;

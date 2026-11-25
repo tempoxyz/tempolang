@@ -1324,8 +1324,9 @@ fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
     return v2_emit(V2_T_ROTATED, 4, dn);
 }
 
-// setFeeRecipient / transferValidatorOwnership (idx, address)
-fn v2_idx_addr(sel: u64, caller20: u64, inp: u64, n: u64) -> u64 {
+// transferValidatorOwnership(idx, address) (setFeeRecipient is the generated
+// module's)
+fn v2_idx_addr(caller20: u64, inp: u64, n: u64) -> u64 {
     if np_need(n, 2) == 0 {
         return np_rev_empty();
     }
@@ -1344,19 +1345,6 @@ fn v2_idx_addr(sel: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     r = v2_auth(caller20, 1, va);
     if r != NP_OK {
         return r;
-    }
-    if sel == 0x572e4068 {
-        hd_copy(v2_fee, a, 20);
-        r = v2_rec_store(idx, 0);
-        if r != NP_OK {
-            return r;
-        }
-        // FeeRecipientUpdated(index, feeRecipient, caller)
-        v2_t_u64(1, idx);
-        v2_d_addr(0, a);
-        v2_d_addr(32, caller20);
-        np_out_len = 0;
-        return v2_emit(V2_T_FEE, 2, 64);
     }
     // transferValidatorOwnership
     let na = v2_w(35);
@@ -1489,8 +1477,8 @@ fn np_vc2_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if sel == 0x82f20dbe {
         return v2_rotate(caller20, inp, n);
     }
-    if sel == 0x572e4068 || sel == 0x9e38a5f1 {
-        return v2_idx_addr(sel, caller20, inp, n);
+    if sel == 0x9e38a5f1 {
+        return v2_idx_addr(caller20, inp, n);
     }
     if sel == 0x55f25dc6 {
         return v2_set_ip(caller20, inp, n);

@@ -126,6 +126,17 @@ if "$T/gen0" "$D/recaddr.tl" tlra > "$T/recaddr.mod.tl" && grep -q 'fn tlra_vrec
 else
   echo "FAIL gen0 recaddr: gen0 rejects tests/gen0/recaddr.tl or its module lacks the record views"; fail=1
 fi
+# recop.tl: an op that reads and writes record cells (the op record runtime;
+# the node runs the generated validator_config_v2_node module's
+# setFeeRecipient, which tests/node/pcvec/vc2_fee.txt checks)
+if "$T/gen0" "$D/recop.tl" tlro > "$T/recop.mod.tl" && grep -q 'fn tlro_vld(k0: u64)' "$T/recop.mod.tl" &&
+   grep -q 'return tlro_vget(d, s, k0);' "$T/recop.mod.tl" && grep -q 'return tlro_vput(s, k0, v);' "$T/recop.mod.tl" &&
+   grep -q 'tlro_vend(e);' "$T/recop.mod.tl" && grep -q 'r = np_store_str(t_acct, b + 32, tlro_vs + 65536 \* 1, tlro_vl\[1\], 1);' "$T/recop.mod.tl" &&
+   grep -c 'if gas_tempo < Fork.T4 {' "$T/recop.mod.tl" | grep -qx 1; then
+  echo "PASS gen0 recop: an op on record cells, the record loaded and stored whole"
+else
+  echo "FAIL gen0 recop: gen0 rejects tests/gen0/recop.tl or its module lacks the op record runtime"; fail=1
+fi
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1

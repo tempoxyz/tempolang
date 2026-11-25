@@ -4,6 +4,7 @@ const tlg_validator_config_v2_node_E_InvalidOwner = 1;
 const tlg_validator_config_v2_node_E_NotInitialized = 2;
 const tlg_validator_config_v2_node_E_Unauthorized = 3;
 const tlg_validator_config_v2_node_E_ValidatorNotFound = 4;
+const tlg_validator_config_v2_node_E_ValidatorAlreadyDeactivated = 5;
 const tlg_validator_config_v2_node_S_owner = 0;
 const tlg_validator_config_v2_node_S_is_init = 1;
 const tlg_validator_config_v2_node_S_init_at_height = 2;
@@ -30,10 +31,11 @@ const tlg_validator_config_v2_node_S_at = 22;
 const tlg_validator_config_v2_node_O_is_initialized = 0;
 const tlg_validator_config_v2_node_O_transfer_ownership = 1;
 const tlg_validator_config_v2_node_O_set_epoch = 2;
-const tlg_validator_config_v2_node_O_validator_by_index = 3;
-const tlg_validator_config_v2_node_O_validator_by_address = 4;
-const tlg_validator_config_v2_node_O_validator_by_public_key = 5;
-const tlg_validator_config_v2_node_N_OPS = 6;
+const tlg_validator_config_v2_node_O_set_fee_recipient = 3;
+const tlg_validator_config_v2_node_O_validator_by_index = 4;
+const tlg_validator_config_v2_node_O_validator_by_address = 5;
+const tlg_validator_config_v2_node_O_validator_by_public_key = 6;
+const tlg_validator_config_v2_node_N_OPS = 7;
 
 var tlg_validator_config_v2_node_aj: [u64; 12];
 var tlg_validator_config_v2_node_an: [u64; 12];
@@ -108,6 +110,52 @@ fn tlg_validator_config_v2_node_set_epoch(a: u64) -> u64 {
     tlg_validator_config_v2_node_get(w + 1056, 6, w, w);
     tlg_validator_config_v2_node_put(7, w, w, w + 1056);
     tlg_validator_config_v2_node_put(6, w, w, a + 32);
+    return 0;
+}
+
+fn tlg_validator_config_v2_node_set_fee_recipient(a: u64) -> u64 {
+    let w = tlg_validator_config_v2_node_ws();
+    let c = 0;
+    c = 0;
+    tlg_validator_config_v2_node_get(w + 1056, 5, w, w);
+    if lr_cmp(a + 32, w + 1056) == 0 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    c = 0;
+    tlg_validator_config_v2_node_get(w + 1056, 19, a + 32, w);
+    if lr_cmp(w + 1056, w) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 5;
+    }
+    c = 0;
+    tlg_validator_config_v2_node_get(w + 1056, 1, w, w);
+    if lr_cmp(w + 1056, w) != 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 2;
+    }
+    c = 0;
+    tlg_validator_config_v2_node_get(w + 1056, 0, w, w);
+    if lr_cmp(w + 1056, a) != 1 {
+        c = 1;
+    }
+    if c == 1 {
+        c = 0;
+        tlg_validator_config_v2_node_get(w + 1088, 12, a + 32, w);
+        if lr_cmp(w + 1088, a) == 1 {
+            c = 1;
+        }
+        if c == 0 {
+            return 3;
+        }
+    }
+    tlg_validator_config_v2_node_put(15, a + 32, w, a + 64);
     return 0;
 }
 
@@ -191,12 +239,15 @@ fn tlg_validator_config_v2_node_call(op: u64, a: u64) -> u64 {
         return tlg_validator_config_v2_node_set_epoch(a);
     }
     if op == 3 {
-        return tlg_validator_config_v2_node_validator_by_index(a);
+        return tlg_validator_config_v2_node_set_fee_recipient(a);
     }
     if op == 4 {
-        return tlg_validator_config_v2_node_validator_by_address(a);
+        return tlg_validator_config_v2_node_validator_by_index(a);
     }
     if op == 5 {
+        return tlg_validator_config_v2_node_validator_by_address(a);
+    }
+    if op == 6 {
         return tlg_validator_config_v2_node_validator_by_public_key(a);
     }
     return LR_FAULT;
@@ -388,6 +439,326 @@ fn tlg_validator_config_v2_node_vone(g: u64) -> u64 {
     return NP_OK;
 }
 
+// An op's record (an abi op reads or writes rec cells): the record at the
+// op's one key, loaded whole at its first access as the views read it
+// (each word metered in order, a string's head and then its data words),
+// its words at tlg_validator_config_v2_node_vwb(), its strings' bytes at tlg_validator_config_v2_node_vs + 65536 K, and stored
+// whole at the op's end when it wrote and returned (the reference's
+// validators[i].write(v): a whole word stored as is; a word of fields
+// loaded again before T4, its bytes no field holds zeroed from T4; a
+// string FULL, np_store_str).
+var tlg_validator_config_v2_node_vw: u64;
+var tlg_validator_config_v2_node_vs: u64;
+var tlg_validator_config_v2_node_vl: [u64; 64];
+var tlg_validator_config_v2_node_vll: u64;
+var tlg_validator_config_v2_node_vk: u64;
+var tlg_validator_config_v2_node_vd: u64;
+
+@once fn tlg_validator_config_v2_node_vwb() -> u64 {
+    if tlg_validator_config_v2_node_vw == 0 {
+        tlg_validator_config_v2_node_vw = nd_alloc(256);
+        tlg_validator_config_v2_node_vs = nd_mmap(393216);
+    }
+    return tlg_validator_config_v2_node_vw;
+}
+
+// The string whose head is slot s32: its head into h32, its bytes into
+// tlg_validator_config_v2_node_vs + 65536 k, its length into tlg_validator_config_v2_node_vl[k]: NP status.
+fn tlg_validator_config_v2_node_vlds(s32: u64, h32: u64, k: u64) -> u64 {
+    let r = np_sload(np_a_vc2, s32, h32);
+    if r != NP_OK {
+        return r;
+    }
+    let d = tlg_validator_config_v2_node_vs + 65536 * (k & 63);
+    if (load8(h32 + 31) & 1) == 0 {
+        let l = load8(h32 + 31) / 2;
+        if l > 31 {
+            // unreachable: Rust Fatal (a short head's length); only the precompile writes heads
+            return np_uns(142);
+        }
+        hd_copy(d, h32, l);
+        tlg_validator_config_v2_node_vl[k & 63] = l;
+        return NP_OK;
+    }
+    if hd_iszero(h32, 24) == 0 || np_be(h32 + 24, 8) / 2 > 0xffffffff {
+        // a length past u32: Panic(0x11), as the reference's checked load
+        np_rev(0x4e487b71);
+        hd_zero(np_o() + 4, 32);
+        store8(np_o() + 35, 17);
+        np_out_len = 36;
+        return NP_REV;
+    }
+    let l = np_be(h32 + 24, 8) / 2;
+    if l > 65536 {
+        // unreachable: only calldata-bounded strings are stored
+        return np_uns(143);
+    }
+    let b = tlg_validator_config_v2_node_vbuf();
+    keccak256(s32, 32, b + 96);
+    let i = 0;
+    while i * 32 < l fuel 2048 {
+        np_slot_add(b + 128, b + 96, i);
+        r = np_sload(np_a_vc2, b + 128, b + 160);
+        if r != NP_OK {
+            return r;
+        }
+        let c = l - i * 32;
+        if c > 32 {
+            c = 32;
+        }
+        hd_copy(d + i * 32, b + 160, c);
+        i = i + 1;
+    }
+    tlg_validator_config_v2_node_vl[k & 63] = l;
+    return NP_OK;
+}
+
+// Record slot base of key i at b (keccak256(pad32(N)) + W i).
+fn tlg_validator_config_v2_node_vbase(b: u64, i: u64) -> u64 {
+    hd_u64_32(b + 32, 1);
+    keccak256(b + 32, 32, b);
+    let k = 0;
+    while k < 6 fuel 6 {
+        np_slot_add(b, b, i);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The op's record at key word k0, loaded on its first access.
+fn tlg_validator_config_v2_node_vld(k0: u64) -> u64 {
+    if tlg_validator_config_v2_node_err != NP_OK {
+        return 0;
+    }
+    if load64(k0 + 8) != 0 || load64(k0 + 16) != 0 || load64(k0 + 24) != 0 {
+        // unreachable: a record's key is a u64
+        tlg_validator_config_v2_node_err = np_uns(77);
+        return 0;
+    }
+    let i = load64(k0);
+    if tlg_validator_config_v2_node_vll != 0 {
+        if tlg_validator_config_v2_node_vk != i {
+            // unreachable: an op reads one record
+            tlg_validator_config_v2_node_err = np_uns(77);
+        }
+        return 0;
+    }
+    tlg_validator_config_v2_node_vll = 1;
+    tlg_validator_config_v2_node_vk = i;
+    let w = tlg_validator_config_v2_node_vwb();
+    let b = tlg_validator_config_v2_node_vbuf();
+    tlg_validator_config_v2_node_vbase(b, i);
+    let r = NP_OK;
+    np_slot_add(b + 32, b, 0);
+    r = np_sload(np_a_vc2, b + 32, w + 0);
+    if r != NP_OK {
+        tlg_validator_config_v2_node_err = r;
+        return 0;
+    }
+    np_slot_add(b + 32, b, 1);
+    r = np_sload(np_a_vc2, b + 32, w + 32);
+    if r != NP_OK {
+        tlg_validator_config_v2_node_err = r;
+        return 0;
+    }
+    np_slot_add(b + 32, b, 2);
+    r = tlg_validator_config_v2_node_vlds(b + 32, w + 64, 2);
+    if r != NP_OK {
+        tlg_validator_config_v2_node_err = r;
+        return 0;
+    }
+    np_slot_add(b + 32, b, 3);
+    r = tlg_validator_config_v2_node_vlds(b + 32, w + 96, 3);
+    if r != NP_OK {
+        tlg_validator_config_v2_node_err = r;
+        return 0;
+    }
+    np_slot_add(b + 32, b, 4);
+    r = np_sload(np_a_vc2, b + 32, w + 128);
+    if r != NP_OK {
+        tlg_validator_config_v2_node_err = r;
+        return 0;
+    }
+    np_slot_add(b + 32, b, 5);
+    r = np_sload(np_a_vc2, b + 32, w + 160);
+    if r != NP_OK {
+        tlg_validator_config_v2_node_err = r;
+        return 0;
+    }
+    return 0;
+}
+
+@grant(rawstate) fn tlg_validator_config_v2_node_vget(d: u64, s: u64, k0: u64) -> u64 {
+    lr_zero(d);
+    tlg_validator_config_v2_node_vld(k0);
+    if tlg_validator_config_v2_node_err != NP_OK {
+        return 0;
+    }
+    let w = tlg_validator_config_v2_node_vwb();
+    if s == tlg_validator_config_v2_node_S_v_public_key {
+        return w_from_be(d, w, 0, 32);
+    }
+    if s == tlg_validator_config_v2_node_S_v_address {
+        return w_from_be(d, w, 44, 20);
+    }
+    if s == tlg_validator_config_v2_node_S_v_ingress {
+        return w_from_be(d, w, 64, 32);
+    }
+    if s == tlg_validator_config_v2_node_S_v_egress {
+        return w_from_be(d, w, 96, 32);
+    }
+    if s == tlg_validator_config_v2_node_S_v_fee_recipient {
+        return w_from_be(d, w, 140, 20);
+    }
+    if s == tlg_validator_config_v2_node_S_v_index {
+        return w_from_be(d, w, 132, 8);
+    }
+    if s == tlg_validator_config_v2_node_S_v_active_idx {
+        return w_from_be(d, w, 184, 8);
+    }
+    if s == tlg_validator_config_v2_node_S_v_added_at {
+        return w_from_be(d, w, 176, 8);
+    }
+    if s == tlg_validator_config_v2_node_S_v_deactivated_at {
+        return w_from_be(d, w, 168, 8);
+    }
+    return 0;
+}
+
+@grant(rawstate) fn tlg_validator_config_v2_node_vput(s: u64, k0: u64, v: u64) -> u64 {
+    tlg_validator_config_v2_node_vld(k0);
+    if tlg_validator_config_v2_node_err != NP_OK {
+        return 0;
+    }
+    let w = tlg_validator_config_v2_node_vwb();
+    let t = tlg_validator_config_v2_node_vbuf() + 192;
+    w_to_be(t, 0, v);
+    tlg_validator_config_v2_node_vd = 1;
+    if s == tlg_validator_config_v2_node_S_v_public_key {
+        hd_copy(w + 0, t + 0, 32);
+        return 0;
+    }
+    if s == tlg_validator_config_v2_node_S_v_address {
+        hd_copy(w + 44, t + 12, 20);
+        return 0;
+    }
+    if s == tlg_validator_config_v2_node_S_v_ingress {
+        if hd_eq(w + 64, t, 32) == 0 {
+            // unreachable: a string's word is only copied to itself
+            tlg_validator_config_v2_node_err = np_uns(76);
+        }
+        return 0;
+    }
+    if s == tlg_validator_config_v2_node_S_v_egress {
+        if hd_eq(w + 96, t, 32) == 0 {
+            // unreachable: a string's word is only copied to itself
+            tlg_validator_config_v2_node_err = np_uns(76);
+        }
+        return 0;
+    }
+    if s == tlg_validator_config_v2_node_S_v_fee_recipient {
+        hd_copy(w + 140, t + 12, 20);
+        return 0;
+    }
+    if s == tlg_validator_config_v2_node_S_v_index {
+        hd_copy(w + 132, t + 24, 8);
+        return 0;
+    }
+    if s == tlg_validator_config_v2_node_S_v_active_idx {
+        hd_copy(w + 184, t + 24, 8);
+        return 0;
+    }
+    if s == tlg_validator_config_v2_node_S_v_added_at {
+        hd_copy(w + 176, t + 24, 8);
+        return 0;
+    }
+    if s == tlg_validator_config_v2_node_S_v_deactivated_at {
+        hd_copy(w + 168, t + 24, 8);
+        return 0;
+    }
+    return 0;
+}
+
+// The op's end: its record stored whole when it wrote and returned.
+fn tlg_validator_config_v2_node_vend(e: u64) -> u64 {
+    if tlg_validator_config_v2_node_vd != 0 && e == 0 && tlg_validator_config_v2_node_err == NP_OK {
+        let w = tlg_validator_config_v2_node_vwb();
+        let b = tlg_validator_config_v2_node_vbuf();
+        tlg_validator_config_v2_node_vbase(b, tlg_validator_config_v2_node_vk);
+        let r = NP_OK;
+        np_slot_add(b + 32, b, 0);
+        r = np_sstore(np_a_vc2, b + 32, w + 0);
+        if r != NP_OK {
+            tlg_validator_config_v2_node_err = r;
+            return 0;
+        }
+        np_slot_add(b + 32, b, 1);
+        if gas_tempo < Fork.T4 {
+            r = np_sload(np_a_vc2, b + 32, b + 64);
+            if r != NP_OK {
+                tlg_validator_config_v2_node_err = r;
+                return 0;
+            }
+        } else {
+            hd_zero(w + 32, 12);
+        }
+        r = np_sstore(np_a_vc2, b + 32, w + 32);
+        if r != NP_OK {
+            tlg_validator_config_v2_node_err = r;
+            return 0;
+        }
+        np_slot_add(b + 32, b, 2);
+        r = np_store_str(np_a_vc2, b + 32, tlg_validator_config_v2_node_vs + 65536 * 2, tlg_validator_config_v2_node_vl[2], 1);
+        if r != NP_OK {
+            tlg_validator_config_v2_node_err = r;
+            return 0;
+        }
+        np_slot_add(b + 32, b, 3);
+        r = np_store_str(np_a_vc2, b + 32, tlg_validator_config_v2_node_vs + 65536 * 3, tlg_validator_config_v2_node_vl[3], 1);
+        if r != NP_OK {
+            tlg_validator_config_v2_node_err = r;
+            return 0;
+        }
+        np_slot_add(b + 32, b, 4);
+        if gas_tempo < Fork.T4 {
+            r = np_sload(np_a_vc2, b + 32, b + 64);
+            if r != NP_OK {
+                tlg_validator_config_v2_node_err = r;
+                return 0;
+            }
+        } else {
+            hd_zero(w + 128, 4);
+        }
+        r = np_sstore(np_a_vc2, b + 32, w + 128);
+        if r != NP_OK {
+            tlg_validator_config_v2_node_err = r;
+            return 0;
+        }
+        np_slot_add(b + 32, b, 5);
+        if gas_tempo < Fork.T4 {
+            r = np_sload(np_a_vc2, b + 32, b + 64);
+            if r != NP_OK {
+                tlg_validator_config_v2_node_err = r;
+                return 0;
+            }
+        } else {
+            hd_zero(w + 160, 8);
+        }
+        r = np_sstore(np_a_vc2, b + 32, w + 160);
+        if r != NP_OK {
+            tlg_validator_config_v2_node_err = r;
+            return 0;
+        }
+    }
+    tlg_validator_config_v2_node_vll = 0;
+    tlg_validator_config_v2_node_vd = 0;
+    return 0;
+}
+
+fn tlg_validator_config_v2_node_vis(s: u64) -> u64 {
+    return s == tlg_validator_config_v2_node_S_v_public_key || s == tlg_validator_config_v2_node_S_v_address || s == tlg_validator_config_v2_node_S_v_ingress || s == tlg_validator_config_v2_node_S_v_egress || s == tlg_validator_config_v2_node_S_v_fee_recipient || s == tlg_validator_config_v2_node_S_v_index || s == tlg_validator_config_v2_node_S_v_active_idx || s == tlg_validator_config_v2_node_S_v_added_at || s == tlg_validator_config_v2_node_S_v_deactivated_at;
+}
+
 // view rec = SEL each L C: the records list L names, as an ABI tuple[]:
 // L a Vec of B-byte values packed 32 / B to a slot (element j in slot
 // keccak256(pad32(LN)) + j / (32 / B), its low-order bytes first), each a
@@ -501,6 +872,9 @@ fn tlg_validator_config_v2_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_validator_config_v2_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if tlg_validator_config_v2_node_m != 0 && tlg_validator_config_v2_node_vis(s) {
+        return tlg_validator_config_v2_node_vget(d, s, k0);
+    }
     if s == tlg_validator_config_v2_node_S_prev_epoch {
         return lr_copy(d, tlg_validator_config_v2_node_nw() + 640);
     }
@@ -573,6 +947,9 @@ fn tlg_validator_config_v2_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_validator_config_v2_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if tlg_validator_config_v2_node_m != 0 && tlg_validator_config_v2_node_vis(s) {
+        return tlg_validator_config_v2_node_vput(s, k0, v);
+    }
     if s == tlg_validator_config_v2_node_S_prev_epoch {
         return lr_copy(tlg_validator_config_v2_node_nw() + 640, v);
     }
@@ -775,6 +1152,7 @@ fn tlg_validator_config_v2_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         }
         tlg_validator_config_v2_node_pl = 0;
         tlg_validator_config_v2_node_pd = 0;
+        tlg_validator_config_v2_node_vend(e);
         r = tlg_validator_config_v2_node_rev(e);
         if r != NP_OK {
             return r;
@@ -804,6 +1182,7 @@ fn tlg_validator_config_v2_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         }
         tlg_validator_config_v2_node_pl = 0;
         tlg_validator_config_v2_node_pd = 0;
+        tlg_validator_config_v2_node_vend(e);
         r = tlg_validator_config_v2_node_rev(e);
         if r != NP_OK {
             return r;
@@ -835,6 +1214,7 @@ fn tlg_validator_config_v2_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         }
         tlg_validator_config_v2_node_pl = 0;
         tlg_validator_config_v2_node_pd = 0;
+        tlg_validator_config_v2_node_vend(e);
         r = tlg_validator_config_v2_node_rev(e);
         if r != NP_OK {
             return r;
@@ -861,6 +1241,7 @@ fn tlg_validator_config_v2_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         }
         tlg_validator_config_v2_node_pl = 0;
         tlg_validator_config_v2_node_pd = 0;
+        tlg_validator_config_v2_node_vend(e);
         r = tlg_validator_config_v2_node_rev(e);
         if r != NP_OK {
             return r;
@@ -882,6 +1263,7 @@ fn tlg_validator_config_v2_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         }
         tlg_validator_config_v2_node_pl = 0;
         tlg_validator_config_v2_node_pd = 0;
+        tlg_validator_config_v2_node_vend(e);
         r = tlg_validator_config_v2_node_rev(e);
         if r != NP_OK {
             return r;
@@ -903,11 +1285,45 @@ fn tlg_validator_config_v2_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         }
         tlg_validator_config_v2_node_pl = 0;
         tlg_validator_config_v2_node_pd = 0;
+        tlg_validator_config_v2_node_vend(e);
         r = tlg_validator_config_v2_node_rev(e);
         if r != NP_OK {
             return r;
         }
         return tlg_validator_config_v2_node_vone(tlg_validator_config_v2_node_nw() + 704);
+    }
+    if sel == 0x572e4068 {
+        if np_need(n, 2) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_validator_config_v2_node_nw() + 128;
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(a, c20, 0, 20);
+        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
+        w_from_be(a + 64, np_arg(inp, 1), 12, 20);
+        tlg_validator_config_v2_node_m = 1;
+        tlg_validator_config_v2_node_err = NP_OK;
+        let e = tlg_validator_config_v2_node_set_fee_recipient(a);
+        tlg_validator_config_v2_node_m = 0;
+        if e == 0 || tlg_validator_config_v2_node_pd != 0 {
+            tlg_validator_config_v2_node_pflush();
+        }
+        tlg_validator_config_v2_node_pl = 0;
+        tlg_validator_config_v2_node_pd = 0;
+        tlg_validator_config_v2_node_vend(e);
+        r = tlg_validator_config_v2_node_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        r = tlg_validator_config_v2_node_log_set_fee_recipient(a);
+        if r != NP_OK {
+            return r;
+        }
+        np_out_len = 0;
+        return NP_OK;
     }
     if sel == 0x8da5cb5b {
         let o = np_o();
@@ -978,6 +1394,9 @@ fn tlg_validator_config_v2_node_rev(e: u64) -> u64 {
     if e == tlg_validator_config_v2_node_E_ValidatorNotFound {
         return np_rev(0x580e542f);
     }
+    if e == tlg_validator_config_v2_node_E_ValidatorAlreadyDeactivated {
+        return np_rev(0xfb1ba7c3);
+    }
     if e == tlg_validator_config_v2_node_E_InvalidOwner {
         return np_rev(0x49e27cff);
     }
@@ -1015,6 +1434,18 @@ fn tlg_validator_config_v2_node_log_set_epoch(a: u64) -> u64 {
     w_to_be(t, 32, tlg_validator_config_v2_node_nw() + 640);
     w_to_be(t, 64, a + 32);
     return np_emit(np_a_vc2, 3, t, t + 128, 0);
+}
+
+fn tlg_validator_config_v2_node_log_set_fee_recipient(a: u64) -> u64 {
+    let t = tlg_validator_config_v2_node_nw() + 384;
+    hd_put64be(t, 0x22b6921469e5c41d);
+    hd_put64be(t + 8, 0x4013782fda1738d3);
+    hd_put64be(t + 16, 0xf501be71802a0837);
+    hd_put64be(t + 24, 0x7c25987f0a2a68c0);
+    w_to_be(t, 32, a + 32);
+    w_to_be(t, 128, a + 64);
+    w_to_be(t, 160, a);
+    return np_emit(np_a_vc2, 2, t, t + 128, 64);
 }
 
 // A checked cell's stored word does not fit its value (from_word's
