@@ -27,7 +27,11 @@
 # layers' union forgets wipes) in mode D; every read check in the WAL modes
 # also compares the union's answers with a search of every layer. Canary
 # 20 (v2w_canary 10: the syncer's answer taken without the sync, so a block
-# is acknowledged before its record is durable) runs in mode C.
+# is acknowledged before its record is durable) runs in mode C. Mode u is
+# U with every keep's root changes exported, undone and imported again
+# (store/v2_wal.tl v2_seg_export, v2_keep_import: a root made by another
+# process); canary 40 (the import drops the accounts' rooted fields) runs
+# in it.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -45,7 +49,7 @@ S=src-tl/store
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 fail=0
 runs=0
-for m in d c x D C X U V; do
+for m in d c x D C X U V u; do
     s=1
     while [ $s -le $SEEDS ]; do
         for b in 0 4 2; do
@@ -80,12 +84,13 @@ while [ $o -le 64 ]; do
     o=$((o + 1))
 done
 echo "v2_dst every-op runs=$swept"
-for c in 1 2 3 4 11 12 13 14 17 18 20 22; do
+for c in 1 2 3 4 11 12 13 14 17 18 20 22 40; do
     m=c
     [ $c -gt 10 ] && m=C
     [ $c -gt 16 ] && m=U
     [ $c = 20 ] && m=C
     [ $c -gt 20 ] && m=D
+    [ $c = 40 ] && m=u
     s=1; caught=0
     while [ $s -le 40 ] && [ $caught = 0 ]; do
         last=$(run "$T/v2_dst" $m $s 120 2 0 $c 2>&1 | tail -n 1)

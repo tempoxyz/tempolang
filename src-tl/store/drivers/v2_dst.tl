@@ -60,6 +60,11 @@
 //     same with a power loss at a random disk op of a third of the
 //     finalizes: after the reopen the state is the last finalized block or
 //     the one in flight.
+//   v2_dst u SEED BLOCKS [BUCKET [PRE]]  U with every keep's root changes
+//     exported (store/v2_wal.tl v2_seg_export), undone, the staged
+//     accounts' rooted fields cleared, and imported (v2_keep_import), as
+//     the node takes a root a sealer process made; canary 40 (the import
+//     drops the accounts' fields) must be caught.
 //   v2_dst K SEED BLOCKS BUCKET PRE PATH  (the build over real files,
 //     store/v2_file.tl and v2_wal_file.tl): the datadir at PATH opened
 //     (recovery) or made; the store's block B checked against the model
@@ -1151,18 +1156,18 @@ fn vd_reader_fork() -> u64 {
     return 0;
 }
 
-var vd_mwords: [u8; 96] = "v2_dst merges forks=| adopts=| stalls=| retired=| readers=| checked=| fresh=| pending=|";
+var vd_mwords: [u8; 128] = "v2_dst merges forks=| adopts=| stalls=| retired=| readers=| checked=| fresh=| pending=| imports=|";
 
 fn vd_mword(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 96 && w < k fuel 96 {
+    while i < 128 && w < k fuel 128 {
         if vd_mwords[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 96 && vd_mwords[i] != '|' && vd_mwords[i] != 0 fuel 96 {
+    while i < 128 && vd_mwords[i] != '|' && vd_mwords[i] != 0 fuel 128 {
         put(vd_mwords[i]);
         i = i + 1;
     }
@@ -1186,6 +1191,8 @@ fn vd_mstats() -> u64 {
     put_num(vd_rfresh);
     vd_mword(7);
     put_num(vd_pchk);
+    vd_mword(8);
+    put_num(v2k_stat(1));
     put(10);
     flush();
     return 0;
@@ -1572,7 +1579,9 @@ fn main() -> u64 {
     } else {
         can = vd_arg(10, 0);
     }
-    if can >= 30 {
+    if can == 40 {
+        v2k_canary = 1;          // store/v2_wal.tl: the import drops the accounts' rooted fields (mode u)
+    } else if can >= 30 {
         v2e_canary = can - 29;
     } else if can > 20 {
         v2l_canary = can - 20;
@@ -1638,6 +1647,12 @@ fn main() -> u64 {
         return vd_kill(seed, blocks, pre);
     }
     let kmode = 0;
+    if mode == 'u' {
+        // U with every keep's root exported, undone and imported again
+        // (store/v2_wal.tl v2k_xk: the node taking a root another process made)
+        v2k_xk = 1;
+        mode = 'U';
+    }
     if mode == 'U' || mode == 'V' {
         kmode = 1;
         if mode == 'V' {
