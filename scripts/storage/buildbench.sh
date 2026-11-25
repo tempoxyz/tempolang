@@ -36,7 +36,7 @@
 #   mempool holds 131,072), NONCE
 #   (protocol), SEED (1),
 #   ACCOUNTS_TX (1000), MIN_TXS (1000), ROUNDS (1), TIMEOUT (300 s a round),
-#   EMPTY_BLOCKS (5), TXGEN_TEMPO_BIN, TXGEN_WORKERS (8), TXGEN_CPUS, and
+#   EMPTY_BLOCKS (5), TL_SPEC (0: no speculative child builds), TXGEN_TEMPO_BIN, TXGEN_WORKERS (8), TXGEN_CPUS, and
 #   the method's CPUS, MEM_CAP, COLD, SB_CG_ROOT; the reference's source at
 #   $SD/src/tempo (its txgen presets and bench-e2e.nu).
 set -eu
@@ -53,6 +53,11 @@ MIN_TXS=${MIN_TXS:-1000}; ROUNDS=${ROUNDS:-1}; TIMEOUT=${TIMEOUT:-300}
 case $NONCE in expiring|protocol) ;; *) sb_die "buildbench: NONCE is expiring or protocol" ;; esac
 [ -x "${TXGEN_TEMPO_BIN:-}" ] || sb_die "buildbench: no TXGEN_TEMPO_BIN"
 SB_IMPL_VERSION=$(sb_impl_version tempolang "$bin")
+# No speculative builds (the front's TL_SPEC, the node input's "P 0"): with
+# the whole pool present the validator builds most blocks in a forked child
+# (P lines' pre=1), a path txgen's loads never take (pre=0 in every load
+# block), whose copy-on-write faults make it ~3x slower per transaction.
+export TL_SPEC=${TL_SPEC:-0}
 mkdir -p "$SD/logs" "$SD/buildbench"
 nd=$(impl_lone_devnet "$ds" "$SD/logs/buildbench-$ds")
 chain=$(jq -r .config.chainId "$nd/genesis.json")

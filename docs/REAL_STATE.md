@@ -3327,3 +3327,43 @@ round:
   selection cap was still ramping (blocks of ~1,300-1,500 transfers, ~210
   us each), and with protocol nonces its two sets collided at nonce 0.
   Both are fixed above.
+
+
+### Correction: the bench built in a speculative child (2026-11-25)
+
+The numbers above are not the build path a load takes. With the whole pool
+present at once, the validator built nearly every measured block in its
+forked speculative child (the P lines' `pre=1`, propose.tl pr_fork), whose
+copy-on-write faults make it ~3x slower per transaction. txgen's loads never
+take that path: every loaded block in six bloat10gf loads at main had
+`pre=0`. buildbench.sh now runs with `TL_SPEC=0` (the node input's "P 0":
+no speculative builds) unless TL_SPEC is set.
+
+Same method, main a8d34062 (0.1.0-tempolang+a8d34062a643-dirty: the dirty
+file is the script), six rounds under `flock ~/rsb/heavy.lock` (load
+averages 13.88 and 9.75 at the start of the two sets of three), 5-6
+measured blocks a round:
+
+| Per measured block, median of 6 rounds | TL_SPEC=0 (as loads build) | the child (above) |
+|---|---|---|
+| Transactions | 14,114 [13,130-14,711] | 6,406 |
+| Build b | 202 ms [194-217] | 270 ms |
+| Selection s | 7.3 ms [6.5-8.0] | 10 ms |
+| Execution x | 157 ms [150-169] | 243 ms |
+| Merge | 2.8 ms [2.6-3.1] | 3.2 ms |
+| Root | 20.8 ms [19.3-21.2] | 105 ms |
+| Seal | 21.7 ms [20.4-23.0] | 6.9 ms |
+| **Execution per transaction** | **11.4 us [11.1-11.6]** | 38.7 us |
+| **Build per transaction** | **14.7 us [14.3-14.9]** | 42.8 us |
+
+- The measured blocks are still growing (the selection cap ramps to ~14,700
+  and the build ends at 194-217 ms, before the 300 ms deadline): they are
+  the size the pool allows, not the deadline's.
+- Against the load's ~77 us per transaction (x over ~3,300 transfers a block),
+  the bench's 11.4 us leaves out the expiring-nonce precompile and its ring
+  slots, intake on the validator thread (the RPC and the split mempool's
+  admission), and txgen's CPU on the host. That gap, not the builder's
+  execution, is now the larger part of a loaded block.
+- Receipts (a diagnostic bundle with per-block timers, not landed): the
+  receipt encode, bloom and trie writes take ~0.85 us a transaction and the
+  receipts trie root ~0.6 us, about 10% of the build at these sizes.
