@@ -50,7 +50,36 @@ var sl2_kbs: [u64; 64];
 var sl2_kn: u64;
 var sl2_kbase: u64;
 var sl2_rw: [u8; 16] = "TL_V2_SEALW=";
-var sl2_rwn: u64;                 // the sealer's root workers (TL_V2_SEALW, default 3; read at open)
+var sl2_rwn: u64;
+var sl2_sroots: u64;              // the sealer: roots it made
+var sl2_lbl: [u8; 96] = "sealer: roots drains/backlog/notes/dropped ahead hits/misses ";
+
+// The sealer's line, every 64 roots: its root-ahead's drains, ring backlog,
+// notes read and entries the node dropped, and its root's ahead hits and
+// misses (store/v2_root.tl v2r_sl_stat, v2r_stat).
+fn sl2_report() -> u64 {
+    let i = 0;
+    while i < 96 && sl2_lbl[i] != 0 fuel 96 {
+        put(sl2_lbl[i]);
+        i = i + 1;
+    }
+    put_num(sl2_sroots);
+    put(32);
+    put_num(v2r_sl_stat(1));
+    put(47);
+    put_num(v2r_sl_stat(4));
+    put(47);
+    put_num(v2r_sl_stat(2));
+    put(47);
+    put_num(v2r_sl_stat(0));
+    put(32);
+    put_num(v2r_stat(14));
+    put(47);
+    put_num(v2r_stat(15));
+    put(10);
+    flush();
+    return 0;
+}                 // the sealer's root workers (TL_V2_SEALW, default 3; read at open)
 
 // The sealer: the block whose notes it may plan now (the one built over
 // its top kept layer, else over the committed state).
@@ -131,6 +160,10 @@ fn sl2_do(i: u64) -> u64 {
         }
         sl2_cw(24, n);
         sl2_cw(16, wadd(i, 1));
+        sl2_sroots = wadd(sl2_sroots, 1);
+        if (sl2_sroots & 63) == 0 {
+            sl2_report();
+        }
     } else if kind == 2 {
         v2_keep_mirror(block);
         if sl2_kn < 64 {
