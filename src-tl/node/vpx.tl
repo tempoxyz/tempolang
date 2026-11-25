@@ -399,6 +399,7 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     if vt_decode(vt_raw[s], vt_len[s]) != 0 {
         return 0;
     }
+    vt_dc_arm(vt_raw[s], vt_len[s]);   // for vt_apply's decode: nothing below writes pool slot 0
     let n = vpx_txs();
     if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
         return 0;
