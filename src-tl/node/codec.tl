@@ -208,14 +208,21 @@ fn dec_txl_rtype(t: u64) -> u64 {
     return ty;
 }
 
-// The type byte of slot t's transaction (TxType: a list is legacy, 0),
-// read from a K_TXL slot's bytes (an item dec_listof's rlp_hdr checked)
-// without decoding it; 256 when they hold no type byte.
+// The type byte of slot t's transaction (TxType: a list is legacy, 0): a
+// decoded one's, or the one dec_listof kept beside a K_TXL slot's bytes;
+// 256 when they hold no type byte.
 fn dec_txl_type(t: u64) -> u64 {
     if t >= POOL { exit(99); }
     if pk[t] != K_TXL {
         return po[t];
     }
+    return pv[t];
+}
+
+// The type byte read from K_TXL slot t's bytes (an item dec_listof's
+// rlp_hdr checked) without decoding it; 256 when they hold no type byte.
+fn dec_txl_tbyte(t: u64) -> u64 {
+    if t >= POOL { exit(99); }
     let n = pl[t];
     if n < 2 {
         return 256;
@@ -701,10 +708,10 @@ fn dec_txl_type(t: u64) -> u64 {
                 return fail(e, wadd(p, qo));
             }
             pk[s] = K_TXL;
-            pv[s] = 0;
             po[s] = p + qo;
             pl[s] = wsub(rd_end, p + qo);
             pp[s] = 1;
+            pv[s] = dec_txl_tbyte(s);   // its type, read while its bytes are in cache (dec_txl_type)
         } else {
             e = dec_field(dep - 1, kind, arg, s, p + qo, eo - qo);
             if e != 0 {
