@@ -2259,7 +2259,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_keys` | import.tl's imp_px_keys: parse slot t's predicted keys into side-table entry gk |
 | `src-tl/exec/par_ahead.tl` | `pax_sslice` | import.tl's imp_px_sched: owners for window transactions [g, g + n) from their headers and side-table entries |
 | `src-tl/exec/par_ahead.tl` | `pax_sched_put` | import.tl's imp_px_sched_put: the summary's TL_PX_SCHED counters |
-| `src-tl/exec/par_ahead.tl` | `pax_is_system` | import.tl's imp_is_system on parse slot t (bit 0), and with TL_PAR_XPTR whether imp_px_ltag tags it PX_TEXP (bit 1) |
+| `src-tl/exec/par_ahead.tl` | `pax_tmeta` | import.tl's imp_px_meta on decoded parse slot t: imp_is_system (bit 0), with TL_PAR_XPTR whether imp_px_ltag tags it PX_TEXP (bit 1); with all 1 its payment and subblock nonce bits too |
 | `src-tl/exec/par_ahead.tl` | `pax_recover_q` | sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position |
 | `src-tl/exec/par_ahead.tl` | `pax_sq_flush` | crypto/hooks.tl's srq_flush: the queued recoveries, at once |
 | `src-tl/exec/par_ahead.tl` | `pax_sq_rc` | crypto/hooks.tl's srq_rc: queued recovery p's code (2 past the queue) |

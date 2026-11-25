@@ -172,6 +172,42 @@ fn dec_txl(t: u64) -> u64 {
     return 0;
 }
 
+// Slot t, decoded first when it is a legacy transaction kept as its bytes
+// (a system transaction is legacy: node/import.tl imp_is_system).
+fn dec_txl_leg(t: u64) -> u64 {
+    if dec_txl_type(t) == 0 && dec_txl(t) != 0 {
+        return t;                // not decoding: never a system transaction
+    }
+    return t;
+}
+
+// Slot t, a transaction dec_listof kept as its bytes (K_TXL), into the
+// encoder as the block carries its 2718 encoding: a typed one's string, a
+// legacy list whole. rlp_hdr takes canonical headers only (dec_listof read
+// this one's), so these are the bytes tempo.tl enc_tx_2718_2 writes for it
+// decoded.
+fn enc_txl(t: u64) -> u64 {
+    if t >= POOL { exit(99); }
+    let n = pl[t];
+    let p = pool_span(t, n);
+    if rlp_hdr(p, wadd(p, n)) != 0 || rd_list == 1 {
+        return enc_copy(p, n);
+    }
+    let h = wsub(rd_off, p);
+    let k = wsub(n, h);
+    return enc_copy(mem_sl(p, n, h, k), k);
+}
+
+// A receipt's type for slot t's transaction: its type byte, 256 for a
+// legacy one (node/import.tl imp_receipt_put).
+fn dec_txl_rtype(t: u64) -> u64 {
+    let ty = dec_txl_type(t);
+    if ty == 0 {
+        return 256;
+    }
+    return ty;
+}
+
 // The type byte of slot t's transaction (TxType: a list is legacy, 0),
 // read from a K_TXL slot's bytes (an item dec_listof's rlp_hdr checked)
 // without decoding it; 256 when they hold no type byte.

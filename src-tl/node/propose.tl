@@ -733,15 +733,12 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         mp_reject(s);
         return 0;
     }
+    if tx_sbn(t) == 1 {
+        mp_reject(s);
+        return 0;
+    }
     let ty = TxType(po[t]);
     let c = pv[t];
-    if ty == TxType.Tempo {
-        let nk = fld(c, T_NONCE_KEY);
-        if pl[nk] == 32 && load8(po[nk]) == SUBBLOCK_NONCE_PREFIX {
-            mp_reject(s);
-            return 0;
-        }
-    }
     pr_g[s] = imp_tx_gaslim(t);
     pr_mf[s] = pr_tx_maxfee(t);
     pr_bfc[s] = 0;

@@ -1456,6 +1456,9 @@ fn exec_start() -> u64 {
 }
 
 @roots(report) @span(sender, 20, env, BE_SIZE) fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
+    if dec_txl(tx) != 0 {
+        return IF_INVALID;       // kept as its bytes (codec.tl dec_lazy), not decoding
+    }
     let r = hd_exec_tx(tx, sender, env);
     if tp_cc_bad != 0 {
         // a T14+ account's config commitment (TIP-1113 root-key

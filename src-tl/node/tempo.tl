@@ -366,10 +366,30 @@ const T_SIG = 14;
     return enc_put(dep - 1, pv[i]);
 }
 
+// 1 when decoded transaction t is a 0x76 on a subblock nonce key (field 6,
+// T_NONCE_KEY, starting with SUBBLOCK_NONCE_PREFIX 0x5b): never in a block
+// (node/import.tl E_SUBBLOCK_TX), nor taken by a builder (node/propose.tl).
+fn tx_sbn(t: u64) -> u64 {
+    if pool_k(t) == K_TXL || pool_o(t) != 0x76 {
+        return 0;
+    }
+    let nk = fld(pool_v(t), 6);
+    if pool_l(nk) != 32 {
+        return 0;
+    }
+    if mem_ld8(pool_span(nk, 32), 32, 0) == 0x5b {
+        return 1;
+    }
+    return 0;
+}
+
 // The bytes enc_tx_2718(i) writes, two-pass (codec.tl enc_field2).
 @total fn enc_tx_2718_2(i: u64) -> u64 {
     if i >= POOL {
         exit(72);                       // never: a tx slot from the pool
+    }
+    if pk[i] == K_TXL {
+        return enc_txl(i);              // kept as its bytes (codec.tl dec_lazy)
     }
     if enc_fault != 0 {
         return enc_tx_2718(i);

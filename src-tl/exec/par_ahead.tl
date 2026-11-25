@@ -1297,12 +1297,16 @@ fn pax_spawn(ng: u64) -> u64 {
 }
 
 // Before the committer's next block: 1 when it is a window block.
+// Its transactions are then kept as their bytes (node/codec.tl dec_lazy),
+// decoded only where they run, for the committer the few it runs itself.
 fn pax_before() -> u64 {
     imp_pa_on = 0;
+    dec_lazy = 0;
     if pax_w == 0 || pax_i >= pax_cnt {
         return 0;
     }
     imp_pa_on = 1;
+    dec_lazy = 1;
     imp_pa_tab = pax_tab;
     imp_pa_hdr = pax_tab + PAX_HDR0;
     imp_pa_g = pax_g;
@@ -1319,6 +1323,7 @@ fn pax_before() -> u64 {
 // block never reached its transactions: the workers are ended, their
 // window's records no longer line up). 1 when no window is open.
 fn pax_after() -> u64 {
+    dec_lazy = 0;
     if imp_pa_on == 1 {
         imp_pa_on = 0;
         if imp_pa_n == 18446744073709551615 {
@@ -1676,7 +1681,7 @@ fn pax_tri(nw: u64) -> u64 {
         return 0;
     }
     pax_trn = i + nw;
-    if pax_decode(i, 0) != 18446744073709551615 && pax_blk(0, 1) == 1 {
+    if pax_decode(i, 1) != 18446744073709551615 && pax_blk(0, 1) == 1 {
         pax_tst(IMP_PA_TROOT + 8 * ((pax_gen % 2) * IMP_PA_TRB + i), pax_gen);
     }
     return 1;
@@ -2229,10 +2234,10 @@ fn pax_sq_resolve() -> u64 {
                 pax_hst(gk, 7, 0);
                 let t = fld(txs, k);
                 let qd = 0;
-                if pax_sched != 0 && (pax_is_system(t) & 1) == 0 {
+                if pax_sched != 0 && (pax_tmeta(t, 0) & 1) == 0 {
                     pax_keys(t, gk);
                 }
-                if (pax_is_system(t) & 1) == 1 {
+                if (pax_tmeta(t, 0) & 1) == 1 {
                     pax_hst(gk, 3, 0);
                     pax_hst(gk, 0, gen | 2);
                 } else {
@@ -2344,7 +2349,8 @@ fn pax_sq_resolve() -> u64 {
                 pax_bad_blk = 1;         // phase 1 decoded only its own worker's
                 return 0;
             }
-            if pax_tkind(fld(txs, k)) == 2 {
+            let tk = pax_tkind(fld(txs, k));
+            if tk == 2 {
                 pax_xguess(gk);
             }
             exec_par_sync();
@@ -2362,6 +2368,8 @@ fn pax_sq_resolve() -> u64 {
                 pax_hst(gk, 1, ro + pos);
                 pax_hst(gk, 2, len);
                 pax_hst(gk, 7, pax_since(c0) << 32);
+                // its facts the committer reads instead of decoding it (import.tl imp_px_meta): byte 52, past the sender
+                pax_hst(gk, 6, (pax_hld(gk, 6) & 4294967295) | ((tk | pax_tmeta(fld(txs, k), 1)) << 32));
                 pax_hst(gk, 0, gen | 1);
                 let np = pos + len;
                 if np > PAX_WREG {
@@ -2721,14 +2729,8 @@ fn pax_summary() -> u64 {
     return imp_px_sched_put(pax_tab);
 }
 
-@trusted("import.tl's imp_is_system on parse slot t (bit 0), and with TL_PAR_XPTR whether imp_px_ltag tags it PX_TEXP (bit 1)") fn pax_is_system(t: u64) -> u64 {
-    return imp_is_system(t) | 2 * imp_px_xptr * pax_eq(imp_px_ltag(t), PX_TEXP);
-}
-fn pax_eq(a: u64, b: u64) -> u64 {
-    if a == b {
-        return 1;
-    }
-    return 0;
+@trusted("import.tl's imp_px_meta on decoded parse slot t: imp_is_system (bit 0), with TL_PAR_XPTR whether imp_px_ltag tags it PX_TEXP (bit 1); with all 1 its payment and subblock nonce bits too") fn pax_tmeta(t: u64, all: u64) -> u64 {
+    return imp_px_meta(t, all);
 }
 // 1 for a system transaction; with TL_PAR_XPTR, 2 for an expiring-nonce
 // one (its record the committer checks in full); 0 otherwise
@@ -2740,14 +2742,7 @@ fn pax_tkind(t: u64) -> u64 {
     if dec_txl(t) != 0 {
         return 0;                // its worker (phase 1) finds it does not decode
     }
-    let k = pax_is_system(t);
-    if (k & 1) == 1 {
-        return 1;
-    }
-    if k == 2 {
-        return 2;
-    }
-    return 0;
+    return pax_tmeta(t, 0);
 }
 
 @trusted("sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position") fn pax_recover_q(t: u64, out20: u64, arm: u64) -> u64 {

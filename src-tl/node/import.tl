@@ -218,7 +218,6 @@ fn imp_init(chain: u64) -> u64 {
     imp_sys = arena_alloc(IMP_MAX_TX);
     imp_skip = arena_alloc(IMP_MAX_TX);
     imp_clk = arena_alloc(16);
-    imp_pay = arena_alloc(IMP_MAX_TX);
     imp_zero20 = arena_alloc(32);
     imp_ehash = arena_alloc(32);
     imp_bal = arena_alloc(32);
@@ -842,10 +841,7 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         if_logs = imp_nologs;
         if_logs_len = 1;
     }
-    let typ = 256;
-    if TxType(po[t]) != TxType.Legacy {
-        typ = po[t];
-    }
+    let typ = dec_txl_rtype(t);  // a transaction kept as its bytes too (codec.tl)
     if imp_rq_on == 1 {
         imp_px_rt = 0;
         imp_px_rb = 0;
@@ -864,8 +860,8 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         enc_init();
         enc_u64(k);
         let kl0 = wp;
-        if TxType(po[t]) != TxType.Legacy {
-            enc_byte(po[t]);
+        if typ < 256 {
+            enc_byte(typ);
         }
         let s0 = wp;
         enc_u64(if_success);
@@ -1258,7 +1254,6 @@ const SEC_SYSTEM = 3;
 const MAX_PAYMENT_TRAILING = 32;        // tip20.rs MAX_PAYMENT_TRAILING_BYTES (T15+)
 const MAX_PAYMENT_CALLDATA = 2048;      // tip20_channel_reserve.rs MAX_PAYMENT_CALLDATA_LEN
 const KEY_AUTH_MAX_RLP = 1024;          // envelope.rs KEY_AUTHORIZATION_MAX_RLP_LEN
-var imp_pay: u64;            // 1 byte per tx: 1 when it is a payment
 var imp_section: u64;
 var imp_nonshared_left: u64;
 var imp_nonpay_left: u64;
@@ -3417,6 +3412,24 @@ fn imp_px_ltag(t: u64) -> u64 {
     return x | 2;
 }
 
+// Facts about tx t a TL_PARX worker leaves in the header of the
+// record it ran (exec/par_ahead.tl pax_tmeta, its byte 52), which the
+// committer takes instead of decoding a transaction kept as its bytes
+// (imp_px_exec, imp_execute1): with all 0 bit 0 a system tx, bit 1
+// (TL_PAR_XPTR) tagged PX_TEXP (the worker guessed its ring pointer); with
+// all 1 bit 2 a payment at the block's fork, bit 3 a 0x76 on a subblock
+// nonce key, and bit 4.
+var imp_px_mt: u64;          // the committer: the running tx's facts from its worker (0: none)
+fn imp_px_meta(t: u64, all: u64) -> u64 {
+    if all == 0 {
+        return imp_is_system(t) | 2 * imp_px_xptr * (imp_px_ltag(t) == PX_TEXP);
+    }
+    if dec_txl(t) != 0 {
+        return 16;               // kept as its bytes, not decoding: it fails where it runs
+    }
+    return 16 | 4 * imp_is_payment(t, load64(imp_env + BE_HARDFORK)) | 8 * tx_sbn(t);
+}
+
 // 1 when the block's expiring lane holds more than TL_PAR_HOT percent of
 // its (non-system) txs: one chain, so the block runs serially, never
 // handed to the workers (node/fpx.tl, node/vpx.tl) and with its senders
@@ -3453,8 +3466,9 @@ fn imp_px_hot(txs: u64, n: u64) -> u64 {
 // lane, if past TL_PAR_HOT percent, was mostly one sender's (its first
 // expiring tx's): one lane then, so the next such block runs serially at
 // once (imp_px_hot) instead of waiting for its senders to find that out.
+// Not under TL_PARX (imp_pa_on), which never asks imp_px_hot.
 fn imp_px_xnote(txs: u64, n: u64) -> u64 {
-    if imp_px_xptr == 0 || imp_px_hotp == 0 || n > IMP_MAX_TX {
+    if imp_px_xptr == 0 || imp_px_hotp == 0 || n > IMP_MAX_TX || imp_pa_on == 1 {
         return 0;
     }
     let ne = 0;
@@ -4706,6 +4720,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         // after sibling loss. Resolve its eventual writes before later records.
         imp_po_push(imp_pa_g + k);
     }
+    imp_px_mt = (pk[t] == K_TXL) * (st == 1) * load8(h + 52);   // a kept one's record: its worker's facts (imp_px_meta)
+    if pk[t] == K_TXL && imp_px_mt == 0 {
+        imp_px_mt = imp_px_meta(t, 1);   // none: its own, which decodes it
+    }
     let tag = 0;
     if imp_px_on == 1 {
         tag = load64(h + 64);
@@ -4715,7 +4733,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         w = (tag & 255) - 1;
         full = full | imp_px_div[w];
     }
-    if imp_px_xptr == 1 && imp_px_ltag(t) == PX_TEXP {
+    if imp_px_xptr == 1 && ((imp_px_mt & 2) != 0 || (pk[t] != K_TXL && imp_px_ltag(t) == PX_TEXP)) {
         full = 1;                // its read of the ring pointer was a guess: every read checked
     }
     if load8(imp_px_need + k) == 1 {
@@ -4816,7 +4834,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         if imp_px_on == 2 {
             imp_px_inv = imp_px_inv + 1;
-            if (imp_pxs_sx() & 2) != 0 {
+            if (imp_pxs_sx() & 2) != 0 && dec_txl(t) == 0 {
                 imp_pxs_why(t, imp_senders + k * 32);
             }
         }
@@ -4919,7 +4937,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     while k < n fuel IMP_MAX_TX {
         let t0 = pv[txs] + k;
         store8(imp_skip + k, 0);
-        store8(imp_sys + k, imp_is_system(t0));
+        store8(imp_sys + k, imp_is_system(dec_txl_leg(t0)));
         let s = IF_OK;
         store8(imp_px_need + k, 0);
         let rec = imp_hx + k * HD_HX;
@@ -4982,15 +5000,6 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         return pe;
     }
     let hf = imp_hf_at(imp_u(hdr, I_TIMESTAMP));
-    k = 0;
-    while k < n fuel IMP_MAX_TX {
-        let pay = 0;
-        if load8(imp_sys + k) == 0 {
-            pay = imp_is_payment(pv[txs] + k, hf);
-        }
-        store8(imp_pay + k, pay);
-        k = k + 1;
-    }
     let env = imp_block_env(hdr);
     // BLOCKHASH(number - 1): the parent hash the header names (checked
     // against the head by imp_header_parent when there is one).
@@ -5043,7 +5052,6 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         store8(imp_bloom + i, 0);
         i = i + 1;
     }
-    imp_rq_on = 0;
     if (imp_rq == 1 && imp_build == 0) || (imp_build == 1 && imp_b_defer == 1) {
         imp_rq_on = 1;
         imp_rq_n = 0;
@@ -5095,6 +5103,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     while k < n fuel IMP_MAX_TX {
         let t = pv[txs] + k;
         let s = 0;
+        let mt = 0;              // a non-system tx's imp_px_meta facts
         if skipping == 1 && imp_b_cut == n && ran > 0 && ((imp_b_maxtx > 0 && ran >= imp_b_maxtx) || (imp_b_deadline > 0 && imp_now_ms() >= imp_b_deadline)) {
             imp_b_cut = k;
         }
@@ -5133,20 +5142,20 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
                 return ve;
             }
         } else {
-            if TxType(po[t]) == TxType.Tempo {
-                let nk = fld(pv[t], T_NONCE_KEY);
-                if pl[nk] == 32 && load8(po[nk]) == SUBBLOCK_NONCE_PREFIX {
-                    if skipping == 1 {
-                        if imp_px_on == 1 {
-                            imp_px_drop(k);
-                        }
-                        imp_skip_tx(k);
-                        k = k + 1;
-                        continue;
+            if imp_px_on != 2 || pk[t] != K_TXL {
+                mt = imp_px_meta(t, 1);  // else (codec.tl dec_lazy) imp_px_exec's
+            }
+            if (mt & 8) != 0 {
+                if skipping == 1 {
+                    if imp_px_on == 1 {
+                        imp_px_drop(k);
                     }
-                    imp_bad_tx = k;
-                    return E_SUBBLOCK_TX;
+                    imp_skip_tx(k);
+                    k = k + 1;
+                    continue;
                 }
+                imp_bad_tx = k;
+                return E_SUBBLOCK_TX;
             }
             if seen_sys == 1 {
                 return E_SYSTEM_TX;
@@ -5156,7 +5165,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             // non-payment tx) ends the block, as reth's builder checks the
             // gas used so far plus the tx's limit; the rest stay for a later
             // block. The proposer selects past the limit on gas limits alone.
-            if skipping == 1 && (imp_tx_gaslim(t) > imp_nonshared_left || (load8(imp_pay + k) == 0 && imp_tx_gaslim(t) > imp_nonpay_left)) {
+            if skipping == 1 && (imp_tx_gaslim(t) > imp_nonshared_left || ((mt & 4) == 0 && imp_tx_gaslim(t) > imp_nonpay_left)) {
                 imp_b_cut = k;
                 store8(imp_skip + k, 1);
                 imp_n_skip = imp_n_skip + 1;
@@ -5165,6 +5174,11 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             }
             if imp_px_on != 0 {
                 s = imp_px_exec(k, t, env);
+                if (imp_px_mt & 8) != 0 {
+                    imp_bad_tx = k;
+                    return E_SUBBLOCK_TX;
+                }
+                mt = mt | imp_px_mt;
             } else if k < imp_sb_n && imp_sb_rk[k] != 0 {
                 s = imp_sb_commit(k, t, env);
             } else if imp_sb_rec == 1 {
@@ -5190,7 +5204,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             return E_TX_INVALID;
         }
         if load8(imp_sys + k) == 0 {
-            imp_lanes_tx(load8(imp_pay + k), if_gas_used);
+            imp_lanes_tx((mt >> 2) & 1, if_gas_used);
         }
         imp_gas_sum = imp_gas_sum + if_gas_used;
         let rt0 = 0;

@@ -363,6 +363,9 @@ fn sh_rs_empty(t: u64) -> u64 {
 // key signs the hash itself (V1) or keccak256(0x04 || hash || user) (V2).
 // The access key id goes to sh_buf + 64.
 @span(out20, 20) fn recover_sender(t: u64, out20: u64) -> u64 {
+    if dec_txl(t) != 0 {
+        return 2;                // kept as its bytes (codec.tl dec_lazy), not decoding
+    }
     sh_init();
     if sh_r == 0 || sh_s == 0 {
         return 2;
