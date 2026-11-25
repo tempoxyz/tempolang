@@ -1425,27 +1425,34 @@ fn pax_lg_failed(r: u64) -> u64 {
     return 0;
 }
 
+// An account's and a slot's entries end with the committer's state record
+// of the key (node/iface.tl if_rec): a worker applying the entry offers it
+// to its state (state_hint_set), which takes it, without the table probes,
+// only when its own record at that address holds the key (one made before
+// the workers' fork).
 fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
     pax_onote(a20, 0, 0);
-    let p = pax_lg_put(1, 112);
+    let p = pax_lg_put(1, 120);
     if p != 0 {
-        let e = pax_lg_ent(p, 112);
+        let e = pax_lg_ent(p, 120);
         sx_bytes_copy(e + 16, a20, 20);
-        span_st64(e, 14, 5, nonce);
+        span_st64(e, 15, 5, nonce);
         sx_bytes_copy(e + 48, bal32, 32);
         sx_bytes_copy(e + 80, ch32, 32);
+        span_st64(e, 15, 14, if_rec);
     }
     return 0;
 }
 
 fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
     pax_onote(a20, k32, 0);
-    let p = pax_lg_put(2, 104);
+    let p = pax_lg_put(2, 112);
     if p != 0 {
-        let e = pax_lg_ent(p, 104);
+        let e = pax_lg_ent(p, 112);
         sx_bytes_copy(e + 16, a20, 20);
         sx_bytes_copy(e + 40, k32, 32);
         sx_bytes_copy(e + 72, v32, 32);
+        span_st64(e, 14, 13, if_rec);
     }
     return 0;
 }
@@ -1728,10 +1735,12 @@ fn pax_apply1(lb: u64, off: u64) -> u64 {
         return pax_bad();        // pax_lg_put writes 8-aligned entries of at least 40 bytes
     }
     if k == 1 {
-        let ea = pax_lg_ent(lb + off, 112);
-        let nonce = span_ld64(ea, 14, 5);
+        let ea = pax_lg_ent(lb + off, 120);
+        let nonce = span_ld64(ea, 15, 5);
+        state_hint_set(span_ld64(ea, 15, 14));
         fk_if_set_account(e + 16, nonce, e + 48, e + 80);
     } else if k == 2 {
+        state_hint_set(span_ld64(pax_lg_ent(lb + off, 112), 14, 13));
         fk_if_sstore(e + 16, e + 40, e + 72);
     } else if k == 3 {
         let ec = pax_lg_ent(lb + off, 48);

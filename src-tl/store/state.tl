@@ -1198,23 +1198,22 @@ fn bk_state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) ->
     if st_eip161 == 1 && nonce == 0 && st_is_zero32(bal32) == 1 && st_eq(codehash32, st_kempty, 32) == 1 {
         return state_delete_account(addr20);
     }
-    let a = 0;
     if h != 0 && st_hint_acct(h, addr20) == 1 {
-        a = h;
-        st_mem_rec(a);
+        if_rec = h;
+        st_mem_rec(if_rec);
         st_hint_n = st_hint_n + 1;
     } else {
-        a = st_amk(addr20);
+        if_rec = st_amk(addr20);
     }
-    if a == ST_FULL {
+    if if_rec == ST_FULL {
         return IF_UNAVAILABLE;
     }
-    st_jacct(a);
-    store64(a + ST_A_EXISTS, 1);
-    store64(a + ST_A_NONCE, nonce);
-    st_cp32(a + ST_A_BAL, bal32);
-    st_cp32(a + ST_A_CH, codehash32);
-    st_dirty_a(a);
+    st_jacct(if_rec);
+    store64(if_rec + ST_A_EXISTS, 1);
+    store64(if_rec + ST_A_NONCE, nonce);
+    st_cp32(if_rec + ST_A_BAL, bal32);
+    st_cp32(if_rec + ST_A_CH, codehash32);
+    st_dirty_a(if_rec);
     return IF_OK;
 }
 
@@ -1252,10 +1251,9 @@ fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     let h = st_want;
     st_want = 0;
     let a = 0;
-    let s = 0;
     if h != 0 && st_hint_slot(h, addr20, slot32) == 1 {
-        s = h;
-        a = load64(s);
+        if_rec = h;
+        a = load64(if_rec);
         st_mem_rec(a);
         st_hint_n = st_hint_n + 1;
     } else {
@@ -1263,18 +1261,18 @@ fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
         if a == ST_FULL {
             return IF_UNAVAILABLE;
         }
-        s = st_smk(a, slot32);
-        if s == ST_FULL {
+        if_rec = st_smk(a, slot32);
+        if if_rec == ST_FULL {
             return IF_UNAVAILABLE;
         }
     }
-    if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
+    if load64(a + ST_A_EXISTS) == 1 && st_eq(if_rec + ST_S_VAL, val32, 32) == 1 {
         return IF_OK;
     }
     st_touch(a);
-    st_jslot(s);
-    st_cp32(s + ST_S_VAL, val32);
-    st_dirty_s(s);
+    st_jslot(if_rec);
+    st_cp32(if_rec + ST_S_VAL, val32);
+    st_dirty_s(if_rec);
     return IF_OK;
 }
 
