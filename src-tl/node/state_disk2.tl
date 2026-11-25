@@ -811,6 +811,7 @@ fn sd2_ah_one(s: u64) -> u64 {
         if sl2_active() == 1 {
             // the sealer plans it (node/sealer2.tl, store/v2_root.tl v2r_rg_post)
             v2r_rg_post(a + ST_A_HKEY, s + ST_S_HSLOT, s + ST_S_VAL);
+            sd2_posts = wadd(sd2_posts, 1);
         } else {
             v2r_ah_note(s, a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL);
         }
@@ -818,7 +819,11 @@ fn sd2_ah_one(s: u64) -> u64 {
     return 0;
 }
 
+var sd2_posts: u64;                 // TL_V2_SEAL2: notes posted to the sealer's ring
+var sd2_ahcalls: u64;               // slot writes sd2_ahead saw (TL_V2_SEAL2 diagnostics)
+
 fn sd2_ahead(s: u64) -> u64 {
+    sd2_ahcalls = wadd(sd2_ahcalls, 1);
     if sd2r_is() == 1 {
         // a reader's root workers are the node's
         return 0;
