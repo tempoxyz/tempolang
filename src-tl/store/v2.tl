@@ -242,6 +242,9 @@ var v2_rehash: u64;
     v2_ssd = mpt_block(V2_SSCAP, 1);
     v2_so = mpt_block(V2_SOB, 1);
     v2_so2 = mpt_block(V2_SOB, 1);
+    // the staged sort's prefixes (v2_rsort)
+    v2_rk0 = mpt_block(V2_RKB, 1);
+    v2_rk1 = mpt_block(V2_RKB, 1);
     v2_la = mpt_block(V2_LRB, 1);
     v2_lb = mpt_block(V2_LRB, 1);
     v2_lc = mpt_block(V2_LRB, 1);
@@ -2333,9 +2336,8 @@ fn v2_rsort(kind: u64, base: u64, n: u64) -> u64 {
     if n < 64 || n > V2_SSCAP {
         return v2_sort(kind, base, n);
     }
-    if v2_rk0 == 0 {
-        v2_rk0 = mpt_block(V2_RKB, 1);
-        v2_rk1 = mpt_block(V2_RKB, 1);
+    if v2_rk0 == 0 || v2_rk1 == 0 {
+        return v2_sort(kind, base, n);
     }
     v2_rsorts = wadd(v2_rsorts, 1);
     let i = 0;
