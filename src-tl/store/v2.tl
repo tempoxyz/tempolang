@@ -273,6 +273,7 @@ var v2_rehash: u64;
     v2_tmp[0] = 0;
     v2_pc = mpt_block(V2_PCB, 1);
     v2_pct = mpt_block(V2_PCT, 1);
+    v2f_mem = mpt_block(V2F_B, 1);
     v2_ready = 1;
     return 0;
 }
@@ -1681,6 +1682,321 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
     return 1;
 }
 
+// --- owner key filters -----------------------------------------------------------
+// A slot miss of a hot owner whose key it never stored (the expiring-nonce
+// precompile: every transaction asks it for a fresh hash) is answered as
+// absent from a Bloom filter of every key the owner has in the pages, the
+// delta layers or the open staging, without a layer lookup, an index search
+// or a page read. The filter holds a superset of those keys: built from all
+// three (v2f_build), then every key staged in this process (v2_put_slot_h:
+// the node's batches, the WAL's replay, a merge) is added. Pages and layers
+// gain keys only from a staged batch of this process (a commit, a kept
+// root) or from a merge of layers it already covered, so the superset
+// holds; a key deleted or a batch aborted leaves its bits (a false
+// positive: the pages are asked). An owner gets a filter after V2F_HOT
+// misses while V2F_N are free; one whose keys pass V2F_MAXK (past which a
+// filter answers little), with more than V2F_MAXP slot pages (a build
+// would stall the node), or whose build fails goes back to the pages
+// (state 3). v2f_on: only the store's owner process (node/state_disk2.tl),
+// never a forked reader, whose view may lag the node's.
+const V2F_N = 4;
+const V2F_BITS = 134217728;         // per owner, a power of two (16 MiB)
+const V2F_BB = 16777216;            // V2F_BITS / 8
+const V2F_B = 67633152;             // V2F_N * V2F_BB + V2F_DB
+const V2F_DB = 524288;              // the page decode buffer
+const V2F_MAXK = 13421772;          // V2F_BITS / 10: 4 hashes, under 1.2% false
+const V2F_HOT = 32;
+const V2F_MAXP = 262144;            // pages a build reads before it gives up
+// 1 in a check build: every miss a filter answers absent is looked up as
+// before too, and a key found there halts (V2F_HALT)
+const V2F_CHECK = 0;
+const V2F_HALT = 77;
+var v2f_mem: u64;                   // V2F_B (pages touched as filters fill)
+var v2f_on: u64;
+var v2f_own: [u8; 128];             // owner i's hashed address at 32 i
+var v2f_st: [u64; 4];               // 0 free, 1 counting misses, 2 built, 3 pages only, 4 building
+var v2f_miss: [u64; 4];
+var v2f_keys: [u64; 4];
+var v2f_absent: u64;                // misses the filters answered
+var v2f_builds: u64;
+
+@total fn v2f_enable(on: u64) -> u64 {
+    v2f_on = on;
+    return 0;
+}
+
+@total fn v2f_clear() -> u64 {
+    let i = 0;
+    while i < V2F_N fuel V2F_N {
+        v2f_st[i] = 0;
+        v2f_miss[i] = 0;
+        v2f_keys[i] = 0;
+        v2f_nrs[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Owner i's slot of hk (i < V2F_N, state set), else V2F_N.
+@span(hk, 32) fn v2f_of(hk: u64) -> u64 {
+    let i = 0;
+    while i < V2F_N fuel V2F_N {
+        if v2f_st[i] != 0 && pf_cmp(mpt_sl(bufaddr(v2f_own), 128, 32 * i, 32), hk) == 1 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return V2F_N;
+}
+
+// Bit h of owner o's filter: 1 when set; set it with put 1.
+fn v2f_bit(o: u64, h: u64, put: u64) -> u64 {
+    if v2f_mem == 0 || o >= V2F_N {
+        exit(V2_HALT);
+    }
+    let b = h & (V2F_BITS - 1);
+    let p = mpt_sl(v2f_mem, V2F_B, o * V2F_BB + (b >> 3), 1);
+    let m = 1 << (b & 7);
+    let v = pf_r8(p, 1, 0);
+    if put == 1 {
+        pf_w8(p, 1, 0, v | m);
+        return 1;
+    }
+    if (v & m) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// hs into owner o's filter (put 1), or 1 when every bit of hs is set: its
+// four hashes are hs's words (a keccak, so uniform).
+@span(hs, 32) fn v2f_hs(o: u64, hs: u64, put: u64) -> u64 {
+    let k = 0;
+    while k < 4 fuel 4 {
+        if v2f_bit(o, pf_r64(hs, 32, 8 * k), put) == 0 {
+            return 0;
+        }
+        k = k + 1;
+    }
+    if put == 1 {
+        v2f_keys[o] = wadd(v2f_keys[o], 1);
+        if v2f_keys[o] > V2F_MAXK {
+            v2f_st[o] = 3;
+        }
+    }
+    return 1;
+}
+
+// A staged slot of hk (hashed hs): into hk's filter, when it has one.
+@span(hk, 32, hs, 32) fn v2f_add(hk: u64, hs: u64) -> u64 {
+    if v2f_on == 0 {
+        return 0;
+    }
+    let o = v2f_of(hk);
+    if o < V2F_N && (v2f_st[o] == 2 || v2f_st[o] == 4) {
+        v2f_hs(o, hs, 1);
+    }
+    return 0;
+}
+
+// Owner o's filter built a few pages at a time (V2F_STEP per miss of that
+// owner, state 4), so a big owner's build never stalls the node: from every
+// key of hk in its slot pages, then, once they are all read, the live
+// layers and the open staging. Keys staged meanwhile go in as they come
+// (v2f_add, states 2 and 4). The pages it walks are those of one
+// superblock generation: a change (a merge adopted) starts it again, and
+// past V2F_RESTARTS starts, V2F_MAXP pages or V2F_MAXK keys the owner goes
+// back to the pages (state 3). 1 while it builds or once built, 0 when it
+// gave up.
+const V2F_STEP = 16;
+const V2F_RESTARTS = 64;
+var v2f_pos: [u64; 4];              // the build's next index position
+var v2f_bgen: [u64; 4];             // the generation it walks
+var v2f_np: [u64; 4];               // pages it read so far
+var v2f_nrs: [u64; 4];              // its starts
+var v2f_pages: u64;                 // pages every build read
+var v2f_restarts: u64;
+
+@span(hk, 32) fn v2f_start(o: u64, hk: u64) -> u64 {
+    if v2f_mem == 0 || o >= V2F_N {
+        return 0;
+    }
+    pf_zero(mpt_sl(v2f_mem, V2F_B, o * V2F_BB, V2F_BB), V2F_BB);
+    v2f_keys[o] = 0;
+    v2f_np[o] = 0;
+    v2f_bgen[o] = v2_gen;
+    v2f_nrs[o] = wadd(v2f_nrs[o], 1);
+    if v2f_nrs[o] > V2F_RESTARTS {
+        v2f_st[o] = 3;
+        return 0;
+    }
+    let k1 = v2_k8(hk);
+    let pos = v2x_find(V2X_FS, k1, 0);
+    if pos == V2X_NONE {
+        pos = v2x_next(V2X_FS, V2X_NONE);
+    } else if v2x_k1(v2x_at(V2X_FS, pos)) != k1 {
+        pos = v2x_next(V2X_FS, pos);
+    }
+    v2f_pos[o] = pos;
+    v2f_st[o] = 4;
+    return 1;
+}
+
+@span(hk, 32) fn v2f_step(o: u64, hk: u64) -> u64 {
+    if v2f_mem == 0 || o >= V2F_N {
+        return 0;
+    }
+    if v2f_bgen[o] != v2_gen {
+        v2f_restarts = wadd(v2f_restarts, 1);
+        return v2f_start(o, hk);
+    }
+    let buf = mpt_sl(v2f_mem, V2F_B, V2F_N * V2F_BB, V2F_DB);
+    let k1 = v2_k8(hk);
+    let pos = v2f_pos[o];
+    let n = 0;
+    while n < V2F_STEP fuel V2F_STEP {
+        n = n + 1;
+        if pos == V2X_NONE {
+            return v2f_finish(o, hk);
+        }
+        let e = v2x_at(V2X_FS, pos);
+        if v2x_k1(e) != k1 {
+            return v2f_finish(o, hk);
+        }
+        v2f_np[o] = wadd(v2f_np[o], 1);
+        v2f_pages = wadd(v2f_pages, 1);
+        if v2f_np[o] > V2F_MAXP || v2f_st[o] == 3 {
+            v2f_st[o] = 3;
+            return 0;
+        }
+        let pg = v2_pgb(7);
+        if v2_pget(v2x_pid(e), v2x_cs(e), PF_FS, pg) == 0 {
+            v2f_st[o] = 3;
+            return 0;
+        }
+        if pf_cmp(mpt_sl(pg, 4096, 16, 32), hk) == 1 {
+            let d = pf_fs_decode_r(pg, 4096, buf, V2F_DB, 96);
+            if d == PF_BAD {
+                v2_corrupt(2);
+                v2f_st[o] = 3;
+                return 0;
+            }
+            let i = 0;
+            while i < d && i < 5461 fuel 5461 {
+                v2f_hs(o, mpt_sl(mpt_sl(buf, V2F_DB, 96 * i, 96), 96, 0, 32), 1);
+                i = i + 1;
+            }
+        }
+        pos = v2x_next(V2X_FS, pos);
+    }
+    v2f_pos[o] = pos;
+    return 1;
+}
+
+// The build's last step: the live layers' and the staging's keys of hk.
+@span(hk, 32) fn v2f_finish(o: u64, hk: u64) -> u64 {
+    if o >= V2F_N {
+        return 0;
+    }
+    // each live layer's slots of hk (sorted by owner, then hashed slot)
+    let l = 0;
+    while l < v2l_count() && l < 4096 fuel 4096 {
+        let p = v2l_slo(l, hk, 0);
+        let it2 = 0;
+        while p < v2l_ns(l) && it2 < 268435456 fuel 268435456 {
+            it2 = it2 + 1;
+            let r = v2l_se(l, p);
+            if v2_eq32(r, hk) == 0 {
+                break;
+            }
+            v2f_hs(o, mpt_sl(r, V2_SSE, 32, 32), 1);
+            p = p + 1;
+        }
+        l = l + 1;
+    }
+    let s = 0;
+    while s < v2_nss && s < V2_SSCAP fuel V2_SSCAP {
+        let r2 = v2_ssp(s);
+        if v2_eq32(r2, hk) == 1 {
+            v2f_hs(o, mpt_sl(r2, V2_SSE, 32, 32), 1);
+        }
+        s = s + 1;
+    }
+    if v2f_st[o] == 3 {
+        return 0;
+    }
+    v2f_st[o] = 2;
+    v2f_builds = wadd(v2f_builds, 1);
+    return 1;
+}
+
+// 1 when slot hs of owner hk is surely absent (no stored, layered or staged
+// key of hk is hs), else 0.
+@span(hk, 32, hs, 32) fn v2f_absent_hs(hk: u64, hs: u64) -> u64 {
+    let o = v2f_of(hk);
+    if o == V2F_N {
+        let i = 0;
+        while i < V2F_N fuel V2F_N {
+            if v2f_st[i] == 0 {
+                rlp_copy_from(bufaddr(v2f_own), 128, 32 * i, hk, 32, 0, 32);
+                v2f_st[i] = 1;
+                v2f_miss[i] = 1;
+                return 0;
+            }
+            i = i + 1;
+        }
+        return 0;
+    }
+    if v2f_st[o] == 3 {
+        return 0;
+    }
+    if v2f_st[o] == 1 {
+        v2f_miss[o] = wadd(v2f_miss[o], 1);
+        if v2f_miss[o] >= V2F_HOT {
+            v2f_start(o, hk);
+        }
+        return 0;
+    }
+    if v2f_st[o] == 4 {
+        v2f_step(o, hk);
+        return 0;
+    }
+    // built: a merge adopted since leaves the filter a superset (it only
+    // moved keys the filter has from the layers to the pages)
+    if v2f_hs(o, hs, 0) == 1 {
+        return 0;
+    }
+    v2f_absent = wadd(v2f_absent, 1);
+    return 1;
+}
+
+// Counters: 0 misses answered absent, 1 filters built, 2 owners filtered, 3
+// owners back on the pages (2 and 3 count the owners in that state), 4
+// pages the builds read, 5 builds started again for a new generation.
+@total fn v2f_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2f_absent;
+    }
+    if i == 1 {
+        return v2f_builds;
+    }
+    if i == 4 {
+        return v2f_pages;
+    }
+    if i == 5 {
+        return v2f_restarts;
+    }
+    let n = 0;
+    let j = 0;
+    while j < V2F_N fuel V2F_N {
+        if v2f_st[j] == i {
+            n = wadd(n, 1);
+        }
+        j = j + 1;
+    }
+    return n;
+}
+
 @span(addr, 20, slot, 32, out, 32) fn v2_slot(addr: u64, slot: u64, out: u64) -> u64 {
     v2_zero32(out);
     if v2_isopen == 0 {
@@ -1689,6 +2005,22 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
     let hk = bufaddr(v2_hk);
     st_keccak256(addr, 20, hk);
     st_keccak256(slot, 32, bufaddr(v2_key));
+    let fab = 0;
+    if v2f_on == 1 && v2f_absent_hs(hk, bufaddr(v2_key)) == 1 {
+        if V2F_CHECK == 0 {
+            return 0;
+        }
+        fab = 1;
+    }
+    let f = v2_slot_lookup(hk, out);
+    if fab == 1 && f != 0 {
+        exit(V2F_HALT);
+    }
+    return f;
+}
+
+// v2_slot's lookup of slot v2_key (hashed) of hk in the layers and pages.
+@span(hk, 32, out, 32) fn v2_slot_lookup(hk: u64, out: u64) -> u64 {
     if v2l_on() == 1 && v2l_slot(hk, bufaddr(v2_key), out) == 1 {
         return 1 - v2_z32(out);
     }
@@ -2112,6 +2444,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 // ai set to val (the WAL's replay and the merger stage hashed keys).
 @span(hs, 32, slot, 32, val, 32) fn v2_put_slot_h(ai: u64, hs: u64, slot: u64, val: u64) -> u64 {
     let hk = mpt_sl(v2_sap(ai), V2_SAE, 32, 32);
+    v2f_add(hk, hs);
     let h = v2_mix(v2_k8(hk), v2_k8(hs)) % V2_SSMAP;
     let it = 0;
     while it < V2_SSMAP fuel V2_SSMAP {
@@ -3888,6 +4221,7 @@ fn v2_commit_data(tries: u64) -> u64 {
 
 fn v2_reset() -> u64 {
     v2_pc_clear();
+    v2f_clear();
     v2_abort();
     v2l_reset();
     v2_wal_lw = 0;

@@ -109,6 +109,7 @@ fn sd2_ms() -> u64 {
     sd2_sta = mmap(16 * SD2_LCAP);
     sd2_sts = mmap(16 * SD2_LCAP);
     sd2k_init();
+    sd2p_init();
     sd2_ready = 1;
     return 0;
 }
@@ -836,7 +837,8 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
         return sd2_acct(x, y);
     }
     if op == ST_BK_SLOT {
-        if load64(x + ST_A_PRE) == 1 {
+        // the expiring-nonce ring read ahead (node/state_disk2_pf.tl)
+        if load64(x + ST_A_PRE) == 1 && sd2p_hint(x, y) == 0 {
             sd2r_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL);
         }
         return 0;
@@ -904,6 +906,9 @@ fn sb_store_load(path: u64) -> u64 {
     }
     sd2_ms_open = sd2_ms() - t0;
     sd2_pid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    // slot misses of hot owners answered from key filters (store/v2.tl
+    // v2f_*): in this process only, never in a forked reader
+    v2f_enable(1);
     sd2_lan = 0;
     sd2_lsn = 0;
     sd2_lcn = 0;
@@ -920,6 +925,8 @@ fn sb_store_load(path: u64) -> u64 {
         sd2_rslot = v2e_reserve();
         sd2_radopt = v2e_adoptions();
     }
+    // the expiring-nonce ring's reader (node/state_disk2_pf.tl)
+    sd2p_start();
     // "state file ok <entries>": the store's dump entries (datadir.tl meta)
     let n = v2_meta(sd2_meta);
     if n >= 64 {

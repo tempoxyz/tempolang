@@ -46,6 +46,7 @@ fn sd2r_advance() -> u64 {
 // This process becomes a reader over the slot the node reserved for it.
 fn sd2r_start(slot: u64) -> u64 {
     sd2r_on = 1;
+    v2f_enable(0);
     v2_rd_on();
     v2_rd_index_only();
     if slot == 0 || v2e_hold(slot) == 0 {
