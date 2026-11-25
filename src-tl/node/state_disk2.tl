@@ -182,7 +182,22 @@ fn sd2_acct(addr20: u64, h: u64) -> u64 {
     }
     st_keccak256(addr20, 20, e + ST_A_HKEY);
     let b = sd2_buf;
-    if sd2r_account(addr20, b) == 1 {
+    let r = 0;
+    let g = 0;
+    if sd2r_is() == 0 {
+        // a TL_PAR worker may have read it at this commit
+        // (node/state_disk2_px.tl)
+        g = sd2x_get(SD2X_ACCT, addr20, bufaddr(sd2x_zk), b, 136);
+    }
+    if g != 0 {
+        r = g - 1;
+    } else {
+        r = sd2r_account(addr20, b);
+        if imp_px_role != 0 && sd2r_is() == 1 {
+            sd2x_put(imp_px_role - 1, SD2X_ACCT, addr20, bufaddr(sd2x_zk), r, b, 136);
+        }
+    }
+    if r == 1 {
         // nonce @0, balance @8, code hash @40, storage root @72, cc @104
         store64(e + ST_A_EXISTS, 1);
         store64(e + ST_A_NONCE, load64(b));
@@ -851,7 +866,14 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
     }
     if op == ST_BK_SLOT {
         if load64(x + ST_A_PRE) == 1 {
-            sd2r_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL);
+            if sd2r_is() == 0 && sd2x_get(SD2X_SLOT, x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL, 32) != 0 {
+                // a TL_PAR worker read it at this commit (node/state_disk2_px.tl)
+                return 0;
+            }
+            let r = sd2r_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL);
+            if imp_px_role != 0 && sd2r_is() == 1 {
+                sd2x_put(imp_px_role - 1, SD2X_SLOT, x + ST_A_ADDR, y + ST_S_RAW, r, y + ST_S_VAL, 32);
+            }
         }
         return 0;
     }
@@ -880,6 +902,7 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
         return 0;
     }
     if op == ST_BK_FINAL {
+        sd2x_final(x);
         return sd2_final(x);
     }
     if op == ST_BK_BLOCK {
@@ -934,6 +957,7 @@ fn sb_store_load(path: u64) -> u64 {
         sd2_rslot = v2e_reserve();
         sd2_radopt = v2e_adoptions();
     }
+    sd2x_init();
     let w = 0;
     while w < SD2_WSLOTS fuel SD2_WSLOTS {
         sd2_wslot[w] = v2e_reserve_idle();
