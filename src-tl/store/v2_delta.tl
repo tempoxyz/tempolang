@@ -362,6 +362,90 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
     return 0;
 }
 
+var v2l_extends: u64;              // views a reader took by extending its union
+var v2l_xchk: u64;                 // 1: every extended union is checked against a rebuild (tests)
+var v2l_xbad: u64;                 // extended unions that differed from their rebuild
+
+// A digest of the union as it stands: its sizes and every reference.
+fn v2lu_digest() -> u64 {
+    let h = v2_mix(v2lu_na, 11) ^ v2_mix(v2lu_ns, 13);
+    let i = 0;
+    while i < v2lu_na && i < V2LU_CAP fuel V2LU_CAP {
+        h = v2_mix(h ^ v2lu_rd(v2lu_ac, i), 17);
+        i = i + 1;
+    }
+    let j = 0;
+    while j < v2lu_ns && j < V2LU_CAP fuel V2LU_CAP {
+        h = v2_mix(h ^ v2lu_rd(2 + v2lu_sc, j), 19);
+        j = j + 1;
+    }
+    return h;
+}
+
+// Tests (v2l_xchk 1): the extended union against one rebuilt from the same
+// layers; a difference is counted (v2l_xbad) and the rebuilt one is kept.
+fn v2lu_xcheck() -> u64 {
+    if v2l_xchk != 1 {
+        return 0;
+    }
+    let a = v2lu_digest();
+    v2lu_rebuild();
+    if v2lu_digest() != a {
+        v2l_xbad = wadd(v2l_xbad, 1);
+    }
+    return 0;
+}
+
+@total fn v2l_xstat(i: u64) -> u64 {
+    if i == 0 {
+        return v2l_extends;
+    }
+    return v2l_xbad;
+}
+
+// In a reader: the published view's layers (n, fin finalized) as its own,
+// as v2l_view_set takes them, but a view that only
+// adds layers above the ones held adds them to the union, so a block
+// costs its own layer rather than a rebuild of every live one's. 0, or 1.
+fn v2l_view_extend(n: u64, fin: u64) -> u64 {
+    if n > V2L_LCAP || fin > n {
+        return 1;
+    }
+    let m = v2l_n;
+    let same = 1;
+    if m > n || v2lu_stale == 1 {
+        same = 0;
+    }
+    let l = 0;
+    while l < m && l < V2L_LCAP && same == 1 fuel V2L_LCAP {
+        if v2l_id(l) != v2l_cr(V2L_IDS + 8 * l) {
+            same = 0;
+        }
+        l = l + 1;
+    }
+    if same == 0 {
+        return v2l_view_set(n, fin);
+    }
+    let k = m;
+    while k < n && k < V2L_LCAP fuel V2L_LCAP {
+        v2l_set_id(k, v2l_cr(V2L_IDS + 8 * k));
+        k = k + 1;
+    }
+    v2l_n = n;
+    v2l_fin = fin;
+    v2l_off = 0;
+    v2l_it_on = 0;
+    v2l_ai_on = 0;
+    let j = m;
+    while j < n && j < V2L_LCAP fuel V2L_LCAP {
+        v2lu_add(j);
+        j = j + 1;
+    }
+    v2l_extends = wadd(v2l_extends, 1);
+    v2lu_xcheck();
+    return 0;
+}
+
 // The published view's words (a reader copies them under the seqlock).
 fn v2l_view_seq() -> u64 {
     return v2l_cr(0);

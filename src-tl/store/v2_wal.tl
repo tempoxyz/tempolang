@@ -495,6 +495,9 @@ fn v2_finalize(block: u64) -> u64 {
     if ap == 0 {
         return 2;
     }
+    // root-ahead's planner for the next block, once nothing is in flight
+    // (store/v2_ahx.tl)
+    v2r_x_tick();
     return rc;
 }
 
@@ -1158,6 +1161,9 @@ fn v2_finalize_kept(block: u64) -> u64 {
     if ap == 0 {
         return 2;
     }
+    // root-ahead's planner for the next block, once nothing is in flight
+    // (store/v2_ahx.tl)
+    v2r_x_tick();
     return rc;
 }
 
