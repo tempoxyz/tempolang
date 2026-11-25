@@ -24,9 +24,16 @@
     return v;
 }
 
-// Copies n bytes from s to d, front to back.
+// Copies n bytes from s to d, front to back: a word at a time unless d
+// is less than 8 bytes past s (a forward copy that repeats the pattern).
 @total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
+    if d <= s || d - s >= 8 {
+        while i < n && n - i >= 8 fuel 2097152 {
+            store64(d + i, load64(s + i));
+            i = i + 8;
+        }
+    }
     while i < n fuel 16777216 {
         store8(d + i, load8(s + i));
         i = i + 1;
