@@ -1271,17 +1271,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, op: u64) -> u64 {
         }
         return np_t20_set_logo(tok, caller20, tf_sp, tf_sl);
     }
-    if op == 41 {
-        // setNextQuoteToken(address)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        let ms = np_mut();
-        if ms != NP_OK {
-            return ms;
-        }
-        return np_t20_set_next_quote(tok, caller20, np_arg_addr(inp, 0));
-    }
     if op == 42 || op == 47 {
         // completeQuoteTokenUpdate() / claimRewards()
         let ms = np_mut();
@@ -2091,7 +2080,6 @@ fn np_t20_view_pending(tok: Tip20Addr, a20: u64) -> u64 {
 
 const E_INVALID_QUOTE = 0xd15b4fe2;      // InvalidQuoteToken()
 const E_INVALID_TOKEN = 0xc1ab6dc1;      // InvalidToken()
-var np_t_nqts: u64;                       // NextQuoteTokenSet(address,address)
 var np_t_qtu: u64;                        // QuoteTokenUpdate(address,address)
 
 // currency() == "USD" of tok into np_flag: the whole string read (every
@@ -2119,50 +2107,41 @@ fn np_t20_ev_aa(tok: Tip20Addr, topic: u64, a20: u64, b20: u64) -> u64 {
     return np_emit(tok, 3, tp, np_evd, 0);
 }
 
-// np_t_nqts and the constants made with it, on first use.
-@once fn np_t_nqts_once() -> u64 {
-    if np_t_nqts == 0 {
-        np_t_nqts = np_c32(0x509c22f85ddeb1f3, 0xa347c45d225acd96, 0xafb87104e38b781e, 0x22a9376f0842a83a);
-        
+// setNextQuoteToken's hosts (tip20_node.tl's set_next_quote): quote_ok[q],
+// whether this token is not pathUSD and q is a deployed TIP-20 (prefix,
+// then the metered account read); self_usd, whether this token's currency
+// is USD; and the hook's write of q into slot 7's bytes 12..31.
+fn np_t20_nq_in(k0: u64) -> u64 {
+    np_flag = 0;
+    if np_be(np_t20_a, 4) == 0x20c00000 && hd_iszero(np_t20_a + 4, 16) {
+        return NP_OK;                         // pathUSD
     }
-    return 0;
+    let p = np_tb(8);
+    w_to_be(p, 0, k0);
+    return fe_is_tip20(p + 12);
 }
 
-fn np_t20_set_next_quote(tok: Tip20Addr, caller20: u64, q20: u64) -> u64 {
-    let z = np_rx(5);
-    hd_zero(z, 32);
-    let r = np_t20_role(tok, caller20, z);
-    if r != NP_OK { return r; }
-    if np_be(tok, 4) == 0x20c00000 && hd_iszero(tok + 4, 16) {
-        return np_rev(E_INVALID_QUOTE);      // pathUSD
+fn np_t20_self_usd(k0: u64) -> u64 {
+    let tok = np_t20_a;
+    np_flag = 0;
+    if np_is_tip20(tok) {
+        return np_t20_is_usd(tok);
     }
-    if np_is_tip20(q20) == 0 {
-        return np_rev(E_INVALID_QUOTE);
-    }
-    r = np_acct_code(q20);
-    if r != NP_OK { return r; }
-    if np_flag == 0 {
-        return np_rev(E_INVALID_QUOTE);
-    }
-    r = np_t20_is_usd(tok);
-    if r != NP_OK { return r; }
-    if np_flag {
-        r = np_t20_is_usd(q20);
-        if r != NP_OK { return r; }
-        if np_flag == 0 {
-            return np_rev(E_INVALID_QUOTE);
-        }
-    }
-    let k = np_rx(1);
-    let v = np_rx(8);
+    return NP_OK;
+}
+
+fn np_t20_nq_wr(v: u64) -> u64 {
+    let k = np_tb(6);
+    let w = np_tb(7);
+    let a = np_tb(8);
     np_slot(k, 7);
-    r = np_sload(tok, k, v);
-    if r != NP_OK { return r; }
-    hd_copy(v + 12, q20, 20);
-    r = np_sstore(tok, k, v);
-    if r != NP_OK { return r; }
-    np_t_nqts_once();
-    return np_t20_ev_aa(tok, np_t_nqts, caller20, q20);
+    let r = np_sload(np_t20_a, k, w);
+    if r != NP_OK {
+        return r;
+    }
+    w_to_be(a, 0, v);
+    hd_copy(w + 12, a + 12, 20);
+    return np_sstore(np_t20_a, k, w);
 }
 
 // np_t_qtu and the constants made with it, on first use.

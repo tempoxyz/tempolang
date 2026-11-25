@@ -1602,9 +1602,10 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 46.4% of src-tl function lines.
+Ratchet: checked >= 46.5% of src-tl function lines.
 
-Raised to 46.4% when TIP-20 changeTransferPolicyId became generated
+Raised to 46.5% when TIP-20 setNextQuoteToken became generated (160,987
+of 346,181 function lines, 46.50%). Raised to 46.4% when TIP-20 changeTransferPolicyId became generated
 (160,816 of 346,061 function lines, 46.47%). Raised to 43.7% when node/rpc_cache.tl dropped @legacy (with
 rpc_receipt_json and rpc_tx_to checked; 140,353 of 321,156 function
 lines, 43.70%). Raised to 43.5% when keychain isAdminKey became generated (139,538 of

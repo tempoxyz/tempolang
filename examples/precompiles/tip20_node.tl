@@ -39,6 +39,12 @@
 // input policy_known, whose host reads it), the write (before T9 slot 7's
 // bytes 4..11, from T9 the registry's record through a hook's host) and
 // TransferPolicyUpdate(updater, newPolicyId).
+// Slice 6: setNextQuoteToken (mod.rs set_next_quote_token):
+// DEFAULT_ADMIN_ROLE, a quote token that is a deployed TIP-20 while this
+// token is not pathUSD (the input quote_ok, whose host reads its account),
+// a USD quote for a USD token (self_usd and quote_usd, whose hosts read the
+// currency strings), the write of slot 7's bytes 12..31 through a hook's
+// host and NextQuoteTokenSet(updater, nextQuoteToken).
 ledger tip20_node;
 
 const DECIMALS: u256 = 6;
@@ -85,6 +91,15 @@ extern policy_id: u256;
 extern policy_known: map[u64] bool;
 state reg_pid: u256;
 extern pre_t9: bool;
+// setNextQuoteToken: whether the token is not pathUSD and the quote is a
+// deployed TIP-20 (prefix, then a metered account read), whether this
+// token's currency is "USD", whether the quote's is (metered string
+// reads), and the hook ghost whose write of an address writes slot 7's
+// bytes 12..31 (the next quote token; bytes 0..11 kept)
+extern quote_ok: map[address] bool;
+extern self_usd: bool;
+extern quote_usd: map[address] bool;
+state nq_set: address;
 
 op balance_of(who: address) {
     out = balances[who];
@@ -269,6 +284,20 @@ op change_policy(sender: address, pid: u64) {
     }
 }
 
+// setNextQuoteToken(newQuoteToken) (mod.rs set_next_quote_token):
+// DEFAULT_ADMIN_ROLE; pathUSD has no quote token and the new one must be a
+// deployed TIP-20 (InvalidQuoteToken), a USD one when this token's
+// currency is USD; next_quote_token = it (slot 7's bytes 12..31, read and
+// written back by the hook's host); NextQuoteTokenSet(updater, token).
+op set_next_quote(sender: address, q: address) {
+    require roles[sender][DEFAULT_ADMIN_ROLE] != 0 else Unauthorized;
+    require quote_ok[q] else InvalidQuote;
+    if self_usd {
+        require quote_usd[q] else InvalidQuote;
+    }
+    nq_set = q;
+}
+
 node account np_t20_a;
 node slot roles = 0;
 node slot role_admins = 1;
@@ -343,3 +372,11 @@ node abi change_policy = 0xfd5e9420 caller sender mut;
 node hook change_policy reg_pid host np_t20_reg_pid;
 node event change_policy = 0xa870ab07b4f8e8e92e8876245ea0ec666bc09ccf6814a1fb6a8e6984b1932cce (sender, pid);
 node event set_supply_cap = 0x6d7e6630766134be7e051b11b8882e6f47926ddd2fd1268bebd168c30f055c4f (sender, cap);
+node ghost nq_set;
+node input quote_ok host np_t20_nq_in metered;
+node input self_usd host np_t20_self_usd metered;
+node input quote_usd host fe_usd_in metered;
+node revert InvalidQuote = 0xd15b4fe2;
+node abi set_next_quote = 0x4593223f caller sender mut;
+node hook set_next_quote nq_set host np_t20_nq_wr;
+node event set_next_quote = 0x509c22f85ddeb1f3a347c45d225acd96afb87104e38b781e22a9376f0842a83a (sender, q);
