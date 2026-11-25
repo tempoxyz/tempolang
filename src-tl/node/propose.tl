@@ -3491,7 +3491,34 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
 // The child's block for vt_node_propose's arguments, its digest at out: 1
 // when it was built and is now a verified candidate, else 0.
 var pr_fx_hs: u64;                 // the taken child's head start: the view's ts less its fork's (ms)
+var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's load waits for the block's broadcast
+var pr_fx_ps: u64;                 // that block's slot + 1: pr_fx_take's next call loads it
+// The taken block's overlay from the child's write set (slot s, its parent
+// parent): 1 when it holds it (VT_VALID), else 0 (counted as lost).
+fn pr_fx_load(s: u64, parent: u64) -> u64 {
+    pr_fx_ps = 0;
+    if vt_st[s] == VT_VALID { return 1; }
+    state_abort();
+    let at = parent;
+    if vt_have_tip == 1 && mem_eq(parent, bufaddr(vt_tip), 32) == 1 { at = bufaddr(vt_tip); }
+    let h = pr_fx;
+    let ok = 0;
+    if ovl_open(at) == IF_OK && state_begin_block(vt_num[s], 0) == IF_OK && ovl_load(h + PR_FX_HDR + PR_FX_RAW, load64(h + 24)) == IF_OK && ovl_seal(h + 136) == IF_OK { ok = 1; }
+    vt_rewind();
+    if ok == 0 { vt_n_spec_lost = vt_n_spec_lost + 1; return 0; }
+    vt_st[s] = VT_VALID;
+    vt_code[s] = 0;
+    vt_n_self = vt_n_self + 1;
+    return 1;
+}
+
+// Takes the child's block for view on parent (1, its digest at out), else
+// 0. With pr_fx_dd its overlay is left to the next call (pr_fx_ps), which
+// node_propose makes after it broadcast the block: the peers start their
+// verification without waiting for the load.
 fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    if pr_fx_ps != 0 && mem_eq(bufaddr(vt_par) + (pr_fx_ps - 1) * 32, parent, 32) == 1 { return pr_fx_load(pr_fx_ps - 1, parent); }
+    pr_fx_ps = 0;
     if pr_fx_pid == 0 {
         return 0;
     }
@@ -3527,25 +3554,7 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         vt_n_spec_lost = vt_n_spec_lost + 1;
         return 0;
     }
-    if vt_st[s] != VT_VALID {
-        state_abort();
-        let at = parent;
-        if vt_have_tip == 1 && mem_eq(parent, bufaddr(vt_tip), 32) == 1 {
-            at = bufaddr(vt_tip);
-        }
-        let ok = 0;
-        if ovl_open(at) == IF_OK && state_begin_block(vt_num[s], 0) == IF_OK && ovl_load(h + PR_FX_HDR + PR_FX_RAW, load64(h + 24)) == IF_OK && ovl_seal(dig) == IF_OK {
-            ok = 1;
-        }
-        vt_rewind();
-        if ok == 0 {
-            vt_n_spec_lost = vt_n_spec_lost + 1;
-            return 0;
-        }
-        vt_st[s] = VT_VALID;
-        vt_code[s] = 0;
-        vt_n_self = vt_n_self + 1;
-    }
+    if vt_st[s] != VT_VALID && pr_fx_dd == 1 { pr_fx_ps = s + 1; } else if pr_fx_load(s, parent) == 0 { return 0; }
     // the child's receipts, kept as pr_seal keeps a build's
     vt_rx_take(dig, h, PR_FX_SEL, PR_FX_RX);
     mem_copy(out, dig, 32);

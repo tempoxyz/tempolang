@@ -3531,6 +3531,7 @@ var vg_pa_ms: u64;
     if vd_tr != 0 {
         vd_tr_ev('b', view, 0);
     }
+    pr_fx_ps = 0;                    // a deferred load is made in the call that deferred it
     let qu = imp_now_us();
     let ocu = 0;
     vt_extra_n = 0;
@@ -3635,7 +3636,9 @@ var vg_pa_ms: u64;
         }
         vt_stream = 0;
     } else {
+        pr_fx_dd = 1;                // the child's overlay loaded after the broadcast below
         r = vgl_vt_node_propose(parent, view, ts_ms, out);
+        pr_fx_dd = 0;
     }
     vt_extra_n = 0;
     if r != 1 {
@@ -3677,6 +3680,9 @@ var vg_pa_ms: u64;
     let sl = vt_len[s];
     np_bcast(3, 0, vt_rawb(s, sl), sl);
     su = wsub(imp_now_us(), su);
+    if pr_fx_ps != 0 {
+        vgl_pr_fx_take(parent, view, ts_ms, out);   // the deferred overlay (propose.tl pr_fx_load)
+    }
     put('P');
     put(' ');
     put_num(view);
