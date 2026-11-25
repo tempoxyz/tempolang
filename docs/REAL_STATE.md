@@ -2560,3 +2560,35 @@ Rust 10.74, 10.00, 13.68; 99f2a153 13.81, 15.08, 16.52; d8630e8c 9.67,
 - Any later version must keep the per-epoch base cache (or take the base
   once per bucket and epoch in the workers), and pass a load run against
   its parent before it lands.
+
+## Disk2: the delta-layer union merged by galloping (2026-11-24, not landed)
+
+store/v2_delta.tl's v2lu_add merged every appended layer into the union of
+the live layers with a two-way merge, one comparison per union entry. The
+change (branch m2-union, a4c1093a; d9703e3a with docs) gallops to each
+layer entry and copies the union's runs between them in bulk. On a main
+thread profile of 99f2a153 (perf over 30 s of a bloat10gf load, main thread
+only, 4,548 samples) the merge was 15.0% of the thread: it is most of
+sd2_keep (16.7%) and of pr_seal (18.8%), which reach it through
+v2_keep_root -> v2l_append.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+N=3 with Rust rotated, `flock ~/rsb/heavy.lock`), y = main 99f2a153, z =
+y plus the change:
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p99 ms | Node CPU s (whole tree, both phases) |
+|---|---|---|---|---|
+| Rust tempo (z's rounds) | 31,490 [30,355-31,781] | 31,790 [31,677-32,051] | 993 | - |
+| disk2 y (main) | 8,350 [7,616-9,242] | 8,303 [8,042-9,489] | 629 [541-674] | 676 [663-687] |
+| disk2 z (galloping) | 9,305 [9,179-9,326] | 9,184 [9,091-9,255] | 546 [541-552] | 697 [693-714] |
+
+- Not landed: the ranges overlap. y's rounds 2 and 3 (8,350 and 7,616 cold)
+  ran slow along with Rust's in the same session (30,757 and 31,711 against
+  33,624), with other teams' loads on the host. y's round 1 (9,242 / 9,489)
+  and the M2 arms at 9066a0d5 (9,251 / 9,272) match z, so z shows no
+  throughput change.
+- Neither throughput nor the node's total CPU moves. A shorter main thread
+  cannot raise tx/s while intake caps the load near 9.5k tx/s (build-path's
+  finding at eb9906b3: selection classifies fresh arrivals, cls_us ~50 ms).
+  So the change waits for a main-thread profile of z, to show the merge's
+  share fell, or for the intake cap to move.
