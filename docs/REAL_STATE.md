@@ -135,6 +135,28 @@ generated on the box; one import each, loads N=3 rotated. Load averages
 - On the m4-metal-small (above) d8630e8c did 4,064 cold: a slower CPU but
   faster per core than the 9254 here, and its arm also ran on d8630e8c.
 
+### m4-metal-large at main 5f46c19d, d8630e8c reverted (2026-11-25)
+
+Same box model and method as the subsection above (`pyramid-prd-rrl-5c65`,
+EPYC 9254, `CPUS=0-7`, `TXGEN_CPUS=8-15`), disk2 bundle
+0.1.0-tempolang+5f46c19d (5e5402f3's revert of d8630e8c, 35e07df4's root
+rings, b83c634f's two root processes on CPUs 16-23, bddfdbd4). Arms
+interleaved and rotated; load averages at load start 3.0-15.4.
+
+| Metric | Rust tempo | disk2 5f46c19d | disk2 6efbd844 (above) | disk2 d8630e8c (above) |
+|---|---|---|---|---|
+| Load, cold: tx/s | 23,874 [23,709-23,916] | **5,401 [5,384-5,420]** (4.4x behind) | 5,280 | 2,656 |
+| Load, warm: tx/s | 23,419 [23,384-23,632] | **5,856 [5,838-5,893]** (4.0x behind) | 5,816 | 2,767 |
+| Block p50 / p99, cold | 291 / 451 ms | 374 / 575 ms | 382 / 591 ms | 397 / 1,638 ms |
+| Device read per tx, cold / warm | 425 / 124 B | 1,804 / 52 B | 1,291 / 46 B | 2,442 / 92 B |
+| Node CPU, both phases | 1,434 s | 724 s | 710 s | 1,016 s |
+| Import / datadir | 676 s / 27.7 GB | 97 s / 6.91 GB | 98 s | 99 s |
+
+- The revert restores disk2 to 6efbd844's rate (5,401 vs 5,280 cold, within
+  6efbd844's range); the root rings and two root processes add no measurable
+  rate on this host. The affinity of b83c634f logged no errors under the
+  `CPUS=0-7` cgroup.
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
@@ -200,6 +222,13 @@ matrix):
 
 From 10 to 75 GiB d8630e8c loses 18% (2,656 to 2,168 cold), with d8630e8c's
 regression (above) in both.
+
+**disk2 at main 5f46c19d (d8630e8c reverted) on an m4-metal-large
+(2026-11-25)**, `pyramid-prd-rrl-5c65`, N=3: cold **4,509 [4,417-4,890]**,
+warm **4,856 [4,753-4,911]** tx/s; block p50/p99 cold 380 / 1,090 ms; device
+read per tx 1,225 / 217 B cold / warm; import 765 s into 48.3 GB; startup
+5.10 s. From 10 to 75 GiB it loses 17% (5,401 to 4,509 cold); against the
+m4-metal-small Rust 75 GiB row (25,807 cold) that is 5.7x, across two hosts.
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
