@@ -129,6 +129,80 @@ const RV_HEAD = 2048;
 const RV_MMAX = 4294967296;
 
 var rv_st: [u64; RV_W];
+// A want entry's state (rv_st: 0 free, 1 waiting for its turn, 2 asked of
+// a peer, in flight) moves only by these steps: a request goes out only
+// for a waiting entry (rv_go_send), only one in flight is asked again
+// (rv_retry: a timeout, an error answer, a bad block), a want takes only a
+// free entry (rv_go_want), and an entry ends by its answer (rv_go_done:
+// rv_take, a notarization) or by being dropped (had by other means, aged
+// out, the oldest waiting one making room), both through rv_end. Any other store
+// into rv_st is error 122 (docs/TYPESTATE.md, RvWant). A token is the
+// entry + 1, 0 unless the entry is in that state.
+session RvWant {
+    -> RvFree by rv_free_of;
+    -> RvWait by rv_wait_of;
+    -> RvSent by rv_sent_of;
+    -> RvLive by rv_live_of;
+    RvFree -> by rv_go_want;
+    RvWait -> by rv_go_send;
+    RvSent -> by rv_retry_t;
+    RvLive -> by rv_go_done;
+    parks rv_st;
+}
+// Entry e + 1 while its state is one of mask m's bits (1 << state), else 0.
+@total fn rv_in(e: u64, m: u64) -> u64 {
+    if e < RV_W && rv_st[e] < 3 && ((m >> rv_st[e]) & 1) == 1 {
+        return e + 1;
+    }
+    return 0;
+}
+fn rv_free_of(e: u64) -> RvFree { return rv_in(e, 1); }
+fn rv_wait_of(e: u64) -> RvWait { return rv_in(e, 2); }
+fn rv_sent_of(e: u64) -> RvSent { return rv_in(e, 4); }
+fn rv_live_of(e: u64) -> RvLive { return rv_in(e, 6); }
+// The entry of token value t (U64_ALL for 0 or past RV_W).
+@total fn rv_ent(t: u64) -> u64 {
+    if t == 0 || t > RV_W {
+        return U64_ALL;
+    }
+    return t - 1;
+}
+fn rv_go_want(t: RvFree) -> u64 {
+    let e = rv_ent(t + 0);
+    if e < RV_W {
+        rv_st[e] = 1;
+    }
+    return 0;
+}
+fn rv_go_send(t: RvWait) -> u64 {
+    let e = rv_ent(t + 0);
+    if e < RV_W {
+        rv_st[e] = 2;
+    }
+    return 0;
+}
+fn rv_retry_t(t: RvSent) -> u64 {
+    let e = rv_ent(t + 0);
+    if e < RV_W {
+        rv_st[e] = 1;
+    }
+    return 0;
+}
+fn rv_go_done(t: RvLive) -> u64 {
+    let e = rv_ent(t + 0);
+    if e < RV_W {
+        rv_st[e] = 0;
+    }
+    return 0;
+}
+// Entry e ends (its answer arrived, or it is dropped) when it is live.
+fn rv_end(e: u64) -> u64 {
+    let t = rv_live_of(e);
+    if t != 0 {
+        rv_go_done(t);
+    }
+    return 0;
+}
 var rv_at: [u64; RV_W];
 var rv_born: [u64; RV_W];
 var rv_rid: [u64; RV_W];
@@ -779,7 +853,7 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
         return 0;
     }
     rv_got = mem_inc(rv_got);
-    rv_st[e] = 0;
+    rv_end(e);
     return 2;
 }
 
@@ -1480,7 +1554,13 @@ fn rv_alloc(at: u64) -> u64 {
         r = old;
     }
     if r < RV_W {
-        rv_st[r] = 1;
+        rv_end(r);              // the oldest waiting one makes room
+        let fr = rv_free_of(r);
+        if fr == 0 {
+            rt_fatal(70);
+            return U64_ALL;
+        }
+        rv_go_want(fr);
         rv_at[r] = at;
         rv_born[r] = at;
         rv_tried[r] = 0;
@@ -1517,7 +1597,7 @@ fn rv_want_notar(ep: u64, v: u64, at: u64) -> u64 {
 fn rv_have_notar(ep: u64, v: u64) -> u64 {
     let e = rv_nfind(ep, v);
     if e < RV_W {
-        rv_st[e] = 0;
+        rv_end(e);
     }
     return 0;
 }
@@ -1583,7 +1663,7 @@ fn rv_have_notar(ep: u64, v: u64) -> u64 {
 @span(d, 32) fn rv_have(d: u64) -> u64 {
     let e = rv_find(d);
     if e < RV_W {
-        rv_st[e] = 0;
+        rv_end(e);
     }
     return 0;
 }
@@ -1622,7 +1702,10 @@ fn rv_retry(e: u64, now: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    rv_st[e] = 1;
+    let t = rv_sent_of(e);
+    if t != 0 {
+        rv_retry_t(t);
+    }
     rv_at[e] = mem_add(now, RV_RETRY);
     return 0;
 }
@@ -1640,7 +1723,7 @@ fn rv_tick(now: u64) -> u64 {
             }
         }
         if rv_st[e] == 1 && now >= mem_add(rv_born[e], RV_AGE) {
-            rv_st[e] = 0;
+            rv_end(e);
         }
         e = e + 1;
     }
@@ -1679,7 +1762,10 @@ fn rv_tick(now: u64) -> u64 {
         if rv_send(p, rv_txg(), k) == 1 {
             rv_sy_spend(p, now);
             rv_reqs = mem_inc(rv_reqs);
-            rv_st[w] = 2;
+            let tw = rv_wait_of(w);
+            if tw != 0 {
+                rv_go_send(tw);
+            }
             rv_rid[w] = rv_nid;
             rv_peer[w] = p;
             rv_dl[w] = mem_add(now, RV_TMO);
@@ -2036,7 +2122,7 @@ fn rv_match(from: u64) -> u64 {
             return 0;
         }
         rv_ngot = mem_inc(rv_ngot);
-        rv_st[e] = 0;
+        rv_end(e);
         return 3;
     }
     if off > n || off + len > n {

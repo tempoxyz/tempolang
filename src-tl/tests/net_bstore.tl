@@ -976,7 +976,10 @@ fn main() -> u64 {
     mem_put_be64(resp, 77);
     rv_cpy(resp + rk, tb_ncert + TB_CCAP * h2 + 1, tb_nclen[h2] - 1);
     rv_cpy(resp + rk + tb_nclen[h2] - 1, tb_blk + tb_off[h2], tb_len[h2]);
-    rv_st[we] = 2;
+    let tw1 = rv_wait_of(we);
+    if tw1 != 0 {
+        rv_go_send(tw1);
+    }
     rv_rid[we] = 77;
     rv_peer[we] = 1;
     nf = nf + (rv_on_msg(1, resp, rk + pl, 0) == 3 && rv_ncl == tb_nclen[h2] - 1 && rv_len - rv_ncl == tb_len[h2] && mem_eq(rv_got_dig, tb_dig + 32 * h2, 32) == 1 && rv_st[we] == 0);
@@ -984,7 +987,10 @@ fn main() -> u64 {
     rv_want_notar(0, h2 + 10, 0);
     we = rv_nfind(0, h2 + 10);
     rv_cpy(resp + rk + tb_nclen[h2] - 1, tb_blk + tb_off[h2 - 1], tb_len[h2]);
-    rv_st[we] = 2;
+    let tw2 = rv_wait_of(we);
+    if tw2 != 0 {
+        rv_go_send(tw2);
+    }
     rv_rid[we] = 78;
     mem_put_be64(resp, 78);
     let bad0 = rv_bad;

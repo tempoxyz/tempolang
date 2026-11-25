@@ -172,6 +172,15 @@ bugs into the real tree: bugrev/px_slot_store (vpx_stop empties a slot by
 a direct store into imp_px_pid: 122) and bugrev/px_unpark_drop (px_gone
 takes a worker out and never says it ended: 124).
 
+## Planted resolver bugs (no past bug)
+
+The catch-up resolver's want table (docs/TYPESTATE.md, RvWant) has no
+fixed bug of its own; these cases put plausible ones into the real
+net/resolver.tl: bugrev/rv_want_store (rv_have frees an entry by a direct
+store into rv_st, which could free one still in flight: 122) and
+bugrev/rv_retry_waiting (a request asked again for an entry that is not in
+flight: 112).
+
 ## Planted bugs (tests/oracle/mutants.txt)
 
 The oracle's mutants are bugs on purpose: each must make the tl precompile
