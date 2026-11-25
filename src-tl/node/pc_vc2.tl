@@ -88,7 +88,6 @@ var v2_txb: u64;         // v2_txt copied to the arena
 var v2_b: u64;           // scratch words v2_b + 32k, k < 40
 var v2_ev: u64;          // event data / signed message (two strings and a head)
 var v2_evt: u64;         // event topics buffer (4 words)
-var v2_cfg: u64;         // config slot as read (32)
 // the loaded record (v2_rec_load), also the record v2_rec_store writes
 var v2_pk: u64;
 var v2_ad: u64;          // validator address (20)
@@ -126,7 +125,6 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
     v2_b = nd_alloc(32 * 40);
     v2_ev = nd_mmap(2 * VC_STRCAP + 1024);
     v2_evt = nd_alloc(128);
-    v2_cfg = nd_alloc(32);
     v2_pk = nd_alloc(32);
     v2_ad = nd_alloc(32);
     v2_in = nd_mmap(VC_STRCAP + 64);
@@ -191,24 +189,6 @@ fn v2_set_len(slot: u64, len: u64) -> u64 {
     np_u64_32(k, slot);
     np_u64_32(v, len);
     return np_sstore(v2_a, k, v);
-}
-
-// config.read(): slot 0 into v2_cfg.
-fn v2_cfg_read() -> u64 {
-    let k = v2_w(4);
-    np_u64_32(k, 0);
-    return np_sload(v2_a, k, v2_cfg);
-}
-
-// config.write(v2_cfg): before T4 the packed group is loaded first.
-fn v2_cfg_write() -> u64 {
-    let k: Packed = v2_w(4);
-    np_u64_32(k, 0);
-    return np_group_store(v2_a, k, v2_cfg);
-}
-
-fn v2_cfg_init() -> u64 {
-    return load8(v2_cfg + 11) != 0;
 }
 
 // A u64 mapping value (address_to_index 2 / pubkey_to_index 3) into np_pid:
@@ -732,68 +712,27 @@ fn v2_append() -> u64 {
     return NP_OK;
 }
 
-// require_migration_owner(caller): v2_cfg updated.
-fn v2_mig_owner(caller20: u64) -> u64 {
-    let r = v2_cfg_read();
-    if r != NP_OK {
-        return r;
-    }
-    if v2_cfg_init() {
-        return np_rev(V2_E_ALREADY_INIT);
-    }
-    if hd_iszero(v2_cfg + 12, 20) {
-        vc_init();
-        let k = v2_w(26);
-        let v = v2_w(27);
-        np_u64_32(k, 0);
-        r = np_sload(vc_a, k, v);           // v1.owner()
-        if r != NP_OK {
-            return r;
-        }
-        r = vc_len();                        // v1.validator_count()
-        if r != NP_OK {
-            return r;
-        }
-        if np_pid == 0 {
-            return np_rev(V2_E_EMPTY_V1);
-        }
-        hd_zero(v2_cfg, 32);
-        hd_copy(v2_cfg + 12, v + 12, 20);
-        store8(v2_cfg + 1, np_pid & 255);
-        r = v2_cfg_write();
-        if r != NP_OK {
-            return r;
-        }
-    }
-    if hd_eq(v2_cfg + 12, caller20, 20) == 0 {
-        return np_rev(V2_E_UNAUTH);
-    }
-    return NP_OK;
-}
-
-// migrateValidator(uint64 idx)
-fn v2_migrate(caller20: u64, idx: u64) -> u64 {
-    let r = v2_mig_owner(caller20);
-    if r != NP_OK {
-        return r;
-    }
+// migrateValidator's step (node hook migrate_validator step), after
+// require_migration_owner and the index check: v = idx + 2^64 * the
+// config's skipped count as read. V1's validators(validators_array(idx));
+// a skip (a key that does not decode, an outbound that does not parse, a
+// key pubkey_to_index has, an active ingress already tracked) emits
+// SkippedValidatorMigration and writes migration_skipped_count (a field
+// write: the slot loaded and stored) as the read count plus one,
+// saturating; AddressAlreadyHasValidator for an address an active record
+// holds; else append_validator, the ingress tracked when active and
+// ValidatorMigrated.
+fn v2_mig_step(v: u64) -> u64 {
+    v2_init();
     vc_init();
+    let idx = load64(v);
+    let skipped = load64(v + 8);
+    if skipped > 255 || load64(v + 16) != 0 || load64(v + 24) != 0 {
+        return np_uns(151);                     // unreachable: the op sets a u8 count and a u64 index
+    }
     let h = load64(np_env + BE_NUMBER);
-    let v1n = load8(v2_cfg + 1);
-    let skipped = load8(v2_cfg + 2);
-    r = v2_vlen(1);
-    if r != NP_OK {
-        return r;
-    }
-    let total = np_pid + skipped;
-    if total >= v1n {
-        return np_rev(V2_E_MIG_INDEX);
-    }
-    if idx != v1n - total - 1 {
-        return np_rev(V2_E_MIG_INDEX);
-    }
     // v1.validators(v1.validators_array(idx))
-    r = vc_len();
+    let r = vc_len();
     if r != NP_OK {
         return r;
     }
@@ -801,14 +740,14 @@ fn v2_migrate(caller20: u64, idx: u64) -> u64 {
         return vc_panic(0x32);
     }
     let k = v2_w(26);
-    let v = v2_w(27);
+    let vw = v2_w(27);
     vc_elem_slot(idx, k);
-    r = np_sload(vc_a, k, v);
+    r = np_sload(vc_a, k, vw);
     if r != NP_OK {
         return r;
     }
     let b = v2_w(28);
-    vc_base(v + 12, b);
+    vc_base(vw + 12, b);
     r = vc_load(b);
     if r != NP_OK {
         return r;
@@ -872,7 +811,6 @@ fn v2_migrate(caller20: u64, idx: u64) -> u64 {
             return r;
         }
         np_u64_32(k, 0);
-        np_out_len = 0;
         let ns = skipped + 1;
         if ns > 255 {
             ns = 255;
@@ -902,7 +840,6 @@ fn v2_migrate(caller20: u64, idx: u64) -> u64 {
     v2_t_u64(1, mi);
     v2_t_addr(2, v2_ad);
     hd_copy(v2_ev, v2_pk, 32);
-    np_out_len = 0;
     return v2_emit(V2_T_MIGRATED, 3, 32);
 }
 
@@ -1198,8 +1135,8 @@ fn v2_ip_log(a: u64) -> u64 {
 
 // The precompile's call: before T2 an empty contract (every call succeeds
 // with empty output, the input charged); from T2 gen0's module
-// (examples/precompiles/validator_config_v2_node.tl), which passes the
-// selectors it does not run to np_vc2_rest.
+// (examples/precompiles/validator_config_v2_node.tl), which runs every
+// selector.
 var np_a_vc2: u64;        // 0xcccccccc00..01, the module's account
 
 fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
@@ -1219,23 +1156,4 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     return tlg_validator_config_v2_node_abi(caller20, inp, n);
 }
 
-// The selectors gen0's module does not run, past its input charge and
-// np_abi_ok.
-fn np_vc2_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
-    v2_init();
-    vc_init();
-    let r = NP_OK;
-    if sel == 0xc8e73200 {
-        // migrateValidator(uint64)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        r = np_mut();
-        if r != NP_OK {
-            return r;
-        }
-        return v2_migrate(caller20, np_be(np_arg(inp, 0) + 24, 8));
-    }
-    return np_unknown_sel(sel);
-}
 @legacy;

@@ -1,9 +1,9 @@
 // Validator Config V2, node-bound (gen0): the selectors of Tempo's
 // ValidatorConfigV2 (crates/precompiles/src/validator_config_v2/{mod,
 // dispatch}.rs) that the node runs from this program, over the
-// reference's real storage layout, one slice at a time; node/pc_vc2.tl
-// keeps the rest (node abi_group PA_VC2 else np_vc2_rest) and pc.tl's seam
-// keeps the pre-T2 empty contract (every call succeeds with empty output).
+// reference's real storage layout, every selector (node abi_group PA_VC2);
+// node/pc_vc2.tl keeps the host steps and pc.tl's seam keeps the pre-T2
+// empty contract (every call succeeds with empty output).
 // examples/precompiles/validator_config_v2.tl is the model of the
 // state-changing surface the oracle checks; this program binds storage,
 // so its cells are the reference's fields (#[contract] ValidatorConfigV2):
@@ -132,6 +132,21 @@
 // length and next_full_dkg_ceremony a metered host input (v2_v1_word),
 // Panic(0x11) past u32 and u64 as validator_count() and
 // get_next_full_dkg_ceremony() read them.
+// Slice 10: migrateValidator(idx) (mod.rs migrate_validator:
+// require_migration_owner as initializeIfMigrated's, its config as read;
+// validator_count read once; InvalidMigrationIndex unless idx is
+// v1_count - (count + skipped) - 1, the next V1 index from the end; then
+// the host step step, node/pc_vc2.tl v2_mig_step, given idx and the read
+// skipped count (step = skipped * 2^64 + idx): V1's
+// validators(validators_array(idx)) (Panic(0x32) past V1's array), the
+// skips (a key that does not decode, an outbound that does not parse, a
+// key pubkey_to_index has, an active V1 ingress already tracked: the
+// SkippedValidatorMigration event and migration_skipped_count written as
+// a field, the read count plus one, saturating), AddressAlreadyHasValidator
+// for an address an active record holds, else append_validator (deactivated
+// at the block's height for an inactive V1 record), the ingress tracked
+// when active and ValidatorMigrated(index, address, publicKey)). Nothing
+// after the step reverts, so the step emits its event itself.
 ledger validator_config_v2_node;
 
 const NO_ADDRESS: address = 0;
@@ -363,6 +378,30 @@ op initialize_if_migrated(sender: address) rollback {
     out = height;
 }
 
+// migrateValidator(idx) (mod.rs migrate_validator): require_migration_owner
+// as initialize_if_migrated's, then the index check over the config as read
+// (out keeps its skipped count) and validator_count read once (total); the
+// rest is the host step (step: idx, and the read skipped count above 2^64)
+op migrate_validator(sender: address, idx: u64) rollback {
+    require is_init == 0 else AlreadyInitialized;
+    out = skipped;
+    if owner == NO_ADDRESS {
+        old_addr = v1_owner[V1];
+        at = v1_word[V1_COUNT];
+        require at != 0 else EmptyV1ValidatorSet;
+        v1_count = at;
+        is_init = 0;
+        init_at_height = 0;
+        skipped = 0;
+        owner = old_addr;
+    }
+    require owner == sender else Unauthorized;
+    let total = validator_count + out;
+    require total < v1_count else InvalidMigrationIndex;
+    require idx == v1_count - total - 1 else InvalidMigrationIndex;
+    step = out * 18446744073709551616 + idx;
+}
+
 op validator_by_index(index: u64) {
     require index < validator_count else ValidatorNotFound;
     at = index;
@@ -390,7 +429,7 @@ node pad 0 field 0 1 whole;
 node slot validator_count = 1 checked 4;
 node slot next_epoch = 4 checked 8;
 node ghost prev_epoch;
-node abi_group PA_VC2 else np_vc2_rest;
+node abi_group PA_VC2;
 node view owner = 0x8da5cb5b;
 node ghost out;
 node abi is_initialized = 0x392e53cd returns out word;
@@ -462,3 +501,7 @@ node event initialize_if_migrated = 0xc7f505b2f371ae2175ee4913f4499e1f2633a7b593
 node revert AlreadyInitialized = 0x0dc149f0;
 node revert EmptyV1ValidatorSet = 0x77c218dd;
 node revert MigrationNotComplete = 0xcf45835b;
+node hook migrate_validator step host v2_mig_step;
+node flush migrate_validator owner;
+node abi migrate_validator = 0xc8e73200 caller sender mut;
+node revert InvalidMigrationIndex = 0x34e4bb70;
