@@ -2832,6 +2832,7 @@ var v2_bkt_p: u64;
     if v2_isopen == 0 {
         return 12;
     }
+    let tq = v2r_ns();
     v2_undo();
     v2_undo_on = 1;
     v2_pending = 0;
@@ -2885,7 +2886,9 @@ var v2_bkt_p: u64;
     // batches over the root workers; below, the serial reference
     // (the jobs carry the delta layers' leaves over their pages: v2r_overlay)
     if v2r_on() == 1 {
+        v2r_prep_ns(wsub(v2r_ns(), tq));
         let rc = v2r_roots(out);
+        v2r_rstat_tick();
         if rc != 0 {
             return rc;
         }
