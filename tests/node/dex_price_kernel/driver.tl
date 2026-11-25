@@ -18,7 +18,7 @@ fn main() -> u64 {
     read_all();
     if len == 0 || len % 144 != 0 || len / 144 > 100000 { return 81; }
     let pos = 0;
-    while pos < len fuel 100000 {
+    while pos < len fuel MAX_SRC {
         let r = bufaddr(src) + pos;
         let dir = load8(r + 8);
         let up = load8(r + 9);
