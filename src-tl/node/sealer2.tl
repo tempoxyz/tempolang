@@ -42,6 +42,7 @@ var sl2_falls: u64;
 var sl2_forks: u64;
 var sl2_waitns: u64;
 var sl2_xbytes: u64;
+var sl2_timp: u64;                // ns the node spent importing exports
 var sl2_why: u64;                 // the last refusal's reason (store/v2_wal.tl v2_seg_check)
 // The sealer: the blocks of its kept chain, bottom first (its root-ahead
 // plans the notes of the block over the top one: v2r_sl_drain), and the
@@ -53,6 +54,10 @@ var sl2_rw: [u8; 16] = "TL_V2_SEALW=";
 var sl2_rwn: u64;
 var sl2_sroots: u64;              // the sealer: roots it made
 var sl2_rdn: u64;                 // the sealer: ring entries read at a root's drain
+var sl2_tdrain: u64;              // the sealer: ns in a root's drain, restage, root, export
+var sl2_tstage: u64;
+var sl2_troot: u64;
+var sl2_texp: u64;
 var sl2_idn: u64;                 // ... and by the drains while idle
 
 fn sl2_idrain() -> u64 {
@@ -121,6 +126,15 @@ fn sl2_report() -> u64 {
     put_num(v2r_rg_head());
     put(47);
     put_num(v2r_rgh0);
+    // per root: us in its drain, advance and restage, root, export
+    put(32);
+    put_num(sl2_tdrain / 1000 / sl2_sroots);
+    put(47);
+    put_num(sl2_tstage / 1000 / sl2_sroots);
+    put(47);
+    put_num(sl2_troot / 1000 / sl2_sroots);
+    put(47);
+    put_num(sl2_texp / 1000 / sl2_sroots);
     // its tail, the highest block it read, its upto, its pid
     put(32);
     put_num(wsub(v2r_rg_head(), v2r_sl_stat(4)));
@@ -204,14 +218,26 @@ fn sl2_do(i: u64) -> u64 {
         let h = sl2_eg(i, 2) % 2;
         let n = 0;
         // the block's every note (the node marked its end before asking)
+        let t0 = v2r_ns();
         sl2_rdn = wadd(sl2_rdn, v2r_sl_drain(block));
+        let t1 = v2r_ns();
+        let t2 = t1;
+        let t3 = t1;
         if v2e_advance(sl2_slot) == 0 {
             if v2_stage_pending() == 0 {
+                t2 = v2r_ns();
+                t3 = t2;
                 if v2_root_pending(bufaddr(sl2_out)) == 0 {
+                    t3 = v2r_ns();
                     n = v2_seg_export(block, h);
                 }
             }
         }
+        let t4 = v2r_ns();
+        sl2_tdrain = wadd(sl2_tdrain, wsub(t1, t0));
+        sl2_tstage = wadd(sl2_tstage, wsub(t2, t1));
+        sl2_troot = wadd(sl2_troot, wsub(t3, t2));
+        sl2_texp = wadd(sl2_texp, wsub(t4, t3));
         sl2_cw(24, n);
         sl2_cw(16, wadd(i, 1));
         sl2_sroots = wadd(sl2_sroots, 1);
@@ -468,7 +494,9 @@ fn sl2_wait(i: u64) -> u64 {
 fn sl2_keep(block: u64) -> u64 {
     if sl2_arm == 1 && sl2_blk == block {
         sl2_arm = 0;
+        let ti = v2r_ns();
         let rc = v2_keep_import(block, sl2_h);
+        sl2_timp = wadd(sl2_timp, wsub(v2r_ns(), ti));
         if rc == 0 {
             sl2_imports = wadd(sl2_imports, 1);
             sl2_sync();
@@ -513,6 +541,9 @@ fn sl2_stat(i: u64) -> u64 {
     }
     if i == 6 {
         return sl2_why;
+    }
+    if i == 7 {
+        return sl2_timp;
     }
     return sl2_xbytes;
 }

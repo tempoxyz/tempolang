@@ -115,6 +115,11 @@ fn sd2x_final(b: u64) -> u64 {
         put_num(sl2_stat(4) / 1000000);
         put(47);
         put_num(v2r_sl_stat(0));
+        // export bytes and import ms
+        put(47);
+        put_num(sl2_stat(5));
+        put(47);
+        put_num(sl2_stat(7) / 1000000);
         put(32);
         put_num(sd2_ahcalls);
         put(47);
