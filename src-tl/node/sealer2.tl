@@ -127,7 +127,7 @@ fn sl2_report() -> u64 {
     put(47);
     put_num(v2r_rgh0);
     // per root: us in its drain, advance and restage, root, export
-    let d = sl2_sroots * 1000;
+    let d = wmul(sl2_sroots, 1000);
     if d == 0 {
         d = 1000;
     }
