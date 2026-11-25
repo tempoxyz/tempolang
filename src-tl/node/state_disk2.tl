@@ -922,6 +922,8 @@ fn sb_store_load(path: u64) -> u64 {
         sd2_rslot = v2e_reserve();
         sd2_radopt = v2e_adoptions();
     }
+    // the expiring-nonce ring's reader (node/state_disk2_pf.tl)
+    sd2p_start();
     // "state file ok <entries>": the store's dump entries (datadir.tl meta)
     let n = v2_meta(sd2_meta);
     if n >= 64 {

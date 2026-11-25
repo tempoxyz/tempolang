@@ -5,23 +5,26 @@
 // filled before (the imported datadir's ring), ring[ptr] and the seen slot
 // it names are stored, and each is a slot miss that reads the store on the
 // node's thread (v2_slot: the delta layers, the index, a page). ptr moves by
-// one per transaction, so those slots are known ahead: a child forked from
-// the node reads ring[ptr .. ptr + SD2P_W) and their seen slots as a reader
-// of the store (a reader slot, node/state_disk2_rd.tl), into a shared table
-// by raw slot key, and the node's misses on the nonce owner take their
-// values from it.
+// one per transaction, so those slots are known ahead: a reader process,
+// forked once when the store opens (sd2p_start) with its own reader slot
+// (node/state_disk2_rd.tl), reads ring[lo .. lo + SD2P_W) and their seen
+// slots into a shared table by raw slot key when the node asks for window
+// lo, and the node's misses on the nonce owner take their values from it.
+// (A child forked per window cost the node more in page-table copies and
+// copy-on-write faults than it saved.)
 //
 // A value read ahead is the store's for a key the node has not written
 // since the last time its tables were emptied (the open, or an eviction:
 // node/state_disk2_ev.tl): a key it wrote since is in its tables, so it is
 // no miss. Such a key holds one value in every view since then, and the
-// child's view (the node's newest, after its fork) is one. An eviction
-// moves sd2p_epoch, and a table read ahead before it is not used.
+// reader moves its view to the node's newest before each window, so its
+// view is one. An eviction moves sd2p_epoch, and a table read ahead for an
+// older epoch is not used.
 //
-// Two tables: a child fills the one the node does not read; the node
-// switches once the child marks it done (header word 0 = 2) for the epoch
-// it was forked at. A new child is forked when ptr comes within SD2P_M of
-// the read window's end and no child runs.
+// Two tables: the reader fills the one the node does not read; the node
+// switches once the reader marks it done (header word 0 = 2) for the epoch
+// it asked with. The node asks for the next window when ptr comes within
+// SD2P_M of the read window's end and no request is out.
 
 // 1 in a check build: every value taken from a table is read from the store
 // too, and a difference halts (exit 76)
@@ -33,17 +36,21 @@ const SD2P_E = 72;                  // raw key 32, value 32, used 8
 const SD2P_HDR = 64;                // state, epoch, lo, hi, entries
 const SD2P_TB = 2359360;            // SD2P_HDR + SD2P_CAP * SD2P_E
 const SD2P_B = 4718720;             // two tables
+const SD2P_CTL = 4718720;           // then the request: seq, table, lo, epoch, reader pid
+const SD2P_MB = 4722816;            // SD2P_B + 4096
 
 var sd2p_ready: u64;
 var sd2p_mem: u64;
 var sd2p_cur: u64;                  // the table the node reads (0, 1; 2 none)
-var sd2p_pid: u64;                  // the running child, 0 none
-var sd2p_slot: u64;                 // its reader slot
+var sd2p_pid: u64;                  // the reader process, 0 none
+var sd2p_req: u64;                  // 1: a request is out
+var sd2p_seq: u64;
 var sd2p_epoch: u64;
 var sd2p_lo: u64;                   // the window the node reads: ring [lo, hi)
 var sd2p_hi: u64;
 var sd2p_hits: u64;
-var sd2p_forks: u64;
+var sd2p_forks: u64;                // windows asked for
+var sd2p_ts: [u8; 16];
 var sd2p_addr: [u8; 32];            // the nonce precompile, zero padded
 var sd2p_key: [u8; 64];
 var sd2p_raw: [u8; 32];
@@ -54,7 +61,7 @@ var sd2p_val: [u8; 32];
         return 0;
     }
     sd2p_ready = 1;
-    sd2p_mem = nd_shm(SD2P_B);
+    sd2p_mem = nd_shm(SD2P_MB);
     sd2p_cur = 2;
     // 0x4e4f4e4345, then zeros: node/handler.tl hd_a_nonce
     sd2p_addr[0] = 0x4e;
@@ -139,11 +146,16 @@ fn sd2p_put(t: u64, k: u64, v: u64) -> u64 {
     return 0;
 }
 
-// The child: ring [lo, lo + SD2P_W) and the seen slot each names, into
-// table t, as a reader of the store over its slot.
-fn sd2p_child(t: u64, lo: u64, slot: u64) -> u64 {
-    sd2r_start(slot);
+// Window lo into table t (the reader).
+fn sd2p_fill(t: u64, lo: u64) -> u64 {
     let tb = sd2p_tab(t);
+    let i = SD2P_HDR;
+    while i < SD2P_TB fuel 4194304 {
+        store64(tb + i, 0);
+        i = i + 8;
+    }
+    store64(tb + 32, 0);
+    sd2r_advance();
     let a = bufaddr(sd2p_addr);
     let raw = bufaddr(sd2p_raw);
     let val = bufaddr(sd2p_val);
@@ -160,45 +172,103 @@ fn sd2p_child(t: u64, lo: u64, slot: u64) -> u64 {
         k = k + 1;
     }
     store64(tb, 2);
-    syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 
-// The child done (or gone): its table becomes the node's, its slot freed.
+// The reader process: serves requests until the node is gone.
+fn sd2p_serve(slot: u64, node: u64) -> u64 {
+    sd2r_start(slot);
+    let ctl = sd2p_mem + SD2P_CTL;
+    let seen = load64(ctl);
+    let ts = bufaddr(sd2p_ts);
+    store64(ts, 0);
+    store64(ts + 8, 200000);
+    while 1 fuel 18446744073709551615 {
+        let q = load64(ctl);
+        if q != seen {
+            seen = q;
+            sd2p_fill(load64(ctl + 8), load64(ctl + 16));
+        } else {
+            if syscall6(110, 0, 0, 0, 0, 0, 0) != node {
+                syscall6(231, 0, 0, 0, 0, 0, 0);
+            }
+            syscall6(35, ts, 0, 0, 0, 0, 0);
+        }
+    }
+    return 0;
+}
+
+// The reader forked (sb_store_load, the node's process, once the store is
+// open), when a reader slot is free.
+fn sd2p_start() -> u64 {
+    if sd2p_mem == 0 || sd2p_pid != 0 {
+        return 0;
+    }
+    let slot = v2e_reserve();
+    if slot == 0 {
+        return 0;
+    }
+    let node = syscall6(39, 0, 0, 0, 0, 0, 0);
+    let pid = nd_fork();
+    if pid == 0 {
+        sd2p_serve(slot, node);
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
+    if pid > 18446744073709547520 {
+        v2e_release(slot);
+        return 0;
+    }
+    sd2p_pid = pid;
+    store64(sd2p_mem + SD2P_CTL + 32, pid);
+    return 0;
+}
+
+// The request done: its table becomes the node's.
 fn sd2p_reap() -> u64 {
-    if sd2p_pid == 0 {
+    if sd2p_req == 0 {
         return 0;
     }
-    let t = 0;
-    if sd2p_cur == 0 {
-        t = 1;
-    }
-    let done = load64(sd2p_tab(t));
-    let r = syscall6(61, sd2p_pid, 0, 1, 0, 0, 0);
-    if done != 2 && r == 0 {
+    let t = load64(sd2p_mem + SD2P_CTL + 8);
+    if load64(sd2p_tab(t)) != 2 {
         return 0;
     }
-    if done == 2 && load64(sd2p_tab(t) + 8) == sd2p_epoch {
+    if load64(sd2p_tab(t) + 8) == sd2p_epoch {
         sd2p_cur = t;
         sd2p_lo = load64(sd2p_tab(t) + 16);
         sd2p_hi = load64(sd2p_tab(t) + 24);
     }
-    if r == 0 {
-        syscall6(61, sd2p_pid, 0, 0, 0, 0, 0);
-    }
-    v2e_release(sd2p_slot);
-    sd2p_pid = 0;
-    sd2p_slot = 0;
+    sd2p_req = 0;
     if sd2p_forks % 16 == 0 {
         sd2p_log();
     }
     return 0;
 }
 
-var sd2p_m0: [u8; 48] = "state_disk2: ring read ahead hits ";
-var sd2p_m1: [u8; 16] = " forks ";
+// Window [lo, lo + SD2P_W) asked for, into the table the node does not read.
+fn sd2p_ask(lo: u64) -> u64 {
+    let t = 0;
+    if sd2p_cur == 0 {
+        t = 1;
+    }
+    let tb = sd2p_tab(t);
+    store64(tb, 1);
+    store64(tb + 8, sd2p_epoch);
+    store64(tb + 16, lo);
+    store64(tb + 24, lo + SD2P_W);
+    let ctl = sd2p_mem + SD2P_CTL;
+    store64(ctl + 8, t);
+    store64(ctl + 16, lo);
+    sd2p_seq = sd2p_seq + 1;
+    store64(ctl, sd2p_seq);
+    sd2p_req = 1;
+    sd2p_forks = sd2p_forks + 1;
+    return 0;
+}
 
-// "state_disk2: ring read ahead hits <h> forks <f>"
+var sd2p_m0: [u8; 48] = "state_disk2: ring read ahead hits ";
+var sd2p_m1: [u8; 16] = " windows ";
+
+// "state_disk2: ring read ahead hits <h> windows <w>"
 fn sd2p_log() -> u64 {
     let i = 0;
     while i < 48 && sd2p_m0[i] != 0 fuel 48 {
@@ -213,41 +283,6 @@ fn sd2p_log() -> u64 {
     }
     put_num(sd2p_forks);
     put(10);
-    return 0;
-}
-
-// A child forked for ring [lo, lo + SD2P_W) into the table the node does
-// not read.
-fn sd2p_fork(lo: u64) -> u64 {
-    let t = 0;
-    if sd2p_cur == 0 {
-        t = 1;
-    }
-    let slot = v2e_reserve();
-    if slot == 0 {
-        return 0;
-    }
-    let tb = sd2p_tab(t);
-    let i = 0;
-    while i < SD2P_TB fuel 4194304 {
-        store64(tb + i, 0);
-        i = i + 8;
-    }
-    store64(tb, 1);
-    store64(tb + 8, sd2p_epoch);
-    store64(tb + 16, lo);
-    store64(tb + 24, lo + SD2P_W);
-    let pid = nd_fork();
-    if pid == 0 {
-        sd2p_child(t, lo, slot);
-    }
-    if pid > 18446744073709547520 {
-        v2e_release(slot);
-        return 0;
-    }
-    sd2p_pid = pid;
-    sd2p_slot = slot;
-    sd2p_forks = sd2p_forks + 1;
     return 0;
 }
 
@@ -281,10 +316,13 @@ fn sd2p_hint(a: u64, e: u64) -> u64 {
     if sd2p_mem == 0 {
         return 0;
     }
+    if sd2p_pid == 0 {
+        return 0;
+    }
     sd2p_reap();
     let p = sd2p_ptr(a);
-    if p != SD2P_NONE && sd2p_pid == 0 && (sd2p_cur == 2 || p + SD2P_M >= sd2p_hi || p < sd2p_lo) {
-        sd2p_fork(p);
+    if p != SD2P_NONE && sd2p_req == 0 && (sd2p_cur == 2 || p + SD2P_M >= sd2p_hi || p < sd2p_lo) {
+        sd2p_ask(p);
     }
     if sd2p_cur == 2 || load64(sd2p_tab(sd2p_cur) + 8) != sd2p_epoch {
         return 0;
