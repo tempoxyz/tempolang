@@ -1740,7 +1740,7 @@ var imp_px_w: u64;          // workers (0: off)
 var imp_px_min: u64;
 var imp_px_mem: u64;        // shared mapping: headers, then a region per worker
 var imp_px_pid: [u64; PX_MAXK];  // live workers (0: reaped; exec/par_ahead.tl's too)
-var imp_px_nk: u64;         // workers forked for this block
+@range(PX_MAXK) var imp_px_nk: u64;         // workers forked for this block (TL_PAR's or TL_PARX's): a loop over it takes PX_MAXK fuel (119)
 var imp_px_unk: [u64; PX_MAXK];  // 1: worker w is still being forked (imp_px_spawn), its pid not read yet
 var imp_px_pg: u64;         // the workers' process group (worker 0's pid; 0: none)
 var imp_px_ppid: u64;       // the committer's pid: the block's workers die with it (imp_pdeath)
@@ -4195,10 +4195,18 @@ fn imp_px_forker(x: u64) -> u64 {
 // fpx_worker, vpx_worker, rcw_worker, pr_fx_child) takes one, so a fork
 // child that reaches its work without its death signal is a compile error
 // (#518: TL_PARX's per-worker forks had none and outlived a killed
-// committer).
-unit PdArmed = imp_pdeath;
+// committer). It holds until a fork (tl0c/units.tl, 118): fork(2) clears
+// the death signal in the child, so a PdArmed made before a fork is stale
+// in both processes, and a child passes its worker entry only one it made
+// after its last fork.
+//
+// imp_pd_canary (par_ahead.tl pax_spawn, TL_PX_PERSIST=2 only): the
+// tree's canary sets no death signal, so tests/node/par/run.sh's pdeath
+// check must find its workers left.
+unit PdArmed = imp_pdeath until fork;
+var imp_pd_canary: u64;
 @trusted("prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments") fn imp_pdeath(pp: u64) -> PdArmed {
-    syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL
+    if imp_pd_canary == 0 { syscall6(157, 1, 9, 0, 0, 0, 0); }    // PR_SET_PDEATHSIG, SIGKILL
     if nd_getppid() != pp { syscall6(231, 9, 0, 0, 0, 0, 0); }    // exit_group
     return 0;
 }

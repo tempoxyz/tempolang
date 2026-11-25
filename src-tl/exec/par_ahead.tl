@@ -1252,9 +1252,11 @@ fn pax_tree(ng: u64) -> u64 {
 // A worker of pax_tree, never returning: worker 0 forks workers 1, 2, 4,
 // 8, ...; a worker c forks c + b for each power of two b above c. Each
 // child's pid goes to its slot before anything else (PAX_NONE when the
-// fork failed, whose subtree then never forks); then it works.
+// fork failed, whose subtree then never forks); then it works, its death
+// signal set after its last fork (a fork clears it in the child, so a
+// PdArmed made before one is stale: tl0c 118). A child the committer dies
+// before it arms exits there (imp_pdeath's getppid check).
 fn pax_spawn(ng: u64) -> u64 {
-    let a = imp_pdeath(pax_cpid);
     let me = 0;
     let s = 0;
     while s < 7 fuel 8 {
@@ -1269,12 +1271,6 @@ fn pax_spawn(ng: u64) -> u64 {
         }
         let pid = pax_clonep();
         if pid == 0 {
-            // its own death signal (a fork clears it), but for the canary
-            // TL_PX_PERSIST=2, where worker 0's token, inherited, stands in:
-            // a PdArmed made before a fork proves nothing of the child
-            if pax_ps != 2 {
-                a = imp_pdeath(pax_cpid);
-            }
             me = c;
         } else {
             if slt(pid, 0) == 1 {
@@ -1287,6 +1283,11 @@ fn pax_spawn(ng: u64) -> u64 {
     if me >= PAX_MAXW {
         return pax_bad();
     }
+    // the canary TL_PX_PERSIST=2: the tree's workers but worker 0 unarmed
+    if pax_ps == 2 && me != 0 {
+        imp_pd_canary = 1;
+    }
+    let a = imp_pdeath(pax_cpid);
     pax_pinw(me);
     if pax_nc != 0 {
         pax_fresh();

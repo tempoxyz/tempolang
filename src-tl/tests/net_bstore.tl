@@ -847,7 +847,7 @@ fn tb_dump(j: u64) -> u64 {
     }
     let top = 0;
     let e = 0;
-    while e < bs_n fuel 4294967296 {
+    while e < bs_n fuel 549755813888 {    // bs_n's declared @range (tl0c 119)
         if bs_eh(e) > top {
             top = bs_eh(e);
         }

@@ -1158,6 +1158,7 @@ annotations is identical to the node built without them.
     sealed TxValid = tx_run;     // a token only tx_run can make
     sealed T;                    // a token only T's own file can make
     unit AuthRole = np_auth_role; // a value only np_auth_role makes, never invalid
+    unit PdArmed = imp_pdeath until fork; // minted, and stale past a fork
     sealed Tip20Addr = np_is_tip20(a20); // a value predicate p proved of a name
 
 Each expression gets a unit (plain u64 for unannotated code and literals,
@@ -1169,7 +1170,21 @@ u64 turned into a sealed type outside its validator, 116 a sealed value
 passed on before its 0 (invalid) case was ruled out (it must be a name X
 under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`). A minted unit
 (`unit N = f;`) is 115 outside f and has no 116 (every value f returns is
-valid; arithmetic on it is plain). For a predicate-sealed type (`sealed N =
+valid; arithmetic on it is plain). One declared `until fork` is a fact of
+the process that made it (PdArmed: PR_SET_PDEATHSIG, which fork(2) clears
+in the child): a local or parameter of it read after a fork, with no new
+value since, is 118. A fork is `syscall6(N, ...)` with N 56, 57, 58 or 435,
+or a call to a function whose body returns one (nd_fork, pax_clonep); a loop
+whose body forks makes the outer values stale on entry; staleness is by the
+count of forks earlier in the function's text, so a value given in an inner
+block is stale again past it if a fork came since. 119: a loop `while i < G
+... fuel F` (or `i <= G`) whose fuel F (a number or const) is below what G's
+declared `@range(N)` or `@capacity(N, ...)` lets it reach (N turns, N + 1 for
+`<=`), unless another conjunct `i < K` or `i + J < K` (numbers or consts)
+ends it within F; only declared bounds count (not tl0c's inferred ones). In
+`@legacy` and `@trusted` code fuel that runs out is a trap, not an unproven
+site, so this is the one check there (48253325: imp_px_nk). Both 118 and 119
+run with the rest of the pass, in programs that declare a unit. For a predicate-sealed type (`sealed N =
 p(x);`, p non-zero when x is valid) a plain argument must be a name X under
 `if p(X) {` (or `!= 0`, `== 1`) or after `if p(X) == 0 { ...; return ...;
 }` (also `if p(X) == 0 || p(Y) == 0 { ...; return ...; }`, proving both)
@@ -1207,6 +1222,8 @@ each ok_X.tl the fixed one and must build):
 | under Genesis the 2D nonce gas was added before the intrinsic check, so a limit between the two was rejected instead of run unbounded | #676 | node/handler.tl: the nonce gas is a `NonceGas` that `Gas` cannot add (111); hd_intr_ok, the check, alone decides per fork whether it counts, and the total with it comes only from hd_intr_total, which takes the check's `IntrOk` (115, 116) | reject_intr_nonce_early, reject_intr_total_unchecked |
 | the TIP-403 registry asked with a directional role before T2, where the reference asks with AuthRole::Transfer | tempolang#674 | node/pc_sys.tl: `unit AuthRole = np_auth_role` (the fork-aware AuthRole::transfer_or); the registry's entry takes one (gen0 `node entry ... arg role AuthRole`, so the generated tlg_tip403_registry_do_is_authorized_as), so a raw NP_ROLE_* there is 115 | reject_auth_role |
 | a TIP-20 storage entry point run on an address nobody proved a TIP-20 (no TIP20Token::from_address first) | tempolang#675 | node/pc.tl: `sealed Tip20Addr = np_is_tip20(a20)`; np_tip20 and every np_t20_* take `tok: Tip20Addr`, so a caller passes a name only under its np_is_tip20 guard (116) | reject_t20_unchecked |
+| a forked worker passed its parent's death-signal token, made before the fork, so it ran without PR_SET_PDEATHSIG (the TL_PX_PERSIST tree's canary compiled the same as the armed tree) | #518 | node/import.tl: `unit PdArmed = imp_pdeath until fork`; a child must make its own after its last fork (118), as pax_spawn now does | reject_pd_fork |
+| TL_PARX's dead-worker check walked imp_px_nk (up to 64 workers) with TL_PAR's fuel of 16 and trapped at its 17th | 48253325 | node/import.tl: `@range(PX_MAXK) var imp_px_nk`; a loop's fuel below its counter's declared bound is 119 | reject_fuel_range |
 
 Applied in the node: the follower (scripts/node-follow/build.sh) has 9
 types (4 sealed), 66 annotations and 449 checked sites (211 before

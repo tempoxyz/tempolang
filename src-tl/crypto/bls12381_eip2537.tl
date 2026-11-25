@@ -695,7 +695,7 @@ priv fn em_g2_flush() -> u64 {
             ct_g2_dbl(EM_ACC, EM_ACC);
         }
         let t = 0;
-        while t < em_nt fuel 96 {
+        while t < em_nt fuel EM_G1T {    // em_nt <= EM_G2T here (the flush above), EM_G1T its declared bound (tl0c 119)
             let e = em_naf[t * EM_NS + i];
             if e != 0 {
                 let q = EM_TAB + 24 * t + 6 * (e >> 2);

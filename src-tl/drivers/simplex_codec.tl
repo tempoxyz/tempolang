@@ -350,7 +350,7 @@ fn main() -> u64 {
         read_all();
         cwt_buf = arena_alloc(len + 8);
         let i = 0;
-        while i < len fuel 1048576 {
+        while i < len fuel MAX_SRC {    // len's declared @range (tl0c 119): stdin up to 16 MiB, not 1
             store8(cwt_buf + i, src[i]);
             i = i + 1;
         }

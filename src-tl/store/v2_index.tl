@@ -56,7 +56,7 @@ var v2x_dtmp: u64;               // V2X_DTB: a directory being rebuilt
 @range(1048577) var v2x_nfree: u64;
 @range(1048577) var v2x_cbhw: u64;    // buffers ever handed out
 var v2x_nch: [u64; 2];            // chunks per index
-@range(4194305) var v2x_nops: u64;
+@range(V2X_OCAP) var v2x_nops: u64;
 @range(16777217) var v2x_nope: u64;
 var v2x_opx: u64;                // the index the open op list is for
 var v2x_ready: u64;

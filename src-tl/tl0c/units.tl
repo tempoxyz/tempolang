@@ -38,10 +38,35 @@
 //          invalid; inside the validator itself anything goes). A
 //          parameter of a sealed type is checked on entry, since every
 //          call had to pass a checked name.
+//     118  a value of an until-fork unit read after a fork without a new
+//          value since (see below)
+//     119  a loop whose fuel is below the bound its condition declares:
+//          "while i < G ... fuel F" with G a global whose @range(N) or
+//          @capacity(N, ...) says it reaches N (i < G: N turns; i <= G:
+//          N + 1), F a number or const, and no other conjunct "i < K"
+//          or "i + J < K" (J, K numbers or consts) that ends it within F. Fuel that runs
+//          out is a trap (in @legacy and @trusted code, where 65 does not
+//          look), so a counter declared up to 64 walked with fuel 16 traps
+//          at its 17th (48253325: imp_px_nk, TL_PARX's 64 workers, with
+//          TL_PAR's PX_MAXW). In every function.
 //
 // Two more forms: "unit NAME = f;" is a unit only f makes (115 anywhere
 // else), with no invalid value to rule out (no 116; arithmetic on it is
 // plain): a value only a constructor gives, such as a fork-aware role.
+// "unit NAME = f until fork;" is such a unit that is a fact of the process
+// that made it, which a fork's child does not inherit (node/import.tl's
+// PdArmed: PR_SET_PDEATHSIG, which fork(2) clears in the child). A local or
+// parameter of it is stale after a fork on some path to the read, and
+// reading a stale one (passing, returning or storing it) is 118 until it
+// gets a new value. A fork is a call syscall6(N, ...) with N one of 56
+// (clone), 57 (fork), 58 (vfork) or 435 (clone3), or a call to a function
+// whose body returns one ("return syscall6(57, ...);": node/hex.tl
+// nd_fork); a loop whose body has a fork makes its outer values stale on
+// entry (its next turn runs past the fork). Freshness is by fork count
+// (un_fg): a fork anywhere earlier in the function's text makes a value
+// stale even in a branch the fork's path never reaches, and a value given
+// in an inner block is stale again past the block if a fork came since it
+// was given before.
 // "sealed NAME = p(x);" is a sealed type a predicate p proves of a value
 // (p returns non-zero when x is valid): a plain name X is a NAME as an
 // argument only under "if p(X) {", "if p(X) != 0 {" or "if p(X) == 1 {",
@@ -73,10 +98,22 @@ var un_mint: [u64; SYM_CAP];
 var un_pred: [u8; SYM_CAP];
 var un_predfn: [u64; SYM_CAP];
 var un_any: u64;
-var un_text: [u8; 16] = "unitsealed";
-// Symbols of the words "unit" and "sealed", + 1 (0: never spelled).
+var un_text: [u8; 32] = "unitsealeduntilfork";
+// Symbols of the words "unit", "sealed", "until" and "fork", + 1 (0: never
+// spelled).
 var un_wunit: u64;
 var un_wseal: u64;
+var un_wuntil: u64;
+var un_wfork: u64;
+// Per symbol: an until-fork unit ("unit NAME = f until fork;").
+var un_fk: [u8; SYM_CAP];
+// Per function symbol: a fork wrapper (its body returns a fork's result).
+var un_forker: [u8; SYM_CAP];
+// Forks so far in the function being checked (in its text, a loop that
+// forks counting at its entry too), and per local the count when it last
+// got a value: an until-fork value with un_fg[n] < un_nfork is stale (118).
+var un_nfork: u64;
+var un_fg: [u64; SYM_CAP];
 // Per symbol: a function's params' units at un_pu[un_pb[s]..], its result
 // unit; a global var's unit (scalar) and its array elements' unit.
 var un_isfn: [u8; SYM_CAP];
@@ -101,6 +138,7 @@ var un_lc: [u8; UN_LOG];
 var un_chk: [u8; SYM_CAP];
 var un_ref: [u64; SYM_CAP];
 var un_lr: [u64; UN_LOG];
+var un_lg: [u64; UN_LOG];
 // The last expression's symbol + 1 when it was one name alone, else 0.
 var un_rname: u64;
 // Whether the last statement of the last block left it (return, break,
@@ -128,12 +166,12 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     let b = sym_start[y];
     let k = 0;
     while k < n fuel 16 {
-        if k >= 16 || off >= 16 || b >= POOL_CAP {
+        if k >= 16 || off >= 32 || b >= POOL_CAP {
             fail_at(1, 0);
         }
         let p = b + k;
         let q = off + k;
-        if p >= POOL_CAP || q >= 16 {
+        if p >= POOL_CAP || q >= 32 {
             fail_at(1, 0);
         }
         if sym_pool[p] != un_text[q] {
@@ -145,7 +183,8 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
 }
 
 // The length in tokens of the item at t if it is "unit NAME;",
-// "unit NAME = A * B;", "unit NAME = f;", "sealed NAME;",
+// "unit NAME = A * B;", "unit NAME = f;", "unit NAME = f until fork;",
+// "sealed NAME;",
 // "sealed NAME = f;" or "sealed NAME = p(x);" (at the top level), else 0.
 @total fn un_item_at(t: u64) -> u64 {
     // session items (tl0c/session.tl)
@@ -183,6 +222,9 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
         }
         return 0;
     }
+    if un_isword(t + 4, un_wuntil) && un_isword(t + 5, un_wfork) && un_tp(t + 6, P_SEMI) {
+        return 7;
+    }
     if un_tp(t + 4, P_STAR) == 0 {
         return 0;
     }
@@ -212,6 +254,11 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     return un_tk(t) == TK_P && un_tv(t) == p;
 }
 
+// Whether token t is the word whose symbol + 1 is w (0: never spelled).
+@total fn un_isword(t: u64, w: u64) -> u64 {
+    return w != 0 && un_tk(t) == TK_IDENT && un_tv(t) == w - 1;
+}
+
 // Before pass 1: find the unit and sealed items so p_ty knows their names
 // wherever they are used.
 @total fn un_scan() -> u64 {
@@ -221,6 +268,10 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
             un_wunit = y + 1;
         } else if un_word(y, 4, 6) {
             un_wseal = y + 1;
+        } else if un_word(y, 10, 5) {
+            un_wuntil = y + 1;
+        } else if un_word(y, 15, 4) {
+            un_wfork = y + 1;
         }
         y = y + 1;
     }
@@ -259,7 +310,11 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                 if ws != 0 && un_tv(t) == ws - 1 {
                     un_kind[n] = 2;
                 }
-                if len == 5 || len == 8 {
+                let uf = len == 7 && un_tp(t + 4, P_STAR) == 0;
+                if uf {
+                    un_fk[n] = 1;
+                }
+                if len == 5 || len == 8 || uf {
                     let m = un_tv(t + 3);
                     if m >= SYM_CAP {
                         fail_at(1, 0);
@@ -286,7 +341,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                 if un_kind[n] == 2 {
                     un_nseal = ns + 1;
                 }
-                if len == 7 {
+                if len == 7 && uf == 0 {
                     let k = un_npr;
                     if k >= UN_PR {
                         t0_lim(19);
@@ -708,6 +763,7 @@ fn un_unary() -> u64 {
             ses_tmpf = n;
         } else if un_isl[n] {
             u = un_lu[n];
+            un_stale(n, tok_line[t]);
             ses_read(n, tok_line[t]);
         } else {
             u = un_gv[n];
@@ -763,6 +819,10 @@ fn un_call(n: u64) -> u64 {
         fail_at(1, 0);
     }
     let user = un_isfn[n] != 0 && (n < S_EXIT || n > S_NW_LAST);
+    let fk = 0;
+    if t >= 2 {
+        fk = un_fork_at(t - 2);
+    }
     // Each argument takes a token, so the tokens bound the loop.
     let k = 0;
     while k < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
@@ -811,6 +871,9 @@ fn un_call(n: u64) -> u64 {
     if k >= MAX_TOK {
         fail_at(1, 0);
     }
+    if fk {
+        un_forked();
+    }
     if user {
         return un_ret[n];
     }
@@ -831,6 +894,7 @@ fn un_call(n: u64) -> u64 {
     un_li[un_nlog] = un_isl[n];
     un_lc[un_nlog] = un_chk[n];
     un_lr[un_nlog] = un_ref[n];
+    un_lg[un_nlog] = un_fg[n];
     un_nlog = un_nlog + 1;
     return 0;
 }
@@ -844,6 +908,247 @@ fn un_call(n: u64) -> u64 {
     un_isl[n] = 1;
     un_chk[n] = 0;
     un_ref[n] = 0;
+    un_fg[n] = un_nfork;
+    return 0;
+}
+
+// Local n got a new value: fresh past the forks so far (118).
+@total fn un_fresh(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if un_isl[n] == 0 || un_fg[n] == un_nfork {
+        return 0;
+    }
+    un_log(n);
+    un_fg[n] = un_nfork;
+    return 0;
+}
+
+// A read of local n: 118 if it holds an until-fork value a fork made stale
+// (the left side of "n = ..." is no read).
+@total fn un_stale(n: u64, line: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let u = un_lu[n];
+    if ses_lhs != 0 || u == 0 {
+        return 0;
+    }
+    if u > SYM_CAP {
+        fail_at(1, 0);
+    }
+    if un_fk[u - 1] != 0 && un_fg[n] < un_nfork {
+        un_fail(118, line);
+    }
+    return 0;
+}
+
+// One more fork on the path being checked.
+@total fn un_forked() -> u64 {
+    let k = un_nfork;
+    if k >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    un_nfork = k + 1;
+    return 0;
+}
+
+// Whether the call at t (its name) forks: syscall6(N, ...) with N 56, 57,
+// 58 or 435, or a fork wrapper's.
+@total fn un_fork_at(t: u64) -> u64 {
+    if t >= MAX_TOK || t + 4 >= MAX_TOK || un_tk(t) != TK_IDENT || un_tp(t + 1, P_LP) == 0 {
+        return 0;
+    }
+    let n = un_tv(t);
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if n != S_SYSCALL6 {
+        return un_forker[n] != 0;
+    }
+    if un_tk(t + 2) != TK_NUM || un_tp(t + 3, P_COMMA) == 0 {
+        return 0;
+    }
+    let v = un_tv(t + 2);
+    return v == 56 || v == 57 || v == 58 || v == 435;
+}
+
+// Whether the loop whose condition starts at t has a fork in its body.
+@total fn un_loop_forks(t: u64) -> u64 {
+    let b = t;
+    while b < MAX_TOK && un_tk(b) != TK_EOF && un_tp(b, P_LB) == 0 fuel MAX_TOK {
+        b = b + 1;
+    }
+    if b >= MAX_TOK || un_tp(b, P_LB) == 0 {
+        return 0;
+    }
+    let e = ses_body_end(b);
+    let k = b;
+    while k < e && k < MAX_TOK fuel MAX_TOK {
+        if un_fork_at(k) {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Token t's value when it is a number or a declared const: un_kv, and 1;
+// else 0.
+var un_kv: u64;
+@total fn un_kval(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        return 0;
+    }
+    if un_tk(t) == TK_NUM {
+        un_kv = un_tv(t);
+        return 1;
+    }
+    let n = un_tv(t);
+    if un_tk(t) != TK_IDENT || n >= SYM_CAP || n <= S_NW_LAST {
+        return 0;
+    }
+    if un_isl[n] || cn_def[n] == 0 {
+        return 0;
+    }
+    un_kv = cn_val[n];
+    return 1;
+}
+
+// The bound global n declares (@range(N) or @capacity(N, ...)) + 1, the
+// most it holds being N; else 0.
+@total fn un_gbound(n: u64) -> u64 {
+    if n >= SYM_CAP || n <= S_NW_LAST || un_isl[n] {
+        return 0;
+    }
+    // a declared @range, not one tl0c inferred from an index (sf_cands)
+    let r = 0;
+    if sf_vinf[n] == 0 {
+        r = sf_vrng[n];
+    }
+    let c = cy_n[n];
+    if c != 0 && (r == 0 || c < r) {
+        r = c;
+    }
+    return r;
+}
+
+// The turns a conjunct "i < y" (le: "i <= y") allows, y at token t: a
+// declared global's N (un_kdecl 1), a number's or const's value, else
+// T0_U64_MAX (unbounded); i <= y one more.
+var un_kdecl: u64;
+@total fn un_cbound(t: u64, le: u64) -> u64 {
+    un_kdecl = 0;
+    let n = T0_U64_MAX;
+    let g = un_gbound(un_tv(t));
+    if un_tk(t) == TK_IDENT && g != 0 {
+        n = g - 1;
+        un_kdecl = 1;
+    } else if un_kval(t) {
+        n = un_kv;
+    } else {
+        return n;
+    }
+    if le && n < T0_U64_MAX {
+        n = n + 1;
+    }
+    return n;
+}
+
+// 119 at a loop whose condition starts at token c (above).
+@total fn un_fuel_cover(c: u64, line: u64) -> u64 {
+    // the fuel token, past the condition at paren depth 0
+    let d = 0;
+    let t = c;
+    while t < MAX_TOK && un_tk(t) != TK_EOF fuel MAX_TOK {
+        if d == 0 && un_tk(t) == TK_IDENT && un_tv(t) == S_FUEL {
+            break;
+        }
+        if un_tp(t, P_LP) && d < MAX_TOK {
+            d = d + 1;
+        } else if un_tp(t, P_RP) && d > 0 {
+            d = d - 1;
+        }
+        t = t + 1;
+    }
+    if t >= MAX_TOK || un_tk(t) != TK_IDENT || un_tv(t) != S_FUEL {
+        return 0;
+    }
+    let fe = t;
+    if un_kval(fe + 1) == 0 {
+        return 0;
+    }
+    let f = un_kv;
+    // each conjunct "x < y" or "x <= y" of three tokens, from a to b
+    let most = T0_U64_MAX;
+    let decl = 0;
+    let a = c;
+    let pd = 0;
+    let b = c;
+    while b <= fe && b < MAX_TOK fuel MAX_TOK {
+        if b == fe || (pd == 0 && un_tp(b, P_ANDAND)) {
+            if a < MAX_TOK && b == a + 3 && un_tk(a) == TK_IDENT && (un_tp(a + 1, P_LT) || un_tp(a + 1, P_LE)) {
+                let n = un_cbound(a + 2, un_tp(a + 1, P_LE));
+                if un_kdecl {
+                    decl = 1;
+                }
+                if n < most {
+                    most = n;
+                }
+            }
+            // "i + K < y": K turns fewer
+            if a < MAX_TOK && b == a + 5 && un_tk(a) == TK_IDENT && un_tp(a + 1, P_PLUS) && un_kval(a + 2) && (un_tp(a + 3, P_LT) || un_tp(a + 3, P_LE)) {
+                let k = un_kv;
+                let n = un_cbound(a + 4, un_tp(a + 3, P_LE));
+                if un_kdecl {
+                    decl = 1;
+                }
+                if n >= k {
+                    n = n - k;
+                } else {
+                    n = 0;
+                }
+                if n < most {
+                    most = n;
+                }
+            }
+            a = b + 1;
+        } else if un_tp(b, P_LP) && pd < MAX_TOK {
+            pd = pd + 1;
+        } else if un_tp(b, P_RP) && pd > 0 {
+            pd = pd - 1;
+        }
+        b = b + 1;
+    }
+    if decl && f < most {
+        un_fail(119, line);
+    }
+    return 0;
+}
+
+// Before the walk: the fork wrappers, functions whose body has
+// "return syscall6(N, ...)" with N a fork's number.
+@total fn un_forkers() -> u64 {
+    let i = 0;
+    while i < n_fl && i < MAX_FN fuel MAX_FN {
+        let s = fl_sym[i];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let b = ses_body_of(i);
+        if b < MAX_TOK {
+            let e = ses_body_end(b);
+            let k = b;
+            while k < e && k < MAX_TOK fuel MAX_TOK {
+                if un_tk(k) == TK_IDENT && un_tv(k) == S_RETURN && un_tk(k + 1) == TK_IDENT && un_tv(k + 1) == S_SYSCALL6 && un_fork_at(k + 1) {
+                    un_forker[s] = 1;
+                }
+                k = k + 1;
+            }
+        }
+        i = i + 1;
+    }
     return 0;
 }
 
@@ -879,6 +1184,7 @@ fn un_set_ref(n: u64, r: u64) -> u64 {
         un_isl[n] = un_li[un_nlog];
         un_chk[n] = un_lc[un_nlog];
         un_ref[n] = un_lr[un_nlog];
+        un_fg[n] = un_lg[un_nlog];
         ses_undo(un_nlog, n);
     }
     return 0;
@@ -933,6 +1239,10 @@ fn un_stmt() -> u64 {
         return 0;
     }
     if eat_kw(S_WHILE) {
+        un_fuel_cover(tp, line);
+        if un_loop_forks(tp) {
+            un_forked();
+        }
         un_expr(1);
         ses_barg(ses_tmp, line);
         want_kw(S_FUEL);
@@ -996,6 +1306,9 @@ fn un_stmt() -> u64 {
         }
         if x != 0 && un_ref[x - 1] != 0 {
             un_set_ref(x - 1, 0);
+        }
+        if x != 0 {
+            un_fresh(x - 1);
         }
     } else {
         ses_expr_stmt(ses_tmp, line);
@@ -1213,6 +1526,7 @@ fn un_func(i: u64) -> u64 {
     un_inck = sf_is_checked(i);
     un_cf = un_file_of(fl_tok[i]);
     tp = fl_tok[i];
+    un_nfork = 0;
     ses_fstart();
     want_p(P_LP);
     let k = 0;
@@ -1275,6 +1589,7 @@ fn un_check() -> u64 {
         return 0;
     }
     un_sigs();
+    un_forkers();
     ses_noret_all();
     ses_park_all();
     ses_sigs();
