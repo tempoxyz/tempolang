@@ -34,7 +34,8 @@ const tlg_tip20_node_S_uri_recipient = 24;
 const tlg_tip20_node_S_out_rcpt = 25;
 const tlg_tip20_node_S_uri_rpt = 26;
 const tlg_tip20_node_S_uri_bal = 27;
-const tlg_tip20_node_S_pre_t8 = 28;
+const tlg_tip20_node_S_strings = 28;
+const tlg_tip20_node_S_pre_t8 = 29;
 const tlg_tip20_node_O_balance_of = 0;
 const tlg_tip20_node_O_allowance_of = 1;
 const tlg_tip20_node_O_get_total_supply = 2;
@@ -298,7 +299,7 @@ fn tlg_tip20_node_get_pending_rewards(a: u64) -> u64 {
         tlg_tip20_node_get(w + 1056, 27, a, w);
         lr_copy(w + 64, w + 1056);
         c = 0;
-        tlg_tip20_node_get(w + 1056, 28, w, w);
+        tlg_tip20_node_get(w + 1056, 29, w, w);
         lr_set(w + 1088, 1, 0, 0, 0);
         if lr_cmp(w + 1056, w + 1088) == 1 {
             c = 1;
@@ -836,6 +837,109 @@ var tlg_tip20_node_m: u64;
 var tlg_tip20_node_err: u64;
 var tlg_tip20_node_gx: [u8; 128];
 var tlg_tip20_node_hk: u64;
+
+// ---- record views (gen0: node slot C = N rec W word K .., packed B) ----
+// Records: element i of a Vec of W-word structs at slot N, its word K at
+// keccak256(pad32(N)) + W i + K, read whole as the reference's Storable
+// load (each word metered in order, a string's head word, then its data
+// words) and returned as an ABI tuple: a static field right-aligned in its
+// word, a string as its offset and tail. tlg_tip20_node_vb: the record's base slot 0,
+// word slot 32, word 64, string data base 96, data slot 128, data word
+// 160, list base 192, list slot 224.
+var tlg_tip20_node_vb: u64;
+var tlg_tip20_node_verr: u64;
+
+fn tlg_tip20_node_vbuf() -> u64 {
+    if tlg_tip20_node_vb == 0 {
+        tlg_tip20_node_vb = nd_alloc(256);
+        hd_zero(tlg_tip20_node_vb, 256);
+    }
+    return tlg_tip20_node_vb;
+}
+
+// The string whose head word is slot s32, as an ABI string at np_o() + at
+// (bytes_like.rs: a short one in its head, its length half of byte 31; a
+// long one's length half its head, its data from keccak256(s32)): the
+// bytes written, or 0 with tlg_tip20_node_verr set.
+fn tlg_tip20_node_vstr(s32: u64, at: u64) -> u64 {
+    let b = tlg_tip20_node_vbuf();
+    let r = np_sload(np_t20_a, s32, b + 64);
+    if r != NP_OK {
+        tlg_tip20_node_verr = r;
+        return 0;
+    }
+    let o = np_o();
+    if at > NP_OUTCAP - 64 {
+        // unreachable: a read past 16 MiB of output costs more gas than a block holds
+        tlg_tip20_node_verr = np_uns(148);
+        return 0;
+    }
+    if (load8(b + 95) & 1) == 0 {
+        let l = load8(b + 95) / 2;
+        if l > 31 {
+            // unreachable: Rust Fatal (a short head's length); only the precompile writes heads
+            tlg_tip20_node_verr = np_uns(142);
+            return 0;
+        }
+        np_u64_32(o + at, l);
+        if l == 0 {
+            return 32;
+        }
+        hd_zero(o + at + 32, 32);
+        hd_copy(o + at + 32, b + 64, l);
+        return 64;
+    }
+    if hd_iszero(b + 64, 24) == 0 || np_be(b + 88, 8) / 2 > 0xffffffff {
+        // a length past u32: Panic(0x11), as the reference's checked load
+        np_rev(0x4e487b71);
+        hd_zero(np_o() + 4, 32);
+        store8(np_o() + 35, 17);
+        np_out_len = 36;
+        tlg_tip20_node_verr = NP_REV;
+        return 0;
+    }
+    let l = np_be(b + 88, 8) / 2;
+    let w = (l + 31) / 32 * 32;
+    if at + 32 + w > NP_OUTCAP {
+        // unreachable: a string past 16 MiB costs more gas than a block holds
+        tlg_tip20_node_verr = np_uns(148);
+        return 0;
+    }
+    np_u64_32(o + at, l);
+    keccak256(s32, 32, b + 96);
+    let i = 0;
+    while i * 32 < l fuel 524288 {
+        np_slot_add(b + 128, b + 96, i);
+        r = np_sload(np_t20_a, b + 128, b + 160);
+        if r != NP_OK {
+            tlg_tip20_node_verr = r;
+            return 0;
+        }
+        let c = l - i * 32;
+        if c > 32 {
+            c = 32;
+        }
+        hd_zero(o + at + 32 + i * 32, 32);
+        hd_copy(o + at + 32 + i * 32, b + 160, c);
+        i = i + 1;
+    }
+    return 32 + w;
+}
+
+// A text cell's view (view text C = SEL): the string whose head is slot
+// n as the call's one ABI string.
+fn tlg_tip20_node_vtext(n: u64) -> u64 {
+    let b = tlg_tip20_node_vbuf();
+    hd_u64_32(b + 32, n);
+    tlg_tip20_node_verr = NP_OK;
+    np_u64_32(np_o(), 32);
+    let l = tlg_tip20_node_vstr(b + 32, 32);
+    if tlg_tip20_node_verr != NP_OK {
+        return tlg_tip20_node_verr;
+    }
+    np_out_len = 32 + l;
+    return NP_OK;
+}
 var tlg_tip20_node_in_policy_id: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
@@ -2060,6 +2164,18 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         }
         np_out_len = 0;
         return NP_OK;
+    }
+    if sel == 0x06fdde03 {
+        return tlg_tip20_node_vtext(2);
+    }
+    if sel == 0x95d89b41 {
+        return tlg_tip20_node_vtext(3);
+    }
+    if sel == 0xe5a6b10f {
+        return tlg_tip20_node_vtext(4);
+    }
+    if sel == 0x6bb38b28 {
+        return tlg_tip20_node_vtext(5);
     }
     return np_tip20_rest(c20, inp, n, sel);
 }

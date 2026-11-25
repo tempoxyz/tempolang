@@ -1,6 +1,7 @@
 // gen0 must accept (tests/gen0/run.sh): record view cells (node slot C = N
 // rec W word K: a field, a whole word, a string and a hidden field), an
-// abi's returns rec G and a view rec .. each over a packed list (the node
+// abi's returns rec G, a view rec .. each over a packed list and text
+// cells' views (a scalar and a map of strings at N + K; the node
 // runs the generated validator_config_v2_node module, which
 // tests/node/pcvec/vc2_records.txt checks against the reference)
 ledger rct;
@@ -13,6 +14,8 @@ state r_c: map[u64] u256;
 state lst: map[u64] u256;
 state ln: u256;
 state at: u256;
+state t_one: bytes32;
+state t_many: map[u64] bytes32;
 
 op get(i: u64) {
     require i < n else NotFound;
@@ -31,4 +34,8 @@ node ghost at;
 node abi_group rct;
 node abi get = 0x11111111 returns rec at;
 node view rec = 0x22222222 each lst ln;
+node slot t_one = 5 text;
+node slot t_many = 7 text;
+node view text t_one = 0x33333333;
+node view text t_many 2 = 0x44444444;
 node revert NotFound = 0x580e542f;

@@ -993,23 +993,6 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
     return NP_OK;
 }
 
-// A string field (Solidity short / long string layout), ABI-encoded.
-fn np_t20_view_string(tok: Tip20Addr, s: u64) -> u64 {
-    let npo1 = np_o();
-    hd_zero(npo1, 64);
-    store8(npo1 + 31, 32);
-    let r = np_t20_load_str(tok, s, npo1 + 64, NP_OUTCAP - 64);
-    if r != NP_OK {
-        return r;
-    }
-    let n = np_sl;
-    hd_put64be(npo1 + 56, n);
-    let w = (n + 31) / 32 * 32;
-    hd_zero(npo1 + 64 + n, w - n);
-    np_out_len = 64 + w;
-    return NP_OK;
-}
-
 // Calldata shorter than the call's static arguments, or a call whose
 // decode failed (np_abi_ok, pc_abi.tl): alloy's decode fails -> empty revert.
 fn np_need(n: u64, nargs: u64) -> u64 {
@@ -1225,15 +1208,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, op: u64) -> u64 {
     let am = np_tw(11);
     let k = np_tb(20);
     let v = np_tb(21);
-    if op == 16 {
-        return np_t20_view_string(tok, 2);
-    }
-    if op == 17 {
-        return np_t20_view_string(tok, 3);
-    }
-    if op == 18 {
-        return np_t20_view_string(tok, 4);
-    }
     if op == 32 || op == 38 {
         // burnBlocked(from, amount) / burnAt(from, amount)
         if np_need(n, 2) == 0 {
@@ -1248,9 +1222,6 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, op: u64) -> u64 {
             return np_t20_burn_at(tok, caller20, np_arg_addr(inp, 0), am);
         }
         return np_t20_burn_blocked(tok, caller20, np_arg_addr(inp, 0), am);
-    }
-    if op == 39 {
-        return np_t20_view_string(tok, 5);   // logoURI()
     }
     if op == 40 {
         // setLogoURI(string)

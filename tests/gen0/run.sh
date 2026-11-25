@@ -100,14 +100,18 @@ else
 fi
 # rec.tl: record view cells (node slot C = N rec W word K: element i's word
 # K at keccak256(pad32(N)) + W i, a field, a whole word, a string, a hidden
-# field), an abi's returns rec G and a view rec .. each over a packed list;
+# field), an abi's returns rec G, a view rec .. each over a packed list and
+# text cells' views (text.tl: text cells alone, without a record);
 # the node runs the generated validator_config_v2_node module, which
 # tests/node/pcvec/vc2_records.txt checks against the reference
 if "$T/gen0" "$D/rec.tl" tlrc > "$T/rec.mod.tl" && grep -q 'fn tlrc_vrec(i: u64, at: u64)' "$T/rec.mod.tl" &&
    grep -c 'n = tlrc_vstr(b + 32, at + t);' "$T/rec.mod.tl" | grep -qx 1 && grep -q 'hd_copy(o + 108, b + 64 + 4, 20);' "$T/rec.mod.tl" &&
    grep -q 'let g = np_be(b + 64 + 28 - 4 \* (i % 8), 4);' "$T/rec.mod.tl" && grep -q 'return tlrc_vone(tlrc_nw() + 640);' "$T/rec.mod.tl" &&
-   grep -q 'return tlrc_veach();' "$T/rec.mod.tl" && ! grep -q 'S_r_key {' "$T/rec.mod.tl"; then
-  echo "PASS gen0 rec: record view cells, returns rec G and a view rec each"
+   grep -q 'return tlrc_veach();' "$T/rec.mod.tl" && ! grep -q 'S_r_key {' "$T/rec.mod.tl" &&
+   grep -q 'return tlrc_vtext(5);' "$T/rec.mod.tl" && grep -q 'return tlrc_vtext(9);' "$T/rec.mod.tl" &&
+   "$T/gen0" "$D/text.tl" tlx > "$T/text.mod.tl" && grep -q 'return tlx_vtext(1);' "$T/text.mod.tl" &&
+   grep -q 'fn tlx_vstr(s32: u64, at: u64)' "$T/text.mod.tl" && ! grep -q 'fn tlx_vrec' "$T/text.mod.tl"; then
+  echo "PASS gen0 rec: record view cells, returns rec G, a view rec each and text views"
 else
   echo "FAIL gen0 rec: gen0 rejects tests/gen0/rec.tl or its module lacks the record views"; fail=1
 fi

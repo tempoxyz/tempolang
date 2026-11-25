@@ -52,6 +52,11 @@
 // getPendingRewards(account) (the struct, then before T8 for a
 // self-delegated holder with a balance the accrual balance * (global -
 // own reward per token) / 1e18, checked; the result a u128, checked).
+// Slice 8: the string views name(), symbol(), currency() and logoURI()
+// (slots 2..5, Solidity strings: bytes_like.rs, a short one in its head,
+// a long one's data words from keccak256(slot), each metered; a long
+// length past u32 is Panic(0x11)), each returned as one ABI string; the
+// prelude gates logoURI before T5.
 ledger tip20_node;
 
 const DECIMALS: u256 = 6;
@@ -115,6 +120,9 @@ state uri_recipient: map[address] address;
 state out_rcpt: address;
 state uri_rpt: map[address] u256;
 state uri_bal: map[address] u256;
+// the token's strings at slots 2 + K (name 0, symbol 1, currency 2,
+// logo_uri 3; their ids), read only by their views
+state strings: map[u64] bytes32;
 extern pre_t8: bool;
 
 op balance_of(who: address) {
@@ -383,6 +391,11 @@ node slot uri_recipient = 17 field 12 20;
 node ghost out_rcpt;
 node slot uri_rpt = 17 word 1;
 node slot uri_bal = 17 word 2;
+node slot strings = 2 text;
+node view text strings 0 = 0x06fdde03;
+node view text strings 1 = 0x95d89b41;
+node view text strings 2 = 0xe5a6b10f;
+node view text strings 3 = 0x6bb38b28;
 node fork_before pre_t8 = T8;
 node revert UnderOverflow = panic 0x11;
 node ghost out;
