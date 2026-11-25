@@ -2891,6 +2891,7 @@ const V2R_RGHB = 4096;            // header: head @0 (the node's) | tail @8 (the
 
 var v2r_rg: u64;
 var v2r_rgh: u64;
+var v2r_rgpid: u64;               // the ring's one writer (the node)
 var v2r_slblk: u64;               // the sealer: the block of the notes it reads
 var v2r_slmax: u64;               // the sealer: the highest block it planned
 var v2r_slnotes: u64;
@@ -2903,6 +2904,7 @@ fn v2r_rg_init() -> u64 {
     }
     v2r_rg = v2r_shm(V2R_RGB);
     v2r_rgh = v2r_shm(V2R_RGHB);
+    v2r_rgpid = v2r_getpid();
     return 0;
 }
 
@@ -2930,6 +2932,11 @@ fn v2r_rg_init() -> u64 {
 // The node: the next entry, or 0 when the ring is full (dropped, counted).
 fn v2r_rg_slot() -> u64 {
     if v2r_rg_on() == 0 {
+        return 0;
+    }
+    if v2r_getpid() != v2r_rgpid {
+        // a forked copy of the node (a speculative build, a worker): the
+        // ring has one writer, the process that mapped it
         return 0;
     }
     let h = v2r_rghp();
@@ -2967,7 +2974,7 @@ fn v2r_rg_push() -> u64 {
 // The node: block n starts (its first call) or ends (a repeat), at the
 // published view seq.
 fn v2r_rg_block(n: u64, seq: u64) -> u64 {
-    if v2r_rg_on() == 0 {
+    if v2r_rg_on() == 0 || v2r_getpid() != v2r_rgpid {
         return 0;
     }
     pf_w64(v2r_rghp(), V2R_RGHB, 24, n);
