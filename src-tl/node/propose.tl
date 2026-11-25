@@ -698,185 +698,27 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
     return 0;
 }
 
-// ---- classification shipped by the admission process (TL_SPLITVAL) ----
-// pr_classify's result depends on a transaction's bytes and the fork only,
-// so the split mempool process (node/val_rpc.tl spv_sink) classifies each
-// new transaction it hands the builder, with this same code over a slot of
-// its own otherwise unused mempool, and sends the fields as a ready record
-// (type 4) ahead of the transaction's. The builder keeps them in pr_cx (one
-// entry per hash's low bits, the full hash checked) and pr_classify takes
-// them instead of decoding, re-encoding and hashing the transaction on the
-// validator's thread: at ~9.5k tx/s on bloat10gf that was ~50 ms of each
-// block's selection (cls_us). An entry: +0 the hash, +32 the fork + 1, +40
-// PR_CU words (pr_g .. pr_timec), +184 PR_CW 32-byte words (pr_from ..
-// pr_prw), +472 pr_klim's PR_KL * 64. TL_CLS_SHIP=0 (the mempool
-// process's environment) sends none. PR_CLS_CHK = 1 builds a check: the
-// builder classifies every entry itself as well and exits 62 when its own
-// fields differ from the shipped ones.
-const PR_CU = 18;
-const PR_CW = 9;
-const PR_CB = 728;
-const PR_CXN = 65536;
-const PR_CLS_CHK = 0;
-var pr_cx: u64;                    // PR_CXN entries of PR_CB (filled in the builder)
-var pr_cxp: u64;                   // PR_CLS_CHK: the shipped entry of the slot being classified
-var pr_cxt: u64;                   // PR_CB scratch
-var pr_cxts: u64;                  // pr_cls_ship's clock (ms)
-var vt_n_cls_ship: u64;            // mempool process: entries sent
-var vt_n_cls_put: u64;             // builder: entries kept
-var vt_n_cls_take: u64;            // builder: classifications taken
-var vt_n_cls_chk: u64;             // PR_CLS_CHK: entries compared
-
-@once fn pr_cx_init() -> u64 {
-    if pr_cxt != 0 { return 0; }
-    pr_init();
-    pr_cxt = arena_alloc(PR_CB);
-    pr_cx = arena_alloc(PR_CXN * PR_CB);   // touched only where entries arrive
-    return 0;
-}
-
-// Slot s's classification into the PR_CB bytes at o (+40 on).
-fn pr_cx_pack(s: u64, o: u64) -> u64 {
-    store64(o + 40, pr_g[s]);
-    store64(o + 48, pr_pay[s]);
-    store64(o + 56, pr_hf[s]);
-    store64(o + 64, pr_hs[s]);
-    store64(o + 72, pr_nchk[s]);
-    store64(o + 80, pr_non[s]);
-    store64(o + 88, pr_va[s]);
-    store64(o + 96, pr_vb[s]);
-    store64(o + 104, pr_fk[s]);
-    store64(o + 112, pr_kc[s]);
-    store64(o + 120, pr_kty[s]);
-    store64(o + 128, pr_kka[s]);
-    store64(o + 136, pr_kl[s]);
-    store64(o + 144, pr_gapc[s]);
-    store64(o + 152, pr_feec[s]);
-    store64(o + 160, pr_mf[s]);
-    store64(o + 168, pr_bfc[s]);
-    store64(o + 176, pr_timec[s]);
-    mem_copy(o + 184, pr_from + 32 * s, 32);
-    mem_copy(o + 216, pr_nkey + 32 * s, 32);
-    mem_copy(o + 248, pr_xh + 32 * s, 32);
-    mem_copy(o + 280, pr_ftok + 32 * s, 32);
-    mem_copy(o + 312, pr_maxw + 32 * s, 32);
-    mem_copy(o + 344, pr_payer + 32 * s, 32);
-    mem_copy(o + 376, pr_kid + 32 * s, 32);
-    mem_copy(o + 408, pr_mfw + 32 * s, 32);
-    mem_copy(o + 440, pr_prw + 32 * s, 32);
-    mem_copy(o + 472, pr_klim + s * PR_KL * 64, PR_KL * 64);
-    return 0;
-}
-
-// Slot s's classification from the PR_CB bytes at o.
-fn pr_cx_unpack(s: u64, o: u64) -> u64 {
-    pr_g[s] = load64(o + 40);
-    pr_pay[s] = load64(o + 48);
-    pr_hf[s] = load64(o + 56);
-    pr_hs[s] = load64(o + 64);
-    pr_nchk[s] = load64(o + 72);
-    pr_non[s] = load64(o + 80);
-    pr_va[s] = load64(o + 88);
-    pr_vb[s] = load64(o + 96);
-    pr_fk[s] = load64(o + 104);
-    pr_kc[s] = load64(o + 112);
-    pr_kty[s] = load64(o + 120);
-    pr_kka[s] = load64(o + 128);
-    pr_kl[s] = load64(o + 136);
-    pr_gapc[s] = load64(o + 144);
-    pr_feec[s] = load64(o + 152);
-    pr_mf[s] = load64(o + 160);
-    pr_bfc[s] = load64(o + 168);
-    pr_timec[s] = load64(o + 176);
-    mem_copy(pr_from + 32 * s, o + 184, 32);
-    mem_copy(pr_nkey + 32 * s, o + 216, 32);
-    mem_copy(pr_xh + 32 * s, o + 248, 32);
-    mem_copy(pr_ftok + 32 * s, o + 280, 32);
-    mem_copy(pr_maxw + 32 * s, o + 312, 32);
-    mem_copy(pr_payer + 32 * s, o + 344, 32);
-    mem_copy(pr_kid + 32 * s, o + 376, 32);
-    mem_copy(pr_mfw + 32 * s, o + 408, 32);
-    mem_copy(pr_prw + 32 * s, o + 440, 32);
-    mem_copy(pr_klim + s * PR_KL * 64, o + 472, PR_KL * 64);
-    return 0;
-}
-
-// The mempool process: transaction p[0..n) (hash h32) classified into the
-// PR_CB bytes at out; PR_CB, or 0 when it is refused or not new.
+// The mempool process: transaction p[0..n) (hash h32) classified into
+// node/pr_cls.tl's PR_CB bytes at out; PR_CB, or 0 when refused or not new.
+var pr_cxts: u64;                  // its clock (ms)
 fn pr_cls_ship(p: u64, n: u64, h32: u64, out: u64) -> u64 {
-    pr_cx_init();
+    pr_init();
     pr_cxts = imp_now_ms();
-    let ts = pr_cxts;
-    let hf = imp_hf_at(ts / 1000);
-    mp_hh_pre = h32;
-    let r = mp_add(p, n);
-    mp_hh_pre = 0;
-    if r != 1 { return 0; }
-    let s = mp_find(h32);
+    let hf = imp_hf_at(pr_cxts / 1000);
+    let s = pr_cx_slot(p, n, h32);
     if s == MP_NONE { return 0; }
-    rcw_jp[s] = 0;
-    let len = 0;
-    if pr_classify(s, ts, 0, hf) == 1 && mp_st[s] == MP_OK {
-        mem_copy(out, h32, 32);
-        store64(out + 32, hf + 1);
-        pr_cx_pack(s, out);
-        len = PR_CB;
-        vt_n_cls_ship = vt_n_cls_ship + 1;
-    }
+    let ok = pr_classify(s, pr_cxts, 0, hf);
     pr_unlink(s);
-    if mp_st[s] != MP_FREE { mp_drop(s); }
-    return len;
-}
-
-// The builder: a shipped entry (ready record type 4) kept.
-fn pr_cls_put(o: u64, n: u64) -> u64 {
-    if n != PR_CB { return 0; }
-    pr_cx_init();
-    mem_copy(pr_cx + (load64(o) & (PR_CXN - 1)) * PR_CB, o, PR_CB);
-    vt_n_cls_put = vt_n_cls_put + 1;
-    return 1;
-}
-
-// pr_classify of slot s under fork hf from its shipped entry: 1 taken.
-fn pr_cls_take(s: u64, hf: u64) -> u64 {
-    pr_cxp = 0;
-    if pr_cxt == 0 || vt_n_cls_put == 0 { return 0; }
-    let h = mp_h + s * 32;
-    let e = pr_cx + (load64(h) & (PR_CXN - 1)) * PR_CB;
-    if load64(e + 32) != hf + 1 || mem_eq(e, h, 32) == 0 { return 0; }
-    if PR_CLS_CHK == 1 { pr_cxp = e; return 0; }
-    pr_cx_unpack(s, e);
-    store64(e + 32, 0);
-    rcw_jp[s] = 0;
-    mp_st[s] = MP_OK;
-    vt_n_cls_take = vt_n_cls_take + 1;
-    return 1;
-}
-
-// PR_CLS_CHK: slot s as pr_classify left it against its shipped entry.
-fn pr_cls_chk(s: u64) -> u64 {
-    if pr_cxp == 0 { return 0; }
-    pr_cx_pack(s, pr_cxt);
-    if mem_eq(pr_cxt + 40, pr_cxp + 40, PR_CB - 40) == 0 { exit(62); }
-    pr_cxp = 0;
-    vt_n_cls_chk = vt_n_cls_chk + 1;
-    return 0;
+    return pr_cx_out(s, ok, hf, h32, out);
 }
 
 // Decodes mempool entry s alone (a block holding only it) and classifies
 // it under fork hf: 1 usable, 0 refused (and dropped).
 fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
-    if mp_st[s] == MP_OK && pr_hf[s] == hf + 1 {
-        return 1;
-    }
+    if mp_st[s] == MP_OK && pr_hf[s] == hf + 1 { return 1; }
     pr_unlink(s);
-    if rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK && load64(rcw_res + RCW_C_HF) == hf + 1 {
-        return rcw_take_cls(s, hf);
-    }
-    if pr_cls_take(s, hf) == 1 {
-        if pr_lhf == hf + 1 { pr_link(s); }
-        return 1;
-    }
+    if rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK && load64(rcw_res + RCW_C_HF) == hf + 1 { return rcw_take_cls(s, hf); }
+    if pr_cls_take(s, hf) == 1 { if pr_lhf == hf + 1 { pr_link(s); } return 1; }
     // (pr_select is filling pr_sel: keep its first entry and count)
     let keep = pr_sel[0];
     let keepn = pr_nsel;
@@ -928,12 +770,8 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     if ty == TxType.Tempo {
         let fb = fld(c, 8);
         let fa = fld(c, 9);
-        if pl[fb] <= 8 {
-            pr_vb[s] = pv[fb];
-        }
-        if pl[fa] <= 8 {
-            pr_va[s] = pv[fa];
-        }
+        if pl[fb] <= 8 { pr_vb[s] = pv[fb]; }
+        if pl[fa] <= 8 { pr_va[s] = pv[fa]; }
     }
     // the sender: a worker's (rcw_worker ran recover_sender on the same
     // bytes), else the sender cache's (mempool.tl sc_get), else recovered
@@ -959,15 +797,11 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
                 dfr = 1;
                 if ty == TxType.Tempo {
                     let nk = fld(c, T_NONCE_KEY);
-                    if pp[fld(c, T_FEE_PAYER)] != 0 || pl[nk] > 32 || (pl[nk] != 0 && pr_is_max(nk) == 1) {
-                        dfr = 0;
-                    }
+                    if pp[fld(c, T_FEE_PAYER)] != 0 || pl[nk] > 32 || (pl[nk] != 0 && pr_is_max(nk) == 1) { dfr = 0; }
                 }
             }
             let pos = srq_n;
-            if dfr == 1 {
-                pos = srq_arm(pr_from + s * 32);
-            }
+            if dfr == 1 { pos = srq_arm(pr_from + s * 32); }
             rs = recover_sender(t, pr_from + s * 32);
             srq_disarm();
             if dfr == 1 && srq_n > pos {

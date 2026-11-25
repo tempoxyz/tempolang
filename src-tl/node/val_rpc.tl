@@ -816,19 +816,13 @@ var spv_rn: u64;
 fn spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 {
     let w = load64(spv_ctl + cw);
     let r = load64(spv_ctl + cr);
-    if w == r {
-        return 0;
-    }
+    if w == r { return 0; }
     spv_cg(base, cap, r, bufaddr(spv_hdr), 16);
     let len = load64(bufaddr(spv_hdr));
     let typ = load64(bufaddr(spv_hdr) + 8);
-    if len < 16 || len - 16 > dcap || w - r < len {
-        syscall6(60, 9, 0, 0, 0, 0, 0);
-    }
+    if len < 16 || len - 16 > dcap || w - r < len { syscall6(60, 9, 0, 0, 0, 0, 0); }
     spv_rn = len - 16;
-    if spv_rn > 0 {
-        spv_cg(base, cap, r + 16, dst, spv_rn);
-    }
+    if spv_rn > 0 { spv_cg(base, cap, r + 16, dst, spv_rn); }
     store64(spv_ctl + cr, r + len);
     if typ == 3 && st_fetch == 1 {
         st_back(ST_BK_WARM, 0, dst, spv_rn);
@@ -872,16 +866,11 @@ fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
     store64(rh + 144, n);
     if st_fetch == 1 {
         let wn = st_back(ST_BK_WARM, bufaddr(spv_wq), 0, 0);
-        if wn > 0 {
-            spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 3, load64(bufaddr(spv_wq)), wn, 0, 0);
-        }
+        if wn > 0 { spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 3, load64(bufaddr(spv_wq)), wn, 0, 0); }
     }
-    // its classification first (node/propose.tl pr_cls_ship; TL_CLS_SHIP=0: none)
+    // its classification first (node/pr_cls.tl; TL_CLS_SHIP=0: none)
     if vr_cls == 0 { vr_cls = 1 + imp_env(bufaddr(vr_k_cls), 12, 1); }
-    if vr_cls == 2 && pl_sink_new == 1 {
-        let cn = pr_cls_ship(p, n, h32, bufaddr(spv_cxo));
-        if cn > 0 { spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 4, bufaddr(spv_cxo), cn, 0, 0); }
-    }
+    if vr_cls == 2 && pl_sink_new == 1 && pr_cls_ship(p, n, h32, bufaddr(spv_cxo)) > 0 { spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 4, bufaddr(spv_cxo), PR_CB, 0, 0); }
     if spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, 152, p, n) == 0 {
         // counted (pl_sink_lost): the pool offers it again after the block
         spv_n_rdrop = spv_n_rdrop + 1;
@@ -890,9 +879,7 @@ fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
     }
     spv_n_rput = spv_n_rput + 1;
     vr_n_sink = vr_n_sink + 1;
-    if pl_sink_new == 0 {
-        vr_n_reoffer = vr_n_reoffer + 1;
-    }
+    if pl_sink_new == 0 { vr_n_reoffer = vr_n_reoffer + 1; }
     return 1;
 }
 
