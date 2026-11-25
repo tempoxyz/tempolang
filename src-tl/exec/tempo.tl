@@ -1921,8 +1921,29 @@ const PX_WSLB = 786432;     // 8 * PX_WSMAX
     }
     return h;
 }
+// px_whk's account half of the last account and tag it hashed: most slot
+// notes and lookups are one token's balances.
+var px_wk0: u64;
+var px_wk1: u64;
+var px_wk2: u64;
+var px_wkt: u64;
+var px_wkh: u64;
+var px_wkv: u64;              // 1: px_wkh holds the account half
 @span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_whk(a20: u64, k32: u64, tag: u64) -> u64 {
-    let h = sx_mix(px_wh0(a20, tag)) ^ wmul(w_ld(k32, 0), SX_K1) ^ wmul(w_ld(k32, 1), SX_K3) ^ wmul(w_ld(k32, 2), SX_K2) ^ wmul(w_ld(k32, 3), 0x2545F4914F6CDD1D);
+    let a0 = load64(a20);
+    let a1 = load64(a20 + 8);
+    let a2 = load64(a20 + 12);
+    let ha = px_wkh;
+    if px_wkv == 0 || a0 != px_wk0 || a1 != px_wk1 || a2 != px_wk2 || tag != px_wkt {
+        ha = sx_mix(a0 ^ wmul(a1, SX_K3) ^ wmul(a2 ^ tag, SX_K2));   // px_wh0's
+        px_wk0 = a0;
+        px_wk1 = a1;
+        px_wk2 = a2;
+        px_wkt = tag;
+        px_wkh = ha;
+        px_wkv = 1;
+    }
+    let h = ha ^ wmul(w_ld(k32, 0), SX_K1) ^ wmul(w_ld(k32, 1), SX_K3) ^ wmul(w_ld(k32, 2), SX_K2) ^ wmul(w_ld(k32, 3), 0x2545F4914F6CDD1D);
     h = sx_mix(h);
     if h == 0 {
         return 1;
