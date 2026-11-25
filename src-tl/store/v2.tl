@@ -242,6 +242,9 @@ var v2_rehash: u64;
     v2_ssd = mpt_block(V2_SSCAP, 1);
     v2_so = mpt_block(V2_SOB, 1);
     v2_so2 = mpt_block(V2_SOB, 1);
+    // the staged sort's prefixes (v2_rsort)
+    v2_rk0 = mpt_block(V2_RKB, 1);
+    v2_rk1 = mpt_block(V2_RKB, 1);
     v2_la = mpt_block(V2_LRB, 1);
     v2_lb = mpt_block(V2_LRB, 1);
     v2_lc = mpt_block(V2_LRB, 1);
@@ -2288,6 +2291,151 @@ fn v2_sort(kind: u64, base: u64, n: u64) -> u64 {
     return 0;
 }
 
+// --- the staged sort by radix ---
+// The keys are hashes: a stable LSD radix sort (8 passes of 8 bits, a pass
+// skipped when every key has the same digit) on a 64-bit prefix of each
+// id's key (slots: the owner's first 4 bytes, then the slot's; accounts:
+// the first 8 bytes), then the runs of equal prefixes put in full order by
+// v2_cmp_id (insertion). The same order as v2_sort's, in O(n) for random
+// keys. Small counts go to v2_sort.
+
+const V2_RKB = 33554432;          // V2_SSCAP u64 prefixes
+var v2_rk0: u64;
+var v2_rk1: u64;
+var v2_rcnt: [u64; 256];
+var v2_rsorts: u64;
+
+@span(return, 8) fn v2_rkp(a: u64, i: u64) -> u64 {
+    if i >= V2_SSCAP {
+        exit(V2_HALT);
+    }
+    if a == 0 {
+        if v2_rk0 == 0 {
+            exit(V2_HALT);
+        }
+        return mpt_sl(v2_rk0, V2_RKB, 8 * i, 8);
+    }
+    if v2_rk1 == 0 {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2_rk1, V2_RKB, 8 * i, 8);
+}
+
+// The 64-bit prefix of id's key (kind 0 a staged slot, 1 an account).
+fn v2_rkey(kind: u64, id: u64) -> u64 {
+    if kind == 0 {
+        let r = v2_ssp(id);
+        return (v2_k8(r) & 0xFFFFFFFF00000000) | (v2_k8(mpt_sl(r, V2_SSE, 32, 8)) >> 32);
+    }
+    return v2_k8(mpt_sl(v2_sap(id), V2_SAE, 32, 8));
+}
+
+// Sort the n ids at so[base..base + n) by key, as v2_sort (so2 and the
+// prefix arrays as scratch).
+fn v2_rsort(kind: u64, base: u64, n: u64) -> u64 {
+    if n < 64 || n > V2_SSCAP {
+        return v2_sort(kind, base, n);
+    }
+    if v2_rk0 == 0 || v2_rk1 == 0 {
+        return v2_sort(kind, base, n);
+    }
+    v2_rsorts = wadd(v2_rsorts, 1);
+    let i = 0;
+    while i < n && i < V2_SSCAP fuel V2_SSCAP {
+        store64(v2_rkp(0, i), v2_rkey(kind, v2_u32(0, wadd(base, i))));
+        i = i + 1;
+    }
+    let src = 0;
+    let pass = 0;
+    while pass < 8 fuel 8 {
+        let sh = 8 * pass;
+        let d = 0;
+        while d < 256 fuel 256 {
+            v2_rcnt[d] = 0;
+            d = d + 1;
+        }
+        let q = 0;
+        while q < n && q < V2_SSCAP fuel V2_SSCAP {
+            let dg = (load64(v2_rkp(src, q)) >> sh) & 255;
+            v2_rcnt[dg] = wadd(v2_rcnt[dg], 1);
+            q = q + 1;
+        }
+        let one = 0;
+        let pos = 0;
+        let d2 = 0;
+        while d2 < 256 fuel 256 {
+            let t = v2_rcnt[d2];
+            if t == n {
+                one = 1;
+            }
+            v2_rcnt[d2] = pos;
+            pos = wadd(pos, t);
+            d2 = d2 + 1;
+        }
+        if one == 0 {
+            let dst = 1;
+            if src == 1 {
+                dst = 0;
+            }
+            let q2 = 0;
+            while q2 < n && q2 < V2_SSCAP fuel V2_SSCAP {
+                let k = load64(v2_rkp(src, q2));
+                let dg2 = (k >> sh) & 255;
+                let p = v2_rcnt[dg2];
+                v2_rcnt[dg2] = wadd(p, 1);
+                store64(v2_rkp(dst, p), k);
+                v2_u32w(dst, wadd(base, p), v2_u32(src, wadd(base, q2)));
+                q2 = q2 + 1;
+            }
+            src = dst;
+        }
+        pass = pass + 1;
+    }
+    if src == 1 {
+        let c = 0;
+        while c < n && c < V2_SSCAP fuel V2_SSCAP {
+            store64(v2_rkp(0, c), load64(v2_rkp(1, c)));
+            v2_u32w(0, wadd(base, c), v2_u32(1, wadd(base, c)));
+            c = c + 1;
+        }
+    }
+    // equal prefixes: full order inside each run
+    let rs = 0;
+    let runs = 0;
+    while rs < n && rs < V2_SSCAP && runs < V2_SSCAP fuel V2_SSCAP {
+        runs = runs + 1;
+        let ks = load64(v2_rkp(0, rs));
+        let re = wadd(rs, 1);
+        let it = 0;
+        while re < n && re < V2_SSCAP && it < V2_SSCAP fuel V2_SSCAP {
+            if load64(v2_rkp(0, re)) != ks {
+                break;
+            }
+            re = re + 1;
+            it = it + 1;
+        }
+        let a = wadd(rs, 1);
+        while a < re && a < V2_SSCAP fuel V2_SSCAP {
+            let x = v2_u32(0, wadd(base, a));
+            let b = a;
+            let it2 = 0;
+            while b > rs && it2 < V2_SSCAP fuel V2_SSCAP {
+                let y = v2_u32(0, wadd(base, wsub(b, 1)));
+                if v2_cmp_id(kind, x, y) != 0 {
+                    break;
+                }
+                v2_u32w(0, wadd(base, b), y);
+                b = wsub(b, 1);
+                it2 = it2 + 1;
+            }
+            v2_u32w(0, wadd(base, b), x);
+            a = a + 1;
+        }
+        rs = re;
+    }
+    return 0;
+}
+
 // The live staged slots sorted (v2_so[0..v2_nso)) and the staged accounts
 // (v2_so[V2_SSCAP..V2_SSCAP + v2_nsa)).
 fn v2_sort_staged() -> u64 {
@@ -2304,13 +2452,13 @@ fn v2_sort_staged() -> u64 {
         return v2_halt(V2_HALT);
     }
     v2_nso = n;
-    v2_sort(0, 0, n);
+    v2_rsort(0, 0, n);
     let j = 0;
     while j < v2_nsa && j < V2_SACAP fuel V2_SACAP {
         v2_u32w(0, V2_SSCAP + j, j);
         j = j + 1;
     }
-    v2_sort(1, V2_SSCAP, v2_nsa);
+    v2_rsort(1, V2_SSCAP, v2_nsa);
     return 0;
 }
 
