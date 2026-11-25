@@ -1018,6 +1018,10 @@ var v2k_refused: u64;
 var v2k_xk: u64;                  // 1 (tests): every keep goes through an export and an import
 var v2k_canary: u64;              // 1 (tests, v2_dst canary 40): the import drops the accounts' rooted fields
 var v2k_s: [u8; 80];              // a summary being imported
+var v2k_okb: u64;                 // the block + 1 whose export v2_seg_check passed (0: none)
+var v2k_okh: u64;                 // its half, the staging's version and the tries' count then
+var v2k_okv: u64;
+var v2k_okt: u64;
 var v2k_why: [u64; 6];            // imports refused by reason (v2k_stat 3..8, v2k_refuse)
 
 // An import refused: 1 not an export of this block (magic, block), 2 the
@@ -1130,6 +1134,7 @@ fn v2_seg_export(block: u64, h: u64) -> u64 {
 // block's batch, changing nothing (v2_keep_import checks it first): 0, or
 // the reason it would be refused (v2k_refuse: 1..5, counted).
 fn v2_seg_check(block: u64, h: u64) -> u64 {
+    v2k_okb = 0;
     let p = v2_seg_buf(h);
     if pf_r64(p, V2K_HALF, 0) != V2K_MAGIC || pf_r64(p, V2K_HALF, 64) != block {
         v2k_refuse(1);
@@ -1173,6 +1178,12 @@ fn v2_seg_check(block: u64, h: u64) -> u64 {
         }
         j = j + 1;
     }
+    // passed: an import of this export, before the staging or the tries
+    // change, need not check it again
+    v2k_okb = wadd(block, 1);
+    v2k_okh = h;
+    v2k_okv = v2_stage_ver;
+    v2k_okt = v2_ntr;
     return 0;
 }
 
@@ -1180,9 +1191,10 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
     if v2_isopen == 0 || v2w_on == 0 {
         return 12;
     }
-    if v2_seg_check(block, h) != 0 {
+    if (v2k_okb != wadd(block, 1) || v2k_okh != h || v2k_okv != v2_stage_ver || v2k_okt != v2_ntr) && v2_seg_check(block, h) != 0 {
         return 9;
     }
+    v2k_okb = 0;
     let p = v2_seg_buf(h);
     let ns = pf_r64(p, V2K_HALF, 8);
     let na = pf_r64(p, V2K_HALF, 16);
@@ -1290,7 +1302,7 @@ fn v2_stage_pending() -> u64 {
     let q = 0;
     while q < na && q < V2_SACAP fuel V2_SACAP {
         let e = v2l_at(wadd(aoff, wmul(q, V2L_AE)), V2L_AE);
-        let ai = v2_sa_get(mpt_sl(e, V2L_AE, 176, 20));
+        let ai = v2_sa_get_h(mpt_sl(e, V2L_AE, 176, 20), mpt_sl(e, V2L_AE, 0, 32));
         if ai == V2_NONE {
             return 9;
         }

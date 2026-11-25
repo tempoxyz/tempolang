@@ -223,7 +223,9 @@ fn sl2_do(i: u64) -> u64 {
         let n = 0;
         // the block's every note (the node marked its end before asking)
         let t0 = v2r_ns();
-        sl2_rdn = wadd(sl2_rdn, v2r_sl_drain(block));
+        // noted without planning: the root waits for no round of its own
+        // (store/v2_root.tl v2r_sl_drain_np), and builds those few buckets
+        sl2_rdn = wadd(sl2_rdn, v2r_sl_drain_np(block));
         let t1 = v2r_ns();
         let t2 = t1;
         let t3 = t1;
