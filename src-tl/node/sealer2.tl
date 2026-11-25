@@ -58,6 +58,11 @@ var sl2_idn: u64;                 // ... and by the drains while idle
 fn sl2_idrain() -> u64 {
     let n = v2r_sl_drain(sl2_upto());
     sl2_idn = wadd(sl2_idn, n);
+    if v2r_sl_bad() == 1 {
+        // not attached to the node's rings (store/v2_root.tl v2r_sl_attach):
+        // a sealer forked from the wrong process; the node forks another
+        v2r_exit(97);
+    }
     return n;
 }
 var sl2_lbl: [u8; 128] = "sealer: roots drains/backlog/notes/dropped entries at-root/idle ahead hits/misses epoch-moved 24..29 misses 30..33 ";

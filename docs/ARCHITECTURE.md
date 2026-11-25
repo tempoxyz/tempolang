@@ -3073,6 +3073,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_root.tl` | `v2r_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent; 0 with v2r_ms[0] = 1 when it fails |
 | `src-tl/store/v2_root.tl` | `v2r_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
 | `src-tl/store/v2_root.tl` | `v2r_getpid` | raw syscall: getpid |
+| `src-tl/store/v2_root.tl` | `v2r_getppid` | raw syscall: getppid |
 | `src-tl/store/v2_root.tl` | `v2r_exit` | raw syscall: exit_group(code): a worker ends without the runtime's exit path (its output buffer is the parent's copy) |
 | `src-tl/store/v2_root.tl` | `v2r_reap` | raw syscalls: kill(pid, SIGKILL), then wait4(pid, &status, 0, NULL) into its own 16-byte v2r_ms, retried on EINTR |
 | `src-tl/store/v2_root.tl` | `v2r_pair` | raw syscall: socketpair(AF_UNIX, SOCK_SEQPACKET   SOCK_CLOEXEC, 0, sv) into its own 16-byte v2r_ms; the two fds into v2r_ch at 2w (the parent's end) and 2w + 1 (the worker's; w < V2R_WMAX checked); 1 when it fails |
