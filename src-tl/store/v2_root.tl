@@ -114,6 +114,7 @@ var v2r_tpl: u64;                 // planning the storage round (ns)
 var v2r_trt: u64;                 // all of v2r_roots (ns)
 var v2r_fx: u64;                  // queued fixes: t | k | p | cnt | hash 32
 var v2r_nhk: [u8; 32];
+var v2r_ahwns: u64;               // ns roots waited for outstanding ahead rounds (v2r_ah_final)
 var v2r_epw: [u64; 8];            // roots whose epoch moved, by part (v2r_ah_epwhy)
 var v2r_mw: [u64; 8];             // ahead misses: 0 no entry, 1 other leaf count, 2 not built, 3 other leaves
 var v2r_nhs: [u8; 32];
@@ -2898,7 +2899,9 @@ fn v2r_ah_final() -> u64 {
     if v2r_getpid() != v2r_ahpid {
         return 0;
     }
+    let tw = v2r_ns();
     v2r_ah_wait();
+    v2r_ahwns = wadd(v2r_ahwns, wsub(v2r_ns(), tw));
     if v2r_ah_epoch_same() == 1 {
         v2r_ahuse = 1;
     } else {
@@ -3687,6 +3690,18 @@ fn v2r_fix_all(acct: u64) -> u64 {
         // roots whose epoch moved: 24 none set, 25 generation, 26 layer
         // count, 27 layer bytes, 28 overlay switch, 29 layer ids
         return v2r_epw[i - 24];
+    }
+    if i == 34 {
+        // ns the roots waited for outstanding ahead rounds
+        return v2r_ahwns;
+    }
+    if i == 35 {
+        // ns in v2r_roots (the root itself, after v2_root_pending's prep)
+        return v2r_trt;
+    }
+    if i == 36 {
+        // ns planning ahead (v2r_ah_go)
+        return v2r_ahns;
     }
     if i >= 30 && i < 34 {
         // misses: 30 no entry, 31 another leaf count, 32 not built, 33
