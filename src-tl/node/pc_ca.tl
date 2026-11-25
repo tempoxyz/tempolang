@@ -146,7 +146,7 @@ fn ca_tread(key: u64, out32: u64) -> u64 {
 // pointer to its length word with ca_n set, or 0 when malformed (out of
 // bounds, or an element whose address or uint8 word is not canonical).
 fn ca_arr(base: u64, end: u64, w: u64) -> u64 {
-    let a = kc_arr(base, end, w, 2);
+    let a = kc_arrp(base, end, w, 2);
     if a == 0 {
         return 0;
     }
