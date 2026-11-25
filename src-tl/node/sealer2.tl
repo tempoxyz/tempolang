@@ -135,7 +135,12 @@ fn sl2_serve(ppid: u64) -> u64 {
     // the node's root workers are its own: this process starts its own
     v2r_stop();
     // its kept chain is the node's at the fork (store/v2_wal.tl's mirrors)
-    v2k_mk = v2_unfin();
+    let u = v2_unfin();
+    if u <= 64 {
+        v2k_mk = u;
+    } else {
+        v2r_exit(98);
+    }
     let idle = 0;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
