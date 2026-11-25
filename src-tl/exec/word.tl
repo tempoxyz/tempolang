@@ -1008,9 +1008,7 @@ const W_CDR = 93;
 
 // Byte-reverses a u64 (big-endian load/store with load64/store64).
 @total fn w_bswap(x: u64) -> u64 {
-    let y = rotl(x & 0x00ff00ff00ff00ff, 8) | (rotr(x, 8) & 0x00ff00ff00ff00ff);
-    y = rotl(y & 0x0000ffff0000ffff, 16) | (rotr(y, 16) & 0x0000ffff0000ffff);
-    return rotl(y, 32);
+    return bswap(x);
 }
 
 // The low r (< 8) bytes of x.
@@ -1057,14 +1055,10 @@ const W_CDR = 93;
     let x1 = load64(p + 8);
     let x2 = load64(p + 16);
     let x3 = load64(p + 24);
-    let l3 = rotl(x0 & 0x00ff00ff00ff00ff, 8) | (rotr(x0, 8) & 0x00ff00ff00ff00ff);
-    l3 = rotl(rotl(l3 & 0x0000ffff0000ffff, 16) | (rotr(l3, 16) & 0x0000ffff0000ffff), 32);
-    let l2 = rotl(x1 & 0x00ff00ff00ff00ff, 8) | (rotr(x1, 8) & 0x00ff00ff00ff00ff);
-    l2 = rotl(rotl(l2 & 0x0000ffff0000ffff, 16) | (rotr(l2, 16) & 0x0000ffff0000ffff), 32);
-    let l1 = rotl(x2 & 0x00ff00ff00ff00ff, 8) | (rotr(x2, 8) & 0x00ff00ff00ff00ff);
-    l1 = rotl(rotl(l1 & 0x0000ffff0000ffff, 16) | (rotr(l1, 16) & 0x0000ffff0000ffff), 32);
-    let l0 = rotl(x3 & 0x00ff00ff00ff00ff, 8) | (rotr(x3, 8) & 0x00ff00ff00ff00ff);
-    l0 = rotl(rotl(l0 & 0x0000ffff0000ffff, 16) | (rotr(l0, 16) & 0x0000ffff0000ffff), 32);
+    let l3 = bswap(x0);
+    let l2 = bswap(x1);
+    let l1 = bswap(x2);
+    let l0 = bswap(x3);
     store64(d, l0);
     store64(d + 8, l1);
     store64(d + 16, l2);
@@ -1082,14 +1076,10 @@ const W_CDR = 93;
     let l1 = load64(a + 8);
     let l2 = load64(a + 16);
     let l3 = load64(a + 24);
-    let b3 = rotl(l3 & 0x00ff00ff00ff00ff, 8) | (rotr(l3, 8) & 0x00ff00ff00ff00ff);
-    b3 = rotl(rotl(b3 & 0x0000ffff0000ffff, 16) | (rotr(b3, 16) & 0x0000ffff0000ffff), 32);
-    let b2 = rotl(l2 & 0x00ff00ff00ff00ff, 8) | (rotr(l2, 8) & 0x00ff00ff00ff00ff);
-    b2 = rotl(rotl(b2 & 0x0000ffff0000ffff, 16) | (rotr(b2, 16) & 0x0000ffff0000ffff), 32);
-    let b1 = rotl(l1 & 0x00ff00ff00ff00ff, 8) | (rotr(l1, 8) & 0x00ff00ff00ff00ff);
-    b1 = rotl(rotl(b1 & 0x0000ffff0000ffff, 16) | (rotr(b1, 16) & 0x0000ffff0000ffff), 32);
-    let b0 = rotl(l0 & 0x00ff00ff00ff00ff, 8) | (rotr(l0, 8) & 0x00ff00ff00ff00ff);
-    b0 = rotl(rotl(b0 & 0x0000ffff0000ffff, 16) | (rotr(b0, 16) & 0x0000ffff0000ffff), 32);
+    let b3 = bswap(l3);
+    let b2 = bswap(l2);
+    let b1 = bswap(l1);
+    let b0 = bswap(l0);
     store64(p, b3);
     store64(p + 8, b2);
     store64(p + 16, b1);
@@ -1113,12 +1103,9 @@ const W_CDR = 93;
         let x0 = load64(p + 12);
         let x1 = load64(p + 4);
         let x2 = load64(p);
-        let a0 = rotl(x0 & 0x00ff00ff00ff00ff, 8) | (rotr(x0, 8) & 0x00ff00ff00ff00ff);
-        a0 = rotl(rotl(a0 & 0x0000ffff0000ffff, 16) | (rotr(a0, 16) & 0x0000ffff0000ffff), 32);
-        let a1 = rotl(x1 & 0x00ff00ff00ff00ff, 8) | (rotr(x1, 8) & 0x00ff00ff00ff00ff);
-        a1 = rotl(rotl(a1 & 0x0000ffff0000ffff, 16) | (rotr(a1, 16) & 0x0000ffff0000ffff), 32);
-        let a2 = rotl(x2 & 0x00ff00ff00ff00ff, 8) | (rotr(x2, 8) & 0x00ff00ff00ff00ff);
-        a2 = rotl(rotl(a2 & 0x0000ffff0000ffff, 16) | (rotr(a2, 16) & 0x0000ffff0000ffff), 32);
+        let a0 = bswap(x0);
+        let a1 = bswap(x1);
+        let a2 = bswap(x2);
         store64(d, a0);
         store64(d + 8, a1);
         store64(d + 16, a2 >> 32);

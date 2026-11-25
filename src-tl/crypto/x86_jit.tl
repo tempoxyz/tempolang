@@ -263,37 +263,6 @@ fn xj_asm_ret() -> u64 {
     return xj_b(0xc3);
 }
 
-// Generated code that hints the cache to load the lines at a and b
-// (prefetcht0 [rdi], prefetcht0 [rsi]): a prefetch never faults and never
-// waits, so a caller asks for lines it will read soon without stalling on
-// them, as a load would (tl0 has no prefetch of its own). Built once at
-// init (exec/par_ahead.tl pax_init, before the workers fork: no mmap from
-// run-phase code); until then xj_prefetch does nothing.
-var xj_pf_fn: u64;
-fn xj_pf_build() -> u64 {
-    if xj_pf_fn != 0 {
-        return xj_pf_fn;
-    }
-    xj_begin();
-    xj_b(0x0f);
-    xj_b(0x18);
-    xj_b(0x0f);
-    xj_b(0x0f);
-    xj_b(0x18);
-    xj_b(0x0e);
-    xj_b(0x31);
-    xj_b(0xc0);
-    xj_asm_ret();
-    xj_pf_fn = xj_end();
-    return xj_pf_fn;
-}
-fn xj_prefetch(a: u64, b: u64) -> u64 {
-    if xj_pf_fn == 0 {
-        return 0;
-    }
-    return rt_call2(xj_pf_fn, a, b);
-}
-
 // ---- builders
 
 // Starts a function in a fresh page; returns the caller's buffer position

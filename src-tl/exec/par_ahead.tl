@@ -605,7 +605,6 @@ fn pax_init() -> u64 {
     }
     pax_off = rt_alloc(16 * 65536);
     pax_snd = rt_alloc(64);
-    xj_pf_build();               // the committer's and workers' prefetch (crypto/x86_jit.tl xj_prefetch)
     pax_bn = rt_alloc(8 * 65536);
     pax_lb = PAX_NONE;
     let cap = 1048576;
@@ -1760,7 +1759,8 @@ fn pax_pf1(lb: u64, off: u64) -> u64 {
         h = span_ld64(pax_lg_ent(lb + off, 112), 14, 13);
     }
     if h != 0 {
-        xj_prefetch(h, wadd(h, 64));
+        prefetch(h);
+        prefetch(wadd(h, 64));
     }
     return len;
 }

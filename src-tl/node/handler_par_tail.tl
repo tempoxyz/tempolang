@@ -1693,8 +1693,8 @@ fn exec_par_oclear(on: u64) -> u64 {
 
 // The TL_PARX committer (exec/par_ahead.tl pax_start sets px_oqon) puts a
 // note's entry only at the next lookup (px_oread) or once PX_OQN wait,
-// having asked for its px_ot cell when the note came (crypto/x86_jit.tl
-// xj_prefetch): a note's cell is mostly cold, and each put waited on it.
+// having asked for its px_ot cell when the note came (the prefetch
+// intrinsic): a note's cell is mostly cold, and each put waited on it.
 const PX_OQN = 32;
 var px_oqon: u64;
 var px_oqh: [u64; 32];
@@ -1714,7 +1714,7 @@ fn px_oq(h: u64, o: u64) -> u64 {
     px_oqh[n] = h;
     px_oqo[n] = o;
     px_oqn = n + 1;
-    xj_prefetch(wadd(px_ot, 8 * ((h >> 8) & (PX_ON - 1))), 0);
+    prefetch(wadd(px_ot, 8 * ((h >> 8) & (PX_ON - 1))));
     return 0;
 }
 
