@@ -33,11 +33,18 @@
 // alloy's uint32 before T11.
 // Slice 6: storageCredits(user) (T7+, mod.rs storage_credits): the user's
 // TIP-1060 DEX credits, a u64 read with from_word (Panic(0x11) above it).
+// Slice 7 (T8+): bookIndexForKey(key) (mod.rs book_key_index: the book read
+// whole, its words 0, 1 and 4, PairDoesNotExist when its base is zero,
+// then book_id's 1-based index, bytes 4..7 from the low end of word 4, as
+// (bool, uint32)) and bookKeyForIndex(index) (book_key_for_index, Vec::at
+// of book_keys at slot 4: its length, Panic(0x11) past u32, then
+// PairDoesNotExist at or past it, else element index).
 ledger stablecoin_dex_node;
 
 // int16 ticks as ABI words: two's complement, sign-extended
 const MIN_TICK_WORD: u256 = 115792089237316195423570985008687907853269984665640564039457584007913129637936;
 const MAX_TICK: u256 = 2000;
+const NO_TOKEN: address = 0;
 const TICK_SPACING: u256 = 10;
 const PRICE_SCALE: u256 = 100000;
 const MIN_ORDER_AMOUNT: u256 = 100000000;
@@ -55,6 +62,9 @@ state book_quote: map[bytes32] address;
 state book_ticks: map[bytes32] u256;
 state balances: map[address][address] u256;
 state next_order_id: u256;
+// book_keys (slot 4): its length and elements
+state book_keys_len: u256;
+state book_keys: map[u64] bytes32;
 state dex_storage_credits: map[address] u256;
 // the call's return word (a ghost, not storage)
 state out: u256;
@@ -62,6 +72,7 @@ state out: u256;
 state out_base: address;
 state out_quote: address;
 state out_bid: u256;
+state out_key: bytes32;
 // preserve_storage_credits ran: a host input, read first, whose host step
 // sets the DEX's storage-credit mode and fails as it does (never false)
 extern kept: bool;
@@ -108,6 +119,31 @@ op get_next_order_id() {
 
 op balance_of(user: address, token: address) {
     out = balances[user][token];
+}
+
+// the book's words are read (into ghosts) before its check, as the
+// reference's struct read
+op book_index_for_key(key: bytes32) rollback {
+    out_base = book_base[key];
+    out_quote = book_quote[key];
+    let w = book_ticks[key];
+    require out_base != NO_TOKEN else PairDoesNotExist;
+    let lo = w / 4294967296;
+    let hi = lo / 4294967296;
+    let id = lo - hi * 4294967296;
+    if id > 0 {
+        out_bid = 1;
+        out = id - 1;
+    } else {
+        out_bid = 0;
+        out = 0;
+    }
+}
+
+op book_key_for_index(index: u64) {
+    let n = book_keys_len;
+    require index < n else PairDoesNotExist;
+    out_key = book_keys[index];
 }
 
 op books(key: bytes32) {
@@ -187,10 +223,13 @@ node slot book_ticks = 0 word 4;
 node slot balances = 2 checked 16;
 node slot next_order_id = 3 checked 16;
 node slot dex_storage_credits = 5 checked 8;
+node slot book_keys_len = 4 checked 4;
+node slot book_keys = 4 vec;
 node ghost out;
 node ghost out_base;
 node ghost out_quote;
 node ghost out_bid;
+node ghost out_key;
 node revert InvalidTick = 0xce8ef7fc;
 node revert TickOutOfBounds = 0xb549f7dd (let tw);
 node input kept host np_dex_keep metered;
@@ -211,5 +250,8 @@ node abi books = 0x0c0dee70 returns out_base out_quote out_bid out;
 node abi tick_to_price = 0x269a311d arg tick uint16 returns out;
 node abi price_to_tick = 0x87b4e352 arg price uint32 returns out word;
 node abi storage_credits_of = 0x4d65338b since T7 returns out word;
+node abi book_index_for_key = 0x61285475 since T8 returns out_bid out;
+node abi book_key_for_index = 0x3c047a7a arg index uint32 since T8 returns out_key word;
+node revert PairDoesNotExist = 0xc5fc4bf4;
 node abi withdraw = 0x08fab167 caller user mut arg amount uint128;
 node emit withdraw host np_dex_wd_send;

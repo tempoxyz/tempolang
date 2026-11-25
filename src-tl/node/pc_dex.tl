@@ -3398,41 +3398,17 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         }
         return dx_cancel_stale(w_low64(a0));
     }
-    if sel == 0x61285475 || sel == 0x3c047a7a || sel == 0xaecbd005 {
-        // bookIndexForKey(bytes32) / bookKeyForIndex(uint32) / setBookIndex(uint32), T8+
+    if sel == 0xaecbd005 {
+        // setBookIndex(uint32), T8+ (bookIndexForKey and bookKeyForIndex are
+        // the generated module's)
         if gas_tempo < Fork.T8 {
             return np_unknown_sel(sel);
-        }
-        if sel == 0x61285475 {
-            if np_need(n, 1) == 0 {
-                return np_rev_empty();
-            }
-            let r3 = dx_key_index(np_arg(inp, 0));
-            if r3 != NP_OK {
-                return r3;
-            }
-            hd_zero(np_o(), 64);
-            if dx_u != 0 {
-                let npo1 = np_o();
-                store8(npo1 + 31, 1);
-                hd_put64be(npo1 + 56, dx_u - 1);
-            }
-            np_out_len = 64;
-            return NP_OK;
         }
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         dx_arg_u32(inp, 0);
         let index = dx_u;
-        if sel == 0x3c047a7a {
-            let k = dx_alloc(32);
-            let r4 = dx_key_for_index(index, k);
-            if r4 != NP_OK {
-                return r4;
-            }
-            return np_ret32(k);
-        }
         let r5 = dx_preserve();
         if r5 != NP_OK {
             return r5;
