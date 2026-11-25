@@ -183,6 +183,18 @@ session SvNull {
     SvSetN -> by sx_clear_n;
     parks sv_mynull;
 }
+// Our notarize of a view is one, and none after our nullify (Simplex: a
+// validator notarizes at most one proposal per view, and not once it has
+// nullified the view): sx_open_t gives the token only while the slot holds
+// neither our notarize nor our nullify.
+session SvNotar {
+    -> SvOpenT by sx_open_t;
+    SvOpenT -> by sx_vote_notarize;
+    SvOpenT -> by sx_jr_notar;
+    -> SvSetT by sx_sett_of;
+    SvSetT -> by sx_clear_t;
+    parks sv_mynotar;
+}
 session SvFin {
     -> SvOpenF by sx_open_f;
     SvOpenF -> by sx_vote_finalize;
@@ -487,6 +499,32 @@ fn sx_open_f(s: u64) -> SvOpenF {
     }
     return 0;
 }
+fn sx_open_t(s: u64) -> SvOpenT {
+    if s < SX_NS && sv_mynotar[s] == 0 && sv_mynull[s] == 0 {
+        return s + 1;
+    }
+    return 0;
+}
+fn sx_sett_of(s: u64) -> SvSetT {
+    if s < SX_NS && sv_mynotar[s] != 0 {
+        return s + 1;
+    }
+    return 0;
+}
+fn sx_jr_notar(t: SvOpenT, k1: u64) -> u64 {
+    let s = sx_tslot(t + 0);
+    if s < SX_NS {
+        sv_mynotar[s] = k1;
+    }
+    return 0;
+}
+fn sx_clear_t(t: SvSetT) -> u64 {
+    let s = sx_tslot(t + 0);
+    if s < SX_NS {
+        sv_mynotar[s] = 0;
+    }
+    return 0;
+}
 fn sx_setn_of(s: u64) -> SvSetN {
     if s < SX_NS && sv_mynull[s] != 0 {
         return s + 1;
@@ -541,7 +579,10 @@ fn sx_clear_f(t: SvSetF) -> u64 {
     sv_cnotar[s] = 0;
     sv_cnull[s] = 0;
     sv_cfin[s] = 0;
-    sv_mynotar[s] = 0;
+    let ct = sx_sett_of(s);
+    if ct != 0 {
+        sx_clear_t(ct);
+    }
     let cn = sx_setn_of(s);
     if cn != 0 {
         sx_clear_n(cn);
@@ -1263,7 +1304,11 @@ fn sx_enter(v: u64) -> u64 {
     return 0;
 }
 
-@pre(s < SX_NS && k < SX_P) fn sx_vote_notarize(s: u64, k: u64) -> u64 {
+fn sx_vote_notarize(t: SvOpenT, k: u64) -> u64 {
+    let s = sx_tslot(t + 0);
+    if s >= SX_NS || k >= SX_P {
+        return 0;
+    }
     let me = sx_me[sx_inst];
     sv_mynotar[s] = k + 1;
     if me < SX_NMAX {
@@ -1364,7 +1409,11 @@ fn sx_vote_finalize(t: SvOpenF, k: u64) -> u64 {
                     }
                 }
                 if sp_ver[i] == 1 {
-                    return sx_vote_notarize(s, k);
+                    let to = sx_open_t(s);
+                    if to != 0 {
+                        return sx_vote_notarize(to, k);
+                    }
+                    return 0;
                 }
             }
         }
@@ -1399,7 +1448,11 @@ fn sx_vote_finalize(t: SvOpenF, k: u64) -> u64 {
         return 0;
     }
     sp_ver[s * SX_P + k1 - 1] = 1;
-    return sx_vote_notarize(s, k1 - 1);
+    let to = sx_open_t(s);
+    if to == 0 {
+        return 0;
+    }
+    return sx_vote_notarize(to, k1 - 1);
 }
 
 @range(8191) var sx_stack: [u64; SX_OBMAX];
@@ -2056,7 +2109,10 @@ fn sx_restore(now: u64) -> u64 {
                 let k1 = sx_find_prop(s, parent, rc + 32, 1);
                 if k1 != 0 && k1 <= SX_P {
                     if kind == VoteKind.Notarize {
-                        sv_mynotar[s] = k1;
+                        let jt = sx_open_t(s);
+                        if jt != 0 {
+                            sx_jr_notar(jt, k1);
+                        }
                         if me < SX_NMAX {
                             vt_notar[s * SX_NMAX + me] = k1;
                         } else {
