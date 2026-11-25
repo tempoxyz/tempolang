@@ -902,7 +902,7 @@ fn sfh_file_journal() -> u64 {
 // STATE_FILES=disk (node/state_disk.tl): the last block committed into the
 // node's store, whose state the tables then stand on (0: a fresh store, or
 // memory mode). A restart anchors at it (val_glue.tl's vg_store_replay).
-@total fn sf_store_block() -> u64 {
+fn sf_store_block() -> u64 {
     if st_fetch == 0 {
         return 0;
     }
