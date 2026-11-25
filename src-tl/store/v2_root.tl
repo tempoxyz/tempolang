@@ -169,6 +169,7 @@ var v2r_envpath: [u8; 32] = "/proc/self/environ";
 var v2r_envb: [u8; 131072];
 var v2r_key: [u8; 16] = "TL_V2_ROOTW=";
 var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
+var v2r_key5: [u8; 16] = "TL_V2_RSTAT=";
 
 @total fn v2r_halt(code: u64) -> u64 {
     exit(code);
@@ -312,6 +313,8 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
                 let kc = v2r_key[k];
                 if sel == 1 {
                     kc = v2r_key2[k];
+                } else if sel == 5 {
+                    kc = v2r_key5[k];
                 }
                 if q >= n || q >= V2R_ENVB || v2r_envb[q] != kc {
                     ok = 0;
@@ -375,6 +378,9 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     }
     if v2r_ahen == 0 {
         v2r_ahen = 1 + v2r_envv(1, 1, 0, 1);
+    }
+    if v2r_rsten == 0 {
+        v2r_rsten = 1 + v2r_envv(5, 0, 0, 1);
     }
     v2r_ready = 1;
     return 0;
@@ -3133,7 +3139,126 @@ fn v2r_fix_all(acct: u64) -> u64 {
     let t0 = v2r_ns();
     let rc = v2r_roots1(out);
     v2r_trt = wadd(v2r_trt, wsub(v2r_ns(), t0));
+    v2r_nroot = wadd(v2r_nroot, 1);
     return rc;
+}
+
+// --- root phase stats (TL_V2_RSTAT=1) ------------------------------------------
+// Every 64 roots, one line on stderr with each phase's mean per root in µs
+// over them: store/v2.tl's v2_root_pending before the roots (its sort and
+// the staged accounts' prep: v2r_prep_ns), the storage plan (the account
+// trie's early buckets included), the first round, applying and fixing
+// the storage tries, the account trie, and all of v2r_roots.
+
+var v2r_rsten: u64;               // 0 unset, 1 off, 2 on
+var v2r_nroot: u64;
+var v2r_tr1: u64;
+var v2r_tac: u64;
+var v2r_tprep: u64;
+var v2r_rsl: [u64; 8];            // the counters at the last line
+var v2r_rsc: [u64; 8];
+var v2r_ebd: [u8; 24];
+var v2r_eb: [u8; 256];
+@range(257) var v2r_ebn: u64;
+var v2r_rsw: [u8; 96] = "v2r_rstat roots=| prep_us=| plan_us=| round1_us=| apply_us=| acct_us=| roots_us=|";
+
+@trusted("raw syscall: write(2, the first v2r_ebn <= 256 bytes of its own v2r_eb), retried on EINTR; nothing back") fn v2r_ewrite() -> u64 {
+    let n = v2r_ebn;
+    if n > 256 {
+        return 0;
+    }
+    let it = 0;
+    while it < 64 fuel 64 {
+        let r = syscall6(1, 2, bufaddr(v2r_eb), n, 0, 0, 0);
+        if r != 18446744073709551612 {
+            return 0;
+        }
+        it = it + 1;
+    }
+    return 0;
+}
+
+@total fn v2r_ebc(c: u64) -> u64 {
+    if v2r_ebn < 256 {
+        v2r_eb[v2r_ebn] = c & 255;
+        v2r_ebn = v2r_ebn + 1;
+    }
+    return 0;
+}
+
+fn v2r_ebword(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 96 && w < k fuel 96 {
+        if v2r_rsw[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 96 && v2r_rsw[i] != '|' fuel 96 {
+        v2r_ebc(v2r_rsw[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn v2r_ebnum(x: u64) -> u64 {
+    let n = 0;
+    let v = x;
+    while n < 20 fuel 21 {
+        v2r_ebd[n] = '0' + v % 10;
+        n = n + 1;
+        v = v / 10;
+        if v == 0 {
+            break;
+        }
+    }
+    while n > 0 fuel 21 {
+        n = n - 1;
+        v2r_ebc(v2r_ebd[n]);
+    }
+    return 0;
+}
+
+// store/v2.tl: ns its v2_root_pending spent before the roots.
+@total fn v2r_prep_ns(ns: u64) -> u64 {
+    v2r_tprep = wadd(v2r_tprep, ns);
+    return 0;
+}
+
+// After a root: every 64th prints the phases (TL_V2_RSTAT=1).
+fn v2r_rstat_tick() -> u64 {
+    if v2r_rsten != 2 || v2r_nroot % 64 != 0 || v2r_nroot == 0 {
+        return 0;
+    }
+    v2r_rsc[0] = v2r_nroot;
+    v2r_rsc[1] = v2r_tprep;
+    v2r_rsc[2] = v2r_tpl;
+    v2r_rsc[3] = v2r_tr1;
+    v2r_rsc[4] = v2r_ta;
+    v2r_rsc[5] = v2r_tac;
+    v2r_rsc[6] = v2r_trt;
+    let n = wsub(v2r_rsc[0], v2r_rsl[0]);
+    if n == 0 {
+        return 0;
+    }
+    v2r_ebn = 0;
+    v2r_ebword(0);
+    v2r_ebnum(v2r_rsc[0]);
+    let k = 1;
+    while k < 7 fuel 7 {
+        v2r_ebword(k);
+        v2r_ebnum(wsub(v2r_rsc[k], v2r_rsl[k]) / n / 1000);
+        k = k + 1;
+    }
+    v2r_ebc(10);
+    v2r_ewrite();
+    let q = 0;
+    while q < 7 fuel 7 {
+        v2r_rsl[q] = v2r_rsc[q];
+        q = q + 1;
+    }
+    return 0;
 }
 
 @span(out, 32) fn v2r_roots1(out: u64) -> u64 {
@@ -3159,8 +3284,10 @@ fn v2r_fix_all(acct: u64) -> u64 {
         v2r_aearly = wadd(v2r_aearly, wsub(aj1, aj0));
     }
     v2r_tpl = wadd(v2r_tpl, wsub(v2r_ns(), tp));
+    let tr1 = v2r_ns();
     v2r_round();
     let ta = v2r_ns();
+    v2r_tr1 = wadd(v2r_tr1, wsub(ta, tr1));
     let g = 0;
     while g < v2r_ng && g < V2R_GCAP fuel V2R_GCAP {
         let ge = v2r_gp(g);
@@ -3197,7 +3324,8 @@ fn v2r_fix_all(acct: u64) -> u64 {
         }
         g = g + 1;
     }
-    v2r_ta = wadd(v2r_ta, wsub(v2r_ns(), ta));
+    let tac = v2r_ns();
+    v2r_ta = wadd(v2r_ta, wsub(tac, ta));
     // the account trie
     if early == 1 {
         // its first buckets came with the storage round; the rest (the
@@ -3240,6 +3368,7 @@ fn v2r_fix_all(acct: u64) -> u64 {
         v2_acct_n = pf_r64(o2, V2R_OE, 8);
         rlp_copy_from(out, 32, 0, o2, V2R_OE, 16, 32);
     }
+    v2r_tac = wadd(v2r_tac, wsub(v2r_ns(), tac));
     v2r_end();
     return 0;
 }

@@ -3077,6 +3077,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_root.tl` | `v2r_hash` | keccak256_many over the caller arrays v2r_ks, v2r_kl and v2r_kd (V2R_CH words each, v2r_bsetup mapped them), whose first cnt <= V2R_CH entries v2r_kset filled: messages inside v2r_mg, 32-byte digests inside v2r_lref, v2r_br or the result region |
 | `src-tl/store/v2_root.tl` | `v2r_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2R_ENVB-byte v2r_envb, close; returns the bytes read |
 | `src-tl/store/v2_root.tl` | `v2r_ns` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2r_tsb; nanoseconds |
+| `src-tl/store/v2_root.tl` | `v2r_ewrite` | raw syscall: write(2, the first v2r_ebn <= 256 bytes of its own v2r_eb), retried on EINTR; nothing back |
 | `src-tl/store/v2_sim.tl` | `v2d_size` | simdisk.tl's sd_size (@legacy): the simulated device's bytes |
 | `src-tl/store/v2_sim.tl` | `v2d_read` | simdisk.tl's sd_read (@legacy) writes dst's n bytes from the device's current image; off and n are 512-byte aligned (v2.tl writes whole pages) |
 | `src-tl/store/v2_sim.tl` | `v2d_write` | simdisk.tl's sd_write (@legacy) buffers src's n bytes at off (512-byte aligned; a crash may drop, tear or reorder it) |
