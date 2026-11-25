@@ -2658,3 +2658,50 @@ already lost). Load averages at the start 6.6-17.8.
   block): that base carries d8630e8c, which halved disk2's load rate and was
   reverted in 5e5402f3 ("disk2 M3 reader-worker bases halved the load rate"),
   so they say nothing about shipping.
+
+## Disk2 owner key filters for the expiring-nonce slot misses: neutral (2026-11-24, not landed)
+
+A bloat10gf profile of main 2442318e's disk2 put 13.5% of the validator
+thread in slot misses that go to the store, nearly all from the
+expiring-nonce precompile: every transaction looks up a fresh hash under
+the nonce owner (`tlg_nonce_get` -> `hd_sload` -> `v2_slot`). The change
+(branch `wip/v2core-owner`, e6870375) keeps a Bloom filter per hot owner
+(store/v2.tl `v2f_*`, 16 MiB each, four hashes from the hashed slot's
+words). It holds every key of that owner in the pages, the delta layers and
+the open staging, and every key staged afterwards is added. A miss the
+filter rules out is answered absent with no layer lookup, index search or
+page read. The nonce owner has more than 4,096 slot pages in the imported
+datadir, so the filter is built 16 pages per miss and starts again when
+the superblock generation changes. The filters run only in the store's
+owner process. A check build (`V2F_CHECK=1`) looks up every "absent"
+answer in full and halts if the key is there. It held through a bloat10gf
+load with evictions, and the disk2 DST passed with the filter forced on.
+
+One profiled run: 1.5M misses answered absent and `v2_slot` down from
+13.8% to 10.8% of the thread. What remains is lookups of ring and seen
+slots that the imported datadir does hold, which a filter cannot skip.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+0d01aa6a, B the same plus the filters:
+
+| Arm | cold tx/s | warm tx/s |
+|---|---|---|
+| Rust tempo | 31,104 [30,922-31,118] | 31,288 [31,274-31,303] |
+| disk2 A (main 0d01aa6a) | 8,785 [8,588-9,071] | 8,686 [8,547-8,844] |
+| disk2 B (+ owner key filters) | 8,802 [8,775-8,821] | 8,924 [8,798-8,994] |
+
+- Cold +0.2% and warm +2.7% at the medians, with overlapping ranges in
+  both phases, so it was not landed.
+- The host was busy with other builders' runs throughout. Load averages
+  (1 min) at the start: A 10.04, 11.29, 8.07; B 5.71, 11.25, 4.96; Rust
+  9.49, 5.59, 12.23.
+- Next: the slot reads that remain are of the ring's next entries, which
+  the ring pointer makes predictable (`ring[ptr + k]`, then
+  `seen[ring[ptr + k]]`), so they can be read ahead of the transactions
+  that need them.
+
+```
+~/rsb/v2core/plan10.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p10-r<n>-<arm> <bundle>; Rust via run-A.sh
+```
