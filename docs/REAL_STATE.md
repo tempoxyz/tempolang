@@ -2873,3 +2873,51 @@ Load averages (1 min) at the start: Rust 11.90, 4.54, 10.28; bddfdbd4
 - What it shows: after the revert, root-ahead's cost on the validator
   thread is its planning (`v2r_ah_go`, 13.9%), not the bases; keeping
   bases moves the cost into extending them. The branch stays as it is.
+
+## M3 roots: account buckets built in the storage round (2026-11-25)
+
+Branch `wip/m3-acct-overlap` (73107adb, on main 7512d8a7) builds every
+account trie bucket that no account with staged slots is in during the
+storage round, since those leaves are final once the staged accounts are
+prepared. Only the buckets of the slot owners (txgen's tokens and the
+ring) wait for a second, short round after the storage roots. It also
+adds `TL_V2_RSTAT=1`, a line on stderr every 64 roots with each root
+phase's mean per root. Method as in the sections above: dev-georgios,
+bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen `tip20` at 50,000
+tx/s offered, 90 s cold then 90 s warm, N=3 rounds of three rotated arms
+under `flock ~/rsb/heavy.lock`. Bundles `~/rsb/m3/tl-disk2-b75` (7512d8a7)
+and `~/rsb/m3/tl-disk2-ao` (73107adb, run with `TL_V2_RSTAT=1`). The box was
+busy throughout: load averages (1 min) at the start were Rust 11.33,
+20.36, 20.45; 7512d8a7 19.23, 19.50, 14.20; 73107adb 20.57, 12.55, 6.86.
+The Rust arm alone ranged 17,549 to 26,965 cold.
+
+```
+~/rsb/m3/loads12.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s12-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>] [TL_V2_RSTAT=1]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| Rust tempo | 20,877 [17,549-26,965] | 26,935 [25,517-30,510] | 314 / 1,125 | 314 / 991 | 5,764 / 3,019 | | | 1,149 |
+| disk2 7512d8a7 | 7,622 [7,093-7,951] | 6,437 [4,956-6,786] | 391 / 583 | 390 / 750 | 3,279 / 1,972 | 37.4 / 58.6 | 2,996 | 638 |
+| disk2 73107adb | 8,382 [7,380-9,230] | 7,691 [6,465-8,012] | 388 / 571 | 396 / 634 | 2,402 / 2,228 | 38.3 / 59.2 | 3,422 | 669 |
+
+- Not landed: the medians favor 73107adb (+10.0% cold, +19.5% warm), but
+  the ranges overlap in both phases on a loaded box (its slowest cold
+  run, 7,380, is under main's fastest, 7,951), and the phase split below
+  shows it cannot be the cause.
+- Where a block's root goes in the node (73107adb, the 22 full 64-root
+  windows of the three runs, medians [min-max] per root): v2_root_pending
+  before the roots (the staged sort and the staged accounts' prep) 6.6
+  ms [2.9-7.1]; planning the storage jobs (and the early account
+  buckets) 6.4 ms [3.3-7.0]; the first round 1.7 ms [1.2-2.8], short
+  because root-ahead built most buckets; applying the storage results,
+  fixing the levels above them and the storage roots 9.9 ms [5.7-10.9];
+  the account trie afterwards 0.04 ms; all of v2r_roots 18.2 ms
+  [11.1-20.1]. With v2_root_pending at about 25 ms, the rest of the
+  node's 38 ms root_us is its receipts root and staging the block's
+  records (`sd2_stage`).
+- So the account trie's tail is not where the root goes: what follows the
+  storage round costs 0.04 ms with the overlap, and the account round it
+  replaced is at most the first round's 1.7 ms. The next root cuts are
+  the storage apply and fixes (9.9 ms, serial on the validator thread),
+  the staged sort and prep (6.6 ms) and planning (6.4 ms).
