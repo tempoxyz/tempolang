@@ -15,7 +15,7 @@ S=src-tl
 T=$S/store
 E="$T/mpt_mem.tl $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl"
 if [ "${V2:-0}" = 1 ]; then
-  E="$T/mpt_mem.tl $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_file.tl $T/v2_import.tl $T/v2_eng.tl $T/v2_root_rd_stub.tl"
+  E="$T/mpt_mem.tl $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_file.tl $T/v2_import.tl $T/v2_eng.tl"
 fi
 # shellcheck disable=SC2086
 "$TLC" build0 $S/rt.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/rlp.tl \

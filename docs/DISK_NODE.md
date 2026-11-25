@@ -368,38 +368,6 @@ refs, in a second set of shared regions. Workers 1..R-1 build these jobs
 never builds an ahead job when workers run. The notes stay sorted: each
 pass merges the new ones in.
 
-With workers, the node plans only the staged leaves: the workers are
-readers of the node's view (store/v2_root_rd.tl over store/v2_merge.tl's
-reader slots, as §9.6's readers), each job carries the view its plan was
-at (a hash of the superblock generation and the delta layers by id), and
-its builder takes the base itself (the layers' leaves of the range, then
-the pages under them unless a layer wiped the owner) and merges the three
-in one pass. A worker whose view differs moves to the node's newest
-(once a round; a new generation reloads its index); a job whose view it
-cannot hold is marked bad and never reused. The node slot each worker
-holds is reserved before the fork and released when it is reaped, and a
-worker moves its view at every ahead round, so its pins lag the node by
-at most a round. Without workers (or in a build without store/v2_merge.tl:
-v2_root_rd_stub.tl) the plan takes every base, as before.
-
-With reader workers the node does not plan either: a planner process
-(forked with the workers, a reader of the node's view over a slot of its
-own) does. The node writes each noted slot to a shared ring (its record
-as the key, the trie keys the record already holds, the value: no hashing
-on the node's thread) and tells the planner the ring moved at the end of
-each pass; the planner notes, groups and plans at its view and sends the
-rounds to the workers over the node's sockets. The bucket map and the
-staged leaves kept are shared regions, keyed by owner, depth and bucket
-(the planner numbers its tries apart from the node). At a root the node
-asks the planner to stop: it waits for its rounds and answers, and leaves
-the sockets and the map to the node until the next pass. A bucket is
-reused only when its job was planned at the root's own view (a
-finalization between the last pass and the root moves the view, and
-nothing planned before it holds). The planner's tries are those it forked
-with, then each merged generation's: an owner made since the last merge
-is not planned. A lost worker or planner stops every process at the root;
-they start again at the next pass. `TL_V2_PLANR=0` plans in the node.
-
 At the root, a storage bucket reuses an ahead summary only when four things
 hold: the base is the one the plan read (superblock generation, delta layer
 count and bytes, overlay switch: the epoch; a pass that sees it move waits
@@ -417,16 +385,10 @@ workers. The account trie is rooted at the end, as before.
 Tests (tests/store/v2_root.sh): v2_dst's argument 15 notes every put and
 plans every 8 puts, in-line over simdisk (modes d, D, C at every R) and
 over a file through the workers (d with every committed root against
-tl-trie, K at 4 and 8 workers with every job's base taken by its reader
-worker and the planner process planning them, mode W (mode A over the
-WAL on a file with workers and the planner: a finalization moves the view
-under a plan), a lost worker during ahead rounds); mode A
+tl-trie, K at 4 and 8 workers, a lost worker during ahead rounds); mode A
 runs the dangerous orders on purpose (a plan over a base that moved, a
 stale value, a plan that holds), and mutants that skip the value or the
-epoch check fail it at every seed; mutants that skip the workers' view
-check and advance, or drop the layers' leaves from the base, fail K; a
-planner that answers a root before its rounds are in fails K, and a hit
-without the view check fails W. Not yet: the account trie and owners
+epoch check fail it at every seed. Not yet: the account trie and owners
 without buckets ahead, and the layers' lookups in planning (M2).
 
 ## 5. Durability

@@ -20,13 +20,7 @@
 #  - root-ahead (store/v2_root.tl 4.3; v2_dst argument 15): d, D, C over
 #    simdisk at every R (in-line), d over a file at odd R (the workers'
 #    op 2, every committed root against tl-trie), mode K at 4 and 8
-#    workers (readers that take each job's base at its plan's view,
-#    store/v2_root_rd.tl: mutants that skip the view check and the advance,
-#    or drop the layers' leaves, fail it; the planner process plans them
-#    from the node's ring: a mutant whose planner answers a root before
-#    its rounds are in fails it), mode W (mode A over the WAL with the
-#    planner, whose view moves under a plan), a lost worker while ahead
-#    rounds are out, and mode A's
+#    workers, a lost worker while ahead rounds are out, and mode A's
 #    directed checks (a plan over a base that moved, a stale value, a plan
 #    that holds), each of which a mutant of the reuse check fails;
 #  - a lost worker (worker 1 exits instead of answering): the parent runs
@@ -42,7 +36,7 @@ T=${TMPDIR:-/tmp}/tl-store-v2root.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-L="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_root_rd.tl"
+L="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl"
 # shellcheck disable=SC2086
 "$TLC" build0 $L $S/v2_sim.tl $S/v2_wal_sim.tl $S/drivers/v2_dst.tl -o "$T/sim" >/dev/null || { echo "v2_root build (simdisk) FAILED"; exit 1; }
 # shellcheck disable=SC2086
@@ -146,20 +140,6 @@ for s in 1 2 3; do
     out=$("$T/sim" A $s 0 2 0 2>&1); rc=$?
     check "ahead A seed $s" "$out" $rc
 done
-# mode W: mode A over the WAL on a file with persistent workers, so the
-# planner process plans (store/v2_root.tl) and a finalization moves the
-# node's view under a plan without a restart: the root must not reuse it
-# (a mutant that skips the hit's view check fails here)
-for w in 4 8; do
-    for s in 1 2 3; do
-        rm -rf "$T/aw"; mkdir -p "$T/aw"
-        out=$("$T/file" W $s 0 2 0 0 $w 0 0 "$T/aw/a.v2" 2>&1); rc=$?
-        check "ahead W R $w seed $s" "$out" $rc
-        case "$(echo "$out" | grep '^v2_ahead ' | tail -n 1)" in
-            *" planners=0"|"") echo "v2_root FAIL W R $w seed $s: no planner: $(echo "$out" | grep '^v2_ahead ' | tail -n 1)"; fail=1 ;;
-        esac
-    done
-done
 rm -f "$T/k2.v2"
 out=$("$T/file" d 9 $BLOCKS 2 0 0 4 0 0 "$T/k2.v2" 0 5 0 0 1 2>&1); rc=$?
 check "lost worker with ahead (file)" "$out" $rc
@@ -171,14 +151,6 @@ for w in 4 8; do
         case "$(echo "$out" | tail -n 1)" in
             done) [ $rc -eq 0 ] || { echo "v2_root FAIL K ahead R $w $n rc=$rc"; fail=1; } ;;
             *) echo "v2_root FAIL K ahead R $w $n rc=$rc: $(echo "$out" | grep -v '^ack' | head -3)"; fail=1 ;;
-        esac
-        # the workers are readers: each took its jobs' bases at their
-        # plan's view (store/v2_root_rd.tl), and roots reused them; the
-        # planner process planned them from the node's ring
-        ahits "K ahead R $w $n" "$out"
-        case "$(echo "$out" | grep '^v2_ahead ' | tail -n 1)" in
-            *" based=0 "*|"") echo "v2_root FAIL K ahead R $w $n: no builder took a base: $(echo "$out" | grep '^v2_ahead ' | tail -n 1)"; fail=1 ;;
-            *" planners=0") echo "v2_root FAIL K ahead R $w $n: no planner: $(echo "$out" | grep '^v2_ahead ' | tail -n 1)"; fail=1 ;;
         esac
     done
 done

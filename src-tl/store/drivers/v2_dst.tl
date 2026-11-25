@@ -135,7 +135,7 @@ var vd_orc: u64;                // 1: print tl-trie block lines
 var vd_ahead: u64;              // argument 15: root-ahead on
 var vd_ahn: u64;
 var vd_ahblk: u64;
-var vd_words: [u8; 240] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|v2_ahead rounds=| jobs=| hits=| misses=| based=| planners=|";
+var vd_words: [u8; 240] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|v2_ahead rounds=| jobs=| hits=| misses=|";
 
 fn vd_word(k: u64) -> u64 {
     let i = 0;
@@ -410,7 +410,6 @@ fn vd_aput(s: u64, src: u64, note: u64) -> u64 {
 
 fn vd_ahead_unit() -> u64 {
     v2r_ah_config(1);
-    vd_aprint = 1;
     vd_put_acct(0);
     let s = 0;
     while s < 200 fuel 200 {
@@ -420,13 +419,6 @@ fn vd_ahead_unit() -> u64 {
     vd_aroot(61);
     vd_ok(vd_commit(1) == 0, 63);
     vd_save();
-    if vd_wal == 1 {
-        // root-ahead's planner forks with the node's tries: the owner's,
-        // made after it forked, is not in its view until a merge; the
-        // pass that starts it sends the next notes to it
-        v2r_stop();
-        v2r_ah_go();
-    }
     let t = v2_trie_find(vd_haddr);
     vd_ok(t != V2_NONE, 64);
     if t == V2_NONE {
@@ -1096,31 +1088,7 @@ fn vd_mword(k: u64) -> u64 {
     return 0;
 }
 
-// Root-ahead's rounds, jobs, reuses, misses and jobs whose builder took
-// the base (store/v2_root.tl).
-var vd_aprint: u64;               // mode A: print the counters too
-
-fn vd_astats() -> u64 {
-    if vd_ahead == 1 || vd_aprint == 1 {
-        vd_word(15);
-        put_num(v2r_stat(12));
-        vd_word(16);
-        put_num(v2r_stat(13));
-        vd_word(17);
-        put_num(v2r_stat(14));
-        vd_word(18);
-        put_num(v2r_stat(15));
-        vd_word(19);
-        put_num(v2r_stat(18));
-        vd_word(20);
-        put_num(v2r_stat(20));
-        put(10);
-    }
-    return 0;
-}
-
 fn vd_mstats() -> u64 {
-    vd_astats();
     vd_mword(0);
     put_num(v2m_stat(0));
     vd_mword(1);
@@ -1585,8 +1553,7 @@ fn main() -> u64 {
             st_keccak256(vd_raw + 32 * i0, 32, vd_hraw + 32 * i0);
             i0 = i0 + 1;
         }
-        // argument 7: root workers (tests/store/v2_root.sh), else in-line
-        v2r_config(rw, 0);
+        v2r_config(1, 0);
         return vd_kill(seed, blocks, pre);
     }
     let kmode = 0;
@@ -1598,15 +1565,6 @@ fn main() -> u64 {
         } else {
             mode = 'D';
         }
-    }
-    if mode == 'W' {
-        // mode A over the WAL: a finalization adds a delta layer, so the
-        // node's view moves under a plan without a restart of the root
-        // workers or root-ahead's planner (store/v2_root.tl)
-        vd_wal = 1;
-        v2wd_reserve(8388608);
-        v2w_config(8, 1073741824, 0);
-        mode = 'A';
     }
     if mode == 'D' || mode == 'C' || mode == 'X' {
         vd_wal = 1;
@@ -1822,7 +1780,17 @@ fn main() -> u64 {
         put_num(v2r_stat(3));
         put(10);
     }
-    vd_astats();
+    if vd_ahead == 1 {
+        vd_word(15);
+        put_num(v2r_stat(12));
+        vd_word(16);
+        put_num(v2r_stat(13));
+        vd_word(17);
+        put_num(v2r_stat(14));
+        vd_word(18);
+        put_num(v2r_stat(15));
+        put(10);
+    }
     vd_word(0);
     put(vd_mode);
     vd_word(1);
