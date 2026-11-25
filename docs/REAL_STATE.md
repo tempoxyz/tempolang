@@ -3248,3 +3248,82 @@ store's and held under load with evictions.
 - A child forked per window (an earlier version) cost the node more in
   page-table copies and copy-on-write faults (kernel 12.6% of its thread,
   from ~7%) than it saved.
+
+## Build bench: disk2's builder without txgen, RPC or intake (2026-11-25)
+
+`scripts/storage/buildbench.sh` measures the disk2 builder's own cost per
+block and per transaction: no txgen running beside the node, no RPC, no front
+workers or admission. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- **What it runs.** A lone validator on a copy of an imported datadir, as
+  load.sh starts it (regenesis to the one-validator devnet, bench-e2e.nu's
+  argv) but without `--http`/`--ws`, so tempo's front gives the node a
+  mempool file (the node input's `M <file>`). Once the node finalizes
+  block 2, WARM + COUNT signed TIP-20 transfers (default 40,000 + 80,000; the
+  mempool holds 131,072) go into that file at once. The node builds until
+  five blocks in a row are empty.
+- **The transfers.** txgen's tip20 preset (tempo's contrib/bench/txgen:
+  random senders and recipients among 1,000 of txgen's mnemonic accounts,
+  which generate-state-bloat funds, 4 tokens, pathUSD fees), from
+  `txgen-tempo generate` with a fixed seed. The default `NONCE=protocol`
+  (sequential nonces) is a fixed set, signed once per dataset (~1.5 s for
+  120k) and reused by every round. `NONCE=expiring` matches the load's
+  TIP-1106 transfers, but txgen caps their validity at 30 s, so they are
+  signed each round and most expire before a disk2 node builds them
+  (one round: 15,254 of 80,000 included). Use it only for short checks.
+- **What it reports.** From the node's own P lines (node/val_glue.tl
+  node_propose), for the blocks after the first WARM transfers (the warm-up:
+  records loaded, and the builder's selection cap, propose.tl pr_selcap,
+  which restarts low on an idle node and grows about 140 transactions a
+  full block) with at least MIN_TXS (1,000) transactions: median
+  transactions a block, build b, selection s and execution x ms, merge, root
+  and seal ms, execution and build us per transaction, and the selection
+  cap. As `axis build` JSON lines and a RESULT line.
+- **What it excludes.** Intake and admission (the RPC front workers, the
+  split mempool's checks), txgen's CPU on the host, the gap between blocks
+  (finalization: "Disk2's ~385 ms between proposals" above), and the load's
+  expiring-nonce precompile with protocol nonces.
+
+```
+export SD=~/rsb/sd TL_FRONT_BB=<disk2 bundle> CPUS=0-7 MEM_CAP=24G COLD=1 SB_CG_ROOT=... \
+  TXGEN_TEMPO_BIN=<txgen>/release/txgen-tempo TXGEN_CPUS=8-15
+sh scripts/storage/run.sh bloat10gf "import disk" tempolang@bb     # once
+flock ~/rsb/heavy.lock sh scripts/storage/buildbench.sh tempolang@bb bloat10gf   # one round; ROUNDS=n
+```
+
+dev-georgios, bloat10gf, main be0a47b6 (0.1.0-tempolang+be0a47b6479d-dirty:
+the dirty file is this script, outside the bundle), `CPUS=0-7`,
+`MEM_CAP=24G`, `COLD=1`, three rounds, each under `flock
+~/rsb/heavy.lock` (load averages 4.38, 3.80, 6.18), 12 measured blocks a
+round:
+
+| Per measured block, median of 3 rounds | NONCE=protocol |
+|---|---|
+| Transactions | 6,406 [6,177-6,447] (selection cap 6,447) |
+| Build b | 270 ms [268-276] |
+| Selection s | 10 ms [10-10] |
+| Execution x | 243 ms [239-249] |
+| Merge | 3.2 ms [3.1-3.4] |
+| Root | 105 ms [105-106] |
+| Seal | 6.9 ms [6.7-7.0] |
+| **Execution per transaction** | **38.7 us [36.9-39.4]** |
+| **Build per transaction** | **42.8 us [41.2-43.6]** |
+
+- **Against the load.** Under txgen's load disk2 executes ~77 us per
+  transaction (x ~250-270 ms over ~3,300 transfers, this thread's traces)
+  and M2 reports ~61 us sequential. The bench's 38.7 us is the same builder
+  without the expiring-nonce precompile and its ring slots (14.4% of the
+  thread and 12.2% of slot misses in the 177e2f74 profile above), and with
+  twice the transfers a block (6,400 against 3,300: the load's blocks are
+  short because the RPC feeds at 50,000 tx/s offered and the validator also
+  takes intake). Root is 105 ms a block, ~16 us a transaction, against ~40
+  ms over ~3,300 (~12 us) under load: root-ahead covers less of a block
+  that arrives all at once.
+- **Use it for A/B of the build path.** Its rounds agree within 3-7% (one
+  round ~65 s on dev-georgios, import excluded). Compare arms with the same
+  NONCE and dataset. It is not a throughput claim.
+- The first version fed a separate warm-up set and measured blocks while the
+  selection cap was still ramping (blocks of ~1,300-1,500 transfers, ~210
+  us each), and with protocol nonces its two sets collided at nonce 0.
+  Both are fixed above.
