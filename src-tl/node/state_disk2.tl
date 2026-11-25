@@ -430,7 +430,7 @@ fn st_persist_root(out32: u64) -> u64 {
         return 0;
     }
     sd2_stage_codes();
-    sd2_rc2(v2_root_pending(out32), 4);
+    sd2_rc2(sl2_root(out32, st_number), 4);
     sd2_snapn = sd2_pack(sd2_snap);
     sd2_snapa = sd2_lan;
     sd2_snaps = sd2_lsn;
