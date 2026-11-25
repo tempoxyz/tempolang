@@ -1198,7 +1198,7 @@ fn vd_mstats() -> u64 {
     vd_mword(7);
     put_num(vd_pchk);
     vd_mword(8);
-    put_num(v2k_stat(1));
+    put_num(wadd(v2k_stat(1), v2k_stat(9)));
     put(10);
     flush();
     return 0;
@@ -1329,6 +1329,9 @@ fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
         }
         vd_ktop();
         vd_block();
+        // a layer kept before its root gets it now, with the next batch
+        // staged (mode w)
+        v2k_xattach();
         if v2k_xk == 1 {
             // the batch restaged from the pending layer it is published as,
             // as a sealer process stages it (store/v2_wal.tl v2_stage_pending)
@@ -1368,6 +1371,7 @@ fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
             }
             let rc = 0;
             let fall = 0;
+            v2k_xattach();
             if vd_below(5) == 0 {
                 fall = 1;
                 v2_unfin_drop();
@@ -1660,6 +1664,12 @@ fn main() -> u64 {
         return vd_kill(seed, blocks, pre);
     }
     let kmode = 0;
+    if mode == 'w' {
+        // U with every block kept before its root and given it after
+        // (store/v2_wal.tl v2_keep_defer, v2_keep_attach)
+        v2k_xk = 2;
+        mode = 'U';
+    }
     if mode == 'u' {
         // U with every keep's root exported, undone and imported again
         // (store/v2_wal.tl v2k_xk: the node taking a root another process made)
