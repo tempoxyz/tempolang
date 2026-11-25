@@ -784,6 +784,39 @@ fn dec_txl_tbyte(t: u64) -> u64 {
         rd_end = end;
         return 0;
     }
+    if dec_lazy == 1 && kind == K_TX {
+        // phase 1 (TL_PARX): each item's header only, in one pass; the
+        // pool is a bump allocator, so one slot at a time is contiguous
+        let c1 = pn;
+        let m = 0;
+        while q < end && m < 67108864 fuel 67108864 {
+            e = rlp_hdr(q, end);
+            if e != 0 {
+                return fail(e, q);
+            }
+            let s1 = pool_alloc(1);
+            if s1 >= POOL || s1 != wadd(c1, m) {
+                return fail(RLP_E_CAP, p);
+            }
+            pk[s1] = K_TXL;
+            po[s1] = q;
+            pl[s1] = wsub(rd_end, q);
+            pp[s1] = 1;
+            pv[s1] = dec_txl_tbyte(s1);   // its type, read while its bytes are in cache (dec_txl_type)
+            q = rd_end;
+            m = m + 1;
+        }
+        if q < end {
+            return fail(RLP_E_CAP, q);  // over 2^26 items
+        }
+        pk[i] = K_LISTOF;
+        pv[i] = c1;
+        po[i] = sc;
+        pl[i] = m;
+        pp[i] = 1;
+        rd_end = end;
+        return 0;
+    }
     // Count the items first so the children are contiguous.
     let cnt = 0;
     while cnt < 67108864 fuel 67108864 {
@@ -815,22 +848,9 @@ fn dec_txl_tbyte(t: u64) -> u64 {
         if s >= POOL || qo > eo {
             return fail(RLP_E_CAP, p);  // never: pool_alloc(cnt) reserved c .. c + cnt
         }
-        if dec_lazy == 1 && kind == K_TX {
-            // the item's header only; dec_txl decodes the rest when read
-            e = rlp_hdr(p + qo, end);
-            if e != 0 {
-                return fail(e, wadd(p, qo));
-            }
-            pk[s] = K_TXL;
-            po[s] = p + qo;
-            pl[s] = wsub(rd_end, p + qo);
-            pp[s] = 1;
-            pv[s] = dec_txl_tbyte(s);   // its type, read while its bytes are in cache (dec_txl_type)
-        } else {
-            e = dec_field(dep - 1, kind, arg, s, p + qo, eo - qo);
-            if e != 0 {
-                return e;
-            }
+        e = dec_field(dep - 1, kind, arg, s, p + qo, eo - qo);
+        if e != 0 {
+            return e;
         }
         let r = rd_end;
         if r < p {
