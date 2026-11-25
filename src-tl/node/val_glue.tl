@@ -3168,7 +3168,30 @@ var vg_gen_h: [u8; 32];
 
 // --- hooks ------------------------------------------------------------------------
 
+// The overlay of our proposal's block, which node_propose leaves to the
+// next hook (vg_dl_run) once the block went out: the proposal itself goes
+// out when node_propose returns, and the peers start verifying at the
+// later of it and the block (the load took ~39 ms of every taken build on
+// m4-metal-large between the two, the peers holding the block ~14 ms of
+// it). Every hook that may read the block's state runs it first.
+var vg_dl_on: u64;
+var vg_dl_par: [u8; 32];
+var vg_dl_out: [u8; 32];
+var vg_dl_view: u64;
+var vg_dl_ts: u64;
+fn vg_dl_run() -> u64 {
+    if vg_dl_on == 0 {
+        return 0;
+    }
+    vg_dl_on = 0;
+    if pr_fx_ps != 0 {
+        vgl_pr_fx_take(bufaddr(vg_dl_par), vg_dl_view, vg_dl_ts, bufaddr(vg_dl_out));   // the deferred overlay (propose.tl pr_fx_load)
+    }
+    return 0;
+}
+
 fn node_idle(now: u64) -> u64 {
+    vg_dl_run();
     if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
         vg_idle_t = now;
         mp_poll(now);
@@ -3294,6 +3317,7 @@ fn vg_spec_run() -> u64 {
 }
 
 @span(digest, 32, bytes, len) fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+    vg_dl_run();
     vt_node_block(digest, bytes, len);
     let s = vt_find(digest);
     if s < VT_N {
@@ -3310,6 +3334,7 @@ fn vg_spec_run() -> u64 {
 }
 
 @span(parent, 32, digest, 32) fn node_verify(parent: u64, digest: u64) -> u64 {
+    vg_dl_run();
     // the epoch's boundary block re-proposed in a later view (commonware
     // marshal: no block past an epoch's last height)
     if ep_len != 0 && mem_eq(digest, parent, 32) == 1 {
@@ -3531,7 +3556,8 @@ var vg_pa_ms: u64;
     if vd_tr != 0 {
         vd_tr_ev('b', view, 0);
     }
-    pr_fx_ps = 0;                    // a deferred load is made in the call that deferred it
+    vg_dl_run();
+    pr_fx_ps = 0;                    // a deferred load not made by now is not made
     let qu = imp_now_us();
     let ocu = 0;
     vt_extra_n = 0;
@@ -3681,7 +3707,11 @@ var vg_pa_ms: u64;
     np_bcast(3, 0, vt_rawb(s, sl), sl);
     su = wsub(imp_now_us(), su);
     if pr_fx_ps != 0 {
-        vgl_pr_fx_take(parent, view, ts_ms, out);   // the deferred overlay (propose.tl pr_fx_load)
+        vg_dl_on = 1;                // the deferred overlay: after the proposal (vg_dl_run)
+        mem_copy(bufaddr(vg_dl_par), parent, 32);
+        mem_copy(bufaddr(vg_dl_out), out, 32);
+        vg_dl_view = view;
+        vg_dl_ts = ts_ms;
     }
     put('P');
     put(' ');
@@ -3799,6 +3829,7 @@ var vg_pa_ms: u64;
 }
 
 @span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    vg_dl_run();
     vd_fin = wadd(vd_fin, 1);
     if vd_tr != 0 {
         vd_tr_ev('f', view, 0);
