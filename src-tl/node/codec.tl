@@ -219,6 +219,53 @@ fn dec_txl_type(t: u64) -> u64 {
     return pv[t];
 }
 
+// 1 when K_TXL slot t holds a 0x76 transaction whose nonce key (its
+// payload's field 6, node/import.tl T_NONCE_KEY) is 32 bytes of 0xff (an
+// expiring nonce: import.tl imp_px_ltag's PX_TEXP), read from its bytes
+// without decoding it; 0 otherwise, or when they do not parse that far
+// (such a transaction fails where it is decoded).
+fn dec_txl_texp(t: u64) -> u64 {
+    if t >= POOL { exit(99); }
+    if pk[t] != K_TXL || pv[t] != 0x76 {
+        return 0;
+    }
+    let n = pl[t];
+    let p = pool_span(t, n);
+    let e = wadd(p, n);
+    if rlp_hdr(p, e) != 0 || rd_list == 1 || rd_len < 2 {
+        return 0;
+    }
+    if rlp_hdr(wadd(rd_off, 1), e) != 0 || rd_list == 0 {
+        return 0;                // past the type byte: the payload list
+    }
+    let q = rd_off;
+    let le = rd_end;
+    let i = 0;
+    while i < 6 fuel 6 {
+        if rlp_hdr(q, le) != 0 {
+            return 0;
+        }
+        q = rd_end;
+        i = i + 1;
+    }
+    if rlp_hdr(q, le) != 0 || rd_list == 1 || rd_len != 32 {
+        return 0;
+    }
+    let o = wsub(rd_off, p);
+    if o > n || n - o < 32 {
+        return 0;
+    }
+    let s = mem_sl(p, n, o, 32);
+    let k = 0;
+    while k < 32 fuel 32 {
+        if mem_ld8(s, 32, k) != 255 {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
 // The type byte read from K_TXL slot t's bytes (an item dec_listof's
 // rlp_hdr checked) without decoding it; 256 when they hold no type byte.
 fn dec_txl_tbyte(t: u64) -> u64 {

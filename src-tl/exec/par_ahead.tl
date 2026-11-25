@@ -2739,6 +2739,12 @@ fn pax_tkind(t: u64) -> u64 {
     if ty != 0 && ty != 0x76 && ty < 256 {
         return 0;                // neither legacy (a system tx) nor 0x76 (an expiring nonce)
     }
+    if ty == 0x76 && pool_k(t) == K_TXL && dec_txl_texp(t) == 0 {
+        // phase 1 asks of every window transaction: a 0x76 one kept as its
+        // bytes is never a system tx, and its nonce key, read in place,
+        // says whether it can be an expiring one (decoded below)
+        return 0;
+    }
     if dec_txl(t) != 0 {
         return 0;                // its worker (phase 1) finds it does not decode
     }
