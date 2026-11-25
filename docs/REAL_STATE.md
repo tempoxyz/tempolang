@@ -3043,3 +3043,40 @@ once). Load averages (1 min) at the start: Rust 6.86, 11.77, 9.39; main
   blocks stage about 3,800 accounts.
 - Next: the root's copies and reused buckets (wip/m3-plan, s14), and
   planning (6.4 ms).
+
+## M3 roots: the root's copies and reused buckets (2026-11-25)
+
+Two cuts on the validator thread's root, stacked on main 6260dc88 (branch
+`wip/m3-plan`, eaa3ed53, which does not hold the radix sort): the apply and
+fixes copy a branch's hash reference and a bucket's summary by words and
+once (`wip/m3-fixcopy`, d32bfb1b), and a bucket root-ahead already built
+gets a short job record and is applied straight from the ahead result,
+without zeroing a 128-byte job and copying a 320-byte result (about 7,400 a
+block). Method as "M3 roots: staged sort by radix": N=3 rounds of three
+rotated arms, each run started below a 1-minute load of 12 (it waited 30
+s once). Load averages (1 min) at the start: Rust 11.86, 6.08, 7.64; main
+6260dc88 10.75, 10.04, 11.57; the cuts 11.53, 10.72, 10.73. Bundles
+`~/rsb/m3/tl-disk2-626` and `~/rsb/m3/tl-disk2-pl2`.
+
+```
+~/rsb/m3/loads14.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/loadq.sh s14-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| Rust tempo | 28,949 [28,850-29,549] | 29,769 [28,783-30,384] | 318 / 1,094 | 320 / 792 | 2,114 / 2,276 | | | 1,289 |
+| disk2 6260dc88 | 8,883 [8,503-9,045] | 8,858 [8,558-8,876] | 387 / 557 | 388 / 552 | 1,883 / 323 | 39.8 / 55.8 | 3,782 | 689 |
+| disk2 6260dc88 + copies, reuse | 8,945 [7,075-8,996] | 8,613 [8,103-8,776] | 389 / 550 | 396 / 542 | 2,306 / 1,289 | 39.6 / 56.7 | 3,649 | 685 |
+
+- Not landed: the root is the same (39.6 against 39.8 ms p50, ranges
+  overlapping: 39.2-39.7 against 39.6-40.0) and warm throughput is 2.8%
+  lower on the medians. The one-process root bench agrees: with ahead
+  plans 23.6 and 22.6 ms a block (copies), 23.1 and 21.0 (both cuts),
+  against 24.1 and 21.7 at main (`~/rsb/m3/rb4.log` b1, b4, b5).
+- So word copies and the skipped job zeroing are not what the root's
+  apply (9.9 ms) and planning (6.4 ms) cost; the time is in walking the
+  levels and the hash messages (v2r_fix1, v2_sref) and in the staged
+  leaves per bucket, which these cuts left as they were.
+- disk2 at 6260dc88 does 30.7% of Rust's cold rate and 29.8% of its warm
+  here; with the radix sort (5fcbcccf, "M3 roots: staged sort by radix")
+  main's root is 35.1 ms.
