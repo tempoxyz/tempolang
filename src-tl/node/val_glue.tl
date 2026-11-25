@@ -1126,7 +1126,10 @@ fn vg_vx_line(num: u64) -> u64 {
 // setting box 20e5 measured. TL_PAR=<n> in the environment still wins,
 // TL_WARM_BUILD=0 keeps builds off the workers, TL_PAR=0 turns them off.
 var vg_cpu: [u8; 128];
+var vg_wm_inl: u64;
+var vg_wm_k: [u8; 16] = "TL_WM_INLINE=";
 fn vg_par_default() -> u64 {
+    vg_wm_inl = vgl_imp_env(bufaddr(vg_wm_k), 13, 0);
     let nb = nd_getaff(bufaddr(vg_cpu));
     if slt(nb, 1) == 1 || nb > 128 {
         return 0;
@@ -3637,6 +3640,12 @@ var vg_pa_ms: u64;
         vt_stream = 0;
     } else {
         pr_fx_dd = 1;                // the child's overlay loaded after the broadcast below
+        if vg_wm_inl == 1 {
+            // TL_WM_INLINE=1: the persistent TL_PAR workers this build runs
+            // on (TL_WARM_BUILD), started here when no speculative child
+            // starts them
+            vpx_wm_tick();
+        }
         r = vgl_vt_node_propose(parent, view, ts_ms, out);
         pr_fx_dd = 0;
     }

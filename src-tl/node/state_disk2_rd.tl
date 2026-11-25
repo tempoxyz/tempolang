@@ -55,6 +55,19 @@ fn sd2r_start(slot: u64) -> u64 {
     return sd2r_advance();
 }
 
+// A TL_PAR worker (node/vpx.tl, forked once and again after a restart)
+// becomes a reader over the idle slot the node reserved for its index
+// (sd2_wslot): it advances before its first read.
+fn sd2r_start_w(slot: u64) -> u64 {
+    sd2r_on = 1;
+    v2_rd_on();
+    if v2e_hold_idle(slot) == 0 {
+        exit(98);
+    }
+    sd2r_slot_id = slot;
+    return sd2r_advance();
+}
+
 // Before a read (or an iteration) that may meet a freed page; a reader
 // moves its view on once the node adopted a merge since its last move.
 fn sd2r_begin() -> u64 {
