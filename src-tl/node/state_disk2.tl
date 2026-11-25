@@ -461,6 +461,7 @@ fn st_persist_root(out32: u64) -> u64 {
         return 0;
     }
     sd2_stage_codes();
+    sd2_ah_end();
     sd2_rc2(sl2_root(out32, st_number), 4);
     sd2_snapn = sd2_pack(sd2_snap);
     sd2_snapa = sd2_lan;
@@ -688,11 +689,15 @@ var sd2_mark_a: u64;
 var sd2_mark_s: u64;
 var sd2_mark_ok: u64;
 
-@total fn sd2_mark() -> u64 {
+fn sd2_mark() -> u64 {
     if st_in_block == 1 && sd2_mark_ok == 0 {
         sd2_mark_a = sd2_lan;
         sd2_mark_s = sd2_lsn;
         sd2_mark_ok = 1;
+        if sl2_active() == 1 && sd2r_is() == 0 {
+            // the block's notes start (the sealer's ring)
+            v2r_rg_block(st_number, v2l_view_seq());
+        }
     }
     return 0;
 }
@@ -803,7 +808,12 @@ var sd2_ah_full: u64;               // 1: the next pass notes every listed slot
 fn sd2_ah_one(s: u64) -> u64 {
     let a = load64(s + ST_S_ACCT);
     if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 && sd2k_skip(s, 2) == 0 {
-        v2r_ah_note(s, a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL);
+        if sl2_active() == 1 {
+            // the sealer plans it (node/sealer2.tl, store/v2_root.tl v2r_rg_post)
+            v2r_rg_post(a + ST_A_HKEY, s + ST_S_HSLOT, s + ST_S_VAL);
+        } else {
+            v2r_ah_note(s, a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL);
+        }
     }
     return 0;
 }
@@ -814,7 +824,11 @@ fn sd2_ahead(s: u64) -> u64 {
         return 0;
     }
     if sd2_lsn < sd2_ah_seen {
-        v2r_ah_clear();
+        if sl2_active() == 1 {
+            v2r_rg_clear();
+        } else {
+            v2r_ah_clear();
+        }
         sd2_ah_full = 1;
         sd2_ah_tn = 0;
     }
@@ -852,7 +866,34 @@ fn sd2_ahead(s: u64) -> u64 {
     }
     sd2_ah_full = 0;
     sd2_ah_tn = 0;
-    v2r_ah_go();
+    if sl2_active() == 0 {
+        v2r_ah_go();
+    }
+    return 0;
+}
+
+// TL_V2_SEAL2: the open block's remaining notes posted to the sealer's ring
+// and its end marked, before its root is asked for.
+fn sd2_ah_end() -> u64 {
+    if sl2_active() == 0 || sd2r_is() == 1 {
+        return 0;
+    }
+    if sd2_ah_full == 1 {
+        let i = 0;
+        while i < sd2_lsn fuel SD2_LCAP {
+            sd2_ah_one(load64(sd2_ls + 8 * i));
+            i = i + 1;
+        }
+    } else {
+        let j = 0;
+        while j < sd2_ah_tn && j < SD2_AHT fuel SD2_AHT {
+            sd2_ah_one(sd2_ah_tl[j]);
+            j = j + 1;
+        }
+    }
+    sd2_ah_full = 0;
+    sd2_ah_tn = 0;
+    v2r_rg_block(st_number, v2l_view_seq());
     return 0;
 }
 
@@ -972,6 +1013,7 @@ fn sb_store_load(path: u64) -> u64 {
     }
     sd2x_init();
     sd2x_chk = imp_env(bufaddr(sd2x_ck), 12, 0);
+    sl2_rwn = imp_env(bufaddr(sl2_rw), 12, 3);
     let w = 0;
     while w < SD2_WSLOTS fuel SD2_WSLOTS {
         sd2_wslot[w] = v2e_reserve_idle();

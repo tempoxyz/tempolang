@@ -43,6 +43,23 @@ var sl2_forks: u64;
 var sl2_waitns: u64;
 var sl2_xbytes: u64;
 var sl2_why: u64;                 // the last refusal's reason (store/v2_wal.tl v2_seg_check)
+// The sealer: the blocks of its kept chain, bottom first (its root-ahead
+// plans the notes of the block over the top one: v2r_sl_drain), and the
+// block of the committed state below them.
+var sl2_kbs: [u64; 64];
+var sl2_kn: u64;
+var sl2_kbase: u64;
+var sl2_rw: [u8; 16] = "TL_V2_SEALW=";
+var sl2_rwn: u64;                 // the sealer's root workers (TL_V2_SEALW, default 3; read at open)
+
+// The sealer: the block whose notes it may plan now (the one built over
+// its top kept layer, else over the committed state).
+fn sl2_upto() -> u64 {
+    if sl2_kn > 0 && sl2_kn <= 64 {
+        return wadd(sl2_kbs[sl2_kn - 1], 1);
+    }
+    return wadd(sl2_kbase, 1);
+}
 
 fn sl2_cg(off: u64) -> u64 {
     if sl2_c == 0 || off > SL2_CB - 8 {
@@ -76,8 +93,11 @@ fn sl2_open() -> u64 {
         if v2r_envv(2, 0, 0, 1) == 1 {
             sl2_on = 2;
             sl2_c = v2r_shm(SL2_CB);
-            // the node plans no root-ahead: it roots nothing itself
+            // the node plans no root-ahead: it roots nothing itself, and
+            // posts its listed slots to the sealer's ring instead (store/
+            // v2_root.tl v2r_rg_post), mapped now, before the sealer forks
             v2r_ah_config(0);
+            v2r_rg_init();
         }
     }
     return 0;
@@ -100,6 +120,8 @@ fn sl2_do(i: u64) -> u64 {
     if kind == 1 {
         let h = sl2_eg(i, 2) % 2;
         let n = 0;
+        // the block's every note (the node marked its end before asking)
+        v2r_sl_drain(block);
         if v2e_advance(sl2_slot) == 0 {
             if v2_stage_pending() == 0 {
                 if v2_root_pending(bufaddr(sl2_out)) == 0 {
@@ -111,16 +133,37 @@ fn sl2_do(i: u64) -> u64 {
         sl2_cw(16, wadd(i, 1));
     } else if kind == 2 {
         v2_keep_mirror(block);
+        if sl2_kn < 64 {
+            sl2_kbs[sl2_kn] = block;
+            sl2_kn = sl2_kn + 1;
+        }
+        // its view takes the layer the node just kept, so the next block's
+        // notes plan over it
+        v2e_advance(sl2_slot);
     } else if kind == 3 {
         let k = 0;
         while k < sl2_eg(i, 3) && k < V2U_MAX fuel V2U_MAX {
             v2_pop_mirror();
+            if sl2_kn > 0 {
+                sl2_kn = sl2_kn - 1;
+            }
             k = k + 1;
         }
+        v2r_sl_reset();
+        v2e_advance(sl2_slot);
     } else if kind == 4 {
         let f = 0;
         while f < sl2_eg(i, 3) && f < V2U_MAX fuel V2U_MAX {
             v2_final_kept_mirror();
+            if sl2_kn > 0 {
+                sl2_kbase = sl2_kbs[0];
+                let j = 1;
+                while j < sl2_kn && j < 64 fuel 64 {
+                    sl2_kbs[j - 1] = sl2_kbs[j];
+                    j = j + 1;
+                }
+                sl2_kn = sl2_kn - 1;
+            }
             f = f + 1;
         }
     }
@@ -142,6 +185,17 @@ fn sl2_serve(ppid: u64) -> u64 {
     } else {
         v2r_exit(98);
     }
+    // its kept blocks, and root-ahead on its own root workers (the node's
+    // is off: sl2_open)
+    sl2_kbase = v2_block();
+    let q = 0;
+    while q < u && q < 64 fuel 64 {
+        sl2_kbs[q] = v2_unfin_block(q);
+        q = q + 1;
+    }
+    sl2_kn = q;
+    v2r_sl_config(sl2_rwn);
+    v2r_ahen = 2;
     let idle = 0;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
@@ -150,6 +204,9 @@ fn sl2_serve(ppid: u64) -> u64 {
         if t < sl2_cg(0) {
             sl2_do(t);
             sl2_cw(8, wadd(t, 1));
+            idle = 0;
+        } else if v2r_sl_drain(sl2_upto()) > 0 {
+            // the executing block's notes, planned while it executes
             idle = 0;
         } else {
             if idle < 1024 {
