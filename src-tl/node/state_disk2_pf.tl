@@ -21,28 +21,32 @@
 // view is one. An eviction moves sd2p_epoch, and a table read ahead for an
 // older epoch is not used.
 //
-// Two tables: the reader fills the one the node does not read; the node
-// switches once the reader marks it done (header word 0 = 2) for the epoch
-// it asked with. The node asks for the next window when ptr comes within
-// SD2P_M of the read window's end and no request is out.
+// Two sides of SD2P_N tables: SD2P_N readers fill the side the node does
+// not read, reader r the window's entries k with k % n == r (one reader read
+// too slowly to keep up with the node), and the node switches once every
+// reader marked its table done (header word 0 = 2) for the epoch it asked
+// with. The node asks for the next window (the one right after) when ptr
+// comes within SD2P_M of the read window's end and no request is out; until
+// then the other side still answers for the window before.
 
 // 1 in a check build: every value taken from a table is read from the store
 // too, and a difference halts (exit 76)
 const SD2P_CHECK = 0;
-const SD2P_W = 32768;               // ring entries the reader reads ahead
+const SD2P_W = 32768;               // ring entries a window holds
 const SD2P_M = 16384;               // margin left when the next window is asked for
-const SD2P_CAP = 131072;            // cells per table (a power of two)
+const SD2P_N = 4;                   // readers: reader r reads the entries k with k % n == r
+const SD2P_CAP = 32768;             // cells per table (a power of two)
 const SD2P_E = 72;                  // raw key 32, value 32, used 8
-const SD2P_HDR = 64;                // state, epoch, lo, hi, entries
-const SD2P_TB = 9437248;            // SD2P_HDR + SD2P_CAP * SD2P_E
-const SD2P_B = 18874496;            // two tables
-const SD2P_CTL = 18874496;           // then the request: seq, table, lo, epoch, reader pid
-const SD2P_MB = 18878592;           // SD2P_B + 4096
+const SD2P_HDR = 64;                // state, epoch, lo, hi, entries, fill ms
+const SD2P_TB = 2359360;            // SD2P_HDR + SD2P_CAP * SD2P_E
+const SD2P_B = 18874880;            // two sides of SD2P_N tables
+const SD2P_CTL = 18874880;          // then the request: seq, side, lo, readers
+const SD2P_MB = 18878976;           // SD2P_B + 4096
 
 var sd2p_ready: u64;
 var sd2p_mem: u64;
-var sd2p_cur: u64;                  // the table the node reads (0, 1; 2 none)
-var sd2p_pid: u64;                  // the reader process, 0 none
+var sd2p_cur: u64;                  // the side the node reads (0, 1; 2 none)
+var sd2p_pid: u64;                  // the readers started (0 none)
 var sd2p_req: u64;                  // 1: a request is out
 var sd2p_seq: u64;
 var sd2p_epoch: u64;
@@ -91,7 +95,7 @@ fn sd2p_cell(t: u64, i: u64) -> u64 {
 fn sd2p_find(t: u64, k: u64) -> u64 {
     let i = load64(k + 8);
     let n = 0;
-    while n < SD2P_CAP fuel 131072 {
+    while n < SD2P_CAP fuel 32768 {
         let c = sd2p_cell(t, i);
         if load64(c + 64) == 0 {
             return c;
@@ -153,9 +157,12 @@ fn sd2p_put(t: u64, k: u64, v: u64) -> u64 {
     return 0;
 }
 
-// Window lo into table t (the reader).
-fn sd2p_fill(t: u64, lo: u64) -> u64 {
-    let tb = sd2p_tab(t);
+// Reader r's share of window lo (side side, n readers) into its table.
+fn sd2p_fill(side: u64, lo: u64, r: u64, n: u64) -> u64 {
+    if r >= SD2P_N || n == 0 || n > SD2P_N || side > 1 {
+        return 0;
+    }
+    let tb = sd2p_tab(side * SD2P_N + r);
     let i = SD2P_HDR;
     while i < SD2P_TB fuel 4194304 {
         store64(tb + i, 0);
@@ -170,7 +177,8 @@ fn sd2p_fill(t: u64, lo: u64) -> u64 {
     let a = bufaddr(sd2p_addr);
     let raw = bufaddr(sd2p_raw);
     let val = bufaddr(sd2p_val);
-    let k = 0;
+    let t = side * SD2P_N + r;
+    let k = r;
     while k < SD2P_W fuel 32768 {
         sd2p_int_key(lo + k, 2, raw);
         sd2r_slot(a, raw, val);
@@ -180,7 +188,7 @@ fn sd2p_fill(t: u64, lo: u64) -> u64 {
             sd2r_slot(a, raw, val);
             sd2p_put(t, raw, val);
         }
-        k = k + 1;
+        k = k + n;
     }
     syscall6(228, 1, ts0, 0, 0, 0, 0);
     store64(tb + 40, load64(ts0) * 1000 + load64(ts0 + 8) / 1000000 - t0);
@@ -188,8 +196,8 @@ fn sd2p_fill(t: u64, lo: u64) -> u64 {
     return 0;
 }
 
-// The reader process: serves requests until the node is gone.
-fn sd2p_serve(slot: u64, node: u64) -> u64 {
+// Reader r: serves requests until the node is gone.
+fn sd2p_serve(slot: u64, node: u64, r: u64) -> u64 {
     sd2r_start(slot);
     let ctl = sd2p_mem + SD2P_CTL;
     let seen = load64(ctl);
@@ -200,7 +208,7 @@ fn sd2p_serve(slot: u64, node: u64) -> u64 {
         let q = load64(ctl);
         if q != seen {
             seen = q;
-            sd2p_fill(load64(ctl + 8), load64(ctl + 16));
+            sd2p_fill(load64(ctl + 8), load64(ctl + 16), r, load64(ctl + 24));
         } else {
             if syscall6(110, 0, 0, 0, 0, 0, 0) != node {
                 syscall6(231, 0, 0, 0, 0, 0, 0);
@@ -211,45 +219,78 @@ fn sd2p_serve(slot: u64, node: u64) -> u64 {
     return 0;
 }
 
-// The reader forked (sb_store_load, the node's process, once the store is
-// open), when a reader slot is free.
+// The readers forked (sb_store_load, the node's process, once the store is
+// open), one per free reader slot, up to SD2P_N.
 fn sd2p_start() -> u64 {
     if sd2p_mem == 0 || sd2p_pid != 0 {
         return 0;
     }
-    let slot = v2e_reserve();
-    if slot == 0 {
-        return 0;
-    }
     let node = syscall6(39, 0, 0, 0, 0, 0, 0);
-    let pid = nd_fork();
-    if pid == 0 {
-        sd2p_serve(slot, node);
-        syscall6(231, 0, 0, 0, 0, 0, 0);
+    let r = 0;
+    while r < SD2P_N fuel 4 {
+        let slot = v2e_reserve();
+        if slot == 0 {
+            break;
+        }
+        let pid = nd_fork();
+        if pid == 0 {
+            sd2p_serve(slot, node, r);
+            syscall6(231, 0, 0, 0, 0, 0, 0);
+        }
+        if pid > 18446744073709547520 {
+            v2e_release(slot);
+            break;
+        }
+        r = r + 1;
     }
-    if pid > 18446744073709547520 {
-        v2e_release(slot);
-        return 0;
-    }
-    sd2p_pid = pid;
-    store64(sd2p_mem + SD2P_CTL + 32, pid);
+    sd2p_pid = r;
+    store64(sd2p_mem + SD2P_CTL + 24, r);
     return 0;
 }
 
-// The request done: its table becomes the node's.
+// 1 when side's tables are all done for the current epoch.
+fn sd2p_side_ok(side: u64) -> u64 {
+    if side > 1 || sd2p_pid == 0 {
+        return 0;
+    }
+    let r = 0;
+    while r < sd2p_pid && r < SD2P_N fuel 4 {
+        let tb = sd2p_tab(side * SD2P_N + r);
+        if load64(tb) != 2 || load64(tb + 8) != sd2p_epoch {
+            return 0;
+        }
+        r = r + 1;
+    }
+    return 1;
+}
+
+// The request done: its side becomes the node's.
 fn sd2p_reap() -> u64 {
     if sd2p_req == 0 {
         return 0;
     }
-    let t = load64(sd2p_mem + SD2P_CTL + 8);
-    if load64(sd2p_tab(t)) != 2 {
-        return 0;
+    let side = load64(sd2p_mem + SD2P_CTL + 8);
+    let r = 0;
+    while r < sd2p_pid && r < SD2P_N fuel 4 {
+        if load64(sd2p_tab(side * SD2P_N + r)) != 2 {
+            return 0;
+        }
+        r = r + 1;
     }
-    sd2p_fms = sd2p_fms + load64(sd2p_tab(t) + 40);
-    if load64(sd2p_tab(t) + 8) == sd2p_epoch {
-        sd2p_cur = t;
-        sd2p_lo = load64(sd2p_tab(t) + 16);
-        sd2p_hi = load64(sd2p_tab(t) + 24);
+    let mx = 0;
+    r = 0;
+    while r < sd2p_pid && r < SD2P_N fuel 4 {
+        let f = load64(sd2p_tab(side * SD2P_N + r) + 40);
+        if f > mx {
+            mx = f;
+        }
+        r = r + 1;
+    }
+    sd2p_fms = sd2p_fms + mx;
+    if sd2p_side_ok(side) == 1 {
+        sd2p_cur = side;
+        sd2p_lo = load64(sd2p_tab(side * SD2P_N) + 16);
+        sd2p_hi = load64(sd2p_tab(side * SD2P_N) + 24);
     }
     sd2p_req = 0;
     if sd2p_forks % 4 == 0 {
@@ -258,24 +299,41 @@ fn sd2p_reap() -> u64 {
     return 0;
 }
 
-// Window [lo, lo + SD2P_W) asked for, into the table the node does not read.
+// Window [lo, lo + SD2P_W) asked for, into the side the node does not read.
 fn sd2p_ask(lo: u64) -> u64 {
-    let t = 0;
+    let side = 0;
     if sd2p_cur == 0 {
-        t = 1;
+        side = 1;
     }
-    let tb = sd2p_tab(t);
-    store64(tb, 1);
-    store64(tb + 8, sd2p_epoch);
-    store64(tb + 16, lo);
-    store64(tb + 24, lo + SD2P_W);
+    let r = 0;
+    while r < sd2p_pid && r < SD2P_N fuel 4 {
+        let tb = sd2p_tab(side * SD2P_N + r);
+        store64(tb, 1);
+        store64(tb + 8, sd2p_epoch);
+        store64(tb + 16, lo);
+        store64(tb + 24, lo + SD2P_W);
+        r = r + 1;
+    }
     let ctl = sd2p_mem + SD2P_CTL;
-    store64(ctl + 8, t);
+    store64(ctl + 8, side);
     store64(ctl + 16, lo);
     sd2p_seq = sd2p_seq + 1;
     store64(ctl, sd2p_seq);
     sd2p_req = 1;
     sd2p_forks = sd2p_forks + 1;
+    return 0;
+}
+
+// The cell of raw key k in side's tables, or 0.
+fn sd2p_look(side: u64, k: u64) -> u64 {
+    let r = 0;
+    while r < sd2p_pid && r < SD2P_N fuel 4 {
+        let c = sd2p_find(side * SD2P_N + r, k);
+        if c != 0 && load64(c + 64) != 0 {
+            return c;
+        }
+        r = r + 1;
+    }
     return 0;
 }
 
@@ -354,18 +412,27 @@ fn sd2p_hint(a: u64, e: u64) -> u64 {
     }
     sd2p_reap();
     let p = sd2p_ptr(a);
-    if p != SD2P_NONE && sd2p_req == 0 && (sd2p_cur == 2 || p + SD2P_M >= sd2p_hi || p < sd2p_lo) {
-        sd2p_ask(p);
+    if p != SD2P_NONE && sd2p_req == 0 {
+        if sd2p_cur == 2 || p < sd2p_lo || p >= sd2p_hi {
+            sd2p_ask(p);
+        } else if p + SD2P_M >= sd2p_hi {
+            // the next window, right after this one
+            sd2p_ask(sd2p_hi);
+        }
     }
     if p == SD2P_NONE {
         sd2p_noptr = sd2p_noptr + 1;
     }
-    if sd2p_cur == 2 || load64(sd2p_tab(sd2p_cur) + 8) != sd2p_epoch {
+    if sd2p_cur == 2 || sd2p_side_ok(sd2p_cur) == 0 {
         sd2p_notab = sd2p_notab + 1;
         return 0;
     }
-    let c = sd2p_find(sd2p_cur, e + ST_S_RAW);
-    if c == 0 || load64(c + 64) == 0 {
+    let c = sd2p_look(sd2p_cur, e + ST_S_RAW);
+    if c == 0 && sd2p_req == 0 && sd2p_side_ok(1 - sd2p_cur) == 1 {
+        // the window before (its side is not being filled)
+        c = sd2p_look(1 - sd2p_cur, e + ST_S_RAW);
+    }
+    if c == 0 {
         sd2p_nokey = sd2p_nokey + 1;
         if p != SD2P_NONE && (p < sd2p_lo || p >= sd2p_hi) {
             sd2p_out = sd2p_out + 1;
