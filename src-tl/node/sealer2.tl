@@ -66,9 +66,10 @@ fn sl2_ew(i: u64, w: u64, v: u64) -> u64 {
     return sl2_cw(64 + (i % SL2_RING) * SL2_E + 8 * (w % 4), v);
 }
 
-// 1 when the node roots through a sealer (TL_V2_SEAL2=1); the first call
-// decides, before anything forks.
-fn sl2_active() -> u64 {
+// At the store's open (state_disk2.tl sb_store_load), before anything
+// forks: whether the node roots through a sealer (TL_V2_SEAL2=1), and its
+// shared control page. Returns 0 (the split reader's slot, reserved after).
+fn sl2_open() -> u64 {
     if sl2_on == 0 {
         sl2_on = 1;
         if v2r_envv(2, 0, 0, 1) == 1 {
@@ -78,7 +79,12 @@ fn sl2_active() -> u64 {
             v2r_ah_config(0);
         }
     }
-    if sl2_on == 2 && v2r_getpid() == sd2_pid {
+    return 0;
+}
+
+// 1 when this process is the node and roots through a sealer.
+fn sl2_active() -> u64 {
+    if sl2_on == 2 && sl2_c != 0 && v2r_getpid() == sd2_pid {
         return 1;
     }
     return 0;
@@ -128,6 +134,8 @@ fn sl2_serve(ppid: u64) -> u64 {
     }
     // the node's root workers are its own: this process starts its own
     v2r_stop();
+    // its kept chain is the node's at the fork (store/v2_wal.tl's mirrors)
+    v2k_mk = v2_unfin();
     let idle = 0;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
@@ -313,18 +321,12 @@ fn sl2_keep(block: u64) -> u64 {
         if rc != 9 {
             return rc;
         }
-        // refused: root it here, to the root the block carries
+        // refused (the sealer's tries or staging differ): not kept, so the
+        // records stay listed and its finalization roots it from staging,
+        // checking it against the root the block carries; fork another
         sl2_falls = wadd(sl2_falls, 1);
         sl2_stale = 1;
-        let r = v2_root_pending(bufaddr(sl2_out));
-        if r != 0 {
-            return r;
-        }
-        let want = mpt_sl(v2_seg_buf(sl2_h), V2K_HALF, 32, 32);
-        if v2_eq32(bufaddr(sl2_out), want) == 0 {
-            exit(V2R_HALT + 10);
-        }
-        return v2_keep_root(block);
+        return 9;
     }
     if sl2_on == 2 {
         // a keep rooted here: the sealer's tries are behind
