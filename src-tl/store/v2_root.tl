@@ -2862,13 +2862,17 @@ fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
 fn v2r_apply_bucket(t: u64, j: u64) -> u64 {
     let e = v2r_jp(j);
     let o = v2r_op(j);
-    let s = mpt_sl(bufaddr(v2r_pay), 640, 0, V2_SE);
-    v2_s_cp(s, mpt_sl(o, V2R_OE, 48, V2_SE));
-    if v2_s_kind(s) == V2_LEAF {
-        let vi = v2_valloc();
-        rlp_copy_from(v2_vp(vi), V2_VE, 0, o, V2R_OE, 128, V2_VE);
-        pf_w64(s, V2_SE, 72, vi);
+    let r = mpt_sl(o, V2R_OE, 48, V2_SE);
+    if v2_s_kind(r) != V2_LEAF {
+        // the result's summary as it is (a LEAF's needs its value slot)
+        v2_lv_put(t, pf_r64(e, V2R_JE, 16), pf_r64(e, V2R_JE, 24), r);
+        return 0;
     }
+    let s = mpt_sl(bufaddr(v2r_pay), 640, 0, V2_SE);
+    v2_s_cp(s, r);
+    let vi = v2_valloc();
+    rlp_copy_from(v2_vp(vi), V2_VE, 0, o, V2R_OE, 128, V2_VE);
+    pf_w64(s, V2_SE, 72, vi);
     v2_lv_put(t, pf_r64(e, V2R_JE, 16), pf_r64(e, V2R_JE, 24), s);
     return 0;
 }

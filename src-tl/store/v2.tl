@@ -1193,7 +1193,7 @@ fn v2_undo_keep() -> u64 {
     }
     if lcp == d {
         store8(out, 0xa0);
-        rlp_copy_from(out, 33, 1, s, V2_SE, 0, 32);
+        v2_cp32(mpt_sl(out, 33, 1, 32), mpt_sl(s, V2_SE, 0, 32));
         return 33;
     }
     return v2_ext_ref(mpt_sl(s, V2_SE, 32, 32), s, d, lcp, out, force);
