@@ -42,6 +42,7 @@ var sl2_falls: u64;
 var sl2_forks: u64;
 var sl2_waitns: u64;
 var sl2_xbytes: u64;
+var sl2_why: u64;                 // the last refusal's reason (store/v2_wal.tl v2_seg_check)
 
 fn sl2_cg(off: u64) -> u64 {
     if sl2_c == 0 || off > SL2_CB - 8 {
@@ -302,6 +303,14 @@ fn sl2_wait(i: u64) -> u64 {
         sl2_falls = wadd(sl2_falls, 1);
         return v2_root_pending(out32);
     }
+    // the import's checks now, where the node may still root it itself
+    let why = v2_seg_check(block, h);
+    if why != 0 {
+        sl2_falls = wadd(sl2_falls, 1);
+        sl2_why = why;
+        sl2_stale = 1;
+        return v2_root_pending(out32);
+    }
     sl2_h = h;
     sl2_blk = block;
     sl2_arm = 1;
@@ -357,6 +366,9 @@ fn sl2_stat(i: u64) -> u64 {
     }
     if i == 4 {
         return sl2_waitns;
+    }
+    if i == 6 {
+        return sl2_why;
     }
     return sl2_xbytes;
 }
