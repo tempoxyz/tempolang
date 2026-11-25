@@ -4,10 +4,23 @@
 // missing) with an exclusive flock, so a second process gets 6. It grows
 // with fallocate in whole steps (v2d_grow); a filesystem that refuses
 // fallocate gets ftruncate (sparse).
+//
+// Reads come from a shared read-only mapping of the file (v2d_map, mapped
+// at open over V2D_MAPB bytes of address space, so the file grows under
+// it): a page read is a copy from the page cache, with no syscall. Only
+// the bytes below the file's size as this process last saw it (v2d_bytes)
+// are read there; a read past it (a forked reader whose size is stale), or
+// with no mapping, uses pread. Writes stay pwrite, which the mapping sees
+// (no O_DIRECT). A fork shares the mapping without copying page tables (a
+// shared file mapping holds no anonymous pages).
 
 const V2D_EINTR = 18446744073709551612;   // -4
 
+const V2D_MAPB = 4398046511104;     // 4 TiB of address space for the mapping
+
 var v2d_fd: u64;
+var v2d_map: u64;                   // the file mapped read-only, 0 none
+var v2d_mreads: u64;
 var v2d_isopen: u64;
 var v2d_bytes: u64;
 var v2d_st: [u8; 256];
@@ -66,11 +79,40 @@ var v2d_path: [u8; 4096];
         let c = load8(path + i);
         v2d_path[i] = c;
         if c == 0 {
-            return v2d_open_fd(create & 1);
+            let rc = v2d_open_fd(create & 1);
+            if rc <= 1 {
+                v2d_unmap();
+                v2d_map = v2d_map_fd();
+            }
+            return rc;
         }
         i = i + 1;
     }
     return 7;
+}
+
+@trusted("raw syscall: mmap(NULL, V2D_MAPB, PROT_READ, MAP_SHARED | MAP_NORESERVE, fd, 0) of the open datadir file; 0 when it fails. The mapping covers file offsets [0, V2D_MAPB): bytes below the file's size read the file (past it a read would fault, so v2d_read reads only below v2d_bytes, which never exceeds the file's size)") fn v2d_map_fd() -> u64 {
+    let m = syscall6(9, 0, V2D_MAPB, 1, 16385, v2d_fd, 0);
+    if m > 18446744073709547520 {
+        return 0;
+    }
+    return m;
+}
+
+@trusted("raw syscall: munmap of the V2D_MAPB-byte mapping v2d_map_fd made") fn v2d_unmap() -> u64 {
+    if v2d_map != 0 {
+        syscall6(11, v2d_map, V2D_MAPB, 0, 0, 0, 0);
+        v2d_map = 0;
+    }
+    return 0;
+}
+
+@trusted("v2d_map is 0 or the V2D_MAPB-byte read-only mapping of the datadir file (v2d_map_fd, its only nonzero assignment); off + n <= v2d_bytes <= the file's size is checked by the caller and again here, so the n bytes at v2d_map + off read the file: copied into the n-byte span dst") @span(dst, n) fn v2d_mcopy(off: u64, dst: u64, n: u64) -> u64 {
+    if v2d_map == 0 || off > v2d_bytes || n > v2d_bytes - off || v2d_bytes > V2D_MAPB {
+        return 1;
+    }
+    rlp_copy(dst, v2d_map + off, n);
+    return 0;
 }
 
 @total fn v2d_size() -> u64 {
@@ -116,6 +158,12 @@ fn v2d_grow(size: u64) -> u64 {
 
 // n bytes at off into dst: 0, or 1 on a short read or an error.
 @span(dst, n) fn v2d_read(off: u64, dst: u64, n: u64) -> u64 {
+    if v2d_map != 0 && off <= v2d_bytes && n <= v2d_bytes - off {
+        if v2d_mcopy(off, dst, n) == 0 {
+            v2d_mreads = wadd(v2d_mreads, 1);
+            return 0;
+        }
+    }
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -172,6 +220,7 @@ fn v2d_grow(size: u64) -> u64 {
 }
 
 @trusted("raw syscall: close of the open datadir file (its flock goes with it)") fn v2d_close() -> u64 {
+    v2d_unmap();
     if v2d_isopen == 1 {
         syscall6(3, v2d_fd, 0, 0, 0, 0, 0);
         v2d_isopen = 0;
