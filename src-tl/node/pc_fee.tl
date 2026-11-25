@@ -32,7 +32,7 @@ var fe_t_dist: u64;
 var fe_t_burn: u64;
 var fe_t_rebal: u64;
 
-@once fn fe_init() -> u64 {
+@once @total fn fe_init() -> u64 {
     if fe_inited == 1 {
         return 0;
     }
@@ -133,7 +133,7 @@ fn fe_pid_host(a: u64) -> u64 {
 // host steps: first, credit minting off for the rest of the call (pc.tl
 // np_nomint), true;
 
-fn fe_dist_begin(k0: u64) -> u64 {
+@total fn fe_dist_begin(k0: u64) -> u64 {
     fe_init();
     np_nomint = 1;
     w_zero(fe_bw(18));
@@ -142,7 +142,7 @@ fn fe_dist_begin(k0: u64) -> u64 {
 }
 
 // where the op writes paid, the nonzero amount it zeroed (kept);
-fn fe_dist_paid(v: u64) -> u64 {
+@total fn fe_dist_paid(v: u64) -> u64 {
     w_copy(fe_bw(18), v);
     return NP_OK;
 }

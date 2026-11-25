@@ -807,7 +807,7 @@ fn ca_commit_ok(arr: u64, cc: u64) -> u64 {
 
 // valid_account_code(code_hash, commitment) of slot i (pc_kc.tl, which
 // also judges code the witness left out by its hash).
-fn ca_code_ok(i: u64) -> u64 {
+@total fn ca_code_ok(i: u64) -> u64 {
     return kc_code_ok(i);
 }
 

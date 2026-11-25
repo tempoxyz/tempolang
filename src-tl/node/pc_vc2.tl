@@ -954,7 +954,7 @@ fn v2_add_log(a: u64) -> u64 {
 var v2_sgp: u64;
 var v2_sgn: u64;
 
-fn v2_sig_arg(d: u64) -> u64 {
+@total fn v2_sig_arg(d: u64) -> u64 {
     v2_sgp = np_dp;
     v2_sgn = np_dn;
     return NP_OK;

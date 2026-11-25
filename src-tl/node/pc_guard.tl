@@ -44,7 +44,7 @@ var gd_hasv: u64;
 var gd_recv: u64;        // 32, the receipt's receiver after resolve_recipient
 var gd_reason: u64;
 
-@once fn gd_init() -> u64 {
+@once @total fn gd_init() -> u64 {
     if gd_inited == 1 {
         return 0;
     }
@@ -89,7 +89,7 @@ fn gd_block(orig20: u64, to20: u64) -> u64 {
 
 // receipt_key: storage.keccak256 of the receipt at gd_rc, metered, into
 // gd_bw(15).
-fn gd_hash() -> u64 {
+@total fn gd_hash() -> u64 {
     let r = np_use(30 + 6 * 10);
     if r != NP_OK {
         return r;
@@ -405,7 +405,7 @@ fn gd_burn_log(a: u64) -> u64 {
 // The guard's selectors the generated call (tlg_receive_policy_guard_abi,
 // node abi_group PA_GUARD else np_guard_rest) does not declare: it has
 // charged the input, checked the ABI shape (np_abi_ok) and read sel.
-fn np_guard_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@total fn np_guard_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     gd_init();
     return np_unknown_sel(sel);
 }

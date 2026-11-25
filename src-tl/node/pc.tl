@@ -93,7 +93,7 @@ var np_evd: u64;          // event data buffer (256)
 var np_k: u64;            // 32-byte key scratch
 var np_v: u64;            // 32-byte value scratch
 
-@once fn np_init() -> u64 {
+@once @total fn np_init() -> u64 {
     if np_inited == 1 {
         return 0;
     }
@@ -589,7 +589,7 @@ fn np_group_store(a20: u64, k32: Packed, v32: u64) -> u64 {
 
 // ---- results ---------------------------------------------------------------
 
-fn np_rev(sel: u64) -> u64 {
+@total fn np_rev(sel: u64) -> u64 {
     np_out_len = 4;
     let o = np_o();
     store8(o, (sel >> 24) & 255);

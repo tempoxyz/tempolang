@@ -52,7 +52,7 @@ var vc_sn: u64;
 var vc_lz0: u64;         // from_utf8_lossy of string arguments 0 and 1 (3 VC_STRCAP each)
 var vc_lz1: u64;
 
-@once fn vc_init() -> u64 {
+@once @total fn vc_init() -> u64 {
     if vc_inited == 1 {
         return 0;
     }

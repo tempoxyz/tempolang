@@ -777,7 +777,7 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
 
 var np_zf_addr: u64;
 
-@once fn np_zf_a() -> u64 {
+@once @total fn np_zf_a() -> u64 {
     if np_zf_addr == 0 {
         np_zf_addr = np_c20(0x5af20000);
     }
@@ -788,7 +788,7 @@ var np_zf_addr: u64;
 
 // The model's is_virtual input at the key word k0 (TIP-1022, from T3; the
 // generated module's per-key host reading, node input ... host).
-fn np_403_virtual(k0: u64) -> u64 {
+@total fn np_403_virtual(k0: u64) -> u64 {
     let p = np_pb(57);
     w_to_be(p, 0, k0);
     return gas_tempo >= Fork.T3 && np_is_virtual(p + 12);
@@ -807,7 +807,7 @@ fn np_403_recv_host(a: u64) -> u64 {
 // tokenTransferPolicyId's host (the model's factory_is_tip20 input):
 // TIP20Factory::is_tip20 of the token at a, its prefix and then its code
 // (a metered account load).
-fn np_403_tip20(a: u64) -> u64 {
+@total fn np_403_tip20(a: u64) -> u64 {
     let p = np_pb(57);
     w_to_be(p, 0, a);
     tlg_tip403_registry_in_factory_is_tip20 = 0;
@@ -828,7 +828,7 @@ fn np_403_tip20(a: u64) -> u64 {
 // Guard the full TIP-20 prefix BEFORE the fallible metered account load;
 // a prefix miss is ordinary false, not OOG, even with no account gas left.
 // This helper needs no generated state; the scalar ABI host is separate.
-fn np_403_migration_tip20(k0: u64) -> u64 {
+@total fn np_403_migration_tip20(k0: u64) -> u64 {
     let p = np_pb(57);
     w_to_be(p, 0, k0);
     np_flag = 0;
@@ -870,7 +870,7 @@ var tf_t_created: u64;
 var tf_t_role: u64;
 var tf_a: u64;           // factory address
 
-@once fn tf_init() -> u64 {
+@once @total fn tf_init() -> u64 {
     if tf_inited == 1 {
         return 0;
     }

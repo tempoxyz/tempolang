@@ -110,7 +110,7 @@ fn np_kc_host_limit(a: u64) -> u64 {
 
 // The generated module's retired_root[k0] (k0 an address word): np_flag set
 // when the root key of k0 is retired (np_retired_root, metered).
-fn np_kc_retired_root(k0: u64) -> u64 {
+@total fn np_kc_retired_root(k0: u64) -> u64 {
     let p = np_pb(57);
     w_to_be(p, 0, k0);
     return np_retired_root(p + 12);

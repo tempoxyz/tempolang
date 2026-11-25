@@ -902,7 +902,7 @@ fn sfh_file_journal() -> u64 {
 // STATE_FILES=disk (node/state_disk.tl): the last block committed into the
 // node's store, whose state the tables then stand on (0: a fresh store, or
 // memory mode). A restart anchors at it (val_glue.tl's vg_store_replay).
-fn sf_store_block() -> u64 {
+@total fn sf_store_block() -> u64 {
     if st_fetch == 0 {
         return 0;
     }
@@ -1925,7 +1925,7 @@ fn prestate_bloat_file(path: u64) -> u64 {
 // L line, prestate_config) win; 0 keeps a default.
 const SF_BL_POOL_SLOT = 512;      // trie pool bytes reserved per slot (virtual)
 var sf_cfg_set: u64;
-fn prestate_config(accounts: u64, slots: u64, codes: u64, code_bytes: u64, pool: u64) -> u64 {
+@total fn prestate_config(accounts: u64, slots: u64, codes: u64, code_bytes: u64, pool: u64) -> u64 {
     st_config(accounts, slots, codes, code_bytes);
     if pool != 0 {
         mm_set_pool(pool);

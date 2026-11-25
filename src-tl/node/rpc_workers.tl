@@ -315,7 +315,7 @@ fn rwp_poll_done(p: u64) -> u64 {
 }
 
 // Whether fd is readable now.
-fn rwp_ready(fd: u64) -> u64 {
+@total fn rwp_ready(fd: u64) -> u64 {
     store64(bufaddr(rwp_pf), fd | (1 << 32));
     let r = syscall6(7, bufaddr(rwp_pf), 1, 0, 0, 0, 0);
     if sk_bad(r) || r == 0 {

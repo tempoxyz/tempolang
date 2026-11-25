@@ -439,7 +439,7 @@ fn imp_v_line() -> u64 {
 }
 
 // TempoChainSpec::next_block_base_fee(parent, target timestamp).
-fn imp_next_base_fee(ts: Timestamp) -> u64 {
+@total fn imp_next_base_fee(ts: Timestamp) -> u64 {
     let f = imp_hf_at(ts);
     if f >= HF_T7 {
         return imp_t7_base_fee(imp_p_base_fee, imp_p_gas_used);
@@ -643,7 +643,7 @@ fn imp_check(blk: u64) -> u64 {
 }
 
 // keccak(rlp(header)) into imp_hash.
-fn imp_seal(blk: u64) -> u64 {
+@total fn imp_seal(blk: u64) -> u64 {
     enc_init();
     enc_field2(fld(blk, 0));
     keccak256(wb, wp, bufaddr(imp_hash));
@@ -2631,7 +2631,7 @@ fn imp_pa_txok() -> u64 {
 // slot blk decides the keys of its transactions (a worker's gas_tempo is
 // the block it last ran, or none yet).
 var pxs_t8v: u64;        // 1 + (the block is at T8 or later); 0 none yet
-fn imp_px_kblk(blk: u64) -> u64 {
+@total fn imp_px_kblk(blk: u64) -> u64 {
     pxs_t8v = 1;
     if imp_hf_at(imp_u(fld(blk, 0), I_TIMESTAMP)) >= HF_T8 {
         pxs_t8v = 2;

@@ -124,7 +124,7 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
 }
 
 // Error with one 32-byte argument word (BE at p).
-@span(p, 32) fn dx_rev1(sel: u64, p: u64) -> u64 {
+@span(p, 32) @total fn dx_rev1(sel: u64, p: u64) -> u64 {
     np_rev(sel);
     hd_copy(np_o() + 4, p, 32);
     np_out_len = 36;
