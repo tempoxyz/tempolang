@@ -137,7 +137,7 @@ var vd_orc: u64;                // 1: print tl-trie block lines
 var vd_ahead: u64;              // argument 15: root-ahead on
 var vd_ahn: u64;
 var vd_ahblk: u64;
-var vd_words: [u8; 240] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|v2_ahead rounds=| jobs=| hits=| misses=|";
+var vd_words: [u8; 240] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|v2_ahead rounds=| jobs=| hits=| misses=| based=| soft=| extended=|";
 
 fn vd_word(k: u64) -> u64 {
     let i = 0;
@@ -1880,6 +1880,12 @@ fn main() -> u64 {
         put_num(v2r_stat(14));
         vd_word(18);
         put_num(v2r_stat(15));
+        vd_word(19);
+        put_num(v2r_stat(17));
+        vd_word(20);
+        put_num(v2r_stat(21));
+        vd_word(21);
+        put_num(v2r_stat(22));
         put(10);
     }
     vd_word(0);

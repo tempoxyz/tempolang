@@ -763,7 +763,7 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
         }
         let ah = V2_NONE;
         if kind == 0 && v2r_ahuse == 1 {
-            ah = v2r_ah_hit(t, b, nc);
+            ah = v2r_ah_hit(t, d, b, owner, nc);
         }
         if ah != V2_NONE {
             // built ahead from these very leaves over this base
@@ -1833,8 +1833,8 @@ const V2R_IDB = 1048576;          // V2R_NCAP u32 ids
 const V2R_BMAP = 524288;          // bucket map: u32 entry + 1
 const V2R_BMB = 2097152;
 const V2R_BECAP = 262144;
-const V2R_BEE = 96;               // entry: key @0 | job @8 | staged off @16 | staged n @24 | map slot @32 | base kept @40 | layer leaves off @48 | n @56 | wipe @64 | refs off @72 | n @80
-const V2R_BEB = 25165824;
+const V2R_BEE = 136;              // entry: key @0 | job @8 | staged off @16 | staged n @24 | map slot @32 | base kept @40 | layer leaves off @48 | n @56 | wipe @64 | refs off @72 | n @80 | layers kept at @88 | depth @96 | owner 32 @104
+const V2R_BEB = 35651584;
 const V2R_LLCAP = 1048576;        // layer leaves kept per bucket and epoch
 const V2R_LLB = 201326592;        // V2R_LLCAP * V2_LR
 const V2R_ASCAP = 2097152;        // staged leaves kept for the comparison
@@ -1886,6 +1886,9 @@ var v2r_ahpid: u64;               // the process that mapped the ahead regions
 var v2r_ahep: [u64; 4];
 var v2r_ahepok: u64;
 var v2r_ahidh: u64;               // the epoch's layer ids, hashed
+var v2r_ahsoft: u64;              // epochs moved by appended layers only
+var v2r_ahext: u64;               // kept bases extended by appended layers
+var v2r_extw: u64;
 var v2r_ahm: u64;                 // 1 while ahead jobs are built: a bad page marks the job
 var v2r_ahuse: u64;               // 1 while a root may reuse ahead results
 var v2r_ahrounds: u64;
@@ -2402,6 +2405,34 @@ fn v2r_ah_idh(n: u64) -> u64 {
     return h;
 }
 
+// 1 when the epoch moved only by layers appended on top (the same
+// generation and overlay switch, the epoch's layers still the bottom
+// ones): every kept base still holds once the new layers are added.
+fn v2r_ah_epoch_soft() -> u64 {
+    if v2r_ahepok == 1 && v2r_ahep[0] == v2_gen && v2r_ahep[3] == v2l_on() && v2l_count() >= v2r_ahep[1] && v2r_ah_idh(v2r_ahep[1]) == v2r_ahidh {
+        return 1;
+    }
+    return 0;
+}
+
+// Layers appended: every ahead job planned before is forgotten (each
+// bucket planned again), the kept bases stay.
+fn v2r_ah_soft() -> u64 {
+    v2r_ah_wait();
+    let i = 0;
+    while i < v2r_nbe && i < V2R_BECAP fuel V2R_BECAP {
+        v2r_st(v2r_bep(i), V2R_BEE, 8, V2R_JCAP);
+        i = i + 1;
+    }
+    v2r_nas = 0;
+    v2r_anj = 0;
+    v2r_anl = 0;
+    v2r_regroup = 1;
+    v2r_ahsoft = wadd(v2r_ahsoft, 1);
+    v2r_ah_epoch_set();
+    return 0;
+}
+
 fn v2r_ah_epoch_set() -> u64 {
     v2r_ahidh = v2r_ah_idh(v2l_count());
     v2r_ahep[0] = v2_gen;
@@ -2413,7 +2444,7 @@ fn v2r_ah_epoch_set() -> u64 {
 }
 
 // The entry of trie t's bucket b, or V2_NONE.
-fn v2r_ah_get(t: u64, b: u64) -> u64 {
+@span(hk, 32) fn v2r_ah_get(t: u64, d: u64, b: u64, hk: u64) -> u64 {
     let key = ((t + 1) << 32) | (b & 0xFFFFFFFF);
     let h = v2_mix(key, 7) % V2R_BMAP;
     let it = 0;
@@ -2423,7 +2454,8 @@ fn v2r_ah_get(t: u64, b: u64) -> u64 {
         if v == 0 {
             return V2_NONE;
         }
-        if v2r_ld(v2r_bep(v - 1), V2R_BEE, 0) == key {
+        let e = v2r_bep(v - 1);
+        if v2r_ld(e, V2R_BEE, 0) == key && v2r_ld(e, V2R_BEE, 96) == d && v2_eq32(mpt_sl(e, V2R_BEE, 104, 32), hk) == 1 {
             return v - 1;
         }
         h = (h + 1) % V2R_BMAP;
@@ -2432,7 +2464,7 @@ fn v2r_ah_get(t: u64, b: u64) -> u64 {
 }
 
 // Trie t's bucket b is ahead job j, its staged leaves kept at [off, off + n).
-fn v2r_ah_put(t: u64, b: u64, j: u64, off: u64, n: u64) -> u64 {
+@span(hk, 32) fn v2r_ah_put(t: u64, d: u64, b: u64, hk: u64, j: u64, off: u64, n: u64) -> u64 {
     let key = ((t + 1) << 32) | (b & 0xFFFFFFFF);
     let h = v2_mix(key, 7) % V2R_BMAP;
     let it = 0;
@@ -2444,6 +2476,13 @@ fn v2r_ah_put(t: u64, b: u64, j: u64, off: u64, n: u64) -> u64 {
         }
         let e = v2r_bep(v - 1);
         if v2r_ld(e, V2R_BEE, 0) == key {
+            if v2r_ld(e, V2R_BEE, 96) != d || v2_eq32(mpt_sl(e, V2R_BEE, 104, 32), hk) == 0 {
+                // another owner or depth under this trie id now: its kept
+                // base is not this one's
+                v2r_st(e, V2R_BEE, 40, 0);
+                v2r_st(e, V2R_BEE, 96, d);
+                v2_cp32(mpt_sl(e, V2R_BEE, 104, 32), hk);
+            }
             v2r_st(e, V2R_BEE, 8, j);
             v2r_st(e, V2R_BEE, 16, off);
             v2r_st(e, V2R_BEE, 24, n);
@@ -2462,6 +2501,8 @@ fn v2r_ah_put(t: u64, b: u64, j: u64, off: u64, n: u64) -> u64 {
     v2r_st(e2, V2R_BEE, 24, n);
     v2r_st(e2, V2R_BEE, 32, h);
     v2r_st(e2, V2R_BEE, 40, 0);
+    v2r_st(e2, V2R_BEE, 96, d);
+    v2_cp32(mpt_sl(e2, V2R_BEE, 104, 32), hk);
     v2r_bmw(h, i + 1);
     v2r_nbe = i + 1;
     return 0;
@@ -2586,28 +2627,59 @@ fn v2r_ah_out() -> u64 {
     // the bucket's base (the layers' leaves of its range and its page
     // refs) depends only on the epoch, which every entry shares: taken
     // once per bucket and epoch, then reused by every later plan of it
-    let ei = v2r_ah_get(t, b);
-    if ei != V2_NONE && v2r_ld(v2r_bep(ei), V2R_BEE, 40) == 1 {
+    let ei = v2r_ah_get(t, d, b, hk);
+    if ei != V2_NONE && v2r_ld(v2r_bep(ei), V2R_BEE, 40) == 1 && v2r_ld(v2r_bep(ei), V2R_BEE, 88) <= v2l_count() {
         let be = v2r_bep(ei);
         let lo = v2r_ld(be, V2R_BEE, 48);
         let ln = v2r_ld(be, V2R_BEE, 56);
         if lo > V2R_LLCAP || ln > V2R_LLCAP - lo || ln > V2_LRCAP {
             return v2r_halt(V2R_HALT + 2);
         }
-        let q = 0;
-        while q < ln && q < V2_LRCAP fuel V2_LRCAP {
-            rlp_copy_from(v2_lrp(2, q), V2_LR, 0, v2r_llp(wadd(lo, q)), V2_LR, 0, V2_LR);
-            q = q + 1;
+        let nl = ln;
+        let n0 = v2r_ld(be, V2R_BEE, 88);
+        let n = v2l_count();
+        if v2l_on() == 1 && n0 < n {
+            // layers appended since it was kept (the same generation):
+            // their leaves of the range over the kept ones, kept again
+            nl = v2r_ll_ext(hk, v2_lo8(b, d), v2_hi8(b, d), n0, n, lo, ln);
+            if v2r_extw == 1 {
+                v2r_st(be, V2R_BEE, 64, 1);
+                v2r_st(be, V2R_BEE, 80, 0);
+            }
+            let lo3 = v2r_nll;
+            if nl <= V2_LRCAP && lo3 <= V2R_LLCAP && nl <= V2R_LLCAP - lo3 {
+                let q3 = 0;
+                while q3 < nl && q3 < V2_LRCAP fuel V2_LRCAP {
+                    rlp_copy_from(v2r_llp(wadd(lo3, q3)), V2_LR, 0, v2_lrp(2, q3), V2_LR, 0, V2_LR);
+                    q3 = q3 + 1;
+                }
+                let nll3 = wadd(lo3, nl);
+                if nll3 <= V2R_LLCAP {
+                    v2r_nll = nll3;
+                }
+                v2r_st(be, V2R_BEE, 48, lo3);
+                v2r_st(be, V2R_BEE, 56, nl);
+                v2r_st(be, V2R_BEE, 88, n);
+            } else {
+                v2r_st(be, V2R_BEE, 40, 0);
+            }
+            v2r_ahext = wadd(v2r_ahext, 1);
+        } else {
+            let q = 0;
+            while q < ln && q < V2_LRCAP fuel V2_LRCAP {
+                rlp_copy_from(v2_lrp(2, q), V2_LR, 0, v2r_llp(wadd(lo, q)), V2_LR, 0, V2_LR);
+                q = q + 1;
+            }
         }
-        if ln > 0 {
-            v2r_ov_merge(jb, ln, 0);
+        if nl > 0 {
+            v2r_ov_merge(jb, nl, v2r_ld(be, V2R_BEE, 64));
         }
         if v2r_ld(be, V2R_BEE, 64) == 0 {
             let je = v2r_jp(jb);
             v2r_st(je, V2R_JE, 48, v2r_ld(be, V2R_BEE, 72));
             v2r_st(je, V2R_JE, 56, v2r_ld(be, V2R_BEE, 80));
         }
-        v2r_ah_put(t, b, jb, off, m);
+        v2r_ah_put(t, d, b, hk, jb, off, m);
         v2r_ahbase = wadd(v2r_ahbase, 1);
         v2r_ahjobs = wadd(v2r_ahjobs, 1);
         return 0;
@@ -2640,8 +2712,8 @@ fn v2r_ah_out() -> u64 {
         v2r_refs(jb, V2X_FS, hk, v2_lo8(b, d), v2_hi8(b, d));
     }
     let rn = wsub(v2r_nr, rf);
-    v2r_ah_put(t, b, jb, off, m);
-    let ei2 = v2r_ah_get(t, b);
+    v2r_ah_put(t, d, b, hk, jb, off, m);
+    let ei2 = v2r_ah_get(t, d, b, hk);
     if keep == 1 && ei2 != V2_NONE {
         let be2 = v2r_bep(ei2);
         v2r_st(be2, V2R_BEE, 48, lo2);
@@ -2649,10 +2721,74 @@ fn v2r_ah_out() -> u64 {
         v2r_st(be2, V2R_BEE, 64, wipe);
         v2r_st(be2, V2R_BEE, 72, rf);
         v2r_st(be2, V2R_BEE, 80, rn);
+        v2r_st(be2, V2R_BEE, 88, v2l_count());
         v2r_st(be2, V2R_BEE, 40, 1);
     }
     v2r_ahjobs = wadd(v2r_ahjobs, 1);
     return 0;
+}
+
+// The leaves of layers [n0, n) in owner hk's range [lo8, hi8] (newest
+// first, down to a layer that wiped the owner: v2r_extw 1) over the kept
+// base at [lo, lo + ln) of the kept leaves (older), as one sorted list in
+// array 2: its count. A wipe drops the kept leaves (and the pages under
+// them) too. Arrays 0 and 1 are scratch.
+@span(hk, 32) fn v2r_ll_ext(hk: u64, lo8: u64, hi8: u64, n0: u64, n: u64, lo: u64, ln: u64) -> u64 {
+    v2r_extw = 0;
+    if ln > V2_LRCAP || n > V2L_LCAP || lo > V2R_LLCAP || ln > V2R_LLCAP - lo {
+        return v2r_halt(V2R_HALT + 2);
+    }
+    let cnt = 0;
+    let l = n;
+    while l > n0 fuel V2L_LCAP {
+        l = l - 1;
+        let m = 0;
+        let p = v2l_slo(l, hk, lo8);
+        let it = 0;
+        while p < v2l_ns(l) && it < V2_LRCAP fuel V2_LRCAP {
+            it = it + 1;
+            let r = v2l_se(l, p);
+            if pf_cmp(r, hk) != 1 || v2_k8(mpt_sl(r, V2_SSE, 32, 32)) > hi8 {
+                break;
+            }
+            v2l_slr(r, v2_lrp(1, m));
+            m = m + 1;
+            p = p + 1;
+        }
+        if m > 0 {
+            if cnt == 0 {
+                let q2 = 0;
+                while q2 < m && q2 < V2_LRCAP fuel V2_LRCAP {
+                    rlp_copy_from(v2_lrp(2, q2), V2_LR, 0, v2_lrp(1, q2), V2_LR, 0, V2_LR);
+                    q2 = q2 + 1;
+                }
+                cnt = m;
+            } else {
+                cnt = v2l_merge_older(cnt, m);
+            }
+        }
+        if v2l_wiped(l, hk) == 1 {
+            v2r_extw = 1;
+            return cnt;
+        }
+    }
+    // the kept leaves, older, under the new ones
+    let dst = 1;
+    if cnt == 0 {
+        dst = 2;
+    }
+    let q3 = 0;
+    while q3 < ln && q3 < V2_LRCAP fuel V2_LRCAP {
+        rlp_copy_from(v2_lrp(dst, q3), V2_LR, 0, v2r_llp(wadd(lo, q3)), V2_LR, 0, V2_LR);
+        q3 = q3 + 1;
+    }
+    if cnt == 0 {
+        return ln;
+    }
+    if ln == 0 {
+        return cnt;
+    }
+    return v2l_merge_older(cnt, ln);
 }
 
 @span(return, V2_LR) fn v2r_llp(i: u64) -> u64 {
@@ -2786,6 +2922,9 @@ fn v2r_ah_go() -> u64 {
     if v2r_getpid() != v2r_ahpid {
         return 0;
     }
+    if v2r_ah_epoch_same() == 0 && v2r_ah_epoch_soft() == 1 && v2r_anr <= V2R_RCAP / 2 && v2r_nbe <= V2R_BECAP / 2 && v2r_nll <= V2R_LLCAP / 2 {
+        v2r_ah_soft();
+    }
     if v2r_ah_epoch_same() == 0 || v2r_anj > V2R_AHALF || v2r_anl > V2R_AHALF || v2r_anr > V2R_RCAP / 2 || v2r_nas > V2R_ASCAP / 2 || v2r_nbe > V2R_BECAP / 2 || v2r_nll > V2R_LLCAP / 2 {
         v2r_ah_flush();
     }
@@ -2823,8 +2962,8 @@ fn v2r_ah_final() -> u64 {
 
 // The ahead job whose summary trie t's bucket b may reuse, its staged
 // leaves being array 2's [0, nc), or V2_NONE.
-fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
-    let ei = v2r_ah_get(t, b);
+@span(hk, 32) fn v2r_ah_hit(t: u64, d: u64, b: u64, hk: u64, nc: u64) -> u64 {
+    let ei = v2r_ah_get(t, d, b, hk);
     if ei == V2_NONE {
         v2r_ahmiss = wadd(v2r_ahmiss, 1);
         return V2_NONE;
@@ -3207,6 +3346,12 @@ fn v2r_fix_all(acct: u64) -> u64 {
     }
     if i == 17 {
         return v2r_ahbase;
+    }
+    if i == 21 {
+        return v2r_ahsoft;
+    }
+    if i == 22 {
+        return v2r_ahext;
     }
     if i == 10 {
         return v2r_nh;
