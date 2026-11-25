@@ -2999,3 +2999,47 @@ Thread: https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
   pace_ms). Loaded views built 296 ms against t1's 321, and the gap stayed
   44 ms (t2's gap median 43.9 [37.6-88.0]). This is why the 300 ms cadence
   above did not move the rate.
+
+## M3 roots: staged sort by radix (2026-11-25)
+
+The node's root phase split ("M3 roots: account buckets built in the
+storage round") put 6.6 ms a root in v2_root_pending before the roots: the
+staged sort and the staged accounts' prep. Branch `wip/m3-rsort` (3ca82ee7)
+replaces v2_sort_staged's merge sort with a stable LSD radix sort on a
+64-bit key prefix (slots: the owner's first 4 bytes, then the slot's;
+accounts: the first 8 bytes), skipping a pass whose digits are all equal,
+then puts each run of equal prefixes in full order (insertion with
+v2_cmp_id). The order is the merge sort's, which stays for counts under 64.
+Method as in the sections above: dev-georgios, bloat10gf, `CPUS=0-7`,
+`MEM_CAP=24G`, `COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s cold
+then 90 s warm, N=3 rounds of three rotated arms under
+`flock ~/rsb/heavy.lock`, each run started only once the 1-minute load
+average was under 12 (`~/rsb/m3/loadq.sh`: it waited 60 s once and 90 s
+once). Load averages (1 min) at the start: Rust 6.86, 11.77, 9.39; main
+6260dc88 11.17, 7.71, 8.09; radix 6.56, 7.06, 8.92. Bundles
+`~/rsb/m3/tl-disk2-626` and `~/rsb/m3/tl-disk2-rs`.
+
+```
+~/rsb/m3/loads13.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/loadq.sh s13-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| Rust tempo | 25,375 [23,289-29,441] | 29,083 [14,102-30,130] | 316 / 1,133 | 316 / 782 | 3,574 / 1,066 | | | 1,185 |
+| disk2 6260dc88 | 8,877 [8,332-9,081] | 8,795 [8,195-9,211] | 385 / 574 | 396 / 532 | 2,789 / 165 | 39.3 / 55.6 | 3,743 | 694 |
+| disk2 radix sort | 9,038 [8,507-9,752] | 9,086 [9,063-9,132] | 380 / 602 | 391 / 537 | 2,708 / 109 | 35.1 / 51.8 | 3,871 | 692 |
+
+- The root a block waits for is 4.2 ms shorter at p50 (10.7%), with the
+  ranges apart (the radix sort's slowest, 35.7 ms, under main's fastest,
+  39.3 ms), and 3.8 ms at p99. Throughput is 1.8% higher cold and 3.3%
+  warm on the medians, ranges overlapping. Landed as the commit after
+  this section.
+- disk2 does 35.6% of Rust's cold rate and 31.2% of its warm on the
+  medians. Rust's own runs swung 23.3k-29.4k cold and 14.1k-30.1k warm.
+- The one-process root bench (`~/rsb/m3/rb4.log`, 12 blocks of 7,400 slots
+  and 3,700 accounts, R=8) showed no difference (b3: 21.9 and 23.7 ms a
+  block with ahead plans; main b1: 24.1 and 21.7). Its datadir holds 19
+  accounts with storage, so its staged accounts barely sort; the node's
+  blocks stage about 3,800 accounts.
+- Next: the root's copies and reused buckets (wip/m3-plan, s14), and
+  planning (6.4 ms).
