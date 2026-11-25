@@ -103,6 +103,38 @@ imports N=1, loads N=3 rotated, startup last. Load averages at load start
   this host (not profiled here). The next run is on an m4-metal-large
   (24 cores), where `CPUS=0-7` are 8 cores, as on dev-georgios.
 
+### m4-metal-large, and d8630e8c halves disk2's load (2026-11-25)
+
+The same method on a boxctl m4-metal-large (`pyramid-prd-rrl-8d0f`, FRA2: AMD
+EPYC 9254, 24 cores / 48 threads, 377 GiB RAM; `SD` on XFS with reflinks on a
+3.5 TB NVMe), where `CPUS=0-7` are 8 distinct cores, as on dev-georgios.
+txgen on `TXGEN_CPUS=8-15` (8 cores, as on dev-georgios). bloat10gf
+generated on the box; one import each, loads N=3 rotated. Load averages
+(1 min) at load start 3.0-11.6.
+
+| Metric | Rust tempo | disk2 d8630e8c (main) | **disk2 6efbd844 (= 9066a0d5)** |
+|---|---|---|---|
+| Load, cold: tx/s | 24,240 [24,223-24,601] | 2,656 [2,646-2,704] | **5,280 [5,279-5,727]** |
+| Load, warm: tx/s | 23,899 [23,842-23,970] | 2,767 [2,710-2,887] | **5,816 [5,797-5,864]** |
+| Block p50 / p99, cold | 290 / 471 ms | 397 / 1,638 ms | 382 / 591 ms |
+| Device read per tx, cold / warm | 416 / 122 B | 2,442 / 92 B | 1,291 / 46 B |
+| Node CPU, both phases | 1,437 s | 1,016 s | 710 s |
+| Import / datadir | 677 s / 27.7 GB | 99 s / 6.91 GB | 98 s / 6.91 GB |
+
+- **d8630e8c ("root workers take root-ahead bases as readers of the node's
+  view") halves disk2 under load**: 2,656 against 5,280 cold, ranges far
+  apart, p99 2.8x longer, 1.9x the bytes read per cold transaction.
+  9066a0d5..d8630e8c holds no other code change (99f2a153 is docs). The
+  arms ran 50 minutes apart on the box, not interleaved: the 6efbd844 arm
+  was added after the d8630e8c one, and its interleaved d8630e8c runs could
+  not start (exit 64, a datadir the startup axis had run).
+- **The 9,251 cold of dev-georgios (6efbd844) is 5,280 here**: dev-georgios
+  is an EPYC 4585PX (Zen 5, ~5.1 GHz) against this 9254 (Zen 4, ~4.15 GHz),
+  and disk2's validator thread is the cap. Rust falls less between the
+  hosts (34,171 to 24,240). On this host 6efbd844 is 4.6x behind Rust cold.
+- On the m4-metal-small (above) d8630e8c did 4,064 cold: a slower CPU but
+  faster per core than the 9254 here, and its arm also ran on d8630e8c.
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
@@ -152,6 +184,22 @@ sh scripts/storage/run.sh bloat75gf startup <impl>
 | Write amplification (device / dump) | 7.97x | 2.22x |
 | **Datadir** | 197.3 GB (156 B/slot) | **48.3 GB (38.2 B/slot)** |
 | Startup to ready | 0.22 s | 4.70 s [4.59-4.81] |
+
+**disk2 at d8630e8c on an m4-metal-large (2026-11-25)**, same box as the
+10 GiB large-box rows above, N=3 (Rust's 75 GiB row above was on an
+m4-metal-small; no Rust 75 GiB run fit this box's 2 h after the 10 GiB
+matrix):
+
+| Metric | disk2 d8630e8c, m4-metal-large |
+|---|---|
+| Load, cold / warm: tx/s | 2,168 [2,163-2,169] / 2,277 [2,276-2,310] |
+| Block p50 / p99, cold | 391 / 2,372 ms |
+| Device read per tx, cold / warm | 2,238 / 466 B |
+| Import / datadir | 785 s / 48.3 GB |
+| Startup to ready | 4.99 s |
+
+From 10 to 75 GiB d8630e8c loses 18% (2,656 to 2,168 cold), with d8630e8c's
+regression (above) in both.
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
