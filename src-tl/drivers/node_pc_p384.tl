@@ -69,9 +69,11 @@ fn p384d_hex(dst: u64) -> u64 {
 fn p384d_num() -> u64 {
     p384d_skip();
     let v = 0;
-    while p384d_pos < len && src[p384d_pos] >= '0' && src[p384d_pos] <= '9' fuel 20 {
+    let n = 0;
+    while n < 20 && p384d_pos < len && src[p384d_pos] >= '0' && src[p384d_pos] <= '9' fuel 20 {
         v = v * 10 + src[p384d_pos] - '0';
         p384d_pos = p384d_pos + 1;
+        n = n + 1;
     }
     return v;
 }
@@ -876,7 +878,7 @@ fn main() -> u64 {
     let vp = 0;
     let ht = 0;
     let hp = 0;
-    while p384d_pos < len fuel 1000000 {
+    while p384d_pos < len fuel MAX_SRC {
         p384d_line = p384d_line + 1;
         p384d_skip();
         let c = 0;

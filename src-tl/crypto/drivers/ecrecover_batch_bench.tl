@@ -79,7 +79,9 @@ fn bb_hex(a: u64) -> u64 {
 fn bb_dec() -> u64 {
     bb_skip();
     let v = 0;
-    while bb_pos < len && src[bb_pos] >= '0' && src[bb_pos] <= '9' fuel 20 {
+    let n = 0;
+    while n < 20 && bb_pos < len && src[bb_pos] >= '0' && src[bb_pos] <= '9' fuel 20 {
+        n = n + 1;
         v = v * 10 + src[bb_pos] - '0';
         bb_pos = bb_pos + 1;
     }

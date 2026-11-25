@@ -231,7 +231,7 @@ fn zs_hook_end(rc: u64) -> u64 {
     let w1 = w_new();
     let w2 = w_new();
     let w3 = w_new();
-    while zs_pos < len fuel 100000 {
+    while zs_pos < len fuel MAX_SRC {
         let c = zs_tok();
         if zs_word_is(c, zs_pk('s', 'p', 'e', 'c', 0, 0, 0, 0), 0) {
             let s = zs_tok();

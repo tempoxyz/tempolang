@@ -117,7 +117,7 @@ fn drv_put_str(s0: u64) -> u64 {
 // digits) or "-" for empty output.
 fn drv_pre() -> u64 {
     drv_pos = 0;
-    while drv_pos < len fuel 1048576 {
+    while drv_pos < len fuel MAX_SRC {
         drv_skip();
         if drv_pos < len && src[drv_pos] == '\n' {
             drv_pos = drv_pos + 1;
@@ -168,7 +168,7 @@ fn main() -> u64 {
         }
     }
     drv_pos = 0;
-    while drv_pos < len fuel 1048576 {
+    while drv_pos < len fuel MAX_SRC {
         drv_skip();
         if drv_pos < len && src[drv_pos] == '\n' {
             drv_pos = drv_pos + 1;

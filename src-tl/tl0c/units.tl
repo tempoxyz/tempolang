@@ -19,8 +19,9 @@
 //
 // A unit's name is accepted wherever a type is (p_ty maps it to u64), so
 // the ELF is byte for byte what the same program with u64 written in its
-// place compiles to. The check is on by default and costs nothing for a
-// program that declares no units. Each expression has a unit (0: plain):
+// place compiles to. The check is on by default; in a program that
+// declares no units only 119 can fire (the pass runs in every program,
+// since a test driver's trap-as-limit loop is the same trap). Each expression has a unit (0: plain):
 // a local has its annotation's, else its initializer's; a param, a global
 // var (or its array's elements) and a call's result have their declared
 // one. Rules, with the error code:
@@ -48,7 +49,8 @@
 //          out is a trap (in @legacy and @trusted code, where 65 does not
 //          look), so a counter declared up to 64 walked with fuel 16 traps
 //          at its 17th (48253325: imp_px_nk, TL_PARX's 64 workers, with
-//          TL_PAR's PX_MAXW). In every function.
+//          TL_PAR's PX_MAXW). In every function of every program, one
+//          that declares no unit too (tests/units reject_fuel_nounit).
 //
 // Two more forms: "unit NAME = f;" is a unit only f makes (115 anywhere
 // else), with no invalid value to rule out (no 116; arithmetic on it is
@@ -1583,11 +1585,8 @@ var un_csites: u64;
 }
 
 // From sf_passes (tl0c/checked.tl), after the attribute checks: every
-// function's units.
+// function's units, in every program (119 needs no unit declared).
 fn un_check() -> u64 {
-    if un_any == 0 {
-        return 0;
-    }
     un_sigs();
     un_forkers();
     ses_noret_all();

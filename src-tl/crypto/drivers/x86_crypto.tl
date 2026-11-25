@@ -104,7 +104,7 @@ fn main() -> u64 {
         xj_case(xk, asm);
         if !asm {
             let i = 0;
-            while i < xj_pos fuel 32 {
+            while i < xj_pos && i < 32 fuel 32 {
                 put(hexd(load8(dbuf + i) >> 4));
                 put(hexd(load8(dbuf + i) & 15));
                 i = i + 1;
@@ -224,7 +224,7 @@ fn main() -> u64 {
         }
         if !asm {
             let i = 0;
-            while i < asm_len fuel 32 {
+            while i < asm_len && i < 32 fuel 32 {
                 put(hexd(asm_code[i] >> 4));
                 put(hexd(asm_code[i] & 15));
                 i = i + 1;

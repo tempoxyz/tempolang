@@ -75,3 +75,4 @@ build0 < tests/session/ok_park_aend.tl
 build0 < tests/session/ok_park_callee.tl
 build0 < tests/session/ok_park_noout.tl
 build0 < tests/session/ok_handshake.tl
+!1 build0 < tests/units/reject_fuel_nounit.tl => tests/units/reject_fuel_nounit.out

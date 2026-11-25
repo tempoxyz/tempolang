@@ -115,9 +115,11 @@ fn nd_eol() -> u64 {
 fn nd_dec() -> u64 {
     nd_sp();
     let v = 0;
-    while nd_p < len && src[nd_p] >= '0' && src[nd_p] <= '9' fuel 21 {
+    let n = 0;
+    while n < 21 && nd_p < len && src[nd_p] >= '0' && src[nd_p] <= '9' fuel 21 {
         v = v * 10 + src[nd_p] - '0';
         nd_p = nd_p + 1;
+        n = n + 1;
     }
     return v;
 }

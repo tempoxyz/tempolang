@@ -65,7 +65,9 @@ fn dv_hex(dst: u64) -> u64 {
 fn dv_num() -> u64 {
     dv_skip();
     let v = 0;
-    while dv_pos < len && src[dv_pos] >= '0' && src[dv_pos] <= '9' fuel 20 {
+    let n = 0;
+    while n < 20 && dv_pos < len && src[dv_pos] >= '0' && src[dv_pos] <= '9' fuel 20 {
+        n = n + 1;
         v = v * 10 + src[dv_pos] - '0';
         dv_pos = dv_pos + 1;
     }
@@ -124,7 +126,7 @@ fn main() -> u64 {
     }
     let total = 0;
     let pass = 0;
-    while dv_pos < len fuel 1000000 {
+    while dv_pos < len fuel MAX_SRC {
         dv_line = dv_line + 1;
         dv_skip();
         let c = 0;

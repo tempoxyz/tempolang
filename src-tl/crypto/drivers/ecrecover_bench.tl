@@ -71,7 +71,9 @@ fn eb_hex(a: u64) -> u64 {
 fn eb_dec() -> u64 {
     eb_skip();
     let v = 0;
-    while eb_pos < len && src[eb_pos] >= '0' && src[eb_pos] <= '9' fuel 20 {
+    let n = 0;
+    while n < 20 && eb_pos < len && src[eb_pos] >= '0' && src[eb_pos] <= '9' fuel 20 {
+        n = n + 1;
         v = v * 10 + src[eb_pos] - '0';
         eb_pos = eb_pos + 1;
     }

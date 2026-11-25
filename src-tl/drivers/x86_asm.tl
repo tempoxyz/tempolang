@@ -59,9 +59,11 @@ fn num() -> u64 {
         exit(21);
     }
     let v = 0;
-    while p < len && src[p] >= '0' && src[p] <= '9' fuel 32 {
+    let n = 0;
+    while n < 32 && p < len && src[p] >= '0' && src[p] <= '9' fuel 32 {
         v = v * 10 + (src[p] - '0');
         p = p + 1;
+        n = n + 1;
     }
     return v;
 }

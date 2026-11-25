@@ -135,7 +135,7 @@ fn ld_num() -> u64 {
     ld_skip();
     let v = 0;
     let n = 0;
-    while ld_pos < len && src[ld_pos] >= '0' && src[ld_pos] <= '9' fuel 20 {
+    while n < 20 && ld_pos < len && src[ld_pos] >= '0' && src[ld_pos] <= '9' fuel 20 {
         v = v * 10 + (src[ld_pos] - '0');
         ld_pos = ld_pos + 1;
         n = n + 1;
@@ -630,7 +630,7 @@ fn ld_sponsored(k: u64, pk: u64, to: u64, amount: u64) -> u64 {
 fn ld_parse() -> u64 {
     ld_pos = 0;
     ld_n = 0;
-    while ld_pos < len fuel 100000 {
+    while ld_pos < len fuel MAX_SRC {
         let c = src[ld_pos];
         ld_pos = ld_pos + 1;
         if c == 'C' {

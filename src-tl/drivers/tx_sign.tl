@@ -64,7 +64,7 @@ fn ts_num() -> u64 {
     ts_skip();
     let v = 0;
     let n = 0;
-    while ts_pos < len && src[ts_pos] >= '0' && src[ts_pos] <= '9' fuel 20 {
+    while n < 20 && ts_pos < len && src[ts_pos] >= '0' && src[ts_pos] <= '9' fuel 20 {
         v = v * 10 + (src[ts_pos] - '0');
         ts_pos = ts_pos + 1;
         n = n + 1;
@@ -395,7 +395,7 @@ fn ts_permit(chain: u64) -> u64 {
     let value = ts_num(); let pn = ts_num(); let dl = ts_num();
     ts_skip();
     let ns = ts_pos;
-    while ts_pos < len && src[ts_pos] != ' ' && src[ts_pos] != '\t' && src[ts_pos] != '\n' && src[ts_pos] != 13 fuel 256 {
+    while ts_pos < len && src[ts_pos] != ' ' && src[ts_pos] != '\t' && src[ts_pos] != '\n' && src[ts_pos] != 13 fuel MAX_SRC {
         ts_pos = ts_pos + 1;
     }
     let b = ts_pb;
@@ -568,7 +568,7 @@ fn main() -> u64 {
     ts_lt = arena_alloc(32);
     ts_lv = arena_alloc(32);
     ts_pos = 0;
-    while ts_pos < len fuel 100000 {
+    while ts_pos < len fuel MAX_SRC {
         ts_skip();
         if ts_pos >= len {
             break;

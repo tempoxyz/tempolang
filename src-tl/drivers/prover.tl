@@ -20,9 +20,11 @@ fn skip_ws() -> u64 {
 fn get_num() -> u64 {
     skip_ws();
     let v = 0;
-    while pos < len && src[pos] >= '0' && src[pos] <= '9' fuel 21 {
+    let n = 0;
+    while n < 21 && pos < len && src[pos] >= '0' && src[pos] <= '9' fuel 21 {
         v = v * 10 + (src[pos] - '0');
         pos = pos + 1;
+        n = n + 1;
     }
     return v;
 }

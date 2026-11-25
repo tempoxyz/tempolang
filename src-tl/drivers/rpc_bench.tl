@@ -106,12 +106,13 @@ fn rb_tag(s: u64, e: u64) -> u64 {
     return rb_nt - 1;
 }
 
+const RB_LINES_FUEL = 16777217;     // MAX_SRC + 1: i runs to len itself
 fn rb_lines() -> u64 {
     read_all();
     let base = bufaddr(src);
     let s = 0;
     let i = 0;
-    while i <= len fuel 8388608 {
+    while i <= len fuel RB_LINES_FUEL {
         if i == len || load8(base + i) == 10 {
             let sp = s;
             while sp < i && load8(base + sp) != ' ' fuel 256 {

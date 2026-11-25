@@ -1349,7 +1349,7 @@ fn compile() -> u64 {
         g_op_s0[o] = g_n_all;
         g_op_ns[o] = g_n_slots;
         let i = 0;
-        while i < g_n_slots fuel G_MAX_SLOTS {
+        while i < g_n_slots fuel G_SLOT_CAP {
             if g_n_all == G_ALL_SLOTS {
                 rt_fatal(30);
             }

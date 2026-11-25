@@ -54,7 +54,7 @@ fn sign_drv_main() -> u64 {
     let hash = arena_alloc(32);
     let sig = arena_alloc(72);
     sd_pos = 0;
-    while sd_pos < len fuel 1048576 {
+    while sd_pos < len fuel MAX_SRC {
         if src[sd_pos] == '\n' {
             sd_pos = sd_pos + 1;
             continue;

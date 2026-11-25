@@ -1148,7 +1148,8 @@ the JSON reader).
 #### Units and sealed types
 
 `src-tl/tl0c/units.tl` is a checker pass that runs on every tl0 program
-(no attribute needed; a program that declares no units is untouched). A
+(no attribute needed; in a program that declares no units only 119, a
+loop's fuel below its counter's declared bound, can fire). A
 unit is a name for u64 that the code generator never sees (p_ty maps it to
 u64), so the ELF is byte for byte the same: the node built with the
 annotations is identical to the node built without them.
@@ -1184,7 +1185,10 @@ declared `@range(N)` or `@capacity(N, ...)` lets it reach (N turns, N + 1 for
 ends it within F; only declared bounds count (not tl0c's inferred ones). In
 `@legacy` and `@trusted` code fuel that runs out is a trap, not an unproven
 site, so this is the one check there (48253325: imp_px_nk). Both 118 and 119
-run with the rest of the pass, in programs that declare a unit. For a predicate-sealed type (`sealed N =
+run with the rest of the pass, and the pass runs in every program, one
+that declares no unit too (tests/units reject_fuel_nounit; bugrev/drv_fuel_nounit:
+the test drivers' input loops took 1 MiB or 100,000 of fuel over len
+@range(MAX_SRC), and now take MAX_SRC). For a predicate-sealed type (`sealed N =
 p(x);`, p non-zero when x is valid) a plain argument must be a name X under
 `if p(X) {` (or `!= 0`, `== 1`) or after `if p(X) == 0 { ...; return ...;
 }` (also `if p(X) == 0 || p(Y) == 0 { ...; return ...; }`, proving both)

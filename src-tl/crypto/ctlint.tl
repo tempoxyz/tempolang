@@ -371,8 +371,10 @@ fn drop_pub(t: u64) -> u64 {
 fn assign_rhs(t: u64, body: u64) -> u64 {
     if id_is(t, W_LET) {
         let r = t + 2;
-        while r < nt && !is_p(r, '=', 0) fuel 8 {
+        let k = 0;
+        while k < 8 && r < nt && !is_p(r, '=', 0) fuel 8 {
             r = r + 1;
+            k = k + 1;
         }
         return r + 1;
     }

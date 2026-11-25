@@ -584,7 +584,7 @@ fn main() -> u64 {
             parse_gen(1);
             if check_ops() == 0 {
                 let o = 0;
-                while o < n_ops fuel 4 {
+                while o < n_ops && o < 8 fuel 8 {
                     any = any | fz_acc[o];
                     o = o + 1;
                 }
@@ -601,7 +601,7 @@ fn main() -> u64 {
                 fz_show_prog();
                 exit(1);
             }
-            while o < n_ops fuel 4 {
+            while o < n_ops && o < 8 fuel 8 {
                 if !fz_acc[o] {
                     fz_word(11);
                     nl();

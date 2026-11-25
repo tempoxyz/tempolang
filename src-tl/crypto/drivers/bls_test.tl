@@ -31,10 +31,10 @@ fn read_line() -> u64 {
     d_bpos = d_bytes;
     let op = 0;
     let first = 1;
-    while pos < len fuel 1048576 {
+    while pos < len fuel MAX_SRC {
         let c = src[pos];
         if c == 35 && first == 1 {
-            while pos < len && src[pos] != 10 fuel 1048576 {
+            while pos < len && src[pos] != 10 fuel MAX_SRC {
                 pos = pos + 1;
             }
             continue;
@@ -54,7 +54,7 @@ fn read_line() -> u64 {
             pos = pos + 1;
             bt_addr[nbt] = d_bpos;
             let nb = 0;
-            while pos + 1 < len && hexval(src[pos]) < 16 fuel 1048576 {
+            while pos + 1 < len && hexval(src[pos]) < 16 fuel MAX_SRC {
                 store8(d_bpos, hexval(src[pos]) * 16 + hexval(src[pos + 1]));
                 d_bpos = d_bpos + 1;
                 nb = nb + 1;
@@ -66,18 +66,22 @@ fn read_line() -> u64 {
         }
         if first == 1 {
             op = 0;
-            while pos < len && hexval(src[pos]) < 16 fuel 32 {
+            let k = 0;
+            while k < 32 && pos < len && hexval(src[pos]) < 16 fuel 32 {
                 op = op * 16 + hexval(src[pos]);
                 pos = pos + 1;
+                k = k + 1;
             }
             first = 0;
             continue;
         }
         let s = D_RAW + ntok;
         fp_zero_raw(s);
-        while pos < len && hexval(src[pos]) < 16 fuel 200 {
+        let k = 0;
+        while k < 200 && pos < len && hexval(src[pos]) < 16 fuel 200 {
             fp_push_hex(s, hexval(src[pos]));
             pos = pos + 1;
+            k = k + 1;
         }
         ct_fp_to_mont(D_IN + ntok, s);
         ntok = ntok + 1;

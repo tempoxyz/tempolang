@@ -287,7 +287,7 @@ fn mt_pool_text(e: u64, which: u64, j: u64) -> u64 {
 // The first token at or after t of kind k (t when none is near).
 fn mt_find_kind(t: u64, k: u64) -> u64 {
     let i = t;
-    while i < mt_nt && i < t + 4096 fuel 4096 {
+    while i < mt_nt && i < t + 4096 fuel MT_TOKS {
         if mt_tk[i] == k {
             return i;
         }
@@ -300,7 +300,7 @@ fn mt_find_kind(t: u64, k: u64) -> u64 {
 // near).
 fn mt_find_stmt(t: u64) -> u64 {
     let i = t;
-    while i + 1 < mt_nt && i < t + 4096 fuel 4096 {
+    while i + 1 < mt_nt && i < t + 4096 fuel MT_TOKS {
         if mt_tk[i] == MK_PUNCT && mt_te[i] == mt_ts[i] + 1 {
             let c = mt_base[mt_ts[i]];
             if c == ';' || c == '{' || c == '}' {
