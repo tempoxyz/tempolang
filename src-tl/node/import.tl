@@ -1780,6 +1780,48 @@ var imp_px_opid: u64;       // the process whose workers imp_px_pid names (px_pa
         }
         w = w + 1;
     }
+    return fx_exit(code);
+}
+// The speculative build child's slot (node/propose.tl pr_fork parks it,
+// session FxChild there): declared here, with its unpark, its end and its
+// drain fx_exit, so px_exit, which every build that forks a child has,
+// ends in that drain and drains this slot too (a drain ending in another
+// table's drain counts as both). A forked process's copy (not
+// pr_fx_opid's: a worker forked while the child builds) names its
+// parent's child and only forgets it.
+var pr_fx_pid: [u64; 1];           // the building (or exited) child, 0 none
+var pr_fx_opid: u64;               // the process that parked it (pr_fx_park)
+var pr_fx_wst: [u8; 16];           // its wait4 status
+session FxChild {
+    -> FxLive by pr_fx_unpark;
+    FxLive -> by pr_fx_end;
+    FxLive -> by pr_fx_not_ours;
+    parks pr_fx_pid;
+    drain fx_exit;
+    callers;
+    outlives;
+}
+@total fn pr_fx_unpark(i: u64) -> FxLive { let c = pr_fx_pid[i % 1]; pr_fx_pid[i % 1] = 0; return c; }
+// The child c killed and reaped.
+@total fn pr_fx_end(c: FxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, bufaddr(pr_fx_wst), 0, 0, 0, 0); return 0; }   // SIGKILL, wait4
+@total fn pr_fx_not_ours(c: FxLive) -> u64 { return 0; }
+// The drain: an exit of code that reaches the slot kills and reaps the
+// child first, so it does not outlive the validator even without its
+// death signal.
+@total fn fx_exit(code: u64) -> u64 {
+    let own = pr_fx_opid == nd_getpid();
+    let i = 0;
+    while i < 1 fuel 1 {
+        let c = pr_fx_unpark(i);
+        if c != 0 {
+            if own {
+                pr_fx_end(c);
+            } else {
+                pr_fx_not_ours(c);
+            }
+        }
+        i = i + 1;
+    }
     return rt_fatal(code);
 }
 @total fn px_unpark(w: u64) -> PxLive { let c = imp_px_pid[w % PX_MAXK]; imp_px_pid[w % PX_MAXK] = 0; return c; }

@@ -3331,20 +3331,18 @@ const PR_FX_SELCAP = 8388400;      // val_glue VG_ST_CAP less its header
 var pr_fx_st: u64;                 // 1: the child streams its selection (val_glue overlap)
 var pr_fx: u64;                    // the shared mapping, 0 none
 var pr_ppid: u64;                  // the validator's pid: rcw workers and the build child die with it
-var pr_fx_pid: [u64; 1];           // the building (or exited) child, 0 none
-// The build child (pr_fork's) waits in pr_fx_pid from its fork until
-// pr_fx_reap takes it out, and that token must end: killed and reaped
-// (pr_fx_end). Only pr_fx_park and pr_fx_unpark store into the slot (122),
-// so the slot cannot be cleared or overwritten while a child still builds
-// into pr_fx; a fork whose child is neither parked nor ended is 124. No
-// outlives: the child takes a PdArmed, so the validator's exit kills it
+// The build child (pr_fork's) waits in pr_fx_pid (node/import.tl) from its
+// fork until pr_fx_reap takes it out, and that token must end: killed and
+// reaped (pr_fx_end). Only pr_fx_park and pr_fx_unpark store into the slot
+// (122), so the slot cannot be cleared or overwritten while a child still
+// builds into pr_fx; a fork whose child is neither parked nor ended is 124.
+// outlives (import.tl's half): an exit of code that reaches the slot goes
+// through px_exit, which ends in fx_exit, the slot's drain (124), so the
+// child dies before the validator even without its death signal
 // (docs/TYPESTATE.md, FxChild).
 session FxChild {
     -> FxLive by pr_fx_spawn;
     FxLive -> by pr_fx_park;
-    -> FxLive by pr_fx_unpark;
-    FxLive -> by pr_fx_end;
-    parks pr_fx_pid;
 }
 var pr_fx_gen: u64;
 var pr_fx_t0: u64;
@@ -3374,17 +3372,13 @@ fn pr_fx_reap() -> u64 {
     if pr_fx_pid[0] != 0 {
         pr_fx_est();
         imp_wm_done1();                            // its warm build's workers stop
-        let c = pr_fx_unpark();
+        let c = pr_fx_unpark(0);
         if c != 0 { pr_fx_end(c); }
     }
     return 0;
 }
 
-@total fn pr_fx_park(c: FxLive) -> u64 { pr_fx_pid[0] = c; return 0; }
-@total fn pr_fx_unpark() -> FxLive { let c = pr_fx_pid[0]; pr_fx_pid[0] = 0; return c; }
-// The child c killed and reaped.
-@total fn pr_fx_end(c: FxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, bufaddr(pr_fx_wst), 0, 0, 0, 0); return 0; }   // SIGKILL, wait4
-var pr_fx_wst: [u8; 16];          // its wait4 status
+@total fn pr_fx_park(c: FxLive) -> u64 { pr_fx_pid[0] = c; pr_fx_opid = pr_ppid; return 0; }   // pr_fx_spawn set pr_ppid to this process
 
 // The child's selection (pr_sel after pr_begin) for the glue to stream
 // (pr_fx_st): its count and per transaction hash, length and, while they

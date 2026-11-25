@@ -6,7 +6,7 @@
 class=resource-lifecycle
 fix="this commit (session FxChild)"
 file=node/propose.tl
-edit='s/        let c = pr_fx_unpark\(\);\n        if c != 0 \{ pr_fx_end\(c\); \}\n/        pr_fx_pid[0] = 0;\n/'
+edit='s/        let c = pr_fx_unpark\(0\);\n        if c != 0 \{ pr_fx_end\(c\); \}\n/        pr_fx_pid[0] = 0;\n/'
 build=validator
 expect=122
 at='pr_fx_pid\[0\] = 0'

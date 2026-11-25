@@ -178,7 +178,7 @@ takes a worker out and never says it ended: 124). The build child's slot (FxChil
 the same way: bugrev/fx_slot_store (pr_fx_reap clears the slot without its
 kill and wait4: 122), bugrev/fx_fork_drop (pr_fork never parks the child it
 forked: 124) and bugrev/rcw_fork_drop (rcw_start keeps no record of a
-worker: 124). With PxWorker `outlives;`, an exit in the validator's verify tree that
+worker: 124). FxChild is `outlives;` too, its slot, unpark, end and drain fx_exit in node/import.tl so that px_exit, which every build that forks a child has, ends in fx_exit and drains the child as well: an exit from vg_spec_cut with the child still parked is 124 (bugrev/fx_exit_cut). With PxWorker `outlives;`, an exit in the validator's verify tree that
 skips the workers' drain (vt_at's rt_fatal for px_exit) is 124
 (bugrev/px_exit_518), and so is the follower's do_block exit 7 when
 ys_exit ends in rt_fatal rather than px_exit (bugrev/ys_exit_px).
