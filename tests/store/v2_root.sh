@@ -66,6 +66,7 @@ ringok() {
     c=$(echo "$l" | sed 's/.*child=\([0-9]*\).*/\1/')
     f=$(echo "$l" | sed 's/.*refused=\([0-9]*\).*/\1/')
     case "$l" in
+        *" errors="[1-9]*) ;;
         *" dropped=0 backlog=0 "*)
             [ -n "$p" ] && [ "$p" = "$n" ] && [ "$p" != 0 ] && [ "$c" != 0 ] && [ "$f" != 0 ] && return 0 ;;
     esac
@@ -195,6 +196,10 @@ for w in 4 8; do
     ahits "ring file R $w" "$out"
     ringok "ring file R $w" "$out"
 done
+# mode G: the ring guard: a drain by a sealer of another writer, or over
+# rings set up again, reads nothing and counts an error (v2r_sl_attach)
+out=$("$T/sim" G 1 0 2 0 2>&1); rc=$?
+check "ring guard G" "$out" $rc
 # the serial reference
 out=$("$T/sim" d 101 $BLOCKS 4 1 0 1 0 1 2>&1); rc=$?
 check "serial reference" "$out" $rc

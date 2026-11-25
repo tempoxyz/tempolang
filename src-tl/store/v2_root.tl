@@ -207,6 +207,10 @@ var v2r_key3: [u8; 16] = "TL_V2_SEAL2=";
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
+@trusted("raw syscall: getppid") fn v2r_getppid() -> u64 {
+    return syscall6(110, 0, 0, 0, 0, 0, 0);
+}
+
 @trusted("raw syscall: exit_group(code): a worker ends without the runtime's exit path (its output buffer is the parent's copy)") fn v2r_exit(code: u64) -> u64 {
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
@@ -2968,28 +2972,78 @@ fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
 const V2R_RGCAP = 262144;         // entries per ring
 const V2R_RGE = 128;              // entry: kind @0 (1 note, 2 block mark, 3 clear) | block @8 | seq @16 | hk 32 @32 | hs 32 @64 | val 32 @96
 const V2R_RGB = 33554432;         // V2R_RGCAP * V2R_RGE
-const V2R_RGHB = 4096;            // header per ring: head @0 (its writer's) | tail @8 (the sealer's) | dropped @16 | the writer's open block @24 | refused @32
+const V2R_RGHB = 4096;            // header per ring: head @0 (its writer's) | tail @8 (the sealer's) | dropped @16 | the writer's open block @24 | refused @32 | ring id @40 (ring 0) | errors @48 (ring 0)
 
 var v2r_rg0: u64;
 var v2r_rg1: u64;
 var v2r_rgh0: u64;
 var v2r_rgh1: u64;
 var v2r_rgpid: u64;               // ring 0's writer (the node)
+var v2r_rgid: u64;                // the rings' id (header @40), inherited by the sealer
+var v2r_rgerrs: u64;              // this process's ring errors
 var v2r_rgkpid: u64;              // ring 1's writer (the build child that claimed it), 0 none
 var v2r_slmax: u64;               // the sealer: the highest block it read
 var v2r_slnotes: u64;
 var v2r_sldrains: u64;
 
-// At open, before the sealer forks: the rings mapped (shared), empty.
+// At open, before the sealer forks: the rings mapped (shared), empty, and
+// stamped with an id the sealer checks (v2r_sl_attach). 0, or 1 when they
+// were set up already: by this process (fine), or by another one, which
+// would leave two mappings (an error, counted in the rings' header: stat 7).
 fn v2r_rg_init() -> u64 {
     if v2r_rg0 != 0 {
-        return 0;
+        if v2r_getpid() != v2r_rgpid {
+            v2r_rg_err();
+        }
+        return 1;
     }
     v2r_rg0 = v2r_shm(V2R_RGB);
     v2r_rgh0 = v2r_shm(V2R_RGHB);
     v2r_rg1 = v2r_shm(V2R_RGB);
     v2r_rgh1 = v2r_shm(V2R_RGHB);
     v2r_rgpid = v2r_getpid();
+    v2r_rgid = v2_mix(v2r_rgpid, wadd(v2r_ns(), v2r_rg0)) | 1;
+    pf_w64(v2r_rghp(0), V2R_RGHB, 40, v2r_rgid);
+    return 0;
+}
+
+// A ring error: counted where every process sees it, and remembered here.
+fn v2r_rg_err() -> u64 {
+    v2r_rgerrs = wadd(v2r_rgerrs, 1);
+    if v2r_rg_on() == 1 {
+        let h = v2r_rghp(0);
+        pf_w64(h, V2R_RGHB, 48, wadd(pf_r64(h, V2R_RGHB, 48), 1));
+    }
+    return 0;
+}
+
+// In the sealer (and before every drain): 0 when it reads the rings its
+// writer posts to: they are mapped, stamped with the id it inherited, and
+// it is that writer or its child. Else 1, counted (stat 7, and
+// v2r_sl_bad): a sealer forked from another process, or rings set up
+// again, would read a ring nobody writes.
+fn v2r_sl_attach() -> u64 {
+    if v2r_rg_on() == 0 || v2r_rgid == 0 {
+        v2r_rg_err();
+        return 1;
+    }
+    if pf_r64(v2r_rghp(0), V2R_RGHB, 40) != v2r_rgid {
+        v2r_rg_err();
+        return 1;
+    }
+    let me = v2r_getpid();
+    if me != v2r_rgpid && v2r_getppid() != v2r_rgpid {
+        v2r_rg_err();
+        return 1;
+    }
+    return 0;
+}
+
+// 1 once a drain met rings it is not attached to (the sealer may exit).
+@total fn v2r_sl_bad() -> u64 {
+    if v2r_rgerrs != 0 {
+        return 1;
+    }
     return 0;
 }
 
@@ -3127,7 +3181,9 @@ fn v2r_rg_clear() -> u64 {
 }
 
 // Tests (tests/store/v2_root.sh): this process posts as the node (m 0),
-// as the build child (1, ring 1), or as a process that writes no ring (2).
+// as the build child (1, ring 1), or as a process that writes no ring (2);
+// as a sealer of another writer (3), or over rings stamped again (4; 5
+// restores the stamp).
 var v2r_rgpid0: u64;
 
 fn v2r_rg_test(m: u64) -> u64 {
@@ -3141,6 +3197,14 @@ fn v2r_rg_test(m: u64) -> u64 {
         v2r_rgkpid = v2r_getpid();
     } else if m == 2 {
         v2r_rgpid = 0;
+    } else if m == 3 {
+        // a writer that is neither this process nor its parent
+        v2r_rgpid = 4611686018427387904;
+    } else if m == 4 {
+        // rings stamped with another id (set up again)
+        pf_w64(v2r_rghp(0), V2R_RGHB, 40, v2r_rgid ^ 2);
+    } else if m == 5 {
+        pf_w64(v2r_rghp(0), V2R_RGHB, 40, v2r_rgid);
     }
     return 0;
 }
@@ -3206,6 +3270,10 @@ fn v2r_sl_drain(upto: u64) -> u64 {
     if v2r_rg_on() == 0 {
         return 0;
     }
+    if v2r_sl_attach() != 0 {
+        // not this writer's rings: nothing read, the error counted
+        return 0;
+    }
     v2r_sldrains = wadd(v2r_sldrains, 1);
     let n = wadd(v2r_sl_drain1(0, upto), v2r_sl_drain1(1, upto));
     if n > 0 {
@@ -3224,7 +3292,7 @@ fn v2r_sl_reset() -> u64 {
 // Counters: entries dropped on a full ring (0), drains (1), notes read
 // (2), the highest block read (3), the rings' backlog (4), posts refused
 // by a process that writes no ring (5), entries the build child posted to
-// ring 1 (6).
+// ring 1 (6), ring errors every process counted (7) and this one's (8).
 fn v2r_sl_stat(i: u64) -> u64 {
     if v2r_rg_on() == 0 {
         return 0;
@@ -3251,6 +3319,13 @@ fn v2r_sl_stat(i: u64) -> u64 {
     }
     if i == 6 {
         return pf_r64(v2r_rghp(1), V2R_RGHB, 0);
+    }
+    if i == 7 {
+        // ring errors: rings set up twice, a sealer not attached to them
+        return pf_r64(v2r_rghp(0), V2R_RGHB, 48);
+    }
+    if i == 8 {
+        return v2r_rgerrs;
     }
     return 0;
 }

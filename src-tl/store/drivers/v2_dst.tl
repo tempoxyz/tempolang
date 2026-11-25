@@ -140,7 +140,7 @@ var vd_ccodes: u64;
 var vd_cncode: u64;
 var vd_orc: u64;                // 1: print tl-trie block lines
 var vd_rgposts: u64;            // ring notes posted (argument 15 = 2)
-var vd_rgw: [u8; 72] = "v2_ring posted=| noted=| dropped=| backlog=| refused=| child=|";
+var vd_rgw: [u8; 80] = "v2_ring posted=| noted=| dropped=| backlog=| refused=| child=| errors=|";
 var vd_ahead: u64;              // argument 15: root-ahead on
 var vd_ahn: u64;
 var vd_ahblk: u64;
@@ -384,7 +384,10 @@ fn vd_put_slot(a: u64, s: u64) -> u64 {
         }
         vd_ahn = vd_ahn + 1;
         if vd_ahn % 8 == 0 {
+            // the drain as the sealer (attached), then posting as before
+            v2r_rg_test(0);
             v2r_sl_drain(wsub(vd_ahblk, (vd_ahn / 8) % 2));
+            v2r_rg_test(vd_ahblk % 3);
         }
     }
     return 0;
@@ -587,16 +590,47 @@ fn vd_ahead_pop() -> u64 {
 fn vd_rgword(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 72 && w < k fuel 72 {
+    while i < 80 && w < k fuel 80 {
         if vd_rgw[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 72 && vd_rgw[i] != '|' fuel 72 {
+    while i < 80 && vd_rgw[i] != '|' fuel 80 {
         put(vd_rgw[i]);
         i = i + 1;
     }
+    return 0;
+}
+
+// Mode G: the sealer ring's guard (store/v2_root.tl v2r_sl_attach): a
+// drain by a sealer of another writer, or over rings stamped again, reads
+// nothing and counts an error; set up again, the rings count one too; the
+// notes stay for the drain that is attached, which reads them all.
+fn vd_ring_guard() -> u64 {
+    v2r_ah_config(1);
+    v2r_rg_init();
+    v2r_sl_config(1);
+    let v = vd_tmp + 6064;
+    vd_rand32(v, 32);
+    vd_rand32(vd_tmp + 6000, 32);
+    vd_rand32(vd_tmp + 6032, 32);
+    v2r_rg_block(1, 0);
+    vd_ok(v2r_rg_post(vd_tmp + 6000, vd_tmp + 6032, v) == 0, 110);
+    v2r_rg_block(1, 0);
+    let e0 = v2r_sl_stat(7);
+    vd_ok(v2r_rg_init() == 1 && v2r_sl_stat(7) == e0, 111);
+    v2r_rg_test(3);
+    vd_ok(v2r_sl_drain(1) == 0, 112);
+    vd_ok(v2r_sl_stat(7) == e0 + 1, 113);
+    v2r_rg_test(0);
+    v2r_rg_test(4);
+    vd_ok(v2r_sl_drain(1) == 0, 114);
+    vd_ok(v2r_sl_stat(7) == e0 + 2, 115);
+    v2r_rg_test(5);
+    vd_ok(v2r_sl_drain(1) == 3, 116);
+    vd_ok(v2r_sl_stat(2) == 1 && v2r_sl_stat(4) == 0, 117);
+    vd_ok(v2r_sl_bad() == 1, 118);
     return 0;
 }
 
@@ -1796,6 +1830,10 @@ fn main() -> u64 {
         vd_ahead_pop();
         blocks = 4;
     }
+    if mode == 'G' {
+        vd_ring_guard();
+        blocks = 0;
+    }
     let root = vd_tmp + 2048;
     let want = vd_tmp + 2080;
     let pend = vd_tmp + 2160;
@@ -1972,6 +2010,8 @@ fn main() -> u64 {
         put_num(v2r_sl_stat(5));
         vd_rgword(5);
         put_num(v2r_sl_stat(6));
+        vd_rgword(6);
+        put_num(v2r_sl_stat(7));
         put(10);
     }
     vd_word(0);
