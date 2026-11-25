@@ -2226,6 +2226,9 @@ fn pax_sq_resolve() -> u64 {
         return pax_bad();        // workers run only with pax_w workers
     }
     let nb = pax_sigbatch();
+    if nb > 1 {
+        nb = 256;                // batching on: phase 1 fills the whole queue (pax_sq_*), the engine's cheapest batch
+    }
     pax_sqn = 0;
     let past = 0;
     while i < e fuel 65536 {
