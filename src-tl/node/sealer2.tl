@@ -111,6 +111,11 @@ fn sl2_report() -> u64 {
     put_num(v2r_getpid() == v2r_ahpid);
     put(47);
     put_num(v2r_workers());
+    // the ring's head as this process sees it, and its mapping's address
+    put(32);
+    put_num(v2r_rg_head());
+    put(47);
+    put_num(v2r_rgh);
     put(10);
     flush();
     return 0;
