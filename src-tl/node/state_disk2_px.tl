@@ -42,7 +42,7 @@ var sd2x_head: u64;              // this process's last committed block + 1 (ST_
 var sd2x_hits: u64;
 var sd2x_misses: u64;
 var sd2x_puts: u64;
-var sd2x_lbl: [u8; 128] = "state_disk2: shared reads hits/misses/puts, pops/kept/staged, seal roots/imports/here/forks/wait_ms/dropped ahead-calls/posts ";
+var sd2x_lbl: [u8; 128] = "state_disk2: shared reads hits/misses/puts, pops/kept/staged, seal roots/imports/here/forks/wait_ms/dropped ahead-calls/posts/refused/ring-head ";
 var sd2x_zk: [u8; 32];           // an account's key has no slot
 
 // TL_SD2X_CHK=1: every entry the node takes is checked against the store
@@ -119,6 +119,10 @@ fn sd2x_final(b: u64) -> u64 {
         put_num(sd2_ahcalls);
         put(47);
         put_num(sd2_posts);
+        put(47);
+        put_num(sd2_pfail);
+        put(47);
+        put_num(v2r_rg_head());
         put(10);
     }
     return 0;

@@ -3063,6 +3063,14 @@ fn v2r_rg_block(n: u64, seq: u64) -> u64 {
     return v2r_rg_push();
 }
 
+// The ring's head (diagnostics), 0 when it is not mapped.
+fn v2r_rg_head() -> u64 {
+    if v2r_rg_on() == 0 {
+        return 0;
+    }
+    return pf_r64(v2r_rghp(), V2R_RGHB, 0);
+}
+
 // The node: every note so far is stale (its lists were cut back).
 fn v2r_rg_clear() -> u64 {
     let q = v2r_rg_slot();

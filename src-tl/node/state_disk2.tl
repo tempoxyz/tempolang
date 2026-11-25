@@ -810,8 +810,11 @@ fn sd2_ah_one(s: u64) -> u64 {
     if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 && sd2k_skip(s, 2) == 0 {
         if sl2_active() == 1 {
             // the sealer plans it (node/sealer2.tl, store/v2_root.tl v2r_rg_post)
-            v2r_rg_post(a + ST_A_HKEY, s + ST_S_HSLOT, s + ST_S_VAL);
-            sd2_posts = wadd(sd2_posts, 1);
+            if v2r_rg_post(a + ST_A_HKEY, s + ST_S_HSLOT, s + ST_S_VAL) == 0 {
+                sd2_posts = wadd(sd2_posts, 1);
+            } else {
+                sd2_pfail = wadd(sd2_pfail, 1);
+            }
         } else {
             v2r_ah_note(s, a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL);
         }
@@ -820,6 +823,7 @@ fn sd2_ah_one(s: u64) -> u64 {
 }
 
 var sd2_posts: u64;                 // TL_V2_SEAL2: notes posted to the sealer's ring
+var sd2_pfail: u64;                 // ... and posts the ring refused
 var sd2_ahcalls: u64;               // slot writes sd2_ahead saw (TL_V2_SEAL2 diagnostics)
 
 fn sd2_ahead(s: u64) -> u64 {
