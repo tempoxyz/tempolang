@@ -34,7 +34,7 @@
 const SD2P_CHECK = 0;
 const SD2P_W = 32768;               // ring entries a window holds
 const SD2P_M = 16384;               // margin left when the next window is asked for
-const SD2P_N = 4;                   // readers: reader r reads the entries k with k % n == r
+const SD2P_N = 2;                   // readers: reader r reads the entries k with k % n == r
 const SD2P_CAP = 32768;             // cells per table (a power of two)
 const SD2P_E = 72;                  // raw key 32, value 32, used 8
 const SD2P_HDR = 64;                // state, epoch, lo, hi, entries, fill ms
