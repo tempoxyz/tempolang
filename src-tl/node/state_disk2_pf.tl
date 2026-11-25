@@ -50,6 +50,11 @@ var sd2p_lo: u64;                   // the window the node reads: ring [lo, hi)
 var sd2p_hi: u64;
 var sd2p_hits: u64;
 var sd2p_miss: u64;                 // the nonce owner's slot misses
+var sd2p_noptr: u64;                // misses with ring_ptr not in the tables
+var sd2p_notab: u64;                // misses with no table to read
+var sd2p_nokey: u64;                // misses whose key the table lacks
+var sd2p_out: u64;                  // of those, with ptr outside the window
+var sd2p_fms: u64;                  // the reader's fill time, every window
 var sd2p_forks: u64;                // windows asked for
 var sd2p_ts: [u8; 16];
 var sd2p_addr: [u8; 32];            // the nonce precompile, zero padded
@@ -156,6 +161,9 @@ fn sd2p_fill(t: u64, lo: u64) -> u64 {
         i = i + 8;
     }
     store64(tb + 32, 0);
+    let ts0 = bufaddr(sd2p_ts);
+    syscall6(228, 1, ts0, 0, 0, 0, 0);
+    let t0 = load64(ts0) * 1000 + load64(ts0 + 8) / 1000000;
     sd2r_advance();
     let a = bufaddr(sd2p_addr);
     let raw = bufaddr(sd2p_raw);
@@ -172,6 +180,8 @@ fn sd2p_fill(t: u64, lo: u64) -> u64 {
         }
         k = k + 1;
     }
+    syscall6(228, 1, ts0, 0, 0, 0, 0);
+    store64(tb + 40, load64(ts0) * 1000 + load64(ts0 + 8) / 1000000 - t0);
     store64(tb, 2);
     return 0;
 }
@@ -233,6 +243,7 @@ fn sd2p_reap() -> u64 {
     if load64(sd2p_tab(t)) != 2 {
         return 0;
     }
+    sd2p_fms = sd2p_fms + load64(sd2p_tab(t) + 40);
     if load64(sd2p_tab(t) + 8) == sd2p_epoch {
         sd2p_cur = t;
         sd2p_lo = load64(sd2p_tab(t) + 16);
@@ -270,7 +281,8 @@ var sd2p_m0: [u8; 48] = "state_disk2: ring read ahead hits ";
 var sd2p_m1: [u8; 16] = " windows ";
 var sd2p_m2: [u8; 16] = " misses ";
 
-// "state_disk2: ring read ahead hits <h> windows <w>"
+// "state_disk2: ring read ahead hits <h> windows <w> misses <m> <no ptr>
+// <no table> <no key> <ptr outside> <fill ms>"
 fn sd2p_log() -> u64 {
     let i = 0;
     while i < 48 && sd2p_m0[i] != 0 fuel 48 {
@@ -290,6 +302,16 @@ fn sd2p_log() -> u64 {
         i = i + 1;
     }
     put_num(sd2p_miss);
+    put(32);
+    put_num(sd2p_noptr);
+    put(32);
+    put_num(sd2p_notab);
+    put(32);
+    put_num(sd2p_nokey);
+    put(32);
+    put_num(sd2p_out);
+    put(32);
+    put_num(sd2p_fms);
     put(10);
     return 0;
 }
@@ -333,11 +355,19 @@ fn sd2p_hint(a: u64, e: u64) -> u64 {
     if p != SD2P_NONE && sd2p_req == 0 && (sd2p_cur == 2 || p + SD2P_M >= sd2p_hi || p < sd2p_lo) {
         sd2p_ask(p);
     }
+    if p == SD2P_NONE {
+        sd2p_noptr = sd2p_noptr + 1;
+    }
     if sd2p_cur == 2 || load64(sd2p_tab(sd2p_cur) + 8) != sd2p_epoch {
+        sd2p_notab = sd2p_notab + 1;
         return 0;
     }
     let c = sd2p_find(sd2p_cur, e + ST_S_RAW);
     if c == 0 || load64(c + 64) == 0 {
+        sd2p_nokey = sd2p_nokey + 1;
+        if p != SD2P_NONE && (p < sd2p_lo || p >= sd2p_hi) {
+            sd2p_out = sd2p_out + 1;
+        }
         return 0;
     }
     st_cp32(e + ST_S_VAL, c + 32);
