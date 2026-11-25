@@ -2772,21 +2772,38 @@ fn pax_summary() -> u64 {
 }
 // 1 for a system transaction; with TL_PAR_XPTR, 2 for an expiring-nonce
 // one (its record the committer checks in full); 0 otherwise
+var pax_xpv: u64;            // pax_tmeta of a 0x76 kept as its bytes with an expiring nonce key, + 1 (0: none decoded yet)
 fn pax_tkind(t: u64) -> u64 {
     let ty = dec_txl_type(t);
     if ty != 0 && ty != 0x76 && ty < 256 {
         return 0;                // neither legacy (a system tx) nor 0x76 (an expiring nonce)
     }
-    if ty == 0x76 && pool_k(t) == K_TXL && dec_txl_texp(t) == 0 {
+    let kx = 0;
+    if ty == 0x76 && pool_k(t) == K_TXL {
         // phase 1 asks of every window transaction: a 0x76 one kept as its
         // bytes is never a system tx, and its nonce key, read in place,
-        // says whether it can be an expiring one (decoded below)
-        return 0;
+        // says whether it can be an expiring one
+        if dec_txl_texp(t) == 0 {
+            return 0;
+        }
+        let xv = pax_xpv;
+        if xv != 0 {
+            // every such one decoding answers the same (imp_px_meta: not
+            // system, PX_TEXP), so the other workers' ones are not decoded;
+            // one that does not decode fails its own worker's block, and the
+            // count stays a guess the committer checks
+            return xv - 1;
+        }
+        kx = 1;
     }
     if dec_txl(t) != 0 {
         return 0;                // its worker (phase 1) finds it does not decode
     }
-    return pax_tmeta(t, 0);
+    let m = pax_tmeta(t, 0);
+    if kx == 1 {
+        pax_xpv = wadd(m, 1);
+    }
+    return m;
 }
 
 @trusted("sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position") fn pax_recover_q(t: u64, out20: u64, arm: u64) -> u64 {
