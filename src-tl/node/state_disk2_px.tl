@@ -42,7 +42,7 @@ var sd2x_head: u64;              // this process's last committed block + 1 (ST_
 var sd2x_hits: u64;
 var sd2x_misses: u64;
 var sd2x_puts: u64;
-var sd2x_lbl: [u8; 64] = "state_disk2: shared reads hits/misses/puts, pops/kept/staged ";
+var sd2x_lbl: [u8; 128] = "state_disk2: shared reads hits/misses/puts, pops/kept/staged, seal roots/imports/here/forks/wait_ms/dropped ";
 var sd2x_zk: [u8; 32];           // an account's key has no slot
 
 // TL_SD2X_CHK=1: every entry the node takes is checked against the store
@@ -85,7 +85,7 @@ fn sd2x_final(b: u64) -> u64 {
     sd2x_head = wadd(b, 1);
     if sd2x_tab != 0 && imp_px_role == 0 && sd2r_is() == 0 && (b & 63) == 0 && wadd(sd2x_hits, sd2x_misses) != 0 {
         let i = 0;
-        while i < 64 && sd2x_lbl[i] != 0 fuel 64 {
+        while i < 128 && sd2x_lbl[i] != 0 fuel 128 {
             put(sd2x_lbl[i]);
             i = i + 1;
         }
@@ -101,6 +101,20 @@ fn sd2x_final(b: u64) -> u64 {
         put_num(v2u_stat(1));
         put(47);
         put_num(sd2_commits);
+        // TL_V2_SEAL2: roots by the sealer, imports, roots made here,
+        // sealers forked, ms waited; ring notes dropped
+        put(32);
+        put_num(sl2_stat(0));
+        put(47);
+        put_num(sl2_stat(1));
+        put(47);
+        put_num(sl2_stat(2));
+        put(47);
+        put_num(sl2_stat(3));
+        put(47);
+        put_num(sl2_stat(4) / 1000000);
+        put(47);
+        put_num(v2r_sl_stat(0));
         put(10);
     }
     return 0;
