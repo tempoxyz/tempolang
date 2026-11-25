@@ -383,8 +383,14 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
         return 0;
     }
     let hdr = fld(0, 0);
-    let num = imp_u(hdr, I_NUMBER);
-    if vt_have_tip == 1 && num <= vt_tip_num {
+    return vt_node_keep(digest, bytes, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
+}
+
+// vt_node_block's slot for a block whose bytes were decoded and checked
+// against digest already (its number, header ms and parent digest at
+// par32 given): a build's seal, the forked child's block (propose.tl).
+@span(digest, 32) fn vt_node_keep(digest: u64, bytes: u64, len: u64, num: u64, ms: u64, par32: u64) -> u64 {
+    if vt_find(digest) != VT_NONE || (vt_have_tip == 1 && num <= vt_tip_num) {
         return 0;
     }
     let s = VT_NONE;
@@ -410,9 +416,9 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
     let b = vt_keep_slot(s, bytes, len);
     vt_len[s] = len;
     vt_num[s] = num;
-    vt_ms[s] = imp_ms(hdr);
+    vt_ms[s] = ms;
     mem_copy(bufaddr(vt_dig) + s * 32, digest, 32);
-    mem_copy(bufaddr(vt_par) + s * 32, vtx_po(fld(imp_inner(hdr), I_PARENT)), 32);
+    mem_copy(bufaddr(vt_par) + s * 32, par32, 32);
     let fr = vt_free_of(s);
     if fr == 0 {
         rt_fatal(97);           // vt_free_slot and vt_evict give a free slot

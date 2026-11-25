@@ -132,6 +132,7 @@ var pr_t0: u64;                    // vt_node_propose's start (imp_now_ms)
 var pr_ms: u64;                    // the last build's time (ms)
 var pr_ms_sel: u64;                // of it: the first selection's (ms)
 var pr_ms_exec: u64;               // of it: build execution (imp_execute, ms)
+var pr_fx_kid: u64;                // 1 in the forked child (pr_fx_child)
 // The build's stages in us (pr_begin zeroes them; a forked child's come
 // back through its header, an inline speculative build's through
 // pr_sp_stg): PR_G_CLS the selection's classification of new arrivals,
@@ -2593,7 +2594,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
         }
         if e == 0 {
             mem_copy(out, bufaddr(imp_hash), 32);
-            vt_node_block(out, pr_buf, len);
+            vt_node_keep(out, pr_buf, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
             let s = vt_find(out);
             if s != VT_NONE && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
                 if vt_st[s] != VT_VALID && ovl_on() == 1 {
@@ -2606,7 +2607,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
                 vt_mark_ok(s);
                 vt_code[s] = 0;
                 vt_n_self = vt_n_self + 1;
-                vt_rewind();
+                if pr_fx_kid == 0 { vt_rewind(); }   // the forked child's state ends with it
                 return 1;
             }
         }
@@ -3303,7 +3304,8 @@ fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
 // 208 its pr_xns / pr_zns / pr_mns after its build (the child's measures
 // would die with it: pr_fx_est keeps them, so the selection cap fits what
 // the children's parallel builds take, not the last inline build), 216
-// its pr_stg (PR_FX_STG); the block at PR_FX_HDR, the write set at
+// its pr_stg (PR_FX_STG), 320 / 328 the block's number and header ms
+// (vt_node_keep: the block stored without decoding it again); the block at PR_FX_HDR, the write set at
 // PR_FX_HDR + PR_FX_RAW. With pr_fx_st (the glue's overlap, "O 1") the
 // child builds as a streaming leader does (vt_stream: the selection whole,
 // no slack) and, between its selection and execution, leaves the
@@ -3450,7 +3452,7 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
         imp_px_own();                              // TL_PAR: its own workers' mapping
     }
     ovl_mirror(0, 0, 0, 0, 0);                     // its seals are not the verifier's (node/vpx.tl)
-    rcw_ro = 1;                                    // the recovery ring's posts are the validator's
+    rcw_ro = 1; pr_fx_kid = 1;                     // the recovery ring's posts are the validator's; pr_seal leaves the state at the block
     rcw_own();                                     // and its workers
     let h = pr_fx;
     let st = 3;
@@ -3482,6 +3484,7 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
             if w != 18446744073709551615 {
                 mem_copy(h + PR_FX_HDR, vt_raw[s], vt_len[s]);
                 store64(h + 16, vt_len[s]);
+                store64(h + 320, vt_num[s]); store64(h + 328, vt_ms[s]);
                 store64(h + 24, w);
                 store64(h + 64, pr_ms);
                 store64(h + 72, pr_ms_sel);
@@ -3619,7 +3622,7 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     imp_px_rep = imp_px_rep + load64(h + 176);
     imp_px_run = imp_px_run + load64(h + 184);
     let dig = h + 136;
-    vt_node_block(dig, h + PR_FX_HDR, load64(h + 16));
+    vt_node_keep(dig, h + PR_FX_HDR, load64(h + 16), load64(h + 320), load64(h + 328), h + 104);   // the child decoded it
     let s = vt_find(dig);
     if s == VT_NONE || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 {
         vt_n_spec_lost = vt_n_spec_lost + 1;
