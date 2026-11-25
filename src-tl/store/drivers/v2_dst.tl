@@ -1650,8 +1650,10 @@ fn main() -> u64 {
         v2r_ah_config(1);
     }
     if vd_ahead == 2 {
-        // argument 15 = 2: the sealer's ring, drained in this process
+        // argument 15 = 2: the sealer's ring, drained in this process,
+        // which roots over final regions of its own (v2r_sl_config)
         v2r_rg_init();
+        v2r_sl_config(vd_arg(7, 1));
     }
     // last: vd_arg reads each argument through vd_path
     let file = 0;
