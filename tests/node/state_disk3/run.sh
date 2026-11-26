@@ -154,6 +154,54 @@ if [ "$rc8" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W
   ok "prefetch canary (slots filled zero) caught: exit $rc8"
 else bad "prefetch canary not caught"; fi
 
+# admission's prefetch (TL_SPLITVAL=1 maps the side table, store/v3_pf.tl;
+# TL_V3_PF_SPLIT=1: src-tl/tests/d3pf_front.tl forks a child that reads as
+# the split mempool process does, st_fork_rd 3, and before every block
+# reads the keys that block's draw names ahead into the side table,
+# node/state_disk3_pfb.tl's d3pf_admit_list): alike with full mode, with
+# the block's batch asking the side table first (TL_V3_PF_BLK=1: its keys
+# answered there need no read) or no batch at all (0: the execution-time
+# misses ask it), with the 1 MiB budget too. The side table must answer
+# (side batch, or side a/s at execution) and the store reads at execution
+# (store a/s) drop against TL_V3_PF=3's. The canary (TL_V3_PF=9: the side table's rule
+# not applied, entries of older views taken) must not pass in every seed.
+for s in 1 2; do
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
+  TL_V3_PF=3 "$W/s3" "$STEPS" "$s" 0 16 "$W/p.v2" 1 < "$W/g.lines" > "$W/p3.out" || :
+  m3=$(pfline "$W/p3.out" | sed -n 's/.* store a\/s \([0-9]*\)\/\([0-9]*\).*/\1 \2/p')
+  for blk in 1 0; do
+    for mib in 0 1; do
+      cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
+      rp=0
+      if [ "$mib" = 1 ]; then
+        TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=$blk TL_V3_RT_MIB=1 "$W/s3" "$STEPS" "$s" 0 16 "$W/p.v2" 1 < "$W/g.lines" > "$W/ps.out" || rp=$?
+      else
+        TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=$blk "$W/s3" "$STEPS" "$s" 0 16 "$W/p.v2" 1 < "$W/g.lines" > "$W/ps.out" || rp=$?
+      fi
+      t="admission prefetch seed $s blk $blk mib $mib"
+      [ "$rp" = 0 ] || bad "$t: exit $rp"
+      cmp_runs "$t" "$W/f.out" "$W/ps.out"
+      l=$(pfline "$W/ps.out")
+      # "... store a/s SA/SS side a/s XA/XS side batch B batch reads R ..."
+      v=$(echo "$l" | sed -n 's/.* store a\/s \([0-9]*\)\/\([0-9]*\) side a\/s \([0-9]*\)\/\([0-9]*\) side batch \([0-9]*\) batch reads \([0-9]*\) .*/\1 \2 \3 \4 \5 \6/p')
+      set -- ${v:-x x x x x x} ${m3:-x x}
+      if [ "$1" != x ] && [ "$7" != x ] && grep -q '^state_disk3: adm pf txs ' "$W/ps.out" && [ $(($3 + $4 + $5)) -gt 0 ] && [ $(($1 + $2)) -lt $(($7 + $8)) ]; then
+        ok "$t: side a/s $3/$4, side batch $5, batch reads $6, store reads at execution $1/$2 (without: $7/$8)"
+      else bad "$t: counters [$l] vs misses [$m3]"; fi
+    done
+  done
+done
+caught=0
+for s in 1 2 3; do
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
+  rc9=0
+  TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=9 TL_V3_RT_MIB=1 "$W/s3" "$STEPS" "$s" 0 16 "$W/p.v2" 1 < "$W/g.lines" > "$W/p9.out" 2>&1 || rc9=$?
+  if [ "$rc9" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/p9.out") > /dev/null; then caught=$((caught + 1)); fi
+done
+[ "$caught" -ge 1 ] && ok "admission prefetch canary (the side table's rule not applied) caught in $caught of 3 seeds" || bad "admission prefetch canary not caught"
+
 # restart: the last disk3 run's store holds its last commit; the v1 disk
 # node with that seed commits the same blocks into a v1 copy
 LAST=$(grep '^C ' "$W/d.out" | tail -1 | awk '{ print $3 }')

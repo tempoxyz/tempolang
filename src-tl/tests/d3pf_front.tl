@@ -9,10 +9,22 @@
 // tests/node/state_disk3/run.sh: alike with STATE_FILES=full with the
 // prefetch on (a prefetch changes no result), fewer misses than without
 // (TL_V3_PF=3 counts them with no prefetch), and the canary caught.
+// TL_V3_PF_SPLIT=1 (with TL_SPLITVAL=1, which reserves the reader slot and
+// maps the side table): admission's prefetch as the split mempool process
+// makes it. A child forked at the first block reads the table as a forked
+// reader (st_fork_rd 3, node/state_disk3_rd.tl) and, before every block,
+// reads the keys that block's draw names ahead into the side table
+// (node/state_disk3_pfb.tl's d3pf_admit_list) while this process waits; the
+// block then takes them (TL_V3_PF_BLK=1: its batch asks the side table
+// first; 0: no batch, the misses ask it).
 // Never linked into a node. @legacy like the backends it calls.
 
 var dpf_rng: u64;
 var dpf_sl: [u8; 32];
+var dpf_sp: u64;                  // TL_V3_PF_SPLIT; 2 once the child runs
+var dpf_sready: u64;
+var dpf_cp: u64;                  // shared: 0 request | 8 done | 16 seed
+var dpf_spk: [u8; 16] = "TL_V3_PF_SPLIT=";
 
 fn dpf_rand() -> u64 {
     let x = dpf_rng;
@@ -27,6 +39,68 @@ fn dpf_rand() -> u64 {
 }
 
 fn dpf_keys() -> u64 {
+    dpf_list();
+    return d3_prefetch();
+}
+
+// The child: admission's reads ahead of each block the parent asks for,
+// until the parent is gone.
+fn dpf_child() -> u64 {
+    st_fork_rd = 3;
+    let pp = syscall6(110, 0, 0, 0, 0, 0, 0);
+    let it = 0;
+    while it < 4000000000 fuel 4000000000 {
+        let rq = load64(dpf_cp);
+        if rq != load64(dpf_cp + 8) {
+            dpf_rng = load64(dpf_cp + 16);
+            dpf_list();
+            d3pf_admit_list();
+            v3k_reset();
+            store64(dpf_cp + 8, rq);
+        } else {
+            if syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
+                exit(0);
+            }
+            v2wd_nap(20);
+        }
+        it = it + 1;
+    }
+    exit(0);
+    return 0;
+}
+
+// With TL_V3_PF_SPLIT=1: the child reads this block's draw ahead (the same
+// generator from the same seed) while this process waits. 1 when it did.
+fn dpf_split() -> u64 {
+    if dpf_sready == 0 {
+        dpf_sready = 1;
+        dpf_sp = d3_env_num(bufaddr(dpf_spk), 15, 0, 0);
+        if dpf_sp == 1 && st_fork_rd == 1 {
+            dpf_cp = v2l_shm(4096);
+            // nothing buffered twice
+            flush();
+            let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+            if pid == 0 {
+                dpf_child();
+            }
+            dpf_sp = 2;
+        }
+    }
+    if dpf_sp != 2 {
+        return 0;
+    }
+    store64(dpf_cp + 16, dpf_rng);
+    let rq = load64(dpf_cp) + 1;
+    store64(dpf_cp, rq);
+    let it = 0;
+    while load64(dpf_cp + 8) != rq && it < 100000000 fuel 100000000 {
+        v2wd_nap(10);
+        it = it + 1;
+    }
+    return 1;
+}
+
+fn dpf_list() -> u64 {
     v3k_reset();
     let s = bufaddr(dpf_sl);
     let i = 0;
@@ -43,14 +117,21 @@ fn dpf_keys() -> u64 {
         }
         i = i + 1;
     }
-    return d3_prefetch();
+    return v3k_n;
 }
 
 fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     let r = bk_state_begin_block(number, parent_root32);
     d3pf_init();
     if r == IF_OK && d3pf_on != 0 && d3pf_on != 3 && d_addrs != 0 {
-        dpf_keys();
+        dpf_split();
+        if d3pf_blk == 0 {
+            // the draw made all the same, so later blocks draw as without
+            dpf_list();
+            v3k_reset();
+        } else {
+            dpf_keys();
+        }
     }
     if r == IF_OK && d3pf_on != 0 && d3pf_may() == 1 {
         d3pf_tick();

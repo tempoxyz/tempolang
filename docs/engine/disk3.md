@@ -249,6 +249,50 @@ with TL_V3_PF=2 (src-tl/tests/d3pf_front.tl prefetches keys the workload uses be
 without a 1 MiB table budget, alike with STATE_FILES=full, with fewer execution-time misses than the same run
 under TL_V3_PF=3, and a canary (TL_V3_PF=8: prefetched slots filled zero) caught.
 
+**From admission (TL_SPLITVAL=1 with TL_V3_PF=1 or 2).** The split mempool process reads cold keys ahead
+as it admits, and the validator takes them through store/v3_pf.tl's side table (shared memory only
+admission writes; its rule: an entry of epoch E at view horizon T is taken only when no layer since T wrote
+the key or wiped its owner and nothing T held was popped; DST in tests/store/v3_pf.sh):
+
+- Store open (`d3pf_open`, before the fork): with the reader slot reserved (`st_fork_rd` 1),
+  `v3p_side_init`, `v3p_open_epoch`, and `v3p_sfirst` 1. The write horizon is noted at every layer the
+  validator makes or drops: `v3p_note_staged` right before `v2_keep_root` (`d3_keep`) and before
+  `v2_finalize` (`d3_commit1`; not before `v2_finalize_kept`, whose layer was noted at its keep),
+  `v3p_note_pop` before `v2_unfin_pop` (`d3_kpop_to`). disk3 calls no `v2_unfin_drop`.
+- Admission: node/rpc_pool.tl's `pl_admit` asks `rpc_acct_known(pl_from20)` right after it recovers the
+  sender; disk3 links its own RPC state seam (node/rpc_state_disk3.tl, node/rpc_files.sh), whose
+  `rpc_acct_known` given `pl_from20` reads transaction `pl_t` ahead (`d3pf_admit`, node/state_disk3_pfb.tl),
+  so no shared source changes and the full validator and follower build byte-identical. In the mempool
+  process only:
+  the validator's epoch e0 (`v3p_vepoch`), the view pinned (`d3r_pin`, `sd2r_begin`), the transaction's
+  keys (`v3k_from_tx`, the ring and seen keys aside: `v3k_nres` 1), the ones the table holds dropped
+  (`v3t_rd_a` / `v3t_rd_s`), each slot's owner added, one `v3p_run` at the process's view (its own
+  io_uring ring, `v3p_warm` 1: admission's own reads then hit v2's page cache), then
+  `v3p_side_put(e0, v3p_view_top())`. Keys of a page freed under the view (V3P_BAD) are not put.
+- Validator: `v3p_run` with `v3p_sfirst` takes each key's side entry first (V3P_SIDE: no resolve, no read),
+  so the block-begin batch reads only what admission did not; an execution-time miss asks the side table
+  before the store (`d3pf_side_acct` in `d3_acct`, `d3pf_side_slot` in `d3_slot` after
+  `d3h_answer`: a keccak of the key, then one 256-byte entry). TL_V3_PF_BLK=0 derives no keys at block
+  begin at all (the block path then only asks the side table at its misses).
+- Counters (TL_V3_PF=2): the validator's line adds "side a/s X/Y" (execution-time misses the side table
+  answered), "side batch B" (batch keys it answered), "batch reads R" (batch keys read from the store) and
+  "refused miss/torn/stale/epoch"; the mempool process prints "state_disk3: adm pf txs .. keys .. resident
+  .. read .. pages .. ios .. puts .. bad .." after each of its first 16 admissions, then every 4096.
+- tests/node/state_disk3/run.sh: TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 (src-tl/tests/d3pf_front.tl forks a child
+  that reads as the mempool process and, before each block, reads the block's draw ahead into the side
+  table): alike with STATE_FILES=full at TL_V3_PF_BLK 1 and 0, with and without the 1 MiB budget, the
+  side table answering and the store reads at execution below TL_V3_PF=3's; the canary TL_V3_PF=9 (the
+  rule not applied) is caught. tests/store/v3_pf.sh runs half its batches side-first.
+- Hand smoke (ratios only; bloat1gf, cached, load.sh tip20 expiring at 3,000 offered, 20 s cold, N=1): store
+  reads at execution after 16 blocks 1,036 accounts / 15,655 slots without the prefetch (TL_V3_PF=3), 9 / 459
+  with TL_V3_PF=2 (side batch 5,975, batch reads 189) and 56 / 546 with TL_V3_PF_BLK=0 (side a/s 978 /
+  11,174). tx/s fell on the Hand (1,435 without, 1,173 and 862 with): the mempool process pays a batch per
+  admission (its slow admissions 378 -> 600) while a cached store makes cold reads cheap, so only the bench
+  box at 10 and 75 GiB says whether it pays.
+- Admission runs in ONE process holding the reserved reader slot. If admission moves into several front
+  processes (W4), each needs its own reader slot (`v2e_reserve` before the fork) or the hook must stay in
+  the mempool process.
+
 ## 6. Stubs (follow-ups)
 
 node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_store.tl answer:
@@ -273,7 +317,8 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
    3.1).
 2. The W2 write log (section 4); the expiring-nonce miss answer (section 9) and batched probes
    (section 5) landed.
-3. Admission prefetch over the shared table (d3pf); the forked readers landed (section 3.1).
+3. Admission prefetch over the side table landed (section 5, TL_V3_PF, off by default): A/B TL_V3_PF=1 against
+   0 (and TL_V3_PF_BLK=0) with TL_SPLITVAL=1 on the bench box at 10 and 75 GiB.
 4. WAL pre-write landed (store/v2_wal.tl `v2w_prewrite`, store/v2_wal_file.tl `v2wd_prewrite`;
    TL_V2_PREWRITE=1, which the front sets for v2 bundles): a WAL without an id has both halves written
    with zeros and synced before its id is, so a crash leaves it to be written again and recovery stops at

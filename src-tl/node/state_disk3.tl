@@ -120,6 +120,8 @@ var d3_n_cached: u64;
 var d3_n_commits: u64;
 var d3_n_fills_a: u64;
 var d3_n_fills_s: u64;
+var d3_n_store_a: u64;           // execution-time misses read from the store (no side or hot answer)
+var d3_n_store_s: u64;
 var d3_n_evict: u64;
 var d3_mib: u64;
 var d3_envpath: [u8; 32] = "/proc/self/environ";
@@ -448,6 +450,12 @@ fn d3_cptr(c: u64) -> u64 {
     let b = bufaddr(d3_v2a);
     let found = 0;
     if d3_store == 1 {
+        // admission's prefetch (node/state_disk3_pfb.tl), else the store
+        let r = d3pf_side_acct(addr20, mpt_sl(b, 256, 0, 136));
+        if r != 0 {
+            return d3_afill_rec(addr20, r - 1);
+        }
+        d3_n_store_a = wadd(d3_n_store_a, 1);
         found = v2_account(addr20, mpt_sl(b, 256, 0, 136));
     }
     return d3_afill_rec(addr20, found);
@@ -505,8 +513,13 @@ fn d3_scold(a: u64) -> u64 {
     if d3_scold(a) == 1 {
         // the expiring-nonce ring and seen set answer their misses
         // (node/state_disk3_hot.tl), else the store
+        // (node/state_disk3_hot.tl), else admission's prefetch
+        // (node/state_disk3_pfb.tl), else the store
         if d3h_answer(addr20, slot32, v) == 0 {
-            v2_slot(addr20, slot32, v);
+            if d3pf_side_slot(addr20, slot32, v) == 0 {
+                d3_n_store_s = wadd(d3_n_store_s, 1);
+                v2_slot(addr20, slot32, v);
+            }
         }
     }
     return v3t_sfill(a, addr20, slot32, v);
@@ -535,6 +548,8 @@ fn d3_top() -> u64 {
 fn d3_kpop_to(j: u64) -> u64 {
     let it = 0;
     while d3_nk > j && d3_nk > 0 && it < 64 fuel 64 {
+        // admission's prefetches of its keys refused from now on
+        v3p_note_pop();
         d3_rc(v2_unfin_pop(), 7);
         d3_nk = d3_nk - 1;
         d3_n_kpops = wadd(d3_n_kpops, 1);
@@ -1212,6 +1227,9 @@ fn d3_keep(x: u64) -> u64 {
     } else if d3_stg == 0 {
         return 0;
     }
+    // the batch's keys refused in admission's prefetches from views
+    // older than this layer (store/v3_pf.tl's write horizon)
+    v3p_note_staged();
     if v2_keep_root(d3_onum[x]) != 0 {
         v2_abort();
         return 0;
@@ -1252,6 +1270,7 @@ fn d3_commit1(x: u64) -> u64 {
         d3_kpop_to(0);
         d3_stage_path(x, V3T_NONE);
         v3t_store_ahead();
+        v3p_note_staged();
         d3_rc(v2_finalize(d3_onum[x]), 6);
         d3s_fin(x);
     }

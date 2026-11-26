@@ -22,7 +22,10 @@
 // Knob: TL_V3_PF: 0 off (the default until a bench box measures it), 1
 // on, 2 on with a stats line, 3 off with the stats line (the misses
 // without it); 8 is tests/node/state_disk3's canary (prefetched slots
-// filled zero).
+// filled zero), 9 its admission canary (the side table's rule not
+// applied). With TL_SPLITVAL=1 admission reads ahead too (below:
+// d3pf_admit). TL_V3_PF_BLK=0: no keys derived at block begin (the misses
+// ask the side table).
 // Counters (d3pf_stat): blocks, keys derived, keys held, accounts and
 // slots filled, keys over a batch's capacity, slots whose owner was not
 // in the table; the execution-time misses are node/state_disk3.tl's
@@ -66,6 +69,33 @@ var d3pf_m6: [u8; 8] = " ios ";
 var d3pf_m7: [u8; 8] = "/";
 var d3pf_m8: [u8; 8] = "\n";
 var d3pf_m9: [u8; 8] = " over ";
+var d3pf_m10: [u8; 16] = " side a/s ";
+var d3pf_m11: [u8; 16] = " side batch ";
+var d3pf_m12: [u8; 32] = " refused miss/torn/stale/epoch ";
+var d3pf_m13: [u8; 16] = " batch reads ";
+var d3pf_m14: [u8; 16] = " store a/s ";
+// admission's prefetch (the split mempool process; d3pf_admit)
+var d3pf_sd: u64;                  // 1 (the validator): the side table is up, misses and batches ask it first
+var d3pf_blk: u64;                 // TL_V3_PF_BLK (default 1): 0 derives no keys at block begin
+var d3pf_bkey: [u8; 16] = "TL_V3_PF_BLK=";
+var d3pf_xa: u64;                  // execution-time misses the side table answered
+var d3pf_xs: u64;
+var d3pf_hk: [u8; 32];
+var d3pf_hs: [u8; 32];
+var d3pf_z32: [u8; 32];
+var d3pf_sv: [u8; 136];
+var d3pf_ra: [u8; 128];            // a residency probe's copy
+var d3pf_aready: u64;
+var d3pf_atx: u64;                 // transactions admission read ahead for
+var d3pf_akeys: u64;               // keys they derived
+var d3pf_ares: u64;                // of them resident in the table (not read)
+var d3pf_aread: u64;               // keys read (v3p batches)
+var d3pf_abad: u64;                // batches that met a freed page (no entry put)
+var d3pf_am: [u8; 32] = "state_disk3: adm pf txs ";
+var d3pf_am1: [u8; 16] = " resident ";
+var d3pf_am2: [u8; 8] = " read ";
+var d3pf_am3: [u8; 8] = " puts ";
+var d3pf_am4: [u8; 8] = " bad ";
 
 // Read once (the canary value 8 too).
 @once fn d3pf_init() -> u64 {
@@ -73,6 +103,7 @@ var d3pf_m9: [u8; 8] = " over ";
         return 0;
     }
     d3pf_on = d3_env_num(bufaddr(d3pf_key), 9, 0, 0);
+    d3pf_blk = d3_env_num(bufaddr(d3pf_bkey), 13, 1, 0);
     d3pf_ready = 1;
     return 0;
 }
@@ -171,6 +202,20 @@ fn d3pf_open() -> u64 {
     v3p_init();
     v3k_init();
     d3pf_bufs();
+    // the split mempool process admits (TL_SPLITVAL: its reader slot is
+    // reserved): its prefetches reach this process through store/v3_pf.tl's
+    // side table, mapped here before it forks, in a new epoch
+    if st_fork_rd != 0 && d3pf_on != 8 {
+        v3p_side_init();
+        v3p_open_epoch();
+        v3p_sfirst = 1;
+        d3pf_sd = 1;
+        // tests/node/state_disk3's canary: the side table's rule not
+        // applied (entries of older views taken)
+        if d3pf_on == 9 {
+            v3p_pfcanary = 5;
+        }
+    }
     return v2d_batch_open();
 }
 
@@ -327,6 +372,30 @@ fn d3pf_line() -> u64 {
     put_num(v3p_pfstat(6));
     d3_say(bufaddr(d3pf_m9), 8);
     put_num(wadd(d3pf_over, v3k_misses));
+    // of the misses, those the store answered (not the side table, not
+    // the resident nonce ring and seen set)
+    d3_say(bufaddr(d3pf_m14), 16);
+    put_num(d3_n_store_a);
+    d3_say(bufaddr(d3pf_m7), 8);
+    put_num(d3_n_store_s);
+    if d3pf_sd == 1 {
+        d3_say(bufaddr(d3pf_m10), 16);
+        put_num(d3pf_xa);
+        d3_say(bufaddr(d3pf_m7), 8);
+        put_num(d3pf_xs);
+        d3_say(bufaddr(d3pf_m11), 16);
+        put_num(v3p_pfstat(9));
+        d3_say(bufaddr(d3pf_m13), 16);
+        put_num(wsub(v3p_pfstat(1), v3p_pfstat(9)));
+        d3_say(bufaddr(d3pf_m12), 32);
+        put_num(v3p_sstat(2));
+        d3_say(bufaddr(d3pf_m7), 8);
+        put_num(v3p_sstat(3));
+        d3_say(bufaddr(d3pf_m7), 8);
+        put_num(v3p_sstat(4));
+        d3_say(bufaddr(d3pf_m7), 8);
+        put_num(v3p_sstat(5));
+    }
     d3_say(bufaddr(d3pf_m8), 8);
     return 0;
 }
@@ -351,7 +420,9 @@ fn d3pf_tick() -> u64 {
     if d3pf_on == 0 || d3pf_may() == 0 || senders == 0 || n > 65536 {
         return 0;
     }
-    if d3pf_on == 3 {
+    if d3pf_on == 3 || d3pf_blk == 0 {
+        // TL_V3_PF_BLK=0: no keys derived here, the misses ask the side
+        // table (d3pf_side_acct, d3pf_side_slot)
         return d3pf_tick();
     }
     // the ring and seen set held resident (node/state_disk3_hot.tl answers
@@ -439,3 +510,218 @@ fn d3pf_tick() -> u64 {
     }
     return d3pf_noacct;
 }
+
+// --- admission's prefetch (docs/ENGINE.md 3 item 2) ----------------------------
+// With TL_SPLITVAL=1 the split mempool process admits transactions
+// (node/rpc_pool.tl pl_admit, node/state_disk3_rd.tl's reader). Once a
+// transaction's sender is known, admission derives the keys it will read
+// (node/state_disk3_pf.tl's v3k_*, as d3pf_txs does at block begin, the
+// nonce ring and seen set aside: node/state_disk3_hot.tl holds them
+// resident), drops the keys the record table holds (v3t_rd_a / v3t_rd_s:
+// the validator will not miss them), reads the rest in one store/v3_pf.tl
+// batch at this process's view of the store (its own io_uring ring; the
+// pages warm v2's page cache here, so admission's own reads hit them) and
+// puts every answer into the side table (v3p_side_put, tagged with the
+// validator's epoch read before the view and the view's horizon). The
+// validator takes an entry only by the side table's rule (store/v3_pf.tl:
+// no layer since the view wrote the key or wiped its owner, nothing the
+// view held popped), on an execution-time miss (d3pf_side_acct,
+// d3pf_side_slot, before the store) and in its block-begin batch
+// (v3p_sfirst: keys answered there need no read). A refusal reads the
+// store as before, so a prefetch changes when a read happens, never what
+// it answers.
+
+// The side table's answer for account addr20 on an execution-time miss
+// (the validator, node/state_disk3.tl's d3_acct): 0 none (read the store),
+// 1 absent, 2 present (its record at out, v2_account's layout).
+@span(addr20, 20, out, 136) fn d3pf_side_acct(addr20: u64, out: u64) -> u64 {
+    if d3pf_sd == 0 {
+        return 0;
+    }
+    let hk = bufaddr(d3pf_hk);
+    st_keccak256(addr20, 20, hk);
+    let r = v3p_side_get(V3P_ACCT, hk, bufaddr(d3pf_z32), out);
+    if r != 0 {
+        d3pf_xa = wadd(d3pf_xa, 1);
+    }
+    return r;
+}
+
+// The same for slot (addr20, slot32) (d3_slot, a slot the store must
+// answer): 1 with its value at v, else 0 (v untouched: read the store).
+@span(addr20, 20, slot32, 32, v, 32) fn d3pf_side_slot(addr20: u64, slot32: u64, v: u64) -> u64 {
+    if d3pf_sd == 0 {
+        return 0;
+    }
+    let hk = bufaddr(d3pf_hk);
+    let hs = bufaddr(d3pf_hs);
+    st_keccak256(addr20, 20, hk);
+    st_keccak256(slot32, 32, hs);
+    let b = bufaddr(d3pf_sv);
+    let r = v3p_side_get(V3P_SLOT, hk, hs, b);
+    if r == 0 {
+        return 0;
+    }
+    if r == 2 {
+        rlp_copy_from(v, 32, 0, b, 136, 0, 32);
+    } else {
+        v3t_z32(v, 32, 0);
+    }
+    d3pf_xs = wadd(d3pf_xs, 1);
+    return 1;
+}
+
+// In the mempool process, once: its own ring (the validator's is not this
+// process's: store/uring.tl's ur_on), batches that warm v2's page cache,
+// and none of the validator's side of the table.
+@once fn d3pf_ainit() -> u64 {
+    if d3pf_aready == 1 {
+        return 0;
+    }
+    v2d_batch_open();
+    v3p_warm = 1;
+    v3p_sfirst = 0;
+    d3pf_sd = 0;
+    d3pf_aready = 1;
+    return 0;
+}
+
+// 1 in the split mempool process with the prefetch and the side table on.
+fn d3pf_amay() -> u64 {
+    d3_init();
+    d3pf_init();
+    if d3pf_on == 0 || d3pf_on == 3 || d3pf_on == 8 || v3p_side == 0 {
+        return 0;
+    }
+    return d3_rd();
+}
+
+// node/rpc_pool.tl's pl_admit, once transaction t's sender a20 is known
+// (its rpc_acct_known, node/rpc_state_disk3.tl): its keys read ahead into
+// the side table.
+@span(a20, 20) fn d3pf_admit(t: u64, a20: u64) -> u64 {
+    if d3pf_amay() == 0 {
+        return 0;
+    }
+    v3k_nres = 1;
+    v3k_reset();
+    if v3k_from_tx(t, a20) == 1 {
+        // an expiring nonce: its seen[h] is new, so absent (the resident
+        // seen set answers only hashes it holds, node/state_disk3_hot.tl):
+        // read ahead too (the ring slots stay resident)
+        let h = bufaddr(d3pf_h);
+        if v3k_exph(t, a20, h) == 1 {
+            v3k_map(v3k_nonce(), h, 32, V3K_NONCE_SEEN);
+        }
+    }
+    let m = d3pf_admit_list();
+    v3k_reset();
+    return m;
+}
+
+// v3k's list read ahead in the mempool process: keys the table holds
+// dropped, each slot's owner account added, one batch at this process's
+// view, its answers into the side table. The keys read.
+fn d3pf_admit_list() -> u64 {
+    if d3pf_amay() == 0 {
+        return 0;
+    }
+    d3pf_ainit();
+    // the validator's epoch before the view (an entry never carries an
+    // epoch newer than the view it was read at)
+    let e0 = v3p_vepoch();
+    if d3r_inblk == 0 {
+        d3r_pin();
+    }
+    sd2r_begin();
+    v3p_reset();
+    d3pf_atx = wadd(d3pf_atx, 1);
+    let ra = bufaddr(d3pf_ra);
+    let z = bufaddr(d3pf_v);
+    let i = 0;
+    while i < v3k_n && i < V3K_CAP fuel V3K_CAP {
+        let e = v3k_ep(i);
+        let addr = mpt_sl(e, V3K_E, 8, 20);
+        d3pf_akeys = wadd(d3pf_akeys, 1);
+        if pf_r64(e, V3K_E, 0) == 1 {
+            if v3t_rd_a(addr, ra, d3r_ev) != 0 {
+                d3pf_ares = wadd(d3pf_ares, 1);
+            } else {
+                v3p_acct(addr);
+            }
+        } else {
+            let slot = mpt_sl(e, V3K_E, 32, 32);
+            if v3t_rd_s(addr, slot, mpt_sl(ra, 128, 0, 32), d3r_ev) != 0 {
+                d3pf_ares = wadd(d3pf_ares, 1);
+            } else {
+                // its owner too, as d3_slot fills it first (later in the list)
+                v3t_z32(z, 32, 0);
+                v3k_add(1, addr, z);
+                v3p_slotk(addr, slot);
+            }
+        }
+        i = i + 1;
+    }
+    let m = v3p_count();
+    if m > 0 {
+        v3p_run();
+        d3pf_aread = wadd(d3pf_aread, m);
+        // a page freed under the view (a merge the node adopted since):
+        // its keys carry V3P_BAD and are not put
+        if v2_rd_bad() != 0 {
+            d3pf_abad = wadd(d3pf_abad, 1);
+            v2_rd_clear();
+        }
+        v3p_side_put(e0, v3p_view_top());
+    }
+    if d3pf_on >= 2 && (d3pf_atx <= 16 || d3pf_atx % 4096 == 0) {
+        d3pf_aline();
+    }
+    return m;
+}
+
+fn d3pf_aline() -> u64 {
+    d3_say(bufaddr(d3pf_am), 32);
+    put_num(d3pf_atx);
+    d3_say(bufaddr(d3pf_m1), 8);
+    put_num(d3pf_akeys);
+    d3_say(bufaddr(d3pf_am1), 16);
+    put_num(d3pf_ares);
+    d3_say(bufaddr(d3pf_am2), 8);
+    put_num(d3pf_aread);
+    d3_say(bufaddr(d3pf_m5), 8);
+    put_num(v3p_pfstat(3));
+    d3_say(bufaddr(d3pf_m6), 8);
+    put_num(v3p_pfstat(6));
+    d3_say(bufaddr(d3pf_am3), 8);
+    put_num(v3p_sstat(0));
+    d3_say(bufaddr(d3pf_am4), 8);
+    put_num(d3pf_abad);
+    d3_say(bufaddr(d3pf_m8), 8);
+    // the mempool process writes little else (node/spv.tl flushes before
+    // it forks, so nothing is written twice)
+    return flush();
+}
+
+// Counters of the side table's use: 0 execution-time account misses it
+// answered, 1 slots, 2 admission batches, 3 keys admission derived, 4 of
+// them resident, 5 keys admission read.
+@total fn d3pf_sstat(i: u64) -> u64 {
+    if i == 0 {
+        return d3pf_xa;
+    }
+    if i == 1 {
+        return d3pf_xs;
+    }
+    if i == 2 {
+        return d3pf_atx;
+    }
+    if i == 3 {
+        return d3pf_akeys;
+    }
+    if i == 4 {
+        return d3pf_ares;
+    }
+    return d3pf_aread;
+}
+
