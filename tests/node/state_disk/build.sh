@@ -96,7 +96,7 @@ if [ "$MODE" = disk2 ]; then
   # <finalized from a kept layer> <kept layers dropped>"
   cat >> "$TMPD/eng_root_v2.tl" <<'PPEOF'
 fn d_pipe_kill() -> u64 { if sl2_pid != 0 { syscall6(62, sl2_pid, 9, 0, 0, 0, 0); } return 0; }
-fn d_pipe_stat() -> u64 { put('P'); let i = 0; while i < 5 fuel 5 { put(' '); put_num(sd2p_stat(i)); i = i + 1; } put(' '); put_num(sd2_kfast); put(' '); put_num(sd2_kfall); put(10); flush(); return 0; }
+fn d_pipe_stat() -> u64 { put('P'); let i = 0; while i < 5 fuel 5 { put(' '); put_num(sd2p_stat(i)); i = i + 1; } put(' '); put_num(sd2_kfast); put(' '); put_num(sd2_kfall); put(' '); put_num(sd2_rekeeps); put(10); flush(); return 0; }
 PPEOF
   EXTRA="$S/node/state_disk2.tl $TMPD/eng_root_v2.tl"
 fi
