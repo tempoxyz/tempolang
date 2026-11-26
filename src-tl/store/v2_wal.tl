@@ -1265,7 +1265,8 @@ var v2k_exports: u64;
 var v2k_imports: u64;
 var v2k_refused: u64;
 var v2k_xk: u64;                  // 1 (tests): every keep goes through an export and an import
-var v2k_canary: u64;              // 1 (tests, v2_dst canary 40): the import drops the accounts' rooted fields
+var v2k_canary: u64;              // 1 (tests, v2_dst canary 40): the import drops the accounts' rooted fields;
+                                  // 2 (canary 41): v2_root_waiting roots the waiting layer with it in view
 var v2k_s: [u8; 80];              // a summary being imported
 var v2k_why: [u64; 6];            // imports refused by reason (v2k_stat 3..8, v2k_refuse)
 
@@ -1499,6 +1500,7 @@ var v2k_dfr: u64;                 // the waiting layer's kept index + 1 (0: none
 var v2k_dblk: u64;                // its block
 var v2k_defers: u64;
 var v2k_attaches: u64;
+var v2k_selfroots: u64;            // waiting layers rooted here (v2_root_waiting)
 var v2k_tsa: [u8; 256];           // a staged account rebuilt for a layer entry (v2_sa_ar)
 
 // 1 while a kept layer waits for its root.
@@ -1701,6 +1703,57 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
     return 0;
 }
 
+// The waiting layer's batch (block's, kept before its root) rooted in this
+// process over the kept chain below it, as a sealer roots it
+// (node/sealer2.tl): the layer hidden from reads (store/v2_delta.tl
+// v2l_veil: a root reads every account it does not PUT, and its storage
+// root, from the state below the batch, and the waiting layer holds them
+// with no storage root), its batch staged from it (v2_stage_layer),
+// rooted, the root's changes exported into half h (v2_seg_export), then
+// undone and the staging dropped (whatever was staged before goes too),
+// the layer shown again. v2_keep_attach then gives the layer that export.
+// The root at out: 0, or 9 when no layer of block waits or its batch cannot
+// be staged, rooted or exported here (nothing kept changed), 12.
+@span(out, 32) fn v2_root_waiting(block: u64, h: u64, out: u64) -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    let k = v2k_dfr;
+    if k == 0 || k != v2_unfin() || v2k_dblk != block || h > 1 {
+        return 9;
+    }
+    let id = v2l_id(wadd(v2l_fcount(), k - 1));
+    v2_abort();
+    if v2k_canary != 2 {
+        v2l_veil();
+    }
+    let rc = v2_stage_layer(id);
+    if rc == 0 {
+        rc = v2_root_pending(out);
+    }
+    let n = 0;
+    if rc == 0 {
+        n = v2_seg_export(block, h);
+    }
+    v2_abort();
+    if v2k_canary != 2 {
+        v2l_unveil();
+    }
+    v2k_selfroots = wadd(v2k_selfroots, 1);
+    if n == 0 {
+        return 9;
+    }
+    return 0;
+}
+
+// The waiting layer's block, or V2_NONE.
+@total fn v2_keep_waiting_block() -> u64 {
+    if v2k_dfr == 0 {
+        return V2_NONE;
+    }
+    return v2k_dblk;
+}
+
 // v2k_xk (tests): a keep's root changes exported, undone, the staged
 // accounts' rooted fields cleared, and imported again, as the node takes a
 // root another process made.
@@ -1753,8 +1806,22 @@ fn v2_stage_pending() -> u64 {
     if v2_isopen == 0 || v2e_pend == 0 {
         return 9;
     }
+    return v2_stage_layer(v2e_pend - 1);
+}
+
+// Layer id's batch staged as the node staged it (a published pending
+// layer, or a kept one: v2_keep_defer's layer, which a sealer roots over
+// the layers below it), sorted: 0, or 9 when the table's slot holds another
+// layer or the staging is full.
+fn v2_stage_layer(id: u64) -> u64 {
+    if v2_isopen == 0 {
+        return 9;
+    }
     v2_abort();
-    let t = v2l_tpid(v2e_pend - 1);
+    let t = v2l_tpid(id);
+    if pf_r64(t, V2L_TE, 80) != id {
+        return 9;
+    }
     let na = pf_r64(t, V2L_TE, 8);
     let ns = pf_r64(t, V2L_TE, 16);
     let nc = pf_r64(t, V2L_TE, 24);
@@ -1917,10 +1984,14 @@ fn v2k_xattach() -> u64 {
 }
 
 // Counters: 0 exports, 1 imports, 2 imports refused, 3 + r refused for
-// reason r (v2k_refuse: 1..5), 9 roots attached to a waiting layer.
+// reason r (v2k_refuse: 1..5), 9 roots attached to a waiting layer, 10
+// waiting layers rooted in this process (v2_root_waiting).
 @total fn v2k_stat(i: u64) -> u64 {
     if i == 9 {
         return v2k_attaches;
+    }
+    if i == 10 {
+        return v2k_selfroots;
     }
     if i >= 3 && i < 9 {
         return v2k_why[i - 3];
