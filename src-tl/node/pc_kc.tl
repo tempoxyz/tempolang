@@ -108,6 +108,48 @@ fn np_kc_host_limit(a: u64) -> u64 {
     return NP_OK;
 }
 
+// getRemainingLimit[WithPeriod]'s inputs (node abi get_remaining_limit
+// witness limit_key = limit_key_of host np_kc_host_rl): np_kc_host_limit's
+// (the block timestamp, limit_key_of from account and key_id at a), and
+// next_end_of, compute_next_period_end of the row's word 1 (peeked:
+// unmetered and unwarmed; the op reads the word metered): period_end +
+// period * (elapsed / period + 1), each step saturating at u64::MAX; the
+// op reads it only when the period is nonzero and now >= period_end.
+@grant(rawstate) fn np_kc_host_rl(a: u64) -> u64 {
+    np_kc_host_limit(a);
+    tlg_account_keychain_in_next_end_of = 0;
+    let p = np_pb(57);
+    w_to_be(p, 0, a + 64);
+    let s0 = np_pb(58);
+    hd_map(s0, bufaddr(tlg_account_keychain_in_limit_key_of), 32, 1);
+    let ls1 = np_pb(59);
+    hd_map2(ls1, p + 12, 20, s0);
+    np_slot_add(ls1, ls1, 1);
+    let l1 = np_pb(60);
+    hd_peek(np_a_kc, ls1, l1);
+    let period = np_be(l1 + 8, 8);
+    let pend = np_be(l1, 8);
+    let now = kc_now();
+    if period == 0 || now < pend {
+        return NP_OK;
+    }
+    let elapsed = now - pend;
+    let pe = elapsed / period;
+    if pe != 0xffffffffffffffff {
+        pe = pe + 1;
+    }
+    let adv = 0xffffffffffffffff;
+    if pe <= 0xffffffffffffffff / period {
+        adv = wmul(period, pe);       // no wrap: pe <= max / period
+    }
+    let next = 0xffffffffffffffff;
+    if pend <= 0xffffffffffffffff - adv {
+        next = wadd(pend, adv);       // no wrap: pend <= max - adv
+    }
+    tlg_account_keychain_in_next_end_of = next;
+    return NP_OK;
+}
+
 // The generated module's retired_root[k0] (k0 an address word): np_flag set
 // when the root key of k0 is retired (np_retired_root, metered).
 @total fn np_kc_retired_root(k0: u64) -> u64 {
@@ -681,121 +723,6 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
 
 // ---- views -----------------------------------------------------------------
 
-// getKey(account, keyId): KeyInfo (signatureType, keyId, expiry,
-// enforceLimits, isRevoked); blank for a missing or revoked key.
-fn kc_get_key(acct20: u64, key20: u64) -> u64 {
-    let ks: Packed = kc_w(3);
-    kc_key_slot(acct20, key20, ks);
-    let v = kc_w(5);
-    let r = np_sload(np_a_kc, ks, v);
-    if r != NP_OK {
-        return r;
-    }
-    let npo1 = np_o();
-    hd_zero(npo1, 160);
-    let expiry = np_be(v + 23, 8);
-    let revoked = load8(v + 21) != 0;
-    if expiry != 0 && revoked == 0 {
-        let npo2 = np_o();
-        store8(npo2 + 31, load8(v + 31));
-        hd_copy(npo2 + 44, key20, 20);
-        hd_put64be(npo2 + 88, expiry);
-        store8(npo2 + 127, load8(v + 22) != 0);
-    }
-    store8(npo1 + 159, revoked);
-    np_out_len = 160;
-    return NP_OK;
-}
-
-// effective_limit_state(account, keyId, token, now) into np_out (remaining,
-// periodEnd).
-fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
-    let npo1 = np_o();
-    hd_zero(npo1, 64);
-    if gas_tempo >= Fork.T3 && hd_iszero(key20, 20) {
-        return NP_OK;
-    }
-    let ks: Packed = kc_w(3);
-    kc_key_slot(acct20, key20, ks);
-    let v = kc_w(5);
-    let r = np_sload(np_a_kc, ks, v);
-    if r != NP_OK {
-        return r;
-    }
-    let expiry = np_be(v + 23, 8);
-    let now = kc_now();
-    if load8(v + 21) != 0 || expiry == 0 {
-        return NP_OK;
-    }
-    if gas_tempo >= Fork.T3 && now >= expiry {
-        return NP_OK;
-    }
-    let ls = kc_w(6);
-    kc_limit_slot(acct20, key20, tok20, ls);
-    let rem = kc_w(7);
-    r = np_sload(np_a_kc, ls, rem);
-    if r != NP_OK {
-        return r;
-    }
-    if gas_tempo < Fork.T3 {
-        hd_copy(np_o(), rem, 32);
-        return NP_OK;
-    }
-    let ls1: Packed = kc_w(8);
-    kc_add(ls1, ls, 1);
-    let l1 = kc_w(9);
-    r = np_sload(np_a_kc, ls1, l1);
-    if r != NP_OK {
-        return r;
-    }
-    let period = np_be(l1 + 8, 8);
-    if period == 0 {
-        hd_copy(np_o(), rem, 32);
-        return NP_OK;
-    }
-    let sentinel = 1;
-    let i = 0;
-    while i < 32 fuel 32 {
-        if load8(rem + i) != 255 {
-            sentinel = 0;
-        }
-        i = i + 1;
-    }
-    if gas_tempo >= Fork.T7 && sentinel == 1 {
-        hd_zero(rem, 32);
-    }
-    r = np_sload(np_a_kc, ls1, l1);
-    if r != NP_OK {
-        return r;
-    }
-    let pend = np_be(l1, 8);
-    if now < pend {
-        let npo2 = np_o();
-        hd_copy(npo2, rem, 32);
-        hd_put64be(npo2 + 56, pend);
-        return NP_OK;
-    }
-    let elapsed = now - pend;
-    let pe = elapsed / period;
-    if pe != 0xffffffffffffffff {
-        pe = pe + 1;
-    }
-    let adv = 0xffffffffffffffff;
-    if pe <= 0xffffffffffffffff / period {
-        adv = wmul(period, pe);       // no wrap: pe <= max / period
-    }
-    let next = 0xffffffffffffffff;
-    if pend <= 0xffffffffffffffff - adv {
-        next = wadd(pend, adv);       // no wrap: pend <= max - adv
-    }
-    r = np_sload(np_a_kc, ls1, l1);
-    if r != NP_OK {
-        return r;
-    }
-    hd_copy(npo1 + 16, l1 + 16, 16);
-    hd_put64be(npo1 + 56, next);
-    return NP_OK;
-}
 
 // The fork window of each IAccountKeychain selector: 1 when dispatched now,
 // 0 when outside it, 2 when not a selector of it.
@@ -910,41 +837,12 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
         }
         return kc_authorize(caller20, np_arg_addr(inp, 0), sigty, expiry, enforce, is_admin);
     }
-    if sel == 0xbc298553 || sel == 0x0163e7ec {
-        // getKey / getAllowedCalls (address account, address keyId)
+    if sel == 0x0163e7ec {
+        // getAllowedCalls(address account, address keyId)
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        if sel == 0xbc298553 {
-            return kc_get_key(np_arg_addr(inp, 0), np_arg_addr(inp, 1));
-        }
         return kc_get_allowed(np_arg_addr(inp, 0), np_arg_addr(inp, 1));
-    }
-    if sel == 0x63b4290d || sel == 0xa7f72cab {
-        // getRemainingLimit / getRemainingLimitWithPeriod (account, keyId, token)
-        if np_need(n, 3) == 0 {
-            return np_rev_empty();
-        }
-        if sel == 0x63b4290d && gas_tempo < Fork.T2 {
-            // pre-T2: the raw stored remaining amount
-            let ls = kc_w(6);
-            kc_limit_slot(np_arg_addr(inp, 0), np_arg_addr(inp, 1), np_arg_addr(inp, 2), ls);
-            let rem = kc_w(7);
-            r = np_sload(np_a_kc, ls, rem);
-            if r != NP_OK {
-                return r;
-            }
-            return np_ret32(rem);
-        }
-        r = kc_limit_state(np_arg_addr(inp, 0), np_arg_addr(inp, 1), np_arg_addr(inp, 2));
-        if r != NP_OK {
-            return r;
-        }
-        np_out_len = 64;
-        if sel == 0x63b4290d {
-            np_out_len = 32;
-        }
-        return NP_OK;
     }
     if sel == 0xf5456703 {
         // setAllowedCalls(address keyId, CallScope[] scopes)

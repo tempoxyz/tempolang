@@ -67,10 +67,17 @@
 // Left out: authorizeKey_0 (T3+: always LegacyAuthorizeKeySelectorChanged)
 // and authorizeAdminKey (unscheduled at T14; InvalidKeyId): revert-only at
 // this fork; clearing nested selector/recipient rows (loops over sets); views; gas.
+//
+// Views the node runs from here (node abi): getTransactionKey, isAdminKey,
+// isKeyAuthorizationWitnessBurned, getKey (mod.rs get_key: the key's word
+// read once; a missing key, expiry 0, or a revoked one reads blank but its
+// isRevoked) and getRemainingLimit (before T3) / getRemainingLimitWithPeriod
+// (T3+), one op (mod.rs effective_limit_state): see get_remaining_limit.
 
 ledger account_keychain;
 
 const U64_MAX: u256 = 18446744073709551615;
+const NO_KEY: address = 0;
 // StoredSignatureType::ConfigurableAccount.
 const CONFIGURABLE_ACCOUNT: u256 = 3;
 
@@ -78,6 +85,9 @@ const CONFIGURABLE_ACCOUNT: u256 = 3;
 // What the last view returned (ghost: no storage).
 state out_addr: address;
 state out_bool: bool;
+state out_sig: u256;
+state out_exp: u256;
+state out_rev: bool;
 state key_sig_type: map[address][address] u256;
 state key_expiry: map[address][address] u256;
 state key_enforce: map[address][address] bool;
@@ -113,6 +123,8 @@ extern block_timestamp: u256;
 // spending_limits and key_scopes row (the host's, from the call's
 // arguments; the abi's witness for limit_key).
 extern limit_key_of: bytes32;
+// getRemainingLimitWithPeriod's next period end past now (host-computed)
+extern next_end_of: u256;
 // The forks ensure_admin_caller reads: before T2 tx_origin is not checked,
 // before T6 a nonzero transaction_key is never an admin, and before T14 an
 // active access key with is_admin set is one (load_active_key clears
@@ -121,6 +133,7 @@ extern pre_t2: bool;
 // Before T3 updateSpendingLimit writes the remaining amount alone.
 extern pre_t3: bool;
 extern pre_t6: bool;
+extern pre_t7: bool;
 extern pre_t14: bool;
 
 // Only the root key (or the transaction's admin key) manages keys.
@@ -687,6 +700,86 @@ op refund_spending_limit(account: address, limit_key: bytes32, token: address, a
 // transient transaction_key 4 and tx_origin 5. revokeKey and
 // burnKeyAuthorizationWitness are generated; every other selector goes to
 // the node's np_kc_rest.
+
+// get_key(account, key_id): KeyInfo (signatureType, keyId, expiry,
+// enforceLimits, isRevoked) of keys[account][key_id], one SLOAD.
+op get_key(account: address, key_id: address) {
+    let expiry = key_expiry[account][key_id];
+    if key_revoked[account][key_id] {
+        out_rev = true;
+    } else {
+        out_rev = false;
+    }
+    if expiry != 0 && !key_revoked[account][key_id] {
+        out_sig = key_sig_type[account][key_id];
+        out_addr = key_id;
+        out_exp = expiry;
+        if key_enforce[account][key_id] {
+            out_bool = true;
+        } else {
+            out_bool = false;
+        }
+    } else {
+        out_sig = 0;
+        out_addr = NO_KEY;
+        out_exp = 0;
+        out_bool = false;
+    }
+}
+
+// get_remaining_limit(account, key_id, token, limit_key) (mod.rs
+// get_remaining_limit[_with_period], effective_limit_state): (remaining,
+// periodEnd), limit_key the abi's witness keccak256(account || key_id).
+// Before T2 the stored remaining alone. From T2 the key's word (blank for
+// a revoked or missing key; from T3 for an expired one, and for key 0
+// without a read), then the row's remaining; before T3 that is all. From
+// T3 a periodic row (word 1 read: its period, nonzero) with the T7 zero
+// sentinel: within its period (word 1 read again: period_end) the
+// remaining and period_end; past it (word 1 read a third time: max) max
+// and the next boundary, period_end + period * (elapsed / period + 1),
+// each step saturating at u64::MAX (compute_next_period_end): next_end_of,
+// which np_kc_host_rl computes from the row's word 1 (peeked, unmetered).
+op get_remaining_limit(account: address, key_id: address, token: address, limit_key: bytes32) rollback {
+    out_sig = 0;
+    out_exp = 0;
+    if pre_t2 {
+        out_sig = limit_remaining[limit_key][token];
+    } else if pre_t3 {
+        let expiry0 = key_expiry[account][key_id];
+        if !key_revoked[account][key_id] && expiry0 != 0 {
+            out_sig = limit_remaining[limit_key][token];
+        }
+    } else if key_id != 0 {
+        let expiry = key_expiry[account][key_id];
+        if !key_revoked[account][key_id] && expiry != 0 && block_timestamp < expiry {
+            let rem = limit_remaining[limit_key][token];
+            out_sig = rem;
+            if !pre_t3 {
+                let period = limit_period[limit_key][token];
+                if period != 0 {
+                    if !pre_t7 && rem == max_u256 {
+                        out_sig = 0;
+                    }
+                    let pend = limit_period_end[limit_key][token];
+                    if block_timestamp < pend {
+                        out_exp = pend;
+                    } else {
+                        // compute_next_period_end's saturating u64 arithmetic,
+                        // which tl cannot do: the host's next_end_of
+                        out_exp = next_end_of;
+                        // max: the reference's third load of word 1 (a fresh let
+                        // of the word reloads it; the slot is unchanged)
+                        let pend2 = limit_period_end[limit_key][token];
+                        require pend2 == pend else Unreachable;
+                        let mx = limit_max[limit_key][token];
+                        out_sig = mx;
+                    }
+                }
+            }
+        }
+    }
+}
+
 node account np_a_kc;
 node slot key_sig_type = 0 field 31 1;
 node slot key_expiry = 0 field 23 8;
@@ -715,9 +808,11 @@ node input scope_invalid;
 // timestamp (kc_now, pc_kc.tl), so a u64 var holds all of it.
 node input block_timestamp u64;
 node input limit_key_of;
+node input next_end_of u64;
 node fork_before pre_t2 = T2;
 node fork_before pre_t3 = T3;
 node fork_before pre_t6 = T6;
+node fork_before pre_t7 = T7;
 node fork_before pre_t14 = T14;
 // revokeKey reads the key again after the admin check (load_active_key,
 // then its own keys[..].read()).
@@ -736,6 +831,13 @@ node event burn_key_authorization_witness = 0x90c05384a0773712c636a71fde10916abf
 node abi_group PA_KC else np_kc_rest;
 node ghost out_addr;
 node ghost out_bool;
+node ghost out_sig;
+node ghost out_exp;
+node ghost out_rev;
+node fresh get_remaining_limit limit_period_end;
+node abi get_key = 0xbc298553 returns out_sig out_addr out_exp out_bool out_rev;
+node abi get_remaining_limit = 0x63b4290d witness limit_key = limit_key_of host np_kc_host_rl until T3 returns out_sig word;
+node abi get_remaining_limit = 0xa7f72cab witness limit_key = limit_key_of host np_kc_host_rl since T3 returns out_sig out_exp;
 node abi is_admin_key = 0x9009a18d host np_kc_host since T6 returns out_bool;
 node abi get_transaction_key = 0xb07fbc1a returns out_addr;
 node abi is_key_authorization_witness_burned = 0x8e6c7e11 since T5 returns out_bool;
@@ -754,3 +856,4 @@ node revert ExpiryInPast = 0x79955a10;
 node revert InvalidCallScope = 0x457cabe6;
 node revert InvalidKeyId = 0xb0aeb53e;
 node revert KeyAuthorizationWitnessAlreadyBurned = 0xc96f8deb;
+node revert Unreachable = 0xdead0001;

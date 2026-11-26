@@ -14,34 +14,40 @@ const tlg_account_keychain_E_KeyNotFound = 11;
 const tlg_account_keychain_E_KeyExpired = 12;
 const tlg_account_keychain_E_WitnessMismatch = 13;
 const tlg_account_keychain_E_SpendingLimitExceeded = 14;
+const tlg_account_keychain_E_Unreachable = 15;
 const tlg_account_keychain_S_out_addr = 0;
 const tlg_account_keychain_S_out_bool = 1;
-const tlg_account_keychain_S_key_sig_type = 2;
-const tlg_account_keychain_S_key_expiry = 3;
-const tlg_account_keychain_S_key_enforce = 4;
-const tlg_account_keychain_S_key_revoked = 5;
-const tlg_account_keychain_S_key_admin = 6;
-const tlg_account_keychain_S_limit_remaining = 7;
-const tlg_account_keychain_S_limit_max = 8;
-const tlg_account_keychain_S_limit_period = 9;
-const tlg_account_keychain_S_limit_period_end = 10;
-const tlg_account_keychain_S_is_scoped = 11;
-const tlg_account_keychain_S_scope_target = 12;
-const tlg_account_keychain_S_witnesses = 13;
-const tlg_account_keychain_S_transaction_key = 14;
-const tlg_account_keychain_S_tx_origin = 15;
-const tlg_account_keychain_S_invalid_parent = 16;
-const tlg_account_keychain_S_valid_delegate = 17;
-const tlg_account_keychain_S_retired_root = 18;
-const tlg_account_keychain_S_invalid_duplicate_tokens = 19;
-const tlg_account_keychain_S_invalid_allow_any_with_scopes = 20;
-const tlg_account_keychain_S_scope_invalid = 21;
-const tlg_account_keychain_S_block_timestamp = 22;
-const tlg_account_keychain_S_limit_key_of = 23;
-const tlg_account_keychain_S_pre_t2 = 24;
-const tlg_account_keychain_S_pre_t3 = 25;
-const tlg_account_keychain_S_pre_t6 = 26;
-const tlg_account_keychain_S_pre_t14 = 27;
+const tlg_account_keychain_S_out_sig = 2;
+const tlg_account_keychain_S_out_exp = 3;
+const tlg_account_keychain_S_out_rev = 4;
+const tlg_account_keychain_S_key_sig_type = 5;
+const tlg_account_keychain_S_key_expiry = 6;
+const tlg_account_keychain_S_key_enforce = 7;
+const tlg_account_keychain_S_key_revoked = 8;
+const tlg_account_keychain_S_key_admin = 9;
+const tlg_account_keychain_S_limit_remaining = 10;
+const tlg_account_keychain_S_limit_max = 11;
+const tlg_account_keychain_S_limit_period = 12;
+const tlg_account_keychain_S_limit_period_end = 13;
+const tlg_account_keychain_S_is_scoped = 14;
+const tlg_account_keychain_S_scope_target = 15;
+const tlg_account_keychain_S_witnesses = 16;
+const tlg_account_keychain_S_transaction_key = 17;
+const tlg_account_keychain_S_tx_origin = 18;
+const tlg_account_keychain_S_invalid_parent = 19;
+const tlg_account_keychain_S_valid_delegate = 20;
+const tlg_account_keychain_S_retired_root = 21;
+const tlg_account_keychain_S_invalid_duplicate_tokens = 22;
+const tlg_account_keychain_S_invalid_allow_any_with_scopes = 23;
+const tlg_account_keychain_S_scope_invalid = 24;
+const tlg_account_keychain_S_block_timestamp = 25;
+const tlg_account_keychain_S_limit_key_of = 26;
+const tlg_account_keychain_S_next_end_of = 27;
+const tlg_account_keychain_S_pre_t2 = 28;
+const tlg_account_keychain_S_pre_t3 = 29;
+const tlg_account_keychain_S_pre_t6 = 30;
+const tlg_account_keychain_S_pre_t7 = 31;
+const tlg_account_keychain_S_pre_t14 = 32;
 const tlg_account_keychain_O_authorize_key = 0;
 const tlg_account_keychain_O_authorize_key_with_witness = 1;
 const tlg_account_keychain_O_get_transaction_key = 2;
@@ -58,9 +64,12 @@ const tlg_account_keychain_O_remove_allowed_calls = 12;
 const tlg_account_keychain_O_authorize_transfer = 13;
 const tlg_account_keychain_O_authorize_approve = 14;
 const tlg_account_keychain_O_refund_spending_limit = 15;
+const tlg_account_keychain_O_get_key = 16;
+const tlg_account_keychain_O_get_remaining_limit = 17;
 const tlg_account_keychain_C_U64_MAX = 0;
-const tlg_account_keychain_C_CONFIGURABLE_ACCOUNT = 1;
-const tlg_account_keychain_N_OPS = 16;
+const tlg_account_keychain_C_NO_KEY = 1;
+const tlg_account_keychain_C_CONFIGURABLE_ACCOUNT = 2;
+const tlg_account_keychain_N_OPS = 18;
 
 var tlg_account_keychain_aj: [u64; 12];
 var tlg_account_keychain_an: [u64; 12];
@@ -68,13 +77,13 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
     c = 0;
-    tlg_account_keychain_get(w + 1056, 14, w, w);
+    tlg_account_keychain_get(w + 1056, 17, w, w);
     if lr_cmp(w + 1056, w) != 1 {
         c = 1;
     }
     if c == 1 {
         c = 0;
-        tlg_account_keychain_get(w + 1088, 26, w, w);
+        tlg_account_keychain_get(w + 1088, 30, w, w);
         if lr_cmp(w + 1088, w) == 1 {
             c = 1;
         }
@@ -87,18 +96,18 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+            tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
             lr_bool(w + 1088);
             if lr_cmp(w + 1088, w) == 1 {
-                tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                 if lr_cmp(w + 1120, w) != 1 {
-                    tlg_account_keychain_get(w + 1152, 22, w, w);
-                    tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1152, 25, w, w);
+                    tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                     if lr_cmp(w + 1152, w + 1184) == 0 {
-                        tlg_account_keychain_get(w + 1216, 27, w, w);
+                        tlg_account_keychain_get(w + 1216, 32, w, w);
                         lr_set(w + 1248, 1, 0, 0, 0);
                         if lr_cmp(w + 1216, w + 1248) == 1 {
-                            tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                            tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                             lr_bool(w + 1280);
                             lr_set(w + 1312, 1, 0, 0, 0);
                             if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -113,25 +122,25 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
             }
         } else {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 18, a, w);
+            tlg_account_keychain_get(w + 1088, 21, a, w);
             lr_set(w + 1120, 1, 0, 0, 0);
             if lr_cmp(w + 1088, w + 1120) == 1 {
                 c = 1;
             }
             if c == 1 {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+                tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
                 lr_bool(w + 1088);
                 if lr_cmp(w + 1088, w) == 1 {
-                    tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                     if lr_cmp(w + 1120, w) != 1 {
-                        tlg_account_keychain_get(w + 1152, 22, w, w);
-                        tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                        tlg_account_keychain_get(w + 1152, 25, w, w);
+                        tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                         if lr_cmp(w + 1152, w + 1184) == 0 {
-                            tlg_account_keychain_get(w + 1216, 27, w, w);
+                            tlg_account_keychain_get(w + 1216, 32, w, w);
                             lr_set(w + 1248, 1, 0, 0, 0);
                             if lr_cmp(w + 1216, w + 1248) == 1 {
-                                tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                                tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                                 lr_bool(w + 1280);
                                 lr_set(w + 1312, 1, 0, 0, 0);
                                 if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -148,7 +157,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 24, w, w);
+    tlg_account_keychain_get(w + 1056, 28, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -156,9 +165,9 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
     if c == 1 {
     } else {
         c = 0;
-        tlg_account_keychain_get(w + 1056, 15, w, w);
+        tlg_account_keychain_get(w + 1056, 18, w, w);
         if lr_cmp(w + 1056, w) != 1 {
-            tlg_account_keychain_get(w + 1088, 15, w, w);
+            tlg_account_keychain_get(w + 1088, 18, w, w);
             if lr_cmp(w + 1088, a) == 1 {
                 c = 1;
             }
@@ -168,7 +177,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 16, a, w);
+    tlg_account_keychain_get(w + 1056, 19, a, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -196,7 +205,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
             return 2;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 17, a + 32, w);
+        tlg_account_keychain_get(w + 1056, 20, a + 32, w);
         lr_set(w + 1088, 1, 0, 0, 0);
         if lr_cmp(w + 1056, w + 1088) == 1 {
             c = 1;
@@ -205,7 +214,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
             return 2;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 22, w, w);
+        tlg_account_keychain_get(w + 1056, 25, w, w);
         if lr_cmp(a + 96, w + 1056) == 2 {
             c = 1;
         }
@@ -213,8 +222,8 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
             return 4;
         }
         c = 0;
-        tlg_account_keychain_pforget(3, a, a + 32);
-        tlg_account_keychain_get(w + 1056, 3, a, a + 32);
+        tlg_account_keychain_pforget(6, a, a + 32);
+        tlg_account_keychain_get(w + 1056, 6, a, a + 32);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
         }
@@ -222,7 +231,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
             return 5;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 5, a, a + 32);
+        tlg_account_keychain_get(w + 1056, 8, a, a + 32);
         lr_bool(w + 1056);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
@@ -232,7 +241,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
         }
     } else {
         c = 0;
-        tlg_account_keychain_get(w + 1056, 22, w, w);
+        tlg_account_keychain_get(w + 1056, 25, w, w);
         if lr_cmp(a + 96, w + 1056) == 2 {
             c = 1;
         }
@@ -240,7 +249,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
             return 4;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 3, a, a + 32);
+        tlg_account_keychain_get(w + 1056, 6, a, a + 32);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
         }
@@ -248,7 +257,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
             return 5;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 5, a, a + 32);
+        tlg_account_keychain_get(w + 1056, 8, a, a + 32);
         lr_bool(w + 1056);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
@@ -257,7 +266,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
             return 6;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 18, a + 32, w);
+        tlg_account_keychain_get(w + 1056, 21, a + 32, w);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
         }
@@ -274,7 +283,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 19, w, w);
+    tlg_account_keychain_get(w + 1056, 22, w, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -282,27 +291,27 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
         return 8;
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 20, w, w);
+    tlg_account_keychain_get(w + 1056, 23, w, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
     if c == 0 {
         return 9;
     }
-    tlg_account_keychain_put(2, a, a + 32, a + 64);
-    tlg_account_keychain_put(3, a, a + 32, a + 96);
+    tlg_account_keychain_put(5, a, a + 32, a + 64);
+    tlg_account_keychain_put(6, a, a + 32, a + 96);
     c = 0;
     if lr_cmp(a + 128, w) != 1 {
         c = 1;
     }
     if c == 1 {
         lr_set(w + 1056, 1, 0, 0, 0);
-        tlg_account_keychain_put(4, a, a + 32, w + 1056);
+        tlg_account_keychain_put(7, a, a + 32, w + 1056);
     } else {
-        tlg_account_keychain_put(4, a, a + 32, w);
+        tlg_account_keychain_put(7, a, a + 32, w);
     }
-    tlg_account_keychain_put(5, a, a + 32, w);
-    tlg_account_keychain_put(6, a, a + 32, w);
+    tlg_account_keychain_put(8, a, a + 32, w);
+    tlg_account_keychain_put(9, a, a + 32, w);
     return 0;
 }
 
@@ -310,13 +319,13 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
     c = 0;
-    tlg_account_keychain_get(w + 1056, 14, w, w);
+    tlg_account_keychain_get(w + 1056, 17, w, w);
     if lr_cmp(w + 1056, w) != 1 {
         c = 1;
     }
     if c == 1 {
         c = 0;
-        tlg_account_keychain_get(w + 1088, 26, w, w);
+        tlg_account_keychain_get(w + 1088, 30, w, w);
         if lr_cmp(w + 1088, w) == 1 {
             c = 1;
         }
@@ -329,18 +338,18 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+            tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
             lr_bool(w + 1088);
             if lr_cmp(w + 1088, w) == 1 {
-                tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                 if lr_cmp(w + 1120, w) != 1 {
-                    tlg_account_keychain_get(w + 1152, 22, w, w);
-                    tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1152, 25, w, w);
+                    tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                     if lr_cmp(w + 1152, w + 1184) == 0 {
-                        tlg_account_keychain_get(w + 1216, 27, w, w);
+                        tlg_account_keychain_get(w + 1216, 32, w, w);
                         lr_set(w + 1248, 1, 0, 0, 0);
                         if lr_cmp(w + 1216, w + 1248) == 1 {
-                            tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                            tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                             lr_bool(w + 1280);
                             lr_set(w + 1312, 1, 0, 0, 0);
                             if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -355,25 +364,25 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
             }
         } else {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 18, a, w);
+            tlg_account_keychain_get(w + 1088, 21, a, w);
             lr_set(w + 1120, 1, 0, 0, 0);
             if lr_cmp(w + 1088, w + 1120) == 1 {
                 c = 1;
             }
             if c == 1 {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+                tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
                 lr_bool(w + 1088);
                 if lr_cmp(w + 1088, w) == 1 {
-                    tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                     if lr_cmp(w + 1120, w) != 1 {
-                        tlg_account_keychain_get(w + 1152, 22, w, w);
-                        tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                        tlg_account_keychain_get(w + 1152, 25, w, w);
+                        tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                         if lr_cmp(w + 1152, w + 1184) == 0 {
-                            tlg_account_keychain_get(w + 1216, 27, w, w);
+                            tlg_account_keychain_get(w + 1216, 32, w, w);
                             lr_set(w + 1248, 1, 0, 0, 0);
                             if lr_cmp(w + 1216, w + 1248) == 1 {
-                                tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                                tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                                 lr_bool(w + 1280);
                                 lr_set(w + 1312, 1, 0, 0, 0);
                                 if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -390,7 +399,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 24, w, w);
+    tlg_account_keychain_get(w + 1056, 28, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -398,9 +407,9 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
     if c == 1 {
     } else {
         c = 0;
-        tlg_account_keychain_get(w + 1056, 15, w, w);
+        tlg_account_keychain_get(w + 1056, 18, w, w);
         if lr_cmp(w + 1056, w) != 1 {
-            tlg_account_keychain_get(w + 1088, 15, w, w);
+            tlg_account_keychain_get(w + 1088, 18, w, w);
             if lr_cmp(w + 1088, a) == 1 {
                 c = 1;
             }
@@ -410,7 +419,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 16, a, w);
+    tlg_account_keychain_get(w + 1056, 19, a, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -438,7 +447,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
             return 2;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 17, a + 32, w);
+        tlg_account_keychain_get(w + 1056, 20, a + 32, w);
         lr_set(w + 1088, 1, 0, 0, 0);
         if lr_cmp(w + 1056, w + 1088) == 1 {
             c = 1;
@@ -447,7 +456,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
             return 2;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 22, w, w);
+        tlg_account_keychain_get(w + 1056, 25, w, w);
         if lr_cmp(a + 96, w + 1056) == 2 {
             c = 1;
         }
@@ -455,8 +464,8 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
             return 4;
         }
         c = 0;
-        tlg_account_keychain_pforget(3, a, a + 32);
-        tlg_account_keychain_get(w + 1056, 3, a, a + 32);
+        tlg_account_keychain_pforget(6, a, a + 32);
+        tlg_account_keychain_get(w + 1056, 6, a, a + 32);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
         }
@@ -464,7 +473,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
             return 5;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 5, a, a + 32);
+        tlg_account_keychain_get(w + 1056, 8, a, a + 32);
         lr_bool(w + 1056);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
@@ -474,7 +483,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
         }
     } else {
         c = 0;
-        tlg_account_keychain_get(w + 1056, 22, w, w);
+        tlg_account_keychain_get(w + 1056, 25, w, w);
         if lr_cmp(a + 96, w + 1056) == 2 {
             c = 1;
         }
@@ -482,7 +491,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
             return 4;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 3, a, a + 32);
+        tlg_account_keychain_get(w + 1056, 6, a, a + 32);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
         }
@@ -490,7 +499,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
             return 5;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 5, a, a + 32);
+        tlg_account_keychain_get(w + 1056, 8, a, a + 32);
         lr_bool(w + 1056);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
@@ -499,7 +508,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
             return 6;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1056, 18, a + 32, w);
+        tlg_account_keychain_get(w + 1056, 21, a + 32, w);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
         }
@@ -516,7 +525,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 19, w, w);
+    tlg_account_keychain_get(w + 1056, 22, w, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -524,7 +533,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
         return 8;
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 20, w, w);
+    tlg_account_keychain_get(w + 1056, 23, w, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -532,7 +541,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
         return 9;
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 13, a, a + 160);
+    tlg_account_keychain_get(w + 1056, 16, a, a + 160);
     lr_bool(w + 1056);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
@@ -540,27 +549,27 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
     if c == 0 {
         return 10;
     }
-    tlg_account_keychain_put(2, a, a + 32, a + 64);
-    tlg_account_keychain_put(3, a, a + 32, a + 96);
+    tlg_account_keychain_put(5, a, a + 32, a + 64);
+    tlg_account_keychain_put(6, a, a + 32, a + 96);
     c = 0;
     if lr_cmp(a + 128, w) != 1 {
         c = 1;
     }
     if c == 1 {
         lr_set(w + 1056, 1, 0, 0, 0);
-        tlg_account_keychain_put(4, a, a + 32, w + 1056);
+        tlg_account_keychain_put(7, a, a + 32, w + 1056);
     } else {
-        tlg_account_keychain_put(4, a, a + 32, w);
+        tlg_account_keychain_put(7, a, a + 32, w);
     }
-    tlg_account_keychain_put(5, a, a + 32, w);
-    tlg_account_keychain_put(6, a, a + 32, w);
+    tlg_account_keychain_put(8, a, a + 32, w);
+    tlg_account_keychain_put(9, a, a + 32, w);
     return 0;
 }
 
 fn tlg_account_keychain_get_transaction_key(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
-    tlg_account_keychain_get(w + 1056, 14, w, w);
+    tlg_account_keychain_get(w + 1056, 17, w, w);
     tlg_account_keychain_put(0, w, w, w + 1056);
     return 0;
 }
@@ -571,7 +580,7 @@ fn tlg_account_keychain_is_admin_key(a: u64) -> u64 {
     tlg_account_keychain_put(1, w, w, w);
     c = 0;
     if lr_cmp(a + 32, a) == 1 {
-        tlg_account_keychain_get(w + 1056, 18, a, w);
+        tlg_account_keychain_get(w + 1056, 21, a, w);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
         }
@@ -580,19 +589,19 @@ fn tlg_account_keychain_is_admin_key(a: u64) -> u64 {
         lr_set(w + 1056, 1, 0, 0, 0);
         tlg_account_keychain_put(1, w, w, w + 1056);
     } else {
-        tlg_account_keychain_get(w + 1056, 3, a, a + 32);
+        tlg_account_keychain_get(w + 1056, 6, a, a + 32);
         lr_copy(w + 32, w + 1056);
         c = 0;
-        tlg_account_keychain_get(w + 1056, 5, a, a + 32);
+        tlg_account_keychain_get(w + 1056, 8, a, a + 32);
         lr_bool(w + 1056);
         if lr_cmp(w + 1056, w) == 1 {
             if lr_cmp(w + 32, w) != 1 {
-                tlg_account_keychain_get(w + 1088, 22, w, w);
+                tlg_account_keychain_get(w + 1088, 25, w, w);
                 if lr_cmp(w + 1088, w + 32) == 0 {
-                    tlg_account_keychain_get(w + 1120, 27, w, w);
+                    tlg_account_keychain_get(w + 1120, 32, w, w);
                     lr_set(w + 1152, 1, 0, 0, 0);
                     if lr_cmp(w + 1120, w + 1152) == 1 {
-                        tlg_account_keychain_get(w + 1184, 6, a, a + 32);
+                        tlg_account_keychain_get(w + 1184, 9, a, a + 32);
                         lr_bool(w + 1184);
                         lr_set(w + 1216, 1, 0, 0, 0);
                         if lr_cmp(w + 1184, w + 1216) == 1 {
@@ -614,7 +623,7 @@ fn tlg_account_keychain_is_key_authorization_witness_burned(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
     c = 0;
-    tlg_account_keychain_get(w + 1056, 13, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 16, a, a + 32);
     lr_bool(w + 1056);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
@@ -632,14 +641,14 @@ fn tlg_account_keychain_is_key_authorization_witness_burned(a: u64) -> u64 {
 fn tlg_account_keychain_set_transaction_key(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
-    tlg_account_keychain_put(14, w, w, a);
+    tlg_account_keychain_put(17, w, w, a);
     return 0;
 }
 
 fn tlg_account_keychain_set_tx_origin(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
-    tlg_account_keychain_put(15, w, w, a);
+    tlg_account_keychain_put(18, w, w, a);
     return 0;
 }
 
@@ -654,18 +663,18 @@ fn tlg_account_keychain_apply_limit(a: u64) -> u64 {
     if c == 0 {
         return 8;
     }
-    tlg_account_keychain_put(7, a, a + 32, a + 64);
-    tlg_account_keychain_put(8, a, a + 32, a + 64);
-    tlg_account_keychain_put(9, a, a + 32, a + 96);
+    tlg_account_keychain_put(10, a, a + 32, a + 64);
+    tlg_account_keychain_put(11, a, a + 32, a + 64);
+    tlg_account_keychain_put(12, a, a + 32, a + 96);
     c = 0;
     if lr_cmp(a + 96, w) == 1 {
         c = 1;
     }
     if c == 1 {
-        tlg_account_keychain_put(10, a, a + 32, w);
+        tlg_account_keychain_put(13, a, a + 32, w);
     } else {
         c = 0;
-        tlg_account_keychain_get(w + 1056, 22, w, w);
+        tlg_account_keychain_get(w + 1056, 25, w, w);
         lr_set(w + 1088, 18446744073709551615, 0, 0, 0);
         if lr_sub(w + 1120, w + 1088, a + 96) != 0 {
             return LR_FAULT;
@@ -674,14 +683,14 @@ fn tlg_account_keychain_apply_limit(a: u64) -> u64 {
             c = 1;
         }
         if c == 1 {
-            tlg_account_keychain_get(w + 1056, 22, w, w);
+            tlg_account_keychain_get(w + 1056, 25, w, w);
             if lr_add(w + 1088, w + 1056, a + 96) != 0 {
                 return LR_FAULT;
             }
-            tlg_account_keychain_put(10, a, a + 32, w + 1088);
+            tlg_account_keychain_put(13, a, a + 32, w + 1088);
         } else {
             lr_set(w + 1056, 18446744073709551615, 0, 0, 0);
-            tlg_account_keychain_put(10, a, a + 32, w + 1056);
+            tlg_account_keychain_put(13, a, a + 32, w + 1056);
         }
     }
     return 0;
@@ -691,13 +700,13 @@ fn tlg_account_keychain_burn_key_authorization_witness(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
     c = 0;
-    tlg_account_keychain_get(w + 1056, 14, w, w);
+    tlg_account_keychain_get(w + 1056, 17, w, w);
     if lr_cmp(w + 1056, w) != 1 {
         c = 1;
     }
     if c == 1 {
         c = 0;
-        tlg_account_keychain_get(w + 1088, 26, w, w);
+        tlg_account_keychain_get(w + 1088, 30, w, w);
         if lr_cmp(w + 1088, w) == 1 {
             c = 1;
         }
@@ -710,18 +719,18 @@ fn tlg_account_keychain_burn_key_authorization_witness(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+            tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
             lr_bool(w + 1088);
             if lr_cmp(w + 1088, w) == 1 {
-                tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                 if lr_cmp(w + 1120, w) != 1 {
-                    tlg_account_keychain_get(w + 1152, 22, w, w);
-                    tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1152, 25, w, w);
+                    tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                     if lr_cmp(w + 1152, w + 1184) == 0 {
-                        tlg_account_keychain_get(w + 1216, 27, w, w);
+                        tlg_account_keychain_get(w + 1216, 32, w, w);
                         lr_set(w + 1248, 1, 0, 0, 0);
                         if lr_cmp(w + 1216, w + 1248) == 1 {
-                            tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                            tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                             lr_bool(w + 1280);
                             lr_set(w + 1312, 1, 0, 0, 0);
                             if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -736,25 +745,25 @@ fn tlg_account_keychain_burn_key_authorization_witness(a: u64) -> u64 {
             }
         } else {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 18, a, w);
+            tlg_account_keychain_get(w + 1088, 21, a, w);
             lr_set(w + 1120, 1, 0, 0, 0);
             if lr_cmp(w + 1088, w + 1120) == 1 {
                 c = 1;
             }
             if c == 1 {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+                tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
                 lr_bool(w + 1088);
                 if lr_cmp(w + 1088, w) == 1 {
-                    tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                     if lr_cmp(w + 1120, w) != 1 {
-                        tlg_account_keychain_get(w + 1152, 22, w, w);
-                        tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                        tlg_account_keychain_get(w + 1152, 25, w, w);
+                        tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                         if lr_cmp(w + 1152, w + 1184) == 0 {
-                            tlg_account_keychain_get(w + 1216, 27, w, w);
+                            tlg_account_keychain_get(w + 1216, 32, w, w);
                             lr_set(w + 1248, 1, 0, 0, 0);
                             if lr_cmp(w + 1216, w + 1248) == 1 {
-                                tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                                tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                                 lr_bool(w + 1280);
                                 lr_set(w + 1312, 1, 0, 0, 0);
                                 if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -771,7 +780,7 @@ fn tlg_account_keychain_burn_key_authorization_witness(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 24, w, w);
+    tlg_account_keychain_get(w + 1056, 28, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -779,9 +788,9 @@ fn tlg_account_keychain_burn_key_authorization_witness(a: u64) -> u64 {
     if c == 1 {
     } else {
         c = 0;
-        tlg_account_keychain_get(w + 1056, 15, w, w);
+        tlg_account_keychain_get(w + 1056, 18, w, w);
         if lr_cmp(w + 1056, w) != 1 {
-            tlg_account_keychain_get(w + 1088, 15, w, w);
+            tlg_account_keychain_get(w + 1088, 18, w, w);
             if lr_cmp(w + 1088, a) == 1 {
                 c = 1;
             }
@@ -791,7 +800,7 @@ fn tlg_account_keychain_burn_key_authorization_witness(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 13, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 16, a, a + 32);
     lr_bool(w + 1056);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
@@ -800,7 +809,7 @@ fn tlg_account_keychain_burn_key_authorization_witness(a: u64) -> u64 {
         return 10;
     }
     lr_set(w + 1056, 1, 0, 0, 0);
-    tlg_account_keychain_put(13, a, a + 32, w + 1056);
+    tlg_account_keychain_put(16, a, a + 32, w + 1056);
     return 0;
 }
 
@@ -808,13 +817,13 @@ fn tlg_account_keychain_revoke_key(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
     c = 0;
-    tlg_account_keychain_get(w + 1056, 14, w, w);
+    tlg_account_keychain_get(w + 1056, 17, w, w);
     if lr_cmp(w + 1056, w) != 1 {
         c = 1;
     }
     if c == 1 {
         c = 0;
-        tlg_account_keychain_get(w + 1088, 26, w, w);
+        tlg_account_keychain_get(w + 1088, 30, w, w);
         if lr_cmp(w + 1088, w) == 1 {
             c = 1;
         }
@@ -827,18 +836,18 @@ fn tlg_account_keychain_revoke_key(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+            tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
             lr_bool(w + 1088);
             if lr_cmp(w + 1088, w) == 1 {
-                tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                 if lr_cmp(w + 1120, w) != 1 {
-                    tlg_account_keychain_get(w + 1152, 22, w, w);
-                    tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1152, 25, w, w);
+                    tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                     if lr_cmp(w + 1152, w + 1184) == 0 {
-                        tlg_account_keychain_get(w + 1216, 27, w, w);
+                        tlg_account_keychain_get(w + 1216, 32, w, w);
                         lr_set(w + 1248, 1, 0, 0, 0);
                         if lr_cmp(w + 1216, w + 1248) == 1 {
-                            tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                            tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                             lr_bool(w + 1280);
                             lr_set(w + 1312, 1, 0, 0, 0);
                             if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -853,25 +862,25 @@ fn tlg_account_keychain_revoke_key(a: u64) -> u64 {
             }
         } else {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 18, a, w);
+            tlg_account_keychain_get(w + 1088, 21, a, w);
             lr_set(w + 1120, 1, 0, 0, 0);
             if lr_cmp(w + 1088, w + 1120) == 1 {
                 c = 1;
             }
             if c == 1 {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+                tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
                 lr_bool(w + 1088);
                 if lr_cmp(w + 1088, w) == 1 {
-                    tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                     if lr_cmp(w + 1120, w) != 1 {
-                        tlg_account_keychain_get(w + 1152, 22, w, w);
-                        tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                        tlg_account_keychain_get(w + 1152, 25, w, w);
+                        tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                         if lr_cmp(w + 1152, w + 1184) == 0 {
-                            tlg_account_keychain_get(w + 1216, 27, w, w);
+                            tlg_account_keychain_get(w + 1216, 32, w, w);
                             lr_set(w + 1248, 1, 0, 0, 0);
                             if lr_cmp(w + 1216, w + 1248) == 1 {
-                                tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                                tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                                 lr_bool(w + 1280);
                                 lr_set(w + 1312, 1, 0, 0, 0);
                                 if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -888,7 +897,7 @@ fn tlg_account_keychain_revoke_key(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 24, w, w);
+    tlg_account_keychain_get(w + 1056, 28, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -896,9 +905,9 @@ fn tlg_account_keychain_revoke_key(a: u64) -> u64 {
     if c == 1 {
     } else {
         c = 0;
-        tlg_account_keychain_get(w + 1056, 15, w, w);
+        tlg_account_keychain_get(w + 1056, 18, w, w);
         if lr_cmp(w + 1056, w) != 1 {
-            tlg_account_keychain_get(w + 1088, 15, w, w);
+            tlg_account_keychain_get(w + 1088, 18, w, w);
             if lr_cmp(w + 1088, a) == 1 {
                 c = 1;
             }
@@ -907,8 +916,8 @@ fn tlg_account_keychain_revoke_key(a: u64) -> u64 {
             return 1;
         }
     }
-    tlg_account_keychain_pforget(3, a, a + 32);
-    tlg_account_keychain_get(w + 1056, 3, a, a + 32);
+    tlg_account_keychain_pforget(6, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 6, a, a + 32);
     lr_copy(w + 32, w + 1056);
     c = 0;
     if lr_cmp(w + 32, w) != 1 {
@@ -917,12 +926,12 @@ fn tlg_account_keychain_revoke_key(a: u64) -> u64 {
     if c == 0 {
         return 11;
     }
-    tlg_account_keychain_put(2, a, a + 32, w);
-    tlg_account_keychain_put(3, a, a + 32, w);
-    tlg_account_keychain_put(4, a, a + 32, w);
-    lr_set(w + 1056, 1, 0, 0, 0);
-    tlg_account_keychain_put(5, a, a + 32, w + 1056);
+    tlg_account_keychain_put(5, a, a + 32, w);
     tlg_account_keychain_put(6, a, a + 32, w);
+    tlg_account_keychain_put(7, a, a + 32, w);
+    lr_set(w + 1056, 1, 0, 0, 0);
+    tlg_account_keychain_put(8, a, a + 32, w + 1056);
+    tlg_account_keychain_put(9, a, a + 32, w);
     return 0;
 }
 
@@ -930,13 +939,13 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
     c = 0;
-    tlg_account_keychain_get(w + 1056, 14, w, w);
+    tlg_account_keychain_get(w + 1056, 17, w, w);
     if lr_cmp(w + 1056, w) != 1 {
         c = 1;
     }
     if c == 1 {
         c = 0;
-        tlg_account_keychain_get(w + 1088, 26, w, w);
+        tlg_account_keychain_get(w + 1088, 30, w, w);
         if lr_cmp(w + 1088, w) == 1 {
             c = 1;
         }
@@ -949,18 +958,18 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+            tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
             lr_bool(w + 1088);
             if lr_cmp(w + 1088, w) == 1 {
-                tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                 if lr_cmp(w + 1120, w) != 1 {
-                    tlg_account_keychain_get(w + 1152, 22, w, w);
-                    tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1152, 25, w, w);
+                    tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                     if lr_cmp(w + 1152, w + 1184) == 0 {
-                        tlg_account_keychain_get(w + 1216, 27, w, w);
+                        tlg_account_keychain_get(w + 1216, 32, w, w);
                         lr_set(w + 1248, 1, 0, 0, 0);
                         if lr_cmp(w + 1216, w + 1248) == 1 {
-                            tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                            tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                             lr_bool(w + 1280);
                             lr_set(w + 1312, 1, 0, 0, 0);
                             if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -975,25 +984,25 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
             }
         } else {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 18, a, w);
+            tlg_account_keychain_get(w + 1088, 21, a, w);
             lr_set(w + 1120, 1, 0, 0, 0);
             if lr_cmp(w + 1088, w + 1120) == 1 {
                 c = 1;
             }
             if c == 1 {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+                tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
                 lr_bool(w + 1088);
                 if lr_cmp(w + 1088, w) == 1 {
-                    tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                     if lr_cmp(w + 1120, w) != 1 {
-                        tlg_account_keychain_get(w + 1152, 22, w, w);
-                        tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                        tlg_account_keychain_get(w + 1152, 25, w, w);
+                        tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                         if lr_cmp(w + 1152, w + 1184) == 0 {
-                            tlg_account_keychain_get(w + 1216, 27, w, w);
+                            tlg_account_keychain_get(w + 1216, 32, w, w);
                             lr_set(w + 1248, 1, 0, 0, 0);
                             if lr_cmp(w + 1216, w + 1248) == 1 {
-                                tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                                tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                                 lr_bool(w + 1280);
                                 lr_set(w + 1312, 1, 0, 0, 0);
                                 if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -1010,7 +1019,7 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 24, w, w);
+    tlg_account_keychain_get(w + 1056, 28, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -1018,9 +1027,9 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
     if c == 1 {
     } else {
         c = 0;
-        tlg_account_keychain_get(w + 1056, 15, w, w);
+        tlg_account_keychain_get(w + 1056, 18, w, w);
         if lr_cmp(w + 1056, w) != 1 {
-            tlg_account_keychain_get(w + 1088, 15, w, w);
+            tlg_account_keychain_get(w + 1088, 18, w, w);
             if lr_cmp(w + 1088, a) == 1 {
                 c = 1;
             }
@@ -1029,11 +1038,11 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
             return 1;
         }
     }
-    tlg_account_keychain_pforget(3, a, a + 32);
-    tlg_account_keychain_get(w + 1056, 3, a, a + 32);
+    tlg_account_keychain_pforget(6, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 6, a, a + 32);
     lr_copy(w + 32, w + 1056);
     c = 0;
-    tlg_account_keychain_get(w + 1056, 5, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 8, a, a + 32);
     lr_bool(w + 1056);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
@@ -1049,7 +1058,7 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
         return 11;
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 22, w, w);
+    tlg_account_keychain_get(w + 1056, 25, w, w);
     if lr_cmp(w + 1056, w + 32) == 0 {
         c = 1;
     }
@@ -1057,14 +1066,14 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
         return 12;
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 27, w, w);
+    tlg_account_keychain_get(w + 1056, 32, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
     }
     if c == 1 {
         c = 0;
-        tlg_account_keychain_get(w + 1056, 6, a, a + 32);
+        tlg_account_keychain_get(w + 1056, 9, a, a + 32);
         lr_bool(w + 1056);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
@@ -1074,37 +1083,37 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 4, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 7, a, a + 32);
     lr_bool(w + 1056);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
     if c == 1 {
         lr_set(w + 1056, 1, 0, 0, 0);
-        tlg_account_keychain_put(4, a, a + 32, w + 1056);
+        tlg_account_keychain_put(7, a, a + 32, w + 1056);
         c = 0;
-        tlg_account_keychain_get(w + 1056, 27, w, w);
+        tlg_account_keychain_get(w + 1056, 32, w, w);
         lr_set(w + 1088, 1, 0, 0, 0);
         if lr_cmp(w + 1056, w + 1088) == 1 {
             c = 1;
         }
         if c == 1 {
         } else {
-            tlg_account_keychain_put(6, a, a + 32, w);
+            tlg_account_keychain_put(9, a, a + 32, w);
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 25, w, w);
+    tlg_account_keychain_get(w + 1056, 29, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
     }
     if c == 1 {
-        tlg_account_keychain_put(7, a + 64, a + 96, a + 128);
+        tlg_account_keychain_put(10, a + 64, a + 96, a + 128);
     } else {
-        tlg_account_keychain_get(w + 1056, 7, a + 64, a + 96);
+        tlg_account_keychain_get(w + 1056, 10, a + 64, a + 96);
         lr_copy(w + 64, w + 1056);
-        tlg_account_keychain_get(w + 1056, 8, a + 64, a + 96);
+        tlg_account_keychain_get(w + 1056, 11, a + 64, a + 96);
         lr_copy(w + 96, w + 1056);
         c = 0;
         lr_set(w + 1056, 18446744073709551615, 18446744073709551615, 0, 0);
@@ -1114,8 +1123,8 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
         if c == 0 {
             return 8;
         }
-        tlg_account_keychain_put(7, a + 64, a + 96, a + 128);
-        tlg_account_keychain_put(8, a + 64, a + 96, a + 128);
+        tlg_account_keychain_put(10, a + 64, a + 96, a + 128);
+        tlg_account_keychain_put(11, a + 64, a + 96, a + 128);
     }
     return 0;
 }
@@ -1124,13 +1133,13 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
     c = 0;
-    tlg_account_keychain_get(w + 1056, 14, w, w);
+    tlg_account_keychain_get(w + 1056, 17, w, w);
     if lr_cmp(w + 1056, w) != 1 {
         c = 1;
     }
     if c == 1 {
         c = 0;
-        tlg_account_keychain_get(w + 1088, 26, w, w);
+        tlg_account_keychain_get(w + 1088, 30, w, w);
         if lr_cmp(w + 1088, w) == 1 {
             c = 1;
         }
@@ -1143,19 +1152,19 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
-            tlg_account_keychain_pforget(5, a, w + 1056);
-            tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+            tlg_account_keychain_pforget(8, a, w + 1056);
+            tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
             lr_bool(w + 1088);
             if lr_cmp(w + 1088, w) == 1 {
-                tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                 if lr_cmp(w + 1120, w) != 1 {
-                    tlg_account_keychain_get(w + 1152, 22, w, w);
-                    tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1152, 25, w, w);
+                    tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                     if lr_cmp(w + 1152, w + 1184) == 0 {
-                        tlg_account_keychain_get(w + 1216, 27, w, w);
+                        tlg_account_keychain_get(w + 1216, 32, w, w);
                         lr_set(w + 1248, 1, 0, 0, 0);
                         if lr_cmp(w + 1216, w + 1248) == 1 {
-                            tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                            tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                             lr_bool(w + 1280);
                             lr_set(w + 1312, 1, 0, 0, 0);
                             if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -1170,25 +1179,25 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
             }
         } else {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 18, a, w);
+            tlg_account_keychain_get(w + 1088, 21, a, w);
             lr_set(w + 1120, 1, 0, 0, 0);
             if lr_cmp(w + 1088, w + 1120) == 1 {
                 c = 1;
             }
             if c == 1 {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+                tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
                 lr_bool(w + 1088);
                 if lr_cmp(w + 1088, w) == 1 {
-                    tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                     if lr_cmp(w + 1120, w) != 1 {
-                        tlg_account_keychain_get(w + 1152, 22, w, w);
-                        tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                        tlg_account_keychain_get(w + 1152, 25, w, w);
+                        tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                         if lr_cmp(w + 1152, w + 1184) == 0 {
-                            tlg_account_keychain_get(w + 1216, 27, w, w);
+                            tlg_account_keychain_get(w + 1216, 32, w, w);
                             lr_set(w + 1248, 1, 0, 0, 0);
                             if lr_cmp(w + 1216, w + 1248) == 1 {
-                                tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                                tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                                 lr_bool(w + 1280);
                                 lr_set(w + 1312, 1, 0, 0, 0);
                                 if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -1205,7 +1214,7 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 24, w, w);
+    tlg_account_keychain_get(w + 1056, 28, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -1213,9 +1222,9 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
     if c == 1 {
     } else {
         c = 0;
-        tlg_account_keychain_get(w + 1056, 15, w, w);
+        tlg_account_keychain_get(w + 1056, 18, w, w);
         if lr_cmp(w + 1056, w) != 1 {
-            tlg_account_keychain_get(w + 1088, 15, w, w);
+            tlg_account_keychain_get(w + 1088, 18, w, w);
             if lr_cmp(w + 1088, a) == 1 {
                 c = 1;
             }
@@ -1225,8 +1234,8 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_pforget(5, a, a + 32);
-    tlg_account_keychain_get(w + 1056, 5, a, a + 32);
+    tlg_account_keychain_pforget(8, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 8, a, a + 32);
     lr_bool(w + 1056);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
@@ -1235,7 +1244,7 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
         return 6;
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 3, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 6, a, a + 32);
     if lr_cmp(w + 1056, w) != 1 {
         c = 1;
     }
@@ -1243,8 +1252,8 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
         return 11;
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 22, w, w);
-    tlg_account_keychain_get(w + 1088, 3, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 25, w, w);
+    tlg_account_keychain_get(w + 1088, 6, a, a + 32);
     if lr_cmp(w + 1056, w + 1088) == 0 {
         c = 1;
     }
@@ -1252,7 +1261,7 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
         return 12;
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 21, a + 96, w);
+    tlg_account_keychain_get(w + 1056, 24, a + 96, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -1260,9 +1269,9 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
         return 9;
     }
     lr_set(w + 1056, 1, 0, 0, 0);
-    tlg_account_keychain_put(12, a + 64, a + 96, w + 1056);
+    tlg_account_keychain_put(15, a + 64, a + 96, w + 1056);
     lr_set(w + 1056, 1, 0, 0, 0);
-    tlg_account_keychain_put(11, a + 64, w, w + 1056);
+    tlg_account_keychain_put(14, a + 64, w, w + 1056);
     return 0;
 }
 
@@ -1270,13 +1279,13 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
     c = 0;
-    tlg_account_keychain_get(w + 1056, 14, w, w);
+    tlg_account_keychain_get(w + 1056, 17, w, w);
     if lr_cmp(w + 1056, w) != 1 {
         c = 1;
     }
     if c == 1 {
         c = 0;
-        tlg_account_keychain_get(w + 1088, 26, w, w);
+        tlg_account_keychain_get(w + 1088, 30, w, w);
         if lr_cmp(w + 1088, w) == 1 {
             c = 1;
         }
@@ -1289,19 +1298,19 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
-            tlg_account_keychain_pforget(5, a, w + 1056);
-            tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+            tlg_account_keychain_pforget(8, a, w + 1056);
+            tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
             lr_bool(w + 1088);
             if lr_cmp(w + 1088, w) == 1 {
-                tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                 if lr_cmp(w + 1120, w) != 1 {
-                    tlg_account_keychain_get(w + 1152, 22, w, w);
-                    tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1152, 25, w, w);
+                    tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                     if lr_cmp(w + 1152, w + 1184) == 0 {
-                        tlg_account_keychain_get(w + 1216, 27, w, w);
+                        tlg_account_keychain_get(w + 1216, 32, w, w);
                         lr_set(w + 1248, 1, 0, 0, 0);
                         if lr_cmp(w + 1216, w + 1248) == 1 {
-                            tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                            tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                             lr_bool(w + 1280);
                             lr_set(w + 1312, 1, 0, 0, 0);
                             if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -1316,25 +1325,25 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
             }
         } else {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 18, a, w);
+            tlg_account_keychain_get(w + 1088, 21, a, w);
             lr_set(w + 1120, 1, 0, 0, 0);
             if lr_cmp(w + 1088, w + 1120) == 1 {
                 c = 1;
             }
             if c == 1 {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+                tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
                 lr_bool(w + 1088);
                 if lr_cmp(w + 1088, w) == 1 {
-                    tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+                    tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
                     if lr_cmp(w + 1120, w) != 1 {
-                        tlg_account_keychain_get(w + 1152, 22, w, w);
-                        tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                        tlg_account_keychain_get(w + 1152, 25, w, w);
+                        tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                         if lr_cmp(w + 1152, w + 1184) == 0 {
-                            tlg_account_keychain_get(w + 1216, 27, w, w);
+                            tlg_account_keychain_get(w + 1216, 32, w, w);
                             lr_set(w + 1248, 1, 0, 0, 0);
                             if lr_cmp(w + 1216, w + 1248) == 1 {
-                                tlg_account_keychain_get(w + 1280, 6, a, w + 1056);
+                                tlg_account_keychain_get(w + 1280, 9, a, w + 1056);
                                 lr_bool(w + 1280);
                                 lr_set(w + 1312, 1, 0, 0, 0);
                                 if lr_cmp(w + 1280, w + 1312) == 1 {
@@ -1351,7 +1360,7 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 24, w, w);
+    tlg_account_keychain_get(w + 1056, 28, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -1359,9 +1368,9 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
     if c == 1 {
     } else {
         c = 0;
-        tlg_account_keychain_get(w + 1056, 15, w, w);
+        tlg_account_keychain_get(w + 1056, 18, w, w);
         if lr_cmp(w + 1056, w) != 1 {
-            tlg_account_keychain_get(w + 1088, 15, w, w);
+            tlg_account_keychain_get(w + 1088, 18, w, w);
             if lr_cmp(w + 1088, a) == 1 {
                 c = 1;
             }
@@ -1371,8 +1380,8 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
         }
     }
     c = 0;
-    tlg_account_keychain_pforget(5, a, a + 32);
-    tlg_account_keychain_get(w + 1056, 5, a, a + 32);
+    tlg_account_keychain_pforget(8, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 8, a, a + 32);
     lr_bool(w + 1056);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
@@ -1381,7 +1390,7 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
         return 6;
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 3, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 6, a, a + 32);
     if lr_cmp(w + 1056, w) != 1 {
         c = 1;
     }
@@ -1389,8 +1398,8 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
         return 11;
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 22, w, w);
-    tlg_account_keychain_get(w + 1088, 3, a, a + 32);
+    tlg_account_keychain_get(w + 1056, 25, w, w);
+    tlg_account_keychain_get(w + 1088, 6, a, a + 32);
     if lr_cmp(w + 1056, w + 1088) == 0 {
         c = 1;
     }
@@ -1398,14 +1407,14 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
         return 12;
     }
     c = 0;
-    tlg_account_keychain_get(w + 1056, 11, a + 64, w);
+    tlg_account_keychain_get(w + 1056, 14, a + 64, w);
     lr_bool(w + 1056);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
     }
     if c == 1 {
-        tlg_account_keychain_put(12, a + 64, a + 96, w);
+        tlg_account_keychain_put(15, a + 64, a + 96, w);
     }
     return 0;
 }
@@ -1414,16 +1423,16 @@ fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
     c = 0;
-    tlg_account_keychain_get(w + 1056, 14, w, w);
+    tlg_account_keychain_get(w + 1056, 17, w, w);
     if lr_cmp(w + 1056, w) != 1 {
-        tlg_account_keychain_get(w + 1088, 15, w, w);
+        tlg_account_keychain_get(w + 1088, 18, w, w);
         if lr_cmp(a, w + 1088) == 1 {
             c = 1;
         }
     }
     if c == 1 {
         c = 0;
-        tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+        tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
         lr_bool(w + 1088);
         if lr_cmp(w + 1088, w) == 1 {
             c = 1;
@@ -1432,7 +1441,7 @@ fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
             return 6;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1088, 3, a, w + 1056);
+        tlg_account_keychain_get(w + 1088, 6, a, w + 1056);
         if lr_cmp(w + 1088, w) != 1 {
             c = 1;
         }
@@ -1440,8 +1449,8 @@ fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
             return 11;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1088, 22, w, w);
-        tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+        tlg_account_keychain_get(w + 1088, 25, w, w);
+        tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
         if lr_cmp(w + 1088, w + 1120) == 0 {
             c = 1;
         }
@@ -1449,7 +1458,7 @@ fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
             return 12;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1088, 4, a, w + 1056);
+        tlg_account_keychain_get(w + 1088, 7, a, w + 1056);
         lr_bool(w + 1088);
         lr_set(w + 1120, 1, 0, 0, 0);
         if lr_cmp(w + 1088, w + 1120) == 1 {
@@ -1457,20 +1466,20 @@ fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 9, a + 32, a + 64);
+            tlg_account_keychain_get(w + 1088, 12, a + 32, a + 64);
             if lr_cmp(w + 1088, w) != 1 {
                 c = 1;
             }
             if c == 1 {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 22, w, w);
-                tlg_account_keychain_get(w + 1120, 10, a + 32, a + 64);
+                tlg_account_keychain_get(w + 1088, 25, w, w);
+                tlg_account_keychain_get(w + 1120, 13, a + 32, a + 64);
                 if lr_cmp(w + 1088, w + 1120) != 0 {
                     c = 1;
                 }
                 if c == 1 {
                     c = 0;
-                    tlg_account_keychain_get(w + 1088, 22, w, w);
+                    tlg_account_keychain_get(w + 1088, 25, w, w);
                     if lr_cmp(a + 128, w + 1088) == 2 {
                         c = 1;
                     }
@@ -1478,11 +1487,11 @@ fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
                         return 13;
                     }
                     c = 0;
-                    tlg_account_keychain_get(w + 1088, 22, w, w);
+                    tlg_account_keychain_get(w + 1088, 25, w, w);
                     if lr_sub(w + 1120, a + 128, w + 1088) != 0 {
                         return LR_FAULT;
                     }
-                    tlg_account_keychain_get(w + 1152, 9, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1152, 12, a + 32, a + 64);
                     if lr_cmp(w + 1120, w + 1152) != 2 {
                         c = 1;
                     }
@@ -1490,14 +1499,14 @@ fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
                         return 13;
                     }
                     c = 0;
-                    tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
                     if lr_cmp(a + 96, w + 1088) != 2 {
                         c = 1;
                     }
                     if c == 0 {
                         return 14;
                     }
-                    tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
                     if lr_sub(w + 1120, w + 1088, a + 96) != 0 {
                         return LR_FAULT;
                     }
@@ -1508,14 +1517,14 @@ fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
                     }
                     if c == 1 {
                         lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-                        tlg_account_keychain_put(7, a + 32, a + 64, w + 1088);
+                        tlg_account_keychain_put(10, a + 32, a + 64, w + 1088);
                     } else {
-                        tlg_account_keychain_put(7, a + 32, a + 64, w + 32);
+                        tlg_account_keychain_put(10, a + 32, a + 64, w + 32);
                     }
-                    tlg_account_keychain_put(10, a + 32, a + 64, a + 128);
+                    tlg_account_keychain_put(13, a + 32, a + 64, a + 128);
                 } else {
                     c = 0;
-                    tlg_account_keychain_get(w + 1088, 7, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1088, 10, a + 32, a + 64);
                     lr_set(w + 1120, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
                     if lr_cmp(w + 1088, w + 1120) == 1 {
                         c = 1;
@@ -1530,14 +1539,14 @@ fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
                         }
                     } else {
                         c = 0;
-                        tlg_account_keychain_get(w + 1088, 7, a + 32, a + 64);
+                        tlg_account_keychain_get(w + 1088, 10, a + 32, a + 64);
                         if lr_cmp(a + 96, w + 1088) != 2 {
                             c = 1;
                         }
                         if c == 0 {
                             return 14;
                         }
-                        tlg_account_keychain_get(w + 1088, 7, a + 32, a + 64);
+                        tlg_account_keychain_get(w + 1088, 10, a + 32, a + 64);
                         if lr_sub(w + 1120, w + 1088, a + 96) != 0 {
                             return LR_FAULT;
                         }
@@ -1548,26 +1557,26 @@ fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
                         }
                         if c == 1 {
                             lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-                            tlg_account_keychain_put(7, a + 32, a + 64, w + 1088);
+                            tlg_account_keychain_put(10, a + 32, a + 64, w + 1088);
                         } else {
-                            tlg_account_keychain_put(7, a + 32, a + 64, w + 64);
+                            tlg_account_keychain_put(10, a + 32, a + 64, w + 64);
                         }
                     }
                 }
             } else {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 7, a + 32, a + 64);
+                tlg_account_keychain_get(w + 1088, 10, a + 32, a + 64);
                 if lr_cmp(a + 96, w + 1088) != 2 {
                     c = 1;
                 }
                 if c == 0 {
                     return 14;
                 }
-                tlg_account_keychain_get(w + 1088, 7, a + 32, a + 64);
+                tlg_account_keychain_get(w + 1088, 10, a + 32, a + 64);
                 if lr_sub(w + 1120, w + 1088, a + 96) != 0 {
                     return LR_FAULT;
                 }
-                tlg_account_keychain_put(7, a + 32, a + 64, w + 1120);
+                tlg_account_keychain_put(10, a + 32, a + 64, w + 1120);
             }
         }
     }
@@ -1578,9 +1587,9 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
     c = 0;
-    tlg_account_keychain_get(w + 1056, 14, w, w);
+    tlg_account_keychain_get(w + 1056, 17, w, w);
     if lr_cmp(w + 1056, w) != 1 {
-        tlg_account_keychain_get(w + 1088, 15, w, w);
+        tlg_account_keychain_get(w + 1088, 18, w, w);
         if lr_cmp(a, w + 1088) == 1 {
             if lr_cmp(a + 128, a + 96) == 2 {
                 c = 1;
@@ -1593,7 +1602,7 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
         }
         lr_copy(w + 32, w + 1088);
         c = 0;
-        tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+        tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
         lr_bool(w + 1088);
         if lr_cmp(w + 1088, w) == 1 {
             c = 1;
@@ -1602,7 +1611,7 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
             return 6;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1088, 3, a, w + 1056);
+        tlg_account_keychain_get(w + 1088, 6, a, w + 1056);
         if lr_cmp(w + 1088, w) != 1 {
             c = 1;
         }
@@ -1610,8 +1619,8 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
             return 11;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1088, 22, w, w);
-        tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+        tlg_account_keychain_get(w + 1088, 25, w, w);
+        tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
         if lr_cmp(w + 1088, w + 1120) == 0 {
             c = 1;
         }
@@ -1619,7 +1628,7 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
             return 12;
         }
         c = 0;
-        tlg_account_keychain_get(w + 1088, 4, a, w + 1056);
+        tlg_account_keychain_get(w + 1088, 7, a, w + 1056);
         lr_bool(w + 1088);
         lr_set(w + 1120, 1, 0, 0, 0);
         if lr_cmp(w + 1088, w + 1120) == 1 {
@@ -1627,20 +1636,20 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 9, a + 32, a + 64);
+            tlg_account_keychain_get(w + 1088, 12, a + 32, a + 64);
             if lr_cmp(w + 1088, w) != 1 {
                 c = 1;
             }
             if c == 1 {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 22, w, w);
-                tlg_account_keychain_get(w + 1120, 10, a + 32, a + 64);
+                tlg_account_keychain_get(w + 1088, 25, w, w);
+                tlg_account_keychain_get(w + 1120, 13, a + 32, a + 64);
                 if lr_cmp(w + 1088, w + 1120) != 0 {
                     c = 1;
                 }
                 if c == 1 {
                     c = 0;
-                    tlg_account_keychain_get(w + 1088, 22, w, w);
+                    tlg_account_keychain_get(w + 1088, 25, w, w);
                     if lr_cmp(a + 160, w + 1088) == 2 {
                         c = 1;
                     }
@@ -1648,11 +1657,11 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
                         return 13;
                     }
                     c = 0;
-                    tlg_account_keychain_get(w + 1088, 22, w, w);
+                    tlg_account_keychain_get(w + 1088, 25, w, w);
                     if lr_sub(w + 1120, a + 160, w + 1088) != 0 {
                         return LR_FAULT;
                     }
-                    tlg_account_keychain_get(w + 1152, 9, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1152, 12, a + 32, a + 64);
                     if lr_cmp(w + 1120, w + 1152) != 2 {
                         c = 1;
                     }
@@ -1660,14 +1669,14 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
                         return 13;
                     }
                     c = 0;
-                    tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
                     if lr_cmp(w + 32, w + 1088) != 2 {
                         c = 1;
                     }
                     if c == 0 {
                         return 14;
                     }
-                    tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
                     if lr_sub(w + 1120, w + 1088, w + 32) != 0 {
                         return LR_FAULT;
                     }
@@ -1678,14 +1687,14 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
                     }
                     if c == 1 {
                         lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-                        tlg_account_keychain_put(7, a + 32, a + 64, w + 1088);
+                        tlg_account_keychain_put(10, a + 32, a + 64, w + 1088);
                     } else {
-                        tlg_account_keychain_put(7, a + 32, a + 64, w + 64);
+                        tlg_account_keychain_put(10, a + 32, a + 64, w + 64);
                     }
-                    tlg_account_keychain_put(10, a + 32, a + 64, a + 160);
+                    tlg_account_keychain_put(13, a + 32, a + 64, a + 160);
                 } else {
                     c = 0;
-                    tlg_account_keychain_get(w + 1088, 7, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1088, 10, a + 32, a + 64);
                     lr_set(w + 1120, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
                     if lr_cmp(w + 1088, w + 1120) == 1 {
                         c = 1;
@@ -1700,14 +1709,14 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
                         }
                     } else {
                         c = 0;
-                        tlg_account_keychain_get(w + 1088, 7, a + 32, a + 64);
+                        tlg_account_keychain_get(w + 1088, 10, a + 32, a + 64);
                         if lr_cmp(w + 32, w + 1088) != 2 {
                             c = 1;
                         }
                         if c == 0 {
                             return 14;
                         }
-                        tlg_account_keychain_get(w + 1088, 7, a + 32, a + 64);
+                        tlg_account_keychain_get(w + 1088, 10, a + 32, a + 64);
                         if lr_sub(w + 1120, w + 1088, w + 32) != 0 {
                             return LR_FAULT;
                         }
@@ -1718,26 +1727,26 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
                         }
                         if c == 1 {
                             lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-                            tlg_account_keychain_put(7, a + 32, a + 64, w + 1088);
+                            tlg_account_keychain_put(10, a + 32, a + 64, w + 1088);
                         } else {
-                            tlg_account_keychain_put(7, a + 32, a + 64, w + 96);
+                            tlg_account_keychain_put(10, a + 32, a + 64, w + 96);
                         }
                     }
                 }
             } else {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 7, a + 32, a + 64);
+                tlg_account_keychain_get(w + 1088, 10, a + 32, a + 64);
                 if lr_cmp(w + 32, w + 1088) != 2 {
                     c = 1;
                 }
                 if c == 0 {
                     return 14;
                 }
-                tlg_account_keychain_get(w + 1088, 7, a + 32, a + 64);
+                tlg_account_keychain_get(w + 1088, 10, a + 32, a + 64);
                 if lr_sub(w + 1120, w + 1088, w + 32) != 0 {
                     return LR_FAULT;
                 }
-                tlg_account_keychain_put(7, a + 32, a + 64, w + 1120);
+                tlg_account_keychain_put(10, a + 32, a + 64, w + 1120);
             }
         }
     }
@@ -1748,24 +1757,24 @@ fn tlg_account_keychain_refund_spending_limit(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
     c = 0;
-    tlg_account_keychain_get(w + 1056, 14, w, w);
+    tlg_account_keychain_get(w + 1056, 17, w, w);
     if lr_cmp(w + 1056, w) != 1 {
-        tlg_account_keychain_get(w + 1088, 15, w, w);
+        tlg_account_keychain_get(w + 1088, 18, w, w);
         if lr_cmp(a, w + 1088) == 1 {
             c = 1;
         }
     }
     if c == 1 {
         c = 0;
-        tlg_account_keychain_get(w + 1088, 5, a, w + 1056);
+        tlg_account_keychain_get(w + 1088, 8, a, w + 1056);
         lr_bool(w + 1088);
         if lr_cmp(w + 1088, w) == 1 {
-            tlg_account_keychain_get(w + 1120, 3, a, w + 1056);
+            tlg_account_keychain_get(w + 1120, 6, a, w + 1056);
             if lr_cmp(w + 1120, w) != 1 {
-                tlg_account_keychain_get(w + 1152, 22, w, w);
-                tlg_account_keychain_get(w + 1184, 3, a, w + 1056);
+                tlg_account_keychain_get(w + 1152, 25, w, w);
+                tlg_account_keychain_get(w + 1184, 6, a, w + 1056);
                 if lr_cmp(w + 1152, w + 1184) == 0 {
-                    tlg_account_keychain_get(w + 1216, 4, a, w + 1056);
+                    tlg_account_keychain_get(w + 1216, 7, a, w + 1056);
                     lr_bool(w + 1216);
                     lr_set(w + 1248, 1, 0, 0, 0);
                     if lr_cmp(w + 1216, w + 1248) == 1 {
@@ -1776,9 +1785,9 @@ fn tlg_account_keychain_refund_spending_limit(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
-            tlg_account_keychain_get(w + 1088, 9, a + 32, a + 64);
+            tlg_account_keychain_get(w + 1088, 12, a + 32, a + 64);
             if lr_cmp(w + 1088, w) != 1 {
-                tlg_account_keychain_get(w + 1120, 7, a + 32, a + 64);
+                tlg_account_keychain_get(w + 1120, 10, a + 32, a + 64);
                 lr_set(w + 1152, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
                 if lr_cmp(w + 1120, w + 1152) == 1 {
                     c = 1;
@@ -1786,29 +1795,29 @@ fn tlg_account_keychain_refund_spending_limit(a: u64) -> u64 {
             }
             if c == 1 {
                 c = 0;
-                tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
+                tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
                 if lr_cmp(w + 1088, w) == 1 {
                     c = 1;
                 }
                 if c == 1 {
-                    tlg_account_keychain_put(7, a + 32, a + 64, a + 96);
+                    tlg_account_keychain_put(10, a + 32, a + 64, a + 96);
                 } else {
                     c = 0;
-                    tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
                     if lr_cmp(a + 96, w + 1088) != 2 {
                         c = 1;
                     }
                     if c == 1 {
-                        tlg_account_keychain_put(7, a + 32, a + 64, a + 96);
+                        tlg_account_keychain_put(10, a + 32, a + 64, a + 96);
                     } else {
-                        tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
-                        tlg_account_keychain_put(7, a + 32, a + 64, w + 1088);
+                        tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
+                        tlg_account_keychain_put(10, a + 32, a + 64, w + 1088);
                     }
                 }
             } else {
                 c = 0;
                 lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-                tlg_account_keychain_get(w + 1120, 7, a + 32, a + 64);
+                tlg_account_keychain_get(w + 1120, 10, a + 32, a + 64);
                 if lr_sub(w + 1152, w + 1088, w + 1120) != 0 {
                     return LR_FAULT;
                 }
@@ -1816,53 +1825,225 @@ fn tlg_account_keychain_refund_spending_limit(a: u64) -> u64 {
                     c = 1;
                 }
                 if c == 1 {
-                    tlg_account_keychain_get(w + 1088, 7, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1088, 10, a + 32, a + 64);
                     if lr_add(w + 1120, w + 1088, a + 96) != 0 {
                         return LR_FAULT;
                     }
                     lr_copy(w + 32, w + 1120);
                     c = 0;
-                    tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
                     if lr_cmp(w + 1088, w) == 1 {
                         c = 1;
                     }
                     if c == 1 {
-                        tlg_account_keychain_put(7, a + 32, a + 64, w + 32);
+                        tlg_account_keychain_put(10, a + 32, a + 64, w + 32);
                     } else {
                         c = 0;
-                        tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
+                        tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
                         if lr_cmp(w + 32, w + 1088) != 2 {
                             c = 1;
                         }
                         if c == 1 {
-                            tlg_account_keychain_put(7, a + 32, a + 64, w + 32);
+                            tlg_account_keychain_put(10, a + 32, a + 64, w + 32);
                         } else {
-                            tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
-                            tlg_account_keychain_put(7, a + 32, a + 64, w + 1088);
+                            tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
+                            tlg_account_keychain_put(10, a + 32, a + 64, w + 1088);
                         }
                     }
                 } else {
                     c = 0;
-                    tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
+                    tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
                     if lr_cmp(w + 1088, w) == 1 {
                         c = 1;
                     }
                     if c == 1 {
                         lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-                        tlg_account_keychain_put(7, a + 32, a + 64, w + 1088);
+                        tlg_account_keychain_put(10, a + 32, a + 64, w + 1088);
                     } else {
                         c = 0;
                         lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-                        tlg_account_keychain_get(w + 1120, 8, a + 32, a + 64);
+                        tlg_account_keychain_get(w + 1120, 11, a + 32, a + 64);
                         if lr_cmp(w + 1088, w + 1120) != 2 {
                             c = 1;
                         }
                         if c == 1 {
                             lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-                            tlg_account_keychain_put(7, a + 32, a + 64, w + 1088);
+                            tlg_account_keychain_put(10, a + 32, a + 64, w + 1088);
                         } else {
-                            tlg_account_keychain_get(w + 1088, 8, a + 32, a + 64);
-                            tlg_account_keychain_put(7, a + 32, a + 64, w + 1088);
+                            tlg_account_keychain_get(w + 1088, 11, a + 32, a + 64);
+                            tlg_account_keychain_put(10, a + 32, a + 64, w + 1088);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+fn tlg_account_keychain_get_key(a: u64) -> u64 {
+    let w = tlg_account_keychain_ws();
+    let c = 0;
+    tlg_account_keychain_get(w + 1056, 6, a, a + 32);
+    lr_copy(w + 32, w + 1056);
+    c = 0;
+    tlg_account_keychain_get(w + 1056, 8, a, a + 32);
+    lr_bool(w + 1056);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        lr_set(w + 1056, 1, 0, 0, 0);
+        tlg_account_keychain_put(4, w, w, w + 1056);
+    } else {
+        tlg_account_keychain_put(4, w, w, w);
+    }
+    c = 0;
+    if lr_cmp(w + 32, w) != 1 {
+        tlg_account_keychain_get(w + 1056, 8, a, a + 32);
+        lr_bool(w + 1056);
+        if lr_cmp(w + 1056, w) == 1 {
+            c = 1;
+        }
+    }
+    if c == 1 {
+        tlg_account_keychain_get(w + 1056, 5, a, a + 32);
+        tlg_account_keychain_put(2, w, w, w + 1056);
+        tlg_account_keychain_put(0, w, w, a + 32);
+        tlg_account_keychain_put(3, w, w, w + 32);
+        c = 0;
+        tlg_account_keychain_get(w + 1056, 7, a, a + 32);
+        lr_bool(w + 1056);
+        lr_set(w + 1088, 1, 0, 0, 0);
+        if lr_cmp(w + 1056, w + 1088) == 1 {
+            c = 1;
+        }
+        if c == 1 {
+            lr_set(w + 1056, 1, 0, 0, 0);
+            tlg_account_keychain_put(1, w, w, w + 1056);
+        } else {
+            tlg_account_keychain_put(1, w, w, w);
+        }
+    } else {
+        tlg_account_keychain_put(2, w, w, w);
+        tlg_account_keychain_put(0, w, w, w);
+        tlg_account_keychain_put(3, w, w, w);
+        tlg_account_keychain_put(1, w, w, w);
+    }
+    return 0;
+}
+
+fn tlg_account_keychain_get_remaining_limit(a: u64) -> u64 {
+    let w = tlg_account_keychain_ws();
+    let c = 0;
+    tlg_account_keychain_put(2, w, w, w);
+    tlg_account_keychain_put(3, w, w, w);
+    c = 0;
+    tlg_account_keychain_get(w + 1056, 28, w, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        tlg_account_keychain_get(w + 1056, 10, a + 96, a + 64);
+        tlg_account_keychain_put(2, w, w, w + 1056);
+    } else {
+        c = 0;
+        tlg_account_keychain_get(w + 1056, 29, w, w);
+        lr_set(w + 1088, 1, 0, 0, 0);
+        if lr_cmp(w + 1056, w + 1088) == 1 {
+            c = 1;
+        }
+        if c == 1 {
+            tlg_account_keychain_get(w + 1056, 6, a, a + 32);
+            lr_copy(w + 32, w + 1056);
+            c = 0;
+            tlg_account_keychain_get(w + 1056, 8, a, a + 32);
+            lr_bool(w + 1056);
+            if lr_cmp(w + 1056, w) == 1 {
+                if lr_cmp(w + 32, w) != 1 {
+                    c = 1;
+                }
+            }
+            if c == 1 {
+                tlg_account_keychain_get(w + 1056, 10, a + 96, a + 64);
+                tlg_account_keychain_put(2, w, w, w + 1056);
+            }
+        } else {
+            c = 0;
+            if lr_cmp(a + 32, w) != 1 {
+                c = 1;
+            }
+            if c == 1 {
+                tlg_account_keychain_get(w + 1056, 6, a, a + 32);
+                lr_copy(w + 64, w + 1056);
+                c = 0;
+                tlg_account_keychain_get(w + 1056, 8, a, a + 32);
+                lr_bool(w + 1056);
+                if lr_cmp(w + 1056, w) == 1 {
+                    if lr_cmp(w + 64, w) != 1 {
+                        tlg_account_keychain_get(w + 1088, 25, w, w);
+                        if lr_cmp(w + 1088, w + 64) == 0 {
+                            c = 1;
+                        }
+                    }
+                }
+                if c == 1 {
+                    tlg_account_keychain_get(w + 1056, 10, a + 96, a + 64);
+                    lr_copy(w + 96, w + 1056);
+                    tlg_account_keychain_put(2, w, w, w + 96);
+                    c = 0;
+                    tlg_account_keychain_get(w + 1056, 29, w, w);
+                    if lr_cmp(w + 1056, w) == 1 {
+                        c = 1;
+                    }
+                    if c == 1 {
+                        tlg_account_keychain_get(w + 1056, 12, a + 96, a + 64);
+                        lr_copy(w + 128, w + 1056);
+                        c = 0;
+                        if lr_cmp(w + 128, w) != 1 {
+                            c = 1;
+                        }
+                        if c == 1 {
+                            c = 0;
+                            tlg_account_keychain_get(w + 1056, 31, w, w);
+                            if lr_cmp(w + 1056, w) == 1 {
+                                lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
+                                if lr_cmp(w + 96, w + 1088) == 1 {
+                                    c = 1;
+                                }
+                            }
+                            if c == 1 {
+                                tlg_account_keychain_put(2, w, w, w);
+                            }
+                            tlg_account_keychain_pforget(13, a + 96, a + 64);
+                            tlg_account_keychain_get(w + 1056, 13, a + 96, a + 64);
+                            lr_copy(w + 160, w + 1056);
+                            c = 0;
+                            tlg_account_keychain_get(w + 1056, 25, w, w);
+                            if lr_cmp(w + 1056, w + 160) == 0 {
+                                c = 1;
+                            }
+                            if c == 1 {
+                                tlg_account_keychain_put(3, w, w, w + 160);
+                            } else {
+                                tlg_account_keychain_get(w + 1056, 27, w, w);
+                                tlg_account_keychain_put(3, w, w, w + 1056);
+                                tlg_account_keychain_pforget(13, a + 96, a + 64);
+                                tlg_account_keychain_get(w + 1056, 13, a + 96, a + 64);
+                                lr_copy(w + 192, w + 1056);
+                                c = 0;
+                                if lr_cmp(w + 192, w + 160) == 1 {
+                                    c = 1;
+                                }
+                                if c == 0 {
+                                    return 15;
+                                }
+                                tlg_account_keychain_get(w + 1056, 11, a + 96, a + 64);
+                                lr_copy(w + 224, w + 1056);
+                                tlg_account_keychain_put(2, w, w, w + 224);
+                            }
                         }
                     }
                 }
@@ -1879,7 +2060,8 @@ var tlg_account_keychain_w: u64;
         tlg_account_keychain_w = arena_alloc(1344);
         lr_zero(tlg_account_keychain_w);
         lr_set(tlg_account_keychain_w + 544, 18446744073709551615, 0, 0, 0);
-        lr_set(tlg_account_keychain_w + 576, 3, 0, 0, 0);
+        lr_set(tlg_account_keychain_w + 576, 0, 0, 0, 0);
+        lr_set(tlg_account_keychain_w + 608, 3, 0, 0, 0);
     }
     return tlg_account_keychain_w;
 }
@@ -1937,6 +2119,12 @@ fn tlg_account_keychain_call(op: u64, a: u64) -> u64 {
     if op == 15 {
         return tlg_account_keychain_refund_spending_limit(a);
     }
+    if op == 16 {
+        return tlg_account_keychain_get_key(a);
+    }
+    if op == 17 {
+        return tlg_account_keychain_get_remaining_limit(a);
+    }
     return LR_FAULT;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
@@ -1944,6 +2132,7 @@ fn tlg_account_keychain_call(op: u64, a: u64) -> u64 {
 var tlg_account_keychain_nb: u64;
 var tlg_account_keychain_m: u64;
 var tlg_account_keychain_err: u64;
+var tlg_account_keychain_gx: [u8; 128];
 var tlg_account_keychain_tl: u64;
 var tlg_account_keychain_td: u64;
 var tlg_account_keychain_pb: u64;
@@ -1957,6 +2146,7 @@ var tlg_account_keychain_in_invalid_allow_any_with_scopes: u64;
 var tlg_account_keychain_in_scope_invalid: u64;
 var tlg_account_keychain_in_block_timestamp: u64;
 var tlg_account_keychain_in_limit_key_of: [u8; 32];
+var tlg_account_keychain_in_next_end_of: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
 fn tlg_account_keychain_nw() -> u64 {
@@ -2066,6 +2256,15 @@ fn tlg_account_keychain_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_account_keychain_S_out_bool {
         return lr_copy(d, tlg_account_keychain_nw() + 672);
     }
+    if s == tlg_account_keychain_S_out_sig {
+        return lr_copy(d, tlg_account_keychain_nw() + 704);
+    }
+    if s == tlg_account_keychain_S_out_exp {
+        return lr_copy(d, tlg_account_keychain_nw() + 736);
+    }
+    if s == tlg_account_keychain_S_out_rev {
+        return lr_copy(d, bufaddr(tlg_account_keychain_gx) + 0);
+    }
     if s == tlg_account_keychain_S_invalid_parent {
         return lr_set(d, tlg_account_keychain_in_invalid_parent, 0, 0, 0);
     }
@@ -2106,6 +2305,9 @@ fn tlg_account_keychain_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_account_keychain_S_limit_key_of {
         return w_from_be(d, bufaddr(tlg_account_keychain_in_limit_key_of), 0, 32);
     }
+    if s == tlg_account_keychain_S_next_end_of {
+        return lr_set(d, tlg_account_keychain_in_next_end_of, 0, 0, 0);
+    }
     if s == tlg_account_keychain_S_pre_t2 {
         return lr_set(d, gas_tempo < Fork.T2, 0, 0, 0);
     }
@@ -2114,6 +2316,9 @@ fn tlg_account_keychain_slot(s: u64, k0: u64, k1: u64) -> u64 {
     }
     if s == tlg_account_keychain_S_pre_t6 {
         return lr_set(d, gas_tempo < Fork.T6, 0, 0, 0);
+    }
+    if s == tlg_account_keychain_S_pre_t7 {
+        return lr_set(d, gas_tempo < Fork.T7, 0, 0, 0);
     }
     if s == tlg_account_keychain_S_pre_t14 {
         return lr_set(d, gas_tempo < Fork.T14, 0, 0, 0);
@@ -2171,6 +2376,15 @@ fn tlg_account_keychain_slot(s: u64, k0: u64, k1: u64) -> u64 {
     }
     if s == tlg_account_keychain_S_out_bool {
         return lr_copy(tlg_account_keychain_nw() + 672, v);
+    }
+    if s == tlg_account_keychain_S_out_sig {
+        return lr_copy(tlg_account_keychain_nw() + 704, v);
+    }
+    if s == tlg_account_keychain_S_out_exp {
+        return lr_copy(tlg_account_keychain_nw() + 736, v);
+    }
+    if s == tlg_account_keychain_S_out_rev {
+        return lr_copy(bufaddr(tlg_account_keychain_gx) + 0, v);
     }
     if s == tlg_account_keychain_S_transaction_key {
         return tlg_account_keychain_tsput(4, v);
@@ -2484,6 +2698,122 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_KC, inp, n) == 0 {
         return np_rev_empty();
     }
+    if sel == 0xbc298553 {
+        if np_need(n, 2) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_account_keychain_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        tlg_account_keychain_m = 1;
+        tlg_account_keychain_err = NP_OK;
+        let e = tlg_account_keychain_get_key(a);
+        tlg_account_keychain_m = 0;
+        if e == 0 || tlg_account_keychain_td != 0 {
+            tlg_account_keychain_tflush();
+        }
+        tlg_account_keychain_tl = 0;
+        tlg_account_keychain_td = 0;
+        tlg_account_keychain_tsl = 0;
+        if e == 0 || tlg_account_keychain_pd != 0 {
+            tlg_account_keychain_pflush();
+        }
+        tlg_account_keychain_pl = 0;
+        tlg_account_keychain_pd = 0;
+        r = tlg_account_keychain_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_account_keychain_nw() + 704);
+        w_to_be(o, 32, tlg_account_keychain_nw() + 640);
+        w_to_be(o, 64, tlg_account_keychain_nw() + 736);
+        w_to_be(o, 96, tlg_account_keychain_nw() + 672);
+        w_to_be(o, 128, bufaddr(tlg_account_keychain_gx) + 0);
+        np_out_len = 160;
+        return NP_OK;
+    }
+    if sel == 0x63b4290d && gas_tempo >= Fork.T3 {
+        return np_unknown_sel(sel);
+    }
+    if sel == 0x63b4290d {
+        if np_need(n, 3) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_account_keychain_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, 2), 12, 20);
+        r = np_kc_host_rl(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_account_keychain_get(a + 96, tlg_account_keychain_S_limit_key_of, a, a);
+        tlg_account_keychain_m = 1;
+        tlg_account_keychain_err = NP_OK;
+        let e = tlg_account_keychain_get_remaining_limit(a);
+        tlg_account_keychain_m = 0;
+        if e == 0 || tlg_account_keychain_td != 0 {
+            tlg_account_keychain_tflush();
+        }
+        tlg_account_keychain_tl = 0;
+        tlg_account_keychain_td = 0;
+        tlg_account_keychain_tsl = 0;
+        if e == 0 || tlg_account_keychain_pd != 0 {
+            tlg_account_keychain_pflush();
+        }
+        tlg_account_keychain_pl = 0;
+        tlg_account_keychain_pd = 0;
+        r = tlg_account_keychain_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_account_keychain_nw() + 704);
+        np_out_len = 32;
+        return NP_OK;
+    }
+    if sel == 0xa7f72cab && gas_tempo < Fork.T3 {
+        return np_unknown_sel(sel);
+    }
+    if sel == 0xa7f72cab {
+        if np_need(n, 3) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_account_keychain_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, 2), 12, 20);
+        r = np_kc_host_rl(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_account_keychain_get(a + 96, tlg_account_keychain_S_limit_key_of, a, a);
+        tlg_account_keychain_m = 1;
+        tlg_account_keychain_err = NP_OK;
+        let e = tlg_account_keychain_get_remaining_limit(a);
+        tlg_account_keychain_m = 0;
+        if e == 0 || tlg_account_keychain_td != 0 {
+            tlg_account_keychain_tflush();
+        }
+        tlg_account_keychain_tl = 0;
+        tlg_account_keychain_td = 0;
+        tlg_account_keychain_tsl = 0;
+        if e == 0 || tlg_account_keychain_pd != 0 {
+            tlg_account_keychain_pflush();
+        }
+        tlg_account_keychain_pl = 0;
+        tlg_account_keychain_pd = 0;
+        r = tlg_account_keychain_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_account_keychain_nw() + 704);
+        w_to_be(o, 32, tlg_account_keychain_nw() + 736);
+        np_out_len = 64;
+        return NP_OK;
+    }
     if sel == 0x9009a18d && gas_tempo < Fork.T6 {
         return np_unknown_sel(sel);
     }
@@ -2751,6 +3081,9 @@ fn tlg_account_keychain_rev(e: u64) -> u64 {
     }
     if e == tlg_account_keychain_E_KeyAuthorizationWitnessAlreadyBurned {
         return np_rev(0xc96f8deb);
+    }
+    if e == tlg_account_keychain_E_Unreachable {
+        return np_rev(0xdead0001);
     }
     if e != 0 {
         // unreachable: the checker proved the op faults nowhere, and
