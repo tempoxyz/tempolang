@@ -1503,8 +1503,11 @@ fn state_fork_skip(on: u64) -> u64 {
 
 // A forked builder (node/propose.tl pr_fx_child): its trie inserts copy
 // the paths they change into fresh pages instead of writing the ones it
-// shares with its parent (store/mpt_mem.tl mm_cow_mark).
-fn state_cow_own() -> u64 { return mm_cow_mark(); }
+// shares with its parent (store/mpt_mem.tl mm_cow_mark), and its new slot
+// entries go in the overlay (st_x_on): each in the big table cost the
+// builder a copy-on-write fault and a 4 KiB copy on a random page of it
+// (one a new slot, ~8% of a build's time at 60k tx/s offered).
+fn state_cow_own() -> u64 { st_x_on(); return mm_cow_mark(); }
 
 fn state_root(out32: u64) -> u64 {
     if st_ready == 0 {
