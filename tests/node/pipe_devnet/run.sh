@@ -106,8 +106,11 @@ one() { # one <out> <files under src-tl>: build0 with the seed compiler (scripts
 KEYS=$CACHE/keys-$TLB; LOAD=$CACHE/load-$TLB
 one "$KEYS" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
 one "$LOAD" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
-TREE=$(git rev-parse --short=12 HEAD)$(git status --porcelain -- src-tl seed scripts/node-devnet | grep -q . && echo "-dirty$(git diff -- src-tl seed scripts/node-devnet | sha256sum | cut -c1-8)" || :)
-build_val() { # build_val <full|disk2> -> path (cached per tree commit)
+# the validators' inputs (src-tl, the seed, the build scripts), committed
+# and not, so a commit that changes nothing they read reuses the builds
+TREE=$( { git rev-parse HEAD:src-tl HEAD:seed HEAD:scripts/node-devnet HEAD:scripts/harness; git status --porcelain -- src-tl seed scripts/node-devnet scripts/harness
+  git diff HEAD -- src-tl seed scripts/node-devnet scripts/harness; } | sha256sum | cut -c1-12)
+build_val() { # build_val <full|disk2> -> path (cached per input tree)
   local o=$CACHE/val-$1-$TREE
   if [ ! -x "$o" ]; then
     echo "pipe_devnet: building the STATE_FILES=$1 validator (scripts/node-devnet/build-validator.sh)" >&2
