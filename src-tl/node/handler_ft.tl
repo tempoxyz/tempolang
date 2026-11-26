@@ -1254,3 +1254,57 @@ fn hd_ftp_check(tx: u64) -> u64 {
     }
     return t;
 }
+
+// ---- the base precompiles' warm marks --------------------------------------
+// tp_warm_precompiles(FORK_OSAKA) for hd_aa once its slot cache (tp_pwc)
+// holds the set for this cache generation: each slot as its fast path
+// visits it (tp_hit_acct), marked warm without a journal entry, so the
+// ~18 precompiles no longer join the dirty lists every tx (state.tl
+// jr_push), which sx_tx_begin, sx_tx_end and the write-back each walk.
+// The marks it set are cleared when the tx's journal ends (hd_tx_close,
+// hd_tx_drop): a warm the tx began with is never undone inside it (it lies
+// below every snapshot), and a precompile the tx otherwise touches is
+// journaled and listed as before. What differs from the generic path: an
+// untouched live precompile account is not written back unchanged.
+// Recording, parallel, traced, RPC and list-less runs take the generic one.
+var hd_ftw_l: [u64; 65];
+@range(65) var hd_ftw_n: u64;
+
+fn hd_ftw_warm() -> u64 {
+    hd_ftw_n = 0;
+    let f = tp_pc_fork(FORK_OSAKA);
+    if px_rec != 0 || px_div != 0 || tr_on != 0 || hd_rpc != 0 || sx_lists != 1 || sx_dfull != 0 || tp_pwc_gen != sx_gen || tp_pwc_f != wadd(f, 1) {
+        return tp_warm_precompiles(FORK_OSAKA);
+    }
+    let n = tp_pwc_n;
+    let q = 0;
+    while q < n && q < 65 fuel 65 {
+        let i = tp_pwc[q];
+        if i >= SX_MAXA {
+            rt_fatal(96); return 0;
+        }
+        tp_hit_acct(i);
+        if sx_warm[i] == 0 && hd_ftw_n < 65 {
+            sx_warm[i] = 1;
+            hd_ftw_l[hd_ftw_n] = i;
+            hd_ftw_n = hd_ftw_n + 1;
+        }
+        q = q + 1;
+    }
+    pc_count(f);                     // as tp_warm_precompiles leaves pc_fork
+    return 0;
+}
+
+fn hd_ftw_clear() -> u64 {
+    let n = hd_ftw_n;
+    let q = 0;
+    while q < n && q < 65 fuel 65 {
+        let i = hd_ftw_l[q];
+        if i < SX_MAXA {
+            sx_warm[i] = 0;
+        }
+        q = q + 1;
+    }
+    hd_ftw_n = 0;
+    return 0;
+}
