@@ -40,7 +40,7 @@ fn nd_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 
-fn hd_zero(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 1024) fn hd_zero(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1024 {
         store8(a + i, 0);
@@ -49,7 +49,7 @@ fn hd_zero(a: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
+@total @span(d, n, s, n) @pre(n <= 1024) fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1024 {
         store8(d + i, load8(s + i));
@@ -69,7 +69,7 @@ fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn hd_u64_32(out32: u64, v: u64) -> u64 {
+@total @span(out32, 32) fn hd_u64_32(out32: u64, v: u64) -> u64 {
     hd_zero(out32, 32);
     let i = 0;
     while i < 8 fuel 8 {

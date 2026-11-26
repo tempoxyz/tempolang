@@ -660,7 +660,7 @@ fn tlg_validator_config_rdm(o: u64, s: u64) -> u64 {
     return tlg_validator_config_rm[k] == 63;
 }
 
-fn tlg_validator_config_rbit(s: u64) -> u64 {
+@total fn tlg_validator_config_rbit(s: u64) -> u64 {
     if s == tlg_validator_config_S_v_pubkey {
         return 1;
     }
@@ -706,7 +706,7 @@ fn tlg_validator_config_rend(e: u64) -> u64 {
     return 0;
 }
 
-fn tlg_validator_config_risr(s: u64) -> u64 {
+@total fn tlg_validator_config_risr(s: u64) -> u64 {
     return s == tlg_validator_config_S_v_pubkey || s == tlg_validator_config_S_v_active || s == tlg_validator_config_S_v_index || s == tlg_validator_config_S_v_address || s == tlg_validator_config_S_v_inbound || s == tlg_validator_config_S_v_outbound;
 }
 

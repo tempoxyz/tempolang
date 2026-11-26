@@ -2521,7 +2521,7 @@ fn tlg_account_keychain_tflush() -> u64 {
 var tlg_account_keychain_tsv: [u8; 288];
 var tlg_account_keychain_tsl: u64;
 
-fn tlg_account_keychain_tsget(n: u64) -> u64 {
+@total fn tlg_account_keychain_tsget(n: u64) -> u64 {
     let w = bufaddr(tlg_account_keychain_tsv) + 32 * (n & 7);
     if ((tlg_account_keychain_tsl >> (n & 7)) & 1) == 0 {
         hd_zero(w, 32);
@@ -2538,7 +2538,7 @@ fn tlg_account_keychain_tsget(n: u64) -> u64 {
     return w;
 }
 
-fn tlg_account_keychain_tsput(n: u64, v: u64) -> u64 {
+@total fn tlg_account_keychain_tsput(n: u64, v: u64) -> u64 {
     let w = bufaddr(tlg_account_keychain_tsv) + 32 * (n & 7);
     w_to_be(w, 0, v);
     tlg_account_keychain_tsl = tlg_account_keychain_tsl | (1 << (n & 7));
@@ -3042,7 +3042,7 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-fn tlg_account_keychain_rev(e: u64) -> u64 {
+@total fn tlg_account_keychain_rev(e: u64) -> u64 {
     if tlg_account_keychain_err != NP_OK {
         return tlg_account_keychain_err;
     }

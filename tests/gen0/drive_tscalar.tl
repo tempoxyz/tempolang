@@ -87,19 +87,23 @@ var t_tv: [u8; 1024];
 var t_tl: u64;
 var t_ts: u64;
 
-fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
-    t_tl = t_tl + 1;
+@total @span(k32, 32, out32, 32) fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
+    if t_tl < 1000000 {
+        t_tl = t_tl + 1;
+    }
     hd_copy(out32, bufaddr(t_tv) + 32 * (load8(k32 + 31) & 31), 32);
     return NP_OK;
 }
 
-fn np_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
-    t_ts = t_ts + 1;
+@total @span(k32, 32, v32, 32) fn np_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
+    if t_ts < 1000000 {
+        t_ts = t_ts + 1;
+    }
     hd_copy(bufaddr(t_tv) + 32 * (load8(k32 + 31) & 31), v32, 32);
     return NP_OK;
 }
 
-fn np_rev(sel: u64) -> u64 {
+@total fn np_rev(sel: u64) -> u64 {
     return 95;
 }
 

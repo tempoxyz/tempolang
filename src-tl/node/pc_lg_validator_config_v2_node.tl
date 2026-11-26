@@ -1013,7 +1013,7 @@ var tlg_validator_config_v2_node_vll: u64;
 var tlg_validator_config_v2_node_vk: u64;
 var tlg_validator_config_v2_node_vd: u64;
 
-@once fn tlg_validator_config_v2_node_vwb() -> u64 {
+@once @total fn tlg_validator_config_v2_node_vwb() -> u64 {
     if tlg_validator_config_v2_node_vw == 0 {
         tlg_validator_config_v2_node_vw = nd_alloc(256);
         tlg_validator_config_v2_node_vs = nd_mmap(393216);
@@ -1324,7 +1324,7 @@ fn tlg_validator_config_v2_node_vend(e: u64) -> u64 {
     return 0;
 }
 
-fn tlg_validator_config_v2_node_vis(s: u64) -> u64 {
+@total fn tlg_validator_config_v2_node_vis(s: u64) -> u64 {
     return s == tlg_validator_config_v2_node_S_v_public_key || s == tlg_validator_config_v2_node_S_v_address || s == tlg_validator_config_v2_node_S_v_ingress || s == tlg_validator_config_v2_node_S_v_egress || s == tlg_validator_config_v2_node_S_v_fee_recipient || s == tlg_validator_config_v2_node_S_v_index || s == tlg_validator_config_v2_node_S_v_active_idx || s == tlg_validator_config_v2_node_S_v_added_at || s == tlg_validator_config_v2_node_S_v_deactivated_at;
 }
 
@@ -1363,14 +1363,14 @@ fn tlg_validator_config_v2_node_vsa(h: u64, t: u64, k: u64) -> u64 {
 
 // String k of the op's record, for a host step: its bytes (0 before the
 // record loads) and (P_vsn) how many.
-fn tlg_validator_config_v2_node_vsp(k: u64) -> u64 {
+@total fn tlg_validator_config_v2_node_vsp(k: u64) -> u64 {
     if tlg_validator_config_v2_node_vll == 0 {
         return 0;
     }
     return tlg_validator_config_v2_node_vs + 65536 * (k & 63);
 }
 
-fn tlg_validator_config_v2_node_vsn(k: u64) -> u64 {
+@total fn tlg_validator_config_v2_node_vsn(k: u64) -> u64 {
     return tlg_validator_config_v2_node_vl[k & 63];
 }
 
@@ -2593,7 +2593,7 @@ fn tlg_validator_config_v2_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-fn tlg_validator_config_v2_node_rev(e: u64) -> u64 {
+@total fn tlg_validator_config_v2_node_rev(e: u64) -> u64 {
     if tlg_validator_config_v2_node_err != NP_OK {
         return tlg_validator_config_v2_node_err;
     }

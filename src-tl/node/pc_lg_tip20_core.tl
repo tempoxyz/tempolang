@@ -482,7 +482,7 @@ fn tlg_tip20_core_do_burn(x0: u64, x1: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-fn tlg_tip20_core_rev(e: u64) -> u64 {
+@total fn tlg_tip20_core_rev(e: u64) -> u64 {
     if tlg_tip20_core_err != NP_OK {
         return tlg_tip20_core_err;
     }

@@ -12,7 +12,12 @@ fn np_unknown_sel(sel: u64) -> u64 { return 97; }
 fn np_uns(why: u64) -> u64 { return 96; }
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 { return 1; }
 fn np_be(p: u64, n: u64) -> u64 { return 0; }
-fn np_rev(sel: u64) -> u64 { t_reverts = t_reverts + 1; return 95; }
+@total fn np_rev(sel: u64) -> u64 {
+    if t_reverts < 1000000 {
+        t_reverts = t_reverts + 1;
+    }
+    return 95;
+}
 
 // Ordinary source helper, no @trusted annotation or new primitive. Like
 // np_is_tip20, inspect ALL twelve prefix bytes before np_acct_code; the

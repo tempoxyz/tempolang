@@ -511,7 +511,7 @@ fn tlg_zone_factory_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-fn tlg_zone_factory_rev(e: u64) -> u64 {
+@total fn tlg_zone_factory_rev(e: u64) -> u64 {
     if tlg_zone_factory_err != NP_OK {
         return tlg_zone_factory_err;
     }
