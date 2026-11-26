@@ -2486,6 +2486,13 @@ var r3_wkk: [u64; 64];
     let head = r3_shr(ro);
     let tail = r3_shr(ro + 128);
     let rbase = R3_ROFF + R3_RB * (r3_w & 15);
+    if tail >= head {
+        return 0;
+    }
+    // apply time: this call's, less its hash-ahead passes (two clock reads
+    // a call, not a record)
+    let ta = r3s_now();
+    let tfl = 0;
     let it = 0;
     while tail < head && it < R3_RCAP fuel 65536 {
         it = it + 1;
@@ -2502,7 +2509,6 @@ var r3_wkk: [u64; 64];
         }
         rlp_copy_from(bufaddr(r3_rec), 256, 0, r3_sh(), R3_SHB, at, R3_RE);
         let kind = pf_r64(bufaddr(r3_rec), 256, 0);
-        let ta = r3s_now();
         if kind == R3_R_SLOT {
             r3_apply_slot();
             tail = tail + 1;
@@ -2510,6 +2516,7 @@ var r3_wkk: [u64; 64];
             if tail + 1 >= head {
                 // its ACCT2 is not published yet
                 r3_shw(ro + 128, tail);
+                r3_stat[4] = wadd(r3_stat[4], wsub(wsub(r3s_now(), ta), tfl));
                 return 0;
             }
             let at2 = rbase + R3_RE * ((tail + 1) % R3_RCAP);
@@ -2523,7 +2530,7 @@ var r3_wkk: [u64; 64];
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
             tail = tail + 1;
             r3_shw(ro + 128, tail);
-            r3_stat[4] = wadd(r3_stat[4], wsub(r3s_now(), ta));
+            r3_stat[4] = wadd(r3_stat[4], wsub(wsub(r3s_now(), ta), tfl));
             let e = r3_close_w(bn);
             if e != 0 {
                 r3_shw(ro + 384, e);
@@ -2538,7 +2545,6 @@ var r3_wkk: [u64; 64];
             r3_shw(ro + 384, R3_E_SEQ);
             return 2;
         }
-        r3_stat[4] = wadd(r3_stat[4], wsub(r3s_now(), ta));
         if r3_flush_ops != 0 && r3_ops >= r3_flush_ops {
             let tf = r3s_now();
             let i = 0;
@@ -2548,13 +2554,16 @@ var r3_wkk: [u64; 64];
             }
             r3_run_jobs();
             r3_ops = 0;
-            r3_stat[9] = wadd(r3_stat[9], wsub(r3s_now(), tf));
+            let df = wsub(r3s_now(), tf);
+            tfl = wadd(tfl, df);
+            r3_stat[9] = wadd(r3_stat[9], df);
         }
         if it % 64 == 0 {
             r3_shw(ro + 128, tail);
         }
     }
     r3_shw(ro + 128, tail);
+    r3_stat[4] = wadd(r3_stat[4], wsub(wsub(r3s_now(), ta), tfl));
     return 0;
 }
 
