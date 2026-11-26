@@ -12,6 +12,10 @@
 #   sh scripts/harness/pack.sh OUT [VALIDATOR_ELF]
 # builds the validator from seed/tlc (scripts/node-devnet/build-validator.sh)
 # when no ELF is given (run scripts/bootstrap.sh first).
+# PIPE_PROPOSE=1 (with STATE_FILES=disk2) builds the pipelined validator
+# (node/pipe.tl; build-validator.sh) and marks the bundle (bin/PIPE), so the
+# front runs it with TL_PIPE=1 unless TL_PIPE is set; with an ELF given,
+# PIPE_PROPOSE=1 only marks it.
 set -eu
 OUT=$1; ELF=${2:-}
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -19,9 +23,10 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 B=$W/b; mkdir -p "$B/bin" "$B/node"
 if [ -z "$ELF" ]; then
   ELF=$W/sx_validator_full
-  (cd "$R" && sh scripts/node-devnet/build-validator.sh seed/tlc "$ELF")
+  (cd "$R" && PIPE_PROPOSE=${PIPE_PROPOSE:-0} sh scripts/node-devnet/build-validator.sh seed/tlc "$ELF")
 fi
 cp "$ELF" "$B/bin/sx_validator_full"
+[ "${PIPE_PROPOSE:-0}" != 1 ] || echo 1 > "$B/bin/PIPE"
 # STATE_FILES=disk2 or disk3: the node opens datadir v2, so the tool is
 # v2's and tl-datadir makes v2 datadirs (bin/DATADIR_V2; a disk3 node never
 # forks the split mempool process TL_SPLITVAL asks for, node/val_rpc.tl)

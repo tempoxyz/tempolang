@@ -46,6 +46,8 @@
 #   --tl.timeout-ms N (2000)  --tl.fetch-ms N (300)  --tl.alone-ms N (20000)
 #   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's
 #   TL_SPLITVAL               defaults to 1 for a disk2 bundle (bin/DATADIR_V2)
+#   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
+#                             pack.sh with PIPE_PROPOSE=1)
 #   --tl.dry-run              print the argv and node input, do not start
 set -euo pipefail
 
@@ -296,6 +298,10 @@ run_node() {
   # root per block, layer union"). The binary's own default stays 0 over a
   # disk store, so the full validator is unchanged.
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_SPLITVAL:-}" ]; then export TL_SPLITVAL=1; fi
+  # a pipelined bundle (bin/PIPE, pack.sh PIPE_PROPOSE=1) proposes through
+  # node/pipe.tl unless TL_PIPE says otherwise (TL_PIPE=0: the same binary
+  # on the default path)
+  if [ -f "$H/bin/PIPE" ] && [ -z "${TL_PIPE:-}" ]; then export TL_PIPE=1; fi
   exec "${argv[@]}" < "$input"
 }
 
