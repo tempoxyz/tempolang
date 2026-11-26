@@ -248,12 +248,34 @@ feed() {
     s=$((s + 1)); sleep "$(awk -v m="$FEED_MS" 'BEGIN { printf "%.3f", m / 1000 }')"
   done
 }
-# drained <name> <total>: total transfers in finalized blocks of its log
-# and three more blocks finalized after the last one that had any
+# chain_inc <name> <port> <from> <first log>: the transactions in heights
+# <from>..its finalized height, the chain's count: over its RPC, and for a
+# height its RPC does not hold (a restarted node's holds the heights it
+# finalized since its start) the last P line at that height in <first log>
+# (the run before the restart). A block the restart restored from
+# JOURNAL.cand (node/pipe_cand.tl) has its P line in <first log> and is
+# finalized after the restart, often as an ancestor with no F line of its
+# own, so included() over either log misses it.
+chain_inc() {
+  local h a=$3 b o="$W/$1.inc"
+  h=$(fin_h "$W/$1.out"); : > "$o"
+  while [ "$a" -le "$h" ]; do
+    b=$((a + 49)); [ $b -le "$h" ] || b=$h
+    seq "$a" $b | awk '{ printf "%s{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_getBlockByNumber\",\"params\":[\"0x%x\",false]}", (NR > 1 ? "," : "["), $1, $1 } END { print "]" }' |
+      rpc "$2" | jq -r 'sort_by(.id)[] | "\(.id) \(if .result then (.result.transactions | length) else "-" end)"' >> "$o" 2> /dev/null || :
+    a=$((b + 1))
+  done
+  awk 'NR == FNR { if ($1 == "P") { p[$3] = 0; for (i = 5; i <= NF; i++) if ($i ~ /^t=/) p[$3] = substr($i, 3) } next }
+    { s += ($2 == "-" ? p[$1] + 0 : $2) } END { print s + 0 }' "$4" "$o"
+}
+# drained <name> <total> [<port> <from> <first log>]: total transfers in
+# finalized blocks of its log (with <port>: in the chain's heights <from>
+# and up, chain_inc) and three more blocks finalized after the last one
+# that had any
 drained() {
   local end=$(( $(now_ms) + TIMEOUT * 1000 )) inc last
   while :; do
-    inc=$(included "$W/$1.out")
+    if [ -n "${3:-}" ]; then inc=$(chain_inc "$1" "$3" "$4" "$5"); else inc=$(included "$W/$1.out"); fi
     if [ "$inc" -ge "$2" ]; then
       last=$(awk '$1 == "P" { for (i = 5; i <= NF; i++) if ($i ~ /^t=[1-9]/) n = $3 } END { print n + 0 }' "$W/$1.out")
       [ "$(fin_h "$W/$1.out")" -lt $((last + 3)) ] || return 0
@@ -414,7 +436,9 @@ if has 4; then
       if [ -n "$r_h" ] && [ "$r_h" -ge "$k_h" ]; then ok "restart: resumed at height $r_h ($k_h finalized before the kill; $(grep -h '^node: from the block store\|^node: caught up' "$W/$n.out" | tr '\n' ' '))"
       else bad "restart: resumed at ${r_h:-?}, below the $k_h finalized before the kill"; fi
       # what the first run did not include is still in the mempool file
-      if drained $n "$((TOTAL - k_inc))"; then ok "restart: every transfer included by height $(fin_h "$W/$n.out")"; else bad "restart: not drained"; fi
+      # counted over the chain above the kill's last F line: a block the
+      # restart restored from JOURNAL.cand has its P line in the first log
+      if drained $n "$((TOTAL - k_inc))" "$VRPC" "$((k_h + 1))" "$W/kill.out1"; then ok "restart: every transfer included by height $(fin_h "$W/$n.out")"; else bad "restart: not drained"; fi
       stop $n
       # its RPC holds the blocks since the restart only: the chain is REF's
       # replay of its block store, and the heights above the restart are
