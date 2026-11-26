@@ -19,6 +19,10 @@
 //     the ring and seen slots the store holds (tests/node/state_disk3's
 //     nonce dump: a ring that came round, its pointer 0); 0 (the default)
 //     draws nothing more, so the other runs' streams stay as they were.
+//   [pipe] (argument 9): 1 runs the pipeline phase as the pipelined validator does
+//     (pp_st_defer, pp_st_attach, pp_st_drop: d_pipe_phase below).
+//   [nokill] (argument 10): 1 destroys nothing in the random phase either (a datadir
+//     without slot preimages cannot destroy a stored account with storage).
 // Same summary line and exit status as node_state_full.
 const IF_OK = 0;
 const IF_UNAVAILABLE = 1;
@@ -64,6 +68,7 @@ var d_nonce: u64;         // 1: d_nonce_op in a quarter of the blocks
 var d_nk: u64;            // ring slots the dump holds (the pointer's start)
 var d_naddr: [u8; 32] = "NONCE";
 var d_nb: [u8; 512];
+var d_pipe: u64;          // argument 9: the pipeline phase pipelined (d_pipe_phase)
 
 
 @total fn d_rand() -> u64 {
@@ -171,6 +176,164 @@ fn d_check(want32: u64, tag: u64, step: u64) -> u64 {
         }
     }
     return 0;
+}
+
+// An "R <tag> <step> <root> <sum>" line for a root the pipeline attached
+// (made while the next block executed), as d_check prints a checked one.
+fn d_rline(r: u64, tag: u64, step: u64) -> u64 {
+    d_checks = d_checks + 1;
+    if d_print == 1 {
+        put('R');
+        put(' ');
+        put(tag);
+        put(' ');
+        put_num(step);
+        put(' ');
+        d_hex(r, 32);
+        put(' ');
+        put_num(d_sum);
+        put('\n');
+    }
+    return 0;
+}
+
+// The pipeline phase as the pipelined validator runs it (W3; disk2:
+// node/state_disk2_pipe.tl; full and disk: the test build's fake, which
+// roots at pp_st_defer): each block executed on the newest sealed one,
+// its root deferred with the block open (pp_st_defer), provisionally
+// sealed, the proposer's rewind (ovl_home); the next block executed over
+// it before its root is attached (pp_st_attach), then that block deferred
+// in turn; the oldest committed once two are sealed (a finalization under
+// the waiting layer); now and then a block rooted at once instead, or the
+// pending block given up (pp_st_drop, ovl_drop) and another built on the
+// same parent; the sealer killed once (d_pipe_kill). Every root an R line,
+// every commit a C line (disk2 checks the store's root against it).
+fn d_pipe_phase(steps: u64) -> u64 {
+    let q0 = 0;
+    let qn = 0;
+    let pk = 0;
+    let pend = SD_OV;
+    let pnum = 0;
+    let prooted = 0;
+    let it = 0;
+    while pk < 48 && it < 200 fuel 200 {
+        it = it + 1;
+        let par = SD_OV;
+        if qn > 0 {
+            par = (q0 + qn - 1) % 4;
+        }
+        if ovl_open(d_parent_dig(par)) != IF_OK {
+            d_fail('o', pk);
+        }
+        let num = steps + 10 + pk;
+        let proot = d_parent_root(par);
+        if pend != SD_OV {
+            // the parent's root is not known yet (as the full fake has it,
+            // whether or not the store deferred it)
+            proot = 0;
+        }
+        if state_begin_block(num, proot) != IF_OK {
+            d_fail('b', pk);
+        }
+        d_block(num);
+        if pend != SD_OV {
+            if prooted == 0 && pp_st_attach(pnum, d_root + 32 * pend) != 0 {
+                d_fail('t', pk);
+            }
+            d_rline(d_root + 32 * pend, 'z', pnum);
+            pend = SD_OV;
+        }
+        let slot = (q0 + qn) % 4;
+        d_word(d_dig + 32 * slot, 32);
+        store64(d_dig + 32 * slot, num);
+        store64(d_dig + 32 * slot + 8, 0x919E);
+        let defer = 1;
+        if d_rand() % 8 == 0 {
+            defer = 0;
+        }
+        let prc = 1;
+        if defer == 1 {
+            prc = pp_st_defer(num);
+            if prc != 0 && d_print == 1 {
+                // "Q <block> <code>": not deferred (rooted at once)
+                put('Q');
+                put(' ');
+                put_num(num);
+                put(' ');
+                put_num(prc);
+                put('\n');
+            }
+        }
+        if prc == 0 {
+            pend = slot;
+            pnum = num;
+            prooted = 0;
+        } else if defer == 1 {
+            // not deferred (a wipe, no sealer): rooted now, its line where
+            // a deferred one's goes
+            state_root(d_root + 32 * slot);
+            pend = slot;
+            pnum = num;
+            prooted = 1;
+        } else {
+            state_root(d_root + 32 * slot);
+            d_rline(d_root + 32 * slot, 'z', num);
+        }
+        if ovl_seal(d_dig + 32 * slot) != IF_OK {
+            d_fail('s', pk);
+        }
+        if ovl_home() != IF_OK {
+            d_fail('h', pk);
+        }
+        qn = qn + 1;
+        if pend != SD_OV && d_rand() % 7 == 0 {
+            // given up: another block on the same parent instead
+            if pp_st_drop(pnum) != 0 {
+                d_fail('d', pk);
+            }
+            if ovl_drop(d_dig + 32 * pend) != IF_OK {
+                d_fail('D', pk);
+            }
+            pend = SD_OV;
+            qn = qn - 1;
+        } else {
+            while qn >= 2 && q0 != pend fuel 8 {
+                if ovl_commit(d_dig + 32 * q0) != IF_OK {
+                    d_fail('c', pk);
+                }
+                st_cp32(d_head_root, d_root + 32 * q0);
+                d_commit_print(d_root_num(q0));
+                q0 = (q0 + 1) % 4;
+                qn = qn - 1;
+            }
+            pk = pk + 1;
+        }
+        if pk == 20 {
+            d_pipe_kill();
+        }
+    }
+    if pend != SD_OV {
+        if prooted == 0 && pp_st_attach(pnum, d_root + 32 * pend) != 0 {
+            d_fail('t', 48);
+        }
+        d_rline(d_root + 32 * pend, 'z', pnum);
+    }
+    while qn > 0 fuel 8 {
+        if ovl_commit(d_dig + 32 * q0) != IF_OK {
+            d_fail('c', 48);
+        }
+        st_cp32(d_head_root, d_root + 32 * q0);
+        d_commit_print(d_root_num(q0));
+        q0 = (q0 + 1) % 4;
+        qn = qn - 1;
+    }
+    d_pipe_stat();
+    return 0;
+}
+
+// The block number a pipeline slot's digest carries.
+fn d_root_num(slot: u64) -> u64 {
+    return load64(d_dig + 32 * slot);
 }
 
 // A random live overlay slot, or SD_OV for the committed head.
@@ -420,6 +583,8 @@ fn main() -> u64 {
     d_print = d_arg_num(6, 0);
     d_nonce = d_arg_num(7, 0);
     d_nk = d_arg_num(8, 0);
+    d_pipe = d_arg_num(9, 0);
+    d_nokill = d_arg_num(10, 0);
     d_gs = arena_alloc(52 * D_NGS);
     d_lasta = arena_alloc(32);
     prestate_reset();
@@ -626,6 +791,10 @@ fn main() -> u64 {
     let pk = 0;
     let kf0 = eng_kept_fast();
     d_nokill = 1;
+    if d_pipe == 1 {
+        d_pipe_phase(steps);
+        pk = 48;
+    }
     while pk < 48 fuel 48 {
         let par = SD_OV;
         if qn > 0 {
@@ -679,8 +848,7 @@ fn main() -> u64 {
         put('K');
         put(' ');
         put_num(eng_kept_fast() - kf0);
-        put('
-');
+        put('\n');
     }
     // stacked blocks (the voter's path): three pending blocks, each on
     // the previous one's root, aborted together; the same writes replayed

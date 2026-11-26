@@ -87,6 +87,9 @@ var sd2h_naddr: [u8; 32] = "NONCE";
 var sd2h_ohk: [u8; 32];
 var sd2h_kb: [u8; 64];
 var sd2h_raw: [u8; 32];
+var sd2h_raw2: [u8; 32];
+var sd2h_pinm: u64;                 // 1: a sync with pins (sd2h_sync_pin)
+var sd2h_dfr: u64;                  // 1: sd2h_sync_one passed its slot over
 var sd2h_hk: [u8; 32];
 var sd2h_eraw: [u8; 32];
 var sd2h_sraw: [u8; 32];
@@ -612,6 +615,16 @@ fn sd2h_open() -> u64 {
     return 1;
 }
 
+// 1 when the seen slot of hash h is a record a pin holds (sd2h_sync_pin).
+@span(a, ST_A_SIZE, h, 32) fn sd2h_seen_pin(a: u64, h: u64) -> u64 {
+    if v2_z32(h) == 1 {
+        return 0;
+    }
+    let raw = bufaddr(sd2h_raw2);
+    sd2h_sslot(h, raw);
+    return sd2e_spin(sd2h_srec(a, raw));
+}
+
 // The seen slot of hash h, when account record a's tables hold it: applied.
 @span(a, ST_A_SIZE, h, 32) fn sd2h_sync_seen(a: u64, h: u64) -> u64 {
     if v2_z32(h) == 1 {
@@ -628,6 +641,8 @@ fn sd2h_open() -> u64 {
 
 // Ring slot i, when account record a's tables hold it: applied, with the
 // seen slots of the hash it held and the one it holds. 1, or 0 (not held).
+// In a sync with pins (sd2h_sync_pin) a slot whose ring record or either
+// seen record a pin holds is passed over whole (sd2h_dfr 1).
 @span(a, ST_A_SIZE) fn sd2h_sync_one(a: u64, i: u64) -> u64 {
     let raw = bufaddr(sd2h_raw);
     sd2h_rslot(i, raw);
@@ -636,6 +651,10 @@ fn sd2h_open() -> u64 {
         return 1;
     }
     let old = bufaddr(sd2h_old);
+    if sd2h_pinm == 1 && (sd2e_spin(er) == 1 || sd2h_seen_pin(a, sd2h_rv(i)) == 1 || sd2h_seen_pin(a, mpt_sl(er, ST_S_SIZE, ST_S_VAL, 32)) == 1) {
+        sd2h_dfr = 1;
+        return 1;
+    }
     v2_cp32(old, sd2h_rv(i));
     v2_cp32(sd2h_rv(i), mpt_sl(er, ST_S_SIZE, ST_S_VAL, 32));
     if sd2h_sync_seen(a, old) == 0 {
@@ -696,16 +715,26 @@ fn sd2h_sync() -> u64 {
     if sd2h_nslots(a, SD2H_CAP) >= SD2H_CAP {
         // the ring may have come round since (a ring slot written makes its
         // record, so a full turn leaves SD2H_CAP of them): read it all
-        // again once the tables are emptied
+        // again once the tables are emptied; with pins the store's view
+        // holds blocks above the committed state, which a read would take
+        // in: not held then
+        if sd2h_pinm == 1 {
+            return sd2h_off(8);
+        }
         sd2h_st = 0;
         return 0;
     }
     let t0 = sd2e_now();
     let i = sd2h_p0;
     let n = 0;
+    let first = SD2H_CAP;
     while i != p1 && n < SD2H_CAP fuel SD2H_CAP {
+        sd2h_dfr = 0;
         if sd2h_sync_a(a, i) == 0 {
             return sd2h_off(7);
+        }
+        if sd2h_dfr == 1 && first == SD2H_CAP {
+            first = i;
         }
         if i >= SD2H_CAP - 1 {
             i = 0;
@@ -714,6 +743,10 @@ fn sd2h_sync() -> u64 {
         }
         n = n + 1;
     }
+    if first != SD2H_CAP {
+        // the next sync starts at the first slot passed over
+        p1 = first;
+    }
     sd2h_p0 = p1;
     sd2h_exp = p1;
     sd2h_since = 0;
@@ -721,6 +754,18 @@ fn sd2h_sync() -> u64 {
     sd2h_ms = wadd(sd2h_ms, wsub(sd2e_now(), t0));
     sd2h_log(n);
     return 0;
+}
+
+// node/state_disk2_ev.tl's eviction with pins (blocks above the committed
+// state): the ring and seen slots applied only from records no pin holds,
+// so what is held stays the committed state's (a pinned record stays in
+// the tables, so it is never a miss until the next eviction); the next
+// sync starts at the first ring slot passed over.
+fn sd2h_sync_pin() -> u64 {
+    sd2h_pinm = 1;
+    let r = sd2h_sync();
+    sd2h_pinm = 0;
+    return r;
 }
 
 // After an eviction: a ring that may have come round is read again.

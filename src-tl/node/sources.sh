@@ -150,6 +150,15 @@ if [ "${STATE_FILES:-}" = full ]; then
   # st_begin_one, and its bk_state_commit files the block's records (for
   # older-block proofs) around st_commit_one.
   STATE_FILES="$STATE_FILES $S/node/state_full.tl"
+  # STATE_FILES=disk2 answers bk_state_has_storage itself (node/state_disk2.tl:
+  # a storage check needs no raw slot keys, so a datadir without slot
+  # preimages answers it from the store); state_full.tl's walk is linked as
+  # sf_has_storage_tab in a staged copy. Other builds link state_full.tl as is.
+  if [ "$SF_DISK" = 2 ]; then
+    HS=$(mktemp -d)
+    sed 's/^fn bk_state_has_storage(/fn sf_has_storage_tab(/' "$S/node/state_full.tl" > "$HS/state_full.tl"
+    STATE_FILES="$T/mpt_mem.tl $T/state.tl $HS/state_full.tl"
+  fi
   # sb_store_load (the node input's F line of a file that is no
   # state-bloat dump): node/store_load.tl over the disk engine (store/eng.tl
   # over kv.tl and trie_db.tl, on a file: store/eng_file.tl) only with
@@ -163,7 +172,7 @@ if [ "${STATE_FILES:-}" = full ]; then
     # filedisk glue (sd_get_batch) link only into disk builds.
     STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/uring.tl $T/filedisk_batch.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $T/warm.tl $S/node/state_disk.tl"
   elif [ "$SF_DISK" = 2 ]; then
-    STATE_FILES="$STATE_FILES $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $S/node/state_disk2.tl $S/node/state_disk2_kept.tl $S/node/state_disk2_ev.tl $S/node/state_disk2_rd.tl $S/node/state_disk2_hot.tl"
+    STATE_FILES="$STATE_FILES $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $S/node/state_disk2.tl $S/node/state_disk2_kept.tl $S/node/state_disk2_ev.tl $S/node/state_disk2_rd.tl $S/node/state_disk2_hot.tl $S/node/sealer2.tl $S/node/state_disk2_pipe.tl"
   elif [ "${STORE_LOAD:-}" = 1 ] && [ -f "$S/node/store_load.tl" ] && [ -f "$T/eng.tl" ]; then
     STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $S/node/store_load.tl"
   else

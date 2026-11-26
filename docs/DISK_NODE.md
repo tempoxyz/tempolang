@@ -1026,6 +1026,87 @@ the same results as before.
 Also: a pop of a kept layer leaves the delta-layer union stale and
 rebuilds it at its next use (37f83d09).
 
+### 9.7 The pipelined store (W3, TL_PIPE=1)
+
+The store side of the pipelined validator (node/state_disk2_pipe.tl over
+node/sealer2.tl; off unless TL_PIPE=1 at the store's open). Block N's
+root is made in a sealer process while the node executes N + 1 over N's
+state:
+
+- pp_st_defer(N), with N still open (state.tl's st_in_block, before
+  ovl_seal: the kept-layer binding takes each record's value before the
+  block from the open block's journal): N's listed records staged and kept
+  as the waiting layer with no root (store/v2_wal.tl v2_keep_defer), the
+  sealer asked for its root by the layer's id (ring kind 5). ovl_seal then
+  keeps nothing more for N; N + 1 begins after it (ovl_open of N's
+  provisional digest, state_begin_block with parent root 0) and reads
+  through the waiting layer (its accounts' storage roots read as unknown).
+  Refused (nonzero, nothing changed) with the pipeline off, a layer already
+  waiting, no sealer, a wipe or no room: the caller roots N as before.
+- The sealer roots the layer over the kept chain below it: its view taken
+  only below the layer's id (store/v2_merge.tl v2e_advance_lim), the batch
+  staged from the layer (v2_stage_layer), rooted with root workers of its
+  own over regions of its own (store/v2_root.tl v2r_own), exported
+  (v2_seg_export) and kept in its own tries at once. It never moves past
+  the superblock generation it was forked at, and exits on any failure
+  (the node forks another after adoptions, finalizations from staging and
+  keeps it rooted itself).
+- pp_st_attach(N, out): the export applied as the layer's segment and its
+  accounts' rooted fields (v2_keep_attach); refused or lost (the sealer
+  dead, past 30 s), the node roots the layer itself as the sealer would
+  (v2_root_waiting: the layer veiled, store/v2_delta.tl v2l_veil, since a
+  root reads every account it does not PUT and its storage root from the
+  state below the batch) and attaches that. pp_st_ready is the non-blocking
+  poll; pp_st_drop pops N's layer (and any above it), relisting its records.
+- A root out of turn (any state_root), a finalization of the waiting layer
+  and a finalization from staging (which drops every kept layer) attach
+  the waiting layer first (sd2p_settle): slower, never wrong. After such a
+  finalization the pending block is kept again from its layer's entries
+  (state_disk2.tl sd2_rekeep, its root checked against the one given out),
+  so its own finalization later is from its kept layer.
+- The attach never writes account entries a forked reader may be reading
+  (the split mempool process reads the waiting layer through the shared
+  arena while the node attaches): v2_keep_attach writes the rooted entries
+  to a new place in the layer arena, after the layer's bytes, and then
+  names it in the layer's table with one aligned store, so a reader that
+  takes an entry's address (v2l_acct) copies the old entry or the new one
+  whole. In place, v2_sa_ar zeroed each record before writing it, so a
+  read in between saw an account with no balance, nonce or storage root.
+  With no room in the arena and a reader pinning a view the attach is
+  refused and the node halts rather than tear a read (canary 42).
+- Record-cache eviction (node/state_disk2_ev.tl) with a block above the
+  committed state: the pipelined node always has one pending when it
+  commits, so the quiet commit the eviction waits for never comes and the
+  tables would grow without bound. At a commit with no block open, nothing
+  journaled and no new code listed, over the budget, the tables are emptied
+  but for the records something above the committed state names: every
+  kept layer's entries, every live overlay's records, every listed record,
+  and every slot of a complete pinned account (sd2e_evict_pinned). The
+  binding keeps the tables as the store's view (the waiting layer too) plus
+  the listed records, so every other record holds the store's value. The
+  pins are copied out in slab order and put back in that order (a kept
+  layer's entries stay sorted by pointer), each holder's pointer moved to
+  the new place, and the kept layers' codes read again from the store. The
+  expiring-nonce ring and seen set (state_disk2_hot.tl) are synced only from
+  unpinned records, so they keep the committed state's values; the next
+  sync starts at the first ring slot passed over.
+- A storage check (EIP-7610) of an account whose slots are not all
+  records no longer loads them (ST_BK_LOADALL needs raw slot keys, which
+  the pages keep only on a datadir with slot preimages): disk2 links its
+  own bk_state_has_storage (state_full.tl's walk staged as
+  sf_has_storage_tab, src-tl/node/sources.sh) that answers from a record
+  holding a value, else from the store's slots through every delta layer
+  (a value whose hashed slot no record holds). Before, every such check
+  without preimages stopped the node (exit 97, printed as a destroy's): a
+  waiting-layer account (its storage root unknown until the attach) or one
+  an eviction dropped, even with empty storage. A destroy still loads, and
+  without preimages halts at a slot on the pages (the layers keep every
+  slot's raw key).
+- Tests: tests/store/v2_dst.sh modes p and P (canaries 41 and 42) and
+  tests/node/state_disk2/run.sh's pipelined runs (PIPE_ONLY=1 for them
+  alone): the pipeline with a 1 MiB record budget (evictions with pins,
+  every root alike) and on a datadir without preimages (no destroys).
+
 ## 10. Sources
 
 - Rust tempo and reth: tempo 697ea978, reth 31d05e14. HashedStorages is dupsort

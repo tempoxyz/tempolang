@@ -22,8 +22,10 @@
 // (state_disk2.tl), an empty journal. Then every record holds the value the
 // store gives its key, so dropping them all changes no read. Over the
 // budget at a commit with something above it, the node waits for the next
-// such commit (sd2e_waits counts them); a node that never reaches one
-// fills its slabs as before.
+// such commit (sd2e_waits counts them), unless only blocks kept or sealed
+// above the committed state stand there (the pipelined node): then the
+// tables are emptied but for the records those name (sd2e_evict_pinned,
+// below).
 //
 // What else names a record, and why each is safe once they are dropped:
 // the history ring (state_full.tl sfh_*, older blocks for eth_getProof) is
@@ -205,6 +207,7 @@ var sd2e_m2: [u8; 16] = " slots ";
 var sd2e_m3: [u8; 16] = " codes in ";
 var sd2e_m4: [u8; 16] = " ms\n";
 var sd2e_m5: [u8; 16] = " ms (reader)\n";
+var sd2e_m6: [u8; 32] = "state_disk2: pinned, kept ";
 
 @span(m, n) fn sd2e_puts(m: u64, n: u64) -> u64 {
     let i = 0;
@@ -282,6 +285,11 @@ fn sd2e_idle() -> u64 {
         return 0;
     }
     if sd2e_quiet() == 0 {
+        // blocks above the committed state (the pipelined node's pending
+        // one): emptied but for what they name (below)
+        if rd == 0 && sd2e_pquiet() == 1 && sd2e_evict_pinned() == 1 {
+            return 0;
+        }
         sd2e_waits = wadd(sd2e_waits, 1);
         return 0;
     }
@@ -308,7 +316,8 @@ fn sd2e_view_block() -> u64 {
 }
 
 // Counters: 0 evictions, 1 waits, 2 ms, 3 accounts, 4 slots, 5 codes
-// dropped, 6 the budget's bytes (0 before the first commit over it).
+// dropped, 6 the budget's bytes (0 before the first commit over it), 7
+// evictions with pins, 8 the records they kept.
 @total fn sd2e_stat(i: u64) -> u64 {
     if i == 0 {
         return sd2e_n;
@@ -328,5 +337,495 @@ fn sd2e_view_block() -> u64 {
     if i == 5 {
         return sd2e_rc;
     }
+    if i == 7 {
+        return sd2e_pn;
+    }
+    if i == 8 {
+        return sd2e_pkept;
+    }
     return sd2e_cap;
+}
+
+// ---- an eviction with blocks above the committed state ----------------------
+// The pipelined node (node/state_disk2_pipe.tl, TL_PIPE=1) always holds a
+// block above the committed state: block N + 1 is pending (kept as the
+// store's waiting layer, provisionally sealed as an overlay) when N is
+// committed, so sd2e_quiet never holds and the tables would grow without
+// bound. At such a commit (no block open, the journal empty, no new code
+// listed), over the budget, the tables are emptied but for the records
+// something above the committed state names (pins):
+//   - every kept layer's entries (state_disk2_kept.tl: by record pointer);
+//   - every record of node/state_full.tl's overlay pool below sf_pn (the
+//     values before and after each overlay's block, by record pointer):
+//     after ovl_commit's sf_compact those are the live overlays' records,
+//     and an ovl_seal reaches this commit hook (its st_commit_one) with
+//     its new overlay's records filed there but not yet marked live;
+//   - every listed record (state_disk2.tl's lists: their values differ from
+//     the store's, e.g. the pending block's records after the proposer's
+//     rewind to the committed head);
+//   - every slot record of a pinned account that is complete (ST_A_PSEQ 1:
+//     its absent slots read as zero, which holds only while all its stored
+//     slots are records).
+// Why it is right: the binding keeps the tables' state as the store's view
+// (its committed state, then every kept layer, the waiting one too), then
+// every listed record at its own value (state_disk2_kept.tl's invariant).
+// So a record no list holds has the value the store gives its key, and a
+// record no kept layer, overlay or list names is held by nothing else (the
+// history ring is forgotten, root-ahead's notes, the hints and the staged
+// lists cleared, as sd2e_evict does): dropping it changes no read. An
+// account a pinned slot needs but that is not pinned itself is read from
+// the store again (its completeness then follows the store's storage root,
+// which is unknown while the waiting layer holds slots of it, so its other
+// slots are read, at the store's values).
+// How: the pinned records are copied out in slab order (their old
+// addresses), the tables emptied (sd2e_reset), and the copies put back in
+// that order, so the k-th pinned record of each slab lands at slab index k
+// and the record order every holder sorts by (a kept layer's entries, by
+// pointer) is kept; each holder's pointer is rewritten to the new place
+// (the forward address left in the old record's journal-epoch word before
+// the tables are emptied). Kept layers' code entries are read again from
+// the store (it holds every kept layer's codes). Exit 86 when a record
+// does not land where it must.
+// The expiring-nonce ring and seen set (state_disk2_hot.tl) are synced
+// only from records no pin holds (sd2h_sync_pin): their values are the
+// committed state's; the first ring slot it passes over is where the next
+// sync starts again.
+
+const SD2E_PMAX = 4194304;        // pinned accounts, and pinned slots, at most
+const SD2E_PHALT = 86;
+const SD2E_POOLN = 17895697;     // node/state_full.tl's SF_POOL / SF_REC: the overlay pool's records
+const SD2E_PSA = 1275068416;      // SD2E_PMAX * ST_A_SIZE: saved accounts
+const SD2E_PSE = 192;             // a saved slot: the record, then its account's address
+const SD2E_PSS = 805306368;       // SD2E_PMAX * SD2E_PSE
+const SD2E_PCB = 33554432;        // SD2K_CCAP * 32: saved code hashes
+
+var sd2e_pba: u64;                // the account slab's pin bits (st_cfg_acc bits)
+var sd2e_pbs: u64;                // the slot slab's
+var sd2e_pbab: u64;               // their sizes in bytes
+var sd2e_pbsb: u64;
+var sd2e_psa: u64;                // SD2E_PSA
+var sd2e_pss: u64;                // SD2E_PSS
+var sd2e_pcd: u64;                // SD2E_PCB
+var sd2e_pna: u64;                // pins counted: accounts, slots
+var sd2e_pns: u64;
+var sd2e_pon: u64;                // 1 while the bits are set (sd2e_spin answers)
+var sd2e_pn: u64;                 // evictions with pins
+var sd2e_pkept: u64;              // records they kept
+
+@trusted("mmap (halts when it fails) of the pin bitmaps (one bit per configured record of each slab, store/state.tl's st_cfg_acc and st_cfg_slots) and the copy areas, private anonymous, once, at the store's open (node/state_disk2.tl sb_store_load), never from a block's path") fn sd2e_pinit() -> u64 {
+    if sd2e_psa != 0 {
+        return 0;
+    }
+    sd2e_pbab = (st_cfg_acc / 64 + 1) * 8;
+    sd2e_pbsb = (st_cfg_slots / 64 + 1) * 8;
+    sd2e_pba = mmap(sd2e_pbab);
+    sd2e_pbs = mmap(sd2e_pbsb);
+    sd2e_psa = mmap(SD2E_PSA);
+    sd2e_pss = mmap(SD2E_PSS);
+    sd2e_pcd = mmap(SD2E_PCB);
+    return 0;
+}
+
+// 1 when nothing but blocks kept or sealed above the committed state
+// stands there (see above): no block open, nothing journaled, no new code
+// listed, no block finalized while open, the pipeline's open block not
+// kept, the tables in persisted mode.
+fn sd2e_pquiet() -> u64 {
+    if st_in_block != 0 || st_jn != 0 || st_dan != 0 || st_dsn != 0 || st_cnewn != 0 || st_trk != 0 {
+        return 0;
+    }
+    if sd2_fin_inb != 0 || sd2_lcn != 0 || sd2_pp_open != 0 || st_pmode != 1 || sf_ready == 0 {
+        return 0;
+    }
+    if v2l_veiled != 0 {
+        return 0;
+    }
+    return 1;
+}
+
+@trusted("p is 0 or a record pointer a holder names; the bit for p in the account (kind 1) or slot (kind 2) slab's pin bitmap (sd2e_pinit sized them by the configured records) set, counted once; halts (86) when p is not a record of that slab below its count (st_an, st_sn); 1 when it was not set") fn sd2e_pmark(p: u64, kind: u64) -> u64 {
+    let base = st_aslab;
+    let sz = ST_A_SIZE;
+    let n = st_an;
+    let bm = sd2e_pba;
+    if kind == 2 {
+        base = st_sslab;
+        sz = ST_S_SIZE;
+        n = st_sn;
+        bm = sd2e_pbs;
+    }
+    if p < base || p >= base + sz * n || (p - base) % sz != 0 {
+        exit(SD2E_PHALT);
+    }
+    let i = (p - base) / sz;
+    let w = bm + 8 * (i / 64);
+    let b = 1 << (i % 64);
+    if (load64(w) & b) != 0 {
+        return 0;
+    }
+    store64(w, load64(w) | b);
+    if kind == 1 {
+        sd2e_pna = sd2e_pna + 1;
+    } else {
+        sd2e_pns = sd2e_pns + 1;
+    }
+    return 1;
+}
+
+@trusted("a is an account record sd2e_pmark accepted: when complete (ST_A_PSEQ 1) every slot record on its list (ST_A_SLOTS, ST_S_NEXT; store/state.tl links each slot record of the account there) marked") fn sd2e_pmark_all(a: u64) -> u64 {
+    if load64(a + ST_A_PSEQ) != 1 {
+        return 0;
+    }
+    let s = load64(a + ST_A_SLOTS);
+    while s != 0 fuel 1099511627776 {
+        sd2e_pmark(s, 2);
+        s = load64(s + ST_S_NEXT);
+    }
+    return 0;
+}
+
+@trusted("node/state_disk2.tl's lists (sd2_la, sd2_ls: mmap'd 8 * SD2_LCAP each, sd2_lan and sd2_lsn entries used): entry i of list k (1 accounts, 2 slots), i below its count") fn sd2e_lget(k: u64, i: u64) -> u64 {
+    if k == 1 {
+        if i >= sd2_lan {
+            exit(SD2E_PHALT);
+        }
+        return load64(sd2_la + 8 * i);
+    }
+    if i >= sd2_lsn {
+        exit(SD2E_PHALT);
+    }
+    return load64(sd2_ls + 8 * i);
+}
+
+@trusted("as sd2e_lget: entry i of list k set to v") fn sd2e_lset(k: u64, i: u64, v: u64) -> u64 {
+    if k == 1 {
+        if i >= sd2_lan {
+            exit(SD2E_PHALT);
+        }
+        store64(sd2_la + 8 * i, v);
+        return 0;
+    }
+    if i >= sd2_lsn {
+        exit(SD2E_PHALT);
+    }
+    store64(sd2_ls + 8 * i, v);
+    return 0;
+}
+
+@trusted("a record pointer sd2e_psave visited (pinned): the forward address it left in the record's journal-epoch word (ST_A_JEP, ST_S_JEP), the record's place once the tables are refilled; 0 stays 0") fn sd2e_pfwd(p: u64, kind: u64) -> u64 {
+    if p == 0 {
+        return 0;
+    }
+    sd2e_pchk(p, kind);
+    if kind == 1 {
+        return load64(p + ST_A_JEP);
+    }
+    return load64(p + ST_S_JEP);
+}
+
+@trusted("halts (86) unless p is a record of the account (kind 1) or slot (kind 2) slab below its count whose pin bit is set") fn sd2e_pchk(p: u64, kind: u64) -> u64 {
+    let base = st_aslab;
+    let sz = ST_A_SIZE;
+    let n = st_an;
+    let bm = sd2e_pba;
+    if kind == 2 {
+        base = st_sslab;
+        sz = ST_S_SIZE;
+        n = st_sn;
+        bm = sd2e_pbs;
+    }
+    if p < base || p >= base + sz * n || (p - base) % sz != 0 {
+        exit(SD2E_PHALT);
+    }
+    let i = (p - base) / sz;
+    if (load64(bm + 8 * (i / 64)) & (1 << (i % 64))) == 0 {
+        exit(SD2E_PHALT);
+    }
+    return 0;
+}
+
+@trusted("s is 0 or a slot record (ST_S_SIZE bytes): 1 while an eviction's pins are set (sd2e_pon) and s is a slot record of the slab below st_sn whose pin bit is set, else 0") fn sd2e_spin(s: u64) -> u64 {
+    if sd2e_pon == 0 || s < st_sslab || s >= st_sslab + ST_S_SIZE * st_sn || (s - st_sslab) % ST_S_SIZE != 0 {
+        return 0;
+    }
+    let i = (s - st_sslab) / ST_S_SIZE;
+    if (load64(sd2e_pbs + 8 * (i / 64)) & (1 << (i % 64))) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+@trusted("the pin bitmaps' words below the slabs' counts (st_an, st_sn bits) walked in order: each pinned account record copied whole (ST_A_SIZE) to sd2e_psa and each pinned slot record (ST_S_SIZE) with its account's address (32 bytes) to sd2e_pss, k-th of its slab at k (k < SD2E_PMAX, checked by the caller's counts); its forward address (the slab's base + k * size) left in its journal-epoch word after the copy") fn sd2e_psave() -> u64 {
+    let k = 0;
+    let i = 0;
+    while i < st_an fuel 1099511627776 {
+        let w = load64(sd2e_pba + 8 * (i / 64));
+        if w == 0 {
+            i = (i / 64 + 1) * 64;
+        } else {
+            if (w & (1 << (i % 64))) != 0 {
+                let p = st_aslab + ST_A_SIZE * i;
+                rlp_copy(sd2e_psa + ST_A_SIZE * k, p, ST_A_SIZE);
+                store64(p + ST_A_JEP, st_aslab + ST_A_SIZE * k);
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+    }
+    if k != sd2e_pna {
+        exit(SD2E_PHALT);
+    }
+    k = 0;
+    i = 0;
+    while i < st_sn fuel 1099511627776 {
+        let w = load64(sd2e_pbs + 8 * (i / 64));
+        if w == 0 {
+            i = (i / 64 + 1) * 64;
+        } else {
+            if (w & (1 << (i % 64))) != 0 {
+                let s = st_sslab + ST_S_SIZE * i;
+                let d = sd2e_pss + SD2E_PSE * k;
+                rlp_copy(d, s, ST_S_SIZE);
+                rlp_copy(d + ST_S_SIZE, load64(s + ST_S_ACCT) + ST_A_ADDR, 32);
+                store64(s + ST_S_JEP, st_sslab + ST_S_SIZE * k);
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+    }
+    if k != sd2e_pns {
+        exit(SD2E_PHALT);
+    }
+    return 0;
+}
+
+@trusted("the pin bitmaps cleared: sd2e_pbab and sd2e_pbsb bytes, the private mappings sd2e_pinit made") fn sd2e_pclear() -> u64 {
+    st_zero(sd2e_pba, sd2e_pbab);
+    st_zero(sd2e_pbs, sd2e_pbsb);
+    return 0;
+}
+
+@trusted("the emptied tables refilled from sd2e_psave's copies: each account through store/state.tl's st_akey, st_probe and st_anew (@legacy, not checked yet), which must give slab index k for the k-th, every word copied but its slot list, trie node, dirty mark and journal epoch; then each slot, its account found (st_akey, st_probe, st_aent) or read from the store again (node/state_disk2.tl's sd2_acct, @legacy), through st_skey, st_sfind and st_snew, which must give slab index k for the k-th, its value, trie key, list marks and preimage word copied; halts (86) otherwise") fn sd2e_prestore() -> u64 {
+    let k = 0;
+    while k < sd2e_pna fuel SD2E_PMAX {
+        let s = sd2e_psa + ST_A_SIZE * k;
+        st_akey(s + ST_A_ADDR);
+        let h = st_probe(st_atab, st_acap, st_tmp, 32);
+        if st_aent(h) != 0 {
+            exit(SD2E_PHALT);
+        }
+        let e = st_anew(h);
+        if e != st_aslab + ST_A_SIZE * k {
+            exit(SD2E_PHALT);
+        }
+        rlp_copy(e, s, ST_A_SIZE);
+        store64(e + ST_A_SNODE, 0);
+        store64(e + ST_A_DIRTY, 0);
+        store64(e + ST_A_SLOTS, 0);
+        store64(e + ST_A_JEP, 0);
+        k = k + 1;
+    }
+    k = 0;
+    while k < sd2e_pns fuel SD2E_PMAX {
+        let s = sd2e_pss + SD2E_PSE * k;
+        st_akey(s + ST_S_SIZE);
+        let ha = st_probe(st_atab, st_acap, st_tmp, 32);
+        let a = st_aent(ha);
+        if a == 0 {
+            a = sd2_acct(s + ST_S_SIZE, ha);
+        }
+        let c = st_sfind(st_skey(a, s + ST_S_RAW), 1);
+        if load64(c) != 0 {
+            exit(SD2E_PHALT);
+        }
+        let e = st_snew(a, s + ST_S_RAW, c);
+        if e != st_sslab + ST_S_SIZE * k {
+            exit(SD2E_PHALT);
+        }
+        st_cp32(e + ST_S_VAL, s + ST_S_VAL);
+        st_cp32(e + ST_S_HSLOT, s + ST_S_HSLOT);
+        store64(e + ST_S_PSEQ, load64(s + ST_S_PSEQ));
+        store64(e + ST_S_PRE, load64(s + ST_S_PRE));
+        k = k + 1;
+    }
+    return 0;
+}
+
+@trusted("the 32-byte code hash of code entry c (a store/state.tl code record: hash at 0) to sd2e_pcd's j-th cell, j < SD2K_CCAP") fn sd2e_pcode_save(j: u64, c: u64) -> u64 {
+    rlp_copy(sd2e_pcd + 32 * j, c, 32);
+    return 0;
+}
+
+@trusted("the code entry of sd2e_pcd's j-th hash in the emptied tables: found (st_probe, st_cent) or read from the store again (node/state_disk2.tl's sd2_code, which reads through every kept layer; @legacy, not checked yet); halts (86) when the store lacks it") fn sd2e_pcode_load(j: u64) -> u64 {
+    let hp = sd2e_pcd + 32 * j;
+    let ch = st_probe(st_ctab, st_ccap, hp, 32);
+    let e = st_cent(ch);
+    if e == 0 {
+        e = sd2_code(hp, ch);
+    }
+    if e == 0 {
+        exit(SD2E_PHALT);
+    }
+    return e;
+}
+
+// The pins marked (see above): 1, or 0 when there are more than the copy
+// areas hold or they take three quarters of the records' bytes (the bits
+// are cleared then).
+fn sd2e_pins() -> u64 {
+    sd2e_pna = 0;
+    sd2e_pns = 0;
+    let j = 0;
+    while j < sd2k_hw && j < SD2K_ECAP fuel SD2K_ECAP {
+        let e = sd2k_ep(j);
+        sd2e_pmark(sd2k_ptr(e), pf_r64(e, SD2K_E, 8));
+        j = j + 1;
+    }
+    let k = 0;
+    while k < sf_pn && k < SD2E_POOLN fuel SD2E_POOLN {
+        let r = sf_rec(k);
+        sd2e_pmark(pf_r64(r, SF_REC, 8), pf_r64(r, SF_REC, 0));
+        k = k + 1;
+    }
+    let i = 0;
+    while i < sd2_lan fuel SD2_LCAP {
+        sd2e_pmark(sd2e_lget(1, i), 1);
+        i = i + 1;
+    }
+    i = 0;
+    while i < sd2_lsn fuel SD2_LCAP {
+        sd2e_pmark(sd2e_lget(2, i), 2);
+        i = i + 1;
+    }
+    // a complete pinned account keeps every slot record it has
+    i = 0;
+    while i < sd2_lan fuel SD2_LCAP {
+        sd2e_pmark_all(sd2e_lget(1, i));
+        i = i + 1;
+    }
+    j = 0;
+    while j < sd2k_hw && j < SD2K_ECAP fuel SD2K_ECAP {
+        let e2 = sd2k_ep(j);
+        if pf_r64(e2, SD2K_E, 8) == 1 {
+            sd2e_pmark_all(sd2k_ptr(e2));
+        }
+        j = j + 1;
+    }
+    k = 0;
+    while k < sf_pn && k < SD2E_POOLN fuel SD2E_POOLN {
+        let r2 = sf_rec(k);
+        if pf_r64(r2, SF_REC, 0) == 1 {
+            sd2e_pmark_all(pf_r64(r2, SF_REC, 8));
+        }
+        k = k + 1;
+    }
+    // more than the copy areas hold, or pins of three quarters of the
+    // records' bytes or more (it would free little, at every commit): not now
+    let pb = wadd(wmul(sd2e_pna, ST_A_SIZE), wmul(sd2e_pns, ST_S_SIZE));
+    if sd2e_pna > SD2E_PMAX || sd2e_pns > SD2E_PMAX || pb >= sd2e_bytes() / 4 * 3 {
+        sd2e_pclear();
+        return 0;
+    }
+    return 1;
+}
+
+// Every holder's pointer moved to its record's new place (sd2e_psave left
+// it in the record); a kept layer's entries must stay sorted by pointer.
+fn sd2e_prewrite() -> u64 {
+    let j = 0;
+    while j < sd2k_hw && j < SD2K_ECAP fuel SD2K_ECAP {
+        let e = sd2k_ep(j);
+        pf_w64(e, SD2K_E, 0, sd2e_pfwd(sd2k_ptr(e), pf_r64(e, SD2K_E, 8)));
+        j = j + 1;
+    }
+    let k = 0;
+    while k < sf_pn && k < SD2E_POOLN fuel SD2E_POOLN {
+        let r = sf_rec(k);
+        pf_w64(r, SF_REC, 8, sd2e_pfwd(pf_r64(r, SF_REC, 8), pf_r64(r, SF_REC, 0)));
+        k = k + 1;
+    }
+    let i = 0;
+    while i < sd2_lan fuel SD2_LCAP {
+        sd2e_lset(1, i, sd2e_pfwd(sd2e_lget(1, i), 1));
+        i = i + 1;
+    }
+    i = 0;
+    while i < sd2_lsn fuel SD2_LCAP {
+        sd2e_lset(2, i, sd2e_pfwd(sd2e_lget(2, i), 2));
+        i = i + 1;
+    }
+    let l = 0;
+    while l < sd2k_m && l < SD2K_LMAX fuel SD2K_LMAX {
+        let q = 1;
+        while q < sd2k_ln[l] && q < SD2K_ECAP fuel SD2K_ECAP {
+            let at = wadd(sd2k_ls[l], q);
+            if sd2k_ptr(sd2k_ep(wsub(at, 1))) >= sd2k_ptr(sd2k_ep(at)) {
+                exit(SD2E_PHALT);
+            }
+            q = q + 1;
+        }
+        l = l + 1;
+    }
+    return 0;
+}
+
+// The tables emptied but for the pins (the caller checked sd2e_pquiet and
+// that this is the node): 1, or 0 when there are too many pins (nothing
+// changed).
+fn sd2e_evict_pinned() -> u64 {
+    if sd2e_psa == 0 || sd2e_pba == 0 || sd2e_pbs == 0 {
+        // not mapped (the store's open maps them: sb_store_load)
+        return 0;
+    }
+    let t0 = sd2e_now();
+    if sd2e_pins() == 0 {
+        return 0;
+    }
+    let na = st_an;
+    let ns = st_sn;
+    let nc = st_cn;
+    sd2e_pon = 1;
+    sd2h_sync_pin();
+    sd2e_psave();
+    sd2e_prewrite();
+    sd2e_pon = 0;
+    let cn = sd2k_chw;
+    let j = 0;
+    while j < cn && j < SD2K_CCAP fuel SD2K_CCAP {
+        sd2e_pcode_save(j, sd2k_cdr(j));
+        j = j + 1;
+    }
+    sd2e_reset();
+    sd2e_prestore();
+    j = 0;
+    while j < cn && j < SD2K_CCAP fuel SD2K_CCAP {
+        sd2k_cdw(j, sd2e_pcode_load(j));
+        j = j + 1;
+    }
+    sd2e_pclear();
+    let kept = wadd(sd2e_pna, sd2e_pns);
+    sd2e_ra = wadd(sd2e_ra, wsub(na, sd2e_pna));
+    sd2e_rs = wadd(sd2e_rs, wsub(ns, sd2e_pns));
+    sd2e_rc = wadd(sd2e_rc, nc);
+    sd2h_after_evict();
+    state_hint_set(0);
+    sd2e_forget();
+    v2r_ah_clear();
+    sd2_ah_full = 1;
+    sd2_ah_tn = 0;
+    sd2_ah_seen = 0;
+    sd2_snapn = 0;
+    sd2_stan = 0;
+    sd2_stsn = 0;
+    sd2e_n = wadd(sd2e_n, 1);
+    sd2e_pn = wadd(sd2e_pn, 1);
+    sd2e_pkept = wadd(sd2e_pkept, kept);
+    let ms = wsub(sd2e_now(), t0);
+    sd2e_ms = wadd(sd2e_ms, ms);
+    sd2e_log(wsub(na, sd2e_pna), wsub(ns, sd2e_pns), nc, ms);
+    sd2e_puts(bufaddr(sd2e_m6), 32);
+    put_num(kept);
+    put(10);
+    flush();
+    return 1;
 }
