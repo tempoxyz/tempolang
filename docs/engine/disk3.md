@@ -192,8 +192,8 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
    bundle with the V2 datadir tool (Store Format 3), then `TL_FRONT_DISK3=<bundle>` with scripts/storage's
    import, load and buildbench as for disk2. The front sets TL_SPLITVAL=1 for any v2 bundle (section
    3.1).
-2. The expiring-nonce ring and seen set from v2q as the miss answer (section 9); the W2 write log
-   (section 4); batched probes landed (section 5).
+2. The W2 write log (section 4); the expiring-nonce miss answer (section 9) and batched probes
+   (section 5) landed.
 3. Admission prefetch over the shared table (d3pf); the forked readers landed (section 3.1).
 4. WAL pre-write landed (store/v2_wal.tl `v2w_prewrite`, store/v2_wal_file.tl `v2wd_prewrite`;
    TL_V2_PREWRITE=1, which the front sets for v2 bundles): a WAL without an id has both halves written
@@ -251,4 +251,18 @@ of hashed slots naming value entries, and `v2q_scan`, which fills it in two pass
   and nothing else is needed.
 - **Memory:** v2q's tables are ~410 MB beside the record table; held instead as 6M v3_rt slot entries they
   would take ~1.06 GB, so the v2q tables stay the cold tier and the record table keeps only what was read.
-- d3pf: ring and seen keys answered by v2q need no prefetch once this lands.
+- d3pf: ring and seen keys answered by v2q need no prefetch.
+
+**Landed** (node/state_disk3_hot.tl, `d3h_`): `d3h_open` at `sb_store_load` forks the builder over a
+`v2e_reserve` slot (finalized layers only, `v2e_finonly`; it dies with the node); `d3_slot` asks
+`d3h_answer` before `v2_slot` (seen-table hits, ring[predicted or visible pointer], the absent seen
+slot of the ring slot just answered); `d3_idle` runs `d3h_sync` before every `v3t_evict` (the
+committed pointer then to now: each ring slot's committed value and the seen slots of the hashes it held
+and holds, from the entries, `v3t_scommitted`) and `d3h_after_evict` after it (a ring that may have come
+round is read again here, kept layers popped first); `d3h_commit` in `d3_commit1` drops the tables at a
+committed destroy of the precompile (off 12: no chain makes one, the differential workload does: it was
+the one wrong answer the check mode found, before this landed). TL_D3H_CHECK=1 reads every answer from
+the store too and halts (75) on a difference. tests/node/state_disk3/run.sh: a store whose precompile
+holds a ring that came round (nonce_dump.py), the workload's check_and_mark (the driver's nonce
+argument) and a 1 MiB budget: alike with the check mode on and ring and seen answers given, and alike
+with destroys of the precompile.

@@ -2797,6 +2797,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk3.tl` | `d3_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own D3_ENVB-byte d3_envb, close; returns the bytes read, at most D3_ENVB |
 | `src-tl/node/state_disk3.tl` | `d3_getpid` | raw syscall: getpid |
 | `src-tl/node/state_disk3.tl` | `d3_raw` | p is a caller's buffer of n bytes: a 32-byte root or digest the node passes, or a NUL-terminated path read only up to its NUL |
+| `src-tl/node/state_disk3_hot.tl` | `d3h_zero` | raw syscall: madvise(MADV_REMOVE) of the D3H_M-byte shared anonymous mapping d3h_mem names (nd_shm made it): its pages are freed, and it reads as zeros in every process that maps it |
+| `src-tl/node/state_disk3_hot.tl` | `d3h_exit` | raw syscall: exit_group(code) of the builder; no memory argument |
+| `src-tl/node/state_disk3_hot.tl` | `d3h_nice` | raw syscall: setpriority(PRIO_PROCESS, this process, 10): the builder yields the cores to the node; no memory argument |
+| `src-tl/node/state_disk3_hot.tl` | `d3h_wait` | raw syscall: wait4(pid, d3h_wst, WNOHANG when nohang, 0) on the builder this process forked, retried on EINTR; its own 16-byte status buffer |
+| `src-tl/node/state_disk3_hot.tl` | `d3h_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte d3h_ts; milliseconds |
+| `src-tl/node/state_disk3_hot.tl` | `d3h_tab` | d3h_mem is 0 (halts) or the D3H_M-byte mapping nd_shm made (d3h_init): returned with that span |
 | `src-tl/node/state_disk3_rd.tl` | `d3m_ext` | p is node/spv.tl's state ring or one of its two cursor words as ovl_mirror2 was given them (spv_start's nd_shm mappings: SPV_M2 bytes and the 4096-byte control page, never unmapped), or a record ovl_mirror2_op's caller passes (node/val_rpc.tl spv_post_block: its SPV_OB-byte spv_ob holding wn bytes, and 32 bytes at d32 and par32 inside it) |
 | `src-tl/node/val_glue.tl` | `vg_empty_root` | node/import.tl's imp_empty_root: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vg_empty_ommers` | node/import.tl's imp_empty_ommers: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |

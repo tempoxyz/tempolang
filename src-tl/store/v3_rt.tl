@@ -692,6 +692,11 @@ fn v3t_sslot(h: u64) -> u64 {
     return hs;
 }
 
+// Slot entry e's committed value into out32 (the store's, versions aside).
+@span(out32, 32) fn v3t_scommitted(e: u64, out32: u64) -> u64 {
+    return v3t_cp32(out32, 32, 0, v3t_s(e), V3T_SE, 128);
+}
+
 @span(return, 32) fn v3t_sslot32(e: u64) -> u64 {
     return mpt_sl(v3t_s(e), V3T_SE, 64, 32);
 }
