@@ -1023,6 +1023,47 @@ the same results as before.
 Also: a pop of a kept layer leaves the delta-layer union stale and
 rebuilds it at its next use (37f83d09).
 
+### 9.7 The pipelined store (W3, TL_PIPE=1)
+
+The store side of the pipelined validator (node/state_disk2_pipe.tl over
+node/sealer2.tl; off unless TL_PIPE=1 at the store's open). Block N's
+root is made in a sealer process while the node executes N + 1 over N's
+state:
+
+- pp_st_defer(N), with N still open (state.tl's st_in_block, before
+  ovl_seal: the kept-layer binding takes each record's value before the
+  block from the open block's journal): N's listed records staged and kept
+  as the waiting layer with no root (store/v2_wal.tl v2_keep_defer), the
+  sealer asked for its root by the layer's id (ring kind 5). ovl_seal then
+  keeps nothing more for N; N + 1 begins after it (ovl_open of N's
+  provisional digest, state_begin_block with parent root 0) and reads
+  through the waiting layer (its accounts' storage roots read as unknown).
+  Refused (nonzero, nothing changed) with the pipeline off, a layer already
+  waiting, no sealer, a wipe or no room: the caller roots N as before.
+- The sealer roots the layer over the kept chain below it: its view taken
+  only below the layer's id (store/v2_merge.tl v2e_advance_lim), the batch
+  staged from the layer (v2_stage_layer), rooted with root workers of its
+  own over regions of its own (store/v2_root.tl v2r_own), exported
+  (v2_seg_export) and kept in its own tries at once. It never moves past
+  the superblock generation it was forked at, and exits on any failure
+  (the node forks another after adoptions, finalizations from staging and
+  keeps it rooted itself).
+- pp_st_attach(N, out): the export applied as the layer's segment and its
+  accounts' rooted fields (v2_keep_attach); refused or lost (the sealer
+  dead, past 30 s), the node roots the layer itself as the sealer would
+  (v2_root_waiting: the layer veiled, store/v2_delta.tl v2l_veil, since a
+  root reads every account it does not PUT and its storage root from the
+  state below the batch) and attaches that. pp_st_ready is the non-blocking
+  poll; pp_st_drop pops N's layer (and any above it), relisting its records.
+- A root out of turn (any state_root), a finalization of the waiting layer
+  and a finalization from staging (which drops every kept layer) attach
+  the waiting layer first (sd2p_settle): slower, never wrong. After such a
+  finalization the pending block is kept again from its layer's entries
+  (state_disk2.tl sd2_rekeep, its root checked against the one given out),
+  so its own finalization later is from its kept layer.
+- Tests: tests/store/v2_dst.sh modes p and P (canary 41) and
+  tests/node/state_disk2/run.sh's pipelined runs (PIPE_ONLY=1 for them alone).
+
 ## 10. Sources
 
 - Rust tempo and reth: tempo 697ea978, reth 31d05e14. HashedStorages is dupsort
