@@ -13,7 +13,8 @@ set -eu
 TLC=$1; O=$2
 S=src-tl
 # STATE_FILES=disk (node/state_disk.tl: the state in a datadir v1 store) or full
-case "${STATE_FILES:-}" in disk) export STATE_FILES=disk;; disk2) export STATE_FILES=disk2;; *) export STATE_FILES=full;; esac
+# or disk3 (node/state_disk3.tl: the backend at layer 2, docs/engine/disk3.md)
+case "${STATE_FILES:-}" in disk) export STATE_FILES=disk;; disk2) export STATE_FILES=disk2;; disk3) export STATE_FILES=disk3;; *) export STATE_FILES=full;; esac
 . "$S/node/sources.sh" > /dev/null
 # the follower's JSON-RPC ("H <port>" on the node input; node/val_rpc.tl
 # joins it to the validator: its pool feeds the mempool, committed blocks
@@ -28,6 +29,10 @@ DP=""
   case " $CRYPTO " in *"/$(basename "$x") "*) continue;; esac
   DP="$DP $S/$x"
 done
+# snapshots (node/snap.tl) read store/state.tl's tables: a backend without
+# them (disk3) links the stub, as the follower build does
+SNAP=$S/node/snap.tl
+case " $ST " in *"/state_full.tl "*) ;; *) SNAP="$S/node/snap_stub.tl";; esac
 SD2=$(mktemp -d)
 HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
@@ -47,7 +52,7 @@ done
 NC='s|^[[:space:]]*//.*$||'
 { for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC" "$x"; printf '\n\034'; done
-  for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $S/node/snap.tl $S/node/vpx.tl $S/node/spv.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
+  for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
   sed "$NC" "$S/node/val_glue.tl"; printf '\n\034'; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
 # comment-only lines go blank (line numbers kept) to stay under MAX_SRC

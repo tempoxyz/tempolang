@@ -2794,6 +2794,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_jkind` | j < st_jn: journal record j's kind (1 account, 2 slot) |
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_jptr` | j < st_jn: journal record j's record pointer |
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_jval` | j < st_jn: journal record j's value before (exists, nonce, balance, code hash, commitment of an account; a slot's value, then zeros) to the 112-byte span dst, laid out as sd2k_rec_a / sd2k_rec_s |
+| `src-tl/node/state_disk3.tl` | `d3_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own D3_ENVB-byte d3_envb, close; returns the bytes read, at most D3_ENVB |
+| `src-tl/node/state_disk3.tl` | `d3_getpid` | raw syscall: getpid |
+| `src-tl/node/state_disk3.tl` | `d3_raw` | p is a caller's buffer of n bytes: a 32-byte root or digest the node passes, or a NUL-terminated path read only up to its NUL |
 | `src-tl/node/val_glue.tl` | `vg_empty_root` | node/import.tl's imp_empty_root: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vg_empty_ommers` | node/import.tl's imp_empty_ommers: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |

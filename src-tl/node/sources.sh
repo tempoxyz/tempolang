@@ -125,6 +125,21 @@ PC="$PC$DEX_MODULES"
 SF_DISK=0
 if [ "${STATE_FILES:-}" = disk ]; then SF_DISK=1; STATE_FILES=full; fi
 if [ "${STATE_FILES:-}" = disk2 ]; then SF_DISK=2; STATE_FILES=full; fi
+# STATE_FILES=disk3: the backend at layer 2 (node/state_disk3.tl over the
+# record table store/v3_rt.tl and datadir v2; docs/engine/disk3.md): its
+# own bk_state_*, roots and overlays, so neither store/state.tl,
+# node/state_full.tl nor store/mpt_mem.tl. Its files link only into disk3
+# builds.
+if [ "${STATE_FILES:-}" = disk3 ]; then
+  SF_DISK=3
+  SD3=$(mktemp -d)
+  if [ -f "$X/node_adapter.tl" ] && grep -q '^var na_full_state' "$X/node_adapter.tl"; then
+    echo 'fn sf_exec_full() -> u64 { na_full_state = 1; return 0; }' > "$SD3/sf_exec.tl"
+  else
+    echo 'fn sf_exec_full() -> u64 { return 0; }' > "$SD3/sf_exec.tl"
+  fi
+  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/v3_rt.tl $S/node/state_disk3.tl $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
+fi
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"
   if [ "$SF_DISK" = 0 ] && [ -f "$T/drivers/state_kv_stub.tl" ]; then STATE_FILES="$STATE_FILES $T/drivers/state_kv_stub.tl"; fi
@@ -163,11 +178,11 @@ if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$STATE_FILES $SD/sf_exec.tl"
 fi
 ST=${STATE_FILES:-$S/node/witness.tl $S/node/state_store.tl}
-# STATE_FILES=disk2: store/mpt.tl (from EXEC or TRIE) links ahead of the
+# STATE_FILES=disk2 and disk3: store/mpt.tl (from EXEC or TRIE) links ahead of the
 # state files, so its span accessors mpt_sl and mpt_slw, which the store's
 # hot paths (pages.tl, v2*.tl, state.tl) call, inline there (tl0c inlines
 # a function only into callers after it). Other builds keep their order.
-if [ "$SF_DISK" = 2 ]; then
+if [ "$SF_DISK" = 2 ] || [ "$SF_DISK" = 3 ]; then
   MPT=""
   for f in $EXEC $TRIE; do case "$f" in */store/mpt.tl) MPT=$f;; esac; done
   if [ -n "$MPT" ]; then
