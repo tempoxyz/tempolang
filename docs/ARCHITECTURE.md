@@ -2783,6 +2783,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_tab` | sd2h_mem is 0 (halts) or the SD2H_M-byte mapping nd_shm made (sd2h_init): returned with that span |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_arec` | store/state.tl's st_akey, st_probe and st_aent (@legacy, not checked yet): the account record of the Nonce precompile in the tables, or 0; nothing is fetched |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_srec` | store/state.tl's st_skey and st_sfind (@legacy, not checked yet) without making a cell: account record a's slot record for slot (32 bytes), or 0; nothing is fetched. A slot record maps ST_S_SIZE bytes |
+| `src-tl/node/state_disk2_hot.tl` | `sd2h_hdkey` | node/handler.tl's hd_b: 0 before hd_init, else its 512 scratch bytes (nd_alloc), whose first 32 hd_mkey sets to the padded key hd_map and hd_map2 hash: copied to out (32 bytes) |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_sync_a` | node/state_disk2_hot.tl's sd2h_sync_one on account record a, which sd2h_arec found in the tables (a record maps ST_A_SIZE bytes) |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_ptr_a` | the ring pointer's slot record of account record a (sd2h_arec), its value's low word, or SD2H_CAP when the tables do not hold it |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_nslots` | store/state.tl's slot record list of account record a (ST_A_SLOTS, each record's ST_S_NEXT; @legacy, not checked yet): how many records it holds, counted up to lim |

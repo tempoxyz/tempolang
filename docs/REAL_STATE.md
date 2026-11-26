@@ -3900,3 +3900,24 @@ ba7401db, B the landed change (042d3272: the builder forked at open):
 ~/rsb/v2core/plan16.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p16-r<n>-<arm> <bundle>; Rust via run-A.sh
 ~/rsb/v2core/bb.sh <tag> <bundle> NONCE=expiring [TL_V2_CACHE_MIB=16]   # build bench mode B; check bundle with SD2H_CHECK=1
 ```
+
+## Disk2 answers a new hash's seen slot from the resident set: landed (2026-11-26)
+
+Selection's read of seen[new replay hash] (always absent) is answered by
+node/state_disk2_hot.tl from the resident seen set instead of the store
+(sd2h_isseen: the slot is seen[h] for the key the handler last hashed when
+keccak256(h . 1) equals it; the set names every nonzero seen slot). Branch
+wip/nring-seen 7f27b900 rebased onto 29247689 and landed by W4.
+
+m4-metal-large pyramid-prd-eng-w4intake-0a57 (EPYC 9254; this box ran at
+2.5 GHz, ~1.7x slower per core than the M0 box, so absolute rates sit below
+the bench thread's), bloat10gf, CPUS=0-7, MEM_CAP=24G, COLD=1, txgen tip20
+50k offered, 90 s cold then warm, N=3 rounds rotated (scripts/storage/run.sh
+ROUNDS=3 load tempolang@main tempolang@seen), main 5320cb65 vs + this change:
+
+| Arm | cold tx/s (runs) | warm tx/s (runs) |
+|---|---|---|
+| main 5320cb65 | 4,927 (4,869 / 5,044 / 4,868) | 4,799 (4,765 / 4,810 / 4,823) |
+| + seen from the resident set | 5,244 (5,237 / 5,288 / 5,207) | 5,151 (5,153 / 5,155 / 5,145) |
+
++6.4% cold, +7.3% warm, no overlap between the arms' ranges.

@@ -26,7 +26,15 @@
 //     table: zero (seen[h] is nonzero only while h is in the ring:
 //     check_and_mark sets it with ring[ptr] = h and zeroes it when that
 //     entry is evicted, so the table names every nonzero one);
-//   - anything else (2D nonces, the new hash's seen slot) goes to the store.
+//   - seen[h] for any other h, absent from the seen table: zero, the same
+//     way. The slot is known to be seen[h] by its preimage: h is the key
+//     the handler last hashed into a mapping slot (handler.tl hd_map's
+//     scratch, which selection's pr_seen fills with the transaction's
+//     hash), and the slot is seen[h] only when keccak256(h . 1) is the slot
+//     asked for. A stale or other key fails that test (one keccak) and goes
+//     to the store. This answers selection's read of a new hash's seen
+//     slot, which the store always finds absent;
+//   - anything else (2D nonces) goes to the store.
 // Why it is right: the ring and the seen table are the store's view of
 // those slots. The builder's view may move on from the open's (a reader
 // advances past merges), but views since the open differ only in slots a
@@ -70,6 +78,7 @@ var sd2h_since: u64;                // answers and misses on the owner since the
 var sd2h_hr: u64;
 var sd2h_hs: u64;
 var sd2h_ha: u64;
+var sd2h_hn: u64;                   // seen[h] answered absent by its preimage (sd2h_isseen)
 var sd2h_fall: u64;
 var sd2h_ms: u64;
 var sd2h_syncs: u64;
@@ -83,6 +92,8 @@ var sd2h_eraw: [u8; 32];
 var sd2h_sraw: [u8; 32];
 var sd2h_old: [u8; 32];
 var sd2h_cmp: [u8; 32];
+var sd2h_nraw: [u8; 32];
+var sd2h_nh: [u8; 32];
 var sd2h_w: [u8; 32];
 
 @trusted("raw syscall: madvise(MADV_REMOVE) of the SD2H_M-byte shared anonymous mapping sd2h_mem names (nd_shm made it): its pages are freed, and it reads as zeros in every process that maps it") fn sd2h_zero() -> u64 {
@@ -440,6 +451,29 @@ fn sd2h_open() -> u64 {
     return sd2h_start();
 }
 
+@trusted("node/handler.tl's hd_b: 0 before hd_init, else its 512 scratch bytes (nd_alloc), whose first 32 hd_mkey sets to the padded key hd_map and hd_map2 hash: copied to out (32 bytes)") @span(out, 32) fn sd2h_hdkey(out: u64) -> u64 {
+    if hd_b == 0 {
+        return 0;
+    }
+    store64(out, load64(hd_b));
+    store64(out + 8, load64(hd_b + 8));
+    store64(out + 16, load64(hd_b + 16));
+    store64(out + 24, load64(hd_b + 24));
+    return 1;
+}
+
+// 1 when raw is seen[h] for h the key the handler last hashed into a
+// mapping slot (handler.tl hd_b's first 32 bytes), else 0.
+@span(raw, 32) fn sd2h_isseen(raw: u64) -> u64 {
+    let h = bufaddr(sd2h_nh);
+    if sd2h_hdkey(h) == 0 || v2_z32(h) == 1 {
+        return 0;
+    }
+    let s = bufaddr(sd2h_nraw);
+    sd2h_sslot(h, s);
+    return v2_eq32(s, raw);
+}
+
 // Answers v into out: 1.
 @span(v, 32, out, 32) fn sd2h_ans(v: u64, out: u64) -> u64 {
     v2_cp32(out, v);
@@ -488,6 +522,10 @@ fn sd2h_open() -> u64 {
             }
             sd2h_ev = 0;
             sd2h_hr = wadd(sd2h_hr, 1);
+        } else if sd2h_isseen(raw) == 1 {
+            v2_zero32(out);
+            r = 1;
+            sd2h_hn = wadd(sd2h_hn, 1);
         }
     }
     if r == 0 {
@@ -703,7 +741,7 @@ var sd2h_m0: [u8; 48] = "state_disk2: nonce ring ";
 var sd2h_m1: [u8; 16] = " seen ";
 var sd2h_m2: [u8; 16] = " ms ";
 var sd2h_m3: [u8; 16] = " syncs ";
-var sd2h_m4: [u8; 32] = " answers ring/seen/absent ";
+var sd2h_m4: [u8; 32] = " answers ring/seen/absent/new ";
 var sd2h_m5: [u8; 16] = " to store ";
 var sd2h_m6: [u8; 16] = " off ";
 
@@ -721,7 +759,7 @@ var sd2h_m6: [u8; 16] = " off ";
 }
 
 // "state_disk2: nonce ring <n> seen <s> ms <ms> syncs <k> answers
-// ring/seen/absent <r> <s> <a> to store <f>[ off <why>]"
+// ring/seen/absent/new <r> <s> <a> <n> to store <f>[ off <why>]"
 fn sd2h_log(n: u64) -> u64 {
     sd2h_puts(bufaddr(sd2h_m0), 48);
     put_num(n);
@@ -737,6 +775,8 @@ fn sd2h_log(n: u64) -> u64 {
     put_num(sd2h_hs);
     put(32);
     put_num(sd2h_ha);
+    put(32);
+    put_num(sd2h_hn);
     sd2h_puts(bufaddr(sd2h_m5), 16);
     put_num(sd2h_fall);
     if sd2h_st == 2 {
