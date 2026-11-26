@@ -852,6 +852,20 @@ fn mp_txh(blk: u64) -> u64 {
     return n;
 }
 
+// Entry s as transaction k of a transactions root (node/propose.tl
+// pr_root): its bytes (mp_raw, its EIP-2718 bytes) under key rlp(k) into
+// the trie trie_begin opened; the trie's status.
+fn mp_root_put(k: u64, s: u64) -> u64 {
+    if s >= MP_N {
+        return IF_UNAVAILABLE;
+    }
+    enc_init();
+    enc_u64(k);
+    let m = mp_len[s];
+    let kl = wp;
+    return trie_put(enc_at(0, kl), kl, mp_raw_of(s, m), m);
+}
+
 // The transactions of the decoded block in pool slot blk were included:
 // drop them and remember their hashes.
 @effect(final) fn mp_seen(blk: u64) -> u64 {

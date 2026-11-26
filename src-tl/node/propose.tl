@@ -504,15 +504,7 @@ fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64,
     pr_open();                      // transactions: a legacy tx as its RLP
     let i = 0;                      // list, a typed one as a string
     while i < pr_nsel fuel PR_MAXTX {
-        let s = pr_sel[i];
-        let raw = mp_raw[s];
-        let n = mp_len[s];
-        if load8(raw) >= 0xc0 {
-            mem_copy(pr_buf + pr_p, raw, n);
-            pr_p = pr_p + n;
-        } else {
-            pr_str(raw, n);
-        }
+        pr_item(pr_sel[i]);
         i = i + 1;
     }
     pr_close();
@@ -522,6 +514,19 @@ fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64,
     pr_close();
     pr_close();
     return pr_p;
+}
+
+// Entry s as a block's list item at pr_p: a legacy transaction as its
+// RLP list, a typed one as a string.
+fn pr_item(s: u64) -> u64 {
+    let raw = mp_raw[s];
+    let n = mp_len[s];
+    if load8(raw) >= 0xc0 {
+        mem_copy(pr_buf + pr_p, raw, n);
+        pr_p = pr_p + n;
+        return 0;
+    }
+    return pr_str(raw, n);
 }
 
 // The max fee per gas field of a decoded transaction (a legacy or 2930
@@ -714,24 +719,14 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     if rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK && load64(rcw_res + RCW_C_HF) == hf + 1 {
         return rcw_take_cls(s, hf);
     }
-    // (pr_select is filling pr_sel: keep its first entry and count)
-    let keep = pr_sel[0];
-    let keepn = pr_nsel;
-    pr_sel[0] = s;
-    pr_nsel = 1;
-    let len = pr_block(ts, view, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
-    pr_nsel = keepn;
-    pr_sel[0] = keep;
-    if vt_decode(pr_buf, len) != 0 {
+    // decoded alone, as a block's list item (pr_block's form of it)
+    pr_p = 0;
+    pr_item(s);
+    let t = vt_decode_tx(pr_buf, pr_p);
+    if t == 0 {
         mp_reject(s);
         return 0;
     }
-    let txs = fld(0, B_TXS);
-    if pl[txs] != 1 {
-        mp_reject(s);
-        return 0;
-    }
-    let t = pv[txs];
     // canonical: the mempool hash is the hash of the block's encoding
     enc_init();
     enc_tx_2718(t);
@@ -2403,15 +2398,40 @@ fn pr_root(ts: u64, view: u64) -> u64 {
         mem_copy(pr_txroot, pr_eroot, 32);
         return 0;
     }
-    let len = pr_block(ts, view, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
-    let e = vt_decode(pr_buf, len);
-    if e != 0 {
-        return e;
+    // from the entries' bytes (mp_raw: each one's EIP-2718 bytes, as
+    // pr_block puts it in the block), the selection kept with it
+    pr_rt_n = PR_MAXTX + 1;
+    let r = trie_begin();
+    let k = 0;
+    while r == IF_OK && k < pr_nsel fuel PR_MAXTX {
+        pr_rt_sel[k] = pr_sel[k];
+        r = mp_root_put(k, pr_sel[k]);
+        k = k + 1;
     }
-    if imp_list_root(fld(0, B_TXS), 1, pr_txroot) != IF_OK {
+    if r != IF_OK || trie_root(pr_txroot) != IF_OK {
         return U_TRIE;
     }
+    pr_rt_n = pr_nsel;
     return 0;
+}
+
+var pr_rt_sel: [u64; PR_MAXTX];   // the selection pr_root took last (pr_rt_n entries; pr_rt_same)
+var pr_rt_n: u64;
+
+// 1 when pr_sel is the selection pr_root took last: the block pr_block
+// makes of it holds the bytes whose root that was (pr_seal: no imp_body).
+@total fn pr_rt_same() -> u64 {
+    if pr_rt_n != pr_nsel {
+        return 0;
+    }
+    let k = 0;
+    while k < pr_nsel && k < PR_MAXTX fuel PR_MAXTX {
+        if pr_rt_sel[k] != pr_sel[k] {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
 }
 
 // Executes the block of pr_sel once in build mode, leaving out each
@@ -2597,8 +2617,8 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
         if e == 0 && imp_have_parent == 1 {
             e = imp_header_parent(hdr);
         }
-        if e == 0 && imp_b_defer == 0 && pr_body_ok == 0 {
-            e = imp_body(0);
+        if e == 0 && imp_b_defer == 0 && pr_body_ok == 0 && pr_rt_same() == 0 {
+            e = imp_body(0);         // (else its transactions root is pr_root's)
         }
         if e == 0 {
             mem_copy(out, bufaddr(imp_hash), 32);

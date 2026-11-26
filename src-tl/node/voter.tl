@@ -343,6 +343,22 @@ fn vt_decode(p: u64, n: u64) -> u64 {
     return 0;
 }
 
+// The transaction of n bytes at p (a block's list item: a legacy list, a
+// typed one as a string) decoded alone into the pool as a block's
+// transaction (node/propose.tl pr_classify): its slot, else 0 (they do not
+// decode whole).
+fn vt_decode_tx(p: u64, n: u64) -> u64 {
+    vt_dec_seq = wadd(vt_dec_seq, 1);
+    pn = 1;
+    codec_err = 0;
+    cap_full = 0;
+    let t = pool_alloc(1);
+    if t >= POOL || dec_field(DEC_DEP, K_TX, 0, t, vt_bytes(p, n), n) != 0 || rd_end != wadd(p, n) {
+        return 0;
+    }
+    return t;
+}
+
 // The decode node/vpx.tl's vpx_hand made of a block at its arrival, kept
 // for vt_apply (vt_decode_kept): pool slot 0 still holds it when no decode
 // ran since, the pool's top is where the decode left it and its header
