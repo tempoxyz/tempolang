@@ -65,6 +65,7 @@ session Blk {
 var v2w_ready: u64;
 var v2w_on: u64;                  // 1: a WAL is open (v2w_open)
 var v2w_buf: u64;                 // V2W_BUFB
+var v2w_buf2: u64;                // V2W_BUFB: a record's second copy (v2w_read_mend)
 var v2w_map: u64;                 // V2W_MAPB
 var v2w_size: u64;                // ring bytes
 var v2w_pos: u64;                 // the write position
@@ -92,6 +93,7 @@ var v2w_syncs: u64;
         return 0;
     }
     v2w_buf = mpt_block(V2W_BUFB, 1);
+    v2w_buf2 = mpt_block(V2W_BUFB, 1);
     v2w_map = mpt_block(V2W_MAPB, 1);
     v2w_ready = 1;
     return 0;
@@ -596,8 +598,224 @@ fn v2w_read_rec(at: u64, seq: u64) -> u64 {
     if n == 0 {
         n = v2w_read_copy(wadd(at, v2w_size), seq);
     }
+    if n == 0 {
+        n = v2w_read_mend(at, seq);
+    }
+    if n == 0 {
+        v2w_damaged = v2w_followed(at, seq);
+    }
     return n;
 }
+
+// 1 when the record seq at at, unreadable from either copy, is followed by
+// a whole record seq + 1 (at its end, or at 0 when the ring wrapped): it
+// was not the torn end of the log but a record acknowledged before that
+// one was written, damaged since in both copies. Recovery reports it.
+var v2w_damaged: u64;
+
+fn v2w_followed(at: u64, seq: u64) -> u64 {
+    let tot = v2w_pick(v2w_hdr_tot(at, seq), v2w_hdr_tot(wadd(at, v2w_size), seq));
+    if tot == 0 {
+        // no copy's header names it: maybe a record seq + 1 was misdirected
+        // over the header (sector 0 of either copy)
+        if v2w_hdr_tot(at, wadd(seq, 1)) != 0 || v2w_hdr_tot(wadd(at, v2w_size), wadd(seq, 1)) != 0 {
+            return 1;
+        }
+        return 0;
+    }
+    // a record seq + 1 inside its own extent, in either copy: the next
+    // record's write landed over it (a misdirected write), so it had been
+    // acknowledged
+    let lim = wmul(v2w_size, 2);
+    let s = 512;
+    while s < tot && s < 1073741824 fuel 2097152 {
+        if wadd(at, s) <= lim && v2w_hdr_tot(wadd(at, s), wadd(seq, 1)) != 0 {
+            return 1;
+        }
+        if wadd(wadd(at, v2w_size), s) <= lim && v2w_hdr_tot(wadd(wadd(at, v2w_size), s), wadd(seq, 1)) != 0 {
+            return 1;
+        }
+        s = s + 512;
+    }
+    let nx = wadd(at, tot);
+    if v2w_read_copy(nx, wadd(seq, 1)) != 0 || v2w_read_copy(wadd(nx, v2w_size), wadd(seq, 1)) != 0 {
+        return 1;
+    }
+    if at != 0 && (v2w_read_copy(0, wadd(seq, 1)) != 0 || v2w_read_copy(v2w_size, wadd(seq, 1)) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+// Both copies of the record at at failed (store/v2_wal.tl's mirrored ring):
+// a durable record whose two copies were each damaged after it was
+// acknowledged (bit rot, a misdirected write) in different sectors is
+// mended from the two, sector by sector: every choice of copy for the
+// sectors where they differ (at most V2W_MEND of them) is checked against
+// the record's checksum, and the one that matches is the record as it
+// was written. Without the mend, recovery took such a record for the torn
+// end of the log and silently dropped an acknowledged block (v2_dst X
+// 14883). Its length when mended (in v2w_buf), else 0.
+const V2W_MEND = 8;
+var v2w_mends: u64;
+var v2w_mdiff: [u64; 8];           // a run's first sector
+var v2w_mlen: [u64; 8];            // and its sectors
+
+@span(return, n) fn v2w_at2(off: u64, n: u64) -> u64 {
+    if v2w_buf2 == 0 || off > V2W_BUFB || n > V2W_BUFB - off {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2w_buf2, V2W_BUFB, off, n);
+}
+
+// 1 when the header in v2w_buf names this WAL's record seq of tot bytes.
+fn v2w_hdr_is(seq: u64, tot: u64) -> u64 {
+    let h = v2w_at(0, V2W_HDR);
+    if pf_r64(h, V2W_HDR, 0) != V2W_MAGIC || pf_r64(h, V2W_HDR, 8) != v2_wal_id || pf_r64(h, V2W_HDR, 16) != seq || pf_r64(h, V2W_HDR, 32) != tot {
+        return 0;
+    }
+    return 1;
+}
+
+// The record's checksum (v2w_read_copy's) holds for v2w_buf as it stands.
+fn v2w_sum_ok(tot: u64) -> u64 {
+    let h = v2w_at(0, V2W_HDR);
+    let body = pf_r64(h, V2W_HDR, 136);
+    if tot < V2W_HDR || tot > V2W_BUFB || body > wsub(tot, V2W_HDR) {
+        return 0;
+    }
+    let s = v2w_sum(0x6A09E667F3BCC909, 0, 504);
+    s = v2w_sum(s, V2W_HDR, wadd(body, 7) / 8 * 8);
+    if s != pf_r64(h, V2W_HDR, 504) {
+        return 0;
+    }
+    return 1;
+}
+
+// The record's length from copy c's header (0 at, 1 at + v2w_size) when it
+// names this WAL's record seq with a sane length, else 0.
+fn v2w_hdr_tot(at: u64, seq: u64) -> u64 {
+    let lim = wmul(v2w_size, 2);
+    if at > lim || V2W_HDR > lim - at {
+        return 0;
+    }
+    let h = v2w_at2(0, V2W_HDR);
+    if v2wd_read(at, h, V2W_HDR) != 0 {
+        return 0;
+    }
+    if pf_r64(h, V2W_HDR, 0) != V2W_MAGIC || pf_r64(h, V2W_HDR, 8) != v2_wal_id || pf_r64(h, V2W_HDR, 16) != seq {
+        return 0;
+    }
+    let tot = pf_r64(h, V2W_HDR, 32);
+    if tot < V2W_HDR || tot % 512 != 0 || tot > lim - at || tot > V2W_BUFB {
+        return 0;
+    }
+    return tot;
+}
+
+@span(a, 512, b, 512) fn v2w_sec_eq(a: u64, b: u64) -> u64 {
+    let w = 0;
+    while w < 512 fuel 64 {
+        if pf_r64(a, 512, w) != pf_r64(b, 512, w) {
+            return 0;
+        }
+        w = w + 8;
+    }
+    return 1;
+}
+
+@total fn v2w_pick(a: u64, b: u64) -> u64 {
+    if a != 0 {
+        return a;
+    }
+    return b;
+}
+
+// Sectors [s0, s0 + n) swapped between the two copies (ns sectors each).
+fn v2w_mswap(s0: u64, n: u64, ns: u64) -> u64 {
+    let s = s0;
+    while s < wadd(s0, n) && s < ns && s < 2097152 fuel 2097152 {
+        let pa = v2w_at(s * 512, 512);
+        let pb = v2w_at2(s * 512, 512);
+        let w = 0;
+        while w < 512 fuel 64 {
+            let t = pf_r64(pa, 512, w);
+            pf_w64(pa, 512, w, pf_r64(pb, 512, w));
+            pf_w64(pb, 512, w, t);
+            w = w + 8;
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+fn v2w_read_mend(at: u64, seq: u64) -> u64 {
+    let b = wadd(at, v2w_size);
+    let ta = v2w_hdr_tot(at, seq);
+    let tb = v2w_hdr_tot(b, seq);
+    let tot = v2w_pick(ta, tb);
+    if tot == 0 || (ta != 0 && tb != 0 && ta != tb) {
+        return 0;
+    }
+    let lim = wmul(v2w_size, 2);
+    if b > lim || tot > wsub(lim, b) || tot > V2W_BUFB {
+        return 0;
+    }
+    if v2wd_read(at, v2w_at(0, tot), tot) != 0 || v2wd_read(b, v2w_at2(0, tot), tot) != 0 {
+        return 0;
+    }
+    // the runs of sectors where the copies differ (a misdirected write
+    // replaces a run of one copy, rot flips bits in a sector): each run is
+    // taken whole from one copy or the other
+    let nd = 0;
+    let s = 0;
+    let ns = tot / 512;
+    let inrun = 0;
+    while s < ns && s < 2097152 fuel 2097152 {
+        if v2w_sec_eq(v2w_at(s * 512, 512), v2w_at2(s * 512, 512)) == 0 {
+            if inrun == 0 {
+                if nd >= V2W_MEND {
+                    return 0;
+                }
+                v2w_mdiff[nd] = s;
+                v2w_mlen[nd] = 1;
+                nd = nd + 1;
+                inrun = 1;
+            } else if nd >= 1 && nd <= V2W_MEND {
+                v2w_mlen[nd - 1] = wadd(v2w_mlen[nd - 1], 1);
+            }
+        } else {
+            inrun = 0;
+        }
+        s = s + 1;
+    }
+    if nd == 0 {
+        return 0;
+    }
+    // every choice in Gray code order: one run swapped between the copies
+    // per step
+    let k = 1;
+    let lim2 = 1 << nd;
+    while k < lim2 && k < 256 fuel 256 {
+        let bit = 0;
+        let x = k;
+        while (x & 1) == 0 && bit < 8 fuel 8 {
+            x = x >> 1;
+            bit = bit + 1;
+        }
+        if bit >= nd {
+            return 0;
+        }
+        v2w_mswap(v2w_mdiff[bit], v2w_mlen[bit], ns);
+        if v2w_hdr_is(seq, tot) == 1 && v2w_sum_ok(tot) == 1 {
+            v2w_mends = wadd(v2w_mends, 1);
+            return tot;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 
 fn v2w_read_copy(at: u64, seq: u64) -> u64 {
     let lim = wmul(v2w_size, 2);
@@ -644,9 +862,19 @@ fn v2w_recover() -> u64 {
         it = it + 1;
         let at = pos;
         let n = v2w_read_rec(at, seq);
+        let dam = 0;
+        if n == 0 {
+            dam = v2w_damaged;
+        }
         if n == 0 && at != 0 {
             at = 0;
             n = v2w_read_rec(0, seq);
+        }
+        if n == 0 && (dam == 1 || v2w_damaged == 1) {
+            // an acknowledged record damaged in both copies: never taken
+            // for the end of the log
+            v2_corrupt(2);
+            return 4;
         }
         if n == 0 {
             break;
