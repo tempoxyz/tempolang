@@ -81,6 +81,7 @@ Rules (from the last two swarms' mistakes):
 
 | Idea | PR / branch | Result (mean ±sd, N) | Box | Verdict |
 |---|---|---|---|---|
+| Handler fast lanes for txgen's tip20 shape (node/handler_ft.tl: the expiring-nonce mark, the fee path and the TIP-20 transfer call each look a slot up once, keys derived directly, no dispatch through the precompile tables; anything else falls back to the generic path before it changes state; tests/node/ft: the lanes' blocks imported by an HD_FT=0 validator with every root checked, and difffuzz with an HD_FT=0 follower) and tp_warm_precompiles keeping the base set's account slots per cache generation | 1ec5e09e, 8c9de921 vs 7cfe62fe | in-memory builder bench (scripts/node-build/bench.sh's nb on one core, taskset 4), 48,000 0x76 pathUSD transfers on expiring nonces among 1,000 accounts, 4,000 a block, blocks 2-11: execution minus roots 12.17 ±0.06 -> 7.92 ±0.04 us/tx (-35%, N=5 interleaved), execution with roots 14.39 -> 10.14; EIP-1559 transfers (no lane) 9.29 -> 9.10 (N=3) | m4-metal-large eng-w5-7831 (EPYC 9254), Nov 26 | landed |
 | Warm parallel builds (TL_WARM_BUILD, persistent TL_PAR workers) | #560 | 31,144 ±702 vs 25,818 ±206 tx/s (+20.6%, N=3); build p50 310 -> 188 ms | 20e5 | landed, default on |
 | Root process pinning (TL_RC) | #562 | 5,977 ±125 vs 5,417 ±94 Mgas/s (+10.1%, N=3) | 20e5 | landed, default on |
 | Pipelined split roots | #547, #554 | +30% at 16 cores (6,375 vs 4,912) on a Hand; 5,672 vs 5,636 on a box | ba0e | #554 landed, no box gain |
