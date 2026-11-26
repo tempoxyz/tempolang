@@ -183,7 +183,7 @@ IMPORT_ROOT=$(sed -n 's/.* root=0x\([0-9a-f]*\).*/\1/p' "$W/master-disk2.import"
 # benchmark datadir
 GEN_ROOT=$(sed -n 's/^node: genesis built, state root \([0-9a-f]*\)$/\1/p' "$W/ref_gen.out" | head -1)
 SF_ROOT=$(sed -n 's/^node: state files root \([0-9a-f]*\) .*/\1/p' "$W/ref_gen.out" | head -1)
-[ -n "$GEN_ROOT" ] && [ -n "$SF_ROOT" ] || { tail -3 "$W/ref_gen.out" "$W/ref_gen.err" >&2; die "REF did not load the dump and build the genesis"; }
+[ -n "$GEN_ROOT" ] && [ -n "$SF_ROOT" ] || { tail -n 3 "$W/ref_gen.out" "$W/ref_gen.err" >&2; die "REF did not load the dump and build the genesis"; }
 if [ -n "$IMPORT_ROOT" ]; then
   [ "$IMPORT_ROOT" = "$SF_ROOT" ] && ok "disk2 datadir import root = REF's genesis + dump root ($SF_ROOT)" || bad "disk2 import root $IMPORT_ROOT != REF's genesis + dump root $SF_ROOT"
 fi
@@ -230,7 +230,7 @@ included() { awk 'NR == FNR { f[$2] = 1; next } $1 == "P" && ($4 in f) && !s[$4]
 wait_rpc() { # wait_rpc <name> <port>: its RPC up and a block finalized
   local end=$(( $(now_ms) + TIMEOUT * 1000 ))
   while ! grep -q "^node: rpc $2 ok" "$W/$1.out" 2> /dev/null || [ "$(fin_h "$W/$1.out")" = 0 ]; do
-    alive "$1" && [ "$(now_ms)" -lt $end ] || { tail -5 "$W/$1.out" "$W/$1.err" >&2; return 1; }
+    alive "$1" && [ "$(now_ms)" -lt $end ] || { tail -n 5 "$W/$1.out" "$W/$1.err" >&2; return 1; }
     sleep 0.2
   done
 }
@@ -312,9 +312,13 @@ verify_store() {
   "$REF" "$XPORT" "$NK" - "$G" 60 "$W/$tag.vs/journal" < "$W/$tag.vin" > "$W/$tag.vout" 2> "$W/$tag.verr" &
   p=$!; end=$(( $(now_ms) + TIMEOUT * 1000 ))
   while ! grep -q '^node: caught up to ' "$W/$tag.vout" && kill -0 $p 2> /dev/null && [ "$(now_ms)" -lt $end ]; do sleep 0.2; done
-  VERIFY_N=$n; local r=1
-  if grep -q "^node: caught up to $n $h$" "$W/$tag.vout" && grep -q "^node: from the block store $n blocks 1\.\.$n$" "$W/$tag.vout"; then
-    chain "$XRPC" "$n" "$W/$tag.chain" && r=0
+  # the store may hold a block past the last F line (the node stopped
+  # between a finalization's persist and its line): REF must replay every
+  # stored block, at least to the last F line, and reach that line's digest
+  local m; m=$(sed -n 's/^node: caught up to \([0-9]*\) .*/\1/p' "$W/$tag.vout" | tail -n 1)
+  VERIFY_N=${m:-0}; local r=1
+  if [ -n "$m" ] && [ "$m" -ge "$n" ] && grep -q "^node: from the block store $m blocks 1\.\.$m\$" "$W/$tag.vout"; then
+    chain "$XRPC" "$m" "$W/$tag.chain" && [ "$(awk -v n="$n" '$1 == n { print substr($2, 3) }' "$W/$tag.chain")" = "$h" ] && r=0
   fi
   kill -9 $p 2> /dev/null || :; wait $p 2> /dev/null || :
   return $r
