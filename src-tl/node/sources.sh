@@ -200,7 +200,7 @@ fi
 if [ -z "${HANDLER_FILES+x}" ] && [ -f "$S/node/handler.tl" ] && [ -f "$X/node_adapter.tl" ]; then
   FT="$S/node/handler_ft.tl"
   if [ "${HD_FT:-1}" = 0 ]; then FTD=$(mktemp -d); sed 's/^const HD_FT = 1;/const HD_FT = 0;/' "$FT" > "$FTD/handler_ft.tl"; FT="$FTD/handler_ft.tl"; fi
-  HANDLER_FILES="$S/node/handler.tl $S/node/handler_key.tl $S/node/handler_fee.tl $FT $S/node/handler_par.tl $S/node/handler_par_tail.tl"
+  HANDLER_FILES="$S/node/handler.tl $S/node/handler_key.tl $S/node/handler_fee.tl $FT $S/node/handler_par.tl $S/node/handler_par_tail.tl $S/node/handler_pm.tl"
 fi
 # disk3's prefetch reads transaction fields as the handler does
 # (node/state_disk3_pftx.tl); without the handler, node/state_disk3_pfb.tl

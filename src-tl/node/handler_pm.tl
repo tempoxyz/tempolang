@@ -1,0 +1,998 @@
+// Merge commit for parallel builds (TL_PAR_MERGE=1 with TL_PAR=<n>;
+// docs/engine/par_build.md). A build's TL_PAR workers run their senders'
+// transactions as before (node/import.tl imp_px_child_aff, sender
+// affinity), and each then folds its own records into a table of the keys
+// they touched (pm_wbuild): per key its last written value, how the
+// worker's transactions read it (exactly, or as a delta window: the
+// additive balances of exec/tempo.tl px_*), the value its first read saw
+// (the block's), the sum of its transactions' net debits of the key and
+// the least slack any of them had (what it saw over what it needed). The
+// committer then merges the workers' tables (pm_plan) instead of walking
+// every record: a key one worker touched takes that worker's last value; a
+// key several touched must be a delta window in all of them, and then takes
+// the block's value plus every worker's change, provided each worker's
+// least slack covers every other worker's debits (credits only raise what
+// a transaction reads, so its checks pass as they did in its worker, and
+// the result is the one serial execution in block order gives). The
+// expiring-nonce ring pointer (the Nonce precompile's slot 3, which
+// TL_PAR_XPTR workers guess) is checked by each worker against the block's
+// order: its k-th expiring transaction must have read the pointer at block
+// start plus k and written one more, so the pointer's last value is the
+// block start plus the expiring transactions. Anything else (a key two
+// workers write exactly, an exact read of a key another worker writes, a
+// record kind the table does not fold, a full table, a transaction that is
+// not a record) leaves the block to the per-record commit, which replays
+// the records in order as before. Merged, the committer only takes each
+// transaction's status, gas and logs for its receipt (pm_tx) and writes the
+// merged keys once after the last one (pm_end); a build cut short (gas
+// limit, deadline) replays the records it kept in order instead.
+//
+// Shared mapping pm_sh (made before the first fork, pm_init): a control
+// word pair per worker (its table's generation once complete, and why it
+// cannot merge: 0 when it can), then a PM_TB table per worker. A table:
+// header words (count, the ring pointer at block start, the block's
+// expiring transactions, records folded), PM_CN index cells (the key hash's
+// high half over entry index + 1), then PM_E-byte entries. The committer's
+// merged table pm_g has the same layout, bigger.
+//
+// Entry (PM_E bytes): 0 kind (PX_W_SLOT or PX_W_ACCT), 8 address (24), 32
+// slot (32; 0 for an account), 64 the value (a slot's or an account's
+// balance: the worker's last, or the merged one), 96 the first read's value,
+// 128 the net debits (summed over transactions), 160 the least slack (in
+// the merged table: the least slack plus that worker's own debits), 192
+// the net credits, 224 flags, 232 workers that touched it, 240 wrote it,
+// 248 wrote it exactly, 256 read it exactly, 264 read it as a delta window
+// (merged table), 272 an account's nonce, 280 its code hash (32), 312 the
+// key's hash, 320 its index cell.
+
+const PM_MAXW = 16;
+const PM_E = 336;
+const PM_HDR = 4096;
+const PM_CN = 131072;
+const PM_EMAX = 65536;
+const PM_EO = 1052672;           // PM_HDR + 8 * PM_CN
+const PM_LS = 23072768;          // PM_EO + PM_E * PM_EMAX: the list of entries to write, 8 bytes each
+const PM_TB = 23597056;          // PM_LS + 8 * PM_EMAX
+const PM_SHB = 377556992;        // PM_HDR + PM_MAXW * PM_TB
+const PM_WAIT_US = 2000000;      // a worker waits this long for the others' tables
+const PM_GCN = 1048576;
+const PM_GEMAX = 262144;
+const PM_GEO = 8392704;          // PM_HDR + 8 * PM_GCN
+const PM_GB = 96473088;          // PM_GEO + PM_E * PM_GEMAX
+const PM_TXMAX = 65536;          // node/import.tl IMP_MAX_TX
+const PM_PXHDR = 72;             // node/import.tl PX_HDR
+const PM_F_WR = 1;
+const PM_F_EXW = 2;
+const PM_F_EXR = 4;
+const PM_F_ADD = 8;
+const PM_F_NEED = 16;
+const PM_F_RING = 32;
+const PM_F_BASE = 64;
+const PM_F_BAD = 128;
+const PM_K_AST = 4;              // an entry kind of its own: an account's storage (any slot written), as px_wnote's tag 4
+
+var pm_sh: u64;                  // the shared tables (pm_init): a span global, nd_mmap_shared(PM_SHB) its only assignment
+var pm_nw: u64;                  // pm_plan: the workers whose lists pm_apply writes
+var pm_ae: [u64; 16];            // the record's delta-window reads: entry index + 1 (0: written)
+var pm_ao: [u64; 16];            // their offsets in the record
+@range(16) var pm_an: u64;
+var pm_off: u64;                 // pm_wreads: the record offset of its first write
+var pm_ring: u64;                // pm_wreads: 1 when it read the ring pointer
+var pm_t: [u8; 128];
+var pm_sc: [u8; 336];             // pm_wmerge: a merged entry (PM_E bytes)
+var pm_rb: u64;                  // pm_tx: the record's logs bloom (0: none)
+var pm_nblk: u64;                // blocks merged
+var pm_nfall: u64;               // parallel builds left to the per-record commit
+var pm_why: u64;                 // the last reason
+var pm_wa: u64;                  // its key's address (first 8 bytes)
+var pm_wm: u64;                  // its workers: touched, wrote << 16, read exactly << 32
+var pm_ncut: u64;                // merged builds cut short (records replayed instead)
+var pm_wus: u64;                 // committer: waiting for the tables (us)
+var pm_pus: u64;                 // merging and checking them
+var pm_lus: u64;                 // the transactions' loop (receipts)
+var pm_aus: u64;                 // writing the merged keys
+var pm_nkeys: u64;               // merged keys written
+var pm_w0: u64;
+var pm_t1: u64;
+var pm_lbl: [u8; 128] = " pm_blocks= pm_fall= pm_why= pm_cut= pm_wait_us= pm_plan_us= pm_loop_us= pm_apply_us= pm_keys=";
+
+// Before the first fork of a build's workers (node/import.tl imp_px_init).
+fn pm_init() -> u64 {
+    if pm_sh == 0 {
+        pm_sh = nd_mmap_shared(PM_SHB);
+    }
+    return 0;
+}
+
+@span(return, PM_SHB) fn pm_shg() -> u64 {
+    if pm_sh == 0 {
+        exit(99);
+    }
+    return pm_sh;
+}
+
+// Worker w's table.
+@span(return, PM_TB) fn pm_wt(w: u64) -> u64 {
+    if w >= PM_MAXW {
+        exit(99);
+    }
+    return pm_shg() + PM_HDR + PM_TB * w;
+}
+
+// Entry i of a table (entries from eo).
+@span(tb, tbn, return, PM_E) fn pm_ent(tb: u64, tbn: u64, eo: u64, i: u64) -> u64 {
+    if tbn > PM_GB || eo > tbn || i >= PM_GEMAX {
+        exit(70);
+    }
+    let o = eo + PM_E * i;
+    if o > tbn || tbn - o < PM_E {
+        exit(70);
+    }
+    return tb + o;
+}
+
+@span(tb, tbn) fn pm_cell(tb: u64, tbn: u64, i: u64) -> u64 {
+    if i >= PM_GCN {
+        exit(70);
+    }
+    let o = PM_HDR + 8 * i;
+    if o > tbn || tbn - o < 8 {
+        exit(70);
+    }
+    return load64(tb + o);
+}
+
+@span(tb, tbn) fn pm_cset(tb: u64, tbn: u64, i: u64, v: u64) -> u64 {
+    if i >= PM_GCN {
+        exit(70);
+    }
+    let o = PM_HDR + 8 * i;
+    if o > tbn || tbn - o < 8 {
+        exit(70);
+    }
+    store64(tb + o, v);
+    return 0;
+}
+
+@span(e, PM_E) fn pm_zero(e: u64) -> u64 {
+    let j = 0;
+    while j < 42 fuel 42 {
+        store64(e + 8 * j, 0);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// 1 for a record entry kind that ends its reads: a write, or the end.
+@total fn pm_isw(k: u64) -> u64 {
+    if k == PX_END || k == PX_W_SLOT || k == PX_W_ACCT || k == PX_W_CC || k == PX_W_CODE || k == PX_W_DESTROY {
+        return 1;
+    }
+    return 0;
+}
+
+// The low word of a 32-byte big-endian value, all ones when it is 2^64 or more.
+@span(p, 32) fn pm_beu(p: u64) -> u64 {
+    if (load64(p) | load64(p + 8) | load64(p + 16)) != 0 {
+        return 18446744073709551615;
+    }
+    return w_bswap(load64(p + 24));
+}
+
+// 1 when the 32-byte big-endian value at p is below 2^128.
+@span(p, 32) fn pm_lo128(p: u64) -> u64 {
+    if (load64(p) | load64(p + 8)) != 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// bit w (w < 16)
+fn pm_bit(w: u64) -> u64 {
+    let b = 1;
+    let i = 0;
+    while i < w && i < PM_MAXW fuel PM_MAXW {
+        b = wadd(b, b);
+        i = i + 1;
+    }
+    return b;
+}
+
+// The key's entry index + 1 in the table (cn cells, a power of 2 at most
+// PM_GCN; entries from eo, at most emax), hash h, inserted when absent;
+// 0 when the table is full.
+@span(tb, tbn, a20, 20, k32, 32) fn pm_put(tb: u64, tbn: u64, cn: u64, eo: u64, emax: u64, h: u64, kind: u64, a20: u64, k32: u64) -> u64 {
+    if tbn < PM_HDR || cn == 0 || cn > PM_GCN {
+        exit(70);
+    }
+    let i = h & (cn - 1);
+    let tg = h >> 32;
+    let c = 0;
+    while c < cn fuel PM_GCN {
+        let x = pm_cell(tb, tbn, i);
+        if x == 0 {
+            let nn = load64(tb);
+            if nn >= emax || nn >= PM_GEMAX || nn >= cn / 2 {
+                return 0;
+            }
+            let e = pm_ent(tb, tbn, eo, nn);
+            pm_zero(e);
+            store64(e, kind);
+            ev_move(e + 8, a20, 20);
+            if kind == PX_W_SLOT {
+                ev_move(e + 32, k32, 32);
+            }
+            store64(e + 312, h);
+            store64(e + 320, i);
+            store64(e + 160, 18446744073709551615);   // no slack yet: the most
+            store64(e + 168, 18446744073709551615);
+            store64(e + 176, 18446744073709551615);
+            store64(e + 184, 18446744073709551615);
+            store64(tb, nn + 1);
+            pm_cset(tb, tbn, i, (tg << 32) | (nn + 1));
+            return nn + 1;
+        }
+        if (x >> 32) == tg {
+            let ix = x & 4294967295;
+            if ix != 0 && ix <= PM_GEMAX {
+                let e2 = pm_ent(tb, tbn, eo, ix - 1);
+                if px_bw_same(e2, kind, a20, k32) == 1 {
+                    return ix;
+                }
+            }
+        }
+        i = (i + 1) & (cn - 1);
+        c = c + 1;
+    }
+    return 0;
+}
+
+// A worker's entry for the key (inserted when new): 0 when its table is full.
+@span(tb, PM_TB, a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn pm_wput(tb: u64, kind: u64, a20: u64, k32: u64) -> u64 {
+    return pm_put(tb, PM_TB, PM_CN, PM_EO, PM_EMAX, px_bw_hash(kind, a20, k32), kind, a20, k32);
+}
+
+// An account key's entry (kind PX_W_ACCT or PM_K_AST) in table tb with
+// flags f added: its index + 1, 0 when the table is full.
+@span(tb, PM_TB, a20, 20) @pre(a20 < TP_ADDR_MAX) fn pm_wflag(tb: u64, kind: u64, a20: u64, f: u64) -> u64 {
+    let i = pm_wput(tb, kind, a20, bufaddr(px_zk));
+    if i != 0 {
+        let e = pm_ent(tb, PM_TB, PM_EO, i - 1);
+        store64(e + 224, load64(e + 224) | f);
+    }
+    return i;
+}
+
+// The slack of the delta-window read at r (a record's PX_R_SLOT): what it
+// saw over what it needed, into entry e's least.
+@span(r, 160, e, PM_E) fn pm_slack(r: u64, e: u64) -> u64 {
+    if px_z32(r + 120) == 1 {
+        return 0;
+    }
+    let t = bufaddr(pm_t);
+    px_dsub(t, r + 80, r + 120, t + 64);
+    if (load64(e + 224) & PM_F_NEED) == 0 || px_lt32(t, e + 160) == 1 {
+        ev_move(e + 160, t, 32);
+    }
+    store64(e + 224, load64(e + 224) | PM_F_NEED);
+    return 0;
+}
+
+// Worker: the reads of record rec, as pm_wrec; pm_off the offset of its
+// first write, pm_ring 1 once it read the ring pointer.
+@span(rec, n, tb, PM_TB) fn pm_wreads(rec: u64, n: u64, tb: u64, isx: u64, xg: u64) -> u64 {
+    if rec >= PX_RMAX || n >= PX_NMAX || n < 32 {
+        exit(70);
+    }
+    pm_an = 0;
+    pm_ring = 0;
+    let ring = 0;
+    let off = 32;
+    let it = 0;
+    // its reads, all before its writes
+    while it < PX_SCAN fuel PX_SCAN {
+        it = it + 1;
+        if off > n || n - off < 8 {
+            exit(70);
+        }
+        let k = load64(rec + off);
+        if pm_isw(k) == 1 {
+            break;
+        }
+        if n - off < 40 {
+            exit(70);
+        }
+        let p = rec + off;
+        if k == PX_R_SLOT {
+            if n - off < 160 {
+                exit(70);
+            }
+            let q = rec + off;
+            let fl = load64(q + 112);
+            if px_tr_xkey(q + 16, q + 40) == 1 {
+                if isx == 0 || (fl & 1) != 0 || ring != 0 || pm_beu(q + 80) != xg {
+                    return 11;
+                }
+                ring = 1;
+                let ir = pm_wput(tb, PX_W_SLOT, q + 16, q + 40);
+                if ir == 0 {
+                    return 12;
+                }
+                let er = pm_ent(tb, PM_TB, PM_EO, ir - 1);
+                store64(er + 224, load64(er + 224) | PM_F_RING | PM_F_EXR);
+            } else {
+                let i = pm_wput(tb, PX_W_SLOT, q + 16, q + 40);
+                if i == 0 {
+                    return 12;
+                }
+                let e = pm_ent(tb, PM_TB, PM_EO, i - 1);
+                let f = load64(e + 224);
+                if (f & PM_F_BASE) == 0 {
+                    ev_move(e + 96, q + 80, 32);     // the block's value: the first read of it here
+                    f = f | PM_F_BASE;
+                }
+                if (fl & 1) == 1 {
+                    if fl != 1 || load64(q + 72) != IF_OK || pm_lo128(q + 80) == 0 || pm_lo128(q + 120) == 0 || pm_an >= 16 {
+                        return 13;
+                    }
+                    pm_ae[pm_an] = i;
+                    pm_ao[pm_an] = off;
+                    pm_an = pm_an + 1;
+                    f = f | PM_F_ADD;
+                } else {
+                    f = f | PM_F_EXR;
+                }
+                store64(e + 224, f);
+            }
+        } else if k == PX_R_ACCT || k == PX_R_EXISTS || k == PX_R_HASST {
+            // the account read exactly; a missing one (or its storage
+            // presence) also as its storage, which another worker's slot
+            // write may make
+            let miss = 0;
+            if (k == PX_R_EXISTS && load64(p + 32) != 1) || (k == PX_R_ACCT && load64(p + 32) != IF_OK) || k == PX_R_HASST {
+                miss = 1;
+            }
+            if k != PX_R_HASST && pm_wflag(tb, PX_W_ACCT, p + 8, PM_F_EXR) == 0 {
+                return 12;
+            }
+            if miss == 1 && pm_wflag(tb, PM_K_AST, p + 8, PM_F_EXR) == 0 {
+                return 12;
+            }
+        } else if k != PX_R_CC {
+            return 15;                   // a kind not folded
+        }
+        off = px_rnext(rec, n, off);
+    }
+    pm_ring = ring;
+    pm_off = off;
+    return 0;
+}
+
+// Worker: a record's slot write at q (a PX_W_SLOT entry of record rec, n
+// bytes) into table tb, xg the ring pointer its transaction read: 0, else
+// why the block cannot merge.
+@span(q, 104, rec, n, tb, PM_TB) @pre(q < PX_EMAX) fn pm_wslot(q: u64, rec: u64, n: u64, tb: u64, xg: u64) -> u64 {
+    if pm_wflag(tb, PM_K_AST, q + 8, PM_F_WR) == 0 {
+        return 12;
+    }
+    let i = pm_wput(tb, PX_W_SLOT, q + 8, q + 32);
+    if i == 0 {
+        return 12;
+    }
+    let e = pm_ent(tb, PM_TB, PM_EO, i - 1);
+    let f = load64(e + 224) | PM_F_WR;
+    if px_tr_xkey(q + 8, q + 32) == 1 {
+        if pm_ring != 1 || pm_beu(q + 64) != wadd(xg, 1) {
+            return 17;
+        }
+        pm_ring = 2;
+        ev_move(e + 64, q + 64, 32);
+        store64(e + 224, f);
+        return 0;
+    }
+    let a = 16;
+    let j = 0;
+    while j < pm_an && j < 16 fuel 16 {
+        if pm_ae[j] == i {
+            a = j;
+        }
+        j = j + 1;
+    }
+    if a >= 16 {
+        ev_move(e + 64, q + 64, 32);
+        store64(e + 224, f | PM_F_EXW);
+        return 0;
+    }
+    pm_ae[a] = 0;                    // one write for the read
+    let ro = pm_ao[a];
+    if ro > n || n - ro < 160 {
+        exit(70);
+    }
+    if pm_lo128(q + 64) == 0 {
+        return 18;
+    }
+    store64(e + 224, f);
+    pm_wadd(q, rec + ro, e);
+    ev_move(e + 64, q + 64, 32);
+    return 0;
+}
+
+// The net change of a delta-window slot: written at q (a PX_W_SLOT), read
+// at r (its PX_R_SLOT), into entry e's debits or credits and least slack.
+@span(q, 104, r, 160, e, PM_E) fn pm_wadd(q: u64, r: u64, e: u64) -> u64 {
+    let t = bufaddr(pm_t);
+    if px_lt32(q + 64, r + 80) == 1 {
+        px_dsub(t, r + 80, q + 64, t + 64);    // a net debit
+        px_dadd(e + 128, e + 128, t, t + 64);
+    } else {
+        px_dsub(t, q + 64, r + 80, t + 64);
+        px_dadd(e + 192, e + 192, t, t + 64);
+    }
+    return pm_slack(r, e);
+}
+
+// Worker: the writes of record rec (from offset pm_off), as pm_wrec.
+@span(rec, n, tb, PM_TB) fn pm_wwrites(rec: u64, n: u64, tb: u64, isx: u64, xg: u64) -> u64 {
+    if rec >= PX_RMAX || n >= PX_NMAX || n < 32 {
+        exit(70);
+    }
+    let off = pm_off;
+    // its writes
+    let it2 = 0;
+    while it2 < PX_SCAN fuel PX_SCAN {
+        it2 = it2 + 1;
+        if off > n || n - off < 8 {
+            exit(70);
+        }
+        let k = load64(rec + off);
+        if k == PX_END {
+            break;
+        }
+        if n - off < 40 {
+            exit(70);
+        }
+        if k == PX_W_SLOT {
+            if n - off < 104 {
+                exit(70);
+            }
+            let rs = pm_wslot(rec + off, rec, n, tb, xg);
+            if rs != 0 {
+                return rs;
+            }
+        } else if k == PX_W_ACCT {
+            if n - off < 112 {
+                exit(70);
+            }
+            let q = rec + off;
+            if px_bw_acct(q) == 0 {
+                return 19;               // an emptied account (EIP-161): not kept
+            }
+            let ia = pm_wput(tb, PX_W_ACCT, q + 8, bufaddr(px_zk));
+            if ia == 0 {
+                return 12;
+            }
+            let ea = pm_ent(tb, PM_TB, PM_EO, ia - 1);
+            store64(ea + 272, load64(q + 32));
+            ev_move(ea + 64, q + 40, 32);
+            ev_move(ea + 280, q + 72, 32);
+            store64(ea + 224, load64(ea + 224) | PM_F_WR | PM_F_EXW);
+        } else {
+            return 20;
+        }
+        off = px_rnext(rec, n, off);
+    }
+    if isx == 1 && pm_ring != 2 {
+        return 21;                       // an expiring transaction that did not advance the pointer once
+    }
+    // delta-window reads it did not write: their slack only
+    let j2 = 0;
+    while j2 < pm_an && j2 < 16 fuel 16 {
+        let i2 = pm_ae[j2];
+        if i2 != 0 {
+            let ro2 = pm_ao[j2];
+            if ro2 > n || n - ro2 < 160 {
+                exit(70);
+            }
+            pm_slack(rec + ro2, pm_ent(tb, PM_TB, PM_EO, i2 - 1));
+        }
+        j2 = j2 + 1;
+    }
+    return 0;
+}
+
+// Worker: folds record rec (n bytes) into table tb; isx 1 for an expiring
+// nonce transaction, whose ring pointer read must be xg. 0, else why the
+// block cannot merge.
+@span(rec, n, tb, PM_TB) fn pm_wrec(rec: u64, n: u64, tb: u64, isx: u64, xg: u64) -> u64 {
+    let r = pm_wreads(rec, n, tb, isx, xg);
+    if r != 0 {
+        return r;
+    }
+    return pm_wwrites(rec, n, tb, isx, xg);
+}
+
+
+// 1 when transaction k is an expiring-nonce one off the system lane
+// (sys: system flags, tg: lane tags, import.tl PX_TEXP 1).
+@span(sys, sysn, tg, tgn) fn pm_xtag(sys: u64, sysn: u64, tg: u64, tgn: u64, k: u64) -> u64 {
+    if k >= sysn || k >= PM_TXMAX {
+        exit(70);
+    }
+    let o = 8 * k;
+    if o > tgn || tgn - o < 8 {
+        exit(70);
+    }
+    if load8(sys + k) == 0 && load64(tg + o) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// Worker w (node/import.tl imp_px_child_aff, after its transactions): its
+// records of the block's n transactions (headers at mem, PX_HDR bytes each;
+// sys and tg the block's system flags and lane tags) folded into its table,
+// x0 the ring pointer at block start; then its generation gen.
+@span(mem, memn, sys, sysn, tg, tgn) fn pm_wbuild(mem: u64, memn: u64, w: u64, nw: u64, n: u64, sys: u64, sysn: u64, tg: u64, tgn: u64, x0: u64, gen: u64) -> u64 {
+    if pm_sh == 0 || w >= PM_MAXW {
+        return 0;
+    }
+    let tb = pm_wt(w);
+    let z = 0;
+    while z < 131584 fuel 131584 {        // PM_EO / 8: the header and the index
+        store64(tb + 8 * z, 0);
+        z = z + 1;
+    }
+    let bad = 0;
+    let nx = 0;
+    let recs = 0;
+    let k = 0;
+    while k < n && k < PM_TXMAX fuel PM_TXMAX {
+        let ho = PM_PXHDR * k;
+        if ho > memn || memn - ho < PM_PXHDR {
+            exit(70);
+        }
+        let h = mem + ho;
+        let xp = pm_xtag(sys, sysn, tg, tgn, k);
+        if bad == 0 && (load64(h + 64) & 255) == w + 1 && load64(h) == 1 {
+            let ro = load64(h + 8);
+            let rl = load64(h + 16);
+            if ro > memn || memn - ro < rl {
+                exit(70);
+            }
+            bad = pm_wrec(mem_sl(mem, memn, ro, rl), rl, tb, xp, wadd(x0, nx));
+            recs = wadd(recs, 1);
+        }
+        nx = wadd(nx, xp);
+        k = k + 1;
+    }
+    store64(tb + 8, x0);
+    store64(tb + 16, nx);
+    store64(tb + 24, recs);
+    let c = pm_shg();
+    store64(c + 16 * w + 8, bad);
+    store64(c + 16 * w, gen);
+    if bad == 0 {
+        bad = pm_wmerge(tb, w, nw, gen);
+    }
+    store64(c + 2048 + 16 * w + 8, bad);
+    store64(c + 2048 + 16 * w, gen);
+    return 0;
+}
+
+// Folds entry x of worker w (bit, its pm_bit) into the merged entry ge
+// (pm_zero'd, then folded in worker order): the masks, the base, the
+// merged value (the base plus each worker's change; for the ring pointer
+// the largest written), the summed debits and the least slack plus that
+// worker's own debits.
+@span(ge, PM_E, x, PM_E) fn pm_fold(ge: u64, x: u64, bit: u64) -> u64 {
+    let t = bufaddr(pm_t);
+    let f = load64(x + 224);
+    let gf = load64(ge + 224);
+    let first = 0;
+    if load64(ge + 232) == 0 {
+        first = 1;
+        store64(ge, load64(x));
+    }
+    store64(ge + 232, load64(ge + 232) | bit);
+    if (f & PM_F_WR) != 0 {
+        store64(ge + 240, load64(ge + 240) | bit);
+    }
+    if (f & PM_F_EXW) != 0 {
+        store64(ge + 248, load64(ge + 248) | bit);
+    }
+    if (f & PM_F_EXR) != 0 {
+        store64(ge + 256, load64(ge + 256) | bit);
+    }
+    if (f & PM_F_ADD) != 0 {
+        store64(ge + 264, load64(ge + 264) | bit);
+    }
+    if (f & PM_F_RING) != 0 {
+        gf = gf | PM_F_RING;
+        if (f & PM_F_WR) != 0 && px_lt32(ge + 64, x + 64) == 1 {
+            ev_move(ge + 64, x + 64, 32);    // the last expiring transaction's
+        }
+    } else if first == 1 {
+        ev_move(ge + 96, x + 96, 32);
+        if (f & PM_F_WR) != 0 {
+            ev_move(ge + 64, x + 64, 32);
+        } else {
+            ev_move(ge + 64, x + 96, 32);
+        }
+        ev_move(ge + 128, x + 128, 32);
+        if (f & PM_F_NEED) != 0 {
+            px_dadd(ge + 160, x + 160, x + 128, t + 64);
+            gf = gf | PM_F_NEED;
+        }
+    } else {
+        if px_eq32(ge + 96, x + 96) == 0 {
+            gf = gf | PM_F_BAD;
+        }
+        if (f & PM_F_WR) != 0 {
+            px_dsub(t, x + 64, x + 96, t + 64);
+            px_dadd(ge + 64, ge + 64, t, t + 64);
+        }
+        px_dadd(ge + 128, ge + 128, x + 128, t + 64);
+        if (f & PM_F_NEED) != 0 {
+            px_dadd(t, x + 160, x + 128, t + 64);
+            if (gf & PM_F_NEED) == 0 || px_lt32(t, ge + 160) == 1 {
+                ev_move(ge + 160, t, 32);
+            }
+            gf = gf | PM_F_NEED;
+        }
+    }
+    store64(ge + 224, gf);
+    return 0;
+}
+
+// The entry index + 1 of x's key in table tb (0: none), never inserting.
+@span(tb, PM_TB, x, PM_E) fn pm_find(tb: u64, x: u64) -> u64 {
+    let h = load64(x + 312);
+    let i = h & (PM_CN - 1);
+    let tg = h >> 32;
+    let c = 0;
+    while c < PM_CN fuel PM_CN {
+        let y = pm_cell(tb, PM_TB, i);
+        if y == 0 {
+            return 0;
+        }
+        if (y >> 32) == tg {
+            let ix = y & 4294967295;
+            if ix != 0 && ix <= PM_EMAX {
+                let e2 = pm_ent(tb, PM_TB, PM_EO, ix - 1);
+                if px_bw_same(e2, load64(x), x + 8, x + 32) == 1 {
+                    return ix;
+                }
+            }
+        }
+        i = (i + 1) & (PM_CN - 1);
+        c = c + 1;
+    }
+    return 0;
+}
+
+// Worker w of nw, its table of generation gen in: once every worker's is,
+// each key of its own table either only it touched (written as it is) or
+// several did, and then the lowest of them merges the others' entries into
+// its own (pm_fold, pm_rule) and writes it; the entries to write go to its
+// list. 0, else why the block cannot merge. Only the merging worker writes
+// a shared key's entry, and only its own, so the tables are read while
+// others merge.
+@span(tb, PM_TB) fn pm_wmerge(tb: u64, w: u64, nw: u64, gen: u64) -> u64 {
+    if nw > PM_MAXW || w >= nw {
+        return 51;
+    }
+    let c = pm_shg();
+    let t0 = imp_now_us();
+    let v = 0;
+    let it = 0;
+    while v < nw fuel 18446744073709551615 {
+        it = wadd(it, 1);
+        if v < PM_MAXW && load64(c + 16 * v) == gen {
+            if load64(c + 16 * v + 8) != 0 {
+                return 52;               // another worker's records do not fold
+            }
+            v = v + 1;
+        } else {
+            if (it & 63) == 0 && imp_now_us() > wadd(t0, PM_WAIT_US) {
+                return 53;
+            }
+            nd_yield();
+        }
+    }
+    let xe = wadd(load64(tb + 8), load64(tb + 16));
+    let sc = bufaddr(pm_sc);
+    let ne = load64(tb);
+    let nl = 0;
+    let j = 0;
+    while j < ne && j < PM_EMAX fuel PM_EMAX {
+        let x = pm_ent(tb, PM_TB, PM_EO, j);
+        let lead = 1;
+        let shared = 0;
+        let u = 0;
+        while u < nw && u < PM_MAXW fuel PM_MAXW {
+            if u != w && pm_find(pm_wt(u), x) != 0 {
+                shared = 1;
+                if u < w {
+                    lead = 0;
+                }
+            }
+            u = u + 1;
+        }
+        let f = load64(x + 224);
+        if shared == 0 {
+            if (f & PM_F_RING) != 0 && (f & PM_F_WR) != 0 && pm_beu(x + 64) != xe {
+                return 31;
+            }
+        } else if lead == 1 {
+            pm_zero(sc);
+            u = 0;
+            while u < nw && u < PM_MAXW fuel PM_MAXW {
+                let tu = pm_wt(u);
+                let iu = j + 1;
+                if u != w {
+                    iu = pm_find(tu, x);
+                }
+                if iu != 0 {
+                    pm_fold(sc, pm_ent(tu, PM_TB, PM_EO, iu - 1), pm_bit(u));
+                }
+                u = u + 1;
+            }
+            let r = pm_rule(sc, xe);
+            if r != 0 {
+                pm_wa = w_bswap(load64(x + 8));
+                pm_wm = load64(sc + 232) | (load64(sc + 240) << 16) | (load64(sc + 256) << 32);
+                return r;
+            }
+            ev_move(x + 64, sc + 64, 32);    // the merged value
+            if load64(sc + 240) != 0 {
+                f = f | PM_F_WR;
+            }
+        }
+        if lead == 1 && (f & PM_F_WR) != 0 && load64(x) != PM_K_AST && nl < PM_EMAX {
+            store64(tb + PM_LS + 8 * nl, j);
+            nl = nl + 1;
+        }
+        j = j + 1;
+    }
+    store64(tb + 32, nl);
+    return 0;
+}
+
+// 0 when merged entry ge stands for serial execution (xe: the ring pointer
+// at block start plus the block's expiring transactions), else why not.
+@span(ge, PM_E) fn pm_rule(ge: u64, xe: u64) -> u64 {
+    let f = load64(ge + 224);
+    if (f & PM_F_RING) != 0 {
+        if load64(ge + 240) != 0 && pm_beu(ge + 64) != xe {
+            return 31;
+        }
+        return 0;
+    }
+    if load64(ge) == PM_K_AST {
+        let o = load64(ge + 240) | load64(ge + 256);
+        if load64(ge + 256) != 0 && load64(ge + 240) != 0 && o != 0 && (o & (o - 1)) != 0 {
+            return 35;                   // storage one worker found missing, another wrote
+        }
+        return 0;
+    }
+    let wm = load64(ge + 232);
+    if wm == 0 || (wm & (wm - 1)) == 0 || load64(ge + 240) == 0 {
+        return 0;                        // one worker's, or only read
+    }
+    if load64(ge) != PX_W_SLOT || load64(ge + 248) != 0 || load64(ge + 256) != 0 || load64(ge + 264) != wm || (f & PM_F_BAD) != 0 {
+        return 32;                       // several workers', not all as a delta window
+    }
+    if (f & PM_F_NEED) != 0 && px_lt32(ge + 160, ge + 128) == 1 {
+        return 33;                       // a worker's slack short of the others' debits
+    }
+    if pm_lo128(ge + 64) == 0 {
+        return 34;
+    }
+    return 0;
+}
+
+// Committer, a parallel build's workers forked (node/import.tl
+// imp_execute1): 2 while a worker's table of generation gen is not in;
+// else 1 when the block's n transactions merge (headers at mem; sys and
+// skip its system and skip flags), 0 when they take the per-record commit.
+@span(mem, memn, sys, sysn, skip, skipn) fn pm_plan(mem: u64, memn: u64, nw: u64, n: u64, sys: u64, sysn: u64, skip: u64, skipn: u64, gen: u64) -> u64 {
+    if pm_sh == 0 || nw == 0 || nw > PM_MAXW {
+        return 0;
+    }
+    let now = imp_now_us();
+    if pm_w0 == 0 {
+        pm_w0 = now;
+    }
+    let c = pm_shg();
+    let w = 0;
+    while w < nw && w < PM_MAXW fuel PM_MAXW {
+        if load64(c + 2048 + 16 * w) != gen {
+            return 2;
+        }
+        w = w + 1;
+    }
+    if now >= pm_w0 {
+        pm_wus = wadd(pm_wus, now - pm_w0);
+    }
+    pm_w0 = 0;
+    let r = pm_plan1(mem, memn, nw, n, sys, sysn, skip, skipn);
+    let t1 = imp_now_us();
+    if t1 >= now {
+        pm_pus = wadd(pm_pus, t1 - now);
+    }
+    pm_t1 = t1;
+    if r != 0 {
+        pm_why = r;
+        pm_nfall = wadd(pm_nfall, 1);
+        return 0;
+    }
+    pm_nblk = wadd(pm_nblk, 1);
+    return 1;
+}
+
+@span(mem, memn, sys, sysn, skip, skipn) fn pm_plan1(mem: u64, memn: u64, nw: u64, n: u64, sys: u64, sysn: u64, skip: u64, skipn: u64) -> u64 {
+    let c = pm_shg();
+    let w = 0;
+    while w < nw && w < PM_MAXW fuel PM_MAXW {
+        let b = load64(c + 2048 + 16 * w + 8);
+        if b != 0 {
+            return b;
+        }
+        w = w + 1;
+    }
+    let k = 0;
+    while k < n && k < PM_TXMAX fuel PM_TXMAX {
+        let ho = PM_PXHDR * k;
+        if ho > memn || memn - ho < PM_PXHDR || k >= sysn || k >= skipn {
+            exit(70);
+        }
+        let h = mem + ho;
+        let tag = load64(h + 64);
+        // every transaction a worker's record
+        if load8(sys + k) != 0 {
+            return 41;
+        }
+        if load8(skip + k) != 0 {
+            return 42;
+        }
+        if load64(h) != 1 {
+            return 43;
+        }
+        if (tag & 255) == 0 || (tag & 255) > nw {
+            return 44;
+        }
+        k = k + 1;
+    }
+    pm_nw = nw;
+    return 0;
+}
+
+// Committer, merged block: transaction k's record (header k at mem) gives
+// its status, gas and logs (px_rdone), its sender from the header when
+// still due (need, snd: node/import.tl imp_px_need, imp_senders), its
+// logs bloom in pm_rb.
+@span(mem, memn, env, 8, need, PM_TXMAX, snd, 2097152) fn pm_tx(mem: u64, memn: u64, k: u64, env: u64, need: u64, snd: u64) -> u64 {
+    if k >= PM_TXMAX {
+        exit(70);
+    }
+    let ho = PM_PXHDR * k;
+    if ho > memn || memn - ho < PM_PXHDR {
+        exit(70);
+    }
+    let h = mem + ho;
+    if load8(need + k) == 1 {
+        ev_move(snd + 32 * k, h + 32, 20);
+        store8(need + k, 0);
+    }
+    let ro = load64(h + 8);
+    let rl = load64(h + 16);
+    if ro > memn || memn - ro < rl {
+        exit(70);
+    }
+    pm_rb = 0;
+    if load8(h + 54) == 1 {
+        let left = memn - ro;
+        if left >= wadd(rl, 256) {
+            pm_rb = wadd(mem, wadd(ro, rl));
+        }
+    }
+    return px_rdone(mem_sl(mem, memn, ro, rl), rl, env);
+}
+
+// Committer, after a merged block's transactions: the merged keys written
+// to the node (IF_OK), or, when the build stopped at transaction cut < n,
+// the records it kept replayed in order instead, each read checked.
+@span(mem, memn, env, 8) fn pm_end(mem: u64, memn: u64, cut: u64, n: u64, env: u64) -> u64 {
+    let t0 = imp_now_us();
+    if t0 >= pm_t1 {
+        pm_lus = wadd(pm_lus, t0 - pm_t1);
+    }
+    let r = IF_OK;
+    if cut < n {
+        pm_ncut = wadd(pm_ncut, 1);
+        let k = 0;
+        while k < cut && k < PM_TXMAX fuel PM_TXMAX {
+            let ho = PM_PXHDR * k;
+            if ho > memn || memn - ho < PM_PXHDR {
+                exit(70);
+            }
+            let h = mem + ho;
+            let ro = load64(h + 8);
+            let rl = load64(h + 16);
+            if ro > memn || memn - ro < rl {
+                exit(70);
+            }
+            exec_par_full(1);
+            let rc = exec_par_commit(mem_sl(mem, memn, ro, rl), rl, env);
+            exec_par_full(0);
+            if rc != IF_OK {
+                return IF_UNAVAILABLE;
+            }
+            k = k + 1;
+        }
+    } else {
+        r = pm_apply();
+    }
+    let t1 = imp_now_us();
+    if t1 >= t0 {
+        pm_aus = wadd(pm_aus, t1 - t0);
+    }
+    return r;
+}
+
+fn pm_apply() -> u64 {
+    let w = 0;
+    while w < pm_nw && w < PM_MAXW fuel PM_MAXW {
+        let tb = pm_wt(w);
+        let nl = load64(tb + 32);
+        let j = 0;
+        while j < nl && j < PM_EMAX fuel PM_EMAX {
+            let e = pm_ent(tb, PM_TB, PM_EO, load64(tb + PM_LS + 8 * j) & (PM_EMAX - 1));
+            let s = IF_OK;
+            if load64(e) == PX_W_SLOT {
+                s = tp_if_sstore(e + 8, e + 32, e + 64);
+            } else if load64(e) == PX_W_ACCT {
+                s = tp_if_set_account(e + 8, load64(e + 272), e + 64, e + 280);
+            }
+            if s != IF_OK {
+                return IF_UNAVAILABLE;
+            }
+            pm_nkeys = wadd(pm_nkeys, 1);
+            j = j + 1;
+        }
+        w = w + 1;
+    }
+    px_dirty = 1;
+    return IF_OK;
+}
+
+// The summary's merge counters (node/import.tl imp_px_summary).
+fn pm_summary() -> u64 {
+    if pm_sh == 0 {
+        return 0;
+    }
+    let s = bufaddr(pm_lbl);
+    imp_px_put(mem_sl(s, 128, 0, 11), 11);
+    put_num(pm_nblk);
+    imp_px_put(mem_sl(s, 128, 11, 9), 9);
+    put_num(pm_nfall);
+    imp_px_put(mem_sl(s, 128, 20, 8), 8);
+    put_num(pm_why);
+    imp_px_put(mem_sl(s, 128, 20, 1), 1);
+    put_num(pm_wa);
+    imp_px_put(mem_sl(s, 128, 20, 1), 1);
+    put_num(pm_wm);
+    imp_px_put(mem_sl(s, 128, 28, 8), 8);
+    put_num(pm_ncut);
+    imp_px_put(mem_sl(s, 128, 36, 12), 12);
+    put_num(pm_wus);
+    imp_px_put(mem_sl(s, 128, 48, 12), 12);
+    put_num(pm_pus);
+    imp_px_put(mem_sl(s, 128, 60, 12), 12);
+    put_num(pm_lus);
+    imp_px_put(mem_sl(s, 128, 72, 13), 13);
+    put_num(pm_aus);
+    imp_px_put(mem_sl(s, 128, 85, 9), 9);
+    put_num(pm_nkeys);
+    return 0;
+}

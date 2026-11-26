@@ -2104,6 +2104,9 @@ var imp_px_k6: [u8; 16] = "TL_PAR_SHARD=";
 var imp_px_k7: [u8; 16] = "TL_PAR_TIME=";
 var imp_px_k8: [u8; 16] = "TL_PAR_NOFORK=";
 var imp_px_k9: [u8; 16] = "TL_PAR_TRUST=";
+var imp_pm: u64;            // TL_PAR_MERGE (default 0): a parallel build's records merged per key (node/handler_pm.tl)
+var imp_pm_on: u64;         // this block's records merge
+var imp_pm_k: [u8; 16] = "TL_PAR_MERGE=";
 var imp_px_trust: u64;      // TL_PAR_TRUST (default 1): the trusted commit (handler.tl exec_par_trust), and with TL_PAR_SHARD=1 no sharded-commit marks
 var imp_px_lbl6: [u8; 16] = " par_trust=";
 var imp_px_nofk: u64;       // TL_PAR_NOFORK=w (tests): worker w's fork fails, and with it its subtree
@@ -2457,6 +2460,7 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
     put_num(imp_px_nmin);
     imp_px_put(mem_sl(bufaddr(imp_px_lbl7), 64, 50, 9), 9);
     put_num(imp_px_nhot);
+    pm_summary();
     if imp_px_tim != 0 {
         imp_px_put(mem_sl(bufaddr(imp_px_lbl5), 64, 0, 13), 13);
         put_num(imp_px_tm);
@@ -3457,6 +3461,7 @@ fn imp_px_init() -> u64 {
     imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
     imp_px_nofk = imp_px_getenv(b, n, bufaddr(imp_px_k8), 14, 0);
     imp_px_trust = imp_px_getenv(b, n, bufaddr(imp_px_k9), 13, 1);
+    imp_pm = imp_px_getenv(b, n, bufaddr(imp_pm_k), 13, 0);
     if imp_px_trust == 2 || imp_px_trust == 3 {
         exec_par_trust_canary(imp_px_trust - 1);   // 3: the ring pointer's read unchecked
         imp_px_trust = 1;
@@ -3500,6 +3505,9 @@ fn imp_px_init() -> u64 {
     }
     imp_px_mem = m;
     imp_px_w = w;
+    if imp_pm == 1 {
+        pm_init();
+    }
     // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE: zero in the committer,
     // so each worker forks a clear table
     let ht = syscall6(9, 0, 8 * PX_HTN, 3, 16418, 18446744073709551615, 0);
@@ -3983,6 +3991,9 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
             }
         }
         k = k + 1;
+    }
+    if imp_pm == 1 && imp_build == 1 && imp_wm_cur == 0 && imp_px_role == 0 {
+        pm_wbuild(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, w, imp_px_w, n, imp_sys, IMP_MAX_TX, imp_px_tg, 8 * IMP_MAX_TX, x0, imp_px_blocks + 1);
     }
     if imp_px_trust == 0 || imp_px_shd >= 2 {
         imp_px_shard(w, n);      // with the trusted commit, marks only for TL_PAR_SHARD=2 and 3
@@ -4766,7 +4777,32 @@ fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
     return exec_tx(t, imp_senders + k * 32, env);
 }
 
+// TL_PAR_MERGE: 1 when this parallel build's n records merge (node/handler_pm.tl
+// pm_plan), once every worker's table is in; 0 when a worker died first.
+fn imp_pm_plan(n: u64) -> u64 {
+    let i = 0;
+    while 1 fuel 18446744073709551615 {
+        let r = pm_plan(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, imp_px_w, n, imp_sys, IMP_MAX_TX, imp_skip, IMP_MAX_TX, imp_px_blocks);
+        if r != 2 {
+            return r;
+        }
+        i = i + 1;
+        if (i & 255) == 0 && imp_px_anydead() == 1 {
+            return pm_plan(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, imp_px_w, n, imp_sys, IMP_MAX_TX, imp_skip, IMP_MAX_TX, imp_px_blocks) & 1;
+        }
+        syscall6(24, 0, 0, 0, 0, 0, 0);
+    }
+    return 0;
+}
+
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
+    if imp_pm_on == 1 {
+        imp_px_mt = 0;
+        let rm = pm_tx(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, k, env, imp_px_need, imp_senders);
+        imp_px_rb = pm_rb;
+        imp_px_rep = imp_px_rep + 1;
+        return rm;
+    }
     let h = imp_px_mem + PX_HDR * k;
     let mb = imp_px_mem;
     let w = 0;
@@ -5228,6 +5264,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             return se;
         }
     }
+    imp_pm_on = 0;
+    if imp_px_on == 1 && imp_pm == 1 && imp_build == 1 && imp_px_pool == 0 && imp_px_aff == 1 {
+        imp_pm_on = imp_pm_plan(n);
+    }
     imp_st_mark(ST_PRE);
     let seen_sys = 0;
     let kk = 0;                  // the receipt's index (k less the skipped)
@@ -5367,6 +5407,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     }
     if lt0 != 0 {
         imp_px_ts = imp_px_ts + imp_px_clkc() - lt0 - (imp_px_tw + imp_px_tm - lw0);
+    }
+    if imp_pm_on == 1 && pm_end(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, imp_b_cut, n, env) != IF_OK {
+        return U_EXEC;
     }
     imp_px_xnote(txs, n);
     imp_st_mark(ST_EXEC);
