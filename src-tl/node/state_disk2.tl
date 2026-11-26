@@ -418,6 +418,9 @@ fn sd2_stage_codes() -> u64 {
 // state.tl's persisted-mode root: the tables' state as they stand.
 fn st_persist_root(out32: u64) -> u64 {
     sd2_init();
+    // a layer kept before its root (node/state_disk2_pipe.tl) gets it
+    // first: every root below is over the kept layers' roots
+    sd2p_settle();
     sd2_snapn = 0;
     if sd2_lan == 0 && sd2_lsn == 0 {
         v2_abort();
@@ -541,6 +544,15 @@ fn sd2_kdrop() -> u64 {
     let it = 0;
     while sd2k_count() > 0 && it < SD2K_LMAX fuel SD2K_LMAX {
         it = it + 1;
+        sd2_kdrop1();
+    }
+    sd2_snapn = 0;
+    return 0;
+}
+
+// The top kept layer dropped, as sd2_kdrop drops each.
+fn sd2_kdrop1() -> u64 {
+    if sd2k_count() > 0 {
         sd2_rc2(v2_unfin_pop(), 7);
         let n = sd2k_top_n();
         let j = 0;
@@ -567,7 +579,6 @@ fn sd2_kdrop() -> u64 {
         sd2k_drop_top();
         sd2_kfall = sd2_kfall + 1;
     }
-    sd2_snapn = 0;
     return 0;
 }
 
@@ -673,9 +684,13 @@ var sd2_mark_ok: u64;
 fn st_persist_block() -> u64 {
     if sd2_fin_inb == 1 {
         sd2_fin_inb = 0;
+    } else if sd2_pp_open != 0 && sd2_pp_open == st_number + 1 {
+        // kept already, before its root (pp_st_defer); what it wrote since
+        // stays listed
     } else if st_in_block == 1 && sd2_ready == 1 && syscall6(39, 0, 0, 0, 0, 0, 0) == sd2_pid {
         sd2_keep();
     }
+    sd2_pp_open = 0;
     sd2_mark_ok = 0;
     return 0;
 }
@@ -705,6 +720,12 @@ fn st_persist_abort() -> u64 {
         sd2_lsn = sd2_mark_s;
     }
     sd2_mark_ok = 0;
+    if sd2_pp_open != 0 && sd2_pp_open == st_number + 1 {
+        // the block pp_st_defer kept is gone: its layer too, its records
+        // listed again at the values the revert left
+        pp_st_drop(st_number);
+    }
+    sd2_pp_open = 0;
     return 0;
 }
 
@@ -720,10 +741,17 @@ fn sd2_final(block: u64) -> u64 {
         v2e_release(sd2_rslot);
         sd2_rslot = 0;
     }
+    // a layer kept before its root is finalized only once it has it, and
+    // dropping every kept layer needs it too: the pipeline then returns
+    // the root it got (node/state_disk2_pipe.tl)
+    if v2_keep_waiting() == 1 && sd2k_count() == 1 {
+        sd2p_settle();
+    }
     if sd2_final_kept(block) == 1 {
         return 0;
     }
     if sd2k_count() > 0 {
+        sd2p_settle();
         sd2_kdrop();
     }
     if sd2_lan == 0 && sd2_lsn == 0 && sd2_lcn == 0 {
@@ -827,6 +855,79 @@ fn sd2_ahead(s: u64) -> u64 {
     return 0;
 }
 
+// --- the pipelined node (node/state_disk2_pipe.tl, TL_PIPE=1) ------------------
+// pp_st_defer keeps the open block's batch before its root: every listed
+// record staged (sd2_stage), and kept as sd2_keep_staged keeps a rooted
+// batch, the store's keep being v2_keep_defer's (sealer2.tl sl2_keep while
+// armed); the lists empty after, so the next block (begun after ovl_seal,
+// or stacked) lists only its own writes. The kept-layer binding takes each
+// record's value before the block from the open block's journal, so the
+// block must still be open. ovl_seal then keeps nothing more for it
+// (st_persist_block), and an abort of it drops the layer (st_persist_abort).
+var sd2_pp_open: u64;               // the open block's number + 1 when pp_st_defer kept it
+
+fn pp_st_defer(block: u64) -> u64 {
+    if sd2_ready == 0 || st_in_block == 0 || st_number != block || sd2r_is() == 1 {
+        return 1;
+    }
+    if syscall6(39, 0, 0, 0, 0, 0, 0) != sd2_pid || sd2_fin_inb == 1 || sd2_pp_open != 0 {
+        return 1;
+    }
+    if sd2k_count() >= SD2K_LMAX {
+        return 2;
+    }
+    if sd2p_can() == 0 {
+        return 3;
+    }
+    sd2_snapn = 0;
+    sd2_stage();
+    sd2_stage_codes();
+    let m0 = sd2k_count();
+    sd2p_arm_keep();
+    sd2_keep_staged(block);
+    sd2p_disarm();
+    if sd2k_count() == m0 {
+        // not kept (a wipe, no room): the records stay listed, as before
+        v2_abort();
+        return 4;
+    }
+    sd2_pp_open = block + 1;
+    return 0;
+}
+
+// Block's kept layer dropped, with every kept layer above it (a pending
+// block given up: the propose path's drop of its provisional overlay), its
+// records and codes listed again; nothing when no kept layer is block's
+// (its layers went with a finalization from staging, or a reopen).
+fn pp_st_drop(block: u64) -> u64 {
+    if sd2_ready == 0 || syscall6(39, 0, 0, 0, 0, 0, 0) != sd2_pid {
+        return 1;
+    }
+    let found = 0;
+    let i = 0;
+    while i < v2_unfin() && i < SD2K_LMAX fuel SD2K_LMAX {
+        if v2_unfin_block(i) == block {
+            found = 1;
+        }
+        i = i + 1;
+    }
+    let it = 0;
+    while found == 1 && sd2k_count() > 0 && it < SD2K_LMAX fuel SD2K_LMAX {
+        it = it + 1;
+        let top = v2_unfin_block(v2_unfin() - 1);
+        sd2_kdrop1();
+        if top == block {
+            found = 0;
+        }
+    }
+    sd2_snapn = 0;
+    if sd2_pp_open == block + 1 && st_in_block == 1 && st_number == block {
+        sd2_pp_open = 0;
+    }
+    sd2p_dropped(block);
+    return 0;
+}
+
 // state.tl's hook (ST_BK_*).
 fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
     if st_fork_rd == 3 && sd2r_is() == 0 {
@@ -920,6 +1021,8 @@ fn sb_store_load(path: u64) -> u64 {
     // node/state_disk2_rd.tl. Its slot is reserved now, so its pins hold
     // what it is forked with (released if it never takes it)
     st_fork_rd = 1;
+    sd2_pp_open = 0;
+    sd2p_open();
     sd2_rslot = sl2_open();
     if imp_env(bufaddr(sd2_spk), 12, 0) == 1 {
         sd2_rslot = v2e_reserve();
