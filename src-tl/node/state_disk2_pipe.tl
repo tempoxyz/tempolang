@@ -284,6 +284,7 @@ fn pp_st_ready(block: u64) -> u64 {
         sd2p_attach_now();
     }
     rlp_copy_from(out32, 32, 0, bufaddr(sd2p_root), 32, 0, 32);
+    sd2p_line(block);
     return 0;
 }
 
@@ -309,4 +310,36 @@ fn pp_st_ready(block: u64) -> u64 {
         return sd2p_waits;
     }
     return sd2p_waitns;
+}
+
+// The node's line after each pp_st_attach (running totals):
+//   PS <block> <deferred> <sealer roots> <roots made here> <attached early>
+//      <dropped> <attaches that waited> <us waited> <finalized from a kept
+//      layer> <kept layers dropped> <re-keeps> <root-ahead rounds>
+// so a pipelined run's log shows whose roots it attached, how long the node
+// waited for them, that finalizations came from kept layers, and that the
+// node planned no root-ahead (its roots are the sealer's, sealer2.tl).
+fn sd2p_line(block: u64) -> u64 {
+    put('P');
+    put('S');
+    put(' ');
+    put_num(block);
+    let i = 0;
+    while i < 6 fuel 6 {
+        put(' ');
+        put_num(sd2p_stat(i));
+        i = i + 1;
+    }
+    put(' ');
+    put_num(sd2p_waitns / 1000);
+    put(' ');
+    put_num(sd2_kfast);
+    put(' ');
+    put_num(sd2_kfall);
+    put(' ');
+    put_num(sd2_rekeeps);
+    put(' ');
+    put_num(v2r_ahrounds);
+    put(10);
+    return 0;
 }
