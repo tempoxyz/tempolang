@@ -61,7 +61,8 @@ const DXE_INVALID_CURRENCY = 0xf5993428;   // TIP20Error::InvalidCurrency
 const DXE_TIP20_INVALID_TOKEN = 0xc1ab6dc1;
 
 var dx_inited: u64;
-var dx_a: u64;            // DEX address (20 bytes)
+var dx_a: u64;            // bufaddr(dx_ab): checked code names dx_ab itself
+var dx_ab: [u8; 32];      // DEX address 0xdec0.. (20 bytes, 12 zero)
 var dx_pusd: u64;         // pathUSD 0x20c0...0 (20 bytes)
 var dx_heap: u64;
 var dx_hp: u64;
@@ -81,7 +82,8 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
         return 0;
     }
     dx_inited = 1;
-    dx_a = np_c20(0xdec00000);
+    hd_copy(bufaddr(dx_ab), np_c20(0xdec00000), 32);
+    dx_a = bufaddr(dx_ab);
     dx_pusd = np_c20(0x20c00000);
     dx_heap = mmap(DX_HEAP);
     dx_s_fill = arena_alloc(32);
@@ -267,12 +269,12 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
 
 // ---- metered storage of the DEX ----------------------------------------------
 
-fn dx_sload(k: u64, v: u64) -> u64 {
-    return np_sload(dx_a, k, v);
+@total @span(k, 32) fn dx_sload(k: u64, v: u64) -> u64 {
+    return np_sload(bufaddr(dx_ab), k, v);
 }
 
-fn dx_sstore(k: u64, v: u64) -> u64 {
-    return np_sstore(dx_a, k, v);
+@total @span(k, 32, v, 32) fn dx_sstore(k: u64, v: u64) -> u64 {
+    return np_sstore(bufaddr(dx_ab), k, v);
 }
 
 // A struct's packed slot group store: before T4 the group is loaded first.

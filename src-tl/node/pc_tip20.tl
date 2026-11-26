@@ -760,8 +760,8 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
 
 // Calldata shorter than the call's static arguments, or a call whose
 // decode failed (np_abi_ok, pc_abi.tl): alloy's decode fails -> empty revert.
-fn np_need(n: u64, nargs: u64) -> u64 {
-    return np_abi_bad == 0 && n >= 4 + 32 * nargs;
+@total fn np_need(n: u64, nargs: u64) -> u64 {
+    return np_abi_bad == 0 && n >= 4 && (n - 4) / 32 >= nargs;
 }
 
 @total fn np_t20_opi(sel: u64) -> u64 {
