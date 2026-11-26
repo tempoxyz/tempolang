@@ -139,12 +139,11 @@ answers 1 without listing the store (`d3r_n_hs1`; only admission's simulated CRE
 
 `d3_close(out32)` is the one call that roots: "the root of the state at the current position". With
 TL_D3_R3=0 (the default) it stages the path's writes into v2 and calls `v2_root_pending` (section 3). With
-TL_D3_R3=1 it closes W2's streaming root engine (store/r3.tl, docs/engine/r3.md) and waits for its root.
-r3 is off by default since the bench-box A/B at f024a759 (m4-metal-large, bloat10gf, MEM_CAP=24G, cold, N=2,
-60 s phases, alternating): TL_D3_R3=1 (4 workers) 7,662 / 7,702 cold and 7,717 / 7,699 warm tx/s, 19.2 GB peak,
-against TL_D3_R3=0 9,317 / 9,228 cold and 9,064 / 9,106 warm, 14.6 GB: with r3 on, kept layers are off and
-finalization roots each block again in v2 on the validator thread, and the seal still waits for r3's root.
-It returns as the default once finalization stops re-rooting and roots are deferred (section 7):
+TL_D3_R3=1 it closes W2's streaming root engine (store/r3.tl, docs/engine/r3.md) and waits for its root, and
+v2 roots nothing on the block path: finalization takes r3's root. (r3 was off by default since the bench-box
+A/B at f024a759, bloat10gf, MEM_CAP=24G, N=2: 7,662 / 7,702 cold tx/s and 19.2 GB peak with r3 against
+9,317 / 9,228 and 14.6 GB with v2 roots, because finalization rooted each block again in v2 with kept layers
+off; that is what this section's given roots and kept layers remove.)
 
 - **One state, following the position.** r3 holds one state; node/state_disk3_r3.tl keeps it equal to the
   record table's state at r3's position (`d3s_p`, the overlay slots from the head to `d3s_top`, the open
@@ -165,39 +164,61 @@ It returns as the default once finalization stops re-rooting and roots are defer
   dropped the account's storage at the wipe, so `r3_delacct`, `r3_acct`, the store's slots by hashed key
   (`v2_slots_iter` / `v2_next_hs`) when no visible wipe hides them, then every slot of the account the
   current path wrote (`d3s_rebuild`).
-- **The provider** (store/v3_r3p.tl): r3's workers fork at store open and answer `r3p_sum` / `r3p_leaves`
-  from the v2 state they inherited: the summaries above each trie's bucket depth (level D's from the TT
-  pages; one whose key or value v2 has not loaded is answered from the bucket's leaves instead, so the
-  provider never rewrites a summary), and below it the leaves (pages through the index under the delta
-  layers, as v2's root rebuild reads them). That view is r3's base exactly, so summaries and leaves agree;
-  each worker holds a reader epoch reserved for it before the fork (`v2e_reserve`, `v2e_hold`), so the
-  merger reuses no page and the delta ring no byte it names. Every TL_D3_R3_EPOCH finalizations (default
-  256) r3 restarts on the store as it is (the pins go back; the resident tries are rebuilt on demand).
-- **Finalization** still stages into v2 and roots there (`v2_finalize`): v2's summaries are what the
-  provider and every reopen read, and the WAL record carries the root. Kept layers are off with r3 (nothing
-  is staged at a root). Each such root must equal r3's root of the same sealed slot (`d3s_fin`, exit 73), a
-  differential check on every finalized block in production.
-- **Finalization with r3's root (W2, store side landed, node wiring pending):** `v2_finalize_given(block,
-  root32, srs, srn)` (store/v2_wal.tl) finalizes the staged batch with r3's root and r3's storage roots
-  (`r3_sroot_get` records, passed as they are) without `v2_root_pending`; v2's summaries then stay the
-  superblock's (block M) and the layers M+1..F carry none. The root check moves to the merger: each merge
-  roots its layers over the pages and halts (V2_HALT + 23) unless it reaches the given root of its newest
-  block (with `v2w_k` 1 every block is checked), and recovery checks every replayed record. A forked merge
-  exports its summary changes and the adoption imports them (store/v2_merge.tl `v2g_export`, `v2g_adopt`).
-  Tries are not made or deepened for given blocks (only at a recovery's replay): correct, slower merges
-  for tries that grow. For the provider this means pages only (state M) and layers M+1..F replayed into r3
-  at every start; `v2_given_settle` after the open merges every layer first. tests/store/v2_dst.sh modes
-  G, H, I and tests/store/v2_kill.sh's given section test it (canaries 41-44).
-- **Off the critical path, measured (smoke, this Hand, ratios only):** tests/store/v3_r3p.sh's driver, the
-  same blocks of ~2-10k writes over bucket-16 tries: v2_root_pending 17.4 ms per block, r3 close to root 6.0
-  ms (R=1) and 3.2 ms (R=4) with the writes streamed as staged (5.5x at R=4); blocks of ~300 writes 3.8 ms
-  against 1.3 ms. In tests/node/state_disk3 the node with r3 is slower end to end than with kept layers
-  (finalization now roots from staging in v2 again): 1.0-1.2 s against 0.6-0.8 s for the 400-step
-  overlay workload at R=4. r3 is the default anyway (the engine lead's call, once the differential passed)
-  because the seal's root leaves the serial path; finalization's v2 root is the next thing to move (M2,
-  section 7 item 5). TL_D3_R3=0 gives the v2 path back.
+- **Given roots** (store/v2_wal.tl: W2's `v2_finalize_given` and `v2_given_settle`, W1's `v2_keep_given`). At store open
+  `v2_given_settle` merges every layer (a recovery has replayed the WAL with v2's own roots first, so every
+  replayed record's root is checked), and from then on v2's RAM summaries and TT pages are the pages' state
+  (the superblock's block M) and the layers M+1.. carry no summary changes. Each merge roots its layers over
+  the pages itself and halts (V2_HALT + 23, exit 116) unless that is the newest finalized block's given root;
+  a forked merge exports the summaries its root changed and the node takes them at the adoption
+  (`v2g_export`, `v2g_adopt`): the root check of given roots, off the validator thread. Tries are not made or
+  deepened for given blocks (correct; slower merges for tries that grow). Tests: tests/store/v2_dst.sh modes
+  G, H, I and tests/store/v2_kill.sh's given section (canaries 41-44), tests/store/v2g.sh (section 8).
+- **Kept layers with r3** (`d3s_keep`). A sealed slot whose root came from r3's last close, taken at that slot,
+  over the kept chain (another fork's kept slots popped first) and without a destroy, is staged alone and kept
+  as v2's next unfinalized layer with that root and the storage roots r3 exported for that close
+  (`r3_sroot_get` records: every account the close's writes changed), through `v2_keep_given`; its commit is
+  `v2_finalize_kept` (the WAL record from the layer, nothing rooted). A kept layer needs every storage root exact:
+  an owner r3 did not export is taken from the store when its staged slots change nothing (`v2g_same`: r3
+  exports no account whose storage its writes left as it was, such as a delete of an absent slot), else the
+  keep is refused. Fills over kept layers stay right as in section 3 (a key in a kept layer is resident with a
+  version); the rebuild of an undone wipe lists the store's slots over the kept layers on the path (another
+  fork's popped first) and streams the path's writes after them.
+- **Finalization from staging** (`d3s_fin`: a slot that was not kept, such as one with a destroy, another fork's
+  chain, or a seal without a root). r3 closes at the head and then at the slot, so the second close's export
+  names every account the slot changed over the head; that root must be the one the slot was sealed with
+  (exit 73), then `v2_finalize_given` with it. Two r3 closes, on the rare path only.
+- **The provider** (store/v3_r3p.tl) answers from the pages alone under given roots (`v2l_off` around every
+  `r3p_sum` and `r3p_leaves`): a state at or after r3's base whose summaries and leaves agree. r3 starts and
+  restarts over the pages with the finalized layers above them streamed first (`v3p_catchup`: each layer's
+  accounts, then its slots, oldest first), so it never asks about a prefix a layer changed; the slots above
+  the head (kept layers included) are what the next sync streams. Each worker holds a generation-only reader
+  epoch (`v2e_reserve_gen`): the pages it reads stay, and the delta ring reuses layer bytes as if it did not
+  exist. Every TL_D3_R3_EPOCH finalizations (256) r3 restarts at a block whose adoption left at most 8 layers
+  (or past twice the epoch), so the pinned pages go back to the store and the resident tries are rebuilt on
+  demand. An inline r3 (TL_D3_R3_W=0, tests) does not restart.
+- **Memory** (r3 on before this: 19.2 GB peak against 14.6 GB with v2 roots, box N=2). Two costs are gone. (1)
+  Finalization rooted in v2 on the validator thread, so every v2 root rewrote summaries, LEAF value slots and
+  staging arrays the forked workers still shared copy-on-write: up to the node's whole private v2 heap copied
+  once per r3 epoch. Now v2 roots nothing on the block path (summaries change only at an adoption's import).
+  (2) Each worker's reader epoch pinned the delta ring's bytes for 256 finalizations; now it pins its
+  generation only. What r3 adds is its own: the shared mapping (`R3_SHB`, 528 MiB) and each worker's resident
+  tries, which grow with the keys an epoch touches until its restart (eviction of persisted subtries is r3's
+  next lever, docs/engine/r3.md). The peak has to be measured on the box (MEM_CAP=24G) before it counts.
+- **Measured (smoke, this Hand: 5 vCPUs shared with other jobs; ratios only).** tests/store/v2g.sh's driver,
+  BENCH 1 (blocks of ~1.8k and ~9.8k writes over bucket-16 tries, every block kept and finalized two behind,
+  merges every 32 blocks; R=2 and 4, N=3 interleaved): validator-thread ms per block for the root plus the keep
+  and the kept finalization, v2's (`v2_root_pending`, `v2_keep_root`) against r3's (close to root, then
+  `v2_keep_given` with r3's storage roots): ~1.8k writes 11.3-13.3 against 4.7-5.8 (2.0-2.8x), ~9.8k writes
+  53.8-55.7 against 18.2-19.1 (2.9-3.0x). The root alone: 8.3-9.6 against 1.5-2.3, and 43.1-45.0 against
+  4.8-6.5. Staging the writes costs 1.05-1.3x more with r3 (they also stream into r3's rings as they are
+  written, on the executing thread), and `v2_keep_given` 1.3-1.6x more than `v2_keep_root` (it reads the stored
+  fields the root's preparation read before); counted in, ~9.8k-write blocks take 30.8-31.3 against 64.8-66.5
+  ms (2.1x). tests/node/state_disk3's 400-step overlay workload (blocks of a few writes, R=4 on 5 shared vCPUs)
+  is still slower end to end with r3: r3's per-close barriers dominate blocks that small.
 
-Exits: 74 an r3 call failed (a worker died or halted), 73 r3's root differs from v2's for a finalized block.
+Exits: 74 an r3 call failed (a worker died or halted, or r3's export overflowed twice at a finalization from
+staging), 73 r3's root differs from the one a slot was sealed with, or r3's state and the batch disagree on an
+account's existence (v2's 19).
 
 ## 5. The prefetch hook (d3pf's src-tl/store/v3_pf.tl)
 
@@ -324,11 +345,13 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
    with zeros and synced before its id is, so a crash leaves it to be written again and recovery stops at
    the zeros (no magic) as at unwritten blocks. Smoke on the hosted Hand, 4 KiB records each synced:
    458-511 µs appending into fallocated blocks vs 135-205 µs over pre-written ones.
-5. r3 (section 4): finalization's v2 root off the serial path (a finalizer process over the kept batch,
-   or v2 adopting r3's root and deferring its summaries to the merger); deferred
-   roots (M2: block N+1 executes while r3 closes N: r3 already queues N+1's writes behind N's close, the
-   node must stop waiting in `d3_close` and seal N when its root arrives); a provider view that advances
-   (an index-only reload that keeps the base summaries) instead of the epoch restarts.
+5. r3 (section 4): finalization takes r3's root and keeps layers (landed). Next: deferred roots (M2:
+   block N+1 executes while r3 closes N: r3 already queues N+1's writes behind N's close, the node must stop
+   waiting in `d3_close` and seal N when its root arrives); a provider view that advances (the pages-only
+   provider can move to a newer generation's index with its fork's summaries, since r3 never asks about a
+   prefix written since its base) instead of the epoch restarts; tries made and deepened under given roots
+   (the merge knows each owner's leaf count: the node can promote at the adoption); r3's eviction of
+   persisted subtries for its memory.
 
 ## 8. Tests
 
@@ -352,11 +375,23 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
   after every commit the head's, SIGKILL early and late then reopen and a second workload, eviction under
   TL_V3_RT_MIB=1, restart against the v1 disk node's commits, and without slot preimages (alike: disk3
   needs none), and at least 40 of the 48 pipelined blocks finalized from their kept roots (48 in every
-  seed run), with TL_D3_R3=0. With TL_D3_R3=1, inline and at 1 and 4 workers, every line alike too, every finalization
-  checked against r3's root, live writes, moves and rebuilt wipes seen; restarts every 3 finalizations,
-  eviction and kills likewise. Mutants that skip the revert or abort capture, the rebuild of an undone
-  wipe, or the drop's repositioning each fail it (exit 73 at the first finalization, or the roots differ).
-  A run without the knob roots through r3 (the default).
+  seed run), with TL_D3_R3=0. With TL_D3_R3=1 (given roots), inline and at 1 and 4 workers, every line alike
+  too, at least 40 of the 48 pipelined blocks finalized from layers kept with r3's roots (48 in every seed run),
+  every finalization from staging closed again in r3 and checked against its sealed root, live writes, moves
+  and rebuilt wipes seen; restarts every 3 finalizations (over the pages, the layers streamed), eviction and
+  kills likewise (the reopen replays the WAL with v2's roots), the nonce workload too, and a canary (the 10th
+  finalization from staging handed a root off by a bit) caught. Mutants that skip the revert or abort capture,
+  the rebuild of an undone wipe, or the drop's repositioning each fail it (the roots differ). A run without
+  the knob roots through v2 (the default).
+- tests/store/v2g.sh (GROUP=store): store/drivers/v2g_dst.tl, datadir v2 under given roots against a model
+  rooted from scratch by store/mpt_mem.tl: blocks finalized from staging or kept (`v2_keep_given`, up to 3 deep,
+  finalized whole or popped), reads of accounts (their storage roots too) and slots through the layers equal
+  to the model's after every block, forked merges with the summaries' export and import, drops without a close
+  and reopens (the WAL replayed with v2's roots: the reopened root and block the last finalized ones), a clean
+  close, reopen and one block rooted by v2 over the merged summaries; roots from the model (a changed owner's
+  storage root left out of a keep must make it refuse) and from r3 over the pages-only provider (inline;
+  1, 2, 4 forked workers on generation-only epochs with pops, reopens and restarts streaming the layers);
+  a canary (a finalization handed a root off by a bit) caught. BENCH 1 times the block path (section 4).
 - tests/store/v3_r3p.sh (GROUP=store): r3 over the provider against v2_root_pending on random datadirs
   (buckets 2, 4, 16, 512), inline and 1, 2, 4 forked workers on pinned views while v2 merges and frees
   pages, with restarts; canaries (a NODE hash off by a bit; workers without a reader epoch) caught.
