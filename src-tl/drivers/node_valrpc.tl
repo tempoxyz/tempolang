@@ -165,7 +165,7 @@ fn do_block(num: u64, len: u64) -> u64 {
     mem_copy(rr + 32, po[fld(inner, I_TX_ROOT)], 32);
     mem_copy(rr + 64, po[fld(inner, I_RECEIPTS_ROOT)], 32);
     mem_copy(rr + 96, po[fld(inner, I_BLOOM)], 256);
-    let gas = imp_u(inner, I_GAS_USED);
+    let gas = imp_u(hdr, I_GAS_USED);
     let txs = fld(0, B_TXS);
     let ntx = pl[txs];
     n_txin = n_txin + ntx;
@@ -191,8 +191,9 @@ fn do_block(num: u64, len: u64) -> u64 {
         }
         let s = vt_find(pout);
         if s != VT_NONE && vt_decode(vt_raw[s], vt_len[s]) == 0 {
-            let in2 = imp_inner(fld(0, 0));
-            roots = mem_eq(rr + 32, po[fld(in2, I_TX_ROOT)], 32) == 1 && mem_eq(rr + 64, po[fld(in2, I_RECEIPTS_ROOT)], 32) == 1 && mem_eq(rr + 96, po[fld(in2, I_BLOOM)], 256) == 1 && imp_u(in2, I_GAS_USED) == gas;
+            let h2 = fld(0, 0);
+            let in2 = imp_inner(h2);
+            roots = mem_eq(rr + 32, po[fld(in2, I_TX_ROOT)], 32) == 1 && mem_eq(rr + 64, po[fld(in2, I_RECEIPTS_ROOT)], 32) == 1 && mem_eq(rr + 96, po[fld(in2, I_BLOOM)], 256) == 1 && imp_u(h2, I_GAS_USED) == gas;
             sroot = mem_eq(rr, po[fld(in2, I_STATE_ROOT)], 32);
         }
     }

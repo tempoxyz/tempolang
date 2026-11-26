@@ -376,23 +376,30 @@ fn imp_v_line() -> u64 {
     return f;
 }
 
-@total @bound(IMP_STEP_COST) fn imp_inner(hdr: u64) -> u64 {
+// A decoded TempoHeader's slot and its alloy header's (tl0c units): the
+// helpers that apply imp_inner take the first, so passing them the inner
+// one is error 112 (drivers/node_valrpc.tl's imp_u(in2, I_GAS_USED), a
+// field of the inner's inner: stale pool words compared, bugrev/hdr_inner_twice).
+unit TempoHdr;
+unit InnerHdr;
+
+@total @bound(IMP_STEP_COST) fn imp_inner(hdr: TempoHdr) -> InnerHdr {
     return fld(hdr, H_INNER);
 }
 
 // u64 field k of the alloy header inside TempoHeader slot hdr.
-@total @bound(IMP_STEP_COST) fn imp_u(hdr: u64, k: u64) -> u64 {
+@total @bound(IMP_STEP_COST) fn imp_u(hdr: TempoHdr, k: u64) -> u64 {
     return pool_v(fld(imp_inner(hdr), k));
 }
 
-@total fn imp_has(hdr: u64, k: u64) -> u64 {
+@total fn imp_has(hdr: TempoHdr, k: u64) -> u64 {
     if k < pool_l(imp_inner(hdr)) {
         return 1;
     }
     return 0;
 }
 
-@total fn imp_ms(hdr: u64) -> Millis {
+@total fn imp_ms(hdr: TempoHdr) -> Millis {
     return tp_add(tp_mul(imp_u(hdr, I_TIMESTAMP), 1000), pool_v(fld(hdr, H_MILLIS)));
 }
 
