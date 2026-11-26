@@ -974,10 +974,12 @@ keeps its name private to its file. Intrinsic names (the syscalls, the arena,
 `mulhi`, `adc`, `sbb`, `carry`, `rotl`, `rotr`, `not`, `bswap`,
 `prefetch`, ...) are reserved: `bswap(x)` is one bswap instruction and
 `prefetch(a)` one prefetcht0 of a's line (a hint, so any address; it
-returns 0). An argument naming a global array or struct passes its address.
-tl0c keeps each function's nine hottest locals in registers (rbx, r12-r15,
-r8-r11), weighted by loop depth (a loop's condition and fuel counter count
-as inside it), and the adc/sbb carry in r11. It inlines small functions
+returns 0); `calldepth()` the call depth. An argument naming a global array
+or struct passes its address. The call depth lives in r10 (each prologue
+increments and checks it, each epilogue decrements it), and tl0c keeps each
+function's eight hottest locals in registers (rbx, r12-r15, r8, r9, r11),
+weighted by loop depth (a loop's condition and fuel counter count as inside
+it), and the adc/sbb carry in r11. It inlines small functions
 (`src-tl/tl0c/gen.tl`, inlining): a body of at most 128 tokens, or 256 at a
 call inside a loop (calls it inlines included), is compiled again at the
 call site when it comes earlier in the source than the caller, so it was
@@ -3134,7 +3136,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_argv_raw` | copies argument i into sys_arg[0..4095] (4096 bytes): its length |
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |
-| `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: a u64 at a fixed mapped address every prologue keeps |
+| `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: r10, which every prologue and epilogue keeps |
 | `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
 <!-- trusted:end -->
 

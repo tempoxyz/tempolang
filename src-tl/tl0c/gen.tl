@@ -116,7 +116,7 @@ const T0_SLOT_MAX = 2305843009213693951;
 // Each function is compiled twice. The first pass (rc_mode 1) only counts
 // the accesses to every frame slot and parameter, weighted by loop depth;
 // its code is thrown away (asm_len, labels and fixups rewound). The second
-// keeps the RC_NREG hottest of them in rbx, r12, r13, r14 and r15 for the
+// keeps the RC_NREG hottest of them in rbx, r12-r15, r8, r9, r11 for the
 // whole function: saved to extra frame slots after the prologue and restored
 // at the ret label, parameters loaded once. tl0 locals have no address and
 // calls cannot reach the caller's frame, so a local never needs writing
@@ -126,7 +126,7 @@ const T0_SLOT_MAX = 2305843009213693951;
 
 const RC_SLOTS = 8192;
 const RC_N = 8448;
-const RC_NREG = 9;
+const RC_NREG = 8;
 var rc_mode: u64;
 var rc_cnt: [u64; RC_N];
 var rc_reg: [u8; RC_N];
@@ -322,7 +322,7 @@ var rc_save_base: u64;
 // full, also rbx and r12-r15 (call2's foreign code need not keep them).
 // Emitted before the arguments are evaluated and after the operation, so
 // popped arguments never overwrite a live register.
-// Register j of rbx, r12, r13, r14, r15, r8, r9, r10, r11.
+// Register j of rbx, r12, r13, r14, r15, r8, r9, r10 (the depth), r11.
 @total fn rc_vol_reg(j: u64) -> u64 {
     if j == 0 {
         return 3;
@@ -374,15 +374,15 @@ var rc_save_base: u64;
         if best == RC_N {
             break;
         }
-        // rbx, r12-r15, then r8-r10, and r11 unless it holds the carry.
-        if rc_nused == 8 && cy_used {
+        // rbx, r12-r15, then r8, r9, and r11 unless it holds the carry.
+        if rc_nused == 7 && cy_used {
             break;
         }
         let r = 3;
         if rc_nused > 0 && rc_nused < 5 {
             r = 11 + rc_nused;
         } else if rc_nused >= 5 {
-            r = rc_nused + 3;
+            r = rc_nused + 3 + (rc_nused == 7);
         }
         rc_reg[best] = r + 1;
         rc_used[rc_nused] = r;
@@ -2936,9 +2936,7 @@ var t0_nret: u64;
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
 // (cmp qword [addr], MAX_DEPTH - lv + 1; jae trap).
 @total fn il_guard(lv: u64) -> u64 {
-    asm_b2(0x48, 0x81);
-    asm_b2(0x3c, 0x25);
-    asm_u32(ASM_DEPTH_ADDR);
+    asm_b3(0x49, 0x81, 0xfa);   // cmp r10, MAX - lv + 1
     if lv > ASM_MAX_DEPTH {
         fail_at(1, 0);
     }
@@ -2949,9 +2947,7 @@ var t0_nret: u64;
 
 // add (ext 0) or sub (ext 5) qword [depth], lv.
 @total fn il_bump(ext: u64, lv: u64) -> u64 {
-    asm_b2(0x48, 0x83);
-    asm_b2(0x04 | (ext << 3), 0x25);
-    asm_u32(ASM_DEPTH_ADDR);
+    asm_b3(0x49, 0x83, 0xc2 | (ext << 3));   // add / sub r10, lv
     asm_byte(lv);
     return 0;
 }
@@ -3158,7 +3154,7 @@ var t0_nret: u64;
         kind = 2;
     } else if n == S_ADC || n == S_SBB {
         kind = 5;
-    } else if n == S_CARRY {
+    } else if n == S_CARRY || n == S_CALLDEPTH {
         kind = 4;
     } else if n == S_EXIT || n == S_NEG || n == S_ARENA || n == S_MMAP || n == S_LOAD64 || n == S_LOAD8 {
         kind = 1;
@@ -3505,6 +3501,9 @@ var t0_nret: u64;
         if n == S_CARRY {
             // mov rax, r11
             asm_b3(0x4c, 0x89, 0xd8);
+        } else if n == S_CALLDEPTH {
+            // mov rax, r10
+            asm_b3(0x4c, 0x89, 0xd0);
         } else {
             asm_movabs_rcx(t0_rt_at(16));
             asm_b3(0x48, 0x8b, 0x01);
@@ -4125,23 +4124,14 @@ fn gen_func(i: u64) -> u64 {
     return 0;
 }
 
-// The depth guard and the epilogue's decrement on the counter in memory
-// itself (add / cmp / sub qword [DEPTH_ADDR as a disp32]) instead of
-// asm_depth_guard's movabs / load / add / store / movabs / cmp: the same
-// count and the same trap, in 3 instructions and 1 instead of 7 and 4.
+// The depth guard and the epilogue's decrement on r10, which holds the
+// call depth for the whole program (_start zeroes it; the allocator never
+// hands it out; syscalls and call2 keep it): the same count and the same
+// trap as a counter in memory, without its store-to-load chain per call.
 @total fn t0_depth_guard() -> u64 {
-    if ASM_DEPTH_ADDR >= 0x80000000 || ASM_MAX_DEPTH >= 0x80000000 {
-        asm_depth_guard(t0_g_trap);
-        return 0;
-    }
-    // add qword [addr], 1; cmp qword [addr], MAX; ja trap
-    asm_b2(0x48, 0x83);
-    asm_b2(0x04, 0x25);
-    asm_u32(ASM_DEPTH_ADDR);
-    asm_byte(1);
-    asm_b2(0x48, 0x81);
-    asm_b2(0x3c, 0x25);
-    asm_u32(ASM_DEPTH_ADDR);
+    // inc r10; cmp r10, MAX; ja trap
+    asm_b3(0x49, 0xff, 0xc2);
+    asm_b3(0x49, 0x81, 0xfa);
     asm_u32(ASM_MAX_DEPTH);
     asm_jcc(ASM_CC_A, t0_g_trap);
     return 0;
@@ -4149,15 +4139,8 @@ fn gen_func(i: u64) -> u64 {
 
 // --depth; mov rsp, rbp; pop rbp; ret.
 @total fn t0_epilogue() -> u64 {
-    if ASM_DEPTH_ADDR >= 0x80000000 {
-        asm_epilogue();
-        return 0;
-    }
-    // sub qword [addr], 1
-    asm_b2(0x48, 0x83);
-    asm_b2(0x2c, 0x25);
-    asm_u32(ASM_DEPTH_ADDR);
-    asm_byte(1);
+    // dec r10
+    asm_b3(0x49, 0xff, 0xca);
     asm_mov_rsp_rbp();
     asm_pop_rbp();
     asm_ret();
@@ -4405,6 +4388,7 @@ fn gen_program() -> u64 {
         // The carry register starts at 0: xor r11d, r11d.
         asm_b3(0x45, 0x31, 0xdb);
     }
+    asm_b3(0x45, 0x31, 0xd2);   // the depth starts at 0: xor r10d, r10d
     asm_start(fn_label[S_MAIN], t0_g_trap);
     if rt_used {
         gen_runtime();

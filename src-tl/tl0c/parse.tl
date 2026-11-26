@@ -135,15 +135,15 @@ var t0_at_line: u64;
     return 0;
 }
 
-// Error 48 when the compiler's own call depth (the runtime's counter at
-// ASM_DEPTH_ADDR, which traps past ASM_MAX_DEPTH) nears the limit: a
+// Error 48 when the compiler's own call depth (the runtime's counter in
+// r10, calldepth(), which traps past ASM_MAX_DEPTH) nears the limit: a
 // program nested deeper than the recursive descent can follow (thousands
 // of parentheses, ifs, loops, unary operators, nested calls or array types)
 // is an error, not a trap. Called first in a function of every recursive
 // cycle of the parser, the code generator and the safety checker.
-@trusted("the runtime's call-depth counter: a u64 at a fixed mapped address every prologue keeps")
+@trusted("the runtime's call-depth counter: r10, which every prologue and epilogue keeps")
 fn t0_depth_now() -> u64 {
-    return load64(ASM_DEPTH_ADDR);
+    return calldepth();
 }
 
 @total fn t0_deep() -> u64 {
