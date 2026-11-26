@@ -3604,8 +3604,17 @@ var t0_nret: u64;
     gen_block(dep - 1);
     let ex = t0_exit;
     t0_bm_join(s0, s1);
-    asm_jmp(end);
+    if ex == 0 && tk_is_kw(S_ELSE) {
+        // past the else (with no else, or a then block that always
+        // exits, nothing follows to jump over)
+        asm_jmp(end);
+    }
     asm_bind(f);
+    // a join (with no jump before it, the then block's last code is right
+    // before it): no peephole looks back past it
+    t0_cc_end = 0;
+    t0_ub_end = 0;
+    t0_ea_end = 0;
     if eat_kw(S_ELSE) {
         let s2 = bm_n;
         if eat_kw(S_IF) {
@@ -3631,6 +3640,9 @@ var t0_nret: u64;
         }
     }
     asm_bind(end);
+    t0_cc_end = 0;
+    t0_ub_end = 0;
+    t0_ea_end = 0;
     return 0;
 }
 
