@@ -259,6 +259,25 @@ Box `pyramid-prd-rrl-c689`, EPYC 9254, direct NVMe (`SD` on a Samsung PM9A3
   hold the same cadence and carry more transfers (e0c80f96's overlay puts
   take the builder's slot inserts off the shared pages).
 
+### m4-metal-large at main 29247689 (2026-11-26)
+
+Same method, disk2 bundle 0.1.0-tempolang+29247689 (disk2 holds the
+expiring-nonce ring and seen set resident). Box `pyramid-prd-rrl-102b`,
+EPYC 9254, direct NVMe (`SD` on a Micron 3.84 TB).
+
+| Metric | Rust tempo | **disk2 29247689** | disk2 0b4faae4 (PM9A3 box) |
+|---|---|---|---|
+| Load, cold: tx/s | 24,394 [24,310-24,479] | **8,533 [8,491-8,546]** (2.9x behind) | 7,236 [7,188-7,263] |
+| Load, warm: tx/s | 24,038 [23,848-24,090] | **8,295 [8,291-8,340]** (2.9x behind) | 7,194 [7,127-7,277] |
+| Block p50 / p99, cold | 290 / 471 ms | 368 / 543 ms | 380 / 566 ms |
+| Device read per tx, cold / warm | 415 / 122 B | 36 / 37 B | 1,318 / 41 B |
+| Node CPU, both phases | 1,432 s | 803 s | 732 s |
+| Import / startup | 687 s / 0.29 s | 87 s / 2.27 s | 84 s / 2.23 s |
+
+- +18% cold, +15% warm over 0b4faae4, ranges apart; Rust within 1%. Cold
+  device reads per transaction fall from 1,318 to 36 B: the nonce ring no
+  longer reads from disk. Node CPU rises 10% with the extra transfers.
+
 ### NVMe 4 KiB random reads on the bench box (2026-11-26)
 
 fio 3.36 on `pyramid-prd-rrl-c689`'s data disk (Samsung PM9A3 MZQL23T8HCLS,
@@ -389,6 +408,12 @@ direct NVMe), N=3: cold **6,053 [6,052-6,066]**, warm **6,035 [5,987-6,050]**
 tx/s (+9% over 5e0501a8); block p50/p99 cold 382 / 919 ms; device read per tx
 924 / 177 B; import 679 s; startup 2.90 s. From 10 to 75 GiB it loses 16%
 cold (7,236 to 6,053).
+
+**disk2 at main 29247689 (2026-11-26)**, `pyramid-prd-rrl-102b` (EPYC 9254,
+direct NVMe), N=3: cold **7,054 [7,039-7,118]**, warm **6,850 [6,808-6,853]**
+tx/s (+17% cold, +14% warm over 0b4faae4); block p50/p99 cold 369 / 898 ms;
+device read per tx 157 / 159 B; import 694 s; startup 3.00 s. From 10 to
+75 GiB it loses 17% cold (8,533 to 7,054).
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
