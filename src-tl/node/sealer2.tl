@@ -1,0 +1,432 @@
+// sealer2.tl: STATE_FILES=disk2's sealer (prefix sl2_), docs/DISK_NODE.md
+// 9.7. With TL_V2_SEAL2=1 the node roots no batch itself: a sealer process,
+// forked from it, roots each block's staged batch (published as the pending
+// layer, store/v2_delta.tl v2_pub_pending) with root workers of its own and
+// exports the root and the summary changes it made (store/v2_wal.tl
+// v2_seg_export into the shared halves v2_seg_buf); the node keeps the
+// block with them (v2_keep_import). The sealer keeps its own kept chain as
+// the node's: every keep, pop and finalization of a kept layer the node
+// makes reaches it on a shared ring, in order. A finalization from staging
+// or an adoption changes the trie table and the pages the tries name, so
+// the node forks a new sealer then (and after any keep it rooted itself):
+// a fresh fork's tries, kept chain and view are exactly the node's.
+// Step 1 (TL_V2_SEAL2=1): the node waits for each root (no overlap), and
+// roots a block itself whenever the sealer cannot (lost, refused, no room).
+// The pipeline (TL_PIPE=1, node/state_disk2_pipe.tl): the node keeps a
+// block before its root (store/v2_wal.tl v2_keep_defer) and asks for the
+// root with a kind 5 entry naming the kept layer; the sealer roots that
+// layer's batch over the layers below it (v2e_advance_lim, v2_stage_layer),
+// exports it, and keeps it in its own tries at once, while the node
+// executes the next block over the waiting layer; the node attaches the
+// export when it needs the root. A sealer that cannot root or mirror what
+// the node keeps exits (the node then roots the layer itself and forks
+// another), so its tries are never behind the node's without the node
+// knowing.
+//
+// Checked.
+
+const SL2_RING = 256;             // ring entries
+const SL2_E = 32;                 // entry: kind @0 | block @8 | half @16 | count @24
+const SL2_CB = 8256;              // control 64 | ring SL2_RING * SL2_E
+// control: put @0 | taken @8 | root done (entry index + 1) @16 | its export bytes @24
+const SL2_WAIT = 2000000000;      // ns the node waits for a root before the sealer is lost
+
+var sl2_on: u64;                  // 0 unset, 1 off, 2 on
+var sl2_c: u64;                   // the control page and ring (shared)
+var sl2_pid: u64;                 // the sealer (0: none)
+var sl2_slot: u64;                // its reader slot (v2e_reserve's id + 1)
+var sl2_stale: u64;               // 1: the node's tries moved without it: fork another
+var sl2_fgen: u64;                // the node's adoptions at its fork
+var sl2_fcom: u64;                // the node's finalizations from staging at its fork
+var sl2_k: u64;                   // the node's keeps, finalizations and pops it was told of
+var sl2_f: u64;
+var sl2_p: u64;
+var sl2_h: u64;                   // the half of the last export
+var sl2_arm: u64;                 // 1: block sl2_blk's export waits for its keep
+var sl2_blk: u64;
+var sl2_out: [u8; 32];
+// counters
+var sl2_roots: u64;
+var sl2_imports: u64;
+var sl2_falls: u64;
+var sl2_forks: u64;
+var sl2_waitns: u64;
+var sl2_xbytes: u64;
+var sl2_why: u64;                 // the last refusal's reason (store/v2_wal.tl v2_seg_check)
+var sl2_g0: u64;                  // in the sealer: the superblock generation it was forked at
+
+fn sl2_cg(off: u64) -> u64 {
+    if sl2_c == 0 || off > SL2_CB - 8 {
+        exit(V2R_HALT);
+    }
+    return pf_r64(sl2_c, SL2_CB, off);
+}
+
+fn sl2_cw(off: u64, v: u64) -> u64 {
+    if sl2_c == 0 || off > SL2_CB - 8 {
+        exit(V2R_HALT);
+    }
+    return pf_w64(sl2_c, SL2_CB, off, v);
+}
+
+// Ring entry i's word w.
+fn sl2_eg(i: u64, w: u64) -> u64 {
+    return sl2_cg(64 + (i % SL2_RING) * SL2_E + 8 * (w % 4));
+}
+
+fn sl2_ew(i: u64, w: u64, v: u64) -> u64 {
+    return sl2_cw(64 + (i % SL2_RING) * SL2_E + 8 * (w % 4), v);
+}
+
+// At the store's open (state_disk2.tl sb_store_load), before anything
+// forks: whether the node roots through a sealer (TL_V2_SEAL2=1), and its
+// shared control page. Returns 0 (the split reader's slot, reserved after).
+fn sl2_open() -> u64 {
+    if sl2_on == 0 {
+        sl2_on = 1;
+        if v2r_envv(2, 0, 0, 1) == 1 {
+            sl2_on = 2;
+        }
+    }
+    if (sl2_on == 2 || sd2p_on == 1) && sl2_c == 0 {
+        sl2_c = v2r_shm(SL2_CB);
+        // the node plans no root-ahead: its roots are the sealer's
+        v2r_ah_config(0);
+    }
+    return 0;
+}
+
+// 1 when this process is the node and roots through a sealer.
+fn sl2_active() -> u64 {
+    if sl2_on == 2 && sl2_c != 0 && v2r_getpid() == sd2_pid {
+        return 1;
+    }
+    return 0;
+}
+
+// --- the sealer ---
+
+// One ring entry, in the sealer.
+fn sl2_do(i: u64) -> u64 {
+    let kind = sl2_eg(i, 0);
+    let block = sl2_eg(i, 1);
+    if kind == 1 {
+        let h = sl2_eg(i, 2) % 2;
+        let n = 0;
+        if v2e_advance(sl2_slot) == 0 {
+            if v2_stage_pending() == 0 {
+                if v2_root_pending(bufaddr(sl2_out)) == 0 {
+                    n = v2_seg_export(block, h);
+                }
+            }
+        }
+        sl2_cw(24, n);
+        sl2_cw(16, wadd(i, 1));
+    } else if kind == 2 {
+        v2_keep_mirror(block);
+    } else if kind == 3 {
+        let k = 0;
+        while k < sl2_eg(i, 3) && k < V2U_MAX fuel V2U_MAX {
+            if v2_pop_mirror() != 0 && sd2p_on == 1 {
+                v2r_exit(97);
+            }
+            k = k + 1;
+        }
+    } else if kind == 4 {
+        let f = 0;
+        while f < sl2_eg(i, 3) && f < V2U_MAX fuel V2U_MAX {
+            if v2_final_kept_mirror() != 0 && sd2p_on == 1 {
+                v2r_exit(97);
+            }
+            f = f + 1;
+        }
+    } else if kind == 5 {
+        sl2_do_kept(i, block);
+    }
+    return 0;
+}
+
+// A kind 5 entry, in the sealer: the node's kept layer id (word 3), block's
+// batch kept before its root, rooted over the layers below it and exported
+// into half word 2; then kept here as the node will keep it. Its view never
+// moves past the generation it was forked at (its tries are that
+// generation's: the node forks another after an adoption). On any failure
+// it answers 0 bytes and exits: the node roots the layer itself.
+fn sl2_do_kept(i: u64, block: u64) -> u64 {
+    let h = sl2_eg(i, 2) % 2;
+    let id = sl2_eg(i, 3);
+    let n = 0;
+    if v2l_view_word(1) == sl2_g0 && v2e_advance_lim(sl2_slot, id) == 0 && v2e_rgen == sl2_g0 {
+        if v2_stage_layer(id) == 0 {
+            if v2_root_pending(bufaddr(sl2_out)) == 0 {
+                n = v2_seg_export(block, h);
+            }
+        }
+    }
+    sl2_cw(24, n);
+    sl2_cw(16, wadd(i, 1));
+    if n == 0 {
+        v2r_exit(97);
+    }
+    if v2_keep_mirror(block) != 0 {
+        v2r_exit(97);
+    }
+    return 0;
+}
+
+// The sealer process (never returns): it dies with the node.
+fn sl2_serve(ppid: u64) -> u64 {
+    v2r_pdeath(ppid);
+    if v2e_hold(sl2_slot) == 0 {
+        v2r_exit(98);
+    }
+    // the node's root workers are its own: this process starts its own,
+    // over regions of its own (the node roots while this one does)
+    v2r_own();
+    // its kept chain is the node's at the fork (store/v2_wal.tl's mirrors)
+    let u = v2_unfin();
+    if u > 0 && v2_keep_waiting() == 1 {
+        // a layer kept before its root is not the sealer's yet
+        u = u - 1;
+    }
+    if u <= 64 {
+        v2k_mk = u;
+    } else {
+        v2r_exit(98);
+    }
+    sl2_g0 = v2_gen;
+    let idle = 0;
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        it = it + 1;
+        let t = sl2_cg(8);
+        if t < sl2_cg(0) {
+            sl2_do(t);
+            sl2_cw(8, wadd(t, 1));
+            idle = 0;
+        } else {
+            if idle < 1024 {
+                idle = idle + 1;
+            }
+            if idle > 64 {
+                if v2l_alive(ppid) == 0 {
+                    v2r_exit(0);
+                }
+                v2wd_nap(20);
+            }
+        }
+    }
+    v2r_exit(0);
+    return 0;
+}
+
+// --- the node ---
+
+fn sl2_stop() -> u64 {
+    if sl2_pid != 0 {
+        v2r_reap(sl2_pid);
+        sl2_pid = 0;
+    }
+    if sl2_slot != 0 {
+        v2e_release(sl2_slot);
+        sl2_slot = 0;
+    }
+    sl2_arm = 0;
+    return 0;
+}
+
+// A sealer forked over the node as it stands: 1, or 0 when none could be.
+fn sl2_fork() -> u64 {
+    sl2_stop();
+    sl2_cw(0, 0);
+    sl2_cw(8, 0);
+    sl2_cw(16, 0);
+    sl2_cw(24, 0);
+    let slot = v2e_reserve();
+    if slot == 0 {
+        return 0;
+    }
+    sl2_slot = slot;
+    let me = v2r_getpid();
+    let pid = v2r_fork();
+    if pid == 0 && v2r_ms[0] == 0 {
+        sl2_serve(me);
+    }
+    if pid == 0 {
+        sl2_stop();
+        return 0;
+    }
+    sl2_pid = pid;
+    sl2_stale = 0;
+    sl2_fgen = v2e_adoptions();
+    sl2_fcom = wsub(sd2_commits, sd2_kfast);
+    sl2_k = v2u_stat(0);
+    sl2_f = v2u_stat(1);
+    sl2_p = v2u_stat(2);
+    sl2_forks = wadd(sl2_forks, 1);
+    return 1;
+}
+
+// The ring's next entry put: kind, block, half, count.
+fn sl2_put(kind: u64, block: u64, h: u64, n: u64) -> u64 {
+    let put = sl2_cg(0);
+    if wsub(put, sl2_cg(8)) >= SL2_RING {
+        // a full ring: this sealer is behind, fork another at the next root
+        sl2_stale = 1;
+        return 0;
+    }
+    sl2_ew(put, 0, kind);
+    sl2_ew(put, 1, block);
+    sl2_ew(put, 2, h);
+    sl2_ew(put, 3, n);
+    sl2_cw(0, wadd(put, 1));
+    return 1;
+}
+
+// The node's pops and finalizations of kept layers since the last entry,
+// to the sealer (a pop takes the top layer, a finalization the bottom one:
+// they commute between two keeps).
+fn sl2_sync() -> u64 {
+    let p = v2u_stat(2);
+    if p != sl2_p {
+        sl2_put(3, 0, 0, wsub(p, sl2_p));
+        sl2_p = p;
+    }
+    let f = v2u_stat(1);
+    if f != sl2_f {
+        sl2_put(4, 0, 0, wsub(f, sl2_f));
+        sl2_f = f;
+    }
+    return 0;
+}
+
+// The node: a sealer that holds what the node holds, forked when needed.
+fn sl2_ready() -> u64 {
+    let ok = 0;
+    // (a finalization from a kept layer is mirrored; one from staging is not)
+    if sl2_pid != 0 && sl2_stale == 0 && sl2_fgen == v2e_adoptions() && sl2_fcom == wsub(sd2_commits, sd2_kfast) && sl2_k == v2u_stat(0) {
+        if v2l_alive(sl2_pid) == 1 {
+            ok = 1;
+        }
+    }
+    if ok == 1 {
+        sl2_sync();
+        return 1;
+    }
+    return sl2_fork();
+}
+
+// The node's wait for the root of entry i: its export's bytes, or 0 when
+// the sealer is lost (it is forked again at the next root).
+fn sl2_wait(i: u64) -> u64 {
+    let t0 = v2r_ns();
+    let it = 0;
+    while sl2_cg(16) != wadd(i, 1) && it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
+        if it % 4096 == 0 {
+            if v2l_alive(sl2_pid) == 0 || wsub(v2r_ns(), t0) > SL2_WAIT {
+                sl2_stale = 1;
+                return 0;
+            }
+        }
+    }
+    sl2_waitns = wadd(sl2_waitns, wsub(v2r_ns(), t0));
+    return sl2_cg(24);
+}
+
+// state_disk2.tl's root of the staged batch of block: through the sealer
+// when one runs (the batch published as the pending layer), else here.
+@span(out32, 32) fn sl2_root(out32: u64, block: u64) -> u64 {
+    sl2_arm = 0;
+    if sl2_active() == 0 {
+        return v2_root_pending(out32);
+    }
+    if sl2_ready() == 0 {
+        return v2_root_pending(out32);
+    }
+    if v2_pub_pending(block) != 0 {
+        return v2_root_pending(out32);
+    }
+    let h = 1 - (sl2_h % 2);
+    let i = sl2_cg(0);
+    if sl2_put(1, block, h, 0) == 0 {
+        return v2_root_pending(out32);
+    }
+    let n = sl2_wait(i);
+    if n == 0 || v2_seg_root(h, out32) != 0 {
+        sl2_falls = wadd(sl2_falls, 1);
+        return v2_root_pending(out32);
+    }
+    // the import's checks now, where the node may still root it itself
+    let why = v2_seg_check(block, h);
+    if why != 0 {
+        sl2_falls = wadd(sl2_falls, 1);
+        sl2_why = why;
+        sl2_stale = 1;
+        return v2_root_pending(out32);
+    }
+    sl2_h = h;
+    sl2_blk = block;
+    sl2_arm = 1;
+    sl2_roots = wadd(sl2_roots, 1);
+    sl2_xbytes = wadd(sl2_xbytes, n);
+    return 0;
+}
+
+// state_disk2_kept.tl's keep of block's rooted batch: with the sealer's
+// export when the last root was its, else v2_keep_root.
+fn sl2_keep(block: u64) -> u64 {
+    if sd2p_arm == 1 {
+        // the pipeline's keep before the root (node/state_disk2_pipe.tl)
+        return sd2p_keep(block);
+    }
+    if sl2_arm == 1 && sl2_blk == block {
+        sl2_arm = 0;
+        let rc = v2_keep_import(block, sl2_h);
+        if rc == 0 {
+            sl2_imports = wadd(sl2_imports, 1);
+            sl2_sync();
+            sl2_put(2, block, 0, 0);
+            sl2_k = v2u_stat(0);
+            return 0;
+        }
+        if rc != 9 {
+            return rc;
+        }
+        // refused (the sealer's tries or staging differ): not kept, so the
+        // records stay listed and its finalization roots it from staging,
+        // checking it against the root the block carries; fork another
+        sl2_falls = wadd(sl2_falls, 1);
+        sl2_stale = 1;
+        return 9;
+    }
+    if sl2_on == 2 || sd2p_on == 1 {
+        // a keep rooted here: the sealer's tries are behind
+        sl2_stale = 1;
+    }
+    return v2_keep_root(block);
+}
+
+// Counters: roots through the sealer (0), imports (1), roots made here
+// instead (2), sealers forked (3), ns the node waited (4), export bytes (5).
+fn sl2_stat(i: u64) -> u64 {
+    if i == 0 {
+        return sl2_roots;
+    }
+    if i == 1 {
+        return sl2_imports;
+    }
+    if i == 2 {
+        return sl2_falls;
+    }
+    if i == 3 {
+        return sl2_forks;
+    }
+    if i == 4 {
+        return sl2_waitns;
+    }
+    if i == 6 {
+        return sl2_why;
+    }
+    return sl2_xbytes;
+}

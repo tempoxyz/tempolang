@@ -29,8 +29,22 @@ SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| $S/node/state_full.tl | |; s| $S/n
 # eng_kept_fast: blocks the store finalized from a kept root (disk2's one
 # root per block; 0 elsewhere)
 echo 'fn eng_kept_fast() -> u64 { return 0; }' > "$TMPD/kept0.tl"
-EXTRA="$S/node/store_load.tl $TMPD/kept0.tl"
-if [ "$MODE" = disk ]; then EXTRA="$S/node/state_disk.tl $TMPD/kept0.tl"; fi
+# the pipelined validator's store interface (W3) for the driver's pipeline
+# phase: full and disk root at pp_st_defer and keep the root for
+# pp_st_attach (disk2 links node/state_disk2_pipe.tl)
+cat > "$TMPD/pp_fake.tl" <<'PPEOF'
+var pp_fk_root: [u8; 32];
+var pp_fk_blk: u64;
+fn pp_st_defer(block: u64) -> u64 { state_root(bufaddr(pp_fk_root)); pp_fk_blk = block + 1; return 0; }
+fn pp_st_ready(block: u64) -> u64 { if pp_fk_blk == block + 1 { return 1; } return 0; }
+fn pp_st_attach(block: u64, out32: u64) -> u64 { if pp_fk_blk != block + 1 { return 9; } rlp_copy(out32, bufaddr(pp_fk_root), 32); return 0; }
+fn pp_st_drop(block: u64) -> u64 { if pp_fk_blk == block + 1 { pp_fk_blk = 0; } return 0; }
+fn d_pipe_kill() -> u64 { return 0; }
+fn d_pipe_stat() -> u64 { return 0; }
+@legacy;
+PPEOF
+EXTRA="$S/node/store_load.tl $TMPD/kept0.tl $TMPD/pp_fake.tl"
+if [ "$MODE" = disk ]; then EXTRA="$S/node/state_disk.tl $TMPD/kept0.tl $TMPD/pp_fake.tl"; fi
 if [ "$MODE" = disk3 ]; then
   # node/state_disk3.tl is the whole backend (no state.tl, state_full.tl or
   # mpt_mem.tl): the driver's helpers from those files, its store root
@@ -51,7 +65,7 @@ EOF
   SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
   # shellcheck disable=SC2086
   "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
-    $S/node/state_api.tl "$TMPD/d3_shim.tl" $S/drivers/node_state_disk.tl -o "$OUT"
+    $S/node/state_api.tl "$TMPD/d3_shim.tl" "$TMPD/pp_fake.tl" $S/drivers/node_state_disk.tl -o "$OUT"
   exit 0
 fi
 if [ "$MODE" = disk2 ]; then
@@ -64,6 +78,14 @@ if [ "$MODE" = disk2 ]; then
   # node/handler.tl's scratch, whose key node/state_disk2_hot.tl's seen
   # test reads (0 here: no handler, so no key)
   echo 'var hd_b: u64;' >> "$TMPD/eng_root_v2.tl"
+  # the pipeline phase: the sealer killed once (the node roots the waiting
+  # layer itself and forks another), and the pipeline's counters as a line
+  # "P <deferred> <sealer roots> <roots made here> <attached early> <dropped>
+  # <finalized from a kept layer> <kept layers dropped>"
+  cat >> "$TMPD/eng_root_v2.tl" <<'PPEOF'
+fn d_pipe_kill() -> u64 { if sl2_pid != 0 { syscall6(62, sl2_pid, 9, 0, 0, 0, 0); } return 0; }
+fn d_pipe_stat() -> u64 { put('P'); let i = 0; while i < 5 fuel 5 { put(' '); put_num(sd2p_stat(i)); i = i + 1; } put(' '); put_num(sd2_kfast); put(' '); put_num(sd2_kfall); put(' '); put_num(sd2_rekeeps); put(10); flush(); return 0; }
+PPEOF
   EXTRA="$S/node/state_disk2.tl $TMPD/eng_root_v2.tl"
 fi
 # shellcheck disable=SC2086

@@ -468,7 +468,7 @@ fn sd2k_commit(block: u64) -> u64 {
     if sd2k_m >= SD2K_LMAX {
         return 9;
     }
-    let rc = v2_keep_root(block);
+    let rc = sl2_keep(block);
     if rc != 0 {
         return rc;
     }
@@ -648,6 +648,53 @@ fn sd2k_top_code(j: u64) -> u64 {
         return sd2k_halt(SD2K_HALT);
     }
     return sd2k_cdr(wadd(sd2k_cs[sd2k_m - 1], j));
+}
+
+// The top kept layer's place in the arenas (its first entry, its entries,
+// its first code, its codes), which sd2k_drop_top leaves as they are until
+// the next push: state_disk2.tl's sd2_rekeep keeps a pending block again
+// from them after a finalization from staging dropped every layer.
+@total fn sd2k_top_first() -> u64 {
+    if sd2k_m == 0 || sd2k_m > SD2K_LMAX {
+        return 0;
+    }
+    return sd2k_ls[sd2k_m - 1];
+}
+
+@total fn sd2k_top_cfirst() -> u64 {
+    if sd2k_m == 0 || sd2k_m > SD2K_LMAX {
+        return 0;
+    }
+    return sd2k_cs[sd2k_m - 1];
+}
+
+@total fn sd2k_top_block() -> u64 {
+    if sd2k_m == 0 || sd2k_m > SD2K_LMAX {
+        return SD2K_NONE;
+    }
+    return sd2k_lb[sd2k_m - 1];
+}
+
+// Entry i of a dropped layer (its arena place, not yet reused) added to the
+// push being made, its value after as the layer had it, its value before
+// the record's value now (known: the base it is kept over is the state the
+// tables hold): 0, or 1 when there is no room.
+fn sd2k_readd(i: u64) -> u64 {
+    sd2k_init();
+    if sd2k_tn >= SD2K_ECAP || wadd(sd2k_hw, sd2k_tn) >= SD2K_ECAP {
+        return 1;
+    }
+    let e = sd2k_tp(sd2k_tn);
+    rlp_copy_from(e, SD2K_E, 0, sd2k_ep(i), SD2K_E, 0, SD2K_E);
+    let p = sd2k_ptr(e);
+    let kind = pf_r64(e, SD2K_E, 8);
+    if kind == 1 {
+        pf_w64(e, SD2K_E, 24, sd2k_pre(p));
+    }
+    sd2k_now(p, kind, sd2k_before(e));
+    pf_w64(e, SD2K_E, 16, 1);
+    sd2k_tn = sd2k_tn + 1;
+    return 0;
 }
 
 // The top kept layer gone (the engine popped its batch).

@@ -31,7 +31,8 @@
 // store commits (sd2_pid); a forked reader (node/state_disk2_rd.tl) only
 // reads. Exits: 94 a list is full, 95 a table is full, 96 a code past
 // SD2_CODE_CAP, 97 a destroy that needs slot preimages, 98 a reader's
-// read kept meeting reused pages, 90 + rc % 10 an engine call failed.
+// read kept meeting reused pages, 90 + rc % 10 an engine call failed, 87
+// the pipeline's root of a block and the store's differ.
 
 const SD2_LCAP = 4194304;           // listed accounts / slots between commits
 const SD2_CCAP = 65536;             // new code entries between commits
@@ -418,6 +419,9 @@ fn sd2_stage_codes() -> u64 {
 // state.tl's persisted-mode root: the tables' state as they stand.
 fn st_persist_root(out32: u64) -> u64 {
     sd2_init();
+    // a layer kept before its root (node/state_disk2_pipe.tl) gets it
+    // first: every root below is over the kept layers' roots
+    sd2p_settle();
     sd2_snapn = 0;
     if sd2_lan == 0 && sd2_lsn == 0 {
         v2_abort();
@@ -432,7 +436,7 @@ fn st_persist_root(out32: u64) -> u64 {
         return 0;
     }
     sd2_stage_codes();
-    sd2_rc2(v2_root_pending(out32), 4);
+    sd2_rc2(sl2_root(out32, st_number), 4);
     sd2_snapn = sd2_pack(sd2_snap);
     sd2_snapa = sd2_lan;
     sd2_snaps = sd2_lsn;
@@ -541,6 +545,15 @@ fn sd2_kdrop() -> u64 {
     let it = 0;
     while sd2k_count() > 0 && it < SD2K_LMAX fuel SD2K_LMAX {
         it = it + 1;
+        sd2_kdrop1();
+    }
+    sd2_snapn = 0;
+    return 0;
+}
+
+// The top kept layer dropped, as sd2_kdrop drops each.
+fn sd2_kdrop1() -> u64 {
+    if sd2k_count() > 0 {
         sd2_rc2(v2_unfin_pop(), 7);
         let n = sd2k_top_n();
         let j = 0;
@@ -567,7 +580,6 @@ fn sd2_kdrop() -> u64 {
         sd2k_drop_top();
         sd2_kfall = sd2_kfall + 1;
     }
-    sd2_snapn = 0;
     return 0;
 }
 
@@ -673,9 +685,13 @@ var sd2_mark_ok: u64;
 fn st_persist_block() -> u64 {
     if sd2_fin_inb == 1 {
         sd2_fin_inb = 0;
+    } else if sd2_pp_open != 0 && sd2_pp_open == st_number + 1 {
+        // kept already, before its root (pp_st_defer); what it wrote since
+        // stays listed
     } else if st_in_block == 1 && sd2_ready == 1 && syscall6(39, 0, 0, 0, 0, 0, 0) == sd2_pid {
         sd2_keep();
     }
+    sd2_pp_open = 0;
     sd2_mark_ok = 0;
     return 0;
 }
@@ -705,6 +721,12 @@ fn st_persist_abort() -> u64 {
         sd2_lsn = sd2_mark_s;
     }
     sd2_mark_ok = 0;
+    if sd2_pp_open != 0 && sd2_pp_open == st_number + 1 {
+        // the block pp_st_defer kept is gone: its layer too, its records
+        // listed again at the values the revert left
+        pp_st_drop(st_number);
+    }
+    sd2_pp_open = 0;
     return 0;
 }
 
@@ -720,13 +742,39 @@ fn sd2_final(block: u64) -> u64 {
         v2e_release(sd2_rslot);
         sd2_rslot = 0;
     }
+    // a layer kept before its root is finalized only once it has it, and
+    // dropping every kept layer needs it too: the pipeline then returns
+    // the root it got (node/state_disk2_pipe.tl)
+    if v2_keep_waiting() == 1 && sd2k_count() == 1 {
+        sd2p_settle();
+    }
     if sd2_final_kept(block) == 1 {
         return 0;
     }
+    // the pipeline's pending block, the top kept layer, is kept again once
+    // this block is final (sd2_rekeep)
+    let rk = 0;
+    let rkb = 0;
+    let rkf = 0;
+    let rkn = 0;
+    let rkc = 0;
+    let rkcn = 0;
     if sd2k_count() > 0 {
+        sd2p_settle();
+        if sd2p_block() != 0 && sd2p_have_root() == 1 && sd2k_top_block() == sd2p_block() - 1 && v2_unfin_block(v2_unfin() - 1) == sd2p_block() - 1 {
+            rk = 1;
+            rkb = sd2p_block() - 1;
+            rkf = sd2k_top_first();
+            rkn = sd2k_top_n();
+            rkc = sd2k_top_cfirst();
+            rkcn = sd2k_top_cn();
+        }
         sd2_kdrop();
     }
     if sd2_lan == 0 && sd2_lsn == 0 && sd2_lcn == 0 {
+        if rk == 1 {
+            sd2_rekeep(rkb, rkf, rkn, rkc, rkcn);
+        }
         return 0;
     }
     let same = 0;
@@ -748,8 +796,93 @@ fn sd2_final(block: u64) -> u64 {
     sd2_rc2(v2_finalize(block), 6);
     sd2_commits = sd2_commits + 1;
     sd2_lists_done();
+    if rk == 1 {
+        sd2_rekeep(rkb, rkf, rkn, rkc, rkcn);
+    }
     return 0;
 }
+
+// After a finalization from staging dropped every kept layer, the pending
+// block's (node/state_disk2_pipe.tl, its root known) kept again over the
+// new commit from its entries (n from first: each record's value after
+// the block) and codes (cn from cfirst), which sd2k_drop_top left in
+// place: otherwise the next block's batch would hold this one's writes
+// too, and this block's finalization would drop the layers above it again,
+// and so on for every block after. Its root is made here and must be the
+// one the pipeline gave out (exit 87 otherwise: one of them is wrong); the
+// records are listed again at their values now. Nothing is kept when the
+// batch has a wipe or there is no room (its records stay listed).
+fn sd2_rekeep(block: u64, first: u64, n: u64, cfirst: u64, cn: u64) -> u64 {
+    v2_abort();
+    let j = 0;
+    while j < n fuel SD2_LCAP {
+        let e = sd2k_ep(first + j);
+        let p = load64(e);
+        let w = e + 32;
+        if load64(e + 8) == 1 {
+            if load64(w) == 1 {
+                sd2_rc2(v2_put_account_h(p + ST_A_ADDR, p + ST_A_HKEY, load64(w + 8), w + 16, w + 48, w + 80), 2);
+            } else if load64(p + ST_A_PRE) == 1 {
+                sd2_rc2(v2_del_account_h(p + ST_A_ADDR, p + ST_A_HKEY), 1);
+            }
+        } else {
+            let a = load64(p + ST_S_ACCT);
+            sd2_rc2(v2_put_slot_hh(a + ST_A_ADDR, a + ST_A_HKEY, p + ST_S_RAW, p + ST_S_HSLOT, w), 3);
+        }
+        j = j + 1;
+    }
+    j = 0;
+    while j < cn fuel SD2_CCAP {
+        let c = sd2k_cdr(cfirst + j);
+        sd2_rc2(v2_put_code(c, load64(c + 32), load64(c + 40)), 5);
+        j = j + 1;
+    }
+    sd2_rc2(v2_root_pending(sd2_buf + 512), 4);
+    if sd2p_root_is(sd2_buf + 512) == 0 {
+        sd2_die(87);
+    }
+    sd2k_begin();
+    j = 0;
+    while j < n fuel SD2_LCAP {
+        if sd2k_readd(first + j) != 0 {
+            v2_abort();
+            return 0;
+        }
+        j = j + 1;
+    }
+    j = 0;
+    while j < cn fuel SD2_CCAP {
+        if sd2k_code(sd2k_cdr(cfirst + j)) != 0 {
+            v2_abort();
+            return 0;
+        }
+        j = j + 1;
+    }
+    let m0 = sd2k_count();
+    sd2k_commit(block);
+    if sd2k_count() == m0 {
+        v2_abort();
+        return 0;
+    }
+    // listed at their values now (the base holds the block's); an
+    // account's PRE is whether it exists with the block applied
+    j = 0;
+    while j < n fuel SD2_LCAP {
+        let e2 = sd2k_ep(sd2k_top_first() + j);
+        let p2 = load64(e2);
+        if load64(e2 + 8) == 1 {
+            sd2_list_a(p2);
+            store64(p2 + ST_A_PRE, load64(e2 + 32));
+        } else {
+            sd2_list_s(p2);
+        }
+        j = j + 1;
+    }
+    sd2_snapn = 0;
+    sd2_rekeeps = sd2_rekeeps + 1;
+    return 0;
+}
+var sd2_rekeeps: u64;
 
 // Root-ahead (store/v2_root.tl, docs/DISK_NODE.md 4.3): every SD2_AHEAD
 // slot writes, the slots written since the last pass, of live accounts,
@@ -824,6 +957,79 @@ fn sd2_ahead(s: u64) -> u64 {
     sd2_ah_full = 0;
     sd2_ah_tn = 0;
     v2r_ah_go();
+    return 0;
+}
+
+// --- the pipelined node (node/state_disk2_pipe.tl, TL_PIPE=1) ------------------
+// pp_st_defer keeps the open block's batch before its root: every listed
+// record staged (sd2_stage), and kept as sd2_keep_staged keeps a rooted
+// batch, the store's keep being v2_keep_defer's (sealer2.tl sl2_keep while
+// armed); the lists empty after, so the next block (begun after ovl_seal,
+// or stacked) lists only its own writes. The kept-layer binding takes each
+// record's value before the block from the open block's journal, so the
+// block must still be open. ovl_seal then keeps nothing more for it
+// (st_persist_block), and an abort of it drops the layer (st_persist_abort).
+var sd2_pp_open: u64;               // the open block's number + 1 when pp_st_defer kept it
+
+fn pp_st_defer(block: u64) -> u64 {
+    if sd2_ready == 0 || st_in_block == 0 || st_number != block || sd2r_is() == 1 {
+        return 1;
+    }
+    if syscall6(39, 0, 0, 0, 0, 0, 0) != sd2_pid || sd2_fin_inb == 1 || sd2_pp_open != 0 {
+        return 1;
+    }
+    if sd2k_count() >= SD2K_LMAX {
+        return 2;
+    }
+    if sd2p_can() == 0 {
+        return 3;
+    }
+    sd2_snapn = 0;
+    sd2_stage();
+    sd2_stage_codes();
+    let m0 = sd2k_count();
+    sd2p_arm_keep();
+    sd2_keep_staged(block);
+    sd2p_disarm();
+    if sd2k_count() == m0 {
+        // not kept (a wipe, no room): the records stay listed, as before
+        v2_abort();
+        return 4;
+    }
+    sd2_pp_open = block + 1;
+    return 0;
+}
+
+// Block's kept layer dropped, with every kept layer above it (a pending
+// block given up: the propose path's drop of its provisional overlay), its
+// records and codes listed again; nothing when no kept layer is block's
+// (its layers went with a finalization from staging, or a reopen).
+fn pp_st_drop(block: u64) -> u64 {
+    if sd2_ready == 0 || syscall6(39, 0, 0, 0, 0, 0, 0) != sd2_pid {
+        return 1;
+    }
+    let found = 0;
+    let i = 0;
+    while i < v2_unfin() && i < SD2K_LMAX fuel SD2K_LMAX {
+        if v2_unfin_block(i) == block {
+            found = 1;
+        }
+        i = i + 1;
+    }
+    let it = 0;
+    while found == 1 && sd2k_count() > 0 && it < SD2K_LMAX fuel SD2K_LMAX {
+        it = it + 1;
+        let top = v2_unfin_block(v2_unfin() - 1);
+        sd2_kdrop1();
+        if top == block {
+            found = 0;
+        }
+    }
+    sd2_snapn = 0;
+    if sd2_pp_open == block + 1 && st_in_block == 1 && st_number == block {
+        sd2_pp_open = 0;
+    }
+    sd2p_dropped(block);
     return 0;
 }
 
@@ -920,7 +1126,9 @@ fn sb_store_load(path: u64) -> u64 {
     // node/state_disk2_rd.tl. Its slot is reserved now, so its pins hold
     // what it is forked with (released if it never takes it)
     st_fork_rd = 1;
-    sd2_rslot = 0;
+    sd2_pp_open = 0;
+    sd2p_open();
+    sd2_rslot = sl2_open();
     if imp_env(bufaddr(sd2_spk), 12, 0) == 1 {
         sd2_rslot = v2e_reserve();
         sd2_radopt = v2e_adoptions();
