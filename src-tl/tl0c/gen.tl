@@ -436,7 +436,7 @@ var rc_save_base: u64;
         if s >= SYM_CAP {
             fail_at(1, 0);
         }
-        asm_movabs_rax(gv_addr[s]);
+        asm_mov_imm(RAX, gv_addr[s]);
     }
     return gv_ty[s];
 }
@@ -526,7 +526,7 @@ var rc_save_base: u64;
             fail_at(1, 0);
         }
         if cn_def[s] {
-            asm_movabs_rax(cn_val[s]);
+            asm_mov_imm(RAX, cn_val[s]);
             t0_ub_set(cn_val[s]);
             return 0;
         }
@@ -1410,7 +1410,7 @@ var t0_open_at: u64;
         // sz > 8 implies sc == 99, and gb > 2^31 makes the sum too large:
         // both only let the checker see the sum fit.
         if sc == 99 || sz > 8 || gb > 0x80000000 || n >= 0x80000000 || gb - 1 + n * sz >= 0x80000000 {
-            asm_movabs_rax(gb - 1);
+            asm_mov_imm(RAX, gb - 1);
             gb = 0;
         }
     }
@@ -1490,7 +1490,7 @@ var t0_open_at: u64;
         if n < 0x80000000 {
             t0_bounds_reg(0, n);
         } else {
-            asm_movabs_rcx(n);
+            asm_mov_imm(RCX, n);
             asm_cmp_rax_rcx();
             asm_jcc(CC_AE, t0_g_trap);
         }
@@ -1747,7 +1747,7 @@ var t0_open_at: u64;
     } else {
         let s = 1;
         if sk == 1 {
-            asm_movabs_rcx(v);
+            asm_mov_imm(RCX, v);
         } else if sk >= 4 {
             t0_gload(1, sk - 3, v);
         } else {
@@ -1943,7 +1943,7 @@ var t0_open_at: u64;
         asm_byte(0xb9);
         asm_u32(v);
     } else {
-        asm_movabs_rcx(v);
+        asm_mov_imm(RCX, v);
     }
     gen_op(op);
     return 0;
@@ -2074,7 +2074,7 @@ var r2_end: u64;
         asm_byte(0xb9);
         asm_u32(v);
     } else {
-        asm_movabs_rcx(v);
+        asm_mov_imm(RCX, v);
     }
     return 0;
 }
@@ -2123,9 +2123,8 @@ var r2_end: u64;
         asm_b3(0x48, 0x81, 0xc1 | (ext << 3));
         asm_u32(v);
     } else {
-        // movabs rdx, v; op rcx, rdx
-        asm_b2(0x48, 0xba);
-        asm_u64(v);
+        // mov rdx, v; op rcx, rdx
+        asm_mov_imm(RDX, v);
         asm_b3(0x48, t0_op_rm(op), 0xca);
     }
     if op == P_PLUS || op == P_MINUS {
@@ -2329,9 +2328,9 @@ var r2_end: u64;
             asm_jmp(end);
             asm_bind(short);
             if op == P_ANDAND {
-                asm_movabs_rax(0);
+                asm_mov_imm(RAX, 0);
             } else {
-                asm_movabs_rax(1);
+                asm_mov_imm(RAX, 1);
             }
             asm_bind(end);
         } else {
@@ -2443,7 +2442,7 @@ var r2_end: u64;
         fail_at(1, 0);
     }
     if tok_kind[p] == TK_NUM {
-        asm_movabs_rax(tok_val[p]);
+        asm_mov_imm(RAX, tok_val[p]);
         t0_ub_set(tok_val[p]);
         tp = p + 1;
     } else if eat_p(P_LP) {
@@ -2589,7 +2588,7 @@ var r2_end: u64;
         }
         if gen_local(s) == 0 && cn_def[s] == 0 && gv_def[s] != 0 {
             if ty_aggregate(gv_ty[s]) {
-                asm_movabs_rax(gv_addr[s]);
+                asm_mov_imm(RAX, gv_addr[s]);
                 return 0;
             }
         }
@@ -2706,13 +2705,7 @@ var sa_v: u64;
 @total fn t0_load_simple(t: u64, end: u64, dst: u64) -> u64 {
     t0_simple_at(t, end);
     if sa_k == 1 {
-        if sa_v < 0x80000000 {
-            asm_byte(0xb8 | dst);
-            asm_u32(sa_v);
-        } else {
-            asm_b2(0x48, 0xb8 | dst);
-            asm_u64(sa_v);
-        }
+        asm_mov_imm(dst, sa_v);
         return 0;
     }
     let r = rc_use(sa_v);
@@ -3110,7 +3103,7 @@ var t0_nret: u64;
             t0_stmt_tp = tp;
             t0_adv();
             if eat_p(P_SEMI) {
-                asm_movabs_rax(0);
+                asm_mov_imm(RAX, 0);
             } else {
                 gen_value(gen_expr(dep - 1, 1));
                 want_p(P_SEMI);
@@ -3130,7 +3123,7 @@ var t0_nret: u64;
         steps = steps + 1;
     }
     if fell {
-        asm_movabs_rax(0);
+        asm_mov_imm(RAX, 0);
     }
     if t0_nret != r0 {
         // Other paths join here: what rax was known to be no longer holds.
@@ -3338,13 +3331,13 @@ var t0_nret: u64;
             // rax; rax = 0.
             asm_test_rax();
             asm_jcc(CC_E, t0_g_trap);
-            asm_movabs_rcx(rt_vars);
+            asm_mov_imm(RCX, rt_vars);
             asm_b2(0x48, 0x83);
             asm_b2(0x39, 0x00);
             asm_jcc(CC_NE, t0_g_trap);
             asm_b2(0x48, 0x89);
             asm_b2(0x41, 0x18);
-            asm_movabs_rax(0);
+            asm_mov_imm(RAX, 0);
         } else {
             asm_movzx_eax_mrax();
         }
@@ -3410,10 +3403,10 @@ var t0_nret: u64;
             if t >= MAX_TY {
                 fail_at(1, 0);
             }
-            asm_movabs_rcx(ty_b[t]);
+            asm_mov_imm(RCX, ty_b[t]);
             asm_cmp_rax_rcx();
             asm_jcc(ASM_CC_A, t0_g_trap);
-            asm_movabs_rax(gv_addr[buf]);
+            asm_mov_imm(RAX, gv_addr[buf]);
             asm_add_rsi_rax();
             asm_call(l_argv);
         } else if n == S_READ {
@@ -3513,7 +3506,7 @@ var t0_nret: u64;
             t0_fail(39);
         }
         gen_byte_buf(buf);
-        asm_movabs_rax(gv_addr[buf]);
+        asm_mov_imm(RAX, gv_addr[buf]);
     } else if kind == 4 {
         if na != 0 {
             t0_fail(39);
@@ -3526,7 +3519,7 @@ var t0_nret: u64;
             // mov rax, r10
             asm_b3(0x4c, 0x89, 0xd0);
         } else {
-            asm_movabs_rcx(t0_rt_at(16));
+            asm_mov_imm(RCX, t0_rt_at(16));
             asm_b3(0x48, 0x8b, 0x01);
             asm_load_rax_mrax();
         }
@@ -3763,7 +3756,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     let fd = gen_slot();
     let counted = t0_counted(j, fv);
     if counted == 0 {
-        asm_movabs_rax(fv);
+        asm_mov_imm(RAX, fv);
         t0_loc_store(fd);
     }
     let head = asm_label();
@@ -3857,7 +3850,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     }
     if eat_kw(S_RETURN) {
         if eat_p(P_SEMI) {
-            asm_movabs_rax(0);
+            asm_mov_imm(RAX, 0);
         } else {
             gen_value(gen_expr(dep - 1, 1));
             want_p(P_SEMI);
@@ -4102,7 +4095,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
             t0_loc_rmi(0x81, ext, d);
             asm_u32(sa_v);
         } else if sa_k == 1 {
-            asm_movabs_rcx(sa_v);
+            asm_mov_imm(RCX, sa_v);
             t0_loc_rmw(rmw, d, 1);
         } else {
             let r = rc_use(sa_v);
@@ -4290,7 +4283,7 @@ fn gen_func_body(i: u64) -> u64 {
     n_slots = 0;
     max_slots = 0;
     gen_block(T0_DEPTH256);
-    asm_movabs_rax(0);
+    asm_mov_imm(RAX, 0);
     asm_bind(g_ret);
     j = 0;
     while j < rc_nused fuel 16 {
@@ -4347,7 +4340,7 @@ fn gen_func_body(i: u64) -> u64 {
     asm_b2(0x48, 0x83);
     asm_b2(0xe0, 0xf8);
     asm_b3(0x48, 0x89, 0xc2);
-    asm_movabs_rcx(rt_vars);
+    asm_mov_imm(RCX, rt_vars);
     asm_b3(0x48, 0x8b, 0x01);
     asm_test_rax();
     asm_jcc(CC_NE, have);
@@ -4357,32 +4350,32 @@ fn gen_func_body(i: u64) -> u64 {
         // there: movabs rcx, rt_vars; mov rax, [rcx + 24]; test rax, rax;
         // jne sized; movabs rax, size; mov [rcx + 24], rax; sized:
         let sized = asm_label();
-        asm_movabs_rcx(rt_vars);
+        asm_mov_imm(RCX, rt_vars);
         asm_b2(0x48, 0x8b);
         asm_b2(0x41, 0x18);
         asm_test_rax();
         asm_jcc(CC_NE, sized);
-        asm_movabs_rax(T0_ARENA_SIZE);
+        asm_mov_imm(RAX, T0_ARENA_SIZE);
         asm_b2(0x48, 0x89);
         asm_b2(0x41, 0x18);
         asm_bind(sized);
     } else {
-        asm_movabs_rax(T0_ARENA_SIZE);
+        asm_mov_imm(RAX, T0_ARENA_SIZE);
     }
     asm_call(l_mmap);
     asm_pop_rdx();
-    asm_movabs_rcx(rt_vars);
+    asm_mov_imm(RCX, rt_vars);
     asm_b3(0x48, 0x89, 0x01);
     if rs_used {
         // mov rcx, [rcx + 24]
         asm_b2(0x48, 0x8b);
         asm_b2(0x49, 0x18);
     } else {
-        asm_movabs_rcx(T0_ARENA_SIZE);
+        asm_mov_imm(RCX, T0_ARENA_SIZE);
     }
     asm_b2(0x48, 0x8d);
     asm_b2(0x34, 0x08);
-    asm_movabs_rcx(rt_vars);
+    asm_mov_imm(RCX, rt_vars);
     asm_b2(0x48, 0x89);
     asm_b2(0x71, 0x08);
     asm_bind(have);
@@ -4398,7 +4391,7 @@ fn gen_func_body(i: u64) -> u64 {
     let top = asm_label();
     let done = asm_label();
     asm_bind(l_argv);
-    asm_movabs_rcx(t0_rt_at(16));
+    asm_mov_imm(RCX, t0_rt_at(16));
     asm_b3(0x48, 0x8b, 0x09);
     asm_b3(0x48, 0x8b, 0x01);
     asm_b3(0x48, 0x39, 0xc7);
@@ -4432,7 +4425,7 @@ fn gen_program() -> u64 {
     // _start: save the initial rsp (only with the runtime); rax = main();
     // exit(rax); then the trap and the runtime routines.
     if rt_used {
-        asm_movabs_rcx(t0_rt_at(16));
+        asm_mov_imm(RCX, t0_rt_at(16));
         asm_b3(0x48, 0x89, 0x21);
         // The RW segment (vaddr 0x10000000, data_size bytes, mostly zero
         // pages) asks for transparent huge pages, the answer ignored:
