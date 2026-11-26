@@ -5,6 +5,13 @@
 // transaction (rpc_f_*), its effective gas price (rpc_eff_price) and
 // pool slot (rpc_tx_slot). rpc.tl keeps the store itself and its writers.
 
+// A refusal after rs_pool_mark (node/rpc_pool.tl pl_admit): the decoded
+// slots released, then the error set (rpc_fail); 1.
+@span(lit, cap) fn rs_refuse(code: u64, lit: u64, cap: u64) -> u64 {
+    rs_pool_release();
+    return rpc_fail(1, code, lit, cap);
+}
+
 // What the checked accessors below return after rt_fatal (never reached:
 // rt_fatal exits), so they allocate nothing on the run path.
 var rs_halt: [u8; 128];

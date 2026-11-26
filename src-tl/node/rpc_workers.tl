@@ -770,14 +770,14 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
         store64(e + 8, 0);
         mem_copy(e + RFR_EBYTES, pl_buf, n);
         keccak256(pl_buf, n, e + 16);
-        // the sender, as pl_admit would recover it (a 0x76 transaction's
-        // keychain fields stay the validator's)
+        // the sender, as pl_admit would recover it (a 0x76 transaction's only
+        // with a primitive secp256k1 signature, sighash.tl tx_direct_secp)
         // queued for the batched recovery (crypto/hooks.tl srq_*: one
         // inversion for up to EB_MAX signatures), flushed when the queue
         // fills and after the request's last call (rfr_flush)
         rs_pool_mark();
         let t = pl_decode(n);
-        if t < POOL && TxType(po[t]) != TxType.Tempo {
+        if t < POOL && tx_direct_secp(t) == 1 {
             let pos = srq_arm(e + 48);
             let rc = recover_sender(t, e + 48);
             srq_disarm();

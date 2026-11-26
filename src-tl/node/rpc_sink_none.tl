@@ -31,6 +31,11 @@ fn pl_sink_del(h32: u64) -> u64 {
     return 0;
 }
 
+// No front workers: pl_admit hashes every transaction itself.
+@span(h32, 32) fn pl_hash_in(n: u64, h32: u64) -> u64 {
+    return keccak256(pl_buf, n, h32);
+}
+
 @total fn pl_rec_take(h32: u64, out20: u64) -> u64 {
     return 99;
 }

@@ -2357,32 +2357,29 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     rs_pool_mark();
     pl_t = pl_decode(n);
     if pl_t >= POOL {
-        rs_pool_release();
-        return rpc_fail(1, 32602, pm_decode, 40);
+        return rs_refuse(32602, pm_decode, 40);
     }
     let h = pl_tw(14);
-    keccak256(pl_buf, n, h);
+    pl_hash_in(n, h);
     // a peer's copy of a pooled transaction (the RPC or another peer
     // brought it first) is known before any recovery or validation
     if pl_gadm == 1 && pl_find_hash(h) != PL_NONE {
-        rs_pool_release();
         pl_n_gknown = pl_n_gknown + 1;
-        return rpc_fail(1, 32000, pm_known, 16);
+        return rs_refuse(32000, pm_known, 16);
     }
     // a full pool refuses before the sender's recovery, the admission's
     // cost (at 15,000 tx/s into four validators a third of what reached a
     // full pool was recovered only to be refused); a replacement waits
     // until an entry leaves
     if pl_nfr == 0 {
-        rs_pool_release();
         pl_n_full = pl_n_full + 1;
-        return rpc_fail(1, 32003, pm_full, 16);
+        return rs_refuse(32003, pm_full, 16);
     }
     // the sender the builder's sender cache holds for these bytes, a
-    // peer's, or the one a recovery worker found (rpool_prefetch), else
-    // recovered here (a
-    // 0x76 transaction always: its keychain fields); a sender found here
-    // goes to the cache (pl_sc_note)
+    // peer's, or the one a front or recovery worker found (a 0x76
+    // transaction's only from a front worker, and only for a primitive
+    // secp256k1 signature: sighash.tl tx_direct_secp), else recovered here
+    // (a keychain one's key id); a sender found here goes to the cache
     let rc = 99;
     if TxType(po[pl_t]) != TxType.Tempo {
         rc = pl_sc_take(h, bufaddr(pl_from20));
@@ -2391,11 +2388,11 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
         if rc == 99 && pl_gadm == 1 {
             rc = pl_claim_take(h, bufaddr(pl_from20));
         }
-        if rc == 99 {
-            rc = pl_rec_take(h, bufaddr(pl_from20));
-            if rc == IF_OK {
-                pl_sc_note(pl_t, h, bufaddr(pl_from20));
-            }
+    }
+    if rc == 99 && tx_direct_secp(pl_t) == 1 {
+        rc = pl_rec_take(h, bufaddr(pl_from20));
+        if rc == IF_OK {
+            pl_sc_note(pl_t, h, bufaddr(pl_from20));
         }
     }
     if rc == 99 {
@@ -2405,40 +2402,34 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
         }
     }
     if rc != IF_OK {
-        rs_pool_release();
-        return rpc_fail(1, 32000, pm_sig, 40);
+        return rs_refuse(32000, pm_sig, 40);
     }
     if rpc_acct_known(bufaddr(pl_from20)) == 0 {
-        rs_pool_release();
-        return rpc_fail(1, 32000, pm_nostate, 24);
+        return rs_refuse(32000, pm_nostate, 24);
     }
     // a lane this pool dropped a nonce of: refused before its execution
     pl_fields(pl_t);
     if pl_shed_new() == 1 && pl_find_slot(bufaddr(pl_from20)) == PL_NONE {
-        rs_pool_release();
         pl_n_shed = pl_n_shed + 1;
-        return rpc_fail(1, 32003, pm_shed, 64);
+        return rs_refuse(32003, pm_shed, 64);
     }
     if pl_validate(n) != 0 {
         rs_pool_release();
         return 1;
     }
     if pl_find_hash(h) != PL_NONE {
-        rs_pool_release();
-        return rpc_fail(1, 32000, pm_known, 16);
+        return rs_refuse(32000, pm_known, 16);
     }
     let i = pl_find_slot(bufaddr(pl_from20));
     if i != PL_NONE {
         if pl_underpriced(i) == 1 {
-            rs_pool_release();
-            return rpc_fail(1, 32000, pm_repl, 40);
+            return rs_refuse(32000, pm_repl, 40);
         }
         // the replaced transaction leaves the block builder too
         pl_sink_del(pl_hash + i * 32);
         pl_remove(i);
     } else if pl_admit_room(n) != 0 {
-        rs_pool_release();
-        return rpc_fail(1, 32003, pm_full, 16);
+        return rs_refuse(32003, pm_full, 16);
     }
     i = pl_free_slot();
     if i == PL_NONE {

@@ -4704,6 +4704,25 @@ pl_remove), a staged call is answered from its staging record (rfr_cs), and
 string scans step eight bytes at a time; the JSON share fell to 24% and
 recovery is 47%, so the next cut is recovery itself.
 
+A 0x76 transaction's sender was recovered on the mempool thread, one
+signature at a time, for every one (txgen's tip20 workload is all 0x76 with
+a direct secp256k1 signature and an expiring nonce). Now a front worker
+recovers it in its batch when the signature is a primitive secp256k1 one
+with no keychain (node/sighash.tl tx_direct_secp), and admission takes that
+sender (node/rpc_pool.tl pl_admit, node/val_rpc.tl pl_rec_take) after the
+same sig_parse, and the worker's transaction hash (pl_hash_in) instead of a
+second keccak; a keychain, P256, WebAuthn or configurable signature (whose
+key id the sender cache keeps) is still recovered there.
+tests/node/rpc_front/mix.py sends such a mix with bad, high-s and zero
+signatures, EIP-1559 transactions and duplicates through a front worker and
+through the validator's own admission, which must answer every call, pool
+every transaction and recover every sender the same. On the Hand (EPYC
+9554, shared, load 2-9): ecrecover_batch_bench jit 32.2-34.1 us one at a
+time and in batches of 1 against 8.0-8.8 us in batches of 8 to 256; the
+rpc_front driver admitting 4,096 such transfers in JSON arrays of 64 spent
+31.7-34.2 us of mempool-process CPU per transaction against 73.2-80.6 us
+before (the worker 22.0-24.4 against 9.8-14.6 us), three interleaved rounds.
+
 Encoded answers (`node/rpc_cache.tl`): each stored block's eth_getBlockBy*
 objects (hashes and full), its receipts and its logs are kept as the exact
 bytes the writer produced, in a 1 GiB ring, written on first read and, with

@@ -90,7 +90,7 @@ try:
         # ring calls, shed calls, posted, done, successful pool->mempool sink,
         # same worker pid throughout (one generation, no accidental refresh).
         got = command("S")
-        assert got == [admitted, shed, admitted, admitted, sink, worker], got
+        assert got[:6] == [admitted, shed, admitted, admitted, sink, worker], got
         print("stats", *got, flush=True)
 
     with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
@@ -209,7 +209,7 @@ try:
         time.sleep(0.2)
     chain_id(5)
     got = command("S")
-    assert got[-1] == worker, (got, worker)
+    assert got[5] == worker, (got, worker)
     print("idle_and_gone_clients", f"{took:.3f}", flush=True)
     os.write(write_control, b"Q")
     assert p.wait(timeout=15) == 0

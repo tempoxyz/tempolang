@@ -2,7 +2,8 @@
 // Test-only driver: real validator admission and one or two front workers.
 // Stdin is the funded rpc_pool genesis. argv: port, control pipe read fd.
 // H/U force hold/unhold without changing production thresholds; S reports
-// ring/admission counters, Q exits. No blocks are built or workers renewed.
+// ring/admission counters (the last: calls admitted with the worker's
+// sender), Q exits. No blocks are built or workers renewed.
 var fc_arg: [u8; 32];
 var fc_ctl: [u8; 8];
 var fc_poll: [u8; 8];
@@ -87,6 +88,7 @@ fn main() -> u64 {
                 put(' '); put_num(load64(rfr_hdr(0) + 64));
                 put(' '); put_num(vr_n_sink);
                 put(' '); put_num(rwp_pid[0]);
+                put(' '); put_num(vr_n_fr_rec);
             }
             put(10); flush();
         }

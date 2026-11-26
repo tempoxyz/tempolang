@@ -448,6 +448,31 @@ fn sh_rs_empty(t: u64) -> u64 {
     return e;
 }
 
+// 1 when tx slot t's sender is one secp256k1 recovery of its signing hash
+// (recover_sender's): any type but Tempo, or a Tempo tx whose signature is a
+// primitive secp256k1 one (no keychain), with sg_* as recover_sender's
+// sig_parse leaves them. Front workers recover these senders in their batch
+// (node/rpc_workers.tl rfr_dispatch) and admission takes them (rpc_pool.tl
+// pl_admit); a keychain, P256, WebAuthn or configurable signature's sender
+// (and its key id) stays admission's own recovery.
+fn tx_direct_secp(t: u64) -> u64 {
+    if TxType(pool_o(t)) != TxType.Tempo {
+        return 1;
+    }
+    if dec_txl(t) != 0 {
+        return 0;
+    }
+    let f = fld(pool_v(t), T_SIG);
+    let n = pool_l(f);
+    if sig_parse(DEC_DEP, pool_span(f, n), n, SIGM_TEMPO) != 0 {
+        return 0;
+    }
+    if sg_user == 0 && sg_prim == SG_SECP {
+        return 1;
+    }
+    return 0;
+}
+
 // keyId of Tempo tx t's keychain signature (KeychainSignature::key_id) into
 // out20: the access key that signed the signing hash (V1) or
 // keccak256(0x04 || hash || user) (V2): recovered for secp256k1, the address
