@@ -2713,7 +2713,7 @@ var r3_wkk: [u64; 64];
 // The setup every worker runs first: its account slots from the provider.
 @total fn r3_wsetup() -> u64 {
     r3_isw = 1;
-    keccak_use_jit();
+    // the JIT keccak: set up by r3_start in the parent, inherited here
     r3_one[0] = 0x80;
     st_keccak256(bufaddr(r3_one), 1, bufaddr(r3_eroot));
     // the account trie's root block is id 1, below the bump start (16)
@@ -2775,6 +2775,20 @@ var r3_wkk: [u64; 64];
 // at each close). flush_ops: writes between hashing passes (0: only at
 // the close). Returns 0, or 1 when a fork failed.
 @total fn r3_start(r: u64, inline: u64, flush_ops: u64) -> u64 {
+    if r3_started == 1 {
+        return 0;
+    }
+    // the JIT keccak in this process before the workers fork (they inherit
+    // its code), so nothing a restart runs allocates (r3_respawn)
+    keccak_use_jit();
+    return r3_respawn(r, inline, flush_ops);
+}
+
+// r3_start again after an r3_stop, without allocating (a run-phase restart:
+// W1's disk3 rebases r3 on its store between blocks): the shared mapping of
+// the first start (a first-use allocation) and the JIT keccak r3_start set
+// up are reused. Returns as r3_start.
+@total fn r3_respawn(r: u64, inline: u64, flush_ops: u64) -> u64 {
     if r3_started == 1 {
         return 0;
     }

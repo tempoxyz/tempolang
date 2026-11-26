@@ -147,9 +147,9 @@ var d3s_ns: u64;
     return 0;
 }
 
-// r3 forked over the store as it is (its workers each on a reader epoch
-// reserved here), its position the committed head.
-fn d3s_go() -> u64 {
+// The workers' reader epochs reserved (they fork with the store as it is),
+// r3's position the committed head: what r3 needs before its workers fork.
+fn d3s_pins() -> u64 {
     v2_abort();
     let r = d3s_nw;
     let inl = 0;
@@ -166,13 +166,29 @@ fn d3s_go() -> u64 {
         }
         w = w + 1;
     }
-    if r3_start(r, inl, d3s_flush) != 0 {
-        return d3s_fail(R3_E_DEAD);
-    }
-    d3s_up = 1;
     d3s_np = 0;
     d3s_top = V3T_NONE;
     d3s_fins = 0;
+    return r;
+}
+
+// r3 started at store open (r3_start: its mapping and the JIT keccak).
+fn d3s_go() -> u64 {
+    let r = d3s_pins();
+    if r3_start(r, d3s_inl, d3s_flush) != 0 {
+        return d3s_fail(R3_E_DEAD);
+    }
+    d3s_up = 1;
+    return 0;
+}
+
+// r3 restarted between blocks (the block path: r3_respawn allocates nothing).
+fn d3s_regp() -> u64 {
+    let r = d3s_pins();
+    if r3_respawn(r, d3s_inl, d3s_flush) != 0 {
+        return d3s_fail(R3_E_DEAD);
+    }
+    d3s_up = 1;
     return 0;
 }
 
@@ -624,7 +640,7 @@ fn d3s_commit1(x: u64) -> u64 {
     if d3s_inl == 0 && d3s_epoch > 0 && d3s_fins >= d3s_epoch {
         // rebase on the store: the workers' pinned views go back
         d3s_stop();
-        d3s_go();
+        d3s_regp();
         d3s_n_restart = wadd(d3s_n_restart, 1);
     }
     d3s_sync();
