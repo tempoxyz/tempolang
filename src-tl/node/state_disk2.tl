@@ -906,6 +906,8 @@ fn sb_store_load(path: u64) -> u64 {
     }
     sd2_ms_open = sd2_ms() - t0;
     sd2_pid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    // the store's large page cache, in this process only (store/v2.tl)
+    v2_ps_enable();
     sd2_lan = 0;
     sd2_lsn = 0;
     sd2_lcn = 0;

@@ -612,7 +612,87 @@ fn v2_pc_clear() -> u64 {
     if v2_pct != 0 {
         pf_zero(v2_pct, V2_PCT);
     }
+    v2_ps_clear();
     return 0;
+}
+
+// The store owner's large page cache (v2_ps_enable: node/state_disk2.tl, in
+// the process that opened the store): V2_PSN verified pages, as the cache
+// above, in a shared anonymous mapping, so a fork copies no page tables for
+// it (a private one this size made every fork of the node slow). Only the
+// process that enabled it (v2_ps_pid) reads or writes it; its forks (the
+// merger, root workers, readers) use the small per-process cache, so no two
+// processes ever touch it at once.
+const V2_PSN = 131072;
+const V2_PSB = 536870912;         // V2_PSN * 4096
+const V2_PST = 1048576;           // V2_PSN * 8
+var v2_ps: u64;                   // V2_PSB, 0 off
+var v2_pst: u64;                  // V2_PST
+var v2_ps_pid: u64;
+var v2_ps_hits: u64;
+
+@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0); 0 when it fails, else n bytes mapped (shared with later forks, which never touch it: v2_ps_pid)") @span(return, n) fn v2_shm(n: u64) -> u64 {
+    let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
+    if m > 18446744073709547520 {
+        return 0;
+    }
+    return m;
+}
+
+fn v2_getpid() -> u64 {
+    return syscall6(39, 0, 0, 0, 0, 0, 0);
+}
+
+// The large cache on, for this process.
+fn v2_ps_enable() -> u64 {
+    if v2_ps == 0 {
+        v2_pst = v2_shm(V2_PST);
+        if v2_pst != 0 {
+            v2_ps = v2_shm(V2_PSB);
+        }
+        if v2_ps == 0 {
+            v2_pst = 0;
+            return 0;
+        }
+    }
+    v2_ps_pid = v2_getpid();
+    return 0;
+}
+
+fn v2_ps_clear() -> u64 {
+    if v2_pst != 0 && v2_ps_pid == v2_getpid() {
+        pf_zero(v2_pst, V2_PST);
+    }
+    return 0;
+}
+
+// 1 when this process owns the large cache.
+fn v2_ps_mine() -> u64 {
+    if v2_ps != 0 && v2_pst != 0 && v2_ps_pid == v2_getpid() {
+        return 1;
+    }
+    return 0;
+}
+
+@span(return, 4096) fn v2_psp(s: u64) -> u64 {
+    if v2_ps == 0 || s >= V2_PSN {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2_ps, V2_PSB, s * 4096, 4096);
+}
+
+fn v2_ps_tag(s: u64) -> u64 {
+    if v2_pst == 0 || s >= V2_PSN {
+        exit(V2_HALT);
+    }
+    return pf_r64(v2_pst, V2_PST, s * 8);
+}
+
+fn v2_ps_set(s: u64, t: u64) -> u64 {
+    if v2_pst == 0 || s >= V2_PSN {
+        exit(V2_HALT);
+    }
+    return pf_w64(v2_pst, V2_PST, s * 8, t);
 }
 
 // Page pid, which its parent says has kind and checksum cs, into dst: 1,
@@ -622,8 +702,29 @@ fn v2_pc_clear() -> u64 {
         v2_corrupt(2);
         return 0;
     }
-    let s = pid & (V2_PCN - 1);
     let tag = (pid << 32) | cs;
+    if v2_ps_mine() == 1 {
+        let q = pid & (V2_PSN - 1);
+        if v2_ps_tag(q) == tag {
+            rlp_copy_from(dst, 4096, 0, v2_psp(q), 4096, 0, 4096);
+            if pf_r8(dst, 4096, 0) == kind {
+                v2_pc_hits = wadd(v2_pc_hits, 1);
+                return 1;
+            }
+        }
+        if v2_pread(pid, dst) != 0 {
+            v2_corrupt(2);
+            return 0;
+        }
+        if pf_page_ok(dst, 4096, kind) == 0 || pf_r32(dst, 4096, 12) != cs {
+            v2_corrupt(2);
+            return 0;
+        }
+        rlp_copy_from(v2_psp(q), 4096, 0, dst, 4096, 0, 4096);
+        v2_ps_set(q, tag);
+        return 1;
+    }
+    let s = pid & (V2_PCN - 1);
     if v2_pc_tag(s) == tag {
         rlp_copy_from(dst, 4096, 0, v2_pcp(s), 4096, 0, 4096);
         if pf_r8(dst, 4096, 0) == kind {
