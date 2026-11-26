@@ -2578,7 +2578,13 @@ sealed IntrOk = hd_intr_ok;
             keccak256(wb, wp, hh);
         }
         tlg_nonce_in_block_timestamp = now;
-        if hdl_tlg_nonce_mark(hh, vb) != 0 {
+        let nm = 0;
+        if HD_FT == 1 {
+            nm = hd_ftn_mark(hh, vb, now);   // node/handler_ft.tl
+        } else {
+            nm = hdl_tlg_nonce_mark(hh, vb);
+        }
+        if nm != 0 {
             return hd_tx_drop(txj, hd_inv(17));
         }
     } else {

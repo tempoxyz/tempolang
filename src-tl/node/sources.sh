@@ -177,7 +177,13 @@ if [ "$SF_DISK" = 2 ]; then
   fi
 fi
 # handler.tl and pc*.tl run on tl-exec, so a stub-exec build leaves them out.
-if [ -z "${HANDLER_FILES+x}" ] && [ -f "$S/node/handler.tl" ] && [ -f "$X/node_adapter.tl" ]; then HANDLER_FILES="$S/node/handler.tl $S/node/handler_key.tl $S/node/handler_fee.tl $S/node/handler_par.tl $S/node/handler_par_tail.tl"; fi
+# node/handler_ft.tl: the handler's fast lanes; HD_FT=0 links a copy with
+# them off (the generic path only: tests/node/ft/run.sh's importer).
+if [ -z "${HANDLER_FILES+x}" ] && [ -f "$S/node/handler.tl" ] && [ -f "$X/node_adapter.tl" ]; then
+  FT="$S/node/handler_ft.tl"
+  if [ "${HD_FT:-1}" = 0 ]; then FTD=$(mktemp -d); sed 's/^const HD_FT = 1;/const HD_FT = 0;/' "$FT" > "$FTD/handler_ft.tl"; FT="$FTD/handler_ft.tl"; fi
+  HANDLER_FILES="$S/node/handler.tl $S/node/handler_key.tl $S/node/handler_fee.tl $FT $S/node/handler_par.tl $S/node/handler_par_tail.tl"
+fi
 # The T15 boundary DKG check (node/dkg.tl) needs ed25519 and the BLS12-381
 # files exec links; without them node/dkg_stub.tl answers unavailable.
 DKG="$S/node/dkg_stub.tl"
