@@ -412,6 +412,19 @@ without buckets ahead, and the layers' lookups in planning (M2).
   checking it against the record. The replay is bounded: the merger runs every
   K = 32 blocks or 256 MiB of WAL. Recovery yields a prefix of the acknowledged
   blocks.
+- **Damaged records.** Each record is written twice, at the same offset in
+  the ring's two halves, and read from whichever copy passes its checksum.
+  When neither does, recovery rebuilds the record from the two (each run of
+  sectors where they differ taken from one copy or the other, at most 8 runs,
+  against the record's checksum: store/v2_wal.tl `v2w_read_mend`), so damage
+  to different sectors of the two copies loses nothing. A record that cannot
+  be rebuilt ends the log only when nothing shows it was acknowledged: when
+  the next record's header lies inside its extent (the next record's write,
+  misdirected over it) or follows it, recovery reports the damage (v2w_open 4,
+  `v2w_followed`) rather than drop an acknowledged block. What two copies
+  cannot tell apart remains: the last acknowledged record damaged in the same
+  sectors of both copies, with no trace of the next record, reads as a torn
+  tail (v2_dst X: 3 of 2,001 seeds at bucket 2, against 25 before).
 - **Verified by** a crash DST over simdisk at every op class (torn, lost,
   reordered and misdirected writes, bit rot; kv_dst's canaries ported), a kill
   test on a real file, and a differential: the same random workload on v2,

@@ -47,6 +47,13 @@ S=src-tl/store
 # an imported store: docs/REAL_STATE.md): built here so it keeps building
 "$TLC" build0 src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_file.tl $S/drivers/v2_bench.tl -o "$T/v2_bench" >/dev/null || { echo "v2_bench build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
+# ONE="MODE SEED BLOCKS BUCKET PRE": that run alone (tests/bugrev's cases)
+if [ -n "${ONE:-}" ]; then
+    # shellcheck disable=SC2086
+    last=$(run "$T/v2_dst" $ONE 2>&1 | tail -n 1)
+    echo "v2_dst $ONE: $last"
+    case "$last" in *" fail=0") exit 0 ;; *) exit 1 ;; esac
+fi
 fail=0
 runs=0
 for m in d c x D C X U V u; do
@@ -76,13 +83,9 @@ echo "v2_dst runs=$runs"
 base=${TL_V2DST_BASE:-$(( ( $(printf '%d' 0x$(git rev-parse --short=7 HEAD 2>/dev/null || date +%j)) % 900000 ) + 100 ))}
 echo "v2_dst rotating seeds from $base"
 rot=0
-# (mode X, bit rot and misdirected writes, is left out of the rotation:
-# some seeds lose an acknowledged block to damage it does not report, on
-# main and before the WAL syncer alike (X 14883 at bucket 2; 15012, 15066,
-# 15102): a known gap, run by hand with TL_V2DST_BASE until it is fixed)
-for m in U V u D C; do
+for m in U V u D C X; do
     k=8
-    case $m in D|C) k=2 ;; esac
+    case $m in D|C|X) k=2 ;; esac
     i=0
     while [ $i -lt $k ]; do
         s=$((base + i))
@@ -100,6 +103,17 @@ for m in U V u D C; do
     done
 done
 echo "v2_dst rotating runs=$rot"
+# regressions (mode X): an acknowledged WAL record damaged in both copies
+# after a power loss (bit rot, a misdirected write) was taken for the torn
+# end of the log and its block silently dropped (store/v2_wal.tl
+# v2w_read_mend, v2w_followed): 14883 and 15368 are mended from the two
+# copies, 15066 is reported; 15012 and 15102 failed before the WAL syncer
+for s in 14883 15012 15066 15102 15368; do
+    for p in 0 1; do
+        last=$(run "$T/v2_dst" X $s 60 2 $p 2>&1 | tail -n 1)
+        case "$last" in *" fail=0") ;; *) echo "v2_dst FAIL X seed $s bucket 2 pre $p (WAL record damaged in both copies): $last"; fail=1 ;; esac
+    done
+done
 # regression (37f83d09): after kept-layer pops the account leaves of a root
 # read a stale union (store/v2_delta.tl v2l_leaves); seed 6 hits it
 for b in 0 2; do
