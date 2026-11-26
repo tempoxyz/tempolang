@@ -11,6 +11,14 @@
 //     checksum, and destroys. print 1: an "R <tag> <step> <root> <sum>"
 //     line at every root check and a "C <block> <root>" line at every
 //     commit (the store's root after it in disk mode).
+//   [nonce] [ring slots]: nonce 1 (2: and destroys of the precompile,
+//     which no chain makes, among the workload's) adds the expiring-nonce precompile's check_and_mark to a
+//     quarter of the blocks (d_nonce_op: seen[ring[i]] and ring[i] of a
+//     slot passed, seen[new hash], ring[ptr] and seen[ring[ptr]] read into
+//     the checksum, then the mark written and the pointer moved on), over
+//     the ring and seen slots the store holds (tests/node/state_disk3's
+//     nonce dump: a ring that came round, its pointer 0); 0 (the default)
+//     draws nothing more, so the other runs' streams stay as they were.
 // Same summary line and exit status as node_state_full.
 const IF_OK = 0;
 const IF_UNAVAILABLE = 1;
@@ -52,6 +60,10 @@ var d_gs: u64;            // 52 per genesis slot: address, slot
 @capacity(D_NGS, drop) var d_gsn: u64;
 var d_lasta: u64;         // the last genesis A line's address
 var d_nokill: u64;        // 1: d_block destroys nothing (the pipeline phase)
+var d_nonce: u64;         // 1: d_nonce_op in a quarter of the blocks
+var d_nk: u64;            // ring slots the dump holds (the pointer's start)
+var d_naddr: [u8; 32] = "NONCE";
+var d_nb: [u8; 512];
 
 
 @total fn d_rand() -> u64 {
@@ -194,7 +206,92 @@ fn d_live_n() -> u64 {
 }
 
 // Random writes of one candidate block.
+// The big-endian 32-byte word at p := v.
+fn d_be(p: u64, v: u64) -> u64 {
+    d_word(p, 32);
+    let i = 0;
+    while i < 8 fuel 8 {
+        store8(p + 24 + i, (v >> (8 * (7 - i))) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn d_unbe(p: u64) -> u64 {
+    let v = 0;
+    let i = 24;
+    while i < 32 fuel 8 {
+        v = (v << 8) | load8(p + i);
+        i = i + 1;
+    }
+    return v;
+}
+
+// keccak(a32 . b) into out: ring slots (b 2), seen slots (b 1).
+fn d_nslot(a: u64, b: u64, out: u64) -> u64 {
+    let k = bufaddr(d_nb) + 384;
+    st_cp32(k, a);
+    d_be(k + 32, b);
+    st_keccak256(k, 64, out);
+    return 0;
+}
+
+// node/pc_lg_nonce.tl's check_and_mark, as state reads and writes: the
+// expiring-nonce ring (ring[i] at keccak(i . 2)), the seen set (seen[h] at
+// keccak(h . 1)) and the pointer (slot 3) of the precompile, which only
+// moves on (by one, from 0: the dump's ring has come round, every ring[i]
+// below d_nk holds a hash whose seen slot is set). First reads of what an
+// RPC or a later block reads: seen[ring[i]] and ring[i] at a random i
+// already passed, then the mark of a fresh hash at the pointer.
+fn d_nonce_op(step: u64) -> u64 {
+    let b = bufaddr(d_nb);
+    let n = bufaddr(d_naddr);
+    let s3 = b;
+    d_be(s3, 3);
+    state_sload(n, s3, b + 32);
+    d_fold(b + 32, 32);
+    let p = d_unbe(b + 32);
+    if p > 0 {
+        d_be(b + 96, d_rand() % p);
+        d_nslot(b + 96, 2, b + 128);
+        state_sload(n, b + 128, b + 64);
+        d_fold(b + 64, 32);
+        d_nslot(b + 64, 1, b + 160);
+        state_sload(n, b + 160, b + 192);
+        d_fold(b + 192, 32);
+    }
+    let h = b + 64;
+    store64(h, d_rand());
+    store64(h + 8, d_rand());
+    store64(h + 16, d_rand());
+    store64(h + 24, d_rand());
+    d_nslot(h, 1, b + 160);
+    state_sload(n, b + 160, b + 192);
+    d_fold(b + 192, 32);
+    // ring[p] and the seen slot of the hash it held
+    d_be(b + 96, p);
+    d_nslot(b + 96, 2, b + 128);
+    state_sload(n, b + 128, b + 224);
+    d_fold(b + 224, 32);
+    if (load64(b + 224) | load64(b + 232) | load64(b + 240) | load64(b + 248)) != 0 {
+        d_nslot(b + 224, 1, b + 256);
+        state_sload(n, b + 256, b + 288);
+        d_fold(b + 288, 32);
+        d_word(b + 288, 32);
+        state_sstore(n, b + 256, b + 288);
+    }
+    state_sstore(n, b + 128, h);
+    d_be(b + 288, step + 1000);
+    state_sstore(n, b + 160, b + 288);
+    d_be(b + 288, p + 1);
+    state_sstore(n, s3, b + 288);
+    return 0;
+}
+
 fn d_block(step: u64) -> u64 {
+    if d_nonce != 0 && d_rand() % 4 == 0 {
+        d_nonce_op(step);
+    }
     let ops = 1 + d_rand() % 24;
     let depth = 0;
     let o = 0;
@@ -236,7 +333,9 @@ fn d_block(step: u64) -> u64 {
                 d_fold(if_code, if_code_len);
             }
         } else if k == 13 {
-            if d_rand() % 3 == 0 && d_nokill == 0 {
+            // (never the Nonce precompile while its ring runs: no chain
+            // destroys a precompile)
+            if d_rand() % 3 == 0 && d_nokill == 0 && (d_nonce != 1 || load64(a) != 0x45434e4f4e || load64(a + 8) != 0) {
                 state_destroy(a);
             }
         } else if k == 14 {
@@ -319,6 +418,8 @@ fn main() -> u64 {
     sf_canary = d_arg_num(3, 0);
     d_full = d_arg_num(4, 16);
     d_print = d_arg_num(6, 0);
+    d_nonce = d_arg_num(7, 0);
+    d_nk = d_arg_num(8, 0);
     d_gs = arena_alloc(52 * D_NGS);
     d_lasta = arena_alloc(32);
     prestate_reset();

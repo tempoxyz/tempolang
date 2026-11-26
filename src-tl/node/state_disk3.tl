@@ -126,6 +126,7 @@ var d3_envpath: [u8; 32] = "/proc/self/environ";
 var d3_key: [u8; 16] = "TL_V3_RT_MIB=";
 var d3_spk: [u8; 16] = "TL_SPLITVAL=";
 var d3_pwk: [u8; 16] = "TL_V2_PREWRITE=";
+var d3_hck: [u8; 16] = "TL_D3H_CHECK=";
 var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
 var d3_envb: [u8; 131072];
 var d3_m_store: [u8; 48] = "\nstate_disk3: no store (the F line) opened\n";
@@ -502,7 +503,11 @@ fn d3_scold(a: u64) -> u64 {
     let v = bufaddr(d3_sv);
     v3t_z32(v, 32, 0);
     if d3_scold(a) == 1 {
-        v2_slot(addr20, slot32, v);
+        // the expiring-nonce ring and seen set answer their misses
+        // (node/state_disk3_hot.tl), else the store
+        if d3h_answer(addr20, slot32, v) == 0 {
+            v2_slot(addr20, slot32, v);
+        }
     }
     return v3t_sfill(a, addr20, slot32, v);
 }
@@ -1265,6 +1270,7 @@ fn d3_commit1(x: u64) -> u64 {
         v = v3t_av_next(v);
         k = k + 1;
     }
+    d3h_commit(x);
     if d3s_commit1(x) != 0 {
         return d3_die(95);
     }
@@ -1304,7 +1310,11 @@ fn d3_idle() -> u64 {
     if v3t_stat(0) <= v3t_budget(1) && v3t_stat(1) <= v3t_budget(2) {
         return 0;
     }
+    // the nonce ring's tables take what commits wrote first: an evicted
+    // entry's committed value leaves the table
+    d3h_sync();
     let n = v3t_evict(v3t_budget(1), v3t_budget(2));
+    d3h_after_evict();
     if n > 0 {
         d3_n_evict = wadd(d3_n_evict, 1);
         if d3_mib < 64 {
@@ -1648,6 +1658,8 @@ const D3_SB_E_STORE = 13;
 // 13 when it does not open.
 fn sb_store_load(path: u64) -> u64 {
     d3_init();
+    d3h_init();
+    d3h_check = d3_env_num(bufaddr(d3_hck), 13, 0, 0);
     // a fresh WAL pre-written (store/v2_wal.tl v2w_prewrite; the front sets
     // TL_V2_PREWRITE=1 for v2 bundles)
     v2w_prewrite = d3_env_num(bufaddr(d3_pwk), 15, 0, 0);
@@ -1685,6 +1697,8 @@ fn sb_store_load(path: u64) -> u64 {
     }
     d3s_start();
     d3_root_at_tip();
+    // the expiring-nonce ring and seen set, read by a forked builder
+    d3h_open();
     return 0;
 }
 

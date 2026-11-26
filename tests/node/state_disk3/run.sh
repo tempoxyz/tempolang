@@ -24,6 +24,9 @@
 # Without preimages: alike too (a destroy needs no raw slot keys in disk3;
 # has_storage compares hashed keys), or a stop with exit 97, never anything
 # else.
+# Nonce: a store whose expiring-nonce precompile holds a ring that came
+# round, the workload's check_and_mark, a 1 MiB budget: alike, and the
+# ring and seen answers (node/state_disk3_hot.tl) each the store's.
 # Usage: bash tests/node/state_disk3/run.sh [seeds (default 4)] [steps (default 400)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -219,6 +222,40 @@ for ms in 150 700; do
   if [ "$rk" = 0 ] && [ -n "$g" ] && { [ "$g" = "$ROOT" ] || grep -q "^C [0-9]* $g\$" "$W/f.out" || grep -q "^R [Zz] [0-9]* $g " "$W/f.out"; }; then
     ok "r3: killed at $ms ms, reopened at a commit and passes"
   else bad "r3: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/k.out" | tr '\n' ' ')"; fi
+done
+# the expiring-nonce ring and seen set (node/state_disk3_hot.tl): a store
+# whose Nonce precompile holds a ring that came round (nonce_dump.py: 400
+# hashes, their seen slots, the pointer at 0), the workload's
+# check_and_mark in a quarter of the blocks (the driver's nonce argument),
+# a 1 MiB budget so committed ring and seen entries leave the table and
+# their misses come back from the tables (synced before every eviction):
+# alike, every answer equal to the store's (TL_D3H_CHECK=1, exit 75 on a
+# difference), and both ring and seen answers given
+cp "$W/d1.bin" "$W/d2.bin"
+python3 -I tests/node/state_disk3/nonce_dump.py "$W/d2.bin" 400 3
+"$W/dt" import "$W/h.kv" "$W/d2.bin" < "$W/g.lines" > /dev/null
+TL_V2_BUCKET=16 "$W/dt2" import "$W/h.v2" "$W/d2.bin" < "$W/g.lines" > /dev/null
+NS=$((STEPS * 10))
+for s in 1 3; do
+  cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+  rf=0; rh=0
+  "$W/sf" "$NS" "$s" 0 16 "$W/h.kv" 1 1 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+  TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" || rh=$?
+  nl=$(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1)
+  ar=$(echo "$nl" | sed -n 's/.* answers ring\/seen\/absent \([0-9]*\) \([0-9]*\) .*/\1/p')
+  as=$(echo "$nl" | sed -n 's/.* answers ring\/seen\/absent \([0-9]*\) \([0-9]*\) .*/\2/p')
+  if [ "$rf/$rh" = 0/0 ] && [ "${ar:-0}" -ge 1 ] && [ "${as:-0}" -ge 1 ]; then cmp_runs "nonce seed $s (ring $ar, seen $as answers)" "$W/f.out" "$W/h.out"
+  else bad "nonce seed $s: exit full=$rf disk3=$rh: $nl"; fi
+done
+# and with destroys of the precompile among the workload's (no chain makes
+# one): a committed one drops the tables (off 12), alike before and after
+for s in 2 4; do
+  cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+  rf=0; rh=0
+  "$W/sf" "$NS" "$s" 0 16 "$W/h.kv" 1 2 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+  TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 2 400 < "$W/g.lines" > "$W/h.out" || rh=$?
+  if [ "$rf/$rh" = 0/0 ]; then cmp_runs "nonce seed $s with destroys ($(grep -c ' off 12' "$W/h.out" || :) off-12 lines)" "$W/f.out" "$W/h.out"
+  else bad "nonce seed $s with destroys: exit full=$rf disk3=$rh: $(grep '^state_disk3: nonce' "$W/h.out" | tail -n 1)"; fi
 done
 echo "state_disk3: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
