@@ -1201,6 +1201,9 @@ fn sb_store_load(path: u64) -> u64 {
     let t0 = sd2_ms();
     st_tab_reset();
     sd2h_init();
+    // the eviction's pin bitmaps and copy areas (node/state_disk2_ev.tl),
+    // mapped once here: nothing a block runs allocates
+    sd2e_pinit();
     if sd2_open(path) != 0 {
         return SB_E_STORE;
     }
