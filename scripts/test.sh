@@ -705,6 +705,14 @@ if [ -f tests/node/build_bench/run.sh ] && grp val_full && want build_bench; the
   took build_bench
 fi
 
+# The handler's fast lanes (tests/node/ft/run.sh): blocks the lanes build
+# imported by an HD_FT=0 validator (the generic path) with every root
+# checked, and difffuzz with an HD_FT=0 follower beside the lanes' own.
+if [ -f tests/node/ft/run.sh ] && grp val_full && want ft; then
+  if sh tests/node/ft/run.sh "$TL0C" > "$T/ft.log" 2>&1; then ok "ft ($(tail -n 1 "$T/ft.log"))"; else bad ft "$(tail -n 3 "$T/ft.log" | tr '\n' ' ')"; fi
+  took ft
+fi
+
 # The synthetic replay chain (tests/node/synth/run.sh): scripts/node-replay/
 # synth.sh's payments mix at 6 blocks of 1,000 transactions, replayed from
 # its snapshot of block 0 with every root checked, and built twice the same.

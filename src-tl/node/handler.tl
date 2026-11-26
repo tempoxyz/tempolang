@@ -2527,11 +2527,15 @@ sealed IntrOk = hd_intr_ok;
         hd_rpc_mw_once();
         w_copy(hd_rpc_mw, maxw);
     }
-    if hd_resolve_token(tx, sender, maxw) != IF_OK {
+    let ftr = 0;
+    if HD_FT == 1 {
+        ftr = hd_ftf_resolve(tx, sender, maxw);   // node/handler_ft.tl: 0 not taken
+    }
+    if ftr == 0 && hd_resolve_token(tx, sender, maxw) != IF_OK {
         return hd_tx_drop(txj, hd_inv(13));
     }
     hd_fc_ty = TxType.Tempo;
-    if hd_fee_check(maxw) != IF_OK {
+    if ftr == 2 || (ftr == 0 && hd_fee_check(maxw) != IF_OK) {
         return hd_tx_drop(txj, hd_inv(31));
     }
     if hd_rpc == 1 {
@@ -2578,7 +2582,13 @@ sealed IntrOk = hd_intr_ok;
             keccak256(wb, wp, hh);
         }
         tlg_nonce_in_block_timestamp = now;
-        if hdl_tlg_nonce_mark(hh, vb) != 0 {
+        let nm = 0;
+        if HD_FT == 1 {
+            nm = hd_ftn_mark(hh, vb, now);   // node/handler_ft.tl
+        } else {
+            nm = hdl_tlg_nonce_mark(hh, vb);
+        }
+        if nm != 0 {
             return hd_tx_drop(txj, hd_inv(17));
         }
     } else {
@@ -2636,7 +2646,14 @@ sealed IntrOk = hd_intr_ok;
     if hd_rpc == 1 {
         w_zero(coll);
     }
-    if hd_aa_collect(cok, coll) != 0 {
+    let ftc = 2;
+    if HD_FT == 1 {
+        ftc = hd_ftf_pre(cok, coll);          // node/handler_ft.tl: 2 not taken
+    }
+    if ftc == 2 {
+        ftc = hd_aa_collect(cok, coll);
+    }
+    if ftc != 0 {
         return hd_tx_drop(txj, hd_inv(19));
     }
     // apply_key_authorization: after fee collection, outside the batch
@@ -2763,7 +2780,15 @@ sealed IntrOk = hd_intr_ok;
                 sx_touch_j(t);
                 if pre {
                     tp_caller = si + 1;
-                    st = ev_precompile(t, d, dl, remaining);
+                    let fs = HD_FTT_NO;
+                    if HD_FT == 1 {
+                        fs = hd_ftt_call(t, si, d, dl, remaining, env, now);   // node/handler_ft.tl
+                    }
+                    if fs == HD_FTT_NO {
+                        st = ev_precompile(t, d, dl, remaining);
+                    } else {
+                        st = fs;
+                    }
                     tp_caller = 0;
                 } else if sx_clen[codei] == 0 {
                     ev_r_gas = remaining;
@@ -2820,7 +2845,13 @@ sealed IntrOk = hd_intr_ok;
     }
     let actual: AmountW = hd_xw(5);
     hd_spend(actual, used, price);
-    hd_fee_post(actual, coll, env);
+    let ftp = 1;
+    if HD_FT == 1 {
+        ftp = hd_ftf_post(actual, coll, env);   // node/handler_ft.tl: 1 not taken
+    }
+    if ftp != 0 {
+        hd_fee_post(actual, coll, env);
+    }
     lg_sync();
     hd_tx_close(txj);
     if_success = st == EV_OK;
