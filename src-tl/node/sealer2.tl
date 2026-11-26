@@ -110,9 +110,11 @@ fn sl2_pin() -> u64 {
         sl2_mask[i] = 0;
         i = i + 1;
     }
-    let c = sl2_cpu0;
-    while c < sl2_cpu0 + sl2_cpun && c < 1024 fuel 1024 {
-        sl2_mask[c / 8] = sl2_mask[c / 8] | (1 << (c % 8));
+    let c = 0;
+    while c < 1024 fuel 1024 {
+        if c >= sl2_cpu0 && wsub(c, sl2_cpu0) < sl2_cpun {
+            sl2_mask[c / 8] = sl2_mask[c / 8] | (1 << (c % 8));
+        }
         c = c + 1;
     }
     return sl2_affine();
