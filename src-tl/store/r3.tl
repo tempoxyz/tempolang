@@ -538,13 +538,21 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
     if r3_vlen(id) != vl || vl > R3_VMAX {
         return 0;
     }
-    let base = r3_bo(id, R3_B_VAL);
-    let i = 0;
-    while i < vl && i < R3_VMAX fuel 176 {
-        if pf_r8(r3_pool(), R3_PB, base + i) != r3_vb[i] {
+    // whole words; the last one masked to the value's bytes (the node's
+    // bytes past them are a former value's)
+    let nv = mpt_sl(r3_pool(), R3_PB, r3_bo(id, R3_B_VAL), 176);
+    let vb = bufaddr(r3_vb);
+    let k = 0;
+    while k * 8 < vl && k < 22 fuel 22 {
+        let x = load64(nv + 8 * k) ^ pf_r64(vb, 256, 8 * k);
+        let rem = wsub(vl, 8 * k);
+        if rem < 8 {
+            x = x & ((1 << (8 * rem)) - 1);
+        }
+        if x != 0 {
             return 0;
         }
-        i = i + 1;
+        k = k + 1;
     }
     return 1;
 }
@@ -711,7 +719,12 @@ var r3_ops: u64;          // writes since the last flush
             return r3_halt(R3_HALT + 21);
         }
         let b = r3_b(c);
-        let e2 = r3_lcpk(c);
+        // nibbles [d, b) are the branch's extension (none when b == d,
+        // the dense levels' case: no compare)
+        let e2 = b;
+        if b > d {
+            e2 = r3_lcpk(c);
+        }
         if e2 < b {
             if e2 < d {
                 return r3_halt(R3_HALT + 22);
@@ -769,6 +782,7 @@ var r3_ops: u64;          // writes since the last flush
     let n0 = r3_knib(0);
     r3_push(rb, n0, 0);
     let loc = r3_cloc(rb, n0);
+    let d = 1;
     let it = 0;
     while it < 70 fuel 70 {
         it = it + 1;
@@ -805,7 +819,7 @@ var r3_ops: u64;          // writes since the last flush
             return r3_halt(R3_HALT + 25);
         }
         let b = r3_b(c);
-        if r3_lcpk(c) < b {
+        if b > d && r3_lcpk(c) < b {
             return 0;
         }
         if k == R3_K_STUB {
@@ -817,6 +831,7 @@ var r3_ops: u64;          // writes since the last flush
         let i = r3_knib(b);
         r3_push(c, i, loc);
         loc = r3_cloc(c, i);
+        d = b + 1;
     }
     return r3_halt(R3_HALT + 27);
 }
@@ -825,6 +840,7 @@ var r3_ops: u64;          // writes since the last flush
 // or (stub id) + R3_PU when a stub must be revealed first.
 @total fn r3_walk_get(rb: u64) -> u64 {
     let loc = r3_cloc(rb, r3_knib(0));
+    let d = 1;
     let it = 0;
     while it < 70 fuel 70 {
         it = it + 1;
@@ -840,7 +856,7 @@ var r3_ops: u64;          // writes since the last flush
             return 0;
         }
         let b = r3_b(c);
-        if r3_lcpk(c) < b {
+        if b > d && r3_lcpk(c) < b {
             return 0;
         }
         if k == R3_K_STUB {
@@ -850,6 +866,7 @@ var r3_ops: u64;          // writes since the last flush
             return r3_halt(R3_HALT + 28);
         }
         loc = r3_cloc(c, r3_knib(b));
+        d = b + 1;
     }
     return r3_halt(R3_HALT + 29);
 }
@@ -1193,17 +1210,17 @@ var r3_nhash: u64;
 // Copy child i's reference held in p to buf[off ..]: its length (up to 7
 // scratch bytes past it, as r3_putref).
 @span(buf, cap) fn r3_putcref(buf: u64, cap: u64, off: u64, p: u64, i: u64) -> u64 {
-    let at = r3_crb(p, i);
-    let pool = r3_pool();
-    let l = pf_r8(pool, R3_PB, at);
-    if l == 0 || l > 33 || off > cap || cap - off < 40 {
+    let src = mpt_sl(r3_pool(), R3_PB, r3_crb(p, i), 40);
+    let dst = mpt_sl(buf, cap, off, 40);
+    let l = load8(src);
+    if l == 0 || l > 33 {
         return r3_halt(R3_HALT + 35);
     }
-    pf_w64(buf, cap, off, pf_r64(pool, R3_PB, at + 1));
-    pf_w64(buf, cap, off + 8, pf_r64(pool, R3_PB, at + 9));
-    pf_w64(buf, cap, off + 16, pf_r64(pool, R3_PB, at + 17));
-    pf_w64(buf, cap, off + 24, pf_r64(pool, R3_PB, at + 25));
-    pf_w8(buf, cap, off + 32, pf_r8(pool, R3_PB, at + 33));
+    store64(dst, load64(src + 1));
+    store64(dst + 8, load64(src + 9));
+    store64(dst + 16, load64(src + 17));
+    store64(dst + 24, load64(src + 25));
+    store8(dst + 32, load8(src + 33));
     return l;
 }
 
@@ -1220,14 +1237,14 @@ var r3_nhash: u64;
 
 // Child i's reference in p: 0xa0 then the 32-byte digest at src[so ..].
 @span(src, sn) fn r3_setcref_h(p: u64, i: u64, src: u64, sn: u64, so: u64) -> u64 {
-    let at = r3_crb(p, i);
-    let pool = r3_pool();
-    pf_w8(pool, R3_PB, at, 33);
-    pf_w8(pool, R3_PB, at + 1, 0xa0);
-    pf_w64(pool, R3_PB, at + 2, pf_r64(src, sn, so));
-    pf_w64(pool, R3_PB, at + 10, pf_r64(src, sn, so + 8));
-    pf_w64(pool, R3_PB, at + 18, pf_r64(src, sn, so + 16));
-    pf_w64(pool, R3_PB, at + 26, pf_r64(src, sn, so + 24));
+    let dst = mpt_sl(r3_pool(), R3_PB, r3_crb(p, i), 40);
+    let s = mpt_sl(src, sn, so, 32);
+    store8(dst, 33);
+    store8(dst + 1, 0xa0);
+    store64(dst + 2, load64(s));
+    store64(dst + 10, load64(s + 8));
+    store64(dst + 18, load64(s + 16));
+    store64(dst + 26, load64(s + 24));
     return 0;
 }
 
@@ -1464,6 +1481,7 @@ var r3_stp: [u64; 4194304];
 
 // The collect queue (breadth first, so the lines of the nodes queued are
 // prefetched long before they are read).
+const R3_QPF = 16;
 @range(4194304) var r3_qh: u64;
 @range(4194304) var r3_qt: u64;
 
@@ -1480,11 +1498,6 @@ var r3_stp: [u64; 4194304];
         r3_err = R3_E_JOBS;
         return r3_halt(R3_HALT + R3_E_JOBS);
     }
-    let a = wadd(r3_pool(), 128 * (x & 134217727));
-    prefetch(a);
-    prefetch(wadd(a, 64));
-    prefetch(wadd(a, 128));
-    prefetch(wadd(a, 192));
     r3_stn[q] = x;
     r3_std[q] = d;
     r3_stp[q] = par;
@@ -1498,7 +1511,7 @@ var r3_stp: [u64; 4194304];
     if c == 0 || rb >= R3_PU || n >= 16 {
         return 0;
     }
-    return r3_qpush(c, 1, (rb << 4) | n);
+    return r3_qpush(c, 1 | 256, (rb << 4) | n);
 }
 
 // Collect the dirty nodes under the queued slots: a node is redone when it
@@ -1510,35 +1523,45 @@ var r3_stp: [u64; 4194304];
         it = it + 1;
         let qi = r3_qh;
         r3_qh = qi + 1;
-        let x = r3_stn[qi];
-        let d = r3_std[qi];
-        let par = r3_stp[qi];
-        let force = 0;
-        if r3_crl(par >> 4, par & 15) == 0 {
-            force = 1;
+        // the node R3_QPF entries ahead (its header, mask and children lines)
+        if qi + R3_QPF < r3_qt && qi + R3_QPF < R3_SCAP {
+            let a = wadd(r3_pool(), 128 * (r3_stn[qi + R3_QPF] & 134217727));
+            prefetch(a);
+            prefetch(wadd(a, 64));
+            prefetch(wadd(a, 128));
+            prefetch(wadd(a, 192));
         }
-        let k = r3_kind(x);
+        let x = r3_stn[qi];
+        let dq = r3_std[qi];
+        let d = dq & 255;
+        // bit 8: the parent is a root block or a branch deferred to the close
+        let pdef = (dq >> 8) & 1;
+        r3_nvisit = wadd(r3_nvisit, 1);
+        let par = r3_stp[qi];
         let hd = r3_g(x, 0);
         let k = hd & 255;
         let rdep = (hd >> 16) & 255;
         let bx = (hd >> 24) & 255;
+        let dirty = (hd >> 8) & 1;
         // in a hash-ahead pass, a node that is done in this pass (anything
         // but a deferred branch) need not be descended into again: its bit
-        // leaves a deferred parent's (or a root block's) mask
-        if r3_inahead == 1 && (k != R3_K_BRANCH || bx >= r3_ahk) {
+        // leaves its deferred parent's (or root block's) mask
+        if r3_inahead == 1 && pdef == 1 && (k != R3_K_BRANCH || bx >= r3_ahk) {
             let p = par >> 4;
-            let ph = r3_g(p, 0);
-            let pk = ph & 255;
-            if pk == R3_K_ROOT || (pk == R3_K_BRANCH && ((ph >> 24) & 255) < r3_ahk) {
-                r3_s(p, R3_W_MASK, r3_g(p, R3_W_MASK) & not(1 << (par & 15)));
-            }
+            r3_s(p, R3_W_MASK, r3_g(p, R3_W_MASK) & not(1 << (par & 15)));
         }
+        // a clean node at the depth its reference was made at is redone only
+        // when its parent holds no reference to it (read only then)
         if k == R3_K_LEAF || k == R3_K_LONG {
-            if ((hd >> 8) & 1) == 1 || rdep != d || force == 1 {
+            if dirty == 1 || rdep != d {
+                r3_jleaf(x, d, par);
+            } else if r3_crl(par >> 4, par & 15) == 0 {
                 r3_jleaf(x, d, par);
             }
         } else if k == R3_K_STUB {
-            if rdep != d || force == 1 {
+            if rdep != d {
+                r3_jbranch(x, d | (bx << 16), 1, par);
+            } else if r3_crl(par >> 4, par & 15) == 0 {
                 r3_jbranch(x, d | (bx << 16), 1, par);
             }
         } else if k == R3_K_BRANCH {
@@ -1552,9 +1575,11 @@ var r3_stp: [u64; 4194304];
             }
             if defer == 1 {
                 r3_ndefer = wadd(r3_ndefer, 1);
-            } else if ((hd >> 8) & 1) == 1 || m != 0 {
+            } else if dirty == 1 || m != 0 {
                 r3_jbranch(x, d | (bx << 16), 0, par);
-            } else if rdep != d || force == 1 {
+            } else if rdep != d {
+                r3_jbranch(x, d | (bx << 16), 1, par);
+            } else if r3_crl(par >> 4, par & 15) == 0 {
                 r3_jbranch(x, d | (bx << 16), 1, par);
             }
             let i = 0;
@@ -1562,7 +1587,7 @@ var r3_stp: [u64; 4194304];
                 if ((m >> i) & 1) == 1 {
                     let ch = r3_child(x, i);
                     if ch != 0 && bx < 64 && x < R3_PU {
-                        r3_qpush(ch, bx + 1, (x << 4) | i);
+                        r3_qpush(ch, (bx + 1) | (defer << 8), (x << 4) | i);
                     }
                 }
                 i = i + 1;
@@ -1649,7 +1674,9 @@ var r3_stp: [u64; 4194304];
 
 // Hash every collected job: leaves, then branches by depth, deepest first.
 @total fn r3_run_jobs() -> u64 {
+    r3_npass = wadd(r3_npass, 1);
     r3_collect_run();
+    r3_njobs = wadd(r3_njobs, wadd(r3_nl, r3_nbj));
     let i = 0;
     while i < r3_nl && i < R3_JCAP fuel 4194304 {
         if i + 8 < r3_nl && i + 8 < R3_JCAP {
@@ -1754,6 +1781,10 @@ var r3_stp: [u64; 4194304];
 var r3_inahead: u64;      // 1 during a hash-ahead pass
 var r3_ahk: u64;          // its depth cutoff (r3_config_ahead; R3_AHK by default)
 var r3_ndefer: u64;       // branches deferred to the close (counted)
+var r3_nvisit: u64;       // nodes the collects visited
+var r3_njobs: u64;        // jobs collected before r3_collect_run (by r3_collect)
+var r3_nrec: u64;         // ring records applied
+var r3_npass: u64;        // collect passes
 const R3_AHK = 4;          // dev Hand, 3M ring: 4 -> 17 ms close-to-root, 5 -> 37, 6 -> 109
 
 // ---- summaries: a slot's reference at depth 1 and its root at depth 0 ----
@@ -1956,12 +1987,30 @@ var r3_cur: u64;          // epoch of the block being applied (its close count +
 
 // The RLP of the 32-byte big-endian value at p into r3_vb: its length (0:
 // zero).
+// (Leading zero bytes found a word at a time.)
 @span(p, 32) fn r3_uval(p: u64) -> u64 {
-    let lz = pf_lz(p);
+    let lz = 32;
+    let j = 0;
+    while j < 4 fuel 4 {
+        let x = bswap(load64(p + 8 * j));
+        if x != 0 {
+            lz = 8 * j + r3_clzn(x) / 2;
+            break;
+        }
+        j = j + 1;
+    }
     if lz >= 32 {
         return 0;
     }
-    return rlp_put_uint_be_s(bufaddr(r3_vb), 256, 0, p, 32);
+    let n = 32 - lz;
+    let b0 = load8(p + lz);
+    if n == 1 && b0 < 0x80 {
+        r3_vb[0] = b0;
+        return 1;
+    }
+    r3_vb[0] = 0x80 + n;
+    rlp_copy_from(bufaddr(r3_vb), 256, 1, p, 32, lz, n);
+    return n + 1;
 }
 
 // A SLOT record in r3_rec: owner @16, slot @48, value @80.
@@ -2427,6 +2476,10 @@ fn r3_close_end(c: R3Combined, q: u64, bn: u64) -> u64 {
     r3_stat[8] = wadd(r3_stat[8], 1);
     r3_stat[10] = r3s_cpu();
     r3_stat[11] = r3_ndefer;
+    r3_stat[12] = r3_nvisit;
+    r3_stat[13] = r3_njobs;
+    r3_stat[14] = r3_npass;
+    r3_stat[15] = r3_nrec;
     let s = 0;
     while s < 16 fuel 16 {
         r3_shw(1024 * (r3_w & 15) + 448 + 8 * s, r3_stat[s]);
@@ -2457,7 +2510,7 @@ fn r3_close_end(c: R3Combined, q: u64, bn: u64) -> u64 {
 // down its key's path one level per record applied, prefetching the next
 // node, so the apply finds the path in cache ----
 
-const R3_LA = 12;
+const R3_LA = 16;
 var r3_wkn: [u64; 16];
 var r3_wkk: [u64; 64];
 
@@ -2551,12 +2604,13 @@ var r3_wkk: [u64; 64];
                 r3_wk_start(wadd(tail, R3_LA), rbase + R3_RE * (wadd(tail, R3_LA) % R3_RCAP));
             }
             let s = 0;
-            while s < R3_LA fuel 12 {
+            while s < R3_LA fuel 16 {
                 r3_wk_step(s);
                 s = s + 1;
             }
         }
         rlp_copy_from(bufaddr(r3_rec), 256, 0, r3_sh(), R3_SHB, at, R3_RE);
+        r3_nrec = wadd(r3_nrec, 1);
         let kind = pf_r64(bufaddr(r3_rec), 256, 0);
         if kind == R3_R_SLOT {
             r3_apply_slot();

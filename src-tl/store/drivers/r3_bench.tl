@@ -285,6 +285,14 @@ var b_nts: [u8; 16];
     return q * 1000 + rem * 1000 / n;
 }
 
+// x * 1000, saturating.
+@total fn wmul_k(x: u64) -> u64 {
+    if x >= 18446744073709551 {
+        return 18446744073709551615;
+    }
+    return x * 1000;
+}
+
 @total fn b_put_ms(ns: u64) -> u64 {
     put_num(ns / 1000000);
     put('.');
@@ -307,18 +315,18 @@ var b_nts: [u8; 16];
     return s;
 }
 
-var b_words: [u8; 480] = "r3_bench block=| writes=| root_ms=| exec_ns_tx=|r3_bench R=| txs=| blocks=| ring=| window=| bloat=| holders=| flush=| root_ms_med=| p90=| max=| exec_ns_tx=| worker_us_tx apply=| ahead=| phase1=| phase2=| total=| hashes_tx=| reveals=| live_mib=| fill_s=| cpu_us_tx=| pace_ms=| deferred_tx=|";
+var b_words: [u8; 560] = "r3_bench block=| writes=| root_ms=| exec_ns_tx=|r3_bench R=| txs=| blocks=| ring=| window=| bloat=| holders=| flush=| root_ms_med=| p90=| max=| exec_ns_tx=| worker_us_tx apply=| ahead=| phase1=| phase2=| total=| hashes_tx=| reveals=| live_mib=| fill_s=| cpu_us_tx=| pace_ms=| deferred_tx=| visits_tx=| jobs_tx=| passes=| records_tx=|";
 
 @total fn b_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 480 && w < k fuel 480 {
+    while i < 560 && w < k fuel 560 {
         if b_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 480 && b_words[i] != '|' fuel 480 {
+    while i < 560 && b_words[i] != '|' fuel 560 {
         put(b_words[i]);
         i = i + 1;
     }
@@ -487,6 +495,10 @@ fn main() -> u64 {
     let live = b_ws(rr, 7);
     let cpu = wsub(b_ws(rr, 10), b_sv[10]);
     let dfr = wsub(b_ws(rr, 11), b_sv[11]);
+    let vis = wsub(b_ws(rr, 12), b_sv[12]);
+    let jbs = wsub(b_ws(rr, 13), b_sv[13]);
+    let pss = wsub(b_ws(rr, 14), b_sv[14]);
+    let rcs = wsub(b_ws(rr, 15), b_sv[15]);
     let ap = wsub(b_ws(rr, 4), b_sv[4]);
     let ah = wsub(b_ws(rr, 9), b_sv[9]);
     let p1 = wsub(b_ws(rr, 0), b_sv[0]);
@@ -544,6 +556,14 @@ fn main() -> u64 {
     put_num(pace);
     b_word(27);
     put_num(dfr / ntx);
+    b_word(28);
+    b_put_ms(b_milli(wmul_k(vis), ntx));
+    b_word(29);
+    b_put_ms(b_milli(wmul_k(jbs), ntx));
+    b_word(30);
+    put_num(pss);
+    b_word(31);
+    b_put_ms(b_milli(wmul_k(rcs), ntx));
     put(10);
     flush();
     return 0;
