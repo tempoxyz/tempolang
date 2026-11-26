@@ -1154,7 +1154,6 @@ fn tp_cd_len(k: u64) -> u64 {
 // nonce 0 from T1). Calldata of call k is tp_cd_get(k, tp_cd_len(k)).
 // Value must be zero (caller checks). Returns the regular gas.
 @span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64) -> u64 {
-    let g = tp_add(tp_add(gp(GP_TX), sig_gas), tp_aa_access_gas(targets, creates, ncalls));
     let tokens = 0;
     let k = 0;
     while k < ncalls fuel 65536 {
@@ -1172,7 +1171,22 @@ fn tp_cd_len(k: u64) -> u64 {
             }
             i = i + 1;
         }
+        k = k + 1;
+    }
+    return tp_aa_intrinsic_t(sig_gas, targets, creates, ncalls, nal, nkeys, nauth_gas, tokens);
+}
+
+// tp_aa_intrinsic with the calldata tokens counted by the caller (the
+// count its loop makes).
+@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic_t(sig_gas: u64, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64, tokens: u64) -> u64 {
+    let g = tp_add(tp_add(gp(GP_TX), sig_gas), tp_aa_access_gas(targets, creates, ncalls));
+    let k = 0;
+    while k < ncalls fuel 65536 {
         if load8(creates + k) == 1 {
+            let n = tp_cd_len(k);
+            if n > 16777216 {
+                rt_fatal(99); return 0;  // as tp_aa_intrinsic's loop
+            }
             g = tp_add(g, tp_add(gp(GP_CREATE), tp_mul(gp(GP_INITCODE_WORD), ev_words(n))));
         }
         k = k + 1;

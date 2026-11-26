@@ -843,3 +843,144 @@ fn hd_ftt_sld(e: u64) -> u64 {
     hd_ftt_n = wadd(hd_ftt_n, 1);
     return EV_OK;
 }
+
+// ---- the replay hash's signing payload ------------------------------------
+// tx_sigenc's payload for a 0x76 tx with no fee payer signature, taken from
+// the bytes it came as (tempo.tl dec_tx_raw): 0x76 || rlp([fields 0..13,
+// signature]), canonical (dec_field takes canonical RLP only, so they are
+// what enc_tx_2718 writes), whose fields 0..13 are what tx_sigenc encodes
+// with no fee payer (fee_token as encoded, 0x80 in the absent fee payer
+// slot, the authorization list and key authorization), the signature (the
+// schema's last field, S_TEMPO) the item after them. So the payload is
+// 0x76, a list header for the raw list's payload less the signature item,
+// and those bytes. 1 when written (wb, wp bytes, as tx_sigenc leaves it);
+// 0 when the tx has a fee payer, no kept bytes or bytes that do not end
+// with its signature: tx_sigenc then encodes it.
+const HD_FTDBG = 0;   // 1: check each payload against tx_sigenc's (halts 98 on a difference)
+var hd_ftp_n: u64;    // payloads compared (HD_FTDBG)
+
+fn hd_ftp_sigpay(tx: u64) -> u64 {
+    if enc_fault != 0 || TxType(pool_o(tx)) != TxType.Tempo {
+        return 0;
+    }
+    let s = pool_v(tx);
+    if pool_p(fld(s, T_FEE_PAYER)) != 0 {
+        return 0;
+    }
+    let r = dec_tx_raw(tx);
+    if r >= POOL {
+        return 0;
+    }
+    let n = pool_l(r);
+    if n < 3 || n > ENC_CAP - 16 {
+        return 0;
+    }
+    let raw = pool_span(r, n);
+    if load8(raw) != TxType.Tempo {
+        return 0;
+    }
+    // the list header after the type byte: hb bytes, its payload the rest
+    let h = load8(raw + 1);
+    if h < 0xc0 {
+        return 0;
+    }
+    let hb = 1;
+    if h > 0xf7 {
+        hb = wadd(1, wsub(h, 0xf7));
+    }
+    if n < wadd(1, hb) {
+        return 0;
+    }
+    let lp = wsub(wsub(n, 1), hb);
+    if hdr_size(lp) != hb {
+        return 0;
+    }
+    // the signature item ends the list
+    let sf = fld(s, T_SIG);
+    let sl = pool_l(sf);
+    if sl == 0 || sl > lp {
+        return 0;
+    }
+    let sp = pool_span(sf, sl);
+    if wadd(pool_o(sf), sl) != wadd(pool_o(r), n) {
+        return 0;
+    }
+    let sh = hdr_size(sl);
+    if sl == 1 && load8(sp) < 0x80 {
+        sh = 0;
+    }
+    let si = wadd(sh, sl);
+    if si > lp {
+        return 0;
+    }
+    let pl_ = wsub(lp, si);
+    sh_init();
+    sh_chain = 0;
+    enc_init();
+    enc_byte(TxType.Tempo);
+    enc_hdr(0xc0, pl_);
+    enc_copy(mem_sl(raw, n, wadd(1, hb), pl_), pl_);
+    if HD_FTDBG == 1 {
+        hd_ftp_check(tx);
+    }
+    return 1;
+}
+
+// HD_FTDBG: the payload hd_ftp_sigpay wrote against tx_sigenc's.
+fn hd_ftp_check(tx: u64) -> u64 {
+    let a = wp;
+    if a > 16777216 { exit(99); }
+    hd_copy(hd_bufp(), enc_at(0, a), a);
+    tx_sigenc(tx);
+    let b = wp;
+    if b != a || hd_eqs(enc_at(0, a), mem_sl(hd_bufp(), HD_BUFN, 0, a), a) == 0 {
+        put(70); put(84); put(80); put(32); put_num(a); put(32); put_num(b); put(10);
+        exit(98);
+    }
+    hd_ftp_n = wadd(hd_ftp_n, 1);
+    return 0;
+}
+
+// ---- the calldata token count ---------------------------------------------
+// The tokens of the n bytes at a (a zero byte counts 1, any other 4), as
+// hd_aa's and tp_aa_intrinsic's byte loops count them: eight bytes a load,
+// a byte zero exactly when bit 7 of its byte stays clear in
+// ((x & 0x7f..7f) + 0x7f..7f) | x (each byte's sum is at most 0xfe, so no
+// byte carries into the next), the zero bytes' marks summed by the
+// multiply (at most 8, in the top byte).
+@total @span(a, n) @pre(n <= 16777216) fn hd_ft_tokens(a: u64, n: u64) -> u64 {
+    let z = 0;
+    let i = 0;
+    while i < n && n - i >= 8 fuel 2097152 {
+        let x = load64(a + i);
+        let y = wadd(x & 0x7f7f7f7f7f7f7f7f, 0x7f7f7f7f7f7f7f7f) | x;
+        let m = ((y ^ 0xffffffffffffffff) & 0x8080808080808080) >> 7;
+        z = wadd(z, wmul(m, 0x0101010101010101) >> 56);
+        i = i + 8;
+    }
+    while i < n fuel 16777216 {
+        if load8(a + i) == 0 {
+            z = wadd(z, 1);
+        }
+        i = i + 1;
+    }
+    // z <= n <= 2^24: 4n - 3z is the count and does not wrap
+    let t = wsub(wmul(4, n), wmul(3, z));
+    if HD_FTDBG == 1 {
+        let u = 0;
+        let j = 0;
+        while j < n fuel 16777216 {
+            if load8(a + j) == 0 {
+                u = wadd(u, 1);
+            } else {
+                u = wadd(u, 4);
+            }
+            j = j + 1;
+        }
+        if u != t {
+            put(70); put(84); put(84); put(32); put_num(t); put(32); put_num(u); put(10);
+            exit(98);
+        }
+    }
+    return t;
+}
