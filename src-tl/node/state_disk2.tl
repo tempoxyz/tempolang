@@ -1031,6 +1031,7 @@ fn sb_store_load(path: u64) -> u64 {
     sd2x_init();
     sd2x_chk = imp_env(bufaddr(sd2x_ck), 12, 0);
     sl2_rwn = imp_env(bufaddr(sl2_rw), 12, 3);
+    sl2_batch = imp_env(bufaddr(sl2_bk), 12, 0);
     sl2_cpu0 = imp_env(bufaddr(sl2_ck), 14, 0);
     sl2_cpun = imp_env(bufaddr(sl2_ck2), 15, 1);
     let w = 0;

@@ -54,6 +54,10 @@ var sl2_kbase: u64;
 var sl2_rw: [u8; 16] = "TL_V2_SEALW=";
 var sl2_rwn: u64;
 var sl2_sroots: u64;              // the sealer: roots it made
+var sl2_ph: [u64; 4];             // the sealer: ns in its roots' phases (v2r_sl_last 12..15)
+var sl2_jobs: u64;                // ... and ahead jobs planned (v2r_sl_last 11)
+var sl2_bk: [u8; 16] = "TL_V2_SEALB=";
+var sl2_batch: u64;               // TL_V2_SEALB: notes the sealer plans at once (0: every drain)
 var sl2_slbl: [u8; 128] = "sealer slow root: block us drain/advance+restage/root/export last 0..11 ";
 
 // A sealer root over 300 ms: its split (us) and store/v2_root.tl's record
@@ -213,6 +217,20 @@ fn sl2_report() -> u64 {
     put_num(v2r_stat(35) / d);
     put(47);
     put_num(v2r_stat(36) / d);
+    // per root: us in plan / round / apply / account (v2r_sl_last 12..15),
+    // ahead jobs
+    let q = 0;
+    while q < 4 fuel 4 {
+        if q == 0 {
+            put(32);
+        } else {
+            put(47);
+        }
+        put_num(sl2_ph[q] / d);
+        q = q + 1;
+    }
+    put(47);
+    put_num(sl2_jobs / sl2_sroots);
     // its tail, the highest block it read, its upto, its pid
     put(32);
     put_num(wsub(v2r_rg_head(), v2r_sl_stat(4)));
@@ -314,6 +332,12 @@ fn sl2_do(i: u64) -> u64 {
             }
         }
         let t4 = v2r_ns();
+        let q = 0;
+        while q < 4 fuel 4 {
+            sl2_ph[q] = wadd(sl2_ph[q], v2r_sl_last(12 + q));
+            q = q + 1;
+        }
+        sl2_jobs = wadd(sl2_jobs, v2r_sl_last(11));
         if wsub(t4, t0) > 300000000 {
             sl2_slow(block, t0, t1, t2, t3, t4);
         }
@@ -393,6 +417,7 @@ fn sl2_serve(ppid: u64) -> u64 {
     // pinned before its workers fork (they inherit the mask)
     sl2_pin();
     v2r_sl_config(sl2_rwn);
+    v2r_sl_batch(sl2_batch);
     v2r_ahen = 2;
     let idle = 0;
     let it = 0;
