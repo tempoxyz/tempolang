@@ -475,6 +475,16 @@ fn sd2h_open() -> u64 {
     return sd2h_be64(ep + ST_S_VAL);
 }
 
+@trusted("store/state.tl's slot record list of account record a (ST_A_SLOTS, each record's ST_S_NEXT; @legacy, not checked yet): how many records it holds, counted up to lim") fn sd2h_nslots(a: u64, lim: u64) -> u64 {
+    let n = 0;
+    let e = load64(a + ST_A_SLOTS);
+    while e != 0 && n < lim fuel 4294967296 {
+        n = n + 1;
+        e = load64(e + ST_S_NEXT);
+    }
+    return n;
+}
+
 // An eviction is about to empty the tables at a quiet commit (they hold
 // the store's state): what blocks wrote to the ring and the seen set since
 // the last build or sync is applied (node/state_disk2_ev.tl sd2e_evict).
@@ -494,9 +504,10 @@ fn sd2h_sync() -> u64 {
         sd2h_since = 0;
         return 0;
     }
-    if sd2h_since >= SD2H_CAP / 2 {
-        // the ring may have come round since: read it all again (after the
-        // tables are emptied, at the next miss)
+    if sd2h_nslots(a, SD2H_CAP) >= SD2H_CAP {
+        // the ring may have come round since (a ring slot written makes its
+        // record, so a full turn leaves SD2H_CAP of them): read it all
+        // again once the tables are emptied
         sd2h_st = 0;
         return 0;
     }
