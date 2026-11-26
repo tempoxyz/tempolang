@@ -39,6 +39,7 @@ bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
 nice sh tests/node/state_disk/build.sh full "$W/sf"
 nice sh tests/node/state_disk/build.sh disk "$W/sd"
 nice sh tests/node/state_disk/build.sh disk2 "$W/s2"
+SD2H_TEST=1 nice sh tests/node/state_disk/build.sh disk2 "$W/s2h"
 nice sh scripts/harness/build-datadir.sh "$W/dt"
 V2=1 nice sh scripts/harness/build-datadir.sh "$W/dt2"
 sh src-tl/node/genesis.sh tests/store/vectors/tempo_dev.json - > "$W/g.lines"
@@ -100,6 +101,26 @@ for s in 1 2; do
   ne=$(grep -c '^state_disk2: evicted ' "$W/e.out" || :)
   if [ "$rf/$re" = 0/0 ] && [ "$ne" -ge 1 ]; then cmp_runs "evict seed $s ($ne evictions)" "$W/f.out" "$W/e.out"
   else bad "evict seed $s: exit full=$rf disk2=$re, $ne evictions"; fi
+done
+
+# resident slots (node/state_disk2_hot.tl): a build holding every owner's
+# slots in turn, each answer checked against the store; alike, also with
+# evictions dropping the table
+for v in 1:0 2:0 1:1; do
+  s=${v%:*}; ev=${v#*:}
+  cp --sparse=always "$W/a.v2" "$W/h.v2"; rm -f "$W/h.v2.wal"
+  rf=0; rh=0
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
+  if [ "$ev" = 1 ]; then
+    TL_V2_CACHE_MIB=1 "$W/s2h" "$STEPS" "$s" 0 16 "$W/h.v2" 1 < "$W/g.lines" > "$W/h.out" || rh=$?
+  else
+    "$W/s2h" "$STEPS" "$s" 0 16 "$W/h.v2" 1 < "$W/g.lines" > "$W/h.out" || rh=$?
+  fi
+  nb=$(grep -c '^state_disk2: nonce slots resident ' "$W/h.out" || :)
+  ne=$(grep -c '^state_disk2: evicted ' "$W/h.out" || :)
+  if [ "$rf/$rh" = 0/0 ] && [ "$nb" -ge 3 ] && { [ "$ev" = 0 ] || [ "$ne" -ge 1 ]; }; then
+    cmp_runs "resident slots seed $s ($nb tables, $ne evictions)" "$W/f.out" "$W/h.out"
+  else bad "resident slots seed $s: exit full=$rf disk2=$rh, $nb tables, $ne evictions"; fi
 done
 
 # restart: the last disk2 run's store holds its last commit; the v1 disk
