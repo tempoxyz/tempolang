@@ -193,6 +193,7 @@ op get_nonce(account: address, nonce_key: bytes32)
 // NonceManager account at mod.rs's slots, the externs from the block and
 // the fork, the handler's entries and NonceIncremented log, and the
 // precompile's getNonce view (dispatch.rs).
+node checked;
 node account hd_a_nonce;
 node slot nonces = 0 checked 8;
 node slot expiring_nonce_seen = 1 checked 8;

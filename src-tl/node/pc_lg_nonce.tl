@@ -219,11 +219,12 @@ var tlg_nonce_w: u64;
     return tlg_nonce_w;
 }
 
-fn tlg_nonce_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_nonce_ws();
+@pre(c < 5) @span(return, 32) fn tlg_nonce_const(c: u64) -> u64 {
+    let w = tlg_nonce_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_nonce_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_nonce_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_nonce_increment_nonce(a);
     }
@@ -240,19 +241,37 @@ fn tlg_nonce_call(op: u64, a: u64) -> u64 {
 var tlg_nonce_nb: u64;
 var tlg_nonce_m: u64;
 var tlg_nonce_err: u64;
+
+// The precompile's account (node account hd_a_nonce), set by np_init before any
+// call.
+var tlg_nonce_a0: [u8; 32];
+
+@span(return, 20) fn tlg_nonce_acct() -> u64 {
+    if hd_a_nonce != 0 {
+        return hd_a_nonce;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_nonce_a0);
+}
 var tlg_nonce_in_block_timestamp: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_nonce_nw() -> u64 {
-    if tlg_nonce_nb == 0 {
-        tlg_nonce_nb = nd_alloc(864);
-        hd_zero(tlg_nonce_nb, 864);
+@once @span(return, 864) fn tlg_nonce_nw() -> u64 {
+    if tlg_nonce_nb != 0 {
+        return tlg_nonce_nb;
     }
-    return tlg_nonce_nb;
+    tlg_nonce_nb = nd_alloc(864);
+    if tlg_nonce_nb != 0 {
+        hd_zero(tlg_nonce_nb, 864);
+        return tlg_nonce_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_nonce_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_nonce_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_nonce_nw();
     if s == tlg_nonce_S_nonces {
         w_to_be(b, 0, k0);
@@ -278,7 +297,7 @@ fn tlg_nonce_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_nonce_S_nonce_out {
         return lr_copy(d, tlg_nonce_nw() + 640);
     }
@@ -294,13 +313,13 @@ fn tlg_nonce_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_nonce_err != NP_OK {
             return 0;
         }
-        let r = np_sload(hd_a_nonce, sl, sl + 32);
+        let r = np_sload(tlg_nonce_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_nonce_err = r;
             return 0;
         }
     } else {
-        hd_sload(hd_a_nonce, sl, sl + 32);
+        hd_sload(tlg_nonce_acct(), sl, sl + 32);
     }
     if s == tlg_nonce_S_nonces {
         if hd_iszero(sl + 32, 24) == 0 {
@@ -323,7 +342,7 @@ fn tlg_nonce_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_nonce_S_nonce_out {
         return lr_copy(tlg_nonce_nw() + 640, v);
     }
@@ -333,7 +352,7 @@ fn tlg_nonce_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_nonce_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(hd_a_nonce, sl, sl + 32);
+        let r = np_sstore(tlg_nonce_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_nonce_err = r;
         }
@@ -342,7 +361,7 @@ fn tlg_nonce_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if tlg_nonce_err != NP_OK {
         return 0;
     }
-    return hd_sstore(hd_a_nonce, sl, sl + 32);
+    return hd_sstore(tlg_nonce_acct(), sl, sl + 32);
 }
 
 fn tlg_nonce_do_increment_nonce(x0: u64, x1: u64) -> u64 {
@@ -366,7 +385,7 @@ fn tlg_nonce_do_increment_nonce(x0: u64, x1: u64) -> u64 {
     w_to_be(t, 64, a + 32);
     tlg_nonce_get(t + 224, tlg_nonce_S_nonces, a, a + 32);
     w_to_be(t, 128, t + 224);
-    hd_lg_add(hd_a_nonce, 3, t, t + 128, 32);
+    hd_lg_add(tlg_nonce_acct(), 3, t, t + 128, 32);
     return 0;
 }
 
@@ -384,7 +403,7 @@ fn tlg_nonce_do_check_and_mark_expiring_nonce(x0: u64, x1: u64) -> u64 {
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_nonce_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_nonce_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -396,11 +415,11 @@ fn tlg_nonce_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_NONCE, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_nonce_nw() + 128;
     if sel == 0x89535803 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_nonce_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 0, 32);
         tlg_nonce_m = 1;
@@ -449,4 +468,3 @@ fn tlg_nonce_ovf(d: u64) -> u64 {
     return 0;
 }
 // ---- end of node bindings ----
-@legacy;
