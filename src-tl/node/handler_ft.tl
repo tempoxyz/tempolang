@@ -225,6 +225,254 @@ fn hd_ftc_use(e: u64) -> u64 {
     return 0;
 }
 
+// ---- the replay hash, its seen slot and the ring slots, hashed ahead --------
+// hd_aa's 0x76 replay hash keccak256(payload || sender) and hd_ftn_mark's
+// expiring_nonce_seen slot keccak256(hash || pad32(HD_SEEN)) are functions
+// of the transaction's bytes and its sender alone. Once a block's senders
+// are recovered (node/import.tl imp_execute1 calls hd_ftk_block where it
+// sets hd_hx_t0 and hd_hx_n), hd_ftk_block hashes both for every decoded
+// 0x76 transaction whose payload hd_ftp_sigpay writes (the bytes hd_aa
+// hashes, HD_FTDBG checks them against tx_sigenc's), HD_FTK_B messages a
+// keccak256_many call (eight at once on AVX-512, the same digests as
+// keccak256), into a record per transaction that keeps the sender it
+// hashed. hd_aa takes a record's hash (hd_ftk_hh) only within the block it
+// was made for (hd_hx_t0 and hd_hx_n as hd_ftk_block set them; it runs at
+// every block's start, so no record outlives its block), for the same pool
+// slot (a block's slots are not rewritten while it runs; only decoded
+// slots, K_TX, are hashed, never one dec_txl would still decode) and the
+// same sender bytes; hd_ftn_mark takes a seen slot (hd_ftk_seen) only for
+// the same hash. Anything else hashes as before. Nothing else changes: the
+// encoder (its buffer, which hd_aa reads nothing from after its hash) and
+// sh_chain (which tx_sigenc sets before every read) are scratch, and with
+// enc_fault set (the canonicality canaries, which count every header the
+// encoder writes) nothing is hashed ahead.
+// The ring slots keccak256(pad32(ptr) || pad32(HD_RING)) depend on the
+// pointer alone: hd_ftk_ring hashes HD_FTK_RN consecutive ones at a time.
+const HD_FTK_MAX = 65536;      // IMP_MAX_TX
+const HD_FTK_REC = 96;         // hash (0..32), seen slot (32..64), sender (64..84), ok (88)
+const HD_FTK_OK = 88;
+const HD_FTK_RECB = 6291456;   // HD_FTK_MAX * HD_FTK_REC
+const HD_FTK_SB = 2097152;     // HD_FTK_MAX * 32: the senders' block
+const HD_FTK_B = 256;          // messages a keccak256_many call
+const HD_FTK_PS = 512;         // bytes a message
+const HD_FTK_PB = 131072;      // HD_FTK_B * HD_FTK_PS
+const HD_FTK_AB = 8192;        // srcs, lens, dsts and record index: 4 * HD_FTK_B words
+const HD_FTK_RN = 64;          // ring slots hashed at a time
+const HD_FTK_QB = 2048;        // HD_FTK_RN * 32
+var hd_ftk_r: u64;             // records (mmap'd)
+var hd_ftk_p: u64;             // messages
+var hd_ftk_a: u64;             // keccak256_many's arrays
+var hd_ftk_q: u64;             // ring slots
+var hd_ftk_t0: u64;            // the block's first pool slot
+var hd_ftk_n: u64;             // its transactions (0: no records)
+var hd_ftk_cur: u64;           // record index + 1 hd_ftk_hh last took
+var hd_ftk_rb: u64;            // first ring pointer at hd_ftk_q, + 1 (0: none)
+var hd_ftk_hit: u64;           // stats: hashes taken (replay, seen, ring)
+var hd_ftk_nmk: u64;           // stats: records made
+
+@span(return, HD_FTK_RECB) fn hd_ftkr() -> u64 {
+    if hd_ftk_r == 0 {
+        hd_ftk_r = nd_mmap(HD_FTK_RECB);
+    }
+    if hd_ftk_r == 0 { exit(99); }
+    return hd_ftk_r;
+}
+
+@span(return, HD_FTK_PB) fn hd_ftkp() -> u64 {
+    if hd_ftk_p == 0 {
+        hd_ftk_p = nd_mmap(HD_FTK_PB);
+    }
+    if hd_ftk_p == 0 { exit(99); }
+    return hd_ftk_p;
+}
+
+@span(return, HD_FTK_AB) fn hd_ftka() -> u64 {
+    if hd_ftk_a == 0 {
+        hd_ftk_a = nd_alloc(HD_FTK_AB);
+    }
+    if hd_ftk_a == 0 { exit(99); }
+    return hd_ftk_a;
+}
+
+@span(return, HD_FTK_QB) fn hd_ftkq() -> u64 {
+    if hd_ftk_q == 0 {
+        hd_ftk_q = nd_alloc(HD_FTK_QB);
+    }
+    if hd_ftk_q == 0 { exit(99); }
+    return hd_ftk_q;
+}
+
+// Record k (k < HD_FTK_MAX).
+@span(return, HD_FTK_REC) @pre(k < HD_FTK_MAX) fn hd_ftk_rec(k: u64) -> u64 {
+    return mem_sl(hd_ftkr(), HD_FTK_RECB, k * HD_FTK_REC, HD_FTK_REC);
+}
+
+// Message slot i of the batch (i < HD_FTK_B).
+@span(return, HD_FTK_PS) @pre(i < HD_FTK_B) fn hd_ftk_msg(i: u64) -> u64 {
+    return mem_sl(hd_ftkp(), HD_FTK_PB, i * HD_FTK_PS, HD_FTK_PS);
+}
+
+// Message i of the batch: n bytes at src, digest to dst, for record k.
+@pre(i < HD_FTK_B) fn hd_ftk_set(i: u64, src: u64, n: u64, dst: u64, k: u64) -> u64 {
+    let a = hd_ftka();
+    span_st64(a, 4 * HD_FTK_B, i, src);
+    span_st64(a, 4 * HD_FTK_B, HD_FTK_B + i, n);
+    span_st64(a, 4 * HD_FTK_B, 2 * HD_FTK_B + i, dst);
+    span_st64(a, 4 * HD_FTK_B, 3 * HD_FTK_B + i, k);
+    return 0;
+}
+
+// The batch's m messages (their replay hashes into their records), then
+// their seen slots, then each record marked made.
+@pre(m <= HD_FTK_B) fn hd_ftk_run(m: u64) -> u64 {
+    let a = hd_ftka();
+    keccak256_many(m, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B);
+    let i = 0;
+    while i < m fuel HD_FTK_B {
+        let k = span_ld64(a, 4 * HD_FTK_B, 3 * HD_FTK_B + i);
+        if k >= HD_FTK_MAX { exit(99); }
+        let rec = hd_ftk_rec(k);
+        let pm = hd_ftk_msg(i);
+        hd_copy(mem_sl(pm, HD_FTK_PS, 0, 32), mem_sl(rec, HD_FTK_REC, 0, 32), 32);
+        hd_u64_32(mem_sl(pm, HD_FTK_PS, 32, 32), HD_SEEN);
+        hd_ftk_set(i, pm, 64, rec + 32, k);
+        i = i + 1;
+    }
+    keccak256_many(m, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B);
+    i = 0;
+    while i < m fuel HD_FTK_B {
+        let k = span_ld64(a, 4 * HD_FTK_B, 3 * HD_FTK_B + i);
+        if k >= HD_FTK_MAX { exit(99); }
+        mem_st8(hd_ftk_rec(k), HD_FTK_REC, HD_FTK_OK, 1);
+        i = i + 1;
+    }
+    hd_ftk_nmk = wadd(hd_ftk_nmk, m);
+    return 0;
+}
+
+// The block's transactions are pool slots t0 .. t0 + n, their senders the
+// first 20 of each 32 bytes at snd (import.tl's imp_senders, IMP_MAX_TX * 32
+// bytes); px (imp_px_on) nonzero when some are
+// not recovered yet (a TL_PAR worker recovers them). Sets hd_hx_t0 and hd_hx_n, then the records.
+@span(snd, HD_FTK_SB) fn hd_ftk_block(t0: u64, n: u64, snd: u64, px: u64) -> u64 {
+    hd_hx_t0 = t0;
+    hd_hx_n = n;
+    hd_ftk_n = 0;
+    hd_ftk_t0 = t0;
+    hd_ftk_cur = 0;
+    if HD_FT == 0 || px != 0 || n == 0 || n > HD_FTK_MAX || enc_fault != 0 {
+        return 0;
+    }
+    let m = 0;
+    let k = 0;
+    while k < n fuel HD_FTK_MAX {
+        let rec = hd_ftk_rec(k);
+        mem_st8(rec, HD_FTK_REC, HD_FTK_OK, 0);
+        let tx = wadd(t0, k);
+        let ok = 0;
+        if tx < POOL {
+            if pool_k(tx) == K_TX {
+                ok = hd_ftp_sigpay(tx);
+            }
+        }
+        if ok == 1 {
+            let wq = wp;
+            if m >= HD_FTK_B {
+                hd_ftk_run(HD_FTK_B);
+                m = 0;
+            }
+            if wq <= HD_FTK_PS - 20 {
+                let pm = hd_ftk_msg(m);
+                hd_copy(mem_sl(pm, HD_FTK_PS, 0, wq), enc_at(0, wq), wq);
+                let s20 = mem_sl(snd, HD_FTK_SB, k * 32, 20);
+                hd_copy(mem_sl(pm, HD_FTK_PS, wq, 20), s20, 20);
+                hd_copy(mem_sl(rec, HD_FTK_REC, 64, 20), s20, 20);
+                hd_ftk_set(m, pm, wq + 20, rec, k);
+                m = m + 1;
+            }
+        }
+        k = k + 1;
+    }
+    if m > 0 && m <= HD_FTK_B {
+        hd_ftk_run(m);
+    }
+    hd_ftk_n = n;
+    return 0;
+}
+
+// hd_aa's replay hash of pool slot tx from sender snd20 into out32 when
+// this block's record holds it: 1; else 0, nothing written.
+@span(snd20, 20, out32, 32) fn hd_ftk_hh(tx: u64, snd20: u64, out32: u64) -> u64 {
+    hd_ftk_cur = 0;
+    let n = hd_ftk_n;
+    let t0 = hd_ftk_t0;
+    if n == 0 || n > HD_FTK_MAX || hd_hx_n != n || hd_hx_t0 != t0 || tx < t0 {
+        return 0;
+    }
+    let k = tx - t0;
+    if k >= n {
+        return 0;
+    }
+    let rec = hd_ftk_rec(k);
+    if mem_ld8(rec, HD_FTK_REC, HD_FTK_OK) != 1 || hd_eqs(mem_sl(rec, HD_FTK_REC, 64, 20), snd20, 20) == 0 {
+        return 0;
+    }
+    hd_copy(out32, mem_sl(rec, HD_FTK_REC, 0, 32), 32);
+    hd_ftk_cur = k + 1;
+    hd_ftk_hit = wadd(hd_ftk_hit, 1);
+    return 1;
+}
+
+// The seen slot of hash hh into out32 when the record hd_ftk_hh last took
+// is hh's: 1; else 0, nothing written.
+@span(hh, 32, out32, 32) fn hd_ftk_seen(hh: u64, out32: u64) -> u64 {
+    let c = hd_ftk_cur;
+    if c == 0 || c > HD_FTK_MAX {
+        return 0;
+    }
+    let rec = hd_ftk_rec(c - 1);
+    if mem_ld8(rec, HD_FTK_REC, HD_FTK_OK) != 1 || hd_eqs(mem_sl(rec, HD_FTK_REC, 0, 32), hh, 32) == 0 {
+        return 0;
+    }
+    hd_copy(out32, mem_sl(rec, HD_FTK_REC, 32, 32), 32);
+    hd_ftk_hit = wadd(hd_ftk_hit, 1);
+    return 1;
+}
+
+// The ring slot of pointer ptr (below 2^32: hd_ftn_mark's ring pointer is a
+// u32) into out32: keccak256(pad32(ptr) || pad32(HD_RING)), hashed
+// HD_FTK_RN at a time.
+@span(out32, 32) fn hd_ftk_ring(ptr: u64, out32: u64) -> u64 {
+    if ptr >= 4294967296 { exit(99); }
+    let o = HD_FTK_RN;
+    let b = hd_ftk_rb;
+    if b != 0 {
+        let b0 = b - 1;
+        if ptr >= b0 {
+            o = ptr - b0;
+        }
+    }
+    if o >= HD_FTK_RN {
+        let a = hd_ftka();
+        let q = hd_ftkq();
+        let i = 0;
+        while i < HD_FTK_RN fuel HD_FTK_RN {
+            let pm = hd_ftk_msg(i);
+            hd_u64_32(mem_sl(pm, HD_FTK_PS, 0, 32), ptr + i);
+            hd_u64_32(mem_sl(pm, HD_FTK_PS, 32, 32), HD_RING);
+            hd_ftk_set(i, pm, 64, mem_sl(q, HD_FTK_QB, 32 * i, 32), 0);
+            i = i + 1;
+        }
+        keccak256_many(HD_FTK_RN, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B);
+        hd_ftk_rb = ptr + 1;
+        o = 0;
+    } else {
+        hd_ftk_hit = wadd(hd_ftk_hit, 1);
+    }
+    hd_copy(out32, mem_sl(hd_ftkq(), HD_FTK_QB, 32 * o, 32), 32);
+    return 0;
+}
+
 // ---- the expiring nonce ---------------------------------------------------
 
 // The NonceManager slot k32's state.tl entry, read as hd_sload reads it
@@ -258,7 +506,9 @@ fn hd_ftc_use(e: u64) -> u64 {
 @span(out32, 32, k32, 32, b, 64) fn hd_ftn_seen_slot(out32: u64, k32: u64, b: u64) -> u64 {
     hd_copy(b, k32, 32);
     hd_u64_32(b + 32, HD_SEEN);
-    keccak256(b, 64, out32);
+    if hd_ftk_seen(k32, out32) == 0 {
+        keccak256(b, 64, out32);
+    }
     return 0;
 }
 
@@ -311,7 +561,7 @@ fn hd_ftc_use(e: u64) -> u64 {
     // the ring slot at the pointer: expiring_nonce_ring[ptr]
     hd_u64_32(b, ptr);
     hd_u64_32(b + 32, HD_RING);
-    keccak256(b, 64, k);
+    hd_ftk_ring(ptr, k);
     let er = hd_ftn_ent(k);
     let old = b + 96;
     w_to_be(old, 0, sx_ent(er) + 40);

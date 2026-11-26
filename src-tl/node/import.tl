@@ -5132,8 +5132,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         return qe;
     }
     hd_hx = imp_hx;
-    hd_hx_t0 = pv[txs];
-    hd_hx_n = n;
+    hd_ftk_block(pv[txs], n, imp_senders, imp_px_on);   // sets hd_hx_t0, hd_hx_n
     imp_st_mark(ST_SND);
     imp_exec_reached = 1;
     let pe = imp_pre_execution(blk);

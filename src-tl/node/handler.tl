@@ -2618,12 +2618,14 @@ sealed IntrOk = hd_intr_ok;
         if gas_tempo >= Fork.T1B && HD_FT == 1 {
             // the same bytes: the payload tx_sighash hashes, then the
             // sender, hashed once in the encoder's buffer
-            if hd_ftp_sigpay(tx) == 0 {       // node/handler_ft.tl
-                tx_sigenc(tx);
+            if hd_ftk_hh(tx, sender, hh) == 0 {   // node/handler_ft.tl
+                if hd_ftp_sigpay(tx) == 0 {
+                    tx_sigenc(tx);
+                }
+                enc_copy(sender, 20);
+                let wq = wp;
+                keccak256(enc_at(0, wq), wq, hh);
             }
-            enc_copy(sender, 20);
-            let wq = wp;
-            keccak256(enc_at(0, wq), wq, hh);
         } else if gas_tempo >= Fork.T1B {
             tx_sighash(tx, hh);
             let wn = wp; if wn > 16777216 { exit(99); }   // a signing payload fits hd_buf (HD_BUFN) with the sender
