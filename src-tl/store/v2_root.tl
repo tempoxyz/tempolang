@@ -63,7 +63,7 @@ const V2R_RCAP = 16777216;        // page refs: pid u32 | cs u32
 const V2R_RB = 134217728;
 const V2R_OE = 320;               // result: n @8 | root 32 @16 | summary 80 @48 | value 160 @128
 const V2R_OB = 1426063360;        // V2R_JCAP * V2R_OE
-const V2R_HB = 4096;              // header: jobs @0 | np @8 | gen @16 | canary @24 | soft @32 | flags @40 | cap @48
+const V2R_HB = 4096;              // header: jobs @0 | np @8 | gen @16 | canary @24 | soft @32 | flags @40 | cap @48 | ahead rounds cancelled @56 (the ahead header)
 const V2R_CH = 65536;             // leaves of one chunk (merged)
 const V2R_BE = 240;               // branch: lcp @0 | p @8 | first leaf @16 | top @24 | 16 children @32 | hash 32 @160 | ref len @192 | ref 33 @200
 const V2R_BB = 15728640;          // V2R_CH * V2R_BE
@@ -1474,7 +1474,16 @@ fn v2r_part_r(w: u64, j0: u64, n: u64) -> u64 {
     let j = j0;
     while j < n && j < V2R_JCAP fuel V2R_JCAP {
         let ej = v2r_jp(j);
-        if (w == V2R_WMAX || v2r_ld(ej, V2R_JE, 64) == w) && v2r_ld(ej, V2R_JE, 0) != 2 {
+        let skip = 0;
+        if v2r_ahm == 1 && pf_r64(v2r_hp(), V2R_HB, 56) != 0 {
+            // the sealer's root cancelled the outstanding ahead rounds: the
+            // job is marked bad (never reused) and the root builds it
+            skip = 1;
+        }
+        if skip == 1 && (w == V2R_WMAX || v2r_ld(ej, V2R_JE, 64) == w) && v2r_ld(ej, V2R_JE, 0) != 2 {
+            v2r_st(ej, V2R_JE, 88, 1);
+            v2r_ahcan = wadd(v2r_ahcan, 1);
+        } else if (w == V2R_WMAX || v2r_ld(ej, V2R_JE, 64) == w) && v2r_ld(ej, V2R_JE, 0) != 2 {
             if v2r_ahm == 1 {
                 v2_bad = 0;
             }
@@ -2900,7 +2909,14 @@ fn v2r_ah_final() -> u64 {
         return 0;
     }
     let tw = v2r_ns();
+    if v2r_sown == 1 && v2r_ahh != 0 {
+        // the sealer: the rounds still queued are cancelled, not waited for
+        pf_w64(mpt_sl(v2r_ahh, V2R_HB, 0, V2R_HB), V2R_HB, 56, 1);
+    }
     v2r_ah_wait();
+    if v2r_sown == 1 && v2r_ahh != 0 {
+        pf_w64(mpt_sl(v2r_ahh, V2R_HB, 0, V2R_HB), V2R_HB, 56, 0);
+    }
     v2r_ahwns = wadd(v2r_ahwns, wsub(v2r_ns(), tw));
     if v2r_ah_epoch_same() == 1 {
         v2r_ahuse = 1;
@@ -3329,6 +3345,7 @@ var v2r_slprev: [u64; 12];
 var v2r_rph: [u64; 4];              // ns in v2r_roots1: 0 the ahead wait and planning the storage jobs, 1 the storage round, 2 applying and fixing the storage tries, 3 the account trie
 var v2r_phprev: [u64; 4];
 var v2r_phlast: [u64; 4];
+var v2r_ahcan: u64;               // ahead jobs a root cancelled (the sealer)
 var v2r_slbatch: u64;             // the sealer plans once this many notes wait (0: every drain)
 var v2r_slwait: u64;              // notes read since its last plan
 var v2r_slplans: u64;
@@ -3393,6 +3410,11 @@ fn v2r_sl_mark() -> u64 {
     if i == 16 {
         // plans the sealer made since it started
         return v2r_slplans;
+    }
+    if i == 17 {
+        // ahead jobs its roots cancelled since it started (counted by its
+        // workers in their own processes: the in-line count here)
+        return v2r_ahcan;
     }
     return 0;
 }
