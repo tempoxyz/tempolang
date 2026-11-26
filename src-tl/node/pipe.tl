@@ -39,7 +39,7 @@
 //
 // Each block in flight is a BlockPipe token (docs/TYPESTATE.md): Executed
 // (the block open, its receipts and transactions roots in its record) ->
-// Posted (root deferred, provisional digest) -> Rooted -> Sealed (real
+// Posted (root deferred, provisional digest) -> Attached -> Sealed (real
 // digest) -> done, with an end from each state but the last. A root is
 // posted only from an Executed, which only pp_exec makes, after
 // imp_execute returned (exec_par_sync joined its forked workers), so a
@@ -314,8 +314,8 @@ fn pp_reparent(r: u64, d32: u64, root32: u64) -> u64 {
 session BlockPipe {
     -> Executed by pp_exec;
     Executed -> Posted by pp_post;
-    Posted -> Rooted by pp_attach;
-    Rooted -> Sealed by pp_seal;
+    Posted -> Attached by pp_attach;
+    Attached -> Sealed by pp_seal;
     Sealed -> by pp_done;
     Executed -> by pp_drop_x;
     Posted -> by pp_drop_p;
@@ -409,9 +409,9 @@ fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
     return x;
 }
 
-// The pending block's root from the store: Rooted, else 0 with the block
+// The pending block's root from the store: Attached, else 0 with the block
 // dropped (and any open block aborted).
-fn pp_attach(p: Posted) -> Rooted {
+fn pp_attach(p: Posted) -> Attached {
     let q = pp_slot(p + 0);
     let t0 = imp_now_us();
     let e = 0;
@@ -433,7 +433,7 @@ fn pp_attach(p: Posted) -> Rooted {
 // become the real block's) and the overlay renamed from d', and d in the
 // BLOCKHASH ring. Sealed, else 0 with the block dropped (and any open
 // block aborted).
-@span(out, 32) fn pp_seal(ro: Rooted, view: u64, out: u64) -> Sealed {
+@span(out, 32) fn pp_seal(ro: Attached, view: u64, out: u64) -> Sealed {
     let q = pp_slot(ro + 0);
     let t0 = imp_now_us();
     let dq = bufaddr(pp_dg) + 32 * q;

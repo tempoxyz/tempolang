@@ -971,7 +971,7 @@ fn sd2_ahead(s: u64) -> u64 {
 // (st_persist_block), and an abort of it drops the layer (st_persist_abort).
 var sd2_pp_open: u64;               // the open block's number + 1 when pp_st_defer kept it
 
-fn pp_st_defer(block: u64) -> u64 {
+@trusted("the pipelined store interface (node/pipe.tl) over this file's staging and kept layers (@legacy, not checked yet): the open block block's writes kept as the waiting layer and published to the sealer; 0 when deferred, else nonzero with nothing kept") fn pp_st_defer(block: u64) -> u64 {
     if sd2_ready == 0 || st_in_block == 0 || st_number != block || sd2r_is() == 1 {
         return 1;
     }
@@ -1004,7 +1004,7 @@ fn pp_st_defer(block: u64) -> u64 {
 // block given up: the propose path's drop of its provisional overlay), its
 // records and codes listed again; nothing when no kept layer is block's
 // (its layers went with a finalization from staging, or a reopen).
-fn pp_st_drop(block: u64) -> u64 {
+@trusted("the pipelined store interface (node/pipe.tl) over this file's kept layers (@legacy, not checked yet): block's kept layer and every one above it dropped, their records listed again; 0, or 1 outside the store's process") fn pp_st_drop(block: u64) -> u64 {
     if sd2_ready == 0 || syscall6(39, 0, 0, 0, 0, 0, 0) != sd2_pid {
         return 1;
     }
