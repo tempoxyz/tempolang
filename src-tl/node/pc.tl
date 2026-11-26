@@ -494,14 +494,7 @@ fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
 // (precompiles-macros storable.rs gen_store_impl; T4 starts the group from
 // zero): one more SLOAD of the group's slot k32 right before its SSTORE
 // (TIP-20 UserRewardInfo, FeeAMM Pool, TIP-403 PolicyData).
-var np_gl: u64;
-// np_gl and the buffers made with it, on first use.
-@total @once fn np_gl_once() -> u64 {
-    if np_gl == 0 {
-        np_gl = nd_alloc(32);
-    }
-    return 0;
-}
+var np_glb: [u8; 32];     // the group load's value (read, then dropped)
 
 // A struct's first word has a Packed key: np_sstore takes a Slot, which a
 // Packed key cannot be (tl0c units, 112), so a hand-written struct store
@@ -510,16 +503,16 @@ var np_gl: u64;
 unit Slot;
 unit Packed;
 
-fn np_group_load(a20: u64, k32: Packed) -> u64 {
+@total @span(a20, 20, k32, 32) fn np_group_load(a20: u64, k32: Packed) -> u64 {
     if gas_tempo >= Fork.T4 {
         return NP_OK;
     }
-    np_gl_once();
-    return np_sload(a20, k32, np_gl);
+    let k: u64 = k32;
+    return np_sload(a20, k, bufaddr(np_glb));
 }
 
 // Store v32 at a struct's first word k32: the pre-T4 group load, then SSTORE.
-fn np_group_store(a20: u64, k32: Packed, v32: u64) -> u64 {
+@total @span(a20, 20, k32, 32, v32, 32) fn np_group_store(a20: u64, k32: Packed, v32: u64) -> u64 {
     let r = np_group_load(a20, k32);
     if r != NP_OK {
         return r;

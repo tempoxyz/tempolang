@@ -200,8 +200,8 @@ fn kc_limit_slot(acct20: u64, key20: u64, tok20: u64, out32: u64) -> u64 {
 }
 
 // Struct store of one packed word: the pre-T4 group load, then SSTORE.
-fn kc_put_group(k32: Packed, v32: u64) -> u64 {
-    return np_group_store(np_a_kc, k32, v32);
+@total @span(k32, 32, v32, 32) fn kc_put_group(k32: Packed, v32: u64) -> u64 {
+    return np_group_store(bufaddr(np_akc), k32, v32);
 }
 
 // is_admin_key(account, key) into np_flag: the root key itself (no retired

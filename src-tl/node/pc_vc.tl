@@ -38,7 +38,8 @@ const VC_MSG_LEN = 97;
 
 var vc_msgs: [u8; VC_MSG_LEN] = "inboundAddressoutboundAddressinput was not of the form `<ip>:<port>`Parse(AddrParseError(Socket))";
 var vc_inited: u64;
-var vc_a: u64;           // 0xcccccccc00..
+var vc_a: u64;           // 0xcccccccc00..: bufaddr(vc_ab)
+var vc_ab: [u8; 32];
 var vc_b: u64;           // scratch words vc_b + 32k, k < 32
 var vc_pk: u64;          // loaded record: public key (32)
 var vc_s1: u64;          // loaded record: packed slot 1 (32)
@@ -57,7 +58,8 @@ var vc_lz1: u64;
         return 0;
     }
     vc_inited = 1;
-    vc_a = np_c20(0xcccccccc);
+    hd_copy(bufaddr(vc_ab), np_c20(0xcccccccc), 32);
+    vc_a = bufaddr(vc_ab);
     vc_b = nd_alloc(32 * 32);
     vc_pk = nd_alloc(32);
     vc_s1 = nd_alloc(32);
@@ -173,7 +175,7 @@ fn vc_load(base32: u64) -> u64 {
 }
 
 // Zeroes the data slots [from, to) of the string at slot s32.
-fn vc_clear_chunks(s32: u64, from: u64, to: u64) -> u64 {
+@total @span(s32, 32) fn vc_clear_chunks(s32: u64, from: u64, to: u64) -> u64 {
     let v = vc_w(23);
     let ds = vc_w(24);
     let ck = vc_w(25);
@@ -185,7 +187,7 @@ fn vc_clear_chunks(s32: u64, from: u64, to: u64) -> u64 {
     let i = from;
     while i < to fuel VC_NCH {
         vc_slot(ck, ds, i);
-        let r = np_sstore(vc_a, ck, v);
+        let r = np_sstore(bufaddr(vc_ab), ck, v);
         if r != NP_OK {
             return r;
         }
@@ -195,9 +197,9 @@ fn vc_clear_chunks(s32: u64, from: u64, to: u64) -> u64 {
 }
 
 // delete_bytes_like at slot s32.
-fn vc_delete_str(s32: u64) -> u64 {
+@total @span(s32, 32) fn vc_delete_str(s32: u64) -> u64 {
     let v = vc_w(26);
-    let r = np_sload(vc_a, s32, v);
+    let r = np_sload(bufaddr(vc_ab), s32, v);
     if r != NP_OK {
         return r;
     }
@@ -212,7 +214,7 @@ fn vc_delete_str(s32: u64) -> u64 {
         }
     }
     hd_zero(v, 32);
-    return np_sstore(vc_a, s32, v);
+    return np_sstore(bufaddr(vc_ab), s32, v);
 }
 
 // Validator::store at base32 (FULL context).
@@ -248,7 +250,7 @@ fn vc_store(base32: u64, pk: u64, active: u64, index: u64, addr20: u64, ip: u64,
 }
 
 // Validator::delete at base32: the strings, then slots 0 and 1.
-fn vc_delete(base32: u64) -> u64 {
+@total @span(base32, 32) fn vc_delete(base32: u64) -> u64 {
     let s = vc_w(12);
     let z = vc_w(13);
     vc_slot(s, base32, 2);
@@ -262,20 +264,20 @@ fn vc_delete(base32: u64) -> u64 {
         return r;
     }
     hd_zero(z, 32);
-    r = np_sstore(vc_a, base32, z);
+    r = np_sstore(bufaddr(vc_ab), base32, z);
     if r != NP_OK {
         return r;
     }
     vc_slot(s, base32, 1);
-    return np_sstore(vc_a, s, z);
+    return np_sstore(bufaddr(vc_ab), s, z);
 }
 
 // validators_array.len() into np_pid.
-fn vc_len() -> u64 {
+@total fn vc_len() -> u64 {
     let k = vc_w(2);
     let v = vc_w(3);
     np_u64_32(k, 1);
-    let r = np_sload(vc_a, k, v);
+    let r = np_sload(bufaddr(vc_ab), k, v);
     if r != NP_OK {
         return r;
     }
