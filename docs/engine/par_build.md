@@ -352,3 +352,35 @@ Left: pm_apply's slot-table misses (a prefetch pass over the merged lists,
 or the engine's resident record table that owns each key, ENGINE section 3);
 overlap of block N's apply with N+1's workers (they need N's lists in their
 state, as the mirror does); and the workers' 2x per-transaction penalty.
+
+Bench box (the parent's run, m4-metal-large EPYC 9254, nb pinned to cores
+0-7 with taskset, the same 48k input, exec-minus-root us/tx over blocks
+2-11, three interleaved rounds, wip/w5-par at d336679d):
+
+| build | round 1 | round 2 | round 3 |
+|---|---|---|---|
+| serial | 7.92 | 7.87 | 7.85 |
+| TL_PAR=4 TL_WARM_BUILD=1 (trusted commit) | 6.86 | 7.21 | 7.88 |
+| TL_PAR=4 TL_WARM_BUILD=1 TL_PAR_MERGE=1 | 9.23 | 7.85 | 7.82 |
+| TL_PAR=6 TL_WARM_BUILD=1 TL_PAR_MERGE=1 | 6.04 | 6.07 | 6.04 |
+
+So with cores the merge on six warm workers beats this branch's serial by
+23%, but main's serial with the landed fast lanes (9c378514: the lanes run
+when px_rec == 0) is 5.44 us/tx, and the workers record (px_rec == 1), so
+they take the generic handler: the parallel build runs each transaction at
+the generic path's cost twice over (the workers' 2x on top of the lanes'
+gain). What it takes to beat 5.44:
+
+1. The lanes in the workers: handler_ft's expiring-nonce, fee and TIP-20
+   transfer lanes emit the records they imply (the reads with their values
+   and needs, the delta-window writes, the ring pointer read and write) or,
+   better, the fold entries pm_wbuild makes from them (key, value, delta,
+   need, flags), so a worker neither falls back nor walks a record. With
+   the lane's per-transaction cost (serial 5.44 minus the committer's
+   share) and W workers the block is bounded by about lane/W + 2.
+2. The workers' own penalty: hd_mc_get and st_probe misses on the forked
+   state, and the mirror's st_snew faults in every worker each block
+   (section 9 above); per-key fold work (pm_put, keccak of new slots) is
+   another ~8% of a worker.
+3. The committer's last ~2 us/tx: pm_apply's slot-table misses for the two
+   new slots per transaction, then overlap of block N's apply with N+1.
