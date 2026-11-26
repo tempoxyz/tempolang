@@ -150,7 +150,7 @@ var v3t_tip: u64;                        // the sealed slot the state stands on 
 var v3t_n_evict_a: u64;
 var v3t_n_evict_s: u64;
 var v3t_n_wscan: u64;
-var v3t_canary: u64;                     // tests only: 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss
+var v3t_canary: u64;                     // tests only: 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key
 // forked readers
 var v3t_hdr: u64;                        // V3T_HDB, shared
 var v3t_epoch: u64;                      // commits so far (published at 0)
@@ -1724,6 +1724,148 @@ fn v3t_store_ahead() -> u64 {
 fn v3t_store_set(ep: u64) -> u64 {
     v3t_sepoch = ep;
     return v3t_w(v3t_hd(), V3T_HDB, 8, ep);
+}
+
+// --- batched probes ------------------------------------------------------------------
+// v3t_afind_many / v3t_sfind_many: a list of keys found (never filled) in
+// groups of V3T_BG. Each group hashes its keys, loads every key's home
+// index cell, then the first word of each entry those cells name (loads
+// that do not depend on one another, so a core keeps the group's DRAM
+// misses in flight together, docs/engine/microbench.md: 16 at ~8 ns each
+// against ~115 ns for one), and only then probes each key as v3t_afind /
+// v3t_sfind does, over lines now in cache. The answers are the single
+// probes' by construction (the probes are those functions); the loads
+// before them only warm. tests/store/v3_rt.sh compares the two on every
+// key of its model.
+
+const V3T_BG = 16;
+const V3T_BMAX = 16777216;               // keys in one call at most
+var v3t_bh: [u64; 16];
+var v3t_bw: u64;                         // the warming loads' sum (kept, so no load is dropped)
+
+// Group k0..k0+m of the keys warmed: their home cells, then the entries
+// the cells name. kind 1 accounts (20-byte keys), 2 slots (52: addr20 |
+// slot32); keys of kb bytes each.
+@span(keys, kn) fn v3t_bwarm(kind: u64, keys: u64, kn: u64, kb: u64, k0: u64, m: u64) -> u64 {
+    let w = v3t_bw;
+    let k = 0;
+    while k < m && k < V3T_BG fuel V3T_BG {
+        let off = wmul(wadd(k0, k), kb);
+        if kind == 1 {
+            v3t_bh[k] = v3t_ahash(mpt_sl(keys, kn, off, 20));
+        } else {
+            let kp = mpt_sl(keys, kn, off, 52);
+            v3t_bh[k] = v3t_shash(mpt_sl(kp, 52, 0, 20), mpt_sl(kp, 52, 20, 32));
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < m && k < V3T_BG fuel V3T_BG {
+        let c = 0;
+        if kind == 1 {
+            c = v3t_r(v3t_aixc(v3t_bh[k]), 8, 0);
+        } else {
+            c = v3t_r(v3t_sixc(v3t_bh[k]), 8, 0);
+        }
+        // the cell's entry index, reused below (0: an empty cell)
+        v3t_bh[k] = c & V3T_IDX;
+        k = k + 1;
+    }
+    k = 0;
+    while k < m && k < V3T_BG fuel V3T_BG {
+        let e = v3t_bh[k];
+        if kind == 1 && e != 0 && e <= V3T_AMAX {
+            w = wadd(w, v3t_r(v3t_a(e), V3T_AE, 24));
+        }
+        if kind == 2 && e != 0 && e <= V3T_SMAX {
+            w = wadd(w, v3t_r(v3t_s(e), V3T_SE, 64));
+        }
+        k = k + 1;
+    }
+    v3t_bw = w;
+    return 0;
+}
+
+// The account entries of the kn / 20 addresses at keys (packed) into out
+// (on bytes, a word each: the entry, 0 when not resident): how many were
+// found.
+@span(keys, kn, out, on) fn v3t_afind_many(keys: u64, kn: u64, out: u64, on: u64) -> u64 {
+    let n = kn / 20;
+    if n > V3T_BMAX || on / 8 < n {
+        return v3t_halt(V3T_HALT);
+    }
+    let got = 0;
+    let k0 = 0;
+    while k0 < n fuel 18446744073709551615 {
+        let m = n - k0;
+        if m > V3T_BG {
+            m = V3T_BG;
+        }
+        v3t_bwarm(1, keys, kn, 20, k0, m);
+        let k = 0;
+        while k < m fuel V3T_BG {
+            let e = v3t_afind(mpt_sl(keys, kn, wmul(wadd(k0, k), 20), 20));
+            if v3t_canary == 6 && k == 0 {
+                e = 0;
+            }
+            v3t_w(out, on, wmul(wadd(k0, k), 8), e);
+            if e != 0 {
+                got = wadd(got, 1);
+            }
+            k = k + 1;
+        }
+        k0 = wadd(k0, m);
+    }
+    return got;
+}
+
+// The slot entries of the kn / 52 keys at keys (each addr20 | slot32)
+// into out (on bytes, a word each, 0 not resident): how many were found.
+@span(keys, kn, out, on) fn v3t_sfind_many(keys: u64, kn: u64, out: u64, on: u64) -> u64 {
+    let n = kn / 52;
+    if n > V3T_BMAX || on / 8 < n {
+        return v3t_halt(V3T_HALT);
+    }
+    let got = 0;
+    let k0 = 0;
+    while k0 < n fuel 18446744073709551615 {
+        let m = n - k0;
+        if m > V3T_BG {
+            m = V3T_BG;
+        }
+        // warm: hashes, home cells, the entries they name
+        let w = 0;
+        while w < m && w < V3T_BG fuel V3T_BG {
+            let kq = mpt_sl(keys, kn, wmul(wadd(k0, w), 52), 52);
+            v3t_bh[w] = v3t_shash(mpt_sl(kq, 52, 0, 20), mpt_sl(kq, 52, 20, 32));
+            w = w + 1;
+        }
+        w = 0;
+        while w < m && w < V3T_BG fuel V3T_BG {
+            v3t_bh[w] = v3t_r(v3t_sixc(v3t_bh[w]), 8, 0) & V3T_IDX;
+            w = w + 1;
+        }
+        w = 0;
+        while w < m && w < V3T_BG fuel V3T_BG {
+            let ew = v3t_bh[w];
+            if ew != 0 && ew <= V3T_SMAX {
+                v3t_bw = wadd(v3t_bw, v3t_r(v3t_s(ew), V3T_SE, 64));
+            }
+            w = w + 1;
+        }
+        let k = 0;
+        while k < m fuel V3T_BG {
+            let kp = mpt_sl(keys, kn, wmul(wadd(k0, k), 52), 52);
+            let e = v3t_sfind(mpt_sl(kp, 52, 0, 20), mpt_sl(kp, 52, 20, 32));
+            v3t_w(out, on, wmul(wadd(k0, k), 8), e);
+            if e != 0 {
+                got = wadd(got, 1);
+            }
+            k = k + 1;
+        }
+        k0 = wadd(k0, m);
+    }
+    return got;
 }
 
 // --- forked readers (see the top) ----------------------------------------------------

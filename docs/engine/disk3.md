@@ -161,9 +161,14 @@ unchanged when the key is already there (a late or duplicate prefetch is harmles
 `v3t_sfill(acct_entry, addr20, slot32, val32)`; node/state_disk3.tl's `d3_acct` / `d3_slot` show the
 v2 record layout and the empty-storage shortcut. A value filled must be the finalized one: fill misses only.
 Once kept layers land (section 7) v2's reads see unfinalized kept layers too, which stays correct for a
-non-resident key (a key in a kept layer always has a live version in the table). The engine lead asked for
-batchable probes: a `v3t_afind_many` / `v3t_sfind_many` that hashes a tx's or block's key list and issues
-`prefetch` on every index cell before probing (~8 ns each with 16 in flight) is the next table change.
+non-resident key (a key in a kept layer always has a live version in the table). Batched probes
+(the engine lead's ask): `v3t_afind_many(keys, kn, out, on)` (kn / 20 packed addresses) and
+`v3t_sfind_many(keys, kn, out, on)` (kn / 52 keys, each addr20 | slot32) write each key's entry, or 0,
+into out (on bytes, a word each) and return how many were found; they find and never fill. Each group of
+16 hashes its keys, loads every home index cell, then the first word of each entry those cells name
+(independent loads, so the group's DRAM misses overlap), and only then probes each key with
+`v3t_afind` / `v3t_sfind` over lines now in cache: the answers are the single probes' by construction.
+tl0 has no prefetch instruction; the independent loads are how the misses get in flight.
 
 ## 6. Stubs (follow-ups)
 
@@ -187,8 +192,8 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
    bundle with the V2 datadir tool (Store Format 3), then `TL_FRONT_DISK3=<bundle>` with scripts/storage's
    import, load and buildbench as for disk2. The front sets TL_SPLITVAL=1 for any v2 bundle (section
    3.1).
-2. The expiring-nonce ring and seen set from v2q as the miss answer (section 9); batched probes with
-   prefetch (section 5); the W2 write log (section 4).
+2. The expiring-nonce ring and seen set from v2q as the miss answer (section 9); the W2 write log
+   (section 4); batched probes landed (section 5).
 3. Admission prefetch over the shared table (d3pf); the forked readers landed (section 3.1).
 4. WAL: fdatasync costs 75 µs appending a growing file vs 17 µs overwriting a pre-written one
    (microbench): pre-write the ring at create, not only fallocate (store/v2_wal_file.tl).
