@@ -3705,3 +3705,69 @@ source), per included transaction:
 ~/rsb/nr/series.sh   # bundles ~/rsb/nr/{base,nring}.bundle, run.sh nb{B,N}<i> NONCE=expiring TL_FRONT_DEC=<bundle>, prof npB/npN
 python3 -I ~/rsb/dec/phase.py ~/rsb/nr/<arm>.syms ~/rsb/dec/prof-np<B|N>/perf.data <pid> <txs> 0
 ```
+
+## disk2 sealer: root-ahead off the thread, parked (2026-11-25)
+
+M2 and M3 tried moving root-ahead (store/v2_root.tl 4.3) off the validator
+thread into a sealer process (node/sealer2.tl, `TL_V2_SEAL2=1`). The
+sealer is a reader of the node's view, forked at open and again after each
+adoption. The node posts each listed slot (trie keys from its records,
+value) to a shared ring (v2r_rg_post, about 0.3 µs a post), the sealer
+notes and plans on its own root workers while the block executes
+(v2r_sl_drain), and on a root request it roots the restaged batch with
+those plans and exports it for the node to import. Parked: in every
+configuration the node waits longer for the sealer's root than for its
+own.
+
+- What it bought: execution excluding the root fell from 61 to 33 µs per
+  transaction with root-ahead off the thread, and to 22 µs with 2 TL_PAR
+  workers (`wip/disk2-par`). Plans landed (97-99% of buckets reused, the
+  misses mostly "no plan"), the rings dropped nothing, and the guard
+  (v2r_sl_attach) saw no errors.
+- What it cost: the P-line root (what the node waits for) went from 32 ms
+  on main to 99 ms through the sealer.
+
+90 s warm smokes on bloat10gf (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`,
+`SEALW=6`, `TL_WBTX=2048`), one run each, main in the same session, by
+plan batch (v2r_sl_batch: plan once n notes wait):
+
+| Arm | Cold tx/s | Warm tx/s | Warm p99 ms | P-line root ms | Node CPU s |
+|---|---|---|---|---|---|
+| main | 9,166 | 9,632 | 533 | 32 | 691 |
+| sealer, batch 0 | 8,498 | 8,769 | 786 | 99 | 901 |
+| sealer, batch 4096 | 8,351 | 8,438 | 767 | 112 | 833 |
+| sealer, batch 16384 | 7,251 | 7,425 | 784 | 161 | 741 |
+
+Per sealer root (averages per sealer life, ms; v2r_sl_last and v2r_stat):
+
+| Batch | v2_root_pending | wait + plan | storage round | apply + fix | account trie | ahead wait | planning between roots | ahead jobs per root |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 30-73 | 16-50 | 3-6 | 8-12 | 0.04 | 12-41 | 40-132 | 7.8k-18.5k |
+| 4096 | 52-86 | 30-50 | 13-24 | 7-10 | | 24-38 | 22-64 | 7.5k-13.7k |
+| 16384 | 78-143 | 21-49 | 48-88 | 7-11 | | 11-23 | 5-18 | 1.9k-4.8k |
+
+- Batching cut planning and CPU, but moved the work into the root's own
+  round: the same buckets get built either ahead (and the root waits for
+  the queued rounds) or at the root.
+- Earlier smokes: pinning the sealer and its workers to CPUs 3-7 or 4-7
+  lost (8,892 and 8,026 cold), since the node needs those CPUs more than
+  the merger and syncer cost. Forking the sealer lazily put a planless
+  root at every adoption (the p99 blocks every 32-33 blocks): fixed by
+  forking right after the adopting finalization (wip/seal-ahead 7d54487d).
+- The floor: the node waits for the sealer's root plus its advance and
+  restage (8-10 ms) plus its own import (about 9 ms, 1.7 MB a block). To
+  beat main's 32 ms the sealer's root would need about 12-15 ms, under
+  the prep and apply a root costs even with every bucket planned (6.6 and
+  9.9 ms on main: "M3 roots: account buckets built in the storage round").
+- The last bounded try, a root that cancels queued ahead rounds instead of
+  waiting for them (wip/m3-sl-tune d5da5857: unstarted jobs marked bad,
+  built by the root's round; exact roots in tests/store/v2_root.sh, and a
+  variant that skips without marking fails every file run), was not
+  measured before the park.
+- What it would take: the root off the critical path (the node does not
+  wait for N's root while N+1 executes), a different pipeline from this
+  one.
+
+Branches: `wip/seal-ahead` (4b65cbb9: the sealer, its hooks and M2's
+counters), `wip/m3-sl-tune` (M3's ring, guard, timers, batching and the
+cancel on top of it), `wip/disk2-par` (parallel execution).
