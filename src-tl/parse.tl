@@ -129,7 +129,7 @@ const PS_DEPTH = 10000;
 
 @capacity(MAX_STATES, drop) var n_states: u64;
 // State flags (0/1) and key types (0 address, 1 u256 where there is no key,
-// 2 u64, 3 bytes32).
+// 2 u64, 3 bytes32, 4 u128).
 var st_bool: [u64; MAX_STATES];
 var st_ext: [u64; MAX_STATES];
 var st_b32: [u64; MAX_STATES];
@@ -1075,7 +1075,8 @@ var nd_w: [u8; 8] = "node";
     return NIL;
 }
 
-// "[" keyty "]": 0 address, 3 bytes32, 2 u64.
+// "[" keyty "]": 0 address, 3 bytes32, 2 u64, 4 u128 (the reference's
+// Mapping<u128, _>, such as the DEX's orders by id).
 @total fn key_type() -> u64 {
     expect(T_LBRACKET);
     let t = expect(T_IDENT);
@@ -1086,6 +1087,8 @@ var nd_w: [u8; 8] = "node";
         ty = 3;
     } else if is_kw(t, W_U64) {
         ty = 2;
+    } else if lang2 && is_kw(t, W_U128) {
+        ty = 4;
     } else {
         if t >= MAX_TOKS {
             fail(K_LIMIT, 0);
@@ -2732,7 +2735,8 @@ fn key(ty: u64) -> u64 {
 }
 
 // Whether state st's value can key a map key of type ty: an address or
-// bytes32 value of that type, or a numeric (u256, u128) value for u64.
+// bytes32 value of that type, or a numeric (u256, u128) value for u64 or
+// u128 (check.tl's ck_key_fits proves it fits).
 @total fn key_fits(st: u64, ty: u64) -> u64 {
     if ty == 0 {
         if st >= MAX_STATES {
@@ -2746,7 +2750,7 @@ fn key(ty: u64) -> u64 {
         }
         return st_b32[st];
     }
-    if ty == 2 {
+    if ty == 2 || ty == 4 {
         if st >= MAX_STATES {
             fail(K_LIMIT, 0);
         }

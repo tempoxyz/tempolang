@@ -314,7 +314,7 @@ var rng: u64;
     if t == 0 {
         return 6;
     }
-    if t == 2 {
+    if t == 2 || t == 4 {
         return 4;
     }
     return g_nb32;

@@ -899,16 +899,30 @@ fn ck_put_kfit(r: u64) -> u64 {
     }
     ck_put_key(op, w - 2000);
     put(96);
-    i = 0;
-    while i < 16 fuel 16 {
-        put(ck_kf[19 + i]);
-        i = i + 1;
-    }
-    put(96);
     let st = load64(r + CK_R_MAP);
     if st >= MAX_STATES {
         fail(K_LIMIT, 0);
     }
+    // " fits in u64 in ", or u128 for a u128 key
+    i = 0;
+    while i < 10 fuel 10 {
+        put(ck_kf[19 + i]);
+        i = i + 1;
+    }
+    if ck_kfit_ty(st, load64(r + CK_R_MAP + 8), load64(r + CK_R_MAP + 16), w - 2000) == 4 {
+        put('1');
+        put('2');
+        put('8');
+    } else {
+        put('6');
+        put('4');
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        put(ck_kf[31 + i]);
+        i = i + 1;
+    }
+    put(96);
     put_name(st_s[st], st_e[st]);
     put('[');
     ck_put_key(op, load64(r + CK_R_MAP + 8));
@@ -1417,9 +1431,25 @@ fn new_atom(d: u64, k: u64, x: u64) -> u64 {
     return 3;
 }
 
-// A u256 scalar keying a u64 map must fit (Rust bcc6a3a): prove
-// value <= max_u64 on Ctx d, else an overflow diagnostic (ck_mwhat 2000 +
-// the key, the map in ck_mst/ck_mk0/ck_mk1).
+// The key type (2 u64, 4 u128) map state st takes numeric key k at: its
+// first key's when k is k0 (the narrower when k keys both), else its
+// second's.
+@total fn ck_kfit_ty(st: u64, k0: u64, k1: u64, k: u64) -> u64 {
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if k == k0 && (st_k0ty[st] != 4 || (k == k1 && st_kind[st] == 2 && st_k1ty[st] == 2)) {
+        return 2;
+    }
+    if k != k0 && st_k1ty[st] != 4 {
+        return 2;
+    }
+    return 4;
+}
+
+// A u256 scalar keying a u64 (u128) map must fit (Rust bcc6a3a): prove
+// value <= max_u64 (max_u128) on Ctx d, else an overflow diagnostic
+// (ck_mwhat 2000 + the key, the map in ck_mst/ck_mk0/ck_mk1).
 fn ck_key_fits(d: u64, st: u64, k0: u64, k1: u64, k: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
@@ -1427,6 +1457,7 @@ fn ck_key_fits(d: u64, st: u64, k0: u64, k1: u64, k: u64) -> u64 {
     if k == NO_KEY || k < KEY_SCALAR || key_ty(k) != 2 {
         return 0;
     }
+    let wide = ck_kfit_ty(st, k0, k1, k) == 4;
     let val = 0;
     if k < KEY_NODE {
         val = d * CK_PER + CK_SC + (k - KEY_SCALAR);
@@ -1452,6 +1483,9 @@ fn ck_key_fits(d: u64, st: u64, k0: u64, k1: u64, k: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     ck_lw[t * CK_LW] = U64_MAX;
+    if wide {
+        ck_lw[t * CK_LW + 1] = U64_MAX;
+    }
     let res = 0;
     if l_sub(g, t, val) {
         res = ck_limit(d);
@@ -6187,6 +6221,18 @@ fn partitions(i: u64, used: u64) -> u64 {
     return 0;
 }
 
+// Whether a map of the program takes u128 keys.
+@total fn ck_k128() -> u64 {
+    let i = 0;
+    while i < n_states && i < MAX_STATES fuel MAX_STATES {
+        if st_kind[i] != 0 && (st_k0ty[i] == 4 || (st_kind[i] == 2 && st_k1ty[i] == 4)) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Key terms: key-typed parameters first (so a class's representative is a
 // parameter whenever it holds one), then the op's constant and cell keys.
 fn check_op(o: u64) -> u64 {
@@ -6206,9 +6252,14 @@ fn check_op(o: u64) -> u64 {
         }
         let ty = ck_pa_ty_at(o, i);
         // An array parameter (lang3) is no key: only its loop's element is.
-        if ty != 1 && ty != 4 && ck_pa_role_at(o, i) != 1 && ck_nt < CK_NTERMS {
+        // A u128 parameter is one in a program with u128 keys, numeric (2)
+        // as a u64 key and any numeric cell key are, so they may alias.
+        if ty != 1 && (ty != 4 || ck_k128()) && ck_pa_role_at(o, i) != 1 && ck_nt < CK_NTERMS {
             ck_tid[ck_nt] = i;
             ck_tty[ck_nt] = ty;
+            if ty == 4 {
+                ck_tty[ck_nt] = 2;
+            }
             ck_tcv[ck_nt] = NIL;
             ck_nt = ck_nt + 1;
         }

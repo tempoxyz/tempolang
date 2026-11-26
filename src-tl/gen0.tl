@@ -5627,10 +5627,12 @@ fn g0_abi(g: u64) -> u64 {
                     g0_cf(9);
                     put_num(jj);
                     g0_cf(10);
-                } else if ty != 0 && ty != 1 && ty != 2 && ty != 3 {
+                } else if ty != 0 && ty != 1 && ty != 2 && ty != 3 && !(ty == 4 && i < 32 && g0_abn[i] > 64 && g0_abn[i] <= 192) {
                     // any other word: np_abi_ok has checked it from T11
                     // (strict decoding's one fork gate, pc_abi.tl), and the
-                    // module reads its low bytes at every fork
+                    // module reads its low bytes at every fork; a u128
+                    // parameter only as an "arg P uintN" of N <= 128 (below
+                    // 2^128 at every fork)
                     g0_nbad();
                 }
                 um = um | (1 << jw);
