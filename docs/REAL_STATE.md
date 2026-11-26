@@ -3825,3 +3825,78 @@ Per sealer root (averages per sealer life, ms; v2r_sl_last and v2r_stat):
 Branches: `wip/seal-ahead` (4b65cbb9: the sealer, its hooks and M2's
 counters), `wip/m3-sl-tune` (M3's ring, guard, timers, batching and the
 cancel on top of it), `wip/disk2-par` (parallel execution).
+
+## Disk2 resident expiring-nonce ring and seen set: landed (2026-11-26)
+
+The expiring-nonce precompile's ring (3,000,000 hashes from T11) and its
+seen set are held resident in disk2 (node/state_disk2_hot.tl, store/v2.tl
+`v2q_*`). Every expiring-nonce transaction read ring[ptr] and
+seen[ring[ptr]] from the store, one index search and page decode each
+("Build bench to load" above). Holding the whole Nonce owner was not viable
+(over 4.19M slots with its 2D nonces). So the ring is held by index, and
+the seen set as a hashed-slot table holding exactly the hashes in the ring
+(seen[h] is nonzero only while h is in the ring). A record-table miss on
+the owner is answered from these: a seen slot the table names, ring[i] at
+the predicted or recorded pointer, and seen[ring[i]] as zero when the table
+lacks it. Anything else goes to the store.
+
+- **Open:** a niced builder process is forked at open over a reader slot
+  (node/state_disk2_rd.tl). It reads both in two passes over the owner's
+  pages into a shared mapping, in about 6 s on bloat10gf, while the node
+  answers from the store. The open itself (`node: state file ... ok`) took
+  1,015 and 972 ms in the check runs. Loading at open instead took
+  12.5-13.5 s against main's 1.5 s (126ee119's section above), which
+  blocked landing.
+- **Writes:** writes still go through the record tables. At an eviction
+  (a quiet commit), the ring slots written since the pointer at open or at
+  the last sync are applied first, with the seen slots of the hashes they
+  held and hold: about 1.6 s per ~900k ring slots. An eviction before the
+  builder is done waits for it. If the owner's records show the ring came
+  round, the node reads both again itself.
+- **Memory:** ~410 MB (ring 96 MB, seen table 192 MB, seen values 96 MB,
+  free list 24 MB).
+- **Checked:** a check build (`SD2H_CHECK=1`) compares every answer with
+  the store and halts on a difference. It held in bench mode B, in bench B
+  with `TL_V2_CACHE_MIB=16` (an eviction and a 120k-slot sync), and in
+  bloat10gf loads with `TL_V2_CACHE_MIB=256` (4 and 5 evictions, syncs of
+  ~900k ring slots). The disk2 DST passes; the full-state validator is
+  unchanged.
+
+Main thread in bench mode B (perf -g at 499 Hz, ~8 s from the third full
+block, the validator's main thread), per included transaction, main
+aa9ca793 against the branch at its first version:
+
+| Main thread, us per transaction | main | resident | change |
+|---|---|---|---|
+| Total | 99.6 | 75.1 | -24.5 |
+| Execution (imp_execute1) | 63.1 | 43.4 | -19.7 |
+| the nonce precompile (tlg_nonce check_and_mark) | 19.2 | 7.1 | -12.1 |
+| store slot reads in execution (v2_slot) | 11.8 | 0 | -11.8 |
+| store slot reads in selection (the new hash's seen slot) | 6.2 | 4.5 | -1.7 |
+
+What is left: root-ahead on the thread (~16 us/tx), the block's root
+(~7.4), and selection's read of the new hash's seen slot (~4.5, always
+absent). uring is taking that last read on top (`wip/nring-seen`).
+
+Load, same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+ba7401db, B the landed change (042d3272: the builder forked at open):
+
+| Arm | cold tx/s | warm tx/s |
+|---|---|---|
+| disk2 A (main ba7401db) | 9,106 [8,821-9,337] | 9,226 [9,121-9,404] |
+| disk2 B (resident ring and seen set) | 11,025 [9,992-11,282] | 10,733 [9,597-11,080] |
+
+- **Cold +21%, warm +16% at the medians, ranges apart in both phases.**
+  These are dev-georgios figures, not a bench box.
+- The Rust rounds of this plan produced no rate: the shared host's disk
+  was at 98-100%. An earlier plan the same evening (plan14, B loading at
+  open, 40217551) had Rust at 29,009, 27,674 and 16,243 cold under heavy
+  contention; there B's medians were +16% cold and +17% warm, with the
+  cold ranges overlapping.
+
+```
+~/rsb/v2core/plan16.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p16-r<n>-<arm> <bundle>; Rust via run-A.sh
+~/rsb/v2core/bb.sh <tag> <bundle> NONCE=expiring [TL_V2_CACHE_MIB=16]   # build bench mode B; check bundle with SD2H_CHECK=1
+```

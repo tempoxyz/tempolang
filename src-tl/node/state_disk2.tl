@@ -838,7 +838,9 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
         return sd2_acct(x, y);
     }
     if op == ST_BK_SLOT {
-        if load64(x + ST_A_PRE) == 1 {
+        // the expiring-nonce precompile's ring and seen set, resident
+        // (node/state_disk2_hot.tl)
+        if load64(x + ST_A_PRE) == 1 && sd2h_hint(x, y) == 0 {
             sd2r_slot(x + ST_A_ADDR, y + ST_S_RAW, y + ST_S_VAL);
         }
         return 0;
@@ -901,6 +903,7 @@ fn sb_store_load(path: u64) -> u64 {
     sd2_init();
     let t0 = sd2_ms();
     st_tab_reset();
+    sd2h_init();
     if sd2_open(path) != 0 {
         return SB_E_STORE;
     }
@@ -927,6 +930,7 @@ fn sb_store_load(path: u64) -> u64 {
     if n >= 64 {
         sf_bl_n = sd2_be64(sd2_meta + 56);
     }
+    sd2h_open();
     return 0;
 }
 

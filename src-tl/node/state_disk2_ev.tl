@@ -249,7 +249,9 @@ fn sd2e_evict() -> u64 {
     sd2e_ra = wadd(sd2e_ra, na);
     sd2e_rs = wadd(sd2e_rs, ns);
     sd2e_rc = wadd(sd2e_rc, nc);
+    sd2h_sync();
     sd2e_reset();
+    sd2h_after_evict();
     state_hint_set(0);
     sd2e_forget();
     v2r_ah_clear();
