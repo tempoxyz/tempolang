@@ -90,6 +90,17 @@ fn enc_tempo_tail(s: u64) -> u64 {
 // 2 for a legacy v the reference rejects. Sets sh_recid, sh_chain, sh_r, sh_s
 // (secp256k1 types; for 0x76 r/s come from sig_parse).
 fn tx_sighash(t: u64, out: u64) -> u64 {
+    let r = tx_sigenc(t);
+    if r != 0 {
+        return r;
+    }
+    keccak256(wb, wp, out);
+    return 0;
+}
+
+// tx_sighash's payload: the bytes it hashes, encoded from wb (wp bytes),
+// with its return value and the same sh_* fields set.
+fn tx_sigenc(t: u64) -> u64 {
     sh_init();
     if sh_r == 0 || sh_s == 0 {
         return 2;
@@ -141,7 +152,6 @@ fn tx_sighash(t: u64, out: u64) -> u64 {
         pad32(wadd(sf, 1), sh_r);
         pad32(wadd(sf, 2), sh_s);
     }
-    keccak256(wb, wp, out);
     return 0;
 }
 

@@ -960,6 +960,19 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 
 // d = ceil(gas * price / 1e12) (calc_gas_balance_spending), price a word.
 @total @span(d, 32, price, 32) fn hd_spend(d: AmountW, gas: Gas, price: PriceW) -> u64 {
+    // a price that fits u64 and a product that leaves room for the
+    // rounding term: the same quotient in u64
+    if HD_FT == 1 && w_fits64(price) {
+        let p = w_low64(price);
+        if p == 0 {
+            w_set64(d, 0);
+            return 0;
+        }
+        if gas <= (18446744073709551615 - (HD_SCALE - 1)) / p {
+            w_set64(d, wadd(wmul(gas, p), HD_SCALE - 1) / HD_SCALE);
+            return 0;
+        }
+    }
     w_set64(hd_tw(16), gas);
     w_mul(d, hd_tw(16), price);
     w_set64(hd_tw(16), HD_SCALE - 1);
@@ -2343,9 +2356,23 @@ sealed IntrOk = hd_intr_ok;
     }
     // intrinsic (pre-T14 order: before the warm set)
     if ctw >= TP_PTR_MAX { exit(99); }   // the arena lies below 2^47
-    let intr: Gas = tp_aa_intrinsic(sg, ctw, ccr, n, nal, nkeys, au_gas);
+    let intr: Gas = 0;
     let tokens = 0;
-    k = 0;
+    if HD_FT == 1 {
+        // node/handler_ft.tl: the tokens counted once, for both
+        k = 0;
+        while k < n fuel HD_MAXC {
+            let zq = hd_clen[k];          // not zl: the region checker keys a span's length by its name
+            if zq > 16777216 { exit(99); }   // as the loop below
+            tokens = wadd(tokens, hd_ft_tokens(hd_cdata_at(k, zq), zq));   // at most 4 * HD_MAXC * 2^24: no wrap
+            k = k + 1;
+        }
+        intr = tp_aa_intrinsic_t(sg, ctw, ccr, n, nal, nkeys, au_gas, tokens);
+        k = n;
+    } else {
+        intr = tp_aa_intrinsic(sg, ctw, ccr, n, nal, nkeys, au_gas);
+        k = 0;
+    }
     while k < n fuel HD_MAXC {
         let zl = hd_clen[k];
         if zl > 16777216 { exit(99); }   // the loop's fuel trapped past it before
@@ -2416,7 +2443,13 @@ sealed IntrOk = hd_intr_ok;
     ev_fork = FORK_OSAKA;
     let sw = hd_xw(12);
     w_from_be(sw, sender, 0, 20);
-    let si = sx_slot(sw); if si >= SX_MAXA { exit(99); }   // sx_slot halts rather than return a slot past SX_MAXA
+    let si = 0;
+    if HD_FT == 1 {
+        si = hd_acct(sender);        // sx_slot(sw) through hd_acct's cache
+    } else {
+        si = sx_slot(sw);
+    }
+    if si >= SX_MAXA { exit(99); }   // sx_slot halts rather than return a slot past SX_MAXA
     ev_origin = si;
     // CREATE with a 2D or expiring nonce key from a caller whose account nonce is
     // zero creates the caller: NewAccountCost on top of intrinsic (handler.rs
@@ -2432,7 +2465,13 @@ sealed IntrOk = hd_intr_ok;
     // warm_aa_accounts + warm_beneficiary
     sx_warm_acct(si);
     if load8(ccr) == 0 {
-        sx_warm_acct(sx_slot(ctw));
+        if HD_FT == 1 {
+            let ti = hd_acct(hd_cto_at(0));   // sx_slot(ctw) through hd_acct's cache
+            if ti >= SX_MAXA { exit(99); }
+            sx_warm_acct(ti);
+        } else {
+            sx_warm_acct(sx_slot(ctw));
+        }
     }
     tp_warm_precompiles(FORK_OSAKA);    // the base set: Prague's before T1C, Osaka's (0x100) after
     k = 0;
@@ -2569,7 +2608,16 @@ sealed IntrOk = hd_intr_ok;
             return hd_tx_drop(txj, hd_inv(16));
         }
         let hh = hd_xw(17);
-        if gas_tempo >= Fork.T1B {
+        if gas_tempo >= Fork.T1B && HD_FT == 1 {
+            // the same bytes: the payload tx_sighash hashes, then the
+            // sender, hashed once in the encoder's buffer
+            if hd_ftp_sigpay(tx) == 0 {       // node/handler_ft.tl
+                tx_sigenc(tx);
+            }
+            enc_copy(sender, 20);
+            let wq = wp;
+            keccak256(enc_at(0, wq), wq, hh);
+        } else if gas_tempo >= Fork.T1B {
             tx_sighash(tx, hh);
             let wn = wp; if wn > 16777216 { exit(99); }   // a signing payload fits hd_buf (HD_BUFN) with the sender
             hd_copy(hd_bufp(), enc_at(0, wn), wn);
@@ -2757,7 +2805,13 @@ sealed IntrOk = hd_intr_ok;
             }
         } else {
             let tw = mem_sl(ctw, HD_CTW_BYTES, 32 * k, 32);
-            let t = sx_slot(tw); if t >= SX_MAXA { exit(99); }   // as si
+            let t = 0;
+            if HD_FT == 1 {
+                t = hd_acct(hd_cto_at(k));   // sx_slot(tw) through hd_acct's cache
+            } else {
+                t = sx_slot(tw);
+            }
+            if t >= SX_MAXA { exit(99); }   // as si
             sx_warm_acct(t);
             let codei = t;
             let dg = ev_delegate(t);
