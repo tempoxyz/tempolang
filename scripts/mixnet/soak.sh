@@ -131,7 +131,7 @@ end_net() {
 
 decide() {
   local t k n budget dur ms i m others
-  local -a free fv ff cand A pool
+  local -a free=() fv=() ff=() cand=() A=() pool=()
   t=$(clk)
   mapfile -t free < <(idle)
   [ ${#free[@]} -gt 0 ] || { slog "skip: every target busy"; return; }

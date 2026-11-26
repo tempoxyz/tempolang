@@ -254,7 +254,7 @@ round() {
   load_metrics
   ROUND=$((${M[g.rounds]:-0} + 1))
   declare -gA UP=() HEAD=() MODE=() KIND=()
-  local -a names
+  local -a names=()
   mapfile -t names < <(reg_names)
   [ ${#names[@]} -gt 0 ] || { echo "check.sh: no nodes in $RUN" >&2; return 2; }
   for n in "${names[@]}"; do KIND[$n]=$(reg_get "$n" kind); done

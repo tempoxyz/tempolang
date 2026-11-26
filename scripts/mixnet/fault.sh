@@ -157,7 +157,7 @@ cut_existing() {
 }
 
 partition() {
-  local -a A B
+  local -a A=() B=()
   IFS=, read -r -a A <<< "$1"; IFS=, read -r -a B <<< "$2"
   local n ext_a=0 ext_b=0
   for n in "${A[@]}" "${B[@]}"; do have "$n" || die "no node $n"; done
