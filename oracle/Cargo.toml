@@ -32,7 +32,7 @@ alloy-rlp = { version = "0.3", default-features = false, features = ["std"] }
 tempo-contracts = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
 # Ed25519 keys that sign ValidatorConfigV2's add and rotate messages.
 commonware-cryptography = { version = "=2026.10.0", default-features = false }
-commonware-codec = { version = "=2026.10.0", default-features = false }
+commonware-codec = { version = "=2026.10.1", default-features = false }
 tempo-primitives = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
 
 [profile.release]
