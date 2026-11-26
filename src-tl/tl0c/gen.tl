@@ -297,23 +297,23 @@ var rc_save_base: u64;
     return 0;
 }
 
-// A loop's fuel step on the counter at d: 0 traps, else it goes down by 1.
+// A loop's fuel step on the counter at d: 0 traps (sub 1 borrows: jb), else -1.
 @total fn t0_loc_fuel(d: u64) -> u64 {
     let r = rc_use(d);
     if r == 0 {
-        asm_fuel_step(d, t0_g_trap);
-        return 0;
+        // sub qword [rbp + d], 1
+        asm_b3(0x48, 0x83, 0xad);
+        asm_u32(d);
+        asm_byte(1);
+    } else {
+        // sub r, 1
+        r = r - 1;
+        asm_rex(1, 0, r);
+        asm_byte(0x83);
+        asm_byte(0xe8 | (r & 7));
+        asm_byte(1);
     }
-    r = r - 1;
-    // test r, r; jz trap; sub r, 1
-    asm_rex(1, r, r);
-    asm_byte(0x85);
-    asm_byte(0xc0 | ((r & 7) << 3) | (r & 7));
-    asm_jcc(CC_E, t0_g_trap);
-    asm_rex(1, 0, r);
-    asm_byte(0x83);
-    asm_byte(0xe8 | (r & 7));
-    asm_byte(1);
+    asm_jcc(CC_B, t0_g_trap);
     return 0;
 }
 
