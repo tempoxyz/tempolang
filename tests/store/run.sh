@@ -174,6 +174,8 @@ part 2 && [ -f tests/store/eng_dst.sh ] && { sh tests/store/eng_dst.sh || fail=1
 part 1 && [ -f tests/store/pf_test.sh ] && { sh tests/store/pf_test.sh || fail=1; }
 # datadir v2 (store/v2.tl): crash DST and mpt_mem root differential, canaries
 part 2 && [ -f tests/store/v2_dst.sh ] && { sh tests/store/v2_dst.sh ${V2_DST:-} || fail=1; }
+# disk3's resident record table (store/v3_rt.tl) against a model: reads, overlay lists, canaries
+part 1 && [ -f tests/store/v3_rt.sh ] && { sh tests/store/v3_rt.sh ${V3_RT:-} || fail=1; }
 # datadir v2's roots (store/v2_root.tl): the root workers at R = 1..8 against
 # mpt_mem and oracle/'s tl-trie, a lost worker, the serial reference
 part 1 && [ -f tests/store/v2_root.sh ] && { sh tests/store/v2_root.sh ${V2_ROOT:-} || fail=1; }

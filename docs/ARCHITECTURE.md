@@ -3135,6 +3135,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_wal_sim.tl` | `v2wd_read` | simdisk.tl's sd_read (@legacy) of n bytes at the region's offset off into dst; off and n are 512-byte aligned (v2_wal.tl reads whole sectors) and within the region |
 | `src-tl/store/v2_wal_sim.tl` | `v2wd_write` | simdisk.tl's sd_write (@legacy) buffers src's n bytes at the region's offset off (512-byte aligned; a crash may drop, tear or reorder it) |
 | `src-tl/store/v2_wal_sim.tl` | `v2wd_sync` | simdisk.tl's sd_fsync (@legacy): every buffered write durable, in order (the simulated device has one cache for the state and the WAL) |
+| `src-tl/store/v3_rt.tl` | `v3t_shm` | raw syscalls: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails, so the result maps n bytes shared with the processes forked after it; then madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_argv_raw` | copies argument i into sys_arg[0..4095] (4096 bytes): its length |
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |
