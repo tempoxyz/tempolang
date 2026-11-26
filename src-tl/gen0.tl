@@ -1325,10 +1325,10 @@ var g0_abo: [u64; 32];
 // and "arg P = N": the parameter is the constant N, not decoded (the
 // number token; NIL: decoded)
 var g0_afx: [u64; 32];
-var g0_rg: [u64; 8];
-var g0_rn: [u64; 8];
+var g0_rg: [u64; 12];
+var g0_rn: [u64; 12];
 // and, for a returned cell "CELL(P)", its key parameter P (NIL: a ghost)
-var g0_retk: [u64; 8];
+var g0_retk: [u64; 12];
 
 fn g0_n(k: u64) -> u64 {
     if g0_nk[0] == 0 {
@@ -2228,7 +2228,7 @@ fn g0_nkey(ty: u64) -> u64 {
 }
 
 // The ghost word g: P_nw() + 640 + 32 g (past the log's words: an op's
-// arguments, at P_nw() + 128, may run to P_nw() + 384), ghosts 4..7 at
+// arguments, at P_nw() + 128, may run to P_nw() + 384), ghosts 4..11 at
 // bufaddr(P_gx) + 32 (g - 4), a buffer of their own (P_nw() + 768.. holds
 // the transient words)
 fn g0_ghost(g: u64) -> u64 {
@@ -2240,10 +2240,11 @@ fn g0_ghost(g: u64) -> u64 {
     return put_num(640 + 32 * g);
 }
 
-// "bufaddr($_gx) + ", "var $_gx: [u8; 128];" and "    if lr_cmp(": ghosts
-// 4..7 (g0_ghost), the var only when the program has more than four ghosts
-// (g0_ngh), and an event's "when G N" test of one.
-var g0_gx: [u8; 60] = "bufaddr($_gx) + ~var $_gx: [u8; 128];\n~    if lr_cmp(~";
+// "bufaddr($_gx) + ", "var $_gx: [u8; " and "    if lr_cmp(": ghosts
+// 4..11 (g0_ghost), the var only when the program has more than four ghosts
+// (g0_ngh: 128 bytes up to eight, 32 more a ghost past that), and an
+// event's "when G N" test of one.
+var g0_gx: [u8; 60] = "bufaddr($_gx) + ~var $_gx: [u8; ~    if lr_cmp(~";
 var g0_ngh: u64;
 
 // Fragment k (0..2) of g0_gx, "$" the prefix.
@@ -4121,7 +4122,7 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
-    if ng > 8 {
+    if ng > 12 {
         g0_nbad();
     }
     g0_ngh = ng;
@@ -4251,6 +4252,15 @@ fn g0_node() -> u64 {
     g0_n(3);
     if g0_ngh > 4 {
         g0_gxfrag(1);
+        if g0_ngh > 8 {
+            put_num(32 * (g0_ngh - 4));
+        } else {
+            put_num(128);
+        }
+        // "];" and a newline
+        put(93);
+        put(59);
+        put(10);
     }
     if g0_nhk != 0 {
         g0_hxfrag(0);
@@ -5353,9 +5363,9 @@ fn g0_abi(g: u64) -> u64 {
         if nore == 0 && rs != NIL && (p + 2 != nd_end[j] || st_addr[rs]) {
             // a view's ghosts
             let q = p + 1;
-            while q < qe fuel 16 {
+            while q < qe fuel 48 {
                 let gs = g0_nstate(q);
-                if nr >= 8 {
+                if nr >= 12 {
                     g0_nbad();
                 }
                 g0_rg[nr] = gs;
@@ -5717,7 +5727,7 @@ fn g0_abi(g: u64) -> u64 {
         } else if nr != 0 {
             g0_n(111);
             let ri = 0;
-            while ri < nr fuel 8 {
+            while ri < nr fuel 12 {
                 let off = 32 * ri;
                 let rb = g0_rn[ri];
                 let rq = g0_retk[ri];

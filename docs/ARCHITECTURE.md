@@ -667,8 +667,9 @@ oracle's replay drops them and keeps its own g0m_get and g0m_put):
 `account A` (the precompile's address global), `slot CELL = N` (Solidity
 layout: a scalar at N, a map at keccak(key . N), a map2 at keccak(key1 .
 keccak(key0 . N)), an address key its 20 bytes), `ghost CELL` (a word of
-the module, at most eight: the first four at P_nw() + 640 past the log's
-words, the rest in a buffer of their own, var P_gx (tests/gen0/ghost6.tl); an op's
+the module, at most twelve: the first four at P_nw() + 640 past the log's
+words, the rest in a buffer of their own, var P_gx (tests/gen0/ghost6.tl,
+ghost12.tl), and an abi returns at most twelve words; an op's
 arguments, its loops' elements among them, are at most eight words at
 P_nw() + 128), `input CELL [u64]` (an extern read from var P_in_CELL, as
 wide as the extern's value: a u64 for a bool or u64, its bytes ([u8; 20]

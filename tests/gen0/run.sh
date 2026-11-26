@@ -14,6 +14,7 @@
 # (drive_revert_let.tl), ev_ghost.tl's when on a ghost (drive_ev_ghost.tl),
 # abi_host.tl's abi group prelude host (drive_abi_host.tl), hook2.tl's two
 # hooks on one op (drive_hook2.tl), ghost6.tl's six ghosts (drive_ghost6.tl),
+# ghost12.tl's twelve ghosts, all returned (drive_ghost12.tl),
 # input_u64.tl's u64-keyed host input (drive_input_u64.tl);
 # gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
@@ -32,7 +33,7 @@ chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
-  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ] && [ "$1" != view_field ] && [ "$1" != revert_let ] && [ "$1" != ev_ghost ] && [ "$1" != abi_host ] && [ "$1" != hook2 ] && [ "$1" != ghost6 ] && [ "$1" != input_u64 ]; then
+  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ] && [ "$1" != view_field ] && [ "$1" != revert_let ] && [ "$1" != ev_ghost ] && [ "$1" != abi_host ] && [ "$1" != hook2 ] && [ "$1" != ghost6 ] && [ "$1" != ghost12 ] && [ "$1" != input_u64 ]; then
     # P_rev's out-of-gas check aside (rev_norm.sh), byte for byte
     if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! { sh "$D/rev_norm.sh" < "$T/$1.old.tl" > "$T/$1.old.n.tl" && sh "$D/rev_norm.sh" < "$T/$1.mod.tl" | cmp -s - "$T/$1.old.n.tl"; }; then
       echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
@@ -78,6 +79,7 @@ run bytes_arg tlx drive_bytes_arg "a bytes argument decoded by a host before the
 run hook tlo drive_hook "lazy bool host inputs in an unpacked op, a hook at a ghost's write, an emit after the op"
 run hook2 tlh2 drive_hook2 "two hooks on one op, both armed, each at its ghost's write"
 run ghost6 tlg6 drive_ghost6 "six ghosts, each its own word: a hook on the fifth, the sixth an event's when"
+run ghost12 tlg12 drive_ghost12 "twelve ghosts, each its own word, all twelve returned: the last an event's when"
 run input_u64 tln drive_input_u64 "a u64-keyed lazy bool host input: only where the op reads it, with the key's word"
 # vec.tl: a vec cell (element i at keccak256(pad32(N)) + i), its view with
 # the reference's Panic(0x32) and Panic(0x11), and an address alone in its
@@ -197,7 +199,7 @@ for b in "$D"/bad_*.tl; do
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*|bad_rec_*|bad_revert_let_*|bad_abi_host_*|bad_flush_*)
+      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*|bad_rec_*|bad_revert_let_*|bad_abi_host_*|bad_flush_*|bad_ghost_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue
