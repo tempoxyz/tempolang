@@ -536,7 +536,7 @@ fn d3_touch(e: u64) -> u64 {
     }
     let z = bufaddr(d3_sv2);
     v3t_z32(z, 32, 0);
-    return v3t_aput(e, 1, 0, z, bufaddr(d3_kempty), z);
+    return d3s_aput(e, 1, 0, z, bufaddr(d3_kempty), z);
 }
 
 // --- the iface: reads --------------------------------------------------------------
@@ -751,7 +751,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     let b = bufaddr(d3_ab);
     v3t_aget(e, b);
     d3_wrote();
-    return v3t_aput(e, 1, nonce, bal32, codehash32, mpt_sl(b, 112, 80, 32));
+    return d3s_aput(e, 1, nonce, bal32, codehash32, mpt_sl(b, 112, 80, 32));
 }
 
 @span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
@@ -771,7 +771,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     }
     d3_wrote();
     d3_touch(a);
-    return v3t_sput(s, val32);
+    return d3s_sput(s, val32);
 }
 
 // 1 when entry e exists with exactly this code.
@@ -817,7 +817,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     d3_touch(e);
     let b = bufaddr(d3_ab);
     v3t_aget(e, b);
-    return v3t_aput(e, 1, v3t_r(b, 112, 8), mpt_sl(b, 112, 16, 32), ch, mpt_sl(b, 112, 80, 32));
+    return d3s_aput(e, 1, v3t_r(b, 112, 8), mpt_sl(b, 112, 16, 32), ch, mpt_sl(b, 112, 80, 32));
 }
 
 @span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
@@ -833,7 +833,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     d3_touch(e);
     let b = bufaddr(d3_ab);
     v3t_aget(e, b);
-    return v3t_aput(e, 1, v3t_r(b, 112, 8), mpt_sl(b, 112, 16, 32), mpt_sl(b, 112, 48, 32), h32);
+    return d3s_aput(e, 1, v3t_r(b, 112, 8), mpt_sl(b, 112, 16, 32), mpt_sl(b, 112, 48, 32), h32);
 }
 
 @span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
@@ -849,7 +849,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         return IF_OK;
     }
     d3_wrote();
-    return v3t_akill(e, bufaddr(d3_kempty));
+    return d3s_akill(e, bufaddr(d3_kempty));
 }
 
 fn state_checkpoint() -> u64 {
@@ -866,7 +866,7 @@ fn state_revert(cp: u64) -> u64 {
     if d3_inblk == 0 {
         return IF_UNAVAILABLE;
     }
-    if v3t_revert(cp) != 0 {
+    if d3s_revert(cp) != 0 {
         return IF_INVALID;
     }
     d3_wrote();
@@ -994,6 +994,12 @@ fn d3_path_writes(x: u64) -> u64 {
         d3_n_cached = wadd(d3_n_cached, 1);
         return v3t_cp32(out32, 32, 0, d3_orootp(t), 32, 0);
     }
+    // r3 on (TL_D3_R3=1): its streamed tries close (node/state_disk3_r3.tl)
+    if d3s_up == 1 {
+        d3s_root(out32);
+        d3_n_roots = wadd(d3_n_roots, 1);
+        return 0;
+    }
     // over the kept layers on the path (the others are another fork's)
     let j = d3_kprefix();
     d3_kpop_to(j);
@@ -1104,7 +1110,7 @@ fn bk_state_abort() -> u64 {
         return d3r_abort();
     }
     if d3_inblk == 1 {
-        v3t_abort();
+        d3s_abort();
         d3_inblk = 0;
         v2_abort();
         d3_root_at_tip();
@@ -1138,6 +1144,10 @@ fn d3_seal_open() -> u64 {
 // every slot below it is kept, its root is the one staged, and it destroys
 // nothing (v2 keeps no wipe): its finalization then roots nothing.
 fn d3_keep(x: u64) -> u64 {
+    // r3 roots: nothing is staged at a root, finalization stages
+    if d3s_up == 1 {
+        return 0;
+    }
     if x >= D3_OV || d3_nk >= 64 || v3t_ov_wipes(x) != 0 {
         return 0;
     }
@@ -1198,6 +1208,7 @@ fn d3_commit1(x: u64) -> u64 {
         d3_stage_path(x, V3T_NONE);
         v3t_store_ahead();
         d3_rc(v2_finalize(d3_onum[x]), 6);
+        d3s_fin(x);
     }
     // the codes its accounts name are the store's now
     let v = v3t_ov_alist(x);
@@ -1214,7 +1225,7 @@ fn d3_commit1(x: u64) -> u64 {
         v = v3t_av_next(v);
         k = k + 1;
     }
-    if v3t_commit1(x) != 0 {
+    if d3s_commit1(x) != 0 {
         return d3_die(95);
     }
     d3_n_commits = wadd(d3_n_commits, 1);
@@ -1358,7 +1369,7 @@ fn ovl_drop(d32: u64) -> u64 {
         i = i + 1;
     }
     let t = v3t_tip_slot();
-    v3t_drop(x);
+    d3s_drop(x);
     if v3t_tip_slot() != t {
         d3_root_at_tip();
     }
@@ -1626,6 +1637,7 @@ fn sb_store_load(path: u64) -> u64 {
         }
         sf_bl_n = v;
     }
+    d3s_start();
     d3_root_at_tip();
     return 0;
 }

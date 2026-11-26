@@ -132,5 +132,51 @@ for s in 1 2; do
   elif [ "$rf/$rn" = 0/0 ]; then cmp_runs "no preimages seed $s" "$W/f.out" "$W/n.out"
   else bad "no preimages seed $s: exit full=$rf disk3=$rn"; fi
 done
+# r3 (TL_D3_R3=1, node/state_disk3_r3.tl): roots through W2's streaming
+# root engine (store/r3.tl) over the store's provider (store/v3_r3p.tl),
+# inline and with 1 and 4 forked workers: every G, E, R and C line alike
+# per seed; every block finalized from staging checked against the root r3
+# gave its slot (finchecked, exit 73 otherwise); writes streamed live, moves
+# synced and wipes undone (rebuilt) seen. Then restarts every 3
+# finalizations (TL_D3_R3_EPOCH=3), eviction under a 1 MiB budget, and kills
+# early and late with a reopen that passes a second workload.
+r3s() { grep '^r3 ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+RB=0
+for s in $(seq 1 "$SEEDS"); do
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  for R in 0 1 4; do
+    cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
+    rr=0
+    TL_D3_R3=1 TL_D3_R3_W=$R "$W/s3" "$STEPS" "$s" 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
+    if [ "$rr" = 0 ]; then cmp_runs "r3 R=$R seed $s" "$W/f.out" "$W/r.out"; else bad "r3 R=$R seed $s: exit $rr: $(grep -m1 'state_disk3' "$W/r.out")"; fi
+    fc=$(r3s "$W/r.out" finchecked); lv=$(r3s "$W/r.out" live); sy=$(r3s "$W/r.out" syncs)
+    RB=$((RB + $(r3s "$W/r.out" rebuilt || echo 0)))
+    if [ -n "$fc" ] && [ "$fc" -ge 1 ] && [ "$lv" -ge 1 ] && [ "$sy" -ge 1 ]; then ok "r3 R=$R seed $s: $fc finalizations checked against r3, $lv live writes, $sy moves"
+    else bad "r3 R=$R seed $s: counters finchecked=$fc live=$lv syncs=$sy"; fi
+  done
+done
+[ "$RB" -ge 1 ] && ok "r3: $RB accounts rebuilt after an undone wipe" || bad "r3: no undone wipe was rebuilt"
+"$W/sf" "$STEPS" 1 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
+rr=0
+TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_R3_EPOCH=3 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
+rs=$(r3s "$W/r.out" restarts)
+if [ "$rr" = 0 ] && [ -n "$rs" ] && [ "$rs" -ge 1 ]; then cmp_runs "r3 restarts ($rs)" "$W/f.out" "$W/r.out"; else bad "r3 restarts: exit $rr, restarts $rs"; fi
+cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
+rr=0
+TL_D3_R3=1 TL_D3_R3_W=4 TL_V3_RT_MIB=1 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
+ne=$(grep -c '^state_disk3: evicted ' "$W/r.out" || :)
+if [ "$rr" = 0 ] && [ "$ne" -ge 1 ]; then cmp_runs "r3 evict ($ne evictions)" "$W/f.out" "$W/r.out"; else bad "r3 evict: exit $rr, $ne evictions"; fi
+for ms in 150 700; do
+  cp --sparse=always "$W/a.v2" "$W/k.v2"; rm -f "$W/k.v2.wal"
+  TL_D3_R3=1 TL_D3_R3_W=4 "$W/s3" "$STEPS" 1 0 16 "$W/k.v2" 1 < "$W/g.lines" > /dev/null 2>&1 & kp=$!
+  sleep "0.$(printf '%03d' "$ms")"; kill -9 "$kp" 2>/dev/null || :; wait "$kp" 2>/dev/null || :
+  rk=0
+  TL_D3_R3=1 TL_D3_R3_W=4 "$W/s3" "$STEPS" 99 0 16 "$W/k.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
+  g=$(sed -n 's/^G //p' "$W/k.out")
+  if [ "$rk" = 0 ] && [ -n "$g" ] && { [ "$g" = "$ROOT" ] || grep -q "^C [0-9]* $g\$" "$W/f.out" || grep -q "^R [Zz] [0-9]* $g " "$W/f.out"; }; then
+    ok "r3: killed at $ms ms, reopened at a commit and passes"
+  else bad "r3: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/k.out" | tr '\n' ' ')"; fi
+done
 echo "state_disk3: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

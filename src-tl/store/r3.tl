@@ -2793,7 +2793,22 @@ var r3_wkk: [u64; 64];
     if r3_spin == 0 {
         r3_spin = 20000;
     }
-    r3_sh0 = r3s_shm(R3_SHB);
+    if r3_sh0 == 0 {
+        r3_sh0 = r3s_shm(R3_SHB);
+    } else {
+        // a restart (W1's disk3 rebases r3 on the store now and then): the
+        // mapping of the first start again, its control words, export
+        // counts, account summaries and roots zeroed (the rings restart at
+        // 0 with the heads), instead of a new mapping per start
+        pf_zero(mpt_sl(r3_sh(), R3_SHB, 0, R3_CTLB), R3_CTLB);
+        let x = 0;
+        while x < R3_WMAX fuel 16 {
+            r3_shw(r3_xoff(x, 0), 0);
+            r3_shw(r3_xoff(x, 1), 0);
+            x = x + 1;
+        }
+        pf_zero(mpt_sl(r3_sh(), R3_SHB, R3_AOFF, R3_SHB - R3_AOFF), R3_SHB - R3_AOFF);
+    }
     r3_started = 1;
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
@@ -2863,6 +2878,12 @@ var r3_ahset: u64;
         if r3_shr(1024 * w + 384) != 0 {
             r3_err = r3_shr(1024 * w + 384);
             return r3_halt(R3_HALT + R3_E_RING);
+        }
+        // a worker that died without saying so (its provider halted, a
+        // kill) never drains its ring: stop instead of waiting forever
+        if r3_inline == 0 && it % 65536 == 0 && r3s_reap(r3_pid[w], 1) != 0 {
+            r3_err = R3_E_DEAD;
+            return r3_halt(R3_HALT + R3_E_DEAD);
         }
     }
     return R3_ROFF + R3_RB * w + R3_RE * (r3_head[w] % R3_RCAP);
