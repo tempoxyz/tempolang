@@ -20,7 +20,8 @@
 // tables, so the table goes with them and is built again at the next miss.
 // The same holds in a forked reader (the split mempool process: its tables
 // hold every key a committed block wrote, node/state_disk2_rd.tl), which
-// builds its own table. Other forks of the node (TL_PAR workers, the
+// builds its own table (the mapping is wiped on fork, so a fork starts
+// with an empty table and copies none of its page tables). Other forks of the node (TL_PAR workers, the
 // speculative builder) do not use it. A check build (SD2H_CHECK 1) reads
 // every answer from the store too and halts (exit 75) on a difference.
 
@@ -29,7 +30,7 @@ const SD2H_ANY = 0;                 // 1 (tests): every owner, the table built a
 const SD2H_TB0 = 67108864;          // table bytes at first (1M 64-byte cells)
 const SD2H_B = 1073741824;          // the mapping: 16M cells, untouched past the bytes in use
 
-var sd2h_mem: u64;                  // the table (a shared mapping: forks copy no page tables), 0 none
+var sd2h_mem: u64;                  // the table (private, wiped on fork), 0 before sd2h_init
 var sd2h_pid: u64;                  // the process that mapped it
 var sd2h_st: u64;                   // 0 not built, 1 built, 2 not held (too many slots, or a bad page)
 var sd2h_tb: u64;                   // table bytes in use: the slots fill at most a quarter of its cells
@@ -40,15 +41,33 @@ var sd2h_ms: u64;
 var sd2h_cmp: [u8; 32];
 var sd2h_hk: [u8; 32];              // the owner the table holds
 
-@trusted("raw syscall: munmap of the SD2H_B-byte shared mapping sd2h_mem names (nd_shm made it in this process); sd2h_mem is cleared") fn sd2h_unmap() -> u64 {
+@trusted("raw syscall: madvise(MADV_WIPEONFORK) of the SD2H_B-byte private anonymous mapping sd2h_mem names (mpt_block made it): a fork sees it zero and copies no page table of it") fn sd2h_wof() -> u64 {
     if sd2h_mem != 0 {
-        syscall6(11, sd2h_mem, SD2H_B, 0, 0, 0, 0);
-        sd2h_mem = 0;
+        syscall6(28, sd2h_mem, SD2H_B, 18, 0, 0, 0);
     }
     return 0;
 }
 
-@trusted("sd2h_mem is 0 (halts) or the SD2H_B-byte mapping nd_shm made: returned with that span") @span(return, SD2H_B) fn sd2h_tab() -> u64 {
+@trusted("raw syscall: madvise(MADV_DONTNEED) of the SD2H_B-byte private anonymous mapping sd2h_mem names (mpt_block made it), which then reads as zeros") fn sd2h_zero() -> u64 {
+    if sd2h_mem != 0 {
+        syscall6(28, sd2h_mem, SD2H_B, 4, 0, 0, 0);
+    }
+    return 0;
+}
+
+// The table's mapping, made when the store opens (node/state_disk2.tl
+// sb_store_load): the paths that execute blocks map nothing.
+fn sd2h_init() -> u64 {
+    if sd2h_mem == 0 {
+        sd2h_mem = mpt_block(SD2H_B, 1);
+        sd2h_wof();
+    }
+    sd2h_pid = sd2h_me();
+    sd2h_st = 0;
+    return 0;
+}
+
+@trusted("sd2h_mem is 0 (halts) or the SD2H_B-byte mapping mpt_block made (sd2h_init): returned with that span") @span(return, SD2H_B) fn sd2h_tab() -> u64 {
     if sd2h_mem == 0 {
         exit(75);
     }
@@ -67,24 +86,19 @@ var sd2h_hk: [u8; 32];              // the owner the table holds
     return sd2h_tb;
 }
 
-// A fresh, zero table: 1, or 0 (not held) when it cannot be mapped.
+// An empty table in this process: 1, or 0 (not held) without a mapping.
 fn sd2h_map() -> u64 {
-    sd2h_unmap();
-    sd2h_mem = nd_shm(SD2H_B);
-    sd2h_pid = sd2h_me();
     if sd2h_mem == 0 {
         sd2h_st = 2;
         return 0;
     }
+    sd2h_zero();
+    sd2h_pid = sd2h_me();
     return 1;
 }
 
 // The table built for owner hk in this process: 1, or 0 when it is not held.
 @span(hk, 32) fn sd2h_build(hk: u64) -> u64 {
-    if sd2h_pid != sd2h_me() {
-        // the parent's mapping, inherited: this process maps its own
-        sd2h_mem = 0;
-    }
     if sd2h_map() == 0 {
         return 0;
     }
@@ -111,7 +125,7 @@ fn sd2h_map() -> u64 {
     }
     sd2h_ms = wadd(sd2h_ms, wsub(sd2e_now(), t0));
     if n == V2_NONE || again == 1 {
-        sd2h_unmap();
+        sd2h_zero();
         sd2h_st = 2;
         return 0;
     }
@@ -160,9 +174,7 @@ fn sd2h_map() -> u64 {
 // The record tables were emptied (node/state_disk2_ev.tl): the table goes.
 fn sd2h_drop() -> u64 {
     if sd2h_pid == sd2h_me() {
-        sd2h_unmap();
-    } else {
-        sd2h_mem = 0;
+        sd2h_zero();
     }
     if sd2h_st == 1 {
         sd2h_st = 0;

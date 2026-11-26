@@ -903,7 +903,7 @@ fn sb_store_load(path: u64) -> u64 {
     sd2_init();
     let t0 = sd2_ms();
     st_tab_reset();
-    sd2h_drop();
+    sd2h_init();
     if sd2_open(path) != 0 {
         return SB_E_STORE;
     }
