@@ -34,6 +34,11 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 SEEDS=${1:-4}
 STEPS=${2:-400}
+# r3 roots by default (node/state_disk3_r3.tl); the sections up to the r3
+# one run the v2 path (TL_D3_R3=0: kept layers, one root per block), the r3
+# section sets TL_D3_R3=1 itself, and one run without the knob must root
+# through r3
+export TL_D3_R3=0
 PASS=0
 FAIL=0
 ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
@@ -201,6 +206,11 @@ for s in $(seq 1 "$SEEDS"); do
   done
 done
 [ "$RB" -ge 1 ] && ok "r3: $RB accounts rebuilt after an undone wipe" || bad "r3: no undone wipe was rebuilt"
+cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
+"$W/sf" "$STEPS" 2 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+rr=0
+env -u TL_D3_R3 "$W/s3" "$STEPS" 2 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
+if [ "$rr" = 0 ] && [ -n "$(r3s "$W/r.out" finchecked)" ]; then cmp_runs "r3 by default (no TL_D3_R3)" "$W/f.out" "$W/r.out"; else bad "r3 by default: exit $rr, no r3 counters"; fi
 "$W/sf" "$STEPS" 1 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
 cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
 rr=0

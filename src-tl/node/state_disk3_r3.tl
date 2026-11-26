@@ -1,8 +1,8 @@
 // state_disk3_r3.tl: STATE_FILES=disk3's roots through W2's streaming root
 // engine (store/r3.tl, docs/engine/r3.md) instead of v2_root_pending, prefix
-// d3r_ (docs/engine/disk3.md section 4). On with TL_D3_R3=1; off (the
-// default) every wrapper below is the store/v3_rt.tl call it wraps and
-// node/state_disk3.tl roots through v2 as before.
+// d3s_ (docs/engine/disk3.md section 4). On by default; with TL_D3_R3=0
+// every wrapper below is the store/v3_rt.tl call it wraps and
+// node/state_disk3.tl roots through v2 (with its kept layers) as before.
 //
 // r3 holds one state; this file keeps it equal to the record table's state
 // at r3's POSITION (d3s_p: the overlay slots from the committed head to
@@ -40,7 +40,7 @@
 // no eviction or rebase yet). Finalization still stages into v2 and roots
 // there (v2's summaries are what the provider and every reopen read), and
 // that root must equal r3's root of the same slot (d3s_fin: exit 73).
-// Knobs: TL_D3_R3 (0/1), TL_D3_R3_W (workers, 0: inline in this process;
+// Knobs: TL_D3_R3 (1, the default; 0: v2's roots), TL_D3_R3_W (workers, 0: inline in this process;
 // default 4), TL_D3_R3_FLUSH (writes per worker between hash-ahead passes,
 // default 4096; 0: hash only at the close), TL_D3_R3_EPOCH.
 // Exits: 74 an r3 call failed (a worker died or halted), 73 a root r3 gave
@@ -205,13 +205,13 @@ fn d3s_stop() -> u64 {
     return 0;
 }
 
-// At store open (sb_store_load): r3 on when TL_D3_R3=1.
+// At store open (sb_store_load): r3 on unless TL_D3_R3=0.
 fn d3s_start() -> u64 {
     if d3s_up == 1 || d3_store == 0 {
         return 0;
     }
     let n = d3_env_read();
-    d3s_on = d3s_env(bufaddr(d3s_k_on), 9, n, 0);
+    d3s_on = d3s_env(bufaddr(d3s_k_on), 9, n, 1);
     if d3s_on != 1 {
         return 0;
     }

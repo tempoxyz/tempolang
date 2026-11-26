@@ -138,8 +138,8 @@ answers 1 without listing the store (`d3r_n_hs1`; only admission's simulated CRE
 ## 4. Roots through r3 (TL_D3_R3=1, node/state_disk3_r3.tl)
 
 `d3_close(out32)` is the one call that roots: "the root of the state at the current position". With
-TL_D3_R3=0 (the default) it stages the path's writes into v2 and calls `v2_root_pending` (section 3). With
-TL_D3_R3=1 it closes W2's streaming root engine (store/r3.tl, docs/engine/r3.md) and waits for its root:
+TL_D3_R3=0 it stages the path's writes into v2 and calls `v2_root_pending` (section 3). By default
+(TL_D3_R3=1) it closes W2's streaming root engine (store/r3.tl, docs/engine/r3.md) and waits for its root:
 
 - **One state, following the position.** r3 holds one state; node/state_disk3_r3.tl keeps it equal to the
   record table's state at r3's position (`d3s_p`, the overlay slots from the head to `d3s_top`, the open
@@ -176,8 +176,10 @@ TL_D3_R3=1 it closes W2's streaming root engine (store/r3.tl, docs/engine/r3.md)
   same blocks of ~2-10k writes over bucket-16 tries: v2_root_pending 17.4 ms per block, r3 close to root 6.0
   ms (R=1) and 3.2 ms (R=4) with the writes streamed as staged (5.5x at R=4); blocks of ~300 writes 3.8 ms
   against 1.3 ms. In tests/node/state_disk3 the node with r3 is slower end to end than with kept layers
-  (finalization now roots from staging in v2 again), which is why r3 stays off by default until
-  finalization's v2 root leaves the serial path (M2) or v2 can adopt r3's roots.
+  (finalization now roots from staging in v2 again): 1.0-1.2 s against 0.6-0.8 s for the 400-step
+  overlay workload at R=4. r3 is the default anyway (the engine lead's call, once the differential passed)
+  because the seal's root leaves the serial path; finalization's v2 root is the next thing to move (M2,
+  section 7 item 5). TL_D3_R3=0 gives the v2 path back.
 
 Exits: 74 an r3 call failed (a worker died or halted), 73 r3's root differs from v2's for a finalized block.
 
@@ -262,7 +264,7 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
    the zeros (no magic) as at unwritten blocks. Smoke on the hosted Hand, 4 KiB records each synced:
    458-511 µs appending into fallocated blocks vs 135-205 µs over pre-written ones.
 5. r3 (section 4): finalization's v2 root off the serial path (a finalizer process over the kept batch,
-   or v2 adopting r3's root and deferring its summaries to the merger), then r3 on by default; deferred
+   or v2 adopting r3's root and deferring its summaries to the merger); deferred
    roots (M2: block N+1 executes while r3 closes N: r3 already queues N+1's writes behind N's close, the
    node must stop waiting in `d3_close` and seal N when its root arrives); a provider view that advances
    (an index-only reload that keeps the base summaries) instead of the epoch restarts.
@@ -289,10 +291,11 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
   after every commit the head's, SIGKILL early and late then reopen and a second workload, eviction under
   TL_V3_RT_MIB=1, restart against the v1 disk node's commits, and without slot preimages (alike: disk3
   needs none), and at least 40 of the 48 pipelined blocks finalized from their kept roots (48 in every
-  seed run). With TL_D3_R3=1, inline and at 1 and 4 workers, every line alike too, every finalization
+  seed run), with TL_D3_R3=0. With TL_D3_R3=1, inline and at 1 and 4 workers, every line alike too, every finalization
   checked against r3's root, live writes, moves and rebuilt wipes seen; restarts every 3 finalizations,
   eviction and kills likewise. Mutants that skip the revert or abort capture, the rebuild of an undone
   wipe, or the drop's repositioning each fail it (exit 73 at the first finalization, or the roots differ).
+  A run without the knob roots through r3 (the default).
 - tests/store/v3_r3p.sh (GROUP=store): r3 over the provider against v2_root_pending on random datadirs
   (buckets 2, 4, 16, 512), inline and 1, 2, 4 forked workers on pinned views while v2 merges and frees
   pages, with restarts; canaries (a NODE hash off by a bit; workers without a reader epoch) caught.
