@@ -12,7 +12,6 @@
 // allowances 10, permit_nonces 11, paused 12, supply_cap 13.
 
 const T20_ROLES = 0;
-const T20_ROLE_ADMINS = 1;
 const T20_TOTAL = 8;
 const T20_BAL = 9;
 const T20_ALLOW = 10;
@@ -1073,7 +1072,6 @@ const T20_GRPT = 15;
 const T20_OPTED = 16;
 const T20_URI = 17;
 
-var np_deleg: u64;          // 32 bytes: the delegate update_rewards returned
 
 // k32 = base32 + i.
 @total fn np_slot_add(k32: u64, base32: u64, i: u64) -> u64 {
