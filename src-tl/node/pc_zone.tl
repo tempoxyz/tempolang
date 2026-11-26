@@ -179,7 +179,7 @@ fn zc_list(tb: u64, ow: u64, ce: u64) -> u64 {
 }
 
 // 1 when a20 is one of the n addresses at list p.
-fn zc_in(p: u64, n: u64, a20: u64) -> u64 {
+@total @pre(n <= ZF_FUEL) fn zc_in(p: u64, n: u64, a20: u64) -> u64 {
     let i = 0;
     while i < n fuel ZF_FUEL {
         if hd_eq(zc_el(p, i), a20, 20) {
@@ -194,7 +194,7 @@ fn zc_in(p: u64, n: u64, a20: u64) -> u64 {
 // with the bytes in dst (32) when it is 31 bytes or shorter (longer metadata
 // is TokenMetadataTooLong, so only its chunk reads matter); r into zc_r.
 var zc_r: u64;
-fn zc_load_str(a20: u64, s32: u64, dst: u64) -> u64 {
+@total @span(a20, 20, s32, 32, dst, 32) fn zc_load_str(a20: u64, s32: u64, dst: u64) -> u64 {
     let v = zc_wd(0);
     zc_r = np_sload(a20, s32, v);
     if zc_r != NP_OK {
@@ -212,15 +212,22 @@ fn zc_load_str(a20: u64, s32: u64, dst: u64) -> u64 {
         return l;
     }
     let l = vc_long_len(v);
-    if l == 0xffffffffffffffff {
+    if l > 0xffffffff {                         // vc_long_len: past u32 is all ones
         zc_r = vc_panic(0x11);                  // calc_string_length UnderOverflow
         return 0;
     }
     let ds = zc_wd(1);
     let ck = zc_wd(2);
     keccak256(s32, 32, ds);
+    // One warm SLOAD (100 gas) per chunk: past ZF_FUEL chunks (1.6e9 gas)
+    // the reference runs out of gas first.
+    let nc = (l + 31) / 32;
+    if nc > ZF_FUEL {
+        zc_r = NP_OOG;
+        return 0;
+    }
     let i = 0;
-    while i * 32 < l fuel ZF_FUEL {
+    while i < nc fuel ZF_FUEL {
         vc_slot(ck, ds, i);
         zc_r = np_sload(a20, ck, v);
         if zc_r != NP_OK {

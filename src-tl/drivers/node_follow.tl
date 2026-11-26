@@ -1428,10 +1428,10 @@ var ys_dfl: [u64; 64];
 var ys_dfn: u64;
 
 // v in decimal at p; the byte after it.
-fn ys_putd(p: u64, v: u64) -> u64 {
+@total @span(p, 20) fn ys_putd(p: u64, v: u64) -> u64 {
     let n = 1;
     let t = v;
-    while t >= 10 fuel 20 {
+    while n < 20 && t >= 10 fuel 20 {           // a u64 has at most 20 digits
         t = t / 10;
         n = n + 1;
     }

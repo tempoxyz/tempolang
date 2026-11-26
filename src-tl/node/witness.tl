@@ -434,8 +434,8 @@ fn wt_leaf(path: u64, pl: u64, v: u64, vl: u64) -> u64 {
     return wt_node(WK_LEAF, wt_path(path, pl), pl, vv, vl);
 }
 
-// Two nibble paths' common prefix length.
-fn wt_common(a: u64, al: u64, b: u64, bl: u64) -> u64 {
+// Two nibble paths' common prefix length; b is the rest of a 64-nibble key.
+@total @span(a, al, b, bl) @pre(bl <= 64) fn wt_common(a: u64, al: u64, b: u64, bl: u64) -> u64 {
     let i = 0;
     while i < al && i < bl fuel 128 {
         if load8(a + i) != load8(b + i) {

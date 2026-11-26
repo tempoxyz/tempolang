@@ -159,16 +159,19 @@ fn np_kc_host_limit(a: u64) -> u64 {
 }
 
 // keys[account][key] slot into out32.
-fn kc_key_slot(acct20: u64, key20: u64, out32: u64) -> u64 {
+@total @span(acct20, 20, key20, 20, out32, 32) fn kc_key_slot(acct20: u64, key20: u64, out32: u64) -> u64 {
     let s0 = kc_w(23);
     hd_map(s0, acct20, 20, 0);
     hd_map2(out32, key20, 20, s0);
     return 0;
 }
 
-// keccak(account || key) into out32 (spending_limit_key).
-fn kc_ak(acct20: u64, key20: u64, out32: u64) -> u64 {
-    let b = kc_w(21);
+// keccak(account || key) into out32 (spending_limit_key). The 40-byte
+// preimage has its own buffer: it used to be kc_w(21) and ran into kc_w(22).
+var kc_akb: [u8; 40];
+
+@total @span(acct20, 20, key20, 20, out32, 32) fn kc_ak(acct20: u64, key20: u64, out32: u64) -> u64 {
+    let b = bufaddr(kc_akb);
     hd_copy(b, acct20, 20);
     hd_copy(b + 20, key20, 20);
     keccak256(b, 40, out32);

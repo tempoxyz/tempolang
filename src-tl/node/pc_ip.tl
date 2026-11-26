@@ -64,7 +64,7 @@ var ip_bad: u64;     // ip_utf8_seq: length of the maximal invalid prefix
 // digits and then try_from (value <= max). The index past the number with
 // the value in ip_nv, or IP_FAIL.
 // v never wraps: maxd caps the digits at 4, or v <= max <= 2^32 before each step.
-@span(p, l) fn ip_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, allow0: u64, max: u64) -> u64 {
+@total @span(p, l) @pre(l <= 16777216) fn ip_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, allow0: u64, max: u64) -> u64 {
     let st = i;
     let nd = 0;                         // digits read: i - st
     let v = 0;

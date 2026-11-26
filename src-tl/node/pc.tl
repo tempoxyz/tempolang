@@ -211,7 +211,7 @@ sealed Tip20Addr = np_is_tip20(a20);
 }
 
 // SLOAD of a20 at k32 into out32 (sload_inner).
-fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+@total @span(a20, 20, k32, 32) fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
@@ -600,10 +600,11 @@ fn np_group_store(a20: u64, k32: Packed, v32: u64) -> u64 {
 }
 
 // A revert with one address argument, such as RootKeyRetired(address).
-fn np_rev_addr(sel: u64, a20: u64) -> u64 {
+@total @span(a20, 20) fn np_rev_addr(sel: u64, a20: u64) -> u64 {
     np_rev(sel);
-    hd_zero(np_out + 4, 12);
-    hd_copy(np_out + 16, a20, 20);
+    let o = np_o();
+    hd_zero(o + 4, 12);
+    hd_copy(o + 16, a20, 20);
     np_out_len = 36;
     return NP_REV;
 }
@@ -642,22 +643,24 @@ fn np_rev_addr(sel: u64, a20: u64) -> u64 {
 }
 
 // Return one 32-byte word (big-endian at p).
-fn np_ret32(p: u64) -> u64 {
-    hd_copy(np_out, p, 32);
+@total @span(p, 32) fn np_ret32(p: u64) -> u64 {
+    hd_copy(np_o(), p, 32);
     np_out_len = 32;
     return NP_OK;
 }
 
-fn np_ret64(v: u64) -> u64 {
-    hd_zero(np_out, 24);
-    hd_put64be(np_out + 24, v);
+@total fn np_ret64(v: u64) -> u64 {
+    let o = np_o();
+    hd_zero(o, 24);
+    hd_put64be(o + 24, v);
     np_out_len = 32;
     return NP_OK;
 }
 
-fn np_ret_addr(a20: u64) -> u64 {
-    hd_zero(np_out, 12);
-    hd_copy(np_out + 12, a20, 20);
+@total @span(a20, 20) fn np_ret_addr(a20: u64) -> u64 {
+    let o = np_o();
+    hd_zero(o, 12);
+    hd_copy(o + 12, a20, 20);
     np_out_len = 32;
     return NP_OK;
 }

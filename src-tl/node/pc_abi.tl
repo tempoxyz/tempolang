@@ -961,14 +961,19 @@ fn np_abi_ok(gid: u64, inp: u64, n: u64) -> u64 {
     return bad | i;
 }
 
-@span(p, len) fn np_abi_utf8(p: u64, len: u64) -> u64 {
+@total @span(p, len) @pre(len <= PA_FUEL) fn np_abi_utf8(p: u64, len: u64) -> u64 {
     let i = 0;
-    while i < len fuel PA_FUEL {
+    let k = 0;                                  // steps taken: each reads at least one byte, so k <= i
+    while i < len && k < len fuel PA_FUEL {
         let r = pa_utf8_step(p, i, len);
         if (r >> 63) != 0 {
             return 0;
         }
         i = r;
+        k = k + 1;
+    }
+    if i < len {
+        return 0;                               // unreachable (k <= i)
     }
     return 1;
 }

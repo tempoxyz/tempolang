@@ -379,10 +379,11 @@ fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> u64 {
     return NP_REV;
 }
 
-fn vc_panic(code: u64) -> u64 {
+@total fn vc_panic(code: u64) -> u64 {
     np_rev(0x4e487b71);
-    hd_zero(np_out + 4, 32);
-    store8(np_out + 35, code);
+    let o = np_o();
+    hd_zero(o + 4, 32);
+    store8(o + 35, code & 255);
     np_out_len = 36;
     return NP_REV;
 }
