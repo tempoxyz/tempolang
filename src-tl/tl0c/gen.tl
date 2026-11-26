@@ -220,9 +220,39 @@ var rc_save_base: u64;
     return 0;
 }
 
+// rax = v (a number or const); a store right after takes v itself.
+var t0_im_end: u64;
+var t0_im_v: u64;
+@total fn t0_imm(v: u64) -> u64 {
+    asm_mov_imm(RAX, v);
+    t0_ub_set(v);
+    t0_im_end = 0;
+    if v < 0x80000000 {
+        t0_im_end = asm_len;
+        t0_im_v = v;
+    }
+    return 0;
+}
+
 // The local at d = rax.
 @total fn t0_loc_store(d: u64) -> u64 {
     let r = rc_use(d);
+    if t0_im_end != 0 && t0_im_end == asm_len && asm_bound_at != asm_len + 1 && asm_len >= 5 && asm_code[asm_len - 5] == 0xb8 {
+        // rax = imm32 just before (5 bytes): mov the local, imm32 instead,
+        // and rax holds nothing known.
+        asm_len = asm_len - 5;
+        t0_im_end = 0;
+        t0_ub_end = 0;
+        t0_st_end = 0;
+        if r == 0 {
+            asm_b3(0x48, 0xc7, 0x85);
+            asm_u32(d);
+            asm_u32(t0_im_v);
+        } else {
+            asm_mov_imm(r - 1, t0_im_v);
+        }
+        return 0;
+    }
     if r == 0 {
         asm_frame_store(d);
     } else {
@@ -526,8 +556,7 @@ var rc_save_base: u64;
             fail_at(1, 0);
         }
         if cn_def[s] {
-            asm_mov_imm(RAX, cn_val[s]);
-            t0_ub_set(cn_val[s]);
+            t0_imm(cn_val[s]);
             return 0;
         }
         let g = t0_gscalar(s);
@@ -2442,8 +2471,7 @@ var r2_end: u64;
         fail_at(1, 0);
     }
     if tok_kind[p] == TK_NUM {
-        asm_mov_imm(RAX, tok_val[p]);
-        t0_ub_set(tok_val[p]);
+        t0_imm(tok_val[p]);
         tp = p + 1;
     } else if eat_p(P_LP) {
         k = gen_expr(dep - 1, 1);
@@ -3756,7 +3784,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     let fd = gen_slot();
     let counted = t0_counted(j, fv);
     if counted == 0 {
-        asm_mov_imm(RAX, fv);
+        t0_imm(fv);
         t0_loc_store(fd);
     }
     let head = asm_label();
@@ -4146,6 +4174,7 @@ fn gen_func(i: u64) -> u64 {
     asm_n_fixups = a_fix;
     t0_cc_end = 0;
     t0_st_end = 0;
+    t0_im_end = 0;
     rc_mode = 0;
     rc_assign();
     rc_save_base = slots;
