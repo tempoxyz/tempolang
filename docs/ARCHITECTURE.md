@@ -2937,6 +2937,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/datadir_tool.tl` | `dt_argv` | argv builtin: argument i into the 4200-byte dt_av, at most 4095 bytes; its length |
 | `src-tl/store/drivers/r3_bench.tl` | `b_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte b_arg; its length |
 | `src-tl/store/drivers/r3_bench.tl` | `b_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte b_ts; nanoseconds |
+| `src-tl/store/drivers/r3_bench.tl` | `b_nap` | raw syscall: nanosleep of ns nanoseconds (below 1 s) on its own 16-byte b_nts |
 | `src-tl/store/drivers/r3_dst.tl` | `d_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte d_arg; its length |
 | `src-tl/store/drivers/r3_lines.tl` | `l_argv` | the argv intrinsic: at most 76 bytes of argument i into the 80-byte l_arg; its length |
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_use_arg` | simdisk.tl or filedisk.tl's sd_use_arg (@legacy): program argument i, when given, is the device's path |
@@ -3061,6 +3062,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3_sys.tl` | `r3s_kill` | raw syscall: kill(pid, sig): no buffers |
 | `src-tl/store/r3_sys.tl` | `r3s_huge` | raw syscall: madvise(a, n, MADV_HUGEPAGE) on the caller's n-byte span at a: a hint that changes no contents |
 | `src-tl/store/r3_sys.tl` | `r3s_populate` | raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a: faults the pages in (zero, as they were); its result is ignored |
+| `src-tl/store/r3_sys.tl` | `r3s_cpu` | raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte r3s_cs; this process's CPU time in nanoseconds |
 | `src-tl/store/simdisk.tl` | `sd_bread` | simdisk.tl's sd_read (@legacy): SD_BPAGE bytes at off into the caller's buffer p; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |

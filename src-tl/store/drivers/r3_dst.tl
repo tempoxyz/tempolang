@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -18,7 +18,8 @@
 // the model's; prints "r3_dst seed= R= blocks= ops= ok= bad= first_bad="
 // and exits 1 on any mismatch. MASK (bits; 0 all) limits the operations:
 // 1 entry writes, 2 new slots, 4 account updates, 8 new accounts, 16
-// deletes, 32 re-creations. CANARY 1..3 plants an engine bug
+// deletes, 32 re-creations. AHK: the hash-ahead depth cutoff (store/r3.tl
+// r3_config_ahead; default the engine's). CANARY 1..3 plants an engine bug
 // (store/r3.tl r3_config), which must make a root differ.
 
 const DA = 1024;          // accounts
@@ -953,6 +954,9 @@ fn main() -> u64 {
     d_leaves = d_num(7, 1);
     let lag = d_num(8, 0);
     d_mask = d_num(9, 0);
+    if argc() > 10 {
+        r3_config_ahead(d_num(10, 5));
+    }
     d_rng = rotl(seed, 23) ^ 88172645463325252 ^ seed;
     keccak_use_jit();
     mm_init();

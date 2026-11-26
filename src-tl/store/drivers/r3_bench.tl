@@ -3,7 +3,7 @@
 // ring update (ring[ptr]) and a delete (seen[old], W transactions back),
 // plus BAL balance writes into T token tries, and 3 fee writes a block.
 //
-//   r3_bench R TXS BLOCKS RING WINDOW BLOAT HOLDERS FLUSH SEED [LAG]
+//   r3_bench R TXS BLOCKS RING WINDOW BLOAT HOLDERS FLUSH SEED [LAG [PACE [AHK]]]
 //
 // R workers (0: inline). The nonce trie is filled first (RING ring slots
 // and WINDOW seen entries, in unmeasured blocks of 262,144 writes). The
@@ -16,7 +16,12 @@
 // line per block and a summary: close-to-root ms (median, p90, max),
 // writes, the executor's ns per transaction in the ring calls, and the
 // workers' CPU per transaction (apply, hash-ahead, phase 1, phase 2) from
-// their stats. LAG 1 writes block n + 1 before reading root n.
+// their stats. LAG 1 writes block n + 1 before reading root n. PACE: the
+// block time in ms the producer spreads each block's writes over (sleeping
+// between 256-transaction chunks; 0: as fast as it can), as transactions
+// arrive in a node, so close-to-root is the work left at the close rather
+// than a backlog. cpu_us_tx is the workers' process CPU (not wall) per
+// transaction. AHK: the hash-ahead depth cutoff (r3_config_ahead).
 
 const BT = 4;              // tokens
 var b_tok: [u8; 128];      // token owner keys
@@ -238,6 +243,18 @@ var b_lvk: [u8; 32];
     return 0;
 }
 
+var b_nts: [u8; 16];
+
+@trusted("raw syscall: nanosleep of ns nanoseconds (below 1 s) on its own 16-byte b_nts") fn b_nap(ns: u64) -> u64 {
+    if ns >= 1000000000 {
+        return 0;
+    }
+    store64(bufaddr(b_nts), 0);
+    store64(bufaddr(b_nts) + 8, ns);
+    syscall6(35, bufaddr(b_nts), 0, 0, 0, 0, 0);
+    return 0;
+}
+
 @total fn b_sort_lat(n: u64) -> u64 {
     let i = 1;
     while i < n && i < 4096 fuel 4096 {
@@ -290,18 +307,18 @@ var b_lvk: [u8; 32];
     return s;
 }
 
-var b_words: [u8; 400] = "r3_bench block=| writes=| root_ms=| exec_ns_tx=|r3_bench R=| txs=| blocks=| ring=| window=| bloat=| holders=| flush=| root_ms_med=| p90=| max=| exec_ns_tx=| worker_us_tx apply=| ahead=| phase1=| phase2=| total=| hashes_tx=| reveals=| live_mib=| fill_s=|";
+var b_words: [u8; 480] = "r3_bench block=| writes=| root_ms=| exec_ns_tx=|r3_bench R=| txs=| blocks=| ring=| window=| bloat=| holders=| flush=| root_ms_med=| p90=| max=| exec_ns_tx=| worker_us_tx apply=| ahead=| phase1=| phase2=| total=| hashes_tx=| reveals=| live_mib=| fill_s=| cpu_us_tx=| pace_ms=| deferred_tx=|";
 
 @total fn b_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 400 && w < k fuel 400 {
+    while i < 480 && w < k fuel 480 {
         if b_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 400 && b_words[i] != '|' fuel 400 {
+    while i < 480 && b_words[i] != '|' fuel 480 {
         put(b_words[i]);
         i = i + 1;
     }
@@ -319,6 +336,10 @@ fn main() -> u64 {
     let flush = b_num(8, 65536);
     b_seed = b_num(9, 1);
     let lag = b_num(10, 0);
+    let pace = b_num(11, 0) % 100000;
+    if argc() > 12 {
+        r3_config_ahead(b_num(12, 5));
+    }
     if ring == 0 || holders == 0 || blocks > 4000 {
         return 2;
     }
@@ -415,6 +436,14 @@ fn main() -> u64 {
                 wb = wadd(wb, 1);
             }
             k = k + 1;
+            if pace != 0 && k % 256 == 0 && txs > 0 {
+                // where the block should be: k / txs of pace ms
+                let due = (pace * 1000000 / txs) * k;
+                let el = wsub(b_now(), te);
+                if el < due {
+                    b_nap(wsub(due, el));
+                }
+            }
         }
         let f = 0;
         while f < 3 fuel 3 {
@@ -454,14 +483,16 @@ fn main() -> u64 {
     if ntx == 0 {
         ntx = 1;
     }
+    r3_stop();
+    let live = b_ws(rr, 7);
+    let cpu = wsub(b_ws(rr, 10), b_sv[10]);
+    let dfr = wsub(b_ws(rr, 11), b_sv[11]);
     let ap = wsub(b_ws(rr, 4), b_sv[4]);
     let ah = wsub(b_ws(rr, 9), b_sv[9]);
     let p1 = wsub(b_ws(rr, 0), b_sv[0]);
     let p2 = wadd(wsub(b_ws(rr, 2), b_sv[2]), wsub(b_ws(rr, 3), b_sv[3]));
     let hs = wsub(b_ws(rr, 5), b_sv[5]);
     let rv = wsub(b_ws(rr, 6), b_sv[6]);
-    let live = b_ws(rr, 7);
-    r3_stop();
     b_sort_lat(n);
     b_word(4);
     put_num(r);
@@ -507,6 +538,12 @@ fn main() -> u64 {
     put_num(live / 8192);
     b_word(24);
     put_num(fill_ns / 1000000000);
+    b_word(25);
+    b_put_ms(b_milli(cpu, ntx));
+    b_word(26);
+    put_num(pace);
+    b_word(27);
+    put_num(dfr / ntx);
     put(10);
     flush();
     return 0;

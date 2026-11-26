@@ -6,7 +6,8 @@
 #    leaves); blocks of slot writes, same-value writes, deletes, new slots,
 #    account updates, new, deleted and re-created accounts; every root
 #    against store/mpt_mem.tl's root of the model from scratch, at R = 0
-#    (inline) .. 16 workers, hashing at the close or every few writes,
+#    (inline) .. 16 workers, hashing at the close or every few writes
+#    (hash-ahead depth cutoffs 0, 2, 5),
 #    roots read at once or one block behind (pipelined closes);
 #  - one-block runs of ~100k writes;
 #  - canaries 1..3 (a missed dirty bit, a stale extension reference, a
@@ -38,9 +39,12 @@ while [ $s -le "$SEEDS" ]; do
         f=$(( (s + r) % 3 * 5 ))
         lv=$(( (s + r) % 3 ))
         lag=$(( (s + r / 2) % 2 ))
-        out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $lv $lag 2>&1); rc=$?
+        set -- 0 2 5
+        shift $(( (s * 2 + r) % 3 ))
+        ahk=$1
+        out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $lv $lag 0 $ahk 2>&1); rc=$?
         runs=$((runs + 1))
-        case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL rc=$rc seed=$s R=$r flush=$f leaves=$lv lag=$lag: $out"; fail=1 ;; esac
+        case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL rc=$rc seed=$s R=$r flush=$f leaves=$lv lag=$lag ahk=$ahk: $out"; fail=1 ;; esac
     done
     s=$((s + 1))
 done

@@ -40,6 +40,22 @@
 // the branch without revealing: a stub's extension path comes from its
 // sample key and its branch reference never changes.
 //
+// The contract (docs/ENGINE.md "Root engine contract"; docs/engine/r3.md):
+//   executor   r3_start(R, inline, flush_ops) once, before other shared
+//              state is mapped; per write r3_slot(keccak(addr), keccak(slot),
+//              value32) (zero deletes), r3_acct(keccak(addr), nonce, bal32,
+//              codehash32, cc32) for every account whose fields changed or
+//              that is new, r3_delacct(keccak(addr)) for a removed account
+//              (storage too); r3_close(N) in order; r3_root(N, out32) waits
+//              (0, or a worker's error); block N+1's writes may precede it.
+//   provider   r3p_sum(st, owner32, key32, d, out288) and r3p_leaves(st,
+//              owner32, key32, d, buf, cap), linked in by the store and
+//              called in the workers: what lies under a key prefix, from
+//              any state at or after the engine's base (r3_start), since
+//              the engine asks only about prefixes it never wrote.
+// Hash-ahead: every flush_ops writes a worker hashes its dirty nodes below
+// depth r3_ahk (R3_AHK); the close does the rest, once.
+//
 // The layout of every buffer is below; r3_sys.tl holds the syscalls.
 
 const R3_HALT = 87;
@@ -1516,7 +1532,16 @@ var r3_stp: [u64; 4194304];
             }
         } else if k == R3_K_BRANCH {
             let m = r3_g(x, R3_W_MASK);
-            if ((hd >> 8) & 1) == 1 || m != 0 {
+            // a hash-ahead pass leaves the branches above depth r3_ahk
+            // dirty (their masks kept) for the close: every pass would
+            // rehash them, and the close's pass does them once
+            let defer = 0;
+            if r3_inahead == 1 && bx < r3_ahk {
+                defer = 1;
+            }
+            if defer == 1 {
+                r3_ndefer = wadd(r3_ndefer, 1);
+            } else if ((hd >> 8) & 1) == 1 || m != 0 {
                 r3_jbranch(x, d | (bx << 16), 0, par);
             } else if rdep != d || force == 1 {
                 r3_jbranch(x, d | (bx << 16), 1, par);
@@ -1531,7 +1556,9 @@ var r3_stp: [u64; 4194304];
                 }
                 i = i + 1;
             }
-            r3_s(x, R3_W_MASK, 0);
+            if defer == 0 {
+                r3_s(x, R3_W_MASK, 0);
+            }
         } else {
             return r3_halt(R3_HALT + 39);
         }
@@ -1695,6 +1722,8 @@ var r3_stp: [u64; 4194304];
 }
 
 // Collect the dirty slots of root block rb (r3_run_jobs hashes them).
+// (A hash-ahead pass keeps the root block's mask: the slots' top branches
+// may be deferred to the close.)
 @total fn r3_collect_rb(rb: u64) -> u64 {
     let m = r3_g(rb, R3_W_MASK);
     let n = 0;
@@ -1704,10 +1733,17 @@ var r3_stp: [u64; 4194304];
         }
         n = n + 1;
     }
-    r3_s(rb, R3_W_MASK, 0);
-    r3_s(rb, R3_W_XM, r3_g(rb, R3_W_XM) | m);
+    if r3_inahead == 0 {
+        r3_s(rb, R3_W_MASK, 0);
+        r3_s(rb, R3_W_XM, r3_g(rb, R3_W_XM) | m);
+    }
     return 0;
 }
+
+var r3_inahead: u64;      // 1 during a hash-ahead pass
+var r3_ahk: u64;          // its depth cutoff (r3_config_ahead; R3_AHK by default)
+var r3_ndefer: u64;       // branches deferred to the close (counted)
+const R3_AHK = 4;          // dev Hand, 3M ring: 4 -> 17 ms close-to-root, 5 -> 37, 6 -> 109
 
 // ---- summaries: a slot's reference at depth 1 and its root at depth 0 ----
 
@@ -2378,6 +2414,8 @@ fn r3_close_end(c: R3Combined, q: u64, bn: u64) -> u64 {
     r3_stat[6] = r3_reveals;
     r3_stat[7] = r3_live;
     r3_stat[8] = wadd(r3_stat[8], 1);
+    r3_stat[10] = r3s_cpu();
+    r3_stat[11] = r3_ndefer;
     let s = 0;
     while s < 16 fuel 16 {
         r3_shw(1024 * (r3_w & 15) + 448 + 8 * s, r3_stat[s]);
@@ -2547,12 +2585,14 @@ var r3_wkk: [u64; 64];
         }
         if r3_flush_ops != 0 && r3_ops >= r3_flush_ops {
             let tf = r3s_now();
+            r3_inahead = 1;
             let i = 0;
             while i < r3_ntl && i < R3_TCAP fuel 1048576 {
                 r3_collect_rb(r3_tl[i]);
                 i = i + 1;
             }
             r3_run_jobs();
+            r3_inahead = 0;
             r3_ops = 0;
             let df = wsub(r3s_now(), tf);
             tfl = wadd(tfl, df);
@@ -2644,6 +2684,9 @@ var r3_wkk: [u64; 64];
         r3_r = 1;
     }
     r3_flush_ops = flush_ops;
+    if r3_ahset == 0 {
+        r3_ahk = R3_AHK;
+    }
     if r3_spin == 0 {
         r3_spin = 20000;
     }
@@ -2679,6 +2722,18 @@ var r3_wkk: [u64; 64];
 }
 
 // Tests and tuning: a canary (1..3) or the idle spin before sleeping.
+// The hash-ahead passes' depth cutoff: branches above depth k wait for the
+// close (0: none wait; tests vary it).
+@total fn r3_config_ahead(k: u64) -> u64 {
+    if k <= 64 {
+        r3_ahk = k;
+        r3_ahset = 1;
+    }
+    return 0;
+}
+
+var r3_ahset: u64;
+
 @total fn r3_config(canary: u64, spin: u64) -> u64 {
     r3_canary = canary;
     if spin != 0 {
@@ -2836,7 +2891,8 @@ var r3_wkk: [u64; 64];
 }
 
 // Worker w's stat k (ns in apply / phase1 / barrier / phase2 / root, hashes,
-// reveals, live units, closes, mid-block flush ns).
+// reveals, live units, closes, mid-block flush ns, process CPU ns at the
+// last close, branches deferred by hash-ahead passes).
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
     if w >= R3_WMAX || k >= 16 {
         return 0;

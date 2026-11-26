@@ -79,3 +79,10 @@ var r3s_ws: [u8; 16];
     syscall6(28, a, n, 23, 0, 0, 0);
     return 0;
 }
+
+@trusted("raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte r3s_cs; this process's CPU time in nanoseconds") fn r3s_cpu() -> u64 {
+    syscall6(228, 2, bufaddr(r3s_cs), 0, 0, 0, 0);
+    return load64(bufaddr(r3s_cs)) * 1000000000 + load64(bufaddr(r3s_cs) + 8);
+}
+
+var r3s_cs: [u8; 16];
