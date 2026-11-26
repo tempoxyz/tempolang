@@ -47,7 +47,7 @@
 const TA_HDR = 64;
 const TA_ACC = 176;
 const TA_SLOT = 136;
-const TA_CAP = 268435456;     // buffer (virtual; touched as used)
+const TA_CAP = 268435456;     // buffer (populated at its map: MAP_POPULATE)
 const TA_FLUSH = 262144;      // executor: write once this much is buffered
 // TL_TA_HOLD=1: node/import.tl ta_hold
 const TA_RQH = 304;           // receipts section head: receipts root, bloom, count, 0
@@ -259,8 +259,8 @@ var ta_tk: [u8; 16];          // writer: a token (position, bytes)
         return 0;
     }
     if ta_buf == 0 {
-        // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE: the ring the verifier reads
-        ta_buf = syscall6(9, 0, TA_CAP, 3, 0x4021, wsub(0, 1), 0);
+        // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE | MAP_POPULATE: the ring the verifier reads
+        ta_buf = syscall6(9, 0, TA_CAP, 3, 0xc021, wsub(0, 1), 0);
         if slt(ta_buf, 0) == 1 {
             ta_buf = 0;
             return 1;
@@ -339,7 +339,7 @@ var ta_tk: [u8; 16];          // writer: a token (position, bytes)
         // committer checks the receipts (imp_rq_start)
         imp_rq_dis = 0;
         if ta_rbuf == 0 {
-            ta_rbuf = syscall6(9, 0, TA_CAP, 3, 0x4021, wsub(0, 1), 0);
+            ta_rbuf = syscall6(9, 0, TA_CAP, 3, 0xc021, wsub(0, 1), 0);
         }
         store64(fds, 0);
         if slt(ta_rbuf, 0) == 0 && syscall6(293, fds, 0x80000, 0, 0, 0, 0) == 0 {
