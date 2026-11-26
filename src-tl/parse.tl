@@ -281,6 +281,10 @@ var s_d: [u64; MAX_STMTS];
 var s_e: [u64; MAX_STMTS];
 var s_f: [u64; MAX_STMTS];
 var s_next: [u64; MAX_STMTS];
+// A walk (statement kind 4 with s_b NIL, walk_stmt): s_wh the expression
+// of its head cell, s_wn its next map's state.
+var s_wh: [u64; MAX_STMTS];
+var s_wn: [u64; MAX_STMTS];
 @capacity(MAX_STMTS, drop) var n_stmts: u64;
 
 // Atom kinds: 0 cmp (op, l, r), 1 addr (eq, a, b).
@@ -2171,6 +2175,28 @@ fn block() -> u64 {
 
 var pc_for: [u8; 8] = "for";
 var pc_in: [u8; 8] = "in";
+var pc_walk: [u8; 16] = "walkfromnext";
+
+// 1 if token t is the identifier walk (w 0), from (w 1) or next (w 2):
+// words of walk statements, not reserved (names elsewhere).
+@total fn tok_is_walk(t: u64, w: u64) -> u64 {
+    if t >= MAX_TOKS || tk_tag[t] != T_IDENT || w > 2 {
+        return 0;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if e < s || e - s != 4 || s > PA_SRC4 {
+        return 0;
+    }
+    let i = 0;
+    while i < 4 fuel 4 {
+        if src[s + i] != pc_walk[w * 4 + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
 
 // 1 if token t is the identifier for (w 0) or in (w 1): words of for loops,
 // not reserved (names elsewhere).
@@ -2342,6 +2368,112 @@ fn for_stmt(first: u64, line: u64) -> u64 {
     return s;
 }
 
+// lang3: 'walk v from CELL next NEXT { ... }': a linked list's walk, at the
+// op body's top level and not nested, as a for loop. CELL is a u128 state
+// cell (its value the first link), NEXT a map[u128] u128 state or a u128
+// scalar; v is a fresh u128 parameter, in scope in the body alone, and the
+// body runs for v = CELL, then NEXT[v] (or NEXT, read after the body, which
+// set it: a ghost the body writes from the layout it read) while v is not
+// 0. The body reads no
+// earlier local (the checker checks it as an op of its own, from any state
+// the invariants admit, as a for loop's). Statement kind 4 as a for loop's,
+// with s_b NIL, s_wh CELL's expression and s_wn NEXT.
+fn walk_stmt(first: u64, line: u64) -> u64 {
+    if in_for || blk_depth != 1 {
+        fail_m(K_TYPE, line, 69, first, 0);
+    }
+    pa_next();
+    let vt = expect(T_IDENT);
+    if !lang2 || !tok_is_walk(pos, 1) {
+        fail_m(K_TYPE, line, 81, pos, 0);
+    }
+    pa_next();
+    let ht = pos;
+    let h = expr();
+    if h >= MAX_EXPRS || ht >= MAX_TOKS || vt >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    if (ek[h] != 3 && ek[h] != 4) || e_a[h] >= MAX_STATES {
+        fail_m(K_TYPE, tk_line[ht], 81, ht, 0);
+    }
+    if st_u128[e_a[h]] != 1 || st_ext[e_a[h]] {
+        fail_m(K_TYPE, tk_line[ht], 81, ht, 0);
+    }
+    if !tok_is_walk(pos, 2) {
+        fail_m(K_TYPE, line, 81, pos, 0);
+    }
+    pa_next();
+    let nt = expect(T_IDENT);
+    if nt >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    let ns = find_state(tk_s[nt], tk_e[nt]);
+    if ns == NIL || ns >= MAX_STATES {
+        fail_m(K_TYPE, tk_line[nt], 81, nt, 0);
+    }
+    if (st_kind[ns] != 0 && (st_kind[ns] != 1 || st_k0ty[ns] != 4)) || st_u128[ns] != 1 || st_ext[ns] {
+        fail_m(K_TYPE, tk_line[nt], 81, nt, 0);
+    }
+    if find_local(tk_s[vt], tk_e[vt]) != NIL || find_param(tk_s[vt], tk_e[vt]) != NIL || find_state(tk_s[vt], tk_e[vt]) != NIL || find_const(tk_s[vt], tk_e[vt]) != NIL || find_arr(tk_s[vt], tk_e[vt]) != NIL {
+        fail_m(K_NAME, tk_line[vt], 4, vt, 0);
+    }
+    if cur_np >= MAX_PARAMS {
+        fail_m(K_LIMIT, line, 12, first, 0);
+    }
+    if n_pa >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let ek2 = n_pa;
+    pa_s[ek2] = tk_s[vt];
+    pa_e[ek2] = tk_e[vt];
+    pa_ty[ek2] = 4;
+    pa_lab[ek2] = 0;
+    pa_role[ek2] = 2;
+    pa_alen[ek2] = 0;
+    n_pa = n_pa + 1;
+    let ep = cur_np;
+    cur_np = cur_np + 1;
+    let nl0 = cur_nl;
+    let i = 0;
+    while i < nl0 fuel MAX_LOCALS {
+        if cur_l0 + i >= MAX_ALL_LOCALS {
+            fail(K_LIMIT, 0);
+        }
+        if la_hid[cur_l0 + i] == 0 {
+            la_hid[cur_l0 + i] = 2;
+        }
+        i = i + 1;
+    }
+    let head_end = tk_s[pos];
+    in_for = 1;
+    let body = block();
+    in_for = 0;
+    i = 0;
+    while i < cur_nl fuel MAX_LOCALS {
+        if cur_l0 + i >= MAX_ALL_LOCALS {
+            fail(K_LIMIT, 0);
+        }
+        if i < nl0 && la_hid[cur_l0 + i] == 2 {
+            la_hid[cur_l0 + i] = 0;
+        }
+        if i >= nl0 {
+            la_hid[cur_l0 + i] = 1;
+        }
+        i = i + 1;
+    }
+    pa_role[ek2] = 3;
+    let s = add_stmt(4, line, tk_s[first], trim_end(tk_s[first], head_end));
+    s_a[s] = ep;
+    s_b[s] = NIL;
+    s_c[s] = body;
+    s_d[s] = has_require(body);
+    s_e[s] = op_wmask(body);
+    s_f[s] = first;
+    s_wh[s] = h;
+    s_wn[s] = ns;
+    return s;
+}
+
 fn stmt() -> u64 {
     let first = pos;
     if first >= MAX_TOKS {
@@ -2396,6 +2528,9 @@ fn stmt() -> u64 {
     }
     if tok_is_for(first, 0) && tk_tag[peek_at(1)] == T_IDENT && tok_is_for(peek_at(2), 1) {
         return for_stmt(first, line);
+    }
+    if tok_is_walk(first, 0) && tk_tag[peek_at(1)] == T_IDENT && tok_is_walk(peek_at(2), 1) {
+        return walk_stmt(first, line);
     }
     if is_kw(first, W_IF) {
         pa_next();

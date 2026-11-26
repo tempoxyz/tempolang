@@ -5923,7 +5923,8 @@ fn ck_count_state(prev: u64, fs: u64) -> u64 {
     return st;
 }
 
-// The op's body, then (lang3) each for loop's body as an entry of its own:
+// The op's body, then (lang3) each for loop's or walk's body as an entry of
+// its own (a walk's cursor a fresh u128 parameter):
 // the loop's element a fresh parameter and the state any the invariants
 // admit, which the paths before the loop and each iteration (the body's
 // own path ends) preserve, so they hold at every iteration's start. A
@@ -5945,7 +5946,11 @@ fn run_case() -> u64 {
     let fk = 0;
     while fk < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
         if sk[s] == 4 {
-            ck_lcount = ck_count_state(prev, s);
+            // a walk (s_b NIL) has no array whose length bounds a count
+            ck_lcount = NIL;
+            if s_b[s] != NIL {
+                ck_lcount = ck_count_state(prev, s);
+            }
             if ck_lcount != NIL {
                 let ap = s_b[s];
                 let pb = op_p0[ck_op];

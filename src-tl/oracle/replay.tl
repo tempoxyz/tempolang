@@ -746,8 +746,8 @@ fn native_mirror() -> u64 {
         return 0;
     }
     let i = 0;
-    // jr_n reaches MAX_STMTS + 1 (interp.tl journal: @range(65537))
-    while i < jr_n fuel 65537 {
+    // jr_n reaches MAX_STMTS + IT_WALK_JR + 1 (interp.tl journal: @range(81922))
+    while i < jr_n fuel 81922 {
         let e = blk_at(IP_JR, i * JR_WORDS * 8);
         let j = 0;
         while j < 4 fuel 4 {

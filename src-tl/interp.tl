@@ -46,11 +46,17 @@ const STOP_UNDERFLOW = 3;
 // lang3: a DivV by zero (a checked program never divides by zero).
 const STOP_DIVZERO = 4;
 
+// A walk past IT_WALK_FUEL links, or whose writes would fill the journal (a
+// cycle, which the reference walks until its gas runs out), reverts with the
+// walk's token as its name.
+const IT_WALK_FUEL = 65536;
+const IT_WALK_JR = 16384;
+
 @range(140737488355328) var tab: u64;
 @range(134217728) var tab_cap: u64;
 @range(134217728) var tab_used: u64;
 @range(140737488355328) var jr: u64;
-@range(65537) var jr_n: u64;
+@range(81922) var jr_n: u64;
 @range(140737488355328) var vs: u64;
 @range(65537) var vs_n: u64;
 // The journal's and value stack's sizes in bytes, as allocated; the table
@@ -76,9 +82,11 @@ fn interp_init() -> u64 {
     tab_cap = 64;
     tab = ip_alloc(tab_cap * ENT_WORDS * 8);
     tab_used = 0;
-    // Each statement runs at most once per operation (tl has no loops), so
-    // the journal and the value stack never outgrow these.
-    let jb = (n_stmts + 1) * JR_WORDS * 8 + IP_PAD;
+    // Each statement runs at most once per operation, a for loop's or a
+    // walk's body once per element or link: the journal has IT_WALK_JR
+    // entries more, which a walk stops short of (a for loop's arrays are
+    // short), and the value stack never outgrows its size.
+    let jb = (n_stmts + 1 + IT_WALK_JR) * JR_WORDS * 8 + IP_PAD;
     let vb = (n_exprs + 1) * 32 + IP_PAD;
     jr = ip_alloc(jb);
     jr_bytes = jb;
@@ -777,7 +785,7 @@ fn it_eval_cond(a0: u64, n: u64) -> u64 {
 
 fn journal(s: u64) -> u64 {
     let n = jr_n;
-    if n > MAX_STMTS {
+    if n > MAX_STMTS + IT_WALK_JR {
         fail(K_LIMIT, 0);
     }
     let e = blk_at(IP_JR, n * JR_WORDS * 8);
@@ -923,6 +931,53 @@ fn exec_block(s: u64) -> u64 {
                 fail(K_LIMIT, 0);
             }
             st_put(s_b[s], IS_K0, IS_K1, IS_V);
+        } else if k == 4 && s_b[s] == NIL {
+            // a walk (lang3, parse.tl walk_stmt): the cursor (argument s_a)
+            // the head cell s_wh's value, then the body and the cursor
+            // NEXT[cursor] (s_wn) while it is not 0
+            let ep = s_a[s];
+            if ep >= IS_LOC - IS_ARG {
+                fail(K_LIMIT, 0);
+            }
+            it_eval(s_wh[s]);
+            if stop != STOP_NONE {
+                return 0;
+            }
+            pop(IS_V);
+            let n = 0;
+            while n < IT_WALK_FUEL && jr_n < IT_WALK_JR && (limb[IS_V * 4] != 0 || limb[IS_V * 4 + 1] != 0 || limb[IS_V * 4 + 2] != 0 || limb[IS_V * 4 + 3] != 0) fuel IT_WALK_FUEL {
+                let q = 0;
+                while q < 4 fuel 4 {
+                    limb[(IS_ARG + ep) * 4 + q] = limb[IS_V * 4 + q];
+                    q = q + 1;
+                }
+                exec_block_d(dep - 1, s_c[s]);
+                if stop != STOP_NONE {
+                    return 0;
+                }
+                q = 0;
+                while q < 4 fuel 4 {
+                    limb[IS_K0 * 4 + q] = limb[(IS_ARG + ep) * 4 + q];
+                    q = q + 1;
+                }
+                if st_kind[s_wn[s]] == 0 {
+                    // a scalar NEXT the body set
+                    u_zero(IS_K0);
+                }
+                u_zero(IS_K1);
+                st_get(IS_V, s_wn[s], IS_K0, IS_K1);
+                n = n + 1;
+            }
+            if limb[IS_V * 4] != 0 || limb[IS_V * 4 + 1] != 0 || limb[IS_V * 4 + 2] != 0 || limb[IS_V * 4 + 3] != 0 {
+                let t = s_f[s];
+                if t >= MAX_TOKS {
+                    fail(K_LIMIT, 0);
+                }
+                stop = STOP_REVERT;
+                stop_s = tk_s[t];
+                stop_e = tk_e[t];
+                return 0;
+            }
         } else if k == 4 {
             // a for loop (lang3): the body once per element of the array
             // argument s_b (it_arr_set's), the element in argument s_a
