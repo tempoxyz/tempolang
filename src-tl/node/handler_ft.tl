@@ -231,38 +231,42 @@ fn hd_ftc_use(e: u64) -> u64 {
 // of the transaction's bytes and its sender alone. Once a block's senders
 // are recovered (node/import.tl imp_execute1 calls hd_ftk_block where it
 // sets hd_hx_t0 and hd_hx_n), hd_ftk_block hashes both for every decoded
-// 0x76 transaction whose payload hd_ftp_sigpay writes (the bytes hd_aa
-// hashes, HD_FTDBG checks them against tx_sigenc's), HD_FTK_B messages a
-// keccak256_many call (eight at once on AVX-512, the same digests as
-// keccak256), into a record per transaction that keeps the sender it
-// hashed. hd_aa takes a record's hash (hd_ftk_hh) only within the block it
-// was made for (hd_hx_t0 and hd_hx_n as hd_ftk_block set them; it runs at
-// every block's start, so no record outlives its block), for the same pool
-// slot (a block's slots are not rewritten while it runs; only decoded
-// slots, K_TX, are hashed, never one dec_txl would still decode) and the
-// same sender bytes; hd_ftn_mark takes a seen slot (hd_ftk_seen) only for
-// the same hash. Anything else hashes as before. Nothing else changes: the
-// encoder (its buffer, which hd_aa reads nothing from after its hash) and
-// sh_chain (which tx_sigenc sets before every read) are scratch, and with
-// enc_fault set (the canonicality canaries, which count every header the
-// encoder writes) nothing is hashed ahead.
+// 0x76 transaction whose payload hd_ftp_parse finds in its bytes (the
+// payload hd_ftp_sigpay writes and hd_aa hashes; HD_FTDBG checks it against
+// tx_sigenc's), HD_FTK_B messages a keccak256_many call (eight at once on
+// AVX-512, the same digests as keccak256), into a record per transaction
+// that keeps the sender it hashed and the serial of the call that made it.
+// hd_aa takes a record's hash (hd_ftk_hh) only within the block it was made
+// for (the current serial, and hd_hx_t0 and hd_hx_n as hd_ftk_block set
+// them; it runs at every block's start), for the same pool slot (a block's
+// slots are not rewritten while it runs; only decoded slots, K_TX, are
+// hashed, never one dec_txl would still decode) and the same sender bytes;
+// hd_ftn_mark takes a seen slot (hd_ftk_seen) only for the same hash.
+// Anything else hashes as before. Nothing else changes: the encoder (its
+// buffer, which hd_aa reads nothing from after its hash) and sh_chain
+// (which tx_sigenc sets before every read) are scratch, and with enc_fault
+// set (the canonicality canaries, which count every header the encoder
+// writes) nothing is hashed ahead.
 // The ring slots keccak256(pad32(ptr) || pad32(HD_RING)) depend on the
 // pointer alone: hd_ftk_ring hashes HD_FTK_RN consecutive ones at a time.
 const HD_FTK_MAX = 65536;      // IMP_MAX_TX
-const HD_FTK_REC = 96;         // hash (0..32), seen slot (32..64), sender (64..84), ok (88)
-const HD_FTK_OK = 88;
-const HD_FTK_RECB = 6291456;   // HD_FTK_MAX * HD_FTK_REC
+// A record: the hash (0..32), pad32(HD_SEEN) (32..64: the seen slot's
+// preimage is 0..64), the seen slot (64..96), the sender (96..116) and the
+// serial that made it (120..128; 0 never).
+const HD_FTK_REC = 128;
+const HD_FTK_RECB = 8388608;   // HD_FTK_MAX * HD_FTK_REC
 const HD_FTK_SB = 2097152;     // HD_FTK_MAX * 32: the senders' block
 const HD_FTK_B = 256;          // messages a keccak256_many call
 const HD_FTK_PS = 512;         // bytes a message
 const HD_FTK_PB = 131072;      // HD_FTK_B * HD_FTK_PS
-const HD_FTK_AB = 8192;        // srcs, lens, dsts and record index: 4 * HD_FTK_B words
+const HD_FTK_AB = 8192;        // srcs, lens, dsts and records: 4 * HD_FTK_B words
 const HD_FTK_RN = 64;          // ring slots hashed at a time
 const HD_FTK_QB = 2048;        // HD_FTK_RN * 32
 var hd_ftk_r: u64;             // records (mmap'd)
 var hd_ftk_p: u64;             // messages
 var hd_ftk_a: u64;             // keccak256_many's arrays
 var hd_ftk_q: u64;             // ring slots
+var hd_ftk_ser: u64;           // hd_ftk_block's calls
 var hd_ftk_t0: u64;            // the block's first pool slot
 var hd_ftk_n: u64;             // its transactions (0: no records)
 var hd_ftk_cur: u64;           // record index + 1 hd_ftk_hh last took
@@ -307,53 +311,28 @@ var hd_ftk_nmk: u64;           // stats: records made
     return mem_sl(hd_ftkr(), HD_FTK_RECB, k * HD_FTK_REC, HD_FTK_REC);
 }
 
-// Message slot i of the batch (i < HD_FTK_B).
-@span(return, HD_FTK_PS) @pre(i < HD_FTK_B) fn hd_ftk_msg(i: u64) -> u64 {
-    return mem_sl(hd_ftkp(), HD_FTK_PB, i * HD_FTK_PS, HD_FTK_PS);
-}
-
-// Message i of the batch: n bytes at src, digest to dst, for record k.
-@pre(i < HD_FTK_B) fn hd_ftk_set(i: u64, src: u64, n: u64, dst: u64, k: u64) -> u64 {
-    let a = hd_ftka();
-    span_st64(a, 4 * HD_FTK_B, i, src);
-    span_st64(a, 4 * HD_FTK_B, HD_FTK_B + i, n);
-    span_st64(a, 4 * HD_FTK_B, 2 * HD_FTK_B + i, dst);
-    span_st64(a, 4 * HD_FTK_B, 3 * HD_FTK_B + i, k);
-    return 0;
-}
-
-// The batch's m messages (their replay hashes into their records), then
-// their seen slots, then each record marked made.
+// The batch's m messages (each one's replay hash into its record), then
+// their records' seen slots (the record's first 64 bytes hashed into it).
 @pre(m <= HD_FTK_B) fn hd_ftk_run(m: u64) -> u64 {
     let a = hd_ftka();
     keccak256_many(m, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B);
     let i = 0;
     while i < m fuel HD_FTK_B {
-        let k = span_ld64(a, 4 * HD_FTK_B, 3 * HD_FTK_B + i);
-        if k >= HD_FTK_MAX { exit(99); }
-        let rec = hd_ftk_rec(k);
-        let pm = hd_ftk_msg(i);
-        hd_copy(mem_sl(pm, HD_FTK_PS, 0, 32), mem_sl(rec, HD_FTK_REC, 0, 32), 32);
-        hd_u64_32(mem_sl(pm, HD_FTK_PS, 32, 32), HD_SEEN);
-        hd_ftk_set(i, pm, 64, rec + 32, k);
+        let rec = load64(a + 8 * (3 * HD_FTK_B + i));
+        store64(a + 8 * i, rec);
+        store64(a + 8 * (HD_FTK_B + i), 64);
+        store64(a + 8 * (2 * HD_FTK_B + i), wadd(rec, 64));
         i = i + 1;
     }
     keccak256_many(m, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B);
-    i = 0;
-    while i < m fuel HD_FTK_B {
-        let k = span_ld64(a, 4 * HD_FTK_B, 3 * HD_FTK_B + i);
-        if k >= HD_FTK_MAX { exit(99); }
-        mem_st8(hd_ftk_rec(k), HD_FTK_REC, HD_FTK_OK, 1);
-        i = i + 1;
-    }
     hd_ftk_nmk = wadd(hd_ftk_nmk, m);
     return 0;
 }
 
 // The block's transactions are pool slots t0 .. t0 + n, their senders the
 // first 20 of each 32 bytes at snd (import.tl's imp_senders, IMP_MAX_TX * 32
-// bytes); px (imp_px_on) nonzero when some are
-// not recovered yet (a TL_PAR worker recovers them). Sets hd_hx_t0 and hd_hx_n, then the records.
+// bytes); px (imp_px_on) nonzero when some are not recovered yet (a TL_PAR
+// worker recovers them). Sets hd_hx_t0 and hd_hx_n, then the records.
 @span(snd, HD_FTK_SB) fn hd_ftk_block(t0: u64, n: u64, snd: u64, px: u64) -> u64 {
     hd_hx_t0 = t0;
     hd_hx_n = n;
@@ -363,32 +342,60 @@ var hd_ftk_nmk: u64;           // stats: records made
     if HD_FT == 0 || px != 0 || n == 0 || n > HD_FTK_MAX || enc_fault != 0 {
         return 0;
     }
+    let ser = wadd(hd_ftk_ser, 1);
+    hd_ftk_ser = ser;
+    let a = hd_ftka();
+    let p = hd_ftkp();
     let m = 0;
     let k = 0;
     while k < n fuel HD_FTK_MAX {
-        let rec = hd_ftk_rec(k);
-        mem_st8(rec, HD_FTK_REC, HD_FTK_OK, 0);
         let tx = wadd(t0, k);
         let ok = 0;
         if tx < POOL {
             if pool_k(tx) == K_TX {
-                ok = hd_ftp_sigpay(tx);
+                ok = hd_ftp_parse(tx);
             }
         }
         if ok == 1 {
-            let wq = wp;
             if m >= HD_FTK_B {
                 hd_ftk_run(HD_FTK_B);
                 m = 0;
             }
-            if wq <= HD_FTK_PS - 20 {
-                let pm = hd_ftk_msg(m);
-                hd_copy(mem_sl(pm, HD_FTK_PS, 0, wq), enc_at(0, wq), wq);
-                let s20 = mem_sl(snd, HD_FTK_SB, k * 32, 20);
-                hd_copy(mem_sl(pm, HD_FTK_PS, wq, 20), s20, 20);
-                hd_copy(mem_sl(rec, HD_FTK_REC, 64, 20), s20, 20);
-                hd_ftk_set(m, pm, wq + 20, rec, k);
-                m = m + 1;
+            let r = dec_tx_raw(tx);
+            let hb = hd_ftp_hb;
+            let pl = hd_ftp_pl;
+            if r < POOL && hb < 16 && pl <= HD_FTK_PS - 64 && m < HD_FTK_B {
+                let rn = pool_l(r);
+                let fits = 0;
+                if rn > hb {
+                    if pl <= wsub(wsub(rn, 1), hb) {
+                        fits = 1;
+                    }
+                }
+                if fits == 1 {
+                    // 0x76, the list header (the encoder writes it), the
+                    // fields, the sender
+                    enc_init();
+                    enc_byte(TxType.Tempo);
+                    enc_hdr(0xc0, pl);
+                    let h = wp;
+                    if h <= 16 {
+                        let pm = mem_sl(p, HD_FTK_PB, m * HD_FTK_PS, HD_FTK_PS);
+                        hd_copy(mem_sl(pm, HD_FTK_PS, 0, h), enc_at(0, h), h);
+                        hd_copy(mem_sl(pm, HD_FTK_PS, h, pl), mem_sl(pool_span(r, rn), rn, 1 + hb, pl), pl);
+                        let s20 = mem_sl(snd, HD_FTK_SB, k * 32, 20);
+                        hd_copy(mem_sl(pm, HD_FTK_PS, h + pl, 20), s20, 20);
+                        let rec = hd_ftk_rec(k);
+                        hd_copy(mem_sl(rec, HD_FTK_REC, 96, 20), s20, 20);
+                        hd_u64_32(mem_sl(rec, HD_FTK_REC, 32, 32), HD_SEEN);
+                        store64(rec + 120, ser);
+                        store64(a + 8 * m, pm);
+                        store64(a + 8 * (HD_FTK_B + m), h + pl + 20);
+                        store64(a + 8 * (2 * HD_FTK_B + m), rec);
+                        store64(a + 8 * (3 * HD_FTK_B + m), rec);
+                        m = m + 1;
+                    }
+                }
             }
         }
         k = k + 1;
@@ -414,7 +421,7 @@ var hd_ftk_nmk: u64;           // stats: records made
         return 0;
     }
     let rec = hd_ftk_rec(k);
-    if mem_ld8(rec, HD_FTK_REC, HD_FTK_OK) != 1 || hd_eqs(mem_sl(rec, HD_FTK_REC, 64, 20), snd20, 20) == 0 {
+    if load64(rec + 120) != hd_ftk_ser || hd_eqs(mem_sl(rec, HD_FTK_REC, 96, 20), snd20, 20) == 0 {
         return 0;
     }
     hd_copy(out32, mem_sl(rec, HD_FTK_REC, 0, 32), 32);
@@ -431,10 +438,10 @@ var hd_ftk_nmk: u64;           // stats: records made
         return 0;
     }
     let rec = hd_ftk_rec(c - 1);
-    if mem_ld8(rec, HD_FTK_REC, HD_FTK_OK) != 1 || hd_eqs(mem_sl(rec, HD_FTK_REC, 0, 32), hh, 32) == 0 {
+    if load64(rec + 120) != hd_ftk_ser || hd_eqs(mem_sl(rec, HD_FTK_REC, 0, 32), hh, 32) == 0 {
         return 0;
     }
-    hd_copy(out32, mem_sl(rec, HD_FTK_REC, 32, 32), 32);
+    hd_copy(out32, mem_sl(rec, HD_FTK_REC, 64, 32), 32);
     hd_ftk_hit = wadd(hd_ftk_hit, 1);
     return 1;
 }
@@ -455,12 +462,15 @@ var hd_ftk_nmk: u64;           // stats: records made
     if o >= HD_FTK_RN {
         let a = hd_ftka();
         let q = hd_ftkq();
+        let p = hd_ftkp();
         let i = 0;
         while i < HD_FTK_RN fuel HD_FTK_RN {
-            let pm = hd_ftk_msg(i);
-            hd_u64_32(mem_sl(pm, HD_FTK_PS, 0, 32), ptr + i);
-            hd_u64_32(mem_sl(pm, HD_FTK_PS, 32, 32), HD_RING);
-            hd_ftk_set(i, pm, 64, mem_sl(q, HD_FTK_QB, 32 * i, 32), 0);
+            let pm = mem_sl(p, HD_FTK_PB, i * HD_FTK_PS, 64);
+            hd_u64_32(mem_sl(pm, 64, 0, 32), ptr + i);
+            hd_u64_32(mem_sl(pm, 64, 32, 32), HD_RING);
+            store64(a + 8 * i, pm);
+            store64(a + 8 * (HD_FTK_B + i), 64);
+            store64(a + 8 * (2 * HD_FTK_B + i), mem_sl(q, HD_FTK_QB, 32 * i, 32));
             i = i + 1;
         }
         keccak256_many(HD_FTK_RN, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B);
@@ -1379,7 +1389,12 @@ fn hd_ftt_sld(e: u64) -> u64 {
 const HD_FTDBG = 0;   // 1: check each payload against tx_sigenc's (halts 98 on a difference)
 var hd_ftp_n: u64;    // payloads compared (HD_FTDBG)
 
-fn hd_ftp_sigpay(tx: u64) -> u64 {
+var hd_ftp_hb: u64;   // hd_ftp_parse: the list header's bytes after the type byte
+var hd_ftp_pl: u64;   // and the payload's field bytes (the list's less the signature item)
+
+// hd_ftp_sigpay's checks of tx's kept bytes: 1 when they hold its payload
+// (hd_ftp_hb, hd_ftp_pl set), else 0.
+fn hd_ftp_parse(tx: u64) -> u64 {
     if enc_fault != 0 || TxType(pool_o(tx)) != TxType.Tempo {
         return 0;
     }
@@ -1433,7 +1448,29 @@ fn hd_ftp_sigpay(tx: u64) -> u64 {
     if si > lp {
         return 0;
     }
-    let pl_ = wsub(lp, si);
+    hd_ftp_hb = hb;
+    hd_ftp_pl = wsub(lp, si);
+    return 1;
+}
+
+fn hd_ftp_sigpay(tx: u64) -> u64 {
+    if hd_ftp_parse(tx) == 0 {
+        return 0;
+    }
+    let r = dec_tx_raw(tx);
+    if r >= POOL {
+        return 0;
+    }
+    let n = pool_l(r);
+    let hb = hd_ftp_hb;
+    let pl_ = hd_ftp_pl;
+    if n <= hb {
+        return 0;
+    }
+    if pl_ > wsub(wsub(n, 1), hb) {
+        return 0;
+    }
+    let raw = pool_span(r, n);
     sh_init();
     sh_chain = 0;
     enc_init();
