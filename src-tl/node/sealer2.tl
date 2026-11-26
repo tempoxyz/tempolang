@@ -54,6 +54,69 @@ var sl2_kbase: u64;
 var sl2_rw: [u8; 16] = "TL_V2_SEALW=";
 var sl2_rwn: u64;
 var sl2_sroots: u64;              // the sealer: roots it made
+var sl2_slbl: [u8; 128] = "sealer slow root: block us drain/advance+restage/root/export last 0..11 ";
+
+// A sealer root over 300 ms: its split (us) and store/v2_root.tl's record
+// of it (v2r_sl_last 0..11: notes, hits, misses by reason, ahead wait ns,
+// v2r_roots ns, planning ns, roots this sealer made, no reuse, jobs).
+fn sl2_slow(block: u64, t0: u64, t1: u64, t2: u64, t3: u64, t4: u64) -> u64 {
+    let i = 0;
+    while i < 128 && sl2_slbl[i] != 0 fuel 128 {
+        put(sl2_slbl[i]);
+        i = i + 1;
+    }
+    put_num(block);
+    put(32);
+    put_num(wsub(t1, t0) / 1000);
+    put(47);
+    put_num(wsub(t2, t1) / 1000);
+    put(47);
+    put_num(wsub(t3, t2) / 1000);
+    put(47);
+    put_num(wsub(t4, t3) / 1000);
+    let k = 0;
+    while k < 12 fuel 12 {
+        if k == 0 {
+            put(32);
+        } else {
+            put(47);
+        }
+        put_num(v2r_sl_last(k));
+        k = k + 1;
+    }
+    put(10);
+    flush();
+    return 0;
+}
+
+// TL_V2_SEALCPU=c (with TL_V2_SEALCPUN=n, default 1): the sealer and the
+// root workers it forks are pinned to CPUs c .. c + n - 1 (0: unpinned).
+var sl2_cpu0: u64;
+var sl2_cpun: u64;
+var sl2_ck: [u8; 16] = "TL_V2_SEALCPU=";
+var sl2_ck2: [u8; 16] = "TL_V2_SEALCPUN=";
+var sl2_mask: [u8; 128];
+
+@trusted("sched_setaffinity(2) of this process to the 128-byte mask sl2_mask") fn sl2_affine() -> u64 {
+    return syscall6(203, 0, 128, bufaddr(sl2_mask), 0, 0, 0);
+}
+
+fn sl2_pin() -> u64 {
+    if sl2_cpu0 == 0 || sl2_cpun == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < 128 fuel 128 {
+        sl2_mask[i] = 0;
+        i = i + 1;
+    }
+    let c = sl2_cpu0;
+    while c < sl2_cpu0 + sl2_cpun && c < 1024 fuel 1024 {
+        sl2_mask[c / 8] = sl2_mask[c / 8] | (1 << (c % 8));
+        c = c + 1;
+    }
+    return sl2_affine();
+}
 var sl2_rdn: u64;                 // the sealer: ring entries read at a root's drain
 var sl2_tdrain: u64;              // the sealer: ns in a root's drain, restage, root, export
 var sl2_tstage: u64;
@@ -241,6 +304,9 @@ fn sl2_do(i: u64) -> u64 {
             }
         }
         let t4 = v2r_ns();
+        if wsub(t4, t0) > 300000000 {
+            sl2_slow(block, t0, t1, t2, t3, t4);
+        }
         sl2_tdrain = wadd(sl2_tdrain, wsub(t1, t0));
         sl2_tstage = wadd(sl2_tstage, wsub(t2, t1));
         sl2_troot = wadd(sl2_troot, wsub(t3, t2));
@@ -314,6 +380,8 @@ fn sl2_serve(ppid: u64) -> u64 {
         q = q + 1;
     }
     sl2_kn = q;
+    // pinned before its workers fork (they inherit the mask)
+    sl2_pin();
     v2r_sl_config(sl2_rwn);
     v2r_ahen = 2;
     let idle = 0;

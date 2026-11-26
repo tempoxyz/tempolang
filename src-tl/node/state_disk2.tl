@@ -1031,6 +1031,8 @@ fn sb_store_load(path: u64) -> u64 {
     sd2x_init();
     sd2x_chk = imp_env(bufaddr(sd2x_ck), 12, 0);
     sl2_rwn = imp_env(bufaddr(sl2_rw), 12, 3);
+    sl2_cpu0 = imp_env(bufaddr(sl2_ck), 14, 0);
+    sl2_cpun = imp_env(bufaddr(sl2_ck2), 15, 1);
     let w = 0;
     while w < SD2_WSLOTS fuel SD2_WSLOTS {
         sd2_wslot[w] = v2e_reserve_idle();
