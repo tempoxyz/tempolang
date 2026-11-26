@@ -461,8 +461,12 @@ fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
 // the encoding is out of bounds (decode error -> empty revert).
 var np_dp: u64;
 var np_dn: u64;
+const NP_MAXN = 4294967296;          // calldata bound for the offset proofs (2^32)
 
-fn np_arg_bytes(inp: u64, n: u64, i: u64) -> u64 {
+@total @span(inp, n) fn np_arg_bytes(inp: u64, n: u64, i: u64) -> u64 {
+    if n > NP_MAXN {
+        return 0;                       // unreachable: calldata stays far below 4 GiB
+    }
     let ow = np_tw(34);
     w_from_be(ow, np_arg(inp, i), 0, 32);
     if w_fits64(ow) == 0 {

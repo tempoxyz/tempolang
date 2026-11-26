@@ -377,10 +377,16 @@ fn ca_write(i: u64, h32: u64) -> u64 {
     return NP_OK;
 }
 
-// Event data tail: the owner array at data offset off (length then owners).
-fn ca_put_owners(d: u64, arr: u64, n: u64) -> u64 {
+// Event data tail: the owner array at data offset off (length then owners):
+// the length word at d, the n entries of el (the array past its length
+// word, arr + 32) at o = d + 32.
+@total @span(d, 32, o, n * 64, el, n * 64) @pre(n <= CA_MAX_OWNERS) fn ca_put_owners(d: u64, o: u64, el: u64, n: u64) -> u64 {
     np_u64_32(d, n);
-    hd_copy(d + 32, arr + 32, 64 * n);
+    let i = 0;
+    while i < n fuel 64 {
+        hd_copy(o + 64 * i, ca_ent(el, n, i), 64);
+        i = i + 1;
+    }
     return 32 + 64 * n;
 }
 
@@ -526,7 +532,7 @@ fn ca_update(caller20: u64, inp: u64, n: u64) -> u64 {
     np_u64_32(dd + 32, version + 1);
     np_u64_32(dd + 64, nthr);
     np_u64_32(dd + 96, 128);
-    let dl = 128 + ca_put_owners(dd + 128, narr, ncnt);
+    let dl = 128 + ca_put_owners(dd + 128, dd + 160, narr + 32, ncnt);
     r = np_emit(ca_a, 2, tp, dd, dl);
     np_out_len = 0;
     return r;
@@ -620,7 +626,7 @@ fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
     hd_copy(dd, salt, 32);
     np_u64_32(dd + 32, thr);
     np_u64_32(dd + 64, 96);
-    let dl = 96 + ca_put_owners(dd + 96, arr, cnt);
+    let dl = 96 + ca_put_owners(dd + 96, dd + 128, arr + 32, cnt);
     r = np_emit(ca_a, 3, tp, dd, dl);
     if r != NP_OK {
         return r;
@@ -791,7 +797,7 @@ fn ca_register(c: u64, si: u64) -> u64 {
     np_u64_32(dd + 32, 0);
     np_u64_32(dd + 64, ca_sthr);
     np_u64_32(dd + 96, 128);
-    let dl = 128 + ca_put_owners(dd + 128, arr, ca_sn);
+    let dl = 128 + ca_put_owners(dd + 128, dd + 160, arr + 32, ca_sn);
     hd_lg_add(ca_a, 2, tp, dd, dl);
     return 0;
 }

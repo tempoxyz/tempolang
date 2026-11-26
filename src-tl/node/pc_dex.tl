@@ -219,17 +219,22 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
     return value;
 }
 
-@span(v, 32) @pre(n <= 8 && off <= 31) fn dx_fset(v: u64, off: u64, n: u64, x: u64) -> u64 {
+@total @span(v, 32) @pre(n <= 8 && off <= 31) fn dx_fset(v: u64, off: u64, n: u64, x: u64) -> u64 {
     let e = 32 - off;
     if n > e {
         return 0;                        // unreachable: every field fits its slot
     }
     let p = e;
     let y = x;
-    while p > e - n fuel 8 {
+    let i = 0;
+    while i < n fuel 8 {
+        if p == 0 {
+            return 0; // redundant: p = e - i > e - n >= 0, explicit for the proof
+        }
         p = p - 1;
         store8(v + p, y & 255);         // byte e - 1 - i takes bits 8i..8i+7
         y = y >> 8;
+        i = i + 1;
     }
     return 0;
 }
