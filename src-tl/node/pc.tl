@@ -84,15 +84,24 @@ var np_a_cred: u64;
 var np_a_cc: u64;         // CurrentCommittee 0xc077e000..
 var np_a_vc: u64;         // ValidatorConfig 0xcccccccc..00
 var np_a_dex: u64;        // StablecoinDEX 0xdec0..00
-var np_t_transfer: u64;   // event topics (32 bytes each)
-var np_t_approval: u64;
-var np_t_mint: u64;
-var np_t_burn: u64;
-var np_t_memo: u64;
-var np_t_spend: u64;
+var np_topb: [u8; 384];     // event signatures, 32 bytes at 32 * NP_T_*
+const NP_T_TRANSFER = 0;
+const NP_T_APPROVAL = 1;
+const NP_T_MINT = 2;
+const NP_T_BURN = 3;
+const NP_T_MEMO = 4;
+const NP_T_SPEND = 5;
+const NP_T_BBLK = 6;
+const NP_T_RDIST = 7;
+const NP_T_RRSET = 8;
+const NP_T_QTU = 9;
+const NP_T_LOGO = 10;
+const NP_T_BAT = 11;
 var np_r_issuer: u64;     // ISSUER_ROLE
-var np_ev: u64;           // event topics buffer (4 * 32)
-var np_evd: u64;          // event data buffer (256)
+var np_ev: u64;           // event topics buffer (4 * 32): bufaddr(np_evb)
+var np_evd: u64;          // event data buffer (256): bufaddr(np_evdb)
+var np_evb: [u8; 160];
+var np_evdb: [u8; 256];
 var np_k: u64;            // 32-byte key scratch
 var np_v: u64;            // 32-byte value scratch
 
@@ -116,15 +125,21 @@ var np_v: u64;            // 32-byte value scratch
     np_a_vc = np_c20(0xcccccccc);
     np_a_dex = np_c20(0xdec00000);
     np_zf_a();
-    np_t_transfer = np_c32(0xddf252ad1be2c89b, 0x69c2b068fc378daa, 0x952ba7f163c4a116, 0x28f55a4df523b3ef);
-    np_t_approval = np_c32(0x8c5be1e5ebec7d5b, 0xd14f71427d1e84f3, 0xdd0314c0f7b2291e, 0x5b200ac8c7c3b925);
-    np_t_mint = np_c32(0x0f6798a560793a54, 0xc3bcfe86a93cde1e, 0x73087d944c0ea205, 0x44137d4121396885);
-    np_t_burn = np_c32(0xcc16f5dbb4873280, 0x815c1ee09dbd0673, 0x6cffcc184412cf7a, 0x71a0fdb75d397ca5);
-    np_t_memo = np_c32(0x57bc7354aa85aed3, 0x39e000bccffabbc5, 0x29466af35f0772c8, 0xf8ee1145927de7f0);
-    np_t_spend = np_c32(0xe0815e3aaadddf4d, 0xd75bde97fc060f0c, 0x38afe18e87a169be, 0x86a3f5c28247f192);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_TRANSFER, 0xddf252ad1be2c89b, 0x69c2b068fc378daa, 0x952ba7f163c4a116, 0x28f55a4df523b3ef);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_APPROVAL, 0x8c5be1e5ebec7d5b, 0xd14f71427d1e84f3, 0xdd0314c0f7b2291e, 0x5b200ac8c7c3b925);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_MINT, 0x0f6798a560793a54, 0xc3bcfe86a93cde1e, 0x73087d944c0ea205, 0x44137d4121396885);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_BURN, 0xcc16f5dbb4873280, 0x815c1ee09dbd0673, 0x6cffcc184412cf7a, 0x71a0fdb75d397ca5);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_MEMO, 0x57bc7354aa85aed3, 0x39e000bccffabbc5, 0x29466af35f0772c8, 0xf8ee1145927de7f0);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_SPEND, 0xe0815e3aaadddf4d, 0xd75bde97fc060f0c, 0x38afe18e87a169be, 0x86a3f5c28247f192);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_BBLK, 0xeff07194896bfa62, 0x54e521809f217f70, 0xdbdd9cefa6b894f5, 0x326af3ce8402c320);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_RDIST, 0xe34918ff1c708497, 0x0068b53fd71ad6d8, 0xb04e9f15d3886cbf, 0x006443e6cdc52ea6);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_RRSET, 0xbbf8c20751167a65, 0xb38d4dd87c3eba00, 0xbfae01d85fb809a8, 0x9eee1ba842673b98);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_QTU, 0xa2bc96949c0ac82a, 0x2c9b213d46c45d74, 0x5e1e2567d1496b5e, 0x117d9c808ef004f3);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_LOGO, 0x85e241dac85a2158, 0x68931b91ac54f59c, 0xbac1b80f05dbc678, 0xb4376e4f2ce4c835);
+    np_put32(bufaddr(np_topb) + 32 * NP_T_BAT, 0x9272a54543b703f7, 0x620d2c151ff14b83, 0x0f777d251b5f5667, 0x8d191a9009ee9f35);
     np_r_issuer = np_c32(0x114e74f6ea3bd819, 0x998f78687bfcb11b, 0x140da08e9b7d222f, 0xa9c1f1ba1f2aa122);
-    np_ev = nd_alloc(160);
-    np_evd = nd_alloc(256);
+    np_ev = bufaddr(np_evb);
+    np_evd = bufaddr(np_evdb);
     np_k = nd_alloc(32);
     np_v = nd_alloc(32);
     return 0;

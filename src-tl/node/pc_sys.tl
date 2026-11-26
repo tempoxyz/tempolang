@@ -222,7 +222,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     }
     // AccessKeySpend(account indexed, publicKey indexed, token indexed, amount, remainingLimit)
     let tp = np_ev;
-    hd_copy(tp, np_t_spend, 32);
+    hd_copy(tp, bufaddr(np_topb) + 32 * NP_T_SPEND, 32);
     hd_zero(tp + 32, 96);
     hd_copy(tp + 44, acct20, 20);
     hd_copy(tp + 76, key20, 20);
