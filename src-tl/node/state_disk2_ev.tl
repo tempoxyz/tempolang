@@ -266,6 +266,26 @@ fn sd2e_evict() -> u64 {
     return 0;
 }
 
+var sd2e_mp0: [u8; 32] = "state_disk2: pages read ";
+var sd2e_mp1: [u8; 16] = " cache hits ";
+var sd2e_npl: u64;
+
+// Every 256 commits of the store's owner: "state_disk2: pages read <R>
+// cache hits <H>" (store/v2.tl's device reads and verified-page cache
+// hits so far).
+fn sd2e_plog() -> u64 {
+    sd2e_npl = wadd(sd2e_npl, 1);
+    if sd2e_npl % 256 != 0 {
+        return 0;
+    }
+    sd2e_puts(bufaddr(sd2e_mp0), 32);
+    put_num(v2_stat(0));
+    sd2e_puts(bufaddr(sd2e_mp1), 16);
+    put_num(v2_stat(6));
+    put(10);
+    return 0;
+}
+
 // ST_BK_IDLE: a commit ended (node/state_full.tl).
 fn sd2e_idle() -> u64 {
     if sd2_ready == 0 {
@@ -275,6 +295,9 @@ fn sd2e_idle() -> u64 {
     if rd == 0 && syscall6(39, 0, 0, 0, 0, 0, 0) != sd2_pid {
         // a fork of the node (a TL_PAR worker, the speculative builder)
         return 0;
+    }
+    if rd == 0 {
+        sd2e_plog();
     }
     if sd2e_over() == 0 {
         return 0;

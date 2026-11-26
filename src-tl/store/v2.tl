@@ -4496,6 +4496,9 @@ fn v2_close() -> u64 {
     if i == 5 {
         return v2_ntr;
     }
+    if i == 6 {
+        return v2_pc_hits;
+    }
     return v2_bad;
 }
 
