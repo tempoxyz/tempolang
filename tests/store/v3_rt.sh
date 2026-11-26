@@ -16,7 +16,10 @@
 # while the owner commits, evicts and reuses entries; every value it takes
 # must be the committed state at the epoch it pinned. Canaries 4 (the
 # reader ignores the seqlock) and 5 (it trusts a miss the store answered
-# from a view past its epoch) must fail with a reader too.
+# from a view past its epoch) must fail with a reader too. Batched probes
+# (v3t_afind_many / v3t_sfind_many) of every key and some absent ones equal
+# the single probes at every full check; canary 6 (a group's first key
+# lost) must fail.
 # Usage: sh tests/store/v3_rt.sh [SEEDS] [STEPS]
 # ONE="SEED STEPS [CANARY]": that run alone.
 set -u
@@ -92,7 +95,7 @@ rone 103 $((STEPS * 20))
 rone $base $STEPS
 echo "v3_rt: reader: $rl"
 [ $fail -eq 0 ] && echo "v3_rt: runs=$runs ok"
-for c in 1 2 3 4 5; do
+for c in 1 2 3 4 5 6; do
     s=1; caught=0
     rd=0
     [ $c -ge 4 ] && rd=1

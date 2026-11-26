@@ -48,7 +48,10 @@
 // CANARY sets v3t_canary (1: a slot read ignores the wipe, 2: a revert
 // keeps the versions it made, 3: eviction drops entries with versions,
 // 4: a forked reader ignores the seqlock, 5: a forked reader trusts every
-// miss), which must make it fail at some seed.
+// miss, 6: a batched probe loses its group's first key), which must make it
+// fail at some seed. Every full check also compares the batched probes
+// (v3t_afind_many, v3t_sfind_many) of every key and a few absent ones with
+// the single probes (kinds 23, 24).
 //
 // READER (a 4th argument of 1): a reader process forked after the start
 // state (store/v3_rt.tl's forked-reader protocol) hammers v3t_rd_a /
@@ -568,7 +571,84 @@ fn rd_chk_slot(i: u64, j: u64) -> u64 {
     return 0;
 }
 
+// Batched probes (v3t_afind_many / v3t_sfind_many) of every key, and a few
+// absent ones, against the single probes.
+var rd_bk: [u8; 16384];
+var rd_bo: [u8; 2560];
+fn rd_chk_batch() -> u64 {
+    let kb = bufaddr(rd_bk);
+    let n = 0;
+    while n < RD_NA + 4 fuel 16 {
+        if n < RD_NA {
+            rlp_copy(kb + 20 * n, rd_ap(n), 20);
+        } else {
+            store64(kb + 20 * n, rd_rand());
+            store64(kb + 20 * n + 8, rd_rand());
+            store64(kb + 20 * n + 12, rd_rand());
+        }
+        n = n + 1;
+    }
+    let got = v3t_afind_many(kb, 20 * n, bufaddr(rd_bo), 2560);
+    let want = 0;
+    let k = 0;
+    while k < n fuel 16 {
+        let e = v3t_afind(kb + 20 * k);
+        if e != 0 {
+            want = want + 1;
+        }
+        if load64(bufaddr(rd_bo) + 8 * k) != e {
+            rd_bad(23, k, 0, load64(bufaddr(rd_bo) + 8 * k), e);
+        }
+        k = k + 1;
+    }
+    if got != want {
+        rd_bad(23, 99, 0, got, want);
+    }
+    // slots: every key of a few accounts and some absent ones
+    n = 0;
+    let i = rd_below(RD_NA);
+    let c = 0;
+    while c < 10 fuel 10 {
+        let j = 0;
+        while j < RD_NS fuel 24 {
+            rlp_copy(kb + 52 * n, rd_ap((i + c) % RD_NA), 20);
+            rlp_copy(kb + 52 * n + 20, rd_sp(j), 32);
+            n = n + 1;
+            j = j + 1;
+        }
+        c = c + 1;
+    }
+    k = 0;
+    while k < 7 fuel 7 {
+        rlp_copy(kb + 52 * n, rd_ap(k), 20);
+        store64(kb + 52 * n + 20, rd_rand());
+        store64(kb + 52 * n + 28, 0);
+        store64(kb + 52 * n + 36, 0);
+        store64(kb + 52 * n + 44, rd_rand());
+        n = n + 1;
+        k = k + 1;
+    }
+    got = v3t_sfind_many(kb, 52 * n, bufaddr(rd_bo), 2560);
+    want = 0;
+    k = 0;
+    while k < n fuel 320 {
+        let e = v3t_sfind(kb + 52 * k, kb + 52 * k + 20);
+        if e != 0 {
+            want = want + 1;
+        }
+        if load64(bufaddr(rd_bo) + 8 * k) != e {
+            rd_bad(24, k, 0, load64(bufaddr(rd_bo) + 8 * k), e);
+        }
+        k = k + 1;
+    }
+    if got != want {
+        rd_bad(24, 99, 0, got, want);
+    }
+    return 0;
+}
+
 fn rd_full() -> u64 {
+    rd_chk_batch();
     rd_chk_all_lists();
     let i = 0;
     while i < RD_NA fuel 12 {
