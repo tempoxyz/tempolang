@@ -2977,12 +2977,15 @@ fn imp_pxs_slot(k: u64) -> u64 {
 
 // The least loaded worker for a group of s (round robin among those under
 // the even share, worker 0 under pxs_cut percent less).
-fn imp_pxs_least(nw: u64, tot: u64, s: u64) -> u64 {
-    let target = (tot + s) / nw + 1;
+@total fn imp_pxs_least(nw: u64, tot: u64, s: u64) -> u64 {
+    if nw == 0 || nw > 64 {
+        return 0;
+    }
+    let target = wadd(wadd(tot, s) / nw, 1);
     let j = 0;
     while j < nw fuel 64 {
-        let w = (pxs_rr + j) % nw;
-        if pxs_ld[w] < target && (w != 0 || pxs_cut == 0 || pxs_ld[0] < target / 100 * (100 - pxs_cut)) {
+        let w = wadd(pxs_rr, j) % nw;
+        if pxs_ld[w % 64] < target && (w != 0 || pxs_cut == 0 || pxs_ld[0] < wmul(target / 100, wsub(100, pxs_cut))) {
             pxs_rr = w + 1;
             return w;
         }
@@ -2991,7 +2994,7 @@ fn imp_pxs_least(nw: u64, tot: u64, s: u64) -> u64 {
     let b = 0;
     let w = 1;
     while w < nw fuel 64 {
-        if pxs_ld[w] < pxs_ld[b] || (b == 0 && pxs_cut != 0) {
+        if pxs_ld[w % 64] < pxs_ld[b % 64] || (b == 0 && pxs_cut != 0) {
             b = w;
         }
         w = w + 1;
