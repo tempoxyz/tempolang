@@ -720,7 +720,11 @@ require of ERR, before it and outside a loop body, else gen0 stops with
 error[revert_let], tests/gen0 revert_let and bad_revert_let_*; `revert ERR =
 SEL (A, ..)` takes up to three words, each `CELL P`, a parameter or
 `account`, such as TIP-20's InsufficientBalance(current, amount, token),
-from the abi branch and a metered entry, tests/gen0 revert3). `arg P bool` decodes an
+from the abi branch and a metered entry, tests/gen0 revert3). `slot CELL = N
+host LD ST` has a metered access of the unpacked cell call LD(account,
+slot, out) or ST(account, slot, value) for np_sload or np_sstore, the
+node's own window around it (TIP-20's fee delta windows), tests/gen0
+slot_host. `arg P bool` decodes an
 ABI bool parameter (from T11 a word above 1 reverts empty, before any
 nonzero word is true), and `slot CELL = N word K field OFF WIDTH` packs a
 cell into the K-th word of a struct, K slots past its map slot. An assignment from the storage cell the require

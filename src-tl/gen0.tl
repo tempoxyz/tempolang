@@ -1188,6 +1188,10 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              ("returns CELL word": as a full ABI word,
 //                              a u128 or a sign-extended int16 as is)
 //   revert ERR = SEL;          error ERR reverts with selector SEL
+//   slot CELL = N host LD ST;  a metered access of unpacked CELL calls
+//                              LD(account, slot32, out32) or ST(account,
+//                              slot32, v32) for np_sload or np_sstore
+//                              (g0_shbr: the node's window around it)
 //   revert ERR = SEL (A, ..);  with up to three words, each "CELL P" (the
 //                              cell at parameter P, read after the op), a
 //                              parameter P or "account", from the abi
@@ -4067,6 +4071,7 @@ fn g0_node() -> u64 {
                     q = q + 1;
                 }
                 q = g0_rsparse(s, q, nd_end[i]);
+                q = g0_shparse(s, q, nd_end[i]);
                 if q != nd_end[i] || g0_sf[s] + g0_sw[s] > 32 || (g0_sw[s] != 0 && g0_st[s] == 0 && g0_sd[s] != 0 && g0_sf[s] + g0_sw[s] != 32) {
                     g0_nbad();
                 }
@@ -4485,6 +4490,7 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
+    g0_shbr(0);
     if g0_sdn != 0 {
         g0_wfrag(8);
         g0_sname(g0_sdn - 1);
@@ -4620,6 +4626,7 @@ fn g0_node() -> u64 {
         }
         g0_cf(8);
     }
+    g0_shbr(1);
     g0_n(28);
     i = 0;
     while i < n_states fuel MAX_STATES {
@@ -4743,6 +4750,8 @@ fn g0_node() -> u64 {
     }
     if g0_nfind(7, 0) != NIL {
         g0_abi(g0_nfind(7, 0));
+    } else if g0_mgen {
+        g0_revfn(1);
     }
     if g0_hasck {
         g0_uf(2);
@@ -4811,10 +4820,11 @@ fn g0_entry(j: u64) -> u64 {
         // unpacked one's (me 2) as its abi calls do unpacked
         me = 1;
         if g0_hasp == 0 {
-            if g0_hast || g0_nfind(7, 0) == NIL {
+            if g0_hast {
                 g0_nbad();
             }
             me = 2;
+            g0_mgen = 1;
         }
         t = t + 1;
         if t + 2 < nd_end[j] && g0_nis(t + 2, 10) {
@@ -5869,11 +5879,35 @@ fn g0_abi(g: u64) -> u64 {
     } else {
         g0_n(77);
     }
-    g0_n(69);
+    g0_revfn(0);
+    j = g0_nfind(8, 0);
+    while j != NIL fuel MAX_NODE {
+        let o = g0_nop(nd_t[j] + 1);
+        // one P_log_OP per op: the first of its abi declarations emits it
+        let f = g0_nfind(8, 0);
+        while f != NIL && g0_nop(nd_t[f] + 1) != o fuel MAX_NODE {
+            f = g0_nfind(8, f + 1);
+        }
+        if f == j && g0_nfor(6, o) != NIL {
+            g0_evlog(o);
+        }
+        j = g0_nfind(8, j + 1);
+    }
+    return 0;
+}
+
+// fn P_rev(e): an op's result as the call's, after the abi's P_abi, or
+// alone for a program whose metered entries are its only calls.
+fn g0_revfn(alone: u64) -> u64 {
+    if alone {
+        g0_mvf(23);
+    } else {
+        g0_n(69);
+    }
     // A failed metered read or host input (out of gas) must not become a
     // declared revert: the reference's ? returns it before the require.
     g0_ifrag(4);
-    j = g0_nfind(9, 0);
+    let j = g0_nfind(9, 0);
     while j != NIL fuel MAX_NODE {
         let t = nd_t[j];
         let k = 0;
@@ -5915,19 +5949,6 @@ fn g0_abi(g: u64) -> u64 {
         j = g0_nfind(9, j + 1);
     }
     g0_n(72);
-    j = g0_nfind(8, 0);
-    while j != NIL fuel MAX_NODE {
-        let o = g0_nop(nd_t[j] + 1);
-        // one P_log_OP per op: the first of its abi declarations emits it
-        let f = g0_nfind(8, 0);
-        while f != NIL && g0_nop(nd_t[f] + 1) != o fuel MAX_NODE {
-            f = g0_nfind(8, f + 1);
-        }
-        if f == j && g0_nfor(6, o) != NIL {
-            g0_evlog(o);
-        }
-        j = g0_nfind(8, j + 1);
-    }
     return 0;
 }
 
@@ -7257,17 +7278,19 @@ fn g0_rvcopy(s: u64) -> u64 {
 // TIP-20's InsufficientBalance(balance from, amount, account). The op's abi
 // branch, and a metered entry's call, revert with them. One "(CELL P)" or
 // "(let NAME)" keeps its own form above; a let is not one of several.
-var g0_mvx: [u8; 288] = "if e == $_E_~ {\n~if $_err != NP_OK {\n~return $_err;\n~}\n~let t = $_nw() + 384;\n~$_get(t + ~, ~, a~);\n~lr_copy(t + ~np_rev(~w_to_be(np_o(), ~, t + ~hd_zero(np_o() + ~, 12);\n~hd_copy(np_o() + ~, 20);\n~np_out_len = ~;\n~return NP_REV;\n~$_m = 0;\n~return $_rev(e);\n~";
+var g0_mvx: [u8; 384] = "if e == $_E_~ {\n~if $_err != NP_OK {\n~return $_err;\n~}\n~let t = $_nw() + 384;\n~$_get(t + ~, ~, a~);\n~lr_copy(t + ~np_rev(~w_to_be(np_o(), ~, t + ~hd_zero(np_o() + ~, 12);\n~hd_copy(np_o() + ~, 20);\n~np_out_len = ~;\n~return NP_REV;\n~$_m = 0;\n~return $_rev(e);\n~\n// An op's result as the call's: a declared error's revert, P_err.\nfn $_rev(e: u64) -> u64 {\n~";
+// a metered unpacked entry (its P_rev after the entries without an abi group)
+var g0_mgen: u64;
 var g0_mvk: [u64; 3];   // per argument: 1 "CELL P", 3 a parameter, 4 account
 var g0_mvt: [u64; 3];   // its CELL's or parameter's token
 var g0_mvp: [u64; 3];   // CELL P's parameter token
-var g0_mvo: [u64; 24];  // fragment k's offset + 1
+var g0_mvo: [u64; 26];  // fragment k's offset + 1
 
 fn g0_mvf(k: u64) -> u64 {
     if g0_mvo[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_mvx[i] != 0 && n < 24 fuel 288 {
+        while g0_mvx[i] != 0 && n < 26 fuel 384 {
             if g0_mvx[i] == '~' {
                 g0_mvo[n] = i + 1;
                 n = n + 1;
@@ -7277,10 +7300,10 @@ fn g0_mvf(k: u64) -> u64 {
         g0_mvo[0] = 1;
     }
     let p = 0;
-    if k > 0 && k < 24 {
+    if k > 0 && k < 26 {
         p = g0_mvo[k];
     }
-    while p < 288 && g0_mvx[p] != '~' fuel 288 {
+    while p < 384 && g0_mvx[p] != '~' fuel 384 {
         if g0_mvx[p] == '$' {
             g0_pre();
         } else {
@@ -7465,4 +7488,82 @@ fn g0_mventry(o: u64) -> u64 {
     g0_sp(4);
     g0_mvf(22);
     return g0_mvf(4);
+}
+
+
+// ---- cells with host loads and stores: "node slot CELL = N host LD ST;" ----
+// A metered access of unpacked CELL calls LD(account, slot32, out32) or
+// ST(account, slot32, value32), the node's own load or store, in place of
+// np_sload or np_sstore: a status, the first failure kept in P_err. The host
+// wraps the access, such as TIP-20's balances in a fee delta window
+// (exec/tempo.tl px_dval); unmetered accesses stay hd_sload and hd_sstore.
+// A seed cell's reads are the seed's until the op writes it.
+var g0_shl: [u64; MAX_STATES];  // LD's token (0: none)
+var g0_shs: [u64; MAX_STATES];  // ST's token
+var g0_shx: [u8; 576] = " && $_sd == 0~ && $_m != 0 {\n        let sl = $_slot(s, k0, k1);\n        lr_zero(d);\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = ~(~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n        return w_from_be(d, sl, 32, 32);\n    }\n~ && $_m != 0 {\n        let sl = $_slot(s, k0, k1);\n        w_to_be(sl, 32, v);\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = ~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n        }\n        return 0;\n    }\n~";
+
+fn g0_shf(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k && p < 576 fuel 8 {
+        while p < 576 && g0_shx[p] != '~' fuel 576 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while p < 576 && g0_shx[p] != '~' fuel 576 {
+        if g0_shx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_shx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// "host LD ST" at token q of cell s's slot declaration: the token after it.
+fn g0_shparse(s: u64, q: u64, e: u64) -> u64 {
+    if q >= e || g0_nis(q, 14) == 0 {
+        return q;
+    }
+    if g0_sw[s] != 0 || g0_st[s] != 0 || g0_sd[s] != 0 || g0_sa[s] != 0 || g0_cw[s] != 0 || g0_slst[s] != 0 || g0_sk[s] != 0 || q + 3 > e {
+        g0_nbad();
+    }
+    g0_shl[s] = g0_ntag(q + 1, T_IDENT);
+    g0_shs[s] = g0_ntag(q + 2, T_IDENT);
+    return q + 3;
+}
+
+// The host cells' branches of P_get (w 0) or P_put (w 1), metered only.
+fn g0_shbr(w: u64) -> u64 {
+    let i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_shl[i] != 0 {
+            if g0_sp[i] != 0 || g0_hasp || g0_hast || g0_hasr || g0_hasq || g0_ck[i] != 0 {
+                g0_nbad();
+            }
+            g0_n(7);
+            g0_sname(i);
+            if w == 0 {
+                if g0_sdn == i + 1 {
+                    g0_shf(0);
+                }
+                g0_shf(1);
+                g0_tok(g0_shl[i]);
+                g0_shf(2);
+                g0_acct();
+                g0_shf(3);
+            } else {
+                g0_shf(4);
+                g0_tok(g0_shs[i]);
+                g0_shf(2);
+                g0_acct();
+                g0_shf(5);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
 }
