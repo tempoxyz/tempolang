@@ -598,6 +598,7 @@ fn v2w_read_rec(at: u64, seq: u64) -> u64 {
     if n == 0 {
         n = v2w_read_copy(wadd(at, v2w_size), seq);
     }
+    v2w_mfail = 0;
     if n == 0 {
         n = v2w_read_mend(at, seq);
     }
@@ -612,6 +613,17 @@ fn v2w_read_rec(at: u64, seq: u64) -> u64 {
 // was not the torn end of the log but a record acknowledged before that
 // one was written, damaged since in both copies. Recovery reports it.
 var v2w_damaged: u64;
+// 1: the last recovery ended at a record some copy's header names, whose
+// copies the mend could not reconcile and that nothing after shows was
+// acknowledged (v2w_followed): a torn record in flight, or (what two copies
+// cannot tell from it) the last acknowledged record damaged in the same
+// sectors of both (docs/DISK_NODE.md 5)
+var v2w_tail: u64;
+var v2w_mfail: u64;                // 1: v2w_read_mend compared the copies and no choice matched
+
+@total fn v2w_tail_named() -> u64 {
+    return v2w_tail;
+}
 
 fn v2w_followed(at: u64, seq: u64) -> u64 {
     let tot = v2w_pick(v2w_hdr_tot(at, seq), v2w_hdr_tot(wadd(at, v2w_size), seq));
@@ -643,6 +655,9 @@ fn v2w_followed(at: u64, seq: u64) -> u64 {
     }
     if at != 0 && (v2w_read_copy(0, wadd(seq, 1)) != 0 || v2w_read_copy(v2w_size, wadd(seq, 1)) != 0) {
         return 1;
+    }
+    if v2w_mfail == 1 {
+        v2w_tail = 1;
     }
     return 0;
 }
@@ -813,6 +828,7 @@ fn v2w_read_mend(at: u64, seq: u64) -> u64 {
         }
         k = k + 1;
     }
+    v2w_mfail = 1;
     return 0;
 }
 
@@ -851,6 +867,7 @@ fn v2w_read_copy(at: u64, seq: u64) -> u64 {
 // Every whole record after the superblock's block replayed as a layer:
 // 0, or 4 (a whole record that does not follow: corrupt).
 fn v2w_recover() -> u64 {
+    v2w_tail = 0;
     let pos = v2_wal_lw;
     let seq = v2_wal_seq;
     if seq == 0 {

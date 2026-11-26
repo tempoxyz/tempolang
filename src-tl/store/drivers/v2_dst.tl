@@ -123,6 +123,7 @@ var vd_roots: u64;
 var vd_reads: u64;
 var vd_crashes: u64;
 var vd_detected: u64;
+var vd_resid: u64;                // crashes that lost the last acknowledged block to damage two copies cannot tell (docs/DISK_NODE.md 5)
 var vd_ma: u64;                 // model accounts (working)
 var vd_ms: u64;                 // model slots: VD_NA * VD_NS * 32 (working)
 var vd_ca: u64;                 // committed copies
@@ -1791,6 +1792,7 @@ fn main() -> u64 {
                 sd_crash_at = sd_ops + vd_arg(14, 0);
             }
         }
+        let ack = v2_block();
         let rc = vd_commit(b);
         if sd_crashed == 1 {
             vd_crashes = vd_crashes + 1;
@@ -1814,6 +1816,15 @@ fn main() -> u64 {
                 // reported damage: never a silent wrong state
                 vd_fail = f0;
                 vd_detected = vd_detected + 1;
+                vd_fresh(seed * 7919 + b, pre);
+            } else if damaged != 0 && orc == 0 && v2_bad == 0 && ack >= 1 && v2_block() == ack - 1 && vd_wal == 1 && v2w_tail_named() == 1 {
+                // the documented residual (docs/DISK_NODE.md 5): exactly the
+                // last acknowledged block lost, its record named by a header
+                // but damaged in both copies past the mend, with no trace
+                // of the next record; counted apart, never a failure. Any
+                // other loss still fails.
+                vd_fail = f0;
+                vd_resid = vd_resid + 1;
                 vd_fresh(seed * 7919 + b, pre);
             } else {
                 vd_ok(orc == 0, 34);
@@ -1923,6 +1934,11 @@ fn main() -> u64 {
     put_num(vd_crashes);
     vd_word(6);
     put_num(vd_detected);
+    if vd_resid != 0 {
+        // the residual (a crash's damage on both copies of the last record)
+        put(47);
+        put_num(vd_resid);
+    }
     vd_word(7);
     put_num(v2_stat(5));
     vd_word(8);
