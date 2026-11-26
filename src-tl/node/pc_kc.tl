@@ -1487,14 +1487,14 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
 }
 
 // VecHandler::len of the vector whose length slot is len32 into kc_n.
-fn kc_vlen(len32: u64) -> u64 {
+@total @span(len32, 32) fn kc_vlen(len32: u64) -> u64 {
     let v = kc_rw(0);
-    let r = np_sload(np_a_kc, len32, v);
+    let r = np_sload(bufaddr(np_akc), len32, v);
     if r != NP_OK {
         return r;
     }
     if hd_iszero(v, 28) == 0 {
-        return np_t20_ovf();                    // load_checked_len: past u32
+        return vc_panic(0x11);                    // load_checked_len: past u32
     }
     kc_n = np_be(v + 28, 4);
     return NP_OK;
@@ -1502,13 +1502,17 @@ fn kc_vlen(len32: u64) -> u64 {
 
 // The current value of keychain slot k32 into out32, unmetered: a slot
 // this call already read (a set element read again).
-@grant(rawstate) fn kc_peek(k32: u64, out32: u64) -> u64 {
-    w_to_be(out32, 0, sx_ent(hd_ent(np_a_kc, k32)) + 40);
+@grant(rawstate) @total @span(k32, 32, out32, 32) fn kc_peek(k32: u64, out32: u64) -> u64 {
+    let e = hd_ent(bufaddr(np_akc), k32);
+    if e >= SX_MAXS {
+        rt_fatal(95); return 0;
+    }
+    w_to_be(out32, 0, sx_ent(e) + 40);
     return 0;
 }
 
 // kc_vget without gas, for an element kc_vget already read.
-fn kc_vpeek(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
+@total @span(len32, 32, out, 20) @pre(klen <= 32) fn kc_vpeek(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
     let d = kc_rw(16);
     keccak256(len32, 32, d);
     let es = kc_rw(17);
@@ -1527,14 +1531,14 @@ fn kc_vpeek(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
 
 // values[i].read() of the set at len32 (klen 4: bytes4 packed eight to a
 // word from the right; 20: an address per word) into out (klen bytes).
-fn kc_vget(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
+@total @span(len32, 32, out, 20) @pre(klen <= 32) fn kc_vget(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
     let d = kc_rw(1);
     keccak256(len32, 32, d);
     let es = kc_rw(2);
     let v = kc_rw(3);
     if klen == 4 {
         kc_add(es, d, i / 8);
-        let r = np_sload(np_a_kc, es, v);
+        let r = np_sload(bufaddr(np_akc), es, v);
         if r != NP_OK {
             return r;
         }
@@ -1542,7 +1546,7 @@ fn kc_vget(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
         return NP_OK;
     }
     kc_add(es, d, i);
-    let r2 = np_sload(np_a_kc, es, v);
+    let r2 = np_sload(bufaddr(np_akc), es, v);
     if r2 != NP_OK {
         return r2;
     }
@@ -1552,7 +1556,7 @@ fn kc_vget(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
 
 // SetHandler::delete of the set at len32: every position cleared, then the
 // vector (Vec::delete: length re-read, zeroed, data slots zeroed).
-fn kc_set_delete(len32: u64, klen: u64) -> u64 {
+@total @span(len32, 32) @pre(klen <= 32) fn kc_set_delete(len32: u64, klen: u64) -> u64 {
     let r = kc_vlen(len32);
     if r != NP_OK {
         return r;
@@ -1571,7 +1575,7 @@ fn kc_set_delete(len32: u64, klen: u64) -> u64 {
             return r;
         }
         hd_map2(ps, e, klen, p1);
-        r = np_sstore(np_a_kc, ps, z);
+        r = np_sstore(bufaddr(np_akc), ps, z);
         if r != NP_OK {
             return r;
         }
@@ -1582,7 +1586,7 @@ fn kc_set_delete(len32: u64, klen: u64) -> u64 {
         return r;
     }
     let n2 = kc_n;
-    r = np_sstore(np_a_kc, len32, z);
+    r = np_sstore(bufaddr(np_akc), len32, z);
     if r != NP_OK {
         return r;
     }
@@ -1596,7 +1600,7 @@ fn kc_set_delete(len32: u64, klen: u64) -> u64 {
     i = 0;
     while i < slots fuel KC_FUEL {
         kc_add(es, d, i);
-        r = np_sstore(np_a_kc, es, z);
+        r = np_sstore(bufaddr(np_akc), es, z);
         if r != NP_OK {
             return r;
         }
@@ -1606,7 +1610,7 @@ fn kc_set_delete(len32: u64, klen: u64) -> u64 {
 }
 
 // target_scopes[target] base slot (selectors Set) under kc_sbase into ts32.
-fn kc_ts_slot(target20: u64, ts32: u64) -> u64 {
+@total @span(target20, 20, ts32, 32) fn kc_ts_slot(target20: u64, ts32: u64) -> u64 {
     let t3 = kc_rw(10);
     kc_add(t3, kc_sbase, 3);
     hd_map2(ts32, target20, 20, t3);
@@ -1615,7 +1619,7 @@ fn kc_ts_slot(target20: u64, ts32: u64) -> u64 {
 
 // clear_target_selectors(ak, target): selectors.read(), each selector's
 // recipients deleted, then the selectors set deleted.
-fn kc_clear_target(target20: u64) -> u64 {
+@total @span(target20, 20) fn kc_clear_target(target20: u64) -> u64 {
     let ts = kc_rw(11);
     kc_ts_slot(target20, ts);
     let r = kc_vlen(ts);
@@ -1650,7 +1654,7 @@ fn kc_clear_target(target20: u64) -> u64 {
 
 // clear_all_target_scopes under kc_sbase: targets.read() (length, each
 // target), clear_target_selectors of each, then targets.delete().
-fn kc_clear_all() -> u64 {
+@total fn kc_clear_all() -> u64 {
     let tl = kc_rw(14);
     kc_add(tl, kc_sbase, 1);
     let r = kc_vlen(tl);

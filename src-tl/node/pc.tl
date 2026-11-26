@@ -73,7 +73,8 @@ var np_nomint: u64;       // 1: TIP-1060 x->0 clears mint no credit (set_tip1060
 var np_uns_why: u64;      // reason code of the last NP_UNS
 var np_ncalls: u64;
 var np_a_403: u64;        // 20-byte constants
-var np_a_kc: u64;
+var np_a_kc: u64;        // bufaddr(np_akc): checked code names np_akc itself
+var np_akc: [u8; 32];     // AccountKeychain 0xaaaaaaaa.. (20 bytes, 12 zero)
 var np_a_zv: u64;
 var np_a_guard: u64;
 var np_a_fdc0: u64;
@@ -103,7 +104,8 @@ var np_v: u64;            // 32-byte value scratch
     np_b = nd_alloc(4096);
     np_out = nd_mmap(NP_OUTCAP);
     np_a_403 = np_c20(0x403c0000);
-    np_a_kc = np_c20(0xaaaaaaaa);
+    hd_copy(bufaddr(np_akc), np_c20(0xaaaaaaaa), 32);
+    np_a_kc = bufaddr(np_akc);
     np_a_zv = np_c20(0x5a560000);
     np_a_guard = np_c20(0xb10c0000);
     np_a_fdc0 = np_c20(0xfdc00000);
@@ -237,7 +239,7 @@ sealed Tip20Addr = np_is_tip20(a20);
 
 // SSTORE of v32 to a20 at k32 (sstore_inner): the opcode's gas, TIP-1060
 // credits, T4+ refund.
-@grant(rawstate) fn np_sstore(a20: u64, k32: Slot, v32: u64) -> u64 {
+@grant(rawstate) @total @span(a20, 20, k32, 32, v32, 32) fn np_sstore(a20: u64, k32: Slot, v32: u64) -> u64 {
     if tp_pc_is_static() == 1 {
         return NP_OOG;                       // ensure_not_static: halt
     }
@@ -377,8 +379,8 @@ var np_nc_s2: u64;       // 32 bytes
     return 0;
 }
 
-fn np_noncred(a20: u64, k32: u64) -> u64 {
-    if np_nc_on == 0 || hd_iszero(np_nc_tok, 20) {
+@total fn np_noncred(a20: u64, k32: u64) -> u64 {
+    if np_nc_on == 0 || np_nc_tok == 0 || hd_iszero(np_nc_tok, 20) {   // np_nc_on: np_noncred_set allocated it
         return 0;
     }
     if hd_eq(a20, np_nc_tok, 20) && hd_eq(k32, np_nc_s1, 32) {
