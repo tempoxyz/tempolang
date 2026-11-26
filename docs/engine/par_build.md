@@ -1,0 +1,258 @@
+# Parallel block building: sender shards, a merge commit, and what is left serial
+
+Status: design + prototype (wip/w5-par, TL_PAR_MERGE=1), Nov 26. Every number
+here is from the shared 5-vCPU Hand under the parent's builds (load 2.5-4.5):
+direction only, never a result. Workload: txgen's tip20 preset in the offline
+builder bench (scripts/node-build/bench.sh, ACCOUNTS=8000 PER=4 MIX="0 0 0 0 1"
+VALID=25, then nb 500 4000 ...: 7 blocks, 8,000 + 6 x 4,000 0x76 TIP-20
+transfers of pathUSD on expiring nonces).
+
+## 1. Where today's builder TL_PAR loses
+
+Measured with TL_PAR_TIME=2 (thread CPU) and perf (scripts/prof.sh, TL_SYMS=1),
+main 9faf8d68, TL_PAR=4:
+
+- **Nothing conflicts.** par_rep=32000 par_run=0 par_trust=32000: every record
+  is taken by the trusted commit, no refusals. The FeeManager balance and
+  collected fees and the recipients' balances are delta windows (exec/tempo.tl
+  px_*), the ring pointer (Nonce slot 3) is guessed exactly by TL_PAR_XPTR, and
+  seen[]/ring[] keys are unique per transaction. So the question is cost, not
+  conflicts.
+- **The committer is ~12 us/tx of serial CPU** (perf, committer process, 676 ms
+  in imp_execute1 for 32,000 txs = 21 us/tx including the state root):
+  exec_par_trust 4.6 us/tx (record walk, other-writer checks, the write buffer
+  px_bw_putw 1.7 with its first-touch faults), px_bw_flush -> bk_state_sstore
+  3.0 (st_smk: slot-key keccak and st_probe misses), receipts 2.0
+  (imp_receipt_put 1.0, receipts trie 1.0), the per-block fork 1.2-1.5
+  (par_fork_us 37.7 ms over 7 blocks), waiting in sched_yield 2.7, the state
+  root 3.9 (not counted as serial execution here).
+- **A forked worker runs a transaction 2.06x slower than serial**: hd_aa 50 us
+  of CPU per tx in the workers against 24.3 serially (par_wx 60 us/tx with the
+  recorder). 13% of worker samples are the kernel, mostly zero-fill faults in
+  hd_mc_get (the 32 MiB slot-digest cache is wiped at the fork, exec_nocow_fresh)
+  and copy-on-write in st_jslot/st_snew; st_probe is 12.5% (the state table is
+  cold in a fresh fork); recording (px_r_slot, px_hints 3.7%) the rest.
+- Net on this Hand: TL_PAR=4 exec-minus-root 31.5 us/tx against serial 31.7
+  (syms build), and 20-23 vs 26-29 in the parent's quieter runs. With 4
+  workers at 50-60 us/tx the workers alone bound the block at 12-15 us/tx; the
+  committer adds its ~12 behind them.
+
+So two things stop the builder, in this order: the committer's serial ~12 us/tx
+(6x over the 2 us/tx budget of 100k TPS on 8 cores), and the workers' 2x
+per-tx penalty from per-block forks.
+
+## 2. Design
+
+Same workers and records as TL_PAR's sender-affinity build (import.tl
+imp_px_child_aff, exec_par_run), a different commit:
+
+    workers (sender shards)                       committer
+    1. run own senders' txs in block order,
+       records into the TL_PAR region
+    2. fold own records -> key table (pm_wbuild)
+       publish ready[w] = gen
+    3. barrier on every ready[]; for each own
+       key: probe the others' tables; the
+       lowest worker touching a key merges it
+       (pm_wmerge: pm_fold + pm_rule), lists
+       the keys it writes; publish done[w]=gen     4. wait done[] (pm_plan); check every
+                                                      header is a record, no worker bad
+                                                   5. per tx, in order: status, gas, logs,
+                                                      bloom from its record (pm_tx), the
+                                                      receipt, cumulative gas
+                                                   6. write the W lists once (pm_end /
+                                                      pm_apply); exec_block_end; roots
+
+Shared memory (node/handler_pm.tl pm_sh, nd_mmap_shared before the first
+fork): a control page (per worker: ready gen, phase-1 reason, done gen,
+phase-2 reason; each word has one writer, its worker) and one table per
+worker (header, 2^17 index cells, up to 2^16 336-byte entries, a list of up
+to 2^16 entry indices). A table has one writer, its worker; others read it
+only after its ready word, and in phase 3 a worker writes only entries of its
+own table for keys it leads, which no other worker reads after the barrier
+(a non-leader never folds, and the leader is the lowest index). No atomics,
+no CAS: x86 TSO orders the stores before the ready/done word. The prototype
+spins with sched_yield and a 2 s timeout (a dead worker turns the block into a
+per-record commit); production sleeps on the done word with FUTEX_WAIT as
+imp_px_bar does.
+
+A table entry per key (slot, account, or an account's storage-presence
+pseudo-key PM_K_AST): last written value, the first read's value (the block's),
+flags (written, written exactly, read exactly, delta window, ring pointer),
+the summed net debits and credits of the worker's transactions, the least
+slack (value seen minus value needed) over its delta-window reads, and the
+account fields.
+
+### Determinism: why the merged block equals the serial one
+
+Let K be a key and V_k its value before transaction k in serial order.
+
+1. A key touched by one worker: that worker ran every transaction touching K
+   in block order on the block's state plus its own earlier transactions, so
+   its reads of K are the serial ones and its last value is the serial final.
+2. A key read exactly by v and written by u != v (or written exactly by two
+   workers, or an account written by two): refused (rule 32/35), the block
+   takes the per-record commit. A missing account (R_EXISTS != 1, R_ACCT not
+   found) and R_HASST are reads of the account and of its storage pseudo-key;
+   any slot write of the account by another worker refuses the block (35).
+3. A key touched by several workers, only as a delta window (every read
+   additive with a need, every write read+d): in worker w transaction k saw
+   U_k = base + (w's earlier deltas). Serially V_k = U_k + (others' earlier
+   deltas) >= U_k + NEG_others, where NEG_others is the sum of every other
+   worker's per-transaction net debits of K (credits are >= 0). The recorder's
+   need is the least V for which the transaction behaves identically (the
+   same check px_dchk applies today, covering storage-gas zero-ness), so if
+   slack_w = min_k (U_k - need_k) >= NEG_others for every worker w, every
+   transaction sees a value that passes all its checks the same way, and the
+   final is base + the sum of all deltas (rule 33 checks
+   min_w(slack_w + neg_w) >= NEG_total; rule 34 keeps it below 2^128).
+4. Ring pointer (Nonce slot 3, the only shared counter): every worker checks
+   its own records against the block order: its k-th expiring transaction
+   (k counted over the whole block, workers know the order) read x0 + k and
+   wrote x0 + k + 1 exactly once (reasons 11, 17, 21); untagged records never
+   touch it. With every transaction a record (step 4), by induction the serial
+   pointer before the k-th expiring tx is x0 + k, so each record's guessed
+   read was the serial value, and the final is x0 + E (checked, 31). ring[s]
+   and seen[] keys are then the serial ones and unique, so case 1 covers them.
+   (An alternative that tolerates skipped transactions: the committer assigns
+   slots, workers precompute seen/ring keys for each candidate slot; not
+   needed while any skip already sends the block to the per-record commit.)
+5. Gas, refunds, warm/cold (EIP-2929 sets are per transaction), logs and
+   their bloom are functions of the transaction's reads, which 1-4 make
+   serial; the committer takes them from the record in block order and sums
+   cumulative gas there, so receipts are the serial ones.
+6. Anything else refuses the whole block before the committer has written
+   anything (packed/capped windows, code, destroys, config commitments, values
+   at or above 2^128, a full table, a system or skipped tx, a missing record,
+   a dead worker): the per-record commit then replays the records exactly as
+   today. A build cut short after the merge decision (gas limit, deadline)
+   replays the kept prefix's records in order with every read checked (pm_end).
+
+Writes reach the state in a different order (worker 0's list, then 1's ...),
+as px_bw_flush already does; roots do not depend on it.
+
+### Fallback rules (pm_why)
+
+| code | refused because |
+|---|---|
+| 11/17/21 | ring pointer read or write off the block-order guess, or an expiring tx not advancing it once |
+| 12 | a worker's table full (2^16 keys) |
+| 13 | a delta window that is packed or capped, not found, or >= 2^128 |
+| 15 | a record entry kind the fold does not take |
+| 19, 20 | an emptied account, a code / destroy / commitment write |
+| 31 | the merged ring pointer is not start + expiring txs |
+| 32 | several workers on a key, not all delta windows (exact read or write) |
+| 33 | a worker's slack short of the other workers' debits |
+| 35 | storage one worker found missing, another wrote |
+| 41-44 | a system, skipped or unrecorded transaction, or one with no worker |
+| 52, 53, 54 | another worker refused, or a worker's table did not come in time |
+
+## 3. Cost model and what was measured
+
+Per transaction (us), 7 blocks / 32,000 txs, TL_PAR=2-4, all 7 blocks merged
+(pm_blocks=7 pm_fall=0), chains byte-identical to the serial build:
+
+| part | today (trusted commit) | merge commit, prototype | needed for 100k/8 cores |
+|---|---|---|---|
+| committer: record walk + checks | 4.6 | 0 (pm_plan ~0.01: headers + 2W words) | 0 |
+| committer: state writes | 3.0 | 3.3-4.5 (pm_apply: 3.3 keys/tx at 1.0-1.4) | ~0.5 (off the committer) |
+| committer: receipts | 2.0 | 2.0-3.1 (pm_loop) | ~0.3 |
+| committer: fork | 1.2-1.5 | 1.2-1.5 | 0 (persistent workers) |
+| workers: run (CPU) | 50-60 | 50-60 | <= 25 (warm workers, hd_ft lane) |
+| workers: fold + merge | - | in pm_wait (see below) | ~1 |
+
+pm_wait_us (1.5-2.1 s for 32,000 txs) is the committer waiting for the
+workers' runs plus fold and merge: in the prototype the committer does not
+overlap the workers at all, so on 5 shared vCPUs wall time is worse than the
+trusted commit's (56-70 vs 34-44 us/tx exec-minus-root at load 4.5). The
+merge moved the record walk off the committer (4.6 -> ~0) but the committer
+still spends ~6-7 us/tx on state writes and receipts.
+
+So the merge commit is the protocol, not yet the speed. The serial part left
+is now only what touches the committer's private state and the receipt list:
+
+1. **State writes (3.3-4.5 us/tx)**: in the in-memory node the committer owns
+   the state (store/state.tl, private memory), so 3.3 key writes per tx stay
+   serial at ~1.2 us each (st_smk keccak of the slot key + st_probe misses).
+   Two steps: (a) the workers compute the hashed slot keys (they already
+   hash them for exec) and pm_apply calls a state_sstore_h that takes them
+   (hook below): ~halves it; (b) in the engine (docs/ENGINE.md section 3)
+   the merged lists are the write-set stream: every key has exactly one
+   leader, so each worker can hand its list to the root workers / the
+   resident record table shard that owns the key hash, and the committer's
+   only serial step is publishing "block N's lists are final".
+2. **Receipts (2-3 us/tx)**: a worker can encode each receipt (status, logs,
+   bloom) without cumulative gas; the committer prefix-sums gas and patches
+   one field, and the receipts root moves to the sealer (SEAL=1 already does
+   imp_rq_roots there).
+3. **Overlap**: block N's merge and apply run while N+1's workers execute;
+   workers then need N's merged writes in their state, which is exactly the
+   lists (each worker applies every list, as node/vpx.tl mirrors a write set).
+4. **The worker penalty**: persistent workers (TL_WARM_BUILD's vpx pool) keep
+   hd_mc and the state warm; per-block forks cost 1.2-1.5 us/tx on the
+   committer and 2x on every transaction.
+
+With 1+2, the committer per tx is: header check 0.05, gas prefix 0.05,
+receipt patch 0.1, list publish ~0: well under 2 us; the remaining serial
+step of the block is the root and seal pipeline (ENGINE, deferred roots).
+
+## 4. How it plugs in
+
+- propose.tl pr_build -> imp_execute(0) -> imp_execute1, build mode only
+  (imp_build=1, sender affinity, per-block forked workers: not the vpx pool,
+  not imports). Hooks in node/import.tl (15 lines): TL_PAR_MERGE read and
+  pm_init in imp_px_init, pm_wbuild after a worker's transactions in
+  imp_px_child_aff, pm_plan before the transaction loop, pm_tx as the first
+  branch of imp_px_exec, pm_end before exec_block_end. Everything else is the
+  checked node/handler_pm.tl (no @trusted, no @legacy). import.tl's
+  imp_pxs_hash and imp_px_sched_put became checked to pay for the hook lines
+  (hand_written_lines -12).
+- Off by default; with TL_PAR_MERGE unset nothing changes (no mapping, no
+  table, the same per-record path), so the replay/TL_PARX and in-memory node
+  paths are byte-identical.
+- An import (followers, verify) could use the same merge for blocks of this
+  shape, but it must keep system transactions and the per-record error
+  semantics; not attempted.
+
+## 5. Typestate
+
+The per-block protocol as a session (docs/TYPESTATE.md), proposed for the
+production version (the prototype keeps imp_pm_on as a plain flag inside the
+legacy imp_execute1):
+
+    session PmBlock {
+        -> PmForked by pm_arm;              the workers forked with tables of this gen
+        PmForked -> PmMerged by pm_plan;    every done word in, every rule held
+        PmForked -> by pm_fall;             any refusal: the per-record commit
+        PmMerged: pm_tx;                    a receipt from a record, in order
+        PmMerged -> by pm_end;              lists written (or the cut replayed),
+                                            before exec_block_end
+        drain pm_fall;
+    }
+
+so a pm_tx after pm_end, a block end without pm_end, or a merged block that
+also runs the per-record commit is a compile error. Worker side: session
+PmTable { -> PmFolded by pm_wbuild; PmFolded -> by pm_wmerge; } with the
+ready/done words as the only cross-process handoff (tokens do not cross
+forks: the generation number is re-minted per process).
+
+## 6. Hooks wanted from the hd_aa / precompile owners
+
+1. If the hd_ft fast lane runs in TL_PAR workers, keep emitting px records
+   (or, better, emit the fold entries directly: key, value, delta, need),
+   so the worker skips both the record and its walk.
+2. store/state.tl: state_sstore with a precomputed hashed slot key (and
+   account hash), for pm_apply; the worker has the hashes.
+3. A receipt encoder that takes cumulative gas as a patch (for 3.2).
+4. The recorder's need for additive windows should stay "the least value with
+   identical behaviour, zero-ness included": the determinism argument
+   rests on it exactly as px_dchk does.
+
+## 7. Tests
+
+tests/node/par/merge.sh: the bench input built serially, with TL_PAR=2/3 and
+TL_PAR=2/3 TL_PAR_MERGE=1: the printed chains (genesis, blocks, receipts) are
+byte-identical and pm_blocks > 0; TL_PAR_CANARY=5 (every ring guess one too
+high) with TL_PAR_MERGE=1 must refuse every block (pm_fall > 0) and still give
+the identical chain; bench.sh CHECK=1 imports the merged chain with the full
+validator (RESULT check all_ok=1).
