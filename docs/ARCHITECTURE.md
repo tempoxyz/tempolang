@@ -2205,6 +2205,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_decode.tl` | `dbx_epoll_wait` | raw syscall: epoll_wait(ep) of one event into its own 16-byte dbx_ev, timeout 0 |
 | `src-tl/drivers/engine_decode.tl` | `dbx_futex_wake` | raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw |
 | `src-tl/drivers/gen0.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
+| `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/sx_validator.tl` | `vd_clock` | clock_gettime(2) syscall: writes the 16 bytes at ts |
@@ -2811,6 +2812,17 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_vc.tl` | `vc_w` | word k of vc_b, its init: arena_alloc(32 * 32); k <= 26; before the init vc_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_vc2.tl` | `v2_w` | word k of v2_b, its init: arena_alloc(32 * 40); k <= 38; before the init v2_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_zone.tl` | `zc_wd` | word k of zc_w, its init: arena_alloc(32 * 24); k <= 23; before the init zc_w is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pipe.tl` | `pp_xbegin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
+| `src-tl/node/pipe.tl` | `pp_xbuild` | node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound |
+| `src-tl/node/pipe.tl` | `pp_xseal` | node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0 |
+| `src-tl/node/pipe.tl` | `pp_xblock` | node/propose.tl's pr_block (@legacy, not checked yet): the block of pr_sel on the parent record into pr_buf; its length |
+| `src-tl/node/pipe.tl` | `pp_xpropose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
+| `src-tl/node/pipe.tl` | `pp_xenv` | node/import.tl's imp_env (@legacy, not checked yet) |
+| `src-tl/node/pipe.tl` | `pp_xovl_rename` | node/state_full.tl's overlay table (@legacy, not checked yet): overlay old32's digest becomes new32 (sf_ov_dig only, never its records); 1 when renamed |
+| `src-tl/node/pipe.tl` | `pp_xhist` | store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten |
+| `src-tl/node/pipe.tl` | `pp_xroot` | store/state.tl's state_root (@legacy, not checked yet): writes 32 bytes at out32; 0 ok |
+| `src-tl/node/pipe.tl` | `pp_xbytes` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on n > PR_CAP |
+| `src-tl/node/pipe.tl` | `pp_xbuf` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
@@ -2844,9 +2856,24 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/spv.tl` | `spv_m2p` | spv_m2 is 0 or the SPV_M2-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_sbp` | spv_sb is 0 or the SPV_SB-byte nd_mmap mapping spv_start made (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_ehp` | spv_eh is 0 or the SPV_EH-byte arena block spv_start allocated (its only assignment; the arena never frees); halts on 0 |
+| `src-tl/node/state_disk2.tl` | `pp_st_defer` | the pipelined store interface (node/pipe.tl) over this file's staging and kept layers (@legacy, not checked yet): the open block block's writes kept as the waiting layer and published to the sealer; 0 when deferred, else nonzero with nothing kept |
+| `src-tl/node/state_disk2.tl` | `pp_st_drop` | the pipelined store interface (node/pipe.tl) over this file's kept layers (@legacy, not checked yet): block's kept layer and every one above it dropped, their records listed again; 0, or 1 outside the store's process |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own SD2E_ENVB-byte sd2e_envb, close; returns the bytes read, at most SD2E_ENVB |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_now` | node/state_disk2.tl's sd2_ms (@legacy, not checked yet): CLOCK_MONOTONIC in ms |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_reset` | store/state.tl's st_q_flush and st_tab_reset (@legacy, not checked yet), its tables first dropped whole: madvise(MADV_DONTNEED) of st_atab, st_stab and st_ctab (8 * cap bytes each, private anonymous mappings st_init made, so they read as zeros after), then the record counts 0 so st_tab_reset unlinks nothing and resets the rest; st_pmode 1 and st_number as they were, as node/state_disk2.tl's sb_store_load leaves them |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_pinit` | mmap (halts when it fails) of the pin bitmaps (one bit per configured record of each slab, store/state.tl's st_cfg_acc and st_cfg_slots) and the copy areas, private anonymous, once, at the store's open (node/state_disk2.tl sb_store_load), never from a block's path |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_pmark` | p is 0 or a record pointer a holder names; the bit for p in the account (kind 1) or slot (kind 2) slab's pin bitmap (sd2e_pinit sized them by the configured records) set, counted once; halts (86) when p is not a record of that slab below its count (st_an, st_sn); 1 when it was not set |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_pmark_all` | a is an account record sd2e_pmark accepted: when complete (ST_A_PSEQ 1) every slot record on its list (ST_A_SLOTS, ST_S_NEXT; store/state.tl links each slot record of the account there) marked |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_lget` | node/state_disk2.tl's lists (sd2_la, sd2_ls: mmap'd 8 * SD2_LCAP each, sd2_lan and sd2_lsn entries used): entry i of list k (1 accounts, 2 slots), i below its count |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_lset` | as sd2e_lget: entry i of list k set to v |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_pfwd` | a record pointer sd2e_psave visited (pinned): the forward address it left in the record's journal-epoch word (ST_A_JEP, ST_S_JEP), the record's place once the tables are refilled; 0 stays 0 |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_pchk` | halts (86) unless p is a record of the account (kind 1) or slot (kind 2) slab below its count whose pin bit is set |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_spin` | s is 0 or a slot record (ST_S_SIZE bytes): 1 while an eviction's pins are set (sd2e_pon) and s is a slot record of the slab below st_sn whose pin bit is set, else 0 |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_psave` | the pin bitmaps' words below the slabs' counts (st_an, st_sn bits) walked in order: each pinned account record copied whole (ST_A_SIZE) to sd2e_psa and each pinned slot record (ST_S_SIZE) with its account's address (32 bytes) to sd2e_pss, k-th of its slab at k (k < SD2E_PMAX, checked by the caller's counts); its forward address (the slab's base + k * size) left in its journal-epoch word after the copy |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_pclear` | the pin bitmaps cleared: sd2e_pbab and sd2e_pbsb bytes, the private mappings sd2e_pinit made |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_prestore` | the emptied tables refilled from sd2e_psave's copies: each account through store/state.tl's st_akey, st_probe and st_anew (@legacy, not checked yet), which must give slab index k for the k-th, every word copied but its slot list, trie node, dirty mark and journal epoch; then each slot, its account found (st_akey, st_probe, st_aent) or read from the store again (node/state_disk2.tl's sd2_acct, @legacy), through st_skey, st_sfind and st_snew, which must give slab index k for the k-th, its value, trie key, list marks and preimage word copied; halts (86) otherwise |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_pcode_save` | the 32-byte code hash of code entry c (a store/state.tl code record: hash at 0) to sd2e_pcd's j-th cell, j < SD2K_CCAP |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_pcode_load` | the code entry of sd2e_pcd's j-th hash in the emptied tables: found (st_probe, st_cent) or read from the store again (node/state_disk2.tl's sd2_code, which reads through every kept layer; @legacy, not checked yet); halts (86) when the store lacks it |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_zero` | raw syscall: madvise(MADV_REMOVE) of the SD2H_M-byte shared anonymous mapping sd2h_mem names (nd_shm made it): its pages are freed, and it reads as zeros in every process that maps it |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_exit` | raw syscall: exit_group(code) of the builder; no memory argument |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_nice` | raw syscall: setpriority(PRIO_PROCESS, this process, 10): the builder yields the cores to the node; no memory argument |
@@ -2924,7 +2951,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vr_poll_until` | node/val_rpc.tl's vr_poll_until (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_has` | node/val_rpc.tl's vr_pool_has (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
+| `src-tl/node/val_glue_prop.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
 | `src-tl/node/vectors.tl` | `vec_read` | read(2) from stdin into inb[off..IN_CAP); halts unless off <= IN_CAP |
 | `src-tl/node/voter.tl` | `vtx_advance0` | node/import.tl's imp_advance (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_seal` | node/import.tl's imp_seal (@legacy, not checked yet) |
@@ -6338,6 +6365,84 @@ computed as a difference of stage times, and pr_ms_exec is rounded to the
 millisecond, so on blocks shorter than a millisecond the difference went
 negative and trapped. It now saturates at zero. na_bh_nohist is reset on
 every block.
+
+#### Pipelined propose
+
+Behind a build switch, PIPE_PROPOSE=1 (scripts/node-devnet/build-validator.sh,
+scripts/node-build/build.sh), on at run time with TL_PIPE=1, the
+validator's propose (node/pipe.tl pp_propose, in place of vt_node_propose)
+executes block N + 1 on N's post-state while N's state root is computed by
+the store, and seals N once the root arrives. The pipeline calls only the
+store's four functions: pp_st_defer(num) where build mode would compute
+the root (the block still open: the store keeps its writes as the base the
+next block executes on, 0 when deferred, else the pipeline roots it at
+once), pp_st_ready(num), pp_st_attach(num, out32) (waits for the root) and
+pp_st_drop(num). node/pipe_st_full.tl is the in-memory test fake (it roots
+at once and keeps the root), linked only into PIPE_PROPOSE builds; the disk
+stores provide their own. The shipped full validator links
+node/val_glue_prop.tl, val_glue.tl's last function moved into a file of its
+own and concatenated with val_glue.tl with no separator, so its source and
+ELF are byte-identical; a pipelined build links node/pipe.tl, the store's
+file and node/pipe_glue.tl in its place.
+
+Each call (parent P, view v): a pending block A executed on P is finished,
+one on another parent dropped (pp_st_drop, its overlay and candidate slot)
+and A built afresh on P, with node/import.tl imp_b_defer (no state root;
+the receipts staged in imp_rq, their root and bloom by imp_rq_roots, the
+transactions root by pr_root, at once), pp_st_defer, and a provisional seal
+(zero state root, its own digest d'_A, kept verified and as overlay d'_A).
+Then the next block B executes on d'_A (its selection reads A's
+post-state, its timestamp TL_PIPE_TS after A's in tests, else max(now,
+A's + 1)), the BLOCKHASH ring holding the real chain below A and nothing at
+A's height; A's root is attached, its real header sealed with v's
+consensus context, and its candidate slot (the bytes become the real
+block's) and overlay renamed d'_A -> d_A (digests only: pp_xovl_rename,
+the slot's bytes). B's EIP-2935 history slot is rewritten from d'_A to d_A,
+its root deferred and B provisionally sealed on d_A: the next call's
+pending block. A block that read A's hash before it was known (BLOCKHASH,
+or the history contract: exec/tempo.tl tp_bh_guard) executes again on d_A
+once A is sealed (pp_n_reexec). What the first version leaves to
+vt_node_propose: a build that struck a transaction or selected none, a
+BLOCKHASH miss of an older block, a failed provisional seal, extra data,
+vt_self_check, more than one validator (pipe_glue.tl). With TL_PIPE=1 the
+glue waits for no cadence while there is work (vg_block_ms 0 while a block
+is pending or the pool holds entries: the build deadline is the cadence;
+an idle pool keeps the node input's, so empty blocks do not follow back to
+back) and forks no speculative child (vg_spec 0); each pipelined proposal prints a PP line before node_propose's
+P line (piped, the next block's execution ahead pre_ms and its
+transactions nt, the root's wait wait_us, the real seal seal_us, totals),
+and the P line's pre=3 marks a block executed in an earlier call.
+
+Each block in flight is a BlockPipe token: Executed (open) -> Posted
+(root deferred, provisional digest) -> Attached -> Sealed -> done, with an
+end from Executed and Posted and pp_step ending the pending one it
+finishes; the pending block waits between calls parked in pp_tok. Only
+pp_exec makes an Executed, after imp_execute returned (its forked workers
+joined), so posting a root before that does not compile.
+
+tests/node/pipe (GROUP=val_full): the offline builder with deterministic
+timestamps, the pool in before the first block and a per-block cap
+(NB_MAXTX=150), 1,800 transfers in 12 blocks, without and with the
+pipeline: the chains are byte-identical, and the pipelined one imports
+into the default full validator with every root checked, for plain
+transfers (11 of 12 blocks executed a call ahead), BH=1 (every block read
+its parent's hash: 11 re-executions), BH=2 with the fake refusing every
+third deferral (4 rooted at once), and NB_DECOY=3 (a decoy proposal in
+another view before every third block takes the block executed ahead; the
+real proposal drops the one executed on the decoy: 3 drops).
+
+On disk2 (STATE_FILES=disk2 PIPE_PROPOSE=1; docs/DISK_NODE.md 9.7) the
+store's four functions are node/state_disk2.tl's pp_st_defer and
+pp_st_drop (@trusted: they enter that @legacy file) and
+node/state_disk2_pipe.tl's pp_st_ready and pp_st_attach: the root is the
+sealer process's (node/sealer2.tl), and after each attach the node prints
+"PS <block> <deferred> <sealer roots> <roots made here> <attached early>
+<dropped> <attaches that waited> <us waited> <finalized from a kept layer>
+<kept layers dropped> <re-keeps> <root-ahead rounds>" (running totals).
+scripts/harness/pack.sh with PIPE_PROPOSE=1 builds it and marks the bundle
+(bin/PIPE): the front then runs it with TL_PIPE=1 unless TL_PIPE is set.
+tests/node/pipe_devnet runs it (VAL_ENV="TL_PIPE=1"): a lone validator and
+a validator + full follower, every root checked by the full-state node.
 
 ### In-block parallel execution
 

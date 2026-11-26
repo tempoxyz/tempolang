@@ -1,0 +1,83 @@
+// node/val_glue.tl's vgl_vt_node_propose in a PIPE_PROPOSE=1 validator
+// (scripts/node-devnet/build-validator.sh links it after node/pipe.tl and the
+// store's pipe_st_*.tl in place of node/val_glue_prop.tl): with TL_PIPE=1
+// a lone validator proposes through node/pipe.tl's pp_propose, with no
+// cadence wait while there is work (vg_block_ms 0 while a block is pending
+// or the pool holds entries: the build deadline is the cadence; the node
+// input's cadence for an idle pool) and no speculative child (vg_spec 0);
+// more than one validator idles the
+// pipeline (out of its first version). Before node_propose's P line, each
+// pipelined proposal prints
+//   PP <view> <number> piped=<1: executed in an earlier call> pre_ms=<the
+//     next block's execution ahead> nt=<its transactions> wait_us=<the wait
+//     for this block's root> seal_us=<its real seal> fresh= pre= reexec=
+//     drop= idle= local= (pp_n_* totals)
+// and the P line's pre= is 3 for a block executed in an earlier call (its
+// root_us the root wait, seal_us the real seal).
+
+var ppg_have: u64;
+var ppg_bms: u64;                  // the node input's cadence (vg_block_ms before the pipeline)
+var ppg_k1: [u8; 8] = "piped";
+var ppg_k2: [u8; 8] = "pre_ms";
+var ppg_k3: [u8; 8] = "nt";
+var ppg_k4: [u8; 8] = "wait_us";
+var ppg_k5: [u8; 8] = "seal_us";
+var ppg_k6: [u8; 8] = "fresh";
+var ppg_k7: [u8; 8] = "pre";
+var ppg_k8: [u8; 8] = "reexec";
+var ppg_k9: [u8; 8] = "drop";
+var ppg_k10: [u8; 8] = "idle";
+var ppg_k11: [u8; 8] = "local";
+
+@span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    pp_init();
+    if pp_on == 0 {
+        return pp_xpropose(parent, view, ts_ms, out);
+    }
+    // no cadence while there is work (a pending block or a pool with
+    // entries): the build deadline is the cadence; an idle pool keeps the
+    // node input's cadence, so empty blocks do not follow back to back
+    if ppg_have == 0 {
+        ppg_have = 1;
+        ppg_bms = vg_block_ms;
+    }
+    vg_spec = 0;
+    if vd_n > 1 {
+        pp_flush();
+        pp_n_idle = wadd(pp_n_idle, 1);
+        return pp_xpropose(parent, view, ts_ms, out);
+    }
+    let r = pp_propose(parent, view, ts_ms, out);
+    vg_block_ms = ppg_bms;
+    if mp_live > 0 || pp_tok[0] != 0 {
+        vg_block_ms = 0;
+    }
+    if r != 1 {
+        return r;
+    }
+    if pp_last_piped == 1 {
+        pr_pre = 3;
+    }
+    let s = vt_find(out);
+    put('P');
+    put('P');
+    put(' ');
+    put_num(view);
+    put(' ');
+    if s < VT_N {
+        put_num(vt_num[s]);
+    }
+    vg_kv(bufaddr(ppg_k1), 8, pp_last_piped);
+    vg_kv(bufaddr(ppg_k2), 8, pp_last_pre_ms);
+    vg_kv(bufaddr(ppg_k3), 8, pp_last_nt);
+    vg_kv(bufaddr(ppg_k4), 8, pp_last_wait_us);
+    vg_kv(bufaddr(ppg_k5), 8, pp_last_seal_us);
+    vg_kv(bufaddr(ppg_k6), 8, pp_n_fresh);
+    vg_kv(bufaddr(ppg_k7), 8, pp_n_pre);
+    vg_kv(bufaddr(ppg_k8), 8, pp_n_reexec);
+    vg_kv(bufaddr(ppg_k9), 8, pp_n_drop);
+    vg_kv(bufaddr(ppg_k10), 8, pp_n_idle);
+    vg_kv(bufaddr(ppg_k11), 8, pp_n_local);
+    put(10);
+    return 1;
+}

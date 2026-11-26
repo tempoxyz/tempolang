@@ -1,0 +1,743 @@
+// The pipelined propose (W3, docs/ENGINE.md section 3 item 3): block N + 1
+// executes on N's post-state while N's state root is computed by the store
+// (pp_st_defer / pp_st_ready / pp_st_attach / pp_st_drop; node/pipe_st_full.tl
+// is the STATE_FILES=full test fake that roots at once, the disk2 one roots
+// in another process). Linked only into builds with PIPE_PROPOSE=1
+// (scripts/node-devnet/build-validator.sh, scripts/node-build/build.sh) and
+// on at run time with TL_PIPE=1: the shipped full validator links
+// node/val_glue_prop.tl in its place, byte-identical to a build without it.
+//
+// pp_propose(parent, view, ts_ms, out) in place of vt_node_propose:
+//   a. a pending block A (executed on parent, provisionally sealed as d'_A,
+//      root posted): go to c; a pending block on another parent is dropped
+//      (pp_st_drop, its overlay and its candidate slot), then b.
+//   b. A built on parent as today but with its state root deferred
+//      (node/import.tl imp_b_defer: no state root in imp_execute1, receipts
+//      staged in imp_rq), its receipts root and bloom (imp_rq_roots) and
+//      transactions root (pr_root) computed at once; pp_st_defer posts its
+//      root with the block still open (where build mode computes it), then
+//      it is provisionally sealed: zero state root, its own digest d'_A,
+//      kept in the candidate table as verified and as overlay d'_A.
+//   c. B executed on d'_A (the selection reads A's post-state, so A's
+//      transactions are skipped by their nonces) with timestamp
+//      pp_next_ts(ts_A), the BLOCKHASH ring holding the real chain below A
+//      and nothing at A: a transaction that reads A's hash (BLOCKHASH, or
+//      the EIP-2935 history contract: exec/tempo.tl tp_bh_guard) makes B
+//      execute again in e, on d_A. B is not sealed yet.
+//   d. pp_st_attach(A) gives A's state root; the real header with this
+//      call's consensus context gives d_A; the candidate slot (its bytes
+//      become the real block's) and the overlay are renamed d'_A -> d_A,
+//      never their state; d_A goes into the BLOCKHASH ring.
+//   e. B's EIP-2935 history slot (A's provisional hash) is rewritten with
+//      d_A, then pp_st_defer(B) and B's provisional seal on d_A: B is the
+//      pending block, parked.
+//   f. d_A is returned.
+// Whatever it does not handle goes to vt_node_propose as before (the
+// pipeline idles that block): a deferred build that struck a transaction
+// or executed none, a BLOCKHASH miss of an older block, a provisional seal
+// that failed, extra data, vt_self_check.
+//
+// Each block in flight is a BlockPipe token (docs/TYPESTATE.md): Executed
+// (the block open, its receipts and transactions roots in its record) ->
+// Posted (root deferred, provisional digest) -> Attached -> Sealed (real
+// digest) -> done, with an end from each state but the last. A root is
+// posted only from an Executed, which only pp_exec makes, after
+// imp_execute returned (exec_par_sync joined its forked workers), so a
+// root posted before the execution's workers are joined does not compile.
+// The pending block waits between calls parked in pp_tok as Posted.
+
+const PP_REAL = 0;                 // pp_exec: on a real parent
+const PP_PROV = 1;                 // pp_exec: on the pending block's provisional digest
+const PP_E_SKIP = 1;               // pp_xbuild: a transaction was struck (rewound)
+const PP_E_BH = 2;                 // pp_xbuild: a parent's hash was read before it was known (rewound)
+const PP_E_NONE = 3;               // pp_xbuild: nothing was selected (rewound)
+const PP_E_EXEC = 4;               // pp_xbuild: another import code (rewound)
+const PP_E_STORE = 98;             // vt_propose_code: the store lost a deferred root
+const PP_HIST_N = 8191;            // EIP-2935 HISTORY_SERVE_WINDOW
+
+var pp_ready: u64;
+var pp_on: u64;                    // TL_PIPE=1
+var pp_tsstep: u64;                // TL_PIPE_TS=<ms>: the next block's timestamp is the last one's plus that (tests); 0: max(now, last + 1)
+var pp_k_on: [u8; 16] = "TL_PIPE=";
+var pp_k_ts: [u8; 16] = "TL_PIPE_TS=";
+var pp_tok: [u64; 1];              // the pending (Posted) block's token, 0 none
+var pp_bhre: u64;                  // c: the next block read the pending block's hash (execute again in e)
+var pp_real: [u8; 32];             // imp_b_preal's 32 bytes: a real parent's digest
+var pp_hbuf: [u8; 96];             // pp_xhist: address, slot, value
+
+// Each block's record, slot q (0 or 1: the pending block and the next).
+var pp_dg: [u8; 64];               // provisional digest d'
+var pp_pd: [u8; 64];               // parent digest (real)
+var pp_nm: [u64; 2];               // number
+var pp_tm: [u64; 2];               // header timestamp (ms)
+var pp_ns: [u64; 2];               // transactions
+var pp_sl: [u64; 65536];           // their mempool slots (PR_MAXTX each)
+var pp_tx: [u8; 64];               // transactions root
+var pp_rc: [u8; 64];               // receipts root
+var pp_bm: [u8; 512];              // logs bloom
+var pp_gs: [u64; 2];               // gas used
+var pp_rt: [u8; 64];               // its state root (attached)
+var pp_lc: [u64; 2];               // 1: rooted at once (the store did not defer)
+var pp_ph: [u8; 64];               // its parent record (node/import.tl imp_p_*)
+var pp_ps: [u8; 64];
+var pp_pn: [u64; 2];
+var pp_pm: [u64; 2];
+var pp_pgl: [u64; 2];
+var pp_pgu: [u64; 2];
+var pp_pbf: [u64; 2];
+var pp_pex: [u64; 2];
+var pp_pbu: [u64; 2];
+var pp_ms: [u64; 2];               // its build's ms (pr_ms), selection's and execution's
+var pp_mss: [u64; 2];
+var pp_msx: [u64; 2];
+var pp_stg: [u64; 12];             // its pr_stg (PR_G_N each)
+
+// Counters (the glue's PP line, the drivers' summaries).
+var pp_n_piped: u64;               // blocks returned that executed in an earlier call
+var pp_n_fresh: u64;               // blocks built and sealed in one call (step b)
+var pp_n_pre: u64;                 // next blocks executed ahead and posted (step c)
+var pp_n_reexec: u64;              // next blocks executed again on the real parent hash (BLOCKHASH)
+var pp_n_drop: u64;                // pending blocks dropped (the next call on another parent)
+var pp_n_idle: u64;                // calls left to vt_node_propose
+var pp_n_local: u64;               // blocks the store rooted at once (pp_st_defer refused)
+var pp_last_piped: u64;            // the last block returned: 1 executed in an earlier call
+var pp_last_pre_ms: u64;           // the next block's execution ahead (ms, step c)
+var pp_last_wait_us: u64;          // pp_st_attach's wait for the last block's root (us)
+var pp_last_seal_us: u64;          // its real seal (us)
+var pp_last_nt: u64;               // the next block's transactions (0: none pending)
+
+// ---- the legacy steps (node/propose.tl, node/import.tl, store/state.tl and
+// node/state_full.tl are @legacy, not checked yet) ----
+session Build {
+    -> Selected by pp_xbegin;
+    Selected -> by pp_xbuild;
+}
+@trusted("node/propose.tl's pr_begin (@legacy, not checked yet)") fn pp_xbegin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
+@trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: u64) -> u64 {
+    if imp_rq_buf == 0 {
+        imp_rq_buf = mmap(IMP_RQ_CAP);
+    }
+    let ts = pr_b_ts;
+    if pr_nsel == 0 {
+        vt_rewind();
+        return PP_E_NONE;
+    }
+    imp_b_defer = 1;
+    let e = pr_build(ts, view);
+    imp_b_defer = 0;
+    imp_sb_n = 0;
+    if e != 0 {
+        let bh = 0;
+        if if_bh_miss == 1 || tp_bh_hit == 1 {
+            bh = 1;
+        }
+        tp_bh_hit = 0;
+        vt_rewind();
+        if bh == 1 {
+            return PP_E_BH;
+        }
+        return PP_E_EXEC;
+    }
+    if pr_skipped > 0 || pr_nsel == 0 {
+        vt_rewind();
+        return PP_E_SKIP;
+    }
+    if pr_root(ts, view) != 0 || imp_rq_roots(imp_rq_buf, imp_rq_cnt, pr_rr, pr_bl) != 0 {
+        vt_rewind();
+        return PP_E_EXEC;
+    }
+    hd_zero(pr_sr, 32);
+    // the build's work per transaction, kept as pr_end keeps it (without
+    // the state root, which is the store's here), so the next selection's
+    // cap (pr_selcap) fits the deadline rather than staying PR_COLD
+    let ms = imp_now_ms() - pr_t0;
+    if (pr_nsel >= PR_EST_MIN || (pr_selcap > 0 && pr_selcap < PR_COLD && pr_nsel * 8 >= pr_selcap * 7)) && pr_sb_union == 0 {
+        let xs = pr_ms_exec * 1000000 / pr_nsel;
+        let zs = 0;
+        if ms > pr_ms_sel + pr_ms_exec {
+            zs = (ms - pr_ms_sel - pr_ms_exec) * 1000000 / pr_nsel;
+        }
+        if pr_xns == 0 {
+            pr_xns = xs;
+            pr_zns = zs;
+        } else {
+            pr_xns = (pr_xns * 3 + xs) / 4;
+            pr_zns = (pr_zns * 3 + zs) / 4;
+        }
+    }
+    return 0;
+}
+@trusted("node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0") fn pp_xseal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+    imp_b_defer = 1;
+    pr_fx_kid = 1;
+    pr_skipped = 0;
+    let v = pr_seal(parent, ts, view, out);
+    pr_fx_kid = 0;
+    imp_b_defer = 0;
+    if v != 1 || ovl_has(out) != 1 {
+        return 0;
+    }
+    return 1;
+}
+@trusted("node/propose.tl's pr_block (@legacy, not checked yet): the block of pr_sel on the parent record into pr_buf; its length") fn pp_xblock(ts: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 { return pr_block(ts, view, sr32, txr32, rr32, bloom, gas); }
+@trusted("node/propose.tl's vt_node_propose (@legacy, not checked yet)") fn pp_xpropose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
+@trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn pp_xenv(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
+@trusted("node/state_full.tl's overlay table (@legacy, not checked yet): overlay old32's digest becomes new32 (sf_ov_dig only, never its records); 1 when renamed") fn pp_xovl_rename(old32: u64, new32: u64) -> u64 {
+    let x = sf_find(old32);
+    if x == SF_NONE || sf_find(new32) != SF_NONE {
+        return 0;
+    }
+    st_cp32(sf_ov_dig + 32 * x, new32);
+    return 1;
+}
+@trusted("store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten") fn pp_xhist(num: u64, old32: u64, new32: u64) -> u64 {
+    let a = bufaddr(pp_hbuf);
+    let k = a + 32;
+    let v = a + 64;
+    hd_zero(a, 96);
+    // 0x0000F90827F1C53a10cb7A02335B175320002935 (node/propose.tl pr_dk_fix)
+    store64(a, 0x3ac5f12708f90000);
+    store64(a + 8, 0x53175b33027acb10);
+    store64(a + 12, 0x3529002053175b33);
+    let x = (num - 1) % PP_HIST_N;
+    store8(k + 30, x >> 8);
+    store8(k + 31, x & 255);
+    if state_sload(a, k, v) == IF_OK && mem_eq(v, old32, 32) == 1 {
+        state_sstore(a, k, new32);
+        return 1;
+    }
+    return 0;
+}
+@trusted("store/state.tl's state_root (@legacy, not checked yet): writes 32 bytes at out32; 0 ok") fn pp_xroot(out32: u64) -> u64 {
+    if state_root(out32) != IF_OK {
+        return 1;
+    }
+    return 0;
+}
+@trusted("pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on n > PR_CAP") @span(return, n) fn pp_xbytes(n: u64) -> u64 {
+    if n > PR_CAP || pr_buf == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pr_buf;
+}
+@trusted("pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP") fn pp_xbuf(p: u64, n: u64) -> u64 {
+    if n > PR_CAP || pr_buf == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    mem_copy(pr_buf, p, n);
+    pr_p = n;
+    return 0;
+}
+
+// ---- a block's record ----
+
+@total fn pp_r(r: u64) -> u64 {
+    if r > 1 {
+        return 1;
+    }
+    return r;
+}
+
+// The parent record (imp_p_*) into slot r (load 0) or out of it (load 1).
+fn pp_prec(r: u64, load: u64) -> u64 {
+    let q = pp_r(r);
+    if load == 0 {
+        mem_copy(bufaddr(pp_ph) + 32 * q, imp_p_hash, 32);
+        mem_copy(bufaddr(pp_ps) + 32 * q, imp_p_state_root, 32);
+        pp_pn[q] = imp_p_number;
+        pp_pm[q] = imp_p_ms;
+        pp_pgl[q] = imp_p_gas_limit;
+        pp_pgu[q] = imp_p_gas_used;
+        pp_pbf[q] = imp_p_base_fee;
+        pp_pex[q] = imp_p_excess;
+        pp_pbu[q] = imp_p_blob_used;
+        return 0;
+    }
+    imp_have_parent = 1;
+    mem_copy(imp_p_hash, bufaddr(pp_ph) + 32 * q, 32);
+    mem_copy(imp_p_state_root, bufaddr(pp_ps) + 32 * q, 32);
+    imp_p_number = pp_pn[q];
+    imp_p_ms = pp_pm[q];
+    imp_p_gas_limit = pp_pgl[q];
+    imp_p_gas_used = pp_pgu[q];
+    imp_p_base_fee = pp_pbf[q];
+    imp_p_excess = pp_pex[q];
+    imp_p_blob_used = pp_pbu[q];
+    return 0;
+}
+
+// The selection (pr_sel, pr_nsel) into slot r (load 0) or out of it (1).
+fn pp_psel(r: u64, load: u64) -> u64 {
+    let q = pp_r(r);
+    let n = pr_nsel;
+    if load == 1 {
+        n = pp_ns[q];
+    }
+    if n > PR_MAXTX {
+        n = PR_MAXTX;
+    }
+    let k = 0;
+    while k < n && k < PR_MAXTX fuel PR_MAXTX {
+        if load == 0 {
+            pp_sl[q * PR_MAXTX + k] = pr_sel[k];
+        } else {
+            pr_sel[k] = pp_sl[q * PR_MAXTX + k];
+        }
+        k = k + 1;
+    }
+    if load == 0 {
+        pp_ns[q] = n;
+    } else {
+        pr_nsel = n;
+    }
+    return 0;
+}
+
+// The block just executed (pr_*, the parent record) into slot r.
+fn pp_keep(r: u64, parent: u64) -> u64 {
+    let q = pp_r(r);
+    pp_psel(q, 0);
+    pp_prec(q, 0);
+    mem_copy(bufaddr(pp_pd) + 32 * q, parent, 32);
+    pp_nm[q] = wadd(imp_p_number, 1);
+    pp_tm[q] = pr_b_ts;
+    mem_copy(bufaddr(pp_tx) + 32 * q, pr_txroot, 32);
+    mem_copy(bufaddr(pp_rc) + 32 * q, pr_rr, 32);
+    mem_copy(bufaddr(pp_bm) + 256 * q, pr_bl, 256);
+    pp_gs[q] = pr_gas;
+    pp_lc[q] = 0;
+    pp_ms[q] = wsub(imp_now_ms(), pr_t0);
+    pp_mss[q] = pr_ms_sel;
+    pp_msx[q] = pr_ms_exec;
+    let g = 0;
+    while g < PR_G_N && g < 6 fuel 6 {
+        pp_stg[q * 6 + g] = pr_stg[g];
+        g = g + 1;
+    }
+    return 0;
+}
+
+// Slot q's parent is the real block d32 (root at root32) now.
+fn pp_reparent(r: u64, d32: u64, root32: u64) -> u64 {
+    let q = pp_r(r);
+    mem_copy(bufaddr(pp_pd) + 32 * q, d32, 32);
+    mem_copy(bufaddr(pp_ph) + 32 * q, d32, 32);
+    mem_copy(bufaddr(pp_ps) + 32 * q, root32, 32);
+    return 0;
+}
+
+// ---- the lifecycle ----
+session BlockPipe {
+    -> Executed by pp_exec;
+    Executed -> Posted by pp_post;
+    Posted -> Attached by pp_attach;
+    Attached -> Sealed by pp_seal;
+    Sealed -> by pp_done;
+    Executed -> by pp_drop_x;
+    Posted -> by pp_drop_p;
+    Posted -> by pp_step;
+    Executed: pp_fix;
+    Posted: pp_fits;
+    Posted -> by pp_park;
+    -> Posted by pp_unpark;
+    parks pp_tok;
+}
+
+@total fn pp_park(p: Posted) -> u64 { pp_tok[0] = p; return 0; }
+@total fn pp_unpark() -> Posted { let c = pp_tok[0]; pp_tok[0] = 0; return c; }
+
+// The record slot of a token's value (slot + 1).
+@total fn pp_slot(t: u64) -> u64 {
+    if t == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// The block on parent executed into slot r with its state root deferred
+// (mode PP_REAL: parent is a real block, its hash known to the build;
+// PP_PROV: the pending block's provisional digest, whose hash no
+// BLOCKHASH may see). Executed with the block open, else 0 with the state
+// rewound (pp_bhre 1 when it read a parent's hash not known yet).
+fn pp_exec(r: u64, parent: u64, view: u64, ts: u64, mode: u64) -> Executed {
+    let q = pp_r(r);
+    pp_bhre = 0;
+    imp_b_preal = 0;
+    if mode == PP_PROV && mp_live == 0 {
+        return 0;
+    }
+    if mode == PP_REAL {
+        mem_copy(bufaddr(pp_real), parent, 32);
+        imp_b_preal = bufaddr(pp_real);
+    } else {
+        imp_b_defer = 1;           // pr_at_parent puts no provisional hash into the BLOCKHASH ring
+    }
+    let b = pp_xbegin(parent, view, ts);
+    imp_b_defer = 0;
+    vt_n_propose = wsub(vt_n_propose, 1);    // counted once per block returned (pp_step)
+    if b == 0 {
+        imp_b_preal = 0;
+        return 0;
+    }
+    let e = pp_xbuild(b, view);
+    imp_b_preal = 0;
+    if e != 0 {
+        if e == PP_E_BH {
+            pp_bhre = 1;
+        }
+        return 0;
+    }
+    pp_keep(q, parent);
+    return wadd(q, 1);
+}
+
+// The open block's root posted (pp_st_defer; one the store refuses is
+// rooted here at once) and the block sealed provisionally on parent (its
+// real digest): Posted, else 0 with its root dropped and the state
+// rewound.
+fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
+    let q = pp_slot(x + 0);
+    let num = pp_nm[q];
+    if pp_st_defer(num) != 0 {
+        if pp_xroot(bufaddr(pp_rt) + 32 * q) != 0 {
+            vt_rewind();
+            return 0;
+        }
+        pp_lc[q] = 1;
+        pp_n_local = wadd(pp_n_local, 1);
+    }
+    pp_psel(q, 1);
+    pp_prec(q, 1);
+    mem_copy(pr_txroot, bufaddr(pp_tx) + 32 * q, 32);
+    mem_copy(pr_rr, bufaddr(pp_rc) + 32 * q, 32);
+    mem_copy(pr_bl, bufaddr(pp_bm) + 256 * q, 256);
+    pr_gas = pp_gs[q];
+    if pp_xseal(parent, pp_tm[q], view, bufaddr(pp_dg) + 32 * q) != 1 {
+        if pp_lc[q] == 0 {
+            pp_st_drop(num);
+        }
+        vtx_state_abort();
+        vtx_ovl_drop(bufaddr(pp_dg) + 32 * q);
+        pp_vt_forget(bufaddr(pp_dg) + 32 * q);
+        vt_rewind();
+        return 0;
+    }
+    return x;
+}
+
+// The pending block's root from the store: Attached, else 0 with the block
+// dropped (and any open block aborted).
+fn pp_attach(p: Posted) -> Attached {
+    let q = pp_slot(p + 0);
+    let t0 = imp_now_us();
+    let e = 0;
+    if pp_lc[q] == 0 {
+        e = pp_st_attach(pp_nm[q], bufaddr(pp_rt) + 32 * q);
+    }
+    pp_last_wait_us = wsub(imp_now_us(), t0);
+    if e != 0 {
+        vtx_state_abort();
+        vtx_ovl_drop(bufaddr(pp_dg) + 32 * q);
+        pp_vt_forget(bufaddr(pp_dg) + 32 * q);
+        return 0;
+    }
+    return p;
+}
+
+// The pending block sealed for real with this call's consensus context
+// (view): its header, its digest d at out, the candidate slot (its bytes
+// become the real block's) and the overlay renamed from d', and d in the
+// BLOCKHASH ring. Sealed, else 0 with the block dropped (and any open
+// block aborted).
+@span(out, 32) fn pp_seal(ro: Attached, view: u64, out: u64) -> Sealed {
+    let q = pp_slot(ro + 0);
+    let t0 = imp_now_us();
+    let dq = bufaddr(pp_dg) + 32 * q;
+    let ok = 0;
+    let s = vt_find(dq);
+    if s < VT_N && vt_st[s] == VT_VALID {
+        pp_psel(q, 1);
+        pp_prec(q, 1);
+        let len = pp_xblock(pp_tm[q], view, bufaddr(pp_rt) + 32 * q, bufaddr(pp_tx) + 32 * q, bufaddr(pp_rc) + 32 * q, bufaddr(pp_bm) + 256 * q, pp_gs[q]);
+        if len <= PR_CAP && vt_decode(pp_xbytes(len), len) == 0 {
+            let hdr = fld(0, 0);
+            let e = vtx_imp_header_alone(hdr);
+            if e == 0 && imp_have_parent == 1 {
+                e = vtx_imp_header_parent(hdr);
+            }
+            if e == 0 && vt_find(bufaddr(imp_hash)) >= VT_N && pp_xovl_rename(dq, bufaddr(imp_hash)) == 1 {
+                mem_copy(out, bufaddr(imp_hash), 32);
+                vt_keep_slot(s, pp_xbytes(len), len);
+                vt_len[s] = len;
+                mem_copy(bufaddr(vt_dig) + s * 32, out, 32);
+                if_bh_put(pp_nm[q], out);
+                ok = 1;
+            }
+        }
+    }
+    pp_last_seal_us = wsub(imp_now_us(), t0);
+    if ok == 0 {
+        vtx_state_abort();
+        vtx_ovl_drop(dq);
+        pp_vt_forget(dq);
+        return 0;
+    }
+    return ro;
+}
+
+// Done: the sealed block's figures become the last build's (pr_nsel,
+// pr_gas, pr_ms and its parts, its stages; root_us the wait for its root,
+// seal_us its real seal), for node_propose's line and the drivers.
+fn pp_done(sd: Sealed) -> u64 {
+    let q = pp_slot(sd + 0);
+    pr_nsel = pp_ns[q];
+    pr_gas = pp_gs[q];
+    pr_ms = pp_ms[q];
+    pr_ms_sel = pp_mss[q];
+    pr_ms_exec = pp_msx[q];
+    let g = 0;
+    while g < PR_G_N && g < 6 fuel 6 {
+        pr_stg[g] = pp_stg[q * 6 + g];
+        g = g + 1;
+    }
+    pr_stg[PR_G_ROOT] = pp_last_wait_us;
+    pr_stg[PR_G_SEAL] = pp_last_seal_us;
+    return 0;
+}
+
+// The open block's EIP-2935 slot of its parent: the provisional digest at
+// prov it was written with becomes the real one at d32.
+fn pp_fix(x: Executed, prov: u64, d32: u64) -> u64 {
+    let q = pp_slot(x + 0);
+    pp_xhist(pp_nm[q], prov, d32);
+    return 0;
+}
+
+// 1 when pending block p is on parent and still kept (its candidate slot
+// verified, its overlay).
+@span(parent, 32) fn pp_fits(p: Posted, parent: u64) -> u64 {
+    let q = pp_slot(p + 0);
+    let d = bufaddr(pp_dg) + 32 * q;
+    if mem_eq(bufaddr(pp_pd) + 32 * q, parent, 32) == 0 {
+        return 0;
+    }
+    let s = vt_find(d);
+    if s >= VT_N || vt_st[s] != VT_VALID || vtx_ovl_has(d) != 1 {
+        return 0;
+    }
+    return 1;
+}
+
+fn pp_drop_x(x: Executed) -> u64 {
+    vt_rewind();
+    return 0;
+}
+
+fn pp_drop_p(p: Posted) -> u64 {
+    let q = pp_slot(p + 0);
+    let d = bufaddr(pp_dg) + 32 * q;
+    if pp_lc[q] == 0 {
+        pp_st_drop(pp_nm[q]);
+    }
+    vtx_state_abort();
+    vtx_ovl_drop(d);
+    pp_vt_forget(d);
+    pp_n_drop = wadd(pp_n_drop, 1);
+    return 0;
+}
+
+// The candidate slot holding provisional digest d32 freed.
+@span(d32, 32) fn pp_vt_forget(d32: u64) -> u64 {
+    let s = vt_find(d32);
+    if s >= VT_N {
+        return 0;
+    }
+    let o = vt_occ_of(s);
+    if o != 0 {
+        vt_drop(o);
+    }
+    if vt_used > 0 {
+        vt_used = vt_used - 1;
+    }
+    return 0;
+}
+
+// The BLOCKHASH ring for a block executed on the pending block (number
+// num, on the real parent d32): the real chain from the tip to d32, and
+// nothing at num (a sibling's hash would answer for the provisional one).
+@span(d32, 32) fn pp_bh_chain(d32: u64, num: u64) -> u64 {
+    if vt_have_tip == 1 {
+        if_bh_put(vt_tip_num, bufaddr(vt_tip));
+    }
+    let s = vt_find(d32);
+    if s < VT_N && vt_st[s] == VT_VALID {
+        let n = vt_path(s);
+        if n <= VT_DEPTH {
+            let i = 0;
+            while i < n && i < VT_DEPTH fuel VT_DEPTH {
+                let c = vt_link(i);
+                if_bh_put(vt_num[c], bufaddr(vt_dig) + c * 32);
+                i = i + 1;
+            }
+        }
+    }
+    if_bh_num[num % 256] = 0;
+    return 0;
+}
+
+// The next block's header timestamp after one at ts (ms).
+fn pp_next_ts(ts: u64) -> u64 {
+    if pp_tsstep > 0 {
+        return wadd(ts, pp_tsstep);
+    }
+    let now = vt_now_ms();
+    if now > ts {
+        return now;
+    }
+    return wadd(ts, 1);
+}
+
+fn pp_init() -> u64 {
+    if pp_ready == 1 {
+        return 0;
+    }
+    pp_ready = 1;
+    vt_init();
+    pp_on = pp_xenv(bufaddr(pp_k_on), 8, 0);
+    pp_tsstep = pp_xenv(bufaddr(pp_k_ts), 11, 0);
+    return 0;
+}
+
+// The pending block dropped, if any (the pipeline idles).
+fn pp_flush() -> u64 {
+    let a = pp_unpark();
+    if a != 0 {
+        pp_drop_p(a);
+    }
+    return 0;
+}
+
+// The pipelined vt_node_propose: 1 with the digest of a block on parent at
+// out (sealed with view's consensus context), else 0 with vt_propose_code.
+@span(parent, 32, out, 32) fn pp_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    pp_init();
+    if pp_on == 0 || vt_extra_n != 0 || vt_self_check != 0 {
+        pp_flush();
+        pp_n_idle = wadd(pp_n_idle, 1);
+        return pp_xpropose(parent, view, ts_ms, out);
+    }
+    let a = pp_unpark();
+    if a != 0 {
+        if pp_fits(a, parent) == 0 {
+            pp_drop_p(a);
+            return pp_fresh(parent, view, ts_ms, out);
+        }
+        pp_last_piped = 1;
+        pp_n_piped = wadd(pp_n_piped, 1);
+        return pp_step(a, parent, view, out);
+    }
+    return pp_fresh(parent, view, ts_ms, out);
+}
+
+// b: the block on parent built now (root deferred, provisionally sealed),
+// then c..f.
+@span(parent, 32, out, 32) fn pp_fresh(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    pp_last_piped = 0;
+    let x = pp_exec(0, parent, view, ts_ms, PP_REAL);
+    if x == 0 {
+        pp_n_idle = wadd(pp_n_idle, 1);
+        return pp_xpropose(parent, view, ts_ms, out);
+    }
+    let p = pp_post(x, parent, view);
+    if p == 0 {
+        pp_n_idle = wadd(pp_n_idle, 1);
+        return pp_xpropose(parent, view, ts_ms, out);
+    }
+    pp_n_fresh = wadd(pp_n_fresh, 1);
+    return pp_step(p, parent, view, out);
+}
+
+// c..f with block a pending (posted, provisionally sealed on parent).
+@span(parent, 32, out, 32) fn pp_step(a: Posted, parent: u64, view: u64, out: u64) -> u64 {
+    let q = pp_slot(a + 0);
+    let nq = 0;
+    if q == 0 {
+        nq = 1;
+    }
+    let dq = bufaddr(pp_dg) + 32 * q;
+    let tsn = pp_next_ts(pp_tm[q]);
+    // c: the next block executed on the pending one's provisional state
+    pp_last_nt = 0;
+    let t0 = imp_now_ms();
+    pp_bh_chain(parent, pp_nm[q]);
+    let b = pp_exec(nq, dq, view, tsn, PP_PROV);
+    let reex = 0;
+    if b == 0 && pp_bhre == 1 {
+        reex = 1;
+    }
+    pp_last_pre_ms = wsub(imp_now_ms(), t0);
+    // d: the pending block's root and its real seal
+    let ro = pp_attach(a);
+    if ro == 0 {
+        if b != 0 {
+            pp_drop_x(b);
+        }
+        vt_rewind();
+        vt_propose_code = PP_E_STORE;
+        return 0;
+    }
+    let sd = pp_seal(ro, view, out);
+    if sd == 0 {
+        if b != 0 {
+            pp_drop_x(b);
+        }
+        vt_rewind();
+        vt_propose_code = PR_INVALID;
+        return 0;
+    }
+    pp_done(sd);
+    pr_ntx();
+    // e: the next block posted and provisionally sealed on the real digest
+    if b != 0 {
+        pp_reparent(nq, out, bufaddr(pp_rt) + 32 * q);
+        pp_fix(b, dq, out);
+        let p = pp_post(b, out, view);
+        if p != 0 {
+            pp_last_nt = pp_ns[nq];
+            pp_n_pre = wadd(pp_n_pre, 1);
+            pp_park(p);
+        }
+    } else if reex == 1 {
+        // it read the pending block's hash: executed again on the real one
+        let b2 = pp_exec(nq, out, view, tsn, PP_REAL);
+        if b2 != 0 {
+            let p2 = pp_post(b2, out, view);
+            if p2 != 0 {
+                pp_last_nt = pp_ns[nq];
+                pp_n_reexec = wadd(pp_n_reexec, 1);
+                pp_park(p2);
+            }
+        }
+    }
+    // the sealed block's bytes for the caller (the next block's seal
+    // replaced pr_buf), the state back at the tip as after a build
+    pp_redone(out, q);
+    vt_rewind();
+    vt_propose_code = 0;
+    vt_n_propose = wadd(vt_n_propose, 1);
+    return 1;
+}
+
+// pr_buf, pr_p, pr_nsel and pr_gas: the block at out (slot q).
+@span(out, 32) fn pp_redone(out: u64, q: u64) -> u64 {
+    let r = pp_r(q);
+    let s = vt_find(out);
+    if s < VT_N {
+        pp_xbuf(vt_raw[s], vt_len[s]);
+    }
+    pr_nsel = pp_ns[r];
+    pr_gas = pp_gs[r];
+    return 0;
+}

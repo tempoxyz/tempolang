@@ -955,6 +955,22 @@ var nb_ek5: [u8; 16] = "NB_SEAL_SEED=";
 // the blocks show how many transactions a deadline holds (0: none).
 var nb_ek6: [u8; 16] = "NB_BUILD_MS=";
 var nb_bdl: u64;
+// NB_DECOY=<k> (sequential loop): before every k-th block, a decoy built on
+// the same parent in another view (its number + NB_DECOY_VIEW), as a
+// nullified view's proposal: kept verified, never finalized, so the real
+// proposal after it carries the same transactions; the RESULT line adds
+// dcy=<decoys built>. Under the pipelined propose (drivers/node_build_pipe.tl)
+// the decoy takes the block executed ahead, and the real proposal drops
+// the next one, executed on the decoy (node/pipe.tl's drop path).
+const NB_DECOY_VIEW = 1000000000;
+// NB_MAXTX=<n> (sequential loop): each build seals after n executed
+// transactions (propose.tl vt_build_maxtx: the rest cut, left for the
+// next blocks), a per-block cap that holds whatever the clock does.
+var nb_ek8: [u8; 16] = "NB_MAXTX=";
+var nb_maxtx: u64;
+var nb_ek7: [u8; 16] = "NB_DECOY=";
+var nb_decoy: u64;
+var nb_ndecoy: u64;
 
 fn nbk_rand() -> u64 {
     let x = nbk_rng;
@@ -1641,6 +1657,8 @@ fn main() -> u64 {
     nbk_reorg = imp_env(bufaddr(nb_ek4), 9, 0);
     nbk_rng = imp_env(bufaddr(nb_ek5), 13, 1) * 2654435761 + 1;
     nb_bdl = imp_env(bufaddr(nb_ek6), 12, 0);
+    nb_decoy = imp_env(bufaddr(nb_ek7), 9, 0);
+    nb_maxtx = imp_env(bufaddr(nb_ek8), 9, 0);
     if pm == 1 || pm == 2 {
         if pm == 2 {
             nbp_grp = 1;
@@ -1704,6 +1722,7 @@ fn main() -> u64 {
         ts = ts + bms;
         mem_copy(bh, bufaddr(vt_tip), 32);
         vt_build_ms = nb_bdl;
+        vt_build_maxtx = nb_maxtx;
         vpx_wm_tick();
         let pr = 0;
         if nb_sb > 0 {
@@ -1712,7 +1731,15 @@ fn main() -> u64 {
             t_sbsum = t_sbsum + nb_sb_psum;
             t_sbuni = t_sbuni + nb_sb_uni;
         } else {
-            pr = vt_node_propose(bh, num, ts, out);
+            if nb_decoy > 0 && num % nb_decoy == 0 {
+                // a decoy first (NB_DECOY): a proposal on the same parent
+                // in another view, kept verified and never finalized
+                if nb_propose(bh, num + NB_DECOY_VIEW, ts, out) == 1 {
+                    nb_ndecoy = nb_ndecoy + 1;
+                }
+                mem_copy(bh, bufaddr(vt_tip), 32);
+            }
+            pr = nb_propose(bh, num, ts, out);
         }
         let td = nb_us();
         let k = pr_nsel;
@@ -1853,6 +1880,10 @@ fn main() -> u64 {
     nb_kw(30, vt_n_build_cut);
     nb_kw(31, nb_n - nb_used + mp_live);
     imp_px_summary();
+    if nb_decoy > 0 {
+        nb_kv('d', 'c', 'y', nb_ndecoy);
+    }
+    nb_prop_summary();
     put('\n');
     flush();
     return 0;
