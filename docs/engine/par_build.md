@@ -256,3 +256,20 @@ byte-identical and pm_blocks > 0; TL_PAR_CANARY=5 (every ring guess one too
 high) with TL_PAR_MERGE=1 must refuse every block (pm_fall > 0) and still give
 the identical chain; bench.sh CHECK=1 imports the merged chain with the full
 validator (RESULT check all_ok=1).
+
+## 8. Checks run (branch wip/w5-par, Hand)
+
+- scripts/bootstrap.sh: ok (seed/tlc == stage1 == stage2).
+- scripts/scorecard.sh --check: ok; hand_written_lines 45632 -> 45620
+  (lowered in docs/scorecard.txt), no new @trusted, no new legacy file.
+- scripts/meter.sh --check: ok.
+- tests/node/par/merge.sh: ok (4 blocks, every block merged at TL_PAR=2 and
+  3, the printed chain identical to the serial build's; the ring canary
+  refused every block and still gave the serial chain).
+- The bench input above (8,000 accounts, 32,000 txs): serial, TL_PAR=4 and
+  TL_PAR=2/3/4 TL_PAR_MERGE=1 print the same chain (sha256 0bc6c7ae...),
+  pm_blocks=7 pm_fall=0; TL_PAR_CANARY=5 with the merge: pm_fall=7 (why 11),
+  the same chain.
+- GROUP=val_full scripts/test.sh: val_full PASS; par (tests/node/par/run.sh,
+  TL_PAR_MERGE unset, so the per-record paths) see the result line.
+
