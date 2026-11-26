@@ -2405,7 +2405,7 @@ fn pr_root(ts: u64, view: u64) -> u64 {
     let k = 0;
     while r == IF_OK && k < pr_nsel fuel PR_MAXTX {
         pr_rt_sel[k] = pr_sel[k];
-        r = mp_root_put(k, pr_sel[k]);
+        r = vt_root_put(k, pr_sel[k]);
         k = k + 1;
     }
     if r != IF_OK || trie_root(pr_txroot) != IF_OK {

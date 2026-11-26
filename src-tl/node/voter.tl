@@ -359,6 +359,22 @@ fn vt_decode_tx(p: u64, n: u64) -> u64 {
     return t;
 }
 
+// Mempool entry s as transaction k of a transactions root (node/propose.tl
+// pr_root): its bytes (mempool.tl mp_raw, its EIP-2718 bytes) under key
+// rlp(k) into the trie trie_begin opened; the trie's status. Here, not in
+// mempool.tl, which builds without the node's interface and tries
+// (tests/node/mempool).
+fn vt_root_put(k: u64, s: u64) -> u64 {
+    if s >= MP_N {
+        return IF_UNAVAILABLE;
+    }
+    enc_init();
+    enc_u64(k);
+    let m = mp_len[s];
+    let kl = wp;
+    return trie_put(enc_at(0, kl), kl, mp_raw_of(s, m), m);
+}
+
 // The decode node/vpx.tl's vpx_hand made of a block at its arrival, kept
 // for vt_apply (vt_decode_kept): pool slot 0 still holds it when no decode
 // ran since, the pool's top is where the decode left it and its header
