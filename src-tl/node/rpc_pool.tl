@@ -583,7 +583,7 @@ fn pl_fields(t: u64) -> u64 {
 // The 2D nonce slot of (a20, key32) at NonceManager into out32: nonces[a][k]
 // at slot 0, keccak256(k . keccak256(a . 0)).
 var pl_nsb: [u8; 64];
-fn pl_nonce_slot(out32: u64, a20: u64, key32: u64) -> u64 {
+@total fn pl_nonce_slot(out32: u64, a20: u64, key32: u64) -> u64 {
     let i = 0;
     while i < 64 fuel 64 {
         pl_nsb[i] = 0;
@@ -597,7 +597,7 @@ fn pl_nonce_slot(out32: u64, a20: u64, key32: u64) -> u64 {
 }
 
 var pl_na: [u8; 32];
-fn pl_nonce_addr() -> u64 {
+@total fn pl_nonce_addr() -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         pl_na[i] = 0;

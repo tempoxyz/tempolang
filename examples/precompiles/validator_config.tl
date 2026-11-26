@@ -284,17 +284,28 @@ op set_next_full_dkg_ceremony(sender: address, epoch: u64)
 }
 
 // The node's binding (gen0, src-tl/node/pc_lg_validator_config.tl), for
-// changeOwner, setNextFullDkgCeremony and the views owner,
-// getNextFullDkgCeremony, validatorCount and validatorsArray; the other
-// selectors fall through to pc_vc.tl's np_vc_rest. validators_array is a vec
+// every selector (node abi_group PA_VC). validators_array is a vec
 // cell (element i at keccak(1) + i) whose length validator_count binds at
 // slot 1, read as the reference's u32 Vec length (Panic(0x11) past it).
 // owner and the elements are addresses alone in their words (field 12 20
 // whole: read as their low 20 bytes, written whole with no group load);
 // next_dkg_ceremony a checked u64. The record is the mapping at slot 2, its
-// fields at their word offsets; the string ids are bound to their head
-// words only for gen0 to read the program (no generated selector reaches
-// them yet).
+// fields at their word offsets, its strings' head words copied whole or
+// written addValidator's string arguments (their markers: vc_rstore stores
+// the arguments' bytes). addValidator's calldata is (address, bytes32,
+// bool, string, string): active is word 2. ip_port_invalid is the host's
+// SocketAddr parse of the argument a marker names (vc_ip_bad), and
+// NotHostPort / NotIpPort carry (field, input, message) strings the host
+// builds (vc_rev_inbound, vc_rev_outbound). validator_count is once: a
+// call reads it once and keeps it until it writes a cell outside the
+// record (addValidator's count, then the push's own len() after the
+// element's write). updateValidator reads two records (the caller's,
+// kept, and a rotation's new address, loaded by its existence check) and
+// is a probe (validator_exists loads the caller's record before the op
+// loads it again); a rotation zeroes every field of the caller's record,
+// which deletes it there (delete vc_rdel: Validator::delete, before the
+// address checks, as the reference), and the new record is stored whole
+// at the op's end.
 op validators_of(validator: address) {
     at = validator;
 }
@@ -302,7 +313,7 @@ op validators_of(validator: address) {
 node account np_a_vc;
 node slot owner = 0 field 12 20 whole;
 node slot validators_array = 1 vec field 12 20 whole once;
-node slot validator_count = 1 checked 4;
+node slot validator_count = 1 checked 4 once;
 node slot v_pubkey = 2;
 node slot v_active = 2 word 1 field 31 1;
 node slot v_index = 2 word 1 field 23 8;
@@ -311,11 +322,12 @@ node slot v_inbound = 2 word 2 string;
 node slot v_outbound = 2 word 3 string;
 node slot next_dkg_ceremony = 3 checked 8;
 node pad 2 word 1 field 0 3 whole;
-node record 2 vc_rload vc_rstore;
+node record 2 vc_rload vc_rstore delete vc_rdel;
 node probe change_validator_status;
-node input ip_port_invalid;
+node probe update_validator;
+node input ip_port_invalid host vc_ip_bad;
 node fork_before pre_t1 = T1;
-node abi_group PA_VC else np_vc_rest;
+node abi_group PA_VC;
 node abi change_owner = 0xa6f9dae1 caller sender mut;
 node abi set_next_full_dkg_ceremony = 0xc3576d46 caller sender mut;
 node abi change_validator_status = 0xa1b3f4a9 caller sender mut;
@@ -329,3 +341,9 @@ node abi validators_of = 0xfa52c7d8 returns rec at;
 node view rec = 0xb7ab4db5 each validators_array validator_count key v_address;
 node revert Unauthorized = 0x82b42900;
 node revert ValidatorNotFound = 0x580e542f;
+node revert InvalidPublicKey = 0xa2d0fee8;
+node revert ValidatorAlreadyExists = 0x8d09a73e;
+node revert NotHostPort = host vc_rev_inbound;
+node revert NotIpPort = host vc_rev_outbound;
+node abi add_validator = 0xffb4822e caller sender mut arg active bool arg active word 2 arg inbound string vc_str_arg arg inbound word 3 arg outbound string vc_str_arg arg outbound word 4;
+node abi update_validator = 0x09970c76 caller sender mut arg inbound string vc_str_arg arg outbound string vc_str_arg;

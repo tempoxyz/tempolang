@@ -330,7 +330,7 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
 }
 
 // The summary's counters, once the workers ran.
-fn fpx_summary() -> u64 {
+@total fn fpx_summary() -> u64 {
     if fpx_forks == 0 {
         return 0;
     }

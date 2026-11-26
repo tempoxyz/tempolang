@@ -17,6 +17,18 @@
 // reached (it read or wrote outside its buffers instead), except that
 // mpt_build's recursion stops (exit 75) for keys over MPT_KEY_MAX bytes.
 
+// The trie key of a new slot record (store/state.tl st_smk): its keccak,
+// except in a TL_PARX worker (st_hlazy, set by exec/par_ahead.tl
+// pax_worker), whose state takes no root and ships nothing: there it stays
+// the zeroes st_snew wrote.
+var st_hlazy: u64;
+@span(slot32, 32, dst, 32) fn st_hslot(slot32: u64, dst: u64) -> u64 {
+    if st_hlazy == 1 {
+        return 0;
+    }
+    return st_keccak256(slot32, 32, dst);
+}
+
 // st_keccak256(src, n, dst): keccak256 of n bytes at arena address src, the
 // 32-byte digest stored at dst (src may equal dst). The store's hash entry:
 // crypto/keccak.tl's state (kst) and unrolled permutation (ct_keccak_f) with

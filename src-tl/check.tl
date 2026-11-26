@@ -24,35 +24,35 @@ const CK_DEPTHS = 18;
 // Past any read or write count a path reaches (a limit, not a wrap).
 const CK_BIG = 4294967296;
 const CK_LW = 520;
-// Lins of one depth: 256 facts, 32 scalars, 32 entry values, 8 locals, 8
+// Lins of one depth: 256 facts, 64 scalars (MAX_STATES), 32 entry values, 8 locals, 8
 // comparison pairs, 8 opaque disequality pairs, (lang3) CK_NQ quotient
 // guards' divisors and numerators, and 8 number disequality pairs.
 const CK_NQ = 4;
-const CK_PER = 384;
+const CK_PER = 416;
 const CK_SC = 256;
-const CK_EN = 288;
-const CK_LO = 320;
-const CK_CM = 328;
-const CK_NE = 344;
+const CK_EN = 320;
+const CK_LO = 352;
+const CK_CM = 360;
+const CK_NE = 376;
 const CK_MAX_NE = 8;
-const CK_QD = 360;
-const CK_QN = 364;
+const CK_QD = 392;
+const CK_QN = 396;
 // A path's number disequalities (a != b with neither side opaque), which
 // have no linear fact: when conditions (ck_ensures) use them to see that a
 // path contradicts the condition.
-const CK_NN = 368;
+const CK_NN = 400;
 const CK_MAX_NN = 8;
 // Temporaries after the depths, used as a stack by eval; the last is
 // max_u256.
-const CK_T0 = 6912;
+const CK_T0 = 7488;
 const CK_NT = 1022;
 // The end of the term stack (ck_tsp's capacity).
 const CK_TEND = CK_T0 + CK_NT;
 // The stack's spare slot: ck_push's answer once the stack is full.
-const CK_TSPARE = 7934;
-const CK_MAXL = 7935;
-const CK_NLINS = 7936;
-const CK_WORDS = 4126720;
+const CK_TSPARE = 8510;
+const CK_MAXL = 8511;
+const CK_NLINS = 8512;
+const CK_WORDS = 4426240;
 // Key terms of one operation (check.rs N_TERMS): its parameters
 // 0..MAX_PARAMS, then its constant, scalar, cell and node keys
 // (op_t0/op_nt into tm_k).
@@ -134,10 +134,10 @@ var c_atx: [u64; 1152];
 var c_fas: [u8; 4608];
 var ck_asm: u64;
 var c_patom: [u64; 216];
-var c_satom: [u64; 576];
+var c_satom: [u64; 1152];
 // The atom of sum(m)'s pre-state value for each map m an invariant sums,
 // else NIL (Ctx::sum_atom).
-var c_sumat: [u64; 576];
+var c_sumat: [u64; 1152];
 // Bit s: state s was written on this path.
 var c_wr: [u64; CK_DEPTHS];
 @range(CK_MAX_ENTRIES) var c_nent: [u64; CK_DEPTHS];
@@ -536,9 +536,9 @@ fn l_dec(d: u64, a: u64) -> u64 {
     return a + b;
 }
 
-// Lin slot of scalar x (a state, < 32) on Ctx d.
+// Lin slot of scalar x (a state, < MAX_STATES) on Ctx d.
 @total fn ck_sc(d: u64, x: u64) -> u64 {
-    if d >= CK_DEPTHS || x >= 32 {
+    if d >= CK_DEPTHS || x >= MAX_STATES {
         fail(K_LIMIT, 0);
     }
     return d * CK_PER + CK_SC + x;
@@ -554,18 +554,18 @@ fn l_dec(d: u64, a: u64) -> u64 {
 
 // The scalar atom of state x on Ctx d.
 @total fn ck_satom(d: u64, x: u64) -> u64 {
-    if d >= 576 / 32 || x >= 32 {
+    if d >= CK_DEPTHS || x >= MAX_STATES {
         fail(K_LIMIT, 0);
     }
-    return c_satom[d * 32 + x];
+    return c_satom[d * MAX_STATES + x];
 }
 
 // The sum atom of state x on Ctx d.
 @total fn ck_sumat(d: u64, x: u64) -> u64 {
-    if d >= 576 / 32 || x >= 32 {
+    if d >= CK_DEPTHS || x >= MAX_STATES {
         fail(K_LIMIT, 0);
     }
-    return c_sumat[d * 32 + x];
+    return c_sumat[d * MAX_STATES + x];
 }
 
 @total fn ck_inc(v: u64) -> u64 {
@@ -1758,12 +1758,12 @@ fn assume_cmp(d: u64, op: u64, l: u64, r: u64) -> u64 {
     // Likewise for every map an invariant sums: distinct entries add up to
     // at most sum(m)'s pre-state value.
     i = 0;
-    while i < 32 fuel 32 {
+    while i < MAX_STATES fuel MAX_STATES {
         if d >= 576 / 32 {
             fail(K_LIMIT, 0);
         }
-        if c_sumat[d * 32 + i] != NIL {
-            l_var(t, c_sumat[d * 32 + i]);
+        if c_sumat[d * MAX_STATES + i] != NIL {
+            l_var(t, c_sumat[d * MAX_STATES + i]);
             let ok = 1;
             let e = 0;
             while e < c_nent[d] && e < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
@@ -3300,10 +3300,10 @@ fn sum_now(d: u64, m: u64, dst: u64) -> u64 {
     if d >= 576 / 32 {
         fail(K_LIMIT, 0);
     }
-    if m >= 32 {
+    if m >= MAX_STATES {
         fail(K_LIMIT, 0);
     }
-    l_var(dst, c_sumat[d * 32 + m]);
+    l_var(dst, c_sumat[d * MAX_STATES + m]);
     let t = ck_push();
     let dd = ck_push();
     let res = 0;
@@ -3463,7 +3463,7 @@ fn sum_atoms(id: u64) -> u64 {
     let k = ek[id];
     if k == 7 {
         let m = e_a[id];
-        if m >= 576 {
+        if m >= MAX_STATES {
             fail(K_LIMIT, 0);
         }
         if c_sumat[m] != NIL {
@@ -3732,12 +3732,12 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < n_states fuel 32 {
+    while i < n_states fuel MAX_STATES {
         if d >= 576 / 32 || e >= 576 / 32 {
             fail(K_LIMIT, 0);
         }
-        c_satom[e * 32 + i] = c_satom[d * 32 + i];
-        c_sumat[e * 32 + i] = c_sumat[d * 32 + i];
+        c_satom[e * MAX_STATES + i] = c_satom[d * MAX_STATES + i];
+        c_sumat[e * MAX_STATES + i] = c_sumat[d * MAX_STATES + i];
         l_copy(e * CK_PER + CK_SC + i, d * CK_PER + CK_SC + i);
         i = i + 1;
     }
@@ -4577,7 +4577,7 @@ fn ck_modifies(d: u64) -> u64 {
     }
     ck_line = op_line[ck_op];
     let s = 0;
-    while s < n_states && s < 32 fuel 32 {
+    while s < n_states && s < MAX_STATES fuel MAX_STATES {
         if st_kind[s] == 0 && ((c_wr[d] >> s) & 1) != 0 && !mod_listed(s, NIL, NIL) {
             let u = ck_unchanged(d, ck_sc(d, s), ck_satom(d, s));
             if u == 2 {
@@ -4596,7 +4596,7 @@ fn ck_modifies(d: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         let st = c_est[b];
-        if st < 32 && ((c_wr[d] >> st) & 1) != 0 && !mod_listed(st, c_ek0[b], c_ek1[b]) {
+        if st < MAX_STATES && ((c_wr[d] >> st) & 1) != 0 && !mod_listed(st, c_ek0[b], c_ek1[b]) {
             let u = ck_unchanged(d, d * CK_PER + CK_EN + i, c_eat[b]);
             if u == 2 {
                 return ck_limit(d);
@@ -4764,10 +4764,10 @@ fn check_conserve(d: u64, inv: u64) -> u64 {
         if d >= 576 / 32 {
             fail(K_LIMIT, 0);
         }
-        if s >= 32 {
+        if s >= MAX_STATES {
             fail(K_LIMIT, 0);
         }
-        l_var(t, c_satom[d * 32 + s]);
+        l_var(t, c_satom[d * MAX_STATES + s]);
         if l_sub(dsc, d * CK_PER + CK_SC + s, t) {
             res = ck_limit(d);
         } else if l_sub(dd, dmap, dsc) {
@@ -5957,7 +5957,7 @@ fn run_entry(body: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < 32 fuel 32 {
+    while i < MAX_STATES fuel MAX_STATES {
         c_satom[i] = 0;
         c_sumat[i] = NIL;
         l_zero(CK_SC + i);
@@ -5969,7 +5969,7 @@ fn run_entry(body: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < n_states fuel 32 {
+    while i < n_states fuel MAX_STATES {
         if st_kind[i] == 0 {
             if new_atom(0, 1, i) {
                 return 1;

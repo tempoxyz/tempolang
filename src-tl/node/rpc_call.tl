@@ -965,7 +965,7 @@ var rc_save_pn: u64;
 var rc_save_q: u64;
 var rc_base: u64;
 var rc_benv: u64;
-fn rc_set_env() -> u64 {
+@total fn rc_set_env() -> u64 {
     if rc_base == 0 {
         rc_base = imp_env;
     }
@@ -1051,7 +1051,7 @@ fn rc_close() -> u64 {
     return rc_has_to == 0 && rc_nc == 1 && rc_c_hto[0] == 0;
 }
 
-fn rc_take_out(p: u64, n: u64) -> u64 {
+@total fn rc_take_out(p: u64, n: u64) -> u64 {
     if n > RC_OUTCAP {
         n = RC_OUTCAP;
     }

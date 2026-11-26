@@ -201,6 +201,25 @@ within this box.
   between the boxes: the store work since 5aea7b1b is the gain. The gap to
   Rust narrows from 4.4x to 3.6x.
 
+### m4-metal-large at main cda3d973 (2026-11-25)
+
+Same method, disk2 bundle 0.1.0-tempolang+cda3d973 (a6197a6a stages with
+hashed keys; 9f8916f5 and a7ed5f6d load the child's overlay and reap it
+after the broadcast; 372bd4e5's root fix). Box `pyramid-prd-rrl-0e6d`, EPYC
+9254, direct NVMe (Micron 3.84 TB), as the 5aea7b1b box.
+
+| Metric | Rust tempo | **disk2 cda3d973** | disk2 09ebed8a (PERC box) | disk2 5aea7b1b (NVMe box) |
+|---|---|---|---|---|
+| Load, cold: tx/s | 24,438 [24,041-24,519] | **6,653 [6,648-6,656]** (3.7x behind) | 6,439 | 5,512 |
+| Load, warm: tx/s | 23,923 [23,719-23,962] | **6,718 [6,702-6,721]** (3.6x behind) | 6,465 | 5,981 |
+| Block p50 / p99, cold | 290 / 467 ms | 371 / 595 ms | 370 / 557 ms | 379 / 579 ms |
+| Device read per tx, cold / warm | 416 / 122 B | 1,036 / 39 B | 2,283 / 41 B | 1,809 / 50 B |
+| Node CPU, both phases | 1,437 s | 746 s | 746 s | 718 s |
+
+- Against the same-disk 5aea7b1b row: +21% cold, +12% warm, with Rust within
+  1%. a6197a6a halves the device bytes read per cold transaction (1,809 to
+  1,036). The gap to Rust is 3.7x cold.
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
@@ -285,6 +304,12 @@ SSDs), N=3: cold **5,285 [5,245-5,313]**, warm **5,307 [5,280-5,346]** tx/s
 (+7% over 5aea7b1b's 4,958 on another box); block p50/p99 cold 378 / 1,035
 ms; device read per tx 1,472 / 286 B; import 789 s into 48.3 GB; startup
 4.65 s. From 10 to 75 GiB it loses 18% cold (6,439 to 5,285).
+
+**disk2 at main cda3d973 (2026-11-25)**, `pyramid-prd-rrl-0e6d` (EPYC 9254,
+direct NVMe), N=3: cold **5,469 [5,446-5,487]**, warm **5,508 [5,498-5,537]**
+tx/s (+10% over 5aea7b1b's 4,958 on the same disk type); block p50/p99 cold
+380 / 983 ms; device read per tx 904 / 190 B; import 779 s; startup 4.94 s.
+From 10 to 75 GiB it loses 18% cold (6,653 to 5,469).
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
@@ -3248,3 +3273,191 @@ store's and held under load with evictions.
 - A child forked per window (an earlier version) cost the node more in
   page-table copies and copy-on-write faults (kernel 12.6% of its thread,
   from ~7%) than it saved.
+
+## Build bench: disk2's builder without txgen, RPC or intake (2026-11-25)
+
+`scripts/storage/buildbench.sh` measures the disk2 builder's own cost per
+block and per transaction: no txgen running beside the node, no RPC, no front
+workers or admission. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- **What it runs.** A lone validator on a copy of an imported datadir, as
+  load.sh starts it (regenesis to the one-validator devnet, bench-e2e.nu's
+  argv) but without `--http`/`--ws`, so tempo's front gives the node a
+  mempool file (the node input's `M <file>`). Once the node finalizes
+  block 2, WARM + COUNT signed TIP-20 transfers (default 40,000 + 80,000; the
+  mempool holds 131,072) go into that file at once. The node builds until
+  five blocks in a row are empty.
+- **The transfers.** txgen's tip20 preset (tempo's contrib/bench/txgen:
+  random senders and recipients among 1,000 of txgen's mnemonic accounts,
+  which generate-state-bloat funds, 4 tokens, pathUSD fees), from
+  `txgen-tempo generate` with a fixed seed. The default `NONCE=protocol`
+  (sequential nonces) is a fixed set, signed once per dataset (~1.5 s for
+  120k) and reused by every round. `NONCE=expiring` matches the load's
+  TIP-1106 transfers, but txgen caps their validity at 30 s, so they are
+  signed each round and most expire before a disk2 node builds them
+  (one round: 15,254 of 80,000 included). Use it only for short checks.
+- **What it reports.** From the node's own P lines (node/val_glue.tl
+  node_propose), for the blocks after the first WARM transfers (the warm-up:
+  records loaded, and the builder's selection cap, propose.tl pr_selcap,
+  which restarts low on an idle node and grows about 140 transactions a
+  full block) with at least MIN_TXS (1,000) transactions: median
+  transactions a block, build b, selection s and execution x ms, merge, root
+  and seal ms, execution and build us per transaction, and the selection
+  cap. As `axis build` JSON lines and a RESULT line.
+- **What it excludes.** Intake and admission (the RPC front workers, the
+  split mempool's checks), txgen's CPU on the host, the gap between blocks
+  (finalization: "Disk2's ~385 ms between proposals" above), and the load's
+  expiring-nonce precompile with protocol nonces.
+
+```
+export SD=~/rsb/sd TL_FRONT_BB=<disk2 bundle> CPUS=0-7 MEM_CAP=24G COLD=1 SB_CG_ROOT=... \
+  TXGEN_TEMPO_BIN=<txgen>/release/txgen-tempo TXGEN_CPUS=8-15
+sh scripts/storage/run.sh bloat10gf "import disk" tempolang@bb     # once
+flock ~/rsb/heavy.lock sh scripts/storage/buildbench.sh tempolang@bb bloat10gf   # one round; ROUNDS=n
+```
+
+dev-georgios, bloat10gf, main be0a47b6 (0.1.0-tempolang+be0a47b6479d-dirty:
+the dirty file is this script, outside the bundle), `CPUS=0-7`,
+`MEM_CAP=24G`, `COLD=1`, three rounds, each under `flock
+~/rsb/heavy.lock` (load averages 4.38, 3.80, 6.18), 12 measured blocks a
+round:
+
+| Per measured block, median of 3 rounds | NONCE=protocol |
+|---|---|
+| Transactions | 6,406 [6,177-6,447] (selection cap 6,447) |
+| Build b | 270 ms [268-276] |
+| Selection s | 10 ms [10-10] |
+| Execution x | 243 ms [239-249] |
+| Merge | 3.2 ms [3.1-3.4] |
+| Root | 105 ms [105-106] |
+| Seal | 6.9 ms [6.7-7.0] |
+| **Execution per transaction** | **38.7 us [36.9-39.4]** |
+| **Build per transaction** | **42.8 us [41.2-43.6]** |
+
+- **Against the load.** Under txgen's load disk2 executes ~77 us per
+  transaction (x ~250-270 ms over ~3,300 transfers, this thread's traces)
+  and M2 reports ~61 us sequential. The bench's 38.7 us is the same builder
+  without the expiring-nonce precompile and its ring slots (14.4% of the
+  thread and 12.2% of slot misses in the 177e2f74 profile above), and with
+  twice the transfers a block (6,400 against 3,300: the load's blocks are
+  short because the RPC feeds at 50,000 tx/s offered and the validator also
+  takes intake). Root is 105 ms a block, ~16 us a transaction, against ~40
+  ms over ~3,300 (~12 us) under load: root-ahead covers less of a block
+  that arrives all at once.
+- **Use it for A/B of the build path.** Its rounds agree within 3-7% (one
+  round ~65 s on dev-georgios, import excluded). Compare arms with the same
+  NONCE and dataset. It is not a throughput claim.
+- The first version fed a separate warm-up set and measured blocks while the
+  selection cap was still ramping (blocks of ~1,300-1,500 transfers, ~210
+  us each), and with protocol nonces its two sets collided at nonce 0.
+  Both are fixed above.
+
+
+### Correction: the bench built in a speculative child (2026-11-25)
+
+The numbers above are not the build path a load takes. With the whole pool
+present at once, the validator built nearly every measured block in its
+forked speculative child (the P lines' `pre=1`, propose.tl pr_fork), whose
+copy-on-write faults make it ~3x slower per transaction. txgen's loads never
+take that path: every loaded block in six bloat10gf loads at main had
+`pre=0`. buildbench.sh now runs with `TL_SPEC=0` (the node input's "P 0":
+no speculative builds) unless TL_SPEC is set.
+
+Same method, main a8d34062 (0.1.0-tempolang+a8d34062a643-dirty: the dirty
+file is the script), six rounds under `flock ~/rsb/heavy.lock` (load
+averages 13.88 and 9.75 at the start of the two sets of three), 5-6
+measured blocks a round:
+
+| Per measured block, median of 6 rounds | TL_SPEC=0 (as loads build) | the child (above) |
+|---|---|---|
+| Transactions | 14,114 [13,130-14,711] | 6,406 |
+| Build b | 202 ms [194-217] | 270 ms |
+| Selection s | 7.3 ms [6.5-8.0] | 10 ms |
+| Execution x | 157 ms [150-169] | 243 ms |
+| Merge | 2.8 ms [2.6-3.1] | 3.2 ms |
+| Root | 20.8 ms [19.3-21.2] | 105 ms |
+| Seal | 21.7 ms [20.4-23.0] | 6.9 ms |
+| **Execution per transaction** | **11.4 us [11.1-11.6]** | 38.7 us |
+| **Build per transaction** | **14.7 us [14.3-14.9]** | 42.8 us |
+
+- The measured blocks are still growing (the selection cap ramps to ~14,700
+  and the build ends at 194-217 ms, before the 300 ms deadline): they are
+  the size the pool allows, not the deadline's.
+- Against the load's ~77 us per transaction (x over ~3,300 transfers a block),
+  the bench's 11.4 us leaves out the expiring-nonce precompile and its ring
+  slots, intake on the validator thread (the RPC and the split mempool's
+  admission), and txgen's CPU on the host. That gap, not the builder's
+  execution, is now the larger part of a loaded block.
+- Receipts (a diagnostic bundle with per-block timers, not landed): the
+  receipt encode, bloom and trie writes take ~0.85 us a transaction and the
+  receipts trie root ~0.6 us, about 10% of the build at these sizes.
+## Disk2 build: where the receipts go (2026-11-25, nothing landed)
+
+The receipts root was named as a cut (~5-6 ms a block on the build path).
+Measured with the build bench and a diagnostic bundle that times each
+receipt's bloom, encode and trie write (node/import.tl imp_receipt_enc)
+and the build's receipts trie root (trie_root, store/mpt.tl mpt_root), per
+block. That bundle (branch diag-rr, not pushed) is not landed. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+dev-georgios, bloat10gf, scripts/storage/buildbench.sh (`TL_SPEC=0`), main
+a8d34062 plus the timers, two rounds under `flock ~/rsb/heavy.lock` (load
+average 16.55). The timers' clock reads add ~2-3 us a transaction (the
+rounds' execution 13.1-14.1 us/tx against 11.4 without them), so the split
+is a guide, not a cost. In a full block of 13,889 transfers:
+
+| Per transaction, with the timers | us |
+|---|---|
+| Logs bloom (receipt bloom zeroed, its items' bits, ORed into the block's) | 0.60 |
+| Receipt RLP encode (list reserved and moved, 256-byte bloom copied) | 0.49 |
+| trie_put (key and value copied into mpt_data) | 0.27 |
+| Receipts trie root at the build's end (sort, leaves, keccak256_many, branches) | 0.81 |
+| Execution, for scale | 15.3 |
+
+- **Receipts are ~2 us of a ~15-17 us build transaction (about 12%), in
+  four pieces of similar size, none dominant.** The bloom keccaks are already
+  memoized (import.tl imp_bloom_add's imp_bm) and the trie already hashes
+  leaves in batches (mpt.tl mpt_leaves, keccak256_many). The remaining
+  candidates (no reserve-and-move in the receipt's list header, encoding
+  straight into mpt_data, an ordered-index root without the sort) each
+  save a fraction of a microsecond: under 2% of the build (est.), below
+  what scripts/bench-box/ab.sh resolves for the in-memory node. import.tl
+  is in the full builds, whose hand_written_lines is at its scorecard cap,
+  so a change there must also be line-neutral.
+- **Not landed.** The larger gap is elsewhere: the bench's builder executes
+  at 11.4 us a transaction where a loaded block costs ~77 (the expiring-nonce
+  precompile, intake on the validator thread, txgen on the host; "Build
+  bench" above).
+
+## Disk2 datadir reads from a read-only mapping: neutral (2026-11-25, not landed)
+
+A bloat10gf profile of main a6197a6a's disk2 (9,180 cold) put `v2_slot` at
+15.5% of the validator thread. Its page get was 7.1%: `pread` 2.9%, the
+checksum of a page read from the device 2.2%, and the 4 KiB copy out of
+the page cache 1.9%. The change (branch `wip/v2core-mmap`, fee5f00b) maps
+the datadir file shared and read-only at open (store/v2_file.tl
+`v2d_map`, 4 TiB of NORESERVE address space). A read below the size this
+process last saw becomes a copy from the mapping; any other read still
+uses `pread`. The state_disk2 DST, v2_dst and v2_kill pass with it. One
+smoke run gave 10,416 cold.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+97ccae6a, B the same plus the mapping:
+
+| Arm | cold tx/s | warm tx/s |
+|---|---|---|
+| Rust tempo | 30,577 [29,768-30,666] | 29,334 [28,720-30,733] |
+| disk2 A (main 97ccae6a) | 9,597 [9,475-9,647] | 9,545 [9,526-9,574] |
+| disk2 B (+ mapped reads) | 9,655 [9,637-9,705] | 9,555 [9,471-9,858] |
+
+- Cold +0.6% and warm +0.1% at the medians, with overlapping ranges in
+  both phases (A's best cold run, 9,647, is above B's worst, 9,637), so it
+  was not landed. The smoke's 10,416 was one run.
+- `pread` of a page that is already in the kernel's page cache costs
+  about what the copy from a mapping does. The checksum and the copy into
+  the caller's buffer remain.
+- Load averages (1 min) at the start: A 11.99, 8.28, 17.91; B 6.66, 15.06,
+  7.10; Rust 11.07, 7.49, 11.44.

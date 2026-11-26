@@ -212,7 +212,7 @@ fn rpt_trace_address(depth: u64) -> u64 {
     return rj_end_arr();
 }
 
-fn rpt_local() -> u64 {
+@total fn rpt_local() -> u64 {
     if rpt_mode != RPT_LOCAL {
         return 0;
     }

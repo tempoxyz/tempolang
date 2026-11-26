@@ -426,14 +426,14 @@ fn pax_zero(m: u64) -> u64 {
     // An unset TL_PARX_D on 24 or more allowed CPUs splits each root over
     // 4 processes (Moderato 350001-355000 replay, median Mgas/s: 6,173
     // against 5,184 with one root process at 16 cores, 6,051 against 5,458
-    // at 48), on 16 to 23 over 2: the other cores run workers instead
-    // (synth 200x16000 at 16 cores, the workers busy ~96% of the replay and
-    // the root processes' CPUs idle ~45% with the shared rings, store/
-    // trie_async.tl: 11,700 -> 11,930 Mgas/s, 13 workers).
+    // at 48), on 16 to 23 over 3: 12 workers leave the verifier, its
+    // helpers and the receipts verifier three cores (synth 200x16000 at 16
+    // cores, Nov 25: 13 workers no longer bound it, 14 or 15 gain nothing;
+    // 2 root cores carried ~31 s of root work: 14,326 -> 14,571 Mgas/s).
     if pax_dauto == 1 && na >= 16 {
         pax_d = 4;
         if na < 24 {
-            pax_d = 2;
+            pax_d = 3;
         }
     }
     let s = bufaddr(pax_sm);     // the committer's core
@@ -1541,6 +1541,7 @@ fn pax_lg_destroy(a20: u64) -> u64 {
     cr_self(CR_WSLOT + w);
     pax_wl = 0;
     exec_par_keep(1);            // a record's writes go to this worker's state as it runs
+    st_hlazy = 1;                // no root here: new slot records keep unhashed trie keys (store/mpt.tl st_hslot)
     let g = g0;
     while 1 == 1 fuel 18446744073709551615 {
         n_out = 0;
@@ -2225,6 +2226,9 @@ fn pax_sq_resolve() -> u64 {
         return pax_bad();        // workers run only with pax_w workers
     }
     let nb = pax_sigbatch();
+    if nb > 1 {
+        nb = 256;                // batching on: phase 1 fills the whole queue (pax_sq_*), the engine's cheapest batch
+    }
     pax_sqn = 0;
     let past = 0;
     while i < e fuel 65536 {
@@ -2772,21 +2776,38 @@ fn pax_summary() -> u64 {
 }
 // 1 for a system transaction; with TL_PAR_XPTR, 2 for an expiring-nonce
 // one (its record the committer checks in full); 0 otherwise
+var pax_xpv: u64;            // pax_tmeta of a 0x76 kept as its bytes with an expiring nonce key, + 1 (0: none decoded yet)
 fn pax_tkind(t: u64) -> u64 {
     let ty = dec_txl_type(t);
     if ty != 0 && ty != 0x76 && ty < 256 {
         return 0;                // neither legacy (a system tx) nor 0x76 (an expiring nonce)
     }
-    if ty == 0x76 && pool_k(t) == K_TXL && dec_txl_texp(t) == 0 {
+    let kx = 0;
+    if ty == 0x76 && pool_k(t) == K_TXL {
         // phase 1 asks of every window transaction: a 0x76 one kept as its
         // bytes is never a system tx, and its nonce key, read in place,
-        // says whether it can be an expiring one (decoded below)
-        return 0;
+        // says whether it can be an expiring one
+        if dec_txl_texp(t) == 0 {
+            return 0;
+        }
+        let xv = pax_xpv;
+        if xv != 0 {
+            // every such one decoding answers the same (imp_px_meta: not
+            // system, PX_TEXP), so the other workers' ones are not decoded;
+            // one that does not decode fails its own worker's block, and the
+            // count stays a guess the committer checks
+            return xv - 1;
+        }
+        kx = 1;
     }
     if dec_txl(t) != 0 {
         return 0;                // its worker (phase 1) finds it does not decode
     }
-    return pax_tmeta(t, 0);
+    let m = pax_tmeta(t, 0);
+    if kx == 1 {
+        pax_xpv = wadd(m, 1);
+    }
+    return m;
 }
 
 @trusted("sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position") fn pax_recover_q(t: u64, out20: u64, arm: u64) -> u64 {

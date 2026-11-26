@@ -110,7 +110,7 @@ fn np_kc_host_limit(a: u64) -> u64 {
 
 // The generated module's retired_root[k0] (k0 an address word): np_flag set
 // when the root key of k0 is retired (np_retired_root, metered).
-fn np_kc_retired_root(k0: u64) -> u64 {
+@total fn np_kc_retired_root(k0: u64) -> u64 {
     let p = np_pb(57);
     w_to_be(p, 0, k0);
     return np_retired_root(p + 12);
@@ -299,51 +299,124 @@ fn kc_wit_check(acct20: u64, wit32: u64) -> u64 {
     return np_be(p + 24, 8);
 }
 
-// Array at offset word w (relative to head base) inside [.., end): the
-// pointer to its length word with kc_len set, or 0 when out of bounds.
-fn kc_arr(base: u64, end: u64, w: u64, elw: u64) -> u64 {
-    let off = kc_u64w(w);
-    if off > end - base || end - base - off < 32 {
+// Calldata offsets: the ABI walkers below read the call input as the span
+// [p, p + n) of an @span(p, n) function (np_kc_rest's input, carried down)
+// at offsets checked against n, so each word they read is proven inside the
+// input; KC_NOF is "out of bounds". n is at most KC_MAXN (np_kc_rest halts
+// a longer input with an empty revert: no call input comes near 4 GiB), so
+// sums of offsets never wrap.
+const KC_NOF = 0xffffffffffffffff;
+const KC_MAXN = 4294967296;
+
+// kc_u64w of the word at q when the m bytes at q hold it, else KC_NOF.
+@total @span(q, m) fn kc_u64m(q: u64, m: u64) -> u64 {
+    if m >= 32 {
+        return kc_u64w(q);
+    }
+    return KC_NOF;
+}
+
+// kc_boolw of the word at q when the m bytes at q hold it, else 0.
+@total @span(q, m) fn kc_boolm(q: u64, m: u64) -> u64 {
+    if m >= 32 {
+        return kc_boolw(q);
+    }
+    return 0;
+}
+
+// kc_u64w of the word at offset o of [p, p + n), or KC_NOF when it is not
+// inside.
+@total @span(p, n) fn kc_wd(p: u64, n: u64, o: u64) -> u64 {
+    if o > n {
+        return KC_NOF;
+    }
+    return kc_u64m(p + o, n - o);
+}
+
+// kc_boolw of the word at offset o of [p, p + n), or 0 when it is not
+// inside.
+@total @span(p, n) fn kc_bd(p: u64, n: u64, o: u64) -> u64 {
+    if o > n {
         return 0;
+    }
+    return kc_boolm(p + o, n - o);
+}
+
+// Array at the offset in word base + w (relative to head base) inside
+// [p, p + n): the offset of its length word with kc_len set, or KC_NOF when
+// out of bounds (elw > 0: each element is elw words).
+@total @span(p, n) @pre(n <= KC_MAXN) fn kc_arr(p: u64, n: u64, base: u64, w: u64, elw: u64) -> u64 {
+    if base > n || w > n {
+        return KC_NOF;
+    }
+    let r = n - base;
+    let off = kc_wd(p, n, base + w);
+    if off > r {
+        return KC_NOF;
+    }
+    let s = r - off;
+    if s < 32 {
+        return KC_NOF;
     }
     let a = base + off;
-    let len = kc_u64w(a);
-    if len > (end - a - 32) / 32 {
-        return 0;
+    let len = kc_wd(p, n, a);
+    let room = (s - 32) / 32;
+    if len > room {
+        return KC_NOF;
     }
-    if elw > 0 && len * elw > (end - a - 32) / 32 {
-        return 0;
+    if elw > 0 && len > room / elw {
+        return KC_NOF;
     }
     kc_len = len;
     return a;
 }
 
-// The KeyRestrictions tuple at offset word w of head base: sets kc_ka_*;
-// returns its pointer, or 0 when malformed.
-fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
-    let off = kc_u64w(w);
-    if off > end - base || end - base - off < 160 {
+// kc_arr over pointers: the array at offset word w of head base inside
+// [.., end), its length word's pointer with kc_len set, or 0.
+fn kc_arrp(base: u64, end: u64, w: u64, elw: u64) -> u64 {
+    if end < base || end - base > KC_MAXN || w < base {
         return 0;
     }
-    let c = base + off;
-    let lim = kc_arr(c, end, c + 64, 3);
-    if lim == 0 {
+    let a = kc_arr(base, end - base, 0, w - base, elw);
+    if a == KC_NOF {
         return 0;
     }
-    kc_ka_limits = lim;
+    return base + a;
+}
+
+// The KeyRestrictions tuple at the offset in word w of the head at 4 of
+// [p, p + n): sets kc_ka_*; returns its pointer, or 0 when malformed.
+@total @span(p, n) @pre(n <= KC_MAXN) fn kc_restrictions(p: u64, n: u64, w: u64) -> u64 {
+    if n < 4 || w > n {
+        return 0;
+    }
+    let r = n - 4;
+    let off = kc_wd(p, n, w);
+    if off > r {
+        return 0;
+    }
+    if r - off < 160 {
+        return 0;
+    }
+    let c = 4 + off;
+    let lim = kc_arr(p, n, c, 64, 3);
+    if lim > n {
+        return 0;
+    }
+    kc_ka_limits = p + lim;
     kc_ka_lw = 3;
-    let calls = kc_arr(c, end, c + 128, 0);
-    if calls == 0 {
+    let calls = kc_arr(p, n, c, 128, 0);
+    if calls > n {
         return 0;
     }
     kc_ka_calls = kc_len;
-    kc_ka_any = kc_boolw(c + 96);
-    if kc_scopes_ok(calls, end) == 0 {
+    kc_ka_any = kc_bd(p, n, c + 96);
+    if kc_scopes_ok(p, n, calls) == 0 {
         return 0;
     }
-    kc_ka_cptr = calls;
-    kc_ka_end = end;
-    return c;
+    kc_ka_cptr = p + calls;
+    kc_ka_end = p + n;
+    return p + c;
 }
 
 var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
@@ -752,8 +825,11 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
 // The selectors the generated module (pc_lg_account_keychain.tl, from
 // examples/precompiles/account_keychain.tl) does not dispatch: it has charged
 // the input, read the selector and checked its ABI (np_abi_ok PA_KC).
-fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@span(inp, n) fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     kc_init();
+    if n > KC_MAXN {
+        return np_rev_empty();
+    }
     let r = NP_OK;
     let isauth = sel == 0x54063a55 || sel == 0x980a6025 || sel == 0xe3c154d2 || sel == 0x9a424307;
     if isauth && gas_tempo >= Fork.T11 && gas_tempo < Fork.T14 && n >= 68 {
@@ -798,7 +874,7 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if sel == 0x54063a55 {
             expiry = np_be(np_arg(inp, 2) + 24, 8);
             enforce = kc_boolw(np_arg(inp, 3));
-            let lim = kc_arr(a, end, np_arg(inp, 4), 2);
+            let lim = kc_arrp(a, end, np_arg(inp, 4), 2);
             if lim == 0 {
                 return np_rev_empty();
             }
@@ -818,7 +894,7 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             kc_ka_wit = np_arg(inp, 2);
             is_admin = 1;
         } else {
-            let c = kc_restrictions(a, end, np_arg(inp, 2));
+            let c = kc_restrictions(inp, n, 68);
             if c == 0 {
                 return np_rev_empty();
             }
@@ -875,10 +951,11 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let l = kc_arr(a, end, np_arg(inp, 1), 0);
-        if l == 0 || kc_scopes_ok(l, end) == 0 {
+        let lo = kc_arr(inp, n, 4, 32, 0);
+        if lo == KC_NOF || kc_scopes_ok(inp, n, lo) == 0 {
             return np_rev_empty();
         }
+        let l = inp + lo;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -915,9 +992,31 @@ var kc_sbase: u64;       // key_scopes[ak] base slot (32 bytes)
     return kc_s + 32 * k;
 }
 
-// The i-th element of an array of dynamic tuples (length word at arr) with
-// at least hw head words, inside [.., end); 0 when out of bounds.
-fn kc_elem(arr: u64, end: u64, i: u64, hw: u64) -> u64 {
+// The i-th element of an array of dynamic tuples (length word at offset arr)
+// with at least hw head words, inside [p, p + n): its offset, or KC_NOF when
+// out of bounds.
+@total @span(p, n) @pre(n <= KC_MAXN) fn kc_elem(p: u64, n: u64, arr: u64, i: u64, hw: u64) -> u64 {
+    if arr > n || i > n / 32 || hw > 8 {
+        return KC_NOF;
+    }
+    let base = arr + 32;
+    if base > n {
+        return KC_NOF;
+    }
+    let r = n - base;
+    let off = kc_wd(p, n, base + 32 * i);
+    if off > r {
+        return KC_NOF;
+    }
+    if r - off < 32 * hw {
+        return KC_NOF;
+    }
+    return base + off;
+}
+
+// kc_elem over pointers (end ~0 for an array already validated): the
+// element's pointer, or 0.
+fn kc_elemp(arr: u64, end: u64, i: u64, hw: u64) -> u64 {
     let base = arr + 32;
     let off = kc_u64w(base + 32 * i);
     if off > end - base || end - base - off < 32 * hw {
@@ -926,29 +1025,32 @@ fn kc_elem(arr: u64, end: u64, i: u64, hw: u64) -> u64 {
     return base + off;
 }
 
-// Validates the ABI shape of a CallScope[] (length word at l): 1 when
-// well-formed.
-fn kc_scopes_ok(l: u64, end: u64) -> u64 {
-    let n = kc_u64w(l);
+// Validates the ABI shape of a CallScope[] (length word at offset l of
+// [p, p + n)): 1 when well-formed. Each loop runs at most once per element
+// the input holds (KC_FUEL: the input's length, charged as gas, bounds it):
+// the fuel is proven, so a smaller one (#71's 4,096, which large scope
+// lists ran out of) is 65.
+@total @span(p, n) @pre(n <= KC_MAXN) fn kc_scopes_ok(p: u64, n: u64, l: u64) -> u64 {
+    let c = kc_wd(p, n, l);
     let i = 0;
-    while i < n fuel KC_FUEL {
-        let sc = kc_elem(l, end, i, 2);
-        if sc == 0 {
+    while i < c fuel KC_FUEL {
+        let sc = kc_elem(p, n, l, i, 2);
+        if sc == KC_NOF {
             return 0;
         }
-        let rules = kc_arr(sc, end, sc + 32, 0);
-        if rules == 0 {
+        let rules = kc_arr(p, n, sc, 32, 0);
+        if rules == KC_NOF {
             return 0;
         }
         let nr = kc_len;
         let j = 0;
         while j < nr fuel KC_FUEL {
-            let ru = kc_elem(rules, end, j, 2);
-            if ru == 0 {
+            let ru = kc_elem(p, n, rules, j, 2);
+            if ru == KC_NOF {
                 return 0;
             }
-            let rc = kc_arr(ru, end, ru + 32, 1);
-            if rc == 0 {
+            let rc = kc_arr(p, n, ru, 32, 1);
+            if rc == KC_NOF {
                 return 0;
             }
             j = j + 1;
@@ -960,7 +1062,7 @@ fn kc_scopes_ok(l: u64, end: u64) -> u64 {
 
 // Accessors over a validated CallScope[] at l.
 fn kc_scope(l: u64, end: u64, i: u64) -> u64 {
-    return kc_elem(l, end, i, 2);
+    return kc_elemp(l, end, i, 2);
 }
 // A two-word tuple head at sc: its dynamic member at sc + the offset in word 1
 // (CallScope.rules, SelectorRule.recipients).
@@ -1127,7 +1229,7 @@ fn kc_validate_scope(sc: u64) -> u64 {
     kc_dd_reserve(nr);
     let i = 0;
     while i < nr fuel KC_FUEL {
-        kc_dd_put(i, kc_elem(rules, 0xffffffffffffffff, i, 2));
+        kc_dd_put(i, kc_elemp(rules, 0xffffffffffffffff, i, 2));
         i = i + 1;
     }
     let fd = kc_dd_first(nr, 4);
@@ -1148,7 +1250,7 @@ fn kc_validate_rules_upto(sc: u64, rules: u64, stop: u64) -> u64 {
         if i == stop {
             return np_rev(KC_E_BAD_SCOPE);
         }
-        let ru = kc_elem(rules, 0xffffffffffffffff, i, 2);
+        let ru = kc_elemp(rules, 0xffffffffffffffff, i, 2);
         let rc = kc_tail1(ru);
         let n = kc_u64w(rc);
         if n != 0 {
@@ -1327,7 +1429,7 @@ fn kc_upsert(sc: u64) -> u64 {
     kc_add(ts2, ts, 2);
     let i = 0;
     while i < nr fuel KC_FUEL {
-        let ru = kc_elem(rules, 0xffffffffffffffff, i, 2);
+        let ru = kc_elemp(rules, 0xffffffffffffffff, i, 2);
         r = kc_set_insert(ts, ru, 4);
         if r != NP_OK {
             return r;

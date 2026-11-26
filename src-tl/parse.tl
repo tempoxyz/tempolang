@@ -16,19 +16,19 @@ const PA_UWORDS = U_LIMBS / 4;
 const PA_SRC4 = MAX_SRC - 4;
 const PA_SRC8 = MAX_SRC - 8;
 
-const MAX_STATES = 32;
+const MAX_STATES = 64;
 const MAX_CONSTS = 16;
 // Key terms per op: 8, or 16 under 'ledger NAME lang2;' (the tm_k stride).
 const MAX_TERMS = 16;
 const MAX_GUARDS = 256;
 const MAX_OGS = 65536;
 const KEY_CONST = 256;
-const KEY_CELL = 512;
+const KEY_CELL = 272;
 // A scalar cell read as a key (Rust KeyRef::Scalar): KEY_SCALAR + s.
-const KEY_SCALAR = 768;
+const KEY_SCALAR = 784;
 // A key node (a map cell KEY_CELL cannot encode): KEY_NODE + n, n < MAX_KNODES.
-const KEY_NODE = 800;
-const MAX_KNODES = 224;
+const KEY_NODE = 848;
+const MAX_KNODES = 176;
 // Cell levels a key may nest: seen[ring[ptr]] is 2.
 const MAX_KDEPTH = 3;
 // The bound variable of a keyed invariant.

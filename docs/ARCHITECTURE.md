@@ -272,7 +272,7 @@ What tl-ledger expresses beyond scalars, maps and linear arithmetic:
   `guard g: cond unless exempt before states;` holds where either run does:
   a check a fork skips (account_keychain.tl's `tx_origin == sender unless
   pre_t2`, as ensure_admin_caller checks the origin only from T2).
-- Bounds: 32 states, 12 parameters (u256, u128, u64, address, bytes32), 16
+- Bounds: 64 states, 12 parameters (u256, u128, u64, address, bytes32), 16
   key terms per operation; the prover works with up to 64 symbolic values and
   256 facts per path.
 
@@ -622,18 +622,26 @@ dispatch, calldata shapes, the cap and its gas against the reference.
 against the reference. `src-tl/node/pc_lg_validator_config.tl`, gen0's
 module of examples/precompiles/validator_config.tl (prefix
 tlg_validator_config), is the ValidatorConfig V1 precompile's call path
-(0xcccccccc..): pc.tl calls tlg_validator_config_abi, which answers
-changeOwner, setNextFullDkgCeremony, changeValidatorStatus,
-changeValidatorStatusByIndex (from T1) and the views owner,
-getNextFullDkgCeremony, validatorCount and validatorsArray(uint256), and
-passes every other selector to pc_vc.tl's hand-written np_vc_rest
-(`abi_group PA_VC else np_vc_rest`). The status ops rewrite a validator's
-record whole through `node record 2 vc_rload vc_rstore` (pc_vc.tl's
-vc_load and vc_store, so the strings' words and T5 tail clearing are the
-twin's), changeValidatorStatus loading it twice as the reference does
-(`node probe`, its existence check), the by-index op reading the array
-element once (`once`). tests/node/pcvec/valconf.txt checks
-it against the reference.
+(0xcccccccc..): pc.tl calls tlg_validator_config_abi, which answers every
+selector (`abi_group PA_VC`): addValidator, updateValidator,
+changeValidatorStatus, changeValidatorStatusByIndex (from T1),
+changeOwner, setNextFullDkgCeremony and the views. The ops rewrite a
+validator's record whole through `node record 2 vc_rload vc_rstore delete
+vc_rdel` (pc_vc.tl's vc_load, vc_store and vc_delete, so the strings'
+words and T5 tail clearing are the twin's), changeValidatorStatus and
+updateValidator loading it twice as the reference does (`node probe`,
+its existence check), the by-index op reading the array element once and
+addValidator the length (`once`: kept until a write outside the record,
+so the push reads it again). addValidator's and updateValidator's strings
+are string arguments (`arg P string vc_str_arg`: the op writes their
+markers, vc_rstore stores their bytes), ensure_address_is_ip_port is a
+host input (vc_ip_bad) and NotHostPort / NotIpPort host-built reverts
+(`node revert ERR = host F`). updateValidator's rotation reads a second
+record (the new address's existence check) and zeroes the caller's,
+which deletes it there (vc_rdel, before the address checks, as the
+reference); the new record is stored at the op's end.
+tests/node/pcvec/valconf.txt, vc1_add.txt and vc1_upd.txt check it
+against the reference.
 `src-tl/node/pc_lg_zone_factory.tl`, gen0's module of
 examples/precompiles/zone_factory.tl (prefix tlg_zone_factory), is the
 ZoneFactory's (0x5af2..) entry: pc.tl calls tlg_zone_factory_abi, which
@@ -5658,10 +5666,10 @@ left), and the verifier forks its helpers once the first block is in the
 pipe, so they inherit the CPUs it was pinned to. With TL_PARX_D unset and no D
 line, a replay on 24 or more allowed CPUs runs as TL_PARX_D=4 (Moderato
 350001-355000, median Mgas/s: 6,173 against 5,184 with one root process at
-16 cores, 6,051 against 5,458 at 48), on 16 to 23 as TL_PARX_D=2 (synth
-200x16000 at 16 cores: with the shared rings the 12 workers bound the
-replay and the 3 root processes' CPUs idled ~45%, so the third runs a
-thirteenth worker: docs/PERF.md); below 16 the default stays 1.
+16 cores, 6,051 against 5,458 at 48), on 16 to 23 as TL_PARX_D=3 (synth
+200x16000 at 16 cores: 13 workers no longer bound the replay, while two
+root cores carried the verifier, its helper and the receipts verifier, so
+a twelve-worker placement frees the third: docs/PERF.md); below 16 it is 1.
 
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
@@ -9622,10 +9630,10 @@ getNextFullDkgCeremony, validatorCount and validatorsArray
 (src-tl/node/pc_lg_validator_config.tl); its views revert Panic(0x11) on a
 DKG word past u64 or a length past u32, as the reference does (the twin
 returned the DKG word's low 8 bytes and answered the length unsupported).
-Still hand-written behind `else np_vc_rest` in pc_vc.tl and pc_vc2.tl:
-validators, getValidators, addValidator, updateValidator and the two
-status changes, which need the strings' codec (Solidity short and long
-string storage, T5's tail clearing) and the whole-record rewrite.
+Every V1 selector is generated now; pc_vc.tl keeps the record's load,
+store and delete (the strings' codec: Solidity short and long string
+storage, T5's tail clearing), the string arguments and the address checks
+as host steps.
 
 **validator_config_v2** (examples/precompiles/validator_config_v2.tl
 against ValidatorConfigV2, with ValidatorConfig V1 in the same storage as

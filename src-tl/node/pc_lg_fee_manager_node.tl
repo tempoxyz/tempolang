@@ -3,7 +3,14 @@
 const tlg_fee_manager_node_E_InvalidToken = 1;
 const tlg_fee_manager_node_E_InvalidCurrency = 2;
 const tlg_fee_manager_node_E_CannotChangeWithinBlock = 3;
-const tlg_fee_manager_node_E_Unreachable = 4;
+const tlg_fee_manager_node_E_InvalidAmount = 4;
+const tlg_fee_manager_node_E_UnderOverflow = 5;
+const tlg_fee_manager_node_E_InsufficientReserves = 6;
+const tlg_fee_manager_node_E_InsufficientLiquidity = 7;
+const tlg_fee_manager_node_E_IdenticalAddresses = 8;
+const tlg_fee_manager_node_E_Unreachable = 9;
+const tlg_fee_manager_node_E_DivisionByZero = 10;
+const tlg_fee_manager_node_E_InvalidSwapCalculation = 11;
 const tlg_fee_manager_node_S_validator_tokens = 0;
 const tlg_fee_manager_node_S_user_tokens = 1;
 const tlg_fee_manager_node_S_collected_fees = 2;
@@ -21,6 +28,11 @@ const tlg_fee_manager_node_S_is_coinbase = 13;
 const tlg_fee_manager_node_S_pool_id_of = 14;
 const tlg_fee_manager_node_S_dist_begin = 15;
 const tlg_fee_manager_node_S_pre_t3 = 16;
+const tlg_fee_manager_node_S_reserved = 17;
+const tlg_fee_manager_node_S_usd_ok = 18;
+const tlg_fee_manager_node_S_sender_ok = 19;
+const tlg_fee_manager_node_S_mint_ut_ok = 20;
+const tlg_fee_manager_node_S_mint_vt_ok = 21;
 const tlg_fee_manager_node_O_m = 0;
 const tlg_fee_manager_node_O_n = 1;
 const tlg_fee_manager_node_O_scale = 2;
@@ -35,13 +47,16 @@ const tlg_fee_manager_node_O_get_total_supply = 10;
 const tlg_fee_manager_node_O_liquidity_balance = 11;
 const tlg_fee_manager_node_O_set_user_token = 12;
 const tlg_fee_manager_node_O_set_validator_token = 13;
-const tlg_fee_manager_node_O_distribute_fees = 14;
+const tlg_fee_manager_node_O_rebalance_swap = 14;
+const tlg_fee_manager_node_O_burn = 15;
+const tlg_fee_manager_node_O_mint = 16;
+const tlg_fee_manager_node_O_distribute_fees = 17;
 const tlg_fee_manager_node_C_M = 0;
 const tlg_fee_manager_node_C_N = 1;
 const tlg_fee_manager_node_C_SCALE = 2;
 const tlg_fee_manager_node_C_MIN_LIQUIDITY = 3;
 const tlg_fee_manager_node_C_PATH_USD = 4;
-const tlg_fee_manager_node_N_OPS = 15;
+const tlg_fee_manager_node_N_OPS = 18;
 
 var tlg_fee_manager_node_aj: [u64; 12];
 var tlg_fee_manager_node_an: [u64; 12];
@@ -233,6 +248,513 @@ fn tlg_fee_manager_node_set_validator_token(a: u64) -> u64 {
     return 0;
 }
 
+fn tlg_fee_manager_node_rebalance_swap(a: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    let c = 0;
+    c = 0;
+    if lr_cmp(a + 64, w) != 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    tlg_fee_manager_node_get(w + 1056, 4, a + 160, w);
+    lr_copy(w + 32, w + 1056);
+    tlg_fee_manager_node_get(w + 1056, 3, a + 160, w);
+    lr_copy(w + 64, w + 1056);
+    c = 0;
+    lr_set(w + 1056, 10282882074538544245, 1553701729192762434, 18393168152013249463, 1847445575734556);
+    if lr_cmp(a + 64, w + 1056) != 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 5;
+    }
+    if lr_mulc(w + 1056, a + 64, 9985) != 0 {
+        return LR_FAULT;
+    }
+    lr_divc(w + 1088, w + 1056, 10000);
+    lr_set(w + 1120, 1, 0, 0, 0);
+    if lr_add(w + 1152, w + 1088, w + 1120) != 0 {
+        return LR_FAULT;
+    }
+    lr_copy(w + 96, w + 1152);
+    c = 0;
+    lr_set(w + 1056, 18446744073709551615, 18446744073709551615, 0, 0);
+    if lr_cmp(w + 96, w + 1056) != 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    c = 0;
+    lr_set(w + 1056, 18446744073709551615, 18446744073709551615, 0, 0);
+    if lr_cmp(a + 64, w + 1056) != 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    c = 0;
+    if lr_add(w + 1056, w + 32, w + 96) != 0 {
+        return LR_FAULT;
+    }
+    lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) != 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 6;
+    }
+    c = 0;
+    if lr_cmp(w + 64, a + 64) != 0 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    c = 0;
+    if lr_add(w + 1056, w + 32, w + 96) != 0 {
+        return LR_FAULT;
+    }
+    tlg_fee_manager_node_get(w + 1088, 17, a + 160, w);
+    if lr_cmp(w + 1056, w + 1088) != 0 {
+        c = 1;
+    }
+    if c == 0 {
+        return 7;
+    }
+    if lr_add(w + 1056, w + 32, w + 96) != 0 {
+        return LR_FAULT;
+    }
+    tlg_fee_manager_node_put(4, a + 160, w, w + 1056);
+    if lr_sub(w + 1056, w + 64, a + 64) != 0 {
+        return LR_FAULT;
+    }
+    tlg_fee_manager_node_put(3, a + 160, w, w + 1056);
+    tlg_fee_manager_node_put(8, w, w, w + 96);
+    return 0;
+}
+
+fn tlg_fee_manager_node_burn(a: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    let c = 0;
+    c = 0;
+    if lr_cmp(a, a + 32) != 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 8;
+    }
+    c = 0;
+    if lr_cmp(a + 64, w) != 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    c = 0;
+    tlg_fee_manager_node_get(w + 1056, 18, a, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 2;
+    }
+    c = 0;
+    tlg_fee_manager_node_get(w + 1056, 18, a + 32, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 2;
+    }
+    c = 0;
+    tlg_fee_manager_node_get(w + 1056, 19, a, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 9;
+    }
+    c = 0;
+    tlg_fee_manager_node_get(w + 1056, 19, a + 32, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 9;
+    }
+    tlg_fee_manager_node_get(w + 1056, 6, a + 160, a + 128);
+    lr_copy(w + 32, w + 1056);
+    c = 0;
+    if lr_cmp(w + 32, a + 64) != 0 {
+        c = 1;
+    }
+    if c == 0 {
+        return 7;
+    }
+    tlg_fee_manager_node_get(w + 1056, 3, a + 160, w);
+    lr_copy(w + 64, w + 1056);
+    tlg_fee_manager_node_get(w + 1056, 4, a + 160, w);
+    lr_copy(w + 96, w + 1056);
+    tlg_fee_manager_node_get(w + 1056, 5, a + 160, w);
+    lr_copy(w + 128, w + 1056);
+    c = 0;
+    if lr_cmp(w + 64, w) == 2 {
+        c = 1;
+    }
+    if c == 1 {
+        c = 0;
+        lr_set(w + 1056, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
+        if lr_iszero(w + 64) != 0 {
+            return LR_FAULT;
+        }
+        lr_div(w + 1088, w + 1056, w + 64);
+        if lr_cmp(a + 64, w + 1088) != 2 {
+            c = 1;
+        }
+        if c == 0 {
+            return 5;
+        }
+    }
+    c = 0;
+    if lr_cmp(w + 128, w) == 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 5;
+    }
+    if lr_mul(w + 1056, a + 64, w + 64) != 0 {
+        return LR_FAULT;
+    }
+    if lr_iszero(w + 128) != 0 {
+        return LR_FAULT;
+    }
+    lr_div(w + 1088, w + 1056, w + 128);
+    lr_copy(w + 160, w + 1088);
+    c = 0;
+    if lr_cmp(w + 96, w) == 2 {
+        c = 1;
+    }
+    if c == 1 {
+        c = 0;
+        lr_set(w + 1056, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
+        if lr_iszero(w + 96) != 0 {
+            return LR_FAULT;
+        }
+        lr_div(w + 1088, w + 1056, w + 96);
+        if lr_cmp(a + 64, w + 1088) != 2 {
+            c = 1;
+        }
+        if c == 0 {
+            return 5;
+        }
+    }
+    if lr_mul(w + 1056, a + 64, w + 96) != 0 {
+        return LR_FAULT;
+    }
+    if lr_iszero(w + 128) != 0 {
+        return LR_FAULT;
+    }
+    lr_div(w + 1088, w + 1056, w + 128);
+    lr_copy(w + 192, w + 1088);
+    c = 0;
+    lr_set(w + 1056, 18446744073709551615, 18446744073709551615, 0, 0);
+    if lr_cmp(w + 192, w + 1056) != 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    c = 0;
+    if lr_cmp(w + 96, w + 192) != 0 {
+        c = 1;
+    }
+    if c == 0 {
+        return 6;
+    }
+    c = 0;
+    if lr_sub(w + 1056, w + 96, w + 192) != 0 {
+        return LR_FAULT;
+    }
+    tlg_fee_manager_node_get(w + 1088, 17, a + 160, w);
+    if lr_cmp(w + 1056, w + 1088) != 0 {
+        c = 1;
+    }
+    if c == 0 {
+        return 7;
+    }
+    if lr_sub(w + 1056, w + 32, a + 64) != 0 {
+        return LR_FAULT;
+    }
+    tlg_fee_manager_node_put(6, a + 160, a + 128, w + 1056);
+    tlg_fee_manager_node_get(w + 1056, 5, a + 160, w);
+    lr_copy(w + 224, w + 1056);
+    c = 0;
+    if lr_cmp(w + 224, a + 64) != 0 {
+        c = 1;
+    }
+    if c == 0 {
+        return 5;
+    }
+    if lr_sub(w + 1056, w + 224, a + 64) != 0 {
+        return LR_FAULT;
+    }
+    tlg_fee_manager_node_put(5, a + 160, w, w + 1056);
+    c = 0;
+    lr_set(w + 1056, 18446744073709551615, 18446744073709551615, 0, 0);
+    if lr_cmp(w + 160, w + 1056) != 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    c = 0;
+    if lr_cmp(w + 64, w + 160) != 0 {
+        c = 1;
+    }
+    if c == 0 {
+        return 6;
+    }
+    if lr_sub(w + 1056, w + 64, w + 160) != 0 {
+        return LR_FAULT;
+    }
+    tlg_fee_manager_node_put(3, a + 160, w, w + 1056);
+    if lr_sub(w + 1056, w + 96, w + 192) != 0 {
+        return LR_FAULT;
+    }
+    tlg_fee_manager_node_put(4, a + 160, w, w + 1056);
+    tlg_fee_manager_node_put(8, w, w, w + 160);
+    tlg_fee_manager_node_put(9, w, w, w + 192);
+    return 0;
+}
+
+fn tlg_fee_manager_node_mint(a: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    let c = 0;
+    c = 0;
+    if lr_cmp(a, a + 32) != 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 8;
+    }
+    c = 0;
+    if lr_cmp(a + 64, w) != 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    c = 0;
+    tlg_fee_manager_node_get(w + 1056, 18, a, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 2;
+    }
+    c = 0;
+    tlg_fee_manager_node_get(w + 1056, 18, a + 32, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 2;
+    }
+    c = 0;
+    tlg_fee_manager_node_get(w + 1056, 20, a, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 9;
+    }
+    c = 0;
+    tlg_fee_manager_node_get(w + 1056, 21, a + 32, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 9;
+    }
+    tlg_fee_manager_node_get(w + 1056, 3, a + 160, w);
+    lr_copy(w + 32, w + 1056);
+    tlg_fee_manager_node_get(w + 1056, 4, a + 160, w);
+    lr_copy(w + 64, w + 1056);
+    tlg_fee_manager_node_get(w + 1056, 5, a + 160, w);
+    lr_copy(w + 96, w + 1056);
+    c = 0;
+    if lr_cmp(w + 32, w) == 1 {
+        if lr_cmp(w + 64, w) == 1 {
+            c = 1;
+        }
+    }
+    if c == 1 {
+        c = 0;
+        lr_divc(w + 1056, a + 64, 2);
+        lr_set(w + 1088, 1000, 0, 0, 0);
+        if lr_cmp(w + 1056, w + 1088) == 2 {
+            c = 1;
+        }
+        if c == 0 {
+            return 7;
+        }
+        c = 0;
+        lr_set(w + 1056, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
+        lr_set(w + 1088, 1000, 0, 0, 0);
+        if lr_sub(w + 1120, w + 1056, w + 1088) != 0 {
+            return LR_FAULT;
+        }
+        if lr_cmp(w + 96, w + 1120) != 2 {
+            c = 1;
+        }
+        if c == 0 {
+            return 5;
+        }
+        lr_set(w + 1056, 1000, 0, 0, 0);
+        if lr_add(w + 1088, w + 96, w + 1056) != 0 {
+            return LR_FAULT;
+        }
+        tlg_fee_manager_node_put(5, a + 160, w, w + 1088);
+        lr_set(w + 1056, 1000, 0, 0, 0);
+        if lr_add(w + 1088, w + 96, w + 1056) != 0 {
+            return LR_FAULT;
+        }
+        tlg_fee_manager_node_put(9, w, w, w + 1088);
+        lr_divc(w + 1056, a + 64, 2);
+        lr_set(w + 1088, 1000, 0, 0, 0);
+        if lr_sub(w + 1120, w + 1056, w + 1088) != 0 {
+            return LR_FAULT;
+        }
+        tlg_fee_manager_node_put(8, w, w, w + 1120);
+    } else {
+        lr_set(w + 1056, 9985, 0, 0, 0);
+        if lr_mul(w + 1088, w + 1056, w + 32) != 0 {
+            return LR_FAULT;
+        }
+        lr_divc(w + 1120, w + 1088, 10000);
+        if lr_add(w + 1152, w + 64, w + 1120) != 0 {
+            return LR_FAULT;
+        }
+        lr_copy(w + 128, w + 1152);
+        c = 0;
+        if lr_cmp(w + 128, w) == 2 {
+            c = 1;
+        }
+        if c == 0 {
+            return 10;
+        }
+        c = 0;
+        if lr_cmp(w + 96, w) == 2 {
+            c = 1;
+        }
+        if c == 1 {
+            c = 0;
+            lr_set(w + 1056, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
+            if lr_iszero(w + 96) != 0 {
+                return LR_FAULT;
+            }
+            lr_div(w + 1088, w + 1056, w + 96);
+            if lr_cmp(a + 64, w + 1088) != 2 {
+                c = 1;
+            }
+            if c == 0 {
+                return 11;
+            }
+        }
+        tlg_fee_manager_node_put(9, w, w, w + 96);
+        if lr_mul(w + 1056, a + 64, w + 96) != 0 {
+            return LR_FAULT;
+        }
+        if lr_iszero(w + 128) != 0 {
+            return LR_FAULT;
+        }
+        lr_div(w + 1088, w + 1056, w + 128);
+        tlg_fee_manager_node_put(8, w, w, w + 1088);
+    }
+    c = 0;
+    tlg_fee_manager_node_get(w + 1056, 8, w, w);
+    if lr_cmp(w + 1056, w) != 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 7;
+    }
+    tlg_fee_manager_node_put(7, w, w, a + 64);
+    c = 0;
+    lr_set(w + 1056, 18446744073709551615, 18446744073709551615, 0, 0);
+    if lr_cmp(a + 64, w + 1056) != 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    c = 0;
+    if lr_add(w + 1056, w + 64, a + 64) != 0 {
+        return LR_FAULT;
+    }
+    lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) != 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 4;
+    }
+    if lr_add(w + 1056, w + 64, a + 64) != 0 {
+        return LR_FAULT;
+    }
+    tlg_fee_manager_node_put(4, a + 160, w, w + 1056);
+    c = 0;
+    tlg_fee_manager_node_get(w + 1056, 9, w, w);
+    lr_set(w + 1088, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
+    tlg_fee_manager_node_get(w + 1120, 8, w, w);
+    if lr_sub(w + 1152, w + 1088, w + 1120) != 0 {
+        return LR_FAULT;
+    }
+    if lr_cmp(w + 1056, w + 1152) != 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 5;
+    }
+    tlg_fee_manager_node_get(w + 1056, 9, w, w);
+    tlg_fee_manager_node_get(w + 1088, 8, w, w);
+    if lr_add(w + 1120, w + 1056, w + 1088) != 0 {
+        return LR_FAULT;
+    }
+    tlg_fee_manager_node_put(5, a + 160, w, w + 1120);
+    tlg_fee_manager_node_get(w + 1056, 6, a + 160, a + 96);
+    lr_copy(w + 160, w + 1056);
+    c = 0;
+    lr_set(w + 1056, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
+    tlg_fee_manager_node_get(w + 1088, 8, w, w);
+    if lr_sub(w + 1120, w + 1056, w + 1088) != 0 {
+        return LR_FAULT;
+    }
+    if lr_cmp(w + 160, w + 1120) != 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 5;
+    }
+    tlg_fee_manager_node_get(w + 1056, 8, w, w);
+    if lr_add(w + 1088, w + 160, w + 1056) != 0 {
+        return LR_FAULT;
+    }
+    tlg_fee_manager_node_put(6, a + 160, a + 96, w + 1088);
+    return 0;
+}
+
 fn tlg_fee_manager_node_distribute_fees(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -243,7 +765,7 @@ fn tlg_fee_manager_node_distribute_fees(a: u64) -> u64 {
         c = 1;
     }
     if c == 0 {
-        return 4;
+        return 9;
     }
     tlg_fee_manager_node_get(w + 1056, 2, a, a + 32);
     lr_copy(w + 32, w + 1056);
@@ -260,9 +782,9 @@ fn tlg_fee_manager_node_distribute_fees(a: u64) -> u64 {
 
 var tlg_fee_manager_node_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1120) fn tlg_fee_manager_node_ws() -> u64 {
+@once @trusted("the words of this program, allocated here on first use") @span(return, 1184) fn tlg_fee_manager_node_ws() -> u64 {
     if tlg_fee_manager_node_w == 0 {
-        tlg_fee_manager_node_w = arena_alloc(1120);
+        tlg_fee_manager_node_w = arena_alloc(1184);
         lr_zero(tlg_fee_manager_node_w);
         lr_set(tlg_fee_manager_node_w + 544, 9970, 0, 0, 0);
         lr_set(tlg_fee_manager_node_w + 576, 9985, 0, 0, 0);
@@ -321,6 +843,15 @@ fn tlg_fee_manager_node_call(op: u64, a: u64) -> u64 {
         return tlg_fee_manager_node_set_validator_token(a);
     }
     if op == 14 {
+        return tlg_fee_manager_node_rebalance_swap(a);
+    }
+    if op == 15 {
+        return tlg_fee_manager_node_burn(a);
+    }
+    if op == 16 {
+        return tlg_fee_manager_node_mint(a);
+    }
+    if op == 17 {
         return tlg_fee_manager_node_distribute_fees(a);
     }
     return LR_FAULT;
@@ -393,6 +924,9 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 
 @grant(rawstate) fn tlg_fee_manager_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_fee_manager_node_S_step && tlg_fee_manager_node_hk == 1 {
+        return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    }
+    if s == tlg_fee_manager_node_S_step && tlg_fee_manager_node_hk == 2 {
         return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
     }
     if s == tlg_fee_manager_node_S_step {
@@ -473,6 +1007,100 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_fee_manager_node_S_pre_t3 {
         return lr_set(d, gas_tempo < Fork.T3, 0, 0, 0);
     }
+    if s == tlg_fee_manager_node_S_reserved {
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        tlg_fee_manager_node_pflush();
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = fe_resv_in(k0, tlg_fee_manager_node_nw() + 800);
+        if r != NP_OK {
+            tlg_fee_manager_node_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return w_from_be(d, tlg_fee_manager_node_nw() + 800, 0, 32);
+    }
+    if s == tlg_fee_manager_node_S_usd_ok {
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        tlg_fee_manager_node_pflush();
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = fe_usd_chk(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_fee_manager_node_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_fee_manager_node_S_sender_ok {
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        tlg_fee_manager_node_pflush();
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = fe_sender_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_fee_manager_node_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_fee_manager_node_S_mint_ut_ok {
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        tlg_fee_manager_node_pflush();
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = fe_mint_ut_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_fee_manager_node_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_fee_manager_node_S_mint_vt_ok {
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        tlg_fee_manager_node_pflush();
+        if tlg_fee_manager_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = fe_mint_vt_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_fee_manager_node_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
     if s == tlg_fee_manager_node_S_pool_user {
         return w_from_be(d, tlg_fee_manager_node_pword(s, k0, k1, 1), 16, 16);
     }
@@ -506,6 +1134,15 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_fee_manager_node_S_step && tlg_fee_manager_node_hk == 1 {
         if tlg_fee_manager_node_err == NP_OK {
             let r = fe_dist_paid(v);
+            if r != NP_OK {
+                tlg_fee_manager_node_err = r;
+            }
+        }
+        return 0;
+    }
+    if s == tlg_fee_manager_node_S_step && tlg_fee_manager_node_hk == 2 {
+        if tlg_fee_manager_node_err == NP_OK {
+            let r = fe_mint_xfer(v);
             if r != NP_OK {
                 tlg_fee_manager_node_err = r;
             }
@@ -1058,7 +1695,133 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 64;
         return NP_OK;
     }
-    return np_fee_rest(c20, inp, n, sel);
+    if sel == 0x1bd94ac7 {
+        if np_need(n, 4) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_fee_manager_node_nw() + 128;
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, 2), 0, 32);
+        w_from_be(a + 96, np_arg(inp, 3), 12, 20);
+        w_from_be(a + 128, c20, 0, 20);
+        r = fe_pid_host(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_fee_manager_node_get(a + 160, tlg_fee_manager_node_S_pool_id_of, a, a);
+        tlg_fee_manager_node_m = 1;
+        tlg_fee_manager_node_err = NP_OK;
+        let e = tlg_fee_manager_node_rebalance_swap(a);
+        tlg_fee_manager_node_m = 0;
+        if e == 0 || tlg_fee_manager_node_pd != 0 {
+            tlg_fee_manager_node_pflush();
+        }
+        tlg_fee_manager_node_pl = 0;
+        tlg_fee_manager_node_pd = 0;
+        r = tlg_fee_manager_node_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        r = fe_rebal_em(a);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
+        np_out_len = 32;
+        return NP_OK;
+    }
+    if sel == 0xfa291e53 {
+        if np_need(n, 4) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_fee_manager_node_nw() + 128;
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, 2), 0, 32);
+        w_from_be(a + 96, np_arg(inp, 3), 12, 20);
+        w_from_be(a + 128, c20, 0, 20);
+        r = fe_pid_args(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_fee_manager_node_get(a + 160, tlg_fee_manager_node_S_pool_id_of, a, a);
+        tlg_fee_manager_node_m = 1;
+        tlg_fee_manager_node_err = NP_OK;
+        let e = tlg_fee_manager_node_burn(a);
+        tlg_fee_manager_node_m = 0;
+        if e == 0 || tlg_fee_manager_node_pd != 0 {
+            tlg_fee_manager_node_pflush();
+        }
+        tlg_fee_manager_node_pl = 0;
+        tlg_fee_manager_node_pd = 0;
+        r = tlg_fee_manager_node_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        r = fe_burn_em(a);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
+        w_to_be(o, 32, tlg_fee_manager_node_nw() + 672);
+        np_out_len = 64;
+        return NP_OK;
+    }
+    if sel == 0xf1aa8cb8 {
+        if np_need(n, 4) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_fee_manager_node_nw() + 128;
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, 2), 0, 32);
+        w_from_be(a + 96, np_arg(inp, 3), 12, 20);
+        w_from_be(a + 128, c20, 0, 20);
+        r = fe_pid_args(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_fee_manager_node_get(a + 160, tlg_fee_manager_node_S_pool_id_of, a, a);
+        tlg_fee_manager_node_hk = 2;
+        tlg_fee_manager_node_m = 1;
+        tlg_fee_manager_node_err = NP_OK;
+        let e = tlg_fee_manager_node_mint(a);
+        tlg_fee_manager_node_m = 0;
+        tlg_fee_manager_node_hk = 0;
+        if e == 0 || tlg_fee_manager_node_pd != 0 {
+            tlg_fee_manager_node_pflush();
+        }
+        tlg_fee_manager_node_pl = 0;
+        tlg_fee_manager_node_pd = 0;
+        r = tlg_fee_manager_node_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        r = fe_mint_em(a);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
+        np_out_len = 32;
+        return NP_OK;
+    }
+    return np_unknown_sel(sel);
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
@@ -1077,6 +1840,31 @@ fn tlg_fee_manager_node_rev(e: u64) -> u64 {
     }
     if e == tlg_fee_manager_node_E_CannotChangeWithinBlock {
         return np_rev(0x82946ea1);
+    }
+    if e == tlg_fee_manager_node_E_InvalidAmount {
+        return np_rev(0x2c5211c6);
+    }
+    if e == tlg_fee_manager_node_E_InsufficientReserves {
+        return np_rev(0x945e9268);
+    }
+    if e == tlg_fee_manager_node_E_InsufficientLiquidity {
+        return np_rev(0xbb55fd27);
+    }
+    if e == tlg_fee_manager_node_E_UnderOverflow {
+        np_rev(0x4e487b71);
+        hd_zero(np_o() + 4, 32);
+        store8(np_o() + 35, 0x11);
+        np_out_len = 36;
+        return NP_REV;
+    }
+    if e == tlg_fee_manager_node_E_IdenticalAddresses {
+        return np_rev(0xbd969eb0);
+    }
+    if e == tlg_fee_manager_node_E_DivisionByZero {
+        return np_rev(0x23d359a3);
+    }
+    if e == tlg_fee_manager_node_E_InvalidSwapCalculation {
+        return np_rev(0x337e5a83);
     }
     if e != 0 {
         // unreachable: the checker proved the op faults nowhere, and

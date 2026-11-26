@@ -52,7 +52,7 @@ var vc_sn: u64;
 var vc_lz0: u64;         // from_utf8_lossy of string arguments 0 and 1 (3 VC_STRCAP each)
 var vc_lz1: u64;
 
-@once fn vc_init() -> u64 {
+@once @total fn vc_init() -> u64 {
     if vc_inited == 1 {
         return 0;
     }
@@ -172,18 +172,6 @@ fn vc_load(base32: u64) -> u64 {
     return NP_OK;
 }
 
-// validator_exists(a20) into np_flag (the whole record is read).
-fn vc_exists(a20: u64) -> u64 {
-    let b = vc_w(11);
-    vc_base(a20, b);
-    let r = vc_load(b);
-    if r != NP_OK {
-        return r;
-    }
-    np_flag = hd_iszero(vc_pk, 32) == 0;
-    return NP_OK;
-}
-
 // Zeroes the data slots [from, to) of the string at slot s32.
 fn vc_clear_chunks(s32: u64, from: u64, to: u64) -> u64 {
     let v = vc_w(23);
@@ -280,21 +268,6 @@ fn vc_delete(base32: u64) -> u64 {
     }
     vc_slot(s, base32, 1);
     return np_sstore(vc_a, s, z);
-}
-
-// check_owner(caller): owner slot 0.
-fn vc_check_owner(caller20: u64) -> u64 {
-    let k = vc_w(0);
-    let v = vc_w(1);
-    np_u64_32(k, 0);
-    let r = np_sload(vc_a, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_eq(v + 12, caller20, 20) == 0 {
-        return np_rev(VC_E_UNAUTH);
-    }
-    return NP_OK;
 }
 
 // validators_array.len() into np_pid.
@@ -406,17 +379,6 @@ fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> u64 {
     return NP_REV;
 }
 
-// The two address checks of add_validator / update_validator.
-fn vc_check_addrs(ip: u64, il: u64, op: u64, ol: u64) -> u64 {
-    if ip_sock(ip, il) == 0 {
-        return vc_err_addr(VC_E_HOSTPORT, 0, 14, ip, il);
-    }
-    if ip_sock(op, ol) == 0 {
-        return vc_err_addr(VC_E_IPPORT, 14, 15, op, ol);
-    }
-    return NP_OK;
-}
-
 fn vc_panic(code: u64) -> u64 {
     np_rev(0x4e487b71);
     hd_zero(np_out + 4, 32);
@@ -425,176 +387,12 @@ fn vc_panic(code: u64) -> u64 {
     return NP_REV;
 }
 
-// addValidator(newValidatorAddress, publicKey, active, inbound, outbound)
-fn vc_add(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 5) == 0 {
-        return np_rev_empty();
-    }
-    let k = vc_arg_str(inp, n, 3);
-    if k == 1 {
-        k = vc_str_utf8(vc_lz0);
-    }
-    let ip = vc_sp;
-    let il = vc_sn;
-    let k2 = vc_arg_str(inp, n, 4);
-    if k2 == 1 {
-        k2 = vc_str_utf8(vc_lz1);
-    }
-    if k == 0 || k2 == 0 {
-        return np_rev_empty();
-    }
-    if k == 2 || k2 == 2 {
-        return np_uns(127);                     // unreachable: see vc_arg_str
-    }
-    let op = vc_sp;
-    let ol = vc_sn;
-    let r = np_mut();
-    if r != NP_OK {
-        return r;
-    }
-    let nv = np_arg_addr(inp, 0);
-    let pk = np_arg(inp, 1);
-    if hd_iszero(pk, 32) {
-        return np_rev(VC_E_PUBKEY);
-    }
-    r = vc_check_owner(caller20);
-    if r != NP_OK {
-        return r;
-    }
-    r = vc_exists(nv);
-    if r != NP_OK {
-        return r;
-    }
-    if np_flag {
-        return np_rev(VC_E_EXISTS);
-    }
-    r = vc_check_addrs(ip, il, op, ol);
-    if r != NP_OK {
-        return r;
-    }
-    r = vc_len();
-    if r != NP_OK {
-        return r;
-    }
-    let count = np_pid;
-    let b = vc_w(14);
-    vc_base(nv, b);
-    r = vc_store(b, pk, np_abi_bool(inp, 2), count, nv, ip, il, op, ol);
-    if r != NP_OK {
-        return r;
-    }
-    // validators_array.push(newValidatorAddress)
-    r = vc_len();
-    if r != NP_OK {
-        return r;
-    }
-    let len = np_pid;
-    let es = vc_w(15);
-    vc_elem_slot(len, es);
-    let v = vc_w(16);
-    hd_zero(v, 12);
-    hd_copy(v + 12, nv, 20);
-    r = np_sstore(vc_a, es, v);
-    if r != NP_OK {
-        return r;
-    }
-    np_u64_32(es, 1);
-    np_u64_32(v, wadd(len, 1));     // len < 2^32 (a Vec length)
-    r = np_sstore(vc_a, es, v);
-    np_out_len = 0;
-    return r;
-}
-
-// updateValidator(newValidatorAddress, publicKey, inbound, outbound)
-fn vc_update(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 4) == 0 {
-        return np_rev_empty();
-    }
-    let k = vc_arg_str(inp, n, 2);
-    if k == 1 {
-        k = vc_str_utf8(vc_lz0);
-    }
-    let ip = vc_sp;
-    let il = vc_sn;
-    let k2 = vc_arg_str(inp, n, 3);
-    if k2 == 1 {
-        k2 = vc_str_utf8(vc_lz1);
-    }
-    if k == 0 || k2 == 0 {
-        return np_rev_empty();
-    }
-    if k == 2 || k2 == 2 {
-        return np_uns(127);                     // unreachable: see vc_arg_str
-    }
-    let op = vc_sp;
-    let ol = vc_sn;
-    let r = np_mut();
-    if r != NP_OK {
-        return r;
-    }
-    let nv = np_arg_addr(inp, 0);
-    let pk = np_arg(inp, 1);
-    if hd_iszero(pk, 32) {
-        return np_rev(VC_E_PUBKEY);
-    }
-    r = vc_exists(caller20);
-    if r != NP_OK {
-        return r;
-    }
-    if np_flag == 0 {
-        return np_rev(VC_E_NOT_FOUND);
-    }
-    let b = vc_w(14);
-    vc_base(caller20, b);
-    r = vc_load(b);
-    if r != NP_OK {
-        return r;
-    }
-    let active = load8(vc_s1 + 31) != 0;
-    let index = np_be(vc_s1 + 23, 8);
-    if hd_eq(nv, caller20, 20) == 0 {
-        r = vc_exists(nv);
-        if r != NP_OK {
-            return r;
-        }
-        if np_flag {
-            return np_rev(VC_E_EXISTS);
-        }
-        let es = vc_w(15);
-        vc_elem_slot(index, es);
-        let v = vc_w(16);
-        hd_zero(v, 12);
-        hd_copy(v + 12, nv, 20);
-        r = np_sstore(vc_a, es, v);
-        if r != NP_OK {
-            return r;
-        }
-        vc_base(caller20, b);
-        r = vc_delete(b);
-        if r != NP_OK {
-            return r;
-        }
-    }
-    r = vc_check_addrs(ip, il, op, ol);
-    if r != NP_OK {
-        return r;
-    }
-    vc_base(nv, b);
-    r = vc_store(b, pk, active, index, nv, ip, il, op, ol);
-    np_out_len = 0;
-    return r;
-}
-
-// Sets the active flag of the record at base32 (read, then the whole
-// record written back).
-
-// The selectors pc_lg_validator_config.tl does not generate (its abi has
-// charged the input and checked the selector and its ABI shape).
 // The record of the generated V1 ops (node record 2 vc_rload vc_rstore in
 // examples/precompiles/validator_config.tl): the validator at a20 loaded
 // whole (vc_load) as its four words at w, a string's word its id (keccak256
-// of its bytes, 0 when empty), and stored whole (vc_store) from them, the
-// strings from the bytes the load read (those ops only copy them).
+// of its bytes, 0 when empty), and stored whole (vc_store) from them, a
+// string from the bytes the load read when the op copied its word, or from
+// the string argument whose marker the op wrote (addValidator's).
 fn vc_rload(a20: u64, w: u64) -> u64 {
     vc_init();
     let b = vc_w(14);
@@ -623,16 +421,114 @@ fn vc_rstore(a20: u64, w: u64) -> u64 {
     vc_base(a20, b);
     let a = vc_w(17);
     hd_copy(a, w + 35, 20);
-    return vc_store(b, w, load8(w + 63), np_be(w + 55, 8), a, vc_in, vc_in_len, vc_out, vc_out_len);
+    let ip = vc_in;
+    let il = vc_in_len;
+    let op = vc_out;
+    let ol = vc_out_len;
+    let k = vc_mark(w + 64);
+    if k == 0 && vc_ssame(vc_in, vc_in_len, w + 64) == 0 {
+        return np_uns(129);                     // unreachable: an op copies a string's word to itself, from the record it loaded last (vc_in), or writes an argument's marker
+    }
+    if k != 0 {
+        ip = vc_ap[(k - 1) & 1];
+        il = vc_an[(k - 1) & 1];
+    }
+    let k2 = vc_mark(w + 96);
+    if k2 == 0 && vc_ssame(vc_out, vc_out_len, w + 96) == 0 {
+        return np_uns(129);                     // unreachable: as above
+    }
+    if k2 != 0 {
+        op = vc_ap[(k2 - 1) & 1];
+        ol = vc_an[(k2 - 1) & 1];
+    }
+    if (k | k2) != 0 && vc_big != 0 {
+        return np_uns(127);                     // unreachable: see vc_arg_str (vc_ip_bad passes it)
+    }
+    return vc_store(b, w, load8(w + 63), np_be(w + 55, 8), a, ip, il, op, ol);
 }
-fn np_vc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+
+// Whether the string id at id32 is that of the n bytes at p (vc_sid).
+fn vc_ssame(p: u64, n: u64, id32: u64) -> u64 {
+    let t = vc_w(19);
+    vc_sid(p, n, t);
+    return hd_eq(t, id32, 32);
+}
+
+// The record's delete (node record .. delete vc_rdel): updateValidator's
+// rotation deletes the old record whole (Validator::delete) once it has
+// zeroed its every field, before the address checks.
+fn vc_rdel(a20: u64) -> u64 {
     vc_init();
-    if sel == 0xffb4822e {
-        return vc_add(caller20, inp, n);
+    let b = vc_w(14);
+    vc_base(a20, b);
+    return vc_delete(b);
+}
+
+// addValidator's string arguments (node abi add_validator .. arg P string
+// vc_str_arg; V2's through v2_str_arg): argument k (0 inbound, 1
+// outbound) at calldata word jj, 1
+// with its bytes' address at o and their count at o + 8, kept for the
+// hosts below (vc_ap, vc_an), or 0 on a decode error (vc_arg_str; from
+// T11 invalid UTF-8, vc_str_utf8, which before T11 replaces it in buffer
+// k). The op's word for it is its marker (31 bytes 0xff, then 2 k + 1).
+var vc_ap: [u64; 2];
+var vc_an: [u64; 2];
+var vc_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str)
+
+fn vc_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
+    vc_init();
+    if k == 0 {
+        vc_big = 0;
     }
-    if sel == 0x09970c76 {
-        return vc_update(caller20, inp, n);
+    let r = vc_arg_str(inp, n, jj);
+    if r == 1 {
+        if k == 0 {
+            r = vc_str_utf8(vc_lz0);
+        } else {
+            r = vc_str_utf8(vc_lz1);
+        }
     }
-    return np_unknown_sel(sel);
+    if r == 2 {
+        vc_big = 1;
+        vc_sp = inp;
+        vc_sn = 0;
+    } else if r == 0 {
+        return 0;
+    }
+    vc_ap[k & 1] = vc_sp;
+    vc_an[k & 1] = vc_sn;
+    store64(o, vc_sp);
+    store64(o + 8, vc_sn);
+    return 1;
+}
+
+// k + 1 when the word at w is string argument k's marker, else 0.
+fn vc_mark(w: u64) -> u64 {
+    let m = 0xffffffffffffffff;
+    if (np_be(w, 8) & np_be(w + 8, 8) & np_be(w + 16, 8)) != m || (np_be(w + 24, 8) | 2) != 0xffffffffffffff03 {
+        return 0;
+    }
+    return load8(w + 31) / 2 + 1;
+}
+
+// ip_port_invalid[s] (node input .. host): ensure_address_is_ip_port
+// refuses string argument s (its marker at k0).
+fn vc_ip_bad(k0: u64) -> u64 {
+    let t = vc_w(18);
+    w_to_be(t, 0, k0);
+    let k = vc_mark(t);
+    if k == 0 {
+        return 1;                               // unreachable: the op keys it by its string arguments alone (gen0 checks)
+    }
+    return vc_big == 0 && ip_sock(vc_ap[(k - 1) & 1], vc_an[(k - 1) & 1]) == 0;
+}
+
+// NotHostPort / NotIpPort (node revert .. host): the refused argument.
+fn vc_rev_inbound() -> u64 {
+    return vc_err_addr(VC_E_HOSTPORT, 0, 14, vc_ap[0], vc_an[0]);
+}
+
+fn vc_rev_outbound() -> u64 {
+    return vc_err_addr(VC_E_IPPORT, 14, 15, vc_ap[1], vc_an[1]);
 }
 @legacy;

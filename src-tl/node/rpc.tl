@@ -688,7 +688,7 @@ var rpc_lg_end: u64;
 }
 
 // The block-wide index of tx k's first log.
-fn rpc_first_log(k: u64) -> u64 {
+@total fn rpc_first_log(k: u64) -> u64 {
     let c = 0;
     let i = 0;
     // k is a tx index, so i < IMP_MAX_TX never stops it
@@ -803,7 +803,7 @@ var rpc_to20b: [u8; 32];
 // Each writes one result value and returns 0, or sets the error and
 // returns 1. rq_param(i, n) (node/rpc_leaf.tl): the params' elements.
 
-fn m_block_by(by_hash: u64) -> u64 {
+@total fn m_block_by(by_hash: u64) -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
@@ -863,7 +863,7 @@ fn m_uncles_by(by_hash: u64) -> u64 {
 }
 
 // Writes the tx object of tx k of slot s.
-fn rpc_tx_at(s: u64, k: u64) -> u64 {
+@total fn rpc_tx_at(s: u64, k: u64) -> u64 {
     rs_pool_mark();
     if rpc_open(s) == 0 {
         rs_pool_release();

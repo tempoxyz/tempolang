@@ -706,7 +706,7 @@ fn witness_node(p: u64, n: u64) -> u64 {
 }
 
 // Big-endian bytes (n <= 32 at p) right-aligned into out32.
-fn ws_align(out32: u64, p: u64, n: u64) -> u64 {
+@total @span(out32, 32) @pre(n <= 32) fn ws_align(out32: u64, p: u64, n: u64) -> u64 {
     sv_zero(out32, 32);
     mem_copy(out32 + 32 - n, p, n);
     return 0;

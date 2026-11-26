@@ -98,6 +98,20 @@ if "$T/gen0" "$D/record.tl" tlr > "$T/record.mod.tl" && grep -q 'fn tlr_rat(k0: 
 else
   echo "FAIL gen0 record: gen0 rejects tests/gen0/record.tl or its module lacks the record runtime"; fail=1
 fi
+# recsa.tl: a node record op's string arguments (markers written to its
+# string cells and keying a host input), host-built reverts and calldata
+# words apart from parameter order (the node runs the generated
+# validator_config module's addValidator, which tests/node/pcvec/vc1_add.txt
+# checks against the reference)
+if "$T/gen0" "$D/recsa.tl" tlrs > "$T/recsa.mod.tl" && grep -q 'var tlrs_sa: \[u8; 64\];' "$T/recsa.mod.tl" &&
+   grep -q 'np_need(n, 5) == 0 || vc_str_arg(inp, n, 3, 0, bufaddr(tlrs_sa) + 0) == 0 || vc_str_arg(inp, n, 4, 1, bufaddr(tlrs_sa) + 16) == 0' "$T/recsa.mod.tl" &&
+   grep -q 'lr_set(a + 160, np_abi_bool(inp, 2), 0, 0, 0);' "$T/recsa.mod.tl" && grep -q 'return lr_set(d, vc_ip_bad(k0), 0, 0, 0);' "$T/recsa.mod.tl" &&
+   grep -q 'if hd_eq(b + 96, b + 288, 32) == 0 && tlrs_rsa(b + 96, b + 288) == 0 {' "$T/recsa.mod.tl" &&
+   grep -q 'return vc_rev_inbound();' "$T/recsa.mod.tl" && grep -q 'return vc_rev_outbound();' "$T/recsa.mod.tl"; then
+  echo "PASS gen0 recsa: a record op's string arguments, host reverts and calldata words by declaration"
+else
+  echo "FAIL gen0 recsa: gen0 rejects tests/gen0/recsa.tl or its module lacks the string arguments"; fail=1
+fi
 # rec.tl: record view cells (node slot C = N rec W word K: element i's word
 # K at keccak256(pad32(N)) + W i, a field, a whole word, a string, a hidden
 # field), an abi's returns rec G, a view rec .. each over a packed list and

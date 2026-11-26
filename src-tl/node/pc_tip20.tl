@@ -1552,7 +1552,7 @@ var np_r_bblocked: u64;  // BURN_BLOCKED_ROLE
 var np_r_burnat: u64;    // BURN_AT_ROLE
 
 // The role constants, made once.
-@once fn np_t20_role_consts() -> u64 {
+@once @total fn np_t20_role_consts() -> u64 {
     if np_r_bblocked == 0 {
         np_r_bblocked = np_c32(0x7408fdc0d31c7bcb, 0x349eab611f5d1168, 0xacd4303574993f8c, 0xdc98b1cd18c41cae);
         np_r_burnat = np_c32(0x39f6ee57cf2acaf8, 0xeab1056c2dcc3068, 0xf1f3d6a61e4777cf, 0x2bfdad7b1df90a27);
@@ -1619,7 +1619,7 @@ fn np_t20_burn_blocked(tok: Tip20Addr, sender20: u64, from20: u64, amount: u64) 
 }
 
 // np_t_bblk and the constants made with it, on first use.
-@once fn np_t_bblk_once() -> u64 {
+@once @total fn np_t_bblk_once() -> u64 {
     if np_t_bblk == 0 {
         np_t_bblk = np_c32(0xeff07194896bfa62, 0x54e521809f217f70, 0xdbdd9cefa6b894f5, 0x326af3ce8402c320);
         
@@ -1825,7 +1825,7 @@ fn np_t20_claim(tok: Tip20Addr, sender20: u64) -> u64 {
 }
 
 // np_t_rrset and the constants made with it, on first use.
-@once fn np_t_rrset_once() -> u64 {
+@once @total fn np_t_rrset_once() -> u64 {
     if np_t_rrset == 0 {
         np_t_rrset = np_c32(0xbbf8c20751167a65, 0xb38d4dd87c3eba00, 0xbfae01d85fb809a8, 0x9eee1ba842673b98);
         
@@ -1885,7 +1885,7 @@ fn np_t20_set_rr(tok: Tip20Addr, sender20: u64, rcpt20: u64) -> u64 {
 }
 
 // np_t_rdist and the constants made with it, on first use.
-@once fn np_t_rdist_once() -> u64 {
+@once @total fn np_t_rdist_once() -> u64 {
     if np_t_rdist == 0 {
         np_t_rdist = np_c32(0xe34918ff1c708497, 0x0068b53fd71ad6d8, 0xb04e9f15d3886cbf, 0x006443e6cdc52ea6);
         
@@ -2022,7 +2022,7 @@ fn np_t20_nq_wr(v: u64) -> u64 {
 }
 
 // np_t_qtu and the constants made with it, on first use.
-@once fn np_t_qtu_once() -> u64 {
+@once @total fn np_t_qtu_once() -> u64 {
     if np_t_qtu == 0 {
         np_t_qtu = np_c32(0xa2bc96949c0ac82a, 0x2c9b213d46c45d74, 0x5e1e2567d1496b5e, 0x117d9c808ef004f3);
         
@@ -2278,7 +2278,7 @@ fn np_t20_set_logo(tok: Tip20Addr, caller20: u64, p: u64, l: u64) -> u64 {
 }
 
 // np_t_logo and the constants made with it, on first use.
-@once fn np_t_logo_once() -> u64 {
+@once @total fn np_t_logo_once() -> u64 {
     if np_t_logo == 0 {
         np_t_logo = np_c32(0x85e241dac85a2158, 0x68931b91ac54f59c, 0xbac1b80f05dbc678, 0xb4376e4f2ce4c835);
         
@@ -2312,7 +2312,7 @@ fn np_t20_write_logo(tok: Tip20Addr, caller20: u64, p: u64, l: u64) -> u64 {
 var np_t_bat: u64;                        // BurnAt(address,address,uint256)
 
 // np_t_bat and the constants made with it, on first use.
-@once fn np_t_bat_once() -> u64 {
+@once @total fn np_t_bat_once() -> u64 {
     if np_t_bat == 0 {
         np_t_bat = np_c32(0x9272a54543b703f7, 0x620d2c151ff14b83, 0x0f777d251b5f5667, 0x8d191a9009ee9f35);
         

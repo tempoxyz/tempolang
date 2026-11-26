@@ -439,7 +439,7 @@ fn imp_v_line() -> u64 {
 }
 
 // TempoChainSpec::next_block_base_fee(parent, target timestamp).
-fn imp_next_base_fee(ts: Timestamp) -> u64 {
+@total fn imp_next_base_fee(ts: Timestamp) -> u64 {
     let f = imp_hf_at(ts);
     if f >= HF_T7 {
         return imp_t7_base_fee(imp_p_base_fee, imp_p_gas_used);
@@ -643,7 +643,7 @@ fn imp_check(blk: u64) -> u64 {
 }
 
 // keccak(rlp(header)) into imp_hash.
-fn imp_seal(blk: u64) -> u64 {
+@total fn imp_seal(blk: u64) -> u64 {
     enc_init();
     enc_field2(fld(blk, 0));
     keccak256(wb, wp, bufaddr(imp_hash));
@@ -1789,7 +1789,8 @@ var imp_px_opid: u64;       // the process whose workers imp_px_pid names (px_pa
 // table's drain counts as both). A forked process's copy (not
 // pr_fx_opid's: a worker forked while the child builds) names its
 // parent's child and only forgets it.
-var pr_fx_pid: [u64; 1];           // the building (or exited) child, 0 none
+const PR_FX_Z = 4;                 // pr_fx_pid's slots: the child, then finished ones not reaped yet (propose.tl pr_fx_zpark)
+var pr_fx_pid: [u64; PR_FX_Z];     // 0: the building (or exited) child, 0 none; 1..: finished children to reap
 var pr_fx_opid: u64;               // the process that parked it (pr_fx_park)
 var pr_fx_wst: [u8; 16];           // its wait4 status
 session FxChild {
@@ -1801,7 +1802,7 @@ session FxChild {
     callers;
     outlives;
 }
-@total fn pr_fx_unpark(i: u64) -> FxLive { let c = pr_fx_pid[i % 1]; pr_fx_pid[i % 1] = 0; return c; }
+@total fn pr_fx_unpark(i: u64) -> FxLive { let c = pr_fx_pid[i % PR_FX_Z]; pr_fx_pid[i % PR_FX_Z] = 0; return c; }
 // The child c killed and reaped.
 @total fn pr_fx_end(c: FxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, bufaddr(pr_fx_wst), 0, 0, 0, 0); return 0; }   // SIGKILL, wait4
 @total fn pr_fx_not_ours(c: FxLive) -> u64 { return 0; }
@@ -1811,7 +1812,7 @@ session FxChild {
 @total fn fx_exit(code: u64) -> u64 {
     let own = pr_fx_opid == nd_getpid();
     let i = 0;
-    while i < 1 fuel 1 {
+    while i < PR_FX_Z fuel PR_FX_Z {
         let c = pr_fx_unpark(i);
         if c != 0 {
             if own {
@@ -2630,7 +2631,7 @@ fn imp_pa_txok() -> u64 {
 // slot blk decides the keys of its transactions (a worker's gas_tempo is
 // the block it last ran, or none yet).
 var pxs_t8v: u64;        // 1 + (the block is at T8 or later); 0 none yet
-fn imp_px_kblk(blk: u64) -> u64 {
+@total fn imp_px_kblk(blk: u64) -> u64 {
     pxs_t8v = 1;
     if imp_hf_at(imp_u(fld(blk, 0), I_TIMESTAMP)) >= HF_T8 {
         pxs_t8v = 2;

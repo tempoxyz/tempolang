@@ -174,6 +174,12 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 
 @total @span(a, n) @pre(n <= 1048576) fn hd_iszero(a: u64, n: u64) -> u64 {
     let i = 0;
+    while i < n && n - i >= 8 fuel 131072 {   // a word at a time
+        if load64(a + i) != 0 {
+            return 0;
+        }
+        i = i + 8;
+    }
     while i < n fuel 1048576 {
         if load8(a + i) != 0 {
             return 0;

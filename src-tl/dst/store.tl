@@ -41,14 +41,14 @@ var dst_wide: [u64; 384];
 // largest address; then PAUSE_ROLE, UNPAUSE_ROLE, ISSUER_ROLE,
 // BURN_BLOCKED_ROLE, BURN_AT_ROLE and UNGRANTABLE_ROLE (max_u256).
 // The cell store's static home: MAX_STATES * DST_POOL^2 cells of 32 bytes.
-var dst_cellmem: [u8; 1048576];
+var dst_cellmem: [u8; 2097152];
 
 // A zeroed store for n_states * dst_pool^2 cells at the start of
 // dst_cellmem (as a fresh mapping would be): its address.
 fn dst_cells_fresh() -> u64 {
     let ns = n_states;
     let pl = dst_pool;
-    if ns > MAX_STATES || pl > DST_POOL || MAX_STATES * DST_POOL * DST_POOL * 32 > 1048576 {
+    if ns > MAX_STATES || pl > DST_POOL || MAX_STATES * DST_POOL * DST_POOL * 32 > 2097152 {
         rt_fatal(2);
     }
     let w = ns * pl * pl * 4;
@@ -57,7 +57,7 @@ fn dst_cells_fresh() -> u64 {
         rt_fatal(2);
     }
     let i = 0;
-    while i < w && i < 131072 fuel 131072 {
+    while i < w && i < 262144 fuel 262144 {
         store64(p + i * 8, 0);
         i = i + 1;
     }
@@ -121,7 +121,7 @@ fn store_clear() -> u64 {
     if base > 140737488355328 {
         rt_fatal(2);
     }
-    while i < n_states * dst_pool * dst_pool * 4 && i < 131072 fuel 131072 {
+    while i < n_states * dst_pool * dst_pool * 4 && i < 262144 fuel 262144 {
         store64(base + i * 8, 0);
         i = i + 1;
     }

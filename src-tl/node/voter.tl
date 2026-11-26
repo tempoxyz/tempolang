@@ -323,7 +323,9 @@ fn vt_evict(num: u64) -> u64 {
 
 // Decodes n bytes at p into pool slot 0 and seals it (imp_hash). 0 ok,
 // RLP_E_* or U_CAP otherwise.
+var vt_dec_seq: u64;               // vt_decode calls
 fn vt_decode(p: u64, n: u64) -> u64 {
+    vt_dec_seq = wadd(vt_dec_seq, 1);
     pn = 1;
     codec_err = 0;
     cap_full = 0;
@@ -339,6 +341,40 @@ fn vt_decode(p: u64, n: u64) -> u64 {
     }
     vtx_imp_seal(0);
     return 0;
+}
+
+// The decode node/vpx.tl's vpx_hand made of a block at its arrival, kept
+// for vt_apply (vt_decode_kept): pool slot 0 still holds it when no decode
+// ran since, the pool's top is where the decode left it and its header
+// seals to the block's digest again. The verification decoded every handed
+// block twice (~10 ms a block of ~13k transactions on its thread).
+var vt_dc_p: u64;
+var vt_dc_n: u64;
+var vt_dc_seq: u64;
+var vt_dc_pn: u64;
+@total fn vt_dc_arm(p: u64, n: u64) -> u64 {
+    vt_dc_p = p;
+    vt_dc_n = n;
+    vt_dc_seq = vt_dec_seq;
+    vt_dc_pn = pn;
+    return 0;
+}
+
+// vt_decode of n bytes at p, the block of digest dig, or the decode
+// vt_dc_arm kept of them.
+@span(dig, 32) fn vt_decode_kept(p: u64, n: u64, dig: u64) -> u64 {
+    let kept = 0;
+    if p != 0 && vt_dc_p == p && vt_dc_n == n && vt_dc_seq == vt_dec_seq && vt_dc_pn == pn {
+        kept = 1;
+    }
+    vt_dc_p = 0;
+    if kept == 1 {
+        vtx_imp_seal(0);
+        if mem_eq(bufaddr(imp_hash), dig, 32) == 1 {
+            return 0;
+        }
+    }
+    return vt_decode(p, n);
 }
 
 // Copies n bytes at p into slot s's buffer (vt_raw, vt_cap), or the
@@ -497,7 +533,7 @@ fn vt_ctx_ok() -> u64 {
         return 0;
     }
     imp_st_mark(ST_IO);
-    let e = vt_decode(vt_raw[s], vt_len[s]);
+    let e = vt_decode_kept(vt_raw[s], vt_len[s], mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32));
     imp_st_mark(ST_DEC);
     if e == U_CAP {
         return U_CAP;
