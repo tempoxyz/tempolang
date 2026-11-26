@@ -220,6 +220,8 @@ var rc_save_base: u64;
     return 0;
 }
 
+// asm_len after a store intrinsic's mov rax, rcx (its value).
+var t0_sv_end: u64;
 // rax = v (a number or const); a store right after takes v itself.
 var t0_im_end: u64;
 var t0_im_v: u64;
@@ -403,7 +405,16 @@ var t0_im_v: u64;
 // After the counting pass: the hottest counters get registers.
 @total fn rc_assign() -> u64 {
     rc_nused = 0;
-    while rc_nused < RC_NREG fuel RC_NREG {
+    // A leaf with no intrinsic that clobbers registers (t0_vol) keeps its
+    // two hottest in rsi and rdi: no caller keeps a local there across a
+    // call, so they are not saved (exit's mov rdi does not return).
+    let nf = 2;
+    if t0_leaf && t0_vol == 0 {
+        nf = 0;
+    }
+    let it = 0;
+    while rc_nused < RC_NREG && it < 10 fuel 10 {
+        it = it + 1;
         let best = RC_N;
         let bc = 3;
         let i = 0;
@@ -417,6 +428,11 @@ var t0_im_v: u64;
         }
         if best == RC_N {
             break;
+        }
+        if nf < 2 {
+            rc_reg[best] = 7 + nf;
+            nf = nf + 1;
+            continue;
         }
         // rbx, r12-r15, then r8, r9, and r11 unless it holds the carry.
         if rc_nused == 7 && cy_used {
@@ -434,6 +450,9 @@ var t0_im_v: u64;
     }
     return 0;
 }
+
+// The function calls an intrinsic that clobbers r8-r11 (and rsi, rdi).
+var t0_vol: u64;
 
 @total fn rc_clear() -> u64 {
     let i = 0;
@@ -3220,6 +3239,7 @@ var t0_nret: u64;
     let vol = 0;
     if kind == 3 || kind == 6 || n == S_ARENA || n == S_MMAP || ((n == S_MPROTECT || n == S_CALL2) && kind == 5) {
         vol = 1;
+        t0_vol = 1;
         if n == S_CALL2 {
             vol = 2;
         }
@@ -3335,7 +3355,10 @@ var t0_nret: u64;
             t0_fail(39);
         }
         if n == S_EXIT {
-            asm_sys_exit();
+            // mov rdi, rax; mov eax, 60; syscall
+            asm_mov_rdi_rax();
+            asm_mov_imm(RAX, ASM_SYS_EXIT);
+            asm_syscall();
         } else if n == S_NEG {
             asm_b3(0x48, 0xf7, 0xd8);
         } else if n == S_ARENA {
@@ -3405,6 +3428,7 @@ var t0_nret: u64;
             // mov [rax], rcx; mov rax, rcx (xchg rax, rcx is 3 uops)
             asm_b3(0x48, 0x89, 0x08);
             asm_b3(0x48, 0x89, 0xc8);
+            t0_sv_end = asm_len;
         } else {
             // cmp rcx, 255; ja trap (unless the value is known to be at
             // most 255); mov [rax], cl; mov rax, rcx
@@ -3415,6 +3439,7 @@ var t0_nret: u64;
             }
             asm_b2(0x88, 0x08);
             asm_b3(0x48, 0x89, 0xc8);
+            t0_sv_end = asm_len;
         }
     } else if kind == 3 {
         if na != 4 {
@@ -3749,6 +3774,22 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
 }
 
 // After "while": cond "fuel" (number | const) block.
+// The function being compiled is named ct_*.
+@total fn t0_ct_fn() -> u64 {
+    if il_cur >= MAX_FN {
+        return 0;
+    }
+    let s = fl_sym[il_cur];
+    if s >= SYM_CAP {
+        return 0;
+    }
+    let st = sym_start[s];
+    if sym_len[s] < 3 || st >= POOL_CAP - 3 {
+        return 0;
+    }
+    return sym_pool[st] == 'c' && sym_pool[st + 1] == 't' && sym_pool[st + 2] == '_';
+}
+
 @rec(T0_DEPTH256) fn gen_while(dep: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
@@ -3810,6 +3851,8 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     t0_cond(dep - 1, end);
     want_kw(S_FUEL);
     t0_adv();
+    let body = asm_label();
+    asm_bind(body);
     if counted == 0 {
         t0_loc_fuel(fd);
     }
@@ -3830,8 +3873,28 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     if nl2 == 0 {
         fail_at(1, 0);
     }
-    n_loops = nl2 - 1;
-    asm_jmp(head);
+    // The condition again at the bottom (each iteration still evaluates it
+    // once): its last jump to end, flipped, goes back to the fuel step. Not
+    // in a ct_ function: crypto/ctx86.tl checks its loops in the shape with
+    // the condition at the top only.
+    if t0_ct_fn() {
+        n_loops = nl2 - 1;
+        asm_jmp(head);
+    } else {
+        let te = tp;
+        tp = c0;
+        t0_cond(dep - 1, end);
+        tp = te;
+        n_loops = nl2 - 1;
+        let al = asm_len;
+        let nf = asm_n_fixups;
+        if nf > 0 && al >= 6 && asm_fix_at[nf - 1] == al - 4 && asm_fix_label[nf - 1] == end && asm_bound_at != al + 1 && asm_code[al - 6] == 0x0f && (asm_code[al - 5] & 0xf0) == 0x80 {
+            asm_code[al - 5] = asm_code[al - 5] ^ 1;
+            asm_fix_label[nf - 1] = body;
+        } else {
+            asm_jmp(body);
+        }
+    }
     asm_bind(end);
     bm_n = s0;
     t0_exit = 0;
@@ -3984,6 +4047,17 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     }
     gen_value(k);
     want_p(P_SEMI);
+    // An expression statement drops its value: a store's trailing mov rax,
+    // rcx goes.
+    let al = asm_len;
+    if t0_sv_end != 0 && t0_sv_end == al && asm_bound_at != al + 1 && al >= 3 && asm_code[al - 3] == 0x48 && asm_code[al - 2] == 0x89 && asm_code[al - 1] == 0xc8 {
+        asm_len = al - 3;
+        t0_sv_end = 0;
+        t0_st_end = 0;
+        t0_ub_end = 0;
+        t0_cc_end = 0;
+        t0_ea_end = 0;
+    }
     return 0;
 }
 
@@ -4162,6 +4236,7 @@ fn gen_func(i: u64) -> u64 {
     let a_fix = asm_n_fixups;
     rc_mode = 1;
     t0_ncall = 0;
+    t0_vol = 0;
     t0_leaf = 0;
     t0_ilx = 0;
     t0_ilh = 0;
@@ -4175,6 +4250,7 @@ fn gen_func(i: u64) -> u64 {
     t0_cc_end = 0;
     t0_st_end = 0;
     t0_im_end = 0;
+    t0_sv_end = 0;
     rc_mode = 0;
     rc_assign();
     rc_save_base = slots;
