@@ -899,18 +899,58 @@ fn tp_warm_precompiles(fork: u64) -> u64 {
         pc_count(f);
         return 0;
     }
+    if tp_pwc_gen == sx_gen && tp_pwc_f == wadd(f, 1) && tp_pwc_n <= 65 {
+        // the same set as the last transaction's in this cache generation:
+        // its account slots again, each as sx_slot finds one (the hit's
+        // soft-load retry), without the address lookups
+        let q = 0;
+        while q < tp_pwc_n fuel 65 {
+            let i = tp_pwc[q];
+            if i >= SX_MAXA {
+                rt_fatal(96); return 0;
+            }
+            tp_hit_acct(i);
+            sx_warm_acct(i);
+            q = q + 1;
+        }
+        pc_count(f);
+        return 0;
+    }
+    let n = 0;
     while p <= pn fuel 64 {
         w_set64(pw, p);
-        sx_warm_acct(sx_slot(pw));
+        let i = sx_slot(pw);
+        sx_warm_acct(i);
+        if n < 65 {
+            tp_pwc[n] = i;
+            n = n + 1;
+        }
         p = p + 1;
     }
     if pc_is_precompile(256, f) {
         w_set64(pw, 256);
-        sx_warm_acct(sx_slot(pw));
+        let i = sx_slot(pw);
+        sx_warm_acct(i);
+        if n < 65 {
+            tp_pwc[n] = i;
+            n = n + 1;
+        }
     }
+    tp_pwc_n = n;
+    tp_pwc_f = wadd(f, 1);
+    tp_pwc_gen = sx_gen;
     pc_count(f);                     // leave pc_fork at the base fork
     return 0;
 }
+
+// tp_warm_precompiles' account slots (sx_slot of 1..pc_count(f), then 256
+// when it is one) for fork tp_pwc_f - 1 (0: none yet), valid while
+// state.tl's cache generation is tp_pwc_gen: sx_reset bumps it, and within
+// one an address keeps its slot.
+var tp_pwc: [u64; 65];
+@range(65) var tp_pwc_n: u64;
+var tp_pwc_f: u64;
+var tp_pwc_gen: u64;
 
 // ---- T14 root-key retirement (TIP-1113) ----------------------------------
 // handler/configurable_account/mod.rs:414 validate_root_keys, run from
