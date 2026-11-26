@@ -1082,6 +1082,14 @@ fn v3t_revert(cp: u64) -> u64 {
     return v3t_tip;
 }
 
+// 1 when slot x is on the current path.
+fn v3t_onpath(x: u64) -> u64 {
+    if x >= V3T_OV {
+        return 0;
+    }
+    return v3t_on[x];
+}
+
 fn v3t_par(x: u64) -> u64 {
     if x >= V3T_OV {
         return v3t_halt(V3T_HALT);

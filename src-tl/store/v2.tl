@@ -1647,6 +1647,11 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
             return 0;
         }
     }
+    return v2_acct_page(hk);
+}
+
+// The account record of haddr hk on the pages alone into v2_rec: 1, or 0.
+@span(hk, 32) fn v2_acct_page(hk: u64) -> u64 {
     let pos = v2x_find(V2X_FA, 0, v2_k8(hk));
     if pos == V2X_NONE {
         return 0;
@@ -1675,6 +1680,41 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
     }
     st_keccak256(addr, 20, bufaddr(v2_hk));
     if v2_acct_rec(bufaddr(v2_hk)) == 0 {
+        return 0;
+    }
+    v2_ar_out(mpt_sl(bufaddr(v2_rec), 256, 0, PF_AR), dst);
+    return 1;
+}
+
+// v2_account of the finalized state alone: the kept (unfinalized) layers
+// above it skipped (STATE_FILES=disk3's stored-storage check: a kept layer
+// of another fork must not answer). 1 with the record at dst, or 0.
+@span(addr, 20, dst, 136) fn v2_account_fin(addr: u64, dst: u64) -> u64 {
+    if v2_isopen == 0 {
+        return 0;
+    }
+    let hk = bufaddr(v2_hk);
+    st_keccak256(addr, 20, hk);
+    let l = v2l_fcount();
+    if l > v2l_count() {
+        l = v2l_count();
+    }
+    let it = 0;
+    while l > 0 && it < V2L_LCAP fuel V2L_LCAP {
+        l = l - 1;
+        it = it + 1;
+        let i = v2l_afind(l, hk);
+        if i != V2_NONE {
+            let e = v2l_ae(l, i);
+            if pf_r64(e, V2L_AE, 216) == 0 {
+                return 0;
+            }
+            rlp_copy_from(bufaddr(v2_rec), 256, 0, e, V2L_AE, 0, PF_AR);
+            v2_ar_out(mpt_sl(bufaddr(v2_rec), 256, 0, PF_AR), dst);
+            return 1;
+        }
+    }
+    if v2_acct_page(hk) == 0 {
         return 0;
     }
     v2_ar_out(mpt_sl(bufaddr(v2_rec), 256, 0, PF_AR), dst);

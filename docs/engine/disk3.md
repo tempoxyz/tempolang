@@ -1,8 +1,8 @@
 # disk3: the layer-2 backend over a resident record table
 
-Owner: W1's d3core (engine swarm, lead thread c17488bd; W1 thread a8f3798d). Status: M1 step 2 landed
-(STATE_FILES=disk3 builds as a whole validator and matches STATE_FILES=full root for root); step 3
-(one root per block through v2's kept layers) is next. Numbers from the hosted Hand are smoke only.
+Owner: W1's d3core (engine swarm, lead thread c17488bd; W1 thread a8f3798d). Status: M1 steps 1-3 landed
+(STATE_FILES=disk3 builds as a whole validator, matches STATE_FILES=full root for root, and roots each
+pipelined block once through v2's kept layers). Numbers from the hosted Hand are smoke only.
 
 ## 1. Where it plugs in
 
@@ -72,6 +72,15 @@ V2 datadir tool imports for disk3 too.
   a delta layer, the forked merger), then collapses it.
 - **Roots** (`state_root`): cached until a write or a move; a sealed slot keeps the root it was sealed
   with, the head is `v2_root`; otherwise the W2 seam below.
+- **One root per block**: v2's kept layers mirror a chain of sealed slots from the head (`d3_kept`). A root
+  stages only the path's slots above the kept ones on the path (kept layers off the path, another fork's,
+  are popped first); a seal whose root was the one staged, over a fully kept path and with no destroy
+  (v2 keeps no wipe), keeps its batch (`v2_keep_root`; a block that wrote nothing keeps an empty one), and
+  its commit is `v2_finalize_kept`: no staging and no root. A commit whose slot is not the bottom kept
+  one drops the kept layers (another fork's) and finalizes from staging. Fills stay right over kept
+  layers: a key in a kept layer is always resident with a version, so v2 reads only ever answer
+  non-resident keys, which no kept layer holds; the stored-storage check reads the finalized account
+  (`v2_account_fin`) and pops kept layers before it lists the stored slots.
 - **has_storage** (EIP-7610): the path's pending slots of the account (any non-zero answers 1), a visible
   wipe (0), the stored storage root's emptiness, and only when pending writes zeroed some stored slots, the
   store's slots compared by hashed key (`v2_next_hs`): no preimages needed.
@@ -135,10 +144,10 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
 
 ## 7. Next steps
 
-1. **One root per block** (step 3): keep each sealed block's rooted batch as a v2 kept layer
-   (`v2_keep_root` at seal when the whole path below it is kept, `v2_finalize_kept` at its commit, pops when
-   a root or a commit leaves the kept chain), so a root stages only the open block and finalization roots
-   nothing. Needs a finalized-only stored-storage read for `has_storage` (`v2_account` sees kept layers).
+1. Measure on the bench box (the W1 lead's): `STATE_FILES=disk3 sh scripts/harness/pack.sh OUT` packs a
+   bundle with the V2 datadir tool (Store Format 3), then `TL_FRONT_DISK3=<bundle>` with scripts/storage's
+   import, load and buildbench as for disk2. The front sets TL_SPLITVAL=1 for any v2 bundle; disk3
+   ignores it (`st_fork_rd` 0).
 2. Batched probes with prefetch (section 5); the W2 write log (section 4).
 3. A reader protocol for forked readers (a seqlock per index cell group, or published epochs), then
    TL_SPLITVAL and admission prefetch over the shared table.
@@ -151,10 +160,13 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
   destroys, checkpoints and reverts, seals, aborts, drops, commits, evictions with tiny budgets and tiny
   indexes, overlay lists checked against the model), 8 fixed seeds, two long runs, 32 rotating seeds;
   canaries 1-3 (a read ignores the wipe, a revert keeps versions, eviction drops dirty entries) each caught.
+- tests/bugrev/d3_has_storage_top: a path walk that started at the open block alone (found in review
+  before landing) put back; tests/node/state_disk3 must catch it.
 - tests/node/state_disk3/run.sh (GROUP=disk): STATE_FILES=full against disk3 through
   drivers/node_state_disk.tl's overlay workload: every G, E, R and C line alike per seed, the store's root
   after every commit the head's, SIGKILL early and late then reopen and a second workload, eviction under
   TL_V3_RT_MIB=1, restart against the v1 disk node's commits, and without slot preimages (alike: disk3
-  needs none).
+  needs none), and at least 40 of the 48 pipelined blocks finalized from their kept roots (48 in every
+  seed run).
 - The whole validator builds: `STATE_FILES=disk3 sh scripts/node-devnet/build-validator.sh seed/tlc OUT`;
   scripts/scorecard.sh builds the disk3 seam beside disk and disk2.
