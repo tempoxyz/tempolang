@@ -179,11 +179,12 @@ var tlg_storage_credits_w: u64;
     return tlg_storage_credits_w;
 }
 
-fn tlg_storage_credits_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_storage_credits_ws();
+@pre(c < 5) @span(return, 32) fn tlg_storage_credits_const(c: u64) -> u64 {
+    let w = tlg_storage_credits_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_storage_credits_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_storage_credits_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_storage_credits_set_mode(a);
     }
@@ -206,22 +207,40 @@ fn tlg_storage_credits_call(op: u64, a: u64) -> u64 {
 var tlg_storage_credits_nb: u64;
 var tlg_storage_credits_m: u64;
 var tlg_storage_credits_err: u64;
+
+// The precompile's account (node account np_a_cred), set by np_init before any
+// call.
+var tlg_storage_credits_a0: [u8; 32];
+
+@span(return, 20) fn tlg_storage_credits_acct() -> u64 {
+    if np_a_cred != 0 {
+        return np_a_cred;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_storage_credits_a0);
+}
 var tlg_storage_credits_tl: u64;
 var tlg_storage_credits_td: u64;
 var tlg_storage_credits_in_non_creditable: u64;
 var tlg_storage_credits_in_minting_enabled: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_storage_credits_nw() -> u64 {
-    if tlg_storage_credits_nb == 0 {
-        tlg_storage_credits_nb = nd_alloc(864);
-        hd_zero(tlg_storage_credits_nb, 864);
+@once @span(return, 864) fn tlg_storage_credits_nw() -> u64 {
+    if tlg_storage_credits_nb != 0 {
+        return tlg_storage_credits_nb;
     }
-    return tlg_storage_credits_nb;
+    tlg_storage_credits_nb = nd_alloc(864);
+    if tlg_storage_credits_nb != 0 {
+        hd_zero(tlg_storage_credits_nb, 864);
+        return tlg_storage_credits_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_storage_credits_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_storage_credits_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_storage_credits_nw();
     if s == tlg_storage_credits_S_credits {
         w_to_be(b + 64, 0, k0);
@@ -230,7 +249,7 @@ fn tlg_storage_credits_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_storage_credits_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_storage_credits_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_storage_credits_S_non_creditable {
         return lr_set(d, tlg_storage_credits_in_non_creditable, 0, 0, 0);
     }
@@ -252,13 +271,13 @@ fn tlg_storage_credits_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_storage_credits_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_a_cred, sl, sl + 32);
+        let r = np_sload(tlg_storage_credits_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_storage_credits_err = r;
             return 0;
         }
     } else {
-        hd_sload(np_a_cred, sl, sl + 32);
+        hd_sload(tlg_storage_credits_acct(), sl, sl + 32);
     }
     if s == tlg_storage_credits_S_credits {
         if hd_iszero(sl + 32, 24) == 0 {
@@ -269,34 +288,28 @@ fn tlg_storage_credits_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_storage_credits_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_storage_credits_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_storage_credits_S_credit_mode {
-        let tw = tlg_storage_credits_tword(k0);
-        let tv = tlg_storage_credits_nw() + 832;
-        w_to_be(tv, 0, v);
-        hd_copy(tw + 24, tv + 24, 8);
+        w_to_be(tlg_storage_credits_nw() + 832, 0, v);
+        hd_copy(tlg_storage_credits_tword(k0) + 24, tlg_storage_credits_nw() + 832 + 24, 8);
         tlg_storage_credits_td = 1;
         return 0;
     }
     if s == tlg_storage_credits_S_budget {
-        let tw = tlg_storage_credits_tword(k0);
-        let tv = tlg_storage_credits_nw() + 832;
-        w_to_be(tv, 0, v);
-        hd_copy(tw + 16, tv + 24, 8);
+        w_to_be(tlg_storage_credits_nw() + 832, 0, v);
+        hd_copy(tlg_storage_credits_tword(k0) + 16, tlg_storage_credits_nw() + 832 + 24, 8);
         tlg_storage_credits_td = 1;
         return 0;
     }
     if s == tlg_storage_credits_S_pending_refunds {
-        let tw = tlg_storage_credits_tword(k0);
-        let tv = tlg_storage_credits_nw() + 832;
-        w_to_be(tv, 0, v);
-        hd_copy(tw + 0, tv + 24, 8);
+        w_to_be(tlg_storage_credits_nw() + 832, 0, v);
+        hd_copy(tlg_storage_credits_tword(k0) + 0, tlg_storage_credits_nw() + 832 + 24, 8);
         tlg_storage_credits_td = 1;
         return 0;
     }
     let sl = tlg_storage_credits_slot(s, k0, k1);
     if s == tlg_storage_credits_S_credits && tlg_storage_credits_m != 0 && tlg_storage_credits_err == NP_OK {
-        let r = np_group_load(np_a_cred, sl);
+        let r = np_group_load(tlg_storage_credits_acct(), sl);
         if r != NP_OK {
             tlg_storage_credits_err = r;
             return 0;
@@ -307,7 +320,7 @@ fn tlg_storage_credits_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_storage_credits_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_a_cred, sl, sl + 32);
+        let r = np_sstore(tlg_storage_credits_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_storage_credits_err = r;
         }
@@ -316,14 +329,14 @@ fn tlg_storage_credits_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if tlg_storage_credits_err != NP_OK {
         return 0;
     }
-    return hd_sstore(np_a_cred, sl, sl + 32);
+    return hd_sstore(tlg_storage_credits_acct(), sl, sl + 32);
 }
 
 // A transient cell's word (key k0's TSTORE slot at P_nw() + 768, the word
 // at + 800), as the reference's read-modify-write of a packed word: one
 // np_tload per call, and one np_tstore at its end (P_tflush) when a write
 // changed it; a cell of another key flushes first.
-fn tlg_storage_credits_tword(k0: u64) -> u64 {
+@span(return, 32) fn tlg_storage_credits_tword(k0: u64) -> u64 {
     let b = tlg_storage_credits_nw();
     w_to_be(b + 64, 0, k0);
     if tlg_storage_credits_tl != 0 && hd_eq(b + 64, b + 768, 32) == 1 {
@@ -334,7 +347,7 @@ fn tlg_storage_credits_tword(k0: u64) -> u64 {
     hd_zero(b + 800, 32);
     tlg_storage_credits_tl = 1;
     if tlg_storage_credits_err == NP_OK {
-        let r = np_tload(np_a_cred, b + 768, b + 800);
+        let r = np_tload(tlg_storage_credits_acct(), b + 768, b + 800);
         if r != NP_OK {
             tlg_storage_credits_err = r;
         }
@@ -344,7 +357,7 @@ fn tlg_storage_credits_tword(k0: u64) -> u64 {
 
 fn tlg_storage_credits_tflush() -> u64 {
     if tlg_storage_credits_td != 0 && tlg_storage_credits_err == NP_OK {
-        let r = np_tstore(np_a_cred, tlg_storage_credits_nw() + 768, tlg_storage_credits_nw() + 800);
+        let r = np_tstore(tlg_storage_credits_acct(), tlg_storage_credits_nw() + 768, tlg_storage_credits_nw() + 800);
         if r != NP_OK {
             tlg_storage_credits_err = r;
         }
@@ -410,7 +423,7 @@ fn tlg_storage_credits_read_credits(x0: u64) -> u64 {
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -422,11 +435,11 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_CREDITS, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_storage_credits_nw() + 128;
     if sel == 0x21175b4a {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_storage_credits_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -453,7 +466,6 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_storage_credits_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -480,7 +492,6 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_storage_credits_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_storage_credits_m = 1;
         tlg_storage_credits_err = NP_OK;
@@ -496,7 +507,6 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_storage_credits_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_storage_credits_m = 1;
         tlg_storage_credits_err = NP_OK;
@@ -512,7 +522,6 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_storage_credits_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_storage_credits_m = 1;
         tlg_storage_credits_err = NP_OK;
@@ -560,4 +569,3 @@ fn tlg_storage_credits_ovf(d: u64) -> u64 {
     return 0;
 }
 // ---- end of node bindings ----
-@legacy;

@@ -170,6 +170,7 @@ op sstore_create(owner: address)
 // the reference's credit_state_of and write_credit_state_of. (limb 2 and
 // limb 0's high bytes are zero in every word the precompile writes, so the
 // fields keep them.)
+node checked;
 node account np_a_cred;
 // The externs are the EVM handler's (its SSTORE accounting), which the node
 // runs outside this module: the abi calls never read them.
