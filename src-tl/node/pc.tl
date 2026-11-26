@@ -843,9 +843,14 @@ fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64)
 // INIT (a fresh slot: no read). The clear lives only here, so no caller can
 // store a string without it. Returns NP_OK, np_sload's or np_sstore's
 // error, or Panic(0x11) when the old head's length is past u32::MAX (the
-// reference's calc_string_length UnderOverflow).
+// reference's calc_string_length UnderOverflow). l is at most u32::MAX
+// (every caller's string is a calldata or storage string, bounded far
+// below that by gas): a longer one is np_uns(97), unreachable.
 const NP_STR_CH = 134217728;            // (u32::MAX + 31) / 32 data slots
-fn np_store_str(a20: u64, s32: u64, p: u64, l: u64, full: u64) -> u64 {
+@total @span(a20, 20, s32, 32, p, l) fn np_store_str(a20: u64, s32: u64, p: u64, l: u64, full: u64) -> u64 {
+    if l > 0xffffffff {
+        return np_uns(97);                  // unreachable: calldata- and storage-bounded strings
+    }
     let v = np_tw(25);
     let ck = np_tw(26);
     let base = np_tw(27);
@@ -865,8 +870,8 @@ fn np_store_str(a20: u64, s32: u64, p: u64, l: u64, full: u64) -> u64 {
         }
         if (load8(v + 31) & 1) != 0 {
             let pl = vc_long_len(v);
-            if pl == 0xffffffffffffffff {
-                return np_t20_ovf();
+            if pl > 0xffffffff {
+                return np_t20_ovf();            // vc_long_len: u32::MAX or less, else ~0
             }
             let pch = (pl + 31) / 32;
             w_set64(inc, nch);
@@ -903,11 +908,19 @@ fn np_store_str(a20: u64, s32: u64, p: u64, l: u64, full: u64) -> u64 {
     while i < nch fuel NP_STR_CH {
         w_to_be(ck, 0, cw);
         hd_zero(v, 32);
-        let c = l - i * 32;
-        if c > 32 {
-            c = 32;
+        let o = 32 * i;
+        if o >= l {
+            return np_uns(97);                  // unreachable: i < nch = (l + 31) / 32
         }
-        hd_copy(v, p + i * 32, c);
+        if l - o >= 32 {
+            hd_copy(v, mem_sl(p, l, o, 32), 32);
+        } else {
+            let c = l - o;
+            if c > 31 {
+                return np_uns(97);              // unreachable: l - o < 32
+            }
+            hd_copy(v, mem_sl(p, l, o, c), c);
+        }
         r = np_sstore(a20, ck, v);
         if r != NP_OK {
             return r;

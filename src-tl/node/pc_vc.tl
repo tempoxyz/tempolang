@@ -218,35 +218,35 @@ fn vc_load(base32: u64) -> u64 {
 }
 
 // Validator::store at base32 (FULL context).
-fn vc_store(base32: u64, pk: u64, active: u64, index: u64, addr20: u64, ip: u64, il: u64, op: u64, ol: u64) -> u64 {
+@total @span(base32, 32, pk, 32, addr20, 20, ip, il, op, ol) fn vc_store(base32: u64, pk: u64, active: u64, index: u64, addr20: u64, ip: u64, il: u64, op: u64, ol: u64) -> u64 {
     let s = vc_w(12);
     let v = vc_w(13);
-    let r = np_sstore(vc_a, base32, pk);
+    let r = np_sstore(bufaddr(vc_ab), base32, pk);
     if r != NP_OK {
         return r;
     }
     vc_slot(s, base32, 1);
     hd_zero(v, 32);
     if gas_tempo < Fork.T4 {
-        r = np_sload(vc_a, s, v);
+        r = np_sload(bufaddr(vc_ab), s, v);
         if r != NP_OK {
             return r;
         }
     }
-    store8(v + 31, active);
+    store8(v + 31, active & 255);               // active is 0 or 1
     hd_put64be(v + 23, index);
     hd_copy(v + 3, addr20, 20);
-    r = np_sstore(vc_a, s, v);
+    r = np_sstore(bufaddr(vc_ab), s, v);
     if r != NP_OK {
         return r;
     }
     vc_slot(s, base32, 2);
-    r = np_store_str(vc_a, s, ip, il, 1);
+    r = np_store_str(bufaddr(vc_ab), s, ip, il, 1);
     if r != NP_OK {
         return r;
     }
     vc_slot(s, base32, 3);
-    return np_store_str(vc_a, s, op, ol, 1);
+    return np_store_str(bufaddr(vc_ab), s, op, ol, 1);
 }
 
 // Validator::delete at base32: the strings, then slots 0 and 1.

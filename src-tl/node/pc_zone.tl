@@ -61,13 +61,15 @@ const ZF_FUEL = 16777216;
 
 var zc_inited: u64;
 var zc_w: u64;           // scratch words zc_w + 32k, k < 24
-var zc_portal: u64;      // portal address (32)
+var zc_portal: u64;      // portal address (32): bufaddr(zc_portalb)
+var zc_portalb: [u8; 32];
 var zc_ver: u64;         // 0x5a56.. (32)
 var zc_msg: u64;         // 0x5a4d.. (32)
 var zc_impl_code: u64;   // proxy runtime (45)
 var zc_topics: u64;      // 6 event topics
 var zc_ev: u64;          // event data / hashing buffer
-var zc_evt: u64;         // event topics (4 words)
+var zc_evt: u64;         // event topics (4 words): bufaddr(zc_evtb)
+var zc_evtb: [u8; 128];
 var zc_str: u64;         // name, symbol, currency (3 x 32), lengths in zc_sl
 var zc_sl: [u64; 3];
 var zc_scr: u64;         // grown scratch: sort records and flags
@@ -101,7 +103,7 @@ const ZC_T_CREATED = 5;
     }
     zc_inited = 1;
     zc_w = nd_alloc(32 * 24);
-    zc_portal = nd_alloc(32);
+    zc_portal = bufaddr(zc_portalb);
     zc_ver = np_c20(0x5a560000);
     zc_msg = np_c20(0x5a4d0000);
     zc_impl_code = nd_alloc(48);
@@ -117,7 +119,7 @@ const ZC_T_CREATED = 5;
         i = i + 1;
     }
     zc_ev = nd_alloc(8192);
-    zc_evt = nd_alloc(128);
+    zc_evt = bufaddr(zc_evtb);
     zc_str = nd_alloc(3 * 32);
     return 0;
 }
@@ -292,7 +294,11 @@ fn zc_store_list(a20: u64, s32: u64, p: u64, n: u64) -> u64 {
 
 // Read-modify-write of nb bytes (value val, big-endian at byte index off)
 // of slot 'slot' of a20.
-fn zc_put(a20: u64, slot: u64, off: u64, nb: u64, val: u64) -> u64 {
+@total @span(a20, 20) fn zc_put(a20: u64, slot: u64, off: u64, nb: u64, val: u64) -> u64 {
+    if off > 32 || nb > 8 || nb > 32 - off {
+        rt_fatal(97);                   // unreachable: callers name fixed fields
+        return 0;
+    }
     let k = zc_wd(9);
     let v = zc_wd(10);
     np_u64_32(k, slot);
@@ -300,16 +306,26 @@ fn zc_put(a20: u64, slot: u64, off: u64, nb: u64, val: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
+    let e = off + nb;
     let i = 0;
     while i < nb fuel 8 {
-        store8(v + off + nb - 1 - i, (val >> (8 * i)) & 255);
+        let at = wsub(wsub(e, 1), i);   // off + nb - 1 - i, i < nb
+        if at >= 32 {
+            rt_fatal(97);               // unreachable: off + nb <= 32
+            return 0;
+        }
+        store8(v + at, (val >> (8 * i)) & 255);
         i = i + 1;
     }
     return np_sstore(a20, k, v);
 }
 
 // The same for a 20-byte address at bytes off..off+19.
-fn zc_put_addr(a20: u64, slot: u64, off: u64, x20: u64) -> u64 {
+@total @span(a20, 20, x20, 20) fn zc_put_addr(a20: u64, slot: u64, off: u64, x20: u64) -> u64 {
+    if off > 12 {
+        rt_fatal(97);                   // unreachable: callers name fixed fields
+        return 0;
+    }
     let k = zc_wd(9);
     let v = zc_wd(10);
     np_u64_32(k, slot);
@@ -322,12 +338,12 @@ fn zc_put_addr(a20: u64, slot: u64, off: u64, x20: u64) -> u64 {
 }
 
 // role[a20] = role (portal mapping 20).
-fn zc_role(a20: u64, role: u64) -> u64 {
+@total @span(a20, 20) fn zc_role(a20: u64, role: u64) -> u64 {
     let k = zc_wd(11);
     let v = zc_wd(12);
     hd_map(k, a20, 20, 20);
     np_u64_32(v, role);
-    return np_sstore(zc_portal, k, v);
+    return np_sstore(bufaddr(zc_portalb), k, v);
 }
 
 fn zc_emit(a20: u64, t: u64, ntop: u64, n: u64) -> u64 {
@@ -335,9 +351,14 @@ fn zc_emit(a20: u64, t: u64, ntop: u64, n: u64) -> u64 {
     return np_emit(a20, ntop, zc_evt, zc_ev, n);
 }
 
-fn zc_t_addr(k: u64, a20: u64) -> u64 {
-    hd_zero(zc_evt + 32 * k, 12);
-    hd_copy(zc_evt + 32 * k + 12, a20, 20);
+@total @span(a20, 20) fn zc_t_addr(k: u64, a20: u64) -> u64 {
+    if k > 3 {
+        rt_fatal(97);                   // unreachable: topics 1..3
+        return 0;
+    }
+    let t = bufaddr(zc_evtb);
+    hd_zero(t + 32 * k, 12);
+    hd_copy(t + 32 * k + 12, a20, 20);
     return 0;
 }
 

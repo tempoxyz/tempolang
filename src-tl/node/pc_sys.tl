@@ -564,11 +564,9 @@ fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
 }
 
 // derive_p256_address: keccak(x || y)[12..] of the 64 bytes at xy.
-fn np_p256_addr(xy: u64, out20: u64) -> u64 {
-    let b = np_pb(27);
-    hd_copy(b, xy, 64);
+@total @span(xy, 64, out20, 20) fn np_p256_addr(xy: u64, out20: u64) -> u64 {
     let hh = np_pb(29);
-    keccak256(b, 64, hh);
+    keccak256(xy, 64, hh);
     hd_copy(out20, hh + 12, 20);
     return NP_OK;
 }
@@ -890,8 +888,9 @@ var tf_a: u64;           // factory address
 
 // compute_tip20_address(sender, salt) into out20 (32 allocated); the id
 // (first 8 hash bytes) is returned.
-fn tf_addr(sender20: u64, salt32: u64, out20: u64) -> u64 {
-    let b = tf_w(24);
+var tf_ab: [u8; 64];      // tf_addr's preimage: sender (left-padded), salt
+@total @span(sender20, 20, salt32, 32, out20, 32) fn tf_addr(sender20: u64, salt32: u64, out20: u64) -> u64 {
+    let b = bufaddr(tf_ab);
     hd_zero(b, 12);
     hd_copy(b + 12, sender20, 20);
     hd_copy(b + 32, salt32, 32);
