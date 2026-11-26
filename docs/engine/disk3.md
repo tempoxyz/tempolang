@@ -138,8 +138,13 @@ answers 1 without listing the store (`d3r_n_hs1`; only admission's simulated CRE
 ## 4. Roots through r3 (TL_D3_R3=1, node/state_disk3_r3.tl)
 
 `d3_close(out32)` is the one call that roots: "the root of the state at the current position". With
-TL_D3_R3=0 it stages the path's writes into v2 and calls `v2_root_pending` (section 3). By default
-(TL_D3_R3=1) it closes W2's streaming root engine (store/r3.tl, docs/engine/r3.md) and waits for its root:
+TL_D3_R3=0 (the default) it stages the path's writes into v2 and calls `v2_root_pending` (section 3). With
+TL_D3_R3=1 it closes W2's streaming root engine (store/r3.tl, docs/engine/r3.md) and waits for its root.
+r3 is off by default since the bench-box A/B at f024a759 (m4-metal-large, bloat10gf, MEM_CAP=24G, cold, N=2,
+60 s phases, alternating): TL_D3_R3=1 (4 workers) 7,662 / 7,702 cold and 7,717 / 7,699 warm tx/s, 19.2 GB peak,
+against TL_D3_R3=0 9,317 / 9,228 cold and 9,064 / 9,106 warm, 14.6 GB: with r3 on, kept layers are off and
+finalization roots each block again in v2 on the validator thread, and the seal still waits for r3's root.
+It returns as the default once finalization stops re-rooting and roots are deferred (section 7):
 
 - **One state, following the position.** r3 holds one state; node/state_disk3_r3.tl keeps it equal to the
   record table's state at r3's position (`d3s_p`, the overlay slots from the head to `d3s_top`, the open
