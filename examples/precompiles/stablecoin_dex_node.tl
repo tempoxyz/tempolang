@@ -60,6 +60,25 @@
 // bookIndexForKey); a set index equal to it returns, any other is
 // IndexAlreadySet; else book_id := index + 1, a packed field write (word 4
 // loaded again, then stored with its other bytes).
+// Slice 10: getOrder(orderId) (mod.rs get_order, order/storage.rs read):
+// orders at slot 1 (a Mapping<u128, Order>, keyed by the id's word, the
+// abi's witness: np_dex_go_key copies the decoded id). From T8 slot 0 is
+// loaded for its version byte (offset 31; past 2 the reference's Fatal,
+// np_dex_order_version) and the record loaded again by its layout; before
+// T8 the layout is legacy without that load. Legacy: 6 words, the stored
+// order_id (word 0), maker (word 1), book key (word 2), is_bid, tick and
+// amount (word 3), remaining and prev (word 4), next, is_flip and
+// flip_tick (word 5). V1 and V2: maker, flags (bit 0 is_bid, bit 1
+// is_flip), tick, flip_tick and (V2) book_index in word 0, amount and
+// remaining (word 1), prev and next (word 2), the book key in word 3 (V1)
+// or book_keys[book_index] (V2: book_key_for_index, PairDoesNotExist past
+// the length, np_dex_go_bkey); their order_id is the requested one. The words are read
+// as packed field cells, each word loaded once, the other layout's fields
+// casts over the same words (word 0 also whole, its version byte, a load
+// of its own; words 2 and 3 also as bytes32 book keys); packed fields are
+// masked, as the reference's packed loads. Then OrderDoesNotExist for a
+// zero maker or an order_id at or past next_order_id (at least 1). Ticks
+// are int16 words, sign-extended.
 ledger stablecoin_dex_node;
 
 // int16 ticks as ABI words: two's complement, sign-extended
@@ -87,6 +106,39 @@ state next_order_id: u256;
 state book_keys_len: u256;
 state book_keys: map[u64] bytes32;
 state dex_storage_credits: map[address] u256;
+// an order record (slot 1, keyed by the id's word): word 0 whole (its
+// version byte), the legacy layout's fields (ol_), the V1/V2 layout's
+// (ov_, casts over the same words) and words 2 and 3 as book keys
+state order_w0: map[bytes32] u256;
+state ol_id: map[bytes32] u256;
+state ol_maker: map[bytes32] u256;
+state ol_bid: map[bytes32] u256;
+state ol_tick: map[bytes32] u256;
+state ol_amt: map[bytes32] u256;
+state ol_rem: map[bytes32] u256;
+state ol_prev: map[bytes32] u256;
+state ol_next: map[bytes32] u256;
+state ol_flip: map[bytes32] u256;
+state ol_ftick: map[bytes32] u256;
+state ov_maker: map[bytes32] u256;
+state ov_meta: map[bytes32] u256;
+state ov_tick: map[bytes32] u256;
+state ov_ftick: map[bytes32] u256;
+state ov_amt: map[bytes32] u256;
+state ov_rem: map[bytes32] u256;
+state ov_prev: map[bytes32] u256;
+state ov_next: map[bytes32] u256;
+state order_k2: map[bytes32] bytes32;
+state order_k3: map[bytes32] bytes32;
+// getOrder's return words
+state o_maker: u256;
+state o_tick: u256;
+state o_amt: u256;
+state o_rem: u256;
+state o_prev: u256;
+state o_next: u256;
+state o_flip: u256;
+state o_ftick: u256;
 // the call's return word (a ghost, not storage)
 state out: u256;
 // books' return words
@@ -106,6 +158,11 @@ extern pair_key_at: bytes32;
 extern pair_quote: address;
 extern pre_t4: bool;
 extern pre_t8: bool;
+// getOrder's witness: the id's word
+extern order_key_at: bytes32;
+// a V2 order's book key, book_keys[book_index] (np_dex_go_bkey: the index
+// from the order's word 0, book_key_for_index metered)
+extern order_book_key: map[bytes32] bytes32;
 
 op min_tick() {
     out = MIN_TICK_WORD;
@@ -302,6 +359,62 @@ op storage_credits_of(user: address) {
     out = dex_storage_credits[user];
 }
 
+// get_order(id, key): key the witness, the id's word (see slice 10); out
+// holds the version until the layout is read, then the order_id
+op get_order(id: u256, key: bytes32) rollback {
+    out = 0;
+    if !pre_t8 {
+        let v = order_w0[key];
+        out = v / 452312848583266388373324160190187140051835877600158453279131187530910662656;
+        require out <= 2 else UnknownOrderVersion;
+    }
+    if out == 0 {
+        out = ol_id[key];
+        o_maker = ol_maker[key];
+        out_key = order_k2[key];
+        out_bid = ol_bid[key];
+        o_tick = ol_tick[key];
+        o_amt = ol_amt[key];
+        o_rem = ol_rem[key];
+        o_prev = ol_prev[key];
+        o_next = ol_next[key];
+        o_flip = ol_flip[key];
+        o_ftick = ol_ftick[key];
+        // packed bools: a nonzero byte is true
+        if out_bid > 0 {
+            out_bid = 1;
+        }
+        if o_flip > 0 {
+            o_flip = 1;
+        }
+    } else {
+        o_maker = ov_maker[key];
+        let meta = ov_meta[key];
+        out_bid = meta - (meta / 2) * 2;
+        let fl = meta / 2;
+        o_flip = fl - (fl / 2) * 2;
+        o_tick = ov_tick[key];
+        o_ftick = ov_ftick[key];
+        o_amt = ov_amt[key];
+        o_rem = ov_rem[key];
+        o_prev = ov_prev[key];
+        o_next = ov_next[key];
+        if out == 1 {
+            out_key = order_k3[key];
+        } else {
+            out_key = order_book_key[key];
+        }
+        out = id;
+    }
+    require o_maker > 0 else OrderDoesNotExist;
+    let nx = next_order_id;
+    if nx == 0 {
+        require out == 0 else OrderDoesNotExist;
+    } else {
+        require out < nx else OrderDoesNotExist;
+    }
+}
+
 op withdraw(user: address, token: address, amount: u256) {
     require kept else Unreachable;
     let bal = balances[user][token];
@@ -360,5 +473,41 @@ node entry create_pair metered key = pair_key_at;
 node emit create_pair host np_dex_cp_push;
 node input book_key_at;
 node abi set_book_index = 0xaecbd005 arg index uint32 witness key = book_key_at host np_dex_sbi_key mut since T8;
+node slot order_w0 = 1 cast;
+node slot ol_id = 1 field 16 16;
+node slot ol_maker = 1 word 1 field 12 20;
+node slot ol_bid = 1 word 3 field 31 1;
+node slot ol_tick = 1 word 3 field 29 2;
+node slot ol_amt = 1 word 3 field 13 16;
+node pad 1 word 3 field 0 13 whole;
+node slot ol_rem = 1 word 4 field 16 16;
+node slot ol_prev = 1 word 4 field 0 16;
+node slot ol_next = 1 word 5 field 16 16;
+node slot ol_flip = 1 word 5 field 15 1;
+node slot ol_ftick = 1 word 5 field 13 2;
+node pad 1 word 5 field 0 13 whole;
+node slot ov_maker = 1 field 12 20 cast;
+node slot ov_meta = 1 field 11 1 cast;
+node slot ov_tick = 1 field 9 2 cast;
+node slot ov_ftick = 1 field 7 2 cast;
+node slot ov_amt = 1 word 1 field 16 16 cast;
+node slot ov_rem = 1 word 1 field 0 16 cast;
+node slot ov_prev = 1 word 2 field 16 16 cast;
+node slot ov_next = 1 word 2 field 0 16 cast;
+node slot order_k2 = 1 word 2 cast;
+node slot order_k3 = 1 word 3 cast;
+node ghost o_maker;
+node ghost o_tick;
+node ghost o_amt;
+node ghost o_rem;
+node ghost o_prev;
+node ghost o_next;
+node ghost o_flip;
+node ghost o_ftick;
+node input order_key_at;
+node input order_book_key host np_dex_go_bkey metered;
+node revert OrderDoesNotExist = 0x5dcaf2d7;
+node revert UnknownOrderVersion = host np_dex_order_version;
+node abi get_order = 0x117d4128 arg id uint128 witness key = order_key_at host np_dex_go_key returns out o_maker out_key out_bid o_tick int16 o_amt o_rem o_prev o_next o_flip o_ftick int16;
 node abi withdraw = 0x08fab167 caller user mut arg amount uint128;
 node emit withdraw host np_dex_wd_send;

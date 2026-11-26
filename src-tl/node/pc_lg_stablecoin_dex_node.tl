@@ -7,7 +7,9 @@ const tlg_stablecoin_dex_node_E_Unreachable = 4;
 const tlg_stablecoin_dex_node_E_IndexAlreadySet = 5;
 const tlg_stablecoin_dex_node_E_InvalidTick = 6;
 const tlg_stablecoin_dex_node_E_TickOutOfBounds = 7;
-const tlg_stablecoin_dex_node_E_InsufficientBalance = 8;
+const tlg_stablecoin_dex_node_E_UnknownOrderVersion = 8;
+const tlg_stablecoin_dex_node_E_OrderDoesNotExist = 9;
+const tlg_stablecoin_dex_node_E_InsufficientBalance = 10;
 const tlg_stablecoin_dex_node_S_book_base = 0;
 const tlg_stablecoin_dex_node_S_book_quote = 1;
 const tlg_stablecoin_dex_node_S_book_ticks = 2;
@@ -16,18 +18,49 @@ const tlg_stablecoin_dex_node_S_next_order_id = 4;
 const tlg_stablecoin_dex_node_S_book_keys_len = 5;
 const tlg_stablecoin_dex_node_S_book_keys = 6;
 const tlg_stablecoin_dex_node_S_dex_storage_credits = 7;
-const tlg_stablecoin_dex_node_S_out = 8;
-const tlg_stablecoin_dex_node_S_out_base = 9;
-const tlg_stablecoin_dex_node_S_out_quote = 10;
-const tlg_stablecoin_dex_node_S_out_bid = 11;
-const tlg_stablecoin_dex_node_S_out_key = 12;
-const tlg_stablecoin_dex_node_S_kept = 13;
-const tlg_stablecoin_dex_node_S_pre_t2 = 14;
-const tlg_stablecoin_dex_node_S_book_key_at = 15;
-const tlg_stablecoin_dex_node_S_pair_key_at = 16;
-const tlg_stablecoin_dex_node_S_pair_quote = 17;
-const tlg_stablecoin_dex_node_S_pre_t4 = 18;
-const tlg_stablecoin_dex_node_S_pre_t8 = 19;
+const tlg_stablecoin_dex_node_S_order_w0 = 8;
+const tlg_stablecoin_dex_node_S_ol_id = 9;
+const tlg_stablecoin_dex_node_S_ol_maker = 10;
+const tlg_stablecoin_dex_node_S_ol_bid = 11;
+const tlg_stablecoin_dex_node_S_ol_tick = 12;
+const tlg_stablecoin_dex_node_S_ol_amt = 13;
+const tlg_stablecoin_dex_node_S_ol_rem = 14;
+const tlg_stablecoin_dex_node_S_ol_prev = 15;
+const tlg_stablecoin_dex_node_S_ol_next = 16;
+const tlg_stablecoin_dex_node_S_ol_flip = 17;
+const tlg_stablecoin_dex_node_S_ol_ftick = 18;
+const tlg_stablecoin_dex_node_S_ov_maker = 19;
+const tlg_stablecoin_dex_node_S_ov_meta = 20;
+const tlg_stablecoin_dex_node_S_ov_tick = 21;
+const tlg_stablecoin_dex_node_S_ov_ftick = 22;
+const tlg_stablecoin_dex_node_S_ov_amt = 23;
+const tlg_stablecoin_dex_node_S_ov_rem = 24;
+const tlg_stablecoin_dex_node_S_ov_prev = 25;
+const tlg_stablecoin_dex_node_S_ov_next = 26;
+const tlg_stablecoin_dex_node_S_order_k2 = 27;
+const tlg_stablecoin_dex_node_S_order_k3 = 28;
+const tlg_stablecoin_dex_node_S_o_maker = 29;
+const tlg_stablecoin_dex_node_S_o_tick = 30;
+const tlg_stablecoin_dex_node_S_o_amt = 31;
+const tlg_stablecoin_dex_node_S_o_rem = 32;
+const tlg_stablecoin_dex_node_S_o_prev = 33;
+const tlg_stablecoin_dex_node_S_o_next = 34;
+const tlg_stablecoin_dex_node_S_o_flip = 35;
+const tlg_stablecoin_dex_node_S_o_ftick = 36;
+const tlg_stablecoin_dex_node_S_out = 37;
+const tlg_stablecoin_dex_node_S_out_base = 38;
+const tlg_stablecoin_dex_node_S_out_quote = 39;
+const tlg_stablecoin_dex_node_S_out_bid = 40;
+const tlg_stablecoin_dex_node_S_out_key = 41;
+const tlg_stablecoin_dex_node_S_kept = 42;
+const tlg_stablecoin_dex_node_S_pre_t2 = 43;
+const tlg_stablecoin_dex_node_S_book_key_at = 44;
+const tlg_stablecoin_dex_node_S_pair_key_at = 45;
+const tlg_stablecoin_dex_node_S_pair_quote = 46;
+const tlg_stablecoin_dex_node_S_pre_t4 = 47;
+const tlg_stablecoin_dex_node_S_pre_t8 = 48;
+const tlg_stablecoin_dex_node_S_order_key_at = 49;
+const tlg_stablecoin_dex_node_S_order_book_key = 50;
 const tlg_stablecoin_dex_node_O_min_tick = 0;
 const tlg_stablecoin_dex_node_O_max_tick = 1;
 const tlg_stablecoin_dex_node_O_tick_spacing = 2;
@@ -45,7 +78,8 @@ const tlg_stablecoin_dex_node_O_books = 13;
 const tlg_stablecoin_dex_node_O_tick_to_price = 14;
 const tlg_stablecoin_dex_node_O_price_to_tick = 15;
 const tlg_stablecoin_dex_node_O_storage_credits_of = 16;
-const tlg_stablecoin_dex_node_O_withdraw = 17;
+const tlg_stablecoin_dex_node_O_get_order = 17;
+const tlg_stablecoin_dex_node_O_withdraw = 18;
 const tlg_stablecoin_dex_node_C_MIN_TICK_WORD = 0;
 const tlg_stablecoin_dex_node_C_MAX_TICK = 1;
 const tlg_stablecoin_dex_node_C_NO_TOKEN = 2;
@@ -56,7 +90,7 @@ const tlg_stablecoin_dex_node_C_MIN_PRICE = 6;
 const tlg_stablecoin_dex_node_C_MAX_PRICE = 7;
 const tlg_stablecoin_dex_node_C_NEG_SCALE = 8;
 const tlg_stablecoin_dex_node_C_NEG16 = 9;
-const tlg_stablecoin_dex_node_N_OPS = 18;
+const tlg_stablecoin_dex_node_N_OPS = 19;
 
 var tlg_stablecoin_dex_node_aj: [u64; 12];
 var tlg_stablecoin_dex_node_an: [u64; 12];
@@ -64,7 +98,7 @@ fn tlg_stablecoin_dex_node_min_tick(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     lr_set(w + 1056, 18446744073709549616, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-    tlg_stablecoin_dex_node_put(8, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(37, w, w, w + 1056);
     return 0;
 }
 
@@ -72,7 +106,7 @@ fn tlg_stablecoin_dex_node_max_tick(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     lr_set(w + 1056, 2000, 0, 0, 0);
-    tlg_stablecoin_dex_node_put(8, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(37, w, w, w + 1056);
     return 0;
 }
 
@@ -80,7 +114,7 @@ fn tlg_stablecoin_dex_node_tick_spacing(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     lr_set(w + 1056, 10, 0, 0, 0);
-    tlg_stablecoin_dex_node_put(8, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(37, w, w, w + 1056);
     return 0;
 }
 
@@ -88,7 +122,7 @@ fn tlg_stablecoin_dex_node_price_scale(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     lr_set(w + 1056, 100000, 0, 0, 0);
-    tlg_stablecoin_dex_node_put(8, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(37, w, w, w + 1056);
     return 0;
 }
 
@@ -96,7 +130,7 @@ fn tlg_stablecoin_dex_node_min_order_amount(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     lr_set(w + 1056, 100000000, 0, 0, 0);
-    tlg_stablecoin_dex_node_put(8, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(37, w, w, w + 1056);
     return 0;
 }
 
@@ -104,7 +138,7 @@ fn tlg_stablecoin_dex_node_min_price(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     lr_set(w + 1056, 98000, 0, 0, 0);
-    tlg_stablecoin_dex_node_put(8, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(37, w, w, w + 1056);
     return 0;
 }
 
@@ -112,7 +146,7 @@ fn tlg_stablecoin_dex_node_max_price(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     lr_set(w + 1056, 102000, 0, 0, 0);
-    tlg_stablecoin_dex_node_put(8, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(37, w, w, w + 1056);
     return 0;
 }
 
@@ -127,9 +161,9 @@ fn tlg_stablecoin_dex_node_get_next_order_id(a: u64) -> u64 {
     }
     if c == 1 {
         lr_set(w + 1056, 1, 0, 0, 0);
-        tlg_stablecoin_dex_node_put(8, w, w, w + 1056);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 1056);
     } else {
-        tlg_stablecoin_dex_node_put(8, w, w, w + 32);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 32);
     }
     return 0;
 }
@@ -138,7 +172,7 @@ fn tlg_stablecoin_dex_node_balance_of(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     tlg_stablecoin_dex_node_get(w + 1056, 3, a, a + 32);
-    tlg_stablecoin_dex_node_put(8, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(37, w, w, w + 1056);
     return 0;
 }
 
@@ -146,13 +180,13 @@ fn tlg_stablecoin_dex_node_book_index_for_key(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     tlg_stablecoin_dex_node_get(w + 1056, 0, a, w);
-    tlg_stablecoin_dex_node_put(9, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(38, w, w, w + 1056);
     tlg_stablecoin_dex_node_get(w + 1056, 1, a, w);
-    tlg_stablecoin_dex_node_put(10, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(39, w, w, w + 1056);
     tlg_stablecoin_dex_node_get(w + 1056, 2, a, w);
     lr_copy(w + 32, w + 1056);
     c = 0;
-    tlg_stablecoin_dex_node_get(w + 1056, 9, w, w);
+    tlg_stablecoin_dex_node_get(w + 1056, 38, w, w);
     if lr_cmp(w + 1056, w) != 1 {
         c = 1;
     }
@@ -176,15 +210,15 @@ fn tlg_stablecoin_dex_node_book_index_for_key(a: u64) -> u64 {
     }
     if c == 1 {
         lr_set(w + 1056, 1, 0, 0, 0);
-        tlg_stablecoin_dex_node_put(11, w, w, w + 1056);
+        tlg_stablecoin_dex_node_put(40, w, w, w + 1056);
         lr_set(w + 1056, 1, 0, 0, 0);
         if lr_sub(w + 1088, w + 128, w + 1056) != 0 {
             return LR_FAULT;
         }
-        tlg_stablecoin_dex_node_put(8, w, w, w + 1088);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 1088);
     } else {
-        tlg_stablecoin_dex_node_put(11, w, w, w);
-        tlg_stablecoin_dex_node_put(8, w, w, w);
+        tlg_stablecoin_dex_node_put(40, w, w, w);
+        tlg_stablecoin_dex_node_put(37, w, w, w);
     }
     return 0;
 }
@@ -202,7 +236,7 @@ fn tlg_stablecoin_dex_node_book_key_for_index(a: u64) -> u64 {
         return 1;
     }
     tlg_stablecoin_dex_node_get(w + 1056, 6, a, w);
-    tlg_stablecoin_dex_node_put(12, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(41, w, w, w + 1056);
     return 0;
 }
 
@@ -210,22 +244,22 @@ fn tlg_stablecoin_dex_node_create_pair(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     tlg_stablecoin_dex_node_get(w + 1056, 0, a + 32, w);
-    tlg_stablecoin_dex_node_put(9, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(38, w, w, w + 1056);
     tlg_stablecoin_dex_node_get(w + 1056, 1, a + 32, w);
-    tlg_stablecoin_dex_node_put(10, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(39, w, w, w + 1056);
     tlg_stablecoin_dex_node_get(w + 1056, 2, a + 32, w);
     lr_copy(w + 32, w + 1056);
     c = 0;
-    tlg_stablecoin_dex_node_get(w + 1056, 9, w, w);
+    tlg_stablecoin_dex_node_get(w + 1056, 38, w, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
     if c == 0 {
         return 2;
     }
-    tlg_stablecoin_dex_node_put(8, w, w, w);
+    tlg_stablecoin_dex_node_put(37, w, w, w);
     c = 0;
-    tlg_stablecoin_dex_node_get(w + 1056, 19, w, w);
+    tlg_stablecoin_dex_node_get(w + 1056, 48, w, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -244,13 +278,13 @@ fn tlg_stablecoin_dex_node_create_pair(a: u64) -> u64 {
         if lr_add(w + 1088, w + 64, w + 1056) != 0 {
             return LR_FAULT;
         }
-        tlg_stablecoin_dex_node_put(8, w, w, w + 1088);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 1088);
     }
     tlg_stablecoin_dex_node_put(0, a + 32, w, a);
-    tlg_stablecoin_dex_node_get(w + 1056, 17, w, w);
+    tlg_stablecoin_dex_node_get(w + 1056, 46, w, w);
     tlg_stablecoin_dex_node_put(1, a + 32, w, w + 1056);
     c = 0;
-    tlg_stablecoin_dex_node_get(w + 1056, 18, w, w);
+    tlg_stablecoin_dex_node_get(w + 1056, 47, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -291,7 +325,7 @@ fn tlg_stablecoin_dex_node_create_pair(a: u64) -> u64 {
         if lr_add(w + 1088, w + 160, w + 1056) != 0 {
             return LR_FAULT;
         }
-        tlg_stablecoin_dex_node_get(w + 1120, 8, w, w);
+        tlg_stablecoin_dex_node_get(w + 1120, 37, w, w);
         if lr_mulc(w + 1152, w + 1120, 4294967296) != 0 {
             return LR_FAULT;
         }
@@ -301,7 +335,7 @@ fn tlg_stablecoin_dex_node_create_pair(a: u64) -> u64 {
         tlg_stablecoin_dex_node_put(2, a + 32, w, w + 1184);
     } else {
         lr_set(w + 1056, 2147450880, 0, 0, 0);
-        tlg_stablecoin_dex_node_get(w + 1088, 8, w, w);
+        tlg_stablecoin_dex_node_get(w + 1088, 37, w, w);
         if lr_mulc(w + 1120, w + 1088, 4294967296) != 0 {
             return LR_FAULT;
         }
@@ -325,9 +359,9 @@ fn tlg_stablecoin_dex_node_create_pair(a: u64) -> u64 {
         return LR_FAULT;
     }
     tlg_stablecoin_dex_node_put(5, w, w, w + 1088);
-    tlg_stablecoin_dex_node_get(w + 1056, 17, w, w);
-    tlg_stablecoin_dex_node_put(10, w, w, w + 1056);
-    tlg_stablecoin_dex_node_put(12, w, w, a + 32);
+    tlg_stablecoin_dex_node_get(w + 1056, 46, w, w);
+    tlg_stablecoin_dex_node_put(39, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(41, w, w, a + 32);
     return 0;
 }
 
@@ -335,7 +369,7 @@ fn tlg_stablecoin_dex_node_set_book_index(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     c = 0;
-    tlg_stablecoin_dex_node_get(w + 1056, 13, w, w);
+    tlg_stablecoin_dex_node_get(w + 1056, 42, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -361,13 +395,13 @@ fn tlg_stablecoin_dex_node_set_book_index(a: u64) -> u64 {
         return 4;
     }
     tlg_stablecoin_dex_node_get(w + 1056, 0, a + 32, w);
-    tlg_stablecoin_dex_node_put(9, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(38, w, w, w + 1056);
     tlg_stablecoin_dex_node_get(w + 1056, 1, a + 32, w);
-    tlg_stablecoin_dex_node_put(10, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(39, w, w, w + 1056);
     tlg_stablecoin_dex_node_get(w + 1056, 2, a + 32, w);
     lr_copy(w + 64, w + 1056);
     c = 0;
-    tlg_stablecoin_dex_node_get(w + 1056, 9, w, w);
+    tlg_stablecoin_dex_node_get(w + 1056, 38, w, w);
     if lr_cmp(w + 1056, w) != 1 {
         c = 1;
     }
@@ -456,9 +490,9 @@ fn tlg_stablecoin_dex_node_books(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     tlg_stablecoin_dex_node_get(w + 1056, 0, a, w);
-    tlg_stablecoin_dex_node_put(9, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(38, w, w, w + 1056);
     tlg_stablecoin_dex_node_get(w + 1056, 1, a, w);
-    tlg_stablecoin_dex_node_put(10, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(39, w, w, w + 1056);
     tlg_stablecoin_dex_node_get(w + 1056, 2, a, w);
     lr_copy(w + 32, w + 1056);
     lr_divc(w + 1056, w + 32, 65536);
@@ -480,9 +514,9 @@ fn tlg_stablecoin_dex_node_books(a: u64) -> u64 {
         if lr_add(w + 1088, w + 96, w + 1056) != 0 {
             return LR_FAULT;
         }
-        tlg_stablecoin_dex_node_put(11, w, w, w + 1088);
+        tlg_stablecoin_dex_node_put(40, w, w, w + 1088);
     } else {
-        tlg_stablecoin_dex_node_put(11, w, w, w + 96);
+        tlg_stablecoin_dex_node_put(40, w, w, w + 96);
     }
     lr_divc(w + 1056, w + 64, 65536);
     if lr_mulc(w + 1088, w + 1056, 65536) != 0 {
@@ -502,9 +536,9 @@ fn tlg_stablecoin_dex_node_books(a: u64) -> u64 {
         if lr_add(w + 1088, w + 128, w + 1056) != 0 {
             return LR_FAULT;
         }
-        tlg_stablecoin_dex_node_put(8, w, w, w + 1088);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 1088);
     } else {
-        tlg_stablecoin_dex_node_put(8, w, w, w + 128);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 128);
     }
     return 0;
 }
@@ -513,7 +547,7 @@ fn tlg_stablecoin_dex_node_tick_to_price(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     c = 0;
-    tlg_stablecoin_dex_node_get(w + 1056, 14, w, w);
+    tlg_stablecoin_dex_node_get(w + 1056, 43, w, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -564,13 +598,13 @@ fn tlg_stablecoin_dex_node_tick_to_price(a: u64) -> u64 {
         if lr_add(w + 1088, a, w + 1056) != 0 {
             return LR_FAULT;
         }
-        tlg_stablecoin_dex_node_put(8, w, w, w + 1088);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 1088);
     } else {
         lr_set(w + 1056, 100000, 0, 0, 0);
         if lr_add(w + 1088, a, w + 1056) != 0 {
             return LR_FAULT;
         }
-        tlg_stablecoin_dex_node_put(8, w, w, w + 1088);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 1088);
     }
     return 0;
 }
@@ -619,7 +653,7 @@ fn tlg_stablecoin_dex_node_price_to_tick(a: u64) -> u64 {
         return 7;
     }
     c = 0;
-    tlg_stablecoin_dex_node_get(w + 1056, 14, w, w);
+    tlg_stablecoin_dex_node_get(w + 1056, 43, w, w);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -646,13 +680,13 @@ fn tlg_stablecoin_dex_node_price_to_tick(a: u64) -> u64 {
         if lr_sub(w + 1088, a, w + 1056) != 0 {
             return LR_FAULT;
         }
-        tlg_stablecoin_dex_node_put(8, w, w, w + 1088);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 1088);
     } else {
         lr_set(w + 1056, 18446744073709451616, 18446744073709551615, 18446744073709551615, 18446744073709551615);
         if lr_add(w + 1088, a, w + 1056) != 0 {
             return LR_FAULT;
         }
-        tlg_stablecoin_dex_node_put(8, w, w, w + 1088);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 1088);
     }
     return 0;
 }
@@ -661,7 +695,166 @@ fn tlg_stablecoin_dex_node_storage_credits_of(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     tlg_stablecoin_dex_node_get(w + 1056, 7, a, w);
-    tlg_stablecoin_dex_node_put(8, w, w, w + 1056);
+    tlg_stablecoin_dex_node_put(37, w, w, w + 1056);
+    return 0;
+}
+
+fn tlg_stablecoin_dex_node_get_order(a: u64) -> u64 {
+    let w = tlg_stablecoin_dex_node_ws();
+    let c = 0;
+    tlg_stablecoin_dex_node_put(37, w, w, w);
+    c = 0;
+    tlg_stablecoin_dex_node_get(w + 1056, 48, w, w);
+    if lr_cmp(w + 1056, w) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        tlg_stablecoin_dex_node_get(w + 1056, 8, a + 32, w);
+        lr_copy(w + 32, w + 1056);
+        lr_set(w + 1056, 0, 0, 0, 72057594037927936);
+        if lr_iszero(w + 1056) != 0 {
+            return LR_FAULT;
+        }
+        lr_div(w + 1088, w + 32, w + 1056);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 1088);
+        c = 0;
+        tlg_stablecoin_dex_node_get(w + 1056, 37, w, w);
+        lr_set(w + 1088, 2, 0, 0, 0);
+        if lr_cmp(w + 1056, w + 1088) != 2 {
+            c = 1;
+        }
+        if c == 0 {
+            return 8;
+        }
+    }
+    c = 0;
+    tlg_stablecoin_dex_node_get(w + 1056, 37, w, w);
+    if lr_cmp(w + 1056, w) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        tlg_stablecoin_dex_node_get(w + 1088, 9, a + 32, w);
+        tlg_stablecoin_dex_node_put(37, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 10, a + 32, w);
+        tlg_stablecoin_dex_node_put(29, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 27, a + 32, w);
+        tlg_stablecoin_dex_node_put(41, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 11, a + 32, w);
+        tlg_stablecoin_dex_node_put(40, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 12, a + 32, w);
+        tlg_stablecoin_dex_node_put(30, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 13, a + 32, w);
+        tlg_stablecoin_dex_node_put(31, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 14, a + 32, w);
+        tlg_stablecoin_dex_node_put(32, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 15, a + 32, w);
+        tlg_stablecoin_dex_node_put(33, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 16, a + 32, w);
+        tlg_stablecoin_dex_node_put(34, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 17, a + 32, w);
+        tlg_stablecoin_dex_node_put(35, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 18, a + 32, w);
+        tlg_stablecoin_dex_node_put(36, w, w, w + 1088);
+        c = 0;
+        tlg_stablecoin_dex_node_get(w + 1088, 40, w, w);
+        if lr_cmp(w + 1088, w) == 2 {
+            c = 1;
+        }
+        if c == 1 {
+            lr_set(w + 1120, 1, 0, 0, 0);
+            tlg_stablecoin_dex_node_put(40, w, w, w + 1120);
+        }
+        c = 0;
+        tlg_stablecoin_dex_node_get(w + 1088, 35, w, w);
+        if lr_cmp(w + 1088, w) == 2 {
+            c = 1;
+        }
+        if c == 1 {
+            lr_set(w + 1120, 1, 0, 0, 0);
+            tlg_stablecoin_dex_node_put(35, w, w, w + 1120);
+        }
+    } else {
+        tlg_stablecoin_dex_node_get(w + 1088, 19, a + 32, w);
+        tlg_stablecoin_dex_node_put(29, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 20, a + 32, w);
+        lr_copy(w + 64, w + 1088);
+        lr_divc(w + 1088, w + 64, 2);
+        if lr_mulc(w + 1120, w + 1088, 2) != 0 {
+            return LR_FAULT;
+        }
+        if lr_sub(w + 1152, w + 64, w + 1120) != 0 {
+            return LR_FAULT;
+        }
+        tlg_stablecoin_dex_node_put(40, w, w, w + 1152);
+        lr_divc(w + 1088, w + 64, 2);
+        lr_copy(w + 96, w + 1088);
+        lr_divc(w + 1088, w + 96, 2);
+        if lr_mulc(w + 1120, w + 1088, 2) != 0 {
+            return LR_FAULT;
+        }
+        if lr_sub(w + 1152, w + 96, w + 1120) != 0 {
+            return LR_FAULT;
+        }
+        tlg_stablecoin_dex_node_put(35, w, w, w + 1152);
+        tlg_stablecoin_dex_node_get(w + 1088, 21, a + 32, w);
+        tlg_stablecoin_dex_node_put(30, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 22, a + 32, w);
+        tlg_stablecoin_dex_node_put(36, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 23, a + 32, w);
+        tlg_stablecoin_dex_node_put(31, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 24, a + 32, w);
+        tlg_stablecoin_dex_node_put(32, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 25, a + 32, w);
+        tlg_stablecoin_dex_node_put(33, w, w, w + 1088);
+        tlg_stablecoin_dex_node_get(w + 1088, 26, a + 32, w);
+        tlg_stablecoin_dex_node_put(34, w, w, w + 1088);
+        c = 0;
+        lr_set(w + 1088, 1, 0, 0, 0);
+        if lr_cmp(w + 1056, w + 1088) == 1 {
+            c = 1;
+        }
+        if c == 1 {
+            tlg_stablecoin_dex_node_get(w + 1088, 28, a + 32, w);
+            tlg_stablecoin_dex_node_put(41, w, w, w + 1088);
+        } else {
+            tlg_stablecoin_dex_node_get(w + 1088, 50, a + 32, w);
+            tlg_stablecoin_dex_node_put(41, w, w, w + 1088);
+        }
+        tlg_stablecoin_dex_node_put(37, w, w, a);
+    }
+    c = 0;
+    tlg_stablecoin_dex_node_get(w + 1056, 29, w, w);
+    if lr_cmp(w + 1056, w) == 2 {
+        c = 1;
+    }
+    if c == 0 {
+        return 9;
+    }
+    tlg_stablecoin_dex_node_get(w + 1056, 4, w, w);
+    lr_copy(w + 128, w + 1056);
+    c = 0;
+    if lr_cmp(w + 128, w) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        c = 0;
+        tlg_stablecoin_dex_node_get(w + 1056, 37, w, w);
+        if lr_cmp(w + 1056, w) == 1 {
+            c = 1;
+        }
+        if c == 0 {
+            return 9;
+        }
+    } else {
+        c = 0;
+        tlg_stablecoin_dex_node_get(w + 1056, 37, w, w);
+        if lr_cmp(w + 1056, w + 128) == 0 {
+            c = 1;
+        }
+        if c == 0 {
+            return 9;
+        }
+    }
     return 0;
 }
 
@@ -669,7 +862,7 @@ fn tlg_stablecoin_dex_node_withdraw(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
     c = 0;
-    tlg_stablecoin_dex_node_get(w + 1056, 13, w, w);
+    tlg_stablecoin_dex_node_get(w + 1056, 42, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -684,7 +877,7 @@ fn tlg_stablecoin_dex_node_withdraw(a: u64) -> u64 {
         c = 1;
     }
     if c == 0 {
-        return 8;
+        return 10;
     }
     tlg_stablecoin_dex_node_get(w + 1056, 3, a, a + 32);
     lr_copy(w + 64, w + 1056);
@@ -776,6 +969,9 @@ fn tlg_stablecoin_dex_node_call(op: u64, a: u64) -> u64 {
         return tlg_stablecoin_dex_node_storage_credits_of(a);
     }
     if op == 17 {
+        return tlg_stablecoin_dex_node_get_order(a);
+    }
+    if op == 18 {
         return tlg_stablecoin_dex_node_withdraw(a);
     }
     return LR_FAULT;
@@ -785,10 +981,28 @@ fn tlg_stablecoin_dex_node_call(op: u64, a: u64) -> u64 {
 var tlg_stablecoin_dex_node_nb: u64;
 var tlg_stablecoin_dex_node_m: u64;
 var tlg_stablecoin_dex_node_err: u64;
-var tlg_stablecoin_dex_node_gx: [u8; 128];
+var tlg_stablecoin_dex_node_gx: [u8; 288];
+
+// An int16 return word at p (its 16 low bits, big-endian), sign-extended
+// through the word: an int16 field's two's complement as its ABI word.
+@total @span(p, 32) fn tlg_stablecoin_dex_node_sx16(p: u64) -> u64 {
+    if load8(p + 30) >= 128 {
+        let i = 0;
+        while i < 30 fuel 30 {
+            store8(p + i, 255);
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+var tlg_stablecoin_dex_node_pb: u64;
+var tlg_stablecoin_dex_node_pl: u64;
+var tlg_stablecoin_dex_node_pd: u64;
+var tlg_stablecoin_dex_node_pc: u64;
 var tlg_stablecoin_dex_node_in_book_key_at: [u8; 32];
 var tlg_stablecoin_dex_node_in_pair_key_at: [u8; 32];
 var tlg_stablecoin_dex_node_in_pair_quote: [u8; 20];
+var tlg_stablecoin_dex_node_in_order_key_at: [u8; 32];
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
 fn tlg_stablecoin_dex_node_nw() -> u64 {
@@ -846,10 +1060,154 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         hd_map(b + 64, b + 12, 20, 5);
         return b + 64;
     }
+    if s == tlg_stablecoin_dex_node_S_order_w0 {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_id {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_maker {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 1);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_bid {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 3);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_tick {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 3);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_amt {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 3);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_rem {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 4);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_prev {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 4);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_next {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 5);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_flip {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 5);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_ftick {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 5);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_maker {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_meta {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_tick {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_ftick {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_amt {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 1);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_rem {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 1);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_prev {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 2);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_next {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 2);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_order_k2 {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 2);
+        return b + 64;
+    }
+    if s == tlg_stablecoin_dex_node_S_order_k3 {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        np_slot_add(b + 64, b + 64, 3);
+        return b + 64;
+    }
     return b + 64;
 }
 
 @grant(rawstate) fn tlg_stablecoin_dex_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if s == tlg_stablecoin_dex_node_S_o_maker {
+        return lr_copy(d, bufaddr(tlg_stablecoin_dex_node_gx) + 32);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_tick {
+        return lr_copy(d, bufaddr(tlg_stablecoin_dex_node_gx) + 64);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_amt {
+        return lr_copy(d, bufaddr(tlg_stablecoin_dex_node_gx) + 96);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_rem {
+        return lr_copy(d, bufaddr(tlg_stablecoin_dex_node_gx) + 128);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_prev {
+        return lr_copy(d, bufaddr(tlg_stablecoin_dex_node_gx) + 160);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_next {
+        return lr_copy(d, bufaddr(tlg_stablecoin_dex_node_gx) + 192);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_flip {
+        return lr_copy(d, bufaddr(tlg_stablecoin_dex_node_gx) + 224);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_ftick {
+        return lr_copy(d, bufaddr(tlg_stablecoin_dex_node_gx) + 256);
+    }
     if s == tlg_stablecoin_dex_node_S_out {
         return lr_copy(d, tlg_stablecoin_dex_node_nw() + 640);
     }
@@ -866,6 +1224,11 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         return lr_copy(d, bufaddr(tlg_stablecoin_dex_node_gx) + 0);
     }
     if s == tlg_stablecoin_dex_node_S_kept {
+        if tlg_stablecoin_dex_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        tlg_stablecoin_dex_node_pflush();
         if tlg_stablecoin_dex_node_err != NP_OK {
             lr_zero(d);
             return 0;
@@ -896,6 +1259,81 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     }
     if s == tlg_stablecoin_dex_node_S_pre_t8 {
         return lr_set(d, gas_tempo < Fork.T8, 0, 0, 0);
+    }
+    if s == tlg_stablecoin_dex_node_S_order_key_at {
+        return w_from_be(d, bufaddr(tlg_stablecoin_dex_node_in_order_key_at), 0, 32);
+    }
+    if s == tlg_stablecoin_dex_node_S_order_book_key {
+        if tlg_stablecoin_dex_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        tlg_stablecoin_dex_node_pflush();
+        if tlg_stablecoin_dex_node_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = np_dex_go_bkey(k0, tlg_stablecoin_dex_node_nw() + 800);
+        if r != NP_OK {
+            tlg_stablecoin_dex_node_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return w_from_be(d, tlg_stablecoin_dex_node_nw() + 800, 0, 32);
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_id {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 16, 16);
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_maker {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 12, 20);
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_bid {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 31, 1);
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_tick {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 29, 2);
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_amt {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 13, 16);
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_rem {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 16, 16);
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_prev {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 0, 16);
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_next {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 16, 16);
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_flip {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 15, 1);
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_ftick {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 13, 2);
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_maker {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 12, 20);
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_meta {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 11, 1);
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_tick {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 9, 2);
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_ftick {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 7, 2);
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_amt {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 16, 16);
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_rem {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 0, 16);
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_prev {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 16, 16);
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_next {
+        return w_from_be(d, tlg_stablecoin_dex_node_pword(s, k0, k1, 1), 0, 16);
     }
     let sl = tlg_stablecoin_dex_node_slot(s, k0, k1);
     if tlg_stablecoin_dex_node_m != 0 {
@@ -945,6 +1383,30 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_stablecoin_dex_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if s == tlg_stablecoin_dex_node_S_o_maker {
+        return lr_copy(bufaddr(tlg_stablecoin_dex_node_gx) + 32, v);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_tick {
+        return lr_copy(bufaddr(tlg_stablecoin_dex_node_gx) + 64, v);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_amt {
+        return lr_copy(bufaddr(tlg_stablecoin_dex_node_gx) + 96, v);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_rem {
+        return lr_copy(bufaddr(tlg_stablecoin_dex_node_gx) + 128, v);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_prev {
+        return lr_copy(bufaddr(tlg_stablecoin_dex_node_gx) + 160, v);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_next {
+        return lr_copy(bufaddr(tlg_stablecoin_dex_node_gx) + 192, v);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_flip {
+        return lr_copy(bufaddr(tlg_stablecoin_dex_node_gx) + 224, v);
+    }
+    if s == tlg_stablecoin_dex_node_S_o_ftick {
+        return lr_copy(bufaddr(tlg_stablecoin_dex_node_gx) + 256, v);
+    }
     if s == tlg_stablecoin_dex_node_S_out {
         return lr_copy(tlg_stablecoin_dex_node_nw() + 640, v);
     }
@@ -959,6 +1421,150 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     }
     if s == tlg_stablecoin_dex_node_S_out_key {
         return lr_copy(bufaddr(tlg_stablecoin_dex_node_gx) + 0, v);
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_id {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 16, tv + 16, 16);
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_maker {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 12, tv + 12, 20);
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_bid {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 31, tv + 31, 1);
+        if gas_tempo >= Fork.T4 {
+            hd_zero(pw + 0, 13);
+        }
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_tick {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 29, tv + 30, 2);
+        if gas_tempo >= Fork.T4 {
+            hd_zero(pw + 0, 13);
+        }
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_amt {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 13, tv + 16, 16);
+        if gas_tempo >= Fork.T4 {
+            hd_zero(pw + 0, 13);
+        }
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_rem {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 16, tv + 16, 16);
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_prev {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 0, tv + 16, 16);
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_next {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 16, tv + 16, 16);
+        if gas_tempo >= Fork.T4 {
+            hd_zero(pw + 0, 13);
+        }
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_flip {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 15, tv + 31, 1);
+        if gas_tempo >= Fork.T4 {
+            hd_zero(pw + 0, 13);
+        }
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ol_ftick {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 13, tv + 30, 2);
+        if gas_tempo >= Fork.T4 {
+            hd_zero(pw + 0, 13);
+        }
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_maker {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 12, tv + 12, 20);
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_meta {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 11, tv + 31, 1);
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_tick {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 9, tv + 30, 2);
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_ftick {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 7, tv + 30, 2);
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_amt {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 16, tv + 16, 16);
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_rem {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 0, tv + 16, 16);
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_prev {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 16, tv + 16, 16);
+        return tlg_stablecoin_dex_node_pdone();
+    }
+    if s == tlg_stablecoin_dex_node_S_ov_next {
+        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
+        w_to_be(tv, 0, v);
+        hd_copy(pw + 0, tv + 16, 16);
+        return tlg_stablecoin_dex_node_pdone();
     }
     let sl = tlg_stablecoin_dex_node_slot(s, k0, k1);
     if s == tlg_stablecoin_dex_node_S_book_base && tlg_stablecoin_dex_node_m != 0 && tlg_stablecoin_dex_node_err == NP_OK {
@@ -992,17 +1598,118 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return hd_sstore(np_a_dex, sl, sl + 32);
 }
 
+// A packed persistent cell's word (field cells of one slot), as the
+// reference's struct load and store (precompiles-macros storable.rs) of a
+// packed slot. Metered: the call's first access loads the word, an
+// np_sload when it is a read (a write first reads it unmetered and
+// unwarmed, as the struct store does not load it), and the call's end (P_pflush) stores it
+// when a write changed it: the struct store's np_group_load, then one
+// np_sstore; a cell of another word flushes first. Unmetered (an entry),
+// each access reads, and each write stores, through. The slot at P_pbuf(),
+// the word at + 32, scratch at + 64. A metered call also keeps the last
+// three words it read and did not write (slot and word at + 96, + 160,
+// + 224), as the reference reads a struct once into a local: a read of one
+// of them is not loaded again; any write forgets them.
+fn tlg_stablecoin_dex_node_pbuf() -> u64 {
+    if tlg_stablecoin_dex_node_pb == 0 {
+        tlg_stablecoin_dex_node_pb = nd_alloc(288);
+        hd_zero(tlg_stablecoin_dex_node_pb, 288);
+    }
+    return tlg_stablecoin_dex_node_pb;
+}
+
+@grant(rawstate) fn tlg_stablecoin_dex_node_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
+    let sl = tlg_stablecoin_dex_node_slot(s, k0, k1);
+    let b = tlg_stablecoin_dex_node_pbuf();
+    if tlg_stablecoin_dex_node_pl == 0 {
+        tlg_stablecoin_dex_node_pc = 0;
+    }
+    if tlg_stablecoin_dex_node_m != 0 && tlg_stablecoin_dex_node_pl != 0 && hd_eq(sl, b, 32) == 1 {
+        return b + 32;
+    }
+    if tlg_stablecoin_dex_node_m != 0 && rd != 0 {
+        if tlg_stablecoin_dex_node_pc >= 1 && hd_eq(sl, b + 96, 32) == 1 {
+            return b + 128;
+        }
+        if tlg_stablecoin_dex_node_pc >= 2 && hd_eq(sl, b + 160, 32) == 1 {
+            return b + 192;
+        }
+        if tlg_stablecoin_dex_node_pc >= 3 && hd_eq(sl, b + 224, 32) == 1 {
+            return b + 256;
+        }
+        if tlg_stablecoin_dex_node_pl != 0 && tlg_stablecoin_dex_node_pd == 0 {
+            hd_copy(b + 224, b + 160, 64);
+            hd_copy(b + 160, b + 96, 64);
+            hd_copy(b + 96, b, 64);
+            if tlg_stablecoin_dex_node_pc < 3 {
+                tlg_stablecoin_dex_node_pc = tlg_stablecoin_dex_node_pc + 1;
+            }
+        }
+    } else {
+        tlg_stablecoin_dex_node_pc = 0;
+    }
+    let c = tlg_stablecoin_dex_node_pc;
+    tlg_stablecoin_dex_node_pflush();
+    tlg_stablecoin_dex_node_pc = c;
+    hd_copy(b, sl, 32);
+    hd_zero(b + 32, 32);
+    if tlg_stablecoin_dex_node_m != 0 && rd != 0 {
+        tlg_stablecoin_dex_node_pl = 1;
+        if tlg_stablecoin_dex_node_err == NP_OK {
+            let r = np_sload(np_a_dex, b, b + 32);
+            if r != NP_OK {
+                tlg_stablecoin_dex_node_err = r;
+            }
+        }
+        return b + 32;
+    }
+    tlg_stablecoin_dex_node_pl = tlg_stablecoin_dex_node_m;
+    hd_peek(np_a_dex, b, b + 32);
+    return b + 32;
+}
+
+@grant(rawstate) fn tlg_stablecoin_dex_node_pdone() -> u64 {
+    let b = tlg_stablecoin_dex_node_pbuf();
+    if tlg_stablecoin_dex_node_m == 0 {
+        if tlg_stablecoin_dex_node_err != NP_OK {
+            return 0;
+        }
+        return hd_sstore(np_a_dex, b, b + 32);
+    }
+    tlg_stablecoin_dex_node_pd = 1;
+    return 0;
+}
+
+fn tlg_stablecoin_dex_node_pflush() -> u64 {
+    if tlg_stablecoin_dex_node_pd != 0 && tlg_stablecoin_dex_node_err == NP_OK {
+        let b = tlg_stablecoin_dex_node_pbuf();
+        let r = np_group_load(np_a_dex, b);
+        if r == NP_OK {
+            r = np_sstore(np_a_dex, b, b + 32);
+        }
+        if r != NP_OK {
+            tlg_stablecoin_dex_node_err = r;
+        }
+    }
+    tlg_stablecoin_dex_node_pd = 0;
+    tlg_stablecoin_dex_node_pl = 0;
+    return 0;
+}
+
 fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> u64 {
     let a = tlg_stablecoin_dex_node_nw() + 128;
     w_from_be(a, x0, 0, 20);
     tlg_stablecoin_dex_node_get(a + 32, tlg_stablecoin_dex_node_S_pair_key_at, a, a);
     tlg_stablecoin_dex_node_m = 1;
     tlg_stablecoin_dex_node_err = NP_OK;
-    hd_zero(tlg_stablecoin_dex_node_nw() + 640, 32);
-    hd_zero(tlg_stablecoin_dex_node_nw() + 672, 32);
-    hd_zero(tlg_stablecoin_dex_node_nw() + 704, 32);
-    hd_zero(bufaddr(tlg_stablecoin_dex_node_gx) + 0, 32);
+    tlg_stablecoin_dex_node_pl = 0;
+    tlg_stablecoin_dex_node_pd = 0;
     let e = tlg_stablecoin_dex_node_create_pair(a);
+    if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+        tlg_stablecoin_dex_node_pflush();
+    }
+    tlg_stablecoin_dex_node_pl = 0;
+    tlg_stablecoin_dex_node_pd = 0;
     tlg_stablecoin_dex_node_m = 0;
     if tlg_stablecoin_dex_node_err != NP_OK {
         return tlg_stablecoin_dex_node_err;
@@ -1032,6 +1739,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_min_tick(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1050,6 +1762,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_max_tick(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1068,6 +1785,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_tick_spacing(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1086,6 +1808,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_price_scale(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1104,6 +1831,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_min_order_amount(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1122,6 +1854,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_min_price(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1140,6 +1877,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_max_price(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1158,6 +1900,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_get_next_order_id(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1178,6 +1925,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_balance_of(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1197,6 +1949,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_books(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1219,6 +1976,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_tick_to_price(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1235,6 +1997,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_price_to_tick(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         if e == tlg_stablecoin_dex_node_E_TickOutOfBounds {
             if tlg_stablecoin_dex_node_err != NP_OK {
                 return tlg_stablecoin_dex_node_err;
@@ -1268,6 +2035,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_storage_credits_of(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1290,6 +2062,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_book_index_for_key(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1313,6 +2090,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_book_key_for_index(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1341,6 +2123,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_create_pair(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1376,11 +2163,57 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_set_book_index(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
         }
         np_out_len = 0;
+        return NP_OK;
+    }
+    if sel == 0x117d4128 {
+        if np_need(n, 1) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_stablecoin_dex_node_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 16, 16);
+        r = np_dex_go_key(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_stablecoin_dex_node_get(a + 32, tlg_stablecoin_dex_node_S_order_key_at, a, a);
+        tlg_stablecoin_dex_node_m = 1;
+        tlg_stablecoin_dex_node_err = NP_OK;
+        let e = tlg_stablecoin_dex_node_get_order(a);
+        tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
+        r = tlg_stablecoin_dex_node_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
+        w_to_be(o, 32, bufaddr(tlg_stablecoin_dex_node_gx) + 32);
+        w_to_be(o, 64, bufaddr(tlg_stablecoin_dex_node_gx) + 0);
+        w_to_be(o, 96, tlg_stablecoin_dex_node_nw() + 736);
+        w_to_be(o, 128, bufaddr(tlg_stablecoin_dex_node_gx) + 64);
+        tlg_stablecoin_dex_node_sx16(o + 128);
+        w_to_be(o, 160, bufaddr(tlg_stablecoin_dex_node_gx) + 96);
+        w_to_be(o, 192, bufaddr(tlg_stablecoin_dex_node_gx) + 128);
+        w_to_be(o, 224, bufaddr(tlg_stablecoin_dex_node_gx) + 160);
+        w_to_be(o, 256, bufaddr(tlg_stablecoin_dex_node_gx) + 192);
+        w_to_be(o, 288, bufaddr(tlg_stablecoin_dex_node_gx) + 224);
+        w_to_be(o, 320, bufaddr(tlg_stablecoin_dex_node_gx) + 256);
+        tlg_stablecoin_dex_node_sx16(o + 320);
+        np_out_len = 352;
         return NP_OK;
     }
     if sel == 0x08fab167 {
@@ -1399,6 +2232,11 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_withdraw(a);
         tlg_stablecoin_dex_node_m = 0;
+        if e == 0 || tlg_stablecoin_dex_node_pd != 0 {
+            tlg_stablecoin_dex_node_pflush();
+        }
+        tlg_stablecoin_dex_node_pl = 0;
+        tlg_stablecoin_dex_node_pd = 0;
         r = tlg_stablecoin_dex_node_rev(e);
         if r != NP_OK {
             return r;
@@ -1442,6 +2280,12 @@ fn tlg_stablecoin_dex_node_rev(e: u64) -> u64 {
     }
     if e == tlg_stablecoin_dex_node_E_VecFull {
         return np_dex_vec_full();
+    }
+    if e == tlg_stablecoin_dex_node_E_OrderDoesNotExist {
+        return np_rev(0x5dcaf2d7);
+    }
+    if e == tlg_stablecoin_dex_node_E_UnknownOrderVersion {
+        return np_dex_order_version();
     }
     if e != 0 {
         // unreachable: the checker proved the op faults nowhere, and

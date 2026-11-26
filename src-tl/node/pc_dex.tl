@@ -675,8 +675,6 @@ fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> u64 {
     let r = NP_OK;
     if sel == 0x81649d06 {
         r = dx_cancel(caller20, 0);
-    } else if sel == 0x117d4128 {
-        r = dx_view_order(0);
     } else {
         r = dx_cancel_stale(0);
     }
@@ -825,7 +823,10 @@ fn dx_key_for_index(index: u64, out32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if hd_iszero(v, 24) == 0 || index >= np_be(v + 24, 8) {
+    if hd_iszero(v, 28) == 0 {
+        return dx_overflow();            // the length's u32::from_word
+    }
+    if index >= np_be(v + 28, 4) {
         return dx_rev(DXE_PAIR_NONE);
     }
     let d = dx_alloc(32);
@@ -3042,6 +3043,34 @@ fn np_dex_cp_push(a: u64) -> u64 {
     return NP_OK;
 }
 
+// getOrder's witness (node abi get_order): the order id's word, its
+// mapping key.
+fn np_dex_go_key(a: u64) -> u64 {
+    w_to_be(bufaddr(tlg_stablecoin_dex_node_in_order_key_at), 0, a);
+    return NP_OK;
+}
+
+// A V2 order's book key (node input order_book_key, k0 the order's key):
+// book_index, bytes 25..28 of the order's word 0 (which the op loaded),
+// then book_key_for_index, metered.
+@grant(rawstate) fn np_dex_go_bkey(k0: u64, out: u64) -> u64 {
+    dx_init();
+    dx_hp = 0;
+    let k = dx_alloc(32);
+    let s = dx_alloc(32);
+    let v = dx_alloc(32);
+    w_to_be(k, 0, k0);
+    hd_map(s, k, 32, DX_ORDERS);
+    hd_peek(dx_a, s, v);
+    return dx_key_for_index(np_be(v + 3, 4), out);
+}
+
+// getOrder of a record whose version byte is past 2 (node revert
+// UnknownOrderVersion = host): the reference's Fatal.
+fn np_dex_order_version() -> u64 {
+    return np_uns(42);                   // unreachable: only the DEX writes versions 0-2
+}
+
 // ---- dispatch ---------------------------------------------------------------------
 
 // Argument decoders: the word's low bytes, as alloy decodes before T11;
@@ -3214,40 +3243,6 @@ fn dx_view_level(base20: u64, tb: u64, is_bid: u64) -> u64 {
     return NP_OK;
 }
 
-// getOrder(orderId) -> Order (11 static words).
-fn dx_view_order(id: u64) -> u64 {
-    let o = dx_order_new();
-    let r = dx_oread(o, id, 0);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_iszero(o + 64, 20) {
-        return dx_rev(DXE_ORDER_NONE);
-    }
-    r = dx_next_id();
-    if r != NP_OK {
-        return r;
-    }
-    if load64(o) >= dx_u {
-        return dx_rev(DXE_ORDER_NONE);
-    }
-    let p = np_o();
-    hd_zero(p, 352);
-    hd_put64be(p + 24, load64(o));
-    hd_copy(p + 44, o + 64, 20);
-    hd_copy(p + 64, o + 96, 32);
-    store8(p + 127, load64(o + 8) != 0);
-    dx_word_tick(p + 128, load64(o + 16));
-    w_to_be(p, 160, o + 128);
-    w_to_be(p, 192, o + 160);
-    hd_put64be(p + 248, load64(o + 192));
-    hd_put64be(p + 280, load64(o + 200));
-    store8(p + 319, load64(o + 24) != 0);
-    dx_word_tick(p + 320, load64(o + 32));
-    np_out_len = 352;
-    return NP_OK;
-}
-
 // is_authorized_for_token(token, user, role) -> tlg_tip403_registry_rd_auth_out: a policy lookup
 // error (is_policy_lookup_error: T2+ PolicyNotFound or InvalidPolicyType,
 // before T2 Panic(0x11)) reads as false; other reverts propagate.
@@ -3334,24 +3329,18 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         dx_arg_bool(inp, 2);
         return dx_view_level(np_arg_addr(inp, 0), tb3, dx_has);
     }
-    if sel == 0x117d4128 || sel == 0x928b0e7f {
-        // getOrder(orderId) / cancelStaleOrder(orderId)
+    if sel == 0x928b0e7f {
+        // cancelStaleOrder(orderId)
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         dx_arg_u128(a0, inp, 0);
-        let r = 0;
-        if sel == 0x928b0e7f {
-            r = dx_preserve();
-            if r != NP_OK {
-                return r;
-            }
+        let r = dx_preserve();
+        if r != NP_OK {
+            return r;
         }
         if w_fits64(a0) == 0 {
             return dx_big_id_op(sel, caller20, a0);
-        }
-        if sel == 0x117d4128 {
-            return dx_view_order(w_low64(a0));
         }
         return dx_cancel_stale(w_low64(a0));
     }
