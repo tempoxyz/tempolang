@@ -24,6 +24,13 @@
 // straddle two finalized tips, as the Rust pool's validation reads the
 // latest state).
 //
+// A store read is cached for the pinned epoch (d3r_ca, d3r_cs: direct
+// mapped, private): a value read at epoch E is the committed value at E,
+// so it answers again while the view is E (admission of a block's worth of
+// transactions between two commits reads the same senders, fee tokens and
+// balances); a newer view misses the tag and reads again. Resident values
+// are not cached (the table is as cheap).
+//
 // has_storage over private writes that zeroed stored slots answers 1
 // (storage left) without listing the store's slots (d3r_n_hs1 counts it):
 // only admission's simulated CREATEs ask it.
@@ -51,6 +58,12 @@ const D3R_CBYTES = 268435456;
 const D3R_CODE_CAP = 16777216;
 const D3R_RB = 16777224;     // D3R_CODE_CAP + 8
 const D3R_TRIES = 1000000;
+const D3R_CAN = 16384;       // cached accounts: addr (24) | epoch + 1 | out (128) = 160
+const D3R_CAE = 160;
+const D3R_CAB = 2621440;
+const D3R_CSN = 65536;       // cached slots: addr (24) | slot 32 | epoch + 1 | value 32 = 96
+const D3R_CSE = 96;
+const D3R_CSB = 6291456;
 
 var d3r_on: u64;             // 1: this process reads as a forked reader
 var d3r_ev: u64;             // the pinned epoch
@@ -65,6 +78,9 @@ var d3r_jb: u64;
 var d3r_cent: u64;
 var d3r_cb: u64;
 var d3r_rb: u64;             // a store code read
+var d3r_ca: u64;
+var d3r_cs: u64;
+var d3r_n_chit: u64;         // store reads the epoch's cache answered
 var d3r_an: u64;
 var d3r_sn: u64;
 var d3r_jn: u64;
@@ -88,7 +104,8 @@ var d3r_n_hs1: u64;
 }
 
 // Counters: 0 reads, 1 store reads, 2 views pinned again, 3 torn copies,
-// 4 has_storage answered 1 over zeroed slots.
+// 4 has_storage answered 1 over zeroed slots, 5 store reads the cache
+// answered.
 @total fn d3r_stat(i: u64) -> u64 {
     if i == 0 {
         return d3r_n_reads;
@@ -101,6 +118,9 @@ var d3r_n_hs1: u64;
     }
     if i == 3 {
         return d3r_n_torn;
+    }
+    if i == 5 {
+        return d3r_n_chit;
     }
     return d3r_n_hs1;
 }
@@ -134,6 +154,8 @@ var d3r_ready: u64;
     d3r_cent = mpt_block(D3R_CEB, 1);
     d3r_cb = mpt_block(D3R_CBYTES, 1);
     d3r_rb = mpt_block(D3R_RB, 1);
+    d3r_ca = mpt_block(D3R_CAB, 1);
+    d3r_cs = mpt_block(D3R_CSB, 1);
     d3r_ready = 1;
     return 0;
 }
@@ -288,6 +310,20 @@ fn d3r_jpush(kind: u64, r: u64) -> u64 {
 
 // --- committed reads ----------------------------------------------------------------
 
+@span(return, D3R_CAE) fn d3r_cae(h: u64) -> u64 {
+    if d3r_ca == 0 {
+        exit(95);
+    }
+    return mpt_sl(d3r_ca, D3R_CAB, (h % D3R_CAN) * D3R_CAE, D3R_CAE);
+}
+
+@span(return, D3R_CSE) fn d3r_cse(h: u64) -> u64 {
+    if d3r_cs == 0 {
+        exit(95);
+    }
+    return mpt_sl(d3r_cs, D3R_CSB, (h % D3R_CSN) * D3R_CSE, D3R_CSE);
+}
+
 // A view pinned for a read outside a block (inside one, the block's).
 fn d3r_view() -> u64 {
     if d3r_inblk == 0 {
@@ -327,6 +363,13 @@ fn d3r_again(r: u64, t: u64) -> u64 {
             return 0;
         }
         if r == 0 {
+            // the epoch's cache, else the store (then cached)
+            let ce = d3r_cae(v3t_ahash(addr));
+            if v3t_r(ce, D3R_CAE, 24) == wadd(d3r_ev, 1) && v3t_aeq(ce, D3R_CAE, 0, addr) == 1 {
+                d3r_n_chit = wadd(d3r_n_chit, 1);
+                rlp_copy_from(out, 128, 0, ce, D3R_CAE, 32, 128);
+                return 0;
+            }
             d3r_n_miss = wadd(d3r_n_miss, 1);
             pf_zero(out, 128);
             let b = bufaddr(d3r_v2a);
@@ -347,6 +390,9 @@ fn d3r_again(r: u64, t: u64) -> u64 {
                 v3t_w(out, 128, 112, 1);
             }
             if v3t_rd_miss_ok(d3r_ev) == 1 {
+                v3t_aset(ce, D3R_CAE, 0, addr);
+                v3t_w(ce, D3R_CAE, 24, wadd(d3r_ev, 1));
+                rlp_copy_from(ce, D3R_CAE, 32, out, 128, 0, 128);
                 return 0;
             }
         }
@@ -367,10 +413,19 @@ fn d3r_again(r: u64, t: u64) -> u64 {
             return 0;
         }
         if r == 0 {
+            let ce = d3r_cse(v3t_shash(addr, slot));
+            if v3t_r(ce, D3R_CSE, 56) == wadd(d3r_ev, 1) && v3t_eq32(ce, D3R_CSE, 24, slot, 32, 0) == 1 && v3t_aeq(ce, D3R_CSE, 0, addr) == 1 {
+                d3r_n_chit = wadd(d3r_n_chit, 1);
+                return v3t_cp32(out32, 32, 0, ce, D3R_CSE, 64);
+            }
             d3r_n_miss = wadd(d3r_n_miss, 1);
             v3t_z32(out32, 32, 0);
             sd2r_slot(addr, slot, out32);
             if v3t_rd_miss_ok(d3r_ev) == 1 {
+                v3t_aset(ce, D3R_CSE, 0, addr);
+                v3t_cp32(ce, D3R_CSE, 24, slot, 32, 0);
+                v3t_w(ce, D3R_CSE, 56, wadd(d3r_ev, 1));
+                v3t_cp32(ce, D3R_CSE, 64, out32, 32, 0);
                 return 0;
             }
         }
