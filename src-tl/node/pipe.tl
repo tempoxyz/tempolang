@@ -113,7 +113,7 @@ session Build {
     Selected -> by pp_xbuild;
 }
 @trusted("node/propose.tl's pr_begin (@legacy, not checked yet)") fn pp_xbegin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
-@trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did); 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: u64) -> u64 {
+@trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: u64) -> u64 {
     if imp_rq_buf == 0 {
         imp_rq_buf = mmap(IMP_RQ_CAP);
     }
@@ -147,6 +147,24 @@ session Build {
         return PP_E_EXEC;
     }
     hd_zero(pr_sr, 32);
+    // the build's work per transaction, kept as pr_end keeps it (without
+    // the state root, which is the store's here), so the next selection's
+    // cap (pr_selcap) fits the deadline rather than staying PR_COLD
+    let ms = imp_now_ms() - pr_t0;
+    if (pr_nsel >= PR_EST_MIN || (pr_selcap > 0 && pr_selcap < PR_COLD && pr_nsel * 8 >= pr_selcap * 7)) && pr_sb_union == 0 {
+        let xs = pr_ms_exec * 1000000 / pr_nsel;
+        let zs = 0;
+        if ms > pr_ms_sel + pr_ms_exec {
+            zs = (ms - pr_ms_sel - pr_ms_exec) * 1000000 / pr_nsel;
+        }
+        if pr_xns == 0 {
+            pr_xns = xs;
+            pr_zns = zs;
+        } else {
+            pr_xns = (pr_xns * 3 + xs) / 4;
+            pr_zns = (pr_zns * 3 + zs) / 4;
+        }
+    }
     return 0;
 }
 @trusted("node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0") fn pp_xseal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
