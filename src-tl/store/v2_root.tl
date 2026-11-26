@@ -3287,8 +3287,11 @@ fn v2r_sl_drain(upto: u64) -> u64 {
     }
     v2r_sldrains = wadd(v2r_sldrains, 1);
     let n = wadd(v2r_sl_drain1(0, upto), v2r_sl_drain1(1, upto));
-    if n > 0 {
+    v2r_slwait = wadd(v2r_slwait, n);
+    if v2r_slwait > 0 && v2r_slwait >= v2r_slbatch {
         v2r_ah_go();
+        v2r_slwait = 0;
+        v2r_slplans = wadd(v2r_slplans, 1);
     }
     return n;
 }
@@ -3323,6 +3326,12 @@ fn v2r_sl_reset() -> u64 {
 // planned since the root before.
 var v2r_sllast: [u64; 12];
 var v2r_slprev: [u64; 12];
+var v2r_rph: [u64; 4];              // ns in v2r_roots1: 0 the ahead wait and planning the storage jobs, 1 the storage round, 2 applying and fixing the storage tries, 3 the account trie
+var v2r_phprev: [u64; 4];
+var v2r_phlast: [u64; 4];
+var v2r_slbatch: u64;             // the sealer plans once this many notes wait (0: every drain)
+var v2r_slwait: u64;              // notes read since its last plan
+var v2r_slplans: u64;
 var v2r_slroots: u64;
 
 fn v2r_sl_mark() -> u64 {
@@ -3362,6 +3371,12 @@ fn v2r_sl_mark() -> u64 {
     v2r_slprev[7] = c7;
     v2r_slprev[8] = c8;
     v2r_slprev[11] = c11;
+    let q = 0;
+    while q < 4 fuel 4 {
+        v2r_phlast[q] = wsub(v2r_rph[q], v2r_phprev[q]);
+        v2r_phprev[q] = v2r_rph[q];
+        q = q + 1;
+    }
     return 0;
 }
 
@@ -3369,6 +3384,24 @@ fn v2r_sl_mark() -> u64 {
     if i < 12 {
         return v2r_sllast[i];
     }
+    if i >= 12 && i < 16 {
+        // ns of the last root's v2r_roots: 12 the ahead wait and planning
+        // the storage jobs, 13 the storage round, 14 applying and fixing the
+        // storage tries, 15 the account trie
+        return v2r_phlast[i - 12];
+    }
+    if i == 16 {
+        // plans the sealer made since it started
+        return v2r_slplans;
+    }
+    return 0;
+}
+
+// The sealer: plan once n notes wait (0: after every drain that read
+// any). Fewer, larger passes plan each hot bucket fewer times; a root's
+// notes are planned by the root anyway (v2r_sl_drain_np).
+@total fn v2r_sl_batch(n: u64) -> u64 {
+    v2r_slbatch = n;
     return 0;
 }
 
@@ -3651,8 +3684,11 @@ fn v2r_fix_all(acct: u64) -> u64 {
     v2r_begin();
     v2r_plan_storage();
     v2r_tpl = wadd(v2r_tpl, wsub(v2r_ns(), tp));
+    let tr1 = v2r_ns();
     v2r_round();
     let ta = v2r_ns();
+    v2r_rph[1] = wadd(v2r_rph[1], wsub(ta, tr1));
+    v2r_rph[0] = wadd(v2r_rph[0], wsub(tr1, tp));
     let g = 0;
     while g < v2r_ng && g < V2R_GCAP fuel V2R_GCAP {
         let ge = v2r_gp(g);
@@ -3686,7 +3722,9 @@ fn v2r_fix_all(acct: u64) -> u64 {
         }
         g = g + 1;
     }
-    v2r_ta = wadd(v2r_ta, wsub(v2r_ns(), ta));
+    let tac = v2r_ns();
+    v2r_ta = wadd(v2r_ta, wsub(tac, ta));
+    v2r_rph[2] = wadd(v2r_rph[2], wsub(tac, ta));
     // the account trie
     v2r_nj = 0;
     v2r_nl = 0;
@@ -3710,6 +3748,7 @@ fn v2r_fix_all(acct: u64) -> u64 {
         v2_acct_n = pf_r64(o2, V2R_OE, 8);
         rlp_copy_from(out, 32, 0, o2, V2R_OE, 16, 32);
     }
+    v2r_rph[3] = wadd(v2r_rph[3], wsub(v2r_ns(), tac));
     v2r_end();
     return 0;
 }

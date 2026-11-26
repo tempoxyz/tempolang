@@ -1699,6 +1699,8 @@ fn main() -> u64 {
         // which roots over final regions of its own (v2r_sl_config)
         v2r_rg_init();
         v2r_sl_config(vd_arg(7, 1));
+        // odd seeds plan in batches of 24 notes (v2r_sl_batch)
+        v2r_sl_batch((seed % 2) * 24);
     }
     // last: vd_arg reads each argument through vd_path
     let file = 0;
