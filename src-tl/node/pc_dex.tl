@@ -88,20 +88,12 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
     dx_pbuf = mmap(128 * DX_PCAP);
     dx_cd = mmap(40 * DX_CD_CAP);
     dx_cd_ix = mmap(16 * DX_CD_CAP);
-    dx_c32(bufaddr(dx_tb) + 0, 0x16c08f8f2c17b3c8, 0x879b3e3cf5efdbdc, 0xdfdbd0fcb3890f9d, 0x3086f470cd601ddd);
-    dx_c32(bufaddr(dx_tb) + 32, 0xc200d837816d02c5, 0xee9bf081cba1a32a, 0xb1482de7a738b41c, 0x0b357186b0b998cd);
-    dx_c32(bufaddr(dx_tb) + 64, 0x37a42d10bbce3e94, 0xe109a6a44e4479f0, 0xee45dd6ecc6ca902, 0x168ea58e01ba32fe);
-    dx_c32(bufaddr(dx_tb) + 96, 0x51fbc4e39b03172a, 0xdeae05359178834e, 0xaf629c3fd6a8a081, 0xdaa4bd36885c0dad);
-    dx_c32(bufaddr(dx_tb) + 128, 0x06ff08ed6b6987bb, 0x7df963009d8b54dc, 0x03988f4e465c0099, 0x24929bb010fe03e7);
-    dx_c32(bufaddr(dx_tb) + 160, 0xaff90cfc97c741e6, 0xd1ffffa62656c16a, 0x763f41dc773055d7, 0xb0c36950a823babf);
-    return 0;
-}
-
-@total @span(p, 32) fn dx_c32(p: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
-    hd_put64be(p, a);
-    hd_put64be(p + 8, b);
-    hd_put64be(p + 16, c);
-    hd_put64be(p + 24, d);
+    np_put32(bufaddr(dx_tb) + 0, 0x16c08f8f2c17b3c8, 0x879b3e3cf5efdbdc, 0xdfdbd0fcb3890f9d, 0x3086f470cd601ddd);
+    np_put32(bufaddr(dx_tb) + 32, 0xc200d837816d02c5, 0xee9bf081cba1a32a, 0xb1482de7a738b41c, 0x0b357186b0b998cd);
+    np_put32(bufaddr(dx_tb) + 64, 0x37a42d10bbce3e94, 0xe109a6a44e4479f0, 0xee45dd6ecc6ca902, 0x168ea58e01ba32fe);
+    np_put32(bufaddr(dx_tb) + 96, 0x51fbc4e39b03172a, 0xdeae05359178834e, 0xaf629c3fd6a8a081, 0xdaa4bd36885c0dad);
+    np_put32(bufaddr(dx_tb) + 128, 0x06ff08ed6b6987bb, 0x7df963009d8b54dc, 0x03988f4e465c0099, 0x24929bb010fe03e7);
+    np_put32(bufaddr(dx_tb) + 160, 0xaff90cfc97c741e6, 0xd1ffffa62656c16a, 0x763f41dc773055d7, 0xb0c36950a823babf);
     return 0;
 }
 

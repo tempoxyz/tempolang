@@ -130,6 +130,15 @@ var np_v: u64;            // 32-byte value scratch
     return 0;
 }
 
+// The 32-byte big-endian constant (a, b, c, d) into p.
+@total @span(p, 32) fn np_put32(p: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
+    hd_put64be(p, a);
+    hd_put64be(p + 8, b);
+    hd_put64be(p + 16, c);
+    hd_put64be(p + 24, d);
+    return 0;
+}
+
 // 20-byte address whose first 4 bytes are hi32, the rest zero (32 allocated).
 @trusted("arena_alloc(32) maps 32 fresh bytes (it halts when full); stores at offsets 0..3") @span(return, 32) fn np_c20(hi32: u64) -> u64 {
     let a = arena_alloc(32);

@@ -43,17 +43,20 @@ var ch_skb: [u8; 32];
 var ch_cib: [u8; 288];   // compute_channel_id_inner's preimage
 var ch_st: u64;          // bufaddr(ch_stb): checked code names ch_stb itself
 var ch_stb: [u8; 32];    // channel state value
-var ch_t_topup: u64;
-var ch_t_cancel: u64;
-var ch_t_closereq: u64;
-var ch_t_settled: u64;
-var ch_t_closed: u64;
-var ch_dom_main: u64;
-var ch_dom_test: u64;
-var ch_vth: u64;
+var ch_tb: [u8; 192];    // event signatures, 32 each at CH_T_*
+const CH_T_TOPUP = 0;
+const CH_T_CANCEL = 1;
+const CH_T_CLOSEREQ = 2;
+const CH_T_SETTLED = 3;
+const CH_T_CLOSED = 4;
+const CH_T_OPENED = 5;
+var ch_evb: [u8; 128];   // an event's four topics
+var ch_db: [u8; 128];    // an event's data (up to 96 bytes)
+var ch_kb: [u8; 96];     // mainnet and testnet domain separators, the voucher typehash
+var ch_dgb: [u8; 96];    // ch_digest's preimages
 var ch_pt: u64;          // resolved payee of open / topUp (20): bufaddr(ch_ptb)
 var ch_ptb: [u8; 32];
-var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
+var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
 
 @once fn ch_init() -> u64 {
     if ch_inited == 1 {
@@ -68,24 +71,22 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     ch_id = bufaddr(ch_idb);
     ch_sk = bufaddr(ch_skb);
     ch_st = bufaddr(ch_stb);
-    ch_t_topup = np_c32(0x2a96f534665f3150, 0x977dd4c35d91373c, 0x74030288edbb3cf8, 0x3c527dd25012364f);
-    ch_t_cancel = np_c32(0x6bbcbc59913c43e5, 0x67847487b95410b0, 0xb65cf253531b1c65, 0x05b21f8359c838fe);
-    ch_t_closereq = np_c32(0xf5a36fc00a96cbb9, 0xcf1f8f59299165e1, 0xd8ffffe94396d829, 0x04b4da524d16bbce);
-    ch_t_settled = np_c32(0x11c4e4c79ad88024, 0x31b44c15047ed1dd, 0xb82fbfc1abd452c7, 0x65f7ee3990df1399);
-    ch_t_closed = np_c32(0x5613aed96d5bf39f, 0x928408dbe1d41434, 0x90b9bb5957eac2dd, 0x8e69b5dc4b2206e6);
-    ch_dom_main = np_c32(0x6465ffa0b0c1e7cf, 0xc1a894ba54d79615, 0xbc06fd7cc9cfec55, 0x8f3df82189d17367);
-    ch_dom_test = np_c32(0xa3aa475070603a80, 0x823360e5a4a0d3b4, 0xfe2cd4e82a109ee3, 0xc21a4640a199688d);
-    ch_t_opened = np_c32(0xdebaba36f0e9c797, 0x8f536fed432d9360, 0xb1f9646d7ca88531, 0xc34c3eae43f154a7);
+    np_put32(bufaddr(ch_tb) + 0, 0x2a96f534665f3150, 0x977dd4c35d91373c, 0x74030288edbb3cf8, 0x3c527dd25012364f);
+    np_put32(bufaddr(ch_tb) + 32, 0x6bbcbc59913c43e5, 0x67847487b95410b0, 0xb65cf253531b1c65, 0x05b21f8359c838fe);
+    np_put32(bufaddr(ch_tb) + 64, 0xf5a36fc00a96cbb9, 0xcf1f8f59299165e1, 0xd8ffffe94396d829, 0x04b4da524d16bbce);
+    np_put32(bufaddr(ch_tb) + 96, 0x11c4e4c79ad88024, 0x31b44c15047ed1dd, 0xb82fbfc1abd452c7, 0x65f7ee3990df1399);
+    np_put32(bufaddr(ch_tb) + 128, 0x5613aed96d5bf39f, 0x928408dbe1d41434, 0x90b9bb5957eac2dd, 0x8e69b5dc4b2206e6);
+    np_put32(bufaddr(ch_tb) + 160, 0xdebaba36f0e9c797, 0x8f536fed432d9360, 0xb1f9646d7ca88531, 0xc34c3eae43f154a7);
+    np_put32(bufaddr(ch_kb), 0x6465ffa0b0c1e7cf, 0xc1a894ba54d79615, 0xbc06fd7cc9cfec55, 0x8f3df82189d17367);
+    np_put32(bufaddr(ch_kb) + 32, 0xa3aa475070603a80, 0x823360e5a4a0d3b4, 0xfe2cd4e82a109ee3, 0xc21a4640a199688d);
     ch_ow = nd_alloc(416);
-    ch_vth = np_c32(0x4730b4b2fe8de522, 0x475e80e010877c5b, 0x58ad10eb07fd0436, 0x615ee123f743bbe8);
+    np_put32(bufaddr(ch_kb) + 64, 0x4730b4b2fe8de522, 0x475e80e010877c5b, 0x58ad10eb07fd0436, 0x615ee123f743bbe8);
     // EIP712_DOMAIN_TYPEHASH, NAME_HASH ("TIP20 Channel Reserve"), VERSION_HASH ("1")
     ch_pt = bufaddr(ch_ptb);
-    ch_dom_buf = nd_alloc(160);
-    hd_copy(ch_dom_buf, np_c32(0x8b73c3c69bb8fe3d, 0x512ecc4cf759cc79, 0x239f7b179b0ffaca, 0xa9a75d522b39400f), 32);
-    hd_copy(ch_dom_buf + 32, np_c32(0x131992c67b15deae, 0x2fea2ee6e0448ff6, 0x217787c4722ce1b4, 0x6fba946132054433), 32);
-    hd_copy(ch_dom_buf + 64, np_c32(0xc89efdaa54c0f20c, 0x7adf612882df0950, 0xf5a951637e0307cd, 0xcb4c672f298b8bc6), 32);
-    hd_zero(ch_dom_buf + 96, 64);
-    hd_copy(ch_dom_buf + 140, ch_a, 20);
+    np_put32(bufaddr(ch_domb), 0x8b73c3c69bb8fe3d, 0x512ecc4cf759cc79, 0x239f7b179b0ffaca, 0xa9a75d522b39400f);
+    np_put32(bufaddr(ch_domb) + 32, 0x131992c67b15deae, 0x2fea2ee6e0448ff6, 0x217787c4722ce1b4, 0x6fba946132054433);
+    np_put32(bufaddr(ch_domb) + 64, 0xc89efdaa54c0f20c, 0x7adf612882df0950, 0xf5a951637e0307cd, 0xcb4c672f298b8bc6);
+    hd_copy(bufaddr(ch_domb) + 140, bufaddr(ch_ab), 20);
     return 0;
 }
 
@@ -339,40 +340,41 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64) ->
     return ch_a;
 }
 
-// Event with topics (sig, ch_id, payer, payee) and n data bytes at data.
-fn ch_emit(sig: u64, payer20: u64, payee20: u64, data: u64, n: u64) -> u64 {
-    let tp = ch_b + 768;
-    hd_copy(tp, sig, 32);
-    hd_copy(tp + 32, ch_id, 32);
+// Event with topics (signature k, ch_id, payer, payee) and n data bytes at
+// data.
+@total @span(payer20, 20, payee20, 20, data, n) @pre(k <= CH_T_OPENED && n <= 192) fn ch_emit(k: u64, payer20: u64, payee20: u64, data: u64, n: u64) -> u64 {
+    let tp = bufaddr(ch_evb);
+    hd_copy(tp, bufaddr(ch_tb) + 32 * k, 32);
+    hd_copy(tp + 32, bufaddr(ch_idb), 32);
     hd_zero(tp + 64, 12);
     hd_copy(tp + 76, payer20, 20);
     hd_zero(tp + 96, 12);
     hd_copy(tp + 108, payee20, 20);
-    return np_emit(ch_a, 4, tp, data, n);
+    return np_emit(bufaddr(ch_ab), 4, tp, data, n);
 }
 
 // The domain separator for the env's chain into out32.
-fn ch_domain(out32: u64) -> u64 {
-    let c = load64(np_env + BE_CHAIN_ID);
+@total @span(out32, 32) fn ch_domain(out32: u64) -> u64 {
+    let c = np_chain;
     if c == 4217 {
-        hd_copy(out32, ch_dom_main, 32);
+        hd_copy(out32, bufaddr(ch_kb), 32);
         return NP_OK;
     }
     if c == 42431 {
-        hd_copy(out32, ch_dom_test, 32);
+        hd_copy(out32, bufaddr(ch_kb) + 32, 32);
         return NP_OK;
     }
     // domain_separator_inner(chain_id): keccak(abi_encode(typehash, name,
     // version, chain_id, address)), unmetered.
-    hd_put64be(ch_dom_buf + 120, c);
-    keccak256(ch_dom_buf, 160, out32);
+    hd_put64be(bufaddr(ch_domb) + 120, c);
+    keccak256(bufaddr(ch_domb), 160, out32);
     return NP_OK;
 }
 
 // get_voucher_digest_inner(ch_id-like id32, cumulative word at cum32) into out32.
-fn ch_digest(id32: u64, cum32: u64, out32: u64) -> u64 {
-    let b = ch_b + 512;
-    hd_copy(b, ch_vth, 32);
+@total @span(id32, 32, cum32, 32) fn ch_digest(id32: u64, cum32: u64, out32: u64) -> u64 {
+    let b = bufaddr(ch_dgb);
+    hd_copy(b, bufaddr(ch_kb) + 64, 32);
     hd_copy(b + 32, id32, 32);
     hd_copy(b + 64, cum32, 32);
     let sh = ch_bw(25);
@@ -655,15 +657,15 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
         return r;
     }
     if had {
-        r = ch_emit(ch_t_cancel, payer, ch_payee(inp), ch_b, 0);
+        r = ch_emit(CH_T_CANCEL, payer, ch_payee(inp), ch_b, 0);
         if r != NP_OK {
             return r;
         }
     }
-    let d = ch_b + 640;
+    let d = bufaddr(ch_db);
     w_to_be(d, 0, add);
     w_to_be(d, 32, dep);
-    r = ch_emit(ch_t_topup, payer, ch_payee(inp), d, 64);
+    r = ch_emit(CH_T_TOPUP, payer, ch_payee(inp), d, 64);
     if r != NP_OK {
         return r;
     }
@@ -697,10 +699,10 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let d = ch_b + 640;
+    let d = bufaddr(ch_db);
     hd_zero(d, 24);
     hd_put64be(d + 24, now + CH_GRACE);
-    r = ch_emit(ch_t_closereq, payer, ch_payee(inp), d, 32);
+    r = ch_emit(CH_T_CLOSEREQ, payer, ch_payee(inp), d, 32);
     np_out_len = 0;
     return r;
 }
@@ -763,11 +765,11 @@ fn ch_settle(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
     }
-    let d = ch_b + 640;
+    let d = bufaddr(ch_db);
     w_to_be(d, 0, cum);
     w_to_be(d, 32, delta);
     w_to_be(d, 64, cum);
-    r = ch_emit(ch_t_settled, payer, payee, d, 96);
+    r = ch_emit(CH_T_SETTLED, payer, payee, d, 96);
     np_out_len = 0;
     return r;
 }
@@ -857,11 +859,10 @@ fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // ChannelClosed(id, payer, payee; settledToPayee, refundedToPayer).
-fn ch_closed_ev(payer20: u64, payee20: u64, settled: u64, refund: u64) -> u64 {
-    let d = ch_b + 640;
-    w_to_be(d, 0, settled);
-    w_to_be(d, 32, refund);
-    let r = ch_emit(ch_t_closed, payer20, payee20, d, 64);
+@total @span(payer20, 20, payee20, 20) fn ch_closed_ev(payer20: u64, payee20: u64, settled: u64, refund: u64) -> u64 {
+    w_to_be(bufaddr(ch_db), 0, settled);
+    w_to_be(bufaddr(ch_db), 32, refund);
+    let r = ch_emit(CH_T_CLOSED, payer20, payee20, bufaddr(ch_db), 64);
     np_out_len = 0;
     return r;
 }
@@ -920,11 +921,11 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
 }
 
 // State words (settled, deposit, closeRequestedAt) of ch_st at out.
-fn ch_state_out(out: u64) -> u64 {
+@total @span(out, 96) fn ch_state_out(out: u64) -> u64 {
     hd_zero(out, 96);
-    hd_copy(out + 20, ch_st + 20, 12);
-    hd_copy(out + 52, ch_st + 8, 12);
-    hd_copy(out + 92, ch_st + 4, 4);
+    hd_copy(out + 20, bufaddr(ch_stb) + 20, 12);
+    hd_copy(out + 52, bufaddr(ch_stb) + 8, 12);
+    hd_copy(out + 92, bufaddr(ch_stb) + 4, 4);
     return 0;
 }
 
@@ -941,7 +942,6 @@ const CH_E_NO_CTX = 0x102f04a9;
 const CH_E_EXISTS = 0x0ec0f149;
 const CH_CODEBUG = 0;     // 1: CO/COR lines per open (tests/node/chan)
 
-var ch_t_opened: u64;
 var ch_ow: u64;          // 7 id words (224) + event data (192)
 
 // write_channel_state_spending_credit(payer, ch_id slot ch_sk, ch_st).
@@ -1151,7 +1151,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
     hd_copy(d + 96, np_arg(inp, 4), 32);
     hd_copy(d + 128, ctx, 32);
     hd_copy(d + 160, np_arg(inp, 3), 32);
-    r = ch_emit(ch_t_opened, caller20, payee, d, 192);
+    r = ch_emit(CH_T_OPENED, caller20, payee, d, 192);
     if r != NP_OK {
         return r;
     }
