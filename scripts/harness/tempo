@@ -48,6 +48,8 @@
 #   TL_SPLITVAL               defaults to 1 for a disk2 bundle (bin/DATADIR_V2)
 #   TL_V3_PF, TL_V3_PF_BLK    default to 1 and 0 for a v2 bundle (disk3's admission prefetch)
 #   TL_V2_PREWRITE            defaults to 1 for a v2 bundle: a fresh WAL pre-written
+#   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
+#                             pack.sh with PIPE_PROPOSE=1)
 #   --tl.dry-run              print the argv and node input, do not start
 set -euo pipefail
 
@@ -311,6 +313,10 @@ run_node() {
   # the binary's default stays 0, so tests are unchanged.
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF:-}" ]; then export TL_V3_PF=1; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF_BLK:-}" ]; then export TL_V3_PF_BLK=0; fi
+  # a pipelined bundle (bin/PIPE, pack.sh PIPE_PROPOSE=1) proposes through
+  # node/pipe.tl unless TL_PIPE says otherwise (TL_PIPE=0: the same binary
+  # on the default path)
+  if [ -f "$H/bin/PIPE" ] && [ -z "${TL_PIPE:-}" ]; then export TL_PIPE=1; fi
   exec "${argv[@]}" < "$input"
 }
 
