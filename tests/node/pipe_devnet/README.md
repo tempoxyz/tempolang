@@ -28,11 +28,13 @@ The header of run.sh lists every step, check and knob. Files:
 The validator under test is VAL (an ELF from scripts/node-devnet/build-validator.sh,
 or a scripts/harness/pack.sh bundle, whose bin/DATADIR_V2 makes it disk2);
 VAL_ENV is passed to it, so the same script runs a pipelined build
-(VAL_ENV="TL_PIPE=1" or whatever switch the pipeline reads) and the
+(VAL_ENV="TL_PIPE=1"; TL_PIPE_TS=<ms> and TL_PIPE_REFUSE=<k> are its test knobs; its PP lines are ignored, P lines' t= still counted) and the
 non-pipelined one. REF (the verifier) stays main's STATE_FILES=full validator
 unless set. For example, with agent B's and A's branches built:
 
-    STATE_FILES=disk2 sh scripts/node-devnet/build-validator.sh seed/tlc /tmp/pipe-disk2
+    # w3/prop: build switch PIPE_PROPOSE=1 (PIPE_ST picks the store file), runtime switch TL_PIPE=1
+    PIPE_PROPOSE=1 STATE_FILES=disk2 sh scripts/node-devnet/build-validator.sh seed/tlc /tmp/pipe-disk2
+    PIPE_PROPOSE=1 STATE_FILES=full sh scripts/node-devnet/build-validator.sh seed/tlc /tmp/pipe-full
     VAL=/tmp/pipe-disk2 VAL_ENV="TL_PIPE=1" CANARY=1 bash tests/node/pipe_devnet/run.sh
     VAL=/tmp/pipe-disk2 bash tests/node/pipe_devnet/run.sh     # same binary, pipeline off
     VAL=/tmp/pipe-full VAL_STATE=full VAL_ENV="TL_PIPE=1" bash tests/node/pipe_devnet/run.sh   # the full-mode fake
