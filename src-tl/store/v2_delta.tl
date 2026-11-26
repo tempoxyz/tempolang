@@ -96,6 +96,7 @@ var v2l_appends: u64;
 var v2l_canary: u64;              // 1: v2l_leaves merges the layers one by one;
                                   // 2: the union forgets wipes (must be caught)
 var v2l_hits: u64;
+var v2l_veiled: u64;              // 1: the top layer is hidden (v2l_veil)
 
 @total fn v2l_halt(code: u64) -> u64 {
     exit(code);
@@ -254,7 +255,7 @@ fn v2l_minpin() -> u64 {
 
 // The node's view, published under the seqlock.
 fn v2l_publish() -> u64 {
-    if v2l_ctl == 0 || v2l_mine() == 0 {
+    if v2l_ctl == 0 || v2l_mine() == 0 || v2l_veiled == 1 {
         return 0;
     }
     let sq = v2l_cr(0);
@@ -390,6 +391,22 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
     return 0;
 }
 var v2l_vadds: u64;               // views a reader took by merging only the appended layers
+
+// Of the published view's first n layers, how many have ids below lim
+// (ids rise with the position).
+fn v2l_view_below(n: u64, lim: u64) -> u64 {
+    if lim == V2_NONE {
+        return n;
+    }
+    let k = n;
+    if k > V2L_LCAP {
+        k = V2L_LCAP;
+    }
+    while k > 0 && v2l_cr(V2L_IDS + 8 * (k - 1)) >= lim fuel V2L_LCAP {
+        k = k - 1;
+    }
+    return k;
+}
 
 // The published view's words (a reader copies them under the seqlock).
 fn v2l_view_seq() -> u64 {
@@ -554,6 +571,41 @@ fn v2l_promote() -> u64 {
     }
     v2l_fin = v2l_fin + 1;
     v2l_publish();
+    return 0;
+}
+
+// --- a veiled top layer -----------------------------------------------------------
+
+// The top layer hidden from this process's reads and shown again
+// (store/v2_wal.tl v2_root_waiting: a batch kept before its root, rooted
+// here over the layers below it, as a sealer's view takes them). Nothing
+// is published while it is hidden, so readers keep the node's view; the
+// union is rebuilt at its next use, and the layer merged back into it
+// when that happened while it was hidden.
+
+fn v2l_veil() -> u64 {
+    if v2l_veiled == 1 || v2l_n == 0 || v2l_n <= v2l_fin {
+        return v2l_halt(V2L_HALT + 3);
+    }
+    v2l_n = v2l_n - 1;
+    v2lu_stale = 1;
+    v2l_it_on = 0;
+    v2l_ai_on = 0;
+    v2l_veiled = 1;
+    return 0;
+}
+
+fn v2l_unveil() -> u64 {
+    if v2l_veiled == 0 || v2l_n >= V2L_LCAP {
+        return v2l_halt(V2L_HALT + 3);
+    }
+    v2l_veiled = 0;
+    v2l_n = v2l_n + 1;
+    v2l_it_on = 0;
+    v2l_ai_on = 0;
+    if v2lu_stale == 0 {
+        return v2lu_add(v2l_n - 1);
+    }
     return 0;
 }
 

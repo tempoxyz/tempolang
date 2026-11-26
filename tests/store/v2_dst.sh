@@ -31,7 +31,15 @@
 # U with every keep's root changes exported, undone and imported again
 # (store/v2_wal.tl v2_seg_export, v2_keep_import: a root made by another
 # process); canary 40 (the import drops the accounts' rooted fields) runs
-# in it.
+# in it. Mode w is U with every block kept before its root and given it
+# after (v2_keep_defer, v2_keep_attach). Modes p and P (P: V's power loss)
+# are the pipelined node's store (node/state_disk2_pipe.tl): blocks kept
+# before their roots, the next block staged over the waiting layer, its root
+# made as the sealer makes it (v2_root_waiting: the layer veiled, its batch
+# restaged from it) before or after the finalizations and merges that
+# follow, some exports refused, and attached; every root against mpt_mem,
+# reads and storage roots through the waiting layer; canary 41 (the waiting
+# layer rooted with it in view) runs in p.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -56,7 +64,7 @@ if [ -n "${ONE:-}" ]; then
 fi
 fail=0
 runs=0
-for m in d c x D C X U V u w; do
+for m in d c x D C X U V u w p P; do
     s=1
     while [ $s -le $SEEDS ]; do
         for b in 0 4 2; do
@@ -83,7 +91,7 @@ echo "v2_dst runs=$runs"
 base=${TL_V2DST_BASE:-$(( ( $(printf '%d' 0x$(git rev-parse --short=7 HEAD 2>/dev/null || date +%j)) % 900000 ) + 100 ))}
 echo "v2_dst rotating seeds from $base"
 rot=0
-for m in U V u w D C X; do
+for m in U V u w p P D C X; do
     k=8
     case $m in D|C|X) k=2 ;; esac
     i=0
@@ -139,13 +147,14 @@ while [ $o -le 64 ]; do
     o=$((o + 1))
 done
 echo "v2_dst every-op runs=$swept"
-for c in 1 2 3 4 11 12 13 14 17 18 20 22 40; do
+for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41; do
     m=c
     [ $c -gt 10 ] && m=C
     [ $c -gt 16 ] && m=U
     [ $c = 20 ] && m=C
     [ $c -gt 20 ] && m=D
     [ $c = 40 ] && m=u
+    [ $c = 41 ] && m=p
     s=1; caught=0
     while [ $s -le 40 ] && [ $caught = 0 ]; do
         last=$(run "$T/v2_dst" $m $s 120 2 0 $c 2>&1 | tail -n 1)
