@@ -15,5 +15,10 @@ export STATE_FILES
 HEAD="$S/rt.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 NBP="$S/drivers/node_build_prop.tl"
-[ "${PIPE_PROPOSE:-0}" = 1 ] && NBP="$S/node/pipe.tl ${PIPE_ST:-$S/node/pipe_st_full.tl} $S/drivers/node_build_pipe.tl"
+# the store interface: the in-memory fake for STATE_FILES=full only; a disk
+# store (sources.sh SF_DISK != 0) links its own pp_st_* (disk2:
+# node/state_disk2.tl and state_disk2_pipe.tl), so the fake would clash
+PST=${PIPE_ST-}
+[ -n "$PST" ] || [ "${SF_DISK:-0}" != 0 ] || PST="$S/node/pipe_st_full.tl"
+[ "${PIPE_PROPOSE:-0}" = 1 ] && NBP="$S/node/pipe.tl $PST $S/drivers/node_build_pipe.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/vpx.tl $S/node/vt_cert_none.tl $S/node/val_rpc_none.tl $S/drivers/node_build.tl $NBP -o "$O"

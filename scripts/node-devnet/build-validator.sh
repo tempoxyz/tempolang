@@ -11,6 +11,7 @@
 # env: as src-tl/node/sources.sh (CRYPTO_DIR, STORE_DIR, EXEC_DIR, ...);
 # PIPE_PROPOSE=1 links the pipelined propose (node/pipe.tl, its store
 # interface PIPE_ST, default node/pipe_st_full.tl, the in-memory test fake,
+# for STATE_FILES=full only (a disk store links its own pp_st_*),
 # and node/pipe_glue.tl; on at run time with TL_PIPE=1) where the default
 # build links node/val_glue_prop.tl, val_glue.tl's last function (the
 # glue's vgl_vt_node_propose), concatenated with val_glue.tl with no
@@ -36,7 +37,12 @@ DP=""
   DP="$DP $S/$x"
 done
 VGP="$S/node/val_glue_prop.tl"
-[ "${PIPE_PROPOSE:-0}" = 1 ] && VGP="$S/node/pipe.tl ${PIPE_ST:-$S/node/pipe_st_full.tl} $S/node/pipe_glue.tl"
+# the store interface: the in-memory fake for STATE_FILES=full only; a disk
+# store (sources.sh SF_DISK != 0) links its own pp_st_* (disk2:
+# node/state_disk2.tl and state_disk2_pipe.tl), so the fake would clash
+PST=${PIPE_ST-}
+[ -n "$PST" ] || [ "${SF_DISK:-0}" != 0 ] || PST="$S/node/pipe_st_full.tl"
+[ "${PIPE_PROPOSE:-0}" = 1 ] && VGP="$S/node/pipe.tl $PST $S/node/pipe_glue.tl"
 SD2=$(mktemp -d)
 HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
