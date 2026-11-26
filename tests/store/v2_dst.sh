@@ -56,7 +56,7 @@ if [ -n "${ONE:-}" ]; then
 fi
 fail=0
 runs=0
-for m in d c x D C X U V u; do
+for m in d c x D C X U V u w; do
     s=1
     while [ $s -le $SEEDS ]; do
         for b in 0 4 2; do
@@ -83,7 +83,7 @@ echo "v2_dst runs=$runs"
 base=${TL_V2DST_BASE:-$(( ( $(printf '%d' 0x$(git rev-parse --short=7 HEAD 2>/dev/null || date +%j)) % 900000 ) + 100 ))}
 echo "v2_dst rotating seeds from $base"
 rot=0
-for m in U V u D C X; do
+for m in U V u w D C X; do
     k=8
     case $m in D|C|X) k=2 ;; esac
     i=0
