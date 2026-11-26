@@ -121,6 +121,10 @@ var r3_live: u64;         // units in use
 //   records of R3_XE bytes from @64
 // acc: the account trie's 16 slot summaries, parity q at R3_AOFF + q * 2048
 // roots: block N's root at R3_OOFF + (N % 64) * 64: N + 1 @0 | root @8
+// storage roots: worker w, parity q at R3_SOFF + (2 w + q) * R3_SRB: count
+//   @0 | full @8 | block + 1 @16, records of R3_SRE bytes from @64: hashed
+//   owner 32 @0 | storage root 32 @32 | exists @64 (every account a
+//   worker's phase 2 wrote: r3_sroot_n / r3_sroot_get)
 const R3_CTLB = 16384;
 const R3_RE = 128;        // kind @0 | aux @8 | key A 32 @16 | key B 32 @48 | value 32 @80 | cc 32 @... (ACCT2)
 const R3_RCAP = 65536;
@@ -132,7 +136,11 @@ const R3_XB = 8388672;    // 64 + R3_XCAP * R3_XE
 const R3_XOFF = 134234112; // R3_ROFF + 16 * R3_RB
 const R3_AOFF = 402671616; // R3_XOFF + 32 * R3_XB
 const R3_OOFF = 402675712; // R3_AOFF + 4096
-const R3_SHB = 402679808;  // R3_OOFF + 4096
+const R3_SOFF = 402679808; // R3_OOFF + 4096
+const R3_SRE = 72;
+const R3_SRCAP = 65536;
+const R3_SRB = 4718656;    // 64 + R3_SRCAP * R3_SRE
+const R3_SHB = 553676800;  // R3_SOFF + 32 * R3_SRB
 
 // ring record kinds
 const R3_R_SLOT = 1;
@@ -2456,6 +2464,81 @@ var r3_xs: [u8; 2048];
     return 0;
 }
 
+// ---- storage roots out: every account a block's phase 2 wrote ----
+
+const R3_SR_NONE = 18446744073709551615;
+
+// Every storage-root area's header zeroed (a restart: no block's records).
+@total fn r3_sroot_clear() -> u64 {
+    let x = 0;
+    while x < 32 fuel 32 {
+        let so = R3_SOFF + x * R3_SRB;
+        r3_shw(so, 0);
+        r3_shw(so + 8, 0);
+        r3_shw(so + 16, 0);
+        x = x + 1;
+    }
+    return 0;
+}
+
+// Worker v's storage-root area for parity q.
+@total fn r3_soff(v: u64, q: u64) -> u64 {
+    return R3_SOFF + (2 * (v & 15) + (q & 1)) * R3_SRB;
+}
+
+var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
+
+// One record: root block rb's owner, the 32-byte storage root at sr, exists.
+@span(sr, 32) fn r3_sroot_out(so: u64, rb: u64, sr: u64, ex: u64) -> u64 {
+    let n = r3_shr(so);
+    if n >= R3_SRCAP {
+        return r3_shw(so + 8, 1);
+    }
+    let rec = mpt_sl(r3_sh(), R3_SHB, wadd(so, 64 + R3_SRE * n), R3_SRE);
+    r3_kstore(rb, rec);
+    rlp_copy_from(rec, R3_SRE, 32, sr, 32, 0, 32);
+    store64(rec + 64, ex);
+    return r3_shw(so, n + 1);
+}
+
+// The parent, after r3_root(bn) and before block bn + 2 closes: the
+// number of storage-root records of block bn (every account its writes
+// changed; R3_SR_NONE when the records are gone or one worker's overflowed).
+@total fn r3_sroot_n(bn: u64) -> u64 {
+    let tot = 0;
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let so = r3_soff(w, bn & 1);
+        if r3_shr(so + 16) != wadd(bn, 1) || r3_shr(so + 8) != 0 {
+            return R3_SR_NONE;
+        }
+        tot = wadd(tot, r3_shr(so));
+        w = w + 1;
+    }
+    return tot;
+}
+
+// Record k of block bn: the hashed owner to owner32, the storage root to
+// root32; 1 when the account exists, 0 when it was deleted, R3_SR_NONE when k
+// is past the records.
+@span(owner32, 32, root32, 32) fn r3_sroot_get(bn: u64, k: u64, owner32: u64, root32: u64) -> u64 {
+    let rem = k;
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let so = r3_soff(w, bn & 1);
+        let n = r3_shr(so);
+        if rem < n && rem < R3_SRCAP {
+            let rec = mpt_sl(r3_sh(), R3_SHB, wadd(so, 64 + R3_SRE * rem), R3_SRE);
+            rlp_copy_from(owner32, 32, 0, rec, R3_SRE, 0, 32);
+            rlp_copy_from(root32, 32, 0, rec, R3_SRE, 32, 32);
+            return load64(rec + 64);
+        }
+        rem = wsub(rem, n);
+        w = w + 1;
+    }
+    return R3_SR_NONE;
+}
+
 // Phase 2: the accounts of this worker's nibbles.
 var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
 
@@ -2486,7 +2569,10 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
         }
         v = v + 1;
     }
-    // the account leaves
+    // the account leaves (each one's storage root exported for the caller)
+    let so0 = r3_soff(r3_w, q);
+    r3_shw(so0, 0);
+    r3_shw(so0 + 8, 0);
     let i = 0;
     while i < r3_nal && i < R3_TCAP fuel 1048576 {
         let rb2 = r3_al[i];
@@ -2518,8 +2604,10 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
                 }
             }
             let vl = r3_acct_enc(r3_g(rb2, 9));
+            r3_sroot_out(so0, rb2, bufaddr(r3_dg), 1);
             r3_put(1, vl);
         } else if (f & R3_A_WIPED) != 0 {
+            r3_sroot_out(so0, rb2, bufaddr(r3_eroot), 0);
             r3_del(1);
         } else if (f & R3_A_STOR) != 0 {
             let lf2 = r3_get(1);
@@ -2532,6 +2620,7 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
             let vl2 = r3_vlen(lf2);
             rlp_copy_from(bufaddr(r3_vb), 256, 0, r3_pool(), R3_PB, r3_bo(lf2, R3_B_VAL), vl2);
             rlp_copy_from(bufaddr(r3_vb), 256, so2, bufaddr(r3_dg), 32, 0, 32);
+            r3_sroot_out(so0, rb2, bufaddr(r3_dg), 1);
             j = 0;
             while j < 4 fuel 4 {
                 r3_kw[j] = r3_g(rb2, 1 + j);
@@ -2555,6 +2644,7 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
         }
         n = n + 1;
     }
+    r3_shw(so0 + 16, wadd(r3_blk_q, 1));
     r3_s(1, R3_W_XM, 0);
     let ao = R3_AOFF + 2048 * (q & 1);
     n = 0;
@@ -2619,6 +2709,7 @@ session R3Close {
 
 fn r3_close_p1(q: u64, bn: u64) -> R3Flushed {
     r3_ct[0] = r3s_now();
+    r3_blk_q = bn;
     r3_phase1(q);
     r3_ct[1] = r3s_now();
     r3_shw(1024 * (r3_w & 15) + 192, wadd(bn, 1));
@@ -2978,7 +3069,8 @@ var r3_wkk: [u64; 64];
             r3_shw(r3_xoff(x, 1), 0);
             x = x + 1;
         }
-        pf_zero(mpt_sl(r3_sh(), R3_SHB, R3_AOFF, R3_SHB - R3_AOFF), R3_SHB - R3_AOFF);
+        pf_zero(mpt_sl(r3_sh(), R3_SHB, R3_AOFF, R3_SOFF - R3_AOFF), R3_SOFF - R3_AOFF);
+        r3_sroot_clear();
     }
     r3_started = 1;
     let w = 0;

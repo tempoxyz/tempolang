@@ -792,6 +792,43 @@ var r_t: u64;
     return n;
 }
 
+// ---- the storage roots r3 exports (r3_sroot_n / r3_sroot_get) ----
+
+var d_so: [u8; 32];
+var d_sroot: [u8; 32];
+var d_nsr: u64;           // records checked
+
+// Every storage-root record of block bn against the model (d_ref_root just
+// computed the storage roots of the existing accounts): 0, or the number of
+// records that differ.
+@total fn d_check_sroots(bn: u64) -> u64 {
+    let n = r3_sroot_n(bn);
+    if n > 1048576 {
+        return 1;
+    }
+    let bad = 0;
+    let k = 0;
+    while k < n && k < 1048576 fuel 1048576 {
+        let ex = r3_sroot_get(bn, k, bufaddr(d_so), bufaddr(d_sroot));
+        let a = 0;
+        let found = DA;
+        while a < d_na && a < DA fuel 1024 {
+            if pf_cmp(d_k(a), bufaddr(d_so)) == 1 {
+                found = a;
+            }
+            a = a + 1;
+        }
+        if found == DA || ex > 1 || ex != d_ae[found % DA] {
+            bad = wadd(bad, 1);
+        } else if ex == 1 && pf_cmp(bufaddr(d_sroot), d_sr(found)) != 1 {
+            bad = wadd(bad, 1);
+        }
+        d_nsr = wadd(d_nsr, 1);
+        k = k + 1;
+    }
+    return bad;
+}
+
 // ---- the run ----
 
 // One random operation of a block, in the model and the engine.
@@ -1016,7 +1053,11 @@ fn main() -> u64 {
                 d_print(seed, r, blocks, total, ok, wadd(bad, 1), n, e);
                 return 3;
             }
-            if pf_cmp(bufaddr(d_got), mpt_sl(bufaddr(d_exp), 2048, 32 * ((wadd(bn, rd)) % 64), 32)) != 1 {
+            let sbad = 0;
+            if lag == 0 {
+                sbad = d_check_sroots(wadd(bn, rd));
+            }
+            if sbad != 0 || pf_cmp(bufaddr(d_got), mpt_sl(bufaddr(d_exp), 2048, 32 * ((wadd(bn, rd)) % 64), 32)) != 1 {
                 bad = wadd(bad, 1);
                 if first == DNONE {
                     first = rd;
@@ -1050,18 +1091,18 @@ fn main() -> u64 {
     return 0;
 }
 
-var d_words: [u8; 120] = "r3_dst seed=| R=| blocks=| ops=| ok=| bad=| first_bad=| accounts=| slots=| provider_calls=| w0_hashes=|";
+var d_words: [u8; 136] = "r3_dst seed=| R=| blocks=| ops=| ok=| bad=| first_bad=| accounts=| slots=| provider_calls=| w0_hashes=| sroots=|";
 
 fn d_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 120 && w < k fuel 120 {
+    while i < 136 && w < k fuel 136 {
         if d_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 120 && d_words[i] != '|' fuel 120 {
+    while i < 136 && d_words[i] != '|' fuel 136 {
         put(d_words[i]);
         i = i + 1;
     }
@@ -1095,6 +1136,8 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
     put_num(d_calls);
     d_word(10);
     put_num(hs);
+    d_word(11);
+    put_num(d_nsr);
     put(10);
     flush();
     return 0;
