@@ -786,6 +786,15 @@ if [ -f tests/node/state_disk2/run.sh ] && grp disk && want state_disk && comman
   took disk
 fi
 
+# disk3's admission-side key derivation (src-tl/node/state_disk3_pf.tl)
+# against every read the executor makes building txgen tip20 blocks
+# (tests/node/v3_pf_keys/run.sh: the offline builder with a tracing state
+# front); needs jq for the builder's genesis.
+if [ -f tests/node/v3_pf_keys/run.sh ] && grp disk && want v3_pf_keys && command -v jq > /dev/null; then
+  if sh tests/node/v3_pf_keys/run.sh > "$T/v3_pf_keys.log" 2>&1; then ok "v3_pf_keys ($(tail -n 1 "$T/v3_pf_keys.log"))"; else bad v3_pf_keys "$(tail -n 3 "$T/v3_pf_keys.log" | tr '\n' ' ' | cut -c1-300)"; fi
+  took v3_pf_keys
+fi
+
 echo "times:$times"
 echo "summary: $pass passed, $fail failed"
 [ $((pass + fail)) -gt 0 ] || { echo "no tests ran (GROUP=${GROUP:-} SHARD=${SHARD:-} ONLY=${ONLY:-})"; exit 1; }
