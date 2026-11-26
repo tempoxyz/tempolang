@@ -2851,12 +2851,20 @@ fn tp_bat_ent(e: u64) -> u64 {
     }
     let k32 = tp_mbb() + 64;
     let v32 = tp_mbb() + 96;
+    let hk = 0;
+    if tp_hk_off == 0 && px_rec == 0 && px_div == 0 {
+        hk = 1;
+    }
     q = 0;
     while q < nsto fuel SX_MAXS {
+        if hk == 1 && q % TP_HK_W == 0 {
+            tp_hk_fill(lists, nsto, el, origp, q);
+        }
         let e = q;
         if lists == 1 {
             e = span_ld64(el, nsto, q);
         }
+        let qi = q;
         q = q + 1;
         if e >= SX_MAXS {
             rt_fatal(99); return 0;
@@ -2873,10 +2881,98 @@ fn tp_bat_ent(e: u64) -> u64 {
             if ai >= SX_MAXA {
                 rt_fatal(99); return 0;
             }
+            if hk == 1 {
+                tp_hk_offer(qi);
+            }
             px_sstore(tp_addr20(acct_addr(ai), 0), k32, v32);
         }
     }
     return IF_OK;
+}
+
+// ---- new slots' trie keys, hashed ahead (tp_hk) ---------------------------
+// A store that keeps a record per slot hashes a new slot's key for its trie
+// when it makes the record (store/state.tl st_smk: keccak256 of the 32-byte
+// key), one at a time as tp_wb_run writes the slots. tp_wb_run instead
+// hashes, TP_HK_W entries ahead, the keys of the slots it will write whose
+// starting value is zero (the ones the node most likely holds no record of
+// yet), eight at once (crypto/keccak.tl keccak256_many: the same digests as
+// keccak256), and offers each key with its hash right before writing it
+// (state_hslot_offer). The store takes the hash only for the key it was
+// offered with, so a slot it already holds, or one never offered, costs at
+// most a hash nobody uses, never a different result. Off while recording or
+// replaying a TL_PAR block (px_rec, px_div), and for the process once a
+// backend answers an offer with 0 (it takes none).
+const TP_HK_W = 256;
+const TP_HK_BB = 16384;          // TP_HK_W * 64: entry j's key (64j ..), its hash (64j + 32 ..)
+var tp_hk_kb: [u8; 16384];
+var tp_hk_f: [u8; 256];          // 1: the window's entry j was hashed
+var tp_hk_s: [u8; 2048];         // keccak256_many's arrays: TP_HK_W words each
+var tp_hk_l: [u8; 2048];
+var tp_hk_d: [u8; 2048];
+var tp_hk_q0: u64;               // the window's first entry (an index into tp_wb_run's list)
+var tp_hk_off: u64;              // 1: the backend takes no offer
+var tp_hk_n: u64;                // stats: hashes offered
+
+// The window of tp_wb_run's entries q0 .. q0 + TP_HK_W (its arguments as it
+// got them): each new slot's key and hash.
+@pre(nsto <= SX_MAXS && origp <= TP_PTR_MAX) fn tp_hk_fill(lists: u64, nsto: u64, el: u64, origp: u64, q0: u64) -> u64 {
+    tp_hk_q0 = q0;
+    let kb = bufaddr(tp_hk_kb);
+    let m = 0;
+    let j = 0;
+    while j < TP_HK_W fuel TP_HK_W {
+        tp_hk_f[j] = 0;
+        let q = wadd(q0, j);
+        if q < nsto {
+            let e = q;
+            if lists == 1 {
+                e = span_ld64(el, nsto, q);
+            }
+            if e < SX_MAXS && m < TP_HK_W {
+                let a = sx_ent(e);
+                let o = a + 72;
+                if origp != 0 {
+                    o = origp + 32 * e;
+                }
+                if w_eq(a + 40, o) == 0 && w_is_zero(o) == 1 {
+                    let k = mem_sl(kb, TP_HK_BB, 64 * j, 64);
+                    w_to_be(k, 0, a + 8);
+                    span_st64(bufaddr(tp_hk_s), TP_HK_W, m, k);
+                    span_st64(bufaddr(tp_hk_l), TP_HK_W, m, 32);
+                    span_st64(bufaddr(tp_hk_d), TP_HK_W, m, k + 32);
+                    tp_hk_f[j] = 1;
+                    m = m + 1;
+                }
+            }
+        }
+        j = j + 1;
+    }
+    if m > 0 {
+        keccak256_many(m, bufaddr(tp_hk_s), bufaddr(tp_hk_l), bufaddr(tp_hk_d));
+    }
+    return 0;
+}
+
+// Right before tp_wb_run writes the slot of its entry q: the key and hash
+// tp_hk_fill made for it, offered to the store.
+fn tp_hk_offer(q: u64) -> u64 {
+    if q < tp_hk_q0 {
+        return 0;
+    }
+    let j = q - tp_hk_q0;
+    if j >= TP_HK_W {
+        return 0;
+    }
+    if tp_hk_f[j] != 1 {
+        return 0;
+    }
+    let k = mem_sl(bufaddr(tp_hk_kb), TP_HK_BB, 64 * j, 64);
+    if state_hslot_offer(mem_sl(k, 64, 0, 32), mem_sl(k, 64, 32, 32)) == 0 {
+        tp_hk_off = 1;
+    }
+    tp_hk_n = wadd(tp_hk_n, 1);
+    return 0;
 }
 
 // ---- per-block write-back (import.tl, a follower's sequential import) ----

@@ -809,6 +809,12 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return d3s_sput(s, val32);
 }
 
+// The write-back's trie-key offer (exec/tempo.tl tp_hk): not taken here
+// (0, so the write-back stops hashing ahead).
+@total @span(k32, 32, h32, 32) fn bk_state_hslot_offer(k32: u64, h32: u64) -> u64 {
+    return 0;
+}
+
 // 1 when entry e exists with exactly this code.
 @span(code, code_len) fn d3_code_same(e: u64, code: u64, code_len: u64) -> u64 {
     let b = bufaddr(d3_ab2);
