@@ -10,7 +10,8 @@
 #   file=    the file under src-tl/ the bug goes back into
 #   edit=    a perl -0pe expression applied to that file; it must change it
 #   build=   validator (scripts/node-devnet/build-validator.sh, the node that
-#            runs), follow (scripts/node-follow/build.sh: the live
+#            runs), validator_pipe (the same with PIPE_PROPOSE=1: the
+#            pipelined propose's files), follow (scripts/node-follow/build.sh: the live
 #            follower), files:NAME (src-tl/tests/NAME.files, in order) or
 #            list:PATH (a list of repo-relative paths, such as
 #            src-tl/witness_fix/sources.list)
@@ -74,6 +75,8 @@ compile() {
   case $2 in
     validator)
       (cd "$1" && KEEP_SRC="$3.src" sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$3") > "$3.log" 2>&1 ;;
+    validator_pipe)
+      (cd "$1" && PIPE_PROPOSE=1 KEEP_SRC="$3.src" sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$3") > "$3.log" 2>&1 ;;
     follow)
       (cd "$1" && KEEP_SRC="$3.src" TL0C="$TL0C" sh "$ROOT/scripts/node-follow/build.sh" "$ROOT/tests/crypto/tlc.sh" "$3") > "$3.log" 2>&1 ;;
     files:*)
