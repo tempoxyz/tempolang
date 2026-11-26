@@ -52,7 +52,7 @@ GENESIS=${GENESIS:-tests/node/val_full/genesis.json.gz}; SIGNERS=${SIGNERS:-$(np
 W=${W:-$HOME/.cache/tl-build-bench}; TLC=${TLC:-tests/crypto/tlc.sh}; CHECK=${CHECK:-0}; PIPE=${PIPE:-0}; SEAL=${SEAL:-1}; BH=${BH:-0}
 MIX=${MIX:-1}; set -- $MIX 0 0 0 0 0 0; MIX6="$1 $2 $3 $4 $5 $6"; VALID=${VALID:-3600}
 mkdir -p "$W"
-SRC=$(cat src-tl/drivers/node_build.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl | sha256sum | cut -c1-12)
+SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl | sha256sum | cut -c1-12)
 B=$W/bin-$SRC; mkdir -p "$B"
 one() { # one <out> <files under src-tl>
   o=$1; shift
@@ -61,8 +61,11 @@ one() { # one <out> <files under src-tl>
 }
 one "$B/keys" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
 one "$B/load" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
-[ -x "$B/nb" ] || sh scripts/node-build/build.sh "$TLC" "$B/nb" > /dev/null
-if [ "$CHECK" = 1 ] && [ ! -x "$B/val" ]; then sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$B/val" > /dev/null; fi
+# PIPE_PROPOSE=1: the builder with the pipelined propose (scripts/node-build/build.sh;
+# on with TL_PIPE=1), checked by the default validator
+NB=$B/nb; [ "${PIPE_PROPOSE:-0}" = 1 ] && NB=$B/nb-pp
+[ -x "$NB" ] || sh scripts/node-build/build.sh "$TLC" "$NB" > /dev/null
+if [ "$CHECK" = 1 ] && [ ! -x "$B/val" ]; then env -u PIPE_PROPOSE sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$B/val" > /dev/null; fi
 case $GENESIS in *.gz) gzip -dc "$GENESIS" > "$W/genesis.json" ;; *) cp "$GENESIS" "$W/genesis.json" ;; esac
 # BH: two contracts in the genesis that read block hashes, each storing the
 # hash it read in its slot 0 and logging it, at depth slot2 + amount % slot1
@@ -109,12 +112,12 @@ if [ ! -s "$IN" ]; then
 fi
 TS=; [ -n "${TASKSET:-}" ] && TS="taskset -c $TASKSET"
 [ "$PAR" -gt 0 ] && TS="env TL_PAR=$PAR $TS"
-$TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" 0 "$SEAL" "${SB:-0}" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
+$TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" 0 "$SEAL" "${SB:-0}" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
 [ "${VERBOSE:-0}" = 1 ] && grep '^nb ' "$W/out"
 grep '^nb fail' "$W/out" >&2 || :
 grep '^RESULT' "$W/out"
 if [ "$CHECK" = 1 ]; then
-  $TS "$B/nb" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" 0 "$SEAL" "${SB:-0}" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
+  $TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" 0 "$SEAL" "${SB:-0}" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
   # genesis lines, the funding slots, then B/R per block
   { sh src-tl/node/genesis.sh "$W/genesis.json" - | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; grep '^[ASBR] ' "$W/chain.raw"; } > "$W/chain.tmp"
   # PREWARM=1: the validator's mempool holds the transactions first (U 2:

@@ -8,7 +8,14 @@
 # node/follow.tl and node/snap.tl give the glue's node_stop the follower's
 # snapshot format and network identities.
 # usage: scripts/node-devnet/build-validator.sh <tlc build0 reading stdin, e.g. seed/tlc> <out bin>   (from the repository root)
-# env: as src-tl/node/sources.sh (CRYPTO_DIR, STORE_DIR, EXEC_DIR, ...)
+# env: as src-tl/node/sources.sh (CRYPTO_DIR, STORE_DIR, EXEC_DIR, ...);
+# PIPE_PROPOSE=1 links the pipelined propose (node/pipe.tl, its store
+# interface PIPE_ST, default node/pipe_st_full.tl, the in-memory test fake,
+# and node/pipe_glue.tl; on at run time with TL_PIPE=1) where the default
+# build links node/val_glue_prop.tl, val_glue.tl's last function (the
+# glue's vgl_vt_node_propose), concatenated with val_glue.tl with no
+# separator, so the default build's source and ELF are those of a
+# val_glue.tl that ends with it.
 set -eu
 TLC=$1; O=$2
 S=src-tl
@@ -28,6 +35,8 @@ DP=""
   case " $CRYPTO " in *"/$(basename "$x") "*) continue;; esac
   DP="$DP $S/$x"
 done
+VGP="$S/node/val_glue_prop.tl"
+[ "${PIPE_PROPOSE:-0}" = 1 ] && VGP="$S/node/pipe.tl ${PIPE_ST:-$S/node/pipe_st_full.tl} $S/node/pipe_glue.tl"
 SD2=$(mktemp -d)
 HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
@@ -48,7 +57,7 @@ NC='s|^[[:space:]]*//.*$||'
 { for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $S/node/snap.tl $S/node/vpx.tl $S/node/spv.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
-  sed "$NC" "$S/node/val_glue.tl"; printf '\n\034'; } > "$SD2/all.tl"
+  sed "$NC" "$S/node/val_glue.tl"; for x in $VGP; do sed "$NC" "$x"; done; printf '\n\034'; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
 # comment-only lines go blank (line numbers kept) to stay under MAX_SRC
 # into a file of this build's own, renamed over O: builds of the same O at
