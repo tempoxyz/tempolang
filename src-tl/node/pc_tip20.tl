@@ -54,12 +54,12 @@ var np_t20_ops: [u64; 64];   // executed op counts by np_t20_opi
 }
 
 // balances[holder] slot into k32.
-fn np_bal_slot(k32: u64, holder20: u64) -> u64 {
+@total @span(k32, 32, holder20, 20) fn np_bal_slot(k32: u64, holder20: u64) -> u64 {
     return hd_map(k32, holder20, 20, T20_BAL);
 }
 
 // allowances[owner][spender] slot into k32.
-fn np_allow_slot(k32: u64, owner20: u64, spender20: u64) -> u64 {
+@total @span(k32, 32, owner20, 20, spender20, 20) fn np_allow_slot(k32: u64, owner20: u64, spender20: u64) -> u64 {
     let k1 = np_tb(31);
     hd_map(k1, owner20, 20, T20_ALLOW);
     return hd_map2(k32, spender20, 20, k1);
@@ -67,7 +67,7 @@ fn np_allow_slot(k32: u64, owner20: u64, spender20: u64) -> u64 {
 
 // np_flag = paused (check_not_paused reads it): a bool is its stored word
 // != 0, as the reference reads it, so a stored 0x100 is paused.
-fn np_t20_paused(tok: Tip20Addr) -> u64 {
+@total @span(tok, 20) fn np_t20_paused(tok: Tip20Addr) -> u64 {
     let k = np_tb(0);
     let v = np_tb(1);
     np_slot(k, T20_PAUSED);
@@ -80,7 +80,7 @@ fn np_t20_paused(tok: Tip20Addr) -> u64 {
 }
 
 // check_role(account, role32): the role word != 0, as for paused.
-fn np_t20_role(tok: Tip20Addr, acct20: u64, role32: u64) -> u64 {
+@total @span(tok, 20, acct20, 20, role32, 32) fn np_t20_role(tok: Tip20Addr, acct20: u64, role32: u64) -> u64 {
     let k1 = np_tb(2);
     hd_map(k1, acct20, 20, T20_ROLES);
     let k2 = np_tb(3);
@@ -258,7 +258,7 @@ fn np_t20_validate(tok: Tip20Addr, spender20: u64, from20: u64, to0: u64, amount
 }
 
 // consume_allowance(owner, spender, amount).
-fn np_t20_consume(tok: Tip20Addr, owner20: u64, spender20: u64, amount: u64) -> u64 {
+@total @span(tok, 20, owner20, 20, spender20, 20) fn np_t20_consume(tok: Tip20Addr, owner20: u64, spender20: u64, amount: u64) -> u64 {
     let k = np_tb(5);
     np_allow_slot(k, owner20, spender20);
     let v = np_tb(6);
@@ -1085,7 +1085,7 @@ const T20_URI = 17;
 }
 
 // update_rewards(holder): delegate (20 bytes) into out20.
-fn np_t20_update(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
+@total @span(tok, 20, holder20, 20, out20, 20) fn np_t20_update(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
     let base: Packed = np_tb(23);
     hd_map(base, holder20, 20, T20_URI);
     let k = np_tb(24);
@@ -1197,7 +1197,7 @@ fn np_t20_update(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
 }
 
 // opted_in_supply += amount (add = 1) or -= amount, u128 checked.
-fn np_t20_opted(tok: Tip20Addr, amount: u64, add: u64) -> u64 {
+@total @span(tok, 20) fn np_t20_opted(tok: Tip20Addr, amount: u64, add: u64) -> u64 {
     let k = np_tb(24);
     let v = np_tb(25);
     np_slot(k, T20_OPTED);
@@ -1223,7 +1223,7 @@ fn np_t20_opted(tok: Tip20Addr, amount: u64, add: u64) -> u64 {
 }
 
 // handle_rewards_on_transfer(from, to, amount), pre-T8.
-fn np_t20_rewards_xfer(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
+@total @span(tok, 20, from20, 20, to20, 20) fn np_t20_rewards_xfer(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
     let fd = np_pb(19);
     let td = np_pb(20);
     let r = np_t20_update(tok, from20, fd);
@@ -1243,7 +1243,7 @@ fn np_t20_rewards_xfer(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u
 }
 
 // handle_rewards_on_mint(to, amount), pre-T8.
-fn np_t20_rewards_mint(tok: Tip20Addr, to20: u64, amount: u64) -> u64 {
+@total @span(tok, 20, to20, 20) fn np_t20_rewards_mint(tok: Tip20Addr, to20: u64, amount: u64) -> u64 {
     let td = np_pb(20);
     let r = np_t20_update(tok, to20, td);
     if r != NP_OK { return r; }
@@ -1405,7 +1405,7 @@ var np_t_rrset: u64;                      // RewardRecipientSet(address,address)
 }
 
 // update_rewards with its T8 gate: the delegate into out20.
-fn np_t20_upd(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
+@total @span(tok, 20, holder20, 20, out20, 20) fn np_t20_upd(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
     if gas_tempo >= Fork.T8 {
         hd_zero(out20, 20);
         return NP_OK;
@@ -1414,7 +1414,7 @@ fn np_t20_upd(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
 }
 
 // user_reward_info[a] (3 slots) into b, b + 32, b + 64; its base key into kb.
-fn np_t20_uri_rd(tok: Tip20Addr, a20: u64, kb: u64, b: u64) -> u64 {
+@total @span(tok, 20, a20, 20, kb, 32, b, 96) fn np_t20_uri_rd(tok: Tip20Addr, a20: u64, kb: u64, b: u64) -> u64 {
     hd_map(kb, a20, 20, T20_URI);
     let k = np_rx(1);
     let r = np_sload(tok, kb, b);
@@ -1427,7 +1427,7 @@ fn np_t20_uri_rd(tok: Tip20Addr, a20: u64, kb: u64, b: u64) -> u64 {
 }
 
 // user_reward_info write of b, b + 32, b + 64 at base key kb.
-fn np_t20_uri_wr(tok: Tip20Addr, kb: Packed, b: u64) -> u64 {
+@total @span(tok, 20, kb, 32, b, 96) fn np_t20_uri_wr(tok: Tip20Addr, kb: Packed, b: u64) -> u64 {
     let k = np_rx(1);
     let r = np_group_store(tok, kb, b);
     if r != NP_OK { return r; }
@@ -1438,19 +1438,19 @@ fn np_t20_uri_wr(tok: Tip20Addr, kb: Packed, b: u64) -> u64 {
     return np_sstore(tok, k, b + 64);
 }
 
-fn np_t20_bal_rd(tok: Tip20Addr, a20: u64, out32: u64) -> u64 {
+@total @span(tok, 20, a20, 20, out32, 32) fn np_t20_bal_rd(tok: Tip20Addr, a20: u64, out32: u64) -> u64 {
     let k = np_rx(2);
     np_bal_slot(k, a20);
     return np_sload(tok, k, out32);
 }
 
-fn np_t20_bal_wr(tok: Tip20Addr, a20: u64, v32: u64) -> u64 {
+@total @span(tok, 20, a20, 20, v32, 32) fn np_t20_bal_wr(tok: Tip20Addr, a20: u64, v32: u64) -> u64 {
     let k = np_rx(2);
     np_bal_slot(k, a20);
     return np_sstore(tok, k, v32);
 }
 
-fn np_t20_not_paused(tok: Tip20Addr) -> u64 {
+@total @span(tok, 20) fn np_t20_not_paused(tok: Tip20Addr) -> u64 {
     let r = np_t20_paused(tok);
     if r != NP_OK {
         return r;

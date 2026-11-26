@@ -1052,7 +1052,7 @@ fn tf_lossy(p: u64, l: u64, i: u64) -> u64 {
 
 // store_bytes_like(bytes, slot s of tok) for a string field of a token:
 // np_store_str (pc.tl), FULL.
-fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
+@total @span(tok, 20, p, l) fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
     let k = tf_w(0);
     np_u64_32(k, s);
     return np_store_str(tok, k, p, l, 1);
@@ -1282,12 +1282,12 @@ fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
 
 // getTokenAddress's host (the generated module's token_id input): the id
 // of compute_tip20_address(sender at a, salt at a + 32).
-fn tf_addr_host(a: u64) -> u64 {
+@total fn tf_addr_host(a: u64) -> u64 {
     tf_init();
     let s20 = tf_w(28);
     w_to_be(s20, 0, a);
     let salt = tf_w(29);
-    w_to_be(salt, 0, a + 32);
+    w_to_be(salt, 0, wadd(a, 32));         // a: the arguments, an arena pointer
     let t = tf_w(10);
     tlg_tip20_factory_node_in_token_id = tf_addr(s20 + 12, salt, t);
     return NP_OK;
