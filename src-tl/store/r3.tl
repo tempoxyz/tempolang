@@ -1662,10 +1662,14 @@ const R3_QPF = 16;
 @range(4194304) var r3_qh: u64;
 @range(4194304) var r3_qt: u64;
 
+// Node id's first four lines: the header, the key, the mask and the 16
+// child words (bytes 88..215) a walk reads.
 @total fn r3_pf(id: u64) -> u64 {
     let a = wadd(r3_pool(), 128 * (id & 134217727));
     prefetch(a);
     prefetch(wadd(a, 64));
+    prefetch(wadd(a, 128));
+    prefetch(wadd(a, 192));
     return 0;
 }
 
@@ -1804,8 +1808,11 @@ const R3_QPF = 16;
             let pa = wadd(r3_pool(), 128 * (r3_bsn[j + 6] & 134217727));
             prefetch(pa);
             prefetch(wadd(pa, 64));
+            prefetch(wadd(pa, 128));
             prefetch(wadd(pa, 192));
+            prefetch(wadd(pa, 256));
             prefetch(wadd(pa, 320));
+            prefetch(wadd(pa, 384));
             prefetch(wadd(pa, 448));
             prefetch(wadd(pa, 576));
             prefetch(wadd(pa, 704));

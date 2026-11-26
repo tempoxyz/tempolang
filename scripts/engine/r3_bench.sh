@@ -15,10 +15,13 @@
 # (3000000), WINDOW (1000000), BLOATS ("0 41000000 420000000": none, the
 # 10 GiB and the 100 GiB shapes, per token), NOHOTS ("0": hot-leaf deferral
 # on; "0 1" compares), HOLDERS (2000), FLUSH (writes per worker between
-# hash-ahead passes, 8192), PACE (block ms the producer spreads each block's
+# hash-ahead passes, 16384), PACE (block ms the producer spreads each block's
 # writes over, 400; 0: as fast as it can), AHK (hash-ahead depth cutoff, 4),
 # CPUS (taskset list).
 # Prints each run's summary line, then per config the median and range.
+# Set the cpufreq governor to performance first (the header prints it):
+# under schedutil a paced run's idle gaps let the clock drop, and the same
+# config differed by up to 30% between runs on the bench box (2026-11-26).
 set -u
 cd "$(dirname "$0")/../.."
 N=${1:-3}
@@ -30,9 +33,9 @@ sh scripts/build0.sh -o "$T/r3b" src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/cry
 pin=
 [ -n "${CPUS:-}" ] && pin="taskset -c $CPUS"
 head=$(git rev-parse --short HEAD 2>/dev/null || cat .r3_head 2>/dev/null || echo unknown)
-echo "r3_bench head=$head host=$(hostname) cpu=\"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')\" cores=$(nproc) thp=$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null | sed 's/.*\[\(.*\)\].*/\1/')"
+echo "r3_bench head=$head host=$(hostname) cpu=\"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')\" cores=$(nproc) thp=$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null | sed 's/.*\[\(.*\)\].*/\1/') governor=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)"
 run() { # run BLOAT NOHOT SEED
-    $pin "$T/r3b" ${R:-8} ${TXS:-40000} ${BLOCKS:-10} ${RING:-3000000} ${WINDOW:-1000000} $1 ${HOLDERS:-2000} ${FLUSH:-8192} $3 0 ${PACE:-400} ${AHK:-4} $2 | tail -1
+    $pin "$T/r3b" ${R:-8} ${TXS:-40000} ${BLOCKS:-10} ${RING:-3000000} ${WINDOW:-1000000} $1 ${HOLDERS:-2000} ${FLUSH:-16384} $3 0 ${PACE:-400} ${AHK:-4} $2 | tail -1
 }
 set -- ${BLOATS:-0 41000000 420000000}
 run "$1" 0 1 > /dev/null
