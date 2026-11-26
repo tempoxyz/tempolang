@@ -263,6 +263,7 @@ var v2_rehash: u64;
     v2_pset = mpt_block(V2_PSET, 1);
     v2_pay = mpt_block(39600, 1);
     v2_itb = mpt_block(1048576, 1);
+    v2h_db = mpt_block(524288, 1);
     v2_dbk = mpt_block(16777216, 1);
     v2_mr = mpt_block(V2_MRB, 1);
     v2_mpl = mpt_block(4194304, 1);
@@ -1678,6 +1679,148 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
         return 0;
     }
     v2_ar_out(mpt_sl(bufaddr(v2_rec), 256, 0, PF_AR), dst);
+    return 1;
+}
+
+// --- an owner's slots, resident -------------------------------------------------
+// Every slot of owner hk in the store's view (its slot pages, then the live
+// delta layers oldest first; a layer that wiped hk empties what came
+// before), into the open-addressing table tab of tb bytes (64-byte cells, a power
+// of two of them; a cell is the hashed slot, then its value; an all-zero hashed slot
+// is empty). A deleted slot keeps its cell with a zero value. The number of
+// cells used, or V2_NONE past maxk of them or when a page does not check.
+// node/state_disk2_hot.tl answers the expiring-nonce precompile's slot
+// misses from such a table.
+const V2H_E = 64;
+const V2H_MAXC = 4294967296;        // cells at most
+var v2h_n: u64;
+var v2h_db: u64;                    // a page's decoded records (524288 bytes)
+
+@span(c, V2H_E) fn v2h_empty(c: u64) -> u64 {
+    if pf_r64(c, V2H_E, 0) == 0 && pf_r64(c, V2H_E, 8) == 0 && pf_r64(c, V2H_E, 16) == 0 && pf_r64(c, V2H_E, 24) == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// The cell of hs in tab: its own, or the empty one where it goes; cap when
+// the table is full.
+@span(tab, tb, hs, 32) fn v2h_find(tab: u64, tb: u64, hs: u64) -> u64 {
+    let cap = tb / 64;
+    if cap == 0 || cap > V2H_MAXC || (cap & (cap - 1)) != 0 {
+        return cap;
+    }
+    let i = pf_r64(hs, 32, 0) & (cap - 1);
+    let n = 0;
+    while n < cap fuel 1099511627776 {
+        if i >= cap {
+            return cap;
+        }
+        let c = mpt_sl(tab, tb, i * 64, 64);
+        if v2h_empty(c) == 1 || pf_cmp(mpt_sl(c, 64, 0, 32), hs) == 1 {
+            return i;
+        }
+        i = (i + 1) & (cap - 1);
+        n = n + 1;
+    }
+    return cap;
+}
+
+// hs set to val in tab: 1, or 0 when the table is full.
+@span(tab, tb, hs, 32, val, 32) fn v2h_put(tab: u64, tb: u64, hs: u64, val: u64) -> u64 {
+    let cap = tb / 64;
+    let i = v2h_find(tab, tb, hs);
+    if i >= cap || cap > V2H_MAXC {
+        return 0;
+    }
+    let c = mpt_sl(tab, tb, i * 64, 64);
+    if v2h_empty(c) == 1 {
+        v2h_n = wadd(v2h_n, 1);
+    }
+    v2_cp32(mpt_sl(c, 64, 0, 32), hs);
+    v2_cp32(mpt_sl(c, 64, 32, 32), val);
+    return 1;
+}
+
+@span(hk, 32, tab, tb) fn v2h_build(hk: u64, tab: u64, tb: u64, maxk: u64) -> u64 {
+    let cap = tb / 64;
+    if v2_isopen == 0 || v2h_db == 0 || cap == 0 || cap > V2H_MAXC || (cap & (cap - 1)) != 0 {
+        return V2_NONE;
+    }
+    v2h_n = 0;
+    let k1 = v2_k8(hk);
+    let pos = v2x_find(V2X_FS, k1, 0);
+    if pos == V2X_NONE {
+        pos = v2x_next(V2X_FS, V2X_NONE);
+    } else if v2x_k1(v2x_at(V2X_FS, pos)) != k1 {
+        pos = v2x_next(V2X_FS, pos);
+    }
+    let it = 0;
+    while pos != V2X_NONE && it < 4294967296 fuel 4294967296 {
+        it = it + 1;
+        let e = v2x_at(V2X_FS, pos);
+        if v2x_k1(e) != k1 {
+            break;
+        }
+        let pg = v2_pgb(7);
+        if v2_pget(v2x_pid(e), v2x_cs(e), PF_FS, pg) == 0 {
+            return V2_NONE;
+        }
+        if pf_cmp(mpt_sl(pg, 4096, 16, 32), hk) == 1 {
+            let d = pf_fs_decode_r(pg, 4096, mpt_sl(v2h_db, 524288, 0, 524288), 524288, 96);
+            if d == PF_BAD {
+                v2_corrupt(2);
+                return V2_NONE;
+            }
+            let i = 0;
+            while i < d && i < 5461 fuel 5461 {
+                let r = mpt_sl(v2h_db, 524288, 96 * i, 96);
+                if v2h_put(tab, tb, mpt_sl(r, 96, 0, 32), mpt_sl(r, 96, 32, 32)) == 0 || v2h_n > maxk {
+                    return V2_NONE;
+                }
+                i = i + 1;
+            }
+        }
+        pos = v2x_next(V2X_FS, pos);
+    }
+    let l = 0;
+    while l < v2l_count() && l < 4096 fuel 4096 {
+        if v2l_wiped(l, hk) == 1 {
+            pf_zero(tab, tb);
+            v2h_n = 0;
+        }
+        let p = v2l_slo(l, hk, 0);
+        let it2 = 0;
+        while p < v2l_ns(l) && it2 < 268435456 fuel 268435456 {
+            it2 = it2 + 1;
+            let r2 = v2l_se(l, p);
+            if v2_eq32(r2, hk) == 0 {
+                break;
+            }
+            if v2h_put(tab, tb, mpt_sl(r2, V2_SSE, 32, 32), mpt_sl(r2, V2_SSE, 64, 32)) == 0 || v2h_n > maxk {
+                return V2_NONE;
+            }
+            p = p + 1;
+        }
+        l = l + 1;
+    }
+    return v2h_n;
+}
+
+// The value of hs in tab to out (zero when tab has no cell for it).
+@span(tab, tb, hs, 32, out, 32) fn v2h_get(tab: u64, tb: u64, hs: u64, out: u64) -> u64 {
+    let cap = tb / 64;
+    let i = v2h_find(tab, tb, hs);
+    if i >= cap || cap > V2H_MAXC {
+        v2_zero32(out);
+        return 0;
+    }
+    let c = mpt_sl(tab, tb, i * 64, 64);
+    if v2h_empty(c) == 1 {
+        v2_zero32(out);
+        return 0;
+    }
+    v2_cp32(out, mpt_sl(c, 64, 32, 32));
     return 1;
 }
 

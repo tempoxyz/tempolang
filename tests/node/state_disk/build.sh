@@ -5,6 +5,8 @@
 # tests/store/build_store_load.sh builds node_store_load.
 # disk2: node/state_disk2.tl over datadir v2 (store/v2.tl).
 # Usage: sh tests/node/state_disk/build.sh full|disk|disk2 OUT
+# SD2H_TEST=1 (disk2): node/state_disk2_hot.tl's resident slots for every
+# owner, each answer checked against the store (exit 75 on a difference).
 set -eu
 cd "$(dirname "$0")/../../.."
 MODE=$1
@@ -38,6 +40,11 @@ if [ "$MODE" = disk2 ]; then
   # reader, so TL_SPLITVAL reads as unset)
   echo 'fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }' >> "$TMPD/eng_root_v2.tl"
   EXTRA="$S/node/state_disk2.tl $TMPD/eng_root_v2.tl"
+  if [ "${SD2H_TEST:-0}" = 1 ]; then
+    sed 's/^const SD2H_CHECK = 0;/const SD2H_CHECK = 1;/; s/^const SD2H_ANY = 0;/const SD2H_ANY = 1;/' "$S/node/state_disk2_hot.tl" > "$TMPD/state_disk2_hot.tl"
+    grep -q '^const SD2H_ANY = 1;' "$TMPD/state_disk2_hot.tl"
+    SF=$(echo " $SF " | sed "s| $S/node/state_disk2_hot.tl | $TMPD/state_disk2_hot.tl |")
+  fi
 fi
 # shellcheck disable=SC2086
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
