@@ -47,6 +47,14 @@ var g_ret: u64;
 // the epilogue's decrement: the same trap at the same depth.
 var t0_ncall: u64;
 var t0_leaf: u64;
+// The inlined calls' depth guards: r10 holds the same depth all through a
+// function's body (a real call gives it back), so pass 1 notes the deepest
+// inline level a guard asks for (t0_ilx) and pass 2 folds them all into the
+// prologue's compare (t0_depth_guard, il_guard emits none then): a call at
+// the depth limit traps at its entry instead of at the inlined call, never
+// deeper. ~42k guards were 5% of the follower's instructions.
+var t0_ilx: u64;
+var t0_ilh: u64;              // pass 2: the guards are in the prologue
 var l_arena: u64;
 var l_mmap: u64;
 var l_argv: u64;
@@ -2942,10 +2950,16 @@ var t0_nret: u64;
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
 // (cmp qword [addr], MAX_DEPTH - lv + 1; jae trap).
 @total fn il_guard(lv: u64) -> u64 {
-    asm_b3(0x49, 0x81, 0xfa);   // cmp r10, MAX - lv + 1
     if lv > ASM_MAX_DEPTH {
         fail_at(1, 0);
     }
+    if lv > t0_ilx {
+        t0_ilx = lv;
+    }
+    if t0_ilh {
+        return 0;
+    }
+    asm_b3(0x49, 0x81, 0xfa);   // cmp r10, MAX - lv + 1
     asm_u32(ASM_MAX_DEPTH - lv + 1);
     asm_jcc(CC_AE, t0_g_trap);
     return 0;
@@ -4116,9 +4130,12 @@ fn gen_func(i: u64) -> u64 {
     rc_mode = 1;
     t0_ncall = 0;
     t0_leaf = 0;
+    t0_ilx = 0;
+    t0_ilh = 0;
     gen_func_body(i);
     let slots = max_slots;
     t0_leaf = t0_ncall == 0;
+    t0_ilh = 1;
     asm_len = a_len;
     asm_n_labels = a_labels;
     asm_n_fixups = a_fix;
@@ -4132,6 +4149,8 @@ fn gen_func(i: u64) -> u64 {
         t0_fail(45);
     }
     t0_leaf = 0;
+    t0_ilh = 0;
+    t0_ilx = 0;
     rc_clear();
     return 0;
 }
@@ -4141,17 +4160,30 @@ fn gen_func(i: u64) -> u64 {
 // hands it out; syscalls and call2 keep it): the same count and the same
 // trap as a counter in memory, without its store-to-load chain per call.
 @total fn t0_depth_guard() -> u64 {
+    // pass 2: the inlined calls' guards too (t0_ilx: depth + x > MAX traps,
+    // r10 + x > MAX at the call, as il_guard's compare did)
+    let x = 0;
+    if t0_ilh && t0_ilx <= 64 {
+        x = t0_ilx;
+    }
+    if t0_ilh && t0_ilx > 64 {
+        fail_at(1, 0);
+    }
     if t0_leaf {
-        // a leaf: cmp r10, MAX; jae trap (depth + 1 > MAX)
+        // a leaf: cmp r10, MAX - (x - 1); jae trap (depth + 1 > MAX, r10 + x > MAX)
         asm_b3(0x49, 0x81, 0xfa);
-        asm_u32(ASM_MAX_DEPTH);
+        if x > 1 {
+            asm_u32(ASM_MAX_DEPTH - x + 1);
+        } else {
+            asm_u32(ASM_MAX_DEPTH);
+        }
         asm_jcc(CC_AE, t0_g_trap);
         return 0;
     }
-    // inc r10; cmp r10, MAX; ja trap
+    // inc r10; cmp r10, MAX - x; ja trap
     asm_b3(0x49, 0xff, 0xc2);
     asm_b3(0x49, 0x81, 0xfa);
-    asm_u32(ASM_MAX_DEPTH);
+    asm_u32(ASM_MAX_DEPTH - x);
     asm_jcc(ASM_CC_A, t0_g_trap);
     return 0;
 }
