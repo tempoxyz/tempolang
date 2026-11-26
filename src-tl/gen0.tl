@@ -1186,8 +1186,20 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              (np_sload, np_sstore) with its arguments
 //                              ABI-decoded, returning CELL as a uint64
 //                              ("returns CELL word": as a full ABI word,
-//                              a u128 or a sign-extended int16 as is)
+//                              a u128 or a sign-extended int16 as is;
+//                              "returns G1 G2 int16 ..": up to sixteen
+//                              ghosts as words, an int16 one holding a
+//                              field's 16 bits, sign-extended by P_sx16)
 //   revert ERR = SEL;          error ERR reverts with selector SEL
+//   slot CELL = N [word K] [field OFF WIDTH] cast;
+//                              a read-only view of a record word other
+//                              cells hold (another layout of it, such as
+//                              an order's legacy and V1 words): a whole
+//                              word reads through, unpacked, beside the
+//                              slot's fields; a field packs with them and
+//                              may overlap them; no op writes a cast cell
+//                              or a word a cast field overlaps (which
+//                              needs no pads)
 //   slot CELL = N host LD ST;  a metered access of unpacked CELL calls
 //                              LD(account, slot32, out32) or ST(account,
 //                              slot32, v32) for np_sload or np_sstore
@@ -1333,10 +1345,61 @@ var g0_abo: [u64; 32];
 // and "arg P = N": the parameter is the constant N, not decoded (the
 // number token; NIL: decoded)
 var g0_afx: [u64; 32];
-var g0_rg: [u64; 12];
-var g0_rn: [u64; 12];
+var g0_rg: [u64; 16];
+var g0_rn: [u64; 16];
 // and, for a returned cell "CELL(P)", its key parameter P (NIL: a ghost)
-var g0_retk: [u64; 12];
+var g0_retk: [u64; 16];
+// and whether it is returned as an int16 ("G int16")
+var g0_ri16: [u64; 16];
+// the int16 return's helper and call ('~'-separated, '$' the prefix; g0_xf)
+var g0_xz: [u8; 420] = "\n// An int16 return word at p (its 16 low bits, big-endian), sign-extended\n// through the word: an int16 field's two's complement as its ABI word.\n@total @span(p, 32) fn $_sx16(p: u64) -> u64 {\n    if load8(p + 30) >= 128 {\n        let i = 0;\n        while i < 30 fuel 30 {\n            store8(p + i, 255);\n            i = i + 1;\n        }\n    }\n    return 0;\n}\n~        $_sx16(o + ~);\n~";
+var g0_xzk: [u64; 4];
+
+fn g0_xf(k: u64) -> u64 {
+    if g0_xzk[0] == 0 {
+        let i = 0;
+        let n = 1;
+        while g0_xz[i] != 0 && n < 4 fuel 420 {
+            if g0_xz[i] == '~' {
+                g0_xzk[n] = i + 1;
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+        g0_xzk[0] = 1;
+    }
+    let p = 0;
+    if k > 0 {
+        p = g0_xzk[k];
+    }
+    while g0_xz[p] != '~' fuel 420 {
+        if g0_xz[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_xz[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Whether an abi declaration returns a ghost as an int16 (P_sx16 needed).
+fn g0_x16scan() -> u64 {
+    let i = 0;
+    while i < n_nd fuel MAX_NODE {
+        if g0_nis(nd_t[i], 8) {
+            let t = nd_t[i] + 1;
+            while t < nd_end[i] fuel 256 {
+                if g0_cis(t, 5) {
+                    return 1;
+                }
+                t = t + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
 
 fn g0_n(k: u64) -> u64 {
     if g0_nk[0] == 0 {
@@ -2236,7 +2299,7 @@ fn g0_nkey(ty: u64) -> u64 {
 }
 
 // The ghost word g: P_nw() + 640 + 32 g (past the log's words: an op's
-// arguments, at P_nw() + 128, may run to P_nw() + 384), ghosts 4..11 at
+// arguments, at P_nw() + 128, may run to P_nw() + 384), ghosts 4..15 at
 // bufaddr(P_gx) + 32 (g - 4), a buffer of their own (P_nw() + 768.. holds
 // the transient words)
 fn g0_ghost(g: u64) -> u64 {
@@ -2249,7 +2312,7 @@ fn g0_ghost(g: u64) -> u64 {
 }
 
 // "bufaddr($_gx) + ", "var $_gx: [u8; " and "    if lr_cmp(": ghosts
-// 4..11 (g0_ghost), the var only when the program has more than four ghosts
+// 4..15 (g0_ghost), the var only when the program has more than four ghosts
 // (g0_ngh: 128 bytes up to eight, 32 more a ghost past that), and an
 // event's "when G N" test of one.
 var g0_gx: [u8; 60] = "bufaddr($_gx) + ~var $_gx: [u8; ~    if lr_cmp(~";
@@ -2366,6 +2429,31 @@ fn g0_pad(j: u64) -> u64 {
     return 0;
 }
 
+// Whether packed cell i's word holds a cast field (another layout's view
+// of it, which may overlap the word's other cells).
+fn g0_pcast(i: u64) -> u64 {
+    let j = 0;
+    while j < n_states fuel MAX_STATES {
+        if g0_sp[j] != 0 && g0_scast[j] != 0 && g0_sk[j] == g0_sk[i] && src_eq(tk_s[g0_sv[j]], tk_e[g0_sv[j]], tk_s[g0_sv[i]], tk_e[g0_sv[i]]) {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Whether an op writes a packed cell.
+fn g0_pwrit() -> u64 {
+    let j = 0;
+    while j < n_states fuel MAX_STATES {
+        if g0_sp[j] != 0 && g0_ww[j] != 0 {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 // The bytes of packed cell i's word its cells and pads hold, which do not
 // overlap: 32 when they cover it.
 fn g0_pcover(i: u64) -> u64 {
@@ -2453,7 +2541,7 @@ fn g0_pclear(i: u64) -> u64 {
 // list parameter + 1 (the one it copies into a list cell); g0_lrd: whether
 // the op reads a persistent cell (a raw entry's op may not: its reads
 // would warm).
-var g0_lkw: [u8; 28] = "list|system|raw|vec|";
+var g0_lkw: [u8; 32] = "list|system|raw|vec|cast|int16|";
 var g0_cx: [u8; 5780] = "// List cells (node slot CELL = N list): a Solidity Vec<bytes32> at slot N,\n// its length there and element i at keccak256(pad32(N)) + i. The program\n// models a list by its id, and an op only copies a list parameter into a\n// list cell (CELL = P;), so that write copies the parameter's elements:\n// the P_ln words at P_lp (an ABI bytes32[]'s, or a raw entry's pointer and\n// count). P_c: a raw entry runs (its writes neither meter nor warm: the\n// system's, outside any transaction).\nvar $_lp: u64;\nvar $_ln: u64;\nvar $_c: u64;\nvar $_lb: u64;\n\n// The lists' scratch: length slot 0, data base 32, value 64, element\n// slot 96, words 128 and 160, stored value 192.\nfn $_lbuf() -> u64 {\n    if $_lb == 0 {\n        $_lb = nd_alloc(256);\n        hd_zero($_lb, 256);\n    }\n    return $_lb;\n}\n\n// Slot word k32 := the word at v32, unmetered and without warming it.\n@grant(rawstate) fn $_rawst(k32: u64, v32: u64) -> u64 {\n    let e = hd_ent(~, k32);\n    let w = $_lbuf() + 192;\n    w_from_be(w, v32, 0, 32);\n    if w_eq(sx_ent(e) + 40, w) == 0 {\n        sx_sto_write(e, w);\n    }\n    return 0;\n}\n\n// out32 := slot word k32, unmetered and without warming it.\n@grant(rawstate) fn $_rawld(k32: u64, out32: u64) -> u64 {\n    let e = hd_ent(~, k32);\n    w_to_be(out32, 0, sx_ent(e) + 40);\n    return 0;\n}\n\n// out32 := slot base32 + i: element i of the list whose data starts at\n// base32.\nfn $_lslot(out32: u64, base32: u64, i: u64) -> u64 {\n    let b = $_lbuf();\n    w_from_be(b + 128, base32, 0, 32);\n    w_set64(b + 160, i);\n    w_add(b + 128, b + 128, b + 160);\n    return w_to_be(out32, 0, b + 128);\n}\n\n// The ABI bytes32[] whose offset is argument word j of the call inp[0..n]\n// (its selector first; np_need has checked word j), decoded as the\n// reference does: the offset and length words fit 8 bytes, and the length\n// word and the elements lie inside the calldata. Then P_lp and P_ln are\n// its elements; 0 when it does not decode.\nfn $_lst(inp: u64, n: u64, j: u64) -> u64 {\n    if hd_iszero(np_arg(inp, j), 24) == 0 {\n        return 0;\n    }\n    let off = np_be(np_arg(inp, j) + 24, 8);\n    if off > n - 4 || n - 4 - off < 32 {\n        return 0;\n    }\n    let lp = inp + 4 + off;\n    if hd_iszero(lp, 24) == 0 || np_be(lp + 24, 8) > (n - 4 - off - 32) / 32 {\n        return 0;\n    }\n    $_lp = lp + 32;\n    $_ln = np_be(lp + 24, 8);\n    return 1;\n}\n\n// The list at length slot sl := the P_ln words at P_lp, as the system\n// call writes a Vec<bytes32>: from T5 the stale tail is cleared first,\n// then the length and the elements.\nfn $_lset(sl: u64) -> u64 {\n    let b = $_lbuf();\n    hd_copy(b, sl, 32);\n    keccak256(b, 32, b + 32);\n    let n = $_ln;\n    if tz_tempo >= Fork.T5 {\n        $_rawld(b, b + 64);\n        let prev = np_be(b + 88, 8);\n        if hd_iszero(b + 64, 24) && prev > n {\n            hd_zero(b + 64, 32);\n            let i = n;\n            while i < prev fuel 16777216 {\n                $_lslot(b + 96, b + 32, i);\n                $_rawst(b + 96, b + 64);\n                i = i + 1;\n            }\n        }\n    }\n    np_u64_32(b + 64, n);\n    $_rawst(b, b + 64);\n    let j = 0;\n    while j < n fuel 16777216 {\n        $_lslot(b + 96, b + 32, j);\n        $_rawst(b + 96, $_lp + 32 * j);\n        j = j + 1;\n    }\n    return 0;\n}\n\n// A write in a raw entry, or to a list cell. A metered call's write to a\n// list cell is unreachable (the abi's system option answers a zero caller\n// first, and the op's require reverts any other): unsupported, not a\n// write.\nfn $_cput(s: u64, k0: u64, k1: u64, v: u64) -> u64 {\n    let sl = $_slot(s, k0, k1);\n    if $_c == 0 {\n        if $_err == NP_OK {\n            // unreachable: see above\n            $_err = np_uns(162);\n        }\n        return 0;\n    }\n~    if s == ~ {\n        return $_lset(sl);\n    }\n~    w_to_be(sl, 32, v);\n    return $_rawst(sl, sl + 32);\n}\n~    if $_c != 0~ || s == ~ {\n        return $_cput(s, k0, k1, v);\n    }\n~ || $_lst(inp, n, ~) == 0~        lr_zero(a~);\n~        if hd_iszero(c20, 20) {\n            // unreachable: only the system's call has a zero caller, and the\n            // node applies it through the raw entry; no transaction frame\n            // has that caller\n            return np_uns(~);\n        }\n~, n~    $_lp = x~;\n    $_ln = n~;\n    lr_zero(a~);\n~    $_c = 1;\n    let e = ~(a);\n    $_c = 0;\n    return e;\n}\n~    if sel == ~ {\n        let o = np_o();\n~        r = np_sload(~, $_slot(~, 0, 0), o~);\n        if r != NP_OK {\n            return r;\n        }\n~        if hd_iszero(o~, 24) == 0 {\n            // past u64: Panic(0x11), as the reference's checked load\n            np_rev(0x4e487b71);\n            hd_zero(np_o() + 4, 32);\n            store8(np_o() + 35, 17);\n            np_out_len = 36;\n            return NP_REV;\n        }\n~        let sl = $_slot(~, 0, 0);\n        r = np_sload(~, sl, o + ~);\n        if r != NP_OK {\n            return r;\n        }\n        if hd_iszero(o + ~, 28) == 0 {\n            // a length past u32: Panic(0x11), as the reference's checked load\n            np_rev(0x4e487b71);\n            hd_zero(np_o() + 4, 32);\n            store8(np_o() + 35, 17);\n            np_out_len = 36;\n            return NP_REV;\n        }\n        let cnt = np_be(o + ~ + 24, 8);\n        if cnt > 65536 {\n            // its reads cost past what a transaction's gas buys\n            return NP_OOG;\n        }\n        let b = $_lbuf();\n        keccak256(sl, 32, b + 32);\n        let i = 0;\n        while i < cnt fuel 65536 {\n            $_lslot(b + 96, b + 32, i);\n            r = np_sload(~, b + 96, o + ~ + 32 * i);\n            if r != NP_OK {\n                return r;\n            }\n            i = i + 1;\n        }\n        np_u64_32(o~);\n~ + 32 * cnt~        w_from_be($_nw() + 128, o~, ~);\n        w_to_be(o~, 0, $_nw() + 128);\n~";
 var g0_slst: [u64; MAX_STATES];
 var g0_hasl: u64;
@@ -2463,15 +2551,16 @@ var g0_alst: [u64; 32];
 var g0_lph: u64;
 var g0_lop: u64;
 
-// Whether token t is keyword k of g0_lkw (0 list, 1 system, 2 raw, 3 vec).
+// Whether token t is keyword k of g0_lkw (0 list, 1 system, 2 raw, 3 vec,
+// 4 cast, 5 int16).
 fn g0_cis(t: u64, k: u64) -> u64 {
     if t >= n_tok || tk_tag[t] != T_IDENT {
         return 0;
     }
     let p = 0;
     let n = 0;
-    while n < k fuel 3 {
-        while g0_lkw[p] != '|' fuel 24 {
+    while n < k fuel 5 {
+        while g0_lkw[p] != '|' fuel 28 {
             p = p + 1;
         }
         p = p + 1;
@@ -2780,6 +2869,8 @@ fn g0_vparse(s: u64, q: u64, e: u64) -> u64 {
 // as a whole slot, not a packed struct's field), so a write stores the
 // whole word without the struct store's group load; returns the next token.
 var g0_swh: [u64; MAX_STATES];
+// per slot cell: "cast" (a read-only whole word sharing its slot)
+var g0_scast: [u64; MAX_STATES];
 
 fn g0_wparse(s: u64, q: u64, e: u64) -> u64 {
     if q < e && g0_nis(q, 32) {
@@ -4070,6 +4161,18 @@ fn g0_node() -> u64 {
                     g0_hasl = 1;
                     q = q + 1;
                 }
+                if q < nd_end[i] && g0_cis(q, 4) {
+                    // "cast": a read-only cell that may overlap the slot's
+                    // other cells, another layout's typed view of the
+                    // record (an order's words read as V1 or legacy): a
+                    // whole word stays unpacked beside the slot's fields,
+                    // a field packs with them (g0_pcast)
+                    if g0_sd[s] != 0 || g0_st[s] != 0 || g0_sa[s] != 0 || g0_cw[s] != 0 || g0_svec[s] != 0 || g0_slst[s] != 0 {
+                        g0_nbad();
+                    }
+                    g0_scast[s] = 1;
+                    q = q + 1;
+                }
                 q = g0_rsparse(s, q, nd_end[i]);
                 q = g0_shparse(s, q, nd_end[i]);
                 if q != nd_end[i] || g0_sf[s] + g0_sw[s] > 32 || (g0_sw[s] != 0 && g0_st[s] == 0 && g0_sd[s] != 0 && g0_sf[s] + g0_sw[s] != 32) {
@@ -4131,7 +4234,7 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
-    if ng > 12 {
+    if ng > 16 {
         g0_nbad();
     }
     g0_ngh = ng;
@@ -4148,7 +4251,7 @@ fn g0_node() -> u64 {
     }
     i = 0;
     while i < n_states fuel MAX_STATES {
-        if g0_sb[i] == 0 {
+        if g0_sb[i] == 0 || (g0_scast[i] != 0 && g0_ww[i] != 0) {
             g0_nbad();
         }
         let j = 0;
@@ -4161,10 +4264,20 @@ fn g0_node() -> u64 {
             if (g0_sa[i] == 2 || g0_sa[j] == 2) && g0_sa[i] != 0 && g0_sa[j] != 0 && g0_slotnum(g0_sv[i]) == g0_slotnum(g0_sv[j]) {
                 g0_nbad();
             }
-            if g0_sb[i] == 1 && g0_sb[j] == 1 && g0_svec[i] == 0 && g0_svec[j] == 0 && g0_sa[i] == 0 && g0_sa[j] == 0 && g0_sd[i] == 0 && g0_sd[j] == 0 && g0_st[i] == 0 && g0_st[j] == 0 && g0_sk[i] == g0_sk[j] && src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_sv[j]], tk_e[g0_sv[j]]) {
+            // a cast pair packs only as two fields, and may overlap
+            let cpair = g0_scast[i] | g0_scast[j];
+            let pk = 1;
+            if cpair != 0 && (g0_sw[i] == 0 || g0_sw[j] == 0) {
+                pk = 0;
+            }
+            let ov = 0;
+            if cpair == 0 && g0_sf[i] < g0_sf[j] + g0_sw[j] && g0_sf[j] < g0_sf[i] + g0_sw[i] {
+                ov = 1;
+            }
+            if pk == 1 && g0_sb[i] == 1 && g0_sb[j] == 1 && g0_svec[i] == 0 && g0_svec[j] == 0 && g0_sa[i] == 0 && g0_sa[j] == 0 && g0_sd[i] == 0 && g0_sd[j] == 0 && g0_st[i] == 0 && g0_st[j] == 0 && g0_sk[i] == g0_sk[j] && src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_sv[j]], tk_e[g0_sv[j]]) {
                 // two field cells of one slot pack into its word: the same
                 // kind and keys, their fields apart
-                if g0_sw[i] == 0 || g0_sw[j] == 0 || st_kind[i] != st_kind[j] || st_k0ty[i] != st_k0ty[j] || st_k1ty[i] != st_k1ty[j] || (g0_sf[i] < g0_sf[j] + g0_sw[j] && g0_sf[j] < g0_sf[i] + g0_sw[i]) {
+                if g0_sw[i] == 0 || g0_sw[j] == 0 || st_kind[i] != st_kind[j] || st_k0ty[i] != st_k0ty[j] || st_k1ty[i] != st_k1ty[j] || ov == 1 {
                     g0_nbad();
                 }
                 g0_sp[i] = 1;
@@ -4209,7 +4322,13 @@ fn g0_node() -> u64 {
     }
     i = 0;
     while i < n_states fuel MAX_STATES {
-        if g0_sp[i] != 0 && g0_pcover(i) != 32 {
+        if g0_sp[i] != 0 && g0_pcast(i) != 0 {
+            // a word another layout's cast fields overlap: read only, so
+            // no write mode to declare (its cells overlap, unpadded)
+            if g0_ww[i] != 0 {
+                g0_nbad();
+            }
+        } else if g0_sp[i] != 0 && g0_pcover(i) != 32 {
             g0_nunused(i);
         }
         i = i + 1;
@@ -4222,7 +4341,9 @@ fn g0_node() -> u64 {
     if (g0_hasaw || (g0_hasi && g0_hast)) && g0_hasp == 0 {
         g0_nbad();
     }
-    if (g0_hasis || g0_hasiu) && g0_hasp {
+    if (g0_hasis || g0_hasiu) && g0_hasp && g0_pwrit() != 0 {
+        // a scalar host input runs with no pending packed word only when
+        // the program never writes one (its packed cells read only)
         g0_nbad();
     }
     if g0_hasi && g0_nfind(7, 0) == NIL {
@@ -4270,6 +4391,9 @@ fn g0_node() -> u64 {
         put(93);
         put(59);
         put(10);
+    }
+    if g0_x16scan() {
+        g0_xf(0);
     }
     if g0_nhk != 0 {
         g0_hxfrag(0);
@@ -5379,7 +5503,7 @@ fn g0_abi(g: u64) -> u64 {
             let q = p + 1;
             while q < qe fuel 48 {
                 let gs = g0_nstate(q);
-                if nr >= 12 {
+                if nr >= 16 {
                     g0_nbad();
                 }
                 g0_rg[nr] = gs;
@@ -5404,6 +5528,16 @@ fn g0_abi(g: u64) -> u64 {
                 }
                 q = q + 1;
                 if g0_rn[nr] != 0 {
+                    q = q + 1;
+                }
+                // "G int16": the ghost holds an int16 field's 16 bits,
+                // returned sign-extended (P_sx16)
+                g0_ri16[nr] = 0;
+                if q < qe && g0_cis(q, 5) {
+                    if g0_rn[nr] != 0 || g0_retk[nr] != NIL {
+                        g0_nbad();
+                    }
+                    g0_ri16[nr] = 1;
                     q = q + 1;
                 }
                 nr = nr + 1;
@@ -5742,7 +5876,7 @@ fn g0_abi(g: u64) -> u64 {
         } else if nr != 0 {
             g0_n(111);
             let ri = 0;
-            while ri < nr fuel 12 {
+            while ri < nr fuel 16 {
                 let off = 32 * ri;
                 let rb = g0_rn[ri];
                 let rq = g0_retk[ri];
@@ -5763,6 +5897,11 @@ fn g0_abi(g: u64) -> u64 {
                     g0_n(33);
                     g0_ghost(g0_sv[g0_rg[ri]]);
                     g0_n(109);
+                    if g0_ri16[ri] != 0 {
+                        g0_xf(1);
+                        put_num(off);
+                        g0_xf(2);
+                    }
                 }
                 if rb != 0 {
                     g0_n(113);

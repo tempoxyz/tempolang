@@ -667,9 +667,10 @@ oracle's replay drops them and keeps its own g0m_get and g0m_put):
 `account A` (the precompile's address global), `slot CELL = N` (Solidity
 layout: a scalar at N, a map at keccak(key . N), a map2 at keccak(key1 .
 keccak(key0 . N)), an address key its 20 bytes), `ghost CELL` (a word of
-the module, at most twelve: the first four at P_nw() + 640 past the log's
+the module, at most sixteen: the first four at P_nw() + 640 past the log's
 words, the rest in a buffer of their own, var P_gx (tests/gen0/ghost6.tl,
-ghost12.tl), and an abi returns at most twelve words; an op's
+ghost12.tl), and an abi returns at most sixteen words, a ghost marked
+int16 sign-extended from its 16 low bits; an op's
 arguments, its loops' elements among them, are at most eight words at
 P_nw() + 128), `input CELL [u64]` (an extern read from var P_in_CELL, as
 wide as the extern's value: a u64 for a bool or u64, its bytes ([u8; 20]
@@ -754,7 +755,14 @@ then np_sstore); a word of another key stores the first one before it
 loads. An unmetered entry reads and writes through; `entry OP metered`
 runs OP as an abi call does (its word stored at the end when OP succeeds,
 P_err or the op's revert returned). A `view` or `read` of a packed cell
-loads its word for that call alone. An abi's returns may name map cells
+loads its word for that call alone. A cell declared cast (slot CELL = N
+[word K] [field OFF WIDTH] cast) is another layout's read-only view of a
+record word: a whole word reads through, unpacked, beside the slot's
+fields, and a field packs with them and may overlap them; gen0 rejects a
+write of a cast cell or of any cell of a word a cast field overlaps, so
+such words need no pads (stablecoin_dex_node.tl's getOrder reads an
+order's legacy fields and its V1/V2 fields over the same words;
+tests/gen0/bad_cast_write.tl, bad_cast_word.tl). An abi's returns may name map cells
 `CELL(P)` at parameter P beside ghosts, read after the op (unmetered, as
 the op has read them): a struct getter's fields, in order, such as the
 reference's PolicyData. Packed cells share a program with transient
