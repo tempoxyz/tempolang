@@ -21,18 +21,12 @@
 // recvmsg 47, epoll_wait 232, epoll_ctl 233, epoll_create1 291, prctl 157,
 // getppid 110, mmap 9, sched_getaffinity 204. Names rwp_.
 //
-// Front workers (a validator's RPC, node/val_rpc.tl rfr_on): one generation,
-// forked once (rwp_front), that read and answer the HTTP of
-// eth_sendRawTransaction requests themselves: each call's hex is decoded,
-// hashed, decoded as a transaction and its sender recovered in the worker
-// (rfr_stage), then the calls go in order to the validator over the
-// worker's ring in MAP_SHARED memory (rfr_ent: the raw bytes, hash and
-// sender), whose thread only admits them (node/val_rpc.tl vr_fr_drain:
-// node/rpc_pool.tl's pl_admit, taking the sender found here) and writes
-// each result back; the worker then answers the request (rfr_answer).
-// A request with any other method, or a transaction over RFR_RAW bytes, is
-// handed to the validator whole, as the read workers hand theirs. Names
-// rfr_.
+// Front workers (a validator's RPC, node/val_rpc.tl rfr_start): one
+// generation of event-loop processes (node/rpc_fw.tl), forked once here,
+// that read and answer the HTTP of eth_sendRawTransaction requests
+// themselves; node/rpc.tl calls rfr_dispatch here for each of their calls
+// (staging it into a ring entry, or answering it from the validator's
+// result). Names rfr_.
 
 const RWP_MAX = 64;
 const RWP_ONESHOT = 1073741825;  // EPOLLIN | EPOLLONESHOT
@@ -74,19 +68,17 @@ var rwp_k3: [u8; 8] = "txpool_";
 var rwp_k4: [u8; 16] = "pending";
 var rwp_k5: [u8; 16] = "subscribe";
 
-const RFR_N = 1024;          // ring entries per front worker (a power of two)
-const RFR_ES = 12288;        // entry bytes: header, error message, error data, raw bytes
-const RFR_RAW = 3840;        // raw transaction bytes an entry holds
-const RFR_MAXB = 4096;       // calls of one request a front worker answers itself
-var rwp_front: u64;          // 1: front workers (no generations, sendRawTransaction only)
-var rfr_ring: u64;           // MAP_SHARED: per worker two cache lines (posted, done), then its entries
-var rfr_stg: u64;            // in a worker: the request's entries, staged
+var rwp_front: u64;          // 1: front workers (no generations, node/rpc_fw.tl)
 @capacity(RFR_MAXB, drop) var rfr_ns: u64;   // staged (full: the request goes to the validator)
 var rfr_k: u64;              // answering: the next staged entry
 var rfr_ph: u64;             // 1 staging, 2 answering, 0 neither
 var rfr_main: u64;           // 1: the request goes to the validator
-var rfr_post: u64;           // in a worker: entries posted on its ring
-var rfr_ts: [u8; 16];
+var rfr_again: u64;          // 1: the ring had no room for the request
+var rfr_base: u64;           // the request's first ring position
+var rfr_room: u64;           // the ring entries it may stage
+var rfr_all: u64;            // answering: every call was staged
+var rfr_ci: u64;             // staging: its eth_sendRawTransaction calls
+var rfr_shed: u64;           // 1: the request's calls are refused (node/rpc_fw.tl fw_hold)
 
 // Whether the sn bytes at s occur in the n bytes at p (the first 2^24
 // starts only).
@@ -116,9 +108,6 @@ var rfr_ts: [u8; 16];
 }
 
 fn rwp_main_only(p: u64, n: u64) -> u64 {
-    if rwp_front == 1 {
-        return rfr_stage(p, n);
-    }
     if rwp_has(p, n, bufaddr(rwp_k1), 6) == 1 || rwp_has(p, n, bufaddr(rwp_k2), 8) == 1 || rwp_has(p, n, bufaddr(rwp_k3), 7) == 1 {
         return 1;
     }
@@ -235,8 +224,7 @@ fn rwp_handoff(fd: u64, n: u64) -> u64 {
 // With p 0 (a read worker, its head read): rwp_handoff's result when it
 // asks for a WebSocket, else 0. Else its body p..p+pn: in a read worker
 // handed to the follower (rwp_handoff's result) when it calls a method only
-// the follower serves (rwp_main_only); else answered into rj (rfr_handle)
-// and 0.
+// the follower serves (rwp_main_only); else answered into rj and 0.
 fn rwp_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 {
     if p == 0 {
         if rwp_upgrade(hlen) == 1 {
@@ -247,14 +235,35 @@ fn rwp_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 {
     if rwp_role == 1 && rwp_main_only(p, pn) == 1 {
         return rwp_handoff(fd, n);
     }
-    rfr_handle(p, pn);
+    rpc_handle(p, pn);
     return 0;
+}
+
+// A front worker's hand-off (node/rpc_fw.tl fw_hand): its fd's number (the
+// file table is shared) and its byte count, 16 bytes; the fd + 1 (0: none),
+// the count in rwp_len.
+fn rwp_recvnum(sock: u64) -> u64 {
+    let k = 0;
+    while k < 16 fuel 16 {
+        let q = syscall6(0, sock, bufaddr(rwp_msg) + k, 16 - k, 0, 0, 0);
+        if sk_bad(q) || q == 0 {
+            return 0;
+        }
+        k = k + q;
+    }
+    store64(bufaddr(rwp_len), load64(bufaddr(rwp_msg) + 8));
+    return (load64(bufaddr(rwp_msg)) & 4294967295) + 1;
 }
 
 // The follower: a handed-off request on a worker's socket, served here.
 fn rwp_recv(s: u64) -> u64 {
     let sock = rwp_sock[s] - 1;
-    let fd1 = rwp_recvfd(sock);
+    let fd1 = 0;
+    if rwp_front == 1 {
+        fd1 = rwp_recvnum(sock);
+    } else {
+        fd1 = rwp_recvfd(sock);
+    }
     if fd1 == 0 {
         return 0;
     }
@@ -484,15 +493,9 @@ fn rwp_fresh() -> u64 {
         }
         // the answers the workers share (node/rpc_memo.tl) and the live
         // generation, mapped before any clone
+        // (the front workers' ring: node/rpc_fw.tl rfr_start)
         if rwp_front == 0 {
             rjm_init();
-        } else {
-            // the front workers' rings (shared, so mapped before any clone)
-            let rg = syscall6(9, 0, 128 * RWP_MAX + rwp_n * RFR_N * RFR_ES, 3, 33, wsub(0, 1), 0);
-            if sk_bad(rg) {
-                return 1;
-            }
-            rfr_ring = rg;
         }
         let lv = syscall6(9, 0, 8192, 3, 33, wsub(0, 1), 0);
         if sk_bad(lv) {
@@ -539,6 +542,18 @@ fn rwp_fresh() -> u64 {
         }
         let a = load64(bufaddr(rwp_fds)) & 4294967295;
         let b = load64(bufaddr(rwp_fds)) >> 32;
+        // a front worker's own epoll set and eventfd (EFD_NONBLOCK)
+        if rwp_front == 1 {
+            let pe = syscall6(291, 0, 0, 0, 0, 0, 0);
+            let ef = syscall6(290, 0, 2048, 0, 0, 0, 0);
+            if s >= FW_MAX || sk_bad(pe) || sk_bad(ef) {
+                syscall6(3, a, 0, 0, 0, 0, 0);
+                syscall6(3, b, 0, 0, 0, 0, 0);
+                break;
+            }
+            fw_pep[s] = pe + 1;
+            fw_efd[s] = ef + 1;
+        }
         // clone(CLONE_FILES | SIGCHLD): copy-on-write memory, one file table
         let pid = syscall6(56, 1024 | 17, 0, 0, 0, 0, 0);
         if pid == 0 {
@@ -547,11 +562,13 @@ fn rwp_fresh() -> u64 {
             rwp_mg = g;
             rwp_ms = s;
             rjm_me = s;    // node/rpc_memo.tl: the slot's partition
-            rfr_post = 0;
             // a front worker forks before the node set up its generated
             // code (exec/pc_jit.tl): its recoveries and hashes build their own
             if rwp_front == 1 {
                 pc_jit_init();
+                n_out = 0;
+                rwp_role = 1;
+                fw_child(imp_pdeath(rwp_ppid));
             }
             rwp_child(imp_pdeath(rwp_ppid));
         }
@@ -590,152 +607,21 @@ fn rwp_fresh() -> u64 {
 
 // ---- front workers ---------------------------------------------------------
 
-// Worker s's ring: its header (the entries it posted at +0, the ones the
-// validator answered at +64), and its entry for position i.
-fn rfr_hdr(s: u64) -> u64 {
-    return rfr_ring + 128 * s;
-}
-
-fn rfr_ent(s: u64, i: u64) -> u64 {
-    return rfr_ring + 128 * RWP_MAX + (s * RFR_N + (i & (RFR_N - 1))) * RFR_ES;
-}
-
-// An entry (rfr_ent, rfr_stg): n at +0, flags at +8 (1: the sender at +48
-// was recovered), the hash at +16; the validator's answer: pl_admit's
-// result at +72, then the error's sign, code, message length, data flag,
-// data kind and data length at +80..+120, the message at +256, the data at
-// +4352; the raw bytes at +8448.
-const RFR_EMSG = 256;
-const RFR_EDATA = 4352;
-const RFR_EBYTES = 8448;
-
-// In a worker: waits (at most 5 ms) for the validator to answer past done
-// d of its ring's header h: futex(2) FUTEX_WAIT on the done word (shared:
-// the ring is MAP_SHARED), which node/val_rpc.tl vr_fr_drain wakes after
-// answering; a store before the wait returns at once. The validator gone:
-// exit.
-var rfr_naps: u64;
-fn rfr_nap(h: u64, d: u64) -> u64 {
-    store64(bufaddr(rfr_ts), 0);
-    store64(bufaddr(rfr_ts) + 8, 5000000);
-    syscall6(202, h + 64, 0, d & 4294967295, bufaddr(rfr_ts), 0, 0);
-    rfr_naps = rfr_naps + 1;
-    if (rfr_naps & 255) == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != rwp_ppid {
-        exit(0);
-    }
-    return 0;
-}
-
-// The validator: worker s's waiter woken (rfr_nap).
-fn rfr_wake(s: u64) -> u64 {
-    return syscall6(202, rfr_hdr(s) + 64, 1, 1, 0, 0, 0);
-}
-
-// Holding under a backlog (node/val_rpc.tl vr_hold_tick): the validator
-// sets the hold word (the control line after the workers' headers,
-// rfr_hdr(RWP_MAX - 1); RWP_MAX - 1 workers at most) while its pool's pending
-// subpool is TL_RPC_HOLD deep or more. A front worker then takes no new
-// request with an eth_sendRawTransaction call: it waits on the word
-// (FUTEX_WAIT, 2 ms at a time; the validator wakes it as the word clears)
-// for up to rfr_hold_ms, so a client's requests wait at the RPC and its
-// connections fill, instead of filling a pool the chain cannot drain or
-// refusing a transaction and leaving its sender a nonce gap. A request
-// still held then has every call answered "txpool is full" (-32003)
-// before its hex is decoded or a sender recovered. Counted in the
-// worker's header (the line it writes): requests held at +8, calls
-// refused at +16, ms held at +24.
-var rfr_hold_ms: u64;        // the validator's TL_RPC_HOLD_MS, set before the fork
-var rfr_shed: u64;           // 1: the request's calls are refused
-var rfr_hnap: u64;
-var rfr_clk: [u8; 16];
-// The workers fork at the H line (val_rpc.tl vr_listen), before the B line's
-// imp_init allocates imp_clk: imp_now_us read a null clock there and a held
-// worker died, the RPC dead for good (bj-tl-overload: 0 landed). Their own.
-fn rfr_now_us() -> u64 {
-    syscall6(228, 1, bufaddr(rfr_clk), 0, 0, 0, 0);
-    return load64(bufaddr(rfr_clk)) * 1000000 + load64(bufaddr(rfr_clk) + 8) / 1000;
-}
-
-fn rfr_hold_word() -> u64 {
-    return rfr_hdr(RWP_MAX - 1);
-}
-
-fn rfr_hold_wait(p: u64, n: u64) -> u64 {
-    rfr_shed = 0;
-    if rfr_ring == 0 || rwp_role != 1 {
-        return 0;
-    }
-    let w = rfr_hold_word();
-    if load64(w) == 0 || rwp_has(p, n, bufaddr(rwp_k2), 8) == 0 {
-        return 0;
-    }
-    let h = rfr_hdr(rwp_ms);
-    store64(h + 8, load64(h + 8) + 1);
-    let t0 = rfr_now_us();
-    let t = t0;
-    while load64(w) != 0 && t - t0 < rfr_hold_ms * 1000 fuel 100000000 {
-        store64(bufaddr(rfr_ts), 0);
-        store64(bufaddr(rfr_ts) + 8, 2000000);
-        syscall6(202, w, 0, 1, bufaddr(rfr_ts), 0, 0);
-        rfr_hnap = rfr_hnap + 1;
-        if (rfr_hnap & 255) == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != rwp_ppid {
-            exit(0);
-        }
-        t = rfr_now_us();
-    }
-    store64(h + 24, load64(h + 24) + (t - t0) / 1000);
-    if load64(w) != 0 {
-        rfr_shed = 1;
-    }
-    return 0;
-}
-
-// The validator: the hold word set (1) or cleared (0, waking the workers).
-fn rfr_hold_set(v: u64) -> u64 {
-    if rfr_ring == 0 {
-        return 0;
-    }
-    store64(rfr_hold_word(), v);
-    if v == 0 {
-        syscall6(202, rfr_hold_word(), 1, 2147483647, 0, 0, 0);
-    }
-    return 0;
-}
-
-// The validator: worker header word off summed over the front workers.
-fn rfr_hold_sum(off: u64) -> u64 {
-    if rfr_ring == 0 {
-        return 0;
-    }
-    let s = 0;
-    let t = 0;
-    while s < rwp_n && s < RWP_MAX - 1 fuel RWP_MAX {
-        t = t + load64(rfr_hdr(s) + off);
-        s = s + 1;
-    }
-    return t;
-}
-
 // node/rpc.tl rpc_dispatch in a front worker: staging (rfr_ph 1), an
 // eth_sendRawTransaction call's checks as m_send_raw makes them before
-// admission, then its bytes, hash and sender staged; any other method
-// sends the request to the validator. Answering (2): the staged call's
-// answer from the validator.
+// admission, then its bytes, hash and sender staged in its ring entry at
+// rfr_base + rfr_ns (node/rpc_fw.tl rfr_ent); any other method sends the
+// request to the validator. Answering (2): the staged call's answer from
+// the validator (with rfr_all, every call was staged: no second hex decode).
 fn rfr_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_sendRaw) == 0 {
         rfr_main = 1;
         return rpc_fail(1, 32601, rm_nometh, 24);
     }
-    // the call's place among the request's eth_sendRawTransaction calls:
-    // answering one that staging staged (rfr_cs) needs no second hex decode
-    let ci = rfr_ci;
-    rfr_ci = rfr_ci + 1;
-    if ci < RFR_MAXB {
-        if rfr_ph == 2 && rfr_cs[ci] == 1 {
-            return rfr_reply();
-        }
-        rfr_cs[ci] = 0;
+    if rfr_ph == 2 && rfr_all == 1 {
+        return rfr_reply();
     }
+    rfr_ci = rfr_ci + 1;
     pl_init();
     if rpc_np < 1 {
         return flt_no_more();
@@ -753,19 +639,19 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
             store64(hs + 16, load64(hs + 16) + 1);
             return rpc_fail(1, 32003, pm_full, 16);
         }
-        if n > RFR_RAW {
+        if rfr_main == 1 || rfr_again == 1 {
+            return 1;
+        }
+        if n > RFR_RAW || rfr_ns == RFR_MAXB {
             rfr_main = 1;
             return 1;
         }
-        if rfr_ns == RFR_MAXB {
-            rfr_main = 1;
+        if rfr_ns >= rfr_room {
+            rfr_again = 1;
             return 1;
         }
-        let e = rfr_stg + rfr_ns * RFR_ES;
+        let e = rfr_ent(rwp_ms, rfr_base + rfr_ns);
         rfr_ns = rfr_ns + 1;
-        if ci < RFR_MAXB {
-            rfr_cs[ci] = 1;
-        }
         store64(e, n);
         store64(e + 8, 0);
         mem_copy(e + RFR_EBYTES, pl_buf, n);
@@ -774,7 +660,7 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
         // with a primitive secp256k1 signature, sighash.tl tx_direct_secp)
         // queued for the batched recovery (crypto/hooks.tl srq_*: one
         // inversion for up to EB_MAX signatures), flushed when the queue
-        // fills and after the request's last call (rfr_flush)
+        // fills and once per loop of the worker (node/rpc_fw.tl fw_flush)
         rs_pool_mark();
         let t = pl_decode(n);
         if t < POOL && tx_direct_secp(t) == 1 {
@@ -783,9 +669,9 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
             srq_disarm();
             if rc == IF_OK {
                 if srq_n > pos && pos < 256 {
-                    rfr_qi[pos] = rfr_ns;
+                    fw_qi[pos] = rfr_base + rfr_ns;
                     if srq_full() == 1 {
-                        rfr_flush();
+                        fw_flush();
                     }
                 } else {
                     store64(e + 8, 1);
@@ -799,10 +685,8 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
 }
 
 // Answering (rfr_ph 2): the next staged call's answer from the validator.
-var rfr_cs: [u8; 4096];      // per call (rfr_ci): 1 staged
-var rfr_ci: u64;
 fn rfr_reply() -> u64 {
-    let e2 = rfr_stg + rfr_k * RFR_ES;
+    let e2 = rfr_ent(rwp_ms, rfr_base + rfr_k);
     rfr_k = rfr_k + 1;
     if load64(e2 + 72) == 0 {
         return rj_hex(e2 + 16, 32);
@@ -815,128 +699,21 @@ fn rfr_reply() -> u64 {
     return 1;
 }
 
-// In a front worker: the queued recoveries done; each valid one marks its
-// entry's sender found (rfr_qi: the staged entry + 1 of each position).
-var rfr_qi: [u64; 256];
-fn rfr_flush() -> u64 {
-    let n = srq_flush();
-    let i = 0;
-    while i < n && i < 256 fuel 256 {
-        if srq_rc[i] == 0 && rfr_qi[i] != 0 {
-            store64(rfr_stg + (rfr_qi[i] - 1) * RFR_ES + 8, 1);
-        }
-        rfr_qi[i] = 0;
-        i = i + 1;
-    }
-    return n;
-}
-
-// In a front worker (node/rpc_http.tl rh_serve, through rwp_main_only):
-// the request body p..p+n staged; 1 when the validator serves it instead.
-fn rfr_stage(p: u64, n: u64) -> u64 {
-    if rfr_stg == 0 {
-        rfr_stg = nd_mmap(RFR_MAXB * RFR_ES);
-    }
-    rfr_hold_wait(p, n);
-    rfr_ph = 1;
-    rfr_ns = 0;
-    rfr_ci = 0;
-    rfr_main = 0;
-    rpc_handle(p, n);
-    rfr_flush();
-    rfr_ph = 0;
-    rfr_shed = 0;
-    return rfr_main;
-}
-
-// A front worker's request as a session (tl0c/session.tl, docs/TYPESTATE.md):
-// its staged admissions (a Staged: their count, 0 for none) are replayed
-// on the ring exactly once, and only once checked non-zero (127): with no
-// admissions staging already answered, and a replay after rfr_shed clears
-// would read a previous request's entry (#644).
-session FrontReq {
-    -> Staged by rfr_staged;
-    Staged -> by rfr_answer;
-}
-
-// The admissions rfr_stage staged for this request (0: none).
-@total fn rfr_staged() -> Staged {
-    return rfr_ns;
-}
-
-// In a front worker: the s staged calls posted in order on its ring as it
-// has room, each answer copied back as the validator writes it, then the
-// request answered into rj (node/rpc.tl rpc_handle, answering).
-fn rfr_answer(s: Staged, p: u64, n: u64) -> u64 {
-    let h = rfr_hdr(rwp_ms);
-    let base = rfr_post;
-    let pi = 0;
-    let ci = 0;
-    while ci < s fuel 1000000000000 {
-        let moved = 0;
-        let dn = load64(h + 64);
-        while pi < s && rfr_post - load64(h + 64) < RFR_N fuel RFR_MAXB {
-            let e = rfr_ent(rwp_ms, rfr_post);
-            let st = rfr_stg + pi * RFR_ES;
-            mem_copy(e, st, 72);
-            mem_copy(e + RFR_EBYTES, st + RFR_EBYTES, load64(st));
-            rfr_post = rfr_post + 1;
-            store64(h, rfr_post);
-            pi = pi + 1;
-            moved = 1;
-        }
-        while ci < pi && load64(h + 64) > base + ci fuel RFR_MAXB {
-            let e2 = rfr_ent(rwp_ms, base + ci);
-            let st2 = rfr_stg + ci * RFR_ES;
-            mem_copy(st2 + 72, e2 + 72, 56);
-            if load64(e2 + 72) != 0 {
-                mem_copy(st2 + RFR_EMSG, e2 + RFR_EMSG, load64(e2 + 96));
-                if load64(e2 + 104) == 1 {
-                    mem_copy(st2 + RFR_EDATA, e2 + RFR_EDATA, load64(e2 + 120));
-                }
-            }
-            ci = ci + 1;
-            moved = 1;
-        }
-        if moved == 0 {
-            rfr_nap(h, dn);
-        }
-    }
-    rfr_ph = 2;
-    rfr_k = 0;
-    rfr_ci = 0;
-    rpc_handle(p, n);
-    rfr_ph = 0;
-    return 0;
-}
-
-// node/rpc_http.tl rh_serve: the request body answered into rj.
-fn rfr_handle(p: u64, n: u64) -> u64 {
-    if rwp_front == 1 && rwp_role == 1 {
-        let s = rfr_staged();
-        if s == 0 {
-            return 0;
-        }
-        return rfr_answer(s, p, n);
-    }
-    return rpc_handle(p, n);
-}
-
-// The validator (node/val_rpc.tl): k front workers on the listener, at
-// most RWP_MAX - 1 (slot RWP_MAX - 1's header line is the hold word,
-// rfr_hold_word).
+// The validator (node/val_rpc.tl, node/spv.tl): k front workers
+// (node/rpc_fw.tl) on the listener, FW_MAX at most: how many (0: none, the
+// validator serves its RPC itself).
 fn rfr_start(k: u64) -> u64 {
     if k == 0 || rh_lfd == 0 || rwp_n != 0 {
         return 0;
     }
-    if k > RWP_MAX - 1 {
-        k = RWP_MAX - 1;
-    }
+    fw_map();
     rwp_front = 1;
     rwp_n = k;
+    if k > FW_MAX {
+        rwp_n = FW_MAX;
+    }
     rwp_fresh();
-    if rwp_gen == 0 || rfr_ring == 0 {
-        // no worker: the validator serves its RPC itself
+    if rwp_gen == 0 || fw_ring == 0 {
         rwp_front = 0;
         rwp_n = 0;
         return 0;

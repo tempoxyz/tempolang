@@ -120,7 +120,7 @@
     }
     return m;
 }
-@trusted("fork(2): no memory argument; 0 in the child, the child's pid (or -errno) in the parent") fn nd_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
+@total fn nd_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
 @total fn nd_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
 @trusted("sched_getaffinity(2) of this process into the 128-byte mask m") @span(m, 128) fn nd_getaff(m: u64) -> u64 {
     return syscall6(204, 0, 128, m, 0, 0, 0);

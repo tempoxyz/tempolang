@@ -12,9 +12,9 @@
 # g mod SENDERS = i, to RPC i mod (number of RPCs), so each account's
 # transactions go in nonce order to one RPC.
 # The defaults keep the generator from being the ceiling against tl
-# validators: a tl validator's RPC (node/rpc_workers.tl rfr_*) answers a
-# request only once its own thread has admitted every call of it, between
-# its block steps, with TL_RPCW (2) front workers each holding one request,
+# validators: a tl validator's RPC (node/rpc_fw.tl) answers a request only
+# once its own thread has admitted every call of it, between its block
+# steps (its event-loop front workers keep every request in flight meanwhile),
 # so a sender's rate is its requests in flight times BATCH over that wait
 # (100 ms and more while the validator executes). The old defaults (4
 # senders, 8 connections, depth 2, batch 100: 200 calls in admission per

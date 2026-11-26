@@ -2686,7 +2686,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/hex.tl` | `nd_mmap_shared` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes |
 | `src-tl/node/hex.tl` | `nd_getppid` | getppid(2): no memory argument |
 | `src-tl/node/hex.tl` | `nd_shm` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails |
-| `src-tl/node/hex.tl` | `nd_fork` | fork(2): no memory argument; 0 in the child, the child's pid (or -errno) in the parent |
 | `src-tl/node/hex.tl` | `nd_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/node/hex.tl` | `nd_reap` | kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte st, again while wait4 returns -EINTR |
 | `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |
@@ -2755,6 +2754,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
+| `src-tl/node/rpc_fw.tl` | `fw_ep` | epoll_wait(2) of at most n 12-byte events into ev (op 0), else epoll_ctl(2) of fd with the 12-byte event at ev (n >= 1): the kernel touches no other memory |
 | `src-tl/node/rpc_http.tl` | `rhl_req` | node/rpc_workers.tl's rwp_req (@legacy, not checked yet) |
 | `src-tl/node/rpc_http.tl` | `rhl_poll_done` | node/rpc_workers.tl's rwp_poll_done (@legacy, not checked yet) |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
@@ -4630,22 +4630,33 @@ with BALLAST bytes of touched memory (so forks cost what a big follower's
 do) imports devnet_dev with a block every 200 ms while drivers/rpc_bench.tl
 keeps C connections of head reads busy for N requests.
 
-Front workers (the validator's RPC, `node/rpc_workers.tl` rfr_*, TL_RPCW=k,
-default 2, 6 over a disk store, 0 off): the same machinery with one generation forked when the
-validator opens its listener. A worker reads the HTTP and parses the JSON;
-a request made only of eth_sendRawTransaction calls is decoded, hashed and
-its senders recovered in the worker (batched, srq_*, on the generated
-secp256k1 code it builds for itself), then its calls go in order to a ring
-in MAP_SHARED memory; the validator's thread drains the rings between its
-network polls (`node/val_rpc.tl` vr_fr_drain), running node/rpc_pool.tl's
-pl_admit unchanged with the worker's sender (pl_rec_take), writes each
-result back and wakes the worker (futex on the ring's done word), which
-answers. Any other method, or a transaction over 3,840 bytes, is handed to
-the validator whole. Answers are byte-identical to the validator's own; on
-a lone validator on the Hand (blast at 3,000 tx/s into its RPC) its thread
-spends 29 us per accepted transaction instead of 46-52 at the same accepted
-rate (2,970 against 2,830 tx/s). The node: line's rpcw field counts the
-workers, the calls admitted from the rings and the validator's ms in RPC.
+Front workers (the validator's RPC, `node/rpc_fw.tl`, TL_RPCW=k, default
+2, 4 over a disk store, at most 16, 0 off): event-loop processes forked
+once when the validator opens its listener (`node/rpc_workers.tl` rfr_start
+and rwp_fresh), each owning many keep-alive connections. A worker sleeps
+only in epoll_wait on its own set (its connections edge-triggered and
+registered once, the shared set of the listeners and of the connections the
+validator hands back, its eventfd), reads each ready connection once
+(recvfrom MSG_DONTWAIT), and stages every complete request made only of
+eth_sendRawTransaction calls straight into its ring entries in MAP_SHARED
+memory: hex, hash and decode in node/rpc_workers.tl rfr_dispatch, the
+sender queued for the batched recovery (srq_*), which runs once a loop over
+every request staged in it, on the generated secp256k1 code the worker
+builds for itself. One store of the ring's posted word publishes the loop's
+entries; the validator's thread drains the rings between its network polls
+(`node/val_rpc.tl` vr_fr_drain), running node/rpc_pool.tl's pl_admit
+unchanged with the worker's sender and hash, writes each result back and
+writes the worker's eventfd when the worker sleeps with entries out. The
+worker never waits on admission: a request stays pending on its connection
+until its entries are done, and each loop answers, in request order per
+connection, every request whose entries are done, one send per connection
+(TCP_NODELAY, set once). Any other method, a transaction over 3,840 bytes, a
+WebSocket upgrade or a request over its connection's 1 MiB buffer hands the
+connection with its unanswered bytes to the validator, after the answers
+before it are written. Answers are byte-identical to the validator's own
+(tests/node/rpc_front: check.py, mix.py, conc.py). The node: line's rpcw
+field counts the workers, the calls admitted from the rings and the
+validator's ms in RPC.
 
 The validator split in two (`node/spv.tl`, on by default in the full
 validator; TL_SPLITVAL=0 keeps it one process): the
