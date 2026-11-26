@@ -201,6 +201,25 @@ within this box.
   between the boxes: the store work since 5aea7b1b is the gain. The gap to
   Rust narrows from 4.4x to 3.6x.
 
+### m4-metal-large at main cda3d973 (2026-11-25)
+
+Same method, disk2 bundle 0.1.0-tempolang+cda3d973 (a6197a6a stages with
+hashed keys; 9f8916f5 and a7ed5f6d load the child's overlay and reap it
+after the broadcast; 372bd4e5's root fix). Box `pyramid-prd-rrl-0e6d`, EPYC
+9254, direct NVMe (Micron 3.84 TB), as the 5aea7b1b box.
+
+| Metric | Rust tempo | **disk2 cda3d973** | disk2 09ebed8a (PERC box) | disk2 5aea7b1b (NVMe box) |
+|---|---|---|---|---|
+| Load, cold: tx/s | 24,438 [24,041-24,519] | **6,653 [6,648-6,656]** (3.7x behind) | 6,439 | 5,512 |
+| Load, warm: tx/s | 23,923 [23,719-23,962] | **6,718 [6,702-6,721]** (3.6x behind) | 6,465 | 5,981 |
+| Block p50 / p99, cold | 290 / 467 ms | 371 / 595 ms | 370 / 557 ms | 379 / 579 ms |
+| Device read per tx, cold / warm | 416 / 122 B | 1,036 / 39 B | 2,283 / 41 B | 1,809 / 50 B |
+| Node CPU, both phases | 1,437 s | 746 s | 746 s | 718 s |
+
+- Against the same-disk 5aea7b1b row: +21% cold, +12% warm, with Rust within
+  1%. a6197a6a halves the device bytes read per cold transaction (1,809 to
+  1,036). The gap to Rust is 3.7x cold.
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
@@ -285,6 +304,12 @@ SSDs), N=3: cold **5,285 [5,245-5,313]**, warm **5,307 [5,280-5,346]** tx/s
 (+7% over 5aea7b1b's 4,958 on another box); block p50/p99 cold 378 / 1,035
 ms; device read per tx 1,472 / 286 B; import 789 s into 48.3 GB; startup
 4.65 s. From 10 to 75 GiB it loses 18% cold (6,439 to 5,285).
+
+**disk2 at main cda3d973 (2026-11-25)**, `pyramid-prd-rrl-0e6d` (EPYC 9254,
+direct NVMe), N=3: cold **5,469 [5,446-5,487]**, warm **5,508 [5,498-5,537]**
+tx/s (+10% over 5aea7b1b's 4,958 on the same disk type); block p50/p99 cold
+380 / 983 ms; device read per tx 904 / 190 B; import 779 s; startup 4.94 s.
+From 10 to 75 GiB it loses 18% cold (6,653 to 5,469).
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
