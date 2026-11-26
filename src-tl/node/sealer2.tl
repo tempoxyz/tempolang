@@ -230,7 +230,7 @@ fn sl2_report() -> u64 {
         q = q + 1;
     }
     put(47);
-    put_num(sl2_jobs / sl2_sroots);
+    put_num(wmul(sl2_jobs, 1000) / d);
     // its tail, the highest block it read, its upto, its pid
     put(32);
     put_num(wsub(v2r_rg_head(), v2r_sl_stat(4)));
