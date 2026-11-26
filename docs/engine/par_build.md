@@ -270,6 +270,8 @@ validator (RESULT check all_ok=1).
   TL_PAR=2/3/4 TL_PAR_MERGE=1 print the same chain (sha256 0bc6c7ae...),
   pm_blocks=7 pm_fall=0; TL_PAR_CANARY=5 with the merge: pm_fall=7 (why 11),
   the same chain.
-- GROUP=val_full scripts/test.sh: val_full PASS; par (tests/node/par/run.sh,
-  TL_PAR_MERGE unset, so the per-record paths) see the result line.
+- GROUP=val_full scripts/test.sh: val_full, par (tests/node/par/run.sh, the
+  TL_PAR/TL_PARX import and build paths with TL_PAR_MERGE unset) and
+  build_bench PASS; synth and the rest of the group were still running on
+  the loaded Hand when this was written (log: ~/w5par/vf.log there).
 
