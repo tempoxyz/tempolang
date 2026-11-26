@@ -395,7 +395,7 @@ fn dx_usd(tok20: Tip20Addr) -> u64 {
 }
 
 // self.books[key].read(): base, quote, the tick slot.
-@span(bk, 160) fn dx_book_read(bk: u64) -> u64 {
+@span(bk, 160) @total fn dx_book_read(bk: u64) -> u64 {
     let v = dx_alloc(32);
     let r = dx_sload(dx_bslot(bk, 0), v);
     if r != NP_OK {
@@ -448,7 +448,7 @@ fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
     return k;
 }
 
-@span(lv, 64, bk, 160) fn dx_lvl_read(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
+@span(lv, 64, bk, 160) @total fn dx_lvl_read(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
     let k = dx_lvl_slot(bk, tb, is_bid);
     let v = dx_alloc(32);
     let r = dx_sload(k, v);
@@ -500,7 +500,7 @@ fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
     return NP_OK;
 }
 
-@span(bk, 160) fn dx_lvl_delete(bk: u64, tb: u64, is_bid: u64) -> u64 {
+@span(bk, 160) @total fn dx_lvl_delete(bk: u64, tb: u64, is_bid: u64) -> u64 {
     let k = dx_lvl_slot(bk, tb, is_bid);
     let z = dx_alloc(32);
     let r = dx_sstore(k, z);
@@ -537,7 +537,7 @@ fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
 }
 
 // set_tick_bit / delete_tick_bit (calc_tick_word_idx bounds-checks the tick).
-@span(bk, 160) fn dx_bit_write(bk: u64, tb: u64, is_bid: u64, set: u64) -> u64 {
+@span(bk, 160) @total fn dx_bit_write(bk: u64, tb: u64, is_bid: u64, set: u64) -> u64 {
     if tb < DX_MIN_TB || tb > DX_MAX_TB {
         return dx_rev(DXE_INVALID_TICK);
     }
@@ -818,7 +818,7 @@ fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> u64 {
 }
 
 // book_key_for_index(index) into out32: book_keys.at(index) (len, element).
-fn dx_key_for_index(index: u64, out32: u64) -> u64 {
+@total fn dx_key_for_index(index: u64, out32: u64) -> u64 {
     let k = dx_k64(DX_KEYS);
     let v = dx_alloc(32);
     let r = dx_sload(k, v);
@@ -1786,7 +1786,7 @@ fn dx_debit(sender20: u64, tok20: u64, amt: u64, check_pause: u64) -> u64 {
 }
 
 // next_order_id() (at least 1) into dx_u.
-fn dx_next_id() -> u64 {
+@total fn dx_next_id() -> u64 {
     let v = dx_alloc(32);
     let r = dx_sload(dx_k64(DX_NEXT), v);
     if r != NP_OK {
@@ -1802,7 +1802,7 @@ fn dx_next_id() -> u64 {
     return NP_OK;
 }
 
-fn dx_set_next_id(x: u64) -> u64 {
+@total fn dx_set_next_id(x: u64) -> u64 {
     return dx_sstore(dx_k64(DX_NEXT), dx_k64(x));
 }
 
@@ -3013,7 +3013,7 @@ fn np_dex_cp_key(a: u64) -> u64 {
 
 // createPair's push onto a book_keys of u32::MAX keys (node revert VecFull
 // = host): the reference's Fatal ("Vec is at max capacity").
-fn np_dex_vec_full() -> u64 {
+@total fn np_dex_vec_full() -> u64 {
     return np_uns(47);                   // unreachable: 2^32 pairs
 }
 
@@ -3098,7 +3098,7 @@ fn np_dex_order_version() -> u64 {
     return 1;
 }
 
-fn dx_ret_u128(w: u64) -> u64 {
+@total fn dx_ret_u128(w: u64) -> u64 {
     let p = dx_alloc(32);
     w_to_be(p, 0, w);
     return np_ret32(p);

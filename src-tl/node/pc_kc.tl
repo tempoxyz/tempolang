@@ -91,7 +91,7 @@ var kc_ka_loff: u64;     //   limits (length word), an offset of it
 
 // The generated module's inputs: the block timestamp (its block_timestamp
 // extern), set before revokeKey and burnKeyAuthorizationWitness run.
-fn np_kc_host(a: u64) -> u64 {
+@total fn np_kc_host(a: u64) -> u64 {
     tlg_account_keychain_in_block_timestamp = kc_now();
     return NP_OK;
 }

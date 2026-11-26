@@ -370,7 +370,7 @@ fn np_lg_rwstep() -> u64 {
 }
 
 // px_dval of the slot k32 of a20 at the big-endian word v32.
-fn np_lg_dv(a20: u64, k32: u64, v32: u64) -> u64 {
+@total fn np_lg_dv(a20: u64, k32: u64, v32: u64) -> u64 {
     w_from_be(np_lg_b + 96, v32, 0, 32);
     return px_dval(a20, k32, np_lg_b + 96);
 }

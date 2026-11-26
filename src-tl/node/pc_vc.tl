@@ -467,7 +467,7 @@ fn vc_rstore(a20: u64, w: u64) -> u64 {
 }
 
 // Whether the string id at id32 is that of the n bytes at p (vc_sid).
-fn vc_ssame(p: u64, n: u64, id32: u64) -> u64 {
+@total fn vc_ssame(p: u64, n: u64, id32: u64) -> u64 {
     let t = vc_w(19);
     vc_sid(p, n, t);
     return hd_eq(t, id32, 32);

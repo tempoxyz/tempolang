@@ -412,7 +412,7 @@ fn ca_derive(inp: u64, n: u64) -> u64 {
     return np_ret_addr(acct);
 }
 
-fn ca_get(inp: u64, n: u64) -> u64 {
+@total fn ca_get(inp: u64, n: u64) -> u64 {
     if np_need(n, 1) == 0 {
         return np_rev_empty();
     }
