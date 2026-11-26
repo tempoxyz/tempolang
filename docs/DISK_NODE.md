@@ -424,7 +424,11 @@ without buckets ahead, and the layers' lookups in planning (M2).
   `v2w_followed`) rather than drop an acknowledged block. What two copies
   cannot tell apart remains: the last acknowledged record damaged in the same
   sectors of both copies, with no trace of the next record, reads as a torn
-  tail (v2_dst X: 3 of 2,001 seeds at bucket 2, against 25 before).
+  tail (v2_dst X: 3 of 2,001 seeds at bucket 2, against 25 before). The DST
+  counts that case apart (the second number of detected=, e.g. 0/1) and does
+  not fail on it: a crash with damage that lost exactly the last
+  acknowledged block, where recovery ended at a record some copy's header
+  names (store/v2_wal.tl v2w_tail_named). Any other loss fails.
 - **Verified by** a crash DST over simdisk at every op class (torn, lost,
   reordered and misdirected writes, bit rot; kv_dst's canaries ported), a kill
   test on a real file, and a differential: the same random workload on v2,

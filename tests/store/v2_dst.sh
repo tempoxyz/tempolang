@@ -103,7 +103,10 @@ for m in U V u D C X; do
     done
 done
 echo "v2_dst rotating runs=$rot"
-# regressions (mode X): an acknowledged WAL record damaged in both copies
+# regressions (mode X; its documented residual, the last acknowledged record
+# damaged past the mend with no trace of the next, is counted apart as
+# detected=N/R and is not a failure: docs/DISK_NODE.md 5): an acknowledged
+# WAL record damaged in both copies
 # after a power loss (bit rot, a misdirected write) was taken for the torn
 # end of the log and its block silently dropped (store/v2_wal.tl
 # v2w_read_mend, v2w_followed): 14883 and 15368 are mended from the two
