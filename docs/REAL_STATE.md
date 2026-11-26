@@ -303,6 +303,36 @@ direct NVMe.
   resident ring removed: the ring is disk3's next item.
 - The import is the same v2 datadir for both, so time and size match.
 
+### m4-metal-large at a2a67cf6, disk3 M1b (2026-11-26)
+
+Same method and three arms as M1, bundles 0.1.0-tempolang+a2a67cf600df
+(disk3 holds the expiring-nonce ring resident; roots through v2 by
+default). Box `pyramid-prd-rrd3b-01a3`, the same server as M1's
+`pyramid-prd-rrd3-08e7` (EPYC 9254, direct NVMe). Box clock: governor
+schedutil; node cores 0-7 averaged 3.1 GHz over the loads, above 3.5 GHz
+in 59% of 10 s samples, and peaked at 4.15 GHz. A 1 s single-core sha3-256
+micro gave 1.749M (start) and 1.731M (end) 64-byte hashes/s in Python,
+and `openssl speed -evp sha3-256` 182 MB/s at 64 B after the run. Not
+throttled; Rust is within 2% of M1 on this server.
+
+| Metric | Rust tempo | **disk3 a2a67cf6** | disk2 a2a67cf6 |
+|---|---|---|---|
+| Load, cold: tx/s | 23,886 [23,865-23,973] | **9,342 [9,322-9,400]** (2.6x behind) | 8,989 [8,957-9,032] |
+| Load, warm: tx/s | 23,494 [23,326-23,625] | **9,030 [8,980-9,077]** (2.6x behind) | 8,579 [8,540-8,583] |
+| Block p50 / p99, cold | 290 / 468 ms | 365 / 495 ms | 370 / 590 ms |
+| Block p50 / p99, warm | 291 / 471 ms | 353 / 487 ms | 357 / 485 ms |
+| Device read per tx, cold / warm | 424 / 124 B | 49 / 52 B | 51 / 51 B |
+| Node CPU, both phases | 1,441 s | 780 s | 829 s |
+| Load memory peak (cgroup) | 19.6 GB | 14.7 GB | 18.5 GB |
+| Import / startup | 680 s / 0.28 s | 82 s / 2.58 s | 83 s / 2.54 s |
+| Datadir | 27.7 GB | 6.91 GB | 6.91 GB |
+
+- disk3 now leads disk2 by 4% cold and 5% warm (M1: 8% and 4% behind).
+  Over M1 disk3 gains 12% cold and 8% warm: the resident ring takes its
+  cold device reads per transaction from 1,133 B to 49 B, level with disk2.
+- Offered 50k tx/s on TXGEN_CPUS=8-15, as every earlier row; the
+  high-offered row (d4582a2e's TXGEN_PIPES) starts at the next milestone.
+
 ### NVMe 4 KiB random reads on the bench box (2026-11-26)
 
 fio 3.36 on `pyramid-prd-rrl-c689`'s data disk (Samsung PM9A3 MZQL23T8HCLS,
@@ -446,6 +476,13 @@ tx/s; block p50/p99 cold 369 / 920 ms; device read per tx 813 / 161 B;
 import 680 s; datadir 48.3 GB; startup 2.88 s. From 10 to 75 GiB it loses
 20% cold (8,366 to 6,727). disk2 at 29247689 on another box of this model
 did 7,054 cold.
+
+**disk3 at a2a67cf6, M1b (2026-11-26)**, `pyramid-prd-rrd3b-01a3` (EPYC 9254,
+direct NVMe, same server as M1), N=3: cold **7,436 [7,415-7,442]**, warm
+**7,308 [7,277-7,376]** tx/s (+11% cold over M1's 6,727, and above disk2's
+7,054 at 29247689); block p50/p99 cold 366 / 968 ms; device read per tx
+148 / 146 B; import 674 s; datadir 48.3 GB; startup 3.30 s. From 10 to
+75 GiB it loses 20% cold (9,342 to 7,436).
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
