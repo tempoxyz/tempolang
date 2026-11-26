@@ -2959,6 +2959,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/v2_root_bench.tl` | `vb_argv` | the argv intrinsic: at most cap <= 4000 bytes of argument i into the 4096-byte vb_arg; its length |
 | `src-tl/store/drivers/v3_pf_dst.tl` | `pd_argv` | argv(i) into its own 4096-byte pd_path, at most 4000 bytes |
 | `src-tl/store/drivers/v3_pf_dst.tl` | `pd_sim` | simdisk.tl's sd_init (@legacy): a fresh simulated device of PD_SIM bytes |
+| `src-tl/store/drivers/v3_pf_dst.tl` | `pd_fork` | raw syscall: fork; 0 in the child |
+| `src-tl/store/drivers/v3_pf_dst.tl` | `pd_wait` | raw syscall: wait4(pid, status into its own 8-byte pd_ws, 0, NULL): 0 when the child exited with status 0 |
 | `src-tl/store/eng.tl` | `eng_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/store/eng.tl` | `eng_sub` | off + k <= n, checked: the k bytes at base + off lie inside base's n; halts otherwise |
 | `src-tl/store/eng.tl` | `eng_cpo` | doff + n <= dn and soff + n <= sn, checked (the checker does not relate an offset and a length); halts otherwise |

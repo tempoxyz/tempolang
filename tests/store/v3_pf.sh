@@ -9,8 +9,16 @@
 # SEEDS seeds, buckets 512, 4 and 2, with and without slot preimages; over
 # a real file through the io_uring ring (ring=1 must show, unless the
 # kernel refuses io_uring here) and with the ring off (pread, ring=2).
-# Then the canaries (v3p_canary 1: the delta layers ignored; 2: a layer's
-# wipe ignored), each of which must fail at some seed of up to 30.
+# Every batch also probes the side table (store/v3_pf.tl's cross-process
+# prefetches) with entries earlier batches left at older views: every
+# entry the rule takes must be v2's answer now (side_bad=0), across
+# finalized and kept layers, pops, merges and reopens (new epochs). Mode T:
+# a forked writer rewrites entries while this process probes them: no torn
+# entry is taken. Then the canaries (v3p_canary 1: the delta layers
+# ignored; 2: a layer's wipe ignored; 3: pops not noted in the write
+# horizon; 4: wipes not noted; 5: the rule not applied; 6: the seqlock not
+# checked, mode T), each of which must fail at some seed of up to 30 (6:
+# within 5 runs).
 # Usage: sh tests/store/v3_pf.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -72,12 +80,20 @@ for s in 1 2; do
 done
 rm -f "$T/state.v2" "$T/wal.v2"
 echo "$LAST"
+# the side table across processes
+one "side table torn" "$T/sim" 1 2000000 2 1 0 1 1 0 1
+echo "v3_pf side table torn: probes hits torn $(echo "$out" | head -n 1)"
 # the canaries: each must be caught
-for c in 1 2; do
+for c in 1 2 3 4 5 6; do
     caught=0
     s=1
     while [ $s -le 30 ] && [ $caught -eq 0 ]; do
-        out=$(run "$T/sim" $s 60 2 1 0 1 0 $c 2>&1)
+        if [ $c = 6 ]; then
+            [ $s -le 5 ] || break
+            out=$(run "$T/sim" $s 2000000 2 1 0 1 1 $c 1 2>&1)
+        else
+            out=$(run "$T/sim" $s 60 2 1 0 1 $((s % 2)) $c 2>&1)
+        fi
         case "$(echo "$out" | tail -n 1)" in
             *" fail=0") ;;
             *) caught=$s ;;

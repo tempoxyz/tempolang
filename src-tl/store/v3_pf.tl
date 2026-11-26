@@ -86,7 +86,7 @@ var v3p_dec: u64;                 // V3P_DECB
 var v3p_decs: u64;                // page slot + 1 whose records v3p_dec holds
 var v3p_warm: u64;                // 1: pages read go into v2's page cache too
 var v3p_nopc: u64;                // 1: never take a page from v2's page cache
-var v3p_canary: u64;              // tests/store/v3_pf.sh: 1 the layers ignored, 2 a layer's wipe ignored
+var v3p_canary: u64;              // tests/store/v3_pf.sh: 1 the layers ignored, 2 a layer's wipe ignored; the side table's: 3 pops not noted, 4 wipes not noted, 5 the rule not applied, 6 the seqlock not checked
 var v3p_batches: u64;
 var v3p_keys: u64;
 var v3p_layer: u64;               // keys a layer answered
@@ -621,6 +621,377 @@ fn v3p_run() -> u64 {
     }
     if k == 8 {
         return v3p_short;
+    }
+    return 0;
+}
+
+// --- the side table: prefetches from another process (docs/ENGINE.md 3.2) -------
+//
+// Admission runs in its own process (TL_SPLITVAL's mempool process, a forked
+// v2 reader with its own view of the store), the record table has one
+// writer (the validator). Admission's prefetches reach the validator
+// through a side table in shared memory that only admission writes: each
+// entry a key, its answer (v3p_run's, at admission's view), and a tag (the
+// validator's store epoch E and T, the horizon of admission's view: its
+// newest delta layer's id + 1, 0 when it held none). The validator writes only its own: the
+// epoch word (v3p_vctl, shared, bumped at every store open, before any view
+// of the new store is published) and its write horizon (v3p_lw, v3p_lwo,
+// private): per hashed key (and per owner, for wipes) the largest horizon
+// (layer id + 1) that wrote it since the open, noted for every batch the
+// validator makes a layer (v3p_note_staged) and, with a fresh one (v2l_next + 1, above every
+// horizon any view can hold), for every layer that leaves its chain unmerged (a pop,
+// a drop, a published pending layer not finalized: v3p_note_pop,
+// v3p_note_unfin).
+//
+// The rule (v3p_side_get): an entry is taken only when its epoch is the
+// validator's, its seqlock was even and unchanged around the copy, its key
+// is the probed key, and lw(key) <= T (for a slot also lwo(owner) <= T: a
+// slot's value does not depend on its owner's account record, so a token
+// whose balances move every block keeps its untouched holders' entries). Why that proves it current: within an epoch
+// the validator's chain of layers is admission's view's (layers of id < T,
+// or merged into the pages it read, which merging does not change) plus
+// the layers appended since, each with an id >= T (ids are never reused, a
+// view holds only published layers, and a layer is published after it gets
+// its id), minus layers popped since, each noted at v2l_next + 1 > T. So
+// the validator's committed answer differs from the entry's only if a layer
+// it appended since (horizon id + 1 > T) wrote the key or wiped its owner
+// (an account: wrote it, or a slot of it, which moves its storage root), or
+// a layer the entry saw left the chain:
+// each raised lw or lwo above T. Merges and evictions change no logical
+// state; a hash collision only raises a cell (a refusal, never an
+// acceptance). Admission reads the epoch before it takes its view and
+// checks it after its reads (v3p_side_put's e0), so an entry never carries
+// an epoch newer than its view. Keys written in the block being executed
+// are the record table's (a probe happens only on a record-table miss). A
+// refusal reads the store as before: a prefetch changes timing, never
+// results.
+//
+// Entry (V3P_SE bytes, direct-mapped by key hash, the newest wins): 0 seq
+// (odd while admission writes it) | 8 kind | 16 epoch | 24 T | 32 hk | 64 hs
+// | 96 status | 104 value (136).
+
+const V3P_SN = 65536;
+const V3P_SE = 256;
+const V3P_SB = 16777216;          // V3P_SN * V3P_SE (shared)
+const V3P_LWN = 1048576;          // write-horizon cells per key hash
+const V3P_LWB = 8388608;
+const V3P_LON = 65536;            // per owner hash (wipes)
+const V3P_LOB = 524288;
+const V3P_VB = 4096;              // the validator's control page (shared): 0 epoch
+
+// A write horizon: a layer id + 1, so 0 is "no layer" (v3p_hz's none) and
+// never a layer's (ids start at 0). Only v3p_hz makes one: a bare id where a horizon goes
+// is a compile error (tl0c units 112, 113; tests/bugrev v3p_hz_raw).
+unit V3pHz = v3p_hz;
+
+@total fn v3p_hz(id: u64, none: u64) -> V3pHz {
+    let h: V3pHz = wadd(id, 1);
+    if none != 0 {
+        h = 0;
+    }
+    return h;
+}
+
+var v3p_side: u64;                // V3P_SB, shared, admission writes
+var v3p_vctl: u64;                // V3P_VB, shared, the validator writes
+var v3p_lw: u64;                  // V3P_LWB, the validator's
+var v3p_lwo: u64;                 // V3P_LOB
+var v3p_sready: u64;
+var v3p_spid: u64;                // the process that maps them: the validator
+var v3p_epoch: u64;               // the validator's (private copy)
+var v3p_sbuf: [u8; 256];          // a probe's copy of an entry
+var v3p_s_put: u64;
+var v3p_s_hit: u64;               // entries taken
+var v3p_s_miss: u64;              // no entry for the key
+var v3p_s_torn: u64;              // the seqlock moved or was odd
+var v3p_s_stale: u64;             // refused by the rule
+var v3p_s_epoch: u64;             // refused: another epoch
+var v3p_s_notes: u64;
+
+// The shared regions, mapped before any fork (store/v2_delta.tl's v2l_shm),
+// by the validator.
+@once fn v3p_side_init() -> u64 {
+    if v3p_sready == 1 {
+        return 0;
+    }
+    v3p_side = v2l_shm(V3P_SB);
+    v3p_vctl = v2l_shm(V3P_VB);
+    v3p_lw = mpt_block(V3P_LWB, 1);
+    v3p_lwo = mpt_block(V3P_LOB, 1);
+    v3p_spid = v2l_getpid();
+    v3p_sready = 1;
+    return 0;
+}
+
+@span(return, V3P_SE) fn v3p_sp(i: u64) -> u64 {
+    if v3p_side == 0 || i >= V3P_SN {
+        exit(V3P_HALT);
+    }
+    return mpt_sl(v3p_side, V3P_SB, i * V3P_SE, V3P_SE);
+}
+
+// The validator's epoch word (any process).
+fn v3p_vepoch() -> u64 {
+    if v3p_vctl == 0 {
+        return 0;
+    }
+    return pf_r64(v3p_vctl, V3P_VB, 0);
+}
+
+// The validator, at every store open (before any view of it is published):
+// a new epoch and an empty write horizon.
+fn v3p_open_epoch() -> u64 {
+    v3p_side_init();
+    if v3p_vctl == 0 || v3p_lw == 0 || v3p_lwo == 0 || v2l_getpid() != v3p_spid {
+        return v3p_halt(V3P_HALT);
+    }
+    pf_zero(v3p_lw, V3P_LWB);
+    pf_zero(v3p_lwo, V3P_LOB);
+    v3p_epoch = wadd(v3p_epoch, 1);
+    pf_w64(v3p_vctl, V3P_VB, 0, v3p_epoch);
+    return 0;
+}
+
+@total @span(hk, 32, hs, 32) fn v3p_kh(kind: u64, hk: u64, hs: u64) -> u64 {
+    let h = v2_k8(hk);
+    if kind == V3P_SLOT {
+        h = h ^ wmul(v2_k8(hs), 0x9E3779B97F4A7C15);
+    }
+    return h ^ (h >> 29);
+}
+
+fn v3p_lw_get(o: u64, h: u64) -> u64 {
+    if v3p_lw == 0 || v3p_lwo == 0 {
+        return v3p_halt(V3P_HALT);
+    }
+    if o == 1 {
+        return pf_r64(v3p_lwo, V3P_LOB, (h & (V3P_LON - 1)) * 8);
+    }
+    return pf_r64(v3p_lw, V3P_LWB, (h & (V3P_LWN - 1)) * 8);
+}
+
+fn v3p_lw_max(o: u64, h: u64, id: V3pHz) -> u64 {
+    if v3p_lw == 0 || v3p_lwo == 0 {
+        return v3p_halt(V3P_HALT);
+    }
+    if o == 1 {
+        let c = (h & (V3P_LON - 1)) * 8;
+        if pf_r64(v3p_lwo, V3P_LOB, c) < id {
+            pf_w64(v3p_lwo, V3P_LOB, c, id);
+        }
+        return 0;
+    }
+    let c2 = (h & (V3P_LWN - 1)) * 8;
+    if pf_r64(v3p_lw, V3P_LWB, c2) < id {
+        pf_w64(v3p_lw, V3P_LWB, c2, id);
+    }
+    return 0;
+}
+
+// Every key layer l writes into the write horizon at id: its accounts (and
+// their owners, for a wipe), its slots (and their owners' accounts, whose
+// storage roots they change).
+fn v3p_note_layer(l: u64, id: V3pHz) -> u64 {
+    if v3p_sready == 0 {
+        return 0;
+    }
+    let z = bufaddr(v2l_zero);
+    let na = v2l_na(l);
+    let i = 0;
+    while i < na && i < 4294967296 fuel 4294967296 {
+        let e = v2l_ae(l, i);
+        let hk = mpt_sl(e, V2L_AE, 0, 32);
+        v3p_lw_max(0, v3p_kh(V3P_ACCT, hk, z), id);
+        if v3p_canary != 4 && (pf_r64(e, V2L_AE, 208) & V2_OP_WIPE) != 0 {
+            v3p_lw_max(1, v2_k8(hk), id);
+        }
+        v3p_s_notes = wadd(v3p_s_notes, 1);
+        i = i + 1;
+    }
+    let ns = v2l_ns(l);
+    let j = 0;
+    while j < ns && j < 4294967296 fuel 4294967296 {
+        let r = v2l_se(l, j);
+        let ho = mpt_sl(r, V2_SSE, 0, 32);
+        v3p_lw_max(0, v3p_kh(V3P_SLOT, ho, mpt_sl(r, V2_SSE, 32, 32)), id);
+        v3p_lw_max(0, v3p_kh(V3P_ACCT, ho, z), id);
+        v3p_s_notes = wadd(v3p_s_notes, 1);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The validator, after a batch's last staged write and before it becomes a
+// layer (v2_finalize, v2_keep_root, v2_pub_pending), with no other append
+// between: every staged key noted at v2l_next + 1, at most the horizon the
+// layer gets and above every horizon published before it (a merge v2_finalize
+// starts may drop the layer at once, so it is noted from the staging). A
+// batch then aborted leaves notes behind: refusals only.
+fn v3p_note_staged() -> u64 {
+    if v3p_sready == 0 {
+        return 0;
+    }
+    let id = v3p_hz(v2l_next, 0);
+    let z = bufaddr(v2l_zero);
+    let i = 0;
+    while i < v2_nsa && i < V2_SACAP fuel V2_SACAP {
+        let a = v2_sap(i);
+        let hk = mpt_sl(a, V2_SAE, 32, 32);
+        v3p_lw_max(0, v3p_kh(V3P_ACCT, hk, z), id);
+        if v3p_canary != 4 && (pf_r64(a, V2_SAE, 64) & V2_OP_WIPE) != 0 {
+            v3p_lw_max(1, v2_k8(hk), id);
+        }
+        v3p_s_notes = wadd(v3p_s_notes, 1);
+        i = i + 1;
+    }
+    let j = 0;
+    while j < v2_nss && j < V2_SSCAP fuel V2_SSCAP {
+        let r = v2_ssp(j);
+        let ho = mpt_sl(r, V2_SSE, 0, 32);
+        v3p_lw_max(0, v3p_kh(V3P_SLOT, ho, mpt_sl(r, V2_SSE, 32, 32)), id);
+        v3p_lw_max(0, v3p_kh(V3P_ACCT, ho, z), id);
+        v3p_s_notes = wadd(v3p_s_notes, 1);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The validator, before it pops its top layer: its keys noted at a fresh
+// horizon (v2l_next + 1), above every one a view can hold.
+fn v3p_note_pop() -> u64 {
+    if v3p_sready == 0 || v2l_n == 0 || v3p_canary == 3 {
+        return 0;
+    }
+    return v3p_note_layer(v2l_n - 1, v3p_hz(v2l_next, 0));
+}
+
+// The validator, before it drops every unfinalized layer (v2_unfin_drop):
+// each noted as a pop.
+fn v3p_note_unfin() -> u64 {
+    if v3p_sready == 0 || v3p_canary == 3 {
+        return 0;
+    }
+    let l = v2l_fin;
+    while l < v2l_n && l < V2L_LCAP fuel V2L_LCAP {
+        v3p_note_layer(l, v3p_hz(v2l_next, 0));
+        l = l + 1;
+    }
+    return 0;
+}
+
+// The horizon of this process's view: its newest layer's (0: none), the T
+// of the answers v3p_run gives now.
+fn v3p_view_top() -> V3pHz {
+    if v2l_n == 0 {
+        return v3p_hz(0, 1);
+    }
+    return v3p_hz(v2l_id(v2l_n - 1), 0);
+}
+
+// Admission: every answer of the last v3p_run into the side table, tagged
+// with the epoch e0 it read before taking the view the run read and that
+// view's top t; nothing when the epoch moved since (the store reopened).
+fn v3p_side_put(e0: u64, t: V3pHz) -> u64 {
+    if v3p_side == 0 || v3p_vepoch() != e0 || e0 == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < v3p_n && i < V3P_CAP fuel V3P_CAP {
+        let st = v3p_status(i);
+        if st & (V3P_BAD | V3P_NOSTORE) == 0 {
+            v3p_side_put1(v3p_kind(i), v3p_hkp(i), v3p_hsp(i), st & V3P_PRESENT, v3p_valp(i), e0, t);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// One entry into the side table (admission only), under its seqlock.
+@span(hk, 32, hs, 32, val, 136) fn v3p_side_put1(kind: u64, hk: u64, hs: u64, present: u64, val: u64, e0: u64, t: V3pHz) -> u64 {
+    let s = v3p_sp(v3p_kh(kind, hk, hs) & (V3P_SN - 1));
+    let q = pf_r64(s, V3P_SE, 0);
+    pf_w64(s, V3P_SE, 0, q | 1);
+    pf_w64(s, V3P_SE, 8, kind);
+    pf_w64(s, V3P_SE, 16, e0);
+    pf_w64(s, V3P_SE, 24, t);
+    rlp_copy_from(s, V3P_SE, 32, hk, 32, 0, 32);
+    rlp_copy_from(s, V3P_SE, 64, hs, 32, 0, 32);
+    pf_w64(s, V3P_SE, 96, present & 1);
+    rlp_copy_from(s, V3P_SE, 104, val, 136, 0, 136);
+    pf_w64(s, V3P_SE, 0, wadd(q | 1, 1));
+    v3p_s_put = wadd(v3p_s_put, 1);
+    return 0;
+}
+
+// The validator, on a record-table miss of key (kind, hk, hs): 0 when the
+// side table cannot answer it (read the store), else 1 (absent) or 2
+// (present: the record or value at out, v3p_valp's layout).
+@span(hk, 32, hs, 32, out, 136) fn v3p_side_get(kind: u64, hk: u64, hs: u64, out: u64) -> u64 {
+    if v3p_side == 0 {
+        return 0;
+    }
+    let h = v3p_kh(kind, hk, hs);
+    let s = v3p_sp(h & (V3P_SN - 1));
+    let b = bufaddr(v3p_sbuf);
+    let q0 = pf_r64(s, V3P_SE, 0);
+    rlp_copy_from(b, 256, 0, s, V3P_SE, 0, V3P_SE);
+    let q1 = pf_r64(s, V3P_SE, 0);
+    if q0 == 0 {
+        v3p_s_miss = wadd(v3p_s_miss, 1);
+        return 0;
+    }
+    if ((q0 & 1) == 1 || q0 != q1) && v3p_canary != 6 {
+        v3p_s_torn = wadd(v3p_s_torn, 1);
+        return 0;
+    }
+    if pf_r64(b, 256, 8) != kind || v2_eq32(mpt_sl(b, 256, 32, 32), hk) == 0 || (kind == V3P_SLOT && v2_eq32(mpt_sl(b, 256, 64, 32), hs) == 0) {
+        v3p_s_miss = wadd(v3p_s_miss, 1);
+        return 0;
+    }
+    if pf_r64(b, 256, 16) != v3p_epoch || v3p_epoch == 0 {
+        v3p_s_epoch = wadd(v3p_s_epoch, 1);
+        return 0;
+    }
+    let t = pf_r64(b, 256, 24);
+    let ok = 1;
+    if v3p_canary != 5 {
+        if v3p_lw_get(0, h) > t {
+            ok = 0;
+        }
+        if kind == V3P_SLOT && v3p_lw_get(1, v2_k8(hk)) > t {
+            ok = 0;
+        }
+    }
+    if ok == 0 {
+        v3p_s_stale = wadd(v3p_s_stale, 1);
+        return 0;
+    }
+    rlp_copy_from(out, 136, 0, b, 256, 104, 136);
+    v3p_s_hit = wadd(v3p_s_hit, 1);
+    return 1 + (pf_r64(b, 256, 96) & 1);
+}
+
+@total fn v3p_sstat(k: u64) -> u64 {
+    if k == 0 {
+        return v3p_s_put;
+    }
+    if k == 1 {
+        return v3p_s_hit;
+    }
+    if k == 2 {
+        return v3p_s_miss;
+    }
+    if k == 3 {
+        return v3p_s_torn;
+    }
+    if k == 4 {
+        return v3p_s_stale;
+    }
+    if k == 5 {
+        return v3p_s_epoch;
+    }
+    if k == 6 {
+        return v3p_s_notes;
     }
     return 0;
 }

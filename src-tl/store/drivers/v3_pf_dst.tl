@@ -39,24 +39,30 @@ var pd_want: [u8; 136];
 var pd_got: [u8; 136];
 var pd_scr: [u8; 136];
 var pd_root: [u8; 32];
+var pd_side: [u8; 136];
+var pd_bad: u64;                // side-table answers that differed from v2's
+var pd_hits: u64;
+var pd_hk: [u8; 32];
+var pd_tv: [u8; 136];
+var pd_ws: [u8; 8];
 var pd_path: [u8; 4096];
 var pd_file: u64;
 @capacity(6, drop) var pd_kn: u64;   // kept layers
 var pd_kept: u64;
 var pd_pops: u64;
 var pd_put: [u8; 48];           // this batch: 1 put, 2 wiped, 3 wiped then put
-var pd_words: [u8; 160] = "v3_pf_dst seed=| blocks=| checks=| keys=| layer=| pages=| shared=| pchits=| ios=| bad=| kept=| pops=| ring=| urpreads=| fail=|";
+var pd_words: [u8; 200] = "v3_pf_dst seed=| blocks=| checks=| keys=| layer=| pages=| shared=| pchits=| ios=| bad=| kept=| pops=| ring=| urpreads=| side_hits=| side_stale=| side_bad=| fail=|";
 
 fn pd_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 160 && w < k fuel 160 {
+    while i < 200 && w < k fuel 200 {
         if pd_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 160 && pd_words[i] != '|' fuel 160 {
+    while i < 200 && pd_words[i] != '|' fuel 200 {
         put(pd_words[i]);
         i = i + 1;
     }
@@ -141,6 +147,15 @@ fn pd_ok(c: u64, tag: u64) -> u64 {
 @trusted("simdisk.tl's sd_init (@legacy): a fresh simulated device of PD_SIM bytes") fn pd_sim(seed: u64) -> u64 {
     sd_init(PD_SIM, seed);
     return 0;
+}
+
+@trusted("raw syscall: fork; 0 in the child") fn pd_fork() -> u64 {
+    return syscall6(57, 0, 0, 0, 0, 0, 0);
+}
+
+@trusted("raw syscall: wait4(pid, status into its own 8-byte pd_ws, 0, NULL): 0 when the child exited with status 0") fn pd_wait(pid: u64) -> u64 {
+    syscall6(61, pid, bufaddr(pd_ws), 0, 0, 0, 0);
+    return load64(bufaddr(pd_ws)) & 0xFFFF;
 }
 
 fn pd_arg(i: u64, d: u64) -> u64 {
@@ -285,6 +300,8 @@ fn pd_check(n: u64) -> u64 {
         v3p_nopc = 1;
     }
     v3p_warm = pd_below(2);
+    let e0 = v3p_vepoch();
+    let top = v3p_view_top();
     v3p_run();
     let want = bufaddr(pd_want);
     let got = bufaddr(pd_got);
@@ -308,9 +325,50 @@ fn pd_check(n: u64) -> u64 {
             pd_ok(pd_eq(want, got, 136), 14);
         }
         pd_checks = wadd(pd_checks, 1);
+        pd_probe(i);
         i = i + 1;
     }
+    v3p_side_put(e0, top);
     return 0;
+}
+
+// Key i of the batch as the validator would probe the side table (entries
+// earlier batches left, at older views): a taken entry must be v2's answer
+// now.
+fn pd_probe(i: u64) -> u64 {
+    let out = bufaddr(pd_side);
+    let r = v3p_side_get(v3p_kind(i), v3p_hkp(i), v3p_hsp(i), out);
+    if r == 0 {
+        return 0;
+    }
+    pd_hits = wadd(pd_hits, 1);
+    let want = bufaddr(pd_want);
+    let g = 0;
+    let n = 136;
+    if v3p_kind(i) == V3P_ACCT {
+        g = v2_account(v3p_addrp(i), want);
+    } else {
+        g = v2_slot(v3p_addrp(i), v3p_slotp(i), mpt_sl(want, 136, 0, 32));
+        n = 32;
+    }
+    let ok = 1;
+    if g + 1 != r {
+        ok = 0;
+    } else if g == 1 && pd_eq(mpt_sl(want, 136, 0, 32), mpt_sl(out, 136, 0, 32), 32) == 0 {
+        ok = 0;
+    } else if g == 1 && n == 136 && pd_eq(want, out, 136) == 0 {
+        ok = 0;
+    }
+    if ok == 0 {
+        pd_bad = wadd(pd_bad, 1);
+        pd_ok(0, 50);
+    }
+    return 0;
+}
+
+fn pd_keep(b: u64) -> u64 {
+    v3p_note_staged();
+    return v2_keep_root(b);
 }
 
 fn pd_reopen() -> u64 {
@@ -321,6 +379,84 @@ fn pd_reopen() -> u64 {
         v2w_drop();
     }
     pd_ok(v2w_open(bufaddr(pd_path)) == 0, 41);
+    v3p_open_epoch();
+    return 0;
+}
+
+// Mode T (argument 9 1): the side table across processes. A forked child
+// (admission) rewrites entries of 64 account keys n times, each value 136
+// copies of one byte that changes with every write, while this process
+// (the validator) probes them: every entry it takes must be one write's
+// whole value (a torn copy would mix two), and the probes must see the
+// seqlock move (torn > 0) and take entries (hits > 0). Canary 6 (the
+// seqlock unchecked) must be caught.
+fn pd_torn(n: u64) -> u64 {
+    v3p_side_init();
+    v3p_open_epoch();
+    let e = v3p_vepoch();
+    let hk = bufaddr(pd_hk);
+    let val = bufaddr(pd_tv);
+    let pid = pd_fork();
+    if pid == 0 {
+        let r = 1;
+        while r <= n && r < 1000000000 fuel 1000000000 {
+            let k = 0;
+            while k < 32 fuel 32 {
+                pd_hk[k] = r % 64;
+                k = k + 1;
+            }
+            k = 0;
+            while k < 136 fuel 136 {
+                pd_tv[k] = (r / 64) & 255;
+                k = k + 1;
+            }
+            v3p_side_put1(V3P_ACCT, hk, hk, 1, val, e, v3p_hz(0, 1));
+            r = r + 1;
+        }
+        exit(0);
+    }
+    let out = bufaddr(pd_side);
+    let probes = 0;
+    let mixed = 0;
+    let p = 0;
+    while p < n && p < 1000000000 fuel 1000000000 {
+        let k2 = 0;
+        let x = pd_below(64) & 63;
+        while k2 < 32 fuel 32 {
+            pd_hk[k2] = x;
+            k2 = k2 + 1;
+        }
+        if v3p_side_get(V3P_ACCT, hk, hk, out) == 2 {
+            let b0 = pd_side[0];
+            let j = 1;
+            while j < 136 fuel 136 {
+                if pd_side[j] != b0 {
+                    mixed = 1;
+                }
+                j = j + 1;
+            }
+        }
+        probes = wadd(probes, 1);
+        p = p + 1;
+    }
+    pd_ok(pd_wait(pid) == 0, 60);
+    pd_ok(mixed == 0, 61);
+    put_num(probes);
+    put(32);
+    put_num(v3p_sstat(1));
+    put(32);
+    put_num(v3p_sstat(3));
+    put(10);
+    if v3p_canary != 6 {
+        pd_ok(v3p_sstat(1) > 0, 62);
+    }
+    pd_word(17);
+    put_num(pd_fail);
+    put(10);
+    flush();
+    if pd_fail != 0 {
+        return 1;
+    }
     return 0;
 }
 
@@ -332,6 +468,10 @@ fn main() -> u64 {
     let uring = pd_arg(6, 1);
     let kept = pd_arg(7, 1);
     v3p_canary = pd_arg(8, 0);
+    if pd_arg(9, 0) == 1 {
+        pd_rng = wadd(seed, 77);
+        return pd_torn(blocks);
+    }
     let file = 0;
     if argc() > 5 {
         let pn = pd_argv(5);
@@ -371,7 +511,9 @@ fn main() -> u64 {
     if file == 0 {
         pd_sim(seed);
     }
+    v3p_side_init();
     pd_ok(v2w_create(bufaddr(pd_path), pre) == 0, 30);
+    v3p_open_epoch();
     let root = bufaddr(pd_root);
     let b = 1;
     while b <= blocks && b < 100000 fuel 100000 {
@@ -386,17 +528,19 @@ fn main() -> u64 {
             pd_ok(v2_root_pending(root) == 0, 31);
             if pd_below(8) == 0 {
                 v2_abort();
-            } else if pd_kn < PD_KMAX && v2_keep_root(b) == 0 {
+            } else if pd_kn < PD_KMAX && pd_keep(b) == 0 {
                 pd_kn = pd_kn + 1;
                 pd_kept = wadd(pd_kept, 1);
             } else {
                 v2_abort();
             }
         } else {
+            v3p_note_staged();
             pd_ok(v2_finalize(b) == 0, 32);
         }
         if pd_kn > 0 && pd_below(5) == 0 {
             pd_check(wadd(1, pd_below(100)));
+            v3p_note_pop();
             pd_ok(v2_unfin_pop() == 0, 33);
             if pd_kn > 0 {
                 pd_kn = pd_kn - 1;
@@ -415,9 +559,12 @@ fn main() -> u64 {
         pd_check(wadd(1, pd_below(300)));
         b = b + 1;
     }
+    v3p_note_unfin();
     v2_unfin_drop();
+    pd_check(500);
     pd_ok(v2w_close() == 0, 42);
     pd_ok(v2w_open(bufaddr(pd_path)) == 0, 43);
+    v3p_open_epoch();
     pd_check(2000);
     v2w_close();
     pd_word(0);
@@ -449,6 +596,12 @@ fn main() -> u64 {
     pd_word(13);
     put_num(ur_n_pread);
     pd_word(14);
+    put_num(pd_hits);
+    pd_word(15);
+    put_num(v3p_sstat(4));
+    pd_word(16);
+    put_num(pd_bad);
+    pd_word(17);
     put_num(pd_fail);
     put(10);
     flush();
