@@ -434,6 +434,10 @@ fn pp_attach(p: Posted) -> Attached {
     let t0 = imp_now_us();
     let e = 0;
     if pp_lc[q] == 0 {
+        // node/pipe_cand.tl's test kill 3, for every store backend: the
+        // pending block's root being attached (on disk2 the sealer may
+        // still be rooting it)
+        ppc_die(3, pp_nm[q]);
         e = pp_st_attach(pp_nm[q], bufaddr(pp_rt) + 32 * q);
     }
     pp_last_wait_us = wsub(imp_now_us(), t0);

@@ -48,8 +48,9 @@
 // process group ("node: candidates die <p> <h>" first) at point p:
 //   1 block h proposed, not kept yet (no notarize vote for it anywhere)
 //   2 block h kept, not returned to the voter (kept, not voted)
-//   3 in pp_st_attach(h) (node/pipe_st_full.tl; a store backend may call
-//     it too): the pipelined block h's root being attached
+//   3 at pp_st_attach(h) (node/pipe.tl pp_attach, just before it, so on
+//     every store backend: STATE_FILES=full's fake and disk2, whose sealer
+//     may still be rooting h): the pipelined block h's root being attached
 //   4 the next proposal's call on parent h while h is not finalized
 //     (notarized and voted, not finalized: TL_PIPE_TS ahead of the clock
 //     keeps h's certification waiting)

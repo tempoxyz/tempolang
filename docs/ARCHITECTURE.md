@@ -6440,7 +6440,8 @@ The file is emptied before an append once every block in it is finalized
 (a lone validator keeps one or two records). TL_PIPE_DIE=<h>
 TL_PIPE_DIE_AT=<p> (armed only when the file was empty at the start) kills
 the process group at block h: 1 proposed, not kept; 2 kept, not voted; 3
-in pp_st_attach; 4 the next call on parent h while h is unfinalized
+at pp_st_attach (node/pipe.tl pp_attach, so every backend: on disk2 the
+sealer may still be rooting h); 4 the next call on parent h while h is unfinalized
 (tests/node/pipe_devnet step 4 at fixed points). The shipped full
 validator keeps the gap: closing it there takes the same two steps in
 val_glue.tl (keep before node_propose returns, restore at node_start),
