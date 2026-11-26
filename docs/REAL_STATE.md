@@ -3461,3 +3461,82 @@ three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
   the caller's buffer remain.
 - Load averages (1 min) at the start: A 11.99, 8.28, 17.91; B 6.66, 15.06,
   7.10; Rust 11.07, 7.49, 11.44.
+
+## Build bench to load: where disk2's ~65 us per transaction goes (2026-11-25)
+
+The build bench executed protocol-nonce transfers at ~12 us a transaction
+where a loaded block costs ~77. Measured in four steps, each adding one
+thing the load has, N=3 each, to split the gap and name its owners. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+The bench now feeds in chunks (`CHUNK`, 20,000), each written once the
+node has included all but `BACKLOG` (40,000) of what was fed, so
+`NONCE=expiring` signs each chunk (its own seed) just before it is fed and
+none expire: 76,500-79,800 of 80,000 included, where the one-shot feed
+included 15,254. `FEED=rpc` keeps the node's `--http` and sends the chunks
+through txgen's `bench send` (TPS 50,000, 500 in flight, as load.sh), so
+the front's RPC intake and admission run while the builder builds. Each
+round also reports, over the whole feed, the bytes the node's cgroup read
+from disk and its CPU per included transaction.
+
+dev-georgios, bloat10gf, a disk2 bundle of main 19c45c37 plus 93acc779's
+`sf_store_block` fix (disk2 did not build at 19c45c37), `CPUS=0-7`,
+`MEM_CAP=24G`, `COLD=1`, `TL_SPEC=0`, everything under
+`flock ~/rsb/heavy.lock`; A, B and C rotated three times, then D three
+times. D is `scripts/storage/load.sh` (90 s cold, then warm, 50,000 tx/s
+offered), its P lines summed the same way (blocks of at least 1,000
+transactions after the first five).
+
+| Step | exec us/tx (3 rounds) | median | added | txs/block | build us/tx | root ms | seal ms | disk read B/tx | node CPU us/tx |
+|---|---|---|---|---|---|---|---|---|---|
+| A bench, protocol nonces | 12.0, 15.0, 12.8 | 12.8 | | 12,638 | 17.3 | 21.1 | 20.8 | 428-439 | 50-63 |
+| B bench, expiring nonces | 67.5, 71.1, 67.0 | 67.5 | +54.7 | 3,796 | 84.1 | 31.6 | 27.8 | 18,500-18,673 | 304-333 |
+| C B + RPC intake | 70.1, 70.0, 72.0 | 70.1 | +2.6 | 3,009 | 89.7 | 26.3 | 21.7 | 17,640-18,152 | 369-409 |
+| D load.sh | 80.4, 77.6, 77.0 | 77.6 | +7.5 | 3,498 | 96.5 | 32.4 | 30.4 | cold 2,160-2,324, warm 81-926 | 436-478 |
+
+- **The expiring nonces are 55 of the 65 us.** With them the cap, fitted to
+  the measured cost, fills 3,800-transaction blocks instead of 12,600, as
+  under load. D ran 8,465-8,756 cold tx/s and 6,963-8,465 warm.
+- **RPC intake adds ~3 us of execution a transaction** and ~60 us of the
+  node's CPU (the front's RPC and admission), and lowers the median block
+  (3,009 against 3,796, the cap still ~3,700).
+- **The load adds ~7.5 us more** (D against C). Not profiled: the load runs
+  ~1.5M transfers over 3 minutes, with txgen signing on CPUs 8-15 and
+  bench send polling receipts. No owner is named for it yet.
+- **Disk reads are not the cost.** B reads ~2.2 GB in a 20 s round, about
+  what the load reads in its whole cold phase, so its bytes per transaction
+  are a cold-start figure. The load's warm phase reads 81-926 bytes a
+  transaction and still executes at ~77 us: the slot lookups cost CPU
+  (index search, page decode), not device time.
+
+Where the main thread's time goes, A against B: perf -g at 499 Hz on CPUs
+0-7 for 5.3 s (A) and 9.3 s (B) of one round each, from the third full
+block, the validator's main thread only, symbols from `tlc build0 syms`
+of the bundle's source (byte-identical ELF). Per included transaction:
+
+| Main thread, us per transaction | A | B | B - A | Owner |
+|---|---|---|---|---|
+| Total | 26.3 | 107.7 | +81.4 | |
+| Execution (imp_execute1) | 13.6 | 68.1 | +54.5 | |
+| of it: the nonce precompile (tlg_nonce check_and_mark), its ring and seen slot reads (hd_sload, v2_slot) | 0 | 20.7 | +20.7 | v2-core |
+| of it: the write batch's root-ahead (tp_bat_flush, st_dirty_s, sd2_ahead) | 1.5 | 18.5 | +17.0 | M3 (build-path's sealer moves it off the thread) |
+| of it: the block's root (st_persist_root) | 1.5 | 10.1 | +8.6 | M3 |
+| of it: the rest of the transfer (handler, TIP-20, receipts) | ~10.6 | ~18.8 | +8.2 | |
+| Selection (pr_select, pr_classify), with seen slot reads (v2_slot 7.3) | 3.2 | 16.5 | +13.3 | v2-core, intake |
+| Seal (pr_seal) | 2.0 | 7.7 | +5.7 | build-path |
+| Finalization (vt_node_finalized) | 2.5 | 6.5 | +4.0 | M2 |
+| Other (consensus, pacing) | 5.1 | 8.9 | +3.8 | |
+
+- Store slot reads for the ring and seen slots are ~28 us of the 81
+  (execution and selection), root work on the thread another ~26, the
+  seal and finalization ~10. The reads' leaves are the index search and
+  page decode (sd2k_find, v2lu_slo, v2x_find, pf_cmp, pf_r64, pf_csum).
+  The owner key filters and the ring read-ahead above went after these
+  reads and did not win; the root-ahead share matches "Disk2 build: the
+  selection cap and where execution's time goes".
+
+```
+~/rsb/dec/series.sh       # A/B/C x3 (run.sh TAG [NONCE=expiring] [FEED=rpc]), then load.sh x3
+~/rsb/dec/prof.sh pA 4; ~/rsb/dec/prof.sh pB 8 NONCE=expiring
+python3 -I ~/rsb/dec/phase.py sx.syms prof-pB/perf.data <main pid> <txs in window> 0
+```

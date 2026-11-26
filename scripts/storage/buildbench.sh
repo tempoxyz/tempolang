@@ -16,13 +16,20 @@
 # from txgen-tempo generate with a fixed SEED, so every round and every
 # build gets the same transfers:
 #   NONCE=expiring  txgen's load (TIP-1106 expiring nonces, as load.sh runs
-#                   it). They are valid for at most 30 s, so each round signs
-#                   them after the node answers (about 1.5 s for 120k) and
-#                   feeds them at once: WARM + COUNT must be built within
-#                   30 s, which a disk2 node at ~3k transfers a block does
-#                   not (the rest expire), so its rounds measure fewer blocks.
+#                   it), valid for at most 30 s: signed chunk by chunk as
+#                   they are fed (below).
 #   NONCE=protocol  sequential nonces (the default): a fixed set, signed
 #                   once per dataset and reused by every round.
+# The feed: chunks of CHUNK (20000) transfers, each written when the node
+# has included all but BACKLOG (40000) of those fed (the node's P lines), so
+# expiring ones are signed just before they are fed (each chunk its own
+# txgen seed) and none expire waiting, and both kinds keep the same pool
+# depth. FEED picks where they go:
+#   FEED=file  the node input's mempool file (the default): no RPC, no intake
+#   FEED=rpc   the node's HTTP RPC (its argv keeps --http, port 18545), sent
+#              by txgen's bench send (TXGEN_BENCH_BIN) at TPS (50000, as
+#              load.sh offers), so the front's RPC intake runs while the
+#              builder builds, as under load.sh
 # Per round, from the blocks of at least MIN_TXS transactions (the full
 # ones): their count, the median transactions, b, s, x, merge, root and
 # seal, execution and build us per transaction, and how many of COUNT were
@@ -33,8 +40,8 @@
 # so protocol nonces stay contiguous); the blocks holding them are not
 # measured.
 # Env: COUNT (80000), WARM (40000; WARM + COUNT at most 130,000: the
-#   mempool holds 131,072), NONCE
-#   (protocol), SEED (1),
+#   mempool holds 131,072), NONCE (protocol), FEED (file), CHUNK, BACKLOG,
+#   TPS, SEED (1),
 #   ACCOUNTS_TX (1000), MIN_TXS (1000), ROUNDS (1), TIMEOUT (300 s a round),
 #   EMPTY_BLOCKS (5), TL_SPEC (0: no speculative child builds), TXGEN_TEMPO_BIN, TXGEN_WORKERS (8), TXGEN_CPUS, and
 #   the method's CPUS, MEM_CAP, COLD, SB_CG_ROOT; the reference's source at
@@ -51,6 +58,8 @@ bin=$(impl_bin tempolang); src=$(impl_datadir tempolang "$ds")
 COUNT=${COUNT:-80000}; WARM=${WARM:-40000}; NONCE=${NONCE:-protocol}; SEED=${SEED:-1}; ACC=${ACCOUNTS_TX:-1000}
 MIN_TXS=${MIN_TXS:-1000}; ROUNDS=${ROUNDS:-1}; TIMEOUT=${TIMEOUT:-300}
 case $NONCE in expiring|protocol) ;; *) sb_die "buildbench: NONCE is expiring or protocol" ;; esac
+FEED=${FEED:-file}; CHUNK=${CHUNK:-20000}; BACKLOG=${BACKLOG:-40000}; TPS=${TPS:-50000}
+case $FEED in file) ;; rpc) [ -x "${TXGEN_BENCH_BIN:-}" ] || sb_die "buildbench: FEED=rpc needs TXGEN_BENCH_BIN" ;; *) sb_die "buildbench: FEED is file or rpc" ;; esac
 [ -x "${TXGEN_TEMPO_BIN:-}" ] || sb_die "buildbench: no TXGEN_TEMPO_BIN"
 SB_IMPL_VERSION=$(sb_impl_version tempolang "$bin")
 # No speculative builds (the front's TL_SPEC, the node input's "P 0"): with
@@ -73,16 +82,38 @@ spec=$SD/buildbench/spec-$NONCE-$chain.yml
 export TXGEN_ACCOUNTS=$ACC
 TXGEN_TIP20_TOKENS='["0x20c0000000000000000000000000000000000000","0x20c0000000000000000000000000000000000001","0x20c0000000000000000000000000000000000002","0x20c0000000000000000000000000000000000003"]'
 export TXGEN_TIP20_TOKENS
-gen() { # gen OUT [N SEED]: N (COUNT) signed transfers, one 0x-hex line each
-  _n=${2:-$COUNT}; _s=${3:-$SEED}
-  ${TXGEN_CPUS:+taskset -c $TXGEN_CPUS} "$TXGEN_TEMPO_BIN" generate --spec "$spec" --count "$_n" --seed "$_s" \
+gen() { # gen OUT N SEED: N signed transfers, txgen's records in OUT.ndjson, one 0x-hex line each in OUT
+  ${TXGEN_CPUS:+taskset -c $TXGEN_CPUS} "$TXGEN_TEMPO_BIN" generate --spec "$spec" --count "$2" --seed "$3" \
     --signing-workers "${TXGEN_WORKERS:-8}" -o "$1.json" > "$1.gen" 2>&1 || { tail -3 "$1.gen" >&2; sb_die "buildbench: txgen generate failed"; }
-  jq -r 'select(.phase == "workload") | .raw' "$1.json" > "$1"; rm -f "$1.json"
-  [ "$(wc -l < "$1")" = "$_n" ] || sb_die "buildbench: txgen wrote $(wc -l < "$1") of $_n"
+  jq -c 'select(.phase == "workload")' "$1.json" > "$1.ndjson"; rm -f "$1.json"
+  jq -r .raw "$1.ndjson" > "$1"
+  [ "$(wc -l < "$1")" = "$2" ] || sb_die "buildbench: txgen wrote $(wc -l < "$1") of $2"
 }
 [ $((WARM + COUNT)) -le 130000 ] || sb_die "buildbench: WARM + COUNT over the mempool's 131,072"
 fixed=$SD/buildbench/tx-protocol-$chain-$ACC-$SEED-$((WARM + COUNT))
-if [ "$NONCE" = protocol ] && [ ! -s "$fixed" ]; then gen "$fixed" $((WARM + COUNT)); fi
+if [ "$NONCE" = protocol ] && [ ! -s "$fixed.ndjson" ]; then gen "$fixed" $((WARM + COUNT)) "$SEED"; fi
+# the node cgroup's CPU us so far (empty without one)
+cgu() { [ -n "$SB_CG" ] && awk '$1 == "usage_usec" { print $2 }' "$SB_CG/cpu.stat" 2> /dev/null || echo; }
+# included <p0>: the transactions in the P lines after p0
+included() { grep '^P ' "$log" | tail -n +"$(($1 + 1))" | awk '{ for (i = 4; i <= NF; i++) if ($i ~ /^t=/) s += substr($i, 3) } END { print s + 0 }'; }
+# feed <p0>: WARM + COUNT transfers in CHUNKs to fd 3, each once fewer
+# than BACKLOG fed are not yet included (or TIMEOUT s without a block
+# taking any)
+feed() {
+  _tot=$((WARM + COUNT)); _fed=0; _k=0; _inc=0; _at=$(sb_now_ms)
+  while [ $_fed -lt $_tot ]; do
+    kill -0 "$SB_PID" 2> /dev/null || sb_die "buildbench: the node exited ($log)"
+    [ -z "$sp" ] || kill -0 "$sp" 2> /dev/null || sb_die "buildbench: bench send exited ($out/send.log)"
+    _i=$(included "$1"); [ "$_i" = "$_inc" ] || { _inc=$_i; _at=$(sb_now_ms); }
+    [ $(( $(sb_now_ms) - _at )) -lt $((TIMEOUT * 1000)) ] || { echo "buildbench: nothing included in $TIMEOUT s; fed $_fed" >&2; return 1; }
+    if [ $((_fed - _inc)) -ge "$BACKLOG" ]; then sleep 0.05; continue; fi
+    _n=$CHUNK; [ $((_fed + _n)) -le $_tot ] || _n=$((_tot - _fed))
+    if [ "$NONCE" = expiring ]; then gen "$out/chunk" $_n $((SEED * 100000 + _k))
+    else sed -n "$((_fed + 1)),$((_fed + _n))p" "$fixed" > "$out/chunk"; sed -n "$((_fed + 1)),$((_fed + _n))p" "$fixed.ndjson" > "$out/chunk.ndjson"; fi
+    if [ "$FEED" = rpc ]; then cat "$out/chunk.ndjson" >&3; else cat "$out/chunk" >&3; fi
+    _fed=$((_fed + _n)); _k=$((_k + 1))
+  done
+}
 # until EMPTY_BLOCKS blocks in a row carry nothing after the first full one
 # past P line p0 of $log (or TIMEOUT)
 drained() { # p0
@@ -97,6 +128,7 @@ drained() { # p0
   return 1
 }
 # the node's argv: bench-e2e.nu's (txgen.nu node-args), without the RPC
+# unless FEED=rpc
 tnu() { (cd "$SD/src/tempo" && nu -I "$SD/src/tempo" "$SB_ROOT/scripts/storage/txgen.nu" "$@"); }
 r=0
 while [ $r -lt "$ROUNDS" ]; do
@@ -108,7 +140,8 @@ while [ $r -lt "$ROUNDS" ]; do
     sb_die "buildbench: regenesis failed ($log.regenesis)"
   tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --log-dir "$out/node" \
     --keys "$nd/127.0.0.1:8000" --http-port 18545 > "$out/argv.raw" 2> "$out/argv.removed"
-  awk 'f; /^ARGV$/ { f = 1 }' "$out/argv.raw" | awk '
+  awk 'f; /^ARGV$/ { f = 1 }' "$out/argv.raw" | awk -v keep="$([ "$FEED" = rpc ] && echo 1)" '
+    keep { print; next }
     /^--(http|ws)$/ { next }
     /^--(http|ws)\./ { skip = 1; next }
     skip { skip = 0; next }
@@ -116,26 +149,36 @@ while [ $r -lt "$ROUNDS" ]; do
   set --; while IFS= read -r a || [ -n "$a" ]; do set -- "$@" "$a"; done < "$out/argv"
   SB_DIR=$dd sb_start "$log" "$bin" "$@"
   stopped=0
-  trap '[ $stopped = 1 ] || sb_stop; for _p in "$dd" "$nd/127.0.0.1:8000"; do pkill -9 -f -- "$_p" 2> /dev/null || :; done; rm -rf "$dd"' EXIT
+  sp=
+  trap '[ -z "$sp" ] || kill "$sp" 2> /dev/null; [ $stopped = 1 ] || sb_stop; for _p in "$dd" "$nd/127.0.0.1:8000"; do pkill -9 -f -- "$_p" 2> /dev/null || :; done; rm -rf "$dd"' EXIT
   # ready: the node finalized its second block
   end=$(( $(sb_now_ms) + 600000 ))
   while ! grep -q '^F 2 ' "$log" 2> /dev/null; do
     kill -0 "$SB_PID" 2> /dev/null && [ "$(sb_now_ms)" -lt $end ] || { tail -5 "$log" >&2; sb_die "buildbench: the node did not start ($log)"; }
     sleep 0.2
   done
-  mp=$(dirname "$(sed -n 's/.*node input \([^ ]*\) .*/\1/p' "$log" | head -n 1)")/mempool
-  [ -f "$mp" ] || sb_die "buildbench: no mempool file $mp (the node must run without --http)"
-  # WARM + COUNT transfers in one feed: the blocks that include the first
-  # WARM are the warm-up (records loaded, and the builder's selection cap,
-  # propose.tl pr_selcap, which starts low on an idle node and grows each
-  # full block, reaching its steady size), the rest are measured
-  tx=$out/tx
-  if [ "$NONCE" = expiring ]; then gen "$tx" $((WARM + COUNT)); else cp "$fixed" "$tx"; fi
+  if [ "$FEED" = rpc ]; then
+    # bench send reads the chunks from a FIFO held open for the round
+    mp=$out/feed; rm -f "$mp"; mkfifo "$mp"
+    ${TXGEN_CPUS:+taskset -c $TXGEN_CPUS} "$TXGEN_BENCH_BIN" send --rpc-url http://127.0.0.1:18545 --tps "$TPS" \
+      --max-concurrent 500 --retries 0 --skip-setup < "$mp" > "$out/send.log" 2>&1 &
+    sp=$!; exec 3> "$mp"
+  else
+    mp=$(dirname "$(sed -n 's/.*node input \([^ ]*\) .*/\1/p' "$log" | head -n 1)")/mempool
+    [ -f "$mp" ] || sb_die "buildbench: no mempool file $mp (the node must run without --http)"
+    exec 3>> "$mp"
+  fi
+  # the blocks that include the first WARM are the warm-up (records loaded,
+  # and the builder's selection cap, propose.tl pr_selcap, which starts low
+  # on an idle node and grows each full block, reaching its steady size),
+  # the rest are measured
   p0=$(grep -c '^P ' "$log" || :)
-  t0=$(sb_now_ms)
-  cat "$tx" >> "$mp"
+  t0=$(sb_now_ms); rb0=$(sb_cg_io rbytes); cu0=$(cgu)
+  feed "$p0" || :
   drained "$p0" || echo "buildbench: the pool did not drain in $TIMEOUT s" >&2
-  wall=$(( $(sb_now_ms) - t0 ))
+  wall=$(( $(sb_now_ms) - t0 )); rb1=$(sb_cg_io rbytes); cu1=$(cgu); ia=$(included "$p0")
+  exec 3>&-
+  if [ -n "$sp" ]; then kill "$sp" 2> /dev/null || :; wait "$sp" 2> /dev/null || :; sp=; fi
   sb_stop; stopped=1
   for _p in "$dd" "$nd/127.0.0.1:8000"; do pkill -9 -f -- "$_p" 2> /dev/null || :; done
   rm -rf "$dd"; trap - EXIT
@@ -155,12 +198,16 @@ while [ $r -lt "$ROUNDS" ]; do
       if (!n) exit
       printf "txs_p50 %s\nbuild_ms_p50 %s\nselect_ms_p50 %s\nexec_ms_p50 %s\nmerge_ms_p50 %s\nroot_ms_p50 %s\nseal_ms_p50 %s\n", med(T, n), med(B, n), med(S, n), med(X, n), med(M, n), med(R, n), med(E, n)
       printf "exec_us_per_tx_p50 %.1f\nbuild_us_per_tx_p50 %.1f\nselcap_p50 %s\n", med(XU, n), med(BU, n), med(C, n) }' "$out/blocks" > "$out/sum"
+  # over the whole feed (warm-up included), per included transaction: the
+  # bytes the node's cgroup read from disk and the CPU its processes used
+  [ "$ia" -gt 0 ] && [ -n "$rb1" ] && { echo "read_b_per_tx $(( (rb1 - rb0) / ia ))"; echo "node_cpu_us_per_tx $(( (cu1 - cu0) / ia ))"; } >> "$out/sum" || :
   while read -r m v; do
-    case $m in *_ms*|wall_ms) u=ms ;; *_us_*) u=us ;; *) u=1 ;; esac
+    case $m in *_ms*|wall_ms) u=ms ;; *_us_*) u=us ;; read_b_*) u=B ;; *) u=1 ;; esac
     sb_emit build "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum"
   sb_emit build "$impl" "$ds" nonce_expiring "$([ "$NONCE" = expiring ] && echo 1 || echo 0)" bool
+  sb_emit build "$impl" "$ds" feed_rpc "$([ "$FEED" = rpc ] && echo 1 || echo 0)" bool
   sb_emit build "$impl" "$ds" cpu_ms "$SB_CPU_MS" ms
   sb_emit build "$impl" "$ds" oom "$SB_OOM" bool
-  echo "RESULT buildbench round=$r impl=$impl ds=$ds nonce=$NONCE $(tr '\n' ' ' < "$out/sum")log=$log"
+  echo "RESULT buildbench round=$r impl=$impl ds=$ds nonce=$NONCE feed=$FEED $(tr '\n' ' ' < "$out/sum")log=$log"
 done
