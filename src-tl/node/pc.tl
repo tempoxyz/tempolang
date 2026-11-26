@@ -213,15 +213,43 @@ sealed Tip20Addr = np_is_tip20(a20);
     return 1;
 }
 
+// Memos of read-only entries (gen0's node memo OP): the op's result, kept
+// with what it read, answers its next call while each slot it read still
+// holds the value it read then. A memo, NP_MZ_BYTES at m: 0 set, 8 the
+// state generation (sx_generation: entry indexes keep their slot until
+// sx_reset), 16 the fork, 24 the reads' count n, 32 the key (the op's
+// arguments, at most 128 bytes), 160 the returned ghost's word, 192 + 64 i
+// read i's account (20 bytes), slot (32) and entry (8), 448 + 32 i the
+// value it read, 576 scratch. While np_mr, np_sload_at notes each read in
+// np_mb (np_mn counts past NP_MZ_N: no memo then).
+const NP_MZ_N = 4;
+const NP_MZ_BYTES = 608;
+var np_mr: u64;
+var np_mn: u64;
+var np_mb: [u8; 256];
+var np_mz_err: u64;        // a hit's status: the replayed reads' gas
+
 // SLOAD of a20 at k32 into out32 (sload_inner).
 @total @span(a20, 20, k32, 32) fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+    return np_sload_at(a20, k32, SX_MAXS, out32);
+}
+
+// np_sload of k32's entry e0 when a memo found it (np_memo_hit), SX_MAXS
+// when it is looked up here; while np_mr, the read is noted (np_mnote).
+@total @span(a20, 20, k32, 32) fn np_sload_at(a20: u64, k32: u64, e0: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
     if np_cold_skip(a20, k32) == 1 {
         return NP_OOG;
     }
-    let e = np_ent_c(a20, k32);
+    let e = e0;
+    if e >= SX_MAXS {
+        e = np_ent_c(a20, k32);
+    }
+    if np_mr != 0 {
+        np_mnote(a20, k32, e);
+    }
     if e >= SX_MAXS {
         rt_fatal(95); return NP_OOG;
     }
@@ -236,6 +264,108 @@ sealed Tip20Addr = np_is_tip20(a20);
     }
     w_to_be(out32, 0, sx_ent(e) + 40);
     return NP_OK;
+}
+
+
+@span(a20, 20, k32, 32) fn np_mnote(a20: u64, k32: u64, e: u64) -> u64 {
+    let n = np_mn;
+    if n < NP_MZ_N {
+        let b = bufaddr(np_mb) + 64 * n;
+        hd_copy(b, a20, 20);
+        hd_copy(b + 20, k32, 32);
+        store64(b + 56, e);
+    }
+    np_mn = wadd(n, 1);
+    return 0;
+}
+
+// A memoized entry's start: 1 when an outer one already notes the reads
+// (the inner then keeps no memo of its own).
+fn np_memo_begin() -> u64 {
+    let o = np_mr;
+    if o == 0 {
+        np_mr = 1;
+        np_mn = 0;
+    }
+    return o;
+}
+
+fn np_memo_end(o: u64) -> u64 {
+    np_mr = o;
+    return 0;
+}
+
+// Keep the reads just noted, the key and the result res32 in memo m.
+@grant(rawstate) @span(m, NP_MZ_BYTES, key, klen, res32, 32) fn np_memo_fill(m: u64, key: u64, klen: u64, res32: u64) -> u64 {
+    store64(m, 0);
+    let n = np_mn;
+    if n > NP_MZ_N || klen > 128 {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel NP_MZ_N {
+        let b = bufaddr(np_mb) + 64 * i;
+        let e = load64(b + 56);
+        if e >= SX_MAXS {
+            return 0;
+        }
+        hd_copy(m + 192 + 64 * i, b, 64);
+        hd_copy(m + 448 + 32 * i, sx_ent(e) + 40, 32);
+        i = i + 1;
+    }
+    hd_copy(m + 32, key, klen);
+    hd_copy(m + 160, res32, 32);
+    store64(m + 8, sx_generation());
+    store64(m + 16, gas_tempo);
+    store64(m + 24, n);
+    store64(m, 1);
+    return 0;
+}
+
+// 1 when memo m answers the call with key: each read's slot hooks run as a
+// lookup's would (a soft-failed load retried), every slot still holds the
+// value read, then the reads are charged again in order (np_sload_at: gas,
+// warmth, noted for an outer memo), their status in np_mz_err and the
+// result in out32. 0: the call runs.
+@grant(rawstate) @span(m, NP_MZ_BYTES, key, klen, out32, 32) fn np_memo_hit(m: u64, key: u64, klen: u64, out32: u64) -> u64 {
+    if load64(m) == 0 || load64(m + 8) != sx_generation() || load64(m + 16) != gas_tempo {
+        return 0;
+    }
+    if klen > 128 || hd_eq(m + 32, key, klen) == 0 {
+        return 0;
+    }
+    let n = load64(m + 24);
+    if n > NP_MZ_N {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel NP_MZ_N {
+        let e = load64(m + 248 + 64 * i);
+        if e >= SX_MAXS {
+            return 0;
+        }
+        let ai = sx_ef(e, 0);
+        if ai >= SX_MAXA {
+            return 0;
+        }
+        tp_hit_acct(ai);
+        sx_h_hit_slot(e);
+        if hd_eq(sx_ent(e) + 40, m + 448 + 32 * i, 32) == 0 {
+            store64(m, 0);
+            return 0;
+        }
+        i = i + 1;
+    }
+    let r = NP_OK;
+    i = 0;
+    while i < n && r == NP_OK fuel NP_MZ_N {
+        let b = m + 192 + 64 * i;
+        r = np_sload_at(b, b + 20, load64(b + 56), m + 576);
+        i = i + 1;
+    }
+    np_mz_err = r;
+    hd_copy(out32, m + 160, 32);
+    return 1;
 }
 
 // SSTORE of v32 to a20 at k32 (sstore_inner): the opcode's gas, TIP-1060

@@ -1271,6 +1271,7 @@ node fresh set_receive_policy;
 node fresh is_authorized_as policy_type;
 node entry is_authorized_as metered returns auth_out;
 node entry token_policy_id metered returns view_out;
+node memo token_policy_id;
 node entry get_policy_id_counter metered returns view_out;
 node entry check_receive_policy metered returns view_out;
 node event create_policy = 0x718d87917f0c4cfd1263707ef0e77c656ed8d8bfaca06152bdb0b8094142ec27 (created_out, sender) view_out;

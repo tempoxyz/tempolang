@@ -1011,6 +1011,11 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
+// sx_reset's count: an entry index keeps its account and slot until it moves.
+@total fn sx_generation() -> u64 {
+    return sx_gen;
+}
+
 @total fn sx_reset() -> u64 {
     let i = 0;
     let n = sx_n;

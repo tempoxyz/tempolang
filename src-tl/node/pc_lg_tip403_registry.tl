@@ -3774,9 +3774,18 @@ fn tlg_tip403_registry_do_is_authorized_as(x0: u64, x1: u64, x2: u64) -> u64 {
 
 var tlg_tip403_registry_rd_view_out: u64;
 
+var tlg_tip403_registry_token_policy_id_mz: [u8; NP_MZ_BYTES];
+
 fn tlg_tip403_registry_do_token_policy_id(x0: u64) -> u64 {
     let a = tlg_tip403_registry_nw() + 128;
     w_from_be(a, x0, 0, 20);
+    if np_memo_hit(bufaddr(tlg_tip403_registry_token_policy_id_mz), a, 32, tlg_tip403_registry_nw() + 384) == 1 {
+        tlg_tip403_registry_put(tlg_tip403_registry_S_view_out, a, a, tlg_tip403_registry_nw() + 384);
+        tlg_tip403_registry_rd_view_out = load64(tlg_tip403_registry_nw() + 384);
+        tlg_tip403_registry_err = np_mz_err;
+        return tlg_tip403_registry_err;
+    }
+    let mo = np_memo_begin();
     tlg_tip403_registry_m = 1;
     tlg_tip403_registry_err = NP_OK;
     tlg_tip403_registry_pl = 0;
@@ -3790,8 +3799,12 @@ fn tlg_tip403_registry_do_token_policy_id(x0: u64) -> u64 {
     tlg_tip403_registry_m = 0;
     tlg_tip403_registry_get(tlg_tip403_registry_nw() + 384, tlg_tip403_registry_S_view_out, a, a);
     tlg_tip403_registry_rd_view_out = load64(tlg_tip403_registry_nw() + 384);
+    np_memo_end(mo);
     if tlg_tip403_registry_err != NP_OK {
         return tlg_tip403_registry_err;
+    }
+    if e == 0 && mo == 0 {
+        np_memo_fill(bufaddr(tlg_tip403_registry_token_policy_id_mz), a, 32, tlg_tip403_registry_nw() + 384);
     }
     return tlg_tip403_registry_rev(e);
 }
