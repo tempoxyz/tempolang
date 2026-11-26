@@ -2809,6 +2809,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk3.tl` | `d3_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own D3_ENVB-byte d3_envb, close; returns the bytes read, at most D3_ENVB |
 | `src-tl/node/state_disk3.tl` | `d3_getpid` | raw syscall: getpid |
 | `src-tl/node/state_disk3.tl` | `d3_raw` | p is a caller's buffer of n bytes: a 32-byte root or digest the node passes, or a NUL-terminated path read only up to its NUL |
+| `src-tl/node/state_disk3_rd.tl` | `d3m_ext` | p is node/spv.tl's state ring or one of its two cursor words as ovl_mirror2 was given them (spv_start's nd_shm mappings: SPV_M2 bytes and the 4096-byte control page, never unmapped), or a record ovl_mirror2_op's caller passes (node/val_rpc.tl spv_post_block: its SPV_OB-byte spv_ob holding wn bytes, and 32 bytes at d32 and par32 inside it) |
 | `src-tl/node/val_glue.tl` | `vg_empty_root` | node/import.tl's imp_empty_root: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vg_empty_ommers` | node/import.tl's imp_empty_ommers: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |

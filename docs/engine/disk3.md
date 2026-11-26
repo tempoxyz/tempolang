@@ -88,11 +88,50 @@ V2 datadir tool imports for disk3 too.
   scratch: the root block 0's header carries); the store holds the genesis state (as in disk2, whose
   `sb_store_load` drops them). A disk3 node without an F line stops (exit 89).
 - **Fork safety**: the table is shared memory with one writer; a state write in another process
-  (`d3_owner` at begin_block, ovl_open, commits) halts with exit 93. The split mempool process stays off
-  (`st_fork_rd` 0, so node/spv.tl never forks it) and the speculative builder child and TL_PAR's persistent
-  workers would halt: section 6.
+  (`d3_owner` at begin_block, ovl_open, commits) halts with exit 93. The split mempool process reads it
+  as a forked reader (section 3.1); the speculative builder child and TL_PAR's persistent workers would
+  halt: section 6.
 - Exits: 89 no store, 90 + rc % 10 a store call failed, 93 a forked writer, 95 a table full, 96 a code past
   16 MiB, 97 a storage check that needs slot preimages (unused now: hashed keys answer it).
+
+## 3.1 Forked readers and the split mempool process (TL_SPLITVAL)
+
+**The protocol** (store/v3_rt.tl, `v3t_rd_*`): a process forked after `v3t_init` reads COMMITTED values
+only, never a version, and never writes.
+
+- Each entry's word 0 is its seqlock and its flags: bits 0-2 the flags, bit 3 busy (the owner is changing
+  the committed value or reusing the entry), bits 4-27 a change count, bits 28-63 the entry's **stamp**:
+  the epoch (commits so far) at which its committed value last changed. A fill stamps the store's epoch.
+  Writers: fills (`v3t_afill`/`v3t_sfill`), `v3t_commit1`'s collapses and wipe scans (stamp = the epoch
+  the commit makes), `v3t_aset_srne` (count only), eviction and reuse (count only; a reused entry keeps
+  counting, so a reader holding its old index sees the change).
+- A shared header publishes the table's epoch after each commit and the **store's epoch**, raised by
+  `v3t_store_ahead` right before `v2_finalize` / `v2_finalize_kept`: the store runs one block ahead of
+  the table only between the two.
+- A reader pins an epoch E (`v3t_rd_epoch`) and takes a resident value only when the word was even and
+  unchanged around the copy, the key matched inside it, and the stamp is at most E (2: the view is too
+  old, pin a newer one; 3: torn, read again). A key not found is read from the store through a v2 reader
+  view taken **after** pinning E, of the finalized layers only (`v2e_finonly`), and holds at E exactly
+  when the store's epoch is still E after the read (`v3t_rd_miss_ok`). A miss never trusts the index:
+  eviction's backward shift can hide a resident key from a probe, and a committed destroy changes slots
+  that were never resident (the reader DST found that first version of the rule wrong: section 8).
+
+**The mempool process** (node/state_disk3_rd.tl, `d3r_*`): with TL_SPLITVAL=1, `sb_store_load`
+reserves a v2 reader slot (`v2e_reserve`) and sets `st_fork_rd` 1, so node/spv.tl forks the mempool
+process, which sets `st_fork_rd` 3. Every `bk_state_*`, `state_checkpoint`/`state_revert` and
+`state_root` then dispatches to `d3r_*` (`d3_rd`): reads are the committed values above (misses through
+node/state_disk2_rd.tl's `sd2r_*` on the reserved slot, its view moved whenever the pinned epoch moves),
+and the blocks admission opens (node/rpc_pool.tl `pl_exec`, eth_call) write a private overlay with a
+journal, cleared at abort; a commit halts (93), a root answers unavailable. Codes: the node's code cache
+is shared now (`d3_cb` mapped with `v3t_shm`; an entry is written before its index cell and never
+changes), then codes set in the process, then the store. Each block pins the newest epoch and a read whose
+value is newer pins the newer one, so every value read is the committed value at the view it was read at
+and views only move forward.
+
+It replays nothing: the state stream (`ovl_mirror2*`, here) carries only the committed blocks (op 6,
+`spv_post_block`), posted after `ovl_commit` committed them in the table (node/voter.tl `vt_fin_ovl`), so
+the pool reclassifies on the block's state. has_storage over private writes that zeroed stored slots
+answers 1 without listing the store (`d3r_n_hs1`; only admission's simulated CREATEs ask).
 
 ## 4. The W2 seam (streaming roots)
 
@@ -130,9 +169,9 @@ batchable probes: a `v3t_afind_many` / `v3t_sfind_many` that hashes a tx's or bl
 
 node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_store.tl answer:
 
-- write-set mirror and dumps: `ovl_dump` (none), `ovl_load`, `ovl_ws_apply`, `ovl_mirror*`, `ovl_mirror2*`,
-  `sf_ml_op`: TL_PAR's persistent verifier workers (node/vpx.tl) and the split mempool process
-  (TL_SPLITVAL, node/spv.tl) need them; TL_SPLITVAL is off for disk3 (`st_fork_rd` 0);
+- write-set mirror and dumps: `ovl_dump` (none), `ovl_load`, `ovl_ws_apply`, `ovl_mirror*`, `sf_ml_op`:
+  TL_PAR's persistent verifier workers (node/vpx.tl) need them (the split mempool process does not:
+  section 3.1);
 - the speculative builder's fork (node/propose.tl pr_fork) shares the table and would halt (93): off in
   loads (TL_SPEC=0 in buildbench); a forked builder needs a private copy or a reader protocol;
 - record hints (`state_hint_*`), slots overlays (`st_q_*`, `st_x_*`), fork hygiene (`state_fork_skip`,
@@ -146,12 +185,11 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
 
 1. Measure on the bench box (the W1 lead's): `STATE_FILES=disk3 sh scripts/harness/pack.sh OUT` packs a
    bundle with the V2 datadir tool (Store Format 3), then `TL_FRONT_DISK3=<bundle>` with scripts/storage's
-   import, load and buildbench as for disk2. The front sets TL_SPLITVAL=1 for any v2 bundle; disk3
-   ignores it (`st_fork_rd` 0).
+   import, load and buildbench as for disk2. The front sets TL_SPLITVAL=1 for any v2 bundle (section
+   3.1).
 2. The expiring-nonce ring and seen set from v2q as the miss answer (section 9); batched probes with
    prefetch (section 5); the W2 write log (section 4).
-3. A reader protocol for forked readers (a seqlock per index cell group, or published epochs), then
-   TL_SPLITVAL and admission prefetch over the shared table.
+3. Admission prefetch over the shared table (d3pf); the forked readers landed (section 3.1).
 4. WAL: fdatasync costs 75 µs appending a growing file vs 17 µs overwriting a pre-written one
    (microbench): pre-write the ring at create, not only fallocate (store/v2_wal_file.tl).
 
@@ -161,6 +199,15 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
   destroys, checkpoints and reverts, seals, aborts, drops, commits, evictions with tiny budgets and tiny
   indexes, overlay lists checked against the model), 8 fixed seeds, two long runs, 32 rotating seeds;
   canaries 1-3 (a read ignores the wipe, a revert keeps versions, eviction drops dirty entries) each caught.
+  Forked readers (the driver's 4th argument): a reader process hammers `v3t_rd_a`/`v3t_rd_s` on random
+  keys, keeping each view for up to 64 reads, while the owner commits, evicts and reuses entries with
+  spins inside each change (`v3t_slow`); every commit first writes its committed state into a shared ring
+  of epochs (the store, whose epoch moves before the table's, as `v2_finalize` does), and every value the
+  reader takes, resident or from the store, must be the ring's state at the epoch it pinned. Seeds
+  1..8, a 60,000-step run and a rotating seed; canaries 4 (the seqlock ignored) and 5 (a miss trusted)
+  each caught. It caught the first miss rule (no eviction since the pin and the newest evicted stamp at
+  most E), which missed that the store finalizes a destroy of slots never resident before the table
+  commits it.
 - tests/bugrev/d3_has_storage_top: a path walk that started at the open block alone (found in review
   before landing) put back; tests/node/state_disk3 must catch it.
 - tests/node/state_disk3/run.sh (GROUP=disk): STATE_FILES=full against disk3 through

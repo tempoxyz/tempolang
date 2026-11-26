@@ -2,9 +2,11 @@
 // store/state.tl and node/state_full.tl, for STATE_FILES=disk3 (whose
 // backend, node/state_disk3.tl, links neither). Each is what
 // node/iface_state_stub.tl and node/state_store.tl answer: no write-set
-// mirror (TL_PAR's persistent workers, the split mempool process), no
-// record hints, no slots overlay, no trie pool to keep out of forks, no
-// eth_getProof history. docs/engine/disk3.md lists each as a follow-up.
+// mirror (TL_PAR's persistent workers; the split mempool process reads
+// the record table itself and its stream carries blocks only:
+// node/state_disk3_rd.tl), no record hints, no slots overlay, no trie pool
+// to keep out of forks, no eth_getProof history. docs/engine/disk3.md
+// lists each as a follow-up.
 
 const SB_E_OPEN = 1;
 const SB_E_FORMAT = 12;
@@ -12,7 +14,7 @@ const ST_BK_WARM = 11;
 const ST_FIX = 0;
 
 var st_fetch: u64;                 // 1: the state is a store's (node/val_rpc.tl sizes its workers by it)
-var st_fork_rd: u64;               // 0: no forked reader serves the split mempool process
+var st_fork_rd: u64;               // 1: the split mempool process may fork (a v2 reader slot is reserved), 3 in it
 var st_sn: u64;                    // records loaded (stats)
 var st_fixp: u64;
 var mm_pool: u64;
@@ -53,10 +55,6 @@ fn prestate_load_file(path: u64) -> u64 {
 @total fn ovl_mirror_init() -> u64 { return 0; }
 @total fn ovl_mirror_commits(on: u64) -> u64 { return 0; }
 @total fn ovl_mirror_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return 0; }
-@total fn ovl_mirror2(base: u64, cap: u64, w: u64, a: u64) -> u64 { return 0; }
-@total fn ovl_mirror2_bad() -> u64 { return 1; }
-@total fn ovl_mirror2_n() -> u64 { return 0; }
-@total fn ovl_mirror2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return 0; }
 @total fn sf_ml_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return 0; }
 @total fn state_dirty_drop() -> u64 { return 1; }
 @total fn state_par_settle() -> u64 { return 1; }

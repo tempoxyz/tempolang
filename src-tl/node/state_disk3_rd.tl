@@ -1,0 +1,843 @@
+// state_disk3_rd.tl: STATE_FILES=disk3 in the split mempool process
+// (TL_SPLITVAL, node/spv.tl: st_fork_rd 3 there), prefix d3r_
+// (docs/engine/disk3.md 3.1). That process admits transactions on the
+// finalized tip: it reads the record table's COMMITTED values through
+// store/v3_rt.tl's forked-reader protocol (v3t_rd_a / v3t_rd_s: a seqlock
+// per entry, a stamp per committed value, a pinned epoch), and what the
+// table does not hold from the store through the v2 reader slot the node
+// reserved at open (node/state_disk2_rd.tl's sd2r_*, a view of the
+// finalized layers only, moved to the node's newest whenever the pinned
+// epoch moves, so a miss reads the committed state at that epoch exactly).
+// It never inserts into the table and never writes shared memory: the
+// blocks it opens (node/rpc_pool.tl pl_exec, eth_call) write into a
+// private overlay here (accounts, slots and codes, with a journal for
+// checkpoints), which bk_state_abort clears. Committing one halts (93).
+//
+// So the mempool process replays nothing: node/spv.tl's state stream
+// carries only the committed blocks (op 6, rpc_after_block; ovl_mirror2
+// here), which the node posts after the table committed them
+// (node/voter.tl vt_fin_ovl: ovl_commit, then vt_committed), so the pool
+// sees each block's state. Views: each block (and each read outside one)
+// pins the newest epoch; a read whose value is newer than the pinned view
+// pins the newer one, so every value read is the committed value at the
+// view it was read at, and views only move forward (a block's reads may
+// straddle two finalized tips, as the Rust pool's validation reads the
+// latest state).
+//
+// has_storage over private writes that zeroed stored slots answers 1
+// (storage left) without listing the store's slots (d3r_n_hs1 counts it):
+// only admission's simulated CREATEs ask it.
+//
+// Exits: 93 a commit, a root or an overlay move here; 95 the overlay
+// full; 98 no view after D3R_TRIES (node/state_disk2_rd.tl's).
+
+const D3R_AE = 160;          // account: addr (24) | 24 written | 32 exists | 40 nonce | 48 balance | 80 code hash | 112 cc | 144 wipe | 152 its cell
+const D3R_SE = 112;          // slot: addr (24) | 24 slot | 56 written | 64 write position | 72 value | 104 its cell
+const D3R_AN = 65536;
+const D3R_SN = 262144;
+const D3R_AB = 10485760;     // D3R_AN * D3R_AE
+const D3R_SB = 29360128;     // D3R_SN * D3R_SE
+const D3R_ACAP = 131072;     // index cells (powers of two)
+const D3R_SCAP = 524288;
+const D3R_AIXB = 1048576;
+const D3R_SIXB = 4194304;
+const D3R_JE = 160;          // journal: kind (1 account, 2 slot) | record | its bytes from 24 (128)
+const D3R_JN = 1048576;
+const D3R_JB = 167772160;
+const D3R_CC = 4096;         // codes set here: hash 32 | offset | length
+const D3R_CE = 48;
+const D3R_CEB = 196608;
+const D3R_CBYTES = 268435456;
+const D3R_CODE_CAP = 16777216;
+const D3R_RB = 16777224;     // D3R_CODE_CAP + 8
+const D3R_TRIES = 1000000;
+
+var d3r_on: u64;             // 1: this process reads as a forked reader
+var d3r_ev: u64;             // the pinned epoch
+var d3r_vev: u64;            // the epoch the store view was moved at, + 1 (0 none)
+var d3r_inblk: u64;
+var d3r_wp: u64;
+var d3r_ab: u64;
+var d3r_sb: u64;
+var d3r_aix: u64;
+var d3r_six: u64;
+var d3r_jb: u64;
+var d3r_cent: u64;
+var d3r_cb: u64;
+var d3r_rb: u64;             // a store code read
+var d3r_an: u64;
+var d3r_sn: u64;
+var d3r_jn: u64;
+var d3r_cn: u64;
+var d3r_cbn: u64;
+var d3r_out: [u8; 128];
+var d3r_out2: [u8; 128];
+var d3r_v2a: [u8; 136];
+var d3r_sv: [u8; 32];
+var d3r_sv2: [u8; 32];
+var d3r_ch: [u8; 32];
+// counters
+var d3r_n_reads: u64;
+var d3r_n_miss: u64;
+var d3r_n_repin: u64;
+var d3r_n_torn: u64;
+var d3r_n_hs1: u64;
+
+@total fn d3r_is() -> u64 {
+    return d3r_on;
+}
+
+// Counters: 0 reads, 1 store reads, 2 views pinned again, 3 torn copies,
+// 4 has_storage answered 1 over zeroed slots.
+@total fn d3r_stat(i: u64) -> u64 {
+    if i == 0 {
+        return d3r_n_reads;
+    }
+    if i == 1 {
+        return d3r_n_miss;
+    }
+    if i == 2 {
+        return d3r_n_repin;
+    }
+    if i == 3 {
+        return d3r_n_torn;
+    }
+    return d3r_n_hs1;
+}
+
+// --- the mode ---------------------------------------------------------------------
+
+// The newest committed epoch pinned, the store view moved to it when it
+// moved (after reading it, so the view holds every block it committed).
+fn d3r_pin() -> u64 {
+    let ev = v3t_rd_epoch();
+    d3r_ev = ev;
+    if d3r_vev != wadd(ev, 1) {
+        sd2r_advance();
+        d3r_vev = wadd(ev, 1);
+    }
+    return ev;
+}
+
+// Its private overlay, mapped once (in this process only).
+var d3r_ready: u64;
+
+@once fn d3r_init() -> u64 {
+    if d3r_ready == 1 {
+        return 0;
+    }
+    d3r_ab = mpt_block(D3R_AB, 1);
+    d3r_sb = mpt_block(D3R_SB, 1);
+    d3r_aix = mpt_block(D3R_AIXB, 1);
+    d3r_six = mpt_block(D3R_SIXB, 1);
+    d3r_jb = mpt_block(D3R_JB, 1);
+    d3r_cent = mpt_block(D3R_CEB, 1);
+    d3r_cb = mpt_block(D3R_CBYTES, 1);
+    d3r_rb = mpt_block(D3R_RB, 1);
+    d3r_ready = 1;
+    return 0;
+}
+
+// This process becomes a reader over the v2 slot the node reserved
+// (slot: v2e_reserve's id + 1), at its first state call.
+fn d3r_start(slot: u64) -> u64 {
+    if d3r_on == 1 {
+        return 0;
+    }
+    v2e_finonly = 1;
+    sd2r_start(slot);
+    d3r_init();
+    d3r_on = 1;
+    d3r_vev = 0;
+    d3r_pin();
+    return 0;
+}
+
+// --- private records --------------------------------------------------------------
+
+@span(return, D3R_AE) fn d3r_a(i: u64) -> u64 {
+    if d3r_ab == 0 || i == 0 || i > D3R_AN {
+        exit(95);
+    }
+    return mpt_sl(d3r_ab, D3R_AB, (i - 1) * D3R_AE, D3R_AE);
+}
+
+@span(return, D3R_SE) fn d3r_s(i: u64) -> u64 {
+    if d3r_sb == 0 || i == 0 || i > D3R_SN {
+        exit(95);
+    }
+    return mpt_sl(d3r_sb, D3R_SB, (i - 1) * D3R_SE, D3R_SE);
+}
+
+@span(return, 8) fn d3r_aixc(h: u64) -> u64 {
+    if d3r_aix == 0 {
+        exit(95);
+    }
+    return mpt_sl(d3r_aix, D3R_AIXB, (h & (D3R_ACAP - 1)) * 8, 8);
+}
+
+@span(return, 8) fn d3r_sixc(h: u64) -> u64 {
+    if d3r_six == 0 {
+        exit(95);
+    }
+    return mpt_sl(d3r_six, D3R_SIXB, (h & (D3R_SCAP - 1)) * 8, 8);
+}
+
+@span(return, D3R_JE) fn d3r_j(i: u64) -> u64 {
+    if d3r_jb == 0 || i >= D3R_JN {
+        exit(95);
+    }
+    return mpt_sl(d3r_jb, D3R_JB, i * D3R_JE, D3R_JE);
+}
+
+// The record of addr, or 0 (with mk 1: made, unwritten, when missing).
+@span(addr, 20) fn d3r_afind(addr: u64, mk: u64) -> u64 {
+    let h = v3t_ahash(addr);
+    let n = 0;
+    while n < D3R_ACAP fuel D3R_ACAP {
+        let c = d3r_aixc(wadd(h, n));
+        let r = v3t_r(c, 8, 0);
+        if r == 0 {
+            if mk == 0 {
+                return 0;
+            }
+            if d3r_an >= D3R_AN {
+                return d3_die(95);
+            }
+            d3r_an = wadd(d3r_an, 1);
+            let p = d3r_a(d3r_an);
+            pf_zero(p, D3R_AE);
+            v3t_aset(p, D3R_AE, 0, addr);
+            v3t_w(p, D3R_AE, 152, wadd(h, n) & (D3R_ACAP - 1));
+            v3t_w(c, 8, 0, d3r_an);
+            return d3r_an;
+        }
+        if v3t_aeq(d3r_a(r), D3R_AE, 0, addr) == 1 {
+            return r;
+        }
+        n = n + 1;
+    }
+    return d3_die(95);
+}
+
+@span(addr, 20, slot, 32) fn d3r_sfind(addr: u64, slot: u64, mk: u64) -> u64 {
+    let h = v3t_shash(addr, slot);
+    let n = 0;
+    while n < D3R_SCAP fuel D3R_SCAP {
+        let c = d3r_sixc(wadd(h, n));
+        let r = v3t_r(c, 8, 0);
+        if r == 0 {
+            if mk == 0 {
+                return 0;
+            }
+            if d3r_sn >= D3R_SN {
+                return d3_die(95);
+            }
+            d3r_sn = wadd(d3r_sn, 1);
+            let p = d3r_s(d3r_sn);
+            pf_zero(p, D3R_SE);
+            v3t_aset(p, D3R_SE, 0, addr);
+            v3t_cp32(p, D3R_SE, 24, slot, 32, 0);
+            v3t_w(p, D3R_SE, 104, wadd(h, n) & (D3R_SCAP - 1));
+            v3t_w(c, 8, 0, d3r_sn);
+            return d3r_sn;
+        }
+        let q = d3r_s(r);
+        if v3t_eq32(q, D3R_SE, 24, slot, 32, 0) == 1 && v3t_aeq(q, D3R_SE, 0, addr) == 1 {
+            return r;
+        }
+        n = n + 1;
+    }
+    return d3_die(95);
+}
+
+// The overlay emptied (a block's end).
+fn d3r_clear() -> u64 {
+    let i = 1;
+    while i <= d3r_an && i <= D3R_AN fuel D3R_AN {
+        v3t_w(d3r_aixc(v3t_r(d3r_a(i), D3R_AE, 152)), 8, 0, 0);
+        i = i + 1;
+    }
+    i = 1;
+    while i <= d3r_sn && i <= D3R_SN fuel D3R_SN {
+        v3t_w(d3r_sixc(v3t_r(d3r_s(i), D3R_SE, 104)), 8, 0, 0);
+        i = i + 1;
+    }
+    d3r_an = 0;
+    d3r_sn = 0;
+    d3r_jn = 0;
+    return 0;
+}
+
+// Record r of kind (1 account, 2 slot) journaled before a write.
+fn d3r_jpush(kind: u64, r: u64) -> u64 {
+    if d3r_jn >= D3R_JN {
+        return d3_die(95);
+    }
+    let j = d3r_j(d3r_jn);
+    d3r_jn = wadd(d3r_jn, 1);
+    v3t_w(j, D3R_JE, 0, kind);
+    v3t_w(j, D3R_JE, 8, r);
+    if kind == 1 {
+        rlp_copy_from(j, D3R_JE, 16, d3r_a(r), D3R_AE, 24, 128);
+    } else {
+        rlp_copy_from(j, D3R_JE, 16, d3r_s(r), D3R_SE, 24, 80);
+    }
+    return 0;
+}
+
+// --- committed reads ----------------------------------------------------------------
+
+// A view pinned for a read outside a block (inside one, the block's).
+fn d3r_view() -> u64 {
+    if d3r_inblk == 0 {
+        return d3r_pin();
+    }
+    return d3r_ev;
+}
+
+// One more try of a read: pinned again when the view was too old or a
+// block past it finalized, a nap when it keeps meeting changes.
+fn d3r_again(r: u64, t: u64) -> u64 {
+    if t >= D3R_TRIES - 1 {
+        exit(98);
+    }
+    if r == 3 {
+        d3r_n_torn = wadd(d3r_n_torn, 1);
+    } else {
+        d3r_n_repin = wadd(d3r_n_repin, 1);
+        d3r_pin();
+    }
+    if t > 16 {
+        v2wd_nap(20);
+    }
+    return 0;
+}
+
+// The committed account addr at the pinned view (or a newer one) into out
+// (v3t_rd_a's layout: exists @0, nonce @8, balance @16, code hash @48, cc
+// @80, stored storage @112).
+@span(addr, 20, out, 128) fn d3r_cacct(addr: u64, out: u64) -> u64 {
+    d3r_view();
+    d3r_n_reads = wadd(d3r_n_reads, 1);
+    let t = 0;
+    while t < D3R_TRIES fuel D3R_TRIES {
+        let r = v3t_rd_a(addr, out, d3r_ev);
+        if r == 1 {
+            return 0;
+        }
+        if r == 0 {
+            d3r_n_miss = wadd(d3r_n_miss, 1);
+            pf_zero(out, 128);
+            let b = bufaddr(d3r_v2a);
+            if sd2r_account(addr, b) == 1 {
+                v3t_w(out, 128, 0, 1);
+                v3t_w(out, 128, 8, v3t_r(b, 136, 0));
+                v3t_cp32(out, 128, 16, b, 136, 8);
+                v3t_cp32(out, 128, 48, b, 136, 40);
+                if v3t_zero(mpt_sl(out, 128, 48, 32)) == 1 {
+                    v3t_cp32(out, 128, 48, bufaddr(d3_kempty), 32, 0);
+                }
+                v3t_cp32(out, 128, 80, b, 136, 104);
+                v3t_w(out, 128, 112, 2);
+                if v3t_eq32(b, 136, 72, bufaddr(d3_eroot), 32, 0) == 1 {
+                    v3t_w(out, 128, 112, 1);
+                }
+            } else {
+                v3t_w(out, 128, 112, 1);
+            }
+            if v3t_rd_miss_ok(d3r_ev) == 1 {
+                return 0;
+            }
+        }
+        d3r_again(r, t);
+        t = t + 1;
+    }
+    exit(98);
+    return 0;
+}
+
+@span(addr, 20, slot, 32, out32, 32) fn d3r_cslot(addr: u64, slot: u64, out32: u64) -> u64 {
+    d3r_view();
+    d3r_n_reads = wadd(d3r_n_reads, 1);
+    let t = 0;
+    while t < D3R_TRIES fuel D3R_TRIES {
+        let r = v3t_rd_s(addr, slot, out32, d3r_ev);
+        if r == 1 {
+            return 0;
+        }
+        if r == 0 {
+            d3r_n_miss = wadd(d3r_n_miss, 1);
+            v3t_z32(out32, 32, 0);
+            sd2r_slot(addr, slot, out32);
+            if v3t_rd_miss_ok(d3r_ev) == 1 {
+                return 0;
+            }
+        }
+        d3r_again(r, t);
+        t = t + 1;
+    }
+    exit(98);
+    return 0;
+}
+
+// --- visible state: the overlay over the committed one ---------------------------
+
+// Account addr as this process's position sees it into out (as d3r_cacct;
+// the stored storage mark 0 when the overlay wrote it).
+@span(addr, 20, out, 128) fn d3r_aget(addr: u64, out: u64) -> u64 {
+    let r = 0;
+    if d3r_inblk == 1 {
+        r = d3r_afind(addr, 0);
+    }
+    if r != 0 && v3t_r(d3r_a(r), D3R_AE, 24) == 1 {
+        let p = d3r_a(r);
+        v3t_w(out, 128, 0, v3t_r(p, D3R_AE, 32));
+        v3t_w(out, 128, 8, v3t_r(p, D3R_AE, 40));
+        v3t_cp32(out, 128, 16, p, D3R_AE, 48);
+        v3t_cp32(out, 128, 48, p, D3R_AE, 80);
+        v3t_cp32(out, 128, 80, p, D3R_AE, 112);
+        v3t_w(out, 128, 112, 0);
+        return r;
+    }
+    d3r_cacct(addr, out);
+    return 0;
+}
+
+// The wipe mark of addr in the overlay (0 none).
+@span(addr, 20) fn d3r_wipe(addr: u64) -> u64 {
+    if d3r_inblk == 0 {
+        return 0;
+    }
+    let r = d3r_afind(addr, 0);
+    if r == 0 {
+        return 0;
+    }
+    return v3t_r(d3r_a(r), D3R_AE, 144);
+}
+
+@span(addr, 20, slot, 32, out32, 32) fn d3r_sget(addr: u64, slot: u64, out32: u64) -> u64 {
+    let w = d3r_wipe(addr);
+    let r = 0;
+    if d3r_inblk == 1 {
+        r = d3r_sfind(addr, slot, 0);
+    }
+    if r != 0 {
+        let p = d3r_s(r);
+        if v3t_r(p, D3R_SE, 56) == 1 && (w == 0 || v3t_r(p, D3R_SE, 64) > w) {
+            return v3t_cp32(out32, 32, 0, p, D3R_SE, 72);
+        }
+    }
+    if w != 0 {
+        return v3t_z32(out32, 32, 0);
+    }
+    return d3r_cslot(addr, slot, out32);
+}
+
+// Account addr written: exists, nonce, balance, code hash, cc (its wipe
+// mark stays).
+@span(addr, 20, bal, 32, ch, 32, cc, 32) fn d3r_aput(addr: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    let r = d3r_afind(addr, 1);
+    d3r_jpush(1, r);
+    let p = d3r_a(r);
+    v3t_w(p, D3R_AE, 24, 1);
+    v3t_w(p, D3R_AE, 32, exists);
+    v3t_w(p, D3R_AE, 40, nonce);
+    v3t_cp32(p, D3R_AE, 48, bal, 32, 0);
+    v3t_cp32(p, D3R_AE, 80, ch, 32, 0);
+    v3t_cp32(p, D3R_AE, 112, cc, 32, 0);
+    return r;
+}
+
+// st_touch: an absent account made before a write that needs it.
+@span(addr, 20) fn d3r_touch(addr: u64) -> u64 {
+    let o = bufaddr(d3r_out2);
+    d3r_aget(addr, o);
+    if v3t_r(o, 128, 0) == 1 {
+        return 0;
+    }
+    let z = bufaddr(d3r_sv2);
+    v3t_z32(z, 32, 0);
+    return d3r_aput(addr, 1, 0, z, bufaddr(d3_kempty), z);
+}
+
+// --- the iface in the mempool process --------------------------------------------
+
+fn d3r_need_block() -> u64 {
+    if d3r_inblk == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn d3r_begin_block(number: u64) -> u64 {
+    if d3r_inblk == 0 {
+        d3r_clear();
+        d3r_pin();
+        d3r_inblk = 1;
+    }
+    return IF_OK;
+}
+
+fn d3r_abort() -> u64 {
+    if d3r_inblk == 1 {
+        d3r_clear();
+        d3r_inblk = 0;
+    }
+    return IF_OK;
+}
+
+@span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+    let o = bufaddr(d3r_out);
+    d3r_aget(addr20, o);
+    if v3t_r(o, 128, 0) == 0 {
+        if_nonce = 0;
+        v3t_z32(bal32, 32, 0);
+        v3t_cp32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0);
+        return IF_OK;
+    }
+    if_nonce = v3t_r(o, 128, 8);
+    v3t_cp32(bal32, 32, 0, o, 128, 16);
+    v3t_cp32(codehash32, 32, 0, o, 128, 48);
+    return IF_OK;
+}
+
+@span(addr20, 20, out32, 32) fn d3r_config_commitment(addr20: u64, out32: u64) -> u64 {
+    let o = bufaddr(d3r_out);
+    d3r_aget(addr20, o);
+    if v3t_r(o, 128, 0) == 0 {
+        return v3t_z32(out32, 32, 0);
+    }
+    v3t_cp32(out32, 32, 0, o, 128, 80);
+    return IF_OK;
+}
+
+@span(addr20, 20) fn d3r_exists(addr20: u64) -> u64 {
+    let o = bufaddr(d3r_out);
+    d3r_aget(addr20, o);
+    return v3t_r(o, 128, 0);
+}
+
+@span(addr20, 20, slot32, 32, out32, 32) fn d3r_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    d3r_sget(addr20, slot32, out32);
+    return IF_OK;
+}
+
+// EIP-7610 as bk_state_has_storage, over the overlay and the committed
+// storage (its root's emptiness).
+@span(addr20, 20) fn d3r_has_storage(addr20: u64) -> u64 {
+    let o = bufaddr(d3r_out);
+    d3r_aget(addr20, o);
+    if v3t_r(o, 128, 0) == 0 {
+        return 0;
+    }
+    let zeroed = 0;
+    let v = bufaddr(d3r_sv);
+    let i = 1;
+    while d3r_inblk == 1 && i <= d3r_sn && i <= D3R_SN fuel D3R_SN {
+        let p = d3r_s(i);
+        if v3t_r(p, D3R_SE, 56) == 1 && v3t_aeq(p, D3R_SE, 0, addr20) == 1 {
+            d3r_sget(addr20, mpt_sl(p, D3R_SE, 24, 32), v);
+            if v3t_zero(v) == 0 {
+                return 1;
+            }
+            zeroed = 1;
+        }
+        i = i + 1;
+    }
+    if d3r_wipe(addr20) != 0 {
+        return 0;
+    }
+    let c = bufaddr(d3r_out2);
+    d3r_cacct(addr20, c);
+    let st = v3t_r(c, 128, 112);
+    if st == 0 {
+        // unknown in the table: the store's storage root
+        st = 1;
+        if sd2r_account(addr20, bufaddr(d3r_v2a)) == 1 && v3t_eq32(bufaddr(d3r_v2a), 136, 72, bufaddr(d3_eroot), 32, 0) == 0 {
+            st = 2;
+        }
+    }
+    if st == 1 {
+        return 0;
+    }
+    if zeroed == 1 {
+        d3r_n_hs1 = wadd(d3r_n_hs1, 1);
+    }
+    return 1;
+}
+
+@span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+    if d3r_need_block() == 1 {
+        return IF_UNAVAILABLE;
+    }
+    let o = bufaddr(d3r_out);
+    d3r_aget(addr20, o);
+    d3r_aput(addr20, 1, nonce, bal32, codehash32, mpt_sl(o, 128, 80, 32));
+    return IF_OK;
+}
+
+@span(addr20, 20, slot32, 32, val32, 32) fn d3r_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+    if d3r_need_block() == 1 {
+        return IF_UNAVAILABLE;
+    }
+    let cur = bufaddr(d3r_sv);
+    d3r_sget(addr20, slot32, cur);
+    if d3r_exists(addr20) == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
+        return IF_OK;
+    }
+    d3r_touch(addr20);
+    let r = d3r_sfind(addr20, slot32, 1);
+    d3r_jpush(2, r);
+    let p = d3r_s(r);
+    d3r_wp = wadd(d3r_wp, 1);
+    v3t_w(p, D3R_SE, 56, 1);
+    v3t_w(p, D3R_SE, 64, d3r_wp);
+    v3t_cp32(p, D3R_SE, 72, val32, 32, 0);
+    return IF_OK;
+}
+
+@span(addr20, 20) fn d3r_destroy(addr20: u64) -> u64 {
+    if d3r_need_block() == 1 {
+        return IF_UNAVAILABLE;
+    }
+    if d3r_exists(addr20) == 0 {
+        return IF_OK;
+    }
+    let z = bufaddr(d3r_sv2);
+    v3t_z32(z, 32, 0);
+    let r = d3r_aput(addr20, 0, 0, z, bufaddr(d3_kempty), z);
+    d3r_wp = wadd(d3r_wp, 1);
+    v3t_w(d3r_a(r), D3R_AE, 144, d3r_wp);
+    return IF_OK;
+}
+
+@span(addr20, 20, h32, 32) fn d3r_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+    if d3r_need_block() == 1 {
+        return IF_UNAVAILABLE;
+    }
+    d3r_touch(addr20);
+    let o = bufaddr(d3r_out);
+    d3r_aget(addr20, o);
+    d3r_aput(addr20, 1, v3t_r(o, 128, 8), mpt_sl(o, 128, 16, 32), mpt_sl(o, 128, 48, 32), h32);
+    return IF_OK;
+}
+
+// --- codes ------------------------------------------------------------------------
+
+@span(return, D3R_CE) fn d3r_ce(i: u64) -> u64 {
+    if d3r_cent == 0 || i == 0 || i > D3R_CC {
+        exit(95);
+    }
+    return mpt_sl(d3r_cent, D3R_CEB, (i - 1) * D3R_CE, D3R_CE);
+}
+
+@span(return, D3R_CODE_CAP) fn d3r_rbuf() -> u64 {
+    if d3r_rb == 0 {
+        exit(95);
+    }
+    return mpt_sl(d3r_rb, D3R_RB, 0, D3R_CODE_CAP);
+}
+
+@span(return, len) fn d3r_cbytes(off: u64, len: u64) -> u64 {
+    if d3r_cb == 0 {
+        exit(95);
+    }
+    return mpt_sl(d3r_cb, D3R_CBYTES, off, len);
+}
+
+// A code set in this process, by hash: its entry or 0.
+@span(hash, 32) fn d3r_cfind(hash: u64) -> u64 {
+    let i = 1;
+    while i <= d3r_cn && i <= D3R_CC fuel D3R_CC {
+        if v3t_eq32(d3r_ce(i), D3R_CE, 0, hash, 32, 0) == 1 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+@span(addr20, 20, code, code_len) fn d3r_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+    if d3r_need_block() == 1 {
+        return IF_UNAVAILABLE;
+    }
+    if code_len > D3R_CODE_CAP {
+        return d3_die(96);
+    }
+    let ch = bufaddr(d3r_ch);
+    st_keccak256(code, code_len, ch);
+    if code_len > 0 && d3r_cfind(ch) == 0 && d3_cfind(ch) == 0 {
+        // codes set here live until the area is full, then start over
+        if d3r_cn >= D3R_CC || d3r_cbn > D3R_CBYTES - D3R_CODE_CAP {
+            d3r_cn = 0;
+            d3r_cbn = 0;
+        }
+        d3r_cn = wadd(d3r_cn, 1);
+        let e = d3r_ce(d3r_cn);
+        v3t_cp32(e, D3R_CE, 0, ch, 32, 0);
+        v3t_w(e, D3R_CE, 32, d3r_cbn);
+        v3t_w(e, D3R_CE, 40, code_len);
+        rlp_copy_from(d3r_cbytes(d3r_cbn, code_len), code_len, 0, code, code_len, 0, code_len);
+        d3r_cbn = wadd(d3r_cbn, (code_len + 7) / 8 * 8);
+    }
+    d3r_touch(addr20);
+    let o = bufaddr(d3r_out);
+    d3r_aget(addr20, o);
+    d3r_aput(addr20, 1, v3t_r(o, 128, 8), mpt_sl(o, 128, 16, 32), ch, mpt_sl(o, 128, 80, 32));
+    return IF_OK;
+}
+
+// The code with hash: the node's cache (shared; an entry is written before
+// its index cell and never changes), codes set here, else the store (into
+// this process's buffer).
+@span(codehash32, 32) fn d3r_code(codehash32: u64) -> u64 {
+    if v3t_eq32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0) == 1 {
+        if_code = bufaddr(d3_kempty);
+        if_code_len = 0;
+        return IF_OK;
+    }
+    let c = d3_cfind(codehash32);
+    if c != 0 {
+        if_code = d3_cptr(c);
+        if_code_len = v3t_r(d3_ce(c), D3_CE, 40);
+        return IF_OK;
+    }
+    let m = d3r_cfind(codehash32);
+    if m != 0 {
+        let e = d3r_ce(m);
+        let len = v3t_r(e, D3R_CE, 40);
+        if_code = d3r_cbytes(v3t_r(e, D3R_CE, 32), len);
+        if_code_len = len;
+        return IF_OK;
+    }
+    let dst = d3r_rbuf();
+    let n = sd2r_code(codehash32, dst, D3R_CODE_CAP);
+    if n == 0 || n > D3R_CODE_CAP + 1 {
+        if_code = 0;
+        if_code_len = 0;
+        return IF_INVALID;
+    }
+    if_code = dst;
+    if_code_len = n - 1;
+    return IF_OK;
+}
+
+// --- checkpoints ---------------------------------------------------------------------
+
+@total fn d3r_checkpoint() -> u64 {
+    return d3r_jn;
+}
+
+fn d3r_revert(cp: u64) -> u64 {
+    if d3r_inblk == 0 {
+        return IF_UNAVAILABLE;
+    }
+    if cp > d3r_jn {
+        return IF_INVALID;
+    }
+    let n = 0;
+    while d3r_jn > cp && n < D3R_JN fuel D3R_JN {
+        d3r_jn = d3r_jn - 1;
+        let j = d3r_j(d3r_jn);
+        let r = v3t_r(j, D3R_JE, 8);
+        if v3t_r(j, D3R_JE, 0) == 1 {
+            rlp_copy_from(d3r_a(r), D3R_AE, 24, j, D3R_JE, 16, 128);
+        } else {
+            rlp_copy_from(d3r_s(r), D3R_SE, 24, j, D3R_JE, 16, 80);
+        }
+        n = n + 1;
+    }
+    return IF_OK;
+}
+
+// --- the split mempool process's stream, in the node --------------------------------
+// node/spv.tl's state ring (ovl_mirror2) carries only what
+// ovl_mirror2_op posts: each committed block (op 6, node/val_rpc.tl
+// spv_post_block), in node/state_full.tl's record format (len | op | d32 |
+// par32 | num, then the payload padded to 8 bytes), so spv_replay reads it
+// as it reads state_full's. No write set (op 5): the mempool process reads
+// the table. Posted only by the process that named the ring.
+
+const D3M_HE = 88;
+
+var d3m_base: u64;
+var d3m_cap: u64;
+var d3m_w: u64;
+var d3m_a: u64;
+var d3m_pid: u64;
+var d3m_n: u64;
+var d3m_drop: u64;
+var d3m_h: [u8; 88];
+
+@trusted("p is node/spv.tl's state ring or one of its two cursor words as ovl_mirror2 was given them (spv_start's nd_shm mappings: SPV_M2 bytes and the 4096-byte control page, never unmapped), or a record ovl_mirror2_op's caller passes (node/val_rpc.tl spv_post_block: its SPV_OB-byte spv_ob holding wn bytes, and 32 bytes at d32 and par32 inside it)") @span(return, n) fn d3m_ext(p: u64, n: u64) -> u64 {
+    return p;
+}
+
+fn ovl_mirror2(base: u64, cap: u64, w: u64, a: u64) -> u64 {
+    d3m_base = base;
+    d3m_cap = cap;
+    d3m_w = w;
+    d3m_a = a;
+    d3m_pid = d3_getpid();
+    return 0;
+}
+
+@total fn ovl_mirror2_bad() -> u64 {
+    return 0;
+}
+
+@total fn ovl_mirror2_n() -> u64 {
+    return d3m_n;
+}
+
+// n bytes at s (sn of them) onto the ring at position at (mod its size).
+@span(s, sn) fn d3m_put(at: u64, s: u64, sn: u64, n: u64) -> u64 {
+    let cap = d3m_cap;
+    if cap == 0 || n > sn {
+        return 0;
+    }
+    let ring = d3m_ext(d3m_base, cap);
+    let o = at % cap;
+    let k = n;
+    if o < cap && k > cap - o {
+        k = cap - o;
+    }
+    rlp_copy_from(ring, cap, o, s, sn, 0, k);
+    if k < n {
+        rlp_copy_from(ring, cap, 0, s, sn, k, n - k);
+    }
+    return 0;
+}
+
+// A record on the stream: 1 posted, 0 not (no ring, another process, or
+// the ring full: the block is not announced; the pool reclassifies at the
+// next one).
+fn ovl_mirror2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+    if d3m_base == 0 || d3m_cap < 4096 || d3m_w == 0 || d3m_a == 0 || d3_getpid() != d3m_pid || wn > d3m_cap {
+        return 0;
+    }
+    let wp = d3m_ext(d3m_w, 8);
+    let ap = d3m_ext(d3m_a, 8);
+    let w = v3t_r(wp, 8, 0);
+    let lo = v3t_r(ap, 8, 0);
+    let pad = wmul(wadd(wn, 7) / 8, 8);
+    let len = wadd(D3M_HE, pad);
+    if w < lo || len > d3m_cap || w - lo > d3m_cap - len {
+        d3m_drop = wadd(d3m_drop, 1);
+        return 0;
+    }
+    let h = bufaddr(d3m_h);
+    v3t_w(h, D3M_HE, 0, len);
+    v3t_w(h, D3M_HE, 8, op);
+    v3t_cp32(h, D3M_HE, 16, d3m_ext(d32, 32), 32, 0);
+    v3t_cp32(h, D3M_HE, 48, d3m_ext(par32, 32), 32, 0);
+    v3t_w(h, D3M_HE, 80, num);
+    d3m_put(w, h, D3M_HE, D3M_HE);
+    if wn > 0 {
+        d3m_put(wadd(w, D3M_HE), d3m_ext(src, wn), wn, wn);
+    }
+    v3t_w(wp, 8, 0, wadd(w, len));
+    d3m_n = wadd(d3m_n, 1);
+    return 1;
+}

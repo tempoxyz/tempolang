@@ -124,6 +124,8 @@ var d3_n_evict: u64;
 var d3_mib: u64;
 var d3_envpath: [u8; 32] = "/proc/self/environ";
 var d3_key: [u8; 16] = "TL_V3_RT_MIB=";
+var d3_spk: [u8; 16] = "TL_SPLITVAL=";
+var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
 var d3_envb: [u8; 131072];
 var d3_m_store: [u8; 48] = "\nstate_disk3: no store (the F line) opened\n";
 var d3_m_fork: [u8; 56] = "\nstate_disk3: a forked process wrote the state\n";
@@ -201,9 +203,15 @@ var d3_m_ev: [u8; 32] = "state_disk3: evicted ";
 
 // TL_V3_RT_MIB from the environment, in [1, D3_MAX_MIB], else the default.
 fn d3_env_mib() -> u64 {
+    return d3_env_num(bufaddr(d3_key), 13, D3_DEF_MIB, 1);
+}
+
+// The number after key (kn bytes, its '=' included) in the environment,
+// in [lo, D3_MAX_MIB], else dflt.
+@span(key, 16) fn d3_env_num(key: u64, kn: u64, dflt: u64, lo: u64) -> u64 {
     let n = d3_env_read();
-    if n > D3_ENVB {
-        return D3_DEF_MIB;
+    if n > D3_ENVB || kn > 16 {
+        return dflt;
     }
     let i = 0;
     let prev = 0;
@@ -211,9 +219,9 @@ fn d3_env_mib() -> u64 {
         if prev == 0 {
             let k = 0;
             let ok = 1;
-            while k < 13 && ok == 1 fuel 14 {
+            while k < kn && ok == 1 fuel 17 {
                 let q = i + k;
-                if q >= n || q >= D3_ENVB || d3_envb[q] != d3_key[k] {
+                if q >= n || q >= D3_ENVB || d3_envb[q] != load8(key + k) {
                     ok = 0;
                 }
                 k = k + 1;
@@ -221,7 +229,7 @@ fn d3_env_mib() -> u64 {
             if ok == 1 {
                 let v = 0;
                 let got = 0;
-                let q2 = i + 13;
+                let q2 = i + kn;
                 let it = 0;
                 while it < 9 fuel 9 {
                     it = it + 1;
@@ -236,16 +244,16 @@ fn d3_env_mib() -> u64 {
                     got = 1;
                     q2 = q2 + 1;
                 }
-                if got == 1 && v >= 1 && v <= D3_MAX_MIB {
+                if got == 1 && v >= lo && v <= D3_MAX_MIB {
                     return v;
                 }
-                return D3_DEF_MIB;
+                return dflt;
             }
         }
         prev = d3_envb[i];
         i = i + 1;
     }
-    return D3_DEF_MIB;
+    return dflt;
 }
 
 @trusted("raw syscall: getpid") fn d3_getpid() -> u64 {
@@ -264,7 +272,9 @@ fn d3_env_mib() -> u64 {
     st_keccak256(bufaddr(d3_eroot), 1, bufaddr(d3_eroot));
     d3_cix = v3t_shm(D3_CIXB);
     d3_cent = v3t_shm(D3_CEB);
-    d3_cb = mpt_block(D3_CBYTES, 1);
+    // shared, as the index and the entries: the split mempool process
+    // reads codes the node cached (node/state_disk3_rd.tl)
+    d3_cb = v3t_shm(D3_CBYTES);
     d3_ga = mpt_block(D3_GAB, 1);
     d3_gs = mpt_block(D3_GSB, 1);
     d3_gen = 1;
@@ -531,8 +541,21 @@ fn d3_touch(e: u64) -> u64 {
 
 // --- the iface: reads --------------------------------------------------------------
 
+// The split mempool process (node/spv.tl sets st_fork_rd 3 in it) reads
+// as a forked reader: node/state_disk3_rd.tl.
+fn d3_rd() -> u64 {
+    if st_fork_rd != 3 {
+        return 0;
+    }
+    d3r_start(d3_rslot);
+    return 1;
+}
+
 @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_account(addr20, bal32, codehash32);
+    }
     let e = d3_acct(addr20);
     let b = bufaddr(d3_ab);
     v3t_aget(e, b);
@@ -550,6 +573,9 @@ fn d3_touch(e: u64) -> u64 {
 
 @span(addr20, 20, slot32, 32, out32, 32) fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_sload(addr20, slot32, out32);
+    }
     let s = d3_slot(addr20, slot32);
     v3t_sget(s, out32);
     return IF_OK;
@@ -557,6 +583,9 @@ fn d3_touch(e: u64) -> u64 {
 
 @span(codehash32, 32) fn bk_state_code(codehash32: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_code(codehash32);
+    }
     if v3t_eq32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0) == 1 {
         if_code = bufaddr(d3_kempty);
         if_code_len = 0;
@@ -575,6 +604,9 @@ fn d3_touch(e: u64) -> u64 {
 
 @span(addr20, 20, out32, 32) fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_config_commitment(addr20, out32);
+    }
     let e = d3_acct(addr20);
     let b = bufaddr(d3_ab);
     v3t_aget(e, b);
@@ -587,12 +619,18 @@ fn d3_touch(e: u64) -> u64 {
 
 @span(addr20, 20) fn bk_state_exists(addr20: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_exists(addr20);
+    }
     return v3t_aexists(d3_acct(addr20));
 }
 
 // EIP-7610: 1 when addr20's storage is not empty now (node/iface.tl).
 @span(addr20, 20) fn bk_state_has_storage(addr20: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_has_storage(addr20);
+    }
     let e = d3_acct(addr20);
     if v3t_aexists(e) == 0 {
         return 0;
@@ -703,6 +741,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_set_account(addr20, nonce, bal32, codehash32);
+    }
     if d3_need_block() == 1 {
         return IF_UNAVAILABLE;
     }
@@ -715,6 +756,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
 
 @span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_sstore(addr20, slot32, val32);
+    }
     if d3_need_block() == 1 {
         return IF_UNAVAILABLE;
     }
@@ -750,6 +794,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
 
 @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_set_code(addr20, code, code_len);
+    }
     if d3_need_block() == 1 {
         return IF_UNAVAILABLE;
     }
@@ -775,6 +822,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
 
 @span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_set_config_commitment(addr20, h32);
+    }
     if d3_need_block() == 1 {
         return IF_UNAVAILABLE;
     }
@@ -788,6 +838,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
 
 @span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_destroy(addr20);
+    }
     if d3_need_block() == 1 {
         return IF_UNAVAILABLE;
     }
@@ -799,11 +852,17 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return v3t_akill(e, bufaddr(d3_kempty));
 }
 
-@total fn state_checkpoint() -> u64 {
+fn state_checkpoint() -> u64 {
+    if d3_rd() == 1 {
+        return d3r_checkpoint();
+    }
     return v3t_checkpoint();
 }
 
 fn state_revert(cp: u64) -> u64 {
+    if d3_rd() == 1 {
+        return d3r_revert(cp);
+    }
     if d3_inblk == 0 {
         return IF_UNAVAILABLE;
     }
@@ -953,6 +1012,11 @@ fn d3_path_writes(x: u64) -> u64 {
 }
 
 @span(out32, 32) fn state_root(out32: u64) -> u64 {
+    if d3_rd() == 1 {
+        // the split mempool process roots nothing
+        v3t_z32(out32, 32, 0);
+        return IF_UNAVAILABLE;
+    }
     d3_init();
     if d3_root_ok == 0 {
         d3_close(bufaddr(d3_root));
@@ -982,6 +1046,9 @@ fn d3_path_writes(x: u64) -> u64 {
 
 fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_begin_block(number);
+    }
     d3_owner();
     sf_exec_full();
     d3_gen_seal();
@@ -1033,6 +1100,9 @@ fn d3_root_at_tip() -> u64 {
 
 fn bk_state_abort() -> u64 {
     d3_init();
+    if d3_rd() == 1 {
+        return d3r_abort();
+    }
     if d3_inblk == 1 {
         v3t_abort();
         d3_inblk = 0;
@@ -1110,6 +1180,7 @@ fn d3_commit1(x: u64) -> u64 {
     v3t_position(x);
     if d3_nk > 0 && d3_kept[0] == x {
         // its rooted batch is the bottom kept layer: final without a root
+        v3t_store_ahead();
         d3_rc(v2_finalize_kept(d3_onum[x]), 6);
         let nk = d3_nk;
         let i = 1;
@@ -1125,6 +1196,7 @@ fn d3_commit1(x: u64) -> u64 {
         // the kept layers are another fork's: gone
         d3_kpop_to(0);
         d3_stage_path(x, V3T_NONE);
+        v3t_store_ahead();
         d3_rc(v2_finalize(d3_onum[x]), 6);
     }
     // the codes its accounts name are the store's now
@@ -1531,7 +1603,17 @@ fn sb_store_load(path: u64) -> u64 {
     d3_store = 1;
     d3_pid = d3_getpid();
     st_fetch = 1;
+    // the split mempool process (TL_SPLITVAL=1, node/spv.tl) reads the
+    // table and, through this reserved v2 slot, the store
+    // (node/state_disk3_rd.tl); its pins hold what it is forked with
     st_fork_rd = 0;
+    d3_rslot = 0;
+    if d3_env_num(bufaddr(d3_spk), 12, 0, 0) == 1 {
+        d3_rslot = v2e_reserve();
+        if d3_rslot != 0 {
+            st_fork_rd = 1;
+        }
+    }
     // "state file ok <entries>": the store's dump entries (datadir.tl meta)
     let m = mpt_sl(bufaddr(d3_tmp), 512, 0, 256);
     let n = v2_meta(m);
