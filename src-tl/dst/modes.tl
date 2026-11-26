@@ -76,7 +76,21 @@ fn mode_seed(s: u64) -> u64 {
     return s;
 }
 
-// The type of parameter j of the op whose parameters start at p0.
+// Whether a map of the program takes u128 keys.
+@total fn dst_k128() -> u64 {
+    let i = 0;
+    while i < n_states && i < MAX_STATES fuel MAX_STATES {
+        if st_kind[i] != 0 && (st_k0ty[i] == 4 || (st_kind[i] == 2 && st_k1ty[i] == 4)) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The type of parameter j of the op whose parameters start at p0. In a
+// program with u128 keys a u128 parameter is drawn as a u64 one, a pool
+// entry (the native store keys its cells by pool index).
 fn dst_pa_ty(p0: u64, j: u64) -> u64 {
     if p0 >= MAX_ALL_PARAMS || j >= MAX_ALL_PARAMS {
         rt_fatal(2);
@@ -84,6 +98,9 @@ fn dst_pa_ty(p0: u64, j: u64) -> u64 {
     let q = p0 + j;
     if q >= MAX_ALL_PARAMS {
         rt_fatal(2);
+    }
+    if pa_ty[q] == 4 && dst_k128() {
+        return 2;
     }
     return pa_ty[q];
 }

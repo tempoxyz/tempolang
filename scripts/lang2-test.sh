@@ -50,7 +50,7 @@ golden front_limit_cell "$OUT/tlc" check tests/lang2/front_limit_cell.tl
 # --- end front ---
 
 # --- check (agent 111): tlc check of checker-semantics programs and mutants ---
-for n in keys_scalar keys_scalar_nofit keys_scalar_raw opaque_facts opaque_facts_noguard opaque_facts_live opaque_facts_cell u128 u128_nobound u128_u256bound muldiv muldiv_mulovf muldiv_ceil muldiv_floor nodes nodes_nofit nodes_raw keyed keyed_bound keyed_nosupply keyed_wrongtoken keyed_genesis; do
+for n in keys_scalar keys_scalar_nofit keys_scalar_raw keys_u128 keys_u128_nofit opaque_facts opaque_facts_noguard opaque_facts_live opaque_facts_cell u128 u128_nobound u128_u256bound muldiv muldiv_mulovf muldiv_ceil muldiv_floor nodes nodes_nofit nodes_raw keyed keyed_bound keyed_nosupply keyed_wrongtoken keyed_genesis; do
     golden "$n" "$OUT/tlc" check "tests/lang2/$n.tl"
 done
 # fees_keyed (lang2 d, e) takes ~10 min per program on a loaded Hand: FEES=1.

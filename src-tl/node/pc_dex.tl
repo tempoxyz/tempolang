@@ -3043,28 +3043,6 @@ fn np_dex_cp_push(a: u64) -> u64 {
     return NP_OK;
 }
 
-// getOrder's witness (node abi get_order): the order id's word, its
-// mapping key.
-fn np_dex_go_key(a: u64) -> u64 {
-    w_to_be(bufaddr(tlg_stablecoin_dex_node_in_order_key_at), 0, a);
-    return NP_OK;
-}
-
-// A V2 order's book key (node input order_book_key, k0 the order's key):
-// book_index, bytes 25..28 of the order's word 0 (which the op loaded),
-// then book_key_for_index, metered.
-@grant(rawstate) fn np_dex_go_bkey(k0: u64, out: u64) -> u64 {
-    dx_init();
-    dx_hp = 0;
-    let k = dx_alloc(32);
-    let s = dx_alloc(32);
-    let v = dx_alloc(32);
-    w_to_be(k, 0, k0);
-    hd_map(s, k, 32, DX_ORDERS);
-    hd_peek(dx_a, s, v);
-    return dx_key_for_index(np_be(v + 3, 4), out);
-}
-
 // getOrder of a record whose version byte is past 2 (node revert
 // UnknownOrderVersion = host): the reference's Fatal.
 fn np_dex_order_version() -> u64 {
