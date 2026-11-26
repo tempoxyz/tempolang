@@ -2604,6 +2604,10 @@ fn tp_wb_sort() -> u64 {
 }
 
 fn tp_write_back() -> u64 {
+    if tp_bat == 1 && sx_lists == 1 && sx_dfull == 0 && px_rec == 0 && px_div == 0 && tp_wb_bat_direct() == 1 {
+        sx_nl_clear();
+        return tp_bat_bound();
+    }
     let lists = 0;
     let ne = 0;
     if sx_lists == 1 && sx_dfull == 0 {
@@ -2642,6 +2646,92 @@ fn tp_write_back() -> u64 {
     }
     tp_cache_bound();
     return IF_OK;
+}
+
+// tp_write_back's batched case (tp_bat with the dirty lists, nothing
+// recorded) straight from state.tl's lists: when no listed account was
+// deleted, the accounts (the dirty list, then the loaded one) and the dirty
+// entries join the block's batch as tp_wb_lists_marked's copies of them
+// then tp_bat_add would put them (each once per serial, in the order first
+// listed; tp_bat_add's own marks drop the repeats tp_wb_lists_marked's
+// would), and 1; else 0 with nothing changed, and tp_write_back runs as
+// before. The copies are read only within tp_write_back, so skipping them
+// changes nothing else.
+fn tp_wb_bat_direct() -> u64 {
+    tp_wb_alloc();
+    let dn = sx_dln;
+    let nn = sx_nln;
+    let q = 0;
+    while q < dn fuel SX_MAXA {
+        let i = sx_lw(sx_dla, SX_MAXA, q);
+        if i >= SX_MAXA {
+            rt_fatal(99); return 0;
+        }
+        if acct_gone(i) == 1 {
+            return 0;
+        }
+        q = q + 1;
+    }
+    q = 0;
+    while q < nn fuel SX_MAXA {
+        let i = sx_lw(sx_nl, SX_MAXA, q);
+        if i >= SX_MAXA {
+            rt_fatal(99); return 0;
+        }
+        if acct_gone(i) == 1 {
+            return 0;
+        }
+        q = q + 1;
+    }
+    q = 0;
+    while q < dn fuel SX_MAXA {
+        tp_bat_acct(sx_lw(sx_dla, SX_MAXA, q));
+        q = q + 1;
+    }
+    q = 0;
+    while q < nn fuel SX_MAXA {
+        tp_bat_acct(sx_lw(sx_nl, SX_MAXA, q));
+        q = q + 1;
+    }
+    let en = sx_dlen;
+    q = 0;
+    while q < en fuel SX_MAXS {
+        tp_bat_ent(sx_lw(sx_dle, SX_MAXS, q));
+        q = q + 1;
+    }
+    return 1;
+}
+
+// tp_bat_add's step for account i and for entry e.
+fn tp_bat_acct(i: u64) -> u64 {
+    if i >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
+    if span_ld64(tp_bamg(), SX_MAXA, i) != tp_bser {
+        if tp_ban == SX_MAXA {
+            rt_fatal(99); return 0;      // never: each account is listed once per serial
+        }
+        span_st64(tp_bamg(), SX_MAXA, i, tp_bser);
+        span_st64(tp_bag(), SX_MAXA, tp_ban, i);
+        tp_ban = tp_ban + 1;
+    }
+    return 0;
+}
+
+fn tp_bat_ent(e: u64) -> u64 {
+    if e >= SX_MAXS {
+        rt_fatal(99); return 0;
+    }
+    if span_ld64(tp_bemg(), SX_MAXS, e) != tp_bser {
+        if tp_ben == SX_MAXS {
+            rt_fatal(99); return 0;      // never: each entry is listed once per serial
+        }
+        span_st64(tp_bemg(), SX_MAXS, e, tp_bser);
+        span_st64(tp_beg(), SX_MAXS, tp_ben, e);
+        tp_ben = tp_ben + 1;
+        w_copy(tp_beo + 32 * e, sx_ent(e) + 72);
+    }
+    return 0;
 }
 
 // Whether an account of the tx's list (tp_wl, n) was deleted.
