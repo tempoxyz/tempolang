@@ -343,7 +343,26 @@ fn hd_ftc_use(e: u64) -> u64 {
     }
     w_set64(w, np);
     hd_ftn_set(ep, w);
+    hd_ft_count(1);
     return 0;
+}
+
+// The lanes' counts since the last P line (node/val_glue.tl node_propose's
+// ft_aa= ft_n= ft_f= ft_t=; hd_ft_take reads and clears one): 0x76
+// transactions hd_aa ran in this process, and of them the ones the
+// expiring-nonce mark, the fee lane (hd_ftf_pre collected) and the TIP-20
+// transfer lane took.
+var hd_ft_c: [u64; 4];
+
+@total @pre(k < 4) fn hd_ft_count(k: u64) -> u64 {
+    hd_ft_c[k] = wadd(hd_ft_c[k], 1);
+    return 0;
+}
+
+@total @pre(k < 4) fn hd_ft_take(k: u64) -> u64 {
+    let v = hd_ft_c[k];
+    hd_ft_c[k] = 0;
+    return v;
 }
 
 // ---- the fee path ----------------------------------------------------------
@@ -610,6 +629,7 @@ var hd_ftf_b: u64;
     hd_ftf_ef = ef;
     hd_ftf_ev = ev;
     hd_ftf_on = 2;
+    hd_ft_count(2);
     return 0;
 }
 
@@ -1111,6 +1131,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
     hd_u64_32(ro, 1);
     ev_r_out = ro;
     hd_ftt_n = wadd(hd_ftt_n, 1);
+    hd_ft_count(3);
     return EV_OK;
 }
 

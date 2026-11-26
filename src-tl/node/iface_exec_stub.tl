@@ -1,6 +1,11 @@
 // Stub execution hooks (node/iface.tl documents them). Replaced by tl-exec's
 // src-tl/exec/node_adapter.tl when that is in the tree (check.sh picks it).
 
+// No fast lanes without tl-exec (node/handler_ft.tl's counts).
+@total fn hd_ft_take(k: u64) -> u64 {
+    return 0;
+}
+
 fn exec_start() -> u64 {
     return IF_UNAVAILABLE;
 }

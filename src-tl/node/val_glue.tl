@@ -83,7 +83,9 @@
 //                   messages), cls_us= lres_us= merge_us= (the selection's
 //                   classification, lane nonce reads and merge), root_us=
 //                   (receipts and state roots), seal_us=, lanes= (lanes
-//                   read), wait_us= (node_propose on this thread: the
+//                   read), ft_aa= ft_n= ft_f= ft_t= (0x76 transactions
+//                   run since the last line and the handler's fast lanes'
+//                   takes: node/handler_ft.tl), wait_us= (node_propose on this thread: the
 //                   critical path), send_us= (the broadcast, done before
 //                   the line), oc_us= (an outcome's computation). The
 //                   build seals what executed by VG_BUILD_MS.
@@ -3544,6 +3546,10 @@ var vg_k_mrg: [u8; 16] = "merge_us";
 var vg_k_root: [u8; 8] = "root_us";
 var vg_k_seal: [u8; 8] = "seal_us";
 var vg_k_lanes: [u8; 8] = "lanes";
+var vg_k_fta: [u8; 8] = "ft_aa";
+var vg_k_ftn: [u8; 8] = "ft_n";
+var vg_k_ftf: [u8; 8] = "ft_f";
+var vg_k_ftt: [u8; 8] = "ft_t";
 var vg_k_wait: [u8; 8] = "wait_us";
 var vg_k_send: [u8; 8] = "send_us";
 var vg_k_oc: [u8; 8] = "oc_us";
@@ -3760,6 +3766,12 @@ var vg_pa_ms: u64;
     vg_kv(bufaddr(vg_k_root), 8, pr_stg[PR_G_ROOT]);
     vg_kv(bufaddr(vg_k_seal), 8, pr_stg[PR_G_SEAL]);
     vg_kv(bufaddr(vg_k_lanes), 8, pr_stg[PR_G_LANES]);
+    // the handler's fast lanes since the last line (node/handler_ft.tl):
+    // 0x76 transactions run, and the nonce, fee and TIP-20 lanes' takes
+    vg_kv(bufaddr(vg_k_fta), 8, hd_ft_take(0));
+    vg_kv(bufaddr(vg_k_ftn), 8, hd_ft_take(1));
+    vg_kv(bufaddr(vg_k_ftf), 8, hd_ft_take(2));
+    vg_kv(bufaddr(vg_k_ftt), 8, hd_ft_take(3));
     if vg_pace_ms > 0 {
         vg_kv(bufaddr(vg_k_pace), 8, vg_pace_ms);
     }

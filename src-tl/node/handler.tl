@@ -2110,6 +2110,9 @@ sealed IntrOk = hd_intr_ok;
 
 @grant(txstate) fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
+    if HD_FT == 1 {
+        hd_ft_count(0);              // node/handler_ft.tl: the lanes' hit counts
+    }
     if hd_ccr == 0 || hd_ctw == 0 || hd_kid == 0 || hd_a_nonce == 0 || hd_b == 0 { exit(99); }   // hd_aa_init and hd_init allocated them
     let ccr = hd_ccr; let ctw = hd_ctw; let kid = hd_kid; let anon = hd_a_nonce; let hb = hd_b;   // assigned once: spans kept across calls
     let s = pool_v(tx);
