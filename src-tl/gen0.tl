@@ -1188,6 +1188,10 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              ("returns CELL word": as a full ABI word,
 //                              a u128 or a sign-extended int16 as is)
 //   revert ERR = SEL;          error ERR reverts with selector SEL
+//   revert ERR = SEL (A, ..);  with up to three words, each "CELL P" (the
+//                              cell at parameter P, read after the op), a
+//                              parameter P or "account", from the abi
+//                              branch and a metered entry (g0_mvemit)
 //   view CELL = SEL;           selector SEL returns map cell CELL at its
 //                              address argument as a uint64 (metered)
 //   view CELL [u64] .. = SEL;  selector SEL returns scalar cells (a field
@@ -4985,7 +4989,7 @@ fn g0_entry(j: u64) -> u64 {
         if sd {
             g0_wfrag(6);
         }
-        g0_wfrag(7);
+        g0_mventry(o);
         return 0;
     }
     if me != 0 {
@@ -5687,7 +5691,7 @@ fn g0_abi(g: u64) -> u64 {
                     g0_tok(g0_ntag(tk + 3, T_NUMBER));
                     g0_n(98);
                 }
-            } else if tk + 4 != nd_end[k] && g0_nis(tk + 3, 27) == 0 && g0_nis(tk + 3, 14) == 0 && g0_qis(tk + 3, 6) == 0 {
+            } else if tk + 4 != nd_end[k] && g0_nis(tk + 3, 27) == 0 && g0_nis(tk + 3, 14) == 0 && g0_qis(tk + 3, 6) == 0 && g0_mvparse(k) == 0 {
                 g0_ntag(tk + 4, T_LPAREN);
                 let cs = g0_nstate(tk + 5);
                 g0_ntag(tk + 7, T_RPAREN);
@@ -5711,6 +5715,7 @@ fn g0_abi(g: u64) -> u64 {
             }
             k = g0_nfind(9, k + 1);
         }
+        g0_mvemit(o, 8, 0);
         g0_n(75);
         if g0_nfor(6, o) != NIL {
             g0_n(89);
@@ -5878,7 +5883,7 @@ fn g0_abi(g: u64) -> u64 {
         let pn = t + 5 == nd_end[j] && g0_nis(t + 3, 27);
         let un = t + 5 == nd_end[j] && g0_qis(t + 3, 6);
         let hr = t + 5 == nd_end[j] && g0_nis(t + 3, 14);
-        if k == g_n_errs || tk_tag[t + 2] != T_ASSIGN || (t + 4 != nd_end[j] && t + 8 != nd_end[j] && !pn && !un && !hr) {
+        if k == g_n_errs || tk_tag[t + 2] != T_ASSIGN || (t + 4 != nd_end[j] && t + 8 != nd_end[j] && !pn && !un && !hr && g0_mvparse(j) == 0) {
             g0_nbad();
         }
         g0_n(70);
@@ -7242,4 +7247,222 @@ fn g0_rvcopy(s: u64) -> u64 {
     g0_f(39);
     g0_nl();
     return 0;
+}
+
+
+// ---- reverts with up to three arguments: "node revert ERR = SEL (A, ..);" ----
+// Each A is one word of ERR's data, in order: "CELL P" (map cell CELL at
+// parameter P, read after the op, unmetered: the op's own read has paid for
+// it), a parameter "P", or "account" (the module's address), such as
+// TIP-20's InsufficientBalance(balance from, amount, account). The op's abi
+// branch, and a metered entry's call, revert with them. One "(CELL P)" or
+// "(let NAME)" keeps its own form above; a let is not one of several.
+var g0_mvx: [u8; 288] = "if e == $_E_~ {\n~if $_err != NP_OK {\n~return $_err;\n~}\n~let t = $_nw() + 384;\n~$_get(t + ~, ~, a~);\n~lr_copy(t + ~np_rev(~w_to_be(np_o(), ~, t + ~hd_zero(np_o() + ~, 12);\n~hd_copy(np_o() + ~, 20);\n~np_out_len = ~;\n~return NP_REV;\n~$_m = 0;\n~return $_rev(e);\n~";
+var g0_mvk: [u64; 3];   // per argument: 1 "CELL P", 3 a parameter, 4 account
+var g0_mvt: [u64; 3];   // its CELL's or parameter's token
+var g0_mvp: [u64; 3];   // CELL P's parameter token
+var g0_mvo: [u64; 24];  // fragment k's offset + 1
+
+fn g0_mvf(k: u64) -> u64 {
+    if g0_mvo[0] == 0 {
+        let i = 0;
+        let n = 1;
+        while g0_mvx[i] != 0 && n < 24 fuel 288 {
+            if g0_mvx[i] == '~' {
+                g0_mvo[n] = i + 1;
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+        g0_mvo[0] = 1;
+    }
+    let p = 0;
+    if k > 0 && k < 24 {
+        p = g0_mvo[k];
+    }
+    while p < 288 && g0_mvx[p] != '~' fuel 288 {
+        if g0_mvx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_mvx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Revert declaration k's arguments when it has the form above, into
+// g0_mvk, g0_mvt and g0_mvp: their count, else 0 (no arguments, or the one
+// "(CELL P)" or "(let NAME)").
+fn g0_mvparse(k: u64) -> u64 {
+    let t = nd_t[k];
+    let e = nd_end[k];
+    if t + 5 >= e || tk_tag[t + 4] != T_LPAREN || g0_nis(t + 3, 27) || g0_nis(t + 3, 14) || g0_qis(t + 3, 6) {
+        return 0;
+    }
+    g0_ntag(e - 1, T_RPAREN);
+    let n = 0;
+    let comma = 0;
+    let hasl = 0;
+    let q = t + 5;
+    while q < e - 1 fuel 16 {
+        let s0 = q;
+        while q < e - 1 && tk_tag[q] != T_COMMA fuel 16 {
+            q = q + 1;
+        }
+        if n >= 3 || q == s0 || q > s0 + 2 {
+            g0_nbad();
+        }
+        g0_mvt[n] = g0_ntag(s0, T_IDENT);
+        if q == s0 + 1 && g0_nis(s0, 0) {
+            g0_mvk[n] = 4;
+        } else if q == s0 + 1 {
+            g0_mvk[n] = 3;
+        } else {
+            if g0_islet(s0) {
+                hasl = 1;
+            }
+            g0_mvk[n] = 1;
+            g0_mvp[n] = g0_ntag(s0 + 1, T_IDENT);
+        }
+        n = n + 1;
+        if q < e - 1 {
+            comma = 1;
+            q = q + 1;
+            if q == e - 1 {
+                g0_nbad();
+            }
+        }
+    }
+    if comma == 0 && g0_mvk[0] == 1 {
+        return 0;
+    }
+    if hasl {
+        g0_nbad();
+    }
+    return n;
+}
+
+// Op o's branches (indented ind) for each revert of the form above whose
+// parameters it has: its call reverts with the arguments; how many.
+fn g0_mvemit(o: u64, ind: u64, dry: u64) -> u64 {
+    let c = 0;
+    let k = g0_nfind(9, 0);
+    while k != NIL fuel MAX_NODE {
+        let n = g0_mvparse(k);
+        let ok = n != 0;
+        let i = 0;
+        while i < n fuel 3 {
+            if g0_mvk[i] == 1 {
+                let cs = g0_nstate(g0_mvt[i]);
+                if g0_sb[cs] != 1 || g0_st[cs] != 0 {
+                    g0_nbad();
+                }
+                if g0_npar(o, g0_mvp[i]) == NIL {
+                    ok = 0;
+                }
+            } else if g0_mvk[i] == 3 && g0_npar(o, g0_mvt[i]) == NIL {
+                ok = 0;
+            }
+            i = i + 1;
+        }
+        if ok && dry == 0 {
+            let t = nd_t[k];
+            g0_sp(ind);
+            g0_mvf(0);
+            g0_tok(t + 1);
+            g0_mvf(1);
+            g0_sp(ind + 4);
+            g0_mvf(2);
+            g0_sp(ind + 8);
+            g0_mvf(3);
+            g0_sp(ind + 4);
+            g0_mvf(4);
+            g0_sp(ind + 4);
+            g0_mvf(5);
+            i = 0;
+            while i < n fuel 3 {
+                if g0_mvk[i] == 1 {
+                    let q = g0_npar(o, g0_mvp[i]);
+                    g0_sp(ind + 4);
+                    g0_mvf(6);
+                    put_num(32 * i);
+                    g0_mvf(7);
+                    g0_sname(g0_nstate(g0_mvt[i]));
+                    g0_mvf(8);
+                    g0_aoff(q);
+                    g0_mvf(8);
+                    g0_aoff(q);
+                    g0_mvf(9);
+                } else if g0_mvk[i] == 3 {
+                    g0_sp(ind + 4);
+                    g0_mvf(10);
+                    put_num(32 * i);
+                    g0_mvf(8);
+                    g0_aoff(g0_npar(o, g0_mvt[i]));
+                    g0_mvf(9);
+                }
+                i = i + 1;
+            }
+            g0_sp(ind + 4);
+            g0_mvf(11);
+            g0_tok(g0_ntag(t + 3, T_NUMBER));
+            g0_mvf(9);
+            i = 0;
+            while i < n fuel 3 {
+                g0_sp(ind + 4);
+                if g0_mvk[i] == 4 {
+                    g0_mvf(14);
+                    put_num(4 + 32 * i);
+                    g0_mvf(15);
+                    g0_sp(ind + 4);
+                    g0_mvf(16);
+                    put_num(16 + 32 * i);
+                    g0_mvf(7);
+                    g0_acct();
+                    g0_mvf(17);
+                } else {
+                    g0_mvf(12);
+                    put_num(4 + 32 * i);
+                    g0_mvf(13);
+                    put_num(32 * i);
+                    g0_mvf(9);
+                }
+                i = i + 1;
+            }
+            g0_sp(ind + 4);
+            g0_mvf(18);
+            put_num(4 + 32 * n);
+            g0_mvf(19);
+            g0_sp(ind + 4);
+            g0_mvf(20);
+            g0_sp(ind);
+            g0_mvf(4);
+        }
+        if ok {
+            c = c + 1;
+        }
+        k = g0_nfind(9, k + 1);
+    }
+    return c;
+}
+
+// A metered unpacked entry's end (g0_wf's fragment 7), with op o's
+// argument reverts (g0_mvemit) before P_rev.
+fn g0_mventry(o: u64) -> u64 {
+    if g0_mvemit(o, 4, 1) == 0 {
+        return g0_wfrag(7);
+    }
+    g0_sp(4);
+    g0_mvf(21);
+    g0_sp(4);
+    g0_mvf(2);
+    g0_sp(8);
+    g0_mvf(3);
+    g0_sp(4);
+    g0_mvf(4);
+    g0_mvemit(o, 4, 0);
+    g0_sp(4);
+    g0_mvf(22);
+    return g0_mvf(4);
 }

@@ -717,7 +717,10 @@ at the require that reverts, which that require's failing branch copies
 for the abi branch: the DEX's priceToTick, whose TickOutOfBounds(int16) is
 (price as i32 - 100000) as i16; the let must be set on every path to each
 require of ERR, before it and outside a loop body, else gen0 stops with
-error[revert_let], tests/gen0 revert_let and bad_revert_let_*). `arg P bool` decodes an
+error[revert_let], tests/gen0 revert_let and bad_revert_let_*; `revert ERR =
+SEL (A, ..)` takes up to three words, each `CELL P`, a parameter or
+`account`, such as TIP-20's InsufficientBalance(current, amount, token),
+from the abi branch and a metered entry, tests/gen0 revert3). `arg P bool` decodes an
 ABI bool parameter (from T11 a word above 1 reverts empty, before any
 nonzero word is true), and `slot CELL = N word K field OFF WIDTH` packs a
 cell into the K-th word of a struct, K slots past its map slot. An assignment from the storage cell the require
