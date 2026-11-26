@@ -43,6 +43,7 @@ var sl2_forks: u64;
 var sl2_waitns: u64;
 var sl2_xbytes: u64;
 var sl2_timp: u64;                // ns the node spent importing exports
+var sl2_eforks: u64;              // sealers forked right after a finalization (sl2_after_final)
 var sl2_why: u64;                 // the last refusal's reason (store/v2_wal.tl v2_seg_check)
 // The sealer: the blocks of its kept chain, bottom first (its root-ahead
 // plans the notes of the block over the top one: v2r_sl_drain), and the
@@ -422,6 +423,23 @@ fn sl2_sync() -> u64 {
     if f != sl2_f {
         sl2_put(4, 0, 0, wsub(f, sl2_f));
         sl2_f = f;
+    }
+    return 0;
+}
+
+// The node, after a finalization: when it adopted a merge or finalized
+// from staging (the sealer's tries no longer the node's), the next sealer
+// is forked now, between blocks, rather than at the next block's root, so
+// it starts its root workers and plans that block's notes while it
+// executes (a sealer forked at the root has planned nothing: its root was
+// the 400-500 ms tail every 32 blocks).
+fn sl2_after_final() -> u64 {
+    if sl2_active() == 0 || sl2_pid == 0 {
+        return 0;
+    }
+    if sl2_fgen != v2e_adoptions() || sl2_fcom != wsub(sd2_commits, sd2_kfast) || sl2_stale == 1 {
+        sl2_fork();
+        sl2_eforks = wadd(sl2_eforks, 1);
     }
     return 0;
 }

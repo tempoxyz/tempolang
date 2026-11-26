@@ -968,7 +968,9 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
     }
     if op == ST_BK_FINAL {
         sd2x_final(x);
-        return sd2_final(x);
+        let fr = sd2_final(x);
+        sl2_after_final();
+        return fr;
     }
     if op == ST_BK_BLOCK {
         return v2_block();
