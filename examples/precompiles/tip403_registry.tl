@@ -1227,6 +1227,7 @@ op compound_policy_data(policy_id: u64)
 // slot; receive_policies[a] (slot 3) packs the config word, the recovery
 // address the next; token_transfer_policies[t] (slot 4) the binding.
 // is_virtual comes from np_403_host (the account argument, from T3).
+node checked;
 node account np_a_403;
 node slot policy_id_counter = 0 checked 8;
 node slot policy_type = 1 field 31 1;
