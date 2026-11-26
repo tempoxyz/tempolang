@@ -11,6 +11,12 @@ var nbq_w: [u8; 80] = "pp pp_piped pp_fresh pp_pre pp_reexec pp_drop pp_idle pp_
     return pp_propose(parent, view, ts_ms, out);
 }
 
+// node/pipe_cand.tl's test kill (the validator's TL_PIPE_DIE), which the
+// store's pp_st_attach calls: the builder has no journal, so no kill.
+@total fn ppc_die(p: u64, num: u64) -> u64 {
+    return 0;
+}
+
 // Word k of nbq_w, then "=" v.
 fn nbq_kw(k: u64, v: u64) -> u64 {
     put(' ');

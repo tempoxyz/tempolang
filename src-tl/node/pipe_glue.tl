@@ -14,6 +14,11 @@
 //     drop= idle= local= (pp_n_* totals)
 // and the P line's pre= is 3 for a block executed in an earlier call (its
 // root_us the root wait, seal_us the real seal).
+// Every proposal it returns, pipelined or not, is first kept in
+// JOURNAL.cand (node/pipe_cand.tl ppc_keep, fdatasync'd: the voter journals
+// its notarize vote for it once this returns), and the first call after a
+// start restores the blocks kept there above the committed tip (ppc_init),
+// so a restart never holds a notarize vote for a block it cannot serve.
 
 var ppg_have: u64;
 var ppg_bms: u64;                  // the node input's cadence (vg_block_ms before the pipeline)
@@ -31,8 +36,24 @@ var ppg_k11: [u8; 8] = "local";
 
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pp_init();
+    // the blocks our journal may have voted for, held again after a restart
+    // (node/pipe_cand.tl): the voter asks again, with the parent known
+    if ppc_init() == 1 {
+        vt_propose_code = PPC_E_RESTORED;
+        return 0;
+    }
+    if ppc_die_h != 0 {
+        let ps = vt_find(parent);
+        if ps < VT_N && (vt_have_tip == 0 || vt_num[ps] > vt_tip_num) {
+            ppc_die(4, vt_num[ps]);
+        }
+    }
     if pp_on == 0 {
-        return pp_xpropose(parent, view, ts_ms, out);
+        if pp_xpropose(parent, view, ts_ms, out) != 1 {
+            return 0;
+        }
+        ppc_keep(out);
+        return ppc_voted();
     }
     // no cadence while there is work (a pending block or a pool with
     // entries): the build deadline is the cadence; an idle pool keeps the
@@ -45,7 +66,11 @@ var ppg_k11: [u8; 8] = "local";
     if vd_n > 1 {
         pp_flush();
         pp_n_idle = wadd(pp_n_idle, 1);
-        return pp_xpropose(parent, view, ts_ms, out);
+        if pp_xpropose(parent, view, ts_ms, out) != 1 {
+            return 0;
+        }
+        ppc_keep(out);
+        return ppc_voted();
     }
     let r = pp_propose(parent, view, ts_ms, out);
     vg_block_ms = ppg_bms;
@@ -79,5 +104,7 @@ var ppg_k11: [u8; 8] = "local";
     vg_kv(bufaddr(ppg_k10), 8, pp_n_idle);
     vg_kv(bufaddr(ppg_k11), 8, pp_n_local);
     put(10);
-    return 1;
+    // durable before the voter journals its notarize vote for it
+    ppc_keep(out);
+    return ppc_voted();
 }

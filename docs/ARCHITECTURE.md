@@ -2743,6 +2743,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pipe.tl` | `pp_xroot` | store/state.tl's state_root (@legacy, not checked yet): writes 32 bytes at out32; 0 ok |
 | `src-tl/node/pipe.tl` | `pp_xbytes` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on n > PR_CAP |
 | `src-tl/node/pipe.tl` | `pp_xbuf` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP |
+| `src-tl/node/pipe_cand.tl` | `ppc_kill_group` | kill(2): SIGKILL of the caller's process group (pid 0); no memory argument |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
@@ -6204,7 +6205,7 @@ stores provide their own. The shipped full validator links
 node/val_glue_prop.tl, val_glue.tl's last function moved into a file of its
 own and concatenated with val_glue.tl with no separator, so its source and
 ELF are byte-identical; a pipelined build links node/pipe.tl, the store's
-file and node/pipe_glue.tl in its place.
+file, node/pipe_cand.tl and node/pipe_glue.tl in its place.
 
 Each call (parent P, view v): a pending block A executed on P is finished,
 one on another parent dropped (pp_st_drop, its overlay and candidate slot)
@@ -6240,6 +6241,31 @@ end from Executed and Posted and pp_step ending the pending one it
 finishes; the pending block waits between calls parked in pp_tok. Only
 pp_exec makes an Executed, after imp_execute returned (its forked workers
 joined), so posting a root before that does not compile.
+
+Restart. The block store (JOURNAL.blocks) holds finalized blocks only,
+while the voter journals its notarize vote for our proposal as soon as
+node_propose returns, so a validator killed between that vote and the
+block's finalization restarted one block short with a journal that
+re-forms the notarization of a block nobody held: a lone validator then
+proposed on it in every later view (PR_NOPARENT, 201) forever (the
+pipeline's zero cadence made the window wide; the non-pipelined node's
+400 ms cadence only makes it rare). In a PIPE_PROPOSE build every proposal
+the glue returns, pipelined or not, is first appended to JOURNAL.cand and
+fdatasync'd (node/pipe_cand.tl ppc_keep; ppc_voted, the glue's return of a
+proposal, is `@after(ppc_keep)`, so returning one unkept is 132:
+bugrev/cand_unkept_pipe), and the first propose call after a start feeds
+the blocks kept there above the committed tip to the node and verifies
+them on their parents (ppc_init: node_block, vt_node_certify), then
+declines once (code 97) so the voter asks again with the parent known.
+The file is emptied before an append once every block in it is finalized
+(a lone validator keeps one or two records). TL_PIPE_DIE=<h>
+TL_PIPE_DIE_AT=<p> (armed only when the file was empty at the start) kills
+the process group at block h: 1 proposed, not kept; 2 kept, not voted; 3
+in pp_st_attach; 4 the next call on parent h while h is unfinalized
+(tests/node/pipe_devnet step 4 at fixed points). The shipped full
+validator keeps the gap: closing it there takes the same two steps in
+val_glue.tl (keep before node_propose returns, restore at node_start),
+which needs a measured A/B.
 
 tests/node/pipe (GROUP=val_full): the offline builder with deterministic
 timestamps, the pool in before the first block and a per-block cap

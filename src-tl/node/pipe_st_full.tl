@@ -8,7 +8,8 @@
 //   pp_st_defer(num) -> 0 deferred (the root kept), 1 refused (the caller
 //     roots at once); TL_PIPE_REFUSE=<k> refuses every k-th (tests).
 //   pp_st_ready(num) -> 1 when block num's root is kept.
-//   pp_st_attach(num, out32) -> 0 with it at out32, 1 when none is kept.
+//   pp_st_attach(num, out32) -> 0 with it at out32, 1 when none is kept
+//     (TL_PIPE_DIE_AT=3: node/pipe_cand.tl's kill there).
 //   pp_st_drop(num) -> 0, the root forgotten.
 // Two cells (num % 2): the pipeline defers a block only after it attached
 // or dropped the one before.
@@ -46,6 +47,7 @@ fn pp_st_ready(num: u64) -> u64 {
 }
 
 fn pp_st_attach(num: u64, out32: u64) -> u64 {
+    ppc_die(3, num);                 // node/pipe_cand.tl's test knob: a kill mid attach
     let c = num % 2;
     if ppf_num[c] != wadd(num, 1) {
         return 1;
