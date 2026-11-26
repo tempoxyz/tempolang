@@ -3033,6 +3033,19 @@ fn np_dex_lvl_key(a: u64) -> u64 {
     return NP_OK;
 }
 
+// The generated pairKey's witness (node abi pair_key witness key =
+// pair_key_of host np_dex_pk_key), its tokens at a and a + 32:
+// compute_book_key, keccak(token_a || token_b), into pair_key_of: token_b
+// at b + 32 first, then token_a's word over its leading zeros (np_tw(45)
+// and np_tw(46) are adjacent scratch words).
+fn np_dex_pk_key(a: u64) -> u64 {
+    let b = np_tw(45);
+    w_to_be(b + 20, 0, a + 32);
+    w_to_be(b, 0, a);
+    keccak256(b + 12, 40, bufaddr(tlg_stablecoin_dex_node_in_pair_key_of));
+    return NP_OK;
+}
+
 // createPair's push onto a book_keys of u32::MAX keys (node revert VecFull
 // = host): the reference's Fatal ("Vec is at max capacity").
 @total fn np_dex_vec_full() -> u64 {
@@ -3180,15 +3193,6 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             return dx_big_id_op(sel, caller20, a0);
         }
         return dx_cancel(caller20, w_low64(a0));
-    }
-    if sel == 0xcd27ca82 {
-        // pairKey(tokenA, tokenB)
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        let k = dx_alloc(32);
-        dx_book_key(k, np_arg_addr(inp, 0), np_arg_addr(inp, 1));
-        return np_ret32(k);
     }
     r = dx_more(caller20, inp, n, sel);
     if r != NP_NOTPC {

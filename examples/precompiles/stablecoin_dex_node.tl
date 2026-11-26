@@ -191,6 +191,8 @@ extern pre_t8: bool;
 extern pre_t12: bool;
 // getTickLevel's witness: the book key from the base, set by the host
 extern level_key_at: bytes32;
+// pairKey's witness: keccak(token_a || token_b), set by the host
+extern pair_key_of: bytes32;
 
 op min_tick() {
     out = MIN_TICK_WORD;
@@ -257,6 +259,12 @@ op book_key_for_index(index: u64) {
     let n = book_keys_len;
     require index < n else PairDoesNotExist;
     out_key = book_keys[index];
+}
+
+// pair_key(token_a, token_b, key) (pairKey, a pure view): key the
+// witness, the book key of the two tokens (compute_book_key)
+op pair_key(token_a: address, token_b: address, key: bytes32) {
+    out_key = key;
 }
 
 // create_pair(base, key): key the witness (see slice 9), pair_quote the
@@ -549,6 +557,8 @@ node revert IndexAlreadySet = 0x1918c05d;
 node revert PairAlreadyExists = 0xc9bb25eb;
 node revert VecFull = host np_dex_vec_full;
 node input pair_key_at;
+node input pair_key_of;
+node abi pair_key = 0xcd27ca82 witness key = pair_key_of host np_dex_pk_key returns out_key word;
 node input pair_quote;
 node fork_before pre_t4 = T4;
 node fork_before pre_t8 = T8;
