@@ -412,7 +412,7 @@ var sd2e_pon: u64;                // 1 while the bits are set (sd2e_spin answers
 var sd2e_pn: u64;                 // evictions with pins
 var sd2e_pkept: u64;              // records they kept
 
-@trusted("mmap (halts when it fails) of the pin bitmaps (one bit per configured record of each slab, store/state.tl's st_cfg_acc and st_cfg_slots) and the copy areas, private anonymous, once") fn sd2e_pinit() -> u64 {
+@trusted("mmap (halts when it fails) of the pin bitmaps (one bit per configured record of each slab, store/state.tl's st_cfg_acc and st_cfg_slots) and the copy areas, private anonymous, once, at the store's open (node/state_disk2.tl sb_store_load), never from a block's path") fn sd2e_pinit() -> u64 {
     if sd2e_psa != 0 {
         return 0;
     }
@@ -773,7 +773,10 @@ fn sd2e_prewrite() -> u64 {
 // that this is the node): 1, or 0 when there are too many pins (nothing
 // changed).
 fn sd2e_evict_pinned() -> u64 {
-    sd2e_pinit();
+    if sd2e_psa == 0 || sd2e_pba == 0 || sd2e_pbs == 0 {
+        // not mapped (the store's open maps them: sb_store_load)
+        return 0;
+    }
     let t0 = sd2e_now();
     if sd2e_pins() == 0 {
         return 0;
