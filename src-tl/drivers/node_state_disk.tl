@@ -24,7 +24,6 @@ const SD_OV = 1024;
 var d_root: u64;          // 32 per overlay slot: root recorded at seal
 var d_dig: u64;           // 32 per overlay slot
 var d_live: [u8; SD_OV];
-var d_sfi: [u64; SD_OV];   // state_full's overlay slot of each
 var d_head_root: u64;     // 32
 var d_tmp: u64;
 var d_rng: u64;
@@ -419,6 +418,11 @@ fn main() -> u64 {
                     d_switches = d_switches + 1;
                 }
                 d_check(d_parent_root(p), 'P', s);
+                // reads at the position before the block opens (the pending
+                // blocks below it, no open one)
+                let ha = d_addrs + 20 * (d_rand() % D_NADDR);
+                store64(d_tmp + 200, state_exists(ha) * 2 + state_has_storage(ha));
+                d_fold(d_tmp + 200, 8);
                 if state_begin_block(s, d_parent_root(p)) != IF_OK {
                     d_fail('B', s);
                 }
@@ -442,7 +446,6 @@ fn main() -> u64 {
                     }
                     d_seal_us = d_seal_us + d_now_us() - tb;
                     d_live[slot] = 1;
-                    d_sfi[slot] = sf_find(d_dig + 32 * slot);
                     d_sealed = d_sealed + 1;
                     d_check(d_root + 32 * slot, 'Z', s);
                 }
@@ -453,10 +456,10 @@ fn main() -> u64 {
                 if ovl_drop(d_dig + 32 * p) != IF_OK {
                     d_fail('D', s);
                 }
-                // mirror: p and its descendants (by asking state_full)
+                // mirror: p and its descendants (by asking the state)
                 let j = 0;
                 while j < SD_OV fuel SD_OV {
-                    if d_live[j] == 1 && sf_ov_live[d_sfi[j]] != 1 {
+                    if d_live[j] == 1 && ovl_has(d_dig + 32 * j) == 0 {
                         d_live[j] = 0;
                     }
                     j = j + 1;
@@ -479,7 +482,7 @@ fn main() -> u64 {
                 d_live[p] = 0;
                 let j = 0;
                 while j < SD_OV fuel SD_OV {
-                    if d_live[j] == 1 && sf_ov_live[d_sfi[j]] != 1 {
+                    if d_live[j] == 1 && ovl_has(d_dig + 32 * j) == 0 {
                         d_live[j] = 0;
                     }
                     j = j + 1;
@@ -502,7 +505,7 @@ fn main() -> u64 {
     }
     j = 0;
     while j < SD_OV fuel SD_OV {
-        if d_live[j] == 1 && sf_find(d_dig + 32 * j) != SF_NONE {
+        if d_live[j] == 1 && ovl_has(d_dig + 32 * j) == 1 {
             ovl_drop(d_dig + 32 * j);
         }
         d_live[j] = 0;

@@ -1289,6 +1289,9 @@ fn v2l_ov_merge(n: u64, m: u64, koff: u64) -> u64 {
     return 1;
 }
 
+// The hslot of the slot v2l_it_next returned last (v2_next_hs).
+var v2l_it_lhs: [u8; 32];
+
 // The next slot of the merged view (pages through store/v2.tl's
 // v2_next_page, under the overlay): raw key and value; 1, or 0 at the end.
 @span(kout, 32, vout, 32) fn v2l_it_next(kout: u64, vout: u64) -> u64 {
@@ -1322,6 +1325,7 @@ fn v2l_ov_merge(n: u64, m: u64, koff: u64) -> u64 {
             v2l_it_ph = 0;
             v2_cp32(kout, mpt_sl(pr, 96, 64, 32));
             v2_cp32(vout, mpt_sl(pr, 96, 32, 32));
+            v2_cp32(bufaddr(v2l_it_lhs), pr);
             return 1;
         }
         if c == 1 {
@@ -1332,6 +1336,7 @@ fn v2l_ov_merge(n: u64, m: u64, koff: u64) -> u64 {
         if v2_z32(mpt_sl(r, V2L_OVE, 64, 32)) == 0 {
             v2_cp32(kout, mpt_sl(r, V2L_OVE, 96, 32));
             v2_cp32(vout, mpt_sl(r, V2L_OVE, 64, 32));
+            v2_cp32(bufaddr(v2l_it_lhs), mpt_sl(r, V2L_OVE, 32, 32));
             return 1;
         }
     }

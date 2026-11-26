@@ -4,7 +4,8 @@
 # tables; disk: node/state_disk.tl opens it), as
 # tests/store/build_store_load.sh builds node_store_load.
 # disk2: node/state_disk2.tl over datadir v2 (store/v2.tl).
-# Usage: sh tests/node/state_disk/build.sh full|disk|disk2 OUT
+# disk3: node/state_disk3.tl, the backend itself (docs/engine/disk3.md).
+# Usage: sh tests/node/state_disk/build.sh full|disk|disk2|disk3 OUT (KEEP_TMPD=1 keeps the generated helpers)
 set -eu
 cd "$(dirname "$0")/../../.."
 MODE=$1
@@ -19,7 +20,7 @@ if [ "$MODE" = full ]; then export STORE_LOAD=1; fi
 T=$S/store
 K="$S/crypto/keccak.tl $S/crypto/keccak_f.tl"
 TMPD=$(mktemp -d)
-trap 'rm -rf "$TMPD"' EXIT
+[ -n "${KEEP_TMPD:-}" ] || trap 'rm -rf "$TMPD"' EXIT
 echo 'fn sf_exec_full() -> u64 { return 0; }' > "$TMPD/sf_exec.tl"
 # node/iface.tl's if_nohist, which node/state_full.tl reads (f60d20c9): this build links no iface.tl
 echo 'var if_nohist: u64;' >> "$TMPD/sf_exec.tl"
@@ -30,6 +31,29 @@ SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| $S/node/state_full.tl | |; s| $S/n
 echo 'fn eng_kept_fast() -> u64 { return 0; }' > "$TMPD/kept0.tl"
 EXTRA="$S/node/store_load.tl $TMPD/kept0.tl"
 if [ "$MODE" = disk ]; then EXTRA="$S/node/state_disk.tl $TMPD/kept0.tl"; fi
+if [ "$MODE" = disk3 ]; then
+  # node/state_disk3.tl is the whole backend (no state.tl, state_full.tl or
+  # mpt_mem.tl): the driver's helpers from those files, its store root
+  # through v2, and no from-scratch reference (st_fetch 1: the full-mode
+  # run is the reference)
+  cat > "$TMPD/d3_shim.tl" <<'EOF'
+@span(out, 32) fn eng_root(out: u64) -> u64 { return v2_root(out); }
+fn eng_kept_fast() -> u64 { return v2u_stat(1); }
+fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
+var sf_canary: u64;
+fn sf_stats_applied() -> u64 { return 0; }
+fn sf_stats_records() -> u64 { return 0; }
+fn state_root_full(out32: u64) -> u64 { return IF_UNAVAILABLE; }
+fn st_eq(a: u64, b: u64, n: u64) -> u64 { return mem_eq(a, b, n); }
+fn st_zero32(p: u64) -> u64 { store64(p, 0); store64(p + 8, 0); store64(p + 16, 0); store64(p + 24, 0); return 0; }
+@legacy;
+EOF
+  SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+  # shellcheck disable=SC2086
+  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
+    $S/node/state_api.tl "$TMPD/d3_shim.tl" $S/drivers/node_state_disk.tl -o "$OUT"
+  exit 0
+fi
 if [ "$MODE" = disk2 ]; then
   # the driver checks the store's root through eng.tl's eng_root
   echo '@span(out, 32) fn eng_root(out: u64) -> u64 { return v2_root(out); }' > "$TMPD/eng_root_v2.tl"

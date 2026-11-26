@@ -1840,6 +1840,17 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
     return v2_next_page(kout, vout);
 }
 
+// The hslot of the slot v2_next returned last (with or without slot
+// preimages), into out.
+@span(out, 32) fn v2_next_hs(out: u64) -> u64 {
+    if v2l_it_on == 1 {
+        v2_cp32(out, bufaddr(v2l_it_lhs));
+        return 0;
+    }
+    v2_cp32(out, bufaddr(v2_it_hs));
+    return 0;
+}
+
 // The next slot on the pages alone (its hslot in v2_it_hs).
 @span(kout, 32, vout, 32) fn v2_next_page(kout: u64, vout: u64) -> u64 {
     let it = 0;
