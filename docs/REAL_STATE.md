@@ -3502,7 +3502,8 @@ transactions after the first five).
   (3,009 against 3,796, the cap still ~3,700).
 - **The load adds ~7.5 us more** (D against C). Not profiled: the load runs
   ~1.5M transfers over 3 minutes, with txgen signing on CPUs 8-15 and
-  bench send polling receipts. No owner is named for it yet.
+  bench send polling receipts. It is not execution ("The last ~7.5 us
+  between C and D" below).
 - **Disk reads are not the cost.** B reads ~2.2 GB in a 20 s round, about
   what the load reads in its whole cold phase, so its bytes per transaction
   are a cold-start figure. The load's warm phase reads 81-926 bytes a
@@ -3540,3 +3541,40 @@ of the bundle's source (byte-identical ELF). Per included transaction:
 ~/rsb/dec/prof.sh pA 4; ~/rsb/dec/prof.sh pB 8 NONCE=expiring
 python3 -I ~/rsb/dec/phase.py sx.syms prof-pB/perf.data <main pid> <txs in window> 0
 ```
+
+### The last ~7.5 us between C and D: not execution (2026-11-25)
+
+One more profiled round of C and one load.sh run (D, perf for 10 s from
+20 s after the first full block of each phase), same bundle, method and
+symbols as above, the main thread only:
+
+| Main thread, us per transaction | C | D cold | D warm |
+|---|---|---|---|
+| Total | 110.3 | 111.7 | 120.4 |
+| Execution (imp_execute1) | 71.6 | 68.5 | 69.2 |
+| Finalization (vt_fin_ovl) | 6.0 | 8.1 | 13.3 |
+| of it: the store's finalization (ovl_commit > st_back) | 3.5 | 5.1 | 6.3 |
+| of it: eth_getProof's history ring filed (sfh_file, page population) | 0.1 | 0.2 | 4.4 |
+| Preclassification between blocks (pr_preclassify) | 3.1 | 6.3 | 6.7 |
+| Seal (pr_seal) | 9.0 | 11.4 | 11.0 |
+| Kernel | 11.6 | 7.5 | 16.6 |
+
+- **The load adds no execution CPU.** The step's +7.5 us came from
+  medians over both of D's phases. Split by phase (blocks of at least 1,000
+  transactions after the first five), D's cold phases ran 74.4, 76.8 and
+  76.8 us/tx (71.0 in the profiled run), and its warm phases 105.9, 78.7
+  and 77.7 (73.6). C's rounds ran 70.1, 71.4 and 75.5. D1's warm phase
+  (2,584-transaction blocks, 6,963 tx/s against 8,434-8,465 in D2 and D3)
+  pulled the combined median up. Without it, C against D is ~3-5 us of
+  wall time, within the rounds' spread. That is time off the CPU, not
+  execution work. Other processes (chrome, kubectl, s1-agent) took 15-20%
+  of CPUs 0-7's samples in every run.
+- **What does grow is outside execution, on the same thread:**
+  finalization, as M2's store finalization grows with the run (3.5 to
+  6.3 us); the warm phase's first touches of eth_getProof's 1 GiB history
+  ring (node/state_full.tl `sfh_file`, st_ahead's MADV_POPULATE_WRITE: a
+  one-time fill of ~0.4 s, not a steady cost); and preclassification of
+  more arrivals between blocks (intake). These are M2's and intake's.
+- Commands: `~/rsb/dec/prof.sh pC 8 NONCE=expiring FEED=rpc`,
+  `~/rsb/dec/profD.sh pD 10`, `~/rsb/dec/seg.sh <log>` (per phase), and
+  `phase2.py`, `diff2.py`, `callers.py`, `callees.py` in ~/rsb/dec.
