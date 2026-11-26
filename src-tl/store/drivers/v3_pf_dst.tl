@@ -302,7 +302,12 @@ fn pd_check(n: u64) -> u64 {
     v3p_warm = pd_below(2);
     let e0 = v3p_vepoch();
     let top = v3p_view_top();
+    // half the batches take the side table's entries first, as the
+    // validator's block-begin batch does (v3p_sfirst): those answers too
+    // must be v2's now
+    v3p_sfirst = pd_below(2);
     v3p_run();
+    v3p_sfirst = 0;
     let want = bufaddr(pd_want);
     let got = bufaddr(pd_got);
     i = 0;

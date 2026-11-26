@@ -66,6 +66,7 @@ const V3P_PAGE = 4;               // its page answered it
 const V3P_PCHIT = 8;              // that page came from v2's page cache
 const V3P_BAD = 16;               // its page failed its check: absent (v2_corrupt)
 const V3P_NOSTORE = 32;           // no store open: absent
+const V3P_SIDE = 64;              // the side table answered it (v3p_sfirst: admission read it)
 
 // page states
 const V3P_PG_IO = 0;
@@ -100,6 +101,8 @@ var v3p_pchits: u64;
 var v3p_ios: u64;                 // pages read from the device
 var v3p_bad: u64;                 // pages that failed their check
 var v3p_short: u64;               // pages the device could not read whole
+var v3p_sfirst: u64;              // 1 (the validator only): v3p_run takes the side table's answers first
+var v3p_sside: u64;               // keys the side table answered in v3p_run
 
 @total fn v3p_halt(code: u64) -> u64 {
     exit(code);
@@ -563,7 +566,13 @@ fn v3p_run() -> u64 {
     v3p_hash();
     let i = 0;
     while i < v3p_nk && i < V3P_CAP fuel V3P_CAP {
-        v3p_resolve(i);
+        // a key admission read (the side table, its rule) needs no read
+        // here; it is answered as v3p_side_get answers a miss
+        if v3p_sfirst == 1 && v3p_side_take(i) == 1 {
+            v3p_sside = wadd(v3p_sside, 1);
+        } else {
+            v3p_resolve(i);
+        }
         i = i + 1;
     }
     let m = 0;
@@ -625,6 +634,9 @@ fn v3p_run() -> u64 {
     }
     if k == 8 {
         return v3p_short;
+    }
+    if k == 9 {
+        return v3p_sside;
     }
     return 0;
 }
@@ -973,6 +985,22 @@ fn v3p_side_put(e0: u64, t: V3pHz) -> u64 {
     rlp_copy_from(out, 136, 0, b, 256, 104, 136);
     v3p_s_hit = wadd(v3p_s_hit, 1);
     return 1 + (pf_r64(b, 256, 96) & 1);
+}
+
+// Key i of the batch from the side table (the validator, v3p_sfirst): 1
+// with its status V3P_SIDE (and V3P_PRESENT) and its value in place, else 0
+// (resolve and read it).
+fn v3p_side_take(i: u64) -> u64 {
+    let r = v3p_side_get(v3p_kind(i), v3p_hkp(i), v3p_hsp(i), v3p_valp(i));
+    if r == 0 {
+        return 0;
+    }
+    let st = V3P_SIDE;
+    if r == 2 {
+        st = V3P_SIDE | V3P_PRESENT;
+    }
+    pf_w64(v3p_kp(i), V3P_KE, 8, st);
+    return 1;
 }
 
 @total fn v3p_sstat(k: u64) -> u64 {
