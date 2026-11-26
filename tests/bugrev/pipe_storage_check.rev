@@ -1,0 +1,13 @@
+# W3 (w3/store): on a datadir without slot preimages a storage check
+# (EIP-7610) of an account whose slots were not all records loaded them by
+# raw key (ST_BK_LOADALL) and stopped the node (exit 97): a pipelined
+# waiting-layer account (its storage root unknown until the attach) or one
+# an eviction dropped, even with empty storage. node/state_disk2.tl's
+# bk_state_has_storage answers it from the store instead. Sending it back
+# to the load makes the pipelined run without preimages stop.
+class=missing-validation
+fix="w3/store (fix: disk2 answers storage checks from the store)"
+file=node/state_disk2.tl
+edit='s/    if st_fetch == 0 \|\| load64\(a \+ ST_A_PSEQ\) != 0/    if 1 == 1 || st_fetch == 0 || load64(a + ST_A_PSEQ) != 0/'
+test='PIPE_ONLY=1 bash tests/node/state_disk2/run.sh 1 400'
+want='FAIL pipe no preimages seed'

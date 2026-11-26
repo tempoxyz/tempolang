@@ -84,7 +84,6 @@ var v2l_it_wiped: u64;
 var v2l_it_ph: u64;               // 1: a page record is held in v2l_it_pr
 var v2l_it_pend: u64;             // 1: the page stream ended
 var v2l_it_pr: [u8; 96];          // hslot | value | raw of the held record
-var v2l_it_hk: [u8; 32];          // the hslot of the slot v2l_it_next gave last
 var v2l_ai_on: u64;
 var v2l_ai_i: u64;
 var v2l_ai_ph: u64;
@@ -1381,7 +1380,6 @@ var v2l_it_lhs: [u8; 32];
         }
         if c == 0 {
             v2l_it_ph = 0;
-            v2_cp32(bufaddr(v2l_it_hk), mpt_sl(pr, 96, 0, 32));
             v2_cp32(kout, mpt_sl(pr, 96, 64, 32));
             v2_cp32(vout, mpt_sl(pr, 96, 32, 32));
             v2_cp32(bufaddr(v2l_it_lhs), pr);
@@ -1393,7 +1391,6 @@ var v2l_it_lhs: [u8; 32];
         let r = v2l_ovp(0, v2l_it_i);
         v2l_it_i = wadd(v2l_it_i, 1);
         if v2_z32(mpt_sl(r, V2L_OVE, 64, 32)) == 0 {
-            v2_cp32(bufaddr(v2l_it_hk), mpt_sl(r, V2L_OVE, 32, 32));
             v2_cp32(kout, mpt_sl(r, V2L_OVE, 96, 32));
             v2_cp32(vout, mpt_sl(r, V2L_OVE, 64, 32));
             v2_cp32(bufaddr(v2l_it_lhs), mpt_sl(r, V2L_OVE, 32, 32));

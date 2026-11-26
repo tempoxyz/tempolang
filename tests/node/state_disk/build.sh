@@ -25,7 +25,14 @@ echo 'fn sf_exec_full() -> u64 { return 0; }' > "$TMPD/sf_exec.tl"
 # node/iface.tl's if_nohist, which node/state_full.tl reads (f60d20c9): this build links no iface.tl
 echo 'var if_nohist: u64;' >> "$TMPD/sf_exec.tl"
 # shellcheck disable=SC2154
-SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| $S/node/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| $S/node/state_disk2*.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| $S/node/state_disk2*.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+# disk2 answers bk_state_has_storage itself: state_full.tl's walk is linked
+# as sf_has_storage_tab (as src-tl/node/sources.sh stages it)
+SFULL=$S/node/state_full.tl
+if [ "$MODE" = disk2 ]; then
+  SFULL=$TMPD/state_full.tl
+  sed 's/^fn bk_state_has_storage(/fn sf_has_storage_tab(/' "$S/node/state_full.tl" > "$SFULL"
+fi
 # eng_kept_fast: blocks the store finalized from a kept root (disk2's one
 # root per block; 0 elsewhere)
 echo 'fn eng_kept_fast() -> u64 { return 0; }' > "$TMPD/kept0.tl"
@@ -102,4 +109,4 @@ PPEOF
 fi
 # shellcheck disable=SC2086
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
-  $S/node/state_full.tl $S/node/state_api.tl $EXTRA $S/drivers/node_state_disk.tl -o "$OUT"
+  "$SFULL" $S/node/state_api.tl $EXTRA $S/drivers/node_state_disk.tl -o "$OUT"

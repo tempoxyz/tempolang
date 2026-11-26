@@ -9,13 +9,20 @@
 //                  a negative cache); one whose storage root is empty, or
 //                  that the store lacks, is complete
 //   ST_BK_SLOT     a new slot record's value from v2_slot
-//   ST_BK_LOADALL  every stored slot of an account being destroyed, by raw
-//                  key: only a datadir with slot preimages has them, so
-//                  without preimages a destroy of a stored account with
-//                  storage halts (exit 97) rather than guess. Post-Cancun
-//                  SELFDESTRUCT destroys only accounts created in the same
-//                  transaction, and EIP-161 deletes only empty accounts, so
-//                  a live chain does not reach it.
+//   ST_BK_LOADALL  every stored slot of an account being destroyed (or,
+//                  with slot preimages, checked for storage), by raw key:
+//                  the delta layers keep every slot's raw key, the pages
+//                  only on a datadir with slot preimages. Without them a
+//                  destroy of an account with a slot on the pages (one no
+//                  layer or record overrides) halts (exit 97) rather than
+//                  guess; a storage check (EIP-7610) never loads: it is
+//                  answered from the store (bk_state_has_storage below),
+//                  so an account of the pipeline's waiting layer (its
+//                  storage root unknown until the attach) needs no raw
+//                  keys either. Post-Cancun SELFDESTRUCT destroys only
+//                  accounts created in the same transaction, and EIP-161
+//                  deletes only empty accounts, so a live chain does not
+//                  reach the halt.
 //   ST_BK_CODE     a code entry from v2_code
 //   ST_BK_DIRTY_A / ST_BK_DIRTY_S / ST_BK_NEWCODE
 //                  list what changed since the last commit (once each)
@@ -30,7 +37,8 @@
 // are state_disk.tl's (see its header). Only the process that opened the
 // store commits (sd2_pid); a forked reader (node/state_disk2_rd.tl) only
 // reads. Exits: 94 a list is full, 95 a table is full, 96 a code past
-// SD2_CODE_CAP, 97 a destroy that needs slot preimages, 98 a reader's
+// SD2_CODE_CAP, 97 a destroy that needs slot preimages, 86 an eviction with pins (state_disk2_ev.tl) found a record
+// not where it must be, 98 a reader's
 // read kept meeting reused pages, 90 + rc % 10 an engine call failed, 87
 // the pipeline's root of a block and the store's differ.
 
@@ -92,10 +100,16 @@ fn sd2_ms() -> u64 {
     return load64(sd2_ts) * 1000 + load64(sd2_ts + 8) / 1000000;
 }
 
+var sd2_hz0: u64;                   // keccak(32 zero bytes): the hashed slot of slot 0
+var sd2_hsb: [u8; 32];              // the hashed slot of the slot v2_next gave (v2_next_hs)
+
 @once fn sd2_init() -> u64 {
     if sd2_ready == 1 {
         return 0;
     }
+    sd2_hz0 = arena_alloc(64);
+    st_zero(sd2_hz0, 64);
+    st_keccak256(sd2_hz0 + 32, 32, sd2_hz0);
     sd2_la = mmap(8 * SD2_LCAP);
     sd2_ls = mmap(8 * SD2_LCAP);
     sd2_lc = mmap(8 * SD2_CCAP);
@@ -210,11 +224,10 @@ fn sd2_loadall(a: u64, wipe: u64) -> u64 {
     if load64(a + ST_A_PRE) == 0 {
         return 0;
     }
-    if (v2_flags & 1) == 0 {
-        // the store has slots under this account (it is not complete) but
-        // no raw keys to make their records with
-        sd2_die(97);
-    }
+    // without preimages a slot on the pages comes with a zero raw key: one
+    // whose hashed slot is not keccak(0) has none (sd2_nokey)
+    let pre = v2_flags & 1;
+    let nokey = 0;
     // a reader runs the iteration again when it met a reused page: the
     // records it made before it are right
     let t = 0;
@@ -223,6 +236,15 @@ fn sd2_loadall(a: u64, wipe: u64) -> u64 {
         sd2r_begin();
         v2_slots_iter(a + ST_A_ADDR);
         while v2_next(sd2_k, sd2_v) == 1 fuel 4294967296 {
+            v2_next_hs(bufaddr(sd2_hsb));
+            if pre == 0 && st_is_zero32(sd2_k) == 1 && st_eq(bufaddr(sd2_hsb), sd2_hz0, 32) == 0 {
+                // a stored value with no raw key: no record for it, unless
+                // the tables hold the slot already (by its hashed slot)
+                if sd2_hasrec(a, bufaddr(sd2_hsb)) == 0 {
+                    nokey = 1;
+                }
+                continue;
+            }
             let k = st_skey(a, sd2_k);
             let c = st_sfind(k, 1);
             if load64(c) == 0 {
@@ -236,6 +258,75 @@ fn sd2_loadall(a: u64, wipe: u64) -> u64 {
         }
         again = sd2r_retry(t);
         t = t + 1;
+    }
+    if nokey == 1 {
+        // the store holds a slot of it this process cannot name (a storage
+        // check never comes here without preimages: bk_state_has_storage)
+        sd2_die(97);
+    }
+    return 0;
+}
+
+// EIP-7610's storage check (state_full.tl's walk is linked as
+// sf_has_storage_tab: src-tl/node/sources.sh). An account whose stored
+// slots are not all records, on a datadir without slot preimages, is
+// answered from the store instead of loading them (which needs raw keys): a
+// record holding a value, else a stored value (through every delta layer)
+// whose hashed slot no record of it holds (a record holds the value now:
+// zero, since none holds one). Elsewhere the walk as before.
+fn bk_state_has_storage(addr20: u64) -> u64 {
+    let a = st_aget(addr20);
+    if a == 0 || load64(a + ST_A_EXISTS) == 0 {
+        return 0;
+    }
+    if st_fetch == 0 || load64(a + ST_A_PSEQ) != 0 || load64(a + ST_A_PRE) == 0 || (v2_flags & 1) != 0 {
+        return sf_has_storage_tab(addr20);
+    }
+    if sd2_anyval(a) == 1 {
+        return 1;
+    }
+    let t = 0;
+    let again = 1;
+    let found = 0;
+    while again == 1 && t < 8 fuel 8 {
+        found = 0;
+        sd2r_begin();
+        v2_slots_iter(a + ST_A_ADDR);
+        while v2_next(sd2_k, sd2_v) == 1 fuel 4294967296 {
+            v2_next_hs(bufaddr(sd2_hsb));
+            if st_is_zero32(sd2_v) == 0 && sd2_hasrec(a, bufaddr(sd2_hsb)) == 0 {
+                found = 1;
+                break;
+            }
+        }
+        again = sd2r_retry(t);
+        t = t + 1;
+    }
+    sd2_hs_store = sd2_hs_store + 1;
+    return found;
+}
+var sd2_hs_store: u64;              // storage checks answered from the store
+
+// 1 when account record a has a slot record whose hashed slot is hs.
+fn sd2_hasrec(a: u64, hs: u64) -> u64 {
+    let s = load64(a + ST_A_SLOTS);
+    while s != 0 fuel 1099511627776 {
+        if st_eq(s + ST_S_HSLOT, hs, 32) == 1 {
+            return 1;
+        }
+        s = load64(s + ST_S_NEXT);
+    }
+    return 0;
+}
+
+// 1 when a slot record of account record a holds a nonzero value.
+fn sd2_anyval(a: u64) -> u64 {
+    let s = load64(a + ST_A_SLOTS);
+    while s != 0 fuel 1099511627776 {
+        if st_is_zero32(s + ST_S_VAL) == 0 {
+            return 1;
+        }
+        s = load64(s + ST_S_NEXT);
     }
     return 0;
 }
