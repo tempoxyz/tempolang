@@ -331,6 +331,11 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
     return IF_OK;
 }
 
+// The write-back's trie-key offer (exec/tempo.tl tp_hk): not taken here.
+@total @span(k32, 32, h32, 32) fn state_hslot_offer(k32: u64, h32: u64) -> u64 {
+    return 0;
+}
+
 // node/iface.tl (agreed with node2 / tl-store2): delete addr20 from the
 // block's write set, account and all its storage; no-op when missing. A
 // later state_set_account / state_sstore re-creates it with empty storage.

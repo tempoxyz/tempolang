@@ -21,6 +21,11 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
+// The write-back's trie-key offer (exec/tempo.tl tp_hk): not taken here.
+@total @span(k32, 32, h32, 32) fn state_hslot_offer(k32: u64, h32: u64) -> u64 {
+    return 0;
+}
+
 fn state_code(codehash32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }

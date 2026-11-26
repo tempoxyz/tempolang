@@ -558,6 +558,47 @@ fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
     return 0;
 }
 
+// A new slot record's trie key, offered by the write-back (exec/tempo.tl
+// tp_hk, which hashes a block's new slots eight at once): the key
+// (st_hs_b 0..32) and its keccak (32..64), which st_hslot_o takes for that
+// very key instead of hashing it. A memo, never cleared: the key it holds
+// always maps to its own hash.
+var st_hs_b: [u8; 64];
+var st_hs_v: u64;      // 1: st_hs_b holds an offer
+var st_hs_n: u64;      // stats: offers taken
+
+@total @span(k32, 32, h32, 32) fn bk_state_hslot_offer(k32: u64, h32: u64) -> u64 {
+    let b = bufaddr(st_hs_b);
+    store64(b, load64(k32));
+    store64(b + 8, load64(k32 + 8));
+    store64(b + 16, load64(k32 + 16));
+    store64(b + 24, load64(k32 + 24));
+    store64(b + 32, load64(h32));
+    store64(b + 40, load64(h32 + 8));
+    store64(b + 48, load64(h32 + 16));
+    store64(b + 56, load64(h32 + 24));
+    st_hs_v = 1;
+    return 1;
+}
+
+// st_hslot (the trie key of slot32 into dst), from the offer when it is
+// slot32's.
+@total @span(slot32, 32, dst, 32) fn st_hslot_o(slot32: u64, dst: u64) -> u64 {
+    if st_hlazy == 1 {
+        return 0;
+    }
+    let b = bufaddr(st_hs_b);
+    if st_hs_v == 1 && load64(b) == load64(slot32) && load64(b + 8) == load64(slot32 + 8) && load64(b + 16) == load64(slot32 + 16) && load64(b + 24) == load64(slot32 + 24) {
+        store64(dst, load64(b + 32));
+        store64(dst + 8, load64(b + 40));
+        store64(dst + 16, load64(b + 48));
+        store64(dst + 24, load64(b + 56));
+        st_hs_n = wadd(st_hs_n, 1);
+        return 0;
+    }
+    return st_hslot(slot32, dst);
+}
+
 // The offers taken so far (i 0); the slot slab's base (1) and its
 // records' end (2) in memory mode, where a record stays at its address
 // for good (0 under a disk store: st_back's tables may be emptied).
@@ -994,7 +1035,7 @@ fn st_smk(a: u64, slot32: u64) -> u64 {
     }
     e = st_snew(a, slot32, c);
     if e != ST_FULL {
-        st_hslot(slot32, e + ST_S_HSLOT);
+        st_hslot_o(slot32, e + ST_S_HSLOT);
         if st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
             st_back(ST_BK_SLOT, a, e, 0);
         }

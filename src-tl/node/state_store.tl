@@ -488,6 +488,12 @@ fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     return IF_OK;
 }
 
+// The write-back's trie-key offer (exec/tempo.tl tp_hk): not taken here
+// (0, so the write-back stops hashing ahead).
+@total @span(k32, 32, h32, 32) fn bk_state_hslot_offer(k32: u64, h32: u64) -> u64 {
+    return 0;
+}
+
 fn bk_state_code(codehash32: u64) -> u64 {
     sv_init();
     if_code = 0;
