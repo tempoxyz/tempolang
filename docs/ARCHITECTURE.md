@@ -3047,6 +3047,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3_sys.tl` | `r3s_reap` | raw syscall: wait4(pid, NULL, nohang ? WNOHANG : 0, NULL): no buffers |
 | `src-tl/store/r3_sys.tl` | `r3s_kill` | raw syscall: kill(pid, sig): no buffers |
 | `src-tl/store/r3_sys.tl` | `r3s_huge` | raw syscall: madvise(a, n, MADV_HUGEPAGE) on the caller's n-byte span at a: a hint that changes no contents |
+| `src-tl/store/r3_sys.tl` | `r3s_populate` | raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a: faults the pages in (zero, as they were); its result is ignored |
 | `src-tl/store/simdisk.tl` | `sd_bread` | simdisk.tl's sd_read (@legacy): SD_BPAGE bytes at off into the caller's buffer p; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |

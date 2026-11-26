@@ -74,3 +74,8 @@ var r3s_ws: [u8; 16];
     syscall6(28, a, n, 14, 0, 0, 0);
     return 0;
 }
+
+@trusted("raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a: faults the pages in (zero, as they were); its result is ignored") @span(a, n) fn r3s_populate(a: u64, n: u64) -> u64 {
+    syscall6(28, a, n, 23, 0, 0, 0);
+    return 0;
+}
