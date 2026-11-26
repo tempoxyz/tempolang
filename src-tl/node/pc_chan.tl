@@ -256,7 +256,10 @@ fn ch_crt(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, rps20: u64) -> u6
     if np_flag {
         return np_rev(E_PAUSED);
     }
-    if np_t20_ok_to(to20) == 0 {
+    if np_is_tip20(to20) {
+        return np_rev(E_INVALID_RECIPIENT);
+    }
+    if np_nz20(to20) == 0 {
         return np_rev(E_INVALID_RECIPIENT);
     }
     r = np_kc_authorize(from20, tok, amount);

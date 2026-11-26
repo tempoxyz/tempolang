@@ -86,9 +86,10 @@ op set_supply_cap(cap: u256) {
 }
 
 // Node bindings (gen0 makes node/pc_lg_tip20_core.tl from them; the
-// checker, interpreter and prover skip them): from T8, _transfer to a
-// nonzero address, mint and burn (node/pc_tip20.tl np_lg_transfer,
-// np_lg_mint, np_lg_burn) on the TIP-20 layout (total_supply 8, balances 9,
+// checker, interpreter and prover skip them): _transfer to a nonzero
+// address, mint and burn (node/pc_tip20.tl np_t20_move, np_lg_mint,
+// np_lg_burn) at every fork, before T8 with the rewards step run by the
+// first store host (np_lg_rwstep), on the TIP-20 layout (total_supply 8, balances 9,
 // allowances 10, supply_cap 13) of the token np_lg_tok. Balances and
 // total_supply load and store through pc_tip20.tl's hosts, which hold the
 // parallel executor's fee delta windows (exec/tempo.tl px_dval) around each
@@ -96,7 +97,8 @@ op set_supply_cap(cap: u256) {
 // reads it once (np_lg_bld); mint's total_supply is the one validate_mint
 // loaded (seed), stored in a capped window (np_lg_tsst); supply_cap's load
 // keeps the cap for mint's window check (np_lg_capld). invalid_recipient
-// reads false: the checks before the module refused those recipients.
+// reads false: the checks before the module refused those recipients
+// (a distributeReward before T7 pays the token itself).
 node account np_lg_tok;
 node slot total_supply = 8 host np_lg_bld np_lg_tsst;
 node slot balance = 9 host np_lg_bld np_lg_bst;

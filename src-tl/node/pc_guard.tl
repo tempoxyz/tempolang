@@ -582,7 +582,7 @@ fn gd_claim_log(a: u64) -> u64 {
     }
     let amount = gd_amt();
     let dst = np_t20_rto(gd_to + 12);
-    if np_t20_ok_to(dst) == 0 {
+    if np_nz20(dst) == 0 {
         return np_uns(165);             // unreachable: gd_dst_in refused it
     }
     let r = np_t20_move(tok, np_a_guard, dst, amount);

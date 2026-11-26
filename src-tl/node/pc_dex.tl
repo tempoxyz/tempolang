@@ -415,10 +415,6 @@ fn dx_usd(tok20: Tip20Addr) -> u64 {
     return NP_OK;
 }
 
-@total @span(bk, 20) fn dx_book_init(bk: u64) -> u64 {
-    return hd_iszero(bk, 20) == 0;
-}
-
 // books[key].best_bid_tick / best_ask_tick .write(tb) (packed: RMW).
 @span(bk, 160) fn dx_best_write(bk: u64, is_bid: u64, tb: u64) -> u64 {
     let off = 2;
@@ -1856,7 +1852,7 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
     if r != NP_OK {
         return r;
     }
-    if dx_book_init(bk) == 0 {
+    if np_nz20(bk) == 0 {
         r = dx_create_pair(tok20);
         if r != NP_OK {
             return r;
@@ -2479,7 +2475,7 @@ fn dx_build_route(p: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        if dx_book_init(bk) == 0 {
+        if np_nz20(bk) == 0 {
             return dx_rev(DXE_PAIR_NONE);
         }
         store64(e + 32, hd_eq(tin, base, 20));
