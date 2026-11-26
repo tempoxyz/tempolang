@@ -364,6 +364,78 @@ in pr_classify), HTTP head 1.0 (rh_ieq at every head byte, three scans). JSON ba
 per request (9 ns/tx), the rest is per call, and phase 2 re-parses the JSON. The front worker's real cost is
 ~6.5 µs/tx + ~2.5 µs of syscalls, which 32 workers spend in parallel, but admission then decodes and hashes again.
 
+## 7. RPC admission (draft: hosted Hand numbers, bench box pending)
+
+`scripts/engine/admit_bench.sh` (env N=40000, RUNS=7, K=1000 senders, CPU, COUNT; `run_box.sh` step `admit`) times
+what the validator's mempool process (TL_SPLITVAL, spv_role 2) spends admitting one `eth_sendRawTransaction`:
+`node/rpc_pool.tl` pl_admit over an in-memory state (STATE_FILES=full, so no disk2 reader misses and no
+`st_back(ST_BK_WARM)` export in spv_sink), K accounts funded as genesis slots (pathUSD and AlphaUSD, as
+`node-build/bench.sh`'s F lines), N txgen-tip20-shaped txs (`drivers/node_load.tl` kind 8). The driver
+(`src-tl/drivers/engine_admit.tl`, built with the validator's sources by `node-witness/build-valrpc.sh`) runs
+the node's pl_admit, and pl_admit's steps called one by one (pl_validate's checks and pl_exec copied line for line
+so their parts can be timed, one clock read per boundary, its 185-207 ns cost subtracted), with the sender
+recovered or supplied (as a front worker's would be); the sink is the real spv_sink onto a ready ring. Every pass
+admits every tx (result 0) and a duplicate is refused as "already known". A second build with
+`drivers/engine_admit_state.tl` as the state front counts every state call.
+
+Hosted Hand (EPYC 9554 VM, 5 vCPUs shared with other jobs, unpinned; *indicative only*), N=40000:
+
+| stage | node code | best / median ns per tx |
+|---|---|---|
+| pl_admit, whole (scalar recovery inside) | pl_admit | 63,612 / 66,693 |
+| the same steps from the driver, recovering / sender supplied | ea_seq | 62,864 / 64,095; **22,558 / 24,299** |
+| sender recovery | recover_sender (tx_sighash, sig_parse, scalar secp256k1_recover) | 38,765 / 39,446 |
+| copy, decode, tx hash | mem_copy into pl_buf; pl_decode; keccak256 | 162; 820; 615 |
+| sender cache note, fields | pl_sc_note (sc_put); rpc_acct_known, pl_fields, pl_shed_new | 275; 169 |
+| stateless checks | pl_validate before pl_exec (pl_fields, pl_aa_limits, valid_before/after, chain id) | 166 |
+| **per-tx block open** | state_begin_block, exec_block_begin (sx_reset, EIP-2935 and system-contract hooks), gas_set_fork | **3,464** |
+| **exec_tx, validation only** | hd_aa with hd_vonly | **16,008 / 17,482** |
+| of which reloading the precompiles | tp_warm_precompiles inside a block (x_blk_warm_pc 5,161 - x_blk_abort 2,855) | ~2,300 |
+| state_abort | | 96 |
+| pool: find, room, put, place, fit | pl_find_hash + pl_find_slot; pl_admit_room; pl_free_slot + pl_put; pl_place; pl_fit | 210; ~0; 579; 26; ~0 |
+| announce | pl_announce_new: spv_sink (385 alone), pla_* copy, rpc_pending_add | 460 |
+| sum of the timed stages, sender supplied | | 23,129 / 24,977 |
+
+Per block with 40,000 entries pooled (us per call; ns per tx at 40,000 tx/block): rpool_on_block's scan of PL_N
+slots (expiring entries force it) 327 us (8 ns/tx); its included part for a block that took all 40,000
+(pl_find_hash + pl_remove each, pl_sender_pass per tx) 4,201 / 5,623 us (140 ns/tx); a re-offer after the
+builder lost one (pl_sink_lost: every pending entry through spv_sink again) 15.7-20.0 ms (500 ns/tx).
+
+State calls per tx (all 40,000 alike): 34 account reads, 10 slot reads, 19 exists, 6 code, 3 account writes, one
+begin and one abort, all inside pl_exec. exec_block_begin reads 8 system accounts and writes 3 (EIP-2935 and the
+system contracts' block-begin hooks), per tx. hd_aa reloads the 19 precompiles (account + exists each:
+0x01-0x11, 0x100), then the sender, the AlphaUSD and pathUSD accounts and code, 0xaaaaaaaa.., and 10 slots:
+pathUSD slots 4, 7 and 12 (token config), balances[sender] and a second pathUSD balance (`hd_aa_collect`'s fee transfer),
+the nonce precompile (0x4e4f4e4345) slot 3 (the ring pointer), seen[replay hash] (always a new key) and the ring
+entry, the fee manager's (0xfeec) user-token slot and the TIP-403 registry's (0x403c) policy slot.
+
+What it says: without recovery admission is ~23 us/tx, ~43k tx/s on one core, and **~19.5 us of it (84%) is
+pl_exec**: a fresh block per tx (3.5 us) whose sx_reset throws away the execution cache, so hd_aa reloads ~70
+state entries (19 precompiles alone ~2.3 us) to validate a transfer whose answer rests on its 10 slots. The rest
+(decode, hash, pool, sink) is ~3.5 us. With pl_admit's scalar recovery on top (~39 us here), admission is
+~64 us/tx, ~15k tx/s, before replay and per-block work.
+
+**Fast path** (`src-tl/node/adm_fast.tl`, on by default, TL_ADM_FAST=0 off): pl_exec first asks af_admit, which
+accepts txgen's tip20 shape when it verifies every condition hd_aa accepts it under (one call, value 0, plain
+secp256k1 signature, pathUSD fee token, expiring nonce, fork T12-T13; chain id, fees, gas limit and cap, intrinsic
+gas, valid_before/after and the 300 s nonce window from the tx and the head env), with the per-head facts read once
+per head key (pathUSD's currency, pause flag and ALLOW_ALL transfer policy, the beneficiary's validator token, the
+nonce ring's slot), the sender's code and pathUSD balance once per head (a 16,384-entry cache), and per tx only
+seen[replay hash] (the replay hash as hd_aa computes it: tx_sighash, keccak with the sender). Anything else falls
+back to pl_exec unchanged, so rejections and their messages are pl_exec's; tests/node/adm_fast compares every
+verdict, message and pooled entry with it on and off. Same Hand, same input, N=40,000, RUNS=7, sender supplied
+(seq_sup), loaded Hand (load 3-4):
+
+| stage | fast path on (best / median ns) | off |
+|---|---|---|
+| seq_sup, whole | **5,589-5,818 / 6,016-6,071** | 19,784 / 22,120 |
+| blk_begin + exec_tx + abort | 2,989-3,175 / 3,160-3,271 (af_admit) | 17,244 / 18,283 |
+| pl_admit with scalar recovery | 45,192 / 45,734 | 60,728 / 63,260 |
+| state calls per tx | 1 slot (seen); the sender's account and balance once per head | 34 account, 10 slot, 19 exists, 6 code, 3 writes |
+
+Of af_admit's ~3 us, the replay hash is ~2 (tx_sighash's re-encoding ~1.45, the keccak ~0.5), the seen read with its
+slot's keccak ~0.55 and the shape checks ~0.45 (profiled once with a clock per step).
+
 ## Implied budgets
 
 - **Cold reads:** per core ~200k/s on ext4/md (5.0 µs CPU each), ~300k/s raw NVMe + fixed buffers, ~341k/s

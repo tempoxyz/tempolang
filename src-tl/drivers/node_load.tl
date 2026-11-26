@@ -5,7 +5,7 @@
 //
 //   C <chain id> <max fee> <gas> <now> <count> <first> <valid secs>
 //     <w1559> <wproto> <w2d> <wfresh> <wexp> <wfee> <token> <fee token>
-//     [<wkey> <wsponsor> [<wexpfee>]]
+//     [<wkey> <wsponsor> [<wexpfee> [<valid after> <prio> <value>]]]
 //   K <key, 64 hex> <address, 40 hex> <nonce> <n1> <n2> <n3> <n4> <fresh>
 //     [<access key, 64 hex> <its address, 40 hex> <access key state>]
 //   ... (one K line per sender)
@@ -45,6 +45,9 @@
 //     preset signs it (contrib/bench/txgen, nonce: expiring, fee_token:
 //     pathusd): key 2^256-1, a drawn 64-bit nonce, priority fee = max fee,
 //     valid_before now + <valid secs> (scripts/engine/decode_bench.sh)
+// The optional <valid after> (0 none), <prio> (kind 8's priority fee + 1;
+// 0: the max fee) and <value> (each 0x76 call's value, default 0) shape
+// tests/node/adm_fast's mutations.
 // A sender without an access key makes kind 6 a usage error (exit 7).
 // Every transaction transfers 1 + its global index units of <token> to
 // another sender, so no two are equal. Priority fee 0, max fee <max fee>,
@@ -86,6 +89,9 @@ var ld_count: u64;
 var ld_first: u64;
 var ld_vsecs: u64;
 var ld_prio: u64;               // the priority fee (kind 8: max fee, else 0)
+var ld_va: u64;                 // 0x76 valid_after (C line, default 0)
+var ld_pset: u64;               // kind 8's priority fee + 1 (0: the max fee)
+var ld_value: u64;              // 0x76 calls' value (default 0)
 const LD_NKIND = 9;
 var ld_w: [u64; LD_NKIND];
 // The key authorization's expiry (2100-01-01), and the gas its transaction
@@ -464,7 +470,7 @@ fn ld_fields_gas(nkey: u64, nmax: u64, nonce: u64, vb: u64, ncalls: u64, gas: u6
     let j = 0;
     while j < ncalls fuel 4 {
         let ci = ebegin();
-        estr(ld_token, 20); eu64(0); estr(ld_data, ld_dlen);
+        estr(ld_token, 20); eu64(ld_value); estr(ld_data, ld_dlen);
         eend(ci);
         j = j + 1;
     }
@@ -480,7 +486,7 @@ fn ld_fields_gas(nkey: u64, nmax: u64, nonce: u64, vb: u64, ncalls: u64, gas: u6
     } else {
         eu64(nkey);
     }
-    eu64(nonce); eu64(vb); eu64(0);
+    eu64(nonce); eu64(vb); eu64(ld_va);
     return 0;
 }
 
@@ -652,6 +658,9 @@ fn ld_parse() -> u64 {
             ld_w[6] = ld_optnum();
             ld_w[7] = ld_optnum();
             ld_w[8] = ld_optnum();
+            ld_va = ld_optnum();
+            ld_pset = ld_optnum();
+            ld_value = ld_optnum();
         } else if c == 'K' {
             if ld_n >= LD_MAXK {
                 ld_die(6);
@@ -784,6 +793,9 @@ fn main() -> u64 {
             ld_tempo(k, to, amount, 0, 1, 0, ld_now + ld_vsecs, 0, 1);
         } else if kind == 8 {
             ld_prio = ld_maxfee;
+            if ld_pset != 0 {
+                ld_prio = ld_pset - 1;
+            }
             ld_tempo(k, to, amount, 0, 1, ld_next(), ld_now + ld_vsecs, ld_ftok, 1);
             ld_prio = 0;
         } else if kind == 5 {

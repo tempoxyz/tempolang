@@ -2130,6 +2130,69 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xjk_land` | patches the rel32 of the forward jcc xjk_fwd emitted at offset at (< xj_pos) in the JIT page xj_code |
 | `src-tl/crypto/x86_jit.tl` | `xjk_land5` | patches the rel32 of the forward jmp/call xjk_fwd5 emitted at offset at (< xj_pos) in the JIT page xj_code |
 | `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_init` | node/rpc_pool.tl's pl_init (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_head_env` | node/rpc_pool.tl's pl_head_env (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_decode` | node/rpc_pool.tl's pl_decode of the n bytes at pl_buf (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_admit` | node/rpc_pool.tl's pl_admit of the n bytes at pl_buf (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_find_hash` | node/rpc_pool.tl's pl_find_hash of the 32 bytes at h32 (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_find_slot` | node/rpc_pool.tl's pl_find_slot of the 20 bytes at a20 (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_shed_new` | node/rpc_pool.tl's pl_shed_new (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_fields` | node/rpc_pool.tl's pl_fields of decoded slot t (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_aa_limits` | node/rpc_pool.tl's pl_aa_limits of struct slot s (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_intrinsic` | node/rpc_pool.tl's pl_intrinsic of decoded slot t (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_state_nonce` | node/rpc_pool.tl's pl_state_nonce of the 20 bytes at a20 and the 32-byte key32 (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_admit_room` | node/rpc_pool.tl's pl_admit_room (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_lost_fill` | node/rpc_pool.tl's pl_lost_fill of pl_lfpk(the 20 bytes at a20, kind, the 32-byte key32) (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_sc_note` | node/val_rpc.tl's pl_sc_note of decoded slot t, the 32 bytes at h32 and the 20 bytes at a20 (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_put` | node/rpc_pool.tl's pl_put of the n bytes at pl_buf and the 32 bytes at h32 (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_place` | node/rpc_pool.tl's pl_place (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_fit` | node/rpc_pool.tl's pl_fit (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_announce_new` | node/rpc_pool.tl's pl_announce_new (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_remove` | node/rpc_pool.tl's pl_remove (@legacy, not checked yet), granted lanegap: the bench drops every entry at once, which opens no lane gap |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_rawp` | node/rpc_pool.tl's pl_rawp: entry i's raw bytes (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_head_bf` | node/rpc_pool.tl's pl_head_bf (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pl_sender_pass` | node/rpc_pool.tl's pl_sender_pass of the 20 bytes at a20 (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_rpool_on_block` | node/rpc_pool.tl's rpool_on_block (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_vr_listen` | node/val_rpc.tl's vr_listen (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_vr_anchor` | node/val_rpc.tl's vr_anchor of the n block bytes at b (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_spv_sink` | node/val_rpc.tl's spv_sink of the n bytes at p and the 32 bytes at h32 (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_pr_init` | node/propose.tl's pr_init (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_imp_v_line` | node/import.tl's imp_v_line (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_state_begin_block` | the state front's state_begin_block (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted) |
+| `src-tl/drivers/engine_admit.tl` | `eal_state_abort` | the state front's state_abort (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted) |
+| `src-tl/drivers/engine_admit.tl` | `eal_state_account` | the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted) |
+| `src-tl/drivers/engine_admit.tl` | `eal_state_set_account` | the state front's state_set_account of the 20 bytes at a20, the 32-byte bal32 and codehash32 (@legacy or trusted) |
+| `src-tl/drivers/engine_admit.tl` | `eal_state_root` | node/state_full.tl's state_root into the 32 bytes at out32 (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_prestate_reset` | node/state_full.tl's prestate_reset (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_prestate_account` | node/state_full.tl's prestate_account of the 20 bytes at a20, the 32-byte bal32 and code_len bytes of code (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_prestate_slot` | node/state_full.tl's prestate_slot of the 20 bytes at a20 and 32-byte key32 and val32 (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_exec_block_begin` | pl_env and pl_xenv are rpc_pool.tl's BE_SIZE-byte nd_alloc blocks (pl_init allocates both, eal_pl_init ran first), and TPE_SIZE <= BE_SIZE: exec_block_begin on pl_xenv |
+| `src-tl/drivers/engine_admit.tl` | `eal_exec_tx` | pl_xenv is rpc_pool.tl's BE_SIZE-byte block (pl_init) and pl_from20 a 32-byte array: exec_tx of decoded slot t from the 20 bytes at a20 |
+| `src-tl/drivers/engine_admit.tl` | `eal_af_admit` | pl_env is rpc_pool.tl's BE_SIZE-byte block (pl_init): node/adm_fast.tl af_admit of decoded slot t from the 20 bytes at a20 at the head env, as pl_exec calls it |
+| `src-tl/drivers/engine_admit.tl` | `ea_env64` | pl_env is rpc_pool.tl's BE_SIZE-byte block (pl_init): its u64 at off, which is checked to leave 8 bytes (0 when pl_env is 0) |
+| `src-tl/drivers/engine_admit.tl` | `ea_xenv_set` | pl_xenv is rpc_pool.tl's BE_SIZE-byte block (pl_init): its u64 at off, which is checked to leave 8 bytes, := v |
+| `src-tl/drivers/engine_admit.tl` | `ea_k2d` | pl_tw(12) and pl_tw(13) are rpc_pool.tl's 32-byte scratch words: pl_exec's 2D-nonce branch copied line for line (the tx's nonce into nonces[a20][key]) |
+| `src-tl/drivers/engine_admit.tl` | `ea_ring_w` | spv_ctl is the 4096-byte control block main maps (nd_mmap): the ready ring's write cursor at SPV_C_RW |
+| `src-tl/drivers/engine_admit.tl` | `ea_ring_drain` | spv_ctl is the 4096-byte control block main maps (nd_mmap): the ready ring's read cursor at SPV_C_RR := its write cursor (the ring drained) |
+| `src-tl/drivers/engine_admit.tl` | `ea_emsg_at` | rpc_emsg is rpc.tl's 4096-byte nd_alloc block (rpc_init): its byte k, k < 4096 checked (0 when rpc_emsg is 0) |
+| `src-tl/drivers/engine_admit.tl` | `ea_clock` | clock_gettime(2) syscall (CLOCK_PROCESS_CPUTIME_ID): writes the 16 bytes at ts |
+| `src-tl/drivers/engine_admit.tl` | `ea_arg_copy` | argv: copies command-line argument i into the 32-byte ea_args, at most 31 bytes |
+| `src-tl/drivers/engine_admit.tl` | `ea_note` | the state front's arguments: a20 is 0 or a 20-byte address, s32 0 or a 32-byte slot, as node/iface.tl's state calls take them |
+| `src-tl/drivers/engine_admit_state.tl` | `state_begin_block` | the count build's state front: ea_note, then node/state_full.tl's bk_state_begin_block (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_commit` | the count build's state front: node/state_full.tl's bk_state_commit (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_abort` | the count build's state front: ea_note, then node/state_full.tl's bk_state_abort (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_account` | the count build's state front: ea_note, then node/state_full.tl's bk_state_account (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_set_account` | the count build's state front: ea_note, then node/state_full.tl's bk_state_set_account (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_sload` | the count build's state front: ea_note, then node/state_full.tl's bk_state_sload (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_sstore` | the count build's state front: ea_note, then node/state_full.tl's bk_state_sstore (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_code` | the count build's state front: ea_note, then node/state_full.tl's bk_state_code (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_set_code` | the count build's state front: node/state_full.tl's bk_state_set_code (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_config_commitment` | the count build's state front: node/state_full.tl's bk_state_config_commitment (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_set_config_commitment` | the count build's state front: node/state_full.tl's bk_state_set_config_commitment (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_exists` | the count build's state front: ea_note, then node/state_full.tl's bk_state_exists (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_has_storage` | the count build's state front: ea_note, then node/state_full.tl's bk_state_has_storage (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit_state.tl` | `state_destroy` | the count build's state front: node/state_full.tl's bk_state_destroy (@legacy, not checked yet) |
 | `src-tl/drivers/engine_decode.tl` | `dbx_pl_init` | node/rpc_pool.tl's pl_init (@legacy, not checked yet): maps the pool's buffers once |
 | `src-tl/drivers/engine_decode.tl` | `dbx_pl_decode` | node/rpc_pool.tl's pl_decode (@legacy, not checked yet) of the n bytes the caller copied to pl_buf (n <= PL_BUFCAP) |
 | `src-tl/drivers/engine_decode.tl` | `dbx_rfr_stage` | node/rpc_workers.tl's rfr_stage (@legacy, not checked yet) of the request body p[0..n) the caller holds |

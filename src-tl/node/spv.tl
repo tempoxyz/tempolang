@@ -272,6 +272,7 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
     let bad = 0;
     let e = spv_ehp();
     if op == 5 {
+        af_gen = wadd(af_gen, 1);    // node/adm_fast.tl's per-head facts are stale
         if vpl_state_begin_block(load64(e + 80), 0) != IF_OK {
             bad = 1;
         } else if spvl_ovl_ws_apply(spv_sb, pn) != IF_OK {

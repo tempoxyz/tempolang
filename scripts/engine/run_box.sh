@@ -3,7 +3,8 @@
 #   scripts/engine/run_box.sh OUT DATADIR [STEPS]
 # OUT: raw outputs; DATADIR: a directory on the data NVMe for fio.
 # STEPS (default: hw mem keccak fio exec; decode runs the RPC intake decode
-# bench, scripts/engine/decode_bench.sh, on CPU 0).  env: N (3).
+# bench, scripts/engine/decode_bench.sh, and admit the RPC admission bench,
+# scripts/engine/admit_bench.sh, on CPU 0).  env: N (3).
 set -u
 R=$(cd "$(dirname "$0")/../.." && pwd)
 O=${1:?OUT}; D=${2:?DATADIR}; S=${3:-hw mem keccak fio exec}; N=${N:-3}
@@ -58,4 +59,6 @@ exec)
   } > "$O/exec.txt" 2>&1 ;;
 decode)
   { for r in $(seq 1 $N); do echo "round $r"; CPU=0 SYS=1 sh "$E/decode_bench.sh"; done; } > "$O/decode.txt" 2>&1 ;;
+admit)
+  { for r in $(seq 1 $N); do echo "round $r"; CPU=0 COUNT=$((r == 1)) sh "$E/admit_bench.sh"; done; } > "$O/admit.txt" 2>&1 ;;
 esac; echo "run_box: $s done $(date -u +%T)"; done

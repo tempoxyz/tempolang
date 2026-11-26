@@ -118,6 +118,7 @@ var pk_slots: [u8; 16] = "TL_POOL_SLOTS=";
 var pk_aqmax: [u8; 24] = "TL_POOL_ACCOUNT_QUEUED=";
 var pk_gpct: [u8; 24] = "TL_POOL_GOSSIP_PCT=";
 var pk_xmode: [u8; 16] = "TL_POOL_EXEC=";
+var pk_afast: [u8; 16] = "TL_ADM_FAST=";   // 0: no admission fast path (node/adm_fast.tl)
 
 // the decoded transaction's fields (pl_fields)
 var plf_nonce: u64;
@@ -191,6 +192,7 @@ fn pl_init() -> u64 {
     pl_aqmax = imp_env(bufaddr(pk_aqmax), 23, PL_AQMAX);
     pl_gpct = imp_env(bufaddr(pk_gpct), 19, PL_GPCT);
     pl_xmode = imp_env(bufaddr(pk_xmode), 13, 0);
+    af_on = imp_env(bufaddr(pk_afast), 12, 1);
     // both subpools fit the store with room for a promotion's overflow
     if pl_cap_p < 1 {
         pl_cap_p = 1;
@@ -643,6 +645,8 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     }
     pl_txerr = 0;
     pl_inv = 0;
+    // the common 0x76 shape: accepted without the block when node/adm_fast.tl can tell
+    if af_admit(t, a20, pl_env, pl_xmode, pl_env_n, pl_env_h) == 1 { return IF_OK; }
     if state_begin_block(load64(pl_env + BE_NUMBER) + 1, 0) != IF_OK {
         return IF_UNAVAILABLE;
     }
@@ -674,23 +678,11 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
         state_account(a20, pl_bal, pl_ch);
         state_set_account(a20, plf_nonce, pl_bal, pl_ch);
     }
-    hd_rpc = 0;
-    tz_rpc = 0;
-    hd_inv_last = 0;
     let q = if_txquiet;
     if_txquiet = 1;
     // validation only unless TL_POOL_EXEC=1: the checks up to the fee
     // collection and the nonce, not the calls (the block builder runs them)
-    if pl_xmode == 0 {
-        hd_vonly = 1;
-        tz_vonly = 1;
-    }
-    ev_halt_set = 0;
-    ev_halt_create = 0;
-    ev_r_out = 0;
-    ev_r_len = 0;
-    na_txerr = 0;
-    hd_fc_last = 0;
+    af_pre(pl_xmode);
     let r = exec_tx(t, a20, pl_xenv);
     hd_vonly = 0;
     tz_vonly = 0;
