@@ -41,12 +41,17 @@ var vc_inited: u64;
 var vc_a: u64;           // 0xcccccccc00..: bufaddr(vc_ab)
 var vc_ab: [u8; 32];
 var vc_b: u64;           // scratch words vc_b + 32k, k < 32
-var vc_pk: u64;          // loaded record: public key (32)
-var vc_s1: u64;          // loaded record: packed slot 1 (32)
-var vc_in: u64;          // loaded record: inbound address bytes
+var vc_pk: u64;          // loaded record: public key (32): bufaddr(vc_pkb)
+var vc_s1: u64;          // loaded record: packed slot 1 (32): bufaddr(vc_s1b)
+var vc_in: u64;          // loaded record: inbound address bytes: bufaddr(vc_inb)
 var vc_in_len: u64;
-var vc_out: u64;         // loaded record: outbound address bytes
+var vc_out: u64;         // loaded record: outbound address bytes: bufaddr(vc_outb)
 var vc_out_len: u64;
+const VC_STRBUF = 8388672;           // VC_STRCAP + 64
+var vc_pkb: [u8; 32];
+var vc_s1b: [u8; 32];
+var vc_inb: [u8; 8388672];
+var vc_outb: [u8; 8388672];
 var vc_sl: u64;          // vc_load_str: length
 var vc_sp: u64;          // vc_arg_str: data pointer / length
 var vc_sn: u64;
@@ -61,10 +66,10 @@ var vc_lz1: u64;
     hd_copy(bufaddr(vc_ab), np_c20(0xcccccccc), 32);
     vc_a = bufaddr(vc_ab);
     vc_b = nd_alloc(32 * 32);
-    vc_pk = nd_alloc(32);
-    vc_s1 = nd_alloc(32);
-    vc_in = nd_mmap(VC_STRCAP + 64);
-    vc_out = nd_mmap(VC_STRCAP + 64);
+    vc_pk = bufaddr(vc_pkb);
+    vc_s1 = bufaddr(vc_s1b);
+    vc_in = bufaddr(vc_inb);
+    vc_out = bufaddr(vc_outb);
     vc_lz0 = nd_mmap(3 * VC_STRCAP + 64);
     vc_lz1 = nd_mmap(3 * VC_STRCAP + 64);
     return 0;
@@ -86,7 +91,7 @@ var vc_lz1: u64;
 }
 
 // validators[a20] base slot.
-fn vc_base(a20: u64, out32: u64) -> u64 {
+@total @span(a20, 20, out32, 32) fn vc_base(a20: u64, out32: u64) -> u64 {
     return hd_map(out32, a20, 20, 2);
 }
 
@@ -104,9 +109,9 @@ fn vc_base(a20: u64, out32: u64) -> u64 {
 }
 
 // load_bytes_like of the string at slot s32 into dst; length into vc_sl.
-fn vc_load_str(s32: u64, dst: u64) -> u64 {
+@total @span(s32, 32, dst, VC_STRBUF) fn vc_load_str(s32: u64, dst: u64) -> u64 {
     let v = vc_w(20);
-    let r = np_sload(vc_a, s32, v);
+    let r = np_sload(bufaddr(vc_ab), s32, v);
     if r != NP_OK {
         return r;
     }
@@ -129,18 +134,27 @@ fn vc_load_str(s32: u64, dst: u64) -> u64 {
     let ds = vc_w(21);
     keccak256(s32, 32, ds);
     let ck = vc_w(22);
+    let nch = (l + 31) / 32;
     let i = 0;
-    while i * 32 < l fuel VC_NCH {
+    while i < nch fuel VC_NCH {
         vc_slot(ck, ds, i);
-        r = np_sload(vc_a, ck, v);
+        r = np_sload(bufaddr(vc_ab), ck, v);
         if r != NP_OK {
             return r;
         }
-        let c = l - i * 32;
-        if c > 32 {
-            c = 32;
+        let o = 32 * i;
+        if o >= l {
+            return np_uns(123);                 // unreachable: i < nch = (l + 31) / 32
         }
-        hd_copy(dst + i * 32, v, c);
+        if l - o >= 32 {
+            hd_copy(mem_sl(dst, VC_STRBUF, o, 32), v, 32);
+        } else {
+            let c = l - o;
+            if c > 31 {
+                return np_uns(123);             // unreachable: l - o < 32
+            }
+            hd_copy(mem_sl(dst, VC_STRBUF, o, c), v, c);
+        }
         i = i + 1;
     }
     vc_sl = l;
@@ -148,25 +162,25 @@ fn vc_load_str(s32: u64, dst: u64) -> u64 {
 }
 
 // Validator::load at base32 into vc_pk, vc_s1, vc_in, vc_out.
-fn vc_load(base32: u64) -> u64 {
+@total @span(base32, 32) fn vc_load(base32: u64) -> u64 {
     let s = vc_w(10);
-    let r = np_sload(vc_a, base32, vc_pk);
+    let r = np_sload(bufaddr(vc_ab), base32, bufaddr(vc_pkb));
     if r != NP_OK {
         return r;
     }
     vc_slot(s, base32, 1);
-    r = np_sload(vc_a, s, vc_s1);
+    r = np_sload(bufaddr(vc_ab), s, bufaddr(vc_s1b));
     if r != NP_OK {
         return r;
     }
     vc_slot(s, base32, 2);
-    r = vc_load_str(s, vc_in);
+    r = vc_load_str(s, bufaddr(vc_inb));
     if r != NP_OK {
         return r;
     }
     vc_in_len = vc_sl;
     vc_slot(s, base32, 3);
-    r = vc_load_str(s, vc_out);
+    r = vc_load_str(s, bufaddr(vc_outb));
     if r != NP_OK {
         return r;
     }
@@ -398,7 +412,7 @@ fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> u64 {
 // of its bytes, 0 when empty), and stored whole (vc_store) from them, a
 // string from the bytes the load read when the op copied its word, or from
 // the string argument whose marker the op wrote (addValidator's).
-fn vc_rload(a20: u64, w: u64) -> u64 {
+@total @span(a20, 20, w, 128) fn vc_rload(a20: u64, w: u64) -> u64 {
     vc_init();
     let b = vc_w(14);
     vc_base(a20, b);
@@ -406,13 +420,13 @@ fn vc_rload(a20: u64, w: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    hd_copy(w, vc_pk, 32);
-    hd_copy(w + 32, vc_s1, 32);
-    vc_sid(vc_in, vc_in_len, w + 64);
-    vc_sid(vc_out, vc_out_len, w + 96);
+    hd_copy(w, bufaddr(vc_pkb), 32);
+    hd_copy(w + 32, bufaddr(vc_s1b), 32);
+    vc_sid(bufaddr(vc_inb), vc_in_len, w + 64);
+    vc_sid(bufaddr(vc_outb), vc_out_len, w + 96);
     return NP_OK;
 }
-fn vc_sid(p: u64, n: u64, out: u64) -> u64 {
+@total @span(out, 32) fn vc_sid(p: u64, n: u64, out: u64) -> u64 {
     if n == 0 {
         hd_zero(out, 32);
         return 0;

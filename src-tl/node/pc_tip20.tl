@@ -931,7 +931,7 @@ fn np_t20_pid_in(a: u64) -> u64 {
 // token's initialized check (tip20/dispatch.rs), then, for a selector,
 // UnknownFunctionSelector for one dispatch.rs does not schedule at this
 // fork. NP_OK: the module goes on to np_abi_ok and the selector.
-fn np_t20_pre(c20: u64, inp: u64, n: u64) -> u64 {
+@total @span(inp, n) fn np_t20_pre(c20: u64, inp: u64, n: u64) -> u64 {
     np_t20_c = c20;
     let r = np_acct_code(np_t20_a);
     if r != NP_OK {
@@ -951,6 +951,9 @@ fn np_t20_pre(c20: u64, inp: u64, n: u64) -> u64 {
     }
     let sel = np_be(inp, 4);
     let op = np_t20_opi(sel);
+    if op > 63 {
+        return np_uns(97);                      // unreachable: np_t20_opi answers 0..63
+    }
     np_t20_ops[op] = wadd(np_t20_ops[op], 1);
     if op == 63 || gas_tempo < np_t20_since(op) {
         return np_unknown_sel(sel);
@@ -1926,7 +1929,10 @@ var np_t_logo: u64;                       // LogoURIUpdated(address,string)
 
 // is_allowed_logo_uri(p, l): scheme before the first ':' is ALPHA *(ALNUM /
 // + - .) and one of https, http, ipfs, data (ASCII case-insensitive).
-fn np_logo_ok(p: u64, l: u64) -> u64 {
+@total @span(p, l) @pre(l <= 256) fn np_logo_ok(p: u64, l: u64) -> u64 {
+    if l == 0 {
+        return 0;                               // as the colon scan below: i == l
+    }
     let i = 0;
     while i < l && load8(p + i) != 0x3a fuel 16384 {
         i = i + 1;
@@ -1939,7 +1945,7 @@ fn np_logo_ok(p: u64, l: u64) -> u64 {
         return 0;
     }
     let j = 1;
-    while j < i fuel 16384 {
+    while j < i && j < l fuel 16384 {           // j < l: i < l restated
         let c = np_lc(load8(p + j));
         let ok = (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c == 0x2b || c == 0x2d || c == 0x2e;
         if ok == 0 {
@@ -1947,17 +1953,18 @@ fn np_logo_ok(p: u64, l: u64) -> u64 {
         }
         j = j + 1;
     }
-    // https 68 74 74 70 73, http, ipfs 69 70 66 73, data 64 61 74 61
-    if i == 5 && np_lc(load8(p)) == 0x68 && np_lc(load8(p + 1)) == 0x74 && np_lc(load8(p + 2)) == 0x74 && np_lc(load8(p + 3)) == 0x70 && np_lc(load8(p + 4)) == 0x73 {
+    // https 68 74 74 70 73, http, ipfs 69 70 66 73, data 64 61 74 61 (l > i
+    // restates i < l, the colon inside, for the byte reads)
+    if i == 5 && l > 5 && np_lc(load8(p)) == 0x68 && np_lc(load8(p + 1)) == 0x74 && np_lc(load8(p + 2)) == 0x74 && np_lc(load8(p + 3)) == 0x70 && np_lc(load8(p + 4)) == 0x73 {
         return 1;
     }
-    if i == 4 && np_lc(load8(p)) == 0x68 && np_lc(load8(p + 1)) == 0x74 && np_lc(load8(p + 2)) == 0x74 && np_lc(load8(p + 3)) == 0x70 {
+    if i == 4 && l > 4 && np_lc(load8(p)) == 0x68 && np_lc(load8(p + 1)) == 0x74 && np_lc(load8(p + 2)) == 0x74 && np_lc(load8(p + 3)) == 0x70 {
         return 1;
     }
-    if i == 4 && np_lc(load8(p)) == 0x69 && np_lc(load8(p + 1)) == 0x70 && np_lc(load8(p + 2)) == 0x66 && np_lc(load8(p + 3)) == 0x73 {
+    if i == 4 && l > 4 && np_lc(load8(p)) == 0x69 && np_lc(load8(p + 1)) == 0x70 && np_lc(load8(p + 2)) == 0x66 && np_lc(load8(p + 3)) == 0x73 {
         return 1;
     }
-    if i == 4 && np_lc(load8(p)) == 0x64 && np_lc(load8(p + 1)) == 0x61 && np_lc(load8(p + 2)) == 0x74 && np_lc(load8(p + 3)) == 0x61 {
+    if i == 4 && l > 4 && np_lc(load8(p)) == 0x64 && np_lc(load8(p + 1)) == 0x61 && np_lc(load8(p + 2)) == 0x74 && np_lc(load8(p + 3)) == 0x61 {
         return 1;
     }
     return 0;
