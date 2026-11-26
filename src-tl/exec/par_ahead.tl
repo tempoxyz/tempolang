@@ -88,7 +88,9 @@ const PAX_SSZ = 135266304;   // a staging buffer: PAX_STAGE bytes, then 65536 sl
 const PAX_LOGCAP = 1073741824;
 const PAX_WREG = 1073741824;   // record bytes per worker and window (touched as used)
 const PAX_NONE = 18446744073709551615;
-const PAX_TABW = 9439744;    // words of the control page and the headers: (PAX_HDR0 + PX_HDR * PAX_CAP) / 8
+const PAX_TABW = 13634048;   // words of the control page, the headers and the helper's senders: PAX_REG0 / 8
+const PAX_SIDE0 = 75517952;  // PAX_HDR0 + PX_HDR * PAX_CAP: per header, the senders helper's sender and its window (pax_rhelp, 4 words)
+const PAX_REG0 = 109072384;  // PAX_SIDE0 + 32 * PAX_CAP: worker w's record region at PAX_REG0 + w * PAX_WREG
 const PAX_HW = 9;            // words per header (PX_HDR / 8)
 const PAX_BAD = 96;          // exit code of the halting checks below
 @range(64) var pax_w: u64;   // workers (0: off)
@@ -165,6 +167,7 @@ var pax_k14: [u8; 16] = "TL_PX_PERSIST=";
 var pax_k15: [u8; 16] = "TL_PX_EARLY=";
 var pax_k16: [u8; 16] = "TL_PX_EARLY_S=";
 var pax_k17: [u8; 16] = "TL_PX_W0CUT=";
+var pax_k18: [u8; 16] = "TL_PX_RHELP=";
 var pax_lbl7: [u8; 16] = " parx_early=";
 // TL_PX_EARLY=e (default 3, 0 off): with e window blocks left the committer
 // stages the next window (pax_stage, into the staging buffer of its
@@ -206,6 +209,9 @@ var pax_ps: u64;             // TL_PX_PERSIST (default 0): the committer forks w
 var pax_pp: u64;             // TL_PX_PERSIST: shared pid slots, worker w's in word w (0 not yet forked, PAX_NONE its fork failed)
 var pax_cpid: u64;           // the committer's pid (every worker and the roots helper die with it)
 var pax_hpid: u64;           // committer: the roots helper's pid, 0 none (pax_helper)
+var pax_rh: u64;             // TL_PX_RHELP (default 1, 0 off): the senders helper beside the roots helper (pax_rhelp)
+var pax_rpid: u64;           // committer: the senders helper's pid, 0 none
+var pax_rg: [u64; 65536];    // senders helper: per window block, its first header
 var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
 var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
@@ -226,7 +232,7 @@ fn pax_bad() -> u64 {
 
 // The shared and per-process tables as spans of their lengths. Each halts
 // while its table is unmapped (0).
-@trusted("pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0") @span(return, PAX_TABW * 8) fn pax_g_tab() -> u64 {
+@trusted("pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0") @span(return, PAX_TABW * 8) fn pax_g_tab() -> u64 {
     if pax_tab == 0 {
         return pax_bad();
     }
@@ -270,6 +276,16 @@ fn pax_bad() -> u64 {
 
 @pre(gk < PAX_CAP && f < PAX_HW) fn pax_hst(gk: u64, f: u64, v: u64) -> u64 {
     return span_st64(pax_g_tab(), PAX_TABW, PAX_HDR0 / 8 + PAX_HW * gk + f, v);
+}
+
+// Word f of header gk's entry in the senders helper's table (pax_rhelp):
+// the sender in words 0 to 2 (20 bytes), the window it is for plus 1 in 3.
+@pre(gk < PAX_CAP && f < 4) fn pax_sld(gk: u64, f: u64) -> u64 {
+    return span_ld64(pax_g_tab(), PAX_TABW, PAX_SIDE0 / 8 + 4 * gk + f);
+}
+
+@pre(gk < PAX_CAP && f < 4) fn pax_sst(gk: u64, f: u64, v: u64) -> u64 {
+    return span_st64(pax_g_tab(), PAX_TABW, PAX_SIDE0 / 8 + 4 * gk + f, v);
 }
 
 // The node codec's pool (node/codec.tl) as the block decoder left it: a
@@ -640,6 +656,7 @@ fn pax_init() -> u64 {
     pax_ex = pax_getenv(b, n, bufaddr(pax_k15), 12, 3);
     pax_es = pax_getenv(b, n, bufaddr(pax_k16), 14, 2);
     let cut = pax_getenv(b, n, bufaddr(pax_k17), 12, 100);
+    pax_rh = pax_getenv(b, n, bufaddr(pax_k18), 12, 1);
     exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;
@@ -670,7 +687,7 @@ fn pax_init() -> u64 {
         }
     }
     pxs_cut = cut % 100;
-    let m = nd_shm(PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG);
+    let m = nd_shm(PAX_REG0 + w * PAX_WREG);
     let s = nd_shm(2 * PAX_SSZ);
     let l = nd_shm(2 * PAX_LOGCAP);
     if m == 0 || s == 0 || l == 0 {
@@ -972,6 +989,15 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
                 pax_hpid = hp;
             }
         }
+        if pax_dp == 1 && w == pax_w && pax_rpid == 0 && pax_rh != 0 {
+            let rp = nd_fork();
+            if rp == 0 {
+                pax_rhelp(ng, imp_pdeath(pax_cpid));
+            }
+            if slt(rp, 0) == 0 {
+                pax_rpid = rp;
+            }
+        }
         if pax_nc != 0 {
             pax_fresh();
         }
@@ -1149,6 +1175,10 @@ fn pax_stop() -> u64 {
     if pax_hpid != 0 {
         nd_reap(pax_hpid, bufaddr(imp_px_st));
         pax_hpid = 0;
+    }
+    if pax_rpid != 0 {
+        nd_reap(pax_rpid, bufaddr(imp_px_st));
+        pax_rpid = 0;
     }
     pax_live = 0;
     imp_px_nk = 0;
@@ -1728,6 +1758,147 @@ fn pax_helper(g0: u64, armed: PdArmed) -> u64 {
     return 0;
 }
 
+// The senders helper (pax_start forks it beside the roots helper, onto the
+// verifier's CPUs, which the roots leave idle for about half of a replay):
+// the plain senders of each window the committer runs or stages ahead
+// (TL_PX_EARLY), from its last block back, into its table (pax_sld), until
+// it meets the blocks phase 1 already did. Phase 1 takes a sender found
+// there for the window it runs (pax_rtake) instead of recovering it: the
+// workers start the window from its first block, so the two seldom do the
+// same one. An entry's window word is cleared before its sender is written
+// and set after, and read before and after the sender, so a reader never
+// takes a sender the helper is writing for a later window of its parity.
+fn pax_rhelp(g0: u64, armed: PdArmed) -> u64 {
+    pax_affine(bufaddr(pax_dm));
+    let g = g0;
+    let i = 0;
+    while 1 == 1 fuel 18446744073709551615 {
+        pax_quit();
+        let cur = pax_tld(PAX_GEN);
+        let t = PAX_NONE;
+        if cur >= g && cur != PAX_NONE {
+            t = cur;
+        } else if pax_ex != 0 && g > 0 && g != PAX_NONE && cur == g - 1 && pax_tld(PAX_NXT) == g {
+            t = g;
+        }
+        if t != PAX_NONE {
+            pax_rwin(t);
+            g = t + 1;
+            i = 0;
+        } else {
+            pax_nap(i);
+            i = pax_napn(i);
+        }
+    }
+    return 0;
+}
+
+// The senders helper over window t (its staging buffer and headers by parity).
+fn pax_rwin(t: u64) -> u64 {
+    let p = t % 2;
+    pax_gen = t;
+    pax_base = pax_stg + p * PAX_SSZ;
+    pax_off = pax_base + PAX_STAGE;
+    let cnt = pax_tld(PAX_CNT + 8 * p);
+    if cnt == 0 || cnt > 65536 || t == PAX_NONE {
+        return 0;
+    }
+    let g = pax_hb(t);
+    let i = 0;
+    while i < cnt fuel 65536 {
+        let n = pax_decode(i, 1);
+        if n > IMP_MAX_TX || g >= PAX_CAP {
+            cnt = i;             // not decoded, or past the headers: the blocks before it only
+            break;
+        }
+        pax_rg[i] = g;
+        g = g + n;
+        i = i + 1;
+    }
+    let arm = 0;
+    if pax_sigbatch() > 1 {
+        arm = 1;
+    }
+    pax_sqn = 0;
+    let b = cnt;
+    while b > 0 fuel 65536 {
+        b = b - 1;
+        let g0 = pax_rg[b];
+        if pax_tld(PAX_GEN) > t || g0 >= PAX_CAP || pax_hld(g0, 8) == t {
+            break;               // the committer left the window, or phase 1 reached this block
+        }
+        let n = pax_decode(b, 1);
+        if n > IMP_MAX_TX {
+            break;
+        }
+        let txs = fld(0, B_TXS);
+        let k = 0;
+        while k < n fuel IMP_MAX_TX {
+            let gk = g0 + k;
+            let tx = fld(txs, k);
+            if gk < PAX_CAP && pax_hld(gk, 8) != t && dec_txl(tx) == 0 && (pax_tmeta(tx, 0) & 1) == 0 {
+                pax_sst(gk, 3, 0);
+                let rq = pax_recover_q(tx, pax_tab + PAX_SIDE0 + 32 * gk, arm);
+                if rq >= 256 && pax_sqn < 256 {
+                    pax_sq_g[pax_sqn] = gk;
+                    pax_sq_p[pax_sqn] = rq - 256;
+                    pax_sqn = pax_sqn + 1;
+                } else if rq == IF_OK {
+                    pax_sst(gk, 3, t + 1);
+                }
+                if pax_sqn >= 256 {
+                    pax_rflush(t);
+                }
+            }
+            k = k + 1;
+        }
+    }
+    pax_rflush(t);
+    return 0;
+}
+
+// The senders helper's queued recoveries, each published for window t.
+fn pax_rflush(t: u64) -> u64 {
+    let m = pax_sqn;
+    pax_sqn = 0;
+    if m == 0 || t == PAX_NONE {
+        return 0;
+    }
+    pax_sq_flush();
+    let i = 0;
+    while i < m && i < 256 fuel 256 {
+        let gk = pax_sq_g[i];
+        if gk < PAX_CAP && pax_sq_rc(pax_sq_p[i]) == IF_OK {
+            pax_sst(gk, 3, t + 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Phase 1: header gk's sender from the senders helper's table when it holds
+// one for this window, written where recover_sender would (bytes 32 to 51):
+// 1, else 0.
+@pre(gk < PAX_CAP) fn pax_rtake(gk: u64) -> u64 {
+    if pax_rh == 0 || pax_gen == PAX_NONE {
+        return 0;
+    }
+    let s = pax_sld(gk, 3);
+    if s != pax_gen + 1 {
+        return 0;
+    }
+    let a = pax_sld(gk, 0);
+    let b = pax_sld(gk, 1);
+    let c = pax_sld(gk, 2);
+    if pax_sld(gk, 3) != s {
+        return 0;
+    }
+    pax_hst(gk, 4, a);
+    pax_hst(gk, 5, b);
+    pax_hst(gk, 6, (pax_hld(gk, 6) & 18446744069414584320) | (c & 4294967295));
+    return 1;
+}
+
 // Log entries [off, n) of log lb written to this worker's state: n.
 fn pax_apply(lb: u64, off: u64, n: u64) -> u64 {
     if n > PAX_LOGCAP {
@@ -2284,6 +2455,8 @@ fn pax_sq_resolve() -> u64 {
                 if (pax_tmeta(t, 0) & 1) == 1 {
                     pax_hst(gk, 3, 0);
                     pax_hst(gk, 0, gen | 2);
+                } else if pax_rtake(gk) == 1 {
+                    pax_hst(gk, 3, 1 + pax_owner(t, pax_hld(gk, 4)) % nw);
                 } else {
                     let arm = 0;
                     if nb > 1 && pax_sqn < 256 {
@@ -2355,7 +2528,7 @@ fn pax_sq_resolve() -> u64 {
 // Phase 2 of the decoded block of n transactions from g: 0 when it does not
 // open.
 @pre(w < PAX_MAXW && n <= IMP_MAX_TX) fn pax_p2_block(w: u64, n: u64, g: u64, past: u64) -> u64 {
-    let ro = PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG;   // the worker's region, from pax_tab
+    let ro = PAX_REG0 + w * PAX_WREG;   // the worker's region, from pax_tab
     let gen = pax_gen << 8;
     if g >= 18446744069414584320 {
         return pax_bad();
