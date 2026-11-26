@@ -6,9 +6,12 @@
 # early when one of its transactions misses inclusion): tps and mgas_s (the
 # kept blocks after the first, over the first-to-last kept timestamp span),
 # block time p50/p99, read_b_per_tx (<read bytes> over the kept transactions),
-# and span_s, the window measured.
+# and span_s, the window measured. LOAD_TRIM_IDLE=1 (load.sh's WORKLOAD=cold)
+# first drops the blocks before the first with a transaction, so a phase whose
+# txgen spends its first seconds deriving keys is measured from its first
+# transfer (without it those empty blocks past the 5 count in the span).
 #   load_sum.py <rpc url> <lo> <read bytes> <out>
-import json, sys, urllib.request
+import json, os, sys, urllib.request
 url, lo, rd, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 def rpc(m, p):
     r = urllib.request.Request(url, json.dumps({"jsonrpc": "2.0", "id": 1, "method": m, "params": p}).encode(), {"content-type": "application/json"})
@@ -22,7 +25,10 @@ with open(out + ".jsonl", "w") as f:
         r = {"number": n, "timestamp_ms": int(b["timestamp"], 16) * 1000 + (int(ms, 16) if ms else 0),
              "txs": len(b.get("transactions") or []), "gas": int(b["gasUsed"], 16)}
         bl.append(r); f.write(json.dumps(r) + "\n")
-k = bl[5:]
+k = bl
+if os.environ.get("LOAD_TRIM_IDLE") == "1":
+    k = bl[next((i for i, b in enumerate(bl) if b["txs"]), len(bl)):]
+k = k[5:]
 while k and k[-1]["txs"] == 0:
     k.pop()
 span = (k[-1]["timestamp_ms"] - k[0]["timestamp_ms"]) / 1000 if len(k) > 1 else 0

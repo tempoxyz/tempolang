@@ -9,6 +9,8 @@
 #   sh scripts/storage/stage100.sh data           the dataset ($DS, setup.sh)
 #   sh scripts/storage/stage100.sh import IMPL... import and disk ($AXES)
 #   sh scripts/storage/stage100.sh load IMPL...   the cold and warm load
+#                                                 (WORKLOAD=cold: load.sh's
+#                                                 cold-heavy one, done apart)
 #   sh scripts/storage/stage100.sh startup IMPL... startup (and rss)
 #   sh scripts/storage/stage100.sh all IMPL...    all five in turn
 # startup comes after the load: a disk2 node that ran on the imported
@@ -35,7 +37,11 @@
 #   "none": $SD stays on the root filesystem), CPUS (0-7), MEM_CAP (24G), COLD
 #   (1), AXES ("import disk"), DURATION (90), TPS (50000), GROUP
 #   (s100-<host>), BIN_FROM (a directory of tempo-reth, tempo-xtask,
-#   txgen-tempo and bench built elsewhere, copied into $SD/bin), TEMPO_VERSION (1.19.0), NU_VERSION (0.108.0), TXGEN_REF
+#   txgen-tempo and bench built elsewhere, copied into $SD/bin), TEMPO_VERSION (1.19.0), NU_VERSION (0.108.0),
+#   TXGEN_PATCH (a patch applied to txgen before prep builds it, such as
+#   scripts/storage/txgen-fast-signers.patch: a pool's signers from one parent
+#   key, so WORKLOAD=cold can sign from up to millions of senders; default
+#   none; a txgen-tempo already in $SD/bin is kept), TXGEN_REF
 #   (ca43732), PROFILE (1: during tempolang's cold phase, PROFILE_AT s (20)
 #   after its RPC answers, sample the validator thread's state and wait
 #   channel every 10 ms for PROFILE_S s (30), plus a perf cpu-clock and
@@ -132,7 +138,8 @@ prep_bins() {
   if [ ! -x "$TXGEN_TEMPO_BIN" ] || [ ! -x "$TXGEN_BENCH_BIN" ]; then
     cargo_up; log "building txgen $TXGEN_REF"
     [ -d "$SD/src/txgen" ] || git clone -q https://github.com/tempoxyz/txgen "$SD/src/txgen"
-    (cd "$SD/src/txgen" && git checkout -q "$TXGEN_REF" &&
+    tp=; [ -z "${TXGEN_PATCH:-}" ] || tp=$(cd "$(dirname "$TXGEN_PATCH")" && pwd -P)/$(basename "$TXGEN_PATCH")
+    (cd "$SD/src/txgen" && git checkout -q -f "$TXGEN_REF" && { [ -z "$tp" ] || git apply "$tp"; } &&
       CARGO_TARGET_DIR=$SD/target-txgen cargo build --locked -q --release -p txgen-tempo -p bench-cli)
     cp "$SD/target-txgen/release/txgen-tempo" "$SD/target-txgen/release/bench" "$SD/bin/"
   fi
@@ -165,6 +172,7 @@ data() {
 # one run.sh call (an axis list for one impl), skipped once done
 axis() { # axes impl [env...]
   ax=$1; im=$2; shift 2; tag=$(echo "$ax" | tr ' ' '+')
+  case " $* " in *" WORKLOAD=cold "*) tag=$tag-coldload ;; esac
   done_f=$SD/results/$GROUP.done; o=$SD/results/$GROUP.$tag.$im.out
   grep -qxF "$tag $im" "$done_f" 2> /dev/null && { log "$tag $im: done before"; return 0; }
   log "$tag $im: start, load $(cut -d' ' -f1-3 /proc/loadavg)"
@@ -239,7 +247,7 @@ data) host_line; data ;;
 import) for i in $impls; do axis "${AXES:-import disk}" "$i"; done ;;
 startup) for i in $impls; do axis startup "$i"; done ;;
 load) [ "${ACCT:-0}" != 1 ] || acct
-  for i in $impls; do profile "$i"; axis load "$i" DURATION="${DURATION:-90}" TPS="${TPS:-50000}" READY_TIMEOUT="${READY_TIMEOUT:-3600}"; done ;;
+  for i in $impls; do profile "$i"; axis load "$i" DURATION="${DURATION:-90}" TPS="${TPS:-50000}" READY_TIMEOUT="${READY_TIMEOUT:-3600}" WORKLOAD="${WORKLOAD:-hot}"; done ;;
 all)
   host_line; prep_pkgs; prep_disk; prep_bins; data
   for i in $impls; do axis "${AXES:-import disk}" "$i"; done

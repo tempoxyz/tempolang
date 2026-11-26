@@ -31,6 +31,19 @@
 # Without it a node gone mid-phase looked like a txgen fault: every send
 # refused, and txgen-<phase>.log's first lines ("count=Some(0)", "Total Sent:
 # 0") are only the pipeline's setup check, printed by every phase.
+# WORKLOAD=cold: the cold-heavy load (docs/ENGINE.md section 2) instead of
+# the scoreboard's hot one (WORKLOAD=hot, the default, unchanged): the same
+# preset with its recipients drawn uniformly from the dump's unsignable
+# bloat holders (holders.py: [SIGNABLE, HOLDERS), ~41.9M at 10 GiB, ~419M at
+# 100 GiB, each holding every token), so each transfer reads and writes one
+# cold balance slot and one never-read TIP-403 receive-policy slot, and its
+# senders from LOAD_ACCOUNTS (default SIGNABLE / 2: 5,000 of a dump's
+# 10,000) of the signable holders per phase. The same spec and seed drive
+# both implementations. Its metrics are axes coldload, coldload_cold and
+# coldload_warm, and its phases are measured from the first block with a
+# transaction (LOAD_TRIM_IDLE=1: txgen derives each sender's key, ~2 ms
+# apiece, before sending, so the first blocks after the phase starts are
+# empty for ~10 s).
 set -eu
 . "$(dirname "$0")/lib.sh"; . "$(dirname "$0")/impl.sh"
 impl=$1; ds=$2
@@ -39,7 +52,8 @@ case ${CPUS:-} in *-*) [ -n "${TXGEN_CPUS:-}" ] || TXGEN_CPUS=$(( ${CPUS#*-} + 1
 export TXGEN_CPUS=${TXGEN_CPUS:-} TXGEN_WORKERS=${TXGEN_WORKERS:-8}
 PORT=${PORT:-18545}; TPS=${TPS:-50000}; DURATION=${DURATION:-90}; PRESET=${PRESET:-tip20}
 READY_TIMEOUT=${READY_TIMEOUT:-1800}
-[ -d "$src" ] && [ -n "$bin" ] || { sb_emit load "$impl" "$ds" supported 0 bool; exit 0; }
+WORKLOAD=${WORKLOAD:-hot}; ax=load; [ "$WORKLOAD" != cold ] || ax=coldload
+[ -d "$src" ] && [ -n "$bin" ] || { sb_emit $ax "$impl" "$ds" supported 0 bool; exit 0; }
 export TL_DATADIR_V1=${TL_DATADIR_V1:-1}
 SB_IMPL_VERSION=$(sb_impl_version "$impl" "$bin")
 sb_counts "$SD/$ds"; bloat_mib=$(( ${DUMP_BYTES:-0} / 1048576 ))
@@ -95,6 +109,27 @@ spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
 # (txgen's include + merge, same file name so the pipeline sees the same
 # preset). funding_failures counts a phase's insufficient-funds rejections
 # ("insufficient funds for gas * price + value", -32003).
+# WORKLOAD=cold (above): the rendered spec under an overlay of the same name
+# (the pipeline keys on it) whose recipients are the dump's unsignable
+# holders, checked against the dump first; SIGNABLE is the dataset's
+# --signable-count (its counts file; generate-state-bloat's 10,000 without)
+case $WORKLOAD in
+hot) ;;
+cold)
+  [ -f "$SD/$ds/state_bloat.bin" ] || sb_die "load: WORKLOAD=cold needs the dataset's dump ($SD/$ds/state_bloat.bin)"
+  sg=${SIGNABLE:-10000}
+  hv=$(python3 -I "$SB_ROOT/scripts/storage/holders.py" "$SD/$ds/state_bloat.bin" "$sg") || sb_die "load: WORKLOAD=cold: no holders in $SD/$ds/state_bloat.bin"
+  eval "$hv"
+  LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-$((sg / 2))}
+  [ $((LOAD_ACCOUNTS * 2)) -le "$sg" ] || sb_die "load: WORKLOAD=cold: two phases of LOAD_ACCOUNTS=$LOAD_ACCOUNTS senders need more than the dump's $sg signable holders"
+  mkdir -p "$out/cold"
+  printf 'include:\n  - %s\nmerge:\n  address_pools:\n    bloat_holders:\n      fast:\n        seed: "test test test test test test test test test test test junk"\n        range:\n          - %s\n          - %s\n  templates:\n    tip20_transfer:\n      call:\n        args:\n          - address_pool:\n              pool: bloat_holders\n              select: random\n          - 1\n' \
+    "$spec" "$sg" "$HOLDERS" > "$out/cold/$(basename "$spec")"
+  spec=$out/cold/$(basename "$spec")
+  export LOAD_TRIM_IDLE=${LOAD_TRIM_IDLE:-1}
+  ;;
+*) sb_die "load: WORKLOAD is hot or cold" ;;
+esac
 LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-1000}
 mkdir -p "$out/warm"
 printf 'include:\n  - %s\nmerge:\n  accounts:\n    users:\n      range:\n        - %s\n        - %s\n' \
@@ -128,7 +163,7 @@ while kill -0 "$SB_PID" 2> /dev/null && [ "$(sb_now_ms)" -lt $end ]; do
   sleep "$SB_TICK"
 done
 [ $ok = 1 ] || ! node_gone startup || :
-sb_emit load "$impl" "$ds" ok $ok bool
+sb_emit $ax "$impl" "$ds" ok $ok bool
 dev=$(sb_dev "$dd")
 rsect() { awk -v d="$1" '$3 == d { print $6; exit }' /proc/diskstats; }
 for phase in ${PHASES:-cold warm}; do
@@ -156,22 +191,22 @@ for phase in ${PHASES:-cold warm}; do
     done
   done
   kill "$smp" 2> /dev/null || :; wait "$smp" 2> /dev/null || :
-  if node_gone "$phase"; then sb_emit "load_$phase" "$impl" "$ds" node_exited 1 bool; break; fi
+  if node_gone "$phase"; then sb_emit "${ax}_$phase" "$impl" "$ds" node_exited 1 bool; break; fi
   r1=$(rsect "$dev")
   python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
   [ $sok = 1 ] || { echo "storage: load $impl $ds $phase: no summary ($out/sum-$phase)" >&2; continue; }
   # submissions rejected for want of fee token (0 unless the phase outran its accounts' funding)
-  sb_emit "load_$phase" "$impl" "$ds" funding_failures "$(grep -c 'insufficient funds' "$out/txgen-$phase.log" || :)" 1
+  sb_emit "${ax}_$phase" "$impl" "$ds" funding_failures "$(grep -c 'insufficient funds' "$out/txgen-$phase.log" || :)" 1
   while read -r m v; do
     case $m in blocks | txs) u=1 ;; span_s) u=s ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms) u=ms ;; *) u=B ;; esac
-    sb_emit "load_$phase" "$impl" "$ds" "$m" "$v" "$u"
+    sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum-$phase"
 done
 sb_stop; stopped=1; reap
 [ $ok = 1 ] || { echo "storage: load $impl $ds not ready (log $log):" >&2; tail -5 "$log" >&2; }
-sb_emit load "$impl" "$ds" oom "$SB_OOM" bool
-sb_emit load "$impl" "$ds" node_exit "$NODE_EXIT" 1
-sb_emit load "$impl" "$ds" peak_rss_bytes "$SB_PEAK_RSS" B
-sb_emit load "$impl" "$ds" cgroup_peak_bytes "$SB_CG_PEAK" B
-sb_emit load "$impl" "$ds" cpu_ms "$SB_CPU_MS" ms
+sb_emit $ax "$impl" "$ds" oom "$SB_OOM" bool
+sb_emit $ax "$impl" "$ds" node_exit "$NODE_EXIT" 1
+sb_emit $ax "$impl" "$ds" peak_rss_bytes "$SB_PEAK_RSS" B
+sb_emit $ax "$impl" "$ds" cgroup_peak_bytes "$SB_CG_PEAK" B
+sb_emit $ax "$impl" "$ds" cpu_ms "$SB_CPU_MS" ms
 rm -rf "$dd"

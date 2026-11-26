@@ -234,7 +234,8 @@ sb_impl_version() { # impl bin
 }
 
 # the dataset's counts (scripts/storage/setup.sh writes <dataset dir>/counts):
-# ACCOUNTS SLOTS ENTRIES DUMP_BYTES BLOCK, as shell assignments
-sb_counts() { ACCOUNTS= SLOTS= ENTRIES= DUMP_BYTES= BLOCK=; [ ! -f "$1/counts" ] || . "$1/counts"; }
+# ACCOUNTS SLOTS ENTRIES DUMP_BYTES BLOCK (SIGNABLE when setup.sh had one), as
+# shell assignments
+sb_counts() { ACCOUNTS= SLOTS= ENTRIES= DUMP_BYTES= BLOCK= SIGNABLE=; [ ! -f "$1/counts" ] || . "$1/counts"; }
 
 sb_die() { echo "storage: $*" >&2; exit 2; }

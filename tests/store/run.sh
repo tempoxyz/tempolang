@@ -188,6 +188,8 @@ part 2 && [ -f tests/store/v3_r3p.sh ] && { sh tests/store/v3_r3p.sh ${V3_R3P:-2
 part 2 && [ -f tests/store/v2_kill.sh ] && { sh tests/store/v2_kill.sh ${V2_KILL:-} || fail=1; }
 # disk3's batched cold reads (store/v3_pf.tl) against v2's own reads
 part 1 && [ -f tests/store/v3_pf.sh ] && { sh tests/store/v3_pf.sh || fail=1; }
+# the bloat holders WORKLOAD=cold loads send to (scripts/storage/holders.py)
+part 1 && [ -f tests/store/holders.sh ] && { sh tests/store/holders.sh || fail=1; }
 # datadir v2 import (store/v2_import.tl, datadir tool V2=1) against datadir v1; needs python3
 part 1 && [ -f tests/store/v2_import.sh ] && command -v python3 >/dev/null && { sh tests/store/v2_import.sh || fail=1; }
 part 2 && [ -f tests/store/eng_reader.sh ] && { sh tests/store/eng_reader.sh || fail=1; }

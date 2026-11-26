@@ -19,7 +19,7 @@ From source (pc_tip20.tl, handler.tl, pc_lg_nonce.tl, pc_lg_tip403_registry.tl):
 - The bench's working set is ~6k slots plus the 3M+3M nonce ring/seen maps. **The bloat (164M slots at 10 GiB, 1.68B at 100 GiB) makes the tries deeper and the store bigger; it adds almost no IO for this workload.** Rust reads 416 B/tx cold, 122 B/tx warm; disk2 ~2,300 reads/s cold. The device is not the cap at either size.
 - Protocol ceiling: the expiring-nonce ring holds 3M entries, so sustained TPS ≤ 3M / validity window = 300k tx/s at txgen's 10 s.
 
-Because the scoreboard workload is hot, the engine is also measured on a **cold-heavy workload** (senders and recipients drawn from the bloat holders) so the store design is tested where it matters.
+Because the scoreboard workload is hot, the engine is also measured on a **cold-heavy workload** (senders and recipients drawn from the bloat holders) so the store design is tested where it matters: `WORKLOAD=cold` for scripts/storage/load.sh, stage100.sh and buildbench.sh, recipients uniform over the dump's unsignable holders and senders from its signable ones (docs/engine/coldload.md).
 
 ## 3. Design
 

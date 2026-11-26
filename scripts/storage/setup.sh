@@ -26,7 +26,11 @@
 #              entry. bloat10gf (docs/REAL_STATE.md): SIZE_MIB=10240
 #              BLOAT_BALANCE=16777215, the 10 GiB dump with every balance
 #              still 3 bytes but 16.8x larger, so the load's senders never
-#              run out of fee token.
+#              run out of fee token. SIGNABLE (default 10,000, the tool's):
+#              its --signable-count, the holders derived as txgen's mnemonic
+#              accounts (signable senders; the rest, keyless, are load.sh's
+#              WORKLOAD=cold recipients), kept in counts as SIGNABLE; give a
+#              dataset made with another a name of its own (bloat10gfs).
 #   mainnet    scripts/node-replay/tempo-snap.sh KEEP=1: tempo's newest
 #              snapshot (block B) as a reth datadir (reth/) and the tempolang
 #              snapshot of B (snap.bin); zempo's legacy-import of it (zempo/);
@@ -99,7 +103,7 @@ bloat() {
   if [ ! -f "$out/state_bloat.bin" ]; then
     log "generating a $mib MiB state-bloat dump"
     "$SD/bin/tempo-xtask" generate-state-bloat --size "$mib" --out "$out/state_bloat.bin.tmp" \
-      --token 0 --token 1 --token 2 --token 3 --balance "${BLOAT_BALANCE:-1000000}" > "$SD/logs/bloat-$1.log" 2>&1
+      --token 0 --token 1 --token 2 --token 3 --balance "${BLOAT_BALANCE:-1000000}" ${SIGNABLE:+--signable-count "$SIGNABLE"} > "$SD/logs/bloat-$1.log" 2>&1
     mv "$out/state_bloat.bin.tmp" "$out/state_bloat.bin"
   fi
   e=$(dump_entries "$out/state_bloat.bin")
@@ -107,6 +111,7 @@ bloat() {
   s=$(jq '[.alloc[] | (.storage // {}) | length] | add' "$out/genesis.json")
   b=$(stat -c %s "$out/state_bloat.bin")
   printf 'ACCOUNTS=%s\nSLOTS=%s\nENTRIES=%s\nDUMP_BYTES=%s\nSTATE_BYTES=%s\nBLOCK=0\n' "$a" $((s + e)) "$e" "$b" "$b" > "$out/counts"
+  [ -z "${SIGNABLE:-}" ] || echo "SIGNABLE=$SIGNABLE" >> "$out/counts"
   cat "$out/counts" >&2
 }
 

@@ -39,6 +39,9 @@
 # WARM more transfers go first in the same feed (the same signed sequence,
 # so protocol nonces stay contiguous); the blocks holding them are not
 # measured.
+# WORKLOAD=cold: recipients drawn uniformly from the dump's unsignable bloat
+# holders, as load.sh's WORKLOAD=cold (scripts/storage/holders.py), metrics
+# under axis coldbuild; ACCOUNTS_TX senders at most the dataset's SIGNABLE.
 # Env: COUNT (80000), WARM (40000; WARM + COUNT at most 130,000: the
 #   mempool holds 131,072), NONCE (protocol), FEED (file), CHUNK, BACKLOG,
 #   TPS, SEED (1),
@@ -72,12 +75,29 @@ nd=$(impl_lone_devnet "$ds" "$SD/logs/buildbench-$ds")
 chain=$(jq -r .config.chainId "$nd/genesis.json")
 P=$SD/src/tempo/contrib/bench/txgen/presets/tip20
 [ -d "$P" ] || sb_die "buildbench: no txgen presets at $P (scripts/storage/setup.sh bin)"
-spec=$SD/buildbench/spec-$NONCE-$chain.yml
+WORKLOAD=${WORKLOAD:-hot}; ax=build; wl=
+case $WORKLOAD in
+hot) ;;
+cold)
+  ax=coldbuild; wl=-cold
+  sb_counts "$SD/$ds"; sg=${SIGNABLE:-10000}
+  [ "$ACC" -le "$sg" ] || sb_die "buildbench: WORKLOAD=cold: ACCOUNTS_TX=$ACC over the dump's $sg signable holders"
+  [ -f "$SD/$ds/state_bloat.bin" ] || sb_die "buildbench: WORKLOAD=cold needs the dataset's dump ($SD/$ds/state_bloat.bin)"
+  hv=$(python3 -I "$SB_ROOT/scripts/storage/holders.py" "$SD/$ds/state_bloat.bin" "$sg") || sb_die "buildbench: no holders in $SD/$ds/state_bloat.bin"
+  eval "$hv" ;;
+*) sb_die "buildbench: WORKLOAD is hot or cold" ;;
+esac
+spec=$SD/buildbench/spec-$NONCE-$chain$wl.yml
 {
   echo "include:"
   for f in base recipient-users fee-token-pathusd auth-direct nonce-$NONCE; do echo "  - $P/$f.yml"; done
   echo "merge:"; echo "  chain_id: $chain"
-  if [ "$NONCE" = expiring ]; then printf '  templates:\n    tip20_transfer:\n      valid_for_secs: 30\n'; fi
+  if [ -n "$wl" ]; then
+    printf '  address_pools:\n    bloat_holders:\n      fast:\n        seed: "test test test test test test test test test test test junk"\n        range:\n          - %s\n          - %s\n' "$sg" "$HOLDERS"
+  fi
+  if [ "$NONCE" = expiring ] || [ -n "$wl" ]; then printf '  templates:\n    tip20_transfer:\n'; fi
+  if [ "$NONCE" = expiring ]; then printf '      valid_for_secs: 30\n'; fi
+  if [ -n "$wl" ]; then printf '      call:\n        args:\n          - address_pool:\n              pool: bloat_holders\n              select: random\n          - 1\n'; fi
 } > "$spec"
 export TXGEN_ACCOUNTS=$ACC
 TXGEN_TIP20_TOKENS='["0x20c0000000000000000000000000000000000000","0x20c0000000000000000000000000000000000001","0x20c0000000000000000000000000000000000002","0x20c0000000000000000000000000000000000003"]'
@@ -90,7 +110,7 @@ gen() { # gen OUT N SEED: N signed transfers, txgen's records in OUT.ndjson, one
   [ "$(wc -l < "$1")" = "$2" ] || sb_die "buildbench: txgen wrote $(wc -l < "$1") of $2"
 }
 [ $((WARM + COUNT)) -le 130000 ] || sb_die "buildbench: WARM + COUNT over the mempool's 131,072"
-fixed=$SD/buildbench/tx-protocol-$chain-$ACC-$SEED-$((WARM + COUNT))
+fixed=$SD/buildbench/tx-protocol-$chain-$ACC-$SEED-$((WARM + COUNT))$wl
 if [ "$NONCE" = protocol ] && [ ! -s "$fixed.ndjson" ]; then gen "$fixed" $((WARM + COUNT)) "$SEED"; fi
 # the node cgroup's CPU us so far (empty without one)
 cgu() { [ -n "$SB_CG" ] && awk '$1 == "usage_usec" { print $2 }' "$SB_CG/cpu.stat" 2> /dev/null || echo; }
@@ -203,11 +223,11 @@ while [ $r -lt "$ROUNDS" ]; do
   [ "$ia" -gt 0 ] && [ -n "$rb1" ] && { echo "read_b_per_tx $(( (rb1 - rb0) / ia ))"; echo "node_cpu_us_per_tx $(( (cu1 - cu0) / ia ))"; } >> "$out/sum" || :
   while read -r m v; do
     case $m in *_ms*|wall_ms) u=ms ;; *_us_*) u=us ;; read_b_*) u=B ;; *) u=1 ;; esac
-    sb_emit build "$impl" "$ds" "$m" "$v" "$u"
+    sb_emit $ax "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum"
-  sb_emit build "$impl" "$ds" nonce_expiring "$([ "$NONCE" = expiring ] && echo 1 || echo 0)" bool
-  sb_emit build "$impl" "$ds" feed_rpc "$([ "$FEED" = rpc ] && echo 1 || echo 0)" bool
-  sb_emit build "$impl" "$ds" cpu_ms "$SB_CPU_MS" ms
-  sb_emit build "$impl" "$ds" oom "$SB_OOM" bool
+  sb_emit $ax "$impl" "$ds" nonce_expiring "$([ "$NONCE" = expiring ] && echo 1 || echo 0)" bool
+  sb_emit $ax "$impl" "$ds" feed_rpc "$([ "$FEED" = rpc ] && echo 1 || echo 0)" bool
+  sb_emit $ax "$impl" "$ds" cpu_ms "$SB_CPU_MS" ms
+  sb_emit $ax "$impl" "$ds" oom "$SB_OOM" bool
   echo "RESULT buildbench round=$r impl=$impl ds=$ds nonce=$NONCE feed=$FEED $(tr '\n' ' ' < "$out/sum")log=$log"
 done
