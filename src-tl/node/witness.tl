@@ -260,13 +260,14 @@ fn wt_child() -> u64 {
 }
 
 // Header length of a list whose payload is n bytes.
-fn wt_hl(n: u64) -> u64 {
+@total fn wt_hl(n: u64) -> u64 {
     if n < 56 {
         return 1;
     }
+    // a u64 has at most 8 bytes: t reaches 0 by k = 9
     let k = 1;
     let t = n;
-    while t > 0 fuel 9 {
+    while k < 10 && t > 0 fuel 9 {
         k = k + 1;
         t = t / 256;
     }
