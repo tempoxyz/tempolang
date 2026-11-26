@@ -2527,11 +2527,15 @@ sealed IntrOk = hd_intr_ok;
         hd_rpc_mw_once();
         w_copy(hd_rpc_mw, maxw);
     }
-    if hd_resolve_token(tx, sender, maxw) != IF_OK {
+    let ftr = 0;
+    if HD_FT == 1 {
+        ftr = hd_ftf_resolve(tx, sender, maxw);   // node/handler_ft.tl: 0 not taken
+    }
+    if ftr == 0 && hd_resolve_token(tx, sender, maxw) != IF_OK {
         return hd_tx_drop(txj, hd_inv(13));
     }
     hd_fc_ty = TxType.Tempo;
-    if hd_fee_check(maxw) != IF_OK {
+    if ftr == 2 || (ftr == 0 && hd_fee_check(maxw) != IF_OK) {
         return hd_tx_drop(txj, hd_inv(31));
     }
     if hd_rpc == 1 {
@@ -2642,7 +2646,14 @@ sealed IntrOk = hd_intr_ok;
     if hd_rpc == 1 {
         w_zero(coll);
     }
-    if hd_aa_collect(cok, coll) != 0 {
+    let ftc = 2;
+    if HD_FT == 1 {
+        ftc = hd_ftf_pre(cok, coll);          // node/handler_ft.tl: 2 not taken
+    }
+    if ftc == 2 {
+        ftc = hd_aa_collect(cok, coll);
+    }
+    if ftc != 0 {
         return hd_tx_drop(txj, hd_inv(19));
     }
     // apply_key_authorization: after fee collection, outside the batch
@@ -2826,7 +2837,13 @@ sealed IntrOk = hd_intr_ok;
     }
     let actual: AmountW = hd_xw(5);
     hd_spend(actual, used, price);
-    hd_fee_post(actual, coll, env);
+    let ftp = 1;
+    if HD_FT == 1 {
+        ftp = hd_ftf_post(actual, coll, env);   // node/handler_ft.tl: 1 not taken
+    }
+    if ftp != 0 {
+        hd_fee_post(actual, coll, env);
+    }
     lg_sync();
     hd_tx_close(txj);
     if_success = st == EV_OK;
