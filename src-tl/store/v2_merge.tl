@@ -1224,3 +1224,14 @@ fn v2g_adopt() -> u64 {
     return 0;
 }
 
+
+// v2e_reserve for a reader that reads the pages alone (r3's workers under
+// given roots, store/v3_r3p.tl): only the generation is pinned, so the
+// delta ring reuses the layers' bytes as if it did not exist.
+fn v2e_reserve_gen() -> u64 {
+    let slot = v2e_reserve();
+    if slot != 0 {
+        v2l_pin_set(slot - 1, 0, 0);
+    }
+    return slot;
+}

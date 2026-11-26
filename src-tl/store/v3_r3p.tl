@@ -166,7 +166,33 @@ fn v3p_hold() -> u64 {
     return v3p_node_out(mpt_sl(s, V2_SE, 32, 32), v2_s_lcp(s), mpt_sl(s, V2_SE, 0, 32), out);
 }
 
+// Under given roots (store/v2_wal.tl v2_given_begin) v2's summaries are the
+// pages' state, not the delta layers': every answer then reads the pages
+// alone (v2l_off), a state at or after r3's base whose summaries and leaves
+// agree. r3 is told every write of the layers above them (at its start:
+// node/state_disk3_r3.tl d3s_catchup), so it never asks about a prefix the
+// layers changed.
 @span(owner, 32, key, 32, out, R3_SB) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+    let off0 = v2l_off;
+    if v2g_on == 1 {
+        v2l_off = 1;
+    }
+    let k = v3p_sum1(st, owner, key, d, out);
+    v2l_off = off0;
+    return k;
+}
+
+@span(owner, 32, key, 32, buf, V3P_LVB) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
+    let off0 = v2l_off;
+    if v2g_on == 1 {
+        v2l_off = 1;
+    }
+    let n = v3p_leaves1(st, owner, key, d, buf, cap);
+    v2l_off = off0;
+    return n;
+}
+
+@span(owner, 32, key, 32, out, R3_SB) fn v3p_sum1(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
     v3p_hold();
     v3p_ok = 0;
     if d == 0 || d > 64 {
@@ -218,7 +244,7 @@ fn v3p_hold() -> u64 {
     return v3p_node_out(mpt_sl(s, V2_SE, 32, 32), lcp, mpt_sl(s, V2_SE, 0, 32), out);
 }
 
-@span(owner, 32, key, 32, buf, V3P_LVB) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
+@span(owner, 32, key, 32, buf, V3P_LVB) fn v3p_leaves1(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
     v3p_hold();
     let n = v3p_n;
     if v3p_ok == 0 || v3p_qst != st || v3p_qd != d || v2_eq32(bufaddr(v3p_qown), owner) == 0 || v2_eq32(bufaddr(v3p_qkey), key) == 0 {
@@ -259,3 +285,52 @@ fn v3p_hold() -> u64 {
     }
     return v3p_n_build;
 }
+
+
+// --- r3 over the pages under given roots: the layers streamed ------------------
+
+var v3p_cb: [u8; 136];
+
+// Under given roots r3 (re)starts over the pages alone (the provider reads
+// nothing else): the first n layers of this process's view (finalized ones
+// first, oldest first) streamed into r3 so its state is the pages' plus
+// those layers: per layer its accounts (a wipe as r3_delacct, a put as
+// r3_acct of its fields; an account listed for its slots alone sends
+// nothing), then its slots by hashed key (zero deletes). Each layer is a
+// block's post-state over the one before, so streaming them in order makes
+// their state. The records streamed.
+fn v3p_catchup(n: u64) -> u64 {
+    let m = 0;
+    let l = 0;
+    let b = bufaddr(v3p_cb);
+    while l < n && l < v2l_count() && l < V2L_LCAP fuel V2L_LCAP {
+        let na = v2l_na(l);
+        let q = 0;
+        while q < na && q < V2_SACAP fuel V2_SACAP {
+            let e = v2l_ae(l, q);
+            let op = pf_r64(e, V2L_AE, 208);
+            let hk = mpt_sl(e, V2L_AE, 0, 32);
+            if (op & V2_OP_WIPE) != 0 {
+                r3_delacct(hk);
+                m = wadd(m, 1);
+            }
+            if (op & V2_OP_PUT) != 0 {
+                v2_ar_out(mpt_sl(e, V2L_AE, 0, PF_AR), b);
+                r3_acct(hk, load64(b), mpt_sl(b, 136, 8, 32), mpt_sl(b, 136, 40, 32), mpt_sl(b, 136, 104, 32));
+                m = wadd(m, 1);
+            }
+            q = q + 1;
+        }
+        let ns = v2l_ns(l);
+        let i = 0;
+        while i < ns && i < V2_SSCAP fuel V2_SSCAP {
+            let r = v2l_se(l, i);
+            r3_slot(mpt_sl(r, V2_SSE, 0, 32), mpt_sl(r, V2_SSE, 32, 32), mpt_sl(r, V2_SSE, 64, 32));
+            m = wadd(m, 1);
+            i = i + 1;
+        }
+        l = l + 1;
+    }
+    return m;
+}
+

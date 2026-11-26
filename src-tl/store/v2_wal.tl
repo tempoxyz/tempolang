@@ -699,6 +699,7 @@ fn v2g_init() -> u64 {
         }
         p = p + 1;
     }
+    v2g_same();
     let q2 = 0;
     while q2 < v2_nsa && q2 < V2_SACAP fuel V2_SACAP {
         let a4 = v2_sap(q2);
@@ -707,6 +708,151 @@ fn v2g_init() -> u64 {
         }
         q2 = q2 + 1;
     }
+    return 0;
+}
+
+// Owners still unknown after the caller's records whose staged slots all
+// hold their stored values already (not wiped): their storage did not
+// change, so the stored root is exact (r3 exports no account whose storage
+// its writes left as it was, such as a delete of an absent slot).
+fn v2g_same() -> u64 {
+    let v = bufaddr(v2g_v);
+    let i = 0;
+    let it = 0;
+    while i < v2_nso && it < V2_SSCAP fuel V2_SSCAP {
+        it = it + 1;
+        let r = v2_ssp(v2_u32(0, i));
+        let j = i;
+        let same = 1;
+        let it2 = 0;
+        while j < v2_nso && it2 < V2_SSCAP fuel V2_SSCAP {
+            it2 = it2 + 1;
+            let r2 = v2_ssp(v2_u32(0, j));
+            if v2_eq32(r2, r) == 0 {
+                break;
+            }
+            if same == 1 {
+                v2g_slot_hh(r, mpt_sl(r2, V2_SSE, 32, 32), v);
+                if v2_eq32(v, mpt_sl(r2, V2_SSE, 64, 32)) == 0 {
+                    same = 0;
+                }
+            }
+            j = j + 1;
+        }
+        if j <= i {
+            return v2_halt(V2_HALT + 12);
+        }
+        let ai = v2_sa_find(r);
+        if ai == V2_NONE {
+            return v2_halt(V2_HALT + 12);
+        }
+        let a = v2_sap(ai);
+        if same == 1 && pf_r64(a, V2_SAE, 216) == 1 && pf_r64(a, V2_SAE, 224) == 1 && (pf_r64(a, V2_SAE, 64) & V2_OP_WIPE) == 0 && v2_z32(mpt_sl(a, V2_SAE, 176, 32)) == 1 {
+            if v2_acct_rec(mpt_sl(a, V2_SAE, 32, 32)) == 1 {
+                rlp_copy_from(a, V2_SAE, 176, bufaddr(v2_rec), 256, 112, 32);
+                if (pf_r8(bufaddr(v2_rec), 256, 72) & 2) == 0 {
+                    v2_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
+                }
+                v2g_srsame = wadd(v2g_srsame, 1);
+            }
+        }
+        i = j;
+    }
+    return 0;
+}
+
+var v2g_v: [u8; 32];
+var v2g_srsame: u64;              // storage roots kept: staged slots that change nothing
+var v2g_keeps: u64;
+var v2g_krefused: u64;            // keeps refused: a storage root unknown
+
+// The committed value (through the layers, kept ones too) of the slot of
+// hashed owner hk and hashed slot hs into out (zero when absent).
+@span(hk, 32, hs, 32, out, 32) fn v2g_slot_hh(hk: u64, hs: u64, out: u64) -> u64 {
+    v2_zero32(out);
+    if v2l_on() == 1 && v2l_slot(hk, hs, out) == 1 {
+        return 0;
+    }
+    let k1 = v2_k8(hk);
+    let pos = v2x_find(V2X_FS, k1, v2_k8(hs));
+    if pos == V2X_NONE {
+        return 0;
+    }
+    let e = v2x_at(V2X_FS, pos);
+    if v2x_k1(e) != k1 {
+        return 0;
+    }
+    let pg = v2_pgb(0);
+    if v2_pget(v2x_pid(e), v2x_cs(e), PF_FS, pg) == 0 {
+        return 0;
+    }
+    if pf_cmp(mpt_sl(pg, 4096, 16, 32), hk) != 1 {
+        v2_corrupt(2);
+        return 0;
+    }
+    if pf_fs_find(pg, 4096, hs, out) == PF_BAD {
+        v2_corrupt(2);
+        v2_zero32(out);
+    }
+    return 0;
+}
+
+// The staged batch kept as block's newest unfinalized layer with the
+// caller's root (as v2_finalize_given takes it, srs its storage roots) and
+// no v2_root_pending: disk3 with r3 keeps each sealed block this way
+// (node/state_disk3_r3.tl d3s_keep), and v2_finalize_kept then finalizes
+// the bottom kept layer with no root at all. Under given roots only (after
+// v2_given_settle or a given finalization: no kept segment holds summary
+// changes then, so pops and finalizations move no summary). A kept layer
+// must be exact: every storage root known (else 9, nothing kept), no wipe
+// (9, as v2_keep_root1). 0, or 8, 19 (as v2g_fill), 9, 12, 17 (not under
+// given roots).
+@span(root, 32, srs, srn) fn v2_keep_given(block: u64, root: u64, srs: u64, srn: u64) -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    if v2g_on == 0 {
+        return 17;
+    }
+    let k = v2_unfin();
+    if k >= V2U_MAX || v2_nbkt != 0 {
+        return 9;
+    }
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        if (pf_r64(v2_sap(q), V2_SAE, 64) & V2_OP_WIPE) != 0 && v2w_canary != 8 {
+            return 9;
+        }
+        q = q + 1;
+    }
+    let rc = v2g_fill(srs, srn);
+    if rc != 0 {
+        return rc;
+    }
+    let q2 = 0;
+    while q2 < v2_nsa && q2 < V2_SACAP fuel V2_SACAP {
+        let a = v2_sap(q2);
+        if pf_r64(a, V2_SAE, 216) == 1 && v2_z32(mpt_sl(a, V2_SAE, 176, 32)) == 1 {
+            v2g_krefused = wadd(v2g_krefused, 1);
+            return 9;
+        }
+        q2 = q2 + 1;
+    }
+    let n0 = v2_ubn;
+    let a0 = v2_uba;
+    let f0 = v2_ubf;
+    if v2l_append(block, root) != 0 {
+        return 9;
+    }
+    v2u_marks[3 * k] = n0;
+    v2u_marks[3 * k + 1] = a0;
+    v2u_marks[3 * k + 2] = f0;
+    v2_undo_on = 0;
+    v2_seg_base();
+    v2_pending = 0;
+    v2_abort();
+    v2u_keeps = wadd(v2u_keeps, 1);
+    v2g_keeps = wadd(v2g_keeps, 1);
     return 0;
 }
 
@@ -861,8 +1007,18 @@ fn v2_given_settle() -> u64 {
 
 // Counters: 0 given finalizations, 1 storage roots passed, 2 left
 // unknown, 3 tries dropped, 4 exports, 5 imports, 6 summaries imported,
-// 7 skipped.
+// 7 skipped, 8 kept with a given root, 9 keeps refused (a storage root
+// unknown), 10 storage roots kept for slots that change nothing.
 @total fn v2g_stat(i: u64) -> u64 {
+    if i == 8 {
+        return v2g_keeps;
+    }
+    if i == 9 {
+        return v2g_krefused;
+    }
+    if i == 10 {
+        return v2g_srsame;
+    }
     if i == 0 {
         return v2g_fins;
     }
@@ -1448,6 +1604,11 @@ fn v2w_recover() -> u64 {
 // Closed without writing (after a crash, or to reopen from the WAL).
 fn v2w_drop() -> u64 {
     v2m_stop();
+    // the retired pages were the closed store's: a reopen computes its free
+    // list from its superblock, and an entry kept from before would free a
+    // page the reopened store names again once a later merge stops naming
+    // it, under a reader pinning the generation that does (tests/store/v2g.sh)
+    v2m_nrt = 0;
     v2l_reset();
     v2wd_close();
     v2w_on = 0;

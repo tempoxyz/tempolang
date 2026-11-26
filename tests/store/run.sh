@@ -184,6 +184,8 @@ part 1 && [ -f tests/store/v2_root.sh ] && { sh tests/store/v2_root.sh ${V2_ROOT
 part 2 && [ -f tests/store/r3_dst.sh ] && { sh tests/store/r3_dst.sh ${R3_DST:-} || fail=1; }
 # r3 over disk3's provider (store/v3_r3p.tl) against v2's roots: pinned views, restarts, canaries
 part 2 && [ -f tests/store/v3_r3p.sh ] && { sh tests/store/v3_r3p.sh ${V3_R3P:-2 30} || fail=1; }
+# given roots against a model, kept with them, and r3 over the pages-only provider
+part 2 && [ -f tests/store/v2g.sh ] && { sh tests/store/v2g.sh ${V2G:-2 60} || fail=1; }
 # datadir v2's M2 path (WAL, delta layers, merger) on a real file under SIGKILL
 part 2 && [ -f tests/store/v2_kill.sh ] && { sh tests/store/v2_kill.sh ${V2_KILL:-} || fail=1; }
 # disk3's batched cold reads (store/v3_pf.tl) against v2's own reads
