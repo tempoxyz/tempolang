@@ -2708,7 +2708,7 @@ var pxs_nref: u64;
 var pxs_lbl: [u8; 64] = " parx_sched= parx_sgrp= parx_smax= parx_spin= parx_sref=";
 
 // The key word of the 20-byte address at a with flag f.
-fn imp_pxs_hash(a: u64, f: u64) -> u64 {
+@total @span(a, 20) fn imp_pxs_hash(a: u64, f: u64) -> u64 {
     let h = wmul(load64(a) ^ 0x6A09E667F3BCC908, 0x9E3779B97F4A7C15);
     h = h ^ (h >> 29);
     h = wmul(h ^ load64(a + 8), 0x9E3779B97F4A7C15);
@@ -3271,17 +3271,17 @@ fn imp_pxs_why(t: u64, snd: u64) -> u64 {
 }
 
 // The summary's TL_PX_SCHED counters (worker 0's, in tab's words from 1120).
-fn imp_px_sched_put(tab: u64) -> u64 {
+@total @span(tab, 1160) fn imp_px_sched_put(tab: u64) -> u64 {
     let s = bufaddr(pxs_lbl);
-    imp_px_put(s, 12);
+    imp_px_put(mem_sl(s, 64, 0, 12), 12);
     put_num(load64(tab + 1120));
-    imp_px_put(s + 12, 11);
+    imp_px_put(mem_sl(s, 64, 12, 11), 11);
     put_num(load64(tab + 1128));
-    imp_px_put(s + 23, 11);
+    imp_px_put(mem_sl(s, 64, 23, 11), 11);
     put_num(load64(tab + 1136));
-    imp_px_put(s + 34, 11);
+    imp_px_put(mem_sl(s, 64, 34, 11), 11);
     put_num(load64(tab + 1144));
-    imp_px_put(s + 45, 11);
+    imp_px_put(mem_sl(s, 64, 45, 11), 11);
     put_num(load64(tab + 1152));
     return 0;
 }
@@ -3505,9 +3505,7 @@ fn imp_px_init() -> u64 {
     }
     imp_px_mem = m;
     imp_px_w = w;
-    if imp_pm == 1 {
-        pm_init();
-    }
+    pm_init(imp_pm);
     // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE: zero in the committer,
     // so each worker forks a clear table
     let ht = syscall6(9, 0, 8 * PX_HTN, 3, 16418, 18446744073709551615, 0);
@@ -4777,31 +4775,9 @@ fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
     return exec_tx(t, imp_senders + k * 32, env);
 }
 
-// TL_PAR_MERGE: 1 when this parallel build's n records merge (node/handler_pm.tl
-// pm_plan), once every worker's table is in; 0 when a worker died first.
-fn imp_pm_plan(n: u64) -> u64 {
-    let i = 0;
-    while 1 fuel 18446744073709551615 {
-        let r = pm_plan(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, imp_px_w, n, imp_sys, IMP_MAX_TX, imp_skip, IMP_MAX_TX, imp_px_blocks);
-        if r != 2 {
-            return r;
-        }
-        i = i + 1;
-        if (i & 255) == 0 && imp_px_anydead() == 1 {
-            return pm_plan(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, imp_px_w, n, imp_sys, IMP_MAX_TX, imp_skip, IMP_MAX_TX, imp_px_blocks) & 1;
-        }
-        syscall6(24, 0, 0, 0, 0, 0, 0);
-    }
-    return 0;
-}
-
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if imp_pm_on == 1 {
-        imp_px_mt = 0;
-        let rm = pm_tx(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, k, env, imp_px_need, imp_senders);
-        imp_px_rb = pm_rb;
-        imp_px_rep = imp_px_rep + 1;
-        return rm;
+        return pm_tx(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, k, env, imp_px_need, imp_senders);
     }
     let h = imp_px_mem + PX_HDR * k;
     let mb = imp_px_mem;
@@ -5266,7 +5242,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     }
     imp_pm_on = 0;
     if imp_px_on == 1 && imp_pm == 1 && imp_build == 1 && imp_px_pool == 0 && imp_px_aff == 1 {
-        imp_pm_on = imp_pm_plan(n);
+        imp_pm_on = pm_plan(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, imp_px_w, n, imp_sys, IMP_MAX_TX, imp_skip, IMP_MAX_TX, imp_px_blocks);
     }
     imp_st_mark(ST_PRE);
     let seen_sys = 0;

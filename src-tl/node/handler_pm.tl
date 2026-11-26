@@ -80,7 +80,6 @@ var pm_off: u64;                 // pm_wreads: the record offset of its first wr
 var pm_ring: u64;                // pm_wreads: 1 when it read the ring pointer
 var pm_t: [u8; 128];
 var pm_sc: [u8; 336];             // pm_wmerge: a merged entry (PM_E bytes)
-var pm_rb: u64;                  // pm_tx: the record's logs bloom (0: none)
 var pm_nblk: u64;                // blocks merged
 var pm_nfall: u64;               // parallel builds left to the per-record commit
 var pm_why: u64;                 // the last reason
@@ -92,13 +91,13 @@ var pm_pus: u64;                 // merging and checking them
 var pm_lus: u64;                 // the transactions' loop (receipts)
 var pm_aus: u64;                 // writing the merged keys
 var pm_nkeys: u64;               // merged keys written
-var pm_w0: u64;
 var pm_t1: u64;
 var pm_lbl: [u8; 128] = " pm_blocks= pm_fall= pm_why= pm_cut= pm_wait_us= pm_plan_us= pm_loop_us= pm_apply_us= pm_keys=";
 
-// Before the first fork of a build's workers (node/import.tl imp_px_init).
-fn pm_init() -> u64 {
-    if pm_sh == 0 {
+// Before the first fork of a build's workers (node/import.tl imp_px_init),
+// with TL_PAR_MERGE=1 (on).
+fn pm_init(on: u64) -> u64 {
+    if on == 1 && pm_sh == 0 {
         pm_sh = nd_mmap_shared(PM_SHB);
     }
     return 0;
@@ -792,29 +791,36 @@ fn pm_bit(w: u64) -> u64 {
 }
 
 // Committer, a parallel build's workers forked (node/import.tl
-// imp_execute1): 2 while a worker's table of generation gen is not in;
-// else 1 when the block's n transactions merge (headers at mem; sys and
-// skip its system and skip flags), 0 when they take the per-record commit.
+// imp_execute1): 1 when the block's n transactions merge (headers at mem;
+// sys and skip its system and skip flags), once every worker's table of
+// generation gen is merged; 0 when they take the per-record commit (also
+// when a worker's table is not in within twice PM_WAIT_US: a dead worker,
+// whose transactions that commit then runs here).
 @span(mem, memn, sys, sysn, skip, skipn) fn pm_plan(mem: u64, memn: u64, nw: u64, n: u64, sys: u64, sysn: u64, skip: u64, skipn: u64, gen: u64) -> u64 {
     if pm_sh == 0 || nw == 0 || nw > PM_MAXW {
         return 0;
     }
-    let now = imp_now_us();
-    if pm_w0 == 0 {
-        pm_w0 = now;
-    }
     let c = pm_shg();
+    let t0 = imp_now_us();
     let w = 0;
-    while w < nw && w < PM_MAXW fuel PM_MAXW {
-        if load64(c + 2048 + 16 * w) != gen {
-            return 2;
+    let it = 0;
+    while w < nw fuel 18446744073709551615 {
+        it = wadd(it, 1);
+        if w < PM_MAXW && load64(c + 2048 + 16 * w) == gen {
+            w = w + 1;
+        } else {
+            if (it & 63) == 0 && imp_now_us() > wadd(t0, 2 * PM_WAIT_US) {
+                pm_why = 54;
+                pm_nfall = wadd(pm_nfall, 1);
+                return 0;
+            }
+            nd_yield();
         }
-        w = w + 1;
     }
-    if now >= pm_w0 {
-        pm_wus = wadd(pm_wus, now - pm_w0);
+    let now = imp_now_us();
+    if now >= t0 {
+        pm_wus = wadd(pm_wus, now - t0);
     }
-    pm_w0 = 0;
     let r = pm_plan1(mem, memn, nw, n, sys, sysn, skip, skipn);
     let t1 = imp_now_us();
     if t1 >= now {
@@ -889,11 +895,13 @@ fn pm_bit(w: u64) -> u64 {
     if ro > memn || memn - ro < rl {
         exit(70);
     }
-    pm_rb = 0;
+    imp_px_mt = 0;
+    imp_px_rep = wadd(imp_px_rep, 1);
+    imp_px_rb = 0;
     if load8(h + 54) == 1 {
         let left = memn - ro;
         if left >= wadd(rl, 256) {
-            pm_rb = wadd(mem, wadd(ro, rl));
+            imp_px_rb = wadd(mem, wadd(ro, rl));
         }
     }
     return px_rdone(mem_sl(mem, memn, ro, rl), rl, env);
