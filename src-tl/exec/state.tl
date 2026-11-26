@@ -110,6 +110,11 @@ var sx_nser: u64;
 priv var sx_shead: [u64; SX_MAXA];
 priv var sx_snext: [u64; SX_MAXS];
 priv var sx_sidx_at: u64;     // sx_sn at which sx_sidx_due next checks the whole index
+// 1 + the highest account sx_slookup chained an entry to since sx_reset
+// (which zeroes every head below it): sx_shead[i] is 0 for i >= sx_shmax,
+// since the push and the reset are the heads' only writes, so
+// sx_sidx_check walks the heads below it only.
+@range(65536) priv var sx_shmax: u64;
 
 fn sx_init() -> u64 {
     if sx_inited == 1 {
@@ -761,6 +766,9 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
             sx_ef_set(n, 0, i);
             sx_snext[n] = sx_shead[i];
             sx_shead[i] = n + 1;
+            if i >= sx_shmax {
+                sx_shmax = i + 1;
+            }
             sx_wcopy(a + 8, k);
             sx_wzero(a + 40);
             sx_wzero(a + 72);
@@ -853,7 +861,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 @effect(cachescan) @total fn sx_sidx_check() -> u64 {
     let tot = 0;
     let i = 0;
-    while i < SX_MAXA fuel SX_MAXA {
+    while i < sx_shmax && i < SX_MAXA fuel SX_MAXA {   // the heads past sx_shmax are 0
         let e1 = sx_shead[i];
         let last = SX_MAXS + 1;
         let c1 = 0;
@@ -1029,6 +1037,14 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         }
         e = e + 1;
     }
+    // every head sx_slookup set, whatever its entries say
+    let hm = sx_shmax;
+    let hi = 0;
+    while hi < hm && hi < SX_MAXA fuel SX_MAXA {
+        sx_shead[hi] = 0;
+        hi = hi + 1;
+    }
+    sx_shmax = 0;
     sx_sn = 0;
     sx_sidx_at = 64;
     sx_tclear();
