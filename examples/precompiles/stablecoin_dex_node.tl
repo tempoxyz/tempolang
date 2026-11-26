@@ -81,6 +81,16 @@
 // masked, as the reference's packed loads. Then OrderDoesNotExist for a
 // zero maker or an order_id at or past next_order_id (at least 1). Ticks
 // are int16 words, sign-extended.
+// Slice 11: getTickLevel(base, tick, isBid) (mod.rs get_price_level): the
+// book key from the base's quote token (the witness host: the base's TIP-20
+// check, its quote_token read metered), then the level, Orderbook word 2
+// (bids) or 3 (asks), a Mapping<i16, TickLevel> keyed by the tick's two
+// bytes: head (word 0's low 16 bytes) and tail read together, and before
+// T12 total_liquidity (word 1's low 16 bytes). From T12 the total is the
+// sum of remaining over the level's orders, a walk from head along each
+// order's next link, each order read in its book (read_in_book: from T8
+// its word 0 for the version, then its layout's words, as getOrder's, V2
+// without book_keys), the sum a checked u128 add (Panic(0x11)).
 ledger stablecoin_dex_node;
 
 // int16 ticks as ABI words: two's complement, sign-extended
@@ -117,9 +127,9 @@ state ol_maker: map[u128] u256;
 state ol_bid: map[u128] u256;
 state ol_tick: map[u128] u256;
 state ol_amt: map[u128] u256;
-state ol_rem: map[u128] u256;
+state ol_rem: map[u128] u128;
 state ol_prev: map[u128] u256;
-state ol_next: map[u128] u256;
+state ol_next: map[u128] u128;
 state ol_flip: map[u128] u256;
 state ol_ftick: map[u128] u256;
 state ov_maker: map[u128] u256;
@@ -128,11 +138,27 @@ state ov_tick: map[u128] u256;
 state ov_ftick: map[u128] u256;
 state ov_bidx: map[u128] u256;
 state ov_amt: map[u128] u256;
-state ov_rem: map[u128] u256;
+state ov_rem: map[u128] u128;
 state ov_prev: map[u128] u256;
-state ov_next: map[u128] u256;
+state ov_next: map[u128] u128;
 state order_k2: map[u128] bytes32;
 state order_k3: map[u128] bytes32;
+// a level of the book's bids (lvb_) or asks (lva_): head, tail and the
+// total before T12
+state lvb_head: map[bytes32][u64] u128;
+state lvb_tail: map[bytes32][u64] u128;
+state lvb_liq: map[bytes32][u64] u128;
+state lva_head: map[bytes32][u64] u128;
+state lva_tail: map[bytes32][u64] u128;
+state lva_liq: map[bytes32][u64] u128;
+// word 1's high bytes, never read: a cast beside the total makes it a
+// packed field, masked as the reference's u128 load (not a checked word)
+state lvb_lhi: map[bytes32][u64] u128;
+state lva_lhi: map[bytes32][u64] u128;
+// getTickLevel's walk: its first order, each order's next link, the total
+state lv_first: u128;
+state lv_next: u128;
+state lv_total: u128;
 // getOrder's return words
 state o_maker: u256;
 state o_tick: u256;
@@ -161,6 +187,10 @@ extern pair_key_at: bytes32;
 extern pair_quote: address;
 extern pre_t4: bool;
 extern pre_t8: bool;
+// before T12 a level keeps its total_liquidity (getTickLevel)
+extern pre_t12: bool;
+// getTickLevel's witness: the book key from the base, set by the host
+extern level_key_at: bytes32;
 
 op min_tick() {
     out = MIN_TICK_WORD;
@@ -418,6 +448,57 @@ op get_order(id: u128) rollback {
     }
 }
 
+// get_tick_level(base, tick, is_bid) (see slice 11), key the book key the
+// witness host computed; o_prev the head, o_next the tail
+op get_tick_level(base: address, tick: u64, is_bid: u64, key: bytes32) rollback {
+    if is_bid > 0 {
+        lv_first = lvb_head[key][tick];
+        o_next = lvb_tail[key][tick];
+        if pre_t12 {
+            lv_total = lvb_liq[key][tick];
+        }
+    } else {
+        lv_first = lva_head[key][tick];
+        o_next = lva_tail[key][tick];
+        if pre_t12 {
+            lv_total = lva_liq[key][tick];
+        }
+    }
+    o_prev = lv_first;
+    if pre_t12 {
+        lv_first = 0;
+    } else {
+        lv_total = 0;
+    }
+    walk v from lv_first next lv_next {
+        // the order read in its book: from T8 its version, then each word
+        // of its layout (the legacy 6, V1's 4, V2's 3), word 0 loaded again
+        out = 0;
+        if !pre_t8 {
+            let w = order_w0[v];
+            out = w / 452312848583266388373324160190187140051835877600158453279131187530910662656;
+            require out <= 2 else UnknownOrderVersion;
+        }
+        if out == 0 {
+            let w0 = ol_id[v];
+            let w1 = ol_maker[v];
+            out_key = order_k2[v];
+            let w3 = ol_amt[v];
+            o_rem = ol_rem[v];
+            lv_next = ol_next[v];
+        } else {
+            let m = ov_maker[v];
+            o_rem = ov_rem[v];
+            lv_next = ov_next[v];
+            if out == 1 {
+                out_key = order_k3[v];
+            }
+        }
+        require o_rem <= 340282366920938463463374607431768211455 - lv_total else UnderOverflow;
+        lv_total = lv_total + o_rem;
+    }
+}
+
 op withdraw(user: address, token: address, amount: u256) {
     require kept else Unreachable;
     let bal = balances[user][token];
@@ -513,3 +594,18 @@ node revert UnknownOrderVersion = host np_dex_order_version;
 node abi get_order = 0x117d4128 arg id uint128 returns out o_maker out_key out_bid o_tick int16 o_amt o_rem o_prev o_next o_flip o_ftick int16;
 node abi withdraw = 0x08fab167 caller user mut arg amount uint128;
 node emit withdraw host np_dex_wd_send;
+node slot lvb_head = 0 inner 2 field 16 16;
+node slot lvb_tail = 0 inner 2 field 0 16;
+node slot lvb_liq = 0 inner 2 word 1 field 16 16;
+node slot lvb_lhi = 0 inner 2 word 1 field 0 16 cast;
+node slot lva_head = 0 inner 3 field 16 16;
+node slot lva_tail = 0 inner 3 field 0 16;
+node slot lva_liq = 0 inner 3 word 1 field 16 16;
+node slot lva_lhi = 0 inner 3 word 1 field 0 16 cast;
+node ghost lv_first;
+node ghost lv_next;
+node ghost lv_total;
+node input level_key_at;
+node fork_before pre_t12 = T12;
+node revert UnderOverflow = panic 0x11;
+node abi get_tick_level = 0x949bc662 arg tick uint16 arg is_bid uint8 witness key = level_key_at host np_dex_lvl_key returns o_prev o_next lv_total;

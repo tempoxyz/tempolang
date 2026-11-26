@@ -2515,7 +2515,7 @@ fn g0_pf(k: u64) -> u64 {
 
 // Whether pad p lies in packed cell i's word (its slot token and word).
 fn g0_pon(p: u64, i: u64) -> u64 {
-    return g0_sp[i] != 0 && g0_sk[i] == g0_pdk[p] && src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_pdv[p]], tk_e[g0_pdv[p]]);
+    return g0_sp[i] != 0 && g0_sin[i] == 0 && g0_sk[i] == g0_pdk[p] && src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_pdv[p]], tk_e[g0_pdv[p]]);
 }
 
 // "node pad N [word K] field OFF WIDTH whole|kept;" (declaration j): bytes of
@@ -2595,7 +2595,7 @@ fn g0_pad(j: u64) -> u64 {
 fn g0_pcast(i: u64) -> u64 {
     let j = 0;
     while j < n_states fuel MAX_STATES {
-        if g0_sp[j] != 0 && g0_scast[j] != 0 && g0_sk[j] == g0_sk[i] && src_eq(tk_s[g0_sv[j]], tk_e[g0_sv[j]], tk_s[g0_sv[i]], tk_e[g0_sv[i]]) {
+        if g0_sp[j] != 0 && g0_scast[j] != 0 && g0_sk[j] == g0_sk[i] && g0_sin[j] == g0_sin[i] && src_eq(tk_s[g0_sv[j]], tk_e[g0_sv[j]], tk_s[g0_sv[i]], tk_e[g0_sv[i]]) {
             return 1;
         }
         j = j + 1;
@@ -2621,7 +2621,7 @@ fn g0_pcover(i: u64) -> u64 {
     let n = 0;
     let j = 0;
     while j < n_states fuel MAX_STATES {
-        if g0_sp[j] != 0 && g0_sk[j] == g0_sk[i] && src_eq(tk_s[g0_sv[j]], tk_e[g0_sv[j]], tk_s[g0_sv[i]], tk_e[g0_sv[i]]) {
+        if g0_sp[j] != 0 && g0_sk[j] == g0_sk[i] && g0_sin[j] == g0_sin[i] && src_eq(tk_s[g0_sv[j]], tk_e[g0_sv[j]], tk_s[g0_sv[i]], tk_e[g0_sv[i]]) {
             n = n + g0_sw[j];
         }
         j = j + 1;
@@ -4445,7 +4445,7 @@ fn g0_node() -> u64 {
             if cpair == 0 && g0_sf[i] < g0_sf[j] + g0_sw[j] && g0_sf[j] < g0_sf[i] + g0_sw[i] {
                 ov = 1;
             }
-            if pk == 1 && g0_sb[i] == 1 && g0_sb[j] == 1 && g0_svec[i] == 0 && g0_svec[j] == 0 && g0_sa[i] == 0 && g0_sa[j] == 0 && g0_sd[i] == 0 && g0_sd[j] == 0 && g0_st[i] == 0 && g0_st[j] == 0 && g0_sk[i] == g0_sk[j] && src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_sv[j]], tk_e[g0_sv[j]]) {
+            if pk == 1 && g0_sb[i] == 1 && g0_sb[j] == 1 && g0_svec[i] == 0 && g0_svec[j] == 0 && g0_sa[i] == 0 && g0_sa[j] == 0 && g0_sd[i] == 0 && g0_sd[j] == 0 && g0_st[i] == 0 && g0_st[j] == 0 && g0_sk[i] == g0_sk[j] && g0_sin[i] == g0_sin[j] && src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_sv[j]], tk_e[g0_sv[j]]) {
                 // two field cells of one slot pack into its word: the same
                 // kind and keys, their fields apart
                 if g0_sw[i] == 0 || g0_sw[j] == 0 || st_kind[i] != st_kind[j] || st_k0ty[i] != st_k0ty[j] || st_k1ty[i] != st_k1ty[j] || ov == 1 {
@@ -6626,7 +6626,7 @@ fn g0_keq(a: u64, b: u64, d: u64) -> u64 {
 
 // Whether packed cells i and j share a record word (slot token and word).
 fn g0_sameword(i: u64, j: u64) -> u64 {
-    if g0_sp[i] == 0 || g0_sp[j] == 0 || g0_sk[i] != g0_sk[j] {
+    if g0_sp[i] == 0 || g0_sp[j] == 0 || g0_sk[i] != g0_sk[j] || g0_sin[i] != g0_sin[j] {
         return 0;
     }
     return src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_sv[j]], tk_e[g0_sv[j]]);

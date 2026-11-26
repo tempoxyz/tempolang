@@ -3011,6 +3011,28 @@ fn np_dex_cp_key(a: u64) -> u64 {
     return dx_cp_pre(b + 12);
 }
 
+// The generated getTickLevel's witness (node abi get_tick_level witness key
+// = level_key_at host np_dex_lvl_key), its base at a: TIP20Token's
+// from_address (InvalidToken for an address outside the TIP-20 range), the
+// base's quote_token (slot 6, metered), then the book key into
+// level_key_at; the op reads the level and walks its orders.
+fn np_dex_lvl_key(a: u64) -> u64 {
+    dx_init();
+    dx_hp = 0;
+    let b = np_tw(45);
+    w_to_be(b, 0, a);
+    if np_is_tip20(b + 12) == 0 {
+        return dx_rev(E_INVALID_TOKEN_T20);
+    }
+    let q = dx_alloc(32);
+    let r = dx_quote_of(b + 12, q);
+    if r != NP_OK {
+        return r;
+    }
+    dx_book_key(bufaddr(tlg_stablecoin_dex_node_in_level_key_at), b + 12, q);
+    return NP_OK;
+}
+
 // createPair's push onto a book_keys of u32::MAX keys (node revert VecFull
 // = host): the reference's Fatal ("Vec is at max capacity").
 @total fn np_dex_vec_full() -> u64 {
@@ -3178,51 +3200,6 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
 
 // ---- views and the remaining entry points ---------------------------------------------
 
-// getTickLevel(base, tick, isBid) -> (head, tail, totalLiquidity).
-fn dx_view_level(base20: u64, tb: u64, is_bid: u64) -> u64 {
-    if np_is_tip20(base20) == 0 {
-        return dx_rev(E_INVALID_TOKEN_T20);
-    }
-    let q = dx_alloc(32);
-    let r = dx_quote_of(base20, q);
-    if r != NP_OK {
-        return r;
-    }
-    let key = dx_alloc(32);
-    dx_book_key(key, base20, q);
-    let bk = dx_book_new(key);
-    let lv = dx_alloc(64);
-    r = dx_lvl_read(lv, bk, tb, is_bid);
-    if r != NP_OK {
-        return r;
-    }
-    if gas_tempo >= Fork.T12 {
-        w_zero(lv + 32);
-        let id = load64(lv);
-        let o = dx_order_new();
-        while id != 0 fuel 1000000 {
-            let mark = dx_hp;
-            r = dx_oread(o, id, key);
-            if r != NP_OK {
-                return r;
-            }
-            w_add(lv + 32, lv + 32, o + 160);
-            if dx_fits128(lv + 32) == 0 {
-                return dx_overflow();
-            }
-            id = load64(o + 200);
-            dx_hp = mark;
-        }
-    }
-    let npo1 = np_o();
-    hd_zero(npo1, 96);
-    hd_put64be(npo1 + 24, load64(lv));
-    hd_put64be(npo1 + 56, load64(lv + 8));
-    w_to_be(npo1, 64, lv + 32);
-    np_out_len = 96;
-    return NP_OK;
-}
-
 // is_authorized_for_token(token, user, role) -> tlg_tip403_registry_rd_auth_out: a policy lookup
 // error (is_policy_lookup_error: T2+ PolicyNotFound or InvalidPolicyType,
 // before T2 Panic(0x11)) reads as false; other reverts propagate.
@@ -3299,16 +3276,6 @@ fn dx_cancel_stale(id: u64) -> u64 {
 // Views and entry points not in np_dex's main list; NP_NOTPC when sel is none.
 fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let a0 = dx_w();
-    if sel == 0x949bc662 {
-        // getTickLevel(base, tick, isBid)
-        if np_need(n, 3) == 0 {
-            return np_rev_empty();
-        }
-        dx_arg_i16(inp, 1);
-        let tb3 = dx_u;
-        dx_arg_bool(inp, 2);
-        return dx_view_level(np_arg_addr(inp, 0), tb3, dx_has);
-    }
     if sel == 0x928b0e7f {
         // cancelStaleOrder(orderId)
         if np_need(n, 1) == 0 {
