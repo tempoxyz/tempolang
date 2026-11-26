@@ -83,8 +83,8 @@ var kc_ka_end: u64;      //   end of the calldata
     return kc_b + 32 * k;
 }
 
-fn kc_now() -> u64 {
-    return load64(np_env + BE_TIMESTAMP);
+@total fn kc_now() -> u64 {
+    return np_now;
 }
 
 // The generated module's inputs: the block timestamp (its block_timestamp
@@ -206,7 +206,7 @@ fn kc_put_group(k32: Packed, v32: u64) -> u64 {
 
 // is_admin_key(account, key) into np_flag: the root key itself (no retired
 // roots before T14), else an active stored key with is_admin (none from T14).
-fn kc_is_admin(acct20: u64, key20: u64) -> u64 {
+@total @span(acct20, 20, key20, 20) fn kc_is_admin(acct20: u64, key20: u64) -> u64 {
     if hd_eq(key20, acct20, 20) {
         let r0 = np_retired_root(acct20);
         if r0 != NP_OK {
@@ -220,7 +220,7 @@ fn kc_is_admin(acct20: u64, key20: u64) -> u64 {
     let ks = kc_w(4);
     kc_key_slot(acct20, key20, ks);
     let v = kc_w(5);
-    let r = np_sload(np_a_kc, ks, v);
+    let r = np_sload(bufaddr(np_akc), ks, v);
     if r != NP_OK {
         return r;
     }
@@ -237,7 +237,7 @@ fn kc_is_admin(acct20: u64, key20: u64) -> u64 {
 }
 
 // ensure_admin_caller(msg_sender).
-fn kc_admin_caller(caller20: u64) -> u64 {
+@total @span(caller20, 20) fn kc_admin_caller(caller20: u64) -> u64 {
     let k = kc_w(0);
     np_u64_32(k, 4);
     let tk = kc_w(1);
@@ -275,9 +275,9 @@ fn kc_admin_caller(caller20: u64) -> u64 {
 // revert KeyAlreadyRevoked / KeyNotFound / KeyExpired. From T14 (TIP-1137)
 // the loaded copy has is_admin cleared, and update_spending_limit writes
 // that copy back.
-fn kc_active(acct20: u64, key20: u64, ks32: u64, v32: u64) -> u64 {
+@total @span(acct20, 20, key20, 20, ks32, 32, v32, 32) fn kc_active(acct20: u64, key20: u64, ks32: u64, v32: u64) -> u64 {
     kc_key_slot(acct20, key20, ks32);
-    let r = np_sload(np_a_kc, ks32, v32);
+    let r = np_sload(bufaddr(np_akc), ks32, v32);
     if r != NP_OK {
         return r;
     }
@@ -883,12 +883,13 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
 // to a word from the right, addresses one per word.
 
 var kc_s: u64;           // 16 scratch words for the scope tree
-var kc_sbase: u64;       // key_scopes[ak] base slot (32 bytes)
+var kc_sbase: u64;       // key_scopes[ak] base slot: bufaddr(kc_sbb)
+var kc_sbb: [u8; 32];
 
 @once @trusted("word k of kc_s, allocated here on first use (nd_alloc(32 * 16)); k <= 15") @span(return, 32) @pre(k <= 15) fn kc_sw(k: u64) -> u64 {
     if kc_s == 0 {
         kc_s = nd_alloc(32 * 16);
-        kc_sbase = nd_alloc(32);
+        kc_sbase = bufaddr(kc_sbb);
     }
     return kc_s + 32 * k;
 }
@@ -1425,14 +1426,14 @@ fn kc_upsert(sc: u64) -> u64 {
 }
 
 // key_scopes[ak].is_scoped.write(true).
-fn kc_set_scoped() -> u64 {
+@total fn kc_set_scoped() -> u64 {
     let v = kc_sw(5);
-    let r = np_sload(np_a_kc, kc_sbase, v);
+    let r = np_sload(bufaddr(np_akc), bufaddr(kc_sbb), v);
     if r != NP_OK {
         return r;
     }
     store8(v + 31, 1);
-    return np_sstore(np_a_kc, kc_sbase, v);
+    return np_sstore(bufaddr(np_akc), bufaddr(kc_sbb), v);
 }
 
 // set_allowed_calls(msg_sender, keyId, scopes at l).
@@ -1693,7 +1694,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
 }
 
 // remove_allowed_calls(msg_sender, keyId, target).
-fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
+@total @span(caller20, 20, key20, 20, target20, 20) fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
     let r = kc_admin_caller(caller20);
     if r != NP_OK {
         return r;
@@ -1711,9 +1712,9 @@ fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
     let ak = kc_w(14);
     kc_ak(caller20, key20, ak);
     kc_sw(0);
-    hd_map(kc_sbase, ak, 32, 2);
+    hd_map(bufaddr(kc_sbb), ak, 32, 2);
     let sv = kc_rw(0);
-    r = np_sload(np_a_kc, kc_sbase, sv);
+    r = np_sload(bufaddr(np_akc), bufaddr(kc_sbb), sv);
     if r != NP_OK {
         return r;
     }
@@ -1722,13 +1723,13 @@ fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
     }
     // targets.remove(&target): swap-and-pop
     let tl = kc_w(15);
-    kc_add(tl, kc_sbase, 1);
+    kc_add(tl, bufaddr(kc_sbb), 1);
     let tp = kc_w(16);
-    kc_add(tp, kc_sbase, 2);
+    kc_add(tp, bufaddr(kc_sbb), 2);
     let ps = kc_w(17);
     hd_map2(ps, target20, 20, tp);
     let pv = kc_w(18);
-    r = np_sload(np_a_kc, ps, pv);
+    r = np_sload(bufaddr(np_akc), ps, pv);
     if r != NP_OK {
         return r;
     }
@@ -1756,13 +1757,13 @@ fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
     let lv = kc_w(21);
     if pos - 1 != last {
         kc_add(es, d, last);
-        r = np_sload(np_a_kc, es, lv);
+        r = np_sload(bufaddr(np_akc), es, lv);
         if r != NP_OK {
             return r;
         }
         let lps = kc_w(22);
         hd_map2(lps, lv + 12, 20, tp);
-        r = np_sstore(np_a_kc, lps, pv);
+        r = np_sstore(bufaddr(np_akc), lps, pv);
         if r != NP_OK {
             return r;
         }
@@ -1770,7 +1771,7 @@ fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
         hd_zero(lcopy, 12);
         hd_copy(lcopy + 12, lv + 12, 20);
         kc_add(es, d, pos - 1);
-        r = np_sstore(np_a_kc, es, lcopy);
+        r = np_sstore(bufaddr(np_akc), es, lcopy);
         if r != NP_OK {
             return r;
         }
@@ -1778,16 +1779,16 @@ fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
     let z = kc_rw(7);
     hd_zero(z, 32);
     kc_add(es, d, last);
-    r = np_sstore(np_a_kc, es, z);
+    r = np_sstore(bufaddr(np_akc), es, z);
     if r != NP_OK {
         return r;
     }
     np_u64_32(lv, last);
-    r = np_sstore(np_a_kc, tl, lv);
+    r = np_sstore(bufaddr(np_akc), tl, lv);
     if r != NP_OK {
         return r;
     }
-    r = np_sstore(np_a_kc, ps, z);
+    r = np_sstore(bufaddr(np_akc), ps, z);
     if r != NP_OK {
         return r;
     }
