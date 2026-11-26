@@ -133,6 +133,7 @@ var st_trk_a: u64;
 var st_trk_s: u64;
 var st_trk_cn: u64;
 var st_jep: u64;      // journal epoch
+var st_nojr: u64;     // 1 while a TL_PARX worker replays the committer's log (exec/par_ahead.tl pax_follow): its writes are never undone, so neither journaled nor marked dirty
 // last account looked up and its address words
 var st_mem_a: u64;
 var st_mem_k0: u64;
@@ -1093,7 +1094,7 @@ fn st_dirty_s(s: u64) -> u64 {
 }
 
 fn st_jacct(a: u64) -> u64 {
-    if load64(a + ST_A_JEP) == st_jep {
+    if load64(a + ST_A_JEP) == st_jep || st_nojr == 1 {
         return 0;
     }
     store64(a + ST_A_JEP, st_jep);
@@ -1109,7 +1110,7 @@ fn st_jacct(a: u64) -> u64 {
 }
 
 fn st_jslot(s: u64) -> u64 {
-    if load64(s + ST_S_JEP) == st_jep {
+    if load64(s + ST_S_JEP) == st_jep || st_nojr == 1 {
         return 0;
     }
     store64(s + ST_S_JEP, st_jep);

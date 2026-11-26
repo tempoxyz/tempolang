@@ -1638,6 +1638,7 @@ fn pax_follow(g: u64) -> u64 {
             if begun == 0 {
                 pax_sbegin0();
                 begun = 1;
+                state_nojr(1);   // the log is committed, never undone: no journal, no dirty marks (store/state.tl st_nojr)
             }
             off = pax_apply(lb, off, n);
             i = 0;
@@ -1653,6 +1654,7 @@ fn pax_follow(g: u64) -> u64 {
         }
     }
     cr_ev(CR_WAPPLY, g);
+    state_nojr(0);
     pax_settle();
     return 0;
 }
@@ -1790,6 +1792,7 @@ fn pax_apply1(lb: u64, off: u64) -> u64 {
     } else if k == 4 {
         pax_set_cc(e + 16, e + 40);
     } else if k == 5 {
+        state_nojr(0);           // a destroy's WIPED mark is cleared at the commit from the journal (state.tl st_commit_one): journal the rest
         pax_destroy(e + 16);
     }
     return len;

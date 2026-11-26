@@ -1158,6 +1158,10 @@ fn ovl_ws_apply(p: u64, n: u64) -> u64 {
 // history, and the dirty marks dropped, so they never fill (a worker never
 // asks for a root, so its tries may lag its tables). 0 (the other state
 // files' stubs: 1, no workers).
+// v 1 while a TL_PARX worker replays the committer's log (exec/par_ahead.tl
+// pax_follow): store/state.tl st_nojr, no journal and no dirty marks.
+@total fn state_nojr(v: u64) -> u64 { st_nojr = v; return 0; }
+
 fn state_par_settle() -> u64 {
     sf_init();
     if st_in_block == 1 {
