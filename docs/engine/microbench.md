@@ -293,6 +293,77 @@ one at a time (ecrecover_address JIT) 32.7k-33.6k per core → ~265k/s. `ecrecov
 and docs/ARCHITECTURE.md (43.9k admitted per mempool-process CPU-second on a Hand, ≈23 µs/tx). At 100k TPS, 60 µs
 of front CPU per tx would be 6 cores, so the intake path needs its own budget.
 
+## 6. RPC intake decode
+
+### Bench box (m4-metal-large pyramid-prd-eng-w4intake-0a57, EPYC 9254, CPU 4, idle box, N=3 invocations)
+
+**This box ran at 2.5 GHz** (cpufreq showed 2,500 MHz under load with schedutil and performance alike): the same
+`ecrecover_batch_bench jit` gave 47.2 µs one at a time and 11.9-12.8 µs batched here against 28.3 and 7.1-7.2 on the M0 box,
+so every number below is ~1.7x the M0 box's. Best ns per tx of RUNS=7 passes, N=20000, the three invocations' range
+(tempolang 85448114):
+
+| stage | best ns per tx (3 runs) | x0.6 (M0-box clock, est.) |
+|---|---|---|
+| 1 HTTP head | 1,418-1,421 | ~850 |
+| 2 JSON-RPC parse | 1,647-1,660 | ~990 |
+| 3 hex decode | 2,318-2,326 | ~1,390 |
+| 4 tx hash | 637-638 | ~380 |
+| 5 decode | 728-735 | ~440 |
+| 6 signing hash; sig_parse | 1,682-1,704; 29 | ~1,010 |
+| 7 recovery: scalar; batched 8 / 64 / 256 | 49,320-49,456; 13,227-13,311 / 12,400-12,480 / 12,307-12,389 | ~29,600; ~7,400 |
+| 8 replay hash; with hd_aa's second sighash | 808-812; 2,607 | ~490 |
+| 9 answer | 776 | ~470 |
+| total 1-9, b256 | 22,372-22,460 | ~13,400 |
+| front worker phases 1+2 (rfr_stage + answer) | 9,095-9,141 | ~5,500 |
+| syscalls per request over TCP loopback (est.) | 18,170-18,543 | |
+
+Syscalls on this box are dear: 2 setsockopt 1.9 µs, epoll_wait 0.95, epoll_ctl 0.87, futex wake 0.97 (kernel
+6.8.0-151). Under txgen load (bloat10gf, ~5.3k tx/s included, validator-bound), the 32 front workers spent 74-77 µs
+CPU per included tx with 62% in the kernel, and the mempool process 136-141 µs per tx (38% JIT: scalar 0x76
+recovery and keccak; ~15% store reads through the disk2 reader), by /proc CPU per process and perf without -g.
+
+### Hosted Hand (indicative only)
+
+`scripts/engine/decode_bench.sh` (env N=20000, RUNS=7, CPU, SYS=1, TXGEN=<ndjson>; `run_box.sh` step `decode`)
+times each stage of an `eth_sendRawTransaction` on in-memory requests, per transaction, in process CPU time
+(best and median of RUNS passes over N txs, after a warm-up pass). Inputs: txgen's tip20 shape, signed in-tree by
+`drivers/node_load.tl` kind 8 (new: a 0x76 tx with one TIP-20 transfer, nonce key 2^256-1 with a drawn 64-bit
+nonce, 100 gwei fees, pathUSD fee token, 255-257 B), or txgen's own bytes with TXGEN. Requests are built as
+txgen's `bench send` sends them (captured: one call per POST, keep-alive, alloy's field order, ~700 B). The
+driver (`src-tl/drivers/engine_decode.tl`, built with the follower's sources) calls the node's own functions
+for every stage except the HTTP head, which is rh_serve's in-memory code copied line for line (rh_serve reads its
+socket, and its helpers read `rh_buf`, a span global the driver may not repoint). The driver is checked tl0:
+legacy node code (rpc_handle, rfr_stage, pl_init, pl_decode), argv and five untyped syscalls are reached through
+11 one-line `@trusted` forwarders, each a row of ARCHITECTURE.md's trusted table. It checks tx 0's decoded
+fields and sender, that the batched senders equal the scalar ones and that the staged hash is the tx hash.
+
+Hosted Hand (EPYC 9554 VM, 5 vCPUs shared with other jobs, CPU 3; *indicative only*), tempolang d8c5bf01 + this
+change, N=20000, node_load inputs (txgen's own bytes give the same within this Hand's run-to-run noise):
+
+| stage | node code | best / median ns per tx |
+|---|---|---|
+| 1 HTTP head + Content-Length + body | rh_serve's scan, rwp_upgrade, rws_try_upgrade, rwp_keep | 1,038 / 1,171 |
+| 2 JSON-RPC parse | rq_ws, rq_get ×3, rpc_params, rq_eq | 1,288 / 1,606 |
+| 3 hex decode (514 digits) | rq_hex | 1,613 / 1,640 |
+| 4 tx hash | keccak256 (JIT) | 428 / 469 |
+| 5 decode | pl_decode (+ 35-180 ns copy into pl_buf) | 608 / 663 |
+| 6 signing hash, signature | tx_sighash; sig_parse | 1,258 / 1,304; 21 / 21 |
+| 7 sender recovery | secp256k1_recover; queued + srq_flush at 8 / 64 / 256 | 36,334; 9,445 / 8,685 / 9,131 |
+| 8 replay hash | keccak(payload ‖ sender); with hd_aa's second tx_sighash | 648; 1,898 |
+| 9 answer | rj_* JSON + rh_crlf head | 588 / 841 |
+| total 1-9, batched recovery (b256) | | 16,622 / 18,043 (7,490 without recovery) |
+| pipeline 1-9 per request, hot buffers, b256 | | 18,740 / 19,251 |
+| front worker phase 1 / phases 1+2 | rfr_stage; + rpc_handle answering | 5,012 / 6,477 |
+| 100-call batches: head / phase 1 / 1+2 | | 9 / 5,576 / 8,378 |
+| syscalls per request (TCP loopback, est.) | 2 setsockopt 239, epoll_wait 134, epoll_ctl 120, futex wake 109, 3/5 of send/read 1,940 | ~2,540 |
+
+What it says: recovery dominates (36 µs scalar, as pl_admit runs it for every 0x76 tx today; ~9 µs batched here,
+7.1 on the box), and everything else is **~7.5 µs of byte loops**, close to the whole 8 µs intake target of
+ENGINE.md §4 before admission: hex 1.6, JSON 1.3, sighash 1.3 (re-encoding; done again in hd_aa's replay hash and
+in pr_classify), HTTP head 1.0 (rh_ieq at every head byte, three scans). JSON batches do not help: the head is
+per request (9 ns/tx), the rest is per call, and phase 2 re-parses the JSON. The front worker's real cost is
+~6.5 µs/tx + ~2.5 µs of syscalls, which 32 workers spend in parallel, but admission then decodes and hashes again.
+
 ## Implied budgets
 
 - **Cold reads:** per core ~200k/s on ext4/md (5.0 µs CPU each), ~300k/s raw NVMe + fixed buffers, ~341k/s

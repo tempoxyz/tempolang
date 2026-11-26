@@ -5,7 +5,7 @@
 //
 //   C <chain id> <max fee> <gas> <now> <count> <first> <valid secs>
 //     <w1559> <wproto> <w2d> <wfresh> <wexp> <wfee> <token> <fee token>
-//     [<wkey> <wsponsor>]
+//     [<wkey> <wsponsor> [<wexpfee>]]
 //   K <key, 64 hex> <address, 40 hex> <nonce> <n1> <n2> <n3> <n4> <fresh>
 //     [<access key, 64 hex> <its address, 40 hex> <access key state>]
 //   ... (one K line per sender)
@@ -19,7 +19,7 @@
 // state>]" per sender (the state only for a sender with an access key): the
 // state the next tick starts from. Transaction t has the global index
 // <first> + t: senders go round robin by it, and the kind is drawn with the
-// weights (the last two 0 when the C line leaves them out):
+// weights (the last three 0 when the C line leaves them out):
 //   0 EIP-1559 TIP-20 transfer of <token> (protocol nonce)
 //   1 0x76 (Tempo) transfer on the protocol nonce, one or two calls
 //   2 0x76 on 2D nonce key 1..4 (reused keys, nonces n1..n4)
@@ -41,6 +41,10 @@
 //     fee payer signature (over 0x78 || the fields with the sender in its
 //     place) and pays the fee in <fee token>; the sender's signature hash
 //     leaves the fee token out
+//   8 0x76 expiring nonce paying its fee in <fee token>, as txgen's tip20
+//     preset signs it (contrib/bench/txgen, nonce: expiring, fee_token:
+//     pathusd): key 2^256-1, a drawn 64-bit nonce, priority fee = max fee,
+//     valid_before now + <valid secs> (scripts/engine/decode_bench.sh)
 // A sender without an access key makes kind 6 a usage error (exit 7).
 // Every transaction transfers 1 + its global index units of <token> to
 // another sender, so no two are equal. Priority fee 0, max fee <max fee>,
@@ -81,7 +85,8 @@ var ld_now: u64;
 var ld_count: u64;
 var ld_first: u64;
 var ld_vsecs: u64;
-const LD_NKIND = 8;
+var ld_prio: u64;               // the priority fee (kind 8: max fee, else 0)
+const LD_NKIND = 9;
 var ld_w: [u64; LD_NKIND];
 // The key authorization's expiry (2100-01-01), and the gas its transaction
 // gets on top of <gas> (tempo v1.18.3 asks about 1.53M of intrinsic gas
@@ -454,7 +459,7 @@ fn ld_fields(nkey: u64, nmax: u64, nonce: u64, vb: u64, ncalls: u64) -> u64 {
 }
 
 fn ld_fields_gas(nkey: u64, nmax: u64, nonce: u64, vb: u64, ncalls: u64, gas: u64) -> u64 {
-    eu64(ld_chain); eu64(0); eu64(ld_maxfee); eu64(gas);
+    eu64(ld_chain); eu64(ld_prio); eu64(ld_maxfee); eu64(gas);
     let c = ebegin();
     let j = 0;
     while j < ncalls fuel 4 {
@@ -646,6 +651,7 @@ fn ld_parse() -> u64 {
             ld_ftok = ld_hex(20);
             ld_w[6] = ld_optnum();
             ld_w[7] = ld_optnum();
+            ld_w[8] = ld_optnum();
         } else if c == 'K' {
             if ld_n >= LD_MAXK {
                 ld_die(6);
@@ -776,6 +782,10 @@ fn main() -> u64 {
             ld_fresh[k] = ld_fresh[k] + 1;
         } else if kind == 4 {
             ld_tempo(k, to, amount, 0, 1, 0, ld_now + ld_vsecs, 0, 1);
+        } else if kind == 8 {
+            ld_prio = ld_maxfee;
+            ld_tempo(k, to, amount, 0, 1, ld_next(), ld_now + ld_vsecs, ld_ftok, 1);
+            ld_prio = 0;
         } else if kind == 5 {
             ld_tempo(k, to, amount, 0, 0, ld_nonce[k], 0, ld_ftok, 1);
             ld_nonce[k] = ld_nonce[k] + 1;

@@ -2130,6 +2130,17 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xjk_land` | patches the rel32 of the forward jcc xjk_fwd emitted at offset at (< xj_pos) in the JIT page xj_code |
 | `src-tl/crypto/x86_jit.tl` | `xjk_land5` | patches the rel32 of the forward jmp/call xjk_fwd5 emitted at offset at (< xj_pos) in the JIT page xj_code |
 | `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
+| `src-tl/drivers/engine_decode.tl` | `dbx_pl_init` | node/rpc_pool.tl's pl_init (@legacy, not checked yet): maps the pool's buffers once |
+| `src-tl/drivers/engine_decode.tl` | `dbx_pl_decode` | node/rpc_pool.tl's pl_decode (@legacy, not checked yet) of the n bytes the caller copied to pl_buf (n <= PL_BUFCAP) |
+| `src-tl/drivers/engine_decode.tl` | `dbx_rfr_stage` | node/rpc_workers.tl's rfr_stage (@legacy, not checked yet) of the request body p[0..n) the caller holds |
+| `src-tl/drivers/engine_decode.tl` | `dbx_rpc_handle` | node/rpc.tl's rpc_handle (@legacy, not checked yet) of the request body p[0..n) the caller holds |
+| `src-tl/drivers/engine_decode.tl` | `dbx_stg_hash` | bytes 16..48 of rpc_workers.tl's first staged entry (rfr_stg: 0, else the RFR_MAXB x RFR_ES-byte mapping the first rfr_stage made; halts on 0) |
+| `src-tl/drivers/engine_decode.tl` | `dbx_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte dbx_arg |
+| `src-tl/drivers/engine_decode.tl` | `dbx_getsockname` | raw syscall: getsockname(fd) into its own 16-byte dbx_sa, the length in its own 8-byte dbx_sal |
+| `src-tl/drivers/engine_decode.tl` | `dbx_epoll_create` | raw syscall: epoll_create1(0), no memory argument |
+| `src-tl/drivers/engine_decode.tl` | `dbx_epoll_ctl` | raw syscall: epoll_ctl(ep, op, fd) with its own 16-byte event dbx_ev |
+| `src-tl/drivers/engine_decode.tl` | `dbx_epoll_wait` | raw syscall: epoll_wait(ep) of one event into its own 16-byte dbx_ev, timeout 0 |
+| `src-tl/drivers/engine_decode.tl` | `dbx_futex_wake` | raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw |
 | `src-tl/drivers/gen0.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
