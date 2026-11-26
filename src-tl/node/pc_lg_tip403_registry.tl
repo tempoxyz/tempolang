@@ -77,6 +77,11 @@ const tlg_tip403_registry_N_OPS = 19;
 
 var tlg_tip403_registry_aj: [u64; 12];
 var tlg_tip403_registry_an: [u64; 12];
+var tlg_tip403_registry_mr: u64;
+var tlg_tip403_registry_mn: u64;
+var tlg_tip403_registry_mb: [u8; 128];
+var tlg_tip403_registry_mv: [u8; 128];
+var tlg_tip403_registry_mq: [u64; 8];
 
 // lang3 array arguments: for the call np_abi_ok (node/pc_abi.tl) accepted,
 // whose decoder checked every offset, length and bound (its pa_data,
@@ -3163,7 +3168,7 @@ fn tlg_tip403_registry_abuf() -> u64 {
     // Serialize the key before clearing d: d may equal k0.
     lr_zero(d);
     if tlg_tip403_registry_m != 0 {
-        let r = np_sload(b + 12, b + 32, b + 64);
+        let r = tlg_tip403_registry_sl(b + 12, b + 32, b + 64);
         if r != NP_OK {
             tlg_tip403_registry_err = r;
             return 0;
@@ -3188,7 +3193,7 @@ fn tlg_tip403_registry_abuf() -> u64 {
     w_to_be(b, 0, k0);
     hd_u64_32(b + 32, slot);
     if tlg_tip403_registry_m != 0 {
-        let r = np_sload(b + 12, b + 32, b + 64);
+        let r = tlg_tip403_registry_sl(b + 12, b + 32, b + 64);
         if r != NP_OK {
             tlg_tip403_registry_err = r;
             return 0;
@@ -3409,7 +3414,7 @@ fn tlg_tip403_registry_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip403_registry_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_a_403, sl, sl + 32);
+        let r = tlg_tip403_registry_sl(np_a_403, sl, sl + 32);
         if r != NP_OK {
             tlg_tip403_registry_err = r;
             return 0;
@@ -3658,7 +3663,7 @@ fn tlg_tip403_registry_pbuf() -> u64 {
     if tlg_tip403_registry_m != 0 && rd != 0 {
         tlg_tip403_registry_pl = 1;
         if tlg_tip403_registry_err == NP_OK {
-            let r = np_sload(np_a_403, b, b + 32);
+            let r = tlg_tip403_registry_sl(np_a_403, b, b + 32);
             if r != NP_OK {
                 tlg_tip403_registry_err = r;
             }
@@ -3775,16 +3780,22 @@ fn tlg_tip403_registry_do_is_authorized_as(x0: u64, x1: u64, x2: u64) -> u64 {
 var tlg_tip403_registry_rd_view_out: u64;
 
 fn tlg_tip403_registry_do_token_policy_id(x0: u64) -> u64 {
+    if tlg_tip403_registry_mz(x0) == 1 {
+        return tlg_tip403_registry_err;
+    }
     let a = tlg_tip403_registry_nw() + 128;
     w_from_be(a, x0, 0, 20);
     tlg_tip403_registry_m = 1;
     tlg_tip403_registry_err = NP_OK;
     tlg_tip403_registry_pl = 0;
     tlg_tip403_registry_pd = 0;
+    tlg_tip403_registry_mr = 1;
+    tlg_tip403_registry_mn = 0;
     let e = tlg_tip403_registry_token_policy_id(a);
     if e == 0 || tlg_tip403_registry_pd != 0 {
         tlg_tip403_registry_pflush();
     }
+    tlg_tip403_registry_mr = 0;
     tlg_tip403_registry_pl = 0;
     tlg_tip403_registry_pd = 0;
     tlg_tip403_registry_m = 0;
@@ -3793,7 +3804,94 @@ fn tlg_tip403_registry_do_token_policy_id(x0: u64) -> u64 {
     if tlg_tip403_registry_err != NP_OK {
         return tlg_tip403_registry_err;
     }
+    if e == 0 {
+        tlg_tip403_registry_mfill(x0);
+    }
     return tlg_tip403_registry_rev(e);
+}
+
+// The memo of token_policy_id: the token, the state generation and fork it
+// was read under, the entries its metered reads found (at most 2) with
+// their values then, and its result. A read whose entry holds another value
+// now, another generation or fork misses.
+
+fn tlg_tip403_registry_sl(a20: u64, k32: u64, out32: u64) -> u64 {
+    let r = np_sload(a20, k32, out32);
+    if r == NP_OK && tlg_tip403_registry_mr != 0 {
+        let n = tlg_tip403_registry_mn;
+        if n < 2 {
+            let b = bufaddr(tlg_tip403_registry_mb) + 64 * n;
+            hd_copy(b, a20, 20);
+            hd_copy(b + 20, k32, 32);
+        }
+        tlg_tip403_registry_mn = n + 1;
+    }
+    return r;
+}
+
+@grant(rawstate) fn tlg_tip403_registry_mfill(x0: u64) -> u64 {
+    tlg_tip403_registry_mq[0] = 0;
+    let n = tlg_tip403_registry_mn;
+    if n > 2 {
+        return 0;
+    }
+    let b = bufaddr(tlg_tip403_registry_mb);
+    let v = bufaddr(tlg_tip403_registry_mv);
+    let i = 0;
+    while i < n fuel 2 {
+        let e = hd_ent(b + 64 * i, b + 64 * i + 20);
+        if e >= SX_MAXS {
+            return 0;
+        }
+        tlg_tip403_registry_mq[4 + i] = e;
+        hd_copy(v + 32 + 32 * i, sx_ent(e) + 40, 32);
+        i = i + 1;
+    }
+    hd_copy(v, x0, 20);
+    hd_copy(v + 96, tlg_tip403_registry_nw() + 384, 32);
+    tlg_tip403_registry_mq[1] = sx_generation();
+    tlg_tip403_registry_mq[2] = gas_tempo;
+    tlg_tip403_registry_mq[3] = n;
+    tlg_tip403_registry_mq[0] = 1;
+    return 0;
+}
+
+@grant(rawstate) fn tlg_tip403_registry_mz(x0: u64) -> u64 {
+    if tlg_tip403_registry_mq[0] == 0 || tlg_tip403_registry_mq[1] != sx_generation() || tlg_tip403_registry_mq[2] != gas_tempo {
+        return 0;
+    }
+    let v = bufaddr(tlg_tip403_registry_mv);
+    if hd_eq(x0, v, 20) == 0 {
+        return 0;
+    }
+    let n = tlg_tip403_registry_mq[3];
+    let i = 0;
+    while i < n fuel 2 {
+        let e = tlg_tip403_registry_mq[4 + i];
+        if e >= SX_MAXS {
+            return 0;
+        }
+        sx_h_hit_slot(e);
+        if hd_eq(sx_ent(e) + 40, v + 32 + 32 * i, 32) == 0 {
+            tlg_tip403_registry_mq[0] = 0;
+            return 0;
+        }
+        i = i + 1;
+    }
+    let b = bufaddr(tlg_tip403_registry_mb);
+    let r = NP_OK;
+    i = 0;
+    while i < n && r == NP_OK fuel 2 {
+        r = np_sload_at(b + 64 * i, b + 64 * i + 20, tlg_tip403_registry_mq[4 + i], tlg_tip403_registry_nw() + 416);
+        i = i + 1;
+    }
+    tlg_tip403_registry_err = r;
+    if r == NP_OK {
+        hd_copy(tlg_tip403_registry_nw() + 672, v + 96, 32);
+        hd_copy(tlg_tip403_registry_nw() + 384, v + 96, 32);
+        tlg_tip403_registry_rd_view_out = load64(tlg_tip403_registry_nw() + 384);
+    }
+    return 1;
 }
 
 fn tlg_tip403_registry_do_get_policy_id_counter() -> u64 {

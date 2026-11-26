@@ -215,13 +215,21 @@ sealed Tip20Addr = np_is_tip20(a20);
 
 // SLOAD of a20 at k32 into out32 (sload_inner).
 @total @span(a20, 20, k32, 32) fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+    return np_sload_at(a20, k32, SX_MAXS, out32);
+}
+
+// np_sload of k32's entry e0, found earlier (SX_MAXS: found here).
+@total @span(a20, 20, k32, 32) fn np_sload_at(a20: u64, k32: u64, e0: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
     if np_cold_skip(a20, k32) == 1 {
         return NP_OOG;
     }
-    let e = np_ent_c(a20, k32);
+    let e = e0;
+    if e == SX_MAXS {
+        e = np_ent_c(a20, k32);
+    }
     if e >= SX_MAXS {
         rt_fatal(95); return NP_OOG;
     }
