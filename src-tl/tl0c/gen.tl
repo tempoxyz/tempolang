@@ -41,6 +41,12 @@ var r_ty: u64;
 
 var t0_g_trap: u64;
 var g_ret: u64;
+// A leaf (a function whose body, inlined bodies included, makes no call
+// and reads no calldepth()): pass 1 notes any call in t0_ncall, and pass 2
+// gives a leaf the depth check alone (t0_leaf), without the increment and
+// the epilogue's decrement: the same trap at the same depth.
+var t0_ncall: u64;
+var t0_leaf: u64;
 var l_arena: u64;
 var l_mmap: u64;
 var l_argv: u64;
@@ -167,7 +173,7 @@ var rc_save_base: u64;
         return 0;
     }
     if rc_mode == 1 {
-        let sh = 3 * n_loops;
+        let sh = n_loops;         // 2x per enclosing loop
         if sh > 30 {
             sh = 30;
         }
@@ -3502,6 +3508,7 @@ var t0_nret: u64;
             // mov rax, r11
             asm_b3(0x4c, 0x89, 0xd8);
         } else if n == S_CALLDEPTH {
+            t0_ncall = 1;
             // mov rax, r10
             asm_b3(0x4c, 0x89, 0xd0);
         } else {
@@ -3520,6 +3527,7 @@ var t0_nret: u64;
         if il_lvl != 0 {
             il_bump(0, il_lvl);
         }
+        t0_ncall = 1;
         asm_call_args(fn_label[n], na);
         if il_lvl != 0 {
             il_bump(5, il_lvl);
@@ -4106,8 +4114,11 @@ fn gen_func(i: u64) -> u64 {
     let a_labels = asm_n_labels;
     let a_fix = asm_n_fixups;
     rc_mode = 1;
+    t0_ncall = 0;
+    t0_leaf = 0;
     gen_func_body(i);
     let slots = max_slots;
+    t0_leaf = t0_ncall == 0;
     asm_len = a_len;
     asm_n_labels = a_labels;
     asm_n_fixups = a_fix;
@@ -4120,6 +4131,7 @@ fn gen_func(i: u64) -> u64 {
     if max_slots != slots {
         t0_fail(45);
     }
+    t0_leaf = 0;
     rc_clear();
     return 0;
 }
@@ -4129,6 +4141,13 @@ fn gen_func(i: u64) -> u64 {
 // hands it out; syscalls and call2 keep it): the same count and the same
 // trap as a counter in memory, without its store-to-load chain per call.
 @total fn t0_depth_guard() -> u64 {
+    if t0_leaf {
+        // a leaf: cmp r10, MAX; jae trap (depth + 1 > MAX)
+        asm_b3(0x49, 0x81, 0xfa);
+        asm_u32(ASM_MAX_DEPTH);
+        asm_jcc(CC_AE, t0_g_trap);
+        return 0;
+    }
     // inc r10; cmp r10, MAX; ja trap
     asm_b3(0x49, 0xff, 0xc2);
     asm_b3(0x49, 0x81, 0xfa);
@@ -4139,8 +4158,10 @@ fn gen_func(i: u64) -> u64 {
 
 // --depth; mov rsp, rbp; pop rbp; ret.
 @total fn t0_epilogue() -> u64 {
-    // dec r10
-    asm_b3(0x49, 0xff, 0xca);
+    if t0_leaf == 0 {
+        // dec r10
+        asm_b3(0x49, 0xff, 0xca);
+    }
     asm_mov_rsp_rbp();
     asm_pop_rbp();
     asm_ret();

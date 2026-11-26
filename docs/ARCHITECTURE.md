@@ -976,9 +976,11 @@ keeps its name private to its file. Intrinsic names (the syscalls, the arena,
 `prefetch(a)` one prefetcht0 of a's line (a hint, so any address; it
 returns 0); `calldepth()` the call depth. An argument naming a global array
 or struct passes its address. The call depth lives in r10 (each prologue
-increments and checks it, each epilogue decrements it), and tl0c keeps each
-function's eight hottest locals in registers (rbx, r12-r15, r8, r9, r11),
-weighted by loop depth (a loop's condition and fuel counter count as inside
+increments and checks it, each epilogue decrements it; a leaf, a function
+whose body makes no call and reads no calldepth(), only compares it: the
+same trap at the same depth), and tl0c keeps each function's eight hottest
+locals in registers (rbx, r12-r15, r8, r9, r11), each access weighted 2x
+per enclosing loop (a loop's condition and fuel counter count as inside
 it), and the adc/sbb carry in r11. It inlines small functions
 (`src-tl/tl0c/gen.tl`, inlining): a body of at most 128 tokens, or 256 at a
 call inside a loop (calls it inlines included), is compiled again at the
