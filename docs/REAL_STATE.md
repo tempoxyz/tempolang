@@ -3429,3 +3429,35 @@ is a guide, not a cost. In a full block of 13,889 transfers:
   at 11.4 us a transaction where a loaded block costs ~77 (the expiring-nonce
   precompile, intake on the validator thread, txgen on the host; "Build
   bench" above).
+
+## Disk2 datadir reads from a read-only mapping: neutral (2026-11-25, not landed)
+
+A bloat10gf profile of main a6197a6a's disk2 (9,180 cold) put `v2_slot` at
+15.5% of the validator thread. Its page get was 7.1%: `pread` 2.9%, the
+checksum of a page read from the device 2.2%, and the 4 KiB copy out of
+the page cache 1.9%. The change (branch `wip/v2core-mmap`, fee5f00b) maps
+the datadir file shared and read-only at open (store/v2_file.tl
+`v2d_map`, 4 TiB of NORESERVE address space). A read below the size this
+process last saw becomes a copy from the mapping; any other read still
+uses `pread`. The state_disk2 DST, v2_dst and v2_kill pass with it. One
+smoke run gave 10,416 cold.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+97ccae6a, B the same plus the mapping:
+
+| Arm | cold tx/s | warm tx/s |
+|---|---|---|
+| Rust tempo | 30,577 [29,768-30,666] | 29,334 [28,720-30,733] |
+| disk2 A (main 97ccae6a) | 9,597 [9,475-9,647] | 9,545 [9,526-9,574] |
+| disk2 B (+ mapped reads) | 9,655 [9,637-9,705] | 9,555 [9,471-9,858] |
+
+- Cold +0.6% and warm +0.1% at the medians, with overlapping ranges in
+  both phases (A's best cold run, 9,647, is above B's worst, 9,637), so it
+  was not landed. The smoke's 10,416 was one run.
+- `pread` of a page that is already in the kernel's page cache costs
+  about what the copy from a mapping does. The checksum and the copy into
+  the caller's buffer remain.
+- Load averages (1 min) at the start: A 11.99, 8.28, 17.91; B 6.66, 15.06,
+  7.10; Rust 11.07, 7.49, 11.44.
