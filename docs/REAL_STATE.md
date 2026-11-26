@@ -3646,3 +3646,62 @@ as well as the 3,000,000-entry ring and its seen set): the load stopped at
 its 4M-slot cap after 2,255 ms, so it never answered a read. Holding the
 owner whole would need over 1 GiB and a multi-second load; the ring and the
 seen set alone are the bounded part (branch `wip/v2core-nring`).
+
+## Disk2 resident expiring-nonce ring and seen set: bench mode B (2026-11-26, branch not landed)
+
+v2-core's `wip/v2core-nring` (40217551, on main ba7401db,
+node/state_disk2_hot.tl) holds the expiring-nonce precompile's ring and
+seen set resident: read from the owner's pages when the store opens, and
+answers record-table misses on ring[ptr] and seen[ring[ptr]] from them.
+Measured with the build bench's mode B (`NONCE=expiring`, file feed),
+the step that isolates the expiring nonces ("Build bench to load" above).
+Thread: https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+dev-georgios, bloat10gf, disk2 bundles of ba7401db and 40217551 (validators
+built with `STATE_FILES=disk2`), `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+`TL_SPEC=0`, under `flock ~/rsb/heavy.lock`, rotated B N N B B N, then one
+profiled round each. The host was much busier than for "Build bench to
+load": load averages 25-29 at every start (another user's `res` jobs on
+CPUs 16-31), so main's B ran ~124 us/tx here against 67.5 there. Compare
+the arms with each other, not with the earlier table.
+
+| Arm | exec us/tx (3 rounds) | median | txs/block | build us/tx | disk read B/tx | node CPU us/tx |
+|---|---|---|---|---|---|---|
+| main ba7401db | 124.3, 124.1, 134.9 | 124.3 | 2,113 | 161.1 | 17,921-18,110 | 581-616 |
+| + resident ring/seen (40217551) | 109.3, 109.2, 109.5 | 109.3 | 2,344 | 143.8 | 451-458 | 533 |
+
+- **Execution -12% (-15 us/tx), build -11%, blocks +11%.** No overlap: the
+  branch's three rounds are 109.2-109.5, main's 124.1-134.9.
+- **The reads are gone from disk:** 18 KB to ~450 B read per transaction.
+- **The store opens 11 s slower:** `node: state file ... ok` 1.5 s on main,
+  12.5-13.5 s with the branch (`state_disk2: nonce ring 3000000 seen 3000000
+  ms 10,944-11,892`: the two passes over the owner's pages). Every start
+  and restart pays it.
+
+Main thread profile (perf -g at 499 Hz on CPUs 0-7, ~8 s of one round each,
+from the third full block, symbols from `tlc build0 syms` of each bundle's
+source), per included transaction:
+
+| Main thread, us per transaction | main | branch | change |
+|---|---|---|---|
+| Total | 168.6 | 136.0 | -32.6 |
+| Execution (imp_execute1) | 109.4 | 75.8 | -33.6 |
+| the nonce precompile (tlg_nonce check_and_mark) | 32.3 | 10.5 | -21.8 |
+| store slot reads (v2_slot), all phases | 32.2 | 7.8 | -24.4 |
+| the write batch's root-ahead (tp_bat_flush) | 30.9 | 28.1 | -2.8 |
+| the block's root (st_persist_root) | 19.6 | 16.9 | -2.7 |
+| Selection (pr_select) | 18.9 | 16.7 | -2.2 |
+| Classification (pr_classify), more arrivals per block | 4.9 | 10.5 | +5.5 |
+
+- What is left of the nonce precompile (10.5) is mostly the new hash's
+  seen slot, which the branch still sends to the store (absent; ~7.8 us of
+  v2_slot remain) and the resident table's own lookups (sd2h_hint 2.4,
+  v2q_get 0.6). Root-ahead on the thread (~28 us) is now the largest piece
+  of execution, then the block's root (~17): M3's.
+- Not run: load.sh per arm (the host was too busy for the load's numbers
+  to mean much; v2-core's own plan14 load rounds cover it).
+
+```
+~/rsb/nr/series.sh   # bundles ~/rsb/nr/{base,nring}.bundle, run.sh nb{B,N}<i> NONCE=expiring TL_FRONT_DEC=<bundle>, prof npB/npN
+python3 -I ~/rsb/dec/phase.py ~/rsb/nr/<arm>.syms ~/rsb/dec/prof-np<B|N>/perf.data <pid> <txs> 0
+```
