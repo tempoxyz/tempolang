@@ -29,8 +29,8 @@ ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
 bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
 D=tests/node/val_full
 # VF / V3: validators already built (STATE_FILES=full / disk3) to use instead
-if [ -n "\${VF:-}" ]; then cp "$VF" "$W/vf"; else STATE_FILES=full nice sh scripts/node-devnet/build-validator.sh seed/tlc "$W/vf" > /dev/null; fi
-if [ -n "\${V3:-}" ]; then cp "$V3" "$W/v3"; else STATE_FILES=disk3 nice sh scripts/node-devnet/build-validator.sh seed/tlc "$W/v3" > /dev/null; fi
+if [ -n "${VF:-}" ]; then cp "$VF" "$W/vf"; else STATE_FILES=full nice sh scripts/node-devnet/build-validator.sh seed/tlc "$W/vf" > /dev/null; fi
+if [ -n "${V3:-}" ]; then cp "$V3" "$W/v3"; else STATE_FILES=disk3 nice sh scripts/node-devnet/build-validator.sh seed/tlc "$W/v3" > /dev/null; fi
 V2=1 nice sh scripts/harness/build-datadir.sh "$W/dt2" > /dev/null
 gzip -dc $D/devnet200.txt.gz > "$W/in.txt"
 gzip -dc $D/genesis.json.gz > "$W/genesis.json"
@@ -47,15 +47,17 @@ PF=$((P + 1)); P3=$((P + 2)); RF=$((P + 3)); R3=$((P + 4))
 { echo "H $RF"; cat "$W/in.txt"; } > "$W/in_full.txt"
 { echo "H $R3"; awk -v f="F $W/a.v2" '/^B 1 /{print f} {print}' "$W/in.txt"; } > "$W/in_d3.txt"
 KEY=$(cat $D/signing.key.hex)
-TL_SPLITVAL=1 "$W/vf" $PF "$KEY" $D/signing.share "$W/genesis.json" 90 < "$W/in_full.txt" > "$W/full.out" 2> "$W/full.err" & PIDS+=($!)
-TL_SPLITVAL=1 TL_V3_RT_MIB=64 "$W/v3" $P3 "$KEY" $D/signing.share "$W/genesis.json" 90 < "$W/in_d3.txt" > "$W/d3.out" 2> "$W/d3.err" & PIDS+=($!)
-rpc() { curl -sf -m 5 -X POST -H 'content-type: application/json' --data "$2" "http://127.0.0.1:$1"; }
+# each with its own journal (a disk validator's store is anchored by the
+# block store the journal keeps: val_glue.tl vg_store_replay)
+TL_SPLITVAL=1 "$W/vf" $PF "$KEY" $D/signing.share "$W/genesis.json" 300 "$W/jf" < "$W/in_full.txt" > "$W/full.out" 2> "$W/full.err" & PIDS+=($!)
+TL_SPLITVAL=1 TL_V3_RT_MIB=64 "$W/v3" $P3 "$KEY" $D/signing.share "$W/genesis.json" 300 "$W/j3" < "$W/in_d3.txt" > "$W/d3.out" 2> "$W/d3.err" & PIDS+=($!)
+rpc() { curl -s -m 5 -X POST -H 'content-type: application/json' --data "$2" "http://127.0.0.1:$1"; }
 head_of() { rpc "$1" '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' 2> /dev/null | jq -r '.result // empty' 2> /dev/null || :; }
 for port in $RF $R3; do
   t=0; while [ "$(head_of $port)" != 0xc8 ] && [ $t -lt 600 ]; do sleep 0.2; t=$((t + 1)); done
 done
-[ "$(head_of $RF)" = 0xc8 ] && [ "$(head_of $R3)" = 0xc8 ] && ok "both answer at block 200" || { bad "heads: full $(head_of $RF) disk3 $(head_of $R3)"; tail -5 "$W/d3.out" "$W/d3.err"; exit 1; }
-grep -q 'caught up to 200' "$W/d3.out" && ok "disk3 caught up to 200 over the store" || bad "disk3 catch-up: $(grep '^node:' "$W/d3.out" | tail -2 | tr '\n' ' ')"
+[ "$(head_of $RF)" = 0xc8 ] && [ "$(head_of $R3)" = 0xc8 ] && ok "both answer at block 200" || { bad "heads: full $(head_of $RF) disk3 $(head_of $R3)"; tail -n 5 "$W/d3.out" "$W/d3.err"; exit 1; }
+grep -q 'caught up to 200' "$W/d3.out" && ok "disk3 caught up to 200 over the store" || bad "disk3 catch-up: $(grep '^node:' "$W/d3.out" | tail -n 2 | tr '\n' ' ')"
 MN="test test test test test test test test test test test junk"
 PATHUSD=0x20c0000000000000000000000000000000000000
 q() { # method params -> both answers alike
@@ -97,8 +99,8 @@ for t in "${txs[@]}"; do q eth_sendRawTransaction "[\"$t\"]" || sbad=$((sbad + 1
 sleep 1
 q txpool_status '[]' && ok "txpool_status alike ($(rpc $R3 '{"jsonrpc":"2.0","id":1,"method":"txpool_status","params":[]}' | jq -c .result))" || bad "txpool_status differs"
 grep -q 'exit 93\|forked process wrote' "$W/d3.out" "$W/d3.err" && bad "disk3: a forked writer" || ok "disk3: no forked writer"
-kill -0 "${PIDS[1]}" 2> /dev/null && ok "disk3 validator still running" || bad "disk3 validator gone: $(tail -3 "$W/d3.err" | tr '\n' ' ')"
-grep -a 'mpool busy\|spv blk' "$W/d3.err" | tail -2 > "$W/spv.lines" || :
-[ -s "$W/spv.lines" ] && echo "     $(tail -1 "$W/spv.lines" | cut -c1-200)"
+kill -0 "${PIDS[1]}" 2> /dev/null && ok "disk3 validator still running" || bad "disk3 validator gone: $(tail -n 3 "$W/d3.err" | tr '\n' ' ')"
+grep -a 'mpool busy\|spv blk' "$W/d3.err" | tail -n 2 > "$W/spv.lines" || :
+[ -s "$W/spv.lines" ] && echo "     $(tail -n 1 "$W/spv.lines" | cut -c1-200)"
 echo "split_smoke: $PASS passed, $FAIL failed"
 [ $FAIL = 0 ]
