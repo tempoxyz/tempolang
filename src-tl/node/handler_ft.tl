@@ -394,6 +394,15 @@ var hd_ftf_ef: u64;   // entry: balances[fee manager] in the fee token
 // (128..160, 160..192) and collected_fees[coinbase] (192..224).
 const HD_FTF_BYTES = 256;
 var hd_ftf_b: u64;
+var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or inferred)
+
+@span(return, 32) fn hd_ftc_named() -> u64 {
+    if hd_ftf_t == 0 {
+        hd_ftf_t = nd_alloc(32);
+    }
+    if hd_ftf_t == 0 { exit(99); }
+    return hd_ftf_t;
+}
 
 @span(return, HD_FTF_BYTES) fn hd_ftfb() -> u64 {
     if hd_ftf_b == 0 {
@@ -441,37 +450,51 @@ var hd_ftf_b: u64;
     if px_rec != 0 || hd_rpc != 0 || HD_FCDEBUG != 0 || gas_tempo < Fork.T9 {
         return 0;
     }
-    if pool_p(fld(pool_v(tx), T_FEE_TOKEN)) != 0 {
-        return 0;                    // the transaction names its fee token
+    // a fee token the transaction names (txgen's tip20 preset: pathUSD) is
+    // the fee token, with no other read (hd_resolve_token's first case);
+    // hd_fee_check then reads its currency only when max_fee != 0
+    let ft = fld(pool_v(tx), T_FEE_TOKEN);
+    let named = pool_p(ft) != 0;
+    if named && (pool_l(ft) != 20 || w_is_zero(maxw)) {
+        return 0;
     }
     if hd_eq(hd_fpay(), sender20, 20) == 0 {
         return 0;                    // sponsored
     }
     hd_fr_n = 0;
     hd_calls_of(tx);
-    if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 {
-        return 0;
-    }
-    let sel = hd_sel(0);
-    if sel != 0xa9059cbb && sel != 0x95777d59 {
-        return 0;                    // not transfer / transferWithMemo
-    }
-    let to = hd_cto_at(0);
-    if hd_is_tip20(to) == 0 {
-        return 0;
-    }
     let b = hd_ftfb();
     let k = b + 64;
     let v = b + 96;
-    // the stored user preference: none
-    hd_map(k, hd_fpay(), 20, HD_FM_USER);
-    let eu = hd_ftf_ent(hd_afm(), k);
-    hd_ftf_be(eu, v);
-    if hd_iszero(v, 32) == 0 {
-        return 0;
+    let to = hd_ftc_named();
+    if named {
+        hd_copy(to, pool_span(ft, 20), 20);
+        if hd_is_tip20(to) == 0 {
+            return 0;                // FeeTokenNotTip20: generically
+        }
+    } else {
+        if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 {
+            return 0;
+        }
+        let sel = hd_sel(0);
+        if sel != 0xa9059cbb && sel != 0x95777d59 {
+            return 0;                // not transfer / transferWithMemo
+        }
+        hd_copy(to, hd_cto_at(0), 20);
+        if hd_is_tip20(to) == 0 {
+            return 0;
+        }
+        // the stored user preference: none
+        hd_map(k, hd_fpay(), 20, HD_FM_USER);
+        let eu = hd_ftf_ent(hd_afm(), k);
+        hd_ftf_be(eu, v);
+        if hd_iszero(v, 32) == 0 {
+            return 0;
+        }
     }
-    // the called token is a USD TIP-20 (hd_usd: the short form, 2 * 3 in
-    // its last byte, "USD"); hd_fee_check's second read finds it warm
+    // the fee token is a USD TIP-20 (hd_usd: the short form, 2 * 3 in its
+    // last byte, "USD"); for an inferred token hd_fee_check's second read
+    // finds it warm
     hd_ftc_tok(to);
     let ec = hd_ftc_get(HD_FTC_CUR);
     if ec < SX_MAXS {

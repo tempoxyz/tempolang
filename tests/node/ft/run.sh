@@ -4,7 +4,8 @@
 # the generic handler builds and verifies.
 #  1. the offline builder bench (scripts/node-build/bench.sh, lanes on) over
 #     txgen's tip20 shape (0x76 transfers on expiring nonces) and a mix of
-#     every bench kind, its chain then imported from genesis by a validator
+#     every bench kind and txgen's tip20 shape as the scoreboard signs it
+#     (TXG=1: the fee token named), its chain then imported from genesis by a validator
 #     built with HD_FT=0 (the generic path only), which executes every block
 #     and checks its state root: "RESULT check all_ok=1";
 #  2. tests/node/difffuzz/run.sh (random streams: transfers, fee tokens,
@@ -24,8 +25,9 @@ SRC=$(cat src-tl/drivers/node_build.tl src-tl/drivers/node_keys.tl src-tl/driver
 B=$W/bin-$SRC; mkdir -p "$B"
 HD_FT=0 sh scripts/node-devnet/build-validator.sh "$TL0C" "$B/val" > /dev/null
 fail=0
-for mix in "0 0 0 0 1" "1 1 1 1 4 1"; do
-  out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 MIX="$mix" CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { echo "ft: bench failed (MIX $mix): $out" >&2; fail=1; continue; }
+for mix in "0 0 0 0 1" "1 1 1 1 4 1" txg; do
+  txg=0; [ "$mix" = txg ] && txg=1
+  out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 MIX="$mix" TXG=$txg CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { echo "ft: bench failed (MIX $mix): $out" >&2; fail=1; continue; }
   echo "$out" | grep '^RESULT check' | sed "s/^/ft: MIX $mix: /"
   echo "$out" | grep -q '^RESULT check all_ok=1' || fail=1
 done

@@ -42,7 +42,12 @@
 #      wfee, default "1": EIP-1559 transfers; "0 0 0 0 1": 0x76 transfers on
 #      expiring nonces, txgen's tip20 preset), VALID (valid_before in s,
 #      default 3600; the default genesis's timestamp is 0, and an expiring
-#      nonce must be valid at most 300 s ahead from T11, 30 before: 25)
+#      nonce must be valid at most 300 s ahead from T11, 30 before: 25),
+#      TXG (1: txgen's tip20 preset as the scoreboard signs it, node_load's
+#      kind 8: 0x76 on expiring nonces with a drawn nonce, priority fee =
+#      max fee, the fee token pathUSD named in the transaction, the
+#      transfers' token pathUSD or AlphaUSD by signing group; MIX is then
+#      ignored)
 set -eu
 R=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$R"
@@ -50,7 +55,8 @@ ACCOUNTS=${ACCOUNTS:-40000}; PER=${PER:-4}; BMS=${BMS:-500}; FEED=${FEED:-20000}
 BLOCKS=${BLOCKS:-0}; GAS_LIMIT=${GAS_LIMIT:-4000000000}; GAS=${GAS:-300000}
 GENESIS=${GENESIS:-tests/node/val_full/genesis.json.gz}; SIGNERS=${SIGNERS:-$(nproc)}
 W=${W:-$HOME/.cache/tl-build-bench}; TLC=${TLC:-tests/crypto/tlc.sh}; CHECK=${CHECK:-0}; PIPE=${PIPE:-0}; SEAL=${SEAL:-1}; BH=${BH:-0}
-MIX=${MIX:-1}; set -- $MIX 0 0 0 0 0 0; MIX6="$1 $2 $3 $4 $5 $6"; VALID=${VALID:-3600}
+MIX=${MIX:-1}; set -- $MIX 0 0 0 0 0 0; MIX6="$1 $2 $3 $4 $5 $6"; VALID=${VALID:-3600}; TXG=${TXG:-0}
+[ "$TXG" = 1 ] && MIX6="0 0 0 0 0 0"
 mkdir -p "$W"
 SRC=$(cat src-tl/drivers/node_build.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl | sha256sum | cut -c1-12)
 B=$W/bin-$SRC; mkdir -p "$B"
@@ -80,7 +86,7 @@ if [ "$BH" != 0 ]; then
   mv "$W/genesis.json.tmp" "$W/genesis.json"
 fi
 # the input: genesis lines (the E line's gas limit replaced), F, X
-KEY=$(echo "n1 $ACCOUNTS $PER $GAS $GAS_LIMIT $VALID $MIX6 $(sha256sum < "$W/genesis.json") $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
+KEY=$(echo "n1 $ACCOUNTS $PER $GAS $GAS_LIMIT $VALID $MIX6 txg$TXG $(sha256sum < "$W/genesis.json") $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
 IN=$W/in-$KEY
 if [ ! -s "$IN" ]; then
   t0=$(date +%s)
@@ -90,12 +96,13 @@ if [ ! -s "$IN" ]; then
   # group g: accounts g, g + NG, ... (keys) and their transactions
   seq 0 $((NG - 1)) | xargs -P "$SIGNERS" -I{} sh -c '
     g={}; n=$(( ($2 - g + $3 - 1) / $3 ))
-    tok=0x20c0000000000000000000000000000000000000
+    tok=0x20c0000000000000000000000000000000000000; ft=0x20c0000000000000000000000000000000000001; ex=
     [ "$8" = 0 ] || case $((g % 4)) in 1) tok=$9 ;; 2) tok=${10} ;; esac
+    if [ "${12}" = 1 ]; then ft=0x20c0000000000000000000000000000000000000; ex=" 0 0 1"; [ $((g % 2)) = 1 ] && tok=0x20c0000000000000000000000000000000000001; fi
     i=0; : > "$1/k$g"
     while [ $i -lt $n ]; do "$4" $((g + i * $3)) 1 >> "$1/k$g"; i=$((i + 1)); done
-    { echo "C 1337 40000000000 $5 0 $((n * $6)) 0 ${11} $tok 0x20c0000000000000000000000000000000000001"; awk "{ \$4 = 1; print }" "$1/k$g"; } |
-      "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load" "$BH" $BHC1 $BHC2 "$VALID $MIX6"
+    { echo "C 1337 40000000000 $5 0 $((n * $6)) 0 ${11} $tok $ft$ex"; awk "{ \$4 = 1; print }" "$1/k$g"; } |
+      "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load" "$BH" $BHC1 $BHC2 "$VALID $MIX6" "$TXG"
   # genesis.sh first, on its own: in a pipeline its failure (no jq on the
   # box) went unseen and node_build failed later on a chain with no genesis
   sh src-tl/node/genesis.sh "$W/genesis.json" - > "$W/genesis.v" || { echo "bench: genesis.sh failed" >&2; exit 1; }
