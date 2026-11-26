@@ -1983,10 +1983,27 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
     return NP_OK;
 }
 
-// create_pair(base): book key into dx_key.
-var dx_key: u64;
-
+// create_pair(base) (place's auto-create): the generated op
+// (pc_lg_stablecoin_dex_node.tl create_pair, its node entry) between the
+// checks before the book (dx_cp_pre) and the book_keys element and
+// PairCreated (dx_cp_push).
 fn dx_create_pair(base20: u64) -> u64 {
+    let r = dx_cp_pre(base20);
+    if r != NP_OK {
+        return r;
+    }
+    r = tlg_stablecoin_dex_node_do_create_pair(base20);
+    if r != NP_OK {
+        return r;
+    }
+    return dx_cp_push(base20);
+}
+
+// create_pair's checks before the book (TIP20Factory::is_tip20 of base,
+// its quote_token, validate_usd_currency of both, the quote a TIP-20) and
+// compute_book_key: the generated op's witness pair_key_at and its
+// pair_quote.
+fn dx_cp_pre(base20: u64) -> u64 {
     if np_is_tip20(base20) == 0 {
         return dx_rev(DXE_INVALID_BASE);
     }
@@ -2013,76 +2030,30 @@ fn dx_create_pair(base20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let key = dx_alloc(32);
-    dx_book_key(key, base20, quote);
-    let bk = dx_book_new(key);
-    r = dx_book_read(bk);
-    if r != NP_OK {
-        return r;
-    }
-    if dx_book_init(bk) {
-        return dx_rev(DXE_PAIR_EXISTS);
-    }
-    // book_keys.len() (T8+: the new book's index) then the book struct write.
+    dx_book_key(bufaddr(tlg_stablecoin_dex_node_in_pair_key_at), base20, quote);
+    hd_copy(bufaddr(tlg_stablecoin_dex_node_in_pair_quote), quote, 20);
+    return NP_OK;
+}
+
+// create_pair's push element (book_keys[n] := key, n the length the op
+// read: peeked here, one below the length it stored) and PairCreated, after
+// the op: stores of two slots and a log commute.
+@grant(rawstate) fn dx_cp_push(base20: u64) -> u64 {
     let lk = dx_k64(DX_KEYS);
     let lv = dx_alloc(32);
-    let book_id = 0;
-    if gas_tempo >= Fork.T8 {
-        r = dx_sload(lk, lv);
-        if r != NP_OK {
-            return r;
-        }
-        let nb = np_be(lv + 24, 8);
-        if nb == 0xffffffffffffffff {
-            return np_uns(47);           // unreachable: book_keys stays far below 2^64
-        }
-        book_id = nb + 1;
-    }
-    let v = dx_alloc(32);
-    hd_copy(v + 12, base20, 20);
-    r = dx_sstore_group(dx_bslot(bk, 0), v);
-    if r != NP_OK {
-        return r;
-    }
-    let v1 = dx_alloc(32);
-    hd_copy(v1 + 12, quote, 20);
-    r = dx_sstore_group(dx_bslot(bk, 1), v1);
-    if r != NP_OK {
-        return r;
-    }
-    let v4 = dx_alloc(32);
-    dx_fset(v4, 0, 2, 0x8000);
-    dx_fset(v4, 2, 2, 0x7fff);
-    dx_fset(v4, 4, 4, book_id);
-    r = dx_sstore_group(dx_bslot(bk, 4), v4);
-    if r != NP_OK {
-        return r;
-    }
-    // book_keys.push(key): len, element, len + 1.
-    r = dx_sload(lk, lv);
-    if r != NP_OK {
-        return r;
-    }
+    hd_peek(dx_a, lk, lv);
     let n = np_be(lv + 24, 8);
-    if n == 0xffffffffffffffff {
-        return np_uns(47);               // unreachable: book_keys stays far below 2^64
+    if n == 0 {
+        return np_uns(47);               // unreachable: the op stored the length + 1
     }
     let d = dx_alloc(32);
     keccak256(lk, 32, d);
-    r = dx_sstore(dx_oslot_i(d, n), key);
+    let key = bufaddr(tlg_stablecoin_dex_node_in_pair_key_at);
+    let r = dx_sstore(dx_oslot_i(d, n - 1), key);
     if r != NP_OK {
         return r;
     }
-    r = dx_sstore(lk, dx_k64(n + 1));
-    if r != NP_OK {
-        return r;
-    }
-    r = dx_ev_pair(key, base20, quote);
-    if r != NP_OK {
-        return r;
-    }
-    dx_key = key;
-    return NP_OK;
+    return dx_ev_pair(key, base20, bufaddr(tlg_stablecoin_dex_node_in_pair_quote));
 }
 
 
@@ -3023,6 +2994,36 @@ fn np_dex_wd_send(a: u64) -> u64 {
     return np_t20_transfer(tok, np_a_dex, 0, u + 12, a + 64, 0);
 }
 
+// The generated createPair's host steps (node abi create_pair witness key
+// = pair_key_at host np_dex_cp_key; node emit create_pair host
+// np_dex_cp_push), its base at a: preserve_storage_credits, then the checks
+// before the book; after the op, the element and the event.
+fn np_dex_cp_key(a: u64) -> u64 {
+    dx_init();
+    dx_hp = 0;
+    dx_cd_n = 0;
+    dx_panic = 0;
+    let r = np_dex_keep(0);
+    if r != NP_OK {
+        return r;
+    }
+    let b = np_tw(45);
+    w_to_be(b, 0, a);
+    return dx_cp_pre(b + 12);
+}
+
+// createPair's push onto a book_keys of u32::MAX keys (node revert VecFull
+// = host): the reference's Fatal ("Vec is at max capacity").
+fn np_dex_vec_full() -> u64 {
+    return np_uns(47);                   // unreachable: 2^32 pairs
+}
+
+fn np_dex_cp_push(a: u64) -> u64 {
+    let b = np_tw(46);
+    w_to_be(b, 0, a);
+    return dx_cp_push(b + 12);
+}
+
 // setBookIndex's witness (node abi set_book_index, witness key =
 // book_key_at): book_keys[index] (index at a) peeked, neither metered nor
 // warmed, into book_key_at; zero at or past the length, where the
@@ -3152,21 +3153,6 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             return dx_big_id_op(sel, caller20, a0);
         }
         return dx_cancel(caller20, w_low64(a0));
-    }
-    if sel == 0x9ccb0744 {
-        // createPair(base)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        r = dx_preserve();
-        if r != NP_OK {
-            return r;
-        }
-        r = dx_create_pair(np_arg_addr(inp, 0));
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret32(dx_key);
     }
     if sel == 0xcd27ca82 {
         // pairKey(tokenA, tokenB)

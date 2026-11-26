@@ -39,6 +39,21 @@
 // (bool, uint32)) and bookKeyForIndex(index) (book_key_for_index, Vec::at
 // of book_keys at slot 4: its length, Panic(0x11) past u32, then
 // PairDoesNotExist at or past it, else element index).
+// Slice 9: createPair(base) (mod.rs create_pair, a mutate) and place's
+// auto-create (node entry create_pair): the abi's witness key, which
+// np_dex_cp_key computes after preserve_storage_credits (as the abi's
+// other mutates, first) by the reference's checks before the book
+// (TIP20Factory::is_tip20 of base, its quote_token, both currencies USD and
+// the quote a TIP-20; dx_cp_pre, which place's auto-create runs too),
+// compute_book_key, and the quote into pair_quote. The op reads the book
+// whole (PairAlreadyExists when initialized), from T8 the book index
+// (book_keys' length, its 0-based index + 1), writes the Orderbook's words
+// 0, 1 and 4 (before T4 each loaded first, the field writes' group load,
+// and word 4's bytes above the id kept; from T4 word 4 from zero), pushes the key (the length read again, the
+// length + 1); np_dex_cp_push, a node emit after the op (place's
+// auto-create calls it after the entry), stores the element and emits
+// PairCreated(key, base, quote): stores of two slots and a log commute
+// (gas, state and logs alike).
 // Slice 8 (T8+): setBookIndex(index) (mod.rs set_book_index, a mutate:
 // preserve_storage_credits first, the host input kept): book_key_for_index
 // (as bookKeyForIndex), then book_key_index (the book read whole, as
@@ -86,6 +101,11 @@ extern kept: bool;
 extern pre_t2: bool;
 // setBookIndex's witness: the key at its index, peeked by the host
 extern book_key_at: bytes32;
+// createPair's witness and the base's quote token, set by the host
+extern pair_key_at: bytes32;
+extern pair_quote: address;
+extern pre_t4: bool;
+extern pre_t8: bool;
 
 op min_tick() {
     out = MIN_TICK_WORD;
@@ -152,6 +172,44 @@ op book_key_for_index(index: u64) {
     let n = book_keys_len;
     require index < n else PairDoesNotExist;
     out_key = book_keys[index];
+}
+
+// create_pair(base, key): key the witness (see slice 9), pair_quote the
+// base's quote token
+op create_pair(base: address, key: bytes32) rollback {
+    out_base = book_base[key];
+    out_quote = book_quote[key];
+    let w = book_ticks[key];
+    require out_base == NO_TOKEN else PairAlreadyExists;
+    out = 0;
+    if !pre_t8 {
+        let len = book_keys_len;
+        // a full Vec: the push below is the reference's Fatal
+        require len < 4294967295 else VecFull;
+        out = len + 1;
+    }
+    book_base[key] = base;
+    book_quote[key] = pair_quote;
+    if pre_t4 {
+        // before T4 the struct store loads word 4 and keeps its bytes no
+        // field holds (above the id); from T4 it stores the word from zero
+        let w4 = book_ticks[key];
+        let low = w4 - (w4 / 18446744073709551616) * 18446744073709551616;
+        let high = w4 - low;
+        require high <= max_u256 - 18446744073709551615 else Unreachable;
+        book_ticks[key] = high + 2147450880 + out * 4294967296;
+    } else {
+        book_ticks[key] = 2147450880 + out * 4294967296;
+    }
+    // push: the length read again and its + 1 stored; book_keys[n] := key
+    // is np_dex_cp_push's (see slice 9)
+    let n = book_keys_len;
+    // Vec::push at u32::MAX elements: the reference's Fatal (the length's
+    // read is checked 4: Panic(0x11) past u32)
+    require n < 4294967295 else VecFull;
+    book_keys_len = n + 1;
+    out_quote = pair_quote;
+    out_key = key;
 }
 
 // set_book_index(index, key): key is the abi's witness, book_keys[index]
@@ -291,6 +349,15 @@ node abi book_index_for_key = 0x61285475 since T8 returns out_bid out;
 node abi book_key_for_index = 0x3c047a7a arg index uint32 since T8 returns out_key word;
 node revert PairDoesNotExist = 0xc5fc4bf4;
 node revert IndexAlreadySet = 0x1918c05d;
+node revert PairAlreadyExists = 0xc9bb25eb;
+node revert VecFull = host np_dex_vec_full;
+node input pair_key_at;
+node input pair_quote;
+node fork_before pre_t4 = T4;
+node fork_before pre_t8 = T8;
+node abi create_pair = 0x9ccb0744 witness key = pair_key_at host np_dex_cp_key mut returns out_key word;
+node entry create_pair metered key = pair_key_at;
+node emit create_pair host np_dex_cp_push;
 node input book_key_at;
 node abi set_book_index = 0xaecbd005 arg index uint32 witness key = book_key_at host np_dex_sbi_key mut since T8;
 node abi withdraw = 0x08fab167 caller user mut arg amount uint128;
