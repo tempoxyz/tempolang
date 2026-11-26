@@ -1234,36 +1234,39 @@ fn kc_validate_scopes(l: u64, end: u64) -> u64 {
 }
 
 // Set::insert(el) for the set whose length slot is len32 (klen-byte keys).
-fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
+@total @span(len32, 32, el, klen) @pre(klen <= 32) fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
+    if klen == 0 {
+        return np_uns(97);                      // unreachable: keys are bytes4 or addresses
+    }
     let ps1 = kc_sw(10);
     kc_add(ps1, len32, 1);
     let ps = kc_sw(11);
     hd_map2(ps, el, klen, ps1);
     let v = kc_sw(12);
-    let r = np_sload(np_a_kc, ps, v);
+    let r = np_sload(bufaddr(np_akc), ps, v);
     if r != NP_OK {
         return r;
     }
     if hd_iszero(v, 32) == 0 {
         return NP_OK;                           // already present
     }
-    r = np_sload(np_a_kc, len32, v);
+    r = np_sload(bufaddr(np_akc), len32, v);
     if r != NP_OK {
         return r;
     }
     // load_checked_len past u32, then checked_position(len): UnderOverflow
     let len = np_be(v + 28, 4);
     if hd_iszero(v, 28) == 0 || len >= 0xffffffff {
-        return np_t20_ovf();                    // len is at most 0xffffffff
+        return vc_panic(0x11);                  // len is at most 0xffffffff
     }
     let pv = kc_sw(13);
     np_u64_32(pv, len + 1);
-    r = np_sstore(np_a_kc, ps, pv);
+    r = np_sstore(bufaddr(np_akc), ps, pv);
     if r != NP_OK {
         return r;
     }
     // values.push(el)
-    r = np_sload(np_a_kc, len32, v);
+    r = np_sload(bufaddr(np_akc), len32, v);
     if r != NP_OK {
         return r;
     }
@@ -1276,9 +1279,12 @@ fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
     keccak256(len32, 32, d);
     let es = kc_sw(15);
     if klen <= 16 {
-        let per = 32 / klen;
+        if klen != 4 {
+            return np_uns(97);                  // unreachable: keys are bytes4 or addresses
+        }
+        let per = 8;
         kc_add(es, d, len / per);
-        r = np_sload(np_a_kc, es, v);
+        r = np_sload(bufaddr(np_akc), es, v);
         if r != NP_OK {
             return r;
         }
@@ -1288,17 +1294,20 @@ fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
         }
         let at = 32 - (off + klen);
         hd_copy(v + at, el, klen);
-        r = np_sstore(np_a_kc, es, v);
+        r = np_sstore(bufaddr(np_akc), es, v);
     } else {
+        if klen != 20 {
+            return np_uns(97);                  // unreachable: keys are bytes4 or addresses
+        }
         kc_add(es, d, len);
         hd_zero(v, 12);
         hd_copy(v + 12, el, 20);
-        r = np_sstore(np_a_kc, es, v);
+        r = np_sstore(bufaddr(np_akc), es, v);
     }
     if r != NP_OK {
         return r;
     }
-    return np_sstore(np_a_kc, len32, pv);
+    return np_sstore(bufaddr(np_akc), len32, pv);
 }
 
 // upsert_target_scope(ak, scope) under kc_sbase.
