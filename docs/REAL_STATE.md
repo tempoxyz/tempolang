@@ -239,6 +239,54 @@ TL_PAR's workers). Box `pyramid-prd-rrl-9967`, EPYC 9254, direct NVMe
 - +1.5% cold, +0.6% warm over cda3d973 on another box of the same plan and
   disk type, ranges apart cold: within host-to-host noise. Rust is 1% lower.
 
+### m4-metal-large at main 0b4faae4 (2026-11-26)
+
+Same method, disk2 bundle 0.1.0-tempolang+0b4faae4 (e0c80f96: a forked
+builder puts its new slot entries in the overlay; 25deba2e's WAL repair).
+Box `pyramid-prd-rrl-c689`, EPYC 9254, direct NVMe (`SD` on a Samsung PM9A3
+3.84 TB).
+
+| Metric | Rust tempo | **disk2 0b4faae4** | disk2 5e0501a8 (NVMe box) |
+|---|---|---|---|
+| Load, cold: tx/s | 24,147 [23,954-24,315] | **7,236 [7,188-7,263]** (3.3x behind) | 6,751 [6,716-6,798] |
+| Load, warm: tx/s | 23,814 [23,677-23,850] | **7,194 [7,127-7,277]** (3.3x behind) | 6,760 [6,734-6,799] |
+| Block p50 / p99, cold | 290 / 459 ms | 380 / 566 ms | 380 / 565 ms |
+| Device read per tx, cold / warm | 420 / 123 B | 1,318 / 41 B | 1,425 / 45 B |
+| Node CPU, both phases | 1,434 s | 732 s | 741 s |
+| Import / startup | 678 s / 0.27 s | 84 s / 2.23 s | 94 s / 2.81 s |
+
+- +7% cold, +6% warm over 5e0501a8, ranges apart; Rust within 0.3%. Blocks
+  hold the same cadence and carry more transfers (e0c80f96's overlay puts
+  take the builder's slot inserts off the shared pages).
+
+### NVMe 4 KiB random reads on the bench box (2026-11-26)
+
+fio 3.36 on `pyramid-prd-rrl-c689`'s data disk (Samsung PM9A3 MZQL23T8HCLS,
+3.84 TB, XFS), a 64 GiB file written first, `--rw=randread --bs=4k
+--direct=1 --ioengine=io_uring`, 25 s per point, clat percentiles:
+
+| jobs | QD | IOPS | p50 | p99 | p99.9 |
+|---|---|---|---|---|---|
+| 1 | 1 | 15,059 | 60 µs | 71 µs | 81 µs |
+| 1 | 8 | 114,289 | 64 µs | 102 µs | 122 µs |
+| 1 | 32 | 225,796 | 136 µs | 181 µs | 214 µs |
+| 1 | 64 | 226,987 | 277 µs | 322 µs | 354 µs |
+| 1 | 256 | 225,719 | 1,122 µs | 1,172 µs | 1,221 µs |
+| 8 | 1 | 116,945 | 61 µs | 101 µs | 120 µs |
+| 8 | 8 | 688,252 | 81 µs | 183 µs | 249 µs |
+| 8 | 32 | 1,103,570 | 177 µs | 840 µs | 1,335 µs |
+| 8 | 64 | 1,107,595 | 404 µs | 1,172 µs | 1,761 µs |
+| 8 | 256 | 1,108,014 | 1,794 µs | 2,572 µs | 3,162 µs |
+
+- One submitting thread saturates at ~226k IOPS from QD 32; eight reach the
+  device's ~1.1M at QD 32. Unloaded latency is 60 µs. disk2 at 7,236 cold
+  tx/s and 1,318 B per transaction reads ~9.5 MB/s, ~2,300 4 KiB reads/s:
+  1% of one thread's ceiling, so the disk is not the cap.
+```
+fio --name=r --filename=F --size=64G --rw=randread --bs=4k --direct=1 --ioengine=io_uring \
+  --iodepth=QD --numjobs=J --group_reporting --time_based --runtime=25
+```
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
@@ -335,6 +383,12 @@ direct NVMe), N=3: cold **5,533 [5,526-5,548]**, warm **5,562 [5,497-5,587]**
 tx/s (+1% over cda3d973); block p50/p99 cold 386 / 980 ms; device read per tx
 1,019 / 191 B; import 744 s; startup 3.52 s. From 10 to 75 GiB it loses 18%
 cold (6,751 to 5,533).
+
+**disk2 at main 0b4faae4 (2026-11-26)**, `pyramid-prd-rrl-c689` (EPYC 9254,
+direct NVMe), N=3: cold **6,053 [6,052-6,066]**, warm **6,035 [5,987-6,050]**
+tx/s (+9% over 5e0501a8); block p50/p99 cold 382 / 919 ms; device read per tx
+924 / 177 B; import 679 s; startup 2.90 s. From 10 to 75 GiB it loses 16%
+cold (7,236 to 6,053).
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
