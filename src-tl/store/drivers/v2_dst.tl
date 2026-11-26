@@ -85,6 +85,20 @@
 //     reused under it reads wrong or fails its checksum (canary 15: the
 //     adoption ignores reader epochs; 16: it keeps the TT page ids it had
 //     at the fork).
+//   v2_dst G|H|I SEED BLOCKS [BUCKET [PRE]]  D (G, H) and C (I) with no v2
+//     root: every block finalized with the model's root (store/v2_wal.tl
+//     v2_finalize_given, disk3's r3 path), so the store's summaries stay
+//     the superblock's and each merge's own root must reach the given one;
+//     G and I pass every account's storage root from the model and export,
+//     undo and import each in-line merge's summaries (the forked merger's
+//     path, store/v2_merge.tl v2g_export, v2g_import), H passes none (a
+//     layer's storage root may read zero, unknown); half the reopens merge
+//     every layer first (v2_given_settle). Over a file (as D's file build)
+//     merges are forked and adopted with the import. Canaries (argument 6):
+//     41 the import skipped, 42 a sixth of the given roots wrong (the
+//     driver's own root check off: the merge or recovery must catch them),
+//     43 a wiped owner's trie kept, 44 a quarter of the storage roots
+//     passed wrong (the layers' account reads must catch them).
 // The last line: "v2_dst mode=M seed= blocks= roots= reads= crashes=
 // detected= fail=", exit status 0 when fail=0.
 
@@ -143,6 +157,10 @@ var vd_orc: u64;                // 1: print tl-trie block lines
 var vd_ahead: u64;              // argument 15: root-ahead on
 var vd_ahn: u64;
 var vd_ahblk: u64;
+var vd_given: u64;              // modes G, I (1: given roots with the model's storage roots) and H (2: storage roots unknown)
+var vd_gwrong: u64;             // canary 42: a sixth of the given roots wrong
+var vd_gsrbad: u64;             // canary 44: given storage roots wrong
+var vd_srs: u64;                // VD_NA records: haddr 32 | storage root 32 | exists u64
 var vd_words: [u8; 240] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|v2_ahead rounds=| jobs=| hits=| misses=|";
 
 fn vd_word(k: u64) -> u64 {
@@ -679,7 +697,9 @@ fn vd_check_reads() -> u64 {
     let want = vd_tmp + 2080;
     v2_root(root);
     vd_ref_root(want);
-    vd_ok(vd_eq(root, want, 32), 10);
+    if vd_gwrong == 0 {
+        vd_ok(vd_eq(root, want, 32), 10);
+    }
     let dst = vd_tmp + 2200;
     let a = 0;
     while a < VD_NA fuel VD_NA {
@@ -691,7 +711,8 @@ fn vd_check_reads() -> u64 {
             vd_ok(load64(dst) == load64(m + 8), 12);
             vd_ok(vd_eq(dst + 8, m + 16, 32), 13);
             vd_ok(vd_eq(dst + 40, m + 48, 32), 14);
-            vd_ok(vd_eq(dst + 72, m + 112, 32), 15);
+            // mode H: a layer's storage root may be unknown (zero)
+            vd_ok(vd_eq(dst + 72, m + 112, 32) == 1 || (vd_given == 2 && vd_z(dst + 72, 32) == 1), 15);
             vd_ok(vd_eq(dst + 104, m + 80, 32), 16);
         }
         let s = 0;
@@ -862,7 +883,14 @@ fn vd_create(pre: u64) -> u64 {
 
 fn vd_open() -> u64 {
     if vd_wal == 1 {
-        return v2w_open(bufaddr(vd_path));
+        let rc = v2w_open(bufaddr(vd_path));
+        if rc == 0 && vd_given != 0 && vd_below(2) == 0 {
+            // recovery leaves the summaries at the newest block: merged
+            // now, so they describe the pages (store/v2_wal.tl)
+            vd_ok(v2_given_settle() == 0, 90);
+            vd_ok(v2l_fcount() == 0, 91);
+        }
+        return rc;
     }
     return v2_open(bufaddr(vd_path));
 }
@@ -876,10 +904,49 @@ fn vd_close() -> u64 {
 }
 
 fn vd_commit(b: u64) -> u64 {
+    if vd_wal == 1 && vd_given != 0 {
+        return vd_commit_given(b);
+    }
     if vd_wal == 1 {
         return v2_finalize(b);
     }
     return v2_commit(b);
+}
+
+// Modes G, H, I: block b finalized with the model's root (vd_tmp + 2160,
+// mpt_mem's from scratch) and no v2 root (store/v2_wal.tl
+// v2_finalize_given); G and I pass every account's storage root from the
+// model (vd_ref_root's), H none.
+fn vd_commit_given(b: u64) -> u64 {
+    let g = vd_tmp + 7000;
+    vd_cp(g, vd_tmp + 2160, 32);
+    if vd_gwrong == 1 && vd_below(6) == 0 {
+        store8(g + 5, load8(g + 5) ^ 1);
+    }
+    let n = 0;
+    if vd_given == 1 {
+        // r3's storage-root records (r3_sroot_get): hashed owner 32 |
+        // storage root 32 | exists u64, every account the model has
+        let a = 0;
+        while a < VD_NA fuel VD_NA {
+            let e = vd_srs + 72 * n;
+            vd_cp(e, vd_haddr + 32 * a, 32);
+            if vd_exists(a) == 1 {
+                vd_cp(e + 32, vd_acc(a) + 112, 32);
+                store64(e + 64, 1);
+                if vd_gsrbad == 1 && vd_below(4) == 0 {
+                    // canary 44: a storage root the caller passes is wrong
+                    store8(e + 40, load8(e + 40) ^ 1);
+                }
+            } else {
+                pf_zero(e + 32, 32);
+                store64(e + 64, 0);
+            }
+            n = n + 1;
+            a = a + 1;
+        }
+    }
+    return v2_finalize_given(b, g, vd_srs, 72 * n);
 }
 
 @total fn vd_mix(h: u64, w: u64) -> u64 {
@@ -1177,6 +1244,28 @@ fn vd_mword(k: u64) -> u64 {
         put(vd_mwords[i]);
         i = i + 1;
     }
+    return 0;
+}
+
+var vd_gwords: [u8; 128] = "v2_dst given fins=| srgiven=| srunknown=| drops=| exports=| imports=| sums=| skipped=|";
+
+// Modes G, H, I: store/v2_wal.tl's v2g_stat counters.
+fn vd_gstats() -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 8 fuel 8 {
+        let it = 0;
+        while it < 128 && vd_gwords[w] != '|' fuel 128 {
+            put(vd_gwords[w]);
+            w = w + 1;
+            it = it + 1;
+        }
+        w = w + 1;
+        put_num(v2g_stat(i));
+        i = i + 1;
+    }
+    put(10);
+    flush();
     return 0;
 }
 
@@ -1606,7 +1695,15 @@ fn main() -> u64 {
     } else {
         can = vd_arg(10, 0);
     }
-    if can == 40 {
+    if can == 41 {
+        v2g_canary = 1;          // store/v2_merge.tl: the adoption (or the in-line import) skips the merge's summaries (modes G, H, I)
+    } else if can == 42 {
+        vd_gwrong = 1;           // a sixth of the given roots wrong: the merge or recovery must catch them
+    } else if can == 43 {
+        v2g_canary = 3;          // store/v2_wal.tl: a given finalization keeps a wiped owner's trie
+    } else if can == 44 {
+        vd_gsrbad = 1;           // a quarter of the storage roots passed wrong: the layer's account reads must catch them
+    } else if can == 40 {
         v2k_canary = 1;          // store/v2_wal.tl: the import drops the accounts' rooted fields (mode u)
     } else if can >= 30 {
         v2e_canary = can - 29;
@@ -1698,6 +1795,23 @@ fn main() -> u64 {
         v2wd_reserve(8388608);
         v2w_config(8, 1073741824, 0);
     }
+    if mode == 'G' || mode == 'H' || mode == 'I' {
+        // given roots (store/v2_wal.tl v2_finalize_given): D (G, H) and C
+        // (I); G and I export, undo and import each in-line merge's
+        // summaries (the forked merger's path), H leaves storage roots
+        // unknown
+        vd_given = 1;
+        if mode == 'H' {
+            vd_given = 2;
+        } else {
+            v2g_xk = 1;
+        }
+        if mode == 'I' {
+            mode = 'C';
+        } else {
+            mode = 'D';
+        }
+    }
     if mode == 'D' || mode == 'C' || mode == 'X' {
         vd_wal = 1;
         mode = mode + 32;
@@ -1724,6 +1838,7 @@ fn main() -> u64 {
     vd_tmp = arena_alloc(8192);
     vd_codes = arena_alloc(64 * 296);
     vd_ccodes = arena_alloc(64 * 296);
+    vd_srs = arena_alloc(VD_NA * 72);
     let i = 0;
     while i < VD_NA fuel VD_NA {
         vd_rand32(vd_addr + 32 * i, 12);
@@ -1776,13 +1891,22 @@ fn main() -> u64 {
         vd_block();
         if vd_below(8) == 0 {
             // an aborted block: the model goes back
-            v2_root_pending(root);
+            if vd_given == 0 {
+                v2_root_pending(root);
+            }
             v2_abort();
             vd_restore();
             vd_block();
         }
-        let prc = v2_root_pending(root);
+        let prc = 0;
+        if vd_given == 0 {
+            prc = v2_root_pending(root);
+        }
         vd_ref_root(want);
+        if vd_given != 0 {
+            // no v2 root: the model's is given (vd_commit_given)
+            vd_cp(root, want, 32);
+        }
         if mode == 'x' && v2_bad != 0 {
             // damage read while rooting: reported
             vd_detected = vd_detected + 1;
@@ -1905,6 +2029,9 @@ fn main() -> u64 {
     if vd_wal == 1 {
         vd_ok(v2w_close() == 0, 42);
         vd_mstats();
+        if vd_given != 0 {
+            vd_gstats();
+        }
     } else {
         v2_close();
     }

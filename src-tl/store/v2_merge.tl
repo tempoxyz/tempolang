@@ -167,6 +167,11 @@ fn v2m_merge() -> u64 {
     if v2l_fcount() == 0 {
         return 0;
     }
+    if v2g_on == 1 {
+        // given finalizations (store/v2_wal.tl): every merge, in-line ones
+        // too (a close's, v2m_start's), drops the wiped owners' tries
+        return v2m_merge_g(0);
+    }
     let p = v2m_plan();
     if p == 0 {
         v2_abort();
@@ -477,7 +482,13 @@ fn v2m_child(ppid: u64) -> u64 {
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
     v2_seg_clear();
-    let rc = v2m_merge();
+    let rc = 0;
+    if v2g_jx == 1 {
+        // given finalizations: the node takes this merge's summaries
+        rc = v2m_merge_g(1);
+    } else {
+        rc = v2m_merge();
+    }
     return v2wd_exit(rc);
 }
 
@@ -584,6 +595,7 @@ fn v2m_start() -> u64 {
     v2r_ah_wait();
     v2m_kfork = v2l_fcount();
     v2m_gfork = v2_gen;
+    v2g_jx = v2g_on;
     v2m_rst = V2WD_RUN;
     let c = v2m_fork();
     if c == 0 {
@@ -619,7 +631,11 @@ fn v2m_poll(block: u64) -> u64 {
         flush();
         return v2_halt(st);
     }
-    return v2m_adopt();
+    let ra = v2m_adopt();
+    if ra == 0 && v2g_jx == 1 {
+        return v2g_adopt();
+    }
+    return ra;
 }
 
 // The parked job killed (a close that writes nothing): what it made
@@ -1000,3 +1016,211 @@ fn v2m_adopt() -> u64 {
     }
     return v2m_nrt;
 }
+
+
+// --- given roots: the merge's summaries for the node (store/v2_wal.tl) ------------
+// With given finalizations (v2_finalize_given) the node's summaries describe
+// the superblock, not the newest layer, so a forked merge's root changes
+// are the node's next summaries: the child writes them into the shared
+// export (v2g_xb) after its root check and before the commit keeps them,
+// and the adoption applies them (v2g_adopt), so the node's summaries then
+// describe the superblock the child flipped to. An export (V2G_HDR): 0
+// magic | 8 summaries | 16 v2_acct_n | 24 the generation it flips to | 32
+// v2_blk | 40 v2_root_c; then each summary as v2_seg_export writes them
+// (V2K_SE: trie, level, index, owner, summary), a LEAF whose value is
+// loaded followed by its V2_VE value bytes (one not loaded is imported not
+// loaded: v2_lazy reads it from the pages, which then hold the state).
+
+// The summaries the merge's root changed into the export: its bytes, or 0
+// when it does not fit.
+fn v2g_export() -> u64 {
+    if v2g_xb == 0 {
+        return 0;
+    }
+    let o = V2G_HDR;
+    let n = 0;
+    let j = v2_ubn;
+    while j < v2_nun && j < V2_UCAP fuel V2_UCAP {
+        let u = v2_up(j);
+        let t = pf_r64(u, V2_UE, 0);
+        let s = v2_sp(t, pf_r64(u, V2_UE, 8), pf_r64(u, V2_UE, 16));
+        if o > V2G_XB - V2K_SE - V2_VE {
+            return 0;
+        }
+        let w = mpt_sl(v2g_xb, V2G_XB, o, V2K_SE);
+        rlp_copy_from(w, V2K_SE, 0, u, V2_UE, 0, 24);
+        rlp_copy_from(w, V2K_SE, 24, v2_trp(t), V2_TRE, 0, 32);
+        v2_s_cp(mpt_sl(w, V2K_SE, 56, V2_SE), s);
+        o = o + V2K_SE;
+        if v2_s_kind(s) == V2_LEAF && pf_r8(s, V2_SE, 66) == 1 {
+            rlp_copy_from(mpt_sl(v2g_xb, V2G_XB, o, V2_VE), V2_VE, 0, v2_vp(pf_r64(s, V2_SE, 72)), V2_VE, 0, V2_VE);
+            o = o + V2_VE;
+        }
+        n = n + 1;
+        j = j + 1;
+    }
+    let hd = mpt_sl(v2g_xb, V2G_XB, 0, V2G_HDR);
+    pf_zero(hd, V2G_HDR);
+    pf_w64(hd, V2G_HDR, 8, n);
+    pf_w64(hd, V2G_HDR, 16, v2_acct_n);
+    pf_w64(hd, V2G_HDR, 24, wadd(v2_gen, 1));
+    pf_w64(hd, V2G_HDR, 32, v2_blk);
+    rlp_copy_from(hd, V2G_HDR, 40, bufaddr(v2_root_c), 32, 0, 32);
+    pf_w64(hd, V2G_HDR, 0, V2G_MAGIC);
+    v2g_exports = wadd(v2g_exports, 1);
+    return o;
+}
+
+// The export's summaries applied over this process's tries (undo 1: with
+// undo records, as v2_root_pending makes them; 0: permanent); summaries
+// of a trie dropped since the export's fork are skipped. 0, or 4 when
+// there is no export.
+fn v2g_import(undo: u64) -> u64 {
+    if v2g_xb == 0 || pf_r64(v2g_xb, V2G_XB, 0) != V2G_MAGIC {
+        return 4;
+    }
+    let n = pf_r64(v2g_xb, V2G_XB, 8);
+    if n > V2_UCAP {
+        return 4;
+    }
+    let un = 0;
+    if undo == 1 {
+        un = 1;
+    }
+    v2_undo_on = un;
+    let s = bufaddr(v2g_s);
+    let o = V2G_HDR;
+    let j = 0;
+    while j < n && j < V2_UCAP fuel V2_UCAP {
+        if o > V2G_XB - V2K_SE - V2_VE {
+            return 4;
+        }
+        let e = mpt_sl(v2g_xb, V2G_XB, o, V2K_SE);
+        o = o + V2K_SE;
+        let t = pf_r64(e, V2K_SE, 0);
+        let k = pf_r64(e, V2K_SE, 8);
+        let i = pf_r64(e, V2K_SE, 16);
+        let es = mpt_sl(e, V2K_SE, 56, V2_SE);
+        let val = 0;
+        if v2_s_kind(es) == V2_LEAF && pf_r8(es, V2_SE, 66) == 1 {
+            val = 1;
+        }
+        let ok = 0;
+        if t < v2_ntr && t < V2_TCAP {
+            let r = v2_trp(t);
+            let d = v2_tr_d(r);
+            if pf_r64(r, V2_TRE, 80) == 1 && k <= d && d <= V2_DMAX && i < v2_p16(k) && v2_eq32(r, mpt_sl(e, V2K_SE, 24, 32)) == 1 {
+                ok = 1;
+            }
+        }
+        if ok == 1 {
+            v2_s_cp(s, es);
+            if val == 1 {
+                let vi = v2_valloc();
+                rlp_copy_from(v2_vp(vi), V2_VE, 0, mpt_sl(v2g_xb, V2G_XB, o, V2_VE), V2_VE, 0, V2_VE);
+                pf_w64(s, V2_SE, 72, vi);
+            } else if v2_s_kind(s) == V2_LEAF {
+                pf_w64(s, V2_SE, 72, 0);
+            }
+            let old = v2_sp(t, k, i);
+            if un == 0 && v2_s_kind(old) == V2_LEAF && pf_r8(old, V2_SE, 66) != 1 {
+                // a LEAF not loaded holds no value slot to free
+                pf_w8(old, V2_SE, 64, V2_EMPTY);
+            }
+            v2_lv_put(t, k, i, s);
+            v2g_isums = wadd(v2g_isums, 1);
+        } else {
+            v2g_iskip = wadd(v2g_iskip, 1);
+        }
+        if val == 1 {
+            o = o + V2_VE;
+        }
+        j = j + 1;
+    }
+    v2_acct_n = pf_r64(v2g_xb, V2G_XB, 16);
+    v2g_imports = wadd(v2g_imports, 1);
+    return 0;
+}
+
+// v2m_merge for given finalizations: child 1 (the forked merger) exports
+// its summary changes for the node; in-line, tests (v2g_xk) export them,
+// undo them and import them again (canary 1 skips the import). 0, or
+// v2m_merge's codes, or 18 when the export does not fit.
+fn v2m_merge_g(child: u64) -> u64 {
+    if v2l_fcount() == 0 {
+        return 0;
+    }
+    let p = v2m_plan();
+    if p == 0 {
+        v2_abort();
+        v2l_off = 0;
+        return v2m_rc;
+    }
+    // an owner the merged batch wipes is rooted whole (v2_owner_root): a
+    // trie made for it after the wipe (by a recovery's replay) would keep
+    // the summaries of the block it was made at, so it goes
+    v2g_drop_wiped();
+    if child == 1 || v2g_xk == 1 {
+        if v2g_export() == 0 {
+            v2m_cancel(p);
+            return 18;
+        }
+        if child == 0 {
+            v2_undo();
+            if v2g_canary != 1 && v2g_import(1) != 0 {
+                v2m_cancel(p);
+                return 18;
+            }
+        }
+    }
+    let w = v2m_write(p);
+    if w == 0 {
+        v2_abort();
+        v2l_off = 0;
+        return v2m_rc;
+    }
+    let s = v2m_sync(w);
+    if s == 0 {
+        return 2;
+    }
+    let f = v2m_flip(s);
+    if f == 0 {
+        return 2;
+    }
+    return v2m_done(f);
+}
+
+// After v2m_adopt, for a job forked with given finalizations: its export
+// (of the generation adopted) applied, so the summaries describe the new
+// superblock. 0, or 4.
+fn v2g_adopt() -> u64 {
+    if v2g_xb == 0 || pf_r64(v2g_xb, V2G_XB, 0) != V2G_MAGIC || pf_r64(v2g_xb, V2G_XB, 24) != v2_gen {
+        v2_corrupt(2);
+        return 4;
+    }
+    if v2g_canary != 1 {
+        let rc = v2g_import(0);
+        if rc != 0 {
+            v2_corrupt(2);
+            return rc;
+        }
+    }
+    pf_w64(v2g_xb, V2G_XB, 0, 0);
+    // the storage tries the child dropped (owners its batch wiped:
+    // v2m_merge_g): this process made none since the fork, so a live one
+    // the adopted superblock does not name is one of them
+    if v2m_tm == 0 {
+        exit(V2_HALT);
+    }
+    let t = 1;
+    while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
+        let r = v2_trp(t);
+        if pf_r64(r, V2_TRE, 80) == 1 && pf_r64(r, V2_TRE, 40) == 0 && load8(v2m_tm + t) == 0 {
+            v2_trie_drop(t);
+            v2g_drops = wadd(v2g_drops, 1);
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+

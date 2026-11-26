@@ -177,6 +177,17 @@ It returns as the default once finalization stops re-rooting and roots are defer
   provider and every reopen read, and the WAL record carries the root. Kept layers are off with r3 (nothing
   is staged at a root). Each such root must equal r3's root of the same sealed slot (`d3s_fin`, exit 73), a
   differential check on every finalized block in production.
+- **Finalization with r3's root (W2, store side landed, node wiring pending):** `v2_finalize_given(block,
+  root32, srs, srn)` (store/v2_wal.tl) finalizes the staged batch with r3's root and r3's storage roots
+  (`r3_sroot_get` records, passed as they are) without `v2_root_pending`; v2's summaries then stay the
+  superblock's (block M) and the layers M+1..F carry none. The root check moves to the merger: each merge
+  roots its layers over the pages and halts (V2_HALT + 23) unless it reaches the given root of its newest
+  block (with `v2w_k` 1 every block is checked), and recovery checks every replayed record. A forked merge
+  exports its summary changes and the adoption imports them (store/v2_merge.tl `v2g_export`, `v2g_adopt`).
+  Tries are not made or deepened for given blocks (only at a recovery's replay): correct, slower merges
+  for tries that grow. For the provider this means pages only (state M) and layers M+1..F replayed into r3
+  at every start; `v2_given_settle` after the open merges every layer first. tests/store/v2_dst.sh modes
+  G, H, I and tests/store/v2_kill.sh's given section test it (canaries 41-44).
 - **Off the critical path, measured (smoke, this Hand, ratios only):** tests/store/v3_r3p.sh's driver, the
   same blocks of ~2-10k writes over bucket-16 tries: v2_root_pending 17.4 ms per block, r3 close to root 6.0
   ms (R=1) and 3.2 ms (R=4) with the writes streamed as staged (5.5x at R=4); blocks of ~300 writes 3.8 ms

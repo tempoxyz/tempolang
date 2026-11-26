@@ -465,8 +465,14 @@ fn v2b_apply_do() -> u64 {
 // The staged writes final as block's state (docs/DISK_NODE.md 5): its
 // record durable in the WAL, then a delta layer; the merger runs when the
 // layers reach v2w_k blocks, v2w_budget bytes or half the ring. 0, or 8,
-// 9 (a record or a layer that does not fit), 12, or the merger's code.
+// 9 (a record or a layer that does not fit), 12, 17 (this process
+// finalized with a given root since the open: v2_finalize_given), or the
+// merger's code.
 fn v2_finalize(block: u64) -> u64 {
+    if v2g_on == 1 {
+        // given roots since the open: the summaries are the superblock's
+        return 17;
+    }
     if v2_unfin() != 0 {
         // kept layers above the finalized ones: v2_finalize_kept, or drop them
         return 15;
@@ -499,6 +505,386 @@ fn v2_finalize(block: u64) -> u64 {
         return 2;
     }
     return rc;
+}
+
+// --- a finalization that takes its root (TL_D3_R3=1, docs/engine/disk3.md) ------
+// disk3 with r3 roots every block in r3 (store/r3.tl) and finalizes it with
+// that root: v2_finalize_given logs the staged batch and keeps it as a
+// delta layer under the given root without v2_root_pending, so no bucket
+// is rebuilt and no summary changes on the validator thread. The
+// invariant from then on: the RAM summaries and the TT pages describe the
+// superblock's block M (the newest merged one), and the finalized layers
+// M+1..F carry no summary changes; v2_root_c is F's given root. The
+// merger (store/v2_merge.tl) roots every layer it merges over the pages
+// with its own v2_root_pending and halts (V2_HALT + 23) unless that is
+// v2_root_c, so each merge checks the given root of its newest block; a
+// forked merger exports the summaries its root changed (v2g_export) and
+// the node takes them at the adoption (v2g_adopt), so its summaries
+// describe the new superblock. Recovery replays each WAL record with a
+// full root and checks it against the record's (given) root, as for
+// v2_finalize. A wrong given root of a block that is neither the newest
+// of a merge nor replayed by a recovery is not checked (tests merge every
+// block: v2w_config(1, ...)).
+//
+// What a given finalization leaves unknown: a staged account's storage
+// root, when the batch stages slots for it and the caller passes none for
+// it (srs below); such a layer record holds 32 zero bytes with the
+// storage flag set (no real root is zero), which v2_account returns as
+// the storage root at 72. Reads that use it: disk3's srne (a zero root is
+// not the empty root, so the account's committed slots are read from the
+// store: correct, a cost only) and has_storage (node/state_disk3.tl
+// bk_state_has_storage takes a root other than the empty one for
+// non-empty storage: wrong for an owner whose staged slots deleted every
+// stored one, so its caller must pass that owner's root or answer from
+// v2_slots_iter). Every other root is exact: an account with no staged
+// slot keeps its stored record's root (itself unknown when that record
+// is a given layer's unknown one), a wiped or new account with no
+// nonzero staged slot has the empty root. Leaf counts (V2_SAE 232) are
+// not set, so tries are neither made nor deepened at a given
+// finalization (nor at its merge: v2_commit_data(0)); a wiped owner's
+// trie is still dropped, as v2_commit_tries does. While given layers are
+// unmerged nothing in this process may root (v2_root_pending), keep
+// (v2_keep_root) or load summaries lazily with the overlay on: they would
+// mix the summaries of M with the leaves of F. v2_finalize refuses (17)
+// once this process finalized with a given root; a reopen (v2w_open)
+// clears that, and recovery leaves the summaries at the newest replayed
+// block, so v2_given_settle merges every layer first where the summaries
+// must describe the pages (an r3 provider reading pages only).
+
+session Blk {
+    Built -> Rooted by v2b_given;
+    WalSync -> WalApplied by v2b_apply_given;
+}
+
+const V2G_MAGIC = 0x7632676976656E;   // "v2given"
+const V2G_HDR = 128;
+const V2G_SRE = 72;                   // a storage-root record: hashed owner 32 | root 32 | exists u64 (r3's R3_SRE)
+const V2G_SRCAP = 1048576;            // records read (r3: R3_SRCAP a worker, 16 workers)
+const V2G_XB = 1241518080;            // V2G_HDR + V2_UCAP * (V2K_SE + V2_VE), rounded up to a page
+var v2g_on: u64;                  // 1: this process finalized with a given root (or settled) since the open
+var v2g_jx: u64;                  // v2g_on at the newest merge's fork: its child exports, its adoption imports
+var v2g_xb: u64;                  // 0, or the merger's export (shared, mapped before the first fork)
+var v2g_xk: u64;                  // 1 (tests): an in-line merge exports, undoes and imports its changes
+var v2g_canary: u64;              // tests: 1 the adoption (or the in-line import) skips the summaries, 3 a wiped owner's trie kept
+var v2g_s: [u8; 80];              // a summary being imported
+// counters
+var v2g_fins: u64;
+var v2g_srgiven: u64;             // storage roots the caller passed
+var v2g_srunk: u64;               // storage roots left unknown
+var v2g_drops: u64;
+var v2g_exports: u64;
+var v2g_imports: u64;
+var v2g_isums: u64;               // summaries imported
+var v2g_iskip: u64;               // summaries of tries dropped since the fork, skipped
+
+// The merger's export buffer, shared with the processes forked after it.
+fn v2g_init() -> u64 {
+    if v2g_xb == 0 {
+        v2g_xb = v2wd_shm(V2G_XB);
+    }
+    return 0;
+}
+
+// The staged accounts' fields as a root sets them, without one: the
+// stored fields of an account the batch does not PUT, existence, and the
+// storage roots (see above; srs: srn / V2G_SRE records, as r3_sroot_get
+// gives them: hashed owner 32 | storage root 32 | exists u64, whose roots
+// override). 0, or 8 (a nonzero slot staged for an account that does not
+// exist after the batch), 19 (a record's exists is not the batch's).
+@span(srs, srn) fn v2g_fill(srs: u64, srn: u64) -> u64 {
+    v2_undo();
+    v2_undo_on = 0;
+    v2_pending = 0;
+    v2_sort_staged();
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        let a = v2_sap(q);
+        let hk = mpt_sl(a, V2_SAE, 32, 32);
+        let op = pf_r64(a, V2_SAE, 64);
+        let st = v2_acct_rec(hk);
+        pf_w64(a, V2_SAE, 224, st);
+        pf_w64(a, V2_SAE, 208, 0);
+        pf_w64(a, V2_SAE, 232, 0);
+        pf_w64(a, V2_SAE, 240, 0);
+        if st == 1 && (op & V2_OP_PUT) == 0 && (op & V2_OP_WIPE) == 0 {
+            let o = mpt_sl(bufaddr(v2_tmp), 1024, 0, 136);
+            v2_ar_out(mpt_sl(bufaddr(v2_rec), 256, 0, PF_AR), o);
+            pf_w64(a, V2_SAE, 72, pf_r64(o, 136, 0));
+            rlp_copy_from(a, V2_SAE, 80, o, 136, 8, 32);
+            rlp_copy_from(a, V2_SAE, 112, o, 136, 40, 32);
+            rlp_copy_from(a, V2_SAE, 144, o, 136, 104, 32);
+        }
+        if st == 1 && (op & V2_OP_WIPE) == 0 {
+            rlp_copy_from(a, V2_SAE, 176, bufaddr(v2_rec), 256, 112, 32);
+            if (pf_r8(bufaddr(v2_rec), 256, 72) & 2) == 0 {
+                v2_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
+            }
+        } else {
+            v2_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
+        }
+        let ex = 0;
+        if (op & V2_OP_PUT) != 0 || ((op & V2_OP_WIPE) == 0 && st == 1) {
+            ex = 1;
+        }
+        pf_w64(a, V2_SAE, 216, ex);
+        if (op & V2_OP_WIPE) != 0 {
+            pf_w64(a, V2_SAE, 208, 1);
+        }
+        q = q + 1;
+    }
+    // owners with staged slots: unknown, unless no slot of theirs stays
+    // (a wiped or new owner whose staged slots are all zero)
+    let i = 0;
+    let it = 0;
+    while i < v2_nso && it < V2_SSCAP fuel V2_SSCAP {
+        it = it + 1;
+        let r = v2_ssp(v2_u32(0, i));
+        let live = 0;
+        let j = i;
+        let it2 = 0;
+        while j < v2_nso && it2 < V2_SSCAP fuel V2_SSCAP {
+            it2 = it2 + 1;
+            let r2 = v2_ssp(v2_u32(0, j));
+            if v2_eq32(r2, r) == 0 {
+                break;
+            }
+            if v2_z32(mpt_sl(r2, V2_SSE, 64, 32)) == 0 {
+                live = 1;
+            }
+            j = j + 1;
+        }
+        let ai = v2_sa_find(r);
+        if ai == V2_NONE {
+            return v2_halt(V2_HALT + 12);
+        }
+        let a2 = v2_sap(ai);
+        if pf_r64(a2, V2_SAE, 216) == 0 && live == 1 {
+            return 8;
+        }
+        pf_w64(a2, V2_SAE, 208, 1);
+        let fresh = 0;
+        if (pf_r64(a2, V2_SAE, 64) & V2_OP_WIPE) != 0 || pf_r64(a2, V2_SAE, 224) == 0 {
+            fresh = 1;
+        }
+        if fresh == 1 && live == 0 {
+            v2_cp32(mpt_sl(a2, V2_SAE, 176, 32), bufaddr(v2_eroot));
+        } else {
+            pf_zero(mpt_sl(a2, V2_SAE, 176, 32), 32);
+        }
+        if j <= i {
+            return v2_halt(V2_HALT + 12);
+        }
+        i = j;
+    }
+    // the caller's roots
+    let np = srn / V2G_SRE;
+    if np > V2G_SRCAP {
+        return 9;
+    }
+    let p = 0;
+    while p < np && p < V2G_SRCAP fuel V2G_SRCAP {
+        let e = mpt_sl(srs, srn, wmul(p, V2G_SRE), V2G_SRE);
+        let ai2 = v2_sa_find(mpt_sl(e, V2G_SRE, 0, 32));
+        if ai2 != V2_NONE {
+            let a3 = v2_sap(ai2);
+            let gx = pf_r64(e, V2G_SRE, 64);
+            if gx != pf_r64(a3, V2_SAE, 216) {
+                return 19;
+            }
+            if gx == 1 {
+                rlp_copy_from(a3, V2_SAE, 176, e, V2G_SRE, 32, 32);
+                pf_w64(a3, V2_SAE, 208, 1);
+                v2g_srgiven = wadd(v2g_srgiven, 1);
+            }
+        }
+        p = p + 1;
+    }
+    let q2 = 0;
+    while q2 < v2_nsa && q2 < V2_SACAP fuel V2_SACAP {
+        let a4 = v2_sap(q2);
+        if pf_r64(a4, V2_SAE, 216) == 1 && v2_z32(mpt_sl(a4, V2_SAE, 176, 32)) == 1 {
+            v2g_srunk = wadd(v2g_srunk, 1);
+        }
+        q2 = q2 + 1;
+    }
+    return 0;
+}
+
+// The batch takes the given root: its accounts' fields set without a root.
+@span(root, 32, srs, srn) fn v2b_given(b: Built, root: u64, srs: u64, srn: u64) -> Rooted {
+    let rc = v2g_fill(srs, srn);
+    if rc != 0 {
+        v2w_rc = rc;
+        return 0;
+    }
+    v2_cp32(bufaddr(v2w_root), root);
+    v2_cp32(bufaddr(v2_pend_root), root);
+    return 1;
+}
+
+// Wiped owners' tries dropped (as v2_commit_tries drops them).
+fn v2g_drop_wiped() -> u64 {
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        let a = v2_sap(q);
+        if (pf_r64(a, V2_SAE, 64) & V2_OP_WIPE) != 0 && v2g_canary != 3 {
+            let t = v2_trie_find(mpt_sl(a, V2_SAE, 32, 32));
+            if t != V2_NONE {
+                v2_trie_drop(t);
+                v2g_drops = wadd(v2g_drops, 1);
+            }
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// The batch kept as the newest delta layer with the given root; no
+// summary kept, no trie made or deepened; the block and root committed in
+// RAM. (Its record's sync may be in flight, as v2b_apply_fly.)
+fn v2b_apply_given(f: WalSync) -> WalApplied {
+    if v2_unfin() != 0 {
+        return v2_halt(V2_HALT + 25);
+    }
+    if v2l_append(v2w_block, bufaddr(v2w_root)) != 0 {
+        flush();
+        return v2_halt(V2_HALT + 21);
+    }
+    v2l_promote();
+    v2_undo_on = 0;
+    v2g_drop_wiped();
+    v2_blk = v2w_block;
+    v2_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
+    v2_pending = 0;
+    v2_abort();
+    v2g_fins = wadd(v2g_fins, 1);
+    return 1;
+}
+
+// After a given finalization: the in-line merge (one process: the
+// simulated device) exports and imports in tests; forked merges as
+// v2m_after.
+fn v2g_after() -> u64 {
+    if v2wd_can_fork() == 0 {
+        if v2l_count() == v2l_fcount() && (v2l_fcount() >= v2w_kk() || v2l_bytes() > v2w_bud() || v2w_live() > v2w_size / 2) {
+            return v2m_merge_g(0);
+        }
+        return 0;
+    }
+    return v2m_after();
+}
+
+// The staged writes final as block's state with root (32 bytes) as its
+// state root, which the caller computed (r3's root of the block): its
+// record durable in the WAL, then a delta layer, as v2_finalize, without
+// v2_root_pending (see the section's header). srs: srn bytes of
+// V2G_SRE-byte records (hashed owner 32 | storage root 32 | exists u64,
+// the layout of r3's storage-root records: r3_sroot_get), the storage
+// roots the caller knows for accounts the block changed (owners the batch
+// does not stage are ignored; srn 0: none). 0, or 8 (as
+// v2_root_pending), 9 (a record or a layer that does not fit, or the bulk
+// table of an import is not empty), 12, 15 (kept layers), 19 (a record's
+// exists is not the batch's: the caller's state and the batch disagree),
+// or the merger's code.
+@span(root, 32, srs, srn) fn v2_finalize_given(block: u64, root: u64, srs: u64, srn: u64) -> u64 {
+    if v2_unfin() != 0 {
+        return 15;
+    }
+    if v2_nbkt != 0 {
+        return 9;
+    }
+    v2g_init();
+    let b = v2b_built(block);
+    if b == 0 {
+        return v2w_rc;
+    }
+    v2g_on = 1;
+    let r = v2b_given(b, root, srs, srn);
+    if r == 0 {
+        return v2w_rc;
+    }
+    let l = v2b_log(r);
+    if l == 0 {
+        return v2w_rc;
+    }
+    let f = v2b_send(l);
+    if f == 0 {
+        return 2;
+    }
+    let s = v2b_apply_given(f);
+    if s == 0 {
+        return 2;
+    }
+    let rc = v2g_after();
+    let ap = v2b_land(s);
+    if ap == 0 {
+        return 2;
+    }
+    return rc;
+}
+
+// Every finalized layer merged into pages and adopted now (a merge in
+// flight waited for first), with nothing staged: then the pages, the TT
+// pages and the RAM summaries all describe the newest finalized block,
+// and no layer is left. For given finalizations after a reopen (recovery
+// leaves the summaries at the newest replayed block over unmerged
+// layers); it turns given mode on. 0, or 6 (writes staged), 12, 15, or a
+// merge's code.
+fn v2_given_settle() -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    if v2_unfin() != 0 {
+        return 15;
+    }
+    if v2_nsa != 0 || v2_nss != 0 || v2_ncs != 0 {
+        return 6;
+    }
+    v2g_init();
+    v2g_on = 1;
+    let rc = v2m_poll(1);
+    if rc != 0 {
+        return rc;
+    }
+    if v2l_fcount() == 0 {
+        return 0;
+    }
+    if v2wd_can_fork() == 0 {
+        return v2m_merge_g(0);
+    }
+    let rc2 = v2m_start();
+    if rc2 != 0 {
+        return rc2;
+    }
+    return v2m_poll(1);
+}
+
+// Counters: 0 given finalizations, 1 storage roots passed, 2 left
+// unknown, 3 tries dropped, 4 exports, 5 imports, 6 summaries imported,
+// 7 skipped.
+@total fn v2g_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2g_fins;
+    }
+    if i == 1 {
+        return v2g_srgiven;
+    }
+    if i == 2 {
+        return v2g_srunk;
+    }
+    if i == 3 {
+        return v2g_drops;
+    }
+    if i == 4 {
+        return v2g_exports;
+    }
+    if i == 5 {
+        return v2g_imports;
+    }
+    if i == 6 {
+        return v2g_isums;
+    }
+    return v2g_iskip;
 }
 
 // --- open, recovery, close ------------------------------------------------------
@@ -1013,6 +1399,7 @@ fn v2w_recover() -> u64 {
     v2w_on = 1;
     v2e_init();
     v2k_init();
+    v2g_on = 0;
     if v2_wal_id == 0 {
         // a datadir without a WAL yet: with v2w_prewrite, both halves of
         // the ring written with zeros first (zeros are no record: recovery

@@ -32,6 +32,12 @@
 #  4. The adoption canaries (v2w_canary 5, 6 as 15, 16: reader epochs
 #     ignored; TT page ids kept from the fork): each must fail at some seed
 #     of up to 12.
+#  5. Modes G and H on a file: every block finalized with the model's root
+#     and no v2 root (store/v2_wal.tl v2_finalize_given); each forked merge
+#     roots its layers over the pages, must reach the given root, exports
+#     its summary changes and the node imports them at the adoption
+#     (store/v2_merge.tl v2g_adopt). Canaries 41 (the adoption skips the
+#     import) and 43 (a wiped owner's trie kept) must fail.
 # Usage: sh tests/store/v2_kill.sh [KILLS] [BLOCKS] [SEED] [SEEDS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -146,6 +152,35 @@ for c in 15 16 23 30; do
     while [ $s -le 12 ] && [ $caught = 0 ]; do
         rm -f "$T/f.v2" "$T/f.v2.wal"
         last=$("$T/v2k" D $s 150 2 1 $c 1 0 0 "$T/f.v2" 2>&1 | tail -n 1)
+        case "$last" in *" fail=0") ;; *) caught=$s ;; esac
+        s=$((s + 1))
+    done
+    if [ $caught = 0 ]; then echo "v2_kill canary $c NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary $c caught (seed $caught)"; fi
+done
+# given roots on a file: forked merges export, adoptions import
+gr=0
+s=1
+while [ $s -le $SEEDS ]; do
+    for m in G H; do
+        for b in 2 4; do
+            rm -f "$T/f.v2" "$T/f.v2.wal"
+            out=$("$T/v2k" $m $s 150 $b $((s % 2)) 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            gr=$((gr + 1))
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL $m seed $s bucket $b rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_kill FAIL $m seed $s bucket $b rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+            esac
+        done
+    done
+    s=$((s + 1))
+done
+echo "v2_kill file given-root runs=$gr $(echo "$out" | grep '^v2_dst given' | cut -d' ' -f3-)"
+for c in 41 43; do
+    s=1; caught=0
+    while [ $s -le 12 ] && [ $caught = 0 ]; do
+        rm -f "$T/f.v2" "$T/f.v2.wal"
+        last=$("$T/v2k" G $s 150 2 1 $c 1 0 0 "$T/f.v2" 2>&1 | tail -n 1)
         case "$last" in *" fail=0") ;; *) caught=$s ;; esac
         s=$((s + 1))
     done

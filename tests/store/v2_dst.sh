@@ -31,7 +31,17 @@
 # U with every keep's root changes exported, undone and imported again
 # (store/v2_wal.tl v2_seg_export, v2_keep_import: a root made by another
 # process); canary 40 (the import drops the accounts' rooted fields) runs
-# in it.
+# in it. Modes G, H and I are D, D and C with every block finalized with
+# the model's root and no v2 root (store/v2_wal.tl v2_finalize_given, the
+# r3 path's finalization): the summaries stay the superblock's until a
+# merge, whose own root must be the given one; G and I pass the model's
+# storage roots and export, undo and import each merge's summaries (the
+# forked merger's path to the node), H leaves storage roots unknown; each
+# also runs merging every block and every 32. Canaries 41 (the import
+# skipped), 42 (a sixth of the given roots wrong: the merge or recovery
+# must catch them, the driver's own root check off) and 43 (a given
+# finalization keeps a wiped owner's trie) and 44 (a quarter of the storage
+# roots passed wrong) run in mode G.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -56,7 +66,7 @@ if [ -n "${ONE:-}" ]; then
 fi
 fail=0
 runs=0
-for m in d c x D C X U V u; do
+for m in d c x D C X U V u G H I; do
     s=1
     while [ $s -le $SEEDS ]; do
         for b in 0 4 2; do
@@ -75,6 +85,27 @@ for m in d c x D C X U V u; do
     done
 done
 echo "v2_dst runs=$runs"
+# given roots merged every block (each given root checked by a merge) and
+# every 32 blocks
+gk=0
+for m in G H I; do
+    for k in 1 32; do
+        s=1
+        while [ $s -le $SEEDS ]; do
+            for b in 0 2; do
+                out=$(run "$T/v2_dst" $m $s $BLOCKS $b $((s % 2)) 0 1 0 0 0 0 0 $k 2>&1); rc=$?
+                last=$(echo "$out" | tail -n 1)
+                gk=$((gk + 1))
+                case "$last" in
+                    *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL $m seed $s bucket $b merge every $k rc=$rc: $last"; fail=1; } ;;
+                    *) echo "v2_dst FAIL $m seed $s bucket $b merge every $k rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+                esac
+            done
+            s=$((s + 1))
+        done
+    done
+done
+echo "v2_dst given-root merge-cadence runs=$gk"
 # A rotating block of seeds past the fixed ones, different for every commit
 # (from HEAD's hash; TL_V2DST_BASE=n repeats a run), so a bug only some
 # seed reaches cannot sit unseen behind seeds 1..SEEDS (the seed-6 union
@@ -83,9 +114,9 @@ echo "v2_dst runs=$runs"
 base=${TL_V2DST_BASE:-$(( ( $(printf '%d' 0x$(git rev-parse --short=7 HEAD 2>/dev/null || date +%j)) % 900000 ) + 100 ))}
 echo "v2_dst rotating seeds from $base"
 rot=0
-for m in U V u D C X; do
+for m in U V u D C X G H I; do
     k=8
-    case $m in D|C|X) k=2 ;; esac
+    case $m in D|C|X|G|H|I) k=2 ;; esac
     i=0
     while [ $i -lt $k ]; do
         s=$((base + i))
@@ -139,13 +170,14 @@ while [ $o -le 64 ]; do
     o=$((o + 1))
 done
 echo "v2_dst every-op runs=$swept"
-for c in 1 2 3 4 11 12 13 14 17 18 20 22 40; do
+for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 43 44; do
     m=c
     [ $c -gt 10 ] && m=C
     [ $c -gt 16 ] && m=U
     [ $c = 20 ] && m=C
     [ $c -gt 20 ] && m=D
     [ $c = 40 ] && m=u
+    [ $c -gt 40 ] && m=G
     s=1; caught=0
     while [ $s -le 40 ] && [ $caught = 0 ]; do
         last=$(run "$T/v2_dst" $m $s 120 2 0 $c 2>&1 | tail -n 1)
