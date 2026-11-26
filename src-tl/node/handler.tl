@@ -2780,7 +2780,15 @@ sealed IntrOk = hd_intr_ok;
                 sx_touch_j(t);
                 if pre {
                     tp_caller = si + 1;
-                    st = ev_precompile(t, d, dl, remaining);
+                    let fs = HD_FTT_NO;
+                    if HD_FT == 1 {
+                        fs = hd_ftt_call(t, si, d, dl, remaining, env, now);   // node/handler_ft.tl
+                    }
+                    if fs == HD_FTT_NO {
+                        st = ev_precompile(t, d, dl, remaining);
+                    } else {
+                        st = fs;
+                    }
                     tp_caller = 0;
                 } else if sx_clen[codei] == 0 {
                     ev_r_gas = remaining;
