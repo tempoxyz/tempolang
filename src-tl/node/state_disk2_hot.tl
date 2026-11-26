@@ -1,46 +1,79 @@
-// state_disk2_hot.tl: the expiring-nonce precompile's slots resident for
-// STATE_FILES=disk2 (prefix sd2h_). Every transaction with an expiring
-// nonce reads the precompile's ring[ptr], seen[ring[ptr]] and seen[new
-// hash]; none is in the record tables the first time, so each was a store
-// read (store/v2.tl v2_slot: the delta layers, the index, a page and its
-// decode) on the node's thread, ~34 us a transaction between execution and
-// selection (docs/REAL_STATE.md, "Build bench to load"). The ring is
-// bounded by its capacity and the seen set by the ring, so the owner's
-// slots are few enough to hold: at the first miss on the owner, every one
-// of its slots in the store's view is loaded into a hash table by hashed
-// slot (v2h_build), and every later miss on the owner is answered from it,
-// a present slot with its value and any other as absent, with no store
-// read and no keccak (the record holds its hashed slot).
+// state_disk2_hot.tl: the expiring-nonce precompile's ring and seen set
+// resident for STATE_FILES=disk2 (prefix sd2h_). Every transaction with an
+// expiring nonce reads, under the Nonce precompile 0x4e4f4e4345 00..
+// (examples/precompiles/nonce.tl, node/pc_lg_nonce.tl), its new hash's
+// expiry seen[hash] (selection reads it first), the ring slot at the
+// pointer ring[ptr] and the evicted hash's expiry seen[ring[ptr]]. The
+// ring holds 3,000,000 hashes from T11 (300,000 before), so these are
+// slots the record tables have not held since the ring last came round:
+// store reads (store/v2.tl v2_slot: the delta layers, the index, a page
+// and its decode) on the node's thread (docs/REAL_STATE.md, "Build bench
+// to load"). The precompile's owner holds more slots than that (its 2D
+// nonces too: over 4.19M in bloat10gf), so only the ring and the seen set
+// are held: when the store opens, ring[i] for every i below the capacity
+// (sd2h_ring, by index) and seen[h] for every hash h in the ring (sd2h_sv,
+// named by its hashed slot in an open-addressing table, store/v2.tl v2q_*),
+// read in two passes over the owner's pages (v2q_scan).
 //
-// Why it is right: the table is the store's view when it was built. A key
-// a block wrote since is in the record tables (the tables never drop a
-// record between evictions), so it is never a miss; every other key holds
-// in the store the value it had when the table was built (only this node
-// writes the store). An eviction (node/state_disk2_ev.tl) empties the
-// tables, so the table goes with them and is built again at the next miss.
-// The same holds in a forked reader (the split mempool process: its tables
-// hold every key a committed block wrote, node/state_disk2_rd.tl), which
-// builds its own table (the mapping is wiped on fork, so a fork starts
-// with an empty table and copies none of its page tables). Other forks of the node (TL_PAR workers, the
-// speculative builder) do not use it. A check build (SD2H_CHECK 1) reads
-// every answer from the store too and halts (exit 75) on a difference.
+// A record-table miss on the owner (ST_BK_SLOT) is answered from them:
+//   - a slot the seen table names: its value;
+//   - ring[i], for i the pointer (predicted as one past the last ring
+//     slot answered, else read from the pointer's record): ring[i];
+//   - seen[ring[i]] for the ring slot just answered, absent from the seen
+//     table: zero (seen[h] is nonzero only while h is in the ring:
+//     check_and_mark sets it with ring[ptr] = h and zeroes it when that
+//     entry is evicted, so the table names every nonzero one);
+//   - anything else (2D nonces, the new hash's seen slot) goes to the store.
+// Why it is right: the ring and the seen table are the store's view of
+// those slots. A slot a block wrote since is in the record tables (they
+// drop no record between evictions), so it is never a miss; only this node
+// writes the store. At an eviction (node/state_disk2_ev.tl, a quiet commit:
+// the tables are the store's state) the slots written since the last one
+// are applied first (sd2h_sync): the ring slots from the pointer then to
+// the pointer now, and the seen slots of the hashes they held and hold.
+// Only the store's owner process uses them; forks (readers, TL_PAR
+// workers, the speculative builder) go to the store. A check build
+// (SD2H_CHECK 1) reads every answer from the store too and halts (exit 75)
+// on a difference.
 
 const SD2H_CHECK = 0;
-const SD2H_ANY = 0;                 // 1 (tests): every owner, the table built again when the owner changes
-const SD2H_TB0 = 67108864;          // table bytes at first (1M 64-byte cells)
-const SD2H_B = 1073741824;          // the mapping: 16M cells, untouched past the bytes in use
+const SD2H_CAP = 3000000;           // ring capacity (T11; 300,000 before, within it)
+const SD2H_QC = 4194304;            // seen table cells (a power of two)
+const SD2H_QB = 201326592;          // SD2H_QC * 48
+const SD2H_RB = 96000000;           // ring values: SD2H_CAP * 32
+const SD2H_SB = 96000000;           // seen values: SD2H_CAP entries * 32
+const SD2H_FB = 24000000;           // free seen entries: SD2H_CAP * 8
+const SD2H_B = 417326592;           // all four, one mapping
+const SD2H_QMAX = 3565158;          // 85% of the cells: past this the set is not held
 
-var sd2h_mem: u64;                  // the table (private, wiped on fork), 0 before sd2h_init
-var sd2h_pid: u64;                  // the process that mapped it
-var sd2h_st: u64;                   // 0 not built, 1 built, 2 not held (too many slots, or a bad page)
-var sd2h_tb: u64;                   // table bytes in use: the slots fill at most a quarter of its cells
-var sd2h_n: u64;
-var sd2h_hits: u64;
-var sd2h_builds: u64;
+var sd2h_mem: u64;                  // the mapping (private, wiped on fork), 0 before sd2h_init
+var sd2h_pid: u64;                  // the process that built it
+var sd2h_st: u64;                   // 0 not built, 1 held, 2 not held
+var sd2h_p0: u64;                   // the ring pointer at the last build or sync
+var sd2h_nq: u64;                   // seen table entries
+var sd2h_nj: u64;                   // seen entries ever allocated (the rest are free)
+var sd2h_nf: u64;                   // free seen entries on the stack
+var sd2h_exp: u64;                  // the ring slot predicted next
+var sd2h_ev: u64;                   // 1: sd2h_eraw is ring[sd2h_exp]'s slot
+var sd2h_sv: u64;                   // 1: sd2h_sraw is seen[ring slot just answered]'s slot
+var sd2h_since: u64;                // answers and misses on the owner since the last sync
+var sd2h_hr: u64;
+var sd2h_hs: u64;
+var sd2h_ha: u64;
+var sd2h_fall: u64;
 var sd2h_ms: u64;
-var sd2h_cmp: [u8; 32];
+var sd2h_syncs: u64;
+var sd2h_why: u64;
+var sd2h_naddr: [u8; 32] = "NONCE";
+var sd2h_ohk: [u8; 32];
+var sd2h_kb: [u8; 64];
+var sd2h_raw: [u8; 32];
 var sd2h_hk: [u8; 32];
-var sd2h_fk: u64;              // the owner the table holds
+var sd2h_eraw: [u8; 32];
+var sd2h_sraw: [u8; 32];
+var sd2h_old: [u8; 32];
+var sd2h_cmp: [u8; 32];
+var sd2h_w: [u8; 32];
 
 @trusted("raw syscall: madvise(MADV_WIPEONFORK) of the SD2H_B-byte private anonymous mapping sd2h_mem names (mpt_block made it): a fork sees it zero and copies no page table of it") fn sd2h_wof() -> u64 {
     if sd2h_mem != 0 {
@@ -56,6 +89,96 @@ var sd2h_fk: u64;              // the owner the table holds
     return 0;
 }
 
+@trusted("sd2h_mem is 0 (halts) or the SD2H_B-byte mapping mpt_block made (sd2h_init): returned with that span") @span(return, SD2H_B) fn sd2h_tab() -> u64 {
+    if sd2h_mem == 0 {
+        exit(75);
+    }
+    return sd2h_mem;
+}
+
+@trusted("store/state.tl's st_akey, st_probe and st_aent (@legacy, not checked yet): the account record of the Nonce precompile in the tables, or 0; nothing is fetched") fn sd2h_arec() -> u64 {
+    st_akey(bufaddr(sd2h_naddr));
+    return st_aent(st_probe(st_atab, st_acap, st_tmp, 32));
+}
+
+@trusted("store/state.tl's st_skey and st_sfind (@legacy, not checked yet) without making a cell: account record a's slot record for slot (32 bytes), or 0; nothing is fetched. A slot record maps ST_S_SIZE bytes") @span(slot, 32, return, ST_S_SIZE) fn sd2h_srec(a: u64, slot: u64) -> u64 {
+    return load64(st_sfind(st_skey(a, slot), 0));
+}
+
+@total @span(p, 8) fn sd2h_put64be(p: u64, v: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        store8(p + i, (v >> (8 * (7 - i))) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The low word of big-endian 32-byte p.
+@total @span(p, 32) fn sd2h_be64(p: u64) -> u64 {
+    let v = 0;
+    let i = 24;
+    while i < 32 fuel 8 {
+        v = (v << 8) | load8(p + i);
+        i = i + 1;
+    }
+    return v;
+}
+
+@total fn sd2h_me() -> u64 {
+    return syscall6(39, 0, 0, 0, 0, 0, 0);
+}
+
+@total fn sd2h_q() -> u64 {
+    return mpt_sl(sd2h_tab(), SD2H_B, 0, SD2H_QB);
+}
+
+@total fn sd2h_ring() -> u64 {
+    return mpt_sl(sd2h_tab(), SD2H_B, SD2H_QB, SD2H_RB);
+}
+
+@total fn sd2h_svals() -> u64 {
+    return mpt_sl(sd2h_tab(), SD2H_B, SD2H_QB + SD2H_RB, SD2H_SB);
+}
+
+@total fn sd2h_free() -> u64 {
+    return mpt_sl(sd2h_tab(), SD2H_B, SD2H_QB + SD2H_RB + SD2H_SB, SD2H_FB);
+}
+
+// out = the slot of ring[i]: keccak(be32(i) || be32(2)).
+@span(out, 32) fn sd2h_rslot(i: u64, out: u64) -> u64 {
+    let b = bufaddr(sd2h_kb);
+    pf_zero(b, 64);
+    sd2h_put64be(mpt_sl(b, 64, 24, 8), i);
+    sd2h_put64be(mpt_sl(b, 64, 56, 8), 2);
+    st_keccak256(b, 64, out);
+    return 0;
+}
+
+// out = the slot of seen[h]: keccak(h || be32(1)).
+@span(h, 32, out, 32) fn sd2h_sslot(h: u64, out: u64) -> u64 {
+    let b = bufaddr(sd2h_kb);
+    pf_zero(b, 64);
+    v2_cp32(mpt_sl(b, 64, 0, 32), h);
+    sd2h_put64be(mpt_sl(b, 64, 56, 8), 1);
+    st_keccak256(b, 64, out);
+    return 0;
+}
+
+@total fn sd2h_rv(i: u64) -> u64 {
+    if i >= SD2H_CAP {
+        exit(75);
+    }
+    return mpt_sl(sd2h_ring(), SD2H_RB, 32 * i, 32);
+}
+
+@total fn sd2h_svv(j: u64) -> u64 {
+    if j >= SD2H_CAP {
+        exit(75);
+    }
+    return mpt_sl(sd2h_svals(), SD2H_SB, 32 * j, 32);
+}
+
 // The table's mapping, made when the store opens (node/state_disk2.tl
 // sb_store_load): the paths that execute blocks map nothing.
 fn sd2h_init() -> u64 {
@@ -68,192 +191,391 @@ fn sd2h_init() -> u64 {
     return 0;
 }
 
-@trusted("sd2h_mem is 0 (halts) or the SD2H_B-byte mapping mpt_block made (sd2h_init): returned with that span") @span(return, SD2H_B) fn sd2h_tab() -> u64 {
-    if sd2h_mem == 0 {
-        exit(75);
-    }
-    return sd2h_mem;
-}
-
-@total fn sd2h_me() -> u64 {
-    return syscall6(39, 0, 0, 0, 0, 0, 0);
-}
-
-// The table bytes in use, SD2H_TB0 to SD2H_B.
-@total fn sd2h_bytes() -> u64 {
-    if sd2h_tb < SD2H_TB0 || sd2h_tb > SD2H_B {
-        sd2h_tb = SD2H_TB0;
-    }
-    return sd2h_tb;
-}
-
-// An empty table in this process: 1, or 0 (not held) without a mapping.
-fn sd2h_map() -> u64 {
-    if sd2h_mem == 0 {
-        sd2h_st = 2;
-        sd2h_n = 0;
-        sd2h_why(1);
-        return 0;
-    }
+@total fn sd2h_off(why: u64) -> u64 {
+    sd2h_st = 2;
+    sd2h_why = why;
     sd2h_zero();
-    sd2h_pid = sd2h_me();
-    return 1;
+    sd2h_log(0);
+    return 0;
 }
 
-// The table built for owner hk in this process: 1, or 0 when it is not held.
-@span(hk, 32) fn sd2h_build(hk: u64) -> u64 {
-    if sd2h_map() == 0 {
+// The ring and the seen set read from the store (it opened, or an
+// eviction found more writes than one sync covers): 1, or 0 when not held.
+fn sd2h_build() -> u64 {
+    if sd2h_mem == 0 || v2_isopen == 0 {
+        sd2h_st = 2;
         return 0;
     }
     let t0 = sd2e_now();
-    let n = V2_NONE;
-    let t = 0;
-    let again = 1;
-    while again == 1 && t < 16 fuel 16 {
-        sd2r_begin();
-        let tb = sd2h_bytes();
-        n = v2h_build(hk, mpt_sl(sd2h_tab(), SD2H_B, 0, tb), tb, tb / 256);
-        again = sd2r_retry(t & 7);
-        if again == 0 && n == V2_NONE && v2h_n > tb / 256 && tb < SD2H_B {
-            // more slots than a quarter of the cells: twice the cells
-            sd2h_tb = wadd(tb, tb);
-            again = 1;
-        }
-        if again == 1 && sd2h_map() == 0 {
-            // a reader met a reused page, or the table grows: build again
-            // from an empty table
-            return 0;
-        }
-        t = t + 1;
+    sd2h_zero();
+    sd2h_pid = sd2h_me();
+    sd2h_ev = 0;
+    sd2h_sv = 0;
+    sd2h_since = 0;
+    let oh = bufaddr(sd2h_ohk);
+    st_keccak256(bufaddr(sd2h_naddr), 20, oh);
+    // the pointer
+    let w = bufaddr(sd2h_w);
+    v2_zero32(w);
+    sd2h_put64be(mpt_sl(w, 32, 24, 8), 3);
+    v2_slot(bufaddr(sd2h_naddr), w, bufaddr(sd2h_old));
+    sd2h_p0 = sd2h_be64(bufaddr(sd2h_old));
+    if sd2h_p0 >= SD2H_CAP {
+        return sd2h_off(1);
     }
+    // pass 1: the ring's hashed slots name their index
+    let raw = bufaddr(sd2h_raw);
+    let hk = bufaddr(sd2h_hk);
+    let i = 0;
+    while i < SD2H_CAP fuel SD2H_CAP {
+        sd2h_rslot(i, raw);
+        st_keccak256(raw, 32, hk);
+        if v2q_put(sd2h_q(), SD2H_QB, hk, i) == 0 {
+            return sd2h_off(2);
+        }
+        i = i + 1;
+    }
+    let nr = v2q_scan(oh, sd2h_q(), SD2H_QB, sd2h_ring(), SD2H_RB);
+    if nr == V2_NONE {
+        return sd2h_off(3);
+    }
+    // pass 2: the seen slots of the ring's hashes, each its own entry
+    pf_zero(sd2h_q(), SD2H_QB);
+    sd2h_nq = 0;
+    sd2h_nj = 0;
+    sd2h_nf = 0;
+    i = 0;
+    while i < SD2H_CAP fuel SD2H_CAP {
+        let h = sd2h_rv(i);
+        if v2_z32(h) == 0 {
+            sd2h_sslot(h, raw);
+            st_keccak256(raw, 32, hk);
+            if v2q_get(sd2h_q(), SD2H_QB, hk) == V2_NONE {
+                if sd2h_nq >= SD2H_QMAX || sd2h_nj >= SD2H_CAP || v2q_put(sd2h_q(), SD2H_QB, hk, sd2h_nj) == 0 {
+                    return sd2h_off(4);
+                }
+                sd2h_nj = wadd(sd2h_nj, 1);
+                sd2h_nq = wadd(sd2h_nq, 1);
+            }
+        }
+        i = i + 1;
+    }
+    let ns = v2q_scan(oh, sd2h_q(), SD2H_QB, sd2h_svals(), SD2H_SB);
+    if ns == V2_NONE {
+        return sd2h_off(5);
+    }
+    sd2h_exp = sd2h_p0;
+    sd2h_st = 1;
     sd2h_ms = wadd(sd2h_ms, wsub(sd2e_now(), t0));
-    if n == V2_NONE || again == 1 {
-        sd2h_zero();
+    sd2h_log(nr);
+    return 1;
+}
+
+// The store opened (node/state_disk2.tl sb_store_load): built when the
+// precompile has slots in it.
+fn sd2h_open() -> u64 {
+    if sd2h_mem == 0 {
         sd2h_st = 2;
-        sd2h_n = v2h_n;
-        sd2h_why(2 + again);
         return 0;
     }
-    sd2h_n = n;
-    sd2h_st = 1;
-    sd2h_builds = wadd(sd2h_builds, 1);
-    sd2h_log();
+    let oh = bufaddr(sd2h_ohk);
+    st_keccak256(bufaddr(sd2h_naddr), 20, oh);
+    let k1 = v2_k8(oh);
+    let pos = v2x_find(V2X_FS, k1, 0);
+    if pos == V2X_NONE {
+        pos = v2x_next(V2X_FS, V2X_NONE);
+    } else if v2x_k1(v2x_at(V2X_FS, pos)) != k1 {
+        pos = v2x_next(V2X_FS, pos);
+    }
+    if pos == V2X_NONE || v2x_k1(v2x_at(V2X_FS, pos)) != k1 {
+        // nothing of the precompile in the pages
+        sd2h_st = 2;
+        sd2h_why = 6;
+        return 0;
+    }
+    return sd2h_build();
+}
+
+// Answers v into out: 1.
+@span(v, 32, out, 32) fn sd2h_ans(v: u64, out: u64) -> u64 {
+    v2_cp32(out, v);
     return 1;
 }
 
 // ST_BK_SLOT on account record a, new slot record e (its hashed slot set):
-// 1 when e's value came from the table, else 0 (the store is asked).
+// 1 when e's value came from the ring or the seen set, else 0 (the store
+// is asked).
 @span(a, ST_A_SIZE, e, ST_S_SIZE) fn sd2h_hint(a: u64, e: u64) -> u64 {
-    if SD2H_ANY == 0 && (pf_r64(a, ST_A_SIZE, 0) != 0x45434e4f4e || pf_r64(a, ST_A_SIZE, 8) != 0 || pf_r64(a, ST_A_SIZE, 16) != 0) {
+    if sd2h_st != 1 || pf_r64(a, ST_A_SIZE, 0) != 0x45434e4f4e || pf_r64(a, ST_A_SIZE, 8) != 0 || pf_r64(a, ST_A_SIZE, 16) != 0 {
         return 0;
     }
-    if sd2r_is() == 0 && sd2h_me() != sd2_pid {
-        if sd2h_fk == 0 {
-            // once: a fork that is neither the store's owner nor a reader
-            sd2h_fk = 1;
-            sd2h_n = sd2h_me();
-            sd2h_why(4);
+    if sd2r_is() == 1 || sd2h_me() != sd2_pid || sd2h_pid != sd2_pid {
+        return 0;
+    }
+    sd2h_since = wadd(sd2h_since, 1);
+    let raw = mpt_sl(e, ST_S_SIZE, ST_S_RAW, 32);
+    let hk = mpt_sl(e, ST_S_SIZE, ST_S_HSLOT, 32);
+    let out = mpt_sl(e, ST_S_SIZE, ST_S_VAL, 32);
+    let r = 0;
+    let j = v2q_get(sd2h_q(), SD2H_QB, hk);
+    if j != V2_NONE {
+        r = sd2h_ans(sd2h_svv(j), out);
+        sd2h_hs = wadd(sd2h_hs, 1);
+    } else if sd2h_sv == 1 && v2_eq32(raw, bufaddr(sd2h_sraw)) == 1 {
+        v2_zero32(out);
+        r = 1;
+        sd2h_ha = wadd(sd2h_ha, 1);
+    } else {
+        let i = sd2h_ring_at(a, raw);
+        if i < SD2H_CAP {
+            let h = sd2h_rv(i);
+            r = sd2h_ans(h, out);
+            sd2h_sv = 0;
+            if v2_z32(h) == 0 {
+                sd2h_sslot(h, bufaddr(sd2h_sraw));
+                sd2h_sv = 1;
+            }
+            sd2h_exp = i + 1;
+            if sd2h_exp >= SD2H_CAP {
+                sd2h_exp = 0;
+            }
+            sd2h_ev = 0;
+            sd2h_hr = wadd(sd2h_hr, 1);
         }
+    }
+    if r == 0 {
+        sd2h_fall = wadd(sd2h_fall, 1);
         return 0;
     }
-    let hk = mpt_sl(a, ST_A_SIZE, ST_A_HKEY, 32);
-    if SD2H_ANY == 1 && sd2h_st != 0 && v2_eq32(hk, bufaddr(sd2h_hk)) == 0 {
-        sd2h_st = 0;
-    }
-    if sd2h_st == 2 {
-        return 0;
-    }
-    if sd2h_st == 0 || sd2h_pid != sd2h_me() {
-        v2_cp32(bufaddr(sd2h_hk), hk);
-        if sd2h_build(hk) == 0 {
-            return 0;
-        }
-    }
-    let tb = sd2h_bytes();
-    v2h_get(mpt_sl(sd2h_tab(), SD2H_B, 0, tb), tb, mpt_sl(e, ST_S_SIZE, ST_S_HSLOT, 32), mpt_sl(e, ST_S_SIZE, ST_S_VAL, 32));
-    sd2h_hits = wadd(sd2h_hits, 1);
     if SD2H_CHECK == 1 {
         let v = bufaddr(sd2h_cmp);
-        sd2r_slot(mpt_sl(a, ST_A_SIZE, ST_A_ADDR, 20), mpt_sl(e, ST_S_SIZE, ST_S_RAW, 32), v);
-        if v2_eq32(v, mpt_sl(e, ST_S_SIZE, ST_S_VAL, 32)) == 0 {
+        sd2r_slot(mpt_sl(a, ST_A_SIZE, ST_A_ADDR, 20), raw, v);
+        if v2_eq32(v, out) == 0 {
             exit(75);
         }
     }
     return 1;
 }
 
-// The record tables were emptied (node/state_disk2_ev.tl): the table goes.
-fn sd2h_drop() -> u64 {
-    if sd2h_pid == sd2h_me() {
-        sd2h_zero();
+// The ring index whose slot is raw, or SD2H_CAP: the predicted one, else
+// the pointer's (its record, which the precompile read just before).
+@span(a, ST_A_SIZE, raw, 32) fn sd2h_ring_at(a: u64, raw: u64) -> u64 {
+    let er = bufaddr(sd2h_eraw);
+    if sd2h_ev == 0 {
+        sd2h_rslot(sd2h_exp, er);
+        sd2h_ev = 1;
     }
-    if sd2h_st == 1 {
+    if v2_eq32(raw, er) == 1 {
+        return sd2h_exp;
+    }
+    let w = bufaddr(sd2h_w);
+    v2_zero32(w);
+    sd2h_put64be(mpt_sl(w, 32, 24, 8), 3);
+    let ep = sd2h_srec(a, w);
+    if ep == 0 {
+        return SD2H_CAP;
+    }
+    let p = sd2h_be64(mpt_sl(ep, ST_S_SIZE, ST_S_VAL, 32));
+    if p >= SD2H_CAP || p == sd2h_exp {
+        return SD2H_CAP;
+    }
+    sd2h_exp = p;
+    sd2h_rslot(p, er);
+    if v2_eq32(raw, er) == 1 {
+        return p;
+    }
+    return SD2H_CAP;
+}
+
+// seen slot hk (hashed) now holds v: the table follows. 1, or 0 when it
+// is full (not held).
+@span(hk, 32, v, 32) fn sd2h_seen_set(hk: u64, v: u64) -> u64 {
+    let j = v2q_get(sd2h_q(), SD2H_QB, hk);
+    if v2_z32(v) == 1 {
+        if j != V2_NONE {
+            v2q_del(sd2h_q(), SD2H_QB, hk);
+            v2_zero32(sd2h_svv(j));
+            if sd2h_nf < SD2H_CAP {
+                pf_w64(sd2h_free(), SD2H_FB, 8 * sd2h_nf, j);
+                sd2h_nf = wadd(sd2h_nf, 1);
+            }
+            if sd2h_nq > 0 {
+                sd2h_nq = sd2h_nq - 1;
+            }
+        }
+        return 1;
+    }
+    if j == V2_NONE {
+        if sd2h_nq >= SD2H_QMAX {
+            return 0;
+        }
+        if sd2h_nf > 0 && sd2h_nf <= SD2H_CAP {
+            sd2h_nf = sd2h_nf - 1;
+            j = pf_r64(sd2h_free(), SD2H_FB, 8 * sd2h_nf);
+        } else if sd2h_nj < SD2H_CAP {
+            j = sd2h_nj;
+            sd2h_nj = wadd(sd2h_nj, 1);
+        } else {
+            return 0;
+        }
+        if j >= SD2H_CAP || v2q_put(sd2h_q(), SD2H_QB, hk, j) == 0 {
+            return 0;
+        }
+        sd2h_nq = wadd(sd2h_nq, 1);
+    }
+    v2_cp32(sd2h_svv(j), v);
+    return 1;
+}
+
+// The seen slot of hash h, when account record a's tables hold it: applied.
+@span(a, ST_A_SIZE, h, 32) fn sd2h_sync_seen(a: u64, h: u64) -> u64 {
+    if v2_z32(h) == 1 {
+        return 1;
+    }
+    let raw = bufaddr(sd2h_raw);
+    sd2h_sslot(h, raw);
+    let es = sd2h_srec(a, raw);
+    if es == 0 {
+        return 1;
+    }
+    return sd2h_seen_set(mpt_sl(es, ST_S_SIZE, ST_S_HSLOT, 32), mpt_sl(es, ST_S_SIZE, ST_S_VAL, 32));
+}
+
+// Ring slot i, when account record a's tables hold it: applied, with the
+// seen slots of the hash it held and the one it holds. 1, or 0 (not held).
+@span(a, ST_A_SIZE) fn sd2h_sync_one(a: u64, i: u64) -> u64 {
+    let raw = bufaddr(sd2h_raw);
+    sd2h_rslot(i, raw);
+    let er = sd2h_srec(a, raw);
+    if er == 0 {
+        return 1;
+    }
+    let old = bufaddr(sd2h_old);
+    v2_cp32(old, sd2h_rv(i));
+    v2_cp32(sd2h_rv(i), mpt_sl(er, ST_S_SIZE, ST_S_VAL, 32));
+    if sd2h_sync_seen(a, old) == 0 {
+        return 0;
+    }
+    v2_cp32(old, sd2h_rv(i));
+    return sd2h_sync_seen(a, old);
+}
+
+@trusted("node/state_disk2_hot.tl's sd2h_sync_one on account record a, which sd2h_arec found in the tables (a record maps ST_A_SIZE bytes)") fn sd2h_sync_a(a: u64, i: u64) -> u64 {
+    return sd2h_sync_one(a, i);
+}
+
+@trusted("the ring pointer's slot record of account record a (sd2h_arec), its value's low word, or SD2H_CAP when the tables do not hold it") fn sd2h_ptr_a(a: u64) -> u64 {
+    let w = bufaddr(sd2h_w);
+    v2_zero32(w);
+    sd2h_put64be(w + 24, 3);
+    let ep = load64(st_sfind(st_skey(a, w), 0));
+    if ep == 0 {
+        return SD2H_CAP;
+    }
+    return sd2h_be64(ep + ST_S_VAL);
+}
+
+// An eviction is about to empty the tables at a quiet commit (they hold
+// the store's state): what blocks wrote to the ring and the seen set since
+// the last build or sync is applied (node/state_disk2_ev.tl sd2e_evict).
+fn sd2h_sync() -> u64 {
+    if sd2h_st != 1 || sd2h_pid != sd2h_me() {
+        return 0;
+    }
+    sd2h_ev = 0;
+    sd2h_sv = 0;
+    let a = sd2h_arec();
+    if a == 0 {
+        sd2h_since = 0;
+        return 0;
+    }
+    let p1 = sd2h_ptr_a(a);
+    if p1 >= SD2H_CAP {
+        sd2h_since = 0;
+        return 0;
+    }
+    if sd2h_since >= SD2H_CAP / 2 {
+        // the ring may have come round since: read it all again (after the
+        // tables are emptied, at the next miss)
         sd2h_st = 0;
+        return 0;
+    }
+    let t0 = sd2e_now();
+    let i = sd2h_p0;
+    let n = 0;
+    while i != p1 && n < SD2H_CAP fuel SD2H_CAP {
+        if sd2h_sync_a(a, i) == 0 {
+            return sd2h_off(7);
+        }
+        if i >= SD2H_CAP - 1 {
+            i = 0;
+        } else {
+            i = i + 1;
+        }
+        n = n + 1;
+    }
+    sd2h_p0 = p1;
+    sd2h_exp = p1;
+    sd2h_since = 0;
+    sd2h_syncs = wadd(sd2h_syncs, 1);
+    sd2h_ms = wadd(sd2h_ms, wsub(sd2e_now(), t0));
+    sd2h_log(n);
+    return 0;
+}
+
+// After an eviction: a ring that may have come round is read again.
+fn sd2h_after_evict() -> u64 {
+    if sd2h_st == 0 && sd2h_mem != 0 && sd2h_pid == sd2h_me() {
+        sd2h_build();
     }
     return 0;
 }
-var sd2h_m3: [u8; 16] = " build ms ";
-var sd2h_w0: [u8; 48] = "state_disk2: nonce slots not resident, reason ";
-var sd2h_w1: [u8; 16] = " slots ";
 
-// The table is not held: reason r (1 no mapping, 2 too many slots or a bad
-// page, 3 a reader's retries ran out), the slots read and the build's ms.
-fn sd2h_why(r: u64) -> u64 {
+var sd2h_m0: [u8; 48] = "state_disk2: nonce ring ";
+var sd2h_m1: [u8; 16] = " seen ";
+var sd2h_m2: [u8; 16] = " ms ";
+var sd2h_m3: [u8; 16] = " syncs ";
+var sd2h_m4: [u8; 32] = " answers ring/seen/absent ";
+var sd2h_m5: [u8; 16] = " to store ";
+var sd2h_m6: [u8; 16] = " off ";
+
+@total @span(p, n) fn sd2h_puts(p: u64, n: u64) -> u64 {
     let i = 0;
-    while i < 48 && sd2h_w0[i] != 0 fuel 48 {
-        put(sd2h_w0[i]);
+    while i < n && i < 64 fuel 64 {
+        let c = load8(p + i);
+        if c == 0 {
+            return 0;
+        }
+        put(c);
         i = i + 1;
     }
-    put_num(r);
-    i = 0;
-    while i < 16 && sd2h_w1[i] != 0 fuel 16 {
-        put(sd2h_w1[i]);
-        i = i + 1;
-    }
-    put_num(sd2h_n);
-    i = 0;
-    while i < 16 && sd2h_m3[i] != 0 fuel 16 {
-        put(sd2h_m3[i]);
-        i = i + 1;
-    }
+    return 0;
+}
+
+// "state_disk2: nonce ring <n> seen <s> ms <ms> syncs <k> answers
+// ring/seen/absent <r> <s> <a> to store <f>[ off <why>]"
+fn sd2h_log(n: u64) -> u64 {
+    sd2h_puts(bufaddr(sd2h_m0), 48);
+    put_num(n);
+    sd2h_puts(bufaddr(sd2h_m1), 16);
+    put_num(sd2h_nq);
+    sd2h_puts(bufaddr(sd2h_m2), 16);
     put_num(sd2h_ms);
+    sd2h_puts(bufaddr(sd2h_m3), 16);
+    put_num(sd2h_syncs);
+    sd2h_puts(bufaddr(sd2h_m4), 32);
+    put_num(sd2h_hr);
+    put(32);
+    put_num(sd2h_hs);
+    put(32);
+    put_num(sd2h_ha);
+    sd2h_puts(bufaddr(sd2h_m5), 16);
+    put_num(sd2h_fall);
+    if sd2h_st == 2 {
+        sd2h_puts(bufaddr(sd2h_m6), 16);
+        put_num(sd2h_why);
+    }
     put(10);
     flush();
     return 0;
 }
-
-var sd2h_m0: [u8; 48] = "state_disk2: nonce slots resident ";
-var sd2h_m1: [u8; 16] = " builds ";
-var sd2h_m2: [u8; 16] = " hits ";
-
-// "state_disk2: nonce slots resident <n> builds <b> hits <h> build ms <ms>"
-fn sd2h_log() -> u64 {
-    let i = 0;
-    while i < 48 && sd2h_m0[i] != 0 fuel 48 {
-        put(sd2h_m0[i]);
-        i = i + 1;
-    }
-    put_num(sd2h_n);
-    i = 0;
-    while i < 16 && sd2h_m1[i] != 0 fuel 16 {
-        put(sd2h_m1[i]);
-        i = i + 1;
-    }
-    put_num(sd2h_builds);
-    i = 0;
-    while i < 16 && sd2h_m2[i] != 0 fuel 16 {
-        put(sd2h_m2[i]);
-        i = i + 1;
-    }
-    put_num(sd2h_hits);
-    i = 0;
-    while i < 16 && sd2h_m3[i] != 0 fuel 16 {
-        put(sd2h_m3[i]);
-        i = i + 1;
-    }
-    put_num(sd2h_ms);
-    put(10);
-    flush();
-    return 0;
-}
-
