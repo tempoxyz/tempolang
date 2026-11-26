@@ -339,11 +339,13 @@ fn vc_str_utf8(buf: u64) -> u64 {
 
 // One ABI string at np_out + at: length word, padded bytes; returns the
 // bytes written.
-fn vc_put_str(at: u64, p: u64, l: u64) -> u64 {
-    np_u64_32(np_out + at, l);
+// at and l stay far below NP_OUTCAP: offsets in a revert, a string from calldata.
+@total @span(p, l) @pre(at <= 1048576 && l <= 1048576) fn vc_put_str(at: u64, p: u64, l: u64) -> u64 {
+    let o = np_o();
+    np_u64_32(o + at, l);
     let w = (l + 31) / 32 * 32;
-    hd_zero(np_out + at + 32, w);
-    hd_copy(np_out + at + 32, p, l);
+    hd_zero(o + at + 32, w);
+    hd_copy(o + at + 32, p, l);
     return wadd(32, w);
 }
 

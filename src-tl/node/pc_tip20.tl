@@ -507,12 +507,13 @@ fn tlg_tip20_core_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
 }
 
 // InsufficientBalance(current, amount, token): current the BE word at v32.
-fn np_lg_insufficient(tok: Tip20Addr, v32: u64, amount: u64) -> u64 {
+@total @span(tok, 20, v32, 32) fn np_lg_insufficient(tok: Tip20Addr, v32: u64, amount: u64) -> u64 {
     np_rev(E_INSUFFICIENT_BALANCE);
-    hd_copy(np_out + 4, v32, 32);
-    w_to_be(np_out, 36, amount);
-    hd_zero(np_out + 68, 12);
-    hd_copy(np_out + 80, tok, 20);
+    let o = np_o();
+    hd_copy(o + 4, v32, 32);
+    w_to_be(o, 36, amount);
+    hd_zero(o + 68, 12);
+    hd_copy(o + 80, tok, 20);
     np_out_len = 100;
     return NP_REV;
 }
@@ -2348,10 +2349,11 @@ fn np_t20_burn_at(tok: Tip20Addr, sender20: u64, from20: u64, amount: u64) -> u6
 }
 
 // TempoPrecompileError::under_overflow(): Panic(0x11).
-fn np_t20_ovf() -> u64 {
+@total fn np_t20_ovf() -> u64 {
     np_rev(0x4e487b71);
-    hd_zero(np_out + 4, 32);
-    store8(np_out + 35, 0x11);
+    let o = np_o();
+    hd_zero(o + 4, 32);
+    store8(o + 35, 0x11);
     np_out_len = 36;
     return NP_REV;
 }
