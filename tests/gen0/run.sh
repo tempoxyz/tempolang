@@ -17,7 +17,8 @@
 # ghost12.tl's twelve ghosts, all returned (drive_ghost12.tl), revert3.tl's
 # three-word revert from an abi and a metered entry (drive_revert3.tl),
 # slot_host.tl's host loads and stores (drive_slot_host.tl),
-# input_u64.tl's u64-keyed host input (drive_input_u64.tl);
+# input_u64.tl's u64-keyed host input (drive_input_u64.tl), cast.tl's cast
+# cells and int16 returns (drive_cast.tl);
 # gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
 # built pre-change gen0 executable; compare all original fixtures byte-for-byte.
@@ -85,6 +86,7 @@ run ghost12 tlg12 drive_ghost12 "twelve ghosts, each its own word, all twelve re
 run revert3 tlr3 drive_revert3 "InsufficientBalance(current, amount, token): a cell, a parameter and the account, from the abi and a metered entry"
 run slot_host tlsh drive_slot_host "host loads and stores for metered cells: the hosts in place of np_sload and np_sstore, a seed read none, a failure the call's"
 run input_u64 tln drive_input_u64 "a u64-keyed lazy bool host input: only where the op reads it, with the key's word"
+run cast tlcs drive_cast "cast cells: a whole word and overlapping cast fields beside packed ones, each word loaded once; int16 returns sign-extended"
 # vec.tl: a vec cell (element i at keccak256(pad32(N)) + i), its view with
 # the reference's Panic(0x32) and Panic(0x11), and an address alone in its
 # word (field 12 20 whole: written whole, no group load); the node runs the
