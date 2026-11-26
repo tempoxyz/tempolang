@@ -3578,3 +3578,46 @@ symbols as above, the main thread only:
 - Commands: `~/rsb/dec/prof.sh pC 8 NONCE=expiring FEED=rpc`,
   `~/rsb/dec/profD.sh pD 10`, `~/rsb/dec/seg.sh <log>` (per phase), and
   `phase2.py`, `diff2.py`, `callers.py`, `callees.py` in ~/rsb/dec.
+
+## Disk2 page cache for the store's owner: slower (2026-11-25, not landed)
+
+A stats build of main (one cold load on bloat10gf) counted 4.99M verified
+page reads against 536k page-cache hits over ~3.3M transactions: about 1.5
+device reads a transaction, each a pread and a checksum (2.9% and 2.2% of
+the validator thread). The change (branch `wip/v2core-pcstat`, c1af6bd3 on
+main 47f8bd3b) gives the store's owner process a 512 MiB page cache (131,072
+pages) in a shared anonymous mapping, so a fork copies no page tables for
+it; forks keep the small per-process cache, and no two processes touch the
+big one. Its smoke raised the hit rate to 65% (2.0M reads, 3.77M hits) at
+9,812 cold tx/s against the stats build's 9,396.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+47f8bd3b, B the same plus the cache:
+
+| Arm | cold tx/s | warm tx/s |
+|---|---|---|
+| Rust tempo | 29,559 [28,387-31,073] | 30,860 [28,510-31,481] |
+| disk2 A (main 47f8bd3b) | 9,700 [7,852-9,742] | 9,316 [8,291-9,586] |
+| disk2 B (+ 512 MiB owner page cache) | 8,799 [8,082-9,842] | 7,890 [7,751-8,567] |
+
+- Cold -9% and warm -15% at the medians, ranges overlapping, so it was not
+  landed. The host was shared with other builders' runs throughout.
+- Fewer device reads did not buy throughput, as "Build bench to load"
+  found: the store reads cost CPU (index search, page decode) more than
+  device time.
+
+```
+~/rsb/v2core/plan13.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p13-r<n>-<arm> <bundle>; Rust via run-A.sh
+```
+
+### Holding the whole nonce owner resident: not viable (2026-11-25)
+
+A first try at the expiring-nonce reads (branch `wip/v2core-hot`, 89c7beb1)
+loaded every slot of the Nonce precompile into a hash table at its first
+miss. On bloat10gf the owner holds more than 4,194,305 slots (its 2D nonces
+as well as the 3,000,000-entry ring and its seen set): the load stopped at
+its 4M-slot cap after 2,255 ms, so it never answered a read. Holding the
+owner whole would need over 1 GiB and a multi-second load; the ring and the
+seen set alone are the bounded part (branch `wip/v2core-nring`).
