@@ -1522,6 +1522,17 @@ var r3_stp: [u64; 4194304];
         let k = hd & 255;
         let rdep = (hd >> 16) & 255;
         let bx = (hd >> 24) & 255;
+        // in a hash-ahead pass, a node that is done in this pass (anything
+        // but a deferred branch) need not be descended into again: its bit
+        // leaves a deferred parent's (or a root block's) mask
+        if r3_inahead == 1 && (k != R3_K_BRANCH || bx >= r3_ahk) {
+            let p = par >> 4;
+            let ph = r3_g(p, 0);
+            let pk = ph & 255;
+            if pk == R3_K_ROOT || (pk == R3_K_BRANCH && ((ph >> 24) & 255) < r3_ahk) {
+                r3_s(p, R3_W_MASK, r3_g(p, R3_W_MASK) & not(1 << (par & 15)));
+            }
+        }
         if k == R3_K_LEAF || k == R3_K_LONG {
             if ((hd >> 8) & 1) == 1 || rdep != d || force == 1 {
                 r3_jleaf(x, d, par);
@@ -1733,9 +1744,9 @@ var r3_stp: [u64; 4194304];
         }
         n = n + 1;
     }
+    r3_s(rb, R3_W_XM, r3_g(rb, R3_W_XM) | m);
     if r3_inahead == 0 {
         r3_s(rb, R3_W_MASK, 0);
-        r3_s(rb, R3_W_XM, r3_g(rb, R3_W_XM) | m);
     }
     return 0;
 }
