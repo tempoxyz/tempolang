@@ -1,6 +1,7 @@
 # Parallel block building: sender shards, a merge commit, and what is left serial
 
-Status: design + prototype (wip/w5-par, TL_PAR_MERGE=1), Nov 26. Every number
+Status: design + prototype (wip/w5-par, TL_PAR_MERGE=1), Nov 26; phase 2
+(warm workers, the workers' receipts and receipts root) in section 9. Every number
 here is from the shared 5-vCPU Hand under the parent's builds (load 2.5-4.5):
 direction only, never a result. Workload: txgen's tip20 preset in the offline
 builder bench (scripts/node-build/bench.sh, ACCOUNTS=8000 PER=4 MIX="0 0 0 0 1"
@@ -275,3 +276,79 @@ validator (RESULT check all_ok=1).
   build_bench PASS; synth and the rest of the group were still running on
   the loaded Hand when this was written (log: ~/w5par/vf.log there).
 
+## 9. Phase 2: warm workers, the workers' receipts and receipts root
+
+Merged builds now run on TL_WARM_BUILD's persistent workers (node/vpx.tl,
+the mailbox imp_wm_hand posts to), so there is no per-block fork:
+
+- **Waits.** Each worker publishes its table's generation and the others
+  sleep on it (FUTEX_WAIT, woken by its FUTEX_WAKE; node/import.tl
+  imp_pm_bar, 2 s timeout, then the block is refused, reason 53); the
+  committer sleeps on the done words the same way (imp_pm_wait, 2 ms
+  timeouts, the dead-worker check every 256 looks) and, while it waits,
+  pre-faults the state tables' pages the pool's fork shares (st_pop_arm in
+  vpx_stop, st_q_step / st_pop_step), which is most of its wait's CPU
+  (madvise copying COW pages, perf), work pm_apply would otherwise fault on.
+- **Receipts in the workers.** Every worker knows every record after the
+  barrier, so it sums the block's gas in order and encodes its own
+  transactions' whole receipts, cumulative gas included (pm_wrcpt, pm_renc):
+  no patch step. The committer writes each transaction's receipt type into
+  the shared receipts table when it posts the build (pm_ty, tagged with the
+  build's merge generation), so the workers write the type byte too.
+- **Receipts root in worker 0.** Once every done word is in, worker 0 puts
+  all n receipts in its own receipts trie (keys rlp(k), as
+  imp_receipt_put), takes its root and ors the records' blooms into the
+  block's bloom (pm_wroot), while the committer applies the merged lists. The
+  committer checks at pm_plan that every receipt is the workers' for this
+  generation with the cumulative gas of the records in order (pm_rplan);
+  then imp_receipt_put does nothing per transaction (pm_rskip) and pm_end
+  takes worker 0's root and bloom (pm_rwait, pm_rtake). A cut build, or a
+  root worker 0 could not give, puts the kept prefix's workers' receipts in
+  the committer's trie instead (pm_rput), so the result is the serial one
+  either way. Forked builds (TL_WARM_BUILD=0) have no types and keep the
+  committer's trie (pm_rroot=0 in the summary).
+- **New slots' trie keys.** A slot that was zero at block start gets its
+  keccak'd trie key in the worker (PM_F_HS); pm_apply hands it to
+  bk_state_sstore (state_hslot_set): 2 of the 2.2 keys per transaction here.
+- Paid for in legacy lines: imp_px_forker, imp_px_us and imp_px_clkc became
+  checked (@total), the wait loops are the only new legacy code.
+
+Measured (Nov 26, wip/w5-par before the rebase, TL_SYMS builds; the Hand's
+cgroup has a 4-CPU quota shared with the other agents' builds, throttled in
+46% of periods: timings are direction only). Input ~/w5/bb/in-e0aa528fb4d2:
+48,000 0x76 expiring-nonce pathUSD transfers from 1,000 accounts, 4,000 a
+block, nb 500 4000 0 0 0 0 0 1 0.
+
+| committer, us/tx (TL_PAR_TIME=2: thread CPU) | TL_PAR=4 warm, trusted commit | TL_PAR=4 warm, merge |
+|---|---|---|
+| the transaction loop less its waits (par_ser_us), the per-record commit (par_commit_us 4.4) in it | 6.5 | 0.63 (= pm_loop_us) |
+| pm_plan (with pm_rplan) | - | 0.09 |
+| pm_apply + taking worker 0's root (pm_apply_us) | - | 1.26 |
+| **committer total** | **6.5, plus px_bw_flush after it (section 1: ~3)** | **1.98** |
+
+perf on the committer (cpu-clock, 4 kHz) before and after moving the
+receipts root: trie_root went from 9.5% of imp_execute1's samples (220
+samples, 1.15 us/tx) and imp_receipt_put 5.7% (0.69 us/tx) to none of
+either; pm_end (pm_apply: st_probe 67% of it, the slot table's misses for
+the two new slots a transaction makes) is 1.3 us/tx of CPU.
+
+Wall clock, exec-minus-root us/tx over blocks 2-12, three interleaved rounds
+(sh ~/w5/ab.sh, load 4.1-5.4): serial 24.3 / 24.3 / 23.4; warm trusted
+40.5 / 44.0 / 42.9; warm merge 43.5 / 49.3 / 42.6 (before the receipts root
+moved: 43.7 / 47.0 / 41.4). So on this Hand neither parallel build beats
+serial, and the merge is level with the trusted commit: the block waits on
+the workers, not the committer. pm_wait_us is 47 us/tx of wall time while
+the workers' run is 50 us/tx of CPU (par_wx 2,412 ms for 48,000; each worker
+645 ms for its 12,000 transactions): four workers get about one CPU between
+them under the quota, and a worker's transaction still costs 2x a serial
+one (forked-state misses in st_probe and hd_mc_get, recording, the
+mirror's st_snew faults when the next block's state is applied in every
+worker). The committer now leaves ~2 us/tx on the critical path behind
+them, so the wall-clock win needs the workers' cores and per-tx cost, not
+more committer work: on a quiet 8-core box W workers at 50 us/tx bound the
+block at 50/W + 2 us/tx.
+
+Left: pm_apply's slot-table misses (a prefetch pass over the merged lists,
+or the engine's resident record table that owns each key, ENGINE section 3);
+overlap of block N's apply with N+1's workers (they need N's lists in their
+state, as the mirror does); and the workers' 2x per-transaction penalty.
