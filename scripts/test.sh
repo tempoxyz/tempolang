@@ -705,6 +705,16 @@ if [ -f tests/node/build_bench/run.sh ] && grp val_full && want build_bench; the
   took build_bench
 fi
 
+# The pipelined propose on the in-memory node (tests/node/pipe/run.sh,
+# node/pipe.tl with node/pipe_st_full.tl): the offline builder with
+# PIPE_PROPOSE=1 TL_PIPE=1 builds the same chain byte for byte as without
+# it (plain, BLOCKHASH re-execution, store refusals, dropped decoys), each
+# pipelined chain imported by the default full validator, every root checked.
+if [ -f tests/node/pipe/run.sh ] && grp val_full && want pipe; then
+  if sh tests/node/pipe/run.sh "$TL0C" > "$T/pipe.log" 2>&1; then ok "pipe"; else cat "$T/pipe.log"; bad pipe "complete scenario log above"; fi
+  took pipe
+fi
+
 # The synthetic replay chain (tests/node/synth/run.sh): scripts/node-replay/
 # synth.sh's payments mix at 6 blocks of 1,000 transactions, replayed from
 # its snapshot of block 0 with every root checked, and built twice the same.
