@@ -2770,8 +2770,8 @@ var sa_v: u64;
 // traps, and a real call inside an inlined body raises the counter by the
 // inline level around it, so every depth trap fires where it did.
 
-const IL_MAX = 64;
-const IL_SMALL = 32;
+const IL_MAX = 256;
+const IL_SMALL = 128;
 const IL_STK = 4096;
 // Per function symbol: its expanded body tokens (0: not inlined), its
 // index in fl_* + 1, the parameters its body assigns (bit k).

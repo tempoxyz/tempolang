@@ -978,7 +978,7 @@ returns 0). An argument naming a global array or struct passes its address.
 tl0c keeps each function's nine hottest locals in registers (rbx, r12-r15,
 r8-r11), weighted by loop depth (a loop's condition and fuel counter count
 as inside it), and the adc/sbb carry in r11. It inlines small functions
-(`src-tl/tl0c/gen.tl`, inlining): a body of at most 32 tokens, or 64 at a
+(`src-tl/tl0c/gen.tl`, inlining): a body of at most 128 tokens, or 256 at a
 call inside a loop (calls it inlines included), is compiled again at the
 call site when it comes earlier in the source than the caller, so it was
 already compiled on its own and inlining cannot recurse. Arguments run once

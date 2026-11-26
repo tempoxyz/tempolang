@@ -42,7 +42,7 @@ const ALU_XOR = 0x31;
 const ALU_OR = 0x09;
 const ALU_MOV = 0x89;
 
-const ASM_CAP = 8388608;
+const ASM_CAP = 16777216;
 const ASM_MAX_LABELS = 262144;
 const ASM_MAX_FIXUPS = 1048576;
 const ASM_M32 = 4294967295;

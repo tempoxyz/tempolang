@@ -521,7 +521,7 @@ fn mt_run() -> u64 {
 //
 // Programs past tl0c's tables (functions, globals, structs, locals,
 // tokens, string bytes, files, enums, and remainder chains whose code
-// passes ASM_CAP, about 11 bytes of code a token so 8 MiB fits under
+// passes ASM_CAP, about 11 bytes of code a token so 16 MiB fits under
 // MAX_TOK): TLC build0 exits 1 with the error naming the table (lex.tl's
 // fail_lim, x86.tl's asm_full), never a signal, another status or a bare
 // number. Prints "fail 0 T STATUS" per program (fail 1 when it failed).
@@ -589,7 +589,7 @@ fn ml_prog(t: u64) -> u64 {
         } else {
             ml_put(';');
             let s = 0;
-            while s < 6600 fuel 6600 {
+            while s < 14000 fuel 14000 {
                 ml_put('a');
                 ml_put('=');
                 ml_put('a');
