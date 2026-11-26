@@ -6314,6 +6314,19 @@ third deferral (4 rooted at once), and NB_DECOY=3 (a decoy proposal in
 another view before every third block takes the block executed ahead; the
 real proposal drops the one executed on the decoy: 3 drops).
 
+On disk2 (STATE_FILES=disk2 PIPE_PROPOSE=1; docs/DISK_NODE.md 9.7) the
+store's four functions are node/state_disk2.tl's pp_st_defer and
+pp_st_drop (@trusted: they enter that @legacy file) and
+node/state_disk2_pipe.tl's pp_st_ready and pp_st_attach: the root is the
+sealer process's (node/sealer2.tl), and after each attach the node prints
+"PS <block> <deferred> <sealer roots> <roots made here> <attached early>
+<dropped> <attaches that waited> <us waited> <finalized from a kept layer>
+<kept layers dropped> <re-keeps> <root-ahead rounds>" (running totals).
+scripts/harness/pack.sh with PIPE_PROPOSE=1 builds it and marks the bundle
+(bin/PIPE): the front then runs it with TL_PIPE=1 unless TL_PIPE is set.
+tests/node/pipe_devnet runs it (VAL_ENV="TL_PIPE=1"): a lone validator and
+a validator + full follower, every root checked by the full-state node.
+
 ### In-block parallel execution
 
 With TL_PAR=<n> (1 to 16 workers) the node's import (node/import.tl)
