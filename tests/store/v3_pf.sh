@@ -60,6 +60,8 @@ done
 echo "$LAST"
 # a rotating seed past the fixed ones, different for every commit
 base=${TL_V3PF_BASE:-$(git rev-parse --short=7 HEAD 2>/dev/null | tr -dc '0-9' | cut -c1-5)}
+# (leading zeros dropped: sh reads 0953 as a bad octal number)
+base=$(printf '%s' "${base:-0}" | sed 's/^0*//')
 base=$(( ${base:-0} % 100000 + 100 ))
 one "sim rotating seed $base" "$T/sim" $base "$BLOCKS" 2 1 0 1 1
 echo "$LAST"
