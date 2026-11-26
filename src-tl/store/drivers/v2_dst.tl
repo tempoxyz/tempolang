@@ -1468,7 +1468,9 @@ fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
 // block finalized from staging; pops take the waiting layer too; reopens
 // drop it. Some blocks are rooted and kept as before, some aborted.
 // Canary 41 (v2k_canary 2: the waiting layer rooted with it in view) must
-// be caught.
+// be caught. The attach never writes the account entries a forked reader
+// may be reading: the rooted ones go to a new place in the arena and the
+// layer names it with one store (canary 42: in place, must be caught).
 var vd_pw: u64;                 // 1: the top kept layer waits for its root
 var vd_px: u64;                 // its export: 0 none, else 1 + the half
 var vd_pdef: u64;
@@ -1486,6 +1488,33 @@ fn vd_pexport(b: u64, h: u64) -> u64 {
     vd_ok(vd_eq(r, vd_tmp + 6000, 32), 131);
     vd_roots = vd_roots + 1;
     return h + 1;
+}
+
+// The waiting layer's account entries (the top kept layer's) copied to
+// vd_tmp + 6400 (VD_NA entries at most): the arena offset they were read at.
+fn vd_psnap() -> u64 {
+    let l = v2l_fcount() + v2_unfin() - 1;
+    let na = v2l_na(l);
+    vd_ok(na <= VD_NA + 8, 143);
+    let i = 0;
+    while i < na && i < VD_NA + 8 fuel 64 {
+        vd_cp(vd_tmp + 6400 + V2L_AE * i, v2l_ae(l, i), V2L_AE);
+        i = i + 1;
+    }
+    return pf_r64(v2l_tp(l), V2L_TE, 32);
+}
+
+// After an attach: the entries a reader could have been reading (at the
+// offset vd_psnap saw) are as they were (the rooted ones went elsewhere),
+// and the layer names the new place.
+fn vd_pflip(l: u64, off: u64, na: u64) -> u64 {
+    vd_ok(pf_r64(v2l_tp(l), V2L_TE, 32) != off, 144);
+    let i = 0;
+    while i < na && i < VD_NA + 8 fuel 64 {
+        vd_ok(vd_eq(vd_tmp + 6400 + V2L_AE * i, v2l_at(off + V2L_AE * i, V2L_AE), V2L_AE), 145);
+        i = i + 1;
+    }
+    return 0;
 }
 
 // The waiting layer (block b's) given its root; staged 1 when the next
@@ -1507,7 +1536,11 @@ fn vd_pattach(b: u64, staged: u64) -> u64 {
         vd_pexport(b, h);
     }
     vd_ev('A', b);
+    let l = v2l_fcount() + v2_unfin() - 1;
+    let na = v2l_na(l);
+    let off = vd_psnap();
     vd_ok(v2_keep_attach(b, h) == 0, 135);
+    vd_pflip(l, off, na);
     vd_ok(v2_keep_waiting() == 0, 136);
     let got = vd_tmp + 6080;
     v2_unfin_root(got);
@@ -1888,6 +1921,8 @@ fn main() -> u64 {
         v2k_canary = 1;          // store/v2_wal.tl: the import drops the accounts' rooted fields (mode u)
     } else if can == 41 {
         v2k_canary = 2;          // store/v2_wal.tl: the waiting layer rooted with it in view (mode p)
+    } else if can == 42 {
+        v2k_canary = 4;          // store/v2_wal.tl: attach rewrites the waiting layer's entries in place (mode p)
     } else if can >= 30 {
         v2e_canary = can - 29;
     } else if can > 20 {
@@ -1934,7 +1969,7 @@ fn main() -> u64 {
         vd_haddr = arena_alloc(VD_NA * 32);
         vd_raw = arena_alloc(VD_NS * 32);
         vd_hraw = arena_alloc(VD_NS * 32);
-        vd_tmp = arena_alloc(8192);
+        vd_tmp = arena_alloc(16384);
         vd_codes = arena_alloc(64 * 296);
         vd_ccodes = arena_alloc(64 * 296);
         vd_rng = seed * 2654435761 + 12345;
@@ -2016,7 +2051,7 @@ fn main() -> u64 {
     vd_haddr = arena_alloc(VD_NA * 32);
     vd_raw = arena_alloc(VD_NS * 32);
     vd_hraw = arena_alloc(VD_NS * 32);
-    vd_tmp = arena_alloc(8192);
+    vd_tmp = arena_alloc(16384);
     vd_codes = arena_alloc(64 * 296);
     vd_ccodes = arena_alloc(64 * 296);
     let i = 0;
