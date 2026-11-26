@@ -33,10 +33,14 @@ const CH_E_INVALID_TOKEN = 0xc1ab6dc1;   // TIP20Error::InvalidToken()
 const CH_E_ROOT_RETIRED = 0x5eb7b977;    // RootKeyRetired(address)
 
 var ch_inited: u64;
-var ch_a: u64;           // 0x4d50.. (20 bytes)
+var ch_a: u64;           // 0x4d50.. (20 bytes): bufaddr(ch_ab)
+var ch_ab: [u8; 32];
 var ch_b: u64;           // 1024 scratch bytes
-var ch_id: u64;          // channel id (32)
-var ch_sk: u64;          // channel state slot (32)
+var ch_id: u64;          // channel id (32): bufaddr(ch_idb)
+var ch_idb: [u8; 32];
+var ch_sk: u64;          // channel state slot (32): bufaddr(ch_skb)
+var ch_skb: [u8; 32];
+var ch_cib: [u8; 288];   // compute_channel_id_inner's preimage
 var ch_st: u64;          // bufaddr(ch_stb): checked code names ch_stb itself
 var ch_stb: [u8; 32];    // channel state value
 var ch_t_topup: u64;
@@ -47,7 +51,8 @@ var ch_t_closed: u64;
 var ch_dom_main: u64;
 var ch_dom_test: u64;
 var ch_vth: u64;
-var ch_pt: u64;          // resolved payee of open / topUp (20)
+var ch_pt: u64;          // resolved payee of open / topUp (20): bufaddr(ch_ptb)
+var ch_ptb: [u8; 32];
 var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
 
 @once fn ch_init() -> u64 {
@@ -55,10 +60,13 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
         return 0;
     }
     ch_inited = 1;
-    ch_a = np_c20(0x4d505000);
+    ch_a = bufaddr(ch_ab);
+    store8(bufaddr(ch_ab), 0x4d);
+    store8(bufaddr(ch_ab) + 1, 0x50);
+    store8(bufaddr(ch_ab) + 2, 0x50);
     ch_b = nd_alloc(1024);
-    ch_id = nd_alloc(32);
-    ch_sk = nd_alloc(32);
+    ch_id = bufaddr(ch_idb);
+    ch_sk = bufaddr(ch_skb);
     ch_st = bufaddr(ch_stb);
     ch_t_topup = np_c32(0x2a96f534665f3150, 0x977dd4c35d91373c, 0x74030288edbb3cf8, 0x3c527dd25012364f);
     ch_t_cancel = np_c32(0x6bbcbc59913c43e5, 0x67847487b95410b0, 0xb65cf253531b1c65, 0x05b21f8359c838fe);
@@ -71,7 +79,7 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     ch_ow = nd_alloc(416);
     ch_vth = np_c32(0x4730b4b2fe8de522, 0x475e80e010877c5b, 0x58ad10eb07fd0436, 0x615ee123f743bbe8);
     // EIP712_DOMAIN_TYPEHASH, NAME_HASH ("TIP20 Channel Reserve"), VERSION_HASH ("1")
-    ch_pt = nd_alloc(32);
+    ch_pt = bufaddr(ch_ptb);
     ch_dom_buf = nd_alloc(160);
     hd_copy(ch_dom_buf, np_c32(0x8b73c3c69bb8fe3d, 0x512ecc4cf759cc79, 0x239f7b179b0ffaca, 0xa9a75d522b39400f), 32);
     hd_copy(ch_dom_buf + 32, np_c32(0x131992c67b15deae, 0x2fea2ee6e0448ff6, 0x217787c4722ce1b4, 0x6fba946132054433), 32);
@@ -91,11 +99,11 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     return np_arg(inp, i);
 }
 
-@total fn ch_payer(inp: u64) -> u64 { return np_arg_addr(inp, 0); }
-@total fn ch_payee(inp: u64) -> u64 { return np_arg_addr(inp, 1); }
-@total fn ch_oper(inp: u64) -> u64 { return np_arg_addr(inp, 2); }
-@total fn ch_token(inp: u64) -> u64 { return np_arg_addr(inp, 3); }
-@total fn ch_signer(inp: u64) -> u64 { return np_arg_addr(inp, 5); }
+@total @span(return, 20) fn ch_payer(inp: u64) -> u64 { return np_arg_addr(inp, 0); }
+@total @span(return, 20) fn ch_payee(inp: u64) -> u64 { return np_arg_addr(inp, 1); }
+@total @span(return, 20) fn ch_oper(inp: u64) -> u64 { return np_arg_addr(inp, 2); }
+@total @span(return, 20) fn ch_token(inp: u64) -> u64 { return np_arg_addr(inp, 3); }
+@total @span(return, 20) fn ch_signer(inp: u64) -> u64 { return np_arg_addr(inp, 5); }
 
 // Before T11 alloy decodes without validation: an address keeps its low 20
 // bytes and a uint96 its low 12, and Rust re-encodes them clean into the
@@ -151,21 +159,32 @@ fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
     return ch_cin;
 }
 
-// compute_channel_id_inner over 7 words at w7 into ch_id.
-fn ch_compute_id(w7: u64) -> u64 {
-    let b = ch_b + 512;
-    hd_copy(b, w7, 224);
+// compute_channel_id_inner over the descriptor (7 words at argument 0 of
+// inp) into ch_id.
+@total fn ch_compute_id(inp: u64) -> u64 {
+    let b = bufaddr(ch_cib);
+    let i = 0;
+    while i < 7 fuel 7 {
+        hd_copy(b + 32 * i, np_arg(inp, i), 32);
+        i = i + 1;
+    }
+    return ch_hash_id();
+}
+
+// compute_channel_id_inner over the 7 words already in ch_cib into ch_id.
+@total fn ch_hash_id() -> u64 {
+    let b = bufaddr(ch_cib);
     hd_zero(b + 224, 12);
-    hd_copy(b + 236, ch_a, 20);
+    hd_copy(b + 236, bufaddr(ch_ab), 20);
     hd_zero(b + 256, 24);
-    hd_put64be(b + 280, load64(np_env + BE_CHAIN_ID));
-    return np_t20_keccak(b, 288, ch_id);
+    hd_put64be(b + 280, np_chain);
+    return np_t20_keccak(b, 288, bufaddr(ch_idb));
 }
 
 // channel_states[ch_id] into ch_st (slot ch_sk).
-fn ch_load() -> u64 {
-    hd_map(ch_sk, ch_id, 32, 0);
-    return np_sload(ch_a, ch_sk, ch_st);
+@total fn ch_load() -> u64 {
+    hd_map(bufaddr(ch_skb), bufaddr(ch_idb), 32, 0);
+    return np_sload(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
 }
 
 @total fn ch_exists() -> u64 {
@@ -280,13 +299,13 @@ fn ch_crt(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, rps20: u64) -> u6
 // Recipient::resolve(a20).target for the admission checks of open and
 // topUp (no transfer goes to it): the master of a registered virtual
 // address (copied out), else a20.
-fn ch_target(a20: u64) -> u64 {
+@total fn ch_target(a20: u64) -> u64 {
     if np_rv == 0 {
         return a20;
     }
     np_rv = 0;
-    hd_copy(ch_pt, np_rv_m, 20);
-    return ch_pt;
+    hd_copy(bufaddr(ch_ptb), bufaddr(np_rvmb), 20);
+    return bufaddr(ch_ptb);
 }
 
 // A T12 payout from the reserve: Recipient::resolve(to), with auth20
@@ -404,11 +423,11 @@ fn ch_voucher(inp: u64, n: u64, si: u64, cum32: u64) -> u64 {
 }
 
 // ensure_payee_or_operator(caller).
-fn ch_payee_or_op(inp: u64, caller20: u64) -> u64 {
-    if hd_eq(caller20, ch_payee(inp), 20) {
+@total @span(caller20, 20) fn ch_payee_or_op(inp: u64, caller20: u64) -> u64 {
+    if hd_eqs(caller20, ch_payee(inp), 20) {
         return NP_OK;
     }
-    if hd_iszero(ch_oper(inp), 20) == 0 && hd_eq(caller20, ch_oper(inp), 20) {
+    if hd_iszero(ch_oper(inp), 20) == 0 && hd_eqs(caller20, ch_oper(inp), 20) {
         return NP_OK;
     }
     return np_rev(CH_E_NOT_PAYEE_OP);
@@ -544,7 +563,7 @@ fn ch_prologue(inp: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = ch_compute_id(ch_d(inp, 0));
+    r = ch_compute_id(inp);
     if r != NP_OK {
         return r;
     }
@@ -1037,7 +1056,8 @@ fn ch_write_spending(payer20: u64) -> u64 {
     hd_copy(w + 128, np_arg(inp, 4), 32);
     hd_copy(w + 160, np_arg(inp, 5), 32);
     hd_copy(w + 192, ctx, 32);
-    r = ch_compute_id(w);
+    hd_copy(bufaddr(ch_cib), w, 224);
+    r = ch_hash_id();
     if r != NP_OK {
         return r;
     }
@@ -1197,7 +1217,7 @@ fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 7) == 0 {
             return np_rev_empty();
         }
-        r = ch_compute_id(ch_d(inp, 0));
+        r = ch_compute_id(inp);
         if r != NP_OK {
             return r;
         }
@@ -1216,7 +1236,7 @@ fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 7) == 0 {
             return np_rev_empty();
         }
-        r = ch_compute_id(ch_d(inp, 0));
+        r = ch_compute_id(inp);
         if r != NP_OK {
             return r;
         }

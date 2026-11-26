@@ -45,7 +45,8 @@ const CA_ELIG_ROOT = 2;
 
 var ca_inited: u64;
 var ca_a: u64;           // 0xaacc00.. (32 allocated)
-var ca_b: u64;           // preimage buffer (1200)
+var ca_b: u64;           // preimage buffer: bufaddr(ca_bb)
+var ca_bb: [u8; 1280];
 var ca_h: u64;           // 32-byte hash scratch
 var ca_x: u64;           // scratch words ca_x + 32k, k < 8
 var ca_ev: u64;          // event data (4096)
@@ -66,7 +67,7 @@ var ca_top8: [u64; 8];
     ca_inited = 1;
     np_init();
     ca_a = np_c20(0xaacc0000);
-    ca_b = nd_alloc(1280);
+    ca_b = bufaddr(ca_bb);
     ca_h = nd_alloc(32);
     ca_x = nd_alloc(32 * 8);
     ca_ev = nd_alloc(4096);
@@ -167,8 +168,14 @@ fn ca_arr(base: u64, end: u64, w: u64) -> u64 {
     return wadd(wadd(wadd(arr, 32), wmul(64, i)), 12);
 }
 
-fn ca_weight(arr: u64, i: u64) -> u64 {
-    return load8(wadd(wadd(wadd(arr, 32), wmul(64, i)), 63));
+// Element i (address word, uint8 word) of the n owner pairs at el (an
+// owner array's arr + 32, past its length word), and its weight.
+@total @span(el, n * 64, return, 64) @pre(i < n && n <= CA_MAX_OWNERS) fn ca_ent(el: u64, n: u64, i: u64) -> u64 {
+    return el + 64 * i;
+}
+
+@total @span(el, n * 64) @pre(i < n && n <= CA_MAX_OWNERS) fn ca_weight(el: u64, n: u64, i: u64) -> u64 {
+    return load8(ca_ent(el, n, i) + 63);
 }
 
 // ConfigurableAccountConfig::validate_inner over n owners at arr: 0, or the
@@ -198,7 +205,7 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
     }
     i = 0;
     while i < n fuel 64 {
-        if ca_weight(arr, i) == 0 {
+        if ca_weight(arr + 32, n, i) == 0 {
             return CA_E_WEIGHT;              // ZeroWeight
         }
         i = i + 1;
@@ -233,7 +240,7 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
     }
     i = 0;
     while i < n fuel 64 {
-        let w = ca_weight(arr, i);
+        let w = ca_weight(arr + 32, n, i);
         total = wadd(total, w);
         if w > ca_top8[0] {
             ca_top8[0] = w;
@@ -262,54 +269,62 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
     return 0;
 }
 
-// Appends threshold, count and the owner set at p; returns the end.
-fn ca_put_set(p: u64, arr: u64, n: u64, threshold: u64) -> u64 {
-    store8(p, threshold);
-    store8(p + 1, n);
-    let q = p + 2;
+// The owner set of the n pairs at el as n (address, weight) records of 21
+// bytes at q.
+@total @span(q, n * 21, el, n * 64) @pre(n <= CA_MAX_OWNERS) fn ca_put_set(q: u64, el: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
-        hd_copy(q, ca_owner(arr, i), 20);
-        store8(q + 20, ca_weight(arr, i));
-        q = q + 21;
+        let e = ca_ent(el, n, i);
+        hd_copy(q + 21 * i, e + 12, 20);
+        store8(q + 21 * i + 20, load8(e + 63));
         i = i + 1;
     }
-    return q;
+    return 0;
 }
 
-// commitment_preimage (n <= 48) into ca_b; returns its length.
-fn ca_cfg_pre(salt32: u64, version: u64, threshold: u64, arr: u64, n: u64) -> u64 {
+// commitment_preimage (n <= 48 owner pairs at el) into ca_b; returns its
+// length.
+@total @span(salt32, 32, el, n * 64) @pre(n <= CA_MAX_OWNERS) fn ca_cfg_pre(salt32: u64, version: u64, threshold: u64, el: u64, n: u64) -> u64 {
+    let b = bufaddr(ca_bb);
     let i = 0;
     while i < 33 fuel 33 {
-        store8(ca_b + i, ca_dom_cfg[i]);
+        store8(b + i, ca_dom_cfg[i]);
         i = i + 1;
     }
-    hd_copy(ca_b + 33, salt32, 32);
-    hd_put64be(ca_b + 65, version);
-    let e = ca_put_set(ca_b + 73, arr, n, threshold);
-    return wsub(e, ca_b);
+    hd_copy(b + 33, salt32, 32);
+    hd_put64be(b + 65, version);
+    store8(b + 73, threshold & 255);
+    store8(b + 74, n);
+    ca_put_set(b + 75, el, n);
+    return 75 + 21 * n;
 }
 
-// account_preimage (n <= 48) into ca_b; returns its length.
-fn ca_acct_pre(salt32: u64, threshold: u64, arr: u64, n: u64) -> u64 {
+// account_preimage (n <= 48 owner pairs at el) into ca_b; returns its
+// length.
+@total @span(salt32, 32, el, n * 64) @pre(n <= CA_MAX_OWNERS) fn ca_acct_pre(salt32: u64, threshold: u64, el: u64, n: u64) -> u64 {
+    let b = bufaddr(ca_bb);
     let i = 0;
     while i < 34 fuel 34 {
-        store8(ca_b + i, ca_dom_acct[i]);
+        store8(b + i, ca_dom_acct[i]);
         i = i + 1;
     }
-    hd_copy(ca_b + 34, salt32, 32);
-    let e = ca_put_set(ca_b + 66, arr, n, threshold);
-    return wsub(e, ca_b);
+    hd_copy(b + 34, salt32, 32);
+    store8(b + 66, threshold & 255);
+    store8(b + 67, n);
+    ca_put_set(b + 68, el, n);
+    return 68 + 21 * n;
 }
 
 // storage.keccak256 of the commitment preimage into out32 (metered).
-fn ca_commit_hash(salt32: u64, version: u64, threshold: u64, arr: u64, n: u64, out32: u64) -> u64 {
-    let len = ca_cfg_pre(salt32, version, threshold, arr, n);
+// el: the n owner pairs (an owner array's arr + 32).
+@total @span(salt32, 32, el, n * 64) @pre(n <= CA_MAX_OWNERS) fn ca_commit_hash(salt32: u64, version: u64, threshold: u64, el: u64, n: u64, out32: u64) -> u64 {
+    ca_cfg_pre(salt32, version, threshold, el, n);
+    let len = 75 + 21 * n;               // ca_cfg_pre's length
     let r = np_use(ca_kgas(len));
     if r != NP_OK {
         return r;
     }
-    keccak256(ca_b, len, out32);
+    keccak256(bufaddr(ca_bb), len, out32);
     return NP_OK;
 }
 
@@ -387,7 +402,7 @@ fn ca_derive(inp: u64, n: u64) -> u64 {
     if e != 0 {
         return np_rev(e);
     }
-    let len = ca_acct_pre(salt, thr, arr, cnt);
+    let len = ca_acct_pre(salt, thr, arr + 32, cnt);
     let r = np_use(ca_kgas(len));
     if r != NP_OK {
         return r;
@@ -475,7 +490,7 @@ fn ca_update(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(CA_E_INVALID_CONFIG);      // commitment_preimage: TooManyOwners
     }
     let h = ca_w(7);
-    r = ca_commit_hash(salt, version, cthr, carr, ccnt, h);
+    r = ca_commit_hash(salt, version, cthr, carr + 32, ccnt, h);
     if r != NP_OK {
         return r;
     }
@@ -490,7 +505,7 @@ fn ca_update(caller20: u64, inp: u64, n: u64) -> u64 {
     if e != 0 {
         return np_rev(e);
     }
-    r = ca_commit_hash(salt, version + 1, nthr, narr, ncnt, h);
+    r = ca_commit_hash(salt, version + 1, nthr, narr + 32, ncnt, h);
     if r != NP_OK {
         return r;
     }
@@ -584,7 +599,7 @@ fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(CA_E_INVALID_CONFIG);
     }
     let h = ca_w(7);
-    r = ca_commit_hash(salt, 1, thr, arr, cnt, h);
+    r = ca_commit_hash(salt, 1, thr, arr + 32, cnt, h);
     if r != NP_OK {
         return r;
     }
@@ -789,7 +804,7 @@ fn ca_register(c: u64, si: u64) -> u64 {
 // config or, unregistered, the version-zero config deriving the named
 // account. Leaves the witness's commitment in ca_rh.
 fn ca_commit_ok(arr: u64, cc: u64) -> u64 {
-    let len = ca_cfg_pre(ca_ssalt, ca_sver, ca_sthr, arr, ca_sn);
+    let len = ca_cfg_pre(ca_ssalt, ca_sver, ca_sthr, arr + 32, ca_sn);
     keccak256(ca_b, len, ca_rh);
     if hd_iszero(ca_rh, 32) {
         return 0;
@@ -800,7 +815,7 @@ fn ca_commit_ok(arr: u64, cc: u64) -> u64 {
     if ca_sver != 0 {
         return 0;
     }
-    len = ca_acct_pre(ca_ssalt, ca_sthr, arr, ca_sn);
+    len = ca_acct_pre(ca_ssalt, ca_sthr, arr + 32, ca_sn);
     keccak256(ca_b, len, ca_h);
     return hd_eq(ca_h + 12, ca_sacct, 20);
 }

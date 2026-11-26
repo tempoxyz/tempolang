@@ -66,6 +66,7 @@ var np_out_len: u64;
 }
 
 var np_env: u64;
+var np_chain: u64;        // the chain id of the call (np_env's BE_CHAIN_ID)
 var np_now: u64;          // the block timestamp of the call (np_env's BE_TIMESTAMP)          // BE_* block env of the call
 var np_flag: u64;         // boolean results of the np_* checks
 var np_pid: u64;          // transfer policy id result
@@ -482,7 +483,7 @@ var np_nc_s2: u64;       // 32 bytes
 }
 
 // emit_event: LOG gas, then the journaled log record.
-fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+@total @span(a20, 20, topics, ntop * 32, data, n) @pre(ntop <= 4 && n <= 16777216) fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
     if ev_use(375 + 375 * ntop + 8 * n) == 0 {
         return NP_OOG;
     }
@@ -676,8 +677,8 @@ unit Packed;
 // own signatures, before it reads an argument. An entry never checks a
 // word's high bytes itself, so it cannot check them at the wrong fork
 // (#88, #99, #100, #101, #102).
-@total fn np_arg_addr(inp: u64, i: u64) -> u64 {
-    return wadd(np_arg(inp, i), 12);
+@total @span(return, 20) fn np_arg_addr(inp: u64, i: u64) -> u64 {
+    return np_arg(inp, i) + 12;
 }
 
 // ---- the seam --------------------------------------------------------------
@@ -759,6 +760,7 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
     np_init();
     np_env = env;
     np_now = load64(env + BE_TIMESTAMP);
+    np_chain = load64(env + BE_CHAIN_ID);
     np_ncalls = np_ncalls + 1;
     np_nomint = 0;
     np_abi_bad = 0;
@@ -808,6 +810,7 @@ fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64)
     np_init();
     np_env = env;
     np_now = load64(env + BE_TIMESTAMP);
+    np_chain = load64(env + BE_CHAIN_ID);
     np_abi_bad = 0;
     let saved = cf_gas;
     cf_gas = gas;

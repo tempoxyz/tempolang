@@ -67,12 +67,7 @@ var dx_pusd: u64;         // pathUSD 0x20c0...0 (20 bytes)
 var dx_heap: u64;
 var dx_hp: u64;
 var dx_panic: u64;        // 1 when the current revert is a Panic (a system error)
-var dx_t_filled: u64;
-var dx_t_placed: u64;
-var dx_t_flipped: u64;
-var dx_t_flipfail: u64;
-var dx_t_cancel: u64;
-var dx_t_pair: u64;
+var dx_tb: [u8; 192];     // event signatures: OrderFilled, OrderPlaced, OrderFlipped, FlipFailed, OrderCancelled, PairCreated (32 each)
 var dx_u: u64;            // u64 result of the last dx_* getter
 var dx_has: u64;          // bool result
 var dx_nt: u64;           // next_initialized_tick result (biased)
@@ -93,12 +88,20 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
     dx_pbuf = mmap(128 * DX_PCAP);
     dx_cd = mmap(40 * DX_CD_CAP);
     dx_cd_ix = mmap(16 * DX_CD_CAP);
-    dx_t_filled = np_c32(0x16c08f8f2c17b3c8, 0x879b3e3cf5efdbdc, 0xdfdbd0fcb3890f9d, 0x3086f470cd601ddd);
-    dx_t_placed = np_c32(0xc200d837816d02c5, 0xee9bf081cba1a32a, 0xb1482de7a738b41c, 0x0b357186b0b998cd);
-    dx_t_flipped = np_c32(0x37a42d10bbce3e94, 0xe109a6a44e4479f0, 0xee45dd6ecc6ca902, 0x168ea58e01ba32fe);
-    dx_t_flipfail = np_c32(0x51fbc4e39b03172a, 0xdeae05359178834e, 0xaf629c3fd6a8a081, 0xdaa4bd36885c0dad);
-    dx_t_cancel = np_c32(0x06ff08ed6b6987bb, 0x7df963009d8b54dc, 0x03988f4e465c0099, 0x24929bb010fe03e7);
-    dx_t_pair = np_c32(0xaff90cfc97c741e6, 0xd1ffffa62656c16a, 0x763f41dc773055d7, 0xb0c36950a823babf);
+    dx_c32(bufaddr(dx_tb) + 0, 0x16c08f8f2c17b3c8, 0x879b3e3cf5efdbdc, 0xdfdbd0fcb3890f9d, 0x3086f470cd601ddd);
+    dx_c32(bufaddr(dx_tb) + 32, 0xc200d837816d02c5, 0xee9bf081cba1a32a, 0xb1482de7a738b41c, 0x0b357186b0b998cd);
+    dx_c32(bufaddr(dx_tb) + 64, 0x37a42d10bbce3e94, 0xe109a6a44e4479f0, 0xee45dd6ecc6ca902, 0x168ea58e01ba32fe);
+    dx_c32(bufaddr(dx_tb) + 96, 0x51fbc4e39b03172a, 0xdeae05359178834e, 0xaf629c3fd6a8a081, 0xdaa4bd36885c0dad);
+    dx_c32(bufaddr(dx_tb) + 128, 0x06ff08ed6b6987bb, 0x7df963009d8b54dc, 0x03988f4e465c0099, 0x24929bb010fe03e7);
+    dx_c32(bufaddr(dx_tb) + 160, 0xaff90cfc97c741e6, 0xd1ffffa62656c16a, 0x763f41dc773055d7, 0xb0c36950a823babf);
+    return 0;
+}
+
+@total @span(p, 32) fn dx_c32(p: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
+    hd_put64be(p, a);
+    hd_put64be(p + 8, b);
+    hd_put64be(p + 16, c);
+    hd_put64be(p + 24, d);
     return 0;
 }
 
@@ -246,10 +249,14 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
 }
 
 // Low n bytes of word w into the field.
-@span(v, 32) @pre(off <= 16 && n <= 16) fn dx_fset_w(v: u64, off: u64, n: u64, w: u64) -> u64 {
+@total @span(v, 32) @pre(off <= 16 && n <= 16) fn dx_fset_w(v: u64, off: u64, n: u64, w: u64) -> u64 {
     let t = dx_alloc(32);
     w_to_be(t, 0, w);
-    hd_copy(v + (32 - off - n), t + (32 - n), n);
+    let i = 0;
+    while i < n fuel 16 {
+        store8(v + 31 - off - i, load8(t + 31 - i));   // byte 31 - i of w
+        i = i + 1;
+    }
     return 0;
 }
 
@@ -654,13 +661,15 @@ fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
 }
 
 // dx_bigk: a big-endian order id word above 2^64 (cancel, getOrder,
-// cancelStaleOrder of an id no order can have) used instead of id.
+// cancelStaleOrder of an id no order can have) used instead of id: 1 while
+// dx_bigkb holds it.
 var dx_bigk: u64;
+var dx_bigkb: [u8; 32];
 
-@span(return, 32) fn dx_oslot(id: u64) -> u64 {
+@total @span(return, 32) fn dx_oslot(id: u64) -> u64 {
     let k = dx_alloc(32);
     if dx_bigk != 0 {
-        hd_map(k, dx_bigk, 32, DX_ORDERS);
+        hd_map(k, bufaddr(dx_bigkb), 32, DX_ORDERS);
         return k;
     }
     hd_map(k, dx_k64(id), 32, DX_ORDERS);
@@ -671,9 +680,8 @@ var dx_bigk: u64;
 // op reverts (OrderDoesNotExist) after the same reads; anything else is
 // not modelled.
 fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> u64 {
-    let kb = dx_alloc(32);
-    w_to_be(kb, 0, a0);
-    dx_bigk = kb;
+    w_to_be(bufaddr(dx_bigkb), 0, a0);
+    dx_bigk = 1;
     let r = NP_OK;
     if sel == 0x81649d06 {
         r = dx_cancel(caller20, 0);
@@ -1552,22 +1560,22 @@ fn dx_taker_out(out: u64, fill: u64, tb: u64, is_bid: u64) -> u64 {
 }
 
 // OrderFilled(orderId indexed, maker indexed, taker indexed, amountFilled, partialFill).
-fn dx_ev_filled(id: u64, maker20: u64, taker20: u64, amt: u64, partial: u64) -> u64 {
+@total @span(maker20, 20, taker20, 20) fn dx_ev_filled(id: u64, maker20: u64, taker20: u64, amt: u64, partial: u64) -> u64 {
     let t = dx_alloc(128);
-    hd_copy(t, dx_t_filled, 32);
+    hd_copy(t, bufaddr(dx_tb) + 0, 32);
     dx_topic_id(t + 32, id);
     dx_topic_addr(t + 64, maker20);
     dx_topic_addr(t + 96, taker20);
     let d = dx_alloc(64);
     w_to_be(d, 0, amt);
     dx_word_bool(d + 32, partial);
-    return np_emit(dx_a, 4, t, d, 64);
+    return np_emit(bufaddr(dx_ab), 4, t, d, 64);
 }
 
 // OrderPlaced(orderId, maker, token indexed; amount, isBid, tick, isFlipOrder, flipTick).
-fn dx_ev_placed(id: u64, maker20: u64, tok20: u64, amt: u64, is_bid: u64, tb: u64, is_flip: u64, ftb: u64) -> u64 {
+@total @span(maker20, 20, tok20, 20) fn dx_ev_placed(id: u64, maker20: u64, tok20: u64, amt: u64, is_bid: u64, tb: u64, is_flip: u64, ftb: u64) -> u64 {
     let t = dx_alloc(128);
-    hd_copy(t, dx_t_placed, 32);
+    hd_copy(t, bufaddr(dx_tb) + 32, 32);
     dx_topic_id(t + 32, id);
     dx_topic_addr(t + 64, maker20);
     dx_topic_addr(t + 96, tok20);
@@ -1577,13 +1585,13 @@ fn dx_ev_placed(id: u64, maker20: u64, tok20: u64, amt: u64, is_bid: u64, tb: u6
     dx_word_tick(d + 64, tb);
     dx_word_bool(d + 96, is_flip);
     dx_word_tick(d + 128, ftb);
-    return np_emit(dx_a, 4, t, d, 160);
+    return np_emit(bufaddr(dx_ab), 4, t, d, 160);
 }
 
 // OrderFlipped(orderId, maker, token indexed; amount, isBid, tick, flipTick).
-@span(o, 224) fn dx_ev_flipped(o: u64, tok20: u64) -> u64 {
+@total @span(o, 224, tok20, 20) fn dx_ev_flipped(o: u64, tok20: u64) -> u64 {
     let t = dx_alloc(128);
-    hd_copy(t, dx_t_flipped, 32);
+    hd_copy(t, bufaddr(dx_tb) + 64, 32);
     dx_topic_id(t + 32, load64(o));
     dx_topic_addr(t + 64, o + 64);
     dx_topic_addr(t + 96, tok20);
@@ -1592,13 +1600,13 @@ fn dx_ev_placed(id: u64, maker20: u64, tok20: u64, amt: u64, is_bid: u64, tb: u6
     dx_word_bool(d + 32, load64(o + 8));
     dx_word_tick(d + 64, load64(o + 16));
     dx_word_tick(d + 96, load64(o + 32));
-    return np_emit(dx_a, 4, t, d, 128);
+    return np_emit(bufaddr(dx_ab), 4, t, d, 128);
 }
 
 // FlipFailed(orderId indexed, maker indexed; bytes4 reason).
-fn dx_ev_flipfail(id: u64, maker20: u64, sel: u64) -> u64 {
+@total @span(maker20, 20) fn dx_ev_flipfail(id: u64, maker20: u64, sel: u64) -> u64 {
     let t = dx_alloc(96);
-    hd_copy(t, dx_t_flipfail, 32);
+    hd_copy(t, bufaddr(dx_tb) + 96, 32);
     dx_topic_id(t + 32, id);
     dx_topic_addr(t + 64, maker20);
     let d = dx_alloc(32);
@@ -1606,23 +1614,23 @@ fn dx_ev_flipfail(id: u64, maker20: u64, sel: u64) -> u64 {
     store8(d + 1, (sel >> 16) & 255);
     store8(d + 2, (sel >> 8) & 255);
     store8(d + 3, sel & 255);
-    return np_emit(dx_a, 3, t, d, 32);
+    return np_emit(bufaddr(dx_ab), 3, t, d, 32);
 }
 
-fn dx_ev_cancelled(id: u64) -> u64 {
+@total fn dx_ev_cancelled(id: u64) -> u64 {
     let t = dx_alloc(64);
-    hd_copy(t, dx_t_cancel, 32);
+    hd_copy(t, bufaddr(dx_tb) + 128, 32);
     dx_topic_id(t + 32, id);
-    return np_emit(dx_a, 2, t, t, 0);
+    return np_emit(bufaddr(dx_ab), 2, t, t, 0);
 }
 
-fn dx_ev_pair(key32: u64, base20: u64, quote20: u64) -> u64 {
+@total @span(key32, 32, base20, 20, quote20, 20) fn dx_ev_pair(key32: u64, base20: u64, quote20: u64) -> u64 {
     let t = dx_alloc(128);
-    hd_copy(t, dx_t_pair, 32);
+    hd_copy(t, bufaddr(dx_tb) + 160, 32);
     hd_copy(t + 32, key32, 32);
     dx_topic_addr(t + 64, base20);
     dx_topic_addr(t + 96, quote20);
-    return np_emit(dx_a, 4, t, t, 0);
+    return np_emit(bufaddr(dx_ab), 4, t, t, 0);
 }
 
 // ---- TIP-20 movements through the token precompile ---------------------------------

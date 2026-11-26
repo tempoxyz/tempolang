@@ -124,15 +124,21 @@ fn np_t20_inbound(tok: Tip20Addr, orig20: u64, to20: u64) -> u64 {
 // Transfer(from, virtual), then the hop Transfer(virtual, master)).
 // np_t20_rto(to20) is the target to use after the call.
 var np_rv: u64;
-var np_rv_m: u64;
-var np_rv_v: u64;
+var np_rv_m: u64;        // bufaddr(np_rvmb)
+var np_rv_v: u64;        // bufaddr(np_rvvb)
+var np_rvmb: [u8; 32];
+var np_rvvb: [u8; 32];
 
 // np_rv_m and the buffers made with it, on first use.
+var np_rv_inited: u64;
+
 @total @once fn np_rv_m_once() -> u64 {
-    if np_rv_m == 0 {
-        np_rv_m = nd_alloc(32);
-        np_rv_v = nd_alloc(32);
+    if np_rv_inited == 1 {
+        return 0;
     }
+    np_rv_inited = 1;
+    np_rv_m = bufaddr(np_rvmb);
+    np_rv_v = bufaddr(np_rvvb);
     return 0;
 }
 
@@ -1781,7 +1787,7 @@ const E_INVALID_SIG = 0x8baa579f;        // InvalidSignature()
 const E_ROOT_RETIRED = 0x5eb7b977;       // RootKeyRetired(address)
 
 // storage.keccak256: 30 + 6 per word, then the hash.
-fn np_t20_keccak(p: u64, n: u64, out32: u64) -> u64 {
+@total @pre(n <= 140737488355328) fn np_t20_keccak(p: u64, n: u64, out32: u64) -> u64 {
     let r = np_use(30 + 6 * ((n + 31) / 32));
     if r != NP_OK {
         return r;
