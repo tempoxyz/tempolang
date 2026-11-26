@@ -235,6 +235,21 @@ fn sd2p_settle() -> u64 {
     return 0;
 }
 
+// 1 when the deferred block's root is known and is the 32 bytes at r.
+@span(r, 32) fn sd2p_root_is(r: u64) -> u64 {
+    if sd2p_blk == 0 || sd2p_have == 0 {
+        return 0;
+    }
+    if v2_eq32(r, bufaddr(sd2p_root)) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+@total fn sd2p_have_root() -> u64 {
+    return sd2p_have;
+}
+
 // The deferred block + 1 (0: none), for state_disk2.tl.
 @total fn sd2p_block() -> u64 {
     return sd2p_blk;

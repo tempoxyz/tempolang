@@ -31,7 +31,8 @@
 // store commits (sd2_pid); a forked reader (node/state_disk2_rd.tl) only
 // reads. Exits: 94 a list is full, 95 a table is full, 96 a code past
 // SD2_CODE_CAP, 97 a destroy that needs slot preimages, 98 a reader's
-// read kept meeting reused pages, 90 + rc % 10 an engine call failed.
+// read kept meeting reused pages, 90 + rc % 10 an engine call failed, 87
+// the pipeline's root of a block and the store's differ.
 
 const SD2_LCAP = 4194304;           // listed accounts / slots between commits
 const SD2_CCAP = 65536;             // new code entries between commits
@@ -750,11 +751,30 @@ fn sd2_final(block: u64) -> u64 {
     if sd2_final_kept(block) == 1 {
         return 0;
     }
+    // the pipeline's pending block, the top kept layer, is kept again once
+    // this block is final (sd2_rekeep)
+    let rk = 0;
+    let rkb = 0;
+    let rkf = 0;
+    let rkn = 0;
+    let rkc = 0;
+    let rkcn = 0;
     if sd2k_count() > 0 {
         sd2p_settle();
+        if sd2p_block() != 0 && sd2p_have_root() == 1 && sd2k_top_block() == sd2p_block() - 1 && v2_unfin_block(v2_unfin() - 1) == sd2p_block() - 1 {
+            rk = 1;
+            rkb = sd2p_block() - 1;
+            rkf = sd2k_top_first();
+            rkn = sd2k_top_n();
+            rkc = sd2k_top_cfirst();
+            rkcn = sd2k_top_cn();
+        }
         sd2_kdrop();
     }
     if sd2_lan == 0 && sd2_lsn == 0 && sd2_lcn == 0 {
+        if rk == 1 {
+            sd2_rekeep(rkb, rkf, rkn, rkc, rkcn);
+        }
         return 0;
     }
     let same = 0;
@@ -776,8 +796,93 @@ fn sd2_final(block: u64) -> u64 {
     sd2_rc2(v2_finalize(block), 6);
     sd2_commits = sd2_commits + 1;
     sd2_lists_done();
+    if rk == 1 {
+        sd2_rekeep(rkb, rkf, rkn, rkc, rkcn);
+    }
     return 0;
 }
+
+// After a finalization from staging dropped every kept layer, the pending
+// block's (node/state_disk2_pipe.tl, its root known) kept again over the
+// new commit from its entries (n from first: each record's value after
+// the block) and codes (cn from cfirst), which sd2k_drop_top left in
+// place: otherwise the next block's batch would hold this one's writes
+// too, and this block's finalization would drop the layers above it again,
+// and so on for every block after. Its root is made here and must be the
+// one the pipeline gave out (exit 87 otherwise: one of them is wrong); the
+// records are listed again at their values now. Nothing is kept when the
+// batch has a wipe or there is no room (its records stay listed).
+fn sd2_rekeep(block: u64, first: u64, n: u64, cfirst: u64, cn: u64) -> u64 {
+    v2_abort();
+    let j = 0;
+    while j < n fuel SD2_LCAP {
+        let e = sd2k_ep(first + j);
+        let p = load64(e);
+        let w = e + 32;
+        if load64(e + 8) == 1 {
+            if load64(w) == 1 {
+                sd2_rc2(v2_put_account_h(p + ST_A_ADDR, p + ST_A_HKEY, load64(w + 8), w + 16, w + 48, w + 80), 2);
+            } else if load64(p + ST_A_PRE) == 1 {
+                sd2_rc2(v2_del_account_h(p + ST_A_ADDR, p + ST_A_HKEY), 1);
+            }
+        } else {
+            let a = load64(p + ST_S_ACCT);
+            sd2_rc2(v2_put_slot_hh(a + ST_A_ADDR, a + ST_A_HKEY, p + ST_S_RAW, p + ST_S_HSLOT, w), 3);
+        }
+        j = j + 1;
+    }
+    j = 0;
+    while j < cn fuel SD2_CCAP {
+        let c = sd2k_cdr(cfirst + j);
+        sd2_rc2(v2_put_code(c, load64(c + 32), load64(c + 40)), 5);
+        j = j + 1;
+    }
+    sd2_rc2(v2_root_pending(sd2_buf + 512), 4);
+    if sd2p_root_is(sd2_buf + 512) == 0 {
+        sd2_die(87);
+    }
+    sd2k_begin();
+    j = 0;
+    while j < n fuel SD2_LCAP {
+        if sd2k_readd(first + j) != 0 {
+            v2_abort();
+            return 0;
+        }
+        j = j + 1;
+    }
+    j = 0;
+    while j < cn fuel SD2_CCAP {
+        if sd2k_code(sd2k_cdr(cfirst + j)) != 0 {
+            v2_abort();
+            return 0;
+        }
+        j = j + 1;
+    }
+    let m0 = sd2k_count();
+    sd2k_commit(block);
+    if sd2k_count() == m0 {
+        v2_abort();
+        return 0;
+    }
+    // listed at their values now (the base holds the block's); an
+    // account's PRE is whether it exists with the block applied
+    j = 0;
+    while j < n fuel SD2_LCAP {
+        let e2 = sd2k_ep(sd2k_top_first() + j);
+        let p2 = load64(e2);
+        if load64(e2 + 8) == 1 {
+            sd2_list_a(p2);
+            store64(p2 + ST_A_PRE, load64(e2 + 32));
+        } else {
+            sd2_list_s(p2);
+        }
+        j = j + 1;
+    }
+    sd2_snapn = 0;
+    sd2_rekeeps = sd2_rekeeps + 1;
+    return 0;
+}
+var sd2_rekeeps: u64;
 
 // Root-ahead (store/v2_root.tl, docs/DISK_NODE.md 4.3): every SD2_AHEAD
 // slot writes, the slots written since the last pass, of live accounts,
