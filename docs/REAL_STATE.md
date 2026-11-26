@@ -3978,3 +3978,41 @@ ROUNDS=3 load tempolang@main tempolang@seen), main 5320cb65 vs + this change:
 | + seen from the resident set | 5,244 (5,237 / 5,288 / 5,207) | 5,151 (5,153 / 5,155 / 5,145) |
 
 +6.4% cold, +7.3% warm, no overlap between the arms' ranges.
+
+
+## txgen offered rate: several pipelines per phase (2026-11-26)
+
+scripts/storage/load.sh takes TXGEN_PIPES=N (default 1: unchanged): N txgen
+pipelines (generate | bench send) per phase side by side, pipeline i with
+TPS/N, generate's seed + i, its own LOAD_ACCOUNTS senders (slot k*N+i of the
+dump's 10,000) and the i-th contiguous share of TXGEN_CPUS. Each timed send
+holds its stream until every pipeline's generate has fetched its nonces.
+TXGEN_SEND_ARGS adds bench send arguments ("--max-pending 0" turns off its
+inclusion tracking, which otherwise keeps the offered rate near what the
+node includes). Each phase also emits load_<phase> sent, send_failed and
+offered_tps (calls the RPC answered over DURATION) from the pipelines' logs.
+txgen (ca437320, upstream 853e77ff) has no JSON-RPC batching: one call per POST.
+
+Ceiling against a sink that answers at once (sink.c, 16 threads on CPUs
+0-7,24-31), m4-metal-large pyramid-prd-eng-w4txg-7324b (EPYC 9254 at
+4.15 GHz), tip20 preset, --max-pending 0, 30 s, 3 rounds:
+
+| TXGEN_CPUS (physical cores) | pipes | offered tx/s (3 rounds) |
+|---|---|---|
+| 8-15 (8) | 2 / 3 / 4 | 90,759-90,814 / 87,495-88,151 / 90,547-91,619 |
+| 8-15,32-39 (8 + SMT) | 4 / 6 | 119,233-119,464 / 114,692-115,101 |
+| 8-19 (12) | 3 | 126,745-128,206 |
+| 8-21 (14) | 4 | 153,512-154,840 |
+| 8-23 (16) | 4 / 5 | 169,154-169,715 / 169,627-171,508 |
+
+About 81-85 us of txgen CPU per offered tx, so 150k takes 14 physical cores
+(TXGEN_CPUS=8-21 or wider); 8-15 caps at ~90k whatever the pipe count.
+
+Against the nodes (bloat10gf, CPUS=0-7, MEM_CAP=24G, COLD=1, TXGEN_CPUS=8-23,
+TXGEN_PIPES=4, TPS=150000, --max-pending 0, 60 s cold, N=1): the node's RPC
+sets the offered rate, not txgen. Rust tempo 1.19.0 answered 30,445 calls/s
+(682,783 of 1,826,719 refused "txpool is full") and included 17,744 tx/s;
+tempolang main f6c49987 answered 8,161 calls/s and included 6,757 tx/s, and
+one pipeline's bench send failed at start (its eth_blockNumber timed out:
+the mempool process serves other methods only after the front workers'
+calls, so they starve under a sendRaw flood).

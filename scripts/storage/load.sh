@@ -50,6 +50,27 @@ impl=$1; ds=$2
 bin=$(impl_bin "$impl"); src=$(impl_datadir "$impl" "$ds")
 case ${CPUS:-} in *-*) [ -n "${TXGEN_CPUS:-}" ] || TXGEN_CPUS=$(( ${CPUS#*-} + 1 ))-$(( ${CPUS#*-} * 2 + 1 - ${CPUS%-*} )) ;; esac
 export TXGEN_CPUS=${TXGEN_CPUS:-} TXGEN_WORKERS=${TXGEN_WORKERS:-8}
+# TXGEN_PIPES (default 1): txgen pipelines (generate | bench send) per phase,
+# run side by side. One pipeline offers at most ~40-55k tx/s on 8 cores
+# (generate's single driver thread and bench send's per-request cost, both
+# ~50-60 us of CPU per tx; txgen has no JSON-RPC batching), so higher offered
+# rates take several. Pipeline i gets TPS/TXGEN_PIPES, its own LOAD_ACCOUNTS
+# senders (below), generate's seed + i, and the i-th contiguous share of
+# TXGEN_CPUS (a taskset list, e.g. 8-23 or 8-15,32-39). TXGEN_SEND_ARGS: extra
+# arguments for bench send (e.g. "--max-pending 0": no inclusion tracking,
+# which otherwise holds the offered rate near what the node includes).
+# TXGEN_PIPES=1 with TXGEN_SEND_ARGS unset runs exactly as before.
+TXGEN_PIPES=${TXGEN_PIPES:-1}; TXGEN_SEND_ARGS=${TXGEN_SEND_ARGS:-}
+case $TXGEN_PIPES in '' | *[!0-9]* | 0) sb_die "load: TXGEN_PIPES must be a positive integer" ;; esac
+# pipe_cpus i: pipeline i's share of TXGEN_CPUS (empty: no pinning)
+pipe_cpus() {
+  [ -n "$TXGEN_CPUS" ] || return 0
+  [ "$TXGEN_PIPES" -gt 1 ] || { echo "$TXGEN_CPUS"; return 0; }
+  echo "$TXGEN_CPUS" | tr ',' '\n' | awk -F- -v i="$1" -v n="$TXGEN_PIPES" '
+    NF { for (c = $1; c <= ($2 == "" ? $1 : $2); c++) l[k++] = c }
+    END { if (k < n) exit 1; a = int(i * k / n); b = int((i + 1) * k / n)
+          for (j = a; j < b; j++) printf "%s%s", (j > a ? "," : ""), l[j]; print "" }'
+}
 PORT=${PORT:-18545}; TPS=${TPS:-50000}; DURATION=${DURATION:-90}; PRESET=${PRESET:-tip20}
 READY_TIMEOUT=${READY_TIMEOUT:-1800}
 WORKLOAD=${WORKLOAD:-hot}; ax=load; [ "$WORKLOAD" != cold ] || ax=coldload
@@ -74,18 +95,45 @@ rm -rf "$dd"; cp -a "$src" "$dd"
 # Its generate gets --signing-workers TXGEN_WORKERS (default 8; txgen's own
 # default of 2 signs about 1,400 tx/s, under what either node includes), and
 # txgen runs on TXGEN_CPUS (default: the cores after CPUS's, off the node's).
-cat > "$out/txgen-tempo" << EOF
+# pipe_dir i: pipeline i's wrappers (pipeline 0's in $out itself)
+pipe_dir() { if [ "$1" = 0 ]; then echo "$out"; else echo "$out/p$1"; fi; }
+i=0
+while [ $i -lt "$TXGEN_PIPES" ]; do
+  pd=$(pipe_dir $i); mkdir -p "$pd"
+  pc=$(pipe_cpus $i) || sb_die "load: TXGEN_CPUS=$TXGEN_CPUS has fewer CPUs than TXGEN_PIPES=$TXGEN_PIPES"
+  # generate's --seed moved by i (each pipeline its own stream)
+  cat > "$pd/txgen-tempo" << EOF
 #!/bin/sh
-g=0; for a; do shift; [ "\$a" = --gas-weighted-mix ] || set -- "\$@" "\$a"; [ "\$a" != generate ] || g=1; done
+g=0; sd=0; for a; do shift; [ \$sd = 0 ] || a=\$((a + $i)); sd=0; [ "\$a" != --seed ] || sd=1; [ "\$a" = --gas-weighted-mix ] || set -- "\$@" "\$a"; [ "\$a" != generate ] || g=1; done
 [ \$g = 0 ] || set -- "\$@" --signing-workers ${TXGEN_WORKERS:-8}
-exec ${TXGEN_CPUS:+taskset -c $TXGEN_CPUS} "$TXGEN_TEMPO_BIN" "\$@"
+exec ${pc:+taskset -c $pc} "$TXGEN_TEMPO_BIN" "\$@"
 EOF
-cat > "$out/bench" << EOF
+  if [ "$TXGEN_PIPES" = 1 ]; then
+    cat > "$pd/bench" << EOF
 #!/bin/sh
-exec ${TXGEN_CPUS:+taskset -c $TXGEN_CPUS} "$TXGEN_BENCH_BIN" "\$@"
+[ "\$1" != send ] || set -- "\$@" $TXGEN_SEND_ARGS
+exec ${pc:+taskset -c $pc} "$TXGEN_BENCH_BIN" "\$@"
 EOF
-chmod +x "$out/bench"
-chmod +x "$out/txgen-tempo"
+  else
+    # With several pipelines no timed send (the one without --drain-timeout)
+    # starts before every pipeline's generate has fetched its nonces: each
+    # holds its stream until its generate's first transaction (after that
+    # fetch) and every other pipeline's have arrived (a node slow to answer
+    # under the first pipeline's load timed the others' nonce fetches out).
+    mkdir -p "$out/bar"
+    cat > "$pd/bench" << EOF
+#!/bin/sh
+[ "\$1" != send ] || set -- "\$@" $TXGEN_SEND_ARGS
+m=0; [ "\$1" != send ] || m=1; for a; do [ "\$a" != --drain-timeout ] || m=0; done
+[ \$m = 1 ] || exec ${pc:+taskset -c $pc} "$TXGEN_BENCH_BIN" "\$@"
+{ IFS= read -r l; r=\$?; k=\$(ls '$out/bar' | grep -c '[.]$i\$'); touch '$out/bar/'\$k.$i; t=0
+  while [ \$(ls '$out/bar' | grep -c "^\$k[.]") -lt $TXGEN_PIPES ] && [ \$t -lt 1200 ]; do sleep 0.1; t=\$((t + 1)); done
+  [ \$r != 0 ] || { printf '%s\\n' "\$l"; exec cat; }; } | ${pc:+taskset -c $pc} "$TXGEN_BENCH_BIN" "\$@"
+EOF
+  fi
+  chmod +x "$pd/bench" "$pd/txgen-tempo"
+  i=$((i + 1))
+done
 # tempo's txgen pipeline runs `ulimit -Sn unlimited`, which bash refuses
 # where the hard nofile limit is finite (always for root: boxes); `hard` is
 # what it asks for. Patched in the checkout setup.sh made (both stages).
@@ -107,7 +155,13 @@ spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
 # accounts [k * LOAD_ACCOUNTS, (k + 1) * LOAD_ACCOUNTS): cold is
 # bench-e2e.nu's own range, warm the same spec with the users pool moved
 # (txgen's include + merge, same file name so the pipeline sees the same
-# preset). funding_failures counts a phase's insufficient-funds rejections
+# preset). With TXGEN_PIPES=N, pipeline i of phase k signs from slot
+# j = k * N + i, accounts [j * LOAD_ACCOUNTS, (j + 1) * LOAD_ACCOUNTS): every
+# pipeline its own senders (2 * N * LOAD_ACCOUNTS of the dump's 10,000; at
+# 150k tx/s for 90 s a phase needs ~4,200 senders on bloat10gf; WORKLOAD=cold's
+# default LOAD_ACCOUNTS is half the signable holders, so with pipelines set
+# LOAD_ACCOUNTS to at most SIGNABLE / (2 * TXGEN_PIPES)).
+# funding_failures counts a phase's insufficient-funds rejections
 # ("insufficient funds for gas * price + value", -32003).
 # WORKLOAD=cold (above): the rendered spec under an overlay of the same name
 # (the pipeline keys on it) whose recipients are the dump's unsignable
@@ -131,9 +185,17 @@ cold)
 *) sb_die "load: WORKLOAD is hot or cold" ;;
 esac
 LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-1000}
-mkdir -p "$out/warm"
-printf 'include:\n  - %s\nmerge:\n  accounts:\n    users:\n      range:\n        - %s\n        - %s\n' \
-  "$spec" "$LOAD_ACCOUNTS" $((LOAD_ACCOUNTS * 2)) > "$out/warm/$(basename "$spec")"
+[ $((2 * TXGEN_PIPES * LOAD_ACCOUNTS)) -le ${LOAD_FUNDED:-${SIGNABLE:-10000}} ] ||
+  sb_die "load: 2 * TXGEN_PIPES * LOAD_ACCOUNTS exceeds the dump's ${LOAD_FUNDED:-${SIGNABLE:-10000}} funded senders"
+# slot_spec j: the spec signing from slot j (slot 0: the rendered spec itself)
+slot_spec() {
+  [ "$1" != 0 ] || { echo "$spec"; return; }
+  if [ "$1" = 1 ]; then _d=$out/warm; else _d=$out/slot$1; fi
+  mkdir -p "$_d"
+  printf 'include:\n  - %s\nmerge:\n  accounts:\n    users:\n      range:\n        - %s\n        - %s\n' \
+    "$spec" $(($1 * LOAD_ACCOUNTS)) $((($1 + 1) * LOAD_ACCOUNTS)) > "$_d/$(basename "$spec")"
+  echo "$_d/$(basename "$spec")"
+}
 set --; while IFS= read -r a || [ -n "$a" ]; do set -- "$@" "$a"; done < "$out/argv"
 SB_DIR=$dd sb_start "$log" "$bin" "$@"
 # tempolang's validator (and the workers it forks) runs as sx_validator_full
@@ -170,11 +232,19 @@ for phase in ${PHASES:-cold warm}; do
   [ $ok = 1 ] && ! node_gone "the gap before $phase" || break
   r0=$(rsect "$dev"); h0=$(sb_head "$url")
   ( while :; do sb_sample > /dev/null 2>&1 || :; sleep 1; done ) & smp=$!
-  pspec=$spec; [ $phase = cold ] || pspec=$out/warm/$(basename "$spec")
-  TXGEN_TEMPO_BIN=$out/txgen-tempo TXGEN_BENCH_BIN=$out/bench tnu pipeline --preset "$PRESET" --preset-path "$pspec" \
-    --accounts "$LOAD_ACCOUNTS" --rpc-url "$url" --metrics-url "http://127.0.0.1:$((PORT + 2))/metrics" --report-path "$out/report-$phase.json" \
-    --tps "$TPS" --duration "$DURATION" --bloat-mib "$bloat_mib" --phase "$phase" --git-ref "$SB_IMPL_VERSION" \
-    > "$out/txgen-$phase.log" 2>&1 || echo "storage: load $impl $ds $phase: txgen exit $? ($out/txgen-$phase.log)" >&2
+  k=0; [ $phase = cold ] || k=1
+  i=0; pids=
+  while [ $i -lt "$TXGEN_PIPES" ]; do
+    pd=$(pipe_dir $i); sfx=; [ $i = 0 ] || sfx=-p$i
+    pspec=$(slot_spec $((k * TXGEN_PIPES + i)))
+    ptps=$((TPS / TXGEN_PIPES + (i < TPS % TXGEN_PIPES ? 1 : 0)))
+    ( TXGEN_TEMPO_BIN=$pd/txgen-tempo TXGEN_BENCH_BIN=$pd/bench tnu pipeline --preset "$PRESET" --preset-path "$pspec" \
+      --accounts "$LOAD_ACCOUNTS" --rpc-url "$url" --metrics-url "http://127.0.0.1:$((PORT + 2))/metrics" --report-path "$out/report-$phase$sfx.json" \
+      --tps "$ptps" --duration "$DURATION" --bloat-mib "$bloat_mib" --phase "$phase" --git-ref "$SB_IMPL_VERSION" \
+      > "$out/txgen-$phase$sfx.log" 2>&1 || echo "storage: load $impl $ds $phase: txgen exit $? ($out/txgen-$phase$sfx.log)" >&2 ) &
+    pids="$pids $!"; i=$((i + 1))
+  done
+  for _p in $pids; do wait "$_p" || :; done
   # drain: the phase ends when DRAIN_EMPTY (default 3) blocks in a row carry
   # no transaction (or after DRAIN_TIMEOUT s, default 300), so its backlog is
   # counted in it and the next phase starts on an empty pool (else its
@@ -196,7 +266,25 @@ for phase in ${PHASES:-cold warm}; do
   python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
   [ $sok = 1 ] || { echo "storage: load $impl $ds $phase: no summary ($out/sum-$phase)" >&2; continue; }
   # submissions rejected for want of fee token (0 unless the phase outran its accounts' funding)
-  sb_emit "${ax}_$phase" "$impl" "$ds" funding_failures "$(grep -c 'insufficient funds' "$out/txgen-$phase.log" || :)" 1
+  sb_emit "${ax}_$phase" "$impl" "$ds" funding_failures "$(cat "$out/txgen-$phase.log" "$out"/txgen-$phase-p*.log 2> /dev/null | grep -c 'insufficient funds' || :)" 1
+  # what txgen offered: every pipeline's bench send totals (its log's last
+  # "Bench send completed" line: sent = calls the RPC answered, ok or not;
+  # send_failed = of which errors; its JSON report can be missing when the
+  # receipt collection after the send fails), over DURATION
+  python3 -I - "$DURATION" "$out/txgen-$phase.log" "$out"/txgen-$phase-p*.log << 'EOF' > "$out/offer-$phase" || :
+import re, sys
+s = f = 0
+for p in sys.argv[2:]:
+    try: t = re.sub(r"\x1b\[[0-9;]*m", "", open(p, errors="replace").read())
+    except OSError: continue
+    m = re.findall(r"Bench send completed; starting post-processing sent=(\d+) success=\d+ failed=(\d+)", t)
+    if m: s += int(m[-1][0]); f += int(m[-1][1])
+print("sent", s); print("send_failed", f); print("offered_tps", round(s / float(sys.argv[1]), 1))
+EOF
+  while read -r m v; do
+    case $m in offered_tps) u=tx/s ;; *) u=1 ;; esac
+    sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
+  done < "$out/offer-$phase"
   while read -r m v; do
     case $m in blocks | txs) u=1 ;; span_s) u=s ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms) u=ms ;; *) u=B ;; esac
     sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
