@@ -2473,7 +2473,11 @@ sealed IntrOk = hd_intr_ok;
             sx_warm_acct(sx_slot(ctw));
         }
     }
-    tp_warm_precompiles(FORK_OSAKA);    // the base set: Prague's before T1C, Osaka's (0x100) after
+    if HD_FT == 1 {
+        hd_ftw_warm();                  // node/handler_ft.tl: the same set, unjournaled
+    } else {
+        tp_warm_precompiles(FORK_OSAKA);    // the base set: Prague's before T1C, Osaka's (0x100) after
+    }
     k = 0;
     while k < nal fuel 4096 {
         let it = fld(al, k);
@@ -3075,12 +3079,18 @@ fn hd_tx_open() -> TxOpen {
 
 // Reverts the journal's writes, ends it and gives v (hd_aa's result).
 fn hd_tx_drop(j: TxOpen, v: u64) -> u64 {
+    if HD_FT == 1 {
+        hd_ftw_clear();              // node/handler_ft.tl
+    }
     jr_revert(0);
     sx_tx_end();
     return v;
 }
 
 fn hd_tx_close(j: TxOpen) -> u64 {
+    if HD_FT == 1 {
+        hd_ftw_clear();              // node/handler_ft.tl
+    }
     sx_tx_end();
     return 0;
 }
