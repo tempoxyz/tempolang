@@ -63,12 +63,12 @@ const PM_TB = 25694208;          // PM_LS + 8 * PM_EMAX
 const PM_RCO = 411111424;        // PM_HDR + PM_MAXW * PM_TB: the receipts table, PM_RCE bytes a transaction
 const PM_RCE = 32;               // its offset in the TL_PAR mapping, its length (0: none), its cumulative gas
 const PM_SHB = 413208576;        // PM_RCO + PM_RCE * PM_TXMAX
-const PM_WAIT_US = 2000000;      // a worker waits this long for the others' tables
 const PM_GCN = 1048576;
 const PM_GEMAX = 262144;
 const PM_GEO = 8392704;          // PM_HDR + 8 * PM_GCN
 const PM_GB = 96473088;          // PM_GEO + PM_E * PM_GEMAX
 const PM_TXMAX = 65536;          // node/import.tl IMP_MAX_TX
+const PM_WAIT_US = 2000000;      // the committer waits this long for the tables, twice
 const PM_PXHDR = 72;             // node/import.tl PX_HDR
 const PM_F_WR = 1;
 const PM_F_EXW = 2;
@@ -105,7 +105,14 @@ var pm_nrc: u64;                 // receipts the workers encoded (pm_wrcpt), off
 var pm_nhs: u64;                 // slot writes given their trie key (state_hslot_set)
 var pm_nkeys: u64;               // merged keys written
 var pm_t1: u64;
-var pm_lbl2: [u8; 32] = " pm_rcpt= pm_hs=";
+var pm_t0: u64;                  // pm_ready: when the committer began waiting (0: not)
+var pm_g: u64;                   // pm_ready: the generation it saw merged
+var pm_rm: u64;                  // this merged block's receipts root and bloom come from worker 0 (pm_wroot)
+var pm_rok: u64;                 // pm_end: worker 0's root taken, in pm_rroot (pm_rtake)
+var pm_rroot: [u8; 32];
+var pm_nrr: u64;                 // blocks whose receipts root worker 0 gave
+const PM_RR = 1024;              // control page: pm_wroot's generation, 1 when whole, its root (32) and bloom (256)
+var pm_lbl2: [u8; 32] = " pm_rcpt= pm_hs= pm_rroot=";
 var pm_lbl: [u8; 128] = " pm_blocks= pm_fall= pm_why= pm_cut= pm_wait_us= pm_plan_us= pm_loop_us= pm_apply_us= pm_keys=";
 
 // Before the first fork of a build's workers (node/import.tl imp_px_init),
@@ -550,7 +557,7 @@ fn pm_bit(w: u64) -> u64 {
 // records of the block's n transactions (headers at mem, PX_HDR bytes each;
 // sys and tg the block's system flags and lane tags) folded into its table,
 // x0 the ring pointer at block start; then its generation gen.
-@span(mem, memn, sys, sysn, tg, tgn) fn pm_wbuild(mem: u64, memn: u64, w: u64, nw: u64, n: u64, sys: u64, sysn: u64, tg: u64, tgn: u64, x0: u64, gen: u64, ro: u64, room: u64) -> u64 {
+@span(mem, memn, sys, sysn, tg, tgn) fn pm_wbuild(mem: u64, memn: u64, w: u64, n: u64, sys: u64, sysn: u64, tg: u64, tgn: u64, x0: u64, gen: u64) -> u64 {
     if pm_sh == 0 || w >= PM_MAXW {
         return 0;
     }
@@ -592,15 +599,48 @@ fn pm_bit(w: u64) -> u64 {
     store64(tb + 24, recs);
     let c = pm_shg();
     store64(c + 16 * w + 8, bad);
-    store64(c + 16 * w, gen);
-    if bad == 0 {
-        bad = pm_wmerge(tb, w, nw, gen);
+    store64(c + 16 * w, gen);        // last: the others take its table (node/import.tl imp_pm_bar)
+    return 0;
+}
+
+// Worker w, past the barrier (ok 1: every worker's table of generation gen
+// in, node/import.tl imp_pm_bar; 0 it timed out): merges the keys it leads
+// (pm_wmerge), encodes its receipts (pm_wrcpt), then publishes its done
+// word for the committer (pm_ready).
+@span(mem, memn) fn pm_wfinish(mem: u64, memn: u64, w: u64, nw: u64, n: u64, gen: u64, ro: u64, room: u64, ok: u64) -> u64 {
+    if pm_sh == 0 || w >= PM_MAXW {
+        return 0;
+    }
+    let bad = 53;
+    if ok == 1 {
+        bad = pm_wmerge(pm_wt(w), w, nw, gen);
     }
     if bad == 0 {
-        pm_wrcpt(mem, memn, w, n, ro, room);
+        pm_wrcpt(mem, memn, w, n, ro, room, gen);
     }
+    let c = pm_shg();
     store64(c + 2048 + 16 * w + 8, bad);
     store64(c + 2048 + 16 * w, gen);
+    return 0;
+}
+
+// The shared word worker w's waiters sleep on (node/import.tl
+// imp_pm_sleep): its table's (k 0) or its merge's (k 1) generation.
+fn pm_word(w: u64, k: u64) -> u64 {
+    return wadd(pm_shg(), 2048 * (k & 1) + 16 * (w % PM_MAXW));
+}
+
+// The first of nw workers' words of kind k (pm_word) that does not hold g
+// yet; 0 once all do.
+fn pm_wfirst(nw: u64, k: u64, g: u64) -> u64 {
+    let c = pm_shg() + 2048 * (k & 1);
+    let v = 0;
+    while v < nw && v < PM_MAXW fuel PM_MAXW {
+        if load64(c + 16 * v) != g {
+            return wadd(c, 16 * v);
+        }
+        v = v + 1;
+    }
     return 0;
 }
 
@@ -707,22 +747,15 @@ fn pm_bit(w: u64) -> u64 {
         return 51;
     }
     let c = pm_shg();
-    let t0 = imp_now_us();
     let v = 0;
-    let it = 0;
-    while v < nw fuel 18446744073709551615 {
-        it = wadd(it, 1);
-        if v < PM_MAXW && load64(c + 16 * v) == gen {
-            if load64(c + 16 * v + 8) != 0 {
-                return 52;               // another worker's records do not fold
-            }
-            v = v + 1;
-        } else {
-            if (it & 63) == 0 && imp_now_us() > wadd(t0, PM_WAIT_US) {
-                return 53;
-            }
-            nd_yield();
+    while v < nw && v < PM_MAXW fuel PM_MAXW {
+        if load64(c + 16 * v) != gen {
+            return 53;                   // a worker's table not in (node/import.tl imp_pm_bar timed out)
         }
+        if load64(c + 16 * v + 8) != 0 {
+            return 52;                   // another worker's records do not fold
+        }
+        v = v + 1;
     }
     let xe = wadd(load64(tb + 8), load64(tb + 16));
     let sc = bufaddr(pm_sc);
@@ -817,38 +850,58 @@ fn pm_bit(w: u64) -> u64 {
 }
 
 // Committer, a parallel build's workers forked (node/import.tl
-// imp_execute1): 1 when the block's n transactions merge (headers at mem;
-// sys and skip its system and skip flags), once every worker's table of
-// generation gen is merged; 0 when they take the per-record commit (also
-// when a worker's table is not in within twice PM_WAIT_US: a dead worker,
-// whose transactions that commit then runs here).
-@span(mem, memn, sys, sysn, skip, skipn) fn pm_plan(mem: u64, memn: u64, nw: u64, n: u64, sys: u64, sysn: u64, skip: u64, skipn: u64, gen: u64) -> u64 {
+// imp_pm_plan, which waits on pm_ready): 1 when every worker's table of
+// generation gen is merged, 0 while one is not, 2 when one did not come in
+// within twice PM_WAIT_US (the block then takes the per-record commit).
+fn pm_ready(nw: u64, gen: u64) -> u64 {
     if pm_sh == 0 || nw == 0 || nw > PM_MAXW {
-        return 0;
+        pm_t0 = 0;
+        return 2;
+    }
+    pm_g = gen;
+    let now = imp_now_us();
+    if pm_t0 == 0 {
+        pm_t0 = now;
     }
     let c = pm_shg();
-    let t0 = imp_now_us();
     let w = 0;
-    let it = 0;
-    while w < nw fuel 18446744073709551615 {
-        it = wadd(it, 1);
-        if w < PM_MAXW && load64(c + 2048 + 16 * w) == gen {
-            w = w + 1;
-        } else {
-            if (it & 63) == 0 && imp_now_us() > wadd(t0, 2 * PM_WAIT_US) {
-                pm_why = 54;
-                pm_nfall = wadd(pm_nfall, 1);
-                return 0;
+    while w < nw && w < PM_MAXW fuel PM_MAXW {
+        if load64(c + 2048 + 16 * w) != gen {
+            if now > wadd(pm_t0, 2 * PM_WAIT_US) {
+                pm_t0 = 0;
+                return 2;
             }
-            nd_yield();
+            return 0;
         }
+        w = w + 1;
     }
-    let now = imp_now_us();
-    if now >= t0 {
-        pm_wus = wadd(pm_wus, now - t0);
+    if now >= pm_t0 {
+        pm_wus = wadd(pm_wus, now - pm_t0);
     }
+    pm_t0 = 0;
+    return 1;
+}
+
+// Committer, every worker's table in (pm_ready 1), or ok 0 (a worker did
+// not come in, or died: reason 54): 1 when the block's n transactions
+// merge (headers at mem; sys and skip its system and skip flags), 0 when
+// they take the per-record commit. With rq 0 (the committer builds the
+// receipts trie, node/import.tl imp_rq_on) and every receipt the workers'
+// (pm_rplan), worker 0's receipts root and bloom stand for the block's.
+@span(mem, memn, sys, sysn, skip, skipn) fn pm_plan(mem: u64, memn: u64, nw: u64, n: u64, sys: u64, sysn: u64, skip: u64, skipn: u64, ok: u64, rq: u64) -> u64 {
+    pm_rm = 0;
+    pm_rok = 0;
+    if ok != 1 {
+        pm_why = 54;
+        pm_nfall = wadd(pm_nfall, 1);
+        return 0;
+    }
+    let now = pm_clk();
     let r = pm_plan1(mem, memn, nw, n, sys, sysn, skip, skipn);
-    let t1 = imp_now_us();
+    if r == 0 && rq == 0 {
+        pm_rm = pm_rplan(mem, memn, n);
+    }
+    let t1 = pm_clk();
     if t1 >= now {
         pm_pus = wadd(pm_pus, t1 - now);
     }
@@ -941,9 +994,12 @@ fn pm_bit(w: u64) -> u64 {
 
 // Committer, after a merged block's transactions: the merged keys written
 // to the node (IF_OK), or, when the build stopped at transaction cut < n,
-// the records it kept replayed in order instead, each read checked.
-@span(mem, memn, env, 8) fn pm_end(mem: u64, memn: u64, cut: u64, n: u64, env: u64) -> u64 {
-    let t0 = imp_now_us();
+// the records it kept replayed in order instead, each read checked. In
+// root mode (pm_rm) worker 0's receipts root and the block's bloom (into
+// bl, 256 bytes) once it gives them whole for every transaction, else the
+// workers' receipts of the kept ones put in the receipts trie here.
+@span(mem, memn, env, 8, bl, 256) fn pm_end(mem: u64, memn: u64, cut: u64, n: u64, env: u64, bl: u64) -> u64 {
+    let t0 = pm_clk();
     if t0 >= pm_t1 {
         pm_lus = wadd(pm_lus, t0 - pm_t1);
     }
@@ -973,11 +1029,254 @@ fn pm_bit(w: u64) -> u64 {
     } else {
         r = pm_apply();
     }
-    let t1 = imp_now_us();
+    if pm_rm == 1 {
+        pm_rm = 0;
+        let c = pm_shg();
+        if cut >= n && pm_rwait() == 1 {
+            ev_move(bl, c + PM_RR + 48, 256);
+            ev_move(bufaddr(pm_rroot), c + PM_RR + 16, 32);
+            pm_rok = 1;
+            pm_nrr = wadd(pm_nrr, 1);
+        } else {
+            pm_rput(mem, memn, cut, bl);
+        }
+    }
+    let t1 = pm_clk();
     if t1 >= t0 {
         pm_aus = wadd(pm_aus, t1 - t0);
     }
     return r;
+}
+
+// The committer's clock for the merge timers: thread CPU time with
+// TL_PAR_TIME=2 (handler_par_tail.tl px_now), else the monotonic clock.
+fn pm_clk() -> u64 {
+    if px_tim != 0 {
+        return px_now();
+    }
+    return imp_now_us();
+}
+
+// Committer (node/import.tl imp_receipt_put): 1 in root mode, where the
+// receipt is worker 0's (nothing to put in the trie, no bloom to add).
+fn pm_rskip() -> u64 {
+    if pm_rm != 1 {
+        return 0;
+    }
+    pm_rv = 0;
+    imp_px_rb = 0;
+    imp_px_rt = 0;
+    return 1;
+}
+
+// Committer, after the receipts trie's root (node/import.tl): worker 0's
+// root in its place when pm_end took it.
+@span(out32, 32) fn pm_rtake(out32: u64) -> u64 {
+    if pm_rok == 1 {
+        ev_move(out32, bufaddr(pm_rroot), 32);
+    }
+    pm_rok = 0;
+    return 0;
+}
+
+// Committer: 1 once worker 0 gave this block's receipts root whole (its
+// word at PM_RR holds pm_g), 0 when it did not, or not within PM_WAIT_US.
+fn pm_rwait() -> u64 {
+    let c = pm_shg();
+    let t0 = imp_now_us();
+    let i = 0;
+    while load64(c + PM_RR) != pm_g fuel 18446744073709551615 {
+        i = wadd(i, 1);
+        if (i & 63) == 0 && imp_now_us() > wadd(t0, PM_WAIT_US) {
+            return 0;
+        }
+        nd_yield();
+    }
+    if load64(c + PM_RR + 8) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// Committer, merged block of n transactions (headers at mem), after
+// pm_plan1: 1 when every receipt is one the workers encoded for this
+// generation (pm_wrcpt: its length, its type from pm_ty, its cumulative gas
+// the sum of the records' gas in block order, its record's bloom there).
+@span(mem, memn) fn pm_rplan(mem: u64, memn: u64, n: u64) -> u64 {
+    let c = pm_shg();
+    let cum = 0;
+    let k = 0;
+    while k < n && k < PM_TXMAX fuel PM_TXMAX {
+        let ho = PM_PXHDR * k;
+        if ho > memn || memn - ho < PM_PXHDR {
+            exit(70);
+        }
+        let h = mem + ho;
+        let e = c + PM_RCO + PM_RCE * k;
+        let rof = load64(h + 8);
+        let rl = load64(h + 16);
+        if load8(h + 54) != 1 || rl < 32 || rof > memn || memn - rof < rl {
+            return 0;
+        }
+        cum = wadd(cum, load64(mem_sl(mem, memn, rof, rl) + 16));
+        let ro = load64(e);
+        let el = load64(e + 8);
+        if el < 2 || load64(e + 16) != cum || load64(e + 24) / 512 != pm_g || ro > memn || memn - ro < el {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// Committer, root mode left (a cut build, or worker 0's root missing): the
+// receipts of transactions [0, cut) the workers encoded (pm_rplan checked
+// them) into the receipts trie, keys rlp(k) as imp_receipt_put's, and
+// their records' blooms into bl.
+@span(mem, memn, bl, 256) fn pm_rput(mem: u64, memn: u64, cut: u64, bl: u64) -> u64 {
+    let c = pm_shg();
+    let k = 0;
+    while k < cut && k < PM_TXMAX fuel PM_TXMAX {
+        pm_rone(mem, memn, c, k);
+        pm_bor(mem, memn, k, bl);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Transaction k's receipt (its receipts table entry in c) into the trie.
+@span(mem, memn, c, PM_SHB) fn pm_rone(mem: u64, memn: u64, c: u64, k: u64) -> u64 {
+    if k >= PM_TXMAX {
+        exit(70);
+    }
+    let e = c + PM_RCO + PM_RCE * k;
+    let ro = load64(e);
+    let rl = load64(e + 8);
+    if rl < 2 || ro > memn || memn - ro < rl {
+        exit(70);
+    }
+    let kb = bufaddr(pm_t);
+    let kl = pm_rlpu(kb, 128, k);
+    if kl > 9 {
+        exit(70);
+    }
+    let q = mem_sl(mem, memn, ro, rl);
+    if (load64(e + 24) & 511) < 256 {
+        return trie_put(kb, kl, q, rl);
+    }
+    let vl = wsub(rl, 1);
+    return trie_put(kb, kl, mem_sl(q, rl, 1, vl), vl);
+}
+
+// Transaction k's record's logs bloom (after its record, header k at mem)
+// or'd into bl.
+@span(mem, memn, bl, 256) fn pm_bor(mem: u64, memn: u64, k: u64, bl: u64) -> u64 {
+    let ho = PM_PXHDR * k;
+    if k >= PM_TXMAX || ho > memn || memn - ho < PM_PXHDR {
+        exit(70);
+    }
+    let h = mem + ho;
+    let rof = load64(h + 8);
+    let rl = load64(h + 16);
+    if rof > memn || memn - rof < rl {
+        exit(70);
+    }
+    let b = mem_sl(mem, memn, wadd(rof, rl), 256);
+    let i = 0;
+    while i <= 248 fuel 32 {
+        store64(bl + i, load64(bl + i) | load64(b + i));
+        i = i + 8;
+    }
+    return 0;
+}
+
+// Worker 0, its done word published (node/import.tl imp_px_child_aff),
+// warm build gen of n transactions (headers at mem): once every worker's
+// done word is in, the receipts root of the receipts they encoded
+// (pm_wrcpt) and the block's logs bloom into the control page at PM_RR for
+// the committer (pm_end), then its generation; its whole word 0 when a
+// worker refused or did not come in, or a receipt is not there.
+@span(mem, memn) fn pm_wroot(mem: u64, memn: u64, w: u64, nw: u64, n: u64, gen: u64) -> u64 {
+    if pm_sh == 0 || w != 0 || nw == 0 || nw > PM_MAXW || n == 0 || n > PM_TXMAX {
+        return 0;
+    }
+    let c = pm_shg();
+    if load64(c + PM_RCO + 24) / 512 != gen {
+        return 0;                    // no types for this build (not a warm one)
+    }
+    let ok = pm_wroot1(mem, memn, c, nw, n, gen);
+    store64(c + PM_RR + 8, ok);
+    store64(c + PM_RR, gen);         // last: the committer takes it (pm_rwait)
+    return 0;
+}
+
+@span(mem, memn, c, PM_SHB) fn pm_wroot1(mem: u64, memn: u64, c: u64, nw: u64, n: u64, gen: u64) -> u64 {
+    let t0 = imp_now_us();
+    let v = 0;
+    let i = 0;
+    while v < nw && v < PM_MAXW fuel 18446744073709551615 {
+        if load64(c + 2048 + 16 * v) == gen {
+            if load64(c + 2048 + 16 * v + 8) != 0 {
+                return 0;
+            }
+            v = v + 1;
+        } else {
+            i = wadd(i, 1);
+            if (i & 63) == 0 && imp_now_us() > wadd(t0, PM_WAIT_US) {
+                return 0;
+            }
+            nd_yield();
+        }
+    }
+    let bl = c + PM_RR + 48;
+    let j = 0;
+    while j <= 248 fuel 32 {
+        store64(bl + j, 0);
+        j = j + 8;
+    }
+    let cum = 0;
+    let k = 0;
+    while k < n && k < PM_TXMAX fuel PM_TXMAX {
+        let ho = PM_PXHDR * k;
+        if ho > memn || memn - ho < PM_PXHDR {
+            exit(70);
+        }
+        let h = mem + ho;
+        let e = c + PM_RCO + PM_RCE * k;
+        let rof = load64(h + 8);
+        let rl = load64(h + 16);
+        let ro = load64(e);
+        let el = load64(e + 8);
+        if load64(h) != 1 || load8(h + 54) != 1 || rl < 32 || rof > memn || memn - rof < rl || wsub(memn - rof, rl) < 256 {
+            return 0;
+        }
+        cum = wadd(cum, load64(mem_sl(mem, memn, rof, rl) + 16));
+        if el < 2 || load64(e + 16) != cum || load64(e + 24) / 512 != gen || ro > memn || memn - ro < el {
+            return 0;
+        }
+        pm_bor(mem, memn, k, bl);
+        k = k + 1;
+    }
+    trie_begin();
+    k = 0;
+    while k < n && k < PM_TXMAX fuel PM_TXMAX {
+        pm_rone(mem, memn, c, k);
+        k = k + 1;
+    }
+    trie_root(c + PM_RR + 16);
+    return 1;
+}
+
+// Committer, posting warm build g (node/import.tl imp_wm_hand):
+// transaction k's receipt type (dec_txl_rtype; 256: no type byte) in its
+// receipts table entry, tagged with the build's merge generation, for the
+// workers' receipts (pm_wrcpt) and worker 0's root (pm_wroot).
+fn pm_ty(k: u64, ty: u64, g: u64) -> u64 {
+    if pm_sh == 0 || k >= PM_TXMAX {
+        return 0;
+    }
+    store64(pm_shg() + PM_RCO + PM_RCE * k + 24, wadd(wmul(imp_pm_gen(g, 0), 512), ty & 511));
+    return 0;
 }
 
 fn pm_apply() -> u64 {
@@ -1044,9 +1343,10 @@ fn pm_apply() -> u64 {
 }
 
 // Receipt of record rec (n bytes; its logs bloom at bl, 256 bytes) with
-// cumulative gas cum, encoded at p (room bytes) after one byte left for
-// its type: the bytes used, the type byte's included (0: no room).
-@span(rec, n, bl, 256, p, room) fn pm_renc(rec: u64, n: u64, bl: u64, p: u64, room: u64, cum: u64) -> u64 {
+// cumulative gas cum, encoded at p (room bytes) after its type byte ty
+// (0 when not known yet): the bytes used, the type byte's included (0: no
+// room).
+@span(rec, n, bl, 256, p, room) fn pm_renc(rec: u64, n: u64, bl: u64, p: u64, room: u64, cum: u64, ty: u64) -> u64 {
     if rec >= PX_RMAX || n >= PX_NMAX || n < 32 {
         exit(70);
     }
@@ -1082,7 +1382,7 @@ fn pm_apply() -> u64 {
     if used > room {
         return 0;
     }
-    store8(p, 0);
+    store8(p, ty & 255);
     let o = 1;
     if pl < 56 {
         store8(p + 1, 192 + pl);
@@ -1118,10 +1418,11 @@ fn pm_apply() -> u64 {
 // bytes), each one's offset, length and cumulative gas in the receipts
 // table. A transaction whose record or bloom is not there stops it: the
 // committer then encodes that one and every later one itself.
-@span(mem, memn) fn pm_wrcpt(mem: u64, memn: u64, w: u64, n: u64, ro: u64, room: u64) -> u64 {
+@span(mem, memn) fn pm_wrcpt(mem: u64, memn: u64, w: u64, n: u64, ro: u64, room: u64, gen: u64) -> u64 {
     let c = pm_shg();
     let cum = 0;
     let pos = 0;
+    let stop = 0;
     let k = 0;
     while k < n && k < PM_TXMAX fuel PM_TXMAX {
         let ho = PM_PXHDR * k;
@@ -1130,36 +1431,48 @@ fn pm_apply() -> u64 {
         }
         let h = mem + ho;
         let rco = PM_RCO + PM_RCE * k;
-        if load64(h) != 1 || load8(h + 54) != 1 {
-            return 0;
-        }
-        let rof = load64(h + 8);
-        let rl = load64(h + 16);
-        if rof > memn || memn - rof < rl {
-            exit(70);
-        }
-        let rleft = memn - rof;
-        if rl < 32 || rleft < rl || rleft - rl < 256 {
-            exit(70);
-        }
-        let rec = mem_sl(mem, memn, rof, rl);
-        cum = wadd(cum, load64(rec + 16));
+        let own = 0;
         if (load64(h + 64) & 255) == w + 1 {
+            own = 1;
             store64(c + rco + 8, 0);
-            if pos > room {
+        }
+        if load64(h) != 1 || load8(h + 54) != 1 {
+            stop = 1;                    // this and every later one the committer's
+        }
+        if stop == 0 {
+            let rof = load64(h + 8);
+            let rl = load64(h + 16);
+            if rof > memn || memn - rof < rl {
                 exit(70);
             }
-            let rm = room - pos;
-            let bl = mem_sl(mem, memn, wadd(rof, rl), 256);
-            let dst = mem_sl(mem, memn, wadd(ro, pos), rm);
-            let u = pm_renc(rec, rl, bl, dst, rm, cum);
-            if u == 0 {
-                return 0;
+            let rleft = memn - rof;
+            if rl < 32 || rleft < rl || rleft - rl < 256 {
+                exit(70);
             }
-            store64(c + rco, wadd(ro, pos));
-            store64(c + rco + 16, cum);
-            store64(c + rco + 8, u);
-            pos = wadd(pos, (u + 7) / 8 * 8);
+            let rec = mem_sl(mem, memn, rof, rl);
+            cum = wadd(cum, load64(rec + 16));
+            if own == 1 {
+                if pos > room {
+                    exit(70);
+                }
+                let rm = room - pos;
+                let bl = mem_sl(mem, memn, wadd(rof, rl), 256);
+                let dst = mem_sl(mem, memn, wadd(ro, pos), rm);
+                let tw = load64(c + rco + 24);
+                let ty = 0;
+                if tw / 512 == gen && (tw & 511) < 256 {
+                    ty = tw & 511;               // its type byte (pm_ty)
+                }
+                let u = pm_renc(rec, rl, bl, dst, rm, cum, ty);
+                if u == 0 {
+                    stop = 1;
+                } else {
+                    store64(c + rco, wadd(ro, pos));
+                    store64(c + rco + 16, cum);
+                    store64(c + rco + 8, u);
+                    pos = wadd(pos, (u + 7) / 8 * 8);
+                }
+            }
         }
         k = k + 1;
     }
@@ -1198,5 +1511,7 @@ fn pm_summary() -> u64 {
     put_num(pm_nrc);
     imp_px_put(mem_sl(bufaddr(pm_lbl2), 32, 9, 7), 7);
     put_num(pm_nhs);
+    imp_px_put(mem_sl(bufaddr(pm_lbl2), 32, 16, 10), 10);
+    put_num(pm_nrr);
     return 0;
 }

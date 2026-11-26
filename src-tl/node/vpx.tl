@@ -330,6 +330,10 @@ fn vpx_stop() -> u64 {
         return 0;
     }
     ovl_mirror(vpx_log, VPX_LOG, vpx_ctl, vpx_at(c, 4096, 64), vpx_n);
+    // the state tables' pages the forks share, faulted in while the
+    // committer waits on the workers (store/state.tl st_pop_step), as
+    // node/fpx.tl does: else each first write after the fork copies a page
+    st_pop_arm();
     imp_px_pool = 1;
     vpx_on = 1;
     return 1;
