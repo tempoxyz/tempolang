@@ -444,7 +444,21 @@ fn d3_cptr(c: u64) -> u64 {
     }
     d3_n_fills_a = wadd(d3_n_fills_a, 1);
     let b = bufaddr(d3_v2a);
-    if d3_store == 1 && v2_account(addr20, mpt_sl(b, 256, 0, 136)) == 1 {
+    let found = 0;
+    if d3_store == 1 {
+        found = v2_account(addr20, mpt_sl(b, 256, 0, 136));
+    }
+    return d3_afill_rec(addr20, found);
+}
+
+// Fill addr20's entry (not in the table) from v2_account's answer: found
+// 1 and its record in d3_v2a, else absent. The miss path above and the
+// prefetch (node/state_disk3_pfb.tl, from v3p_out_acct's record, the same
+// contract) both fill through here, so a prefetched entry is the one a
+// miss would make.
+@span(addr20, 20) fn d3_afill_rec(addr20: u64, found: u64) -> u64 {
+    let b = bufaddr(d3_v2a);
+    if found == 1 {
         // nonce @0, balance @8, code hash @40, storage root @72, cc @104
         let ch = mpt_sl(b, 256, 40, 32);
         if v3t_zero(ch) == 1 {
@@ -461,6 +475,21 @@ fn d3_cptr(c: u64) -> u64 {
     return v3t_afill(addr20, 0, 0, z, bufaddr(d3_kempty), z, 1);
 }
 
+// v2_account's record buffer (136 bytes) d3_afill_rec reads.
+@span(return, 136) fn d3_v2rec() -> u64 {
+    return mpt_sl(bufaddr(d3_v2a), 256, 0, 136);
+}
+
+// 1 when a slot of account entry a not in the table must be read from the
+// store (the account is committed and its committed storage is not
+// empty), else its value is zero: the miss path and the prefetch both ask.
+fn d3_scold(a: u64) -> u64 {
+    if d3_store == 1 && v3t_r(v3t_a(a), V3T_AE, 80) == 1 && v3t_asrne(a) != 1 {
+        return 1;
+    }
+    return 0;
+}
+
 // The entry of (addr20, slot32), filled from the store on a miss.
 @span(addr20, 20, slot32, 32) fn d3_slot(addr20: u64, slot32: u64) -> u64 {
     let s = v3t_sfind(addr20, slot32);
@@ -471,7 +500,7 @@ fn d3_cptr(c: u64) -> u64 {
     d3_n_fills_s = wadd(d3_n_fills_s, 1);
     let v = bufaddr(d3_sv);
     v3t_z32(v, 32, 0);
-    if d3_store == 1 && v3t_r(v3t_a(a), V3T_AE, 80) == 1 && v3t_asrne(a) != 1 {
+    if d3_scold(a) == 1 {
         v2_slot(addr20, slot32, v);
     }
     return v3t_sfill(a, addr20, slot32, v);
@@ -1051,6 +1080,16 @@ fn d3_path_writes(x: u64) -> u64 {
 }
 
 fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
+    let r = d3_begin(number, parent_root32_in);
+    if r == IF_OK {
+        // the block's transactions' keys read ahead when node/import.tl
+        // runs one (node/state_disk3_pftx.tl's d3pf_block; TL_V3_PF)
+        d3pf_block();
+    }
+    return r;
+}
+
+fn d3_begin(number: u64, parent_root32_in: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_begin_block(number);
@@ -1625,6 +1664,9 @@ fn sb_store_load(path: u64) -> u64 {
             st_fork_rd = 1;
         }
     }
+    // the cold-read prefetch's reads set up here, not in the block path
+    // (node/state_disk3_pfb.tl; TL_V3_PF)
+    d3pf_open();
     // "state file ok <entries>": the store's dump entries (datadir.tl meta)
     let m = mpt_sl(bufaddr(d3_tmp), 512, 0, 256);
     let n = v2_meta(m);

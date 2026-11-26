@@ -50,9 +50,13 @@ fn st_zero32(p: u64) -> u64 { store64(p, 0); store64(p + 8, 0); store64(p + 16, 
 EOF
   SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
   # (the JIT keccak for r3, the roots of TL_D3_R3=1)
+  # the front: node/state_api.tl's forwarders, and with TL_V3_PF=1 a
+  # prefetch before every block of keys the workload reads
+  # (src-tl/tests/d3pf_front.tl); no handler, so no transaction fields
+  # (node/state_disk3_pfstub.tl)
   # shellcheck disable=SC2086
   "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $T/mpt.tl $T/state_root.tl $SF \
-    $S/node/state_api.tl "$TMPD/d3_shim.tl" $S/drivers/node_state_disk.tl -o "$OUT"
+    $S/node/state_disk3_pfstub.tl $S/tests/d3pf_front.tl "$TMPD/d3_shim.tl" $S/drivers/node_state_disk.tl -o "$OUT"
   exit 0
 fi
 if [ "$MODE" = disk2 ]; then

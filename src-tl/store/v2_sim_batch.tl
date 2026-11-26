@@ -6,6 +6,11 @@ const V2DB_MAX = 65536;
 var v2db_batches: u64;
 var v2db_pages: u64;
 
+// store/v2_file_batch.tl's setup: nothing to set up here.
+@total fn v2d_batch_open() -> u64 {
+    return 0;
+}
+
 @span(offs, n * 8, pages, cap) fn v2d_read_batch(offs: u64, pages: u64, cap: u64, n: u64) -> u64 {
     if n > V2DB_MAX || n > cap / 4096 {
         exit(74);

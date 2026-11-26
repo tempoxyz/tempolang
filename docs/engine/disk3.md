@@ -198,6 +198,37 @@ into out (on bytes, a word each) and return how many were found; they find and n
 `v3t_afind` / `v3t_sfind` over lines now in cache: the answers are the single probes' by construction.
 tl0 has no prefetch instruction; the independent loads are how the misses get in flight.
 
+**In the node (TL_V3_PF, default 0).** disk3's `bk_state_begin_block` calls `d3pf_block`
+(node/state_disk3_pftx.tl) once the block is open. node/import.tl's imp_execute1 publishes the block it is about
+to run right before `state_begin_block` (`hd_hx_t0` / `hd_hx_n`, its senders in `imp_senders`; a tx whose
+sender a TL_PAR worker still recovers, `imp_px_need`, is skipped) and clears `hd_hx_n` around it, so built and
+verified blocks alike are read ahead and any other `state_begin_block` reads nothing. No shared file changes:
+the full validator and follower build byte-identical. node/state_disk3_pfb.tl's `d3pf_txs`:
+
+1. derive: per tx node/state_disk3_pftx.tl reads the fields (fee token, calls, expiring nonce, as the
+   handler reads them) and node/state_disk3_pf.tl's `v3k_*` turn them into keys (TIP-20 balances and config
+   words, the FeeManager's user token, the TIP-403 receive policy, the sender's account, the expiring nonce's
+   seen entry from `v3k_exph`, the handler's hash); per block the fee keys, the nonce ring from its pointer
+   and the precompile accounts. The list deduplicates through a hash set (16,384 keys; a block past that is
+   read in several batches);
+2. `d3_prefetch`: keys the table holds are dropped (probed in two batches, store/v3_rt.tl's `v3t_afind_many` /
+   `v3t_sfind_many`), each slot's owner account added; one `v3p_run`; accounts
+   filled first through `d3_afill_rec` (the miss path's own fill), then slots through `d3_scold` (the miss
+   path's rule for reading the store at all) and `v3t_sfill`;
+3. counters: `d3pf_stat` (blocks, keys, held, accounts and slots filled, over capacity, owner missing) beside
+   the execution-time misses `d3_stat` 3 and 4; TL_V3_PF=2 prints "state_disk3: pf blocks .. keys .. held ..
+   filled a/s .. misses a/s .. pages .. ios .. over .." (over: keys a full list or batch dropped) after each of the first 16 blocks, then every 64; TL_V3_PF=3 the
+   same line with no prefetch. The ring and page list are set up at store open (d3pf_open): the block path is a @run
+   path, which may not map memory (tl0c error 61), so v2d_read_batch never sets a ring up (store/uring.tl's
+   ur_get_batch_up: the ring when this process set one up, else pread).
+
+A prefetch changes no result, only when a read happens: v3p_run answers each key as v2_account / v2_slot
+would at that moment, a key the table does not hold has no version on any path, and v2's committed state
+moves only at a commit, which updates the entries it wrote. tests/node/state_disk3/run.sh runs its workload
+with TL_V3_PF=2 (src-tl/tests/d3pf_front.tl prefetches keys the workload uses before every block), with and
+without a 1 MiB table budget, alike with STATE_FILES=full, with fewer execution-time misses than the same run
+under TL_V3_PF=3, and a canary (TL_V3_PF=8: prefetched slots filled zero) caught.
+
 ## 6. Stubs (follow-ups)
 
 node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_store.tl answer:

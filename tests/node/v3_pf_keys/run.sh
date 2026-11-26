@@ -21,11 +21,16 @@ cd "$(dirname "$0")/../../.."
 T=${TMPDIR:-/tmp}/tl-v3pfkeys.$$
 mkdir -p "$T"
 [ -n "${KEEP:-}" ] || trap 'rm -rf "$T"' EXIT
-export STATE_API="src-tl/store/pages.tl src-tl/node/state_disk3_pf.tl src-tl/tests/v3pf_trace_state.tl"
+export STATE_API="src-tl/store/pages.tl src-tl/node/state_disk3_pf.tl src-tl/node/state_disk3_pftx.tl src-tl/tests/v3pf_trace_state.tl"
 W="$T/w" ACCOUNTS=${ACCOUNTS:-1500} PER=2 FEED=1000 BLOCKS=${BLOCKS:-4} MIX="0 0 0 0 1" VALID=25 SIGNERS=${SIGNERS:-4} \
   sh scripts/node-build/bench.sh > "$T/bench" 2>&1 || { echo "v3_pf_keys: bench failed: $(tail -n 3 "$T/bench")"; exit 1; }
 out="$T/w/out"
 grep -q '^PFR ' "$out" || { echo "v3_pf_keys: FAIL: no reads traced ($(tail -n 2 "$T/bench" | tr '\n' ' '))"; exit 1; }
+# the prefetch's expiring nonce hash (v3k_exph, made at node/import.tl's
+# seam before the block runs) is the handler's for every transaction
+pe1=$(grep -c '^PFE [0-9]* 1$' "$out" || :); pe0=$(grep -c '^PFE [0-9]* 0$' "$out" || :)
+if [ "$pe1" -gt 0 ] && [ "$pe0" = 0 ]; then echo "v3_pf_keys: expiring nonce hashes from the seam alike: $pe1"
+else echo "v3_pf_keys: FAIL: expiring nonce hashes from the seam: $pe1 alike, $pe0 not"; exit 1; fi
 # E (existence), C (config commitment) and H (non-empty storage) reads are
 # answered by the account's record: they count as its key. A block's reads
 # after its last transaction and before the next block (the builder's
