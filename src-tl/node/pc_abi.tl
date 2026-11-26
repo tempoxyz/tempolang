@@ -99,7 +99,9 @@ const PA_NCODE = 4096;
 const PA_HSIZE = 1024;
 const PA_MEMLIMIT = 16777216;   // ABI_DECODER_MEMORY_LIMIT
 const PA_DEPTH = 16;            // AbiDecoderConfig recursion_limit
-const PA_FUEL = 33554432;       // loops over calldata words or string bytes
+const PA_FUEL = 33554432;
+const PA_TDEPTH = 8;            // descriptor tuple / array nesting
+const PA_DDEPTH = 18;           // decoder recursion: 2 * PA_TDEPTH + 2       // loops over calldata words or string bytes
 
 var pa_s_tip20: [u8; 1600] = "name();symbol();decimals();currency();totalSupply();supplyCap();transferPolicyId();paused();logoURI()>5;balanceOf(address);allowance(address,address);quoteToken();nextQuoteToken();PAUSE_ROLE();UNPAUSE_ROLE();ISSUER_ROLE();BURN_BLOCKED_ROLE();BURN_AT_ROLE()>12;transferFrom(address,address,uint256);transfer(address,uint256);approve(address,uint256);changeTransferPolicyId(uint64);setSupplyCap(uint256);setLogoURI(string)>5;pause();unpause();setNextQuoteToken(address);completeQuoteTokenUpdate();mint(address,uint256);mintWithMemo(address,uint256,bytes32);burn(uint256);burnWithMemo(uint256,bytes32);burnBlocked(address,uint256);burnAt(address,uint256)>12;transferWithMemo(address,uint256,bytes32);transferFromWithMemo(address,address,uint256,bytes32);distributeReward(uint256);setRewardRecipient(address);claimRewards();globalRewardPerToken();optedInSupply();userRewardInfo(address);getPendingRewards(address);permit(address,address,uint256,uint256,uint8,bytes32,bytes32)>2;nonces(address)>2;DOMAIN_SEPARATOR()>2;hasRole(address,bytes32);getRoleAdmin(bytes32);grantRole(bytes32,address);revokeRole(bytes32,address);renounceRole(bytes32);setRoleAdmin(bytes32,bytes32)";
 var pa_s_factory: [u8; 256] = "createToken(string,string,string,address,address,bytes32);createToken(string,string,string,address,address,bytes32,string)>5;isTIP20(address);getTokenAddress(address,bytes32)";
@@ -138,8 +140,8 @@ var pa_hs: [u64; 1024];   // dispatched from this gas_tempo on (0: always)
 var pa_hu: [u64; 1024];   // dispatched below this gas_tempo (0: no end)
 var pa_suf: [u64; 64];    // the parser's array suffix stack
 var pa_sufn: u64;
-var pa_hb: u64;           // signature text to hash (256 bytes)
-var pa_hh: u64;           // its keccak (32 bytes)
+var pa_hbb: [u8; 256];    // signature text to hash
+var pa_hhb: [u8; 32];     // its keccak
 
 // decoder state: the Decoder stack (children are made and dropped LIFO)
 var pa_data: u64;         // calldata after the selector
@@ -157,33 +159,31 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
 var np_abi_lossy_len: u64;
 var pa_lossy: u64;        // np_abi_lossy's buffer (mmap, 3 * PA_MEMLIMIT reserved)
 
-@once fn pa_init() -> u64 {
+@once @total fn pa_init() -> u64 {
     if pa_inited == 1 {
         return 0;
     }
     pa_inited = 1;
     pa_nc = 1;
-    pa_hb = nd_alloc(256);
-    pa_hh = nd_alloc(32);
-    pa_load(PA_TIP20, pa_s_tip20);
-    pa_load(PA_FACTORY, pa_s_factory);
-    pa_load(PA_TIP403, pa_s_tip403);
-    pa_load(PA_GUARD, pa_s_guard);
-    pa_load(PA_REG, pa_s_reg);
-    pa_load(PA_NONCE, pa_s_nonce);
-    pa_load(PA_SIGVER, pa_s_sigver);
-    pa_load(PA_KC, pa_s_kc);
-    pa_load(PA_CA, pa_s_ca);
-    pa_load(PA_CREDITS, pa_s_credits);
-    pa_load(PA_DEX, pa_s_dex);
-    pa_load(PA_FEE, pa_s_fee);
-    pa_load(PA_CHAN, pa_s_chan);
-    pa_load(PA_VC, pa_s_vc);
-    pa_load(PA_VC2, pa_s_vc2);
-    pa_load(PA_COMMITTEE, pa_s_committee);
-    pa_load(PA_ZF, pa_s_zf);
-    pa_load(PA_ZV, pa_s_zv);
-    pa_load(PA_SHIM, pa_s_shim);
+    pa_load(PA_TIP20, bufaddr(pa_s_tip20), 1600);
+    pa_load(PA_FACTORY, bufaddr(pa_s_factory), 256);
+    pa_load(PA_TIP403, bufaddr(pa_s_tip403), 1024);
+    pa_load(PA_GUARD, bufaddr(pa_s_guard), 96);
+    pa_load(PA_REG, bufaddr(pa_s_reg), 256);
+    pa_load(PA_NONCE, bufaddr(pa_s_nonce), 32);
+    pa_load(PA_SIGVER, bufaddr(pa_s_sigver), 256);
+    pa_load(PA_KC, bufaddr(pa_s_kc), 1024);
+    pa_load(PA_CA, bufaddr(pa_s_ca), 256);
+    pa_load(PA_CREDITS, bufaddr(pa_s_credits), 96);
+    pa_load(PA_DEX, bufaddr(pa_s_dex), 1024);
+    pa_load(PA_FEE, bufaddr(pa_s_fee), 512);
+    pa_load(PA_CHAN, bufaddr(pa_s_chan), 1024);
+    pa_load(PA_VC, bufaddr(pa_s_vc), 512);
+    pa_load(PA_VC2, bufaddr(pa_s_vc2), 768);
+    pa_load(PA_COMMITTEE, bufaddr(pa_s_committee), 64);
+    pa_load(PA_ZF, bufaddr(pa_s_zf), 192);
+    pa_load(PA_ZV, bufaddr(pa_s_zv), 160);
+    pa_load(PA_SHIM, bufaddr(pa_s_shim), 96);
     return 0;
 }
 
@@ -219,13 +219,29 @@ var pa_lossy: u64;        // np_abi_lossy's buffer (mmap, 3 * PA_MEMLIMIT reserv
     return pa_digit(c) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
 }
 
-// Decimal number at t + p into pa_v; returns the position after it.
-fn pa_num(t: u64, p: u64) -> u64 {
-    pa_v = 0;
-    while pa_digit(load8(t + p)) fuel 8 {
-        pa_v = pa_v * 10 + load8(t + p) - 48;
-        p = p + 1;
+// Byte i of descriptor text t (tn bytes), 0 (its end) past them.
+@total @span(t, tn) fn pa_ch(t: u64, tn: u64, i: u64) -> u64 {
+    if i >= tn {
+        return 0;
     }
+    return load8(t + i);
+}
+
+// Decimal number (at most 8 digits) at t + p into pa_v; returns the
+// position after it.
+@total @span(t, tn) fn pa_num(t: u64, tn: u64, p: u64) -> u64 {
+    let v = 0;
+    let k = 0;
+    while k < 8 fuel 8 {
+        let c = pa_ch(t, tn, p);
+        if c < 48 || c > 57 {
+            break;
+        }
+        v = wadd(wmul(v, 10), c - 48);
+        p = wadd(p, 1);
+        k = k + 1;
+    }
+    pa_v = v;
     return p;
 }
 
@@ -241,80 +257,107 @@ fn pa_num(t: u64, p: u64) -> u64 {
 
 // Parses the type at t + p into pa_code; returns the position after it
 // (array suffixes included). "T[2][]" is an array of T[2]: the last suffix
-// is the outermost node, so suffixes are emitted last to first.
-fn pa_ptype(t: u64, p: u64) -> u64 {
+// is the outermost node, so suffixes are emitted last to first. dep bounds
+// the tuple nesting (PA_TDEPTH at the top).
+@rec(PA_TDEPTH) @total @span(t, tn) fn pa_ptype(dep: u64, t: u64, tn: u64, p: u64) -> u64 {
+    if dep == 0 {
+        pa_err = wadd(pa_err, 1);               // nested deeper than PA_TDEPTH
+        return p;
+    }
     let q = p;
-    if load8(t + p) == 40 {
+    if pa_ch(t, tn, p) == 40 {
         let d = 0;
-        while 1 fuel 512 {
-            let c = load8(t + q);
+        let k = 0;
+        while k < 512 fuel 512 {
+            let c = pa_ch(t, tn, q);
             if c == 0 {
-                pa_err = pa_err + 1;
+                pa_err = wadd(pa_err, 1);
                 return q;
             }
-            if c == 40 { d = d + 1; }
+            if c == 40 { d = wadd(d, 1); }
             if c == 41 {
-                d = d - 1;
-                if d == 0 {
-                    q = q + 1;
+                if d <= 1 {
+                    q = wadd(q, 1);
                     break;
                 }
+                d = d - 1;
             }
-            q = q + 1;
+            q = wadd(q, 1);
+            k = k + 1;
         }
     } else {
-        while pa_alnum(load8(t + q)) fuel 64 {
-            q = q + 1;
+        let k1 = 0;
+        while k1 < 64 fuel 64 {
+            if pa_alnum(pa_ch(t, tn, q)) == 0 {
+                break;
+            }
+            q = wadd(q, 1);
+            k1 = k1 + 1;
         }
     }
     let e = q;
     let s0 = pa_sufn;
-    while load8(t + e) == 91 fuel 8 {
-        let k = 0;
-        if load8(t + e + 1) == 93 {
-            e = e + 2;
+    let k2 = 0;
+    while k2 < 8 fuel 8 {
+        if pa_ch(t, tn, e) != 91 {
+            break;
+        }
+        let ka = 0;
+        if pa_ch(t, tn, wadd(e, 1)) == 93 {
+            e = wadd(e, 2);
         } else {
-            e = pa_num(t, e + 1);
-            k = pa_v + 1;
-            if load8(t + e) != 93 || pa_v == 0 || pa_v > 65535 {
-                pa_err = pa_err + 1;
+            e = pa_num(t, tn, wadd(e, 1));
+            ka = wadd(pa_v, 1);
+            if pa_ch(t, tn, e) != 93 || pa_v == 0 || pa_v > 65535 {
+                pa_err = wadd(pa_err, 1);
             }
-            e = e + 1;
+            e = wadd(e, 1);
         }
         if pa_sufn < 64 {
-            pa_suf[pa_sufn] = k;
+            pa_suf[pa_sufn] = ka;
             pa_sufn = pa_sufn + 1;
         }
+        k2 = k2 + 1;
     }
-    while pa_sufn > s0 fuel 8 {
-        pa_sufn = pa_sufn - 1;
-        let k2 = pa_suf[pa_sufn];
-        if k2 == 0 {
+    let k3 = 0;
+    while k3 < 8 fuel 8 {
+        if pa_sufn <= s0 {
+            break;
+        }
+        let j = pa_sufn - 1;
+        if j >= 64 {
+            pa_err = wadd(pa_err, 1);           // unreachable: pushes stop at 64
+            break;
+        }
+        pa_sufn = j;
+        let kb = pa_suf[j];
+        if kb == 0 {
             pa_emit(PA_DARR);
         } else {
             pa_emit(PA_FARR);
-            pa_emit(((k2 - 1) >> 8) & 255);
-            pa_emit((k2 - 1) & 255);
+            pa_emit(((kb - 1) >> 8) & 255);
+            pa_emit((kb - 1) & 255);
         }
+        k3 = k3 + 1;
     }
-    let c0 = load8(t + p);
+    let c0 = pa_ch(t, tn, p);
     if c0 == 40 {
         pa_emit(PA_TUP);
         let cpos = pa_nc;
         pa_emit(0);
         let m = 0;
-        let r = p + 1;
-        if load8(t + r) != 41 {
-            while 1 fuel 64 {
-                r = pa_ptype(t, r);
+        let r = wadd(p, 1);
+        if pa_ch(t, tn, r) != 41 {
+            while m < 64 fuel 64 {
+                r = pa_ptype(dep - 1, t, tn, r);
                 m = m + 1;
-                let c = load8(t + r);
-                r = r + 1;
+                let c = pa_ch(t, tn, r);
+                r = wadd(r, 1);
                 if c == 41 {
                     break;
                 }
                 if c != 44 {
-                    pa_err = pa_err + 1;
+                    pa_err = wadd(pa_err, 1);
                     break;
                 }
             }
@@ -324,44 +367,52 @@ fn pa_ptype(t: u64, p: u64) -> u64 {
         }
         return e;
     }
-    let ln = q - p;
+    let ln = 0;
+    if q >= p {
+        ln = q - p;
+    }
+    let c1 = pa_ch(t, tn, wadd(p, 1));
     if c0 == 97 && ln == 7 {
         pa_emit(PA_ADDR);                       // address
-    } else if c0 == 98 && load8(t + p + 1) == 111 && ln == 4 {
+    } else if c0 == 98 && c1 == 111 && ln == 4 {
         pa_emit(PA_BOOL);                       // bool
     } else if c0 == 115 && ln == 6 {
         pa_emit(PA_STR);                        // string
-    } else if c0 == 98 && load8(t + p + 1) == 121 && ln == 5 {
+    } else if c0 == 98 && c1 == 121 && ln == 5 {
         pa_emit(PA_BYTES);                      // bytes
-    } else if c0 == 98 && load8(t + p + 1) == 121 {
-        pa_num(t, p + 5);                       // bytesN
+    } else if c0 == 98 && c1 == 121 {
+        pa_num(t, tn, wadd(p, 5));              // bytesN
         pa_emit(PA_FB);
-        pa_emit(pa_v);
-        if pa_v == 0 || pa_v > 32 { pa_err = pa_err + 1; }
+        pa_emit(pa_v & 255);
+        if pa_v == 0 || pa_v > 32 { pa_err = wadd(pa_err, 1); }
     } else if c0 == 117 {
-        pa_num(t, p + 4);                       // uintN
+        pa_num(t, tn, wadd(p, 4));              // uintN
         pa_emit(PA_UINT);
-        pa_emit(pa_v / 8);
-        if pa_v == 0 || pa_v > 256 || pa_v % 8 != 0 { pa_err = pa_err + 1; }
+        pa_emit((pa_v / 8) & 255);
+        if pa_v == 0 || pa_v > 256 || pa_v % 8 != 0 { pa_err = wadd(pa_err, 1); }
     } else if c0 == 105 {
-        pa_num(t, p + 3);                       // intN
+        pa_num(t, tn, wadd(p, 3));              // intN
         pa_emit(PA_INT);
-        pa_emit(pa_v / 8);
-        if pa_v == 0 || pa_v > 256 || pa_v % 8 != 0 { pa_err = pa_err + 1; }
+        pa_emit((pa_v / 8) & 255);
+        if pa_v == 0 || pa_v > 256 || pa_v % 8 != 0 { pa_err = wadd(pa_err, 1); }
     } else if c0 == 101 {
-        pa_num(t, p + 4);                       // enumK: a uint8 enum of K variants
+        pa_num(t, tn, wadd(p, 4));              // enumK: a uint8 enum of K variants
         pa_emit(PA_ENUM);
-        pa_emit(pa_v);
-        if pa_v == 0 || pa_v > 255 { pa_err = pa_err + 1; }
+        pa_emit(pa_v & 255);
+        if pa_v == 0 || pa_v > 255 { pa_err = wadd(pa_err, 1); }
     } else {
-        pa_err = pa_err + 1;
+        pa_err = wadd(pa_err, 1);
     }
     return e;
 }
 
 // Fills pa_dyn / pa_minw / pa_hw / pa_size / pa_end for the node at pos;
-// returns its end.
-fn pa_info(pos: u64) -> u64 {
+// returns its end. dep bounds the nesting (PA_TDEPTH at the top).
+@rec(PA_TDEPTH) @total fn pa_info(dep: u64, pos: u64) -> u64 {
+    if dep == 0 || pos > PA_NCODE - 4 {
+        pa_err = wadd(pa_err, 1);               // unreachable: pa_ptype nests and emits less
+        return PA_NCODE;
+    }
     let k = pa_code[pos];
     let e = pos + 1;
     pa_dyn[pos] = 0;
@@ -374,16 +425,16 @@ fn pa_info(pos: u64) -> u64 {
         pa_dyn[pos] = 1;
         pa_size[pos] = 16;
     } else if k == PA_DARR {
-        e = pa_info(pos + 1);
+        e = pa_info(dep - 1, pos + 1);
         pa_dyn[pos] = 1;
         pa_size[pos] = 24;
     } else if k == PA_FARR {
         let n = (pa_code[pos + 1] << 8) | pa_code[pos + 2];
         let el = pos + 3;
-        e = pa_info(el);
+        e = pa_info(dep - 1, el);
         pa_dyn[pos] = pa_dyn[el];
-        pa_hw[pos] = pa_minw[el] * n;
-        pa_size[pos] = pa_size[el] * n;
+        pa_hw[pos] = wmul(pa_minw[el], n);
+        pa_size[pos] = wmul(pa_size[el], n);
         if pa_dyn[pos] == 0 {
             pa_minw[pos] = pa_hw[pos];
         }
@@ -394,26 +445,30 @@ fn pa_info(pos: u64) -> u64 {
         let hw = 0;
         let sz = 0;
         let dy = 0;
-        while i < m fuel 64 {
-            let r2 = pa_info(r);
+        while i < m && i < 64 fuel 64 {
+            if r >= PA_NCODE {
+                pa_err = wadd(pa_err, 1);       // unreachable: members end inside pa_code
+                break;
+            }
+            let r2 = pa_info(dep - 1, r);
             dy = dy | pa_dyn[r];
-            hw = hw + pa_minw[r];
-            sz = sz + pa_size[r];
+            hw = wadd(hw, pa_minw[r]);
+            sz = wadd(sz, pa_size[r]);
             r = r2;
             i = i + 1;
         }
         e = r;
-        pa_dyn[pos] = dy;
+        pa_dyn[pos] = dy & 1;
         pa_hw[pos] = hw;
         pa_size[pos] = sz;
         if dy == 0 {
             pa_minw[pos] = hw;
         }
     } else if k != PA_ADDR && k != PA_BOOL {
-        pa_err = pa_err + 1;
+        pa_err = wadd(pa_err, 1);
     }
     pa_end[pos] = e;
-    pa_ndesc = pa_ndesc + 1;
+    pa_ndesc = wadd(pa_ndesc, 1);
     return e;
 }
 
@@ -462,62 +517,95 @@ fn pa_info(pos: u64) -> u64 {
     return 0;
 }
 
-// Files every signature of text t (';'-separated, NUL-terminated) under gid.
-fn pa_load(gid: u64, t: u64) -> u64 {
+// Files every signature of text t (tn bytes; ';'-separated, NUL-terminated)
+// under gid.
+@total @span(t, tn) fn pa_load(gid: u64, t: u64, tn: u64) -> u64 {
+    let hb = bufaddr(pa_hbb);
     let p = 0;
-    while load8(t + p) != 0 fuel 256 {
+    let k = 0;
+    while k < 256 fuel 256 {
+        if pa_ch(t, tn, p) == 0 {
+            break;
+        }
         let a = p;
-        while load8(t + a) != 40 && load8(t + a) != 0 fuel 64 {
-            a = a + 1;
+        let k1 = 0;
+        while k1 < 64 fuel 64 {
+            let ca = pa_ch(t, tn, a);
+            if ca == 40 || ca == 0 {
+                break;
+            }
+            a = wadd(a, 1);
+            k1 = k1 + 1;
         }
         let root = pa_nc;
-        let e = pa_ptype(t, a);
+        let e = pa_ptype(PA_TDEPTH, t, tn, a);
         // the signature as hashed: enumK -> uint8
         let hn = 0;
         let i = p;
-        while i < e fuel 256 {
-            let c = load8(t + i);
-            if c == 101 && load8(t + i + 1) == 110 && load8(t + i + 2) == 117 && load8(t + i + 3) == 109 {
-                store8(pa_hb + hn, 117);
-                store8(pa_hb + hn + 1, 105);
-                store8(pa_hb + hn + 2, 110);
-                store8(pa_hb + hn + 3, 116);
-                store8(pa_hb + hn + 4, 56);
-                hn = hn + 5;
-                i = i + 4;
-                while pa_digit(load8(t + i)) fuel 4 {
-                    i = i + 1;
+        let k2 = 0;
+        while k2 < 256 fuel 256 {
+            if i >= e {
+                break;
+            }
+            let c = pa_ch(t, tn, i);
+            if c == 101 && pa_ch(t, tn, wadd(i, 1)) == 110 && pa_ch(t, tn, wadd(i, 2)) == 117 && pa_ch(t, tn, wadd(i, 3)) == 109 {
+                if hn <= 250 {
+                    store8(hb + hn, 117);
+                    store8(hb + hn + 1, 105);
+                    store8(hb + hn + 2, 110);
+                    store8(hb + hn + 3, 116);
+                    store8(hb + hn + 4, 56);
+                    hn = hn + 5;
+                } else {
+                    pa_err = wadd(pa_err, 1);   // signature longer than 255 bytes
+                }
+                i = wadd(i, 4);
+                let k3 = 0;
+                while k3 < 4 fuel 4 {
+                    if pa_digit(pa_ch(t, tn, i)) == 0 {
+                        break;
+                    }
+                    i = wadd(i, 1);
+                    k3 = k3 + 1;
                 }
             } else {
                 if hn < 255 {
-                    store8(pa_hb + hn, c);
+                    store8(hb + hn, c & 255);
                     hn = hn + 1;
                 }
-                i = i + 1;
+                i = wadd(i, 1);
             }
+            k2 = k2 + 1;
         }
-        keccak256(pa_hb, hn, pa_hh);
-        let sel = np_be(pa_hh, 4);
-        pa_info(root);
+        keccak256(hb, hn, bufaddr(pa_hhb));
+        let sel = np_be(bufaddr(pa_hhb), 4);
+        pa_info(PA_TDEPTH, root);
         let since = 0;
         let until = 0;
-        while load8(t + e) == 62 || load8(t + e) == 60 fuel 4 {
-            let c2 = load8(t + e);
-            e = pa_num(t, e + 1);
+        let k4 = 0;
+        while k4 < 4 fuel 4 {
+            let c2 = pa_ch(t, tn, e);
+            if c2 != 62 && c2 != 60 {
+                break;
+            }
+            e = pa_num(t, tn, wadd(e, 1));
             if c2 == 62 {
                 since = pa_fork(pa_v);
             } else {
                 until = pa_fork(pa_v);
             }
+            k4 = k4 + 1;
         }
-        if load8(t + e) == 59 {
-            e = e + 1;
-        } else if load8(t + e) != 0 {
-            pa_err = pa_err + 1;
+        let ce = pa_ch(t, tn, e);
+        if ce == 59 {
+            e = wadd(e, 1);
+        } else if ce != 0 {
+            pa_err = wadd(pa_err, 1);
             return 0;
         }
         pa_put((gid << 32) | sel, root, since, until);
         p = e;
+        k = k + 1;
     }
     return 0;
 }
@@ -552,13 +640,16 @@ fn pa_load(gid: u64, t: u64) -> u64 {
 
 // Drop of child decoder s: under strict, its parent's next offset moves past
 // everything the child consumed or declared as head.
-fn pa_drop(s: u64) -> u64 {
+@total fn pa_drop(s: u64) -> u64 {
+    if s == 0 || s >= 20 {
+        return 1;                               // unreachable: a child is 1..PA_DEPTH
+    }
     if pa_strict == 1 {
         let m = pa_off[s];
         if pa_next[s] > m {
             m = pa_next[s];
         }
-        let c = pa_start[s] + m;
+        let c = wadd(pa_start[s], m);
         if c > pa_next[s - 1] {
             pa_next[s - 1] = c;
         }
@@ -566,30 +657,45 @@ fn pa_drop(s: u64) -> u64 {
     return 1;
 }
 
-// take_word: the word's address, 0 on Overrun.
-fn pa_take_word(s: u64) -> u64 {
-    if pa_off[s] + 32 > pa_blen(s) {
-        return 0;
+// take_word: the offset in the calldata (n bytes after the selector) of
+// decoder s's next word, which lies wholly inside it; all ones on Overrun.
+@total fn pa_take_word(n: u64, s: u64) -> u64 {
+    if s >= 20 {
+        return 0xffffffffffffffff;              // unreachable: pa_child keeps s <= PA_DEPTH
     }
-    let p = pa_data + pa_base[s] + pa_off[s];
-    pa_off[s] = pa_off[s] + 32;
-    return p;
+    let b = pa_base[s];
+    let o = pa_off[s];
+    if b > n {
+        return 0xffffffffffffffff;
+    }
+    let r = n - b;
+    if o > r || r - o < 32 {
+        return 0xffffffffffffffff;
+    }
+    pa_off[s] = wadd(o, 32);
+    return wadd(b, o);
 }
 
 // take_offset: utils::as_offset (24 zero high bytes), the value in pa_v.
-fn pa_take_off(s: u64) -> u64 {
-    let p = pa_take_word(s);
-    if p == 0 || hd_iszero(p, 24) == 0 {
+@total @span(d, n) fn pa_take_off(d: u64, n: u64, s: u64) -> u64 {
+    let o = pa_take_word(n, s);
+    if o > n || n - o < 32 {
+        return 0;                               // Overrun
+    }
+    if hd_iszero(d + o, 24) == 0 {
         return 0;
     }
-    pa_v = np_be(p + 24, 8);
+    pa_v = np_be(d + o + 24, 8);
     return 1;
 }
 
 // take_indirection: decoder s + 1 at the offset word's target (strict: the
 // offset must be the next expected position).
-fn pa_indir(s: u64) -> u64 {
-    if pa_take_off(s) == 0 {
+@total @span(d, n) fn pa_indir(d: u64, n: u64, s: u64) -> u64 {
+    if s >= 20 {
+        return 0;                               // unreachable: pa_child keeps s <= PA_DEPTH
+    }
+    if pa_take_off(d, n, s) == 0 {
         return 0;
     }
     if pa_strict == 1 && pa_v != pa_next[s] {
@@ -601,12 +707,12 @@ fn pa_indir(s: u64) -> u64 {
 // set_strict_head_words. More head words than the calldata has bytes can
 // never decode (each is read or bounds-checked right after), so those fail
 // at once instead of overflowing.
-fn pa_heads(s: u64, words: u64) -> u64 {
+@total fn pa_heads(s: u64, words: u64) -> u64 {
     if pa_strict == 1 {
-        if words > pa_len {
-            return 0;
+        if words > pa_len || s >= 20 {
+            return 0;                           // s >= 20 unreachable: pa_child keeps s <= PA_DEPTH
         }
-        let o = pa_off[s] + words * 32;
+        let o = wadd(pa_off[s], wmul(words, 32));
         if o > pa_next[s] {
             pa_next[s] = o;
         }
@@ -641,7 +747,10 @@ fn pa_heads(s: u64, words: u64) -> u64 {
 }
 
 // SolType::valid_token of value word w for node t.
-fn pa_word_ok(t: u64, w: u64) -> u64 {
+@total @span(w, 32) fn pa_word_ok(t: u64, w: u64) -> u64 {
+    if t >= PA_NCODE - 1 {
+        return 0;                               // unreachable: t is a node pa_ptype emitted
+    }
     let k = pa_code[t];
     if k == PA_ADDR {
         return hd_iszero(w, 12);
@@ -649,27 +758,33 @@ fn pa_word_ok(t: u64, w: u64) -> u64 {
     if k == PA_BOOL {
         return hd_iszero(w, 31) && load8(w + 31) <= 1;
     }
-    if k == PA_UINT {
-        return hd_iszero(w, 32 - pa_code[t + 1]);
-    }
-    if k == PA_FB {
-        let nb = pa_code[t + 1];
+    let nb = pa_code[t + 1];
+    if k == PA_UINT || k == PA_FB {
+        if nb > 32 {
+            return 0;                           // unreachable: pa_ptype files at most 32 bytes
+        }
+        if k == PA_UINT {
+            return hd_iszero(w, 32 - nb);
+        }
         return hd_iszero(w + nb, 32 - nb);
     }
     if k == PA_ENUM {
-        return hd_iszero(w, 31) && load8(w + 31) < pa_code[t + 1];
+        return hd_iszero(w, 31) && load8(w + 31) < nb;
     }
     if k == PA_INT {
-        let ib = pa_code[t + 1];
-        if ib == 32 {
+        if nb == 32 {
             return 1;
         }
+        if nb == 0 || nb > 32 {
+            return 0;                           // unreachable: pa_ptype files 1..32 bytes
+        }
         let ext = 0;
-        if (load8(w + 32 - ib) & 128) != 0 {
+        if (load8(w + 32 - nb) & 128) != 0 {
             ext = 255;
         }
+        let lim = 32 - nb;
         let i = 0;
-        while i < 32 - ib fuel 32 {
+        while i < lim fuel 32 {
             if load8(w + i) != ext {
                 return 0;
             }
@@ -680,87 +795,135 @@ fn pa_word_ok(t: u64, w: u64) -> u64 {
     return 1;
 }
 
+// 1 when the pad bytes after the ln data bytes at q (inside its qn) are
+// zero.
+@total @span(q, qn) fn pa_pad0(q: u64, qn: u64, ln: u64, pad: u64) -> u64 {
+    if ln > qn || pad > qn - ln || pad > 32 {
+        return 0;
+    }
+    return pa_zero_rest(q + ln, qn - ln, pad);
+}
+
+@total @span(q, qn) fn pa_zero_rest(q: u64, qn: u64, pad: u64) -> u64 {
+    if pad > qn || pad > 32 {
+        return 0;
+    }
+    return hd_iszero(q, pad);
+}
+
+// 1 when the ln bytes at q (inside its qn) are UTF-8.
+@total @span(q, qn) fn pa_utf8_at(q: u64, qn: u64, ln: u64) -> u64 {
+    if ln > qn || ln > PA_FUEL {
+        return 0;
+    }
+    return np_abi_utf8(q, ln);
+}
+
 // Token::decode_from for node t from decoder s, with type_check when
-// validating.
-fn pa_dec(t: u64, s: u64) -> u64 {
+// validating. dep bounds the recursion: two calls per type level, and
+// pa_info (PA_TDEPTH levels, pa_err past them) bounds the levels.
+@rec(PA_DDEPTH) @total @span(d, n) fn pa_dec(dep: u64, d: u64, n: u64, t: u64, s: u64) -> u64 {
+    if dep == 0 || t >= PA_NCODE - 1 || s > PA_DEPTH {
+        return 0;                               // unreachable: types nest at most PA_TDEPTH deep
+    }
     if pa_dyn[t] == 0 && pa_valid == 0 {
         // a static value without validation reads its words and nothing else
-        let nb = pa_minw[t] * 32;
-        if nb > pa_blen(s) - pa_off[s] {
+        let nb = wmul(pa_minw[t], 32);
+        let bl = pa_blen(s);
+        let of = pa_off[s];
+        if of > bl || nb > bl - of {
             return 0;
         }
-        pa_off[s] = pa_off[s] + nb;
+        pa_off[s] = of + nb;
         return 1;
     }
     let k = pa_code[t];
     if k == PA_TUP {
         if pa_dyn[t] == 0 {
-            return pa_seq(t, s);
+            return pa_seq(dep - 1, d, n, t, s);
         }
-        if pa_indir(s) == 0 || pa_seq(t, s + 1) == 0 {
+        if pa_indir(d, n, s) == 0 || pa_seq(dep - 1, d, n, t, s + 1) == 0 {
             return 0;
         }
         return pa_drop(s + 1);
     }
     if k == PA_FARR {
         if pa_dyn[t] == 0 {
-            return pa_fseq(t, s);
+            return pa_fseq(dep - 1, d, n, t, s);
         }
-        if pa_indir(s) == 0 || pa_fseq(t, s + 1) == 0 {
+        if pa_indir(d, n, s) == 0 || pa_fseq(dep - 1, d, n, t, s + 1) == 0 {
             return 0;
         }
         return pa_drop(s + 1);
     }
     if k == PA_BYTES || k == PA_STR {
         // PackedSeqToken: offset, length, data, zero padding (strict)
-        if pa_indir(s) == 0 {
+        if pa_indir(d, n, s) == 0 {
             return 0;
         }
         let c = s + 1;
-        if pa_take_off(c) == 0 {
+        if pa_take_off(d, n, c) == 0 {
             return 0;
         }
         let ln = pa_v;
-        if ln > pa_blen(c) - pa_off[c] {
+        let b0 = pa_base[c];
+        if b0 > n {
             return 0;
         }
-        let p = pa_data + pa_base[c] + pa_off[c];
-        pa_off[c] = pa_off[c] + ln;
+        let bl = n - b0;
+        let of = pa_off[c];
+        if of > bl {
+            return 0;
+        }
+        let rem = bl - of;
+        if ln > rem {
+            return 0;
+        }
+        let st = b0 + of;                       // the data: [st, st + ln) of the calldata
+        if st > n {
+            return 0;                           // unreachable: of <= n - b0
+        }
+        pa_off[c] = of + ln;
         if pa_strict == 1 {
             let pad = (32 - ln % 32) % 32;
-            if pad > pa_blen(c) - pa_off[c] || hd_iszero(p + ln, pad) == 0 {
+            if pad > rem - ln || pa_pad0(d + st, n - st, ln, pad) == 0 {
                 return 0;
             }
-            pa_off[c] = pa_off[c] + pad;
+            pa_off[c] = wadd(of + ln, pad);
         }
-        if pa_reserve(ln) == 0 {
-            return 0;
+        if ln > PA_MEMLIMIT || pa_reserve(ln) == 0 {
+            return 0;                           // MemoryLimitExceeded
         }
-        if pa_valid == 1 && k == PA_STR && np_abi_utf8(p, ln) == 0 {
+        if pa_valid == 1 && k == PA_STR && pa_utf8_at(d + st, n - st, ln) == 0 {
             return 0;
         }
         return pa_drop(c);
     }
     if k == PA_DARR {
         // DynSeqToken: offset, length, then the elements in a raw child
-        if pa_indir(s) == 0 {
+        if pa_indir(d, n, s) == 0 {
             return 0;
         }
         let a = s + 1;
-        if pa_take_off(a) == 0 {
+        if pa_take_off(d, n, a) == 0 {
             return 0;
         }
         let ln = pa_v;
         let el = t + 1;
-        if ln > pa_len {
+        if ln > n || ln > PA_FUEL {
             return 0;                           // more elements than calldata words
         }
-        let req = pa_minw[el] * ln;
+        let req = wmul(pa_minw[el], ln);
         if pa_child(a, pa_off[a]) == 0 {
             return 0;
         }
         let b = a + 1;
-        if pa_heads(b, req) == 0 || req > (pa_blen(b) - pa_off[b]) / 32 {
+        if pa_heads(b, req) == 0 {
+            return 0;
+        }
+        let bl = pa_blen(b);
+        let of = pa_off[b];
+        if of > bl || req > (bl - of) / 32 {
             return 0;
         }
         let i = 0;
@@ -768,7 +931,7 @@ fn pa_dec(t: u64, s: u64) -> u64 {
             // the vector grows after each element: 1, 1, 2, 4, ... up to ln
             let cap = 0;
             while i < ln fuel PA_FUEL {
-                if pa_dec(el, b) == 0 {
+                if pa_dec(dep - 1, d, n, el, b) == 0 {
                     return 0;
                 }
                 if i == cap {
@@ -782,7 +945,7 @@ fn pa_dec(t: u64, s: u64) -> u64 {
                     if pa_reserve_el(add, pa_size[el]) == 0 {
                         return 0;
                     }
-                    cap = cap + add;
+                    cap = wadd(cap, add);
                 }
                 i = i + 1;
             }
@@ -792,7 +955,7 @@ fn pa_dec(t: u64, s: u64) -> u64 {
             }
             if pa_dyn[el] == 1 || pa_valid == 1 {
                 while i < ln fuel PA_FUEL {
-                    if pa_dec(el, b) == 0 {
+                    if pa_dec(dep - 1, d, n, el, b) == 0 {
                         return 0;
                     }
                     i = i + 1;
@@ -803,26 +966,32 @@ fn pa_dec(t: u64, s: u64) -> u64 {
         return pa_drop(a);
     }
     // a value word
-    let w = pa_take_word(s);
-    if w == 0 {
-        return 0;
+    let o = pa_take_word(n, s);
+    if o > n || n - o < 32 {
+        return 0;                               // Overrun
     }
     if pa_valid == 1 {
-        return pa_word_ok(t, w);
+        return pa_word_ok(t, d + o);
     }
     return 1;
 }
 
 // decode_sequence of tuple t in decoder s.
-fn pa_seq(t: u64, s: u64) -> u64 {
+@rec(PA_DDEPTH) @total @span(d, n) fn pa_seq(dep: u64, d: u64, n: u64, t: u64, s: u64) -> u64 {
+    if dep == 0 || t >= PA_NCODE - 2 {
+        return 0;                               // unreachable: types nest at most PA_TDEPTH deep
+    }
     if pa_heads(s, pa_hw[t]) == 0 {
         return 0;
     }
     let m = pa_code[t + 1];
     let r = t + 2;
     let i = 0;
-    while i < m fuel 64 {
-        if pa_dec(r, s) == 0 {
+    while i < m && i < 64 fuel 64 {
+        if r >= PA_NCODE {
+            return 0;                           // unreachable: members end inside pa_code
+        }
+        if pa_dec(dep - 1, d, n, r, s) == 0 {
             return 0;
         }
         r = pa_end[r];
@@ -832,14 +1001,17 @@ fn pa_seq(t: u64, s: u64) -> u64 {
 }
 
 // decode_sequence of fixed array t in decoder s.
-fn pa_fseq(t: u64, s: u64) -> u64 {
+@rec(PA_DDEPTH) @total @span(d, n) fn pa_fseq(dep: u64, d: u64, n: u64, t: u64, s: u64) -> u64 {
+    if dep == 0 || t >= PA_NCODE - 3 {
+        return 0;                               // unreachable: types nest at most PA_TDEPTH deep
+    }
     if pa_heads(s, pa_hw[t]) == 0 {
         return 0;
     }
-    let n = (pa_code[t + 1] << 8) | pa_code[t + 2];
+    let cnt = (pa_code[t + 1] << 8) | pa_code[t + 2];
     let i = 0;
-    while i < n fuel 65536 {
-        if pa_dec(t + 3, s) == 0 {
+    while i < cnt fuel 65536 {
+        if pa_dec(dep - 1, d, n, t + 3, s) == 0 {
             return 0;
         }
         i = i + 1;
@@ -849,10 +1021,10 @@ fn pa_fseq(t: u64, s: u64) -> u64 {
 
 // ---- API ---------------------------------------------------------------------
 
-fn np_abi_desc(gid: u64, sel: u64) -> u64 {
+@total fn np_abi_desc(gid: u64, sel: u64) -> u64 {
     pa_init();
     let h = pa_find((gid << 32) | sel);
-    if h == 0 {
+    if h == 0 || h > PA_HSIZE {
         return 0;
     }
     return pa_hd[h - 1];
@@ -860,7 +1032,7 @@ fn np_abi_desc(gid: u64, sel: u64) -> u64 {
 
 // decode_sequence_with_config of the call's parameters (inp: selector
 // included) under one configuration: 1 decodes, 0 fails.
-fn np_abi_check(inp: u64, n: u64, desc: u64, strict: u64, validate: u64, trail: u64) -> u64 {
+@total @span(inp, n) fn np_abi_check(inp: u64, n: u64, desc: u64, strict: u64, validate: u64, trail: u64) -> u64 {
     if desc == 0 || n < 4 {
         return 1;
     }
@@ -873,7 +1045,7 @@ fn np_abi_check(inp: u64, n: u64, desc: u64, strict: u64, validate: u64, trail: 
     pa_off[0] = 0;
     pa_next[0] = 0;
     pa_start[0] = 0;
-    if pa_seq(desc, 0) == 0 {
+    if pa_seq(PA_DDEPTH, inp + 4, n - 4, desc, 0) == 0 {
         return 0;
     }
     if strict == 1 && trail == 0 && pa_next[0] != pa_len {
@@ -882,7 +1054,7 @@ fn np_abi_check(inp: u64, n: u64, desc: u64, strict: u64, validate: u64, trail: 
     return 1;
 }
 
-fn np_abi_ok(gid: u64, inp: u64, n: u64) -> u64 {
+@total @span(inp, n) fn np_abi_ok(gid: u64, inp: u64, n: u64) -> u64 {
     pa_init();
     np_abi_bad = 0;
     if n < 4 {
@@ -891,6 +1063,9 @@ fn np_abi_ok(gid: u64, inp: u64, n: u64) -> u64 {
     let h = pa_find((gid << 32) | np_be(inp, 4));
     if h == 0 {
         return 1;
+    }
+    if h > PA_HSIZE {
+        return 1;                               // unreachable: pa_find returns a slot + 1
     }
     h = h - 1;
     if gas_tempo < pa_hs[h] || (pa_hu[h] != 0 && gas_tempo >= pa_hu[h]) {
