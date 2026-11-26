@@ -39,7 +39,8 @@ var sd2h_hits: u64;
 var sd2h_builds: u64;
 var sd2h_ms: u64;
 var sd2h_cmp: [u8; 32];
-var sd2h_hk: [u8; 32];              // the owner the table holds
+var sd2h_hk: [u8; 32];
+var sd2h_fk: u64;              // the owner the table holds
 
 @trusted("raw syscall: madvise(MADV_WIPEONFORK) of the SD2H_B-byte private anonymous mapping sd2h_mem names (mpt_block made it): a fork sees it zero and copies no page table of it") fn sd2h_wof() -> u64 {
     if sd2h_mem != 0 {
@@ -90,6 +91,8 @@ fn sd2h_init() -> u64 {
 fn sd2h_map() -> u64 {
     if sd2h_mem == 0 {
         sd2h_st = 2;
+        sd2h_n = 0;
+        sd2h_why(1);
         return 0;
     }
     sd2h_zero();
@@ -127,6 +130,8 @@ fn sd2h_map() -> u64 {
     if n == V2_NONE || again == 1 {
         sd2h_zero();
         sd2h_st = 2;
+        sd2h_n = v2h_n;
+        sd2h_why(2 + again);
         return 0;
     }
     sd2h_n = n;
@@ -143,6 +148,12 @@ fn sd2h_map() -> u64 {
         return 0;
     }
     if sd2r_is() == 0 && sd2h_me() != sd2_pid {
+        if sd2h_fk == 0 {
+            // once: a fork that is neither the store's owner nor a reader
+            sd2h_fk = 1;
+            sd2h_n = sd2h_me();
+            sd2h_why(4);
+        }
         return 0;
     }
     let hk = mpt_sl(a, ST_A_SIZE, ST_A_HKEY, 32);
@@ -181,10 +192,39 @@ fn sd2h_drop() -> u64 {
     }
     return 0;
 }
+var sd2h_m3: [u8; 16] = " build ms ";
+var sd2h_w0: [u8; 48] = "state_disk2: nonce slots not resident, reason ";
+var sd2h_w1: [u8; 16] = " slots ";
+
+// The table is not held: reason r (1 no mapping, 2 too many slots or a bad
+// page, 3 a reader's retries ran out), the slots read and the build's ms.
+fn sd2h_why(r: u64) -> u64 {
+    let i = 0;
+    while i < 48 && sd2h_w0[i] != 0 fuel 48 {
+        put(sd2h_w0[i]);
+        i = i + 1;
+    }
+    put_num(r);
+    i = 0;
+    while i < 16 && sd2h_w1[i] != 0 fuel 16 {
+        put(sd2h_w1[i]);
+        i = i + 1;
+    }
+    put_num(sd2h_n);
+    i = 0;
+    while i < 16 && sd2h_m3[i] != 0 fuel 16 {
+        put(sd2h_m3[i]);
+        i = i + 1;
+    }
+    put_num(sd2h_ms);
+    put(10);
+    flush();
+    return 0;
+}
+
 var sd2h_m0: [u8; 48] = "state_disk2: nonce slots resident ";
 var sd2h_m1: [u8; 16] = " builds ";
 var sd2h_m2: [u8; 16] = " hits ";
-var sd2h_m3: [u8; 16] = " build ms ";
 
 // "state_disk2: nonce slots resident <n> builds <b> hits <h> build ms <ms>"
 fn sd2h_log() -> u64 {
