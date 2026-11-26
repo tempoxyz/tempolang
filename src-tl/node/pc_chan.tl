@@ -256,9 +256,8 @@ fn ch_crt(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, rps20: u64) -> u6
     if np_flag {
         return np_rev(E_PAUSED);
     }
-    r = np_t20_valid_to(to20);
-    if r != NP_OK {
-        return r;
+    if np_t20_ok_to(to20) == 0 {
+        return np_rev(E_INVALID_RECIPIENT);
     }
     r = np_kc_authorize(from20, tok, amount);
     if r != NP_OK {
@@ -619,11 +618,7 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
                 return r;
             }
             // system_transfer_from(self, payer, additional)
-            r = np_t20_validate(tok, 0, caller20, ch_a, add);
-            if r != NP_OK {
-                return r;
-            }
-            r = np_t20_move(tok, caller20, ch_a, add);
+            r = np_t20_sys_move(tok, caller20, ch_a, add);
             if r != NP_OK {
                 return r;
             }
@@ -1104,11 +1099,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
         }
         // system_transfer_from(self, payer, deposit); the reserve is on the
         // T5+ implicit approval list
-        r = np_t20_validate(tok, 0, caller20, ch_a, dep);
-        if r != NP_OK {
-            return r;
-        }
-        r = np_t20_move(tok, caller20, ch_a, dep);
+        r = np_t20_sys_move(tok, caller20, ch_a, dep);
         if r != NP_OK {
             return r;
         }

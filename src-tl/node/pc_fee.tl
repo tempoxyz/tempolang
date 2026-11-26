@@ -237,11 +237,7 @@ fn fe_rebal_em(a: u64) -> u64 {
         return np_rev(FE_E_INVALID_TOKEN);
     }
     // system_transfer_from(fee manager, caller, amount_in) on the validator token
-    let r = np_t20_validate(vt, 0, caller20, hd_a_fm, ain);
-    if r != NP_OK {
-        return r;
-    }
-    r = np_t20_move(vt, caller20, hd_a_fm, ain);
+    let r = np_t20_sys_move(vt, caller20, hd_a_fm, ain);
     if r != NP_OK {
         return r;
     }
@@ -379,11 +375,7 @@ fn fe_mint_xfer(v: u64) -> u64 {
     if np_is_tip20(vt) == 0 {                    // usd_ok proved it; Tip20Addr wants it here
         return np_rev(FE_E_INVALID_TOKEN);
     }
-    let r = np_t20_validate(vt, 0, caller20, hd_a_fm, v);
-    if r != NP_OK {
-        return r;
-    }
-    return np_t20_move(vt, caller20, hd_a_fm, v);
+    return np_t20_sys_move(vt, caller20, hd_a_fm, v);
 }
 
 // mint's step after the op: Mint(caller, to, userToken, validatorToken,

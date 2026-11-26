@@ -581,7 +581,11 @@ fn gd_claim_log(a: u64) -> u64 {
         return np_uns(152);             // unreachable: as in gd_paused_in
     }
     let amount = gd_amt();
-    let r = np_t20_move(tok, np_a_guard, np_t20_rto(gd_to + 12), amount);
+    let dst = np_t20_rto(gd_to + 12);
+    if np_t20_ok_to(dst) == 0 {
+        return np_uns(165);             // unreachable: gd_dst_in refused it
+    }
+    let r = np_t20_move(tok, np_a_guard, dst, amount);
     if r != NP_OK {
         return r;
     }

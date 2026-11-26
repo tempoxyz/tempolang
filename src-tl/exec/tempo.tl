@@ -1378,7 +1378,7 @@ fn px_oplen_at(off: u64) -> u64 {
 
 // Delta windows (px_fee 2): a balance read, checked against an amount and
 // written back plus or minus that amount, and nothing else (node/handler.tl
-// hd_bal_add, node/pc_tip20.tl np_t20_debit and np_t20_credit). The window
+// hd_bal_add, node/pc_tip20.tl np_lg_bld, np_lg_bst, np_t20_credit). The window
 // names its slot: px_dval(a20, k32, x) when the slot holds word x (with the
 // value read, then with the value written), and px_dt keeps the lowest value
 // each such slot took in this tx. Replayed on a value c in place of the

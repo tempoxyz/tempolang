@@ -179,11 +179,33 @@ fn np_t20_hop(tok: Tip20Addr, amount: u64) -> u64 {
     return np_t20_ev(tok, np_t_transfer, np_rv_v, np_rv_m, 2, amount);
 }
 
+// Recipient::validate's check: a nonzero target without the TIP-20 prefix.
+// np_t20_move takes only such a recipient (tl0c/units.tl "sealed NAME =
+// p(x);"), so from T8 every _transfer it runs credits through the module;
+// the one _transfer to zero, a burn's, is np_t20_burn_from.
+sealed T20Dest = np_t20_ok_to(a20);
+@total @span(a20, 20) fn np_t20_ok_to(a20: u64) -> u64 {
+    return hd_iszero(a20, 20) == 0 && np_is_tip20(a20) == 0;
+}
+
 @total @span(to20, 20) fn np_t20_valid_to(to20: u64) -> u64 {
-    if hd_iszero(to20, 20) || np_is_tip20(to20) {
+    if np_t20_ok_to(to20) == 0 {
         return np_rev(E_INVALID_RECIPIENT);
     }
     return NP_OK;
+}
+
+// system_transfer_from(to, from, amount) to a fixed recipient (the channel
+// reserve, the fee manager): validate_transfer, then _transfer.
+fn np_t20_sys_move(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
+    let r = np_t20_validate(tok, 0, from20, to20, amount);
+    if r != NP_OK {
+        return r;
+    }
+    if np_t20_ok_to(to20) == 0 {
+        return np_uns(165);             // unreachable: np_t20_validate refused it
+    }
+    return np_t20_move(tok, from20, to20, amount);
 }
 
 // validate_transfer(spender or 0, from, to, amount word).
@@ -257,46 +279,8 @@ fn np_t20_consume(tok: Tip20Addr, owner20: u64, spender20: u64, amount: u64) -> 
     return np_sstore(tok, k, v);
 }
 
-// balances[holder] -= amount (sdec); InsufficientBalance(current, amount, token).
-// Both are delta windows (exec/tempo.tl px_dval).
-fn np_t20_debit(tok: Tip20Addr, holder20: u64, amount: u64) -> u64 {
-    let pf = px_fee;
-    px_fee = 2;
-    px_fee_amt(amount);
-    let r = np_t20_debit_w(tok, holder20, amount);
-    px_fee = pf;
-    return r;
-}
-
-fn np_t20_debit_w(tok: Tip20Addr, holder20: u64, amount: u64) -> u64 {
-    let k = np_tb(7);
-    np_bal_slot(k, holder20);
-    let v = np_tb(8);
-    let r = np_sload(tok, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    let bw = np_tw(1);
-    w_from_be(bw, v, 0, 32);
-    px_dval(tok, k, bw);
-    if w_lt(bw, amount) {
-        px_dfail(tok, k);
-        np_rev(E_INSUFFICIENT_BALANCE);
-        let npo1 = np_o();
-        hd_copy(npo1 + 4, v, 32);
-        w_to_be(npo1, 36, amount);
-        hd_zero(npo1 + 68, 12);
-        hd_copy(npo1 + 80, tok, 20);
-        np_out_len = 100;
-        return NP_REV;
-    }
-    w_sub(bw, bw, amount);
-    px_dval(tok, k, bw);
-    w_to_be(v, 0, bw);
-    return np_sstore(tok, k, v);
-}
-
-// balances[holder] += amount (sinc); overflow is SupplyCapExceeded.
+// balances[holder] += amount (sinc); overflow is SupplyCapExceeded; a
+// delta window (exec/tempo.tl px_dval).
 fn np_t20_credit(tok: Tip20Addr, holder20: u64, amount: u64) -> u64 {
     let pf = px_fee;
     px_fee = 2;
@@ -353,19 +337,12 @@ fn np_t20_ev_memo(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, memo32: u
     return np_emit(tok, 4, tp, np_evd, 32);
 }
 
-// _transfer(from, to, amount), post-T8 path.
-fn np_t20_move(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
+// _transfer(from, to, amount) to a recipient Recipient::validate passes.
+fn np_t20_move(tok: Tip20Addr, from20: u64, to20: T20Dest, amount: u64) -> u64 {
     if gas_tempo < Fork.T8 {
         return np_t20_move_pre_t8(tok, from20, to20, amount);
     }
-    if hd_iszero(to20, 20) == 0 {
-        return np_lg_transfer(tok, from20, to20, amount);
-    }
-    let r = np_t20_debit(tok, from20, amount);
-    if r != NP_OK {
-        return r;
-    }
-    return np_t20_ev(tok, np_t_transfer, from20, to20, 2, amount);
+    return np_lg_transfer(tok, from20, to20, amount);
 }
 
 // ---- the checked ledger (examples/tip20_core.tl, node/pc_lg_tip20_core.tl)
@@ -449,7 +426,8 @@ fn np_lg_capld(a20: u64, k32: u64, v32: u64) -> u64 {
     return r;
 }
 
-// invalid_recipient: the checks before the module refused those recipients.
+// invalid_recipient: false; transfer's recipient is a T20Dest, mint's
+// passed its validate_mint.
 @total fn np_lg_ir(k0: u64) -> u64 {
     return 0;
 }
@@ -463,8 +441,8 @@ fn np_lg_fail(tok: Tip20Addr, a20: u64, r: u64) -> u64 {
     return r;
 }
 
-// _transfer(from, to, amount) from T8, to nonzero: the module's transfer.
-fn np_lg_transfer(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
+// _transfer(from, to, amount) from T8: the module's transfer.
+fn np_lg_transfer(tok: Tip20Addr, from20: u64, to20: T20Dest, amount: u64) -> u64 {
     px_fee_amt(amount);
     let r = tlg_tip20_core_do_transfer(from20, to20, np_lg_init(tok, amount));
     if r != NP_OK {
@@ -524,21 +502,24 @@ fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, to20: u64, amoun
     if r != NP_OK {
         return r;
     }
+    let dst = np_t20_rto(to20);
     if gd_pend {
-        r = np_t20_move(tok, from20, np_a_guard, amount);
-        if r != NP_OK {
-            return r;
-        }
+        dst = np_a_guard;
+    }
+    if np_t20_ok_to(dst) == 0 {
+        return np_uns(165);             // unreachable: np_t20_validate refused it; the guard is no TIP-20
+    }
+    r = np_t20_move(tok, from20, dst, amount);
+    if r != NP_OK {
+        return r;
+    }
+    if gd_pend {
         r = gd_store(tok, amount, 0, memo32);
         if r != NP_OK {
             return r;
         }
         np_out_len = 0;
         return NP_OK;
-    }
-    r = np_t20_move(tok, from20, np_t20_rto(to20), amount);
-    if r != NP_OK {
-        return r;
     }
     if memo32 != 0 {
         r = np_t20_ev_memo(tok, from20, to20, amount, memo32);
@@ -1743,7 +1724,7 @@ fn np_t20_distribute(tok: Tip20Addr, sender20: u64, amount: u64) -> u64 {
     if r != NP_OK { return r; }
     r = np_kc_authorize(sender20, tok, amount);
     if r != NP_OK { return r; }
-    r = np_t20_move(tok, sender20, tok, amount);
+    r = np_t20_move_pre_t8(tok, sender20, tok, amount);
     if r != NP_OK { return r; }
     let k = np_rx(1);
     let v = np_rx(8);
