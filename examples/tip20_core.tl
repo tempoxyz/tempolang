@@ -84,3 +84,28 @@ op set_supply_cap(cap: u256) {
     require cap <= max_u128 else SupplyCapExceeded;
     supply_cap = cap;
 }
+
+// Node bindings (gen0 makes node/pc_lg_tip20_core.tl from them; the
+// checker, interpreter and prover skip them): from T8, _transfer to a
+// nonzero address, mint and burn (node/pc_tip20.tl np_lg_transfer,
+// np_lg_mint, np_lg_burn) on the TIP-20 layout (total_supply 8, balances 9,
+// allowances 10, supply_cap 13) of the token np_lg_tok. Balances and
+// total_supply load and store through pc_tip20.tl's hosts, which hold the
+// parallel executor's fee delta windows (exec/tempo.tl px_dval) around each
+// access and keep a balance read until it is written, as the reference
+// reads it once (np_lg_bld); mint's total_supply is the one validate_mint
+// loaded (seed), stored in a capped window (np_lg_tsst); supply_cap's load
+// keeps the cap for mint's window check (np_lg_capld). invalid_recipient
+// reads false: the checks before the module refused those recipients.
+node account np_lg_tok;
+node slot total_supply = 8 host np_lg_bld np_lg_tsst;
+node slot balance = 9 host np_lg_bld np_lg_bst;
+node slot allowance = 10;
+node slot supply_cap = 13 host np_lg_capld np_sstore;
+node input invalid_recipient host np_lg_ir;
+node entry transfer metered arg amount word;
+node entry mint metered seed total_supply arg amount word;
+node entry burn metered arg amount word;
+node revert InsufficientBalance = 0x832f98b5 (balance from, amount, account);
+node revert SupplyCapExceeded = 0xf58f733a;
+node revert UnderOverflow = panic 0x11;

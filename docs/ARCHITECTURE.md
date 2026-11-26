@@ -943,9 +943,13 @@ precompiles' pulls through np_t20_move), mint and burn run its transfer,
 mint and burn ops. pc_tip20.tl first runs, metered and in the reference's
 order, the checks the core program leaves out (pause, roles, TIP-403,
 recipient, keychain limits, receive policy); the module then checks and
-moves balances, supply and cap, its cells metered SLOADs and SSTOREs (a
-cell read once is kept until written, so repeated reads load it once and
-a self-transfer's credit loads it again, as the reference does). Before
+moves balances, supply and cap through its metered entries (the program's
+node declarations), its cells metered SLOADs and SSTOREs, balances and
+burn's total_supply through pc_tip20.tl's hosts in fee delta windows
+(`slot CELL = N host LD ST`), which keep a word read until it is written
+(repeated reads load it once and a self-transfer's credit loads it again,
+as the reference does), InsufficientBalance(current, amount, token) the
+entry's three-word revert. Before
 T8 (reward accrual) the hand-written path stays. Every other precompile
 path but CurrentCommittee (pc_lg_current_committee.tl), ValidatorConfig's
 owner, DKG and Vec selectors (pc_lg_validator_config.tl) and the

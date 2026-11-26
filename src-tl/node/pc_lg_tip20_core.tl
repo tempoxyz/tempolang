@@ -243,4 +243,269 @@ fn tlg_tip20_core_call(op: u64, a: u64) -> u64 {
     }
     return LR_FAULT;
 }
+// ---- node bindings (gen0, from the program's node declarations) ----
+
+var tlg_tip20_core_nb: u64;
+var tlg_tip20_core_m: u64;
+var tlg_tip20_core_err: u64;
+
+// The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
+fn tlg_tip20_core_nw() -> u64 {
+    if tlg_tip20_core_nb == 0 {
+        tlg_tip20_core_nb = nd_alloc(864);
+        hd_zero(tlg_tip20_core_nb, 864);
+    }
+    return tlg_tip20_core_nb;
+}
+
+// The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
+fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
+    let b = tlg_tip20_core_nw();
+    if s == tlg_tip20_core_S_balance {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b + 12, 20, 9);
+        return b + 64;
+    }
+    if s == tlg_tip20_core_S_allowance {
+        w_to_be(b, 0, k0);
+        hd_map(b + 96, b + 12, 20, 10);
+        w_to_be(b, 0, k1);
+        hd_map2(b + 64, b + 12, 20, b + 96);
+        return b + 64;
+    }
+    if s == tlg_tip20_core_S_total_supply {
+        hd_u64_32(b + 64, 8);
+        return b + 64;
+    }
+    if s == tlg_tip20_core_S_supply_cap {
+        hd_u64_32(b + 64, 13);
+        return b + 64;
+    }
+    return b + 64;
+}
+
+@grant(rawstate) fn tlg_tip20_core_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if s == tlg_tip20_core_S_invalid_recipient {
+        return lr_set(d, np_lg_ir(k0), 0, 0, 0);
+    }
+    if s == tlg_tip20_core_S_balance && tlg_tip20_core_m != 0 {
+        let sl = tlg_tip20_core_slot(s, k0, k1);
+        lr_zero(d);
+        if tlg_tip20_core_err != NP_OK {
+            return 0;
+        }
+        let r = np_lg_bld(np_lg_tok, sl, sl + 32);
+        if r != NP_OK {
+            tlg_tip20_core_err = r;
+            return 0;
+        }
+        return w_from_be(d, sl, 32, 32);
+    }
+    if s == tlg_tip20_core_S_total_supply && tlg_tip20_core_sd == 0 && tlg_tip20_core_m != 0 {
+        let sl = tlg_tip20_core_slot(s, k0, k1);
+        lr_zero(d);
+        if tlg_tip20_core_err != NP_OK {
+            return 0;
+        }
+        let r = np_lg_bld(np_lg_tok, sl, sl + 32);
+        if r != NP_OK {
+            tlg_tip20_core_err = r;
+            return 0;
+        }
+        return w_from_be(d, sl, 32, 32);
+    }
+    if s == tlg_tip20_core_S_supply_cap && tlg_tip20_core_m != 0 {
+        let sl = tlg_tip20_core_slot(s, k0, k1);
+        lr_zero(d);
+        if tlg_tip20_core_err != NP_OK {
+            return 0;
+        }
+        let r = np_lg_capld(np_lg_tok, sl, sl + 32);
+        if r != NP_OK {
+            tlg_tip20_core_err = r;
+            return 0;
+        }
+        return w_from_be(d, sl, 32, 32);
+    }
+    let sl = tlg_tip20_core_slot(s, k0, k1);
+    if s == tlg_tip20_core_S_total_supply && tlg_tip20_core_sd != 0 {
+        hd_copy(sl + 32, tlg_tip20_core_nw() + 768, 32);
+    } else if tlg_tip20_core_m != 0 {
+        lr_zero(d);
+        if tlg_tip20_core_err != NP_OK {
+            return 0;
+        }
+        let r = np_sload(np_lg_tok, sl, sl + 32);
+        if r != NP_OK {
+            tlg_tip20_core_err = r;
+            return 0;
+        }
+    } else {
+        hd_sload(np_lg_tok, sl, sl + 32);
+    }
+    return w_from_be(d, sl, 32, 32);
+}
+
+@grant(rawstate) fn tlg_tip20_core_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if s == tlg_tip20_core_S_total_supply {
+        tlg_tip20_core_sd = 0;
+    }
+    if s == tlg_tip20_core_S_balance && tlg_tip20_core_m != 0 {
+        let sl = tlg_tip20_core_slot(s, k0, k1);
+        w_to_be(sl, 32, v);
+        if tlg_tip20_core_err != NP_OK {
+            return 0;
+        }
+        let r = np_lg_bst(np_lg_tok, sl, sl + 32);
+        if r != NP_OK {
+            tlg_tip20_core_err = r;
+        }
+        return 0;
+    }
+    if s == tlg_tip20_core_S_total_supply && tlg_tip20_core_m != 0 {
+        let sl = tlg_tip20_core_slot(s, k0, k1);
+        w_to_be(sl, 32, v);
+        if tlg_tip20_core_err != NP_OK {
+            return 0;
+        }
+        let r = np_lg_tsst(np_lg_tok, sl, sl + 32);
+        if r != NP_OK {
+            tlg_tip20_core_err = r;
+        }
+        return 0;
+    }
+    if s == tlg_tip20_core_S_supply_cap && tlg_tip20_core_m != 0 {
+        let sl = tlg_tip20_core_slot(s, k0, k1);
+        w_to_be(sl, 32, v);
+        if tlg_tip20_core_err != NP_OK {
+            return 0;
+        }
+        let r = np_sstore(np_lg_tok, sl, sl + 32);
+        if r != NP_OK {
+            tlg_tip20_core_err = r;
+        }
+        return 0;
+    }
+    let sl = tlg_tip20_core_slot(s, k0, k1);
+    w_to_be(sl, 32, v);
+    if tlg_tip20_core_m != 0 {
+        if tlg_tip20_core_err != NP_OK {
+            return 0;
+        }
+        let r = np_sstore(np_lg_tok, sl, sl + 32);
+        if r != NP_OK {
+            tlg_tip20_core_err = r;
+        }
+        return 0;
+    }
+    return hd_sstore(np_lg_tok, sl, sl + 32);
+}
+
+fn tlg_tip20_core_do_transfer(x0: u64, x1: u64, x2: u64) -> u64 {
+    let a = tlg_tip20_core_nw() + 128;
+    w_from_be(a, x0, 0, 20);
+    w_from_be(a + 32, x1, 0, 20);
+    w_from_be(a + 64, x2, 0, 32);
+    tlg_tip20_core_m = 1;
+    tlg_tip20_core_err = NP_OK;
+    let e = tlg_tip20_core_transfer(a);
+    tlg_tip20_core_m = 0;
+    if tlg_tip20_core_err != NP_OK {
+        return tlg_tip20_core_err;
+    }
+    if e == tlg_tip20_core_E_InsufficientBalance {
+        if tlg_tip20_core_err != NP_OK {
+            return tlg_tip20_core_err;
+        }
+        let t = tlg_tip20_core_nw() + 384;
+        tlg_tip20_core_get(t + 0, tlg_tip20_core_S_balance, a, a);
+        lr_copy(t + 32, a + 64);
+        np_rev(0x832f98b5);
+        w_to_be(np_o(), 4, t + 0);
+        w_to_be(np_o(), 36, t + 32);
+        hd_zero(np_o() + 68, 12);
+        hd_copy(np_o() + 80, np_lg_tok, 20);
+        np_out_len = 100;
+        return NP_REV;
+    }
+    return tlg_tip20_core_rev(e);
+}
+
+// The word of the seed cell the entry's caller loaded (metered), at
+// P_nw() + 768: the op's reads of it until it writes the cell.
+var tlg_tip20_core_sd: u64;
+
+fn tlg_tip20_core_do_mint(x0: u64, x1: u64, sd: u64) -> u64 {
+    let a = tlg_tip20_core_nw() + 128;
+    w_from_be(a, x0, 0, 20);
+    w_from_be(a + 32, x1, 0, 32);
+    tlg_tip20_core_m = 1;
+    tlg_tip20_core_err = NP_OK;
+    hd_copy(tlg_tip20_core_nw() + 768, sd, 32);
+    tlg_tip20_core_sd = 1;
+    let e = tlg_tip20_core_mint(a);
+    tlg_tip20_core_sd = 0;
+    tlg_tip20_core_m = 0;
+    if tlg_tip20_core_err != NP_OK {
+        return tlg_tip20_core_err;
+    }
+    return tlg_tip20_core_rev(e);
+}
+
+fn tlg_tip20_core_do_burn(x0: u64, x1: u64) -> u64 {
+    let a = tlg_tip20_core_nw() + 128;
+    w_from_be(a, x0, 0, 20);
+    w_from_be(a + 32, x1, 0, 32);
+    tlg_tip20_core_m = 1;
+    tlg_tip20_core_err = NP_OK;
+    let e = tlg_tip20_core_burn(a);
+    tlg_tip20_core_m = 0;
+    if tlg_tip20_core_err != NP_OK {
+        return tlg_tip20_core_err;
+    }
+    if e == tlg_tip20_core_E_InsufficientBalance {
+        if tlg_tip20_core_err != NP_OK {
+            return tlg_tip20_core_err;
+        }
+        let t = tlg_tip20_core_nw() + 384;
+        tlg_tip20_core_get(t + 0, tlg_tip20_core_S_balance, a, a);
+        lr_copy(t + 32, a + 32);
+        np_rev(0x832f98b5);
+        w_to_be(np_o(), 4, t + 0);
+        w_to_be(np_o(), 36, t + 32);
+        hd_zero(np_o() + 68, 12);
+        hd_copy(np_o() + 80, np_lg_tok, 20);
+        np_out_len = 100;
+        return NP_REV;
+    }
+    return tlg_tip20_core_rev(e);
+}
+
+// An op's result as the call's: a declared error's revert, P_err.
+fn tlg_tip20_core_rev(e: u64) -> u64 {
+    if tlg_tip20_core_err != NP_OK {
+        return tlg_tip20_core_err;
+    }
+    if e == tlg_tip20_core_E_InsufficientBalance {
+        // unreachable: the abi branch reverts it with its argument
+        return np_uns(3);
+    }
+    if e == tlg_tip20_core_E_SupplyCapExceeded {
+        return np_rev(0xf58f733a);
+    }
+    if e == tlg_tip20_core_E_UnderOverflow {
+        np_rev(0x4e487b71);
+        hd_zero(np_o() + 4, 32);
+        store8(np_o() + 35, 0x11);
+        np_out_len = 36;
+        return NP_REV;
+    }
+    if e != 0 {
+        // unreachable: the checker proved the op faults nowhere, and
+        // every error it can revert with is declared
+        return np_uns(2);
+    }
+    return tlg_tip20_core_err;
+}
+// ---- end of node bindings ----
 @legacy;
