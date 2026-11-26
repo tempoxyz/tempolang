@@ -2,8 +2,10 @@
 // (scripts/node-devnet/build-validator.sh links it after node/pipe.tl and the
 // store's pipe_st_*.tl in place of node/val_glue_prop.tl): with TL_PIPE=1
 // a lone validator proposes through node/pipe.tl's pp_propose, with no
-// cadence wait (vg_block_ms 0: the build deadline is the cadence) and no
-// speculative child (vg_spec 0); more than one validator idles the
+// cadence wait while there is work (vg_block_ms 0 while a block is pending
+// or the pool holds entries: the build deadline is the cadence; the node
+// input's cadence for an idle pool) and no speculative child (vg_spec 0);
+// more than one validator idles the
 // pipeline (out of its first version). Before node_propose's P line, each
 // pipelined proposal prints
 //   PP <view> <number> piped=<1: executed in an earlier call> pre_ms=<the
@@ -13,6 +15,8 @@
 // and the P line's pre= is 3 for a block executed in an earlier call (its
 // root_us the root wait, seal_us the real seal).
 
+var ppg_have: u64;
+var ppg_bms: u64;                  // the node input's cadence (vg_block_ms before the pipeline)
 var ppg_k1: [u8; 8] = "piped";
 var ppg_k2: [u8; 8] = "pre_ms";
 var ppg_k3: [u8; 8] = "nt";
@@ -30,7 +34,13 @@ var ppg_k11: [u8; 8] = "local";
     if pp_on == 0 {
         return pp_xpropose(parent, view, ts_ms, out);
     }
-    vg_block_ms = 0;
+    // no cadence while there is work (a pending block or a pool with
+    // entries): the build deadline is the cadence; an idle pool keeps the
+    // node input's cadence, so empty blocks do not follow back to back
+    if ppg_have == 0 {
+        ppg_have = 1;
+        ppg_bms = vg_block_ms;
+    }
     vg_spec = 0;
     if vd_n > 1 {
         pp_flush();
@@ -38,6 +48,10 @@ var ppg_k11: [u8; 8] = "local";
         return pp_xpropose(parent, view, ts_ms, out);
     }
     let r = pp_propose(parent, view, ts_ms, out);
+    vg_block_ms = ppg_bms;
+    if mp_live > 0 || pp_tok[0] != 0 {
+        vg_block_ms = 0;
+    }
     if r != 1 {
         return r;
     }

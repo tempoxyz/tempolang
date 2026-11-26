@@ -6226,8 +6226,10 @@ once A is sealed (pp_n_reexec). What the first version leaves to
 vt_node_propose: a build that struck a transaction or selected none, a
 BLOCKHASH miss of an older block, a failed provisional seal, extra data,
 vt_self_check, more than one validator (pipe_glue.tl). With TL_PIPE=1 the
-glue waits for no cadence (vg_block_ms 0) and forks no speculative child
-(vg_spec 0); each pipelined proposal prints a PP line before node_propose's
+glue waits for no cadence while there is work (vg_block_ms 0 while a block
+is pending or the pool holds entries: the build deadline is the cadence;
+an idle pool keeps the node input's, so empty blocks do not follow back to
+back) and forks no speculative child (vg_spec 0); each pipelined proposal prints a PP line before node_propose's
 P line (piped, the next block's execution ahead pre_ms and its
 transactions nt, the root's wait wait_us, the real seal seal_us, totals),
 and the P line's pre=3 marks a block executed in an earlier call.
