@@ -37,7 +37,8 @@ var ch_a: u64;           // 0x4d50.. (20 bytes)
 var ch_b: u64;           // 1024 scratch bytes
 var ch_id: u64;          // channel id (32)
 var ch_sk: u64;          // channel state slot (32)
-var ch_st: u64;          // channel state value (32)
+var ch_st: u64;          // bufaddr(ch_stb): checked code names ch_stb itself
+var ch_stb: [u8; 32];    // channel state value
 var ch_t_topup: u64;
 var ch_t_cancel: u64;
 var ch_t_closereq: u64;
@@ -58,7 +59,7 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     ch_b = nd_alloc(1024);
     ch_id = nd_alloc(32);
     ch_sk = nd_alloc(32);
-    ch_st = nd_alloc(32);
+    ch_st = bufaddr(ch_stb);
     ch_t_topup = np_c32(0x2a96f534665f3150, 0x977dd4c35d91373c, 0x74030288edbb3cf8, 0x3c527dd25012364f);
     ch_t_cancel = np_c32(0x6bbcbc59913c43e5, 0x67847487b95410b0, 0xb65cf253531b1c65, 0x05b21f8359c838fe);
     ch_t_closereq = np_c32(0xf5a36fc00a96cbb9, 0xcf1f8f59299165e1, 0xd8ffffe94396d829, 0x04b4da524d16bbce);
@@ -167,8 +168,8 @@ fn ch_load() -> u64 {
     return np_sload(ch_a, ch_sk, ch_st);
 }
 
-fn ch_exists() -> u64 {
-    return hd_iszero(ch_st + 8, 12) == 0;
+@total fn ch_exists() -> u64 {
+    return hd_iszero(bufaddr(ch_stb) + 8, 12) == 0;
 }
 
 // Field words (u96 as a word) of ch_st.
@@ -184,15 +185,15 @@ fn ch_exists() -> u64 {
     return 0;
 }
 
-fn ch_close_at() -> u64 {
-    return np_be(ch_st + 4, 4);
+@total fn ch_close_at() -> u64 {
+    return np_be(bufaddr(ch_stb) + 4, 4);
 }
 
 // Stores word w (< 2^96) into ch_st bytes off..off+12.
-fn ch_put96(off: u64, w: u64) -> u64 {
+@total @pre(off <= 20) fn ch_put96(off: u64, w: u64) -> u64 {
     let t = ch_bw(24);
     w_to_be(t, 0, w);
-    hd_copy(ch_st + off, t + 20, 12);
+    hd_copy(bufaddr(ch_stb) + off, t + 20, 12);
     return 0;
 }
 
@@ -312,8 +313,8 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64) ->
 }
 
 // receive_policy_sender of ch_st for payer.
-fn ch_rps(payer20: u64) -> u64 {
-    if load8(ch_st + 3) != 0 {
+@total fn ch_rps(payer20: u64) -> u64 {
+    if load8(bufaddr(ch_stb) + 3) != 0 {
         return payer20;
     }
     return ch_a;
