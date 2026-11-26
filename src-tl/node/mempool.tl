@@ -732,9 +732,9 @@ fn mp_poll(now: u64) -> u64 {
 
 // The hashes of the transactions of the decoded block in pool slot blk,
 // into mp_hx (mp_hxp(k): transaction k's); their count. Up to MP_HXB at a
-// time, their EIP-2718 encodings go into enc's buffer one after another and
-// keccak256_many hashes them together (eight at once on AVX-512) instead of
-// one encode and one keccak256 each. Kept for the block mp_hx_for named
+// time, keccak256_many hashes their EIP-2718 bytes together (eight at once
+// on AVX-512): the bytes each came as (codec.tl dec_tx_raw), else its
+// encoding in enc's buffer. Kept for the block mp_hx_for named
 // last: the same block's next mp_txh hashes nothing, so a block's
 // verification (voter.tl vt_mempool_hints) and its finalization (mp_seen)
 // hash its transactions once between them.
@@ -822,14 +822,21 @@ fn mp_txh(blk: u64) -> u64 {
                 rt_fatal(99);               // where the old sum trapped
                 return 0;
             }
-            let o = wp;
-            enc_tx_2718(q);
-            if wp < o {
-                rt_fatal(99);               // the writers only append
-                return 0;
+            let r = dec_tx_raw(q);          // the bytes it came as, else its encoding
+            if r < POOL {
+                let rn = pool_l(r);
+                mem_st64(bufaddr(mp_hx_src), MP_HXB, m, pool_span(r, rn));
+                mem_st64(bufaddr(mp_hx_len), MP_HXB, m, rn);
+            } else {
+                let o = wp;
+                enc_tx_2718(q);
+                if wp < o {
+                    rt_fatal(99);           // the writers only append
+                    return 0;
+                }
+                mem_st64(bufaddr(mp_hx_src), MP_HXB, m, wb + o);
+                mem_st64(bufaddr(mp_hx_len), MP_HXB, m, wp - o);
             }
-            mem_st64(bufaddr(mp_hx_src), MP_HXB, m, wb + o);
-            mem_st64(bufaddr(mp_hx_len), MP_HXB, m, wp - o);
             mem_st64(bufaddr(mp_hx_dst), MP_HXB, m, mp_hxp(k + j));
             m = m + 1;
             j = j + 1;

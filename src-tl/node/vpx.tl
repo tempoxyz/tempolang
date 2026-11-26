@@ -396,8 +396,8 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     if (vt_have_tip == 0 || mem_eq(pd, bufaddr(vt_tip), 32) == 0) && vtx_ovl_has(pd) == 0 {
         return 0;
     }
-    if vt_decode(vt_raw[s], vt_len[s]) != 0 {
-        return 0;
+    if vt_decode_kept(vt_raw[s], vt_len[s], vpx_vdig(s)) != 0 {
+        return 0;               // (vt_node_block's decode when it is still kept)
     }
     vt_dc_arm(vt_raw[s], vt_len[s]);   // for vt_apply's decode: nothing below writes pool slot 0
     let n = vpx_txs();

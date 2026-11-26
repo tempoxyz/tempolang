@@ -25,6 +25,7 @@ const K_NZU64 = 14;   // canonical nonzero u64 (NonZeroU64); arg != 0: must equa
 const K_ENUM = 15;    // canonical integer <= arg (u8 enums such as SignatureType)
 const K_SIG = 16;     // signature bytes checked by sig_check(dep, off, len, arg) (sig.tl)
 const K_TXL = 17;     // a block's transaction kept as its bytes (dec_lazy; po, pl its item): dec_txl decodes it
+const K_TXB = 18;     // the slot after a K_TX slot's struct (dec_tx): its EIP-2718 bytes as they came (po, pl; dec_tx_raw)
 
 const MAX_SCH = 64;
 const MAX_SE = 512;

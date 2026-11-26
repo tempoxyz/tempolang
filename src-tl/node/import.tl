@@ -560,7 +560,7 @@ fn imp_list_root(lst: u64, is_tx: u64, out32: u64) -> u64 {
         enc_u64(k);
         let kl = wp;
         if is_tx == 1 {
-            enc_tx_2718_2(pv[lst] + k);
+            enc_tx_2718_k(pv[lst] + k);
         } else {
             enc_field2(pv[lst] + k);
         }

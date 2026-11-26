@@ -2837,7 +2837,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_ovl_head` | node/state_full.tl's ovl_head (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_ovl_commit` | node/state_full.tl's ovl_commit (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vt_now_ms` | clock_gettime(2) (CLOCK_REALTIME) into vt_ts, the 16-byte arena block vt_init allocates (its only assignment; the arena never frees), read back as ms (seconds * 1000 does not wrap for 584 million years); halts on 0 |
-| `src-tl/node/voter.tl` | `vt_bytes` | p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them) or a caller's received message of n bytes; halts if [p, p + n) wraps |
+| `src-tl/node/voter.tl` | `vt_bytes` | p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps |
 | `src-tl/node/voter.tl` | `vtx_hint_flag` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255 |
 | `src-tl/node/voter.tl` | `vtx_hint_from` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): bytes 1..21 of hint k, its sender; halts on 0 and on k >= IMP_MAX_TX |
 | `src-tl/node/voter.tl` | `vtx_sc_from` | e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0 |

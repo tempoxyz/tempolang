@@ -261,13 +261,14 @@ const T_SIG = 14;
     if e != 0 {
         return fail(e, p);
     }
-    let c = pool_alloc(1);
+    let c = pool_alloc(2);              // the struct, then its K_TXB slot
     pk[i] = K_TX;
     pv[i] = c;
     pl[i] = 1;
     pp[i] = 1;
     if rd_list == 1 {
         po[i] = TxType.Legacy;
+        dec_tx_keep(c, p, wsub(rd_end, p));
         e = dec_struct(dep - 1, S_LEGACY, c, p, n);
         return e;
     }
@@ -291,6 +292,7 @@ const T_SIG = 14;
     }
     let ty = load8(p + qo);
     po[i] = ty;
+    dec_tx_keep(c, q, qe - q);
     let sc = 0;
     match TxType(ty) {
         TxType.Eip2930 => {
@@ -318,6 +320,50 @@ const T_SIG = 14;
     }
     rd_end = end;
     return 0;
+}
+
+// Struct slot c's K_TXB slot (c + 1, which dec_tx's pool_alloc(2) gave it):
+// the transaction's EIP-2718 bytes, the l at a (a legacy item whole, a
+// typed item's string payload). Nothing when the pool is full (c is POOL,
+// where dec_struct fails).
+@total fn dec_tx_keep(c: u64, a: u64, l: u64) -> u64 {
+    if c >= POOL - 1 {
+        return 0;
+    }
+    pk[c + 1] = K_TXB;
+    pv[c + 1] = 0;
+    po[c + 1] = a;
+    pl[c + 1] = l;
+    pp[c + 1] = 1;
+    return 0;
+}
+
+// The K_TXB slot of transaction slot t (dec_tx's: the bytes it came as,
+// which hash to its hash and are the transactions root's value: dec_field
+// takes canonical RLP only, so they are what enc_tx_2718 writes, as
+// codec.tl enc_txl takes them); POOL when t holds none (not decoded by
+// dec_tx: kept as its bytes, or built).
+@total fn dec_tx_raw(t: u64) -> u64 {
+    if t >= POOL { exit(99); }
+    if pk[t] != K_TX {
+        return POOL;
+    }
+    let r = wadd(pv[t], 1);
+    if r >= POOL || r == 0 || pk[r] != K_TXB {
+        return POOL;
+    }
+    return r;
+}
+
+// enc_tx_2718_2 of tx slot i, from the bytes it came as when dec_tx kept
+// them (dec_tx_raw): a copy instead of an encode.
+fn enc_tx_2718_k(i: u64) -> u64 {
+    let r = dec_tx_raw(i);
+    if r >= POOL {
+        return enc_tx_2718_2(i);
+    }
+    let n = pool_l(r);
+    return enc_copy(pool_span(r, n), n);
 }
 
 // Writes the EIP-2718 encoding of tx slot i (no block-list wrapping).

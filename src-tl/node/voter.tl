@@ -319,7 +319,7 @@ fn vt_evict(num: u64) -> u64 {
 // The n bytes at p that vt_decode reads: a slot's or the tip's buffer
 // (vt_raw[s] / vt_tip_raw, which vt_keep_slot sized to hold vt_len[s] /
 // vt_tip_len) or a caller's message buffer of n bytes.
-@trusted("p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them) or a caller's received message of n bytes; halts if [p, p + n) wraps") @span(return, n) fn vt_bytes(p: u64, n: u64) -> u64 { if n > VT_NONE - p { rt_fatal(70); } return p; }
+@trusted("p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps") @span(return, n) fn vt_bytes(p: u64, n: u64) -> u64 { if n > VT_NONE - p { rt_fatal(70); } return p; }
 
 // Decodes n bytes at p into pool slot 0 and seals it (imp_hash). 0 ok,
 // RLP_E_* or U_CAP otherwise.
@@ -379,11 +379,15 @@ var vt_dc_pn: u64;
 
 // Copies n bytes at p into slot s's buffer (vt_raw, vt_cap), or the
 // finalized tip's (vt_tip_raw, vt_tip_cap), grown in the arena when too
-// small; returns the buffer.
+// small; returns the buffer (nothing to copy when p is that buffer
+// already: vt_node_block's).
 fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
     if s >= VT_N || n > VT_NONE - 64 {
         rt_fatal(70);
         return 0;
+    }
+    if p != 0 && p == vt_raw[s] && n <= vt_cap[s] {
+        return p;
     }
     if vt_cap[s] < n || vt_raw[s] == 0 {
         vt_raw[s] = nd_alloc(n + 64);
@@ -414,12 +418,26 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
     if vt_find(digest) != VT_NONE {
         return 0;
     }
-    if vt_decode(bytes, len) != 0 || mem_eq(bufaddr(imp_hash), digest, 32) == 0 {
+    // the bytes go into the free slot vt_node_keep takes and are decoded
+    // there, so node/vpx.tl vpx_hand and vt_apply keep the decode
+    // (vt_decode_kept) instead of decoding the block again
+    let b = bytes;
+    let f = VT_NONE;
+    if vt_used < VT_N {
+        f = vt_free_slot();
+    }
+    if f < VT_N {
+        b = vt_keep_slot(f, bytes, len);
+    }
+    if vt_decode(b, len) != 0 || mem_eq(bufaddr(imp_hash), digest, 32) == 0 {
         vt_n_baddig = wadd(vt_n_baddig, 1);
         return 0;
     }
+    if f < VT_N {
+        vt_dc_arm(b, len);
+    }
     let hdr = fld(0, 0);
-    return vt_node_keep(digest, bytes, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
+    return vt_node_keep(digest, b, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
 }
 
 // vt_node_block's slot for a block whose bytes were decoded and checked
