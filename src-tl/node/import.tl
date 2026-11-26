@@ -2767,6 +2767,17 @@ fn imp_pxs_call(to: u64, inp: u64, e: u64, nk: u64) -> u64 {
             }
             return imp_pxs_put(e, nk, po[to], PXS_E | 8) | 48 | 128;
         }
+        if sel == 0xec0cf3dc || sel == 0x9803f216 {
+            // burnBlocked and burnAt debit from (the first argument) and
+            // the total supply: from T8 both in delta windows
+            // (pc_tip20.tl np_t20_burn_from), before as values
+            let bf = PXS_E;
+            if imp_pxs_t8() == 1 {
+                bf = PXS_A;
+            }
+            let k = imp_pxs_put(e, nk, q + 16, bf);
+            return imp_pxs_put(e, k, po[to], bf | 8) | 16 | 128;
+        }
         if (sel == 0x23b872dd || sel == 0x929c2539) && pl[inp] >= 68 {
             let k = imp_pxs_put(e, nk, q + 16, PXS_E);
             return imp_pxs_put(e, k, q + 48, PXS_A) | 16;

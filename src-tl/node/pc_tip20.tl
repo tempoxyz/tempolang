@@ -712,45 +712,27 @@ fn np_t20_burn(tok: Tip20Addr, sender20: u64, amount: u64, memo32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let z = np_tb(16);
-    hd_zero(z, 32);
-    if gas_tempo >= Fork.T8 {
-        r = np_lg_burn(tok, sender20, amount);
-        if r != NP_OK {
-            return r;
-        }
-        return np_t20_burn_evs(tok, sender20, amount, memo32);
-    }
-    r = np_t20_move(tok, sender20, z, amount);
-    if r != NP_OK {
-        return r;
-    }
-    let k = np_tb(13);
-    let v = np_tb(14);
-    np_slot(k, T20_TOTAL);
-    r = np_sload(tok, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    let ts = np_tw(5);
-    w_from_be(ts, v, 0, 32);
-    if w_lt(ts, amount) {
-        np_rev(E_INSUFFICIENT_BALANCE);
-        let npo1 = np_o();
-        hd_copy(npo1 + 4, v, 32);
-        w_to_be(npo1, 36, amount);
-        hd_zero(npo1 + 68, 12);
-        hd_copy(npo1 + 80, tok, 20);
-        np_out_len = 100;
-        return NP_REV;
-    }
-    w_sub(ts, ts, amount);
-    w_to_be(v, 0, ts);
-    r = np_sstore(tok, k, v);
+    r = np_t20_burn_from(tok, sender20, amount);
     if r != NP_OK {
         return r;
     }
     return np_t20_burn_evs(tok, sender20, amount, memo32);
+}
+
+// _transfer(from, 0, amount), then total_supply -= amount: from T8 the
+// module's burn (np_lg_burn: both in delta windows, Transfer(from, 0)
+// after them), before T8 the move and np_t20_supply_sub.
+fn np_t20_burn_from(tok: Tip20Addr, from20: u64, amount: u64) -> u64 {
+    if gas_tempo >= Fork.T8 {
+        return np_lg_burn(tok, from20, amount);
+    }
+    let z = np_tb(16);
+    hd_zero(z, 32);
+    let r = np_t20_move_pre_t8(tok, from20, z, amount);
+    if r != NP_OK {
+        return r;
+    }
+    return np_t20_supply_sub(tok, amount);
 }
 
 // burn's TransferWithMemo (with a memo) and Burn events.
@@ -1531,13 +1513,7 @@ fn np_t20_burn_blocked_x(tok: Tip20Addr, sender20: u64, from20: u64, amount: u64
 // burn_blocked's burn: amount from bf's balance to zero, the supply's fall
 // and BurnBlocked(from20, amount).
 fn np_t20_bblk_burn(tok: Tip20Addr, bf: u64, from20: u64, amount: u64) -> u64 {
-    let z = np_tb(16);
-    hd_zero(z, 32);
-    let r = np_t20_move(tok, bf, z, amount);
-    if r != NP_OK {
-        return r;
-    }
-    r = np_t20_supply_sub(tok, amount);
+    let r = np_t20_burn_from(tok, bf, amount);
     if r != NP_OK {
         return r;
     }
@@ -2189,11 +2165,7 @@ fn np_t20_burn_at(tok: Tip20Addr, sender20: u64, from20: u64, amount: u64) -> u6
     if r != NP_OK { return r; }
     r = np_kc_authorize(from20, tok, amount);
     if r != NP_OK { return r; }
-    let z = np_tb(16);
-    hd_zero(z, 32);
-    r = np_t20_move(tok, from20, z, amount);
-    if r != NP_OK { return r; }
-    r = np_t20_supply_sub(tok, amount);
+    r = np_t20_burn_from(tok, from20, amount);
     if r != NP_OK { return r; }
     np_t_bat_once();
     let tp = np_ev;
