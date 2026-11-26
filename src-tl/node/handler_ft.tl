@@ -26,6 +26,205 @@ var hd_ft_b: u64;
     return hd_ft_b;
 }
 
+// ---- the entry cache ------------------------------------------------------
+// The lanes' slots whose key does not change from one transaction to the
+// next keep their state.tl entry (index + 1) here and skip hd_ent (hd_acct,
+// the key word, sx_sfind) and the key's derivation (hd_map) on later
+// transactions: the NonceManager's ring pointer (slot 3); the token's
+// currency (slot 4), paused (12) and policy word (7), the registry's
+// token_transfer_policies[token] and the token's balances[fee manager];
+// the fee manager's validator_tokens[coinbase] and collected_fees
+// [coinbase][token]. hd_fts_* keeps one more, balances[holder] in a token,
+// so the TIP-20 lane takes the fee lane's balances[payer] entry as its
+// balances[from] when the payer is the sender. Values are always read from
+// the entry, never kept here.
+//
+// Why a kept index is what hd_ent would return:
+//  1. hd_ent(a20, k32) is sx_sfind(0, sx_slot(a20)'s index, k32's word, 1):
+//     the entry state.tl's hash finds for (account index, key word), made on
+//     first sight. state.tl adds accounts and entries (sx_slot, sx_slookup:
+//     sx_n and sx_sn only grow, a hash slot is set only where it was empty,
+//     an entry's account and key fields are written only when it is made)
+//     and removes them only in sx_reset, which bumps sx_gen; no other file
+//     writes sx_n, sx_sn, the hash tables or the entries' account and key
+//     (they are priv to state.tl, or written only there). So within one
+//     sx_gen, once hd_ent(a20, k32) returned e it returns e for the same
+//     address and key, whatever the transactions do to values, warm marks,
+//     the journal (jr_revert restores values and marks, never the tables)
+//     or accounts (sx_delete clears fields, not the entries).
+//  2. Each kept slot's address and key is a function of the cache's key
+//     alone: the NonceManager, the fee manager and the registry are fixed
+//     addresses; the ring pointer's key is the constant 3; the token's slots
+//     4, 7, 12 and the mapping slots keccak(pad(token) . 4) at the registry
+//     and keccak(pad(fee manager) . 9) at the token depend on the token;
+//     keccak(pad(coinbase) . 0) on the coinbase; collected_fees' nested key
+//     on both. The cache holds sx_gen + 1, the fork (no key depends on it,
+//     kept anyway), the token and the coinbase its entries were found for;
+//     a change of the generation or fork empties all of it, of the token the
+//     token's slots and collected_fees, of the coinbase validator_tokens and
+//     collected_fees (hd_ftc_sync, hd_ftc_tok, hd_ftc_cb, called before
+//     each read with the inputs of the key being read).
+//  3. hd_ent's lookup of an existing entry does more than return it in
+//     three cases only: tp_hit_acct (from hd_acct or sx_slot) retries a
+//     failed soft load of the account when tp_apend[ai] != 0; sx_sfind_s's
+//     tp_hit_slot marks the entry (px_touch) when px_rec == 1 and retries a
+//     failed soft load when tp_spend[e] != 0. A kept index is used only when
+//     none holds (hd_ftc_use); otherwise the lane calls hd_ent as before.
+//     hd_acct's memo (hd_ac), hd_map's (hd_mc) and their scratch words
+//     (hd_tw(20), hd_tw(21), hd_bp()[0..64]) are read by nothing else.
+const HD_FTC_N = 8;
+const HD_FTC_RING = 0;     // NonceManager slot 3
+const HD_FTC_CUR = 1;      // the token's currency, slot 4
+const HD_FTC_PAUSED = 2;   // the token's paused, slot 12
+const HD_FTC_S7 = 3;       // the token's slot 7 (transfer_policy_id)
+const HD_FTC_BIND = 4;     // the registry's token_transfer_policies[token]
+const HD_FTC_BFM = 5;      // the token's balances[fee manager]
+const HD_FTC_VT = 6;       // the fee manager's validator_tokens[coinbase]
+const HD_FTC_COLL = 7;     // the fee manager's collected_fees[coinbase][token]
+var hd_ftc_e: [u64; 8];    // entry + 1, 0 none
+var hd_ftc_gen: u64;       // sx_gen + 1 of the kept entries
+var hd_ftc_fork: u64;
+var hd_ftc_tv: u64;        // 1: the token group is for the token at hd_ftcb()
+var hd_ftc_cv: u64;        // 1: the coinbase group is for the coinbase at hd_ftcb() + 32
+var hd_ftc_hit: u64;       // stats
+var hd_fts_e: u64;         // balances[holder] in token: entry + 1
+var hd_fts_gen: u64;       // its sx_gen + 1
+
+// 128 bytes: the token (0..20), the coinbase (32..52), hd_fts's token
+// (64..84) and holder (96..116).
+const HD_FTC_BYTES = 128;
+var hd_ftc_b: u64;
+
+@span(return, HD_FTC_BYTES) fn hd_ftcb() -> u64 {
+    if hd_ftc_b == 0 {
+        hd_ftc_b = nd_alloc(HD_FTC_BYTES);
+    }
+    if hd_ftc_b == 0 { exit(99); }
+    return hd_ftc_b;
+}
+
+@pre(c < HD_FTC_N) fn hd_ftc_drop(c: u64) -> u64 {
+    hd_ftc_e[c] = 0;
+    return 0;
+}
+
+// A new generation or fork: nothing kept.
+fn hd_ftc_sync() -> u64 {
+    let g = wadd(sx_gen, 1);
+    if hd_ftc_gen != g || hd_ftc_fork != gas_tempo {
+        let i = 0;
+        while i < HD_FTC_N fuel 8 {
+            hd_ftc_e[i] = 0;
+            i = i + 1;
+        }
+        hd_ftc_gen = g;
+        hd_ftc_fork = gas_tempo;
+        hd_ftc_tv = 0;
+        hd_ftc_cv = 0;
+    }
+    return 0;
+}
+
+// The token group (and collected_fees) for token tok20.
+@span(tok20, 20) fn hd_ftc_tok(tok20: u64) -> u64 {
+    hd_ftc_sync();
+    let b = hd_ftcb();
+    if hd_ftc_tv == 0 || hd_eqs(b, tok20, 20) == 0 {
+        hd_ftc_drop(HD_FTC_CUR);
+        hd_ftc_drop(HD_FTC_PAUSED);
+        hd_ftc_drop(HD_FTC_S7);
+        hd_ftc_drop(HD_FTC_BIND);
+        hd_ftc_drop(HD_FTC_BFM);
+        hd_ftc_drop(HD_FTC_COLL);
+        hd_copy(b, tok20, 20);
+        hd_ftc_tv = 1;
+    }
+    return 0;
+}
+
+// The coinbase group (and collected_fees) for coinbase cb20.
+@span(cb20, 20) fn hd_ftc_cb(cb20: u64) -> u64 {
+    hd_ftc_sync();
+    let b = hd_ftcb();
+    if hd_ftc_cv == 0 || hd_eqs(b + 32, cb20, 20) == 0 {
+        hd_ftc_drop(HD_FTC_VT);
+        hd_ftc_drop(HD_FTC_COLL);
+        hd_copy(b + 32, cb20, 20);
+        hd_ftc_cv = 1;
+    }
+    return 0;
+}
+
+// e, when hd_ent's lookup of its key would only return it (point 3 above);
+// SX_MAXS otherwise.
+fn hd_ftc_use(e: u64) -> u64 {
+    if px_rec != 0 || e >= SX_MAXS {
+        return SX_MAXS;
+    }
+    if tp_spend[e] != 0 {
+        return SX_MAXS;
+    }
+    let ai = sx_ef(e, 0);
+    if ai >= SX_MAXA {
+        return SX_MAXS;
+    }
+    if tp_apend[ai] != 0 {
+        return SX_MAXS;
+    }
+    return e;
+}
+
+// The kept entry of slot c (after the group's sync with the key's inputs),
+// or SX_MAXS: then the caller looks it up and keeps it (hd_ftc_put).
+@pre(c < HD_FTC_N) fn hd_ftc_get(c: u64) -> u64 {
+    let v = hd_ftc_e[c];
+    if v == 0 || v > SX_MAXS {
+        return SX_MAXS;
+    }
+    let e = hd_ftc_use(v - 1);
+    if e < SX_MAXS {
+        hd_ftc_hit = wadd(hd_ftc_hit, 1);
+    }
+    return e;
+}
+
+@pre(c < HD_FTC_N) fn hd_ftc_put(c: u64, e: u64) -> u64 {
+    if px_rec == 0 && e < SX_MAXS {
+        hd_ftc_e[c] = e + 1;
+    }
+    return 0;
+}
+
+// balances[holder h20] in token tok20, kept by the fee lane: the entry, or
+// SX_MAXS.
+@span(tok20, 20, h20, 20) fn hd_fts_get(tok20: u64, h20: u64) -> u64 {
+    let v = hd_fts_e;
+    if v == 0 || v > SX_MAXS || hd_fts_gen != wadd(sx_gen, 1) {
+        return SX_MAXS;
+    }
+    let b = hd_ftcb();
+    if hd_eqs(b + 64, tok20, 20) == 0 || hd_eqs(b + 96, h20, 20) == 0 {
+        return SX_MAXS;
+    }
+    let e = hd_ftc_use(v - 1);
+    if e < SX_MAXS {
+        hd_ftc_hit = wadd(hd_ftc_hit, 1);
+    }
+    return e;
+}
+
+@span(tok20, 20, h20, 20) fn hd_fts_put(tok20: u64, h20: u64, e: u64) -> u64 {
+    if px_rec != 0 || e >= SX_MAXS {
+        return 0;
+    }
+    let b = hd_ftcb();
+    hd_copy(b + 64, tok20, 20);
+    hd_copy(b + 96, h20, 20);
+    hd_fts_e = e + 1;
+    hd_fts_gen = wadd(sx_gen, 1);
+    return 0;
+}
+
 // ---- the expiring nonce ---------------------------------------------------
 
 // The NonceManager slot k32's state.tl entry, read as hd_sload reads it
@@ -75,8 +274,15 @@ var hd_ft_b: u64;
     let k = b + 64;
     let w = b + 128;
     // the pointer: expiring_nonce_ring_ptr, slot 3 (a u32 in its word)
-    hd_u64_32(k, HD_RING_PTR);
-    let ep = hd_ftn_ent(k);
+    hd_ftc_sync();
+    let ep = hd_ftc_get(HD_FTC_RING);
+    if ep < SX_MAXS {
+        hd_warm(hd_a_nonce, ep);     // hd_ftn_ent's marks
+    } else {
+        hd_u64_32(k, HD_RING_PTR);
+        ep = hd_ftn_ent(k);
+        hd_ftc_put(HD_FTC_RING, ep);
+    }
     let pw = sx_ent(ep) + 40;
     if w_fits64(pw) == 0 || w_low64(pw) >= 4294967296 {
         return 7;
@@ -247,9 +453,16 @@ var hd_ftf_b: u64;
     }
     // the called token is a USD TIP-20 (hd_usd: the short form, 2 * 3 in
     // its last byte, "USD"); hd_fee_check's second read finds it warm
-    hd_zero(k, 32);
-    store8(k + 31, HD_T20_CURRENCY);
-    let ec = hd_ftf_ent(to, k);
+    hd_ftc_tok(to);
+    let ec = hd_ftc_get(HD_FTC_CUR);
+    if ec < SX_MAXS {
+        hd_warm(to, ec);
+    } else {
+        hd_zero(k, 32);
+        store8(k + 31, HD_T20_CURRENCY);
+        ec = hd_ftf_ent(to, k);
+        hd_ftc_put(HD_FTC_CUR, ec);
+    }
     hd_ftf_be(ec, v);
     if load8(v + 31) != 6 || load8(v) != 0x55 || load8(v + 1) != 0x53 || load8(v + 2) != 0x44 {
         return 0;
@@ -259,6 +472,7 @@ var hd_ftf_b: u64;
     hd_fc_last = 0;
     hd_map(b, hd_fpay(), 20, HD_T20_BALANCES);
     let eb = hd_ftf_ent(hd_ftok(), b);
+    hd_fts_put(hd_ftok(), hd_fpay(), eb);
     let bw = b + 128;
     hd_ftf_word(bw, eb);
     hd_ftf_eb = eb;
@@ -292,8 +506,15 @@ var hd_ftf_b: u64;
     let v = b + 96;
     // np_fee_warm: validator_tokens[coinbase], which must name the fee
     // token (zero: pathUSD)
-    hd_map(k, env + BE_COINBASE, 20, HD_FM_VALIDATOR);
-    let ev = hd_ftf_ent(hd_afm(), k);
+    hd_ftc_cb(env + BE_COINBASE);
+    let ev = hd_ftc_get(HD_FTC_VT);
+    if ev < SX_MAXS {
+        hd_warm(hd_afm(), ev);
+    } else {
+        hd_map(k, env + BE_COINBASE, 20, HD_FM_VALIDATOR);
+        ev = hd_ftf_ent(hd_afm(), k);
+        hd_ftc_put(HD_FTC_VT, ev);
+    }
     hd_ftf_be(ev, v);
     if hd_iszero(v, 32) {
         if hd_eqs(hd_apath(), hd_ftok(), 20) == 0 {
@@ -308,15 +529,28 @@ var hd_ftf_b: u64;
     // answers with no read
     if np_a_403 == 0 { exit(99); }
     let a403 = np_a_403;
-    hd_map(k, hd_ftok(), 20, 4);
-    let eg = hd_ftf_ent(a403, k);
+    hd_ftc_tok(hd_ftok());
+    let eg = hd_ftc_get(HD_FTC_BIND);
+    if eg < SX_MAXS {
+        hd_warm(a403, eg);
+    } else {
+        hd_map(k, hd_ftok(), 20, 4);
+        eg = hd_ftf_ent(a403, k);
+        hd_ftc_put(HD_FTC_BIND, eg);
+    }
     hd_ftf_be(eg, v);
     if load8(v + 23) != 0 {
         return 2;
     }
-    hd_zero(k, 32);
-    store8(k + 31, 7);
-    let e7 = hd_ftf_ent(hd_ftok(), k);
+    let e7 = hd_ftc_get(HD_FTC_S7);
+    if e7 < SX_MAXS {
+        hd_warm(hd_ftok(), e7);
+    } else {
+        hd_zero(k, 32);
+        store8(k + 31, 7);
+        e7 = hd_ftf_ent(hd_ftok(), k);
+        hd_ftc_put(HD_FTC_S7, e7);
+    }
     hd_ftf_be(e7, v);
     if hd_iszero(v + 4, 7) == 0 || load8(v + 11) != 1 {
         return 2;
@@ -325,9 +559,15 @@ var hd_ftf_b: u64;
     tlg_tip403_registry_rd_auth_out = 1;
     // np_t20_paused, then validate_fee_token's currency read, then
     // hd_paused_peek
-    hd_zero(k, 32);
-    store8(k + 31, HD_T20_PAUSED);
-    let ep = hd_ftf_ent(hd_ftok(), k);
+    let ep = hd_ftc_get(HD_FTC_PAUSED);
+    if ep < SX_MAXS {
+        hd_warm(hd_ftok(), ep);
+    } else {
+        hd_zero(k, 32);
+        store8(k + 31, HD_T20_PAUSED);
+        ep = hd_ftf_ent(hd_ftok(), k);
+        hd_ftc_put(HD_FTC_PAUSED, ep);
+    }
     hd_warm(hd_ftok(), hd_ftf_ec);
     hd_ftf_be(ep, v);
     np_flag = hd_iszero(v, 32) == 0;
@@ -344,8 +584,14 @@ var hd_ftf_b: u64;
     }
     w_sub(w, w, coll);
     hd_ftn_set(eb, w);
-    hd_map(b + 32, hd_afm(), 20, HD_T20_BALANCES);
-    let ef = hd_ftf_ent(hd_ftok(), b + 32);
+    let ef = hd_ftc_get(HD_FTC_BFM);
+    if ef < SX_MAXS {
+        hd_warm(hd_ftok(), ef);
+    } else {
+        hd_map(b + 32, hd_afm(), 20, HD_T20_BALANCES);
+        ef = hd_ftf_ent(hd_ftok(), b + 32);
+        hd_ftc_put(HD_FTC_BFM, ef);
+    }
     hd_ftf_word(w, ef);
     w_add(w, w, coll);
     hd_ftn_set(ef, w);
@@ -420,9 +666,17 @@ var hd_ftf_b: u64;
     // += actual (the same token: no swap)
     hd_warm(hd_afm(), ev);
     hd_copy(hd_vtok(), hd_ftok(), 20);
-    hd_map(b + 192, env + BE_COINBASE, 20, HD_FM_COLLECTED);
-    hd_map2(k, hd_vtok(), 20, b + 192);
-    let ek = hd_ftf_ent(hd_afm(), k);
+    hd_ftc_tok(hd_vtok());
+    hd_ftc_cb(env + BE_COINBASE);
+    let ek = hd_ftc_get(HD_FTC_COLL);
+    if ek < SX_MAXS {
+        hd_warm(hd_afm(), ek);
+    } else {
+        hd_map(b + 192, env + BE_COINBASE, 20, HD_FM_COLLECTED);
+        hd_map2(k, hd_vtok(), 20, b + 192);
+        ek = hd_ftf_ent(hd_afm(), k);
+        hd_ftc_put(HD_FTC_COLL, ek);
+    }
     hd_ftf_word(w, ek);
     w_add(w, w, actual);
     hd_ftn_set(ek, w);
@@ -686,8 +940,13 @@ fn hd_ftt_sld(e: u64) -> u64 {
     if g0 < wadd(u, marg) {
         return HD_FTT_NO;
     }
-    hd_u64_32(k, 12);
-    let ep = hd_ftt_ent(a20, k);
+    hd_ftc_tok(a20);
+    let ep = hd_ftc_get(HD_FTC_PAUSED);
+    if ep >= SX_MAXS {
+        hd_u64_32(k, 12);
+        ep = hd_ftt_ent(a20, k);
+        hd_ftc_put(HD_FTC_PAUSED, ep);
+    }
     u = wadd(u, hd_ftt_slc(ep));
     if w_is_zero(sx_ent(ep) + 40) == 0 {
         return HD_FTT_NO;                    // Paused
@@ -697,8 +956,12 @@ fn hd_ftt_sld(e: u64) -> u64 {
     if g0 < wadd(u, marg) {
         return HD_FTT_NO;
     }
-    hd_map(k, a20, 20, 4);
-    let eb = hd_ftt_ent(r403, k);
+    let eb = hd_ftc_get(HD_FTC_BIND);
+    if eb >= SX_MAXS {
+        hd_map(k, a20, 20, 4);
+        eb = hd_ftt_ent(r403, k);
+        hd_ftc_put(HD_FTC_BIND, eb);
+    }
     u = wadd(u, hd_ftt_slc(eb));
     w_copy(sw, sx_ent(eb) + 40);
     if (w_ld(sw, 1) & 255) != 0 {
@@ -708,8 +971,12 @@ fn hd_ftt_sld(e: u64) -> u64 {
     if g0 < wadd(u, marg) {
         return HD_FTT_NO;
     }
-    hd_u64_32(k, 7);
-    let el = hd_ftt_ent(a20, k);
+    let el = hd_ftc_get(HD_FTC_S7);
+    if el >= SX_MAXS {
+        hd_u64_32(k, 7);
+        el = hd_ftt_ent(a20, k);
+        hd_ftc_put(HD_FTC_S7, el);
+    }
     u = wadd(u, hd_ftt_slc(el));
     w_copy(sw, sx_ent(el) + 40);
     if (w_ld(sw, 3) & 0xffffffff) != 0 || (w_ld(sw, 2) >> 32) != 1 {
@@ -751,8 +1018,11 @@ fn hd_ftt_sld(e: u64) -> u64 {
     if g0 < wadd(u, marg) {
         return HD_FTT_NO;
     }
-    hd_map(k, c20, 20, 9);
-    let ef = hd_ftt_ent(a20, k);
+    let ef = hd_fts_get(a20, c20);   // the fee lane's balances[payer]
+    if ef >= SX_MAXS {
+        hd_map(k, c20, 20, 9);
+        ef = hd_ftt_ent(a20, k);
+    }
     u = wadd(u, hd_ftt_slc(ef));
     if tp_spend[ef] != 0 {
         return HD_FTT_NO;                    // a failed soft load np_sstore's lookup retries
