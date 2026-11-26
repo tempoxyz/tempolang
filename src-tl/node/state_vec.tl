@@ -505,6 +505,7 @@ fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
 fn state_hint_set(h: u64) -> u64 {
     return 0;
 }
+@total fn state_hslot_set(h: u64) -> u64 { return 0; }
 
 fn state_hint_info(i: u64) -> u64 {
     return 0;

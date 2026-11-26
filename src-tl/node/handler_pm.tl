@@ -43,17 +43,26 @@
 // the net credits, 224 flags, 232 workers that touched it, 240 wrote it,
 // 248 wrote it exactly, 256 read it exactly, 264 read it as a delta window
 // (merged table), 272 an account's nonce, 280 its code hash (32), 312 the
-// key's hash, 320 its index cell.
+// key's hash, 320 its index cell, 328 the slot's trie key (PM_F_HS).
+//
+// Receipts (pm_wrcpt): once every worker's table is in, each worker sums
+// the gas of every record in block order and encodes its own transactions'
+// whole receipts (rlp([status, cumulative gas, bloom, logs]) after a byte
+// left for the type) after its records; the committer checks the
+// cumulative gas against its own and only puts them in the receipts trie
+// (node/import.tl imp_receipt_put).
 
 const PM_MAXW = 16;
-const PM_E = 336;
+const PM_E = 368;
 const PM_HDR = 4096;
 const PM_CN = 131072;
 const PM_EMAX = 65536;
 const PM_EO = 1052672;           // PM_HDR + 8 * PM_CN
-const PM_LS = 23072768;          // PM_EO + PM_E * PM_EMAX: the list of entries to write, 8 bytes each
-const PM_TB = 23597056;          // PM_LS + 8 * PM_EMAX
-const PM_SHB = 377556992;        // PM_HDR + PM_MAXW * PM_TB
+const PM_LS = 25169920;          // PM_EO + PM_E * PM_EMAX: the list of entries to write, 8 bytes each
+const PM_TB = 25694208;          // PM_LS + 8 * PM_EMAX
+const PM_RCO = 411111424;        // PM_HDR + PM_MAXW * PM_TB: the receipts table, PM_RCE bytes a transaction
+const PM_RCE = 32;               // its offset in the TL_PAR mapping, its length (0: none), its cumulative gas
+const PM_SHB = 413208576;        // PM_RCO + PM_RCE * PM_TXMAX
 const PM_WAIT_US = 2000000;      // a worker waits this long for the others' tables
 const PM_GCN = 1048576;
 const PM_GEMAX = 262144;
@@ -69,9 +78,11 @@ const PM_F_NEED = 16;
 const PM_F_RING = 32;
 const PM_F_BASE = 64;
 const PM_F_BAD = 128;
+const PM_F_HS = 512;             // the slot's trie key (keccak of the slot) at 328, for a new slot
 const PM_K_AST = 4;              // an entry kind of its own: an account's storage (any slot written), as px_wnote's tag 4
 
 var pm_sh: u64;                  // the shared tables (pm_init): a span global, nd_mmap_shared(PM_SHB) its only assignment
+var pm_rv: u64;                  // pm_tx: the transaction's receipts table entry (0: the committer encodes it)
 var pm_nw: u64;                  // pm_plan: the workers whose lists pm_apply writes
 var pm_ae: [u64; 16];            // the record's delta-window reads: entry index + 1 (0: written)
 var pm_ao: [u64; 16];            // their offsets in the record
@@ -79,7 +90,7 @@ var pm_ao: [u64; 16];            // their offsets in the record
 var pm_off: u64;                 // pm_wreads: the record offset of its first write
 var pm_ring: u64;                // pm_wreads: 1 when it read the ring pointer
 var pm_t: [u8; 128];
-var pm_sc: [u8; 336];             // pm_wmerge: a merged entry (PM_E bytes)
+var pm_sc: [u8; 368];             // pm_wmerge: a merged entry (PM_E bytes)
 var pm_nblk: u64;                // blocks merged
 var pm_nfall: u64;               // parallel builds left to the per-record commit
 var pm_why: u64;                 // the last reason
@@ -90,8 +101,11 @@ var pm_wus: u64;                 // committer: waiting for the tables (us)
 var pm_pus: u64;                 // merging and checking them
 var pm_lus: u64;                 // the transactions' loop (receipts)
 var pm_aus: u64;                 // writing the merged keys
+var pm_nrc: u64;                 // receipts the workers encoded (pm_wrcpt), offered to the committer
+var pm_nhs: u64;                 // slot writes given their trie key (state_hslot_set)
 var pm_nkeys: u64;               // merged keys written
 var pm_t1: u64;
+var pm_lbl2: [u8; 32] = " pm_rcpt= pm_hs=";
 var pm_lbl: [u8; 128] = " pm_blocks= pm_fall= pm_why= pm_cut= pm_wait_us= pm_plan_us= pm_loop_us= pm_apply_us= pm_keys=";
 
 // Before the first fork of a build's workers (node/import.tl imp_px_init),
@@ -155,7 +169,7 @@ fn pm_init(on: u64) -> u64 {
 
 @span(e, PM_E) fn pm_zero(e: u64) -> u64 {
     let j = 0;
-    while j < 42 fuel 42 {
+    while j < 46 fuel 46 {
         store64(e + 8 * j, 0);
         j = j + 1;
     }
@@ -379,6 +393,11 @@ fn pm_bit(w: u64) -> u64 {
         return 12;
     }
     let e = pm_ent(tb, PM_TB, PM_EO, i - 1);
+    let f0 = load64(e + 224);
+    if (f0 & PM_F_WR) == 0 && ((f0 & PM_F_BASE) == 0 || px_z32(e + 96) == 1) {
+        keccak256(q + 32, 32, e + 328);  // a slot that was zero: likely new to the committer's table too
+        store64(e + 224, f0 | PM_F_HS);
+    }
     let f = load64(e + 224) | PM_F_WR;
     if px_tr_xkey(q + 8, q + 32) == 1 {
         if pm_ring != 1 || pm_beu(q + 64) != wadd(xg, 1) {
@@ -531,7 +550,7 @@ fn pm_bit(w: u64) -> u64 {
 // records of the block's n transactions (headers at mem, PX_HDR bytes each;
 // sys and tg the block's system flags and lane tags) folded into its table,
 // x0 the ring pointer at block start; then its generation gen.
-@span(mem, memn, sys, sysn, tg, tgn) fn pm_wbuild(mem: u64, memn: u64, w: u64, nw: u64, n: u64, sys: u64, sysn: u64, tg: u64, tgn: u64, x0: u64, gen: u64) -> u64 {
+@span(mem, memn, sys, sysn, tg, tgn) fn pm_wbuild(mem: u64, memn: u64, w: u64, nw: u64, n: u64, sys: u64, sysn: u64, tg: u64, tgn: u64, x0: u64, gen: u64, ro: u64, room: u64) -> u64 {
     if pm_sh == 0 || w >= PM_MAXW {
         return 0;
     }
@@ -544,6 +563,7 @@ fn pm_bit(w: u64) -> u64 {
     let bad = 0;
     let nx = 0;
     let recs = 0;
+
     let k = 0;
     while k < n && k < PM_TXMAX fuel PM_TXMAX {
         let ho = PM_PXHDR * k;
@@ -552,6 +572,9 @@ fn pm_bit(w: u64) -> u64 {
         }
         let h = mem + ho;
         let xp = pm_xtag(sys, sysn, tg, tgn, k);
+        if (load64(h + 64) & 255) == w + 1 {
+            store64(pm_shg() + PM_RCO + PM_RCE * k + 8, 0);   // its receipt: none until pm_wrcpt
+        }
         if bad == 0 && (load64(h + 64) & 255) == w + 1 && load64(h) == 1 {
             let ro = load64(h + 8);
             let rl = load64(h + 16);
@@ -572,6 +595,9 @@ fn pm_bit(w: u64) -> u64 {
     store64(c + 16 * w, gen);
     if bad == 0 {
         bad = pm_wmerge(tb, w, nw, gen);
+    }
+    if bad == 0 {
+        pm_wrcpt(mem, memn, w, n, ro, room);
     }
     store64(c + 2048 + 16 * w + 8, bad);
     store64(c + 2048 + 16 * w, gen);
@@ -897,6 +923,12 @@ fn pm_bit(w: u64) -> u64 {
     }
     imp_px_mt = 0;
     imp_px_rep = wadd(imp_px_rep, 1);
+    pm_rv = 0;
+    let rce = pm_shg() + PM_RCO + PM_RCE * k;
+    if load64(rce + 8) != 0 {
+        pm_rv = rce;
+        pm_nrc = wadd(pm_nrc, 1);
+    }
     imp_px_rb = 0;
     if load8(h + 54) == 1 {
         let left = memn - ro;
@@ -958,6 +990,10 @@ fn pm_apply() -> u64 {
             let e = pm_ent(tb, PM_TB, PM_EO, load64(tb + PM_LS + 8 * j) & (PM_EMAX - 1));
             let s = IF_OK;
             if load64(e) == PX_W_SLOT {
+                if (load64(e + 224) & PM_F_HS) != 0 {
+                    state_hslot_set(e + 328);
+                    pm_nhs = wadd(pm_nhs, 1);
+                }
                 s = tp_if_sstore(e + 8, e + 32, e + 64);
             } else if load64(e) == PX_W_ACCT {
                 s = tp_if_set_account(e + 8, load64(e + 272), e + 64, e + 280);
@@ -972,6 +1008,162 @@ fn pm_apply() -> u64 {
     }
     px_dirty = 1;
     return IF_OK;
+}
+
+
+// ---- receipts (pm_wrcpt) ----------------------------------------------------
+
+// The RLP of v as an integer item at p (room bytes): its length (0: no room).
+@span(p, room) fn pm_rlpu(p: u64, room: u64, v: u64) -> u64 {
+    if room < 9 {
+        return 0;
+    }
+    if v == 0 {
+        store8(p, 128);
+        return 1;
+    }
+    if v < 128 {
+        store8(p, v);
+        return 1;
+    }
+    let nb = 0;
+    let x = v;
+    while x != 0 && nb < 8 fuel 8 {
+        nb = nb + 1;
+        x = x >> 8;
+    }
+    store8(p, 128 + nb);
+    let i = 0;
+    let sh = wmul(8, wsub(nb, 1));
+    while i < nb && i < 8 fuel 8 {
+        store8(p + 1 + i, (v >> (sh & 63)) & 255);
+        sh = wsub(sh, 8);
+        i = i + 1;
+    }
+    return 1 + nb;
+}
+
+// Receipt of record rec (n bytes; its logs bloom at bl, 256 bytes) with
+// cumulative gas cum, encoded at p (room bytes) after one byte left for
+// its type: the bytes used, the type byte's included (0: no room).
+@span(rec, n, bl, 256, p, room) fn pm_renc(rec: u64, n: u64, bl: u64, p: u64, room: u64, cum: u64) -> u64 {
+    if rec >= PX_RMAX || n >= PX_NMAX || n < 32 {
+        exit(70);
+    }
+    let lo = load64(rec + 24);
+    if lo > n || n - lo < 8 {
+        exit(70);
+    }
+    let ll = load64(rec + lo);
+    let left = n - lo;
+    if left < 8 || ll > left - 8 {
+        exit(70);
+    }
+    let lg = ll;
+    if ll == 0 {
+        lg = 1;                      // the empty log list
+    }
+    if room < 300 || room - 300 < lg {
+        return 0;
+    }
+    // the items after the list header: status, cumulative gas, bloom, logs
+    let t = bufaddr(pm_t);
+    let sl = 1;
+    let cl = pm_rlpu(t, 128, cum);
+    let pl = sl + cl + 259 + lg;
+    let hl = 1;
+    if pl >= 56 {
+        hl = 3;                      // 0xf9 and two length bytes: pl < 65536 (room checked below)
+        if pl >= 65536 {
+            return 0;
+        }
+    }
+    let used = 1 + hl + pl;
+    if used > room {
+        return 0;
+    }
+    store8(p, 0);
+    let o = 1;
+    if pl < 56 {
+        store8(p + 1, 192 + pl);
+    } else {
+        store8(p + 1, 249);
+        store8(p + 2, (pl >> 8) & 255);
+        store8(p + 3, pl & 255);
+    }
+    o = 1 + hl;
+    if load64(rec + 8) == 1 {
+        store8(p + o, 1);
+    } else {
+        store8(p + o, 128);
+    }
+    o = o + 1;
+    ev_move(p + o, t, cl);
+    o = o + cl;
+    store8(p + o, 185);              // the bloom: a 256-byte string
+    store8(p + o + 1, 1);
+    store8(p + o + 2, 0);
+    ev_move(p + o + 3, bl, 256);
+    o = o + 259;
+    if ll == 0 {
+        store8(p + o, 192);
+    } else {
+        ev_move(p + o, rec + lo + 8, ll);
+    }
+    return used;
+}
+
+// Worker w, every worker's records in (pm_wmerge): its transactions'
+// receipts (headers at mem; its region's free bytes from offset ro, room
+// bytes), each one's offset, length and cumulative gas in the receipts
+// table. A transaction whose record or bloom is not there stops it: the
+// committer then encodes that one and every later one itself.
+@span(mem, memn) fn pm_wrcpt(mem: u64, memn: u64, w: u64, n: u64, ro: u64, room: u64) -> u64 {
+    let c = pm_shg();
+    let cum = 0;
+    let pos = 0;
+    let k = 0;
+    while k < n && k < PM_TXMAX fuel PM_TXMAX {
+        let ho = PM_PXHDR * k;
+        if ho > memn || memn - ho < PM_PXHDR {
+            exit(70);
+        }
+        let h = mem + ho;
+        let rco = PM_RCO + PM_RCE * k;
+        if load64(h) != 1 || load8(h + 54) != 1 {
+            return 0;
+        }
+        let rof = load64(h + 8);
+        let rl = load64(h + 16);
+        if rof > memn || memn - rof < rl {
+            exit(70);
+        }
+        let rleft = memn - rof;
+        if rl < 32 || rleft < rl || rleft - rl < 256 {
+            exit(70);
+        }
+        let rec = mem_sl(mem, memn, rof, rl);
+        cum = wadd(cum, load64(rec + 16));
+        if (load64(h + 64) & 255) == w + 1 {
+            store64(c + rco + 8, 0);
+            if pos > room {
+                exit(70);
+            }
+            let rm = room - pos;
+            let bl = mem_sl(mem, memn, wadd(rof, rl), 256);
+            let dst = mem_sl(mem, memn, wadd(ro, pos), rm);
+            let u = pm_renc(rec, rl, bl, dst, rm, cum);
+            if u == 0 {
+                return 0;
+            }
+            store64(c + rco, wadd(ro, pos));
+            store64(c + rco + 16, cum);
+            store64(c + rco + 8, u);
+            pos = wadd(pos, (u + 7) / 8 * 8);
+        }
+        k = k + 1;
+    }
+    return 0;
 }
 
 // The summary's merge counters (node/import.tl imp_px_summary).
@@ -1002,5 +1194,9 @@ fn pm_summary() -> u64 {
     put_num(pm_aus);
     imp_px_put(mem_sl(s, 128, 85, 9), 9);
     put_num(pm_nkeys);
+    imp_px_put(mem_sl(bufaddr(pm_lbl2), 32, 0, 9), 9);
+    put_num(pm_nrc);
+    imp_px_put(mem_sl(bufaddr(pm_lbl2), 32, 9, 7), 7);
+    put_num(pm_nhs);
     return 0;
 }

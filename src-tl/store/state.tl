@@ -558,6 +558,15 @@ fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
     return 0;
 }
 
+// Offers the next bk_state_sstore the slot's trie key (keccak of the slot,
+// 32 bytes at h, which the caller keeps until then) for a slot record it
+// makes, so it does not hash the slot again (node/handler_pm.tl pm_apply).
+var st_hsw: u64;
+@total fn state_hslot_set(h: u64) -> u64 {
+    st_hsw = h;
+    return 0;
+}
+
 // The offers taken so far (i 0); the slot slab's base (1) and its
 // records' end (2) in memory mode, where a record stays at its address
 // for good (0 under a disk store: st_back's tables may be emptied).
@@ -994,7 +1003,11 @@ fn st_smk(a: u64, slot32: u64) -> u64 {
     }
     e = st_snew(a, slot32, c);
     if e != ST_FULL {
-        st_hslot(slot32, e + ST_S_HSLOT);
+        if st_hsw != 0 {
+            st_cp32(e + ST_S_HSLOT, st_hsw);
+        } else {
+            st_hslot(slot32, e + ST_S_HSLOT);
+        }
         if st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
             st_back(ST_BK_SLOT, a, e, 0);
         }
@@ -1259,6 +1272,7 @@ fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
 
 fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if st_ready == 0 {
+        st_hsw = 0;
         return IF_UNAVAILABLE;
     }
     let h = st_want;
@@ -1272,13 +1286,16 @@ fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     } else {
         a = st_amk(addr20);
         if a == ST_FULL {
+            st_hsw = 0;
             return IF_UNAVAILABLE;
         }
         if_rec = st_smk(a, slot32);
         if if_rec == ST_FULL {
+            st_hsw = 0;
             return IF_UNAVAILABLE;
         }
     }
+    st_hsw = 0;
     if load64(a + ST_A_EXISTS) == 1 && st_eq(if_rec + ST_S_VAL, val32, 32) == 1 {
         return IF_OK;
     }

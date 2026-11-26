@@ -855,6 +855,32 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         return imp_rq_put(typ, cum);
     }
     let i = 0;
+    if pm_rv != 0 && load64(pm_rv + 16) == cum && imp_px_rb != 0 {
+        // a merged build's (node/handler_pm.tl pm_wrcpt): the worker's whole
+        // receipt, its cumulative gas checked against this one
+        let q = imp_px_mem + load64(pm_rv);
+        let ql = load64(pm_rv + 8);
+        pm_rv = 0;
+        while i < 256 fuel 32 {
+            store64(imp_bloom + i, load64(imp_bloom + i) | load64(imp_px_rb + i));
+            i = i + 8;
+        }
+        imp_px_rb = 0;
+        imp_px_rt = 0;
+        if typ < 256 {
+            store8(q, typ);
+        } else {
+            q = q + 1;
+            ql = ql - 1;
+        }
+        enc_init();
+        enc_u64(k);
+        if trie_put(wb, wp, q, ql) != IF_OK {
+            return U_TRIE;
+        }
+        return 0;
+    }
+    pm_rv = 0;
     if imp_px_rt != 0 {
         // the worker's bloom and RLP after the cumulative gas (imp_px_bloom)
         let rt = imp_px_rt;
@@ -2107,6 +2133,14 @@ var imp_px_k9: [u8; 16] = "TL_PAR_TRUST=";
 var imp_pm: u64;            // TL_PAR_MERGE (default 0): a parallel build's records merged per key (node/handler_pm.tl)
 var imp_pm_on: u64;         // this block's records merge
 var imp_pm_k: [u8; 16] = "TL_PAR_MERGE=";
+// The merge tables' generation (node/handler_pm.tl): a warm build's (wg,
+// the mailbox's, node/vpx.tl) tagged apart from a forked block's count b.
+@total fn imp_pm_gen(wg: u64, b: u64) -> u64 {
+    if wg != 0 {
+        return wg | 1099511627776;
+    }
+    return b;
+}
 var imp_px_trust: u64;      // TL_PAR_TRUST (default 1): the trusted commit (handler.tl exec_par_trust), and with TL_PAR_SHARD=1 no sharded-commit marks
 var imp_px_lbl6: [u8; 16] = " par_trust=";
 var imp_px_nofk: u64;       // TL_PAR_NOFORK=w (tests): worker w's fork fails, and with it its subtree
@@ -3990,8 +4024,8 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         }
         k = k + 1;
     }
-    if imp_pm == 1 && imp_build == 1 && imp_wm_cur == 0 && imp_px_role == 0 {
-        pm_wbuild(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, w, imp_px_w, n, imp_sys, IMP_MAX_TX, imp_px_tg, 8 * IMP_MAX_TX, x0, imp_px_blocks + 1);
+    if imp_pm == 1 && imp_build == 1 && (imp_wm_cur != 0 || imp_px_role == 0) {
+        pm_wbuild(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, w, imp_px_w, n, imp_sys, IMP_MAX_TX, imp_px_tg, 8 * IMP_MAX_TX, x0, imp_pm_gen(imp_wm_cur, imp_px_blocks + 1), PX_HDR * IMP_MAX_TX + w * PX_WREG + pos, PX_WREG - pos);
     }
     if imp_px_trust == 0 || imp_px_shd >= 2 {
         imp_px_shard(w, n);      // with the trusted commit, marks only for TL_PAR_SHARD=2 and 3
@@ -5241,8 +5275,8 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
     }
     imp_pm_on = 0;
-    if imp_px_on == 1 && imp_pm == 1 && imp_build == 1 && imp_px_pool == 0 && imp_px_aff == 1 {
-        imp_pm_on = pm_plan(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, imp_px_w, n, imp_sys, IMP_MAX_TX, imp_skip, IMP_MAX_TX, imp_px_blocks);
+    if imp_px_on == 1 && imp_pm == 1 && imp_build == 1 && (imp_px_pool == 0 || imp_wm_pend == 1) && imp_px_aff == 1 {
+        imp_pm_on = pm_plan(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, imp_px_w, n, imp_sys, IMP_MAX_TX, imp_skip, IMP_MAX_TX, imp_pm_gen(imp_wm_pend * imp_px_pgen, imp_px_blocks));
     }
     imp_st_mark(ST_PRE);
     let seen_sys = 0;

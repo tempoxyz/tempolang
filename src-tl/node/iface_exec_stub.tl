@@ -151,7 +151,8 @@ fn exec_par_cls(rec: u64, n: u64, tabs: u64, tn: u64, nw: u64, w: u64) -> u64 {
 fn pm_init(on: u64) -> u64 {
     return 0;
 }
-fn pm_wbuild(mem: u64, memn: u64, w: u64, nw: u64, n: u64, sys: u64, sysn: u64, tg: u64, tgn: u64, x0: u64, gen: u64) -> u64 {
+var pm_rv: u64;
+fn pm_wbuild(mem: u64, memn: u64, w: u64, nw: u64, n: u64, sys: u64, sysn: u64, tg: u64, tgn: u64, x0: u64, gen: u64, ro: u64, room: u64) -> u64 {
     return 0;
 }
 fn pm_plan(mem: u64, memn: u64, nw: u64, n: u64, sys: u64, sysn: u64, skip: u64, skipn: u64, gen: u64) -> u64 {
