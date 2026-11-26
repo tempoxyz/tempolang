@@ -205,6 +205,14 @@ fn sl2_report() -> u64 {
     put_num(sl2_troot / d);
     put(47);
     put_num(sl2_texp / d);
+    // store/v2_root.tl's per root: us waiting for ahead rounds, in
+    // v2r_roots, planning (v2r_stat 34, 35, 36)
+    put(32);
+    put_num(v2r_stat(34) / d);
+    put(47);
+    put_num(v2r_stat(35) / d);
+    put(47);
+    put_num(v2r_stat(36) / d);
     // its tail, the highest block it read, its upto, its pid
     put(32);
     put_num(wsub(v2r_rg_head(), v2r_sl_stat(4)));
