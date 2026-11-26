@@ -266,6 +266,7 @@ var v2e_pend: u64;                // in a reader: its view's pending layer id + 
 var v2e_pendb: u64;
 var v2e_advances: u64;
 var v2e_canary: u64;              // 1: an advance keeps the index of the old generation (must be caught)
+var v2e_finonly: u64;             // in a reader: 1 its view takes the finalized layers only (disk3's mempool process, node/state_disk3_rd.tl)
 // counters
 var v2m_forks: u64;
 var v2m_adopts: u64;
@@ -418,7 +419,11 @@ fn v2e_advance_lim(slot: u64, lim: u64) -> u64 {
                     v2e_rgen = g;
                 }
             }
-            if ok == 1 && v2l_view_set(n, fin) == 0 && v2l_view_seq() == s1 {
+            let vn = n;
+            if v2e_finonly == 1 {
+                vn = fin;
+            }
+            if ok == 1 && v2l_view_set(vn, fin) == 0 && v2l_view_seq() == s1 {
                 v2e_pend = v2l_view_word(4);
                 v2e_pendb = v2l_view_word(5);
                 v2e_advances = wadd(v2e_advances, 1);

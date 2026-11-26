@@ -46,8 +46,24 @@
 // deletion moves cells; odd seeds keep v3t_init's sizes.
 //
 // CANARY sets v3t_canary (1: a slot read ignores the wipe, 2: a revert
-// keeps the versions it made, 3: eviction drops entries with versions),
-// which must make it fail at some seed.
+// keeps the versions it made, 3: eviction drops entries with versions,
+// 4: a forked reader ignores the seqlock, 5: a forked reader trusts every
+// miss, 6: a batched probe loses its group's first key), which must make it
+// fail at some seed. Every full check also compares the batched probes
+// (v3t_afind_many, v3t_sfind_many) of every key and a few absent ones with
+// the single probes (kinds 23, 24).
+//
+// READER (a 4th argument of 1): a reader process forked after the start
+// state (store/v3_rt.tl's forked-reader protocol) hammers v3t_rd_a /
+// v3t_rd_s on random keys while the run goes on, keeping each pinned view
+// for up to 64 reads. Every commit first writes the committed state it
+// makes into a shared ring of epochs (the store: a miss reads the newest
+// one, which runs ahead of the table's published epoch as v2_finalize
+// does), so every value the reader takes, resident or from the store,
+// must be the ring's state at the epoch it pinned. The owner spins inside
+// each change (v3t_slow) so the reader meets them. The reader's counts
+// print as "rd reads= hits= misses= repins= torn= skipped= fails=" before
+// the last line; its fails count in fail=.
 //
 // The last line: "v3_rt_dst seed= steps= blocks= commits= drops= aborts=
 // reverts= evicted= wscans= reads= fail=N"; the first 8 mismatches before it with
@@ -555,7 +571,84 @@ fn rd_chk_slot(i: u64, j: u64) -> u64 {
     return 0;
 }
 
+// Batched probes (v3t_afind_many / v3t_sfind_many) of every key, and a few
+// absent ones, against the single probes.
+var rd_bk: [u8; 16384];
+var rd_bo: [u8; 2560];
+fn rd_chk_batch() -> u64 {
+    let kb = bufaddr(rd_bk);
+    let n = 0;
+    while n < RD_NA + 4 fuel 16 {
+        if n < RD_NA {
+            rlp_copy(kb + 20 * n, rd_ap(n), 20);
+        } else {
+            store64(kb + 20 * n, rd_rand());
+            store64(kb + 20 * n + 8, rd_rand());
+            store64(kb + 20 * n + 12, rd_rand());
+        }
+        n = n + 1;
+    }
+    let got = v3t_afind_many(kb, 20 * n, bufaddr(rd_bo), 2560);
+    let want = 0;
+    let k = 0;
+    while k < n fuel 16 {
+        let e = v3t_afind(kb + 20 * k);
+        if e != 0 {
+            want = want + 1;
+        }
+        if load64(bufaddr(rd_bo) + 8 * k) != e {
+            rd_bad(23, k, 0, load64(bufaddr(rd_bo) + 8 * k), e);
+        }
+        k = k + 1;
+    }
+    if got != want {
+        rd_bad(23, 99, 0, got, want);
+    }
+    // slots: every key of a few accounts and some absent ones
+    n = 0;
+    let i = rd_below(RD_NA);
+    let c = 0;
+    while c < 10 fuel 10 {
+        let j = 0;
+        while j < RD_NS fuel 24 {
+            rlp_copy(kb + 52 * n, rd_ap((i + c) % RD_NA), 20);
+            rlp_copy(kb + 52 * n + 20, rd_sp(j), 32);
+            n = n + 1;
+            j = j + 1;
+        }
+        c = c + 1;
+    }
+    k = 0;
+    while k < 7 fuel 7 {
+        rlp_copy(kb + 52 * n, rd_ap(k), 20);
+        store64(kb + 52 * n + 20, rd_rand());
+        store64(kb + 52 * n + 28, 0);
+        store64(kb + 52 * n + 36, 0);
+        store64(kb + 52 * n + 44, rd_rand());
+        n = n + 1;
+        k = k + 1;
+    }
+    got = v3t_sfind_many(kb, 52 * n, bufaddr(rd_bo), 2560);
+    want = 0;
+    k = 0;
+    while k < n fuel 320 {
+        let e = v3t_sfind(kb + 52 * k, kb + 52 * k + 20);
+        if e != 0 {
+            want = want + 1;
+        }
+        if load64(bufaddr(rd_bo) + 8 * k) != e {
+            rd_bad(24, k, 0, load64(bufaddr(rd_bo) + 8 * k), e);
+        }
+        k = k + 1;
+    }
+    if got != want {
+        rd_bad(24, 99, 0, got, want);
+    }
+    return 0;
+}
+
 fn rd_full() -> u64 {
+    rd_chk_batch();
     rd_chk_all_lists();
     let i = 0;
     while i < RD_NA fuel 12 {
@@ -811,6 +904,19 @@ fn rd_commit() -> u64 {
             return 0;
         }
     }
+    // the store first (as v2_finalize before the table's commit)
+    // (the store's epoch moves first, as before v2_finalize)
+    v3t_store_ahead();
+    rr_snap(v3t_rd_epoch() + 1, r + 1);
+    // the store's finalize takes a while (a WAL record, a delta layer)
+    // before the table commits: readers meet that window
+    if rr_on == 1 {
+        let k = 0;
+        while k < 200 fuel 200 {
+            v3t_spin();
+            k = k + 1;
+        }
+    }
     let res = v3t_commit1(r);
     if res != 0 {
         rd_bad(19, r, 0, res, 0);
@@ -928,6 +1034,315 @@ fn rd_step1() -> u64 {
     return 0;
 }
 
+// --- a forked reader (READER 1) ---------------------------------------------------
+
+const RR = 1024;                 // epochs the ring keeps
+const RR_W = 1320;               // RD_FL: a committed state's words
+var rr_on: u64;
+var rr_ring: u64;                // RR * RR_W words, shared
+var rr_ctl: u64;                 // shared: 0 store epoch | 8 done | 16.. counts | 128.. first fail
+var rr_pid: u64;
+var rr_path: u64;                // 0 a resident value, 100 the store's (a fail's kind adds it)
+var rr_out: [u8; 128];
+var rr_v: [u8; 32];
+var rr_st: [u8; 16];
+var rr_text: [u8; 128] = "rd reads=| hits=| misses=| repins=| torn=| skipped=| fails=|rd fail kind=| ev=| key=| got=| want=|";
+
+fn rr_say(id: u64) -> u64 {
+    let seg = 0;
+    let i = 0;
+    while i < 128 fuel 128 {
+        let c = rr_text[i];
+        if c == 0 {
+            break;
+        }
+        if c == '|' {
+            seg = seg + 1;
+            if seg > id {
+                break;
+            }
+        } else if seg == id {
+            put(c);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn rr_c(i: u64) -> u64 {
+    return load64(rr_ctl + 8 * i);
+}
+
+fn rr_cinc(i: u64) -> u64 {
+    store64(rr_ctl + 8 * i, load64(rr_ctl + 8 * i) + 1);
+    return 0;
+}
+
+// The ring's word w of epoch ev.
+fn rr_w(ev: u64, w: u64) -> u64 {
+    return load64(rr_ring + 8 * ((ev % RR) * RR_W + w));
+}
+
+// Model state st's committed words into the ring as epoch ev, the store's epoch
+// moved to it (before the table commits it).
+fn rr_snap(ev: u64, st: u64) -> u64 {
+    if rr_on == 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < RR_W fuel 1320 {
+        store64(rr_ring + 8 * ((ev % RR) * RR_W + k), rd_m[st * RD_W + k]);
+        k = k + 1;
+    }
+    store64(rr_ctl, ev);
+    return 0;
+}
+
+fn rr_fail(kind: u64, ev: u64, key: u64, got: u64, want: u64) -> u64 {
+    if rr_c(8) == 0 {
+        store64(rr_ctl + 128, kind + rr_path);
+        store64(rr_ctl + 136, ev);
+        store64(rr_ctl + 144, key);
+        store64(rr_ctl + 152, got);
+        store64(rr_ctl + 160, want);
+    }
+    rr_cinc(8);
+    return 0;
+}
+
+// 1 when the ring's epoch ev may have been overwritten since.
+fn rr_gone(ev: u64) -> u64 {
+    if rr_c(0) >= ev + RR - 2 {
+        rr_cinc(7);
+        return 1;
+    }
+    return 0;
+}
+
+// Account i as read (rr_out, v3t_rd_a's layout) against the ring at ev.
+fn rr_chk_a(i: u64, ev: u64) -> u64 {
+    let o = bufaddr(rr_out);
+    let b = i * RD_AWD;
+    let bad = 0;
+    let ex = rr_w(ev, b);
+    if load64(o) != ex {
+        bad = 1;
+    }
+    if load64(o + 8) != rr_w(ev, b + 1) {
+        bad = 2;
+    }
+    let k = 0;
+    while k < 4 fuel 4 {
+        if load64(o + 16 + 8 * k) != rr_w(ev, b + 2 + k) {
+            bad = 3;
+        }
+        if ex == 1 && load64(o + 48 + 8 * k) != rr_w(ev, b + 6 + k) {
+            bad = 4;
+        }
+        if load64(o + 80 + 8 * k) != rr_w(ev, b + 10 + k) {
+            bad = 5;
+        }
+        k = k + 1;
+    }
+    if load64(o + 112) == 1 {
+        let j = 0;
+        while j < RD_NS fuel 24 {
+            let m = RD_SW0 + (i * RD_NS + j) * 4;
+            if (rr_w(ev, m) | rr_w(ev, m + 1) | rr_w(ev, m + 2) | rr_w(ev, m + 3)) != 0 {
+                bad = 6;
+            }
+            j = j + 1;
+        }
+    }
+    if bad != 0 && rr_gone(ev) == 0 {
+        rr_fail(bad, ev, i, load64(o + 8), rr_w(ev, b + 1));
+    }
+    return 0;
+}
+
+// The store's account i (the ring's newest epoch) into rr_out.
+fn rr_store_a(i: u64) -> u64 {
+    let o = bufaddr(rr_out);
+    let sh = rr_c(0);
+    let b = i * RD_AWD;
+    store64(o, rr_w(sh, b));
+    store64(o + 8, rr_w(sh, b + 1));
+    let k = 0;
+    while k < 4 fuel 4 {
+        store64(o + 16 + 8 * k, rr_w(sh, b + 2 + k));
+        store64(o + 48 + 8 * k, rr_w(sh, b + 6 + k));
+        store64(o + 80 + 8 * k, rr_w(sh, b + 10 + k));
+        k = k + 1;
+    }
+    store64(o + 112, 0);
+    return sh;
+}
+
+fn rr_chk_s(i: u64, j: u64, ev: u64) -> u64 {
+    let m = RD_SW0 + (i * RD_NS + j) * 4;
+    let v = bufaddr(rr_v);
+    let bad = 0;
+    let k = 0;
+    while k < 4 fuel 4 {
+        if load64(v + 8 * k) != rr_w(ev, m + k) {
+            bad = 7;
+        }
+        k = k + 1;
+    }
+    if bad != 0 && rr_gone(ev) == 0 {
+        if rr_c(8) == 0 {
+            store64(rr_ctl + 168, rr_c(0));
+            store64(rr_ctl + 176, load64(v3t_hdr + 8));
+            store64(rr_ctl + 184, v3t_rd_epoch());
+            store64(rr_ctl + 192, v3t_rd_a(rd_ap(i), bufaddr(rr_out), 1000000));
+            store64(rr_ctl + 200, load64(bufaddr(rr_out)));
+            let e = 0;
+            while e < 200 fuel 200 {
+                if rr_w(e, m + 3) != 0 && e <= rr_c(0) { store64(rr_ctl + 208, e); }
+                e = e + 1;
+            }
+            store64(rr_ctl + 216, rr_w(ev, i * RD_AWD));
+            store64(rr_ctl + 224, rr_w(rr_c(0), i * RD_AWD));
+        }
+        rr_fail(bad, ev, 1000 * i + j, load64(v + 24), rr_w(ev, m + 3));
+    }
+    return 0;
+}
+
+// One read of account i (sl 0) or slot (i, sl - 1) at view ev, re-pinned
+// as the protocol says: the view it ends at.
+fn rr_one(i: u64, sl: u64, ev0: u64) -> u64 {
+    let ev = ev0;
+    let t = 0;
+    while t < 100000 fuel 100000 {
+        let r = 0;
+        if sl == 0 {
+            r = v3t_rd_a(rd_ap(i), bufaddr(rr_out), ev);
+        } else {
+            r = v3t_rd_s(rd_ap(i), rd_sp(sl - 1), bufaddr(rr_v), ev);
+        }
+        rr_cinc(2);
+        if r == 1 {
+            rr_path = 0;
+            rr_cinc(3);
+            if sl == 0 {
+                rr_chk_a(i, ev);
+            } else {
+                rr_chk_s(i, sl - 1, ev);
+            }
+            return ev;
+        }
+        if r == 3 {
+            rr_cinc(6);
+        } else if r == 2 {
+            rr_cinc(5);
+            ev = v3t_rd_epoch();
+        } else {
+            // the store
+            if sl == 0 {
+                rr_store_a(i);
+            } else {
+                let sh = rr_c(0);
+                let m = RD_SW0 + (i * RD_NS + sl - 1) * 4;
+                let k = 0;
+                while k < 4 fuel 4 {
+                    store64(bufaddr(rr_v) + 8 * k, rr_w(sh, m + k));
+                    k = k + 1;
+                }
+            }
+            if v3t_rd_miss_ok(ev) == 1 {
+                rr_path = 100;
+                rr_cinc(4);
+                if sl == 0 {
+                    rr_chk_a(i, ev);
+                } else {
+                    rr_chk_s(i, sl - 1, ev);
+                }
+                return ev;
+            }
+            rr_cinc(5);
+            ev = v3t_rd_epoch();
+        }
+        t = t + 1;
+    }
+    return ev;
+}
+
+fn rr_child() -> u64 {
+    rd_rng = wadd(rd_rng, 0x5851F42D4C957F2D);
+    let ev = v3t_rd_epoch();
+    let left = 0;
+    let n = 0;
+    while rr_c(1) == 0 && n < 100000000 fuel 100000000 {
+        if left == 0 {
+            ev = v3t_rd_epoch();
+            left = 1 + rd_below(64);
+        }
+        left = left - 1;
+        let i = rd_below(RD_NA);
+        let sl = 0;
+        if rd_below(5) >= 2 {
+            sl = 1 + rd_below(RD_NS);
+        }
+        ev = rr_one(i, sl, ev);
+        n = n + 1;
+    }
+    syscall6(231, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+fn rr_start() -> u64 {
+    rr_ring = v3t_shm(RR * RR_W * 8);
+    rr_ctl = v3t_shm(4096);
+    rr_on = 1;
+    v3t_slow = 64;
+    rr_snap(0, 0);
+    flush();
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 {
+        rr_child();
+    }
+    rr_pid = pid;
+    return 0;
+}
+
+fn rr_finish() -> u64 {
+    if rr_on == 0 {
+        return 0;
+    }
+    store64(rr_ctl + 8, 1);
+    syscall6(61, rr_pid, bufaddr(rr_st), 0, 0, 0, 0);
+    let i = 0;
+    while i < 7 fuel 7 {
+        rr_say(i);
+        put_num(rr_c(2 + i));
+        i = i + 1;
+    }
+    put(10);
+    if rr_c(8) > 0 {
+        rr_say(7);
+        put_num(load64(rr_ctl + 128));
+        rr_say(8);
+        put_num(load64(rr_ctl + 136));
+        rr_say(9);
+        put_num(load64(rr_ctl + 144));
+        rr_say(10);
+        put_num(load64(rr_ctl + 152));
+        rr_say(11);
+        put_num(load64(rr_ctl + 160));
+        let d = 168;
+        while d <= 224 fuel 10 {
+            put(32);
+            put_num(load64(rr_ctl + d));
+            d = d + 8;
+        }
+        put(10);
+        rd_fail = rd_fail + rr_c(8);
+    }
+    flush();
+    return 0;
+}
+
 fn main() -> u64 {
     let seed = rd_argn(1, 1);
     let steps = rd_argn(2, 3000);
@@ -1001,6 +1416,9 @@ fn main() -> u64 {
         }
         i = i + 1;
     }
+    if rd_argn(4, 0) == 1 {
+        rr_start();
+    }
     rd_step = 0;
     while rd_step < steps fuel 100000000 {
         rd_step1();
@@ -1045,6 +1463,7 @@ fn main() -> u64 {
         rd_bad(22, 0, 0, v3t_stat(0), v3t_stat(1));
     }
     rd_full();
+    rr_finish();
     rd_saynum(0, seed);
     rd_saynum(1, steps);
     rd_saynum(2, rd_blocks);

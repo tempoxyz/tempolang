@@ -52,7 +52,7 @@ if [ "$MODE" = disk3 ]; then
   # run is the reference)
   cat > "$TMPD/d3_shim.tl" <<'EOF'
 @span(out, 32) fn eng_root(out: u64) -> u64 { return v2_root(out); }
-fn eng_kept_fast() -> u64 { return v2u_stat(1); }
+fn eng_kept_fast() -> u64 { if d3s_stat(0) == 1 { d3s_report(); } return v2u_stat(1); }
 fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 var sf_canary: u64;
 fn sf_stats_applied() -> u64 { return 0; }
@@ -63,8 +63,9 @@ fn st_zero32(p: u64) -> u64 { store64(p, 0); store64(p + 8, 0); store64(p + 16, 
 @legacy;
 EOF
   SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+  # (the JIT keccak for r3, the roots of TL_D3_R3=1)
   # shellcheck disable=SC2086
-  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
+  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $T/mpt.tl $T/state_root.tl $SF \
     $S/node/state_api.tl "$TMPD/d3_shim.tl" "$TMPD/pp_fake.tl" $S/drivers/node_state_disk.tl -o "$OUT"
   exit 0
 fi

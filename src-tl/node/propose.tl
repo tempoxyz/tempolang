@@ -719,14 +719,14 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     if rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK && load64(rcw_res + RCW_C_HF) == hf + 1 {
         return rcw_take_cls(s, hf);
     }
-    // decoded alone, as a block's list item (pr_block's form of it)
-    pr_p = 0;
-    pr_item(s);
-    let t = vt_decode_tx(pr_buf, pr_p);
-    if t == 0 {
-        mp_reject(s);
-        return 0;
-    }
+    // inside a one-transaction block (pr_block), as before 45b7866f: decoded alone
+    // (voter.tl vt_decode_tx), proposals' gas used left Rust's (tests/node/val_rpc)
+    let keep = pr_sel[0]; let keepn = pr_nsel;
+    pr_sel[0] = s; pr_nsel = 1;
+    let len = pr_block(ts, view, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
+    pr_nsel = keepn; pr_sel[0] = keep;
+    if vt_decode(pr_buf, len) != 0 || pl[fld(0, B_TXS)] != 1 { mp_reject(s); return 0; }
+    let t = pv[fld(0, B_TXS)];
     // canonical: the mempool hash is the hash of the block's encoding
     enc_init();
     enc_tx_2718(t);
@@ -2405,7 +2405,7 @@ fn pr_root(ts: u64, view: u64) -> u64 {
     let k = 0;
     while r == IF_OK && k < pr_nsel fuel PR_MAXTX {
         pr_rt_sel[k] = pr_sel[k];
-        r = mp_root_put(k, pr_sel[k]);
+        r = vt_root_put(k, pr_sel[k]);
         k = k + 1;
     }
     if r != IF_OK || trie_root(pr_txroot) != IF_OK {

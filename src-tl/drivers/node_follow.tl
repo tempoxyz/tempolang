@@ -950,6 +950,7 @@ fn pipe_end() -> u64 {
 
 // ---- Y: blocks from an RLP chain file ----
 const YF_CAP = 134217728;   // file bytes buffered at a time (a block fits: RAW_CAP)
+const YF_LPOP = 134217728;  // bytes of each TL_PARX write log populated at the start
 var yf_buf: u64;            // arena YF_CAP
 var yf_path: u64;           // arena 4096: NUL-terminated path
 var yf_fd: u64;
@@ -1938,20 +1939,20 @@ fn yf_import() -> u64 {
         pax_dline = ta_nw;
     }
     pax_init();
+    syscall6(28, pax_lgm, YF_LPOP, 23, 0, 0, 0);   // the write logs' first pages present (MADV_POPULATE_WRITE):
+    syscall6(28, pax_lgm + PAX_LOGCAP, YF_LPOP, 23, 0, 0, 0);   // no first-touch fault per page in the committer
     if ta_on == 1 {
         pax_dpin(ta_pid);
         pax_dpin(ta_rpid);
         imp_rc_pin(ta_rpid, ta_nw);
     }
     if pax_droots() == 1 && ta_on == 0 && quiet == 1 && pe == 0 && pipe_child == 0 {
-        // TL_PARX in replay mode (Q line: per-block verdicts only for bad
-        // blocks): the state roots on another core (the D line's verifier,
-        // store/trie_async.tl) unless TL_PARX_D=0 or a D line started it
+        // TL_PARX in replay mode (Q line: verdicts only for bad blocks): the state
+        // roots on another core (store/trie_async.tl) unless TL_PARX_D=0 or a D line started it
         prestate_reset();
         state_root(yf_ts + 16);
         flush();
-        // TL_PARX_D=k (k >= 2): each root split between k processes, on
-        // the k cores par_ahead.tl left for them
+        // TL_PARX_D=k (k >= 2): each root split between the k cores par_ahead.tl left
         if pax_d >= 2 {
             ta_nw = pax_d;
         }

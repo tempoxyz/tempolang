@@ -1,0 +1,261 @@
+// v3_r3p.tl: the r3 root engine's provider (store/r3.tl's seam, docs/engine/r3.md
+// "The provider seam") over datadir v2, prefix v3p_. STATE_FILES=disk3 links it
+// with r3 (node/state_disk3_r3.tl starts r3 over it).
+//
+// It runs in r3's workers, forked when r3 starts (node/state_disk3_r3.tl
+// d3r_start), and answers from what each inherited: v2's tries (the summaries
+// of every prefix down to each trie's bucket depth D), its page index and its
+// delta layers as of the fork, and the datadir's fd. That view is exactly r3's
+// base (the store's finalized state when r3 started), so summaries and leaves
+// always agree. The pages it names stay valid because each worker holds a
+// reader epoch the node reserved for it before the fork (store/v2_merge.tl
+// v2e_reserve / v2e_hold): the merger reuses no page and the delta ring no
+// byte that a pinned view still names (docs/DISK_NODE.md 6.1, 9.3, 9.6). An
+// inline engine (r3_start inline 1: the parent is worker 0) reads the node's
+// live view instead, a finalized state at or after the base, which r3's
+// consistency rule allows (every block the store finalized was streamed to
+// r3 first).
+//
+// Answers, for the first d nibbles of key (st 0: the account trie, st 1: the
+// storage trie of owner):
+//   - d <= D: the level-d summary (EMPTY, LEAF with its value, or NODE: the
+//     branch at depth lcp and its hash); a level-D summary whose key or value
+//     v2 has not loaded yet (store/v2.tl v2_lazy: a LEAF's value, a NODE above
+//     an extension) is answered from the bucket's leaves instead, so the
+//     provider never rewrites a summary;
+//   - d > D (or a trie without buckets): the leaves under the prefix (one:
+//     LEAF; more: LEAVES, at most R3_LVCAP, else their NODE built here).
+
+const V3P_LVB = 917504;           // R3_LVCAP * R3_LE
+
+var v3p_slot: [u64; 16];          // the workers' reader slots (v2e_reserve's id + 1)
+var v3p_held: u64;                // 1: this worker holds its slot
+var v3p_n: u64;                   // the leaves of the last LEAVES answer (in v2's leaf array 0)
+var v3p_ok: u64;                  // 1: they answer v3p_qst / v3p_qown / v3p_qkey / v3p_qd
+var v3p_qst: u64;
+var v3p_qd: u64;
+var v3p_qown: [u8; 32];
+var v3p_qkey: [u8; 32];
+var v3p_sum: [u8; 80];            // a summary built from leaves (V2_SE)
+var v3p_canary: u64;              // tests: 1 a NODE answer's hash is off by a bit, 2 no reader epoch held
+// counters (this process): summaries, leaf reads, leaves listed, builds
+var v3p_n_sum: u64;
+var v3p_n_lv: u64;
+var v3p_n_leaves: u64;
+var v3p_n_build: u64;
+
+// In a forked worker: its reader slot held (once), so the pages and layers
+// of its view stay. The inline engine reads the node's own view.
+fn v3p_hold() -> u64 {
+    if v3p_held == 1 || r3_inline == 1 || r3_isw == 0 || v3p_canary == 2 {
+        return 0;
+    }
+    v3p_held = 1;
+    let w = r3_w;
+    if w < 16 && v3p_slot[w] != 0 {
+        v2e_hold(v3p_slot[w]);
+    }
+    return 0;
+}
+
+// The first d nibbles of key as a number (d <= 15).
+@span(key, 32) fn v3p_pre(key: u64, d: u64) -> u64 {
+    if d == 0 || d > 15 {
+        return 0;
+    }
+    return v2_k8(key) >> (64 - 4 * d);
+}
+
+// 1 when the first d nibbles of a and b are equal.
+@span(a, 32, b, 32) fn v3p_same(a: u64, b: u64, d: u64) -> u64 {
+    if pf_lcpn(a, b) >= d {
+        return 1;
+    }
+    return 0;
+}
+
+// The leaves under the first d nibbles of key into v2's leaf array 0: their
+// count (also v3p_n, remembered for r3p_leaves).
+@span(owner, 32, key, 32) fn v3p_read(st: u64, owner: u64, key: u64, d: u64) -> u64 {
+    let x = V2X_FS;
+    if st == 0 {
+        x = V2X_FA;
+    }
+    let dd = d;
+    if dd > 15 {
+        dd = 15;
+    }
+    let p = v3p_pre(key, dd);
+    let n = v2_read_leaves(x, owner, v2_lo8(p, dd), v2_hi8(p, dd), 0);
+    if d > 15 {
+        // a deeper prefix: keep only the leaves under it
+        let m = 0;
+        let i = 0;
+        while i < n && i < V2_LRCAP fuel V2_LRCAP {
+            let l = v2_lrp(0, i);
+            if v3p_same(l, key, d) == 1 {
+                if m != i {
+                    rlp_copy_from(v2_lrp(0, m), V2_LR, 0, l, V2_LR, 0, V2_LR);
+                }
+                m = wadd(m, 1);
+            }
+            i = i + 1;
+        }
+        n = m;
+    }
+    v3p_n = n;
+    v3p_ok = 1;
+    v3p_qst = st;
+    v3p_qd = d;
+    v2_cp32(bufaddr(v3p_qown), owner);
+    v2_cp32(bufaddr(v3p_qkey), key);
+    v3p_n_lv = wadd(v3p_n_lv, 1);
+    return n;
+}
+
+// One leaf (v2's leaf record l) as a LEAF answer.
+@span(l, V2_LR, out, R3_SB) fn v3p_leaf_out(l: u64, out: u64) -> u64 {
+    let vl = pf_r64(l, V2_LR, 32);
+    if vl > V2_VMAX || vl > R3_VMAX {
+        return v2_halt(V2_HALT + 7);
+    }
+    v2_cp32(out, l);
+    pf_w64(out, R3_SB, 88, vl);
+    rlp_copy_from(out, R3_SB, 96, l, V2_LR, 40, vl);
+    return R3_LEAF;
+}
+
+// A NODE answer: a sample key under the prefix, the branch depth b and the
+// branch's hash (its reference is 0xa0 || hash: a branch of two or more
+// keccak-keyed leaves is never inline).
+@span(sample, 32, h, 32, out, R3_SB) fn v3p_node_out(sample: u64, b: u64, h: u64, out: u64) -> u64 {
+    if b >= 64 {
+        return v2_halt(V2_HALT + 8);
+    }
+    v2_cp32(out, sample);
+    pf_w64(out, R3_SB, 32, b);
+    pf_w64(out, R3_SB, 40, 33);
+    pf_w8(out, R3_SB, 48, 0xa0);
+    rlp_copy_from(out, R3_SB, 49, h, 32, 0, 32);
+    if v3p_canary == 1 {
+        pf_w8(out, R3_SB, 49, pf_r8(out, R3_SB, 49) ^ 1);
+    }
+    return R3_NODE;
+}
+
+// The answer from the leaves under the prefix.
+@span(owner, 32, key, 32, out, R3_SB) fn v3p_from_leaves(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+    let n = v3p_read(st, owner, key, d);
+    if n == 0 {
+        return R3_EMPTY;
+    }
+    if n == 1 {
+        return v3p_leaf_out(v2_lrp(0, 0), out);
+    }
+    if n <= R3_LVCAP {
+        return R3_LEAVES;
+    }
+    // too many to list: their branch, built here
+    v3p_ok = 0;
+    let s = bufaddr(v3p_sum);
+    v2_build(66, 0, 0, n, d, s);
+    v3p_n_build = wadd(v3p_n_build, 1);
+    if v2_s_kind(s) != V2_NODE {
+        return v2_halt(V2_HALT + 8);
+    }
+    return v3p_node_out(mpt_sl(s, V2_SE, 32, 32), v2_s_lcp(s), mpt_sl(s, V2_SE, 0, 32), out);
+}
+
+@span(owner, 32, key, 32, out, R3_SB) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+    v3p_hold();
+    v3p_ok = 0;
+    if d == 0 || d > 64 {
+        return v2_halt(V2_HALT + 8);
+    }
+    let t = 0;
+    if st == 1 {
+        t = v2_trie_find(owner);
+    }
+    let dt = 0;
+    if t != V2_NONE {
+        dt = v2_tr_d(v2_trp(t));
+    }
+    if t == V2_NONE || dt == 0 || d > dt || dt > V2_DMAX {
+        return v3p_from_leaves(st, owner, key, d, out);
+    }
+    v3p_n_sum = wadd(v3p_n_sum, 1);
+    let s = v2_sp(t, d, v3p_pre(key, d));
+    let kind = v2_s_kind(s);
+    if kind == V2_EMPTY {
+        return R3_EMPTY;
+    }
+    let known = load8(s + 66);
+    if kind == V2_LEAF {
+        if known != 1 {
+            return v3p_from_leaves(st, owner, key, d, out);
+        }
+        let vp = v2_vp(pf_r64(s, V2_SE, 72));
+        let vl = pf_r64(vp, V2_VE, 0);
+        if vl > V2_VMAX || vl > R3_VMAX {
+            return v2_halt(V2_HALT + 7);
+        }
+        v2_cp32(out, mpt_sl(s, V2_SE, 32, 32));
+        pf_w64(out, R3_SB, 88, vl);
+        rlp_copy_from(out, R3_SB, 96, vp, V2_VE, 8, vl);
+        return R3_LEAF;
+    }
+    let lcp = v2_s_lcp(s);
+    if lcp < d {
+        return v2_halt(V2_HALT + 8);
+    }
+    if lcp == d {
+        // a branch right here: any key under the prefix names it
+        return v3p_node_out(key, lcp, mpt_sl(s, V2_SE, 0, 32), out);
+    }
+    if known != 1 {
+        return v3p_from_leaves(st, owner, key, d, out);
+    }
+    return v3p_node_out(mpt_sl(s, V2_SE, 32, 32), lcp, mpt_sl(s, V2_SE, 0, 32), out);
+}
+
+@span(owner, 32, key, 32, buf, V3P_LVB) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
+    v3p_hold();
+    let n = v3p_n;
+    if v3p_ok == 0 || v3p_qst != st || v3p_qd != d || v2_eq32(bufaddr(v3p_qown), owner) == 0 || v2_eq32(bufaddr(v3p_qkey), key) == 0 {
+        n = v3p_read(st, owner, key, d);
+    }
+    v3p_ok = 0;
+    if n > cap || n > R3_LVCAP {
+        return v2_halt(V2_HALT + 11);
+    }
+    let i = 0;
+    while i < n && i < R3_LVCAP fuel 4096 {
+        let l = v2_lrp(0, i);
+        let vl = pf_r64(l, V2_LR, 32);
+        if vl > V2_VMAX || vl > R3_VMAX {
+            return v2_halt(V2_HALT + 7);
+        }
+        let e = i * R3_LE;
+        rlp_copy_from(buf, V3P_LVB, e, l, V2_LR, 0, 32);
+        pf_w64(buf, V3P_LVB, e + 32, vl);
+        rlp_copy_from(buf, V3P_LVB, e + 40, l, V2_LR, 40, vl);
+        i = i + 1;
+    }
+    v3p_n_leaves = wadd(v3p_n_leaves, n);
+    return n;
+}
+
+// Counters of this process: 0 summaries answered, 1 leaf reads, 2 leaves
+// listed, 3 branches built from leaves.
+@total fn v3p_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v3p_n_sum;
+    }
+    if i == 1 {
+        return v3p_n_lv;
+    }
+    if i == 2 {
+        return v3p_n_leaves;
+    }
+    return v3p_n_build;
+}

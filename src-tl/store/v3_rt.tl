@@ -38,6 +38,29 @@
 // v3t_init's mib). Eviction (v3t_evict, CLOCK) drops clean entries only
 // (no version, and an account no slot entry names), between blocks.
 //
+// Forked readers (docs/engine/disk3.md 3.1): a process forked after
+// v3t_init (the split mempool process) reads COMMITTED values only, never
+// a version, through v3t_rd_a / v3t_rd_s, and never writes. Each entry's
+// word 0 is its seqlock as well as its flags: bits 0-2 the flags, bit 3
+// busy (set while the owner changes the committed value or reuses the
+// entry), bits 4-27 a count of those changes, bits 28-63 the entry's
+// STAMP, the epoch (commits so far, v3t_epoch) at which its committed
+// value last changed; a fill stamps the store's epoch (its value is the
+// store's). A shared header page publishes the table's epoch after each
+// commit and the STORE's epoch, raised before the store finalizes the
+// next block (v3t_store_ahead, before v2_finalize): the store runs ahead
+// of the table only between the two. A reader pins a view, an epoch E
+// (v3t_rd_epoch), and takes a resident entry's value only when its word
+// was even and unchanged around the copy, the key matched inside it, and
+// its stamp is at most E: it was the committed value at E. A stamp above E
+// means the view is too old (re-pin). A key not found (0) is read from a
+// store view taken after the pin (finalized layers only), which then
+// holds the committed state at E exactly when the store's epoch is still E
+// after the read (v3t_rd_miss_ok): no block past E was finalized before
+// the view was taken. A miss never trusts the table's index (eviction's
+// backward shift may hide a resident key from a probe, and a committed
+// destroy changes slots that were never resident), only the store.
+//
 // Checked: every region is a span global of constant size, read through
 // accessors that halt outside it (exit V3T_HALT).
 
@@ -66,6 +89,14 @@ const V3T_OV = 1040;             // overlay slots: 1024 sealed, the open one, sp
 const V3T_NONE = 18446744073709551615;
 const V3T_HALT = 95;
 const V3T_IDX = 1099511627775;   // an index cell's entry index (low 40 bits)
+const V3T_FLM = 7;               // word 0: the flags
+const V3T_BUSY = 8;              // the owner is changing the committed value
+const V3T_CNT1 = 16;             // one change (bits 4-27)
+const V3T_CNTM = 268435440;      // the change count's bits
+const V3T_SQM = 18446744073709551608; // the seqlock's bits (busy, count, stamp)
+const V3T_STS = 28;              // the stamp's shift
+const V3T_STMAX = 68719476735;   // stamps (36 bits)
+const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 the store's
 
 // An overlay slot (a pending block): never a block number or an entry.
 unit V3Ov;
@@ -119,7 +150,14 @@ var v3t_tip: u64;                        // the sealed slot the state stands on 
 var v3t_n_evict_a: u64;
 var v3t_n_evict_s: u64;
 var v3t_n_wscan: u64;
-var v3t_canary: u64;                     // tests only: 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry
+var v3t_canary: u64;                     // tests only: 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key
+// forked readers
+var v3t_hdr: u64;                        // V3T_HDB, shared
+var v3t_epoch: u64;                      // commits so far (published at 0)
+var v3t_sepoch: u64;                     // the store's epoch (published at 8): v3t_epoch, or one more while a block finalizes
+var v3t_nst: u64;                        // the stamp a commit gives what it changes
+var v3t_slow: u64;                       // tests only: spins inside each change, so readers meet it
+var v3t_slowx: u64;
 
 @total fn v3t_halt(code: u64) -> u64 {
     exit(code);
@@ -167,6 +205,7 @@ var v3t_canary: u64;                     // tests only: 1 a read ignores the wip
     v3t_jslab = v3t_shm(V3T_JSLAB);
     v3t_aix = v3t_shm(V3T_AIXB);
     v3t_six = v3t_shm(V3T_SIXB);
+    v3t_hdr = v3t_shm(V3T_HDB);
     let m = mib;
     if m == 0 {
         m = 1;
@@ -263,6 +302,13 @@ var v3t_canary: u64;                     // tests only: 1 a read ignores the wip
     return mpt_sl(v3t_six, V3T_SIXB, (h & (v3t_scap - 1)) * 8, 8);
 }
 
+@span(return, V3T_HDB) fn v3t_hd() -> u64 {
+    if v3t_hdr == 0 {
+        exit(V3T_HALT);
+    }
+    return mpt_sl(v3t_hdr, V3T_HDB, 0, V3T_HDB);
+}
+
 @total @span(p, n) fn v3t_r(p: u64, n: u64, i: u64) -> u64 {
     return pf_r64(p, n, i);
 }
@@ -313,6 +359,51 @@ var v3t_canary: u64;                     // tests only: 1 a read ignores the wip
         return 1;
     }
     return 0;
+}
+
+// --- the entries' seqlock (word 0; forked readers above) ---------------------------
+
+// Tests only: v3t_slow spins, so a change lasts long enough for a reader.
+@total fn v3t_spin() -> u64 {
+    let i = 0;
+    let x = v3t_slowx;
+    while i < v3t_slow && i < 1000000 fuel 1000000 {
+        x = wadd(wmul(x, 6364136223846793005), 1442695040888963407);
+        i = i + 1;
+    }
+    v3t_slowx = x;
+    return 0;
+}
+
+// A change of entry p's committed value (or of the entry itself) begins:
+// busy set; its word before.
+@total @span(p, n) fn v3t_sq_on(p: u64, n: u64) -> u64 {
+    let w = v3t_r(p, n, 0);
+    v3t_w(p, n, 0, w | V3T_BUSY);
+    v3t_spin();
+    return w;
+}
+
+// It ends (w0: the word before, from v3t_sq_on or a fresh entry's): the
+// count one more, stamp st, the flags as they are now.
+@total @span(p, n) fn v3t_sq_off(p: u64, n: u64, w0: u64, st: u64) -> u64 {
+    v3t_spin();
+    let f = v3t_r(p, n, 0) & V3T_FLM;
+    return v3t_sq_put(p, n, w0, f, st);
+}
+
+@total @span(p, n) fn v3t_sq_put(p: u64, n: u64, w0: u64, f: u64, st: u64) -> u64 {
+    let c = wadd(w0 & V3T_CNTM, V3T_CNT1) & V3T_CNTM;
+    return v3t_w(p, n, 0, (f & V3T_FLM) | c | ((st & V3T_STMAX) << V3T_STS));
+}
+
+// A fill's stamp: the store's epoch (what a fill reads), never below the
+// table's.
+@total fn v3t_fill_stamp() -> u64 {
+    if v3t_sepoch > v3t_epoch {
+        return v3t_sepoch;
+    }
+    return v3t_epoch;
 }
 
 // --- keys ------------------------------------------------------------------------
@@ -417,7 +508,11 @@ fn v3t_anew() -> u64 {
     }
     v3t_an = v3t_an + 1;
     let p = v3t_a(e);
+    // its change count goes on (a reader may still hold the index): busy
+    // until v3t_afill's v3t_sq_put
+    let w = v3t_r(p, V3T_AE, 0);
     pf_zero(p, V3T_AE);
+    v3t_w(p, V3T_AE, 0, (w & V3T_CNTM) | V3T_BUSY);
     return e;
 }
 
@@ -448,7 +543,7 @@ fn v3t_aslot(h: u64) -> u64 {
     let cell = v3t_aslot(h);
     let e = v3t_anew();
     let p = v3t_a(e);
-    v3t_w(p, V3T_AE, 0, 3);
+    let w0 = v3t_r(p, V3T_AE, 0);
     v3t_w(p, V3T_AE, 16, h);
     v3t_aset(p, V3T_AE, 24, addr);
     if exists == 1 {
@@ -461,6 +556,7 @@ fn v3t_aslot(h: u64) -> u64 {
     } else {
         v3t_w(p, V3T_AE, 192, 1);
     }
+    v3t_sq_put(p, V3T_AE, w0, 3, v3t_fill_stamp());
     v3t_w(v3t_aixc(cell), 8, 0, ((h >> 40) << 40) | e);
     return e;
 }
@@ -484,8 +580,13 @@ fn v3t_asrne(e: u64) -> u64 {
     return v3t_r(v3t_a(e), V3T_AE, 192);
 }
 
+// The stored storage's emptiness learned (the committed value is the same:
+// the stamp stays).
 fn v3t_aset_srne(e: u64, v: u64) -> u64 {
-    return v3t_w(v3t_a(e), V3T_AE, 192, v);
+    let p = v3t_a(e);
+    let w0 = v3t_sq_on(p, V3T_AE);
+    v3t_w(p, V3T_AE, 192, v);
+    return v3t_sq_off(p, V3T_AE, w0, w0 >> V3T_STS);
 }
 
 fn v3t_anslots(e: u64) -> u64 {
@@ -535,7 +636,9 @@ fn v3t_snew() -> u64 {
     }
     v3t_sn = v3t_sn + 1;
     let p = v3t_s(e);
+    let w = v3t_r(p, V3T_SE, 0);
     pf_zero(p, V3T_SE);
+    v3t_w(p, V3T_SE, 0, (w & V3T_CNTM) | V3T_BUSY);
     return e;
 }
 
@@ -567,13 +670,14 @@ fn v3t_sslot(h: u64) -> u64 {
     let cell = v3t_sslot(h);
     let e = v3t_snew();
     let p = v3t_s(e);
-    v3t_w(p, V3T_SE, 0, 3);
+    let w0 = v3t_r(p, V3T_SE, 0);
     v3t_w(p, V3T_SE, 16, h);
     v3t_w(p, V3T_SE, 24, a);
     v3t_aset(p, V3T_SE, 32, addr);
     v3t_cp32(p, V3T_SE, 64, slot, 32, 0);
     v3t_cp32(p, V3T_SE, 128, val, 32, 0);
     v3t_w(pa, V3T_AE, 200, wadd(v3t_r(pa, V3T_AE, 200), 1));
+    v3t_sq_put(p, V3T_SE, w0, 3, v3t_fill_stamp());
     v3t_w(v3t_sixc(cell), 8, 0, ((h >> 40) << 40) | e);
     return e;
 }
@@ -1280,6 +1384,8 @@ fn v3t_commit1(x: u64) -> u64 {
     if v3t_on[x] != 1 {
         return 1;
     }
+    // what it changes is stamped with the epoch it makes, published last
+    v3t_nst = wadd(v3t_epoch, 1);
     // forks of x first (they are off the path)
     let i = 0;
     while i < V3T_OV fuel V3T_OV {
@@ -1310,6 +1416,11 @@ fn v3t_commit1(x: u64) -> u64 {
     if v3t_tip == x {
         v3t_tip = V3T_NONE;
     }
+    v3t_epoch = v3t_nst;
+    if v3t_sepoch < v3t_epoch {
+        v3t_store_set(v3t_epoch);
+    }
+    v3t_w(v3t_hd(), V3T_HDB, 0, v3t_epoch);
     return 0;
 }
 
@@ -1322,6 +1433,7 @@ fn v3t_commit1(x: u64) -> u64 {
         let q = v3t_av(v);
         let e = v3t_r(q, V3T_AV, 8);
         let p = v3t_a(e);
+        let w0 = v3t_sq_on(p, V3T_AE);
         v3t_w(p, V3T_AE, 80, v3t_r(q, V3T_AV, 48));
         v3t_w(p, V3T_AE, 88, v3t_r(q, V3T_AV, 56));
         v3t_cp32(p, V3T_AE, 96, q, V3T_AV, 64);
@@ -1333,6 +1445,7 @@ fn v3t_commit1(x: u64) -> u64 {
                 v3t_wipe_scan(e);
             }
         }
+        v3t_sq_off(p, V3T_AE, w0, v3t_nst);
         v = v3t_r(q, V3T_AV, 24);
         n = n + 1;
     }
@@ -1353,10 +1466,16 @@ fn v3t_commit1(x: u64) -> u64 {
         if v3t_ov_nw[x] != 0 {
             w = v3t_awipe_in(a, x);
         }
+        let w0 = v3t_sq_on(p, V3T_SE);
         if w == 0 || v3t_r(q, V3T_SV, 32) > w {
             v3t_cp32(p, V3T_SE, 128, q, V3T_SV, 40);
         }
-        v3t_w(v3t_a(a), V3T_AE, 192, 0);
+        v3t_sq_off(p, V3T_SE, w0, v3t_nst);
+        // its account's storage changed: its mark and stamp with it
+        let pa = v3t_a(a);
+        let wa = v3t_sq_on(pa, V3T_AE);
+        v3t_w(pa, V3T_AE, 192, 0);
+        v3t_sq_off(pa, V3T_AE, wa, v3t_nst);
         v = v3t_r(q, V3T_SV, 24);
         n = n + 1;
     }
@@ -1385,7 +1504,9 @@ fn v3t_wipe_scan(a: u64) -> u64 {
     while i <= v3t_shw && i < V3T_SMAX fuel V3T_SMAX {
         let p = v3t_s(i);
         if (v3t_r(p, V3T_SE, 0) & 1) == 1 && v3t_r(p, V3T_SE, 24) == a {
+            let w0 = v3t_sq_on(p, V3T_SE);
             v3t_z32(p, V3T_SE, 128);
+            v3t_sq_off(p, V3T_SE, w0, v3t_nst);
         }
         i = i + 1;
     }
@@ -1562,7 +1683,7 @@ fn v3t_evict_s1(e: u64) -> u64 {
     v3t_ix_del(1, v3t_r(p, V3T_SE, 16), e);
     let pa = v3t_a(v3t_r(p, V3T_SE, 24));
     v3t_w(pa, V3T_AE, 200, wsub(v3t_r(pa, V3T_AE, 200), 1));
-    v3t_w(p, V3T_SE, 0, 0);
+    v3t_sq_put(p, V3T_SE, fl, 0, 0);
     v3t_w(p, V3T_SE, 8, v3t_sfree);
     v3t_sfree = e;
     if v3t_sn > 0 {
@@ -1583,13 +1704,262 @@ fn v3t_evict_a1(e: u64) -> u64 {
         return 0;
     }
     v3t_ix_del(0, v3t_r(p, V3T_AE, 16), e);
-    v3t_w(p, V3T_AE, 0, 0);
+    v3t_sq_put(p, V3T_AE, fl, 0, 0);
     v3t_w(p, V3T_AE, 216, v3t_afree);
     v3t_afree = e;
     if v3t_an > 0 {
         v3t_an = v3t_an - 1;
     }
     v3t_n_evict_a = wadd(v3t_n_evict_a, 1);
+    return 1;
+}
+
+// The store is about to finalize the block the next commit makes (before
+// v2_finalize): its epoch, published, runs one ahead of the table's until
+// v3t_commit1.
+fn v3t_store_ahead() -> u64 {
+    return v3t_store_set(wadd(v3t_epoch, 1));
+}
+
+fn v3t_store_set(ep: u64) -> u64 {
+    v3t_sepoch = ep;
+    return v3t_w(v3t_hd(), V3T_HDB, 8, ep);
+}
+
+// --- batched probes ------------------------------------------------------------------
+// v3t_afind_many / v3t_sfind_many: a list of keys found (never filled) in
+// groups of V3T_BG. Each group hashes its keys, loads every key's home
+// index cell, then the first word of each entry those cells name (loads
+// that do not depend on one another, so a core keeps the group's DRAM
+// misses in flight together, docs/engine/microbench.md: 16 at ~8 ns each
+// against ~115 ns for one), and only then probes each key as v3t_afind /
+// v3t_sfind does, over lines now in cache. The answers are the single
+// probes' by construction (the probes are those functions); the loads
+// before them only warm. tests/store/v3_rt.sh compares the two on every
+// key of its model.
+
+const V3T_BG = 16;
+const V3T_BMAX = 16777216;               // keys in one call at most
+var v3t_bh: [u64; 16];
+var v3t_bw: u64;                         // the warming loads' sum (kept, so no load is dropped)
+
+// Group k0..k0+m of the keys warmed: their home cells, then the entries
+// the cells name. kind 1 accounts (20-byte keys), 2 slots (52: addr20 |
+// slot32); keys of kb bytes each.
+@span(keys, kn) fn v3t_bwarm(kind: u64, keys: u64, kn: u64, kb: u64, k0: u64, m: u64) -> u64 {
+    let w = v3t_bw;
+    let k = 0;
+    while k < m && k < V3T_BG fuel V3T_BG {
+        let off = wmul(wadd(k0, k), kb);
+        if kind == 1 {
+            v3t_bh[k] = v3t_ahash(mpt_sl(keys, kn, off, 20));
+        } else {
+            let kp = mpt_sl(keys, kn, off, 52);
+            v3t_bh[k] = v3t_shash(mpt_sl(kp, 52, 0, 20), mpt_sl(kp, 52, 20, 32));
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < m && k < V3T_BG fuel V3T_BG {
+        let c = 0;
+        if kind == 1 {
+            c = v3t_r(v3t_aixc(v3t_bh[k]), 8, 0);
+        } else {
+            c = v3t_r(v3t_sixc(v3t_bh[k]), 8, 0);
+        }
+        // the cell's entry index, reused below (0: an empty cell)
+        v3t_bh[k] = c & V3T_IDX;
+        k = k + 1;
+    }
+    k = 0;
+    while k < m && k < V3T_BG fuel V3T_BG {
+        let e = v3t_bh[k];
+        if kind == 1 && e != 0 && e <= V3T_AMAX {
+            w = wadd(w, v3t_r(v3t_a(e), V3T_AE, 24));
+        }
+        if kind == 2 && e != 0 && e <= V3T_SMAX {
+            w = wadd(w, v3t_r(v3t_s(e), V3T_SE, 64));
+        }
+        k = k + 1;
+    }
+    v3t_bw = w;
+    return 0;
+}
+
+// The account entries of the kn / 20 addresses at keys (packed) into out
+// (on bytes, a word each: the entry, 0 when not resident): how many were
+// found.
+@span(keys, kn, out, on) fn v3t_afind_many(keys: u64, kn: u64, out: u64, on: u64) -> u64 {
+    let n = kn / 20;
+    if n > V3T_BMAX || on / 8 < n {
+        return v3t_halt(V3T_HALT);
+    }
+    let got = 0;
+    let k0 = 0;
+    while k0 < n fuel 18446744073709551615 {
+        let m = n - k0;
+        if m > V3T_BG {
+            m = V3T_BG;
+        }
+        v3t_bwarm(1, keys, kn, 20, k0, m);
+        let k = 0;
+        while k < m fuel V3T_BG {
+            let e = v3t_afind(mpt_sl(keys, kn, wmul(wadd(k0, k), 20), 20));
+            if v3t_canary == 6 && k == 0 {
+                e = 0;
+            }
+            v3t_w(out, on, wmul(wadd(k0, k), 8), e);
+            if e != 0 {
+                got = wadd(got, 1);
+            }
+            k = k + 1;
+        }
+        k0 = wadd(k0, m);
+    }
+    return got;
+}
+
+// The slot entries of the kn / 52 keys at keys (each addr20 | slot32)
+// into out (on bytes, a word each, 0 not resident): how many were found.
+@span(keys, kn, out, on) fn v3t_sfind_many(keys: u64, kn: u64, out: u64, on: u64) -> u64 {
+    let n = kn / 52;
+    if n > V3T_BMAX || on / 8 < n {
+        return v3t_halt(V3T_HALT);
+    }
+    let got = 0;
+    let k0 = 0;
+    while k0 < n fuel 18446744073709551615 {
+        let m = n - k0;
+        if m > V3T_BG {
+            m = V3T_BG;
+        }
+        // warm: hashes, home cells, the entries they name
+        let w = 0;
+        while w < m && w < V3T_BG fuel V3T_BG {
+            let kq = mpt_sl(keys, kn, wmul(wadd(k0, w), 52), 52);
+            v3t_bh[w] = v3t_shash(mpt_sl(kq, 52, 0, 20), mpt_sl(kq, 52, 20, 32));
+            w = w + 1;
+        }
+        w = 0;
+        while w < m && w < V3T_BG fuel V3T_BG {
+            v3t_bh[w] = v3t_r(v3t_sixc(v3t_bh[w]), 8, 0) & V3T_IDX;
+            w = w + 1;
+        }
+        w = 0;
+        while w < m && w < V3T_BG fuel V3T_BG {
+            let ew = v3t_bh[w];
+            if ew != 0 && ew <= V3T_SMAX {
+                v3t_bw = wadd(v3t_bw, v3t_r(v3t_s(ew), V3T_SE, 64));
+            }
+            w = w + 1;
+        }
+        let k = 0;
+        while k < m fuel V3T_BG {
+            let kp = mpt_sl(keys, kn, wmul(wadd(k0, k), 52), 52);
+            let e = v3t_sfind(mpt_sl(kp, 52, 0, 20), mpt_sl(kp, 52, 20, 32));
+            v3t_w(out, on, wmul(wadd(k0, k), 8), e);
+            if e != 0 {
+                got = wadd(got, 1);
+            }
+            k = k + 1;
+        }
+        k0 = wadd(k0, m);
+    }
+    return got;
+}
+
+// --- forked readers (see the top) ----------------------------------------------------
+// A process forked after v3t_init; none of these writes.
+
+// The published epoch: a view to pin.
+fn v3t_rd_epoch() -> u64 {
+    return v3t_r(v3t_hd(), V3T_HDB, 0);
+}
+
+// After the store answered a miss from a view taken after pinning ev
+// (finalized layers only): 1 when that answer is the committed value at
+// ev (no block past ev was finalized yet), else 0 (pin a newer view and
+// read again).
+fn v3t_rd_miss_ok(ev: u64) -> u64 {
+    if v3t_canary == 5 {
+        return 1;
+    }
+    if v3t_r(v3t_hd(), V3T_HDB, 8) != ev {
+        return 0;
+    }
+    return 1;
+}
+
+// The committed account addr at view ev into out (128 bytes): exists @0,
+// nonce @8, balance @16, code hash @48, cc @80, the stored storage's mark
+// @112 (0 unknown, 1 empty, 2 not). 1 found; 0 not found (read the store,
+// then v3t_rd_miss_ok); 2 the view is older than its value (pin a newer
+// one); 3 it changed under the copy (read again).
+@span(addr, 20, out, 128) fn v3t_rd_a(addr: u64, out: u64, ev: u64) -> u64 {
+    let h = v3t_ahash(addr);
+    let tag = h >> 40;
+    let i = h;
+    let n = 0;
+    while n < v3t_acap && n < V3T_AIXMAX fuel V3T_AIXMAX {
+        let c = v3t_r(v3t_aixc(i), 8, 0);
+        if c == 0 {
+            return 0;
+        }
+        let e = c & V3T_IDX;
+        if (c >> 40) == tag && e != 0 && e <= V3T_AMAX {
+            let p = v3t_a(e);
+            let w1 = v3t_r(p, V3T_AE, 0);
+            if (w1 & 1) == 1 && v3t_aeq(p, V3T_AE, 24, addr) == 1 {
+                v3t_w(out, 128, 0, v3t_r(p, V3T_AE, 80));
+                v3t_w(out, 128, 8, v3t_r(p, V3T_AE, 88));
+                v3t_cp32(out, 128, 16, p, V3T_AE, 96);
+                v3t_cp32(out, 128, 48, p, V3T_AE, 128);
+                v3t_cp32(out, 128, 80, p, V3T_AE, 160);
+                v3t_w(out, 128, 112, v3t_r(p, V3T_AE, 192));
+                return v3t_rd_end(w1, v3t_r(p, V3T_AE, 0), ev);
+            }
+        }
+        i = wadd(i, 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// The committed slot (addr, slot) at view ev into out32: as v3t_rd_a.
+@span(addr, 20, slot, 32, out32, 32) fn v3t_rd_s(addr: u64, slot: u64, out32: u64, ev: u64) -> u64 {
+    let h = v3t_shash(addr, slot);
+    let tag = h >> 40;
+    let i = h;
+    let n = 0;
+    while n < v3t_scap && n < V3T_SIXMAX fuel V3T_SIXMAX {
+        let c = v3t_r(v3t_sixc(i), 8, 0);
+        if c == 0 {
+            return 0;
+        }
+        let e = c & V3T_IDX;
+        if (c >> 40) == tag && e != 0 && e <= V3T_SMAX {
+            let p = v3t_s(e);
+            let w1 = v3t_r(p, V3T_SE, 0);
+            if (w1 & 1) == 1 && v3t_eq32(p, V3T_SE, 64, slot, 32, 0) == 1 && v3t_aeq(p, V3T_SE, 32, addr) == 1 {
+                v3t_cp32(out32, 32, 0, p, V3T_SE, 128);
+                return v3t_rd_end(w1, v3t_r(p, V3T_SE, 0), ev);
+            }
+        }
+        i = wadd(i, 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// A copy between words w1 and w2 of its entry: 1 it holds at view ev, 2
+// the view is too old, 3 it was torn.
+@total fn v3t_rd_end(w1: u64, w2: u64, ev: u64) -> u64 {
+    if v3t_canary != 4 && ((w1 & V3T_BUSY) != 0 || ((w1 ^ w2) & V3T_SQM) != 0) {
+        return 3;
+    }
+    if (w1 >> V3T_STS) > ev {
+        return 2;
+    }
     return 1;
 }
 

@@ -228,8 +228,7 @@ var st_fixp: u64;
     if st_cfg_acc > ST_CFG_MAX || st_cfg_slots > ST_CFG_MAX || st_cfg_codes > ST_CFG_MAX {
         exit(84);
     }
-    // st_pow2 of at most 2^39 is below 2^40: the mask keeps the value and
-    // bounds it for tl0c.
+    // st_pow2 of at most 2^39 is below 2^40: the mask keeps the value and bounds it for tl0c.
     st_acap = st_pow2(2 * st_cfg_acc) & ST_CAP_MASK;
     st_atab = st_fmap(8 * st_acap);
     st_aslab = st_fmap(ST_A_SIZE * st_cfg_acc + 8);
@@ -741,8 +740,8 @@ fn st_sget(a: u64, slot32: u64) -> u64 {
 }
 
 // The overlay for long-lived forks (TL_NOCOW; st_x_on below).
-const ST_XCAP = 1048576;   // cells (8 MiB, touched as used)
-const ST_XMAX = 524288;    // entries (half full at most)
+const ST_XCAP = 4194304;   // cells (32 MiB, populated after the fork)
+const ST_XMAX = 2097152;   // entries (half full at most)
 var st_nocow: u64;         // TL_NOCOW (import.tl imp_init): 1 unless 0; 2: canary, overlay entries never found
 var st_xmem: u64;
 var st_xon: u64;           // 1: new entries go in the overlay
@@ -898,6 +897,8 @@ fn st_x_on() -> u64 {
 fn st_x_fresh() -> u64 {
     if st_xon == 1 {
         syscall6(28, st_xmem, 8 * ST_XCAP, 23, 0, 0, 0);
+        syscall6(28, st_aslab, (ST_A_SIZE * st_an + 4095) / 4096 * 4096, 23, 0, 0, 0);   // and the records so far:
+        syscall6(28, st_sslab, (ST_S_SIZE * st_sn + 4095) / 4096 * 4096, 23, 0, 0, 0);   // no copy-on-write fault as journals first write them
     }
     return 0;
 }
@@ -1961,10 +1962,9 @@ fn st_unshare_slab() -> u64 {
     syscall6(3, st_sfd, 0, 0, 0, 0, 0);
     syscall6(28, st_sslab, st_slen, 14, 0, 0, 0);
     if st_nocow == 1 && st_sn > 0 {
-        // TL_NOCOW: every loaded record's page mapped now (MADV_POPULATE_READ),
-        // not one fault per 64 KiB as blocks first read them, and one page
-        // written so the mapping has its anonymous side and forks copy its
-        // page tables: the root verifier and TL_PARX workers fault none in
+        // TL_NOCOW: every loaded record's page mapped now (MADV_POPULATE_READ), not one fault per
+        // 64 KiB as blocks first read them, and one page written so the mapping has its anonymous
+        // side and forks copy its page tables: the root verifier and TL_PARX workers fault none in
         syscall6(28, st_sslab, (ST_S_SIZE * st_sn + 4095) / 4096 * 4096, 22, 0, 0, 0);
         store64(st_sslab + ST_S_NEXT, load64(st_sslab + ST_S_NEXT));
     }

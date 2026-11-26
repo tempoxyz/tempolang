@@ -11,6 +11,15 @@
 # repeats a run), then the canaries (v3t_canary 1: a slot read ignores the
 # wipe, 2: a revert keeps the versions it made, 3: eviction drops entries
 # that still have versions): each must fail at some seed of up to 40.
+# Forked readers (READER=1, the driver's 4th argument): seeds 1..SEEDS and
+# a long run again with a reader process hammering v3t_rd_a / v3t_rd_s
+# while the owner commits, evicts and reuses entries; every value it takes
+# must be the committed state at the epoch it pinned. Canaries 4 (the
+# reader ignores the seqlock) and 5 (it trusts a miss the store answered
+# from a view past its epoch) must fail with a reader too. Batched probes
+# (v3t_afind_many / v3t_sfind_many) of every key and some absent ones equal
+# the single probes at every full check; canary 6 (a group's first key
+# lost) must fail.
 # Usage: sh tests/store/v3_rt.sh [SEEDS] [STEPS]
 # ONE="SEED STEPS [CANARY]": that run alone.
 set -u
@@ -63,11 +72,35 @@ while [ $i -lt 32 ]; do
     i=$((i + 1))
 done
 echo "v3_rt: rotating seeds from $base"
+# forked readers: one SEED STEPS NOTE with READER 1
+rone() {
+    out=$(run "$T/v3_rt_dst" "$1" "$2" 0 1 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    rl=$(echo "$out" | grep '^rd reads=' | tail -n 1)
+    runs=$((runs + 1))
+    case "$last" in
+        *" fail=0") [ $rc -eq 0 ] && case "$rl" in "rd reads="[1-9]*) return 0 ;; esac ;;
+    esac
+    echo "v3_rt FAIL reader seed $1 steps $2 rc=$rc: $last / $rl"
+    echo "$out" | grep '^rd fail' | head -n 3
+    fail=1
+    return 1
+}
+s=1
+while [ $s -le $SEEDS ]; do
+    rone $s $STEPS
+    s=$((s + 1))
+done
+rone 103 $((STEPS * 20))
+rone $base $STEPS
+echo "v3_rt: reader: $rl"
 [ $fail -eq 0 ] && echo "v3_rt: runs=$runs ok"
-for c in 1 2 3; do
+for c in 1 2 3 4 5 6; do
     s=1; caught=0
+    rd=0
+    [ $c -ge 4 ] && rd=1
     while [ $s -le 40 ] && [ $caught = 0 ]; do
-        out=$(run "$T/v3_rt_dst" $s $STEPS $c 2>&1); rc=$?
+        out=$(run "$T/v3_rt_dst" $s $STEPS $c $rd 2>&1); rc=$?
         case "$out" in *" fail=0") [ $rc -eq 0 ] || caught=$s ;; *) caught=$s ;; esac
         s=$((s + 1))
     done
