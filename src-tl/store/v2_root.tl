@@ -3314,6 +3314,64 @@ fn v2r_sl_reset() -> u64 {
     return 0;
 }
 
+// --- the last root, for slow ones (v2r_sl_last) ---
+// After every root, what it was: 0 notes read since the root before, 1
+// hits, 2 misses with no plan, 3 misses for another leaf count, 4 not built
+// yet, 5 other leaves, 6 ns waiting for ahead rounds, 7 ns in v2r_roots, 8
+// ns planning since the root before, 9 roots this process made, 10 1 when
+// it could not reuse (the epoch moved or none was set), 11 ahead jobs
+// planned since the root before.
+var v2r_sllast: [u64; 12];
+var v2r_slprev: [u64; 12];
+var v2r_slroots: u64;
+
+fn v2r_sl_mark() -> u64 {
+    let c0 = v2r_slnotes;
+    let c1 = v2r_ahhits;
+    let c2 = v2r_mw[0];
+    let c3 = v2r_mw[1];
+    let c4 = v2r_mw[2];
+    let c5 = v2r_mw[3];
+    let c6 = v2r_ahwns;
+    let c7 = v2r_trt;
+    let c8 = v2r_ahns;
+    let c11 = v2r_ahjobs;
+    v2r_sllast[0] = wsub(c0, v2r_slprev[0]);
+    v2r_sllast[1] = wsub(c1, v2r_slprev[1]);
+    v2r_sllast[2] = wsub(c2, v2r_slprev[2]);
+    v2r_sllast[3] = wsub(c3, v2r_slprev[3]);
+    v2r_sllast[4] = wsub(c4, v2r_slprev[4]);
+    v2r_sllast[5] = wsub(c5, v2r_slprev[5]);
+    v2r_sllast[6] = wsub(c6, v2r_slprev[6]);
+    v2r_sllast[7] = wsub(c7, v2r_slprev[7]);
+    v2r_sllast[8] = wsub(c8, v2r_slprev[8]);
+    v2r_slroots = wadd(v2r_slroots, 1);
+    v2r_sllast[9] = v2r_slroots;
+    v2r_sllast[10] = 1;
+    if v2r_ahuse == 1 {
+        v2r_sllast[10] = 0;
+    }
+    v2r_sllast[11] = wsub(c11, v2r_slprev[11]);
+    v2r_slprev[0] = c0;
+    v2r_slprev[1] = c1;
+    v2r_slprev[2] = c2;
+    v2r_slprev[3] = c3;
+    v2r_slprev[4] = c4;
+    v2r_slprev[5] = c5;
+    v2r_slprev[6] = c6;
+    v2r_slprev[7] = c7;
+    v2r_slprev[8] = c8;
+    v2r_slprev[11] = c11;
+    return 0;
+}
+
+@total fn v2r_sl_last(i: u64) -> u64 {
+    if i < 12 {
+        return v2r_sllast[i];
+    }
+    return 0;
+}
+
 // Counters: entries dropped on a full ring (0), drains (1), notes read
 // (2), the highest block read (3), the rings' backlog (4), posts refused
 // by a process that writes no ring (5), entries the build child posted to
@@ -3583,6 +3641,7 @@ fn v2r_fix_all(acct: u64) -> u64 {
     let t0 = v2r_ns();
     let rc = v2r_roots1(out);
     v2r_trt = wadd(v2r_trt, wsub(v2r_ns(), t0));
+    v2r_sl_mark();
     return rc;
 }
 
