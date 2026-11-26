@@ -13,6 +13,8 @@
 //     commit (the store's root after it in disk mode).
 //   [pipe]: 1 runs the pipeline phase as the pipelined validator does
 //     (pp_st_defer, pp_st_attach, pp_st_drop: d_pipe_phase below).
+//   [nokill]: 1 destroys nothing in the random phase either (a datadir
+//     without slot preimages cannot destroy a stored account with storage).
 // Same summary line and exit status as node_state_full.
 const IF_OK = 0;
 const IF_UNAVAILABLE = 1;
@@ -481,6 +483,7 @@ fn main() -> u64 {
     d_full = d_arg_num(4, 16);
     d_print = d_arg_num(6, 0);
     d_pipe = d_arg_num(7, 0);
+    d_nokill = d_arg_num(8, 0);
     d_gs = arena_alloc(52 * D_NGS);
     d_lasta = arena_alloc(32);
     prestate_reset();

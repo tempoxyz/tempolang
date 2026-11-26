@@ -1,0 +1,14 @@
+# W3 (w3/store): v2_keep_attach (store/v2_wal.tl) wrote the waiting
+# layer's rooted account entries in place, while the split mempool process
+# (TL_SPLITVAL, a forked reader: node/state_disk2_rd.tl) may read them
+# through the shared layer arena; store/v2.tl's v2_sa_ar zeroes each record
+# before it writes it, so a read in between took an account with no
+# balance, nonce or storage root. The attach now writes them to a new place
+# and names it with one store. Writing in place again makes v2_dst mode p
+# fail its check that the entries a reader may read are untouched.
+class=stale-read
+fix="w3/store (fix: the attach writes the rooted entries elsewhere, then flips)"
+file=store/v2_wal.tl
+edit='s/    if v2k_canary != 4 \{\n        let nb = v2l_bump/    if v2k_canary == 4 {\n        let nb = v2l_bump/'
+test='ONE="p 1 120 2 0" sh tests/store/v2_dst.sh'
+want='v2_dst p 1 120 2 0: '

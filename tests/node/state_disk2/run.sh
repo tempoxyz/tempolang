@@ -33,7 +33,15 @@
 # alike, the sealer made most roots, and at least 30 of the 48 blocks
 # finalized from their kept layers; with TL_PIPE unset disk2 refuses every
 # deferral and the lines are alike too; a pipelined run killed (SIGKILL)
-# and reopened starts at a commit. PIPE_ONLY=1: only these.
+# and reopened starts at a commit. With a 1 MiB record budget the
+# pipelined runs empty the tables at commits with the pending block above
+# them, keeping what the kept layers, overlays and lists name
+# (node/state_disk2_ev.tl sd2e_evict_pinned): every R and C line alike. On
+# a datadir without slot preimages, with no destroys (they need raw slot
+# keys), the pipelined run under that budget matches full mode: every
+# storage check (EIP-7610) is answered from the store, the waiting layer's
+# accounts (storage root unknown until the attach) and those the pins did
+# not keep among them. PIPE_ONLY=1: only these.
 # Usage: bash tests/node/state_disk2/run.sh [seeds (default 4)] [steps (default 400)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -90,6 +98,25 @@ pipe_runs() {
   "$W/s2" "$STEPS" 1 0 16 "$W/p.v2" 1 1 < "$W/g.lines" > "$W/pn.out" 2>&1 || rp=$?
   "$W/sf" "$STEPS" 1 0 16 "$W/a.kv" 1 1 < "$W/g.lines" > "$W/pf.out" || :
   if [ "$rp" = 0 ] && ! grep -q '^Q [0-9]* [^3]' "$W/pn.out"; then cmp_runs "pipe off" "$W/pf.out" "$W/pn.out"; else bad "pipe off: exit $rp"; fi
+  for s in 1 2; do
+    cp --sparse=always "$W/a.v2" "$W/pe.v2"; rm -f "$W/pe.v2.wal"
+    rf=0; re=0
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 1 < "$W/g.lines" > "$W/pf.out" || rf=$?
+    TL_PIPE=1 TL_V2_CACHE_MIB=1 "$W/s2" "$STEPS" "$s" 0 16 "$W/pe.v2" 1 1 < "$W/g.lines" > "$W/pe.out" 2>&1 || re=$?
+    np=$(grep -c '^state_disk2: pinned, kept ' "$W/pe.out" || :)
+    if [ "$rf/$re" = 0/0 ] && [ "$np" -ge 1 ]; then cmp_runs "pipe evict seed $s ($np evictions with pins)" "$W/pf.out" "$W/pe.out"
+    else bad "pipe evict seed $s: exit full=$rf disk2=$re, $np evictions with pins: $(grep -v '^[GRCKPQ] ' "$W/pe.out" | tail -2 | tr '\n' ' ')"; fi
+  done
+  for s in 1 2; do
+    cp --sparse=always "$W/n.v2" "$W/pc.v2"; rm -f "$W/pc.v2.wal"
+    rf=0; rn=0
+    # no destroys (argument 8): every storage check answered without raw keys
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 1 1 < "$W/g.lines" > "$W/pf.out" || rf=$?
+    TL_PIPE=1 TL_V2_CACHE_MIB=1 "$W/s2" "$STEPS" "$s" 0 16 "$W/pc.v2" 1 1 1 < "$W/g.lines" > "$W/pc.out" 2>&1 || rn=$?
+    np=$(grep -c '^state_disk2: pinned, kept ' "$W/pc.out" || :)
+    if [ "$rf/$rn" = 0/0 ]; then cmp_runs "pipe no preimages seed $s ($np evictions with pins)" "$W/pf.out" "$W/pc.out"
+    else bad "pipe no preimages seed $s: exit full=$rf disk2=$rn: $(grep '^state_disk2: a' "$W/pc.out" | head -1)"; fi
+  done
   for ms in 300 900; do
     cp --sparse=always "$W/a.v2" "$W/pk.v2"; rm -f "$W/pk.v2.wal"
     TL_PIPE=1 "$W/s2" "$STEPS" 2 0 16 "$W/pk.v2" 1 1 < "$W/g.lines" > /dev/null 2>&1 & kp=$!

@@ -39,7 +39,8 @@
 # restaged from it) before or after the finalizations and merges that
 # follow, some exports refused, and attached; every root against mpt_mem,
 # reads and storage roots through the waiting layer; canary 41 (the waiting
-# layer rooted with it in view) runs in p.
+# layer rooted with it in view) and 42 (attach rewrites the account entries
+# a forked reader may read, in place) run in p.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -147,7 +148,7 @@ while [ $o -le 64 ]; do
     o=$((o + 1))
 done
 echo "v2_dst every-op runs=$swept"
-for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41; do
+for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42; do
     m=c
     [ $c -gt 10 ] && m=C
     [ $c -gt 16 ] && m=U
@@ -155,6 +156,7 @@ for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41; do
     [ $c -gt 20 ] && m=D
     [ $c = 40 ] && m=u
     [ $c = 41 ] && m=p
+    [ $c = 42 ] && m=p
     s=1; caught=0
     while [ $s -le 40 ] && [ $caught = 0 ]; do
         last=$(run "$T/v2_dst" $m $s 120 2 0 $c 2>&1 | tail -n 1)

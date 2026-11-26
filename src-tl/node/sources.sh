@@ -129,7 +129,10 @@ if [ "${STATE_FILES:-}" = disk2 ]; then SF_DISK=2; STATE_FILES=full; fi
 # record table store/v3_rt.tl and datadir v2; docs/engine/disk3.md): its
 # own bk_state_*, roots and overlays, so neither store/state.tl,
 # node/state_full.tl nor store/mpt_mem.tl. Its files link only into disk3
-# builds.
+# builds: with them the cold-read prefetch (store/uring.tl and
+# v2_file_batch.tl's batched page reads, store/v3_pf.tl, the key derivation
+# node/state_disk3_pf.tl and the backend side node/state_disk3_pfb.tl; the
+# transaction fields, node/state_disk3_pftx.tl, link with the handler).
 if [ "${STATE_FILES:-}" = disk3 ]; then
   SF_DISK=3
   SD3=$(mktemp -d)
@@ -138,7 +141,7 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
   else
     echo 'fn sf_exec_full() -> u64 { return 0; }' > "$SD3/sf_exec.tl"
   fi
-  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/v3_rt.tl $T/r3_sys.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3.tl $S/node/state_disk3_r3.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
+  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/v3_rt.tl $T/r3_sys.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
 fi
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"
@@ -147,6 +150,15 @@ if [ "${STATE_FILES:-}" = full ]; then
   # st_begin_one, and its bk_state_commit files the block's records (for
   # older-block proofs) around st_commit_one.
   STATE_FILES="$STATE_FILES $S/node/state_full.tl"
+  # STATE_FILES=disk2 answers bk_state_has_storage itself (node/state_disk2.tl:
+  # a storage check needs no raw slot keys, so a datadir without slot
+  # preimages answers it from the store); state_full.tl's walk is linked as
+  # sf_has_storage_tab in a staged copy. Other builds link state_full.tl as is.
+  if [ "$SF_DISK" = 2 ]; then
+    HS=$(mktemp -d)
+    sed 's/^fn bk_state_has_storage(/fn sf_has_storage_tab(/' "$S/node/state_full.tl" > "$HS/state_full.tl"
+    STATE_FILES="$T/mpt_mem.tl $T/state.tl $HS/state_full.tl"
+  fi
   # sb_store_load (the node input's F line of a file that is no
   # state-bloat dump): node/store_load.tl over the disk engine (store/eng.tl
   # over kv.tl and trie_db.tl, on a file: store/eng_file.tl) only with
@@ -193,6 +205,15 @@ if [ "$SF_DISK" = 2 ] || [ "$SF_DISK" = 3 ]; then
 fi
 # handler.tl and pc*.tl run on tl-exec, so a stub-exec build leaves them out.
 if [ -z "${HANDLER_FILES+x}" ] && [ -f "$S/node/handler.tl" ] && [ -f "$X/node_adapter.tl" ]; then HANDLER_FILES="$S/node/handler.tl $S/node/handler_key.tl $S/node/handler_fee.tl $S/node/handler_par.tl $S/node/handler_par_tail.tl"; fi
+# disk3's prefetch reads transaction fields as the handler does
+# (node/state_disk3_pftx.tl); without the handler, node/state_disk3_pfb.tl
+# derives nothing from them (node/state_disk3_pfstub.tl).
+if [ "$SF_DISK" = 3 ]; then
+  case " ${HANDLER_FILES:-} " in
+    *"/handler.tl "*) HANDLER_FILES="$HANDLER_FILES $S/node/state_disk3_pftx.tl";;
+    *) HANDLER_FILES="${HANDLER_FILES:-} $S/node/state_disk3_pfstub.tl";;
+  esac
+fi
 # The T15 boundary DKG check (node/dkg.tl) needs ed25519 and the BLS12-381
 # files exec links; without them node/dkg_stub.tl answers unavailable.
 DKG="$S/node/dkg_stub.tl"

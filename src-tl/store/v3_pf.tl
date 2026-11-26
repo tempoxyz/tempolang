@@ -26,7 +26,11 @@
 // warms the OS page cache. v3p_warm 1 puts the pages it read into v2's
 // cache as v2_pget would.
 //
-// API: v3p_reset(); v3p_acct(addr20) / v3p_slot(addr20, slot32): the
+// store/v3_r3p.tl (r3's provider) shares the prefix and links into the same
+// builds: this file's v3p_nk, v3p_slotk, v3p_rdpages, v3p_pfstat and
+// v3p_pfcanary are named apart from its v3p_n, v3p_slot, v3p_read,
+// v3p_stat and v3p_canary.
+// API: v3p_reset(); v3p_acct(addr20) / v3p_slotk(addr20, slot32): the
 // key's index (V3P_NONE when the batch is full); v3p_run(): the pages read
 // from the device; then per index v3p_out_acct(i, dst136) (v2_account's
 // contract: 1 and dst, or 0 and dst untouched), v3p_out_slot(i, out32)
@@ -81,12 +85,12 @@ var v3p_ms: u64;                  // V3P_MB: message addresses
 var v3p_ml: u64;                  // V3P_MB: lengths
 var v3p_md: u64;                  // V3P_MB: digest addresses
 var v3p_dec: u64;                 // V3P_DECB
-@capacity(16384, drop) var v3p_n: u64;
+@capacity(16384, drop) var v3p_nk: u64;
 @capacity(16384, fatal) var v3p_np: u64;
 var v3p_decs: u64;                // page slot + 1 whose records v3p_dec holds
 var v3p_warm: u64;                // 1: pages read go into v2's page cache too
 var v3p_nopc: u64;                // 1: never take a page from v2's page cache
-var v3p_canary: u64;              // tests/store/v3_pf.sh: 1 the layers ignored, 2 a layer's wipe ignored; the side table's: 3 pops not noted, 4 wipes not noted, 5 the rule not applied, 6 the seqlock not checked
+var v3p_pfcanary: u64;              // tests/store/v3_pf.sh: 1 the layers ignored, 2 a layer's wipe ignored; the side table's: 3 pops not noted, 4 wipes not noted, 5 the rule not applied, 6 the seqlock not checked
 var v3p_batches: u64;
 var v3p_keys: u64;
 var v3p_layer: u64;               // keys a layer answered
@@ -150,7 +154,7 @@ var v3p_short: u64;               // pages the device could not read whole
 }
 
 fn v3p_count() -> u64 {
-    return v3p_n;
+    return v3p_nk;
 }
 
 fn v3p_kind(i: u64) -> u64 {
@@ -205,7 +209,7 @@ fn v3p_reset() -> u64 {
         }
         j = j + 1;
     }
-    v3p_n = 0;
+    v3p_nk = 0;
     v3p_np = 0;
     v3p_decs = 0;
     return 0;
@@ -213,11 +217,11 @@ fn v3p_reset() -> u64 {
 
 fn v3p_add(kind: u64) -> u64 {
     v3p_init();
-    if v3p_n >= V3P_CAP {
+    if v3p_nk >= V3P_CAP {
         return V3P_NONE;
     }
-    let i = v3p_n;
-    v3p_n = v3p_n + 1;
+    let i = v3p_nk;
+    v3p_nk = v3p_nk + 1;
     let e = v3p_kp(i);
     pf_zero(e, V3P_KE);
     pf_w64(e, V3P_KE, 0, kind);
@@ -235,7 +239,7 @@ fn v3p_add(kind: u64) -> u64 {
 }
 
 // Slot (addr, slot) into the batch: its index, or V3P_NONE when it is full.
-@span(addr, 20, slot, 32) fn v3p_slot(addr: u64, slot: u64) -> u64 {
+@span(addr, 20, slot, 32) fn v3p_slotk(addr: u64, slot: u64) -> u64 {
     let i = v3p_add(V3P_SLOT);
     if i == V3P_NONE {
         return V3P_NONE;
@@ -253,7 +257,7 @@ fn v3p_hash() -> u64 {
     }
     let m = 0;
     let i = 0;
-    while i < v3p_n && i < V3P_CAP fuel V3P_CAP {
+    while i < v3p_nk && i < V3P_CAP fuel V3P_CAP {
         let e = v3p_kp(i);
         if m > V3P_MCAP - 2 {
             return v3p_halt(V3P_HALT);
@@ -341,7 +345,7 @@ fn v3p_resolve(i: u64) -> u64 {
     }
     let hk = mpt_sl(e, V3P_KE, 96, 32);
     if pf_r64(e, V3P_KE, 0) == V3P_ACCT {
-        if v2l_on() == 1 && v3p_canary != 1 {
+        if v2l_on() == 1 && v3p_pfcanary != 1 {
             let f = v2l_acct(hk);
             if f == 1 {
                 v2_ar_out(mpt_sl(bufaddr(v2_rec), 256, 0, PF_AR), mpt_sl(e, V3P_KE, 160, 136));
@@ -363,7 +367,7 @@ fn v3p_resolve(i: u64) -> u64 {
     }
     let hs = mpt_sl(e, V3P_KE, 128, 32);
     let val = mpt_sl(e, V3P_KE, 160, 32);
-    if v2l_on() == 1 && v3p_canary != 1 && v2l_slot(hk, hs, val) == 1 && (v3p_canary != 2 || v2_z32(val) == 0) {
+    if v2l_on() == 1 && v3p_pfcanary != 1 && v2l_slot(hk, hs, val) == 1 && (v3p_pfcanary != 2 || v2_z32(val) == 0) {
         pf_w64(e, V3P_KE, 8, V3P_LAYER | (1 - v2_z32(val)));
         v3p_layer = wadd(v3p_layer, 1);
         return 0;
@@ -382,7 +386,7 @@ fn v3p_resolve(i: u64) -> u64 {
 
 // 3. The batch's pages: from v2's page cache when it holds them, the rest
 // in one device batch (offsets and area slots 0..m), then 4. each checked.
-fn v3p_read() -> u64 {
+fn v3p_rdpages() -> u64 {
     let np = v3p_np;
     if np > V3P_PCAP || v3p_offs == 0 || v3p_area == 0 {
         return v3p_halt(V3P_HALT);
@@ -555,19 +559,19 @@ fn v3p_finish(i: u64) -> u64 {
 fn v3p_run() -> u64 {
     v3p_init();
     v3p_batches = wadd(v3p_batches, 1);
-    v3p_keys = wadd(v3p_keys, v3p_n);
+    v3p_keys = wadd(v3p_keys, v3p_nk);
     v3p_hash();
     let i = 0;
-    while i < v3p_n && i < V3P_CAP fuel V3P_CAP {
+    while i < v3p_nk && i < V3P_CAP fuel V3P_CAP {
         v3p_resolve(i);
         i = i + 1;
     }
     let m = 0;
     if v3p_np > 0 {
-        m = v3p_read();
+        m = v3p_rdpages();
     }
     i = 0;
-    while i < v3p_n && i < V3P_CAP fuel V3P_CAP {
+    while i < v3p_nk && i < V3P_CAP fuel V3P_CAP {
         v3p_finish(i);
         i = i + 1;
     }
@@ -594,7 +598,7 @@ fn v3p_run() -> u64 {
     return 1;
 }
 
-@total fn v3p_stat(k: u64) -> u64 {
+@total fn v3p_pfstat(k: u64) -> u64 {
     if k == 0 {
         return v3p_batches;
     }
@@ -802,7 +806,7 @@ fn v3p_note_layer(l: u64, id: V3pHz) -> u64 {
         let e = v2l_ae(l, i);
         let hk = mpt_sl(e, V2L_AE, 0, 32);
         v3p_lw_max(0, v3p_kh(V3P_ACCT, hk, z), id);
-        if v3p_canary != 4 && (pf_r64(e, V2L_AE, 208) & V2_OP_WIPE) != 0 {
+        if v3p_pfcanary != 4 && (pf_r64(e, V2L_AE, 208) & V2_OP_WIPE) != 0 {
             v3p_lw_max(1, v2_k8(hk), id);
         }
         v3p_s_notes = wadd(v3p_s_notes, 1);
@@ -838,7 +842,7 @@ fn v3p_note_staged() -> u64 {
         let a = v2_sap(i);
         let hk = mpt_sl(a, V2_SAE, 32, 32);
         v3p_lw_max(0, v3p_kh(V3P_ACCT, hk, z), id);
-        if v3p_canary != 4 && (pf_r64(a, V2_SAE, 64) & V2_OP_WIPE) != 0 {
+        if v3p_pfcanary != 4 && (pf_r64(a, V2_SAE, 64) & V2_OP_WIPE) != 0 {
             v3p_lw_max(1, v2_k8(hk), id);
         }
         v3p_s_notes = wadd(v3p_s_notes, 1);
@@ -859,7 +863,7 @@ fn v3p_note_staged() -> u64 {
 // The validator, before it pops its top layer: its keys noted at a fresh
 // horizon (v2l_next + 1), above every one a view can hold.
 fn v3p_note_pop() -> u64 {
-    if v3p_sready == 0 || v2l_n == 0 || v3p_canary == 3 {
+    if v3p_sready == 0 || v2l_n == 0 || v3p_pfcanary == 3 {
         return 0;
     }
     return v3p_note_layer(v2l_n - 1, v3p_hz(v2l_next, 0));
@@ -868,7 +872,7 @@ fn v3p_note_pop() -> u64 {
 // The validator, before it drops every unfinalized layer (v2_unfin_drop):
 // each noted as a pop.
 fn v3p_note_unfin() -> u64 {
-    if v3p_sready == 0 || v3p_canary == 3 {
+    if v3p_sready == 0 || v3p_pfcanary == 3 {
         return 0;
     }
     let l = v2l_fin;
@@ -896,7 +900,7 @@ fn v3p_side_put(e0: u64, t: V3pHz) -> u64 {
         return 0;
     }
     let i = 0;
-    while i < v3p_n && i < V3P_CAP fuel V3P_CAP {
+    while i < v3p_nk && i < V3P_CAP fuel V3P_CAP {
         let st = v3p_status(i);
         if st & (V3P_BAD | V3P_NOSTORE) == 0 {
             v3p_side_put1(v3p_kind(i), v3p_hkp(i), v3p_hsp(i), st & V3P_PRESENT, v3p_valp(i), e0, t);
@@ -940,7 +944,7 @@ fn v3p_side_put(e0: u64, t: V3pHz) -> u64 {
         v3p_s_miss = wadd(v3p_s_miss, 1);
         return 0;
     }
-    if ((q0 & 1) == 1 || q0 != q1) && v3p_canary != 6 {
+    if ((q0 & 1) == 1 || q0 != q1) && v3p_pfcanary != 6 {
         v3p_s_torn = wadd(v3p_s_torn, 1);
         return 0;
     }
@@ -954,7 +958,7 @@ fn v3p_side_put(e0: u64, t: V3pHz) -> u64 {
     }
     let t = pf_r64(b, 256, 24);
     let ok = 1;
-    if v3p_canary != 5 {
+    if v3p_pfcanary != 5 {
         if v3p_lw_get(0, h) > t {
             ok = 0;
         }

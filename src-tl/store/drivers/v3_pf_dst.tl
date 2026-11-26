@@ -17,7 +17,7 @@
 // v2_slot's at that moment (existence and bytes). PATH 0 is the
 // simulated device (store/v2_sim_batch.tl: page by page); else a datadir
 // file (store/v2_file_batch.tl: io_uring, or pread with URING 0).
-// ARG 8: a store/v3_pf.tl canary (v3p_canary), which must make it fail.
+// ARG 8: a store/v3_pf.tl canary (v3p_pfcanary), which must make it fail.
 // The last line: "v3_pf_dst seed= blocks= checks= keys= layer= pages=
 // shared= pchits= ios= bad= kept= pops= ring= urpreads= fail=" (ring: 1
 // the io_uring ring was up, 2 pread only), exit status 0 when fail=0.
@@ -280,13 +280,13 @@ fn pd_check(n: u64) -> u64 {
             pd_rand32(unk, 12);
             r = v3p_acct(mpt_sl(unk, 32, 12, 20));
         } else if w < 9 {
-            r = v3p_slot(pd_ap(a), pd_sp(s));
+            r = v3p_slotk(pd_ap(a), pd_sp(s));
         } else {
             pd_rand32(unk, 0);
             if pd_below(2) == 0 {
-                r = v3p_slot(pd_ap(a), unk);
+                r = v3p_slotk(pd_ap(a), unk);
             } else {
-                r = v3p_slot(mpt_sl(unk, 32, 12, 20), pd_sp(s));
+                r = v3p_slotk(mpt_sl(unk, 32, 12, 20), pd_sp(s));
             }
         }
         pd_ok(r != V3P_NONE, 10);
@@ -379,6 +379,7 @@ fn pd_reopen() -> u64 {
         v2w_drop();
     }
     pd_ok(v2w_open(bufaddr(pd_path)) == 0, 41);
+    v2d_batch_open();
     v3p_open_epoch();
     return 0;
 }
@@ -447,7 +448,7 @@ fn pd_torn(n: u64) -> u64 {
     put(32);
     put_num(v3p_sstat(3));
     put(10);
-    if v3p_canary != 6 {
+    if v3p_pfcanary != 6 {
         pd_ok(v3p_sstat(1) > 0, 62);
     }
     pd_word(17);
@@ -467,7 +468,7 @@ fn main() -> u64 {
     let pre = pd_arg(4, 1);
     let uring = pd_arg(6, 1);
     let kept = pd_arg(7, 1);
-    v3p_canary = pd_arg(8, 0);
+    v3p_pfcanary = pd_arg(8, 0);
     if pd_arg(9, 0) == 1 {
         pd_rng = wadd(seed, 77);
         return pd_torn(blocks);
@@ -513,6 +514,7 @@ fn main() -> u64 {
     }
     v3p_side_init();
     pd_ok(v2w_create(bufaddr(pd_path), pre) == 0, 30);
+    v2d_batch_open();
     v3p_open_epoch();
     let root = bufaddr(pd_root);
     let b = 1;
@@ -564,6 +566,7 @@ fn main() -> u64 {
     pd_check(500);
     pd_ok(v2w_close() == 0, 42);
     pd_ok(v2w_open(bufaddr(pd_path)) == 0, 43);
+    v2d_batch_open();
     v3p_open_epoch();
     pd_check(2000);
     v2w_close();
@@ -574,19 +577,19 @@ fn main() -> u64 {
     pd_word(2);
     put_num(pd_checks);
     pd_word(3);
-    put_num(v3p_stat(1));
+    put_num(v3p_pfstat(1));
     pd_word(4);
-    put_num(v3p_stat(2));
+    put_num(v3p_pfstat(2));
     pd_word(5);
-    put_num(v3p_stat(3));
+    put_num(v3p_pfstat(3));
     pd_word(6);
-    put_num(v3p_stat(4));
+    put_num(v3p_pfstat(4));
     pd_word(7);
-    put_num(v3p_stat(5));
+    put_num(v3p_pfstat(5));
     pd_word(8);
-    put_num(v3p_stat(6));
+    put_num(v3p_pfstat(6));
     pd_word(9);
-    put_num(v3p_stat(7));
+    put_num(v3p_pfstat(7));
     pd_word(10);
     put_num(pd_kept);
     pd_word(11);

@@ -1266,13 +1266,16 @@ var v2k_imports: u64;
 var v2k_refused: u64;
 var v2k_xk: u64;                  // 1 (tests): every keep goes through an export and an import
 var v2k_canary: u64;              // 1 (tests, v2_dst canary 40): the import drops the accounts' rooted fields;
-                                  // 2 (canary 41): v2_root_waiting roots the waiting layer with it in view
+                                  // 2 (canary 41): v2_root_waiting roots the waiting layer with it in view;
+                                  // 4 (canary 42): attach rewrites the waiting layer's entries in place
 var v2k_s: [u8; 80];              // a summary being imported
 var v2k_why: [u64; 6];            // imports refused by reason (v2k_stat 3..8, v2k_refuse)
 
 // An import refused: 1 not an export of this block (magic, block), 2 the
 // staged accounts' or summaries' counts, 3 an account this staging lacks,
-// 4 a summary's trie or its owner differs (or out of range), 5 cut short.
+// 4 a summary's trie or its owner differs (or out of range), 5 cut short;
+// 0 an attach with no room in the layer arena for the waiting layer's
+// rooted account entries while a reader pins a view (v2_keep_attach).
 @total fn v2k_refuse(r: u64) -> u64 {
     v2k_refused = wadd(v2k_refused, 1);
     if r < 6 {
@@ -1502,6 +1505,7 @@ var v2k_defers: u64;
 var v2k_attaches: u64;
 var v2k_selfroots: u64;            // waiting layers rooted here (v2_root_waiting)
 var v2k_tsa: [u8; 256];           // a staged account rebuilt for a layer entry (v2_sa_ar)
+var v2k_flips: u64;               // attaches that wrote the rooted entries to a new place
 
 // 1 while a kept layer waits for its root.
 @total fn v2_keep_waiting() -> u64 {
@@ -1654,6 +1658,36 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
         }
         j = j + 1;
     }
+    // the rooted account entries go to a new place in the layer arena
+    // (after the layer's own bytes, so the ring keeps them as long as it
+    // keeps the layer), the old ones copied there first; the layer then
+    // names it with one aligned 8-byte store (below), after every byte of
+    // the new entries (x86 keeps stores in order), so a forked reader
+    // reading the layer meanwhile (node/state_disk2_rd.tl: the split
+    // mempool process; store/v2_delta.tl's v2l_acct takes an entry's
+    // address once and copies it whole) sees an old entry whole or a new
+    // one whole, never a mix of the unrooted and rooted fields (in place,
+    // store/v2.tl's v2_sa_ar zeroes the record before it writes it). With
+    // no room and no reader pinning a view, in place; with readers,
+    // refused (nothing changed: the caller halts rather than tear a read)
+    let aold = pf_r64(v2l_tp(l), V2L_TE, 32);
+    let anew = aold;
+    if v2k_canary != 4 {
+        let nb = v2l_bump(wmul(na, V2L_AE));
+        if nb != V2_NONE {
+            anew = nb;
+        } else if v2l_minpin() != V2_NONE {
+            v2k_refuse(0);
+            return 9;
+        }
+    }
+    if anew != aold {
+        let c = 0;
+        while c < na && c < V2_SACAP fuel V2_SACAP {
+            rlp_copy_from(v2l_at(wadd(anew, wmul(c, V2L_AE)), V2L_AE), V2L_AE, 0, v2l_at(wadd(aold, wmul(c, V2L_AE)), V2L_AE), V2L_AE, 0, V2L_AE);
+            c = c + 1;
+        }
+    }
     // the summaries, recorded above the layer's (empty) segment
     v2_undo_on = 1;
     let s = bufaddr(v2k_s);
@@ -1688,7 +1722,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
         if li == V2_NONE {
             return v2_halt(V2_HALT + 30);
         }
-        let ae = v2l_ae(l, li);
+        let ae = v2l_at(wadd(anew, wmul(li, V2L_AE)), V2L_AE);
         pf_zero(ts, 256);
         rlp_copy_from(ts, 256, 0, ae, V2L_AE, 176, 20);
         rlp_copy_from(ts, 256, 32, w, V2K_AE, 0, 32);
@@ -1696,6 +1730,11 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
         v2_sa_ar(ts, mpt_sl(ae, V2L_AE, 0, PF_AR));
         o = o + V2K_AE;
         q = q + 1;
+    }
+    if anew != aold {
+        pf_w64(v2l_tp(l), V2L_TE, 32, anew);
+        pf_w64(v2l_tp(l), V2L_TE, 72, v2l_hw_now());
+        v2k_flips = wadd(v2k_flips, 1);
     }
     rlp_copy_from(v2l_tp(l), V2L_TE, 96, p, V2K_HALF, 32, 32);
     v2k_dfr = 0;
@@ -1992,6 +2031,9 @@ fn v2k_xattach() -> u64 {
     }
     if i == 10 {
         return v2k_selfroots;
+    }
+    if i == 11 {
+        return v2k_flips;
     }
     if i >= 3 && i < 9 {
         return v2k_why[i - 3];

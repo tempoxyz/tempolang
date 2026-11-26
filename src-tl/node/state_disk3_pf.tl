@@ -3,7 +3,7 @@
 // v3k_. Admission (or the block's start) hands each decoded transaction's
 // fields to v3k_tx and v3k_call, and the expiring-nonce hash to
 // v3k_expiring; the keys collect in v3k's list (deduplicated), each an
-// account (addr) or a slot (addr, slot), for v3p_acct / v3p_slot.
+// account (addr) or a slot (addr, slot), for v3p_acct / v3p_slotk.
 // A shape it does not know adds nothing (a key it misses is read at
 // execution, as before). Slot layouts (from the precompiles' storage, as
 // node/pc_lg_tip20_core.tl, pc_lg_tip403_registry.tl and pc_lg_nonce.tl
@@ -19,9 +19,11 @@
 // executor makes building blocks of TIP-20 transfers (txgen's tip20 preset:
 // expiring nonces, pathUSD fees).
 
-const V3K_CAP = 4096;             // keys per list
+const V3K_CAP = 16384;            // keys per list (store/v3_pf.tl's V3P_CAP)
 const V3K_E = 64;                 // 0 kind (1 account, 2 slot) | 8 addr (20) | 32 slot (32)
-const V3K_B = 262144;             // V3K_CAP * V3K_E
+const V3K_B = 1048576;            // V3K_CAP * V3K_E
+const V3K_HC = 32768;             // dedupe cells: key index + 1, 0 empty (twice V3K_CAP)
+const V3K_HB = 262144;            // V3K_HC * 8
 const V3K_HALT = 85;
 const V3K_TIP20_BAL = 9;
 const V3K_FM_USER = 1;            // FeeManager user_tokens[payer]
@@ -33,7 +35,8 @@ const V3K_NONCE_RING = 2;
 const V3K_NONCE_PTR = 3;
 
 var v3k_l: u64;                   // V3K_B
-@capacity(4096, drop) var v3k_n: u64;
+var v3k_ht: u64;                  // V3K_HB
+@capacity(16384, drop) var v3k_n: u64;
 var v3k_misses: u64;              // keys dropped: the list was full
 var v3k_nres: u64;                // 1: the nonce ring and seen set are resident
                                   // (disk2's v2q_*, node/state_disk2_hot.tl):
@@ -53,6 +56,7 @@ var v3k_ready: u64;
         return 0;
     }
     v3k_l = mpt_block(V3K_B, 1);
+    v3k_ht = mpt_block(V3K_HB, 1);
     v3k_ready = 1;
     return 0;
 }
@@ -64,27 +68,92 @@ var v3k_ready: u64;
     return mpt_sl(v3k_l, V3K_B, i * V3K_E, V3K_E);
 }
 
+// An empty list (the dedupe cells its keys used cleared).
 fn v3k_reset() -> u64 {
-    v3k_init();
-    v3k_n = 0;
-    return 0;
-}
-
-// Key (kind, addr, slot) into the list unless it is there.
-@span(addr, 20, slot, 32) fn v3k_add(kind: u64, addr: u64, slot: u64) -> u64 {
     v3k_init();
     let i = 0;
     while i < v3k_n && i < V3K_CAP fuel V3K_CAP {
         let e = v3k_ep(i);
-        if pf_r64(e, V3K_E, 0) == kind && pf_cmp20(mpt_sl(e, V3K_E, 8, 20), addr) == 1 && (kind == 1 || v2k_eq32(mpt_sl(e, V3K_E, 32, 32), slot) == 1) {
-            return 0;
-        }
+        v3k_hset(pf_r8(e, V3K_E, 28) | (pf_r8(e, V3K_E, 29) << 8), 0);
         i = i + 1;
+    }
+    v3k_n = 0;
+    return 0;
+}
+
+// Key (kind, addr, slot)'s hash (slot read only for kind 2).
+@total @span(addr, 20, slot, 32) fn v3k_hash(kind: u64, addr: u64, slot: u64) -> u64 {
+    let h = wadd(wmul(pf_r64(addr, 20, 0), 0x9E3779B97F4A7C15), wmul(pf_r64(addr, 20, 8), 0xC2B2AE3D27D4EB4F));
+    h = wadd(h, wmul(pf_r64(addr, 20, 12), 0x165667B19E3779F9));
+    if kind == 2 {
+        h = wadd(h, wmul(pf_r64(slot, 32, 0), 0x27D4EB2F165667C5));
+        h = wadd(h, wmul(pf_r64(slot, 32, 8), 0x94D049BB133111EB));
+        h = wadd(h, wmul(pf_r64(slot, 32, 16), 0xBF58476D1CE4E5B9));
+        h = wadd(h, wmul(pf_r64(slot, 32, 24), 0x2545F4914F6CDD1D));
+    }
+    h = h ^ (h >> 31);
+    h = wmul(h, 0xBF58476D1CE4E5B9);
+    return h ^ (h >> 29);
+}
+
+// 1 when list entry i is key (kind, addr, slot).
+@span(addr, 20, slot, 32) fn v3k_is(i: u64, kind: u64, addr: u64, slot: u64) -> u64 {
+    let e = v3k_ep(i);
+    if pf_r64(e, V3K_E, 0) == kind && pf_cmp20(mpt_sl(e, V3K_E, 8, 20), addr) == 1 && (kind == 1 || v2k_eq32(mpt_sl(e, V3K_E, 32, 32), slot) == 1) {
+        return 1;
+    }
+    return 0;
+}
+
+@span(return, 8) fn v3k_hc(c: u64) -> u64 {
+    if v3k_ht == 0 {
+        exit(V3K_HALT);
+    }
+    return mpt_sl(v3k_ht, V3K_HB, (c % V3K_HC) * 8, 8);
+}
+
+fn v3k_hget(c: u64) -> u64 {
+    return pf_r64(v3k_hc(c), 8, 0);
+}
+
+fn v3k_hset(c: u64, v: u64) -> u64 {
+    return pf_w64(v3k_hc(c), 8, 0, v);
+}
+
+// The dedupe cell of key (kind, addr, slot): the one holding it, else the
+// empty cell it goes in (the cells outnumber the keys twice, so a probe
+// meets an empty one).
+@span(addr, 20, slot, 32) fn v3k_cell(kind: u64, addr: u64, slot: u64) -> u64 {
+    let c = v3k_hash(kind, addr, slot) % V3K_HC;
+    let n = 0;
+    while n < V3K_HC fuel V3K_HC {
+        let v = v3k_hget(c);
+        if v == 0 {
+            return c;
+        }
+        if v <= V3K_CAP && v3k_is(v - 1, kind, addr, slot) == 1 {
+            return c;
+        }
+        c = (c + 1) % V3K_HC;
+        n = n + 1;
+    }
+    exit(V3K_HALT);
+    return 0;
+}
+
+// Key (kind, addr, slot) into the list unless it is there (its dedupe
+// cell kept in the entry's bytes 28-29, for v3k_reset).
+@span(addr, 20, slot, 32) fn v3k_add(kind: u64, addr: u64, slot: u64) -> u64 {
+    v3k_init();
+    let c = v3k_cell(kind, addr, slot);
+    if v3k_hget(c) != 0 {
+        return 0;
     }
     if v3k_n >= V3K_CAP {
         v3k_misses = wadd(v3k_misses, 1);
         return 0;
     }
+    v3k_hset(c, v3k_n + 1);
     let e2 = v3k_ep(v3k_n);
     v3k_n = v3k_n + 1;
     pf_zero(e2, V3K_E);
@@ -93,6 +162,8 @@ fn v3k_reset() -> u64 {
     if kind == 2 {
         rlp_copy_from(e2, V3K_E, 32, slot, 32, 0, 32);
     }
+    pf_w8(e2, V3K_E, 28, c & 255);
+    pf_w8(e2, V3K_E, 29, (c >> 8) & 255);
     return 0;
 }
 

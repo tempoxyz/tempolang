@@ -104,6 +104,48 @@ for s in 1 2; do
   else bad "evict seed $s: exit full=$rf disk3=$re, $ne evictions"; fi
 done
 
+# prefetch (node/state_disk3_pfb.tl, TL_V3_PF; src-tl/tests/d3pf_front.tl
+# prefetches keys the workload uses before every block): alike with full
+# mode, with the table's 1 MiB budget too; it fills entries, and the reads
+# that miss at execution drop against the same run without it (TL_V3_PF=3
+# only counts). A prefetch never changes a result, only when a read
+# happens. The canary (TL_V3_PF=8: every prefetched slot filled zero, as if
+# the store's value were dropped) must not pass: the reads use the entries
+# the prefetch fills.
+pfline() { grep '^state_disk3: pf blocks ' "$1" | tail -1; }
+for s in 1 2; do
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  for mib in 0 1; do
+    for pf in 3 2; do
+      cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
+      rp=0
+      if [ "$mib" = 1 ]; then
+        TL_V3_PF=$pf TL_V3_RT_MIB=1 "$W/s3" "$STEPS" "$s" 0 16 "$W/p.v2" 1 < "$W/g.lines" > "$W/p$pf.out" || rp=$?
+      else
+        TL_V3_PF=$pf "$W/s3" "$STEPS" "$s" 0 16 "$W/p.v2" 1 < "$W/g.lines" > "$W/p$pf.out" || rp=$?
+      fi
+      [ "$rp" = 0 ] || bad "prefetch seed $s mib $mib TL_V3_PF=$pf: exit $rp"
+    done
+    cmp_runs "prefetch seed $s mib $mib" "$W/f.out" "$W/p2.out"
+    l3=$(pfline "$W/p3.out"); l2=$(pfline "$W/p2.out")
+    # "... filled a/s FA/FS misses a/s MA/MS ..."
+    fill=$(echo "$l2" | sed -n 's/.* filled a\/s \([0-9]*\)\/\([0-9]*\) .*/\1 \2/p')
+    m2=$(echo "$l2" | sed -n 's/.* misses a\/s \([0-9]*\)\/\([0-9]*\) .*/\1 \2/p')
+    m3=$(echo "$l3" | sed -n 's/.* misses a\/s \([0-9]*\)\/\([0-9]*\) .*/\1 \2/p')
+    set -- $fill $m2 $m3 0 0 0 0 0 0
+    if [ -n "$fill" ] && [ $(($1 + $2)) -gt 0 ] && [ $(($3 + $4)) -lt $(($5 + $6)) ]; then
+      ok "prefetch seed $s mib $mib: filled a/s $1/$2, misses a/s $3/$4 (without: $5/$6)"
+    else bad "prefetch seed $s mib $mib: counters [$l2] vs [$l3]"; fi
+  done
+done
+cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
+rc8=0
+TL_V3_PF=8 "$W/s3" "$STEPS" 1 0 16 "$W/p.v2" 1 < "$W/g.lines" > "$W/p8.out" 2>&1 || rc8=$?
+"$W/sf" "$STEPS" 1 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+if [ "$rc8" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/p8.out") > /dev/null; then
+  ok "prefetch canary (slots filled zero) caught: exit $rc8"
+else bad "prefetch canary not caught"; fi
+
 # restart: the last disk3 run's store holds its last commit; the v1 disk
 # node with that seed commits the same blocks into a v1 copy
 LAST=$(grep '^C ' "$W/d.out" | tail -1 | awk '{ print $3 }')

@@ -611,6 +611,11 @@ fn v2l_unveil() -> u64 {
 
 // --- append ---------------------------------------------------------------------
 
+// The ring's write position (a layer's end offset).
+@total fn v2l_hw_now() -> u64 {
+    return v2l_hw;
+}
+
 // A bump of n bytes (8-aligned) in the arena: its offset, or V2_NONE when
 // the arena is full.
 fn v2l_bump(n: u64) -> u64 {

@@ -41,7 +41,7 @@ fn pft_tx() -> u64 {
         }
         pft_last = hd_ctx_tx;
         pft_n = pft_n + 1;
-        v3k_from_tx(hd_ctx_tx, hd_snd());
+        v3k_from_tx1(hd_ctx_tx, hd_snd());
         pft_keys(pft_n);
     }
     return pft_n;
@@ -51,7 +51,7 @@ fn pft_tx() -> u64 {
 fn pft_keys(t: u64) -> u64 {
     if 1 == 1 {
         let i = 0;
-        while i < v3k_n fuel 4096 {
+        while i < v3k_n fuel V3K_CAP {
             put(80); put(70); put(75); put(32); put_num(t); put(32);
             let e = v3k_ep(i);
             if load64(e) == 1 {
@@ -78,48 +78,48 @@ fn pft_s(addr20: u64, slot32: u64) -> u64 {
     return 0;
 }
 
-var pft_zero: [u8; 32];
+// The block node/import.tl runs (hd_hx_t0 / hd_hx_n and imp_senders, as
+// node/state_disk3_pftx.tl's d3pf_block reads them at state_begin_block):
+// the expiring nonce hash v3k_exph makes for each transaction there,
+// compared with the handler's own (hd_chctx_get) when the transaction
+// runs: "PFE <tx> 1" alike, "PFE <tx> 0" not.
 var pft_w: [u8; 64];
-
-// The fields admission holds, from the decoded transaction (as
-// node/handler.tl reads them): fee token, calls, the expiring nonce hash.
-fn v3k_from_tx(tx: u64, snd: u64) -> u64 {
-    v3k_reset();
-    let ty = TxType(pool_o(tx));
-    let s = pool_v(tx);
-    let aa = ty == TxType.Tempo;
-    let has = 0;
-    let ftp = bufaddr(pft_zero);
-    if aa {
-        let ft = fld(s, T_FEE_TOKEN);
-        if pool_p(ft) != 0 && pool_l(ft) == 20 {
-            has = 1;
-            ftp = pool_span(ft, 20);
-        }
+var pft_t0: u64;
+var pft_n0: u64;
+var pft_eh: u64;                  // 33 per tx: made | hash
+fn pft_block_hashes() -> u64 {
+    if pft_eh == 0 {
+        pft_eh = arena_alloc(33 * 65536);
     }
-    v3k_tx(snd, snd, ftp, has);
-    hd_calls_of(tx);
+    pft_t0 = hd_hx_t0;
+    pft_n0 = hd_hx_n;
     let k = 0;
-    while k < hd_ncalls fuel 1024 {
-        if hd_cto[k] != 0 {
-            let l = hd_clen[k];
-            v3k_call(snd, hd_cto_at(k), hd_cdata_at(k, l), l);
+    while k < pft_n0 && k < 65536 fuel 65536 {
+        store8(pft_eh + 33 * k, 0);
+        if imp_px_need == 0 || load8(imp_px_need + k) == 0 {
+            v3k_reset();
+            if v3k_from_tx(pft_t0 + k, imp_senders + 32 * k) == 1 && v3k_exph(pft_t0 + k, imp_senders + 32 * k, pft_eh + 33 * k + 1) == 1 {
+                store8(pft_eh + 33 * k, 1);
+            }
         }
         k = k + 1;
     }
-    if aa {
-        let nk = fld(s, 6);
-        if pool_l(nk) == 32 {
-            let p = pool_span(nk, 32);
-            let ff = 1;
-            let i = 0;
-            while i < 32 fuel 32 {
-                if load8(p + i) != 255 { ff = 0; }
-                i = i + 1;
-            }
-            if ff == 1 {
-                v3k_expiring(hd_chctx_get());
-            }
+    v3k_reset();
+    return 0;
+}
+
+// The fields admission holds (node/state_disk3_pftx.tl): the keys, and the
+// expiring nonce's seen entry from the handler's hash.
+fn v3k_from_tx1(tx: u64, snd: u64) -> u64 {
+    v3k_reset();
+    if v3k_from_tx(tx, snd) == 1 {
+        let c = hd_chctx_get();
+        v3k_expiring(c);
+        if tx >= pft_t0 && tx - pft_t0 < pft_n0 {
+            let e = pft_eh + 33 * (tx - pft_t0);
+            put(80); put(70); put(69); put(32); put_num(pft_n); put(32);
+            if load8(e) == 1 && mem_eq(e + 1, c, 32) == 1 { put(49); } else { put(48); }
+            put(10);
         }
     }
     return 0;
@@ -132,6 +132,7 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     // then, reads are the block's own (tx 0), not the last block's last
     hd_ctx_tx = 0;
     let r = bk_state_begin_block(number, parent_root32);
+    pft_block_hashes();
     // the block's own keys (tx 0): its accounts and the ring from the
     // pointer's value now (a read the trace does not print)
     let w = bufaddr(pft_w);
@@ -149,6 +150,10 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     pft_keys(0);
     return r;
 }
+// node/state_disk3_pftx.tl's d3pf_block reads the block ahead into disk3's
+// table (node/state_disk3_pfb.tl, not linked here: this build's backend is
+// the full state's, and only disk3's bk_state_begin_block calls it).
+fn d3pf_txs(t0: u64, n: u64, senders: u64, need: u64, coinbase: u64) -> u64 { return 0; }
 fn state_commit() -> u64 { return bk_state_commit(); }
 fn state_abort() -> u64 { return bk_state_abort(); }
 fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 { pft_a(65, addr20); return bk_state_account(addr20, bal32, codehash32); }

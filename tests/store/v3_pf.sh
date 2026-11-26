@@ -14,7 +14,7 @@
 # entry the rule takes must be v2's answer now (side_bad=0), across
 # finalized and kept layers, pops, merges and reopens (new epochs). Mode T:
 # a forked writer rewrites entries while this process probes them: no torn
-# entry is taken. Then the canaries (v3p_canary 1: the delta layers
+# entry is taken. Then the canaries (v3p_pfcanary 1: the delta layers
 # ignored; 2: a layer's wipe ignored; 3: pops not noted in the write
 # horizon; 4: wipes not noted; 5: the rule not applied; 6: the seqlock not
 # checked, mode T), each of which must fail at some seed of up to 30 (6:

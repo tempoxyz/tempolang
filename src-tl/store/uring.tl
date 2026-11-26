@@ -734,6 +734,34 @@ fn ur_dec(x: u64) -> u64 {
     if ur_on() == 0 || n < ur_min_batch {
         return ur_pread_batch(fd, offs, bufs, n);
     }
+    return ur_windows(fd, offs, bufs, n);
+}
+
+// 1 when this process's ring is up (ur_on set it up here), without setting
+// one up: a run-phase path (a @run handler's) may not reach ur_on's mmap
+// (tl0c error 61), so it asks this and its process calls ur_on at startup.
+fn ur_ready() -> u64 {
+    if ur_state == 1 && ur_pid == syscall6(39, 0, 0, 0, 0, 0, 0) {
+        return 1;
+    }
+    return 0;
+}
+
+// ur_get_batch for the run phase: the ring when ur_ready, else pread.
+@span(offs, n * 8, bufs, n * 8) fn ur_get_batch_up(fd: u64, offs: u64, bufs: u64, n: u64) -> u64 {
+    if n > 4294967296 {
+        exit(77);
+    }
+    ur_n_batch = wadd(ur_n_batch, 1);
+    ur_n_items = wadd(ur_n_items, n);
+    if ur_ready() == 0 || n < ur_min_batch {
+        return ur_pread_batch(fd, offs, bufs, n);
+    }
+    return ur_windows(fd, offs, bufs, n);
+}
+
+// n pages through the ring that is up, UR_N at a time.
+@span(offs, n * 8, bufs, n * 8) fn ur_windows(fd: u64, offs: u64, bufs: u64, n: u64) -> u64 {
     let bad = 0;
     let b = 0;
     let w = 0;

@@ -1061,8 +1061,48 @@ state:
   finalization the pending block is kept again from its layer's entries
   (state_disk2.tl sd2_rekeep, its root checked against the one given out),
   so its own finalization later is from its kept layer.
-- Tests: tests/store/v2_dst.sh modes p and P (canary 41) and
-  tests/node/state_disk2/run.sh's pipelined runs (PIPE_ONLY=1 for them alone).
+- The attach never writes account entries a forked reader may be reading
+  (the split mempool process reads the waiting layer through the shared
+  arena while the node attaches): v2_keep_attach writes the rooted entries
+  to a new place in the layer arena, after the layer's bytes, and then
+  names it in the layer's table with one aligned store, so a reader that
+  takes an entry's address (v2l_acct) copies the old entry or the new one
+  whole. In place, v2_sa_ar zeroed each record before writing it, so a
+  read in between saw an account with no balance, nonce or storage root.
+  With no room in the arena and a reader pinning a view the attach is
+  refused and the node halts rather than tear a read (canary 42).
+- Record-cache eviction (node/state_disk2_ev.tl) with a block above the
+  committed state: the pipelined node always has one pending when it
+  commits, so the quiet commit the eviction waits for never comes and the
+  tables would grow without bound. At a commit with no block open, nothing
+  journaled and no new code listed, over the budget, the tables are emptied
+  but for the records something above the committed state names: every
+  kept layer's entries, every live overlay's records, every listed record,
+  and every slot of a complete pinned account (sd2e_evict_pinned). The
+  binding keeps the tables as the store's view (the waiting layer too) plus
+  the listed records, so every other record holds the store's value. The
+  pins are copied out in slab order and put back in that order (a kept
+  layer's entries stay sorted by pointer), each holder's pointer moved to
+  the new place, and the kept layers' codes read again from the store. The
+  expiring-nonce ring and seen set (state_disk2_hot.tl) are synced only from
+  unpinned records, so they keep the committed state's values; the next
+  sync starts at the first ring slot passed over.
+- A storage check (EIP-7610) of an account whose slots are not all
+  records no longer loads them (ST_BK_LOADALL needs raw slot keys, which
+  the pages keep only on a datadir with slot preimages): disk2 links its
+  own bk_state_has_storage (state_full.tl's walk staged as
+  sf_has_storage_tab, src-tl/node/sources.sh) that answers from a record
+  holding a value, else from the store's slots through every delta layer
+  (a value whose hashed slot no record holds). Before, every such check
+  without preimages stopped the node (exit 97, printed as a destroy's): a
+  waiting-layer account (its storage root unknown until the attach) or one
+  an eviction dropped, even with empty storage. A destroy still loads, and
+  without preimages halts at a slot on the pages (the layers keep every
+  slot's raw key).
+- Tests: tests/store/v2_dst.sh modes p and P (canaries 41 and 42) and
+  tests/node/state_disk2/run.sh's pipelined runs (PIPE_ONLY=1 for them
+  alone): the pipeline with a 1 MiB record budget (evictions with pins,
+  every root alike) and on a datadir without preimages (no destroys).
 
 ## 10. Sources
 

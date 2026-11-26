@@ -2063,7 +2063,9 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
 }
 
 // The next slot of the v2_slots_iter account in hashed order: its raw key
-// (zero when the datadir keeps no preimages) and value; 1, or 0 at the end.
+// (zero when the datadir keeps no preimages, for a slot on the pages; a
+// delta layer keeps every slot's raw key) and value; 1, or 0 at the end.
+// v2_next_hs then names its hashed slot.
 @span(kout, 32, vout, 32) fn v2_next(kout: u64, vout: u64) -> u64 {
     if v2l_it_on == 1 {
         return v2l_it_next(kout, vout);
