@@ -384,3 +384,17 @@ gain). What it takes to beat 5.44:
    another ~8% of a worker.
 3. The committer's last ~2 us/tx: pm_apply's slot-table misses for the two
    new slots per transaction, then overlap of block N's apply with N+1.
+
+Checks (wip/w5-par rebased onto main f0e939cc, the fast lanes included):
+scripts/bootstrap.sh ok (seed/tlc == stage1 == stage2); scripts/scorecard.sh
+--check ok (hand_written_lines 43371 -> 43364, lowered in docs/scorecard.txt;
+no new @trusted); scripts/meter.sh --check ok (checked 50.7%);
+tests/node/par/merge.sh with CHECK=1 ok (every block merged at TL_PAR=2 and
+3, the chain the serial one's, the canary refused every block, the merged
+chain imported with all_ok=1); GROUP=val_full scripts/test.sh: 6 passed
+(val_full, par, build_bench, ft, synth, syms). On the 48k input, serial,
+TL_PAR=3/4 warm merged and TL_PAR=2/3 forked merged builds print the same
+chain (01591efe...), pm_blocks=11 pm_fall=0, pm_rroot=11 warm and 0 forked.
+An earlier val_full run failed build_bench's cold scenario (1 tx a block
+under its 20 ms build budget at load 6); rerun alone it built 3,579 txs
+against main's 3,556, and the whole group then passed.
