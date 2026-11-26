@@ -1,0 +1,68 @@
+#!/bin/sh
+# The r3 root engine (src-tl/store/r3.tl, docs/engine/r3.md):
+#  - DST (store/drivers/r3_dst.tl): random base states with keys random or
+#    clustered under long shared prefixes (deep branches, extensions,
+#    inline nodes), served by a provider over a frozen copy (summaries or
+#    leaves); blocks of slot writes, same-value writes, deletes, new slots,
+#    account updates, new, deleted and re-created accounts; every root
+#    against store/mpt_mem.tl's root of the model from scratch, at R = 0
+#    (inline) .. 16 workers, hashing at the close or every few writes,
+#    roots read at once or one block behind (pipelined closes);
+#  - one-block runs of ~100k writes;
+#  - canaries 1..3 (a missed dirty bit, a stale extension reference, a
+#    dropped export) must fail;
+#  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
+#    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
+#    store/drivers/r3_lines.tl, inline and with 4 workers.
+# Usage: sh tests/store/r3_dst.sh [SEEDS] [BLOCKS]
+set -u
+cd "$(dirname "$0")/../.."
+TLC=${TLC:-tests/store/tlc}
+SEEDS=${1:-12}
+BLOCKS=${2:-20}
+T=${TMPDIR:-/tmp}/tl-store-r3.$$
+mkdir -p "$T"
+trap 'rm -rf "$T"' EXIT
+S=src-tl/store
+C="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl"
+# shellcheck disable=SC2086
+"$TLC" build0 $C $S/mpt_mem.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_dst.tl -o "$T/dst" >/dev/null || { echo "r3 build (dst) FAILED"; exit 1; }
+# shellcheck disable=SC2086
+"$TLC" build0 $C $S/r3_sys.tl $S/r3.tl $S/r3_nostore.tl $S/drivers/r3_lines.tl -o "$T/lines" >/dev/null || { echo "r3 build (lines) FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl -o "$T/gv" >/dev/null || { echo "r3 build (genesis_vec) FAILED"; exit 1; }
+fail=0
+runs=0
+s=1
+while [ $s -le "$SEEDS" ]; do
+    for r in 0 1 2 3 4 5 8 16; do
+        f=$(( (s + r) % 3 * 5 ))
+        lv=$(( (s + r) % 3 ))
+        lag=$(( (s + r / 2) % 2 ))
+        out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $lv $lag 2>&1); rc=$?
+        runs=$((runs + 1))
+        case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL rc=$rc seed=$s R=$r flush=$f leaves=$lv lag=$lag: $out"; fail=1 ;; esac
+    done
+    s=$((s + 1))
+done
+for a in "101 3 4 0" "102 3 0 0" "103 3 8 50000"; do
+    set -- $a
+    out=$(timeout 300 "$T/dst" $1 $2 $3 $4 0 100000 1 1 2>&1); rc=$?
+    runs=$((runs + 1))
+    case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL big rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL big rc=$rc ($a): $out"; fail=1 ;; esac
+done
+for c in 1 2 3; do
+    for r in 0 4; do
+        timeout 120 "$T/dst" 1 12 $r 0 $c 400 1 0 >/dev/null 2>&1; rc=$?
+        if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c at R=$r was not caught"; fail=1; fi
+    done
+done
+while read -r name root; do
+    [ -f tests/store/vectors/$name.json ] || continue
+    "$T/gv" - < tests/store/vectors/$name.json > "$T/$name.lines" || { echo "r3 FAIL genesis $name: convert"; fail=1; continue; }
+    for r in 0 4; do
+        out=$("$T/lines" "$root" $r < "$T/$name.lines"); rc=$?
+        [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
+    done
+done < tests/store/vectors/state_roots.txt
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs, 6 canaries caught, genesis roots)" || echo "r3_dst: FAILED"
+exit $fail

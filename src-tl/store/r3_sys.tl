@@ -1,0 +1,76 @@
+// r3_sys.tl: the raw system calls of the r3 root engine (store/r3.tl),
+// prefix r3s_. Each is an @trusted leaf with a row in docs/ARCHITECTURE.md's
+// trusted table; everything else in r3 is checked.
+
+const R3S_HALT = 86;
+
+var r3s_ts: [u8; 16];
+var r3s_ws: [u8; 16];
+
+@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn r3s_shm(n: u64) -> u64 {
+    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
+    if p > 18446744073709547520 {
+        exit(R3S_HALT);
+    }
+    return p;
+}
+
+@trusted("raw syscall: fork; 0 in the child, the child's pid in the parent; 18446744073709551615 when it fails") fn r3s_fork() -> u64 {
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) == 1 {
+        return 18446744073709551615;
+    }
+    return pid;
+}
+
+@trusted("raw syscall: getpid") fn r3s_getpid() -> u64 {
+    return syscall6(39, 0, 0, 0, 0, 0, 0);
+}
+
+@trusted("raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone") fn r3s_pdeath(ppid: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);
+    if syscall6(110, 0, 0, 0, 0, 0, 0) != ppid {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
+    return 0;
+}
+
+@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte r3s_ts; nanoseconds") fn r3s_now() -> u64 {
+    syscall6(228, 1, bufaddr(r3s_ts), 0, 0, 0, 0);
+    return load64(bufaddr(r3s_ts)) * 1000000000 + load64(bufaddr(r3s_ts) + 8);
+}
+
+// futex(FUTEX_WAIT) on the shared word at a while it holds v, at most ns
+// nanoseconds: returns at once when the word differs; spurious wakes are
+// the caller's loop.
+@trusted("raw syscall: futex(a, FUTEX_WAIT, v, timeout) on the 8-byte word at a (its declared span) with the relative timeout in its own r3s_ws") @span(a, 8) fn r3s_wait(a: u64, v: u64, ns: u64) -> u64 {
+    store64(bufaddr(r3s_ws), ns / 1000000000);
+    store64(bufaddr(r3s_ws) + 8, ns % 1000000000);
+    syscall6(202, a, 0, v & 0xFFFFFFFF, bufaddr(r3s_ws), 0, 0);
+    return 0;
+}
+
+@trusted("raw syscall: futex(a, FUTEX_WAKE, all) on the 8-byte word at a (its declared span)") @span(a, 8) fn r3s_wake(a: u64) -> u64 {
+    syscall6(202, a, 1, 2147483647, 0, 0, 0);
+    return 0;
+}
+
+// wait4(pid, NULL, WNOHANG when nohang, NULL): the pid reaped, 0 when it
+// still runs (nohang), or a negative errno.
+@trusted("raw syscall: wait4(pid, NULL, nohang ? WNOHANG : 0, NULL): no buffers") fn r3s_reap(pid: u64, nohang: u64) -> u64 {
+    return syscall6(61, pid, 0, nohang & 1, 0, 0, 0);
+}
+
+@trusted("raw syscall: kill(pid, sig): no buffers") fn r3s_kill(pid: u64, sig: u64) -> u64 {
+    return syscall6(62, pid, sig, 0, 0, 0, 0);
+}
+
+@total fn r3s_exit(code: u64) -> u64 {
+    exit(code);
+    return 0;
+}
+
+@trusted("raw syscall: madvise(a, n, MADV_HUGEPAGE) on the caller's n-byte span at a: a hint that changes no contents") @span(a, n) fn r3s_huge(a: u64, n: u64) -> u64 {
+    syscall6(28, a, n, 14, 0, 0, 0);
+    return 0;
+}

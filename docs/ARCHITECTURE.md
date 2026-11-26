@@ -2924,6 +2924,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/datadir_import.tl` | `dd_sys_fsize` | raw syscall: fstat into its own 256-byte dd_st (a struct stat is 144 bytes); st_size at +48 |
 | `src-tl/store/datadir_import.tl` | `dd_sys_pread` | raw syscall: pread(fd) of at most n bytes at off into the n-byte span p |
 | `src-tl/store/drivers/datadir_tool.tl` | `dt_argv` | argv builtin: argument i into the 4200-byte dt_av, at most 4095 bytes; its length |
+| `src-tl/store/drivers/r3_bench.tl` | `b_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte b_arg; its length |
+| `src-tl/store/drivers/r3_bench.tl` | `b_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte b_ts; nanoseconds |
+| `src-tl/store/drivers/r3_dst.tl` | `d_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte d_arg; its length |
+| `src-tl/store/drivers/r3_lines.tl` | `l_argv` | the argv intrinsic: at most 76 bytes of argument i into the 80-byte l_arg; its length |
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_use_arg` | simdisk.tl or filedisk.tl's sd_use_arg (@legacy): program argument i, when given, is the device's path |
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_init` | the device's sd_init (@legacy): a fresh, zeroed device of size bytes |
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_write` | the device's sd_write (@legacy): n bytes of the n-byte span src at the sector-aligned off, off + n <= SBD_SIZE |
@@ -3031,6 +3035,18 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/mpt_mem.tl` | `mm_os_init` | mmap(2) of n bytes for the pool (halts when it fails, so the result maps n bytes) and madvise(2) MADV_HUGEPAGE on them; mprotect(2) read+exec of img, a page mapped for the stubs alone (mm_pf_build) that nothing writes after: mm_pf_code |
 | `src-tl/store/mpt_mem.tl` | `mm_pf` | call2 of a stub mm_pf_build assembled (mm_os_init sealed it read+exec): + 0 and + 64 only prefetch (never fault, write nothing); + 512 reads node words of the trie its cursor a (in mm_pw) names, and the cursor's 32-byte key, and writes only the cursor |
 | `src-tl/store/mpt_mem.tl` | `mm_madv` | madvise(2): 23 (MADV_POPULATE_WRITE) of pool pages keeps them mapped and zero; 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), so they stay mapped in every process that reads them |
+| `src-tl/store/r3.tl` | `r3_sh` | r3_sh0 is 0 or the R3_SHB-byte shared mapping r3s_shm made in r3_start (its only assignment); halts on 0 |
+| `src-tl/store/r3.tl` | `r3_pool` | r3_pw is a global array of R3_PW words, R3_PB bytes: its address (an argument naming a global array passes its address) maps R3_PB bytes |
+| `src-tl/store/r3_sys.tl` | `r3s_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
+| `src-tl/store/r3_sys.tl` | `r3s_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent; 18446744073709551615 when it fails |
+| `src-tl/store/r3_sys.tl` | `r3s_getpid` | raw syscall: getpid |
+| `src-tl/store/r3_sys.tl` | `r3s_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
+| `src-tl/store/r3_sys.tl` | `r3s_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte r3s_ts; nanoseconds |
+| `src-tl/store/r3_sys.tl` | `r3s_wait` | raw syscall: futex(a, FUTEX_WAIT, v, timeout) on the 8-byte word at a (its declared span) with the relative timeout in its own r3s_ws |
+| `src-tl/store/r3_sys.tl` | `r3s_wake` | raw syscall: futex(a, FUTEX_WAKE, all) on the 8-byte word at a (its declared span) |
+| `src-tl/store/r3_sys.tl` | `r3s_reap` | raw syscall: wait4(pid, NULL, nohang ? WNOHANG : 0, NULL): no buffers |
+| `src-tl/store/r3_sys.tl` | `r3s_kill` | raw syscall: kill(pid, sig): no buffers |
+| `src-tl/store/r3_sys.tl` | `r3s_huge` | raw syscall: madvise(a, n, MADV_HUGEPAGE) on the caller's n-byte span at a: a hint that changes no contents |
 | `src-tl/store/simdisk.tl` | `sd_bread` | simdisk.tl's sd_read (@legacy): SD_BPAGE bytes at off into the caller's buffer p; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |

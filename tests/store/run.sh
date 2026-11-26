@@ -177,6 +177,9 @@ part 2 && [ -f tests/store/v2_dst.sh ] && { sh tests/store/v2_dst.sh ${V2_DST:-}
 # datadir v2's roots (store/v2_root.tl): the root workers at R = 1..8 against
 # mpt_mem and oracle/'s tl-trie, a lost worker, the serial reference
 part 1 && [ -f tests/store/v2_root.sh ] && { sh tests/store/v2_root.sh ${V2_ROOT:-} || fail=1; }
+# The r3 root engine (store/r3.tl) against mpt_mem and the genesis roots;
+# R3_DST="seeds blocks" scales it.
+part 2 && [ -f tests/store/r3_dst.sh ] && { sh tests/store/r3_dst.sh ${R3_DST:-} || fail=1; }
 # datadir v2's M2 path (WAL, delta layers, merger) on a real file under SIGKILL
 part 2 && [ -f tests/store/v2_kill.sh ] && { sh tests/store/v2_kill.sh ${V2_KILL:-} || fail=1; }
 # disk3's batched cold reads (store/v3_pf.tl) against v2's own reads

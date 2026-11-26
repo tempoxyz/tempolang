@@ -1,0 +1,1097 @@
+// r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
+// root of a model, from scratch, every block.
+//
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK]
+//
+// A random base state (accounts, some with large storage; keys random or
+// clustered under long shared prefixes, down to the last nibble, so tries
+// get deep branches, extensions and inline nodes) is the provider's
+// (r3p_sum / r3p_leaves below answer from a frozen copy: summaries whose
+// branch references mpt_mem computes over the range's suffixes, or the
+// leaves themselves, LEAVES 0..2: never / sometimes / whenever allowed).
+// Then BLOCKS blocks of up to OPS random operations go to the engine and
+// the model at once: slot writes, overwrites with the same value, deletes,
+// new slots, account updates (nonce, balance, cc), new accounts, deleted
+// accounts, deleted and re-created ones (storage wiped), in R workers (0:
+// inline in this process), hashing every FLUSH writes (0: at the close).
+// LAG 1 closes block n + 1 before reading root n. Every root must equal
+// the model's; prints "r3_dst seed= R= blocks= ops= ok= bad= first_bad="
+// and exits 1 on any mismatch. MASK (bits; 0 all) limits the operations:
+// 1 entry writes, 2 new slots, 4 account updates, 8 new accounts, 16
+// deletes, 32 re-creations. CANARY 1..3 plants an engine bug
+// (store/r3.tl r3_config), which must make a root differ.
+
+const DA = 1024;          // accounts
+const DS = 262144;        // slot entries
+const DNONE = 18446744073709551615;
+
+var d_rng: u64;
+var d_ak: [u8; 32768];    // account keys
+var d_ae: [u64; 1024];    // exists
+var d_an: [u64; 1024];    // nonce
+var d_ab: [u8; 32768];    // balance
+var d_ac: [u8; 32768];    // codehash
+var d_acc: [u8; 32768];   // cc (zero: none)
+var d_al: [u64; 1024];    // slot key shape: shared prefix nibbles
+var d_abase: [u8; 32768]; // slot key cluster base
+var d_ah: [u64; 1024];    // first slot entry + 1
+var d_asr: [u8; 32768];   // storage roots (reference scratch)
+@range(1024) var d_na: u64;
+var d_sk: [u8; 8388608];  // slot keys
+var d_sv: [u8; 8388608];  // slot values (zero: absent)
+var d_sa: [u64; 262144];  // the account
+var d_sn: [u64; 262144];  // next entry + 1
+var d_sdead: [u64; 262144]; // 1: off its account's list (wiped)
+@range(262144) var d_ns: u64;
+var d_akl: u64;           // account key shape
+
+// the base (the provider's): copies at the start, sorted
+var b_ak: [u8; 32768];
+var b_ae: [u64; 1024];
+var b_av: [u8; 196608];   // account leaf values, 192 bytes each
+var b_avl: [u64; 1024];
+@range(1024) var b_na: u64;
+var b_sk: [u8; 8388608];
+var b_sv: [u8; 8388608];
+var b_sa: [u64; 262144];
+@range(262144) var b_ns: u64;
+var b_ord: [u64; 262144]; // slot entries by (account, key)
+var b_tmp: [u64; 262144];
+var b_lo: [u64; 1024];    // each account's range in b_ord
+var b_hi: [u64; 1024];
+var b_aord: [u64; 1024];  // existing accounts by key
+@range(1025) var b_nao: u64;
+var b_atmp: [u64; 1024];
+var d_leaves: u64;        // LEAVES argument
+var d_calls: u64;
+
+var d_nib: [u8; 64];
+var d_tmp: [u8; 4096];
+var d_key: [u8; 32];
+var d_val: [u8; 32];
+var d_root: [u8; 32];
+var d_got: [u8; 32];
+var d_exp: [u8; 2048];    // expected roots by block % 64
+var d_eroot: [u8; 32];
+var d_arg: [u8; 64];
+
+@trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte d_arg; its length") fn d_argv(i: u64) -> u64 {
+    return argv(i, d_arg, 0, 60);
+}
+
+fn d_num(i: u64, def: u64) -> u64 {
+    if argc() <= i {
+        return def;
+    }
+    let n = d_argv(i);
+    let v = 0;
+    let j = 0;
+    while j < n && j < 60 fuel 60 {
+        let c = d_arg[j];
+        if c >= '0' && c <= '9' && v < 100000000000 {
+            v = v * 10 + c - '0';
+        }
+        j = j + 1;
+    }
+    return v;
+}
+
+fn d_r() -> u64 {
+    let x = d_rng;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    d_rng = x;
+    return x;
+}
+
+@span(p, 32) fn d_hex(p: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        let b = pf_r8(p, 32, i);
+        let hi = b >> 4;
+        let lo = b & 15;
+        if hi < 10 {
+            put('0' + hi);
+        } else {
+            put('a' + hi - 10);
+        }
+        if lo < 10 {
+            put('0' + lo);
+        } else {
+            put('a' + lo - 10);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 32-byte records of the big arrays.
+@span(return, 32) fn d_k(a: u64) -> u64 {
+    return mpt_sl(bufaddr(d_ak), 32768, 32 * (a % DA), 32);
+}
+
+@span(return, 32) fn d_bal(a: u64) -> u64 {
+    return mpt_sl(bufaddr(d_ab), 32768, 32 * (a % DA), 32);
+}
+
+@span(return, 32) fn d_code(a: u64) -> u64 {
+    return mpt_sl(bufaddr(d_ac), 32768, 32 * (a % DA), 32);
+}
+
+@span(return, 32) fn d_cc(a: u64) -> u64 {
+    return mpt_sl(bufaddr(d_acc), 32768, 32 * (a % DA), 32);
+}
+
+@span(return, 32) fn d_base(a: u64) -> u64 {
+    return mpt_sl(bufaddr(d_abase), 32768, 32 * (a % DA), 32);
+}
+
+@span(return, 32) fn d_sr(a: u64) -> u64 {
+    return mpt_sl(bufaddr(d_asr), 32768, 32 * (a % DA), 32);
+}
+
+@span(return, 32) fn d_skp(s: u64) -> u64 {
+    return mpt_sl(bufaddr(d_sk), 8388608, 32 * (s % DS), 32);
+}
+
+@span(return, 32) fn d_svp(s: u64) -> u64 {
+    return mpt_sl(bufaddr(d_sv), 8388608, 32 * (s % DS), 32);
+}
+
+@span(return, 32) fn b_skp(s: u64) -> u64 {
+    return mpt_sl(bufaddr(b_sk), 8388608, 32 * (s % DS), 32);
+}
+
+@span(return, 32) fn b_svp(s: u64) -> u64 {
+    return mpt_sl(bufaddr(b_sv), 8388608, 32 * (s % DS), 32);
+}
+
+@span(return, 32) fn b_akp(a: u64) -> u64 {
+    return mpt_sl(bufaddr(b_ak), 32768, 32 * (a % DA), 32);
+}
+
+@span(dst, 32, src, 32) fn d_cp(dst: u64, src: u64) -> u64 {
+    rlp_copy_from(dst, 32, 0, src, 32, 0, 32);
+    return 0;
+}
+
+@span(p, 32) fn d_zero32(p: u64) -> u64 {
+    pf_zero(p, 32);
+    return 0;
+}
+
+@span(p, 32) fn d_isz(p: u64) -> u64 {
+    if pf_lz(p) >= 32 {
+        return 1;
+    }
+    return 0;
+}
+
+// 32 random bytes at p: the first lz zero.
+@span(p, 32) fn d_rand(p: u64, lz: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        if i < lz {
+            pf_w8(p, 32, i, 0);
+        } else {
+            pf_w8(p, 32, i, d_r() & 255);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A random nonzero value of random length.
+@span(p, 32) fn d_rval(p: u64) -> u64 {
+    let k = d_r() % 8;
+    let lz = 0;
+    if k < 3 {
+        lz = 31;
+    } else if k < 5 {
+        lz = 24 + d_r() % 8;
+    } else if k < 7 {
+        lz = d_r() % 32;
+    }
+    d_rand(p, lz);
+    if d_isz(p) == 1 {
+        pf_w8(p, 32, 31, 1);
+    }
+    return 0;
+}
+
+// A key at p: the first l nibbles of base, the rest random.
+@span(p, 32, base, 32) fn d_rkey(p: u64, base: u64, l: u64) -> u64 {
+    d_rand(p, 0);
+    let i = 0;
+    while i < l && i < 64 fuel 64 {
+        let b = pf_r8(base, 32, i / 2);
+        let o = pf_r8(p, 32, i / 2);
+        if i % 2 == 0 {
+            pf_w8(p, 32, i / 2, (b & 240) | (o & 15));
+        } else {
+            pf_w8(p, 32, i / 2, (o & 240) | (b & 15));
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+@total fn d_shape() -> u64 {
+    let k = d_r() % 12;
+    if k < 5 {
+        return 0;
+    }
+    if k == 5 {
+        return 1;
+    }
+    if k == 6 {
+        return 3;
+    }
+    if k == 7 {
+        return 20;
+    }
+    if k == 8 {
+        return 44;
+    }
+    if k == 9 {
+        return 58;
+    }
+    if k == 10 {
+        return 62;
+    }
+    return 63;
+}
+
+// ---- the model ----
+
+// The live entry of account a with key p (DNONE: none).
+@span(p, 32) fn d_find(a: u64, p: u64) -> u64 {
+    let e = d_ah[a % DA];
+    let it = 0;
+    while e != 0 && it < DS fuel 262144 {
+        let s = e - 1;
+        if pf_cmp(d_skp(s), p) == 1 {
+            return s;
+        }
+        e = d_sn[s % DS];
+        it = it + 1;
+    }
+    return DNONE;
+}
+
+// A new entry of account a with key p.
+@span(p, 32) fn d_add(a: u64, p: u64) -> u64 {
+    let s = d_ns;
+    if s >= DS - 1 {
+        return DNONE;
+    }
+    d_cp(d_skp(s), p);
+    d_zero32(d_svp(s));
+    d_sa[s] = a;
+    d_sn[s] = d_ah[a % DA];
+    d_ah[a % DA] = s + 1;
+    d_ns = s + 1;
+    return s;
+}
+
+// Write value p (zero: delete) to entry s, in the model and the engine.
+@span(p, 32) fn d_write(s: u64, p: u64) -> u64 {
+    let a = d_sa[s % DS];
+    d_cp(d_svp(s), p);
+    r3_slot(d_k(a), d_skp(s), p);
+    return 0;
+}
+
+@total fn d_put_acct(a: u64) -> u64 {
+    r3_acct(d_k(a), d_an[a % DA], d_bal(a), d_code(a), d_cc(a));
+    return 0;
+}
+
+// Wipe account a's storage in the model (the list emptied).
+@total fn d_wipe(a: u64) -> u64 {
+    let e = d_ah[a % DA];
+    let it = 0;
+    while e != 0 && it < DS fuel 262144 {
+        let s = e - 1;
+        d_zero32(d_svp(s));
+        d_sdead[s % DS] = 1;
+        e = d_sn[s % DS];
+        it = it + 1;
+    }
+    d_ah[a % DA] = 0;
+    return 0;
+}
+
+// A new account (key shape d_akl), not yet written anywhere.
+@total fn d_new_acct() -> u64 {
+    let a = d_na;
+    if a >= DA - 1 {
+        return DNONE;
+    }
+    let base = 0;
+    if a > 0 {
+        base = d_r() % a;
+    }
+    d_rkey(d_k(a), d_k(base), d_akl);
+    let j = 0;
+    while j < a && j < DA fuel 1024 {
+        if pf_cmp(d_k(j), d_k(a)) == 1 {
+            return DNONE;
+        }
+        j = j + 1;
+    }
+    d_na = a + 1;
+    d_ae[a] = 1;
+    d_an[a] = d_r() % 1000;
+    d_rval(d_bal(a));
+    d_rand(d_code(a), 0);
+    d_zero32(d_cc(a));
+    if d_r() % 4 == 0 {
+        d_rand(d_cc(a), 0);
+    }
+    d_al[a] = d_shape();
+    d_rand(d_base(a), 0);
+    d_ah[a] = 0;
+    return a;
+}
+
+// A new slot of account a with a random value: its entry.
+@total fn d_new_slot(a: u64) -> u64 {
+    d_rkey(bufaddr(d_key), d_base(a), d_al[a % DA]);
+    let s = DNONE;
+    if d_al[a % DA] >= 40 {
+        s = d_find(a, bufaddr(d_key));
+    }
+    if s == DNONE {
+        s = d_add(a, bufaddr(d_key));
+    }
+    return s;
+}
+
+// ---- the reference root (mpt_mem from scratch) ----
+
+@span(k, 32) fn d_nibs(k: u64) -> u64 {
+    let i = 0;
+    while i < 64 fuel 64 {
+        d_nib[i] = pf_nib(k, i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+@total fn d_ref_sroot(a: u64) -> u64 {
+    mm_reset();
+    let n = 0;
+    let e = d_ah[a % DA];
+    let it = 0;
+    while e != 0 && it < DS fuel 262144 {
+        let s = e - 1;
+        if d_isz(d_svp(s)) == 0 {
+            let w = rlp_put_uint_be_s(bufaddr(d_tmp), 4096, 0, d_svp(s), 32);
+            d_nibs(d_skp(s));
+            if w > 4096 {
+                return pf_halt(73);
+            }
+            mm_put(bufaddr(d_nib), 64, mpt_sl(bufaddr(d_tmp), 4096, 0, w), w);
+            n = wadd(n, 1);
+        }
+        e = d_sn[s % DS];
+        it = it + 1;
+    }
+    if n == 0 {
+        d_cp(d_sr(a), bufaddr(d_eroot));
+        return 0;
+    }
+    mm_root(d_sr(a));
+    return 0;
+}
+
+// The account leaf of a (storage root sr) at d_tmp[1024 ..]: its length.
+@span(sr, 32) fn d_acct_rlp(a: u64, sr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
+    let pay = 1024;
+    let o = 0;
+    o = rlp_put_u64_s(bufaddr(d_tmp), 4096, pay, nonce);
+    o = o + rlp_put_uint_be_s(bufaddr(d_tmp), 4096, pay + o, bal, 32);
+    pf_w8(bufaddr(d_tmp), 4096, pay + o, 0xa0);
+    rlp_copy_from(bufaddr(d_tmp), 4096, pay + o + 1, sr, 32, 0, 32);
+    o = o + 33;
+    pf_w8(bufaddr(d_tmp), 4096, pay + o, 0xa0);
+    rlp_copy_from(bufaddr(d_tmp), 4096, pay + o + 1, code, 32, 0, 32);
+    o = o + 33;
+    if d_isz(cc) == 0 {
+        pf_w8(bufaddr(d_tmp), 4096, pay + o, 0xa1);
+        pf_w8(bufaddr(d_tmp), 4096, pay + o + 1, 0);
+        rlp_copy_from(bufaddr(d_tmp), 4096, pay + o + 2, cc, 32, 0, 32);
+        o = o + 34;
+    }
+    if o > 400 {
+        return pf_halt(74);
+    }
+    let ol = o;
+    return mpt_wrap_s(bufaddr(d_tmp), 4096, 0, mpt_sl(bufaddr(d_tmp), 4096, pay, ol), ol);
+}
+
+@span(out, 32) fn d_ref_root(out: u64) -> u64 {
+    let a = 0;
+    while a < d_na && a < DA fuel 1024 {
+        if d_ae[a] == 1 {
+            d_ref_sroot(a);
+        }
+        a = a + 1;
+    }
+    mm_reset();
+    let n = 0;
+    a = 0;
+    while a < d_na && a < DA fuel 1024 {
+        if d_ae[a] == 1 {
+            let w = d_acct_rlp(a, d_sr(a), d_an[a], d_bal(a), d_code(a), d_cc(a));
+            if w > 4096 {
+                return pf_halt(73);
+            }
+            d_nibs(d_k(a));
+            mm_put(bufaddr(d_nib), 64, mpt_sl(bufaddr(d_tmp), 4096, 0, w), w);
+            n = wadd(n, 1);
+        }
+        a = a + 1;
+    }
+    if n == 0 {
+        d_cp(out, bufaddr(d_eroot));
+        return 0;
+    }
+    mm_root(out);
+    return 0;
+}
+
+// ---- the base and the provider ----
+
+// Order of slot entries i, j of the base: 0 i < j, 1 equal, 2 greater.
+@total fn b_cmp(i: u64, j: u64) -> u64 {
+    let ai = b_sa[i % DS];
+    let aj = b_sa[j % DS];
+    if ai < aj {
+        return 0;
+    }
+    if ai > aj {
+        return 2;
+    }
+    return pf_cmp(b_skp(i), b_skp(j));
+}
+
+// Bottom-up merge sort of b_ord[0 .. n) by b_cmp.
+@total fn b_sort(n: u64) -> u64 {
+    if n > DS {
+        return 0;
+    }
+    let w = 1;
+    let it = 0;
+    while w < n && it < 64 fuel 64 {
+        it = it + 1;
+        let lo = 0;
+        let it2 = 0;
+        while lo < n && lo < DS && it2 < DS fuel 262144 {
+            it2 = it2 + 1;
+            let mid = lo + w;
+            if mid > n {
+                mid = n;
+            }
+            let hi = mid + w;
+            if hi > n || hi < mid {
+                hi = n;
+            }
+            let i = lo;
+            let j = mid;
+            let k = lo;
+            while k < hi && k < DS fuel 262144 {
+                let takei = 0;
+                if i < mid && i < DS {
+                    if j >= hi || j >= DS {
+                        takei = 1;
+                    } else if b_cmp(b_ord[i], b_ord[j]) != 2 {
+                        takei = 1;
+                    }
+                }
+                if takei == 1 && i < DS {
+                    b_tmp[k] = b_ord[i];
+                    i = i + 1;
+                } else if j < DS {
+                    b_tmp[k] = b_ord[j];
+                    j = j + 1;
+                }
+                k = k + 1;
+            }
+            lo = hi;
+            if hi == n {
+                lo = n;
+            }
+        }
+        let c = 0;
+        while c < n && c < DS fuel 262144 {
+            b_ord[c] = b_tmp[c];
+            c = c + 1;
+        }
+        w = w * 2;
+    }
+    return 0;
+}
+
+// Accounts by key (insertion sort: at most DA).
+@total fn b_asort() -> u64 {
+    let n = 0;
+    let a = 0;
+    while a < b_na && a < DA fuel 1024 {
+        if b_ae[a] == 1 && n < DA {
+            b_aord[n] = a;
+            n = n + 1;
+        }
+        a = a + 1;
+    }
+    let i = 1;
+    while i < n && i < DA fuel 1024 {
+        let x = b_aord[i];
+        let j = i;
+        while j > 0 && j < DA && pf_cmp(b_akp(b_aord[j - 1]), b_akp(x)) == 2 fuel 1024 {
+            b_aord[j] = b_aord[j - 1];
+            j = j - 1;
+        }
+        if j < DA {
+            b_aord[j] = x;
+        }
+        i = i + 1;
+    }
+    b_nao = n;
+    return 0;
+}
+
+// Freeze the model as the base: copies, storage roots, account values,
+// sorted orders.
+@total fn b_freeze() -> u64 {
+    rlp_copy_from(bufaddr(b_ak), 32768, 0, bufaddr(d_ak), 32768, 0, 32768);
+    rlp_copy_from(bufaddr(b_sk), 8388608, 0, bufaddr(d_sk), 8388608, 0, 8388608);
+    rlp_copy_from(bufaddr(b_sv), 8388608, 0, bufaddr(d_sv), 8388608, 0, 8388608);
+    b_na = d_na;
+    b_ns = d_ns;
+    let a = 0;
+    while a < DA fuel 1024 {
+        b_ae[a] = d_ae[a];
+        a = a + 1;
+    }
+    let s = 0;
+    let n = 0;
+    while s < d_ns && s < DS fuel 262144 {
+        b_sa[s] = d_sa[s];
+        if d_isz(d_svp(s)) == 0 && d_ae[d_sa[s] % DA] == 1 && n < DS {
+            b_ord[n] = s;
+            n = n + 1;
+        }
+        s = s + 1;
+    }
+    b_sort(n);
+    a = 0;
+    while a < DA fuel 1024 {
+        b_lo[a] = 0;
+        b_hi[a] = 0;
+        a = a + 1;
+    }
+    let i = 0;
+    while i < n && i < DS fuel 262144 {
+        let x = b_sa[b_ord[i] % DS] % DA;
+        if b_hi[x] == 0 {
+            b_lo[x] = i;
+        }
+        b_hi[x] = i + 1;
+        i = i + 1;
+    }
+    a = 0;
+    while a < d_na && a < DA fuel 1024 {
+        if d_ae[a] == 1 {
+            d_ref_sroot(a);
+            let w = d_acct_rlp(a, d_sr(a), d_an[a], d_bal(a), d_code(a), d_cc(a));
+            if w > 192 {
+                return pf_halt(70);
+            }
+            rlp_copy_from(bufaddr(b_av), 196608, 192 * a, bufaddr(d_tmp), 4096, 0, w);
+            b_avl[a] = w;
+        }
+        a = a + 1;
+    }
+    b_asort();
+    return 0;
+}
+
+// Compare the first d nibbles of keys a and b: 0 less, 1 equal, 2 greater.
+@span(a, 32, b, 32) fn d_pcmp(a: u64, b: u64, d: u64) -> u64 {
+    let i = 0;
+    while i < d && i < 64 fuel 64 {
+        let x = pf_nib(a, i);
+        let y = pf_nib(b, i);
+        if x < y {
+            return 0;
+        }
+        if x > y {
+            return 2;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// The trie's entries under the prefix: the range [r_lo, r_hi) of its order
+// (owner 0: the accounts), r_t the trie (DA: accounts, else the account).
+var r_lo: u64;
+var r_hi: u64;
+var r_t: u64;
+
+// The key of position i of trie t's order.
+@span(return, 32) fn r_key(t: u64, i: u64) -> u64 {
+    if t == DA {
+        return b_akp(b_aord[i % DA]);
+    }
+    return b_skp(b_ord[i % DS]);
+}
+
+@span(owner, 32, key, 32) fn r_range(st: u64, owner: u64, key: u64, d: u64) -> u64 {
+    let lo = 0;
+    let hi = 0;
+    r_t = DA;
+    if st == 0 {
+        hi = b_nao;
+    } else {
+        let a = 0;
+        let found = DA;
+        while a < b_na && a < DA fuel 1024 {
+            if b_ae[a] == 1 && pf_cmp(b_akp(a), owner) == 1 {
+                found = a;
+            }
+            a = a + 1;
+        }
+        if found == DA {
+            r_lo = 0;
+            r_hi = 0;
+            return 0;
+        }
+        r_t = found;
+        lo = b_lo[found];
+        hi = b_hi[found];
+    }
+    // lower bound: first with prefix >= key's
+    let l = lo;
+    let h = hi;
+    let it = 0;
+    while l < h && it < 64 fuel 64 {
+        let m = wadd(l, wsub(h, l) / 2);
+        if d_pcmp(r_key(r_t, m), key, d) == 0 {
+            l = wadd(m, 1);
+        } else {
+            h = m;
+        }
+        it = it + 1;
+    }
+    let first = l;
+    h = hi;
+    it = 0;
+    while l < h && it < 64 fuel 64 {
+        let m2 = wadd(l, wsub(h, l) / 2);
+        if d_pcmp(r_key(r_t, m2), key, d) != 2 {
+            l = wadd(m2, 1);
+        } else {
+            h = m2;
+        }
+        it = it + 1;
+    }
+    r_lo = first;
+    r_hi = l;
+    return 0;
+}
+
+// Leaf value of position i into buf[off ..] (cap bytes): its length.
+@span(buf, cap) fn r_val(buf: u64, cap: u64, off: u64, i: u64) -> u64 {
+    if r_t == DA {
+        let a = b_aord[i % DA] % DA;
+        let n = b_avl[a];
+        if n > 192 {
+            return 0;
+        }
+        rlp_copy_from(buf, cap, off, bufaddr(b_av), 196608, 192 * a, n);
+        return n;
+    }
+    let w = rlp_put_uint_be_s(bufaddr(d_tmp), 4096, 2048, b_svp(b_ord[i % DS]), 32);
+    rlp_copy_from(buf, cap, off, bufaddr(d_tmp), 4096, 2048, w);
+    return w;
+}
+
+@span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+    d_calls = wadd(d_calls, 1);
+    r_range(st, owner, key, d);
+    let lo = r_lo;
+    let hi = r_hi;
+    if hi <= lo {
+        return R3_EMPTY;
+    }
+    if hi - lo == 1 {
+        rlp_copy_from(out, 288, 0, r_key(r_t, lo), 32, 0, 32);
+        let vl = r_val(out, 288, 96, lo);
+        pf_w64(out, 288, 88, vl);
+        return R3_LEAF;
+    }
+    let b = pf_lcpn(r_key(r_t, lo), r_key(r_t, hi - 1));
+    let pick = 0;
+    if d_leaves == 2 {
+        pick = 1;
+    } else if d_leaves == 1 && (pf_r8(key, 32, 31) + d) % 3 == 0 {
+        pick = 1;
+    }
+    if b >= 48 {
+        pick = 1;
+    }
+    if pick == 1 && hi - lo <= R3_LVCAP {
+        return R3_LEAVES;
+    }
+    if b >= 64 {
+        return pf_halt(71);
+    }
+    // the branch at depth b: mpt_mem's root over the suffixes from b
+    mm_reset();
+    let i = lo;
+    while i < hi && i < DS fuel 262144 {
+        d_nibs(r_key(r_t, i));
+        let vl2 = r_val(bufaddr(d_tmp), 4096, 0, i);
+        let kl = 64 - b;
+        if vl2 > 4096 {
+            return pf_halt(72);
+        }
+        mm_put(mpt_sl(bufaddr(d_nib), 64, b, kl), kl, mpt_sl(bufaddr(d_tmp), 4096, 0, vl2), vl2);
+        i = i + 1;
+    }
+    rlp_copy_from(out, 288, 0, r_key(r_t, lo), 32, 0, 32);
+    pf_w64(out, 288, 32, b);
+    pf_w64(out, 288, 40, 33);
+    pf_w8(out, 288, 48, 0xa0);
+    mm_root(mpt_sl(out, 288, 49, 32));
+    return R3_NODE;
+}
+
+@span(owner, 32, key, 32, buf, 917504) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
+    r_range(st, owner, key, d);
+    let lo = r_lo;
+    let hi = r_hi;
+    if hi <= lo || hi - lo > cap || cap > R3_LVCAP {
+        return 0;
+    }
+    let i = lo;
+    let n = 0;
+    while i < hi && n < R3_LVCAP fuel 4096 {
+        let e = R3_LE * n;
+        rlp_copy_from(buf, 917504, e, r_key(r_t, i), 32, 0, 32);
+        let vl = r_val(buf, 917504, e + 40, i);
+        pf_w64(buf, 917504, e + 32, vl);
+        n = n + 1;
+        i = i + 1;
+    }
+    return n;
+}
+
+// ---- the run ----
+
+// One random operation of a block, in the model and the engine.
+var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0: all)
+
+@total fn d_allowed(k: u64) -> u64 {
+    if d_mask == 0 {
+        return 1;
+    }
+    let bit = 32;
+    if k >= 97 {
+        bit = 8;
+    } else if k < 50 {
+        bit = 1;
+    } else if k < 80 {
+        bit = 2;
+    } else if k < 92 {
+        bit = 4;
+    } else {
+        bit = 16;
+    }
+    if (d_mask & bit) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+@total fn d_op() -> u64 {
+    let k = d_r() % 100;
+    if d_allowed(k) == 0 && d_na > 0 {
+        return 0;
+    }
+    if d_na == 0 || k >= 97 {
+        let a = d_new_acct();
+        if a != DNONE {
+            d_put_acct(a);
+            let m = d_r() % 4;
+            let j = 0;
+            while j < m fuel 4 {
+                let s = d_new_slot(a);
+                if s != DNONE {
+                    d_rval(bufaddr(d_val));
+                    d_write(s, bufaddr(d_val));
+                }
+                j = j + 1;
+            }
+        }
+        return 0;
+    }
+    let a2 = d_r() % d_na;
+    if d_ae[a2 % DA] == 0 {
+        // re-create a deleted account (empty storage)
+        if k < 10 {
+            d_ae[a2 % DA] = 1;
+            d_an[a2 % DA] = 0;
+            d_rval(d_bal(a2));
+            d_put_acct(a2);
+        }
+        return 0;
+    }
+    if k < 50 && d_ns > 0 {
+        // an existing entry of a live account: overwrite, same value, or delete
+        let s2 = d_r() % d_ns;
+        if d_ae[d_sa[s2 % DS] % DA] == 0 || d_sdead[s2 % DS] == 1 {
+            return 0;
+        }
+        let x = d_r() % 8;
+        if x == 0 {
+            d_zero32(bufaddr(d_val));
+        } else if x == 1 {
+            d_cp(bufaddr(d_val), d_svp(s2));
+        } else {
+            d_rval(bufaddr(d_val));
+        }
+        d_write(s2, bufaddr(d_val));
+        return 0;
+    }
+    if k < 80 {
+        let s3 = d_new_slot(a2);
+        if s3 != DNONE {
+            d_rval(bufaddr(d_val));
+            d_write(s3, bufaddr(d_val));
+        }
+        return 0;
+    }
+    if k < 92 {
+        d_an[a2 % DA] = wadd(d_an[a2 % DA], 1);
+        if d_r() % 2 == 0 {
+            d_rval(d_bal(a2));
+        }
+        if d_r() % 5 == 0 {
+            d_zero32(d_cc(a2));
+            if d_r() % 2 == 0 {
+                d_rand(d_cc(a2), 0);
+            }
+        }
+        d_put_acct(a2);
+        return 0;
+    }
+    // delete (sometimes re-create at once, with new storage)
+    r3_delacct(d_k(a2));
+    d_wipe(a2);
+    d_ae[a2 % DA] = 0;
+    if k < 95 {
+        d_ae[a2 % DA] = 1;
+        d_put_acct(a2);
+        let s4 = d_new_slot(a2);
+        if s4 != DNONE {
+            d_rval(bufaddr(d_val));
+            d_write(s4, bufaddr(d_val));
+        }
+    }
+    return 0;
+}
+
+// The base: na accounts, storage of mixed sizes (one large).
+@total fn d_base_state(na: u64) -> u64 {
+    let i = 0;
+    let it = 0;
+    while i < na && i < DA - 8 && it < 1024 fuel 1024 {
+        it = it + 1;
+        let a = d_new_acct() % DA;
+        if a != DNONE % DA {
+            let m = d_r() % 8;
+            if d_r() % 4 == 0 {
+                m = d_r() % 200;
+            }
+            if i == 0 {
+                m = 20000;
+                d_al[a] = 0;
+            }
+            if i == 1 {
+                m = 3000;
+                d_al[a] = 1;
+            }
+            if d_al[a] >= 40 && m > 300 {
+                m = 300;
+            }
+            let j = 0;
+            while j < m && j < 20000 fuel 20000 {
+                let s = d_new_slot(a);
+                if s != DNONE {
+                    d_rval(d_svp(s));
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn main() -> u64 {
+    let seed = d_num(1, 1);
+    let blocks = d_num(2, 20);
+    let r = d_num(3, 0);
+    let flush = d_num(4, 0);
+    let canary = d_num(5, 0);
+    let ops = d_num(6, 300);
+    d_leaves = d_num(7, 1);
+    let lag = d_num(8, 0);
+    d_mask = d_num(9, 0);
+    d_rng = rotl(seed, 23) ^ 88172645463325252 ^ seed;
+    keccak_use_jit();
+    mm_init();
+    d_tmp[0] = 0x80;
+    st_keccak256(bufaddr(d_tmp), 1, bufaddr(d_eroot));
+    let ak = d_r() % 4;
+    d_akl = 0;
+    if ak == 1 {
+        d_akl = 30;
+    } else if ak == 2 {
+        d_akl = 62;
+    }
+    d_base_state(40 + d_r() % 80);
+    b_freeze();
+    r3_config(canary, 0);
+    let inl = 0;
+    if r == 0 {
+        inl = 1;
+        r = 1;
+    }
+    if r3_start(r, inl, flush) != 0 {
+        put_num(99);
+        flush();
+        return 2;
+    }
+    let bad = 0;
+    let ok = 0;
+    let first = DNONE;
+    let total = 0;
+    let bn = 1000;
+    let n = 0;
+    while n < blocks && n < 100000 fuel 100000 {
+        let m = d_r() % (ops % 1000000 + 1);
+        if n == 0 {
+            m = 0;
+        }
+        let j = 0;
+        while j < m && j < 1000000 fuel 1000000 {
+            d_op();
+            j = j + 1;
+        }
+        total = wadd(total, m);
+        r3_close(wadd(bn, n));
+        d_ref_root(mpt_sl(bufaddr(d_exp), 2048, 32 * ((wadd(bn, n)) % 64), 32));
+        let rd = n;
+        if lag == 1 {
+            if n == 0 {
+                rd = DNONE;
+            } else {
+                rd = n - 1;
+            }
+        }
+        if rd != DNONE {
+            let e = r3_root(wadd(bn, rd), bufaddr(d_got));
+            if e != 0 {
+                r3_kill_all();
+                d_print(seed, r, blocks, total, ok, wadd(bad, 1), n, e);
+                return 3;
+            }
+            if pf_cmp(bufaddr(d_got), mpt_sl(bufaddr(d_exp), 2048, 32 * ((wadd(bn, rd)) % 64), 32)) != 1 {
+                bad = wadd(bad, 1);
+                if first == DNONE {
+                    first = rd;
+                }
+            } else {
+                ok = wadd(ok, 1);
+            }
+        }
+        n = n + 1;
+    }
+    if lag == 1 && blocks > 0 {
+        let e2 = r3_root(wsub(wadd(bn, blocks), 1), bufaddr(d_got));
+        if e2 != 0 {
+            r3_kill_all();
+            d_print(seed, r, blocks, total, ok, wadd(bad, 1), blocks, e2);
+            return 3;
+        }
+        if pf_cmp(bufaddr(d_got), mpt_sl(bufaddr(d_exp), 2048, 32 * ((wsub(wadd(bn, blocks), 1)) % 64), 32)) != 1 {
+            bad = wadd(bad, 1);
+        } else {
+            ok = wadd(ok, 1);
+        }
+    }
+    put_src(0, 0);
+    let hs = r3_wstat(0, 5);
+    r3_stop();
+    d_print(seed, r, blocks, total, ok, bad, first, hs);
+    if bad != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+var d_words: [u8; 120] = "r3_dst seed=| R=| blocks=| ops=| ok=| bad=| first_bad=| accounts=| slots=| provider_calls=| w0_hashes=|";
+
+fn d_word(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 120 && w < k fuel 120 {
+        if d_words[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 120 && d_words[i] != '|' fuel 120 {
+        put(d_words[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first: u64, hs: u64) -> u64 {
+    d_word(0);
+    put_num(seed);
+    d_word(1);
+    put_num(r);
+    d_word(2);
+    put_num(blocks);
+    d_word(3);
+    put_num(total);
+    d_word(4);
+    put_num(ok);
+    d_word(5);
+    put_num(bad);
+    d_word(6);
+    if first == DNONE {
+        put('-');
+    } else {
+        put_num(first);
+    }
+    d_word(7);
+    put_num(d_na);
+    d_word(8);
+    put_num(d_ns);
+    d_word(9);
+    put_num(d_calls);
+    d_word(10);
+    put_num(hs);
+    put(10);
+    flush();
+    return 0;
+}
