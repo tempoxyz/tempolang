@@ -278,6 +278,31 @@ EPYC 9254, direct NVMe (`SD` on a Micron 3.84 TB).
   device reads per transaction fall from 1,318 to 36 B: the nonce ring no
   longer reads from disk. Node CPU rises 10% with the extra transfers.
 
+### m4-metal-large at a12cc61c, disk3 M1 (2026-11-26)
+
+Same method with three arms: Rust 1.19.0, disk3 and disk2, both bundles
+0.1.0-tempolang+a12cc61c6f99. disk3 still roots through v2 kept layers (not
+r3), with prefetch (TL_V3_PF) off and no resident nonce ring, so this is
+the M1 baseline, not the target. Box `pyramid-prd-rrd3-08e7`, EPYC 9254,
+direct NVMe.
+
+| Metric | Rust tempo | **disk3 a12cc61c** | disk2 a12cc61c |
+|---|---|---|---|
+| Load, cold: tx/s | 24,311 [24,280-24,314] | **8,366 [8,327-8,367]** (2.9x behind) | 9,058 [9,048-9,087] |
+| Load, warm: tx/s | 23,847 [23,785-23,849] | **8,349 [8,348-8,367]** (2.9x behind) | 8,674 [8,662-8,679] |
+| Block p50 / p99, cold | 290 / 470 ms | 366 / 485 ms | 371 / 558 ms |
+| Block p50 / p99, warm | 290 / 455 ms | 370 / 489 ms | 361 / 494 ms |
+| Device read per tx, cold / warm | 417 / 123 B | 1,133 / 36 B | 49 / 52 B |
+| Node CPU, both phases | 1,434 s | 734 s | 827 s |
+| Load memory peak (cgroup) | 19.5 GB | 14.2 GB | 18.5 GB |
+| Import / startup | 678 s / 0.27 s | 84 s / 2.17 s | 84 s / 2.21 s |
+| Datadir | 27.7 GB | 6.91 GB | 6.91 GB |
+
+- disk3 trails disk2 by 8% cold and 4% warm. Its cold reads per
+  transaction (1,133 B against disk2's 49 B) are the nonce reads disk2's
+  resident ring removed: the ring is disk3's next item.
+- The import is the same v2 datadir for both, so time and size match.
+
 ### NVMe 4 KiB random reads on the bench box (2026-11-26)
 
 fio 3.36 on `pyramid-prd-rrl-c689`'s data disk (Samsung PM9A3 MZQL23T8HCLS,
@@ -414,6 +439,13 @@ direct NVMe), N=3: cold **7,054 [7,039-7,118]**, warm **6,850 [6,808-6,853]**
 tx/s (+17% cold, +14% warm over 0b4faae4); block p50/p99 cold 369 / 898 ms;
 device read per tx 157 / 159 B; import 694 s; startup 3.00 s. From 10 to
 75 GiB it loses 17% cold (8,533 to 7,054).
+
+**disk3 at a12cc61c, M1 (2026-11-26)**, `pyramid-prd-rrd3-08e7` (EPYC 9254,
+direct NVMe), N=3: cold **6,727 [6,657-6,737]**, warm **6,690 [6,659-6,705]**
+tx/s; block p50/p99 cold 369 / 920 ms; device read per tx 813 / 161 B;
+import 680 s; datadir 48.3 GB; startup 2.88 s. From 10 to 75 GiB it loses
+20% cold (8,366 to 6,727). disk2 at 29247689 on another box of this model
+did 7,054 cold.
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
