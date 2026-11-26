@@ -2877,6 +2877,15 @@ fn g0_lstm(s: u64) -> u64 {
             g0_lstm(s_c[s]);
             g0_lstm(s_d[s]);
         } else if k == 4 {
+            if s_b[s] == NIL {
+                // a walk: its head cell's expression, and each link's NEXT
+                // read (at the cursor, unless the body sets a scalar NEXT)
+                g0_lexp(s_wh[s]);
+                g0_lcell(s_wn[s]);
+                if st_kind[s_wn[s]] != 0 {
+                    g0_luse(s_a[s]);
+                }
+            }
             g0_lstm(s_c[s]);
         } else {
             g0_nbad();
@@ -3992,6 +4001,14 @@ fn g0_sxstm(s: u64) -> u64 {
             g0_sxstm(s_c[s]);
             g0_sxstm(s_d[s]);
         } else if k == 4 {
+            if s_b[s] == NIL {
+                // a walk: its head cell's expression, and each link's NEXT
+                // read (at the cursor, unless the body sets a scalar NEXT)
+                g0_xexp(s_wh[s]);
+                if st_kind[s_wn[s]] != 0 {
+                    g0_xuse(s_a[s]);
+                }
+            }
             g0_sxstm(s_c[s]);
         } else {
             g0_nbad();
