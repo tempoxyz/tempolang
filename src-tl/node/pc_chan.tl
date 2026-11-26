@@ -393,18 +393,21 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64) ->
 }
 
 // validate_voucher: the signature (bytes argument at head index si) over
-// (ch_id, cum32) must recover the expected signer.
-fn ch_voucher(inp: u64, n: u64, si: u64, cum32: u64) -> u64 {
-    if np_arg_bytes(ch_raw, n, si) == 0 {
+// (ch_id, cum32) must recover the expected signer. raw is the call input as
+// sent (ch_raw), inp its canonical head (ch_cin).
+@total @span(raw, n, cum32, 32) fn ch_voucher(inp: u64, raw: u64, n: u64, si: u64, cum32: u64) -> u64 {
+    let o = np_arg_boff(raw, n, si);
+    let sl = np_dn;
+    if o > n || sl > n - o {
         return np_rev_empty();
     }
     let dg = ch_bw(26);
-    let r = ch_digest(ch_id, cum32, dg);
+    let r = ch_digest(bufaddr(ch_idb), cum32, dg);
     if r != NP_OK {
         return r;
     }
     let who = ch_bw(27);
-    r = np_sig_recover(dg, np_dp, np_dn, who);
+    r = np_sig_at(dg, raw + o, n - o, sl, who);
     // recover's errors all map to InvalidSignature, OutOfGas from its
     // base verification charge included (np_use spends nothing on failure,
     // as GasTracker::deduct_gas)
@@ -414,11 +417,14 @@ fn ch_voucher(inp: u64, n: u64, si: u64, cum32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let exp = ch_signer(inp);
-    if hd_iszero(exp, 20) {
-        exp = ch_payer(inp);
+    let sg = ch_signer(inp);
+    if hd_iszero(sg, 20) {
+        if hd_eq(who, ch_payer(inp), 20) == 0 {
+            return np_rev(CH_E_INVALID_SIG);
+        }
+        return NP_OK;
     }
-    if hd_eq(who, exp, 20) == 0 {
+    if hd_eq(who, sg, 20) == 0 {
         return np_rev(CH_E_INVALID_SIG);
     }
     return NP_OK;
@@ -728,7 +734,7 @@ fn ch_settle(caller20: u64, inp: u64, n: u64) -> u64 {
     if w_gt(cum, set) == 0 {
         return np_rev(CH_E_NOT_INCREASING);
     }
-    r = ch_voucher(inp, n, 8, np_arg(inp, 7));
+    r = ch_voucher(inp, ch_raw, n, 8, np_arg(inp, 7));
     if r != NP_OK {
         return r;
     }
@@ -798,7 +804,7 @@ fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(CH_E_EXCEEDS);
     }
     if w_gt(cap, set) {
-        r = ch_voucher(inp, n, 9, np_arg(inp, 7));
+        r = ch_voucher(inp, ch_raw, n, 9, np_arg(inp, 7));
         if r != NP_OK {
             return r;
         }

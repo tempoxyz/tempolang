@@ -464,30 +464,42 @@ var np_dn: u64;
 const NP_MAXN = 4294967296;          // calldata bound for the offset proofs (2^32)
 
 @total @span(inp, n) fn np_arg_bytes(inp: u64, n: u64, i: u64) -> u64 {
+    let o = np_arg_boff(inp, n, i);
+    if o > n {
+        return 0;
+    }
+    np_dp = inp + o;
+    return 1;
+}
+
+// np_arg_bytes as an offset: the bytes start at inp + o, np_dn long, with
+// o + np_dn <= n; NP_NOFF when the encoding is out of bounds.
+const NP_NOFF = 0xffffffffffffffff;
+
+@total @span(inp, n) fn np_arg_boff(inp: u64, n: u64, i: u64) -> u64 {
     if n > NP_MAXN {
-        return 0;                       // unreachable: calldata stays far below 4 GiB
+        return NP_NOFF;                 // unreachable: calldata stays far below 4 GiB
     }
     let ow = np_tw(34);
     w_from_be(ow, np_arg(inp, i), 0, 32);
     if w_fits64(ow) == 0 {
-        return 0;
+        return NP_NOFF;
     }
     let off = w_low64(ow);
     if off > n || 4 + off + 32 > n {
-        return 0;
+        return NP_NOFF;
     }
     let lw = np_tw(35);
     w_from_be(lw, inp + 4 + off, 0, 32);
     if w_fits64(lw) == 0 {
-        return 0;
+        return NP_NOFF;
     }
     let len = w_low64(lw);
     if len > n || 4 + off + 32 + len > n {
-        return 0;
+        return NP_NOFF;
     }
-    np_dp = inp + 4 + off + 32;
     np_dn = len;
-    return 1;
+    return 4 + off + 32;
 }
 
 // PrimitiveSignature::from_bytes + recover_signer over hash32 into out20
@@ -499,7 +511,7 @@ const NP_MAXN = 4294967296;          // calldata bound for the offset proofs (2^
 // verification InvalidSignature() after it. np_sv_type: the parsed type.
 var np_sv_type: u64;
 
-fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
+@total @span(hash32, 32, sig, len, out20, 20) fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
     if len == 65 {
         let par = sig_normalize_v(load8(sig + 64));
         if par > 1 {
@@ -528,14 +540,16 @@ fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
         if r2 != NP_OK {
             return r2;
         }
-        let h = hash32;
+        let e = 0;
         if load8(sig + 129) != 0 {
-            h = np_pb(26);
+            let h = np_pb(26);
             if sha256(hash32, 32, h) != 0 {
                 return np_uns(63);              // unreachable: only node/crypto_stub.tl's sha256 fails
             }
+            e = p256_verify(h, sig + 1, sig + 33, sig + 65, sig + 97);
+        } else {
+            e = p256_verify(hash32, sig + 1, sig + 33, sig + 65, sig + 97);
         }
-        let e = p256_verify(h, sig + 1, sig + 33, sig + 65, sig + 97);
         if e == 1 {
             return np_uns(63);                  // unreachable: only node/crypto_stub_p256.tl answers 1
         }
@@ -554,17 +568,47 @@ fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
         if r3 != NP_OK {
             return r3;
         }
-        let q = sig + 1 + m - 128;
-        let e2 = webauthn_verify(sig + 1, m - 128, hash32, q, q + 32, q + 64, q + 96);
-        if e2 == 1 {
-            return np_uns(63);                  // unreachable: only node/crypto_stub_p256.tl answers 1
-        }
-        if e2 != 0 {
-            return np_rev(0x8baa579f);
-        }
-        return np_p256_addr(q + 64, out20);
+        return np_sv_webauthn(hash32, sig + 1, len - 1, out20);
     }
     return np_rev(0x257aa23b);                  // unknown type identifier
+}
+
+// np_sig_recover's WebAuthn verification over the wn bytes at w (the
+// signature past its type byte): webauthn_data, then r s x y.
+@total @span(hash32, 32, w, wn, out20, 20) fn np_sv_webauthn(hash32: u64, w: u64, wn: u64, out20: u64) -> u64 {
+    if wn < 128 {
+        return np_rev(0x257aa23b);              // redundant: np_sig_recover checked 128 <= wn
+    }
+    let k = wn - 128;
+    if k > wn {
+        return np_rev(0x257aa23b);              // redundant, explicit for the span proof
+    }
+    return np_sv_wa(hash32, w, k, w + k, wn - k, out20);
+}
+
+// webauthn_data (k bytes at w) and r s x y (the qn >= 128 bytes at q).
+@total @span(hash32, 32, w, k, q, qn, out20, 20) fn np_sv_wa(hash32: u64, w: u64, k: u64, q: u64, qn: u64, out20: u64) -> u64 {
+    if qn < 128 {
+        return np_rev(0x257aa23b);              // redundant: np_sv_webauthn passes 128
+    }
+    let e2 = webauthn_verify(w, k, hash32, q, q + 32, q + 64, q + 96);
+    if e2 == 1 {
+        return np_uns(63);                      // unreachable: only node/crypto_stub_p256.tl answers 1
+    }
+    if e2 != 0 {
+        return np_rev(0x8baa579f);
+    }
+    return np_p256_addr(q + 64, out20);
+}
+
+// np_sig_recover over the len-byte signature at the start of the m bytes
+// at q.
+@total @span(hash32, 32, q, m, out20, 20) fn np_sig_at(hash32: u64, q: u64, m: u64, len: u64, out20: u64) -> u64 {
+    let l = len;
+    if l > m {
+        return np_rev_empty();                  // redundant: the caller checked len <= m
+    }
+    return np_sig_recover(hash32, q, l, out20);
 }
 
 // derive_p256_address: keccak(x || y)[12..] of the 64 bytes at xy.
