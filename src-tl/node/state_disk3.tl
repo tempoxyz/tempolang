@@ -104,6 +104,16 @@ var d3_al_on: u64;
 var d3_al_sealed: u64;
 var d3_al_from: [u8; 32];
 var d3_al_to: [u8; 32];
+// One root per block (docs/engine/disk3.md 3): the sealed slots whose
+// rooted batch v2 keeps as an unfinalized layer, bottom first; a chain from
+// the committed head (d3_kept[0]'s parent is the head, each next one's the
+// one before), so v2's kept layers are always a prefix of some path.
+var d3_kept: [u64; 64];
+@range(64) var d3_nk: u64;
+var d3_stg: u64;                   // 1: v2's staged batch is the open block's alone, rooted, over the kept chain
+var d3_n_keeps: u64;
+var d3_n_kfin: u64;
+var d3_n_kpops: u64;
 // counters
 var d3_n_roots: u64;
 var d3_n_cached: u64;
@@ -469,10 +479,35 @@ fn d3_top() -> u64 {
     return x;
 }
 
-// A write: the root no longer holds.
+// A write: the root no longer holds, nor the staged batch.
 @total fn d3_wrote() -> u64 {
     d3_root_ok = 0;
+    d3_stg = 0;
     return 0;
+}
+
+// Kept layers popped until j are left.
+fn d3_kpop_to(j: u64) -> u64 {
+    let it = 0;
+    while d3_nk > j && d3_nk > 0 && it < 64 fuel 64 {
+        d3_rc(v2_unfin_pop(), 7);
+        d3_nk = d3_nk - 1;
+        d3_n_kpops = wadd(d3_n_kpops, 1);
+        it = it + 1;
+    }
+    return 0;
+}
+
+// How many kept slots, from the bottom, are on the current path.
+fn d3_kprefix() -> u64 {
+    let j = 0;
+    while j < d3_nk && j < 64 fuel 64 {
+        if v3t_onpath(d3_kept[j]) == 0 {
+            return j;
+        }
+        j = j + 1;
+    }
+    return j;
 }
 
 // The open block or halt (writes outside a block are a bug of the caller).
@@ -597,7 +632,7 @@ fn d3_touch(e: u64) -> u64 {
     if st == 0 {
         st = 1;
         let b = bufaddr(d3_v2a);
-        if d3_store == 1 && v2_account(v3t_aaddr(e), mpt_sl(b, 256, 0, 136)) == 1 {
+        if d3_store == 1 && v2_account_fin(v3t_aaddr(e), mpt_sl(b, 256, 0, 136)) == 1 {
             if v3t_eq32(b, 256, 72, bufaddr(d3_eroot), 32, 0) == 0 {
                 st = 2;
             }
@@ -618,6 +653,8 @@ fn d3_touch(e: u64) -> u64 {
 // 1 when account entry e's stored storage holds a slot that no pending
 // write on the path (the ones stamped ep, all zero now) zeroed.
 fn d3_stored_left(e: u64, ep: u64) -> u64 {
+    // the store's slots as finalized: no kept layer of another fork
+    d3_kpop_to(0);
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
     rlp_copy_from(addr, 20, 0, v3t_aaddr(e), 20, 0, 20);
     let hs = mpt_sl(bufaddr(d3_tmp), 512, 32, 32);
@@ -885,6 +922,7 @@ fn d3_path_writes(x: u64) -> u64 {
 // (v2_root_pending); a streaming root engine replaces this function and
 // nothing else.
 @span(out32, 32) fn d3_close(out32: u64) -> u64 {
+    d3_stg = 0;
     let x = d3_top();
     if x == V3T_NONE || d3_path_writes(x) == 0 {
         v2_abort();
@@ -897,9 +935,20 @@ fn d3_path_writes(x: u64) -> u64 {
         d3_n_cached = wadd(d3_n_cached, 1);
         return v3t_cp32(out32, 32, 0, d3_orootp(t), 32, 0);
     }
-    d3_stage_path(x, V3T_NONE);
+    // over the kept layers on the path (the others are another fork's)
+    let j = d3_kprefix();
+    d3_kpop_to(j);
+    let stop = V3T_NONE;
+    if j > 0 && j <= 64 {
+        stop = d3_kept[j - 1];
+    }
+    d3_stage_path(x, stop);
     d3_rc(v2_root_pending(out32), 4);
     d3_n_roots = wadd(d3_n_roots, 1);
+    let o = v3t_open_slot();
+    if o == x && o < D3_OV && v3t_par(o) == stop {
+        d3_stg = 1;
+    }
     return 0;
 }
 
@@ -1008,7 +1057,48 @@ fn d3_seal_open() -> u64 {
     }
     d3_onum[x] = d3_number;
     d3_ofirst[x] = d3_first;
+    if ok == 1 {
+        d3_keep(x);
+    }
+    d3_stg = 0;
     return x;
+}
+
+// Sealed slot x's rooted batch kept as v2's next unfinalized layer when
+// every slot below it is kept, its root is the one staged, and it destroys
+// nothing (v2 keeps no wipe): its finalization then roots nothing.
+fn d3_keep(x: u64) -> u64 {
+    if x >= D3_OV || d3_nk >= 64 || v3t_ov_wipes(x) != 0 {
+        return 0;
+    }
+    let p = v3t_par(x);
+    if p == V3T_NONE {
+        if d3_nk != 0 {
+            return 0;
+        }
+    } else if d3_nk == 0 || d3_kept[d3_nk - 1] != p {
+        return 0;
+    }
+    if v3t_ov_count(x) == 0 {
+        // a block that wrote nothing keeps an empty layer, so the chain
+        // goes on
+        v2_abort();
+        d3_rc(v2_root_pending(mpt_sl(bufaddr(d3_tmp), 512, 160, 32)), 4);
+    } else if d3_stg == 0 {
+        return 0;
+    }
+    if v2_keep_root(d3_onum[x]) != 0 {
+        v2_abort();
+        return 0;
+    }
+    let k = d3_nk;
+    if k >= 64 {
+        return 0;
+    }
+    d3_kept[k] = x;
+    d3_nk = k + 1;
+    d3_n_keeps = wadd(d3_n_keeps, 1);
+    return 0;
 }
 
 // Sealed slot x (a child of the committed head, on the path) finalized
@@ -1018,8 +1108,25 @@ fn d3_commit1(x: u64) -> u64 {
         return d3_die(95);
     }
     v3t_position(x);
-    d3_stage_path(x, V3T_NONE);
-    d3_rc(v2_finalize(d3_onum[x]), 6);
+    if d3_nk > 0 && d3_kept[0] == x {
+        // its rooted batch is the bottom kept layer: final without a root
+        d3_rc(v2_finalize_kept(d3_onum[x]), 6);
+        let nk = d3_nk;
+        let i = 1;
+        while i < nk && i < 64 fuel 64 {
+            d3_kept[i - 1] = d3_kept[i];
+            i = i + 1;
+        }
+        if nk > 0 {
+            d3_nk = nk - 1;
+        }
+        d3_n_kfin = wadd(d3_n_kfin, 1);
+    } else {
+        // the kept layers are another fork's: gone
+        d3_kpop_to(0);
+        d3_stage_path(x, V3T_NONE);
+        d3_rc(v2_finalize(d3_onum[x]), 6);
+    }
     // the codes its accounts name are the store's now
     let v = v3t_ov_alist(x);
     let k = 0;
@@ -1169,6 +1276,14 @@ fn ovl_drop(d32: u64) -> u64 {
     let x = d3_find(d3_raw(d32, 32));
     if x == D3_NONE || d3_inblk == 1 {
         return IF_INVALID;
+    }
+    let i = 0;
+    while i < d3_nk && i < 64 fuel 64 {
+        if d3_kept[i] == x {
+            d3_kpop_to(i);
+            break;
+        }
+        i = i + 1;
     }
     let t = v3t_tip_slot();
     v3t_drop(x);
@@ -1458,7 +1573,8 @@ fn sf_store_block() -> u64 {
 }
 
 // Counters: 0 roots staged, 1 roots kept, 2 commits, 3 account fills,
-// 4 slot fills, 5 evictions.
+// 4 slot fills, 5 evictions, 6 batches kept, 7 finalized from them, 8
+// kept layers popped.
 @total fn d3_stat(i: u64) -> u64 {
     if i == 0 {
         return d3_n_roots;
@@ -1474,6 +1590,15 @@ fn sf_store_block() -> u64 {
     }
     if i == 4 {
         return d3_n_fills_s;
+    }
+    if i == 6 {
+        return d3_n_keeps;
+    }
+    if i == 7 {
+        return d3_n_kfin;
+    }
+    if i == 8 {
+        return d3_n_kpops;
     }
     return d3_n_evict;
 }

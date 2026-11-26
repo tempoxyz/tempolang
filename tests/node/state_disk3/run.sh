@@ -10,7 +10,9 @@
 # reverts, seals, aborts, drops, finality commits, destroys, has_storage
 # and exists reads, 48 pipelined blocks, stacked blocks, a 1,048,576-write
 # block) per seed: every G, E, R (root) and C (commit) line alike, and in
-# disk3 the store's own root after every commit the head's.
+# disk3 the store's own root after every commit the head's, and at least 40
+# of the 48 pipelined blocks finalized from their kept roots (one root per
+# block).
 # Restart: disk3's store, reopened, starts at its last commit's root; the
 # v1 disk node with the same seed reaches the same commits, and a second
 # workload on each reopened store is alike.
@@ -66,6 +68,10 @@ for s in $(seq 1 "$SEEDS"); do
   if [ "$rf/$rd" = 0/0 ]; then ok "seed $s: both runs pass their own checks"; else bad "seed $s: exit full=$rf disk3=$rd"; fi
   [ "$(sed -n 's/^G //p' "$W/d.out")" = "$ROOT" ] && ok "seed $s: disk3 start root = store root" || bad "seed $s: disk3 start root"
   cmp_runs "seed $s" "$W/f.out" "$W/d.out"
+  # one root per block: the pipeline phase's blocks finalized from the
+  # batch v2 kept when they were sealed (all 48 in every seed run)
+  k=$(sed -n 's/^K //p' "$W/d.out")
+  [ -n "$k" ] && [ "$k" -ge 40 ] && ok "seed $s: $k of 48 pipelined blocks finalized from kept roots" || bad "seed $s: kept-root finalizations $k"
   # kills: the same run on a fresh copy (no WAL yet), killed with SIGKILL
   # once early (before its first merge, as a node stopped after a few
   # blocks) and once later; reopened, the store starts at the import's

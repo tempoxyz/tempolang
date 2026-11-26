@@ -2,7 +2,7 @@
 # Packs scripts/harness into ONE self-contained file for the benchmark
 # harness (uploaded as s3://.../tempolang/<sha>/tempo): a bash stub with a
 # tar.gz of the front, tl-datadir and its datadir tool (bin/datadir_tool,
-# for Store Format 2 datadirs, or 3 with STATE_FILES=disk2), genesis.sh/forks.sh and the static
+# for Store Format 2 datadirs, or 3 with STATE_FILES=disk2 or disk3), genesis.sh/forks.sh and the static
 # sx_validator_full ELF appended. On first run the stub unpacks next to
 # itself (bin/.tempolang/<id>), or under $HOME/.cache/tempolang or
 # $TMPDIR/tempolang-<uid> when that is not writable, and execs the front.
@@ -22,9 +22,10 @@ if [ -z "$ELF" ]; then
   (cd "$R" && sh scripts/node-devnet/build-validator.sh seed/tlc "$ELF")
 fi
 cp "$ELF" "$B/bin/sx_validator_full"
-# STATE_FILES=disk2: the node opens datadir v2, so the tool is v2's and
-# tl-datadir makes v2 datadirs (bin/DATADIR_V2)
-if [ "${STATE_FILES:-}" = disk2 ]; then
+# STATE_FILES=disk2 or disk3: the node opens datadir v2, so the tool is
+# v2's and tl-datadir makes v2 datadirs (bin/DATADIR_V2; a disk3 node never
+# forks the split mempool process TL_SPLITVAL asks for, node/val_rpc.tl)
+if [ "${STATE_FILES:-}" = disk2 ] || [ "${STATE_FILES:-}" = disk3 ]; then
   (cd "$R" && V2=1 sh scripts/harness/build-datadir.sh "$B/bin/datadir_tool")
   echo 3 > "$B/bin/DATADIR_V2"
 else

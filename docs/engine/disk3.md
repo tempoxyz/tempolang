@@ -1,8 +1,8 @@
 # disk3: the layer-2 backend over a resident record table
 
-Owner: W1's d3core (engine swarm, lead thread c17488bd; W1 thread a8f3798d). Status: M1 step 2 landed
-(STATE_FILES=disk3 builds as a whole validator and matches STATE_FILES=full root for root); step 3
-(one root per block through v2's kept layers) is next. Numbers from the hosted Hand are smoke only.
+Owner: W1's d3core (engine swarm, lead thread c17488bd; W1 thread a8f3798d). Status: M1 steps 1-3 landed
+(STATE_FILES=disk3 builds as a whole validator, matches STATE_FILES=full root for root, and roots each
+pipelined block once through v2's kept layers). Numbers from the hosted Hand are smoke only.
 
 ## 1. Where it plugs in
 
@@ -72,6 +72,15 @@ V2 datadir tool imports for disk3 too.
   a delta layer, the forked merger), then collapses it.
 - **Roots** (`state_root`): cached until a write or a move; a sealed slot keeps the root it was sealed
   with, the head is `v2_root`; otherwise the W2 seam below.
+- **One root per block**: v2's kept layers mirror a chain of sealed slots from the head (`d3_kept`). A root
+  stages only the path's slots above the kept ones on the path (kept layers off the path, another fork's,
+  are popped first); a seal whose root was the one staged, over a fully kept path and with no destroy
+  (v2 keeps no wipe), keeps its batch (`v2_keep_root`; a block that wrote nothing keeps an empty one), and
+  its commit is `v2_finalize_kept`: no staging and no root. A commit whose slot is not the bottom kept
+  one drops the kept layers (another fork's) and finalizes from staging. Fills stay right over kept
+  layers: a key in a kept layer is always resident with a version, so v2 reads only ever answer
+  non-resident keys, which no kept layer holds; the stored-storage check reads the finalized account
+  (`v2_account_fin`) and pops kept layers before it lists the stored slots.
 - **has_storage** (EIP-7610): the path's pending slots of the account (any non-zero answers 1), a visible
   wipe (0), the stored storage root's emptiness, and only when pending writes zeroed some stored slots, the
   store's slots compared by hashed key (`v2_next_hs`): no preimages needed.
@@ -135,11 +144,12 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
 
 ## 7. Next steps
 
-1. **One root per block** (step 3): keep each sealed block's rooted batch as a v2 kept layer
-   (`v2_keep_root` at seal when the whole path below it is kept, `v2_finalize_kept` at its commit, pops when
-   a root or a commit leaves the kept chain), so a root stages only the open block and finalization roots
-   nothing. Needs a finalized-only stored-storage read for `has_storage` (`v2_account` sees kept layers).
-2. Batched probes with prefetch (section 5); the W2 write log (section 4).
+1. Measure on the bench box (the W1 lead's): `STATE_FILES=disk3 sh scripts/harness/pack.sh OUT` packs a
+   bundle with the V2 datadir tool (Store Format 3), then `TL_FRONT_DISK3=<bundle>` with scripts/storage's
+   import, load and buildbench as for disk2. The front sets TL_SPLITVAL=1 for any v2 bundle; disk3
+   ignores it (`st_fork_rd` 0).
+2. The expiring-nonce ring and seen set from v2q as the miss answer (section 9); batched probes with
+   prefetch (section 5); the W2 write log (section 4).
 3. A reader protocol for forked readers (a seqlock per index cell group, or published epochs), then
    TL_SPLITVAL and admission prefetch over the shared table.
 4. WAL: fdatasync costs 75 µs appending a growing file vs 17 µs overwriting a pre-written one
@@ -151,10 +161,39 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
   destroys, checkpoints and reverts, seals, aborts, drops, commits, evictions with tiny budgets and tiny
   indexes, overlay lists checked against the model), 8 fixed seeds, two long runs, 32 rotating seeds;
   canaries 1-3 (a read ignores the wipe, a revert keeps versions, eviction drops dirty entries) each caught.
+- tests/bugrev/d3_has_storage_top: a path walk that started at the open block alone (found in review
+  before landing) put back; tests/node/state_disk3 must catch it.
 - tests/node/state_disk3/run.sh (GROUP=disk): STATE_FILES=full against disk3 through
   drivers/node_state_disk.tl's overlay workload: every G, E, R and C line alike per seed, the store's root
   after every commit the head's, SIGKILL early and late then reopen and a second workload, eviction under
   TL_V3_RT_MIB=1, restart against the v1 disk node's commits, and without slot preimages (alike: disk3
-  needs none).
+  needs none), and at least 40 of the 48 pipelined blocks finalized from their kept roots (48 in every
+  seed run).
 - The whole validator builds: `STATE_FILES=disk3 sh scripts/node-devnet/build-validator.sh seed/tlc OUT`;
   scripts/scorecard.sh builds the disk3 seam beside disk and disk2.
+
+## 9. The expiring-nonce ring and seen set (disk2's v2q, 29247689)
+
+disk2 holds the Nonce precompile's ring (3,000,000 slots by index) and seen set (seen[h] for every h in
+the ring) resident in node/state_disk2_hot.tl over store/v2.tl's generic `v2q_*` (an open-addressing table
+of hashed slots naming value entries, and `v2q_scan`, which fills it in two passes over the owner's pages,
+~6 s on bloat10gf, in a forked builder). It answers record-table MISSES on the owner with the store's view.
+
+- **It fits disk3's model as a miss answer, not as the state.** disk3's version chains, overlays and
+  journal hold every pending write of those slots as they hold any slot's; a miss is by construction a key
+  no pending block wrote, whose answer must be the finalized value, which is what v2q's tables hold. So
+  `d3_slot` can ask them before `v2_slot` (one probe of a resident table instead of an index search, a
+  page read and a decode), and the answer becomes the entry's committed value as any fill does. Reading
+  ring/seen slots from v2q directly on every read (bypassing the record table) does not fit: v2q has no
+  versions, so a pending block's write, a revert or a fork switch would not be seen.
+- **What cannot be linked as is:** node/state_disk2_hot.tl reads store/state.tl's records (`st_sfind`,
+  ST_A_SIZE spans), disk2's reader (`sd2r_*`) and eviction (`sd2e_*`); disk3 links none of them. The reuse
+  is the store half (`v2q_find/get/put/del/scan`, unchanged) under a disk3 binding of about the same
+  size: the forked builder over a reserved reader slot (`v2e_reserve`, as disk2), the miss answer in
+  `d3_slot` for the Nonce owner, and the sync. The sync is simpler than disk2's `sd2h_sync`: a committed
+  value only leaves the table at an eviction, so the eviction of a Nonce-owner slot entry writes that
+  entry's committed value into v2q's table (`v2q_put`/`v2q_del` for seen, the ring value for ring[i])
+  and nothing else is needed.
+- **Memory:** v2q's tables are ~410 MB beside the record table; held instead as 6M v3_rt slot entries they
+  would take ~1.06 GB, so the v2q tables stay the cold tier and the record table keeps only what was read.
+- d3pf: ring and seen keys answered by v2q need no prefetch once this lands.
