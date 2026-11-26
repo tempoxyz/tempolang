@@ -741,8 +741,8 @@ fn st_sget(a: u64, slot32: u64) -> u64 {
 }
 
 // The overlay for long-lived forks (TL_NOCOW; st_x_on below).
-const ST_XCAP = 1048576;   // cells (8 MiB, touched as used)
-const ST_XMAX = 524288;    // entries (half full at most)
+const ST_XCAP = 4194304;   // cells (32 MiB, populated after the fork)
+const ST_XMAX = 2097152;   // entries (half full at most)
 var st_nocow: u64;         // TL_NOCOW (import.tl imp_init): 1 unless 0; 2: canary, overlay entries never found
 var st_xmem: u64;
 var st_xon: u64;           // 1: new entries go in the overlay
