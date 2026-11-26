@@ -1,0 +1,1621 @@
+// v3_rt.tl: the resident record table of STATE_FILES=disk3 (docs/engine/disk3.md),
+// prefix v3t_. Individual account and slot records in shared memory, found
+// by their raw keys (addr20; addr20 + slot32) through a word-mix hash, so a
+// hot read never computes keccak. Each entry holds:
+//   - its COMMITTED value: what the store (datadir v2) holds after the last
+//     finalized block, or an ABSENT mark (a negative cache: an account or
+//     slot the store lacks is never read from it twice);
+//   - its hashed key(s), keccak(addr) / keccak(slot), once computed (for
+//     staging and for W2's root stream);
+//   - the head of a chain of VERSIONS, one per pending block that wrote it,
+//     newest first.
+// Pending blocks are overlay slots (0 .. V3T_OV): the open block is one,
+// every sealed block another, each with its parent slot (V3T_NONE: the
+// committed head). A read at the current position takes the newest version
+// whose slot is on the current path (v3t_on), else the committed value: one
+// probe and one load when the entry has no versions, the common case once
+// blocks are final. The open block journals every write (v3t_checkpoint,
+// v3t_revert); a seal keeps its versions as they are, a drop unlinks them,
+// a commit collapses them into the committed values (v3t_commit1).
+//
+// Destroys: an account version carries a wipe mark (the write position of
+// its block's last destroy). A slot reads its newest visible version only
+// when that version was written after the account's newest visible wipe,
+// else zero; with no visible wipe, its version or its committed value.
+// Write positions (v3t_wp) only grow, and a block opens after its parent
+// sealed, so a position orders writes along any path. A committed wipe
+// zeroes the committed value of every slot entry of the account (a scan of
+// the slot slab, only when the account has slot entries: destroys of
+// accounts with stored storage are rare and, without slot preimages, stop
+// the node anyway).
+//
+// Memory: every region is MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE,
+// mapped by v3t_init before anything forks, so a forked reader (a
+// prefetcher, the admission process) can probe what the owner fills. Only
+// the process that mapped them writes them (one writer per word). The
+// slabs and the journal are bump-allocated with free lists, so they are
+// touched as used; the indexes are sized from the budget (TL_V3_RT_MIB,
+// v3t_init's mib). Eviction (v3t_evict, CLOCK) drops clean entries only
+// (no version, and an account no slot entry names), between blocks.
+//
+// Checked: every region is a span global of constant size, read through
+// accessors that halt outside it (exit V3T_HALT).
+
+const V3T_AE = 224;              // account entry
+const V3T_SE = 160;              // slot entry
+const V3T_AV = 160;              // account version
+const V3T_SV = 80;               // slot version
+const V3T_JE = 144;              // journal record
+const V3T_AMAX = 16777216;       // account entries (virtual)
+const V3T_SMAX = 134217728;      // slot entries
+const V3T_SMAX2 = 268435456;
+const V3T_AMAX2 = 33554432;
+const V3T_AVMAX = 16777216;      // live account versions
+const V3T_SVMAX = 67108864;      // live slot versions
+const V3T_JMAX = 8388608;        // journal records of the open block
+const V3T_AIXMAX = 33554432;     // account index cells (2 * V3T_AMAX)
+const V3T_SIXMAX = 268435456;    // slot index cells (2 * V3T_SMAX)
+const V3T_ASLAB = 3758096384;    // V3T_AMAX * V3T_AE
+const V3T_SSLAB = 21474836480;   // V3T_SMAX * V3T_SE
+const V3T_AVSLAB = 2684354560;   // V3T_AVMAX * V3T_AV
+const V3T_SVSLAB = 5368709120;   // V3T_SVMAX * V3T_SV
+const V3T_JSLAB = 1207959552;    // V3T_JMAX * V3T_JE
+const V3T_AIXB = 268435456;      // V3T_AIXMAX * 8
+const V3T_SIXB = 2147483648;     // V3T_SIXMAX * 8
+const V3T_OV = 1040;             // overlay slots: 1024 sealed, the open one, spare
+const V3T_NONE = 18446744073709551615;
+const V3T_HALT = 95;
+const V3T_IDX = 1099511627775;   // an index cell's entry index (low 40 bits)
+
+// An overlay slot (a pending block): never a block number or an entry.
+unit V3Ov;
+
+var v3t_ready: u64;
+var v3t_aslab: u64;
+var v3t_sslab: u64;
+var v3t_avslab: u64;
+var v3t_svslab: u64;
+var v3t_jslab: u64;
+var v3t_aix: u64;
+var v3t_six: u64;
+@range(33554432) var v3t_acap: u64;     // account index cells (a power of two)
+@range(268435456) var v3t_scap: u64;    // slot index cells
+@range(16777216) var v3t_amaxn: u64;    // account entries at most (3/4 of the cells)
+@range(134217728) var v3t_smaxn: u64;
+var v3t_abud: u64;                       // entries kept after an eviction
+var v3t_sbud: u64;
+@range(16777216) var v3t_ahw: u64;       // account entries ever handed out
+@range(134217728) var v3t_shw: u64;
+@range(16777216) var v3t_avhw: u64;
+@range(67108864) var v3t_svhw: u64;
+var v3t_afree: u64;                      // free lists (entry index, 0 none)
+var v3t_sfree: u64;
+var v3t_avfree: u64;
+var v3t_svfree: u64;
+@range(16777216) var v3t_an: u64;        // live account entries
+@range(134217728) var v3t_sn: u64;
+var v3t_avn: u64;                        // live versions
+var v3t_svn: u64;
+@capacity(8388608, fatal) var v3t_jn: u64;
+var v3t_wp: u64;                         // write position (only grows)
+var v3t_nwipe: u64;                      // live versions with a wipe mark
+var v3t_ahand: u64;                      // CLOCK hands
+var v3t_shand: u64;
+var v3t_stampc: u64;                     // v3t_stamp_new's epochs
+var v3t_cur: [u8; 112];                  // v3t_aown_fill's visible state
+// the overlay slots
+var v3t_ov_st: [u64; 1040];              // 0 free, 1 open, 2 sealed
+var v3t_ov_par: [u64; 1040];
+var v3t_ov_ah: [u64; 1040];              // its account versions (list, newest first)
+var v3t_ov_sh: [u64; 1040];
+var v3t_ov_na: [u64; 1040];
+var v3t_ov_ns: [u64; 1040];
+var v3t_ov_nw: [u64; 1040];              // its versions with a wipe mark
+var v3t_on: [u64; 1040];                 // 1: on the current path
+var v3t_mark: [u64; 1040];               // v3t_drop's and v3t_commit1's marks
+var v3t_open: u64;                       // the open slot, V3T_NONE when none
+var v3t_tip: u64;                        // the sealed slot the state stands on (V3T_NONE: the head)
+// counters
+var v3t_n_evict_a: u64;
+var v3t_n_evict_s: u64;
+var v3t_n_wscan: u64;
+var v3t_canary: u64;                     // tests only: 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry
+
+@total fn v3t_halt(code: u64) -> u64 {
+    exit(code);
+    return 0;
+}
+
+// Huge pages where the kernel gives them to shared memory
+// (shmem_enabled): a DRAM miss on the table costs 114 ns with THP against
+// 140 ns on 4 KiB pages (docs/engine/microbench.md); the advice is only a
+// hint, its failure changes nothing.
+@trusted("raw syscalls: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE), halting when it fails, so the result maps n bytes shared with the processes forked after it; then madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored") @span(return, n) fn v3t_shm(n: u64) -> u64 {
+    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
+    if p > 18446744073709547520 {
+        exit(V3T_HALT);
+    }
+    syscall6(28, p, n, 14, 0, 0, 0);
+    return p;
+}
+
+// The smallest power of two >= n (at least 1024, at most lim).
+@total fn v3t_pow2(n: u64, lim: u64) -> u64 {
+    let c = 1024;
+    let i = 0;
+    while c < n && c < lim && i < 64 fuel 64 {
+        c = wmul(c, 2);
+        i = i + 1;
+    }
+    if c > lim {
+        return lim;
+    }
+    return c;
+}
+
+// Maps the regions and sizes the indexes for a budget of mib MiB of
+// entries (soft: eviction brings the table back to it between blocks;
+// the hard cap is 3/4 of the index cells, at least 2^20 of each).
+@once fn v3t_init(mib: u64) -> u64 {
+    if v3t_ready == 1 {
+        return 0;
+    }
+    v3t_aslab = v3t_shm(V3T_ASLAB);
+    v3t_sslab = v3t_shm(V3T_SSLAB);
+    v3t_avslab = v3t_shm(V3T_AVSLAB);
+    v3t_svslab = v3t_shm(V3T_SVSLAB);
+    v3t_jslab = v3t_shm(V3T_JSLAB);
+    v3t_aix = v3t_shm(V3T_AIXB);
+    v3t_six = v3t_shm(V3T_SIXB);
+    let m = mib;
+    if m == 0 {
+        m = 1;
+    }
+    if m > 1048576 {
+        m = 1048576;
+    }
+    let bytes = wmul(m, 1048576);
+    // 1/8 of the budget to accounts, the rest to slots
+    let ab = bytes / 8 / (V3T_AE + 16);
+    let sb = bytes / 8 * 7 / (V3T_SE + 16);
+    v3t_abud = ab;
+    v3t_sbud = sb;
+    let ac = v3t_pow2(wmul(ab, 2), V3T_AIXMAX);
+    let sc = v3t_pow2(wmul(sb, 2), V3T_SIXMAX);
+    if ac < 1048576 {
+        ac = 1048576;
+    }
+    if sc < 1048576 {
+        sc = 1048576;
+    }
+    if ac > V3T_AIXMAX {
+        ac = V3T_AIXMAX;
+    }
+    if sc > V3T_SIXMAX {
+        sc = V3T_SIXMAX;
+    }
+    v3t_acap = ac;
+    v3t_scap = sc;
+    let am = ac / 4 * 3;
+    if am > V3T_AMAX {
+        am = V3T_AMAX;
+    }
+    let sm = sc / 4 * 3;
+    if sm > V3T_SMAX {
+        sm = V3T_SMAX;
+    }
+    v3t_amaxn = am;
+    v3t_smaxn = sm;
+    v3t_open = V3T_NONE;
+    v3t_tip = V3T_NONE;
+    v3t_ready = 1;
+    return 0;
+}
+
+// --- accessors (1-based indexes; 0 is none) ---------------------------------------
+
+@span(return, V3T_AE) fn v3t_a(e: u64) -> u64 {
+    if v3t_aslab == 0 || e == 0 || e > V3T_AMAX {
+        exit(V3T_HALT);
+    }
+    return mpt_sl(v3t_aslab, V3T_ASLAB, (e - 1) * V3T_AE, V3T_AE);
+}
+
+@span(return, V3T_SE) fn v3t_s(e: u64) -> u64 {
+    if v3t_sslab == 0 || e == 0 || e > V3T_SMAX {
+        exit(V3T_HALT);
+    }
+    return mpt_sl(v3t_sslab, V3T_SSLAB, (e - 1) * V3T_SE, V3T_SE);
+}
+
+@span(return, V3T_AV) fn v3t_av(v: u64) -> u64 {
+    if v3t_avslab == 0 || v == 0 || v > V3T_AVMAX {
+        exit(V3T_HALT);
+    }
+    return mpt_sl(v3t_avslab, V3T_AVSLAB, (v - 1) * V3T_AV, V3T_AV);
+}
+
+@span(return, V3T_SV) fn v3t_sv(v: u64) -> u64 {
+    if v3t_svslab == 0 || v == 0 || v > V3T_SVMAX {
+        exit(V3T_HALT);
+    }
+    return mpt_sl(v3t_svslab, V3T_SVSLAB, (v - 1) * V3T_SV, V3T_SV);
+}
+
+@span(return, V3T_JE) fn v3t_j(i: u64) -> u64 {
+    if v3t_jslab == 0 || i >= V3T_JMAX {
+        exit(V3T_HALT);
+    }
+    return mpt_sl(v3t_jslab, V3T_JSLAB, i * V3T_JE, V3T_JE);
+}
+
+@span(return, 8) fn v3t_aixc(h: u64) -> u64 {
+    if v3t_aix == 0 || v3t_acap == 0 {
+        exit(V3T_HALT);
+    }
+    return mpt_sl(v3t_aix, V3T_AIXB, (h & (v3t_acap - 1)) * 8, 8);
+}
+
+@span(return, 8) fn v3t_sixc(h: u64) -> u64 {
+    if v3t_six == 0 || v3t_scap == 0 {
+        exit(V3T_HALT);
+    }
+    return mpt_sl(v3t_six, V3T_SIXB, (h & (v3t_scap - 1)) * 8, 8);
+}
+
+@total @span(p, n) fn v3t_r(p: u64, n: u64, i: u64) -> u64 {
+    return pf_r64(p, n, i);
+}
+
+@total @span(p, n) fn v3t_w(p: u64, n: u64, i: u64, v: u64) -> u64 {
+    return pf_w64(p, n, i, v);
+}
+
+// 32 bytes at d + doff (d of dn bytes) from s + soff (s of sn bytes).
+@total @span(d, dn, s, sn) fn v3t_cp32(d: u64, dn: u64, doff: u64, s: u64, sn: u64, soff: u64) -> u64 {
+    if doff > dn || dn - doff < 32 || soff > sn || sn - soff < 32 {
+        return v3t_halt(V3T_HALT);
+    }
+    store64(d + doff, load64(s + soff));
+    store64(d + doff + 8, load64(s + soff + 8));
+    store64(d + doff + 16, load64(s + soff + 16));
+    store64(d + doff + 24, load64(s + soff + 24));
+    return 0;
+}
+
+@total @span(d, dn) fn v3t_z32(d: u64, dn: u64, doff: u64) -> u64 {
+    if doff > dn || dn - doff < 32 {
+        return v3t_halt(V3T_HALT);
+    }
+    store64(d + doff, 0);
+    store64(d + doff + 8, 0);
+    store64(d + doff + 16, 0);
+    store64(d + doff + 24, 0);
+    return 0;
+}
+
+// 1 when the 32 bytes at a + aoff and b + boff are equal.
+@total @span(a, an, b, bn) fn v3t_eq32(a: u64, an: u64, aoff: u64, b: u64, bn: u64, boff: u64) -> u64 {
+    if aoff > an || an - aoff < 32 || boff > bn || bn - boff < 32 {
+        return v3t_halt(V3T_HALT);
+    }
+    if load64(a + aoff) != load64(b + boff) || load64(a + aoff + 8) != load64(b + boff + 8) {
+        return 0;
+    }
+    if load64(a + aoff + 16) != load64(b + boff + 16) || load64(a + aoff + 24) != load64(b + boff + 24) {
+        return 0;
+    }
+    return 1;
+}
+
+@total @span(a, 32) fn v3t_zero(a: u64) -> u64 {
+    if (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// --- keys ------------------------------------------------------------------------
+
+@total fn v3t_mix(x0: u64) -> u64 {
+    let x = x0 ^ (x0 >> 33);
+    x = wmul(x, 0xff51afd7ed558ccd);
+    x = x ^ (x >> 33);
+    x = wmul(x, 0xc4ceb9fe1a85ec53);
+    return x ^ (x >> 33);
+}
+
+@total @span(addr, 20) fn v3t_ahash(addr: u64) -> u64 {
+    let w0 = load64(addr);
+    let w1 = load64(addr + 8);
+    let w2 = pf_r32(addr, 20, 16);
+    return v3t_mix(wadd(wadd(wmul(w0, 0x9E3779B97F4A7C15), wmul(w1, 0xC2B2AE3D27D4EB4F)), wmul(w2, 0x165667B19E3779F9)));
+}
+
+@total @span(addr, 20, slot, 32) fn v3t_shash(addr: u64, slot: u64) -> u64 {
+    let h = wadd(wmul(load64(addr), 0x9E3779B97F4A7C15), wmul(load64(addr + 8), 0xC2B2AE3D27D4EB4F));
+    h = wadd(h, wmul(pf_r32(addr, 20, 16), 0x165667B19E3779F9));
+    h = wadd(h, wmul(load64(slot), 0x27D4EB2F165667C5));
+    h = wadd(h, wmul(load64(slot + 8), 0x94D049BB133111EB));
+    h = wadd(h, wmul(load64(slot + 16), 0xBF58476D1CE4E5B9));
+    h = wadd(h, wmul(load64(slot + 24), 0x2545F4914F6CDD1D));
+    return v3t_mix(h);
+}
+
+// 1 when entry span p (n bytes) holds the 20-byte address at off.
+@total @span(p, n, addr, 20) fn v3t_aeq(p: u64, n: u64, off: u64, addr: u64) -> u64 {
+    if off > n || n - off < 24 {
+        return v3t_halt(V3T_HALT);
+    }
+    if load64(p + off) != load64(addr) || load64(p + off + 8) != load64(addr + 8) {
+        return 0;
+    }
+    if (load64(p + off + 16) & 0xFFFFFFFF) != pf_r32(addr, 20, 16) {
+        return 0;
+    }
+    return 1;
+}
+
+@total @span(p, n, addr, 20) fn v3t_aset(p: u64, n: u64, off: u64, addr: u64) -> u64 {
+    if off > n || n - off < 24 {
+        return v3t_halt(V3T_HALT);
+    }
+    store64(p + off, load64(addr));
+    store64(p + off + 8, load64(addr + 8));
+    store64(p + off + 16, pf_r32(addr, 20, 16));
+    return 0;
+}
+
+// --- account entries --------------------------------------------------------------
+// 0 flags (1 used, 2 referenced, 4 hk set) | 8 version head | 16 hash |
+// 24 addr (20) | 48 hk (32) | 80 exists | 88 nonce | 96 balance |
+// 128 code hash | 160 cc | 192 storage (0 unknown, 1 empty, 2 not) |
+// 200 slot entries naming it | 208 stamp | 216 free list link
+
+// The entry of addr, or 0.
+@span(addr, 20) fn v3t_afind(addr: u64) -> u64 {
+    let h = v3t_ahash(addr);
+    let tag = h >> 40;
+    let i = h;
+    let n = 0;
+    while n < v3t_acap && n < V3T_AIXMAX fuel V3T_AIXMAX {
+        let c = v3t_r(v3t_aixc(i), 8, 0);
+        if c == 0 {
+            return 0;
+        }
+        if (c >> 40) == tag {
+            let e = c & V3T_IDX;
+            let p = v3t_a(e);
+            if v3t_aeq(p, V3T_AE, 24, addr) == 1 {
+                return e;
+            }
+        }
+        i = wadd(i, 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+@total fn v3t_halt_full() -> u64 {
+    return v3t_halt(V3T_HALT);
+}
+
+// A fresh account entry (halts when the table is full).
+fn v3t_anew() -> u64 {
+    if v3t_an >= v3t_amaxn {
+        return v3t_halt_full();
+    }
+    let e = v3t_afree;
+    if e != 0 {
+        v3t_afree = v3t_r(v3t_a(e), V3T_AE, 216);
+    } else {
+        if v3t_ahw >= V3T_AMAX {
+            return v3t_halt_full();
+        }
+        v3t_ahw = v3t_ahw + 1;
+        e = v3t_ahw;
+    }
+    v3t_an = v3t_an + 1;
+    let p = v3t_a(e);
+    pf_zero(p, V3T_AE);
+    return e;
+}
+
+// Index cell for a new entry of hash h: its address.
+fn v3t_aslot(h: u64) -> u64 {
+    let i = h;
+    let n = 0;
+    while n < v3t_acap && n < V3T_AIXMAX fuel V3T_AIXMAX {
+        let c = v3t_aixc(i);
+        if v3t_r(c, 8, 0) == 0 {
+            return i;
+        }
+        i = wadd(i, 1);
+        n = n + 1;
+    }
+    return v3t_halt_full();
+}
+
+// The entry of addr with its committed state (exists 0: absent, the rest
+// ignored), or the entry already there unchanged. srne: 1 the stored
+// storage is empty, 2 it is not, 0 unknown.
+@span(addr, 20, bal, 32, ch, 32, cc, 32) fn v3t_afill(addr: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, srne: u64) -> u64 {
+    let f = v3t_afind(addr);
+    if f != 0 {
+        return f;
+    }
+    let h = v3t_ahash(addr);
+    let cell = v3t_aslot(h);
+    let e = v3t_anew();
+    let p = v3t_a(e);
+    v3t_w(p, V3T_AE, 0, 3);
+    v3t_w(p, V3T_AE, 16, h);
+    v3t_aset(p, V3T_AE, 24, addr);
+    if exists == 1 {
+        v3t_w(p, V3T_AE, 80, 1);
+        v3t_w(p, V3T_AE, 88, nonce);
+        v3t_cp32(p, V3T_AE, 96, bal, 32, 0);
+        v3t_cp32(p, V3T_AE, 128, ch, 32, 0);
+        v3t_cp32(p, V3T_AE, 160, cc, 32, 0);
+        v3t_w(p, V3T_AE, 192, srne);
+    } else {
+        v3t_w(p, V3T_AE, 192, 1);
+    }
+    v3t_w(v3t_aixc(cell), 8, 0, ((h >> 40) << 40) | e);
+    return e;
+}
+
+// keccak(addr) of account entry e (computed once).
+@span(return, 32) fn v3t_ahk(e: u64) -> u64 {
+    let p = v3t_a(e);
+    let hk = mpt_sl(p, V3T_AE, 48, 32);
+    if (v3t_r(p, V3T_AE, 0) & 4) == 0 {
+        st_keccak256(mpt_sl(p, V3T_AE, 24, 20), 20, hk);
+        v3t_w(p, V3T_AE, 0, v3t_r(p, V3T_AE, 0) | 4);
+    }
+    return hk;
+}
+
+@span(return, 20) fn v3t_aaddr(e: u64) -> u64 {
+    return mpt_sl(v3t_a(e), V3T_AE, 24, 20);
+}
+
+fn v3t_asrne(e: u64) -> u64 {
+    return v3t_r(v3t_a(e), V3T_AE, 192);
+}
+
+fn v3t_aset_srne(e: u64, v: u64) -> u64 {
+    return v3t_w(v3t_a(e), V3T_AE, 192, v);
+}
+
+fn v3t_anslots(e: u64) -> u64 {
+    return v3t_r(v3t_a(e), V3T_AE, 200);
+}
+
+// --- slot entries -----------------------------------------------------------------
+// 0 flags (1 used, 2 referenced, 4 hs set) | 8 version head | 16 hash |
+// 24 account entry | 32 addr (20) | 56 stamp | 64 slot | 96 hs | 128 value
+
+@span(addr, 20, slot, 32) fn v3t_sfind(addr: u64, slot: u64) -> u64 {
+    let h = v3t_shash(addr, slot);
+    let tag = h >> 40;
+    let i = h;
+    let n = 0;
+    while n < v3t_scap && n < V3T_SIXMAX fuel V3T_SIXMAX {
+        let c = v3t_r(v3t_sixc(i), 8, 0);
+        if c == 0 {
+            return 0;
+        }
+        if (c >> 40) == tag {
+            let e = c & V3T_IDX;
+            let p = v3t_s(e);
+            if v3t_eq32(p, V3T_SE, 64, slot, 32, 0) == 1 && v3t_aeq(p, V3T_SE, 32, addr) == 1 {
+                return e;
+            }
+        }
+        i = wadd(i, 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+fn v3t_snew() -> u64 {
+    if v3t_sn >= v3t_smaxn {
+        return v3t_halt_full();
+    }
+    let e = v3t_sfree;
+    if e != 0 {
+        v3t_sfree = v3t_r(v3t_s(e), V3T_SE, 8);
+    } else {
+        if v3t_shw >= V3T_SMAX {
+            return v3t_halt_full();
+        }
+        v3t_shw = v3t_shw + 1;
+        e = v3t_shw;
+    }
+    v3t_sn = v3t_sn + 1;
+    let p = v3t_s(e);
+    pf_zero(p, V3T_SE);
+    return e;
+}
+
+fn v3t_sslot(h: u64) -> u64 {
+    let i = h;
+    let n = 0;
+    while n < v3t_scap && n < V3T_SIXMAX fuel V3T_SIXMAX {
+        if v3t_r(v3t_sixc(i), 8, 0) == 0 {
+            return i;
+        }
+        i = wadd(i, 1);
+        n = n + 1;
+    }
+    return v3t_halt_full();
+}
+
+// The entry of (addr, slot) of account entry a with its committed value
+// (zero: absent), or the entry already there unchanged.
+@span(addr, 20, slot, 32, val, 32) fn v3t_sfill(a: u64, addr: u64, slot: u64, val: u64) -> u64 {
+    let f = v3t_sfind(addr, slot);
+    if f != 0 {
+        return f;
+    }
+    let pa = v3t_a(a);
+    if v3t_aeq(pa, V3T_AE, 24, addr) == 0 {
+        return v3t_halt(V3T_HALT);
+    }
+    let h = v3t_shash(addr, slot);
+    let cell = v3t_sslot(h);
+    let e = v3t_snew();
+    let p = v3t_s(e);
+    v3t_w(p, V3T_SE, 0, 3);
+    v3t_w(p, V3T_SE, 16, h);
+    v3t_w(p, V3T_SE, 24, a);
+    v3t_aset(p, V3T_SE, 32, addr);
+    v3t_cp32(p, V3T_SE, 64, slot, 32, 0);
+    v3t_cp32(p, V3T_SE, 128, val, 32, 0);
+    v3t_w(pa, V3T_AE, 200, wadd(v3t_r(pa, V3T_AE, 200), 1));
+    v3t_w(v3t_sixc(cell), 8, 0, ((h >> 40) << 40) | e);
+    return e;
+}
+
+@span(return, 32) fn v3t_shs(e: u64) -> u64 {
+    let p = v3t_s(e);
+    let hs = mpt_sl(p, V3T_SE, 96, 32);
+    if (v3t_r(p, V3T_SE, 0) & 4) == 0 {
+        st_keccak256(mpt_sl(p, V3T_SE, 64, 32), 32, hs);
+        v3t_w(p, V3T_SE, 0, v3t_r(p, V3T_SE, 0) | 4);
+    }
+    return hs;
+}
+
+@span(return, 32) fn v3t_sslot32(e: u64) -> u64 {
+    return mpt_sl(v3t_s(e), V3T_SE, 64, 32);
+}
+
+fn v3t_sacct(e: u64) -> u64 {
+    return v3t_r(v3t_s(e), V3T_SE, 24);
+}
+
+// 1 when entry e (account: kind 1, slot: 2) was not stamped with this
+// epoch yet (it is now): staging's dedup.
+fn v3t_stamp(kind: u64, e: u64, epoch: u64) -> u64 {
+    if kind == 1 {
+        let p = v3t_a(e);
+        if v3t_r(p, V3T_AE, 208) == epoch {
+            return 0;
+        }
+        v3t_w(p, V3T_AE, 208, epoch);
+        return 1;
+    }
+    let q = v3t_s(e);
+    if v3t_r(q, V3T_SE, 56) == epoch {
+        return 0;
+    }
+    v3t_w(q, V3T_SE, 56, epoch);
+    return 1;
+}
+
+@total fn v3t_stamp_new() -> u64 {
+    v3t_stampc = wadd(v3t_stampc, 1);
+    return v3t_stampc;
+}
+
+// --- versions ---------------------------------------------------------------------
+// account: 0 next (older) | 8 entry | 16 slot | 24 slot list link |
+//   32 write position | 40 wipe | 48 exists | 56 nonce | 64 balance |
+//   96 code hash | 128 cc
+// slot: 0 next | 8 entry | 16 slot | 24 link | 32 write position | 40 value
+
+@pre(x < V3T_OV) fn v3t_onp(x: V3Ov) -> u64 {
+    return v3t_on[x];
+}
+
+// The newest version of account entry e on the current path, or 0.
+fn v3t_avis(e: u64) -> u64 {
+    let v = v3t_r(v3t_a(e), V3T_AE, 8);
+    let n = 0;
+    while v != 0 && n < V3T_OV fuel V3T_OV {
+        let q = v3t_av(v);
+        let x = v3t_r(q, V3T_AV, 16);
+        if x < V3T_OV && v3t_on[x] == 1 {
+            return v;
+        }
+        v = v3t_r(q, V3T_AV, 0);
+        n = n + 1;
+    }
+    return 0;
+}
+
+fn v3t_svis(e: u64) -> u64 {
+    let v = v3t_r(v3t_s(e), V3T_SE, 8);
+    let n = 0;
+    while v != 0 && n < V3T_OV fuel V3T_OV {
+        let q = v3t_sv(v);
+        let x = v3t_r(q, V3T_SV, 16);
+        if x < V3T_OV && v3t_on[x] == 1 {
+            return v;
+        }
+        v = v3t_r(q, V3T_SV, 0);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// The newest wipe mark of account entry e on the current path, or 0.
+fn v3t_awipe(e: u64) -> u64 {
+    if v3t_nwipe == 0 {
+        return 0;
+    }
+    let v = v3t_r(v3t_a(e), V3T_AE, 8);
+    let n = 0;
+    while v != 0 && n < V3T_OV fuel V3T_OV {
+        let q = v3t_av(v);
+        let x = v3t_r(q, V3T_AV, 16);
+        if x < V3T_OV && v3t_on[x] == 1 && v3t_r(q, V3T_AV, 40) != 0 {
+            return v3t_r(q, V3T_AV, 40);
+        }
+        v = v3t_r(q, V3T_AV, 0);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Account entry e as the current position sees it into out (112 bytes):
+// exists @0, nonce @8, balance @16, code hash @48, cc @80 (all zero when
+// it does not exist). Its version, or 0 for the committed value.
+@span(out, 112) fn v3t_aget(e: u64, out: u64) -> u64 {
+    let p = v3t_a(e);
+    v3t_w(p, V3T_AE, 0, v3t_r(p, V3T_AE, 0) | 2);
+    let v = v3t_avis(e);
+    if v != 0 {
+        let q = v3t_av(v);
+        v3t_w(out, 112, 0, v3t_r(q, V3T_AV, 48));
+        v3t_w(out, 112, 8, v3t_r(q, V3T_AV, 56));
+        v3t_cp32(out, 112, 16, q, V3T_AV, 64);
+        v3t_cp32(out, 112, 48, q, V3T_AV, 96);
+        v3t_cp32(out, 112, 80, q, V3T_AV, 128);
+        return v;
+    }
+    v3t_w(out, 112, 0, v3t_r(p, V3T_AE, 80));
+    v3t_w(out, 112, 8, v3t_r(p, V3T_AE, 88));
+    v3t_cp32(out, 112, 16, p, V3T_AE, 96);
+    v3t_cp32(out, 112, 48, p, V3T_AE, 128);
+    v3t_cp32(out, 112, 80, p, V3T_AE, 160);
+    return 0;
+}
+
+// 1 when account entry e exists at the current position.
+fn v3t_aexists(e: u64) -> u64 {
+    let v = v3t_avis(e);
+    if v != 0 {
+        return v3t_r(v3t_av(v), V3T_AV, 48);
+    }
+    return v3t_r(v3t_a(e), V3T_AE, 80);
+}
+
+// Slot entry e's value at the current position into out32.
+@span(out32, 32) fn v3t_sget(e: u64, out32: u64) -> u64 {
+    let p = v3t_s(e);
+    v3t_w(p, V3T_SE, 0, v3t_r(p, V3T_SE, 0) | 2);
+    let v = v3t_svis(e);
+    if v3t_nwipe != 0 && v3t_canary != 1 {
+        let w = v3t_awipe(v3t_r(p, V3T_SE, 24));
+        if w != 0 {
+            if v != 0 && v3t_r(v3t_sv(v), V3T_SV, 32) > w {
+                return v3t_cp32(out32, 32, 0, v3t_sv(v), V3T_SV, 40);
+            }
+            return v3t_z32(out32, 32, 0);
+        }
+    }
+    if v != 0 {
+        return v3t_cp32(out32, 32, 0, v3t_sv(v), V3T_SV, 40);
+    }
+    return v3t_cp32(out32, 32, 0, p, V3T_SE, 128);
+}
+
+fn v3t_avnew() -> u64 {
+    let v = v3t_avfree;
+    if v != 0 {
+        v3t_avfree = v3t_r(v3t_av(v), V3T_AV, 0);
+    } else {
+        if v3t_avhw >= V3T_AVMAX {
+            return v3t_halt_full();
+        }
+        v3t_avhw = v3t_avhw + 1;
+        v = v3t_avhw;
+    }
+    v3t_avn = wadd(v3t_avn, 1);
+    pf_zero(v3t_av(v), V3T_AV);
+    return v;
+}
+
+fn v3t_svnew() -> u64 {
+    let v = v3t_svfree;
+    if v != 0 {
+        v3t_svfree = v3t_r(v3t_sv(v), V3T_SV, 0);
+    } else {
+        if v3t_svhw >= V3T_SVMAX {
+            return v3t_halt_full();
+        }
+        v3t_svhw = v3t_svhw + 1;
+        v = v3t_svhw;
+    }
+    v3t_svn = wadd(v3t_svn, 1);
+    pf_zero(v3t_sv(v), V3T_SV);
+    return v;
+}
+
+fn v3t_avfree1(v: u64) -> u64 {
+    let q = v3t_av(v);
+    if v3t_r(q, V3T_AV, 40) != 0 && v3t_nwipe > 0 {
+        v3t_nwipe = v3t_nwipe - 1;
+    }
+    v3t_w(q, V3T_AV, 16, V3T_NONE);
+    v3t_w(q, V3T_AV, 0, v3t_avfree);
+    v3t_avfree = v;
+    v3t_avn = wsub(v3t_avn, 1);
+    return 0;
+}
+
+fn v3t_svfree1(v: u64) -> u64 {
+    let q = v3t_sv(v);
+    v3t_w(q, V3T_SV, 16, V3T_NONE);
+    v3t_w(q, V3T_SV, 0, v3t_svfree);
+    v3t_svfree = v;
+    v3t_svn = wsub(v3t_svn, 1);
+    return 0;
+}
+
+// Version v unlinked from account entry e's chain (wherever it is).
+fn v3t_aunlink(e: u64, v: u64) -> u64 {
+    let p = v3t_a(e);
+    let c = v3t_r(p, V3T_AE, 8);
+    if c == v {
+        v3t_w(p, V3T_AE, 8, v3t_r(v3t_av(v), V3T_AV, 0));
+        return 0;
+    }
+    let n = 0;
+    while c != 0 && n < V3T_OV fuel V3T_OV {
+        let q = v3t_av(c);
+        let nx = v3t_r(q, V3T_AV, 0);
+        if nx == v {
+            v3t_w(q, V3T_AV, 0, v3t_r(v3t_av(v), V3T_AV, 0));
+            return 0;
+        }
+        c = nx;
+        n = n + 1;
+    }
+    return v3t_halt(V3T_HALT);
+}
+
+fn v3t_sunlink(e: u64, v: u64) -> u64 {
+    let p = v3t_s(e);
+    let c = v3t_r(p, V3T_SE, 8);
+    if c == v {
+        v3t_w(p, V3T_SE, 8, v3t_r(v3t_sv(v), V3T_SV, 0));
+        return 0;
+    }
+    let n = 0;
+    while c != 0 && n < V3T_OV fuel V3T_OV {
+        let q = v3t_sv(c);
+        let nx = v3t_r(q, V3T_SV, 0);
+        if nx == v {
+            v3t_w(q, V3T_SV, 0, v3t_r(v3t_sv(v), V3T_SV, 0));
+            return 0;
+        }
+        c = nx;
+        n = n + 1;
+    }
+    return v3t_halt(V3T_HALT);
+}
+
+// --- the open block's writes ------------------------------------------------------
+// journal record: 0 kind (1 account changed, 2 slot changed, 3 account
+// version made, 4 slot version made) | 8 version | 16 old write position |
+// 24 old wipe | 32 old exists | 40 old nonce | 48 old balance (32) |
+// 80 old code hash | 112 old cc; a slot's old value at 48.
+
+@span(return, V3T_JE) fn v3t_jpush() -> u64 {
+    if v3t_jn == V3T_JMAX {
+        // a block of more than 8,388,608 writes
+        return v3t_halt(V3T_HALT);
+    }
+    let j = v3t_j(v3t_jn);
+    v3t_jn = v3t_jn + 1;
+    return j;
+}
+
+// The open block's version of account entry e (made, with the entry's
+// visible state, when the block has none yet).
+fn v3t_aown(e: u64) -> u64 {
+    let x = v3t_open;
+    if x >= V3T_OV {
+        return v3t_halt(V3T_HALT);
+    }
+    let p = v3t_a(e);
+    let h = v3t_r(p, V3T_AE, 8);
+    if h != 0 && v3t_r(v3t_av(h), V3T_AV, 16) == x {
+        let q0 = v3t_av(h);
+        let j0 = v3t_jpush();
+        v3t_w(j0, V3T_JE, 0, 1);
+        v3t_w(j0, V3T_JE, 8, h);
+        v3t_w(j0, V3T_JE, 16, v3t_r(q0, V3T_AV, 32));
+        v3t_w(j0, V3T_JE, 24, v3t_r(q0, V3T_AV, 40));
+        v3t_w(j0, V3T_JE, 32, v3t_r(q0, V3T_AV, 48));
+        v3t_w(j0, V3T_JE, 40, v3t_r(q0, V3T_AV, 56));
+        v3t_cp32(j0, V3T_JE, 48, q0, V3T_AV, 64);
+        v3t_cp32(j0, V3T_JE, 80, q0, V3T_AV, 96);
+        v3t_cp32(j0, V3T_JE, 112, q0, V3T_AV, 128);
+        return h;
+    }
+    let v = v3t_avnew();
+    v3t_aown_fill(v, e, x, h);
+    v3t_w(p, V3T_AE, 8, v);
+    v3t_ov_ah[x] = v;
+    v3t_ov_na[x] = wadd(v3t_ov_na[x], 1);
+    let j1 = v3t_jpush();
+    v3t_w(j1, V3T_JE, 0, 3);
+    v3t_w(j1, V3T_JE, 8, v);
+    return v;
+}
+
+// A new account version v of entry e for slot x, with the entry's visible
+// state, linked before h (the entry's chain) and the slot's list.
+@pre(x < V3T_OV) fn v3t_aown_fill(v: u64, e: u64, x: u64, h: u64) -> u64 {
+    let cur = bufaddr(v3t_cur);
+    v3t_aget(e, cur);
+    let q = v3t_av(v);
+    v3t_w(q, V3T_AV, 8, e);
+    v3t_w(q, V3T_AV, 16, x);
+    v3t_w(q, V3T_AV, 48, v3t_r(cur, 112, 0));
+    v3t_w(q, V3T_AV, 56, v3t_r(cur, 112, 8));
+    v3t_cp32(q, V3T_AV, 64, cur, 112, 16);
+    v3t_cp32(q, V3T_AV, 96, cur, 112, 48);
+    v3t_cp32(q, V3T_AV, 128, cur, 112, 80);
+    v3t_w(q, V3T_AV, 0, h);
+    v3t_w(q, V3T_AV, 24, v3t_ov_ah[x]);
+    return 0;
+}
+
+fn v3t_sown(e: u64) -> u64 {
+    let x = v3t_open;
+    if x >= V3T_OV {
+        return v3t_halt(V3T_HALT);
+    }
+    let p = v3t_s(e);
+    let h = v3t_r(p, V3T_SE, 8);
+    if h != 0 && v3t_r(v3t_sv(h), V3T_SV, 16) == x {
+        let q0 = v3t_sv(h);
+        let j0 = v3t_jpush();
+        v3t_w(j0, V3T_JE, 0, 2);
+        v3t_w(j0, V3T_JE, 8, h);
+        v3t_w(j0, V3T_JE, 16, v3t_r(q0, V3T_SV, 32));
+        v3t_cp32(j0, V3T_JE, 48, q0, V3T_SV, 40);
+        return h;
+    }
+    let v = v3t_svnew();
+    let q1 = v3t_sv(v);
+    v3t_w(q1, V3T_SV, 8, e);
+    v3t_w(q1, V3T_SV, 16, x);
+    v3t_w(q1, V3T_SV, 0, h);
+    v3t_w(q1, V3T_SV, 24, v3t_ov_sh[x]);
+    v3t_w(p, V3T_SE, 8, v);
+    v3t_ov_sh[x] = v;
+    v3t_ov_ns[x] = wadd(v3t_ov_ns[x], 1);
+    let j1 = v3t_jpush();
+    v3t_w(j1, V3T_JE, 0, 4);
+    v3t_w(j1, V3T_JE, 8, v);
+    return v;
+}
+
+// Account entry e written in the open block: exists, nonce, balance, code
+// hash and cc (a destroy since stays: its slots stay wiped).
+@span(bal, 32, ch, 32, cc, 32) fn v3t_aput(e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    let v = v3t_aown(e);
+    let q = v3t_av(v);
+    v3t_wp = wadd(v3t_wp, 1);
+    v3t_w(q, V3T_AV, 32, v3t_wp);
+    v3t_w(q, V3T_AV, 48, exists);
+    v3t_w(q, V3T_AV, 56, nonce);
+    v3t_cp32(q, V3T_AV, 64, bal, 32, 0);
+    v3t_cp32(q, V3T_AV, 96, ch, 32, 0);
+    v3t_cp32(q, V3T_AV, 128, cc, 32, 0);
+    return 0;
+}
+
+// Account entry e destroyed in the open block: absent, its storage wiped
+// (every slot written before reads zero). ch: the code hash an absent
+// account reads (keccak of nothing).
+@span(ch, 32) fn v3t_akill(e: u64, ch: u64) -> u64 {
+    let v = v3t_aown(e);
+    let q = v3t_av(v);
+    v3t_wp = wadd(v3t_wp, 1);
+    if v3t_r(q, V3T_AV, 40) == 0 {
+        v3t_nwipe = wadd(v3t_nwipe, 1);
+        let x = v3t_open;
+        if x < V3T_OV {
+            v3t_ov_nw[x] = wadd(v3t_ov_nw[x], 1);
+        }
+    }
+    v3t_w(q, V3T_AV, 32, v3t_wp);
+    v3t_w(q, V3T_AV, 40, v3t_wp);
+    v3t_w(q, V3T_AV, 48, 0);
+    v3t_w(q, V3T_AV, 56, 0);
+    v3t_z32(q, V3T_AV, 64);
+    v3t_cp32(q, V3T_AV, 96, ch, 32, 0);
+    v3t_z32(q, V3T_AV, 128);
+    return 0;
+}
+
+@span(val, 32) fn v3t_sput(e: u64, val: u64) -> u64 {
+    let v = v3t_sown(e);
+    let q = v3t_sv(v);
+    v3t_wp = wadd(v3t_wp, 1);
+    v3t_w(q, V3T_SV, 32, v3t_wp);
+    v3t_cp32(q, V3T_SV, 40, val, 32, 0);
+    return 0;
+}
+
+@total fn v3t_checkpoint() -> u64 {
+    return v3t_jn;
+}
+
+// Journal record j undone.
+@span(jr, V3T_JE) fn v3t_undo(jr: u64) -> u64 {
+    let kind = v3t_r(jr, V3T_JE, 0);
+    let v = v3t_r(jr, V3T_JE, 8);
+    let x = v3t_open;
+    if x >= V3T_OV {
+        return v3t_halt(V3T_HALT);
+    }
+    if kind == 1 {
+        return v3t_undo_a(jr, v, x);
+    }
+    if kind == 2 {
+        let q2 = v3t_sv(v);
+        v3t_w(q2, V3T_SV, 32, v3t_r(jr, V3T_JE, 16));
+        v3t_cp32(q2, V3T_SV, 40, jr, V3T_JE, 48);
+        return 0;
+    }
+    if v3t_canary == 2 {
+        return 0;
+    }
+    if kind == 3 {
+        return v3t_undo_av(v, x);
+    }
+    if kind == 4 {
+        return v3t_undo_sv(v, x);
+    }
+    return v3t_halt(V3T_HALT);
+}
+
+@span(jr, V3T_JE) @pre(x < V3T_OV) fn v3t_undo_a(jr: u64, v: u64, x: u64) -> u64 {
+    let q = v3t_av(v);
+    let ow = v3t_r(jr, V3T_JE, 24);
+    let cw = v3t_r(q, V3T_AV, 40);
+    if cw != 0 && ow == 0 {
+        if v3t_nwipe > 0 {
+            v3t_nwipe = v3t_nwipe - 1;
+        }
+        v3t_ov_nw[x] = wsub(v3t_ov_nw[x], 1);
+    }
+    v3t_w(q, V3T_AV, 32, v3t_r(jr, V3T_JE, 16));
+    v3t_w(q, V3T_AV, 40, ow);
+    v3t_w(q, V3T_AV, 48, v3t_r(jr, V3T_JE, 32));
+    v3t_w(q, V3T_AV, 56, v3t_r(jr, V3T_JE, 40));
+    v3t_cp32(q, V3T_AV, 64, jr, V3T_JE, 48);
+    v3t_cp32(q, V3T_AV, 96, jr, V3T_JE, 80);
+    v3t_cp32(q, V3T_AV, 128, jr, V3T_JE, 112);
+    return 0;
+}
+
+// A version the open block made, undone: the newest of its entry's chain
+// and of the open block's list.
+@pre(x < V3T_OV) fn v3t_undo_av(v: u64, x: u64) -> u64 {
+    let q = v3t_av(v);
+    let e = v3t_r(q, V3T_AV, 8);
+    if v3t_ov_ah[x] != v || v3t_r(v3t_a(e), V3T_AE, 8) != v {
+        return v3t_halt(V3T_HALT);
+    }
+    if v3t_r(q, V3T_AV, 40) != 0 {
+        v3t_ov_nw[x] = wsub(v3t_ov_nw[x], 1);
+    }
+    v3t_ov_ah[x] = v3t_r(q, V3T_AV, 24);
+    v3t_ov_na[x] = wsub(v3t_ov_na[x], 1);
+    v3t_w(v3t_a(e), V3T_AE, 8, v3t_r(q, V3T_AV, 0));
+    return v3t_avfree1(v);
+}
+
+@pre(x < V3T_OV) fn v3t_undo_sv(v: u64, x: u64) -> u64 {
+    let q = v3t_sv(v);
+    let e = v3t_r(q, V3T_SV, 8);
+    if v3t_ov_sh[x] != v || v3t_r(v3t_s(e), V3T_SE, 8) != v {
+        return v3t_halt(V3T_HALT);
+    }
+    v3t_ov_sh[x] = v3t_r(q, V3T_SV, 24);
+    v3t_ov_ns[x] = wsub(v3t_ov_ns[x], 1);
+    v3t_w(v3t_s(e), V3T_SE, 8, v3t_r(q, V3T_SV, 0));
+    return v3t_svfree1(v);
+}
+
+// Every write since checkpoint cp undone: 0, or 1 when cp is not one.
+fn v3t_revert(cp: u64) -> u64 {
+    if cp > v3t_jn {
+        return 1;
+    }
+    let n = 0;
+    while v3t_jn > cp && n < V3T_JMAX fuel V3T_JMAX {
+        v3t_jn = v3t_jn - 1;
+        v3t_undo(v3t_j(v3t_jn));
+        n = n + 1;
+    }
+    return 0;
+}
+
+// --- positions and overlay slots --------------------------------------------------
+
+@total fn v3t_open_slot() -> u64 {
+    return v3t_open;
+}
+
+@total fn v3t_tip_slot() -> u64 {
+    return v3t_tip;
+}
+
+fn v3t_par(x: u64) -> u64 {
+    if x >= V3T_OV {
+        return v3t_halt(V3T_HALT);
+    }
+    return v3t_ov_par[x];
+}
+
+fn v3t_state(x: u64) -> u64 {
+    if x >= V3T_OV {
+        return 0;
+    }
+    return v3t_ov_st[x];
+}
+
+// The state positioned at sealed slot tip (V3T_NONE: the committed head),
+// with no block open: only the path marks change, no record is written.
+fn v3t_position(tip: u64) -> u64 {
+    if v3t_open != V3T_NONE {
+        return v3t_halt(V3T_HALT);
+    }
+    let c = v3t_tip;
+    let n = 0;
+    while c < V3T_OV && n < V3T_OV fuel V3T_OV {
+        v3t_on[c] = 0;
+        c = v3t_ov_par[c];
+        n = n + 1;
+    }
+    c = tip;
+    n = 0;
+    while c < V3T_OV && n < V3T_OV fuel V3T_OV {
+        if v3t_ov_st[c] != 2 {
+            return v3t_halt(V3T_HALT);
+        }
+        v3t_on[c] = 1;
+        c = v3t_ov_par[c];
+        n = n + 1;
+    }
+    v3t_tip = tip;
+    return 0;
+}
+
+// A block opened on the current position: its slot, or V3T_NONE when every
+// slot is taken.
+fn v3t_begin() -> u64 {
+    if v3t_open != V3T_NONE {
+        return v3t_halt(V3T_HALT);
+    }
+    let x = 0;
+    while x < V3T_OV && v3t_ov_st[x] != 0 fuel V3T_OV {
+        x = x + 1;
+    }
+    if x >= V3T_OV {
+        return V3T_NONE;
+    }
+    v3t_ov_st[x] = 1;
+    v3t_ov_par[x] = v3t_tip;
+    v3t_ov_ah[x] = 0;
+    v3t_ov_sh[x] = 0;
+    v3t_ov_na[x] = 0;
+    v3t_ov_ns[x] = 0;
+    v3t_ov_nw[x] = 0;
+    v3t_on[x] = 1;
+    v3t_open = x;
+    v3t_jn = 0;
+    return x;
+}
+
+// The open block kept (sealed) as its slot; the state stays on it.
+fn v3t_seal() -> u64 {
+    let x = v3t_open;
+    if x >= V3T_OV {
+        return V3T_NONE;
+    }
+    v3t_ov_st[x] = 2;
+    v3t_open = V3T_NONE;
+    v3t_tip = x;
+    v3t_jn = 0;
+    return x;
+}
+
+// Every version of slot x unlinked and freed (the slot stays).
+fn v3t_free_versions(x: u64) -> u64 {
+    if x >= V3T_OV {
+        return v3t_halt(V3T_HALT);
+    }
+    let v = v3t_ov_ah[x];
+    let n = 0;
+    while v != 0 && n < V3T_AVMAX fuel V3T_AVMAX {
+        let qa = v3t_av(v);
+        let nx = v3t_r(qa, V3T_AV, 24);
+        v3t_aunlink(v3t_r(qa, V3T_AV, 8), v);
+        v3t_avfree1(v);
+        v = nx;
+        n = n + 1;
+    }
+    let u = v3t_ov_sh[x];
+    let k = 0;
+    while u != 0 && k < V3T_SVMAX fuel V3T_SVMAX {
+        let qs = v3t_sv(u);
+        let ny = v3t_r(qs, V3T_SV, 24);
+        v3t_sunlink(v3t_r(qs, V3T_SV, 8), u);
+        v3t_svfree1(u);
+        u = ny;
+        k = k + 1;
+    }
+    v3t_ov_ah[x] = 0;
+    v3t_ov_sh[x] = 0;
+    v3t_ov_na[x] = 0;
+    v3t_ov_ns[x] = 0;
+    v3t_ov_nw[x] = 0;
+    return 0;
+}
+
+fn v3t_free_slot(x: u64) -> u64 {
+    if x >= V3T_OV {
+        return v3t_halt(V3T_HALT);
+    }
+    v3t_free_versions(x);
+    v3t_ov_st[x] = 0;
+    v3t_ov_par[x] = V3T_NONE;
+    v3t_on[x] = 0;
+    return 0;
+}
+
+// The open block dropped; the state stays at its parent.
+fn v3t_abort() -> u64 {
+    let x = v3t_open;
+    if x >= V3T_OV {
+        return 0;
+    }
+    v3t_open = V3T_NONE;
+    v3t_jn = 0;
+    return v3t_free_slot(x);
+}
+
+// 1 when slot i is x or descends from it.
+fn v3t_under(i: u64, x: u64) -> u64 {
+    let c = i;
+    let n = 0;
+    while c < V3T_OV && n < V3T_OV fuel V3T_OV {
+        if c == x {
+            return 1;
+        }
+        c = v3t_ov_par[c];
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Sealed slot x and its descendants dropped (no block open). When the
+// state stands on one of them it moves to x's parent.
+fn v3t_drop(x: u64) -> u64 {
+    if x >= V3T_OV || v3t_ov_st[x] != 2 || v3t_open != V3T_NONE {
+        return 1;
+    }
+    let par = v3t_ov_par[x];
+    if v3t_tip < V3T_OV && v3t_under(v3t_tip, x) == 1 {
+        v3t_position(par);
+    }
+    let i = 0;
+    while i < V3T_OV fuel V3T_OV {
+        v3t_mark[i] = 0;
+        if v3t_ov_st[i] == 2 && v3t_under(i, x) == 1 {
+            v3t_mark[i] = 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < V3T_OV fuel V3T_OV {
+        if v3t_mark[i] == 1 {
+            v3t_free_slot(i);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Sealed slot x, a child of the committed head, made committed (no block
+// open, the state positioned at x or a descendant of it): its versions
+// collapse into the entries' committed values (a wipe first zeroes every
+// slot entry of its account), its children become children of the head,
+// and every other child of the head is dropped with its descendants.
+// 0, or 1 when x is not such a slot.
+fn v3t_commit1(x: u64) -> u64 {
+    if x >= V3T_OV || v3t_ov_st[x] != 2 || v3t_ov_par[x] != V3T_NONE || v3t_open != V3T_NONE {
+        return 1;
+    }
+    if v3t_on[x] != 1 {
+        return 1;
+    }
+    // forks of x first (they are off the path)
+    let i = 0;
+    while i < V3T_OV fuel V3T_OV {
+        v3t_mark[i] = 0;
+        if v3t_ov_st[i] == 2 && v3t_under(i, x) == 0 {
+            v3t_mark[i] = 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < V3T_OV fuel V3T_OV {
+        if v3t_mark[i] == 1 {
+            v3t_free_slot(i);
+        }
+        i = i + 1;
+    }
+    v3t_collapse_a(x);
+    v3t_collapse_s(x);
+    v3t_on[x] = 0;
+    v3t_free_slot(x);
+    i = 0;
+    while i < V3T_OV fuel V3T_OV {
+        if v3t_ov_st[i] != 0 && v3t_ov_par[i] == x {
+            v3t_ov_par[i] = V3T_NONE;
+        }
+        i = i + 1;
+    }
+    if v3t_tip == x {
+        v3t_tip = V3T_NONE;
+    }
+    return 0;
+}
+
+// Accounts: committed := slot x's versions (a wipe zeroes the account's
+// slot entries first).
+@pre(x < V3T_OV) fn v3t_collapse_a(x: u64) -> u64 {
+    let v = v3t_ov_ah[x];
+    let n = 0;
+    while v != 0 && n < V3T_AVMAX fuel V3T_AVMAX {
+        let q = v3t_av(v);
+        let e = v3t_r(q, V3T_AV, 8);
+        let p = v3t_a(e);
+        v3t_w(p, V3T_AE, 80, v3t_r(q, V3T_AV, 48));
+        v3t_w(p, V3T_AE, 88, v3t_r(q, V3T_AV, 56));
+        v3t_cp32(p, V3T_AE, 96, q, V3T_AV, 64);
+        v3t_cp32(p, V3T_AE, 128, q, V3T_AV, 96);
+        v3t_cp32(p, V3T_AE, 160, q, V3T_AV, 128);
+        if v3t_r(q, V3T_AV, 40) != 0 {
+            v3t_w(p, V3T_AE, 192, 0);
+            if v3t_r(p, V3T_AE, 200) > 0 {
+                v3t_wipe_scan(e);
+            }
+        }
+        v = v3t_r(q, V3T_AV, 24);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Slots: committed := slot x's versions, unless written before their
+// account's wipe in x.
+@pre(x < V3T_OV) fn v3t_collapse_s(x: u64) -> u64 {
+    let v = v3t_ov_sh[x];
+    let n = 0;
+    while v != 0 && n < V3T_SVMAX fuel V3T_SVMAX {
+        let q = v3t_sv(v);
+        let e = v3t_r(q, V3T_SV, 8);
+        let p = v3t_s(e);
+        let a = v3t_r(p, V3T_SE, 24);
+        let w = 0;
+        if v3t_ov_nw[x] != 0 {
+            w = v3t_awipe_in(a, x);
+        }
+        if w == 0 || v3t_r(q, V3T_SV, 32) > w {
+            v3t_cp32(p, V3T_SE, 128, q, V3T_SV, 40);
+        }
+        v3t_w(v3t_a(a), V3T_AE, 192, 0);
+        v = v3t_r(q, V3T_SV, 24);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Account entry a's wipe mark in slot x's version of it (0 none).
+fn v3t_awipe_in(a: u64, x: u64) -> u64 {
+    let v = v3t_r(v3t_a(a), V3T_AE, 8);
+    let n = 0;
+    while v != 0 && n < V3T_OV fuel V3T_OV {
+        let q = v3t_av(v);
+        if v3t_r(q, V3T_AV, 16) == x {
+            return v3t_r(q, V3T_AV, 40);
+        }
+        v = v3t_r(q, V3T_AV, 0);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Every slot entry of account entry a committed as zero (a committed wipe).
+fn v3t_wipe_scan(a: u64) -> u64 {
+    v3t_n_wscan = wadd(v3t_n_wscan, 1);
+    let i = 1;
+    while i <= v3t_shw && i < V3T_SMAX fuel V3T_SMAX {
+        let p = v3t_s(i);
+        if (v3t_r(p, V3T_SE, 0) & 1) == 1 && v3t_r(p, V3T_SE, 24) == a {
+            v3t_z32(p, V3T_SE, 128);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// --- overlay iteration --------------------------------------------------------------
+
+fn v3t_ov_alist(x: u64) -> u64 {
+    if x >= V3T_OV {
+        return 0;
+    }
+    return v3t_ov_ah[x];
+}
+
+fn v3t_ov_slist(x: u64) -> u64 {
+    if x >= V3T_OV {
+        return 0;
+    }
+    return v3t_ov_sh[x];
+}
+
+fn v3t_ov_wipes(x: u64) -> u64 {
+    if x >= V3T_OV {
+        return 0;
+    }
+    return v3t_ov_nw[x];
+}
+
+fn v3t_ov_count(x: u64) -> u64 {
+    if x >= V3T_OV {
+        return 0;
+    }
+    return wadd(v3t_ov_na[x], v3t_ov_ns[x]);
+}
+
+fn v3t_av_next(v: u64) -> u64 {
+    return v3t_r(v3t_av(v), V3T_AV, 24);
+}
+
+fn v3t_av_ent(v: u64) -> u64 {
+    return v3t_r(v3t_av(v), V3T_AV, 8);
+}
+
+fn v3t_sv_next(v: u64) -> u64 {
+    return v3t_r(v3t_sv(v), V3T_SV, 24);
+}
+
+fn v3t_sv_ent(v: u64) -> u64 {
+    return v3t_r(v3t_sv(v), V3T_SV, 8);
+}
+
+// --- eviction ---------------------------------------------------------------------
+
+// Index cell holding entry e of hash h emptied (linear probing: the cells
+// after it move back where their home allows).
+fn v3t_ix_del(six: u64, h: u64, e: u64) -> u64 {
+    let cap = v3t_acap;
+    if six == 1 {
+        cap = v3t_scap;
+    }
+    if cap == 0 {
+        return v3t_halt(V3T_HALT);
+    }
+    let m = cap - 1;
+    let i = h & m;
+    let n = 0;
+    let found = 0;
+    while n < cap && n < V3T_SIXMAX fuel V3T_SIXMAX {
+        let c = v3t_ixr(six, i);
+        if c == 0 {
+            break;
+        }
+        if (c & V3T_IDX) == e {
+            found = 1;
+            break;
+        }
+        i = (i + 1) & m;
+        n = n + 1;
+    }
+    if found == 0 {
+        return v3t_halt(V3T_HALT);
+    }
+    // backward shift
+    let hole = i;
+    let j = (i + 1) & m;
+    n = 0;
+    while n < cap && n < V3T_SIXMAX fuel V3T_SIXMAX {
+        let c = v3t_ixr(six, j);
+        if c == 0 {
+            break;
+        }
+        let ce = c & V3T_IDX;
+        let home = 0;
+        if six == 1 {
+            home = v3t_r(v3t_s(ce), V3T_SE, 16) & m;
+        } else {
+            home = v3t_r(v3t_a(ce), V3T_AE, 16) & m;
+        }
+        // c may fill the hole when its home is not in (hole, j]
+        let dh = wsub(j, home) & m;
+        let dj = wsub(j, hole) & m;
+        if dh >= dj {
+            v3t_ixw(six, hole, c);
+            hole = j;
+        }
+        j = (j + 1) & m;
+        n = n + 1;
+    }
+    v3t_ixw(six, hole, 0);
+    return 0;
+}
+
+fn v3t_ixr(six: u64, i: u64) -> u64 {
+    if six == 1 {
+        return v3t_r(v3t_sixc(i), 8, 0);
+    }
+    return v3t_r(v3t_aixc(i), 8, 0);
+}
+
+fn v3t_ixw(six: u64, i: u64, c: u64) -> u64 {
+    if six == 1 {
+        return v3t_w(v3t_sixc(i), 8, 0, c);
+    }
+    return v3t_w(v3t_aixc(i), 8, 0, c);
+}
+
+// Clean entries dropped (CLOCK: a referenced entry gets one more round)
+// until at most abud accounts and sbud slots are held. Between blocks only
+// (no block open): an entry with a version, or an account a slot entry
+// names, stays. The entries evicted.
+fn v3t_evict(abud: u64, sbud: u64) -> u64 {
+    if v3t_open != V3T_NONE {
+        return 0;
+    }
+    let got = 0;
+    let steps = 0;
+    let lim = wmul(v3t_shw, 2);
+    while v3t_sn > sbud && v3t_shw > 0 && steps < lim && steps < V3T_SMAX2 fuel V3T_SMAX2 {
+        let e = wadd(v3t_shand, 1);
+        if e > v3t_shw || e > V3T_SMAX {
+            e = 1;
+        }
+        v3t_shand = e;
+        got = wadd(got, v3t_evict_s1(e));
+        steps = steps + 1;
+    }
+    let k = 0;
+    let lim2 = wmul(v3t_ahw, 2);
+    while v3t_an > abud && v3t_ahw > 0 && k < lim2 && k < V3T_AMAX2 fuel V3T_AMAX2 {
+        let f = wadd(v3t_ahand, 1);
+        if f > v3t_ahw || f > V3T_AMAX {
+            f = 1;
+        }
+        v3t_ahand = f;
+        got = wadd(got, v3t_evict_a1(f));
+        k = k + 1;
+    }
+    return got;
+}
+
+// Slot entry e evicted when clean and not referenced since the last round
+// (a referenced one loses its mark): 1 when it was.
+fn v3t_evict_s1(e: u64) -> u64 {
+    let p = v3t_s(e);
+    let fl = v3t_r(p, V3T_SE, 0);
+    if (fl & 1) == 0 || (v3t_r(p, V3T_SE, 8) != 0 && v3t_canary != 3) {
+        return 0;
+    }
+    if (fl & 2) == 2 {
+        v3t_w(p, V3T_SE, 0, fl & 0xFFFFFFFFFFFFFFFD);
+        return 0;
+    }
+    v3t_ix_del(1, v3t_r(p, V3T_SE, 16), e);
+    let pa = v3t_a(v3t_r(p, V3T_SE, 24));
+    v3t_w(pa, V3T_AE, 200, wsub(v3t_r(pa, V3T_AE, 200), 1));
+    v3t_w(p, V3T_SE, 0, 0);
+    v3t_w(p, V3T_SE, 8, v3t_sfree);
+    v3t_sfree = e;
+    if v3t_sn > 0 {
+        v3t_sn = v3t_sn - 1;
+    }
+    v3t_n_evict_s = wadd(v3t_n_evict_s, 1);
+    return 1;
+}
+
+fn v3t_evict_a1(e: u64) -> u64 {
+    let p = v3t_a(e);
+    let fl = v3t_r(p, V3T_AE, 0);
+    if (fl & 1) == 0 || v3t_r(p, V3T_AE, 8) != 0 || v3t_r(p, V3T_AE, 200) != 0 {
+        return 0;
+    }
+    if (fl & 2) == 2 {
+        v3t_w(p, V3T_AE, 0, fl & 0xFFFFFFFFFFFFFFFD);
+        return 0;
+    }
+    v3t_ix_del(0, v3t_r(p, V3T_AE, 16), e);
+    v3t_w(p, V3T_AE, 0, 0);
+    v3t_w(p, V3T_AE, 216, v3t_afree);
+    v3t_afree = e;
+    if v3t_an > 0 {
+        v3t_an = v3t_an - 1;
+    }
+    v3t_n_evict_a = wadd(v3t_n_evict_a, 1);
+    return 1;
+}
+
+// The budgets v3t_init derived (entries).
+@total fn v3t_budget(kind: u64) -> u64 {
+    if kind == 1 {
+        return v3t_abud;
+    }
+    return v3t_sbud;
+}
+
+// Counts: 0 accounts, 1 slots, 2 account versions, 3 slot versions,
+// 4 accounts evicted, 5 slots evicted, 6 wipe scans, 7 live wipes.
+@total fn v3t_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v3t_an;
+    }
+    if i == 1 {
+        return v3t_sn;
+    }
+    if i == 2 {
+        return v3t_avn;
+    }
+    if i == 3 {
+        return v3t_svn;
+    }
+    if i == 4 {
+        return v3t_n_evict_a;
+    }
+    if i == 5 {
+        return v3t_n_evict_s;
+    }
+    if i == 6 {
+        return v3t_n_wscan;
+    }
+    return v3t_nwipe;
+}

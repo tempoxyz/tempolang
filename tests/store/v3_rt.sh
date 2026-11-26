@@ -1,0 +1,77 @@
+#!/bin/sh
+# The resident record table of STATE_FILES=disk3 (src-tl/store/v3_rt.tl,
+# v3t_) against store/drivers/v3_rt_dst.tl's model: random blocks over 12
+# addresses x 24 slots (puts, destroys, sstores, checkpoints and reverts,
+# seals, aborts, forks by positioning at sealed blocks, drops, commits of
+# the head's child, evictions with tiny budgets refilled from the committed
+# state), every read and every overlay list compared with a full copy of
+# the state per pending block. Fixed seeds 1..SEEDS at STEPS steps (even
+# seeds with tiny indexes), two long runs, then a rotating block of 32
+# seeds that differs for every commit (from HEAD's hash; TL_V3RT_BASE=n
+# repeats a run), then the canaries (v3t_canary 1: a slot read ignores the
+# wipe, 2: a revert keeps the versions it made, 3: eviction drops entries
+# that still have versions): each must fail at some seed of up to 40.
+# Usage: sh tests/store/v3_rt.sh [SEEDS] [STEPS]
+# ONE="SEED STEPS [CANARY]": that run alone.
+set -u
+cd "$(dirname "$0")/../.."
+TLC=${TLC:-tests/store/tlc}
+SEEDS=${1:-8}
+STEPS=${2:-3000}
+T=${TMPDIR:-/tmp}/tl-store-v3rt.$$
+mkdir -p "$T"
+trap 'rm -rf "$T"' EXIT
+S=src-tl/store
+"$TLC" build0 src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/v3_rt.tl $S/drivers/v3_rt_dst.tl -o "$T/v3_rt_dst" >/dev/null || { echo "v3_rt: build FAILED"; exit 1; }
+run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
+if [ -n "${ONE:-}" ]; then
+    # shellcheck disable=SC2086
+    out=$(run "$T/v3_rt_dst" $ONE 2>&1); rc=$?
+    echo "$out" | tail -n 9
+    case "$out" in *" fail=0") [ $rc -eq 0 ] && exit 0 ;; esac
+    exit 1
+fi
+fail=0
+runs=0
+last=
+# one SEED STEPS [NOTE]: a run that must pass
+one() {
+    out=$(run "$T/v3_rt_dst" "$1" "$2" 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    runs=$((runs + 1))
+    case "$last" in
+        *" fail=0") [ $rc -eq 0 ] && return 0 ;;
+    esac
+    echo "v3_rt FAIL seed $1 steps $2 rc=$rc: $last${3:-}"
+    echo "$out" | head -n 3
+    fail=1
+    return 1
+}
+s=1
+while [ $s -le $SEEDS ]; do
+    one $s $STEPS
+    s=$((s + 1))
+done
+echo "v3_rt: $last"
+one 101 $((STEPS * 20))
+one 102 $((STEPS * 20))
+echo "v3_rt: $last"
+base=${TL_V3RT_BASE:-$(( ( $(printf '%d' 0x$(git rev-parse --short=7 HEAD 2>/dev/null || date +%j)) % 900000 ) + 1000 ))}
+i=0
+while [ $i -lt 32 ]; do
+    one $((base + i)) $STEPS " (TL_V3RT_BASE=$base)"
+    i=$((i + 1))
+done
+echo "v3_rt: rotating seeds from $base"
+[ $fail -eq 0 ] && echo "v3_rt: runs=$runs ok"
+for c in 1 2 3; do
+    s=1; caught=0
+    while [ $s -le 40 ] && [ $caught = 0 ]; do
+        out=$(run "$T/v3_rt_dst" $s $STEPS $c 2>&1); rc=$?
+        case "$out" in *" fail=0") [ $rc -eq 0 ] || caught=$s ;; *) caught=$s ;; esac
+        s=$((s + 1))
+    done
+    if [ $caught = 0 ]; then echo "v3_rt: canary $c NOT caught in 40 seeds"; fail=1; else echo "v3_rt: canary $c caught (seed $caught)"; fi
+done
+[ $fail -eq 0 ] && echo "v3_rt: PASS"
+exit $fail
