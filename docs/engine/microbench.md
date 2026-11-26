@@ -1,0 +1,325 @@
+# Engine cost model: hardware microbenchmarks on the bench box
+
+Agent 4 (swarm of [c17488bd](https://pyramid.tehq.net/threads/c17488bd-e4d4-4015-b68b-66471800fb21)), 2026-11-26.
+**Every number below was measured by me on one bench box**, `pyramid-prd-eng-microbench-41cb`
+(boxctl m4-metal-large, FRA2, created 08:31Z, destroyed 09:27Z), unless marked *cited* or *estimate*.
+tempolang code: `tempoxyz/tempolang` main **4f98d3668e0d** (worktree `~/wt/microbench`), binaries built on the
+hosted Hand with the committed seed (`seed/tlc`, static ELFs) and copied to the box.
+Raw outputs: `~/engine/microbench/` (one file or directory per step, listed at the end). Scripts (not pushed):
+`~/wt/microbench/scripts/engine/`. N=3 rounds everywhere; "x [a-b]" means median [min-max] over the rounds.
+
+## The budgets in one table
+
+At 100k tx/s, 8 node cores give **80 core-µs per transaction** in total, and one serial thread gives **10 µs**.
+
+| Item (one 4.1 GHz Zen 4 core unless noted) | Measured | Per-tx cost at 100k TPS (estimate) |
+|---|---|---|
+| Cold 4 KiB read, O_DIRECT io_uring, ext4 file on md RAID0 (the scoreboard's /data) | **5.0 µs CPU per read**; ~200k reads/s per core; 60 µs QD1 latency | 1 read/tx = 0.5 core; 3 reads/tx = 1.5 cores |
+| Same, raw NVMe + registered buffers + NVMe passthrough (no fs, no md, no block layer) | **2.9 µs CPU per read**; 341k reads/s per core | 3 reads/tx = 0.9 core |
+| Device ceiling (2× PM9A3 RAID0) | **2.20M 4 KiB reads/s** (needs ≥16 cores at 5 µs CPU each); 1.13M per drive | ≤22 cold reads/tx at 100k TPS |
+| Buffered read that hits the page cache (pread) | **0.98 µs**, 1.02M/s per core | |
+| DRAM random dependent load (4 GiB, THP) | **113-116 ns**; 16 in flight per core gives 128M loads/s (7.8 ns each) | 10 serial misses = 1.15 µs/tx; batched: ~0.1 µs |
+| keccak-256, tempolang JIT, one hash | 32 B **204 ns**, 136 B 383 ns, 532 B **752 ns** (≈190 ns per permutation) | |
+| keccak-256, tempolang 8-way AVX-512 `keccak256_many` | 32 B **68 ns**, 136 B 118 ns, 532 B **216 ns** per hash; scales linearly to 8 cores | |
+| MPT update per dirty leaf, full hexary trie of ~170M leaves | *estimate*: **~2.5 µs single-lane / ~0.75 µs 8-way** at block-level sharing (≈1 leaf + 3-4 branch hashes) | ~4 leaves/tx → **~1 core single-lane, ~0.3 core 8-way** |
+| secp256k1 ecrecover, one at a time (JIT) | **28.3 µs** (29.6 µs with the keccak address) | 2.8 cores |
+| ecrecover, batched 8-lane AVX-512 IFMA (`ec_recover_batch`, batch 256) | **7.13-7.17 µs**; 8 cores in parallel 7.2-7.5 µs each = **~1.09M/s** | **0.72 core** |
+| tip20 transfer **execution in memory** (`scripts/node-build/bench.sh`, 20k accounts, cache-resident state) | **18.2-18.3 µs** (0x76 expiring nonce, txgen's tip20 preset); 13.6 µs (EIP-1559) | **1.8 cores serial: over the 10 µs serial budget before any storage** |
+| The ledger op alone (opbench, gen.tl code) | 3.1-4.9 **ns** | — |
+
+**Decision-relevant conclusions**
+
+1. **Execution has to go parallel or get ~2x cheaper regardless of storage.** With all state in L2/L3 and no disk,
+   one tip20 transfer executes in 18.3 µs (expiring nonces) or 13.6 µs (EIP-1559) on this box's core, against a
+   10 µs serial budget. The token logic is 3-5 ns of that, so >99.9% is the transaction envelope (decode, nonce,
+   fee, gas, receipts and logs, the state overlay). Disk2's 76-109 µs under load (*cited*, docs/REAL_STATE.md) is
+   therefore ~60-90 µs of storage/lookup overhead on top of a ~14-18 µs in-memory floor.
+2. **The kernel I/O path costs CPU, not device time.** One fio job is CPU-bound at 5.0 µs of CPU per 4 KiB
+   O_DIRECT read (92% sys) and stops at ~200k IOPS from QD32 up, while latency grows linearly with QD. 8 jobs on
+   the node's 8 cores reach only 1.50M IOPS, **using all 8 cores**; the devices give 2.20M with 16 cores. The
+   decomposition (QD64, 1 job, CPU µs per read): ext4 file **4.99** → md RAID0 block device 4.47 → one raw NVMe
+   3.74 → + registered files/buffers 3.30 → NVMe passthrough (`io_uring_cmd`, /dev/ng1n1) 3.30 → passthrough +
+   registered buffers **2.93**. So a storage engine that reads cold pages should own its block device
+   (passthrough or at least raw + fixed buffers), batch submissions, and keep reads per tx low: every cold read
+   costs 3-5 µs of some core.
+3. **Cold reads per tx budget:** at 100k TPS with 3 cold reads per tx, 300k IOPS is 1.5 cores of kernel CPU on
+   /data (0.9 core with passthrough), well inside the device's 2.2M. Little's law: 300k/s × ~150-300 µs
+   (latency at QD32-64) = **45-90 reads in flight**, so reads must be prefetched in batches per block, never
+   issued serially from the execution thread (60 µs each at QD1).
+4. **Bigger pages are nearly free.** 16 KiB reads on one core: 172k IOPS (2.8 GB/s), 86% of the 4 KiB IOPS,
+   because per-IO CPU dominates. 8 jobs then hit bandwidth (7.9 GB/s, p99 2.4 ms).
+5. **WAL fsync is cheap on these PLP drives if the file is preallocated.** 4 KiB write + fdatasync: **75 µs p50**
+   appending (extending: an ext4 journal commit) but **17 µs p50** overwriting a pre-written file; O_DIRECT +
+   O_DSYNC 4 KiB 14.5 µs p50 (64 µs p99). One commit per block (2-3 blocks/s) is noise; even per-batch group commit is fine.
+6. **Hashing is not the binding constraint, if the trie does few hashes per leaf.** 8 cores of 8-way keccak give
+   ~115M 32-byte or ~36M 532-byte hashes/s. A plain MPT needs ~3-5 hashes per dirty leaf at block-level sharing
+   (*estimate*); disk2's bucket rebuild was measured at **~59 hashes per dirty slot** (*cited*, REAL_STATE.md
+   "M3 roots"), which is 12-20x more keccak than needed.
+7. **Sender recovery fits in <1 core with batching:** 7.15 µs per signature on the IFMA path vs 28.3 µs one at a
+   time. **The EPYC 9254 has AVX-512 IFMA** (`avx512ifma` in /proc/cpuinfo; `ecrecover_batch_bench cmp` ran
+   100/100 lanes on the vector engine, 0 mismatches).
+8. **DRAM is fine with MLP and bad without it.** 113-116 ns per dependent miss (139-141 ns without huge pages:
+   use THP/hugepages for big in-memory tables). One core with 16 independent chains: 128M loads/s; 8 cores: ~0.9B/s.
+   An in-memory index probed one key at a time costs ~0.12 µs per probe; probes in batches of 16 cost ~8 ns.
+
+## The machine
+
+From `hwinfo.txt` (lscpu, dmidecode, nvme list):
+
+- **CPU:** AMD EPYC 9254 (Zen 4, family 25 model 17), 24 cores / 48 threads, 1 socket, 1 NUMA node.
+  CPUs 0-23 are distinct physical cores; 24-47 are their SMT siblings (`lscpu -e`), so the scoreboard's
+  `CPUS=0-7` is 8 physical cores. L1d 32 KiB, L2 1 MiB per core; **L3 128 MiB = 4 × 32 MiB** (4 CCDs of 6 cores:
+  CPUs 0-7 span two CCDs). acpi-cpufreq, schedutil governor, boost on, max 4.153 GHz.
+- **Measured clock** (`memlat freq`, a dependent add chain): 1 busy core **4.133-4.135 GHz**; 8 busy cores
+  4.009-4.039 GHz mean; 48 busy threads 3.954-3.955 GHz.
+- **AVX-512:** F, DQ, BW, VL, CD, **IFMA**, VBMI, VBMI2, VNNI, BF16, BITALG, VPOPCNTDQ, plus SHA-NI, VAES, VPCLMULQDQ, GFNI.
+- **Memory:** 377 GiB, **6 × 64 GB DDR5-4800 RDIMM (M321R8GA0BB0-CQKZJ); 6 of 12 slots empty**, so 6 channels
+  (theoretical 230 GB/s). THP `madvise`.
+- **Disks:** boot/root on md0 = RAID1 of 2× Micron 7450 480 GB (it was resyncing during the run: an unrelated
+  pair of disks). **Data: 2× Samsung PM9A3 3.84 TB (MZQL23T8HCLS-00A07, FW GDC5A02Q), nvme1n1 and nvme3n1**, empty at
+  boot. I set them up as the scoreboard does (`scripts/storage/stage100.sh` prep_disk): md RAID0 (`md127`, 512 KiB
+  chunks, data offset 129 MiB), ext4 `-E lazy_itable_init=1,lazy_journal_init=1`, mounted `noatime` at /data.
+  NVMe scheduler `none`. Kernel **7.0.0-43-generic** (Ubuntu 24.04). Mitigations: SRSO "Safe RET", IBRS
+  (enhanced/automatic), which tax syscall-heavy paths (not measured separately).
+
+## 1. NVMe (fio 3.36)
+
+`scripts/engine/fio_suite.sh /data OUT` (64 GiB file `/data/fio.dat`, 45 extents, written with 1 MiB O_DIRECT
+writes at **7.87 GB/s**), ioengine io_uring, direct=1, randrepeat=0, norandommap, 10 s + 2 s ramp per job, all
+jobs `--cpus_allowed=0-7 --cpus_allowed_policy=split` (one job per node CPU), group_reporting, page cache dropped
+before each round. **QD is per job**: in flight = QD × jobs. "CPU µs/IO" = (usr+sys)% × jobs / IOPS.
+Summaries: `fio_summary.md`, `raw2_summary.md`, `wide_summary.md`, `ng_summary.md`, `cache_summary.md`
+(`scripts/engine/fio_summary.py DIR`).
+
+**Round 1 ran ~25% slower than rounds 2 and 3** for single-job random reads (152k vs 200k IOPS at QD≥32), at a
+higher CPU per IO (6.6 vs 5.0 µs). It ran right after mkfs, while ext4's lazy inode-table init and the root RAID1
+resync were running. The medians below are rounds 2-3's level; the min shows round 1.
+
+### 4 KiB random read, /data file (ext4 on md RAID0), O_DIRECT io_uring
+
+| jobs | QD/job | IOPS | p50 µs | p99 µs | CPU µs/IO |
+|---|---|---|---|---|---|
+| 1 | 1 | 14,975 [14,565-14,976] | 60.2 | 71.2 | 6.43 |
+| 1 | 8 | 113,284 [108,217-113,367] | 64.8 | 92.7 | 5.43 |
+| 1 | 32 | 199,346 [151,745-200,389] | 154.6 | 189.4 | 5.01 |
+| 1 | 64 | **200,506** [151,939-201,542] | 313.3 | 350.2 | **4.99** |
+| 1 | 128 | 200,836 [152,982-201,098] | 626.7 | 667.6 | 4.98 |
+| 1 | 256 | 200,301 [153,005-200,832] | 1,269.8 | 1,318.9 | 4.99 |
+| 4 | 1 | 59,642 [57,823-59,668] | 60.2 | 74.2 | 6.39 |
+| 4 | 8 | 434,339 [413,685-434,441] | 67.1 | 114.2 | 5.46 |
+| 4 | 32 | 803,444 [605,793-803,713] | 150.5 | 214.0 | 4.98 |
+| 4 | 64 | 802,381 [641,950-805,958] | 309.2 | 374.8 | 4.98 |
+| 4 | 128 | 802,332 [664,446-803,173] | 626.7 | 692.2 | 4.98 |
+| 4 | 256 | 802,582 [688,129-803,645] | 1,269.8 | 1,335.3 | 4.98 |
+| 8 | 1 | 118,017 [115,534-118,050] | 60.2 | 88.6 | 6.53 |
+| 8 | 8 | 805,259 [782,781-805,430] | 71.2 | 134.1 | 5.76 |
+| 8 | 32 | **1,503,873** [1,340,940-1,506,390] | 156.7 | 276.5 | 5.32 |
+| 8 | 64 | 1,501,227 [1,392,557-1,508,206] | 329.7 | 448.5 | 5.33 |
+| 8 | 128 | 1,502,673 [1,421,649-1,504,532] | 667.6 | 790.5 | 5.32 |
+| 8 | 256 | 1,496,299 [1,443,384-1,504,502] | 1,351.7 | 1,499.1 | 5.35 |
+| 16 (CPUs 0-15) | 64 | **2,198,814** [2,197,714-2,199,258] | 436.2 | 1,220.6 | 6.25 |
+| 24 (CPUs 0-23) | 64 | 2,200,948 [2,200,883-2,201,265] | 684.0 | 1,581.1 | 6.82 |
+
+Reading it: per job the ceiling is CPU (100% of a core at ~200k IOPS), so IOPS scale with jobs (×4.0 at 4 jobs,
+×7.5 at 8) until the devices cap at **2.20M IOPS (≈1.1M per PM9A3)** with 16+ jobs. On the node's 8 cores the cap
+is 1.5M and costs all 8 cores. QD1 device latency is 60 µs p50 / 71 µs p99.
+
+### Where the CPU per read goes (`scripts/engine/raw_suite.sh`, read-only, restricted to the LBAs the fio file occupies)
+
+| path | QD1 IOPS (p50) | QD64 1 job IOPS (p50 / p99) | CPU µs/IO at QD64 |
+|---|---|---|---|
+| ext4 file on md RAID0 (above) | 14,975 (60.2 µs) | 200,506 (313 / 350 µs) | 4.99 |
+| ext4 file + `--fixedbufs --registerfiles` | | 221,229 (285 / 322) | 4.52 |
+| /dev/md127 (no ext4) | 15,861 (60.2) | 223,588 (281 / 322) | 4.47 |
+| /dev/nvme1n1 (no md) | 16,047 (59.6) | 267,368 (237 / 285) | 3.74 |
+| /dev/nvme1n1 + fixedbufs/registerfiles | | 303,177 (208 / 261) | 3.30 |
+| /dev/ng1n1 NVMe passthrough (`io_uring_cmd`) | 16,175 (59.6) | 303,377 (208 / 261) | 3.30 |
+| passthrough + fixedbufs/registerfiles | 16,274 (59.6) | **341,121** (185 / 241) | **2.93** |
+| one PM9A3, 8 jobs QD64 (block / passthrough / passthrough+fixed) | | 1,134,742 / 1,134,740 / 1,134,682 (395 / 1,172) | 4.34 / 3.96 / 3.64 |
+
+One PM9A3 saturates at **1.13M IOPS** (8 jobs, every path the same: the device limit). A first raw run
+(`raw/`, `raw_summary.md`) read random LBAs across the whole 3.8 TB devices; most were never written, so they
+returned in ~12 µs without NAND access. **Its latencies and IOPS are invalid**; only its CPU-per-IO column
+matches the corrected run. No interrupt-polling (`hipri`, NVMe poll queues) or SQPOLL arm was measured.
+
+### Other shapes (/data file)
+
+| test | result |
+|---|---|
+| 16 KiB random read, QD64, 1 job | 171,885 IOPS [166,388-172,016] = **2.82 GB/s**, p50 358 µs, p99 449 µs, 5.8 µs CPU/IO |
+| 16 KiB random read, QD64, 8 jobs | 483,354 IOPS [480,949-609,461] = 7.9 GB/s (bandwidth-bound), p50 1.14 ms, p99 2.44 ms |
+| Sequential write 1 MiB, QD1, 1 job | **5.51 GB/s** [5.37-5.52], p50 127 µs |
+| Sequential write 1 MiB, QD32, 1 job | **8.21 GB/s** [7.85-8.22] (≈ 2 × the PM9A3's rated ~4.1 GB/s: device-bound), p50 3.98 ms |
+| Sequential write 1 MiB, QD32, 4 jobs | 8.22 GB/s (same ceiling) |
+| Mixed 70/30 4 KiB, QD64, 1 job | 136,247 r + 58,504 w = **195k IOPS**; read p50 338 / p99 391 µs; write p50 285 / p99 317 µs |
+| Mixed 70/30 4 KiB, QD64, 8 jobs | 1,000,528 r + 429,204 w = **1.43M IOPS**; read p99 1.38 ms; write p99 249 µs |
+
+### WAL shape: sequential write + fdatasync after each write (psync, buffered, 1 job)
+
+| test | writes/s | write p50 / p99 µs | fdatasync p50 / p99 µs |
+|---|---|---|---|
+| 4 KiB, appending to a fresh file (extends size) | 12,859 [11,495-13,922] | 2.4 / 6.8 | **75.3 / 90.6** |
+| 64 KiB, appending | 13,166 (863 MB/s) | 8.9 / 16.3 | 40.7 / 99.8 |
+| 4 KiB, overwriting a pre-written 1 GiB file | 22,336 | 2.4 / 6.5 | **17.0 / 82.4** |
+| 64 KiB, overwriting | 21,607 (1.42 GB/s) | 8.6 / 16.8 | 32.6 / 36.1 |
+| 4 KiB O_DIRECT + O_DSYNC (no page cache) | 53,611 | **14.5 / 63.7** (write incl. sync) | — |
+| 64 KiB O_DIRECT + O_DSYNC | 30,546 (2.0 GB/s) | 32.1 / 35.1 | — |
+
+The PM9A3 has power-loss protection, so a flush is cheap. What costs is ext4's journal commit when an append changes
+the file size: preallocate *and pre-write* the WAL (fallocate alone leaves unwritten extents whose conversion also
+journals; not measured separately).
+
+### Page cache (`scripts/engine/cache_suite.sh`; 8 GiB file held in cache, fio `--invalidate=0`)
+
+| test | IOPS | p50 / p99 µs | CPU µs/IO |
+|---|---|---|---|
+| pread 4 KiB, 1 job | **1,018,821** [1,017,985-1,018,904] | 0.8 / 1.0 | 0.98 |
+| pread 4 KiB, 8 jobs | 7,563,433 (31 GB/s) | 0.9 / 1.1 | 1.06 |
+| io_uring QD32 buffered, 1 job | 659,462 | 46.8 / 52.5 | 1.52 |
+| io_uring QD32 buffered, 8 jobs | 5,028,401 | 49.4 / 54.0 | 1.59 |
+
+A cached 4 KiB read through a syscall costs ~1 µs; io_uring is slower than plain pread for cache hits. (The
+main suite's `cache4k_*` rows in `fio_summary.md` are **invalid**: fio's default `invalidate=1` dropped the
+file's cache, so they measured device reads. `fio_suite.sh` now passes `--invalidate=0`.)
+
+### tempolang's own ring (store/uring.tl), buffered cold reads
+
+`scripts/engine/tl_uring.sh /data/fio.dat uring_test 0` (`uring_test 4`, POSIX_FADV_RANDOM, page cache dropped
+before each arm, one core, CPU 0; built from `src-tl/store/uring.tl` + `src-tl/store/drivers/uring_test.tl`):
+
+| arm | reads/s (rounds 1/2/3) |
+|---|---|
+| pread one at a time | 14,813 / 14,799 / 14,793 (67.5 µs each) |
+| ring QD1 | 14,646 / 14,630 / 14,626 |
+| ring QD16 | 116,069 / 115,938 / 116,110 |
+| ring QD64 | **176,040 / 176,295 / 176,175** |
+| ring QD256 | 188,656 / 188,256 / 188,509 |
+
+This is 88% of fio's O_DIRECT single-job rate (200k), through the page cache. *Cited for comparison*:
+docs/REAL_STATE.md "io_uring batched page reads" has 303k/s at QD64 on dev-georgios (Zen 5, other disks), which
+does not count as a bench-box result.
+
+## 2. CPU and DRAM (`scripts/engine/memlat.c`, `cc -O2 -march=native`)
+
+Pointer chase: 64-byte nodes in one random Sattolo cycle; "chains" are independent cursors walked interleaved in
+one thread (memory-level parallelism). `mem.txt`.
+
+| test | ns per dependent load (r1/r2/r3) | loads/s total |
+|---|---|---|
+| 4 GiB, 1 thread, 1 chain, **4 KiB pages** | 138.9 / 140.2 / 140.6 | 7.1M |
+| 4 GiB, 1 thread, 1 chain, **THP** | **115.8 / 113.0 / 112.7** | 8.6-8.9M |
+| 256 MiB (beyond L3), 1 chain | 105.3 / 106.2 / 107.2 | 9.4M |
+| 16 MiB (inside a 32 MiB CCD L3), 1 chain | 14.8 / 14.8 / 14.8 | 67.4M |
+| 4 GiB, 1 thread, 2 / 4 / 8 / 16 / 32 chains | 113.6 / 118.7 / 120.0 / 125.2 / 193.3 | 17.6M / 33.7M / 66.7M / **128M** / 165.5M |
+| 4 GiB, 8 threads (CPUs 0-7), 1 chain each | 118.6 / 117.9 / 119.1 | 66.4M |
+| 4 GiB, 8 threads, 16 chains each | 133.5 / 135.7 / 133.6 | **903M-948M** |
+
+One core sustains ~16 misses in flight at no latency cost; past that latency rises (32 chains: 193 ns).
+
+memcpy of 1 GiB per thread (bytes copied; each is read and written): 1 thread **20.8-20.9 GB/s**; 8 threads
+46.9-47.6 GB/s; 48 threads **84.1-84.3 GB/s** (only 6 memory channels populated).
+
+## 3. keccak-256 (`keccak.txt`)
+
+Drivers already in the repo: `src-tl/crypto/drivers/keccak_many.tl` (`keccak_many b 500`: keccak256 one at a time
+on the JIT permutation and `keccak256_many` on the 8-way AVX-512 code) and `src-tl/crypto/drivers/hash_bench.tl`
+(`keccak256jit` and `keccak256` = the tl0 `ct_keccak_f`). Built with `tests/crypto/tlc.sh build0 rt.tl
+crypto/keccak.tl crypto/keccak_f.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/keccak_jit.tl crypto/drivers/…`.
+Process CPU time, 500 ms per rate, taskset CPU 0. References: `scripts/engine/keccak_ref.c` (the tiny_sha3 loop,
+`-O3 -march=native`, self-tested on keccak256("")) and `openssl speed -evp sha3-256` (OpenSSL 3.0.13; SHA3-256
+is the same permutation with a different pad).
+
+Hashes per second, one core (r1 / r2 / r3):
+
+| input | tl JIT, one at a time | tl 8-way `keccak256_many` | tl0 `ct_keccak_f` | C ref | OpenSSL sha3-256 |
+|---|---|---|---|---|---|
+| 32 B | 4.89M / 4.92M / 4.92M (**204 ns**) | 14.65M / 14.74M / 14.79M (**68 ns**) | 2.02M | 1.55M | 2.85M |
+| 64 B | 4.96M / 4.95M / 4.98M (hash_bench) | — | 2.00M | 1.54M | 2.85M |
+| 136 B (2 permutations) | 2.61M / 2.61M / 2.61M (**383 ns**) | 8.47M / 8.48M / 8.49M (**118 ns**) | — | 0.76M | 1.71M |
+| 532 B (4 permutations; a full branch node) | 1.33M / 1.33M / 1.32M (**752 ns**) | 4.63M / 4.63M / 4.64M (**216 ns**) | — | 0.38M | 0.95M |
+| mixed 70-600 B (printed as "0 B") | 1.75M | 5.77M-5.81M | — | — | — |
+
+**8 cores in parallel** (one process per CPU 0-7, 3 rounds = 24 samples): per core one-at-a-time 32 B 3.91M-4.92M
+(median ~4.83M), 8-way 32 B 13.65M-14.48M (~14.43M), 136 B 8.13M-8.33M, 532 B 4.48M-4.54M: **linear scaling**
+(≈0.98x per core), i.e. ~115M 32-byte, ~66M 136-byte, ~36M 532-byte hashes/s on 8 cores.
+tempolang's JIT keccak is 3.2x the plain C loop and 1.7x OpenSSL's; its 8-way path is another 3.0-3.5x.
+
+## 4. Per-transaction execution in memory (`exec.txt`)
+
+**opbench** (`scripts/opbench.sh 200000 41`, CPU 0: gen.tl's code for the transfer op, net of an empty stub):
+tip20.tl **4.40 / 4.39 / 4.91 ns**, tip20_core.tl 3.31 / 3.13 / 3.24 ns. (`scripts/bench.sh`'s tlbench no longer
+compiles on main: tl0c error 30.)
+
+**Offline block builder** `scripts/node-build/bench.sh` (`src-tl/drivers/node_build.tl`: the full-state tl
+validator's mempool, selection, execution, roots and seal over pre-signed TIP-20 transfers, no network, state in
+memory), `ACCOUNTS=20000 PER=4 FEED=20000 VALID=25` (80,000 transfers in 3-4 blocks), binary built at 4f98d36:
+
+| MIX, CPUs | tx/s whole pipeline | exec µs/tx | selection µs/tx | root µs/tx | seal + finalize µs/tx |
+|---|---|---|---|---|---|
+| `0 0 0 0 1` (0x76 expiring nonces = txgen's tip20 preset), TASKSET=0, RCW=0 | 16,502 / 16,500 / 16,497 | **18.32 / 18.23 / 18.24** | 36.1-36.2 (includes sender recovery) | 2.70 | 0.99 + 1.18 |
+| same, TASKSET=0-7, RCW=2 | 30,681 / 30,486 / 30,660 | 20.38 / 20.34 / 20.38 | 5.2 | 2.93 | 1.1 + 1.2 |
+| `1` (EIP-1559 transfers), TASKSET=0, RCW=0 | 34,429 / 34,415 / 34,423 | **13.64 / 13.62 / 13.64** | 11.2 | 1.67 | 0.64 + 0.75 |
+| same, TASKSET=0-7, RCW=2 | 45,645 / 45,607 / 45,661 | 14.22 / 14.21 / 14.21 | 2.4 | 2.13 | 0.7 + 0.8 |
+
+exec = `exec_tx_s` inverted (the execution stage alone). The state is tiny and cache-resident, so these are floors:
+bloated state adds lookups (≈115 ns per serial DRAM miss, 3-5 µs CPU per cold read). The expiring-nonce path
+costs ~4.6 µs/tx more than EIP-1559 in memory. *Cited*: the disk2 handoff (`~/engine/handoff_disk2.md`) puts the
+build bench at 11.4 µs/tx with protocol nonces and Rust's serial chain at ~10 µs/tx.
+
+## 5. Sender recovery (`ecrec.txt`)
+
+`src-tl/crypto/drivers/ecrecover_bench.tl` (ecrecover_address: recovery plus the keccak address, 100 libsecp256k1
+signatures in `tests/crypto/secp256k1/frozen/bench.txt`, best of 7 runs of 4,000 calls) and
+`src-tl/crypto/drivers/ecrecover_batch_bench.tl` (`ec_recover_batch`, the 8-lane AVX-512 IFMA engine; best/median
+of 7 runs of 4,096 recoveries; public-key recovery without the address keccak, which adds ~0.2 µs). Process CPU time.
+
+| path, CPU 0 | r1 / r2 / r3 (best) |
+|---|---|
+| ecrecover_address, tl0 code | 6,979 / 6,859 / 6,981 per s (143-146 µs) |
+| ecrecover_address, JIT code | 34,110 / 33,912 / 33,676 per s (**29.3-29.7 µs**) |
+| ec_recover one at a time, JIT (batch 0) | 28.26 / 28.37 / 27.99 µs |
+| ec_recover_batch, JIT, batch 8 | 7.61 / 7.67 / 7.60 µs |
+| batch 16 / 64 | 7.37-7.42 / 7.17-7.23 µs |
+| batch 256 | **7.13 / 7.17 / 7.12 µs** |
+| ec_recover_batch, tl0 code (no JIT), batch 256 | 109.0-109.9 µs |
+
+8 cores at once (one process per CPU 0-7, 3 rounds): batch 256 per core **7.21-7.46 µs** → **~1.09M recoveries/s**;
+one at a time (ecrecover_address JIT) 32.7k-33.6k per core → ~265k/s. `ecrecover_batch_bench 1 cmp`: 100 lines,
+0 mismatches, 100 lanes on the vector engine.
+
+**RPC decode (eth_sendRawTransaction JSON + RLP):** there is no isolated benchmark in the repo
+(`scripts/node-rpc/bench.sh` needs a running node), so I did not measure it. *Cited*: docs/REAL_STATE.md
+("RPC intake adds ~3 us of execution a transaction and ~60 us of the node's CPU (the front's RPC and admission)")
+and docs/ARCHITECTURE.md (43.9k admitted per mempool-process CPU-second on a Hand, ≈23 µs/tx). At 100k TPS, 60 µs
+of front CPU per tx would be 6 cores, so the intake path needs its own budget.
+
+## Implied budgets
+
+- **Cold reads:** per core ~200k/s on ext4/md (5.0 µs CPU each), ~300k/s raw NVMe + fixed buffers, ~341k/s
+  passthrough + fixed buffers (2.9 µs). Total: 1.5M/s on the 8 node cores (all of them), 2.2M/s device cap.
+  QD1 latency 60 µs p50 / 71 µs p99, so a dependent chain of cold reads in execution costs 60 µs per hop.
+- **Keccak:** 204 ns (≤136 B single block) to 752 ns (532 B) one at a time; 68-216 ns per hash in 8-way batches.
+  ~190 ns per permutation per core one at a time, ~54 ns 8-way.
+- **MPT update per touched leaf** (*estimate*, from the keccak numbers): a hexary trie of 170M leaves (the bloat10gf
+  token trie, *cited* 173.8M leaves in five tries) is ~7 branch levels deep. An isolated update hashes 1 leaf
+  (~1 permutation) + 6 full branches (532 B) + 1 partial branch (~350 B): **~5.3 µs single-lane, ~1.5 µs 8-way**.
+  With block-level sharing (~160k-200k dirty leaves a block at 100k TPS × 0.4-0.5 s × ~4 dirty leaves/tx, itself an
+  estimate: sender and recipient balance, fee payer balance, nonce/ring slot), the top ~4 levels are shared, leaving
+  ~1 leaf + 3-4 branches per dirty leaf: **~2.5 µs single-lane / ~0.75 µs 8-way per leaf**, **~10 / ~3 µs per tx**,
+  i.e. **~1 core / ~0.3 core at 100k TPS**, parallel across subtrees. Plus reading the path: levels 0-4 of such a
+  trie (~70k nodes, ~37 MB) are trivially resident, level 5 (~1M nodes, ~0.56 GB) cheaply so; level 6 (~16.7M nodes,
+  ~6 GB) decides whether a dirty leaf costs 0 or 1 cold read (5 µs CPU, 60 µs latency).
+- **Sender recovery:** 7.15 µs batched → 0.72 core at 100k TPS (2.8 cores unbatched).
+- **Execution:** 13.6-18.3 µs/tx in memory → 1.4-1.8 cores serial at 100k TPS, before any storage cost.
+
+## Files
+
+- `~/engine/microbench/hwinfo.txt`: lscpu, caches, NUMA, cpufreq, dmidecode memory, lsblk, nvme list, queue settings.
+- `mem.txt`, `keccak.txt`, `exec.txt`, `ecrec.txt`, `tl_uring.txt`: raw outputs, 3 rounds each.
+- `fio/` (main suite JSON, `fio_summary.md`), `raw2/` (layer decomposition, valid), `raw/` (first raw run: invalid
+  latencies, unwritten LBAs), `wide/` (16 and 24 jobs), `ng/` (passthrough), `cache/` (page-cache rerun);
+  each with `*_summary.md`. `filefrag.txt`: the fio file's extents (for the raw LBA range); `mdstat.txt`.
+- Scripts in `~/wt/microbench/scripts/engine/`: `run_box.sh` (driver: hw mem keccak exec fio), `hwinfo.sh`,
+  `memlat.c`, `keccak_ref.c`, `fio_suite.sh`, `fio_summary.py`, `raw_suite.sh` (the corrected, LBA-restricted
+  version), `cache_suite.sh`, `tl_uring.sh`, `ecrec.sh`. The 16/24-job and passthrough reruns were inline loops
+  (`fio --ioengine=io_uring_cmd --cmd_type=nvme [--fixedbufs --registerfiles] --filename=/dev/ng1n1 --offset=256M --size=34G`, no `--direct`).

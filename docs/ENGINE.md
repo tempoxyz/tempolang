@@ -1,6 +1,6 @@
 # ENGINE: a tempolang node for 100k+ TPS on bloated state
 
-Status: v0 (2026-11-26), design and cost model. Numbers marked *(est.)* are estimates that the M0 microbenchmarks replace; every other number cites where it was measured. Lead thread: the clean-slate engine swarm. Results only count from bench boxes (m4-metal-large, EPYC 9254, PM9A3 NVMe), never dev-georgios.
+Status: v1 (2026-11-26), design, cost model and M0 microbenchmarks (section 8, measured on m4-metal-large at 4f98d366, N=3; raw report docs/engine/microbench.md, scripts in scripts/engine/). Numbers marked *(est.)* are estimates that the M0 microbenchmarks replace; every other number cites where it was measured. Lead thread: the clean-slate engine swarm. Results only count from bench boxes (m4-metal-large, EPYC 9254, PM9A3 NVMe), never dev-georgios.
 
 ## 1. The target, in µs
 
@@ -48,19 +48,19 @@ Every stage is a forked process on its own core, connected by SPSC rings in shar
 
 | Stage | CPU µs/tx | Serial µs/tx | Bytes read | Bytes written | Syscalls/tx | Cores | Basis |
 |---|---|---|---|---|---|---|---|
-| RPC intake: HTTP, JSON, hex, RLP decode, tx hash | 4 *(est.)* | 0 | ~300 B request | - | ~0.05 (batched reads/epoll) | in F | M0: decode microbench |
-| Sender recovery, 8-way AVX-512 IFMA batch | 10-15 *(est.)* | 0 | - | - | 0 | in F | M0: ecrecover per core |
-| Admission: seen check, fee check, lane, prefetch | 1.5 *(est.)* | 0 | warm 0; cold ≤3×4 KiB | - | ≤0.05 (io_uring batch) | 1 | M0: record-table probe |
+| RPC intake: HTTP, JSON, hex, RLP decode, tx hash, admission today | 8 *(target)*; ~60 today | 0 | ~300 B request | - | ~0.05 (batched reads/epoll) | in F | today ~60 µs node CPU/tx front+admission (REAL_STATE); 23 µs/admitted tx on a Hand (ARCHITECTURE.md). **The largest CPU item: needs a 7× cut** |
+| Sender recovery, 8-way AVX-512 IFMA batch | 7.2 | 0 | - | - | 0 | in F | measured: 7.12-7.17 µs batched (batch 256), 28.3 µs one at a time; 1.09M/s on 8 cores |
+| Admission: seen check, fee check, lane, prefetch | 1.5 *(est.)* + 3-5 per cold read | 0 | warm 0; cold ≤3×4 KiB | - | ≤0.05 (io_uring batch) | 1 | measured: a cold 4 KiB read costs 5.0 µs CPU on ext4/md, 3.3 raw+fixed buffers, 2.9 passthrough+fixed; a batched probe of a resident table ~8 ns (16 in flight), 0.12 µs one at a time |
 | Selection | 0.5 *(est.)* | 0.5 | - | - | 0 | executor | |
-| Execution (tip20 + fee + expiring nonce) | 5 *(target)* | 5 | resident | write set ~6×40 B | 0 | 1 (E later) | today 12-13 µs with protocol nonces (REAL_STATE.md:3384-3413) |
+| Execution (tip20 + fee + expiring nonce) | 5 *(target)* | 5 | resident | write set ~6×40 B | 0 | 1 (E later) | measured in memory: 18.2-18.3 µs/tx for 0x76 expiring-nonce transfers, 13.6 for EIP-1559; the ledger op itself is 3-5 ns, so >99.9% is the envelope (decode, nonce, fee, gas, receipts, overlay). **Needs 3.6× or parallel execution** |
 | Write-set emit | 0.5 *(est.)* | 0.5 | - | ~240 B to ring | 0 | executor | |
-| State root (streamed, deferred) | 6 *(est.)* | 0 | resident hashes | - | 0 | R=2-3 | M0: keccak/core + MPT update cost; nonce trie churn ~120k leaves/block at 40k tx/block |
+| State root (streamed, deferred) | 3-6 | 0 | resident hashes | - | 0 | R=2-3 | measured keccak: 54 ns/permutation 8-way (532 B branch: 216 ns 8-way, 752 one at a time); est. 0.75 µs/dirty leaf 8-way with block sharing × ~6 leaves/tx. disk2 hashes ~59 times per slot (REAL_STATE 'M3 roots'): the engine must hash ~4 nodes per leaf |
 | Receipts root, tx root, seal, broadcast | 2 *(est.)* | 0 | - | ~200 B | ~0 | sealer | |
-| WAL + merge | 1 *(est.)* | 0 | - | ~240 B WAL (24 MB/s), merge amortized | ~0 (one fdatasync per block) | persister | M0: fdatasync latency, seq write bw |
+| WAL + merge | 1 *(est.)* | 0 | - | ~240 B WAL (24 MB/s), merge amortized | ~0 (one fdatasync per block) | persister | measured: fdatasync 17 µs p50 overwriting a pre-written file (75 µs appending a growing one, so preallocate); sequential 1 MiB writes 5.5-8.2 GB/s |
 | Consensus, finalization | 0.5 *(est.)* | 0 | - | - | ~0 | sealer | |
-| **Total** | **~31-36** | **~6** | | | | **8** | |
+| **Total** | **~30 target; ~90 today** | **~6 target; ~20 today** | | | | **8** | |
 
-So the design reaches 100k with ~45% of 8 cores and a serial chain of ~6 µs (cap ~160k), leaving headroom. What breaks it: sender recovery above ~30 µs/tx, execution above ~8 µs serial, or root CPU above ~15 µs/tx.
+So the design reaches 100k with ~40% of 8 cores and a serial chain of ~6 µs (cap ~160k), leaving headroom. Measured today the two items that break it are **intake (~60 µs/tx, must reach ~8)** and **serial execution (18.2 µs/tx in memory, must reach ~5 or run in parallel)**; storage IO, keccak and sender recovery fit with room (cold reads ~1-1.5 cores at 3 per tx, recovery 0.72 core, roots ~0.3-1 core).
 
 ## 5. Correctness by construction
 
@@ -85,18 +85,24 @@ So the design reaches 100k with ~45% of 8 cores and a serial chain of ~6 µs (ca
 - **M3 execution**: specialized hot path, parallel execution if needed. Target ≥100k at 10 GiB.
 - **M4**: bloat75gf/100 GiB and the cold-heavy workload. **M5**: networked on AWS (scripts/netbench/aws.sh).
 
-## 8. Microbenchmarks
+## 8. Microbenchmarks (M0)
 
-Scripts live in scripts/engine/; results below are filled in by M0 on m4-metal-large.
+Measured on one m4-metal-large (EPYC 9254 Zen 4, 24 cores, 4.03 GHz with 8 busy, L3 4×32 MiB, 6×64 GB DDR5-4800 on 6 of 12 channels, 2× Samsung PM9A3 in md RAID0 + ext4 as the scoreboard sets up), tempolang 4f98d366, N=3, medians. Raw report: docs/engine/microbench.md; scripts: scripts/engine/. CPUS=0-7 are 8 physical cores over 2 CCDs.
 
-| Assumption | Measured | Where |
-|---|---|---|
-| NVMe 4 KiB random read, io_uring O_DIRECT | QD1 15k IOPS, p50 60 µs; 1 thread ~226k IOPS from QD32; 8 jobs ~1.1M IOPS at QD32, p50 177 µs, p99 840 µs | REAL_STATE ba16da6e (Samsung PM9A3) |
-| tempolang io_uring batch reads | 303k 4 KiB reads/s at QD64 vs 16k pread | REAL_STATE.md:1166-1225 |
-| fdatasync latency, sequential write bw | pending | M0 |
-| keccak-256 per core (32-532 B) | pending | M0 |
-| MPT leaf update cost | pending | M0 |
-| ecrecover per core, batched | pending | M0 |
-| RPC decode per tx | pending | M0 |
-| tip20 execution per tx in memory | pending | M0 |
-| DRAM random access latency | pending | M0 |
+| Assumption | Measured |
+|---|---|
+| NVMe 4 KiB random read, io_uring O_DIRECT | QD1 60 µs p50 / 71 p99; one job CPU-bound at ~200k IOPS (5.0 µs CPU/read, 92% sys); 8 jobs 1.50M IOPS using all 8 cores; device ceiling 2.20M with 16-24 jobs (bench thread, ba16da6e: 8 jobs ~1.1M at QD32, p99 840 µs) |
+| CPU per cold read by path (QD64, 1 job) | ext4 on md 4.99 µs; md raw 4.47; one raw NVMe 3.74; raw + fixed buffers + registered files 3.30; NVMe passthrough 3.30; passthrough + fixed buffers 2.93 |
+| tempolang io_uring (store/uring.tl, buffered, cold, 1 core) | 176k reads/s at QD64, 188k at QD256, vs 14.8k pread |
+| 16 KiB random reads | 172k IOPS on 1 core (86% of the 4 KiB rate); 8 jobs 7.9 GB/s, p99 2.4 ms |
+| Sequential 1 MiB writes | 5.5 GB/s QD1, 8.2 GB/s QD32 |
+| WAL: 4 KiB write + fdatasync | 75 µs p50 / 91 p99 appending (file grows); 17 µs p50 overwriting a pre-written file; O_DIRECT+O_DSYNC 14.5 / 64 |
+| Page-cache hit, 4 KiB pread | 0.98 µs; 1.02M/s per core, 7.56M/s on 8 |
+| DRAM dependent miss over 4 GiB | 113-116 ns with THP, 139-141 with 4 KiB pages; 14.8 ns within one CCD's L3; 16 in flight per core at no latency cost (128M loads/s); 8 cores × 16 chains ~0.9B loads/s; memcpy 20.9 GB/s 1 thread, 47 on 8 |
+| keccak-256 (tempolang JIT, 1 core), single vs 8-way keccak256_many | 32 B 204 vs 68 ns; 136 B 383 vs 118; 532 B 752 vs 216; linear to 8 cores (~36M 532-byte hashes/s) |
+| MPT update per dirty leaf *(est. from keccak)* | isolated 5.3 µs single-lane / 1.5 8-way; with block sharing ~2.5 / 0.75 |
+| Sender recovery (secp256k1) | 28.3 µs one at a time; 7.12-7.17 µs batched 8-lane IFMA (batch 256); 1.09M/s on 8 cores; avx512ifma present |
+| RPC decode per tx | not isolated in-tree; cited ~60 µs node CPU/tx front+admission (REAL_STATE), ~23 µs per admitted tx (ARCHITECTURE.md). W4 measures it |
+| Execution per tx in memory (scripts/node-build/bench.sh, 1 core, 80k txs) | 0x76 expiring-nonce tip20 18.2-18.3 µs; EIP-1559 13.6; 20.4/14.2 with 8 CPUs; in-memory roots 1.7-2.9 µs/tx; seal + finalize 1.5-2.2; ledger op itself 3.1-4.9 ns |
+
+Design consequences: own the device for cold reads (raw NVMe or passthrough with fixed buffers, batched), and keep them out of the executor (60 µs per dependent hop); put big tables on huge pages and probe them in batches; preallocate and pre-write the WAL; root hashing must be ~4 nodes per dirty leaf with 8-way keccak, not disk2's ~59; and the budget is won or lost in intake and the transaction envelope, not in the store.
