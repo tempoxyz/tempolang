@@ -3,7 +3,7 @@
 // ring update (ring[ptr]) and a delete (seen[old], W transactions back),
 // plus BAL balance writes into T token tries, and 3 fee writes a block.
 //
-//   r3_bench R TXS BLOCKS RING WINDOW BLOAT HOLDERS FLUSH SEED [LAG [PACE [AHK]]]
+//   r3_bench R TXS BLOCKS RING WINDOW BLOAT HOLDERS FLUSH SEED [LAG [PACE [AHK [NOHOT]]]]
 //
 // R workers (0: inline). The nonce trie is filled first (RING ring slots
 // and WINDOW seen entries, in unmeasured blocks of 262,144 writes). The
@@ -21,7 +21,8 @@
 // between 256-transaction chunks; 0: as fast as it can), as transactions
 // arrive in a node, so close-to-root is the work left at the close rather
 // than a backlog. cpu_us_tx is the workers' process CPU (not wall) per
-// transaction. AHK: the hash-ahead depth cutoff (r3_config_ahead).
+// transaction. AHK: the hash-ahead depth cutoff (r3_config_ahead). NOHOT 1:
+// hash-ahead passes hash hot leaves too (r3_config_hot).
 
 const BT = 4;              // tokens
 var b_tok: [u8; 128];      // token owner keys
@@ -347,6 +348,9 @@ fn main() -> u64 {
     let pace = b_num(11, 0) % 100000;
     if argc() > 12 {
         r3_config_ahead(b_num(12, 5));
+    }
+    if argc() > 13 {
+        r3_config_hot(b_num(13, 0));
     }
     if ring == 0 || holders == 0 || blocks > 4000 {
         return 2;

@@ -10,8 +10,9 @@
 #    (hash-ahead depth cutoffs 0, 2, 5),
 #    roots read at once or one block behind (pipelined closes);
 #  - one-block runs of ~100k writes;
-#  - canaries 1..3 (a missed dirty bit, a stale extension reference, a
-#    dropped export) must fail;
+#  - canaries 1..3 and 8 (a missed dirty bit, a stale extension reference,
+#    a dropped export, the close skipping its walk of the hot leaves) must
+#    fail;
 #  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
 #    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
 #    store/drivers/r3_lines.tl, inline and with 4 workers.
@@ -54,9 +55,13 @@ for a in "101 3 4 0" "102 3 0 0" "103 3 8 50000"; do
     runs=$((runs + 1))
     case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL big rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL big rc=$rc ($a): $out"; fail=1 ;; esac
 done
-for c in 1 2 3; do
+for c in 1 2 3 8; do
     for r in 0 4; do
-        timeout 120 "$T/dst" 1 12 $r 0 $c 400 1 0 >/dev/null 2>&1; rc=$?
+        # canary 8 (the close skips its walk of the hot leaves) needs
+        # hash-ahead passes between a hot leaf's writes: FLUSH 3
+        f=0
+        [ $c -eq 8 ] && f=3
+        timeout 120 "$T/dst" 1 12 $r $f $c 400 1 0 >/dev/null 2>&1; rc=$?
         if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c at R=$r was not caught"; fail=1; fi
     done
 done
@@ -68,5 +73,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs, 6 canaries caught, genesis roots)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs, 8 canaries caught, genesis roots)" || echo "r3_dst: FAILED"
 exit $fail

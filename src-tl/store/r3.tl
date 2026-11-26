@@ -169,7 +169,7 @@ var r3_isw: u64;          // 1 in a worker (or the inline parent while it works)
 var r3_pid: [u64; 16];
 var r3_started: u64;
 var r3_err: u64;
-var r3_canary: u64;       // tests: 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export
+var r3_canary: u64;       // tests: 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 8 skips the close's walk of the hot leaves
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
 var r3_spin: u64;         // idle polls before a futex sleep
 
@@ -695,9 +695,9 @@ var r3_ops: u64;          // writes since the last flush
         it = it + 1;
         let c = r3_wget(loc);
         if c == 0 {
-            r3_wset(loc, r3_new_leaf(vl));
-            r3_mark(r3_np);
-            return 0;
+            let nl = r3_new_leaf(vl);
+            r3_wset(loc, nl);
+            return r3_written(rb, nl);
         }
         let cn = r3_nd(c);
         let hd = load64(cn);
@@ -707,9 +707,9 @@ var r3_ops: u64;          // writes since the last flush
                 if r3_veq(c, vl) == 1 {
                     return 0;
                 }
-                r3_wset(loc, r3_setval(c, vl));
-                r3_mark(r3_np);
-                return 0;
+                let nv = r3_setval(c, vl);
+                r3_wset(loc, nv);
+                return r3_written(rb, nv);
             }
             let e = r3_lcpk(c);
             if e < d || e >= 64 {
@@ -766,6 +766,149 @@ var r3_ops: u64;          // writes since the last flush
     }
     return r3_halt(R3_HALT + 24);
 }
+
+// ---- hot leaves: written more than once in a block (or hot in the block
+// before), so hash-ahead passes would rehash them and their paths every pass.
+// A hot leaf is listed once per block; its later writes mark nothing, a
+// pass that meets it leaves it, and the close walks every listed key and
+// marks its path, so it and its path are hashed once, at the close ----
+// A leaf's header bits 24..31 hold the block (r3_cur & 255) of its last
+// write, 32..39 its writes in that block (bits a branch uses for b and its
+// reference's length, which a leaf has not).
+
+@total fn r3_heat(l: u64) -> u64 {
+    let ln = r3_nd(l);
+    let h = load64(ln);
+    let ep = (h >> 24) & 255;
+    let cnt = (h >> 32) & 255;
+    let cur = r3_cur & 255;
+    if ep == cur {
+        if cnt < 255 {
+            cnt = cnt + 1;
+        }
+    } else if ep == ((cur + 255) & 255) && cnt >= 2 {
+        cnt = 2;
+    } else {
+        cnt = 1;
+    }
+    store64(ln, (h & not(65535 << 24)) | (cur << 24) | (cnt << 32));
+    // 2: hot from this write on (listed now), 1: hot and listed, 0: cold
+    if cnt == 2 {
+        return 2;
+    }
+    if cnt > 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// The hot leaves written this block (their root block and key), whose
+// later writes mark nothing: the close walks each key again and marks its
+// path then, once, so no hash-ahead pass visits or hashes it.
+const R3_HLCAP = 262144;
+var r3_hlrb: [u64; 262144];
+var r3_hlk: [u64; 1048576];
+@range(262144) var r3_nhl: u64;
+var r3_hlfull: u64;
+
+// After the walk wrote leaf l (key r3_kw) of root block rb: its path's
+// marks, or none when it is hot (listed the first time).
+@total fn r3_written(rb: u64, l: u64) -> u64 {
+    let h = r3_heat(l);
+    if r3_nohot == 1 || h == 0 {
+        return r3_mark(r3_np);
+    }
+    if r3_hlfull == 1 {
+        return r3_mark(r3_np);
+    }
+    if h == 2 {
+        let n = r3_nhl;
+        if n >= R3_HLCAP {
+            // the list is full: this block's writes mark as cold ones do,
+            // and no pass leaves a hot leaf
+            r3_hlfull = 1;
+            return r3_mark(r3_np);
+        }
+        r3_hlrb[n] = rb;
+        r3_hlk[4 * n] = r3_kw[0];
+        r3_hlk[4 * n + 1] = r3_kw[1];
+        r3_hlk[4 * n + 2] = r3_kw[2];
+        r3_hlk[4 * n + 3] = r3_kw[3];
+        r3_nhl = n + 1;
+        // its path as it is now is marked once, in case an earlier pass
+        // left it clean (the close's walk marks it again where it moved)
+        return r3_mark(r3_np);
+    }
+    return 0;
+}
+
+// The close: every listed hot leaf's current path marked (a leaf gone, or a
+// path ending at a stub or another leaf, needs nothing: its change marked).
+@total fn r3_hot_mark_all() -> u64 {
+    let n = r3_nhl;
+    let i = 0;
+    while i < n && i < R3_HLCAP fuel 262144 {
+        if r3_canary != 8 {
+            r3_kw[0] = r3_hlk[4 * i];
+            r3_kw[1] = r3_hlk[4 * i + 1];
+            r3_kw[2] = r3_hlk[4 * i + 2];
+            r3_kw[3] = r3_hlk[4 * i + 3];
+            r3_walk_mark(r3_hlrb[i]);
+        }
+        i = i + 1;
+    }
+    r3_nhl = 0;
+    r3_hlfull = 0;
+    return 0;
+}
+
+// Mark the path to the leaf of key r3_kw in the trie of root block rb, if
+// that leaf is there.
+@total fn r3_walk_mark(rb: u64) -> u64 {
+    r3_np = 0;
+    let n0 = r3_knib(0);
+    r3_push(rb, n0, 0);
+    let loc = r3_cloc(rb, n0);
+    let d = 1;
+    let it = 0;
+    while it < 70 fuel 70 {
+        it = it + 1;
+        let c = r3_wget(loc);
+        if c == 0 {
+            return 0;
+        }
+        let cn = r3_nd(c);
+        let hd = load64(cn);
+        let k = hd & 255;
+        if k == R3_K_LEAF || k == R3_K_LONG {
+            if r3_keq(c) == 1 {
+                return r3_mark(r3_np);
+            }
+            return 0;
+        }
+        if k != R3_K_BRANCH {
+            return 0;
+        }
+        let b = (hd >> 24) & 255;
+        if b >= 64 || (b > d && r3_lcpk(c) < b) {
+            return 0;
+        }
+        let i = r3_knib(b);
+        r3_push(c, i, loc);
+        loc = r3_cloc(c, i);
+        d = b + 1;
+    }
+    return r3_halt(R3_HALT + 51);
+}
+
+@total fn r3_hot(h: u64) -> u64 {
+    if ((h >> 24) & 255) == (r3_cur & 255) && ((h >> 32) & 255) >= 2 {
+        return 1;
+    }
+    return 0;
+}
+
+var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
 
 // The only child of branch id (or 16 when it has 0 or more than 1).
 @total fn r3_only(id: u64) -> u64 {
@@ -1580,7 +1723,19 @@ const R3_QPF = 16;
         // a clean node at the depth its reference was made at is redone only
         // when its parent holds no reference to it (read only then)
         if k == R3_K_LEAF || k == R3_K_LONG {
-            if dirty == 1 || rdep != d {
+            let skip = 0;
+            if r3_inahead == 1 && dirty == 1 && rdep == d && r3_hot(hd) == 1 && r3_nohot == 0 && r3_hlfull == 0 {
+                // hot, so listed: the close walks its key and hashes it
+                // there, and this pass leaves it (its bit goes with the
+                // parent's mask), when its parent already holds a
+                // reference for it (a branch encodes from its children's)
+                if load8(r3_nd(par >> 4) + 216 + 34 * (par & 15)) != 0 {
+                    skip = 1;
+                }
+            }
+            if skip == 1 {
+                r3_nhot = wadd(r3_nhot, 1);
+            } else if dirty == 1 || rdep != d {
                 r3_jleaf(x, d, par);
             } else if load8(r3_nd(par >> 4) + 216 + 34 * (par & 15)) == 0 {
                 r3_jleaf(x, d, par);
@@ -1819,6 +1974,7 @@ var r3_inahead: u64;      // 1 during a hash-ahead pass
 var r3_ahk: u64;          // its depth cutoff (r3_config_ahead; R3_AHK by default)
 var r3_ndefer: u64;       // branches deferred to the close (counted)
 var r3_nvisit: u64;       // nodes the collects visited
+var r3_nohot: u64;        // 1: no hot-leaf deferral (r3_config_hot; tests compare)
 var r3_njobs: u64;        // jobs collected before r3_collect_run (by r3_collect)
 var r3_nrec: u64;         // ring records applied
 var r3_npass: u64;        // collect passes
@@ -2260,6 +2416,7 @@ var r3_xs: [u8; 2048];
 
 // Phase 1 of a close: flush the touched slots, export their summaries.
 @total fn r3_phase1(q: u64) -> u64 {
+    r3_hot_mark_all();
     let i = 0;
     while i < r3_ntl && i < R3_TCAP fuel 1048576 {
         r3_collect_rb(r3_tl[i]);
@@ -2512,7 +2669,7 @@ fn r3_close_end(c: R3Combined, q: u64, bn: u64) -> u64 {
     r3_stat[7] = r3_live;
     r3_stat[8] = wadd(r3_stat[8], 1);
     r3_stat[10] = r3s_cpu();
-    r3_stat[11] = r3_ndefer;
+    r3_stat[11] = wadd(r3_ndefer, r3_nhot);
     r3_stat[12] = r3_nvisit;
     r3_stat[13] = r3_njobs;
     r3_stat[14] = r3_npass;
@@ -2865,6 +3022,12 @@ var r3_wkk: [u64; 64];
 }
 
 var r3_ahset: u64;
+
+// Hot-leaf deferral on (default) or off (off 1).
+@total fn r3_config_hot(off: u64) -> u64 {
+    r3_nohot = off & 1;
+    return 0;
+}
 
 @total fn r3_config(canary: u64, spin: u64) -> u64 {
     r3_canary = canary;
