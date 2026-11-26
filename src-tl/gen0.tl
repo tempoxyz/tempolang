@@ -847,11 +847,53 @@ fn g0_opname(o: u64) -> u64 {
 
 // The whole module for the checked program: prefix at px, the source path
 // at path (for the header).
+// The names gen0's runtime gives its own functions (P_get, P_slot, P_ws,
+// ...): an op of one of these names would be defined twice (a variable
+// may share an op's name).
+var g0_rsv: [u8; 345] = "|abi|abuf|aget|aput|call|const|cput|fbuf|fkey|get|lat|lbuf|lget|lput|lset|lslot|lst|nw|oget|ovf|pbuf|pdone|pflush|pforget|pfresh|pstore|put|pword|rat|rawld|rawst|rbit|rbuf|rdm|rend|rev|rget|risr|rput|rput1|rsa|rsz|slot|sx16|tflush|tsget|tsput|tword|vbase|vbuf|veach|vend|vfput|vfw|vget|vis|vld|vlds|vone|vput|vrec|vsa|vsn|vsp|vstr|vtext|vwb|ws|";
+
+// Exits 4 with a message when op o is named as one of g0_rsv's.
+fn g0_oprsv(o: u64) -> u64 {
+    let s = op_s[o];
+    let e = op_e[o];
+    if e < s || e - s > 16 || e > PA_SRC4 {
+        return 0;
+    }
+    let i = 1;
+    let j = 0;
+    while g0_rsv[i] != 0 fuel 345 {
+        if g0_rsv[i] == '|' {
+            if j == e - s {
+                n_out = 0;
+                g0_pf(24);
+                put_num(op_line[o]);
+                g0_pf(25);
+                put_src(s, e);
+                g0_pf(26);
+                put_src(s, e);
+                g0_pf(27);
+                tlc_eflush();
+                exit(4);
+            }
+            j = 0;
+        } else if j != NIL {
+            if j < e - s && src[s + j] == g0_rsv[i] {
+                j = j + 1;
+            } else {
+                j = NIL;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn gen0(px: u64, path: u64) -> u64 {
     g0_px = px;
     g_n_errs = 0;
     let o = 0;
     while o < n_ops fuel MAX_OPS {
+        g0_oprsv(o);
         g_errors(op_body[o]);
         o = o + 1;
     }
@@ -1291,7 +1333,7 @@ var g0_pdm: [u64; 8];
 var g0_npd: u64;
 // the pads' fragments and gen0's message for a word with unused bytes
 // ('~'-separated, '$' the prefix; g0_pf)
-var g0_pz: [u8; 1250] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~        let pw = $_pword(s, k0, k1, 0);\n        if $_m != 0 && gas_tempo >= Fork.T4 && $_err == NP_OK {\n            // a field store loads its word again (Packable::store)\n            let r = np_sload(~, $_pbuf(), $_pbuf() + 64);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        let tv = $_pbuf() + 64;\n        w_to_be(tv, 0, v);\n        hd_copy(pw + ~gen0: line ~: error[stale_read]: op reads `~` at a key other than its first read of that record word (`~`): the reference reads each through its getter, so when the keys are equal it loads the word again; declare node fresh OP CELL (its reads at a new key reload the word)\n~gen0: line ~: error[width_view]: `~` is published as a uint64 (node view, node read), so it is a field of at most 8 bytes, or for a view a whole word declared checked W with W at most 8 (the reference reads it as uN::from_word; a wider value would lose its high bytes)\n~";
+var g0_pz: [u8; 1567] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~        let pw = $_pword(s, k0, k1, 0);\n        if $_m != 0 && gas_tempo >= Fork.T4 && $_err == NP_OK {\n            // a field store loads its word again (Packable::store)\n            let r = np_sload(~, $_pbuf(), $_pbuf() + 64);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        let tv = $_pbuf() + 64;\n        w_to_be(tv, 0, v);\n        hd_copy(pw + ~gen0: line ~: error[stale_read]: op reads `~` at a key other than its first read of that record word (`~`): the reference reads each through its getter, so when the keys are equal it loads the word again; declare node fresh OP CELL (its reads at a new key reload the word)\n~gen0: line ~: error[width_view]: `~` is published as a uint64 (node view, node read), so it is a field of at most 8 bytes, or for a view a whole word declared checked W with W at most 8 (the reference reads it as uN::from_word; a wider value would lose its high bytes)\n~gen0: line ~: node pad on slot `~`: no packed cell holds its word (a field alone in its word is read whole and checked, with no bytes to pad): drop the pad\n~gen0: line ~: node pad on slot `~` overlaps its word's cell `~`\n~gen0: line ~: op `~` is named as gen0's runtime $_~ in the module it generates: rename the op\n~";
 var g0_pzk: [u64; 32];
 // Stale reads (#677): each read an op's code makes (g0_get) with the key
 // codes it reads at, canonical KeyRefs that g0_keq compares, and whether it
@@ -2344,7 +2386,7 @@ fn g0_pf(k: u64) -> u64 {
     if g0_pzk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_pz[i] != 0 fuel 1250 {
+        while g0_pz[i] != 0 fuel 1567 {
             if g0_pz[i] == '~' {
                 g0_pzk[n] = i + 1;
                 n = n + 1;
@@ -2357,7 +2399,7 @@ fn g0_pf(k: u64) -> u64 {
     if k > 0 {
         p = g0_pzk[k];
     }
-    while g0_pz[p] != '~' fuel 1250 {
+    while g0_pz[p] != '~' fuel 1567 {
         if g0_pz[p] == '$' {
             g0_pre();
         } else {
@@ -2410,13 +2452,29 @@ fn g0_pad(j: u64) -> u64 {
         if g0_pon(n, i) {
             found = 1;
             if g0_pdo[n] < g0_sf[i] + g0_sw[i] && g0_sf[i] < g0_pdo[n] + g0_pdw[n] {
-                g0_nbad();
+                n_out = 0;
+                g0_pf(20);
+                put_num(line_at(g0_pdv[n]));
+                g0_pf(21);
+                put_src(tk_s[g0_pdv[n]], tk_e[g0_pdv[n]]);
+                g0_pf(22);
+                put_src(st_s[i], st_e[i]);
+                g0_pf(23);
+                tlc_eflush();
+                exit(4);
             }
         }
         i = i + 1;
     }
     if found == 0 {
-        g0_nbad();
+        n_out = 0;
+        g0_pf(17);
+        put_num(line_at(g0_pdv[n]));
+        g0_pf(18);
+        put_src(tk_s[g0_pdv[n]], tk_e[g0_pdv[n]]);
+        g0_pf(19);
+        tlc_eflush();
+        exit(4);
     }
     i = 0;
     while i < n fuel G0_MAX_PADS {

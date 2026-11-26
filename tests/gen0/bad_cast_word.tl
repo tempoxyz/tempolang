@@ -7,7 +7,7 @@ state lo: map[bytes32] u256;
 state hi: map[bytes32] u256;
 state out: u256;
 
-op get(key: bytes32) {
+op item(key: bytes32) {
     out = hi[key];
 }
 
@@ -19,5 +19,5 @@ node account t_acct;
 node slot lo = 1 field 16 16;
 node slot hi = 1 field 8 16 cast;
 node ghost out;
-node entry get;
+node entry item;
 node entry put;

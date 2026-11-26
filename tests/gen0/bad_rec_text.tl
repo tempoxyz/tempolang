@@ -19,7 +19,7 @@ state t_one: bytes32;
 state owner_s: bytes32;
 state t_many: map[u64] bytes32;
 
-op get(i: u64) {
+op item(i: u64) {
     require i < n else NotFound;
     at = i;
 }
@@ -34,7 +34,7 @@ node slot lst = 1 packed 4;
 node slot ln = 1 checked 4;
 node ghost at;
 node abi_group rct;
-node abi get = 0x11111111 returns rec at;
+node abi item = 0x11111111 returns rec at;
 node view rec = 0x22222222 each lst ln;
 node slot t_one = 5 text;
 node slot owner_s = 9;

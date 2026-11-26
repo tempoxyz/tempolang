@@ -10,7 +10,7 @@ state lst: map[u64] u256;
 state ln: u256;
 state at: u256;
 
-op get(i: u64) {
+op item(i: u64) {
     require i < n else NotFound;
     at = i;
 }
@@ -25,6 +25,6 @@ node slot lst = 1 packed 4;
 node slot ln = 1 checked 4;
 node ghost at;
 node abi_group rct;
-node abi get = 0x11111111 returns rec n;
+node abi item = 0x11111111 returns rec n;
 node view rec = 0x22222222 each lst ln;
 node revert NotFound = 0x580e542f;

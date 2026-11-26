@@ -18,7 +18,7 @@ state at: u256;
 invariant lst_u64[k: u64]: lst[k] <= 18446744073709551615;
 invariant ln_u32: ln <= 4294967295;
 
-op get(i: u64) {
+op item(i: u64) {
     require i < n else NotFound;
     at = i;
 }
@@ -43,7 +43,7 @@ node slot lst = 1 packed 4 base 1;
 node slot ln = 1 checked 4;
 node ghost at;
 node abi_group rcf;
-node abi get = 0x11111111 returns rec at;
+node abi item = 0x11111111 returns rec at;
 node abi drop = 0x66666666 mut;
 node view rec = 0x22222222 each lst ln;
 node revert NotFound = 0x580e542f;

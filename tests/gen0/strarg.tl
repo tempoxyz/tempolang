@@ -26,7 +26,7 @@ op set_name(i: u64, s: bytes32) {
     require i < n else NotFound;
     r_name[i] = s;
 }
-op get(i: u64) {
+op item(i: u64) {
     require i < n else NotFound;
     at = i;
 }
@@ -41,7 +41,7 @@ node slot lst = 1 packed 4;
 node slot ln = 1 checked 4;
 node ghost at;
 node abi_group rct;
-node abi get = 0x11111111 returns rec at;
+node abi item = 0x11111111 returns rec at;
 node abi set_a = 0x55555555 mut;
 node abi set_name = 0x66666666 mut arg s string t_str;
 node view rec = 0x22222222 each lst ln;

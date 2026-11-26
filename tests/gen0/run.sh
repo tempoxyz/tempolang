@@ -205,7 +205,7 @@ for b in "$D"/bad_*.tl; do
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*|bad_rec_*|bad_revert_let_*|bad_abi_host_*|bad_flush_*|bad_ghost_*|bad_revert_args_*|bad_slot_host_*)
+      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*|bad_view_field_*|bad_record_*|bad_rec_*|bad_revert_let_*|bad_abi_host_*|bad_flush_*|bad_ghost_*|bad_revert_args_*|bad_slot_host_*|bad_op_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue
@@ -214,6 +214,17 @@ for b in "$D"/bad_*.tl; do
     # #672's shape stops at the packed cell's line, naming the unused bytes
     if [ "$(basename "$b")" = bad_pad_unused.tl ] && ! grep -q '^gen0: line 19: the packed word of typ has bytes no cell holds' "$T/err"; then
       echo "FAIL gen0 bad_pad_unused.tl: wanted line 19's unused-bytes error, got: $(head -c 300 "$T/err")"; fail=1; continue
+    fi
+    # a pad on a word no packed cell holds, a pad over a cell's bytes and an op
+    # named as the runtime's own function each say so
+    case "$(basename "$b")" in
+      bad_pad_single.tl) want='^gen0: line 19: node pad on slot .1.: no packed cell holds its word' ;;
+      bad_pad_overlap.tl) want='node pad on slot .*overlaps its word.s cell .admin.' ;;
+      bad_op_get.tl) want='^gen0: line [0-9]*: op .get. is named as gen0.s runtime tlp_get' ;;
+      *) want= ;;
+    esac
+    if [ -n "$want" ] && ! grep -q "$want" "$T/err"; then
+      echo "FAIL gen0 $(basename "$b"): wanted its message, got: $(head -c 300 "$T/err")"; fail=1; continue
     fi
     # a revert's let must be set on every path to its require
     case "$(basename "$b")" in bad_revert_let_*)
