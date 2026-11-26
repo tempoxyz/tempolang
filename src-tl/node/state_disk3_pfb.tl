@@ -264,7 +264,11 @@ fn d3_prefetch() -> u64 {
                     // the canary (TL_V3_PF=8, tests/node/state_disk3) drops
                     // the store's value
                     if d3_scold(a) == 1 && d3pf_on != 8 {
-                        v3p_out_slot(j, z);
+                        // as d3_slot answers a miss: the expiring-nonce
+                        // ring and seen set first (node/state_disk3_hot.tl)
+                        if d3h_answer(s20, s32, z) == 0 {
+                            v3p_out_slot(j, z);
+                        }
                     }
                     v3t_sfill(a, s20, s32, z);
                     d3pf_fs = wadd(d3pf_fs, 1);
@@ -349,6 +353,12 @@ fn d3pf_tick() -> u64 {
     }
     if d3pf_on == 3 {
         return d3pf_tick();
+    }
+    // the ring and seen set held resident (node/state_disk3_hot.tl answers
+    // their misses without IO): their keys are not read ahead
+    v3k_nres = 0;
+    if d3h_st == 1 {
+        v3k_nres = 1;
     }
     v3k_reset();
     v3k_block_fees(coinbase, v3k_c20(0x20c00000, 0));

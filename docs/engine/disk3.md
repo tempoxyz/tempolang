@@ -209,12 +209,14 @@ the full validator and follower build byte-identical. node/state_disk3_pfb.tl's 
    handler reads them) and node/state_disk3_pf.tl's `v3k_*` turn them into keys (TIP-20 balances and config
    words, the FeeManager's user token, the TIP-403 receive policy, the sender's account, the expiring nonce's
    seen entry from `v3k_exph`, the handler's hash); per block the fee keys, the nonce ring from its pointer
-   and the precompile accounts. The list deduplicates through a hash set (16,384 keys; a block past that is
+   and the precompile accounts (no ring or seen keys while node/state_disk3_hot.tl holds them resident,
+   d3h_st 1: v3k_nres). The list deduplicates through a hash set (16,384 keys; a block past that is
    read in several batches);
 2. `d3_prefetch`: keys the table holds are dropped (probed in two batches, store/v3_rt.tl's `v3t_afind_many` /
    `v3t_sfind_many`), each slot's owner account added; one `v3p_run`; accounts
    filled first through `d3_afill_rec` (the miss path's own fill), then slots through `d3_scold` (the miss
-   path's rule for reading the store at all) and `v3t_sfill`;
+   path's rule for reading the store at all, then, as d3_slot does, node/state_disk3_hot.tl's d3h_answer before the
+   batch's value) and `v3t_sfill`;
 3. counters: `d3pf_stat` (blocks, keys, held, accounts and slots filled, over capacity, owner missing) beside
    the execution-time misses `d3_stat` 3 and 4; TL_V3_PF=2 prints "state_disk3: pf blocks .. keys .. held ..
    filled a/s .. misses a/s .. pages .. ios .. over .." (over: keys a full list or batch dropped) after each of the first 16 blocks, then every 64; TL_V3_PF=3 the
