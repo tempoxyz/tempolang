@@ -178,8 +178,7 @@ fn d_rline(r: u64, tag: u64, step: u64) -> u64 {
         d_hex(r, 32);
         put(' ');
         put_num(d_sum);
-        put('
-');
+        put('\n');
     }
     return 0;
 }
@@ -248,8 +247,7 @@ fn d_pipe_phase(steps: u64) -> u64 {
                 put_num(num);
                 put(' ');
                 put_num(prc);
-                put('
-');
+                put('\n');
             }
         }
         if prc == 0 {
@@ -746,8 +744,7 @@ fn main() -> u64 {
         put('K');
         put(' ');
         put_num(eng_kept_fast() - kf0);
-        put('
-');
+        put('\n');
     }
     // stacked blocks (the voter's path): three pending blocks, each on
     // the previous one's root, aborted together; the same writes replayed
