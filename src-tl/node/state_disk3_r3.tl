@@ -32,14 +32,26 @@
 //     r3_acct, every committed slot from the store (v2_slots_iter, by hashed
 //     key) when no visible wipe hides them, then every slot of the account
 //     the current path wrote, at its visible value (d3s_rebuild).
-// d3_close's root is then "close and wait" (d3s_root). r3's workers fork at
-// store open over store/v3_r3p.tl, the provider over the store as it was
-// then, each on a reader epoch reserved here; every TL_D3_R3_EPOCH
-// finalizations (default 256) r3 restarts on the store as it is, so the
-// pinned pages and delta layers go back to the store (docs/engine/r3.md:
-// no eviction or rebase yet). Finalization still stages into v2 and roots
-// there (v2's summaries are what the provider and every reopen read), and
-// that root must equal r3's root of the same slot (d3s_fin: exit 73).
+// d3_close's root is then "close and wait" (d3s_root). At store open the
+// store switches to given roots (store/v2_wal.tl v2_given_begin: every
+// layer merged, so v2's summaries are the pages' state, and v2 roots
+// nothing on the block path any more); r3's workers fork over
+// store/v3_r3p.tl, the provider over the pages alone, each on a
+// generation-only reader epoch reserved here. Every TL_D3_R3_EPOCH
+// finalizations (default 256; at an adoption with few layers left, or past
+// twice that) r3 restarts over the pages as they are then, the finalized
+// layers above them streamed first (v3p_catchup), so the pinned pages go
+// back to the store (docs/engine/r3.md: no eviction yet).
+// Finalization takes r3's root: a sealed slot whose close was r3's last,
+// over the kept chain and without a destroy, is staged and kept at its seal
+// with r3's storage roots of the accounts it changed (d3s_keep: r3_sroot_get
+// into v2g_sroot, v2_keep_given) and finalized from the kept layer (no
+// root); any other slot is finalized from staging (d3s_fin): r3 closed at
+// the head and then at the slot, so the second close's export names every
+// account the slot changed, its root checked against the one the slot was
+// sealed with (exit 73), then v2_finalize_given. v2 checks the given roots
+// itself at every merge (the merged state's root, exit 116) and at every
+// recovery (the WAL replays with v2's roots).
 // Knobs: TL_D3_R3 (0, the default: v2's roots; 1: r3), TL_D3_R3_W (workers, 0: inline in this process;
 // default 4), TL_D3_R3_FLUSH (writes per worker between hash-ahead passes,
 // default 4096; 0: hash only at the close), TL_D3_R3_EPOCH.
@@ -75,9 +87,10 @@ var d3s_k_on: [u8; 16] = "TL_D3_R3=";
 var d3s_k_w: [u8; 16] = "TL_D3_R3_W=";
 var d3s_k_fl: [u8; 16] = "TL_D3_R3_FLUSH=";
 var d3s_k_ep: [u8; 16] = "TL_D3_R3_EPOCH=";
+var d3s_k_cn: [u8; 16] = "TL_D3_R3_CANARY=";
 var d3s_m_on: [u8; 40] = "state_disk3: r3 roots, workers ";
 var d3s_m_err: [u8; 40] = "\nstate_disk3: r3 failed, error ";
-var d3s_m_fin: [u8; 64] = "\nstate_disk3: r3's root differs from v2's at block ";
+var d3s_m_fin: [u8; 64] = "\nstate_disk3: r3's root differs from the sealed one at block ";
 // counters
 var d3s_n_roots: u64;
 var d3s_n_live: u64;
@@ -86,7 +99,12 @@ var d3s_n_skeys: u64;
 var d3s_n_rebuild: u64;
 var d3s_n_restart: u64;
 var d3s_n_fin: u64;
+var d3s_n_keep: u64;
+var d3s_n_krefused: u64;
 var d3s_ns: u64;
+var d3s_ctop: u64;                 // the position at r3's last close (d3_top then)
+var d3s_cbn: u64;                  // that close's number
+var d3s_m_sr: [u8; 80] = "\nstate_disk3: r3's storage roots disagree with the store at block ";
 
 // The number after key (kn bytes, its '=' included) in the environment
 // d3_env_read left in d3_envb (n bytes), else def.
@@ -162,7 +180,8 @@ fn d3s_pins() -> u64 {
     while w < 16 fuel 16 {
         v3p_slot[w] = 0;
         if inl == 0 && w < r {
-            v3p_slot[w] = v2e_reserve();
+            // the provider reads the pages alone: no delta layer is pinned
+            v3p_slot[w] = v2e_reserve_gen();
         }
         w = w + 1;
     }
@@ -179,6 +198,7 @@ fn d3s_go() -> u64 {
         return d3s_fail(R3_E_DEAD);
     }
     d3s_up = 1;
+    v3p_catchup(v2l_fcount());
     return 0;
 }
 
@@ -189,6 +209,9 @@ fn d3s_regp() -> u64 {
         return d3s_fail(R3_E_DEAD);
     }
     d3s_up = 1;
+    // over the pages: the finalized layers above them first (the kept ones
+    // are slots above the head, which the next sync streams)
+    v3p_catchup(v2l_fcount());
     return 0;
 }
 
@@ -222,6 +245,10 @@ fn d3s_start() -> u64 {
     }
     d3s_flush = d3s_env(bufaddr(d3s_k_fl), 15, n, 4096);
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
+    // tests: the n-th finalization's root off by a bit (store/v2_wal.tl v2g_canary)
+    v2g_canary = d3s_env(bufaddr(d3s_k_cn), 16, n, 0);
+    // given roots: every layer merged, v2 roots nothing from here on
+    d3_rc(v2_given_begin(), 8);
     d3s_go();
     d3_say(bufaddr(d3s_m_on), 40);
     put_num(d3s_nw);
@@ -266,7 +293,10 @@ fn d3s_rebuild(e: u64) -> u64 {
     }
     d3s_acct_e(e);
     if v3t_awipe(e) == 0 {
-        // the store's slots (the finalized ones), by hashed key
+        // the store's slots by hashed key: the finalized ones and the kept
+        // layers on the path (another fork's popped first), whose slots the
+        // path's writes below stream again
+        d3_kpop_to(d3_kprefix());
         v2_slots_iter(v3t_aaddr(e));
         let k = bufaddr(d3s_k);
         let v = bufaddr(d3s_v);
@@ -638,7 +668,7 @@ fn d3s_commit1(x: u64) -> u64 {
 // d3_close with r3 on: the state at the current position, closed and rooted.
 @span(out32, 32) fn d3s_root(out32: u64) -> u64 {
     d3_owner();
-    if d3s_inl == 0 && d3s_epoch > 0 && d3s_fins >= d3s_epoch {
+    if d3s_inl == 0 && d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)) {
         // rebase on the store: the workers' pinned views go back
         d3s_stop();
         d3s_regp();
@@ -646,6 +676,8 @@ fn d3s_commit1(x: u64) -> u64 {
     }
     d3s_sync();
     let t0 = r3s_now();
+    d3s_ctop = d3_top();
+    d3s_cbn = d3s_bn;
     r3_close(d3s_bn);
     let e = r3_root(d3s_bn, out32);
     d3s_bn = wadd(d3s_bn, 1);
@@ -657,15 +689,119 @@ fn d3s_commit1(x: u64) -> u64 {
     return 0;
 }
 
-// After d3_commit1 finalized slot x from staging: v2's root of it must be
-// the one r3 gave when x was sealed.
-fn d3s_fin(x: u64) -> u64 {
-    if d3s_up == 0 || x >= D3_OV || d3_oroot_ok[x] != 1 {
+// The staged batch's storage roots from r3's export of close bn (every
+// account its writes changed since the close before): 0, or 1 when the
+// export is gone or overflowed. A storage root that disagrees with the
+// store's for an account without staged slots, or an existence that
+// differs, stops the node (exit 73).
+fn d3s_give(bn: u64, num: u64) -> u64 {
+    let n = r3_sroot_n(bn);
+    if n == R3_SR_NONE {
+        return 1;
+    }
+    let k = 0;
+    let o = bufaddr(d3s_k);
+    let r = bufaddr(d3s_rt);
+    while k < n && k < 4194304 fuel 4194304 {
+        let ex = r3_sroot_get(bn, k, o, r);
+        if v2g_sroot(o, r, ex) == 2 {
+            flush();
+            d3_say(bufaddr(d3s_m_sr), 80);
+            put_num(num);
+            put(10);
+            flush();
+            exit(73);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// d3_keep with r3: sealed slot x kept as v2's next unfinalized layer with
+// the root it was sealed with (r3's, from r3's last close, at x) and the
+// storage roots r3 exported for that close, when the slots below it are the
+// kept chain (another fork's kept slots popped first) and it destroys
+// nothing (v2 keeps no wipe). Its finalization then writes the kept layer
+// (v2_finalize_kept): nothing roots again.
+fn d3s_keep(x: u64) -> u64 {
+    if x >= D3_OV || v3t_ov_wipes(x) != 0 || d3_oroot_ok[x] != 1 {
         return 0;
     }
+    d3_kpop_to(d3_kprefix());
+    if d3_nk >= 64 {
+        return 0;
+    }
+    let p = v3t_par(x);
+    if p == V3T_NONE {
+        if d3_nk != 0 {
+            return 0;
+        }
+    } else if d3_nk == 0 || d3_kept[d3_nk - 1] != p {
+        return 0;
+    }
+    let w = v3t_ov_count(x);
+    // a slot that wrote something: r3's last close was at it (the export
+    // names every account it changed)
+    if w != 0 && (d3s_ctop != x || wadd(d3s_cbn, 1) != d3s_bn) {
+        d3s_n_krefused = wadd(d3s_n_krefused, 1);
+        return 0;
+    }
+    v2_abort();
+    if w != 0 {
+        d3_stage_path(x, p);
+    }
+    if v2g_prep() != 0 {
+        v2_abort();
+        return 0;
+    }
+    if w != 0 && d3s_give(d3s_cbn, d3_onum[x]) != 0 {
+        v2_abort();
+        d3s_n_krefused = wadd(d3s_n_krefused, 1);
+        return 0;
+    }
+    if v2_keep_given(d3_onum[x], d3_orootp(x)) != 0 {
+        v2_abort();
+        d3s_n_krefused = wadd(d3s_n_krefused, 1);
+        return 0;
+    }
+    let k = d3_nk;
+    if k >= 64 {
+        return 0;
+    }
+    d3_kept[k] = x;
+    d3_nk = k + 1;
+    d3_n_keeps = wadd(d3_n_keeps, 1);
+    d3s_n_keep = wadd(d3s_n_keep, 1);
+    return 0;
+}
+
+// d3_commit1 with r3 for slot x not kept (a child of the head, the table
+// positioned at x, no kept layer left): r3 closed at the head, then at x, so
+// the second close's export names every account x changed over the head;
+// its root must be the one x was sealed with (exit 73); x's writes staged,
+// given those storage roots and finalized with that root.
+fn d3s_fin(x: u64) -> u64 {
     let r = bufaddr(d3s_rt);
-    v2_root(r);
-    if v3t_eq32(r, 32, 0, d3_orootp(x), 32, 0) != 1 {
+    let tries = 0;
+    while tries < 3 fuel 3 {
+        tries = tries + 1;
+        v3t_position(V3T_NONE);
+        d3s_root(r);
+        v3t_position(x);
+        d3s_root(bufaddr(d3s_fr));
+        d3_stage_path(x, V3T_NONE);
+        d3_rc(v2g_prep(), 8);
+        // a restart in between streams more than x: its export may
+        // overflow, then the pair runs again
+        if d3s_give(d3s_cbn, d3_onum[x]) == 0 {
+            break;
+        }
+        v2_abort();
+        if tries == 3 {
+            return d3s_fail(R3_E_EXPORT);
+        }
+    }
+    if d3_oroot_ok[x] == 1 && v3t_eq32(bufaddr(d3s_fr), 32, 0, d3_orootp(x), 32, 0) != 1 {
         flush();
         d3_say(bufaddr(d3s_m_fin), 64);
         put_num(d3_onum[x]);
@@ -673,23 +809,27 @@ fn d3s_fin(x: u64) -> u64 {
         flush();
         exit(73);
     }
+    v3t_store_ahead();
+    d3_rc(v2_finalize_given(d3_onum[x], bufaddr(d3s_fr)), 6);
     d3s_n_fin = wadd(d3s_n_fin, 1);
     return 0;
 }
 
+var d3s_fr: [u8; 32];
+
 // "r3 roots= live= syncs= synced= rebuilt= restarts= finchecked= rootns="
 // (tests: tests/node/state_disk3/run.sh reads it).
-var d3s_words: [u8; 96] = "r3 roots=| live=| syncs=| synced=| rebuilt=| restarts=| finchecked=| rootns=|";
+var d3s_words: [u8; 128] = "r3 roots=| live=| syncs=| synced=| rebuilt=| restarts=| finchecked=| rootns=| kept=| keeprefused=|";
 
 fn d3s_report() -> u64 {
     let k = 0;
     let i = 0;
-    while k < 8 fuel 8 {
-        while i < 96 && d3s_words[i] != '|' fuel 96 {
+    while k < 10 fuel 10 {
+        while i < 128 && d3s_words[i] != '|' fuel 128 {
             put(d3s_words[i]);
             i = i + 1;
         }
-        if i < 96 {
+        if i < 128 {
             i = i + 1;
         }
         put_num(d3s_stat(k + 1));
@@ -702,7 +842,8 @@ fn d3s_report() -> u64 {
 
 // Counters: 0 r3 on, 1 roots, 2 writes streamed live, 3 moves synced, 4
 // keys streamed by moves, 5 accounts rebuilt, 6 restarts, 7 finalizations
-// checked against v2, 8 ns from close to root.
+// from staging (each root checked against the sealed one), 8 ns from close
+// to root, 9 slots kept with r3's root, 10 keeps refused.
 @total fn d3s_stat(i: u64) -> u64 {
     if i == 0 {
         return d3s_up;
@@ -727,6 +868,12 @@ fn d3s_report() -> u64 {
     }
     if i == 7 {
         return d3s_n_fin;
+    }
+    if i == 9 {
+        return d3s_n_keep;
+    }
+    if i == 10 {
+        return d3s_n_krefused;
     }
     return d3s_ns;
 }

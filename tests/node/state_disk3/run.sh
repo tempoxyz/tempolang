@@ -184,13 +184,21 @@ for s in 1 2; do
 done
 # r3 (TL_D3_R3=1, node/state_disk3_r3.tl): roots through W2's streaming
 # root engine (store/r3.tl) over the store's provider (store/v3_r3p.tl),
-# inline and with 1 and 4 forked workers: every G, E, R and C line alike
-# per seed; every block finalized from staging checked against the root r3
-# gave its slot (finchecked, exit 73 otherwise); writes streamed live, moves
-# synced and wipes undone (rebuilt) seen. Then restarts every 3
-# finalizations (TL_D3_R3_EPOCH=3), eviction under a 1 MiB budget, and kills
-# early and late with a reopen that passes a second workload.
+# inline and with 1 and 4 forked workers, the store under given roots
+# (store/v2_wal.tl: v2 roots nothing on the block path): every G, E, R and C
+# line alike per seed; at least 40 of the 48 pipelined blocks kept at their
+# seal with r3's root and storage roots and finalized from the kept layer
+# (K, kept); every block finalized from staging closed again in r3 and its
+# root checked against the one it was sealed with (finchecked, exit 73
+# otherwise); writes streamed live, moves synced and wipes undone (rebuilt)
+# seen. Then restarts every 3 finalizations (TL_D3_R3_EPOCH=3: over the
+# pages, the finalized layers streamed), eviction under a 1 MiB budget, and
+# kills early and late with a reopen (the WAL replayed with v2's roots) that
+# passes a second workload; a given root off by a bit (TL_D3_R3_CANARY) must
+# be caught.
 r3s() { grep '^r3 ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+# the driver's "K <n>" line (the r3 report may come between K and n)
+kfin() { awk '/^K / { if ($2 ~ /^[0-9]+$/) { print $2; exit } kp = 1; next } kp == 1 && /^[0-9]+$/ { print $1; exit }' "$1"; }
 RB=0
 for s in $(seq 1 "$SEEDS"); do
   "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
@@ -201,8 +209,10 @@ for s in $(seq 1 "$SEEDS"); do
     if [ "$rr" = 0 ]; then cmp_runs "r3 R=$R seed $s" "$W/f.out" "$W/r.out"; else bad "r3 R=$R seed $s: exit $rr: $(grep -m1 'state_disk3' "$W/r.out")"; fi
     fc=$(r3s "$W/r.out" finchecked); lv=$(r3s "$W/r.out" live); sy=$(r3s "$W/r.out" syncs)
     RB=$((RB + $(r3s "$W/r.out" rebuilt || echo 0)))
-    if [ -n "$fc" ] && [ "$fc" -ge 1 ] && [ "$lv" -ge 1 ] && [ "$sy" -ge 1 ]; then ok "r3 R=$R seed $s: $fc finalizations checked against r3, $lv live writes, $sy moves"
+    if [ -n "$fc" ] && [ "$fc" -ge 1 ] && [ "$lv" -ge 1 ] && [ "$sy" -ge 1 ]; then ok "r3 R=$R seed $s: $fc finalizations from staging checked against their sealed roots, $lv live writes, $sy moves"
     else bad "r3 R=$R seed $s: counters finchecked=$fc live=$lv syncs=$sy"; fi
+    k=$(kfin "$W/r.out")
+    [ -n "$k" ] && [ "$k" -ge 40 ] && ok "r3 R=$R seed $s: $k of 48 pipelined blocks finalized from layers kept with r3's roots" || bad "r3 R=$R seed $s: kept-root finalizations $k"
   done
 done
 [ "$RB" -ge 1 ] && ok "r3: $RB accounts rebuilt after an undone wipe" || bad "r3: no undone wipe was rebuilt"
@@ -222,6 +232,15 @@ rr=0
 TL_D3_R3=1 TL_D3_R3_W=4 TL_V3_RT_MIB=1 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
 ne=$(grep -c '^state_disk3: evicted ' "$W/r.out" || :)
 if [ "$rr" = 0 ] && [ "$ne" -ge 1 ]; then cmp_runs "r3 evict ($ne evictions)" "$W/f.out" "$W/r.out"; else bad "r3 evict: exit $rr, $ne evictions"; fi
+# the 10th finalization's given root off by a bit (TL_D3_R3_CANARY=10,
+# store/v2_wal.tl v2g_canary): the store's root after that commit is not the
+# head's (the driver's check), and a merge's root check (exit 116) or the
+# next block's parent check would fail too
+cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
+rr=0
+TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_R3_CANARY=10 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" 2>&1 || rr=$?
+if [ "$rr" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/r.out") > /dev/null; then ok "r3 canary (a finalization's given root off by a bit) caught: exit $rr"
+else bad "r3 canary (a wrong given root) not caught"; fi
 for ms in 150 700; do
   cp --sparse=always "$W/a.v2" "$W/k.v2"; rm -f "$W/k.v2.wal"
   TL_D3_R3=1 TL_D3_R3_W=4 "$W/s3" "$STEPS" 1 0 16 "$W/k.v2" 1 < "$W/g.lines" > /dev/null 2>&1 & kp=$!
@@ -250,7 +269,9 @@ for s in 1 3; do
   cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
   rf=0; rh=0
   "$W/sf" "$NS" "$s" 0 16 "$W/h.kv" 1 1 400 < "$W/g.lines" > "$W/f.out" || rf=$?
-  TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" || rh=$?
+  # seed 3 with r3's roots (TL_D3_R3=1, 2 workers)
+  r3=0; [ "$s" = 3 ] && r3=1
+  TL_D3_R3=$r3 TL_D3_R3_W=2 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" || rh=$?
   nl=$(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1)
   ar=$(echo "$nl" | sed -n 's/.* answers ring\/seen\/absent \([0-9]*\) \([0-9]*\) .*/\1/p')
   as=$(echo "$nl" | sed -n 's/.* answers ring\/seen\/absent \([0-9]*\) \([0-9]*\) .*/\2/p')

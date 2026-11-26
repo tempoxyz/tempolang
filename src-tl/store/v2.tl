@@ -186,6 +186,12 @@ var v2_pending: u64;              // 1: the staged writes' root is computed
 var v2_pend_root: [u8; 32];
 var v2_stage_ver: u64;            // bumps with every staged write
 var v2_root_ver: u64;             // v2_stage_ver when the pending root was computed
+// Given roots (store/v2_wal.tl v2_given_begin, disk3 with r3): 1 when blocks
+// are finalized and kept with roots another engine computed. The summaries
+// then hold the state of the pages alone (the merger recomputes them), so
+// nothing roots on the block path: only the merge's plan (v2g_plan 1).
+var v2g_on: u64;
+var v2g_plan: u64;
 var v2_tmp: [u8; 1024];
 var v2_ref: [u8; 33];
 var v2_key: [u8; 32];
@@ -3111,6 +3117,10 @@ var v2_bkt_p: u64;
     if v2_isopen == 0 {
         return 12;
     }
+    if v2g_on == 1 && v2g_plan == 0 {
+        // given roots: the summaries are the pages' state, not the layers'
+        return 17;
+    }
     v2_undo();
     v2_undo_on = 1;
     v2_pending = 0;
@@ -3612,32 +3622,41 @@ fn v2_commit_tries() -> u64 {
     let q = 0;
     while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
         let a = v2_sap(q);
-        let hk = mpt_sl(a, V2_SAE, 32, 32);
-        let op = pf_r64(a, V2_SAE, 64);
-        let n = pf_r64(a, V2_SAE, 232);
-        let whole = pf_r64(a, V2_SAE, 240);
-        let t = v2_trie_find(hk);
-        if (op & V2_OP_WIPE) != 0 && t != V2_NONE {
-            v2_trie_drop(t);
-            t = V2_NONE;
-        }
-        if pf_r64(a, V2_SAE, 208) == 1 {
-            if t == V2_NONE && whole == 1 && n > 2 * v2_bk() {
-                let t2 = v2_trie_new(hk, 0, v2_depth_for(n));
-                v2_trie_fill(t2);
-            } else if t != V2_NONE {
-                let d = v2_tr_d(v2_trp(t));
-                let cnt = v2_s_cnt(v2_sp(t, 0, 0));
-                if d < V2_DMAX && cnt / v2_p16(d) > 4 * v2_bk() {
-                    v2_trie_drop(t);
-                    let t3 = v2_trie_new(hk, 0, v2_depth_for(cnt));
-                    v2_trie_fill(t3);
-                }
-            }
-        }
+        v2_tries_one(mpt_sl(a, V2_SAE, 32, 32), pf_r64(a, V2_SAE, 64), pf_r64(a, V2_SAE, 208), pf_r64(a, V2_SAE, 232), pf_r64(a, V2_SAE, 240));
         q = q + 1;
     }
-    // the account trie
+    return v2_tries_acct();
+}
+
+// One rooted account's trie (hashed owner hk; its op, whether its storage
+// root was set, its leaves after and whether its trie was rebuilt whole):
+// dropped when wiped, made past 2 buckets, rebuilt deeper past 4 buckets
+// per leaf (v2_commit_tries; store/v2_merge.tl v2g_import replays it).
+@span(hk, 32) fn v2_tries_one(hk: u64, op: u64, set: u64, n: u64, whole: u64) -> u64 {
+    let t = v2_trie_find(hk);
+    if (op & V2_OP_WIPE) != 0 && t != V2_NONE {
+        v2_trie_drop(t);
+        t = V2_NONE;
+    }
+    if set == 1 {
+        if t == V2_NONE && whole == 1 && n > 2 * v2_bk() {
+            let t2 = v2_trie_new(hk, 0, v2_depth_for(n));
+            v2_trie_fill(t2);
+        } else if t != V2_NONE {
+            let d = v2_tr_d(v2_trp(t));
+            let cnt = v2_s_cnt(v2_sp(t, 0, 0));
+            if d < V2_DMAX && cnt / v2_p16(d) > 4 * v2_bk() {
+                v2_trie_drop(t);
+                let t3 = v2_trie_new(hk, 0, v2_depth_for(cnt));
+                v2_trie_fill(t3);
+            }
+        }
+    }
+    return 0;
+}
+
+// The account trie rebuilt deeper (or with buckets) past its bound.
+fn v2_tries_acct() -> u64 {
     let r0 = v2_trp(0);
     let d0 = v2_tr_d(r0);
     let n0 = v2_acct_n;
@@ -3646,6 +3665,22 @@ fn v2_commit_tries() -> u64 {
     }
     if (d0 == 0 && n0 > 2 * v2_bk()) || (d0 >= 1 && d0 < V2_DMAX && n0 / v2_p16(d0) > 4 * v2_bk()) {
         v2_acct_trie_rebuild(v2_depth_for(n0));
+    }
+    return 0;
+}
+
+// The staged wiped owners' tries dropped (v2_commit_tries' first step).
+fn v2_drop_wiped() -> u64 {
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        let a = v2_sap(q);
+        if (pf_r64(a, V2_SAE, 64) & V2_OP_WIPE) != 0 {
+            let t = v2_trie_find(mpt_sl(a, V2_SAE, 32, 32));
+            if t != V2_NONE {
+                v2_trie_drop(t);
+            }
+        }
+        q = q + 1;
     }
     return 0;
 }
@@ -4136,6 +4171,11 @@ fn v2_commit_data(tries: u64) -> u64 {
     v2_undo_keep();
     if tries == 1 {
         v2_commit_tries();
+    } else if tries == 2 {
+        // a forked merge under given roots: wiped owners' tries go before the
+        // meta chain names them (the node promotes and deepens at adoption,
+        // store/v2_merge.tl v2g_import)
+        v2_drop_wiped();
     }
     if v2_bad != 0 {
         return 2;

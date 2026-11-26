@@ -1189,9 +1189,9 @@ fn d3_seal_open() -> u64 {
 // every slot below it is kept, its root is the one staged, and it destroys
 // nothing (v2 keeps no wipe): its finalization then roots nothing.
 fn d3_keep(x: u64) -> u64 {
-    // r3 roots: nothing is staged at a root, finalization stages
+    // r3 roots: the slot staged and kept with r3's root (node/state_disk3_r3.tl)
     if d3s_up == 1 {
-        return 0;
+        return d3s_keep(x);
     }
     if x >= D3_OV || d3_nk >= 64 || v3t_ov_wipes(x) != 0 {
         return 0;
@@ -1250,10 +1250,14 @@ fn d3_commit1(x: u64) -> u64 {
     } else {
         // the kept layers are another fork's: gone
         d3_kpop_to(0);
-        d3_stage_path(x, V3T_NONE);
-        v3t_store_ahead();
-        d3_rc(v2_finalize(d3_onum[x]), 6);
-        d3s_fin(x);
+        if d3s_up == 1 {
+            // r3's root and storage roots (node/state_disk3_r3.tl)
+            d3s_fin(x);
+        } else {
+            d3_stage_path(x, V3T_NONE);
+            v3t_store_ahead();
+            d3_rc(v2_finalize(d3_onum[x]), 6);
+        }
     }
     // the codes its accounts name are the store's now
     let v = v3t_ov_alist(x);

@@ -93,15 +93,22 @@ fn v2m_plan() -> Planned {
         }
         l = l + 1;
     }
+    v2g_plan = 1;
     let rc = v2_root_pending(bufaddr(v2m_root));
+    v2g_plan = 0;
     if rc != 0 {
         v2m_rc = rc;
         return 0;
     }
     if v2_eq32(bufaddr(v2m_root), bufaddr(v2_root_c)) == 0 {
-        // the layers do not make the committed state: never write it
+        // the layers do not make the committed state (under given roots:
+        // the root another engine gave is wrong): never write it
         flush();
         return v2_halt(V2_HALT + 23);
+    }
+    if v2g_on == 1 && v2wd_can_fork() == 1 && v2g_export() != 0 {
+        v2m_rc = 9;
+        return 0;
     }
     return 1;
 }
@@ -115,7 +122,16 @@ fn v2m_cancel(p: Planned) -> u64 {
 // The batch as pages, TT pages, index chunks and the meta chain (not yet
 // durable).
 fn v2m_write(p: Planned) -> Written {
-    let rc = v2_commit_data(0);
+    // under given roots the tries change here: in-line, all of it (the
+    // node roots nowhere else); forked, the wiped owners' drops (v2g_import)
+    let tr = 0;
+    if v2g_on == 1 {
+        tr = 2;
+        if v2wd_can_fork() == 0 {
+            tr = 1;
+        }
+    }
+    let rc = v2_commit_data(tr);
     if rc != 0 {
         v2m_rc = rc;
         return 0;
@@ -970,6 +986,10 @@ fn v2m_adopt() -> u64 {
     v2_gen = g;
     v2_wal_lw = pf_r64(sb, 4096, 120);
     v2_wal_seq = pf_r64(sb, 4096, 128);
+    if v2g_on == 1 && v2g_import(g) != 0 {
+        v2_corrupt(2);
+        return 4;
+    }
     v2_npf = 0;
     v2l_drop(v2m_kfork);
     v2l_publish();
@@ -1000,3 +1020,166 @@ fn v2m_adopt() -> u64 {
     }
     return v2m_nrt;
 }
+
+
+// --- given roots: the merge's summaries back to the node (store/v2_wal.tl) -----
+// Under given roots the node's summaries hold the pages' state: no block
+// was rooted in v2. A forked merge roots the collapsed layers over the pages
+// anyway (v2m_plan), so it exports every summary that root changed, as it
+// stands after (v2_root_pending's undo records name them), and each merged
+// account's root fields, into a buffer shared with the node (v2g_xb); the
+// node takes them when it adopts that merge (v2g_import): the summaries
+// (by trie position, checked against each trie's owner: the node changes
+// no trie between a fork and its adoption under given roots), then the
+// tries' drops, promotions and deepenings v2b_apply would have made, built
+// over the adopted pages alone. Its summaries are then the new pages'
+// state again. The merge itself drops wiped owners' tries before its meta
+// chain (store/v2.tl v2_commit_data(2)), so no superblock names a trie
+// whose summaries are stale. An in-line merge (the simulated device) roots
+// in the node itself and makes the tries' changes there (v2_commit_data(1)).
+//
+// The export: header V2G_HDR (0 magic, 8 the generation the merge flips to,
+// 16 summaries, 24 accounts, 32 v2_acct_n), the accounts (V2G_AE), then the
+// summaries (V2G_SE; a LEAF adds its V2_VE value).
+
+@span(return, n) fn v2g_xat(off: u64, n: u64) -> u64 {
+    if v2g_xb == 0 || off > V2G_XB || n > V2G_XB - off {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2g_xb, V2G_XB, off, n);
+}
+
+// In the forked merger, after the plan's root: 0, or 9 (no buffer, it does
+// not fit, or a changed LEAF without its value).
+fn v2g_export() -> u64 {
+    if v2g_xb == 0 {
+        return 9;
+    }
+    let o = V2G_HDR;
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        if o > V2G_XB - V2G_AE {
+            return 9;
+        }
+        let a = v2_sap(q);
+        let w = v2g_xat(o, V2G_AE);
+        rlp_copy_from(w, V2G_AE, 0, a, V2_SAE, 32, 32);
+        pf_w64(w, V2G_AE, 32, pf_r64(a, V2_SAE, 64));
+        pf_w64(w, V2G_AE, 40, pf_r64(a, V2_SAE, 208));
+        pf_w64(w, V2G_AE, 48, pf_r64(a, V2_SAE, 232));
+        pf_w64(w, V2G_AE, 56, pf_r64(a, V2_SAE, 240));
+        pf_w64(w, V2G_AE, 64, 0);
+        o = o + V2G_AE;
+        q = q + 1;
+    }
+    let ns = 0;
+    let j = 0;
+    while j < v2_nun && j < V2_UCAP fuel V2_UCAP {
+        let u = v2_up(j);
+        let t = pf_r64(u, V2_UE, 0);
+        let s = v2_sp(t, pf_r64(u, V2_UE, 8), pf_r64(u, V2_UE, 16));
+        let leaf = 0;
+        if v2_s_kind(s) == V2_LEAF {
+            if load8(s + 66) != 1 {
+                return 9;
+            }
+            leaf = 1;
+        }
+        if o > V2G_XB - V2G_SE - V2_VE {
+            return 9;
+        }
+        let w2 = v2g_xat(o, V2G_SE);
+        rlp_copy_from(w2, V2G_SE, 0, u, V2_UE, 0, 24);
+        rlp_copy_from(w2, V2G_SE, 24, v2_trp(t), V2_TRE, 0, 32);
+        v2_s_cp(mpt_sl(w2, V2G_SE, 56, V2_SE), s);
+        o = o + V2G_SE;
+        if leaf == 1 {
+            rlp_copy_from(v2g_xat(o, V2_VE), V2_VE, 0, v2_vp(pf_r64(s, V2_SE, 72)), V2_VE, 0, V2_VE);
+            o = o + V2_VE;
+        }
+        ns = ns + 1;
+        j = j + 1;
+    }
+    let h = v2g_xat(0, V2G_HDR);
+    pf_zero(h, V2G_HDR);
+    pf_w64(h, V2G_HDR, 8, wadd(v2_gen, 1));
+    pf_w64(h, V2G_HDR, 16, ns);
+    pf_w64(h, V2G_HDR, 24, v2_nsa);
+    pf_w64(h, V2G_HDR, 32, v2_acct_n);
+    pf_w64(h, V2G_HDR, 0, V2G_MAGIC);
+    v2g_exports = wadd(v2g_exports, 1);
+    return 0;
+}
+
+var v2g_s: [u8; 80];              // a summary being imported
+
+// At the adoption of the merge that flipped to generation g (its index and
+// TT page ids taken already): its summaries and the tries' changes. 0, or
+// 4 when the export is not that merge's or does not fit this node's tries.
+fn v2g_import(g: u64) -> u64 {
+    let h = v2g_xat(0, V2G_HDR);
+    if pf_r64(h, V2G_HDR, 0) != V2G_MAGIC || pf_r64(h, V2G_HDR, 8) != g {
+        return 4;
+    }
+    let ns = pf_r64(h, V2G_HDR, 16);
+    let na = pf_r64(h, V2G_HDR, 24);
+    if ns > V2_UCAP || na > V2_SACAP || v2_undo_on != 0 || v2_nun != 0 {
+        return 4;
+    }
+    let o = wadd(V2G_HDR, wmul(na, V2G_AE));
+    let s = bufaddr(v2g_s);
+    let j = 0;
+    while j < ns && j < V2_UCAP fuel V2_UCAP {
+        if o > V2G_XB - V2G_SE - V2_VE {
+            return 4;
+        }
+        let e = v2g_xat(o, V2G_SE);
+        let t = pf_r64(e, V2G_SE, 0);
+        let k = pf_r64(e, V2G_SE, 8);
+        let i = pf_r64(e, V2G_SE, 16);
+        if t >= v2_ntr || pf_r64(v2_trp(t), V2_TRE, 80) != 1 || v2_eq32(v2_trp(t), mpt_sl(e, V2G_SE, 24, 32)) == 0 {
+            return 4;
+        }
+        if k > v2_tr_d(v2_trp(t)) || i >= v2_p16(k) {
+            return 4;
+        }
+        v2_s_cp(s, mpt_sl(e, V2G_SE, 56, V2_SE));
+        o = o + V2G_SE;
+        if v2_s_kind(s) == V2_LEAF {
+            let vi = v2_valloc();
+            rlp_copy_from(v2_vp(vi), V2_VE, 0, v2g_xat(o, V2_VE), V2_VE, 0, V2_VE);
+            pf_w64(s, V2_SE, 72, vi);
+            o = o + V2_VE;
+        }
+        v2_lv_put(t, k, i, s);
+        j = j + 1;
+    }
+    v2_acct_n = pf_r64(h, V2G_HDR, 32);
+    // the tries' changes, built over the adopted pages alone
+    let off0 = v2l_off;
+    v2l_off = 1;
+    let q = 0;
+    while q < na && q < V2_SACAP fuel V2_SACAP {
+        let a = v2g_xat(wadd(V2G_HDR, wmul(q, V2G_AE)), V2G_AE);
+        v2_tries_one(mpt_sl(a, V2G_AE, 0, 32), pf_r64(a, V2G_AE, 32), pf_r64(a, V2G_AE, 40), pf_r64(a, V2G_AE, 48), pf_r64(a, V2G_AE, 56));
+        q = q + 1;
+    }
+    v2_tries_acct();
+    v2l_off = off0;
+    pf_w64(h, V2G_HDR, 0, 0);
+    v2g_imports = wadd(v2g_imports, 1);
+    v2g_nsum = wadd(v2g_nsum, ns);
+    return 0;
+}
+
+// v2e_reserve for a reader that reads the pages alone (r3's workers under
+// given roots, store/v3_r3p.tl): only the generation is pinned, so the
+// delta ring reuses the layers' bytes as if it did not exist.
+fn v2e_reserve_gen() -> u64 {
+    let slot = v2e_reserve();
+    if slot != 0 {
+        v2l_pin_set(slot - 1, 0, 0);
+    }
+    return slot;
+}
+

@@ -1061,9 +1061,15 @@ fn v2w_recover() -> u64 {
 // Closed without writing (after a crash, or to reopen from the WAL).
 fn v2w_drop() -> u64 {
     v2m_stop();
+    // the retired pages were the closed store's: a reopen computes its free
+    // list from its superblock, and an entry kept from before would free a
+    // page the reopened store names again once a later merge stops naming
+    // it, under a reader that pins the generation that does (v2g.sh found it)
+    v2m_nrt = 0;
     v2l_reset();
     v2wd_close();
     v2w_on = 0;
+    v2g_on = 0;
     v2_close();
     return 0;
 }
@@ -1858,6 +1864,12 @@ fn v2_finalize_kept(block: u64) -> u64 {
     if r == 0 {
         return v2w_rc;
     }
+    if v2g_flip() == 1 {
+        // the canary: the kept layer's root (the record's) off by a bit
+        v2w_root[31] = v2w_root[31] ^ 1;
+        let t = v2l_tp(v2l_fcount());
+        pf_w8(t, V2L_TE, 127, pf_r8(t, V2L_TE, 127) ^ 1);
+    }
     let l = v2b_log(r);
     v2w_kept = 0;
     if l == 0 {
@@ -1889,3 +1901,437 @@ fn v2_finalize_kept(block: u64) -> u64 {
     }
     return v2u_pops;
 }
+
+
+// --- given roots: finalization with a root another engine computed --------------
+// disk3 with r3 (node/state_disk3_r3.tl, docs/engine/disk3.md 4): r3 roots
+// every block, so v2 takes its root instead of computing one. After
+// v2_given_begin (every layer merged: the summaries are the pages' state)
+// the block path never roots (store/v2.tl v2_root_pending returns 17): a
+// batch is staged as before, v2g_prep fills each staged account's stored
+// fields and storage root as v2_root_pending's first pass does, v2g_sroot
+// sets the storage root r3 gave for an account (required for every owner
+// with staged slots, else the batch is refused: 9), and v2_finalize_given /
+// v2_keep_given write the WAL record and the delta layer with the given
+// root. The summaries and TT pages stay the pages' state: the merger roots
+// the collapsed layers over the pages anyway (store/v2_merge.tl v2m_plan),
+// checks that root against the newest finalized (given) one, halting on a
+// difference (exit 116), and under given roots exports the summaries it
+// changed, which the node takes at adoption (v2g_import) with the tries'
+// promotions, deepenings and drops. Recovery (v2w_open, before
+// v2_given_begin) replays the WAL with v2's own roots, so every record's
+// given root is checked there too. v2g_canary = n > 0: the n-th
+// finalization under given roots (from staging or from a kept layer) gets
+// its root with a bit flipped, in the WAL record and the layer alike (tests:
+// a merge, the replay or the node's own check must catch it).
+
+const V2G_HDR = 128;
+const V2G_AE = 72;                // hashed owner 32 | op | root set | leaves after | rebuilt whole | 0
+const V2G_SE = 136;               // trie | level | index | owner 32 | summary 80
+const V2G_XB = 2147483648;        // the export (NORESERVE, shared with the forked merger)
+const V2G_MAGIC = 0x7632676976656E;   // "v2given"
+
+var v2g_xb: u64;                  // 0, or the export buffer (v2_given_begin)
+var v2g_ready: u64;               // v2_stage_ver + 1 when v2g_prep ran over this staging
+var v2g_canary: u64;
+var v2g_root: [u8; 32];
+var v2g_fins: u64;
+var v2g_keeps: u64;
+var v2g_refused: u64;
+var v2g_imports: u64;
+var v2g_nsum: u64;
+var v2g_exports: u64;
+var v2g_diffs: u64;
+var v2g_nfin: u64;                // finalizations under given roots (v2g_canary counts them)
+
+// Given roots from now on: every layer merged first (a merge waited for,
+// the rest merged and adopted), the export buffer mapped before the merges
+// it serves fork. 0, or 12 not open, 9 bulk tries or layers left, or a
+// merge's code.
+fn v2_given_begin() -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    if v2g_on == 1 {
+        return 0;
+    }
+    if v2_nbkt != 0 {
+        return 9;
+    }
+    if v2g_xb == 0 {
+        v2g_xb = v2wd_shm(V2G_XB);
+    }
+    v2_abort();
+    v2_unfin_drop();
+    let rc = v2m_poll(1);
+    if rc != 0 {
+        return rc;
+    }
+    if v2l_fcount() > 0 {
+        rc = v2m_start();
+        if rc != 0 {
+            return rc;
+        }
+        rc = v2m_poll(1);
+        if rc != 0 {
+            return rc;
+        }
+    }
+    if v2l_count() != 0 || v2_nun != 0 {
+        return 9;
+    }
+    v2g_on = 1;
+    return 0;
+}
+
+@total fn v2g_mode() -> u64 {
+    return v2g_on;
+}
+
+// The staged batch's accounts made ready for a given root, as
+// v2_root_pending's first pass makes them: whether each is stored (224),
+// its fields from the store when the batch does not PUT it, its stored
+// storage root (the empty one when wiped or new), whether it exists after
+// (216); 248 marks an owner with staged slots, whose storage root v2g_sroot
+// must give (208). 0, or 12, 17 (not under given roots).
+fn v2g_prep() -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    if v2g_on == 0 {
+        return 17;
+    }
+    if v2_nun != 0 {
+        return v2_halt(V2_HALT + 31);
+    }
+    v2_pending = 0;
+    v2_sort_staged();
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        let a = v2_sap(q);
+        let hk = mpt_sl(a, V2_SAE, 32, 32);
+        let op = pf_r64(a, V2_SAE, 64);
+        let st = v2_acct_rec(hk);
+        pf_w64(a, V2_SAE, 224, st);
+        pf_w64(a, V2_SAE, 208, 0);
+        pf_w64(a, V2_SAE, 248, 0);
+        if st == 1 && (op & V2_OP_PUT) == 0 && (op & V2_OP_WIPE) == 0 {
+            let o = mpt_sl(bufaddr(v2_tmp), 1024, 0, 136);
+            v2_ar_out(mpt_sl(bufaddr(v2_rec), 256, 0, PF_AR), o);
+            pf_w64(a, V2_SAE, 72, load64(o));
+            rlp_copy_from(a, V2_SAE, 80, o, 136, 8, 32);
+            rlp_copy_from(a, V2_SAE, 112, o, 136, 40, 32);
+            rlp_copy_from(a, V2_SAE, 144, o, 136, 104, 32);
+        }
+        if st == 1 && (op & V2_OP_WIPE) == 0 {
+            rlp_copy_from(a, V2_SAE, 176, bufaddr(v2_rec), 256, 112, 32);
+            if (load8(bufaddr(v2_rec) + 72) & 2) == 0 {
+                v2_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
+            }
+        } else {
+            v2_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
+        }
+        let ex = 0;
+        if (op & V2_OP_PUT) != 0 || ((op & V2_OP_WIPE) == 0 && st == 1) {
+            ex = 1;
+        }
+        pf_w64(a, V2_SAE, 216, ex);
+        q = q + 1;
+    }
+    let last = V2_NONE;
+    let i = 0;
+    while i < v2_nso && i < V2_SSCAP fuel V2_SSCAP {
+        let r = v2_ssp(v2_u32(0, i));
+        if last == V2_NONE || v2_eq32(mpt_sl(v2_sap(last), V2_SAE, 32, 32), r) == 0 {
+            let ai = v2_sa_find(r);
+            if ai == V2_NONE {
+                return v2_halt(V2_HALT + 12);
+            }
+            pf_w64(v2_sap(ai), V2_SAE, 248, 1);
+            last = ai;
+        }
+        i = i + 1;
+    }
+    v2g_ready = wadd(v2_stage_ver, 1);
+    return 0;
+}
+
+// The storage root (root, and whether the account exists, ex) another
+// engine gave for the staged account of hashed address hk: 0; 1 when no
+// such account is staged (nothing changes); 2 when it disagrees with the
+// batch (it exists or not otherwise, or an account without staged slots
+// has another storage root than the stored one); 12 without v2g_prep.
+@span(hk, 32, root, 32) fn v2g_sroot(hk: u64, root: u64, ex: u64) -> u64 {
+    if v2g_ready != wadd(v2_stage_ver, 1) {
+        return 12;
+    }
+    let ai = v2_sa_find(hk);
+    if ai == V2_NONE {
+        return 1;
+    }
+    let a = v2_sap(ai);
+    let sr = mpt_sl(a, V2_SAE, 176, 32);
+    if pf_r64(a, V2_SAE, 216) != ex {
+        v2g_diffs = wadd(v2g_diffs, 1);
+        return 2;
+    }
+    if ex == 0 {
+        v2_cp32(sr, bufaddr(v2_eroot));
+        pf_w64(a, V2_SAE, 208, 1);
+        return 0;
+    }
+    if pf_r64(a, V2_SAE, 248) == 0 {
+        if v2_eq32(sr, root) == 0 {
+            v2g_diffs = wadd(v2g_diffs, 1);
+            return 2;
+        }
+        return 0;
+    }
+    v2_cp32(sr, root);
+    pf_w64(a, V2_SAE, 208, 1);
+    return 0;
+}
+
+// 0 when every live owner with staged slots has its storage root given,
+// or (not wiped) only staged slots that hold their stored values already, so
+// its stored storage root stays (r3 exports no account whose storage its
+// writes left as it was, such as a delete of an absent slot); else 9.
+fn v2g_check() -> u64 {
+    if v2g_ready != wadd(v2_stage_ver, 1) {
+        return 12;
+    }
+    let v = bufaddr(v2g_v);
+    let last = V2_NONE;
+    let i = 0;
+    while i < v2_nso && i < V2_SSCAP fuel V2_SSCAP {
+        let r = v2_ssp(v2_u32(0, i));
+        if last == V2_NONE || v2_eq32(mpt_sl(v2_sap(last), V2_SAE, 32, 32), r) == 0 {
+            last = v2_sa_find(r);
+            if last == V2_NONE {
+                return v2_halt(V2_HALT + 12);
+            }
+        }
+        let a = v2_sap(last);
+        if pf_r64(a, V2_SAE, 216) == 1 && pf_r64(a, V2_SAE, 208) != 1 {
+            if (pf_r64(a, V2_SAE, 64) & V2_OP_WIPE) != 0 {
+                return 9;
+            }
+            v2g_slot_hh(r, mpt_sl(r, V2_SSE, 32, 32), v);
+            if v2_eq32(v, mpt_sl(r, V2_SSE, 64, 32)) == 0 {
+                return 9;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+var v2g_v: [u8; 32];
+
+// The committed value (through the layers, kept ones too) of the slot of
+// hashed owner hk and hashed slot hs into out (zero when absent).
+@span(hk, 32, hs, 32, out, 32) fn v2g_slot_hh(hk: u64, hs: u64, out: u64) -> u64 {
+    v2_zero32(out);
+    if v2l_on() == 1 && v2l_slot(hk, hs, out) == 1 {
+        return 0;
+    }
+    let k1 = v2_k8(hk);
+    let pos = v2x_find(V2X_FS, k1, v2_k8(hs));
+    if pos == V2X_NONE {
+        return 0;
+    }
+    let e = v2x_at(V2X_FS, pos);
+    if v2x_k1(e) != k1 {
+        return 0;
+    }
+    let pg = v2_pgb(0);
+    if v2_pget(v2x_pid(e), v2x_cs(e), PF_FS, pg) == 0 {
+        return 0;
+    }
+    if pf_cmp(mpt_sl(pg, 4096, 16, 32), hk) != 1 {
+        v2_corrupt(2);
+        return 0;
+    }
+    if pf_fs_find(pg, 4096, hs, out) == PF_BAD {
+        v2_corrupt(2);
+        v2_zero32(out);
+    }
+    return 0;
+}
+
+// The given root (v2g_root) into v2w_root.
+fn v2g_take(block: u64) -> u64 {
+    v2_cp32(bufaddr(v2w_root), bufaddr(v2g_root));
+    return 0;
+}
+
+// 1 when this finalization under given roots is the one v2g_canary names.
+fn v2g_flip() -> u64 {
+    if v2g_on == 0 {
+        return 0;
+    }
+    v2g_nfin = wadd(v2g_nfin, 1);
+    if v2g_canary != 0 && v2g_nfin == v2g_canary {
+        return 1;
+    }
+    return 0;
+}
+
+session Blk {
+    Built -> Rooted by v2b_given;
+    WalSync -> WalApplied by v2b_apply_gfly;
+}
+
+// The staged batch rooted by the given root (v2g_root), when every storage
+// root it needs was given.
+fn v2b_given(b: Built) -> Rooted {
+    if v2g_check() != 0 {
+        v2g_refused = wadd(v2g_refused, 1);
+        v2w_rc = 9;
+        return 0;
+    }
+    v2g_take(v2w_block);
+    if v2g_flip() == 1 {
+        v2w_root[31] = v2w_root[31] ^ 1;
+    }
+    v2_cp32(bufaddr(v2_pend_root), bufaddr(v2w_root));
+    v2_pending = 1;
+    v2_root_ver = v2_stage_ver;
+    return 1;
+}
+
+// v2b_apply_fly without what a root leaves: the batch kept as the newest
+// delta layer with the given root (no summary changes, no trie changes:
+// those wait for the merge, store/v2_merge.tl v2g_import).
+fn v2b_apply_gfly(f: WalSync) -> WalApplied {
+    if v2_unfin() != 0 {
+        return v2_halt(V2_HALT + 25);
+    }
+    if v2l_append(v2w_block, bufaddr(v2w_root)) != 0 {
+        flush();
+        return v2_halt(V2_HALT + 21);
+    }
+    v2l_promote();
+    v2_blk = v2w_block;
+    v2_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
+    v2_pending = 0;
+    v2g_ready = 0;
+    v2_abort();
+    v2g_fins = wadd(v2g_fins, 1);
+    return 1;
+}
+
+// The staged batch (after v2g_prep and v2g_sroot) final as block's state
+// with root32 as its root: v2_finalize without v2_root_pending. 0, or 9 (a
+// storage root missing, a record or layer that does not fit), 12, 15 (kept
+// layers above: pop them, or v2_finalize_kept), 17 (not under given roots),
+// or the merger's code.
+@span(root32, 32) fn v2_finalize_given(block: u64, root32: u64) -> u64 {
+    if v2g_on == 0 {
+        return 17;
+    }
+    if v2_unfin() != 0 {
+        return 15;
+    }
+    v2_cp32(bufaddr(v2g_root), root32);
+    let b = v2b_built(block);
+    if b == 0 {
+        return v2w_rc;
+    }
+    let r = v2b_given(b);
+    if r == 0 {
+        return v2w_rc;
+    }
+    let l = v2b_log(r);
+    if l == 0 {
+        return v2w_rc;
+    }
+    let f = v2b_send(l);
+    if f == 0 {
+        return 2;
+    }
+    let s = v2b_apply_gfly(f);
+    if s == 0 {
+        return 2;
+    }
+    let rc = v2m_after();
+    let ap = v2b_land(s);
+    if ap == 0 {
+        return 2;
+    }
+    return rc;
+}
+
+// The staged batch (after v2g_prep and v2g_sroot) kept as block's newest
+// unfinalized layer with root32 as its root (v2_keep_root without a root):
+// v2_finalize_kept finalizes it as it does a rooted one. 0, or 9 (a storage
+// root missing, a wipe, no room), 12, 17.
+@span(root32, 32) fn v2_keep_given(block: u64, root32: u64) -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    if v2g_on == 0 {
+        return 17;
+    }
+    let k = v2_unfin();
+    if k >= V2U_MAX {
+        return 9;
+    }
+    if v2g_check() != 0 {
+        v2g_refused = wadd(v2g_refused, 1);
+        return 9;
+    }
+    // no wipe is kept (as v2_keep_root1)
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        if (pf_r64(v2_sap(q), V2_SAE, 64) & V2_OP_WIPE) != 0 && v2w_canary != 8 {
+            return 9;
+        }
+        q = q + 1;
+    }
+    v2_cp32(bufaddr(v2g_root), root32);
+    v2g_take(block);
+    let n0 = v2_ubn;
+    let a0 = v2_uba;
+    let f0 = v2_ubf;
+    if v2l_append(block, bufaddr(v2w_root)) != 0 {
+        return 9;
+    }
+    v2u_marks[3 * k] = n0;
+    v2u_marks[3 * k + 1] = a0;
+    v2u_marks[3 * k + 2] = f0;
+    v2_undo_on = 0;
+    v2_seg_base();
+    v2_pending = 0;
+    v2g_ready = 0;
+    v2_abort();
+    v2u_keeps = wadd(v2u_keeps, 1);
+    v2g_keeps = wadd(v2g_keeps, 1);
+    return 0;
+}
+
+// Given-root counters: 0 finalized from staging, 1 kept, 2 refused (a
+// storage root missing), 3 adoptions that took a merge's summaries, 4
+// summaries taken, 5 exports, 6 storage roots that disagreed.
+@total fn v2g_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2g_fins;
+    }
+    if i == 1 {
+        return v2g_keeps;
+    }
+    if i == 2 {
+        return v2g_refused;
+    }
+    if i == 3 {
+        return v2g_imports;
+    }
+    if i == 4 {
+        return v2g_nsum;
+    }
+    if i == 5 {
+        return v2g_exports;
+    }
+    return v2g_diffs;
+}
+
