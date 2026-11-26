@@ -46,6 +46,7 @@
 #   --tl.timeout-ms N (2000)  --tl.fetch-ms N (300)  --tl.alone-ms N (20000)
 #   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's
 #   TL_SPLITVAL               defaults to 1 for a disk2 bundle (bin/DATADIR_V2)
+#   TL_V2_PREWRITE            defaults to 1 for a v2 bundle: a fresh WAL pre-written
 #   --tl.dry-run              print the argv and node input, do not start
 set -euo pipefail
 
@@ -296,6 +297,11 @@ run_node() {
   # root per block, layer union"). The binary's own default stays 0 over a
   # disk store, so the full validator is unchanged.
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_SPLITVAL:-}" ]; then export TL_SPLITVAL=1; fi
+  # and a fresh WAL is pre-written with zeros at its first open (store/v2_wal.tl
+  # v2w_prewrite): fdatasync over written blocks costs 17 us against 75 us
+  # appending into fallocated ones (docs/engine/microbench.md); tests keep
+  # the binary's default 0 (no 1 GiB write per fresh datadir)
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V2_PREWRITE:-}" ]; then export TL_V2_PREWRITE=1; fi
   exec "${argv[@]}" < "$input"
 }
 

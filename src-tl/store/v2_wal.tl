@@ -86,6 +86,7 @@ var v2w_async: u64;               // syncs the syncer ran
 var v2w_records: u64;
 var v2w_bytes: u64;
 var v2w_replayed: u64;
+var v2w_prewrite: u64;            // 1: a fresh WAL's ring is written with zeros at open (store/v2_wal_file.tl v2wd_prewrite)
 var v2w_syncs: u64;
 
 @once fn v2w_init() -> u64 {
@@ -1013,8 +1014,17 @@ fn v2w_recover() -> u64 {
     v2e_init();
     v2k_init();
     if v2_wal_id == 0 {
-        // a datadir without a WAL yet: its id durable (in the WAL's header,
-        // then the superblock) before any record
+        // a datadir without a WAL yet: with v2w_prewrite, both halves of
+        // the ring written with zeros first (zeros are no record: recovery
+        // stops at a header without V2W_MAGIC, as at unwritten blocks), so
+        // every record's fdatasync overwrites written blocks; a crash
+        // during it leaves the id unset and the next open writes it again
+        if v2w_prewrite == 1 && v2wd_prewrite(wmul(v2w_size, 2)) != 0 {
+            v2w_drop();
+            return 7;
+        }
+        // its id durable (in the WAL's header, then the superblock) before
+        // any record
         v2_wal_id = v2wd_nonce();
         v2w_hdr_write(v2_wal_id);
         v2_wal_lw = 0;

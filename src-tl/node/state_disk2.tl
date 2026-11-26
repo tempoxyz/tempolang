@@ -882,6 +882,7 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
 }
 
 var sd2_path: [u8; 4096];
+var sd2_pwk: [u8; 16] = "TL_V2_PREWRITE=";
 
 // v2_open of the NUL-terminated path (within 4096 bytes): 0, or its code.
 fn sd2_open(path: u64) -> u64 {
@@ -904,6 +905,8 @@ fn sb_store_load(path: u64) -> u64 {
     let t0 = sd2_ms();
     st_tab_reset();
     sd2h_init();
+    // a fresh WAL pre-written (store/v2_wal.tl v2w_prewrite)
+    v2w_prewrite = imp_env(bufaddr(sd2_pwk), 15, 0);
     if sd2_open(path) != 0 {
         return SB_E_STORE;
     }

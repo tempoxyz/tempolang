@@ -195,8 +195,11 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
 2. The expiring-nonce ring and seen set from v2q as the miss answer (section 9); the W2 write log
    (section 4); batched probes landed (section 5).
 3. Admission prefetch over the shared table (d3pf); the forked readers landed (section 3.1).
-4. WAL: fdatasync costs 75 µs appending a growing file vs 17 µs overwriting a pre-written one
-   (microbench): pre-write the ring at create, not only fallocate (store/v2_wal_file.tl).
+4. WAL pre-write landed (store/v2_wal.tl `v2w_prewrite`, store/v2_wal_file.tl `v2wd_prewrite`;
+   TL_V2_PREWRITE=1, which the front sets for v2 bundles): a WAL without an id has both halves written
+   with zeros and synced before its id is, so a crash leaves it to be written again and recovery stops at
+   the zeros (no magic) as at unwritten blocks. Smoke on the hosted Hand, 4 KiB records each synced:
+   458-511 µs appending into fallocated blocks vs 135-205 µs over pre-written ones.
 
 ## 8. Tests
 

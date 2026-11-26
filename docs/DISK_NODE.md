@@ -777,7 +777,7 @@ v2_wal_file.tl and v2_wal_sim.tl), for the M3-M6 builders:
 
 | Call | What |
 |---|---|
-| `v2w_open(path)`, `v2w_create(path, flags)` | v2_open (or create) plus `wal.v2` beside `state.v2` (`<name>.wal` beside any other name; made and fallocated, 1 GiB and its header page, when missing), then recovery: every whole record after the superblock's block replayed and checked against its root; 16 when the WAL file's header names another datadir |
+| `v2w_open(path)`, `v2w_create(path, flags)` | v2_open (or create) plus `wal.v2` beside `state.v2` (`<name>.wal` beside any other name; made and fallocated, 1 GiB and its header page, when missing; with `v2w_prewrite`, TL_V2_PREWRITE=1 in the node, both halves then written with zeros and synced while the WAL has no id, so every record's fdatasync overwrites written blocks instead of converting unwritten extents; zeros are no record, a header without the magic ends the log as unwritten blocks did), then recovery: every whole record after the superblock's block replayed and checked against its root; 16 when the WAL file's header names another datadir |
 | `v2_finalize(block)` | the staged batch final: rooted (the pending root is reused), its logical record appended, its fdatasync handed to the WAL's syncer while it is kept as a delta layer and a merge may start; returns once the syncer answered (durable). The simulated device syncs at that wait (canary 20 skips it). Replaces `v2_commit` for the node (`v2_commit` returns 14 while layers wait) |
 | `v2m_merge()` | every layer into pages; `v2_finalize` calls it at `v2w_k` layers (32), `v2w_budget` layer bytes (2 GiB) or half the ring |
 | `v2w_close()`, `v2w_drop()` | a clean close (merge first) or a close that writes nothing (recovery replays) |

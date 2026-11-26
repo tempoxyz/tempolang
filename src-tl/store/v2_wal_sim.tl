@@ -24,6 +24,16 @@ var v2wd_ctr: u64;
 }
 
 // The region has a fixed size: 0 when size fits it, else 1.
+// The simulated device reads zeros where nothing was written: nothing to
+// pre-write (store/v2_wal_file.tl's v2wd_prewrite).
+@total fn v2wd_prewrite(n: u64) -> u64 {
+    return 0;
+}
+
+@total fn v2wd_prewritten() -> u64 {
+    return 0;
+}
+
 @total fn v2wd_grow(size: u64) -> u64 {
     if size > v2d_resv {
         return 1;

@@ -1520,6 +1520,20 @@ fn vd_kill(seed: u64, blocks: u64, pre: u64) -> u64 {
         put('F');
     }
     put(10);
+    // the ring pre-written at this open (a WAL without an id yet)
+    if v2wd_prewritten() > 0 {
+        put('p');
+        put('r');
+        put('e');
+        put('w');
+        put('r');
+        put('i');
+        put('t');
+        put('e');
+        put(' ');
+        put_num(v2wd_prewritten());
+        put(10);
+    }
     flush();
     b = got + 1;
     while b <= blocks fuel 100000 {
@@ -1629,6 +1643,9 @@ fn main() -> u64 {
     vd_mode = mode;
     if mode == 'K' {
         vd_wal = 1;
+        // the WAL pre-written at its first open, as the front's nodes run
+        // (TL_V2_PREWRITE=1): recovery must read the zeros as the log's end
+        v2w_prewrite = 1;
         mm_init();
         v2_config(bucket);
         vd_ma = arena_alloc(VD_NA * VD_AE);
