@@ -1048,7 +1048,7 @@ fn st_dirty_a(a: u64) -> u64 {
     if st_trk == 1 {
         st_bit_set(st_trk_a, (a - st_aslab) / ST_A_SIZE);
     }
-    if load64(a + ST_A_DIRTY) == 0 {
+    if load64(a + ST_A_DIRTY) == 0 && st_nojr == 0 {
         if st_dan == ST_D_CAP {
             exit(83);
         }
@@ -1070,7 +1070,7 @@ fn st_dirty_s(s: u64) -> u64 {
     if st_trk == 1 {
         st_bit_set(st_trk_s, (s - st_sslab) / ST_S_SIZE);
     }
-    if load64(s + ST_S_DIRTY) == 0 {
+    if load64(s + ST_S_DIRTY) == 0 && st_nojr == 0 {
         if st_dsn == ST_D_CAP {
             exit(83);
         }
