@@ -20,7 +20,7 @@ max dup_renames 0
 max dup_bodies 12
 max spec_only 8
 max spec_only_twins 6
-min proven_lines 22217
+min proven_lines 22228
 
 # ---- the storage scorecard (scripts/scorecard.sh --storage; docs/ARCHITECTURE.md,
 # "Storage scorecard") ----
