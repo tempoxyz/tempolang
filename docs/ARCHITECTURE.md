@@ -6466,6 +6466,15 @@ sealer process's (node/sealer2.tl), and after each attach the node prints
 "PS <block> <deferred> <sealer roots> <roots made here> <attached early>
 <dropped> <attaches that waited> <us waited> <finalized from a kept layer>
 <kept layers dropped> <re-keeps> <root-ahead rounds>" (running totals).
+"Attached early" counts roots attached before pp_st_attach asked for them
+(sd2p_settle): state_disk2.tl attaches a waiting layer first when it
+roots anything else, finalizes, or drops every kept layer. On the lone
+pipe_devnet validator (8 of 30) every one was a block executed a call
+ahead (pre=3) with a finalization between its deferral and its attach;
+the pre=3 blocks with none in between attached at pp_st_attach. The root
+is still the sealer's (sealer roots = deferred, none made on the node)
+and none of the 8 waited for it (the waits counter did not move), so it
+moves when the root is taken, not what it is.
 scripts/harness/pack.sh with PIPE_PROPOSE=1 builds it and marks the bundle
 (bin/PIPE): the front then runs it with TL_PIPE=1 unless TL_PIPE is set.
 tests/node/pipe_devnet runs it (VAL_ENV="TL_PIPE=1"): a lone validator and
