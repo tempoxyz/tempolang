@@ -125,6 +125,7 @@ var d3_mib: u64;
 var d3_envpath: [u8; 32] = "/proc/self/environ";
 var d3_key: [u8; 16] = "TL_V3_RT_MIB=";
 var d3_spk: [u8; 16] = "TL_SPLITVAL=";
+var d3_pwk: [u8; 16] = "TL_V2_PREWRITE=";
 var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
 var d3_envb: [u8; 131072];
 var d3_m_store: [u8; 48] = "\nstate_disk3: no store (the F line) opened\n";
@@ -1647,6 +1648,9 @@ const D3_SB_E_STORE = 13;
 // 13 when it does not open.
 fn sb_store_load(path: u64) -> u64 {
     d3_init();
+    // a fresh WAL pre-written (store/v2_wal.tl v2w_prewrite; the front sets
+    // TL_V2_PREWRITE=1 for v2 bundles)
+    v2w_prewrite = d3_env_num(bufaddr(d3_pwk), 15, 0, 0);
     if d3_open(path) != 0 {
         return D3_SB_E_STORE;
     }

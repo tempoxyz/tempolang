@@ -11,7 +11,10 @@
 #     datadir starts without a WAL (as an import leaves it), so the first
 #     open writes its WAL id from a fresh process; it is opened twice with
 #     no blocks before the kills (the superblock that names the WAL must
-#     name the meta chain too).
+#     name the meta chain too). Mode K pre-writes a fresh WAL's ring with
+#     zeros (v2w_prewrite, as the front's nodes run): the file must be the
+#     ring's size written once, at the first open only, and every replay
+#     after it must stop at the zeros.
 #  2. Mode D on a file: every root against mpt_mem, reads against the
 #     model, reopens that kill a merge in flight, and forked readers that
 #     check their stale view after two adoptions; SEEDS seeds at buckets 2
@@ -49,8 +52,14 @@ made=$("$T/v2k" K $SEED $BLOCKS 2 1 "$T/d/state.v2" 1 1 2>&1)
 # an open that adds the WAL and finalizes nothing, then another open: the
 # superblock that names the WAL must name the meta chain too
 for i in 1 2; do
-    o=$("$T/v2k" K $SEED 0 2 1 "$T/d/state.v2" 2>&1 | head -n 1)
+    out=$("$T/v2k" K $SEED 0 2 1 "$T/d/state.v2" 2>&1)
+    o=$(echo "$out" | head -n 1)
     [ "$o" = "open 0 ok" ] || { echo "v2_kill FAIL open $i without blocks: $o"; fail=1; }
+    # the first open writes the whole ring (two 2 MiB halves) with zeros,
+    # the second (the WAL has its id) nothing
+    pw=$(echo "$out" | sed -n 's/^prewrite //p')
+    if [ $i = 1 ]; then w=4194304; else w=; fi
+    [ "$pw" = "$w" ] || { echo "v2_kill FAIL open $i pre-wrote '$pw' (want '$w')"; fail=1; }
 done
 k=1
 while [ $k -le $KILLS ]; do

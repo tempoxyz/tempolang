@@ -134,6 +134,58 @@ fn v2wd_grow(size: u64) -> u64 {
     return 0;
 }
 
+// Bytes [0, n) of the WAL file written with zeros, then synced: a fresh
+// ring (store/v2_wal.tl v2w_prewrite). fallocate leaves unwritten extents,
+// and the first write into one costs a metadata journal commit at its
+// fdatasync (75 us appending against 17 us overwriting written blocks,
+// docs/engine/microbench.md); written once here, every record's sync is an
+// overwrite. Zeros are no record (a record's first word is V2W_MAGIC), as
+// the unwritten extents read before. 0, or 1 when a write failed.
+const V2WD_ZB = 65536;
+var v2wd_z: [u8; 65536];
+var v2wd_pre: u64;                 // bytes pre-written (stats)
+
+@total fn v2wd_chunk(left: u64) -> u64 {
+    if left > V2WD_ZB {
+        return V2WD_ZB;
+    }
+    return left;
+}
+
+// n zero bytes (at most V2WD_ZB).
+@span(return, n) fn v2wd_zeros(n: u64) -> u64 {
+    if n > V2WD_ZB {
+        exit(78);
+    }
+    return mpt_sl(bufaddr(v2wd_z), V2WD_ZB, 0, n);
+}
+
+fn v2wd_prewrite(n: u64) -> u64 {
+    if v2wd_isopen == 0 {
+        return 1;
+    }
+    let off = 0;
+    let t = 0;
+    while off < n && t < 268435456 fuel 268435456 {
+        t = t + 1;
+        let k = v2wd_chunk(n - off);
+        if v2wd_write(off, v2wd_zeros(k), k) != 0 {
+            return 1;
+        }
+        off = wadd(off, k);
+    }
+    if off < n {
+        return 1;
+    }
+    v2wd_pre = n;
+    return v2wd_sync();
+}
+
+@total fn v2wd_prewritten() -> u64 {
+    return v2wd_pre;
+}
+
+
 // --- the syncer --------------------------------------------------------------------
 // A process of its own, forked at the first v2wd_sync_send of the process
 // that opened the WAL, that fdatasyncs the WAL file on request, so the
