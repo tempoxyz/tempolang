@@ -43,6 +43,17 @@ var gd_virt: u64;        // 20, the virtual recipient of a blocked inbound (gd_h
 var gd_hasv: u64;
 var gd_recv: u64;        // 32, the receipt's receiver after resolve_recipient
 var gd_reason: u64;
+// The buffers above as global arrays (checked code names them through
+// bufaddr): gd_rc, gd_orig, gd_to, gd_rec, gd_virt, the TransferBlocked
+// topic, and store_blocked's event topics and data.
+var gd_rcb: [u8; 320];
+var gd_origb: [u8; 32];
+var gd_tob: [u8; 32];
+var gd_recb: [u8; 32];
+var gd_virtb: [u8; 32];
+var gd_tbb: [u8; 32];
+var gd_tpb: [u8; 128];
+var gd_db: [u8; 448];
 
 @once @total fn gd_init() -> u64 {
     if gd_inited == 1 {
@@ -50,13 +61,14 @@ var gd_reason: u64;
     }
     gd_inited = 1;
     gd_b = nd_alloc(1024);
-    gd_rc = nd_alloc(320);
-    gd_orig = nd_alloc(32);
-    gd_to = nd_alloc(32);
-    gd_rec = nd_alloc(32);
-    gd_virt = nd_alloc(32);
+    gd_rc = bufaddr(gd_rcb);
+    gd_orig = bufaddr(gd_origb);
+    gd_to = bufaddr(gd_tob);
+    gd_rec = bufaddr(gd_recb);
+    gd_virt = bufaddr(gd_virtb);
     gd_recv = nd_alloc(32);
-    gd_t_blocked = np_c32(0x361d86e46fd139dc, 0x3eac4148f16b5359, 0x7f0f8ddd9aba772a, 0xae0034bda5531b1c);
+    np_put32(bufaddr(gd_tbb), 0x361d86e46fd139dc, 0x3eac4148f16b5359, 0x7f0f8ddd9aba772a, 0xae0034bda5531b1c);
+    gd_t_blocked = bufaddr(gd_tbb);
     gd_t_claimed = np_c32(0xdfa88f3774430fdb, 0x1d282219332a6632, 0x36ccc8035ba8b9e0, 0xdf856b374a5db085);
     gd_t_burned = np_c32(0x61d14663748cd685, 0xc80a8434fc260ea4, 0xf4b27e213768b943, 0x75aa33b3985bf952);
     return 0;
@@ -68,22 +80,22 @@ var gd_reason: u64;
 
 // check_receive_policy blocked orig20 -> to20: its reason and recovery
 // authority (the generated op's view_out and admin_out ghosts).
-fn gd_block(orig20: u64, to20: u64) -> u64 {
+@total @span(orig20, 20, to20, 20) fn gd_block(orig20: u64, to20: u64) -> u64 {
     gd_init();
     gd_pend = 1;
-    hd_copy(gd_orig, orig20, 20);
-    hd_copy(gd_to, to20, 20);
+    hd_copy(bufaddr(gd_origb), orig20, 20);
+    hd_copy(bufaddr(gd_tob), to20, 20);
     gd_hasv = 0;
     if np_rv && to20 == np_rv_m {
         gd_hasv = 1;                 // the receipt names the virtual address
-        hd_copy(gd_virt, np_rv_v, 20);
+        hd_copy(bufaddr(gd_virtb), bufaddr(np_rvvb), 20);
     }
     gd_reason = tlg_tip403_registry_rd_view_out;
     let t = gd_bw(10);
     tlg_tip403_registry_get(t, tlg_tip403_registry_S_admin_out, t, t);
     let rb = gd_bw(11);
     w_to_be(rb, 0, t);
-    hd_copy(gd_rec, rb + 12, 20);
+    hd_copy(bufaddr(gd_recb), rb + 12, 20);
     return NP_OK;
 }
 
@@ -129,11 +141,21 @@ fn gd_abi_key(d: u64) -> u64 {
 // nonce and the receipt's balance; the receipt hashed here is its key
 // (gd_key_at serves it).
 fn gd_store(tok: u64, amount: u64, kind: u64, memo32: u64) -> u64 {
+    if memo32 != 0 {
+        return gd_store_m(tok, amount, kind, memo32);
+    }
+    return gd_store_m(tok, amount, kind, np_t20_z32());
+}
+
+// gd_store with a memo word always (no memo: the zero word, which leaves
+// the zeroed receipt's memo as it is).
+@span(tok, 20, memo32, 32) @pre(kind <= 1) fn gd_store_m(tok: u64, amount: u64, kind: u64, memo32: u64) -> u64 {
     gd_pend = 0;
     let k = gd_bw(0);
     let v = gd_bw(1);
     np_u64_32(k, 0);
-    let r = np_sload(np_a_guard, k, v);
+    let ga = np_agd_at();
+    let r = np_sload(ga, k, v);
     if r != NP_OK {
         return r;
     }
@@ -144,25 +166,27 @@ fn gd_store(tok: u64, amount: u64, kind: u64, memo32: u64) -> u64 {
     if nonce == 0xffffffffffffffff {
         return np_t20_ovf();
     }
-    let at = load64(np_env + BE_TIMESTAMP);
-    let rc = gd_rc;
+    let at = kc_now();
+    let reason = gd_reason;
+    if reason > 255 {
+        return np_uns(181);             // unreachable: a TIP-403 reason is a u8
+    }
+    let rc = bufaddr(gd_rcb);
     hd_zero(rc, 320);
     store8(rc + 31, 1);
     hd_copy(rc + 44, tok, 20);
-    hd_copy(rc + 76, gd_rec, 20);
-    hd_copy(rc + 108, gd_orig, 20);
+    hd_copy(rc + 76, bufaddr(gd_recb), 20);
+    hd_copy(rc + 108, bufaddr(gd_origb), 20);
     if gd_hasv {
-        hd_copy(rc + 140, gd_virt, 20);
+        hd_copy(rc + 140, bufaddr(gd_virtb), 20);
     } else {
-        hd_copy(rc + 140, gd_to, 20);
+        hd_copy(rc + 140, bufaddr(gd_tob), 20);
     }
     hd_put64be(rc + 184, at);
     hd_put64be(rc + 216, nonce);
-    store8(rc + 255, gd_reason);
+    store8(rc + 255, reason);
     store8(rc + 287, kind);
-    if memo32 != 0 {
-        hd_copy(rc + 288, memo32, 32);
-    }
+    hd_copy(rc + 288, memo32, 32);
     r = gd_hash();
     if r != NP_OK {
         return r;
@@ -175,19 +199,19 @@ fn gd_store(tok: u64, amount: u64, kind: u64, memo32: u64) -> u64 {
     }
     // TransferBlocked(token indexed, receiver indexed, blockedNonce indexed,
     // amount, receiptVersion, receipt)
-    let tp = gd_bw(4);
-    hd_copy(tp, gd_t_blocked, 32);
+    let tp = bufaddr(gd_tpb);
+    hd_copy(tp, bufaddr(gd_tbb), 32);
     hd_zero(tp + 32, 96);
     hd_copy(tp + 44, tok, 20);
-    hd_copy(tp + 76, gd_to, 20);
+    hd_copy(tp + 76, bufaddr(gd_tob), 20);
     hd_put64be(tp + 120, nonce);
-    let d = gd_b + 512;
+    let d = bufaddr(gd_db);
     hd_copy(d, av, 32);
     np_u64_32(d + 32, 1);
     np_u64_32(d + 64, 96);
     np_u64_32(d + 96, 320);
     hd_copy(d + 128, rc, 320);
-    return np_emit(np_a_guard, 4, tp, d, 448);
+    return np_emit(ga, 4, tp, d, 448);
 }
 
 // ClaimReceiptV1::try_from(bytes at np_dp/np_dn) into gd_rc: InvalidReceipt
@@ -330,7 +354,7 @@ fn gd_burn_key(d: u64) -> u64 {
 // recovery authority its original recipient.
 @total fn gd_owner() -> u64 {
     if gd_mode == 0 {
-        return gd_rc + 108;
+        return bufaddr(gd_rcb) + 108;
     }
     return gd_recv + 12;
 }
@@ -494,7 +518,7 @@ fn gd_dst_in(k0: u64) -> u64 {
 // Whether claim pays its receipt's recipient back by its own policy (a
 // recovery to the receiver itself) rather than as a transfer.
 @total fn gd_reroute() -> u64 {
-    return gd_mode != 0 && hd_eq(gd_to + 12, gd_recv + 12, 20);
+    return gd_mode != 0 && hd_eq(bufaddr(gd_tob) + 12, gd_recv + 12, 20);
 }
 
 // release_forbidden[to]: a transfer from the policy subject (the
@@ -568,9 +592,9 @@ fn gd_limit_in(k0: u64) -> u64 {
 // The receipt's recovery authority (its originator in originator mode).
 @total fn gd_authority() -> u64 {
     if gd_mode == 0 {
-        return gd_rc + 108;
+        return bufaddr(gd_rcb) + 108;
     }
-    return gd_rc + 76;
+    return bufaddr(gd_rcb) + 76;
 }
 
 // After a claim (node emit), sender at a: the escrow's move to the resolved
