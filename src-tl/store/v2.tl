@@ -2968,17 +2968,30 @@ fn v2_sk8(kind: u64, s: u64) -> u64 {
             e = e + 1;
             it3 = it3 + 1;
         }
-        let na = v2_read_leaves(x, owner, v2_lo8(b, d), v2_hi8(b, d), 0);
-        let nc = 0;
-        if kind == 0 {
-            nc = v2_slots_lr(s, e, 0);
+        // a given-roots merge takes r3's record of the bucket (store/v2_root.tl
+        // v2f_get), or rebuilds it and checks the record (v2f_chk)
+        let fe = v2f_get(t, d, b);
+        if fe != V2_NONE && v2f_chk == 0 {
+            v2f_install(t, d, b, fe);
         } else {
-            nc = v2_accts_lr(s, e);
+            let na = v2_read_leaves(x, owner, v2_lo8(b, d), v2_hi8(b, d), 0);
+            let nc = 0;
+            if kind == 0 {
+                nc = v2_slots_lr(s, e, 0);
+            } else {
+                nc = v2_accts_lr(s, e);
+            }
+            let nb = v2_merge(na, nc);
+            let bs = v2_bs(0);
+            v2_build(66, 1, 0, nb, d, bs);
+            if fe != V2_NONE {
+                v2f_check(fe, bs);
+                if v2_s_kind(bs) == V2_LEAF {
+                    v2f_checkv(fe, v2_vp(pf_r64(bs, V2_SE, 72)));
+                }
+            }
+            v2_lv_put(t, d, b, bs);
         }
-        let nb = v2_merge(na, nc);
-        let bs = v2_bs(0);
-        v2_build(66, 1, 0, nb, d, bs);
-        v2_lv_put(t, d, b, bs);
         v2_db_set(nd, b);
         nd = nd + 1;
         s = e;
@@ -3201,6 +3214,8 @@ var v2_bkt_p: u64;
         }
         i = j;
     }
+    // storage roots under r3's bucket records (store/v2_root.tl)
+    v2f_sroots();
     // the account trie
     let t0 = v2_trp(0);
     let d = v2_tr_d(t0);

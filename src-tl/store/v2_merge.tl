@@ -64,6 +64,9 @@ fn v2m_plan() -> Planned {
                 v2m_rc = 9;
                 return 0;
             }
+            if v2f_use == 1 {
+                v2f_note(mpt_sl(e, V2L_AE, 0, PF_AR));
+            }
             a = a + 1;
         }
         let ns = v2l_ns(l);
@@ -1136,6 +1139,8 @@ fn v2g_export() -> u64 {
     pf_w64(hd, V2G_HDR, 24, wadd(v2_gen, 1));
     pf_w64(hd, V2G_HDR, 32, v2_blk);
     rlp_copy_from(hd, V2G_HDR, 40, bufaddr(v2_root_c), 32, 0, 32);
+    pf_w64(hd, V2G_HDR, 72, v2f_mi);
+    pf_w64(hd, V2G_HDR, 80, v2f_mc);
     pf_w64(hd, V2G_HDR, 0, V2G_MAGIC);
     v2g_exports = wadd(v2g_exports, 1);
     return o;
@@ -1220,7 +1225,11 @@ fn v2m_merge_g(child: u64) -> u64 {
     if v2l_fcount() == 0 {
         return 0;
     }
+    v2g_flat_begin();
+    let fb = v2f_fb;
     let p = v2m_plan();
+    v2f_use = 0;
+    v2f_chk = 0;
     if p == 0 {
         v2_abort();
         v2l_off = 0;
@@ -1271,6 +1280,10 @@ fn v2m_merge_g(child: u64) -> u64 {
         return 2;
     }
     let rc = v2m_done(f);
+    if rc == 0 && child == 0 && v2f_n != 0 {
+        // in-line: every finalized layer merged, so no record is needed
+        v2f_keep_after(fb);
+    }
     if rc == 0 && child == 1 && v2g_mk_export(nt0) != 0 {
         // the adoption could not tell the tries made: the child fails, so
         // the node halts and its reopen loads the superblock whole
@@ -1295,6 +1308,11 @@ fn v2g_adopt() -> u64 {
         }
     }
     pf_w64(v2g_xb, V2G_XB, 0, 0);
+    // the merger's bucket records counted here; records of the blocks it
+    // merged are needed no more
+    v2f_inst = wadd(v2f_inst, pf_r64(v2g_xb, V2G_XB, 72));
+    v2f_cmps = wadd(v2f_cmps, pf_r64(v2g_xb, V2G_XB, 80));
+    v2f_keep_after(pf_r64(v2g_xb, V2G_XB, 32));
     // the storage tries the child dropped (owners its batch wiped:
     // v2m_merge_g): this process made none since the fork, so a live one
     // the adopted superblock does not name is one of them
@@ -1458,6 +1476,120 @@ fn v2g_depth_ok() -> u64 {
         return 0;
     }
     return 1;
+}
+
+
+
+// --- bucket records (store/v2_root.tl's v2f_ section) ---------------------------
+// r3's per-bucket summaries of a finalized block (V2F_RE records): taken
+// here before the block's finalization, kept by it, installed by the
+// merges in place of rebuilding the buckets from their leaves (see
+// v2_root.tl). v2g_selfcheck 1 (every test driver) rebuilds and checks
+// at every merge; else every TL_V2_RECHECK-th (default 16).
+var v2g_selfcheck: u64;
+
+// Block's records (n bytes of V2F_RE-byte records at buf), for its next
+// finalization (v2_finalize_given, or v2_finalize_kept of that block),
+// called right before it; they replace any records an earlier call left
+// pending. A record whose owner has no trie, or whose D is not its trie's
+// depth, is dropped (counted: v2f_stat 3). 0, or 9 (n not a whole number
+// of records, more than V2F_PCAP of them, or a record out of range:
+// nothing pending), 12 (not open).
+@span(buf, n) fn v2g_buckets(block: u64, buf: u64, n: u64) -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    v2f_init();
+    v2f_np = 0;
+    v2f_pblk = block;
+    let k = n / V2F_RE;
+    if n % V2F_RE != 0 || k > V2F_PCAP {
+        return 9;
+    }
+    let i = 0;
+    while i < k && i < V2F_PCAP fuel V2F_PCAP {
+        let rc = v2f_take(block, mpt_sl(buf, n, i * V2F_RE, V2F_RE));
+        if rc == 2 {
+            v2f_np = 0;
+            return 9;
+        }
+        i = i + 1;
+    }
+    if v2f_canary == 1 {
+        // canary: the records count before their block is final
+        v2f_flush(block);
+    }
+    return 0;
+}
+
+// The map's record of every bucket the newest finalized layer (block's)
+// touched dropped, then block's pending records kept: a bucket's record is
+// the newest finalized block's that touched it, or there is none.
+fn v2g_bk_final(block: u64) -> u64 {
+    let nf = v2l_fcount();
+    if v2f_n != 0 && nf > 0 {
+        let l = nf - 1;
+        let d0 = v2_tr_d(v2_trp(0));
+        if d0 >= 1 && d0 <= V2_DMAX {
+            let na = v2l_na(l);
+            let a = 0;
+            while a < na && a < V2_SACAP fuel V2_SACAP {
+                v2f_kill(v2_k8(mpt_sl(v2l_ae(l, a), V2L_AE, 0, 8)) >> (64 - 4 * d0));
+                a = a + 1;
+            }
+        }
+        let ns = v2l_ns(l);
+        let s = 0;
+        let t = V2_NONE;
+        let sh = 64;
+        let own = bufaddr(v2m_own);
+        v2_zero32(own);
+        while s < ns && s < V2_SSCAP fuel V2_SSCAP {
+            let r = v2l_se(l, s);
+            if s == 0 || v2_eq32(r, own) == 0 {
+                v2_cp32(own, mpt_sl(r, V2_SSE, 0, 32));
+                t = v2_trie_find(own);
+                sh = 64;
+                if t != V2_NONE && t < V2_TCAP {
+                    let d = v2_tr_d(v2_trp(t));
+                    if d >= 1 && d <= V2_DMAX {
+                        sh = 64 - 4 * d;
+                    }
+                }
+            }
+            if sh < 64 && t < V2_TCAP {
+                v2f_kill((t << 24) | (v2_k8(mpt_sl(r, V2_SSE, 32, 8)) >> sh));
+            }
+            s = s + 1;
+        }
+    }
+    v2f_flush(block);
+    return 0;
+}
+
+// A given-roots merge's root takes the records of its blocks (its newest:
+// the newest finalized layer's), checking them by rebuilding every dirty
+// bucket when it is a self-check merge.
+fn v2g_flat_begin() -> u64 {
+    v2f_use = 0;
+    v2f_chk = 0;
+    v2f_mi = 0;
+    v2f_mc = 0;
+    let nf = v2l_fcount();
+    if nf == 0 {
+        return 0;
+    }
+    v2f_fb = v2l_block(nf - 1);
+    if v2f_n == 0 {
+        return 0;
+    }
+    v2f_use = 1;
+    v2f_merge_start();
+    let every = v2f_recheck();
+    if v2g_selfcheck == 1 || every <= 1 || wadd(v2_gen, 1) % every == 0 {
+        v2f_chk = 1;
+    }
+    return 0;
 }
 
 

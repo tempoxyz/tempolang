@@ -170,7 +170,10 @@ off; that is what this section's given roots and kept layers remove.)
   (the superblock's block M) and the layers M+1.. carry no summary changes. Each merge roots its layers over
   the pages itself and halts (V2_HALT + 23, exit 116) unless that is the newest finalized block's given root;
   a forked merge exports the summaries its root changed and the node takes them at the adoption
-  (`v2g_export`, `v2g_adopt`): the root check of given roots, off the validator thread. Tries are not made or
+  (`v2g_export`, `v2g_adopt`): the root check of given roots, off the validator thread. With r3's bucket
+  records (`v2g_buckets` before each finalization, docs/engine/r3.md "Flat merges") a merge installs each dirty
+  bucket's record instead of rebuilding it from its leaves; every TL_V2_RECHECK-th merge (16) re-roots fully and
+  compares (exit 119 on a mismatch). The node does not pass them yet (W1). Tries are not made or
   deepened for given blocks (correct; slower merges for tries that grow). Tests: tests/store/v2_dst.sh modes
   G, H, I and tests/store/v2_kill.sh's given section (canaries 41-44), tests/store/v2g.sh (section 8).
 - **Kept layers with r3** (`d3s_keep`). A sealed slot whose root came from r3's last close, taken at that slot,

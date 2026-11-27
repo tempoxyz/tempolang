@@ -707,6 +707,9 @@ fn g_reopen() -> u64 {
 }
 
 fn main() -> u64 {
+    // every given-roots merge checks the bucket records it would take
+    // (store/v2_root.tl's self-check)
+    v2g_selfcheck = 1;
     let seed = g_arg(1, 1);
     let base = g_arg(2, 10);
     let blocks = g_arg(3, 60);

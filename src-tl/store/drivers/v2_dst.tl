@@ -104,7 +104,15 @@
 //     wants and the account trie split once it outgrows 2 buckets: 91),
 //     47 the adoption keeps the node's trie of an owner the merge wiped and
 //     made again at the same depth (its stale summaries: the next merge's
-//     root differs, exit 116).
+//     root differs, exit 116). Every given block also hands v2 the model's
+//     bucket records (vd_flat: store/v2_merge.tl v2g_buckets), an aborted
+//     block's too; the merges self-check them (v2g_selfcheck 1) unless
+//     argument 16 is 1 (installed unchecked; run with TL_V2_RECHECK=9999).
+//     Canaries 48 (NODE hashes wrong: exit 116 with argument 16), 49
+//     (counts wrong: the self-check's exit 119), 50 (store/v2_root.tl
+//     v2f_canary 1: records count before their block is final and past
+//     the merge's newest block, exit 116) and 51 (v2f_canary 2: a record
+//     of another depth kept, exit 116).
 // The last line: "v2_dst mode=M seed= blocks= roots= reads= crashes=
 // detected= fail=", exit status 0 when fail=0.
 
@@ -354,6 +362,7 @@ fn vd_exists(a: u64) -> u64 {
 }
 
 fn vd_put_acct(a: u64) -> u64 {
+    vd_touch(a, VD_NS);
     let m = vd_acc(a);
     store64(m, 1);
     store64(m + 8, vd_below(1000));
@@ -379,6 +388,7 @@ fn vd_put_acct(a: u64) -> u64 {
 }
 
 fn vd_put_slot(a: u64, s: u64) -> u64 {
+    vd_touch(a, s);
     let v = vd_slot(a, s);
     if vd_below(4) == 0 {
         vd_rand32(v, 32);
@@ -401,6 +411,7 @@ fn vd_put_slot(a: u64, s: u64) -> u64 {
 }
 
 fn vd_del(a: u64) -> u64 {
+    vd_touch(a, VD_NS);
     let m = vd_acc(a);
     store64(m, 0);
     let s = 0;
@@ -610,6 +621,7 @@ fn vd_block() -> u64 {
 }
 
 fn vd_block1() -> u64 {
+    vd_untouch();
     let ops = 1 + vd_below(40);
     let k = 0;
     while k < ops fuel 1000 {
@@ -957,8 +969,276 @@ fn vd_commit_given(b: u64) -> u64 {
             a = a + 1;
         }
     }
+    vd_flat(b);
     return v2_finalize_given(b, g, vd_srs, 72 * n);
 }
+
+// --- bucket records (store/v2_root.tl v2f_, store/v2_merge.tl v2g_buckets) ---
+// Modes G, H, I: before each finalization the driver hands v2 the
+// model's record of every bucket the block touched (r3's records,
+// V2F_RE): for the account trie when it has D >= 1, and for each owner
+// with a trie of D >= 1, each bucket its touched slots fall in, the
+// model's summary of the bucket's leaves at that depth (EMPTY, LEAF, or
+// NODE with lcp the common prefix of its smallest and largest key and the
+// hash store/mpt_mem.tl's root of the keys' suffixes from lcp, the
+// branch's), plus a decoy at the next depth per owner, which v2 must drop
+// (its trie is at another depth; canary 51 takes it). An aborted block's
+// records are handed too, which v2 must never keep (canary 50).
+const VD_BKCAP = 16384;
+var vd_tch: u64;                // VD_NA * (VD_NS + 1): the block touched account a (a * 401) or its slot s (a * 401 + 1 + s)
+var vd_bk: u64;                 // VD_BKCAP * 296: the block's records
+@capacity(VD_BKCAP, drop) var vd_nbk: u64;
+var vd_fv: u64;                 // 4096: a value
+var vd_lst: u64;                // 512 u64: a bucket's leaves, sorted
+var vd_ub: u64;                 // 512 u64: a trie's touched buckets
+var vd_fast: u64;               // argument 16: 1 the merges take the records unchecked (v2g_selfcheck 0)
+var vd_fcan: u64;               // canary 48: NODE hashes wrong, 49: counts wrong
+var vd_fwords: [u8; 80] = "v2_dst flat installs=| checks=| taken=| dropped=| full=|";
+
+fn vd_touch(a: u64, s: u64) -> u64 {
+    if vd_tch == 0 {
+        return 0;
+    }
+    store8(vd_tch + a * (VD_NS + 1), 1);
+    if s < VD_NS {
+        store8(vd_tch + a * (VD_NS + 1) + 1 + s, 1);
+    }
+    return 0;
+}
+
+fn vd_untouch() -> u64 {
+    if vd_tch == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < VD_NA * (VD_NS + 1) fuel 1000000 {
+        store8(vd_tch + i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Account a's leaf value (its RLP) into out (4096 bytes): its length.
+fn vd_aval(a: u64, out: u64) -> u64 {
+    let m2 = vd_acc(a);
+    let pay = out + 1024;
+    let o = rlp_put_u64_s(pay, 400, 0, load64(m2 + 8));
+    o = o + rlp_put_uint_be_s(pay, 400, o, m2 + 16, 32);
+    store8(pay + o, 0xa0);
+    vd_cp(pay + o + 1, m2 + 112, 32);
+    o = o + 33;
+    store8(pay + o, 0xa0);
+    vd_cp(pay + o + 1, m2 + 48, 32);
+    o = o + 33;
+    if vd_z(m2 + 80, 32) == 0 {
+        store8(pay + o, 0xa1);
+        store8(pay + o + 1, 0);
+        vd_cp(pay + o + 2, m2 + 80, 32);
+        o = o + 34;
+    }
+    return mpt_wrap_s(out, 1024, 0, pay, o);
+}
+
+fn vd_fkey(kind: u64, i: u64) -> u64 {
+    if kind == 0 {
+        return vd_haddr + 32 * i;
+    }
+    return vd_hraw + 32 * i;
+}
+
+// Leaf i's value (kind 0 account i, 1 owner a's slot i) into vd_fv.
+fn vd_fval(kind: u64, a: u64, i: u64) -> u64 {
+    if kind == 0 {
+        return vd_aval(i, vd_fv);
+    }
+    return rlp_put_uint_be_s(vd_fv, 4096, 0, vd_slot(a, i), 32);
+}
+
+// The model's record of bucket b at depth d (kind 0 the account trie, 1
+// owner a's storage trie) at r (296 bytes).
+fn vd_bsum(kind: u64, a: u64, d: u64, b: u64, r: u64) -> u64 {
+    let z = 0;
+    while z < 296 fuel 296 {
+        store8(r + z, 0);
+        z = z + 1;
+    }
+    store64(r, kind);
+    store64(r + 8, d);
+    store64(r + 16, b);
+    if kind == 1 {
+        vd_cp(r + 24, vd_haddr + 32 * a, 32);
+    }
+    let sh = 64 - 4 * d;
+    let lim = VD_NA;
+    if kind == 1 {
+        lim = VD_NS;
+    }
+    let n = 0;
+    let i = 0;
+    while i < lim fuel 400 {
+        let mem = 0;
+        if kind == 0 {
+            mem = vd_exists(i);
+        } else if vd_z(vd_slot(a, i), 32) == 0 {
+            mem = 1;
+        }
+        if mem == 1 && (v2_k8(vd_fkey(kind, i)) >> sh) == b {
+            let j = n;
+            while j > 0 && pf_cmp(vd_fkey(kind, load64(vd_lst + 8 * (j - 1))), vd_fkey(kind, i)) == 2 fuel 512 {
+                store64(vd_lst + 8 * j, load64(vd_lst + 8 * (j - 1)));
+                j = j - 1;
+            }
+            store64(vd_lst + 8 * j, i);
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    let s = r + 56;
+    if n == 0 {
+        return 0;
+    }
+    let i0 = load64(vd_lst);
+    if n == 1 {
+        vd_cp(s + 32, vd_fkey(kind, i0), 32);
+        store8(s + 64, 1);
+        store8(s + 65, 64);
+        store8(s + 66, 1);
+        store8(s + 68, 1);
+        let vl = vd_fval(kind, a, i0);
+        store64(r + 136, vl);
+        vd_cp(r + 144, vd_fv, vl);
+        return 0;
+    }
+    let lcp = pf_lcpn(vd_fkey(kind, i0), vd_fkey(kind, load64(vd_lst + 8 * (n - 1))));
+    mm_reset();
+    let q = 0;
+    while q < n fuel 512 {
+        let li = load64(vd_lst + 8 * q);
+        let vl2 = vd_fval(kind, a, li);
+        let nib = vd_nibs(vd_fkey(kind, li));
+        mm_put(nib + lcp, 64 - lcp, vd_fv, vl2);
+        q = q + 1;
+    }
+    mm_root(s);
+    vd_cp(s + 32, vd_fkey(kind, i0), 32);
+    store8(s + 64, 2);
+    store8(s + 65, lcp);
+    store8(s + 66, 1);
+    pf_w32(s, 80, 68, n);
+    return 0;
+}
+
+// Bucket b into the trie's touched list (vd_ub, nu of them): the new count.
+fn vd_uadd(nu: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < nu fuel 512 {
+        if load64(vd_ub + 8 * i) == b {
+            return nu;
+        }
+        i = i + 1;
+    }
+    if nu >= 512 {
+        return nu;
+    }
+    store64(vd_ub + 8 * nu, b);
+    return nu + 1;
+}
+
+fn vd_rec() -> u64 {
+    if vd_nbk >= VD_BKCAP {
+        vd_ok(0, 93);
+        return vd_bk;
+    }
+    let r = vd_bk + 296 * vd_nbk;
+    vd_nbk = vd_nbk + 1;
+    return r;
+}
+
+// Block blk's records handed to v2 (v2g_buckets), from the model's state
+// (its storage roots as vd_ref_root left them).
+fn vd_flat(blk: u64) -> u64 {
+    vd_nbk = 0;
+    let d0 = v2_tr_d(v2_trp(0));
+    if d0 >= 1 {
+        let nu = 0;
+        let a = 0;
+        while a < VD_NA fuel VD_NA {
+            if load8(vd_tch + a * (VD_NS + 1)) == 1 {
+                nu = vd_uadd(nu, v2_k8(vd_haddr + 32 * a) >> (64 - 4 * d0));
+            }
+            a = a + 1;
+        }
+        let k = 0;
+        while k < nu fuel 512 {
+            vd_bsum(0, 0, d0, load64(vd_ub + 8 * k), vd_rec());
+            k = k + 1;
+        }
+    }
+    let a2 = 0;
+    while a2 < VD_NA fuel VD_NA {
+        let t = v2_trie_find(vd_haddr + 32 * a2);
+        let d = 0;
+        if t != V2_NONE {
+            d = v2_tr_d(v2_trp(t));
+        }
+        if d >= 1 {
+            let nu2 = 0;
+            let s = 0;
+            while s < VD_NS fuel VD_NS {
+                if load8(vd_tch + a2 * (VD_NS + 1) + 1 + s) == 1 {
+                    nu2 = vd_uadd(nu2, v2_k8(vd_hraw + 32 * s) >> (64 - 4 * d));
+                }
+                s = s + 1;
+            }
+            let k2 = 0;
+            while k2 < nu2 fuel 512 {
+                vd_bsum(1, a2, d, load64(vd_ub + 8 * k2), vd_rec());
+                k2 = k2 + 1;
+            }
+            if nu2 > 0 && d < 6 {
+                // a decoy: the same index at the next depth (dropped)
+                vd_bsum(1, a2, d + 1, load64(vd_ub), vd_rec());
+            }
+        }
+        a2 = a2 + 1;
+    }
+    if vd_fcan != 0 {
+        let i = 0;
+        while i < vd_nbk fuel VD_BKCAP {
+            let r = vd_bk + 296 * i;
+            let kind = load8(r + 120);
+            if vd_fcan == 1 && kind == 2 {
+                store8(r + 56, load8(r + 56) ^ 1);
+            }
+            if vd_fcan == 2 && kind != 0 {
+                store8(r + 124, load8(r + 124) + 1);
+            }
+            i = i + 1;
+        }
+    }
+    vd_ok(v2g_buckets(blk, vd_bk, 296 * vd_nbk) == 0, 92);
+    return 0;
+}
+
+fn vd_fstats() -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 5 fuel 5 {
+        let it = 0;
+        while it < 80 && w < 80 && vd_fwords[w] != '|' fuel 80 {
+            put(vd_fwords[w]);
+            w = w + 1;
+            it = it + 1;
+        }
+        w = w + 1;
+        put_num(v2f_stat(i));
+        i = i + 1;
+    }
+    put(10);
+    flush();
+    return 0;
+}
+
 
 @total fn vd_mix(h: u64, w: u64) -> u64 {
     let x = wmul(h ^ w, 0x9E3779B97F4A7C15);
@@ -1722,6 +2002,14 @@ fn main() -> u64 {
         v2g_canary = 6;          // store/v2_merge.tl: the adoption loads no trie the merge made (file runs)
     } else if can == 47 {
         v2g_canary = 7;          // store/v2_merge.tl: the adoption keeps a trie the merge made again at its depth (file runs)
+    } else if can == 48 {
+        vd_fcan = 1;             // the records' NODE hashes wrong: the merge's root check (exit 116, with argument 16)
+    } else if can == 49 {
+        vd_fcan = 2;             // the records' counts wrong: the self-check (exit 119)
+    } else if can == 50 {
+        v2f_canary = 1;          // store/v2_root.tl: records count before their block is final, whatever the merge's newest block (exit 116, with argument 16)
+    } else if can == 51 {
+        v2f_canary = 2;          // store/v2_root.tl: a record of another depth kept and installed (exit 116, with argument 16)
     } else if can == 44 {
         vd_gsrbad = 1;           // a quarter of the storage roots passed wrong: the layer's account reads must catch them
     } else if can == 40 {
@@ -1740,6 +2028,11 @@ fn main() -> u64 {
     vd_orc = vd_arg(11, 0);
     v2r_test_kill(vd_arg(12, 0));
     vd_ahead = vd_arg(15, 0);
+    // every merge rebuilds each bucket it takes a record for and checks
+    // the record (store/v2_root.tl's self-check), unless argument 16 is 1
+    vd_fast = vd_arg(16, 0);
+    v2g_selfcheck = 1 - (vd_fast & 1);
+    let mevery = vd_arg(13, 0);
     if vd_ahead == 1 {
         v2r_ah_config(1);
     }
@@ -1838,8 +2131,8 @@ fn main() -> u64 {
         mode = mode + 32;
         v2wd_reserve(8388608);
         v2w_config(1 + seed % 7, 65536 + (seed % 3) * 262144, 0);
-        if vd_arg(13, 0) != 0 {
-            v2w_config(vd_arg(13, 0), 1073741824, 0);
+        if mevery != 0 {
+            v2w_config(mevery, 1073741824, 0);
         }
         if file == 0 {
             vd_path[0] = 0;
@@ -1860,6 +2153,11 @@ fn main() -> u64 {
     vd_codes = arena_alloc(64 * 296);
     vd_ccodes = arena_alloc(64 * 296);
     vd_srs = arena_alloc(VD_NA * 72);
+    vd_tch = arena_alloc(VD_NA * (VD_NS + 1));
+    vd_bk = arena_alloc(VD_BKCAP * 296);
+    vd_fv = arena_alloc(4096);
+    vd_lst = arena_alloc(4096);
+    vd_ub = arena_alloc(4096);
     let i = 0;
     while i < VD_NA fuel VD_NA {
         vd_rand32(vd_addr + 32 * i, 12);
@@ -1914,9 +2212,23 @@ fn main() -> u64 {
             // an aborted block: the model goes back
             if vd_given == 0 {
                 v2_root_pending(root);
+            } else {
+                // its records handed, as r3 would before a finalization
+                // that never comes: v2 must not keep them (canary 50)
+                vd_ref_root(want);
+                vd_flat(b);
             }
             v2_abort();
             vd_restore();
+            if v2f_canary == 1 && vd_below(4) == 0 {
+                // a close merges the finalized layers with the aborted
+                // block's records handed (canary 50: taken, past the
+                // merge's newest block; only then, so every other run
+                // keeps its random sequence)
+                vd_reader_reap(1, 1);
+                vd_ok(v2w_close() == 0, 94);
+                vd_ok(vd_open() == 0, 95);
+            }
             vd_block();
         }
         let prc = 0;
@@ -2052,6 +2364,7 @@ fn main() -> u64 {
         vd_mstats();
         if vd_given != 0 {
             vd_gstats();
+            vd_fstats();
         }
     } else {
         v2_close();

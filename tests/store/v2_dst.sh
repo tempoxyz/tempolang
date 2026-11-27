@@ -42,7 +42,20 @@
 # must catch them, the driver's own root check off), 44 (a quarter of the
 # storage roots passed wrong) and 45 (the merges make and deepen no trie:
 # after every finalization each live trie must be at its count's depth)
-# run in mode G.
+# run in mode G. Every given mode also hands v2, before each finalization,
+# the model's record of every bucket the block touched (r3's per-bucket
+# summaries: store/v2_merge.tl v2g_buckets, store/v2_root.tl's v2f_
+# section), an aborted block's records too and a decoy at another depth
+# per owner: the runs above self-check (every merge rebuilds each bucket
+# it has a record for and compares, store/v2_merge.tl v2g_selfcheck), and
+# the fast-path runs below install the records unchecked
+# (TL_V2_RECHECK=9999, argument 16), over the batched roots and v2.tl's
+# serial ones, and must still meet every merge's given root and every
+# root and read check. Canaries 48 (the records' NODE hashes wrong: the
+# merge's root check, exit 116), 49 (their counts wrong: the self-check,
+# exit 119), 50 (records count before their block is final and past the
+# merge's newest block: exit 116) and 51 (a record of another depth kept
+# and installed: exit 116) run in mode G.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -107,6 +120,36 @@ for m in G H I; do
     done
 done
 echo "v2_dst given-root merge-cadence runs=$gk"
+# bucket records: self-checked over v2.tl's serial roots, then the fast
+# path (records installed unchecked) over both root paths; installs and
+# checks must both happen
+fr=0
+fin=0
+fch=0
+for m in G H I; do
+    for ref in 0 1; do
+        for fast in 0 1; do
+            [ $fast = 0 ] && [ $ref = 0 ] && continue
+            s=1
+            while [ $s -le $SEEDS ]; do
+                for b in 2 4; do
+                    out=$(run env TL_V2_RECHECK=9999 "$T/v2_dst" $m $s $BLOCKS $b $((s % 2)) 0 1 0 $ref 0 0 0 0 0 0 $fast 2>&1); rc=$?
+                    last=$(echo "$out" | tail -n 1)
+                    fr=$((fr + 1))
+                    fin=$((fin + $(echo "$out" | sed -n 's/^v2_dst flat installs=\([0-9]*\).*/\1/p' | tail -n 1)))
+                    fch=$((fch + $(echo "$out" | sed -n 's/^v2_dst flat .* checks=\([0-9]*\).*/\1/p' | tail -n 1)))
+                    case "$last" in
+                        *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL records $m seed $s bucket $b serial $ref fast $fast rc=$rc: $last"; fail=1; } ;;
+                        *) echo "v2_dst FAIL records $m seed $s bucket $b serial $ref fast $fast rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+                    esac
+                done
+                s=$((s + 1))
+            done
+        done
+    done
+done
+echo "v2_dst bucket-record runs=$fr installed=$fin checked=$fch"
+[ "$fin" -gt 0 ] && [ "$fch" -gt 0 ] || { echo "v2_dst FAIL bucket records: none installed or none checked"; fail=1; }
 # A rotating block of seeds past the fixed ones, different for every commit
 # (from HEAD's hash; TL_V2DST_BASE=n repeats a run), so a bug only some
 # seed reaches cannot sit unseen behind seeds 1..SEEDS (the seed-6 union
@@ -188,6 +231,23 @@ for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 44 45; do
         s=$((s + 1))
     done
     if [ $caught = 0 ]; then echo "v2_dst canary $c NOT caught in 40 seeds"; fail=1; else echo "v2_dst canary $c caught (seed $caught)"; fi
+done
+# 48-51: bucket records (48, 50, 51 on the fast path; 49 self-checked);
+# each must fail with its exit code
+for c in 48 49 50 51; do
+    f=1
+    want=116
+    if [ $c = 49 ]; then f=0; want=119; fi
+    s=1; caught=0; code=0
+    while [ $s -le 40 ] && [ $caught = 0 ]; do
+        out=$(run env TL_V2_RECHECK=9999 "$T/v2_dst" G $s 120 2 0 $c 1 0 0 0 0 0 0 0 0 $f 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        case "$last" in *" fail=0") [ $rc -eq 0 ] || { caught=$s; code=$rc; } ;; *) caught=$s; code=$rc ;; esac
+        s=$((s + 1))
+    done
+    if [ $caught = 0 ]; then echo "v2_dst canary $c NOT caught in 40 seeds"; fail=1
+    elif [ $code != $want ]; then echo "v2_dst canary $c caught (seed $caught) with exit $code, not $want"; fail=1
+    else echo "v2_dst canary $c caught (seed $caught, exit $code)"; fi
 done
 [ $fail -eq 0 ] && echo "v2_dst PASS"
 exit $fail

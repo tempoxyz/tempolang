@@ -902,6 +902,7 @@ fn v2b_apply_given(f: WalSync) -> WalApplied {
     }
     v2l_promote();
     v2_undo_on = 0;
+    v2g_bk_final(v2w_block);
     v2g_drop_wiped();
     v2_blk = v2w_block;
     v2_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
@@ -992,6 +993,7 @@ fn v2_given_settle() -> u64 {
     }
     v2g_init();
     v2g_on = 1;
+    v2f_clear();
     let rc = v2m_poll(1);
     if rc != 0 {
         return rc;
@@ -1563,6 +1565,7 @@ fn v2w_recover() -> u64 {
     v2e_init();
     v2k_init();
     v2g_on = 0;
+    v2f_clear();
     if v2_wal_id == 0 {
         // a datadir without a WAL yet: with v2w_prewrite, both halves of
         // the ring written with zeros first (zeros are no record: recovery
@@ -2425,6 +2428,9 @@ fn v2_finalize_kept(block: u64) -> u64 {
     let s = v2b_promote_fly(f);
     if s == 0 {
         return 2;
+    }
+    if v2g_on == 1 {
+        v2g_bk_final(block);
     }
     let rc = v2m_after();
     let ap = v2b_land(s);

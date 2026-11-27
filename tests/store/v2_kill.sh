@@ -41,6 +41,11 @@
 #     adoption skips the import), 45 (no merge makes or deepens a trie), 46
 #     (the adoption loads none) and 47 (it keeps the node's trie of an owner
 #     the merge made again at the same depth) must fail.
+#  6. Bucket records on a file (store/v2_merge.tl v2g_buckets): the runs
+#     of 5 self-check every forked merge's records against its rebuild;
+#     G and H again with the records installed unchecked
+#     (TL_V2_RECHECK=9999, argument 16); canaries 48-51 (as
+#     tests/store/v2_dst.sh's) must fail with their exit codes.
 # Usage: sh tests/store/v2_kill.sh [KILLS] [BLOCKS] [SEED] [SEEDS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -165,6 +170,7 @@ done
 # (their count must not be 0 over the runs)
 gr=0
 gl=0
+gch=0
 s=1
 while [ $s -le $SEEDS ]; do
     for m in G H; do
@@ -174,6 +180,7 @@ while [ $s -le $SEEDS ]; do
             last=$(echo "$out" | tail -n 1)
             gr=$((gr + 1))
             gl=$((gl + $(echo "$out" | grep '^v2_dst given' | sed -n 's/.* loads=\([0-9]*\).*/\1/p' | tail -n 1)))
+            gch=$((gch + $(echo "$out" | sed -n 's/^v2_dst flat .* checks=\([0-9]*\).*/\1/p' | tail -n 1)))
             case "$last" in
                 *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL $m seed $s bucket $b rc=$rc: $last"; fail=1; } ;;
                 *) echo "v2_kill FAIL $m seed $s bucket $b rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
@@ -184,6 +191,45 @@ while [ $s -le $SEEDS ]; do
 done
 echo "v2_kill file given-root runs=$gr tries loaded at adoptions=$gl $(echo "$out" | grep '^v2_dst given' | cut -d' ' -f3-)"
 [ "$gl" -gt 0 ] || { echo "v2_kill FAIL: no adoption loaded a trie the merge made"; fail=1; }
+[ "$gch" -gt 0 ] || { echo "v2_kill FAIL: no forked merge checked a bucket record"; fail=1; }
+# the records installed unchecked by the forked merges
+fr=0
+fin=0
+s=1
+while [ $s -le $SEEDS ]; do
+    for m in G H; do
+        for b in 2 4; do
+            rm -f "$T/f.v2" "$T/f.v2.wal"
+            out=$(env TL_V2_RECHECK=9999 "$T/v2k" $m $s 150 $b $((s % 2)) 0 1 0 0 "$T/f.v2" 0 0 0 0 0 1 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            fr=$((fr + 1))
+            fin=$((fin + $(echo "$out" | sed -n 's/^v2_dst flat installs=\([0-9]*\).*/\1/p' | tail -n 1)))
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL records $m seed $s bucket $b rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_kill FAIL records $m seed $s bucket $b rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+            esac
+        done
+    done
+    s=$((s + 1))
+done
+echo "v2_kill file bucket-record runs=$fr installed=$fin (self-checked before: $gch)"
+[ "$fin" -gt 0 ] || { echo "v2_kill FAIL: no forked merge installed a bucket record"; fail=1; }
+for c in 48 49 50 51; do
+    f=1
+    want=116
+    if [ $c = 49 ]; then f=0; want=119; fi
+    s=1; caught=0; code=0
+    while [ $s -le 12 ] && [ $caught = 0 ]; do
+        rm -f "$T/f.v2" "$T/f.v2.wal"
+        out=$(env TL_V2_RECHECK=9999 "$T/v2k" G $s 150 2 1 $c 1 0 0 "$T/f.v2" 0 0 0 0 0 $f 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        case "$last" in *" fail=0") [ $rc -eq 0 ] || { caught=$s; code=$rc; } ;; *) caught=$s; code=$rc ;; esac
+        s=$((s + 1))
+    done
+    if [ $caught = 0 ]; then echo "v2_kill canary $c NOT caught in 12 seeds"; fail=1
+    elif [ $code != $want ]; then echo "v2_kill canary $c caught (seed $caught) with exit $code, not $want"; fail=1
+    else echo "v2_kill canary $c caught (seed $caught, exit $code)"; fi
+done
 # 45 no trie made or deepened by a merge, 46 none loaded at the adoption,
 # 47 a trie made again at its depth kept with its stale summaries (43, a
 # wiped owner's trie kept, is retired: a given-roots merge's own

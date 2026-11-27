@@ -164,6 +164,7 @@ var v2r_envpath: [u8; 32] = "/proc/self/environ";
 var v2r_envb: [u8; 131072];
 var v2r_key: [u8; 16] = "TL_V2_ROOTW=";
 var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
+var v2r_key3: [u8; 16] = "TL_V2_RECHECK=";
 
 @total fn v2r_halt(code: u64) -> u64 {
     exit(code);
@@ -289,12 +290,16 @@ var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
     return k;
 }
 
-// Key sel (0 TL_V2_ROOTW=, 1 TL_V2_AHEAD=) from the environment, in
-// [lo, hi], else def.
+// Key sel (0 TL_V2_ROOTW=, 1 TL_V2_AHEAD=, 2 TL_V2_RECHECK=) from the
+// environment, in [lo, hi], else def.
 fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     let n = v2r_env_read();
     if n > V2R_ENVB {
         return def;
+    }
+    let kl = 12;
+    if sel == 2 {
+        kl = 14;
     }
     let i = 0;
     let prev = 0;
@@ -302,11 +307,13 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
         if prev == 0 {
             let k = 0;
             let ok = 1;
-            while k < 12 && ok == 1 fuel 13 {
+            while k < kl && ok == 1 fuel 15 {
                 let q = i + k;
                 let kc = v2r_key[k];
                 if sel == 1 {
                     kc = v2r_key2[k];
+                } else if sel == 2 {
+                    kc = v2r_key3[k];
                 }
                 if q >= n || q >= V2R_ENVB || v2r_envb[q] != kc {
                     ok = 0;
@@ -316,7 +323,7 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
             if ok == 1 {
                 let v = 0;
                 let got = 0;
-                let q2 = i + 12;
+                let q2 = i + kl;
                 let it = 0;
                 while it < 4 fuel 4 {
                     it = it + 1;
@@ -755,26 +762,34 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
             e = e + 1;
             it3 = it3 + 1;
         }
-        let nc = 0;
-        if kind == 0 {
-            nc = v2_slots_lr(s, e, 0);
+        let fe = v2f_get(t, d, b);
+        if fe != V2_NONE && v2f_chk == 0 {
+            // r3's record of the bucket (v2f_get): a reused job
+            let jf = v2r_job(2, x, d, b, owner, 0);
+            v2r_st(v2r_jp(jf), V2R_JE, 64, V2R_SKIP);
+            v2f_res(t, fe, v2r_op(jf));
         } else {
-            nc = v2_accts_lr(s, e);
-        }
-        let ah = V2_NONE;
-        if kind == 0 && v2r_ahuse == 1 {
-            ah = v2r_ah_hit(t, b, nc);
-        }
-        if ah != V2_NONE {
-            // built ahead from these very leaves over this base
-            let jc = v2r_job(2, x, d, b, owner, 0);
-            v2r_st(v2r_jp(jc), V2R_JE, 64, V2R_SKIP);
-            rlp_copy_from(v2r_op(jc), V2R_OE, 0, v2r_aop(ah), V2R_OE, 0, V2R_OE);
-        } else {
-            let jb = v2r_job(0, x, d, b, owner, 0);
-            v2r_take(jb, nc);
-            if v2r_overlay(jb, x, owner, v2_lo8(b, d), v2_hi8(b, d)) == 0 {
-                v2r_refs(jb, x, owner, v2_lo8(b, d), v2_hi8(b, d));
+            let nc = 0;
+            if kind == 0 {
+                nc = v2_slots_lr(s, e, 0);
+            } else {
+                nc = v2_accts_lr(s, e);
+            }
+            let ah = V2_NONE;
+            if kind == 0 && v2r_ahuse == 1 {
+                ah = v2r_ah_hit(t, b, nc);
+            }
+            if ah != V2_NONE {
+                // built ahead from these very leaves over this base
+                let jc = v2r_job(2, x, d, b, owner, 0);
+                v2r_st(v2r_jp(jc), V2R_JE, 64, V2R_SKIP);
+                rlp_copy_from(v2r_op(jc), V2R_OE, 0, v2r_aop(ah), V2R_OE, 0, V2R_OE);
+            } else {
+                let jb = v2r_job(0, x, d, b, owner, 0);
+                v2r_take(jb, nc);
+                if v2r_overlay(jb, x, owner, v2_lo8(b, d), v2_hi8(b, d)) == 0 {
+                    v2r_refs(jb, x, owner, v2_lo8(b, d), v2_hi8(b, d));
+                }
             }
         }
         s = e;
@@ -2864,6 +2879,16 @@ fn v2r_apply_bucket(t: u64, j: u64) -> u64 {
     let o = v2r_op(j);
     let s = mpt_sl(bufaddr(v2r_pay), 640, 0, V2_SE);
     v2_s_cp(s, mpt_sl(o, V2R_OE, 48, V2_SE));
+    if v2f_chk == 1 && pf_r64(e, V2R_JE, 0) == 0 {
+        // self-check: the rebuilt bucket against r3's record
+        let fe = v2f_get(t, pf_r64(e, V2R_JE, 16), pf_r64(e, V2R_JE, 24));
+        if fe != V2_NONE {
+            v2f_check(fe, s);
+            if v2_s_kind(s) == V2_LEAF {
+                v2f_checkv(fe, mpt_sl(o, V2R_OE, 128, V2_VE));
+            }
+        }
+    }
     if v2_s_kind(s) == V2_LEAF {
         let vi = v2_valloc();
         rlp_copy_from(v2_vp(vi), V2_VE, 0, o, V2R_OE, 128, V2_VE);
@@ -3128,6 +3153,7 @@ fn v2r_fix_all(acct: u64) -> u64 {
         g = g + 1;
     }
     v2r_ta = wadd(v2r_ta, wsub(v2r_ns(), ta));
+    v2f_sroots();
     // the account trie
     v2r_nj = 0;
     v2r_nl = 0;
@@ -3213,3 +3239,556 @@ fn v2r_fix_all(acct: u64) -> u64 {
     }
     return v2r_live;
 }
+
+
+// --- bucket records: merges that take r3's summaries (docs/engine/r3.md) -------
+// Under given roots (store/v2_wal.tl v2_finalize_given) a merge re-roots
+// its layers over the pages, and rebuilding every dirty bucket from its
+// leaves was half of a merge's cost. r3 (store/r3.tl) hands v2, per
+// finalized block, a record per bucket of a v2 trie (D >= 1) the block's
+// writes touched: that bucket's summary in the block's post-state, in
+// v2's own layout (V2F_RE, r3's R3_BKE, the layout of v2g_export's V2K_SE
+// entry and V2_VE value):
+//   0 st u64 (0 the account trie, 1 a storage trie) | 8 D u64 (the depth
+//   it was made for) | 16 b u64 (the bucket: the keys' first D nibbles) |
+//   24 owner 32 (keccak(addr), zero for the account trie) | 56 summary 80
+//   (V2_SE: EMPTY, LEAF or NODE as v2_build makes it for the bucket's
+//   leaves at depth D; a NODE's key need only hold the first lcp nibbles)
+//   | 136 value 160 (V2_VE: vlen | value RLP; a LEAF's).
+// store/v2_merge.tl's v2g_buckets takes a block's records before its
+// finalization (pending, below); the finalization (v2g_bk_final) first
+// drops the map's record of every bucket the block's layer touched, then
+// keeps the block's own, so a bucket's record is always that of the
+// newest finalized block that touched it, or there is none. A record
+// whose owner has no trie, or whose D is not the trie's depth, is dropped
+// when it is taken. The map (key t << 24 | b: one record per bucket of a
+// trie, its block beside it) is private memory: a forked merger inherits
+// it at its fork. While a given-roots merge roots (v2f_use), a dirty
+// bucket of trie t at depth d takes its record (v2f_get: live, made at d,
+// for t's owner, of a block no newer than the merge's newest, v2f_fb)
+// instead of a rebuild: v2.tl's serial v2_trie_update installs it
+// (v2f_install), store/v2_root.tl's v2r_plan_trie plans it as a reused
+// job (kind 2, built by nobody) whose result is the record (v2f_res).
+// Everything above the buckets (v2_fix, the storage roots, the account
+// trie) runs as before, and the merge's root check against the given root
+// still holds every installed hash to account. A bucket without a record
+// is rebuilt from its leaves, so records are only ever an optimization.
+// Self-check (v2f_chk, every TL_V2_RECHECK-th merge, default 16, and
+// every merge when store/v2_merge.tl's v2g_selfcheck is 1, as the test
+// drivers set it): every dirty bucket is rebuilt and each record that
+// would have been installed is compared with the rebuilt summary
+// (v2f_check: kind, lcp, cnt; a NODE's hash and the first lcp nibbles of
+// its key; a LEAF's key and value); a mismatch halts (V2_HALT + 26).
+
+const V2F_RE = 296;
+const V2F_E = 320;                // an entry: key u64 | block u64 | live u64 | the record (V2F_RE) @24
+const V2F_CAP = 1048576;          // the map's entries
+const V2F_MB = 335544320;         // V2F_CAP * V2F_E
+const V2F_ICAP = 2097152;         // its index: gen << 32 | entry + 1 (linear probing)
+const V2F_IB = 16777216;          // V2F_ICAP * 8
+const V2F_PCAP = 262144;          // one block's records, pending its finalization
+const V2F_PB = 83886080;          // V2F_PCAP * V2F_E
+const V2F_DEF = 16;               // merges between full re-roots (TL_V2_RECHECK)
+
+var v2f_m: u64;                   // V2F_MB: the map's entries
+var v2f_ix: u64;                  // V2F_IB: its index
+var v2f_p: u64;                   // V2F_PB: the pending records
+@range(1048577) var v2f_n: u64;
+@range(262145) var v2f_np: u64;
+var v2f_pblk: u64;                // the block the pending records describe
+var v2f_gen: u64;                 // index slots of another generation are empty
+var v2f_use: u64;                 // 1 while a given-roots merge roots
+var v2f_fb: u64;                  // that merge's newest block
+var v2f_chk: u64;                 // 1: that merge rebuilds every dirty bucket and checks its record
+var v2f_every: u64;               // TL_V2_RECHECK (0: not read yet)
+var v2f_canary: u64;              // tests: 1 records enter the map before their block is final and a merge takes records of blocks past its newest, 2 a record of another depth is kept and taken
+var v2f_s: [u8; 80];
+// counters (this process's; a forked merger's reach the node at its
+// adoption: store/v2_merge.tl v2g_adopt)
+var v2f_inst: u64;                // records installed
+var v2f_cmps: u64;                // records checked against a rebuild
+var v2f_mi: u64;                  // the running merge's installs
+var v2f_mc: u64;                  // and checks
+var v2f_took: u64;                // records kept by finalizations
+var v2f_drop: u64;                // records dropped when taken (no trie, another depth)
+var v2f_full: u64;                // records dropped: the map full
+
+fn v2f_init() -> u64 {
+    if v2f_m == 0 {
+        v2f_m = mpt_block(V2F_MB, 1);
+        v2f_ix = mpt_block(V2F_IB, 1);
+        v2f_p = mpt_block(V2F_PB, 1);
+        v2f_gen = 1;
+    }
+    return 0;
+}
+
+@span(return, V2F_E) fn v2f_ep(i: u64) -> u64 {
+    if v2f_m == 0 || i >= V2F_CAP {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2f_m, V2F_MB, i * V2F_E, V2F_E);
+}
+
+@span(return, V2F_E) fn v2f_pp(i: u64) -> u64 {
+    if v2f_p == 0 || i >= V2F_PCAP {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2f_p, V2F_PB, i * V2F_E, V2F_E);
+}
+
+fn v2f_ixg(s: u64) -> u64 {
+    if v2f_ix == 0 || s >= V2F_ICAP {
+        exit(V2_HALT);
+    }
+    return pf_r64(v2f_ix, V2F_IB, s * 8);
+}
+
+fn v2f_ixw(s: u64, v: u64) -> u64 {
+    if v2f_ix == 0 || s >= V2F_ICAP {
+        exit(V2_HALT);
+    }
+    return pf_w64(v2f_ix, V2F_IB, s * 8, v);
+}
+
+@total fn v2f_slot(key: u64) -> u64 {
+    return wmul(key, 0x9E3779B97F4A7C15) >> 43;
+}
+
+// The map's entry of key, or V2_NONE.
+fn v2f_find(key: u64) -> u64 {
+    if v2f_n == 0 || v2f_ix == 0 {
+        return V2_NONE;
+    }
+    let s = v2f_slot(key);
+    let it = 0;
+    while it < V2F_ICAP fuel V2F_ICAP {
+        let w = v2f_ixg(s);
+        let e1 = w & 0xFFFFFFFF;
+        if (w >> 32) != v2f_gen || e1 == 0 {
+            return V2_NONE;
+        }
+        let e = e1 - 1;
+        if e < v2f_n && pf_r64(v2f_ep(e), V2F_E, 0) == key {
+            return e;
+        }
+        s = (s + 1) & (V2F_ICAP - 1);
+        it = it + 1;
+    }
+    return V2_NONE;
+}
+
+// Entry e of key into the index (key not in it).
+fn v2f_ixadd(key: u64, e: u64) -> u64 {
+    let s = v2f_slot(key);
+    let it = 0;
+    while it < V2F_ICAP fuel V2F_ICAP {
+        let w = v2f_ixg(s);
+        if (w >> 32) != v2f_gen || (w & 0xFFFFFFFF) == 0 {
+            v2f_ixw(s, (v2f_gen << 32) | (wadd(e, 1) & 0xFFFFFFFF));
+            return 0;
+        }
+        s = (s + 1) & (V2F_ICAP - 1);
+        it = it + 1;
+    }
+    return v2_halt(V2_HALT + 27);
+}
+
+// Every index slot empty: the next generation.
+fn v2f_regen() -> u64 {
+    if v2f_ix == 0 {
+        return 0;
+    }
+    if v2f_gen >= 0xFFFFFFFE {
+        pf_zero(mpt_sl(v2f_ix, V2F_IB, 0, V2F_IB), V2F_IB);
+        v2f_gen = 1;
+    } else {
+        v2f_gen = v2f_gen + 1;
+    }
+    return 0;
+}
+
+// The map without the records of blocks <= after (and the dropped ones).
+fn v2f_keep_after(after: u64) -> u64 {
+    if v2f_n == 0 {
+        return 0;
+    }
+    let n = v2f_n;
+    let k = 0;
+    let i = 0;
+    while i < n && i < V2F_CAP fuel V2F_CAP {
+        let x = v2f_ep(i);
+        if pf_r64(x, V2F_E, 16) == 1 && pf_r64(x, V2F_E, 8) > after && k < V2F_CAP {
+            if k != i {
+                rlp_copy_from(v2f_ep(k), V2F_E, 0, x, V2F_E, 0, V2F_E);
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    v2f_n = k;
+    v2f_regen();
+    let j = 0;
+    while j < k && j < V2F_CAP fuel V2F_CAP {
+        v2f_ixadd(pf_r64(v2f_ep(j), V2F_E, 0), j);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// No record and nothing pending (an open, a settle: recovery and the
+// settle's merges re-root from the leaves).
+fn v2f_clear() -> u64 {
+    v2f_n = 0;
+    v2f_np = 0;
+    v2f_regen();
+    return 0;
+}
+
+// The map's record of key dropped.
+fn v2f_kill(key: u64) -> u64 {
+    let e = v2f_find(key);
+    if e != V2_NONE {
+        pf_w64(v2f_ep(e), V2F_E, 16, 0);
+    }
+    return 0;
+}
+
+// Pending entry x (key, block, record) into the map, replacing its key's.
+@span(x, V2F_E) fn v2f_put(x: u64) -> u64 {
+    let key = pf_r64(x, V2F_E, 0);
+    let e = v2f_find(key);
+    if e == V2_NONE {
+        if v2f_n >= V2F_CAP {
+            v2f_keep_after(0);
+        }
+        if v2f_n >= V2F_CAP {
+            v2f_full = wadd(v2f_full, 1);
+            return 0;
+        }
+        e = v2f_n;
+        v2f_n = e + 1;
+        v2f_ixadd(key, e);
+    }
+    rlp_copy_from(v2f_ep(e), V2F_E, 0, x, V2F_E, 0, V2F_E);
+    pf_w64(v2f_ep(e), V2F_E, 16, 1);
+    v2f_took = wadd(v2f_took, 1);
+    return 0;
+}
+
+// The pending records of block into the map (its finalization).
+fn v2f_flush(block: u64) -> u64 {
+    if v2f_np != 0 && v2f_pblk == block {
+        let i = 0;
+        while i < v2f_np && i < V2F_PCAP fuel V2F_PCAP {
+            v2f_put(v2f_pp(i));
+            i = i + 1;
+        }
+    }
+    v2f_np = 0;
+    return 0;
+}
+
+// Record r (V2F_RE) of block, pending: 0 kept, 1 dropped (its owner has
+// no trie, or the trie is at another depth), 2 out of range (st, D, b, or
+// the summary's kind, lcp or value length).
+@span(r, V2F_RE) fn v2f_take(block: u64, r: u64) -> u64 {
+    let st = pf_r64(r, V2F_RE, 0);
+    let d = pf_r64(r, V2F_RE, 8);
+    let b = pf_r64(r, V2F_RE, 16);
+    if st > 1 || d < 1 || d > V2_DMAX || b >= v2_p16(d) {
+        return 2;
+    }
+    let s = mpt_sl(r, V2F_RE, 56, V2_SE);
+    let kind = v2_s_kind(s);
+    let lcp = v2_s_lcp(s);
+    if kind > V2_NODE || (kind == V2_LEAF && (lcp != 64 || pf_r64(r, V2F_RE, 136) > V2_VMAX)) || (kind == V2_NODE && (lcp < d || lcp > 63)) {
+        return 2;
+    }
+    let t = 0;
+    if st == 1 {
+        t = v2_trie_find(mpt_sl(r, V2F_RE, 24, 32));
+        if t == V2_NONE || t == 0 {
+            v2f_drop = wadd(v2f_drop, 1);
+            return 1;
+        }
+    }
+    if t >= V2_TCAP || (v2_tr_d(v2_trp(t)) != d && v2f_canary != 2) {
+        v2f_drop = wadd(v2f_drop, 1);
+        return 1;
+    }
+    if v2f_np >= V2F_PCAP {
+        return 2;
+    }
+    let x = v2f_pp(v2f_np);
+    pf_w64(x, V2F_E, 0, (t << 24) | (b & 0xFFFFFF));
+    pf_w64(x, V2F_E, 8, block);
+    pf_w64(x, V2F_E, 16, 1);
+    rlp_copy_from(x, V2F_E, 24, r, V2F_RE, 0, V2F_RE);
+    v2f_np = v2f_np + 1;
+    return 0;
+}
+
+// The record bucket b of trie t (at depth d, its current one) takes in
+// this merge's root, or V2_NONE.
+fn v2f_get(t: u64, d: u64, b: u64) -> u64 {
+    if v2f_use == 0 || v2f_n == 0 || t >= V2_TCAP || b > 0xFFFFFF {
+        return V2_NONE;
+    }
+    let e = v2f_find((t << 24) | b);
+    if e == V2_NONE {
+        return V2_NONE;
+    }
+    let x = v2f_ep(e);
+    if pf_r64(x, V2F_E, 16) != 1 || (pf_r64(x, V2F_E, 8) > v2f_fb && v2f_canary != 1) {
+        return V2_NONE;
+    }
+    if pf_r64(x, V2F_E, 32) != d && v2f_canary != 2 {
+        return V2_NONE;
+    }
+    let r = v2_trp(t);
+    if pf_r64(r, V2_TRE, 80) != 1 || v2_eq32(r, mpt_sl(x, V2F_E, 48, 32)) == 0 {
+        return V2_NONE;
+    }
+    return e;
+}
+
+// Entry e's summary, its value slot word cleared (a LEAF's value is the
+// record's), into s.
+@span(s, V2_SE) fn v2f_sum(e: u64, s: u64) -> u64 {
+    v2_s_cp(s, mpt_sl(v2f_ep(e), V2F_E, 80, V2_SE));
+    pf_w64(s, V2_SE, 72, 0);
+    pf_w8(s, V2_SE, 66, 1);
+    return 0;
+}
+
+// Record e installed as summary b of level d of trie t (v2.tl's
+// v2_trie_update): a LEAF takes a value slot.
+fn v2f_install(t: u64, d: u64, b: u64, e: u64) -> u64 {
+    let s = bufaddr(v2f_s);
+    v2f_sum(e, s);
+    if v2_s_kind(s) == V2_LEAF {
+        let vi = v2_valloc();
+        rlp_copy_from(v2_vp(vi), V2_VE, 0, v2f_ep(e), V2F_E, 160, V2_VE);
+        pf_w64(s, V2_SE, 72, vi);
+    }
+    v2_lv_put(t, d, b, s);
+    v2f_mark(t);
+    v2f_inst = wadd(v2f_inst, 1);
+    v2f_mi = wadd(v2f_mi, 1);
+    return 0;
+}
+
+// Record e as a reused job's result o (V2R_OE: summary @48, value @128).
+@span(o, V2R_OE) fn v2f_res(t: u64, e: u64, o: u64) -> u64 {
+    v2f_mark(t);
+    v2f_sum(e, mpt_sl(o, V2R_OE, 48, V2_SE));
+    rlp_copy_from(o, V2R_OE, 128, v2f_ep(e), V2F_E, 160, V2_VE);
+    v2f_inst = wadd(v2f_inst, 1);
+    v2f_mi = wadd(v2f_mi, 1);
+    return 0;
+}
+
+// Self-check: record e against the summary s rebuilt from the leaves
+// (kind, lcp, cnt; a NODE's hash and the first lcp nibbles of its key, a
+// LEAF's key; its value: v2f_checkv); halts (V2_HALT + 26) unless they
+// agree.
+@span(s, V2_SE) fn v2f_check(e: u64, s: u64) -> u64 {
+    let x = v2f_ep(e);
+    let rs = mpt_sl(x, V2F_E, 80, V2_SE);
+    let kind = v2_s_kind(s);
+    let ok = 1;
+    if v2_s_kind(rs) != kind {
+        ok = 0;
+    } else if kind != V2_EMPTY {
+        let lcp = v2_s_lcp(s);
+        if v2_s_lcp(rs) != lcp || v2_s_cnt(rs) != v2_s_cnt(s) {
+            ok = 0;
+        } else if kind == V2_LEAF {
+            if v2_eq32(mpt_sl(rs, V2_SE, 32, 32), mpt_sl(s, V2_SE, 32, 32)) == 0 {
+                ok = 0;
+            }
+        } else if v2_eq32(mpt_sl(rs, V2_SE, 0, 32), mpt_sl(s, V2_SE, 0, 32)) == 0 {
+            ok = 0;
+        } else {
+            let rk = mpt_sl(rs, V2_SE, 32, 32);
+            let sk = mpt_sl(s, V2_SE, 32, 32);
+            let q = 0;
+            while q < lcp && q < 64 fuel 64 {
+                if pf_nib(rk, q) != pf_nib(sk, q) {
+                    ok = 0;
+                }
+                q = q + 1;
+            }
+        }
+    }
+    v2f_cmps = wadd(v2f_cmps, 1);
+    v2f_mc = wadd(v2f_mc, 1);
+    if ok == 0 {
+        flush();
+        return v2_halt(V2_HALT + 26);
+    }
+    return 0;
+}
+
+// Self-check of a LEAF's value: record e's against vp's (V2_VE).
+@span(vp, V2_VE) fn v2f_checkv(e: u64, vp: u64) -> u64 {
+    let x = v2f_ep(e);
+    let vl = pf_r64(vp, V2_VE, 0);
+    let ok = 1;
+    if vl > V2_VMAX || pf_r64(x, V2F_E, 160) != vl {
+        ok = 0;
+    } else {
+        let i = 0;
+        while i < vl && i < V2_VMAX fuel V2_VMAX {
+            if pf_r8(x, V2F_E, 168 + i) != pf_r8(vp, V2_VE, 8 + i) {
+                ok = 0;
+            }
+            i = i + 1;
+        }
+    }
+    if ok == 0 {
+        flush();
+        return v2_halt(V2_HALT + 26);
+    }
+    return 0;
+}
+
+// Merges between full re-roots: TL_V2_RECHECK (1..9999), read once.
+fn v2f_recheck() -> u64 {
+    if v2f_every == 0 {
+        v2f_every = v2r_envv(2, V2F_DEF, 1, 9999);
+    }
+    return v2f_every;
+}
+
+// Counters for the drivers: 0 installed, 1 checked, 2 kept by
+// finalizations, 3 dropped when taken, 4 dropped with the map full, 5 the
+// map's entries, 6 account buckets rebuilt for a storage root not given.
+@total fn v2f_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2f_inst;
+    }
+    if i == 1 {
+        return v2f_cmps;
+    }
+    if i == 2 {
+        return v2f_took;
+    }
+    if i == 3 {
+        return v2f_drop;
+    }
+    if i == 4 {
+        return v2f_full;
+    }
+    if i == 6 {
+        return v2f_unk;
+    }
+    return v2f_n;
+}
+
+
+// --- storage roots under installed records --------------------------------------
+// A record installed in the account trie commits to its accounts' storage
+// roots as r3 had them; the storage roots the merge writes into the
+// account pages are its own, from the storage tries' summaries, records
+// included. So every staged account whose storage trie took a record is
+// held to the storage root its newest merged layer was given (v2f_note):
+// another one halts (V2_HALT + 23: the layers do not make the given
+// state), and with that root unknown (a layer's zero root) the account's
+// bucket of the account trie takes no record, so it is rebuilt from the
+// leaves and the root check covers that storage root.
+const V2F_SRE = 40;               // per staged account: given storage root 32 | the merge's serial when known
+const V2F_SRB = 10485760;         // V2_SACAP * V2F_SRE
+var v2f_sr: u64;
+var v2f_tt: u64;                  // V2_TCAP bytes: 1 a storage trie took a record in this merge
+var v2f_serial: u64;
+var v2f_ms: u64;                  // storage-trie records this merge installed
+var v2f_unk: u64;                 // account buckets rebuilt: a storage root under records not given
+
+@span(return, V2F_SRE) fn v2f_srp(i: u64) -> u64 {
+    if v2f_sr == 0 || i >= V2_SACAP {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2f_sr, V2F_SRB, i * V2F_SRE, V2F_SRE);
+}
+
+// A merge's start (store/v2_merge.tl v2g_flat_begin, with records).
+fn v2f_merge_start() -> u64 {
+    if v2f_sr == 0 {
+        v2f_sr = mpt_block(V2F_SRB, 1);
+        v2f_tt = mpt_block(V2_TCAP, 1);
+    }
+    if v2f_tt == 0 {
+        exit(V2_HALT);
+    }
+    pf_zero(mpt_sl(v2f_tt, V2_TCAP, 0, V2_TCAP), V2_TCAP);
+    v2f_serial = wadd(v2f_serial, 1);
+    if v2f_serial == 0 {
+        v2f_serial = 1;
+    }
+    v2f_ms = 0;
+    return 0;
+}
+
+// Trie t took a record.
+fn v2f_mark(t: u64) -> u64 {
+    if t != 0 && t < V2_TCAP && v2f_tt != 0 {
+        pf_w8(mpt_sl(v2f_tt, V2_TCAP, 0, V2_TCAP), V2_TCAP, t, 1);
+        v2f_ms = wadd(v2f_ms, 1);
+    }
+    return 0;
+}
+
+// A merged layer's account record ar (PF_AR, staged by v2m_plan): its
+// given storage root, newest layer last.
+@span(ar, PF_AR) fn v2f_note(ar: u64) -> u64 {
+    if v2f_use == 0 || v2f_sr == 0 {
+        return 0;
+    }
+    let ai = v2_sa_find(mpt_sl(ar, PF_AR, 0, 32));
+    if ai == V2_NONE || ai >= V2_SACAP {
+        return 0;
+    }
+    let g = v2f_srp(ai);
+    pf_w64(g, V2F_SRE, 32, 0);
+    if (pf_r8(ar, PF_AR, 72) & 2) == 0 {
+        v2_cp32(mpt_sl(g, V2F_SRE, 0, 32), bufaddr(v2_eroot));
+        pf_w64(g, V2F_SRE, 32, v2f_serial);
+    } else if v2_z32(mpt_sl(ar, PF_AR, 112, 32)) == 0 {
+        rlp_copy_from(g, V2F_SRE, 0, ar, PF_AR, 112, 32);
+        pf_w64(g, V2F_SRE, 32, v2f_serial);
+    }
+    return 0;
+}
+
+// After the storage roots of a merge's root, before its account trie (see
+// above).
+fn v2f_sroots() -> u64 {
+    if v2f_use == 0 || v2f_ms == 0 || v2f_tt == 0 {
+        return 0;
+    }
+    let d0 = v2_tr_d(v2_trp(0));
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        let a = v2_sap(q);
+        if pf_r64(a, V2_SAE, 216) == 1 && (pf_r64(a, V2_SAE, 64) & V2_OP_WIPE) == 0 {
+            let t = v2_trie_find(mpt_sl(a, V2_SAE, 32, 32));
+            if t != V2_NONE && t < V2_TCAP && pf_r8(mpt_sl(v2f_tt, V2_TCAP, 0, V2_TCAP), V2_TCAP, t) == 1 {
+                let g = v2f_srp(q);
+                if pf_r64(g, V2F_SRE, 32) == v2f_serial {
+                    if v2_eq32(mpt_sl(a, V2_SAE, 176, 32), mpt_sl(g, V2F_SRE, 0, 32)) == 0 {
+                        flush();
+                        return v2_halt(V2_HALT + 23);
+                    }
+                } else if d0 >= 1 && d0 <= V2_DMAX {
+                    v2f_kill(v2_k8(mpt_sl(a, V2_SAE, 32, 8)) >> (64 - 4 * d0));
+                    v2f_unk = wadd(v2f_unk, 1);
+                }
+            }
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
