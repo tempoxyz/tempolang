@@ -2904,6 +2904,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk3_hot.tl` | `d3h_wait` | raw syscall: wait4(pid, d3h_wst, WNOHANG when nohang, 0) on the builder this process forked, retried on EINTR; its own 16-byte status buffer |
 | `src-tl/node/state_disk3_hot.tl` | `d3h_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte d3h_ts; milliseconds |
 | `src-tl/node/state_disk3_hot.tl` | `d3h_tab` | d3h_mem is 0 (halts) or the D3H_M-byte mapping nd_shm made (d3h_init): returned with that span |
+| `src-tl/node/state_disk3_hot.tl` | `d3hf_tab` | d3hf_mem is 0 (halts) or the D3HF_M-byte mapping nd_shm made (d3h_init): returned with that span |
 | `src-tl/node/state_disk3_pfb.tl` | `d3pf_snd` | senders is node/import.tl's imp_senders (arena_alloc(IMP_MAX_TX * 32), 32 bytes a tx) the seam passes, and k < n <= IMP_MAX_TX its transaction, so senders + 32 * k maps 32 bytes (the address in its first 20) |
 | `src-tl/node/state_disk3_pfb.tl` | `d3pf_need` | need is node/import.tl's imp_px_need (arena_alloc(IMP_MAX_TX), a byte a tx) the seam passes when nonzero, and k < n <= IMP_MAX_TX its transaction, so need + k maps a byte |
 | `src-tl/node/state_disk3_pftx.tl` | `d3pf_coinbase` | imp_env is node/import.tl's BE_SIZE-byte arena block (imp_init's arena_alloc(BE_SIZE), its only assignment; the arena never frees), nonzero (checked by the caller), and BE_COINBASE + 20 <= BE_SIZE: its 20-byte beneficiary |

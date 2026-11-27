@@ -499,6 +499,33 @@ holds a ring that came round (nonce_dump.py), the workload's check_and_mark (the
 argument) and a 1 MiB budget: alike with the check mode on and ring and seen answers given, and alike
 with destroys of the precompile.
 
+**The feeder: ring[ptr] and seen[ring[ptr]] resident before the block reads them** (`d3hf_*`). Answering
+them as misses cost the validator, per transaction, two misses of the table, four keccaks (each slot's
+hashed key to probe v2q, ring[ptr]'s raw slot to recognise it, seen[old]'s raw slot), three v2q probes
+and two fills. Now the builder, once its tables are adopted (`d3h_poll` adopts on its status word, not
+its exit), stays on as the feeder: through a mapping of its own (a header and two 12 MiB buffers of
+192-byte tuples) the node asks it, between blocks (`d3hf_step` in `d3_idle`, after any eviction), for
+the ring indices from the pointer as the position sees it on, three times the last block's advance plus
+1,024 (at most 65,536); for each index i it writes (i + 1, ring[i]'s raw slot and keccak, the h the
+table held, seen[h]'s raw slot and keccak). At the next `d3_idle` the node takes that buffer: for every
+index from the pointer on, ring[i]'s entry with the table's value and, when the table still holds that h,
+seen[h]'s entry with the seen table's value, each only when the record table has no entry (then the
+table's value is the finalized one, the miss answer's rule), filled with its hashed key cached
+(`v3t_sfill_h`: staging and r3 hash nothing). One writer per word: the node writes the request words,
+the feeder the tuples and its done word, and the node reads a buffer only after done and before its next
+request, which takes the other buffer. The feeder's racy read of h only skips a seen entry (it is
+compared with the table's at insertion). `d3h_ring_at` answers "not ring[p]" without a keccak when the
+window the last adoption made resident covers the pointer (`d3hf_covers`), and a miss answered here
+hands its computed hashed key to the fill (`d3h_hk_of`). TL_D3H_CHECK=1 recomputes every tuple's hashes
+and reads every value it inserts from the store (75 on a difference); TL_D3H_FEED=0 turns it off, 9 is
+its canary (every 7th index's hashed key off by a bit: the check mode stops); `d3hf_step` adopts a
+finished builder itself, and TL_D3H_WAIT=1 (tests, benches) adopts it at open; the log line adds "fed
+ring/seen/refused/bufs". tests/node/state_disk3/run.sh: nonce seeds with the feeder off (answers given),
+on at 1 MiB with r3 and on at 32 MiB (entries inserted), alike, and the canary caught. Hand smoke (tests/node/state_disk3/nonce_bench.sh: a 100k-hash
+ring, 40 blocks of 2,000 marks, N=3 interleaved, populate on in both): execution 15.9-17.2 -> 11.2-12.5 µs
+per mark; ring and seen misses answered on the hot path 80,000 -> 6,000 (the first blocks, before the
+first window), 79,024 of each inserted between blocks.
+
 ## 10. The pipelined store (W3, TL_PIPE=1 with TL_D3_R3=1)
 
 node/state_disk3_pipe.tl (`d3p_`) is node/pipe.tl's store interface on disk3, in every disk3 build (off
