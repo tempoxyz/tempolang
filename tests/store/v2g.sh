@@ -10,7 +10,9 @@
 # inline (no pops, reopens or restarts: an inline r3 does not restart) and
 # 1, 2, 4 forked workers on generation-only reader epochs, with kept chains
 # popped and reopens (r3 restarted over the pages with the layers streamed,
-# store/v3_r3p.tl v3p_catchup) and restarts every few blocks. Then the
+# store/v3_r3p.tl v3p_catchup) and restarts every few blocks, and pinned
+# (no bucket records and no restart at a depth change, so the workers'
+# reader epochs outlive many merges and adoptions). Then the
 # canary: the 20th finalization's given root off by a bit must be caught (a
 # merge's root check or the reopen's).
 # Usage: sh tests/store/v2g.sh [SEEDS] [BLOCKS]
@@ -54,6 +56,11 @@ while [ "$s" -le "$SEEDS" ]; do
         b=$(( (s + r) % 2 * 2 + 2 ))
         one "file r3 R=$r seed $s bucket $b" "$T/file" $s 8 "$BLOCKS" $b "$T/state.v2" 1 $r 0 0
         one "file r3 R=$r seed $s bucket $b restarts" "$T/file" $s 8 "$BLOCKS" $b "$T/state.v2" 1 $r $(( s % 5 + 3 )) 0
+        # pinned: no records, so no restart at a depth change either; the
+        # workers' reader epochs then outlive many merges and adoptions
+        # (tests/bugrev/v2_retired_reopen: a retired page freed under such a
+        # pin fails its checksum)
+        one "file r3 R=$r seed $s bucket $b pinned" "$T/file" $s 8 "$BLOCKS" $b "$T/state.v2" 1 $r 0 0 0 400 0 1
     done
     s=$((s + 1))
 done

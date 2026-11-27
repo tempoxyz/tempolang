@@ -2,7 +2,7 @@
 // v2_finalize_given, v2_keep_given; store/v2_merge.tl's export and import)
 // against a model rooted from scratch by store/mpt_mem.tl (tests/store/v2g.sh).
 //
-//   v2g_dst SEED BASE BLOCKS BUCKET PATH SRC R RESTART CANARY
+//   v2g_dst SEED BASE BLOCKS BUCKET PATH SRC R RESTART CANARY [BENCH BOPS NOREC PINNED]
 //
 // A datadir v2 (a file at PATH, or the simulated device when PATH is 0) grows
 // BASE blocks of random contents through v2's own roots, then switches to
@@ -106,6 +106,7 @@ var g_bkb: [u8; 67108864];        // 4 * G_BKS
 var g_bkl: [u64; 4];
 var g_bkrec: u64;                 // records handed
 var g_norec: u64;                 // 1: hand none (the BENCH's no-records column)
+var g_pinned: u64;                // 1: no records and no depth restarts (r3's workers keep their reader epochs from one restart or reopen to the next)
 var g_loads: u64;                 // v2's trie loads at r3's (re)start
 var g_drest: u64;                 // restarts for a depth change
 var g_ru: [u8; 144];
@@ -726,7 +727,7 @@ fn g_bk_hand(b: u64) -> u64 {
 // r3 restarted after an adoption that loaded a trie at a new depth (r3
 // learns depths at a start), between blocks.
 fn g_depth_restart() -> u64 {
-    if g_src != 1 || g_r == 0 || v2g_stat(11) == g_loads {
+    if g_src != 1 || g_r == 0 || g_pinned == 1 || v2g_stat(11) == g_loads {
         return 0;
     }
     let c0 = g_ru_children();
@@ -803,6 +804,15 @@ fn main() -> u64 {
     let canary = g_arg(9, 0);
     g_bench = g_arg(10, 0);
     g_norec = g_arg(12, 0);
+    // PINNED 1 (the 13th argument): r3 as it ran before records and depth
+    // restarts: no records (a trie at a new depth would drop them all) and
+    // the workers' reader epochs held from one restart or reopen to the next,
+    // across many merges and adoptions (tests/bugrev/v2_retired_reopen needs
+    // a pinned generation to outlive the merges that retire its pages)
+    g_pinned = g_arg(13, 0);
+    if g_pinned == 1 {
+        g_norec = 1;
+    }
     if g_bench == 0 {
         // every given-roots merge checks the bucket records it would take
         // (store/v2_root.tl's self-check); BENCH keeps the node's default
