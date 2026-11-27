@@ -535,6 +535,73 @@ ring, 40 blocks of 2,000 marks, N=3 interleaved, populate on in both): execution
 per mark; ring and seen misses answered on the hot path 80,000 -> 6,000 (the first blocks, before the
 first window), 79,024 of each inserted between blocks.
 
+**Absent keys answered with no store read** (W1 d3seen). A transaction's seen[new hash] (selection's
+`pr_seen`, then the mark's `hd_ftn_mark`) is a key no block wrote, so a record-table miss on the owner that the
+store answered: ~9 us/tx on the box's serial thread (W4, main 901b4b43; skipping it in selection only moved
+the miss to execution). The feeder (above) makes ring[ptr] and seen[ring[ptr]] resident, not seen[new], and
+admission's side table holds no owner keys while the tables are held (`v3k_nres`). An owner miss now
+answers zero (path 4 of `d3h_answer1`) when the tables are held, the seen table does not name the key, it
+is not the ring slot predicted, the **other-keys set** does not hold its hashed key's 64-bit prefix, and
+the set is complete (`d3h_zok`). The set (`d3h_zhas`/`d3h_zput`, 8,388,608 u64 cells, 64 MiB at the end of
+the shared mapping, at most 3/4 full; a ring of 3,000,000 slots and the pointer take 3,000,001) holds:
+- every owner slot of the build's store view that the seen table does not name (the seen pass,
+  `d3h_scan_rest`: the ring's stored slots, the pointer, any other stored key), and
+- every owner slot entry the record table evicted since with a nonzero committed value that the seen
+  table did not name then: store/v3_rt.tl records the watched account's evicted slot entries with a
+  nonzero committed value by their cached hashed key (`v3t_evwatch`, `v3t_evrec`), and `d3h_evdrain`
+  empties the record after every eviction round. A full record (65,536) stops the round's slots
+  (`v3t_evict`), the node drains it and evicts again (`d3h_evict`), so no record is lost however much a
+  round evicts (the stager's view moving on releases 64 commits' entries at once). While a builder reads,
+  the drained keys are kept (65,536, `d3h_pend`) and put into the set at its adoption.
+
+The answer costs one probe of the set after the seen table's (the hashed key is the one the seen probe
+computes, which the fill caches: no keccak beyond the one the entry needs anyway for staging and r3), and
+the zero becomes the entry's committed value as any fill does, so the next read of the key (the mark after
+selection) is a table hit.
+
+Why it is exact (every case): a committed value leaves the record table only at an eviction
+(`v3t_evict_s1`: there is no other free of a slot entry, and `d3_evict_idle` is the one caller), and a key
+the table does not hold was not written since it was last evicted or since the build's view, whichever is
+later (a write makes an entry, and an entry with a version is never evicted). So its committed value is
+the one it had at that eviction or in that view.
+- **The view a build reads.** The forked builder (`d3h_open`) reads v2's finalized layers as of its fork
+  (`v2e_finonly`): an entry the table held then whose value is not yet in that view is not evictable until
+  it is finalized, and is recorded when it is evicted, during the build (kept in `d3h_pend`) or after the
+  adoption. A rebuild after a ring that came round (`d3h_after_evict`) reads the store after the round's
+  eviction, the kept layers popped first, so the entries that round dropped are in its view.
+- **The stager's view** (TL_D3_STX=1: v2 belongs to a forked process, the validator reads it at a view V
+  that lags the table). `v3t_evict_lim` never drops an entry stamped after V, so a key the table does not
+  hold last changed at or before V: an inline rebuild's scan at V and the check mode's `d3_v2_slot` at V
+  read the committed value. Path 4 reads no store at all, so the view never decides an answer: only the
+  set's two sources do, and neither depends on when the stager finalizes.
+- **d3h_sync, before every eviction**, writes the committed ring slots since the last sync and the seen
+  slots of the hashes they held and hold into the tables, so an evicted seen[h] with h in the ring is named
+  by the seen table (path 1 answers it), and anything else nonzero goes to the set.
+- **Seen entries the ring deletes** (seen[old] := 0 as the ring wraps) leave the seen table at the sync
+  (`d3h_seen_set` with zero) and are evicted with zero committed values, which the record skips: a key
+  absent from both answers zero, which is its value. A key the set still holds whose value became zero only
+  sends that read to the store (as does a prefix shared with another key).
+- **A committed destroy of the precompile** (`d3h_commit`, off 12) drops the tables and the set (zok 0).
+- Anything lost (the builder's pending keys past 65,536, the set past 3/4) makes the set incomplete (zok 0)
+  until the next build; the misses then go to the store as before.
+
+TL_D3H_CHECK=1 reads every answer from the store too, path 4 included (exit 75 on a difference).
+TL_D3H_ZCAN=1, the canary that skips the set, is caught (exit 75: the pointer slot answers zero).
+TL_D3H_ZERO=0 turns path 4 off (A/B). TL_D3H_EVQ=n (tests) makes the eviction record full every n records.
+The nonce line adds the absent answers after "absent" ("answers ring/seen/absent <r> <s> <a> <zero>") and
+"zset/ok/evq <keys> <complete> <rounds resumed>". tests/node/state_disk3/run.sh: the nonce seeds count
+absent answers (with the check mode, at 1 MiB with r3, at 32 MiB), the canary caught in both seeds, the
+record full every 4 (rounds resumed, the set complete, alike), destroys of the precompile, and the stager's
+nonce workload with the check mode.
+
+Hand smoke (tests/node/state_disk3/nonce_bench.sh: 100k-hash ring, 40 blocks of 2,000 marks, the same
+binary with TL_D3H_ZERO=0 and 1 interleaved, N=4 each, on the shared 5-vCPU Hand): execution 15.2-17.1 ->
+10.1-11.0 µs per mark (STX=0) and 13.3-20.5 -> 10.7-12.0 (TL_D3_STX=1); seen[new] reads to the store 80,001
+-> 0 per run (2,000 -> 0 per block); the serial process's user instructions (perf, instructions:u) -25.5%
+for the run, `v2_slot` 15.2% of them -> 0, the marks -40%. Commit and between-blocks wall time per block
+moved +4-7 ms (noisy; their instructions did not grow: v2's layer-union adds vary with merge timing). Box
+numbers: the W1 lead's N=3 A/B.
+
 ## 10. The pipelined store (W3, TL_PIPE=1 with TL_D3_R3=1)
 
 node/state_disk3_pipe.tl (`d3p_`) is node/pipe.tl's store interface on disk3, in every disk3 build (off

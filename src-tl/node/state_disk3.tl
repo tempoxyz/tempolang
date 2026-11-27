@@ -1488,11 +1488,11 @@ fn d3_evict_idle() -> u64 {
     // the nonce ring's tables take what commits wrote first: an evicted
     // entry's committed value leaves the table
     d3h_sync();
-    let n = v3t_evict(v3t_budget(1), v3t_budget(2));
+    let n = d3h_evict(v3t_budget(1), v3t_budget(2));
     if d3x_on == 1 && (v3t_stat(0) > v3t_budget(1) || v3t_stat(1) > v3t_budget(2)) && d3x_v < v3t_epoch {
         // what the stager's view held back: the view moved on, again
         d3x_advance();
-        n = wadd(n, v3t_evict(v3t_budget(1), v3t_budget(2)));
+        n = wadd(n, d3h_evict(v3t_budget(1), v3t_budget(2)));
     }
     d3h_after_evict();
     if n > 0 {
