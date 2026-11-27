@@ -32,3 +32,25 @@ Contract for W1, in calls exec makes per transaction (tip20 transfer, fee, expir
 
 - The fast lanes (node/handler_ft.tl) already resolve each slot once per transaction; with record ids they resolve once per block.
 - tp_bat_flush's per-entry write-back becomes the write-set emission above, behind the backend seam (STATE_FILES=disk3 only); full and replay keep today's path byte-identical.
+
+
+## Expiring nonce under disk3: the block's slots answered ahead (W5 r4, 2026-11-27)
+
+Profile (Hand, bloat1gf, buildbench NONCE=expiring, wip/w5-r3 at f672a374; origin/main does not build STATE_FILES=disk3 at 3767d6c1: tl0c error 61 at mpt_block, since 37645e2e made v2f_init / v2f_merge_start reachable from a @run path):
+
+- hd_ftn_mark is 54% of hd_aa (834 of 1,555 samples), ~11.1 us/tx on the Hand. Of it, 349 samples are kernel: page faults in v3t_sfind on the record table's index (shmem: a read fault allocates and clears the page, clear_page_erms); d3h_answer1 is 95 (v2q_get 36, st_keccak256 25, d3h_rslot/d3h_sslot 20); v3t_sfill 44; exec's own path (sx_slookup, tp_miss_slot, the iface) ~80.
+- No store read (v2_slot) is on the nonce path; the v2_slot samples in the profile are the builder's selection (pr_try).
+
+What W5 added (node/state_disk3_nx.tl, called from node/state_disk3_pftx.tl d3pf_block at bk_state_begin_block; the handler's hd_ftk_seen_k hands over the seen slots hd_ftk_block already hashed):
+
+- At block begin, with the ring and seen set resident (d3h_st 1, the owner process), the block's expiring-nonce keys are filled into the record table in one pass: seen[new hash] for every expiring 0x76 transaction (the seen table's value, else zero), ring[ptr .. ptr + m) (the ring's values by index, no keccak compare), and seen[h] of every nonzero ring value it evicts. Keys hashed 256 at a time (keccak256_many), seen-table cells prefetched 8 ahead. A key the table holds is left alone. Every lookup the transactions then make is a resident hit: no d3h_answer on the serial path.
+- TL_D3X=0 turns it off (same bundle A/B), 2 prints counts; TL_D3H_CHECK=1 compares each filled value with v2_slot (exit 75 on a difference: 22 full blocks, ~30k fills, no difference).
+- Same bundle, TL_D3X=0 vs 1, 10 s perf windows (~37k transactions each): nonce mark plus batch 11.1 -> 7.8 us/tx (-30%); its non-fault part 6.5 -> 4.3 us/tx (-34%); hd_aa plus batch 20.8 -> 17.1 us/tx (-18%). The faults move into the batch (v3t_sfind probes of absent keys, 4.7 -> 3.5 us/tx) and stay until the index is populated.
+
+For W1 (store side, not done here):
+
+1. The faults are the record-table index's first touch, not the records: MAP_POPULATE / MADV_POPULATE_WRITE of v3_rt's index (and slab) at open removes ~45% of hd_aa under disk3 on the Hand. The batch then costs only its hashing and probes.
+2. Take d3x_block as yours or fold it into d3pf_txs (which skips the nonce keys when v3k_nres): it uses d3h_q / d3h_svv / d3h_rv / v3t_sfill / d3pf_ring_ptr and nothing private to exec. A v3t_sfind_many-style batched probe of the record index (prefetching the home cells) would cut the remaining ~50 non-fault samples in d3x_fill.
+3. The seen-table invariant the batch relies on for a new hash (seen[h] nonzero only while h is in the ring, and the table names every nonzero one) is d3h_answer's; a test that restarts with a ring that has come round (seen-table hits and evictions) through the handler path is still missing: the buildbench datadir starts each round with an empty ring.
+4. In-memory (store/state.tl, not W1's but the same shape): the "new-record zero-fill faults" in st_snew are not the slab (st_pop_ahead covers it) but the slot hash table st_stab (256 MiB at the default 16M-slot config): a probe of an absent key read-faults the zero page and the insert write-faults a copy (ptep_clear_flush + clear_page_erms). Populating st_atab/st_stab once at 1/4 of the slot table's pages, plus exec's hd_mc and sx indexes at the first 1,024-transaction block, cut page faults 165k -> 84k and the mean exec-root of blocks 2.. by ~18% (7.7 -> 6.3 us/tx, TXG input), but the whole-run execution time was unchanged on the Hand (8.6 vs 8.8 us/tx over all blocks): the populate pays for pages a short bench never touches. Not landed; a node that loaded its state has touched them anyway.
+
