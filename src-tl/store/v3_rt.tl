@@ -1191,6 +1191,19 @@ fn v3t_revert(cp: u64) -> u64 {
     return v3t_tip;
 }
 
+// The open block's versions hidden from reads (on 0) or shown again (1):
+// while hidden, every read sees the state at the block's parent (the
+// sealed tip), as if positioned there. For staging the tip's own writes
+// with a block open on it (node/state_disk3_pipe.tl d3p_keep); nothing may
+// write while hidden.
+@total fn v3t_veil(on: u64) -> u64 {
+    let x = v3t_open;
+    if x < V3T_OV {
+        v3t_on[x] = on & 1;
+    }
+    return 0;
+}
+
 // 1 when slot x is on the current path.
 fn v3t_onpath(x: u64) -> u64 {
     if x >= V3T_OV {

@@ -3722,6 +3722,14 @@ var r3_ahset: u64;
     return 0;
 }
 
+// 1 when root bn is made (r3_root(bn) would not wait), else 0.
+@total fn r3_ready(bn: u64) -> u64 {
+    if r3_shr(320) >= wadd(bn, 1) {
+        return 1;
+    }
+    return 0;
+}
+
 // Root of block bn into out (32 bytes): 0, or an error (a worker's).
 @span(out, 32) fn r3_root(bn: u64, out: u64) -> u64 {
     let e = r3_wait_p3(wadd(bn, 1));
