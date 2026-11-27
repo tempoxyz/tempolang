@@ -4269,3 +4269,36 @@ tempolang main f6c49987 answered 8,161 calls/s and included 6,757 tx/s, and
 one pipeline's bench send failed at start (its eth_blockNumber timed out:
 the mempool process serves other methods only after the front workers'
 calls, so they starve under a sendRaw flood).
+
+
+## The RPC hold and the pool cap under load (2026-11-27)
+
+Under txgen's load the node sat where txgen's offered rate tracks inclusion
+(W3, "Pipelined disk3 under load"). The RPC holds eth_send requests while the
+pool's pending subpool holds TL_RPC_HOLD entries (node/val_rpc.tl
+vr_hold_tick, binary default 32,768), and the pool takes at most
+TL_POOL_PENDING (50,000). Both count entries the validator has already
+selected into blocks not yet finalized (rpool_on_block removes them only at
+a committed block), which at ~20k tx/s is most of the pool. So the hold
+stopped arrivals 28% of the time while the builder waited for them, and the
+front workers re-parsed held requests every 2 ms.
+scripts/harness/tempo now defaults TL_RPC_HOLD=110000 and
+TL_POOL_PENDING=120000 for v2 bundles (disk2, disk3; the binaries'
+defaults, and so the tests, are unchanged).
+
+Bench box m4-metal-large pyramid-prd-eng-w4ld-1da1 (EPYC 9254, 4.15 GHz),
+main e2562fa6 disk3 bundle, bloat10gf, CPUS=0-7, MEM_CAP=24G, COLD=1,
+TXGEN_CPUS=8-23, TXGEN_PIPES=4, --max-pending 0, 150k offered, 60 s cold.
+One run each first:
+
+| Config | cold tx/s | offered | holds (n / ms) |
+|---|---|---|---|
+| defaults (hold 32,768, pool 50k) | 22,301 | 23,634 | 17 / 9,699 |
+| TL_RPC_HOLD=0 | 26,286 | 30,882 | 0 |
+| TL_RPC_HOLD=0, pool 120k | 27,127 | 30,120 | 0 |
+| hold 110,000, pool 120k | 27,266 | 29,797 | 0 |
+
+Then N=3 rotated, hold 110,000 / pool 120k vs defaults: 27,125 / 26,536 /
+26,841 vs 22,441 / 22,168 / 22,080 cold tx/s (26,834 vs 22,230, +20.7%, no
+overlap). The structural fix (a hold that counts only entries no block
+holds yet) comes next; these defaults leave the hold as a memory backstop.

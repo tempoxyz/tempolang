@@ -48,6 +48,8 @@
 #   TL_SPLITVAL               defaults to 1 for a disk2 bundle (bin/DATADIR_V2)
 #   TL_V3_PF, TL_V3_PF_BLK    default to 1 and 0 for a v2 bundle (disk3's admission prefetch)
 #   TL_D3_STX                 defaults to 1 for a v2 bundle (disk3's stager owns datadir v2)
+#   TL_RPC_HOLD, TL_POOL_PENDING  default to 110000 and 120000 for a v2 bundle (the RPC's
+#                             hold and the pool's pending cap past what the pipeline has in flight)
 #   TL_V2_PREWRITE            defaults to 1 for a v2 bundle: a fresh WAL pre-written
 #   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
 #                             pack.sh with PIPE_PROPOSE=1)
@@ -314,6 +316,15 @@ run_node() {
   # the binary's default stays 0, so tests are unchanged.
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF:-}" ]; then export TL_V3_PF=1; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF_BLK:-}" ]; then export TL_V3_PF_BLK=0; fi
+  # the RPC holds sends at TL_RPC_HOLD pending pool entries (node/val_rpc.tl,
+  # binary default 32,768) and the pool takes at most TL_POOL_PENDING (50,000),
+  # but the pool counts what the validator already selected into blocks not
+  # yet finalized: at ~20k tx/s that is most of the pool, so the hold and the
+  # cap stopped arrivals while the builder waited for them, and txgen's
+  # offered rate fell to the inclusion rate. Bench box, disk3 bloat10gf, 150k
+  # offered: 22,301 -> 27,266 cold tx/s (docs/REAL_STATE.md, "The RPC hold").
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_RPC_HOLD:-}" ]; then export TL_RPC_HOLD=110000; fi
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_POOL_PENDING:-}" ]; then export TL_POOL_PENDING=120000; fi
   # disk3's stager (node/state_disk3_stx.tl, TL_D3_STX=1): a forked process
   # owns datadir v2, so staging, the WAL record, the delta layer and merges
   # leave the validator thread. Bench box at 989bd41c (EPYC 9254 at 4.16 GHz,
