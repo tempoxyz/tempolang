@@ -62,8 +62,8 @@ if [ "$MODE" = disk3 ]; then
   # its counters a "P deferred refused attached kept settled dropped
   # waited" line
   cat > "$TMPD/d3_shim.tl" <<'EOF'
-@span(out, 32) fn eng_root(out: u64) -> u64 { return v2_root(out); }
-fn eng_kept_fast() -> u64 { if d3s_stat(0) == 1 { d3s_report(); } return v2u_stat(1); }
+@span(out, 32) fn eng_root(out: u64) -> u64 { return d3_store_root(out); }
+fn eng_kept_fast() -> u64 { if d3s_stat(0) == 1 { d3s_report(); } return d3_kept_fins(); }
 fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 var sf_canary: u64;
 fn sf_stats_applied() -> u64 { return 0; }

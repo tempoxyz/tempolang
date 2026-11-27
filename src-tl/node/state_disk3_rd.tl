@@ -133,10 +133,22 @@ fn d3r_pin() -> u64 {
     let ev = v3t_rd_epoch();
     d3r_ev = ev;
     if d3r_vev != wadd(ev, 1) {
+        // the stager's store at ev before a view of it (node/state_disk3_stx.tl)
+        d3x_pin_wait(ev);
         sd2r_advance();
         d3r_vev = wadd(ev, 1);
     }
     return ev;
+}
+
+// A store read at the view taken for ev holds: the store's epoch still ev
+// (store/v3_rt.tl), or with the stager its started epoch
+// (node/state_disk3_stx.tl).
+fn d3r_miss_ok(ev: u64) -> u64 {
+    if d3x_on == 1 {
+        return d3x_miss_ok(ev);
+    }
+    return v3t_rd_miss_ok(ev);
 }
 
 // Its private overlay, mapped once (in this process only).
@@ -389,7 +401,7 @@ fn d3r_again(r: u64, t: u64) -> u64 {
             } else {
                 v3t_w(out, 128, 112, 1);
             }
-            if v3t_rd_miss_ok(d3r_ev) == 1 {
+            if d3r_miss_ok(d3r_ev) == 1 {
                 v3t_aset(ce, D3R_CAE, 0, addr);
                 v3t_w(ce, D3R_CAE, 24, wadd(d3r_ev, 1));
                 rlp_copy_from(ce, D3R_CAE, 32, out, 128, 0, 128);
@@ -421,7 +433,7 @@ fn d3r_again(r: u64, t: u64) -> u64 {
             d3r_n_miss = wadd(d3r_n_miss, 1);
             v3t_z32(out32, 32, 0);
             sd2r_slot(addr, slot, out32);
-            if v3t_rd_miss_ok(d3r_ev) == 1 {
+            if d3r_miss_ok(d3r_ev) == 1 {
                 v3t_aset(ce, D3R_CSE, 0, addr);
                 v3t_cp32(ce, D3R_CSE, 24, slot, 32, 0);
                 v3t_w(ce, D3R_CSE, 56, wadd(d3r_ev, 1));

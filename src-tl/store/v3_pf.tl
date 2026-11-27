@@ -732,8 +732,10 @@ var v3p_s_notes: u64;
     }
     v3p_side = v2l_shm(V3P_SB);
     v3p_vctl = v2l_shm(V3P_VB);
-    v3p_lw = mpt_block(V3P_LWB, 1);
-    v3p_lwo = mpt_block(V3P_LOB, 1);
+    // shared: disk3's stager (node/state_disk3_stx.tl) notes the layers it
+    // makes, the validator reads them
+    v3p_lw = v2l_shm(V3P_LWB);
+    v3p_lwo = v2l_shm(V3P_LOB);
     v3p_spid = v2l_getpid();
     v3p_sready = 1;
     return 0;

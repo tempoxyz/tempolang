@@ -463,5 +463,109 @@ for s in 2 4; do
   if [ "$rf/$rh" = 0/0 ]; then cmp_runs "nonce seed $s with destroys ($(grep -c ' off 12' "$W/h.out" || :) off-12 lines)" "$W/f.out" "$W/h.out"
   else bad "nonce seed $s with destroys: exit full=$rf disk3=$rh: $(grep '^state_disk3: nonce' "$W/h.out" | tail -n 1)"; fi
 done
+# the stager (TL_D3_STX=1 with r3's forked workers, node/state_disk3_stx.tl):
+# a forked process owns the store and stages and finalizes every committed
+# block the validator hands it; the validator reads the store at a view that
+# lags the table (the table evicts nothing newer). At 1 and 4 workers every
+# G, E, R and C line alike, the store's root after every commit the head's
+# (the driver's check, once the stager took every block), most blocks handed
+# from their keep and at least 40 of the 48 pipelined ones; inline r3 runs
+# no stager. Merges every block and every 32 with every merge checking r3's
+# records, a 1 MiB budget, the split mempool process reading through it
+# (it waits for the stager's epoch), the pipelined phase, the nonce
+# workload with destroys, kills and reopens: alike or at a commit. Canaries:
+# a given root off by a bit (TL_D3_R3_CANARY=10), a record's leaf count
+# off by one (TL_D3_R3_PCAN=5, exit 119 from the stager's merge) and the
+# attach's keep staged with the open block shown (TL_D3P_CANARY=1) caught.
+stx() { grep '^stx ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+for s in $(seq 1 "$SEEDS"); do
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  for R in 1 4; do
+    cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+    rx=0
+    TL_D3_R3=1 TL_D3_R3_W=$R TL_D3_STX=1 "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+    k=$(kfin "$W/x.out"); kp=$(stx "$W/x.out" kpub); tk=$(stx "$W/x.out" taken)
+    if [ "$rx" = 0 ] && [ -n "$tk" ] && [ "$tk" -ge 1 ] && [ -n "$k" ] && [ "$k" -ge 40 ] && [ "${kp:-0}" -ge 20 ]; then
+      cmp_runs "stager R=$R seed $s ($tk blocks taken, $kp from a keep, $k of 48 pipelined)" "$W/f.out" "$W/x.out"
+    else bad "stager R=$R seed $s: exit $rx K $k $(grep '^stx ' "$W/x.out" | tail -1) $(grep -m1 'state_disk3' "$W/x.out")"; fi
+  done
+done
+"$W/sf" "$STEPS" 1 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+rx=0
+TL_D3_R3=1 TL_D3_R3_W=0 TL_D3_STX=1 "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+if [ "$rx" = 0 ] && ! grep -q '^stx ' "$W/x.out"; then cmp_runs "stager: inline r3 runs none" "$W/f.out" "$W/x.out"; else bad "stager inline: exit $rx $(grep '^stx ' "$W/x.out")"; fi
+for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_D3_R3_W=4" "TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1"; do
+  for s in 1 2; do
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+    cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+    rx=0
+    # shellcheck disable=SC2086
+    env TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 $e "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+    if [ "$rx" = 0 ] && [ -n "$(stx "$W/x.out" taken)" ]; then cmp_runs "stager $e seed $s ($(stx "$W/x.out" taken) taken, $(stx "$W/x.out" advances) views)" "$W/f.out" "$W/x.out"
+    else bad "stager $e seed $s: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"; fi
+  done
+done
+caught=0
+for s in 1 2 3; do
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_R3_CANARY=10 "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
+done
+[ "$caught" -ge 1 ] && ok "stager: a given root off by a bit caught in $caught of 3 seeds" || bad "stager: the root canary not caught"
+caught=0
+for s in 2 3 4; do
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_MERGE_K=1 TL_V2_RECHECK=1 TL_D3_R3_PCAN=5 "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  [ "$rx" = 119 ] && caught=$((caught + 1))
+done
+[ "$caught" -ge 1 ] && ok "stager: a record off by one caught (exit 119) in $caught of 3 seeds" || bad "stager: the record canary not caught"
+for s in 1 2; do
+  # shellcheck disable=SC2086
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || :
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0
+  # shellcheck disable=SC2086
+  TL_PIPE=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" $PA < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  read -r _ pdef _ patt pkept _ _ _ <<< "$(grep '^P ' "$W/x.out" | head -1)"
+  if [ "$rx" = 0 ] && [ "${pdef:-0}" -ge 25 ] && [ "${patt:-0}" -ge 20 ] && [ "${pkept:-0}" -ge 20 ]; then cmp_runs "stager pipelined seed $s ($pdef deferred, $pkept kept at the attach)" "$W/pf.out" "$W/x.out"
+  else bad "stager pipelined seed $s: exit $rx $(grep '^P ' "$W/x.out" | head -1)"; fi
+done
+caught=0
+for s in 1 2 3; do
+  # shellcheck disable=SC2086
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || :
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0; ro=0
+  # shellcheck disable=SC2086
+  TL_PIPE=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3P_CANARY=1 "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" $PA < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  "$W/s3" "$STEPS" 99 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/xo.out" 2>&1 || ro=$?
+  if [ "$rx/$ro" != 0/0 ] || ! diff <(grep '^[GERC] ' "$W/pf.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
+done
+[ "$caught" -ge 1 ] && ok "stager: the attach's keep with the open block shown caught in $caught of 3 seeds" || bad "stager: the attach canary not caught"
+"$W/sf" "$STEPS" 2 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+for ms in 150 450 900; do
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" 2 0 16 "$W/x.v2" 1 < "$W/g.lines" > /dev/null 2>&1 & kp=$!
+  sleep "0.$(printf '%03d' "$ms")"; kill -9 "$kp" 2>/dev/null || :; wait "$kp" 2>/dev/null || :
+  rk=0
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" 99 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
+  g=$(sed -n 's/^G //p' "$W/k.out")
+  if [ "$rk" = 0 ] && [ -n "$g" ] && { [ "$g" = "$ROOT" ] || grep -q "^C [0-9]* $g\$" "$W/f.out" || grep -q "^R [Zz] [0-9]* $g " "$W/f.out"; }; then
+    ok "stager: killed at $ms ms, reopened at a commit and passes"
+  else bad "stager: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/k.out" | tr '\n' ' ')"; fi
+done
+for sm in "3 1" "2 2"; do
+  read -r s m <<< "$sm"
+  cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+  rf=0; rh=0
+  "$W/sf" "$NS" "$s" 0 16 "$W/h.kv" 1 "$m" 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 "$m" 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+  if [ "$rf/$rh" = 0/0 ] && [ -n "$(stx "$W/h.out" taken)" ]; then cmp_runs "stager nonce seed $s mode $m" "$W/f.out" "$W/h.out"
+  else bad "stager nonce seed $s mode $m: exit full=$rf disk3=$rh: $(grep -m1 'state_disk3' "$W/h.out")"; fi
+done
 echo "state_disk3: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

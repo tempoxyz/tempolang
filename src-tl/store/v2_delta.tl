@@ -146,6 +146,14 @@ var v2l_veiled: u64;              // 1: the top layer is hidden (v2l_veil)
     return syscall6(28, p, n, 9, 0, 0, 0);
 }
 
+// The process that writes the shared regions from now on (disk3's stager,
+// node/state_disk3_stx.tl: the node forks it and hands it the store; in
+// the stager its own pid, in the node the stager's).
+fn v2l_set_owner(pid: u64) -> u64 {
+    v2l_pid = pid;
+    return 0;
+}
+
 // 1 in the process that writes the shared regions.
 fn v2l_mine() -> u64 {
     if v2l_pid != 0 && v2l_getpid() == v2l_pid {

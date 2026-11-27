@@ -153,6 +153,7 @@ var v3t_n_wscan: u64;
 var v3t_canary: u64;                     // tests only: 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key
 // forked readers
 var v3t_hdr: u64;                        // V3T_HDB, shared
+var v3t_evlim: u64;                      // eviction's stamp limit (v3t_evict_lim; 0 none)
 var v3t_epoch: u64;                      // commits so far (published at 0)
 var v3t_sepoch: u64;                     // the store's epoch (published at 8): v3t_epoch, or one more while a block finalizes
 var v3t_nst: u64;                        // the stamp a commit gives what it changes
@@ -1656,6 +1657,15 @@ fn v3t_ixw(six: u64, i: u64, c: u64) -> u64 {
 // until at most abud accounts and sbud slots are held. Between blocks only
 // (no block open): an entry with a version, or an account a slot entry
 // names, stays. The entries evicted.
+// Entries whose committed value changed at epoch lim - 1 or later are not
+// evicted (0: no limit): disk3's stager (node/state_disk3_stx.tl) finalizes
+// blocks after the table commits them, and the node reads the store at a
+// view that holds every block before lim only.
+fn v3t_evict_lim(lim: u64) -> u64 {
+    v3t_evlim = lim;
+    return 0;
+}
+
 fn v3t_evict(abud: u64, sbud: u64) -> u64 {
     if v3t_open != V3T_NONE {
         return 0;
@@ -1694,6 +1704,9 @@ fn v3t_evict_s1(e: u64) -> u64 {
     if (fl & 1) == 0 || (v3t_r(p, V3T_SE, 8) != 0 && v3t_canary != 3) {
         return 0;
     }
+    if v3t_evlim != 0 && (fl >> 28) >= v3t_evlim {
+        return 0;
+    }
     if (fl & 2) == 2 {
         v3t_w(p, V3T_SE, 0, fl & 0xFFFFFFFFFFFFFFFD);
         return 0;
@@ -1715,6 +1728,9 @@ fn v3t_evict_a1(e: u64) -> u64 {
     let p = v3t_a(e);
     let fl = v3t_r(p, V3T_AE, 0);
     if (fl & 1) == 0 || v3t_r(p, V3T_AE, 8) != 0 || v3t_r(p, V3T_AE, 200) != 0 {
+        return 0;
+    }
+    if v3t_evlim != 0 && (fl >> 28) >= v3t_evlim {
         return 0;
     }
     if (fl & 2) == 2 {

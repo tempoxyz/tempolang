@@ -19,6 +19,7 @@ node/state_full.tl nor store/mpt_mem.tl:
 | src-tl/node/state_disk3.tl | the backend (`bk_state_*`, `state_root`, `ovl_*`, checkpoints, genesis, store open; checked) |
 | src-tl/node/state_disk3_r3.tl | roots through W2's r3 with TL_D3_R3=1 (`d3s_*`, checked; section 4) |
 | src-tl/node/state_disk3_pipe.tl | the pipelined node's store interface, `pp_st_*` (`d3p_*`, checked; section 10) |
+| src-tl/node/state_disk3_stx.tl | the stager: a forked process that owns datadir v2 with TL_D3_STX=1 (`d3x_*`, checked; section 11) |
 | src-tl/store/v3_r3p.tl | r3's provider over datadir v2 (`v3p_*`, checked; section 4) |
 | src-tl/node/state_disk3_stub.tl | the rest of the validator's symbol set, stubbed (section 6) |
 | src-tl/node/rpc_proof_disk3.tl | eth_getProof unavailable (section 6) |
@@ -522,3 +523,55 @@ streamed (section 4), so deferring its root costs one close:
   workers, with r3 restarts every finalization, merges every block, a 1 MiB budget, TL_D3_R3=0, kills;
   canaries TL_D3P_CANARY=1, the keep staged with the open block shown, and 2, a root off by a bit) and
   tests/node/pipe_devnet with VAL_STATE=disk3 VAL_ENV="TL_PIPE=1 TL_D3_R3=1".
+
+## 11. The stager (TL_D3_STX=1 with TL_D3_R3=1, W1 d3v2)
+
+node/state_disk3_stx.tl (`d3x_`). With TL_D3_STX=1 at the store's open, r3 on with forked workers
+(TL_D3_R3_W >= 1; inline r3 runs none), the node forks a process that owns datadir v2 from then on, so
+the validator's thread does none of v2's staging, layers, union, WAL, bucket records or merges (the
+Hand profile below: those were 11% of the serial thread's CPU in a build bench, 18 of its 49 us/tx on
+the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
+
+- **Handing.** A sealed slot disk3 keeps (section 4's conditions: r3's last close at it, no destroy) is
+  built at its keep into an entry of a shared byte ring (2 GiB NORESERVE, 1024 entries): the slot's own
+  writes as `d3_stage_path` would stage them (account deletes and puts, a new code by its place in the
+  shared code cache, slots with both hashed keys), r3's storage roots and bucket records of that close,
+  its block and root. Its commit publishes the entry (`d3x_publish`; kept slots are a chain from the
+  head, so their entries follow the published ones in commit order, and a pop cuts the ring's end,
+  `d3x_cut`). A slot finalized from staging (`d3s_fin`: its two closes and the root check stay on the
+  validator) is built and published at its commit. No v2 layer is kept: kept slots exist only as built
+  entries.
+- **The stager** takes entries in order: `v2_abort`, the staging calls, the side table's write horizon
+  (`v3p_note_staged`; store/v3_pf.tl's horizon arrays are shared memory now), `v2g_buckets`, then
+  started := the entry's epoch, `v2_finalize_given`, the store's root and block, done := the epoch,
+  taken += 1 (futex wakes both ways). It owns v2's shared regions (`v2l_set_owner`), forks the merges
+  and adopts them, and syncs the WAL itself (the syncer belongs to the node's process). It dies with
+  the node (pdeath); a store call that fails sets its code, and the node exits with it (or with the
+  stager's exit status, e.g. 119 from a merge's record check; 76 when neither is known).
+- **The validator's reads.** It is a forked reader of v2 (node/state_disk2_rd.tl's `sd2r_*` over a
+  reader slot reserved before the fork) at a view V that lags the table: a miss (`d3_acct`, `d3_slot`,
+  codes) reads through it, and store/v3_rt.tl's eviction never drops an entry stamped after V
+  (`v3t_evict_lim`), so a key the table does not hold last changed at or before V. The view moves on
+  after each of the stager's adoptions and every 64 commits (`d3x_tick` in `d3_idle`, or again when
+  the table stays over its budget), and to the committed head (`d3x_sync`: every entry taken first)
+  before reads that must see the head itself: a committed destroy (its account's slots the table never
+  read change in the store), `bk_state_has_storage`'s stored-storage checks and r3's rebuild of an
+  undone wipe. The head's root and block are the last handed (`d3_head_root`, `sf_store_block`).
+- **The split mempool process** pins table epoch E, waits until the stager's done >= E before it takes
+  a view, and a miss holds when the stager's started is still E after the read (`d3x_miss_ok` in place
+  of `v3t_rd_miss_ok`: the view is then exactly E's).
+- **r3 does not restart** while the stager runs: a restart forks workers that read this process's
+  summaries, which no longer follow the store. So no epoch restarts (the workers' generation pins hold
+  r3's base pages for the run, and their resident tries grow with what the run touches), and after an
+  adoption that loaded a trie at a new depth no bucket records are handed (v2 rebuilds those buckets).
+  W2 ask: a provider view that advances (section 7.5), or r3 workers forked by the stager, so restarts
+  come back.
+- Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken="
+  after r3's (`d3s_report`).
+- Tests (tests/node/state_disk3/run.sh, the stager section): every G, E, R and C line alike at 1 and 4
+  workers with the store's root after every commit the head's (the driver's check, after the stager
+  took every block), most blocks from their keep, 48 of 48 pipelined; inline r3 runs none; merges every
+  block and every 32 with every merge checking the records (TL_V2_RECHECK=1); a 1 MiB budget; the split
+  mempool process (TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 at TL_V3_PF_BLK 1 and 0); the pipelined phase; the
+  nonce workload with TL_D3H_CHECK=1, destroys of the precompile too; kills and reopens; canaries (a root
+  off by a bit, a record off by one with exit 119, the attach's keep with the open block shown) caught.

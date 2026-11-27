@@ -418,6 +418,57 @@ fn d3_cptr(c: u64) -> u64 {
     return c;
 }
 
+// The store's reads: through the reader view (node/state_disk2_rd.tl's
+// sd2r_*: a read that met a page freed under it runs again after an
+// advance) while the stager owns the store (node/state_disk3_stx.tl).
+@span(addr, 20, dst, 136) fn d3_v2_account(addr: u64, dst: u64) -> u64 {
+    if d3x_on == 1 {
+        return sd2r_account(addr, dst);
+    }
+    return v2_account(addr, dst);
+}
+
+@span(addr, 20, slot, 32, out, 32) fn d3_v2_slot(addr: u64, slot: u64, out: u64) -> u64 {
+    if d3x_on == 1 {
+        return sd2r_slot(addr, slot, out);
+    }
+    return v2_slot(addr, slot, out);
+}
+
+@span(hash, 32, dst, cap) fn d3_v2_code(hash: u64, dst: u64, cap: u64) -> u64 {
+    if d3x_on == 1 {
+        return sd2r_code(hash, dst, cap);
+    }
+    return v2_code(hash, dst, cap);
+}
+
+// The committed head's root: the store's, or with the stager the root of
+// the last block handed to it.
+@span(out32, 32) fn d3_head_root(out32: u64) -> u64 {
+    if d3x_on == 1 {
+        return d3x_head_root(out32);
+    }
+    return v2_root(out32);
+}
+
+// The store's own root (tests' eng_root: with the stager, once it took
+// every block handed to it).
+@span(out32, 32) fn d3_store_root(out32: u64) -> u64 {
+    if d3x_on == 1 {
+        return d3x_store_root(out32);
+    }
+    return v2_root(out32);
+}
+
+// Blocks finalized from their kept roots (tests' eng_kept_fast): v2's, or
+// the entries handed to the stager from a keep.
+fn d3_kept_fins() -> u64 {
+    if d3x_on == 1 {
+        return d3x_n_kpub;
+    }
+    return v2u_stat(1);
+}
+
 // The code with hash from the cache, else the store: its entry, or 0.
 @span(hash, 32) fn d3_code_get(hash: u64) -> u64 {
     let c = d3_cfind(hash);
@@ -428,7 +479,7 @@ fn d3_cptr(c: u64) -> u64 {
         return d3_die(95);
     }
     let dst = d3_cbytes(d3_cbn, D3_CODE_CAP);
-    let n = v2_code(hash, dst, D3_CODE_CAP);
+    let n = d3_v2_code(hash, dst, D3_CODE_CAP);
     if n == 0 {
         return 0;
     }
@@ -457,7 +508,7 @@ fn d3_cptr(c: u64) -> u64 {
             return d3_afill_rec(addr20, r - 1);
         }
         d3_n_store_a = wadd(d3_n_store_a, 1);
-        found = v2_account(addr20, mpt_sl(b, 256, 0, 136));
+        found = d3_v2_account(addr20, mpt_sl(b, 256, 0, 136));
     }
     return d3_afill_rec(addr20, found);
 }
@@ -519,7 +570,7 @@ fn d3_scold(a: u64) -> u64 {
         if d3h_answer(addr20, slot32, v) == 0 {
             if d3pf_side_slot(addr20, slot32, v) == 0 {
                 d3_n_store_s = wadd(d3_n_store_s, 1);
-                v2_slot(addr20, slot32, v);
+                d3_v2_slot(addr20, slot32, v);
             }
         }
     }
@@ -550,6 +601,19 @@ fn d3_top() -> u64 {
 
 // Kept layers popped until j are left.
 fn d3_kpop_to(j: u64) -> u64 {
+    if d3x_on == 1 {
+        // the stager's built entries of the popped slots cut (no v2 layer
+        // holds them: node/state_disk3_stx.tl)
+        if d3_nk > j && j < 64 {
+            let kx = d3_kept[j];
+            if kx < D3_OV {
+                d3x_cut(d3x_kq[kx]);
+            }
+            d3_n_kpops = wadd(d3_n_kpops, d3_nk - j);
+            d3_nk = j;
+        }
+        return 0;
+    }
     let it = 0;
     while d3_nk > j && d3_nk > 0 && it < 64 fuel 64 {
         // admission's prefetches of its keys refused from now on
@@ -724,6 +788,8 @@ fn d3_rd() -> u64 {
     if st == 0 {
         st = 1;
         let b = bufaddr(d3_v2a);
+        // the stager's store at the committed head (node/state_disk3_stx.tl)
+        d3x_sync();
         if d3_store == 1 && v2_account_fin(v3t_aaddr(e), mpt_sl(b, 256, 0, 136)) == 1 {
             if v3t_eq32(b, 256, 72, bufaddr(d3_eroot), 32, 0) == 0 {
                 st = 2;
@@ -750,6 +816,7 @@ fn d3_rd() -> u64 {
 // 1 when the finalized store holds a slot of addr20 (kept layers popped).
 @span(addr20, 20) fn d3_any_stored(addr20: u64) -> u64 {
     d3_kpop_to(0);
+    d3x_sync();
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
     rlp_copy_from(addr, 20, 0, addr20, 20, 0, 20);
     v2_slots_iter(addr);
@@ -764,6 +831,7 @@ var d3_n_unk: u64;                 // storage checks of an unknown stored root
 fn d3_stored_left(e: u64, ep: u64) -> u64 {
     // the store's slots as finalized: no kept layer of another fork
     d3_kpop_to(0);
+    d3x_sync();
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
     rlp_copy_from(addr, 20, 0, v3t_aaddr(e), 20, 0, 20);
     let hs = mpt_sl(bufaddr(d3_tmp), 512, 32, 32);
@@ -1066,8 +1134,10 @@ fn d3_path_writes(x: u64) -> u64 {
     }
     let x = d3_top();
     if x == V3T_NONE || d3_path_writes(x) == 0 {
-        v2_abort();
-        return v2_root(out32);
+        if d3x_on != 1 {
+            v2_abort();
+        }
+        return d3_head_root(out32);
     }
     // a sealed tip with no block open on it (or an open one that wrote
     // nothing): its kept root
@@ -1183,7 +1253,7 @@ fn d3_begin(number: u64, parent_root32_in: u64) -> u64 {
 fn d3_root_at_tip() -> u64 {
     let t = v3t_tip_slot();
     if t == V3T_NONE {
-        v2_root(bufaddr(d3_root));
+        d3_head_root(bufaddr(d3_root));
         d3_root_ok = 1;
         return 0;
     }
@@ -1204,7 +1274,9 @@ fn bk_state_abort() -> u64 {
     if d3_inblk == 1 {
         d3s_abort();
         d3_inblk = 0;
-        v2_abort();
+        if d3x_on != 1 {
+            v2_abort();
+        }
         d3_root_at_tip();
         d3p_gone();
     }
@@ -1289,12 +1361,22 @@ fn d3_commit1(x: u64) -> u64 {
     if d3p_blk != 0 && d3p_x == x {
         d3p_take(1);
     }
+    // a destroy changes slots of its account the table never read: the
+    // stager's store at the head before any read after it
+    let wipes = v3t_ov_wipes(x);
     if d3_nk > 0 && d3_kept[0] == x {
         // its rooted batch is the bottom kept layer: final without a root
         v3t_store_ahead();
-        // r3's bucket records of it (node/state_disk3_r3.tl)
-        d3s_bk_kept(x);
-        d3_rc(v2_finalize_kept(d3_onum[x]), 6);
+        if d3x_on == 1 {
+            // its entry, built at the keep, to the stager
+            // (node/state_disk3_stx.tl)
+            d3x_publish(d3x_kq[x], wadd(v3t_epoch, 1), d3_orootp(x));
+            d3x_n_kpub = wadd(d3x_n_kpub, 1);
+        } else {
+            // r3's bucket records of it (node/state_disk3_r3.tl)
+            d3s_bk_kept(x);
+            d3_rc(v2_finalize_kept(d3_onum[x]), 6);
+        }
         let nk = d3_nk;
         let i = 1;
         while i < nk && i < 64 fuel 64 {
@@ -1317,6 +1399,9 @@ fn d3_commit1(x: u64) -> u64 {
             v3p_note_staged();
             d3_rc(v2_finalize(d3_onum[x]), 6);
         }
+    }
+    if wipes != 0 {
+        d3x_sync();
     }
     // the codes its accounts name are the store's now
     let v = v3t_ov_alist(x);
@@ -1373,6 +1458,9 @@ fn d3_commit_to(x: u64) -> u64 {
 
 // Between blocks: the record table back to its budget.
 fn d3_idle() -> u64 {
+    // the stager's view moved on (node/state_disk3_stx.tl): what the table
+    // may evict
+    d3x_tick();
     if v3t_stat(0) <= v3t_budget(1) && v3t_stat(1) <= v3t_budget(2) {
         return 0;
     }
@@ -1380,6 +1468,11 @@ fn d3_idle() -> u64 {
     // entry's committed value leaves the table
     d3h_sync();
     let n = v3t_evict(v3t_budget(1), v3t_budget(2));
+    if d3x_on == 1 && (v3t_stat(0) > v3t_budget(1) || v3t_stat(1) > v3t_budget(2)) && d3x_v < v3t_epoch {
+        // what the stager's view held back: the view moved on, again
+        d3x_advance();
+        n = wadd(n, v3t_evict(v3t_budget(1), v3t_budget(2)));
+    }
     d3h_after_evict();
     if n > 0 {
         d3_n_evict = wadd(d3_n_evict, 1);
@@ -1573,7 +1666,7 @@ fn d3_gen_seal() -> u64 {
         return d3_die(89);
     }
     if d3_al_on == 1 && d3_al_sealed == 0 {
-        v2_root(bufaddr(d3_al_to));
+        d3_head_root(bufaddr(d3_al_to));
         d3_al_sealed = 1;
     }
     d3_root_at_tip();
@@ -1770,6 +1863,9 @@ fn sb_store_load(path: u64) -> u64 {
     d3_root_at_tip();
     // the expiring-nonce ring and seen set, read by a forked builder
     d3h_open();
+    // TL_D3_STX=1: the stager owns the store from here on
+    // (node/state_disk3_stx.tl)
+    d3x_open();
     return 0;
 }
 
@@ -1793,6 +1889,9 @@ fn sb_store_root(path: u64, dst: u64) -> u64 {
 fn sf_store_block() -> u64 {
     if d3_store == 0 {
         return 0;
+    }
+    if d3x_on == 1 {
+        return d3x_head_block();
     }
     return v2_block();
 }

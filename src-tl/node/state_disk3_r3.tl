@@ -308,6 +308,8 @@ fn d3s_rebuild(e: u64) -> u64 {
         // layers on the path (another fork's popped first), whose slots the
         // path's writes below stream again
         d3_kpop_to(d3_kprefix());
+        // the stager's store at the committed head (node/state_disk3_stx.tl)
+        d3x_sync();
         v2_slots_iter(v3t_aaddr(e));
         let k = bufaddr(d3s_k);
         let v = bufaddr(d3s_v);
@@ -692,13 +694,17 @@ fn d3s_commit1(x: u64) -> u64 {
 fn d3s_post() -> u64 {
     d3_owner();
     let dch = 0;
-    if d3s_inl == 0 && v2g_stat(11) != d3s_loads {
+    if d3x_on == 1 {
+        // the stager's store: r3 is not restarted (its workers would read
+        // this process's summaries), its records stop after a depth change
+        d3x_depth_moved();
+    } else if d3s_inl == 0 && v2g_stat(11) != d3s_loads {
         // an adoption loaded a trie at a new depth: r3 learns depths at a start
         dch = 1;
         d3s_n_drest = wadd(d3s_n_drest, 1);
     }
     let rs = 0;
-    if d3s_inl == 0 && (dch == 1 || (d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)))) {
+    if d3x_on != 1 && d3s_inl == 0 && (dch == 1 || (d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)))) {
         rs = 1;
     }
     if d3p_blk != 0 && (rs == 1 || wsub(d3s_bn, d3p_bn) >= 32) {
@@ -798,7 +804,6 @@ fn d3s_keep(x: u64) -> u64 {
         d3s_n_krefused = wadd(d3s_n_krefused, 1);
         return 0;
     }
-    v2_abort();
     let srn = 0;
     if w != 0 {
         srn = d3s_give(d3s_cbn);
@@ -806,6 +811,27 @@ fn d3s_keep(x: u64) -> u64 {
             d3s_n_krefused = wadd(d3s_n_krefused, 1);
             return 0;
         }
+    }
+    if d3x_on == 1 {
+        // the stager's entry built now, published at the commit
+        // (node/state_disk3_stx.tl): no v2 layer here
+        let rec = 0;
+        if w != 0 {
+            rec = 1;
+        }
+        let k0 = d3_nk;
+        if k0 >= 64 {
+            return 0;
+        }
+        d3x_kq[x] = d3x_build(x, d3s_cbn, srn, rec, d3_orootp(x));
+        d3_kept[k0] = x;
+        d3_nk = k0 + 1;
+        d3_n_keeps = wadd(d3_n_keeps, 1);
+        d3s_n_keep = wadd(d3s_n_keep, 1);
+        return 0;
+    }
+    v2_abort();
+    if w != 0 {
         d3_stage_path(x, p);
     }
     d3s_bk_keep(x, d3s_cbn, w);
@@ -857,7 +883,7 @@ fn d3s_fin(x: u64) -> u64 {
     // the second close's bucket records (no kept layer is left: the arena's
     // start is free)
     let bkn = 0;
-    if d3_nk == 0 {
+    if d3_nk == 0 && d3x_on != 1 {
         bkn = d3s_bk_copy(d3s_cbn, 0, D3S_BKA);
     }
     if d3_oroot_ok[x] == 1 && v3t_eq32(bufaddr(d3s_fr), 32, 0, d3_orootp(x), 32, 0) != 1 {
@@ -868,12 +894,22 @@ fn d3s_fin(x: u64) -> u64 {
         flush();
         exit(73);
     }
-    d3_stage_path(x, V3T_NONE);
+    if d3x_on != 1 {
+        d3_stage_path(x, V3T_NONE);
+    }
     d3s_n_fin = wadd(d3s_n_fin, 1);
     if d3s_canary != 0 && d3s_n_fin == d3s_canary {
         // the canary: a root off by a bit (the store's own checks, a merge's
         // or the next block's parent check, must catch it)
         d3s_fr[31] = d3s_fr[31] ^ 1;
+    }
+    if d3x_on == 1 {
+        // the stager stages and finalizes it (node/state_disk3_stx.tl)
+        v3t_store_ahead();
+        let q = d3x_build(x, d3s_cbn, srn, 1, bufaddr(d3s_fr));
+        d3x_publish(q, wadd(v3t_epoch, 1), bufaddr(d3s_fr));
+        d3x_n_fpub = wadd(d3x_n_fpub, 1);
+        return 0;
     }
     v3t_store_ahead();
     d3s_bk_hand(d3_onum[x], 0, bkn);
@@ -1045,7 +1081,8 @@ fn d3s_report() -> u64 {
     }
     put(10);
     flush();
-    return 0;
+    // the stager's (node/state_disk3_stx.tl)
+    return d3x_report();
 }
 
 // Counters: 0 r3 on, 1 roots, 2 writes streamed live, 3 moves synced, 4

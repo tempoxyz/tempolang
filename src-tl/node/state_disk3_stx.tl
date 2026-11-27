@@ -1,0 +1,833 @@
+// state_disk3_stx.tl: STATE_FILES=disk3's stager (prefix d3x_), on with
+// TL_D3_STX=1 at the store's open beside r3's roots with forked workers
+// (TL_D3_R3=1, TL_D3_R3_W >= 1; docs/engine/disk3.md section 11). A process
+// forked at the store's open owns datadir v2 from then on: it stages each
+// committed block's writes, finalizes them with the root and the storage
+// roots the validator hands it (store/v2_wal.tl v2_finalize_given: the WAL
+// record, its sync, a delta layer, r3's bucket records, the forked merges
+// and their adoption), so the validator's thread does none of v2's
+// staging, layers, union, WAL, records or merges. The validator becomes a
+// forked reader of v2 (node/state_disk2_rd.tl's sd2r_*, over a reader slot
+// reserved before the fork) at a view V that may lag the record table:
+//
+//   handing    a sealed slot that disk3 keeps (state_disk3_r3.tl d3s_keep:
+//              r3's last close was at it, no destroy) is built at its keep
+//              into an entry of a shared byte ring: its writes as the
+//              staging calls d3_stage_path would make (account deletes and
+//              puts, new codes by their place in the shared code cache,
+//              slots with their hashed keys), r3's storage roots and bucket
+//              records of that close, its block and root. Its commit
+//              publishes the entry (kept slots are a chain from the head,
+//              so their entries follow the published ones in commit order;
+//              popped kept slots are cut off the ring's end). A slot
+//              finalized from staging (state_disk3_r3.tl d3s_fin) is built
+//              and published at its commit.
+//   stager     takes entries in order: v2_abort, the staging calls, the
+//              side table's write horizon (store/v3_pf.tl, shared now),
+//              v2g_buckets, started = the entry's epoch, v2_finalize_given,
+//              then the store's root and block, done = the epoch, taken.
+//   reads      the validator's misses read v2 at its view through sd2r_*;
+//              the table never evicts an entry stamped after V (store/
+//              v3_rt.tl v3t_evict_lim), so a key not in the table last
+//              changed at or before V. The view moves on after the
+//              stager's adoptions (d3x_tick), and to the committed head
+//              (d3x_sync: every entry taken, then the view) before a read
+//              that must see the head itself: a destroy committed (its
+//              account's slots that were never read change in the store),
+//              the stored-storage checks (has_storage) and r3's rebuild of
+//              an undone wipe.
+//   the mempool process (node/state_disk3_rd.tl) pins epoch E, waits until
+//              done >= E before it takes a view, and a miss holds when
+//              started is still E after the read (in place of
+//              v3t_rd_miss_ok's store epoch).
+//
+// r3 does not restart while the stager runs (its restarts fork workers
+// that read the validator's summaries, which no longer follow the store):
+// no epoch restarts, and after an adoption that loaded a trie at a new depth
+// no bucket records are handed (v2 rebuilds those buckets). Exits: 76 the
+// stager failed or died (its own code when it set one), 95 an entry that
+// does not fit the ring.
+//
+// Checked.
+
+const D3X_CB = 4096;               // the control page (shared)
+const D3X_RN = 1024;               // ring entries
+const D3X_RE = 32;                 // an entry: start @0 | bytes @8 | block @16 | epoch @24
+const D3X_RB = 32768;              // D3X_RN * D3X_RE
+const D3X_CRB = 36864;             // D3X_CB + D3X_RB
+const D3X_AB = 2147483648;         // the byte ring (NORESERVE)
+const D3X_HB = 128;                // an entry's header: block @0 | epoch @8 | ops @16 | op bytes @24 | srs bytes @32 | records bytes @40 | flags @48 | root @64
+const D3X_OB = 192;                // an op's scratch
+const D3X_OPDEL = 1;               // kind @0 | bytes @8 | addr @16 | hk @40
+const D3X_OPPUT = 2;               //   | nonce @72 | balance @80 | code hash @112 | cc @144
+const D3X_OPCODE = 3;              // kind | bytes | hash @16 | offset @48 | length @56 (in the shared code cache)
+const D3X_OPSLOT = 4;              // kind | bytes | addr @16 | hk @40 | slot @72 | hs @104 | value @136
+const D3X_SRB = 75497472;          // state_disk3_r3.tl's d3s_srs
+// control words
+const D3X_PUT = 0;                 // entries published (validator)
+const D3X_TAKEN = 8;               // entries finalized (stager)
+const D3X_STARTED = 16;            // the epoch the stager is finalizing (stager)
+const D3X_DONE = 24;               // the epoch it finalized last (stager)
+const D3X_ERR = 32;                // its exit code when it failed (stager)
+const D3X_LOADS = 40;              // v2g_stat(11) after its last finalization (stager)
+const D3X_DBLK = 48;               // the store's block (stager)
+const D3X_SPID = 56;               // the stager's pid (validator)
+const D3X_DROOT = 64;              // the store's root, 32 bytes (stager)
+const D3X_NS = 128;                // ns the stager spent finalizing (stager)
+const D3X_NREC = 136;              // records handed (stager)
+
+var d3x_on: u64;                   // 1: the stager owns the store (validator, mempool process); 2 in the stager
+var d3x_key: [u8; 16] = "TL_D3_STX=";
+var d3x_c: u64;                    // D3X_CRB, shared
+var d3x_ar: u64;                   // D3X_AB, shared
+var d3x_pid: u64;                  // the stager
+var d3x_slot: u64;                 // the validator's v2 reader slot (v2e_reserve's id + 1)
+var d3x_head: u64;                 // the ring's next byte (absolute)
+var d3x_alloc: u64;                // entries built (published ones and the kept chain's)
+var d3x_put: u64;                  // entries published (the validator's copy)
+var d3x_kq: [u64; 1040];           // per kept slot: its entry
+var d3x_v: u64;                    // the validator's view: every block up to this epoch
+var d3x_vadopt: u64;               // the stager's adoptions at the view
+var d3x_norec: u64;                // 1: no bucket records (a trie's depth changed since r3 started)
+var d3x_loads0: u64;               // v2g_stat(11) at the fork
+var d3x_hroot: [u8; 32];           // the committed head's root
+var d3x_hblk: u64;                 // its block
+var d3x_ob: [u8; 192];             // an op being built or applied
+var d3x_hd: [u8; 128];             // an entry's header
+var d3x_ab: [u8; 112];
+var d3x_sv: [u8; 32];
+var d3x_bk: [u8; 296];
+// counters
+var d3x_n_built: u64;
+var d3x_n_kpub: u64;               // entries published from a keep
+var d3x_n_fpub: u64;               // entries published from staging
+var d3x_n_cut: u64;                // kept entries cut (pops)
+var d3x_n_drain: u64;
+var d3x_n_adv: u64;
+var d3x_n_waits: u64;              // ring waits
+var d3x_n_bytes: u64;
+var d3x_m_on: [u8; 40] = "state_disk3: stager on, pid ";
+var d3x_m_err: [u8; 48] = "\nstate_disk3: the stager failed, code ";
+var d3x_m_big: [u8; 56] = "\nstate_disk3: a block does not fit the stager's ring\n";
+
+// --- the shared regions ---------------------------------------------------------------
+
+fn d3x_cr(off: u64) -> u64 {
+    if d3x_c == 0 || off > D3X_CB - 8 {
+        exit(95);
+    }
+    return pf_r64(d3x_c, D3X_CRB, off);
+}
+
+fn d3x_cw(off: u64, v: u64) -> u64 {
+    if d3x_c == 0 || off > D3X_CB - 8 {
+        exit(95);
+    }
+    return pf_w64(d3x_c, D3X_CRB, off, v);
+}
+
+@span(return, D3X_CRB) fn d3x_cbase() -> u64 {
+    if d3x_c == 0 {
+        exit(95);
+    }
+    return mpt_sl(d3x_c, D3X_CRB, 0, D3X_CRB);
+}
+
+@span(return, 8) fn d3x_cwp(off: u64) -> u64 {
+    if d3x_c == 0 || off > D3X_CB - 8 {
+        exit(95);
+    }
+    return mpt_sl(d3x_c, D3X_CRB, off, 8);
+}
+
+@span(return, 32) fn d3x_croot() -> u64 {
+    if d3x_c == 0 {
+        exit(95);
+    }
+    return mpt_sl(d3x_c, D3X_CRB, D3X_DROOT, 32);
+}
+
+// Entry q's word w (0 start, 1 bytes, 2 block, 3 epoch).
+fn d3x_er(q: u64, w: u64) -> u64 {
+    if d3x_c == 0 {
+        exit(95);
+    }
+    return pf_r64(d3x_c, D3X_CRB, D3X_CB + (q % D3X_RN) * D3X_RE + 8 * (w % 4));
+}
+
+fn d3x_ew(q: u64, w: u64, v: u64) -> u64 {
+    if d3x_c == 0 {
+        exit(95);
+    }
+    return pf_w64(d3x_c, D3X_CRB, D3X_CB + (q % D3X_RN) * D3X_RE + 8 * (w % 4), v);
+}
+
+// n bytes of src (a span of sn bytes) from si into the ring at absolute
+// position pos (it wraps).
+@span(src, sn) fn d3x_put_at(pos: u64, src: u64, sn: u64, si: u64, n: u64) -> u64 {
+    if d3x_ar == 0 || n > D3X_AB {
+        exit(95);
+    }
+    let p = pos % D3X_AB;
+    let a = n;
+    if a > D3X_AB - p {
+        a = D3X_AB - p;
+    }
+    rlp_copy_from(d3x_ar, D3X_AB, p, src, sn, si, a);
+    if a < n {
+        rlp_copy_from(d3x_ar, D3X_AB, 0, src, sn, wadd(si, a), n - a);
+    }
+    return 0;
+}
+
+// n bytes of the ring at absolute position pos into dst (a span of dn
+// bytes) at di.
+@span(dst, dn) fn d3x_get_at(pos: u64, dst: u64, dn: u64, di: u64, n: u64) -> u64 {
+    if d3x_ar == 0 || n > D3X_AB {
+        exit(95);
+    }
+    let p = pos % D3X_AB;
+    let a = n;
+    if a > D3X_AB - p {
+        a = D3X_AB - p;
+    }
+    rlp_copy_from(dst, dn, di, d3x_ar, D3X_AB, p, a);
+    if a < n {
+        rlp_copy_from(dst, dn, wadd(di, a), d3x_ar, D3X_AB, 0, n - a);
+    }
+    return 0;
+}
+
+// --- the validator: the stager's state ------------------------------------------------
+
+// The stager gone or failed: the node stops with its code (the one it set,
+// else its exit status, else 76).
+fn d3x_dead(st: u64) -> u64 {
+    let e = d3x_cr(D3X_ERR);
+    if e == 0 && st != V2WD_RUN {
+        e = st;
+    }
+    flush();
+    d3_say(bufaddr(d3x_m_err), 48);
+    put_num(e);
+    put(10);
+    flush();
+    if e == 0 || e > 255 {
+        e = 76;
+    }
+    exit(e);
+    return 0;
+}
+
+fn d3x_check() -> u64 {
+    let st = v2wd_wait(d3x_pid, 1);
+    if st != V2WD_RUN {
+        return d3x_dead(st);
+    }
+    if d3x_cr(D3X_ERR) != 0 {
+        // it set its code and is on its way out: its status
+        return d3x_dead(v2wd_wait(d3x_pid, 0));
+    }
+    return 0;
+}
+
+// One wait for the stager to take an entry (1 ms at most).
+fn d3x_wait1() -> u64 {
+    let t = d3x_cr(D3X_TAKEN);
+    if t >= d3x_put {
+        return 0;
+    }
+    d3x_check();
+    r3s_wait(d3x_cwp(D3X_TAKEN), t, 1000000);
+    d3x_n_waits = wadd(d3x_n_waits, 1);
+    return 0;
+}
+
+// Every published entry finalized.
+fn d3x_drain() -> u64 {
+    if d3x_on != 1 {
+        return 0;
+    }
+    d3x_n_drain = wadd(d3x_n_drain, 1);
+    let it = 0;
+    while d3x_cr(D3X_TAKEN) < d3x_put && it < 1000000000 fuel 1000000000 {
+        d3x_wait1();
+        it = it + 1;
+    }
+    d3x_check();
+    return 0;
+}
+
+// The view moved to the stager's newest (every block up to its done epoch
+// at least): the table may evict what changed up to it.
+fn d3x_advance() -> u64 {
+    if d3x_on != 1 {
+        return 0;
+    }
+    let d = d3x_cr(D3X_DONE);
+    d3x_vadopt = v2e_adoptions();
+    sd2r_advance();
+    d3x_v = d;
+    v3t_evict_lim(wadd(d, 1));
+    d3x_n_adv = wadd(d3x_n_adv, 1);
+    return 0;
+}
+
+// The view at the committed head (every entry finalized first).
+fn d3x_sync() -> u64 {
+    if d3x_on != 1 {
+        return 0;
+    }
+    d3x_drain();
+    return d3x_advance();
+}
+
+// Between blocks (state_disk3.tl d3_idle): the view moved on after an
+// adoption (its pages and index changed: a merge folded the layers it
+// holds) or every 64 commits.
+fn d3x_tick() -> u64 {
+    if d3x_on != 1 {
+        return 0;
+    }
+    d3x_check();
+    if v2e_adoptions() != d3x_vadopt || wsub(v3t_epoch, d3x_v) >= 64 {
+        return d3x_advance();
+    }
+    return 0;
+}
+
+// A trie's depth moved since r3 started (state_disk3_r3.tl d3s_post): 1
+// when it did (r3 is not restarted: no records from now on).
+fn d3x_depth_moved() -> u64 {
+    if d3x_on != 1 {
+        return 0;
+    }
+    if d3x_cr(D3X_LOADS) != d3x_loads0 {
+        d3x_norec = 1;
+        return 1;
+    }
+    return 0;
+}
+
+// The committed head's root and block, as the store will hold them.
+@span(out32, 32) fn d3x_head_root(out32: u64) -> u64 {
+    return v3t_cp32(out32, 32, 0, bufaddr(d3x_hroot), 32, 0);
+}
+
+fn d3x_head_block() -> u64 {
+    return d3x_hblk;
+}
+
+// The store's own root (every entry finalized first): tests.
+@span(out32, 32) fn d3x_store_root(out32: u64) -> u64 {
+    d3x_drain();
+    return v3t_cp32(out32, 32, 0, d3x_croot(), 32, 0);
+}
+
+// --- the validator: building and publishing entries ------------------------------------
+
+// The oldest byte still needed: the oldest unfinalized entry's start, or
+// from (the entry being built) when none.
+fn d3x_tail(from: u64) -> u64 {
+    let t = d3x_cr(D3X_TAKEN);
+    if t < d3x_alloc {
+        return d3x_er(t, 0);
+    }
+    return from;
+}
+
+// Room for n more bytes at the ring's head for an entry started at from:
+// waits while the stager frees some; 95 when it cannot (the block and the
+// kept chain fill the ring).
+fn d3x_room(from: u64, n: u64) -> u64 {
+    let it = 0;
+    while it < 1000000000 fuel 1000000000 {
+        let used = wsub(wadd(d3x_head, n), d3x_tail(from));
+        if used <= D3X_AB {
+            return 0;
+        }
+        if d3x_cr(D3X_TAKEN) >= d3x_put {
+            flush();
+            d3_say(bufaddr(d3x_m_big), 56);
+            flush();
+            exit(95);
+        }
+        d3x_wait1();
+        it = it + 1;
+    }
+    exit(95);
+    return 0;
+}
+
+// n bytes of src appended to the entry started at from.
+@span(src, sn) fn d3x_app(from: u64, src: u64, sn: u64, si: u64, n: u64) -> u64 {
+    d3x_room(from, n);
+    d3x_put_at(d3x_head, src, sn, si, n);
+    d3x_head = wadd(d3x_head, n);
+    return 0;
+}
+
+// The op in d3x_ob (its bytes at 8) appended.
+fn d3x_app_op(from: u64) -> u64 {
+    let n = pf_r64(bufaddr(d3x_ob), D3X_OB, 8);
+    if n > D3X_OB {
+        exit(95);
+    }
+    return d3x_app(from, bufaddr(d3x_ob), D3X_OB, 0, n);
+}
+
+fn d3x_op(kind: u64, n: u64) -> u64 {
+    let o = bufaddr(d3x_ob);
+    pf_zero(o, D3X_OB);
+    pf_w64(o, D3X_OB, 0, kind);
+    pf_w64(o, D3X_OB, 8, n);
+    return 0;
+}
+
+// Account entry e's staging calls (state_disk3.tl d3_stage_a): a wipe as a
+// delete (a put after it when it exists again), else a put; its new code
+// with it. The ops made.
+fn d3x_stage_a(from: u64, e: u64, ep: u64) -> u64 {
+    let o = bufaddr(d3x_ob);
+    let b = bufaddr(d3x_ab);
+    v3t_aget(e, b);
+    let ex = v3t_r(b, 112, 0);
+    let n = 0;
+    if v3t_awipe(e) != 0 || (ex == 0 && v3t_r(v3t_a(e), V3T_AE, 80) == 1) {
+        d3x_op(D3X_OPDEL, 72);
+        rlp_copy_from(o, D3X_OB, 16, v3t_aaddr(e), 20, 0, 20);
+        rlp_copy_from(o, D3X_OB, 40, v3t_ahk(e), 32, 0, 32);
+        d3x_app_op(from);
+        n = 1;
+    }
+    if ex == 0 {
+        return n;
+    }
+    d3x_op(D3X_OPPUT, 176);
+    rlp_copy_from(o, D3X_OB, 16, v3t_aaddr(e), 20, 0, 20);
+    rlp_copy_from(o, D3X_OB, 40, v3t_ahk(e), 32, 0, 32);
+    pf_w64(o, D3X_OB, 72, v3t_r(b, 112, 8));
+    rlp_copy_from(o, D3X_OB, 80, b, 112, 16, 32);
+    rlp_copy_from(o, D3X_OB, 112, b, 112, 48, 32);
+    rlp_copy_from(o, D3X_OB, 144, b, 112, 80, 32);
+    d3x_app_op(from);
+    n = n + 1;
+    let c = d3_cfind(mpt_sl(b, 112, 48, 32));
+    if c != 0 {
+        let ce = d3_ce(c);
+        if (v3t_r(ce, D3_CE, 48) & 1) == 0 && v3t_r(ce, D3_CE, 56) != ep {
+            v3t_w(ce, D3_CE, 56, ep);
+            d3x_op(D3X_OPCODE, 64);
+            rlp_copy_from(o, D3X_OB, 16, ce, D3_CE, 0, 32);
+            pf_w64(o, D3X_OB, 48, v3t_r(ce, D3_CE, 32));
+            pf_w64(o, D3X_OB, 56, v3t_r(ce, D3_CE, 40));
+            d3x_app_op(from);
+            n = n + 1;
+        }
+    }
+    return n;
+}
+
+// Slot entry s's staging call (d3_stage_s) when its account exists: 1, or 0.
+fn d3x_stage_s(from: u64, s: u64) -> u64 {
+    let a = v3t_sacct(s);
+    if v3t_aexists(a) == 0 {
+        return 0;
+    }
+    let o = bufaddr(d3x_ob);
+    d3x_op(D3X_OPSLOT, 168);
+    rlp_copy_from(o, D3X_OB, 16, v3t_aaddr(a), 20, 0, 20);
+    rlp_copy_from(o, D3X_OB, 40, v3t_ahk(a), 32, 0, 32);
+    rlp_copy_from(o, D3X_OB, 72, v3t_sslot32(s), 32, 0, 32);
+    rlp_copy_from(o, D3X_OB, 104, v3t_shs(s), 32, 0, 32);
+    v3t_sget(s, mpt_sl(o, D3X_OB, 136, 32));
+    d3x_app_op(from);
+    return 1;
+}
+
+// Sealed slot x's entry built (not published) at the ring's head, from its
+// own writes at the current position's values (d3_stage_path(x, its
+// parent)), r3's storage roots of close bn already in d3s_srs (srn bytes)
+// and its bucket records (none when rec is 0), with root: its number.
+@span(root, 32) fn d3x_build(x: u64, bn: u64, srn: u64, rec: u64, root: u64) -> u64 {
+    if x >= D3_OV || srn > D3X_SRB {
+        exit(95);
+    }
+    let q = d3x_alloc;
+    if wsub(q, d3x_cr(D3X_TAKEN)) >= D3X_RN - 1 {
+        // a full entry table: the oldest ones taken first
+        let it = 0;
+        while wsub(q, d3x_cr(D3X_TAKEN)) >= D3X_RN - 1 && it < 1000000000 fuel 1000000000 {
+            if d3x_cr(D3X_TAKEN) >= d3x_put {
+                exit(95);
+            }
+            d3x_wait1();
+            it = it + 1;
+        }
+    }
+    let from = d3x_head;
+    let h = bufaddr(d3x_hd);
+    pf_zero(h, D3X_HB);
+    d3x_app(from, h, D3X_HB, 0, D3X_HB);
+    let ep = v3t_stamp_new();
+    let nops = 0;
+    let v = v3t_ov_alist(x);
+    let k = 0;
+    while v != 0 && k < V3T_AVMAX fuel V3T_AVMAX {
+        let e = v3t_av_ent(v);
+        if v3t_stamp(1, e, ep) == 1 {
+            nops = wadd(nops, d3x_stage_a(from, e, ep));
+        }
+        v = v3t_av_next(v);
+        k = k + 1;
+    }
+    let u = v3t_ov_slist(x);
+    let k2 = 0;
+    while u != 0 && k2 < V3T_SVMAX fuel V3T_SVMAX {
+        let s = v3t_sv_ent(u);
+        if v3t_stamp(2, s, ep) == 1 {
+            nops = wadd(nops, d3x_stage_s(from, s));
+        }
+        u = v3t_sv_next(u);
+        k2 = k2 + 1;
+    }
+    let opb = wsub(d3x_head, wadd(from, D3X_HB));
+    if srn > 0 {
+        d3x_app(from, mpt_sl(bufaddr(d3s_srs), 75497472, 0, srn), srn, 0, srn);
+    }
+    // r3's bucket records of the close (the arena's start is scratch here)
+    let bkn = 0;
+    if rec == 1 && d3x_norec == 0 {
+        let got = d3s_bk_copy(bn, 0, D3S_BKA);
+        if got > 0 {
+            d3x_app(from, d3s_bkat(0, got), got, 0, got);
+            d3s_n_bk = wadd(d3s_n_bk, got / D3S_BKE);
+        }
+        bkn = got;
+    }
+    if bkn == 0 {
+        d3s_n_bkx = wadd(d3s_n_bkx, 1);
+    }
+    pf_w64(h, D3X_HB, 0, d3_onum[x]);
+    pf_w64(h, D3X_HB, 16, nops);
+    pf_w64(h, D3X_HB, 24, opb);
+    pf_w64(h, D3X_HB, 32, srn);
+    pf_w64(h, D3X_HB, 40, bkn);
+    rlp_copy_from(h, D3X_HB, 64, root, 32, 0, 32);
+    d3x_put_at(from, h, D3X_HB, 0, D3X_HB);
+    d3x_ew(q, 0, from);
+    d3x_ew(q, 1, wsub(d3x_head, from));
+    d3x_ew(q, 2, d3_onum[x]);
+    d3x_alloc = wadd(q, 1);
+    d3x_n_built = wadd(d3x_n_built, 1);
+    d3x_n_bytes = wadd(d3x_n_bytes, wsub(d3x_head, from));
+    return q;
+}
+
+// Entry q published for the commit that makes epoch ep (the oldest built
+// one not published: kept slots commit in their chain's order), slot x the
+// head after it (root at its root).
+@span(root, 32) fn d3x_publish(q: u64, ep: u64, root: u64) -> u64 {
+    if q != d3x_put || q >= d3x_alloc {
+        exit(95);
+    }
+    let h = bufaddr(d3x_hd);
+    pf_w64(h, 8, 0, ep);
+    d3x_put_at(wadd(d3x_er(q, 0), 8), h, 8, 0, 8);
+    d3x_ew(q, 3, ep);
+    d3x_hblk = d3x_er(q, 2);
+    v3t_cp32(bufaddr(d3x_hroot), 32, 0, root, 32, 0);
+    d3x_put = wadd(q, 1);
+    d3x_cw(D3X_PUT, d3x_put);
+    r3s_wake(d3x_cwp(D3X_PUT));
+    return 0;
+}
+
+// Built entries from q on dropped (popped kept slots: the chain's top, so
+// the ring's end).
+fn d3x_cut(q: u64) -> u64 {
+    if q < d3x_put || q >= d3x_alloc {
+        return 0;
+    }
+    d3x_n_cut = wadd(d3x_n_cut, wsub(d3x_alloc, q));
+    d3x_head = d3x_er(q, 0);
+    d3x_alloc = q;
+    return 0;
+}
+
+// --- the stager -------------------------------------------------------------------------
+
+fn d3x_fail(code: u64) -> u64 {
+    d3x_cw(D3X_ERR, code);
+    r3s_wake(d3x_cwp(D3X_TAKEN));
+    flush();
+    r3s_exit(code);
+    return 0;
+}
+
+fn d3x_rc(rc: u64, tag: u64) -> u64 {
+    if rc != 0 {
+        d3x_cw(D3X_ERR, 90 + rc % 10);
+        r3s_wake(d3x_cwp(D3X_TAKEN));
+        d3_rc(rc, tag);
+    }
+    return 0;
+}
+
+// Entry q staged and finalized.
+fn d3x_apply(q: u64) -> u64 {
+    let t0 = r3s_now();
+    let pos = d3x_er(q, 0);
+    let h = bufaddr(d3x_hd);
+    d3x_get_at(pos, h, D3X_HB, 0, D3X_HB);
+    let block = pf_r64(h, D3X_HB, 0);
+    let ep = pf_r64(h, D3X_HB, 8);
+    let nops = pf_r64(h, D3X_HB, 16);
+    let opb = pf_r64(h, D3X_HB, 24);
+    let srn = pf_r64(h, D3X_HB, 32);
+    let bkn = pf_r64(h, D3X_HB, 40);
+    if srn > D3X_SRB || bkn > D3S_BKA {
+        return d3x_fail(95);
+    }
+    v2_abort();
+    let o = bufaddr(d3x_ob);
+    let p = wadd(pos, D3X_HB);
+    let i = 0;
+    while i < nops && i < 4294967296 fuel 4294967296 {
+        d3x_get_at(p, o, D3X_OB, 0, 16);
+        let kind = pf_r64(o, D3X_OB, 0);
+        let n = pf_r64(o, D3X_OB, 8);
+        if n < 16 || n > D3X_OB {
+            return d3x_fail(95);
+        }
+        d3x_get_at(wadd(p, 16), o, D3X_OB, 16, n - 16);
+        if kind == D3X_OPDEL {
+            d3x_rc(v2_del_account_h(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32)), 1);
+        } else if kind == D3X_OPPUT {
+            d3x_rc(v2_put_account_h(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32), pf_r64(o, D3X_OB, 72), mpt_sl(o, D3X_OB, 80, 32), mpt_sl(o, D3X_OB, 112, 32), mpt_sl(o, D3X_OB, 144, 32)), 2);
+        } else if kind == D3X_OPCODE {
+            let cl = pf_r64(o, D3X_OB, 56);
+            d3x_rc(v2_put_code(mpt_sl(o, D3X_OB, 16, 32), d3_cbytes(pf_r64(o, D3X_OB, 48), cl), cl), 5);
+        } else if kind == D3X_OPSLOT {
+            d3x_rc(v2_put_slot_hh(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32), mpt_sl(o, D3X_OB, 72, 32), mpt_sl(o, D3X_OB, 104, 32), mpt_sl(o, D3X_OB, 136, 32)), 3);
+        } else {
+            return d3x_fail(95);
+        }
+        p = wadd(p, n);
+        i = i + 1;
+    }
+    if wsub(p, wadd(pos, D3X_HB)) != opb {
+        return d3x_fail(95);
+    }
+    let srs = mpt_sl(bufaddr(d3s_srs), 75497472, 0, 75497472);
+    if srn > 0 {
+        d3x_get_at(p, mpt_sl(srs, 75497472, 0, srn), srn, 0, srn);
+        p = wadd(p, srn);
+    }
+    if bkn > 0 {
+        d3x_get_at(p, d3s_bkat(0, bkn), bkn, 0, bkn);
+        if v2g_buckets(block, d3s_bkat(0, bkn), bkn) != 0 {
+            v2g_buckets(block, bufaddr(d3x_sv), 0);
+        }
+        d3x_cw(D3X_NREC, wadd(d3x_cr(D3X_NREC), bkn / D3S_BKE));
+    } else {
+        v2g_buckets(block, bufaddr(d3x_sv), 0);
+    }
+    // the admission side table's write horizon (store/v3_pf.tl)
+    v3p_note_staged();
+    d3x_cw(D3X_STARTED, ep);
+    let rc = v2_finalize_given(block, mpt_sl(h, D3X_HB, 64, 32), mpt_sl(srs, 75497472, 0, srn), srn);
+    if rc == 19 {
+        d3x_cw(D3X_ERR, 73);
+        d3s_agree(rc, block);
+    }
+    d3x_rc(rc, 6);
+    v2_root(d3x_croot());
+    d3x_cw(D3X_DBLK, v2_block());
+    d3x_cw(D3X_LOADS, v2g_stat(11));
+    d3x_cw(D3X_DONE, ep);
+    d3x_cw(D3X_NS, wadd(d3x_cr(D3X_NS), wsub(r3s_now(), t0)));
+    return 0;
+}
+
+// The stager's loop (it never returns: it dies with the node).
+fn d3x_child(ppid: u64) -> u64 {
+    v2wd_pdeath(ppid);
+    d3x_on = 2;
+    v2l_set_owner(r3s_getpid());
+    let q = d3x_cr(D3X_TAKEN);
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        let p = d3x_cr(D3X_PUT);
+        if q < p {
+            d3x_apply(q);
+            q = wadd(q, 1);
+            d3x_cw(D3X_TAKEN, q);
+            r3s_wake(d3x_cwp(D3X_TAKEN));
+        } else {
+            r3s_wait(d3x_cwp(D3X_PUT), p, 100000000);
+        }
+        it = it + 1;
+    }
+    r3s_exit(0);
+    return 0;
+}
+
+// --- the store's open ---------------------------------------------------------------------
+
+// At the end of sb_store_load (r3 started, every reader slot the node
+// needs reserved, nothing in flight): the stager forked when TL_D3_STX=1
+// and r3 roots with forked workers. The validator then reads v2 as a
+// forked reader.
+fn d3x_open() -> u64 {
+    d3x_on = 0;
+    if d3_env_num(bufaddr(d3x_key), 10, 0, 0) != 1 || d3s_up != 1 || d3s_inl != 0 || d3_store != 1 {
+        return 0;
+    }
+    if d3x_c == 0 {
+        d3x_c = r3s_shm(D3X_CRB);
+    }
+    if d3x_ar == 0 {
+        d3x_ar = r3s_shm(D3X_AB);
+    }
+    let slot = v2e_reserve();
+    if slot == 0 {
+        return 0;
+    }
+    d3x_slot = slot;
+    v2_root(bufaddr(d3x_hroot));
+    d3x_hblk = v2_block();
+    pf_zero(d3x_cbase(), D3X_CRB);
+    let ep = v3t_epoch;
+    d3x_cw(D3X_STARTED, ep);
+    d3x_cw(D3X_DONE, ep);
+    d3x_cw(D3X_DBLK, d3x_hblk);
+    v2_root(d3x_croot());
+    d3x_loads0 = v2g_stat(11);
+    d3x_cw(D3X_LOADS, d3x_loads0);
+    d3x_head = 0;
+    d3x_alloc = 0;
+    d3x_put = 0;
+    d3x_norec = 0;
+    flush();
+    let me = d3_getpid();
+    let pid = r3s_fork();
+    if pid == 0 {
+        d3x_child(me);
+        r3s_exit(0);
+    }
+    if pid >= 9223372036854775808 {
+        v2e_release(slot);
+        d3x_slot = 0;
+        return 0;
+    }
+    d3x_pid = pid;
+    d3x_cw(D3X_SPID, pid);
+    // the store's shared regions are the stager's to write from here on
+    v2l_set_owner(pid);
+    d3x_on = 1;
+    sd2r_start(slot);
+    d3x_v = ep;
+    d3x_vadopt = v2e_adoptions();
+    v3t_evict_lim(wadd(ep, 1));
+    d3_say(bufaddr(d3x_m_on), 40);
+    put_num(pid);
+    put(10);
+    return 0;
+}
+
+// The mempool process (node/state_disk3_rd.tl d3r_pin): epoch ev's block
+// finalized by the stager before a view of the store is taken.
+fn d3x_pin_wait(ev: u64) -> u64 {
+    if d3x_on != 1 {
+        return 0;
+    }
+    let it = 0;
+    while d3x_cr(D3X_DONE) < ev && it < 100000000 fuel 100000000 {
+        v2wd_nap(20);
+        it = it + 1;
+    }
+    if d3x_cr(D3X_DONE) < ev {
+        exit(98);
+    }
+    return 0;
+}
+
+// The mempool process: a read of the store at the view taken for epoch ev
+// holds when the stager has not started a later block (its view is ev's).
+fn d3x_miss_ok(ev: u64) -> u64 {
+    if d3x_cr(D3X_STARTED) != ev {
+        return 0;
+    }
+    return 1;
+}
+
+// Counters: 0 on, 1 built, 2 published from a keep, 3 from staging, 4 cut,
+// 5 drains, 6 advances, 7 ring waits, 8 bytes, 9 stager ms finalizing, 10
+// records the stager handed, 11 entries taken.
+fn d3x_stat(i: u64) -> u64 {
+    if i == 0 {
+        return d3x_on;
+    }
+    if d3x_c == 0 {
+        return 0;
+    }
+    if i == 1 {
+        return d3x_n_built;
+    }
+    if i == 2 {
+        return d3x_n_kpub;
+    }
+    if i == 3 {
+        return d3x_n_fpub;
+    }
+    if i == 4 {
+        return d3x_n_cut;
+    }
+    if i == 5 {
+        return d3x_n_drain;
+    }
+    if i == 6 {
+        return d3x_n_adv;
+    }
+    if i == 7 {
+        return d3x_n_waits;
+    }
+    if i == 8 {
+        return d3x_n_bytes;
+    }
+    if i == 9 {
+        return d3x_cr(D3X_NS) / 1000000;
+    }
+    if i == 10 {
+        return d3x_cr(D3X_NREC);
+    }
+    return d3x_cr(D3X_TAKEN);
+}
+
+// "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec=
+// taken=" (tests: tests/node/state_disk3/run.sh reads it; state_disk3_r3.tl
+// d3s_report prints it after r3's line).
+var d3x_words: [u8; 96] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=|";
+
+fn d3x_report() -> u64 {
+    if d3x_on != 1 {
+        return 0;
+    }
+    let k = 0;
+    let i = 0;
+    while k < 11 fuel 11 {
+        while i < 96 && d3x_words[i] != '|' fuel 96 {
+            put(d3x_words[i]);
+            i = i + 1;
+        }
+        if i < 96 {
+            i = i + 1;
+        }
+        put_num(d3x_stat(k + 1));
+        k = k + 1;
+    }
+    put(10);
+    flush();
+    return 0;
+}
