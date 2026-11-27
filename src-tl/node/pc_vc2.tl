@@ -34,7 +34,7 @@
 // keccak(chainId || contract || validator || len || ingress || len ||
 // egress [|| feeRecipient])), verified by crypto/ed25519.tl. Endpoints
 // are parsed by pc_ip.tl (std's SocketAddr / IpAddr, IPv4 and IPv6); string
-// arguments decode as in pc_vc.tl (vc_arg_str, vc_str_utf8).
+// arguments decode as in pc_vc.tl (vc_arg_str, vc_sput).
 
 const V2_E_ALREADY_INIT = 0x0dc149f0;    // AlreadyInitialized()
 const V2_E_INGRESS = 0x8591b353;         // IngressAlreadyExists(string)
