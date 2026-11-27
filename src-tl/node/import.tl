@@ -862,8 +862,6 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     }
     let typ = dec_txl_rtype(t);  // a transaction kept as its bytes too (codec.tl)
     if imp_rq_on == 1 {
-        imp_px_rt = 0;
-        imp_px_rb = 0;
         return imp_rq_put(typ, cum);
     }
     let rt = imp_rt_pick();
@@ -956,7 +954,11 @@ fn imp_receipt_enc(typ: u64, k: u64, ok: u64, cum: u64, logs: u64, ll: u64, bloo
 // the block's state records; the verifier builds the receipts trie and the
 // bloom and compares both with the header's. The committer then neither
 // encodes, hashes nor blooms a receipt. Entries: type (256 legacy), status,
-// cumulative gas, log list bytes, the log list (8-aligned).
+// cumulative gas, log list bytes, the log list (8-aligned); or, when the
+// handler or a worker wrote the receipt's tail (imp_rt_pick), type +
+// IMP_RQ_TAIL, status, cumulative gas, the tail's bytes and the tail (its
+// bloom as an RLP string, then the log list: imp_receipt_tail's), so the
+// roots neither bloom nor encode it again.
 const IMP_RQ_CAP = 268435456;   // a block's entries (virtual; touched as used)
 var imp_rq: u64;
 var imp_rq_on: u64;          // this block's receipts are staged (imp_rq, not building)
@@ -966,8 +968,22 @@ var imp_rq_buf: u64;
 var imp_rq_n: u64;           // bytes this block
 var imp_rq_cnt: u64;         // receipts this block
 
+const IMP_RQ_TAIL = 65536;
+
+// imp_rt_pick's tail, the worker's records of it dropped either way.
+@total fn imp_rq_rt() -> u64 {
+    let rt = imp_rt_pick();
+    imp_px_rt = 0;
+    imp_px_rb = 0;
+    return rt;
+}
+
 fn imp_rq_put(typ: u64, cum: u64) -> u64 {
-    let need = 32 + (if_logs_len + 7) / 8 * 8;
+    let rt = imp_rq_rt();
+    let src = if_logs;
+    let ln = if_logs_len;
+    if rt != 0 { typ = typ + IMP_RQ_TAIL; src = rt + 8; ln = load64(rt); }
+    let need = 32 + (ln + 7) / 8 * 8;
     if imp_rq_n + need > IMP_RQ_CAP {
         return U_TRIE;
     }
@@ -975,8 +991,8 @@ fn imp_rq_put(typ: u64, cum: u64) -> u64 {
     store64(e, typ);
     store64(e + 8, if_success);
     store64(e + 16, cum);
-    store64(e + 24, if_logs_len);
-    mem_copy(e + 32, if_logs, if_logs_len);
+    store64(e + 24, ln);
+    mem_copy(e + 32, src, ln);
     imp_rq_n = imp_rq_n + need;
     imp_rq_cnt = imp_rq_cnt + 1;
     return 0;
@@ -1011,9 +1027,9 @@ fn imp_rq_roots(p: u64, cnt: u64, root32: u64, bloom: u64) -> u64 {
     let e = 0;
     while k < cnt fuel 1048576 {
         let ll = load64(p + 24);
-        if e == 0 {
-            e = imp_receipt_enc(load64(p), k, load64(p + 8), load64(p + 16), p + 32, ll, bloom, 1);
-        }
+        let ty = load64(p);
+        if e == 0 && ty >= IMP_RQ_TAIL && ll >= 259 { e = imp_receipt_tail(ty - IMP_RQ_TAIL, k, load64(p + 8), load64(p + 16), p + 32, ll, bloom); }
+        if e == 0 && ty < IMP_RQ_TAIL { e = imp_receipt_enc(ty, k, load64(p + 8), load64(p + 16), p + 32, ll, bloom, 1); } else if e == 0 && ll < 259 { e = U_TRIE; }
         p = p + 32 + (ll + 7) / 8 * 8;
         k = k + 1;
     }
@@ -4367,8 +4383,8 @@ fn imp_px_own() -> u64 {
 
 // The pid slots after the worker regions (one u64 per worker; 0 not yet
 // forked, all ones the fork failed).
-fn imp_px_slots() -> u64 {
-    return imp_px_mem + PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG;
+@total fn imp_px_slots() -> u64 {
+    return wadd(wadd(imp_px_mem, PX_HDR * IMP_MAX_TX), wmul(imp_px_w, PX_WREG));
 }
 
 // The worker that forks worker x (imp_px_spawn halves [lo, hi) and forks
