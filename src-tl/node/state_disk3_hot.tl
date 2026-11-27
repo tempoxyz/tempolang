@@ -973,7 +973,7 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
             let rr = mpt_sl(t, D3HF_TE, 32, 32);
             if v3t_sfind(own, rr) == 0 {
                 d3hf_check(t, 32, d3h_rv(i));
-                v3t_sfill_h(a, own, rr, d3h_rv(i), mpt_sl(t, D3HF_TE, 64, 32));
+                v3t_sfill_h(v3t_own(D3_O_FEED), a, own, rr, d3h_rv(i), mpt_sl(t, D3HF_TE, 64, 32));
                 d3hf_nr = wadd(d3hf_nr, 1);
             }
             let h = d3h_rv(i);
@@ -986,7 +986,7 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
                         let q = v2q_get(d3h_q(), D3H_QB, mpt_sl(t, D3HF_TE, 160, 32));
                         if q != V2_NONE && q < D3H_CAP {
                             d3hf_check(t, 128, d3h_svv(q));
-                            v3t_sfill_h(a, own, sr, d3h_svv(q), mpt_sl(t, D3HF_TE, 160, 32));
+                            v3t_sfill_h(v3t_own(D3_O_FEED), a, own, sr, d3h_svv(q), mpt_sl(t, D3HF_TE, 160, 32));
                             d3hf_ns = wadd(d3hf_ns, 1);
                         }
                     }

@@ -288,7 +288,7 @@ fn d3_prefetch() -> u64 {
         if v3p_kind(j) == V3P_ACCT {
             let a20 = v3p_addrp(j);
             if v3t_afind(a20) == 0 {
-                d3_afill_rec(a20, v3p_out_acct(j, d3_v2rec()));
+                d3_afill_rec(v3t_own(D3_O_PFA), a20, v3p_out_acct(j, d3_v2rec()));
                 d3pf_fa = wadd(d3pf_fa, 1);
             }
         }
@@ -315,7 +315,7 @@ fn d3_prefetch() -> u64 {
                             v3p_out_slot(j, z);
                         }
                     }
-                    v3t_sfill(a, s20, s32, z);
+                    v3t_sfill(v3t_own(D3_O_PFS), a, s20, s32, z);
                     d3pf_fs = wadd(d3pf_fs, 1);
                 }
             }

@@ -60,6 +60,16 @@ const D3_GSB = 100663296;          // D3_GS * D3_GSE
 const D3_ENVB = 131072;
 const D3_DEF_MIB = 8192;
 const D3_MAX_MIB = 1048576;
+// v3t_own's sites (store/v3_rt.tl: its exit 92 message names one when a
+// process other than the table's owner gets there)
+const D3_O_ACCT = 1;               // d3_acct's miss
+const D3_O_SLOT = 2;               // d3_slot's miss
+const D3_O_CODE = 3;               // d3_code_get's miss (the shared code cache)
+const D3_O_SETCODE = 4;            // bk_state_set_code's d3_cadd
+const D3_O_PFA = 5;                // the prefetch's account fill (node/state_disk3_pfb.tl)
+const D3_O_PFS = 6;                // the prefetch's slot fill
+const D3_O_FEED = 7;               // the nonce feeder's adopt (node/state_disk3_hot.tl d3hf_adopt)
+const D3_E_NORD = 92;              // a forked process's state call without a reader slot (d3_rd)
 
 var d3_ready: u64;
 var d3_pid: u64;                   // the process that opened the store
@@ -137,6 +147,7 @@ var d3_rslot: u64;                 // the v2 reader slot reserved for the split 
 var d3_envb: [u8; 131072];
 var d3_m_store: [u8; 48] = "\nstate_disk3: no store (the F line) opened\n";
 var d3_m_fork: [u8; 56] = "\nstate_disk3: a forked process wrote the state\n";
+var d3_m_nord: [u8; 80] = "\nstate_disk3: a forked process read the state with no reader slot: pid ";
 var d3_m_pre: [u8; 64] = "\nstate_disk3: a storage check needs slot preimages\n";
 var d3_m_rc: [u8; 32] = "state_disk3: store call ";
 var d3_m_ev: [u8; 32] = "state_disk3: evicted ";
@@ -385,8 +396,9 @@ fn d3_cptr(c: u64) -> u64 {
 }
 
 // Code (len bytes at p, hash) cached: its entry (the one there if any).
-// stored: 1 when the store holds it.
-@span(hash, 32, p, len) fn d3_cadd(hash: u64, p: u64, len: u64, stored: u64) -> u64 {
+// stored: 1 when the store holds it. The cache is shared memory with the
+// record table's one writer (o: store/v3_rt.tl v3t_own).
+@span(hash, 32, p, len) fn d3_cadd(o: V3Own, hash: u64, p: u64, len: u64, stored: u64) -> u64 {
     let f = d3_cfind(hash);
     if f != 0 {
         if stored == 1 {
@@ -482,6 +494,8 @@ fn d3_kept_fins() -> u64 {
     if c != 0 || d3_store == 0 {
         return c;
     }
+    // the store's bytes land in the shared cache: the owner's only
+    let o = v3t_own(D3_O_CODE);
     if d3_cn >= D3_CMAX || d3_cbn > D3_CBYTES - D3_CODE_CAP {
         return d3_die(95);
     }
@@ -494,7 +508,7 @@ fn d3_kept_fins() -> u64 {
         return d3_die(96);
     }
     // the bytes are already in place: add them as they lie
-    return d3_cadd(hash, dst, n - 1, 1);
+    return d3_cadd(o, hash, dst, n - 1, 1);
 }
 
 // --- entries ----------------------------------------------------------------------
@@ -505,6 +519,9 @@ fn d3_kept_fins() -> u64 {
     if e != 0 {
         return e;
     }
+    // a miss fills the shared table: the owner's only (a forked process
+    // halts here, exit 92, before it reads the store)
+    let o = v3t_own(D3_O_ACCT);
     d3_n_fills_a = wadd(d3_n_fills_a, 1);
     let b = bufaddr(d3_v2a);
     let found = 0;
@@ -512,12 +529,12 @@ fn d3_kept_fins() -> u64 {
         // admission's prefetch (node/state_disk3_pfb.tl), else the store
         let r = d3pf_side_acct(addr20, mpt_sl(b, 256, 0, 136));
         if r != 0 {
-            return d3_afill_rec(addr20, r - 1);
+            return d3_afill_rec(o, addr20, r - 1);
         }
         d3_n_store_a = wadd(d3_n_store_a, 1);
         found = d3_v2_account(addr20, mpt_sl(b, 256, 0, 136));
     }
-    return d3_afill_rec(addr20, found);
+    return d3_afill_rec(o, addr20, found);
 }
 
 // Fill addr20's entry (not in the table) from v2_account's answer: found
@@ -525,7 +542,7 @@ fn d3_kept_fins() -> u64 {
 // prefetch (node/state_disk3_pfb.tl, from v3p_out_acct's record, the same
 // contract) both fill through here, so a prefetched entry is the one a
 // miss would make.
-@span(addr20, 20) fn d3_afill_rec(addr20: u64, found: u64) -> u64 {
+@span(addr20, 20) fn d3_afill_rec(o: V3Own, addr20: u64, found: u64) -> u64 {
     let b = bufaddr(d3_v2a);
     if found == 1 {
         // nonce @0, balance @8, code hash @40, storage root @72, cc @104
@@ -537,11 +554,11 @@ fn d3_kept_fins() -> u64 {
         if v3t_eq32(b, 256, 72, bufaddr(d3_eroot), 32, 0) == 1 {
             srne = 1;
         }
-        return v3t_afill(addr20, 1, v3t_r(b, 256, 0), mpt_sl(b, 256, 8, 32), ch, mpt_sl(b, 256, 104, 32), srne);
+        return v3t_afill(o, addr20, 1, v3t_r(b, 256, 0), mpt_sl(b, 256, 8, 32), ch, mpt_sl(b, 256, 104, 32), srne);
     }
     let z = mpt_sl(b, 256, 160, 32);
     v3t_z32(z, 32, 0);
-    return v3t_afill(addr20, 0, 0, z, bufaddr(d3_kempty), z, 1);
+    return v3t_afill(o, addr20, 0, 0, z, bufaddr(d3_kempty), z, 1);
 }
 
 // v2_account's record buffer (136 bytes) d3_afill_rec reads.
@@ -565,6 +582,7 @@ fn d3_scold(a: u64) -> u64 {
     if s != 0 {
         return s;
     }
+    let o = v3t_own(D3_O_SLOT);
     let a = d3_acct(addr20);
     d3_n_fills_s = wadd(d3_n_fills_s, 1);
     let v = bufaddr(d3_sv);
@@ -583,10 +601,10 @@ fn d3_scold(a: u64) -> u64 {
         // the Nonce owner's hashed key, when the miss answer computed it,
         // cached in the entry (staging and r3 then hash nothing)
         if d3h_hk_of(slot32) == 1 {
-            return v3t_sfill_h(a, addr20, slot32, v, d3h_hkbuf());
+            return v3t_sfill_h(o, a, addr20, slot32, v, d3h_hkbuf());
         }
     }
-    return v3t_sfill(a, addr20, slot32, v);
+    return v3t_sfill(o, a, addr20, slot32, v);
 }
 
 // The newest pending block of the current position: the open block, else
@@ -671,14 +689,57 @@ fn d3_touch(e: u64) -> u64 {
 
 // --- the iface: reads --------------------------------------------------------------
 
-// The split mempool process (node/spv.tl sets st_fork_rd 3 in it) reads
-// as a forked reader: node/state_disk3_rd.tl.
+// Every state call dispatches here first (bk_state_*, state_checkpoint,
+// state_revert, state_root, admission's prefetch). The record table's owner
+// (store/v3_rt.tl v3t_isown: one load of its MADV_WIPEONFORK handle, as
+// st_fork_rd's load before) runs the backend: 0. A forked process never
+// does: its probes write the owner's seqlock words (v3t_aget's referenced
+// bit), its misses insert into the owner's index and slabs (v3t_afill,
+// v3t_sfill: a fill racing the owner's inserts or eviction corrupts them),
+// its code misses append to the shared code cache, and its reads see the
+// owner's open block mid-change. It reads as a forked reader instead
+// (node/state_disk3_rd.tl: committed values at a pinned view, misses
+// through the v2 reader slot reserved for it, never inserting): 1, when it
+// holds that slot (the split mempool process, st_fork_rd 3 there, claims it
+// at its first call: v3t_rdhold_set, a word its own children see zero);
+// any other forked process (a build child, a recovery, parallel or verifier
+// worker, a front worker, the mempool process's own children) halts here
+// (exit 92) before it touches the table.
 fn d3_rd() -> u64 {
-    if st_fork_rd != 3 {
+    if v3t_isown() == 1 {
         return 0;
     }
+    if v3t_rdheld() == 1 {
+        return 1;
+    }
+    if st_fork_rd != 3 || d3r_on != 0 {
+        return d3_nord();
+    }
     d3r_start(d3_rslot);
+    v3t_rdhold_set();
     return 1;
+}
+
+@total fn d3_nord() -> u64 {
+    flush();
+    d3_say(bufaddr(d3_m_nord), 80);
+    put_num(d3_getpid());
+    put(10);
+    flush();
+    exit(D3_E_NORD);
+    return 1;
+}
+
+// Fork hygiene (node/val_harness.tl vh_fork_idle): on 1, forks of children
+// that read no state follow (the split mempool process's RPC front workers
+// and sender recovery workers). No trie pool here; the mempool process
+// claims its reader slot first (d3_rd), so they inherit no claim and halt
+// (92) if they ever read the state.
+fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
+    if on == 1 && st_fork_rd == 3 && v3t_isown() == 0 {
+        d3_rd();
+    }
+    return 0;
 }
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
@@ -968,7 +1029,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         st_keccak256(code, code_len, ch);
     }
     if code_len > 0 {
-        d3_cadd(ch, code, code_len, 0);
+        d3_cadd(v3t_own(D3_O_SETCODE), ch, code, code_len, 0);
     }
     d3_wrote();
     d3_touch(e);

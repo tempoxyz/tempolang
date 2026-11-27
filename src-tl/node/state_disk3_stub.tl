@@ -61,10 +61,10 @@ fn prestate_load_file(path: u64) -> u64 {
 @total fn state_pool_prefault() -> u64 { return 0; }
 @total fn state_nojr(v: u64) -> u64 { return 0; }
 
-// Fork hygiene (store/state.tl, store/mpt_mem.tl): no trie pool here.
+// Fork hygiene (store/state.tl, store/mpt_mem.tl): no trie pool here
+// (mm_fork_idle is node/state_disk3.tl's: the mempool process's reader slot).
 @total fn state_fork_skip(on: u64) -> u64 { return 0; }
 @total fn state_cow_own() -> u64 { return 0; }
-@total fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 { return 0; }
 @total fn st_nocow_set(on: u64) -> u64 { return 0; }
 @total fn st_pop_arm() -> u64 { return 0; }
 @total fn st_pop_step() -> u64 { return 0; }

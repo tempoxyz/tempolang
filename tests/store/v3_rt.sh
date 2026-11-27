@@ -20,6 +20,13 @@
 # (v3t_afind_many / v3t_sfind_many) of every key and some absent ones equal
 # the single probes at every full check; canary 6 (a group's first key
 # lost) must fail.
+# One writer (store/drivers/v3_rt_fork.tl, docs/engine/disk3.md "Fork
+# safety"): seeds 1..SEEDS of each mode: a forked reader holding the reader
+# slot reads only committed values (resident and missed) while the owner
+# fills and evicts; a forked child on the owner's miss path, or filling an
+# account, a slot or a slot with its hash with its own token, halts in
+# v3t_own (exit 92) with the owner's index unchanged; a reader's own child
+# holds no reader slot and halts at its first read.
 # Usage: sh tests/store/v3_rt.sh [SEEDS] [STEPS]
 # ONE="SEED STEPS [CANARY]": that run alone.
 set -u
@@ -95,6 +102,18 @@ rone 103 $((STEPS * 20))
 rone $base $STEPS
 echo "v3_rt: reader: $rl"
 [ $fail -eq 0 ] && echo "v3_rt: runs=$runs ok"
+"$TLC" build0 $(sed 's|^|src-tl/|' src-tl/tests/v3_rt_fork.files) -o "$T/v3_rt_fork" >/dev/null || { echo "v3_rt: fork build FAILED"; exit 1; }
+fk=0
+for m in 0 1 2 3 4 5 6; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        out=$(timeout 300 "$T/v3_rt_fork" $s $m 2>&1); rc=$?
+        fk=$((fk + 1))
+        case "$out" in *" ok=1") [ $rc -eq 0 ] || { echo "v3_rt FAIL fork seed $s mode $m rc=$rc: $(echo "$out" | tail -n 1)"; fail=1; } ;; *) echo "v3_rt FAIL fork seed $s mode $m rc=$rc: $(echo "$out" | tail -n 2 | tr '\n' ' ')"; fail=1 ;; esac
+        s=$((s + 1))
+    done
+done
+echo "v3_rt: one writer: $fk runs, last: $(echo "$out" | tail -n 1)"
 for c in 1 2 3 4 5 6; do
     s=1; caught=0
     rd=0

@@ -116,11 +116,30 @@ V2 datadir tool imports for disk3 too.
   `imp_px_start`), forked with the block open, executed their share of it through `bk_state_*`, wrote the
   parent's open slot and then r3's ring heads (the R3_E_SEQ stop, exit 74, of 2026-11-27). The store's
   open now vetoes them (`if_par_veto`, node/state_disk3.tl `sb_store_load`): with TL_PAR or TL_PARX's
-  run-ahead set, every block runs in the validator's process. The split mempool process reads it
-  as a forked reader (section 3.1); the speculative builder child and TL_PAR's persistent workers would
-  halt: section 6.
-- Exits: 89 no store, 90 + rc % 10 a store call failed, 93 a forked writer, 100 a forked process's r3 stream, 95 a table full, 96 a code past
-  16 MiB, 97 a storage check that needs slot preimages (unused now: hashed keys answer it).
+  run-ahead set, every block runs in the validator's process.
+- **Reads in a forked process** (one writer, by construction): a read is a write here too. A miss fills
+  the shared table (`v3t_afill`, `v3t_sfill`, `v3t_sfill_h`) and a code miss appends to the shared code
+  cache (`d3_cadd`), and every hit sets its entry's referenced bit in the seqlock word (`v3t_aget`,
+  `v3t_sget`), so a forked child's read raced the owner's inserts, eviction and commits. The owner is
+  the process that mapped the table: its handle is word 0 of a private page `v3t_init` maps with
+  MADV_WIPEONFORK (`v3t_wof`), zero-filled in every child of fork(2) or clone(2) without CLONE_VM, with
+  nothing run at any fork site. Every insert takes a `V3Own` (`unit V3Own = v3t_own until fork`: a token
+  made before a fork and read after it is tl0c 118), which only `v3t_own(site)` makes after it reads the
+  handle; in a child it halts (exit 92, `v3_rt: an insert outside the table's owner (forked), site S`,
+  the `D3_O_*` sites: 1 d3_acct's miss, 2 d3_slot's, 3 d3_code_get's, 4 bk_state_set_code, 5 and 6 the
+  prefetch's fills, 7 the nonce feeder's adopt). Above that, every state call dispatches through `d3_rd`
+  (`bk_state_*`, `state_checkpoint`, `state_revert`, `state_root`, the prefetch's `d3pf_amay`): the owner
+  (`v3t_isown`, one load, where st_fork_rd's load was) runs the backend; a forked process reads as a
+  forked reader (section 3.1: committed values, misses through its reader slot, never inserting) only
+  when it holds the v2 reader slot reserved for it, word 8 of its own copy of the page
+  (`v3t_rdhold_set`, so its children do not), and any other forked process (the speculative build
+  child, a recovery, parallel or verifier worker, a front worker, the mempool process's own children)
+  halts there (exit 92, `state_disk3: a forked process read the state with no reader slot: pid P`)
+  before it touches the table. store/drivers/v3_rt_fork.tl (tests/store/v3_rt.sh) and
+  bugrev/v3_fork_fill, bugrev/v3_own_token keep it so.
+- Exits: 89 no store, 90 + rc % 10 a store call failed, 92 a forked process at the table (a read with no
+  reader slot, or an insert), 93 a forked writer, 100 a forked process's r3 stream, 95 a table full, 96 a
+  code past 16 MiB, 97 a storage check that needs slot preimages (unused now: hashed keys answer it).
 
 ## 3.1 Forked readers and the split mempool process (TL_SPLITVAL)
 
@@ -146,8 +165,11 @@ only, never a version, and never writes.
 
 **The mempool process** (node/state_disk3_rd.tl, `d3r_*`): with TL_SPLITVAL=1, `sb_store_load`
 reserves a v2 reader slot (`v2e_reserve`) and sets `st_fork_rd` 1, so node/spv.tl forks the mempool
-process, which sets `st_fork_rd` 3. Every `bk_state_*`, `state_checkpoint`/`state_revert` and
-`state_root` then dispatches to `d3r_*` (`d3_rd`): reads are the committed values above (misses through
+process, which sets `st_fork_rd` 3 and claims the slot (`d3_rd`: `d3r_start`, then
+`v3t_rdhold_set`) at its first state call or at `mm_fork_idle(1)`, which node/val_harness.tl calls before
+it forks its own RPC front workers and sender recovery workers: they inherit no claim (their copy of the
+page is zero), so one that reads the state halts (92) instead of sharing the slot. Every `bk_state_*`,
+`state_checkpoint`/`state_revert` and `state_root` then dispatches to `d3r_*` (`d3_rd`): reads are the committed values above (misses through
 node/state_disk2_rd.tl's `sd2r_*` on the reserved slot, its view moved whenever the pinned epoch moves),
 and the blocks admission opens (node/rpc_pool.tl `pl_exec`, eth_call) write a private overlay with a
 journal, cleared at abort; a commit halts (93), a root answers unavailable. Codes: the node's code cache
@@ -385,10 +407,13 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
 - write-set mirror and dumps: `ovl_dump` (none), `ovl_load`, `ovl_ws_apply`, `ovl_mirror*`, `sf_ml_op`:
   TL_PAR's persistent verifier workers (node/vpx.tl) need them (the split mempool process does not:
   section 3.1);
-- the speculative builder's fork (node/propose.tl pr_fork) shares the table and would halt (93): off in
-  loads (TL_SPEC=0 in buildbench); a forked builder needs a private copy or a reader protocol;
+- the speculative builder's fork (node/propose.tl pr_fork) shares the table and halts at its first state
+  read (92, `d3_rd`; before 2026-11-27 it read, filled and wrote the table, then halted at its first write,
+  93): off in loads (TL_SPEC=0 in buildbench); a forked builder needs a private copy or a reader protocol
+  over the pending blocks (the forked reader sees committed values only);
 - record hints (`state_hint_*`), slots overlays (`st_q_*`, `st_x_*`), fork hygiene (`state_fork_skip`,
-  `state_cow_own`, `mm_fork_idle`), `state_dirty_drop`, `state_par_settle`, `state_pool_prefault`;
+  `state_cow_own`; `mm_fork_idle` is node/state_disk3.tl's: section 3.1), `state_dirty_drop`,
+  `state_par_settle`, `state_pool_prefault`;
 - snapshots (node/snap_stub.tl, with node/snap.tl's buffers for node/val_glue.tl); eth_getProof
   (node/rpc_proof_disk3.tl: unavailable) and its history (`sfh_*`: not linked);
 - `prestate_config`, `prestate_bloat_presize`, `sf_file_size` (sizing for in-memory loads), a TEMPOSB dump
@@ -430,7 +455,15 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
   1..8, a 60,000-step run and a rotating seed; canaries 4 (the seqlock ignored) and 5 (a miss trusted)
   each caught. It caught the first miss rule (no eviction since the pin and the newest evicted stamp at
   most E), which missed that the store finalizes a destroy of slots never resident before the table
-  commits it.
+  commits it. One writer (store/drivers/v3_rt_fork.tl, seeds 1..8 of each mode): a forked reader holding
+  the reader slot reads 20,000 random keys, resident and missed, only through the reader protocol and
+  takes the store's values while the owner fills and evicts with spins inside each change; a forked child
+  on the owner's miss path, or filling an account, a slot or a hashed slot with its own token, halts in
+  `v3t_own` (exit 92) with the owner's index cells, live counts and high-water marks unchanged; a reader's
+  own child holds no slot and halts at its first read; after each, every index cell names a used entry
+  of a key of the state, once, at its hash, with the store's value. bugrev/v3_fork_fill (the handle
+  without MADV_WIPEONFORK: the child inserts, and in mode 1 the owner's index breaks) and
+  bugrev/v3_own_token (a token made before the fork: 118).
 - tests/bugrev/d3_has_storage_top: a path walk that started at the open block alone (found in review
   before landing) put back; tests/node/state_disk3 must catch it.
 - tests/node/state_disk3/run.sh (GROUP=disk): STATE_FILES=full against disk3 through

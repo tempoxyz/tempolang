@@ -370,7 +370,7 @@ fn rd_aentry(i: u64) -> u64 {
         j = j + 1;
     }
     let bb = bufaddr(rd_bb);
-    return v3t_afill(rd_ap(i), rd_m[b], rd_m[b + 1], bb, bb + 32, bb + 64, srne);
+    return v3t_afill(v3t_own(0), rd_ap(i), rd_m[b], rd_m[b + 1], bb, bb + 32, bb + 64, srne);
 }
 
 fn rd_sentry(i: u64, j: u64) -> u64 {
@@ -380,7 +380,7 @@ fn rd_sentry(i: u64, j: u64) -> u64 {
         return e;
     }
     rd_tobb(96, rd_sw(0, i, j));
-    return v3t_sfill(a, rd_ap(i), rd_sp(j), bufaddr(rd_bb) + 96);
+    return v3t_sfill(v3t_own(0), a, rd_ap(i), rd_sp(j), bufaddr(rd_bb) + 96);
 }
 
 // --- reads --------------------------------------------------------------------------

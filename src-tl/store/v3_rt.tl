@@ -101,6 +101,24 @@ const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 t
 // An overlay slot (a pending block): never a block number or an entry.
 unit V3Ov;
 
+// The table's one writer (docs/engine/disk3.md "Fork safety"): the process
+// that mapped it (v3t_init). Its handle is word 0 of a private page v3t_wof
+// maps with MADV_WIPEONFORK in v3t_init, 1 there. fork(2), and clone(2)
+// without CLONE_VM, give every child the page zero-filled, so a forked copy
+// of the owner (a build child, a recovery or parallel worker, the mempool
+// process, a front worker, the stager, a fork site written later) holds no
+// handle with nothing run at its fork site. Every insert (v3t_afill,
+// v3t_sfill, v3t_sfill_h, and v3t_anew, v3t_snew, v3t_sfill1 under them)
+// takes a V3Own, which only v3t_own(site) makes, after it reads the handle
+// (one load, no system call); a token goes stale at a fork in the function
+// that holds it (tl0c 118), so none is handed to a child, and a child that
+// reaches an insert, on a read miss or anywhere else, halts in v3t_own
+// (exit 92, naming the caller's site) before it writes an index cell, a
+// slab entry or a seqlock word. Word 8 is the forked-reader handle: 1 in the
+// one process that reads through the v2 reader slot reserved for it
+// (v3t_rdhold_set, node/state_disk3.tl d3_rd), zero in its own children.
+unit V3Own = v3t_own until fork;
+
 var v3t_ready: u64;
 var v3t_aslab: u64;
 var v3t_sslab: u64;
@@ -159,10 +177,89 @@ var v3t_sepoch: u64;                     // the store's epoch (published at 8): 
 var v3t_nst: u64;                        // the stamp a commit gives what it changes
 var v3t_slow: u64;                       // tests only: spins inside each change, so readers meet it
 var v3t_slowx: u64;
+var v3t_wof0: u64;                       // the owner's handle page (v3t_wof, in v3t_init)
+var v3t_m_own: [u8; 64] = "\nv3_rt: an insert outside the table's owner (forked), site ";
+const V3T_E_OWN = 92;                    // v3t_own's exit
 
 @total fn v3t_halt(code: u64) -> u64 {
     exit(code);
     return 0;
+}
+
+@trusted("raw syscalls: mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero") @span(return, 4096) fn v3t_wof() -> u64 {
+    let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
+    if p > 18446744073709547520 {
+        exit(V3T_HALT);
+    }
+    if syscall6(28, p, 4096, 18, 0, 0, 0) != 0 {
+        exit(V3T_HALT);
+    }
+    return p;
+}
+
+@trusted("v3t_wof0 is 0 or the 4096-byte private page v3t_wof made in v3t_init (its only assignment); halts on 0") @span(return, 4096) fn v3t_wp() -> u64 {
+    if v3t_wof0 == 0 {
+        exit(V3T_HALT);
+    }
+    return v3t_wof0;
+}
+
+// 1 in the table's owner, and in a process that maps no table (nothing
+// shared to protect: it was forked before v3t_init, or never ran it); 0 in
+// every process forked after v3t_init.
+@total fn v3t_isown() -> u64 {
+    if v3t_wof0 == 0 {
+        return 1;
+    }
+    if pf_r64(v3t_wp(), 4096, 0) != 1 {
+        return 0;
+    }
+    return 1;
+}
+
+// The owner's token, for an insert by the caller at site (a number its
+// file lists; 0 the drivers); outside the owner: a message and exit 92.
+@total fn v3t_own(site: u64) -> V3Own {
+    if v3t_wof0 == 0 || pf_r64(v3t_wp(), 4096, 0) != 1 {
+        flush();
+        let i = 0;
+        while i < 64 fuel 64 {
+            let c = v3t_m_own[i];
+            if c == 0 {
+                break;
+            }
+            put(c);
+            i = i + 1;
+        }
+        put_num(site);
+        put(10);
+        flush();
+        exit(V3T_E_OWN);
+        return 0;
+    }
+    return 1;
+}
+
+// 1 in the process that holds the v2 reader slot reserved for a forked
+// reader (it set it: v3t_rdhold_set), else 0 (the owner, its other
+// children, and that reader's own children).
+@total fn v3t_rdheld() -> u64 {
+    if v3t_wof0 == 0 {
+        return 0;
+    }
+    if pf_r64(v3t_wp(), 4096, 8) != 1 {
+        return 0;
+    }
+    return 1;
+}
+
+// This forked process holds the reader slot: word 8 of its own page
+// (zero-filled at its fork), so its children do not.
+@total fn v3t_rdhold_set() -> u64 {
+    if v3t_wof0 == 0 || v3t_isown() == 1 {
+        return 0;
+    }
+    return pf_w64(v3t_wp(), 4096, 8, 1);
 }
 
 // Huge pages where the kernel gives them to shared memory
@@ -264,6 +361,8 @@ var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as
     v3t_aix = v3t_shm(V3T_AIXB);
     v3t_six = v3t_shm(V3T_SIXB);
     v3t_hdr = v3t_shm(V3T_HDB);
+    v3t_wof0 = v3t_wof();
+    pf_w64(v3t_wp(), 4096, 0, 1);
     let m = mib;
     if m == 0 {
         m = 1;
@@ -605,7 +704,7 @@ fn v3t_ahead() -> u64 {
 }
 
 // A fresh account entry (halts when the table is full).
-fn v3t_anew() -> u64 {
+fn v3t_anew(o: V3Own) -> u64 {
     if v3t_an >= v3t_amaxn {
         return v3t_halt_full();
     }
@@ -647,14 +746,14 @@ fn v3t_aslot(h: u64) -> u64 {
 // The entry of addr with its committed state (exists 0: absent, the rest
 // ignored), or the entry already there unchanged. srne: 1 the stored
 // storage is empty, 2 it is not, 0 unknown.
-@span(addr, 20, bal, 32, ch, 32, cc, 32) fn v3t_afill(addr: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, srne: u64) -> u64 {
+@span(addr, 20, bal, 32, ch, 32, cc, 32) fn v3t_afill(o: V3Own, addr: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, srne: u64) -> u64 {
     let f = v3t_afind(addr);
     if f != 0 {
         return f;
     }
     let h = v3t_ahash(addr);
     let cell = v3t_aslot(h);
-    let e = v3t_anew();
+    let e = v3t_anew(o);
     let p = v3t_a(e);
     let w0 = v3t_r(p, V3T_AE, 0);
     v3t_w(p, V3T_AE, 16, h);
@@ -733,7 +832,7 @@ fn v3t_anslots(e: u64) -> u64 {
     return 0;
 }
 
-fn v3t_snew() -> u64 {
+fn v3t_snew(o: V3Own) -> u64 {
     if v3t_sn >= v3t_smaxn {
         return v3t_halt_full();
     }
@@ -770,23 +869,23 @@ fn v3t_sslot(h: u64) -> u64 {
 
 // The entry of (addr, slot) of account entry a with its committed value
 // (zero: absent), or the entry already there unchanged.
-@span(addr, 20, slot, 32, val, 32) fn v3t_sfill(a: u64, addr: u64, slot: u64, val: u64) -> u64 {
+@span(addr, 20, slot, 32, val, 32) fn v3t_sfill(o: V3Own, a: u64, addr: u64, slot: u64, val: u64) -> u64 {
     let f = v3t_sfind(addr, slot);
     if f != 0 {
         return f;
     }
-    return v3t_sfill1(a, addr, slot, val);
+    return v3t_sfill1(o, a, addr, slot, val);
 }
 
 // v3t_sfill with keccak(slot) already known (hs: the caller computed it,
 // node/state_disk3_hot.tl): the entry caches it, so staging and r3's
 // stream hash nothing. An entry already there is returned unchanged.
-@span(addr, 20, slot, 32, val, 32, hs, 32) fn v3t_sfill_h(a: u64, addr: u64, slot: u64, val: u64, hs: u64) -> u64 {
+@span(addr, 20, slot, 32, val, 32, hs, 32) fn v3t_sfill_h(o: V3Own, a: u64, addr: u64, slot: u64, val: u64, hs: u64) -> u64 {
     let f = v3t_sfind(addr, slot);
     if f != 0 {
         return f;
     }
-    let e = v3t_sfill1(a, addr, slot, val);
+    let e = v3t_sfill1(o, a, addr, slot, val);
     let p = v3t_s(e);
     v3t_cp32(p, V3T_SE, 96, hs, 32, 0);
     // flag 4 (hs set) beside the fill's flags: the stamp and count stay
@@ -795,14 +894,14 @@ fn v3t_sslot(h: u64) -> u64 {
 }
 
 // The fill of a key v3t_sfind just missed.
-@span(addr, 20, slot, 32, val, 32) fn v3t_sfill1(a: u64, addr: u64, slot: u64, val: u64) -> u64 {
+@span(addr, 20, slot, 32, val, 32) fn v3t_sfill1(o: V3Own, a: u64, addr: u64, slot: u64, val: u64) -> u64 {
     let pa = v3t_a(a);
     if v3t_aeq(pa, V3T_AE, 24, addr) == 0 {
         return v3t_halt(V3T_HALT);
     }
     let h = v3t_shash(addr, slot);
     let cell = v3t_sslot(h);
-    let e = v3t_snew();
+    let e = v3t_snew(o);
     let p = v3t_s(e);
     let w0 = v3t_r(p, V3T_SE, 0);
     v3t_w(p, V3T_SE, 16, h);
