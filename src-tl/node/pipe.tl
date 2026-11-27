@@ -108,6 +108,22 @@ var pp_last_pre_ms: u64;           // the next block's execution ahead (ms, step
 var pp_last_wait_us: u64;          // pp_st_attach's wait for the last block's root (us)
 var pp_last_seal_us: u64;          // its real seal (us)
 var pp_last_nt: u64;               // the next block's transactions (0: none pending)
+// The serial thread's time in the last pp_propose call, by stage (us; the
+// glue's PP line): the selections (pp_xbegin: the parent's state and
+// pr_select), the executions with their transactions and receipts roots
+// (pp_xbuild), the deferrals (pp_st_defer), the provisional seals
+// (pp_xseal), and the whole call. A fresh call (step b) counts two blocks'
+// selection, execution, deferral and provisional seal; a piped one one.
+var pp_c_sel: u64;
+var pp_c_exe: u64;
+var pp_c_dfr: u64;
+var pp_c_psl: u64;
+var pp_c_call: u64;
+var pp_n_hx: u64;                  // sealed blocks whose transaction hashes were kept for their finalization (pp_hx)
+var pp_hxh: [u8; 2097152];         // two sealed blocks' transaction hashes (PR_MAXTX each; pp_hx)
+var pp_hxd: [u8; 64];              // their digests
+var pp_hxnum: [u64; 2];            // their numbers
+var pp_hxn: [u64; 2];              // their transactions + 1 (0: none kept)
 
 // ---- the legacy steps (node/propose.tl, node/import.tl, store/state.tl and
 // node/state_full.tl are @legacy, not checked yet) ----
@@ -369,15 +385,19 @@ fn pp_exec(r: u64, parent: u64, view: u64, ts: u64, mode: u64) -> Executed {
     } else {
         imp_b_defer = 1;           // pr_at_parent puts no provisional hash into the BLOCKHASH ring
     }
+    let t0 = imp_now_us();
     let b = pp_xbegin(parent, view, ts);
     imp_b_defer = 0;
     vt_n_propose = wsub(vt_n_propose, 1);    // counted once per block returned (pp_step)
+    let t1 = imp_now_us();
+    pp_c_sel = wadd(pp_c_sel, wsub(t1, t0));
     if b == 0 {
         imp_b_preal = 0;
         return 0;
     }
     let e = pp_xbuild(b, view);
     imp_b_preal = 0;
+    pp_c_exe = wadd(pp_c_exe, wsub(imp_now_us(), t1));
     if e != 0 {
         if e == PP_E_BH {
             pp_bhre = 1;
@@ -395,7 +415,11 @@ fn pp_exec(r: u64, parent: u64, view: u64, ts: u64, mode: u64) -> Executed {
 fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
     let q = pp_slot(x + 0);
     let num = pp_nm[q];
-    if pp_st_defer(num) != 0 {
+    let t0 = imp_now_us();
+    let dr = pp_st_defer(num);
+    let t1 = imp_now_us();
+    pp_c_dfr = wadd(pp_c_dfr, wsub(t1, t0));
+    if dr != 0 {
         if pp_xroot(bufaddr(pp_rt) + 32 * q) != 0 {
             vt_rewind();
             return 0;
@@ -409,7 +433,21 @@ fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
     mem_copy(pr_rr, bufaddr(pp_rc) + 32 * q, 32);
     mem_copy(pr_bl, bufaddr(pp_bm) + 256 * q, 256);
     pr_gas = pp_gs[q];
-    if pp_xseal(parent, pp_tm[q], view, bufaddr(pp_dg) + 32 * q) != 1 {
+    let t2 = imp_now_us();
+    // its transactions kept as their bytes (node/codec.tl dec_lazy): the
+    // seal reads the header alone
+    let dl = dec_lazy;
+    dec_lazy = 1;
+    let sv = pp_xseal(parent, pp_tm[q], view, bufaddr(pp_dg) + 32 * q);
+    dec_lazy = dl;
+    if sv == 1 {
+        // its execution's receipts kept for its finalization (the RPC's;
+        // renamed with the block at its real seal), which otherwise
+        // executes it again for them (node/voter.tl vt_fin_ovl)
+        vt_rx_save(bufaddr(pp_dg) + 32 * q, 3);
+    }
+    pp_c_psl = wadd(pp_c_psl, wsub(imp_now_us(), t2));
+    if sv != 1 {
         if pp_lc[q] == 0 {
             pp_st_drop(num);
         }
@@ -460,7 +498,15 @@ fn pp_attach(p: Posted) -> Attached {
         pp_psel(q, 1);
         pp_prec(q, 1);
         let len = pp_xblock(pp_tm[q], view, bufaddr(pp_rt) + 32 * q, bufaddr(pp_tx) + 32 * q, bufaddr(pp_rc) + 32 * q, bufaddr(pp_bm) + 256 * q, pp_gs[q]);
-        if len <= PR_CAP && vt_decode(pp_xbytes(len), len) == 0 {
+        let de = 1;
+        if len <= PR_CAP {
+            // the header alone is read (node/codec.tl dec_lazy)
+            let dl = dec_lazy;
+            dec_lazy = 1;
+            de = vt_decode(pp_xbytes(len), len);
+            dec_lazy = dl;
+        }
+        if de == 0 {
             let hdr = fld(0, 0);
             let e = vtx_imp_header_alone(hdr);
             if e == 0 && imp_have_parent == 1 {
@@ -472,6 +518,8 @@ fn pp_attach(p: Posted) -> Attached {
                 vt_len[s] = len;
                 mem_copy(bufaddr(vt_dig) + s * 32, out, 32);
                 if_bh_put(pp_nm[q], out);
+                pp_rx_rename(dq, out);
+                pp_hx(q, out);
                 ok = 1;
             }
         }
@@ -544,6 +592,81 @@ fn pp_drop_p(p: Posted) -> u64 {
     vtx_ovl_drop(d);
     pp_vt_forget(d);
     pp_n_drop = wadd(pp_n_drop, 1);
+    return 0;
+}
+
+// The receipts kept for provisional digest old32 (vt_rx_save) are block
+// new32's.
+@span(old32, 32, new32, 32) fn pp_rx_rename(old32: u64, new32: u64) -> u64 {
+    let e = 0;
+    while e < VT_RXN fuel VT_RXN {
+        if vt_rx_ok[e] == 1 && mem_eq(bufaddr(vt_rx_dig) + 32 * e, old32, 32) == 1 {
+            mem_copy(bufaddr(vt_rx_dig) + 32 * e, new32, 32);
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
+// The sealed block's transaction hashes (the pool's: mp_hash_of, each
+// entry's at admission), kept with its digest d32 in one of two buffers
+// (its number's parity) until pp_hx_arm hands them to the pool for its
+// finalization.
+@span(d32, 32) fn pp_hx(r: u64, d32: u64) -> u64 {
+    let q = pp_r(r);
+    let n = pp_ns[q];
+    let b = pp_nm[q] % 2;
+    pp_hxn[b] = 0;
+    if n > PR_MAXTX || mp_h == 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < n && k < PR_MAXTX fuel PR_MAXTX {
+        let s = pp_sl[q * PR_MAXTX + k];
+        if s >= MP_N {
+            return 0;
+        }
+        mem_copy(bufaddr(pp_hxh) + 32 * (b * PR_MAXTX + k), mp_hash_of(s), 32);
+        k = k + 1;
+    }
+    mem_copy(bufaddr(pp_hxd) + 32 * b, d32, 32);
+    pp_hxnum[b] = pp_nm[q];
+    pp_hxn[b] = wadd(n, 1);
+    pp_n_hx = wadd(pp_n_hx, 1);
+    return 0;
+}
+
+// The next block to finalize among the two kept (the lowest above the
+// committed tip): its hashes in the pool's mp_hx (node/mempool.tl), as a
+// verification keeps a peer block's, so its finalization takes its
+// transactions out of the pool by them (mp_seen_kept) instead of decoding
+// and hashing the block again. Finalizations lag a proposal, so the block
+// sealed last is often not the next one.
+fn pp_hx_arm() -> u64 {
+    let b = 2;
+    let i = 0;
+    while i < 2 fuel 2 {
+        if pp_hxn[i] != 0 && (vt_have_tip == 0 || pp_hxnum[i] > vt_tip_num) {
+            if b == 2 || pp_hxnum[i] < pp_hxnum[b & 1] {
+                b = i;
+            }
+        }
+        i = i + 1;
+    }
+    if b > 1 {
+        return 0;
+    }
+    let n = wsub(pp_hxn[b], 1);
+    if n > PR_MAXTX || n > MP_HXN {
+        return 0;
+    }
+    if mp_hx_ok == 1 && mem_eq(bufaddr(mp_hx_d), bufaddr(pp_hxd) + 32 * b, 32) == 1 {
+        return 0;
+    }
+    mem_copy(bufaddr(mp_hx), bufaddr(pp_hxh) + 32 * b * PR_MAXTX, 32 * n);
+    mp_hx_n = n;
+    mem_copy(bufaddr(mp_hx_d), bufaddr(pp_hxd) + 32 * b, 32);
+    mp_hx_ok = 1;
     return 0;
 }
 
@@ -622,6 +745,19 @@ fn pp_flush() -> u64 {
 // out (sealed with view's consensus context), else 0 with vt_propose_code.
 @span(parent, 32, out, 32) fn pp_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pp_init();
+    pp_c_sel = 0;
+    pp_c_exe = 0;
+    pp_c_dfr = 0;
+    pp_c_psl = 0;
+    let t0 = imp_now_us();
+    let r = pp_propose1(parent, view, ts_ms, out);
+    // the next finalization's hashes, whichever path proposed
+    pp_hx_arm();
+    pp_c_call = wsub(imp_now_us(), t0);
+    return r;
+}
+
+@span(parent, 32, out, 32) fn pp_propose1(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if pp_on == 0 || vt_extra_n != 0 || vt_self_check != 0 {
         pp_flush();
         pp_n_idle = wadd(pp_n_idle, 1);

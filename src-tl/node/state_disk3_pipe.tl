@@ -64,6 +64,8 @@ var d3p_n_settle: u64;             // roots collected before the attach
 var d3p_n_drop: u64;
 var d3p_n_wait: u64;               // collections that waited for r3
 var d3p_waitns: u64;
+var d3p_keepns: u64;               // ns in the keeps at attaches (d3p_keep: the slot's writes staged into v2)
+var d3p_commitns: u64;             // ns in the store's commits (state_disk3.tl ovl_commit)
 
 @total fn d3p_clear() -> u64 {
     d3p_blk = 0;
@@ -127,6 +129,13 @@ fn d3p_on_path() -> u64 {
 // veiled. With a block open elsewhere, nothing: the slot is then finalized
 // from staging (correct, two closes).
 fn d3p_keep(x: u64) -> u64 {
+    let t0 = r3s_now();
+    d3p_keep1(x);
+    d3p_keepns = wadd(d3p_keepns, wsub(r3s_now(), t0));
+    return 0;
+}
+
+fn d3p_keep1(x: u64) -> u64 {
     let k0 = d3_nk;
     let o = v3t_open_slot();
     let t = v3t_tip_slot();
@@ -257,7 +266,8 @@ fn pp_st_attach(block: u64, out32: u64) -> u64 {
 // The node's line after each pp_st_attach (running totals):
 //   PD <block> <deferred> <refused> <attached> <kept at the attach>
 //      <settled early> <dropped> <collections that waited> <us waited>
-//      <finalized from a kept layer> <r3 restarts>
+//      <finalized from a kept layer> <r3 restarts> <us in the keeps>
+//      <us in the store's commits (ovl_commit)>
 // so a pipelined run's log shows that its roots came from r3's closes,
 // how long the node waited for them and that finalizations came from
 // kept layers.
@@ -278,6 +288,10 @@ fn d3p_line(block: u64) -> u64 {
     put_num(d3_n_kfin);
     put(' ');
     put_num(d3s_n_restart);
+    put(' ');
+    put_num(d3p_keepns / 1000);
+    put(' ');
+    put_num(d3p_commitns / 1000);
     put(10);
     return 0;
 }

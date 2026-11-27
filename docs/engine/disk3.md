@@ -517,7 +517,9 @@ streamed (section 4), so deferring its root costs one close:
   close's root for a different state.
 - Counters (`d3p_stat`) and the node's line after each attach: "PD <block> <deferred> <refused> <attached>
   <kept at the attach> <settled early> <dropped> <collections that waited> <us waited> <finalized from a
-  kept layer> <r3 restarts>".
+  kept layer> <r3 restarts> <us in the keeps> <us in the store's commits>" (the last two: the thread's time
+  staging attached slots into v2, d3p_keep, and in ovl_commit, so a run attributes the attach's wait_us and
+  the F line's fin_us).
 - Tests: tests/node/state_disk3/run.sh's pipelined runs (PIPE_ONLY=1 for them alone: the driver's pipeline
   phase with roots out of turn over and at the pending block, against full mode's fake, inline and at 1 and 4
   workers, with r3 restarts every finalization, merges every block, a 1 MiB budget, TL_D3_R3=0, kills;
