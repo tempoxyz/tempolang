@@ -307,6 +307,29 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
         na_eput(47);
         na_enum(vd_es_bad);
     }
+    if (vg_n_ex_sent | vg_n_ex_in) != 0 {
+        na_eputs(vg_m_ex, 40);
+        na_enum(vg_n_ex_sent);
+        na_eput(47);
+        na_enum(vg_n_ex_in);
+        na_eput(47);
+        na_enum(vg_n_ex_fork);
+        na_eput(47);
+        na_enum(vg_n_ex_kept);
+        na_eput(47);
+        na_enum(vg_n_ex_bad);
+        na_eput(47);
+        na_enum(vt_n_ex_ok);
+        na_eput(47);
+        na_enum(vg_n_ex_defer);
+        na_eputs(vg_m_exw, 16);
+        let k = 1;
+        while k < 9 fuel 9 {
+            na_enum(vg_ex_why[k]);
+            na_eput(47);
+            k = k + 1;
+        }
+    }
     if (vg_n_st_sent | vg_n_st_in) != 0 {
         na_eputs(vg_m_st, 48);
         na_enum(vg_n_st_sent);
@@ -1185,6 +1208,7 @@ fn node_start(gen: u64) -> u64 {
     vg_state_presize();
     vg_recw = VG_RECW;
     vg_spec = VG_SPEC;
+    vg_ex_on = 1;
     vg_build_ms = VG_BUILD_MS;
     vg_sel_ms = VG_SEL_MS;
     vg_block_ms = VG_BLOCK_MS;
@@ -1606,6 +1630,9 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 }
 
 @span(p, n) fn node_tx_in(p: u64, n: u64) -> u64 {
+    if n >= 2 && load8(p) == VG_EX_TAG && load8(p + 1) == 1 {
+        return vg_ex_in(p, n);
+    }
     if n >= 2 && load8(p) == VG_ST_TAG && (load8(p + 1) == 1 || load8(p + 1) == 2) {
         return vg_st_in(p, n);
     }
@@ -3215,6 +3242,9 @@ fn node_idle(now: u64) -> u64 {
         }
     }
     vg_spec_cut();
+    if vg_ex_n != 0 {
+        vg_ex_try();
+    }
     if vg_sp_pend == 1 {
         vg_spec_run();
     }
@@ -3311,6 +3341,9 @@ fn vg_spec_run() -> u64 {
             return 0;
         }
     }
+    if vg_ex_has(par, vg_sp_view) == 1 {
+        return 1;                    // the early child builds it
+    }
     vt_extra_n = 0;
     vt_ctx_epoch = vg_sp_epoch;
     vt_ctx_pview = vg_sp_pview;
@@ -3328,6 +3361,251 @@ fn vg_spec_run() -> u64 {
         return vgl_pr_fork(par, vg_sp_view, now);
     }
     return vgl_pr_sp_build(par, vg_sp_view, now);
+}
+
+// --- the early build child (channel 6, tempolang peers only) ----------------------
+//
+// Each view led by another validator ran our verification of its block and
+// then our build of the next one after it (the build child forks on the
+// verified block, vg_spec_want): verify ~245 + build ~286 of a ~626 ms
+// view (docs/PERF.md). The leader now sends its build child's write set
+// (node/propose.tl pr_fx_child's ovl_dump, at PR_FX_HDR + PR_FX_RAW of the
+// child's mapping) right after its block, ahead of its notarize vote: tag
+// VG_EX_TAG, version 1, epoch, view, parent view (u64 LE), the block's
+// digest, its parent's digest, the write set's length (u64) and bytes.
+// A peer that may lead the next view forks its build child at node_verify,
+// before verifying: the child loads the write set on the block's parent,
+// computes the root it reaches and builds the next block on it, while the
+// main thread verifies. That child's block is proposed only once the main
+// thread's verification passed with the same root (propose.tl session
+// ExBase); a write set that does not load, reaches another root or never
+// comes leaves the serial path (vg_spec_run forks on the verified block as
+// before, reaping the early child).
+const VG_EX_TAG = 0xf9;
+const VG_EX_HDR = 98;
+const VG_EX_CAP = 16777184;     // net/peers.tl NP_CAP - 32: one message
+var vg_ex_on: u64;              // 1 (node_start): early children on
+var vga_ex: [u8; VG_EX_CAP];    // the last write set received
+var vg_ex_n: u64;               // its length, 0 none (or used)
+var vg_n_ex_sent: u64;          // write sets sent
+var vg_n_ex_in: u64;            // received
+var vg_n_ex_fork: u64;          // early children forked
+var vg_n_ex_kept: u64;          // the verified block's build left to one (no fork after the verification)
+var vg_n_ex_bad: u64;           // an early child dropped: it failed or loaded another root
+var vg_m_ex: [u8; 40] = " early sent/in/fork/kept/bad/ok/defer ";
+
+// After the broadcast of our block out: the build child's write set for it
+// to the gossip peers (only when the child built out and dumped one).
+@span(out, 32) fn vg_ex_send(view: u64, out: u64) -> u64 {
+    if vg_ex_on == 0 || pr_fx == 0 || (vg_g_all == 0 && vg_g_n == 0) {
+        return 0;
+    }
+    let h = vpx_fxp();
+    let w = mem_ld64(h, PR_FX_SZ / 8, 3);
+    if mem_ld64(h, PR_FX_SZ / 8, 1) != 2 || mem_ld64(h, PR_FX_SZ / 8, 2) > PR_FX_RAW - VG_EX_HDR || w == 0 {
+        return 0;
+    }
+    if w > VG_EX_CAP - VG_EX_HDR || mem_eq(mem_sl(h, PR_FX_SZ, 136, 32), out, 32) == 0 {
+        return 0;
+    }
+    // the header in the block area's last bytes, so the message is one span
+    let mn = VG_EX_HDR + w;
+    let m = mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW - VG_EX_HDR, mn);
+    store8(m, VG_EX_TAG);
+    store8(m + 1, 1);
+    store64(m + 2, vt_ctx_epoch);
+    store64(m + 10, view);
+    store64(m + 18, vt_ctx_pview);
+    mem_copy(m + 26, out, 32);
+    mem_copy(m + 58, mem_sl(h, PR_FX_SZ, 104, 32), 32);
+    store64(m + 90, w);
+    vg_n_ex_sent = wadd(vg_n_ex_sent, 1);
+    return vg_gossip_send(m, mn);
+}
+
+// A peer's write set (n bytes at p), kept for node_verify.
+@span(p, n) fn vg_ex_in(p: u64, n: u64) -> u64 {
+    vg_n_ex_in = wadd(vg_n_ex_in, 1);
+    if vg_ex_on == 0 || n < VG_EX_HDR || n > VG_EX_CAP {
+        return 0;
+    }
+    if load64(p + 90) != n - VG_EX_HDR {
+        return 0;
+    }
+    mem_copy(bufaddr(vga_ex), p, n);
+    vg_ex_n = n;
+    return vg_ex_try();
+}
+
+// The received write set's early child for the next view, as it comes
+// (or from node_idle while its block has not), ahead of the verification
+// its leader's notarize vote starts (node_verify, a consensus hook, which
+// may not fork: 61): when its block is held unverified on the parent it
+// names, whose state is here, in the current epoch, and we may lead the
+// next view (the build vg_spec_run would start after the verification,
+// under its rules). 1 forked.
+fn vg_ex_try() -> u64 {
+    let n = vg_ex_n;
+    if vg_ex_on == 0 || n < VG_EX_HDR || n > VG_EX_CAP {
+        return 0;
+    }
+    if vg_spec != 2 || vg_inrun == 0 || mp_fd == 0 || pr_ready == 0 || pr_fx == 0 || vg_co != 0 || vt_self_check != 0 || vg_sb_cfg() == 1 || ovl_on() == 0 {
+        vg_ex_n = 0;
+        return vg_ex_no(1);
+    }
+    vg_dl_run();                     // our last block's deferred load reads the mapping first
+    let b = bufaddr(vga_ex);
+    let digest = mem_sl(b, VG_EX_CAP, 26, 32);
+    let parent = mem_sl(b, VG_EX_CAP, 58, 32);
+    let s = vt_find(digest);
+    if s >= VT_N {
+        return vg_ex_no(2);          // its block not here yet
+    }
+    let e = load64(b + 2);
+    let v = load64(b + 10);
+    vg_ex_n = 0;
+    if e != sx_hook_epoch || vt_st[s] != VT_HAVE || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 || v >= U64_ALL - 1 {
+        return vg_ex_no(3);
+    }
+    if vg_other_leads(v + 1) == 1 {
+        return vg_ex_no(4);
+    }
+    if vtx_ovl_has(parent) != 1 && (vt_have_tip == 0 || mem_eq(parent, bufaddr(vt_tip), 32) == 0) {
+        return vg_ex_no(5);
+    }
+    let now = sk_now_ms();
+    if vg_pace_wait(digest, now) > 0 {
+        vg_ex_n = n;                 // node_idle tries again
+        return vg_ex_no(6);
+    }
+    if ep_len != 0 {
+        let ph = vt_num[s];
+        if ph >= U64_ALL - 2 || ph + 2 >= ep_last(e) || vg_can_log(e, ph + 1) == 1 {
+            return vg_ex_no(7);
+        }
+    }
+    let w = n - VG_EX_HDR;
+    if w > PR_FX_SEL - PR_FX_HDR - PR_FX_RAW {
+        return 0;
+    }
+    // the last child gone (it writes the mapping), then v's write set and
+    // digest where pr_fx_load reads them, and no root yet
+    vgl_pr_fx_reap();
+    let h = vpx_fxp();
+    mem_copy(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, w), mem_sl(b, VG_EX_CAP, VG_EX_HDR, w), w);
+    mem_st64(h, PR_FX_SZ / 8, 3, w);
+    mem_copy(mem_sl(h, PR_FX_SZ, 136, 32), digest, 32);
+    let k = 0;
+    while k < 4 fuel 4 {
+        mem_st64(h, PR_FX_SZ / 8, PR_FX_BROOT / 8 + k, 0);
+        k = k + 1;
+    }
+    mem_st64(h, PR_FX_SZ / 8, PR_FX_VOK / 8, 0);
+    vt_extra_n = 0;
+    vt_ctx_epoch = e;
+    vt_ctx_pview = v;
+    sx_participant_pk(vd_me, vgc_v32(VT_N + 1));
+    vt_build_ms = vg_build_ms;
+    vt_sel_ms = vg_sel_ms;
+    mp_poll(now);
+    if vd_tr != 0 {
+        vd_tr_ev('q', v + 1, 1);
+    }
+    pr_ex_kid = 1;
+    pr_ex_s = s;
+    let r = vgl_pr_fork(digest, v + 1, now);
+    pr_ex_kid = 0;
+    if pr_fx_pid[0] == 0 || mem_ld64(h, PR_FX_SZ / 8, 0) != pr_fx_gen {
+        return vg_ex_no(8);
+    }
+    pr_ex_g = pr_fx_gen;
+    mem_st64(h, PR_FX_SZ / 8, 0, 0);    // refused by pr_fx_take until pr_ex_admit
+    vg_n_ex_fork = wadd(vg_n_ex_fork, 1);
+    return r;
+}
+
+// node_verify's verdict r on digest, for the early child building on it
+// (propose.tl pr_ex_wait): the warm workers are free now, so its execution
+// takes them; the workers' records are the child's from here (as pr_fork
+// leaves them to a child forked after a verification).
+@span(digest, 32) fn vg_ex_vok(digest: u64, r: u64) -> u64 {
+    if pr_ex_g == 0 || pr_ex_g != pr_fx_gen || pr_fx == 0 || pr_fx_pid[0] == 0 || r == 2 {
+        return 0;
+    }
+    let h = vpx_fxp();
+    if mem_eq(mem_sl(h, PR_FX_SZ, 104, 32), digest, 32) == 0 {
+        return 0;
+    }
+    let ok = 2;
+    if r == 1 {
+        ok = 1;
+        pr_fx_t0 = wadd(imp_now_ms(), 0);   // pr_fx_take waits for the child as for one forked now: its execution starts here
+        vpx_wm_tick();
+        if imp_wm_box != 0 {
+            imp_px_pub = 0;
+        }
+    }
+    mem_st64(h, PR_FX_SZ / 8, PR_FX_VOK / 8, ok);
+    return 1;
+}
+
+// node_verify of digest on parent: 1 (answer 2, pending, once) when the
+// write set for digest is here and its early child may fork: the
+// verification is a consensus hook, which may not fork (61), so node_idle
+// forks it (vg_ex_try) and the voter's next step (its 50 ms tick at the
+// latest) asks again.
+var vg_ex_dw: u64;              // the digest's first word deferred last
+@span(parent, 32, digest, 32) fn vg_ex_defer(parent: u64, digest: u64) -> u64 {
+    let n = vg_ex_n;
+    if vg_ex_on == 0 || n < VG_EX_HDR || n > VG_EX_CAP || load64(digest) == vg_ex_dw {
+        return 0;
+    }
+    let b = bufaddr(vga_ex);
+    if mem_eq(mem_sl(b, VG_EX_CAP, 26, 32), digest, 32) == 0 || mem_eq(mem_sl(b, VG_EX_CAP, 58, 32), parent, 32) == 0 {
+        return 0;
+    }
+    let v = load64(b + 10);
+    if v >= U64_ALL - 1 || vg_other_leads(v + 1) == 1 {
+        return 0;
+    }
+    vg_ex_dw = load64(digest);
+    vg_n_ex_defer = wadd(vg_n_ex_defer, 1);
+    return 1;
+}
+var vg_n_ex_defer: u64;         // verifications deferred for a fork
+// The reasons vg_ex_try forked no child, counted (1 off, 2 block not here
+// yet, 3 not a held block on its parent in this epoch, 4 another leads
+// the next view, 5 its parent's state not here, 6 the cadence, 7 near the
+// epoch's boundary, 8 the fork failed).
+var vg_ex_why: [u64; 9];
+@total fn vg_ex_no(k: u64) -> u64 {
+    if k < 9 {
+        vg_ex_why[k] = wadd(vg_ex_why[k], 1);
+    }
+    return 0;
+}
+var vg_m_exw: [u8; 16] = " early why ";
+
+// vg_spec_run on par for view: 1 when the early child already builds it
+// (and has not failed, nor loaded a root other than the one the
+// verification of par found), so no child forks again.
+@span(par, 32) fn vg_ex_has(par: u64, view: u64) -> u64 {
+    if pr_ex_g == 0 || pr_ex_g != pr_fx_gen || pr_fx == 0 || pr_fx_pid[0] == 0 {
+        return 0;
+    }
+    let h = vpx_fxp();
+    if mem_ld64(h, PR_FX_SZ / 8, 4) != view || mem_ld64(h, PR_FX_SZ / 8, 6) != vg_sp_epoch || mem_eq(mem_sl(h, PR_FX_SZ, 104, 32), par, 32) == 0 {
+        return 0;
+    }
+    let st = mem_ld64(h, PR_FX_SZ / 8, 1);
+    let r = mem_sl(h, PR_FX_SZ, PR_FX_BROOT, 32);
+    if (st == 1 || st == 2) && ((mem_ld64(r, 4, 0) | mem_ld64(r, 4, 1) | mem_ld64(r, 4, 2) | mem_ld64(r, 4, 3)) == 0 || pr_ex_root(par, r) == 1) {
+        vg_n_ex_kept = wadd(vg_n_ex_kept, 1);
+        return 1;
+    }
+    vg_n_ex_bad = wadd(vg_n_ex_bad, 1);
+    pr_ex_g = 0;
+    return 0;
 }
 
 @span(digest, 32, bytes, len) fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
@@ -3368,6 +3646,9 @@ fn vg_spec_run() -> u64 {
         vd_ver_no = wadd(vd_ver_no, 1);
         return 0;
     }
+    if vg_ex_defer(parent, digest) == 1 {
+        return 2;                    // node_idle forks the early child first (vg_ex_try); the voter asks again
+    }
     vt_ctx_on = 1;
     vt_ctx_epoch = sx_hook_epoch;
     vt_ctx_view = sx_hook_view;
@@ -3396,6 +3677,7 @@ fn vg_spec_run() -> u64 {
     if r == 1 {
         r = vg_check_boundary(parent, digest);
     }
+    vg_ex_vok(digest, r);
     if r == 1 {
         vg_ver_ok = wadd(vg_ver_ok, 1);
         vd_ver_ok = wadd(vd_ver_ok, 1);
@@ -3724,6 +4006,7 @@ var vg_pa_ms: u64;
     let wu = wsub(imp_now_us(), qu);
     let su = imp_now_us();
     let sl = vt_len[s];
+    vg_ex_send(view, out);           // ahead of the block, whose arrival starts the peers' verification
     np_bcast(3, 0, vt_rawb(s, sl), sl);
     su = wsub(imp_now_us(), su);
     if pr_fx_ps != 0 {
