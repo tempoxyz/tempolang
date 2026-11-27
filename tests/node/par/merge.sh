@@ -38,6 +38,19 @@ for p in 2 3; do
   b=$(num m$p pm_blocks); f=$(num m$p pm_fall)
   [ "${b:-0}" -gt 0 ] && [ "${f:-1}" = 0 ] || { echo "merge: TL_PAR=$p merged $b blocks, $f refused (why $(num m$p pm_why))"; fail=1; }
 done
+# the same on TL_WARM_BUILD's persistent workers, whose merged builds keep
+# exec's cache across a worker's transactions and run the fast lanes
+# (exec/tempo.tl px_warm)
+for p in 2 3; do
+  chain w$p TL_PAR=$p TL_WARM_BUILD=1 TL_PAR_MERGE=1
+  cmp -s "$W/s.sum" "$W/w$p.sum" || { echo "merge: TL_PAR=$p TL_WARM_BUILD=1 TL_PAR_MERGE=1 chain differs"; fail=1; }
+  b=$(num w$p pm_blocks); f=$(num w$p pm_fall)
+  [ "${b:-0}" -gt 0 ] && [ "${f:-1}" = 0 ] || { echo "merge: warm TL_PAR=$p merged $b blocks, $f refused (why $(num w$p pm_why))"; fail=1; }
+done
+chain wc TL_PAR=2 TL_WARM_BUILD=1 TL_PAR_MERGE=1 TL_PAR_CANARY=5
+cmp -s "$W/s.sum" "$W/wc.sum" || { echo "merge: warm canary chain differs"; fail=1; }
+b=$(num wc pm_blocks); f=$(num wc pm_fall)
+[ "${b:-1}" = 0 ] && [ "${f:-0}" -gt 0 ] || { echo "merge: warm canary merged $b blocks ($f refused): the ring checks did not refuse"; fail=1; }
 chain c TL_PAR=2 TL_PAR_MERGE=1 TL_PAR_CANARY=5
 cmp -s "$W/s.sum" "$W/c.sum" || { echo "merge: canary chain differs"; fail=1; }
 b=$(num c pm_blocks); f=$(num c pm_fall)
@@ -47,4 +60,4 @@ if [ "${CHECK:-0}" = 1 ]; then
   grep -q 'RESULT check all_ok=1' "$W/check.out" || { echo "merge: CHECK import failed: $(grep RESULT "$W/check.out" | tail -1)"; fail=1; }
 fi
 [ $fail = 0 ] || exit 1
-echo "merge: ok blocks=$(grep -c '^B ' "$W/s.out") chain=$(cat "$W/s.sum") merged=$(num m2 pm_blocks)/$(num m3 pm_blocks)"
+echo "merge: ok blocks=$(grep -c '^B ' "$W/s.out") chain=$(cat "$W/s.sum") merged=$(num m2 pm_blocks)/$(num m3 pm_blocks) warm=$(num w2 pm_blocks)/$(num w3 pm_blocks)"
