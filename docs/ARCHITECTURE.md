@@ -470,9 +470,15 @@ transferFrom, transferFromWithMemo, mint, mintWithMemo, burn and
 burnWithMemo: the abi decodes them (three ops behind eight selectors, the
 form a constant kind argument), and each op's emit host (np_t20_xfer_em,
 np_t20_mint_em, np_t20_burn_em) runs pc_tip20.tl's np_t20_transfer,
-np_t20_mint or np_t20_burn on its arguments after the op, which is still
-the hand-written body (validation, TIP-403, keychain, receive policy, the
-move through tip20_core.tl's module from T8, and the events);
+np_t20_mint or the burn (np_lg_burn and its events) on its arguments
+after the op, which is still the hand-written body (validation, TIP-403,
+keychain, receive policy, the move through tip20_core.tl's module from
+T8, and the events); burn's op itself is _burn's checks (ContractPaused
+from T3, then ISSUER_ROLE). burnBlocked and burnAt are one op, burn_from
+(kind 0 and 1): its checks are the program's (ContractPaused, from T3 for
+burnBlocked, then BURN_BLOCKED_ROLE or BURN_AT_ROLE), and its emit host
+np_t20_bfrom_em runs the protected-address check, burnBlocked's policy
+check or burnAt's keychain step, the burn and BurnBlocked or BurnAt;
 tests/node/pcvec/tip20_xfer pins the eight at T0 .. T15 (dirty words,
 short and extra calldata, zero, whole, past-balance and all-ones amounts,
 max allowances, cap edges, paused and policy-0 tokens). grantRole,
