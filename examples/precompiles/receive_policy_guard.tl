@@ -224,6 +224,7 @@ op balance_of(key: bytes32)
 // cells only they use are models: escrowed is the token's balance of the
 // guard, not guard storage, and the externs are their pre-checks. gen0
 // rejects a model cell that any bound op or other declaration names.
+node checked;
 node account np_a_guard;
 node slot nonce = 0 field 24 8;
 node slot balances = 1;
