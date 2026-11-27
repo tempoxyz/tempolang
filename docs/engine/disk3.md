@@ -578,6 +578,14 @@ streamed (section 4), so deferring its root costs one close:
 
 ## 11. The stager (TL_D3_STX=1 with TL_D3_R3=1, W1 d3v2)
 
+**On by default in v2 bundles** (scripts/harness/tempo sets TL_D3_STX=1 when unset; the binary's default
+stays 0). Bench box A/B at 989bd41c (m4-metal-large FRA, EPYC 9254 at 4.16 GHz, performance governor, bloat10gf,
+cold, MEM_CAP=24G, 60 s phases, TXGEN_PIPES=4, N=3 interleaved): TL_D3_STX=0 21,280 / 21,238 / 21,247 cold and
+21,035 / 20,578 / 21,147 warm tx/s, cgroup peak 24.5-24.7 GB; TL_D3_STX=1 22,397 / 22,576 / 22,738 cold and
+23,288 / 23,100 / 23,873 warm, cgroup peak 25.77 GB (the cap; the cgroup counts page cache; no OOM). Medians
++6.3% cold, +10.7% warm. Not yet measured at 75 or 100 GiB, where r3's base-generation pins (no epoch restarts
+under the stager) may matter.
+
 node/state_disk3_stx.tl (`d3x_`). With TL_D3_STX=1 at the store's open, r3 on with forked workers
 (TL_D3_R3_W >= 1; inline r3 runs none), the node forks a process that owns datadir v2 from then on, so
 the validator's thread does none of v2's staging, layers, union, WAL, bucket records or merges (the
