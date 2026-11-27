@@ -232,3 +232,29 @@ Next: the hashed slot keys (5.5%). Each ring and seen slot's `keccak(slot)` is h
 where execution already hashes those slots 8-way (`hd_ftk_run`). Then the 10 ms of `root_us` that is not
 r3, and overlapping r3's close with the receipts root.
 
+
+## The slot keys and r3's warm-up (2026-11-27, evening)
+
+Same box shape and method as the section above. Main is dc22a16f, which
+includes W1's nonce feeder (f75f488e: ring and seen entries made resident,
+their keccaks computed in the builder process, between blocks).
+
+- **The store's slot keys hashed 8-way** (a table of hashed slot keys filled
+  by the handler's batches and a d3h window; d3_slot hashing a miss's slot
+  once). Not landed.
+  - Against the older main 212f80e9 it was +5.2% cold and +2.6% warm (N=4 vs
+    N=5), and keccak fell from 13.6% to 8.7% of the serial thread.
+  - On dc22a16f, after the feeder, it is neutral: cold 21,171 / 21,210 against
+    21,110 / 21,430 / 21,483, and a build of 31.2 us/tx in both arms. The
+    feeder already takes the ring and seen hashes off the thread.
+- **The "missing ~10 ms" of root_us is r3's warm-up after a (re)start.** The
+  first 20 blocks of each phase hold 51-60% of all root_us: 136-178 ms a
+  block against 12-15. That is the cold start, plus the TL_D3_R3_EPOCH=256
+  restart in the idle gap before the warm phase. With the epoch off, the
+  warm phase's first 20 blocks take 39-41 ms of root and the warm phase gains
+  ~6%.
+- **Landed: r3's warm-up** (docs/engine/r3.md "The warm-up"): cold 21,624 ->
+  22,340 tx/s (+3.3%), warm 20,824 -> 22,296 (+7.1%), N=3 interleaved. The
+  first 20 blocks' root falls from 138-149 ms to 40-45 ms a block. The open
+  waits 2.36 s for the warm-up.
+
