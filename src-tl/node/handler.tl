@@ -1423,12 +1423,6 @@ fn hd_gas_limit(tx: u64) -> Gas {
 var hd_env: u64;        // block env of the current tx (BE_* record)
 // Seams to callees in @legacy files (not checked yet).
 @trusted("node/pc_sys.tl's np_fee_warm (@legacy, not checked yet)") fn hdl_np_fee_warm(tok20: u64, payer20: u64, cb20: u64) -> u64 { return np_fee_warm(tok20, payer20, cb20); }
-@trusted("node/pc_ca.tl's ca_sig_vgas (@legacy, not checked yet)") fn hdl_ca_sig_vgas(c: u64) -> u64 { return ca_sig_vgas(c); }
-@trusted("node/pc_ca.tl's ca_role_gas (@legacy, not checked yet)") fn hdl_ca_role_gas(c: u64, si: u64, paid: u64) -> u64 { return ca_role_gas(c, si, paid); }
-@trusted("node/pc_ca.tl's register_commitments: ca_commit_ok, ca_sig_load and ca_register (@legacy, not checked yet)") fn hdl_ca_register(c: u64, si: u64) -> u64 {
-    ca_commit_ok(ca_sig_load(c), tp_cc_ptr(si));
-    return ca_register(c, si);
-}
 @trusted("node/pc_lg_nonce.tl's generated check_and_mark_expiring_nonce (@legacy, not checked yet)") fn hdl_tlg_nonce_mark(h: u64, vb: u64) -> u64 { return tlg_nonce_do_check_and_mark_expiring_nonce(h, vb); }
 @trusted("node/pc_lg_nonce.tl's generated increment_nonce (@legacy, not checked yet)") fn hdl_tlg_nonce_incr(a: u64, k: u64) -> u64 { return tlg_nonce_do_increment_nonce(a, k); }
 
@@ -2268,7 +2262,7 @@ sealed IntrOk = hd_intr_ok;
             hd_ca_sig = sg_ca;
             hd_ca_outer = pool_o(fld(sg_ca, 0));
         }
-        sg = tp_sub(hdl_ca_sig_vgas(sg_ca), 3000);
+        sg = tp_sub(ca_sig_vgas(sg_ca), 3000);
     }
     let keychain = sg_user != 0;
     if hd_kc_version_bad() {
@@ -2759,7 +2753,7 @@ sealed IntrOk = hd_intr_ok;
     while rr < crn fuel 2 {
         let rs = hd_cr_s[rr];
         if tp_reg[rs] == 0 {
-            hdl_ca_register(hd_cr_c[rr], rs);
+            ca_register_commit(hd_cr_c[rr], rs);
         }
         rr = rr + 1;
     }
@@ -2997,7 +2991,7 @@ fn hd_ca_role(c: u64, si: u64, paid: u64) -> u64 {
     if ri == si {
         p = paid;
     }
-    let g = hdl_ca_role_gas(c, ri, p);
+    let g = ca_role_gas(c, ri, p);
     if g == TP_MAX {
         return TP_MAX;
     }
@@ -3500,7 +3494,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
         }
         hd_ka_ca = sg_ca;
         hd_ka_sigty = 3;
-        sg = hdl_ca_sig_vgas(sg_ca);
+        sg = ca_sig_vgas(sg_ca);
     } else if sg_prim == SG_P256 {
         sg = 8000;
     } else if sg_prim == SG_WEBAUTHN {

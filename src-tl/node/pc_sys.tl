@@ -721,12 +721,25 @@ var np_sv_dg: u64;
 // (verify_configurable_signature: false when its witness does not hold),
 // then the delegate's key row active (no type check) and stored as
 // ConfigurableAccount or, primitive, with a nonzero delegate commitment.
-fn np_sv_delegate(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
+// np_sv_delegate over the len-byte signature at the start of the m bytes
+// at q.
+@total @span(acct20, 20, hash32, 32, q, m) fn np_sv_dg_at(acct20: u64, hash32: u64, q: u64, m: u64, len: u64) -> u64 {
+    let l = len;
+    if l > m {
+        return np_rev_empty();                  // redundant: the caller checked len <= m
+    }
+    return np_sv_delegate(acct20, hash32, q, l);
+}
+
+@total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_delegate(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
     ca_init();
     if sig_parse(DEC_DEP, sig, len, SIGM_TEMPO) != 0 || sg_user == 0 || sg_prim != SG_CONFIG {
         return np_rev(0x257aa23b);
     }
     let c = sg_ca;
+    if len < 21 {
+        return np_rev(0x257aa23b);              // redundant: a keychain signature is 0x04 || user || inner
+    }
     if hd_eq(sig + 1, acct20, 20) == 0 {
         return NP_OK;
     }
@@ -737,7 +750,7 @@ fn np_sv_delegate(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
     let sh = bufaddr(np_svh);
     keccak256(b, 53, sh);
     let deleg = bufaddr(np_svk);
-    hd_copy(deleg, po[fld(c, 0)], 20);
+    hd_copy(deleg, pool_span(fld(c, 0), 20), 20);
     let r = np_ca_vsig_c(deleg, sh, c);
     if r != NP_OK {
         return r;
@@ -750,7 +763,7 @@ fn np_sv_delegate(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
     let ks = bufaddr(np_svs);
     kc_key_slot(acct20, deleg, ks);
     let v = bufaddr(np_svv);
-    r = np_sload(np_a_kc, ks, v);
+    r = np_sload(bufaddr(np_akc), ks, v);
     if r != NP_OK {
         return r;
     }
@@ -764,7 +777,7 @@ fn np_sv_delegate(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
     return NP_OK;
 }
 
-fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
+@total @span(inp, n) fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -832,7 +845,7 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         r = np_sv_kc_at(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o3, n - o3, l3, sel == 0x5f6fc5b7);
         if r == NP_OK && np_sv_dg != 0 {
-            r = np_sv_delegate(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o3, l3);
+            r = np_sv_dg_at(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o3, n - o3, l3);
         }
         if r != NP_OK {
             return r;
@@ -849,7 +862,7 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
         if o4 > n || l4 > n - o4 {
             return np_rev_empty();
         }
-        r = np_ca_vsig(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o4, l4);
+        r = np_ca_vsig_at(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o4, n - o4, l4);
         if r != NP_OK {
             return r;
         }

@@ -44,15 +44,21 @@ const CA_ELIG_NOT_ROOT = 1;
 const CA_ELIG_ROOT = 2;
 
 var ca_inited: u64;
-var ca_a: u64;           // 0xaacc00.. (32 allocated)
+var ca_a: u64;           // 0xaacc00..: bufaddr(ca_ab)
+var ca_ab: [u8; 32];
 var ca_b: u64;           // preimage buffer: bufaddr(ca_bb)
 var ca_bb: [u8; 1280];
 var ca_h: u64;           // 32-byte hash scratch
 var ca_x: u64;           // scratch words ca_x + 32k, k < 8
-var ca_ev: u64;          // event data (4096)
-var ca_code: u64;        // the one-byte account code [0xef]
-var ca_t_upd: u64;       // ConfigurableAccountConfigUpdated topic
-var ca_t_upg: u64;       // AccountUpgraded topic
+var ca_ev: u64;          // event data: bufaddr(ca_evb)
+var ca_evb: [u8; 4096];
+var ca_code: u64;        // the one-byte account code [0xef]: bufaddr(ca_codeb)
+var ca_codeb: [u8; 32];
+var ca_t_upd: u64;       // ConfigurableAccountConfigUpdated topic: bufaddr(ca_tub)
+var ca_tub: [u8; 32];
+var ca_t_upg: u64;       // AccountUpgraded topic: bufaddr(ca_tgb)
+var ca_tgb: [u8; 32];
+var ca_tpb: [u8; 96];    // an event's topics (np_pb(0) is one 32-byte word)
 var ca_n: u64;           // owner count of the last ca_arr
 var ca_slot: u64;        // account slot of the last ca_acct
 var ca_dom_acct: [u8; 34] = "tempo:configurable-account:account";
@@ -66,18 +72,22 @@ var ca_top8: [u64; 8];
     }
     ca_inited = 1;
     np_init();
-    ca_a = np_c20(0xaacc0000);
+    hd_copy(bufaddr(ca_ab), np_c20(0xaacc0000), 32);
+    ca_a = bufaddr(ca_ab);
     ca_b = bufaddr(ca_bb);
     ca_h = nd_alloc(32);
     ca_x = nd_alloc(32 * 8);
-    ca_ev = nd_alloc(4096);
-    ca_sarr = nd_alloc(32 + 64 * CA_MAX_OWNERS);
-    ca_rh = nd_alloc(32);
-    let cc = nd_alloc(32);
-    store8(cc, 0xef);
-    ca_code = cc;
-    ca_t_upd = np_c32(0x30a5bc758053b4e2, 0xcab86cf2eb8332ad, 0x2abe9f2a115bf06d, 0xd8144b7ef20c70f8);
-    ca_t_upg = np_c32(0xed7c30ef4cf895f1, 0x6a2829f39ee208ac, 0xe82cce15126bdf07, 0x160e27c5bc434007);
+    ca_ev = bufaddr(ca_evb);
+    ca_sarr = bufaddr(ca_sab);
+    ca_sacct = bufaddr(ca_sactb);
+    ca_ssalt = bufaddr(ca_saltb);
+    ca_rh = bufaddr(ca_rhb);
+    store8(bufaddr(ca_codeb), 0xef);
+    ca_code = bufaddr(ca_codeb);
+    hd_copy(bufaddr(ca_tub), np_c32(0x30a5bc758053b4e2, 0xcab86cf2eb8332ad, 0x2abe9f2a115bf06d, 0xd8144b7ef20c70f8), 32);
+    ca_t_upd = bufaddr(ca_tub);
+    hd_copy(bufaddr(ca_tgb), np_c32(0xed7c30ef4cf895f1, 0x6a2829f39ee208ac, 0xe82cce15126bdf07, 0x160e27c5bc434007), 32);
+    ca_t_upg = bufaddr(ca_tgb);
     return 0;
 }
 
@@ -344,7 +354,7 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
 
 // AccountInfo::is_empty: nonce 0, balance 0, no code (code the witness
 // left out is code).
-fn ca_empty(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn ca_empty(i: u64) -> u64 {
     return sx_nonce[i] == 0 && w_is_zero(acct_balance(i)) && acct_code_len(i) == 0 && tp_cmiss[i] == 0;
 }
 
@@ -523,7 +533,7 @@ fn ca_update(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     // ConfigurableAccountConfigUpdated(account indexed, salt, version, threshold, owners)
-    let tp = np_pb(0);
+    let tp = bufaddr(ca_tpb);
     hd_copy(tp, ca_t_upd, 32);
     hd_zero(tp + 32, 12);
     hd_copy(tp + 44, caller20, 20);
@@ -617,7 +627,7 @@ fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     // AccountUpgraded(account indexed, commitment indexed, salt, threshold, owners)
-    let tp = np_pb(0);
+    let tp = bufaddr(ca_tpb);
     hd_copy(tp, ca_t_upg, 32);
     hd_zero(tp + 32, 12);
     hd_copy(tp + 44, caller20, 20);
@@ -664,47 +674,52 @@ fn np_ca(caller20: u64, inp: u64, n: u64) -> u64 {
 
 // ---- configurable-account signatures (crates/evm/src/handler/configurable_account) ----
 
-var ca_sarr: u64;        // owner array (ABI layout) of the last ca_sig_load
+var ca_sarr: u64;        // owner array (ABI layout) of the last ca_sig_load: bufaddr(ca_sab)
+var ca_sab: [u8; 3104];  // 32 + 64 * CA_MAX_OWNERS
 var ca_sn: u64;
 var ca_sthr: u64;
 var ca_sver: u64;
-var ca_ssalt: u64;
-var ca_sacct: u64;
+var ca_ssalt: u64;       // bufaddr(ca_saltb): the config's salt
+var ca_saltb: [u8; 32];
+var ca_sacct: u64;       // bufaddr(ca_sactb): the signature's account
+var ca_sactb: [u8; 20];
 
 // The decoded S_CA_SIG slot c: its config's owners into ca_sarr (the
-// layout ca_arr reads from calldata), ca_s* set.
-fn ca_sig_load(c: u64) -> u64 {
+// layout ca_arr reads from calldata), ca_s* set (the account and salt
+// copied out of the pool).
+@total fn ca_sig_load(c: u64) -> u64 {
     ca_init();
     let cfg = fld(c, 1);
     let owners = fld(cfg, 3);
-    let n = pl[owners];
-    ca_sacct = po[fld(c, 0)];
-    ca_ssalt = po[fld(cfg, 0)];
-    ca_sver = pv[fld(cfg, 1)];
-    ca_sthr = pv[fld(cfg, 2)];
+    let n = pool_l(owners);
+    hd_copy(bufaddr(ca_sactb), pool_span(fld(c, 0), 20), 20);
+    hd_copy(bufaddr(ca_saltb), pool_span(fld(cfg, 0), 32), 32);
+    ca_sver = pool_v(fld(cfg, 1));
+    ca_sthr = pool_v(fld(cfg, 2));
     ca_sn = n;
-    np_u64_32(ca_sarr, n);
+    let sa = bufaddr(ca_sab);
+    np_u64_32(sa, n);
     let k = 0;
     while k < n && k < CA_MAX_OWNERS fuel 64 {
-        let o = pv[owners] + k;
-        let e = ca_sarr + 32 + 64 * k;
+        let o = wadd(pool_v(owners), k);
+        let e = ca_ent(sa + 32, CA_MAX_OWNERS, k);
         hd_zero(e, 12);
-        hd_copy(e + 12, po[fld(o, 0)], 20);
-        np_u64_32(e + 32, pv[fld(o, 1)]);
+        hd_copy(e + 12, pool_span(fld(o, 0), 20), 20);
+        np_u64_32(e + 32, pool_v(fld(o, 1)));
         k = k + 1;
     }
-    return ca_sarr;
+    return sa;
 }
 
 // Calldata gas of n bytes at p (tokens_in_calldata * STANDARD_TOKEN_COST).
-fn ca_tokens_gas(p: u64, n: u64) -> u64 {
+@total @span(p, n) @pre(n <= ENC_CAP) fn ca_tokens_gas(p: u64, n: u64) -> u64 {
     let g = 0;
     let i = 0;
-    while i < n fuel 16777216 {
+    while i < n fuel ENC_CAP {
         if load8(p + i) == 0 {
-            g = g + 4;
+            g = wadd(g, 4);                     // g <= 16 * i: no wrap
         } else {
-            g = g + 16;
+            g = wadd(g, 16);
         }
         i = i + 1;
     }
@@ -715,30 +730,55 @@ fn ca_tokens_gas(p: u64, n: u64) -> u64 {
 // 3000, P256 8000, WebAuthn 8000 + its webauthn_data's calldata gas), the
 // calldata gas of rlp(account) || rlp(config), and the hashes of the
 // commitment and the approval digest preimages.
-fn ca_sig_vgas(c: u64) -> u64 {
+@total fn ca_sig_vgas(c: u64) -> u64 {
     ca_sig_load(c);
     let sigs = fld(c, 2);
+    let ns = pool_l(sigs);
     let g = 0;
     let k = 0;
-    while k < pl[sigs] fuel 8 {
-        let s = pv[sigs] + k;
-        let a = po[s];
-        let n = pl[s];
-        if n == 65 {
-            g = g + 3000;
-        } else if load8(a) == SG_P256 {
-            g = g + 8000;
-        } else {
-            g = g + 8000 + ca_tokens_gas(a + 1, n - 129);
-        }
+    while k < ns && k < 8 fuel 8 {
+        let s = wadd(pool_v(sigs), k);
+        let n = pool_l(s);
+        g = wadd(g, ca_appr_gas(pool_span(s, n), n));   // 8 approvals of at most 8000 + 16 * 2048
         k = k + 1;
     }
     enc_init();
     enc_field(DEC_DEP, fld(c, 0));
     enc_field(DEC_DEP, fld(c, 1));
-    g = g + ca_tokens_gas(wb, wp);
-    g = g + ca_kgas(75 + 21 * ca_sn) + ca_kgas(96);
-    return g;
+    let l = wp;
+    if l > ENC_CAP {
+        rt_fatal(99);                           // unreachable: wp <= ENC_CAP
+        return 0;
+    }
+    g = wadd(g, ca_tokens_gas(enc_at(0, l), l));
+    let sn = ca_sn;
+    if sn > CA_MAX_OWNERS {
+        rt_fatal(99);                           // unreachable: ca_validate allows 48
+        return 0;
+    }
+    return wadd(wadd(g, ca_kgas(75 + 21 * sn)), ca_kgas(96));
+}
+
+// One approval's verification gas (n bytes at a, shape checked by
+// sig_check: 65 bytes secp256k1, P256 130, WebAuthn 129..=2049).
+@total @span(a, n) fn ca_appr_gas(a: u64, n: u64) -> u64 {
+    if n == 65 {
+        return 3000;
+    }
+    if n < 129 || load8(a) == SG_P256 {
+        return 8000;                            // (n < 129: never a WebAuthn shape)
+    }
+    return wadd(8000, ca_tg_at(a + 1, n - 1, n - 129));
+}
+
+// ca_tokens_gas over the first l of the m bytes at q.
+// (l <= 2048: sig_check bounds WebAuthn at 2049 bytes.)
+@total @span(q, m) fn ca_tg_at(q: u64, m: u64, l: u64) -> u64 {
+    let k = l;
+    if k > m || k > 2048 {
+        return 0;                               // redundant: the caller passes l <= m, and l <= 2048
+    }
+    return ca_tokens_gas(q, k);
 }
 
 // validate_configurable_roles for the outer role of a 0x76 tx signed by
@@ -751,10 +791,16 @@ fn ca_sig_vgas(c: u64) -> u64 {
 // for it: creation_paid), or TP_MAX when the tx is invalid. Sets ca_reg
 // when register_commitments will register it.
 var ca_reg: u64;
-var ca_rh: u64;          // 32: the witness's commitment
+var ca_rh: u64;          // 32: the witness's commitment (bufaddr(ca_rhb))
+var ca_rhb: [u8; 32];
+var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 
-fn ca_role_gas(c: u64, si: u64, creation_paid: u64) -> u64 {
+@total fn ca_role_gas(c: u64, si: u64, creation_paid: u64) -> u64 {
     ca_reg = 0;
+    if si >= SX_MAXA {
+        rt_fatal(99);                           // unreachable: account slots are below SX_MAXA
+        return TP_MAX;
+    }
     let arr = ca_sig_load(c);
     if tp_valid_native_account(acct_addr(si), gas_tempo) == 0 {
         return TP_MAX;                         // InvalidAccount
@@ -771,10 +817,15 @@ fn ca_role_gas(c: u64, si: u64, creation_paid: u64) -> u64 {
         return 0;
     }
     ca_reg = 1;
-    let g = ca_kgas(34 + 32 + 2 + 21 * ca_sn);
-    g = g + gp(GP_NEW_ACCOUNT) + 375 + 375 * 2 + 8 * (160 + 64 * ca_sn);
+    let sn = ca_sn;
+    if sn > CA_MAX_OWNERS {
+        rt_fatal(99);                           // unreachable: ca_validate allows 48
+        return TP_MAX;
+    }
+    let g = ca_kgas(34 + 32 + 2 + 21 * sn);
+    g = wadd(g, wadd(gp(GP_NEW_ACCOUNT), 375 + 375 * 2 + 8 * (160 + 64 * sn)));
     if ca_empty(si) && creation_paid == 0 {
-        g = g + gp(GP_NEW_ACCOUNT);
+        g = wadd(g, gp(GP_NEW_ACCOUNT));
     }
     return g;
 }
@@ -783,23 +834,45 @@ fn ca_role_gas(c: u64, si: u64, creation_paid: u64) -> u64 {
 // (slot si) at its initial config: the commitment ca_role_gas hashed and
 // the [0xef] code (both journaled), and ConfigurableAccountConfigUpdated
 // with version zero. Unmetered: the tx paid for it in intrinsic gas.
-fn ca_register(c: u64, si: u64) -> u64 {
-    let arr = ca_sig_load(c);
-    sx_set_code(si, ca_code, 1);
+@total fn ca_register(c: u64, si: u64) -> u64 {
+    if si >= SX_MAXA {
+        rt_fatal(99);                           // unreachable: account slots are below SX_MAXA
+        return 0;
+    }
+    ca_sig_load(c);
+    let sn = ca_sn;
+    if sn > CA_MAX_OWNERS {
+        rt_fatal(99);                           // unreachable: ca_validate allows 48
+        return 0;
+    }
+    sx_set_code(si, bufaddr(ca_codeb), 1);
     sx_make_live(si);
-    tp_cc_set(si, ca_rh);
-    let tp = np_pb(0);
-    hd_copy(tp, ca_t_upd, 32);
+    tp_cc_set(si, bufaddr(ca_rhb));
+    let tp = bufaddr(ca_tpb);
+    hd_copy(tp, bufaddr(ca_tub), 32);
     hd_zero(tp + 32, 12);
-    hd_copy(tp + 44, ca_sacct, 20);
-    let dd = ca_ev;
-    hd_copy(dd, ca_ssalt, 32);
+    hd_copy(tp + 44, bufaddr(ca_sactb), 20);
+    let dd = bufaddr(ca_evb);
+    hd_copy(dd, bufaddr(ca_saltb), 32);
     np_u64_32(dd + 32, 0);
     np_u64_32(dd + 64, ca_sthr);
     np_u64_32(dd + 96, 128);
-    let dl = 128 + ca_put_owners(dd + 128, dd + 160, arr + 32, ca_sn);
-    hd_lg_add(ca_a, 2, tp, dd, dl);
+    ca_put_owners(dd + 128, dd + 160, bufaddr(ca_sab) + 32, sn);
+    let dl = 128 + 32 + 64 * sn;             // ca_put_owners' length
+    hd_lg_add(bufaddr(ca_ab), 2, tp, dd, dl);
     return 0;
+}
+
+// register_commitments for the configurable signature c's account (slot
+// si): the witness's commitment into ca_rh (ca_commit_ok), then
+// ca_register.
+@total fn ca_register_commit(c: u64, si: u64) -> u64 {
+    if si >= SX_MAXA {
+        rt_fatal(99);                           // unreachable: account slots are below SX_MAXA
+        return 0;
+    }
+    ca_commit_ok(ca_sig_load(c), tp_cc_ptr(si));
+    return ca_register(c, si);
 }
 
 
@@ -809,21 +882,30 @@ fn ca_register(c: u64, si: u64) -> u64 {
 // the stored commitment cc (32 bytes): 1 when the witness is the stored
 // config or, unregistered, the version-zero config deriving the named
 // account. Leaves the witness's commitment in ca_rh.
-fn ca_commit_ok(arr: u64, cc: u64) -> u64 {
-    let len = ca_cfg_pre(ca_ssalt, ca_sver, ca_sthr, arr + 32, ca_sn);
-    keccak256(ca_b, len, ca_rh);
-    if hd_iszero(ca_rh, 32) {
+// (arr: ca_sig_load's result, the owner array at bufaddr(ca_sab).)
+@total @span(cc, 32) fn ca_commit_ok(arr: u64, cc: u64) -> u64 {
+    let n = ca_sn;
+    if n > CA_MAX_OWNERS {
+        rt_fatal(99);                           // unreachable: ca_validate allows 48
+        return 0;
+    }
+    let el = bufaddr(ca_sab) + 32;
+    let rh = bufaddr(ca_rhb);
+    let len = ca_cfg_pre(bufaddr(ca_saltb), ca_sver, ca_sthr, el, n);
+    keccak256(bufaddr(ca_bb), len, rh);
+    if hd_iszero(rh, 32) {
         return 0;
     }
     if hd_iszero(cc, 32) == 0 {
-        return hd_eq(cc, ca_rh, 32);
+        return hd_eq(cc, rh, 32);
     }
     if ca_sver != 0 {
         return 0;
     }
-    len = ca_acct_pre(ca_ssalt, ca_sthr, arr + 32, ca_sn);
-    keccak256(ca_b, len, ca_h);
-    return hd_eq(ca_h + 12, ca_sacct, 20);
+    len = ca_acct_pre(bufaddr(ca_saltb), ca_sthr, el, n);
+    let h = bufaddr(ca_hb);
+    keccak256(bufaddr(ca_bb), len, h);
+    return hd_eq(h + 12, bufaddr(ca_sactb), 20);
 }
 
 // valid_account_code(code_hash, commitment) of slot i (pc_kc.tl, which
@@ -839,7 +921,16 @@ fn ca_commit_ok(arr: u64, cc: u64) -> u64 {
 // derivation's when unregistered), then np_flag = 0 when the witness does
 // not name this registered (or derivable) account, else its owner quorum
 // over hash32 (InvalidSignature() when it fails) and np_flag = 1.
-fn np_ca_vsig(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
+// np_ca_vsig over the len-byte signature at the start of the m bytes at q.
+@total @span(acct20, 20, hash32, 32, q, m) fn np_ca_vsig_at(acct20: u64, hash32: u64, q: u64, m: u64, len: u64) -> u64 {
+    let l = len;
+    if l > m {
+        return np_rev_empty();                  // redundant: the caller checked len <= m
+    }
+    return np_ca_vsig(acct20, hash32, q, l);
+}
+
+@total @span(acct20, 20, hash32, 32, sig, len) fn np_ca_vsig(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
     ca_init();
     if sig_parse(DEC_DEP, sig, len, SIGM_TEMPO) != 0 || sg_prim != SG_CONFIG || sg_user != 0 {
         return np_rev(0x257aa23b);              // InvalidFormat()
@@ -850,7 +941,7 @@ fn np_ca_vsig(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
 // verify_configurable_signature(acct20, hash32, c) for the decoded
 // S_CA_SIG slot c (np_ca_vsig past the format check); on np_flag = 1 the
 // account's commitment is at tp_cc_ptr(ca_slot).
-fn np_ca_vsig_c(acct20: u64, hash32: u64, c: u64) -> u64 {
+@total @span(acct20, 20, hash32, 32) fn np_ca_vsig_c(acct20: u64, hash32: u64, c: u64) -> u64 {
     let r = ca_acct(acct20);
     if r != NP_OK {
         return r;
@@ -858,8 +949,12 @@ fn np_ca_vsig_c(acct20: u64, hash32: u64, c: u64) -> u64 {
     let si = ca_slot;
     let g = ca_sig_vgas(c);
     let arr = ca_sig_load(c);
+    let sn = ca_sn;
+    if sn > CA_MAX_OWNERS {
+        return np_uns(161);                     // unreachable: ca_validate allows 48
+    }
     if hd_iszero(tp_cc_ptr(si), 32) {
-        g = g + ca_kgas(34 + 32 + 2 + 21 * ca_sn);
+        g = wadd(g, ca_kgas(34 + 32 + 2 + 21 * sn));
     }
     r = np_use(g);
     if r != NP_OK {
@@ -868,7 +963,7 @@ fn np_ca_vsig_c(acct20: u64, hash32: u64, c: u64) -> u64 {
     np_flag = 0;
     let aw = ca_w(4);
     w_from_be(aw, acct20, 0, 20);
-    if hd_eq(ca_sacct, acct20, 20) == 0 || tp_valid_native_account(aw, gas_tempo) == 0 || ca_code_ok(si) == 0 || ca_commit_ok(arr, tp_cc_ptr(si)) == 0 {
+    if hd_eq(bufaddr(ca_sactb), acct20, 20) == 0 || tp_valid_native_account(aw, gas_tempo) == 0 || ca_code_ok(si) == 0 || ca_commit_ok(arr, tp_cc_ptr(si)) == 0 {
         return NP_OK;
     }
     let e = ca_verify(DEC_DEP, c, hash32);
@@ -923,7 +1018,7 @@ fn ca_shim(account20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        r = np_ca_vsig(account20, np_arg(inp, 0), inp + so, sl);
+        r = np_ca_vsig_at(account20, np_arg(inp, 0), inp + so, n - so, sl);
         if r != NP_OK {
             return r;
         }
