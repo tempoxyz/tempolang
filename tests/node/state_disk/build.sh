@@ -51,6 +51,7 @@ fn pp_st_attach(block: u64, out32: u64) -> u64 { if pp_fk_blk != block + 1 { ret
 fn pp_st_drop(block: u64) -> u64 { if pp_fk_blk == block + 1 { pp_fk_blk = 0; } return 0; }
 fn d_pipe_kill() -> u64 { return 0; }
 fn d_pipe_stat() -> u64 { return 0; }
+fn d_seen_note(k32: u64) -> u64 { return 0; }
 @legacy;
 PPEOF
 EXTRA="$S/node/store_load.tl $TMPD/kept0.tl $TMPD/pp_fake.tl"
@@ -63,12 +64,15 @@ if [ "$MODE" = disk3 ]; then
   # interface (node/state_disk3_pipe.tl: TL_PIPE=1 with TL_D3_R3=1 defers
   # roots to r3's workers, else it refuses and the driver roots at once),
   # its counters a "P deferred refused attached kept settled dropped
-  # waited" line
+  # waited" line; the workload's seen slot of each fresh hash noted as the
+  # handler notes its own (node/handler.tl hd_seen_note, into the
+  # hd_snk node/state_disk3_pfstub.tl declares; d3h_noted reads it)
   cat > "$TMPD/d3_shim.tl" <<'EOF'
 @span(out, 32) fn eng_root(out: u64) -> u64 { return d3_store_root(out); }
 fn eng_kept_fast() -> u64 { if d3s_stat(0) == 1 { d3s_report(); } return d3_kept_fins(); }
 fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 var sf_canary: u64;
+fn d_seen_note(k32: u64) -> u64 { let i = 0; while i < 32 fuel 32 { store8(bufaddr(hd_snk) + 32 * (load64(k32 + 24) & 65535) + i, load8(k32 + i)); i = i + 1; } return 0; }
 fn sf_stats_applied() -> u64 { return 0; }
 fn sf_stats_records() -> u64 { return 0; }
 fn state_root_full(out32: u64) -> u64 { return IF_UNAVAILABLE; }
@@ -105,6 +109,7 @@ if [ "$MODE" = disk2 ]; then
   # node/handler.tl's scratch, whose key node/state_disk2_hot.tl's seen
   # test reads (0 here: no handler, so no key)
   echo 'var hd_b: u64;' >> "$TMPD/eng_root_v2.tl"
+  echo 'fn d_seen_note(k32: u64) -> u64 { return 0; }' >> "$TMPD/eng_root_v2.tl"
   # the pipeline phase: the sealer killed once (the node roots the waiting
   # layer itself and forks another), and the pipeline's counters as a line
   # "P <deferred> <sealer roots> <roots made here> <attached early> <dropped>

@@ -450,6 +450,9 @@ fn d_nonce_op(step: u64) -> u64 {
     store64(h + 16, d_rand());
     store64(h + 24, d_rand());
     d_nslot(h, 1, b + 160);
+    // noted as a seen slot, as selection and the handler's mark note theirs
+    // (node/handler.tl hd_seen_note; the build's d_seen_note)
+    d_seen_note(b + 160);
     state_sload(n, b + 160, b + 192);
     d_fold(b + 192, 32);
     // ring[p] and the seen slot of the hash it held

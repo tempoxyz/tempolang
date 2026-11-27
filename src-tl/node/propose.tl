@@ -1583,7 +1583,7 @@ fn pr_key_ok(s: u64) -> u64 {
 // 1 when expiring entry s's replay hash is marked seen at the parent
 // (NonceManager expiring_nonce_seen[hash] after the block's timestamp).
 fn pr_seen(s: u64) -> u64 {
-    hd_map(pr_k, pr_xh + s * 32, 32, HD_SEEN);
+    hd_seen_map(pr_k, pr_xh + s * 32);
     if state_sload(hd_a_nonce, pr_k, pr_v) != IF_OK {
         return 0;
     }

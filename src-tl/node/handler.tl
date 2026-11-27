@@ -403,6 +403,27 @@ var hd_mc_miss: u64;
     return 0;
 }
 
+// The seen slot keys hashed, noted: NonceManager's expiring_nonce_seen[h]
+// slot keccak256(h || pad32(HD_SEEN)) of each replay hash h selection
+// (node/propose.tl pr_seen) and the fast lane's mark (node/handler_ft.tl
+// hd_ftn_seen_slot) read, one 32-byte entry of 65,536 by its bytes 24..26
+// (a little-endian u16), a later key overwriting. Only such keys go in, so
+// STATE_FILES=disk3's miss answer (node/state_disk3_hot.tl d3h_noted) takes
+// a slot equal to its entry as some seen[h]: absent from the resident seen
+// set, zero. Other builds only write it.
+var hd_snk: [u8; 2097152];
+
+@span(k32, 32) fn hd_seen_note(k32: u64) -> u64 {
+    hd_copy(mem_sl(bufaddr(hd_snk), 2097152, 32 * (load64(k32 + 24) & 65535), 32), k32, 32);
+    return 0;
+}
+
+// out32 = seen[h32]'s slot (keccak256(h32 || pad32(HD_SEEN))), noted.
+@span(out32, 32, h32, 32) fn hd_seen_map(out32: u64, h32: u64) -> u64 {
+    hd_map(out32, h32, 32, HD_SEEN);
+    return hd_seen_note(out32);
+}
+
 // out32 = keccak256(pad32(key[0..klen]) || base32): nested mapping slot.
 @span(out32, 32, key, klen, base32, 32) @pre(klen <= 32) @total fn hd_map2(out32: u64, key: u64, klen: u64, base32: u64) -> u64 {
     let b = hd_bp();

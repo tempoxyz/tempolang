@@ -512,14 +512,14 @@ var hd_ftk_nmk: u64;           // stats: records made
 
 // The slot of expiring_nonce_seen[k32] (32 bytes) into out32:
 // keccak256(k32 || pad32(HD_SEEN)), as hd_map derives it, without its memo
-// (a replay hash is new every time).
+// (a replay hash is new every time), noted (node/handler.tl hd_seen_note).
 @span(out32, 32, k32, 32, b, 64) fn hd_ftn_seen_slot(out32: u64, k32: u64, b: u64) -> u64 {
     hd_copy(b, k32, 32);
     hd_u64_32(b + 32, HD_SEEN);
     if hd_ftk_seen(k32, out32) == 0 {
         keccak256(b, 64, out32);
     }
-    return 0;
+    return hd_seen_note(out32);   // node/handler.tl
 }
 
 // check_and_mark_expiring_nonce(hash hh, valid_before vb) at block time

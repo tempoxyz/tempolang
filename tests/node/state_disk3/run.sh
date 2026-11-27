@@ -435,7 +435,11 @@ done
 # a 1 MiB budget so committed ring and seen entries leave the table and
 # their misses come back from the tables (synced before every eviction):
 # alike, every answer equal to the store's (TL_D3H_CHECK=1, exit 75 on a
-# difference), and both ring and seen answers given
+# difference), and ring, seen and new-hash answers given (each mark's
+# fresh hash's seen slot noted, as selection and the handler note theirs:
+# node/handler.tl hd_seen_note, d3h_noted answers it absent). Canary: with
+# TL_D3H_CHECK=2 every slot the tables do not name counts as noted (ring
+# slots, the pointer answered zero), which the check must catch (exit 75).
 cp "$W/d1.bin" "$W/d2.bin"
 python3 -I tests/node/state_disk3/nonce_dump.py "$W/d2.bin" 400 3
 "$W/dt" import "$W/h.kv" "$W/d2.bin" < "$W/g.lines" > /dev/null
@@ -462,9 +466,11 @@ for s in 1 3 5; do
   as=$(echo "$nl" | sed -n 's/.* answers ring\/seen\/absent \([0-9]*\) \([0-9]*\) .*/\2/p')
   fr=$(echo "$nl" | sed -n 's/.* fed ring\/seen\/refused\/bufs \([0-9]*\) \([0-9]*\) .*/\1/p')
   fs=$(echo "$nl" | sed -n 's/.* fed ring\/seen\/refused\/bufs \([0-9]*\) \([0-9]*\) .*/\2/p')
+  an=$(echo "$nl" | sed -n 's/.* new \([0-9]*\).*/\1/p')
   if [ "$fd" = 0 ]; then want="${ar:-0} -ge 1 -a ${as:-0} -ge 1 -a ${fr:-1} -eq 0"; else want="${fr:-0} -ge 1 -a ${fs:-0} -ge 1"; fi
+  want="$want -a ${an:-0} -ge 1"
   # shellcheck disable=SC2086
-  if [ "$rf/$rh" = 0/0 ] && [ $want ]; then cmp_runs "nonce seed $s (feeder $fd, budget $mib MiB: ring $ar, seen $as answers, $fr, $fs fed)" "$W/f.out" "$W/h.out"
+  if [ "$rf/$rh" = 0/0 ] && [ $want ]; then cmp_runs "nonce seed $s (feeder $fd, budget $mib MiB: ring $ar, seen $as answers, $fr, $fs fed, new-hash $an answers)" "$W/f.out" "$W/h.out"
   else bad "nonce seed $s: exit full=$rf disk3=$rh: $nl"; fi
 done
 # the feeder's canary (TL_D3H_FEED=9: every 7th ring index's hashed key off
@@ -473,6 +479,11 @@ cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
 rh=0
 TL_D3H_WAIT=1 TL_D3H_FEED=9 TL_V3_RT_MIB=32 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
 if [ "$rh" = 75 ]; then ok "nonce feeder canary (a hashed key off by a bit) caught: exit 75"; else bad "nonce feeder canary not caught: exit $rh"; fi
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+TL_V3_RT_MIB=1 TL_D3H_CHECK=2 "$W/s3" "$NS" 1 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 75 ] && grep -q '^state_disk3: nonce answer differs' "$W/h.out"; then ok "nonce canary (every unnamed slot taken as noted) caught: $(grep -m1 '^state_disk3: nonce answer differs' "$W/h.out")"
+else bad "nonce canary not caught: exit $rh"; fi
 # and with destroys of the precompile among the workload's (no chain makes
 # one): a committed one drops the tables (off 12), alike before and after
 for s in 2 4; do

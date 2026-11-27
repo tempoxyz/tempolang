@@ -16,3 +16,8 @@
 @total @span(snd, 20, out, 32) fn v3k_exph(tx: u64, snd: u64, out: u64) -> u64 {
     return 0;
 }
+
+// node/handler.tl's seen slot keys noted, which node/state_disk3_hot.tl
+// d3h_noted reads: none here (no handler; the state drivers note their own,
+// tests/node/state_disk/build.sh).
+var hd_snk: [u8; 2097152];

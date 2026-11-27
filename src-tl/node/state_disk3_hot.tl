@@ -23,7 +23,10 @@
 //   - seen[ring[i]] of the ring slot just answered when the seen table
 //     does not name it: zero (seen[h] is nonzero only while h is in the
 //     ring, and the table names every nonzero one);
-// anything else (2D nonces, a new hash's seen slot) goes to the store.
+//   - seen[h] of a new hash h, a slot the seen table does not name that
+//     the handler noted as a seen slot (node/handler.tl hd_seen_note, the
+//     slots selection and the expiring-nonce mark hash): zero, likewise;
+// anything else (2D nonces) goes to the store.
 // The table's version chains, overlays and journal hold every pending
 // write of those slots as they hold any slot's; the answer becomes the
 // entry's committed value as any fill does.
@@ -69,6 +72,7 @@ var d3h_sv: u64;                    // 1: d3h_sraw is seen[the ring slot just an
 var d3h_hr: u64;                    // answers: ring, seen, absent seen; to the store
 var d3h_hs: u64;
 var d3h_ha: u64;
+var d3h_hn: u64;                    // of them: a new hash's, noted (d3h_noted)
 var d3h_fall: u64;
 var d3h_ms: u64;
 var d3h_syncs: u64;
@@ -85,7 +89,7 @@ var d3h_w: [u8; 32];
 var d3h_v: [u8; 32];
 var d3h_hkv: u64;                   // 1: d3h_hk is keccak of d3h_raw2, the slot d3h_answer was last asked
 var d3h_raw2: [u8; 32];
-var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer read from the store too; a difference halts (75)
+var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer read from the store too; a difference halts (75); 2 also the canary (d3h_noted)
 var d3h_cmp: [u8; 32];
 var d3h_m7: [u8; 48] = "state_disk3: nonce answer differs, path ";
 
@@ -488,7 +492,7 @@ fn d3h_open() -> u64 {
 // out32 when the tables answer it, else 0 (the store's).
 @span(addr20, 20, slot32, 32, out32, 32) fn d3h_answer(addr20: u64, slot32: u64, out32: u64) -> u64 {
     let r = d3h_answer1(addr20, slot32, out32);
-    if r != 0 && d3h_check == 1 {
+    if r != 0 && d3h_check != 0 {
         let v = bufaddr(d3h_cmp);
         v3t_z32(v, 32, 0);
         v2_slot(addr20, slot32, v);
@@ -508,6 +512,21 @@ fn d3h_open() -> u64 {
         return 0;
     }
     return 1;
+}
+
+// 1 when slot32 is the seen slot the handler noted at its entry
+// (node/handler.tl hd_seen_note; zero entries never match), else 0. The
+// canary (TL_D3H_CHECK=2, tests/node/state_disk3) takes every slot as
+// noted, which the check must catch.
+@span(slot32, 32) fn d3h_noted(slot32: u64) -> u64 {
+    if d3h_check == 2 {
+        return 1;
+    }
+    if v3t_zero(slot32) == 1 {
+        return 0;
+    }
+    let k = mpt_sl(bufaddr(hd_snk), 2097152, 32 * (load64(slot32 + 24) & 65535), 32);
+    return v3t_eq32(slot32, 32, 0, k, 32, 0);
 }
 
 // d3h_answer's: 0 not answered, else the path (1 seen, 2 absent seen, 3 ring).
@@ -533,6 +552,12 @@ fn d3h_open() -> u64 {
     if d3h_sv == 1 && v3t_eq32(slot32, 32, 0, bufaddr(d3h_sraw), 32, 0) == 1 {
         v3t_z32(out32, 32, 0);
         d3h_ha = wadd(d3h_ha, 1);
+        return 2;
+    }
+    if d3h_noted(slot32) == 1 {
+        v3t_z32(out32, 32, 0);
+        d3h_ha = wadd(d3h_ha, 1);
+        d3h_hn = wadd(d3h_hn, 1);
         return 2;
     }
     let i = d3h_ring_at(slot32);
@@ -1054,7 +1079,7 @@ fn d3hf_step() -> u64 {
 // Counters: 0 the state (0 not built, 1 held, 2 not held, 3 building),
 // 1 ring answers, 2 seen answers, 3 absent-seen answers, 4 misses sent to
 // the store, 5 syncs, 6 and 7 ring and seen entries the feeder's windows
-// made resident.
+// made resident, 8 absent-seen answers of noted new hashes.
 @total fn d3h_stat(i: u64) -> u64 {
     if i == 0 {
         return d3h_st;
@@ -1077,6 +1102,9 @@ fn d3hf_step() -> u64 {
     if i == 7 {
         return d3hf_ns;
     }
+    if i == 8 {
+        return d3h_hn;
+    }
     return d3h_syncs;
 }
 
@@ -1088,6 +1116,7 @@ var d3h_m4: [u8; 32] = " answers ring/seen/absent ";
 var d3h_m5: [u8; 16] = " to store ";
 var d3h_m6: [u8; 16] = " off ";
 var d3h_m8: [u8; 32] = " fed ring/seen/refused/bufs ";
+var d3h_m9: [u8; 16] = " new ";
 
 @total @span(p, n) fn d3h_puts(p: u64, n: u64) -> u64 {
     let i = 0;
@@ -1104,7 +1133,7 @@ var d3h_m8: [u8; 32] = " fed ring/seen/refused/bufs ";
 
 // "state_disk3: nonce ring <n> seen <s> ms <ms> syncs <k> answers
 // ring/seen/absent <r> <s> <a> to store <f> fed ring/seen/refused/bufs
-// <r> <s> <x> <b>[ off <why>]"
+// <r> <s> <x> <b> new <a of them noted>[ off <why>]"
 fn d3h_log(n: u64) -> u64 {
     d3h_puts(bufaddr(d3h_m0), 48);
     put_num(n);
@@ -1130,6 +1159,8 @@ fn d3h_log(n: u64) -> u64 {
     put_num(d3hf_nx);
     put(32);
     put_num(d3hf_nb);
+    d3h_puts(bufaddr(d3h_m9), 16);
+    put_num(d3h_hn);
     if d3h_st == 2 {
         d3h_puts(bufaddr(d3h_m6), 16);
         put_num(d3h_why);

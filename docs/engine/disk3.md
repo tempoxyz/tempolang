@@ -568,6 +568,18 @@ ring, 40 blocks of 2,000 marks, N=3 interleaved, populate on in both): execution
 per mark; ring and seen misses answered on the hot path 80,000 -> 6,000 (the first blocks, before the
 first window), 79,024 of each inserted between blocks.
 
+**A new hash's seen slot** (2026-11-27): every expiring-nonce transaction reads seen[R] of its new
+replay hash R, always zero, which the tables do not name, so it went to the store (~9 us a read on the
+bench box: selection's read, and the mark's where selection's fill is not there). The handler notes each seen slot key it hashes
+(node/handler.tl `hd_seen_note`: selection's `pr_seen` through `hd_seen_map`, the fast lane's
+`hd_ftn_seen_slot`, batched hashes included) in a direct-mapped table of 65,536 32-byte entries (one
+store a key in every build); after a seen-table miss `d3h_noted` takes a slot equal to its entry as some
+seen[h] and answers it zero (path 2, the log line's `new` count): the table names every nonzero seen
+slot, the invariant the ring slot's absent seen answer already rests on. The generic mark (HD_FT=0,
+node/pc_lg_nonce.tl) notes nothing and reads the store as before. The state driver notes its fresh
+hashes the same way; tests/node/state_disk3/run.sh needs new-hash answers in the nonce runs (every one
+checked against the store) and catches the canary TL_D3H_CHECK=2 (every unnamed slot taken as noted).
+
 ## 10. The pipelined store (W3, TL_PIPE=1 with TL_D3_R3=1)
 
 node/state_disk3_pipe.tl (`d3p_`) is node/pipe.tl's store interface on disk3, in every disk3 build (off
