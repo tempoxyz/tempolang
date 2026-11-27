@@ -8,7 +8,7 @@ results.
 
     bash tests/node/pipe_devnet/run.sh                      # main's disk2 validator, built from this tree
     VAL_STATE=full bash tests/node/pipe_devnet/run.sh       # main's full-state validator
-    VAL=<elf|bundle> [VAL_STATE=disk2|full] VAL_ENV="TL_PIPE=1" bash tests/node/pipe_devnet/run.sh
+    VAL=<elf|bundle> [VAL_STATE=disk2|disk3|full] VAL_ENV="TL_PIPE=1" bash tests/node/pipe_devnet/run.sh
     CANARY=1 ...   # also: the verifier must refuse a one-byte-off dump and a changed state root
     CANARY=2 ...   # also: a follower on the one-byte-off dump must not follow
 
@@ -39,6 +39,9 @@ unless set. For example, with agent B's and A's branches built:
     VAL=/tmp/pipe-disk2 bash tests/node/pipe_devnet/run.sh     # same binary, pipeline off
     VAL=/tmp/pipe-full VAL_STATE=full VAL_ENV="TL_PIPE=1" bash tests/node/pipe_devnet/run.sh   # the full-mode fake
     FOL=/tmp/pipe-disk2 FOL_STATE=disk2 FOL_ENV="TL_PIPE=1" ...   # a disk2 follower in step 3
+    # disk3 (node/state_disk3_pipe.tl): the same datadir v2; its roots defer only through r3
+    PIPE_PROPOSE=1 STATE_FILES=disk3 sh scripts/node-devnet/build-validator.sh seed/tlc /tmp/pipe-disk3
+    VAL=/tmp/pipe-disk3 VAL_STATE=disk3 VAL_ENV="TL_PIPE=1 TL_D3_R3=1" bash tests/node/pipe_devnet/run.sh   # PD lines: r3's roots attached
 
 The chain differs between runs (block timestamps are the wall clock), so
 pipelined and non-pipelined runs are compared by what each must satisfy:

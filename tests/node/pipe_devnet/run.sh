@@ -8,8 +8,8 @@
 # (drivers/node_load.tl: EIP-1559 on protocol nonces, and 0x76 on expiring
 # nonces signed as they are fed), builds blocks until the pool is empty.
 # Steps (STEPS, default "1 2 3 4"):
-#  1. lone: the validator under test (VAL, backend VAL_STATE: disk2 opens a
-#     datadir v2 the datadir tool imported, full loads the dump) from
+#  1. lone: the validator under test (VAL, backend VAL_STATE: disk2 and
+#     disk3 open a datadir v2 the datadir tool imported, full loads the dump) from
 #     genesis; every transfer included; its chain (hash, state root,
 #     receipts root, tx count per height) read from its RPC and checked
 #     against its own F lines.
@@ -18,7 +18,7 @@
 #     the same genesis + dump, anchored on the chain's own block 0: every
 #     block executed and its state root, receipts root, gas, bloom and hash
 #     checked ("node: caught up to N <hash N>"); and block 0's state root =
-#     REF's genesis root (= the datadir import's root for disk2).
+#     REF's genesis root (= the datadir import's root for disk2 and disk3).
 #  3. devnet: the validator and a tl follower (FOL, default REF; slot 3's
 #     key, no share: an observer) as two processes over loopback, the
 #     validator fed as in 1: the follower finalizes every height the
@@ -39,8 +39,8 @@
 # env:
 #   VAL        validator under test: an sx_validator ELF or a scripts/harness/pack.sh
 #              bundle (default: built from this tree with STATE_FILES=VAL_STATE)
-#   VAL_STATE  disk2 (default) or full: VAL's backend (a bundle with
-#              bin/DATADIR_V2 is disk2)
+#   VAL_STATE  disk2 (default), disk3 or full: VAL's backend (a bundle with
+#              bin/DATADIR_V2 is disk2: the same datadir for disk3)
 #   VAL_ENV    extra environment for VAL, e.g. "TL_PIPE=1" (default empty)
 #   REF        the STATE_FILES=full validator ELF that verifies (default: built)
 #   FOL, FOL_STATE (full), FOL_ENV   step 3's follower (default REF)
@@ -110,7 +110,7 @@ one "$LOAD" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.
 # and not, so a commit that changes nothing they read reuses the builds
 TREE=$( { git rev-parse HEAD:src-tl HEAD:seed HEAD:scripts/node-devnet HEAD:scripts/harness; git status --porcelain -- src-tl seed scripts/node-devnet scripts/harness
   git diff HEAD -- src-tl seed scripts/node-devnet scripts/harness; } | sha256sum | cut -c1-12)
-build_val() { # build_val <full|disk2> -> path (cached per input tree)
+build_val() { # build_val <full|disk2|disk3> -> path (cached per input tree)
   local o=$CACHE/val-$1-$TREE
   if [ ! -x "$o" ]; then
     echo "pipe_devnet: building the STATE_FILES=$1 validator (scripts/node-devnet/build-validator.sh)" >&2
@@ -136,11 +136,13 @@ if [ -n "${VAL:-}" ]; then
 else
   VAL=$(build_val "$VAL_STATE")
 fi
-case $VAL_STATE in disk2|full) ;; *) die "VAL_STATE is disk2 or full" ;; esac
+case $VAL_STATE in disk2|disk3|full) ;; *) die "VAL_STATE is disk2, disk3 or full" ;; esac
+# disk2 and disk3 open the same datadir v2 (the V2 datadir tool's import)
+v2st() { [ "$1" = disk2 ] || [ "$1" = disk3 ]; }
 REF=${REF:-$(build_val full)}; REF=$(readlink -f "$REF")
 FOL=${FOL:-$REF}; FOL=$(readlink -f "$FOL")
 DT=${DT:-$VAL_DT}
-if echo "$VAL_STATE $FOL_STATE" | grep -q disk2 && [ -z "$DT" ]; then
+if echo "$VAL_STATE $FOL_STATE" | grep -q 'disk[23]' && [ -z "$DT" ]; then
   DT=$CACHE/datadir_v2-$TREE
   [ -x "$DT" ] || V2=1 sh scripts/harness/build-datadir.sh "$DT" >&2
 fi
@@ -162,19 +164,19 @@ cp "$W/dump.bin" "$W/dump_bad.bin"
 python3 -I -c 'import sys; f = open(sys.argv[1], "r+b"); f.seek(40 + 64 * 5 + 63); b = f.read(1); f.seek(-1, 1); f.write(bytes([b[0] ^ 1]))' "$W/dump_bad.bin"
 sh src-tl/node/genesis.sh "$G" - > "$W/g.lines"
 dd_env() { # dd_env <state>: tl-datadir's environment for that backend
-  if [ "$1" = disk2 ]; then echo "TL_DATADIR_V2=1 TL_DATADIR_TOOL=$DT"; else echo "TL_DATADIR_V1=0"; fi
+  if v2st "$1"; then echo "TL_DATADIR_V2=1 TL_DATADIR_TOOL=$DT"; else echo "TL_DATADIR_V1=0"; fi
 }
 # shellcheck disable=SC2046
 tld() { local st=$1; shift; env $(dd_env "$st") bash scripts/harness/tl-datadir "$@"; }
 mk_datadir() { # mk_datadir <state> <dir> <dump>: the datadir, as the benchmark makes it
   rm -rf "$2"
-  [ "$1" = disk2 ] || tld "$1" init --chain "$G" --datadir "$2" > "$2.init" 2>&1
+  v2st "$1" || tld "$1" init --chain "$G" --datadir "$2" > "$2.init" 2>&1
   tld "$1" init-from-binary-dump --chain "$G" --datadir "$2" "$3" > "$2.import" 2>&1 || { cat "$2.import" >&2; die "import into $2 failed"; }
 }
 for st in $(echo "$VAL_STATE $FOL_STATE" | tr ' ' '\n' | sort -u); do
   mk_datadir "$st" "$W/master-$st" "$W/dump.bin"
 done
-IMPORT_ROOT=$(sed -n 's/.* root=0x\([0-9a-f]*\).*/\1/p' "$W/master-disk2.import" 2> /dev/null | head -1 || :)
+IMPORT_ROOT=$(sed -n 's/.* root=0x\([0-9a-f]*\).*/\1/p' "$W/master-disk2.import" "$W/master-disk3.import" 2> /dev/null | head -1 || :)
 # REF's own genesis root over the dump (E line: block 0 built from the alloc + dump)
 { cat "$W/g.lines"; echo "F $W/dump.bin"; } > "$W/ref_gen.in"
 "$REF" "$XPORT" "$NK" - "$G" 0 < "$W/ref_gen.in" > "$W/ref_gen.out" 2> "$W/ref_gen.err" || :
@@ -185,7 +187,7 @@ GEN_ROOT=$(sed -n 's/^node: genesis built, state root \([0-9a-f]*\)$/\1/p' "$W/r
 SF_ROOT=$(sed -n 's/^node: state files root \([0-9a-f]*\) .*/\1/p' "$W/ref_gen.out" | head -1)
 [ -n "$GEN_ROOT" ] && [ -n "$SF_ROOT" ] || { tail -n 3 "$W/ref_gen.out" "$W/ref_gen.err" >&2; die "REF did not load the dump and build the genesis"; }
 if [ -n "$IMPORT_ROOT" ]; then
-  [ "$IMPORT_ROOT" = "$SF_ROOT" ] && ok "disk2 datadir import root = REF's genesis + dump root ($SF_ROOT)" || bad "disk2 import root $IMPORT_ROOT != REF's genesis + dump root $SF_ROOT"
+  [ "$IMPORT_ROOT" = "$SF_ROOT" ] && ok "datadir v2 import root = REF's genesis + dump root ($SF_ROOT)" || bad "datadir v2 import root $IMPORT_ROOT != REF's genesis + dump root $SF_ROOT"
 fi
 # the transfers: ACCOUNTS senders (node_keys, nonce 1 as the genesis funds
 # them), PER protocol transfers each, in nonce order
@@ -211,7 +213,7 @@ start() {
   local n=$1 bin=$2 st=$3 dd=$4 port=$5 sk=$6 share=$7 rpc=$8 e=$9 run sv=
   run=$(tld "$st" run-dir --datadir "$dd")
   node_input "$n" "$st" "$dd" "$rpc"
-  [ "$st" != disk2 ] || sv="TL_SPLITVAL=${TL_SPLITVAL:-1}"
+  ! v2st "$st" || sv="TL_SPLITVAL=${TL_SPLITVAL:-1}"
   # shellcheck disable=SC2086
   setsid env $sv $e "$bin" "$port" "$sk" "$share" "$G" 1000000000 "$run/journal" 2000 0 0 300 0 5 20000 \
     < "$W/$n.in" >> "$W/$n.out" 2>> "$W/$n.err" &
