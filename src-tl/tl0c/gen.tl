@@ -2098,6 +2098,80 @@ var t0_open_at: u64;
     return 0;
 }
 
+// x % d == 0 or x % d != 0 (x in rax) for a constant d (2 < d < 2^63, not
+// a power of two) without the remainder: with d = d0 * 2^k, d0 odd and inv
+// its inverse mod 2^64, d divides x exactly when ror(x * inv, k) <=
+// (2^64 - 1) / d (Granlund and Montgomery, 1994, section 9). At tp is the
+// divisor's token; 1 when == or != and a lone 0 (nothing tighter after it)
+// follow at a level min admits: the compare is emitted (rax = 0 or 1, its
+// flags kept as a comparison's) and tp is past the 0. Else 0, nothing done.
+@total fn t0_div_test(d: u64, min: u64) -> u64 {
+    if min > 3 || d < 3 || d >= 0x8000000000000000 || t0_log2(d) < 64 {
+        return 0;
+    }
+    let t = tp;
+    if t >= MAX_TOK - 3 {
+        fail_at(1, 0);
+    }
+    let cop = tok_val[t + 1];
+    if tok_kind[t + 1] != TK_P || (cop != P_EQEQ && cop != P_NE) {
+        return 0;
+    }
+    tp = t + 2;
+    let sk = t0_simple_rhs(3);
+    let z = r_sym;
+    tp = t;
+    r_sym = d;
+    if sk != 1 || z != 0 {
+        return 0;
+    }
+    let k = 0;
+    let d0 = d;
+    while (d0 & 1) == 0 && k < 63 fuel 64 {
+        d0 = d0 >> 1;
+        k = k + 1;
+    }
+    // Newton: inv = d0 is right mod 2^3, and each step doubles the bits.
+    let inv = d0;
+    let i = 0;
+    while i < 5 fuel 5 {
+        inv = wmul(inv, wsub(2, wmul(d0, inv)));
+        i = i + 1;
+    }
+    if wmul(inv, d0) != 1 {
+        fail_at(1, 0);
+    }
+    let lim = T0_NOB / d;
+    // mov rcx, inv; imul rax, rcx
+    asm_mov_imm(RCX, inv);
+    asm_b2(0x48, 0x0f);
+    asm_b2(0xaf, 0xc1);
+    if k > 0 {
+        // ror rax, k
+        asm_b3(0x48, 0xc1, 0xc8);
+        asm_byte(k);
+    }
+    if lim < 0x80000000 {
+        // cmp rax, imm32
+        asm_b2(0x48, 0x3d);
+        asm_u32(lim);
+    } else {
+        // mov rcx, lim; cmp rax, rcx
+        asm_mov_imm(RCX, lim);
+        asm_b3(0x48, 0x39, 0xc8);
+    }
+    let cc = ASM_CC_BE;
+    if cop == P_NE {
+        cc = ASM_CC_A;
+    }
+    asm_setcc(cc);
+    asm_movzx_eax_al();
+    t0_cc_end = asm_len;
+    t0_cc = cc;
+    tp = t + 3;
+    return 1;
+}
+
 // rax = rax op (the simple operand of kind sk, value v), rax at most lu.
 @total fn t0_gen_op_simple(op: u64, sk: u64, v: u64, lu: u64) -> u64 {
     let rm = t0_op_rm(op);
@@ -2651,6 +2725,8 @@ var r2_end: u64;
             } else if sk == 0 && t0_rhs2(lv) {
                 t0_gen_rhs2();
                 gen_op(op);
+            } else if sk == 1 && op == P_PCT && t0_div_test(r_sym, min) {
+                // x % d == 0 or != 0: tp is past the 0
             } else if sk != 0 {
                 let v = r_sym;
                 t0_gen_op_simple(op, sk, v, lu);
