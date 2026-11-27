@@ -1638,7 +1638,7 @@ fn dx_transfer(tok20: u64, to20: u64, amt: u64) -> u64 {
     if np_is_tip20(tok20) == 0 {
         return dx_rev(E_INVALID_TOKEN_T20);
     }
-    let r = np_t20_transfer(tok20, dx_a, 0, to20, amt, 0);
+    let r = np_t20_xfer(tok20, dx_a, to20, amt);
     dx_panic = 0;
     return r;
 }
@@ -1651,9 +1651,9 @@ fn dx_transfer_from(tok20: u64, from20: u64, amt: u64) -> u64 {
     }
     let r = 0;
     if gas_tempo >= Fork.T5 {
-        r = np_t20_transfer(tok20, from20, 0, dx_a, amt, 0);
+        r = np_t20_xfer(tok20, from20, dx_a, amt);
     } else {
-        r = np_t20_transfer(tok20, from20, dx_a, dx_a, amt, 0);
+        r = np_t20_transfer(tok20, from20, dx_a, 1, dx_a, amt, np_t20_z32(), 0);
     }
     dx_panic = 0;
     return r;
@@ -2995,7 +2995,7 @@ fn np_dex_wd_send(a: u64) -> u64 {
     }
     let u = np_tw(57);
     w_to_be(u, 0, a);
-    return np_t20_transfer(tok, np_a_dex, 0, u + 12, a + 64, 0);
+    return np_t20_xfer(tok, np_a_dex, u + 12, a + 64);
 }
 
 // The generated createPair's host steps (node abi create_pair witness key

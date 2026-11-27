@@ -223,14 +223,6 @@ sealed T20Dest = np_nz20(a20);
     return np_t20_move(tok, from20, to20, amount);
 }
 
-// validate_transfer(spender or 0, from, to, amount word).
-fn np_t20_validate(tok: Tip20Addr, spender20: u64, from20: u64, to0: u64, amount: u64) -> u64 {
-    if spender20 != 0 {
-        return np_t20_validate_s(tok, spender20, from20, to0, amount);
-    }
-    return np_t20_validate_k(tok, from20, to0, amount);
-}
-
 // validate_transfer without a spender: the access key's spending limit.
 @total @span(tok, 20, from20, 20, to0, 20) fn np_t20_validate_k(tok: Tip20Addr, from20: u64, to0: u64, amount: u64) -> u64 {
     let r = np_t20_vpol(tok, from20, to0);
@@ -566,22 +558,26 @@ var np_lg_mw: u64;       // 1: in np_lg_mint (total_supply written in its window
 
 // ---- ops ---------------------------------------------------------------------
 
-// transfer, transferFrom (spender20) and transferWithMemo (memo32), 0 for
-// none: validate_transfer, then np_t20_xfer_tail.
-fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, to20: u64, amount: u64, memo32: u64) -> u64 {
-    let r = np_t20_validate(tok, spender20, from20, to20, amount);
+// transfer, transferFrom (hs: spender20) and transferWithMemo (hm:
+// memo32); without one, its word is not read (np_t20_z32()):
+// validate_transfer, then np_t20_xfer_tail. np_t20_xfer is the one with
+// neither.
+@total @span(tok, 20, from20, 20, spender20, 20, to20, 20, amount, 32, memo32, 32) @pre(hs <= 1 && hm <= 1) fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, hs: u64, to20: u64, amount: u64, memo32: u64, hm: u64) -> u64 {
+    let r = NP_OK;
+    if hs {
+        r = np_t20_validate_s(tok, spender20, from20, to20, amount);
+    } else {
+        r = np_t20_validate_k(tok, from20, to20, amount);
+    }
     if r != NP_OK {
         return r;
     }
-    if memo32 != 0 {
-        return np_t20_xfer_tail(tok, from20, to20, amount, 1, memo32);
-    }
-    return np_t20_xfer_tail(tok, from20, to20, amount, 0, np_t20_z32());
+    return np_t20_xfer_tail(tok, from20, to20, amount, hm, memo32);
 }
 
-// np_t20_transfer(tok, from20, 0, to20, amount, 0): a transfer with no
+// np_t20_transfer without a spender or a memo: a transfer with no
 // spender and no memo (the system's transfers: fee manager, DEX, channels).
-@span(tok, 20, from20, 20, to20, 20, amount, 32) fn np_t20_xfer(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
+@total @span(tok, 20, from20, 20, to20, 20, amount, 32) fn np_t20_xfer(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
     let r = np_t20_validate_k(tok, from20, to20, amount);
     if r != NP_OK {
         return r;
@@ -600,10 +596,10 @@ fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, to20: u64, amoun
 
 // A validated transfer's _transfer and events (hm: TransferWithMemo with
 // memo32), or for a blocked inbound its store_blocked.
-@span(tok, 20, from20, 20, to20, 20, memo32, 32, amount, 32) @pre(hm <= 1) fn np_t20_xfer_tail(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, hm: u64, memo32: u64) -> u64 {
+@total @span(tok, 20, from20, 20, to20, 20, memo32, 32, amount, 32) @pre(hm <= 1) fn np_t20_xfer_tail(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, hm: u64, memo32: u64) -> u64 {
     let dst = np_t20_dst(to20);
     if np_nz20(dst) == 0 {
-        return np_uns(165);             // unreachable: np_t20_validate refused it; the guard is no TIP-20
+        return np_uns(165);             // unreachable: validate_transfer refused it; the guard is no TIP-20
     }
     let r = np_t20_move(tok, from20, dst, amount);
     if r != NP_OK {
@@ -976,17 +972,21 @@ fn np_t20_xfer_em(a: u64) -> u64 {
     let k = load64(a + 128);
     let b = np_t20_xw(a, 4);
     w_copy(np_tw(11), a + 64);
-    let sp = 0;
-    if k >= 2 {
+    let sp = np_t20_z32();
+    let hs = 0;
+    if k >= 2 && np_t20_c != 0 {
         sp = np_t20_c;
+        hs = 1;
     }
-    let memo = 0;
+    let memo = np_t20_z32();
+    let hm = 0;
     if (k & 1) != 0 {
         memo = b + 96;
+        hm = 1;
     }
     let tok = np_t20_a;
     if np_is_tip20(tok) {
-        return np_t20_transfer(tok, b + 12, sp, b + 44, np_tw(11), memo);
+        return np_t20_transfer(tok, b + 12, sp, hs, b + 44, np_tw(11), memo, hm);
     }
     return np_uns(163);                      // unreachable: np_dispatch sets np_t20_a to a TIP-20
 }
@@ -1473,7 +1473,7 @@ fn np_t20_burn_blocked_x(tok: Tip20Addr, sender20: u64, from20: u64, amount: u64
 
 // burn_blocked's burn: amount from bf's balance to zero, the supply's fall
 // and BurnBlocked(from20, amount).
-fn np_t20_bblk_burn(tok: Tip20Addr, bf: u64, from20: u64, amount: u64) -> u64 {
+@total @span(tok, 20, bf, 20, from20, 20, amount, 32) fn np_t20_bblk_burn(tok: Tip20Addr, bf: u64, from20: u64, amount: u64) -> u64 {
     let r = np_lg_burn(tok, bf, amount);
     if r != NP_OK {
         return r;
