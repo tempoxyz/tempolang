@@ -187,8 +187,15 @@ var rd_val: u64;
 
 // Copy n bytes (32 then 8 bytes at a time; regions must not overlap).
 @trusted("copies n bytes: dst and src are n-byte spans that callers prove") @span(dst, n, src, n) fn rlp_copy(dst: u64, src: u64, n: u64) -> u64 {
+    return rlp_copy_s(dst, src, n);
+}
+
+@span(dst, n, src, n) fn rlp_copy_s(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
-    while i + 32 <= n fuel 274877906944 {
+    while i < n fuel 4398046511104 {
+        if n - i < 32 {
+            break;
+        }
         let a = load64(src + i);
         let b = load64(src + i + 8);
         let c = load64(src + i + 16);
@@ -199,11 +206,14 @@ var rd_val: u64;
         store64(dst + i + 24, d);
         i = i + 32;
     }
-    while i + 8 <= n fuel 1099511627776 {
+    while i < n fuel 17592186044416 {
+        if n - i < 8 {
+            break;
+        }
         store64(dst + i, load64(src + i));
         i = i + 8;
     }
-    while i < n fuel 8 {
+    while i < n fuel 140737488355328 {
         store8(dst + i, load8(src + i));
         i = i + 1;
     }
