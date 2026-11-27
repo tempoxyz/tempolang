@@ -3418,8 +3418,38 @@ var vg_m_ex: [u8; 40] = " early sent/in/fork/kept/bad/ok ";
     mem_copy(m + 26, out, 32);
     mem_copy(m + 58, mem_sl(h, PR_FX_SZ, 104, 32), 32);
     store64(m + 90, w);
+    // to the next view's leader alone once its seed (early, drivers/
+    // sx_validator.tl vd_es_send) named it, and only a tempolang peer
+    // (node_es_peers: tempo drops channel 6); none when we lead it (our own
+    // build child is on this block)
+    let i = vg_ex_to(wadd(view, 1));
+    if i == U64_ALL {
+        return 0;
+    }
     vg_n_ex_sent = wadd(vg_n_ex_sent, 1);
-    return vg_gossip_send(m, mn);
+    return vg_send_one(i, m, mn);
+}
+
+// The peer index of view v's leader when its seed named another validator
+// that is a tempolang peer (U64_ALL: not known yet, us, or not tempolang).
+@total fn vg_ex_to(v: u64) -> u64 {
+    let l = sx_leader(v);
+    if l == SX_NOLEADER || l >= SX_NMAX || l == sx_me[sx_inst] {
+        return U64_ALL;
+    }
+    let i = vd_peer_of(l);
+    if i == np_me || i >= 64 || ((node_es_peers() >> i) & 1) == 0 {
+        return U64_ALL;
+    }
+    return i;
+}
+
+// Channel 6 message (p, n) to peer i alone.
+@total @span(p, n) fn vg_send_one(i: u64, p: u64, n: u64) -> u64 {
+    if i == U64_ALL || i == np_me {
+        return 0;
+    }
+    return np_send(i, 6, 0, p, n);
 }
 
 // A peer's write set (n bytes at p), kept for node_verify.
@@ -3466,8 +3496,8 @@ fn vg_ex_try() -> u64 {
     if e != sx_hook_epoch || vt_st[s] != VT_HAVE || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 || v >= U64_ALL - 1 {
         return vg_ex_no(3);
     }
-    if vg_other_leads(v + 1) == 1 {
-        return vg_ex_no(4);
+    if sx_leader(v + 1) != sx_me[sx_inst] {
+        return vg_ex_no(4);          // another leads the next view, or its seed is not here yet
     }
     if vtx_ovl_has(parent) != 1 && (vt_have_tip == 0 || mem_eq(parent, bufaddr(vt_tip), 32) == 0) {
         return vg_ex_no(5);
