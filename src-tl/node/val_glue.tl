@@ -309,8 +309,6 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
         na_enum(vg_n_ex_bad);
         na_eput(47);
         na_enum(vt_n_ex_ok);
-        na_eput(47);
-        na_enum(vg_n_ex_defer);
         na_eputs(vg_m_exw, 16);
         let k = 1;
         while k < 9 fuel 9 {
@@ -1196,7 +1194,8 @@ fn node_start(gen: u64) -> u64 {
     vg_state_presize();
     vg_recw = VG_RECW;
     vg_spec = VG_SPEC;
-    vg_ex_on = 1;
+    vg_ex_on = vgl_imp_env(bufaddr(vg_ex_k), 6, 1);   // TL_EX: 0 off, 1 early children, 2 with their selection after the verification
+    pr_ex_sel = vg_ex_on / 2;
     vg_build_ms = VG_BUILD_MS;
     vg_sel_ms = VG_SEL_MS;
     vg_block_ms = VG_BLOCK_MS;
@@ -3380,7 +3379,7 @@ var vg_n_ex_in: u64;            // received
 var vg_n_ex_fork: u64;          // early children forked
 var vg_n_ex_kept: u64;          // the verified block's build left to one (no fork after the verification)
 var vg_n_ex_bad: u64;           // an early child dropped: it failed or loaded another root
-var vg_m_ex: [u8; 40] = " early sent/in/fork/kept/bad/ok/defer ";
+var vg_m_ex: [u8; 40] = " early sent/in/fork/kept/bad/ok ";
 
 // After the broadcast of our block out: the build child's write set for it
 // to the gossip peers (only when the child built out and dumped one).
@@ -3537,30 +3536,20 @@ fn vg_ex_try() -> u64 {
     return 1;
 }
 
-// node_verify of digest on parent: 1 (answer 2, pending, once) when the
-// write set for digest is here and its early child may fork: the
-// verification is a consensus hook, which may not fork (61), so node_idle
-// forks it (vg_ex_try) and the voter's next step (its 50 ms tick at the
-// latest) asks again.
-var vg_ex_dw: u64;              // the digest's first word deferred last
-@span(parent, 32, digest, 32) fn vg_ex_defer(parent: u64, digest: u64) -> u64 {
+// The driver's block before the voter sees it (drivers/sx_validator.tl
+// vd_on_block, outside the consensus hooks, which may not fork: 61): when
+// the staged write set is this block's, the block is kept (node_block, as
+// sx_on_block will again) and its early child forks now, so node_verify
+// verifies at once. 1 forked.
+@span(digest, 32, bytes, len) fn node_pre_block(digest: u64, bytes: u64, len: u64) -> u64 {
     let n = vg_ex_n;
-    if vg_ex_on == 0 || n < VG_EX_HDR || n > VG_EX_CAP || load64(digest) == vg_ex_dw {
+    if vg_ex_on == 0 || n < VG_EX_HDR || n > VG_EX_CAP || mem_eq(mem_sl(bufaddr(vga_ex), VG_EX_CAP, 26, 32), digest, 32) == 0 {
         return 0;
     }
-    let b = bufaddr(vga_ex);
-    if mem_eq(mem_sl(b, VG_EX_CAP, 26, 32), digest, 32) == 0 || mem_eq(mem_sl(b, VG_EX_CAP, 58, 32), parent, 32) == 0 {
-        return 0;
-    }
-    let v = load64(b + 10);
-    if v >= U64_ALL - 1 || vg_other_leads(v + 1) == 1 {
-        return 0;
-    }
-    vg_ex_dw = load64(digest);
-    vg_n_ex_defer = wadd(vg_n_ex_defer, 1);
-    return 1;
+    node_block(digest, bytes, len);
+    return vg_ex_try();
 }
-var vg_n_ex_defer: u64;         // verifications deferred for a fork
+var vg_ex_k: [u8; 8] = "TL_EX=";
 // The reasons vg_ex_try forked no child, counted (1 off, 2 block not here
 // yet, 3 not a held block on its parent in this epoch, 4 another leads
 // the next view, 5 its parent's state not here, 6 the cadence, 7 near the
@@ -3633,9 +3622,6 @@ var vg_m_exw: [u8; 16] = " early why ";
         vg_ver_bad = wadd(vg_ver_bad, 1);
         vd_ver_no = wadd(vd_ver_no, 1);
         return 0;
-    }
-    if vg_ex_defer(parent, digest) == 1 {
-        return 2;                    // node_idle forks the early child first (vg_ex_try); the voter asks again
     }
     vt_ctx_on = 1;
     vt_ctx_epoch = sx_hook_epoch;
