@@ -992,7 +992,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // tempo.tl tp_precompile, node/pc.tl tempo_precompile_call and np_dispatch,
 // the TIP-20 module (node/pc_lg_tip20_node.tl tlg_tip20_node_abi: the input
 // cost, np_t20_pre's is_initialized, np_abi_ok, np_mut, then node/
-// pc_tip20.tl np_t20_transfer: np_t20_validate, np_t20_move, the Transfer
+// pc_tip20.tl np_t20_transfer: np_t20_validate_k, np_t20_move, the Transfer
 // event) and the TIP-403 registry's token_policy_id, is_authorized_as and
 // check_receive_policy (node/pc_lg_tip403_registry.tl). The same slots read
 // in the same order with the same gas (np_sload: warm 100, cold 2000 more;
