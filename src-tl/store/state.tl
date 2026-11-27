@@ -567,6 +567,41 @@ var st_hs_b: [u8; 64];
 var st_hs_v: u64;      // 1: st_hs_b holds an offer
 var st_hs_n: u64;      // stats: offers taken
 
+// A prefetch for a coming write of slot32 of the account whose record is a
+// (state_hint_find's, node/handler_pm.tl pm_apply a few writes ahead),
+// changing nothing: stage 0 the slots table's cell where st_smk's probe
+// starts (st_probe's hash of st_skey's key: the record, then the slot),
+// stage 1 the record that cell holds, if any. 1 when it prefetched.
+@total @span(slot32, 32) fn bk_state_sprefetch(a: u64, slot32: u64, stage: u64) -> u64 {
+    if a == 0 || st_stab == 0 || st_scap == 0 {
+        return 0;
+    }
+    let g = wmul(0x6A09E667F3BCC908 ^ a, 0x9E3779B97F4A7C15);
+    g = g ^ (g >> 29);
+    g = wmul(g ^ load64(slot32), 0x9E3779B97F4A7C15);
+    g = g ^ (g >> 29);
+    g = wmul(g ^ load64(slot32 + 8), 0x9E3779B97F4A7C15);
+    g = g ^ (g >> 29);
+    g = wmul(g ^ load64(slot32 + 16), 0x9E3779B97F4A7C15);
+    g = g ^ (g >> 29);
+    g = wmul(g ^ load64(slot32 + 24), 0x9E3779B97F4A7C15);
+    g = g ^ (g >> 29);
+    let h = g & (st_scap - 1);
+    if stage == 0 {
+        let c = st_scell(h);
+        if c != 0 {
+            prefetch(c);
+        }
+        return 1;
+    }
+    let r = st_sent(h);
+    if r != 0 {
+        prefetch(r);
+        prefetch(wadd(r, 64));
+    }
+    return 1;
+}
+
 @total @span(k32, 32, h32, 32) fn bk_state_hslot_offer(k32: u64, h32: u64) -> u64 {
     let b = bufaddr(st_hs_b);
     store64(b, load64(k32));

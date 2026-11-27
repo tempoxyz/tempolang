@@ -1352,6 +1352,25 @@ fn pm_ty(k: u64, ty: u64, g: u64) -> u64 {
     return 0;
 }
 
+// Prefetch stage s for list entry j of table tb (nl entries): a slot
+// write's cell (0) or record (1) in the committer's state (state_sprefetch),
+// the account record found at stage 0 (px_hint_find) kept at 360.
+@span(tb, PM_TB) fn pm_apf(tb: u64, nl: u64, j: u64, s: u64) -> u64 {
+    if j >= nl || j >= PM_EMAX {
+        return 0;
+    }
+    let e = pm_ent(tb, PM_TB, PM_EO, load64(tb + PM_LS + 8 * j) & (PM_EMAX - 1));
+    if load64(e) == PX_W_SLOT {
+        if s == 0 {
+            store64(e + 360, px_hint_find(e + 8, 0));   // the account record, for stage 1 too
+        }
+        state_sprefetch(load64(e + 360), e + 32, s);
+    }
+    return 0;
+}
+
+const PM_PFD = 8;                // pm_apply prefetches this many writes ahead (cells twice as far)
+
 fn pm_apply() -> u64 {
     let w = 0;
     while w < pm_nw && w < PM_MAXW fuel PM_MAXW {
@@ -1359,6 +1378,8 @@ fn pm_apply() -> u64 {
         let nl = load64(tb + 32);
         let j = 0;
         while j < nl && j < PM_EMAX fuel PM_EMAX {
+            pm_apf(tb, nl, wadd(j, 2 * PM_PFD), 0);
+            pm_apf(tb, nl, wadd(j, PM_PFD), 1);
             let e = pm_ent(tb, PM_TB, PM_EO, load64(tb + PM_LS + 8 * j) & (PM_EMAX - 1));
             let s = IF_OK;
             if load64(e) == PX_W_SLOT {

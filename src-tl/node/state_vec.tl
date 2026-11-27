@@ -320,6 +320,11 @@ fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     return 0;
 }
 
+// A coming write's prefetch (node/handler_pm.tl pm_apply): none here.
+@total @span(k32, 32) fn bk_state_sprefetch(a: u64, k32: u64, stage: u64) -> u64 {
+    return 0;
+}
+
 fn bk_state_code(codehash32: u64) -> u64 {
     sv_init();
     if_code = 0;

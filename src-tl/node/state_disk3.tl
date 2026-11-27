@@ -848,6 +848,11 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return 0;
 }
 
+// A coming write's prefetch (node/handler_pm.tl pm_apply): none here.
+@total @span(k32, 32) fn bk_state_sprefetch(a: u64, k32: u64, stage: u64) -> u64 {
+    return 0;
+}
+
 // 1 when entry e exists with exactly this code.
 @span(code, code_len) fn d3_code_same(e: u64, code: u64, code_len: u64) -> u64 {
     let b = bufaddr(d3_ab2);
