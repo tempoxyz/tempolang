@@ -1,0 +1,14 @@
+# Planted (no past bug): the early build child's block admitted to a
+# proposal without the main thread's own verification of the block it
+# built on. pr_ex_arm takes the child's slot as the token instead of the
+# ExOk that only pr_ex_ok mints (v verified here, with its overlay, at the
+# root the child loaded from the leader's write set), so a block built on
+# a leader's unverified write set could be signed and proposed: a plain
+# u64 passed on as an ExOk, a token made outside its transitions (121).
+class=out-of-order-state
+fix="this commit (session ExBase)"
+file=node/propose.tl
+edit='s/    let t = pr_ex_ok\(parent\);/    let t = vt_find(parent);/'
+build=validator
+expect=121
+at='pr_ex_admit\(t\)'
