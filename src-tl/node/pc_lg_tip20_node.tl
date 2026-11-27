@@ -802,11 +802,12 @@ var tlg_tip20_node_w: u64;
     return tlg_tip20_node_w;
 }
 
-fn tlg_tip20_node_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_tip20_node_ws();
+@pre(c < 12) @span(return, 32) fn tlg_tip20_node_const(c: u64) -> u64 {
+    let w = tlg_tip20_node_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_tip20_node_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_tip20_node_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_tip20_node_balance_of(a);
     }
@@ -916,6 +917,19 @@ fn tlg_tip20_node_call(op: u64, a: u64) -> u64 {
 var tlg_tip20_node_nb: u64;
 var tlg_tip20_node_m: u64;
 var tlg_tip20_node_err: u64;
+
+// The precompile's account (node account np_t20_a), set by np_init before any
+// call.
+var tlg_tip20_node_a0: [u8; 32];
+
+@span(return, 20) fn tlg_tip20_node_acct() -> u64 {
+    if np_t20_a != 0 {
+        return np_t20_a;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_tip20_node_a0);
+}
 var tlg_tip20_node_gx: [u8; 128];
 var tlg_tip20_node_hk: u64;
 
@@ -930,12 +944,17 @@ var tlg_tip20_node_hk: u64;
 var tlg_tip20_node_vb: u64;
 var tlg_tip20_node_verr: u64;
 
-fn tlg_tip20_node_vbuf() -> u64 {
-    if tlg_tip20_node_vb == 0 {
-        tlg_tip20_node_vb = nd_alloc(256);
-        hd_zero(tlg_tip20_node_vb, 256);
+@once @span(return, 256) fn tlg_tip20_node_vbuf() -> u64 {
+    if tlg_tip20_node_vb != 0 {
+        return tlg_tip20_node_vb;
     }
-    return tlg_tip20_node_vb;
+    tlg_tip20_node_vb = nd_alloc(256);
+    if tlg_tip20_node_vb != 0 {
+        hd_zero(tlg_tip20_node_vb, 256);
+        return tlg_tip20_node_vb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(256);
 }
 
 // The string whose head word is slot s32, as an ABI string at np_o() + at
@@ -944,7 +963,7 @@ fn tlg_tip20_node_vbuf() -> u64 {
 // bytes written, or 0 with tlg_tip20_node_verr set.
 fn tlg_tip20_node_vstr(s32: u64, at: u64) -> u64 {
     let b = tlg_tip20_node_vbuf();
-    let r = np_sload(np_t20_a, s32, b + 64);
+    let r = np_sload(tlg_tip20_node_acct(), s32, b + 64);
     if r != NP_OK {
         tlg_tip20_node_verr = r;
         return 0;
@@ -970,7 +989,8 @@ fn tlg_tip20_node_vstr(s32: u64, at: u64) -> u64 {
         hd_copy(o + at + 32, b + 64, l);
         return 64;
     }
-    if hd_iszero(b + 64, 24) == 0 || np_be(b + 88, 8) / 2 > 0xffffffff {
+    let l = np_be(b + 88, 8) / 2;
+    if hd_iszero(b + 64, 24) == 0 || l > 0xffffffff {
         // a length past u32: Panic(0x11), as the reference's checked load
         np_rev(0x4e487b71);
         hd_zero(np_o() + 4, 32);
@@ -979,29 +999,36 @@ fn tlg_tip20_node_vstr(s32: u64, at: u64) -> u64 {
         tlg_tip20_node_verr = NP_REV;
         return 0;
     }
-    let l = np_be(b + 88, 8) / 2;
     let w = (l + 31) / 32 * 32;
-    if at + 32 + w > NP_OUTCAP {
+    if w > NP_OUTCAP - 32 - at {
         // unreachable: a string past 16 MiB costs more gas than a block holds
         tlg_tip20_node_verr = np_uns(148);
         return 0;
     }
     np_u64_32(o + at, l);
     keccak256(s32, 32, b + 96);
+    let nc = w / 32;
     let i = 0;
-    while i * 32 < l fuel 524288 {
+    while i < nc fuel 524288 {
         np_slot_add(b + 128, b + 96, i);
-        r = np_sload(np_t20_a, b + 128, b + 160);
+        r = np_sload(tlg_tip20_node_acct(), b + 128, b + 160);
         if r != NP_OK {
             tlg_tip20_node_verr = r;
             return 0;
         }
-        let c = l - i * 32;
+        let q = 32 * i;
+        if q >= l {
+            // unreachable: i < nc = (l + 31) / 32
+            tlg_tip20_node_verr = np_uns(148);
+            return 0;
+        }
+        let c = l - q;
         if c > 32 {
             c = 32;
         }
-        hd_zero(o + at + 32 + i * 32, 32);
-        hd_copy(o + at + 32 + i * 32, b + 160, c);
+        let e = mem_sl(o, NP_OUTCAP, at + 32 + q, 32);
+        hd_zero(e, 32);
+        hd_copy(e, b + 160, c);
         i = i + 1;
     }
     return 32 + w;
@@ -1024,16 +1051,21 @@ fn tlg_tip20_node_vtext(n: u64) -> u64 {
 var tlg_tip20_node_in_policy_id: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_tip20_node_nw() -> u64 {
-    if tlg_tip20_node_nb == 0 {
-        tlg_tip20_node_nb = nd_alloc(864);
-        hd_zero(tlg_tip20_node_nb, 864);
+@once @span(return, 864) fn tlg_tip20_node_nw() -> u64 {
+    if tlg_tip20_node_nb != 0 {
+        return tlg_tip20_node_nb;
     }
-    return tlg_tip20_node_nb;
+    tlg_tip20_node_nb = nd_alloc(864);
+    if tlg_tip20_node_nb != 0 {
+        hd_zero(tlg_tip20_node_nb, 864);
+        return tlg_tip20_node_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_tip20_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_tip20_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_tip20_node_nw();
     if s == tlg_tip20_node_S_roles {
         w_to_be(b, 0, k0);
@@ -1112,7 +1144,7 @@ fn tlg_tip20_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_tip20_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_tip20_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_tip20_node_S_kc_old && (tlg_tip20_node_hk & 1) != 0 {
         return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
     }
@@ -1220,13 +1252,13 @@ fn tlg_tip20_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_node_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_t20_a, sl, sl + 32);
+        let r = np_sload(tlg_tip20_node_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_node_err = r;
             return 0;
         }
     } else {
-        hd_sload(np_t20_a, sl, sl + 32);
+        hd_sload(tlg_tip20_node_acct(), sl, sl + 32);
     }
     if s == tlg_tip20_node_S_opted_in_supply {
         if hd_iszero(sl + 32, 16) == 0 {
@@ -1240,7 +1272,7 @@ fn tlg_tip20_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_tip20_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_tip20_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_tip20_node_S_kc_old && (tlg_tip20_node_hk & 1) != 0 {
         if tlg_tip20_node_err == NP_OK {
             let r = np_t20_kc_old(v);
@@ -1300,7 +1332,7 @@ fn tlg_tip20_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     }
     let sl = tlg_tip20_node_slot(s, k0, k1);
     if s == tlg_tip20_node_S_uri_recipient && tlg_tip20_node_m != 0 && tlg_tip20_node_err == NP_OK {
-        let r = np_group_load(np_t20_a, sl);
+        let r = np_group_load(tlg_tip20_node_acct(), sl);
         if r != NP_OK {
             tlg_tip20_node_err = r;
             return 0;
@@ -1311,7 +1343,7 @@ fn tlg_tip20_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_node_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_t20_a, sl, sl + 32);
+        let r = np_sstore(tlg_tip20_node_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_node_err = r;
         }
@@ -1320,11 +1352,11 @@ fn tlg_tip20_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if tlg_tip20_node_err != NP_OK {
         return 0;
     }
-    return hd_sstore(np_t20_a, sl, sl + 32);
+    return hd_sstore(tlg_tip20_node_acct(), sl, sl + 32);
 }
 
 // The precompile's call: input inp[0..n]; the group's prelude host first.
-fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -1340,11 +1372,13 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_TIP20, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_tip20_node_nw() + 128;
+    let o = np_o();
+    let t = tlg_tip20_node_nw() + 384;
     if sel == 0x70a08231 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -1354,7 +1388,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1363,7 +1396,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 12, 20);
         tlg_tip20_node_m = 1;
@@ -1374,7 +1406,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1383,7 +1414,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_get_total_supply(a);
@@ -1392,7 +1422,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1401,7 +1430,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_get_supply_cap(a);
@@ -1410,7 +1438,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1419,7 +1446,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_is_paused(a);
@@ -1428,7 +1454,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1437,7 +1462,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_decimals(a);
@@ -1446,7 +1470,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1455,7 +1478,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_quote_token(a);
@@ -1464,7 +1486,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1473,7 +1494,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_next_quote_token(a);
@@ -1482,7 +1502,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1494,7 +1513,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -1504,7 +1522,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1513,7 +1530,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 0, 32);
         tlg_tip20_node_m = 1;
@@ -1524,7 +1540,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1533,7 +1548,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 0, 32);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -1543,7 +1557,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, bufaddr(tlg_tip20_node_gx) + 0);
         np_out_len = 32;
         return NP_OK;
@@ -1552,7 +1565,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_pause_role(a);
@@ -1561,7 +1573,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, bufaddr(tlg_tip20_node_gx) + 0);
         np_out_len = 32;
         return NP_OK;
@@ -1570,7 +1581,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_unpause_role(a);
@@ -1579,7 +1589,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, bufaddr(tlg_tip20_node_gx) + 0);
         np_out_len = 32;
         return NP_OK;
@@ -1588,7 +1597,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_issuer_role(a);
@@ -1597,7 +1605,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, bufaddr(tlg_tip20_node_gx) + 0);
         np_out_len = 32;
         return NP_OK;
@@ -1606,7 +1613,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_burn_blocked_role(a);
@@ -1615,7 +1621,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, bufaddr(tlg_tip20_node_gx) + 0);
         np_out_len = 32;
         return NP_OK;
@@ -1627,7 +1632,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_burn_at_role(a);
@@ -1636,7 +1640,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, bufaddr(tlg_tip20_node_gx) + 0);
         np_out_len = 32;
         return NP_OK;
@@ -1645,7 +1648,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_get_global_reward_per_token(a);
@@ -1654,7 +1656,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1663,7 +1664,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_get_opted_in_supply(a);
@@ -1672,7 +1672,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1681,7 +1680,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -1691,7 +1689,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 640);
         tlg_tip20_node_get(tlg_tip20_node_nw() + 384, tlg_tip20_node_S_uri_rpt, a, a);
         w_to_be(o, 32, tlg_tip20_node_nw() + 384);
@@ -1704,7 +1701,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -1714,7 +1710,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1723,7 +1718,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1745,7 +1739,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1754,7 +1747,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_t20_pid_in(a);
         if r != NP_OK {
             return r;
@@ -1767,7 +1759,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1776,7 +1767,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1798,7 +1788,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1807,7 +1796,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1836,7 +1824,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1858,7 +1845,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1867,7 +1853,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 4) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1889,7 +1874,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_node_nw() + 672);
         np_out_len = 32;
         return NP_OK;
@@ -1898,7 +1882,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1927,7 +1910,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1956,7 +1938,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1984,7 +1965,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2012,7 +1992,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2043,7 +2022,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2071,7 +2049,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2099,7 +2076,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2127,7 +2103,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2153,7 +2128,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2180,7 +2154,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2205,7 +2178,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2230,7 +2202,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2256,7 +2227,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2284,7 +2254,6 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2324,7 +2293,7 @@ fn tlg_tip20_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-@total fn tlg_tip20_node_rev(e: u64) -> u64 {
+fn tlg_tip20_node_rev(e: u64) -> u64 {
     if tlg_tip20_node_err != NP_OK {
         return tlg_tip20_node_err;
     }
@@ -2370,7 +2339,7 @@ fn tlg_tip20_node_log_approve(a: u64) -> u64 {
     w_to_be(t, 32, a);
     w_to_be(t, 64, a + 32);
     w_to_be(t, 128, a + 64);
-    return np_emit(np_t20_a, 3, t, t + 128, 32);
+    return np_emit(tlg_tip20_node_acct(), 3, t, t + 128, 32);
 }
 
 fn tlg_tip20_node_log_set_role(a: u64) -> u64 {
@@ -2383,7 +2352,7 @@ fn tlg_tip20_node_log_set_role(a: u64) -> u64 {
     w_to_be(t, 64, a + 64);
     w_to_be(t, 96, a);
     w_to_be(t, 128, a + 96);
-    return np_emit(np_t20_a, 4, t, t + 128, 32);
+    return np_emit(tlg_tip20_node_acct(), 4, t, t + 128, 32);
 }
 
 fn tlg_tip20_node_log_renounce_role(a: u64) -> u64 {
@@ -2397,7 +2366,7 @@ fn tlg_tip20_node_log_renounce_role(a: u64) -> u64 {
     w_to_be(t, 96, a);
     lr_set(t + 224, 0, 0, 0, 0);
     w_to_be(t, 128, t + 224);
-    return np_emit(np_t20_a, 4, t, t + 128, 32);
+    return np_emit(tlg_tip20_node_acct(), 4, t, t + 128, 32);
 }
 
 fn tlg_tip20_node_log_set_role_admin(a: u64) -> u64 {
@@ -2409,7 +2378,7 @@ fn tlg_tip20_node_log_set_role_admin(a: u64) -> u64 {
     w_to_be(t, 32, a + 32);
     w_to_be(t, 64, a + 64);
     w_to_be(t, 96, a);
-    return np_emit(np_t20_a, 4, t, t + 128, 0);
+    return np_emit(tlg_tip20_node_acct(), 4, t, t + 128, 0);
 }
 
 fn tlg_tip20_node_log_pause(a: u64) -> u64 {
@@ -2421,7 +2390,7 @@ fn tlg_tip20_node_log_pause(a: u64) -> u64 {
     w_to_be(t, 32, a);
     lr_set(t + 224, 1, 0, 0, 0);
     w_to_be(t, 128, t + 224);
-    return np_emit(np_t20_a, 2, t, t + 128, 32);
+    return np_emit(tlg_tip20_node_acct(), 2, t, t + 128, 32);
 }
 
 fn tlg_tip20_node_log_unpause(a: u64) -> u64 {
@@ -2433,7 +2402,7 @@ fn tlg_tip20_node_log_unpause(a: u64) -> u64 {
     w_to_be(t, 32, a);
     lr_set(t + 224, 0, 0, 0, 0);
     w_to_be(t, 128, t + 224);
-    return np_emit(np_t20_a, 2, t, t + 128, 32);
+    return np_emit(tlg_tip20_node_acct(), 2, t, t + 128, 32);
 }
 
 fn tlg_tip20_node_log_set_supply_cap(a: u64) -> u64 {
@@ -2444,7 +2413,7 @@ fn tlg_tip20_node_log_set_supply_cap(a: u64) -> u64 {
     hd_put64be(t + 24, 0xebd168c30f055c4f);
     w_to_be(t, 32, a);
     w_to_be(t, 64, a + 32);
-    return np_emit(np_t20_a, 3, t, t + 128, 0);
+    return np_emit(tlg_tip20_node_acct(), 3, t, t + 128, 0);
 }
 
 fn tlg_tip20_node_log_change_policy(a: u64) -> u64 {
@@ -2455,7 +2424,7 @@ fn tlg_tip20_node_log_change_policy(a: u64) -> u64 {
     hd_put64be(t + 24, 0x6a8e6984b1932cce);
     w_to_be(t, 32, a);
     w_to_be(t, 64, a + 32);
-    return np_emit(np_t20_a, 3, t, t + 128, 0);
+    return np_emit(tlg_tip20_node_acct(), 3, t, t + 128, 0);
 }
 
 fn tlg_tip20_node_log_set_next_quote(a: u64) -> u64 {
@@ -2466,7 +2435,7 @@ fn tlg_tip20_node_log_set_next_quote(a: u64) -> u64 {
     hd_put64be(t + 24, 0x22a9376f0842a83a);
     w_to_be(t, 32, a);
     w_to_be(t, 64, a + 32);
-    return np_emit(np_t20_a, 3, t, t + 128, 0);
+    return np_emit(tlg_tip20_node_acct(), 3, t, t + 128, 0);
 }
 
 // A checked cell's stored word does not fit its value (from_word's
@@ -2486,4 +2455,3 @@ fn tlg_tip20_node_ovf(d: u64) -> u64 {
     return 0;
 }
 // ---- end of node bindings ----
-@legacy;

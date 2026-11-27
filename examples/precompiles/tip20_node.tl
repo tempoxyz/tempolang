@@ -400,6 +400,7 @@ op set_next_quote(sender: address, q: address) {
     nq_set = q;
 }
 
+node checked;
 node account np_t20_a;
 node slot roles = 0;
 node slot role_admins = 1;
