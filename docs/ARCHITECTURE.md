@@ -2827,6 +2827,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
+| `src-tl/node/rpc_fw.tl` | `fw_rlimit` | getrlimit(2) (op 97) or setrlimit(2) (op 160) of RLIMIT_NOFILE with the 16-byte rlimit buffer fw_rl: the kernel touches no other memory |
 | `src-tl/node/rpc_fw.tl` | `fw_ep` | epoll_wait(2) of at most n 12-byte events into ev (op 0), else epoll_ctl(2) of fd with the 12-byte event at ev (n >= 1): the kernel touches no other memory |
 | `src-tl/node/rpc_http.tl` | `rhl_req` | node/rpc_workers.tl's rwp_req (@legacy, not checked yet) |
 | `src-tl/node/rpc_http.tl` | `rhl_poll_done` | node/rpc_workers.tl's rwp_poll_done (@legacy, not checked yet) |
@@ -2876,7 +2877,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_pcode_save` | the 32-byte code hash of code entry c (a store/state.tl code record: hash at 0) to sd2e_pcd's j-th cell, j < SD2K_CCAP |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_pcode_load` | the code entry of sd2e_pcd's j-th hash in the emptied tables: found (st_probe, st_cent) or read from the store again (node/state_disk2.tl's sd2_code, which reads through every kept layer; @legacy, not checked yet); halts (86) when the store lacks it |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_zero` | raw syscall: madvise(MADV_REMOVE) of the SD2H_M-byte shared anonymous mapping sd2h_mem names (nd_shm made it): its pages are freed, and it reads as zeros in every process that maps it |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_exit` | raw syscall: exit_group(code) of the builder; no memory argument |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_nice` | raw syscall: setpriority(PRIO_PROCESS, this process, 10): the builder yields the cores to the node; no memory argument |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_wait` | raw syscall: wait4(pid, sd2h_wst, WNOHANG when nohang, 0) on the builder this process forked; its 16-byte status buffer; the pid when it was reaped, else 0 or -errno |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_tab` | sd2h_mem is 0 (halts) or the SD2H_M-byte mapping nd_shm made (sd2h_init): returned with that span |
@@ -2997,7 +2997,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_at` | address inside a span of n bytes; @pre and a halting check keep i within it |
 | `src-tl/node/vpx.tl` | `vpx_mmap` | mmap (tl's builtin) of n private bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpx_alloc` | arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init) |
-| `src-tl/node/vpx.tl` | `vpx_exit` | exit(2) of this process with status c: does not return |
 | `src-tl/node/vpx.tl` | `vpx_nap` | nanosleep(2) of us microseconds (callers pass 50), its timespec the 16-byte vpx_ts |
 | `src-tl/node/vpx.tl` | `vpl_ovl_mirror_init` | node/state_full.tl's ovl_mirror_init (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_ovl_load` | node/state_full.tl's ovl_load (@legacy, not checked yet) |

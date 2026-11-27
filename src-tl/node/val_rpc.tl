@@ -351,12 +351,8 @@ fn vr_poll_until(end: u64) -> u64 {
     let t0 = imp_now_us();
     let k = 0;
     let more = 0;
-    // the front workers' calls first; then what reached the validator
-    // (at least one poll of it, so a hand-over never waits on the rings)
-    let fr = vr_fr_drain(end);
-    if fr != 0 && imp_now_us() >= end {
-        more = 1;
-    }
+    // what reached the validator first (up to 16: a hand-over never waits
+    // behind the rings' admissions), then the front workers' calls
     while k < 16 fuel 16 {
         if rh_serve_ready(1) == 0 {
             break;
@@ -366,6 +362,10 @@ fn vr_poll_until(end: u64) -> u64 {
             more = 1;
             break;
         }
+    }
+    let fr = vr_fr_drain(end);
+    if fr != 0 && imp_now_us() >= end {
+        more = 1;
     }
     vr_rpc_us = vr_rpc_us + (imp_now_us() - t0);
     if fr != 0 && k == 0 {

@@ -123,7 +123,33 @@ fn fw_map() -> u64 {
     if fw_ring == 0 {
         fw_ring = nd_mmap_shared(FW_RING);
     }
+    fw_nofile();
     return 0;
+}
+
+// The open-file limit (RLIMIT_NOFILE, 7) of the validator's process, which
+// its front workers share (one file table, CLONE_FILES), raised to its hard
+// limit, at most FW_NOFILE: at the usual soft limit of 1,024 the workers
+// held ~990 connections, accept failed with EMFILE, and every further client
+// (txgen's ~2,000 connections at 150k tx/s, an eth_blockNumber) waited in the
+// listener's queue until load stopped. Rust tempo and txgen raise theirs too.
+const FW_NOFILE = 65536;
+var fw_rl: [u8; 16];
+@trusted("getrlimit(2) (op 97) or setrlimit(2) (op 160) of RLIMIT_NOFILE with the 16-byte rlimit buffer fw_rl: the kernel touches no other memory") fn fw_rlimit(op: u64) -> u64 { if op != 97 && op != 160 { return 22; } return syscall6(op, 7, bufaddr(fw_rl), 0, 0, 0, 0); }
+fn fw_nofile() -> u64 {
+    if fw_rlimit(97) != 0 {
+        return 0;
+    }
+    let want = FW_NOFILE;
+    let hard = mem_ld64(bufaddr(fw_rl), 2, 1);
+    if hard < want {
+        want = hard;
+    }
+    if mem_ld64(bufaddr(fw_rl), 2, 0) >= want {
+        return 0;
+    }
+    mem_st64(bufaddr(fw_rl), 2, 0, want);
+    return fw_rlimit(160);
 }
 
 // epoll(7): op 0 waits for at most n events into ev (12 bytes each: u32
@@ -854,12 +880,21 @@ fn fw_parse(c: u64) -> u64 {
             return 0;
         }
         let room = wsub(wadd(fw_cons, RFR_N), fw_cur);
-        if fw_dwait == 1 || room == 0 || room > RFR_N || fw_hn >= RFR_N {
+        let body = mem_sl(b, FW_IB, he, clen);
+        // only a request with an eth_send... call waits on the ring or the
+        // hold; any other (eth_blockNumber, eth_getTransactionCount, ...)
+        // stages nothing and goes to the validator at once, never behind
+        // admission (under a send flood the rings stayed full for seconds
+        // and such calls timed out)
+        let snd = rwp_has(body, clen, bufaddr(rwp_k2), 8);
+        if snd == 1 && (fw_dwait == 1 || room == 0 || room > RFR_N || fw_hn >= RFR_N) {
             fw_fset(c, FL_BLK);
             return 0;
         }
-        let body = mem_sl(b, FW_IB, he, clen);
-        if fw_hold(c, body, clen) == 1 {
+        if room > RFR_N {
+            room = 0;
+        }
+        if snd == 1 && fw_hold(c, body, clen) == 1 {
             fw_fset(c, FL_BLK);
             return 0;
         }

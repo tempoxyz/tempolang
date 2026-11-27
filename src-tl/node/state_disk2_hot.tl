@@ -106,7 +106,8 @@ var sd2h_w: [u8; 32];
     return 0;
 }
 
-@trusted("raw syscall: exit_group(code) of the builder; no memory argument") fn sd2h_exit(code: u64) -> u64 {
+// exit_group(code) of the builder: a typed syscall (no memory argument)
+@total fn sd2h_exit(code: u64) -> u64 {
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
 }

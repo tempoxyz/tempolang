@@ -164,7 +164,7 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 }
 @trusted("mmap (tl's builtin) of n private bytes, at start-up only (vpx_init)") fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
 @trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
-@trusted("exit(2) of this process with status c: does not return") fn vpx_exit(c: u64) -> u64 { return syscall6(60, c, 0, 0, 0, 0, 0); }
+@total fn vpx_exit(c: u64) -> u64 { return syscall6(60, c, 0, 0, 0, 0, 0); }
 
 @trusted("nanosleep(2) of us microseconds (callers pass 50), its timespec the 16-byte vpx_ts") fn vpx_nap(us: u64) -> u64 {
     store64(bufaddr(vpx_ts), 0);
