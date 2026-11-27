@@ -65,11 +65,12 @@ var tlg_tip20_channel_reserve_node_w: u64;
     return tlg_tip20_channel_reserve_node_w;
 }
 
-fn tlg_tip20_channel_reserve_node_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_tip20_channel_reserve_node_ws();
+@pre(c < 2) @span(return, 32) fn tlg_tip20_channel_reserve_node_const(c: u64) -> u64 {
+    let w = tlg_tip20_channel_reserve_node_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_tip20_channel_reserve_node_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_tip20_channel_reserve_node_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_tip20_channel_reserve_node_close_grace_period(a);
     }
@@ -89,22 +90,40 @@ fn tlg_tip20_channel_reserve_node_call(op: u64, a: u64) -> u64 {
 var tlg_tip20_channel_reserve_node_nb: u64;
 var tlg_tip20_channel_reserve_node_m: u64;
 var tlg_tip20_channel_reserve_node_err: u64;
+
+// The precompile's account (node account ch_a), set by np_init before any
+// call.
+var tlg_tip20_channel_reserve_node_a0: [u8; 32];
+
+@span(return, 20) fn tlg_tip20_channel_reserve_node_acct() -> u64 {
+    if ch_a != 0 {
+        return ch_a;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_tip20_channel_reserve_node_a0);
+}
 var tlg_tip20_channel_reserve_node_pb: u64;
 var tlg_tip20_channel_reserve_node_pl: u64;
 var tlg_tip20_channel_reserve_node_pd: u64;
 var tlg_tip20_channel_reserve_node_pc: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_tip20_channel_reserve_node_nw() -> u64 {
-    if tlg_tip20_channel_reserve_node_nb == 0 {
-        tlg_tip20_channel_reserve_node_nb = nd_alloc(864);
-        hd_zero(tlg_tip20_channel_reserve_node_nb, 864);
+@once @span(return, 864) fn tlg_tip20_channel_reserve_node_nw() -> u64 {
+    if tlg_tip20_channel_reserve_node_nb != 0 {
+        return tlg_tip20_channel_reserve_node_nb;
     }
-    return tlg_tip20_channel_reserve_node_nb;
+    tlg_tip20_channel_reserve_node_nb = nd_alloc(864);
+    if tlg_tip20_channel_reserve_node_nb != 0 {
+        hd_zero(tlg_tip20_channel_reserve_node_nb, 864);
+        return tlg_tip20_channel_reserve_node_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_tip20_channel_reserve_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_tip20_channel_reserve_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_tip20_channel_reserve_node_nw();
     if s == tlg_tip20_channel_reserve_node_S_ch_settled {
         w_to_be(b, 0, k0);
@@ -129,7 +148,7 @@ fn tlg_tip20_channel_reserve_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_tip20_channel_reserve_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_tip20_channel_reserve_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_tip20_channel_reserve_node_S_out {
         return lr_copy(d, tlg_tip20_channel_reserve_node_nw() + 640);
     }
@@ -154,13 +173,13 @@ fn tlg_tip20_channel_reserve_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_channel_reserve_node_err != NP_OK {
             return 0;
         }
-        let r = np_sload(ch_a, sl, sl + 32);
+        let r = np_sload(tlg_tip20_channel_reserve_node_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_channel_reserve_node_err = r;
             return 0;
         }
     } else {
-        hd_sload(ch_a, sl, sl + 32);
+        hd_sload(tlg_tip20_channel_reserve_node_acct(), sl, sl + 32);
     }
     if s == tlg_tip20_channel_reserve_node_S_channel_storage_credits {
         if hd_iszero(sl + 32, 24) == 0 {
@@ -171,7 +190,7 @@ fn tlg_tip20_channel_reserve_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_tip20_channel_reserve_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_tip20_channel_reserve_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_tip20_channel_reserve_node_S_out {
         return lr_copy(tlg_tip20_channel_reserve_node_nw() + 640, v);
     }
@@ -182,45 +201,42 @@ fn tlg_tip20_channel_reserve_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         return lr_copy(tlg_tip20_channel_reserve_node_nw() + 704, v);
     }
     if s == tlg_tip20_channel_reserve_node_S_ch_settled {
-        let pw = tlg_tip20_channel_reserve_node_pword(s, k0, k1, 0);
+        tlg_tip20_channel_reserve_node_pword(s, k0, k1, 0);
         if tlg_tip20_channel_reserve_node_m != 0 && gas_tempo >= Fork.T4 && tlg_tip20_channel_reserve_node_err == NP_OK {
             // a field store loads its word again (Packable::store)
-            let r = np_sload(ch_a, tlg_tip20_channel_reserve_node_pbuf(), tlg_tip20_channel_reserve_node_pbuf() + 64);
+            let r = np_sload(tlg_tip20_channel_reserve_node_acct(), tlg_tip20_channel_reserve_node_pbuf(), tlg_tip20_channel_reserve_node_pbuf() + 64);
             if r != NP_OK {
                 tlg_tip20_channel_reserve_node_err = r;
             }
         }
-        let tv = tlg_tip20_channel_reserve_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 20, tv + 20, 12);
+        w_to_be(tlg_tip20_channel_reserve_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_tip20_channel_reserve_node_pbuf() + 32 + 20, tlg_tip20_channel_reserve_node_pbuf() + 64 + 20, 12);
         return tlg_tip20_channel_reserve_node_pdone();
     }
     if s == tlg_tip20_channel_reserve_node_S_ch_deposit {
-        let pw = tlg_tip20_channel_reserve_node_pword(s, k0, k1, 0);
+        tlg_tip20_channel_reserve_node_pword(s, k0, k1, 0);
         if tlg_tip20_channel_reserve_node_m != 0 && gas_tempo >= Fork.T4 && tlg_tip20_channel_reserve_node_err == NP_OK {
             // a field store loads its word again (Packable::store)
-            let r = np_sload(ch_a, tlg_tip20_channel_reserve_node_pbuf(), tlg_tip20_channel_reserve_node_pbuf() + 64);
+            let r = np_sload(tlg_tip20_channel_reserve_node_acct(), tlg_tip20_channel_reserve_node_pbuf(), tlg_tip20_channel_reserve_node_pbuf() + 64);
             if r != NP_OK {
                 tlg_tip20_channel_reserve_node_err = r;
             }
         }
-        let tv = tlg_tip20_channel_reserve_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 8, tv + 20, 12);
+        w_to_be(tlg_tip20_channel_reserve_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_tip20_channel_reserve_node_pbuf() + 32 + 8, tlg_tip20_channel_reserve_node_pbuf() + 64 + 20, 12);
         return tlg_tip20_channel_reserve_node_pdone();
     }
     if s == tlg_tip20_channel_reserve_node_S_ch_close_at {
-        let pw = tlg_tip20_channel_reserve_node_pword(s, k0, k1, 0);
+        tlg_tip20_channel_reserve_node_pword(s, k0, k1, 0);
         if tlg_tip20_channel_reserve_node_m != 0 && gas_tempo >= Fork.T4 && tlg_tip20_channel_reserve_node_err == NP_OK {
             // a field store loads its word again (Packable::store)
-            let r = np_sload(ch_a, tlg_tip20_channel_reserve_node_pbuf(), tlg_tip20_channel_reserve_node_pbuf() + 64);
+            let r = np_sload(tlg_tip20_channel_reserve_node_acct(), tlg_tip20_channel_reserve_node_pbuf(), tlg_tip20_channel_reserve_node_pbuf() + 64);
             if r != NP_OK {
                 tlg_tip20_channel_reserve_node_err = r;
             }
         }
-        let tv = tlg_tip20_channel_reserve_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 4, tv + 28, 4);
+        w_to_be(tlg_tip20_channel_reserve_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_tip20_channel_reserve_node_pbuf() + 32 + 4, tlg_tip20_channel_reserve_node_pbuf() + 64 + 28, 4);
         return tlg_tip20_channel_reserve_node_pdone();
     }
     let sl = tlg_tip20_channel_reserve_node_slot(s, k0, k1);
@@ -229,7 +245,7 @@ fn tlg_tip20_channel_reserve_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_channel_reserve_node_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(ch_a, sl, sl + 32);
+        let r = np_sstore(tlg_tip20_channel_reserve_node_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_channel_reserve_node_err = r;
         }
@@ -238,7 +254,7 @@ fn tlg_tip20_channel_reserve_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if tlg_tip20_channel_reserve_node_err != NP_OK {
         return 0;
     }
-    return hd_sstore(ch_a, sl, sl + 32);
+    return hd_sstore(tlg_tip20_channel_reserve_node_acct(), sl, sl + 32);
 }
 
 // A packed persistent cell's word (field cells of one slot), as the
@@ -253,15 +269,20 @@ fn tlg_tip20_channel_reserve_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 // three words it read and did not write (slot and word at + 96, + 160,
 // + 224), as the reference reads a struct once into a local: a read of one
 // of them is not loaded again; any write forgets them.
-fn tlg_tip20_channel_reserve_node_pbuf() -> u64 {
-    if tlg_tip20_channel_reserve_node_pb == 0 {
-        tlg_tip20_channel_reserve_node_pb = nd_alloc(288);
-        hd_zero(tlg_tip20_channel_reserve_node_pb, 288);
+@once @span(return, 288) fn tlg_tip20_channel_reserve_node_pbuf() -> u64 {
+    if tlg_tip20_channel_reserve_node_pb != 0 {
+        return tlg_tip20_channel_reserve_node_pb;
     }
-    return tlg_tip20_channel_reserve_node_pb;
+    tlg_tip20_channel_reserve_node_pb = nd_alloc(288);
+    if tlg_tip20_channel_reserve_node_pb != 0 {
+        hd_zero(tlg_tip20_channel_reserve_node_pb, 288);
+        return tlg_tip20_channel_reserve_node_pb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(288);
 }
 
-@grant(rawstate) fn tlg_tip20_channel_reserve_node_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
+@grant(rawstate) @span(return, 32) fn tlg_tip20_channel_reserve_node_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
     let sl = tlg_tip20_channel_reserve_node_slot(s, k0, k1);
     let b = tlg_tip20_channel_reserve_node_pbuf();
     if tlg_tip20_channel_reserve_node_pl == 0 {
@@ -299,7 +320,7 @@ fn tlg_tip20_channel_reserve_node_pbuf() -> u64 {
     if tlg_tip20_channel_reserve_node_m != 0 && rd != 0 {
         tlg_tip20_channel_reserve_node_pl = 1;
         if tlg_tip20_channel_reserve_node_err == NP_OK {
-            let r = np_sload(ch_a, b, b + 32);
+            let r = np_sload(tlg_tip20_channel_reserve_node_acct(), b, b + 32);
             if r != NP_OK {
                 tlg_tip20_channel_reserve_node_err = r;
             }
@@ -307,7 +328,7 @@ fn tlg_tip20_channel_reserve_node_pbuf() -> u64 {
         return b + 32;
     }
     tlg_tip20_channel_reserve_node_pl = tlg_tip20_channel_reserve_node_m;
-    hd_peek(ch_a, b, b + 32);
+    hd_peek(tlg_tip20_channel_reserve_node_acct(), b, b + 32);
     return b + 32;
 }
 
@@ -317,7 +338,7 @@ fn tlg_tip20_channel_reserve_node_pbuf() -> u64 {
         if tlg_tip20_channel_reserve_node_err != NP_OK {
             return 0;
         }
-        return hd_sstore(ch_a, b, b + 32);
+        return hd_sstore(tlg_tip20_channel_reserve_node_acct(), b, b + 32);
     }
     tlg_tip20_channel_reserve_node_pd = 1;
     return 0;
@@ -326,9 +347,9 @@ fn tlg_tip20_channel_reserve_node_pbuf() -> u64 {
 fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
     if tlg_tip20_channel_reserve_node_pd != 0 && tlg_tip20_channel_reserve_node_err == NP_OK {
         let b = tlg_tip20_channel_reserve_node_pbuf();
-        let r = np_group_load(ch_a, b);
+        let r = np_group_load(tlg_tip20_channel_reserve_node_acct(), b);
         if r == NP_OK {
-            r = np_sstore(ch_a, b, b + 32);
+            r = np_sstore(tlg_tip20_channel_reserve_node_acct(), b, b + 32);
         }
         if r != NP_OK {
             tlg_tip20_channel_reserve_node_err = r;
@@ -340,7 +361,7 @@ fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -352,11 +373,13 @@ fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_CHAN, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_tip20_channel_reserve_node_nw() + 128;
+    let o = np_o();
+    let t = tlg_tip20_channel_reserve_node_nw() + 384;
     if sel == 0x956c8327 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_channel_reserve_node_nw() + 128;
         tlg_tip20_channel_reserve_node_m = 1;
         tlg_tip20_channel_reserve_node_err = NP_OK;
         let e = tlg_tip20_channel_reserve_node_close_grace_period(a);
@@ -370,7 +393,6 @@ fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_channel_reserve_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -379,7 +401,6 @@ fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_channel_reserve_node_nw() + 128;
         tlg_tip20_channel_reserve_node_m = 1;
         tlg_tip20_channel_reserve_node_err = NP_OK;
         let e = tlg_tip20_channel_reserve_node_voucher_typehash(a);
@@ -393,7 +414,6 @@ fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_channel_reserve_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -402,7 +422,6 @@ fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_channel_reserve_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 0, 32);
         tlg_tip20_channel_reserve_node_m = 1;
         tlg_tip20_channel_reserve_node_err = NP_OK;
@@ -417,7 +436,6 @@ fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_channel_reserve_node_nw() + 640);
         w_to_be(o, 32, tlg_tip20_channel_reserve_node_nw() + 672);
         w_to_be(o, 64, tlg_tip20_channel_reserve_node_nw() + 704);
@@ -431,7 +449,6 @@ fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_tip20_channel_reserve_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_tip20_channel_reserve_node_m = 1;
         tlg_tip20_channel_reserve_node_err = NP_OK;
@@ -446,7 +463,6 @@ fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_channel_reserve_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -455,7 +471,7 @@ fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-@total fn tlg_tip20_channel_reserve_node_rev(e: u64) -> u64 {
+fn tlg_tip20_channel_reserve_node_rev(e: u64) -> u64 {
     if tlg_tip20_channel_reserve_node_err != NP_OK {
         return tlg_tip20_channel_reserve_node_err;
     }
@@ -484,4 +500,3 @@ fn tlg_tip20_channel_reserve_node_ovf(d: u64) -> u64 {
     return 0;
 }
 // ---- end of node bindings ----
-@legacy;

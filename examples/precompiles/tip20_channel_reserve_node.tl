@@ -47,6 +47,7 @@ op storage_credits_of(user: address) {
     out = channel_storage_credits[user];
 }
 
+node checked;
 node account ch_a;
 node slot ch_settled = 0 field 20 12;
 node slot ch_deposit = 0 field 8 12;
