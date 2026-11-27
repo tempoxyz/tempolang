@@ -1880,13 +1880,7 @@ var hd_aa_outn: u64;
 
 // Low 64 bits of a 32-byte big-endian value.
 @total @span(p, 32) fn hd_be64(p: u64) -> u64 {
-    let v = 0;
-    let i = 24;
-    while i < 32 fuel 32 {
-        v = (v << 8) | load8(p + i);
-        i = i + 1;
-    }
-    return v;
+    return bswap(load64(p + 24));
 }
 
 @trusted("sg_wa, sg_wa_len are set together (sig_prim: the WebAuthn data, inside the decoded span (a, n) sig_parse read, which stays mapped with the pool; saves restore both); halts unless k == sg_wa_len") @span(return, k) fn hd_wa_at(k: u64) -> u64 {
