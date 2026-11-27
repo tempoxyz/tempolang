@@ -3349,7 +3349,14 @@ var r3_wkk: [u64; 64];
     let head = r3_shr(ro);
     let tail = r3_shr(ro + 128);
     let rbase = R3_ROFF + R3_RB * (r3_w & 15);
-    if tail >= head {
+    if tail > head {
+        // records past the published head were taken: something other
+        // than the parent's r3_head published into this ring (a forked
+        // copy of the producer); stop rather than wait forever
+        r3_shw(ro + 384, R3_E_SEQ);
+        return 2;
+    }
+    if tail == head {
         return 0;
     }
     // apply time: this call's, less its hash-ahead passes (two clock reads
@@ -3697,6 +3704,7 @@ var r3_ahset: u64;
 
 // Block bn's writes end (blocks close in order, from any first number).
 @total fn r3_close(bn: u64) -> u64 {
+    r3p_tc[bn & 63] = r3s_now();
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
@@ -3730,11 +3738,77 @@ var r3_ahset: u64;
     return 0;
 }
 
+// The parent's root timings: r3_close's time per close (by bn % 64), and
+// since the last stats line the roots taken, the ns r3_root waited and the
+// ns from each close to its root's return. r3_stat_every > 0 prints a line
+// every that many roots (the caller's knob, TL_D3_R3_STATS in disk3): those
+// plus every worker's counters' change (r3_wstat: phase 1, the barrier,
+// phase 2, the account fold, applying, hash-ahead passes, CPU, records),
+// summed over the workers and the largest one's, in ms (records as counts).
+var r3p_tc: [u64; 64];
+var r3p_n: u64;
+var r3p_wait: u64;
+var r3p_lat: u64;
+var r3p_last: [u64; 256];
+var r3_stat_every: u64;
+
+@total fn r3p_line() -> u64 {
+    put('r'); put('3'); put(':'); put(' ');
+    put_num(r3p_n);
+    put(' '); put('w'); put('='); put_num(r3p_wait / 1000000);
+    put(' '); put('l'); put('='); put_num(r3p_lat / 1000000);
+    let i = 0;
+    while i < 8 fuel 8 {
+        let k = i;
+        if i == 5 {
+            k = 9;
+        } else if i == 6 {
+            k = 10;
+        } else if i == 7 {
+            k = 15;
+        }
+        let sum = 0;
+        let mx = 0;
+        let w = 0;
+        while w < r3_r && w < 16 fuel 16 {
+            let v = r3_wstat(w, k);
+            let d = wsub(v, r3p_last[(w << 4) + k]);
+            r3p_last[(w << 4) + k] = v;
+            sum = wadd(sum, d);
+            if d > mx {
+                mx = d;
+            }
+            w = w + 1;
+        }
+        if k != 15 {
+            sum = sum / 1000000;
+            mx = mx / 1000000;
+        }
+        put(' '); put('k'); put_num(k); put('=');
+        put_num(sum); put('/'); put_num(mx);
+        i = i + 1;
+    }
+    put(10);
+    flush();
+    r3p_n = 0;
+    r3p_wait = 0;
+    r3p_lat = 0;
+    return 0;
+}
+
 // Root of block bn into out (32 bytes): 0, or an error (a worker's).
 @span(out, 32) fn r3_root(bn: u64, out: u64) -> u64 {
+    let t0 = r3s_now();
     let e = r3_wait_p3(wadd(bn, 1));
     if e != 0 {
         return e;
+    }
+    let t1 = r3s_now();
+    r3p_wait = wadd(r3p_wait, wsub(t1, t0));
+    r3p_lat = wadd(r3p_lat, wsub(t1, r3p_tc[bn & 63]));
+    r3p_n = wadd(r3p_n, 1);
+    if r3_stat_every > 0 && r3p_n >= r3_stat_every {
+        r3p_line();
     }
     let ro = R3_OOFF + 64 * (bn % 64);
     if r3_shr(ro) != wadd(bn, 1) {

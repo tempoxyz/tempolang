@@ -89,6 +89,7 @@ var d3s_k_fl: [u8; 16] = "TL_D3_R3_FLUSH=";
 var d3s_k_ep: [u8; 16] = "TL_D3_R3_EPOCH=";
 var d3s_k_cn: [u8; 16] = "TL_D3_R3_CANARY=";
 var d3s_k_pc: [u8; 16] = "TL_D3_R3_PCAN=";
+var d3s_k_st: [u8; 16] = "TL_D3_R3_STATS=";
 var d3s_m_on: [u8; 40] = "state_disk3: r3 roots, workers ";
 var d3s_m_err: [u8; 40] = "\nstate_disk3: r3 failed, error ";
 var d3s_m_fin: [u8; 64] = "\nstate_disk3: r3's root differs from the sealed one at block ";
@@ -255,6 +256,8 @@ fn d3s_start() -> u64 {
     d3s_canary = d3s_env(bufaddr(d3s_k_cn), 16, n, 0);
     // tests: store/v3_r3p.tl's canaries (4: no layer streamed at a restart)
     v3p_canary = d3s_env(bufaddr(d3s_k_pc), 14, n, 0);
+    // an "r3:" line of root timings every that many roots (0: none)
+    r3_stat_every = d3s_env(bufaddr(d3s_k_st), 15, n, 0);
     // given roots: every layer merged (pages and summaries agree), v2 roots
     // nothing from here on
     d3_rc(v2_given_settle(), 8);
