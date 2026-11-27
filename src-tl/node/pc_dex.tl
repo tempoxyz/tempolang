@@ -304,7 +304,7 @@ fn dx_sstore_group(k: u64, v: u64) -> u64 {
     return dx_sstore(k, v);
 }
 
-@pre(n <= 8 && off <= 31) fn dx_fwrite64(k: u64, off: u64, n: u64, x: u64) -> u64 {
+@pre(n <= 8 && off <= 31) @total fn dx_fwrite64(k: u64, off: u64, n: u64, x: u64) -> u64 {
     let v = dx_alloc(32);
     let r = dx_sload(k, v);
     if r != NP_OK {
@@ -422,7 +422,7 @@ fn dx_usd(tok20: Tip20Addr) -> u64 {
 }
 
 // books[key].best_bid_tick / best_ask_tick .write(tb) (packed: RMW).
-@span(bk, 160) fn dx_best_write(bk: u64, is_bid: u64, tb: u64) -> u64 {
+@span(bk, 160) @total fn dx_best_write(bk: u64, is_bid: u64, tb: u64) -> u64 {
     let off = 2;
     if is_bid {
         off = 0;

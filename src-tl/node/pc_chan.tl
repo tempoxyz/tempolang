@@ -58,7 +58,7 @@ var ch_pt: u64;          // resolved payee of open / topUp (20): bufaddr(ch_ptb)
 var ch_ptb: [u8; 32];
 var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
 
-@once fn ch_init() -> u64 {
+@once @total fn ch_init() -> u64 {
     if ch_inited == 1 {
         return 0;
     }
