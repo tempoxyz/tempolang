@@ -54,7 +54,9 @@
 // recovery (the WAL replays with v2's roots).
 // Knobs: TL_D3_R3 (1, the default: r3; 0: v2's roots), TL_D3_R3_W (workers, 0: inline in this process;
 // default 4), TL_D3_R3_FLUSH (writes per worker between hash-ahead passes,
-// default 4096; 0: hash only at the close), TL_D3_R3_EPOCH.
+// default 4096; 0: hash only at the close), TL_D3_R3_EPOCH, TL_D3_R3_STATS (an r3: line
+// of root timings every N roots), TL_D3_R3_WARM (the warm-up's wait at open in
+// ms, default 30000; 0: no warm-up; d3s_warm).
 // Exits: 74 an r3 call failed (a worker died or halted), 73 a root r3 gave
 // differs from v2's for the same finalized block, 95 the capture is full.
 
@@ -70,6 +72,7 @@ const D3S_P_REBUILD = 3;           // d3s_rebuild
 const D3S_P_SYNC = 4;              // d3s_acct_sync
 const D3S_P_CLOSE = 5;             // d3s_post
 const D3S_P_STOP = 6;              // d3s_stop
+const D3S_P_WARM = 8;              // d3s_warm
 
 var d3s_on: u64;
 var d3s_up: u64;                   // 1: r3 runs and roots
@@ -98,6 +101,11 @@ var d3s_k_ep: [u8; 16] = "TL_D3_R3_EPOCH=";
 var d3s_k_cn: [u8; 16] = "TL_D3_R3_CANARY=";
 var d3s_k_pc: [u8; 16] = "TL_D3_R3_PCAN=";
 var d3s_k_st: [u8; 16] = "TL_D3_R3_STATS=";
+var d3s_k_wm: [u8; 16] = "TL_D3_R3_WARM=";
+var d3s_wm: u64;                   // the warm-up: 0 off, else ms the store's open waits for it (TL_D3_R3_WARM)
+var d3s_wo: [u8; 32];              // the Nonce precompile's hashed address
+var d3s_wok: u64;                  // stats: 1 the open's warm-up finished in time
+var d3s_m_wm: [u8; 40] = "state_disk3: r3 warm-up done ms ";
 var d3s_m_on: [u8; 40] = "state_disk3: r3 roots, workers ";
 var d3s_m_err: [u8; 40] = "\nstate_disk3: r3 failed, error ";
 var d3s_m_fin: [u8; 64] = "\nstate_disk3: r3's root differs from the sealed one at block ";
@@ -204,6 +212,30 @@ fn d3s_pins() -> u64 {
     return r;
 }
 
+// The warm-up (store/r3.tl r3_warm): r3's workers reveal and hash the
+// Nonce precompile's storage trie (the expiring-nonce ring and seen set,
+// whose writes land at random over millions of slots, so every bucket is
+// touched within a few blocks) in their idle time after every start. At the
+// store's open the node waits for it, at most d3s_wm ms, so the first
+// blocks do not pay for it; after a restart between blocks it runs alongside
+// them. TL_D3_R3_WARM=0 turns it off.
+fn d3s_warm(wait: u64) -> u64 {
+    if d3s_wm == 0 || d3s_inl == 1 {
+        return 0;
+    }
+    st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3s_wo));
+    r3_warm(r3_prod(D3S_P_WARM), bufaddr(d3s_wo));
+    if wait == 1 {
+        let t0 = r3s_now();
+        d3s_wok = r3_warm_wait(d3s_wm);
+        d3_say(bufaddr(d3s_m_wm), 40);
+        put_num(wsub(r3s_now(), t0) / 1000000);
+        put(10);
+        flush();
+    }
+    return 0;
+}
+
 // r3 started at store open (r3_start: its mapping and the JIT keccak).
 fn d3s_go() -> u64 {
     let r = d3s_pins();
@@ -212,6 +244,7 @@ fn d3s_go() -> u64 {
     }
     d3s_up = 1;
     v3p_catchup(v2l_fcount());
+    d3s_warm(1);
     return 0;
 }
 
@@ -227,6 +260,7 @@ fn d3s_regp() -> u64 {
     if v3p_canary != 4 {
         v3p_catchup(v2l_fcount());
     }
+    d3s_warm(0);
     return 0;
 }
 
@@ -266,6 +300,8 @@ fn d3s_start() -> u64 {
     v3p_canary = d3s_env(bufaddr(d3s_k_pc), 14, n, 0);
     // an "r3:" line of root timings every that many roots (0: none)
     r3_stat_every = d3s_env(bufaddr(d3s_k_st), 15, n, 0);
+    // the warm-up's wait at open, ms (0: no warm-up)
+    d3s_wm = d3s_env(bufaddr(d3s_k_wm), 14, n, 30000);
     // given roots: every layer merged (pages and summaries agree), v2 roots
     // nothing from here on
     d3_rc(v2_given_settle(), 8);

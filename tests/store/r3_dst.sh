@@ -62,6 +62,15 @@ while [ $s -le "$SEEDS" ]; do
     done
     s=$((s + 1))
 done
+# the warm-up (store/r3.tl r3_warm): 8 owners revealed and hashed in the
+# workers' idle time while the blocks run, every root still the model's
+for s in 1 2 3; do
+    for r in 1 4 16; do
+        out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r 5 0 1500 $(( s % 3 )) 0 0 5 2 1 2>&1); rc=$?
+        runs=$((runs + 1))
+        case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*) [ $rc -eq 0 ] || { echo "r3 FAIL warm rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL warm rc=$rc seed=$s R=$r: $out"; fail=1 ;; esac
+    done
+done
 for a in "101 3 4 0" "102 3 0 0" "103 3 8 50000"; do
     set -- $a
     out=$(timeout 300 "$T/dst" $1 $2 $3 $4 0 100000 1 1 2>&1); rc=$?

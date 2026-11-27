@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -24,7 +24,9 @@
 // frozen copy, r3p_cnt), and every block's bucket records (r3_bk_get) are
 // checked against the model (kind, count, a LEAF's key and value, a NODE's
 // lcp, branch hash and key prefix), and every bucket the block touched must
-// have one (in non-lag runs). CANARY 1..3 plants an engine bug
+// have one (in non-lag runs). WARM 1: right after the start, 8 fixed
+// owners' tries are warmed (r3_warm: revealed and hashed in the workers'
+// idle time, between the blocks' records). CANARY 1..3 plants an engine bug
 // (store/r3.tl r3_config), which must make a root differ.
 
 const DA = 1024;          // accounts
@@ -1272,6 +1274,13 @@ fn main() -> u64 {
         put_num(99);
         flush();
         return 2;
+    }
+    if d_num(12, 0) == 1 {
+        let wi = 0;
+        while wi < 8 fuel 8 {
+            r3_warm(r3_prod(0), d_k(wi * 37));
+            wi = wi + 1;
+        }
     }
     let bad = 0;
     let ok = 0;

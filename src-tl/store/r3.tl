@@ -157,6 +157,7 @@ const R3_R_ACCT2 = 3;
 const R3_R_DEL = 4;
 const R3_R_CLOSE = 5;
 const R3_R_STOP = 6;
+const R3_R_WARM = 7;      // owner @16: reveal its storage trie ahead (r3_warm)
 
 // account flags (root block w7)
 const R3_A_PUT = 1;
@@ -3471,6 +3472,9 @@ var r3_wkk: [u64; 64];
         } else if kind == R3_R_DEL {
             r3_apply_del();
             tail = tail + 1;
+        } else if kind == R3_R_WARM {
+            r3_warm_add();
+            tail = tail + 1;
         } else if kind == R3_R_CLOSE {
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
             tail = tail + 1;
@@ -3565,6 +3569,10 @@ var r3_wkk: [u64; 64];
         }
         if r == 1 {
             idle = 0;
+        } else if r3_wq_i < r3_wq_n && r3_shr(ro) == r3_shr(ro + 128) {
+            // nothing to apply: a step of the warm-up
+            r3_warm_step();
+            idle = 0;
         } else {
             idle = wadd(idle, 1);
             if idle > r3_spin {
@@ -3624,6 +3632,7 @@ var r3_wkk: [u64; 64];
         // counts, account summaries and roots zeroed (the rings restart at
         // 0 with the heads), instead of a new mapping per start
         pf_zero(mpt_sl(r3_sh(), R3_SHB, 0, R3_CTLB), R3_CTLB);
+        r3_wq_post = 0;
         let x = 0;
         while x < R3_WMAX fuel 16 {
             r3_shw(r3_xoff(x, 0), 0);
@@ -3777,6 +3786,171 @@ var r3_ahset: u64;
         w = w + 1;
     }
     return 0;
+}
+
+// ---- the warm-up: a trie revealed ahead of its writes ----
+// A worker starts with every storage trie unrevealed: the first write under
+// each of a trie's buckets reveals the bucket (its leaves from the provider,
+// r3_reveal) and the next pass hashes all of it. For a trie whose writes
+// land everywhere (the Nonce precompile's expiring-nonce ring and seen
+// set: random hashes over millions of slots) that is most of a close's work
+// for the first ~20 blocks after every start (docs/engine/disk3_profile.md,
+// 136-178 ms of root a block against 12-15). r3_warm(owner) asks every
+// worker to reveal and hash that trie in its idle time: between records,
+// one bucket a step (r3_get of the bucket's first key: the path's stubs
+// revealed, the bucket's leaves inserted), its nibbles only, and a
+// hash-ahead pass (r3_collect_rb, r3_run_jobs) every R3_WG steps and at the
+// end. A reveal only expands stubs into what the provider says is under
+// them, so the trie's contents and every root are unchanged; the pass
+// hashes what the reveals made dirty (the close would). A worker counts the
+// owners it finished at its control word 640 (r3_warm_done).
+const R3_WQ = 8;           // owners queued at most
+const R3_WG = 8;           // steps between hash-ahead passes
+var r3_wq_ow: [u64; 32];   // their key words
+var r3_wq_n: u64;          // owners queued
+var r3_wq_i: u64;          // the one being revealed
+var r3_wq_cur: u64;        // its next prefix
+var r3_wq_end: u64;        // its prefixes (16^dp; 0: not started)
+var r3_wq_dp: u64;         // their nibbles
+var r3_wq_done: u64;
+var r3_wq_steps: u64;      // stats: steps taken
+
+// A WARM record (in r3_rec): its owner queued.
+@total fn r3_warm_add() -> u64 {
+    if r3_inline == 1 || r3_wq_n >= R3_WQ {
+        r3_wq_done = wadd(r3_wq_done, 1);
+        r3_shw(1024 * (r3_w & 15) + 640, r3_wq_done);
+        return 0;
+    }
+    let q = r3_wq_n;
+    let j = 0;
+    while j < 4 fuel 4 {
+        r3_wq_ow[(q << 2) + j] = bswap(pf_r64(bufaddr(r3_rec), 256, 16 + (j << 3)));
+        j = j + 1;
+    }
+    r3_wq_n = q + 1;
+    return 0;
+}
+
+// The queued owner's hash-ahead pass.
+@total fn r3_warm_hash(rb: u64) -> u64 {
+    r3_inahead = 1;
+    r3_collect_rb(rb);
+    r3_run_jobs();
+    r3_inahead = 0;
+    return 0;
+}
+
+// One step: the next prefix of the owner being revealed.
+@total fn r3_warm_step() -> u64 {
+    let q = r3_wq_i;
+    if q >= r3_wq_n || q >= R3_WQ {
+        return 0;
+    }
+    let j = 0;
+    while j < 4 fuel 4 {
+        r3_ow[j] = r3_wq_ow[(q << 2) + j];
+        j = j + 1;
+    }
+    let rb = r3_owner();
+    if r3_wq_end == 0 {
+        let d = r3_bk_depth(rb);
+        if d < 1 {
+            d = 1;
+        }
+        if d > 5 {
+            d = 5;
+        }
+        r3_wq_dp = d;
+        r3_wq_end = 1 << (4 * d);
+        r3_wq_cur = 0;
+    }
+    let dp = r3_wq_dp & 7;
+    if dp == 0 || dp > 5 {
+        return r3_halt(R3_HALT);
+    }
+    // the next prefix whose first nibble is this worker's
+    let p = r3_wq_cur;
+    let sh = (4 * dp - 4) & 31;
+    let top = p >> sh;
+    let t = top;
+    while t < 16 && r3_wof(t) != r3_w fuel 16 {
+        t = t + 1;
+    }
+    if t != top {
+        p = t << sh;
+    }
+    if p < r3_wq_end {
+        r3_kw[0] = p << (64 - 4 * dp);
+        r3_kw[1] = 0;
+        r3_kw[2] = 0;
+        r3_kw[3] = 0;
+        r3_get(rb);
+        r3_wq_cur = p + 1;
+        r3_wq_steps = wadd(r3_wq_steps, 1);
+        if (r3_wq_steps % R3_WG) == 0 {
+            r3_warm_hash(rb);
+        }
+        return 1;
+    }
+    r3_warm_hash(rb);
+    r3_wq_i = q + 1;
+    r3_wq_end = 0;
+    r3_wq_done = wadd(r3_wq_done, 1);
+    r3_shw(1024 * (r3_w & 15) + 640, r3_wq_done);
+    return 1;
+}
+
+// Every worker reveals and hashes owner's storage trie (32 bytes, hashed)
+// in its idle time (none inline: the inline engine has no idle time).
+@span(owner, 32) fn r3_warm(p: R3Prod, owner: u64) -> u64 {
+    if r3_inline == 1 {
+        return 0;
+    }
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let at = r3_slot_at(w);
+        let sh = r3_sh();
+        pf_w64(sh, R3_SHB, at, R3_R_WARM);
+        rlp_copy_from(sh, R3_SHB, at + 16, owner, 32, 0, 32);
+        r3_publish(w, 1);
+        r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
+        w = w + 1;
+    }
+    r3_wq_post = wadd(r3_wq_post, 1);
+    return 0;
+}
+
+var r3_wq_post: u64;       // warm-ups posted since the workers started
+
+// Waits at most ms for every warm-up posted (r3_warm_done): 1 done, 0 not
+// yet.
+@total fn r3_warm_wait(ms: u64) -> u64 {
+    let t0 = r3s_now();
+    let it = 0;
+    while r3_warm_done() == 0 && it < 100000000 fuel 100000000 {
+        if wsub(r3s_now(), t0) > wmul(ms, 1000000) {
+            return 0;
+        }
+        r3s_wait(mpt_sl(r3_sh(), R3_SHB, 640, 8), r3_shr(640), 1000000);
+        it = it + 1;
+    }
+    return r3_warm_done();
+}
+
+// 1 when every worker finished every warm-up posted since they started.
+@total fn r3_warm_done() -> u64 {
+    if r3_inline == 1 {
+        return 1;
+    }
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        if r3_shr(1024 * w + 640) < r3_wq_post {
+            return 0;
+        }
+        w = w + 1;
+    }
+    return 1;
 }
 
 // Block bn's writes end (blocks close in order, from any first number).
