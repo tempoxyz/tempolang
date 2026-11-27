@@ -190,7 +190,7 @@ fn us_caps() -> u64 {
     let j = 0;
     while j < l fuel TF_MAXL { store8(p + j, 0xff); j = j + 1; }
     us_eq(tf_lossy(p, l, 5), 1); us_eq(tf_sl, 3 * l);
-    us_eq(tf_lcap[5] >= 3 * l, 1); us_eq(tf_lcap[5] % 65536, 0);
+    us_eq(tf_sp, tf_slot(5));
     j = 0;
     while j < 3 * l fuel TF_MAXL {
         let c = 0xbd;
@@ -198,9 +198,9 @@ fn us_caps() -> u64 {
         if j % 3 == 1 { c = 0xbf; }
         us_eq(load8(tf_sp + j), c); j = j + 1;
     }
-    let saved = tf_sp; let cap = tf_lcap[5];
+    let saved = tf_sp;
     us_eq(tf_lossy(p, l + 1, 5), 0); us_eq(tf_sp, saved); us_eq(tf_sl, 3 * l);
-    us_eq(tf_lcap[5], cap); us_eq(tf_lbuf[5], saved);
+    us_eq(tf_slot(5), saved);
     // Valid max-sized tf_str remains zero-copy, while MAX+1 is rejected.
     // A separate zero-filled ABI buffer: selector, head and length plus
     // all actual input bytes. MAX+1 must fail on its cap, not truncation.

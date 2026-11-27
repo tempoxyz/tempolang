@@ -959,10 +959,13 @@ const TF_MAXW = 524288;              // its data words
 
 var tf_inited: u64;
 var tf_b: u64;           // scratch words tf_b + 32k, k < 32
-var tf_d: u64;           // event data, tf_dcap bytes (tf_dneed grows it)
-var tf_dcap: u64;
 var tf_spa: [u64; 8];    // decoded string argument i: data address, length
 var tf_sla: [u64; 8];
+var tf_sk: [u64; 8];     // where its bytes are: 0 the calldata at tf_so[i], 1 its lossy slot (tf_slot)
+var tf_so: [u64; 8];
+var tf_tc: [u8; 32];     // TokenCreated's topic
+var tf_tr: [u8; 32];     // RoleMembershipUpdated's topic
+var tf_tpb: [u8; 128];   // an event's topics
 var tf_t_created: u64;
 var tf_t_role: u64;
 var tf_a: u64;           // factory address
@@ -973,12 +976,47 @@ var tf_a: u64;           // factory address
     }
     tf_inited = 1;
     tf_b = nd_alloc(1024);
-    tf_dcap = 16384;
-    tf_d = nd_alloc(tf_dcap);
-    tf_t_created = np_c32(0x44f7b8011db3e364, 0x7a530b4ff635726d, 0xe5fafc8fa8ad10f0, 0xf31c0eb9dd52fc65);
-    tf_t_role = np_c32(0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
+    np_put32(bufaddr(tf_tc), 0x44f7b8011db3e364, 0x7a530b4ff635726d, 0xe5fafc8fa8ad10f0, 0xf31c0eb9dd52fc65);
+    np_put32(bufaddr(tf_tr), 0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
+    tf_t_created = bufaddr(tf_tc);
+    tf_t_role = bufaddr(tf_tr);
     tf_a = np_c20(0x20fc0000);
     return 0;
+}
+
+// The event data buffer, TF_MAXL bytes (np_emit's most), mapped on first use.
+var tf_dp: u64;
+@once @total @span(return, TF_MAXL) fn tf_db() -> u64 {
+    if tf_dp != 0 {
+        return tf_dp;
+    }
+    tf_dp = nd_mmap(TF_MAXL);
+    if tf_dp != 0 {
+        return tf_dp;
+    }
+    // unreachable: nd_mmap halts rather than return 0
+    return nd_mmap(TF_MAXL);
+}
+
+// The lossy string slots: TF_MAXL bytes for each string argument i < 8,
+// mapped on first use (only the pages a decode writes are backed).
+const TF_LBC = 134217728;
+var tf_lp: u64;
+@once @total @span(return, TF_LBC) fn tf_lb() -> u64 {
+    if tf_lp != 0 {
+        return tf_lp;
+    }
+    tf_lp = nd_mmap(TF_LBC);
+    if tf_lp != 0 {
+        return tf_lp;
+    }
+    // unreachable: nd_mmap halts rather than return 0
+    return nd_mmap(TF_LBC);
+}
+
+@total @span(return, TF_MAXL) @pre(i < 8) fn tf_slot(i: u64) -> u64 {
+    let b = tf_lb();
+    return b + TF_MAXL * i;
 }
 
 @trusted("word k of tf_b, its init: nd_alloc(1024); k <= 30; before the init tf_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 30) fn tf_w(k: u64) -> u64 {
@@ -1002,14 +1040,7 @@ var tf_ab: [u8; 64];      // tf_addr's preimage: sender (left-padded), salt
     return np_be(h, 8);
 }
 
-// tf_d holds at least sz bytes (a larger mapping when it does not yet).
-fn tf_dneed(sz: u64) -> u64 {
-    if sz > tf_dcap {
-        tf_dcap = (sz + 1048575) / 1048576 * 1048576;
-        tf_d = nd_mmap(tf_dcap);
-    }
-    return 0;
-}
+
 
 // One dynamic string argument i of inp (n bytes), decoded as alloy does
 // (take_indirection, a length word, take_padded_slice): its data address
@@ -1022,65 +1053,83 @@ fn tf_dneed(sz: u64) -> u64 {
 // past it (over 5.5 MB of input; 30M gas buys under 4 MB of memory).
 var tf_sp: u64;
 var tf_sl: u64;
-fn tf_str(inp: u64, n: u64, i: u64) -> u64 {
+@total @span(inp, n) @pre(i < 8) fn tf_str(inp: u64, n: u64, i: u64) -> u64 {
     let o = np_arg(inp, i);
     if hd_iszero(o, 24) == 0 {
         return 0;
     }
     let off = np_be(o + 24, 8);
-    if off > n || 4 + off + 32 > n {
-        return 0;
+    if off > n {
+        return 0;                               // the length word past the calldata
     }
-    let lp = inp + 4 + off;
-    if hd_iszero(lp, 24) == 0 {
-        return 0;
+    let c = tf_str_at(inp + off, n - off, i);
+    if c == 1 {
+        tf_so[i] = 36 + off;
     }
-    let l = np_be(lp + 24, 8);
-    if l > n || 4 + off + 32 + l > n {
+    return c;
+}
+
+// tf_str at the offset: q is the calldata less its selector at off (qn
+// bytes to the calldata's end): the length word at q + 4, then the data.
+@total @span(q, qn) @pre(i < 8) fn tf_str_at(q: u64, qn: u64, i: u64) -> u64 {
+    if qn < 36 || hd_iszero(q + 4, 24) == 0 {
+        return 0;                               // the length word past the calldata (4 + off + 32 > n)
+    }
+    let l = np_be(q + 28, 8);
+    if l > qn - 36 {
         return 0;
     }
     if l > TF_MAXL {
         return 2;
     }
-    if gas_tempo >= Fork.T11 && 4 + off + 32 + (l + 31) / 32 * 32 > n {
+    if gas_tempo >= Fork.T11 && l + (32 - l % 32) % 32 > qn - 36 {
         return 2;
     }
-    tf_sp = lp + 32;
+    return tf_str_d(q + 36, qn - 36, l, i);
+}
+
+// The l data bytes at p (inside its pn): tf_sp / tf_sl and argument i.
+@total @span(p, pn) @pre(i < 8 && l <= TF_MAXL) fn tf_str_d(p: u64, pn: u64, l: u64, i: u64) -> u64 {
+    if l > pn {
+        return 0;                               // unreachable: tf_str_at checked it
+    }
+    tf_sp = p;
     tf_sl = l;
-    if tf_utf8(lp + 32, l) == 0 {
+    let k = 0;
+    if tf_utf8(p, l) == 0 {
         if gas_tempo >= Fork.T11 {
             return 2;
         }
         // String detokenize before T11: String::from_utf8_lossy
-        if tf_lossy(lp + 32, l, i) == 0 {
+        if tf_lossy(p, l, i) == 0 {
             return 2;
         }
+        k = 1;
     }
     tf_spa[i] = tf_sp;
     tf_sla[i] = tf_sl;
+    tf_sk[i] = k;
     return 1;
 }
 
-// String::from_utf8_lossy of p[0..l) into argument i's buffer (tf_lbuf[i],
-// grown as needed): each maximal invalid subpart (a byte that cannot start
+// String::from_utf8_lossy of p[0..l) into argument i's slot (tf_slot):
+// each maximal invalid subpart (a byte that cannot start
 // a sequence, or a sequence's valid prefix cut short by a bad or missing
 // continuation byte) becomes U+FFFD (EF BF BD). Sets tf_sp / tf_sl; 0 when
 // the result would pass TF_MAXL.
-var tf_lbuf: [u64; 8];
-var tf_lcap: [u64; 8];
-fn tf_lossy(p: u64, l: u64, i: u64) -> u64 {
+@total @span(p, l) @pre(i < 8) fn tf_lossy(p: u64, l: u64, i: u64) -> u64 {
     if l > TF_MAXL / 3 {
         return 0;
     }
-    if tf_lcap[i] < 3 * l {
-        tf_lcap[i] = (3 * l + 65535) / 65536 * 65536;
-        tf_lbuf[i] = nd_mmap(tf_lcap[i]);
-    }
-    let o = tf_lbuf[i];
+    let o = tf_slot(i);
     let m = 0;
     let j = 0;
-    while j < l fuel TF_MAXL {
+    let k = 0;                                  // steps: each takes a byte at least, so k <= j
+    while j < l && k < l fuel TF_MAXL {
         let r = pa_utf8_step(p, j, l);
+        if m > TF_MAXL - 3 {
+            return 0;                           // unreachable: m <= 3 j < 3 l <= TF_MAXL
+        }
         if (r >> 63) != 0 {
             store8(o + m, 0xef);
             store8(o + m + 1, 0xbf);
@@ -1088,10 +1137,21 @@ fn tf_lossy(p: u64, l: u64, i: u64) -> u64 {
             m = m + 3;
             j = r & ((1 << 63) - 1);
         } else {
-            hd_copy(o + m, p + j, r - j);
-            m = m + (r - j);
-            j = r;
+            let t = 0;
+            while t < 4 && j < r && j < l && m < TF_MAXL fuel 4 {
+                store8(o + m, load8(p + j));
+                m = m + 1;
+                j = j + 1;
+                t = t + 1;
+            }
+            if j < r {
+                return 0;                       // unreachable: a sequence is at most 4 bytes, inside p[0..l)
+            }
         }
+        k = k + 1;
+    }
+    if j < l {
+        return 0;                               // unreachable: each step takes a byte
     }
     tf_sp = o;
     tf_sl = m;
@@ -1103,7 +1163,7 @@ fn tf_lossy(p: u64, l: u64, i: u64) -> u64 {
 // a token named "Quoicou\u00e8rge".
 // One byte per step: need is the continuation bytes the current sequence
 // still expects, first whether the next is its first (bounded by lo/hi).
-@total @span(p, 16777216) @pre(l <= TF_MAXL) fn tf_utf8(p: u64, l: u64) -> u64 {
+@total @span(p, l) @pre(l <= TF_MAXL) fn tf_utf8(p: u64, l: u64) -> u64 {
     let j = 0;
     let need = 0;
     let first = 1;
@@ -1157,19 +1217,149 @@ fn tf_lossy(p: u64, l: u64, i: u64) -> u64 {
     return np_store_str(tok, k, p, l, 1);
 }
 
-// One string into the TokenCreated data at tf_d + at: length word and padded
-// bytes; returns the bytes written.
-fn tf_put_str(at: u64, p: u64, l: u64) -> u64 {
-    let d = tf_d + at;
-    np_u64_32(d, l);
-    let w = (l + 31) / 32 * 32;
-    hd_zero(d + 32, w);
-    hd_copy(d + 32, p, l);
-    return 32 + w;
+// One string into the TokenCreated data at d + at (dn bytes): length word
+// and padded bytes, the l at p (inside its pn); returns the bytes written,
+// 0 when they do not fit.
+@total @span(d, dn, p, pn) fn tf_put_str(d: u64, dn: u64, at: u64, p: u64, pn: u64, l: u64) -> u64 {
+    if at > dn {
+        return 0;
+    }
+    return tf_put_at(d + at, dn - at, p, pn, l);
+}
+
+@total @span(q, qn, p, pn) fn tf_put_at(q: u64, qn: u64, p: u64, pn: u64, l: u64) -> u64 {
+    if qn < 32 {
+        return 0;
+    }
+    np_u64_32(q, l);
+    let w = tf_put_bytes(q + 32, qn - 32, p, pn, l);
+    if w == 0 && l > 0 {
+        return 0;
+    }
+    return wadd(32, w);
+}
+
+// l bytes from p (inside its pn) at q (qn bytes), zero-padded to a word:
+// the bytes written, 0 when they do not fit.
+@total @span(q, qn, p, pn) fn tf_put_bytes(q: u64, qn: u64, p: u64, pn: u64, l: u64) -> u64 {
+    if l > pn || l > qn || l > TF_MAXL {
+        return 0;
+    }
+    let pad = (32 - l % 32) % 32;
+    if pad > qn - l {
+        return 0;
+    }
+    hd_copy(q, p, l);
+    tf_zero_at(q + l, qn - l, pad);
+    return l + pad;
+}
+
+@total @span(q, qn) fn tf_zero_at(q: u64, qn: u64, pad: u64) -> u64 {
+    if pad > qn || pad > 32 {
+        return 0;
+    }
+    return hd_zero(q, pad);
+}
+
+// Argument i (tf_str) as the l bytes at p inside its pn, for each use:
+// its calldata bytes (inp, n) at tf_so[i], or its lossy slot.
+@total @span(inp, n) @pre(i < 8) fn tf_arg_usd(inp: u64, n: u64, i: u64) -> u64 {
+    let l = tf_sla[i];
+    if tf_sk[i] != 0 {
+        let s = tf_slot(i);
+        return tf_usd_p(s, TF_MAXL, l);
+    }
+    let o = tf_so[i];
+    if o > n {
+        return 0;                               // unreachable: tf_str found it inside
+    }
+    return tf_usd_p(inp + o, n - o, l);
+}
+
+@total @span(p, pn) fn tf_usd_p(p: u64, pn: u64, l: u64) -> u64 {
+    if l != 3 || pn < 3 {
+        return 0;
+    }
+    return load8(p) == 0x55 && load8(p + 1) == 0x53 && load8(p + 2) == 0x44;
+}
+
+@total @span(tok, 20, inp, n) @pre(i < 8) fn tf_arg_store(tok: u64, s: u64, inp: u64, n: u64, i: u64) -> u64 {
+    let l = tf_sla[i];
+    if tf_sk[i] != 0 {
+        let b = tf_slot(i);
+        return tf_store_p(tok, s, b, TF_MAXL, l);
+    }
+    let o = tf_so[i];
+    if o > n {
+        return np_uns(72);                      // unreachable: tf_str found it inside
+    }
+    return tf_store_p(tok, s, inp + o, n - o, l);
+}
+
+@total @span(tok, 20, p, pn) fn tf_store_p(tok: u64, s: u64, p: u64, pn: u64, l: u64) -> u64 {
+    if l > pn {
+        return np_uns(72);                      // unreachable: tf_str found it inside
+    }
+    return tf_store_str(tok, s, p, l);
+}
+
+@total @span(d, dn, inp, n) @pre(i < 8) fn tf_arg_put(d: u64, dn: u64, at: u64, inp: u64, n: u64, i: u64) -> u64 {
+    let l = tf_sla[i];
+    if tf_sk[i] != 0 {
+        let b = tf_slot(i);
+        return tf_put_str(d, dn, at, b, TF_MAXL, l);
+    }
+    let o = tf_so[i];
+    if o > n {
+        return 0;                               // unreachable: tf_str found it inside
+    }
+    return tf_put_str(d, dn, at, inp + o, n - o, l);
+}
+
+// is_allowed_logo_uri of argument i (l <= 256).
+@total @span(inp, n) @pre(i < 8) fn tf_arg_logo_ok(inp: u64, n: u64, i: u64) -> u64 {
+    let l = tf_sla[i];
+    if tf_sk[i] != 0 {
+        let b = tf_slot(i);
+        return tf_logo_ok_p(b, TF_MAXL, l);
+    }
+    let o = tf_so[i];
+    if o > n {
+        return 0;                               // unreachable: tf_str found it inside
+    }
+    return tf_logo_ok_p(inp + o, n - o, l);
+}
+
+@total @span(p, pn) fn tf_logo_ok_p(p: u64, pn: u64, l: u64) -> u64 {
+    if l > pn || l > 256 {
+        return 0;
+    }
+    return np_logo_ok(p, l);
+}
+
+// write_logo_uri of argument i (l <= 256) on tok (np_t20_write_logo).
+@total @span(tok, 20, caller20, 20, inp, n) @pre(i < 8) fn tf_arg_logo_w(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, i: u64) -> u64 {
+    let l = tf_sla[i];
+    if tf_sk[i] != 0 {
+        let b = tf_slot(i);
+        return tf_logo_w_p(tok, caller20, b, TF_MAXL, l);
+    }
+    let o = tf_so[i];
+    if o > n {
+        return np_uns(72);                      // unreachable: tf_str found it inside
+    }
+    return tf_logo_w_p(tok, caller20, inp + o, n - o, l);
+}
+
+@total @span(tok, 20, caller20, 20, p, pn) fn tf_logo_w_p(tok: Tip20Addr, caller20: u64, p: u64, pn: u64, l: u64) -> u64 {
+    if l > pn || l > 256 {
+        return np_uns(72);                      // unreachable: tf_str found it inside, np_factory_rest checked l
+    }
+    return np_t20_write_logo(tok, caller20, p, l);
 }
 
 // TIP20Token::initialize(sender, name, symbol, currency, quote, admin) at tok.
-fn tf_initialize(tok: u64, sender20: u64, inp: u64, n: u64, quote20: u64, admin20: u64) -> u64 {
+@total @span(tok, 20, sender20, 20, inp, n, quote20, 20, admin20, 20) fn tf_initialize(tok: u64, sender20: u64, inp: u64, n: u64, quote20: u64, admin20: u64) -> u64 {
     let r = np_use(gp(GP_CODE_DEPOSIT));
     if r != NP_OK {
         return r;
@@ -1177,13 +1367,16 @@ fn tf_initialize(tok: u64, sender20: u64, inp: u64, n: u64, quote20: u64, admin2
     let aw = np_tw(29);
     w_from_be(aw, tok, 0, 20);
     let ai = sx_slot(aw);
+    if ai >= SX_MAXA {
+        return np_uns(74);                      // unreachable: sx_slot halts when full
+    }
     let cb = sx_halloc(1);
     store8(cb, 0xef);
     sx_make_live(ai);
     sx_set_code(ai, cb, 1);
     let i = 0;
     while i < 3 fuel 3 {
-        r = tf_store_str(tok, 2 + i, tf_spa[i], tf_sla[i]);
+        r = tf_arg_store(tok, 2 + i, inp, n, i);
         if r != NP_OK {
             return r;
         }
@@ -1224,7 +1417,11 @@ fn tf_initialize(tok: u64, sender20: u64, inp: u64, n: u64, quote20: u64, admin2
         hd_zero(v, 32);
         store8(v + 23, 1);
         store8(v + 31, 1);
-        r = np_sstore(np_a_403, k, v);
+        let a4 = tf_w(8);
+        hd_zero(a4, 32);
+        store8(a4, 0x40);
+        store8(a4 + 1, 0x3c);
+        r = np_sstore(a4, k, v);
     } else {
         np_u64_32(k, 7);
         r = np_sload(tok, k, v);
@@ -1259,8 +1456,8 @@ fn tf_initialize(tok: u64, sender20: u64, inp: u64, n: u64, quote20: u64, admin2
     if r != NP_OK {
         return r;
     }
-    let tp = tf_w(16);
-    hd_copy(tp, tf_t_role, 32);
+    let tp = bufaddr(tf_tpb);
+    hd_copy(tp, bufaddr(tf_tr), 32);
     hd_zero(tp + 32, 32);
     hd_zero(tp + 64, 12);
     hd_copy(tp + 76, admin20, 20);
@@ -1270,9 +1467,9 @@ fn tf_initialize(tok: u64, sender20: u64, inp: u64, n: u64, quote20: u64, admin2
 }
 
 // Decodes the string arguments name, symbol, currency (and with lg the
-// logoURI, argument 6) into tf_spa / tf_sla: NP_OK, a decode error's empty
+// logoURI, argument 6) into tf_spa / tf_sla (tf_sk, tf_so): NP_OK, a decode error's empty
 // revert, or NP_UNS for a strict-only verdict (tf_str 2).
-fn tf_args(inp: u64, n: u64, lg: u64) -> u64 {
+@total @span(inp, n) fn tf_args(inp: u64, n: u64, lg: u64) -> u64 {
     let c = 0;
     let bad = 0;
     let i = 0;
@@ -1298,7 +1495,7 @@ fn tf_args(inp: u64, n: u64, lg: u64) -> u64 {
     return NP_OK;
 }
 
-fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
+@total @span(sender20, 20, inp, n) fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
     if np_need(n, 6) == 0 {
         return np_rev_empty();
     }
@@ -1338,8 +1535,7 @@ fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
     if np_flag == 0 {
         return np_rev(TF_E_QUOTE);
     }
-    let cp = tf_spa[2];
-    if tf_sla[2] == 3 && load8(cp) == 0x55 && load8(cp + 1) == 0x53 && load8(cp + 2) == 0x44 {
+    if tf_arg_usd(inp, n, 2) == 1 {
         r = np_t20_is_usd(quote);
         if r != NP_OK {
             return r;
@@ -1356,23 +1552,34 @@ fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     // TokenCreated(token indexed, name, symbol, currency, quoteToken, admin, salt)
+    let d = tf_db();
     let at = 6 * 32;
-    tf_dneed(at + 3 * 32 + (tf_sla[0] + 31) / 32 * 32 + (tf_sla[1] + 31) / 32 * 32 + (tf_sla[2] + 31) / 32 * 32);
-    hd_zero(tf_d, at);
+    hd_zero(d, at);
     i = 0;
     while i < 3 fuel 3 {
-        np_u64_32(tf_d + 32 * i, at);
-        at = at + tf_put_str(at, tf_spa[i], tf_sla[i]);
+        np_u64_32(d + 32 * i, at);
+        let w = tf_arg_put(d, TF_MAXL, at, inp, n, i);
+        if w == 0 {
+            return np_uns(72);                  // unreachable: under 8 MB of calldata (30M gas) decode to under 16 MB
+        }
+        at = wadd(at, w);
         i = i + 1;
     }
-    hd_copy(tf_d + 96 + 12, quote, 20);
-    hd_copy(tf_d + 128 + 12, admin, 20);
-    hd_copy(tf_d + 160, salt, 32);
-    let tp = tf_w(20);
-    hd_copy(tp, tf_t_created, 32);
+    if at > TF_MAXL {
+        return np_uns(72);                      // unreachable: tf_put_str keeps it inside
+    }
+    hd_copy(d + 96 + 12, quote, 20);
+    hd_copy(d + 128 + 12, admin, 20);
+    hd_copy(d + 160, salt, 32);
+    let tp = bufaddr(tf_tpb);
+    hd_copy(tp, bufaddr(tf_tc), 32);
     hd_zero(tp + 32, 12);
     hd_copy(tp + 44, tok, 20);
-    r = np_emit(tf_a, 2, tp, tf_d, at);
+    let fa = tf_w(21);
+    hd_zero(fa, 32);
+    store8(fa, 0x20);
+    store8(fa + 1, 0xfc);
+    r = np_emit(fa, 2, tp, d, at);
     if r != NP_OK {
         return r;
     }
@@ -1396,7 +1603,7 @@ fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
 // examples/precompiles/tip20_factory_node.tl: isTIP20, getTokenAddress) does
 // not run: it has charged the input, checked the selector's ABI and found
 // sel none of its own.
-fn np_factory_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@total @span(caller20, 20, inp, n) fn np_factory_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     tf_init();
     let r = NP_OK;
     if sel == 0x68130445 {
@@ -1418,12 +1625,11 @@ fn np_factory_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let lp = tf_spa[6];
         let ll = tf_sla[6];
         if ll > 256 {
             return np_rev(E_LOGO_LONG);
         }
-        if ll > 0 && np_logo_ok(lp, ll) == 0 {
+        if ll > 0 && tf_arg_logo_ok(inp, n, 6) == 0 {
             return np_rev(E_LOGO_BAD);
         }
         r = tf_create(caller20, inp, n);
@@ -1437,7 +1643,7 @@ fn np_factory_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             // proves tok a Tip20Addr (the reference's from_address)
             return np_rev_empty();
         }
-        r = np_t20_write_logo(tok, caller20, lp, ll);
+        r = tf_arg_logo_w(tok, caller20, inp, n, 6);
         if r != NP_OK {
             return r;
         }

@@ -35,6 +35,7 @@ op get_token_address(sender: address, salt: bytes32) {
     out = TIP20_BASE + token_id;
 }
 
+node checked;
 node account tf_a;
 node ghost out;
 node ghost out_bool;

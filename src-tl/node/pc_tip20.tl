@@ -693,19 +693,17 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
 
 // load_bytes_like of the string at slot s of tok: the base SLOAD, then for a
 // long string ceil(len / 32) chunk SLOADs at keccak(slot) + i (each metered,
-// whatever the caller keeps). The first cap bytes (cap a multiple of 32, or
-// at least len) land at dst; the length goes to np_sl. A long length past
+// whatever the caller keeps). The first cap bytes (cap a multiple of 32)
+// land at dst; the length goes to np_sl. A long length past
 // u32::MAX reverts Panic(0x11) (calc_string_length); one past NP_STR_MAX
 // (storing it takes 500k SSTOREs) is metered without being kept, which
 // runs out of gas first. Not reachable on a valid chain, so NP_UNS: a
 // short length past 31 (tampered state, Rust's Fatal) and more than
 // NP_STR_MAXW chunk reads (52M gas at 100 each).
-@once fn np_t20_load_str(tok: Tip20Addr, s: u64, dst: u64, cap: u64) -> u64 {
-    if np_ls == 0 {
-        np_ls = nd_alloc(32 * 5);
-    }
-    let k = np_ls;
-    let v = np_ls + 32;
+@total @span(tok, 20, dst, cap) fn np_t20_load_str(tok: Tip20Addr, s: u64, dst: u64, cap: u64) -> u64 {
+    let b = np_t20_ls();
+    let k = b;
+    let v = b + 32;
     np_slot(k, s);
     let r = np_sload(tok, k, v);
     if r != NP_OK {
@@ -718,50 +716,63 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
             return np_uns(13);           // unreachable: tampered state only (Rust: Fatal)
         }
         np_sl = sn;
-        if sn > cap {
-            sn = cap;
+        if sn <= cap {
+            hd_copy(dst, v, sn);
+        } else {
+            hd_copy(dst, v, cap);
         }
-        hd_copy(dst, v, sn);
         return NP_OK;
     }
-    let lw = np_ls + 64;
+    let lw = b + 64;
     w_from_be(lw, v, 0, 32);
-    if w_fits64(lw) == 0 || wsub(w_low64(lw), 1) / 2 > 0xffffffff {
+    let n = wsub(w_low64(lw), 1) / 2;
+    if w_fits64(lw) == 0 || n > 0xffffffff {
         return np_t20_ovf();
     }
-    let n = wsub(w_low64(lw), 1) / 2;
+    let keep = 1;
     if n > NP_STR_MAX {
-        cap = 0;                             // metered until out of gas, kept nowhere
+        keep = 0;                            // metered until out of gas, kept nowhere
     }
-    let bw = np_ls + 96;
+    let bw = b + 96;
     keccak256(k, 32, v);
     w_from_be(bw, v, 0, 32);
-    let one = np_ls + 64;
+    let one = b + 64;
     w_set64(one, 1);
     let words = (n + 31) / 32;
-    let lim = words;
-    if lim > NP_STR_MAXW {
-        lim = NP_STR_MAXW;
-    }
     let i = 0;
-    while i < lim fuel NP_STR_MAXW {
+    while i < words && i < NP_STR_MAXW fuel NP_STR_MAXW {
         w_to_be(k, 0, bw);
-        let at = v;
-        if 32 * i < cap {
-            at = dst + 32 * i;
+        let o = 32 * i;
+        if keep == 1 && o < cap && cap - o >= 32 {
+            r = np_sload(tok, k, dst + o);
+        } else {
+            r = np_sload(tok, k, v);
         }
-        r = np_sload(tok, k, at);
         if r != NP_OK {
             return r;
         }
         w_add(bw, bw, one);
         i = i + 1;
     }
-    if words > lim {
+    if words > NP_STR_MAXW {
         return np_uns(14);                   // unreachable: more than 52M gas of SLOADs
     }
     np_sl = n;
     return NP_OK;
+}
+
+// np_t20_load_str's scratch: key, value, 2 words, 1 chunk.
+@once @total @span(return, 160) fn np_t20_ls() -> u64 {
+    if np_ls != 0 {
+        return np_ls;
+    }
+    np_ls = nd_alloc(160);
+    if np_ls != 0 {
+        hd_zero(np_ls, 160);
+        return np_ls;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(160);
 }
 
 // Calldata shorter than the call's static arguments, or a call whose
@@ -1632,11 +1643,9 @@ const E_INVALID_TOKEN = 0xc1ab6dc1;      // InvalidToken()
 // currency() == "USD" of tok into np_flag: the whole string read (every
 // chunk of a long one metered), then compared. Also the fee manager's and
 // the DEX's validate_usd_currency.
-@once fn np_t20_is_usd(tok: Tip20Addr) -> u64 {
-    if np_ls == 0 {
-        np_ls = nd_alloc(32 * 5);
-    }
-    let c = np_ls + 128;
+@total @span(tok, 20) fn np_t20_is_usd(tok: Tip20Addr) -> u64 {
+    let b = np_t20_ls();
+    let c = b + 128;
     let r = np_t20_load_str(tok, 4, c, 32);
     if r != NP_OK { return r; }
     np_flag = np_sl == 3 && load8(c) == 0x55 && load8(c + 1) == 0x53 && load8(c + 2) == 0x44;
@@ -1942,22 +1951,22 @@ fn np_t20_set_logo(tok: Tip20Addr, caller20: u64, p: u64, l: u64) -> u64 {
 
 // write_logo_uri after validate_logo_uri: store the string, emit
 // LogoURIUpdated(updater, newLogoURI).
-fn np_t20_write_logo(tok: Tip20Addr, caller20: u64, p: u64, l: u64) -> u64 {
+@total @span(tok, 20, caller20, 20, p, l) @pre(l <= 256) fn np_t20_write_logo(tok: Tip20Addr, caller20: u64, p: u64, l: u64) -> u64 {
     let r = tf_store_str(tok, 5, p, l);
     if r != NP_OK { return r; }
-    let tp = np_ev;
+    let tp = bufaddr(np_evb);
     hd_copy(tp, bufaddr(np_topb) + 32 * NP_T_LOGO, 32);
     hd_zero(tp + 32, 12);
     hd_copy(tp + 44, caller20, 20);
-    // data: offset 32, length, bytes padded (l <= 256: fits tf_d)
-    let dd = tf_d;
+    // data: offset 32, length, bytes padded
+    let dd = tf_db();
     np_u64_32(dd, 32);
     np_u64_32(dd + 32, l);
-    let w = (l + 31) / 32 * 32;
-    hd_zero(dd + 64, w);
+    let pad = (32 - l % 32) % 32;
     hd_copy(dd + 64, p, l);
+    hd_zero(dd + 64 + l, pad);
     np_out_len = 0;
-    return np_emit(tok, 2, tp, dd, 64 + w);
+    return np_emit(tok, 2, tp, dd, 64 + l + pad);
 }
 
 // burnAt(from, amount) (T12+): not paused, BURN_AT_ROLE, from not protected,
