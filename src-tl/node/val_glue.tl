@@ -146,6 +146,7 @@ var vg_g_keys: u64;          // VG_GMAX x 32: the "G <key>" peers
 var vg_n_gout: u64;          // transactions gossiped (messages queued)
 var vg_n_gin: u64;           // gossiped to us
 var vg_n_gnew: u64;          // of those, admitted to the pool
+var vg_m_es: [u8; 24] = " seeds out/in/recovered ";
 var vg_m_gos: [u8; 32] = " gossip out/in/new ";
 var vg_m_dw: [u8; 64] = " devp2p peers live/ever/dropped/dup/bad/dialfail/ratelimited ";
 var vg_m_dw2: [u8; 48] = " hashes out/in/asked txs in/new/served ";
@@ -296,6 +297,14 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
     vg_in_stats();
     vg_pool_stats();
     spv_stats();
+    if (vd_es_out | vd_es_got) != 0 {
+        na_eputs(vg_m_es, 24);
+        na_enum(vd_es_out);
+        na_eput(47);
+        na_enum(vd_es_got);
+        na_eput(47);
+        na_enum(vd_seeds);
+    }
     if (vg_n_st_sent | vg_n_st_in) != 0 {
         na_eputs(vg_m_st, 48);
         na_enum(vg_n_st_sent);
@@ -634,6 +643,7 @@ fn vg_tr_init() -> u64 {
     }
     mp_tr = t;
     vd_tr = t;
+    vd_es_on = vgl_imp_px_getenv(b, n, bufaddr(vd_es_k), 6, 1);
     return 0;
 }
 
