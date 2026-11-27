@@ -131,6 +131,8 @@ var d3_pwk: [u8; 16] = "TL_V2_PREWRITE=";
 var d3_hck: [u8; 16] = "TL_D3H_CHECK=";
 var d3_mkk: [u8; 16] = "TL_D3_MERGE_K=";
 var d3_ppk: [u8; 16] = "TL_V3_RT_POP=";
+var d3_fdk: [u8; 16] = "TL_D3H_FEED=";
+var d3_dwk: [u8; 16] = "TL_D3H_WAIT=";
 var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
 var d3_envb: [u8; 131072];
 var d3_m_store: [u8; 48] = "\nstate_disk3: no store (the F line) opened\n";
@@ -577,6 +579,11 @@ fn d3_scold(a: u64) -> u64 {
                 d3_n_store_s = wadd(d3_n_store_s, 1);
                 d3_v2_slot(addr20, slot32, v);
             }
+        }
+        // the Nonce owner's hashed key, when the miss answer computed it,
+        // cached in the entry (staging and r3 then hash nothing)
+        if d3h_hk_of(slot32) == 1 {
+            return v3t_sfill_h(a, addr20, slot32, v, d3h_hkbuf());
         }
     }
     return v3t_sfill(a, addr20, slot32, v);
@@ -1461,13 +1468,20 @@ fn d3_commit_to(x: u64) -> u64 {
     return 0;
 }
 
-// Between blocks: the slabs' pages ahead of their allocation present, and
-// the record table back to its budget.
+// Between blocks: the slabs' pages ahead of their allocation present, the
+// record table back to its budget, then the nonce feeder's window inserted
+// (node/state_disk3_hot.tl d3hf_step: after the eviction, so it stays).
 fn d3_idle() -> u64 {
     // the stager's view moved on (node/state_disk3_stx.tl): what the table
     // may evict
     d3x_tick();
     v3t_ahead();
+    d3_evict_idle();
+    d3hf_step();
+    return 0;
+}
+
+fn d3_evict_idle() -> u64 {
     if v3t_stat(0) <= v3t_budget(1) && v3t_stat(1) <= v3t_budget(2) {
         return 0;
     }
@@ -1827,6 +1841,8 @@ fn sb_store_load(path: u64) -> u64 {
     d3_init();
     d3h_init();
     d3h_check = d3_env_num(bufaddr(d3_hck), 13, 0, 0);
+    // the nonce feeder (node/state_disk3_hot.tl d3hf_*; TL_D3H_FEED=0: off)
+    d3hf_on = d3_env_num(bufaddr(d3_fdk), 12, 1, 0);
     // a fresh WAL pre-written (store/v2_wal.tl v2w_prewrite; the front sets
     // TL_V2_PREWRITE=1 for v2 bundles)
     v2w_prewrite = d3_env_num(bufaddr(d3_pwk), 15, 0, 0);
@@ -1870,6 +1886,11 @@ fn sb_store_load(path: u64) -> u64 {
     d3_root_at_tip();
     // the expiring-nonce ring and seen set, read by a forked builder
     d3h_open();
+    // TL_D3H_WAIT=1 (tests, benches): its tables adopted before the first
+    // block, as a node running past the build's seconds has them
+    if d3_env_num(bufaddr(d3_dwk), 12, 0, 0) == 1 {
+        d3h_poll(1);
+    }
     // TL_D3_STX=1: the stager owns the store from here on
     // (node/state_disk3_stx.tl)
     d3x_open();
