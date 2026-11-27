@@ -49,7 +49,14 @@ every transfer included, every block re-executed by REF with every root
 checked, the follower's chain identical, and the restart losing no finalized
 block. The lone validator is the pipeline's first target (one validator,
 no subblocks); block 1 carries the validator's own DKG dealer log (extra
-data), the one block the first version builds the old way.
+data), which the pipeline carries (node/pipe.tl "Extra data"; block 1 is
+empty, so it goes the old way as an empty block: the PP line's empty=).
+After step 4's restart the validator proposes its log again in its next
+two blocks; the step requires a pipelined VAL to defer blocks again after
+the restart, and to execute blocks ahead (pre=3) when the pool held more
+than a block (PIPE_RUN heights in a row with transactions; the default
+load drains in one block, so for that run
+PER=60 CHUNK=3000 KILL_AT=8 STEPS=4).
 
 ## Mixnet with Rust tempo (SPEC test 4)
 

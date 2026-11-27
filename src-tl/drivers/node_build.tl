@@ -971,6 +971,26 @@ var nb_maxtx: u64;
 var nb_ek7: [u8; 16] = "NB_DECOY=";
 var nb_decoy: u64;
 var nb_ndecoy: u64;
+// NB_EXTRA=<k> (sequential loop): every k-th block's proposal carries
+// NB_XN bytes of header extra data (made from its number: a stand-in for
+// a validator's DKG dealer log, which execution never reads below an
+// epoch's boundary), as node/val_glue.tl's node_propose gives it; under
+// the pipelined propose (drivers/node_build_pipe.tl: node/pipe.tl's
+// pp_xok) the pipeline carries it in the header it seals.
+var nb_ek9: [u8; 16] = "NB_EXTRA=";
+var nb_extra: u64;
+const NB_XN = 300;
+var nb_xd: [u8; 300];
+
+// nb_xd: block num's extra data.
+fn nb_xfill(num: u64) -> u64 {
+    let i = 0;
+    while i < NB_XN fuel NB_XN {
+        nb_xd[i] = (i * 7 + num) & 255;
+        i = i + 1;
+    }
+    return 0;
+}
 
 fn nbk_rand() -> u64 {
     let x = nbk_rng;
@@ -1659,6 +1679,7 @@ fn main() -> u64 {
     nb_bdl = imp_env(bufaddr(nb_ek6), 12, 0);
     nb_decoy = imp_env(bufaddr(nb_ek7), 9, 0);
     nb_maxtx = imp_env(bufaddr(nb_ek8), 9, 0);
+    nb_extra = imp_env(bufaddr(nb_ek9), 9, 0);
     if pm == 1 || pm == 2 {
         if pm == 2 {
             nbp_grp = 1;
@@ -1739,7 +1760,13 @@ fn main() -> u64 {
                 }
                 mem_copy(bh, bufaddr(vt_tip), 32);
             }
+            if nb_extra > 0 && num % nb_extra == 0 {
+                nb_xfill(num);
+                vt_extra = bufaddr(nb_xd);
+                vt_extra_n = NB_XN;
+            }
             pr = nb_propose(bh, num, ts, out);
+            vt_extra_n = 0;
         }
         let td = nb_us();
         let k = pr_nsel;

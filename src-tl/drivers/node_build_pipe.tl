@@ -1,14 +1,22 @@
 // drivers/node_build.tl's proposal and summary hooks with PIPE_PROPOSE=1
 // (scripts/node-build/build.sh): each proposal through node/pipe.tl's
 // pp_propose (the pipeline on with TL_PIPE=1; TL_PIPE_TS=<block ms> gives
-// the block executed ahead the timestamp the next call passes), and the
-// RESULT line's pipeline counters:
+// the block executed ahead the timestamp the next call passes; NB_EXTRA's
+// extra data carried: pp_xok), and the RESULT line's pipeline counters:
 //   pp=<TL_PIPE> pp_piped= pp_fresh= pp_pre= pp_reexec= pp_drop= pp_idle=
 //   pp_local= (node/pipe.tl pp_n_*)
 var nbq_w: [u8; 80] = "pp pp_piped pp_fresh pp_pre pp_reexec pp_drop pp_idle pp_local ";
 
 @span(parent, 32, out, 32) fn nb_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
-    return pp_propose(parent, view, ts_ms, out);
+    // drivers/node_build.tl's NB_EXTRA blocks: a dealer log's stand-in,
+    // which the pipeline carries (node/pipe.tl "Extra data")
+    pp_xok = 0;
+    if vt_extra_n != 0 {
+        pp_xok = 1;
+    }
+    let r = pp_propose(parent, view, ts_ms, out);
+    pp_xok = 0;
+    return r;
 }
 
 // node/pipe_cand.tl's test kill (the validator's TL_PIPE_DIE), which

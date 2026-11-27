@@ -28,7 +28,14 @@
 #     included KILL_AT percent of the transfers, restarted on the same
 #     datadir, journal and mempool file: it resumes at or above its last
 #     finalized height (no finalized block lost or changed), includes every
-#     transfer, and the whole chain verifies as in 2.
+#     transfer, and the whole chain verifies as in 2. A pipelined VAL
+#     (PP lines in its log) must defer blocks again after the restart
+#     (its last PP line's fresh + pre > 0, once a block after the restart
+#     holds transactions), and execute blocks ahead (P lines with pre=3)
+#     when the pool held more than a block: PIPE_RUN (3) heights in a row
+#     after the restart with transactions. The default load drains in one
+#     block after the restart; PER=60 CHUNK=3000 KILL_AT=8 keeps the pool
+#     full for several.
 # Canaries (CANARY=1, after the steps): the verifier must refuse a chain
 # when its state is one dump byte off (the first block's root check), and
 # when one block's state root in the chain is changed; with CANARY=2 also a
@@ -66,7 +73,7 @@ D=$R/tests/node/pipe_devnet
 STEPS=${STEPS:-1 2 3 4}
 ACCOUNTS=${ACCOUNTS:-1000}; PER=${PER:-3}; EXP=${EXP:-1000}; CHUNK=${CHUNK:-150}; FEED_MS=${FEED_MS:-250}
 GAS=${GAS:-300000}; PAIRS=${PAIRS:-20000}; KILL_AT=${KILL_AT:-40}; TIMEOUT=${TIMEOUT:-180}
-SPEC=${SPEC-0}; CANARY=${CANARY:-0}
+SPEC=${SPEC-0}; CANARY=${CANARY:-0}; PIPE_RUN=${PIPE_RUN:-3}
 VAL_STATE=${VAL_STATE:-disk2}; FOL_STATE=${FOL_STATE:-full}
 VAL_ENV=${VAL_ENV:-}; FOL_ENV=${FOL_ENV:-}
 CACHE=${CACHE:-$HOME/.cache/tl-pipe-devnet}
@@ -354,6 +361,31 @@ compare() { # compare <a> <b>: the same hash, roots and txs at every height both
 txs_in() { awk '{ s += $5 } END { print s + 0 }' "$1"; }
 root0() { awk '$1 == 0 { print substr($3, 3) }' "$1"; }
 
+# pipe_after <first log> <restart log>: a pipelined VAL (PP lines,
+# node/pipe_glue.tl) deferred blocks after its restart, and executed blocks
+# ahead when the pool held more than a block (PIPE_RUN heights in a row
+# with transactions)
+pipe_after() {
+  grep -q '^PP ' "$1" || return 0
+  local last f p i e nt run piped
+  last=$(grep '^PP ' "$2" | tail -n 1)
+  ppkv() { echo "$last" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -n 1; }
+  f=$(ppkv fresh); p=$(ppkv pre); i=$(ppkv idle); e=$(ppkv empty)
+  f=${f:-0}; p=${p:-0}; i=${i:-0}; e=${e:-0}
+  # the heights after the restart whose block has transactions, and the
+  # longest run of them in a row
+  awk '$1 == "P" && $3 ~ /^[0-9]+$/ && length($4) == 64 { for (j = 5; j <= NF; j++) if ($j ~ /^t=[1-9]/) print $3 }' "$2" | sort -n -u > "$W/pipe_after.h"
+  nt=$(wc -l < "$W/pipe_after.h")
+  run=$(awk 'NR > 1 && $1 == l + 1 { r++ } NR == 1 || $1 != l + 1 { r = 1 } { l = $1; if (r > m) m = r } END { print m + 0 }' "$W/pipe_after.h")
+  piped=$(grep -c '^P .* pre=3 ' "$2" || :)
+  if [ "$nt" = 0 ]; then echo "  (restart: no block with transactions after the restart: the pipeline not checked)"; return 0; fi
+  if [ $((f + p)) -gt 0 ]; then ok "restart: the pipeline deferred $((f + p)) blocks after the restart (built and deferred $f, executed ahead $p; old way $i, empty $e; $nt with transactions)"
+  else bad "restart: no block deferred after the restart ($last)"; fi
+  if [ "$run" -ge "$PIPE_RUN" ]; then
+    if [ "$piped" -gt 0 ]; then ok "restart: $piped blocks executed ahead (pre=3) after the restart ($run heights in a row with transactions)"
+    else bad "restart: no block executed ahead after the restart, with $run heights in a row with transactions ($last)"; fi
+  fi
+}
 # ---------------------------------------------------------------- steps
 for s in $STEPS; do case $s in 1|2|3|4) ;; *) die "STEPS: 1 2 3 4" ;; esac; done
 has() { case " $STEPS " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -441,6 +473,7 @@ if has 4; then
       # counted over the chain above the kill's last F line: a block the
       # restart restored from JOURNAL.cand has its P line in the first log
       if drained $n "$((TOTAL - k_inc))" "$VRPC" "$((k_h + 1))" "$W/kill.out1"; then ok "restart: every transfer included by height $(fin_h "$W/$n.out")"; else bad "restart: not drained"; fi
+      pipe_after "$W/kill.out1" "$W/$n.out"
       stop $n
       # its RPC holds the blocks since the restart only: the chain is REF's
       # replay of its block store, and the heights above the restart are

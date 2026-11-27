@@ -26,6 +26,14 @@
 #    parent in another view, never finalized): the decoy takes the block
 #    executed ahead, the real proposal drops the one executed on the decoy
 #    (pp_drop > 0) and builds again (pp_fresh > 1).
+#  - extra (NB_EXTRA=3: every third block carries 300 bytes of header extra
+#    data, as a validator's proposal carries its DKG dealer log): the
+#    pipeline carries it in the header it seals (node/pipe.tl "Extra
+#    data"), so no block goes the old way (pp_idle=0, pp_fresh=1, no drop)
+#    and the chain holds block 3's extra data. Before that fix every one
+#    of those blocks idled the pipeline, as the two a restarted lone
+#    validator proposes with its log again did (tests/node/pipe_devnet
+#    step 4; bugrev/pipe_extra_idle).
 # usage: tests/node/pipe/run.sh <tlc>   (a stdin build0 like seed/tlc)
 # env: PIPE_ONLY (run only the scenarios whose name contains it)
 set -eu
@@ -65,5 +73,10 @@ want "depths check" '^RESULT check all_ok=1 blocks=1[0-9]$'
 run decoy $B NB_DECOY=3
 want "decoy builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* dcy=[1-9] pp=1 pp_piped=[1-9][0-9]* pp_fresh=[2-9][0-9]* pp_pre=[1-9][0-9]* pp_reexec=0 pp_drop=[1-9][0-9]* pp_idle=0 '
 want "decoy check" '^RESULT check all_ok=1 blocks=1[0-9]$'
+run extra $B NB_EXTRA=3
+want "extra builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* pp=1 pp_piped=[1-9][0-9]* pp_fresh=1 pp_pre=[1-9][0-9]* pp_reexec=0 pp_drop=0 pp_idle=0 pp_local=0$'
+want "extra check" '^RESULT check all_ok=1 blocks=1[0-9]$'
+# block 3's extra data in its header: rlp b9012c, then (i * 7 + 3) & 255
+[ "$skip" = 1 ] || grep -q '^R .*b9012c030a11181f262d343b' "$W/chain.pp" || { echo "extra chain: FAIL (no block carries NB_EXTRA's extra data)"; fail=1; }
 [ $fail = 0 ] && echo "pipe: ok"
 exit $fail
