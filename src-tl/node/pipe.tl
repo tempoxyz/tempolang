@@ -121,6 +121,7 @@ var pp_ms: [u64; 2];               // its build's ms (pr_ms), selection's and ex
 var pp_mss: [u64; 2];
 var pp_msx: [u64; 2];
 var pp_stg: [u64; 12];             // its pr_stg (PR_G_N each)
+var pp_fl: [u64; 2];               // 1: its build stopped at a size or deadline cap (pp_capn: the pool held a block's worth)
 
 // Counters (the glue's PP line, the drivers' summaries).
 var pp_n_piped: u64;               // blocks returned that executed in an earlier call
@@ -135,6 +136,7 @@ var pp_last_pre_ms: u64;           // the next block's execution ahead (ms, step
 var pp_last_wait_us: u64;          // pp_st_attach's wait for the last block's root (us)
 var pp_last_seal_us: u64;          // its real seal (us)
 var pp_last_nt: u64;               // the next block's transactions (0: none pending)
+var pp_last_full: u64;             // the next block stopped at a size or deadline cap (pp_fl; 0: not, or none pending)
 var pp_n_empty: u64;               // calls with nothing to select (an empty pool), left to vt_node_propose
 var pp_why: u64;                   // why the last call left its block to vt_node_propose (PP_W_*), 0 it did not
 var pp_xok: u64;                   // the caller's extra data (vt_extra) is not an outcome: the pipeline carries it (see above)
@@ -417,6 +419,7 @@ fn pp_exec(r: u64, parent: u64, view: u64, ts: u64, mode: u64) -> Executed {
         imp_b_defer = 1;           // pr_at_parent puts no provisional hash into the BLOCKHASH ring
     }
     let t0 = imp_now_us();
+    let c0 = pp_capn();
     let b = pp_xbegin(parent, view, ts);
     imp_b_defer = 0;
     vt_n_propose = wsub(vt_n_propose, 1);    // counted once per block returned (pp_step)
@@ -438,7 +441,37 @@ fn pp_exec(r: u64, parent: u64, view: u64, ts: u64, mode: u64) -> Executed {
         return 0;
     }
     pp_keep(q, parent);
+    pp_fl[q] = 0;
+    if pp_capn() != c0 {
+        pp_fl[q] = 1;
+    }
     return wadd(q, 1);
+}
+
+// The builds that stopped at a size or deadline cap so far: selections
+// that stopped at their time-fitted cap (pr_selcap) or with the block
+// full (gas or bytes), and transactions the build deadline cut
+// (node/propose.tl vt_n_sel_cap, vt_n_sel_full, vt_n_build_cut).
+fn pp_capn() -> u64 {
+    return wadd(wadd(vt_n_sel_cap, vt_n_sel_full), vt_n_build_cut);
+}
+
+// The pending block's header timestamp (ms), 0 with none pending.
+fn pp_pend_ms() -> u64 {
+    let t = pp_tok[0];
+    if t == 0 {
+        return 0;
+    }
+    return pp_tm[pp_slot(t)];
+}
+
+// 1 when the pending block stopped at a size or deadline cap (pp_fl).
+fn pp_pend_full() -> u64 {
+    let t = pp_tok[0];
+    if t == 0 {
+        return 0;
+    }
+    return pp_fl[pp_slot(t)];
 }
 
 // The open block's root posted (pp_st_defer; one the store refuses is
@@ -859,6 +892,7 @@ fn pp_flush() -> u64 {
     let tsn = pp_next_ts(pp_tm[q]);
     // c: the next block executed on the pending one's provisional state
     pp_last_nt = 0;
+    pp_last_full = 0;
     let t0 = imp_now_ms();
     pp_bh_chain(parent, pp_nm[q]);
     let b = pp_exec(nq, dq, view, tsn, PP_PROV);
@@ -895,6 +929,7 @@ fn pp_flush() -> u64 {
         let p = pp_post(b, out, view);
         if p != 0 {
             pp_last_nt = pp_ns[nq];
+            pp_last_full = pp_fl[nq];
             pp_n_pre = wadd(pp_n_pre, 1);
             pp_park(p);
         }
@@ -905,6 +940,7 @@ fn pp_flush() -> u64 {
             let p2 = pp_post(b2, out, view);
             if p2 != 0 {
                 pp_last_nt = pp_ns[nq];
+                pp_last_full = pp_fl[nq];
                 pp_n_reexec = wadd(pp_n_reexec, 1);
                 pp_park(p2);
             }

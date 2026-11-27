@@ -12,7 +12,14 @@
 #     disk3 open a datadir v2 the datadir tool imported, full loads the dump) from
 #     genesis; every transfer included; its chain (hash, state root,
 #     receipts root, tx count per height) read from its RPC and checked
-#     against its own F lines.
+#     against its own F lines. A pipelined VAL (PP lines) must propose on
+#     the node's cadence under this trickle feed (node/pipe_glue.tl
+#     ppg_cadence): the median interval between the P lines of consecutive
+#     finalized heights is at least half of CADENCE (the node input's
+#     cadence, 400 ms by default; the wait's lead takes at most half),
+#     leaving out the calls whose pending block stopped at a size or
+#     deadline cap (PP full=1, which propose at once), so a regression to a
+#     block every call (~50 ms) fails.
 #  2. verify: that chain imported by the full-state node (REF, a
 #     STATE_FILES=full validator, as a non-voting catch-up: SECONDS 0) from
 #     the same genesis + dump, anchored on the chain's own block 0: every
@@ -53,6 +60,8 @@
 #   FOL, FOL_STATE (full), FOL_ENV   step 3's follower (default REF)
 #   DT         the V2 datadir tool (default: VAL's bundle's, else built,
 #              scripts/harness/build-datadir.sh V2=1)
+#   CADENCE    the node input's cadence (ms, its "T" line; 400 when none):
+#              step 1's cadence check
 #   SPEC       the node input's "P" line (speculative child builds; default 0,
 #              as scripts/storage/buildbench.sh runs the builder), "" for none
 #   ACCOUNTS (1000, at most the 1000 the genesis funds), PER (3 protocol
@@ -73,7 +82,7 @@ D=$R/tests/node/pipe_devnet
 STEPS=${STEPS:-1 2 3 4}
 ACCOUNTS=${ACCOUNTS:-1000}; PER=${PER:-3}; EXP=${EXP:-1000}; CHUNK=${CHUNK:-150}; FEED_MS=${FEED_MS:-250}
 GAS=${GAS:-300000}; PAIRS=${PAIRS:-20000}; KILL_AT=${KILL_AT:-40}; TIMEOUT=${TIMEOUT:-180}
-SPEC=${SPEC-0}; CANARY=${CANARY:-0}; PIPE_RUN=${PIPE_RUN:-3}
+SPEC=${SPEC-0}; CANARY=${CANARY:-0}; PIPE_RUN=${PIPE_RUN:-3}; CADENCE=${CADENCE:-400}
 VAL_STATE=${VAL_STATE:-disk2}; FOL_STATE=${FOL_STATE:-full}
 VAL_ENV=${VAL_ENV:-}; FOL_ENV=${FOL_ENV:-}
 CACHE=${CACHE:-$HOME/.cache/tl-pipe-devnet}
@@ -386,6 +395,25 @@ pipe_after() {
     else bad "restart: no block executed ahead after the restart, with $run heights in a row with transactions ($last)"; fi
   fi
 }
+# cadence_check <name>: a pipelined VAL (PP lines) proposed on the cadence
+# (step 1's header): "<pairs> <median ms> <min ms>" of the intervals
+# between the P lines (w=) of consecutive finalized heights whose earlier
+# call left no capped block pending (its PP line's full=0)
+cadence_check() {
+  grep -q '^PP ' "$W/$1.out" || return 0
+  local m n med mn
+  m=$(awk 'NR == FNR { f[$2] = 1; next }
+    $1 == "PP" { full = 0; for (i = 2; i <= NF; i++) if ($i ~ /^full=/) full = substr($i, 6) + 0; next }
+    $1 == "P" && ($4 in f) && length($4) == 64 { w = -1; for (i = 5; i <= NF; i++) if ($i ~ /^w=/) w = substr($i, 3) + 0
+      if (w >= 0) { W[$3 + 0] = w; F[$3 + 0] = full }; full = 0 }
+    END { n = 0; for (h in W) if (((h + 1) in W) && F[h] == 0) d[n++] = W[h + 1] - W[h]
+      for (i = 1; i < n; i++) { x = d[i]; j = i - 1; while (j >= 0 && d[j] > x) { d[j + 1] = d[j]; j-- }; d[j + 1] = x }
+      if (n == 0) print 0, 0, 0; else print n, d[int((n - 1) / 2)], d[0] }' <(fins "$W/$1.out") "$W/$1.out")
+  n=${m%% *}; med=$(echo "$m" | cut -d' ' -f2); mn=${m##* }
+  if [ "$n" = 0 ]; then echo "  ($1: no consecutive heights without a capped block pending: the cadence not checked)"; return 0; fi
+  if [ "$med" -ge $((CADENCE / 2)) ]; then ok "$1: pipelined blocks on the cadence: interval p50 $med ms, min $mn ms over $n consecutive heights (at least $((CADENCE / 2)) ms: half of $CADENCE)"
+  else bad "$1: pipelined blocks below the cadence: interval p50 $med ms, min $mn ms over $n consecutive heights (want at least $((CADENCE / 2)) ms: a block every call?)"; fi
+}
 # ---------------------------------------------------------------- steps
 for s in $STEPS; do case $s in 1|2|3|4) ;; *) die "STEPS: 1 2 3 4" ;; esac; done
 has() { case " $STEPS " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -424,7 +452,7 @@ verify_step() { # verify_step <name>: both proofs, over its RPC's chain and over
 if has 1 || has 2; then
   t=$(now_ms)
   echo "== 1. lone validator"
-  if run_lone lone; then collect lone "$VRPC" || :; fi
+  if run_lone lone; then collect lone "$VRPC" || :; cadence_check lone; fi
   stop lone
   # a pipelined block finalizes from its kept receipts, never executed again
   # (the PP line's rx=: node/voter.tl vt_n_rx)

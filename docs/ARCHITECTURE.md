@@ -6258,10 +6258,16 @@ proposes its log again in its next two blocks (its block store replay does
 not mark it as on chain), and before the pipeline carried it those blocks
 went the old way, which on tests/node/pipe_devnet step 4's load drained the
 pool: no block after the restart was deferred (bugrev/pipe_extra_idle). With TL_PIPE=1 the
-glue waits for no cadence while there is work (vg_block_ms 0 while a block
-is pending or the pool holds entries: the build deadline is the cadence;
-an idle pool keeps the node input's, so empty blocks do not follow back to
-back) and forks no speculative child (vg_spec 0); each pipelined proposal prints a PP line before node_propose's
+glue keeps the node's cadence (pipe_glue.tl ppg_cadence: a block closes
+when its selection runs, so the next one closes the node input's
+vg_block_ms after the pending block closed, less the plain node's lead,
+or at once when the pending block stopped at a size or deadline cap,
+its selection's cap, a full block or the build deadline's cut, PP
+full=1: the pool held a block's worth; with no block pending, the cadence
+after the returned block, so empty blocks do not follow back to back; a
+block every call while the pool had entries lost 24% cold under txgen's
+load, docs/REAL_STATE.md "Pipelined disk3 under load") and forks no
+speculative child (vg_spec 0); each pipelined proposal prints a PP line before node_propose's
 P line (piped, the next block's execution ahead pre_ms and its
 transactions nt, the root's wait wait_us, the real seal seal_us, totals),
 and the P line's pre=3 marks a block executed in an earlier call; the PP
