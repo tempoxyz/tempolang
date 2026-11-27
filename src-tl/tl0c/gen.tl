@@ -3194,6 +3194,124 @@ var t0_nret: u64;
 }
 
 // A call after "(": an intrinsic or a function; rax = its result.
+// ---- register arguments ----
+// A function of 1 to T0_RA_MAX parameters takes its arguments in
+// registers: the last in rax, the one before it in rcx, then rdx
+// (t0_ra_reg). The caller evaluates them in order as before, pushing each
+// but the last (a later one may be a call), then pops them into their
+// registers and loads the simple ones (a lone number, const or local: no
+// effects, no trap, and calls cannot change a caller's local) straight
+// into theirs; nothing is left to pop after the call. The callee moves each
+// into the register the allocator gave the parameter, or else into a frame
+// slot after the saved registers; pass 1 counts a parameter's uses under
+// its stack displacement as before. No local lives in rax, rcx or rdx, and
+// the prologue (depth guard, saves) touches none of them.
+const T0_RA_MAX = 3;
+@total fn t0_ra(np: u64) -> u64 {
+    return np >= 1 && np <= T0_RA_MAX;
+}
+
+// mov r, a (r64, r64).
+@total fn t0_mov_rr(r: u64, a: u64) -> u64 {
+    asm_rex(1, a, r);
+    asm_byte(0x89);
+    asm_byte(0xc0 | ((a & 7) << 3) | (r & 7));
+    return 0;
+}
+
+// Register r = the simple argument whose end token is e.
+@total fn t0_ra_simple(e: u64, r: u64) -> u64 {
+    if e == 0 || e >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    t0_load_simple(e - 1, tok_val[e], r);
+    return 0;
+}
+
+// A call of function n (1 to T0_RA_MAX parameters) after its "(": the
+// argument k of np goes in register np - 1 - k (0 rax, 1 rcx, 2 rdx).
+@rec(T0_DEPTH256) fn t0_call_ra(dep: u64, n: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let np = fn_np[n];
+    if np == 0 || np > T0_RA_MAX {
+        fail_at(1, 0);
+    }
+    // A simple argument k's token + 1 (loaded after the others), else 0.
+    let s0 = 0;
+    let s1 = 0;
+    let s2 = 0;
+    let na = 0;
+    while na < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
+        let p = tp;
+        if p >= MAX_TOK - 1 {
+            fail_at(1, 0);
+        }
+        let e = tok_val[p + 1];
+        let simple = 0;
+        if na < np && tok_kind[p + 1] == TK_P && (e == P_COMMA || e == P_RP) {
+            simple = t0_simple_at(p, e);
+        }
+        if simple {
+            if na == 0 {
+                s0 = p + 1;
+            } else if na == 1 {
+                s1 = p + 1;
+            } else {
+                s2 = p + 1;
+            }
+            t0_adv();
+        } else {
+            gen_arg(gen_expr(dep - 1, 1));
+            if na + 1 < np {
+                asm_push_rax();
+            }
+        }
+        na = na + 1;
+        if eat_p(P_COMMA) == 0 {
+            want_p(P_RP);
+            break;
+        }
+    }
+    if na != np {
+        t0_fail(44);
+    }
+    // Pop the pushed arguments, the latest first (argument np - 2 into
+    // rcx, np - 3 into rdx), then load the simple ones.
+    if np == 3 {
+        if s1 == 0 {
+            asm_byte(0x59);
+        }
+        if s0 == 0 {
+            asm_byte(0x5a);
+        }
+    } else if np == 2 && s0 == 0 {
+        asm_byte(0x59);
+    }
+    if s0 != 0 {
+        t0_ra_simple(s0, np - 1);
+    }
+    if s1 != 0 && np >= 2 {
+        t0_ra_simple(s1, np - 2);
+    }
+    if s2 != 0 && np >= 3 {
+        t0_ra_simple(s2, np - 3);
+    }
+    if il_lvl != 0 {
+        il_bump(0, il_lvl);
+    }
+    t0_ncall = 1;
+    asm_call(fn_label[n]);
+    if il_lvl != 0 {
+        il_bump(5, il_lvl);
+    }
+    return 0;
+}
+
 @rec(T0_DEPTH256) fn gen_call(dep: u64, n: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
@@ -3300,6 +3418,9 @@ var t0_nret: u64;
                 }
             }
         }
+    }
+    if kind == 0 && t0_ra(fn_np[n]) {
+        return t0_call_ra(dep - 1, n);
     }
     let args = 0;
     while args < MAX_TOK && fast == 0 && eat_p(P_RP) == 0 fuel MAX_TOK {
@@ -4346,7 +4467,21 @@ fn gen_func_body(i: u64) -> u64 {
         if k1 > np {
             fail_at(1, 0);
         }
-        gen_push_local(p, 16 + 8 * (np - k1));
+        let pd = 16 + 8 * (np - k1);
+        let sb = rc_save_base;
+        let nu = rc_nused;
+        if rc_mode == 0 && np >= 1 && np <= T0_RA_MAX && sb < 0x10000000 && nu <= 16 {
+            // a register argument the allocator left in memory: its slot
+            // after the saved registers
+            let rk = rc_key(pd);
+            if rk >= RC_N {
+                fail_at(1, 0);
+            }
+            if rc_reg[rk] == 0 {
+                pd = asm_neg32(8 * (sb + nu + k1));
+            }
+        }
+        gen_push_local(p, pd);
         k = k1;
         if eat_p(P_COMMA) == 0 {
             want_p(P_RP);
@@ -4380,7 +4515,16 @@ fn gen_func_body(i: u64) -> u64 {
             fail_at(1, 0);
         }
         let r = rc_reg[rk];
-        if r != 0 {
+        let nu = rc_nused;
+        if np >= 1 && np <= T0_RA_MAX && nu <= 16 && k < np {
+            // the argument in register k: into its register or its slot
+            if r != 0 {
+                t0_mov_rr(r - 1, k);
+            } else {
+                let t = np - k;
+                rc_frame_reg(1, k, asm_neg32(8 * (base + nu + t)));
+            }
+        } else if r != 0 {
             rc_frame_reg(0, r - 1, d);
         }
         k = k + 1;
@@ -4399,7 +4543,11 @@ fn gen_func_body(i: u64) -> u64 {
     if rc_mode == 1 {
         asm_patch_i32(frame_at, asm_frame_size(max_slots));
     } else {
-        asm_patch_i32(frame_at, asm_frame_size(base + rc_nused));
+        let ns = base + rc_nused;
+        if t0_ra(np) {
+            ns = ns + np;
+        }
+        asm_patch_i32(frame_at, asm_frame_size(ns));
     }
     return 0;
 }
