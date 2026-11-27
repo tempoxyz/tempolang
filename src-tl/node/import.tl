@@ -854,35 +854,12 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         imp_px_rb = 0;
         return imp_rq_put(typ, cum);
     }
-    let i = 0;
     if imp_px_rt != 0 {
         // the worker's bloom and RLP after the cumulative gas (imp_px_bloom)
         let rt = imp_px_rt;
         imp_px_rt = 0;
         imp_px_rb = 0;
-        while i < 256 fuel 32 {
-            store64(imp_bloom + i, load64(imp_bloom + i) | load64(rt + 11 + i));
-            i = i + 8;
-        }
-        enc_init();
-        enc_u64(k);
-        let kl0 = wp;
-        if typ < 256 {
-            enc_byte(typ);
-        }
-        let s0 = wp;
-        enc_u64(if_success);
-        enc_u64(cum);
-        let sc = wp - s0;
-        mem_copy(bufaddr(imp_rsc), wb + s0, sc);
-        wp = s0;
-        enc_hdr(0xc0, sc + load64(rt));
-        enc_copy(bufaddr(imp_rsc), sc);
-        enc_copy(rt + 8, load64(rt));
-        if trie_put(wb, kl0, wb + kl0, wp - kl0) != IF_OK {
-            return U_TRIE;
-        }
-        return 0;
+        return imp_receipt_tail(typ, k, if_success, cum, rt + 8, load64(rt), imp_bloom);
     }
     if imp_px_rb != 0 {
         mem_copy(imp_rbloom, imp_px_rb, 256);    // the worker's (imp_px_bloom)
@@ -890,6 +867,38 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         return imp_receipt_enc(typ, k, if_success, cum, if_logs, if_logs_len, imp_bloom, 0);
     }
     return imp_receipt_enc(typ, k, if_success, cum, if_logs, if_logs_len, imp_bloom, 1);
+}
+
+// Receipt k from its tail q (tl bytes, imp_px_bloom: its bloom as an RLP
+// string, then its log list) into the open trie, that bloom ORed into bloom.
+@total @span(q, tl, bloom, 256) @pre(tl >= 259) fn imp_receipt_tail(typ: u64, k: u64, ok: u64, cum: u64, q: u64, tl: u64, bloom: u64) -> u64 {
+    let i = 0;
+    while i <= 248 fuel 32 {
+        store64(bloom + i, load64(bloom + i) | load64(q + 3 + i));
+        i = i + 8;
+    }
+    enc_init();
+    enc_u64(k);
+    let kl = wp;
+    if typ < 256 {
+        enc_byte(typ);
+    }
+    let sc = 2;                  // the status and cumulative gas: a byte each below 128
+    if ok >= 128 {
+        sc = sc + be_len(ok);
+    }
+    if cum >= 128 {
+        sc = sc + be_len(cum);
+    }
+    enc_hdr(0xc0, sc + tl);
+    enc_u64(ok);
+    enc_u64(cum);
+    enc_copy(q, tl);
+    let vl = wsub(wp, kl);
+    if trie_put(enc_at(0, kl), kl, enc_at(kl, vl), vl) != IF_OK {
+        return U_TRIE;
+    }
+    return 0;
 }
 
 // Receipt k (typ: its 2718 type byte, 256 legacy; status ok, cumulative gas
@@ -2118,7 +2127,6 @@ var imp_px_lbl5: [u8; 64] = " par_mark_us= par_ser_us= par_rcpt_us= par_fork_us=
 var imp_px_tfk: u64;        // TL_PAR_TIME: the parent forking its workers (us)
 var imp_px_trc: u64;        // TL_PAR_TIME: the committer's receipts (us)
 var imp_px_rt: u64;         // and its RLP after the cumulative gas (0: encode it)
-var imp_rsc: [u8; 32];      // imp_receipt_put: the status and cumulative gas
 var imp_px_rb: u64;         // the committer's next receipt: its bloom from the worker (0: compute it)
 // Persistent workers (node/vpx.tl: the validator's, forked once and kept on
 // the verifier's state): imp_px_pool 1 while they live, and the committer
@@ -2907,6 +2915,17 @@ fn imp_pxs_union(x: u64, y: u64, cap: u64) -> u64 {
     return 0;
 }
 
+// Prefetches the table entries of slice transaction i's keys (imp_px_sched).
+fn imp_pxs_pf(a: u64, i: u64, n: u64) -> u64 {
+    let j = 0;
+    while i < n && j < 6 fuel 6 {
+        let key = load64(a + 8 * (PXS_TXW * i + j)) & 18446744073709551612;
+        prefetch(pxs_ht + 32 * ((key ^ (key >> 32)) & (PXS_HCAP - 1)));
+        j = j + 1;
+    }
+    return 0;
+}
+
 // The table slot of key word k (flags stripped), inserted when new;
 // PXS_NONE when the table is half full.
 fn imp_pxs_slot(k: u64) -> u64 {
@@ -3036,6 +3055,16 @@ fn imp_px_sched(hdr0: u64, sk: u64, g0: u64, n: u64, nw: u64, capp: u64, gen: u6
                     q = q + 1;
                 }
             }
+        }
+        i = i + 1;
+    }
+    // then each key's table entry, the entries 8 transactions ahead fetched
+    i = 0;
+    while i < n fuel 1048576 {
+        let h = hdr0 + PX_HDR * (g0 + i);
+        let kb = a + 8 * PXS_TXW * i;
+        imp_pxs_pf(a, i + 8, n);
+        if load64(h + 24) != 0 {
             let jj = 0;
             while jj < 6 fuel 6 {
                 let x = load64(kb + 8 * jj);
