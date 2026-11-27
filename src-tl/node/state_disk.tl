@@ -505,7 +505,7 @@ fn sdk_final(block: u64) -> u64 {
 // Every 64th commit with a reader's entries on: "state_disk warm <taken>
 // <misses answered> <too new>" (store/warm.tl's counters).
 var sdk_m_wm: [u8; 16] = "state_disk warm ";
-fn sdk_wm_line() -> u64 {
+@total fn sdk_wm_line() -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
         put(load8(bufaddr(sdk_m_wm) + i));
@@ -524,7 +524,7 @@ fn sdk_wm_line() -> u64 {
 // The split mempool process's first st_back: it reads, never commits, so
 // it lists nothing from here on (the lists it was forked with stay as
 // they are, unused), and the engine reads the newest durable superblock.
-fn sdk_reader() -> u64 {
+@total fn sdk_reader() -> u64 {
     sdk_rd = 1;
     sdk_rc2(eng_reader_on(SDK_RD_PAGES), 7);
     return 0;
