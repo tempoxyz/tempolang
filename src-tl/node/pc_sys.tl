@@ -65,10 +65,11 @@ const NP_ROLE_MINT = 3;
 
 // authorize_approve: only an increase of the allowance spends.
 @total @span(acct20, 20, tok20, 20, old, 32, new, 32) fn np_kc_approve(acct20: u64, tok20: u64, old: u64, new: u64) -> u64 {
+    let akc = np_akc_at();
     let k = np_pb(30);
     let key = np_pb(31);
     np_u64_32(k, 4);
-    let r = np_tload(np_a_kc, k, key);
+    let r = np_tload(akc, k, key);
     if r != NP_OK {
         return r;
     }
@@ -77,7 +78,7 @@ const NP_ROLE_MINT = 3;
     }
     let org = np_pb(32);
     np_u64_32(k, 5);
-    let r2 = np_tload(np_a_kc, k, org);
+    let r2 = np_tload(akc, k, org);
     if r2 != NP_OK {
         return r2;
     }
