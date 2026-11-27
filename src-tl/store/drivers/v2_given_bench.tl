@@ -9,7 +9,17 @@
 // merges included: their cost is the point), so whether a merge's cost
 // stays flat as the owner grows shows directly.
 //
-//   v2_given_bench BLOCKS W K G [SIMMB]
+//   v2_given_bench BLOCKS W K G [SIMMB [W0 B0 [RECS]]]
+//
+// The first B0 blocks put W0 slots each (a fast fill), the rest W. RECS 1
+// (default) hands r3's bucket records to v2 (store/r3.tl r3_bk_get, store/
+// v2_merge.tl v2g_buckets): the merges install them instead of rebuilding
+// the buckets, a full re-root every TL_V2_RECHECK-th merge; RECS 0 hands
+// none (every merge rebuilds its dirty buckets). The bench is its own r3
+// provider: r3 started from the empty state, the owner's bucket depth is v2's
+// live one, and a bucket's base count is the bench's own count of the
+// owner's keys under it as of the last close (r3_bk_reset when v2 changes
+// the owner's depth).
 
 var gb_arg: [u8; 64];
 var gb_addr: [u8; 32];
@@ -25,6 +35,12 @@ var gb_ts: [u8; 16];
 var gb_path: [u8; 4096];
 var gb_srs: [u8; 73728];        // 1024 storage-root records of 72 bytes
 var gb_rng: u64;
+var gb_cnt: [u64; 17895696];    // the owner's keys under each prefix of 1..6 nibbles (offsets 0, 16, 272, 4368, 69904, 1118480)
+var gb_blk: [u64; 1048576];     // this block's keys' first 24 bits
+@range(1048576) var gb_nblk: u64;
+var gb_recs: [u8; 38797312];    // a block's bucket records (131072 of R3_BKE)
+var gb_lastd: u64;
+var gb_nrec: u64;
 var gb_rt0: u64;
 
 @trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte gb_arg; its length") fn gb_argv(i: u64) -> u64 {
@@ -58,6 +74,78 @@ fn gb_num(i: u64, def: u64) -> u64 {
     return 0;
 }
 
+// ---- the bench as r3's provider (empty base; see the header) ----
+
+@span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+    return 0;
+}
+
+@span(owner, 32, key, 32, buf, 917504) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
+    return 0;
+}
+
+@span(owner, 32) fn r3p_depth(st: u64, owner: u64) -> u64 {
+    if st != 1 {
+        return 0;
+    }
+    let t = v2_trie_find(owner);
+    if t == V2_NONE {
+        return 0;
+    }
+    return v2_tr_d(v2_trp(t));
+}
+
+@total fn gb_off(d: u64) -> u64 {
+    if d == 1 {
+        return 0;
+    }
+    if d == 2 {
+        return 16;
+    }
+    if d == 3 {
+        return 272;
+    }
+    if d == 4 {
+        return 4368;
+    }
+    if d == 5 {
+        return 69904;
+    }
+    return 1118480;
+}
+
+@span(owner, 32, key, 32) fn r3p_cnt(st: u64, owner: u64, key: u64, d: u64) -> u64 {
+    if d < 1 || d > 6 {
+        return 0;
+    }
+    let p = bswap(pf_r64(key, 32, 0)) >> (64 - 4 * d);
+    let i = gb_off(d) + p;
+    if i >= 17895696 {
+        return 0;
+    }
+    return gb_cnt[i];
+}
+
+// The block's keys into the counts (after its close: r3 asks for a
+// bucket's count as of the last close).
+@total fn gb_count() -> u64 {
+    let i = 0;
+    while i < gb_nblk && i < 1048576 fuel 1048576 {
+        let k = gb_blk[i];
+        let d = 1;
+        while d <= 6 fuel 6 {
+            let j = gb_off(d) + (k >> (24 - 4 * d));
+            if j < 17895696 {
+                gb_cnt[j] = wadd(gb_cnt[j], 1);
+            }
+            d = d + 1;
+        }
+        i = i + 1;
+    }
+    gb_nblk = 0;
+    return 0;
+}
+
 @total fn gb_r() -> u64 {
     let x = gb_rng;
     x = x ^ (x << 13);
@@ -87,7 +175,7 @@ fn gb_num(i: u64, def: u64) -> u64 {
     return 0;
 }
 
-var gb_words: [u8; 200] = "v2_given_bench block=| leaves=| depth=| fin_ms_mean=| fin_ms_max=| merges=| total_s=| merge_root_ms=| merge_root_share_pct=|";
+var gb_words: [u8; 200] = "v2_given_bench block=| leaves=| depth=| fin_ms_mean=| fin_ms_max=| merges=| total_s=| merge_root_ms=| merge_root_share_pct=| records=|";
 
 fn gb_word(k: u64) -> u64 {
     let i = 0;
@@ -120,7 +208,10 @@ fn main() -> u64 {
     let k = gb_num(3, 8);
     let g = gb_num(4, 32);
     let simmb = gb_num(5, 4096);
-    if g == 0 || w == 0 || w > 1048576 || simmb > 65536 {
+    let w0 = gb_num(6, w);
+    let b0 = gb_num(7, 0);
+    let recs = gb_num(8, 1);
+    if g == 0 || w == 0 || w > 1048576 || w0 == 0 || w0 > 1048576 || simmb > 65536 {
         return 2;
     }
     gb_rng = 88172645463325252;
@@ -151,10 +242,24 @@ fn main() -> u64 {
             return 4;
         }
         r3_acct(bufaddr(gb_hk), b, bufaddr(gb_bal), bufaddr(gb_ch), bufaddr(gb_cc));
+        // a depth v2 changed: r3 asks again (its counts from ours)
+        let dnow = gb_depth();
+        if dnow != gb_lastd {
+            r3_bk_reset();
+            gb_lastd = dnow;
+        }
+        let wb = w;
+        if b <= b0 {
+            wb = w0;
+        }
         let i = 0;
-        while i < w && i < 1048576 fuel 1048576 {
+        while i < wb && i < 1048576 fuel 1048576 {
             gb_rand(bufaddr(gb_slot));
             st_keccak256(bufaddr(gb_slot), 32, bufaddr(gb_hs));
+            if gb_nblk < 1048576 {
+                gb_blk[gb_nblk] = bswap(pf_r64(bufaddr(gb_hs), 32, 0)) >> 40;
+                gb_nblk = gb_nblk + 1;
+            }
             pf_zero(bufaddr(gb_val), 32);
             pf_w64(bufaddr(gb_val), 32, 24, bswap(gb_r() | 1));
             if v2_put_slot(bufaddr(gb_addr), bufaddr(gb_slot), bufaddr(gb_val)) != 0 {
@@ -163,7 +268,7 @@ fn main() -> u64 {
             r3_slot(bufaddr(gb_hk), bufaddr(gb_hs), bufaddr(gb_val));
             i = i + 1;
         }
-        leaves = wadd(leaves, w);
+        leaves = wadd(leaves, wb);
         r3_close(b);
         if r3_root(b, bufaddr(gb_root)) != 0 {
             return 6;
@@ -179,7 +284,20 @@ fn main() -> u64 {
             pf_w64(bufaddr(gb_srs), 73728, e + 64, ex);
             j = j + 1;
         }
+        let nr = r3_bk_n(b);
+        if nr > 131072 || recs == 0 {
+            nr = 0;
+        }
+        let q = 0;
+        while q < nr && q < 131072 fuel 131072 {
+            r3_bk_get(b, q, mpt_sl(bufaddr(gb_recs), 38797312, 296 * q, 296));
+            q = q + 1;
+        }
+        gb_nrec = wadd(gb_nrec, nr);
         let ta = gb_now();
+        if nr > 0 && v2g_buckets(b, bufaddr(gb_recs), 296 * nr) != 0 {
+            return 8;
+        }
         let rc = v2_finalize_given(b, bufaddr(gb_root), bufaddr(gb_srs), 72 * n);
         let dt = wsub(gb_now(), ta);
         if rc != 0 {
@@ -188,6 +306,7 @@ fn main() -> u64 {
             flush();
             return 7;
         }
+        gb_count();
         tg = wadd(tg, dt);
         if dt > tmax {
             tmax = dt;
@@ -218,6 +337,8 @@ fn main() -> u64 {
                 put_num(rt * 100 / tg0);
             }
             gb_rt0 = v2r_trt;
+            gb_word(9);
+            put_num(gb_nrec);
             put(10);
             flush();
             tg = 0;
