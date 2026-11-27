@@ -29,7 +29,10 @@
 // CANARY k > 0 flips a bit of the root handed to the k-th finalization from
 // staging: a merge (exit 116) or the reopen must catch it.
 // The last line: "v2g_dst seed= blocks= given= kept= fins= pops= refused=
-// reopens= imports= sums= restarts= fail=".
+// reopens= imports= sums= restarts= bkrec= bkcmp= depthrestarts= fail="
+// (bkrec: r3's bucket records handed to v2, bkcmp: records the merges
+// checked against a rebuild: every merge here, v2g_selfcheck). CANARY 1000:
+// the first record of each block's set has its leaf count off by one.
 // BENCH 1 (the 10th argument) times the block path instead, blocks of about
 // 2-10k writes, no model and no checks: SRC 1 (r3's root, then the keep
 // with r3's storage roots) against SRC 2 (v2's own root, v2_keep_root),
@@ -94,6 +97,19 @@ var g_reopens: u64;
 var g_restarts: u64;
 var g_k3: u64;                    // r3's next close
 var g_canary: u64;
+// r3's bucket records (SRC 1 with forked workers): each block's, copied
+// right after its close, held per block (b % 4: a kept chain is at most 3
+// deep) and handed to v2 right before the block's finalization (from
+// staging or kept), as node/state_disk3_r3.tl does
+const G_BKS = 16777216;           // one block's records
+var g_bkb: [u8; 67108864];        // 4 * G_BKS
+var g_bkl: [u64; 4];
+var g_bkrec: u64;                 // records handed
+var g_norec: u64;                 // 1: hand none (the BENCH's no-records column)
+var g_loads: u64;                 // v2's trie loads at r3's (re)start
+var g_drest: u64;                 // restarts for a depth change
+var g_ru: [u8; 144];
+var g_ruex: u64;                  // child CPU us of r3 workers reaped at restarts (not merges)
 var g_nfg: u64;                   // finalizations from staging under given roots
 var g_srs: [u8; 75497472];        // storage roots for v2 (hashed owner | root | exists)
 var g_bench: u64;                 // BENCH 1: timings only (no model, no checks)
@@ -105,35 +121,35 @@ var g_nwr: u64;                   // writes staged
 var g_ns_prep: u64;
 var g_qfin: [u64; 4];             // BENCH: the root plus finalization ns by quarter of the run
 var g_ns_keep: u64;
-var g_bw: [u8; 192] = "v2g_bench src=| blocks=| writes/block=| stage_us=| root_us=| fin_us=| fail=| prep_us=| keep_us=| fin_us_by_quarter=| merges=| stalls=|";
+var g_bw: [u8; 256] = "v2g_bench src=| blocks=| writes/block=| stage_us=| root_us=| fin_us=| fail=| prep_us=| keep_us=| fin_us_by_quarter=| merges=| stalls=| merge_cpu_us/fin=| merge_cpu_us/merge=| records/fin=| installs/checks/kept/dropped=| depthrestarts=|";
 
 fn g_bword(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 192 && w < k fuel 192 {
+    while i < 256 && w < k fuel 256 {
         if g_bw[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 192 && g_bw[i] != '|' fuel 192 {
+    while i < 256 && g_bw[i] != '|' fuel 256 {
         put(g_bw[i]);
         i = i + 1;
     }
     return 0;
 }
-var g_words: [u8; 128] = "v2g_dst seed=| blocks=| given=| kept=| fins=| pops=| refused=| reopens=| imports=| sums=| restarts=| fail=|";
+var g_words: [u8; 192] = "v2g_dst seed=| blocks=| given=| kept=| fins=| pops=| refused=| reopens=| imports=| sums=| restarts=| fail=| bkrec=| bkcmp=| depthrestarts=|";
 
 fn g_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 128 && w < k fuel 128 {
+    while i < 192 && w < k fuel 192 {
         if g_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 128 && g_words[i] != '|' fuel 128 {
+    while i < 192 && g_words[i] != '|' fuel 192 {
         put(g_words[i]);
         i = i + 1;
     }
@@ -528,6 +544,7 @@ fn g_r3_start() -> u64 {
         g_ok(r3_start(n, inl, 0) == 0, 51);
     }
     g_r3on = 1;
+    g_loads = v2g_stat(11);
     // r3 is over the pages: every layer (finalized and kept) streamed
     v3p_catchup(v2l_count());
     return 0;
@@ -652,11 +669,80 @@ fn g_reads() -> u64 {
     return 0;
 }
 
+// --- bucket records ----------------------------------------------------------------------
+
+@trusted("raw syscall: getrusage(RUSAGE_CHILDREN, its own 144-byte g_ru): the user and system time of reaped children, in us") fn g_ru_children() -> u64 {
+    syscall6(98, 18446744073709551615, bufaddr(g_ru), 0, 0, 0, 0);
+    let p = bufaddr(g_ru);
+    return wadd(wadd(wmul(load64(p), 1000000), load64(p + 8)), wadd(wmul(load64(p + 16), 1000000), load64(p + 24)));
+}
+
+// Block b's records from r3's last close into its buffer (none inline,
+// gone or past G_BKS).
+fn g_bk_copy(b: u64) -> u64 {
+    let i = b % 4;
+    g_bkl[i] = 0;
+    if g_src != 1 || g_r == 0 || g_norec == 1 || g_k3 == 0 {
+        return 0;
+    }
+    let n = r3_bk_n(wsub(g_k3, 1));
+    if n == R3_SR_NONE || n > G_BKS / 296 {
+        return 0;
+    }
+    let k = 0;
+    while k < n && k < 56680 fuel 56680 {
+        let o = wadd(wmul(i, G_BKS), wmul(k, 296));
+        if o > 67108864 - 296 {
+            return 0;
+        }
+        r3_bk_get(wsub(g_k3, 1), k, mpt_sl(bufaddr(g_bkb), 67108864, o, 296));
+        k = k + 1;
+    }
+    if g_canary >= 1000 && n > 0 {
+        // canary 1000: the first record's leaf count off by one (the
+        // merges' self-check must halt: V2_HALT + 26)
+        let cp = mpt_sl(bufaddr(g_bkb), 67108864, wadd(wmul(i, G_BKS), 124), 1);
+        store8(cp, load8(cp) ^ 1);
+    }
+    g_bkl[i] = wmul(n, 296);
+    return 0;
+}
+
+// Block b's records pending, right before its finalization.
+fn g_bk_hand(b: u64) -> u64 {
+    if g_src != 1 {
+        return 0;
+    }
+    let i = b % 4;
+    let n = g_bkl[i];
+    if n > G_BKS {
+        return 0;
+    }
+    g_bkrec = wadd(g_bkrec, n / 296);
+    g_ok(v2g_buckets(b, mpt_sl(bufaddr(g_bkb), 67108864, wmul(i, G_BKS), n), n) == 0, 85);
+    return 0;
+}
+
+// r3 restarted after an adoption that loaded a trie at a new depth (r3
+// learns depths at a start), between blocks.
+fn g_depth_restart() -> u64 {
+    if g_src != 1 || g_r == 0 || v2g_stat(11) == g_loads {
+        return 0;
+    }
+    let c0 = g_ru_children();
+    g_r3_stop();
+    g_ruex = wadd(g_ruex, wsub(g_ru_children(), c0));
+    g_r3_start();
+    g_drest = wadd(g_drest, 1);
+    return 0;
+}
+
 // --- kept chains ------------------------------------------------------------------------
 
 fn g_kept_final() -> u64 {
     let i = 0;
     while i < g_nk && i < 4 fuel 4 {
+        g_bk_hand(g_kept[i]);
         g_ok(v2_finalize_kept(g_kept[i]) == 0, 80);
         g_fin = g_kept[i];
         i = i + 1;
@@ -707,9 +793,6 @@ fn g_reopen() -> u64 {
 }
 
 fn main() -> u64 {
-    // every given-roots merge checks the bucket records it would take
-    // (store/v2_root.tl's self-check)
-    v2g_selfcheck = 1;
     let seed = g_arg(1, 1);
     let base = g_arg(2, 10);
     let blocks = g_arg(3, 60);
@@ -719,6 +802,13 @@ fn main() -> u64 {
     let restart = g_arg(8, 0);
     let canary = g_arg(9, 0);
     g_bench = g_arg(10, 0);
+    g_norec = g_arg(12, 0);
+    if g_bench == 0 {
+        // every given-roots merge checks the bucket records it would take
+        // (store/v2_root.tl's self-check); BENCH keeps the node's default
+        // (every TL_V2_RECHECK-th merge, 16)
+        v2g_selfcheck = 1;
+    }
     g_bops = g_arg(11, 400);
     let file = 0;
     if argc() > 5 {
@@ -809,6 +899,7 @@ fn main() -> u64 {
             g_r3_start();
             g_restarts = wadd(g_restarts, 1);
         }
+        g_depth_restart();
         // a kept chain full, or now and then: finalized whole or popped
         if g_nk > 0 && (g_nk >= 3 || g_below(4) == 0) {
             // (r3 inline restarts on nothing: no pop or reopen inline)
@@ -830,6 +921,7 @@ fn main() -> u64 {
         rlp_copy_from(bufaddr(p_sr), 5120, 0, bufaddr(m_sr), 5120, 0, 5120);
         g_stage(1 - keep, g_below(4) == 0);
         g_roots();
+        g_bk_copy(b);
         let drop = 0;
         if g_src == 0 && keep == 1 && g_below(8) == 0 {
             drop = 1;
@@ -858,9 +950,10 @@ fn main() -> u64 {
             g_keeps = wadd(g_keeps, 1);
         } else {
             g_nfg = wadd(g_nfg, 1);
-            if g_canary != 0 && g_nfg == g_canary {
+            if g_canary != 0 && g_canary < 1000 && g_nfg == g_canary {
                 g_root[31] = g_root[31] ^ 1;
             }
+            g_bk_hand(b);
             let rc2 = v2_finalize_given(b, rt, mpt_sl(bufaddr(g_srs), 75497472, 0, srn), srn);
             g_ok(rc2 == 0, 43);
             g_fin = b;
@@ -921,6 +1014,12 @@ fn main() -> u64 {
     put_num(v2g_stat(6));
     g_word(10);
     put_num(g_restarts);
+    g_word(12);
+    put_num(g_bkrec);
+    g_word(13);
+    put_num(v2f_stat(1));
+    g_word(14);
+    put_num(g_drest);
     g_word(11);
     put_num(g_fail);
     put(10);
@@ -942,11 +1041,13 @@ fn g_bench_run(b0: u64, blocks: u64) -> u64 {
     let k = 0;
     while k < blocks && k < 100000 fuel 100000 {
         g_bn = b;
+        g_depth_restart();
         let t0 = r3s_now();
         g_stage(0, 0);
         g_ns_stage = wadd(g_ns_stage, wsub(r3s_now(), t0));
         g_roots();
         let t1 = r3s_now();
+        g_bk_copy(b);
         if g_src == 1 {
             let sn = g_give(0);
             if sn > 75497472 {
@@ -965,6 +1066,7 @@ fn g_bench_run(b0: u64, blocks: u64) -> u64 {
         }
         g_nk = wadd(g_nk, 1);
         if g_nk >= 3 {
+            g_bk_hand(g_kept[0]);
             g_ok(v2_finalize_kept(g_kept[0]) == 0, 80);
             g_kept[0] = g_kept[1];
             g_kept[1] = g_kept[2];
@@ -985,6 +1087,9 @@ fn g_bench_run(b0: u64, blocks: u64) -> u64 {
             break;
         }
     }
+    // the merges' CPU: every child reaped so far but r3's restarted workers
+    let ru = wsub(g_ru_children(), g_ruex);
+    let nm = v2m_stat(1);
     if g_src == 1 {
         g_r3_stop();
     }
@@ -1022,6 +1127,25 @@ fn g_bench_run(b0: u64, blocks: u64) -> u64 {
     put_num(v2m_stat(1));
     g_bword(11);
     put_num(v2m_stat(2));
+    g_bword(12);
+    put_num(ru / n);
+    g_bword(13);
+    if nm == 0 {
+        nm = 1;
+    }
+    put_num(ru / nm);
+    g_bword(14);
+    put_num(g_bkrec / n);
+    g_bword(15);
+    put_num(v2f_stat(0));
+    put('/');
+    put_num(v2f_stat(1));
+    put('/');
+    put_num(v2f_stat(2));
+    put('/');
+    put_num(v2f_stat(3));
+    g_bword(16);
+    put_num(g_drest);
     g_bword(6);
     put_num(g_fail);
     put(10);

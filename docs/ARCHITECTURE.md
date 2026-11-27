@@ -3073,6 +3073,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/v2_root_bench.tl` | `vb_argv` | the argv intrinsic: at most cap <= 4000 bytes of argument i into the 4096-byte vb_arg; its length |
 | `src-tl/store/drivers/v2g_dst.tl` | `g_argv` | argv(i) into its own 4096-byte g_path, at most 4000 bytes |
 | `src-tl/store/drivers/v2g_dst.tl` | `g_sim` | simdisk.tl's sd_init (@legacy): a fresh simulated device of G_SIM bytes |
+| `src-tl/store/drivers/v2g_dst.tl` | `g_ru_children` | raw syscall: getrusage(RUSAGE_CHILDREN, its own 144-byte g_ru): the user and system time of reaped children, in us |
 | `src-tl/store/drivers/v3_pf_dst.tl` | `pd_argv` | argv(i) into its own 4096-byte pd_path, at most 4000 bytes |
 | `src-tl/store/drivers/v3_pf_dst.tl` | `pd_sim` | simdisk.tl's sd_init (@legacy): a fresh simulated device of PD_SIM bytes |
 | `src-tl/store/drivers/v3_pf_dst.tl` | `pd_fork` | raw syscall: fork; 0 in the child |

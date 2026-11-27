@@ -191,6 +191,7 @@ fn d3s_pins() -> u64 {
     d3s_np = 0;
     d3s_top = V3T_NONE;
     d3s_fins = 0;
+    d3s_loads = v2g_stat(11);
     return r;
 }
 
@@ -257,6 +258,8 @@ fn d3s_start() -> u64 {
     // given roots: every layer merged (pages and summaries agree), v2 roots
     // nothing from here on
     d3_rc(v2_given_settle(), 8);
+    // the bucket records' arena (once: a run path maps nothing)
+    d3s_bk_init();
     d3s_go();
     d3_say(bufaddr(d3s_m_on), 40);
     put_num(d3s_nw);
@@ -676,7 +679,13 @@ fn d3s_commit1(x: u64) -> u64 {
 // d3_close with r3 on: the state at the current position, closed and rooted.
 @span(out32, 32) fn d3s_root(out32: u64) -> u64 {
     d3_owner();
-    if d3s_inl == 0 && d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)) {
+    let dch = 0;
+    if d3s_inl == 0 && v2g_stat(11) != d3s_loads {
+        // an adoption loaded a trie at a new depth: r3 learns depths at a start
+        dch = 1;
+        d3s_n_drest = wadd(d3s_n_drest, 1);
+    }
+    if d3s_inl == 0 && (dch == 1 || (d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)))) {
         // rebase on the store: the workers' pinned views go back
         d3s_stop();
         d3s_regp();
@@ -772,6 +781,7 @@ fn d3s_keep(x: u64) -> u64 {
         }
         d3_stage_path(x, p);
     }
+    d3s_bk_keep(x, d3s_cbn, w);
     // the admission side table's write horizon (store/v3_pf.tl)
     v3p_note_staged();
     let sn = srn;
@@ -817,6 +827,12 @@ fn d3s_fin(x: u64) -> u64 {
     if srn > 75497472 {
         return d3s_fail(R3_E_EXPORT);
     }
+    // the second close's bucket records (no kept layer is left: the arena's
+    // start is free)
+    let bkn = 0;
+    if d3_nk == 0 {
+        bkn = d3s_bk_copy(d3s_cbn, 0, D3S_BKA);
+    }
     if d3_oroot_ok[x] == 1 && v3t_eq32(bufaddr(d3s_fr), 32, 0, d3_orootp(x), 32, 0) != 1 {
         flush();
         d3_say(bufaddr(d3s_m_fin), 64);
@@ -833,6 +849,7 @@ fn d3s_fin(x: u64) -> u64 {
         d3s_fr[31] = d3s_fr[31] ^ 1;
     }
     v3t_store_ahead();
+    d3s_bk_hand(d3_onum[x], 0, bkn);
     v3p_note_staged();
     let sn = srn;
     if sn > 75497472 {
@@ -845,19 +862,155 @@ fn d3s_fin(x: u64) -> u64 {
 
 var d3s_fr: [u8; 32];
 
+// --- r3's bucket records (store/v2_merge.tl v2g_buckets) ---------------------------
+// After a close r3 exports, per bucket of a v2 trie (D >= 1) the close's
+// writes touched, that bucket's summary at the close's state (r3_bk_n /
+// r3_bk_get, D3S_BKE bytes each, gone once block bn + 2 closes). v2 takes a
+// finalized block's records right before its finalization and its merges
+// install them instead of rebuilding those buckets from their leaves
+// (store/v2_root.tl's v2f_ section). They follow the storage roots'
+// freshness rule: a kept slot's are copied at its keep, from the close at
+// that slot (d3s_keep), and handed to v2 at its kept finalization
+// (d3s_bk_kept); a finalization from staging copies the second close's
+// (d3s_fin). A record set that is gone or does not fit is none: v2 then
+// rebuilds the block's buckets, so records are only ever an optimization;
+// a merge's root check still holds every installed hash, and every
+// TL_V2_RECHECK-th merge (16) rebuilds and compares them. Records of
+// several close states may cover more buckets than the block changed;
+// each describes the slot's own state, which is what v2 keeps. r3 learns a
+// trie's depth once per start, so after an adoption that loaded a trie at
+// a new depth (v2g_stat 11 moved) r3 restarts at its next root.
+const D3S_BKA = 268435456;         // the records' arena (NORESERVE): kept slots' as a ring, a finalization's at 0
+const D3S_BKE = 296;               // one record (r3's R3_BKE, v2's V2F_RE)
+var d3s_bka: u64;
+var d3s_kbo: [u64; 1040];          // per kept slot: its records' offset in the arena
+var d3s_kbn: [u64; 1040];          //   and bytes (0: none)
+var d3s_loads: u64;                // v2's trie loads (v2g_stat 11) at r3's (re)start
+var d3s_n_bk: u64;                 // records handed to v2
+var d3s_n_bkx: u64;                // finalizations with none (gone, overflowed or no room)
+var d3s_n_drest: u64;              // restarts for a depth change
+
+var d3s_bkready: u64;
+
+@once fn d3s_bk_init() -> u64 {
+    if d3s_bkready == 1 {
+        return 0;
+    }
+    d3s_bka = mpt_block(D3S_BKA, 1);
+    d3s_bkready = 1;
+    return 0;
+}
+
+@span(return, n) fn d3s_bkat(off: u64, n: u64) -> u64 {
+    if d3s_bka == 0 || off > D3S_BKA || n > D3S_BKA - off {
+        exit(95);
+    }
+    return mpt_sl(d3s_bka, D3S_BKA, off, n);
+}
+
+// r3's records of close bn into the arena at off, when they fit in room
+// bytes: their bytes, or 0 (gone, overflowed, or no room).
+fn d3s_bk_copy(bn: u64, off: u64, room: u64) -> u64 {
+    if d3s_bka == 0 {
+        return 0;
+    }
+    let n = r3_bk_n(bn);
+    if n == R3_SR_NONE || n > V2F_PCAP {
+        return 0;
+    }
+    let bytes = wmul(n, D3S_BKE);
+    if bytes > room || off > D3S_BKA || bytes > D3S_BKA - off {
+        return 0;
+    }
+    let k = 0;
+    while k < n && k < V2F_PCAP fuel V2F_PCAP {
+        r3_bk_get(bn, k, d3s_bkat(wadd(off, wmul(k, D3S_BKE)), D3S_BKE));
+        k = k + 1;
+    }
+    if v3p_canary == 5 && n > 0 {
+        // the canary: the first record's leaf count off by one (a self-check
+        // merge must halt: V2_HALT + 26)
+        let c = d3s_bkat(wadd(off, 124), 1);
+        store8(c, load8(c) ^ 1);
+    }
+    return bytes;
+}
+
+// Block's records (n bytes at off in the arena) pending for its next
+// finalization; n 0 clears any left pending.
+fn d3s_bk_hand(block: u64, off: u64, n: u64) -> u64 {
+    if n == 0 || d3s_bka == 0 || off > D3S_BKA || n > D3S_BKA - off {
+        d3s_n_bkx = wadd(d3s_n_bkx, 1);
+        return v2g_buckets(block, bufaddr(d3s_k), 0);
+    }
+    if v2g_buckets(block, d3s_bkat(off, n), n) != 0 {
+        d3s_n_bkx = wadd(d3s_n_bkx, 1);
+        return 0;
+    }
+    d3s_n_bk = wadd(d3s_n_bk, n / D3S_BKE);
+    return 0;
+}
+
+// Kept slot x's records copied from close bn into the arena's ring, after
+// the kept chain's (x not yet on it; w 0: none).
+fn d3s_bk_keep(x: u64, bn: u64, w: u64) -> u64 {
+    if x >= D3_OV {
+        return 0;
+    }
+    let e = 0;
+    let b0 = 0;
+    if d3_nk > 0 && d3_nk <= 64 {
+        let top = d3_kept[d3_nk - 1];
+        let bot = d3_kept[0];
+        if top < D3_OV && bot < D3_OV {
+            e = wadd(d3s_kbo[top], d3s_kbn[top]);
+            b0 = d3s_kbo[bot];
+        }
+    }
+    d3s_kbo[x] = e;
+    d3s_kbn[x] = 0;
+    if w == 0 || e > D3S_BKA {
+        return 0;
+    }
+    if e >= b0 {
+        // live [b0, e): after it, else from 0 up to b0
+        let n = d3s_bk_copy(bn, e, D3S_BKA - e);
+        if n == 0 && b0 > 0 {
+            n = d3s_bk_copy(bn, 0, b0);
+            if n != 0 {
+                d3s_kbo[x] = 0;
+            }
+        }
+        d3s_kbn[x] = n;
+        return 0;
+    }
+    // wrapped: live [b0, end) and [0, e)
+    d3s_kbn[x] = d3s_bk_copy(bn, e, b0 - e);
+    return 0;
+}
+
+// node/state_disk3.tl d3_commit1, right before v2_finalize_kept of kept
+// slot x: its records pending.
+fn d3s_bk_kept(x: u64) -> u64 {
+    if d3s_up == 0 || x >= D3_OV {
+        return 0;
+    }
+    return d3s_bk_hand(d3_onum[x], d3s_kbo[x], d3s_kbn[x]);
+}
+
 // "r3 roots= live= syncs= synced= rebuilt= restarts= finchecked= rootns="
 // (tests: tests/node/state_disk3/run.sh reads it).
-var d3s_words: [u8; 128] = "r3 roots=| live=| syncs=| synced=| rebuilt=| restarts=| finchecked=| rootns=| kept=| keeprefused=|";
+var d3s_words: [u8; 192] = "r3 roots=| live=| syncs=| synced=| rebuilt=| restarts=| finchecked=| rootns=| kept=| keeprefused=| bkrec=| bknone=| depthrestarts=| bkinst=| bkcmp=|";
 
 fn d3s_report() -> u64 {
     let k = 0;
     let i = 0;
-    while k < 10 fuel 10 {
-        while i < 128 && d3s_words[i] != '|' fuel 128 {
+    while k < 15 fuel 15 {
+        while i < 192 && d3s_words[i] != '|' fuel 192 {
             put(d3s_words[i]);
             i = i + 1;
         }
-        if i < 128 {
+        if i < 192 {
             i = i + 1;
         }
         put_num(d3s_stat(k + 1));
@@ -871,7 +1024,9 @@ fn d3s_report() -> u64 {
 // Counters: 0 r3 on, 1 roots, 2 writes streamed live, 3 moves synced, 4
 // keys streamed by moves, 5 accounts rebuilt, 6 restarts, 7 finalizations
 // from staging (each root checked against the sealed one), 8 ns from close
-// to root, 9 slots kept with r3's root, 10 keeps refused.
+// to root, 9 slots kept with r3's root, 10 keeps refused, 11 bucket records
+// handed to v2, 12 finalizations handed none, 13 restarts for a depth
+// change, 14 records v2's merges installed, 15 records they checked.
 @total fn d3s_stat(i: u64) -> u64 {
     if i == 0 {
         return d3s_up;
@@ -899,6 +1054,21 @@ fn d3s_report() -> u64 {
     }
     if i == 9 {
         return d3s_n_keep;
+    }
+    if i == 11 {
+        return d3s_n_bk;
+    }
+    if i == 12 {
+        return d3s_n_bkx;
+    }
+    if i == 13 {
+        return d3s_n_drest;
+    }
+    if i == 14 {
+        return v2f_stat(0);
+    }
+    if i == 15 {
+        return v2f_stat(1);
     }
     if i == 10 {
         return d3s_n_krefused;
