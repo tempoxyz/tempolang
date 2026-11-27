@@ -3556,6 +3556,7 @@ var vg_k_oc: [u8; 8] = "oc_us";
 var vg_k_pace: [u8; 8] = "pace_ms";
 var vg_k_hs: [u8; 8] = "hs_ms";
 var vg_k_pa: [u8; 8] = "pa_ms";
+var vg_k_fin: [u8; 8] = "fin_us";
 var vg_pa_ms: u64;
 
 @span(parent, 32, out, 32) fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
@@ -3855,8 +3856,10 @@ var vg_pa_ms: u64;
     }
     // committed before the line is printed, so nothing the commit prints
     // lands inside it
+    let fu = imp_now_us();
     vg_commit(digest, epoch, view, cert, certlen);
     vgc_cert(digest, cert, certlen);
+    fu = wsub(imp_now_us(), fu);
     // the metrics page (node/val_harness.tl): the height, and whether this
     // validator led the view
     let led = 0;
@@ -3881,6 +3884,9 @@ var vg_pa_ms: u64;
         put('n');
         put('=');
         put_num(vt_tip_num);
+        // the commit's time on this thread: the store's finalization of
+        // the blocks it covers, the certificate kept
+        vg_kv(bufaddr(vg_k_fin), 8, fu);
     } else if vgc_failed(digest) == 1 {
         vg_fin_bad = wadd(vg_fin_bad, 1);
         put(' ');
