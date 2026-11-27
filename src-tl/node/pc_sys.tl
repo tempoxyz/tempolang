@@ -893,7 +893,7 @@ var np_zf_addr: u64;
 
 // setReceivePolicy's host (the model's invalid_recovery_authority input):
 // the recovery authority at a + 96 is a precompile or virtual.
-fn np_403_recv_host(a: u64) -> u64 {
+@total fn np_403_recv_host(a: u64) -> u64 {
     let p = np_pb(57);
     w_to_be(p, 0, a + 96);
     tlg_tip403_registry_in_invalid_recovery_authority = tp_is_precompile(a + 96) || np_is_virtual(p + 12);

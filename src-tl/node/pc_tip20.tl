@@ -935,7 +935,7 @@ fn np_t20_burn_em(a: u64) -> u64 {
 }
 
 // transferPolicyId's input: TIP403Registry token_policy_id (metered).
-fn np_t20_pid_in(a: u64) -> u64 {
+@total fn np_t20_pid_in(a: u64) -> u64 {
     let r = tlg_tip403_registry_do_token_policy_id(np_t20_a);
     if r != NP_OK {
         return r;

@@ -341,7 +341,7 @@ fn dx_not_paused(tok20: Tip20Addr) -> u64 {
 }
 
 // ensure_transfer_authorized(from, to) on tok (TIP-1015 directional, T2+).
-fn dx_authorized(tok20: u64, from20: u64, to20: u64) -> u64 {
+@total fn dx_authorized(tok20: u64, from20: u64, to20: u64) -> u64 {
     let r = tlg_tip403_registry_do_token_policy_id(tok20);
     if r != NP_OK {
         return r;
@@ -1094,7 +1094,7 @@ fn dx_bal_sub(user20: u64, tok20: u64, w: u64) -> u64 {
 // ---- TIP-1060 storage credits (storage_credits/mod.rs) ---------------------------
 
 // preserve_storage_credits(DEX): set_mode(Preserve).
-fn dx_preserve() -> u64 {
+@total fn dx_preserve() -> u64 {
     let ms = np_mut();                       // every caller is a mutate() entry
     if ms != NP_OK {
         return ms;
@@ -2978,7 +2978,7 @@ fn dx_cancel(sender20: u64, id: u64) -> u64 {
 // balance write the transfer of the amount from the DEX to the user, the
 // op's arguments (user, token, amount) at a. Neither maps memory (no
 // dx_init: a @run path may not reach mmap, error 61).
-fn np_dex_keep(k0: u64) -> u64 {
+@total fn np_dex_keep(k0: u64) -> u64 {
     np_flag = 1;
     if gas_tempo < Fork.T7 {
         return NP_OK;

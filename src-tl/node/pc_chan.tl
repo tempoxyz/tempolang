@@ -224,7 +224,7 @@ fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
 }
 
 // preserve_storage_credits(self) (T7+).
-fn ch_preserve() -> u64 {
+@total fn ch_preserve() -> u64 {
     if gas_tempo < Fork.T7 {
         return NP_OK;
     }
@@ -232,7 +232,7 @@ fn ch_preserve() -> u64 {
 }
 
 // ensure_transfer_authorized(from, to) (is_transfer_authorized).
-fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
+@total fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
     let r = tlg_tip403_registry_do_token_policy_id(tok);
     if r != NP_OK {
         return r;
@@ -257,7 +257,7 @@ fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
 }
 
 // ensure_receive_policy_authorized(sender, receiver).
-fn ch_recv_auth(tok: u64, sender20: u64, recv20: u64) -> u64 {
+@total fn ch_recv_auth(tok: u64, sender20: u64, recv20: u64) -> u64 {
     let r = tlg_tip403_registry_do_check_receive_policy(tok, sender20, recv20);
     if r != NP_OK {
         return r;
@@ -545,7 +545,7 @@ fn ch_delete(payer20: u64) -> u64 {
 // withdraw) or system_transfer_from (topUp).
 
 // ensure_authorized_as([(who, role)]) on token tok.
-fn ch_auth_as(tok: u64, who20: u64, role: u64) -> u64 {
+@total fn ch_auth_as(tok: u64, who20: u64, role: u64) -> u64 {
     let r = tlg_tip403_registry_do_token_policy_id(tok);
     if r != NP_OK {
         return r;
@@ -566,7 +566,7 @@ fn ch_send(tok: Tip20Addr, to20: u64, amount: u64) -> u64 {
 }
 
 // Common prologue: preserve, channel id, existing state.
-fn ch_prologue(inp: u64) -> u64 {
+@total fn ch_prologue(inp: u64) -> u64 {
     let r = ch_preserve();
     if r != NP_OK {
         return r;
