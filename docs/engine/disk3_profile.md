@@ -168,3 +168,67 @@ The node log is `$SD/logs/load-tempolang-<ds>-<ts>.log`, one for each load. `psa
 /proc. Every second it takes each node thread's state, CPU, faults and syscall line (the blocked
 syscall's user pc names the process's role). Every 10 ms it takes the serial thread's state, wait
 channel and syscall.
+
+## W2's first cuts (2026-11-27, later)
+
+Same box shape (m4-metal-large FRA, EPYC 9254 at 4.15 GHz under load), bloat10gf, CPUS=0-7, TXGEN_PIPES=4,
+50k offered, 60 s phases. A is main c8d669e1 plus the r3 timing line below (no behaviour change). F is A
+plus the three changes below.
+
+| Run | Cold tx/s | Warm tx/s |
+|---|---|---|
+| A1 / A4 | 17,154 / 17,451 | 17,389 / 17,275 |
+| F1 / F2 | **19,115 / 19,176** | **18,876 / 19,151** |
+
+F is **+11% cold, +9.6% warm** (means of two). Per transaction on the serial thread (P and F lines, busy
+blocks of run 1): classification 3.37 -> 0.42 us, selection 10.06 -> 6.92 us, build 40.0 -> 36.3 us; blocks
+grow from 5,679 to 6,106 transactions.
+
+1. **The recovery workers classify 0x76 transactions** (node/propose.tl `rcw_cls` over `pr_cls_nonce`, which
+   the thread's `pr_classify` shares). Before, a worker
+   classified only other types, and a 0x76 entry whose sender the cache held (all of them under load: the
+   mempool process recovers senders) was not posted at all. So the thread built a one-transaction block,
+   decoded it (hashing its header, `imp_seal`), re-encoded the transaction and hashed its signing payload
+   twice (`tx_sighash`'s digest is overwritten unread), every arrival. The worker now does it once off the
+   thread: validity window, nonce check with the replay hash (one keccak) or 2D nonce key, fee class and
+   payer; where the thread still classifies, it hashes the payload once too. Keychain signatures (`pr_key_class` reads state), fee payer signatures, and senders still queued
+   for the worker's batched recovery stay on the thread. Two bugs the first version had were caught by
+   tests/node/val_full's byte-for-byte selection check with two workers: a sender queued for the batch
+   (`srq_arm`) is not in the job yet; and the fee payer's own recovery would have joined that batch.
+   F ran the worker code as its own function; the landed code moves the shared part into
+   `pr_cls_nonce` (the same work on the workers, one keccak fewer where the thread still classifies)
+   so that node/propose.tl, a `@legacy` file, adds no hand-written lines (scripts/scorecard.sh).
+2. **v2's bucket-record handoff kills fewer keys** (store/v2_root.tl `v2f_ps_*`, v2_merge.tl
+   `v2g_bk_final`). At each finalization, a bucket the layer touched whose record is pending is replaced at
+   the flush anyway, so only keys without a pending record are killed. A bucket's run of slots is killed
+   once, and the flush prefetches the index and entry 16 and 8 records ahead. Finalize per busy block:
+   29.9 -> 27.6 ms (C, the kill skip alone; the prefetch came after the box runs).
+3. **r3's root timings** (`TL_D3_R3_STATS=N`: an `r3:` line every N roots with the parent's wait and
+   close-to-root ms and every worker's phase-1, barrier, phase-2, fold, apply, hash-ahead, CPU and record
+   counters). **r3's own wait is 7-8.6 ms a block, not the 24 ms of `root_us`**: `root_us` also holds the
+   receipts and transactions trie roots on the thread (`trie_root`, ~2% of the thread's CPU, ~5.5 ms a
+   block). About 10 ms of it is still unattributed. A close's phase 1 takes ~5.7 ms on the slowest worker
+   and the barrier ~1.5-3 ms (worker imbalance); there are ~24k records a close.
+
+Also: **a forked copy of the producer can publish into r3's rings.** With the first version's bad
+classification, a perf write-watchpoint on the four ring heads caught two short-lived children of the
+validator writing them (20 of 450k writes) before the node hung: a worker's tail went past the published
+head, the worker spun, and the thread waited on the root forever. Workers now stop with R3_E_SEQ (the
+node exits 74) instead. Which child it was is not found yet: it did not happen in 3 runs of F (1,700+
+blocks). Every process forked after r3 starts shares its mapping and its producer state, so a child that
+executes a block streams into r3.
+
+Where the serial thread's keccak went in A (perf -g, 40 s cold; shares of the thread's CPU; the JIT 17.7%):
+
+| Caller | Share |
+|---|---|
+| Classification: the one-tx block's header (`imp_seal`) 2.3, signing payload and replay hash 1.7 | 4.0 (moved to the workers in F) |
+| The store's hashed slot keys: nonce ring and seen slots (`d3h_*`) 2.5, `v3t_shs` for r3's stream 1.8, prefetch side slots 1.0, `v2_slot` 0.2 | 5.5 |
+| Receipts and transactions roots (`mpt_root`) | 1.0 |
+| Mapping slots (`hd_mc_get` misses) 0.5, seen slot 0.5, `hd_ftk_block` 0.3, mempool hashes 0.2 | 1.5 |
+| No caller frame | 5.3 |
+
+Next: the hashed slot keys (5.5%). Each ring and seen slot's `keccak(slot)` is hashed one at a time
+where execution already hashes those slots 8-way (`hd_ftk_run`). Then the 10 ms of `root_us` that is not
+r3, and overlapping r3's close with the receipts root.
+
