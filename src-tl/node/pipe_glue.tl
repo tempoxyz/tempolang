@@ -6,12 +6,16 @@
 // or the pool holds entries: the build deadline is the cadence; the node
 // input's cadence for an idle pool) and no speculative child (vg_spec 0);
 // more than one validator idles the
-// pipeline (out of its first version). Before node_propose's P line, each
+// pipeline (out of its first version). Our own DKG dealer log in a
+// proposal's extra data is carried (pp_xok; node/pipe.tl "Extra data"). Before node_propose's P line, each
 // pipelined proposal prints
 //   PP <view> <number> piped=<1: executed in an earlier call> pre_ms=<the
 //     next block's execution ahead> nt=<its transactions> wait_us=<the wait
 //     for this block's root> seal_us=<its real seal> fresh= pre= reexec=
-//     drop= idle= local= (pp_n_* totals)
+//     drop= idle= local= empty= (pp_n_* totals: idle the calls left to
+//     vt_node_propose, empty those of them with nothing to select)
+//     why=<the last call's reason it went the old way, node/pipe.tl
+//     PP_W_*: 2 extra data not ours to carry, 6 an empty pool; 0 none>
 // and the P line's pre= is 3 for a block executed in an earlier call (its
 // root_us the root wait, seal_us the real seal).
 // Every proposal it returns, pipelined or not, is first kept in
@@ -33,6 +37,8 @@ var ppg_k8: [u8; 8] = "reexec";
 var ppg_k9: [u8; 8] = "drop";
 var ppg_k10: [u8; 8] = "idle";
 var ppg_k11: [u8; 8] = "local";
+var ppg_k12: [u8; 8] = "empty";
+var ppg_k13: [u8; 8] = "why";
 
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pp_init();
@@ -72,7 +78,16 @@ var ppg_k11: [u8; 8] = "local";
         ppc_keep(out);
         return ppc_voted();
     }
+    // our own DKG dealer log (node/val_glue.tl node_propose, vg_can_log:
+    // below the epoch's boundary) changes no execution: the pipeline
+    // carries it in the header it seals (node/pipe.tl, "Extra data");
+    // an outcome or any other extra data stays the old path
+    pp_xok = 0;
+    if vt_extra_n != 0 && vt_extra_n == vd_dlogn && vt_extra == bufaddr(vd_dlog) {
+        pp_xok = 1;
+    }
     let r = pp_propose(parent, view, ts_ms, out);
+    pp_xok = 0;
     vg_block_ms = ppg_bms;
     if mp_live > 0 || pp_tok[0] != 0 {
         vg_block_ms = 0;
@@ -103,6 +118,8 @@ var ppg_k11: [u8; 8] = "local";
     vg_kv(bufaddr(ppg_k9), 8, pp_n_drop);
     vg_kv(bufaddr(ppg_k10), 8, pp_n_idle);
     vg_kv(bufaddr(ppg_k11), 8, pp_n_local);
+    vg_kv(bufaddr(ppg_k12), 8, pp_n_empty);
+    vg_kv(bufaddr(ppg_k13), 8, pp_why);
     put(10);
     // durable before the voter journals its notarize vote for it
     ppc_keep(out);

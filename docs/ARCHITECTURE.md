@@ -6412,16 +6412,27 @@ its root deferred and B provisionally sealed on d_A: the next call's
 pending block. A block that read A's hash before it was known (BLOCKHASH,
 or the history contract: exec/tempo.tl tp_bh_guard) executes again on d_A
 once A is sealed (pp_n_reexec). What the first version leaves to
-vt_node_propose: a build that struck a transaction or selected none, a
-BLOCKHASH miss of an older block, a failed provisional seal, extra data,
-vt_self_check, more than one validator (pipe_glue.tl). With TL_PIPE=1 the
+vt_node_propose: a build that struck a transaction or selected none (an
+empty pool: pp_n_empty, the rest pp_n_idle), a BLOCKHASH miss of an older
+block, a failed provisional seal, extra data other than our own DKG dealer
+log, vt_self_check, more than one validator (pipe_glue.tl). The header's
+extra data is the call's, like its consensus context, so the real seal
+carries the log the call was given (pipe_glue.tl sets pp_xok for it);
+execution reads extra data only in an epoch's boundary block (the DKG
+outcome, which stays the old way). A lone validator restarted mid-epoch
+proposes its log again in its next two blocks (its block store replay does
+not mark it as on chain), and before the pipeline carried it those blocks
+went the old way, which on tests/node/pipe_devnet step 4's load drained the
+pool: no block after the restart was deferred (bugrev/pipe_extra_idle). With TL_PIPE=1 the
 glue waits for no cadence while there is work (vg_block_ms 0 while a block
 is pending or the pool holds entries: the build deadline is the cadence;
 an idle pool keeps the node input's, so empty blocks do not follow back to
 back) and forks no speculative child (vg_spec 0); each pipelined proposal prints a PP line before node_propose's
 P line (piped, the next block's execution ahead pre_ms and its
 transactions nt, the root's wait wait_us, the real seal seal_us, totals),
-and the P line's pre=3 marks a block executed in an earlier call.
+and the P line's pre=3 marks a block executed in an earlier call; the PP
+line's why= is the last call's reason for the old way (node/pipe.tl
+PP_W_*: 2 extra data not ours to carry, 6 an empty pool).
 
 Each block in flight is a BlockPipe token: Executed (open) -> Posted
 (root deferred, provisional digest) -> Attached -> Sealed -> done, with an

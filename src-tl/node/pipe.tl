@@ -38,7 +38,26 @@
 // Whatever it does not handle goes to vt_node_propose as before (the
 // pipeline idles that block): a deferred build that struck a transaction
 // or executed none, a BLOCKHASH miss of an older block, a provisional seal
-// that failed, extra data, vt_self_check.
+// that failed, extra data the caller does not vouch for (pp_xok),
+// vt_self_check.
+//
+// Extra data. A block's header extra data is this call's, like the rest
+// of its consensus context: the real seal (d) builds the header with the
+// vt_extra the call was given. Execution reads it only in an epoch's
+// boundary block (the DKG outcome: exec/node_adapter.tl na_committee), so
+// a caller whose extra data is not an outcome (node/pipe_glue.tl: our own
+// DKG dealer log, which vg_can_log puts only below the boundary) sets
+// pp_xok = 1 and the pipeline carries it; any other stays the old path.
+// A block executed ahead was selected under the budget its call's extra
+// data left (node/propose.tl pr_budget: PR_CAP - 65536 - vt_extra_n);
+// sealed with more extra data than that, it still fits while the extra
+// data is at most MAX_EXTRA (10 KiB, what node/import.tl lets a block
+// carry) and the header's other fields under the 65536 bytes left, else it
+// is dropped and built again (pp_fits). Without this a lone validator
+// restarted mid-epoch (whose replay of its block store does not mark its
+// log as on chain, so it proposes the log again until a block carrying it
+// is finalized: two blocks) built those blocks the old way, and on a pool
+// those two blocks drained, no block after the restart was deferred.
 //
 // Each block in flight is a BlockPipe token (docs/TYPESTATE.md): Executed
 // (the block open, its receipts and transactions roots in its record) ->
@@ -57,6 +76,13 @@ const PP_E_NONE = 3;               // pp_xbuild: nothing was selected (rewound)
 const PP_E_EXEC = 4;               // pp_xbuild: another import code (rewound)
 const PP_E_STORE = 98;             // vt_propose_code: the store lost a deferred root
 const PP_HIST_N = 8191;            // EIP-2935 HISTORY_SERVE_WINDOW
+// pp_why: why the last call left its block to vt_node_propose
+const PP_W_OFF = 1;                // the pipeline off, or vt_self_check
+const PP_W_EXTRA = 2;              // extra data the caller does not vouch for (pp_xok 0)
+const PP_W_BEGIN = 3;              // the selection failed (pr_begin)
+// 3 + a PP_E_* code: the deferred build was rewound (4 struck, 5 a
+// BLOCKHASH miss, 6 nothing selected: an empty pool, 7 another import code)
+const PP_W_POST = 8;               // the provisional seal failed
 
 var pp_ready: u64;
 var pp_on: u64;                    // TL_PIPE=1
@@ -90,6 +116,7 @@ var pp_pgu: [u64; 2];
 var pp_pbf: [u64; 2];
 var pp_pex: [u64; 2];
 var pp_pbu: [u64; 2];
+var pp_xn: [u64; 2];               // vt_extra_n when it was selected (its budget left that much)
 var pp_ms: [u64; 2];               // its build's ms (pr_ms), selection's and execution's
 var pp_mss: [u64; 2];
 var pp_msx: [u64; 2];
@@ -108,6 +135,9 @@ var pp_last_pre_ms: u64;           // the next block's execution ahead (ms, step
 var pp_last_wait_us: u64;          // pp_st_attach's wait for the last block's root (us)
 var pp_last_seal_us: u64;          // its real seal (us)
 var pp_last_nt: u64;               // the next block's transactions (0: none pending)
+var pp_n_empty: u64;               // calls with nothing to select (an empty pool), left to vt_node_propose
+var pp_why: u64;                   // why the last call left its block to vt_node_propose (PP_W_*), 0 it did not
+var pp_xok: u64;                   // the caller's extra data (vt_extra) is not an outcome: the pipeline carries it (see above)
 
 // ---- the legacy steps (node/propose.tl, node/import.tl, store/state.tl and
 // node/state_full.tl are @legacy, not checked yet) ----
@@ -303,6 +333,7 @@ fn pp_keep(r: u64, parent: u64) -> u64 {
     mem_copy(bufaddr(pp_bm) + 256 * q, pr_bl, 256);
     pp_gs[q] = pr_gas;
     pp_lc[q] = 0;
+    pp_xn[q] = vt_extra_n;
     pp_ms[q] = wsub(imp_now_ms(), pr_t0);
     pp_mss[q] = pr_ms_sel;
     pp_msx[q] = pr_ms_exec;
@@ -374,11 +405,13 @@ fn pp_exec(r: u64, parent: u64, view: u64, ts: u64, mode: u64) -> Executed {
     vt_n_propose = wsub(vt_n_propose, 1);    // counted once per block returned (pp_step)
     if b == 0 {
         imp_b_preal = 0;
+        pp_why = PP_W_BEGIN;
         return 0;
     }
     let e = pp_xbuild(b, view);
     imp_b_preal = 0;
     if e != 0 {
+        pp_why = wadd(PP_W_BEGIN, e);
         if e == PP_E_BH {
             pp_bhre = 1;
         }
@@ -515,11 +548,15 @@ fn pp_fix(x: Executed, prov: u64, d32: u64) -> u64 {
 }
 
 // 1 when pending block p is on parent and still kept (its candidate slot
-// verified, its overlay).
+// verified, its overlay), and this call's extra data fits the budget it
+// was selected under (at most MAX_EXTRA, or no more than its call had).
 @span(parent, 32) fn pp_fits(p: Posted, parent: u64) -> u64 {
     let q = pp_slot(p + 0);
     let d = bufaddr(pp_dg) + 32 * q;
     if mem_eq(bufaddr(pp_pd) + 32 * q, parent, 32) == 0 {
+        return 0;
+    }
+    if vt_extra_n > MAX_EXTRA && vt_extra_n > pp_xn[q] {
         return 0;
     }
     let s = vt_find(d);
@@ -622,7 +659,12 @@ fn pp_flush() -> u64 {
 // out (sealed with view's consensus context), else 0 with vt_propose_code.
 @span(parent, 32, out, 32) fn pp_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pp_init();
-    if pp_on == 0 || vt_extra_n != 0 || vt_self_check != 0 {
+    pp_why = 0;
+    if pp_on == 0 || (vt_extra_n != 0 && pp_xok == 0) || vt_self_check != 0 {
+        pp_why = PP_W_OFF;
+        if pp_on == 1 && vt_extra_n != 0 && pp_xok == 0 {
+            pp_why = PP_W_EXTRA;
+        }
         pp_flush();
         pp_n_idle = wadd(pp_n_idle, 1);
         return pp_xpropose(parent, view, ts_ms, out);
@@ -646,11 +688,16 @@ fn pp_flush() -> u64 {
     pp_last_piped = 0;
     let x = pp_exec(0, parent, view, ts_ms, PP_REAL);
     if x == 0 {
-        pp_n_idle = wadd(pp_n_idle, 1);
+        if pp_why == wadd(PP_W_BEGIN, PP_E_NONE) {
+            pp_n_empty = wadd(pp_n_empty, 1);
+        } else {
+            pp_n_idle = wadd(pp_n_idle, 1);
+        }
         return pp_xpropose(parent, view, ts_ms, out);
     }
     let p = pp_post(x, parent, view);
     if p == 0 {
+        pp_why = PP_W_POST;
         pp_n_idle = wadd(pp_n_idle, 1);
         return pp_xpropose(parent, view, ts_ms, out);
     }
