@@ -248,7 +248,14 @@ into out (on bytes, a word each) and return how many were found; they find and n
 `v3t_afind` / `v3t_sfind` over lines now in cache: the answers are the single probes' by construction.
 tl0 has no prefetch instruction; the independent loads are how the misses get in flight.
 
-**In the node (TL_V3_PF, default 0).** disk3's `bk_state_begin_block` calls `d3pf_block`
+**On by default in v2 bundles (since the box A/B below).** scripts/harness/tempo sets TL_V3_PF=1 and
+TL_V3_PF_BLK=0 for any v2 bundle (the binary's default stays 0). Bench box (m4-metal-large, performance
+governor, bloat10gf, cold, MEM_CAP=24G, 45 s phases, N=2, eb545aea, TL_D3_R3=0), off against on:
+hot load 10,886 / 10,896 -> 11,343 / 11,196 cold and 10,504 / 10,619 -> 10,805 / 10,628 warm tx/s;
+WORKLOAD=cold 5,739 / 5,717 -> 7,849 / 7,894 cold and 7,541 / 7,647 -> 8,444 / 8,349 warm (TL_V3_PF_BLK=1:
+7,779 / 7,863 cold). On an earlier, slower box at 326f1c2, 75 GiB hot was neutral (4,029 / 4,040 -> 4,043 / 4,077).
+
+**In the node (TL_V3_PF, binary default 0).** disk3's `bk_state_begin_block` calls `d3pf_block`
 (node/state_disk3_pftx.tl) once the block is open. node/import.tl's imp_execute1 publishes the block it is about
 to run right before `state_begin_block` (`hd_hx_t0` / `hd_hx_n`, its senders in `imp_senders`; a tx whose
 sender a TL_PAR worker still recovers, `imp_px_need`, is skipped) and clears `hd_hx_n` around it, so built and
