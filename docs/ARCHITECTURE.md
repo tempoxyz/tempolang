@@ -4812,7 +4812,9 @@ generations of 64 block numbers, four kept), and pr_seen answers "not
 seen" without its store read when no mark above the stamp is held and the
 set's floor (blocks whose marks it may lack: those before it started, a
 forked child's build loaded, a recycled or full generation) is at most the
-stamp; else it reads as before. TL_SEL_SEEN=0 turns it off, 2 is its
+stamp; else it reads as before. Off unless TL_SEL_SEEN=1 (the bench box
+lost ~10% cold with it on: the absent seen slot's miss moved into
+execution's hd_ftn_mark, dearer there); 2 is its
 canary (tests/node/build_bench must catch it); the node: line's selseen
 field counts the answers without the read, the reads, the reads for want
 of a stamp, and the floor with its raises.

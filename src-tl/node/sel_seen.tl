@@ -51,7 +51,10 @@
 // xm_on: 0 off (the follower, replay and test builds, and the mempool
 // process: xm_mark and xm_free do nothing), 1 on, 2 the canary
 // (TL_SEL_SEEN=2: answers without consulting the marks, which
-// tests/node/build_bench must catch). TL_SEL_SEEN=0 keeps it off.
+// tests/node/build_bench must catch). Off unless TL_SEL_SEEN=1 (or 2):
+// on the bench box (disk3, cold) skipping pr_seen's read lost ~10%, the
+// absent seen slot's miss moving into execution's hd_ftn_mark, dearer
+// there.
 
 const XM_NG = 4;                 // generations (a power of two)
 const XM_EP = 64;                // block numbers an epoch covers

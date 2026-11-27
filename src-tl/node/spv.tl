@@ -111,8 +111,10 @@ fn spv_start() -> u64 {
     ovl_mirror2(spv_m2, SPV_M2, c + SPV_C_MW, c + SPV_C_MR);
     spv_role = 1;
     // the expiring-nonce marks of every block from here on (node/sel_seen.tl;
-    // TL_SEL_SEEN=0 off, 2 its canary), in this process only
-    xm_start(vgl_imp_env(bufaddr(spv_ssk), 12, 1), spv_held_top());
+    // TL_SEL_SEEN=1 on, 2 its canary; off by default: the bench box lost
+    // ~10% cold with it, the seen slot's miss moving to execution's
+    // hd_ftn_mark), in this process only
+    xm_start(vgl_imp_env(bufaddr(spv_ssk), 12, 0), spv_held_top());
     return 1;
 }
 
