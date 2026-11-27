@@ -2013,6 +2013,91 @@ var t0_open_at: u64;
     return 0;
 }
 
+// rax = rax / d or rax % d for a constant d (2 < d < 2^63, not a power of
+// two) without div: q = x / d by a multiply (Granlund and Montgomery, 1994).
+// With l = ceil(log2 d) and p = 63 + l, m = floor(2^p / d) + 1 < 2^64 and
+// e = m * d - 2^p; when e <= 2^(l - 1), q = mulhi(x, m) >> (l - 1) for every
+// x < 2^64 (their theorem 4.2), else with m = floor(2^64 (2^l - d) / d) + 1
+// (the low word of the 65-bit magic), t = mulhi(x, m),
+// q = (t + ((x - t) >> 1)) >> (l - 1) (their figure 4.1). The remainder is
+// x - q * d. rcx keeps x; rdx holds the high half (as div used it).
+@total fn t0_magic_divmod(op: u64, d: u64) -> u64 {
+    if d < 3 || d >= 0x8000000000000000 {
+        fail_at(1, 0);
+    }
+    let l = 0;
+    while l < 63 && (1 << l) < d fuel 64 {
+        l = l + 1;
+    }
+    if l < 2 || l > 63 {
+        fail_at(1, 0);
+    }
+    // floor(r * 2^64 / d) for r < d, bit by bit: m, and the remainder in r
+    let r = 1 << (l - 1);
+    let m = 0;
+    let i = 0;
+    while i < 64 && r < d fuel 64 {
+        r = r * 2;
+        m = wadd(m, m);
+        if r >= d {
+            r = r - d;
+            m = m | 1;
+        }
+        i = i + 1;
+    }
+    // r > 0 (d is not a power of two): m + 1 = ceil(2^p / d), e = d - r
+    let fast = wsub(d, r) <= (1 << (l - 1));
+    if !fast {
+        r = wsub(1 << l, d);
+        m = 0;
+        i = 0;
+        while i < 64 && r < d fuel 64 {
+            r = r * 2;
+            m = wadd(m, m);
+            if r >= d {
+                r = r - d;
+                m = m | 1;
+            }
+            i = i + 1;
+        }
+    }
+    if m == T0_NOB {
+        fail_at(1, 0);
+    }
+    m = m + 1;
+    // mov rcx, rax; mov rax, m; mul rcx
+    asm_b3(0x48, 0x89, 0xc1);
+    asm_mov_imm(RAX, m);
+    asm_b3(0x48, 0xf7, 0xe1);
+    if fast {
+        // mov rax, rdx
+        asm_b3(0x48, 0x89, 0xd0);
+    } else {
+        // mov rax, rcx; sub rax, rdx; shr rax, 1; add rax, rdx
+        asm_b3(0x48, 0x89, 0xc8);
+        asm_b3(0x48, 0x29, 0xd0);
+        asm_b3(0x48, 0xd1, 0xe8);
+        asm_b3(0x48, 0x01, 0xd0);
+    }
+    // shr rax, l - 1
+    asm_b3(0x48, 0xc1, 0xe8);
+    asm_byte(l - 1);
+    if op == P_PCT {
+        if d < 0x80000000 {
+            asm_imul_rax_imm32(d);
+        } else {
+            // mov rdx, d; imul rax, rdx
+            asm_mov_imm(RDX, d);
+            asm_b2(0x48, 0x0f);
+            asm_b2(0xaf, 0xc2);
+        }
+        // sub rcx, rax; mov rax, rcx
+        asm_b3(0x48, 0x29, 0xc1);
+        asm_b3(0x48, 0x89, 0xc8);
+    }
+    return 0;
+}
+
 // rax = rax op (the simple operand of kind sk, value v), rax at most lu.
 @total fn t0_gen_op_simple(op: u64, sk: u64, v: u64, lu: u64) -> u64 {
     let rm = t0_op_rm(op);
@@ -2024,6 +2109,10 @@ var t0_open_at: u64;
             } else {
                 t0_pow2_divmod(op, pk);
             }
+            return 0;
+        }
+        if op != P_STAR && v > 2 && v < 0x8000000000000000 {
+            t0_magic_divmod(op, v);
             return 0;
         }
     }
