@@ -50,7 +50,7 @@ var hd_k: u64;          // 32-byte key scratch
 var hd_v: u64;          // 32-byte value scratch
 var hd_v2: u64;
 var hd_nunsup: u64;     // fee routes not modelled in state (cross-token swap)
-var hd_chctx: u64;      // 32: channel open context hash of the current tx
+var hd_chctxb: [u8; 32]; // channel open context hash of the current tx
 var hd_ctx_tx: u64;     // its tx slot and sender, hashed on first use
 var hd_ctx_ok: u64;
 @capacity(HD_FR_MAX, drop) var hd_fr_n: u64;       // resolve_fee_context reads of the current tx (hd_fsload)
@@ -79,7 +79,6 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     hd_k = nd_alloc(32);
     hd_v = nd_alloc(32);
     hd_v2 = nd_alloc(32);
-    hd_chctx = nd_alloc(32);
     hd_fr_a = nd_alloc(HD_FR_A_BYTES);
     hd_fr_k = nd_alloc(HD_FR_K_BYTES);
     hd_uk = nd_alloc(96);
@@ -1704,9 +1703,8 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
 // unique_tx_identifier): keccak256(encode_for_signing || sender), the
 // expiring nonce hash for 0x76. Computed when the reserve's open first
 // reads it.
-fn hd_chctx_get() -> u64 {
-    if hd_chctx == 0 { exit(99); }
-    let c = hd_chctx;
+@span(return, 32) fn hd_chctx_get() -> u64 {
+    let c = bufaddr(hd_chctxb);
     if hd_ctx_ok == 0 {
         hd_ctx_ok = 1;
         if tx_sighash(hd_ctx_tx, c) != 0 || wp + 20 > ENC_CAP {
