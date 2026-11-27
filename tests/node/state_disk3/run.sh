@@ -277,13 +277,18 @@ rs=$(r3s "$W/r.out" restarts)
 if [ "$rr" = 0 ] && [ -n "$rs" ] && [ "$rs" -ge 1 ]; then cmp_runs "r3 restarts ($rs)" "$W/f.out" "$W/r.out"; else bad "r3 restarts: exit $rr, restarts $rs"; fi
 # merges every block (TL_D3_MERGE_K=1: each merge checks its block's given
 # root) and every 32, with restarts every 3 finalizations (the layers above
-# the pages streamed into r3 at each); then the canary: a restart that
-# streams no layer (TL_D3_R3_PCAN=4) must be caught
+# the pages streamed into r3 at each), every merge rebuilding its buckets and
+# checking r3's bucket records against them (TL_V2_RECHECK=1, exit 119 on a
+# difference); then the canaries: a restart that streams no layer
+# (TL_D3_R3_PCAN=4) and a record's leaf count off by one (TL_D3_R3_PCAN=5)
+# must be caught
+BK=0
 for K in 1 32; do
   for R in 1 4; do
     cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
     rr=0
-    TL_D3_R3=1 TL_D3_R3_W=$R TL_D3_R3_EPOCH=3 TL_D3_MERGE_K=$K "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
+    TL_D3_R3=1 TL_D3_R3_W=$R TL_D3_R3_EPOCH=3 TL_D3_MERGE_K=$K TL_V2_RECHECK=1 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
+    BK=$((BK + $(r3s "$W/r.out" bkrec || echo 0)))
     rs=$(r3s "$W/r.out" restarts)
     if [ "$rr" = 0 ] && [ -n "$rs" ] && [ "$rs" -ge 1 ]; then cmp_runs "r3 merges every $K, R=$R, $rs restarts" "$W/f.out" "$W/r.out"; else bad "r3 merges every $K, R=$R: exit $rr, restarts $rs"; fi
   done
@@ -293,6 +298,17 @@ rr=0
 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_R3_EPOCH=3 TL_D3_R3_PCAN=4 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" 2>&1 || rr=$?
 if [ "$rr" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/r.out") > /dev/null; then ok "r3 canary (a restart without the layers streamed) caught: exit $rr"
 else bad "r3 canary (a restart without the layers streamed) not caught"; fi
+[ "$BK" -ge 1 ] && ok "r3: $BK bucket records handed to v2's merges" || bad "r3: no bucket record handed"
+caught=0
+for s in 2 3 4; do
+  [ "$caught" = 0 ] || break
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f5.out" || :
+  cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
+  rr=0
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_MERGE_K=1 TL_V2_RECHECK=1 TL_D3_R3_PCAN=5 "$W/s3" "$STEPS" "$s" 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" 2>&1 || rr=$?
+  [ "$rr" != 0 ] && caught=$s
+done
+[ "$caught" != 0 ] && ok "r3 canary (a bucket record's count off by one) caught at seed $caught" || bad "r3 canary (a wrong bucket record) never caught"
 cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
 rr=0
 TL_D3_R3=1 TL_D3_R3_W=4 TL_V3_RT_MIB=1 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?

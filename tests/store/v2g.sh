@@ -76,5 +76,30 @@ if [ $caught -eq 0 ]; then
 else
     echo "v2g canary caught at seed $caught"
 fi
+# r3's bucket records (forked workers hand them; every merge here checks them
+# against a rebuild): some handed and checked, and a record's leaf count off
+# by one (canary 1000) caught (exit 119)
+rm -f "$T/state.v2" "$T/state.v2.wal" "$T/wal.v2"
+out=$(run timeout 600 "$T/file" 1 8 60 4 "$T/state.v2" 1 2 5 0 2>&1)
+bk=$(echo "$out" | tail -n 1 | sed -n 's/.* bkcmp=\([0-9]*\).*/\1/p')
+case "$(echo "$out" | tail -n 1)" in
+    *" fail=0") if [ "${bk:-0}" -ge 1 ]; then echo "v2g bucket records: $bk checked"; else echo "v2g FAIL no bucket record checked"; fail=1; fi ;;
+    *) echo "v2g FAIL bucket records run: $(echo "$out" | tail -n 1)"; fail=1 ;;
+esac
+caught=0
+s=1
+while [ $s -le 6 ] && [ $caught -eq 0 ]; do
+    rm -f "$T/state.v2" "$T/state.v2.wal" "$T/wal.v2"
+    rc=0
+    run timeout 600 "$T/file" $s 8 60 4 "$T/state.v2" 1 2 0 1000 > /dev/null 2>&1 || rc=$?
+    [ $rc -ne 0 ] && caught=$s
+    s=$((s + 1))
+done
+if [ $caught -eq 0 ]; then
+    echo "v2g FAIL canary (a wrong bucket record) never caught"
+    fail=1
+else
+    echo "v2g bucket-record canary caught at seed $caught"
+fi
 [ $fail -eq 0 ] && echo "v2g: all passed"
 exit $fail

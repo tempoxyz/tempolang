@@ -192,6 +192,18 @@ off; that is what this section's given roots and kept layers remove.)
   chain, or a seal without a root). r3 closes at the head and then at the slot, so the second close's export
   names every account the slot changed over the head; that root must be the one the slot was sealed with
   (exit 73), then `v2_finalize_given` with it. Two r3 closes, on the rare path only.
+- **Bucket records** (W2's flat merges: store/v2_merge.tl `v2g_buckets`, store/v2_root.tl's v2f_ section). After a close r3
+  exports a record per bucket of a v2 trie (D >= 1) the close's writes touched: the bucket's summary at the
+  close's state (`r3_bk_n`, `r3_bk_get`, gone once block bn + 2 closes). They follow the storage roots' rule: a kept
+  slot's are copied at its keep from the close at that slot into a ring arena (`d3s_bk_keep`, 256 MiB NORESERVE,
+  mapped at open) and handed to v2 right before its `v2_finalize_kept` (`d3s_bk_kept`); a finalization from staging
+  copies the second close's and hands them right before `v2_finalize_given`. A set that is gone, overflowed or has no
+  room is none: v2 drops the record of every bucket the block's layer touched, so such buckets are rebuilt;
+  records from a close whose previous one was another state can cover more buckets than the slot changed,
+  each at the slot's own state, which is what v2 keeps. Merges install records instead of rebuilding buckets;
+  every TL_V2_RECHECK-th merge (16) rebuilds and compares them (exit 119), and the given-root check still
+  holds every installed hash. r3 learns a trie's depth once per start, so after an adoption that loaded a
+  trie at a new depth (`v2g_stat(11)` moved) r3 restarts at its next root (counted as depthrestarts).
 - **The provider** (store/v3_r3p.tl) answers from the pages alone under given roots (`v2l_off` around every
   `r3p_sum` and `r3p_leaves`): a state at or after r3's base whose summaries and leaves agree. r3 starts and
   restarts over the pages with the finalized layers above them streamed first (`v3p_catchup`: each layer's
@@ -225,7 +237,11 @@ off; that is what this section's given roots and kept layers remove.)
   blocks of ~8.5k writes (bucket 16, R=4; tries that grow are never made or deepened under given roots):
   root plus finalization 13.2 ms against 51.8 with v2's, flat by quarter (10.5, 10.2, 9.7, 10.4 ms of
   keep and finalization against 9.1, 8.3, 8.3, 8.6), 51 merges each, no finalization waited for a merge
-  (`v2m_stat(2)` 0).
+  (`v2m_stat(2)` 0). Merge CPU (the forked merges' user + system time, RUSAGE_CHILDREN) per finalization over
+  the same run, with W2's records (37645e2e): v2's roots 9.3 ms (299 ms a merge), r3 without records 11.9
+  ms (381), r3 with records 7.7 ms (246 ms a merge; ~2.8k records a block, 865k installed, 56k checked by the
+  every-16th re-root). Handing them costs the validator thread ~1.4 ms a block here (10.6 -> 12.0 ms keep and
+  finalization). Small state (96k leaves): W2's 5.2M-leaf numbers are in docs/engine/r3.md.
 
 Exits: 74 an r3 call failed (a worker died or halted, or r3's export overflowed twice at a finalization from
 staging), 73 r3's root differs from the one a slot was sealed with, or r3's state and the batch disagree on an
@@ -400,7 +416,9 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
   kills likewise (the reopen replays the WAL with v2's roots), the nonce workload too, and a canary (the 10th
   finalization from staging handed a root off by a bit) caught; merges every block and every 32
   (TL_D3_MERGE_K) with restarts every 3 finalizations alike, and a restart that streams no layer
-  (TL_D3_R3_PCAN=4) caught. Mutants that skip the revert or abort capture,
+  (TL_D3_R3_PCAN=4) caught; with every merge checking r3's bucket records (TL_V2_RECHECK=1) at both
+  intervals, and a record's leaf count off by one (TL_D3_R3_PCAN=5) caught (exit 119). The workload's writes
+  touch few bucketed tries (2-4 records a run); tests/store/v2g.sh exercises records in bulk. Mutants that skip the revert or abort capture,
   the rebuild of an undone wipe, or the drop's repositioning each fail it (the roots differ). A run without
   the knob roots through v2 (the default).
 - tests/store/v2g.sh (GROUP=store): store/drivers/v2g_dst.tl, datadir v2 under given roots against a model
@@ -411,7 +429,10 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
   close, reopen and one block rooted by v2 over the merged summaries; roots from the model (a changed owner's
   storage root left out of a keep must make it refuse) and from r3 over the pages-only provider (inline;
   1, 2, 4 forked workers on generation-only epochs with pops, reopens and restarts streaming the layers);
-  a canary (a finalization handed a root off by a bit) caught. BENCH 1 times the block path (section 4).
+  a canary (a finalization handed a root off by a bit) caught. With forked r3 workers each block's bucket
+  records are handed as the node hands them and every merge checks them (v2g_selfcheck: 33,727 handed and
+  19,684 checked in seed 1's run), restarting r3 after a depth change; a record's count off by one (canary
+  1000) caught (exit 119). BENCH 1 times the block path (section 4).
 - tests/store/v3_r3p.sh (GROUP=store): r3 over the provider against v2_root_pending on random datadirs
   (buckets 2, 4, 16, 512), inline and 1, 2, 4 forked workers on pinned views while v2 merges and frees
   pages, with restarts; canaries (a NODE hash off by a bit; workers without a reader epoch) caught.

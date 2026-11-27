@@ -1278,6 +1278,8 @@ fn d3_commit1(x: u64) -> u64 {
     if d3_nk > 0 && d3_kept[0] == x {
         // its rooted batch is the bottom kept layer: final without a root
         v3t_store_ahead();
+        // r3's bucket records of it (node/state_disk3_r3.tl)
+        d3s_bk_kept(x);
         d3_rc(v2_finalize_kept(d3_onum[x]), 6);
         let nk = d3_nk;
         let i = 1;
