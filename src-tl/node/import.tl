@@ -868,8 +868,7 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     }
     let rt = imp_rt_pick();
     if rt != 0 {
-        // the worker's bloom and RLP after the cumulative gas (imp_px_bloom),
-        // or the handler's (if_rtail)
+        // the worker's bloom and RLP (imp_px_bloom), or the handler's (if_rtail)
         imp_px_rt = 0;
         imp_px_rb = 0;
         return imp_receipt_tail(typ, k, if_success, cum, rt + 8, load64(rt), imp_bloom);
