@@ -338,6 +338,7 @@ fn vd_node_start(gen: u64) -> u64 { return node_start(gen); }
 fn vd_node_intake(now: u64) -> u64 { return node_intake(now); }
 fn vd_node_idle(now: u64) -> u64 { return node_idle(now); }
 @span(p, n) fn vd_node_tx_in(p: u64, n: u64) -> u64 { return node_tx_in(p, n); }
+@span(d, 32, b, n) fn vd_node_pre_block(d: u64, b: u64, n: u64) -> u64 { return node_pre_block(d, b, n); }
 
 // Whether genesis byte p is a quote, colon or space.
 @span(g, gn) fn vd_gq(g: u64, gn: u64, p: u64) -> u64 {
@@ -1866,6 +1867,7 @@ fn vd_dv_tick(max: u64) -> u64 {
         put_num(np_from);
         put(10);
     }
+    vd_node_pre_block(sb_digs(e), b, n);
     sx_on_block(now, sb_digs(e), b, n);
     // a proposed block names its parent view: the nullifications between
     if sb_ctx[e] == 1 && sb_epoch[e] == vd_epoch && sb_pview[e] < sb_view[e] && wsub(sb_view[e], sb_pview[e]) > 1 {

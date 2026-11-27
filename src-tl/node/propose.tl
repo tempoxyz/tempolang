@@ -3572,9 +3572,14 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     } else if pr_ex_kid == 0 {
         r = pr_propose(parent, view, ts_ms, h + 136);
     } else if pr_fx_load(pr_ex_s % VT_N, bufaddr(vt_par) + (pr_ex_s % VT_N) * 32) == 1 {   // an early child: v (parent) from its leader's write set
+        if pr_ex_sel == 1 {
+            pr_ex_wait();                                 // TL_EX=2: the selection too after the verification
+        }
         let b = pr_begin(parent, view, ts_ms);           // its selection while the verification of v runs
         if b != 0 {
-            pr_ex_wait();                                 // the warm workers, once that verification is done
+            if pr_ex_sel == 0 {
+                pr_ex_wait();                             // the warm workers, once that verification is done
+            }
             r = pr_end(b, parent, view, h + 136);
         }
     }
@@ -3779,6 +3784,7 @@ const PR_EX_NAPS = 3000;           // the early child waits at most this many 0.
 var pr_ex_tsa: [u8; 16];          // pr_ex_wait's timespec
 var pr_ex_kid: u64;                // 1 in an early child, and in the main thread while it forks one
 var pr_ex_s: u64;                  // the early child's slot of v
+var pr_ex_sel: u64;                // 1: the early child selects after the verification too (val_glue TL_EX=2)
 var pr_ex_g: u64;                  // the early child's generation, kept out of the mapping until admitted (0 none)
 session ExBase {
     -> ExOk by pr_ex_ok;
