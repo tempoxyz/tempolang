@@ -137,6 +137,7 @@ var d3_mib: u64;
 var d3_envpath: [u8; 32] = "/proc/self/environ";
 var d3_key: [u8; 16] = "TL_V3_RT_MIB=";
 var d3_spk: [u8; 16] = "TL_SPLITVAL=";
+var d3_ask: [u8; 16] = "TL_ADM_SHARDS=";
 var d3_pwk: [u8; 16] = "TL_V2_PREWRITE=";
 var d3_hck: [u8; 16] = "TL_D3H_CHECK=";
 var d3_mkk: [u8; 16] = "TL_D3_MERGE_K=";
@@ -712,12 +713,24 @@ fn d3_rd() -> u64 {
     if v3t_rdheld() == 1 {
         return 1;
     }
-    if st_fork_rd != 3 || d3r_on != 0 {
+    if st_fork_rd != 3 || (d3r_on != 0 && st_shard == 0) {
         return d3_nord();
     }
-    d3r_start(d3_rslot);
+    // an admission shard forked from the reading mempool process (node/spv.tl):
+    // a reader again, over its own slot
+    d3r_on = 0;
+    d3r_start(d3_rpick());
     v3t_rdhold_set();
     return 1;
+}
+
+// The reader slot: an admission shard's own (st_shard, node/spv.tl), else
+// the split mempool process's.
+@total fn d3_rpick() -> u64 {
+    if st_shard > 0 && st_shard <= 16 {
+        return st_rsx[st_shard - 1];
+    }
+    return d3_rslot;
 }
 
 @total fn d3_nord() -> u64 {
@@ -1933,6 +1946,14 @@ fn sb_store_load(path: u64) -> u64 {
         d3_rslot = v2e_reserve();
         if d3_rslot != 0 {
             st_fork_rd = 1;
+            // TL_ADM_SHARDS=K > 1: one more slot for each admission shard
+            // the mempool process forks (node/spv.tl; W2's, the only change)
+            let k = d3_env_num(bufaddr(d3_ask), 14, 1, 1);
+            let i = 0;
+            while k > 1 && i < k && i < 16 fuel 16 {
+                st_rsx[i] = v2e_reserve();
+                i = i + 1;
+            }
         }
     }
     // the cold-read prefetch's reads set up here, not in the block path

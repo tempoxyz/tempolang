@@ -62,6 +62,11 @@ var st_fetch: u64;
 // store serves them, 3 in the split mempool process forked over it
 // (node/spv.tl), which reads it as one.
 var st_fork_rd: u64;
+// Admission shards (node/spv.tl TL_ADM_SHARDS, over disk3): the v2 reader
+// slot reserved for each (v2e_reserve's id + 1, 0 none), and in a shard its
+// index + 1 (it reads through its own slot and reads nothing ahead).
+var st_rsx: [u64; 16];
+var st_shard: u64;
 const ST_BK_ACCT = 1;     // (addr20, cell): the account's record, created from the store
 const ST_BK_SLOT = 2;     // (a, e): fill new slot record e from the store
 const ST_BK_LOADALL = 3;  // (a, wipe): every stored slot of a into the tables

@@ -15,6 +15,8 @@ const ST_FIX = 0;
 
 var st_fetch: u64;                 // 1: the state is a store's (node/val_rpc.tl sizes its workers by it)
 var st_fork_rd: u64;               // 1: the split mempool process may fork (a v2 reader slot is reserved), 3 in it
+var st_rsx: [u64; 16];             // admission shards (node/spv.tl TL_ADM_SHARDS): a reader slot reserved for each
+var st_shard: u64;                 // and in a shard, its index + 1 (its slot; it reads nothing ahead)
 var st_sn: u64;                    // records loaded (stats)
 var st_fixp: u64;
 var mm_pool: u64;

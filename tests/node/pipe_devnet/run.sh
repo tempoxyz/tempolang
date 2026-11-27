@@ -36,6 +36,16 @@
 #     after the restart with transactions. The default load drains in one
 #     block after the restart; PER=60 CHUNK=3000 KILL_AT=8 keeps the pool
 #     full for several.
+#  5. shards (admission sharded by sender, node/spv.tl TL_ADM_SHARDS; over
+#     disk3, which the step needs): for each K of SHARDS (default "1 2 4")
+#     the validator on a fresh datadir with TL_ADM_SHARDS=K, the protocol
+#     transfers sent over its JSON-RPC instead of the mempool file
+#     (rpc_send.py: eth_sendRawTransaction through the front workers, four
+#     connections at once, then a copy of every 50th with a signature byte
+#     flipped): every answer the same as K=1's, every transfer included,
+#     the nonces of the first 50 senders the same, K shard processes running
+#     (their "node: shard" lines), and the chain verified as in 2. Run it
+#     as STEPS=5 EXP=0 VAL_STATE=disk3 (expiring transfers are not sent over RPC).
 # Canaries (CANARY=1, after the steps): the verifier must refuse a chain
 # when its state is one dump byte off (the first block's root check), and
 # when one block's state root in the chain is changed; with CANARY=2 also a
@@ -73,7 +83,7 @@ D=$R/tests/node/pipe_devnet
 STEPS=${STEPS:-1 2 3 4}
 ACCOUNTS=${ACCOUNTS:-1000}; PER=${PER:-3}; EXP=${EXP:-1000}; CHUNK=${CHUNK:-150}; FEED_MS=${FEED_MS:-250}
 GAS=${GAS:-300000}; PAIRS=${PAIRS:-20000}; KILL_AT=${KILL_AT:-40}; TIMEOUT=${TIMEOUT:-180}
-SPEC=${SPEC-0}; CANARY=${CANARY:-0}; PIPE_RUN=${PIPE_RUN:-3}
+SPEC=${SPEC-0}; CANARY=${CANARY:-0}; PIPE_RUN=${PIPE_RUN:-3}; SHARDS=${SHARDS:-1 2 4}
 VAL_STATE=${VAL_STATE:-disk2}; FOL_STATE=${FOL_STATE:-full}
 VAL_ENV=${VAL_ENV:-}; FOL_ENV=${FOL_ENV:-}
 CACHE=${CACHE:-$HOME/.cache/tl-pipe-devnet}
@@ -387,7 +397,7 @@ pipe_after() {
   fi
 }
 # ---------------------------------------------------------------- steps
-for s in $STEPS; do case $s in 1|2|3|4) ;; *) die "STEPS: 1 2 3 4" ;; esac; done
+for s in $STEPS; do case $s in 1|2|3|4|5) ;; *) die "STEPS: 1 2 3 4 5" ;; esac; done
 has() { case " $STEPS " in *" $1 "*) return 0 ;; esac; return 1; }
 run_lone() { # run_lone <name>: on a fresh datadir copy, fed until drained
   local n=$1
@@ -496,6 +506,39 @@ if has 4; then
   else bad "kill: the validator did not start"; fi
   stop $n
   lap "step 4" "$t"
+fi
+
+# step 5: admission shards (TL_ADM_SHARDS), the transfers over RPC
+if has 5; then
+  [ "$VAL_STATE" = disk3 ] || die "step 5 needs VAL_STATE=disk3 (TL_ADM_SHARDS is disk3's)"
+  [ "$EPC" = 0 ] || die "step 5 sends the protocol transfers only: run it with EXP=0"
+  for k in $SHARDS; do
+    n=k$k; t=$(now_ms)
+    cp -a --sparse=always "$W/master-$VAL_STATE" "$W/dd-$n"
+    start "$n" "$VAL" "$VAL_STATE" "$W/dd-$n" $VPORT $SK2 "$D/signing.share" "$VRPC" "$VAL_ENV TL_ADM_SHARDS=$k"
+    if ! wait_rpc "$n" "$VRPC"; then bad "$n: the validator did not start"; stop "$n"; continue; fi
+    python3 -I "$D/rpc_send.py" "$VRPC" "$W/tx.proto" "$W/$n.ans" "$PER" 4
+    if drained "$n" "$TOTAL"; then ok "$n: $TOTAL transfers sent over rpc included by height $(fin_h "$W/$n.out")"; else bad "$n: not drained"; fi
+    head -n 50 "$W/keys" | awk '{ print "0x" $3 }' | while read -r a; do
+      printf '{"jsonrpc":"2.0","id":1,"method":"eth_getTransactionCount","params":["%s","latest"]}' "$a" | rpc "$VRPC" | jq -r .result
+    done > "$W/$n.nonces" || :
+    nsh=$(grep -a -c '^node: shard ' "$W/$n.err" || :)
+    if [ "$k" -gt 1 ]; then
+      [ "$(grep -a '^node: shard ' "$W/$n.err" | awk '{ print $3 }' | sort -u | wc -l)" = "$k" ] && ok "$n: $k shard processes ran ($nsh lines)" || bad "$n: shards: $(grep -a '^node: shard ' "$W/$n.err" | awk '{ print $3 }' | sort -u | tr '\n' ' ')"
+    else
+      [ "$nsh" = 0 ] && ok "$n: no shard process (the default)" || bad "$n: $nsh shard lines with TL_ADM_SHARDS=1"
+    fi
+    collect "$n" "$VRPC"
+    stop "$n"
+    verify_step "$n"
+    if [ "$n" != k1 ] && [ -f "$W/k1.ans" ]; then
+      nd=$(diff "$W/k1.ans" "$W/$n.ans" | grep -c '^>' || :)
+      [ "$nd" = 0 ] && ok "$n: all $(wc -l < "$W/$n.ans") answers the same as K=1's ($(grep -c ' error ' "$W/$n.ans" || :) errors)" || { bad "$n: $nd of $(wc -l < "$W/$n.ans") answers differ from K=1's"; diff "$W/k1.ans" "$W/$n.ans" | head -n 6; }
+      cmp -s "$W/k1.nonces" "$W/$n.nonces" && ok "$n: the first 50 senders' nonces the same as K=1's" || bad "$n: nonces differ from K=1's"
+    fi
+    ! grep -q noanswer "$W/$n.ans" || bad "$n: $(grep -c noanswer "$W/$n.ans") calls without an answer"
+    lap "$n" "$t"
+  done
 fi
 
 # ---------------------------------------------------------------- canaries

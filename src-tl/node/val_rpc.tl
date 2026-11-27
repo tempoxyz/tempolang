@@ -203,7 +203,7 @@ fn vr_hold_tick() -> u64 {
     if vr_hold_n == 0 {
         return 0;
     }
-    let p = pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1];
+    let p = pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] + spv_shp;
     if vr_hold == 0 && p >= vr_hold_n {
         vr_hold = 1;
         vr_n_hold = vr_n_hold + 1;
@@ -274,8 +274,28 @@ fn vr_fr_one(e: u64) -> u64 {
     return 0;
 }
 
+// node/spv.tl's dispatcher (TL_ADM_SHARDS): admission's cold-read
+// prefetch for front-worker entry e with the sender its worker recovered,
+// as pl_admit's rpc_acct_known reads it ahead (node/rpc_state_disk3.tl).
+fn vr_fr_pf(e: u64) -> u64 {
+    pl_init();
+    let n = load64(e);
+    if (load64(e + 8) & 1) == 0 || n == 0 || n > RFR_RAW {
+        return 0;
+    }
+    mem_copy(pl_buf, e + RFR_EBYTES, n);
+    rs_pool_mark();
+    pl_t = pl_decode(n);
+    if pl_t < POOL {
+        mem_copy(bufaddr(pl_from20), e + 48, 20);
+        rpc_acct_known(bufaddr(pl_from20));
+    }
+    rs_pool_release();
+    return 0;
+}
+
 fn vr_fr_drain(end: u64) -> u64 {
-    if vr_fr_n == 0 {
+    if vr_fr_n == 0 || spv_shk > 1 {
         return 0;
     }
     let k = 0;
@@ -680,7 +700,7 @@ fn pl_sink_del(h32: u64) -> u64 {
         return 0;
     }
     if spv_role == 2 {
-        if spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 2, h32, 32, 0, 0) == 1 {
+        if spv_rput(spv_rdy + spv_rdo, SPV_RDY >> spv_rsh, SPV_C_RW + spv_rco, SPV_C_RR + spv_rco, 2, h32, 32, h32, 0) == 1 {
             vr_n_del = vr_n_del + 1;
         }
         return 0;
@@ -717,7 +737,16 @@ fn pl_sink_del(h32: u64) -> u64 {
 //          rpc_after_block, so its reads and its pool's nonces are the
 //          finalized tip's.
 // Records: length u64 (header and payload, padded to 8), type u64, payload.
-var spv_role: u64;            // 0 off, 1 consensus, 2 mempool
+var spv_role: u64;            // 0 off, 1 consensus, 2 mempool (and its admission shards)
+// Admission shards (node/spv.tl, TL_ADM_SHARDS over disk3): how many (0 or
+// 1: none); the dispatcher's sum of their pending entries (vr_hold_tick);
+// the ready ring split in 2^spv_rsh parts, this process's part (its byte
+// offset) and its cursor words (their offset from SPV_C_RW and SPV_C_RR).
+var spv_shk: u64;
+var spv_shp: u64;
+var spv_rsh: u64;
+var spv_rdo: u64;
+var spv_rco: u64;
 var spv_k: [u8; 16] = "TL_SPLITVAL=";
 var spv_dflt: u64;            // TL_SPLITVAL's default: 1 in the full validator
                               // (node/val_glue.tl's H line), 0 where no node/spv.tl forks it;
@@ -757,15 +786,32 @@ const SPV_C_GDROP = 96;       // gin records refused (consensus)
 const SPV_C_TIP = 104;        // the mempool process's RPC head
 const SPV_C_PID = 112;
 
-fn spv_cp(base: u64, cap: u64, p: u64, src: u64, n: u64) -> u64 {
+@trusted("spv_ctl is 0 or the 4096-byte shared mapping node/spv.tl spv_start made with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, 4096) fn spv_ctlp() -> u64 {
+    if spv_ctl == 0 {
+        exit(72);
+    }
+    return spv_ctl;
+}
+
+@total @span(base, cap, src, n) fn spv_cp(base: u64, cap: u64, p: u64, src: u64, n: u64) -> u64 {
+    if cap == 0 {
+        exit(9);
+    }
     let o = p % cap;
+    if o >= cap {
+        return 0;
+    }
     let a = n;
-    if o + a > cap {
+    if a > cap - o {
         a = cap - o;
     }
-    mem_copy(base + o, src, a);
+    mem_copy(mem_sl(base, cap, o, a), src, a);
     if a < n {
-        mem_copy(base, src + a, n - a);
+        // a record never outgrows its ring (spv_rput checks)
+        if n - a > cap {
+            exit(9);
+        }
+        mem_copy(base, mem_sl(src, n, a, n - a), n - a);
     }
     return 0;
 }
@@ -795,48 +841,62 @@ fn spv_cp(base: u64, cap: u64, p: u64, src: u64, n: u64) -> u64 {
 
 // One record (type typ, payload a then b) on the ring at base: 1 written,
 // 0 no room.
-fn spv_rput(base: u64, cap: u64, cw: u64, cr: u64, typ: u64, a: u64, an: u64, b: u64, bn: u64) -> u64 {
-    let w = load64(spv_ctl + cw);
-    let r = load64(spv_ctl + cr);
-    let len = 16 + ((an + bn + 7) & 18446744073709551608);
-    if w - r + len > cap {
+// (cw and cr: the ring's cursor words in spv_ctl; the cursors only grow)
+@total @span(base, cap, a, an, b, bn) fn spv_rput(base: u64, cap: u64, cw: u64, cr: u64, typ: u64, a: u64, an: u64, b: u64, bn: u64) -> u64 {
+    if cw > 4088 || cr > 4088 || an > cap || bn > cap {
+        exit(9);
+    }
+    let c = spv_ctlp();
+    let w = load64(c + cw);
+    let r = load64(c + cr);
+    let len = wadd(16, wadd(wadd(an, bn), 7) & 18446744073709551608);
+    if w < r || wadd(wsub(w, r), len) > cap {
         return 0;
     }
     store64(bufaddr(spv_hdr), len);
     store64(bufaddr(spv_hdr) + 8, typ);
     spv_cp(base, cap, w, bufaddr(spv_hdr), 16);
     if an > 0 {
-        spv_cp(base, cap, w + 16, a, an);
+        spv_cp(base, cap, wadd(w, 16), a, an);
     }
     if bn > 0 {
-        spv_cp(base, cap, w + 16 + an, b, bn);
+        spv_cp(base, cap, wadd(wadd(w, 16), an), b, bn);
     }
-    store64(spv_ctl + cw, w + len);
+    store64(c + cw, wadd(w, len));
     return 1;
 }
 
 // The next record of the ring at base copied to dst (at most dcap bytes of
 // payload): its type, 0 none; spv_rn its payload's length (padded).
 var spv_rn: u64;
-fn spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 {
-    let w = load64(spv_ctl + cw);
-    let r = load64(spv_ctl + cr);
+@total @span(base, cap, dst, dcap) fn spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 {
+    if cw > 4088 || cr > 4088 {
+        exit(9);
+    }
+    let c = spv_ctlp();
+    let w = load64(c + cw);
+    let r = load64(c + cr);
     if w == r {
         return 0;
     }
     spv_cg(base, cap, r, bufaddr(spv_hdr), 16);
     let len = load64(bufaddr(spv_hdr));
     let typ = load64(bufaddr(spv_hdr) + 8);
-    if len < 16 || len - 16 > dcap || w - r < len {
-        syscall6(60, 9, 0, 0, 0, 0, 0);
+    // corrupt shared memory: exit 9 as the old checked w - r trapped
+    if w < r || len < 16 || w - r < len {
+        exit(9);
     }
-    spv_rn = len - 16;
-    if spv_rn > 0 {
-        spv_cg(base, cap, r + 16, dst, spv_rn);
+    let rn = len - 16;
+    if rn > dcap {
+        exit(9);
     }
-    store64(spv_ctl + cr, r + len);
+    spv_rn = rn;
+    if rn > 0 {
+        spv_cg(base, cap, wadd(r, 16), dst, rn);
+    }
+    store64(c + cr, wadd(r, len));
     if typ == 3 && st_fetch == 1 {
-        st_back(ST_BK_WARM, 0, dst, spv_rn);
+        st_back(ST_BK_WARM, 0, dst, rn);
     }
     return typ;
 }
@@ -877,10 +937,10 @@ fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
     if st_fetch == 1 {
         let wn = st_back(ST_BK_WARM, bufaddr(spv_wq), 0, 0);
         if wn > 0 {
-            spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 3, load64(bufaddr(spv_wq)), wn, 0, 0);
+            spv_rput(spv_rdy + spv_rdo, SPV_RDY >> spv_rsh, SPV_C_RW + spv_rco, SPV_C_RR + spv_rco, 3, load64(bufaddr(spv_wq)), wn, rh, 0);
         }
     }
-    if spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, 152, p, n) == 0 {
+    if spv_rput(spv_rdy + spv_rdo, SPV_RDY >> spv_rsh, SPV_C_RW + spv_rco, SPV_C_RR + spv_rco, 1, rh, 152, p, n) == 0 {
         // counted (pl_sink_lost): the pool offers it again after the block
         spv_n_rdrop = spv_n_rdrop + 1;
         pl_sink_miss = 1;

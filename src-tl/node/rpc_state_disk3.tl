@@ -9,7 +9,8 @@
 // nothing). node/rpc.tl's own calls name rpc_a20 and read nothing ahead.
 
 fn rpc_acct_known(a20: u64) -> u64 {
-    if a20 == bufaddr(pl_from20) {
+    // never in an admission shard (st_shard): the dispatcher reads ahead
+    if a20 == bufaddr(pl_from20) && st_shard == 0 {
         d3pf_admit(pl_t, mpt_sl(bufaddr(pl_from20), 32, 0, 20));
     }
     return 1;
