@@ -795,11 +795,12 @@ var tlg_fee_manager_node_w: u64;
     return tlg_fee_manager_node_w;
 }
 
-fn tlg_fee_manager_node_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_fee_manager_node_ws();
+@pre(c < 5) @span(return, 32) fn tlg_fee_manager_node_const(c: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_fee_manager_node_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_fee_manager_node_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_fee_manager_node_m(a);
     }
@@ -861,6 +862,19 @@ fn tlg_fee_manager_node_call(op: u64, a: u64) -> u64 {
 var tlg_fee_manager_node_nb: u64;
 var tlg_fee_manager_node_m: u64;
 var tlg_fee_manager_node_err: u64;
+
+// The precompile's account (node account hd_a_fm), set by np_init before any
+// call.
+var tlg_fee_manager_node_a0: [u8; 32];
+
+@span(return, 20) fn tlg_fee_manager_node_acct() -> u64 {
+    if hd_a_fm != 0 {
+        return hd_a_fm;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_fee_manager_node_a0);
+}
 var tlg_fee_manager_node_hk: u64;
 var tlg_fee_manager_node_pb: u64;
 var tlg_fee_manager_node_pl: u64;
@@ -869,16 +883,21 @@ var tlg_fee_manager_node_pc: u64;
 var tlg_fee_manager_node_in_pool_id_of: [u8; 32];
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_fee_manager_node_nw() -> u64 {
-    if tlg_fee_manager_node_nb == 0 {
-        tlg_fee_manager_node_nb = nd_alloc(864);
-        hd_zero(tlg_fee_manager_node_nb, 864);
+@once @span(return, 864) fn tlg_fee_manager_node_nw() -> u64 {
+    if tlg_fee_manager_node_nb != 0 {
+        return tlg_fee_manager_node_nb;
     }
-    return tlg_fee_manager_node_nb;
+    tlg_fee_manager_node_nb = nd_alloc(864);
+    if tlg_fee_manager_node_nb != 0 {
+        hd_zero(tlg_fee_manager_node_nb, 864);
+        return tlg_fee_manager_node_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_fee_manager_node_nw();
     if s == tlg_fee_manager_node_S_validator_tokens {
         w_to_be(b, 0, k0);
@@ -922,7 +941,7 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_fee_manager_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_fee_manager_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_fee_manager_node_S_step && tlg_fee_manager_node_hk == 1 {
         return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
     }
@@ -1113,13 +1132,13 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_fee_manager_node_err != NP_OK {
             return 0;
         }
-        let r = np_sload(hd_a_fm, sl, sl + 32);
+        let r = np_sload(tlg_fee_manager_node_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_fee_manager_node_err = r;
             return 0;
         }
     } else {
-        hd_sload(hd_a_fm, sl, sl + 32);
+        hd_sload(tlg_fee_manager_node_acct(), sl, sl + 32);
     }
     if s == tlg_fee_manager_node_S_validator_tokens {
         return w_from_be(d, sl, 44, 20);
@@ -1130,7 +1149,7 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_fee_manager_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_fee_manager_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_fee_manager_node_S_step && tlg_fee_manager_node_hk == 1 {
         if tlg_fee_manager_node_err == NP_OK {
             let r = fe_dist_paid(v);
@@ -1162,17 +1181,15 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         return lr_copy(tlg_fee_manager_node_nw() + 704, v);
     }
     if s == tlg_fee_manager_node_S_pool_user {
-        let pw = tlg_fee_manager_node_pword(s, k0, k1, 0);
-        let tv = tlg_fee_manager_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 16, tv + 16, 16);
+        tlg_fee_manager_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_fee_manager_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_fee_manager_node_pbuf() + 32 + 16, tlg_fee_manager_node_pbuf() + 64 + 16, 16);
         return tlg_fee_manager_node_pdone();
     }
     if s == tlg_fee_manager_node_S_pool_validator {
-        let pw = tlg_fee_manager_node_pword(s, k0, k1, 0);
-        let tv = tlg_fee_manager_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 0, tv + 16, 16);
+        tlg_fee_manager_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_fee_manager_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_fee_manager_node_pbuf() + 32 + 0, tlg_fee_manager_node_pbuf() + 64 + 16, 16);
         return tlg_fee_manager_node_pdone();
     }
     let sl = tlg_fee_manager_node_slot(s, k0, k1);
@@ -1181,13 +1198,13 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_fee_manager_node_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(hd_a_fm, sl, sl + 32);
+        let r = np_sstore(tlg_fee_manager_node_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_fee_manager_node_err = r;
         }
         return 0;
     }
-    return hd_sstore(hd_a_fm, sl, sl + 32);
+    return hd_sstore(tlg_fee_manager_node_acct(), sl, sl + 32);
 }
 
 // A packed persistent cell's word (field cells of one slot), as the
@@ -1202,15 +1219,20 @@ fn tlg_fee_manager_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 // three words it read and did not write (slot and word at + 96, + 160,
 // + 224), as the reference reads a struct once into a local: a read of one
 // of them is not loaded again; any write forgets them.
-fn tlg_fee_manager_node_pbuf() -> u64 {
-    if tlg_fee_manager_node_pb == 0 {
-        tlg_fee_manager_node_pb = nd_alloc(288);
-        hd_zero(tlg_fee_manager_node_pb, 288);
+@once @span(return, 288) fn tlg_fee_manager_node_pbuf() -> u64 {
+    if tlg_fee_manager_node_pb != 0 {
+        return tlg_fee_manager_node_pb;
     }
-    return tlg_fee_manager_node_pb;
+    tlg_fee_manager_node_pb = nd_alloc(288);
+    if tlg_fee_manager_node_pb != 0 {
+        hd_zero(tlg_fee_manager_node_pb, 288);
+        return tlg_fee_manager_node_pb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(288);
 }
 
-@grant(rawstate) fn tlg_fee_manager_node_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
+@grant(rawstate) @span(return, 32) fn tlg_fee_manager_node_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
     let sl = tlg_fee_manager_node_slot(s, k0, k1);
     let b = tlg_fee_manager_node_pbuf();
     if tlg_fee_manager_node_pl == 0 {
@@ -1248,7 +1270,7 @@ fn tlg_fee_manager_node_pbuf() -> u64 {
     if tlg_fee_manager_node_m != 0 && rd != 0 {
         tlg_fee_manager_node_pl = 1;
         if tlg_fee_manager_node_err == NP_OK {
-            let r = np_sload(hd_a_fm, b, b + 32);
+            let r = np_sload(tlg_fee_manager_node_acct(), b, b + 32);
             if r != NP_OK {
                 tlg_fee_manager_node_err = r;
             }
@@ -1256,14 +1278,14 @@ fn tlg_fee_manager_node_pbuf() -> u64 {
         return b + 32;
     }
     tlg_fee_manager_node_pl = tlg_fee_manager_node_m;
-    hd_peek(hd_a_fm, b, b + 32);
+    hd_peek(tlg_fee_manager_node_acct(), b, b + 32);
     return b + 32;
 }
 
 @grant(rawstate) fn tlg_fee_manager_node_pdone() -> u64 {
     let b = tlg_fee_manager_node_pbuf();
     if tlg_fee_manager_node_m == 0 {
-        return hd_sstore(hd_a_fm, b, b + 32);
+        return hd_sstore(tlg_fee_manager_node_acct(), b, b + 32);
     }
     tlg_fee_manager_node_pd = 1;
     return 0;
@@ -1272,9 +1294,9 @@ fn tlg_fee_manager_node_pbuf() -> u64 {
 fn tlg_fee_manager_node_pflush() -> u64 {
     if tlg_fee_manager_node_pd != 0 && tlg_fee_manager_node_err == NP_OK {
         let b = tlg_fee_manager_node_pbuf();
-        let r = np_group_load(hd_a_fm, b);
+        let r = np_group_load(tlg_fee_manager_node_acct(), b);
         if r == NP_OK {
-            r = np_sstore(hd_a_fm, b, b + 32);
+            r = np_sstore(tlg_fee_manager_node_acct(), b, b + 32);
         }
         if r != NP_OK {
             tlg_fee_manager_node_err = r;
@@ -1286,7 +1308,7 @@ fn tlg_fee_manager_node_pflush() -> u64 {
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -1298,11 +1320,13 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_FEE, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_fee_manager_node_nw() + 128;
+    let o = np_o();
+    let t = tlg_fee_manager_node_nw() + 384;
     if sel == 0x693f917e {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = NP_OK;
         let e = tlg_fee_manager_node_m(a);
@@ -1316,7 +1340,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -1325,7 +1348,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = NP_OK;
         let e = tlg_fee_manager_node_n(a);
@@ -1339,7 +1361,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -1348,7 +1369,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = NP_OK;
         let e = tlg_fee_manager_node_scale(a);
@@ -1362,7 +1382,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -1371,7 +1390,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = NP_OK;
         let e = tlg_fee_manager_node_min_liquidity(a);
@@ -1385,7 +1403,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -1394,7 +1411,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = NP_OK;
@@ -1409,7 +1425,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 704);
         np_out_len = 32;
         return NP_OK;
@@ -1418,7 +1433,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = NP_OK;
@@ -1433,7 +1447,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 704);
         np_out_len = 32;
         return NP_OK;
@@ -1442,7 +1455,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 12, 20);
         tlg_fee_manager_node_m = 1;
@@ -1458,7 +1470,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -1467,7 +1478,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 0, 32);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = NP_OK;
@@ -1482,7 +1492,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         w_to_be(o, 32, tlg_fee_manager_node_nw() + 672);
         np_out_len = 64;
@@ -1492,7 +1501,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 0, 32);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = NP_OK;
@@ -1507,7 +1515,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -1516,7 +1523,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 0, 32);
         w_from_be(a + 32, np_arg(inp, 1), 12, 20);
         tlg_fee_manager_node_m = 1;
@@ -1532,7 +1538,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -1541,7 +1546,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1572,7 +1576,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1603,7 +1606,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1636,7 +1638,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 12, 20);
         r = fe_pid_host(a);
@@ -1657,7 +1658,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, a + 64);
         hd_copy(o, o + 0, 32);
         hd_zero(o + 32, 0);
@@ -1668,7 +1668,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 12, 20);
         r = fe_pid_host(a);
@@ -1689,7 +1688,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         w_to_be(o, 32, tlg_fee_manager_node_nw() + 672);
         np_out_len = 64;
@@ -1699,7 +1697,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 4) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1731,7 +1728,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -1740,7 +1736,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 4) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1772,7 +1767,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         w_to_be(o, 32, tlg_fee_manager_node_nw() + 672);
         np_out_len = 64;
@@ -1782,7 +1776,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 4) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_fee_manager_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -1816,7 +1809,6 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_fee_manager_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -1825,7 +1817,7 @@ fn tlg_fee_manager_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-@total fn tlg_fee_manager_node_rev(e: u64) -> u64 {
+fn tlg_fee_manager_node_rev(e: u64) -> u64 {
     if tlg_fee_manager_node_err != NP_OK {
         return tlg_fee_manager_node_err;
     }
@@ -1885,7 +1877,7 @@ fn tlg_fee_manager_node_log_set_user_token(a: u64) -> u64 {
     hd_put64be(t + 24, 0xe835b95472368856);
     w_to_be(t, 32, a);
     w_to_be(t, 64, a + 32);
-    r = np_emit(hd_a_fm, 3, t, t + 128, 0);
+    r = np_emit(tlg_fee_manager_node_acct(), 3, t, t + 128, 0);
     if r != NP_OK {
         return r;
     }
@@ -1901,7 +1893,6 @@ fn tlg_fee_manager_node_log_set_validator_token(a: u64) -> u64 {
     hd_put64be(t + 24, 0x41334968165f5f0c);
     w_to_be(t, 32, a);
     w_to_be(t, 64, a + 32);
-    return np_emit(hd_a_fm, 3, t, t + 128, 0);
+    return np_emit(tlg_fee_manager_node_acct(), 3, t, t + 128, 0);
 }
 // ---- end of node bindings ----
-@legacy;
