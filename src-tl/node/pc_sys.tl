@@ -27,8 +27,10 @@ const NP_ROLE_MINT = 3;
 
 // u64 v as a 32-byte big-endian word at p.
 @total @span(p, 32) fn np_u64_32(p: u64, v: u64) -> u64 {
-    hd_zero(p, 24);
-    hd_put64be(p + 24, v);
+    store64(p, 0);
+    store64(p + 8, 0);
+    store64(p + 16, 0);
+    store64(p + 24, bswap(v));
     return 0;
 }
 
