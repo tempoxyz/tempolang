@@ -310,6 +310,7 @@ op validators_of(validator: address) {
     at = validator;
 }
 
+node checked;
 node account np_a_vc;
 node slot owner = 0 field 12 20 whole;
 node slot validators_array = 1 vec field 12 20 whole once;
