@@ -1648,8 +1648,8 @@ fn hd_ftw_clear() -> u64 {
 // direct-mapped table of HD_BL_N entries (its 4 words of bytes and the
 // packed indices with its length, nonzero once filled): a hit compares the
 // whole item and its length, so the bits are always its hash's.
-const HD_BL_N = 16384;
-const HD_BL_B = 655360;      // HD_BL_N * 40
+const HD_BL_N = 65536;
+const HD_BL_B = 2621440;     // HD_BL_N * 40
 var hd_bl_c: u64;
 var hd_bl_h: [u8; 32];
 
@@ -1663,12 +1663,24 @@ var hd_bl_h: [u8; 32];
 
 @span(bl, 256) fn hd_bl_zero(bl: u64) -> u64 {
     let i = 0;
-    while i < 32 fuel 32 {
-        store64(bl + 8 * i, 0);
+    while i < 8 fuel 8 {
+        store64(bl + 32 * i, 0);
+        store64(bl + 32 * i + 8, 0);
+        store64(bl + 32 * i + 16, 0);
+        store64(bl + 32 * i + 24, 0);
         i = i + 1;
     }
     return 0;
 }
+
+// The Transfer(address,address,uint256) topic (handler.tl hd_topic) as
+// load64 reads its words, and its packed indices once hd_bl_w32 found
+// them (0 before): most logs here are transfers, so its lookup is a compare.
+const HD_TT0 = 0x9bc8e21bad52f2dd;
+const HD_TT1 = 0xaa8d37fc68b0c269;
+const HD_TT2 = 0x16a1c463f1a72b95;
+const HD_TT3 = 0xefb323f54d5af528;
+var hd_bl_mt: u64;
 
 // Sets the three bloom bits packed in m (11 bits each) in bl.
 @span(bl, 256) fn hd_bl_bits(bl: u64, m: u64) -> u64 {
@@ -1687,7 +1699,7 @@ var hd_bl_h: [u8; 32];
 // hd_bl's entry for the item k0..k3 (its offset): kept or not.
 fn hd_bl_at(k0: u64, k1: u64, k2: u64, k3: u64) -> u64 {
     let h = wmul(k0 ^ wmul(k1, 0x9E3779B97F4A7C15) ^ wmul(k2 ^ k3, 0xC2B2AE3D27D4EB4F), 0x165667B19E3779F9);
-    return 40 * (h >> 50);           // the top 14 bits: HD_BL_N entries
+    return 40 * (h >> 48);           // the top 16 bits: HD_BL_N entries
 }
 
 // The packed indices of the item (n bytes at a, its words k0..k3) from its
@@ -1727,12 +1739,19 @@ fn hd_bl_at(k0: u64, k1: u64, k2: u64, k3: u64) -> u64 {
     let k1 = load64(a + 8);
     let k2 = load64(a + 24);
     let k3 = load64(a + 16);
+    let tt = k0 == HD_TT0 && k1 == HD_TT1 && k3 == HD_TT2 && k2 == HD_TT3;
+    if tt && hd_bl_mt != 0 {
+        return hd_bl_bits(bl, hd_bl_mt);
+    }
     let o = hd_bl_at(k0, k1, k2, k3);
     let c = hd_blc();
     if o > HD_BL_B - 40 { exit(99); }
     let m = load64(c + o + 32);
     if (m >> 33) != 32 || load64(c + o) != k0 || load64(c + o + 8) != k1 || load64(c + o + 16) != k2 || load64(c + o + 24) != k3 {
         m = hd_bl_fill(a, 32, o, k0, k1, k2, k3);
+    }
+    if tt {
+        hd_bl_mt = m;                // the item's bytes are the topic's: its hash's indices
     }
     return hd_bl_bits(bl, m);
 }
