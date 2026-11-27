@@ -490,11 +490,12 @@ fn nb_feed(k: u64) -> u64 {
 // a front worker's precompute): decoded alone as pr_classify decodes it,
 // its canonical check (pc_canon), its sender and replay hash recovered and
 // hashed here, pc_mk under the fork of a block on the tip, is_payment
-// under it, then the slot's block (pc_put); every NB_PCX-th one under the
-// fork before (an entry admitted before a fork boundary: pr_classify must
+// under it, then the slot's block (pc_put); every NB_PCX-th one (env
+// NB_PCX, default 5; 0 none) under the fork before (an entry admitted before a fork boundary: pr_classify must
 // classify it itself). TL_PRECLS is then pc_on (0 off: the blocks are made
 // but never taken; 2 the canary).
-const NB_PCX = 5;
+var nb_pcxn: u64;
+var nb_ek13: [u8; 16] = "NB_PCX=";
 var nb_ek12: [u8; 16] = "TL_PRECLS=";
 var nb_pcm: u64;
 var nb_pcn: u64;             // blocks made
@@ -528,7 +529,7 @@ fn nb_pcls(s: u64) -> u64 {
     keccak256(bufaddr(nb_pcx), wp + 20, bufaddr(nb_pcr));
     let pms: u64 = imp_p_ms;
     let hf = imp_hf_at((pms + 1) / 1000);
-    if nb_pcq % NB_PCX == 0 && hf > 0 {
+    if nb_pcxn > 0 && nb_pcq % nb_pcxn == 0 && hf > 0 {
         hf = hf - 1;
     }
     if pc_mk(t, bufaddr(nb_pcf), hf, bufaddr(nb_pcr), bufaddr(nb_pcb)) == 0 {
@@ -1818,6 +1819,7 @@ fn main() -> u64 {
     if pce != 9 {
         nb_pcm = 1;
         pc_on = pce;
+        nb_pcxn = imp_env(bufaddr(nb_ek13), 7, 5);
     }
     if nw > 0 {
         rcw_start(nw);
