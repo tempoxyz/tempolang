@@ -82,6 +82,20 @@ const PM_F_HS = 512;             // the slot's trie key (keccak of the slot) at 
 const PM_K_AST = 4;              // an entry kind of its own: an account's storage (any slot written), as px_wnote's tag 4
 
 var pm_sh: u64;                  // the shared tables (pm_init): a span global, nd_mmap_shared(PM_SHB) its only assignment
+// pm_wslot's new slots' trie keys, hashed PM_HB at a time (keccak256_many:
+// the same digests as keccak256): the keys' addresses (in the records,
+// which stay put until pm_wbuild returns), their lengths, the digests'
+// (PM_F_HS entries' 328), then the count.
+const PM_HB = 64;
+const PM_HBB = 1536;             // 3 * 8 * PM_HB
+var pm_ha: u64;
+var pm_hn: u64;
+// pm_wflag's memo: the entry index + 1 of an account key (kind, a20) in the
+// worker's table this block, PM_FMN direct-mapped cells (a hint: the entry
+// is compared before use), and the flags already set there.
+const PM_FMN = 256;
+var pm_fmi: [u64; 256];
+var pm_fmf: [u64; 256];
 var pm_rv: u64;                  // pm_tx: the transaction's receipts table entry (0: the committer encodes it)
 var pm_nw: u64;                  // pm_plan: the workers whose lists pm_apply writes
 var pm_ae: [u64; 16];            // the record's delta-window reads: entry index + 1 (0: written)
@@ -278,12 +292,61 @@ fn pm_bit(w: u64) -> u64 {
 // An account key's entry (kind PX_W_ACCT or PM_K_AST) in table tb with
 // flags f added: its index + 1, 0 when the table is full.
 @span(tb, PM_TB, a20, 20) @pre(a20 < TP_ADDR_MAX) fn pm_wflag(tb: u64, kind: u64, a20: u64, f: u64) -> u64 {
+    let c = (wmul(load64(a20) ^ load64(a20 + 12) ^ kind, 0x9E3779B97F4A7C15) >> 56) & (PM_FMN - 1);
+    let m = pm_fmi[c];
+    if m != 0 && m <= PM_EMAX && (pm_fmf[c] & f) == f {
+        let e0 = pm_ent(tb, PM_TB, PM_EO, m - 1);
+        if px_bw_same(e0, kind, a20, bufaddr(px_zk)) == 1 {
+            return m;                    // the flags are there already
+        }
+    }
     let i = pm_wput(tb, kind, a20, bufaddr(px_zk));
     if i != 0 {
         let e = pm_ent(tb, PM_TB, PM_EO, i - 1);
-        store64(e + 224, load64(e + 224) | f);
+        let nf = load64(e + 224) | f;
+        store64(e + 224, nf);
+        pm_fmi[c] = i;
+        pm_fmf[c] = nf;
     }
     return i;
+}
+
+@span(return, PM_HBB) fn pm_hab() -> u64 {
+    if pm_ha == 0 {
+        pm_ha = nd_alloc(PM_HBB);
+    }
+    if pm_ha == 0 { exit(99); }
+    return pm_ha;
+}
+
+// The batch's keys hashed into their entries.
+fn pm_hflush() -> u64 {
+    let n = pm_hn;
+    if n == 0 || n > PM_HB {
+        pm_hn = 0;
+        return 0;
+    }
+    let a = pm_hab();
+    keccak256_many(n, a, a + 8 * PM_HB, a + 16 * PM_HB);
+    pm_hn = 0;
+    return 0;
+}
+
+// The trie key of the slot key at k32 into the entry at e + 328, batched.
+@span(k32, 32, e, PM_E) fn pm_hput(k32: u64, e: u64) -> u64 {
+    if pm_hn >= PM_HB {
+        pm_hflush();
+    }
+    let j = pm_hn;
+    if j >= PM_HB {
+        exit(70);
+    }
+    let a = pm_hab();
+    store64(a + 8 * j, k32);
+    store64(a + 8 * (PM_HB + j), 32);
+    store64(a + 8 * (2 * PM_HB + j), e + 328);
+    pm_hn = j + 1;
+    return 0;
 }
 
 // The slack of the delta-window read at r (a record's PX_R_SLOT): what it
@@ -405,7 +468,7 @@ fn pm_bit(w: u64) -> u64 {
     let e = pm_ent(tb, PM_TB, PM_EO, i - 1);
     let f0 = load64(e + 224);
     if (f0 & PM_F_WR) == 0 && ((f0 & PM_F_BASE) == 0 || px_z32(e + 96) == 1) {
-        keccak256(q + 32, 32, e + 328);  // a slot that was zero: likely new to the committer's table too
+        pm_hput(q + 32, e);              // a slot that was zero: likely new to the committer's table too
         store64(e + 224, f0 | PM_F_HS);
     }
     let f = load64(e + 224) | PM_F_WR;
@@ -570,6 +633,12 @@ fn pm_bit(w: u64) -> u64 {
         store64(tb + 8 * z, 0);
         z = z + 1;
     }
+    let zm = 0;
+    while zm < PM_FMN fuel PM_FMN {
+        pm_fmi[zm] = 0;
+        zm = zm + 1;
+    }
+    pm_hn = 0;
     let bad = 0;
     let nx = 0;
     let recs = 0;
@@ -597,6 +666,7 @@ fn pm_bit(w: u64) -> u64 {
         nx = wadd(nx, xp);
         k = k + 1;
     }
+    pm_hflush();
     store64(tb + 8, x0);
     store64(tb + 16, nx);
     store64(tb + 24, recs);

@@ -1986,21 +1986,38 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
     return 0;
 }
 
+// The entry is put together in px_rs and copied once: kind, e, a20 (padded
+// to 24), k32, st, v32, the additive flag and need (px_end), the hint
+// (node/handler.tl px_hints).
+var px_rs: [u8; 160];
 @span(a20, 20, k32, 32, v32, 32) fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
     px_touch(e);
     if px_nw != 0 {
         px_bad = 1;
     }
     if px_room(160) == 1 {
-        px_u(PX_R_SLOT);
-        px_u(e);
-        px_b(a20, 20);
-        px_b(k32, 32);
-        px_u(st);
-        px_b(v32, 32);
-        px_u(0);
-        px_u(0); px_u(0); px_u(0); px_u(0);
-        px_u(0);                 // hint (node/handler.tl px_hints)
+        let s = bufaddr(px_rs);
+        store64(s, PX_R_SLOT);
+        store64(s + 8, e);
+        store64(s + 16, load64(a20));
+        store64(s + 24, load64(a20 + 8));
+        store64(s + 32, load64(a20 + 12) >> 32);
+        store64(s + 40, load64(k32));
+        store64(s + 48, load64(k32 + 8));
+        store64(s + 56, load64(k32 + 16));
+        store64(s + 64, load64(k32 + 24));
+        store64(s + 72, st);
+        store64(s + 80, load64(v32));
+        store64(s + 88, load64(v32 + 8));
+        store64(s + 96, load64(v32 + 16));
+        store64(s + 104, load64(v32 + 24));
+        store64(s + 112, 0);
+        store64(s + 120, 0);
+        store64(s + 128, 0);
+        store64(s + 136, 0);
+        store64(s + 144, 0);
+        store64(s + 152, 0);
+        px_b(s, 160);
     }
     return 0;
 }

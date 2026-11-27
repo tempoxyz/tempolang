@@ -1367,6 +1367,9 @@ const PX_KCAP = 2097152;
     if rec >= PX_RMAX || n >= PX_NMAX {
         exit(70);
     }
+    if px_warm == 1 {
+        return 0;                // a merged build's committer walks no record (node/handler_pm.tl)
+    }
     let c = 0;
     let w = 0;
     let off = 32;
