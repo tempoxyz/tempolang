@@ -780,6 +780,7 @@ op get_remaining_limit(account: address, key_id: address, token: address, limit_
     }
 }
 
+node checked;
 node account np_a_kc;
 node slot key_sig_type = 0 field 31 1;
 node slot key_expiry = 0 field 23 8;

@@ -56,15 +56,12 @@ var kc_t_limit: u64;     // SpendingLimitUpdated(address,address,address,uint256
 var kc_t_wit: u64;       // KeyAuthorizationWitness(address,bytes32)
 var kc_t_burn: u64;      // KeyAuthorizationWitnessBurned(address,bytes32)
 var kc_len: u64;         // array length of the last kc_arr
-var kc_ka_limits: u64;   // decoded authorizeKey: limits array (length word), 0 = none
-var kc_ka_lw: u64;       //   words per limit (2 legacy, 3 TokenLimit)
+var kc_ka_lw: u64;       // decoded authorizeKey: words per limit (2 legacy, 3 TokenLimit)
 var kc_ka_calls: u64;    //   number of allowedCalls
 var kc_ka_any: u64;      //   allowAnyCalls
-var kc_ka_wit: u64;      //   witness (32 bytes) or 0
-var kc_ka_p: u64;        //   the call input [kc_ka_p, kc_ka_p + kc_ka_n)
-var kc_ka_n: u64;
+var kc_ka_woff: u64;     //   witness (32 bytes): its offset in the input, or KC_NOF
 var kc_ka_coff: u64;     //   allowedCalls (length word), an offset of it
-var kc_ka_loff: u64;     //   limits (length word), an offset of it
+var kc_ka_loff: u64;     //   limits (length word): its offset in the input, or KC_NOF
 
 @total @once fn kc_init() -> u64 {
     if kc_inited == 1 {
@@ -182,7 +179,7 @@ var kc_akb: [u8; 40];
 }
 
 // spending_limits[keccak(account || key)][token] slot into out32.
-fn kc_limit_slot(acct20: u64, key20: u64, tok20: u64, out32: u64) -> u64 {
+@total @span(acct20, 20, key20, 20, tok20, 20, out32, 32) fn kc_limit_slot(acct20: u64, key20: u64, tok20: u64, out32: u64) -> u64 {
     let ak = kc_w(20);
     kc_ak(acct20, key20, ak);
     let s0 = kc_w(23);
@@ -433,7 +430,7 @@ fn kc_arrp(base: u64, end: u64, w: u64, elw: u64) -> u64 {
 }
 
 // The KeyRestrictions tuple at the offset in word w of the head at 4 of
-// [p, p + n): sets kc_ka_*; returns its pointer, or 0 when malformed.
+// [p, p + n): sets kc_ka_*; returns its offset, or 0 when malformed.
 @total @span(p, n) @pre(n <= KC_MAXN) fn kc_restrictions(p: u64, n: u64, w: u64) -> u64 {
     if n < 4 || w > n {
         return 0;
@@ -451,7 +448,6 @@ fn kc_arrp(base: u64, end: u64, w: u64, elw: u64) -> u64 {
     if lim > n {
         return 0;
     }
-    kc_ka_limits = p + lim;
     kc_ka_loff = lim;
     kc_ka_lw = 3;
     let calls = kc_arr(p, n, c, 128, 0);
@@ -463,10 +459,8 @@ fn kc_arrp(base: u64, end: u64, w: u64, elw: u64) -> u64 {
     if kc_scopes_ok(p, n, calls) == 0 {
         return 0;
     }
-    kc_ka_p = p;
-    kc_ka_n = n;
     kc_ka_coff = calls;
-    return p + c;
+    return c;
 }
 
 var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
@@ -503,8 +497,15 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
 }
 
 // authorize_key_internal(msg_sender, keyId, signatureType, expiry,
-// enforceLimits, limits / allowedCalls in kc_ka_*, witness, is_admin).
-fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64, is_admin: u64) -> u64 {
+// enforceLimits, is_admin) for the call input [p, p + n): limits, witness
+// and allowedCalls at the offsets in kc_ka_* (np_kc_rest decoded and
+// bounded them: an out-of-range offset is unreachable, np_uns(96)).
+@total @span(caller20, 20, key20, 20, p, n) @pre(n <= KC_MAXN) fn kc_authorize(caller20: u64, key20: u64, p: u64, n: u64, sigty: u64, expiry: u64, enforce: u64, is_admin: u64) -> u64 {
+    let any = kc_ka_any;
+    if enforce > 1 || is_admin > 1 || any > 1 {
+        return np_uns(96);                  // unreachable: kc_boolw / kc_bd words are 0 or 1
+    }
+    let akc = bufaddr(np_akc);
     let r = kc_admin_caller(caller20);
     if r != NP_OK {
         return r;
@@ -515,6 +516,9 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
         let cw = kc_w(6);
         w_from_be(cw, caller20, 0, 20);
         let ci = sx_slot(cw);
+        if ci >= SX_MAXA {
+            return np_uns(96);              // unreachable: sx_slot returns an account slot
+        }
         if tp_root_key_retired(ci) && kc_code_ok(ci) == 0 {
             return np_rev(KC_E_BAD_KEY_ID);
         }
@@ -551,7 +555,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
     let ks: Packed = kc_w(3);
     kc_key_slot(caller20, key20, ks);
     let v = kc_w(5);
-    r = np_sload(np_a_kc, ks, v);
+    r = np_sload(akc, ks, v);
     if r != NP_OK {
         return r;
     }
@@ -574,16 +578,28 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
     if sigty > 3 || (sigty == 3 && gas_tempo < Fork.T14) {
         return np_rev(KC_E_BAD_SIGTYPE);        // try_from / ConfigurableAccount before T14
     }
-    let lim = kc_ka_limits;
+    // the limits: nlim elements of lw bytes after the length word at lo
+    let lo = kc_ka_loff;
     let nlim = 0;
-    if lim != 0 {
-        nlim = np_be(lim + 24, 8);
+    let lb = 0;
+    if lo != KC_NOF {
+        if lo > n {
+            return np_uns(96);              // unreachable: kc_arr's offsets lie inside the input
+        }
+        lb = lo;
+        nlim = np_be(mem_sl(p, n, lo + 24, 8), 8);
+        if nlim > n {
+            return np_uns(96);              // unreachable: kc_arr bounds the length by the input
+        }
     }
-    let lw = 32 * kc_ka_lw;
+    let lw = 64;
+    if kc_ka_lw == 3 {
+        lw = 96;
+    }
     if gas_tempo >= Fork.T3 {
-        // T3+ limits come from kc_restrictions, which set kc_ka_p/n/loff
-        if enforce == 1 {
-            let fdup = kc_first_dup(kc_ka_p, kc_ka_n, kc_ka_loff + 44, nlim, lw, 20);
+        // T3+ limits come from kc_restrictions
+        if enforce == 1 && lo != KC_NOF {
+            let fdup = kc_first_dup(p, n, lb + 44, nlim, lw, 20);
             if fdup == KC_NOF {
                 return np_uns(99);              // past KC_DDN keys: unreachable by gas
             }
@@ -591,7 +607,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
                 return np_rev(KC_E_BAD_LIMIT);  // a token twice (HashSet)
             }
         }
-        if kc_ka_any == 1 {
+        if any == 1 {
             if gas_tempo >= Fork.T5 && kc_ka_calls != 0 {
                 return np_rev(KC_E_BAD_SCOPE);
             }
@@ -599,17 +615,18 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
     } else {
         let i2 = 0;
         while i2 < nlim fuel KC_FUEL {
-            if kc_ka_lw == 3 && hd_iszero(lim + 32 + lw * i2 + 88, 8) == 0 {
+            if lw == 96 && hd_iszero(mem_sl(p, n, lb + 32 + lw * i2 + 88, 8), 8) == 0 {
                 return np_rev(KC_E_BAD_LIMIT);
             }
             i2 = i2 + 1;
         }
-        if kc_ka_any == 0 || kc_ka_calls != 0 {
+        if any == 0 || kc_ka_calls != 0 {
             return np_rev(KC_E_BAD_SCOPE);
         }
     }
-    if kc_ka_wit != 0 {
-        r = kc_wit_check(caller20, kc_ka_wit);
+    let wo = kc_ka_woff;
+    if wo != KC_NOF {
+        r = kc_wit_check(caller20, mem_sl(p, n, wo, 32));
         if r != NP_OK {
             return r;
         }
@@ -629,34 +646,36 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
         if enforce == 1 {
             let i3 = 0;
             while i3 < nlim fuel KC_FUEL {
-                let e = lim + 32 + lw * i3;
+                let e = lb + 32 + lw * i3;
                 let ls = kc_w(6);
-                kc_limit_slot(caller20, key20, e + 12, ls);
+                kc_limit_slot(caller20, key20, mem_sl(p, n, e + 12, 20), ls);
+                let amt = mem_sl(p, n, e + 32, 32);
                 if gas_tempo >= Fork.T3 {
-                    if hd_iszero(e + 32, 16) == 0 {
+                    if hd_iszero(amt, 16) == 0 {
                         return np_rev(KC_E_BAD_LIMIT);
                     }
-                    let period = np_be(e + 88, 8);
+                    let period = np_be(mem_sl(p, n, e + 88, 8), 8);
                     let pend = 0;
                     if period != 0 {
                         pend = 0xffffffffffffffff;
-                        if now <= 0xffffffffffffffff - period {
-                            pend = now + period;
+                        let room = 0xffffffffffffffff - period;
+                        if now <= room {
+                            pend = 0xffffffffffffffff - (room - now);   // now + period
                         }
                     }
-                    r = np_sstore(np_a_kc, ls, e + 32);
+                    r = np_sstore(akc, ls, amt);
                     if r != NP_OK {
                         return r;
                     }
                     let ls1: Packed = kc_w(8);
                     kc_add(ls1, ls, 1);
                     let l1 = kc_w(9);
-                    hd_copy(l1, e + 32, 32);
+                    hd_copy(l1, amt, 32);
                     hd_put64be(l1, pend);
                     hd_put64be(l1 + 8, period);
                     r = kc_put_group(ls1, l1);
                 } else {
-                    r = np_sstore(np_a_kc, ls, e + 32);
+                    r = np_sstore(akc, ls, amt);
                 }
                 if r != NP_OK {
                     return r;
@@ -672,31 +691,32 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
             let base = kc_w(15);
             hd_map(base, ak, 32, 2);
             kc_sw(0);
-            hd_copy(kc_sbase, base, 32);
+            hd_copy(bufaddr(kc_sbb), base, 32);
             r = kc_clear_all();
             if r != NP_OK {
                 return r;
             }
             let sv = kc_w(18);
-            r = np_sload(np_a_kc, base, sv);
+            r = np_sload(akc, base, sv);
             if r != NP_OK {
                 return r;
             }
-            store8(sv + 31, 1 - kc_ka_any);
-            r = np_sstore(np_a_kc, base, sv);
+            store8(sv + 31, 1 - any);
+            r = np_sstore(akc, base, sv);
             if r != NP_OK {
                 return r;
             }
-            if kc_ka_any == 0 && kc_ka_calls != 0 {
+            if any == 0 && kc_ka_calls != 0 {
                 kc_sw(0);
-                hd_copy(kc_sbase, base, 32);
-                r = kc_validate_scopes(kc_ka_p, kc_ka_n, kc_ka_coff);
+                hd_copy(bufaddr(kc_sbb), base, 32);
+                let co = kc_ka_coff;
+                r = kc_validate_scopes(p, n, co);
                 if r != NP_OK {
                     return r;
                 }
                 let si = 0;
                 while si < kc_ka_calls fuel KC_FUEL {
-                    r = kc_upsert(kc_ka_p, kc_ka_n, kc_elem(kc_ka_p, kc_ka_n, kc_ka_coff, si, 2));
+                    r = kc_upsert(p, n, kc_elem(p, n, co, si, 2));
                     if r != NP_OK {
                         return r;
                     }
@@ -705,36 +725,45 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
             }
         }
     }
-    let tp = kc_w(19);
-    if kc_ka_wit != 0 {
-        hd_copy(tp, kc_t_wit, 32);
+    // the events' topics (3 words) and data (2 words)
+    if kc_t_wit == 0 || kc_t_auth == 0 || kc_t_admin == 0 {
+        return np_uns(96);                  // unreachable: kc_init set them
+    }
+    let tw = kc_t_wit;
+    let ta = kc_t_auth;
+    let tad = kc_t_admin;
+    let tp = bufaddr(kc_evt);
+    if wo != KC_NOF {
+        hd_copy(tp, tw, 32);
         hd_zero(tp + 32, 32);
         hd_copy(tp + 44, caller20, 20);
-        hd_copy(tp + 64, kc_ka_wit, 32);
-        r = np_emit(np_a_kc, 3, tp, tp, 0);
+        hd_copy(tp + 64, mem_sl(p, n, wo, 32), 32);
+        r = np_emit(akc, 3, tp, tp, 0);
         if r != NP_OK {
             return r;
         }
     }
     // KeyAuthorized(account, publicKey indexed; signatureType, expiry)
-    hd_copy(tp, kc_t_auth, 32);
+    hd_copy(tp, ta, 32);
     hd_zero(tp + 32, 64);
     hd_copy(tp + 44, caller20, 20);
     hd_copy(tp + 76, key20, 20);
-    let d = kc_w(22);
+    let d = bufaddr(kc_evd);
     np_u64_32(d, sigty);
-    np_u64_32(kc_w(23), expiry);
-    r = np_emit(np_a_kc, 3, tp, d, 64);
+    np_u64_32(d + 32, expiry);
+    r = np_emit(akc, 3, tp, d, 64);
     if r != NP_OK {
         return r;
     }
     if is_admin == 1 {
-        hd_copy(tp, kc_t_admin, 32);
-        r = np_emit(np_a_kc, 3, tp, tp, 0);
+        hd_copy(tp, tad, 32);
+        r = np_emit(akc, 3, tp, tp, 0);
     }
     np_out_len = 0;
     return r;
 }
+var kc_evt: [u8; 96];    // kc_authorize's event topics
+var kc_evd: [u8; 64];    //   and data
 
 // ---- views -----------------------------------------------------------------
 
@@ -767,7 +796,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
 // The selectors the generated module (pc_lg_account_keychain.tl, from
 // examples/precompiles/account_keychain.tl) does not dispatch: it has charged
 // the input, read the selector and checked its ABI (np_abi_ok PA_KC).
-@span(inp, n) fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@total @span(caller20, 20, inp, n) fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     kc_init();
     if n > KC_MAXN {
         return np_rev_empty();
@@ -787,14 +816,12 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
     if np_abi_ok(PA_KC, inp, n) == 0 {
         return np_rev_empty();
     }
-    let end = inp + n;
-    let a = inp + 4;
     if isauth {
-        kc_ka_limits = 0;
+        kc_ka_loff = KC_NOF;
         kc_ka_lw = 2;
         kc_ka_calls = 0;
         kc_ka_any = 1;
-        kc_ka_wit = 0;
+        kc_ka_woff = KC_NOF;
         let nh = 3;
         if sel == 0x54063a55 {
             nh = 5;
@@ -816,11 +843,12 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
         if sel == 0x54063a55 {
             expiry = np_be(np_arg(inp, 2) + 24, 8);
             enforce = kc_boolw(np_arg(inp, 3));
-            let lim = kc_arrp(a, end, np_arg(inp, 4), 2);
-            if lim == 0 {
+            // the limits array at the offset in word 4 of the head at 4
+            let lim = kc_arr(inp, n, 4, 128, 2);
+            if lim == KC_NOF {
                 return np_rev_empty();
             }
-            kc_ka_limits = lim;
+            kc_ka_loff = lim;
             if gas_tempo >= Fork.T3 {
                 r = np_rev(KC_E_LEGACY_SEL);
                 let npo1 = np_o();
@@ -833,24 +861,27 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
                 return r;
             }
         } else if sel == 0x9a424307 {
-            kc_ka_wit = np_arg(inp, 2);
+            kc_ka_woff = 68;                    // word 2
             is_admin = 1;
         } else {
-            let c = kc_restrictions(inp, n, 68);
-            if c == 0 {
+            let co = kc_restrictions(inp, n, 68);
+            if co == 0 {
                 return np_rev_empty();
             }
-            expiry = np_be(c + 24, 8);
-            enforce = kc_boolw(c + 32);
+            if co > n {
+                return np_uns(96);              // unreachable: kc_restrictions's offsets lie inside the input
+            }
+            expiry = np_be(mem_sl(inp, n, co + 24, 8), 8);
+            enforce = kc_boolw(mem_sl(inp, n, co + 32, 32));
             if sel == 0xe3c154d2 {
-                kc_ka_wit = np_arg(inp, 3);
+                kc_ka_woff = 100;               // word 3
             }
         }
         r = np_mut();
         if r != NP_OK {
             return r;
         }
-        return kc_authorize(caller20, np_arg_addr(inp, 0), sigty, expiry, enforce, is_admin);
+        return kc_authorize(caller20, np_arg_addr(inp, 0), inp, n, sigty, expiry, enforce, is_admin);
     }
     if sel == 0x0163e7ec {
         // getAllowedCalls(address account, address keyId)

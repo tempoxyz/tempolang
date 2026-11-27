@@ -2066,11 +2066,12 @@ var tlg_account_keychain_w: u64;
     return tlg_account_keychain_w;
 }
 
-fn tlg_account_keychain_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_account_keychain_ws();
+@pre(c < 3) @span(return, 32) fn tlg_account_keychain_const(c: u64) -> u64 {
+    let w = tlg_account_keychain_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_account_keychain_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_account_keychain_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_account_keychain_authorize_key(a);
     }
@@ -2132,6 +2133,19 @@ fn tlg_account_keychain_call(op: u64, a: u64) -> u64 {
 var tlg_account_keychain_nb: u64;
 var tlg_account_keychain_m: u64;
 var tlg_account_keychain_err: u64;
+
+// The precompile's account (node account np_a_kc), set by np_init before any
+// call.
+var tlg_account_keychain_a0: [u8; 32];
+
+@span(return, 20) fn tlg_account_keychain_acct() -> u64 {
+    if np_a_kc != 0 {
+        return np_a_kc;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_account_keychain_a0);
+}
 var tlg_account_keychain_gx: [u8; 128];
 var tlg_account_keychain_tl: u64;
 var tlg_account_keychain_td: u64;
@@ -2149,16 +2163,21 @@ var tlg_account_keychain_in_limit_key_of: [u8; 32];
 var tlg_account_keychain_in_next_end_of: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_account_keychain_nw() -> u64 {
-    if tlg_account_keychain_nb == 0 {
-        tlg_account_keychain_nb = nd_alloc(864);
-        hd_zero(tlg_account_keychain_nb, 864);
+@once @span(return, 864) fn tlg_account_keychain_nw() -> u64 {
+    if tlg_account_keychain_nb != 0 {
+        return tlg_account_keychain_nb;
     }
-    return tlg_account_keychain_nb;
+    tlg_account_keychain_nb = nd_alloc(864);
+    if tlg_account_keychain_nb != 0 {
+        hd_zero(tlg_account_keychain_nb, 864);
+        return tlg_account_keychain_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_account_keychain_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_account_keychain_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_account_keychain_nw();
     if s == tlg_account_keychain_S_key_sig_type {
         w_to_be(b, 0, k0);
@@ -2249,7 +2268,7 @@ fn tlg_account_keychain_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_account_keychain_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_account_keychain_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_account_keychain_S_out_addr {
         return lr_copy(d, tlg_account_keychain_nw() + 640);
     }
@@ -2359,18 +2378,18 @@ fn tlg_account_keychain_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_account_keychain_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_a_kc, sl, sl + 32);
+        let r = np_sload(tlg_account_keychain_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_account_keychain_err = r;
             return 0;
         }
     } else {
-        hd_sload(np_a_kc, sl, sl + 32);
+        hd_sload(tlg_account_keychain_acct(), sl, sl + 32);
     }
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_account_keychain_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_account_keychain_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_account_keychain_S_out_addr {
         return lr_copy(tlg_account_keychain_nw() + 640, v);
     }
@@ -2393,74 +2412,66 @@ fn tlg_account_keychain_slot(s: u64, k0: u64, k1: u64) -> u64 {
         return tlg_account_keychain_tsput(5, v);
     }
     if s == tlg_account_keychain_S_key_sig_type {
-        let pw = tlg_account_keychain_pword(s, k0, k1, 0);
-        let tv = tlg_account_keychain_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 31, tv + 31, 1);
+        tlg_account_keychain_pword(s, k0, k1, 0);
+        w_to_be(tlg_account_keychain_pbuf() + 64, 0, v);
+        hd_copy(tlg_account_keychain_pbuf() + 32 + 31, tlg_account_keychain_pbuf() + 64 + 31, 1);
         if gas_tempo >= Fork.T4 {
-            hd_zero(pw + 0, 20);
+            hd_zero(tlg_account_keychain_pbuf() + 32 + 0, 20);
         }
         return tlg_account_keychain_pdone();
     }
     if s == tlg_account_keychain_S_key_expiry {
-        let pw = tlg_account_keychain_pword(s, k0, k1, 0);
-        let tv = tlg_account_keychain_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 23, tv + 24, 8);
+        tlg_account_keychain_pword(s, k0, k1, 0);
+        w_to_be(tlg_account_keychain_pbuf() + 64, 0, v);
+        hd_copy(tlg_account_keychain_pbuf() + 32 + 23, tlg_account_keychain_pbuf() + 64 + 24, 8);
         if gas_tempo >= Fork.T4 {
-            hd_zero(pw + 0, 20);
+            hd_zero(tlg_account_keychain_pbuf() + 32 + 0, 20);
         }
         return tlg_account_keychain_pdone();
     }
     if s == tlg_account_keychain_S_key_enforce {
-        let pw = tlg_account_keychain_pword(s, k0, k1, 0);
-        let tv = tlg_account_keychain_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 22, tv + 31, 1);
+        tlg_account_keychain_pword(s, k0, k1, 0);
+        w_to_be(tlg_account_keychain_pbuf() + 64, 0, v);
+        hd_copy(tlg_account_keychain_pbuf() + 32 + 22, tlg_account_keychain_pbuf() + 64 + 31, 1);
         if gas_tempo >= Fork.T4 {
-            hd_zero(pw + 0, 20);
+            hd_zero(tlg_account_keychain_pbuf() + 32 + 0, 20);
         }
         return tlg_account_keychain_pdone();
     }
     if s == tlg_account_keychain_S_key_revoked {
-        let pw = tlg_account_keychain_pword(s, k0, k1, 0);
-        let tv = tlg_account_keychain_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 21, tv + 31, 1);
+        tlg_account_keychain_pword(s, k0, k1, 0);
+        w_to_be(tlg_account_keychain_pbuf() + 64, 0, v);
+        hd_copy(tlg_account_keychain_pbuf() + 32 + 21, tlg_account_keychain_pbuf() + 64 + 31, 1);
         if gas_tempo >= Fork.T4 {
-            hd_zero(pw + 0, 20);
+            hd_zero(tlg_account_keychain_pbuf() + 32 + 0, 20);
         }
         return tlg_account_keychain_pdone();
     }
     if s == tlg_account_keychain_S_key_admin {
-        let pw = tlg_account_keychain_pword(s, k0, k1, 0);
-        let tv = tlg_account_keychain_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 20, tv + 31, 1);
+        tlg_account_keychain_pword(s, k0, k1, 0);
+        w_to_be(tlg_account_keychain_pbuf() + 64, 0, v);
+        hd_copy(tlg_account_keychain_pbuf() + 32 + 20, tlg_account_keychain_pbuf() + 64 + 31, 1);
         if gas_tempo >= Fork.T4 {
-            hd_zero(pw + 0, 20);
+            hd_zero(tlg_account_keychain_pbuf() + 32 + 0, 20);
         }
         return tlg_account_keychain_pdone();
     }
     if s == tlg_account_keychain_S_limit_max {
-        let pw = tlg_account_keychain_pword(s, k0, k1, 0);
-        let tv = tlg_account_keychain_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 16, tv + 16, 16);
+        tlg_account_keychain_pword(s, k0, k1, 0);
+        w_to_be(tlg_account_keychain_pbuf() + 64, 0, v);
+        hd_copy(tlg_account_keychain_pbuf() + 32 + 16, tlg_account_keychain_pbuf() + 64 + 16, 16);
         return tlg_account_keychain_pdone();
     }
     if s == tlg_account_keychain_S_limit_period {
-        let pw = tlg_account_keychain_pword(s, k0, k1, 0);
-        let tv = tlg_account_keychain_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 8, tv + 24, 8);
+        tlg_account_keychain_pword(s, k0, k1, 0);
+        w_to_be(tlg_account_keychain_pbuf() + 64, 0, v);
+        hd_copy(tlg_account_keychain_pbuf() + 32 + 8, tlg_account_keychain_pbuf() + 64 + 24, 8);
         return tlg_account_keychain_pdone();
     }
     if s == tlg_account_keychain_S_limit_period_end {
-        let pw = tlg_account_keychain_pword(s, k0, k1, 0);
-        let tv = tlg_account_keychain_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 0, tv + 24, 8);
+        tlg_account_keychain_pword(s, k0, k1, 0);
+        w_to_be(tlg_account_keychain_pbuf() + 64, 0, v);
+        hd_copy(tlg_account_keychain_pbuf() + 32 + 0, tlg_account_keychain_pbuf() + 64 + 24, 8);
         return tlg_account_keychain_pdone();
     }
     let sl = tlg_account_keychain_slot(s, k0, k1);
@@ -2469,20 +2480,20 @@ fn tlg_account_keychain_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_account_keychain_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_a_kc, sl, sl + 32);
+        let r = np_sstore(tlg_account_keychain_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_account_keychain_err = r;
         }
         return 0;
     }
-    return hd_sstore(np_a_kc, sl, sl + 32);
+    return hd_sstore(tlg_account_keychain_acct(), sl, sl + 32);
 }
 
 // A transient cell's word (key k0's TSTORE slot at P_nw() + 768, the word
 // at + 800), as the reference's read-modify-write of a packed word: one
 // np_tload per call, and one np_tstore at its end (P_tflush) when a write
 // changed it; a cell of another key flushes first.
-fn tlg_account_keychain_tword(k0: u64) -> u64 {
+@span(return, 32) fn tlg_account_keychain_tword(k0: u64) -> u64 {
     let b = tlg_account_keychain_nw();
     w_to_be(b + 64, 0, k0);
     if tlg_account_keychain_tl != 0 && hd_eq(b + 64, b + 768, 32) == 1 {
@@ -2493,7 +2504,7 @@ fn tlg_account_keychain_tword(k0: u64) -> u64 {
     hd_zero(b + 800, 32);
     tlg_account_keychain_tl = 1;
     if tlg_account_keychain_err == NP_OK {
-        let r = np_tload(np_a_kc, b + 768, b + 800);
+        let r = np_tload(tlg_account_keychain_acct(), b + 768, b + 800);
         if r != NP_OK {
             tlg_account_keychain_err = r;
         }
@@ -2503,7 +2514,7 @@ fn tlg_account_keychain_tword(k0: u64) -> u64 {
 
 fn tlg_account_keychain_tflush() -> u64 {
     if tlg_account_keychain_td != 0 && tlg_account_keychain_err == NP_OK {
-        let r = np_tstore(np_a_kc, tlg_account_keychain_nw() + 768, tlg_account_keychain_nw() + 800);
+        let r = np_tstore(tlg_account_keychain_acct(), tlg_account_keychain_nw() + 768, tlg_account_keychain_nw() + 800);
         if r != NP_OK {
             tlg_account_keychain_err = r;
         }
@@ -2521,7 +2532,7 @@ fn tlg_account_keychain_tflush() -> u64 {
 var tlg_account_keychain_tsv: [u8; 288];
 var tlg_account_keychain_tsl: u64;
 
-@total fn tlg_account_keychain_tsget(n: u64) -> u64 {
+fn tlg_account_keychain_tsget(n: u64) -> u64 {
     let w = bufaddr(tlg_account_keychain_tsv) + 32 * (n & 7);
     if ((tlg_account_keychain_tsl >> (n & 7)) & 1) == 0 {
         hd_zero(w, 32);
@@ -2529,7 +2540,7 @@ var tlg_account_keychain_tsl: u64;
         if tlg_account_keychain_err == NP_OK {
             let k = bufaddr(tlg_account_keychain_tsv) + 256;
             hd_u64_32(k, n);
-            let r = np_tload(np_a_kc, k, w);
+            let r = np_tload(tlg_account_keychain_acct(), k, w);
             if r != NP_OK {
                 tlg_account_keychain_err = r;
             }
@@ -2538,14 +2549,14 @@ var tlg_account_keychain_tsl: u64;
     return w;
 }
 
-@total fn tlg_account_keychain_tsput(n: u64, v: u64) -> u64 {
+fn tlg_account_keychain_tsput(n: u64, v: u64) -> u64 {
     let w = bufaddr(tlg_account_keychain_tsv) + 32 * (n & 7);
     w_to_be(w, 0, v);
     tlg_account_keychain_tsl = tlg_account_keychain_tsl | (1 << (n & 7));
     if tlg_account_keychain_err == NP_OK {
         let k = bufaddr(tlg_account_keychain_tsv) + 256;
         hd_u64_32(k, n);
-        let r = np_tstore(np_a_kc, k, w);
+        let r = np_tstore(tlg_account_keychain_acct(), k, w);
         if r != NP_OK {
             tlg_account_keychain_err = r;
         }
@@ -2565,15 +2576,20 @@ var tlg_account_keychain_tsl: u64;
 // three words it read and did not write (slot and word at + 96, + 160,
 // + 224), as the reference reads a struct once into a local: a read of one
 // of them is not loaded again; any write forgets them.
-fn tlg_account_keychain_pbuf() -> u64 {
-    if tlg_account_keychain_pb == 0 {
-        tlg_account_keychain_pb = nd_alloc(288);
-        hd_zero(tlg_account_keychain_pb, 288);
+@once @span(return, 288) fn tlg_account_keychain_pbuf() -> u64 {
+    if tlg_account_keychain_pb != 0 {
+        return tlg_account_keychain_pb;
     }
-    return tlg_account_keychain_pb;
+    tlg_account_keychain_pb = nd_alloc(288);
+    if tlg_account_keychain_pb != 0 {
+        hd_zero(tlg_account_keychain_pb, 288);
+        return tlg_account_keychain_pb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(288);
 }
 
-@grant(rawstate) fn tlg_account_keychain_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
+@grant(rawstate) @span(return, 32) fn tlg_account_keychain_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
     let sl = tlg_account_keychain_slot(s, k0, k1);
     let b = tlg_account_keychain_pbuf();
     if tlg_account_keychain_pl == 0 {
@@ -2611,7 +2627,7 @@ fn tlg_account_keychain_pbuf() -> u64 {
     if tlg_account_keychain_m != 0 && rd != 0 {
         tlg_account_keychain_pl = 1;
         if tlg_account_keychain_err == NP_OK {
-            let r = np_sload(np_a_kc, b, b + 32);
+            let r = np_sload(tlg_account_keychain_acct(), b, b + 32);
             if r != NP_OK {
                 tlg_account_keychain_err = r;
             }
@@ -2619,14 +2635,14 @@ fn tlg_account_keychain_pbuf() -> u64 {
         return b + 32;
     }
     tlg_account_keychain_pl = tlg_account_keychain_m;
-    hd_peek(np_a_kc, b, b + 32);
+    hd_peek(tlg_account_keychain_acct(), b, b + 32);
     return b + 32;
 }
 
 @grant(rawstate) fn tlg_account_keychain_pdone() -> u64 {
     let b = tlg_account_keychain_pbuf();
     if tlg_account_keychain_m == 0 {
-        return hd_sstore(np_a_kc, b, b + 32);
+        return hd_sstore(tlg_account_keychain_acct(), b, b + 32);
     }
     tlg_account_keychain_pd = 1;
     return 0;
@@ -2635,9 +2651,9 @@ fn tlg_account_keychain_pbuf() -> u64 {
 fn tlg_account_keychain_pflush() -> u64 {
     if tlg_account_keychain_pd != 0 && tlg_account_keychain_err == NP_OK {
         let b = tlg_account_keychain_pbuf();
-        let r = np_group_load(np_a_kc, b);
+        let r = np_group_load(tlg_account_keychain_acct(), b);
         if r == NP_OK {
-            r = np_sstore(np_a_kc, b, b + 32);
+            r = np_sstore(tlg_account_keychain_acct(), b, b + 32);
         }
         if r != NP_OK {
             tlg_account_keychain_err = r;
@@ -2677,16 +2693,18 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
     } else {
         return 0;
     }
-    while i + 1 < tlg_account_keychain_pc fuel 3 {
+    while i + 1 < tlg_account_keychain_pc && i < 2 fuel 3 {
         hd_copy(b + 96 + 64 * i, b + 160 + 64 * i, 64);
         i = i + 1;
     }
-    tlg_account_keychain_pc = tlg_account_keychain_pc - 1;
+    if tlg_account_keychain_pc != 0 {
+        tlg_account_keychain_pc = tlg_account_keychain_pc - 1;
+    }
     return 0;
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -2698,11 +2716,11 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_KC, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_account_keychain_nw() + 128;
     if sel == 0xbc298553 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_account_keychain_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 12, 20);
         tlg_account_keychain_m = 1;
@@ -2740,7 +2758,6 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_account_keychain_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 12, 20);
         w_from_be(a + 64, np_arg(inp, 2), 12, 20);
@@ -2780,7 +2797,6 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_account_keychain_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 12, 20);
         w_from_be(a + 64, np_arg(inp, 2), 12, 20);
@@ -2821,7 +2837,6 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_account_keychain_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 12, 20);
         r = np_kc_host(a);
@@ -2853,7 +2868,6 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_account_keychain_nw() + 128;
         tlg_account_keychain_m = 1;
         tlg_account_keychain_err = NP_OK;
         let e = tlg_account_keychain_get_transaction_key(a);
@@ -2885,7 +2899,6 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_account_keychain_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 0, 32);
         tlg_account_keychain_m = 1;
@@ -2913,7 +2926,6 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_account_keychain_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2957,7 +2969,6 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_account_keychain_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2998,7 +3009,6 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_account_keychain_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -3042,7 +3052,7 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-@total fn tlg_account_keychain_rev(e: u64) -> u64 {
+fn tlg_account_keychain_rev(e: u64) -> u64 {
     if tlg_account_keychain_err != NP_OK {
         return tlg_account_keychain_err;
     }
@@ -3101,7 +3111,7 @@ fn tlg_account_keychain_log_revoke_key(a: u64) -> u64 {
     hd_put64be(t + 24, 0x19d82001c93d7989);
     w_to_be(t, 32, a);
     w_to_be(t, 64, a + 32);
-    return np_emit(np_a_kc, 3, t, t + 128, 0);
+    return np_emit(tlg_account_keychain_acct(), 3, t, t + 128, 0);
 }
 
 fn tlg_account_keychain_log_burn_key_authorization_witness(a: u64) -> u64 {
@@ -3112,7 +3122,7 @@ fn tlg_account_keychain_log_burn_key_authorization_witness(a: u64) -> u64 {
     hd_put64be(t + 24, 0x3f082119b47786c2);
     w_to_be(t, 32, a);
     w_to_be(t, 64, a + 32);
-    return np_emit(np_a_kc, 3, t, t + 128, 0);
+    return np_emit(tlg_account_keychain_acct(), 3, t, t + 128, 0);
 }
 
 fn tlg_account_keychain_log_update_spending_limit(a: u64) -> u64 {
@@ -3125,7 +3135,6 @@ fn tlg_account_keychain_log_update_spending_limit(a: u64) -> u64 {
     w_to_be(t, 64, a + 32);
     w_to_be(t, 96, a + 96);
     w_to_be(t, 128, a + 128);
-    return np_emit(np_a_kc, 4, t, t + 128, 32);
+    return np_emit(tlg_account_keychain_acct(), 4, t, t + 128, 32);
 }
 // ---- end of node bindings ----
-@legacy;

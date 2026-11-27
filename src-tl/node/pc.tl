@@ -116,7 +116,7 @@ var np_v: u64;            // 32-byte value scratch
     np_out = nd_mmap(NP_OUTCAP);
     np_a_403 = np_c20(0x403c0000);
     hd_copy(bufaddr(np_akc), np_c20(0xaaaaaaaa), 32);
-    np_a_kc = bufaddr(np_akc);
+    np_a_kc = np_akc_at();
     np_a_zv = np_c20(0x5a560000);
     np_a_guard = np_c20(0xb10c0000);
     np_a_fdc0 = np_c20(0xfdc00000);
@@ -152,6 +152,12 @@ var np_v: u64;            // 32-byte value scratch
     hd_put64be(p + 16, c);
     hd_put64be(p + 24, d);
     return 0;
+}
+
+// bufaddr(np_akc), through a span return so np_a_kc is a span global
+// (tl0c/region.tl) the generated module's checked account accessor returns.
+@total @span(return, 32) fn np_akc_at() -> u64 {
+    return bufaddr(np_akc);
 }
 
 // 20-byte address whose first 4 bytes are hi32, the rest zero (32 allocated).
