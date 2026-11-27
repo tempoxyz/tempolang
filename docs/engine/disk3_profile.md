@@ -1,0 +1,170 @@
+# disk3 under load: where the validator's time goes (2026-11-27)
+
+Owner: W2 (engine swarm, lead thread c17488bd). Measured on main with r3 rooting disk3 by default
+(5b9b57cf; tree cfcd784f = aa18a926 plus the F line's `fin_us` landed with this note), before tl0c's
+strength reduction (eee822c5, 49356067). For W1, W3, W4 and W5: what to cut next, ranked.
+
+Terms: disk3 is the layer-2 state backend over a resident record table (`v3t_*`) on datadir v2's
+layers and WAL (`v2*`), docs/engine/disk3.md; r3 is W2's streaming state-root engine, forked workers
+that root each block and hand v2's merges their bucket records, docs/engine/r3.md. The serial thread is
+the validator process's one thread: it selects, executes, seals, votes and finalizes each block in turn.
+
+**The cap is the validator's serial thread.** At ~17.3k tx/s it is on CPU 88% of the time and waits on
+r3's root another 6%. At 50k and at 150k offered the node includes the same ~17.3k (the RPC holds
+requests once the pool is full, so txgen's offered rate tracks what the node takes). The other
+processes use 1.9 of the 8 node cores, so a faster serial thread is the only thing that raises the rate.
+
+## Setup
+
+Box m4-metal-large FRA, EPYC 9254, **4.15 GHz under load** (two FRA2 boxes that day were
+firmware-capped at 2.9 GHz and were rejected), governor performance. `scripts/storage/stage100.sh`
+prep, data and import for bloat10gf and bloat75gf, then `scripts/engine/loadprof/run.sh` per load:
+`CPUS=0-7 MEM_CAP=24G COLD=1 DURATION=60 TXGEN_PIPES=4 TXGEN_CPUS=8-23,32-47` (txgen off the node's
+cores and their SMT siblings 24-31), PROFILE=0. 150k runs add `TXGEN_SEND_ARGS="--max-pending 0"`.
+
+| Run | Offered | Cold tx/s | Warm tx/s | cgroup peak |
+|---|---|---|---|---|
+| a50 | 50k | 17,301 | 17,110 | 22.95 GB |
+| a150 | 150k, no pending cap | 17,326 | 17,404 | 23.07 GB |
+| a50b | 50k | 17,146 | 17,185 | 23.17 GB |
+| a150b (perf on the mempool process in cold) | 150k, no pending cap | 17,370 | 16,884 | 23.21 GB |
+| p50 (perf on the serial thread in cold) | 50k | 17,390 | 15,711 | 22.93 GB |
+| m10b (cgroup memory.stat sampled) | 50k | 17,506 | 17,075 | 23.26 GB |
+| m75 / m75b (bloat75gf) | 50k | 15,831 / 15,706 | 15,696 / 15,478 | 25.77 GB (the cap) |
+| m100 (bloat100gf, memory.stat sampled) | 50k | 15,453 | 15,223 | 25.77 GB (the cap) |
+
+Medians at 10 GiB over the four runs without perf (a50, a150, a50b, m10b): **cold 17,314, warm 17,147
+tx/s**. Each tx/s figure is scripts/storage/load.sh's (cold: the first 60 s phase on a node whose page
+cache was dropped; warm: the next 60 s on the same node). The per-transaction figures below count only
+the busy blocks (100 or more transactions) in the node log, which leaves out each phase's ramp. Over
+those blocks the node included ~17.9k per second, ~5,300 transactions per block. The node log's P line
+(one per proposed block) and F line (one per finalized block) carry the stage timers. Perf at 499 Hz without
+callchains on the serial thread cost nothing measurable in cold (17,390 against 17,146-17,370).
+
+## The serial thread, per transaction (cold, 10 GiB, mean of 4 runs)
+
+Wall time per included transaction is **55.9 us**. The thread is on CPU for **49.3 us** of it (88%).
+Stage times come from the P and F lines (node/val_glue.tl):
+
+| Stage | us/tx | ms/block | What it is |
+|---|---|---|---|
+| Selection `s` | 9.8 | 52 | classification 3.1 (`cls_us`), the lane merge 6.4 (`merge_us`) |
+| Execution `x` less the root | 17.6 | 93 | the transactions |
+| Root (`root_us`) | 4.5 | 24 | wall time to r3's root: off CPU for 3.6 of it, waiting for r3's workers (`r3_wait_p3`) |
+| Seal | 7.5 | 40 | the block's writes staged into v2 and disk3, receipts and transactions roots |
+| Finalize (`fin_us`, new) | 5.3 | 28 | `vg_commit`: the store's finalization of the block |
+| Broadcast | 0.6 | 3 | |
+| Cadence wait (`pace_ms`) | 4.0 | 21 | idle |
+| The rest | 6.5 | 35 | consensus, mempool polls, preclassification, v2 work after the commit (below) |
+
+On-CPU samples assigned to the stage running at their time (`stages.py`: p50's cold phase, 17,922
+samples on the wall clock). Shares are of the thread's CPU; us/tx = share x 49.2.
+
+| Area | Share | us/tx | Largest functions |
+|---|---|---|---|
+| **Store, all of it** | **38.2%** | **18.8** | |
+| v2 layers, staging, finalization (`v2*`) | 20.4% | 10.0 | v2l_scmp 4.3, v2f_find 2.7, v2_put_slot_h 1.5, v2q_find 1.5, v2_abort 1.2, v2lu_slo 1.0 |
+| disk3 record table (`v3t_*`) | 12.0% | 5.9 | v3t_sfind 6.8 |
+| disk3 glue, provider, pages (`d3*`, `v3p_*`, `pf_*`) | 5.8% | 2.9 | d3h_answer1 1.6, v3p_lw_max 0.9 |
+| **Generated code (the keccak JIT)** | **17.6%** | **8.7** | |
+| Kernel | 7.2% | 3.5 | ~1.3 minor faults per transaction (1.35-1.46M a minute), no major |
+| Execution: handler, driver, TIP-20, exec state cache, journal | 14.7% | 7.2 | sx_slookup 1.9, hd_mc_get 1.7, hd_ftt_call 0.7 |
+| Codec (decode, encode, rlp) | 8.7% | 4.3 | dec_struct 1.9, dec_field 1.2 |
+| Selection and mempool (`pr_`, `mp_`) | 4.1% | 2.0 | pr_close 0.9 |
+| Trie, bloom, network, r3 on the thread, the rest | 9.5% | 4.7 | |
+
+By stage:
+
+- **Execution** (39% of CPU, 19.2 us): store reads 5.7 us (v3t_sfind 2.1, d3h_answer1 0.7, v2q_find
+  0.6), handler and driver 6.3, keccak 2.6, kernel 1.5. The fast lanes (`hd_ft*`) take 0.7 us and
+  the nonce mark (`hd_ftn_mark`) 0.1: lanes and nonces are no longer the cost.
+- **Selection** (19%, 9.3 us): keccak 3.2 (each selected transaction hashed again), codec 1.9, v2 0.9,
+  `pr_` 0.8.
+- **After the commit, outside the timed stages** (16.6%, 8.2 us): v2 3.8. That is the bucket records
+  handed from r3 to v2's merges (v2f_find, v2f_put, v2f_take: 1.5 us) and layer lookups (v2l_scmp 1.1).
+- **Seal** (14.9%, 7.3 us): staging the writes 3.8 (v2_put_slot_h 0.7, v3t_sfind 0.9, v3p_lw_max 0.4,
+  v2_rsort 0.3), keccak 1.1, roots (`mpt_`) 0.5.
+- **Finalize** (10.5%, 5.2 us): v2 2.2 (v2l_scmp 0.7, v2_abort 0.4), keccak 0.7, bloom 0.4.
+
+## Every process, per transaction (a150 cold; the other runs agree within a few %)
+
+| Process | us/tx | Cores | Waits in |
+|---|---|---|---|
+| Validator (serial thread) | 49.3 | 0.89 | np_poll, r3_wait_p3 |
+| Mempool process (node/spv.tl) | 32.6 | 0.59 | spv_child, rh_serve |
+| 4 RPC front workers | 48.8 (28.1, 7.6, 6.8, 6.2) | 0.88 | fw_loop (epoll) |
+| 4 r3 workers | 20.5 (5.0-5.2 each) | 0.36 | r3_wmain (futex) |
+| 4 recovery workers (2 validator's, 2 mempool's) | 2.8 | 0.05 | rcw_worker |
+| Metrics, WAL syncer, 7 forked readers | 0.1 | 0 | vh_serve, v2wd_syncer_loop, v2r_serve |
+| **Node** | **154.1** | **2.77 of 8** | |
+
+- **Mempool process** (perf, 40 s of a150b cold): admission's state reads about 27% (v3p_rdpages 5.5,
+  v2lu_slo 5.5, pf_page_ok 5.2, v2l_scmp 4.5, v3t_rd_s 4.5, v2x_find 2.1), JSON encoding about 14%
+  (rj_hex 6.6, rj_raw 3.1, rj_lit 2.1, rpc_receipt_json 0.8), kernel 12%, generated code 9.8%. One
+  process: at 32.6 us/tx it saturates near 30k tx/s (est.).
+- **Front workers**: HTTP parsing and holding (fw_hline, fw_parse, fw_hold: 20-60% each), kernel
+  25-33%, and in the busiest one generated code (sender recovery) 29%. One of the four does 58% of
+  the front's work.
+- **r3 workers**: 20.5 us/tx of CPU off the thread. The thread still waits on the root for 24 ms a
+  block.
+
+## The top three costs
+
+1. **Store work on the serial thread: 18.8 us of its 49.3 us/tx (38%).** v2's layers account for 10.0
+   of it, spread over every stage: union lookups (v2l_scmp, v2lu_*), staging the block's writes in seal
+   (v2_put_slot_h, v2_rsort), dropping staged writes at finalize (v2_abort), and the bucket records handed
+   to v2's merges after each commit (v2f_*, 1.5). disk3's record table is 5.9, almost all v3t_sfind.
+   Owners: W1 (v3t, d3, staging) and W2 (v2f handoff, v2 staging).
+2. **Keccak on the serial thread: 8.7 us/tx (18%).** Selection 3.2 (hashing selected transactions
+   again), execution 2.6, seal 1.1, after the commit 1.0, finalize 0.7.
+3. **Intake off the serial thread: 81 us/tx of CPU.** The mempool process alone is 32.6 on one core,
+   which makes it the next cap near 30k tx/s (est.). The front workers add 48.8, unevenly spread.
+   At 93k tx/s intake alone would need ~7.6 cores. Owner: W4 (selection and admission).
+
+Then the thread's waits: r3's root 3.6 us/tx (24 ms a block, W2) and the cadence 4.0.
+
+**What 10x needs.** About 93k tx/s means 10.7 us of serial wall time per transaction, against 55.9
+now. Selection, seal, finalize and the rest (consensus, polls, the post-commit v2 work) together hold 29.1 us/tx of that wall time.
+Moving them off the thread (W3's pipeline) is the biggest single lever: execution alone (22.1 us/tx
+with the root) would allow ~45k. Store and keccak cuts inside execution (8.3 us/tx) are the next.
+
+## Memory (MEM_CAP=24G)
+
+cgroup memory.stat sampled every second through a load (m10b, m75b, m100). Hard memory is anon + shmem
++ kernel: it cannot be reclaimed without swap. The rest is the page cache, which fills to the cap. The
+cap, MEM_CAP=24G, is 24 GiB = 25.77 GB.
+
+| Dataset | Hard peak | anon | shmem | cgroup peak | Cold tx/s |
+|---|---|---|---|---|---|
+| bloat10gf | 15.0 GB | 10.2 | 4.35 | 23.3 GB | 17,506 |
+| bloat75gf | 17.9 GB | 13.2 | 4.25 | 25.77 GB (= 24 GiB, the cap; no OOM) | 15,706 |
+| bloat100gf | 19.1 GB | 14.4 | 4.25 | 25.77 GB (the cap; no OOM) | 15,453 (warm 15,223) |
+
+- **100 GiB fits MEM_CAP=24G**: 19.1 GB of hard memory, no OOM, cold 15,453 tx/s (-11% against 10
+  GiB). The page cache gets what is left, ~6.7 GB.
+- r3 does not make the 10 GiB run tight. The r3-vs-v2 A/B's cgroup peaks, 18.4 GB with r3 against 12.0
+  GB with v2's roots (docs/engine/r3.md), are mostly page cache. Hard memory grows ~0.045 GB per GiB of state (anon 10.2 -> 13.2 -> 14.4 GB at 10,
+  75 and 100 GiB; r3's resident tries are 2.3 -> 3.0 GB of RSS per worker from 10 to 75); shmem stays
+  flat. At that slope hard memory alone reaches the cap near 250 GiB (est.).
+- At 75 GiB the page cache is squeezed to ~7.9 GB, and cold falls 9% (finalize 5.3 -> 8.3 us/tx, root
+  4.5 -> 6.0).
+
+## Reproduce
+
+```
+# box: stage100.sh prep; DS=bloat10gf SIZE_MIB=10240 stage100.sh data; GROUP=imp10 ... import tempolang@disk3
+export SD=/data/storage TL_FRONT_DISK3=<bundle> CPUS=0-7 MEM_CAP=24G COLD=1 DURATION=60 PROFILE=0 \
+  TXGEN_PIPES=4 TXGEN_CPUS=8-23,32-47 TXGEN_TEMPO_BIN=... TXGEN_BENCH_BIN=...
+sudo -E sh scripts/engine/loadprof/run.sh a50 bloat10gf 50000           # /proc only
+sudo -E sh scripts/engine/loadprof/run.sh p50 bloat10gf 50000 1         # plus perf on the serial thread
+sudo -E sh scripts/engine/loadprof/run.sh a150 bloat10gf 150000 0 "--max-pending 0"
+# the validator's symbols: build it with KEEP_SRC=<all.tl> (scripts/node-devnet/build-validator.sh), then
+sed 's|^[[:space:]]*//.*$||' <all.tl> | seed/tlc build0 syms > val.syms
+python3 scripts/engine/loadprof/breakdown.py $SD/results a50 <node log> val.syms     # per phase JSON
+sudo python3 scripts/engine/loadprof/stages.py val.syms $SD/results/p50.perf.data <node log> 0
+```
+
+The node log is `$SD/logs/load-tempolang-<ds>-<ts>.log`, one for each load. `psamp.py` reads only
+/proc. Every second it takes each node thread's state, CPU, faults and syscall line (the blocked
+syscall's user pc names the process's role). Every 10 ms it takes the serial thread's state, wait
+channel and syscall.
