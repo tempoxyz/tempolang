@@ -41,7 +41,9 @@
 // ring holds) is read again after the eviction (in this process, its kept
 // layers popped first). A committed destroy of the precompile (no chain
 // makes one; the differential workload does) drops the tables (off 12). Only the store's owner process answers: the split
-// mempool process and the builder read the store.
+// mempool process and the builder read the store; the mempool process
+// answers a noted seen slot from these tables under a generation word
+// this file's owner publishes (node/state_disk3_rds.tl).
 //
 // Exits: 75 a table accessor outside the mapping.
 
@@ -214,14 +216,17 @@ fn d3h_init() -> u64 {
     }
     d3h_pid = d3_getpid();
     d3h_st = 0;
-    return 0;
+    // the forked readers' words (node/state_disk3_rds.tl)
+    return d3rs_init();
 }
 
 fn d3h_off(why: u64) -> u64 {
+    d3rs_unheld();
     d3h_st = 2;
     d3h_why = why;
     d3hf_stop();
     d3h_zero();
+    d3rs_repub();
     d3h_log(0);
     return 0;
 }
@@ -297,6 +302,9 @@ fn d3h_build() -> u64 {
     d3h_ms = wadd(d3h_ms, wsub(d3h_now(), t0));
     pf_w64(d3h_hdr(), 64, 32, nr);
     pf_w64(d3h_hdr(), 64, 40, d3h_ms);
+    // held for the readers (in the owner only: a rebuild; the builder's
+    // tables at their adoption)
+    d3rs_held();
     return 1;
 }
 
@@ -349,7 +357,9 @@ fn d3h_start() -> u64 {
         return d3h_off(8);
     }
     d3h_p0 = p;
+    d3rs_unheld();
     d3h_zero();
+    d3rs_repub();
     flush();
     let me = d3_getpid();
     let pid = nd_fork();
@@ -383,6 +393,7 @@ fn d3h_adopt() -> u64 {
     d3h_ev = 0;
     d3h_sv = 0;
     d3h_st = 1;
+    d3rs_held();
     d3h_log(pf_r64(h, 64, 32));
     return 1;
 }
@@ -581,8 +592,16 @@ fn d3h_open() -> u64 {
     return 3;
 }
 
-// seen[hs] := v in the tables: 1, or 0 when the set no longer fits.
+// seen[hs] := v in the tables: 1, or 0 when the set no longer fits;
+// under the readers' generation (node/state_disk3_rds.tl).
 @span(hs, 32, v, 32) fn d3h_seen_set(hs: u64, v: u64) -> u64 {
+    d3rs_lock();
+    let r = d3h_seen_set1(hs, v);
+    d3rs_unlock();
+    return r;
+}
+
+@span(hs, 32, v, 32) fn d3h_seen_set1(hs: u64, v: u64) -> u64 {
     let j = v2q_get(d3h_q(), D3H_QB, hs);
     if v3t_zero(v) == 1 {
         if j != V2_NONE && j < D3H_CAP {
@@ -668,6 +687,9 @@ fn d3h_sync() -> u64 {
     if d3h_st != 1 || d3h_pid != d3_getpid() {
         return 0;
     }
+    // the readers' generation odd from here until after the eviction that
+    // follows (d3h_after_evict; node/state_disk3_rds.tl)
+    d3rs_lock();
     d3h_ev = 0;
     d3h_sv = 0;
     let a = v3t_afind(bufaddr(d3h_naddr));
@@ -691,6 +713,7 @@ fn d3h_sync() -> u64 {
         // the ring may have come round since: read it all again after the
         // eviction
         d3h_st = 0;
+        d3rs_unheld();
         return 0;
     }
     let t0 = d3h_now();
@@ -729,9 +752,12 @@ fn d3h_after_evict() -> u64 {
         }
         d3h_p0 = p;
         d3h_zero();
+        d3rs_repub();
         d3h_build();
         d3h_log(0);
     }
+    // the sync's generation even again (when held)
+    d3rs_unlock();
     return 0;
 }
 

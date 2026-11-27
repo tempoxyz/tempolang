@@ -554,12 +554,22 @@ fn d3r_again(r: u64, t: u64) -> u64 {
 @span(addr, 20, slot, 32, out32, 32) fn d3r_cslot(addr: u64, slot: u64, out32: u64) -> u64 {
     d3r_view();
     d3r_n_reads = wadd(d3r_n_reads, 1);
+    // a noted seen slot: a miss answered from the owner's seen set
+    // (node/state_disk3_rds.tl: its generation read before the probe)
+    let nt = d3rs_pre(addr, slot);
     let t = 0;
     while t < D3R_TRIES fuel D3R_TRIES {
         d3r_probe(1);
+        let g = d3rs_g0(nt);
         let r = v3t_rd_s(addr, slot, out32, d3r_ev);
         if r == 1 {
             return 0;
+        }
+        if r == 0 && nt == 1 {
+            r = d3rs_try(addr, slot, out32, d3r_ev, g);
+            if r == 1 {
+                return 0;
+            }
         }
         if r == 0 {
             let ce = d3r_cse(v3t_shash(addr, slot));

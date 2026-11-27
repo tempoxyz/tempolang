@@ -641,7 +641,10 @@ fn af_take() -> u64 {
         keccak256(pb, wn + 20, hh);
         af_map(sl, hh, 32, 1);
     }
-    // seen[replay hash] fits a u64 and is <= now
+    // seen[replay hash] fits a u64 and is <= now; noted as a seen slot
+    // (node/handler.tl hd_seen_note: disk3's mempool answers it from the
+    // owner's seen set, node/state_disk3_rds.tl)
+    hd_seen_note(sl);
     if tp_if_sload(bufaddr(af_non), sl, v) != IF_OK || hd_iszero(v, 24) == 0 || hd_be64(v) > now {
         return 0;
     }
