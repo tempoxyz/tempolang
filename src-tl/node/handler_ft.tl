@@ -545,6 +545,23 @@ var hd_ftk_nmk: u64;           // stats: records made
     return 1;
 }
 
+// The seen slot hd_ftk_block hashed for the block's transaction k into
+// out32 when its record is this block's: 1; else 0, nothing written.
+// node/state_disk3_nx.tl reads the block's slots through it at the block's
+// begin (the store answers them in one batch).
+@span(out32, 32) fn hd_ftk_seen_k(k: u64, out32: u64) -> u64 {
+    let n = hd_ftk_n;
+    if n == 0 || n > HD_FTK_MAX || k >= n || hd_hx_n != n || hd_hx_t0 != hd_ftk_t0 {
+        return 0;
+    }
+    let rec = hd_ftk_rec(k);
+    if load64(rec + 120) != hd_ftk_ser {
+        return 0;
+    }
+    hd_copy(out32, mem_sl(rec, HD_FTK_REC, 64, 32), 32);
+    return 1;
+}
+
 // The ring slot of pointer ptr (below 2^32: hd_ftn_mark's ring pointer is a
 // u32, which it checks before the call) into out32: keccak256(pad32(ptr) ||
 // pad32(HD_RING)), hashed HD_FTK_RN at a time.

@@ -192,7 +192,7 @@ fi
 # derives nothing from them (node/state_disk3_pfstub.tl).
 if [ "$SF_DISK" = 3 ]; then
   case " ${HANDLER_FILES:-} " in
-    *"/handler.tl "*) HANDLER_FILES="$HANDLER_FILES $S/node/state_disk3_pftx.tl";;
+    *"/handler.tl "*) HANDLER_FILES="$HANDLER_FILES $S/node/state_disk3_pftx.tl $S/node/state_disk3_nx.tl";;
     *) HANDLER_FILES="${HANDLER_FILES:-} $S/node/state_disk3_pfstub.tl";;
   esac
 fi
