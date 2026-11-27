@@ -597,14 +597,24 @@ fn d3pf_amay() -> u64 {
 }
 
 // node/rpc_pool.tl's pl_admit, once transaction t's sender a20 is known
-// (its rpc_acct_known, node/rpc_state_disk3.tl): its keys read ahead into
-// the side table.
+// (its rpc_acct_known, node/rpc_state_disk3.tl): its keys join the list of
+// the transactions admitted since the last flush, read ahead into the side
+// table together (d3pf_aflush: one view, one hash batch and one page read
+// for up to D3PF_ATX transactions; a batch per transaction pinned a view,
+// set up the delta layers' union and read a few keys each time: ~24 us of
+// the mempool process's ~37 per transaction on the bench box). A prefetch
+// never changes a result, only when a read happens, so it may land after
+// the transaction reached the validator (its miss then reads, as before).
+const D3PF_ATX = 256;              // transactions a flush reads ahead at most
+var d3pf_apend: u64;               // transactions in the list since the last flush
 @span(a20, 20) fn d3pf_admit(t: u64, a20: u64) -> u64 {
     if d3pf_amay() == 0 {
         return 0;
     }
+    if v3k_n >= D3PF_FLUSH || d3pf_apend >= D3PF_ATX {
+        d3pf_aflush();
+    }
     v3k_nres = 1;
-    v3k_reset();
     if v3k_from_tx(t, a20) == 1 {
         // an expiring nonce: its seen[h] is new, so absent (the resident
         // seen set answers only hashes it holds, node/state_disk3_hot.tl):
@@ -614,6 +624,18 @@ fn d3pf_amay() -> u64 {
             v3k_map(v3k_nonce(), h, 32, V3K_NONCE_SEEN);
         }
     }
+    d3pf_apend = wadd(d3pf_apend, 1);
+    return 0;
+}
+
+// The transactions admitted since the last flush read ahead (node/spv.tl's
+// mempool loop after each intake slice, and d3pf_admit when the list is
+// full): the keys read.
+fn d3pf_aflush() -> u64 {
+    if d3pf_apend == 0 {
+        return 0;
+    }
+    d3pf_apend = 0;
     let m = d3pf_admit_list();
     v3k_reset();
     return m;

@@ -418,6 +418,7 @@ fn spv_child(armed: PdArmed) -> u64 {
         }
         did = did + spv_gin_drain();
         node_intake(imp_now_ms());
+        rpc_admit_flush();
         if did > 0 || wadd(wadd(vr_n_req, vg_n_iq_adm), vr_n_fr) != req0 {
             busy = wadd(busy, wsub(imp_now_us(), t0));
             idle = 0;

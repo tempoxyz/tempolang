@@ -15,6 +15,12 @@ fn rpc_acct_known(a20: u64) -> u64 {
     return 1;
 }
 
+// node/spv.tl's mempool loop after each intake slice: the slice's
+// admitted transactions read ahead (node/state_disk3_pfb.tl d3pf_aflush).
+fn rpc_admit_flush() -> u64 {
+    return d3pf_aflush();
+}
+
 @total fn rpc_sim_missed() -> u64 {
     return 0;
 }
