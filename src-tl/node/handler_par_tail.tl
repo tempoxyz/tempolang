@@ -66,9 +66,6 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
     if n == 0 || r != IF_OK || if_bh_miss != bh || tp_bh_hit != 0 || hd_nunsup != nu || tp_cc_bad != 0 {
         return 0;
     }
-    if px_hon == 1 {
-        px_hints(rec, cap);
-    }
     let lo = 32 + n;             // n <= cap - 4096: lo + 16 <= cap
     let ll = if_logs_len;
     if lo > cap {
@@ -1400,11 +1397,13 @@ const PX_KCAP = 2097152;
 
 
 // ---- record hints (store/state.tl state_hint_*) ----------------------------
-// After a worker's tx, px_hints notes in each account and slot read of its
-// record the address of the state record its own tables hold for the key
-// (0: none). The committer offers it to the node state with the read's check
-// (state_hint_set), which takes it only when it is the committer's own
-// record of that key, so the check finds it without probing the tables.
+// A worker's record of each account and slot read or written carries the
+// address of the state record its own tables gave the read of the key
+// (exec/tempo.tl tp_arec, tp_srec: node/iface.tl if_rec; 0: none), with no
+// second probe after the tx. The committer offers it to the node state
+// with the read's check (state_hint_set), which takes it only when it is
+// the committer's own record of that key, so the check finds it without
+// probing the tables.
 // (Prefetching the hinted records a few records ahead lost 2.1% at 16
 // cores once the owner table and delta-window mask cut the probes it hid.)
 @total fn exec_par_hints(on: u64) -> u64 {
@@ -1415,57 +1414,6 @@ const PX_KCAP = 2097152;
 // The node state's hint for a key (k32 0: the account).
 @trusted("node state interface: the embedder's state_hint_find, reading the key's 20 (and 32) bytes") fn px_hint_find(a20: u64, k32: u64) -> u64 {
     return state_hint_find(a20, k32);
-}
-
-// The hints of the record at rec (n bytes), from its first entry to PX_END.
-@span(rec, n) fn px_hints(rec: u64, n: u64) -> u64 {
-    if rec >= PX_RMAX || n >= PX_NMAX {
-        exit(70);
-    }
-    let off = 32;
-    let it13 = 0;
-    while it13 < PX_SCAN fuel PX_SCAN {
-        it13 = it13 + 1;
-        if off > n || n - off < 8 {
-            exit(70);
-        }
-        let k = load64(rec + off);
-        if k == PX_END {
-            return 0;
-        }
-        if n - off < 40 {
-            exit(70);
-        }
-        let p13 = rec + off;
-        if k == PX_R_ACCT {
-            if n - off < 136 {
-                exit(70);
-            }
-            let q20 = rec + off;
-            store64(q20 + 128, px_hint_find(q20 + 8, 0));
-        } else if k == PX_R_SLOT {
-            if n - off < 160 {
-                exit(70);
-            }
-            let q21 = rec + off;
-            store64(q21 + 152, px_hint_find(q21 + 16, q21 + 40));
-        } else if k == PX_W_ACCT {
-            if n - off < 112 {
-                exit(70);
-            }
-            let q22 = rec + off;
-            store64(q22 + 104, px_hint_find(q22 + 8, 0));
-        } else if k == PX_W_SLOT {
-            if n - off < 104 {
-                exit(70);
-            }
-            let q23 = rec + off;
-            store64(q23 + 96, px_hint_find(q23 + 8, q23 + 32));
-        }
-        off = px_rnext(rec, n, off);
-    }
-    exit(70);
-    return 0;
 }
 
 // ---- window owners (TL_PARX_OWN, default 1; node/import.tl imp_px_exec) ----
@@ -1507,7 +1455,7 @@ var px_obm: [u64; 16384];
 // slab when the workers forked (store/state.tl state_hint_info 1 to 2) has
 // it at the same address in every worker, so an owner byte per record
 // (one per 128 slab bytes: a record is 152) stands for the key, read by
-// the hint (px_hints) a worker noted in its slot read without hashing the
+// the hint (px_r_slot) a worker noted in its slot read without hashing the
 // key, and 2 MB of them stay in the committer's L2 where px_ot's 4 MB did
 // not. A slot made since the fork has no such record in either, so it
 // stays in px_ot like the accounts' keys.

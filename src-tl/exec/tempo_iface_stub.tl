@@ -61,6 +61,7 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
 // tns_on for a small in-memory node state (64 accounts, 256 slots) to test
 // node_adapter's write-back (tempo.tl tp_write_back) and lazy loads.
 var if_nonce: u64;
+var if_rec: u64;
 var if_code: u64;
 var if_code_len: u64;
 
