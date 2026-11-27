@@ -62,6 +62,12 @@ var pp_err: u64;
 // The n bytes at s into the dn bytes at d (halts when they do not fit).
 @span(d, dn, s, n) fn pp_cpy(d: u64, dn: u64, s: u64, n: u64) -> u64 {
     let i = 0;
+    // a word at a time (a proposal's block is megabytes: a byte loop here
+    // and in np_build was ~18 ms of the leader's send), then the tail
+    while i < n && n - i >= 8 && i < dn && dn - i >= 8 fuel 536870912 {
+        store64(mem_sl(d, dn, i, 8), load64(mem_sl(s, n, i, 8)));
+        i = i + 8;
+    }
     while i < n && i < dn fuel 4294967296 {
         mem_st8(d, dn, i, mem_ld8(s, n, i) & 255);
         i = i + 1;
