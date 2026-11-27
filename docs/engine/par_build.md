@@ -521,3 +521,22 @@ Left, in order of size:
 4. Per-block work every worker repeats for the whole block (decoding,
    lanes, mirror): a fixed ~10k per block transaction per worker.
 
+
+## 11. Bench-box verdict: parallel building is dropped (Nov 27)
+
+Measured on m4-metal-large eng-w5-40ba (EPYC 9254, performance governor), the in-memory builder bench (scripts/node-build/bench.sh's nb), 48,000 0x76 transfers on expiring nonces and txgen's tip20 shape (TXG=1), 4,000 a block, blocks 2-11, execution minus roots, 5 interleaved rounds. This box runs about 1.56x slower than eng-w5-1c26 (main 43ccb6ef: 6.26 here against 4.00 there, the same input), so only same-box ratios count.
+
+| build | expiring input | TXG=1 |
+|---|---|---|
+| serial, main 3153c7b8 | 6.19 ±0.03 | 6.59 ±0.04 us/tx |
+| serial, the serial remainder cuts (wip/w5-r3) | 5.01 ±0.04 | 5.30 ±0.11 |
+| TL_PAR=6 TL_WARM_BUILD=1 TL_PAR_MERGE=1, phase 3 on top of wip/w5-r3 (wip/w5-par3) | 6.04 ±0.09 | 6.22 ±0.23 |
+| the same, TL_PAR=7 | 6.13 ±0.17 | 6.74 ±0.75 |
+
+Every chain (blocks and receipts) is byte-identical across all of them. The merged build beats the serial build it started from (6.19 -> 6.04) but loses to the serial build with the same handler changes by about 20%.
+
+Where the committer's time goes (perf cpu-clock 4 kHz on the committer process, TL_PAR=6, and TL_PAR_TIME=2's thread counters, per transaction on this box): imp_execute1 splits into waiting for the workers (imp_pm_wait, futex) 41.5%, pm_end/pm_apply 28.8%, the state root 24.2%, pm_plan 1.2%. In thread time: wait 6.6 us, pm_loop 2.47 (the receipt and status loop, par_ser_us), pm_apply 3.49, plan 0.08. pm_apply is 66% kernel: zero-fill faults on the store's new slot records (st_snew, two new seen/ring slots a transaction), then bk_state_sprefetch 8%, st_snew 11% self, st_probe 3%.
+
+So no single change makes parallel beat serial: removing all of pm_apply's faults (~2.3 us/tx) leaves a committer of ~3.7 us/tx before it waits for the workers, and the workers (227k instructions a transaction against 85k serially, section 10) bound the block at ~6 us/tx with 6 workers. Per the engine lead's order (item 5), parallel building stops here. The code stays on wip/w5-par3 (and wip/w5-par2, wip/w5-par) behind TL_PAR_MERGE=1; nothing of it is on main.
+
+What carries over to the serial path: the store's new-record faults (st_snew) are the same cost in serial execution and under disk3 (v3t_sfind's faults on new seen/ring records); prefaulting or keeping those records resident helps both.
