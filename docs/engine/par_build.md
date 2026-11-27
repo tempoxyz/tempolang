@@ -398,3 +398,126 @@ chain (01591efe...), pm_blocks=11 pm_fall=0, pm_rroot=11 warm and 0 forked.
 An earlier val_full run failed build_bench's cold scenario (1 tx a block
 under its 20 ms build budget at load 6); rerun alone it built 3,579 txs
 against main's 3,556, and the whole group then passed.
+
+## 10. Phase 3: the lanes in the workers, warm worker caches, pm_apply prefetch
+
+Branch wip/w5-par2 (main f672a374 plus this work). Every number below is
+instructions:u per transaction of the 48k input (~/w5/bb/in-e0aa528fb4d2,
+nb 500 4000 0 0 0 0 0 1 0), sampled with perf record -e instructions:u
+-c 100000 -g and split by process and call stack, TL_PAR=4
+TL_WARM_BUILD=1 TL_PAR_MERGE=1; "workers" is the sum over the workers
+(each transaction runs on one), so it reads as a worker's cost per
+transaction. Serial on the same build: imp_execute1 107.0k, the state root
+21.7k of it, hd_aa 52.4k.
+
+| step | workers | hd_aa | pm_wbuild | mirror (ovl_load) |
+|---|---|---|---|---|
+| phase 2 rebased on main (the lanes fall back, px_rec 1) | 346.1k | 189.1k | 35.2k | 20.9k |
+| 1. the lanes record (handler_ft.tl) | 305.7k | 148.9k | 35.2k | 20.9k |
+| 2. warm worker caches (exec/tempo.tl px_warm), writes still to the node | 289.8k | 132.9k | 35.3k | 20.9k |
+| 3. writes kept in the cache only (px_div), no record hints, no trie keys in the workers (st_hlazy), the lanes' entry caches | 237.1k | 110.2k | 35.3k | 7.1k |
+| 4. one-copy slot reads, batched new-slot trie keys, a flag memo, no fast-commit index | 226.9k | 109.4k | 28.8k | 7.1k |
+
+The committer stays at ~6k a transaction outside the root (pm_end 3.1k,
+pm_tx 0.4-0.5k); its cost is cache misses, not instructions. 5.
+(state_sprefetch) cut pm_apply's thread CPU on the Hand from 1.60 to 1.31
+us/tx (three runs each, 73.9-80.1 ms against 59.0-70.8 ms for 48,000
+transactions).
+
+What each step does, and why the block is still the serial one:
+
+1. **The lanes record** (node/handler_ft.tl). hd_ftf_resolve, hd_ftf_pre,
+   hd_ftf_post and hd_ftt_call no longer refuse px_rec; they name the
+   windows the generic code names, with the same values: the payer's
+   balance is a delta window (px_fee 2 around its lookup, px_dcheck
+   against max_fee, px_dval of every value it takes, px_dfail on an
+   underflow), the fee manager's balance and collected_fees are fee windows
+   (px_fee 1 around their lookups), the transfer's from and to balances
+   are delta windows (px_fee 2 around their lookups, px_dval of each read
+   and written value, px_fee_amt of the amount), and every other slot is
+   looked up outside a window, so it is read exactly. Every lookup still
+   goes through hd_ent (or, step 3, records what hd_ent would), so the
+   record holds every read with its value; the classification is the
+   recorder's own (px_end), so need stays "the least value with identical
+   behaviour, zero-ness included" (a value that reaches zero leaves the
+   slot exact). The lanes still refuse before any write when a
+   precondition fails, and the generic code then runs with its own
+   windows; a lane's touches before it refused are only ever window
+   touches of slots it names, or exact ones.
+2. **Warm worker caches** (exec/tempo.tl px_warm, set by pm_init with
+   TL_PAR_MERGE=1; exec_par_run). A sender-affinity worker no longer
+   empties exec's cache before each transaction, only at its block's first
+   (exec_par_keep). A record must still hold every node read the
+   transaction would make on an emptied cache, with the value it would read
+   from the block's state plus this worker's earlier transactions: the
+   first find of a cached slot in a transaction records the slot's read
+   with the cached value (px_shit from tp_hit_slot_pre), the first find of
+   a cached account replays the reads its load recorded (tp_miss_acct
+   copies them, px_asave; tp_hit_acct replays them, px_ahit), and an
+   account written back since has no copy and makes the record unusable
+   (px_adrop, px_bad). A transaction changes an entry only after finding
+   it, so the cached value is its start value. The ring pointer a
+   TL_PAR_XPTR worker guesses in its node state is read again into the
+   cache before each transaction (px_xfix). So every record is the one the
+   emptied-cache worker would have written, and pm_wbuild and the
+   per-record commit read them as before.
+3. **Writes stay in the cache** (px_div 1 in warm mode: the worker's node
+   state stays the block's, the cache holds this worker's view, a failed
+   transaction is undone there by its journal as serially); record hints
+   are skipped (the merged committer walks no record); vpx workers make no
+   trie keys for new slots (st_hlazy: they take no root); the lanes' entry
+   caches (hd_ftc, hd_fts) work under recording, each hit recording what
+   hd_ent's lookup would (px_ahit, px_shit, under the caller's window).
+4. px_r_slot builds its 160-byte entry in one buffer and copies it once;
+   pm_wslot's new-slot trie keys are hashed 64 at a time (keccak256_many,
+   the same digests); pm_wflag skips an account key whose flags its
+   worker already set this block (a memo checked against the entry);
+   exec_par_index is skipped in warm mode.
+5. pm_apply prefetches, 16 writes ahead, the committer's slots-table cell
+   where each slot write's probe starts, and 8 ahead the record in it
+   (store/state.tl bk_state_sprefetch, @total; the account record from
+   state_hint_find). Prefetches change nothing.
+
+Checks: the printed chains of both inputs (the 48k expiring transfers and
+a TXG=1 one) are byte-identical to the serial build's for TL_PAR=3 forked
+merged, TL_PAR=4 warm merged, TL_PAR=2 warm trusted, and the ring canary
+(TL_PAR_CANARY=5) refuses every block forked and warm (pm_why 52) and
+still gives the serial chain. tests/node/par/merge.sh now also runs the
+warm merged builds and the warm canary.
+
+Hand wall clock (exec-minus-root, blocks 2-11, the 4-CPU quota shared with
+other agents, direction only): serial 9.2-9.4; TL_PAR=4 warm merged
+20.7-23.2 before, 10.6-14.6 after.
+
+Where a worker's 227k goes now (per transaction, summed over workers):
+hd_aa 109k (the lanes 70k, the write-back 14k, recording 20k), pm_wbuild
+29k, imp_px_bloom 10.5k (bloom and receipt bytes), worker 0's receipts
+root 10.4k (on one worker), per-block work every worker does for every
+transaction of the block (decoding 4.8k, imp_px_lanes 1.7k, the mirror
+1.8k each), keccak of replay hashes and seen slots not batched (8k), ring
+slots hashed 64 ahead but used every W-th (~W per transaction).
+
+Left, in order of size:
+
+1. The record protocol. A worker records every exact read again in every
+   transaction (the token's currency, paused, policy words, the registry
+   binding, validator_tokens, the same accounts): ~15 of a transfer's ~25
+   records, and pm_wbuild folds each. Recording a key once per worker
+   block is sound for the merge (the fold keeps only flags and the first
+   value) but not for the per-record commit a refused or cut merged block
+   falls back to; with that fallback replaced by serial re-execution on
+   the committer (which the merged builder's per-record commit, ~12 us/tx,
+   is slower than anyway) both the records and their walk shrink to the
+   window and written keys: an estimated 40-60k a transaction.
+2. Hashing ahead in the workers (hd_ftk_block runs only where px is 0):
+   the worker's own transactions' replay hashes and seen slots eight at
+   once, and its own ring pointers rather than 64 consecutive ones.
+3. The committer: the transaction loop still reads each record's header,
+   status, gas and logs and the tx's metadata (pm_loop 0.57-0.74 us/tx of
+   thread CPU on the Hand); the gas sums and lanes could come from the
+   workers (pm_rplan already checks the cumulative gas). Worker 0's
+   receipts root (10.4k a transaction on one worker) becomes the
+   committer's wait once pm_apply shrinks.
+4. Per-block work every worker repeats for the whole block (decoding,
+   lanes, mirror): a fixed ~10k per block transaction per worker.
+
