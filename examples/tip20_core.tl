@@ -99,6 +99,7 @@ op set_supply_cap(cap: u256) {
 // keeps the cap for mint's window check (np_lg_capld). invalid_recipient
 // reads false: the checks before the module refused those recipients
 // (a distributeReward before T7 pays the token itself).
+node checked;
 node account np_lg_ta;
 node slot total_supply = 8 host np_lg_bld np_lg_tsst;
 node slot balance = 9 host np_lg_bld np_lg_bst;
