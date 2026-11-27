@@ -85,6 +85,14 @@ fn trie_begin() -> u64 {
     return 0;
 }
 
+// trie_put of the value hd (hl bytes) followed by val (vlen bytes).
+@span(key, klen, hd, hl, val, vlen) fn trie_put2(key: u64, klen: u64, hd: u64, hl: u64, val: u64, vlen: u64) -> u64 {
+    if vlen == 0 {
+        exit(75);
+    }
+    return mpt_put2(key, klen, hd, hl, val, vlen);
+}
+
 @span(out32, 32) fn trie_root(out32: u64) -> u64 {
     if sti_depth == 0 {
         exit(76);
