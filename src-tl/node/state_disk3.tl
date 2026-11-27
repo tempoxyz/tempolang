@@ -130,6 +130,7 @@ var d3_spk: [u8; 16] = "TL_SPLITVAL=";
 var d3_pwk: [u8; 16] = "TL_V2_PREWRITE=";
 var d3_hck: [u8; 16] = "TL_D3H_CHECK=";
 var d3_mkk: [u8; 16] = "TL_D3_MERGE_K=";
+var d3_ppk: [u8; 16] = "TL_V3_RT_POP=";
 var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
 var d3_envb: [u8; 131072];
 var d3_m_store: [u8; 48] = "\nstate_disk3: no store (the F line) opened\n";
@@ -270,6 +271,10 @@ fn d3_env_mib() -> u64 {
         return 0;
     }
     d3_mib = d3_env_mib();
+    // TL_V3_RT_POP=0 (tests, A/B): the table's pages fault in as touched
+    if d3_env_num(bufaddr(d3_ppk), 13, 1, 0) == 0 {
+        v3t_nopop = 1;
+    }
     v3t_init(d3_mib);
     st_keccak256(bufaddr(d3_kempty), 0, bufaddr(d3_kempty));
     st_kempty = bufaddr(d3_kempty);
@@ -1456,11 +1461,13 @@ fn d3_commit_to(x: u64) -> u64 {
     return 0;
 }
 
-// Between blocks: the record table back to its budget.
+// Between blocks: the slabs' pages ahead of their allocation present, and
+// the record table back to its budget.
 fn d3_idle() -> u64 {
     // the stager's view moved on (node/state_disk3_stx.tl): what the table
     // may evict
     d3x_tick();
+    v3t_ahead();
     if v3t_stat(0) <= v3t_budget(1) && v3t_stat(1) <= v3t_budget(2) {
         return 0;
     }

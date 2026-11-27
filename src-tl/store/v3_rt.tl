@@ -178,6 +178,63 @@ var v3t_slowx: u64;
     return p;
 }
 
+// Pages of a region made present before the owner's hot path touches them.
+// The table is shared memory (shmem) and the kernel backs it with 4 KiB
+// pages unless /sys/kernel/mm/transparent_hugepage/shmem_enabled says
+// otherwise (the bench box: never), so every first touch is a fault that
+// zeroes a page: a fresh slot entry's index cell (random over the whole
+// index) and its slab page, on the validator's thread mid-block. The
+// indexes are populated whole at v3t_init and the slabs a window ahead of
+// their allocation (v3t_ahead, between blocks). MADV_POPULATE_WRITE
+// (Linux 5.14) maps them present and writable without changing a byte;
+// on a kernel without it, one word of each page is written with its own
+// value (the owner is the regions' only writer).
+@trusted("raw syscall: madvise(p + off, len, MADV_POPULATE_WRITE) of the n-byte mapping p names, only when off + len is within it (else 1, nothing done): its pages present and writable, their contents unchanged; the result (0, or a negative errno)") @span(p, n) fn v3t_madv_pop(p: u64, n: u64, off: u64, len: u64) -> u64 {
+    if off > n || len > n - off || len == 0 {
+        return 1;
+    }
+    return syscall6(28, p + off, len, 23, 0, 0, 0);
+}
+
+const V3T_PG = 4096;
+const V3T_PGMAX = 5242880;          // pages in the largest region (V3T_SSLAB / 4096)
+var v3t_npop: u64;                  // bytes populated (counter)
+var v3t_popfb: u64;                 // populates done by touching (no MADV_POPULATE_WRITE)
+var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as before)
+
+// Bytes [from, to) of region p (n bytes) present, page-rounded and
+// clipped to the region: 0, or 1 when nothing was asked.
+@span(p, n) fn v3t_populate(p: u64, n: u64, from: u64, to: u64) -> u64 {
+    if v3t_nopop == 1 {
+        return 1;
+    }
+    let a = from / V3T_PG * V3T_PG;
+    let b = to;
+    if b > n {
+        b = n;
+    }
+    b = wadd(b, V3T_PG - 1) / V3T_PG * V3T_PG;
+    if b > n {
+        b = n / V3T_PG * V3T_PG;
+    }
+    if a >= b {
+        return 1;
+    }
+    v3t_npop = wadd(v3t_npop, b - a);
+    if v3t_madv_pop(p, n, a, b - a) == 0 {
+        return 0;
+    }
+    v3t_popfb = wadd(v3t_popfb, 1);
+    let o = a;
+    let k = 0;
+    while o < b && k < V3T_PGMAX fuel V3T_PGMAX {
+        v3t_w(p, n, o, v3t_r(p, n, o));
+        o = wadd(o, V3T_PG);
+        k = k + 1;
+    }
+    return 0;
+}
+
 // The smallest power of two >= n (at least 1024, at most lim).
 @total fn v3t_pow2(n: u64, lim: u64) -> u64 {
     let c = 1024;
@@ -249,6 +306,61 @@ var v3t_slowx: u64;
     v3t_open = V3T_NONE;
     v3t_tip = V3T_NONE;
     v3t_ready = 1;
+    v3t_pop_init();
+    return 0;
+}
+
+// Every index cell a probe or a fill can reach present now (in the process
+// that mapped them: the owner, before anything forks), the journal's first
+// records and each slab's first window.
+fn v3t_pop_init() -> u64 {
+    if v3t_aix == 0 || v3t_six == 0 || v3t_jslab == 0 {
+        return 0;
+    }
+    v3t_populate(mpt_sl(v3t_aix, V3T_AIXB, 0, V3T_AIXB), V3T_AIXB, 0, wmul(v3t_acap, 8));
+    v3t_populate(mpt_sl(v3t_six, V3T_SIXB, 0, V3T_SIXB), V3T_SIXB, 0, wmul(v3t_scap, 8));
+    v3t_populate(v3t_hd(), V3T_HDB, 0, V3T_HDB);
+    v3t_populate(mpt_sl(v3t_jslab, V3T_JSLAB, 0, V3T_JSLAB), V3T_JSLAB, 0, V3T_JPOP);
+    return v3t_ahead();
+}
+
+// Slab bytes kept present ahead of each slab's allocation: slots (the
+// most entries a block makes), accounts, and the two version slabs (their
+// free lists keep them near their high-water mark).
+const V3T_SPOP = 67108864;
+const V3T_APOP = 16777216;
+const V3T_VPOP = 16777216;
+const V3T_JPOP = 16777216;          // the journal's first records (reused by every block)
+var v3t_pop_s: u64;                 // bytes of each slab populated
+var v3t_pop_a: u64;
+var v3t_pop_sv: u64;
+var v3t_pop_av: u64;
+
+// One slab: when less than half a window is present past its high-water
+// mark (hw entries of es bytes), a window more. The bytes populated now.
+@span(p, n) fn v3t_ahead1(p: u64, n: u64, hw: u64, es: u64, have: u64, win: u64) -> u64 {
+    let used = wmul(hw, es);
+    if have >= wadd(used, win / 2) {
+        return have;
+    }
+    let to = wadd(used, win);
+    if to > n {
+        to = n;
+    }
+    v3t_populate(p, n, have, to);
+    return to;
+}
+
+// Between blocks (and at v3t_init), in the owner: each slab's window ahead
+// of its allocation present, so the block path's fills fault no page.
+fn v3t_ahead() -> u64 {
+    if v3t_ready == 0 || v3t_sslab == 0 || v3t_aslab == 0 || v3t_svslab == 0 || v3t_avslab == 0 {
+        return 0;
+    }
+    v3t_pop_s = v3t_ahead1(mpt_sl(v3t_sslab, V3T_SSLAB, 0, V3T_SSLAB), V3T_SSLAB, v3t_shw, V3T_SE, v3t_pop_s, V3T_SPOP);
+    v3t_pop_a = v3t_ahead1(mpt_sl(v3t_aslab, V3T_ASLAB, 0, V3T_ASLAB), V3T_ASLAB, v3t_ahw, V3T_AE, v3t_pop_a, V3T_APOP);
+    v3t_pop_sv = v3t_ahead1(mpt_sl(v3t_svslab, V3T_SVSLAB, 0, V3T_SVSLAB), V3T_SVSLAB, v3t_svhw, V3T_SV, v3t_pop_sv, V3T_VPOP);
+    v3t_pop_av = v3t_ahead1(mpt_sl(v3t_avslab, V3T_AVSLAB, 0, V3T_AVSLAB), V3T_AVSLAB, v3t_avhw, V3T_AV, v3t_pop_av, V3T_VPOP);
     return 0;
 }
 

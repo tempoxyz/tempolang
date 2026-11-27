@@ -31,8 +31,9 @@ V2 datadir tool imports for disk3 too.
 ## 2. The record table (store/v3_rt.tl)
 
 - **Entries**, one per account (224 B) or slot (160 B), in MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE
-  slabs mapped before anything forks (MADV_HUGEPAGE asked for: a DRAM miss is 114 ns with THP against
-  140 ns on 4 KiB pages, docs/engine/microbench.md), found through open-addressed indexes of
+  slabs mapped before anything forks (MADV_HUGEPAGE asked for, but shared anonymous memory is shmem, which
+  the kernel backs with huge pages only under transparent_hugepage/shmem_enabled, "never" on the bench
+  box: docs/PERF.md's THP rows), found through open-addressed indexes of
   `tag << 40 | entry` cells keyed by a word-mix hash of the RAW key (addr20; addr20 + slot32): a hot
   read computes no keccak. Each entry caches keccak(addr) / keccak(slot) once computed (staging, W2).
 - Each entry holds the **committed** value (the finalized store's) or an **absent** mark (a negative cache:
@@ -58,8 +59,21 @@ V2 datadir tool imports for disk3 too.
 - **Eviction**: CLOCK over clean entries only (no version; an account no slot entry names), between
   blocks, down to TL_V3_RT_MIB (default 8192 MiB: 1/8 accounts, 7/8 slots). The budget is soft: the hard cap
   is 3/4 of the index cells (at least 2^20 of each kind).
-- Checked tl0: every region is a span global of constant size read through halting accessors; one
-  `@trusted` function (`v3t_shm`, the mapping).
+- **No first-touch faults on the block path** (`v3t_populate`, `v3t_ahead`). On 4 KiB shmem pages every
+  first touch of a page is a fault that zeroes it, and a fresh slot entry touches a random page of the
+  index (1 GiB of cells at the default budget) and the next page of its slab: W5's bench-box profile had
+  the expiring-nonce mark's misses dominated by those faults in `v3t_sfind`. `v3t_init` (the owner,
+  before anything forks, so the pages are in the owner's page tables) populates both indexes whole (the
+  cells the budget sized: `acap` and `scap` × 8 bytes), the header and the journal's first 16 MiB with
+  MADV_POPULATE_WRITE (Linux 5.14; on an older kernel one word per page is written with its own value),
+  and `v3t_ahead` keeps each slab a window ahead of its high-water mark present (64 MiB of slot entries,
+  16 MiB of accounts and of each version slab; topped up when less than half a window is left), at
+  `v3t_init` and between blocks (`d3_idle`). TL_V3_RT_POP=0 turns it off (A/B). Hand smoke
+  (tests/node/state_disk3/nonce_bench.sh, 100k-hash ring, 40 blocks of 2,000 marks, default budget, N=3
+  interleaved): the validator's minor faults during the marks 3,973 per block -> 2, execution 22.1-31.0
+  -> 16.1-16.2 µs per mark (the marks read seen[new] from the store here: no side table).
+- Checked tl0: every region is a span global of constant size read through halting accessors; two
+  `@trusted` functions (`v3t_shm`, the mapping; `v3t_madv_pop`, the populate).
 
 ## 3. The backend (node/state_disk3.tl)
 
