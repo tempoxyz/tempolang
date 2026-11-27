@@ -7,4 +7,4 @@ file=node/pc_fee.tl
 edit='s/    if np_is_tip20\(ut\) == 0 \|\| np_is_tip20\(vt\) == 0 \{[^\n]*\n        return np_rev\(FE_E_INVALID_TOKEN\);\n    \}\n//'
 build=validator
 expect=116
-at='np_t20_transfer\(ut'
+at='np_t20_xfer\(ut, bufaddr\(fe_fmb\), to20, au\)'

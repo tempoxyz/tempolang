@@ -168,7 +168,7 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
     let vb = fe_bw(16);
     w_to_be(vb, 0, a);
     let val20 = vb + 12;
-    let r = np_t20_transfer(tok, bufaddr(fe_fmb), 0, val20, amt, 0);
+    let r = np_t20_xfer(tok, bufaddr(fe_fmb), val20, amt);
     if r != NP_OK {
         return r;
     }
@@ -250,7 +250,7 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
     if np_is_tip20(ut) == 0 {
         return np_rev(FE_E_INVALID_TOKEN);
     }
-    r = np_t20_transfer(ut, bufaddr(fe_fmb), 0, to20, aout, 0);
+    r = np_t20_xfer(ut, bufaddr(fe_fmb), to20, aout);
     if r != NP_OK {
         return r;
     }
@@ -440,11 +440,11 @@ var fe_args: u64;
     if np_is_tip20(ut) == 0 || np_is_tip20(vt) == 0 {   // usd_ok proved both; Tip20Addr wants it here
         return np_rev(FE_E_INVALID_TOKEN);
     }
-    let r = np_t20_transfer(ut, bufaddr(fe_fmb), 0, to20, au, 0);
+    let r = np_t20_xfer(ut, bufaddr(fe_fmb), to20, au);
     if r != NP_OK {
         return r;
     }
-    r = np_t20_transfer(vt, bufaddr(fe_fmb), 0, to20, av, 0);
+    r = np_t20_xfer(vt, bufaddr(fe_fmb), to20, av);
     if r != NP_OK {
         return r;
     }
