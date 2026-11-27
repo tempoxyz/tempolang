@@ -218,11 +218,12 @@ var tlg_tip20_core_w: u64;
     return tlg_tip20_core_w;
 }
 
-fn tlg_tip20_core_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_tip20_core_ws();
+@pre(c < 1) @span(return, 32) fn tlg_tip20_core_const(c: u64) -> u64 {
+    let w = tlg_tip20_core_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_tip20_core_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_tip20_core_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_tip20_core_transfer(a);
     }
@@ -249,17 +250,35 @@ var tlg_tip20_core_nb: u64;
 var tlg_tip20_core_m: u64;
 var tlg_tip20_core_err: u64;
 
-// The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_tip20_core_nw() -> u64 {
-    if tlg_tip20_core_nb == 0 {
-        tlg_tip20_core_nb = nd_alloc(864);
-        hd_zero(tlg_tip20_core_nb, 864);
+// The precompile's account (node account np_lg_ta), set by np_init before any
+// call.
+var tlg_tip20_core_a0: [u8; 32];
+
+@span(return, 20) fn tlg_tip20_core_acct() -> u64 {
+    if np_lg_ta != 0 {
+        return np_lg_ta;
     }
-    return tlg_tip20_core_nb;
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_tip20_core_a0);
+}
+
+// The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
+@once @span(return, 864) fn tlg_tip20_core_nw() -> u64 {
+    if tlg_tip20_core_nb != 0 {
+        return tlg_tip20_core_nb;
+    }
+    tlg_tip20_core_nb = nd_alloc(864);
+    if tlg_tip20_core_nb != 0 {
+        hd_zero(tlg_tip20_core_nb, 864);
+        return tlg_tip20_core_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_tip20_core_nw();
     if s == tlg_tip20_core_S_balance {
         w_to_be(b, 0, k0);
@@ -284,17 +303,17 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_tip20_core_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_tip20_core_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    let sl = tlg_tip20_core_slot(s, k0, k1);
     if s == tlg_tip20_core_S_invalid_recipient {
         return lr_set(d, np_lg_ir(k0), 0, 0, 0);
     }
     if s == tlg_tip20_core_S_balance && tlg_tip20_core_m != 0 {
-        let sl = tlg_tip20_core_slot(s, k0, k1);
         lr_zero(d);
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_lg_bld(np_lg_ta, sl, sl + 32);
+        let r = np_lg_bld(tlg_tip20_core_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
             return 0;
@@ -302,12 +321,11 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
         return w_from_be(d, sl, 32, 32);
     }
     if s == tlg_tip20_core_S_total_supply && tlg_tip20_core_sd == 0 && tlg_tip20_core_m != 0 {
-        let sl = tlg_tip20_core_slot(s, k0, k1);
         lr_zero(d);
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_lg_bld(np_lg_ta, sl, sl + 32);
+        let r = np_lg_bld(tlg_tip20_core_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
             return 0;
@@ -315,19 +333,17 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
         return w_from_be(d, sl, 32, 32);
     }
     if s == tlg_tip20_core_S_supply_cap && tlg_tip20_core_m != 0 {
-        let sl = tlg_tip20_core_slot(s, k0, k1);
         lr_zero(d);
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_lg_capld(np_lg_ta, sl, sl + 32);
+        let r = np_lg_capld(tlg_tip20_core_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
             return 0;
         }
         return w_from_be(d, sl, 32, 32);
     }
-    let sl = tlg_tip20_core_slot(s, k0, k1);
     if s == tlg_tip20_core_S_total_supply && tlg_tip20_core_sd != 0 {
         hd_copy(sl + 32, tlg_tip20_core_nw() + 768, 32);
     } else if tlg_tip20_core_m != 0 {
@@ -335,70 +351,67 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_lg_ta, sl, sl + 32);
+        let r = np_sload(tlg_tip20_core_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
             return 0;
         }
     } else {
-        hd_sload(np_lg_ta, sl, sl + 32);
+        hd_sload(tlg_tip20_core_acct(), sl, sl + 32);
     }
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_tip20_core_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_tip20_core_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    let sl = tlg_tip20_core_slot(s, k0, k1);
     if s == tlg_tip20_core_S_total_supply {
         tlg_tip20_core_sd = 0;
     }
     if s == tlg_tip20_core_S_balance && tlg_tip20_core_m != 0 {
-        let sl = tlg_tip20_core_slot(s, k0, k1);
         w_to_be(sl, 32, v);
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_lg_bst(np_lg_ta, sl, sl + 32);
+        let r = np_lg_bst(tlg_tip20_core_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
         }
         return 0;
     }
     if s == tlg_tip20_core_S_total_supply && tlg_tip20_core_m != 0 {
-        let sl = tlg_tip20_core_slot(s, k0, k1);
         w_to_be(sl, 32, v);
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_lg_tsst(np_lg_ta, sl, sl + 32);
+        let r = np_lg_tsst(tlg_tip20_core_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
         }
         return 0;
     }
     if s == tlg_tip20_core_S_supply_cap && tlg_tip20_core_m != 0 {
-        let sl = tlg_tip20_core_slot(s, k0, k1);
         w_to_be(sl, 32, v);
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_lg_ta, sl, sl + 32);
+        let r = np_sstore(tlg_tip20_core_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
         }
         return 0;
     }
-    let sl = tlg_tip20_core_slot(s, k0, k1);
     w_to_be(sl, 32, v);
     if tlg_tip20_core_m != 0 {
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_lg_ta, sl, sl + 32);
+        let r = np_sstore(tlg_tip20_core_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
         }
         return 0;
     }
-    return hd_sstore(np_lg_ta, sl, sl + 32);
+    return hd_sstore(tlg_tip20_core_acct(), sl, sl + 32);
 }
 
 fn tlg_tip20_core_do_transfer(x0: u64, x1: u64, x2: u64) -> u64 {
@@ -424,7 +437,7 @@ fn tlg_tip20_core_do_transfer(x0: u64, x1: u64, x2: u64) -> u64 {
         w_to_be(np_o(), 4, t + 0);
         w_to_be(np_o(), 36, t + 32);
         hd_zero(np_o() + 68, 12);
-        hd_copy(np_o() + 80, np_lg_ta, 20);
+        hd_copy(np_o() + 80, tlg_tip20_core_acct(), 20);
         np_out_len = 100;
         return NP_REV;
     }
@@ -435,6 +448,7 @@ fn tlg_tip20_core_do_transfer(x0: u64, x1: u64, x2: u64) -> u64 {
 // P_nw() + 768: the op's reads of it until it writes the cell.
 var tlg_tip20_core_sd: u64;
 
+@span(sd, 32)
 fn tlg_tip20_core_do_mint(x0: u64, x1: u64, sd: u64) -> u64 {
     let a = tlg_tip20_core_nw() + 128;
     w_from_be(a, x0, 0, 20);
@@ -474,7 +488,7 @@ fn tlg_tip20_core_do_burn(x0: u64, x1: u64) -> u64 {
         w_to_be(np_o(), 4, t + 0);
         w_to_be(np_o(), 36, t + 32);
         hd_zero(np_o() + 68, 12);
-        hd_copy(np_o() + 80, np_lg_ta, 20);
+        hd_copy(np_o() + 80, tlg_tip20_core_acct(), 20);
         np_out_len = 100;
         return NP_REV;
     }
@@ -508,4 +522,3 @@ fn tlg_tip20_core_do_burn(x0: u64, x1: u64) -> u64 {
     return tlg_tip20_core_err;
 }
 // ---- end of node bindings ----
-@legacy;
