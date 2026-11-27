@@ -502,13 +502,21 @@ fn rg_return(line: u64, dv: u64) -> u64 {
     return 0;
 }
 
-// After function i's body: its return summary.
+// After function i's body: its return summary. A function that declares
+// @span(return, n) gives its callers the n bytes it declares, not the rest
+// of the region its returns point into (a slot of a shared buffer would
+// otherwise let a caller write into the next slot): a constant n caps the
+// summary, and a parameter's n leaves none (rg_rcall gives the span).
 fn rg_end(i: u64) -> u64 {
-    if sf_quiet == 0 && sf_infer == 0 && rg_rbad == 0 && rg_rmin != T0_U64_MAX && sf_cyc[i] == 0 {
+    if sf_quiet == 0 && sf_infer == 0 && rg_rbad == 0 && rg_rmin != T0_U64_MAX && sf_cyc[i] == 0 && rg_crk != 2 {
         if i >= SF_FN {
             fail_at(1, 0);
         }
-        rg_ret[i] = rg_rmin;
+        let m = rg_rmin;
+        if rg_crk == 1 && rg_crv < m {
+            m = rg_crv;
+        }
+        rg_ret[i] = m;
     }
     return 0;
 }
@@ -1205,11 +1213,14 @@ fn rg_rspan(j: u64) -> u64 {
 // After a call of function j (arguments at base, na of them), with rg_x*
 // its result's form: the callee's @span(return, n). A stable local length
 // makes the result a span of that length; otherwise the length's lower
-// bound is the bytes it has.
+// bound is the bytes it has. The declared span is all the caller gets,
+// even where the callee's returns point into a larger region.
 fn rg_rcall(j: u64, base: u64, na: u64) -> u64 {
     let k = rg_rspan(j);
-    if k == 1 && rg_sc <= SF_ADDR_TOP && !(rg_xk == RG_AVAIL && rg_xv >= rg_sc) {
+    if k != 0 {
         rg_none();
+    }
+    if k == 1 && rg_sc <= SF_ADDR_TOP {
         rg_xk = RG_AVAIL;
         rg_xv = rg_sc;
     }
@@ -1229,11 +1240,9 @@ fn rg_rcall(j: u64, base: u64, na: u64) -> u64 {
             fail_at(1, 0);
         }
         if rg_stable(s) {
-            rg_none();
             rg_xk = RG_SPAN;
             rg_xr = rg_senc(s, ks);
-        } else if lo > 0 && lo <= SF_ADDR_TOP / ks && !(rg_xk == RG_AVAIL && rg_xv >= lo * ks) {
-            rg_none();
+        } else if lo > 0 && lo <= SF_ADDR_TOP / ks {
             rg_xk = RG_AVAIL;
             rg_xv = lo * ks;
         }

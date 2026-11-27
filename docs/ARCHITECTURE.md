@@ -1438,7 +1438,11 @@ call graph. A `+` the interval prover cannot prove is proven inside a
 region (mapped memory lies below 2^47), and on a parameter becomes an
 overflow need its callers prove by the argument's interval, its region
 or their own parameter. Return values carry the least region of their
-`return`s. Forms live only on stable locals (a parameter never assigned,
+`return`s, except a function that declares `@span(return, n)`: its callers
+get the n bytes it declares and no more, even where its returns point into
+a larger region (a slot getter over a shared buffer, `bufaddr(g) + 32 * k`,
+once let a caller write the next slot whenever g had bytes past the last
+slot its `@pre` allows: tests/safety reject_span_ret_slot_*). Forms live only on stable locals (a parameter never assigned,
 a let declared once and never assigned); parameters get none in a
 function on a call cycle, used as a value (call2 targets), or
 `@trusted`. A requirement holds only where every call is checked: a

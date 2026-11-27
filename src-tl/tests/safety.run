@@ -403,6 +403,16 @@ check0 < tests/safety/ok_span_down.tl => tests/safety/ok_span_down.report
 !1 check0 < tests/safety/reject_span_subglob.tl => tests/safety/reject_span_subglob.report
 build0 < tests/safety/ok_span_ret.tl
 check0 < tests/safety/ok_span_ret.tl => tests/safety/ok_span_ret.report
+!1 build0 < tests/safety/reject_span_ret_slot_256.tl => tests/safety/reject_span_ret_slot_256.out
+!1 check0 < tests/safety/reject_span_ret_slot_256.tl => tests/safety/reject_span_ret_slot_256.report
+!1 build0 < tests/safety/reject_span_ret_slot_512.tl => tests/safety/reject_span_ret_slot_512.out
+!1 check0 < tests/safety/reject_span_ret_slot_512.tl => tests/safety/reject_span_ret_slot_512.report
+!1 build0 < tests/safety/reject_span_ret_slot_1024.tl => tests/safety/reject_span_ret_slot_1024.out
+!1 check0 < tests/safety/reject_span_ret_slot_1024.tl => tests/safety/reject_span_ret_slot_1024.report
+!1 build0 < tests/safety/reject_span_ret_slot_4096.tl => tests/safety/reject_span_ret_slot_4096.out
+!1 check0 < tests/safety/reject_span_ret_slot_4096.tl => tests/safety/reject_span_ret_slot_4096.report
+build0 < tests/safety/ok_span_ret_slot.tl
+check0 < tests/safety/ok_span_ret_slot.tl => tests/safety/ok_span_ret_slot.report
 !1 build0 < tests/safety/reject_sys_unknown.tl => tests/safety/reject_sys_unknown.out
 !1 check0 < tests/safety/reject_sys_unknown.tl => tests/safety/reject_sys_unknown.report
 !1 build0 < tests/safety/reject_sys_short.tl => tests/safety/reject_sys_short.out
