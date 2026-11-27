@@ -416,19 +416,6 @@ const KC_MAXN = 4294967296;
     return a;
 }
 
-// kc_arr over pointers: the array at offset word w of head base inside
-// [.., end), its length word's pointer with kc_len set, or 0.
-fn kc_arrp(base: u64, end: u64, w: u64, elw: u64) -> u64 {
-    if end < base || end - base > KC_MAXN || w < base {
-        return 0;
-    }
-    let a = kc_arr(base, end - base, 0, w - base, elw);
-    if a == KC_NOF {
-        return 0;
-    }
-    return base + a;
-}
-
 // The KeyRestrictions tuple at the offset in word w of the head at 4 of
 // [p, p + n): sets kc_ka_*; returns its offset, or 0 when malformed.
 @total @span(p, n) @pre(n <= KC_MAXN) fn kc_restrictions(p: u64, n: u64, w: u64) -> u64 {

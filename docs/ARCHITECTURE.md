@@ -2778,7 +2778,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc.tl` | `np_c32` | arena_alloc(32) maps 32 fresh bytes (it halts when full); four 8-byte stores at offsets 0..24 |
 | `src-tl/node/pc.tl` | `np_tw` | scratch word k of np_w, arena_alloc(32 * 64) at np_init |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
-| `src-tl/node/pc_ca.tl` | `ca_w` | word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_chan.tl` | `ch_bw` | word k of ch_b, its init: arena_alloc(1024); k <= 31; before the init ch_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
 | `src-tl/node/pc_fee.tl` | `fe_bw` | word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults |

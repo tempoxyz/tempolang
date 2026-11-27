@@ -48,8 +48,6 @@ var ca_a: u64;           // 0xaacc00..: bufaddr(ca_ab)
 var ca_ab: [u8; 32];
 var ca_b: u64;           // preimage buffer: bufaddr(ca_bb)
 var ca_bb: [u8; 1280];
-var ca_h: u64;           // 32-byte hash scratch
-var ca_x: u64;           // scratch words ca_x + 32k, k < 8
 var ca_ev: u64;          // event data: bufaddr(ca_evb)
 var ca_evb: [u8; 4096];
 var ca_code: u64;        // the one-byte account code [0xef]: bufaddr(ca_codeb)
@@ -65,6 +63,10 @@ var ca_dom_acct: [u8; 34] = "tempo:configurable-account:account";
 var ca_dom_cfg: [u8; 33] = "tempo:configurable-account:config";
 var ca_dom_upg: [u8; 34] = "tempo:configurable-account:upgrade";
 var ca_top8: [u64; 8];
+var ca_xb: [u8; 256];   // ca_w scratch words
+var ca_cob: [u8; 3072];  // updateConfig's current owners (CA_OWB)
+var ca_nob: [u8; 3072];  // the call's owner array (CA_OWB)
+var ca_cth: [u8; 128];   // updateConfig's current config head
 
 @total @once fn ca_init() -> u64 {
     if ca_inited == 1 {
@@ -75,8 +77,6 @@ var ca_top8: [u64; 8];
     hd_copy(bufaddr(ca_ab), np_c20(0xaacc0000), 32);
     ca_a = bufaddr(ca_ab);
     ca_b = bufaddr(ca_bb);
-    ca_h = nd_alloc(32);
-    ca_x = nd_alloc(32 * 8);
     ca_ev = bufaddr(ca_evb);
     ca_sarr = bufaddr(ca_sab);
     ca_sacct = bufaddr(ca_sactb);
@@ -91,8 +91,8 @@ var ca_top8: [u64; 8];
     return 0;
 }
 
-@trusted("word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 7) fn ca_w(k: u64) -> u64 {
-    return ca_x + 32 * k;
+@total @span(return, 32) @pre(k <= 7) fn ca_w(k: u64) -> u64 {
+    return bufaddr(ca_xb) + 32 * k;
 }
 
 // keccak_gas(len): 30 + 6 per word.
@@ -153,33 +153,54 @@ var ca_top8: [u64; 8];
 
 // ---- ABI ---------------------------------------------------------------------
 
-// (address,uint8)[] at offset word w of head base, inside [.., end): the
-// pointer to its length word with ca_n set, or 0 when malformed (out of
-// bounds, or an element whose address or uint8 word is not canonical).
-fn ca_arr(base: u64, end: u64, w: u64) -> u64 {
-    let a = kc_arrp(base, end, w, 2);
-    if a == 0 {
+// The call input is the span [p, p + n) of an @span(p, n) function (np_ca's
+// input, n <= KC_MAXN), read at offsets checked against n (pc_kc.tl's
+// calldata offsets); an owner array's first CA_MAX_OWNERS entries are
+// copied to a CA_OWB-byte buffer (ca_nob, or ca_cob for updateConfig's
+// current config), which ca_check, the preimages and the events read.
+const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
+
+// Element i (address word, uint8 word) of an owner array at q, the m bytes
+// of the input left there: 1 when it is inside and canonical (address and
+// uint8 words with zero high bytes), and then, for i < CA_MAX_OWNERS,
+// copied to entry i of dst.
+@total @span(q, m, dst, CA_OWB) fn ca_el(q: u64, m: u64, dst: u64, i: u64) -> u64 {
+    if m < 64 {
         return 0;
     }
-    let n = kc_len;
+    if hd_iszero(q, 12) == 0 || hd_iszero(q + 32, 31) == 0 {
+        return 0;
+    }
+    if i < CA_MAX_OWNERS {
+        hd_copy(ca_ent(dst, CA_MAX_OWNERS, i), q, 64);
+    }
+    return 1;
+}
+
+// (address,uint8)[] at the offset in word base + w (relative to head base)
+// of [p, p + n): the offset of its length word with ca_n set and its first
+// CA_MAX_OWNERS entries in dst, or KC_NOF when malformed (out of bounds, or
+// an element whose address or uint8 word is not canonical).
+@total @span(p, n, dst, CA_OWB) @pre(n <= KC_MAXN) fn ca_arr(p: u64, n: u64, base: u64, w: u64, dst: u64) -> u64 {
+    let a = kc_arr(p, n, base, w, 2);
+    if a == KC_NOF {
+        return KC_NOF;
+    }
+    let c = kc_len;
     let i = 0;
-    while i < n fuel 1048576 {
-        let e = a + 32 + 64 * i;
-        if hd_iszero(e, 12) == 0 || hd_iszero(e + 32, 31) == 0 {
-            return 0;
+    while i < c fuel KC_FUEL {
+        let e = wadd(wadd(a, 32), wmul(64, i));
+        if e > n || ca_el(p + e, n - e, dst, i) == 0 {
+            return KC_NOF;
         }
         i = i + 1;
     }
-    ca_n = n;
+    ca_n = c;
     return a;
 }
 
-@total fn ca_owner(arr: u64, i: u64) -> u64 {
-    return wadd(wadd(wadd(arr, 32), wmul(64, i)), 12);
-}
-
 // Element i (address word, uint8 word) of the n owner pairs at el (an
-// owner array's arr + 32, past its length word), and its weight.
+// owner array past its length word), and its weight.
 @total @span(el, n * 64, return, 64) @pre(i < n && n <= CA_MAX_OWNERS) fn ca_ent(el: u64, n: u64, i: u64) -> u64 {
     return el + 64 * i;
 }
@@ -188,11 +209,17 @@ fn ca_arr(base: u64, end: u64, w: u64) -> u64 {
     return load8(ca_ent(el, n, i) + 63);
 }
 
-// ConfigurableAccountConfig::validate_inner over n owners at arr: 0, or the
-// precompile error selector its ConfigurableAccountConfigError maps to
-// (error.rs). acct20 = 0 for validate(), else validate_for_account (the
-// self-ownership check applies to version 0 only).
-fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 {
+// Owner address i of the CA_MAX_OWNERS-entry buffer el (20 bytes).
+@total @span(el, CA_OWB, return, 20) @pre(i < CA_MAX_OWNERS) fn ca_owner(el: u64, i: u64) -> u64 {
+    return ca_ent(el, CA_MAX_OWNERS, i) + 12;
+}
+
+// ConfigurableAccountConfig::validate_inner over the n owners in the buffer
+// el (ca_arr's dst): 0, or the precompile error selector its
+// ConfigurableAccountConfigError maps to (error.rs). acct20 = 0 for
+// validate(), else validate_for_account (the self-ownership check applies
+// to version 0 only).
+@total @span(el, CA_OWB) fn ca_check(el: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 {
     if n == 0 {
         return CA_E_OWNER;                   // EmptyOwners
     }
@@ -204,7 +231,7 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
     }
     let i = 0;
     while i < n fuel 64 {
-        let o = ca_owner(arr, i);
+        let o = ca_owner(el, i);
         if hd_iszero(o, 20) {
             return CA_E_OWNER;               // ZeroOwner
         }
@@ -215,7 +242,7 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
     }
     i = 0;
     while i < n fuel 64 {
-        if ca_weight(arr + 32, n, i) == 0 {
+        if ca_weight(el, CA_MAX_OWNERS, i) == 0 {
             return CA_E_WEIGHT;              // ZeroWeight
         }
         i = i + 1;
@@ -223,7 +250,7 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
     let sorted = 1;
     i = 1;
     while i < n fuel 64 {
-        if mem_cmp(ca_owner(arr, i - 1), ca_owner(arr, i), 20) != 0 {
+        if mem_cmp(ca_owner(el, i - 1), ca_owner(el, i), 20) != 0 {
             sorted = 0;
         }
         i = i + 1;
@@ -233,7 +260,7 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
         while i < n fuel 64 {
             let j = 0;
             while j < i fuel 64 {
-                if hd_eq(ca_owner(arr, j), ca_owner(arr, i), 20) {
+                if hd_eq(ca_owner(el, j), ca_owner(el, i), 20) {
                     return CA_E_DUPLICATE;
                 }
                 j = j + 1;
@@ -250,7 +277,7 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
     }
     i = 0;
     while i < n fuel 64 {
-        let w = ca_weight(arr + 32, n, i);
+        let w = ca_weight(el, CA_MAX_OWNERS, i);
         total = wadd(total, w);
         if w > ca_top8[0] {
             ca_top8[0] = w;
@@ -409,35 +436,52 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
 
 // ---- calls ---------------------------------------------------------------------
 
-fn ca_derive(inp: u64, n: u64) -> u64 {
-    let end = inp + n;
-    if np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 1), 31) == 0 {
+// The 128-byte head of updateConfig's current config tuple (salt, version,
+// threshold, owners offset) at q, the m bytes of the input left there, into
+// ca_cth: 1 when inside, and its version and threshold words canonical.
+@total @span(q, m) fn ca_cur_head(q: u64, m: u64) -> u64 {
+    if m < 128 {
+        return 0;
+    }
+    if hd_iszero(q + 32, 24) == 0 || hd_iszero(q + 64, 31) == 0 {
+        return 0;
+    }
+    hd_copy(bufaddr(ca_cth), q, 128);
+    return 1;
+}
+
+@total @span(inp, n) fn ca_derive(inp: u64, n: u64) -> u64 {
+    if n > KC_MAXN || np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 1), 31) == 0 {
         return np_rev_empty();
     }
-    let arr = ca_arr(inp + 4, end, np_arg(inp, 2));
-    if arr == 0 {
+    let el = bufaddr(ca_nob);
+    if ca_arr(inp, n, 4, 64, el) == KC_NOF {
         return np_rev_empty();
     }
     let cnt = ca_n;
     let thr = load8(np_arg(inp, 1) + 31);
     let salt = np_arg(inp, 0);
-    let e = ca_check(arr, cnt, thr, 0, 0);
+    let e = ca_check(el, cnt, thr, 0, 0);
     if e != 0 {
         return np_rev(e);
     }
-    let len = ca_acct_pre(salt, thr, arr + 32, cnt);
+    if cnt > CA_MAX_OWNERS {
+        return np_uns(161);                     // unreachable: ca_check allows 48
+    }
+    let len = ca_acct_pre(salt, thr, el, cnt);
     let r = np_use(ca_kgas(len));
     if r != NP_OK {
         return r;
     }
-    keccak256(ca_b, len, ca_h);
-    let acct = ca_h + 12;
+    let h = ca_w(7);
+    keccak256(bufaddr(ca_bb), len, h);
+    let acct = h + 12;
     if hd_iszero(acct, 20) {
         return np_rev(CA_E_INVALID_ACCOUNT);    // DerivedAccountZero
     }
     let i = 0;
     while i < cnt fuel 64 {
-        if hd_eq(ca_owner(arr, i), acct, 20) {
+        if hd_eq(ca_owner(el, i), acct, 20) {
             return np_rev(CA_E_OWNER);           // AccountIsOwner
         }
         i = i + 1;
@@ -461,28 +505,29 @@ fn ca_derive(inp: u64, n: u64) -> u64 {
     return np_ret32(tp_cc_ptr(ca_slot));
 }
 
-fn ca_update(caller20: u64, inp: u64, n: u64) -> u64 {
-    let end = inp + n;
-    let base = inp + 4;
-    if np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 1), 31) == 0 {
+@total @span(caller20, 20, inp, n) fn ca_update(caller20: u64, inp: u64, n: u64) -> u64 {
+    if n > KC_MAXN || np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 1), 31) == 0 {
         return np_rev_empty();
     }
     // current: (bytes32 salt, uint64 version, uint8 threshold, owners[]) at an offset
     let off = kc_u64w(np_arg(inp, 0));
-    if off > end - base || end - base - off < 128 {
+    if n < 4 || off > n - 4 {
+        return np_rev_empty();                  // (n < 4: redundant after np_need)
+    }
+    let t = 4 + off;
+    if t > n {
+        return np_rev_empty();                  // redundant: off <= n - 4
+    }
+    if ca_cur_head(inp + t, n - t) == 0 {
         return np_rev_empty();
     }
-    let t = base + off;
-    if hd_iszero(t + 32, 24) == 0 || hd_iszero(t + 64, 31) == 0 {
-        return np_rev_empty();
-    }
-    let carr = ca_arr(t, end, t + 96);
-    if carr == 0 {
+    let cel = bufaddr(ca_cob);
+    if ca_arr(inp, n, t, 96, cel) == KC_NOF {
         return np_rev_empty();
     }
     let ccnt = ca_n;
-    let narr = ca_arr(base, end, np_arg(inp, 2));
-    if narr == 0 {
+    let nel = bufaddr(ca_nob);
+    if ca_arr(inp, n, 4, 64, nel) == KC_NOF {
         return np_rev_empty();
     }
     let ncnt = ca_n;
@@ -506,14 +551,15 @@ fn ca_update(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     let si = ca_slot;
-    let salt = t;
-    let version = np_be(t + 56, 8);
-    let cthr = load8(t + 95);
+    let ch = bufaddr(ca_cth);
+    let salt = ch;
+    let version = np_be(ch + 56, 8);
+    let cthr = load8(ch + 95);
     if ccnt > CA_MAX_OWNERS {
         return np_rev(CA_E_INVALID_CONFIG);      // commitment_preimage: TooManyOwners
     }
     let h = ca_w(7);
-    r = ca_commit_hash(salt, version, cthr, carr + 32, ccnt, h);
+    r = ca_commit_hash(salt, version, cthr, cel, ccnt, h);
     if r != NP_OK {
         return r;
     }
@@ -524,11 +570,14 @@ fn ca_update(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(CA_E_INVALID_CONFIG);
     }
     let nthr = load8(np_arg(inp, 1) + 31);
-    let e = ca_check(narr, ncnt, nthr, version + 1, caller20);
+    let e = ca_check(nel, ncnt, nthr, version + 1, caller20);
     if e != 0 {
         return np_rev(e);
     }
-    r = ca_commit_hash(salt, version + 1, nthr, narr + 32, ncnt, h);
+    if ncnt > CA_MAX_OWNERS {
+        return np_uns(161);                     // unreachable: ca_check allows 48
+    }
+    r = ca_commit_hash(salt, version + 1, nthr, nel, ncnt, h);
     if r != NP_OK {
         return r;
     }
@@ -541,28 +590,27 @@ fn ca_update(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     // ConfigurableAccountConfigUpdated(account indexed, salt, version, threshold, owners)
     let tp = bufaddr(ca_tpb);
-    hd_copy(tp, ca_t_upd, 32);
+    hd_copy(tp, bufaddr(ca_tub), 32);
     hd_zero(tp + 32, 12);
     hd_copy(tp + 44, caller20, 20);
-    let dd = ca_ev;
+    let dd = bufaddr(ca_evb);
     hd_copy(dd, salt, 32);
     np_u64_32(dd + 32, version + 1);
     np_u64_32(dd + 64, nthr);
     np_u64_32(dd + 96, 128);
-    let dl = 128 + ca_put_owners(dd + 128, dd + 160, narr + 32, ncnt);
-    r = np_emit(ca_a, 2, tp, dd, dl);
+    ca_put_owners(dd + 128, dd + 160, nel, ncnt);
+    let dl = 128 + 32 + 64 * ncnt;           // ca_put_owners' length
+    r = np_emit(bufaddr(ca_ab), 2, tp, dd, dl);
     np_out_len = 0;
     return r;
 }
 
-fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
-    let end = inp + n;
-    let base = inp + 4;
-    if np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 31) == 0 {
+@total @span(caller20, 20, inp, n) fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
+    if n > KC_MAXN || np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 31) == 0 {
         return np_rev_empty();
     }
-    let arr = ca_arr(base, end, np_arg(inp, 1));
-    if arr == 0 {
+    let el = bufaddr(ca_nob);
+    if ca_arr(inp, n, 4, 32, el) == KC_NOF {
         return np_rev_empty();
     }
     let cnt = ca_n;
@@ -583,11 +631,11 @@ fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let el = load8(v + 31);
-    if el == CA_ELIG_AUTHLIST {
+    let eg = load8(v + 31);
+    if eg == CA_ELIG_AUTHLIST {
         return np_rev(CA_E_DIRECT);
     }
-    if el == CA_ELIG_NOT_ROOT {
+    if eg == CA_ELIG_NOT_ROOT {
         return np_rev(CA_E_PRIMITIVE_ROOT);
     }
     r = ca_acct(caller20);
@@ -595,6 +643,9 @@ fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     let si = ca_slot;
+    if si >= SX_MAXA {
+        return np_uns(161);                     // unreachable: account slots are below SX_MAXA
+    }
     // !is_empty_code_hash && !valid_account_code: code the witness left
     // out is judged by its code hash (kc_code_ok)
     let cc = tp_cc_ptr(si);
@@ -606,23 +657,27 @@ fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(CA_E_ALREADY);
     }
     // salt = keccak256(UPGRADE_DOMAIN || sender), metered
+    let b = bufaddr(ca_bb);
     let i = 0;
     while i < 34 fuel 34 {
-        store8(ca_b + i, ca_dom_upg[i]);
+        store8(b + i, ca_dom_upg[i]);
         i = i + 1;
     }
-    hd_copy(ca_b + 34, caller20, 20);
+    hd_copy(b + 34, caller20, 20);
     r = np_use(ca_kgas(54));
     if r != NP_OK {
         return r;
     }
     let salt = ca_w(5);
-    keccak256(ca_b, 54, salt);
-    if ca_check(arr, cnt, thr, 1, caller20) != 0 {
+    keccak256(b, 54, salt);
+    if ca_check(el, cnt, thr, 1, caller20) != 0 {
         return np_rev(CA_E_INVALID_CONFIG);
     }
+    if cnt > CA_MAX_OWNERS {
+        return np_uns(161);                     // unreachable: ca_check allows 48
+    }
     let h = ca_w(7);
-    r = ca_commit_hash(salt, 1, thr, arr + 32, cnt, h);
+    r = ca_commit_hash(salt, 1, thr, el, cnt, h);
     if r != NP_OK {
         return r;
     }
@@ -635,23 +690,24 @@ fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     // AccountUpgraded(account indexed, commitment indexed, salt, threshold, owners)
     let tp = bufaddr(ca_tpb);
-    hd_copy(tp, ca_t_upg, 32);
+    hd_copy(tp, bufaddr(ca_tgb), 32);
     hd_zero(tp + 32, 12);
     hd_copy(tp + 44, caller20, 20);
     hd_copy(tp + 64, h, 32);
-    let dd = ca_ev;
+    let dd = bufaddr(ca_evb);
     hd_copy(dd, salt, 32);
     np_u64_32(dd + 32, thr);
     np_u64_32(dd + 64, 96);
-    let dl = 96 + ca_put_owners(dd + 96, dd + 128, arr + 32, cnt);
-    r = np_emit(ca_a, 3, tp, dd, dl);
+    ca_put_owners(dd + 96, dd + 128, el, cnt);
+    let dl = 96 + 32 + 64 * cnt;             // ca_put_owners' length
+    r = np_emit(bufaddr(ca_ab), 3, tp, dd, dl);
     if r != NP_OK {
         return r;
     }
     return np_ret32(h);
 }
 
-fn np_ca(caller20: u64, inp: u64, n: u64) -> u64 {
+@total @span(caller20, 20, inp, n) fn np_ca(caller20: u64, inp: u64, n: u64) -> u64 {
     ca_init();
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
@@ -995,7 +1051,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 // 0xffffffff) or onERC721Received(address,address,uint256,bytes) (its own
 // selector); empty input returns nothing; anything else, or input the
 // lenient decoder rejects, reverts with no data.
-fn ca_shim(account20: u64, inp: u64, n: u64) -> u64 {
+@total @span(account20, 20, inp, n) fn ca_shim(account20: u64, inp: u64, n: u64) -> u64 {
     ca_init();
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
