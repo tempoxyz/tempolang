@@ -136,6 +136,17 @@ var v2r_sl: u64;
 var v2r_srf: u64;
 var v2r_so: u64;
 var v2r_sh: u64;
+// A process forked from the one that runs the workers (a sealer,
+// node/sealer2.tl) that runs workers of its own (v2r_own): their regions
+// are its own too, mapped after its fork, so its rounds and the parent's
+// never write the same job, leaf or result page.
+var v2r_alt: u64;
+var v2r_xready: u64;
+var v2r_xj: u64;
+var v2r_xl: u64;
+var v2r_xrf: u64;
+var v2r_xo: u64;
+var v2r_xh: u64;
 @range(4456449) var v2r_nj: u64;
 @range(4456449) var v2r_nl: u64;
 @range(16777217) var v2r_nr: u64;
@@ -165,6 +176,7 @@ var v2r_envb: [u8; 131072];
 var v2r_key: [u8; 16] = "TL_V2_ROOTW=";
 var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
 var v2r_key3: [u8; 16] = "TL_V2_RECHECK=";
+var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
 
 @total fn v2r_halt(code: u64) -> u64 {
     exit(code);
@@ -290,7 +302,7 @@ var v2r_key3: [u8; 16] = "TL_V2_RECHECK=";
     return k;
 }
 
-// Key sel (0 TL_V2_ROOTW=, 1 TL_V2_AHEAD=, 2 TL_V2_RECHECK=) from the
+// Key sel (0 TL_V2_ROOTW=, 1 TL_V2_AHEAD=, 2 TL_V2_RECHECK=, 3 TL_V2_SEAL2=) from the
 // environment, in [lo, hi], else def.
 fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     let n = v2r_env_read();
@@ -314,6 +326,8 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
                     kc = v2r_key2[k];
                 } else if sel == 2 {
                     kc = v2r_key3[k];
+                } else if sel == 3 {
+                    kc = v2r_key4[k];
                 }
                 if q >= n || q >= V2R_ENVB || v2r_envb[q] != kc {
                     ok = 0;
@@ -1561,11 +1575,7 @@ fn v2r_serve(w: u64) -> u64 {
             v2r_ah_mark(w, j0, j1);
             v2r_ahm = 0;
             v2_bad = 0;
-            v2r_j = v2r_sj;
-            v2r_l = v2r_sl;
-            v2r_rf = v2r_srf;
-            v2r_o = v2r_so;
-            v2r_h = v2r_sh;
+            v2r_use_shared();
         } else {
             let h = v2r_hp();
             v2_np = pf_r64(h, V2R_HB, 8);
@@ -1600,6 +1610,62 @@ fn v2r_serve(w: u64) -> u64 {
     return 0;
 }
 
+@once fn v2r_xmap() -> u64 {
+    if v2r_xready == 1 {
+        return 0;
+    }
+    v2r_xj = v2r_shm(V2R_JB);
+    v2r_xl = v2r_shm(V2R_LB);
+    v2r_xrf = v2r_shm(V2R_RB);
+    v2r_xo = v2r_shm(V2R_OB);
+    v2r_xh = v2r_shm(V2R_HB);
+    v2r_xready = 1;
+    return 0;
+}
+
+// The job region this process's workers share with it.
+fn v2r_jshared() -> u64 {
+    if v2r_alt == 1 {
+        return v2r_xj;
+    }
+    return v2r_sj;
+}
+
+// A round's (or a worker's) regions: the ones this process's workers share.
+fn v2r_use_shared() -> u64 {
+    if v2r_alt == 1 {
+        v2r_j = v2r_xj;
+        v2r_l = v2r_xl;
+        v2r_rf = v2r_xrf;
+        v2r_o = v2r_xo;
+        v2r_h = v2r_xh;
+        return 0;
+    }
+    v2r_j = v2r_sj;
+    v2r_l = v2r_sl;
+    v2r_rf = v2r_srf;
+    v2r_o = v2r_so;
+    v2r_h = v2r_sh;
+    return 0;
+}
+
+// In a process forked from the one that runs the workers: those forgotten
+// (its copies of their channels closed), and workers of its own started
+// at its next round over regions of its own.
+fn v2r_own() -> u64 {
+    if v2r_live > 1 && v2r_getpid() != v2r_owner {
+        let w = 1;
+        while w < v2r_live && w < V2R_WMAX fuel V2R_WMAX {
+            v2r_close(v2r_ch[2 * w]);
+            v2r_pid[w] = 0;
+            w = w + 1;
+        }
+    }
+    v2r_live = 0;
+    v2r_alt = 1;
+    return 0;
+}
+
 // The shared regions, and workers 1..R - 1 forked over them: 0, or 1 when
 // a socketpair or fork failed (the ones started stop; the rounds run here).
 fn v2r_start() -> u64 {
@@ -1607,7 +1673,11 @@ fn v2r_start() -> u64 {
     if v2r_live > 1 {
         return 0;
     }
-    v2r_smap();
+    if v2r_alt == 1 {
+        v2r_xmap();
+    } else {
+        v2r_smap();
+    }
     if v2r_ahen == 2 {
         v2r_ah_map();
     }
@@ -1624,11 +1694,7 @@ fn v2r_start() -> u64 {
         let pid = v2r_fork();
         if pid == 0 && v2r_ms[0] == 0 {
             v2r_pdeath(me);
-            v2r_j = v2r_sj;
-            v2r_l = v2r_sl;
-            v2r_rf = v2r_srf;
-            v2r_o = v2r_so;
-            v2r_h = v2r_sh;
+            v2r_use_shared();
             v2r_close(v2r_ch[2 * w]);
             v2r_serve(w);
         }
@@ -1751,7 +1817,7 @@ fn v2r_round() -> u64 {
     pf_w64(h, V2R_HB, 48, v2r_cap);
     v2r_rounds = wadd(v2r_rounds, 1);
     v2r_jobs = wadd(v2r_jobs, v2r_nj);
-    if v2r_live <= 1 || v2r_nj < 2 || v2r_j != v2r_sj {
+    if v2r_live <= 1 || v2r_nj < 2 || v2r_j != v2r_jshared() {
         v2r_part(V2R_WMAX);
         return 0;
     }
@@ -1796,12 +1862,7 @@ fn v2r_begin() -> u64 {
     if v2r_live <= 1 && v2r_start() != 0 {
         return 0;
     }
-    v2r_j = v2r_sj;
-    v2r_l = v2r_sl;
-    v2r_rf = v2r_srf;
-    v2r_o = v2r_so;
-    v2r_h = v2r_sh;
-    return 0;
+    return v2r_use_shared();
 }
 
 fn v2r_end() -> u64 {

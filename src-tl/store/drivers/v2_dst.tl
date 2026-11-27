@@ -65,6 +65,11 @@
 //     accounts' rooted fields cleared, and imported (v2_keep_import), as
 //     the node takes a root a sealer process made; canary 40 (the import
 //     drops the accounts' fields) must be caught.
+//   v2_dst w SEED BLOCKS [BUCKET [PRE]]  U with every block kept before its
+//     root and given it after (v2_keep_defer, v2_keep_attach).
+//   v2_dst p SEED BLOCKS [BUCKET [PRE]]  the pipelined node's store
+//     (vd_pipe_run below); P: the same with V's power loss. Canaries 60
+//     and 61 must be caught in p. Argument 17: 1 prints each step (vd_ev).
 //   v2_dst K SEED BLOCKS BUCKET PRE PATH  (the build over real files,
 //     store/v2_file.tl and v2_wal_file.tl): the datadir at PATH opened
 //     (recovery) or made; the store's block B checked against the model
@@ -209,6 +214,15 @@ fn vd_below(n: u64) -> u64 {
     return vd_r() % n;
 }
 
+var vd_dbg: u64;
+fn vd_ev(c: u64, b: u64) -> u64 {
+    if vd_dbg == 1 {
+        put(c);
+        put_num(b);
+        put(' ');
+    }
+    return 0;
+}
 fn vd_ok(c: u64, tag: u64) -> u64 {
     if c == 0 {
         vd_fail = vd_fail + 1;
@@ -1582,7 +1596,7 @@ fn vd_mstats() -> u64 {
     vd_mword(7);
     put_num(vd_pchk);
     vd_mword(8);
-    put_num(v2k_stat(1));
+    put_num(wadd(v2k_stat(1), v2k_stat(9)));
     put(10);
     flush();
     return 0;
@@ -1713,6 +1727,9 @@ fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
         }
         vd_ktop();
         vd_block();
+        // a layer kept before its root gets it now, with the next batch
+        // staged (mode w)
+        v2k_xattach();
         if v2k_xk == 1 {
             // the batch restaged from the pending layer it is published as,
             // as a sealer process stages it (store/v2_wal.tl v2_stage_pending)
@@ -1752,6 +1769,7 @@ fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
             }
             let rc = 0;
             let fall = 0;
+            v2k_xattach();
             if vd_below(5) == 0 {
                 fall = 1;
                 v2_unfin_drop();
@@ -1815,6 +1833,313 @@ fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
     put_num(vd_kpop);
     put(' ');
     put_num(vd_krefused);
+    put(10);
+    return 0;
+}
+
+// --- mode p: the pipelined node's store (node/state_disk2_pipe.tl) ----------------
+// Each block kept before its root (store/v2_wal.tl v2_keep_defer) as the
+// waiting layer, the next block staged and executed over it, and the root
+// attached after (v2_keep_attach) from an export made as the sealer makes
+// it (v2_root_waiting: the layer hidden, its batch staged from it, rooted
+// over the kept chain below it), either right after the keep (before the
+// finalizations and merges that follow it) or before the next block; that
+// root against mpt_mem's of the model. Some exports are refused (another
+// block's: nothing changes) and the root made again into the other half.
+// Reads go through the waiting layer (nonce, balance, slots), and after the
+// attach the layer's storage roots are the model's. The bottom kept layer
+// is finalized under a waiting one, or every layer dropped and the bottom
+// block finalized from staging; pops take the waiting layer too; reopens
+// drop it. Some blocks are rooted and kept as before, some aborted.
+// Canary 60 (v2k_canary 2: the waiting layer rooted with it in view) must
+// be caught. The attach never writes the account entries a forked reader
+// may be reading: the rooted ones go to a new place in the arena and the
+// layer names it with one store (canary 61: in place, must be caught).
+var vd_pw: u64;                 // 1: the top kept layer waits for its root
+var vd_px: u64;                 // its export: 0 none, else 1 + the half
+var vd_pdef: u64;
+var vd_patt: u64;
+var vd_pref: u64;
+var vd_pearly: u64;
+var vd_pwrd: u64;
+
+// The waiting layer's root made as a sealer makes it, into a half: 1 + h.
+fn vd_pexport(b: u64, h: u64) -> u64 {
+    vd_ev('X', b);
+    let r = vd_tmp + 6040;
+    let rc = v2_root_waiting(b, h, r);
+    vd_ok(rc == 0, 130);
+    vd_ok(vd_eq(r, vd_tmp + 6000, 32), 131);
+    vd_roots = vd_roots + 1;
+    return h + 1;
+}
+
+// The waiting layer's account entries (the top kept layer's) copied to
+// vd_tmp + 6400 (VD_NA entries at most): the arena offset they were read at.
+fn vd_psnap() -> u64 {
+    let l = v2l_fcount() + v2_unfin() - 1;
+    let na = v2l_na(l);
+    vd_ok(na <= VD_NA + 8, 143);
+    let i = 0;
+    while i < na && i < VD_NA + 8 fuel 64 {
+        vd_cp(vd_tmp + 6400 + V2L_AE * i, v2l_ae(l, i), V2L_AE);
+        i = i + 1;
+    }
+    return pf_r64(v2l_tp(l), V2L_TE, 32);
+}
+
+// After an attach: the entries a reader could have been reading (at the
+// offset vd_psnap saw) are as they were (the rooted ones went elsewhere),
+// and the layer names the new place.
+fn vd_pflip(l: u64, off: u64, na: u64) -> u64 {
+    vd_ok(pf_r64(v2l_tp(l), V2L_TE, 32) != off, 144);
+    let i = 0;
+    while i < na && i < VD_NA + 8 fuel 64 {
+        vd_ok(vd_eq(vd_tmp + 6400 + V2L_AE * i, v2l_at(off + V2L_AE * i, V2L_AE), V2L_AE), 145);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The waiting layer (block b's) given its root; staged 1 when the next
+// block's batch is staged (the root cannot be made again then: the node
+// makes it with nothing staged).
+fn vd_pattach(b: u64, staged: u64) -> u64 {
+    vd_ok(vd_px != 0, 132);
+    let h = vd_px - 1;
+    if staged == 0 && vd_below(4) == 0 {
+        // a refused export (not this block's): nothing changes, and the
+        // root is made again into the other half
+        let p = v2_seg_buf(h);
+        store64(p + 64, wadd(b, 1000000));
+        vd_ok(v2_keep_attach(b, h) == 9, 133);
+        vd_ok(v2_keep_waiting() == 1, 134);
+        vd_pref = vd_pref + 1;
+        vd_ev('R', b);
+        h = 1 - h;
+        vd_pexport(b, h);
+    }
+    vd_ev('A', b);
+    let l = v2l_fcount() + v2_unfin() - 1;
+    let na = v2l_na(l);
+    let off = vd_psnap();
+    vd_ok(v2_keep_attach(b, h) == 0, 135);
+    vd_pflip(l, off, na);
+    vd_ok(v2_keep_waiting() == 0, 136);
+    let got = vd_tmp + 6080;
+    v2_unfin_root(got);
+    vd_ok(vd_eq(got, vd_tmp + 6000, 32), 137);
+    vd_pw = 0;
+    vd_px = 0;
+    vd_patt = vd_patt + 1;
+    return 0;
+}
+
+// Every account of the model's top state read from the store: its storage
+// root too (the attached layer's rooted fields).
+fn vd_psroots() -> u64 {
+    vd_ktop();
+    let dst = vd_tmp + 6200;
+    let a = 0;
+    while a < VD_NA fuel VD_NA {
+        let m = vd_acc(a);
+        if load64(m) == 1 {
+            vd_ok(v2_account(vd_addr + 32 * a, dst) == 1, 138);
+            vd_ok(vd_eq(dst + 72, m + 112, 32), 139);
+        }
+        a = a + 1;
+    }
+    return 0;
+}
+
+fn vd_pipe_run(seed: u64, blocks: u64, crash: u64) -> u64 {
+    vd_kst = arena_alloc((VD_KMAX + 1) * VD_KS);
+    vd_kput(VD_KMAX);
+    vd_kn = 0;
+    vd_pw = 0;
+    vd_px = 0;
+    let root = vd_tmp + 2048;
+    let want = vd_tmp + 2080;
+    let b = 1;
+    while b <= blocks fuel 100000 {
+        // pop the top kept layers now and then (the waiting one too)
+        if vd_kn > 0 && vd_below(7) == 0 {
+            let k = 1 + vd_below(vd_kn);
+            let j = 0;
+            while j < k fuel VD_KMAX {
+                vd_ok(v2_unfin_pop() == 0, 66);
+                vd_kn = vd_kn - 1;
+                vd_kpop = vd_kpop + 1;
+                j = j + 1;
+            }
+            vd_ok(v2_unfin() == vd_kn, 67);
+            vd_ev('O', k);
+            vd_pw = 0;
+            vd_px = 0;
+            vd_ok(v2_keep_waiting() == 0, 140);
+        }
+        if vd_pw == 1 {
+            // reads through the waiting layer
+            if vd_below(3) == 0 {
+                vd_ktop();
+                vd_check_reads_top();
+                vd_pwrd = vd_pwrd + 1;
+            }
+            // the sealer's root, if it was not made right after the keep
+            if vd_px == 0 {
+                vd_px = vd_pexport(vd_kblk[vd_kn - 1], vd_below(2));
+            }
+            // attached before the next block is staged, or after
+            if vd_below(3) == 0 {
+                vd_pattach(vd_kblk[vd_kn - 1], 0);
+                vd_psroots();
+            }
+        }
+        vd_ktop();
+        vd_block();
+        vd_ev('B', b);
+        if vd_pw == 1 {
+            vd_pattach(vd_kblk[vd_kn - 1], 1);
+        }
+        let r = vd_below(8);
+        if r == 0 {
+            v2_abort();
+            vd_ev('a', b);
+        } else if r == 1 || vd_kn >= VD_KMAX {
+            // rooted here and kept, as without the pipeline
+            let prc = v2_root_pending(root);
+            vd_ref_root(want);
+            vd_ok(prc == 0, 68);
+            vd_ok(vd_eq(root, want, 32), 69);
+            vd_roots = vd_roots + 1;
+            vd_ev('N', b);
+            if vd_kn < VD_KMAX && v2_keep_root(b) == 0 {
+                vd_kput(vd_kn);
+                vd_kblk[vd_kn] = b;
+                vd_kn = vd_kn + 1;
+                vd_kkept = vd_kkept + 1;
+            } else {
+                v2_abort();
+                vd_krefused = vd_krefused + 1;
+            }
+        } else {
+            // kept before its root
+            vd_ref_root(vd_tmp + 6000);
+            if vd_kn < VD_KMAX && v2_keep_defer(b) == 0 {
+                vd_kput(vd_kn);
+                vd_kblk[vd_kn] = b;
+                vd_kn = vd_kn + 1;
+                vd_kkept = vd_kkept + 1;
+                vd_pdef = vd_pdef + 1;
+                vd_ev('W', b);
+                vd_pw = 1;
+                vd_px = 0;
+                vd_ok(v2_keep_waiting() == 1, 141);
+                if vd_below(2) == 0 {
+                    vd_px = vd_pexport(b, vd_below(2));
+                    vd_pearly = vd_pearly + 1;
+                }
+            } else {
+                // refused (a wipe: such a batch is rooted as before)
+                v2_abort();
+                vd_krefused = vd_krefused + 1;
+            }
+        }
+        // finalize the bottom kept layer (under a waiting one), or drop them
+        // all and finalize it from staging
+        if vd_kn > 0 && (vd_kn >= 3 || vd_below(3) == 0) {
+            if vd_pw == 1 && vd_kn == 1 {
+                // the node never finalizes a layer before its root
+                if vd_px == 0 {
+                    vd_px = vd_pexport(vd_kblk[0], vd_below(2));
+                }
+                vd_pattach(vd_kblk[0], 0);
+            }
+            let fb = vd_kblk[0];
+            vd_ev('F', fb);
+            if crash == 1 && vd_below(3) == 0 {
+                sd_crash_at = sd_ops + 1 + vd_below(60);
+            }
+            let rc = 0;
+            let fall = 0;
+            if vd_below(5) == 0 {
+                fall = 1;
+                vd_ev('f', fb);
+                v2_unfin_drop();
+                vd_pw = 0;
+                vd_px = 0;
+                vd_kget(0);
+                vd_kstage_all();
+                rc = vd_commit(fb);
+            } else {
+                rc = v2_finalize_kept(fb);
+            }
+            if sd_crashed == 1 {
+                vd_crashes = vd_crashes + 1;
+                sd_crash();
+                vd_kreopen(fb, 0);
+                vd_pw = 0;
+                vd_px = 0;
+            } else {
+                sd_crash_at = 0;
+                vd_ok(rc == 0, 71);
+                vd_kget(0);
+                vd_kput(VD_KMAX);
+                let got = vd_tmp + 2112;
+                v2_root(got);
+                vd_ref_root(want);
+                vd_ok(vd_eq(got, want, 32), 72);
+                vd_ok(v2_block() == fb, 73);
+                if fall == 1 {
+                    vd_kfall = vd_kfall + 1;
+                    vd_kclear();
+                } else {
+                    vd_kfin = vd_kfin + 1;
+                    let i = 1;
+                    while i < vd_kn fuel VD_KMAX {
+                        let d = vd_kslot(i - 1);
+                        vd_cp(d, vd_kslot(i), VD_KS);
+                        vd_kblk[i - 1] = vd_kblk[i];
+                        i = i + 1;
+                    }
+                    vd_kn = vd_kn - 1;
+                    vd_ok(v2_unfin() == vd_kn, 74);
+                }
+            }
+        }
+        if vd_below(12) == 0 {
+            vd_ev('Z', b);
+            vd_kreopen(0, VD_KMAX + 1);
+            vd_pw = 0;
+            vd_px = 0;
+            vd_ok(v2_keep_waiting() == 0, 142);
+        }
+        b = b + 1;
+    }
+    v2_unfin_drop();
+    vd_kclear();
+    vd_ok(v2w_close() == 0, 75);
+    vd_kreopen(0, VD_KMAX + 1);
+    put('p');
+    put('i');
+    put('p');
+    put('e');
+    put(' ');
+    put_num(vd_pdef);
+    put(' ');
+    put_num(vd_patt);
+    put(' ');
+    put_num(vd_pearly);
+    put(' ');
+    put_num(vd_pref);
+    put(' ');
+    put_num(vd_pwrd);
+    put(' ');
+    put_num(vd_kfin);
+    put(' ');
+    put_num(vd_kfall);
+    put(' ');
+    put_num(vd_kpop);
     put(10);
     return 0;
 }
@@ -2014,6 +2339,10 @@ fn main() -> u64 {
         vd_gsrbad = 1;           // a quarter of the storage roots passed wrong: the layer's account reads must catch them
     } else if can == 40 {
         v2k_canary = 1;          // store/v2_wal.tl: the import drops the accounts' rooted fields (mode u)
+    } else if can == 60 {
+        v2k_canary = 2;          // store/v2_wal.tl: the waiting layer rooted with it in view (mode p)
+    } else if can == 61 {
+        v2k_canary = 4;          // store/v2_wal.tl: attach rewrites the waiting layer's entries in place (mode p)
     } else if can >= 30 {
         v2e_canary = can - 29;
     } else if can > 20 {
@@ -2033,6 +2362,7 @@ fn main() -> u64 {
     vd_fast = vd_arg(16, 0);
     v2g_selfcheck = 1 - (vd_fast & 1);
     let mevery = vd_arg(13, 0);
+    vd_dbg = vd_arg(17, 0);
     if vd_ahead == 1 {
         v2r_ah_config(1);
     }
@@ -2067,7 +2397,7 @@ fn main() -> u64 {
         vd_haddr = arena_alloc(VD_NA * 32);
         vd_raw = arena_alloc(VD_NS * 32);
         vd_hraw = arena_alloc(VD_NS * 32);
-        vd_tmp = arena_alloc(8192);
+        vd_tmp = arena_alloc(16384);
         vd_codes = arena_alloc(64 * 296);
         vd_ccodes = arena_alloc(64 * 296);
         vd_rng = seed * 2654435761 + 12345;
@@ -2088,6 +2418,23 @@ fn main() -> u64 {
         return vd_kill(seed, blocks, pre);
     }
     let kmode = 0;
+    let pmode = 0;
+    if mode == 'p' || mode == 'P' {
+        // the pipelined node's store: U (P: V) with blocks kept before their
+        // roots, rooted as a sealer roots them and attached later
+        pmode = 1;
+        if mode == 'p' {
+            mode = 'U';
+        } else {
+            mode = 'V';
+        }
+    }
+    if mode == 'w' {
+        // U with every block kept before its root and given it after
+        // (store/v2_wal.tl v2_keep_defer, v2_keep_attach)
+        v2k_xk = 2;
+        mode = 'U';
+    }
     if mode == 'u' {
         // U with every keep's root exported, undone and imported again
         // (store/v2_wal.tl v2k_xk: the node taking a root another process made)
@@ -2149,7 +2496,7 @@ fn main() -> u64 {
     vd_haddr = arena_alloc(VD_NA * 32);
     vd_raw = arena_alloc(VD_NS * 32);
     vd_hraw = arena_alloc(VD_NS * 32);
-    vd_tmp = arena_alloc(8192);
+    vd_tmp = arena_alloc(16384);
     vd_codes = arena_alloc(64 * 296);
     vd_ccodes = arena_alloc(64 * 296);
     vd_srs = arena_alloc(VD_NA * 72);
@@ -2186,7 +2533,10 @@ fn main() -> u64 {
         i = i + 1;
     }
     vd_save();
-    if kmode != 0 {
+    if kmode != 0 && pmode == 1 {
+        vd_pipe_run(seed, blocks, kmode - 1);
+        blocks = 0;
+    } else if kmode != 0 {
         vd_kept_run(seed, blocks, kmode - 1);
         blocks = 0;
     }

@@ -56,6 +56,16 @@
 # exit 119), 50 (records count before their block is final and past the
 # merge's newest block: exit 116) and 51 (a record of another depth kept
 # and installed: exit 116) run in mode G.
+# Mode w is U with every block kept before its root and given it after
+# (v2_keep_defer, v2_keep_attach). Modes p and P (P: V's power loss) are the
+# pipelined node's store (node/state_disk2_pipe.tl): blocks kept before
+# their roots, the next block staged over the waiting layer, its root made
+# as the sealer makes it (v2_root_waiting: the layer veiled, its batch
+# restaged from it) before or after the finalizations and merges that
+# follow, some exports refused, and attached; every root against mpt_mem,
+# reads and storage roots through the waiting layer; canary 60 (the waiting
+# layer rooted with it in view) and 61 (attach rewrites the account entries
+# a forked reader may read, in place) run in p.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -80,7 +90,7 @@ if [ -n "${ONE:-}" ]; then
 fi
 fail=0
 runs=0
-for m in d c x D C X U V u G H I; do
+for m in d c x D C X U V u G H I w p P; do
     s=1
     while [ $s -le $SEEDS ]; do
         for b in 0 4 2; do
@@ -158,7 +168,7 @@ echo "v2_dst bucket-record runs=$fr installed=$fin checked=$fch"
 base=${TL_V2DST_BASE:-$(( ( $(printf '%d' 0x$(git rev-parse --short=7 HEAD 2>/dev/null || date +%j)) % 900000 ) + 100 ))}
 echo "v2_dst rotating seeds from $base"
 rot=0
-for m in U V u D C X G H I; do
+for m in U V u w p P D C X G H I; do
     k=8
     case $m in D|C|X|G|H|I) k=2 ;; esac
     i=0
@@ -216,7 +226,7 @@ done
 echo "v2_dst every-op runs=$swept"
 # 45: given-roots merges make and deepen no trie (simdisk: in-line merges;
 # 46 and 47, the adoption's loads, run in tests/store/v2_kill.sh)
-for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 44 45; do
+for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 44 45 60 61; do
     m=c
     [ $c -gt 10 ] && m=C
     [ $c -gt 16 ] && m=U
@@ -224,6 +234,7 @@ for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 44 45; do
     [ $c -gt 20 ] && m=D
     [ $c = 40 ] && m=u
     [ $c -gt 40 ] && m=G
+    [ $c -ge 60 ] && m=p
     s=1; caught=0
     while [ $s -le 40 ] && [ $caught = 0 ]; do
         last=$(run "$T/v2_dst" $m $s 120 2 0 $c 2>&1 | tail -n 1)

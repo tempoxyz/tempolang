@@ -1566,6 +1566,7 @@ fn v2w_recover() -> u64 {
     v2k_init();
     v2g_on = 0;
     v2f_clear();
+    v2k_dfr = 0;
     if v2_wal_id == 0 {
         // a datadir without a WAL yet: with v2w_prewrite, both halves of
         // the ring written with zeros first (zeros are no record: recovery
@@ -1724,7 +1725,7 @@ fn v2_unfin_block(i: u64) -> u64 {
 // 0, or 9 (no valid pending root, no room, or a wipe: such a batch is
 // finalized from staging), 12.
 fn v2_keep_root(block: u64) -> u64 {
-    if v2k_xk == 1 && v2_pending == 1 && v2_root_ver == v2_stage_ver && v2_isopen == 1 && v2w_on == 1 {
+    if v2k_xk != 0 && v2_pending == 1 && v2_root_ver == v2_stage_ver && v2_isopen == 1 && v2w_on == 1 {
         return v2_keep_xk(block);
     }
     return v2_keep_root1(block);
@@ -1778,6 +1779,9 @@ fn v2_unfin_pop() -> u64 {
     let i = k - 1;
     v2_seg_pop(v2u_marks[3 * i], v2u_marks[3 * i + 1], v2u_marks[3 * i + 2]);
     v2l_pop_top();
+    if v2k_dfr == k {
+        v2k_dfr = 0;
+    }
     v2u_pops = wadd(v2u_pops, 1);
     return 0;
 }
@@ -1829,13 +1833,17 @@ var v2k_exports: u64;
 var v2k_imports: u64;
 var v2k_refused: u64;
 var v2k_xk: u64;                  // 1 (tests): every keep goes through an export and an import
-var v2k_canary: u64;              // 1 (tests, v2_dst canary 40): the import drops the accounts' rooted fields
+var v2k_canary: u64;              // 1 (tests, v2_dst canary 40): the import drops the accounts' rooted fields;
+                                  // 2 (canary 60): v2_root_waiting roots the waiting layer with it in view;
+                                  // 4 (canary 61): attach rewrites the waiting layer's entries in place
 var v2k_s: [u8; 80];              // a summary being imported
 var v2k_why: [u64; 6];            // imports refused by reason (v2k_stat 3..8, v2k_refuse)
 
 // An import refused: 1 not an export of this block (magic, block), 2 the
 // staged accounts' or summaries' counts, 3 an account this staging lacks,
-// 4 a summary's trie or its owner differs (or out of range), 5 cut short.
+// 4 a summary's trie or its owner differs (or out of range), 5 cut short;
+// 0 an attach with no room in the layer arena for the waiting layer's
+// rooted account entries while a reader pins a view (v2_keep_attach).
 @total fn v2k_refuse(r: u64) -> u64 {
     v2k_refused = wadd(v2k_refused, 1);
     if r < 6 {
@@ -2047,12 +2055,329 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
     return v2_keep_root1(block);
 }
 
+// --- a keep before its root (TL_V2_SEAL2=2) ----------------------------------------
+// The node keeps block's staged batch as its newest unfinalized layer at
+// the block's end, before any root (v2_keep_defer), so the next block
+// executes over it while the sealer roots it; v2_keep_attach then applies
+// the sealer's export as that layer's segment (nothing else changes the
+// tries meanwhile: the node roots nothing while a layer waits) and gives
+// the layer its root and its accounts' rooted fields. Until then the
+// layer's accounts hold their stored fields (a non-PUT account's, as a
+// root's first pass reads them) and an unknown storage root (zero: a reader
+// takes it for an account with storage, which only costs it the store's
+// answer). At most one layer waits (v2k_dfr); it is finalized only once
+// attached, and a pop drops it as any kept layer.
+var v2k_dfr: u64;                 // the waiting layer's kept index + 1 (0: none)
+var v2k_dblk: u64;                // its block
+var v2k_defers: u64;
+var v2k_attaches: u64;
+var v2k_selfroots: u64;            // waiting layers rooted here (v2_root_waiting)
+var v2k_tsa: [u8; 256];           // a staged account rebuilt for a layer entry (v2_sa_ar)
+var v2k_flips: u64;               // attaches that wrote the rooted entries to a new place
+
+// 1 while a kept layer waits for its root.
+@total fn v2_keep_waiting() -> u64 {
+    if v2k_dfr != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// The staged accounts' fields a root's first pass sets (v2_root_pending),
+// storage roots left unknown (zero).
+fn v2k_acct_pass() -> u64 {
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        let a = v2_sap(q);
+        let hk = mpt_sl(a, V2_SAE, 32, 32);
+        let op = pf_r64(a, V2_SAE, 64);
+        let st = v2_acct_rec(hk);
+        pf_w64(a, V2_SAE, 224, st);
+        pf_w64(a, V2_SAE, 208, 0);
+        if st == 1 && (op & V2_OP_PUT) == 0 && (op & V2_OP_WIPE) == 0 {
+            let o = mpt_sl(bufaddr(v2_tmp), 1024, 0, 136);
+            v2_ar_out(mpt_sl(bufaddr(v2_rec), 256, 0, PF_AR), o);
+            pf_w64(a, V2_SAE, 72, load64(o));
+            rlp_copy_from(a, V2_SAE, 80, o, 136, 8, 32);
+            rlp_copy_from(a, V2_SAE, 112, o, 136, 40, 32);
+            rlp_copy_from(a, V2_SAE, 144, o, 136, 104, 32);
+        }
+        pf_zero(mpt_sl(a, V2_SAE, 176, 32), 32);
+        let ex = 0;
+        if (op & V2_OP_PUT) != 0 || ((op & V2_OP_WIPE) == 0 && st == 1) {
+            ex = 1;
+        }
+        pf_w64(a, V2_SAE, 216, ex);
+        q = q + 1;
+    }
+    return 0;
+}
+
+// The staged batch kept as block's newest unfinalized layer before its
+// root: 0, or 9 (a layer already waits, no room, a wipe: root it as
+// before), 12.
+fn v2_keep_defer(block: u64) -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    let k = v2_unfin();
+    if k >= V2U_MAX || v2k_dfr != 0 {
+        return 9;
+    }
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        let sa = v2_sap(q);
+        if (pf_r64(sa, V2_SAE, 64) & V2_OP_WIPE) != 0 {
+            return 9;
+        }
+        q = q + 1;
+    }
+    v2_undo();
+    v2_undo_on = 0;
+    v2_pending = 0;
+    v2_sort_staged();
+    v2k_acct_pass();
+    let n0 = v2_ubn;
+    let a0 = v2_uba;
+    let f0 = v2_ubf;
+    if v2l_append(block, bufaddr(v2l_zero)) != 0 {
+        return 9;
+    }
+    v2u_marks[3 * k] = n0;
+    v2u_marks[3 * k + 1] = a0;
+    v2u_marks[3 * k + 2] = f0;
+    v2_seg_base();
+    v2_abort();
+    v2k_dfr = k + 1;
+    v2k_dblk = block;
+    v2u_keeps = wadd(v2u_keeps, 1);
+    v2k_defers = wadd(v2k_defers, 1);
+    return 0;
+}
+
+// Layer l's account entry of hk (its accounts are sorted by hk), or V2_NONE.
+@span(hk, 32) fn v2k_lae(l: u64, hk: u64) -> u64 {
+    let lo = 0;
+    let hi = v2l_na(l);
+    let it = 0;
+    while lo < hi && it < 64 fuel 64 {
+        it = it + 1;
+        let mid = wadd(lo, wsub(hi, lo) / 2);
+        let c = pf_cmp(mpt_sl(v2l_ae(l, mid), V2L_AE, 0, 32), hk);
+        if c == 1 {
+            return mid;
+        }
+        if c == 0 {
+            lo = wadd(mid, 1);
+        } else {
+            hi = mid;
+        }
+    }
+    return V2_NONE;
+}
+
+// The waiting layer, block's, given the root and changes another process
+// exported for its batch into half h (v2_seg_export): 0, or 9 when the
+// export does not fit it (nothing changed: root it here).
+fn v2_keep_attach(block: u64, h: u64) -> u64 {
+    let k = v2k_dfr;
+    if k == 0 || k != v2_unfin() || v2k_dblk != block || v2_nun != v2_ubn || v2_isopen == 0 {
+        return 9;
+    }
+    let l = wadd(v2l_fcount(), k - 1);
+    let p = v2_seg_buf(h);
+    if pf_r64(p, V2K_HALF, 0) != V2K_MAGIC || pf_r64(p, V2K_HALF, 64) != block {
+        v2k_refuse(1);
+        return 9;
+    }
+    let ns = pf_r64(p, V2K_HALF, 8);
+    let na = pf_r64(p, V2K_HALF, 16);
+    if na != v2l_na(l) || na > V2_SACAP || ns > V2_UCAP {
+        v2k_refuse(2);
+        return 9;
+    }
+    let o = V2K_HDR;
+    let q = 0;
+    while q < na && q < V2_SACAP fuel V2_SACAP {
+        if o > V2K_HALF - V2K_AE || v2k_lae(l, mpt_sl(p, V2K_HALF, o, 32)) == V2_NONE {
+            v2k_refuse(3);
+            return 9;
+        }
+        o = o + V2K_AE;
+        q = q + 1;
+    }
+    let o2 = o;
+    let j = 0;
+    while j < ns && j < V2_UCAP fuel V2_UCAP {
+        if o2 > V2K_HALF - V2K_SE - V2_VE {
+            v2k_refuse(5);
+            return 9;
+        }
+        let e = mpt_sl(p, V2K_HALF, o2, V2K_SE);
+        let t = pf_r64(e, V2K_SE, 0);
+        let kk = pf_r64(e, V2K_SE, 8);
+        if t >= v2_ntr || kk > v2_tr_d(v2_trp(t)) || pf_r64(e, V2K_SE, 16) >= v2_p16(kk) || v2_eq32(v2_trp(t), mpt_sl(e, V2K_SE, 24, 32)) == 0 {
+            v2k_refuse(4);
+            return 9;
+        }
+        o2 = o2 + V2K_SE;
+        if v2_s_kind(mpt_sl(e, V2K_SE, 56, V2_SE)) == V2_LEAF {
+            o2 = o2 + V2_VE;
+        }
+        j = j + 1;
+    }
+    // the rooted account entries go to a new place in the layer arena
+    // (after the layer's own bytes, so the ring keeps them as long as it
+    // keeps the layer), the old ones copied there first; the layer then
+    // names it with one aligned 8-byte store (below), after every byte of
+    // the new entries (x86 keeps stores in order), so a forked reader
+    // reading the layer meanwhile (node/state_disk2_rd.tl: the split
+    // mempool process; store/v2_delta.tl's v2l_acct takes an entry's
+    // address once and copies it whole) sees an old entry whole or a new
+    // one whole, never a mix of the unrooted and rooted fields (in place,
+    // store/v2.tl's v2_sa_ar zeroes the record before it writes it). With
+    // no room and no reader pinning a view, in place; with readers,
+    // refused (nothing changed: the caller halts rather than tear a read)
+    let aold = pf_r64(v2l_tp(l), V2L_TE, 32);
+    let anew = aold;
+    if v2k_canary != 4 {
+        let nb = v2l_bump(wmul(na, V2L_AE));
+        if nb != V2_NONE {
+            anew = nb;
+        } else if v2l_minpin() != V2_NONE {
+            v2k_refuse(0);
+            return 9;
+        }
+    }
+    if anew != aold {
+        let c = 0;
+        while c < na && c < V2_SACAP fuel V2_SACAP {
+            rlp_copy_from(v2l_at(wadd(anew, wmul(c, V2L_AE)), V2L_AE), V2L_AE, 0, v2l_at(wadd(aold, wmul(c, V2L_AE)), V2L_AE), V2L_AE, 0, V2L_AE);
+            c = c + 1;
+        }
+    }
+    // the summaries, recorded above the layer's (empty) segment
+    v2_undo_on = 1;
+    let s = bufaddr(v2k_s);
+    let o3 = o;
+    j = 0;
+    while j < ns && j < V2_UCAP fuel V2_UCAP {
+        if o3 > V2K_HALF - V2K_SE - V2_VE {
+            return v2_halt(V2_HALT + 30);
+        }
+        let e2 = mpt_sl(p, V2K_HALF, o3, V2K_SE);
+        v2_s_cp(s, mpt_sl(e2, V2K_SE, 56, V2_SE));
+        o3 = o3 + V2K_SE;
+        if v2_s_kind(s) == V2_LEAF {
+            let vi = v2_valloc();
+            rlp_copy_from(v2_vp(vi), V2_VE, 0, mpt_sl(p, V2K_HALF, o3, V2_VE), V2_VE, 0, V2_VE);
+            pf_w64(s, V2_SE, 72, vi);
+            o3 = o3 + V2_VE;
+        }
+        v2_lv_put(pf_r64(e2, V2K_SE, 0), pf_r64(e2, V2K_SE, 8), pf_r64(e2, V2K_SE, 16), s);
+        j = j + 1;
+    }
+    v2_undo_on = 0;
+    v2_seg_base();
+    v2_acct_n = pf_r64(p, V2K_HALF, 24);
+    // the layer's accounts with their rooted fields, then its root
+    let ts = bufaddr(v2k_tsa);
+    o = V2K_HDR;
+    q = 0;
+    while q < na && q < V2_SACAP fuel V2_SACAP {
+        let w = mpt_sl(p, V2K_HALF, o, V2K_AE);
+        let li = v2k_lae(l, mpt_sl(w, V2K_AE, 0, 32));
+        if li == V2_NONE {
+            return v2_halt(V2_HALT + 30);
+        }
+        let ae = v2l_at(wadd(anew, wmul(li, V2L_AE)), V2L_AE);
+        pf_zero(ts, 256);
+        rlp_copy_from(ts, 256, 0, ae, V2L_AE, 176, 20);
+        rlp_copy_from(ts, 256, 32, w, V2K_AE, 0, 32);
+        rlp_copy_from(ts, 256, 72, w, V2K_AE, 32, 176);
+        v2_sa_ar(ts, mpt_sl(ae, V2L_AE, 0, PF_AR));
+        o = o + V2K_AE;
+        q = q + 1;
+    }
+    if anew != aold {
+        pf_w64(v2l_tp(l), V2L_TE, 32, anew);
+        pf_w64(v2l_tp(l), V2L_TE, 72, v2l_hw_now());
+        v2k_flips = wadd(v2k_flips, 1);
+    }
+    rlp_copy_from(v2l_tp(l), V2L_TE, 96, p, V2K_HALF, 32, 32);
+    v2k_dfr = 0;
+    v2k_attaches = wadd(v2k_attaches, 1);
+    return 0;
+}
+
+// The waiting layer's batch (block's, kept before its root) rooted in this
+// process over the kept chain below it, as a sealer roots it
+// (node/sealer2.tl): the layer hidden from reads (store/v2_delta.tl
+// v2l_veil: a root reads every account it does not PUT, and its storage
+// root, from the state below the batch, and the waiting layer holds them
+// with no storage root), its batch staged from it (v2_stage_layer),
+// rooted, the root's changes exported into half h (v2_seg_export), then
+// undone and the staging dropped (whatever was staged before goes too),
+// the layer shown again. v2_keep_attach then gives the layer that export.
+// The root at out: 0, or 9 when no layer of block waits or its batch cannot
+// be staged, rooted or exported here (nothing kept changed), 12.
+@span(out, 32) fn v2_root_waiting(block: u64, h: u64, out: u64) -> u64 {
+    if v2_isopen == 0 || v2w_on == 0 {
+        return 12;
+    }
+    let k = v2k_dfr;
+    if k == 0 || k != v2_unfin() || v2k_dblk != block || h > 1 {
+        return 9;
+    }
+    let id = v2l_id(wadd(v2l_fcount(), k - 1));
+    v2_abort();
+    if v2k_canary != 2 {
+        v2l_veil();
+    }
+    let rc = v2_stage_layer(id);
+    if rc == 0 {
+        rc = v2_root_pending(out);
+    }
+    let n = 0;
+    if rc == 0 {
+        n = v2_seg_export(block, h);
+    }
+    v2_abort();
+    if v2k_canary != 2 {
+        v2l_unveil();
+    }
+    v2k_selfroots = wadd(v2k_selfroots, 1);
+    if n == 0 {
+        return 9;
+    }
+    return 0;
+}
+
+// The waiting layer's block, or V2_NONE.
+@total fn v2_keep_waiting_block() -> u64 {
+    if v2k_dfr == 0 {
+        return V2_NONE;
+    }
+    return v2k_dblk;
+}
+
 // v2k_xk (tests): a keep's root changes exported, undone, the staged
 // accounts' rooted fields cleared, and imported again, as the node takes a
 // root another process made.
 fn v2_keep_xk(block: u64) -> u64 {
     if v2_seg_export(block, block & 1) == 0 {
         return v2_keep_root1(block);
+    }
+    if v2k_xk == 2 {
+        // kept before its root, given it later (TL_V2_SEAL2=2's order: the
+        // tests attach it before the next root or finalization, v2k_xattach)
+        let rd = v2_keep_defer(block);
+        if rd != 0 {
+            return rd;
+        }
+        v2k_xpend = 1;
+        v2k_xpb = block;
+        return 0;
     }
     let q = 0;
     while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
@@ -2088,8 +2413,22 @@ fn v2_stage_pending() -> u64 {
     if v2_isopen == 0 || v2e_pend == 0 {
         return 9;
     }
+    return v2_stage_layer(v2e_pend - 1);
+}
+
+// Layer id's batch staged as the node staged it (a published pending
+// layer, or a kept one: v2_keep_defer's layer, which a sealer roots over
+// the layers below it), sorted: 0, or 9 when the table's slot holds another
+// layer or the staging is full.
+fn v2_stage_layer(id: u64) -> u64 {
+    if v2_isopen == 0 {
+        return 9;
+    }
     v2_abort();
-    let t = v2l_tpid(v2e_pend - 1);
+    let t = v2l_tpid(id);
+    if pf_r64(t, V2L_TE, 80) != id {
+        return 9;
+    }
     let na = pf_r64(t, V2L_TE, 8);
     let ns = pf_r64(t, V2L_TE, 16);
     let nc = pf_r64(t, V2L_TE, 24);
@@ -2232,9 +2571,38 @@ fn v2_final_kept_mirror() -> u64 {
     return 0;
 }
 
+var v2k_xpend: u64;
+var v2k_xpb: u64;
+
+// Tests (v2k_xk 2): the waiting layer given its root, unless a pop or a
+// reopen dropped it.
+fn v2k_xattach() -> u64 {
+    if v2k_xpend == 0 {
+        return 0;
+    }
+    v2k_xpend = 0;
+    if v2k_dfr == 0 {
+        return 0;
+    }
+    if v2_keep_attach(v2k_xpb, v2k_xpb & 1) != 0 {
+        return v2_halt(V2_HALT + 30);
+    }
+    return 0;
+}
+
 // Counters: 0 exports, 1 imports, 2 imports refused, 3 + r refused for
-// reason r (v2k_refuse: 1..5).
+// reason r (v2k_refuse: 1..5), 9 roots attached to a waiting layer, 10
+// waiting layers rooted in this process (v2_root_waiting).
 @total fn v2k_stat(i: u64) -> u64 {
+    if i == 9 {
+        return v2k_attaches;
+    }
+    if i == 10 {
+        return v2k_selfroots;
+    }
+    if i == 11 {
+        return v2k_flips;
+    }
     if i >= 3 && i < 9 {
         return v2k_why[i - 3];
     }
@@ -2396,6 +2764,9 @@ fn v2b_promote_do() -> u64 {
         v2u_marks[3 * (i - 1) + 2] = wsub(v2u_marks[3 * i + 2], f1);
         i = i + 1;
     }
+    if v2k_dfr > 1 {
+        v2k_dfr = v2k_dfr - 1;   // the waiting layer one place down
+    }
     v2l_promote();
     v2_blk = v2w_block;
     v2_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
@@ -2407,6 +2778,10 @@ fn v2b_promote_do() -> u64 {
 // caller proved the state is that layer's): 0, or 9, 12, 15 (none is
 // kept), or the merger's code.
 fn v2_finalize_kept(block: u64) -> u64 {
+    if v2k_dfr == 1 {
+        // the bottom layer still waits for its root (v2_keep_attach)
+        return 9;
+    }
     v2_abort();
     let b = v2b_built(block);
     if b == 0 {

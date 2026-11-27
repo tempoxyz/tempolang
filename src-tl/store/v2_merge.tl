@@ -390,6 +390,13 @@ fn v2e_release(slot: u64) -> u64 {
 const V2E_TRIES = 256;
 
 fn v2e_advance(slot: u64) -> u64 {
+    return v2e_advance_lim(slot, V2_NONE);
+}
+
+// v2e_advance with the view's layers taken only below id lim: a layer of
+// id lim or newer (and every one above it) is left out, as a sealer
+// (node/sealer2.tl) takes the node's kept chain under the layer it roots.
+fn v2e_advance_lim(slot: u64, lim: u64) -> u64 {
     if slot == 0 || slot > V2E_SLOTS {
         return 1;
     }
@@ -403,8 +410,11 @@ fn v2e_advance(slot: u64) -> u64 {
             v2wd_nap(50);
         } else {
             let g = v2l_view_word(1);
-            let n = v2l_view_word(2);
+            let n = v2l_view_below(v2l_view_word(2), lim);
             let fin = v2l_view_word(3);
+            if fin > n {
+                fin = n;
+            }
             let o = v2l_view_word(6);
             v2l_pin_set(i, wadd(o, 1), me);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
