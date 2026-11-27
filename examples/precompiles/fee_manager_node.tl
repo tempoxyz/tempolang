@@ -316,6 +316,7 @@ op distribute_fees(validator: address, token: address) {
     }
 }
 
+node checked;
 node account hd_a_fm;
 node slot validator_tokens = 0 field 12 20 whole;
 node slot user_tokens = 1 field 12 20 whole;
