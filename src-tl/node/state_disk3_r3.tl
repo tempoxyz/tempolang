@@ -1,6 +1,6 @@
 // state_disk3_r3.tl: STATE_FILES=disk3's roots through W2's streaming root
 // engine (store/r3.tl, docs/engine/r3.md) instead of v2_root_pending, prefix
-// d3s_ (docs/engine/disk3.md section 4). Off by default (TL_D3_R3=1 turns it on); with TL_D3_R3=0
+// d3s_ (docs/engine/disk3.md section 4). On by default (TL_D3_R3=0 turns it off); with TL_D3_R3=0
 // every wrapper below is the store/v3_rt.tl call it wraps and
 // node/state_disk3.tl roots through v2 (with its kept layers) as before.
 //
@@ -52,7 +52,7 @@
 // sealed with (exit 73), then v2_finalize_given. v2 checks the given roots
 // itself at every merge (the merged state's root, exit 116) and at every
 // recovery (the WAL replays with v2's roots).
-// Knobs: TL_D3_R3 (0, the default: v2's roots; 1: r3), TL_D3_R3_W (workers, 0: inline in this process;
+// Knobs: TL_D3_R3 (1, the default: r3; 0: v2's roots), TL_D3_R3_W (workers, 0: inline in this process;
 // default 4), TL_D3_R3_FLUSH (writes per worker between hash-ahead passes,
 // default 4096; 0: hash only at the close), TL_D3_R3_EPOCH.
 // Exits: 74 an r3 call failed (a worker died or halted), 73 a root r3 gave
@@ -234,14 +234,14 @@ fn d3s_stop() -> u64 {
     return 0;
 }
 
-// At store open (sb_store_load): r3 on only with TL_D3_R3=1 (off by default:
-// on the bench box at f024a759 it cost 17% cold tx/s at 10 GiB, docs/engine/disk3.md 4).
+// At store open (sb_store_load): r3 on unless TL_D3_R3=0 (finalization takes
+// r3's root and keeps layers since aff31a7e: docs/engine/disk3.md 4).
 fn d3s_start() -> u64 {
     if d3s_up == 1 || d3_store == 0 {
         return 0;
     }
     let n = d3_env_read();
-    d3s_on = d3s_env(bufaddr(d3s_k_on), 9, n, 0);
+    d3s_on = d3s_env(bufaddr(d3s_k_on), 9, n, 1);
     if d3s_on != 1 {
         return 0;
     }

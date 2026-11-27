@@ -138,12 +138,16 @@ answers 1 without listing the store (`d3r_n_hs1`; only admission's simulated CRE
 ## 4. Roots through r3 (TL_D3_R3=1, node/state_disk3_r3.tl)
 
 `d3_close(out32)` is the one call that roots: "the root of the state at the current position". With
-TL_D3_R3=0 (the default) it stages the path's writes into v2 and calls `v2_root_pending` (section 3). With
-TL_D3_R3=1 it closes W2's streaming root engine (store/r3.tl, docs/engine/r3.md) and waits for its root, and
+TL_D3_R3=0 it stages the path's writes into v2 and calls `v2_root_pending` (section 3). With
+TL_D3_R3=1 (the default) it closes W2's streaming root engine (store/r3.tl, docs/engine/r3.md) and waits for its root, and
 v2 roots nothing on the block path: finalization takes r3's root. (r3 was off by default since the bench-box
 A/B at f024a759, bloat10gf, MEM_CAP=24G, N=2: 7,662 / 7,702 cold tx/s and 19.2 GB peak with r3 against
 9,317 / 9,228 and 14.6 GB with v2 roots, because finalization rooted each block again in v2 with kept layers
-off; that is what this section's given roots and kept layers remove.)
+off; that is what this section's given roots and kept layers remove.) Default again since W2's bench-box A/B at
+main 3767d6c1 + 9c9d142e + 9a2400b7 (EPYC 9254 capped at 2.9 GHz, performance governor, bloat10gf, 60 s loads,
+N=3 interleaved): TL_D3_R3=1 11,039 / 11,158 / 11,022 cold and 11,248 / 11,115 / 11,306 warm tx/s, 18.4 GB
+cgroup peak, 445 CPU s; TL_D3_R3=0 6,112 / 6,288 / 6,207 cold and 6,139 / 6,073 / 6,066 warm, 12.1 GB, 572 CPU s.
+Medians +77.8% cold, +85.2% warm, at +6.4 GB peak (under MEM_CAP=24G).
 
 - **One state, following the position.** r3 holds one state; node/state_disk3_r3.tl keeps it equal to the
   record table's state at r3's position (`d3s_p`, the overlay slots from the head to `d3s_top`, the open
@@ -420,7 +424,7 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
   intervals, and a record's leaf count off by one (TL_D3_R3_PCAN=5) caught (exit 119). The workload's writes
   touch few bucketed tries (2-4 records a run); tests/store/v2g.sh exercises records in bulk. Mutants that skip the revert or abort capture,
   the rebuild of an undone wipe, or the drop's repositioning each fail it (the roots differ). A run without
-  the knob roots through v2 (the default).
+  the knob roots through r3 (the default).
 - tests/store/v2g.sh (GROUP=store): store/drivers/v2g_dst.tl, datadir v2 under given roots against a model
   rooted from scratch by store/mpt_mem.tl: blocks finalized from staging or kept (`v2_keep_given`, up to 3 deep,
   finalized whole or popped), reads of accounts (their storage roots too) and slots through the layers equal
