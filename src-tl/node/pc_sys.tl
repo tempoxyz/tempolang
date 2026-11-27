@@ -21,8 +21,8 @@ const NP_ROLE_SENDER = 1;
 const NP_ROLE_RECIPIENT = 2;
 const NP_ROLE_MINT = 3;
 
-@trusted("word k of np_b, np_init: arena_alloc(4096); k <= 63 keeps the word in its first 2048 bytes; before the init np_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 63) fn np_pb(k: u64) -> u64 {
-    return np_b + 32 * k;
+@total @span(return, 32) @pre(k <= 63) fn np_pb(k: u64) -> u64 {
+    return bufaddr(np_b_buf) + 32 * k;
 }
 
 // u64 v as a 32-byte big-endian word at p.
@@ -961,6 +961,7 @@ const TF_MAXW = 524288;              // its data words
 
 var tf_inited: u64;
 var tf_b: u64;           // scratch words tf_b + 32k, k < 32
+var tf_b_buf: [u8; 1024];
 var tf_spa: [u64; 8];    // decoded string argument i: data address, length
 var tf_sla: [u64; 8];
 var tf_sk: [u64; 8];     // where its bytes are: 0 the calldata at tf_so[i], 1 its lossy slot (tf_slot)
@@ -977,7 +978,7 @@ var tf_a: u64;           // factory address
         return 0;
     }
     tf_inited = 1;
-    tf_b = nd_alloc(1024);
+    tf_b = bufaddr(tf_b_buf);
     np_put32(bufaddr(tf_tc), 0x44f7b8011db3e364, 0x7a530b4ff635726d, 0xe5fafc8fa8ad10f0, 0xf31c0eb9dd52fc65);
     np_put32(bufaddr(tf_tr), 0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
     tf_t_created = bufaddr(tf_tc);
@@ -1021,8 +1022,8 @@ var tf_lp: u64;
     return b + TF_MAXL * i;
 }
 
-@trusted("word k of tf_b, its init: nd_alloc(1024); k <= 30; before the init tf_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 30) fn tf_w(k: u64) -> u64 {
-    return tf_b + 32 * k;
+@total @span(return, 32) @pre(k <= 30) fn tf_w(k: u64) -> u64 {
+    return bufaddr(tf_b_buf) + 32 * k;
 }
 
 // compute_tip20_address(sender, salt) into out20 (32 allocated); the id

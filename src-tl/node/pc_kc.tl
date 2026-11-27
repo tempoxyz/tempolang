@@ -49,6 +49,7 @@ const KC_E_LEGACY_SEL = 0x5806c0fd;      // LegacyAuthorizeKeySelectorChanged(by
 
 var kc_inited: u64;
 var kc_b: u64;           // 24 scratch words
+var kc_b_buf: [u8; 768];
 var kc_t_revoked: u64;   // KeyRevoked(address,address)
 var kc_t_auth: u64;      // KeyAuthorized(address,address,uint8,uint64)
 var kc_t_admin: u64;     // AdminKeyAuthorized(address,address)
@@ -68,7 +69,7 @@ var kc_ka_loff: u64;     //   limits (length word): its offset in the input, or 
         return 0;
     }
     kc_inited = 1;
-    kc_b = nd_alloc(32 * 24);
+    kc_b = bufaddr(kc_b_buf);
     kc_t_revoked = np_c32(0x14ce4f0c8c129364, 0x36b733974fb13d10, 0xfc13e8c41c06dc8e, 0x19d82001c93d7989);
     kc_t_auth = np_c32(0x7c46af0758d3eca5, 0xe8195833bff1e515, 0x3f6249fc0f2968a8, 0x78fd28544315a03c);
     kc_t_admin = np_c32(0x493bc0240c1da6c7, 0x92754dc5247d39ed, 0x76c71c99a43e1677, 0x7538687f8d05e88e);
@@ -78,8 +79,8 @@ var kc_ka_loff: u64;     //   limits (length word): its offset in the input, or 
     return 0;
 }
 
-@trusted("word k of kc_b, kc_init: nd_alloc(32 * 24); k <= 23; before the init kc_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 23) fn kc_w(k: u64) -> u64 {
-    return kc_b + 32 * k;
+@total @span(return, 32) @pre(k <= 23) fn kc_w(k: u64) -> u64 {
+    return bufaddr(kc_b_buf) + 32 * k;
 }
 
 @total fn kc_now() -> u64 {
@@ -911,16 +912,13 @@ var kc_evd: [u8; 64];    //   and data
 // ss + 1) }. Set values sit at keccak(length slot) + i, bytes4 packed eight
 // to a word from the right, addresses one per word.
 
-var kc_s: u64;           // 16 scratch words for the scope tree
+var kc_s_buf: [u8; 512];
 var kc_sbase: u64;       // key_scopes[ak] base slot: bufaddr(kc_sbb)
 var kc_sbb: [u8; 32];
 
-@once @trusted("word k of kc_s, allocated here on first use (nd_alloc(32 * 16)); k <= 15") @span(return, 32) @pre(k <= 15) fn kc_sw(k: u64) -> u64 {
-    if kc_s == 0 {
-        kc_s = nd_alloc(32 * 16);
-        kc_sbase = bufaddr(kc_sbb);
-    }
-    return kc_s + 32 * k;
+@total @span(return, 32) @pre(k <= 15) fn kc_sw(k: u64) -> u64 {
+    kc_sbase = bufaddr(kc_sbb);
+    return bufaddr(kc_s_buf) + 32 * k;
 }
 
 // The i-th element of an array of dynamic tuples (length word at offset arr)
@@ -1587,18 +1585,15 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
 // Set (storage/types/set.rs) over the slots above: len() = load_checked_len
 // (u32), values[i] the packed / full element, positions u32 words.
 
-var kc_r: u64;           // 20 scratch words
+var kc_r_buf: [u8; 640];
 var kc_n: u64;           // length of the last kc_vlen
 
 // Calldata and set loops: bounded by the calldata's length or by gas.
 const KC_FUEL = 0xffffffffffffffff;
 const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
 
-@once @trusted("word k of kc_r, allocated here on first use (nd_alloc(32 * 20)); k <= 19") @span(return, 32) @pre(k <= 19) fn kc_rw(k: u64) -> u64 {
-    if kc_r == 0 {
-        kc_r = nd_alloc(32 * 20);
-    }
-    return kc_r + 32 * k;
+@total @span(return, 32) @pre(k <= 19) fn kc_rw(k: u64) -> u64 {
+    return bufaddr(kc_r_buf) + 32 * k;
 }
 
 // VecHandler::len of the vector whose length slot is len32 into kc_n.

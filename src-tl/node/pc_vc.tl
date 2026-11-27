@@ -41,6 +41,7 @@ var vc_inited: u64;
 var vc_a: u64;           // 0xcccccccc00..: bufaddr(vc_ab)
 var vc_ab: [u8; 32];
 var vc_b: u64;           // scratch words vc_b + 32k, k < 32
+var vc_b_buf: [u8; 1024];
 var vc_pk: u64;          // loaded record: public key (32): bufaddr(vc_pkb)
 var vc_s1: u64;          // loaded record: packed slot 1 (32): bufaddr(vc_s1b)
 var vc_in: u64;          // loaded record: inbound address bytes: bufaddr(vc_inb)
@@ -65,7 +66,7 @@ var vc_lz1: u64;
     vc_inited = 1;
     hd_copy(bufaddr(vc_ab), np_c20(0xcccccccc), 32);
     vc_a = bufaddr(vc_ab);
-    vc_b = nd_alloc(32 * 32);
+    vc_b = bufaddr(vc_b_buf);
     vc_pk = bufaddr(vc_pkb);
     vc_s1 = bufaddr(vc_s1b);
     vc_in = bufaddr(vc_inb);
@@ -75,8 +76,8 @@ var vc_lz1: u64;
     return 0;
 }
 
-@trusted("word k of vc_b, its init: arena_alloc(32 * 32); k <= 26; before the init vc_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 26) fn vc_w(k: u64) -> u64 {
-    return vc_b + 32 * k;
+@total @span(return, 32) @pre(k <= 26) fn vc_w(k: u64) -> u64 {
+    return bufaddr(vc_b_buf) + 32 * k;
 }
 
 // out32 = base32 + k (256-bit).

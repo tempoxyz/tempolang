@@ -53,8 +53,9 @@ const E_STATIC_CALL = 0xbeaba5b7;     // StaticCallNotAllowed()
 const E_DELEGATE_CALL = 0x0d89438e;   // DelegateCallNotAllowed()
 
 var np_inited: u64;
-@range(140737488355328) var np_w: u64;            // scratch words np_w + 32k, k < 64
+var np_w_buf: [u8; 2048];
 var np_b: u64;            // 4096 scratch bytes (np_pb: 0..2047, np_tb: 2048..)
+var np_b_buf: [u8; 4096];
 var np_out: u64;          // return / revert data
 var np_out_len: u64;
 
@@ -111,8 +112,7 @@ var np_v: u64;            // 32-byte value scratch
     }
     np_inited = 1;
     hd_init();
-    np_w = nd_alloc(32 * 64);
-    np_b = nd_alloc(4096);
+    np_b = bufaddr(np_b_buf);
     np_out = nd_mmap(NP_OUTCAP);
     np_a_403 = np_c20(0x403c0000);
     hd_copy(bufaddr(np_akc), np_c20(0xaaaaaaaa), 32);
@@ -180,8 +180,8 @@ var np_v: u64;            // 32-byte value scratch
     return p;
 }
 
-@trusted("scratch word k of np_w, arena_alloc(32 * 64) at np_init") @span(return, 32) @pre(k < 64) fn np_tw(k: u64) -> u64 {
-    return np_w + 32 * k;
+@total @span(return, 32) @pre(k < 64) fn np_tw(k: u64) -> u64 {
+    return bufaddr(np_w_buf) + 32 * k;
 }
 
 // A TIP-20's address (pointer to its 20 bytes): only an address

@@ -36,6 +36,7 @@ var ch_inited: u64;
 var ch_a: u64;           // 0x4d50.. (20 bytes): bufaddr(ch_ab)
 var ch_ab: [u8; 32];
 var ch_b: u64;           // 1024 scratch bytes
+var ch_b_buf: [u8; 1024];
 var ch_id: u64;          // channel id (32): bufaddr(ch_idb)
 var ch_idb: [u8; 32];
 var ch_sk: u64;          // channel state slot (32): bufaddr(ch_skb)
@@ -67,7 +68,7 @@ var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
     store8(bufaddr(ch_ab), 0x4d);
     store8(bufaddr(ch_ab) + 1, 0x50);
     store8(bufaddr(ch_ab) + 2, 0x50);
-    ch_b = nd_alloc(1024);
+    ch_b = bufaddr(ch_b_buf);
     ch_id = bufaddr(ch_idb);
     ch_sk = bufaddr(ch_skb);
     ch_st = bufaddr(ch_stb);
@@ -90,8 +91,8 @@ var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
     return 0;
 }
 
-@trusted("word k of ch_b, its init: arena_alloc(1024); k <= 31; before the init ch_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 31) fn ch_bw(k: u64) -> u64 {
-    return ch_b + 32 * k;      // k < 32
+@total @span(return, 32) @pre(k <= 31) fn ch_bw(k: u64) -> u64 {
+    return bufaddr(ch_b_buf) + 32 * k;      // k < 32
 }
 
 // ---- descriptor (7 static words at argument 0) ------------------------------

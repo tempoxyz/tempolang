@@ -18,6 +18,7 @@ const ZV_MAX_CA = 32;
 var zv_inited: u64;
 var zv_buf: u64;          // 32 KiB scratch (Sig_structure, EIP-712 encoding)
 var zv_w: u64;            // 64 scratch 32/48/64-byte cells
+var zv_w_buf: [u8; 4096];
 // parsed attestation
 var zv_prot: u64;
 var zv_prot_n: u64;
@@ -55,12 +56,12 @@ var zv_xn: [u64; 32];
     }
     zv_inited = 1;
     zv_buf = nd_alloc(32768);
-    zv_w = nd_alloc(64 * 64);
+    zv_w = bufaddr(zv_w_buf);
     return 0;
 }
 
-@trusted("word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults") @span(return, 64) @pre(k <= 4) fn zv_c(k: u64) -> u64 {
-    return zv_w + 64 * k;
+@total @span(return, 64) @pre(k <= 4) fn zv_c(k: u64) -> u64 {
+    return bufaddr(zv_w_buf) + 64 * k;
 }
 
 @total fn zv_eqb(a: u64, an: u64, b: u64, bn: u64) -> u64 {

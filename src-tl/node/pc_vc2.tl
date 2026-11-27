@@ -86,6 +86,7 @@ var v2_a: u64;           // 0xcccccccc00..01
 var v2_topics: u64;      // V2_NT topics, 32 bytes each
 var v2_txb: u64;         // v2_txt copied to the arena
 var v2_b: u64;           // scratch words v2_b + 32k, k < 40
+var v2_b_buf: [u8; 1280];
 var v2_ev: u64;          // event data / signed message (two strings and a head)
 var v2_evt: u64;         // event topics buffer (4 words)
 // the loaded record (v2_rec_load), also the record v2_rec_store writes
@@ -122,7 +123,7 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
         store8(v2_txb + i, v2_txt[i]);
         i = i + 1;
     }
-    v2_b = nd_alloc(32 * 40);
+    v2_b = bufaddr(v2_b_buf);
     v2_ev = nd_mmap(2 * VC_STRCAP + 1024);
     v2_evt = nd_alloc(128);
     v2_pk = nd_alloc(32);
@@ -134,8 +135,8 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
     return 0;
 }
 
-@trusted("word k of v2_b, its init: arena_alloc(32 * 40); k <= 38; before the init v2_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 38) fn v2_w(k: u64) -> u64 {
-    return v2_b + 32 * k;
+@total @span(return, 32) @pre(k <= 38) fn v2_w(k: u64) -> u64 {
+    return bufaddr(v2_b_buf) + 32 * k;
 }
 
 @total @pre(t <= 10) fn v2_topic(t: u64) -> u64 {

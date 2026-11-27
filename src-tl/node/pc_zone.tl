@@ -61,6 +61,7 @@ const ZF_FUEL = 16777216;
 
 var zc_inited: u64;
 var zc_w: u64;           // scratch words zc_w + 32k, k < 24
+var zc_w_buf: [u8; 768];
 var zc_portal: u64;      // portal address (32): bufaddr(zc_portalb)
 var zc_portalb: [u8; 32];
 var zc_ver: u64;         // 0x5a56.. (32)
@@ -102,7 +103,7 @@ const ZC_T_CREATED = 5;
         return 0;
     }
     zc_inited = 1;
-    zc_w = nd_alloc(32 * 24);
+    zc_w = bufaddr(zc_w_buf);
     zc_portal = bufaddr(zc_portalb);
     zc_ver = np_c20(0x5a560000);
     zc_msg = np_c20(0x5a4d0000);
@@ -148,8 +149,8 @@ const ZC_T_CREATED = 5;
     return zc_scr;
 }
 
-@trusted("word k of zc_w, its init: arena_alloc(32 * 24); k <= 23; before the init zc_w is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 23) fn zc_wd(k: u64) -> u64 {
-    return zc_w + 32 * k;
+@total @span(return, 32) @pre(k <= 23) fn zc_wd(k: u64) -> u64 {
+    return bufaddr(zc_w_buf) + 32 * k;
 }
 
 // The address[] at tuple offset word ow (tuple at tb, calldata end ce) into
