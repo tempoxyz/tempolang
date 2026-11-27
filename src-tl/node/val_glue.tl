@@ -317,6 +317,14 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
             k = k + 1;
         }
     }
+    if (vd_es_out | vd_es_got) != 0 {
+        na_eputs(vg_m_es, 24);
+        na_enum(vd_es_out);
+        na_eput(47);
+        na_enum(vd_es_got);
+        na_eput(47);
+        na_enum(vd_seeds);
+    }
     if (vg_n_st_sent | vg_n_st_in) != 0 {
         na_eputs(vg_m_st, 48);
         na_enum(vg_n_st_sent);
@@ -3380,6 +3388,7 @@ var vg_n_ex_fork: u64;          // early children forked
 var vg_n_ex_kept: u64;          // the verified block's build left to one (no fork after the verification)
 var vg_n_ex_bad: u64;           // an early child dropped: it failed or loaded another root
 var vg_m_ex: [u8; 40] = " early sent/in/fork/kept/bad/ok ";
+var vg_m_es: [u8; 24] = " seeds out/in/recovered ";
 
 // After the broadcast of our block out: the build child's write set for it
 // to the gossip peers (only when the child built out and dumped one).
@@ -3406,8 +3415,37 @@ var vg_m_ex: [u8; 40] = " early sent/in/fork/kept/bad/ok ";
     mem_copy(m + 26, out, 32);
     mem_copy(m + 58, mem_sl(h, PR_FX_SZ, 104, 32), 32);
     store64(m + 90, w);
+    // to the next view's leader alone once its seed (early, drivers/
+    // sx_validator.tl vd_es_send) named it; none when we lead it (our own
+    // build child is on this block)
+    let i = vg_ex_to(wadd(view, 1));
+    if i == U64_ALL {
+        return 0;
+    }
     vg_n_ex_sent = wadd(vg_n_ex_sent, 1);
-    return vg_gossip_send(m, mn);
+    return vg_send_one(i, m, mn);
+}
+
+// The peer index of view v's leader when its seed named another validator
+// (U64_ALL: not known yet, or us).
+@total fn vg_ex_to(v: u64) -> u64 {
+    let l = sx_leader(v);
+    if l == SX_NOLEADER || l >= SX_NMAX || l == sx_me[sx_inst] {
+        return U64_ALL;
+    }
+    let i = vd_peer_of(l);
+    if i == np_me {
+        return U64_ALL;
+    }
+    return i;
+}
+
+// Channel 6 message (p, n) to peer i alone.
+@total @span(p, n) fn vg_send_one(i: u64, p: u64, n: u64) -> u64 {
+    if i == U64_ALL || i == np_me {
+        return 0;
+    }
+    return np_send(i, 6, 0, p, n);
 }
 
 // A peer's write set (n bytes at p), kept for node_verify.
@@ -3454,8 +3492,8 @@ fn vg_ex_try() -> u64 {
     if e != sx_hook_epoch || vt_st[s] != VT_HAVE || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 || v >= U64_ALL - 1 {
         return vg_ex_no(3);
     }
-    if vg_other_leads(v + 1) == 1 {
-        return vg_ex_no(4);
+    if sx_leader(v + 1) != sx_me[sx_inst] {
+        return vg_ex_no(4);          // another leads the next view, or its seed is not here yet
     }
     if vtx_ovl_has(parent) != 1 && (vt_have_tip == 0 || mem_eq(parent, bufaddr(vt_tip), 32) == 0) {
         return vg_ex_no(5);

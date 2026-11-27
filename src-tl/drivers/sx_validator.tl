@@ -981,6 +981,63 @@ var vd_seed_bad: u64;
     return 1;
 }
 
+// Early seeds (TL_EX on; tempolang peers, channel 6): as it enters a view a
+// validator sends the peers its partial seed signature of that view (tag
+// VD_ES_TAG, version 1, epoch and view u64 LE, the 48 bytes), the same
+// partial its first vote of the view carries (the seed signs the round
+// alone, not a proposal), so the view's seed, and with it the next view's
+// leader, is recovered (ps_add, checked by one pairing) before the view's
+// block arrives: only that leader then forks an early build child on the
+// block (node/val_glue.tl vg_ex_try) and gets the block's write set. A
+// missing or bad partial costs only the shortcut: the votes' partials and
+// the certificate's seed elect as before.
+const VD_ES_TAG = 0xf8;
+const VD_ES_LEN = 66;
+var vd_es_v: u64;               // the view (+ 1) whose partial went out
+var vd_es_e: u64;               // its epoch
+var vd_es_buf: [u8; 66];
+var vd_es_rm: [u8; 64];
+var vd_es_out: u64;             // early partials sent
+var vd_es_got: u64;             // received from peers
+
+fn vd_es_send() -> u64 {
+    let v = sx_view[0];
+    if vg_ex_on == 0 || v >= SX_VLIM || (vd_es_v == v + 1 && vd_es_e == vd_epoch) {
+        return 0;
+    }
+    vd_es_v = v + 1;
+    vd_es_e = vd_epoch;
+    let rm = bufaddr(vd_es_rm);
+    let rl = cw_encode_round(rm, 64, 0, vd_epoch, v);
+    if rl > 64 {
+        return 0;
+    }
+    let b = bufaddr(vd_es_buf);
+    if cws_sign(3, rm, rl, mem_sl(b, VD_ES_LEN, 18, 48)) == 0 {
+        return 0;
+    }
+    store8(b, VD_ES_TAG);
+    store8(b + 1, 1);
+    store64(b + 2, vd_epoch);
+    store64(b + 10, v);
+    ps_add(sx_now[0], v, vd_me, mem_sl(b, VD_ES_LEN, 18, 48));
+    vd_es_out = wadd(vd_es_out, 1);
+    return np_bcast(6, 0, b, VD_ES_LEN);
+}
+
+// A peer's early partial (m, mn: one channel 6 message with VD_ES_TAG).
+@span(m, mn) fn vd_es_in(now: u64, m: u64, mn: u64) -> u64 {
+    if mn != VD_ES_LEN || np_from >= 16 || vd_faulty[np_from] == 1 || load64(m + 2) != vd_epoch {
+        return 0;
+    }
+    let sg = vd_pmap[np_from];
+    if sg >= vd_n {
+        return 0;
+    }
+    vd_es_got = wadd(vd_es_got, 1);
+    return ps_add(now, load64(m + 10), sg, mem_sl(m, mn, 18, 48));
+}
+
 // Recovered seeds wait here until the outbound queue was sent: sx_on_seed
 // begins a new voter step, which clears the voter's outbound queue, so it
 // must never run inside a handler or vd_flush.
@@ -1061,6 +1118,7 @@ fn vd_flush() -> u64 {
         o = o + 1;
     }
     sx_ob_n = 0;
+    vd_es_send();
     flush();
     return 0;
 }
@@ -3150,6 +3208,8 @@ fn main() -> u64 {
                         np_send(np_from, 5, dk_epoch, mem_sl(dk_reply_m(), 128, 0, rk), rk);
                     }
                 }
+            } else if np_ch == 6 && mn >= 2 && load8(m) == VD_ES_TAG && load8(m + 1) == 1 {
+                vd_es_in(now, m, mn);
             } else if np_ch == 6 {
                 vd_node_tx_in(m, mn);
             } else {
