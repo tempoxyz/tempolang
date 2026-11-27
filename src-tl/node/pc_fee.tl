@@ -154,7 +154,7 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
 
 // after the op, for a kept amount: TIP20Token::from_address(token), the
 // transfer to the validator, FeesDistributed(validator, token, amount).
-@span(a, 256) fn fe_dist_send(a: u64) -> u64 {
+@total @span(a, 256) fn fe_dist_send(a: u64) -> u64 {
     let amt = fe_bw(18);
     if w_is_zero(amt) {
         return NP_OK;
@@ -215,7 +215,7 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
 // to, RebalanceSwap(userToken, validatorToken, caller, amount_in,
 // amountOut). amount_in = amountOut * N / SCALE + 1 again (amountOut is
 // a u128 here).
-@span(a, 256) fn fe_rebal_em(a: u64) -> u64 {
+@total @span(a, 256) fn fe_rebal_em(a: u64) -> u64 {
     fe_init();
     let ub = fe_bw(16);
     w_to_be(ub, 0, a);
@@ -373,7 +373,7 @@ var fe_args: u64;
 // mint's host step (node hook mint step, v the amount), where the reference
 // transfers: system_transfer_from(fee manager, caller, amount) on the
 // validator token.
-@span(v, 32) fn fe_mint_xfer(v: u64) -> u64 {
+@total @span(v, 32) fn fe_mint_xfer(v: u64) -> u64 {
     fe_init();
     let vt = fe_arg20(1, 17);
     let caller20 = fe_arg20(4, 20);
@@ -385,7 +385,7 @@ var fe_args: u64;
 
 // mint's step after the op: Mint(caller, to, userToken, validatorToken,
 // amount, liquidity), the liquidity in the ghost out.
-@span(a, 256) fn fe_mint_em(a: u64) -> u64 {
+@total @span(a, 256) fn fe_mint_em(a: u64) -> u64 {
     fe_init();
     fe_args = 0;
     let ub = fe_bw(16);
@@ -419,7 +419,7 @@ var fe_args: u64;
 // ghosts out and out_b): the user token's transfer of its amount to to,
 // the validator token's, Burn(caller, userToken, validatorToken, amounts,
 // liquidity, to).
-@span(a, 256) fn fe_burn_em(a: u64) -> u64 {
+@total @span(a, 256) fn fe_burn_em(a: u64) -> u64 {
     fe_init();
     fe_args = 0;
     let ub = fe_bw(16);
