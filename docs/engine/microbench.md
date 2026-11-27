@@ -436,6 +436,28 @@ verdict, message and pooled entry with it on and off. Same Hand, same input, N=4
 Of af_admit's ~3 us, the replay hash is ~2 (tx_sighash's re-encoding ~1.45, the keccak ~0.5), the seen read with its
 slot's keccak ~0.55 and the shape checks ~0.45 (profiled once with a clock per step).
 
+**Front workers' share** (TL_ADM_PRE, on by default; `adm_fast.tl` af_wpre, af_wfin, af_take): what af_admit computes
+without state is a function of the bytes and of the head's chain id, gas limit, timestamp and the fork's gas constants,
+so each front worker computes it into the call's ring entry (`rpc_fw.tl` fw_sender, right after the sender's
+recovery): af_shape, the head checks against the head the mempool process publishes (worker header slot 62), the
+replay hash with the worker's sender (its signing payload is the one recover_sender just hashed, checked against that
+signing hash) and its seen slot, stamped with the head values it used. The mempool process takes an entry only when
+its stamp equals its own head's values at admission, else computes everything itself, so every verdict, message
+and pooled entry is the same (tests/node/adm_fast: through the rings with the precompute used, unused, and against
+stale heads, against the slow path). Everything else stays in pl_admit's order: decode, the worker's hash and sender,
+the sender cache, pl_validate's checks, the per-head facts, the sender's balance, seen[replay hash], the pool. The ring
+passes time the validator's serial part, `vr_fr_one` on entries staged untimed as a worker stages them (N=40,000,
+RUNS=7, same Hand, unpinned, load 2-3):
+
+| ring pass | precompute used (best / median ns) | unused (today's path) |
+|---|---|---|
+| ring_pre / ring_nopre: admitted into an empty pool | **2,374 / 2,581** | 4,688 / 4,861 |
+| ring_full_pre / ring_full_nopre: refused "txpool is full" (pool at its pending cap) | **1,635 / 2,201** | 4,085 / 4,390 |
+
+The workers pay ~1.6 us more per 0x76 tx (af_shape 0.45, the payload's check 0.4, the replay hash and its slot 0.7),
+in parallel. What is left serially for an admitted tx: decode 0.6, copy 0.15, sender cache 0.15, fields and checks
+0.25, the sender's balance and seen read ~0.4, pool 0.5, announce 0.3; vr_fr_drain reads the clock once per 16 calls.
+
 ## Implied budgets
 
 - **Cold reads:** per core ~200k/s on ext4/md (5.0 µs CPU each), ~300k/s raw NVMe + fixed buffers, ~341k/s

@@ -45,6 +45,21 @@
 // Per transaction three state reads: the sender's account, pathUSD
 // balances[sender] and seen[replay hash]. TL_ADM_FAST=0 (rpc_pool.tl
 // pl_init) turns it off; tests/node/adm_fast compares the two.
+//
+// The front workers' share (TL_ADM_PRE, default on: rpc_pool.tl pl_init).
+// Everything above that needs no state or pool is a function of the
+// transaction's bytes and of the head env's chain id, gas limit, timestamp
+// and the fork's four gas constants, so a front worker
+// (node/rpc_workers.tl rfr_dispatch, node/rpc_fw.tl fw_sender) computes it
+// once per call into the call's ring entry (af_wpre, af_wfin): af_shape,
+// the head checks (af_hchk) against the head the mempool process published
+// (af_pub, when it learns a key's facts), the replay hash with the sender
+// the worker recovered, and that hash's seen slot. The entry carries the
+// values it was computed against (its stamp); af_admit uses the entry
+// (af_take) only when the stamp equals its own head's values now, else
+// (a head that moved, a torn read of the published words, no entry) it
+// computes all of it itself, so its verdict is the same either way. A
+// worker never answers: every verdict is still pl_admit's.
 
 const AF_MAXCD = 65536;       // calldata bytes the fast path counts
 const AF_EXPIRY = 300;        // the nonce precompile's MAX_EXPIRY_SECS (T11+)
@@ -67,6 +82,15 @@ var af_vb: u64;
 var af_n_fast: u64;           // counts: accepted here, heads learned, heads whose facts failed
 var af_n_learn: u64;
 var af_n_nofact: u64;
+var af_pre: u64;              // TL_ADM_PRE: 0 the front workers' share unused, else used (default 1)
+var af_n_pre: u64;            // af_admit: entries taken whole, taken but stale (their stamp not the head's)
+var af_n_stale: u64;
+var af_tk: u64;               // af_take: vr_n_fr + 1 at the last take (one per vr_fr_one call)
+var af_pf: u64;               // the taken entry's flags (0: none)
+var af_pv: u64;               // af_pub: the last version published
+var af_sv: [u64; 7];          // the taken entry's stamp (AFE_ST)
+var af_sk: [u8; 32];          // its seen slot and sender
+var af_snd: [u8; 32];
 
 var af_path: [u8; 32];        // pathUSD 0x20c0.., the fee manager 0xfeec.., the TIP-403
 var af_fm: [u8; 32];          // registry 0x403c.., the nonce precompile 0x4e4f4e4345..
@@ -91,6 +115,29 @@ var af_pb: [u8; 4096];
 const AF_SC = 16384;
 var af_sc: [u8; 1048576];
 var af_sgen: u64;             // bumped at every key change: older entries are stale
+
+// A front worker's ring entry (node/rpc_fw.tl rfr_ent) past the call's
+// header: the precompute's flags (1: af_shape and af_hchk passed at the
+// stamp; 3: and the seen slot is there), the stamp (chain id, gas limit,
+// timestamp, gp(GP_TX), gp(GP_TX_DATA_ZERO), gp(GP_TX_FLOOR_PER_TOKEN),
+// gp(GP_TX_GAS_CAP)), af_shape's af_tok, af_gl, af_vb and af_mw, the
+// signing payload's length; then in the answer's message area, which the
+// validator writes only after admitting the call: the seen slot
+// (keccak(replay hash || 1)) and the signing payload, the sender after it.
+const AFE_FL = 128;
+const AFE_ST = 136;
+const AFE_TOK = 192;
+const AFE_GL = 200;
+const AFE_VB = 208;
+const AFE_MW = 216;
+const AFE_PN = 248;
+const AFE_SEEN = 256;
+const AFE_PB = 288;
+const AFE_PMAX = 4044;        // RFR_EDATA - AFE_PB - 20
+// The published head: worker header slot AF_PUB (node/rpc_fw.tl rfr_hdr,
+// a slot no worker has): its version at +0 (0 none, odd while written),
+// then the stamp's seven words.
+const AF_PUB = 62;
 
 // 1 when the 20 bytes at a are pathUSD (0x20c0 and 18 zero bytes).
 @total @span(a, 20) fn af_is_path(a: u64) -> u64 {
@@ -345,11 +392,194 @@ fn af_shape(t: u64) -> u64 {
     return 1;
 }
 
+// af_admit's checks of decoded tx t (af_shape ran: af_tok, af_gl, af_vb)
+// against a head's chain id, gas limit, timestamp and gas constants: 1
+// when they pass.
+fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor: u64, gcap: u64) -> u64 {
+    if t >= POOL {
+        return 0;
+    }
+    let s = pool_v(t);
+    let gl = af_gl;
+    let va = pool_v(fld(s, 9));
+    let vb = af_vb;
+    if pool_v(fld(s, 0)) != chain || gl > glh || (gcap != 0 && gl > gcap) {
+        return 0;
+    }
+    if (va != 0 && now < va) || vb <= now || vb - now > AF_EXPIRY {
+        return 0;
+    }
+    let tok = af_tok;
+    if tok > 4 * AF_MAXCD || gtx > 1048576 || gzero > 1048576 || gfloor > 1048576 {
+        return 0;
+    }
+    let need = gtx + tok * gzero + HD_EXP_GAS;
+    let floor = 0;
+    if gfloor != 0 {
+        floor = gtx + gfloor * tok;
+    }
+    if gl < need || gl < floor {
+        return 0;
+    }
+    return 1;
+}
+
+// The mempool process: the head env's stamp values published for the
+// front workers (ok 1), or none (ok 0); written only when they change.
+@span(env, BE_SIZE) fn af_pub(env: u64, ok: u64) -> u64 {
+    if fw_ring == 0 {
+        return 0;
+    }
+    let h = rfr_hdr(AF_PUB);
+    if ok == 0 || af_pre == 0 {
+        if load64(h) != 0 {
+            store64(h, 0);
+        }
+        return 0;
+    }
+    if load64(h) != 0 && load64(h) == af_pv && load64(h + 8) == load64(env + BE_CHAIN_ID) && load64(h + 16) == load64(env + BE_GAS_LIMIT) && load64(h + 24) == load64(env + BE_TIMESTAMP) && load64(h + 32) == af_gtx && load64(h + 40) == af_gzero && load64(h + 48) == af_gfloor && load64(h + 56) == af_gcap {
+        return 0;
+    }
+    store64(h, 1);
+    store64(h + 8, load64(env + BE_CHAIN_ID));
+    store64(h + 16, load64(env + BE_GAS_LIMIT));
+    store64(h + 24, load64(env + BE_TIMESTAMP));
+    store64(h + 32, af_gtx);
+    store64(h + 40, af_gzero);
+    store64(h + 48, af_gfloor);
+    store64(h + 56, af_gcap);
+    af_pv = wadd(af_pv, 2);
+    if af_pv == 0 {
+        af_pv = 2;
+    }
+    store64(h, af_pv);
+    return 0;
+}
+
+// A front worker: the stateless part of af_admit for decoded tx t staged
+// in ring entry e (node/rpc_fw.tl fw_sender), right after recover_sender
+// recovered or queued its sender, so the encoder still holds tx_sighash's
+// payload (wb, wp bytes; used only when it hashes to the signing hash
+// recover_sender took, sh_hash): af_shape and af_hchk against the
+// published head, the stamp and af_shape's values, the payload kept for
+// af_wfin. Flags 1 when all of it passed, else 0 (the validator then
+// computes it, its own verdict either way).
+@span(e, RFR_ES) fn af_wpre(t: u64, e: u64) -> u64 {
+    store64(e + AFE_FL, 0);
+    if fw_ring == 0 {
+        return 0;
+    }
+    let h = rfr_hdr(AF_PUB);
+    let v = load64(h);
+    if v == 0 || (v & 1) == 1 {
+        return 0;
+    }
+    let chain = load64(h + 8);
+    let glh = load64(h + 16);
+    let now = load64(h + 24);
+    let gtx = load64(h + 32);
+    let gzero = load64(h + 40);
+    let gfloor = load64(h + 48);
+    let gcap = load64(h + 56);
+    if load64(h) != v || af_shape(t) == 0 || af_hchk(t, chain, glh, now, gtx, gzero, gfloor, gcap) == 0 {
+        return 0;
+    }
+    let wn = wp;
+    if wn == 0 || wn > AFE_PMAX {
+        return 0;
+    }
+    let pb = enc_at(0, wn);
+    keccak256(pb, wn, bufaddr(af_rk));
+    if hd_eq(bufaddr(af_rk), bufaddr(sh_hash), 32) == 0 {
+        return 0;
+    }
+    hd_copy(e + AFE_PB, pb, wn);
+    store64(e + AFE_PN, wn);
+    store64(e + AFE_ST, chain);
+    store64(e + AFE_ST + 8, glh);
+    store64(e + AFE_ST + 16, now);
+    store64(e + AFE_ST + 24, gtx);
+    store64(e + AFE_ST + 32, gzero);
+    store64(e + AFE_ST + 40, gfloor);
+    store64(e + AFE_ST + 48, gcap);
+    store64(e + AFE_TOK, af_tok);
+    store64(e + AFE_GL, af_gl);
+    store64(e + AFE_VB, af_vb);
+    hd_copy(e + AFE_MW, bufaddr(af_mw), 32);
+    store64(e + AFE_FL, 1);
+    return 0;
+}
+
+// A front worker: entry e's sender (at +48) is known: the replay hash
+// (hd_aa, T1B+: keccak(signing payload || sender)) and its seen slot
+// (flags 3).
+@span(e, RFR_ES) fn af_wfin(e: u64) -> u64 {
+    let wn = load64(e + AFE_PN);
+    if load64(e + AFE_FL) != 1 || wn == 0 || wn > AFE_PMAX {
+        return 0;
+    }
+    hd_copy(e + AFE_PB + wn, e + 48, 20);
+    keccak256(e + AFE_PB, wn + 20, e + AFE_SEEN);
+    af_map(e + AFE_SEEN, e + AFE_SEEN, 32, 1);
+    store64(e + AFE_FL, 3);
+    return 0;
+}
+
+// The mempool process: the ring entry node/val_rpc.tl vr_fr_one is
+// admitting (vr_fr_e), at most once per call (vr_n_fr counts the calls):
+// its flags (0: none, or no precompute), its values into af_sv, af_tok,
+// af_gl, af_vb, af_mw and, with flags 3, its seen slot and sender into
+// af_sk, af_snd.
+fn af_take() -> u64 {
+    af_pf = 0;
+    let p = vr_fr_e;
+    let tk = wadd(vr_n_fr, 1);
+    if af_pre == 0 || p == 0 || fw_ring == 0 || af_tk == tk || p < wadd(fw_ring, 8192) {
+        return 0;
+    }
+    af_tk = tk;
+    let k = wsub(wsub(p, fw_ring), 8192) / RFR_ES;
+    if k >= FW_MAX * RFR_N {
+        return 0;
+    }
+    let e = rfr_ent(k / RFR_N, k % RFR_N);
+    if e != p {
+        return 0;
+    }
+    let f = load64(e + AFE_FL);
+    if f != 1 && f != 3 {
+        return 0;
+    }
+    let i = 0;
+    while i < 7 fuel 7 {
+        af_sv[i] = load64(e + AFE_ST + 8 * i);
+        i = i + 1;
+    }
+    af_tok = load64(e + AFE_TOK);
+    af_gl = load64(e + AFE_GL);
+    af_vb = load64(e + AFE_VB);
+    hd_copy(bufaddr(af_mw), e + AFE_MW, 32);
+    if f == 3 && (load64(e + 8) & 1) == 1 {
+        hd_copy(bufaddr(af_sk), e + AFE_SEEN, 32);
+        hd_copy(bufaddr(af_snd), e + 48, 20);
+    } else {
+        f = 1;
+    }
+    af_pf = f;
+    return f;
+}
+
 // Admission of decoded tx t from a20 at the head env (pl_exec's caller ran
 // pl_head_env, whose key is kn, kh; xmode is TL_POOL_EXEC): 1 accepted
-// (pl_exec accepts it), 0 unknown.
+// (pl_exec accepts it), 0 unknown. A front worker's entry (af_take) stands
+// in for af_shape, for af_hchk when its stamp is this head's, and for the
+// replay hash and its seen slot when its sender is a20.
 @span(a20, 20, env, BE_SIZE) fn af_admit(t: u64, a20: u64, env: u64, xmode: u64, kn: u64, kh: u64) -> u64 {
-    if af_on == 0 || xmode != 0 || af_shape(t) == 0 {
+    if af_on == 0 || xmode != 0 {
+        return 0;
+    }
+    let pf = af_take();
+    if pf == 0 && af_shape(t) == 0 {
         return 0;
     }
     if af_kn != kn || af_kh != kh || af_kg != af_gen {
@@ -363,35 +593,22 @@ fn af_shape(t: u64) -> u64 {
         } else {
             af_n_nofact = wadd(af_n_nofact, 1);
         }
+        af_pub(env, af_ok);
     }
     if af_ok == 0 {
         return 0;
     }
-    let s = pool_v(t);
-    let gl = af_gl;
     let now = load64(env + BE_TIMESTAMP);
-    let va = pool_v(fld(s, 9));
-    let vb = af_vb;
-    if pool_v(fld(s, 0)) != load64(env + BE_CHAIN_ID) || gl > load64(env + BE_GAS_LIMIT) || (af_gcap != 0 && gl > af_gcap) {
-        return 0;
-    }
-    if (va != 0 && now < va) || vb <= now || vb - now > AF_EXPIRY {
-        return 0;
-    }
-    let tok = af_tok;
-    let gtx = af_gtx;
-    let gzero = af_gzero;
-    let gfloor = af_gfloor;
-    if tok > 4 * AF_MAXCD || gtx > 1048576 || gzero > 1048576 || gfloor > 1048576 {
-        return 0;
-    }
-    let need = gtx + tok * gzero + HD_EXP_GAS;
-    let floor = 0;
-    if gfloor != 0 {
-        floor = gtx + gfloor * tok;
-    }
-    if gl < need || gl < floor {
-        return 0;
+    let chain = load64(env + BE_CHAIN_ID);
+    let glh = load64(env + BE_GAS_LIMIT);
+    if pf == 0 || af_sv[0] != chain || af_sv[1] != glh || af_sv[2] != now || af_sv[3] != af_gtx || af_sv[4] != af_gzero || af_sv[5] != af_gfloor || af_sv[6] != af_gcap {
+        if pf != 0 {
+            af_n_stale = wadd(af_n_stale, 1);
+            pf = 0;
+        }
+        if af_hchk(t, chain, glh, now, af_gtx, af_gzero, af_gfloor, af_gcap) == 0 {
+            return 0;
+        }
     }
     // the sender has no code; its pathUSD balance (cached at the key)
     let sl = bufaddr(af_sl);
@@ -404,21 +621,27 @@ fn af_shape(t: u64) -> u64 {
     if w_lt(bw, bufaddr(af_mw)) {
         return 0;
     }
-    // the replay hash (hd_aa, T1B+): keccak(signing payload || sender)
-    let hh = bufaddr(af_hh);
-    if tx_sighash(t, hh) != 0 {
-        return 0;
+    if pf == 3 && hd_eq(bufaddr(af_snd), a20, 20) {
+        // the worker's replay hash, with this sender: its seen slot
+        hd_copy(sl, bufaddr(af_sk), 32);
+        af_n_pre = wadd(af_n_pre, 1);
+    } else {
+        // the replay hash (hd_aa, T1B+): keccak(signing payload || sender)
+        let hh = bufaddr(af_hh);
+        if tx_sighash(t, hh) != 0 {
+            return 0;
+        }
+        let wn = wp;
+        if wn > AF_PB - 20 {
+            return 0;
+        }
+        let pb = bufaddr(af_pb);
+        hd_copy(pb, enc_at(0, wn), wn);
+        hd_copy(pb + wn, a20, 20);
+        keccak256(pb, wn + 20, hh);
+        af_map(sl, hh, 32, 1);
     }
-    let wn = wp;
-    if wn > AF_PB - 20 {
-        return 0;
-    }
-    let pb = bufaddr(af_pb);
-    hd_copy(pb, enc_at(0, wn), wn);
-    hd_copy(pb + wn, a20, 20);
-    keccak256(pb, wn + 20, hh);
     // seen[replay hash] fits a u64 and is <= now
-    af_map(sl, hh, 32, 1);
     if tp_if_sload(bufaddr(af_non), sl, v) != IF_OK || hd_iszero(v, 24) == 0 || hd_be64(v) > now {
         return 0;
     }

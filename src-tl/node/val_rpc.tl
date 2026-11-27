@@ -238,8 +238,8 @@ var vr_fr_k: u64;                  // front workers asked for (TL_RPCW)
 // most VR_FR_MAX): how many.
 const VR_FR_MAX = 256;
 var vr_fr_n: u64;                  // front workers
-var vr_fr_e: u64;                  // the entry pl_admit is admitting
-var vr_n_fr: u64;                  // calls admitted from the rings
+// vr_fr_e, the entry pl_admit is admitting, and vr_n_fr, the calls admitted
+// from the rings: node/rpc_fw.tl (node/adm_fast.tl af_take reads them)
 var vr_n_fr_rec: u64;              // of which with the worker's sender
 var vr_rpc_us: u64;                // time vr_poll and vr_poll_until spent (us)
 fn vr_fr_one(e: u64) -> u64 {
@@ -294,7 +294,7 @@ fn vr_fr_drain(end: u64) -> u64 {
                 if end == 0 && k >= VR_FR_MAX {
                     stop = 1;
                 }
-                if end != 0 && imp_now_us() >= end {
+                if end != 0 && (k & 15) == 0 && imp_now_us() >= end {
                     stop = 1;
                 }
             }

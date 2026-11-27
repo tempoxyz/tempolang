@@ -13,6 +13,9 @@
 #   admit block_<x> <best us> <median us> pooled=<n> per_tx_40k=<ns>
 #   admit reads <stage> <kind>=<per tx> ...       (state calls per tx)
 #   admit read0 <kind> <stage> <address> <slot>   (tx 0's, one by one)
+#   admit ring_<pass> <best ns/tx> <median ns/tx> (vr_fr_one: the validator's
+#                                                  serial part, entries staged
+#                                                  by node/rpc_fw.tl fw_sender)
 #   admit dup r=1 msg=already known
 # (the stages are listed at the top of src-tl/drivers/engine_admit.tl).
 # usage: scripts/engine/admit_bench.sh [OUT]   (OUT: also the raw output there)

@@ -27,6 +27,15 @@
 #   senders, the policy binding set to ALLOW_ALL (fast path on), the
 #   beneficiary's validator token AlphaUSD, pathUSD's currency EUR.
 # Each state also checks the fast path's count (on or off as stated).
+# The front workers' share (adm_fast.tl af_wpre, af_wfin, af_take): each
+# state runs again through the front workers' rings (COUNT 3: every
+# transaction staged as rpc_workers.tl rfr_dispatch stages it, rpc_fw.tl
+# fw_sender's sender and precompute, admitted by val_rpc.tl vr_fr_one),
+# TL_ADM_PRE=1 and 0, and with stale heads (COUNT 4: five of every six
+# staged against a published head that is not the validator's: timestamp
+# +1 / -1, chain id, gp(GP_TX), gas limit); every transcript must be the
+# slow path's, the precompute taken where the fast path is on (and never
+# with TL_ADM_PRE=0) and found stale with stale heads.
 # usage: tests/node/adm_fast/run.sh <tlc>   (from the repository root)
 # env: SEED (default 1), NRAND (random transactions, default 1200),
 #      ADMIT_BIN (the driver, built from this tree, instead of building it),
@@ -168,7 +177,23 @@ run() {
     on) [ "$nf" -gt 0 ] || fail "$name: no fast admissions" ;;
     off) [ "$nf" = 0 ] || fail "$name: $nf fast admissions where its facts fail" ;;
   esac
-  echo "adm_fast: $name ok: $NX txs, $acc admitted ($nf fast), $((NX - acc)) refused, $(grep -c '^P ' "$OUT/off" || :) pooled, identical"
+  # through the rings: the precompute used, unused, and against stale heads
+  for m in pre:3:1 nopre:3:0 stale:4:1; do
+    tag=${m%%:*}; c=${m#*:}; pv=${c#*:}; c=${c%%:*}
+    TL_ADM_PRE=$pv "$OUT/admit" "$NX" 1 "$c" < "$OUT/in" > "$OUT/r_$tag.log" 2>&1 || { tail -3 "$OUT/r_$tag.log"; fail "$name: ring $tag run exited"; }
+    grep -a '^[DPR] ' "$OUT/r_$tag.log" | sed 's/(max allowed: [0-9]*)/(max allowed: now)/' > "$OUT/r_$tag" || :
+    if ! cmp -s "$OUT/r_$tag" "$OUT/off"; then diff "$OUT/off" "$OUT/r_$tag" | head -20; fail "$name: the rings ($tag) changed admission"; fi
+  done
+  np=$(grep -a '^admit pre ' "$OUT/r_pre.log" | awk '{ print $3 }')
+  nn=$(grep -a '^admit pre ' "$OUT/r_nopre.log" | awk '{ print $3, $4 }')
+  ns=$(grep -a '^admit pre ' "$OUT/r_stale.log" | awk '{ print $3, $4 }')
+  [ "$nn" = "0 0" ] || fail "$name: TL_ADM_PRE=0 took precomputes: $nn"
+  case $want in
+    on) [ "$np" -gt 0 ] || fail "$name: no precompute taken"
+        [ "${ns#* }" -gt 0 ] || fail "$name: no stale precompute seen" ;;
+    off) [ "$np" = 0 ] || fail "$name: $np precomputes taken where its facts fail" ;;
+  esac
+  echo "adm_fast: $name ok: $NX txs, $acc admitted ($nf fast), $((NX - acc)) refused, $(grep -c '^P ' "$OUT/off" || :) pooled, identical; rings: $np precomputed, stale $ns"
   echo "$name" >> "$OUT/sum"
   [ -z "${KEEP:-}" ] || cp "$OUT/off" "$KEEP/$name.txt"
 }

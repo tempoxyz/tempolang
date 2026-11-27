@@ -2154,6 +2154,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_admit.tl` | `eal_pl_sender_pass` | node/rpc_pool.tl's pl_sender_pass of the 20 bytes at a20 (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_rpool_on_block` | node/rpc_pool.tl's rpool_on_block (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_listen` | node/val_rpc.tl's vr_listen (@legacy, not checked yet) |
+| `src-tl/drivers/engine_admit.tl` | `eal_vr_fr_one` | node/val_rpc.tl's vr_fr_one of the RFR_ES-byte front-worker ring entry e (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_anchor` | node/val_rpc.tl's vr_anchor of the n block bytes at b (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_spv_sink` | node/val_rpc.tl's spv_sink of the n bytes at p and the 32 bytes at h32 (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_pr_init` | node/propose.tl's pr_init (@legacy, not checked yet) |

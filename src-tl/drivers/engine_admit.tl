@@ -92,7 +92,24 @@
 // front): one seq_rec pass and one pl_admit pass with every state call
 // counted, "admit reads <stage> <kind>=<per tx x 100> ..." per stage and
 // "admit read0 ..." for each state call of tx 0 (kind, stage, address,
-// slot). COUNT 2: ea_diff below.
+// slot). COUNT 2: ea_diff below. COUNT 3: the same through the front
+// workers' rings (ea_stage: each transaction staged as
+// node/rpc_workers.tl rfr_dispatch stages it, with node/rpc_fw.tl
+// fw_sender's sender and node/adm_fast.tl precompute, then admitted by
+// node/val_rpc.tl vr_fr_one as vr_fr_drain admits it; TL_ADM_PRE=0 leaves
+// the precompute unused). COUNT 4: COUNT 3 with stale heads: five of every
+// six transactions staged against a published head that is not the
+// validator's (timestamp +1 or -1, chain id 1338, gp(GP_TX) - 1, gas limit
+// - 1), so their precompute must go unused.
+//
+// Ring passes (after the stages, in the timed run): every transaction
+// staged once (untimed, as a front worker would), then vr_fr_one over them
+// as the validator's serial part, with the precompute used and unused:
+//   ring_pre, ring_nopre            all N into an empty pool, each admitted
+//   ring_full_pre, ring_full_nopre  the first half admitted (untimed) under
+//                                   a pending cap of half, then the second
+//                                   half, each refused "txpool is full" as
+//                                   at a full pool (per tx of that half)
 //
 // Checked: the node code it drives (node/rpc_pool.tl, val_rpc.tl, propose.tl,
 // import.tl, the state front and backend) is @legacy, and is reached only
@@ -135,6 +152,7 @@ const EA_PC = 1048576;
 @trusted("node/rpc_pool.tl's pl_sender_pass of the 20 bytes at a20 (@legacy, not checked yet)") fn eal_pl_sender_pass(a20: u64) -> u64 { return pl_sender_pass(a20); }
 @trusted("node/rpc_pool.tl's rpool_on_block (@legacy, not checked yet)") fn eal_rpool_on_block() -> u64 { return rpool_on_block(); }
 @trusted("node/val_rpc.tl's vr_listen (@legacy, not checked yet)") fn eal_vr_listen(port: u64) -> u64 { return vr_listen(port); }
+@trusted("node/val_rpc.tl's vr_fr_one of the RFR_ES-byte front-worker ring entry e (@legacy, not checked yet)") @span(e, RFR_ES) fn eal_vr_fr_one(e: u64) -> u64 { return vr_fr_one(e); }
 @trusted("node/val_rpc.tl's vr_anchor of the n block bytes at b (@legacy, not checked yet)") fn eal_vr_anchor(b: u64, n: u64) -> u64 { return vr_anchor(b, n); }
 @trusted("node/val_rpc.tl's spv_sink of the n bytes at p and the 32 bytes at h32 (@legacy, not checked yet)") fn eal_spv_sink(p: u64, n: u64, h32: u64) -> u64 { return spv_sink(p, n, h32); }
 @trusted("node/propose.tl's pr_init (@legacy, not checked yet)") fn eal_pr_init() -> u64 { return pr_init(); }
@@ -293,6 +311,12 @@ var ea_s_xpc: [u8; 16] = "x_blk_warm_pc";
 var ea_s_sum: [u8; 16] = "t_sum";
 var ea_s_trec: [u8; 16] = "t_recover";
 var ea_s_bscan: [u8; 16] = "block_scan";
+var ea_s_rpre: [u8; 16] = "ring_pre";
+var ea_s_rnop: [u8; 16] = "ring_nopre";
+var ea_s_rfpre: [u8; 16] = "ring_full_pre";
+var ea_s_rfnop: [u8; 16] = "ring_full_nopre";
+var ea_m_pre: [u8; 8] = "pre ";
+var ea_pubs: [u64; 8];        // the published head, saved around a stale staging
 var ea_s_breo: [u8; 16] = "block_reoffer";
 var ea_s_binc: [u8; 16] = "block_included";
 var ea_sn: [u8; 512] = "copy head_env decode keccak sender sc_note fields stateless blk_begin exec_tx abort nonce_low find room put place fit announce ";
@@ -1013,6 +1037,123 @@ fn ea_check(kind: u64, ok: u64) -> u64 {
     return ea_line(name, ea_best, ea_med, ea_n);
 }
 
+// Transaction i staged in a front worker's ring entry (worker slot
+// i / RFR_N, position i % RFR_N) as node/rpc_workers.tl rfr_dispatch
+// stages it: its bytes and hash, then node/rpc_fw.tl fw_sender (its
+// sender and node/adm_fast.tl's precompute) and fw_flush; stale (COUNT 4)
+// against a published head moved as the header says for i % 6 = 1..5.
+fn ea_stage(i: u64, stale: u64) -> u64 {
+    let n = ea_len(i);
+    if i >= EA_MAXN || n == 0 || n >= EA_RAW || fw_ring == 0 {
+        return ea_bad(70);
+    }
+    let h = rfr_hdr(AF_PUB);
+    let m = i % 6;
+    if stale == 1 && m != 0 {
+        let k = 0;
+        while k < 8 fuel 8 {
+            ea_pubs[k] = load64(h + 8 * k);
+            k = k + 1;
+        }
+        if m == 1 {
+            store64(h + 24, wadd(load64(h + 24), 1));
+        } else if m == 2 {
+            store64(h + 24, wsub(load64(h + 24), 1));
+        } else if m == 3 {
+            store64(h + 8, 1338);
+        } else if m == 4 {
+            store64(h + 32, wsub(load64(h + 32), 1));
+        } else {
+            store64(h + 16, wsub(load64(h + 16), 1));
+        }
+    }
+    rwp_ms = i / RFR_N;
+    let e = rfr_ent(rwp_ms, i % RFR_N);
+    store64(e, n);
+    store64(e + 8, 0);
+    mem_copy(e + RFR_EBYTES, ea_rawp(i), n);
+    keccak256(ea_rawp(i), n, e + 16);
+    mem_copy(pl_buf, ea_rawp(i), n);
+    rs_pool_mark();
+    fw_sender(eal_pl_decode(n), i % RFR_N);
+    rs_pool_release();
+    fw_flush();
+    if stale == 1 && m != 0 {
+        let k = 0;
+        while k < 8 fuel 8 {
+            store64(h + 8 * k, ea_pubs[k]);
+            k = k + 1;
+        }
+    }
+    return 0;
+}
+
+// Transactions lo..hi through vr_fr_one from their ring entries (staged):
+// results into ea_res; how many were admitted.
+fn ea_rpass(lo: u64, hi: u64) -> u64 {
+    let ok = 0;
+    let i = lo;
+    while i < hi && i < EA_MAXN fuel EA_MAXN {
+        let e = rfr_ent(i / RFR_N, i % RFR_N);
+        rpc_ecode = 0;
+        rpc_emsg_n = 0;
+        eal_vr_fr_one(e);
+        let r = load64(e + 72);
+        ea_res[i] = r;
+        if r == 0 {
+            ok = wadd(ok, 1);
+        } else if load64(e + 88) != 32003 {
+            ea_res[i] = 2;
+        }
+        i = i + 1;
+    }
+    return ok;
+}
+
+// A ring pass (header): pre the precompute used (TL_ADM_PRE), full the
+// refused half.
+@span(name, 16) fn ea_rbench(pre: u64, full: u64, name: u64) -> u64 {
+    let h = ea_n / 2;
+    let cap = pl_cap_p;
+    let lo = 0;
+    if full == 1 {
+        lo = h;
+    }
+    let r = 0;
+    while r <= ea_runs && r < 64 fuel 64 {
+        ea_reset();
+        af_pre = 1;
+        if full == 1 {
+            pl_cap_p = h;
+            if ea_rpass(0, h) != h {
+                ea_bad(71);
+            }
+        }
+        af_pre = pre;
+        let t0 = ea_now();
+        let ok = ea_rpass(lo, ea_n);
+        let dt = wsub(ea_now(), t0);
+        af_pre = 1;
+        pl_cap_p = cap;
+        if (full == 0 && ok != ea_n) || (full == 1 && ok != 0) {
+            ea_bad(wadd(72, full));
+        }
+        let i = lo;
+        while full == 1 && i < ea_n && i < EA_MAXN fuel EA_MAXN {
+            if ea_res[i] != 1 {
+                ea_bad(74);
+            }
+            i = i + 1;
+        }
+        if r > 0 {
+            ea_tim[r - 1] = dt;
+        }
+        r = r + 1;
+    }
+    ea_stat(ea_runs);
+    return ea_line(name, ea_best, ea_med, wsub(ea_n, lo));
+}
+
 // A clock read's cost (ns): the mean of 100000 back to back.
 fn ea_calib() -> u64 {
     let k = 0;
@@ -1330,14 +1471,26 @@ fn ea_counts() -> u64 {
 // <nonce> <max fee> <priority fee> <gas> <valid_before>" per entry and
 // "R <pooled> <ready ring cursor>", the lines two runs (TL_ADM_FAST=1 and 0)
 // must agree on.
-fn ea_diff() -> u64 {
+// ring: 0 pl_admit at once, 1 through the rings (COUNT 3), 2 with stale
+// heads (COUNT 4).
+fn ea_diff(ring: u64) -> u64 {
     let i = 0;
     while i < ea_n && i < EA_MAXN fuel EA_MAXN {
         let n = ea_len(i);
-        mem_copy(pl_buf, ea_rawp(i), n);
-        rpc_ecode = 0;
-        rpc_emsg_n = 0;
-        let r = eal_pl_admit(n);
+        let r = 0;
+        if ring == 0 {
+            mem_copy(pl_buf, ea_rawp(i), n);
+            rpc_ecode = 0;
+            rpc_emsg_n = 0;
+            r = eal_pl_admit(n);
+        } else {
+            ea_stage(i, ring - 1);
+            rpc_ecode = 0;
+            rpc_emsg_n = 0;
+            let e = rfr_ent(i / RFR_N, i % RFR_N);
+            eal_vr_fr_one(e);
+            r = load64(e + 72);
+        }
         put('D'); put(' '); put_num(i); put(' '); put_num(r); put(' '); put_num(rpc_ecode); put(' ');
         if r != 0 {
             ea_emsg(4096);
@@ -1465,6 +1618,7 @@ fn main() -> u64 {
         exit(42);
     }
     vr_on = 1;
+    fw_map();
     eal_pl_init();
     read_in();
     ea_n = ea_input(want);
@@ -1493,8 +1647,8 @@ fn main() -> u64 {
         rs_pool_release();
         i = i + 1;
     }
-    if count == 2 {
-        ea_diff();
+    if count >= 2 && count <= 4 {
+        ea_diff(count - 2);
     } else if count == 1 {
         ea_counts();
     } else {
@@ -1512,14 +1666,30 @@ fn main() -> u64 {
         ea_bench(4, bufaddr(ea_s_xblk));
         ea_bench(5, bufaddr(ea_s_xpc));
         ea_blocks();
+        // the rings: every transaction staged once, at the published head
+        ea_reset();
+        let j = 0;
+        while j < ea_n && j < EA_MAXN fuel EA_MAXN {
+            ea_stage(j, 0);
+            j = j + 1;
+        }
+        ea_rbench(1, 0, bufaddr(ea_s_rpre));
+        ea_rbench(0, 0, bufaddr(ea_s_rnop));
+        ea_rbench(1, 1, bufaddr(ea_s_rfpre));
+        ea_rbench(0, 1, bufaddr(ea_s_rfnop));
     }
-    if count != 2 {
+    if count < 2 {
         ea_dup();
     }
     // node/adm_fast.tl's counts: accepted there, heads learned, heads without facts
     ea_adm();
     ea_puts(bufaddr(ea_m_fast), 8);
     put_num(af_n_fast); put(' '); put_num(af_n_learn); put(' '); put_num(af_n_nofact);
+    put('\n');
+    // and the front workers' precompute: taken whole, taken but stale
+    ea_adm();
+    ea_puts(bufaddr(ea_m_pre), 8);
+    put_num(af_n_pre); put(' '); put_num(af_n_stale);
     put('\n');
     ea_adm();
     ea_puts(bufaddr(ea_m_n), 8); put_num(ea_n);

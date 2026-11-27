@@ -33,7 +33,10 @@
 // (1: the sender at +48 was recovered), the hash at +16; the validator's
 // answer: pl_admit's result at +72, then the error's sign, code, message
 // length, data flag, data kind and data length at +80..+120, the message at
-// +256, the data at +4352; the raw bytes at +8448.
+// +256, the data at +4352; the raw bytes at +8448. Between, at +128..+256
+// and in the message area until the validator answers: the worker's
+// precompute of the admission (node/adm_fast.tl AFE_*, af_wpre, af_wfin),
+// against the head the validator publishes in header slot 62 (AF_PUB).
 const FW_MAX = 16;           // front workers at most
 const RFR_N = 4096;          // ring entries per front worker (a power of two; RFR_MAXB)
 const RFR_ES = 12288;        // entry bytes
@@ -46,6 +49,8 @@ const FW_RING = 805314560;   // 128 * RWP_MAX + FW_MAX * RFR_N * RFR_ES
 var fw_ring: u64;            // the ring (nd_mmap_shared)
 var rfr_hold_ms: u64;        // the validator's TL_RPC_HOLD_MS, set before the fork
 var fw_pep: [u64; 16];       // each worker's own epoll set + 1 (node/rpc_workers.tl rwp_fresh)
+var vr_fr_e: u64;            // the validator: the entry pl_admit is admitting (node/val_rpc.tl vr_fr_one)
+var vr_n_fr: u64;            // and the calls it admitted from the rings
 var fw_efd: [u64; 16];       // and its eventfd + 1
 
 // Worker s's header, and its entry for ring position i.
@@ -385,11 +390,45 @@ var fw_nsys: u64;            // reads and writes on connections
         if srq_rc[i] == 0 && fw_qi[i] != 0 {
             let e = rfr_ent(rwp_ms, wsub(fw_qi[i], 1));
             store64(e + 8, 1);
+            af_wfin(e);
         }
         fw_qi[i] = 0;
         i = i + 1;
     }
     return n;
+}
+
+// node/rpc_workers.tl rfr_dispatch's staged call at ring position i,
+// decoded as slot t (POOL: not one transaction): its sender, as pl_admit
+// would recover it (a 0x76 transaction's only with a primitive secp256k1
+// signature, sighash.tl tx_direct_secp), queued for the batched recovery
+// (crypto/hooks.tl srq_*: one inversion for up to EB_MAX signatures),
+// flushed when the queue fills and once per loop (fw_flush); and the
+// admission's stateless part (node/adm_fast.tl af_wpre, then af_wfin once
+// the sender is known).
+fn fw_sender(t: u64, i: u64) -> u64 {
+    let e = rfr_ent(rwp_ms, i);
+    store64(e + AFE_FL, 0);
+    if t >= POOL || tx_direct_secp(t) == 0 {
+        return 0;
+    }
+    let pos = srq_arm(e + 48);
+    let rc = recover_sender(t, e + 48);
+    srq_disarm();
+    if rc != IF_OK {
+        return 0;
+    }
+    af_wpre(t, e);
+    if srq_n > pos && pos < 256 {
+        fw_qi[pos] = wadd(i, 1);
+        if srq_full() == 1 {
+            fw_flush();
+        }
+    } else {
+        store64(e + 8, 1);
+        af_wfin(e);
+    }
+    return 0;
 }
 
 // ---- connections -----------------------------------------------------------

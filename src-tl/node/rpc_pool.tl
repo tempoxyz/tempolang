@@ -119,6 +119,7 @@ var pk_aqmax: [u8; 24] = "TL_POOL_ACCOUNT_QUEUED=";
 var pk_gpct: [u8; 24] = "TL_POOL_GOSSIP_PCT=";
 var pk_xmode: [u8; 16] = "TL_POOL_EXEC=";
 var pk_afast: [u8; 16] = "TL_ADM_FAST=";   // 0: no admission fast path (node/adm_fast.tl)
+var pk_apre: [u8; 16] = "TL_ADM_PRE=";     // 0: the front workers' share of it unused
 
 // the decoded transaction's fields (pl_fields)
 var plf_nonce: u64;
@@ -193,6 +194,7 @@ fn pl_init() -> u64 {
     pl_gpct = imp_env(bufaddr(pk_gpct), 19, PL_GPCT);
     pl_xmode = imp_env(bufaddr(pk_xmode), 13, 0);
     af_on = imp_env(bufaddr(pk_afast), 12, 1);
+    af_pre = imp_env(bufaddr(pk_apre), 11, 1);
     // both subpools fit the store with room for a promotion's overflow
     if pl_cap_p < 1 {
         pl_cap_p = 1;

@@ -650,34 +650,16 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
             rfr_again = 1;
             return 1;
         }
-        let e = rfr_ent(rwp_ms, rfr_base + rfr_ns);
+        let i = rfr_base + rfr_ns;
+        let e = rfr_ent(rwp_ms, i);
         rfr_ns = rfr_ns + 1;
         store64(e, n);
         store64(e + 8, 0);
         mem_copy(e + RFR_EBYTES, pl_buf, n);
         keccak256(pl_buf, n, e + 16);
-        // the sender, as pl_admit would recover it (a 0x76 transaction's only
-        // with a primitive secp256k1 signature, sighash.tl tx_direct_secp)
-        // queued for the batched recovery (crypto/hooks.tl srq_*: one
-        // inversion for up to EB_MAX signatures), flushed when the queue
-        // fills and once per loop of the worker (node/rpc_fw.tl fw_flush)
+        // the sender and the admission's stateless part (node/rpc_fw.tl fw_sender)
         rs_pool_mark();
-        let t = pl_decode(n);
-        if t < POOL && tx_direct_secp(t) == 1 {
-            let pos = srq_arm(e + 48);
-            let rc = recover_sender(t, e + 48);
-            srq_disarm();
-            if rc == IF_OK {
-                if srq_n > pos && pos < 256 {
-                    fw_qi[pos] = rfr_base + rfr_ns;
-                    if srq_full() == 1 {
-                        fw_flush();
-                    }
-                } else {
-                    store64(e + 8, 1);
-                }
-            }
-        }
+        fw_sender(pl_decode(n), i);
         rs_pool_release();
         return 0;
     }
