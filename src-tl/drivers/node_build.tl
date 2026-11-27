@@ -472,12 +472,131 @@ fn nb_feed(k: u64) -> u64 {
         }
         let i = nb_used - nb_w0;
         mp_adm_pre = vt_tip_num * nb_stamp;
-        mp_add(nb_txb + load64(nb_off + 8 * i), load64(nb_len + 8 * i));
+        if mp_add(nb_txb + load64(nb_off + 8 * i), load64(nb_len + 8 * i)) == 1 {
+            if nb_pcm == 1 {
+                nb_pcls(mp_slot(mp_tail - 1));
+            }
+        }
         mp_adm_pre = 0;
         nb_used = nb_used + 1;
         a = a + 1;
     }
     return a;
+}
+
+// TL_PRECLS set (node/pre_cls.tl; unset: no blocks, as before): the
+// sequential build gives each entry it feeds the pre-classified block the
+// split mempool process's admission would (node/adm_fast.tl af_admit with
+// a front worker's precompute): decoded alone as pr_classify decodes it,
+// its canonical check (pc_canon), its sender and replay hash recovered and
+// hashed here, pc_mk under the fork of a block on the tip, is_payment
+// under it, then the slot's block (pc_put); every NB_PCX-th one under the
+// fork before (an entry admitted before a fork boundary: pr_classify must
+// classify it itself). TL_PRECLS is then pc_on (0 off: the blocks are made
+// but never taken; 2 the canary).
+const NB_PCX = 5;
+var nb_ek12: [u8; 16] = "TL_PRECLS=";
+var nb_pcm: u64;
+var nb_pcn: u64;             // blocks made
+var nb_pcq: u64;             // entries offered
+var nb_pcf: [u8; 32];
+var nb_pcr: [u8; 32];
+var nb_pcb: [u8; 224];
+var nb_pcx: [u8; 4160];
+fn nb_pcls(s: u64) -> u64 {
+    nb_pcq = nb_pcq + 1;
+    let keep = pr_sel[0];
+    let keepn = pr_nsel;
+    pr_sel[0] = s;
+    pr_nsel = 1;
+    let len = pr_block(0, 0, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
+    pr_nsel = keepn;
+    pr_sel[0] = keep;
+    store64(bufaddr(nb_pcb), 0);
+    if vt_decode(pr_buf, len) != 0 || pl[fld(0, B_TXS)] != 1 {
+        return 0;
+    }
+    let t = pv[fld(0, B_TXS)];
+    if TxType(po[t]) != TxType.Tempo || pc_canon(t, mp_raw[s], mp_len[s]) == 0 || tx_direct_secp(t) == 0 {
+        return 0;
+    }
+    if recover_sender(t, bufaddr(nb_pcf)) != IF_OK || tx_sighash(t, bufaddr(nb_pcr)) != 0 || wp + 20 > 4160 {
+        return 0;
+    }
+    mem_copy(bufaddr(nb_pcx), wb, wp);
+    mem_copy(bufaddr(nb_pcx) + wp, bufaddr(nb_pcf), 20);
+    keccak256(bufaddr(nb_pcx), wp + 20, bufaddr(nb_pcr));
+    let pms: u64 = imp_p_ms;
+    let hf = imp_hf_at((pms + 1) / 1000);
+    if nb_pcq % NB_PCX == 0 && hf > 0 {
+        hf = hf - 1;
+    }
+    if pc_mk(t, bufaddr(nb_pcf), hf, bufaddr(nb_pcr), bufaddr(nb_pcb)) == 0 {
+        return 0;
+    }
+    pc_pay(bufaddr(nb_pcb), imp_is_payment(t, hf));
+    mem_copy(bufaddr(nb_pcb) + 192, mp_h + s * 32, 32);
+    nb_pcn = nb_pcn + pc_put(s, bufaddr(nb_pcb), mp_h + s * 32);
+    return 1;
+}
+
+// With TL_PRECLS set, NB_SELLOG's line also carries cls=: a sum, taken
+// after the block's build and before its finalization (so the entries it
+// took are among them), over the classified entries (MP_OK) of a hash of each one's slot and every field
+// pr_classify set for it (gas, max fee, is_payment, fork, sender and fee
+// payer, nonce lane, validity window, replay hash or 2D key, fee check,
+// access key check), so two runs that classify any entry differently
+// differ there even when their blocks do not.
+var nb_cls: u64;
+var nb_csb: [u8; 512];
+var nb_csh: [u8; 32];
+fn nb_clsum() -> u64 {
+    let sum = 0;
+    let q = mp_head;
+    while q < mp_tail fuel MP_N {
+        let s = mp_slot(q);
+        if mp_st[s] == MP_OK && pr_hf[s] != 0 {
+            let b = bufaddr(nb_csb);
+            hd_zero(b, 512);
+            store64(b, s);
+            store64(b + 8, pr_g[s]);
+            store64(b + 16, pr_mf[s]);
+            store64(b + 24, pr_pay[s]);
+            store64(b + 32, pr_hf[s]);
+            store64(b + 40, pr_hs[s]);
+            store64(b + 48, pr_nchk[s]);
+            store64(b + 64, pr_va[s]);
+            store64(b + 72, pr_vb[s]);
+            store64(b + 80, pr_fk[s]);
+            store64(b + 88, pr_kc[s]);
+            if pr_nchk[s] != PR_N_NONE {
+                store64(b + 56, pr_non[s]);
+            }
+            if pr_hs[s] == 1 {
+                mem_copy(b + 96, pr_from + s * 32, 20);
+                mem_copy(b + 128, pr_payer + s * 32, 20);
+                mem_copy(b + 160, pr_maxw + s * 32, 32);
+            }
+            if pr_fk[s] == PR_F_FIXED || pr_fk[s] == PR_F_INFER || pr_fk[s] == PR_F_DEX {
+                mem_copy(b + 192, pr_ftok + s * 32, 20);
+            }
+            if pr_nchk[s] == PR_N_EXP {
+                mem_copy(b + 224, pr_xh + s * 32, 32);
+            } else if pr_nchk[s] == PR_N_2D {
+                mem_copy(b + 224, pr_nkey + s * 32, 32);
+            }
+            if pr_kc[s] != PR_K_NONE {
+                mem_copy(b + 256, pr_kid + s * 32, 20);
+                store64(b + 288, pr_kty[s]);
+                store64(b + 296, pr_kka[s]);
+                store64(b + 304, pr_kl[s]);
+            }
+            keccak256(b, 512, bufaddr(nb_csh));
+            sum = wadd(sum, load64(bufaddr(nb_csh)));
+        }
+        q = q + 1;
+    }
+    return sum;
 }
 
 // ---- pipelined build (pipe 1) ----
@@ -1695,6 +1814,11 @@ fn main() -> u64 {
         nb_lag = NB_FQ - 1;
     }
     nb_sellog = imp_env(bufaddr(nb_ek11), 10, 0);
+    let pce = imp_env(bufaddr(nb_ek12), 10, 9);
+    if pce != 9 {
+        nb_pcm = 1;
+        pc_on = pce;
+    }
     if nw > 0 {
         rcw_start(nw);
     }
@@ -1790,6 +1914,9 @@ fn main() -> u64 {
             put('B'); put(' '); put_num(num); put(' '); nb_hex(out, 32); put(' '); put('0'); put('\n');
             put('R'); put(' '); nb_hex(pr_buf, len); put('\n');
         }
+        if nb_pcm == 1 {
+            nb_cls = nb_clsum();       // the classified entries, the block's still among them
+        }
         let te = nb_us();
         mem_copy(bufaddr(nb_fq) + 32 * (num % NB_FQ), out, 32);
         if nb_lag == 0 {
@@ -1813,6 +1940,9 @@ fn main() -> u64 {
             nb_kv('s', 't', 'k', mp_n_strike);
             nb_kv('s', 'k', 'p', vt_n_build_skip);
             nb_kv('l', 'i', 'v', mp_live);
+            if nb_pcm == 1 {
+                nb_kv('c', 'l', 's', nb_cls);
+            }
             nb_kv('r', 'd', 0, xm_n_read + xm_n_nost);
             nb_kv('f', 's', 't', xm_n_fast);
             put('
@@ -1943,6 +2073,12 @@ fn main() -> u64 {
         nb_kv('x', 'm', 'f', xm_n_fast);
         nb_kv('x', 'm', 'r', xm_n_read);
         nb_kv('x', 'm', 'm', xm_n_mark);
+    }
+    if nb_pcm == 1 {
+        // node/pre_cls.tl: blocks made, entries pc_take classified, blocks of another fork
+        nb_kv('p', 'c', 'm', nb_pcn);
+        nb_kv('p', 'c', 't', pc_n_take);
+        nb_kv('p', 'c', 'f', pc_n_fork);
     }
     nb_prop_summary();
     put('\n');

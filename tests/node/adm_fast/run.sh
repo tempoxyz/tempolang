@@ -188,12 +188,21 @@ run() {
   nn=$(grep -a '^admit pre ' "$OUT/r_nopre.log" | awk '{ print $3, $4 }')
   ns=$(grep -a '^admit pre ' "$OUT/r_stale.log" | awk '{ print $3, $4 }')
   [ "$nn" = "0 0" ] || fail "$name: TL_ADM_PRE=0 took precomputes: $nn"
+  # the ready records' pre-classified blocks (node/pre_cls.tl), each equal
+  # to the one engine_admit makes again from scratch (ok bad none)
+  pv=$(grep -a '^admit pcv ' "$OUT/r_pre.log" | awk '{ print $3, $4, $5 }')
+  set -- $pv 0 0 0
+  [ "$2" = 0 ] || fail "$name: $2 pre-classified blocks differ from the reference (ok bad none: $pv)"
+  case $want in
+    on) [ "$1" -gt 0 ] || fail "$name: no pre-classified blocks ($pv)" ;;
+    off) [ "$1" = 0 ] || fail "$name: $1 pre-classified blocks where the fast path is off" ;;
+  esac
   case $want in
     on) [ "$np" -gt 0 ] || fail "$name: no precompute taken"
         [ "${ns#* }" -gt 0 ] || fail "$name: no stale precompute seen" ;;
     off) [ "$np" = 0 ] || fail "$name: $np precomputes taken where its facts fail" ;;
   esac
-  echo "adm_fast: $name ok: $NX txs, $acc admitted ($nf fast), $((NX - acc)) refused, $(grep -c '^P ' "$OUT/off" || :) pooled, identical; rings: $np precomputed, stale $ns"
+  echo "adm_fast: $name ok: $NX txs, $acc admitted ($nf fast), $((NX - acc)) refused, $(grep -c '^P ' "$OUT/off" || :) pooled, identical; rings: $np precomputed, stale $ns; pre-classified ok bad none: $pv"
   echo "$name" >> "$OUT/sum"
   [ -z "${KEEP:-}" ] || cp "$OUT/off" "$KEEP/$name.txt"
 }

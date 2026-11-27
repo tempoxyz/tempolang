@@ -75,6 +75,9 @@ fn spv_nap(us: u64) -> u64 {
 // node_start, before the recovery workers start: 1 when the mempool
 // process runs.
 fn spv_start() -> u64 {
+    // the builder takes pre-classified entries (node/pre_cls.tl; TL_PRECLS=0
+    // off, 2 its canary), split or not
+    pc_on = vgl_imp_env(bufaddr(spv_pck), 10, 1);
     // over a disk store: with TL_SPLITVAL=1, when the store serves forked
     // readers (st_fork_rd 1, node/state_disk.tl)
     if vr_on == 0 || spv_role != 0 || st_fetch > st_fork_rd || vgl_imp_env(bufaddr(spv_k), 12, wmul(spv_dflt, wsub(1, st_fetch))) != 1 {
@@ -114,6 +117,7 @@ fn spv_start() -> u64 {
 }
 
 var spv_ssk: [u8; 16] = "TL_SEL_SEEN=";
+var spv_pck: [u8; 16] = "TL_PRECLS=";
 
 // The highest block the voter finalized or holds (verified or not): the
 // marks of every block numbered above it are still to be made.
@@ -192,6 +196,8 @@ fn spv_take(typ: u64) -> u64 {
     mp_hh_pre = 0;
     mp_adm_pre = 0;
     if r == 1 {
+        // its pre-classified block (node/pre_cls.tl), when the record has one
+        pc_put(mp_slot(wsub(mp_tail, 1)), q + SPV_PC, h);
         spv_n_add = wadd(spv_n_add, 1);
         vr_n_sink = wadd(vr_n_sink, 1);
     }
@@ -245,6 +251,7 @@ fn spv_pump(now: u64) -> u64 {
 var spv_m_stale: [u8; 48] = "node: splitval mempool process stale ";
 var spv_m_st: [u8; 96] = " spv blk/drop take/add gin/drop st/bad/stale pump_ms mp_busy_ms/rep_ms ";
 var spv_m_ss: [u8; 48] = " selseen fast/read/nostamp floor/lift ";
+var spv_m_pc: [u8; 32] = " precls put/take/fork ";
 
 // The consensus process's part of the stats line.
 @total fn spv_stats() -> u64 {
@@ -288,6 +295,14 @@ var spv_m_ss: [u8; 48] = " selseen fast/read/nostamp floor/lift ";
     na_enum(xm_floor);
     na_eput(47);
     na_enum(xm_n_lift);
+    // node/pre_take.tl: blocks stored with their slots, entries classified
+    // from one, blocks of another fork passed over
+    na_eputs(bufaddr(spv_m_pc), 22);
+    na_enum(pc_n_put);
+    na_eput(47);
+    na_enum(pc_n_take);
+    na_eput(47);
+    na_enum(pc_n_fork);
     return 0;
 }
 

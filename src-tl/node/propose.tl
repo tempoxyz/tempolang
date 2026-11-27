@@ -710,7 +710,9 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
 }
 
 // Decodes mempool entry s alone (a block holding only it) and classifies
-// it under fork hf: 1 usable, 0 refused (and dropped).
+// it under fork hf: 1 usable, 0 refused (and dropped). An entry the split
+// mempool process pre-classified under hf (node/pre_take.tl pc_take) is
+// taken from its block instead: no decode, encode or hash here.
 fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     if mp_st[s] == MP_OK && pr_hf[s] == hf + 1 {
         return 1;
@@ -719,6 +721,7 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     if rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK && load64(rcw_res + RCW_C_HF) == hf + 1 {
         return rcw_take_cls(s, hf);
     }
+    if pc_take(s, hf, mp_h + s * 32, pr_from + s * 32, pr_payer + s * 32, pr_xh + s * 32, pr_ftok + s * 32, pr_maxw + s * 32) == 1 { return pr_ok_link(s, hf); }
     // inside a one-transaction block (pr_block), as before 45b7866f: decoded alone
     // (voter.tl vt_decode_tx), proposals' gas used left Rust's (tests/node/val_rpc)
     let keep = pr_sel[0]; let keepn = pr_nsel;
@@ -891,6 +894,12 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         pr_dqn = pr_dqn + 1;
         return 1;
     }
+    return pr_ok_link(s, hf);
+}
+
+// Entry s classified under fork hf: usable (MP_OK), and on its nonce lane
+// when the lanes are hf's: 1.
+fn pr_ok_link(s: u64, hf: u64) -> u64 {
     mp_st[s] = MP_OK;
     if pr_lhf == hf + 1 {
         pr_link(s);
@@ -922,10 +931,7 @@ fn pr_dresolve(hf: u64) -> u64 {
             // in (a queued entry has no fee payer signature)
             mem_copy(pr_payer + s * 32, pr_from + s * 32, 20);
             sc_put(mp_h + s * 32, pr_from + s * 32, 0, 0, pr_kid + s * 32);
-            mp_st[s] = MP_OK;
-            if pr_lhf == hf + 1 {
-                pr_link(s);
-            }
+            pr_ok_link(s, hf);
         }
         i = i + 1;
     }
@@ -1962,11 +1968,7 @@ fn rcw_take_cls(s: u64, hf: u64) -> u64 {
     rcw_jp[s] = 0;
     vt_n_rcw_hit = vt_n_rcw_hit + 1;
     vt_n_rcw_cls = vt_n_rcw_cls + 1;
-    mp_st[s] = MP_OK;
-    if pr_lhf == hf + 1 {
-        pr_link(s);
-    }
-    return 1;
+    return pr_ok_link(s, hf);
 }
 
 // Forks n workers (at most RCW_MAXW) over a fresh shared ring: n started.

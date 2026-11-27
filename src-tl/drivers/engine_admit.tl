@@ -206,6 +206,14 @@ const EA_PC = 1048576;
     store64(spv_ctl + SPV_C_RR, load64(spv_ctl + SPV_C_RW));
     return 0;
 }
+@trusted("spv_rdy is the SPV_RDY-byte ready ring main maps (nd_mmap): the PC_SZ-byte pre-classified block of the type-1 record at cursor w (at w + 16 + SPV_PC, checked to lie in the ring unwrapped) into dst, else zeros") @span(dst, PC_SZ) fn ea_rec_pc(w: u64, dst: u64) -> u64 {
+    hd_zero(dst, PC_SZ);
+    let o = w % SPV_RDY;
+    if spv_rdy == 0 || o + 16 + SPV_PC + PC_SZ > SPV_RDY || load64(spv_rdy + o + 8) != 1 { return 0; }
+    hd_copy(dst, mem_sl(spv_rdy, SPV_RDY, o + 16 + SPV_PC, PC_SZ), PC_SZ);
+    return 1;
+}
+@trusted("node/import.tl's imp_is_payment of decoded slot t under fork hf (@legacy, not checked yet)") fn eal_imp_is_payment(t: u64, hf: u64) -> u64 { return imp_is_payment(t, hf); }
 @trusted("rpc_emsg is rpc.tl's 4096-byte nd_alloc block (rpc_init): its byte k, k < 4096 checked (0 when rpc_emsg is 0)") fn ea_emsg_at(k: u64) -> u64 {
     if rpc_emsg == 0 || k >= 4096 { return 0; }
     return load8(rpc_emsg + k);
@@ -316,6 +324,7 @@ var ea_s_rnop: [u8; 16] = "ring_nopre";
 var ea_s_rfpre: [u8; 16] = "ring_full_pre";
 var ea_s_rfnop: [u8; 16] = "ring_full_nopre";
 var ea_m_pre: [u8; 8] = "pre ";
+var ea_m_pcv: [u8; 8] = "pcv ";
 var ea_pubs: [u64; 8];        // the published head, saved around a stale staging
 var ea_s_breo: [u8; 16] = "block_reoffer";
 var ea_s_binc: [u8; 16] = "block_included";
@@ -1488,8 +1497,12 @@ fn ea_diff(ring: u64) -> u64 {
             rpc_ecode = 0;
             rpc_emsg_n = 0;
             let e = rfr_ent(i / RFR_N, i % RFR_N);
+            let w0 = ea_ring_w();
             eal_vr_fr_one(e);
             r = load64(e + 72);
+            if r == 0 {
+                ea_pcv(i, w0);
+            }
         }
         put('D'); put(' '); put_num(i); put(' '); put_num(r); put(' '); put_num(rpc_ecode); put(' ');
         if r != 0 {
@@ -1511,6 +1524,67 @@ fn ea_diff(ring: u64) -> u64 {
         j = j + 1;
     }
     put('R'); put(' '); put_num(c); put(' '); put_num(ea_ring_w()); put('\n');
+    return 0;
+}
+
+// The pre-classified block (node/pre_cls.tl) that transaction i's ready
+// record (at cursor w0) carries, against the one made again from scratch:
+// decoded again, its canonical check, its sender (recovered at the start),
+// the replay hash keccak(signing payload || sender), pc_mk under the head
+// env's fork, is_payment under it, the hash. Counted as equal (a block),
+// unequal, or none (the record has no block).
+var ea_pcb: [u8; 224];
+var ea_pcr: [u8; 224];
+var ea_pch: [u8; 32];
+var ea_pcx: [u8; 4096];
+var ea_n_pcok: u64;
+var ea_n_pcbad: u64;
+var ea_n_pcnone: u64;
+// The reference block of decoded tx t (transaction i, the n bytes at raw)
+// into r (zeros when it gets none).
+@span(raw, n, r, PC_SZ) fn ea_pcref(i: u64, t: u64, raw: u64, n: u64, r: u64) -> u64 {
+    hd_zero(r, PC_SZ);
+    if i >= EA_MAXN || t >= POOL || pc_canon(t, raw, n) == 0 || tx_sighash(t, bufaddr(ea_pch)) != 0 {
+        return 0;
+    }
+    let wn = wp;
+    if wn > 4076 {
+        return 0;
+    }
+    let pb = bufaddr(ea_pcx);
+    let a20 = mem_sl(bufaddr(ea_from), 1572864, 32 * i, 20);
+    hd_copy(pb, enc_at(0, wn), wn);
+    hd_copy(pb + wn, a20, 20);
+    keccak256(pb, wn + 20, bufaddr(ea_pch));
+    let hf = na_tempo(ea_env64(BE_HARDFORK));
+    if pc_mk(t, a20, hf, bufaddr(ea_pch), r) == 1 {
+        pc_pay(r, eal_imp_is_payment(t, hf));
+        keccak256(raw, n, r + 192);
+    }
+    return 0;
+}
+
+fn ea_pcv(i: u64, w0: u64) -> u64 {
+    let n = ea_len(i);
+    if ea_ring_w() == w0 || i >= EA_MAXN || n == 0 || n > EA_RAW {
+        return 0;
+    }
+    let b = bufaddr(ea_pcb);
+    ea_rec_pc(w0, b);
+    if load64(b) == 0 {
+        ea_n_pcnone = wadd(ea_n_pcnone, 1);
+        return 0;
+    }
+    let raw = mem_sl(bufaddr(ea_raw), 50331648, wmul(EA_RAW, i), n);
+    mem_copy(pl_buf, raw, n);
+    rs_pool_mark();
+    ea_pcref(i, eal_pl_decode(n), raw, n, bufaddr(ea_pcr));
+    rs_pool_release();
+    if hd_eq(b, bufaddr(ea_pcr), PC_SZ) {
+        ea_n_pcok = wadd(ea_n_pcok, 1);
+    } else {
+        ea_n_pcbad = wadd(ea_n_pcbad, 1);
+    }
     return 0;
 }
 
@@ -1690,6 +1764,12 @@ fn main() -> u64 {
     ea_adm();
     ea_puts(bufaddr(ea_m_pre), 8);
     put_num(af_n_pre); put(' '); put_num(af_n_stale);
+    put('\n');
+    // the ready records' pre-classified blocks (ea_pcv): equal to the ones
+    // made again, unequal, none
+    ea_adm();
+    ea_puts(bufaddr(ea_m_pcv), 8);
+    put_num(ea_n_pcok); put(' '); put_num(ea_n_pcbad); put(' '); put_num(ea_n_pcnone);
     put('\n');
     ea_adm();
     ea_puts(bufaddr(ea_m_n), 8); put_num(ea_n);

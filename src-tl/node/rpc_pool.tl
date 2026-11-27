@@ -648,7 +648,7 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     pl_txerr = 0;
     pl_inv = 0;
     // the common 0x76 shape: accepted without the block when node/adm_fast.tl can tell
-    if af_admit(t, a20, pl_env, pl_xmode, pl_env_n, pl_env_h) == 1 { return IF_OK; }
+    if af_admit(t, a20, pl_env, pl_xmode, pl_env_n, pl_env_h) == 1 { return af_pc_pay(imp_is_payment(t, af_pc_hf)); }
     if state_begin_block(load64(pl_env + BE_NUMBER) + 1, 0) != IF_OK {
         return IF_UNAVAILABLE;
     }

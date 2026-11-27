@@ -2176,6 +2176,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_admit.tl` | `ea_k2d` | pl_tw(12) and pl_tw(13) are rpc_pool.tl's 32-byte scratch words: pl_exec's 2D-nonce branch copied line for line (the tx's nonce into nonces[a20][key]) |
 | `src-tl/drivers/engine_admit.tl` | `ea_ring_w` | spv_ctl is the 4096-byte control block main maps (nd_mmap): the ready ring's write cursor at SPV_C_RW |
 | `src-tl/drivers/engine_admit.tl` | `ea_ring_drain` | spv_ctl is the 4096-byte control block main maps (nd_mmap): the ready ring's read cursor at SPV_C_RR := its write cursor (the ring drained) |
+| `src-tl/drivers/engine_admit.tl` | `ea_rec_pc` | spv_rdy is the SPV_RDY-byte ready ring main maps (nd_mmap): the PC_SZ-byte pre-classified block of the type-1 record at cursor w (at w + 16 + SPV_PC, checked to lie in the ring unwrapped) into dst, else zeros |
+| `src-tl/drivers/engine_admit.tl` | `eal_imp_is_payment` | node/import.tl's imp_is_payment of decoded slot t under fork hf (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `ea_emsg_at` | rpc_emsg is rpc.tl's 4096-byte nd_alloc block (rpc_init): its byte k, k < 4096 checked (0 when rpc_emsg is 0) |
 | `src-tl/drivers/engine_admit.tl` | `ea_clock` | clock_gettime(2) syscall (CLOCK_PROCESS_CPUTIME_ID): writes the 16 bytes at ts |
 | `src-tl/drivers/engine_admit.tl` | `ea_arg_copy` | argv: copies command-line argument i into the 32-byte ea_args, at most 31 bytes |
@@ -4814,6 +4816,39 @@ stamp; else it reads as before. TL_SEL_SEEN=0 turns it off, 2 is its
 canary (tests/node/build_bench must catch it); the node: line's selseen
 field counts the answers without the read, the reads, the reads for want
 of a stamp, and the floor with its raises.
+
+Pre-classified entries (node/pre_cls.tl, node/pre_take.tl). The builder's
+classification of a mempool entry (node/propose.tl pr_classify) decodes it
+in a one-transaction block, encodes it again for the canonical check,
+looks up its sender and, for an expiring nonce, hashes the signing payload
+twice for the replay hash: 2.2-2.5 us a transaction on the consensus
+process's serial thread for txgen's tip20 load, which the split mempool
+process has done already. When admission takes the tip20 fast shape with a
+front worker's precompute (node/adm_fast.tl af_admit, af_take), the worker
+has also encoded the transaction it decoded and compared it with its bytes
+(pc_canon) and kept the replay hash (af_wfin, AFE_R); af_admit fills a
+PC_SZ-byte block with what pr_classify sets for such an entry (pc_mk: gas
+limit, max fee per gas, valid_before and valid_after, the nonce, the replay
+hash, the fee token and max fee, the sender) under the head env's fork,
+pl_exec adds is_payment under that fork, and the ready record carries it
+at SPV_PC (header 160 -> 384 bytes; zeros for every other entry), bound to
+the transaction's hash. node/spv.tl spv_take stores it with the mempool
+slot (pc_put; unsplit, node/val_rpc.tl pl_sink_add) and pr_classify takes
+it (pc_take: array fills, then pr_link) when its fork is the one it
+classifies under, else classifies as before. pc_mk writes a block only for
+a 0x76 transaction with a direct secp256k1 signature, no fee payer, a
+20-byte fee token, the nonce key 2^256 - 1, a nonce of at most 8 bytes and
+the fork T1B or later: exactly the entries pr_classify classifies as an
+expiring nonce with a fixed fee token and no access key, from fields that
+are functions of the bytes and the fork. TL_PRECLS=0 turns it off; 2 is
+its canary (a taken entry's gas limit one higher). tests/node/build_bench
+"precls" builds off's
+chain, selections and per-block classification hash (every field
+pr_classify set, every entry) with it on, over a mix that must fall back
+(EIP-1559, protocol and 2D nonces, expiring without a fee token, sponsored,
+sponsored expiring twins, gas limits with a leading zero, which the strict
+decoder refuses, blocks made under the fork before); the canary differs. tests/node/adm_fast checks every ready
+record's block against one engine_admit makes again from scratch.
 
 The mempool process's cost per admitted transaction (the same tlnet on the
 Hand, 60,000 transfers blasted into one validator, perf on its front

@@ -43,6 +43,8 @@
 # ~360,000 for 1,800 transfers here; a third of an offline build of 80,000).
 # Seen: expiring transfers with replay-hash twins, finalization two blocks
 # behind, node/sel_seen.tl's marks off, on and its canary (below).
+# Precls: pre-classified entries (node/pre_cls.tl, pre_take.tl) off, on and
+# its canary (below).
 # usage: tests/node/build_bench/run.sh <tlc>   (a stdin build0 like seed/tlc)
 # env: BUILD_BENCH_ONLY (run only the scenarios whose name contains it)
 set -eu
@@ -158,6 +160,39 @@ if [ -s "$W/seen0.sel" ] && [ -s "$W/seen1.sel" ] && [ -s "$W/seen2.sel" ]; then
   else echo "seen on = off: FAIL"; diff "$W/seen0.sel" "$W/seen1.sel" | head -5; fail=1; fi
   if cmp -s "$W/seen0.sel" "$W/seen2.sel" && cmp -s "$W/seen0.chain" "$W/seen2.chain"; then echo "seen canary: FAIL (the canary built off's chain and selections)"; fail=1
   else echo "seen canary: ok (caught: $(diff "$W/seen0.sel" "$W/seen2.sel" | grep -c '^>') selections differ)"; fi
+fi
+# Pre-classified entries (node/pre_cls.tl and pre_take.tl: propose.tl
+# pr_classify takes the block the split mempool process's admission made,
+# drivers/node_build.tl nb_pcls making each as admission would): a mix of
+# txgen's expiring transfers naming their fee token (node_load kind 8: the
+# shape that gets a block), every 25th of them with a gas limit with a
+# leading zero (scripts/node-build/noncanon.py: refused, no block), and entries
+# that must be classified as before: EIP-1559, 0x76 on the protocol nonce
+# and on 2D nonce keys, expiring ones without a fee token, sponsored ones
+# and sponsored expiring twins (kind 9), plus every 5th block made under the
+# fork before (a fork boundary between admission and selection). Off
+# (TL_PRECLS=0: the blocks made, none taken), on (1) and the canary (2: a
+# taken entry's gas limit one higher). On must build off's chain (every block's bytes,
+# imported and checked) with off's selections and the same classification
+# of every entry (nbs cls=: a hash over every field pr_classify set, per
+# block), take blocks (pct > 0) and pass over the other fork's (pcf > 0);
+# the canary must differ from off.
+for m in 0 1 2; do
+  run "precls $m" ACCOUNTS=600 PER=4 FEED=300 RCW=0 MIX="1 1 1 0 1 0" XMIX="0 1 6" TWINS=1 NONCANON=25 VALID=25 NB_SELLOG=1 TL_PRECLS=$m
+  [ $skip = 0 ] || continue
+  [ $m = 2 ] || want "precls $m check" '^RESULT check all_ok=1 blocks=[1-9]'
+  sed -n 's/^\(nbs .*\) rd=.*/\1/p' "$W/out" > "$W/pc$m.sel"
+  grep '^[BR] ' "$W/chain.raw" > "$W/pc$m.chain" || :
+  echo "$o" | grep '^RESULT blocks=' > "$W/pc$m.res" || :
+done
+if [ -s "$W/pc0.sel" ] && [ -s "$W/pc1.sel" ] && [ -s "$W/pc2.sel" ]; then
+  pt=$(sed -n 's/.* pcm=\([0-9]*\) pct=\([0-9]*\) pcf=\([0-9]*\).*/\1 \2 \3/p' "$W/pc1.res")
+  echo "precls: on/off $(wc -l < "$W/pc1.sel") selections, $(grep -c '^B ' "$W/pc1.chain") blocks; on's pcm pct pcf: ${pt:-none}"
+  set -- $pt 0 0 0
+  if cmp -s "$W/pc0.sel" "$W/pc1.sel" && cmp -s "$W/pc0.chain" "$W/pc1.chain" && [ "$2" -gt 0 ] && [ "$3" -gt 0 ]; then echo "precls on = off: ok"
+  else echo "precls on = off: FAIL"; diff "$W/pc0.sel" "$W/pc1.sel" | head -5; fail=1; fi
+  if cmp -s "$W/pc0.sel" "$W/pc2.sel" && cmp -s "$W/pc0.chain" "$W/pc2.chain"; then echo "precls canary: FAIL (it built off's chain, selections and classifications)"; fail=1
+  else echo "precls canary: ok (caught: $(diff "$W/pc0.sel" "$W/pc2.sel" | grep -c '^>') selection lines differ)"; fi
 fi
 run "parent hash" $B BH=1 PIPE=1 NB_SEAL_LAG=20000
 want "parent hash builder" '^RESULT pipe=1 blocks=[0-9]* txs=1800 .* all_built=1 .* k_retry=[1-9][0-9]* k_bad=0 k_reorg=0 k_dead=0 .* skip=0 cut=0 left=0'

@@ -60,6 +60,15 @@
 // (a head that moved, a torn read of the published words, no entry) it
 // computes all of it itself, so its verdict is the same either way. A
 // worker never answers: every verdict is still pl_admit's.
+//
+// The builder's share (node/pre_cls.tl): the worker also checks that the
+// transaction encodes back to its bytes (pc_canon) and keeps the replay
+// hash; when af_admit accepts with both, it stages the entry's
+// pre-classified block (pc_mk, under the head env's fork; af_pcb), pl_exec
+// adds is_payment under that fork (af_pc_pay), and the sink puts it in the
+// entry's ready record (node/val_rpc.tl spv_sink: af_pc_out) or, unsplit,
+// next to its mempool slot (pl_sink_add: pre_take.tl pc_put), each only for the
+// transaction hash it was staged for.
 
 const AF_MAXCD = 65536;       // calldata bytes the fast path counts
 const AF_EXPIRY = 300;        // the nonce precompile's MAX_EXPIRY_SECS (T11+)
@@ -91,6 +100,12 @@ var af_pv: u64;               // af_pub: the last version published
 var af_sv: [u64; 7];          // the taken entry's stamp (AFE_ST)
 var af_sk: [u8; 32];          // its seen slot and sender
 var af_snd: [u8; 32];
+var af_tr: [u8; 32];          // the taken entry's replay hash, canonical flag and hash (flags 3)
+var af_tcn: u64;
+var af_th: [u8; 32];
+var af_pcb: [u8; 224];        // the staged pre-classified block (PC_SZ; its fork word 0: none)
+var af_pc_hf: u64;            // the fork it was staged under
+var af_n_pc: u64;             // blocks staged
 
 var af_path: [u8; 32];        // pathUSD 0x20c0.., the fee manager 0xfeec.., the TIP-403
 var af_fm: [u8; 32];          // registry 0x403c.., the nonce precompile 0x4e4f4e4345..
@@ -123,7 +138,9 @@ var af_sgen: u64;             // bumped at every key change: older entries are s
 // gp(GP_TX_GAS_CAP)), af_shape's af_tok, af_gl, af_vb and af_mw, the
 // signing payload's length; then in the answer's message area, which the
 // validator writes only after admitting the call: the seen slot
-// (keccak(replay hash || 1)) and the signing payload, the sender after it.
+// (keccak(replay hash || 1)), the replay hash, 1 when the transaction
+// encodes back to its bytes (node/pre_cls.tl pc_canon) and the signing
+// payload, the sender after it.
 const AFE_FL = 128;
 const AFE_ST = 136;
 const AFE_TOK = 192;
@@ -132,8 +149,10 @@ const AFE_VB = 208;
 const AFE_MW = 216;
 const AFE_PN = 248;
 const AFE_SEEN = 256;
-const AFE_PB = 288;
-const AFE_PMAX = 4044;        // RFR_EDATA - AFE_PB - 20
+const AFE_R = 288;
+const AFE_CN = 320;
+const AFE_PB = 328;
+const AFE_PMAX = 4004;        // RFR_EDATA - AFE_PB - 20
 // The published head: worker header slot AF_PUB (node/rpc_fw.tl rfr_hdr,
 // a slot no worker has): its version at +0 (0 none, odd while written),
 // then the stamp's seven words.
@@ -506,6 +525,12 @@ fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor:
     store64(e + AFE_GL, af_gl);
     store64(e + AFE_VB, af_vb);
     hd_copy(e + AFE_MW, bufaddr(af_mw), 32);
+    // the builder's canonical check (the payload is out of the encoder)
+    let n = load64(e);
+    store64(e + AFE_CN, 0);
+    if n <= RFR_RAW {
+        store64(e + AFE_CN, pc_canon(t, mem_sl(e, RFR_ES, RFR_EBYTES, n), n));
+    }
     store64(e + AFE_FL, 1);
     return 0;
 }
@@ -519,8 +544,8 @@ fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor:
         return 0;
     }
     hd_copy(e + AFE_PB + wn, e + 48, 20);
-    keccak256(e + AFE_PB, wn + 20, e + AFE_SEEN);
-    af_map(e + AFE_SEEN, e + AFE_SEEN, 32, 1);
+    keccak256(e + AFE_PB, wn + 20, e + AFE_R);
+    af_map(e + AFE_SEEN, e + AFE_R, 32, 1);
     store64(e + AFE_FL, 3);
     return 0;
 }
@@ -562,6 +587,9 @@ fn af_take() -> u64 {
     if f == 3 && (load64(e + 8) & 1) == 1 {
         hd_copy(bufaddr(af_sk), e + AFE_SEEN, 32);
         hd_copy(bufaddr(af_snd), e + 48, 20);
+        hd_copy(bufaddr(af_tr), e + AFE_R, 32);
+        hd_copy(bufaddr(af_th), e + 16, 32);
+        af_tcn = load64(e + AFE_CN);
     } else {
         f = 1;
     }
@@ -575,6 +603,7 @@ fn af_take() -> u64 {
 // in for af_shape, for af_hchk when its stamp is this head's, and for the
 // replay hash and its seen slot when its sender is a20.
 @span(a20, 20, env, BE_SIZE) fn af_admit(t: u64, a20: u64, env: u64, xmode: u64, kn: u64, kh: u64) -> u64 {
+    store64(bufaddr(af_pcb), 0);
     if af_on == 0 || xmode != 0 {
         return 0;
     }
@@ -621,10 +650,12 @@ fn af_take() -> u64 {
     if w_lt(bw, bufaddr(af_mw)) {
         return 0;
     }
+    let pre = 0;
     if pf == 3 && hd_eq(bufaddr(af_snd), a20, 20) {
         // the worker's replay hash, with this sender: its seen slot
         hd_copy(sl, bufaddr(af_sk), 32);
         af_n_pre = wadd(af_n_pre, 1);
+        pre = 1;
     } else {
         // the replay hash (hd_aa, T1B+): keccak(signing payload || sender)
         let hh = bufaddr(af_hh);
@@ -646,5 +677,36 @@ fn af_take() -> u64 {
         return 0;
     }
     af_n_fast = wadd(af_n_fast, 1);
+    // the builder's block (node/pre_cls.tl): the worker's canonical check
+    // and replay hash, the fork of the head env's next block
+    if pre == 1 && af_tcn == 1 {
+        let hf = na_tempo(load64(env + BE_HARDFORK));
+        if pc_mk(t, a20, hf, bufaddr(af_tr), bufaddr(af_pcb)) == 1 {
+            hd_copy(bufaddr(af_pcb) + 192, bufaddr(af_th), 32);
+            af_pc_hf = hf;
+            af_n_pc = wadd(af_n_pc, 1);
+        }
+    }
     return 1;
+}
+
+// pl_exec after af_admit accepted decoded tx t: the staged block's
+// is_payment := v (imp_is_payment(t, af_pc_hf)); IF_OK.
+fn af_pc_pay(v: u64) -> u64 {
+    pc_pay(bufaddr(af_pcb), v);
+    return IF_OK;
+}
+
+// node/val_rpc.tl spv_sink: the ready record's block at dst, the staged
+// one when it was staged for the hash h32 (then no longer staged), else
+// none (zeros).
+@span(dst, PC_SZ, h32, 32) fn af_pc_out(dst: u64, h32: u64) -> u64 {
+    let b = bufaddr(af_pcb);
+    if load64(b) != 0 && hd_eq(b + 192, h32, 32) {
+        hd_copy(dst, b, PC_SZ);
+        store64(b, 0);
+        return 1;
+    }
+    hd_zero(dst, PC_SZ);
+    return 0;
 }
