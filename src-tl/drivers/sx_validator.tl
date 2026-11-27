@@ -981,7 +981,7 @@ var vd_seed_bad: u64;
     return 1;
 }
 
-// Early seeds (TL_EX on; tempolang peers, channel 6): as it enters a view a
+// Early seeds (TL_ES=0 turns them off; tempolang peers, channel 6): as it enters a view a
 // validator sends the peers its partial seed signature of that view (tag
 // VD_ES_TAG, version 1, epoch and view u64 LE, the 48 bytes), the same
 // partial its first vote of the view carries (the seed signs the round
@@ -999,10 +999,12 @@ var vd_es_buf: [u8; 66];
 var vd_es_rm: [u8; 64];
 var vd_es_out: u64;             // early partials sent
 var vd_es_got: u64;             // received from peers
+var vd_es_on: u64;              // 1 on: the node sets it at start (TL_ES, default 1: node/val_glue.tl vg_tr_init)
+var vd_es_k: [u8; 8] = "TL_ES=";
 
 fn vd_es_send() -> u64 {
     let v = sx_view[0];
-    if vg_ex_on == 0 || v >= SX_VLIM || (vd_es_v == v + 1 && vd_es_e == vd_epoch) {
+    if v >= SX_VLIM || (vd_es_v == v + 1 && vd_es_e == vd_epoch) || vd_es_on == 0 {
         return 0;
     }
     vd_es_v = v + 1;
