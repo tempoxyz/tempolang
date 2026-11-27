@@ -973,7 +973,7 @@ var nb_maxtx: u64;
 var nb_ek7: [u8; 16] = "NB_DECOY=";
 var nb_decoy: u64;
 // The sequential build (not pipe) runs node/sel_seen.tl as a validator's
-// consensus process does (TL_SEL_SEEN: 0 off, 1 on (default), 2 its
+// consensus process does with TL_SEL_SEEN=1 (0 off, the default; 2 its
 // canary): every entry fed is stamped with the finalized tip's number,
 // the committed head the split mempool process would have checked it on
 // (an input whose expiring transaction repeats a replay hash a block
@@ -1688,8 +1688,8 @@ fn main() -> u64 {
         }
         return nb_pipe(bms, feed, nw, maxb, nb_e_ts * 1000);
     }
-    xm_start(imp_env(bufaddr(nb_ek9), 12, 1), vt_tip_num);
-    nb_stamp = 1;
+    xm_start(imp_env(bufaddr(nb_ek9), 12, 0), vt_tip_num);
+    nb_stamp = xm_on != 0;
     nb_lag = imp_env(bufaddr(nb_ek10), 11, 0);
     if nb_lag >= NB_FQ {
         nb_lag = NB_FQ - 1;
@@ -1937,7 +1937,7 @@ fn main() -> u64 {
     if nb_decoy > 0 {
         nb_kv('d', 'c', 'y', nb_ndecoy);
     }
-    if nb_stamp == 1 {
+    if xm_on != 0 {
         // node/sel_seen.tl: pr_seen's answers without the read, its reads
         // (a mark above the stamp, the stamp below the floor), the marks
         nb_kv('x', 'm', 'f', xm_n_fast);
