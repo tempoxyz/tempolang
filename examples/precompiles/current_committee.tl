@@ -41,6 +41,7 @@ op set_committee_members(sender: address, new_epoch: u64, public_keys: bytes32)
 // the keys (the node entry's, from the block header; the call's, an ABI
 // bytes32[]). getCommitteeMembers has no op: a view of both cells. A call
 // from the zero address is the system's, not modelled: unsupported.
+node checked;
 node account np_a_cc;
 node slot epoch = 0;
 node slot ids = 1 list;

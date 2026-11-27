@@ -33,11 +33,12 @@ var tlg_current_committee_w: u64;
     return tlg_current_committee_w;
 }
 
-fn tlg_current_committee_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_current_committee_ws();
+@pre(c < 1) @span(return, 32) fn tlg_current_committee_const(c: u64) -> u64 {
+    let w = tlg_current_committee_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_current_committee_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_current_committee_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_current_committee_set_committee_members(a);
     }
@@ -48,6 +49,19 @@ fn tlg_current_committee_call(op: u64, a: u64) -> u64 {
 var tlg_current_committee_nb: u64;
 var tlg_current_committee_m: u64;
 var tlg_current_committee_err: u64;
+
+// The precompile's account (node account np_a_cc), set by np_init before any
+// call.
+var tlg_current_committee_a0: [u8; 32];
+
+@span(return, 20) fn tlg_current_committee_acct() -> u64 {
+    if np_a_cc != 0 {
+        return np_a_cc;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_current_committee_a0);
+}
 // List cells (node slot CELL = N list): a Solidity Vec<bytes32> at slot N,
 // its length there and element i at keccak256(pad32(N)) + i. The program
 // models a list by its id, and an op only copies a list parameter into a
@@ -59,20 +73,41 @@ var tlg_current_committee_lp: u64;
 var tlg_current_committee_ln: u64;
 var tlg_current_committee_c: u64;
 var tlg_current_committee_lb: u64;
+var tlg_current_committee_lw: u64;
+var tlg_current_committee_lf: u64;
+
+// The list parameter's elements, copied (P_lst, P_lraw): at most 65536
+// words; P_lf when it had more (a list cell's write is then unsupported).
+@once @span(return, 2097152) fn tlg_current_committee_lwb() -> u64 {
+    if tlg_current_committee_lw != 0 {
+        return tlg_current_committee_lw;
+    }
+    tlg_current_committee_lw = nd_mmap(2097152);
+    if tlg_current_committee_lw != 0 {
+        return tlg_current_committee_lw;
+    }
+    // unreachable: nd_mmap halts rather than return 0
+    return nd_mmap(2097152);
+}
 
 // The lists' scratch: length slot 0, data base 32, value 64, element
 // slot 96, words 128 and 160, stored value 192.
-fn tlg_current_committee_lbuf() -> u64 {
-    if tlg_current_committee_lb == 0 {
-        tlg_current_committee_lb = nd_alloc(256);
-        hd_zero(tlg_current_committee_lb, 256);
+@once @span(return, 256) fn tlg_current_committee_lbuf() -> u64 {
+    if tlg_current_committee_lb != 0 {
+        return tlg_current_committee_lb;
     }
-    return tlg_current_committee_lb;
+    tlg_current_committee_lb = nd_alloc(256);
+    if tlg_current_committee_lb != 0 {
+        hd_zero(tlg_current_committee_lb, 256);
+        return tlg_current_committee_lb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(256);
 }
 
 // Slot word k32 := the word at v32, unmetered and without warming it.
 @grant(rawstate) fn tlg_current_committee_rawst(k32: u64, v32: u64) -> u64 {
-    let e = hd_ent(np_a_cc, k32);
+    let e = hd_ent(tlg_current_committee_acct(), k32);
     let w = tlg_current_committee_lbuf() + 192;
     w_from_be(w, v32, 0, 32);
     if w_eq(sx_ent(e) + 40, w) == 0 {
@@ -83,7 +118,7 @@ fn tlg_current_committee_lbuf() -> u64 {
 
 // out32 := slot word k32, unmetered and without warming it.
 @grant(rawstate) fn tlg_current_committee_rawld(k32: u64, out32: u64) -> u64 {
-    let e = hd_ent(np_a_cc, k32);
+    let e = hd_ent(tlg_current_committee_acct(), k32);
     w_to_be(out32, 0, sx_ent(e) + 40);
     return 0;
 }
@@ -103,35 +138,88 @@ fn tlg_current_committee_lslot(out32: u64, base32: u64, i: u64) -> u64 {
 // reference does: the offset and length words fit 8 bytes, and the length
 // word and the elements lie inside the calldata. Then P_lp and P_ln are
 // its elements; 0 when it does not decode.
-fn tlg_current_committee_lst(inp: u64, n: u64, j: u64) -> u64 {
-    if hd_iszero(np_arg(inp, j), 24) == 0 {
+@span(inp, n) fn tlg_current_committee_lst(inp: u64, n: u64, j: u64) -> u64 {
+    let w = np_arg(inp, j);
+    if hd_iszero(w, 24) == 0 {
         return 0;
     }
-    let off = np_be(np_arg(inp, j) + 24, 8);
-    if off > n - 4 || n - 4 - off < 32 {
+    let off = np_be(w + 24, 8);
+    if off > n {
         return 0;
     }
-    let lp = inp + 4 + off;
-    if hd_iszero(lp, 24) == 0 || np_be(lp + 24, 8) > (n - 4 - off - 32) / 32 {
+    return tlg_current_committee_lsta(inp + off, n - off);
+}
+
+// P_lst at the offset: q is the call input less its selector at the list's
+// offset, qn bytes to the input's end (n - 4 - off >= 32, the length word
+// inside, and the elements: cnt <= (n - 4 - off - 32) / 32).
+@span(q, qn) fn tlg_current_committee_lsta(q: u64, qn: u64) -> u64 {
+    if qn < 36 || hd_iszero(q + 4, 24) == 0 {
         return 0;
     }
-    tlg_current_committee_lp = lp + 32;
-    tlg_current_committee_ln = np_be(lp + 24, 8);
+    let cnt = np_be(q + 28, 8);
+    if cnt > (qn - 36) / 32 {
+        return 0;
+    }
+    tlg_current_committee_ln = cnt;
+    tlg_current_committee_lf = 0;
+    if cnt > 65536 {
+        tlg_current_committee_lf = 1;
+        return 1;
+    }
+    return tlg_current_committee_lcp(q + 36, qn - 36, cnt);
+}
+
+@span(p, pn) fn tlg_current_committee_lcp(p: u64, pn: u64, cnt: u64) -> u64 {
+    let len = 32 * cnt;
+    if cnt > 65536 || len > pn {
+        return 0;                               // unreachable: P_lsta checked both
+    }
+    let d = tlg_current_committee_lwb();
+    hd_copy(d, p, len);
     return 1;
 }
 
-// The list at length slot sl := the P_ln words at P_lp, as the system
+// The raw entry's list: the cnt words at p.
+@span(p, cnt * 32) fn tlg_current_committee_lraw(p: u64, cnt: u64) -> u64 {
+    tlg_current_committee_ln = cnt;
+    tlg_current_committee_lf = 0;
+    if cnt > 65536 {
+        tlg_current_committee_lf = 1;
+        return 0;
+    }
+    let d = tlg_current_committee_lwb();
+    let j = 0;
+    while j < cnt fuel 65536 {
+        hd_copy(d + 32 * j, p + 32 * j, 32);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The list at length slot sl := the P_ln words at P_lwb(), as the system
 // call writes a Vec<bytes32>: from T5 the stale tail is cleared first,
 // then the length and the elements.
-fn tlg_current_committee_lset(sl: u64) -> u64 {
+@span(sl, 32) fn tlg_current_committee_lset(sl: u64) -> u64 {
     let b = tlg_current_committee_lbuf();
+    let d = tlg_current_committee_lwb();
+    let n = tlg_current_committee_ln;
+    if tlg_current_committee_lf != 0 || n > 65536 {
+        // unreachable: a list past 65536 words is no committee the system writes
+        tlg_current_committee_err = np_uns(166);
+        return 0;
+    }
     hd_copy(b, sl, 32);
     keccak256(b, 32, b + 32);
-    let n = tlg_current_committee_ln;
     if tz_tempo >= Fork.T5 {
         tlg_current_committee_rawld(b, b + 64);
         let prev = np_be(b + 88, 8);
         if hd_iszero(b + 64, 24) && prev > n {
+            if prev > 16777216 {
+                // unreachable: only the system writes the list, never this long
+                tlg_current_committee_err = np_uns(167);
+                return 0;
+            }
             hd_zero(b + 64, 32);
             let i = n;
             while i < prev fuel 16777216 {
@@ -144,9 +232,9 @@ fn tlg_current_committee_lset(sl: u64) -> u64 {
     np_u64_32(b + 64, n);
     tlg_current_committee_rawst(b, b + 64);
     let j = 0;
-    while j < n fuel 16777216 {
+    while j < n fuel 65536 {
         tlg_current_committee_lslot(b + 96, b + 32, j);
-        tlg_current_committee_rawst(b + 96, tlg_current_committee_lp + 32 * j);
+        tlg_current_committee_rawst(b + 96, d + 32 * j);
         j = j + 1;
     }
     return 0;
@@ -173,16 +261,21 @@ fn tlg_current_committee_cput(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
 }
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_current_committee_nw() -> u64 {
-    if tlg_current_committee_nb == 0 {
-        tlg_current_committee_nb = nd_alloc(864);
-        hd_zero(tlg_current_committee_nb, 864);
+@once @span(return, 864) fn tlg_current_committee_nw() -> u64 {
+    if tlg_current_committee_nb != 0 {
+        return tlg_current_committee_nb;
     }
-    return tlg_current_committee_nb;
+    tlg_current_committee_nb = nd_alloc(864);
+    if tlg_current_committee_nb != 0 {
+        hd_zero(tlg_current_committee_nb, 864);
+        return tlg_current_committee_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_current_committee_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_current_committee_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_current_committee_nw();
     if s == tlg_current_committee_S_epoch {
         hd_u64_32(b + 64, 0);
@@ -195,25 +288,25 @@ fn tlg_current_committee_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_current_committee_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_current_committee_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     let sl = tlg_current_committee_slot(s, k0, k1);
     if tlg_current_committee_m != 0 {
         lr_zero(d);
         if tlg_current_committee_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_a_cc, sl, sl + 32);
+        let r = np_sload(tlg_current_committee_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_current_committee_err = r;
             return 0;
         }
     } else {
-        hd_sload(np_a_cc, sl, sl + 32);
+        hd_sload(tlg_current_committee_acct(), sl, sl + 32);
     }
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_current_committee_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_current_committee_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if tlg_current_committee_c != 0 || s == tlg_current_committee_S_ids {
         return tlg_current_committee_cput(s, k0, k1, v);
     }
@@ -223,21 +316,21 @@ fn tlg_current_committee_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_current_committee_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_a_cc, sl, sl + 32);
+        let r = np_sstore(tlg_current_committee_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_current_committee_err = r;
         }
         return 0;
     }
-    return hd_sstore(np_a_cc, sl, sl + 32);
+    return hd_sstore(tlg_current_committee_acct(), sl, sl + 32);
 }
 
+@span(x2, n2 * 32)
 fn tlg_current_committee_do_set_committee_members(x0: u64, x1: u64, x2: u64, n2: u64) -> u64 {
     let a = tlg_current_committee_nw() + 128;
     w_from_be(a, x0, 0, 20);
     lr_set(a + 32, x1, 0, 0, 0);
-    tlg_current_committee_lp = x2;
-    tlg_current_committee_ln = n2;
+    tlg_current_committee_lraw(x2, n2);
     lr_zero(a + 64);
     tlg_current_committee_c = 1;
     let e = tlg_current_committee_set_committee_members(a);
@@ -246,7 +339,7 @@ fn tlg_current_committee_do_set_committee_members(x0: u64, x1: u64, x2: u64, n2:
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -258,11 +351,13 @@ fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_COMMITTEE, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_current_committee_nw() + 128;
+    let o = np_o();
+    let t = tlg_current_committee_nw() + 384;
     if sel == 0x229bdd9c {
         if np_need(n, 2) == 0 || tlg_current_committee_lst(inp, n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_current_committee_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -288,8 +383,7 @@ fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return NP_OK;
     }
     if sel == 0xb2a275f9 {
-        let o = np_o();
-        r = np_sload(np_a_cc, tlg_current_committee_slot(tlg_current_committee_S_epoch, 0, 0), o);
+        r = np_sload(tlg_current_committee_acct(), tlg_current_committee_slot(tlg_current_committee_S_epoch, 0, 0), o);
         if r != NP_OK {
             return r;
         }
@@ -302,7 +396,7 @@ fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> u64 {
             return NP_REV;
         }
         let sl = tlg_current_committee_slot(tlg_current_committee_S_ids, 0, 0);
-        r = np_sload(np_a_cc, sl, o + 64);
+        r = np_sload(tlg_current_committee_acct(), sl, o + 64);
         if r != NP_OK {
             return r;
         }
@@ -324,7 +418,7 @@ fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> u64 {
         let i = 0;
         while i < cnt fuel 65536 {
             tlg_current_committee_lslot(b + 96, b + 32, i);
-            r = np_sload(np_a_cc, b + 96, o + 96 + 32 * i);
+            r = np_sload(tlg_current_committee_acct(), b + 96, o + 96 + 32 * i);
             if r != NP_OK {
                 return r;
             }
@@ -338,7 +432,7 @@ fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-@total fn tlg_current_committee_rev(e: u64) -> u64 {
+fn tlg_current_committee_rev(e: u64) -> u64 {
     if tlg_current_committee_err != NP_OK {
         return tlg_current_committee_err;
     }
@@ -353,4 +447,3 @@ fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> u64 {
     return tlg_current_committee_err;
 }
 // ---- end of node bindings ----
-@legacy;
