@@ -2927,12 +2927,20 @@ fn imp_pxs_union(x: u64, y: u64, cap: u64) -> u64 {
     return 0;
 }
 
-// Prefetches the table entries of slice transaction i's keys (imp_px_sched).
-fn imp_pxs_pf(a: u64, i: u64, n: u64) -> u64 {
+// Prefetches the table entries of the slice transaction at byte o of a (m
+// bytes): its keys' (imp_px_sched, f 0), or (f 1, passes 2 and 3) those at
+// the slots pass 1 found, a slot word of 0 a key without one.
+@total @span(a, m) fn imp_pxs_pf(a: u64, o: u64, m: u64, f: u64) -> u64 {
     let j = 0;
-    while i < n && j < 6 fuel 6 {
-        let key = load64(a + 8 * (PXS_TXW * i + j)) & 18446744073709551612;
-        prefetch(pxs_ht + 32 * ((key ^ (key >> 32)) & (PXS_HCAP - 1)));
+    while j < 6 && o <= m && m - o >= 56 fuel 6 {
+        let key = load64(a + o) & 18446744073709551612;
+        let s1 = load64(a + o + 48);
+        if f == 0 {
+            prefetch(wadd(pxs_ht, 32 * ((key ^ (key >> 32)) & (PXS_HCAP - 1))));
+        } else if s1 != 0 {
+            prefetch(wadd(pxs_ht, wmul(32, s1 - 1)));
+        }
+        o = o + 8;
         j = j + 1;
     }
     return 0;
@@ -3075,7 +3083,7 @@ fn imp_px_sched(hdr0: u64, sk: u64, g0: u64, n: u64, nw: u64, capp: u64, gen: u6
     while i < n fuel 1048576 {
         let h = hdr0 + PX_HDR * (g0 + i);
         let kb = a + 8 * PXS_TXW * i;
-        imp_pxs_pf(a, i + 8, n);
+        imp_pxs_pf(a, 8 * PXS_TXW * (i + 8), 8 * PXS_TXW * n, 0);
         if load64(h + 24) != 0 {
             let jj = 0;
             while jj < 6 fuel 6 {
@@ -3108,6 +3116,7 @@ fn imp_px_sched(hdr0: u64, sk: u64, g0: u64, n: u64, nw: u64, capp: u64, gen: u6
     while i < n fuel 1048576 {
         let h = hdr0 + PX_HDR * (g0 + i);
         let kb = a + 8 * PXS_TXW * i;
+        imp_pxs_pf(a, 8 * PXS_TXW * (i + 8), 8 * PXS_TXW * n, 1);
         if load64(h + 24) == 0 {
             store64(kb + 96, PXS_NONE);
         } else {
@@ -3163,6 +3172,7 @@ fn imp_px_sched(hdr0: u64, sk: u64, g0: u64, n: u64, nw: u64, capp: u64, gen: u6
     while i < n fuel 1048576 {
         let h = hdr0 + PX_HDR * (g0 + i);
         let kb = a + 8 * PXS_TXW * i;
+        imp_pxs_pf(a, 8 * PXS_TXW * (i + 8), 8 * PXS_TXW * n, 1);
         if load64(kb + 96) != PXS_NONE {
             let r = imp_pxs_find(i);
             let rb = a + 8 * PXS_TXW * r;
