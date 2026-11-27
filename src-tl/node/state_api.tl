@@ -19,6 +19,8 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 { return bk_state_s
 
 // The write-back's trie-key offer (exec/tempo.tl tp_hk), to the backend.
 @total @span(k32, 32, h32, 32) fn state_hslot_offer(k32: u64, h32: u64) -> u64 { return bk_state_hslot_offer(k32, h32); }
+// A coming slot write's prefetch (node/handler_pm.tl pm_apply), to the backend.
+@total @span(k32, 32) fn state_sprefetch(a: u64, k32: u64, stage: u64) -> u64 { return bk_state_sprefetch(a, k32, stage); }
 fn state_code(codehash32: u64) -> u64 { return bk_state_code(codehash32); }
 fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 { return bk_state_set_code(addr20, code, code_len); }
 fn state_config_commitment(addr20: u64, out32: u64) -> u64 { return bk_state_config_commitment(addr20, out32); }
