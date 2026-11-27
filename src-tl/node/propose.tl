@@ -711,6 +711,57 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
 
 // Decodes mempool entry s alone (a block holding only it) and classifies
 // it under fork hf: 1 usable, 0 refused (and dropped).
+// Entry s's validity window (a 0x76 tx's) and nonce check from decoded tx
+// t under hf (pr_classify's, and a recovery worker's in slot 0): the nonce,
+// the check, and for an expiring nonce the replay hash at pr_xh (handler.tl
+// hd_aa: from T1B keccak(signing payload || sender snd), before it the tx
+// hash h32), for a 2D one the nonce key at pr_nkey.
+fn pr_cls_nonce(t: u64, s: u64, hf: u64, snd: u64, h32: u64) -> u64 {
+    let ty = TxType(po[t]);
+    let c = pv[t];
+    pr_va[s] = 0;
+    pr_vb[s] = 0;
+    pr_non[s] = 0;
+    pr_nchk[s] = PR_N_NONE;
+    let nf = 1;
+    if ty == TxType.Legacy {
+        nf = 0;
+    } else if ty == TxType.Tempo {
+        nf = 7;
+        let fb = fld(c, 8);
+        let fa = fld(c, 9);
+        if pl[fb] <= 8 { pr_vb[s] = pv[fb]; }
+        if pl[fa] <= 8 { pr_va[s] = pv[fa]; }
+    }
+    let f = fld(c, nf);
+    if pl[f] > 8 { return 0; }
+    pr_non[s] = pv[f];
+    pr_nchk[s] = PR_N_ACCT;
+    if ty != TxType.Tempo { return 0; }
+    let nk = fld(c, T_NONCE_KEY);
+    if pl[nk] > 32 {
+        pr_nchk[s] = PR_N_NONE;
+    } else if pl[nk] != 0 && pr_is_max(nk) == 1 && hf >= Fork.T1 {
+        pr_nchk[s] = PR_N_EXP;
+        let o = pr_xh + s * 32;
+        if hf < Fork.T1B {
+            mem_copy(o, h32, 32);
+        } else if tx_sigenc(t) != 0 || wp + 20 > MP_MAXTX + 64 {
+            pr_nchk[s] = PR_N_NONE;
+        } else {
+            mem_copy(pr_xbuf, wb, wp);
+            mem_copy(pr_xbuf + wp, snd, 20);
+            keccak256(pr_xbuf, wp + 20, o);
+        }
+    } else if pl[nk] != 0 {
+        pr_nchk[s] = PR_N_2D;
+        let kp = pr_nkey + s * 32;
+        hd_zero(kp, 32);
+        mem_copy(kp + 32 - pl[nk], po[nk], pl[nk]);
+    }
+    return 0;
+}
+
 fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     if mp_st[s] == MP_OK && pr_hf[s] == hf + 1 {
         return 1;
@@ -754,16 +805,6 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     pr_gapc[s] = 0;
     pr_feec[s] = 0;
     pr_timec[s] = 0;
-    if ty == TxType.Tempo {
-        let fb = fld(c, 8);
-        let fa = fld(c, 9);
-        if pl[fb] <= 8 {
-            pr_vb[s] = pv[fb];
-        }
-        if pl[fa] <= 8 {
-            pr_va[s] = pv[fa];
-        }
-    }
     // the sender: a worker's (rcw_worker ran recover_sender on the same
     // bytes), else the sender cache's (mempool.tl sc_get), else recovered
     // here; in a classification pass (pr_dfr_on) a plain secp256k1 one
@@ -838,44 +879,7 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         if kc == 1 && ot == SG_CONFIG {
             ot = 3;
         }
-        let nf = 1;
-        if ty == TxType.Legacy {
-            nf = 0;
-        } else if ty == TxType.Tempo {
-            nf = 7;
-        }
-        let f = fld(c, nf);
-        if pl[f] <= 8 {
-            pr_non[s] = pv[f];
-            pr_nchk[s] = PR_N_ACCT;
-            if ty == TxType.Tempo {
-                let nk = fld(c, T_NONCE_KEY);
-                if pl[nk] > 32 {
-                    pr_nchk[s] = PR_N_NONE;
-                } else if pl[nk] != 0 && pr_is_max(nk) == 1 && hf >= Fork.T1 {
-                    // the replay hash (handler.tl hd_aa): from T1B
-                    // keccak(signing encoding || sender), before the tx hash
-                    pr_nchk[s] = PR_N_EXP;
-                    let o = pr_xh + s * 32;
-                    if hf >= Fork.T1B {
-                        if tx_sighash(t, o) != 0 || wp + 20 > MP_MAXTX + 64 {
-                            pr_nchk[s] = PR_N_NONE;
-                        } else {
-                            mem_copy(pr_xbuf, wb, wp);
-                            mem_copy(pr_xbuf + wp, pr_from + s * 32, 20);
-                            keccak256(pr_xbuf, wp + 20, o);
-                        }
-                    } else {
-                        mem_copy(o, mp_h + s * 32, 32);
-                    }
-                } else if pl[nk] != 0 {
-                    pr_nchk[s] = PR_N_2D;
-                    let kp = pr_nkey + s * 32;
-                    hd_zero(kp, 32);
-                    mem_copy(kp + 32 - pl[nk], po[nk], pl[nk]);
-                }
-            }
-        }
+        pr_cls_nonce(t, s, hf, pr_from + s * 32, mp_h + s * 32);
         if pr_fee_class(t, s, hf) == 2 {
             mp_reject(s);            // no valid fee payer: never imports
             return 0;
@@ -1700,10 +1704,13 @@ fn pr_try(s: u64) -> u64 {
 // pr_classify takes the result instead of recovering again when the job
 // holds the entry's hash. A job is reused only once its worker is done
 // with it; with no free job the entry is classified here as before.
-// A worker also classifies a transaction that is not a 0x76 one (rcw_cls):
-// what pr_classify takes from its bytes alone under the fork the
+// A worker also classifies the transaction (rcw_cls; a 0x76 one unless
+// signed through a keychain, whose pr_key_class reads state, and a few
+// others): what pr_classify takes from its bytes alone under the fork the
 // validator last posted (rcw_ctl), so pr_classify neither decodes it nor
-// encodes it again; under another fork it classifies it itself.
+// encodes it again, nor hashes a 0x76 one's replay hash (two keccaks of
+// its signing payload on the validator's thread before); under another
+// fork it classifies it itself.
 // Job layout: 0 posted (position + 1), 8 done (position + 1), 16 length,
 // 24 recover_sender's code, 32 sender (20), 56 keychain user flag, 57
 // inner signature type, 58 1 when the sender came with the job (the
@@ -1712,12 +1719,20 @@ fn pr_try(s: u64) -> u64 {
 // rcw_cls's: 128 the fork + 1 it classified under (0: not classified), 136
 // gas limit, 144 max fee per gas (saturated), 152 is_payment, 160 nonce,
 // 168 nonce check (PR_N_*), 176 fee check (PR_F_*), 184 its token (20),
-// 216 max fee (a word), then from 256 the bytes.
+// 216 max fee (a word), and for a 0x76 one: 248 valid_after, 256
+// valid_before, 264 the fee payer (20), 288 the replay hash (an expiring
+// nonce) or the nonce key (a 2D one), 320 1 when classified by
+// rcw_cls; then from 384 the bytes.
 const RCW_N = 65536;                // a ring of arrivals: over a second at 40,000 tx/s
-const RCW_SZ = 1152;
-const RCW_HDR = 256;
+const RCW_SZ = 1280;
+const RCW_HDR = 384;
 const RCW_PAY = 896;               // RCW_SZ - RCW_HDR
 const RCW_C_HF = 128;
+const RCW_A_VA = 248;
+const RCW_A_VB = 256;
+const RCW_A_PAY = 264;
+const RCW_A_H = 288;
+const RCW_A_ON = 320;
 var rcw_ctl: u64;                  // the shared fork word (after the ring): fork + 1
 var vt_n_rcw_cls: u64;             // classifications that took a worker's
 const RCW_MAXW = 16;
@@ -1815,6 +1830,7 @@ fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
             if cur == 1 {
                 srq_disarm();
             }
+            rcw_qpos = pos;
             rcw_one(rcw_job(q));
             srq_disarm();
             if srq_n > pos {
@@ -1865,12 +1881,13 @@ fn rcw_one(j: u64) -> u64 {
     store8(j + 56, 0);
     store8(j + 57, 0);
     store64(j + RCW_C_HF, 0);
+    store64(j + RCW_A_ON, 0);
     if vt_decode(pr_buf, bl) == 0 {
         let txs = fld(0, B_TXS);
         if pl[txs] == 1 {
             let t = pv[txs];
-            if load8(j + 58) == 1 && TxType(po[t]) != TxType.Tempo {
-                rc = IF_OK;          // the sender came with the job
+            if load8(j + 58) == 1 {
+                rc = IF_OK;          // the sender came with the job (a 0x76 one's not through a keychain)
             } else {
                 rc = recover_sender(t, j + 32);
                 if TxType(po[t]) == TxType.Tempo && rc == IF_OK && sg_user != 0 {
@@ -1879,7 +1896,7 @@ fn rcw_one(j: u64) -> u64 {
                     mem_copy(j + 64, sh_buf + 64, 20);
                 }
             }
-            if rc == IF_OK && TxType(po[t]) != TxType.Tempo {
+            if rc == IF_OK {
                 rcw_cls(t, j, len);
             }
         }
@@ -1889,45 +1906,44 @@ fn rcw_one(j: u64) -> u64 {
     return 0;
 }
 
-// Worker: pr_classify's fields of decoded non-0x76 tx t (job j, len
-// bytes, its sender recovered into the job) under the fork in rcw_ctl, the
-// job's fork word last; nothing when the bytes are not canonical or a
-// system tx (pr_classify refuses those itself). Its own copies of slot 0's
-// pr_* entries are the scratch.
+// Worker: pr_classify's fields of decoded tx t (job j, len bytes, its
+// sender recovered into the job) under the fork in rcw_ctl, the job's fork
+// word last; nothing when the bytes are not canonical or a system tx
+// (pr_classify refuses those itself). A 0x76 one also gets its validity
+// window, fee payer and the replay hash or nonce key, unless signed
+// through a keychain (pr_key_class reads state), with a fee payer
+// signature (whose recovery could join the worker's batch), with its
+// sender still queued for that batch (srq_arm: in the job only at the
+// srq_flush), or tx_sbn. Its own copies of slot 0's pr_* entries are the
+// scratch.
+var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worker)
 fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
     let hf1 = load64(rcw_ctl);
-    if hf1 == 0 {
-        return 0;
-    }
+    let aa = TxType(po[t]) == TxType.Tempo;
+    if hf1 == 0 || (aa && (load8(j + 56) != 0 || srq_n > rcw_qpos || tx_sbn(t) == 1 || pp[fld(pv[t], T_FEE_PAYER)] != 0)) { return 0; }
     let hf = hf1 - 1;
-    enc_init();
-    enc_tx_2718(t);
-    if wp != len || mem_eq(wb, j + RCW_HDR, wp) == 0 || imp_is_system(t) == 1 {
-        return 0;
-    }
+    enc_init(); enc_tx_2718(t);
+    if wp != len || mem_eq(wb, j + RCW_HDR, wp) == 0 || imp_is_system(t) == 1 { return 0; }
     pr_g[0] = imp_tx_gaslim(t);
     mem_copy(pr_from, j + 32, 20);
-    if pr_fee_class(t, 0, hf) != 1 {
-        return 0;
-    }
-    let ty = TxType(po[t]);
-    let nf = 1;
-    if ty == TxType.Legacy {
-        nf = 0;
-    }
-    let f = fld(pv[t], nf);
-    store64(j + 160, 0);
-    store64(j + 168, PR_N_NONE);
-    if pl[f] <= 8 {
-        store64(j + 160, pv[f]);
-        store64(j + 168, PR_N_ACCT);
-    }
+    pr_cls_nonce(t, 0, hf, j + 32, j + 96);
+    if pr_fee_class(t, 0, hf) != 1 { return 0; }
+    store64(j + 160, pr_non[0]);
+    store64(j + 168, pr_nchk[0]);
     store64(j + 136, pr_g[0]);
     store64(j + 144, pr_tx_maxfee(t));
     store64(j + 152, imp_is_payment(t, hf));
     store64(j + 176, pr_fk[0]);
     mem_copy(j + 184, pr_ftok, 20);
     mem_copy(j + 216, pr_maxw, 32);
+    if aa {
+        store64(j + RCW_A_VA, pr_va[0]); store64(j + RCW_A_VB, pr_vb[0]);
+        mem_copy(j + RCW_A_PAY, pr_payer, 20);
+        let hs = pr_nkey;            // a 2D nonce's key, or an expiring one's replay hash
+        if pr_nchk[0] == PR_N_EXP { hs = pr_xh; }
+        mem_copy(j + RCW_A_H, hs, 32);
+        store64(j + RCW_A_ON, 1);
+    }
     store64(j + RCW_C_HF, hf1);
     return 0;
 }
@@ -1953,6 +1969,12 @@ fn rcw_take_cls(s: u64, hf: u64) -> u64 {
     pr_feec[s] = 0;
     pr_timec[s] = 0;
     mem_copy(pr_payer + s * 32, j + 32, 20);
+    if load64(j + RCW_A_ON) == 1 {
+        pr_va[s] = load64(j + RCW_A_VA); pr_vb[s] = load64(j + RCW_A_VB);
+        mem_copy(pr_payer + s * 32, j + RCW_A_PAY, 20);
+        // the replay hash or the nonce key: each read only under its check
+        mem_copy(pr_xh + s * 32, j + RCW_A_H, 32); mem_copy(pr_nkey + s * 32, j + RCW_A_H, 32);
+    }
     pr_fk[s] = load64(j + 176);
     mem_copy(pr_ftok + s * 32, j + 184, 20);
     mem_copy(pr_maxw + s * 32, j + 216, 32);
@@ -2029,13 +2051,14 @@ fn rcw_dispatch() -> u64 {
         // an entry the RPC pool admitted holds the job its sender came
         // from already (node/val_rpc.tl pl_rec_take)
         // a sender the cache holds (mempool.tl sc_get) comes with the job,
-        // which the worker then only classifies; a 0x76 one, which a worker
-        // would not classify, is not posted (pr_classify takes it)
+        // which the worker then only classifies; a 0x76 one signed through
+        // a keychain, which a worker does not classify (rcw_cls), is
+        // not posted (pr_classify takes it)
         let ce = 0;
         if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
             ce = sc_get(mp_h + s * 32);
         }
-        if ce != 0 && load8(mp_raw[s]) == 0x76 {
+        if ce != 0 && load8(mp_raw[s]) == 0x76 && load8(ce + 52) != 0 {
             vt_n_rcw_cached = vt_n_rcw_cached + 1;
         } else if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
             let p = rcw_post;
