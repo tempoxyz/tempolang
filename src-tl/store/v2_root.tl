@@ -3774,13 +3774,20 @@ var v2f_unk: u64;                 // account buckets rebuilt: a storage root und
     return mpt_sl(v2f_sr, V2F_SRB, i * V2F_SRE, V2F_SRE);
 }
 
-// A merge's start (store/v2_merge.tl v2g_flat_begin, with records).
-fn v2f_merge_start() -> u64 {
+// The given storage roots and the tries' marks, mapped once at the
+// store's open (v2.tl v2_setup), never from a merge's path.
+fn v2f_map() -> u64 {
     if v2f_sr == 0 {
         v2f_sr = mpt_block(V2F_SRB, 1);
         v2f_tt = mpt_block(V2_TCAP, 1);
     }
-    if v2f_tt == 0 {
+    return 0;
+}
+
+// A merge's start (store/v2_merge.tl v2g_flat_begin, with records).
+fn v2f_merge_start() -> u64 {
+    if v2f_sr == 0 || v2f_tt == 0 {
+        // not mapped (the store's open maps them: v2.tl v2_setup)
         exit(V2_HALT);
     }
     pf_zero(mpt_sl(v2f_tt, V2_TCAP, 0, V2_TCAP), V2_TCAP);

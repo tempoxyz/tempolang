@@ -274,6 +274,9 @@ var v2_rehash: u64;
     v2_tmp[0] = 0;
     v2_pc = mpt_block(V2_PCB, 1);
     v2_pct = mpt_block(V2_PCT, 1);
+    // a given-roots merge's areas (store/v2_root.tl v2f_merge_start),
+    // mapped once here: nothing a merge runs allocates
+    v2f_map();
     v2_ready = 1;
     return 0;
 }
