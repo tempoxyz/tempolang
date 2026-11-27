@@ -20,6 +20,10 @@
     return IF_UNAVAILABLE;
 }
 
+@total fn trie_put2(key: u64, klen: u64, hd: u64, hl: u64, val: u64, vlen: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
 @total fn trie_root(out32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }

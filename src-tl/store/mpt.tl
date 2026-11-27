@@ -249,6 +249,45 @@ fn mpt_truncate(m: u64) -> u64 {
     return 0;
 }
 
+// mpt_put of the value h (hl bytes) then v (vl bytes), one value of
+// hl + vl bytes, without first joining them.
+@span(k, kl, h, hl, v, vl) fn mpt_put2(k: u64, kl: u64, h: u64, hl: u64, v: u64, vl: u64) -> u64 {
+    let n = mpt_n;
+    if n >= MPT_CAP {
+        exit(70);
+    }
+    if mpt_data == 0 || mpt_dmark == 0 || mpt_key == 0 || mpt_klen == 0 || mpt_val == 0 || mpt_vlen == 0 {
+        exit(70);
+    }
+    let used = wsub(mpt_dp, mpt_data);
+    if used > MPT_DATA {
+        exit(71);
+    }
+    let room = MPT_DATA - used;
+    if kl > room {
+        exit(71);
+    }
+    let r2 = room - kl;
+    if hl > r2 {
+        exit(71);
+    }
+    if vl > r2 - hl {
+        exit(71);
+    }
+    store64(mpt_dmark + 8 * n, mpt_dp);
+    store64(mpt_key + 8 * n, mpt_data + used);
+    store64(mpt_klen + 8 * n, kl);
+    rlp_copy_from(mpt_data, MPT_DATA, used, k, kl, 0, kl);
+    store64(mpt_val + 8 * n, mpt_data + (used + kl));
+    store64(mpt_vlen + 8 * n, hl + vl);
+    rlp_copy_from(mpt_data, MPT_DATA, used + kl, h, hl, 0, hl);
+    rlp_copy_from(mpt_data, MPT_DATA, used + kl + hl, v, vl, 0, vl);
+    mpt_dp = mpt_data + (used + kl + hl + vl);
+    mpt_n = n + 1;
+    store64(mpt_dmark + 8 * (n + 1), mpt_dp);
+    return 0;
+}
+
 // Entry e's key and value lengths (halts unless e < MPT_CAP, after
 // mpt_init; mpt_put keeps them within MPT_DATA).
 fn mpt_kl(e: u64) -> u64 {

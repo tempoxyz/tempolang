@@ -1639,3 +1639,115 @@ fn hd_ftw_clear() -> u64 {
     hd_ftw_n = 0;
     return 0;
 }
+
+// ---- the receipt's bloom ---------------------------------------------------
+// hd_logs_build ORs each log's address and topics into the receipt's bloom
+// as it writes the list (import.tl imp_logs_bloom's bits for the same
+// items: keccak256 of the item's 20 or 32 bytes, three 11-bit indices from
+// its first six bytes). An item's three indices are kept in hd_bl, a
+// direct-mapped table of HD_BL_N entries (its 4 words of bytes and the
+// packed indices with its length, nonzero once filled): a hit compares the
+// whole item and its length, so the bits are always its hash's.
+const HD_BL_N = 16384;
+const HD_BL_B = 655360;      // HD_BL_N * 40
+var hd_bl_c: u64;
+var hd_bl_h: [u8; 32];
+
+@span(return, HD_BL_B) fn hd_blc() -> u64 {
+    if hd_bl_c == 0 {
+        hd_bl_c = nd_mmap(HD_BL_B);
+    }
+    if hd_bl_c == 0 { exit(99); }
+    return hd_bl_c;
+}
+
+@span(bl, 256) fn hd_bl_zero(bl: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        store64(bl + 8 * i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Sets the three bloom bits packed in m (11 bits each) in bl.
+@span(bl, 256) fn hd_bl_bits(bl: u64, m: u64) -> u64 {
+    let b0 = m & 2047;
+    let b1 = (m >> 11) & 2047;
+    let b2 = (m >> 22) & 2047;
+    let o0 = 255 - b0 / 8;
+    let o1 = 255 - b1 / 8;
+    let o2 = 255 - b2 / 8;
+    store8(bl + o0, load8(bl + o0) | (1 << (b0 % 8)));
+    store8(bl + o1, load8(bl + o1) | (1 << (b1 % 8)));
+    store8(bl + o2, load8(bl + o2) | (1 << (b2 % 8)));
+    return 0;
+}
+
+// hd_bl's entry for the item k0..k3 (its offset): kept or not.
+fn hd_bl_at(k0: u64, k1: u64, k2: u64, k3: u64) -> u64 {
+    let h = wmul(k0 ^ wmul(k1, 0x9E3779B97F4A7C15) ^ wmul(k2 ^ k3, 0xC2B2AE3D27D4EB4F), 0x165667B19E3779F9);
+    return 40 * (h >> 50);           // the top 14 bits: HD_BL_N entries
+}
+
+// The packed indices of the item (n bytes at a, its words k0..k3) from its
+// hash, kept in hd_bl's entry at offset o.
+@span(a, n) fn hd_bl_fill(a: u64, n: u64, o: u64, k0: u64, k1: u64, k2: u64, k3: u64) -> u64 {
+    let hb = bufaddr(hd_bl_h);
+    keccak256(a, n, hb);
+    let m = (n << 33) | (((load8(hb) << 8) | load8(hb + 1)) & 2047) | ((((load8(hb + 2) << 8) | load8(hb + 3)) & 2047) << 11) | ((((load8(hb + 4) << 8) | load8(hb + 5)) & 2047) << 22);
+    let c = hd_blc();
+    if o > HD_BL_B - 40 { exit(99); }
+    store64(c + o, k0);
+    store64(c + o + 8, k1);
+    store64(c + o + 16, k2);
+    store64(c + o + 24, k3);
+    store64(c + o + 32, m);
+    return m;
+}
+
+// An address's (20 bytes at a) bloom bits ORed into bl.
+@span(bl, 256, a, 20) fn hd_bl_a20(bl: u64, a: u64) -> u64 {
+    let k0 = load64(a);
+    let k1 = load64(a + 8);
+    let k2 = load64(a + 12);
+    let o = hd_bl_at(k0, k1, k2, 20);
+    let c = hd_blc();
+    if o > HD_BL_B - 40 { exit(99); }
+    let m = load64(c + o + 32);
+    if (m >> 33) != 20 || load64(c + o) != k0 || load64(c + o + 8) != k1 || load64(c + o + 16) != k2 || load64(c + o + 24) != 20 {
+        m = hd_bl_fill(a, 20, o, k0, k1, k2, 20);
+    }
+    return hd_bl_bits(bl, m);
+}
+
+// A word's (32 bytes at a: a topic) bloom bits ORed into bl.
+@span(bl, 256, a, 32) fn hd_bl_w32(bl: u64, a: u64) -> u64 {
+    let k0 = load64(a);
+    let k1 = load64(a + 8);
+    let k2 = load64(a + 24);
+    let k3 = load64(a + 16);
+    let o = hd_bl_at(k0, k1, k2, k3);
+    let c = hd_blc();
+    if o > HD_BL_B - 40 { exit(99); }
+    let m = load64(c + o + 32);
+    if (m >> 33) != 32 || load64(c + o) != k0 || load64(c + o + 8) != k1 || load64(c + o + 16) != k2 || load64(c + o + 24) != k3 {
+        m = hd_bl_fill(a, 32, o, k0, k1, k2, k3);
+    }
+    return hd_bl_bits(bl, m);
+}
+
+// Log k's address and topics (its record, logs.tl) into bl.
+@span(bl, 256) fn hd_bl_log(bl: u64, k: u64) -> u64 {
+    let o = lg_ro(k);
+    if o >= LG_RTOP { exit(99); }
+    let ntop = load64(mem_sl(lg_h(), LG_HEAP, o, 24) + 8);
+    if ntop > 4 { exit(99); }
+    hd_bl_a20(bl, mem_sl(lg_h(), LG_HEAP, o + 24, 20));
+    let t = 0;
+    while t < ntop fuel 4 {
+        hd_bl_w32(bl, mem_sl(lg_h(), LG_HEAP, o + 44 + 32 * t, 32));
+        t = t + 1;
+    }
+    return 0;
+}
