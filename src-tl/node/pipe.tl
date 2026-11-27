@@ -440,14 +440,8 @@ fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
     dec_lazy = 1;
     let sv = pp_xseal(parent, pp_tm[q], view, bufaddr(pp_dg) + 32 * q);
     dec_lazy = dl;
-    if sv == 1 {
-        // its execution's receipts kept for its finalization (the RPC's;
-        // renamed with the block at its real seal), which otherwise
-        // executes it again for them (node/voter.tl vt_fin_ovl)
-        vt_rx_save(bufaddr(pp_dg) + 32 * q, 3);
-    }
-    pp_c_psl = wadd(pp_c_psl, wsub(imp_now_us(), t2));
     if sv != 1 {
+        pp_c_psl = wadd(pp_c_psl, wsub(imp_now_us(), t2));
         if pp_lc[q] == 0 {
             pp_st_drop(num);
         }
@@ -457,7 +451,20 @@ fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
         vt_rewind();
         return 0;
     }
+    // its execution's receipts kept for its finalization (the RPC's;
+    // renamed with the block at its real seal), which otherwise executes
+    // it again for them (node/voter.tl vt_fin_ovl)
+    vt_rx_save(bufaddr(pp_dg) + 32 * q, 3);
+    pp_c_psl = wadd(pp_c_psl, wsub(imp_now_us(), t2));
+    pp_rxk();
     return x;
+}
+
+// pp_post's Posted: only after vt_rx_save kept the block's receipts (a
+// pipelined block whose receipts were not kept was executed a second time
+// at its finalization when the RPC is on: 14 us a transaction on the Hand).
+@after(vt_rx_save) @total fn pp_rxk() -> u64 {
+    return 1;
 }
 
 // The pending block's root from the store: Attached, else 0 with the block

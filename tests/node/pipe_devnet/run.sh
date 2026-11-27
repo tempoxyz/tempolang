@@ -394,6 +394,12 @@ if has 1 || has 2; then
   echo "== 1. lone validator"
   if run_lone lone; then collect lone "$VRPC" || :; fi
   stop lone
+  # a pipelined block finalizes from its kept receipts, never executed again
+  # (the PP line's rx=: node/voter.tl vt_n_rx)
+  RX=$(awk '$1 == "PP" { for (i = 2; i <= NF; i++) if ($i ~ /^rx=/) r = substr($i, 4) } END { print r }' "$W/lone.out")
+  if [ -n "$RX" ]; then
+    [ "$RX" = 0 ] && ok "lone: no pipelined block executed again at its finalization (rx=0)" || bad "lone: $RX finalized blocks executed again for their receipts (PP rx=)"
+  fi
   lap "step 1" "$t"
   if has 2; then echo "== 2. verify"; verify_step lone; fi
 fi
