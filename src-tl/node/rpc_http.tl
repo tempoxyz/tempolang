@@ -17,6 +17,7 @@
 const RH_BUF = 16777216;     // request bytes
 var rh_lfd: u64;             // listening socket + 1, 0 none
 var rh_lfd2: u64;            // a second listener (rh_listen2) + 1, 0 none
+var rh_port: u64;            // rh_listen's port (node/rpc_fw.tl fw_listen)
 var rh_addr: u64;            // the IPv4 address to bind: 1 << 32 | a << 24 | ... | d (node/val_harness.tl vh_addr); 0: 127.0.0.1
 var rh_buf: u64;             // 0 or the RH_BUF-byte nd_mmap mapping rh_listen made
 var rh_sa: [u8; 16];
@@ -45,20 +46,23 @@ var rh_pf1: [u8; 8];         // rh_ready's pollfd
 @trusted("node/rpc_workers.tl's rwp_req (@legacy, not checked yet)") fn rhl_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 { return rwp_req(fd, n, hlen, p, pn); }
 @trusted("node/rpc_workers.tl's rwp_poll_done (@legacy, not checked yet)") fn rhl_poll_done(p: u64) -> u64 { return rwp_poll_done(p); }
 
-// A listening TCP socket on rh_addr:port (SO_REUSEADDR, backlog 65535,
+// A listening TCP socket of type ty (SOCK_STREAM, 1, | SOCK_NONBLOCK, 2048)
+// on rh_addr:port (SO_REUSEADDR; SO_REUSEPORT, so a validator's front
+// workers each listen on its port, node/rpc_fw.tl fw_listen; backlog 65535,
 // which the kernel caps at net.core.somaxconn): its fd + 1, 0 when it
 // could not be made. A load generator opens its whole pool at once (txgen:
 // up to --max-concurrent 5000 connections per run); a full accept queue
 // drops their SYNs, which clients retry only after 1, 3 and 7 s, so a
 // short backlog showed up as requests stalling for seconds.
 const RH_BACKLOG = 65535;
-fn rh_sock(port: u64) -> u64 {
-    let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
+fn rh_sock(port: u64, ty: u64) -> u64 {
+    let fd = syscall6(41, 2, ty, 0, 0, 0, 0);
     if sk_bad(fd) {
         return 0;
     }
     rh_one[0] = 1;
     syscall6(54, fd, 1, 2, bufaddr(rh_one), 4, 0);
+    syscall6(54, fd, 1, 15, bufaddr(rh_one), 4, 0);
     let i = 0;
     while i < 16 fuel 16 {
         rh_sa[i] = 0;
@@ -92,11 +96,12 @@ fn rh_listen(port: u64) -> u64 {
         return 0;
     }
     rh_buf = nd_mmap(RH_BUF);
-    let f = rh_sock(port);
+    let f = rh_sock(port, 1);
     if f == 0 {
         return 1;
     }
     rh_lfd = f;
+    rh_port = port;
     return 0;
 }
 
@@ -108,7 +113,7 @@ fn rh_listen2(port: u64) -> u64 {
     if rh_lfd == 0 || rh_lfd2 != 0 || rwp_ep != 0 {
         return 1;
     }
-    let f = rh_sock(port);
+    let f = rh_sock(port, 1);
     if f == 0 {
         return 1;
     }

@@ -3,7 +3,8 @@
 // Stdin is the funded rpc_pool genesis. argv: port, control pipe read fd.
 // H/U force hold/unhold without changing production thresholds; S reports
 // ring/admission counters (the last: calls admitted with the worker's
-// sender), Q exits. No blocks are built or workers renewed.
+// sender), W each worker's connections/taken/staged/posted/held/reused
+// (node/rpc_fw.tl rfr_hdr), Q exits. No blocks are built or workers renewed.
 var fc_arg: [u8; 32];
 var fc_ctl: [u8; 8];
 var fc_poll: [u8; 8];
@@ -63,10 +64,10 @@ fn main() -> u64 {
         } else { skip_line(); }
     }
     // Fork only after genesis, so the worker sees the same funded state.
-    if vr_listen(port) != 0 || vr_listen(1 << 33) != 0 || vr_fr_n != vr_fr_k || vr_fr_n < 1 || vr_fr_n > 2 { exit(44); }
+    if vr_listen(port) != 0 || vr_listen(1 << 33) != 0 || vr_fr_n != vr_fr_k || vr_fr_n < 1 || vr_fr_n > 4 { exit(44); }
     put('R');
     let w = 0;
-    while w < vr_fr_n fuel 2 {
+    while w < vr_fr_n fuel 4 {
         put(' '); put_num(rwp_pid[w]); w = w + 1;
     }
     put(10); flush();
@@ -90,11 +91,20 @@ fn main() -> u64 {
                 put(' '); put_num(rwp_pid[0]);
                 put(' '); put_num(vr_n_fr_rec);
             }
+            if cmd == 'W' {
+                let s = 0;
+                while s < vr_fr_n fuel 4 {
+                    let h = rfr_hdr(s);
+                    put(' '); put_num(load64(h + 40)); put(47); put_num(load64(h + 72)); put(47); put_num(load64(h + 80));
+                    put(47); put_num(load64(h)); put(47); put_num(load64(h + 8)); put(47); put_num(load64(h + 88));
+                    s = s + 1;
+                }
+            }
             put(10); flush();
         }
     }
     w = 0;
-    while w < vr_fr_n fuel 2 {
+    while w < vr_fr_n fuel 4 {
         syscall6(62, rwp_pid[w], 15, 0, 0, 0, 0);
         syscall6(61, rwp_pid[w], bufaddr(rwp_st), 0, 0, 0, 0);
         w = w + 1;

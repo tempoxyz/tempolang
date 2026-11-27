@@ -1955,6 +1955,7 @@ fn node_intake(now: u64) -> u64 {
 var vg_m_rpcw: [u8; 8] = " rpcw ";
 var vg_m_gskip: [u8; 8] = " gskip ";
 var vg_m_hold: [u8; 40] = " hold n/ms/req/req_ms/shed/drop ";
+var vg_m_fw: [u8; 8] = " fw ";
 // The RPC pool (node/rpc_pool.tl) on the stats line: its pending and queued
 // entries (of which gossiped in), refusals for want of room and at the
 // sender's queued cap, entries evicted from pending and queued, pending
@@ -1984,6 +1985,27 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
     na_enum(pl_n_trim);
     na_eput(47);
     na_enum(pl_n_shed);
+    return 0;
+}
+
+// Each front worker's connections and requests staged (node/rpc_fw.tl
+// rfr_hdr): " fw <c>/<r>,<c>/<r>,...", none without front workers.
+@total fn vg_fw_stats() -> u64 {
+    if vr_fr_n == 0 {
+        return 0;
+    }
+    na_eputs(bufaddr(vg_m_fw), 8);
+    let s = 0;
+    while s < vr_fr_n && s < FW_MAX fuel FW_MAX {
+        if s > 0 {
+            na_eput(44);
+        }
+        let h = rfr_hdr(s);
+        na_enum(load64(h + 40));
+        na_eput(47);
+        na_enum(load64(h + 80));
+        s = s + 1;
+    }
     return 0;
 }
 
@@ -2056,6 +2078,7 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
     na_enum(vr_hshed);
     na_eput(47);
     na_enum(vg_n_iq_shed);
+    vg_fw_stats();
     vg_in_max = 0;
     vg_in_rpc_max = 0;
     vg_iq_hi = 0;

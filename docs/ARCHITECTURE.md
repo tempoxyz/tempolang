@@ -4508,8 +4508,9 @@ Front workers (the validator's RPC, `node/rpc_fw.tl`, TL_RPCW=k, default
 once when the validator opens its listener (`node/rpc_workers.tl` rfr_start
 and rwp_fresh), each owning many keep-alive connections. A worker sleeps
 only in epoll_wait on its own set (its connections edge-triggered and
-registered once, the shared set of the listeners and of the connections the
-validator hands back, its eventfd), reads each ready connection once
+registered once, its own listener, the shared set of the second listener and
+of the connections the validator hands back, its eventfd), reads each ready
+connection once
 (recvfrom MSG_DONTWAIT), and stages every complete request made only of
 eth_sendRawTransaction calls straight into its ring entries in MAP_SHARED
 memory: hex, hash and decode in node/rpc_workers.tl rfr_dispatch, the
@@ -4527,9 +4528,18 @@ connection, every request whose entries are done, one send per connection
 WebSocket upgrade or a request over its connection's 1 MiB buffer hands the
 connection with its unanswered bytes to the validator, after the answers
 before it are written. Answers are byte-identical to the validator's own
-(tests/node/rpc_front: check.py, mix.py, conc.py). The node: line's rpcw
-field counts the workers, the calls admitted from the rings and the
-validator's ms in RPC.
+(tests/node/rpc_front: check.py, mix.py, conc.py, hold.py). Each worker
+accepts on its own listener (`node/rpc_fw.tl` fw_listen: worker 0 the
+validator's, the others one each on the same port, all SO_REUSEPORT), so
+the kernel spreads new connections over the workers by their address hash:
+from one shared listener the worker that woke first took most of a
+connection burst, and on the bench box one of four held most of txgen's
+connections and did most of the work. A request held (TL_RPC_HOLD) or
+waiting on its ring keeps its parse in its connection's words (fw_pv), so
+the 2 ms re-check reads the hold word and the loop's clock only. The node:
+line's rpcw field counts the workers, the calls admitted from the rings and
+the validator's ms in RPC; its fw field each worker's connections and
+requests staged (c/r, comma-separated).
 
 The validator split in two (`node/spv.tl`, on by default in the full
 validator; TL_SPLITVAL=0 keeps it one process): the
