@@ -40,17 +40,35 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
     let r = 0;
     let n = 0;
     let bc = cap - 4096;         // the recorder's room: cap >= 8192 above
+    // a warm worker (exec/tempo.tl px_warm) keeps the cache from its last
+    // transaction, and its writes there, unless this is its block's first:
+    // a transaction that fails is dropped from the cache by its journal as
+    // it is serially, and one that runs without a record (px_bad) stays in
+    // it, as px_keep leaves such a transaction in the node state
+    let wm = 0;
+    if px_warm == 1 && px_keep == 1 {
+        wm = 1;
+    }
     let att = 0;
     while att < 2 fuel 2 {
         att = att + 1;
         px_nw = 0;
-        tp_miss = 0;
-        sx_reset();
-        tp_miss = 1;
+        if wm == 1 && px_wfresh == 0 {
+            px_xfix();
+        } else {
+            px_wclear();
+            tp_miss = 0;
+            sx_reset();
+            tp_miss = 1;
+            px_wfresh = 0;
+        }
         px_begin(mem_sl(rec, cap, 32, bc), bc);
+        if wm == 1 {
+            px_div = 1;          // the cache keeps the writes: the node state stays the block's
+        }
         r = px_exec_tx(tx, sender, env);
         n = px_end();
-        if att == 1 && r == IF_INVALID && px_spec_on == 1 && na_txerr == TXERR_NONCE && TxType(po[tx]) != TxType.Tempo && px_nonce_set(sender) == 1 {
+        if wm == 0 && att == 1 && r == IF_INVALID && px_spec_on == 1 && na_txerr == TXERR_NONCE && TxType(po[tx]) != TxType.Tempo && px_nonce_set(sender) == 1 {
             sp = 1;
         } else {
             break;
@@ -66,8 +84,8 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
     if n == 0 || r != IF_OK || if_bh_miss != bh || tp_bh_hit != 0 || hd_nunsup != nu || tp_cc_bad != 0 {
         return 0;
     }
-    if px_hon == 1 {
-        px_hints(rec, cap);
+    if px_hon == 1 && wm == 0 {
+        px_hints(rec, cap);      // a merged build's committer walks no record
     }
     let lo = 32 + n;             // n <= cap - 4096: lo + 16 <= cap
     let ll = if_logs_len;

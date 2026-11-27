@@ -158,7 +158,7 @@ fn hd_ftc_sync() -> u64 {
 // e, when hd_ent's lookup of its key would only return it (point 3 above);
 // SX_MAXS otherwise.
 fn hd_ftc_use(e: u64) -> u64 {
-    if px_rec != 0 || e >= SX_MAXS {
+    if e >= SX_MAXS || (px_rec != 0 && px_warm == 0) {
         return SX_MAXS;
     }
     if tp_spend[e] != 0 {
@@ -170,6 +170,13 @@ fn hd_ftc_use(e: u64) -> u64 {
     }
     if tp_apend[ai] != 0 {
         return SX_MAXS;
+    }
+    if px_rec != 0 {
+        // a warm worker's record (exec/tempo.tl px_warm): what hd_ent's
+        // lookup records, the account's reads then the slot's, under the
+        // caller's window (px_fee)
+        px_ahit(ai);
+        px_shit(e);
     }
     return e;
 }
@@ -189,7 +196,7 @@ fn hd_ftc_use(e: u64) -> u64 {
 }
 
 @pre(c < HD_FTC_N) fn hd_ftc_put(c: u64, e: u64) -> u64 {
-    if px_rec == 0 && e < SX_MAXS {
+    if (px_rec == 0 || px_warm == 1) && e < SX_MAXS {
         hd_ftc_e[c] = e + 1;
     }
     return 0;
@@ -214,7 +221,7 @@ fn hd_ftc_use(e: u64) -> u64 {
 }
 
 @span(tok20, 20, h20, 20) fn hd_fts_put(tok20: u64, h20: u64, e: u64) -> u64 {
-    if px_rec != 0 || e >= SX_MAXS {
+    if (px_rec != 0 && px_warm == 0) || e >= SX_MAXS {
         return 0;
     }
     let b = hd_ftcb();
@@ -707,7 +714,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // IF_INVALID, hd_fc_last 3).
 @grant(rawstate) @effect(txstate) fn hd_ftf_resolve(tx: u64, sender20: u64, maxw: AmountW) -> u64 {
     hd_ftf_on = 0;
-    if px_rec != 0 || hd_rpc != 0 || HD_FCDEBUG != 0 || gas_tempo < Fork.T9 {
+    if px_fee != 0 || hd_rpc != 0 || HD_FCDEBUG != 0 || gas_tempo < Fork.T9 {
         return 0;
     }
     // a fee token the transaction names (txgen's tip20 preset: pathUSD) is
@@ -773,10 +780,13 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
     // hd_fee_check: the payer's balance covers max_fee
     hd_fc_last = 0;
     hd_map(b, hd_fpay(), 20, HD_T20_BALANCES);
+    px_fee = 2;                      // a delta window (hd_fee_check's)
     let eb = hd_ftf_ent(hd_ftok(), b);
+    px_fee = 0;
     hd_fts_put(hd_ftok(), hd_fpay(), eb);
     let bw = b + 128;
     hd_ftf_word(bw, eb);
+    px_dcheck(hd_ftok(), b, bw, maxw);
     hd_ftf_eb = eb;
     hd_ftf_ec = ec;
     hd_ftf_on = 1;
@@ -795,7 +805,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
         return 2;
     }
     hd_ftf_on = 0;
-    if w_is_zero(coll) || hd_kc_on != 0 || px_rec != 0 || px_fee != 0 {
+    if w_is_zero(coll) || hd_kc_on != 0 || px_fee != 0 {
         return 2;
     }
     hd_fp_init();
@@ -881,11 +891,16 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
     let eb = hd_ftf_eb;
     hd_warm(hd_ftok(), eb);
     hd_ftf_word(w, eb);
+    px_fee_amt(coll);
+    px_dval(hd_ftok(), b, w);
     if w_lt(w, coll) {
+        px_dfail(hd_ftok(), b);
         return 1;
     }
     w_sub(w, w, coll);
+    px_dval(hd_ftok(), b, w);
     hd_ftn_set(eb, w);
+    px_fee = 1;                      // a fee window
     let ef = hd_ftc_get(HD_FTC_BFM);
     if ef < SX_MAXS {
         hd_warm(hd_ftok(), ef);
@@ -894,6 +909,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
         ef = hd_ftf_ent(hd_ftok(), b + 32);
         hd_ftc_put(HD_FTC_BFM, ef);
     }
+    px_fee = 0;
     hd_ftf_word(w, ef);
     w_add(w, w, coll);
     hd_ftn_set(ef, w);
@@ -925,7 +941,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
         return 1;
     }
     hd_ftf_on = 0;
-    if hd_kc_on != 0 || px_rec != 0 || px_fee != 0 || w_is_zero(coll) {
+    if hd_kc_on != 0 || px_fee != 0 || w_is_zero(coll) {
         return 1;
     }
     let b = hd_ftfb();
@@ -948,18 +964,29 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
     w_sub(rf, coll, actual);
     if w_is_zero(rf) == 0 {
         // hd_bal_add: the fee manager less the refund (an underflow
-        // writes nothing), the payer plus it
+        // writes nothing; a fee window), the payer plus it (a delta window)
+        if px_rec == 1 {
+            hd_map(b, hd_fpay(), 20, HD_T20_BALANCES);
+            hd_map(b + 32, hd_afm(), 20, HD_T20_BALANCES);
+            px_fee_amt(rf);
+        }
         let ef = hd_ftf_ef;
         hd_warm(hd_ftok(), ef);
         hd_ftf_word(w, ef);
+        px_dval(hd_ftok(), b + 32, w);
         if w_lt(w, rf) == 0 {
             w_sub(w, w, rf);
+            px_dval(hd_ftok(), b + 32, w);
             hd_ftn_set(ef, w);
+        } else {
+            px_dfail(hd_ftok(), b + 32);
         }
         let eb = hd_ftf_eb;
         hd_warm(hd_ftok(), eb);
         hd_ftf_word(w, eb);
+        px_dval(hd_ftok(), b, w);
         w_add(w, w, rf);
+        px_dval(hd_ftok(), b, w);
         hd_ftn_set(eb, w);
     }
     if w_is_zero(actual) {
@@ -971,6 +998,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
     hd_copy(hd_vtok(), hd_ftok(), 20);
     hd_ftc_tok(hd_vtok());
     hd_ftc_cb(env + BE_COINBASE);
+    px_fee = 1;                      // a fee window
     let ek = hd_ftc_get(HD_FTC_COLL);
     if ek < SX_MAXS {
         hd_warm(hd_afm(), ek);
@@ -980,6 +1008,8 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
         ek = hd_ftf_ent(hd_afm(), k);
         hd_ftc_put(HD_FTC_COLL, ek);
     }
+    px_fee = 0;
+    px_fee_amt(actual);
     hd_ftf_word(w, ek);
     w_add(w, w, actual);
     hd_ftn_set(ek, w);
@@ -1167,7 +1197,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
     if n != 68 || t >= SX_MAXA || si >= SX_MAXA {
         return HD_FTT_NO;
     }
-    if gas_tempo < Fork.T12 || tr_on != 0 || px_rec != 0 || hd_rpc != 0 || hd_kc_on != 0 {
+    if gas_tempo < Fork.T12 || tr_on != 0 || px_fee != 0 || hd_rpc != 0 || hd_kc_on != 0 {
         return HD_FTT_NO;
     }
     if ev_pc_static != 0 || ev_pc_delegate != 0 || np_inited != 1 {
@@ -1321,11 +1351,13 @@ fn hd_ftt_sld(e: u64) -> u64 {
     if g0 < wadd(u, marg) {
         return HD_FTT_NO;
     }
+    px_fee = 2;                              // balances: delta windows (np_lg_bld)
     let ef = hd_fts_get(a20, c20);   // the fee lane's balances[payer]
     if ef >= SX_MAXS {
         hd_map(k, c20, 20, 9);
         ef = hd_ftt_ent(a20, k);
     }
+    px_fee = 0;
     u = wadd(u, hd_ftt_slc(ef));
     if tp_spend[ef] != 0 {
         return HD_FTT_NO;                    // a failed soft load np_sstore's lookup retries
@@ -1345,7 +1377,9 @@ fn hd_ftt_sld(e: u64) -> u64 {
         return HD_FTT_NO;
     }
     hd_map(k, to20, 20, 9);
+    px_fee = 2;
     let et = hd_ftt_ent(a20, k);
+    px_fee = 0;
     u = wadd(u, hd_ftt_slc(et));
     if tp_spend[et] != 0 {
         return HD_FTT_NO;
@@ -1389,6 +1423,16 @@ fn hd_ftt_sld(e: u64) -> u64 {
         rt_fatal(95); return HD_FTT_NO;
     }
     hd_ftt_sld(er);
+    if px_rec == 1 {
+        // the record's delta windows, as np_lg_bld and np_lg_bst name them
+        hd_map(b + 448, c20, 20, 9);
+        hd_map(b + 480, to20, 20, 9);
+        px_fee_amt(amt);
+        px_dval(a20, b + 448, fb);
+        px_dval(a20, b + 448, nf);
+        px_dval(a20, b + 480, tb);
+        px_dval(a20, b + 480, nt);
+    }
     hd_ftt_sld(ef);
     hd_ftt_sst(ef, nf);
     hd_ftt_sld(et);

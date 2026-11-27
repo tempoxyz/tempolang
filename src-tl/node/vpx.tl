@@ -691,6 +691,7 @@ fn vpx_w_exec(w: u64) -> u64 {
 
 fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
     if_txquiet = 1;
+    st_hlazy = 1;                // no root here: new slot records keep unhashed trie keys (store/mpt.tl st_hslot)
     ovl_mirror(0, 0, 0, 0, 0);
     imp_px_role = w + 1;
     imp_px_pool = 0;

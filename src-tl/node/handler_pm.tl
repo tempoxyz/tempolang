@@ -121,6 +121,9 @@ fn pm_init(on: u64) -> u64 {
     if on == 1 && pm_sh == 0 {
         pm_sh = nd_mmap_shared(PM_SHB);
     }
+    if on == 1 {
+        px_warm = 1;             // workers keep exec's cache across their transactions (exec/tempo.tl)
+    }
     return 0;
 }
 

@@ -406,6 +406,7 @@ var px_canary: u64;   // TL_PAR_CANARY: 1 replays every record unchecked, 2 prin
 // this process's node state as well as recording them.
 @total fn exec_par_keep(on: u64) -> u64 {
     px_keep = on;
+    px_wfresh = 1;               // a worker's block: exec_par_run starts on an emptied cache
     return 0;
 }
 
