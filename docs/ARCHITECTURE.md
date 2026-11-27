@@ -3560,7 +3560,21 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   failure marks the sender faulty); certificates are BLS-checked before the
   voter sees them; each view's seed is recovered from t votes' partial seeds
   (threshold_recover_bytes) so the next leader is known without a
-  certificate. Own votes are journaled (fdatasync) before they are sent.
+  certificate. Between tl validators each also sends its partial seed of a
+  view as it enters the view (channel 6, tag 0xf8: vd_es_send; the seed
+  signs the round alone, so it is the partial its first vote of the view
+  carries; TL_ES=0 turns it off), so the next view's leader is known before
+  the view's block arrives and only that leader forks a speculative build
+  (val_glue.tl vg_other_leads). They go only to the "G" peers
+  (node_es_peers: tempo registers no channel 6 and drops a connection that
+  sends on it). A missing or bad partial costs only the shortcut: early
+  partials are never proven by a vote, so when a seed they helped recover
+  fails its check each is checked alone (ps_es_fail, one pairing each), a
+  bad one's signer is ignored for the epoch and the slot reopens for the
+  votes' partials; tests/node/tlnet/es_fault.sh runs the five with one
+  sending none, bad, pointless, wrong-epoch and duplicate partials. Own
+  votes are journaled (fdatasync)
+  before they are sent.
   consensus/certs.tl assembles certificates as commonware's voter does: t
   votes of one kind for one view (same proposal) recover the vote and seed
   signatures, the result is checked with cwv_cert (a bad partial yields no
