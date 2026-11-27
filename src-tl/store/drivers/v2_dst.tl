@@ -148,7 +148,8 @@ const VD_ADV = 40;
 var vd_rkind: u64;
 var vd_rcur: u64;               // the running reader's kind (1: advancing)
 var vd_rfresh: u64;
-var vd_dig: u64;                // 65536 shared: 16 per block b % 2048 (b + 1 | digest); 40000 + 8 i: slot i's pending checks
+var vd_rcarry: u64;             // views advancing readers took by carrying their union past an adoption
+var vd_dig: u64;                // 65536 shared: 16 per block b % 2048 (b + 1 | digest); 40000 + 8 i: slot i's pending checks; 41000 + 8 i: its carried views
 var vd_pchk: u64;
 var vd_mode: u64;
 var vd_fail: u64;
@@ -1376,6 +1377,9 @@ fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
     if p == 0 {
         return v2wd_exit(3);
     }
+    // a union carried across an adoption (store/v2_delta.tl v2lu_carry) is
+    // checked against a rebuild each time, besides the digests below
+    v2l_vcheck = 1;
     let g0 = v2_gen;
     let gens = 0;
     let bad = 0;
@@ -1429,6 +1433,7 @@ fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
         k = k + 1;
     }
     store64(vd_dig + 40000 + 8 * (slot % 64), pc);
+    store64(vd_dig + 41000 + 8 * (slot % 64), v2l_vcarry);
     v2e_unpin(p);
     if bad != 0 {
         return v2wd_exit(bad);
@@ -1488,6 +1493,8 @@ fn vd_reader_reap(wait: u64, kill: u64) -> u64 {
         if vd_dig != 0 {
             vd_pchk = vd_pchk + load64(vd_dig + 40000 + 8 * (vd_rslot % 64));
             store64(vd_dig + 40000 + 8 * (vd_rslot % 64), 0);
+            vd_rcarry = wadd(vd_rcarry, load64(vd_dig + 41000 + 8 * (vd_rslot % 64)));
+            store64(vd_dig + 41000 + 8 * (vd_rslot % 64), 0);
         }
     }
     if kill == 0 && st != 0 {
@@ -1534,7 +1541,7 @@ fn vd_reader_fork() -> u64 {
     return 0;
 }
 
-var vd_mwords: [u8; 128] = "v2_dst merges forks=| adopts=| stalls=| retired=| readers=| checked=| fresh=| pending=| imports=|";
+var vd_mwords: [u8; 128] = "v2_dst merges forks=| adopts=| stalls=| retired=| readers=| checked=| fresh=| pending=| imports=| carried=|";
 
 fn vd_mword(k: u64) -> u64 {
     let i = 0;
@@ -1597,6 +1604,8 @@ fn vd_mstats() -> u64 {
     put_num(vd_pchk);
     vd_mword(8);
     put_num(wadd(v2k_stat(1), v2k_stat(9)));
+    vd_mword(9);
+    put_num(vd_rcarry);
     put(10);
     flush();
     return 0;

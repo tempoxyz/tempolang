@@ -355,9 +355,13 @@ fn v2l_reset() -> u64 {
 // fin finalized) as this process's own. When the view only appends layers
 // to the ones it holds (the same ids first, its union current), the new
 // layers are merged into its union one by one, as the node's appends are
-// (v2lu_add); otherwise the union is rebuilt from every layer. A reader
-// advances at every kept block (a sealer twice), and a rebuild over a few
-// dozen layers of a busy chain took tens of ms each time.
+// (v2lu_add). When it also drops the oldest ones (an adoption: a merge
+// folded them into the pages), the union is carried over (v2lu_carry:
+// their references dropped, the rest renumbered) and the new layers merged
+// in; otherwise the union is rebuilt from every layer. A reader advances at
+// every kept block (a sealer twice) or adoption (disk3's validator under
+// the stager), and a rebuild over a few dozen layers of a busy chain took
+// tens of ms each time on the validator's thread.
 fn v2l_view_set(n: u64, fin: u64) -> u64 {
     if n > V2L_LCAP || fin > n {
         return 1;
@@ -389,6 +393,48 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
         v2l_vadds = wadd(v2l_vadds, 1);
         return 0;
     }
+    // the oldest k layers merged into the pages, the rest kept in order
+    if v2l_n > 0 && v2l_n <= V2L_LCAP && v2lu_stale == 0 && n > 0 {
+        let k = 0;
+        let f0 = v2l_cr(V2L_IDS);
+        while k < v2l_n && k < V2L_LCAP && v2l_id(k) != f0 fuel V2L_LCAP {
+            k = k + 1;
+        }
+        let m = wsub(v2l_n, k);
+        let same = 0;
+        if k > 0 && k < v2l_n && m <= n && m < V2L_LCAP {
+            same = 1;
+            let j = 0;
+            while j < m && j < V2L_LCAP fuel V2L_LCAP {
+                if v2l_id(k + j) != v2l_cr(V2L_IDS + 8 * j) {
+                    same = 0;
+                    break;
+                }
+                j = j + 1;
+            }
+        }
+        if same == 1 && m < V2L_LCAP && v2lu_carry(k) == 0 {
+            let q = 0;
+            while q < n && q < V2L_LCAP fuel V2L_LCAP {
+                v2l_set_id(q, v2l_cr(V2L_IDS + 8 * q));
+                q = q + 1;
+            }
+            v2l_n = m;
+            let a2 = m;
+            while a2 < n && a2 < V2L_LCAP fuel V2L_LCAP {
+                v2l_n = a2 + 1;
+                v2lu_add(a2);
+                a2 = a2 + 1;
+            }
+            v2l_vcarry = wadd(v2l_vcarry, 1);
+            // tests: every carry checked (v2l_vcheck, or TL_V2_RECHECK=1 as
+            // tests/node/state_disk3 runs the stager)
+            if v2l_vcheck == 1 || v2f_recheck() == 1 {
+                v2lu_carry_check();
+            }
+            return 0;
+        }
+    }
     let l = 0;
     while l < n && l < V2L_LCAP fuel V2L_LCAP {
         v2l_set_id(l, v2l_cr(V2L_IDS + 8 * l));
@@ -399,6 +445,8 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
     return 0;
 }
 var v2l_vadds: u64;               // views a reader took by merging only the appended layers
+var v2l_vcarry: u64;              // views a reader took by carrying its union past dropped layers
+var v2l_vcheck: u64;              // tests: 1 every carried union is compared with a rebuild (a difference halts)
 
 // Of the published view's first n layers, how many have ids below lim
 // (ids rise with the position).
@@ -1842,6 +1890,95 @@ fn v2lu_add(l: u64) -> u64 {
     v2lu_sc = 1 - v2lu_sc;
     v2lu_ns = k;
     v2lu_adds = wadd(v2lu_adds, 1);
+    return 0;
+}
+
+// The union without the references of layers 0 .. k (merged into the
+// pages), the others' layer positions moved down by k: 0, or 1 when it
+// cannot be carried (an account's wipe bit came from a dropped layer: its
+// wipe is in the pages now, and whether a kept layer wiped it too is not in
+// the union), with nothing changed. A layer's references keep their order,
+// so the arrays stay sorted.
+fn v2lu_carry(k: u64) -> u64 {
+    v2lu_init();
+    if k == 0 || k >= V2L_LCAP || v2lu_na > V2LU_CAP || v2lu_ns > V2LU_CAP {
+        return 1;
+    }
+    // a wipe bit inherited from a dropped layer: rebuild
+    let i = 0;
+    while i < v2lu_na && i < V2LU_CAP fuel V2LU_CAP {
+        let r = v2lu_rd(v2lu_ac, i);
+        let l = (r >> 32) & 0x7FFFFFFF;
+        if (r & V2LU_W) != 0 && l >= k {
+            if (pf_r64(v2l_ae(l, r & 0xFFFFFFFF), V2L_AE, 208) & V2_OP_WIPE) == 0 {
+                return 1;
+            }
+        }
+        i = i + 1;
+    }
+    let sb = v2lu_ac;
+    let db = 1 - sb;
+    let n = 0;
+    i = 0;
+    while i < v2lu_na && i < V2LU_CAP fuel V2LU_CAP {
+        let r = v2lu_rd(sb, i);
+        let l = (r >> 32) & 0x7FFFFFFF;
+        if l >= k {
+            v2lu_wr(db, n, wsub(r, (k << 32)));
+            n = wadd(n, 1);
+        }
+        i = i + 1;
+    }
+    if n > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    v2lu_ac = db;
+    v2lu_na = n;
+    let ssb = 2 + v2lu_sc;
+    let sdb = 3 - v2lu_sc;
+    n = 0;
+    i = 0;
+    while i < v2lu_ns && i < V2LU_CAP fuel V2LU_CAP {
+        let r = v2lu_rd(ssb, i);
+        let l = (r >> 32) & 0x7FFFFFFF;
+        if l >= k {
+            v2lu_wr(sdb, n, wsub(r, (k << 32)));
+            n = wadd(n, 1);
+        }
+        i = i + 1;
+    }
+    if n > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    v2lu_sc = 1 - v2lu_sc;
+    v2lu_ns = n;
+    return 0;
+}
+
+// The union's references folded into one word (order-sensitive).
+fn v2lu_sum() -> u64 {
+    let h = wadd(wmul(v2lu_na, 0x9E3779B97F4A7C15), v2lu_ns);
+    let i = 0;
+    while i < v2lu_na && i < V2LU_CAP fuel V2LU_CAP {
+        h = wmul(rotl(h, 13) ^ v2lu_rd(v2lu_ac, i), 0xFF51AFD7ED558CCD);
+        i = i + 1;
+    }
+    i = 0;
+    while i < v2lu_ns && i < V2LU_CAP fuel V2LU_CAP {
+        h = wmul(rotl(h, 17) ^ v2lu_rd(2 + v2lu_sc, i), 0xC4CEB9FE1A85EC53);
+        i = i + 1;
+    }
+    return h;
+}
+
+// Tests (v2l_vcheck): the carried union against one rebuilt from the
+// layers; a difference halts (V2L_HALT + 4).
+fn v2lu_carry_check() -> u64 {
+    let a = v2lu_sum();
+    v2lu_rebuild();
+    if v2lu_sum() != a {
+        return v2l_halt(V2L_HALT + 4);
+    }
     return 0;
 }
 
