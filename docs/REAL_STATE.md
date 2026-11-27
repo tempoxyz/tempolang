@@ -333,6 +333,64 @@ throttled; Rust is within 2% of M1 on this server.
 - Offered 50k tx/s on TXGEN_CPUS=8-15, as every earlier row; the
   high-offered row (d4582a2e's TXGEN_PIPES) starts at the next milestone.
 
+### m4-metal-large at a8c3e36b, disk3 M2a (2026-11-27)
+
+Milestone M2a: disk3 roots through r3 by default (5b9b57cf), bundle
+0.1.0-tempolang+a8c3e36ba802, against Rust 1.19.0 (no disk2 arm). Box
+`pyramid-prd-m2a-c51f`, EPYC 9254, direct NVMe. **Governor `performance`**
+on all 48 CPUs (the first row with it; earlier rows ran `schedutil`).
+Clock gate before the run: one busy core 4,149 MHz, cores 0-7 all busy
+4,057 MHz median; over the run cores 0-7 averaged 3,915 MHz, above 4.0 GHz
+in 84% of 10 s samples. 1 s sha3-256 micro on cpu 0: openssl 182 MB/s at
+64 B, Python 1.760M hashes/s (M1b's box: 182 MB/s, 1.749M).
+
+At 50k offered (TXGEN_CPUS=8-15, one pipeline, as every earlier row), N=3:
+
+| Metric | Rust tempo | **disk3 a8c3e36b** | disk3 M1b a2a67cf6 |
+|---|---|---|---|
+| Load, cold: tx/s | 24,030 [23,871-24,096] | **19,597 [18,898-19,674]** (0.82x Rust) | 9,342 |
+| Load, warm: tx/s | 23,618 [23,463-23,650] | **20,132 [19,862-20,652]** (0.85x Rust) | 9,030 |
+| Offered (RPC answered) cold / warm | 24,508 / 24,010 | 20,159 / 20,582 | |
+| Block p50 / p99, cold | 289 / 409 ms | 298 / 491 ms | 365 / 495 ms |
+| Block p50 / p99, warm | 291 / 419 ms | 298 / 530 ms | 353 / 487 ms |
+| Device read per tx, cold / warm | 422 / 124 B | 23 / 21 B | 49 / 52 B |
+| Node CPU, both phases | 1,397 s | 572 s | 780 s |
+| Load memory peak (cgroup, incl. page cache) | 19.4 GB | 24.6 GB [24.5-25.5] | 14.7 GB |
+| Import / startup | 675 s / 0.30 s | 83 s / 2.43 s | 82 s / 2.58 s |
+| Datadir | 27.7 GB | 6.91 GB | 6.91 GB |
+
+- **disk3 cold is 2.1x M1b's** (9,342 to 19,597 tx/s) and 18% behind Rust,
+  using 41% of Rust's node CPU. M1b ran `schedutil`, so part of the step
+  may be the governor; Rust moved +0.6% between the two rows.
+- Blocks come at ~298 ms against Rust's ~290 ms, and every send was
+  accepted (send_failed 0): at 50k offered both nodes include about what
+  they accept.
+- Memory: the load cgroup's peak (anonymous plus page cache) rose 9.9 GB
+  over M1b, to 24.6 GB of MEM_CAP 24 GiB (25.8 GB); no run was OOM-killed
+  (oom 0, ok 1). Startup RSS is 3.6 GB.
+
+High-offered row at 10 GiB (d4582a2e): TPS=150000 TXGEN_PIPES=4
+TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 TXGEN_SEND_ARGS='--max-pending 0', node
+on CPUS=0-7, N=2 alternating:
+
+| Metric | Rust tempo | **disk3 a8c3e36b** |
+|---|---|---|
+| Included cold / warm: tx/s | 18,681 / 18,833 | **17,253 / 17,375** (0.92x Rust) |
+| Sent, cold (calls in 90 s) | 2,266,192 / 2,109,226 warm (round 1) | 1,619,615 / 1,625,189 warm (round 1) |
+| Send failed, cold / warm (round 1) | 461,712 / 311,097 (20% / 15%) | 0 / 0 |
+| Offered (RPC answered) cold / warm | 25,028 / 23,848 | 18,000 / 18,126 |
+| Block p50 / p99, cold | 292 / 1,150 ms | 306 / 551 ms |
+| Device read per tx, cold / warm | 834 / 325 B | 120 / 106 B |
+| Node CPU, both phases | 1,530 s | 626 s |
+| Load memory peak (cgroup) | 21.7 GB | 25.8 GB (at MEM_CAP) |
+
+- Neither node takes 150k: the RPC answers ~25k calls/s on Rust and ~18k on
+  disk3, so the offered rate is the node's, not txgen's (W4's finding).
+  Rust refuses 15-20% of calls ("txpool is full") and includes 22% less
+  than at 50k; disk3 refuses none, includes 12% less than at 50k, and its
+  p99 holds (551 ms against Rust's 1,150 ms).
+- No pipeline died: all four bench pipelines ran to the end in every run.
+
 ### NVMe 4 KiB random reads on the bench box (2026-11-26)
 
 fio 3.36 on `pyramid-prd-rrl-c689`'s data disk (Samsung PM9A3 MZQL23T8HCLS,
@@ -483,6 +541,14 @@ direct NVMe, same server as M1), N=3: cold **7,436 [7,415-7,442]**, warm
 7,054 at 29247689); block p50/p99 cold 366 / 968 ms; device read per tx
 148 / 146 B; import 674 s; datadir 48.3 GB; startup 3.30 s. From 10 to
 75 GiB it loses 20% cold (9,342 to 7,436).
+
+**disk3 at a8c3e36b, M2a (2026-11-27)**, `pyramid-prd-m2a-c51f` (EPYC 9254,
+direct NVMe, performance governor, clock gate passed), N=3: cold **18,363
+[18,328-18,579]**, warm **18,642 [18,175-18,655]** tx/s (2.5x M1b's 7,436);
+block p50/p99 cold 300 / 882 ms; device read per tx 55 / 54 B; import 636 s;
+datadir 48.3 GB. The load cgroup's peak reached MEM_CAP (25.8 GB, page
+cache included) in all three runs, without an OOM kill. From 10 to 75 GiB it
+loses 6% cold (19,597 to 18,363), against 20% at M1b.
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
