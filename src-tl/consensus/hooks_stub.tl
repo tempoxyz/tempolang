@@ -18,6 +18,11 @@ fn node_peer_addr(key: u64) -> u64 {
     return U64_ALL;
 }
 
+// No tempolang peers named: early seed partials go to nobody.
+fn node_es_peers() -> u64 {
+    return 0;
+}
+
 // No validator config to read the active validators from.
 fn node_active(out: u64) -> u64 {
     return 0;

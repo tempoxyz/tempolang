@@ -146,6 +146,7 @@ var vg_g_keys: u64;          // VG_GMAX x 32: the "G <key>" peers
 var vg_n_gout: u64;          // transactions gossiped (messages queued)
 var vg_n_gin: u64;           // gossiped to us
 var vg_n_gnew: u64;          // of those, admitted to the pool
+var vg_m_es: [u8; 28] = " seeds out/in/recovered/bad ";
 var vg_m_gos: [u8; 32] = " gossip out/in/new ";
 var vg_m_dw: [u8; 64] = " devp2p peers live/ever/dropped/dup/bad/dialfail/ratelimited ";
 var vg_m_dw2: [u8; 48] = " hashes out/in/asked txs in/new/served ";
@@ -296,6 +297,16 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
     vg_in_stats();
     vg_pool_stats();
     spv_stats();
+    if (vd_es_out | vd_es_got) != 0 {
+        na_eputs(vg_m_es, 28);
+        na_enum(vd_es_out);
+        na_eput(47);
+        na_enum(vd_es_got);
+        na_eput(47);
+        na_enum(vd_seeds);
+        na_eput(47);
+        na_enum(vd_es_bad);
+    }
     if (vg_n_st_sent | vg_n_st_in) != 0 {
         na_eputs(vg_m_st, 48);
         na_enum(vg_n_st_sent);
@@ -634,6 +645,7 @@ fn vg_tr_init() -> u64 {
     }
     mp_tr = t;
     vd_tr = t;
+    vd_es_on = vgl_imp_px_getenv(b, n, bufaddr(vd_es_k), 6, 1);
     return 0;
 }
 
@@ -4034,6 +4046,26 @@ fn vg_height(d: u64) -> u64 {
         vg_mylog_fin = wadd(dk_epoch, 1);
     }
     return 0;
+}
+
+// The peers drivers/sx_validator.tl sends its early seed partials to (bit
+// i: net/peers.tl's peer i): the gossip peers, every peer with "G *" or
+// those the "G <key>" lines name (tempolang validators: a tempo validator
+// drops a connection that sends on channel 6); none without a "G" line.
+fn node_es_peers() -> u64 {
+    if vg_g_all == 1 {
+        return U64_ALL;
+    }
+    let m = 0;
+    let j = 0;
+    while j < vg_g_n fuel VG_GMAX {
+        let i = np_index(vg_gkey(j));
+        if i < 64 && i != np_me {
+            m = m | (1 << i);
+        }
+        j = j + 1;
+    }
+    return m;
 }
 
 // A peer's ingress address from the validator config at the committed
