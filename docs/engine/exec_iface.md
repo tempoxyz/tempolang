@@ -80,3 +80,20 @@ The hook proposed for W3 (not implemented: the receipt path's share above is too
 - pr_root's transactions root is a function of the selected transactions' bytes alone: computed by the same helper from the selection (pr_sel) while the block executes, read at pr_block.
 - pr_seal's vt_decode of its own block: the builder knows every field it encoded; a seal that keeps the selection's decoded pool slots (pr_sel) needs no decode of pr_buf. That change is W3's (propose.tl's sealing path).
 
+
+
+## The pipelined disk3 build, by stage (W5, Nov 27)
+
+Hand (5 vCPUs, bloat1gf), main 807dccb5, PIPE_PROPOSE=1 STATE_FILES=disk3, buildbench NONCE=expiring with TL_PIPE=1, perf cpu-clock 2 kHz with callchains on the validator's serial thread for 12 s (10,754 samples; the binary checked identical to the one profiled). Shares of the thread's samples:
+
+| Stage | Share | Owner | What it is |
+|---|---|---|---|
+| Selection (pp_xbegin -> pr_begin) | 20.2% | W4 | keccak 15% of it, store reads (v2lu_slo, v3t_sfind, pf_page_ok, v2q_find) ~25%, hd_mc_get 5% |
+| Execution (imp_execute1) | 29.3% | W5 + store | per-tx write-back 29% of it (d3s_sput: r3's stream 31% of that, the store's re-lookup d3_slot 18%, v3t_sput 11%), the expiring-nonce mark 27% (d3_slot misses), TIP-20 lane 14%, fee lanes 12% |
+| Receipts and transactions roots in pp_xbuild (imp_rq_roots 2.1, pr_root 0.7) | 2.9% | W2 / W3 | wip/w5-rq cut imp_rq_roots' re-bloom: -1.7% build, not decisive (docs/PERF.md) |
+| The built block decoded again (pr_build's vt_decode 0.8, pp_seal 1.2) | ~2.0% | W3 | |
+| pp_attach -> d3p_take | 12.3% | W1 / W2 | staging the block's writes into v2 (v2l_scmp, v2_put_slot_h, v2_abort, v2_rsort, v3p_lw_max); kernel 30% |
+| Finalize (sx_report -> node_finalized) | 15.7% | W3 / W1 / W2 | vg_commit 84% (v3t_sfind 16%, v2f_*), preclassification 16% |
+| pp_post (pr_seal) | 1.5% | W3 | |
+
+On the bench box the build's ~13 us/tx outside execution (b 24.71 - x 11.36, eng-w5-2fcc) is selection (s 11.42) plus ~1.9 us of roots and decode: every piece of it has an owner. Inside execution, W5's own code (lanes, handler, exec's cache and journal) is under a third of execution; the rest is the store (d3_slot misses, the write-back's d3s_sput and r3 stream). The one exec-side item left is the write-back's second store lookup: each written slot is found again by bk_state_sstore -> d3_slot (v3t_sfind) though the read that loaded it already had the entry. Passing that entry from bk_state_sload to the write-back (a hint the backend checks: still in use, same address and slot) saves ~1.5% of the thread, below what a box N=3 A/B resolves (+-1.3%).
