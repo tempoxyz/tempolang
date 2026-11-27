@@ -61,7 +61,7 @@ if [ "$MODE" = disk3 ]; then
   # refuses every block, so the driver roots it)
   cat > "$TMPD/d3_shim.tl" <<'EOF'
 @span(out, 32) fn eng_root(out: u64) -> u64 { return v2_root(out); }
-fn eng_kept_fast() -> u64 { if d3s_stat(0) == 1 { d3s_report(); } return v2u_stat(1); }
+fn eng_kept_fast() -> u64 { if d3s_stat(0) == 1 { d3s_report(); } d3h_log(0); return v2u_stat(1); }
 fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 var sf_canary: u64;
 fn sf_stats_applied() -> u64 { return 0; }

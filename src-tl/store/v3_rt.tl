@@ -774,6 +774,27 @@ fn v3t_sslot(h: u64) -> u64 {
     if f != 0 {
         return f;
     }
+    return v3t_sfill1(a, addr, slot, val);
+}
+
+// v3t_sfill with keccak(slot) already known (hs: the caller computed it,
+// node/state_disk3_hot.tl): the entry caches it, so staging and r3's
+// stream hash nothing. An entry already there is returned unchanged.
+@span(addr, 20, slot, 32, val, 32, hs, 32) fn v3t_sfill_h(a: u64, addr: u64, slot: u64, val: u64, hs: u64) -> u64 {
+    let f = v3t_sfind(addr, slot);
+    if f != 0 {
+        return f;
+    }
+    let e = v3t_sfill1(a, addr, slot, val);
+    let p = v3t_s(e);
+    v3t_cp32(p, V3T_SE, 96, hs, 32, 0);
+    // flag 4 (hs set) beside the fill's flags: the stamp and count stay
+    v3t_w(p, V3T_SE, 0, v3t_r(p, V3T_SE, 0) | 4);
+    return e;
+}
+
+// The fill of a key v3t_sfind just missed.
+@span(addr, 20, slot, 32, val, 32) fn v3t_sfill1(a: u64, addr: u64, slot: u64, val: u64) -> u64 {
     let pa = v3t_a(a);
     if v3t_aeq(pa, V3T_AE, 24, addr) == 0 {
         return v3t_halt(V3T_HALT);
@@ -2086,6 +2107,11 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
         return v3t_abud;
     }
     return v3t_sbud;
+}
+
+// Slot entries the table holds at most (past it a fill halts, exit 95).
+@total fn v3t_smax() -> u64 {
+    return v3t_smaxn;
 }
 
 // Counts: 0 accounts, 1 slots, 2 account versions, 3 slot versions,

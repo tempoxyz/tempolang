@@ -83,6 +83,8 @@ var d3h_sraw: [u8; 32];
 var d3h_old: [u8; 32];
 var d3h_w: [u8; 32];
 var d3h_v: [u8; 32];
+var d3h_hkv: u64;                   // 1: d3h_hk is keccak of d3h_raw2, the slot d3h_answer was last asked
+var d3h_raw2: [u8; 32];
 var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer read from the store too; a difference halts (75)
 var d3h_cmp: [u8; 32];
 var d3h_m7: [u8; 48] = "state_disk3: nonce answer differs, path ";
@@ -203,6 +205,9 @@ fn d3h_init() -> u64 {
     if d3h_mem == 0 {
         d3h_mem = nd_shm(D3H_M);
     }
+    if d3hf_mem == 0 {
+        d3hf_mem = nd_shm(D3HF_M);
+    }
     d3h_pid = d3_getpid();
     d3h_st = 0;
     return 0;
@@ -211,6 +216,7 @@ fn d3h_init() -> u64 {
 fn d3h_off(why: u64) -> u64 {
     d3h_st = 2;
     d3h_why = why;
+    d3hf_stop();
     d3h_zero();
     d3h_log(0);
     return 0;
@@ -319,6 +325,9 @@ fn d3h_child(slot: u64, ppid: u64) -> u64 {
         pf_w64(h, 64, 16, d3h_nj);
         pf_w64(h, 64, 24, d3h_nf);
         pf_w64(h, 64, 0, 1);
+        // its reader slot is the node's again from here (d3h_adopt
+        // releases it): the feeder reads no store
+        d3hf_feed();
     } else {
         pf_w64(h, 64, 0, 2);
     }
@@ -374,7 +383,10 @@ fn d3h_adopt() -> u64 {
     return 1;
 }
 
-// The builder's tables adopted once it is done (wait 1: wait for it).
+// The builder's tables adopted once it is done (wait 1: wait for it). Its
+// status word is written after the tables; a builder that built them stays
+// on as the feeder (d3hf_feed), so done is the word, not its exit; one
+// that died without a status leaves the tables off (d3h_adopt).
 fn d3h_poll(wait: u64) -> u64 {
     if d3h_st != 3 {
         return 0;
@@ -387,7 +399,15 @@ fn d3h_poll(wait: u64) -> u64 {
         }
         return d3h_adopt();
     }
-    d3h_wait(d3h_cpid, 0);
+    let n = 0;
+    while s == 0 && n < 600000 fuel 600000 {
+        if d3h_wait(d3h_cpid, 1) == d3h_cpid {
+            return d3h_adopt();
+        }
+        v2wd_nap(1000);
+        s = pf_r64(d3h_hdr(), 64, 0);
+        n = n + 1;
+    }
     return d3h_adopt();
 }
 
@@ -421,26 +441,38 @@ fn d3h_open() -> u64 {
 }
 
 // The ring index of raw slot raw, when it is ring[the predicted pointer]
-// or ring[the pointer as the position sees it]; else D3H_CAP.
+// or ring[the pointer as the position sees it]; else D3H_CAP. A pointer
+// the feeder's window covers (d3hf_covers: ring[p] was made resident
+// between blocks) answers D3H_CAP at once: this miss is not ring[p], and
+// no keccak is spent finding that out.
 @span(raw, 32) fn d3h_ring_at(raw: u64) -> u64 {
     let er = bufaddr(d3h_eraw);
-    if d3h_ev == 0 {
-        d3h_rslot(d3h_exp, er);
-        d3h_ev = 1;
-    }
-    if v3t_eq32(raw, 32, 0, er, 32, 0) == 1 {
+    if d3h_ev == 1 && v3t_eq32(raw, 32, 0, er, 32, 0) == 1 {
         return d3h_exp;
     }
     let w = bufaddr(d3h_w);
     v3t_z32(w, 32, 0);
     d3h_put64be(mpt_sl(w, 32, 24, 8), 3);
     let ep = v3t_sfind(bufaddr(d3h_naddr), w);
-    if ep == 0 {
+    let p = D3H_CAP;
+    if ep != 0 {
+        let v = bufaddr(d3h_v);
+        v3t_sget(ep, v);
+        p = d3h_be64(v);
+        if p >= D3H_CAP {
+            p = D3H_CAP;
+        }
+    }
+    if p < D3H_CAP && d3hf_covers(p) == 1 {
         return D3H_CAP;
     }
-    let v = bufaddr(d3h_v);
-    v3t_sget(ep, v);
-    let p = d3h_be64(v);
+    if d3h_ev == 0 {
+        d3h_rslot(d3h_exp, er);
+        d3h_ev = 1;
+        if v3t_eq32(raw, 32, 0, er, 32, 0) == 1 {
+            return d3h_exp;
+        }
+    }
     if p >= D3H_CAP || p == d3h_exp {
         return D3H_CAP;
     }
@@ -480,6 +512,7 @@ fn d3h_open() -> u64 {
 
 // d3h_answer's: 0 not answered, else the path (1 seen, 2 absent seen, 3 ring).
 @span(addr20, 20, slot32, 32, out32, 32) fn d3h_answer1(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    d3h_hkv = 0;
     if d3h_st == 3 && d3_getpid() == d3h_pid {
         d3h_poll(0);
     }
@@ -488,6 +521,9 @@ fn d3h_open() -> u64 {
     }
     let hk = bufaddr(d3h_hk);
     st_keccak256(slot32, 32, hk);
+    // the fill caches it, whoever answers (d3h_hk_of)
+    v3t_cp32(bufaddr(d3h_raw2), 32, 0, slot32, 32, 0);
+    d3h_hkv = 1;
     let j = v2q_get(d3h_q(), D3H_QB, hk);
     if j != V2_NONE && j < D3H_CAP {
         v3t_cp32(out32, 32, 0, d3h_svv(j), 32, 0);
@@ -692,9 +728,319 @@ fn d3h_commit(x: u64) -> u64 {
     return 0;
 }
 
+// d3h_answer's hashed key of slot32, for the fill to cache (v3t_sfill_h):
+// 1 when it computed one for this slot.
+@span(slot32, 32) fn d3h_hk_of(slot32: u64) -> u64 {
+    if d3h_hkv == 0 || v3t_eq32(slot32, 32, 0, bufaddr(d3h_raw2), 32, 0) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+@span(return, 32) fn d3h_hkbuf() -> u64 {
+    return mpt_sl(bufaddr(d3h_hk), 32, 0, 32);
+}
+
+// --- the feeder: ring and seen entries resident ahead of the pointer ---------
+//
+// Every expiring-nonce transaction reads ring[ptr] and seen[ring[ptr]]:
+// slots the record table dropped since the ring last came round, so two
+// misses each answered here (a keccak of the slot to find it, a v2q probe,
+// the fill) on the validator's thread. Instead the builder, once its
+// tables are adopted, stays on as the FEEDER: between blocks the node asks
+// it (one request at a time, through a mapping of its own) for the next
+// window of ring indices from the pointer, and it writes, per index i, the
+// tuple (i + 1, ring[i]'s raw slot and its keccak, the hash h the table
+// held, seen[h]'s raw slot and its keccak): pure functions of i and of the
+// h it stores beside them. At the next block's end (d3_idle, after any
+// eviction) the node inserts from that buffer, for every index from the
+// pointer on, ring[i]'s entry with the table's value and seen[h]'s entry
+// with the seen table's value when h is still what the table holds (each
+// only when the record table has no entry: then the table's value is the
+// finalized one, as for d3h_answer's misses), their hashed keys cached. The
+// node writes the request words, the feeder the tuples and the done word,
+// and the node reads a buffer only once the feeder said it is done and
+// before it asks again (the next request takes the other buffer): one
+// writer per word. The feeder's reads of the table may race the node's
+// syncs; its h is stored with the hashes it computed from it and compared
+// with the table's at insertion, so a torn or old read only skips a seen
+// entry. TL_D3H_CHECK=1 recomputes every hash and reads every value from
+// the store too (75 on a difference). TL_D3H_FEED=0: no feeder; 9: the
+// canary, every 7th ring index's hashed key off by a bit.
+const D3HF_N = 65536;               // ring indices one request covers at most
+const D3HF_TE = 192;                // 0 i + 1 | 32 ring raw | 64 its keccak | 96 h | 128 seen raw | 160 its keccak
+const D3HF_BB = 12582912;           // a buffer: D3HF_N * D3HF_TE
+const D3HF_M = 25169920;            // a 4096-byte header and two buffers
+// header: 0 request number (node) | 8 its first ring index | 16 its count |
+// 24 stop (node) | 64 the last request done (feeder)
+
+var d3hf_mem: u64;
+var d3hf_on: u64;                   // the node uses the feeder unless 0 (TL_D3H_FEED, default 1; 9 the canary)
+var d3hf_seq: u64;                  // the node's last request
+var d3hf_p: u64;                    // its first index and count
+var d3hf_n: u64;
+var d3hf_prev: u64;                 // the pointer at the last request
+var d3hf_cs: u64;                   // the window inserted: from cs, cn indices
+var d3hf_cn: u64;
+var d3hf_nr: u64;                   // entries inserted: ring, seen
+var d3hf_ns: u64;
+var d3hf_nx: u64;                   // tuples refused (index or hash changed)
+var d3hf_nb: u64;                   // buffers adopted
+var d3hf_t1: [u8; 32];
+var d3hf_t2: [u8; 32];
+var d3hf_m: [u8; 48] = "state_disk3: nonce feeder differs at";
+
+@trusted("d3hf_mem is 0 (halts) or the D3HF_M-byte mapping nd_shm made (d3h_init): returned with that span") @span(return, D3HF_M) fn d3hf_tab() -> u64 {
+    if d3hf_mem == 0 {
+        exit(75);
+    }
+    return d3hf_mem;
+}
+
+@span(return, 128) fn d3hf_hdr() -> u64 {
+    return mpt_sl(d3hf_tab(), D3HF_M, 0, 128);
+}
+
+@span(return, D3HF_TE) fn d3hf_t(b: u64, j: u64) -> u64 {
+    if b > 1 || j >= D3HF_N {
+        exit(75);
+    }
+    return mpt_sl(d3hf_tab(), D3HF_M, 4096 + b * D3HF_BB + j * D3HF_TE, D3HF_TE);
+}
+
+// The feeder told to exit (d3h_off).
+fn d3hf_stop() -> u64 {
+    if d3hf_mem != 0 && d3hf_on != 0 {
+        pf_w64(d3hf_hdr(), 128, 24, 1);
+    }
+    d3hf_cn = 0;
+    return 0;
+}
+
+// 1 when ring index p is in the window the last adoption made resident.
+@total fn d3hf_covers(p: u64) -> u64 {
+    if d3hf_cn == 0 || p >= D3H_CAP || d3hf_cs >= D3H_CAP {
+        return 0;
+    }
+    let k = wsub(wadd(p, D3H_CAP), d3hf_cs);
+    if k >= D3H_CAP {
+        k = wsub(k, D3H_CAP);
+    }
+    if k < d3hf_cn {
+        return 1;
+    }
+    return 0;
+}
+
+// In the feeder: request b's n tuples from ring index p on.
+fn d3hf_fill(b: u64, p: u64, n: u64) -> u64 {
+    let i = p;
+    let j = 0;
+    while j < n && j < D3HF_N && i < D3H_CAP fuel D3HF_N {
+        let t = d3hf_t(b, j);
+        let rr = mpt_sl(t, D3HF_TE, 32, 32);
+        d3h_rslot(i, rr);
+        st_keccak256(rr, 32, mpt_sl(t, D3HF_TE, 64, 32));
+        if d3hf_on == 9 && (i % 7) == 3 {
+            // the canary (TL_D3H_FEED=9): a hashed key off by a bit
+            pf_w8(t, D3HF_TE, 64, pf_r8(t, D3HF_TE, 64) ^ 1);
+        }
+        let h = mpt_sl(t, D3HF_TE, 96, 32);
+        v3t_cp32(h, 32, 0, d3h_rv(i), 32, 0);
+        if v3t_zero(h) == 1 {
+            v3t_z32(t, D3HF_TE, 128);
+            v3t_z32(t, D3HF_TE, 160);
+        } else {
+            let sr = mpt_sl(t, D3HF_TE, 128, 32);
+            d3h_sslot(h, sr);
+            st_keccak256(sr, 32, mpt_sl(t, D3HF_TE, 160, 32));
+        }
+        pf_w64(t, D3HF_TE, 0, i + 1);
+        i = i + 1;
+        if i >= D3H_CAP {
+            i = 0;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The feeder's loop (the builder's process, once its tables were adopted):
+// each new request filled, then its number published; it exits when told
+// to, and dies with the node (v2wd_pdeath).
+fn d3hf_feed() -> u64 {
+    if d3hf_mem == 0 {
+        return 0;
+    }
+    let h = d3hf_hdr();
+    let done = pf_r64(h, 128, 64);
+    let it = 0;
+    while it < 4611686018427387904 fuel 4611686018427387904 {
+        if pf_r64(h, 128, 24) != 0 {
+            return 0;
+        }
+        let s = pf_r64(h, 128, 0);
+        if s != 0 && s != done {
+            d3hf_fill(s & 1, pf_r64(h, 128, 8), pf_r64(h, 128, 16));
+            done = s;
+            pf_w64(h, 128, 64, s);
+        } else {
+            v2wd_nap(1000);
+        }
+        it = it + 1;
+    }
+    return 0;
+}
+
+// The pointer as the position sees it (D3H_CAP: not resident).
+fn d3hf_ptr() -> u64 {
+    let w = bufaddr(d3h_w);
+    v3t_z32(w, 32, 0);
+    d3h_put64be(mpt_sl(w, 32, 24, 8), 3);
+    let ep = v3t_sfind(bufaddr(d3h_naddr), w);
+    if ep == 0 {
+        return D3H_CAP;
+    }
+    let v = bufaddr(d3h_v);
+    v3t_sget(ep, v);
+    let p = d3h_be64(v);
+    if p >= D3H_CAP {
+        return D3H_CAP;
+    }
+    return p;
+}
+
+// Check mode: the tuple's hash of raw (at off) recomputed, and the value
+// val the store's.
+@span(t, D3HF_TE, val, 32) fn d3hf_check(t: u64, off: u64, val: u64) -> u64 {
+    if d3h_check != 1 || off > 160 {
+        return 0;
+    }
+    let x = bufaddr(d3hf_t1);
+    st_keccak256(mpt_sl(t, D3HF_TE, off, 32), 32, x);
+    let y = bufaddr(d3hf_t2);
+    v3t_z32(y, 32, 0);
+    v2_slot(bufaddr(d3h_naddr), mpt_sl(t, D3HF_TE, off, 32), y);
+    if v3t_eq32(x, 32, 0, t, D3HF_TE, off + 32) == 0 || v3t_eq32(y, 32, 0, val, 32, 0) == 0 {
+        d3h_puts(bufaddr(d3hf_m), 48);
+        put(32);
+        put_num(off);
+        put(10);
+        flush();
+        exit(75);
+    }
+    return 0;
+}
+
+// Buffer b (request d3hf_p, d3hf_n): every index from the pointer p on
+// made resident; the window covered from p is what was (d3hf_covers).
+fn d3hf_adopt(b: u64, p: u64) -> u64 {
+    let own = bufaddr(d3h_naddr);
+    let a = d3_acct(own);
+    if d3_scold(a) != 1 {
+        return 0;
+    }
+    let k = wsub(wadd(p, D3H_CAP), d3hf_p);
+    if k >= D3H_CAP {
+        k = wsub(k, D3H_CAP);
+    }
+    if k >= d3hf_n || wadd(v3t_stat(1), wadd(wmul(d3hf_n, 2), 4096)) >= v3t_smax() {
+        return 0;
+    }
+    d3hf_nb = wadd(d3hf_nb, 1);
+    let ok = 1;
+    d3hf_cs = p;
+    d3hf_cn = 0;
+    let j = k;
+    let i = p;
+    while j < d3hf_n && j < D3HF_N fuel D3HF_N {
+        let t = d3hf_t(b, j);
+        if pf_r64(t, D3HF_TE, 0) != i + 1 {
+            d3hf_nx = wadd(d3hf_nx, 1);
+            ok = 0;
+        } else {
+            let rr = mpt_sl(t, D3HF_TE, 32, 32);
+            if v3t_sfind(own, rr) == 0 {
+                d3hf_check(t, 32, d3h_rv(i));
+                v3t_sfill_h(a, own, rr, d3h_rv(i), mpt_sl(t, D3HF_TE, 64, 32));
+                d3hf_nr = wadd(d3hf_nr, 1);
+            }
+            let h = d3h_rv(i);
+            if v3t_zero(h) == 0 {
+                if v3t_eq32(h, 32, 0, t, D3HF_TE, 96) == 0 {
+                    d3hf_nx = wadd(d3hf_nx, 1);
+                } else {
+                    let sr = mpt_sl(t, D3HF_TE, 128, 32);
+                    if v3t_sfind(own, sr) == 0 {
+                        let q = v2q_get(d3h_q(), D3H_QB, mpt_sl(t, D3HF_TE, 160, 32));
+                        if q != V2_NONE && q < D3H_CAP {
+                            d3hf_check(t, 128, d3h_svv(q));
+                            v3t_sfill_h(a, own, sr, d3h_svv(q), mpt_sl(t, D3HF_TE, 160, 32));
+                            d3hf_ns = wadd(d3hf_ns, 1);
+                        }
+                    }
+                }
+            }
+            if ok == 1 {
+                d3hf_cn = wadd(d3hf_cn, 1);
+            }
+        }
+        i = i + 1;
+        if i >= D3H_CAP {
+            i = 0;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Between blocks (node/state_disk3.tl d3_idle, after any eviction), in the
+// owner: the done buffer's entries inserted, and the next window asked
+// for: from the pointer, three times the last block's advance and 1,024
+// more (at most D3HF_N).
+fn d3hf_step() -> u64 {
+    d3hf_cn = 0;
+    if d3hf_on == 0 || d3hf_mem == 0 || d3h_st != 1 || d3h_pid != d3_getpid() || st_fork_rd == 3 {
+        return 0;
+    }
+    let p = d3hf_ptr();
+    if p >= D3H_CAP {
+        return 0;
+    }
+    let h = d3hf_hdr();
+    let done = pf_r64(h, 128, 64);
+    if d3hf_seq != 0 && done != d3hf_seq {
+        // the feeder is still on the last request
+        return 0;
+    }
+    if d3hf_seq != 0 {
+        d3hf_adopt(d3hf_seq & 1, p);
+    }
+    let adv = wsub(wadd(p, D3H_CAP), d3hf_prev);
+    if adv >= D3H_CAP {
+        adv = wsub(adv, D3H_CAP);
+    }
+    if d3hf_seq == 0 {
+        adv = 0;
+    }
+    let n = wadd(wmul(adv, 3), 1024);
+    if n > D3HF_N {
+        n = D3HF_N;
+    }
+    d3hf_prev = p;
+    d3hf_p = p;
+    d3hf_n = n;
+    d3hf_seq = wadd(d3hf_seq, 1);
+    pf_w64(h, 128, 8, p);
+    pf_w64(h, 128, 16, n);
+    pf_w64(h, 128, 0, d3hf_seq);
+    return 0;
+}
+
 // Counters: 0 the state (0 not built, 1 held, 2 not held, 3 building),
 // 1 ring answers, 2 seen answers, 3 absent-seen answers, 4 misses sent to
-// the store, 5 syncs.
+// the store, 5 syncs, 6 and 7 ring and seen entries the feeder's windows
+// made resident.
 @total fn d3h_stat(i: u64) -> u64 {
     if i == 0 {
         return d3h_st;
@@ -711,6 +1057,12 @@ fn d3h_commit(x: u64) -> u64 {
     if i == 4 {
         return d3h_fall;
     }
+    if i == 6 {
+        return d3hf_nr;
+    }
+    if i == 7 {
+        return d3hf_ns;
+    }
     return d3h_syncs;
 }
 
@@ -721,6 +1073,7 @@ var d3h_m3: [u8; 16] = " syncs ";
 var d3h_m4: [u8; 32] = " answers ring/seen/absent ";
 var d3h_m5: [u8; 16] = " to store ";
 var d3h_m6: [u8; 16] = " off ";
+var d3h_m8: [u8; 32] = " fed ring/seen/refused/bufs ";
 
 @total @span(p, n) fn d3h_puts(p: u64, n: u64) -> u64 {
     let i = 0;
@@ -736,7 +1089,8 @@ var d3h_m6: [u8; 16] = " off ";
 }
 
 // "state_disk3: nonce ring <n> seen <s> ms <ms> syncs <k> answers
-// ring/seen/absent <r> <s> <a> to store <f>[ off <why>]"
+// ring/seen/absent <r> <s> <a> to store <f> fed ring/seen/refused/bufs
+// <r> <s> <x> <b>[ off <why>]"
 fn d3h_log(n: u64) -> u64 {
     d3h_puts(bufaddr(d3h_m0), 48);
     put_num(n);
@@ -754,6 +1108,14 @@ fn d3h_log(n: u64) -> u64 {
     put_num(d3h_ha);
     d3h_puts(bufaddr(d3h_m5), 16);
     put_num(d3h_fall);
+    d3h_puts(bufaddr(d3h_m8), 32);
+    put_num(d3hf_nr);
+    put(32);
+    put_num(d3hf_ns);
+    put(32);
+    put_num(d3hf_nx);
+    put(32);
+    put_num(d3hf_nb);
     if d3h_st == 2 {
         d3h_puts(bufaddr(d3h_m6), 16);
         put_num(d3h_why);

@@ -26,7 +26,8 @@
 # else.
 # Nonce: a store whose expiring-nonce precompile holds a ring that came
 # round, the workload's check_and_mark, a 1 MiB budget: alike, and the
-# ring and seen answers (node/state_disk3_hot.tl) each the store's.
+# ring and seen answers (node/state_disk3_hot.tl) each the store's; with
+# the feeder on, the entries it makes resident too, and its canary caught.
 # Usage: bash tests/node/state_disk3/run.sh [seeds (default 4)] [steps (default 400)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -331,19 +332,36 @@ python3 -I tests/node/state_disk3/nonce_dump.py "$W/d2.bin" 400 3
 "$W/dt" import "$W/h.kv" "$W/d2.bin" < "$W/g.lines" > /dev/null
 TL_V2_BUCKET=16 "$W/dt2" import "$W/h.v2" "$W/d2.bin" < "$W/g.lines" > /dev/null
 NS=$((STEPS * 10))
-for s in 1 3; do
+# the feeder (d3hf_*: ring and seen entries made resident between blocks,
+# their hashes from the builder's process) off in seed 1, so the misses
+# are answered, and on (the default) in seed 3 and with a 64 MiB budget in
+# seed 5, where it must insert ring and seen entries; every inserted
+# hash recomputed and value read from the store too (TL_D3H_CHECK=1)
+for s in 1 3 5; do
   cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
   rf=0; rh=0
   "$W/sf" "$NS" "$s" 0 16 "$W/h.kv" 1 1 400 < "$W/g.lines" > "$W/f.out" || rf=$?
   # seed 3 with r3's roots (TL_D3_R3=1, 2 workers)
   r3=0; [ "$s" = 3 ] && r3=1
-  TL_D3_R3=$r3 TL_D3_R3_W=2 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" || rh=$?
+  fd=1; [ "$s" = 1 ] && fd=0
+  mib=1; [ "$s" = 5 ] && mib=64
+  TL_D3H_FEED=$fd TL_D3_R3=$r3 TL_D3_R3_W=2 TL_V3_RT_MIB=$mib TL_D3H_CHECK=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" || rh=$?
   nl=$(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1)
   ar=$(echo "$nl" | sed -n 's/.* answers ring\/seen\/absent \([0-9]*\) \([0-9]*\) .*/\1/p')
   as=$(echo "$nl" | sed -n 's/.* answers ring\/seen\/absent \([0-9]*\) \([0-9]*\) .*/\2/p')
-  if [ "$rf/$rh" = 0/0 ] && [ "${ar:-0}" -ge 1 ] && [ "${as:-0}" -ge 1 ]; then cmp_runs "nonce seed $s (ring $ar, seen $as answers)" "$W/f.out" "$W/h.out"
+  fr=$(echo "$nl" | sed -n 's/.* fed ring\/seen\/refused\/bufs \([0-9]*\) \([0-9]*\) .*/\1/p')
+  fs=$(echo "$nl" | sed -n 's/.* fed ring\/seen\/refused\/bufs \([0-9]*\) \([0-9]*\) .*/\2/p')
+  if [ "$fd" = 0 ]; then want="${ar:-0} -ge 1 -a ${as:-0} -ge 1 -a ${fr:-1} -eq 0"; else want="${fr:-0} -ge 1 -a ${fs:-0} -ge 1"; fi
+  # shellcheck disable=SC2086
+  if [ "$rf/$rh" = 0/0 ] && [ $want ]; then cmp_runs "nonce seed $s (feeder $fd, budget $mib MiB: ring $ar, seen $as answers, $fr, $fs fed)" "$W/f.out" "$W/h.out"
   else bad "nonce seed $s: exit full=$rf disk3=$rh: $nl"; fi
 done
+# the feeder's canary (TL_D3H_FEED=9: every 7th ring index's hashed key off
+# by a bit): the check mode stops at it (75)
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+TL_D3H_FEED=9 TL_V3_RT_MIB=64 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 75 ]; then ok "nonce feeder canary (a hashed key off by a bit) caught: exit 75"; else bad "nonce feeder canary not caught: exit $rh"; fi
 # and with destroys of the precompile among the workload's (no chain makes
 # one): a committed one drops the tables (off 12), alike before and after
 for s in 2 4; do
