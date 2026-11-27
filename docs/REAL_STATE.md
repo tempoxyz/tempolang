@@ -519,6 +519,16 @@ direct NVMe, same server as M1), N=3: cold **7,436 [7,415-7,442]**, warm
   blocks after the first 5.
 - N=3 per implementation, alternating reth / tempolang. Medians, with
   [min-max] ranges. No run was dropped.
+- CPU frequency governor on bench boxes (m4-metal-large): from 2026-11-26
+  14:34 HST every scoreboard box runs the `performance` governor on every
+  core, set before the first run and recorded in its row. Under the image's
+  default `schedutil`, cores idle at 1.5 GHz between runs, and W2 measured
+  up to 30% run-to-run variance for one config, against under 1% with
+  `performance`. Earlier bench-box rows ran `schedutil`: M1b
+  (a2a67cf6) recorded it, and rows from 5aea7b1b to M1 (a12cc61c) used the
+  same image without changing the governor. Compare rows across boxes or
+  governors with that in mind; each row's Rust column, on the same box, is
+  the matched reference.
 - Profiling: do not attach `perf record -g` to the disk2 validator during a
   load. It roughly halves disk2's rate on bloat10gf (about 4.5k against
   about 9k tx/s), so the profile shows a thread waiting for work. Sample its
