@@ -144,11 +144,11 @@ var ca_top8: [u64; 8];
 }
 
 // t_read of a transient field into out32 (TLOAD: 100).
-fn ca_tread(key: u64, out32: u64) -> u64 {
+@total fn ca_tread(key: u64, out32: u64) -> u64 {
     let k = ca_w(3);
     hd_zero(k, 32);
-    store8(k + 31, key);
-    return np_tload(ca_a, k, out32);
+    store8(k + 31, key & 255);              // key: CA_T_* (0..2)
+    return np_tload(bufaddr(ca_ab), k, out32);
 }
 
 // ---- ABI ---------------------------------------------------------------------
@@ -359,7 +359,10 @@ fn ca_check(arr: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 
 }
 
 // set_config_commitment(a20, h32, Precompile) on the loaded slot i.
-fn ca_write(i: u64, h32: u64) -> u64 {
+@total fn ca_write(i: u64, h32: u64) -> u64 {
+    if i >= SX_MAXA {
+        return np_uns(161);                     // unreachable: account slots are below SX_MAXA
+    }
     let r = np_use(CA_UPDATE_GAS);
     if r != NP_OK {
         return r;
@@ -367,8 +370,12 @@ fn ca_write(i: u64, h32: u64) -> u64 {
     let prev = tp_cc_ptr(i);
     let first = hd_iszero(prev, 32);
     let creates = ca_empty(i);
+    let ga = gp(GP_NEW_ACCOUNT);
+    if ga < CA_UPDATE_GAS {
+        return np_uns(161);                     // unreachable: every schedule prices a new account at 25000
+    }
     if first {
-        r = np_use(gp(GP_NEW_ACCOUNT) - CA_UPDATE_GAS);
+        r = np_use(ga - CA_UPDATE_GAS);
         if r != NP_OK {
             return r;
         }
@@ -380,7 +387,7 @@ fn ca_write(i: u64, h32: u64) -> u64 {
         }
     }
     if first {
-        sx_set_code(i, ca_code, 1);
+        sx_set_code(i, bufaddr(ca_codeb), 1);
     }
     sx_make_live(i);
     tp_cc_set(i, h32);
