@@ -3406,17 +3406,20 @@ var vt_n_spec_lost: u64;           // children that failed or were not waited fo
 
 // The finished child's work estimates (state 2 or 3: it wrote them before
 // its state), each kept when it measured one.
-fn pr_fx_est() -> u64 {
-    let h = pr_fx;
-    if h == 0 || load64(h) != pr_fx_gen || load64(h + 8) == 1 {
+@total fn pr_fx_est() -> u64 {
+    if pr_fx == 0 {
         return 0;
     }
-    if load64(h + 192) > 0 {
-        pr_xns = load64(h + 192);
-        pr_zns = load64(h + 200);
+    let h = vpx_fxp();
+    if mem_ld64(h, PR_FX_SZ / 8, 0) != pr_fx_gen || mem_ld64(h, PR_FX_SZ / 8, 1) == 1 {
+        return 0;
     }
-    if load64(h + 208) > 0 {
-        pr_mns = load64(h + 208);
+    if mem_ld64(h, PR_FX_SZ / 8, 24) > 0 {
+        pr_xns = mem_ld64(h, PR_FX_SZ / 8, 24);
+        pr_zns = mem_ld64(h, PR_FX_SZ / 8, 25);
+    }
+    if mem_ld64(h, PR_FX_SZ / 8, 26) > 0 {
+        pr_mns = mem_ld64(h, PR_FX_SZ / 8, 26);
     }
     return 1;
 }
@@ -3566,8 +3569,14 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
             r = pr_end(b, parent, view, h + 136);
         }
         vt_stream = 0;
-    } else {
+    } else if pr_ex_kid == 0 {
         r = pr_propose(parent, view, ts_ms, h + 136);
+    } else if pr_fx_load(pr_ex_s % VT_N, bufaddr(vt_par) + (pr_ex_s % VT_N) * 32) == 1 {   // an early child: v (parent) from its leader's write set
+        let b = pr_begin(parent, view, ts_ms);           // its selection while the verification of v runs
+        if b != 0 {
+            pr_ex_wait();                                 // the warm workers, once that verification is done
+            r = pr_end(b, parent, view, h + 136);
+        }
     }
     store64(h + 168, imp_px_blocks - pb);
     store64(h + 176, imp_px_rep - pp);
@@ -3651,7 +3660,7 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     if c == 0 {
         return pr_sp_build(parent, view, ts_ms);
     }
-    if imp_wm_box != 0 {
+    if imp_wm_box != 0 && pr_ex_kid == 0 {
         imp_px_pub = 0;            // the child's warm build may take the workers' records
     }
     pr_fx_park(c);
@@ -3674,7 +3683,7 @@ fn pr_fx_load(s: u64, parent: u64) -> u64 {
     if vt_have_tip == 1 && mem_eq(parent, bufaddr(vt_tip), 32) == 1 { at = bufaddr(vt_tip); }
     let h = pr_fx;
     let ok = 0;
-    if ovl_open(at) == IF_OK && state_begin_block(vt_num[s], 0) == IF_OK && ovl_load(h + PR_FX_HDR + PR_FX_RAW, load64(h + 24)) == IF_OK && ovl_seal(h + 136) == IF_OK { ok = 1; }
+    if ovl_open(at) == IF_OK && state_begin_block(vt_num[s], 0) == IF_OK && ovl_load(h + PR_FX_HDR + PR_FX_RAW, load64(h + 24)) == IF_OK && (pr_ex_kid == 0 || state_root(h + PR_FX_BROOT) == IF_OK) && ovl_seal(h + 136) == IF_OK { ok = 1; }
     vt_rewind();
     if ok == 0 { vt_n_spec_lost = vt_n_spec_lost + 1; return 0; }
     vt_mark_ok(s);
@@ -3690,7 +3699,7 @@ fn pr_fx_load(s: u64, parent: u64) -> u64 {
 fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if pr_fx_ps == 1 && vt_find(pr_fx + 136) != VT_NONE && mem_eq(bufaddr(vt_par) + vt_find(pr_fx + 136) * 32, parent, 32) == 1 { return pr_fx_load(vt_find(pr_fx + 136), parent); }
     pr_fx_ps = 0;
-    if pr_fx_pid[0] == 0 {
+    if pr_ex_arm(parent) == 0 || pr_fx_pid[0] == 0 {   // pr_fx_pid named here: its exits are FxChild's (bugrev/fx_take_exit)
         return 0;
     }
     let h = pr_fx;
@@ -3743,6 +3752,121 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_propose_code = 0;
     vt_n_spec_used = vt_n_spec_used + 1;
     pr_ntx();
+    return 1;
+}
+
+// ---- the early build child (val_glue.tl vg_ex_*) ----
+// A validator that may lead view v + 1 forks its build child when v's
+// block arrives, before it verifies v itself: the glue stages the leader's
+// write set for v (vg_ex_send's message) at PR_FX_HDR + PR_FX_RAW and v's
+// digest at 136; the child (pr_ex_kid, slot pr_ex_s) loads it on v's
+// parent with pr_fx_load, which also writes the root it reaches at
+// PR_FX_BROOT, then builds v + 1 on it with its own TL_PAR workers (the
+// warm ones verify v) while the main thread verifies v. Its block may
+// reach a proposal only when the main thread's own verification of v
+// passed and found that root: the glue clears the mapping's generation
+// word after the fork (pr_ex_g keeps it), so pr_fx_take refuses the child
+// as another generation's, and only pr_ex_admit, the one step of an ExOk
+// that pr_ex_ok mints from those checks, writes it back (session ExBase,
+// docs/TYPESTATE.md). A child refused so is reaped by the next fork; the
+// proposal builds inline as when no child was taken.
+const PR_FX_BROOT = 1024;          // header: the early child's root of v after the load (zeros until then)
+const PR_FX_VOK = 1056;            // header: the main thread's verification of v done (0 not yet, 1 passed, 2 not): the warm workers are free
+const PR_EX_NAPS = 3000;           // the early child waits at most this many 0.2 ms naps for it
+var pr_ex_tsa: [u8; 16];          // pr_ex_wait's timespec
+var pr_ex_kid: u64;                // 1 in an early child, and in the main thread while it forks one
+var pr_ex_s: u64;                  // the early child's slot of v
+var pr_ex_g: u64;                  // the early child's generation, kept out of the mapping until admitted (0 none)
+session ExBase {
+    -> ExOk by pr_ex_ok;
+    ExOk -> by pr_ex_admit;
+}
+
+@trusted("pr_fx is 0 or the PR_FX_SZ-byte shared mapping node/propose.tl's pr_fork made (its only assignment, never unmapped); halts on 0") @span(return, PR_FX_SZ) fn vpx_fxp() -> u64 {
+    if pr_fx == 0 { rt_fatal(70); return 0; }
+    return pr_fx;
+}
+
+// v's slot + 1 when the early child pr_ex_g (still the child in the slot,
+// its generation word cleared) builds on parent (its v), the main thread
+// verified v (VT_VALID, with its overlay), and v's parent record from that
+// verification (vt_ad) holds the root the child loaded; else 0.
+@total @span(parent, 32) fn pr_ex_ok(parent: u64) -> ExOk {
+    if pr_ex_g == 0 || pr_ex_g != pr_fx_gen || pr_fx == 0 || pr_fx_pid[0] == 0 {
+        return 0;
+    }
+    let h = vpx_fxp();
+    if mem_ld64(h, PR_FX_SZ / 8, 0) != 0 || mem_eq(mem_sl(h, PR_FX_SZ, 104, 32), parent, 32) == 0 {
+        return 0;
+    }
+    let s = vt_find(parent);
+    if s >= VT_N || vt_st[s] != VT_VALID || vtx_ovl_has(parent) != 1 {
+        return 0;
+    }
+    if pr_ex_root(parent, mem_sl(h, PR_FX_SZ, PR_FX_BROOT, 32)) != 1 {
+        return 0;
+    }
+    return s + 1;
+}
+
+// 1 when the parent record of the block parent (vt_ad, kept by its
+// execution here) has state root r.
+@total @span(parent, 32, r, 32) fn pr_ex_root(parent: u64, r: u64) -> u64 {
+    let i = 0;
+    while i < VT_ADN fuel VT_ADN {
+        if vt_ad_ok[i] == 1 && mem_eq(bufaddr(vt_ad_d) + 32 * i, parent, 32) == 1 && mem_eq(bufaddr(vt_ad_sr) + 32 * i, r, 32) == 1 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The early child, its selection made: waits for the main thread's
+// verification of its parent to end (the glue's vg_ex_vok), so its
+// execution takes the warm workers (TL_WARM_BUILD) once they are free and
+// hold that parent; its verdict (0 when the wait ran out).
+@total fn pr_ex_wait() -> u64 {
+    if pr_fx == 0 {
+        return 0;
+    }
+    let h = vpx_fxp();
+    mem_put_le64(bufaddr(pr_ex_tsa), 0);
+    mem_put_le64(bufaddr(pr_ex_tsa) + 8, 200000);
+    let t0 = imp_now_ms();
+    let k = 0;
+    while k < PR_EX_NAPS && mem_ld64(h, PR_FX_SZ / 8, PR_FX_VOK / 8) == 0 fuel PR_EX_NAPS {
+        syscall6(35, bufaddr(pr_ex_tsa), 0, 0, 0, 0, 0);
+        k = k + 1;
+    }
+    // the wait is not the build's: its execution deadline and its measures
+    // (pr_ms, so the selection cap's estimates) start after it
+    let t1 = imp_now_ms();
+    if t1 > t0 {
+        pr_t0 = wadd(pr_t0, t1 - t0);
+    }
+    return mem_ld64(h, PR_FX_SZ / 8, PR_FX_VOK / 8);
+}
+
+// The early child admitted to pr_fx_take: its generation word back.
+@total fn pr_ex_admit(t: ExOk) -> u64 {
+    mem_st64(vpx_fxp(), PR_FX_SZ / 8, 0, pr_ex_g);
+    pr_ex_g = 0;
+    vt_n_ex_ok = wadd(vt_n_ex_ok, 1);
+    return 1;
+}
+var vt_n_ex_ok: u64;               // early children admitted
+
+// pr_fx_take's first step: an early child admitted when pr_ex_ok allows
+// it; 1 when a child is in the slot.
+@total @span(parent, 32) fn pr_ex_arm(parent: u64) -> u64 {
+    let t = pr_ex_ok(parent);
+    if t != 0 {
+        pr_ex_admit(t);
+    }
+    if pr_fx_pid[0] == 0 {
+        return 0;
+    }
     return 1;
 }
 

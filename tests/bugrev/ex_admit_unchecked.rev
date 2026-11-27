@@ -1,0 +1,11 @@
+# Planted (no past bug): the early build child admitted whatever pr_ex_ok
+# answered, its 0 included (the verification of the child's base failed,
+# is still pending, or found another root): the token is passed on before
+# it is checked non-zero.
+class=out-of-order-state
+fix="this commit (session ExBase)"
+file=node/propose.tl
+edit='s/    if t != 0 \{\n        pr_ex_admit\(t\);\n    \}/    pr_ex_admit(t);/'
+build=validator
+expect=127
+at='pr_ex_admit\(t\)'
