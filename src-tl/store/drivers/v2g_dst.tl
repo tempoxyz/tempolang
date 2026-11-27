@@ -431,7 +431,7 @@ fn g_put_acct(a: u64) -> u64 {
     g_nwr = wadd(g_nwr, 1);
     g_ok(v2_put_account(g_ap(a), nonce, mpt_sl(m, 96, 0, 32), mpt_sl(m, 96, 32, 32), mpt_sl(m, 96, 64, 32)) == 0, 1);
     if g_live() == 1 {
-        r3_acct(g_ah(a), nonce, mpt_sl(m, 96, 0, 32), mpt_sl(m, 96, 32, 32), mpt_sl(m, 96, 64, 32));
+        r3_acct(r3_prod(0), g_ah(a), nonce, mpt_sl(m, 96, 0, 32), mpt_sl(m, 96, 32, 32), mpt_sl(m, 96, 64, 32));
     }
     m_ae[a] = 1;
     m_an[a] = nonce;
@@ -445,7 +445,7 @@ fn g_put_acct(a: u64) -> u64 {
 fn g_del_acct(a: u64) -> u64 {
     g_ok(v2_del_account(g_ap(a)) == 0, 3);
     if g_live() == 1 {
-        r3_delacct(g_ah(a));
+        r3_delacct(r3_prod(0), g_ah(a));
     }
     m_ae[a % GA] = 0;
     let s = 0;
@@ -473,7 +473,7 @@ fn g_put_slot(a: u64, s: u64) -> u64 {
     g_nwr = wadd(g_nwr, 1);
     g_ok(v2_put_slot(g_ap(a), g_sp(s), v) == 0, 2);
     if g_live() == 1 {
-        r3_slot(g_ah(a), g_sh(s), v);
+        r3_slot(r3_prod(0), g_ah(a), g_sh(s), v);
     }
     rlp_copy_from(m_slot(a, s), 32, 0, v, 32, 0, 32);
     g_tch[a % GA] = g_tch[a % GA] | 3;
@@ -552,7 +552,7 @@ fn g_r3_start() -> u64 {
 
 fn g_r3_stop() -> u64 {
     g_r3on = 0;
-    r3_stop();
+    r3_stop(r3_prod(0));
     let w = 0;
     while w < 16 fuel 16 {
         if v3p_slot[w] != 0 {
@@ -621,7 +621,7 @@ fn g_roots() -> u64 {
     if g_bench == 1 {
         let t0 = r3s_now();
         if g_src == 1 {
-            r3_close(g_k3);
+            r3_close(r3_prod(0), g_k3);
             g_ok(r3_root(g_k3, bufaddr(g_root)) == 0, 64);
             g_k3 = wadd(g_k3, 1);
         } else {
@@ -632,7 +632,7 @@ fn g_roots() -> u64 {
     }
     m_root(bufaddr(g_root));
     if g_src == 1 {
-        r3_close(g_k3);
+        r3_close(r3_prod(0), g_k3);
         let e = r3_root(g_k3, bufaddr(g_root3));
         if e != 0 {
             put_num(e);

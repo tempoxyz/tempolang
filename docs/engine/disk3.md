@@ -107,10 +107,12 @@ V2 datadir tool imports for disk3 too.
   scratch: the root block 0's header carries); the store holds the genesis state (as in disk2, whose
   `sb_store_load` drops them). A disk3 node without an F line stops (exit 89).
 - **Fork safety**: the table is shared memory with one writer; a state write in another process
-  (`d3_owner` at begin_block, ovl_open, commits) halts with exit 93. The split mempool process reads it
+  (`d3_owner` at begin_block, ovl_open, commits) halts with exit 93. r3's rings have one producer too:
+  a forked process that reaches a stream (`d3s_*`, `v3p_catchup`) halts in `r3_prod` before it writes a
+  record or a head (exit 100, naming the `D3S_P_*` site; docs/engine/r3.md "One producer"). The split mempool process reads it
   as a forked reader (section 3.1); the speculative builder child and TL_PAR's persistent workers would
   halt: section 6.
-- Exits: 89 no store, 90 + rc % 10 a store call failed, 93 a forked writer, 95 a table full, 96 a code past
+- Exits: 89 no store, 90 + rc % 10 a store call failed, 93 a forked writer, 100 a forked process's r3 stream, 95 a table full, 96 a code past
   16 MiB, 97 a storage check that needs slot preimages (unused now: hashed keys answer it).
 
 ## 3.1 Forked readers and the split mempool process (TL_SPLITVAL)

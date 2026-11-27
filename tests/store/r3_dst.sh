@@ -20,6 +20,12 @@
 #  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
 #    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
 #    store/drivers/r3_lines.tl, inline and with 4 workers.
+#  - one producer (store/drivers/r3_fork.tl; docs/engine/r3.md "One
+#    producer"): a child forked after r3 started calls each publish entry
+#    with a token it makes itself (r3_slot, r3_acct, r3_delacct, r3_close,
+#    r3_stop, r3_kill_all), inline and at 1, 4 and 16 workers: it halts in
+#    r3_prod before writing anything, and the parent's later root is the
+#    one a run without the child makes.
 # Usage: sh tests/store/r3_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -35,6 +41,8 @@ C="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/
 "$TLC" build0 $C $S/mpt_mem.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_dst.tl -o "$T/dst" >/dev/null || { echo "r3 build (dst) FAILED"; exit 1; }
 # shellcheck disable=SC2086
 "$TLC" build0 $C $S/r3_sys.tl $S/r3.tl $S/r3_nostore.tl $S/drivers/r3_lines.tl -o "$T/lines" >/dev/null || { echo "r3 build (lines) FAILED"; exit 1; }
+# shellcheck disable=SC2086
+"$TLC" build0 $(sed 's|^|src-tl/|' src-tl/tests/r3_fork.files) -o "$T/fork" >/dev/null || { echo "r3 build (fork) FAILED"; exit 1; }
 "$TLC" build0 src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl -o "$T/gv" >/dev/null || { echo "r3 build (genesis_vec) FAILED"; exit 1; }
 fail=0
 runs=0
@@ -78,6 +86,14 @@ for c in 1 2 3 8; do
         if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c at R=$r was not caught"; fail=1; fi
     done
 done
+nfork=0
+for r in 0 1 4 16; do
+    for m in 0 1 2 3 4 5 6; do
+        out=$(timeout 120 "$T/fork" $r $m 2>&1); rc=$?
+        nfork=$((nfork + 1))
+        case "$out" in *" ok=1"*) [ $rc -eq 0 ] || { echo "r3 FAIL fork R=$r mode=$m rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL fork R=$r mode=$m rc=$rc: $out"; fail=1 ;; esac
+    done
+done
 while read -r name root; do
     [ -f tests/store/vectors/$name.json ] || continue
     "$T/gv" - < tests/store/vectors/$name.json > "$T/$name.lines" || { echo "r3 FAIL genesis $name: convert"; fail=1; continue; }
@@ -86,5 +102,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs, 14 canaries caught, genesis roots)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs, 14 canaries caught, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

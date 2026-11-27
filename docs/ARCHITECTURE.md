@@ -1261,6 +1261,7 @@ each ok_X.tl the fixed one and must build):
 | the TIP-403 registry asked with a directional role before T2, where the reference asks with AuthRole::Transfer | tempolang#674 | node/pc_sys.tl: `unit AuthRole = np_auth_role` (the fork-aware AuthRole::transfer_or); the registry's entry takes one (gen0 `node entry ... arg role AuthRole`, so the generated tlg_tip403_registry_do_is_authorized_as), so a raw NP_ROLE_* there is 115 | reject_auth_role |
 | a TIP-20 storage entry point run on an address nobody proved a TIP-20 (no TIP20Token::from_address first) | tempolang#675 | node/pc.tl: `sealed Tip20Addr = np_is_tip20(a20)`; np_tip20 and every np_t20_* take `tok: Tip20Addr`, so a caller passes a name only under its np_is_tip20 guard (116) | reject_t20_unchecked |
 | a forked worker passed its parent's death-signal token, made before the fork, so it ran without PR_SET_PDEATHSIG (the TL_PX_PERSIST tree's canary compiled the same as the armed tree) | #518 | node/import.tl: `unit PdArmed = imp_pdeath until fork`; a child must make its own after its last fork (118), as pax_spawn now does | reject_pd_fork |
+| a forked child of the disk3 validator (TL_PAR's per-block workers) published into r3's rings with the producer state it inherited: R3_E_SEQ, exit 74 | this change | store/r3.tl: every publish takes a `unit R3Prod = r3_prod until fork`, so a token made before a fork and read after it is 118 (r3s_fork is a fork wrapper); r3_prod reads a MADV_WIPEONFORK handle, zero in every child (exit 100 there, docs/engine/r3.md "One producer") | reject_r3prod_fork |
 | TL_PARX's dead-worker check walked imp_px_nk (up to 64 workers) with TL_PAR's fuel of 16 and trapped at its 17th | 48253325 | node/import.tl: `@range(PX_MAXK) var imp_px_nk`; a loop's fuel below its counter's declared bound is 119 | reject_fuel_range |
 
 Applied in the node: the follower (scripts/node-follow/build.sh) has 9
@@ -3049,6 +3050,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/r3_bench.tl` | `b_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte b_ts; nanoseconds |
 | `src-tl/store/drivers/r3_bench.tl` | `b_nap` | raw syscall: nanosleep of ns nanoseconds (below 1 s) on its own 16-byte b_nts |
 | `src-tl/store/drivers/r3_dst.tl` | `d_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte d_arg; its length |
+| `src-tl/store/drivers/r3_fork.tl` | `f_argv` | the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length |
 | `src-tl/store/drivers/r3_lines.tl` | `l_argv` | the argv intrinsic: at most 76 bytes of argument i into the 80-byte l_arg; its length |
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_use_arg` | simdisk.tl or filedisk.tl's sd_use_arg (@legacy): program argument i, when given, is the device's path |
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_init` | the device's sd_init (@legacy): a fresh, zeroed device of size bytes |
@@ -3167,10 +3169,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/mpt_mem.tl` | `mm_os_init` | mmap(2) of n bytes for the pool (halts when it fails, so the result maps n bytes) and madvise(2) MADV_HUGEPAGE on them; mprotect(2) read+exec of img, a page mapped for the stubs alone (mm_pf_build) that nothing writes after: mm_pf_code |
 | `src-tl/store/mpt_mem.tl` | `mm_pf` | call2 of a stub mm_pf_build assembled (mm_os_init sealed it read+exec): + 0 and + 64 only prefetch (never fault, write nothing); + 512 reads node words of the trie its cursor a (in mm_pw) names, and the cursor's 32-byte key, and writes only the cursor |
 | `src-tl/store/mpt_mem.tl` | `mm_madv` | madvise(2): 23 (MADV_POPULATE_WRITE) of pool pages keeps them mapped and zero; 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), so they stay mapped in every process that reads them |
+| `src-tl/store/r3.tl` | `r3_wp` | r3_wp0 is 0 or the 4096-byte private page r3s_wof made in r3_respawn (its only assignment); halts on 0 |
 | `src-tl/store/r3.tl` | `r3_sh` | r3_sh0 is 0 or the R3_SHB-byte shared mapping r3s_shm made in r3_start (its only assignment); halts on 0 |
 | `src-tl/store/r3.tl` | `r3_pool` | r3_pw is a global array of R3_PW words, R3_PB bytes: its address (an argument naming a global array passes its address) maps R3_PB bytes |
 | `src-tl/store/r3_sys.tl` | `r3s_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
-| `src-tl/store/r3_sys.tl` | `r3s_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent; 18446744073709551615 when it fails |
+| `src-tl/store/r3_sys.tl` | `r3s_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
+| `src-tl/store/r3_sys.tl` | `r3s_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails |
 | `src-tl/store/r3_sys.tl` | `r3s_getpid` | raw syscall: getpid |
 | `src-tl/store/r3_sys.tl` | `r3s_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
 | `src-tl/store/r3_sys.tl` | `r3s_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte r3s_ts; nanoseconds |

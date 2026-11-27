@@ -203,7 +203,7 @@ fn rp_put_acct(a: u64, live: u64) -> u64 {
     }
     rp_ok(v2_put_account(rp_ap(a), nonce, mpt_sl(m, 96, 0, 32), mpt_sl(m, 96, 32, 32), mpt_sl(m, 96, 64, 32)) == 0, 1);
     if live == 1 {
-        r3_acct(rp_ah(a), nonce, mpt_sl(m, 96, 0, 32), mpt_sl(m, 96, 32, 32), mpt_sl(m, 96, 64, 32));
+        r3_acct(r3_prod(0), rp_ah(a), nonce, mpt_sl(m, 96, 0, 32), mpt_sl(m, 96, 32, 32), mpt_sl(m, 96, 64, 32));
         rp_nw = wadd(rp_nw, 1);
     }
     if rp_put[a] == 2 {
@@ -229,7 +229,7 @@ fn rp_put_slot(a: u64, s: u64, live: u64) -> u64 {
     }
     rp_ok(v2_put_slot(rp_ap(a), rp_sp(s), v) == 0, 2);
     if live == 1 {
-        r3_slot(rp_ah(a), rp_sh(s), v);
+        r3_slot(r3_prod(0), rp_ah(a), rp_sh(s), v);
         rp_nw = wadd(rp_nw, 1);
     }
     return 0;
@@ -258,7 +258,7 @@ fn rp_stage(live: u64, big: u64) -> u64 {
         } else if w < 13 && rp_exists(a) == 1 {
             rp_ok(v2_del_account(rp_ap(a)) == 0, 3);
             if live == 1 {
-                r3_delacct(rp_ah(a));
+                r3_delacct(r3_prod(0), rp_ah(a));
                 rp_nw = wadd(rp_nw, 1);
             }
             rp_put[a] = 2;
@@ -303,7 +303,7 @@ fn rp_start(r: u64) -> u64 {
 }
 
 fn rp_stop() -> u64 {
-    r3_stop();
+    r3_stop(r3_prod(0));
     let w = 0;
     while w < 16 fuel 16 {
         if v3p_slot[w] != 0 {
@@ -387,7 +387,7 @@ fn main() -> u64 {
         let t0 = r3s_now();
         rp_ok(v2_root_pending(root) == 0, 33);
         let t1 = r3s_now();
-        r3_close(k);
+        r3_close(r3_prod(0), k);
         let e = r3_root(k, root3);
         let t2 = r3s_now();
         rp_v2ns = wadd(rp_v2ns, wsub(t1, t0));

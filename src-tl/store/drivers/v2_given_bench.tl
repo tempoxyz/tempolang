@@ -241,7 +241,7 @@ fn main() -> u64 {
         if v2_put_account(bufaddr(gb_addr), b, bufaddr(gb_bal), bufaddr(gb_ch), bufaddr(gb_cc)) != 0 {
             return 4;
         }
-        r3_acct(bufaddr(gb_hk), b, bufaddr(gb_bal), bufaddr(gb_ch), bufaddr(gb_cc));
+        r3_acct(r3_prod(0), bufaddr(gb_hk), b, bufaddr(gb_bal), bufaddr(gb_ch), bufaddr(gb_cc));
         // a depth v2 changed: r3 asks again (its counts from ours)
         let dnow = gb_depth();
         if dnow != gb_lastd {
@@ -265,11 +265,11 @@ fn main() -> u64 {
             if v2_put_slot(bufaddr(gb_addr), bufaddr(gb_slot), bufaddr(gb_val)) != 0 {
                 return 5;
             }
-            r3_slot(bufaddr(gb_hk), bufaddr(gb_hs), bufaddr(gb_val));
+            r3_slot(r3_prod(0), bufaddr(gb_hk), bufaddr(gb_hs), bufaddr(gb_val));
             i = i + 1;
         }
         leaves = wadd(leaves, wb);
-        r3_close(b);
+        r3_close(r3_prod(0), b);
         if r3_root(b, bufaddr(gb_root)) != 0 {
             return 6;
         }

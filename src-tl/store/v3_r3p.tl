@@ -340,6 +340,8 @@ var v3p_cb: [u8; 136];
 // block's post-state over the one before, so streaming them in order makes
 // their state. The records streamed.
 fn v3p_catchup(n: u64) -> u64 {
+    // r3's producer only (store/r3.tl r3_prod; site 7: this catch-up)
+    let p = r3_prod(7);
     let m = 0;
     let l = 0;
     let b = bufaddr(v3p_cb);
@@ -351,12 +353,12 @@ fn v3p_catchup(n: u64) -> u64 {
             let op = pf_r64(e, V2L_AE, 208);
             let hk = mpt_sl(e, V2L_AE, 0, 32);
             if (op & V2_OP_WIPE) != 0 {
-                r3_delacct(hk);
+                r3_delacct(p, hk);
                 m = wadd(m, 1);
             }
             if (op & V2_OP_PUT) != 0 {
                 v2_ar_out(mpt_sl(e, V2L_AE, 0, PF_AR), b);
-                r3_acct(hk, load64(b), mpt_sl(b, 136, 8, 32), mpt_sl(b, 136, 40, 32), mpt_sl(b, 136, 104, 32));
+                r3_acct(p, hk, load64(b), mpt_sl(b, 136, 8, 32), mpt_sl(b, 136, 40, 32), mpt_sl(b, 136, 104, 32));
                 m = wadd(m, 1);
             }
             q = q + 1;
@@ -365,7 +367,7 @@ fn v3p_catchup(n: u64) -> u64 {
         let i = 0;
         while i < ns && i < V2_SSCAP fuel V2_SSCAP {
             let r = v2l_se(l, i);
-            r3_slot(mpt_sl(r, V2_SSE, 0, 32), mpt_sl(r, V2_SSE, 32, 32), mpt_sl(r, V2_SSE, 64, 32));
+            r3_slot(p, mpt_sl(r, V2_SSE, 0, 32), mpt_sl(r, V2_SSE, 32, 32), mpt_sl(r, V2_SSE, 64, 32));
             m = wadd(m, 1);
             i = i + 1;
         }

@@ -235,13 +235,13 @@ var b_lvk: [u8; 32];
     }
     b_k32(bufaddr(b_key), 1, i);
     b_v32(bufaddr(b_val), i);
-    r3_slot(bufaddr(b_non), bufaddr(b_key), bufaddr(b_val));
+    r3_slot(r3_prod(0), bufaddr(b_non), bufaddr(b_key), bufaddr(b_val));
     b_k32(bufaddr(b_key), 2, i % ring);
     b_k32(bufaddr(b_val), 3, i);
-    r3_slot(bufaddr(b_non), bufaddr(b_key), bufaddr(b_val));
+    r3_slot(r3_prod(0), bufaddr(b_non), bufaddr(b_key), bufaddr(b_val));
     if i >= window {
         b_k32(bufaddr(b_key), 1, i - window);
-        r3_slot(bufaddr(b_non), bufaddr(b_key), bufaddr(b_zero));
+        r3_slot(r3_prod(0), bufaddr(b_non), bufaddr(b_key), bufaddr(b_zero));
     }
     return 0;
 }
@@ -249,7 +249,7 @@ var b_lvk: [u8; 32];
 @total fn b_balance(t: u64, h: u64, x: u64) -> u64 {
     b_k32(bufaddr(b_key), 10 + t, h);
     b_v32(bufaddr(b_val), x);
-    r3_slot(b_tk(t), bufaddr(b_key), bufaddr(b_val));
+    r3_slot(r3_prod(0), b_tk(t), bufaddr(b_key), bufaddr(b_val));
     return 0;
 }
 
@@ -386,11 +386,11 @@ fn main() -> u64 {
     // the owners exist
     t = 0;
     while t < BT fuel 4 {
-        r3_acct(b_tk(t), 1, bufaddr(b_zero), bufaddr(b_code), bufaddr(b_zero));
+        r3_acct(r3_prod(0), b_tk(t), 1, bufaddr(b_zero), bufaddr(b_code), bufaddr(b_zero));
         t = t + 1;
     }
-    r3_acct(bufaddr(b_non), 1, bufaddr(b_zero), bufaddr(b_code), bufaddr(b_zero));
-    r3_acct(bufaddr(b_fee), 1, bufaddr(b_zero), bufaddr(b_code), bufaddr(b_zero));
+    r3_acct(r3_prod(0), bufaddr(b_non), 1, bufaddr(b_zero), bufaddr(b_code), bufaddr(b_zero));
+    r3_acct(r3_prod(0), bufaddr(b_fee), 1, bufaddr(b_zero), bufaddr(b_code), bufaddr(b_zero));
     // fill: the ring and the window (each transaction's nonce writes)
     let tf = b_now();
     let i = 0;
@@ -404,7 +404,7 @@ fn main() -> u64 {
         i = i + 1;
         inb = wadd(inb, 1);
         if inb >= 87381 {
-            r3_close(bn);
+            r3_close(r3_prod(0), bn);
             if r3_root(bn, bufaddr(b_root)) != 0 {
                 return 3;
             }
@@ -422,7 +422,7 @@ fn main() -> u64 {
         }
         h = h + 1;
     }
-    r3_close(bn);
+    r3_close(r3_prod(0), bn);
     if r3_root(bn, bufaddr(b_root)) != 0 {
         return 3;
     }
@@ -470,14 +470,14 @@ fn main() -> u64 {
         while f < 3 fuel 3 {
             b_k32(bufaddr(b_key), 300, f);
             b_v32(bufaddr(b_val), wadd(n, f));
-            r3_slot(bufaddr(b_fee), bufaddr(b_key), bufaddr(b_val));
+            r3_slot(r3_prod(0), bufaddr(b_fee), bufaddr(b_key), bufaddr(b_val));
             f = f + 1;
         }
         wb = wadd(wb, 3);
         let tc = b_now();
         exec = wadd(exec, wsub(tc, te));
         writes = wadd(writes, wb);
-        r3_close(bn);
+        r3_close(r3_prod(0), bn);
         if r3_root(bn, bufaddr(b_root)) != 0 {
             return 3;
         }
@@ -504,7 +504,7 @@ fn main() -> u64 {
     if ntx == 0 {
         ntx = 1;
     }
-    r3_stop();
+    r3_stop(r3_prod(0));
     let live = b_ws(rr, 7);
     let cpu = wsub(b_ws(rr, 10), b_sv[10]);
     let dfr = wsub(b_ws(rr, 11), b_sv[11]);

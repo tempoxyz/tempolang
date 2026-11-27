@@ -176,6 +176,7 @@ const R3_E_VALUE = 9;
 const R3_E_STUB = 10;
 const R3_E_SEQ = 11;
 const R3_E_LEAVES = 12;
+const R3_E_PROD = 13;      // a publish outside r3's producer (r3_prod): exit 100
 
 var r3_sh0: u64;          // the shared mapping
 var r3_r: u64;            // workers
@@ -216,6 +217,79 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
     }
     exit(code);
     return 0;
+}
+
+// ---- one producer ----
+//
+// Only the process that started r3 writes its rings (records, heads) or
+// stops and kills its workers. Its handle is word 0 of a private page
+// r3s_wof maps with MADV_WIPEONFORK: 1 in that process from r3_respawn to
+// r3_stop. fork(2) and clone(2) without CLONE_VM give every child the page
+// zero-filled, so a forked copy of the producer (a build child, a parallel
+// or recovery worker, the mempool process, a front worker, r3's own
+// workers, a fork site not written yet) holds no handle, with nothing to
+// run at its fork. Every publish takes an R3Prod, which only r3_prod gives
+// after reading the handle (one load: no system call on the write path);
+// a token goes stale at a fork in the function that holds it (tl0c 118),
+// so neither a token nor a handle crosses a fork, and a child that reaches
+// a publish halts in r3_prod (exit 100) naming the caller's site.
+unit R3Prod = r3_prod until fork;
+
+var r3_wp0: u64;          // the handle's page (r3s_wof)
+var r3_ppid: u64;         // the producer's pid (r3_prod's message)
+var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
+
+@trusted("r3_wp0 is 0 or the 4096-byte private page r3s_wof made in r3_respawn (its only assignment); halts on 0") @span(return, 4096) fn r3_wp() -> u64 {
+    if r3_wp0 == 0 {
+        exit(R3_HALT);
+    }
+    return r3_wp0;
+}
+
+// 1 in r3's producer while r3 runs, else 0 (a forked child, before a start,
+// after a stop).
+@total fn r3_isprod() -> u64 {
+    if r3_wp0 == 0 {
+        return 0;
+    }
+    if pf_r64(r3_wp(), 4096, 0) != 1 {
+        return 0;
+    }
+    return 1;
+}
+
+@total fn r3_prod_set(v: u64) -> u64 {
+    if r3_wp0 == 0 {
+        r3_wp0 = r3s_wof();
+    }
+    return pf_w64(r3_wp(), 4096, 0, v);
+}
+
+// The producer's token, for a publish by the caller at site (a number its
+// file lists); outside the producer: a message and exit 100.
+@total fn r3_prod(site: u64) -> R3Prod {
+    if r3_isprod() == 0 {
+        flush();
+        let i = 0;
+        while i < 48 fuel 48 {
+            let c = r3_m_prod[i];
+            if c == 0 {
+                break;
+            }
+            put(c);
+            i = i + 1;
+        }
+        put_num(r3s_getpid());
+        put(' '); put('('); put('r'); put('3'); put(' '); put('p'); put('i'); put('d'); put(' ');
+        put_num(r3_ppid);
+        put(')'); put(' '); put('s'); put('i'); put('t'); put('e'); put(' ');
+        put_num(site);
+        put(10);
+        flush();
+        exit(R3_HALT + R3_E_PROD);
+        return 0;
+    }
+    return 1;
 }
 
 @trusted("r3_sh0 is 0 or the R3_SHB-byte shared mapping r3s_shm made in r3_start (its only assignment); halts on 0") @span(return, R3_SHB) fn r3_sh() -> u64 {
@@ -3561,6 +3635,9 @@ var r3_wkk: [u64; 64];
         r3_bk_clear();
     }
     r3_started = 1;
+    // this process is the producer (its forks' children see the page zero)
+    r3_ppid = r3s_getpid();
+    r3_prod_set(1);
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         r3_head[w] = 0;
@@ -3573,11 +3650,11 @@ var r3_wkk: [u64; 64];
         r3_isw = 0;
         return 0;
     }
-    let me = r3s_getpid();
+    let me = r3_ppid;
     w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let pid = r3s_fork();
-        if pid == 18446744073709551615 {
+        if pid > 18446744073709547520 {
             return 1;
         }
         if pid == 0 {
@@ -3657,7 +3734,7 @@ var r3_ahset: u64;
 
 // A storage write: owner and slot the 32-byte hashed keys, val the 32-byte
 // big-endian value (zero deletes).
-@span(owner, 32, slot, 32, val, 32) fn r3_slot(owner: u64, slot: u64, val: u64) -> u64 {
+@span(owner, 32, slot, 32, val, 32) fn r3_slot(p: R3Prod, owner: u64, slot: u64, val: u64) -> u64 {
     let w = r3_wof(pf_r8(slot, 32, 0) >> 4);
     let at = r3_slot_at(w);
     let sh = r3_sh();
@@ -3670,7 +3747,7 @@ var r3_ahset: u64;
 
 // An account's fields (the storage root is the engine's): addr its hashed
 // key, nonce, balance (32 bytes BE), codehash, cc (32 bytes; zero: none).
-@span(addr, 32, bal, 32, code, 32, cc, 32) fn r3_acct(addr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
+@span(addr, 32, bal, 32, code, 32, cc, 32) fn r3_acct(p: R3Prod, addr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
     let w = r3_wof(pf_r8(addr, 32, 0) >> 4);
     let at = r3_slot_at(w);
     let sh = r3_sh();
@@ -3689,7 +3766,7 @@ var r3_ahset: u64;
 
 // The account is gone: its leaf and its storage (a later r3_acct makes it
 // again, with empty storage).
-@span(addr, 32) fn r3_delacct(addr: u64) -> u64 {
+@span(addr, 32) fn r3_delacct(p: R3Prod, addr: u64) -> u64 {
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
@@ -3703,7 +3780,7 @@ var r3_ahset: u64;
 }
 
 // Block bn's writes end (blocks close in order, from any first number).
-@total fn r3_close(bn: u64) -> u64 {
+@total fn r3_close(p: R3Prod, bn: u64) -> u64 {
     r3p_tc[bn & 63] = r3s_now();
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
@@ -3857,7 +3934,7 @@ var r3_stat_every: u64;
 }
 
 // Kill every worker (after an error).
-@total fn r3_kill_all() -> u64 {
+@total fn r3_kill_all(p: R3Prod) -> u64 {
     if r3_inline == 1 {
         return 0;
     }
@@ -3868,11 +3945,12 @@ var r3_stat_every: u64;
         w = w + 1;
     }
     r3_started = 0;
+    r3_prod_set(0);
     return 0;
 }
 
 // Stop the workers and reap them.
-@total fn r3_stop() -> u64 {
+@total fn r3_stop(p: R3Prod) -> u64 {
     if r3_started == 0 || r3_inline == 1 {
         return 0;
     }
@@ -3890,5 +3968,6 @@ var r3_stat_every: u64;
         w = w + 1;
     }
     r3_started = 0;
+    r3_prod_set(0);
     return 0;
 }

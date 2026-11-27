@@ -1,0 +1,238 @@
+// r3_fork.tl: r3's one producer (store/r3.tl r3_prod): a forked child of
+// the process that started r3 halts at its first publish, before it writes
+// a ring record or a head, and the producer's state is untouched.
+//
+//   r3_fork R MODE
+//
+// R workers (0: inline). Block 1 (accounts and slots) is closed and rooted;
+// then a child is forked that makes its own token (r3_prod, after the fork)
+// and calls MODE's entry: 1 r3_slot, 2 r3_acct, 3 r3_delacct, 4 r3_close,
+// 5 r3_stop, 6 r3_kill_all (0: no child). It must halt in r3_prod (exit
+// 100, "r3: a publish outside the producer"); a word in shared memory says
+// whether it got there and whether it got past. Then the parent writes
+// block 2 and roots it, stops r3 (after which it is not the producer
+// either, with workers: an inline r3's stop and restart change nothing), restarts it (r3_respawn) and writes both blocks again without a
+// child: block 2's two roots must be the same. Prints "r3_fork R= mode=
+// reached= past= roots= ok=" and exits 1 unless ok ("FAIL: a forked child
+// published" when the child got past).
+
+var f_arg: [u8; 32];
+var f_a: [u8; 32];
+var f_s: [u8; 32];
+var f_v: [u8; 32];
+var f_z: [u8; 32];
+var f_ch: [u8; 32];
+var f_root: [u8; 32];
+var f_r2: [u8; 32];
+var f_m_bad: [u8; 40] = "r3_fork: FAIL: a forked child published";
+
+@trusted("the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length") fn f_argv(i: u64) -> u64 {
+    return argv(i, f_arg, 0, 28);
+}
+
+@total fn f_num(i: u64, def: u64) -> u64 {
+    if argc() <= i {
+        return def;
+    }
+    let n = f_argv(i);
+    let v = 0;
+    let k = 0;
+    while k < n && k < 28 fuel 28 {
+        let c = f_arg[k];
+        if c >= '0' && c <= '9' && v < 100000000 {
+            v = v * 10 + (c - '0');
+        }
+        k = k + 1;
+    }
+    return v;
+}
+
+// Key i (account or slot) into the 32-byte buffer at p: keccak of i.
+@span(p, 32) fn f_key(p: u64, i: u64) -> u64 {
+    pf_zero(p, 32);
+    pf_w64(p, 32, 0, i + 1);
+    st_keccak256(p, 32, p);
+    return 0;
+}
+
+// Block b's writes: 8 accounts, each with 4 slots (block 2 rewrites some
+// and deletes one account).
+fn f_block(b: u64) -> u64 {
+    let p = r3_prod(1);
+    let i = 0;
+    while i < 8 fuel 8 {
+        f_key(bufaddr(f_a), i);
+        pf_zero(bufaddr(f_v), 32);
+        f_v[31] = (b * 16 + i + 1) & 255;
+        if b == 2 && i == 3 {
+            r3_delacct(p, bufaddr(f_a));
+        } else {
+            r3_acct(p, bufaddr(f_a), b + i, bufaddr(f_v), bufaddr(f_ch), bufaddr(f_z));
+            let j = 0;
+            while j < 4 fuel 4 {
+                if b == 1 || j < 2 {
+                    f_key(bufaddr(f_s), 100 + j);
+                    f_v[30] = (j + 1) & 255;
+                    r3_slot(p, bufaddr(f_a), bufaddr(f_s), bufaddr(f_v));
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    r3_close(p, b);
+    return 0;
+}
+
+// The child's publish (MODE), with the token it makes after its fork.
+fn f_child(mode: u64) -> u64 {
+    let p = r3_prod(2);
+    f_key(bufaddr(f_a), 5);
+    f_key(bufaddr(f_s), 100);
+    pf_zero(bufaddr(f_v), 32);
+    f_v[31] = 99;
+    if mode == 1 {
+        r3_slot(p, bufaddr(f_a), bufaddr(f_s), bufaddr(f_v));
+    } else if mode == 2 {
+        r3_acct(p, bufaddr(f_a), 77, bufaddr(f_v), bufaddr(f_ch), bufaddr(f_z));
+    } else if mode == 3 {
+        r3_delacct(p, bufaddr(f_a));
+    } else if mode == 4 {
+        r3_close(p, 2);
+    } else if mode == 5 {
+        r3_stop(p);
+    } else {
+        r3_kill_all(p);
+    }
+    return 0;
+}
+
+// The child forked: it says it got to its publish (word 0) and past it
+// (word 1) in the shared page at sh; the parent reaps it.
+@span(sh, 4096) fn f_fork_child(sh: u64, mode: u64) -> u64 {
+    let pid = r3s_fork();
+    if pid == 0 {
+        pf_w64(sh, 4096, 0, 1);
+        f_child(mode);
+        pf_w64(sh, 4096, 8, 1);
+        r3s_exit(0);
+    }
+    if pid > 18446744073709547520 {
+        return 1;
+    }
+    r3s_reap(pid, 0);
+    return 0;
+}
+
+fn f_start(r: u64, first: u64) -> u64 {
+    let inl = 0;
+    let n = r;
+    if r == 0 {
+        inl = 1;
+        n = 1;
+    }
+    if first == 1 {
+        return r3_start(n, inl, 0);
+    }
+    return r3_respawn(n, inl, 0);
+}
+
+@total fn f_say(k: u64, v: u64) -> u64 {
+    put(' ');
+    if k == 0 {
+        put('R');
+    } else if k == 1 {
+        put('m'); put('o'); put('d'); put('e');
+    } else if k == 2 {
+        put('r'); put('e'); put('a'); put('c'); put('h'); put('e'); put('d');
+    } else if k == 3 {
+        put('p'); put('a'); put('s'); put('t');
+    } else if k == 4 {
+        put('r'); put('o'); put('o'); put('t'); put('s');
+    } else {
+        put('o'); put('k');
+    }
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+fn main() -> u64 {
+    let r = f_num(1, 2);
+    let mode = f_num(2, 1);
+    if r > 16 {
+        r = 16;
+    }
+    keccak_use_jit();
+    f_key(bufaddr(f_ch), 1000);
+    let sh = r3s_shm(4096);
+    if f_start(r, 1) != 0 {
+        return pf_halt(81);
+    }
+    let ok = 1;
+    if r3_isprod() != 1 {
+        ok = 0;
+    }
+    f_block(1);
+    if r3_root(1, bufaddr(f_root)) != 0 {
+        ok = 0;
+    }
+    if mode != 0 && f_fork_child(sh, mode) != 0 {
+        ok = 0;
+    }
+    let reached = pf_r64(sh, 4096, 0);
+    let past = pf_r64(sh, 4096, 8);
+    f_block(2);
+    let e1 = r3_root(2, bufaddr(f_root));
+    r3_stop(r3_prod(3));
+    if r > 0 && r3_isprod() != 0 {
+        ok = 0;
+    }
+    // again without the child: the same root of block 2
+    if f_start(r, 0) != 0 {
+        return pf_halt(82);
+    }
+    if r3_isprod() != 1 {
+        ok = 0;
+    }
+    f_block(1);
+    f_block(2);
+    let e2 = r3_root(2, bufaddr(f_r2));
+    r3_stop(r3_prod(4));
+    let same = 0;
+    if e1 == 0 && e2 == 0 && pf_cmp(bufaddr(f_root), bufaddr(f_r2)) == 1 {
+        same = 1;
+    }
+    if mode != 0 && (reached != 1 || past != 0) {
+        ok = 0;
+    }
+    if same == 0 {
+        ok = 0;
+    }
+    flush();
+    if past != 0 {
+        let i = 0;
+        while i < 40 fuel 40 {
+            let c = f_m_bad[i];
+            if c == 0 {
+                break;
+            }
+            put(c);
+            i = i + 1;
+        }
+        put(10);
+    }
+    put('r'); put('3'); put('_'); put('f'); put('o'); put('r'); put('k');
+    f_say(0, r);
+    f_say(1, mode);
+    f_say(2, reached);
+    f_say(3, past);
+    f_say(4, same);
+    f_say(5, ok);
+    put(10);
+    flush();
+    if ok == 0 {
+        return 1;
+    }
+    return 0;
+}

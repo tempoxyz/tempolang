@@ -15,12 +15,25 @@ var r3s_ws: [u8; 16];
     return p;
 }
 
-@trusted("raw syscall: fork; 0 in the child, the child's pid in the parent; 18446744073709551615 when it fails") fn r3s_fork() -> u64 {
-    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-    if slt(pid, 0) == 1 {
-        return 18446744073709551615;
+// One private page that fork(2) and clone(2) without CLONE_VM give the
+// child zero-filled (MADV_WIPEONFORK, Linux 4.14): r3's producer handle
+// (store/r3.tl r3_prod), so no forked copy of the producer holds it.
+@trusted("raw syscalls: mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero") @span(return, 4096) fn r3s_wof() -> u64 {
+    let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
+    if p > 18446744073709547520 {
+        exit(R3S_HALT);
     }
-    return pid;
+    if syscall6(28, p, 4096, 18, 0, 0, 0) != 0 {
+        exit(R3S_HALT);
+    }
+    return p;
+}
+
+// A fork wrapper as tl0c knows one (its body returns the fork's result:
+// tl0c/units.tl un_forkers), so an until-fork value such as r3's R3Prod
+// read past a call of it is 118 (r3_respawn's workers, the stager).
+@trusted("raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails") fn r3s_fork() -> u64 {
+    return syscall6(57, 0, 0, 0, 0, 0, 0);
 }
 
 @trusted("raw syscall: getpid") fn r3s_getpid() -> u64 {

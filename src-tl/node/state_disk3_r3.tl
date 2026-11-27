@@ -62,6 +62,14 @@ const D3S_CAP = 16777216;          // captured entries (an abort's or a revert's
 const D3S_SLOT = 9223372036854775808; // bit 63: a slot entry
 const D3S_RB = 4611686018427387904;   // bit 62: an account to rebuild
 const D3S_E = 4611686018427387903;    // the entry
+// r3_prod's sites: which of this file's functions streamed (its exit 100
+// message names one when a process other than r3's producer gets there)
+const D3S_P_ACCT = 1;              // d3s_acct_e
+const D3S_P_SLOT = 2;              // d3s_slot_e
+const D3S_P_REBUILD = 3;           // d3s_rebuild
+const D3S_P_SYNC = 4;              // d3s_acct_sync
+const D3S_P_CLOSE = 5;             // d3s_post
+const D3S_P_STOP = 6;              // d3s_stop
 
 var d3s_on: u64;
 var d3s_up: u64;                   // 1: r3 runs and roots
@@ -223,7 +231,7 @@ fn d3s_regp() -> u64 {
 }
 
 fn d3s_stop() -> u64 {
-    r3_stop();
+    r3_stop(r3_prod(D3S_P_STOP));
     let w = 0;
     while w < 16 fuel 16 {
         if v3p_slot[w] != 0 {
@@ -275,13 +283,14 @@ fn d3s_start() -> u64 {
 // Account entry e at its visible state: r3_acct of its fields, or
 // r3_delacct when it does not exist.
 fn d3s_acct_e(e: u64) -> u64 {
+    let p = r3_prod(D3S_P_ACCT);
     let b = bufaddr(d3s_b);
     v3t_aget(e, b);
     let hk = v3t_ahk(e);
     if v3t_r(b, 112, 0) == 0 {
-        return r3_delacct(hk);
+        return r3_delacct(p, hk);
     }
-    return r3_acct(hk, v3t_r(b, 112, 8), mpt_sl(b, 112, 16, 32), mpt_sl(b, 112, 48, 32), mpt_sl(b, 112, 80, 32));
+    return r3_acct(p, hk, v3t_r(b, 112, 8), mpt_sl(b, 112, 16, 32), mpt_sl(b, 112, 48, 32), mpt_sl(b, 112, 80, 32));
 }
 
 // Slot entry s at its visible value, when its account exists (an absent
@@ -291,17 +300,19 @@ fn d3s_slot_e(s: u64) -> u64 {
     if v3t_aexists(a) == 0 {
         return 0;
     }
+    let p = r3_prod(D3S_P_SLOT);
     let v = bufaddr(d3s_v);
     v3t_sget(s, v);
-    return r3_slot(v3t_ahk(a), v3t_shs(s), v);
+    return r3_slot(p, v3t_ahk(a), v3t_shs(s), v);
 }
 
 // Account entry e rebuilt at its visible state (a wipe r3 applied was
 // undone): gone, then made again with its storage.
 fn d3s_rebuild(e: u64) -> u64 {
     d3s_n_rebuild = wadd(d3s_n_rebuild, 1);
+    let p = r3_prod(D3S_P_REBUILD);
     let hk = v3t_ahk(e);
-    r3_delacct(hk);
+    r3_delacct(p, hk);
     if v3t_aexists(e) == 0 {
         return 0;
     }
@@ -320,7 +331,7 @@ fn d3s_rebuild(e: u64) -> u64 {
         let it = 0;
         while it < 4294967296 && v2_next(k, v) == 1 fuel 4294967296 {
             v2_next_hs(hs);
-            r3_slot(hk, hs, v);
+            r3_slot(p, hk, hs, v);
             it = it + 1;
         }
     }
@@ -375,7 +386,7 @@ fn d3s_acct_sync(e: u64, k: u64) -> u64 {
     if d3s_wiped(e, k, 0) == 1 && v3t_aexists(e) == 1 {
         // destroyed and made again on the new slots: its storage starts
         // empty there
-        r3_delacct(v3t_ahk(e));
+        r3_delacct(r3_prod(D3S_P_SYNC), v3t_ahk(e));
     }
     return d3s_acct_e(e);
 }
@@ -723,7 +734,7 @@ fn d3s_post() -> u64 {
     d3s_pt0 = r3s_now();
     d3s_ctop = d3_top();
     d3s_cbn = d3s_bn;
-    r3_close(d3s_bn);
+    r3_close(r3_prod(D3S_P_CLOSE), d3s_bn);
     let bn = d3s_bn;
     d3s_bn = wadd(d3s_bn, 1);
     return bn;

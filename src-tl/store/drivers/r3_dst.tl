@@ -307,7 +307,7 @@ fn d_r() -> u64 {
     // the account's leaf (its storage root) changes only with a value
     let same = pf_cmp(d_svp(s), p);
     d_cp(d_svp(s), p);
-    r3_slot(d_k(a), d_skp(s), p);
+    r3_slot(r3_prod(0), d_k(a), d_skp(s), p);
     d_touch(1, a, d_skp(s));
     if same != 1 {
         d_touch(0, a, d_k(a));
@@ -316,7 +316,7 @@ fn d_r() -> u64 {
 }
 
 @total fn d_put_acct(a: u64) -> u64 {
-    r3_acct(d_k(a), d_an[a % DA], d_bal(a), d_code(a), d_cc(a));
+    r3_acct(r3_prod(0), d_k(a), d_an[a % DA], d_bal(a), d_code(a), d_cc(a));
     d_touch(0, a, d_k(a));
     return 0;
 }
@@ -1177,7 +1177,7 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
         return 0;
     }
     // delete (sometimes re-create at once, with new storage)
-    r3_delacct(d_k(a2));
+    r3_delacct(r3_prod(0), d_k(a2));
     d_dead[a2 % DA] = 1;
     d_touch(0, a2, d_k(a2));
     d_wipe(a2);
@@ -1290,7 +1290,7 @@ fn main() -> u64 {
             j = j + 1;
         }
         total = wadd(total, m);
-        r3_close(wadd(bn, n));
+        r3_close(r3_prod(0), wadd(bn, n));
         d_ref_root(mpt_sl(bufaddr(d_exp), 2048, 32 * ((wadd(bn, n)) % 64), 32));
         let rd = n;
         if lag == 1 {
@@ -1303,7 +1303,7 @@ fn main() -> u64 {
         if rd != DNONE {
             let e = r3_root(wadd(bn, rd), bufaddr(d_got));
             if e != 0 {
-                r3_kill_all();
+                r3_kill_all(r3_prod(0));
                 d_print(seed, r, blocks, total, ok, wadd(bad, 1), n, e);
                 return 3;
             }
@@ -1328,7 +1328,7 @@ fn main() -> u64 {
     if lag == 1 && blocks > 0 {
         let e2 = r3_root(wsub(wadd(bn, blocks), 1), bufaddr(d_got));
         if e2 != 0 {
-            r3_kill_all();
+            r3_kill_all(r3_prod(0));
             d_print(seed, r, blocks, total, ok, wadd(bad, 1), blocks, e2);
             return 3;
         }
@@ -1340,7 +1340,7 @@ fn main() -> u64 {
     }
     put_src(0, 0);
     let hs = r3_wstat(0, 5);
-    r3_stop();
+    r3_stop(r3_prod(0));
     d_print(seed, r, blocks, total, ok, bad, first, hs);
     if bad != 0 {
         return 1;

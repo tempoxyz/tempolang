@@ -159,7 +159,7 @@ fn main() -> u64 {
             let cs = l_pos;
             let cn = l_hex(bufaddr(l_code), 65536);
             st_keccak256(mpt_sl(bufaddr(l_code), 65536, 65536 - cn, cn), cn, bufaddr(l_ch));
-            r3_acct(bufaddr(l_ha), nonce, bufaddr(l_bal), bufaddr(l_ch), bufaddr(l_z));
+            r3_acct(r3_prod(0), bufaddr(l_ha), nonce, bufaddr(l_bal), bufaddr(l_ch), bufaddr(l_z));
             put_src(0, 0);
             l_eol();
         } else if c == 'K' {
@@ -167,16 +167,16 @@ fn main() -> u64 {
             l_hex(bufaddr(l_val), 32);
             st_keccak256(bufaddr(l_slot), 32, bufaddr(l_hs));
             if pf_lz(bufaddr(l_val)) < 32 {
-                r3_slot(bufaddr(l_ha), bufaddr(l_hs), bufaddr(l_val));
+                r3_slot(r3_prod(0), bufaddr(l_ha), bufaddr(l_hs), bufaddr(l_val));
             }
             l_eol();
         } else {
             l_eol();
         }
     }
-    r3_close(1);
+    r3_close(r3_prod(0), 1);
     let e = r3_root(1, bufaddr(l_root));
-    r3_stop();
+    r3_stop(r3_prod(0));
     let ok = 0;
     if e == 0 && pf_cmp(bufaddr(l_root), bufaddr(l_want)) == 1 {
         ok = 1;
