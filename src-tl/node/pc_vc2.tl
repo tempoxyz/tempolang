@@ -104,43 +104,170 @@ var v2_deact: u64;
 var v2_sl: u64;          // v2_load_str: length
 var v2_ip: u64;          // ingress_key preimage (at most 22)
 
-@once fn v2_init() -> u64 {
+@once @total fn v2_init() -> u64 {
     if v2_inited == 1 {
         return 0;
     }
     v2_inited = 1;
-    v2_a = np_c20(0xcccccccc);
-    store8(v2_a + 19, 1);
-    v2_topics = nd_alloc(32 * V2_NT);
+    v2_acct();
+    v2_topb();
+    let t = nd_alloc(V2_TXT_LEN + 1);
     let i = 0;
-    while i < 32 * V2_NT fuel 352 {
-        store8(v2_topics + i, hex_val(v2_th[2 * i]) * 16 + hex_val(v2_th[2 * i + 1]));
-        i = i + 1;
-    }
-    v2_txb = nd_alloc(V2_TXT_LEN + 1);
-    i = 0;
     while i < V2_TXT_LEN fuel V2_TXT_LEN {
-        store8(v2_txb + i, v2_txt[i]);
+        store8(t + i, v2_txt[i]);
         i = i + 1;
     }
+    v2_txb = t;
     v2_b = bufaddr(v2_b_buf);
-    v2_ev = nd_mmap(2 * VC_STRCAP + 1024);
-    v2_evt = nd_alloc(128);
-    v2_pk = nd_alloc(32);
-    v2_ad = nd_alloc(32);
-    v2_in = nd_mmap(VC_STRCAP + 64);
-    v2_eg = nd_mmap(VC_STRCAP + 64);
-    v2_fee = nd_alloc(32);
-    v2_ip = nd_alloc(32);
+    v2_evd();
+    v2_evb();
+    v2_pkb();
+    v2_adb();
+    v2_inb();
+    v2_egb();
+    v2_feeb();
+    v2_ipb();
     return 0;
+}
+
+@once @span(return, 32) fn v2_ipb() -> u64 {
+    if v2_ip != 0 {
+        return v2_ip;
+    }
+    v2_ip = nd_alloc(32);
+    if v2_ip != 0 {
+        return v2_ip;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(32);
+}
+
+// The event topics (v2_th decoded), data and topics buffers, allocated on
+// first use (v2_init's order).
+@once @span(return, 352) fn v2_topb() -> u64 {
+    if v2_topics != 0 {
+        return v2_topics;
+    }
+    v2_topics = nd_alloc(352);
+    if v2_topics != 0 {
+        let i = 0;
+        while i < 352 fuel 352 {
+            store8(v2_topics + i, (hex_val(v2_th[2 * i]) * 16 + hex_val(v2_th[2 * i + 1])) & 255);
+            i = i + 1;
+        }
+        return v2_topics;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(352);
+}
+
+const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
+
+@once @span(return, V2_EVN) fn v2_evd() -> u64 {
+    if v2_ev != 0 {
+        return v2_ev;
+    }
+    v2_ev = nd_mmap(V2_EVN);
+    if v2_ev != 0 {
+        return v2_ev;
+    }
+    // unreachable: nd_mmap halts rather than return 0
+    return nd_mmap(V2_EVN);
+}
+
+@once @span(return, 128) fn v2_evb() -> u64 {
+    if v2_evt != 0 {
+        return v2_evt;
+    }
+    v2_evt = nd_alloc(128);
+    if v2_evt != 0 {
+        return v2_evt;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(128);
+}
+
+// The precompile's account (0xcccccccc00..01) and the loaded record's
+// buffers (v2_rec_load), allocated on first use (v2_init's order).
+@once @span(return, 32) fn v2_acct() -> u64 {
+    if v2_a != 0 {
+        return v2_a;
+    }
+    v2_a = np_c20(0xcccccccc);
+    if v2_a != 0 {
+        store8(v2_a + 19, 1);
+        return v2_a;
+    }
+    // unreachable: np_c20 halts rather than return 0
+    return np_c20(0xcccccccc);
+}
+
+@once @span(return, 32) fn v2_pkb() -> u64 {
+    if v2_pk != 0 {
+        return v2_pk;
+    }
+    v2_pk = nd_alloc(32);
+    if v2_pk != 0 {
+        return v2_pk;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(32);
+}
+
+@once @span(return, 32) fn v2_adb() -> u64 {
+    if v2_ad != 0 {
+        return v2_ad;
+    }
+    v2_ad = nd_alloc(32);
+    if v2_ad != 0 {
+        return v2_ad;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(32);
+}
+
+@once @span(return, VC_STRBUF) fn v2_inb() -> u64 {
+    if v2_in != 0 {
+        return v2_in;
+    }
+    v2_in = nd_mmap(VC_STRBUF);
+    if v2_in != 0 {
+        return v2_in;
+    }
+    // unreachable: nd_mmap halts rather than return 0
+    return nd_mmap(VC_STRBUF);
+}
+
+@once @span(return, VC_STRBUF) fn v2_egb() -> u64 {
+    if v2_eg != 0 {
+        return v2_eg;
+    }
+    v2_eg = nd_mmap(VC_STRBUF);
+    if v2_eg != 0 {
+        return v2_eg;
+    }
+    // unreachable: nd_mmap halts rather than return 0
+    return nd_mmap(VC_STRBUF);
+}
+
+@once @span(return, 32) fn v2_feeb() -> u64 {
+    if v2_fee != 0 {
+        return v2_fee;
+    }
+    v2_fee = nd_alloc(32);
+    if v2_fee != 0 {
+        return v2_fee;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(32);
 }
 
 @total @span(return, 32) @pre(k <= 38) fn v2_w(k: u64) -> u64 {
     return bufaddr(v2_b_buf) + 32 * k;
 }
 
-@total @pre(t <= 10) fn v2_topic(t: u64) -> u64 {
-    return v2_topics + 32 * t;
+@total @span(return, 32) @pre(t <= 10) fn v2_topic(t: u64) -> u64 {
+    return mem_sl(v2_topb(), 352, 32 * t, 32);
 }
 
 // ---- slots ---------------------------------------------------------------
@@ -169,11 +296,11 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
 }
 
 // The length of the Vec at slot 'slot' into np_pid (UnderOverflow past u32).
-fn v2_vlen(slot: u64) -> u64 {
+@total fn v2_vlen(slot: u64) -> u64 {
     let k = v2_w(2);
     let v = v2_w(3);
     np_u64_32(k, slot);
-    let r = np_sload(v2_a, k, v);
+    let r = np_sload(v2_acct(), k, v);
     if r != NP_OK {
         return r;
     }
@@ -184,21 +311,21 @@ fn v2_vlen(slot: u64) -> u64 {
     return NP_OK;
 }
 
-fn v2_set_len(slot: u64, len: u64) -> u64 {
+@total fn v2_set_len(slot: u64, len: u64) -> u64 {
     let k = v2_w(2);
     let v = v2_w(3);
     np_u64_32(k, slot);
     np_u64_32(v, len);
-    return np_sstore(v2_a, k, v);
+    return np_sstore(v2_acct(), k, v);
 }
 
 // A u64 mapping value (address_to_index 2 / pubkey_to_index 3) into np_pid:
 // Panic(0x11) past u64, as the reference's checked read.
-fn v2_map_u64(key: u64, klen: u64, slot: u64) -> u64 {
+@total @span(key, klen) @pre(klen <= 32) fn v2_map_u64(key: u64, klen: u64, slot: u64) -> u64 {
     let k = v2_w(5);
     let v = v2_w(6);
     hd_map(k, key, klen, slot);
-    let r = np_sload(v2_a, k, v);
+    let r = np_sload(v2_acct(), k, v);
     if r != NP_OK {
         return r;
     }
@@ -209,38 +336,36 @@ fn v2_map_u64(key: u64, klen: u64, slot: u64) -> u64 {
     return NP_OK;
 }
 
-fn v2_map_put(key: u64, klen: u64, slot: u64, val: u64) -> u64 {
+@total @span(key, klen) @pre(klen <= 32) fn v2_map_put(key: u64, klen: u64, slot: u64, val: u64) -> u64 {
     let k = v2_w(5);
     let v = v2_w(6);
     hd_map(k, key, klen, slot);
     np_u64_32(v, val);
-    return np_sstore(v2_a, k, v);
+    return np_sstore(v2_acct(), k, v);
 }
 
-// Read-modify-write of nb bytes at big-endian index off of slot s32.
-fn v2_put_packed(s32: u64, off: u64, nb: u64, val: u64) -> u64 {
+// Read-modify-write of nb bytes at big-endian index off of slot s32: the
+// low nb bytes of val, big-endian.
+@total @span(s32, 32) fn v2_put_packed(s32: u64, off: u64, nb: u64, val: u64) -> u64 {
     let v = v2_w(7);
-    let r = np_sload(v2_a, s32, v);
+    let r = np_sload(v2_acct(), s32, v);
     if r != NP_OK {
         return r;
     }
     if off > 24 || nb > 8 {
         return np_uns(122);     // unreachable: callers pass off <= 24, nb <= 8
     }
-    let i = 0;
-    while i < nb fuel 32 {
-        let j = nb - i;                 // i < nb: j >= 1
-        store8(v + off + j - 1, (val >> (8 * i)) & 255);
-        i = i + 1;
-    }
-    return np_sstore(v2_a, s32, v);
+    let t = v2_w(11);
+    hd_put64be(t, val);
+    hd_copy(mem_sl(v, 32, off, nb), mem_sl(t, 32, 8 - nb, nb), nb);
+    return np_sstore(v2_acct(), s32, v);
 }
 
 // ---- strings (bytes_like.rs) -----------------------------------------------
 
-fn v2_load_str(s32: u64, dst: u64) -> u64 {
+@total @span(s32, 32, dst, VC_STRBUF) fn v2_load_str(s32: u64, dst: u64) -> u64 {
     let v = v2_w(8);
-    let r = np_sload(v2_a, s32, v);
+    let r = np_sload(v2_acct(), s32, v);
     if r != NP_OK {
         return r;
     }
@@ -260,18 +385,23 @@ fn v2_load_str(s32: u64, dst: u64) -> u64 {
     let ds = v2_w(9);
     keccak256(s32, 32, ds);
     let ck = v2_w(10);
+    let nch = (l + 31) / 32;
     let i = 0;
-    while i * 32 < l fuel VC_NCH {
+    while i < nch fuel VC_NCH {
         vc_slot(ck, ds, i);
-        r = np_sload(v2_a, ck, v);
+        r = np_sload(v2_acct(), ck, v);
         if r != NP_OK {
             return r;
         }
-        let c = l - i * 32;
+        let o = 32 * i;
+        if o >= l {
+            return np_uns(143);                 // unreachable: i < nch = (l + 31) / 32
+        }
+        let c = l - o;
         if c > 32 {
             c = 32;
         }
-        hd_copy(dst + i * 32, v, c);
+        hd_copy(mem_sl(dst, VC_STRBUF, o, 32), v, c);
         i = i + 1;
     }
     v2_sl = l;
@@ -281,42 +411,42 @@ fn v2_load_str(s32: u64, dst: u64) -> u64 {
 // ---- records ---------------------------------------------------------------
 
 // validators[i].read() into the v2_* record.
-fn v2_rec_load(i: u64) -> u64 {
+@total fn v2_rec_load(i: u64) -> u64 {
     let b = v2_w(14);
     let s = v2_w(15);
     let v = v2_w(16);
     v2_rec_base(i, b);
-    let r = np_sload(v2_a, b, v2_pk);
+    let r = np_sload(v2_acct(), b, v2_pkb());
     if r != NP_OK {
         return r;
     }
     vc_slot(s, b, 1);
-    r = np_sload(v2_a, s, v);
+    r = np_sload(v2_acct(), s, v);
     if r != NP_OK {
         return r;
     }
-    hd_copy(v2_ad, v + 12, 20);
+    hd_copy(v2_adb(), v + 12, 20);
     vc_slot(s, b, 2);
-    r = v2_load_str(s, v2_in);
+    r = v2_load_str(s, v2_inb());
     if r != NP_OK {
         return r;
     }
     v2_inl = v2_sl;
     vc_slot(s, b, 3);
-    r = v2_load_str(s, v2_eg);
+    r = v2_load_str(s, v2_egb());
     if r != NP_OK {
         return r;
     }
     v2_egl = v2_sl;
     vc_slot(s, b, 4);
-    r = np_sload(v2_a, s, v);
+    r = np_sload(v2_acct(), s, v);
     if r != NP_OK {
         return r;
     }
-    hd_copy(v2_fee, v + 12, 20);
+    hd_copy(v2_feeb(), v + 12, 20);
     v2_idx = np_be(v + 4, 8);
     vc_slot(s, b, 5);
-    r = np_sload(v2_a, s, v);
+    r = np_sload(v2_acct(), s, v);
     if r != NP_OK {
         return r;
     }
@@ -328,21 +458,30 @@ fn v2_rec_load(i: u64) -> u64 {
 
 // The packed group at slot s32 as the struct store starts it: its old value
 // before T4, zero from T4.
-fn v2_group(s32: u64, v: u64) -> u64 {
+@total @span(s32, 32, v, 32) fn v2_group(s32: u64, v: u64) -> u64 {
     hd_zero(v, 32);
     if gas_tempo < Fork.T4 {
-        return np_sload(v2_a, s32, v);
+        return np_sload(v2_acct(), s32, v);
     }
     return NP_OK;
 }
 
 // validators[i].write(record) (init = 1: the push's INIT store).
-fn v2_rec_store(i: u64, init: u64) -> u64 {
+@total fn v2_rec_store(i: u64, init: u64) -> u64 {
+    let il = v2_inl;
+    let el = v2_egl;
+    if il > VC_STRBUF || el > VC_STRBUF {
+        return np_uns(143);                     // unreachable: only calldata-bounded strings are loaded or copied there
+    }
+    let full = 1;
+    if init != 0 {
+        full = 0;                               // init is 0 or 1
+    }
     let b = v2_w(14);
     let s = v2_w(15);
     let v = v2_w(16);
     v2_rec_base(i, b);
-    let r = np_sstore(v2_a, b, v2_pk);
+    let r = np_sstore(v2_acct(), b, v2_pkb());
     if r != NP_OK {
         return r;
     }
@@ -351,18 +490,18 @@ fn v2_rec_store(i: u64, init: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    hd_copy(v + 12, v2_ad, 20);
-    r = np_sstore(v2_a, s, v);
+    hd_copy(v + 12, v2_adb(), 20);
+    r = np_sstore(v2_acct(), s, v);
     if r != NP_OK {
         return r;
     }
     vc_slot(s, b, 2);
-    r = np_store_str(v2_a, s, v2_in, v2_inl, 1 - init);
+    r = np_store_str(v2_acct(), s, v2_inb(), il, full);
     if r != NP_OK {
         return r;
     }
     vc_slot(s, b, 3);
-    r = np_store_str(v2_a, s, v2_eg, v2_egl, 1 - init);
+    r = np_store_str(v2_acct(), s, v2_egb(), el, full);
     if r != NP_OK {
         return r;
     }
@@ -371,9 +510,9 @@ fn v2_rec_store(i: u64, init: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    hd_copy(v + 12, v2_fee, 20);
+    hd_copy(v + 12, v2_feeb(), 20);
     hd_put64be(v + 4, v2_idx);
-    r = np_sstore(v2_a, s, v);
+    r = np_sstore(v2_acct(), s, v);
     if r != NP_OK {
         return r;
     }
@@ -385,16 +524,16 @@ fn v2_rec_store(i: u64, init: u64) -> u64 {
     hd_put64be(v + 24, v2_aidx);
     hd_put64be(v + 16, v2_added);
     hd_put64be(v + 8, v2_deact);
-    return np_sstore(v2_a, s, v);
+    return np_sstore(v2_acct(), s, v);
 }
 
 // validators[i].deactivated_at_height into np_pid.
-fn v2_deact_of(i: u64) -> u64 {
+@total fn v2_deact_of(i: u64) -> u64 {
     let b = v2_w(17);
     let v = v2_w(18);
     v2_rec_base(i, b);
     vc_slot(b, b, 5);
-    let r = np_sload(v2_a, b, v);
+    let r = np_sload(v2_acct(), b, v);
     if r != NP_OK {
         return r;
     }
@@ -406,33 +545,37 @@ fn v2_deact_of(i: u64) -> u64 {
 
 // NotIpPort / NotIp / InvalidIp(input, Display of the parse error m, a
 // V2_M_*).
-fn v2_rev_parse(sel: u64, p: u64, l: u64, m: u64) -> u64 {
-    if 4 + 64 + 32 + l + 32 + 64 + 32 > NP_OUTCAP {
+@total @span(p, l) fn v2_rev_parse(sel: u64, p: u64, l: u64, m: u64) -> u64 {
+    if l > NP_OUTCAP - 228 {
         return np_uns(144);                     // unreachable: a lossy echo past 16 MiB needs over 5 MiB of calldata
     }
     np_rev(sel);
     let npo1 = np_o();
     np_u64_32(npo1 + 4, 64);
     let at = 4 + 64;
-    at = at + vc_put_str(at, p, l);
-    np_u64_32(npo1 + 36, at - 4);
+    at = wadd(at, vc_put_str(at, p, l));
+    np_u64_32(npo1 + 36, wsub(at, 4));
+    let t = bufaddr(v2_txt);
     if m == V2_M_IPPORT {
-        at = at + vc_put_str(at, v2_txb + 81, 39);
+        at = wadd(at, vc_put_str(at, mem_sl(t, V2_TXT_LEN, 81, 39), 39));
     } else if m == V2_M_IP {
-        at = at + vc_put_str(at, v2_txb + 120, 32);
+        at = wadd(at, vc_put_str(at, mem_sl(t, V2_TXT_LEN, 120, 32), 32));
     } else if m == V2_M_LONG {
-        at = at + vc_put_str(at, v2_txb + 152, 28);
+        at = wadd(at, vc_put_str(at, mem_sl(t, V2_TXT_LEN, 152, 28), 28));
     } else {
-        at = at + vc_put_str(at, v2_txb + 180, 43);
+        at = wadd(at, vc_put_str(at, mem_sl(t, V2_TXT_LEN, 180, 43), 43));
     }
     np_out_len = at;
     return NP_REV;
 }
 
 // IngressAlreadyExists(ingress)
-fn v2_rev_ingress(p: u64, l: u64) -> u64 {
+@total @span(p, l) fn v2_rev_ingress(p: u64, l: u64) -> u64 {
+    if l > NP_OUTCAP - 100 {
+        return np_uns(144);                     // unreachable: the string parsed as a socket address
+    }
     np_rev(V2_E_INGRESS);
-    np_u64_32(np_out + 4, 32);
+    np_u64_32(np_o() + 4, 32);
     np_out_len = wadd(36, vc_put_str(36, p, l));
     return NP_REV;
 }
@@ -440,11 +583,16 @@ fn v2_rev_ingress(p: u64, l: u64) -> u64 {
 // validate_endpoints(ingress, egress): IpAddrWithPort::parse(ingress), then
 // IpAddr::parse(egress); from T14 each is InvalidIp when longer than 255
 // bytes (before parsing) or when it parses as an IPv4-mapped IPv6 address.
-fn v2_validate(ip: u64, il: u64, ep: u64, el: u64) -> u64 {
+// A string past 16 MiB is from_utf8_lossy's (calldata holds at most 8 MiB),
+// so it holds U+FFFD and parses as no address.
+@total @span(ip, il, ep, el) fn v2_validate(ip: u64, il: u64, ep: u64, el: u64) -> u64 {
     if gas_tempo >= Fork.T14 && il > 255 {
         return v2_rev_parse(V2_E_INVALID_IP, ip, il, V2_M_LONG);
     }
-    let k = ip_sock(ip, il);
+    let k = 0;
+    if il <= 16777216 {
+        k = ip_sock(ip, il);
+    }
     if k == 0 {
         return v2_rev_parse(V2_E_NOT_IPPORT, ip, il, V2_M_IPPORT);
     }
@@ -454,7 +602,10 @@ fn v2_validate(ip: u64, il: u64, ep: u64, el: u64) -> u64 {
     if gas_tempo >= Fork.T14 && el > 255 {
         return v2_rev_parse(V2_E_INVALID_IP, ep, el, V2_M_LONG);
     }
-    k = ip_addr(ep, el);
+    k = 0;
+    if el <= 16777216 {
+        k = ip_addr(ep, el);
+    }
     if k == 0 {
         return v2_rev_parse(V2_E_NOT_IP, ep, el, V2_M_IP);
     }
@@ -465,21 +616,25 @@ fn v2_validate(ip: u64, il: u64, ep: u64, el: u64) -> u64 {
 }
 
 // ingress_key(p[0..l]) into out32 (NotIpPort when not a socket address).
-fn v2_ingress_key(p: u64, l: u64, out32: u64) -> u64 {
-    let k = ip_sock(p, l);
+@total @span(p, l, out32, 32) fn v2_ingress_key(p: u64, l: u64, out32: u64) -> u64 {
+    let k = 0;
+    if l <= 16777216 {
+        k = ip_sock(p, l);                      // past 16 MiB: lossy, no address (v2_validate)
+    }
     if k == 0 {
         return v2_rev_parse(V2_E_NOT_IPPORT, p, l, V2_M_IPPORT);
     }
-    keccak256(v2_ip, ip_key_pre(v2_ip, k), out32);
+    let b = v2_ipb();
+    keccak256(b, ip_key_pre(b, k), out32);
     return NP_OK;
 }
 
 // active_ingress_ips[key32] into np_flag.
-fn v2_ingress_used(key32: u64) -> u64 {
+@total @span(key32, 32) fn v2_ingress_used(key32: u64) -> u64 {
     let k = v2_w(19);
     let v = v2_w(20);
     hd_map(k, key32, 32, 5);
-    let r = np_sload(v2_a, k, v);
+    let r = np_sload(v2_acct(), k, v);
     if r != NP_OK {
         return r;
     }
@@ -487,16 +642,16 @@ fn v2_ingress_used(key32: u64) -> u64 {
     return NP_OK;
 }
 
-fn v2_ingress_set(key32: u64, on: u64) -> u64 {
+@total @span(key32, 32) fn v2_ingress_set(key32: u64, on: u64) -> u64 {
     let k = v2_w(19);
     let v = v2_w(20);
     hd_map(k, key32, 32, 5);
     np_u64_32(v, on);
-    return np_sstore(v2_a, k, v);
+    return np_sstore(v2_acct(), k, v);
 }
 
 // require_unique_ingress(p[0..l]): the key into out32.
-fn v2_unique_ingress(p: u64, l: u64, out32: u64) -> u64 {
+@total @span(p, l, out32, 32) fn v2_unique_ingress(p: u64, l: u64, out32: u64) -> u64 {
     let r = v2_ingress_key(p, l, out32);
     if r != NP_OK {
         return r;
@@ -512,7 +667,7 @@ fn v2_unique_ingress(p: u64, l: u64, out32: u64) -> u64 {
 }
 
 // update_ingress_ip_tracking(old, new).
-fn v2_track_ingress(op: u64, ol: u64, np: u64, nl: u64) -> u64 {
+@total @span(op, ol, np, nl) fn v2_track_ingress(op: u64, ol: u64, np: u64, nl: u64) -> u64 {
     let ok = v2_w(21);
     let nk = v2_w(22);
     let r = v2_ingress_key(op, ol, ok);
@@ -551,7 +706,7 @@ fn v2_pk_ok(pk32: u64) -> u64 {
 // np_flag = 1 when a20 has no active validator: its address_to_index (a
 // u64, Panic(0x11) past it), then, when set, that record's
 // deactivated_at_height alone.
-fn v2_addr_free(a20: u64) -> u64 {
+@total @span(a20, 20) fn v2_addr_free(a20: u64) -> u64 {
     let r = v2_map_u64(a20, 20, 2);
     if r != NP_OK {
         return r;
@@ -612,43 +767,46 @@ fn v2_verify(pk32: u64, sig: u64, sl: u64, val20: u64, ip: u64, il: u64, ep: u64
 
 // ---- events -----------------------------------------------------------------
 
-fn v2_t_u64(k: u64, v: u64) -> u64 {
-    return np_u64_32(v2_evt + 32 * k, v);
+@total @pre(k <= 3) fn v2_t_u64(k: u64, v: u64) -> u64 {
+    return np_u64_32(v2_evb() + 32 * k, v);
 }
 
-fn v2_t_addr(k: u64, a20: u64) -> u64 {
-    hd_zero(v2_evt + 32 * k, 12);
-    hd_copy(v2_evt + 32 * k + 12, a20, 20);
+@total @span(a20, 20) @pre(k <= 3) fn v2_t_addr(k: u64, a20: u64) -> u64 {
+    let t = v2_evb() + 32 * k;
+    hd_zero(t, 12);
+    hd_copy(t + 12, a20, 20);
     return 0;
 }
 
-fn v2_d_addr(at: u64, a20: u64) -> u64 {
-    hd_zero(v2_ev + at, 12);
-    hd_copy(v2_ev + at + 12, a20, 20);
+@total @span(a20, 20) fn v2_d_addr(at: u64, a20: u64) -> u64 {
+    let d = mem_sl(v2_evd(), V2_EVN, at, 32);
+    hd_zero(d, 12);
+    hd_copy(d + 12, a20, 20);
     return 0;
 }
 
 // An ABI string at v2_ev + at; returns the bytes written.
-fn v2_d_str(at: u64, p: u64, l: u64) -> u64 {
-    np_u64_32(v2_ev + at, l);
-    let w = (l + 31) / 32 * 32;
-    hd_zero(v2_ev + at + 32, w);
-    hd_copy(v2_ev + at + 32, p, l);
-    return wadd(32, w);
+@total @span(p, l) @pre(l <= 16777216) fn v2_d_str(at: u64, p: u64, l: u64) -> u64 {
+    let e = v2_evd();
+    let pad = (32 - l % 32) % 32;
+    np_u64_32(mem_sl(e, V2_EVN, at, 32), l);
+    hd_copy(mem_sl(e, V2_EVN, wadd(at, 32), l), p, l);
+    hd_zero(mem_sl(e, V2_EVN, wadd(wadd(at, 32), l), pad), pad);
+    return wadd(32, l + pad);
 }
 
-fn v2_emit(t: u64, ntop: u64, n: u64) -> u64 {
-    hd_copy(v2_evt, v2_topic(t), 32);
-    return np_emit(v2_a, ntop, v2_evt, v2_ev, n);
+@total @pre(t <= 10 && ntop <= 4 && n <= 16777216) fn v2_emit(t: u64, ntop: u64, n: u64) -> u64 {
+    hd_copy(v2_evb(), v2_topic(t), 32);
+    return np_emit(v2_acct(), ntop, v2_evb(), v2_evd(), n);
 }
 
 // The (ingress, egress) string pair after a data head of nh words whose
 // string offsets sit at words oi and oe; returns the data size.
-fn v2_d_strs(nh: u64, oi: u64, oe: u64, ip: u64, il: u64, ep: u64, el: u64) -> u64 {
-    let at = 32 * nh;
-    np_u64_32(v2_ev + 32 * oi, at);
+@total @span(ip, il, ep, el) @pre(il <= 16777216 && el <= 16777216) fn v2_d_strs(nh: u64, oi: u64, oe: u64, ip: u64, il: u64, ep: u64, el: u64) -> u64 {
+    let at = wmul(32, nh);
+    np_u64_32(mem_sl(v2_evd(), V2_EVN, wmul(32, oi), 32), at);
     at = wadd(at, v2_d_str(at, ip, il));
-    np_u64_32(v2_ev + 32 * oe, at);
+    np_u64_32(mem_sl(v2_evd(), V2_EVN, wmul(32, oe), 32), at);
     return wadd(at, v2_d_str(at, ep, el));
 }
 
@@ -656,7 +814,7 @@ fn v2_d_strs(nh: u64, oi: u64, oe: u64, ip: u64, il: u64, ep: u64, el: u64) -> u
 
 // append_validator(the record in v2_*; index and active_idx set here): the
 // index into np_pid.
-fn v2_append() -> u64 {
+@total fn v2_append() -> u64 {
     let r = v2_vlen(1);
     if r != NP_OK {
         return r;
@@ -701,11 +859,11 @@ fn v2_append() -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = v2_map_put(v2_pk, 32, 3, wadd(count, 1));
+    r = v2_map_put(v2_pkb(), 32, 3, wadd(count, 1));
     if r != NP_OK {
         return r;
     }
-    r = v2_map_put(v2_ad, 20, 2, wadd(count, 1));
+    r = v2_map_put(v2_adb(), 20, 2, wadd(count, 1));
     if r != NP_OK {
         return r;
     }
@@ -848,13 +1006,13 @@ fn v2_mig_step(v: u64) -> u64 {
 // metered), at out32: validators_array's length (slot 1, validator_count():
 // Panic(0x11) past u32) or next_full_dkg_ceremony (slot 3,
 // get_next_full_dkg_ceremony(): Panic(0x11) past u64).
-fn v2_v1_word(k0: u64, out32: u64) -> u64 {
+@total @span(k0, 32, out32, 32) fn v2_v1_word(k0: u64, out32: u64) -> u64 {
     v2_init();
     vc_init();
     let k = v2_w(26);
     let n = load64(k0);
     np_u64_32(k, n);
-    let r = np_sload(vc_a, k, out32);
+    let r = np_sload(bufaddr(vc_ab), k, out32);
     if r != NP_OK {
         return r;
     }
@@ -1055,7 +1213,7 @@ fn v2_rot_log(a: u64) -> u64 {
 // transferValidatorOwnership's require_new_address lookup (the generated
 // module's host input addr_free; its op checks zero first): v2_addr_free
 // of the address at key word k0.
-fn v2_addr_free_in(k0: u64) -> u64 {
+@total fn v2_addr_free_in(k0: u64) -> u64 {
     v2_init();
     let a = v2_w(35);
     w_to_be(a, 0, k0);
@@ -1069,7 +1227,7 @@ fn v2_addr_free_in(k0: u64) -> u64 {
 // decode error.
 var v2_inp: u64;         // the call's input, for rotateValidator's host steps
 
-fn v2_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
+@total @span(inp, n, o, 16) fn v2_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
     v2_init();
     if k == 0 {
         v2_inp = inp;
