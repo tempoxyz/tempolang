@@ -294,7 +294,7 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_lg_bld(np_lg_tok, sl, sl + 32);
+        let r = np_lg_bld(np_lg_ta, sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
             return 0;
@@ -307,7 +307,7 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_lg_bld(np_lg_tok, sl, sl + 32);
+        let r = np_lg_bld(np_lg_ta, sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
             return 0;
@@ -320,7 +320,7 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_lg_capld(np_lg_tok, sl, sl + 32);
+        let r = np_lg_capld(np_lg_ta, sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
             return 0;
@@ -335,13 +335,13 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_lg_tok, sl, sl + 32);
+        let r = np_sload(np_lg_ta, sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
             return 0;
         }
     } else {
-        hd_sload(np_lg_tok, sl, sl + 32);
+        hd_sload(np_lg_ta, sl, sl + 32);
     }
     return w_from_be(d, sl, 32, 32);
 }
@@ -356,7 +356,7 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_lg_bst(np_lg_tok, sl, sl + 32);
+        let r = np_lg_bst(np_lg_ta, sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
         }
@@ -368,7 +368,7 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_lg_tsst(np_lg_tok, sl, sl + 32);
+        let r = np_lg_tsst(np_lg_ta, sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
         }
@@ -380,7 +380,7 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_lg_tok, sl, sl + 32);
+        let r = np_sstore(np_lg_ta, sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
         }
@@ -392,13 +392,13 @@ fn tlg_tip20_core_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_tip20_core_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_lg_tok, sl, sl + 32);
+        let r = np_sstore(np_lg_ta, sl, sl + 32);
         if r != NP_OK {
             tlg_tip20_core_err = r;
         }
         return 0;
     }
-    return hd_sstore(np_lg_tok, sl, sl + 32);
+    return hd_sstore(np_lg_ta, sl, sl + 32);
 }
 
 fn tlg_tip20_core_do_transfer(x0: u64, x1: u64, x2: u64) -> u64 {
@@ -424,7 +424,7 @@ fn tlg_tip20_core_do_transfer(x0: u64, x1: u64, x2: u64) -> u64 {
         w_to_be(np_o(), 4, t + 0);
         w_to_be(np_o(), 36, t + 32);
         hd_zero(np_o() + 68, 12);
-        hd_copy(np_o() + 80, np_lg_tok, 20);
+        hd_copy(np_o() + 80, np_lg_ta, 20);
         np_out_len = 100;
         return NP_REV;
     }
@@ -474,7 +474,7 @@ fn tlg_tip20_core_do_burn(x0: u64, x1: u64) -> u64 {
         w_to_be(np_o(), 4, t + 0);
         w_to_be(np_o(), 36, t + 32);
         hd_zero(np_o() + 68, 12);
-        hd_copy(np_o() + 80, np_lg_tok, 20);
+        hd_copy(np_o() + 80, np_lg_ta, 20);
         np_out_len = 100;
         return NP_REV;
     }

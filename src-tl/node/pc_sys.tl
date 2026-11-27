@@ -38,7 +38,7 @@ const NP_ROLE_MINT = 3;
 
 // authorize_transfer(account, token, amount word): the transaction's access
 // key spends from its limit when account is the tx origin.
-fn np_kc_authorize(acct20: u64, tok20: u64, amount: u64) -> u64 {
+@total @span(acct20, 20, tok20, 20) fn np_kc_authorize(acct20: u64, tok20: u64, amount: u64) -> u64 {
     let k = np_pb(30);
     let key = np_pb(31);
     np_u64_32(k, 4);
@@ -90,19 +90,21 @@ fn np_kc_approve(acct20: u64, tok20: u64, old: u64, new: u64) -> u64 {
     return np_kc_spend(acct20, key + 12, tok20, inc);
 }
 
-// verify_and_update_spending(account, key, token, amount word).
-fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
+// verify_and_update_spending(account, key, token, amount word). The block
+// timestamp is kc_now (np_now, np_env's BE_TIMESTAMP).
+@total @span(acct20, 20, key20, 20, tok20, 20) fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     if hd_iszero(key20, 20) {
         return NP_OK;
     }
-    let now = load64(np_env + BE_TIMESTAMP);
+    let now = kc_now();
+    let akc = bufaddr(np_akc);
     // load_active_key
     let s0 = np_pb(33);
     hd_map(s0, acct20, 20, 0);
     let ks = np_pb(34);
     hd_map2(ks, key20, 20, s0);
     let kv = np_pb(35);
-    let r = np_sload(np_a_kc, ks, kv);
+    let r = np_sload(akc, ks, kv);
     if r != NP_OK {
         return r;
     }
@@ -119,11 +121,8 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     if load8(kv + 22) == 0 {
         return NP_OK;                        // no limits enforced
     }
-    let b = np_pb(60);
-    hd_copy(b, acct20, 20);
-    hd_copy(b + 20, key20, 20);
     let lk = np_pb(36);
-    keccak256(b, 40, lk);
+    kc_ak(acct20, key20, lk);
     let l0 = np_pb(37);
     hd_map(l0, lk, 32, 1);
     let st = np_pb(38);
@@ -136,7 +135,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     w_add(sw, sw, one);
     w_to_be(st1, 0, sw);
     let rem = np_pb(57);
-    let r2 = np_sload(np_a_kc, st, rem);
+    let r2 = np_sload(akc, st, rem);
     if r2 != NP_OK {
         return r2;
     }
@@ -150,10 +149,10 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
         w_sub(r0, r0, amount);
         let o0 = np_pb(59);
         w_to_be(o0, 0, r0);
-        return np_sstore(np_a_kc, st, o0);
+        return np_sstore(akc, st, o0);
     }
     let pk = np_pb(58);
-    let r3 = np_sload(np_a_kc, st1, pk);
+    let r3 = np_sload(akc, st1, pk);
     if r3 != NP_OK {
         return r3;
     }
@@ -193,7 +192,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     w_sub(rw, rw, amount);
     let out = np_pb(59);
     w_to_be(out, 0, rw);
-    let evd = np_evd;
+    let evd = bufaddr(np_evdb);
     w_to_be(evd, 0, amount);
     hd_copy(evd + 32, out, 32);
     if periodic {
@@ -204,30 +203,30 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
                 i = i + 1;
             }
         }
-        let r4 = np_sstore(np_a_kc, st, out);
+        let r4 = np_sstore(akc, st, out);
         if r4 != NP_OK {
             return r4;
         }
         // pre-T4 the struct store loads the packed group (max, period,
         // period_end) before writing it
-        let r5 = np_group_store(np_a_kc, st1, pk);
+        let r5 = np_group_store(akc, st1, pk);
         if r5 != NP_OK {
             return r5;
         }
     } else {
-        let r6 = np_sstore(np_a_kc, st, out);
+        let r6 = np_sstore(akc, st, out);
         if r6 != NP_OK {
             return r6;
         }
     }
     // AccessKeySpend(account indexed, publicKey indexed, token indexed, amount, remainingLimit)
-    let tp = np_ev;
+    let tp = bufaddr(np_evb);
     hd_copy(tp, bufaddr(np_topb) + 32 * NP_T_SPEND, 32);
     hd_zero(tp + 32, 96);
     hd_copy(tp + 44, acct20, 20);
     hd_copy(tp + 76, key20, 20);
     hd_copy(tp + 108, tok20, 20);
-    return np_emit(np_a_kc, 4, tp, evd, 64);
+    return np_emit(akc, 4, tp, evd, 64);
 }
 
 // ---- other precompiles: not modelled yet -----------------------------------

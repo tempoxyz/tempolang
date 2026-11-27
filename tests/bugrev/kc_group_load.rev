@@ -5,7 +5,7 @@
 class=missing-gas-charge
 fix="#49 (a4f1aad4)"
 file=node/pc_sys.tl
-edit='s/        let r5 = np_group_store\(np_a_kc, st1, pk\);/        let r5 = np_sstore(np_a_kc, st1, pk);/'
+edit='s/        let r5 = np_group_store\(akc, st1, pk\);/        let r5 = np_sstore(akc, st1, pk);/'
 build=validator
 expect=112
-at='np_sstore\(np_a_kc, st1, pk\)'
+at='np_sstore\(akc, st1, pk\)'
