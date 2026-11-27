@@ -766,7 +766,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return tlg_validator_config_abi(caller20, inp, n);
         }
         if hi == 0xb10c0000 {
-            return tlg_receive_policy_guard_abi(caller20, inp, n);
+            return gd_abi(caller20, inp, n);
         }
         if hi == 0xc077e000 {
             // gen0's module of examples/precompiles/current_committee.tl
