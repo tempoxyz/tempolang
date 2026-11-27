@@ -56,8 +56,10 @@ var vc_outb: [u8; 8388672];
 var vc_sl: u64;          // vc_load_str: length
 var vc_sp: u64;          // vc_arg_str: data pointer / length
 var vc_sn: u64;
-var vc_lz0: u64;         // from_utf8_lossy of string arguments 0 and 1 (3 VC_STRCAP each)
-var vc_lz1: u64;
+var vc_so: u64;          // vc_arg_str: the data's offset in the call input
+const VC_LZN = 25165888;             // 3 VC_STRCAP + 64
+const VC_LZ2 = 50331776;             // 2 VC_LZN
+var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3 VC_STRCAP each)
 
 @once @total fn vc_init() -> u64 {
     if vc_inited == 1 {
@@ -71,9 +73,25 @@ var vc_lz1: u64;
     vc_s1 = bufaddr(vc_s1b);
     vc_in = bufaddr(vc_inb);
     vc_out = bufaddr(vc_outb);
-    vc_lz0 = nd_mmap(3 * VC_STRCAP + 64);
-    vc_lz1 = nd_mmap(3 * VC_STRCAP + 64);
     return 0;
+}
+
+// The two string arguments' buffers (vc_str_arg), VC_LZN bytes each.
+@once @span(return, VC_LZ2) fn vc_lzall() -> u64 {
+    if vc_lz != 0 {
+        return vc_lz;
+    }
+    vc_lz = nd_mmap(VC_LZ2);
+    if vc_lz != 0 {
+        return vc_lz;
+    }
+    // unreachable: nd_mmap halts rather than return 0
+    return nd_mmap(VC_LZ2);
+}
+
+// String argument k's buffer.
+@total @span(return, VC_LZN) fn vc_lzb(k: u64) -> u64 {
+    return mem_sl(vc_lzall(), VC_LZ2, VC_LZN * (k & 1), VC_LZN);
 }
 
 @total @span(return, 32) @pre(k <= 26) fn vc_w(k: u64) -> u64 {
@@ -312,87 +330,68 @@ var vc_lz1: u64;
     return vc_slot(out32, d, i);
 }
 
-// String argument i of the calldata: 1 with vc_sp / vc_sn set, 0 on a
-// decode error, 2 longer than VC_STRCAP (unreachable: past the gas cap).
-fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
+// String argument i of the calldata: 1 with vc_so / vc_sp / vc_sn set (its
+// bytes at inp + vc_so), 0 on a decode error, 2 longer than VC_STRCAP
+// (unreachable: past the gas cap).
+@total @span(inp, n) fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
     let o = np_arg(inp, i);
     if hd_iszero(o, 24) == 0 {
         return 0;
     }
     let off = np_be(o + 24, 8);
-    if off > n || 4 + off + 32 > n {
-        return 0;
+    if n < 36 || off > n - 36 {
+        return 0;                               // off > n or 4 + off + 32 > n
     }
-    let lp = inp + 4 + off;
+    let lp = mem_sl(inp, n, 4 + off, 32);
     if hd_iszero(lp, 24) == 0 {
         return 0;
     }
     let l = np_be(lp + 24, 8);
-    if l > n || 4 + off + 32 + l > n {
-        return 0;
+    if l > wsub(n - 36, off) {               // off <= n - 36
+        return 0;                               // l > n or 4 + off + 32 + l > n
     }
     if l > VC_STRCAP {
         return 2;
     }
-    vc_sp = lp + 32;
+    vc_so = 36 + off;
+    vc_sp = inp + vc_so;
     vc_sn = l;
-    return 1;
-}
-
-// The decoded String of the argument at vc_sp / vc_sn: invalid UTF-8 is
-// from_utf8_lossy into buf before T11 (vc_sp / vc_sn moved there), a decode
-// error (0) from T11 (String::valid_token under strict decoding).
-fn vc_str_utf8(buf: u64) -> u64 {
-    if ip_utf8(vc_sp, vc_sn) {
-        return 1;
-    }
-    if gas_tempo >= Fork.T11 {
-        return 0;
-    }
-    vc_sn = ip_lossy(vc_sp, vc_sn, buf);
-    vc_sp = buf;
     return 1;
 }
 
 // One ABI string at np_out + at: length word, padded bytes; returns the
 // bytes written.
-// at and l stay far below NP_OUTCAP: offsets in a revert, a string from calldata.
-@total @span(p, l) @pre(at <= 1048576 && l <= 1048576) fn vc_put_str(at: u64, p: u64, l: u64) -> u64 {
+// Every piece lies inside NP_OUTCAP (mem_sl): callers bound at and l.
+@total @span(p, l) @pre(l <= 16777216) fn vc_put_str(at: u64, p: u64, l: u64) -> u64 {
     let o = np_o();
-    np_u64_32(o + at, l);
-    let w = (l + 31) / 32 * 32;
-    hd_zero(o + at + 32, w);
-    hd_copy(o + at + 32, p, l);
-    return wadd(32, w);
+    let pad = (32 - l % 32) % 32;
+    np_u64_32(mem_sl(o, NP_OUTCAP, at, 32), l);
+    hd_copy(mem_sl(o, NP_OUTCAP, wadd(at, 32), l), p, l);
+    hd_zero(mem_sl(o, NP_OUTCAP, wadd(wadd(at, 32), l), pad), pad);
+    return wadd(32, l + pad);
 }
 
-fn vc_put_msg(at: u64, o: u64, l: u64) -> u64 {
-    let t = np_b + 2048;
-    let i = 0;
-    while i < l fuel VC_MSG_LEN {
-        store8(t + i, vc_msgs[o + i]);
-        i = i + 1;
-    }
-    return vc_put_str(at, t, l);
+@total @pre(l <= VC_MSG_LEN) fn vc_put_msg(at: u64, o: u64, l: u64) -> u64 {
+    return vc_put_str(at, mem_sl(bufaddr(vc_msgs), VC_MSG_LEN, o, l), l);
 }
 
 // NotHostPort / NotIpPort(field, input, err): T2+ Display, before T2 Debug.
-fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> u64 {
-    if 4 + 96 + 3 * 64 + il + 32 > NP_OUTCAP {
-        return np_uns(125);                     // unreachable: a lossy echo past 16 MiB needs over 5 MiB of calldata
+@total @span(ip, il) fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> u64 {
+    if il > NP_OUTCAP - 324 || fl > VC_MSG_LEN {
+        return np_uns(125);                     // unreachable: a lossy echo past 16 MiB needs over 5 MiB of calldata; fl is 14 or 15
     }
     np_rev(sel);
     let at = 4 + 96;
     let npo1 = np_o();
     np_u64_32(npo1 + 4, 96);
-    at = at + vc_put_msg(at, fo, fl);
-    np_u64_32(npo1 + 36, at - 4);
-    at = at + vc_put_str(at, ip, il);
-    np_u64_32(npo1 + 68, at - 4);
+    at = wadd(at, vc_put_msg(at, fo, fl));
+    np_u64_32(npo1 + 36, wsub(at, 4));
+    at = wadd(at, vc_put_str(at, ip, il));
+    np_u64_32(npo1 + 68, wsub(at, 4));
     if gas_tempo >= Fork.T2 {
-        at = at + vc_put_msg(at, 29, 39);
+        at = wadd(at, vc_put_msg(at, 29, 39));
     } else {
-        at = at + vc_put_msg(at, 68, 29);
+        at = wadd(at, vc_put_msg(at, 68, 29));
     }
     np_out_len = at;
     return NP_REV;
@@ -435,36 +434,50 @@ fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> u64 {
     keccak256(p, n, out);
     return 0;
 }
-fn vc_rstore(a20: u64, w: u64) -> u64 {
+@total @span(a20, 20, w, 128) fn vc_rstore(a20: u64, w: u64) -> u64 {
     vc_init();
     let b = vc_w(14);
     vc_base(a20, b);
     let a = vc_w(17);
     hd_copy(a, w + 35, 20);
-    let ip = vc_in;
-    let il = vc_in_len;
-    let op = vc_out;
-    let ol = vc_out_len;
     let k = vc_mark(w + 64);
-    if k == 0 && vc_ssame(vc_in, vc_in_len, w + 64) == 0 {
+    if k == 0 && vc_ssame(bufaddr(vc_inb), vc_in_len, w + 64) == 0 {
         return np_uns(129);                     // unreachable: an op copies a string's word to itself, from the record it loaded last (vc_in), or writes an argument's marker
     }
-    if k != 0 {
-        ip = vc_ap[(k - 1) & 1];
-        il = vc_an[(k - 1) & 1];
-    }
     let k2 = vc_mark(w + 96);
-    if k2 == 0 && vc_ssame(vc_out, vc_out_len, w + 96) == 0 {
+    if k2 == 0 && vc_ssame(bufaddr(vc_outb), vc_out_len, w + 96) == 0 {
         return np_uns(129);                     // unreachable: as above
-    }
-    if k2 != 0 {
-        op = vc_ap[(k2 - 1) & 1];
-        ol = vc_an[(k2 - 1) & 1];
     }
     if (k | k2) != 0 && vc_big != 0 {
         return np_uns(127);                     // unreachable: see vc_arg_str (vc_ip_bad passes it)
     }
-    return vc_store(b, w, load8(w + 63), np_be(w + 55, 8), a, ip, il, op, ol);
+    let il = vc_slen(k, 0);
+    let ol = vc_slen(k2, 1);
+    return vc_store(b, w, load8(w + 63), np_be(w + 55, 8), a, vc_sbytes(k, 0, il), il, vc_sbytes(k2, 1, ol), ol);
+}
+
+// The length of a record's string as vc_rstore stores it (vc_sbytes).
+@total fn vc_slen(k: u64, which: u64) -> u64 {
+    if k != 0 {
+        return vc_an[(k - 1) & 1];
+    }
+    if which == 0 {
+        return vc_in_len;
+    }
+    return vc_out_len;
+}
+
+// The bytes of a record's string as vc_rstore stores it: string argument
+// k - 1's when its word is that argument's marker (k != 0), else the
+// string vc_load read (inbound when which is 0, outbound when 1); l of them.
+@total @span(return, l) fn vc_sbytes(k: u64, which: u64, l: u64) -> u64 {
+    if k != 0 {
+        return mem_sl(vc_lzb(k - 1), VC_LZN, 0, l);
+    }
+    if which == 0 {
+        return mem_sl(bufaddr(vc_inb), VC_STRBUF, 0, l);
+    }
+    return mem_sl(bufaddr(vc_outb), VC_STRBUF, 0, l);
 }
 
 // Whether the string id at id32 is that of the n bytes at p (vc_sid).
@@ -477,7 +490,7 @@ fn vc_rstore(a20: u64, w: u64) -> u64 {
 // The record's delete (node record .. delete vc_rdel): updateValidator's
 // rotation deletes the old record whole (Validator::delete) once it has
 // zeroed its every field, before the address checks.
-fn vc_rdel(a20: u64) -> u64 {
+@total @span(a20, 20) fn vc_rdel(a20: u64) -> u64 {
     vc_init();
     let b = vc_w(14);
     vc_base(a20, b);
@@ -486,44 +499,64 @@ fn vc_rdel(a20: u64) -> u64 {
 
 // addValidator's string arguments (node abi add_validator .. arg P string
 // vc_str_arg; V2's through v2_str_arg): argument k (0 inbound, 1
-// outbound) at calldata word jj, 1
-// with its bytes' address at o and their count at o + 8, kept for the
+// outbound) at calldata word jj, 1 with its bytes copied into buffer k
+// (vc_lzb), their address at o and their count at o + 8, kept for the
 // hosts below (vc_ap, vc_an), or 0 on a decode error (vc_arg_str; from
-// T11 invalid UTF-8, vc_str_utf8, which before T11 replaces it in buffer
-// k). The op's word for it is its marker (31 bytes 0xff, then 2 k + 1).
+// T11 invalid UTF-8, vc_sput, which before T11 writes from_utf8_lossy's
+// bytes). The op's word for it is its marker (31 bytes 0xff, then 2 k + 1).
 var vc_ap: [u64; 2];
 var vc_an: [u64; 2];
 var vc_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str)
 
-fn vc_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
+@total @span(inp, n, o, 16) fn vc_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
     vc_init();
     if k == 0 {
         vc_big = 0;
     }
+    let d = vc_lzb(k);
+    let l = 0;
     let r = vc_arg_str(inp, n, jj);
-    if r == 1 {
-        if k == 0 {
-            r = vc_str_utf8(vc_lz0);
-        } else {
-            r = vc_str_utf8(vc_lz1);
-        }
-    }
     if r == 2 {
         vc_big = 1;
-        vc_sp = inp;
-        vc_sn = 0;
     } else if r == 0 {
         return 0;
+    } else {
+        l = vc_sput(inp, n, d);
+        if l == IP_FAIL {
+            return 0;
+        }
     }
-    vc_ap[k & 1] = vc_sp;
-    vc_an[k & 1] = vc_sn;
-    store64(o, vc_sp);
-    store64(o + 8, vc_sn);
+    vc_sp = d;
+    vc_sn = l;
+    vc_ap[k & 1] = d;
+    vc_an[k & 1] = l;
+    store64(o, d);
+    store64(o + 8, l);
     return 1;
 }
 
+// The string argument vc_arg_str found (vc_sn bytes at inp + vc_so) copied
+// into d, from_utf8_lossy before T11 when it is not UTF-8: the bytes
+// written, or IP_FAIL on a decode error (not UTF-8 from T11, String's
+// strict decode).
+@total @span(inp, n, d, VC_LZN) fn vc_sput(inp: u64, n: u64, d: u64) -> u64 {
+    let sl = vc_sn;
+    if sl > VC_STRCAP {
+        return IP_FAIL;                         // unreachable: vc_arg_str returned 2
+    }
+    let p = mem_sl(inp, n, vc_so, sl);
+    if ip_utf8(p, sl) {
+        hd_copy(d, p, sl);
+        return sl;
+    }
+    if gas_tempo >= Fork.T11 {
+        return IP_FAIL;
+    }
+    return ip_lossy(p, sl, d, VC_LZN);
+}
+
 // k + 1 when the word at w is string argument k's marker, else 0.
-fn vc_mark(w: u64) -> u64 {
+@total @span(w, 32) fn vc_mark(w: u64) -> u64 {
     let m = 0xffffffffffffffff;
     if (np_be(w, 8) & np_be(w + 8, 8) & np_be(w + 16, 8)) != m || (np_be(w + 24, 8) | 2) != 0xffffffffffffff03 {
         return 0;
@@ -533,22 +566,31 @@ fn vc_mark(w: u64) -> u64 {
 
 // ip_port_invalid[s] (node input .. host): ensure_address_is_ip_port
 // refuses string argument s (its marker at k0).
-fn vc_ip_bad(k0: u64) -> u64 {
+@total fn vc_ip_bad(k0: u64) -> u64 {
     let t = vc_w(18);
     w_to_be(t, 0, k0);
     let k = vc_mark(t);
     if k == 0 {
         return 1;                               // unreachable: the op keys it by its string arguments alone (gen0 checks)
     }
-    return vc_big == 0 && ip_sock(vc_ap[(k - 1) & 1], vc_an[(k - 1) & 1]) == 0;
+    if vc_big != 0 {
+        return 0;
+    }
+    let l = vc_an[(k - 1) & 1];
+    if l > 16777216 {
+        return 1;                               // a lossy string past 16 MiB holds U+FFFD: no socket address
+    }
+    return ip_sock(mem_sl(vc_lzb(k - 1), VC_LZN, 0, l), l) == 0;
 }
 
 // NotHostPort / NotIpPort (node revert .. host): the refused argument.
-fn vc_rev_inbound() -> u64 {
-    return vc_err_addr(VC_E_HOSTPORT, 0, 14, vc_ap[0], vc_an[0]);
+@total fn vc_rev_inbound() -> u64 {
+    let l = vc_an[0];
+    return vc_err_addr(VC_E_HOSTPORT, 0, 14, mem_sl(vc_lzb(0), VC_LZN, 0, l), l);
 }
 
-fn vc_rev_outbound() -> u64 {
-    return vc_err_addr(VC_E_IPPORT, 14, 15, vc_ap[1], vc_an[1]);
+@total fn vc_rev_outbound() -> u64 {
+    let l = vc_an[1];
+    return vc_err_addr(VC_E_IPPORT, 14, 15, mem_sl(vc_lzb(1), VC_LZN, 0, l), l);
 }
 @legacy;
