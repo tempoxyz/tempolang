@@ -1430,6 +1430,166 @@ fn px_oplen_at(off: u64) -> u64 {
     return 0;
 }
 
+// ---- warm workers (TL_PAR_MERGE builds) ----------------------------------
+// A sender-affinity worker that keeps its transactions' writes in its node
+// state (px_keep 1) keeps exec's cache across its transactions (px_warm,
+// node/handler_pm.tl pm_init) instead of emptying it before each one
+// (node/handler_par_tail.tl exec_par_run). A record must still hold every
+// node read the transaction would make on an emptied cache, with the value
+// that read would answer were the node state the block's start plus this
+// worker's earlier transactions' writes (px_keep), which is what the cache
+// holds for each entry it has (the writes stay in the cache, px_div 1, and
+// a failed transaction's are undone there by its journal). So the first
+// time a transaction finds a cached slot (tp_hit_slot_pre) its record gets
+// that slot's read with the cached value (px_shit), and the first time it
+// finds a cached account (tp_hit_acct) the reads the account's load recorded
+// (tp_miss_acct: its commitment, account and existence reads), copied when
+// it was loaded (px_asave, px_ahit); an account written back since has no
+// copy (px_adrop) and makes the record unusable (px_bad). A transaction
+// changes an entry only after finding it, so the cached value is its start
+// value. The one value the node holds and the cache may not is the ring
+// pointer a TL_PAR_XPTR worker guesses in its node state before each
+// expiring transaction: px_xfix reads it again before every transaction.
+var px_warm: u64;              // 1: on (pm_init); exec_par_run keeps the cache while px_keep is 1
+var px_wfresh: u64;            // 1: the next exec_par_run empties the cache first
+var px_at: [u64; 65536];       // SX_MAXA: px_ser of the transaction that last found account i
+var px_ao: [u64; 65536];       // its load's reads in px_sb: offset + 1 | length << 32 (0: none)
+var px_al: [u64; 8192];        // the accounts with a copy (to clear them)
+@range(8193) var px_aln: u64;
+const PX_SBB = 1048576;
+var px_sb: [u8; 1048576];
+var px_sbn: u64;
+var px_hb: [u8; 128];
+
+// A new block, or a failed transaction: no copies.
+fn px_wclear() -> u64 {
+    let j = 0;
+    while j < px_aln && j < 8192 fuel 8192 {
+        let i = px_al[j];
+        if i < SX_MAXA {
+            px_ao[i] = 0;
+        }
+        j = j + 1;
+    }
+    px_aln = 0;
+    px_sbn = 0;
+    return 0;
+}
+
+// Account i loaded by this transaction, its load's reads at px_pos p0 ..
+// px_pos: copied for later transactions that find it cached.
+fn px_asave(i: u64, p0: u64) -> u64 {
+    if i >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
+    px_at[i] = px_ser;
+    px_ao[i] = 0;
+    if px_bad != 0 || p0 > px_pos || px_aln >= 8192 {
+        return 0;
+    }
+    let n = px_pos - p0;
+    if n == 0 || n > 4096 || px_sbn > PX_SBB || PX_SBB - px_sbn < n {
+        return 0;
+    }
+    ev_move(mem_sl(bufaddr(px_sb), PX_SBB, px_sbn, n), px_ent(p0, n), n);
+    px_ao[i] = wadd(px_sbn, 1) | (n << 32);
+    px_sbn = px_sbn + n;
+    px_al[px_aln] = i;
+    px_aln = px_aln + 1;
+    return 0;
+}
+
+// Account i found cached: its load's reads into the record the first time
+// this transaction finds it.
+fn px_ahit(i: u64) -> u64 {
+    if i >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
+    if px_at[i] == px_ser {
+        return 0;
+    }
+    px_at[i] = px_ser;
+    let o = px_ao[i];
+    let lo = o & 4294967295;
+    let n = o >> 32;
+    if lo == 0 || n == 0 || n > 4096 {
+        px_bad = 1;                  // no copy: the record cannot be replayed
+        return 0;
+    }
+    let off = lo - 1;
+    if off > PX_SBB || PX_SBB - off < n {
+        px_bad = 1;
+        return 0;
+    }
+    if px_nw != 0 {
+        px_bad = 1;
+    }
+    if px_room(n) == 1 {
+        px_b(mem_sl(bufaddr(px_sb), PX_SBB, off, n), n);
+    }
+    return 0;
+}
+
+// Account i written back: its copy no longer holds its values.
+@pre(i < SX_MAXA) fn px_adrop(i: u64) -> u64 {
+    px_ao[i] = 0;
+    return 0;
+}
+
+// Storage entry e found cached: the first find in this transaction records
+// its read (the cached value), later ones mark it (px_touch).
+@pre(e < SX_MAXS) fn px_shit(e: u64) -> u64 {
+    let v = span_ld64(px_efg(), SX_MAXS, e);
+    if px_warm == 0 || (v >> 3) == px_ser {
+        return px_touch(e);
+    }
+    let a = sx_ent(e);
+    let ai = sx_ef(e, 0);
+    if ai >= SX_MAXA {
+        rt_fatal(99); return 0;
+    }
+    let b = bufaddr(px_hb);
+    w_store_be32(b, sx_addr + 32 * ai);
+    w_store_be32(b + 32, a + 8);
+    w_store_be32(b + 64, a + 40);
+    return px_r_slot(e, b + 12, b + 32, IF_OK, b + 64);
+}
+
+// The NONCE precompile's slot 3 (the expiring ring pointer), when cached:
+// its value (and original value) the node's, unjournaled, as a load sets it.
+fn px_xfix() -> u64 {
+    let b = bufaddr(px_hb);
+    store64(b, 297481949006);        // "NONCE" then 15 zero bytes
+    store64(b + 8, 0);
+    store64(b + 16, 0);
+    let aw = b + 32;
+    w_from_be(aw, b, 0, 20);
+    let ai = sx_lookup(aw);
+    if ai == 0 || ai > SX_MAXA {
+        return 0;
+    }
+    let kw = b + 64;
+    w_set64(kw, 3);
+    let r = sx_slookup(ai - 1, kw, 0);
+    if r == 0 || r > SX_MAXS {
+        return 0;
+    }
+    let e = r - 1;
+    let k32 = b + 64;
+    store64(k32 + 24, 216172782113783808);   // slot 3, big-endian (kw's word read)
+    store64(k32, 0);
+    store64(k32 + 8, 0);
+    store64(k32 + 16, 0);
+    let v32 = b + 96;
+    if tp_if_sload(b, k32, v32) != IF_OK {
+        return 0;
+    }
+    let a = sx_ent(e);
+    w_load_be32(a + 40, v32);
+    w_copy(a + 72, a + 40);
+    return 0;
+}
+
 // Delta windows (px_fee 2): a balance read, checked against an amount and
 // written back plus or minus that amount, and nothing else (node/handler.tl
 // hd_bal_add, node/pc_tip20.tl np_lg_bld and np_lg_bst). The window
@@ -2155,6 +2315,15 @@ var px_hm_h1: u64;
 // state_account / state_code / state_sload, unjournaled, as pre-tx state.
 // An account with nonce 0, balance 0 and no code stays not live (EIP-161).
 @total fn tp_miss_acct(i: u64) -> u64 {
+    let p0 = px_pos;
+    tp_miss_acct1(i);
+    if px_rec == 1 && px_warm == 1 {
+        px_asave(i, p0);
+    }
+    return 0;
+}
+
+@total fn tp_miss_acct1(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
@@ -2269,6 +2438,9 @@ var px_hm_h1: u64;
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
+    if px_rec == 1 && px_warm == 1 {
+        px_ahit(i);
+    }
     if tp_apend[i] == 0 || tp_warming == 1 || tp_miss == 0 {
         return 0;
     }
@@ -2321,7 +2493,7 @@ fn tp_hit_slot_pre(e: u64) -> u64 {
         rt_fatal(99); return 0;
     }
     if px_rec == 1 {
-        px_touch(e);
+        px_shit(e);
     }
     if tp_spend[e] == 0 || tp_warming == 1 || tp_miss == 0 {
         return 0;
@@ -2772,6 +2944,7 @@ fn tp_bat_ent(e: u64) -> u64 {
                 return IF_UNAVAILABLE;
             }
             acct_clear_gone(i);
+            px_adrop(i);
             tp_chv[i] = 0;
             tp_wbv[i] = 0;
         }
@@ -2814,6 +2987,7 @@ fn tp_bat_ent(e: u64) -> u64 {
                 tp_chv[i] = 1;
             }
             px_set_account(a20, acct_nonce(i), bal, ch);
+            px_adrop(i);
             tp_wbv[i] = 1;
             tp_wbn[i] = acct_nonce(i);
             tp_wbc[i] = acct_code(i);
@@ -2843,6 +3017,7 @@ fn tp_bat_ent(e: u64) -> u64 {
                 px_r_cc(ac20, st, cur);
             }
             if st != IF_OK || w_eq(cur, tp_cc_ptr(i)) == 0 {
+                px_adrop(i);
                 if px_set_cc(ac20, tp_cc_ptr(i)) == IF_UNAVAILABLE {
                     return IF_UNAVAILABLE;
                 }
