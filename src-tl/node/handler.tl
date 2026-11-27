@@ -1034,7 +1034,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
     if w_is_zero(coll) {
         return 0;
     }
-    let fw = hdl_np_fee_warm(hd_ftok(), hd_fpay(), hd_envp() + BE_COINBASE);
+    let fw = np_fee_warm(hd_ftok(), hd_fpay(), hd_envp() + BE_COINBASE);
     if fw == 1 {
         return 1;                    // PolicyForbids
     }
@@ -1470,7 +1470,6 @@ fn hd_gas_limit(tx: u64) -> Gas {
 
 var hd_env: u64;        // block env of the current tx (BE_* record)
 // Seams to callees in @legacy files (not checked yet).
-@trusted("node/pc_sys.tl's np_fee_warm (@legacy, not checked yet)") fn hdl_np_fee_warm(tok20: u64, payer20: u64, cb20: u64) -> u64 { return np_fee_warm(tok20, payer20, cb20); }
 @total fn hdl_tlg_nonce_mark(h: u64, vb: u64) -> u64 { return tlg_nonce_do_check_and_mark_expiring_nonce(h, vb); }
 @total fn hdl_tlg_nonce_incr(a: u64, k: u64) -> u64 { return tlg_nonce_do_increment_nonce(a, k); }
 

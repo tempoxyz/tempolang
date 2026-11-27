@@ -2076,4 +2076,3 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     np_out_len = p;
     return NP_OK;
 }
-@legacy;

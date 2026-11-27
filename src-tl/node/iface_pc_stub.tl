@@ -11,7 +11,7 @@ fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: u64, env: u64)
 
 // handler.tl warms the fee token's slots through the precompile layer
 // (node/pc_sys.tl np_fee_warm); a stub build has nothing to warm.
-fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
+@total fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
     return 0;
 }
 @legacy;

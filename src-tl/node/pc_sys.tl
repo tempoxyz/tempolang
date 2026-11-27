@@ -243,9 +243,10 @@ fn np_kc_approve(acct20: u64, tok20: u64, old: u64, new: u64) -> u64 {
 // The view zones(), after tlg_zone_factory_abi charged the input, checked
 // the selector's arguments and answered owner(), nextZoneId() and
 // isZonePortal() (pc_zone.tl's np_zf_rest).
-fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@total @span(inp, n) fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let r = NP_OK;
-    let a = np_zf_a();
+    np_zf_a();
+    let a = bufaddr(np_zfb);
     let k = np_pb(20);
     let v = np_pb(21);
     if sel == 0x90b7f6fd {
@@ -256,7 +257,8 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         }
         let kb = np_pb(22);
         hd_zero(kb, 28);
-        hd_copy(kb + 28, wadd(np_arg(inp, 0), 28), 4);
+        let a0 = np_arg(inp, 0);
+        hd_copy(kb + 28, a0 + 28, 4);
         let base = np_pb(23);
         hd_map(base, kb, 32, 1);
         let bw = np_tw(36);
@@ -335,8 +337,9 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         hd_zero(h + 192, 64);
         store8(h + 223, load8(s3 + 31));        // threshold
         hd_copy(h + 224 + 12, s3 + 11, 20);    // verifier
-        let tail = seq + 32 + 32 * ns;
-        hd_put64be(h + 256 + 24, tail - h);    // rpcUrl offset
+        let toff = 9 * 32 + 32 + 32 * ns;      // rpc_url's offset in the head
+        let tail = h + toff;
+        hd_put64be(h + 256 + 24, toff);        // rpcUrl offset
         w_add(bw, bw, one);
         w_to_be(k, 0, bw);
         let sv = np_pb(31);
@@ -348,12 +351,16 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if (last & 1) != 0 {
             // load_bytes_like: a long string's chunks at keccak(slot) + i
             let ll = vc_long_len(sv);
-            if ll == 0xffffffffffffffff {
-                return vc_panic(0x11);          // calc_string_length UnderOverflow
+            if ll > 0xffffffff {
+                return vc_panic(0x11);          // calc_string_length UnderOverflow (vc_long_len's all-ones)
+            }
+            if ll > 32 * 65536 {
+                return NP_OOG;                  // over 65536 chunks, as for the sequencers above
             }
             let nch = (ll + 31) / 32;
-            if nch > 65536 {
-                return NP_OOG;                  // as for the sequencers above
+            let pad = 0;
+            if ll % 32 != 0 {
+                pad = 32 - ll % 32;             // 32 * nch - ll
             }
             hd_zero(tail, 32);
             hd_put64be(tail + 24, ll);
@@ -371,8 +378,8 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
                 w_add(cw, cw, one);
                 c = c + 1;
             }
-            hd_zero(tail + 32 + ll, 32 * nch - ll);
-            np_out_len = tail - o + 32 + 32 * nch;
+            hd_zero(tail + 32 + ll, pad);
+            np_out_len = 32 + toff + 32 + ll + pad;
             return NP_OK;
         }
         let sl = last / 2;
@@ -384,7 +391,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         hd_zero(tail, 64);
         hd_put64be(tail + 24, sl);
         hd_copy(tail + 32, sv, sl);
-        np_out_len = tail - o + 32;
+        np_out_len = 32 + toff + 32;
         if sl > 0 {
             np_out_len = np_out_len + 32;
         }
@@ -404,14 +411,14 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
 // Unmetered: the gas counter is swapped for an unlimited one. Returns 0, or
 // 1 when the fee token's policy forbids the payer (the transaction is
 // invalid), or 2 when tl cannot model the policy lookup.
-fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
+@total @span(tok20, 20, payer20, 20, coinbase20, 20) fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
     np_init();
     let saved = cf_gas;
     cf_gas = TP_MAX;
     let k = np_pb(62);
     let v = np_pb(63);
     hd_map(k, coinbase20, 20, 0);
-    np_sload(hd_a_fm, k, v);
+    np_sload(hd_afm(), k, v);
     let forbid = 0;
     if np_is_tip20(tok20) {
         // ensure_authorized_as(payer, sender) from T8, else
@@ -874,10 +881,15 @@ var np_sv_dg: u64;
 
 
 var np_zf_addr: u64;
+var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for checked readers
 
 @once @total fn np_zf_a() -> u64 {
     if np_zf_addr == 0 {
         np_zf_addr = np_c20(0x5af20000);
+        let zb = bufaddr(np_zfb);             // the same 20 bytes: 5a f2, then zeros
+        hd_zero(zb, 32);
+        store8(zb, 0x5a);
+        store8(zb + 1, 0xf2);
     }
     return np_zf_addr;
 }

@@ -1118,4 +1118,3 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
     return np_rev_empty();
 }
 
-@legacy;
