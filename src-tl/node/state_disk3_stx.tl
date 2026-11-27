@@ -55,7 +55,16 @@ const D3X_RN = 1024;               // ring entries
 const D3X_RE = 32;                 // an entry: start @0 | bytes @8 | block @16 | epoch @24
 const D3X_RB = 32768;              // D3X_RN * D3X_RE
 const D3X_CRB = 36864;             // D3X_CB + D3X_RB
-const D3X_AB = 2147483648;         // the byte ring (NORESERVE)
+// The byte ring holds the entries in flight: a block's ops (~3.4 MB at
+// 6.5k transfers, ~45 MB at IMP_MAX_TX), its storage roots (at most
+// D3X_SRB) and r3's records of a close (at most R3_BKB), the kept chain's
+// and those published but not yet taken; d3x_room waits for the stager
+// when it is full. It is populated whole at d3x_open, before the stager
+// forks: the validator's writes into it then never fault (as a 2 GiB
+// NORESERVE ring, each entry's bytes were first touches of zero pages on
+// the validator's thread, ~2% of it on the bench box, and the ring's
+// shmem grew to 2 GiB resident).
+const D3X_AB = 536870912;          // the byte ring (shared, populated)
 const D3X_HB = 128;                // an entry's header: block @0 | epoch @8 | ops @16 | op bytes @24 | srs bytes @32 | records bytes @40 | flags @48 | root @64
 const D3X_OB = 192;                // an op's scratch
 const D3X_OPDEL = 1;               // kind @0 | bytes @8 | addr @16 | hk @40
@@ -124,6 +133,13 @@ fn d3x_cw(off: u64, v: u64) -> u64 {
         exit(95);
     }
     return pf_w64(d3x_c, D3X_CRB, off, v);
+}
+
+@span(return, D3X_AB) fn d3x_abase() -> u64 {
+    if d3x_ar == 0 {
+        exit(95);
+    }
+    return mpt_sl(d3x_ar, D3X_AB, 0, D3X_AB);
 }
 
 @span(return, D3X_CRB) fn d3x_cbase() -> u64 {
@@ -689,6 +705,7 @@ fn d3x_open() -> u64 {
     }
     if d3x_ar == 0 {
         d3x_ar = r3s_shm(D3X_AB);
+        v3t_populate(d3x_abase(), D3X_AB, 0, D3X_AB);
     }
     let slot = v2e_reserve();
     if slot == 0 {
