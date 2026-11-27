@@ -63,10 +63,26 @@ var enc_nh: u64;
     return wb + p;
 }
 
-// Copy n bytes from s to d, forward, 8 bytes at a time then the tail: safe
+// Copy n bytes from s to d, forward, 32 and 8 bytes at a time then the tail: safe
 // when they overlap with d below s.
 @span(d, n, s, n) @pre(n <= ENC_CAP) fn enc_mv(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
+    // 32 bytes read before any is written: still a forward copy when d is
+    // below s
+    while i < n fuel 16777216 {
+        if n - i < 32 {
+            break;
+        }
+        let a = load64(s + i);
+        let b = load64(s + i + 8);
+        let c = load64(s + i + 16);
+        let e = load64(s + i + 24);
+        store64(d + i, a);
+        store64(d + i + 8, b);
+        store64(d + i + 16, c);
+        store64(d + i + 24, e);
+        i = i + 32;
+    }
     while i < n fuel 67108864 {
         if n - i < 8 {
             break;

@@ -3621,8 +3621,8 @@ fn imp_px_hot(txs: u64, n: u64) -> u64 {
 // once (imp_px_hot) instead of waiting for its senders to find that out.
 // Not under TL_PARX (imp_pa_on), which never asks imp_px_hot.
 fn imp_px_xnote(txs: u64, n: u64) -> u64 {
-    if imp_px_xptr == 0 || imp_px_hotp == 0 || n > IMP_MAX_TX || imp_pa_on == 1 {
-        return 0;
+    if imp_px_w == 0 || imp_px_xptr == 0 || imp_px_hotp == 0 || n > IMP_MAX_TX || imp_pa_on == 1 {
+        return 0;                // no workers: imp_px_hot never runs (fpx, vpx, imp_execute1)
     }
     let ne = 0;
     let nx = 0;

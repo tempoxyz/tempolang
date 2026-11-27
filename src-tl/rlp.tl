@@ -185,9 +185,20 @@ var rd_val: u64;
 
 // ---- in-place encoders ----
 
-// Copy n bytes (word at a time; regions must not overlap).
+// Copy n bytes (32 then 8 bytes at a time; regions must not overlap).
 @trusted("copies n bytes: dst and src are n-byte spans that callers prove") @span(dst, n, src, n) fn rlp_copy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
+    while i + 32 <= n fuel 274877906944 {
+        let a = load64(src + i);
+        let b = load64(src + i + 8);
+        let c = load64(src + i + 16);
+        let d = load64(src + i + 24);
+        store64(dst + i, a);
+        store64(dst + i + 8, b);
+        store64(dst + i + 16, c);
+        store64(dst + i + 24, d);
+        i = i + 32;
+    }
     while i + 8 <= n fuel 1099511627776 {
         store64(dst + i, load64(src + i));
         i = i + 8;
