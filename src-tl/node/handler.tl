@@ -152,6 +152,13 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 @total @span(a, n) @pre(n <= 1048576) fn hd_zero(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1048576 {
+        if n - i < 8 {
+            break;
+        }
+        store64(a + i, 0);
+        i = i + 8;
+    }
+    while i < n fuel 1048576 {
         store8(a + i, 0);
         i = i + 1;
     }
@@ -190,11 +197,7 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 }
 
 @total @span(p, 8) fn hd_put64be(p: u64, v: u64) -> u64 {
-    let i = 0;
-    while i < 8 fuel 8 {
-        store8(p + i, (v >> (8 * (7 - i))) & 255);
-        i = i + 1;
-    }
+    store64(p, bswap(v));
     return 0;
 }
 
@@ -1856,8 +1859,10 @@ var hd_aa_outn: u64;
 }
 
 @total @span(out32, 32) fn hd_u64_32(out32: u64, v: u64) -> u64 {
-    hd_zero(out32, 24);
-    hd_put64be(out32 + 24, v);
+    store64(out32, 0);
+    store64(out32 + 8, 0);
+    store64(out32 + 16, 0);
+    store64(out32 + 24, bswap(v));
     return 0;
 }
 
