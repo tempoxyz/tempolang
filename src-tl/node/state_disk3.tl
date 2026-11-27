@@ -1615,7 +1615,9 @@ fn ovl_commit(d32: u64) -> u64 {
         return IF_INVALID;
     }
     d3_ovopen = 0;
+    let t0 = r3s_now();
     d3_commit_to(x);
+    d3p_commitns = wadd(d3p_commitns, wsub(r3s_now(), t0));
     v3t_cp32(bufaddr(d3_head), 32, 0, d3_raw(d32, 32), 32, 0);
     return IF_OK;
 }

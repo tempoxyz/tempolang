@@ -15,7 +15,15 @@
 //     drop= idle= local= empty= (pp_n_* totals: idle the calls left to
 //     vt_node_propose, empty those of them with nothing to select)
 //     why=<the last call's reason it went the old way, node/pipe.tl
-//     PP_W_*: 2 extra data not ours to carry, 6 an empty pool; 0 none>
+//     PP_W_*: 2 extra data not ours to carry, 6 an empty pool; 0 none>,
+//     then this call's time on the
+//     thread by stage (us): sel_us= exe_us= (the selections, and the
+//     executions with their transactions and receipts roots), dfr_us=
+//     psl_us= (the roots deferred, the provisional seals), call_us= (the
+//     whole call; wait_us and seal_us are of it), rx= rxhit= (finalized
+//     blocks executed again for their receipts, and receipts found kept:
+//     node/voter.tl vt_n_rx, vt_n_rxhit), hx= hxhit= (blocks whose hashes
+//     the seal kept, finalizations that found them: pp_n_hx, mp_n_hxhit)
 // and the P line's pre= is 3 for a block executed in an earlier call (its
 // root_us the root wait, seal_us the real seal).
 // Every proposal it returns, pipelined or not, is first kept in
@@ -39,6 +47,15 @@ var ppg_k10: [u8; 8] = "idle";
 var ppg_k11: [u8; 8] = "local";
 var ppg_k12: [u8; 8] = "empty";
 var ppg_k13: [u8; 8] = "why";
+var ppg_k14: [u8; 8] = "sel_us";
+var ppg_k15: [u8; 8] = "exe_us";
+var ppg_k16: [u8; 8] = "dfr_us";
+var ppg_k17: [u8; 8] = "psl_us";
+var ppg_k18: [u8; 8] = "call_us";
+var ppg_k19: [u8; 8] = "rx";
+var ppg_k20: [u8; 8] = "rxhit";
+var ppg_k21: [u8; 8] = "hx";
+var ppg_k22: [u8; 8] = "hxhit";
 
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pp_init();
@@ -120,6 +137,15 @@ var ppg_k13: [u8; 8] = "why";
     vg_kv(bufaddr(ppg_k11), 8, pp_n_local);
     vg_kv(bufaddr(ppg_k12), 8, pp_n_empty);
     vg_kv(bufaddr(ppg_k13), 8, pp_why);
+    vg_kv(bufaddr(ppg_k14), 8, pp_c_sel);
+    vg_kv(bufaddr(ppg_k15), 8, pp_c_exe);
+    vg_kv(bufaddr(ppg_k16), 8, pp_c_dfr);
+    vg_kv(bufaddr(ppg_k17), 8, pp_c_psl);
+    vg_kv(bufaddr(ppg_k18), 8, pp_c_call);
+    vg_kv(bufaddr(ppg_k19), 8, vt_n_rx);
+    vg_kv(bufaddr(ppg_k20), 8, vt_n_rxhit);
+    vg_kv(bufaddr(ppg_k21), 8, pp_n_hx);
+    vg_kv(bufaddr(ppg_k22), 8, mp_n_hxhit);
     put(10);
     // durable before the voter journals its notarize vote for it
     ppc_keep(out);
