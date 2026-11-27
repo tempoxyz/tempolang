@@ -212,7 +212,7 @@ sealed T20Dest = np_nz20(a20);
 
 // system_transfer_from(to, from, amount) to a fixed recipient (the channel
 // reserve, the fee manager): validate_transfer, then _transfer.
-@span(tok, 20, from20, 20, to20, 20) fn np_t20_sys_move(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
+@total @span(tok, 20, from20, 20, to20, 20, amount, 32) fn np_t20_sys_move(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
     let r = np_t20_validate_k(tok, from20, to20, amount);
     if r != NP_OK {
         return r;
@@ -356,7 +356,7 @@ fn np_t20_validate(tok: Tip20Addr, spender20: u64, from20: u64, to0: u64, amount
 // _transfer(from, to, amount): the module's transfer (np_lg_init: before T8
 // its rewards step, handle_rewards_on_transfer, at the first store), then
 // Transfer(from, to).
-@span(tok, 20, from20, 20, to20, 20) fn np_t20_move(tok: Tip20Addr, from20: u64, to20: T20Dest, amount: u64) -> u64 {
+@total @span(tok, 20, from20, 20, to20, 20, amount, 32) fn np_t20_move(tok: Tip20Addr, from20: u64, to20: T20Dest, amount: u64) -> u64 {
     px_fee_amt(amount);
     let r = tlg_tip20_core_do_transfer(from20, to20, np_lg_init(tok, amount, 2, from20, to20));
     if r != NP_OK {
@@ -524,7 +524,7 @@ var np_lg_rwbb: [u8; 32];
 // against the supply cap the module read.
 var np_lg_mw: u64;       // 1: in np_lg_mint (total_supply written in its window)
 
-@span(tok, 20, to20, 20) fn np_lg_mint(tok: Tip20Addr, to20: u64, amount: u64, ts: u64) -> u64 {
+@total @span(tok, 20, to20, 20, amount, 32) fn np_lg_mint(tok: Tip20Addr, to20: u64, amount: u64, ts: u64) -> u64 {
     px_fee_amt(amount);
     let am = np_lg_init(tok, amount, 1, to20, np_t20_z32());
     let b = np_lg_bw();
@@ -547,7 +547,7 @@ var np_lg_mw: u64;       // 1: in np_lg_mint (total_supply written in its window
 // total_supply is a delta window here (exec/tempo.tl px_dval): checked
 // against the amount and written back less it, nothing else; out of gas
 // leaves it to the exact comparison.
-@span(tok, 20, sender20, 20) fn np_lg_burn(tok: Tip20Addr, sender20: u64, amount: u64) -> u64 {
+@total @span(tok, 20, sender20, 20, amount, 32) fn np_lg_burn(tok: Tip20Addr, sender20: u64, amount: u64) -> u64 {
     px_fee_amt(amount);
     let r = tlg_tip20_core_do_burn(sender20, np_lg_init(tok, amount, 2, sender20, np_t20_z32()));
     np_lg_rw = 0;
@@ -581,7 +581,7 @@ fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, to20: u64, amoun
 
 // np_t20_transfer(tok, from20, 0, to20, amount, 0): a transfer with no
 // spender and no memo (the system's transfers: fee manager, DEX, channels).
-@span(tok, 20, from20, 20, to20, 20) fn np_t20_xfer(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
+@span(tok, 20, from20, 20, to20, 20, amount, 32) fn np_t20_xfer(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
     let r = np_t20_validate_k(tok, from20, to20, amount);
     if r != NP_OK {
         return r;
@@ -600,7 +600,7 @@ fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, to20: u64, amoun
 
 // A validated transfer's _transfer and events (hm: TransferWithMemo with
 // memo32), or for a blocked inbound its store_blocked.
-@span(tok, 20, from20, 20, to20, 20, memo32, 32) @pre(hm <= 1) fn np_t20_xfer_tail(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, hm: u64, memo32: u64) -> u64 {
+@span(tok, 20, from20, 20, to20, 20, memo32, 32, amount, 32) @pre(hm <= 1) fn np_t20_xfer_tail(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, hm: u64, memo32: u64) -> u64 {
     let dst = np_t20_dst(to20);
     if np_nz20(dst) == 0 {
         return np_uns(165);             // unreachable: np_t20_validate refused it; the guard is no TIP-20
