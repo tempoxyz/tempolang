@@ -4,7 +4,7 @@ ring[i] = h_i at keccak(i . 2) for i < K and seen[h_i] = an expiry at
 keccak(h_i . 1), the pointer (slot 3) 0: a ring that came round, as the
 chain's after a multiple of its capacity of expiring nonces (scaled down).
 
-  nonce_dump.py OUT K [SEED]   (appends to OUT)
+  nonce_dump.py OUT K [SEED [JOBS]]   (appends to OUT; JOBS processes hash)
 """
 import random, struct, sys
 
@@ -48,15 +48,29 @@ def keccak256(data):
 
 assert keccak256(b"").hex() == "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
 
+def slots(ih):
+    i, h = ih
+    return (keccak256(i.to_bytes(32, "big") + (2).to_bytes(32, "big")),
+            keccak256(h + (1).to_bytes(32, "big")))
+
 def main():
     out, k = sys.argv[1], int(sys.argv[2])
     rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
     addr = b"NONCE" + bytes(15)
+    hs = [rng.randbytes(32) for _ in range(k)]
+    jobs = int(sys.argv[4]) if len(sys.argv) > 4 else 1
+    if jobs > 1:
+        # the same bytes, hashed on several cores (pure-Python keccak is
+        # ~0.5 ms a hash: tests/node/state_disk3/nonce_bench.sh's rings)
+        import multiprocessing
+        with multiprocessing.Pool(jobs) as p:
+            ks = p.map(slots, list(enumerate(hs)), chunksize=1024)
+    else:
+        ks = [slots(ih) for ih in enumerate(hs)]
     pairs = []
     for i in range(k):
-        h = rng.randbytes(32)
-        pairs.append((keccak256(i.to_bytes(32, "big") + (2).to_bytes(32, "big")), h))
-        pairs.append((keccak256(h + (1).to_bytes(32, "big")), (100 + i).to_bytes(32, "big")))
+        pairs.append((ks[i][0], hs[i]))
+        pairs.append((ks[i][1], (100 + i).to_bytes(32, "big")))
     with open(out, "ab") as f:
         f.write(b"TEMPOSB\0" + struct.pack(">HH", 1, 0) + addr + struct.pack(">Q", len(pairs)))
         for s, v in pairs:

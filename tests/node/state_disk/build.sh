@@ -5,7 +5,8 @@
 # tests/store/build_store_load.sh builds node_store_load.
 # disk2: node/state_disk2.tl over datadir v2 (store/v2.tl).
 # disk3: node/state_disk3.tl, the backend itself (docs/engine/disk3.md).
-# Usage: sh tests/node/state_disk/build.sh full|disk|disk2|disk3 OUT (KEEP_TMPD=1 keeps the generated helpers)
+# Usage: sh tests/node/state_disk/build.sh full|disk|disk2|disk3 OUT (KEEP_TMPD=1 keeps the generated helpers;
+# disk3 only: DRIVER=file links that driver in place of drivers/node_state_disk.tl)
 set -eu
 cd "$(dirname "$0")/../../.."
 MODE=$1
@@ -89,7 +90,7 @@ EOF
   # (node/state_disk3_pfstub.tl)
   # shellcheck disable=SC2086
   "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $T/mpt.tl $T/state_root.tl $SF \
-    $S/node/state_disk3_pfstub.tl $S/tests/d3pf_front.tl "$TMPD/d3_shim.tl" $S/drivers/node_state_disk.tl -o "$OUT"
+    $S/node/state_disk3_pfstub.tl $S/tests/d3pf_front.tl "$TMPD/d3_shim.tl" "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"
   exit 0
 fi
 if [ "$MODE" = disk2 ]; then
