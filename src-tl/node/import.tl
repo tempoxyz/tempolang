@@ -841,6 +841,18 @@ var imp_nologs: u64;
     return 0;
 }
 
+// The receipt tail imp_receipt_put encodes: the worker's (imp_px_rt), else
+// the handler's when if_logs is its list (if_rtail), else 0.
+@total fn imp_rt_pick() -> u64 {
+    if imp_px_rt != 0 {
+        return imp_px_rt;
+    }
+    if imp_px_rb == 0 && if_rtail != 0 && if_logs == wadd(if_rtail, 267) {
+        return if_rtail;
+    }
+    return 0;
+}
+
 fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     // An empty if_logs (no bytes) means no logs: the RLP empty list.
     if if_logs_len == 0 {
@@ -855,9 +867,10 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         return imp_rq_put(typ, cum);
     }
     let i = 0;
-    if imp_px_rt != 0 {
-        // the worker's bloom and RLP after the cumulative gas (imp_px_bloom)
-        let rt = imp_px_rt;
+    let rt = imp_rt_pick();
+    if rt != 0 {
+        // the worker's bloom and RLP after the cumulative gas (imp_px_bloom),
+        // or the handler's (if_rtail)
         imp_px_rt = 0;
         imp_px_rb = 0;
         while i < 256 fuel 32 {
@@ -878,8 +891,7 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         wp = s0;
         enc_hdr(0xc0, sc + load64(rt));
         enc_copy(bufaddr(imp_rsc), sc);
-        enc_copy(rt + 8, load64(rt));
-        if trie_put(wb, kl0, wb + kl0, wp - kl0) != IF_OK {
+        if trie_put2(wb, kl0, wb + kl0, wp - kl0, rt + 8, load64(rt)) != IF_OK {
             return U_TRIE;
         }
         return 0;

@@ -57,6 +57,10 @@ var if_nohist: u64;    // 1: commits file no history for older-block proofs (a r
 var if_gas_used: u64;
 var if_logs: u64;
 var if_logs_len: u64;
+// 0, or the receipt's tail the handler wrote with if_logs (node/handler.tl
+// hd_logs_build: import.tl imp_px_rt's layout, its bloom that list's), for
+// imp_receipt_put while if_logs is if_rtail + 267
+var if_rtail: u64;
 //
 // In-block parallel execution (node/import.tl imp_px_*): a worker process
 // calls exec_par_run(tx, sender, env, rec, cap) -> the length of the record

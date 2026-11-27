@@ -1330,6 +1330,14 @@ var hd_fp_b: u64;     // 64 bytes scratch
 // Payload length of the fee Transfer log: [addr(21), [3 topics](2 + 99), data(33)].
 const HD_FEE_PLEN = 155;
 
+// hd_out: the receipt's tail as imp_receipt_put encodes it after the
+// cumulative gas (import.tl imp_px_rt's layout): its byte count (8 bytes),
+// then the bloom as an RLP string (0xb9 0x01 0x00 and 256 bytes) and the
+// log list, if_logs. iface.tl's if_rtail names it while if_logs points at
+// its list: the bloom is the list's, written by the same call.
+const HD_RT_BLOOM = 11;
+const HD_RT_LOGS = 267;
+
 fn hd_logs_build() -> u64 {
     let total = 0;
     let k = 0;
@@ -1344,14 +1352,19 @@ fn hd_logs_build() -> u64 {
         total = total + 2 + HD_FEE_PLEN;        // lg_hlen(HD_FEE_PLEN) == 2
     }
     if hd_out == 0 || hd_topic == 0 || hd_fee_amt == 0 { exit(99); }   // hd_init's allocations halt rather than return 0
-    let off = lg_hdr_at(hd_out, HD_OUTCAP, 0, 0xc0, total);
+    let bl = mem_sl(hd_out, HD_OUTCAP, HD_RT_BLOOM, 256);
+    hd_bl_zero(bl);                  // node/handler_ft.tl
+    let off = HD_RT_LOGS + lg_hdr_at(hd_out, HD_OUTCAP, HD_RT_LOGS, 0xc0, total);
     k = 0;
     while k < lg_n fuel LG_MAX {
+        if hd_out == 0 { exit(99); }   // hd_bl_log's calls may set globals, the checker reads
         let m = lg_item_at(k, hd_out, HD_OUTCAP, off);   // halts past HD_OUTCAP
         if m >= LG_HEAP || off >= HD_OUTCAP { exit(99); }   // an item is shorter than its LG_HEAP-byte heap; lg_item_at halted past HD_OUTCAP
+        hd_bl_log(bl, k);
         off = off + m;
         k = k + 1;
     }
+    if hd_out == 0 || hd_topic == 0 || hd_fee_amt == 0 { exit(99); }   // again past hd_bl_log's calls
     if hd_fee_log == 1 {
         // [0xf8 155, 0x94 token, [0xf8 99, 0xa0 topic, 0xa0 payer word, 0xa0 manager word], 0xa0 amount]
         if off > HD_OUTCAP - 2 - HD_FEE_PLEN { exit(99); }   // no room: mem_sl would halt too
@@ -1370,11 +1383,22 @@ fn hd_logs_build() -> u64 {
         hd_copy(p + 104, hd_afm(), 20);
         store8(p + 124, 0x80 + 32);
         hd_copy(p + 125, hd_fee_amt, 32);
+        hd_bl_a20(bl, p + 3);         // node/handler_ft.tl
+        hd_bl_w32(bl, p + 26);
+        hd_bl_w32(bl, p + 59);
+        hd_bl_w32(bl, p + 92);
         off = off + 2 + HD_FEE_PLEN;
     }
-    hd_out_len = off;
-    if_logs = hd_out;
+    if hd_out == 0 { exit(99); }
+    let h = mem_sl(hd_out, HD_OUTCAP, 0, HD_RT_LOGS);
+    store64(h, off - 8);
+    store8(h + 8, 0xb9);
+    store8(h + 9, 1);
+    store8(h + 10, 0);
+    hd_out_len = off - HD_RT_LOGS;
+    if_logs = hd_out + HD_RT_LOGS;
     if_logs_len = hd_out_len;
+    if_rtail = hd_out;
     return 0;
 }
 
