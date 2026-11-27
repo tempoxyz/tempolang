@@ -180,7 +180,9 @@ off; that is what this section's given roots and kept layers remove.)
   `v2_finalize_kept` (the WAL record from the layer, nothing rooted). A kept layer needs every storage root exact:
   an owner r3 did not export is taken from the store when its staged slots change nothing (`v2g_same`: r3
   exports no account whose storage its writes left as it was, such as a delete of an absent slot), else the
-  keep is refused. Fills over kept layers stay right as in section 3 (a key in a kept layer is resident with a
+  keep is refused. (A finalization from staging can still leave a root unknown, zero, when r3 exported no
+  owner whose storage changed: `bk_state_has_storage` then answers from the store's slots, `d3_any_stored`, and a
+  fill reads that owner's slots from the store.) Fills over kept layers stay right as in section 3 (a key in a kept layer is resident with a
   version); the rebuild of an undone wipe lists the store's slots over the kept layers on the path (another
   fork's popped first) and streams the path's writes after them.
 - **Finalization from staging** (`d3s_fin`: a slot that was not kept, such as one with a destroy, another fork's
@@ -195,7 +197,9 @@ off; that is what this section's given roots and kept layers remove.)
   epoch (`v2e_reserve_gen`): the pages it reads stay, and the delta ring reuses layer bytes as if it did not
   exist. Every TL_D3_R3_EPOCH finalizations (256) r3 restarts at a block whose adoption left at most 8 layers
   (or past twice the epoch), so the pinned pages go back to the store and the resident tries are rebuilt on
-  demand. An inline r3 (TL_D3_R3_W=0, tests) does not restart.
+  demand. An inline r3 (TL_D3_R3_W=0, tests) does not restart. Reading the layers too (canary 3) changes no
+  answer, by construction: the layers' keys were streamed, so r3 never asks about a prefix holding one; a
+  restart that streams no layer (canary 4) gives wrong roots.
 - **Memory** (r3 on before this: 19.2 GB peak against 14.6 GB with v2 roots, box N=2). Two costs are gone. (1)
   Finalization rooted in v2 on the validator thread, so every v2 root rewrote summaries, LEAF value slots and
   staging arrays the forked workers still shared copy-on-write: up to the node's whole private v2 heap copied
@@ -214,7 +218,11 @@ off; that is what this section's given roots and kept layers remove.)
   written, on the executing thread), and `v2_keep_given` 1.3-1.6x more than `v2_keep_root` (it reads the stored
   fields the root's preparation read before); counted in, ~9.8k-write blocks take 30.8-31.3 against 64.8-66.5
   ms (2.1x). tests/node/state_disk3's 400-step overlay workload (blocks of a few writes, R=4 on 5 shared vCPUs)
-  is still slower end to end with r3: r3's per-close barriers dominate blocks that small.
+  is still slower end to end with r3: r3's per-close barriers dominate blocks that small. Long run, 1,600
+  blocks of ~8.5k writes (bucket 16, R=4; tries that grow are never made or deepened under given roots):
+  root plus finalization 13.2 ms against 51.8 with v2's, flat by quarter (10.5, 10.2, 9.7, 10.4 ms of
+  keep and finalization against 9.1, 8.3, 8.3, 8.6), 51 merges each, no finalization waited for a merge
+  (`v2m_stat(2)` 0).
 
 Exits: 74 an r3 call failed (a worker died or halted, or r3's export overflowed twice at a finalization from
 staging), 73 r3's root differs from the one a slot was sealed with, or r3's state and the batch disagree on an
@@ -380,7 +388,9 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
   every finalization from staging closed again in r3 and checked against its sealed root, live writes, moves
   and rebuilt wipes seen; restarts every 3 finalizations (over the pages, the layers streamed), eviction and
   kills likewise (the reopen replays the WAL with v2's roots), the nonce workload too, and a canary (the 10th
-  finalization from staging handed a root off by a bit) caught. Mutants that skip the revert or abort capture,
+  finalization from staging handed a root off by a bit) caught; merges every block and every 32
+  (TL_D3_MERGE_K) with restarts every 3 finalizations alike, and a restart that streams no layer
+  (TL_D3_R3_PCAN=4) caught. Mutants that skip the revert or abort capture,
   the rebuild of an undone wipe, or the drop's repositioning each fail it (the roots differ). A run without
   the knob roots through v2 (the default).
 - tests/store/v2g.sh (GROUP=store): store/drivers/v2g_dst.tl, datadir v2 under given roots against a model

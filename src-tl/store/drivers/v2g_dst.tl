@@ -103,19 +103,20 @@ var g_ns_root: u64;
 var g_ns_fin: u64;
 var g_nwr: u64;                   // writes staged
 var g_ns_prep: u64;
+var g_qfin: [u64; 4];             // BENCH: the root plus finalization ns by quarter of the run
 var g_ns_keep: u64;
-var g_bw: [u8; 128] = "v2g_bench src=| blocks=| writes/block=| stage_us=| root_us=| fin_us=| fail=| prep_us=| keep_us=|";
+var g_bw: [u8; 192] = "v2g_bench src=| blocks=| writes/block=| stage_us=| root_us=| fin_us=| fail=| prep_us=| keep_us=| fin_us_by_quarter=| merges=| stalls=|";
 
 fn g_bword(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 128 && w < k fuel 128 {
+    while i < 192 && w < k fuel 192 {
         if g_bw[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 128 && g_bw[i] != '|' fuel 128 {
+    while i < 192 && g_bw[i] != '|' fuel 192 {
         put(g_bw[i]);
         i = i + 1;
     }
@@ -966,7 +967,15 @@ fn g_bench_run(b0: u64, blocks: u64) -> u64 {
             g_kept[1] = g_kept[2];
             g_nk = 2;
         }
-        g_ns_fin = wadd(g_ns_fin, wsub(r3s_now(), t1));
+        let tq = wsub(r3s_now(), t1);
+        g_ns_fin = wadd(g_ns_fin, tq);
+        let qi = 4;
+        if blocks > 0 {
+            qi = wmul(k, 4) / blocks;
+        }
+        if qi < 4 {
+            g_qfin[qi] = wadd(g_qfin[qi], tq);
+        }
         b = wadd(b, 1);
         k = k + 1;
         if g_fail != 0 {
@@ -997,6 +1006,19 @@ fn g_bench_run(b0: u64, blocks: u64) -> u64 {
     put_num(g_ns_prep / n / 1000);
     g_bword(8);
     put_num(g_ns_keep / n / 1000);
+    g_bword(9);
+    let q = 0;
+    while q < 4 fuel 4 {
+        if q > 0 {
+            put(',');
+        }
+        put_num(g_qfin[q] / (n / 4 + 1) / 1000);
+        q = q + 1;
+    }
+    g_bword(10);
+    put_num(v2m_stat(1));
+    g_bword(11);
+    put_num(v2m_stat(2));
     g_bword(6);
     put_num(g_fail);
     put(10);

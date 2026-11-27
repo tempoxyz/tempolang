@@ -129,6 +129,7 @@ var d3_key: [u8; 16] = "TL_V3_RT_MIB=";
 var d3_spk: [u8; 16] = "TL_SPLITVAL=";
 var d3_pwk: [u8; 16] = "TL_V2_PREWRITE=";
 var d3_hck: [u8; 16] = "TL_D3H_CHECK=";
+var d3_mkk: [u8; 16] = "TL_D3_MERGE_K=";
 var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
 var d3_envb: [u8; 131072];
 var d3_m_store: [u8; 48] = "\nstate_disk3: no store (the F line) opened\n";
@@ -724,6 +725,11 @@ fn d3_rd() -> u64 {
             if v3t_eq32(b, 256, 72, bufaddr(d3_eroot), 32, 0) == 0 {
                 st = 2;
             }
+            // a zero root is one a given finalization left unknown
+            // (store/v2_wal.tl v2g_fill): the store's slots answer
+            if v3t_zero(mpt_sl(b, 256, 72, 32)) == 1 {
+                st = 1 + d3_any_stored(v3t_aaddr(e));
+            }
         }
         v3t_aset_srne(e, st);
     }
@@ -737,6 +743,18 @@ fn d3_rd() -> u64 {
     // hashed key against the zeroed ones'
     return d3_stored_left(e, ep);
 }
+
+// 1 when the finalized store holds a slot of addr20 (kept layers popped).
+@span(addr20, 20) fn d3_any_stored(addr20: u64) -> u64 {
+    d3_kpop_to(0);
+    let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
+    rlp_copy_from(addr, 20, 0, addr20, 20, 0, 20);
+    v2_slots_iter(addr);
+    d3_n_unk = wadd(d3_n_unk, 1);
+    return v2_next(bufaddr(d3_sk), bufaddr(d3_sv));
+}
+
+var d3_n_unk: u64;                 // storage checks of an unknown stored root
 
 // 1 when account entry e's stored storage holds a slot that no pending
 // write on the path (the ones stamped ep, all zero now) zeroed.
@@ -1692,6 +1710,8 @@ fn sb_store_load(path: u64) -> u64 {
     // a fresh WAL pre-written (store/v2_wal.tl v2w_prewrite; the front sets
     // TL_V2_PREWRITE=1 for v2 bundles)
     v2w_prewrite = d3_env_num(bufaddr(d3_pwk), 15, 0, 0);
+    // tests: merge every k finalized blocks (0: v2's 32)
+    v2w_config(d3_env_num(bufaddr(d3_mkk), 14, 0, 0), 0, 0);
     if d3_open(path) != 0 {
         return D3_SB_E_STORE;
     }

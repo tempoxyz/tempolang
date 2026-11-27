@@ -37,7 +37,7 @@ var v3p_qd: u64;
 var v3p_qown: [u8; 32];
 var v3p_qkey: [u8; 32];
 var v3p_sum: [u8; 80];            // a summary built from leaves (V2_SE)
-var v3p_canary: u64;              // tests: 1 a NODE answer's hash is off by a bit, 2 no reader epoch held
+var v3p_canary: u64;              // tests: 1 a NODE answer's hash is off by a bit, 2 no reader epoch held, 3 the layers read under given roots, 4 (node/state_disk3_r3.tl) no layer streamed at a restart
 // counters (this process): summaries, leaf reads, leaves listed, builds
 var v3p_n_sum: u64;
 var v3p_n_lv: u64;
@@ -174,7 +174,7 @@ fn v3p_hold() -> u64 {
 // layers changed.
 @span(owner, 32, key, 32, out, R3_SB) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
     let off0 = v2l_off;
-    if v2g_on == 1 {
+    if v2g_on == 1 && v3p_canary != 3 {
         v2l_off = 1;
     }
     let k = v3p_sum1(st, owner, key, d, out);
@@ -184,7 +184,7 @@ fn v3p_hold() -> u64 {
 
 @span(owner, 32, key, 32, buf, V3P_LVB) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
     let off0 = v2l_off;
-    if v2g_on == 1 {
+    if v2g_on == 1 && v3p_canary != 3 {
         v2l_off = 1;
     }
     let n = v3p_leaves1(st, owner, key, d, buf, cap);

@@ -275,6 +275,24 @@ rr=0
 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_R3_EPOCH=3 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
 rs=$(r3s "$W/r.out" restarts)
 if [ "$rr" = 0 ] && [ -n "$rs" ] && [ "$rs" -ge 1 ]; then cmp_runs "r3 restarts ($rs)" "$W/f.out" "$W/r.out"; else bad "r3 restarts: exit $rr, restarts $rs"; fi
+# merges every block (TL_D3_MERGE_K=1: each merge checks its block's given
+# root) and every 32, with restarts every 3 finalizations (the layers above
+# the pages streamed into r3 at each); then the canary: a restart that
+# streams no layer (TL_D3_R3_PCAN=4) must be caught
+for K in 1 32; do
+  for R in 1 4; do
+    cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
+    rr=0
+    TL_D3_R3=1 TL_D3_R3_W=$R TL_D3_R3_EPOCH=3 TL_D3_MERGE_K=$K "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
+    rs=$(r3s "$W/r.out" restarts)
+    if [ "$rr" = 0 ] && [ -n "$rs" ] && [ "$rs" -ge 1 ]; then cmp_runs "r3 merges every $K, R=$R, $rs restarts" "$W/f.out" "$W/r.out"; else bad "r3 merges every $K, R=$R: exit $rr, restarts $rs"; fi
+  done
+done
+cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
+rr=0
+TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_R3_EPOCH=3 TL_D3_R3_PCAN=4 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" 2>&1 || rr=$?
+if [ "$rr" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/r.out") > /dev/null; then ok "r3 canary (a restart without the layers streamed) caught: exit $rr"
+else bad "r3 canary (a restart without the layers streamed) not caught"; fi
 cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
 rr=0
 TL_D3_R3=1 TL_D3_R3_W=4 TL_V3_RT_MIB=1 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
