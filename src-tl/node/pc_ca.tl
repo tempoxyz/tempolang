@@ -911,14 +911,19 @@ fn ca_shim(account20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     if sel == 0x1626ba7e {
-        if np_need(n, 2) == 0 || np_arg_bytes(inp, n, 1) == 0 {
+        if np_need(n, 2) == 0 {
+            return np_rev_empty();
+        }
+        let so = np_arg_boff(inp, n, 1);
+        let sl = np_dn;
+        if so > n || sl > n - so {
             return np_rev_empty();
         }
         r = np_use(np_input_cost(32));
         if r != NP_OK {
             return r;
         }
-        r = np_ca_vsig(account20, np_arg(inp, 0), np_dp, np_dn);
+        r = np_ca_vsig(account20, np_arg(inp, 0), inp + so, sl);
         if r != NP_OK {
             return r;
         }

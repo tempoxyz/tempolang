@@ -630,39 +630,54 @@ var np_sv_type: u64;
 // (load_active_key: not revoked, nonzero expiry, now < expiry), from T14 of
 // the inner signature's type, and for admin stored as admin (never from
 // T14). verifyKeychain with a ConfigurableAccount delegate (T14):
-// np_sv_delegate.
-var np_sv_b: u64;
+// np_sv_delegate, which the caller runs when np_sv_keychain returns NP_OK
+// with np_sv_dg set.
+var np_svp: [u8; 53];       // 0x04 || hash || user_address (signing_hash preimage)
+var np_svh: [u8; 32];       // keccak of np_svp
+var np_svk: [u8; 20];       // the recovered key id (np_sv_delegate: the delegate)
+var np_svs: [u8; 32];       // the key's AccountKeychain slot
+var np_svv: [u8; 32];       // the key row
+var np_sv_dg: u64;
 
-@once fn np_sv_keychain(acct20: u64, hash32: u64, sig: u64, len: u64, admin: u64) -> u64 {
-    if np_sv_b == 0 {
-        np_sv_b = nd_alloc(192);
+// np_sv_keychain over the len-byte signature at the start of the m bytes
+// at q.
+@total @span(acct20, 20, hash32, 32, q, m) fn np_sv_kc_at(acct20: u64, hash32: u64, q: u64, m: u64, len: u64, admin: u64) -> u64 {
+    let l = len;
+    if l > m {
+        return np_rev_empty();                  // redundant: the caller checked len <= m
     }
+    return np_sv_keychain(acct20, hash32, q, l, admin);
+}
+
+@total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_keychain(acct20: u64, hash32: u64, sig: u64, len: u64, admin: u64) -> u64 {
     kc_init();
     np_flag = 0;
-    if len == 65 || len < 2 || load8(sig) != 4 || len - 1 < 20 {
+    np_sv_dg = 0;
+    if len == 65 || len < 21 {
         return np_rev(0x257aa23b);               // not a V2 keychain signature
     }
-    let user = sig + 1;
-    let inner = sig + 21;
-    let il = len - 21;
-    if il != 65 && il >= 2 && load8(inner) == 5 {
+    if load8(sig) != 4 {
+        return np_rev(0x257aa23b);
+    }
+    if len != 21 + 65 && len >= 21 + 2 && load8(sig + 21) == 5 {
         if admin == 0 && gas_tempo >= Fork.T14 {
-            return np_sv_delegate(acct20, hash32, sig, len);
+            np_sv_dg = 1;                       // the caller runs np_sv_delegate
+            return NP_OK;
         }
         return np_rev(0x257aa23b);
     }
-    let b = np_sv_b;
+    let b = bufaddr(np_svp);
     store8(b, 4);
     hd_copy(b + 1, hash32, 32);
-    hd_copy(b + 33, user, 20);
-    let sh = b + 64;
+    hd_copy(b + 33, sig + 1, 20);
+    let sh = bufaddr(np_svh);
     keccak256(b, 53, sh);
-    let key = b + 96;
-    let r = np_sig_recover(sh, inner, il, key);
+    let key = bufaddr(np_svk);
+    let r = np_sig_recover(sh, sig + 21, len - 21, key);
     if r != NP_OK {
         return r;
     }
-    if hd_eq(user, acct20, 20) == 0 {
+    if hd_eq(sig + 1, acct20, 20) == 0 {
         return NP_OK;
     }
     let sigty = np_sv_type;
@@ -678,10 +693,10 @@ var np_sv_b: u64;
         np_flag = 1;
         return NP_OK;
     }
-    let ks = b + 128;
+    let ks = bufaddr(np_svs);
     kc_key_slot(acct20, key, ks);
-    let v = b + 160;
-    r = np_sload(np_a_kc, ks, v);
+    let v = bufaddr(np_svv);
+    r = np_sload(bufaddr(np_akc), ks, v);
     if r != NP_OK {
         return r;
     }
@@ -715,13 +730,13 @@ fn np_sv_delegate(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
     if hd_eq(sig + 1, acct20, 20) == 0 {
         return NP_OK;
     }
-    let b = np_sv_b;
+    let b = bufaddr(np_svp);
     store8(b, 4);
     hd_copy(b + 1, hash32, 32);
     hd_copy(b + 33, acct20, 20);
-    let sh = b + 64;
+    let sh = bufaddr(np_svh);
     keccak256(b, 53, sh);
-    let deleg = b + 96;
+    let deleg = bufaddr(np_svk);
     hd_copy(deleg, po[fld(c, 0)], 20);
     let r = np_ca_vsig_c(deleg, sh, c);
     if r != NP_OK {
@@ -732,9 +747,9 @@ fn np_sv_delegate(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
     }
     np_flag = 0;
     let reg = hd_iszero(tp_cc_ptr(ca_slot), 32) == 0;
-    let ks = b + 128;
+    let ks = bufaddr(np_svs);
     kc_key_slot(acct20, deleg, ks);
-    let v = b + 160;
+    let v = bufaddr(np_svv);
     r = np_sload(np_a_kc, ks, v);
     if r != NP_OK {
         return r;
@@ -775,10 +790,15 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x19045a25 {
         // recover(bytes32 hash, bytes signature) -> address
-        if np_need(n, 2) == 0 || np_arg_bytes(inp, n, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        r = np_sig_recover(np_arg(inp, 0), np_dp, np_dn, a);
+        let o1 = np_arg_boff(inp, n, 1);
+        let l1 = np_dn;
+        if o1 > n || l1 > n - o1 {
+            return np_rev_empty();
+        }
+        r = np_sig_at(np_arg(inp, 0), inp + o1, n - o1, l1, a);
         if r != NP_OK {
             return r;
         }
@@ -786,10 +806,15 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x1a86b550 {
         // verify(address signer, bytes32 hash, bytes signature) -> bool
-        if np_need(n, 3) == 0 || np_arg_bytes(inp, n, 2) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        r = np_sig_recover(np_arg(inp, 1), np_dp, np_dn, a);
+        let o2 = np_arg_boff(inp, n, 2);
+        let l2 = np_dn;
+        if o2 > n || l2 > n - o2 {
+            return np_rev_empty();
+        }
+        r = np_sig_at(np_arg(inp, 1), inp + o2, n - o2, l2, a);
         if r != NP_OK {
             return r;
         }
@@ -797,10 +822,18 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if (sel == 0x6c0c731e || sel == 0x5f6fc5b7) && gas_tempo >= Fork.T6 {
         // verifyKeychain / verifyKeychainAdmin(address account, bytes32 hash, bytes signature) -> bool
-        if np_need(n, 3) == 0 || np_arg_bytes(inp, n, 2) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        r = np_sv_keychain(np_arg_addr(inp, 0), np_arg(inp, 1), np_dp, np_dn, sel == 0x5f6fc5b7);
+        let o3 = np_arg_boff(inp, n, 2);
+        let l3 = np_dn;
+        if o3 > n || l3 > n - o3 {
+            return np_rev_empty();
+        }
+        r = np_sv_kc_at(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o3, n - o3, l3, sel == 0x5f6fc5b7);
+        if r == NP_OK && np_sv_dg != 0 {
+            r = np_sv_delegate(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o3, l3);
+        }
         if r != NP_OK {
             return r;
         }
@@ -808,10 +841,15 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x8a4c1645 && gas_tempo >= Fork.T14 {
         // verifyConfigurableAccount(address account, bytes32 hash, bytes signature) -> bool (T14)
-        if np_need(n, 3) == 0 || np_arg_bytes(inp, n, 2) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        r = np_ca_vsig(np_arg_addr(inp, 0), np_arg(inp, 1), np_dp, np_dn);
+        let o4 = np_arg_boff(inp, n, 2);
+        let l4 = np_dn;
+        if o4 > n || l4 > n - o4 {
+            return np_rev_empty();
+        }
+        r = np_ca_vsig(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o4, l4);
         if r != NP_OK {
             return r;
         }
