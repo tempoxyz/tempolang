@@ -17,8 +17,12 @@ CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl 
 NBP="$S/drivers/node_build_prop.tl"
 # the store interface: the in-memory fake for STATE_FILES=full only; a disk
 # store (sources.sh SF_DISK != 0) links its own pp_st_* (disk2:
-# node/state_disk2.tl and state_disk2_pipe.tl), so the fake would clash
+# node/state_disk2.tl and state_disk2_pipe.tl; disk3:
+# node/state_disk3_pipe.tl), so the fake would clash. The overlay rename
+# (pp_st_rename) is node/pipe_st_sf.tl's over node/state_full.tl for full
+# and disk2, disk3's own in node/state_disk3_pipe.tl.
 PST=${PIPE_ST-}
 [ -n "$PST" ] || [ "${SF_DISK:-0}" != 0 ] || PST="$S/node/pipe_st_full.tl"
+[ "${SF_DISK:-0}" = 3 ] || PST="$PST $S/node/pipe_st_sf.tl"
 [ "${PIPE_PROPOSE:-0}" = 1 ] && NBP="$S/node/pipe.tl $PST $S/drivers/node_build_pipe.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/vpx.tl $S/node/vt_cert_none.tl $S/node/val_rpc_none.tl $S/drivers/node_build.tl $NBP -o "$O"

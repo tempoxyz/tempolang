@@ -2,7 +2,10 @@
 // executes on N's post-state while N's state root is computed by the store
 // (pp_st_defer / pp_st_ready / pp_st_attach / pp_st_drop; node/pipe_st_full.tl
 // is the STATE_FILES=full test fake that roots at once, the disk2 one roots
-// in another process). Linked only into builds with PIPE_PROPOSE=1
+// in another process, disk3's in r3's workers: node/state_disk3_pipe.tl),
+// and pp_st_rename, the overlay's digest d' -> d (node/pipe_st_sf.tl over
+// node/state_full.tl for full and disk2, node/state_disk3_pipe.tl for
+// disk3). Linked only into builds with PIPE_PROPOSE=1
 // (scripts/node-devnet/build-validator.sh, scripts/node-build/build.sh) and
 // on at run time with TL_PIPE=1: the shipped full validator links
 // node/val_glue_prop.tl in its place, byte-identical to a build without it.
@@ -26,8 +29,8 @@
 //      execute again in e, on d_A. B is not sealed yet.
 //   d. pp_st_attach(A) gives A's state root; the real header with this
 //      call's consensus context gives d_A; the candidate slot (its bytes
-//      become the real block's) and the overlay are renamed d'_A -> d_A,
-//      never their state; d_A goes into the BLOCKHASH ring.
+//      become the real block's) and the overlay (pp_st_rename) are renamed
+//      d'_A -> d_A, never their state; d_A goes into the BLOCKHASH ring.
 //   e. B's EIP-2935 history slot (A's provisional hash) is rewritten with
 //      d_A, then pp_st_defer(B) and B's provisional seal on d_A: B is the
 //      pending block, parked.
@@ -182,14 +185,6 @@ session Build {
 @trusted("node/propose.tl's pr_block (@legacy, not checked yet): the block of pr_sel on the parent record into pr_buf; its length") fn pp_xblock(ts: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 { return pr_block(ts, view, sr32, txr32, rr32, bloom, gas); }
 @trusted("node/propose.tl's vt_node_propose (@legacy, not checked yet)") fn pp_xpropose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
 @trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn pp_xenv(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
-@trusted("node/state_full.tl's overlay table (@legacy, not checked yet): overlay old32's digest becomes new32 (sf_ov_dig only, never its records); 1 when renamed") fn pp_xovl_rename(old32: u64, new32: u64) -> u64 {
-    let x = sf_find(old32);
-    if x == SF_NONE || sf_find(new32) != SF_NONE {
-        return 0;
-    }
-    st_cp32(sf_ov_dig + 32 * x, new32);
-    return 1;
-}
 @trusted("store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten") fn pp_xhist(num: u64, old32: u64, new32: u64) -> u64 {
     let a = bufaddr(pp_hbuf);
     let k = a + 32;
@@ -471,7 +466,7 @@ fn pp_attach(p: Posted) -> Attached {
             if e == 0 && imp_have_parent == 1 {
                 e = vtx_imp_header_parent(hdr);
             }
-            if e == 0 && vt_find(bufaddr(imp_hash)) >= VT_N && pp_xovl_rename(dq, bufaddr(imp_hash)) == 1 {
+            if e == 0 && vt_find(bufaddr(imp_hash)) >= VT_N && pp_st_rename(dq, bufaddr(imp_hash)) == 1 {
                 mem_copy(out, bufaddr(imp_hash), 32);
                 vt_keep_slot(s, pp_xbytes(len), len);
                 vt_len[s] = len;

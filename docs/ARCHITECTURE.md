@@ -2819,12 +2819,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pipe.tl` | `pp_xblock` | node/propose.tl's pr_block (@legacy, not checked yet): the block of pr_sel on the parent record into pr_buf; its length |
 | `src-tl/node/pipe.tl` | `pp_xpropose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/node/pipe.tl` | `pp_xenv` | node/import.tl's imp_env (@legacy, not checked yet) |
-| `src-tl/node/pipe.tl` | `pp_xovl_rename` | node/state_full.tl's overlay table (@legacy, not checked yet): overlay old32's digest becomes new32 (sf_ov_dig only, never its records); 1 when renamed |
 | `src-tl/node/pipe.tl` | `pp_xhist` | store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten |
 | `src-tl/node/pipe.tl` | `pp_xroot` | store/state.tl's state_root (@legacy, not checked yet): writes 32 bytes at out32; 0 ok |
 | `src-tl/node/pipe.tl` | `pp_xbytes` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on n > PR_CAP |
 | `src-tl/node/pipe.tl` | `pp_xbuf` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP |
 | `src-tl/node/pipe_cand.tl` | `ppc_kill_group` | kill(2): SIGKILL of the caller's process group (pid 0); no memory argument |
+| `src-tl/node/pipe_st_sf.tl` | `pp_st_rename` | node/state_full.tl's overlay table (@legacy, not checked yet): overlay old32's digest becomes new32 (sf_ov_dig only, never its records); 1 when renamed |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
@@ -6398,7 +6398,7 @@ post-state, its timestamp TL_PIPE_TS after A's in tests, else max(now,
 A's + 1)), the BLOCKHASH ring holding the real chain below A and nothing at
 A's height; A's root is attached, its real header sealed with v's
 consensus context, and its candidate slot (the bytes become the real
-block's) and overlay renamed d'_A -> d_A (digests only: pp_xovl_rename,
+block's) and overlay renamed d'_A -> d_A (digests only: pp_st_rename,
 the slot's bytes). B's EIP-2935 history slot is rewritten from d'_A to d_A,
 its root deferred and B provisionally sealed on d_A: the next call's
 pending block. A block that read A's hash before it was known (BLOCKHASH,
