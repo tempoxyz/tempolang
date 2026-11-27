@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -19,7 +19,12 @@
 // and exits 1 on any mismatch. MASK (bits; 0 all) limits the operations:
 // 1 entry writes, 2 new slots, 4 account updates, 8 new accounts, 16
 // deletes, 32 re-creations. AHK: the hash-ahead depth cutoff (store/r3.tl
-// r3_config_ahead; default the engine's). CANARY 1..3 plants an engine bug
+// r3_config_ahead; default the engine's). BKD (1..3): the provider says
+// every trie has v2 buckets of that depth (r3p_depth; base counts from the
+// frozen copy, r3p_cnt), and every block's bucket records (r3_bk_get) are
+// checked against the model (kind, count, a LEAF's key and value, a NODE's
+// lcp, branch hash and key prefix), and every bucket the block touched must
+// have one (in non-lag runs). CANARY 1..3 plants an engine bug
 // (store/r3.tl r3_config), which must make a root differ.
 
 const DA = 1024;          // accounts
@@ -299,14 +304,246 @@ fn d_r() -> u64 {
 // Write value p (zero: delete) to entry s, in the model and the engine.
 @span(p, 32) fn d_write(s: u64, p: u64) -> u64 {
     let a = d_sa[s % DS];
+    // the account's leaf (its storage root) changes only with a value
+    let same = pf_cmp(d_svp(s), p);
     d_cp(d_svp(s), p);
     r3_slot(d_k(a), d_skp(s), p);
+    d_touch(1, a, d_skp(s));
+    if same != 1 {
+        d_touch(0, a, d_k(a));
+    }
     return 0;
 }
 
 @total fn d_put_acct(a: u64) -> u64 {
     r3_acct(d_k(a), d_an[a % DA], d_bal(a), d_code(a), d_cc(a));
+    d_touch(0, a, d_k(a));
     return 0;
+}
+
+// ---- r3's v2 bucket records against the model ----
+
+var d_bkd: u64;               // BKD
+var d_dead: [u64; 1024];      // 1: deleted since the start (r3 makes no more records for its storage)
+var dt_st: [u64; 65536];      // this block's touched buckets: trie (0 accounts, 1 storage)
+var dt_a: [u64; 65536];       //   the account (storage) 
+var dt_b: [u64; 65536];       //   the bucket
+@range(65536) var d_nt: u64;
+var d_nbk: u64;               // records checked
+var d_bkbadn: u64;            // records that differ from the model
+var d_bkmiss: u64;            // touched buckets without a record
+var d_brec: [u8; 296];
+var d_bks: [u64; 32768];      // a bucket's model leaves (entry index; the account for the account trie)
+var d_bkh: [u8; 32];
+
+// The bucket of key p at depth d_bkd.
+@span(p, 32) fn d_bkt(p: u64) -> u64 {
+    if d_bkd < 1 || d_bkd > 3 {
+        return 0;
+    }
+    return bswap(load64(p)) >> (64 - 4 * d_bkd);
+}
+
+@span(p, 32) fn d_touch(st: u64, a: u64, p: u64) -> u64 {
+    if d_bkd == 0 {
+        return 0;
+    }
+    let n = d_nt;
+    if n >= 65535 {
+        return 0;
+    }
+    dt_st[n] = st;
+    dt_a[n] = a;
+    dt_b[n] = d_bkt(p);
+    d_nt = n + 1;
+    return 0;
+}
+
+// The model's leaves of bucket b of trie (st, a): their count into d_bks.
+@total fn d_bk_leaves(st: u64, a: u64, b: u64) -> u64 {
+    let n = 0;
+    if st == 0 {
+        let x = 0;
+        while x < d_na && x < DA fuel 1024 {
+            if d_ae[x] == 1 && d_bkt(d_k(x)) == b && n < 32768 {
+                d_bks[n] = x;
+                n = n + 1;
+            }
+            x = x + 1;
+        }
+        return n;
+    }
+    let e = d_ah[a % DA];
+    let it = 0;
+    while e != 0 && it < DS fuel 262144 {
+        let s = e - 1;
+        if d_isz(d_svp(s)) == 0 && d_bkt(d_skp(s)) == b && n < 32768 {
+            d_bks[n] = s;
+            n = n + 1;
+        }
+        e = d_sn[s % DS];
+        it = it + 1;
+    }
+    return n;
+}
+
+// Leaf j's key and its value at d_tmp[0 ..] (its length).
+@span(return, 32) fn d_bk_key(st: u64, j: u64) -> u64 {
+    if st == 0 {
+        return d_k(d_bks[j % 32768]);
+    }
+    return d_skp(d_bks[j % 32768]);
+}
+
+@total fn d_bk_val(st: u64, j: u64) -> u64 {
+    let x = d_bks[j % 32768];
+    if st == 0 {
+        return d_acct_rlp(x, d_sr(x), d_an[x % DA], d_bal(x), d_code(x), d_cc(x));
+    }
+    return rlp_put_uint_be_s(bufaddr(d_tmp), 4096, 0, d_svp(x), 32);
+}
+
+// Record at d_brec against the model: 1 when it agrees.
+@total fn d_bk_ok() -> u64 {
+    let rec = bufaddr(d_brec);
+    let st = pf_r64(rec, 296, 0);
+    let dd = pf_r64(rec, 296, 8);
+    let b = pf_r64(rec, 296, 16);
+    if dd != d_bkd || st > 1 {
+        return 0;
+    }
+    let a = DA;
+    if st == 1 {
+        let x = 0;
+        while x < d_na && x < DA fuel 1024 {
+            if pf_cmp(d_k(x), mpt_sl(rec, 296, 24, 32)) == 1 {
+                a = x;
+            }
+            x = x + 1;
+        }
+        if a == DA {
+            return 0;
+        }
+    }
+    let n = d_bk_leaves(st, a, b);
+    let s = mpt_sl(rec, 296, 56, 80);
+    let kind = pf_r8(s, 80, 64);
+    if pf_r32(s, 80, 68) != n {
+        return 0;
+    }
+    if n == 0 {
+        if kind == 0 {
+            return 1;
+        }
+        return 0;
+    }
+    if n == 1 {
+        if kind != 1 || pf_cmp(mpt_sl(s, 80, 32, 32), d_bk_key(st, 0)) != 1 {
+            return 0;
+        }
+        let vl = d_bk_val(st, 0);
+        if vl > 152 || pf_r64(rec, 296, 136) != vl {
+            return 0;
+        }
+        let i = 0;
+        while i < vl && i < 152 fuel 152 {
+            if pf_r8(rec, 296, 144 + i) != d_tmp[i] {
+                return 0;
+            }
+            i = i + 1;
+        }
+        return 1;
+    }
+    if kind != 2 {
+        return 0;
+    }
+    let lcp = 64;
+    let j = 1;
+    while j < n && j < 32768 fuel 32768 {
+        let c = pf_lcpn(d_bk_key(st, 0), d_bk_key(st, j));
+        if c < lcp {
+            lcp = c;
+        }
+        j = j + 1;
+    }
+    if lcp >= 64 || pf_r8(s, 80, 65) != lcp || d_pcmp(mpt_sl(s, 80, 32, 32), d_bk_key(st, 0), lcp) != 1 {
+        return 0;
+    }
+    // the branch at lcp: mpt_mem's root of the suffixes from it
+    mm_reset();
+    j = 0;
+    while j < n && j < 32768 fuel 32768 {
+        let vl2 = d_bk_val(st, j);
+        if vl2 > 4096 {
+            return 0;
+        }
+        d_nibs(d_bk_key(st, j));
+        let kl = 64 - lcp;
+        mm_put(mpt_sl(bufaddr(d_nib), 64, lcp, kl), kl, mpt_sl(bufaddr(d_tmp), 4096, 0, vl2), vl2);
+        j = j + 1;
+    }
+    mm_root(bufaddr(d_bkh));
+    if pf_cmp(bufaddr(d_bkh), mpt_sl(s, 80, 0, 32)) != 1 {
+        return 0;
+    }
+    return 1;
+}
+
+// Every record of block bn checked, and every bucket the block touched
+// covered: the number of problems.
+@total fn d_check_bk(bn: u64) -> u64 {
+    if d_bkd == 0 {
+        d_nt = 0;
+        return 0;
+    }
+    let nr = r3_bk_n(bn);
+    if nr > 4096 {
+        // gone or overflowed (none here): a problem
+        d_nt = 0;
+        return 1;
+    }
+    let bad = 0;
+    let k = 0;
+    while k < nr && k < 4096 fuel 4096 {
+        r3_bk_get(bn, k, bufaddr(d_brec));
+        d_nbk = wadd(d_nbk, 1);
+        if d_bk_ok() == 0 {
+            bad = wadd(bad, 1);
+            d_bkbadn = wadd(d_bkbadn, 1);
+        }
+        k = k + 1;
+    }
+    // coverage
+    let t = 0;
+    while t < d_nt && t < 65536 fuel 65536 {
+        let st = dt_st[t];
+        let a = dt_a[t] % DA;
+        let skip = 0;
+        if st == 1 && d_dead[a] == 1 {
+            skip = 1;
+        }
+        if skip == 0 {
+            let found = 0;
+            let k2 = 0;
+            while k2 < nr && k2 < 4096 && found == 0 fuel 4096 {
+                r3_bk_get(bn, k2, bufaddr(d_brec));
+                let rec = bufaddr(d_brec);
+                if pf_r64(rec, 296, 0) == st && pf_r64(rec, 296, 16) == dt_b[t] {
+                    if st == 0 || pf_cmp(mpt_sl(rec, 296, 24, 32), d_k(a)) == 1 {
+                        found = 1;
+                    }
+                }
+                k2 = k2 + 1;
+            }
+            if found == 0 {
+                bad = wadd(bad, 1);
+                d_bkmiss = wadd(d_bkmiss, 1);
+            }
+        }
+        t = t + 1;
+    }
+    d_nt = 0;
+    return bad;
 }
 
 // Wipe account a's storage in the model (the list emptied).
@@ -772,6 +1009,17 @@ var r_t: u64;
     return R3_NODE;
 }
 
+// The v2 bucket depth of every trie (BKD), and a bucket's leaves at the
+// base.
+@span(owner, 32) fn r3p_depth(st: u64, owner: u64) -> u64 {
+    return d_bkd;
+}
+
+@span(owner, 32, key, 32) fn r3p_cnt(st: u64, owner: u64, key: u64, d: u64) -> u64 {
+    r_range(st, owner, key, d);
+    return wsub(r_hi, r_lo);
+}
+
 @span(owner, 32, key, 32, buf, 917504) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
     r_range(st, owner, key, d);
     let lo = r_lo;
@@ -930,6 +1178,8 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
     }
     // delete (sometimes re-create at once, with new storage)
     r3_delacct(d_k(a2));
+    d_dead[a2 % DA] = 1;
+    d_touch(0, a2, d_k(a2));
     d_wipe(a2);
     d_ae[a2 % DA] = 0;
     if k < 95 {
@@ -991,6 +1241,10 @@ fn main() -> u64 {
     d_leaves = d_num(7, 1);
     let lag = d_num(8, 0);
     d_mask = d_num(9, 0);
+    d_bkd = d_num(11, 0);
+    if d_bkd > 3 {
+        d_bkd = 3;
+    }
     if argc() > 10 {
         r3_config_ahead(d_num(10, 5));
     }
@@ -1056,6 +1310,9 @@ fn main() -> u64 {
             let sbad = 0;
             if lag == 0 {
                 sbad = d_check_sroots(wadd(bn, rd));
+                sbad = wadd(sbad, d_check_bk(wadd(bn, rd)));
+            } else {
+                d_nt = 0;
             }
             if sbad != 0 || pf_cmp(bufaddr(d_got), mpt_sl(bufaddr(d_exp), 2048, 32 * ((wadd(bn, rd)) % 64), 32)) != 1 {
                 bad = wadd(bad, 1);
@@ -1091,18 +1348,18 @@ fn main() -> u64 {
     return 0;
 }
 
-var d_words: [u8; 136] = "r3_dst seed=| R=| blocks=| ops=| ok=| bad=| first_bad=| accounts=| slots=| provider_calls=| w0_hashes=| sroots=|";
+var d_words: [u8; 176] = "r3_dst seed=| R=| blocks=| ops=| ok=| bad=| first_bad=| accounts=| slots=| provider_calls=| w0_hashes=| sroots=| bkrecs=| bkbad=| bkmiss=|";
 
 fn d_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 136 && w < k fuel 136 {
+    while i < 176 && w < k fuel 176 {
         if d_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 136 && d_words[i] != '|' fuel 136 {
+    while i < 176 && d_words[i] != '|' fuel 176 {
         put(d_words[i]);
         i = i + 1;
     }
@@ -1138,6 +1395,12 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
     put_num(hs);
     d_word(11);
     put_num(d_nsr);
+    d_word(12);
+    put_num(d_nbk);
+    d_word(13);
+    put_num(d_bkbadn);
+    d_word(14);
+    put_num(d_bkmiss);
     put(10);
     flush();
     return 0;

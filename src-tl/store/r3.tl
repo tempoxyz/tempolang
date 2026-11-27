@@ -102,6 +102,7 @@ const R3_W_KID = 11;      // its children
 const R3_B_REFS = 216;    // its children's references, 34 bytes each
 const R3_W_XM = 96;       // a root block's slots touched this block
 const R3_W_LD = 97;       // its slots loaded
+const R3_W_BD = 98;       // a root block's v2 bucket depth + 1 (0: not asked yet; r3p_depth)
 const R3_NONE = 255;
 
 var r3_pw: [u64; 2147483648];
@@ -140,7 +141,14 @@ const R3_SOFF = 402679808; // R3_OOFF + 4096
 const R3_SRE = 72;
 const R3_SRCAP = 65536;
 const R3_SRB = 4718656;    // 64 + R3_SRCAP * R3_SRE
-const R3_SHB = 553676800;  // R3_SOFF + 32 * R3_SRB
+// v2 bucket records: worker w, parity q at R3_BOFF + (2 w + q) * R3_BKB:
+//   count @0 | full @8 | block + 1 @16, records of R3_BKE bytes from @64
+//   (r3_bk_n / r3_bk_get; the format is v2's: store/v2_merge.tl v2g_buckets)
+const R3_BOFF = 553676800; // R3_SOFF + 32 * R3_SRB
+const R3_BKE = 296;
+const R3_BKCAP = 131072;
+const R3_BKB = 38797376;   // 64 + R3_BKCAP * R3_BKE
+const R3_SHB = 1795192832; // R3_BOFF + 32 * R3_BKB
 
 // ring record kinds
 const R3_R_SLOT = 1;
@@ -177,7 +185,7 @@ var r3_isw: u64;          // 1 in a worker (or the inline parent while it works)
 var r3_pid: [u64; 16];
 var r3_started: u64;
 var r3_err: u64;
-var r3_canary: u64;       // tests: 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 8 skips the close's walk of the hot leaves
+var r3_canary: u64;       // tests: 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
 var r3_spin: u64;         // idle polls before a futex sleep
 
@@ -694,6 +702,7 @@ var r3_ops: u64;          // writes since the last flush
 // done, or the stub that must be revealed first (stubs 0: halt instead).
 @total fn r3_walk_put(rb: u64, vl: u64, stubs: u64) -> u64 {
     r3_np = 0;
+    r3_wd = 0;
     let n0 = r3_knib(0);
     r3_push(rb, n0, 0);
     let loc = r3_cloc(rb, n0);
@@ -705,6 +714,7 @@ var r3_ops: u64;          // writes since the last flush
         if c == 0 {
             let nl = r3_new_leaf(vl);
             r3_wset(loc, nl);
+            r3_wd = 1;
             return r3_written(rb, nl);
         }
         let cn = r3_nd(c);
@@ -725,6 +735,7 @@ var r3_ops: u64;          // writes since the last flush
             }
             let nb = r3_new_branch(e);
             let l = r3_new_leaf(vl);
+            r3_wd = 1;
             r3_setchild(nb, r3_nib(c, e), c);
             r3_setchild(nb, r3_knib(e), l);
             r3_markc(nb, r3_nib(c, e));
@@ -749,6 +760,7 @@ var r3_ops: u64;          // writes since the last flush
             }
             let nb2 = r3_new_branch(e2);
             let l2 = r3_new_leaf(vl);
+            r3_wd = 1;
             r3_setchild(nb2, r3_nib(c, e2), c);
             r3_setchild(nb2, r3_knib(e2), l2);
             r3_markc(nb2, r3_nib(c, e2));
@@ -940,6 +952,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
 // or the stub to reveal first.
 @total fn r3_walk_del(rb: u64) -> u64 {
     r3_np = 0;
+    r3_wd = 0;
     let n0 = r3_knib(0);
     r3_push(rb, n0, 0);
     let loc = r3_cloc(rb, n0);
@@ -958,6 +971,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
             }
             r3_wset(loc, 0);
             r3_free(c);
+            r3_wd = 18446744073709551615;
             if r3_np <= 1 {
                 r3_mark(r3_np);
                 return 0;
@@ -2233,7 +2247,7 @@ var r3_cur: u64;          // epoch of the block being applied (its close count +
     } else {
         r3_put(rb, vl);
     }
-    return 0;
+    return r3_bk_note(rb);
 }
 
 // A DEL record: owner @16 (every worker gets it).
@@ -2252,6 +2266,9 @@ var r3_cur: u64;          // epoch of the block being applied (its close count +
     }
     r3_s(rb, R3_W_LD, r3_g(rb, R3_W_LD) | mine);
     r3_s(rb, R3_W_MASK, r3_g(rb, R3_W_MASK) | mine);
+    // v2 drops a wiped owner's trie: no more records for it (depth 0 until
+    // r3 restarts)
+    r3_s(rb, R3_W_BD, 1);
     if r3_wof(r3_ow[0] >> 60) == r3_w {
         r3_pend(rb);
         r3_s(rb, 7, (r3_g(rb, 7) | R3_A_WIPED) & not(R3_A_PUT));
@@ -2468,6 +2485,9 @@ var r3_xs: [u8; 2048];
     }
     r3_shw(xo, cnt);
     r3_ntl = 0;
+    // the storage tries' dirty buckets, as v2 records (after the hashing:
+    // every reference fresh)
+    r3_bk_export(q, 0);
     return 0;
 }
 
@@ -2546,6 +2566,343 @@ var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
     return R3_SR_NONE;
 }
 
+// ---- v2 bucket records: flat merges ----
+// v2's merges (store/v2_merge.tl) install a dirty bucket's summary from a
+// record instead of rebuilding it from its leaves. For every v2 trie with
+// a bucket depth D >= 1 (the provider's r3p_depth at the root block's first
+// write, kept until r3 restarts), each worker counts the leaves of every
+// bucket its writes touch: the provider's count at the base (r3p_cnt) plus
+// one per leaf a write made and minus one per leaf a delete removed, so a
+// count is exact at every close whatever the node's moves. At a close each
+// bucket the block touched is walked in the freshly hashed trie down to
+// depth D and written as a record (R3_BKE: v2's V2K_SE entry and V2_VE
+// value): EMPTY, LEAF (key, value) or NODE (lcp, the branch's hash, a key
+// under it), with its count. A record whose walk and count disagree is not
+// written (r3_bkbad counts them: a bug's mark); v2 rebuilds such a bucket.
+
+const R3_BMCAP = 1048576;
+var r3_bmrb: [u64; 1048576];   // root block + 1 (0: empty)
+var r3_bmb: [u64; 1048576];    // bucket index
+var r3_bmc: [u64; 1048576];    // leaf count
+var r3_bmep: [u64; 1048576];   // block epoch (r3_cur) last touched
+var r3_bdl: [u64; 1048576];    // this block's touched entries
+@range(1048576) var r3_nbd: u64;
+var r3_nbm: u64;
+var r3_bkfull: u64;            // 1: the map or a list overflowed (no records until a restart)
+var r3_bkbad: u64;             // records not written: walk and count disagree
+var r3_bkn: u64;               // records written
+var r3_wd: u64;                // the last walk's leaf delta: 1 made, 2^64 - 1 removed, 0 none
+var r3_bkrec: [u8; 296];
+
+// Root block rb's v2 bucket depth (0: no records), asked once.
+@total fn r3_bk_depth(rb: u64) -> u64 {
+    let v = r3_g(rb, R3_W_BD);
+    if v != 0 {
+        return v - 1;
+    }
+    r3_rb_okb(rb);
+    let d = r3p_depth(r3_st(rb), bufaddr(r3_okb));
+    if d > 6 {
+        d = 0;
+    }
+    r3_s(rb, R3_W_BD, d + 1);
+    return d;
+}
+
+@total fn r3_bm_h(rb: u64, b: u64) -> u64 {
+    let h = rotl(rb, 37) ^ rotl(b, 11) ^ b ^ (rb << 7);
+    h = h ^ (h >> 17) ^ (h >> 31);
+    return h & (R3_BMCAP - 1);
+}
+
+// The map entry of bucket b of root block rb at depth d (made with the
+// provider's base count): its index, or R3_BMCAP when the map is full.
+@total fn r3_bm_get(rb: u64, b: u64, d: u64) -> u64 {
+    let i = r3_bm_h(rb, b);
+    let l = 0;
+    while l < 64 && r3_bmrb[i] != 0 fuel 64 {
+        if r3_bmrb[i] == rb + 1 && r3_bmb[i] == b {
+            return i;
+        }
+        i = (i + 1) & (R3_BMCAP - 1);
+        l = l + 1;
+    }
+    if l == 64 || r3_nbm >= R3_BMCAP / 2 {
+        r3_bkfull = 1;
+        return R3_BMCAP;
+    }
+    if r3_bmrb[i] == 0 {
+        r3_bmrb[i] = rb + 1;
+        r3_bmb[i] = b;
+        r3_bmep[i] = 0;
+        r3_rb_okb(rb);
+        r3_prefix_kb(0, 1, 16);
+        r3_bmc[i] = r3p_cnt(r3_st(rb), bufaddr(r3_okb), bufaddr(r3_kb), d);
+        r3_nbm = wadd(r3_nbm, 1);
+    }
+    return i;
+}
+
+// After a write of key r3_kw to root block rb (r3_wd its leaf delta): its
+// bucket's count and this block's list.
+@total fn r3_bk_note(rb: u64) -> u64 {
+    if r3_bkfull == 1 || r3_canary == 12 {
+        return 0;
+    }
+    let d = r3_bk_depth(rb);
+    if d == 0 || d > 6 {
+        return 0;
+    }
+    let wd = r3_wd;
+    let b = r3_kw[0] >> (64 - 4 * d);
+    let e = r3_bm_get(rb, b, d);
+    if e >= R3_BMCAP {
+        return 0;
+    }
+    if r3_canary != 13 {
+        r3_bmc[e] = wadd(r3_bmc[e], wd);
+    }
+    if r3_bmep[e] != r3_cur {
+        let n = r3_nbd;
+        if n >= R3_BMCAP - 1 {
+            r3_bkfull = 1;
+            return 0;
+        }
+        r3_bmep[e] = r3_cur;
+        r3_bdl[n] = e;
+        r3_nbd = n + 1;
+    }
+    return 0;
+}
+
+// Bucket b (depth d) of root block rb as a record at r3_bkrec: 1, or 0 when
+// the walk and the count disagree.
+@total fn r3_bk_sum(rb: u64, b: u64, d: u64, cnt: u64) -> u64 {
+    if d < 1 || d > 6 {
+        return 0;
+    }
+    let rec = bufaddr(r3_bkrec);
+    pf_zero(rec, 296);
+    pf_w64(rec, 296, 0, r3_st(rb));
+    pf_w64(rec, 296, 8, d);
+    pf_w64(rec, 296, 16, b);
+    if rb != 1 {
+        r3_kstore(rb, mpt_sl(rec, 296, 24, 32));
+    }
+    r3_kw[0] = b << (64 - 4 * d);
+    r3_kw[1] = 0;
+    r3_kw[2] = 0;
+    r3_kw[3] = 0;
+    let s = mpt_sl(rec, 296, 56, 80);
+    let loc = r3_cloc(rb, r3_knib(0));
+    let it = 0;
+    while it < 140 fuel 140 {
+        it = it + 1;
+        let c = r3_wget(loc);
+        if c == 0 {
+            return r3_bk_kind(0, cnt);
+        }
+        let hd = r3_g(c, 0);
+        let k = hd & 255;
+        if k == R3_K_LEAF || k == R3_K_LONG {
+            if r3_lcpk(c) < d {
+                return r3_bk_kind(0, cnt);
+            }
+            let vl = (hd >> 48) & 65535;
+            if vl > 152 || vl == 0 {
+                return 0;
+            }
+            r3_kstore(c, mpt_sl(s, 80, 32, 32));
+            store8(s + 64, 1);
+            store8(s + 65, 64);
+            store8(s + 66, 1);
+            pf_w32(s, 80, 68, 1);
+            pf_w64(rec, 296, 136, vl);
+            rlp_copy_from(rec, 296, 144, r3_pool(), R3_PB, r3_bo(c, R3_B_VAL), vl);
+            return r3_bk_kind(1, cnt);
+        }
+        if k != R3_K_BRANCH && k != R3_K_STUB {
+            return 0;
+        }
+        let bx = (hd >> 24) & 255;
+        let m = bx;
+        if m > d {
+            m = d;
+        }
+        if r3_lcpk(c) < m {
+            return r3_bk_kind(0, cnt);
+        }
+        if bx >= d {
+            // the branch's own reference: its hash (a node under 32 bytes
+            // is hashed here, as v2 names every NODE by its hash)
+            let rl = (hd >> 32) & 255;
+            if rl == 33 {
+                rlp_copy_from(s, 80, 0, r3_pool(), R3_PB, r3_bo(c, 41), 32);
+            } else if rl > 0 && rl < 33 {
+                st_keccak256(mpt_sl(r3_pool(), R3_PB, r3_bo(c, 40), rl), rl, mpt_sl(s, 80, 0, 32));
+            } else {
+                return 0;
+            }
+            r3_kstore(c, mpt_sl(s, 80, 32, 32));
+            store8(s + 64, 2);
+            store8(s + 65, bx);
+            store8(s + 66, 1);
+            pf_w32(s, 80, 68, cnt & 0xFFFFFFFF);
+            if cnt < 2 || cnt > 4294967295 {
+                r3_bkbad = wadd(r3_bkbad, 1);
+                return 0;
+            }
+            return 1;
+        }
+        if k == R3_K_STUB {
+            // never along a written path; revealed, then walked again
+            r3_reveal(rb, c);
+            r3_kw[0] = b << (64 - 4 * d);
+            r3_kw[1] = 0;
+            r3_kw[2] = 0;
+            r3_kw[3] = 0;
+        } else {
+            loc = r3_cloc(c, r3_knib(bx));
+        }
+    }
+    return 0;
+}
+
+// An EMPTY (kind 0) or LEAF (1) record's count checked: 1, or 0 (counted).
+@total fn r3_bk_kind(kind: u64, cnt: u64) -> u64 {
+    if cnt != kind {
+        r3_bkbad = wadd(r3_bkbad, 1);
+        return 0;
+    }
+    return 1;
+}
+
+// Worker v's bucket-record area for parity q.
+@total fn r3_boff(v: u64, q: u64) -> u64 {
+    return R3_BOFF + (2 * (v & 15) + (q & 1)) * R3_BKB;
+}
+
+// This block's touched buckets of the storage tries (acct 0) or of the
+// account trie (acct 1) into this worker's area for parity q; the account
+// pass ends the block's list.
+@total fn r3_bk_export(q: u64, acct: u64) -> u64 {
+    let bo = r3_boff(r3_w, q);
+    if acct == 0 {
+        r3_shw(bo, 0);
+        r3_shw(bo + 8, r3_bkfull);
+    }
+    let n = r3_shr(bo);
+    let i = 0;
+    while i < r3_nbd && i < R3_BMCAP fuel 1048576 {
+        let e = r3_bdl[i] & (R3_BMCAP - 1);
+        let rb = r3_bmrb[e];
+        let want = 0;
+        if rb != 0 {
+            if rb == 2 && acct == 1 {
+                want = 1;
+            }
+            if rb != 2 && acct == 0 {
+                want = 1;
+            }
+        }
+        if want == 1 {
+            let r = wsub(rb, 1);
+            let d = r3_bk_depth(r);
+            if d >= 1 && d <= 6 && r3_bkfull == 0 {
+                if n >= R3_BKCAP {
+                    r3_shw(bo + 8, 1);
+                } else if r3_bk_sum(r, r3_bmb[e], d, r3_bmc[e]) == 1 && (r3_canary != 14 || n != 0) {
+                    rlp_copy_from(r3_sh(), R3_SHB, wadd(bo, 64 + R3_BKE * n), bufaddr(r3_bkrec), 296, 0, R3_BKE);
+                    n = n + 1;
+                    r3_bkn = wadd(r3_bkn, 1);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    r3_shw(bo, n);
+    if r3_bkfull != 0 {
+        r3_shw(bo + 8, 1);
+    }
+    if acct == 1 {
+        r3_nbd = 0;
+        r3_shw(bo + 16, wadd(r3_blk_q, 1));
+    }
+    return 0;
+}
+
+// Tests and benches with an inline engine: every root block's cached bucket
+// depth and every bucket count forgotten (asked again at the next write:
+// the provider must then count the state r3 holds, as of the last close).
+// A forked engine adopts new depths at its restart instead.
+@total fn r3_bk_reset() -> u64 {
+    let i = 0;
+    while i < R3_BMCAP fuel 1048576 {
+        r3_bmrb[i] = 0;
+        i = i + 1;
+    }
+    r3_nbm = 0;
+    r3_nbd = 0;
+    r3_bkfull = 0;
+    let j = 0;
+    while j < R3_DCAP fuel 2097152 {
+        let rb = r3_dir[j];
+        if rb != 0 {
+            r3_s(rb, R3_W_BD, 0);
+        }
+        j = j + 1;
+    }
+    r3_s(1, R3_W_BD, 0);
+    return 0;
+}
+
+// Every bucket-record area's header zeroed (a restart).
+@total fn r3_bk_clear() -> u64 {
+    let x = 0;
+    while x < 32 fuel 32 {
+        let bo = R3_BOFF + x * R3_BKB;
+        r3_shw(bo, 0);
+        r3_shw(bo + 8, 0);
+        r3_shw(bo + 16, 0);
+        x = x + 1;
+    }
+    return 0;
+}
+
+// The parent, after r3_root(bn) and before block bn + 2 closes: the number
+// of v2 bucket records of block bn, or R3_SR_NONE when they are gone or a
+// worker's overflowed (v2 then rebuilds the block's buckets itself).
+@total fn r3_bk_n(bn: u64) -> u64 {
+    let tot = 0;
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let bo = r3_boff(w, bn & 1);
+        if r3_shr(bo + 16) != wadd(bn, 1) || r3_shr(bo + 8) != 0 {
+            return R3_SR_NONE;
+        }
+        tot = wadd(tot, r3_shr(bo));
+        w = w + 1;
+    }
+    return tot;
+}
+
+// Record k of block bn (R3_BKE bytes) to out: 1, or 0 past the records.
+@span(out, 296) fn r3_bk_get(bn: u64, k: u64, out: u64) -> u64 {
+    let rem = k;
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let bo = r3_boff(w, bn & 1);
+        let n = r3_shr(bo);
+        if rem < n && rem < R3_BKCAP {
+            rlp_copy_from(out, 296, 0, r3_sh(), R3_SHB, wadd(bo, 64 + R3_BKE * rem), R3_BKE);
+            return 1;
+        }
+        rem = wsub(rem, n);
+        w = w + 1;
+    }
+    return 0;
+}
+
 // Phase 2: the accounts of this worker's nibbles.
 var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
 
@@ -2613,9 +2970,11 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
             let vl = r3_acct_enc(r3_g(rb2, 9));
             r3_sroot_out(so0, rb2, bufaddr(r3_dg), 1);
             r3_put(1, vl);
+            r3_bk_note(1);
         } else if (f & R3_A_WIPED) != 0 {
             r3_sroot_out(so0, rb2, bufaddr(r3_eroot), 0);
             r3_del(1);
+            r3_bk_note(1);
         } else if (f & R3_A_STOR) != 0 {
             let lf2 = r3_get(1);
             if lf2 == 0 {
@@ -2634,6 +2993,7 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
                 j = j + 1;
             }
             r3_put(1, vl2);
+            r3_bk_note(1);
         }
         r3_s(rb2, 7, f & 8);
         i = i + 1;
@@ -2652,6 +3012,8 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
         n = n + 1;
     }
     r3_shw(so0 + 16, wadd(r3_blk_q, 1));
+    // the account trie's dirty buckets (its slots were hashed just above)
+    r3_bk_export(q, 1);
     r3_s(1, R3_W_XM, 0);
     let ao = R3_AOFF + 2048 * (q & 1);
     n = 0;
@@ -3078,6 +3440,7 @@ var r3_wkk: [u64; 64];
         }
         pf_zero(mpt_sl(r3_sh(), R3_SHB, R3_AOFF, R3_SOFF - R3_AOFF), R3_SOFF - R3_AOFF);
         r3_sroot_clear();
+        r3_bk_clear();
     }
     r3_started = 1;
     let w = 0;

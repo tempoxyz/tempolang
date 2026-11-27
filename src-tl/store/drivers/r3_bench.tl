@@ -211,6 +211,15 @@ var b_lvk: [u8; 32];
     return i;
 }
 
+// No v2 tries behind the virtual tries: no bucket records.
+@span(owner, 32) fn r3p_depth(st: u64, owner: u64) -> u64 {
+    return 0;
+}
+
+@span(owner, 32, key, 32) fn r3p_cnt(st: u64, owner: u64, key: u64, d: u64) -> u64 {
+    return 0;
+}
+
 // ---- the run ----
 
 @trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte b_ts; nanoseconds") fn b_now() -> u64 {

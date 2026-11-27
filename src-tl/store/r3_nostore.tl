@@ -9,3 +9,12 @@
 @span(owner, 32, key, 32, buf, 917504) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
     return 0;
 }
+
+// No v2 tries: no bucket records.
+@span(owner, 32) fn r3p_depth(st: u64, owner: u64) -> u64 {
+    return 0;
+}
+
+@span(owner, 32, key, 32) fn r3p_cnt(st: u64, owner: u64, key: u64, d: u64) -> u64 {
+    return 0;
+}

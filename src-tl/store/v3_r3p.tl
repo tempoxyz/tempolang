@@ -192,6 +192,46 @@ fn v3p_hold() -> u64 {
     return n;
 }
 
+// v2's bucket depth of a trie (r3's bucket records, store/r3.tl r3_bk_*;
+// store/v2_merge.tl v2g_buckets): only under given roots, where v2's
+// summaries are the pages' state, r3's base exactly, in a forked worker's
+// view (an inline engine reads the node's live view, whose summaries can be
+// later than r3's base: no records there).
+@span(owner, 32) fn r3p_depth(st: u64, owner: u64) -> u64 {
+    if v2g_on == 0 || r3_inline == 1 {
+        return 0;
+    }
+    v3p_hold();
+    let t = 0;
+    if st == 1 {
+        t = v2_trie_find(owner);
+        if t == V2_NONE {
+            return 0;
+        }
+    }
+    let d = v2_tr_d(v2_trp(t));
+    if d > 6 {
+        return 0;
+    }
+    return d;
+}
+
+// The leaf count of the level-d bucket of key in that trie at the base.
+@span(owner, 32, key, 32) fn r3p_cnt(st: u64, owner: u64, key: u64, d: u64) -> u64 {
+    if r3p_depth(st, owner) != d || d == 0 {
+        return 0;
+    }
+    let t = 0;
+    if st == 1 {
+        t = v2_trie_find(owner);
+        if t == V2_NONE {
+            return 0;
+        }
+    }
+    let b = bswap(pf_r64(key, 32, 0)) >> (64 - 4 * d);
+    return v2_s_cnt(v2_sp(t, d, b));
+}
+
 @span(owner, 32, key, 32, out, R3_SB) fn v3p_sum1(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
     v3p_hold();
     v3p_ok = 0;

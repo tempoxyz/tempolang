@@ -25,6 +25,7 @@ var gb_ts: [u8; 16];
 var gb_path: [u8; 4096];
 var gb_srs: [u8; 73728];        // 1024 storage-root records of 72 bytes
 var gb_rng: u64;
+var gb_rt0: u64;
 
 @trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte gb_arg; its length") fn gb_argv(i: u64) -> u64 {
     return argv(i, gb_arg, 0, 60);
@@ -86,18 +87,18 @@ fn gb_num(i: u64, def: u64) -> u64 {
     return 0;
 }
 
-var gb_words: [u8; 160] = "v2_given_bench block=| leaves=| depth=| fin_ms_mean=| fin_ms_max=| merges=| total_s=|";
+var gb_words: [u8; 200] = "v2_given_bench block=| leaves=| depth=| fin_ms_mean=| fin_ms_max=| merges=| total_s=| merge_root_ms=| merge_root_share_pct=|";
 
 fn gb_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 160 && w < k fuel 160 {
+    while i < 200 && w < k fuel 200 {
         if gb_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 160 && gb_words[i] != '|' fuel 160 {
+    while i < 200 && gb_words[i] != '|' fuel 200 {
         put(gb_words[i]);
         i = i + 1;
     }
@@ -192,6 +193,7 @@ fn main() -> u64 {
             tmax = dt;
         }
         if b % g == 0 {
+            let tg0 = tg;
             gb_word(0);
             put_num(b);
             gb_word(1);
@@ -206,6 +208,16 @@ fn main() -> u64 {
             put_num(v2m_stat(1));
             gb_word(6);
             put_num(wsub(gb_now(), t0) / 1000000000);
+            // the merges' roots (store/v2_root.tl v2r_roots, in-line here)
+            // over the group
+            let rt = wsub(v2r_trt, gb_rt0);
+            gb_word(7);
+            gb_ms(rt / g);
+            gb_word(8);
+            if tg0 > 0 && rt < 184467440737095516 {
+                put_num(rt * 100 / tg0);
+            }
+            gb_rt0 = v2r_trt;
             put(10);
             flush();
             tg = 0;

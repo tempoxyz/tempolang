@@ -10,6 +10,10 @@
 #    (hash-ahead depth cutoffs 0, 2, 5),
 #    roots read at once or one block behind (pipelined closes);
 #  - one-block runs of ~100k writes;
+#  - v2 bucket records (BKD: the provider gives every trie that bucket
+#    depth): each block's records checked against the model and every
+#    bucket it touched covered; canaries 12-14 (none made, counts that never
+#    change, records dropped) must fail;
 #  - canaries 1..3 and 8 (a missed dirty bit, a stale extension reference,
 #    a dropped export, the close skipping its walk of the hot leaves) must
 #    fail;
@@ -43,9 +47,10 @@ while [ $s -le "$SEEDS" ]; do
         set -- 0 2 5
         shift $(( (s * 2 + r) % 3 ))
         ahk=$1
-        out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $lv $lag 0 $ahk 2>&1); rc=$?
+        bkd=$(( (s + r) % 4 ))
+        out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $lv $lag 0 $ahk $bkd 2>&1); rc=$?
         runs=$((runs + 1))
-        case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL rc=$rc seed=$s R=$r flush=$f leaves=$lv lag=$lag ahk=$ahk: $out"; fail=1 ;; esac
+        case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*) [ $rc -eq 0 ] || { echo "r3 FAIL rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL rc=$rc seed=$s R=$r flush=$f leaves=$lv lag=$lag ahk=$ahk bkd=$bkd: $out"; fail=1 ;; esac
     done
     s=$((s + 1))
 done
@@ -54,6 +59,14 @@ for a in "101 3 4 0" "102 3 0 0" "103 3 8 50000"; do
     out=$(timeout 300 "$T/dst" $1 $2 $3 $4 0 100000 1 1 2>&1); rc=$?
     runs=$((runs + 1))
     case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL big rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL big rc=$rc ($a): $out"; fail=1 ;; esac
+done
+# 12-14: v2 bucket records (BKD 2): none made, counts that never change,
+# each area's first record dropped
+for c in 12 13 14; do
+    for r in 0 4; do
+        timeout 120 "$T/dst" 1 12 $r 0 $c 800 1 0 0 2 2 >/dev/null 2>&1; rc=$?
+        if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c at R=$r was not caught"; fail=1; fi
+    done
 done
 for c in 1 2 3 8; do
     for r in 0 4; do
@@ -73,5 +86,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs, 8 canaries caught, genesis roots)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs, 14 canaries caught, genesis roots)" || echo "r3_dst: FAILED"
 exit $fail
