@@ -56,8 +56,11 @@ if [ "$MODE" = disk3 ]; then
   # node/state_disk3.tl is the whole backend (no state.tl, state_full.tl or
   # mpt_mem.tl): the driver's helpers from those files, its store root
   # through v2, and no from-scratch reference (st_fetch 1: the full-mode
-  # run is the reference); the pipeline phase defers nothing (pp_st_defer
-  # refuses every block, so the driver roots it)
+  # run is the reference); the pipeline phase through disk3's own store
+  # interface (node/state_disk3_pipe.tl: TL_PIPE=1 with TL_D3_R3=1 defers
+  # roots to r3's workers, else it refuses and the driver roots at once),
+  # its counters a "P deferred refused attached kept settled dropped
+  # waited" line
   cat > "$TMPD/d3_shim.tl" <<'EOF'
 @span(out, 32) fn eng_root(out: u64) -> u64 { return v2_root(out); }
 fn eng_kept_fast() -> u64 { if d3s_stat(0) == 1 { d3s_report(); } return v2u_stat(1); }
@@ -68,12 +71,14 @@ fn sf_stats_records() -> u64 { return 0; }
 fn state_root_full(out32: u64) -> u64 { return IF_UNAVAILABLE; }
 fn st_eq(a: u64, b: u64, n: u64) -> u64 { return mem_eq(a, b, n); }
 fn st_zero32(p: u64) -> u64 { store64(p, 0); store64(p + 8, 0); store64(p + 16, 0); store64(p + 24, 0); return 0; }
-fn pp_st_defer(block: u64) -> u64 { return 1; }
-fn pp_st_ready(block: u64) -> u64 { return 0; }
-fn pp_st_attach(block: u64, out32: u64) -> u64 { return 9; }
-fn pp_st_drop(block: u64) -> u64 { return 0; }
 fn d_pipe_kill() -> u64 { return 0; }
-fn d_pipe_stat() -> u64 { return 0; }
+fn d_pipe_stat() -> u64 {
+    put('P');
+    let i = 0;
+    while i < 7 fuel 7 { put(' '); put_num(d3p_stat(i)); i = i + 1; }
+    put(10);
+    return 0;
+}
 @legacy;
 EOF
   SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")

@@ -23,6 +23,11 @@
 //     (pp_st_defer, pp_st_attach, pp_st_drop: d_pipe_phase below).
 //   [nokill] (argument 10): 1 destroys nothing in the random phase either (a datadir
 //     without slot preimages cannot destroy a stored account with storage).
+//   [stray] (argument 11): k > 0 adds roots out of turn to the pipeline phase:
+//     at every k-th block a root of the next block open over the pending
+//     one (an "R y" line) and at the one after, a root at the pending
+//     block itself (ovl_open of it, "R w"), both before the pending
+//     block's attach, so the store settles it early (0: none, the default).
 // Same summary line and exit status as node_state_full.
 const IF_OK = 0;
 const IF_UNAVAILABLE = 1;
@@ -64,6 +69,8 @@ var d_gs: u64;            // 52 per genesis slot: address, slot
 @capacity(D_NGS, drop) var d_gsn: u64;
 var d_lasta: u64;         // the last genesis A line's address
 var d_nokill: u64;        // 1: d_block destroys nothing (the pipeline phase)
+var d_stray: u64;         // argument 11: roots out of turn every k-th pipeline block
+var d_sr: [u8; 32];
 var d_nonce: u64;         // 1: d_nonce_op in a quarter of the blocks
 var d_nk: u64;            // ring slots the dump holds (the pointer's start)
 var d_naddr: [u8; 32] = "NONCE";
@@ -236,6 +243,11 @@ fn d_pipe_phase(steps: u64) -> u64 {
             d_fail('b', pk);
         }
         d_block(num);
+        if d_stray > 0 && pend != SD_OV && pk % d_stray == 0 {
+            // a root out of turn over the pending block
+            state_root(bufaddr(d_sr));
+            d_rline(bufaddr(d_sr), 'y', num);
+        }
         if pend != SD_OV {
             if prooted == 0 && pp_st_attach(pnum, d_root + 32 * pend) != 0 {
                 d_fail('t', pk);
@@ -284,6 +296,15 @@ fn d_pipe_phase(steps: u64) -> u64 {
         }
         if ovl_home() != IF_OK {
             d_fail('h', pk);
+        }
+        if d_stray > 0 && pend != SD_OV && pk % d_stray == 1 {
+            // a root out of turn at the pending block, before its attach
+            if ovl_open(d_dig + 32 * pend) != IF_OK {
+                d_fail('w', pk);
+            }
+            state_root(bufaddr(d_sr));
+            d_rline(bufaddr(d_sr), 'w', num);
+            ovl_home();
         }
         qn = qn + 1;
         if pend != SD_OV && d_rand() % 7 == 0 {
@@ -585,6 +606,7 @@ fn main() -> u64 {
     d_nk = d_arg_num(8, 0);
     d_pipe = d_arg_num(9, 0);
     d_nokill = d_arg_num(10, 0);
+    d_stray = d_arg_num(11, 0);
     d_gs = arena_alloc(52 * D_NGS);
     d_lasta = arena_alloc(32);
     prestate_reset();

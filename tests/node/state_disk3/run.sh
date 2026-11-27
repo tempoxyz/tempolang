@@ -27,6 +27,21 @@
 # Nonce: a store whose expiring-nonce precompile holds a ring that came
 # round, the workload's check_and_mark, a 1 MiB budget: alike, and the
 # ring and seen answers (node/state_disk3_hot.tl) each the store's.
+# Pipelined (W3, node/state_disk3_pipe.tl, TL_PIPE=1 with TL_D3_R3=1): the
+# driver's pipeline phase as the pipelined validator runs it (each block's
+# root deferred to r3's workers with the block open, the next block
+# executed over it before the root is attached, the oldest finalized with
+# the pending block above it, pending blocks dropped and rebuilt, roots out
+# of turn over and at the pending block: the driver's stray argument) in
+# full mode (the fake that roots at pp_st_defer) and in disk3, inline and
+# at 1 and 4 workers: every G, E, R and C line alike, most blocks deferred,
+# attached and kept at their attach, some settled early, and at least 30
+# of the 48 finalized from their kept layers; with r3 restarts every
+# finalization, merges every block (each checks its given root), a 1 MiB
+# table budget, and with TL_D3_R3=0 (every deferral refused) alike too; a
+# pipelined run killed (SIGKILL) and reopened starts at a commit; canaries
+# (the keep at an attach staged with the open block shown; a root taken
+# off by a bit) caught. PIPE_ONLY=1: only these.
 # Usage: bash tests/node/state_disk3/run.sh [seeds (default 4)] [steps (default 400)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -68,6 +83,87 @@ cmp_runs() { # tag full.out disk.out
     bad "$1: full and disk3 differ: $(head -3 "$W/diff" | tr '\n' ' ')"
   fi
 }
+# the pipelined phase (W3): see the header. The driver's arguments 9
+# (pipe 1) and 11 (stray roots every 3rd pipeline block)
+r3s() { grep '^r3 ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+# the driver's "K <n>" line (the r3 report may come between K and n)
+kfin() { awk '/^K / { if ($2 ~ /^[0-9]+$/) { print $2; exit } kp = 1; next } kp == 1 && /^[0-9]+$/ { print $1; exit }' "$1"; }
+PA="1 0 0 1 0 3"
+pipe_runs() {
+  for s in $(seq 1 "$SEEDS"); do
+    # shellcheck disable=SC2086
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || bad "pipe seed $s: full run exit $?"
+    for R in 0 1 4; do
+      cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
+      rp=0
+      # shellcheck disable=SC2086
+      TL_PIPE=1 TL_D3_R3=1 TL_D3_R3_W=$R "$W/s3" "$STEPS" "$s" 0 16 "$W/p.v2" $PA < "$W/g.lines" > "$W/pd.out" 2>&1 || rp=$?
+      t="pipe R=$R seed $s"
+      if [ "$rp" = 0 ]; then cmp_runs "$t" "$W/pf.out" "$W/pd.out"; else bad "$t: exit $rp: $(grep -m1 'state_disk3' "$W/pd.out")"; fi
+      # P deferred refused attached kept settled dropped waited
+      read -r _ pdef _ patt pkept pset _ _ <<< "$(grep '^P ' "$W/pd.out" | head -1)"
+      k=$(kfin "$W/pd.out")
+      if [ -n "${pdef:-}" ] && [ "$pdef" -ge 25 ] && [ "$patt" -ge 20 ] && [ "$pkept" -ge 20 ] && [ "$pset" -ge 1 ] && [ -n "$k" ] && [ "$k" -ge 30 ]; then
+        ok "$t: $pdef deferred, $patt attached, $pkept kept at the attach, $pset settled early, $k of 48 finalized from kept layers"
+      else bad "$t: counters $(grep '^P ' "$W/pd.out") K $k"; fi
+    done
+  done
+  "$W/sf" "$STEPS" 2 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || :
+  for e in "TL_D3_R3_W=2 TL_D3_R3_EPOCH=1" "TL_D3_R3_W=1 TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_R3_W=2 TL_V3_RT_MIB=1" "TL_D3_R3=0"; do
+    cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
+    rp=0
+    # shellcheck disable=SC2086
+    env TL_PIPE=1 TL_D3_R3=1 $e "$W/s3" "$STEPS" 2 0 16 "$W/p.v2" $PA < "$W/g.lines" > "$W/pd.out" 2>&1 || rp=$?
+    read -r _ pdef _ _ _ _ _ _ <<< "$(grep '^P ' "$W/pd.out" | head -1)"
+    if [ "$rp" != 0 ]; then bad "pipe $e: exit $rp: $(grep -m1 'state_disk3' "$W/pd.out")"
+    elif [ "$e" = TL_D3_R3=0 ] && [ "${pdef:-x}" != 0 ]; then bad "pipe $e: $pdef deferred (v2's roots defer nothing)"
+    elif [ "$e" != TL_D3_R3=0 ] && [ "${pdef:-0}" -lt 25 ]; then bad "pipe $e: only ${pdef:-0} deferred"
+    else cmp_runs "pipe $e (${pdef:-0} deferred, $(r3s "$W/pd.out" restarts || :) restarts, $(grep -c '^state_disk3: evicted ' "$W/pd.out" || :) evictions)" "$W/pf.out" "$W/pd.out"; fi
+  done
+  # canaries: 1 the keep at an attach stages the slot with the open block
+  # over it shown (the open block's values of keys both wrote kept as the
+  # slot's: a merge's root check, exit 116, or the reopen's replay of the
+  # WAL with v2's roots, exit 94, fails; the next block's commit heals the
+  # state, so only those see it), 2 the 5th root taken off by a bit; each
+  # caught in some of seeds 1-3
+  for c in 1 2; do
+    caught=0
+    for s in 1 2 3; do
+      # shellcheck disable=SC2086
+      "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || :
+      cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
+      rp=0; ro=0
+      # shellcheck disable=SC2086
+      TL_PIPE=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3P_CANARY=$c "$W/s3" "$STEPS" "$s" 0 16 "$W/p.v2" $PA < "$W/g.lines" > "$W/pd.out" 2>&1 || rp=$?
+      "$W/s3" "$STEPS" 99 0 16 "$W/p.v2" 1 < "$W/g.lines" > "$W/po.out" 2>&1 || ro=$?
+      if [ "$rp/$ro" != 0/0 ] || ! diff <(grep '^[GERC] ' "$W/pf.out") <(grep '^[GERC] ' "$W/pd.out") > /dev/null; then caught=$((caught + 1)); fi
+    done
+    [ "$caught" -ge 1 ] && ok "pipe canary $c caught in $caught of 3 seeds" || bad "pipe canary $c not caught"
+  done
+  for ms in 200 600; do
+    cp --sparse=always "$W/a.v2" "$W/pk.v2"; rm -f "$W/pk.v2.wal"
+    # shellcheck disable=SC2086
+    TL_PIPE=1 TL_D3_R3=1 TL_D3_R3_W=2 "$W/s3" "$STEPS" 3 0 16 "$W/pk.v2" $PA < "$W/g.lines" > /dev/null 2>&1 & kp=$!
+    sleep "0.$(printf '%03d' "$ms")"; kill -9 "$kp" 2>/dev/null || :; wait "$kp" 2>/dev/null || :
+    # shellcheck disable=SC2086
+    "$W/sf" "$STEPS" 3 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || :
+    rk=0
+    # shellcheck disable=SC2086
+    TL_PIPE=1 TL_D3_R3=1 TL_D3_R3_W=2 "$W/s3" "$STEPS" 99 0 16 "$W/pk.v2" $PA < "$W/g.lines" > "$W/pk.out" 2>&1 || rk=$?
+    g=$(sed -n 's/^G //p' "$W/pk.out")
+    if [ "$rk" = 0 ] && [ -n "$g" ] && { [ "$g" = "$ROOT" ] || grep -q "^C [0-9]* $g\$" "$W/pf.out" || grep -q "^R [Zzyw] [0-9]* $g " "$W/pf.out"; }; then
+      ok "pipe: killed at $ms ms, reopened at a commit and passes pipelined"
+    else bad "pipe: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/pk.out" | tr '\n' ' ')"; fi
+  done
+}
+if [ -n "${PIPE_ONLY:-}" ]; then
+  pipe_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
+pipe_runs
+
 for s in $(seq 1 "$SEEDS"); do
   cp --sparse=always "$W/a.v2" "$W/b.v2"
   rf=0; rd=0
@@ -244,9 +340,6 @@ done
 # kills early and late with a reopen (the WAL replayed with v2's roots) that
 # passes a second workload; a given root off by a bit (TL_D3_R3_CANARY) must
 # be caught.
-r3s() { grep '^r3 ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
-# the driver's "K <n>" line (the r3 report may come between K and n)
-kfin() { awk '/^K / { if ($2 ~ /^[0-9]+$/) { print $2; exit } kp = 1; next } kp == 1 && /^[0-9]+$/ { print $1; exit }' "$1"; }
 RB=0
 for s in $(seq 1 "$SEEDS"); do
   "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
