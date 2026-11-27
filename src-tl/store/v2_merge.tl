@@ -1538,13 +1538,14 @@ var v2g_selfcheck: u64;
 fn v2g_bk_final(block: u64) -> u64 {
     let nf = v2l_fcount();
     if v2f_n != 0 && nf > 0 {
+        v2f_ps_build(block);
         let l = nf - 1;
         let d0 = v2_tr_d(v2_trp(0));
         if d0 >= 1 && d0 <= V2_DMAX {
             let na = v2l_na(l);
             let a = 0;
             while a < na && a < V2_SACAP fuel V2_SACAP {
-                v2f_kill(v2_k8(mpt_sl(v2l_ae(l, a), V2L_AE, 0, 8)) >> (64 - 4 * d0));
+                v2f_kill_np(v2_k8(mpt_sl(v2l_ae(l, a), V2L_AE, 0, 8)) >> (64 - 4 * d0));
                 a = a + 1;
             }
         }
@@ -1553,6 +1554,7 @@ fn v2g_bk_final(block: u64) -> u64 {
         let t = V2_NONE;
         let sh = 64;
         let own = bufaddr(v2m_own);
+        let lk = 0;
         v2_zero32(own);
         while s < ns && s < V2_SSCAP fuel V2_SSCAP {
             let r = v2l_se(l, s);
@@ -1568,7 +1570,13 @@ fn v2g_bk_final(block: u64) -> u64 {
                 }
             }
             if sh < 64 && t < V2_TCAP {
-                v2f_kill((t << 24) | (v2_k8(mpt_sl(r, V2_SSE, 32, 8)) >> sh));
+                // the slots are in (owner, hashed key) order: a bucket's
+                // run of them is killed once
+                let key = (t << 24) | (v2_k8(mpt_sl(r, V2_SSE, 32, 8)) >> sh);
+                if s == 0 || key != lk {
+                    v2f_kill_np(key);
+                    lk = key;
+                }
             }
             s = s + 1;
         }

@@ -3521,6 +3521,71 @@ fn v2f_kill(key: u64) -> u64 {
     return 0;
 }
 
+// The pending records' keys as a set (v2g_bk_final): a bucket the
+// finalized layer touched whose record is pending takes that record at the
+// flush, which replaces the map's entry of its key as a kill would drop it,
+// so only the keys with no pending record are killed (each kill a probe of
+// the 16 MiB index and a read of its 335 MB entry: two misses). Open
+// addressing over V2F_PSN slots, a slot of another generation empty.
+const V2F_PSN = 524288;           // 2 * V2F_PCAP
+var v2f_psk: [u64; 524288];       // key
+var v2f_psg: [u64; 524288];       // generation
+var v2f_psgen: u64;
+var v2f_psn: u64;                 // keys in the set (0: empty)
+var v2f_skip: u64;                // kills the set saved
+
+// The set holds the pending keys of block (none when the pending records
+// are another block's).
+fn v2f_ps_build(block: u64) -> u64 {
+    v2f_psgen = wadd(v2f_psgen, 1);
+    v2f_psn = 0;
+    if v2f_np == 0 || v2f_pblk != block {
+        return 0;
+    }
+    let i = 0;
+    while i < v2f_np && i < V2F_PCAP fuel V2F_PCAP {
+        let key = pf_r64(v2f_pp(i), V2F_E, 0);
+        let h = v2f_slot(key) & (V2F_PSN - 1);
+        let it = 0;
+        while it < V2F_PSN && v2f_psg[h] == v2f_psgen && v2f_psk[h] != key fuel V2F_PSN {
+            h = (h + 1) & (V2F_PSN - 1);
+            it = it + 1;
+        }
+        v2f_psk[h] = key;
+        v2f_psg[h] = v2f_psgen;
+        v2f_psn = wadd(v2f_psn, 1);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 1 when key is in the set.
+fn v2f_ps_has(key: u64) -> u64 {
+    if v2f_psn == 0 {
+        return 0;
+    }
+    let h = v2f_slot(key) & (V2F_PSN - 1);
+    let it = 0;
+    while it < V2F_PSN && v2f_psg[h] == v2f_psgen fuel V2F_PSN {
+        if v2f_psk[h] == key {
+            return 1;
+        }
+        h = (h + 1) & (V2F_PSN - 1);
+        it = it + 1;
+    }
+    return 0;
+}
+
+// v2f_kill of key unless its pending record replaces the entry at the
+// flush.
+fn v2f_kill_np(key: u64) -> u64 {
+    if v2f_ps_has(key) == 1 {
+        v2f_skip = wadd(v2f_skip, 1);
+        return 0;
+    }
+    return v2f_kill(key);
+}
+
 // Pending entry x (key, block, record) into the map, replacing its key's.
 @span(x, V2F_E) fn v2f_put(x: u64) -> u64 {
     let key = pf_r64(x, V2F_E, 0);
@@ -3543,11 +3608,28 @@ fn v2f_kill(key: u64) -> u64 {
     return 0;
 }
 
-// The pending records of block into the map (its finalization).
+// The pending records of block into the map (its finalization). Each put
+// probes the index and reads its entry, two cache misses at random: the
+// index slot of the record 16 ahead and the entry of the one 8 ahead are
+// prefetched (the pending records themselves are read in order).
 fn v2f_flush(block: u64) -> u64 {
     if v2f_np != 0 && v2f_pblk == block {
         let i = 0;
         while i < v2f_np && i < V2F_PCAP fuel V2F_PCAP {
+            if v2f_ix != 0 && v2f_m != 0 {
+                let a = i + 16;
+                if a < v2f_np && a < V2F_PCAP {
+                    prefetch(wadd(v2f_ix, v2f_slot(pf_r64(v2f_pp(a), V2F_E, 0)) << 3));
+                }
+                let b = i + 8;
+                if b < v2f_np && b < V2F_PCAP {
+                    let w = v2f_ixg(v2f_slot(pf_r64(v2f_pp(b), V2F_E, 0)));
+                    let e1 = w & 0xFFFFFFFF;
+                    if (w >> 32) == v2f_gen && e1 != 0 && e1 <= V2F_CAP {
+                        prefetch(wadd(v2f_m, (e1 - 1) * V2F_E));
+                    }
+                }
+            }
             v2f_put(v2f_pp(i));
             i = i + 1;
         }
