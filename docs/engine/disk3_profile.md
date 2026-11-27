@@ -258,3 +258,37 @@ their keccaks computed in the builder process, between blocks).
   first 20 blocks' root falls from 138-149 ms to 40-45 ms a block. The open
   waits 2.36 s for the warm-up.
 
+
+## Attach and finalize with the stager on (2026-11-27, night)
+
+W5's stage profile in docs/engine/exec_iface.md (attach 12.3%, finalize 15.7%) was measured with
+TL_D3_STX=0 (buildbench on the Hand; binaries and tests keep 0). Bundles run the stager by default
+since 04433a8f, and with it v2's staging, keep, finalization and merges run in its process.
+
+Measured on m4-metal-large FRA, EPYC 9254 at 4.15 GHz, bloat10gf, CPUS=0-7, 4 txgen pipes, 50k offered,
+main 147db04c. Shares are perf -g on the serial thread, 40 s of cold:
+
+| Config | Cold tx/s | Warm tx/s | Attach | Finalize (its v2 part) |
+|---|---|---|---|---|
+| pipelined, STX=0 | 19,129 / 20,402 | 17,656 / 17,559 | 18.0% (v2 staging, v2_keep_given) | 16.1% |
+| pipelined, STX=1 | 20,874 / 21,561 / 20,430 | **13,907 / 12,053 / 11,687** | 4.6% (d3x_build) | 15.8% (view advance 5.8%, plus 4.7% lazily in d3_slot) |
+| non-pipelined, STX=0 | 22,081 | 21,831 | | |
+| non-pipelined, STX=1 (shipped) | 23,049 / 24,366 / 23,095 | 24,429 / 24,621 / 24,019 | 5.6% (d3x_build) | 12.8% (view advance 0.6%) |
+
+The first row of each config ran with perf attached.
+
+- **Shipped config:** finalize's 12.8% is mostly not v2.
+  - The nonce feeder's inserts (d3hf_step) are 3.9%, and the record table's commit (d3_commit1) 1.7%.
+  - v3t_ahead is 0.8%.
+  - Node and mempool bookkeeping (vt_committed, decode, mp_seen, mp_txh) is ~4%.
+  - The reader view's advance after the stager's adoptions is 0.6% at finalize and 2.1% in all.
+- **Attach is d3x_build,** the stager's entry. 2.0% of the thread is shmem first-touch faults on its
+  2 GiB ring. A 512 MiB ring populated at open was not decisive on the box (N=3: cold 23,115 -> 23,679
+  median, warm 24,127 -> 23,461; wip/w2-stx-ring).
+- **Pipelined + stager collapses in the warm phase** (W3 is looking). There the view advance is
+  10.5% of the thread: each adoption reloads the index (v2_rd_load) and rebuilds the union over the
+  layers finalized during the merge.
+  - A carry-over of the union cannot help: the validator holds none of the new view's layers by then
+    (wip/w2-union-carry, which the owner's v2l_drop could use).
+  - The fix would be the stager publishing its own union with each view.
+
