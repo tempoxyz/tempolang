@@ -580,6 +580,27 @@ node/pc_lg_nonce.tl) notes nothing and reads the store as before. The state driv
 hashes the same way; tests/node/state_disk3/run.sh needs new-hash answers in the nonce runs (every one
 checked against the store) and catches the canary TL_D3H_CHECK=2 (every unnamed slot taken as noted).
 
+**In the split mempool process** (node/state_disk3_rds.tl, 2026-11-27): admission (node/adm_fast.tl
+`af_admit`, and the handler's mark on pl_exec's slow path) reads seen[R] of every expiring-nonce
+transaction there too, a forked reader with no record-table entry for it, so each went through the v2
+reader slot (`22% of that process's CPU on the bench box). It now answers a noted seen slot (the caller
+notes it, `hd_seen_note`, never inferred from the slot) from the owner's tables in the shared mapping:
+the owner publishes in d3h's header page a generation (odd around every seen-table, value and
+free-list change, from each sync's start until after the eviction that follows it, and while not held:
+builds, offs, the ring come round; never repeated, republished after `d3h_zero`), held, S (the table's epoch when the tables last became still) and P (the ring
+pointer they hold). After a record-table miss at its pinned epoch E, the reader takes the tables'
+answer (named: the value; else zero) only when the generation it read before the probe is even,
+unchanged after it and held, and S <= E; S > E re-pins the view (newer, as for a stamp above E). The
+argument (the file's top): the tables are C as of S; a write of x in (S, E] would still be resident
+(evictions run inside a sync's odd window), so the miss means none, and the value at E is C's.
+TL_D3R_SEEN=0 off, 2 (or TL_D3H_CHECK=1) checks every answer against the store at the same view (75),
+3 (or TL_D3H_CHECK=2) and 4 the canaries (generation and held ignored; the epoch bound ignored). The log line "state_disk3: rd seen
+answered/named, fell back gen/epoch/unheld, checked/unchecked" prints at the first answer and every
+65,536th. tests/node/state_disk3/run.sh: a forked reader (src-tl/tests/d3rs_front.tl) reads while the
+owner commits, syncs and evicts at 1 MiB, every answer equal to the store's, an oracle for views
+older than the tables (a hash marked after the view, its seen slot evicted, reads 0), both canaries
+caught.
+
 ## 10. The pipelined store (W3, TL_PIPE=1 with TL_D3_R3=1)
 
 node/state_disk3_pipe.tl (`d3p_`) is node/pipe.tl's store interface on disk3, in every disk3 build (off

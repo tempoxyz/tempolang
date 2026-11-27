@@ -28,6 +28,10 @@
 # round, the workload's check_and_mark, a 1 MiB budget: alike, and the
 # ring and seen answers (node/state_disk3_hot.tl) each the store's; with
 # the feeder on, the entries it makes resident too, and its canary caught.
+# Split seen answers: a forked reader as the split mempool process reads
+# noted seen slots while the owner commits, syncs and evicts: alike, every
+# answer from the seen set the store's, an oracle for views older than the
+# tables, both canaries (generation, epoch bound) caught.
 # Pipelined (W3, node/state_disk3_pipe.tl, TL_PIPE=1 with TL_D3_R3=1): the
 # driver's pipeline phase as the pipelined validator runs it (each block's
 # root deferred to r3's workers with the block open, the next block
@@ -494,6 +498,56 @@ for s in 2 4; do
   if [ "$rf/$rh" = 0/0 ]; then cmp_runs "nonce seed $s with destroys ($(grep -c ' off 12' "$W/h.out" || :) off-12 lines)" "$W/f.out" "$W/h.out"
   else bad "nonce seed $s with destroys: exit full=$rf disk3=$rh: $(grep '^state_disk3: nonce' "$W/h.out" | tail -n 1)"; fi
 done
+# the split mempool process's seen answers (node/state_disk3_rds.tl): a
+# forked reader (TL_SPLITVAL=1 with TL_D3RS_T=1: src-tl/tests/d3rs_front.tl,
+# st_fork_rd 3 as the mempool process) reads ring slots, the seen slots of
+# the hashes they hold and fresh hashes' seen slots, each noted, at views
+# it opens while this process runs the nonce workload (commits, a sync
+# before every eviction, evictions under the 1 MiB budget, the builder's
+# tables adopted meanwhile in seed 1 and before the first block in seed 5):
+# alike, and with TL_D3H_CHECK=1 (seed 1; TL_D3R_SEEN=2 as well in seed 5)
+# every answer the seen set gave compared with the store at the same view
+# (exit 75 on a difference, which this test reads from the output: the
+# reader is a child), answers given; every
+# 8th view held until a hash marked after it has left the record table,
+# whose seen slot must then read 0 at that view (the oracle). Canaries: the
+# generation and held words ignored (TL_D3H_CHECK=2, the owner's canary
+# knob, or TL_D3R_SEEN=3: answers from the builder's half-built tables,
+# before the owner holds them and its own canary can fire) caught by the
+# reader's store check; the epoch bound
+# ignored (TL_D3R_SEEN=4: a value synced after the view) caught by the
+# oracle, in seed 1 or 3.
+rds_wait() { local t=0; while pgrep -f "$W/i.v2" > /dev/null && [ $t -lt 100 ]; do sleep 0.1; t=$((t + 1)); done; }
+rds_run() { # seed TL_D3R_SEEN extra-env
+  cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+  rh=0
+  # shellcheck disable=SC2086
+  env TL_SPLITVAL=1 TL_D3RS_T=1 TL_D3R_SEEN=$2 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 $3 "$W/s3" "$NS" "$1" 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+  rds_wait
+}
+for s in 1 5; do
+  rf=0
+  "$W/sf" "$NS" "$s" 0 16 "$W/h.kv" 1 1 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+  m=1; ex=""; [ "$s" = 5 ] && { m=2; ex=TL_D3H_WAIT=1; }
+  rds_run "$s" "$m" "$ex"
+  l=$(grep '^state_disk3: rd seen answered ' "$W/h.out" | tail -n 1)
+  # "... answered A named N fell back gen/epoch/unheld G E U checked/unchecked C K"
+  v=$(echo "$l" | sed -n 's/.* answered \([0-9]*\) named \([0-9]*\) fell back gen\/epoch\/unheld \([0-9]*\) \([0-9]*\) \([0-9]*\) checked\/unchecked \([0-9]*\) \([0-9]*\)/\1 \2 \3 \4 \5 \6 \7/p')
+  set -- ${v:-x x x x x x x}
+  o=$(grep '^state_disk3: rd seen oracle checked' "$W/h.out" | tail -n 1)
+  if [ "$rf/$rh" != 0/0 ] || [ "$1" = x ] || grep -q 'differs' "$W/h.out" || [ "$6" -lt 1 ] || [ -z "$o" ]; then
+    bad "split seen answers seed $s: exit full=$rf disk3=$rh: [$l] [$o] $(grep -m1 differs "$W/h.out" || :)"
+  else cmp_runs "split seen answers seed $s ($1 answered, $2 named, $6 equal to the store, $7 not compared; fell back: $3 generation, $4 re-pinned, $5 not held; ${o#state_disk3: rd seen })" "$W/f.out" "$W/h.out"; fi
+done
+rds_run 1 1 TL_D3H_CHECK=2
+if grep -q '^state_disk3: rd seen answer differs' "$W/h.out"; then ok "split seen canary (TL_D3H_CHECK=2: generation and held ignored) caught: $(grep -m1 '^state_disk3: rd seen answer differs' "$W/h.out")"
+else bad "split seen canary (TL_D3H_CHECK=2: generation and held ignored) not caught: exit $rh $(grep -m1 'nonce answer differs' "$W/h.out" || :)"; fi
+caught=""
+for s in 1 3; do
+  rds_run "$s" 4 ""
+  if grep -q '^state_disk3: rd seen oracle differs' "$W/h.out"; then caught="$caught $s: $(grep -m1 '^state_disk3: rd seen oracle differs' "$W/h.out")"; fi
+done
+[ -n "$caught" ] && ok "split seen canary (epoch bound ignored) caught in seed$caught" || bad "split seen canary (epoch bound ignored) not caught"
 # the stager (TL_D3_STX=1 with r3's forked workers, node/state_disk3_stx.tl):
 # a forked process owns the store and stages and finalizes every committed
 # block the validator hands it; the validator reads the store at a view that
