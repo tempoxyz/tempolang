@@ -388,13 +388,18 @@ fn st_hidx(key: u64, kl: u64) -> u64 {
         h = h ^ (h >> 29);
         i = i + 8;
     }
-    return h;
+    h = wmul(h, 0x9E3779B97F4A7C15);
+    return h ^ (h >> 32);
 }
 
 // Index of key's record in tab, or of the empty cell where it belongs
 // (tables stay at most half full, so an empty cell always exists). The
 // 32- and 40-byte keys (accounts, codes; slots) hash and compare as
-// unrolled words held in registers: st_hidx's hash, st_eq's test.
+// unrolled words held in registers: st_hidx's hash, st_eq's test. The
+// hash ends in a multiply and a fold of its high half: a word's last
+// mix spreads a change only upward, so without it slots 0, 1, 2, ... of
+// one account (big-endian, the same low bits) shared a home cell and its
+// cluster, which every probe of them walked.
 @span(tab, cap * 8) fn st_probe(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
     let m = cap - 1;
     if kl != 32 && kl != 40 {
@@ -405,20 +410,16 @@ fn st_hidx(key: u64, kl: u64) -> u64 {
     let k2 = load64(key + 16);
     let k3 = load64(key + 24);
     let h = wmul(0x6A09E667F3BCC908 ^ k0, 0x9E3779B97F4A7C15);
-    h = h ^ (h >> 29);
-    h = wmul(h ^ k1, 0x9E3779B97F4A7C15);
-    h = h ^ (h >> 29);
-    h = wmul(h ^ k2, 0x9E3779B97F4A7C15);
-    h = h ^ (h >> 29);
-    h = wmul(h ^ k3, 0x9E3779B97F4A7C15);
-    h = h ^ (h >> 29);
+    h = wmul(h ^ (h >> 29) ^ k1, 0x9E3779B97F4A7C15);
+    h = wmul(h ^ (h >> 29) ^ k2, 0x9E3779B97F4A7C15);
+    h = wmul(h ^ (h >> 29) ^ k3, 0x9E3779B97F4A7C15);
     let k4 = 0;
     if kl == 40 {
         k4 = load64(key + 32);
-        h = wmul(h ^ k4, 0x9E3779B97F4A7C15);
-        h = h ^ (h >> 29);
+        h = wmul(h ^ (h >> 29) ^ k4, 0x9E3779B97F4A7C15);
     }
-    h = h & m;
+    h = wmul(h ^ (h >> 29), 0x9E3779B97F4A7C15);
+    h = (h ^ (h >> 32)) & m;
     let n = 0;
     while n < cap fuel 1099511627776 {
         if h >= cap {
