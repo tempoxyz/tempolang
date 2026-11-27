@@ -80,9 +80,12 @@ const R3_VMAX = 176;      // a leaf's value bytes (RLP of the slot value, or the
 //      @1 | value @byte 40
 //   branch / stub (6 units): sample key @1 | bref 40 bytes @w5 (its own
 //      node's reference) | dirty-children mask @w10 | 16 children @w11 |
-//      the children's references @byte 216: child i at 216 + 34 i, a length
-//      byte then up to 33 bytes (0: not made yet), so a branch encodes from
-//      its own lines and never loads a clean child
+//      the children's references as the node's own RLP payload: a list
+//      header f9 02 11 @byte 216, child i's reference @219 + 33 i (33 bytes
+//      of room), the empty value 0x80 @747, and child i's reference length
+//      @748 + i (0: not made yet), so a branch encodes from its own lines,
+//      never loads a clean child, and a branch whose 16 children all have
+//      33-byte references is hashed where it lies (bytes 216..747)
 //   root block (7 units: an owner, or the account trie): owner key @1 | w5
 //      touched epoch | w6 account epoch | w7 account flags | w8 cache | w9
 //      put | the slots as a branch's children (mask @w10, ids @w11,
@@ -99,7 +102,9 @@ const R3_SHORT = 88;
 const R3_B_VAL = 40;      // a leaf's value
 const R3_W_MASK = 10;     // a branch's (or root block's) dirty children
 const R3_W_KID = 11;      // its children
-const R3_B_REFS = 216;    // its children's references, 34 bytes each
+const R3_B_REFS = 219;    // its children's references, 33 bytes each
+const R3_B_LENS = 748;    // their lengths, a byte each
+const R3_DENSE = 2387225703656530209;   // 0x2121212121212121: eight lengths of 33
 const R3_W_XM = 96;       // a root block's slots touched this block
 const R3_W_LD = 97;       // its slots loaded
 const R3_NONE = 255;
@@ -177,7 +182,7 @@ var r3_isw: u64;          // 1 in a worker (or the inline parent while it works)
 var r3_pid: [u64; 16];
 var r3_started: u64;
 var r3_err: u64;
-var r3_canary: u64;       // tests: 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 8 skips the close's walk of the hot leaves
+var r3_canary: u64;       // tests: 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 10 encodes dense branches by copy (as sparse), 11 takes a branch as dense by its lengths alone, 8 skips the close's walk of the hot leaves
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
 var r3_spin: u64;         // idle polls before a futex sleep
 
@@ -1360,28 +1365,36 @@ var r3_nhash: u64;
     if i >= 16 {
         return r3_halt(R3_HALT);
     }
-    return r3_bo(p, R3_B_REFS + 34 * i);
+    return r3_bo(p, R3_B_REFS + 33 * i);
+}
+
+// The pool byte of child i's reference length in p.
+@total fn r3_clb(p: u64, i: u64) -> u64 {
+    if i >= 16 {
+        return r3_halt(R3_HALT);
+    }
+    return r3_bo(p, R3_B_LENS + i);
 }
 
 // The length of child i's reference held in p (0: none yet).
 @total fn r3_crl(p: u64, i: u64) -> u64 {
-    return pf_r8(r3_pool(), R3_PB, r3_crb(p, i));
+    return pf_r8(r3_pool(), R3_PB, r3_clb(p, i));
 }
 
 // Copy child i's reference held in p to buf[off ..]: its length (up to 7
 // scratch bytes past it, as r3_putref).
 @span(buf, cap) fn r3_putcref(buf: u64, cap: u64, off: u64, p: u64, i: u64) -> u64 {
-    let src = mpt_sl(r3_pool(), R3_PB, r3_crb(p, i), 40);
+    let src = mpt_sl(r3_pool(), R3_PB, r3_crb(p, i), 33);
     let dst = mpt_sl(buf, cap, off, 40);
-    let l = load8(src);
+    let l = r3_crl(p, i);
     if l == 0 || l > 33 {
         return r3_halt(R3_HALT + 35);
     }
-    store64(dst, load64(src + 1));
-    store64(dst + 8, load64(src + 9));
-    store64(dst + 16, load64(src + 17));
-    store64(dst + 24, load64(src + 25));
-    store8(dst + 32, load8(src + 33));
+    store64(dst, load64(src));
+    store64(dst + 8, load64(src + 8));
+    store64(dst + 16, load64(src + 16));
+    store64(dst + 24, load64(src + 24));
+    store8(dst + 32, load8(src + 32));
     return l;
 }
 
@@ -1390,22 +1403,21 @@ var r3_nhash: u64;
     if l > 33 {
         return r3_halt(R3_HALT + 35);
     }
-    let at = r3_crb(p, i);
-    pf_w8(r3_pool(), R3_PB, at, l);
-    rlp_copy_from(r3_pool(), R3_PB, at + 1, src, sn, so, l);
+    pf_w8(r3_pool(), R3_PB, r3_clb(p, i), l);
+    rlp_copy_from(r3_pool(), R3_PB, r3_crb(p, i), src, sn, so, l);
     return 0;
 }
 
 // Child i's reference in p: 0xa0 then the 32-byte digest at src[so ..].
 @span(src, sn) fn r3_setcref_h(p: u64, i: u64, src: u64, sn: u64, so: u64) -> u64 {
-    let dst = mpt_sl(r3_pool(), R3_PB, r3_crb(p, i), 40);
+    let dst = mpt_sl(r3_pool(), R3_PB, r3_crb(p, i), 33);
     let s = mpt_sl(src, sn, so, 32);
-    store8(dst, 33);
-    store8(dst + 1, 0xa0);
-    store64(dst + 2, load64(s));
-    store64(dst + 10, load64(s + 8));
-    store64(dst + 18, load64(s + 16));
-    store64(dst + 26, load64(s + 24));
+    pf_w8(r3_pool(), R3_PB, r3_clb(p, i), 33);
+    store8(dst, 0xa0);
+    store64(dst + 1, load64(s));
+    store64(dst + 9, load64(s + 8));
+    store64(dst + 17, load64(s + 16));
+    store64(dst + 25, load64(s + 24));
     return 0;
 }
 
@@ -1497,16 +1509,16 @@ var r3_ml1: u64;
             store8(w + o, 0x80);
             o = o + 1;
         } else {
-            let src = xn + 216 + 34 * i;
-            let l = load8(src);
+            let src = xn + R3_B_REFS + 33 * i;
+            let l = load8(xn + R3_B_LENS + i);
             if l == 0 || l > 33 {
                 return r3_halt(R3_HALT + 35);
             }
-            store64(w + o, load64(src + 1));
-            store64(w + o + 8, load64(src + 9));
-            store64(w + o + 16, load64(src + 17));
-            store64(w + o + 24, load64(src + 25));
-            store8(w + o + 32, load8(src + 33));
+            store64(w + o, load64(src));
+            store64(w + o + 8, load64(src + 8));
+            store64(w + o + 16, load64(src + 16));
+            store64(w + o + 24, load64(src + 24));
+            store8(w + o + 32, load8(src + 32));
             o = o + l;
         }
         i = i + 1;
@@ -1555,6 +1567,46 @@ var r3_ml1: u64;
 }
 
 var r3_mpar: [u64; 4096];
+
+// Branch id's 16 children are all there with 33-byte references: 1, and
+// its list header and empty value are written around them.
+@total fn r3_dense(id: u64) -> u64 {
+    let xn = r3_nd(id);
+    if load64(xn + R3_B_LENS) != R3_DENSE || load64(xn + R3_B_LENS + 8) != R3_DENSE {
+        return 0;
+    }
+    // a removed child's length byte is not cleared: every child there
+    // (canary 11: the lengths alone)
+    let i = 0;
+    while i < 16 && r3_canary != 11 fuel 16 {
+        if load64(xn + 88 + 8 * i) == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    store8(xn + 216, 0xf9);
+    store8(xn + 217, 0x02);
+    store8(xn + 218, 0x11);
+    store8(xn + 747, 0x80);
+    return 1;
+}
+
+// Queue dense branch id's message where it lies (532 bytes at byte 216),
+// for its own reference (r3_qrun sel 0).
+@total fn r3_q_pool(id: u64) -> u64 {
+    if r3_mn >= R3_MN {
+        return r3_halt(R3_HALT + 38);
+    }
+    let j = r3_mn;
+    r3_mid[j] = id;
+    r3_mpar[j] = 0;
+    r3_mof[j] = 0;
+    r3_mlen[j] = 532;
+    r3_msrc[j] = mpt_sl(r3_pool(), R3_PB, r3_bo(id, 216), 532);
+    r3_mdst[j] = wadd(bufaddr(r3_mdg), 32 * j);
+    r3_mn = j + 1;
+    return 0;
+}
 
 // Hash the batch and store each reference: sel 0 a branch's own bref (byte
 // 40), sel 1 the reference its parent holds.
@@ -1741,7 +1793,7 @@ const R3_QPF = 16;
                 // there, and this pass leaves it (its bit goes with the
                 // parent's mask), when its parent already holds a
                 // reference for it (a branch encodes from its children's)
-                if load8(r3_nd(par >> 4) + 216 + 34 * (par & 15)) != 0 {
+                if load8(r3_nd(par >> 4) + R3_B_LENS + (par & 15)) != 0 {
                     skip = 1;
                 }
             }
@@ -1749,13 +1801,13 @@ const R3_QPF = 16;
                 r3_nhot = wadd(r3_nhot, 1);
             } else if dirty == 1 || rdep != d {
                 r3_jleaf(x, d, par);
-            } else if load8(r3_nd(par >> 4) + 216 + 34 * (par & 15)) == 0 {
+            } else if load8(r3_nd(par >> 4) + R3_B_LENS + (par & 15)) == 0 {
                 r3_jleaf(x, d, par);
             }
         } else if k == R3_K_STUB {
             if rdep != d {
                 r3_jbranch(x, d | (bx << 16), 1, par);
-            } else if load8(r3_nd(par >> 4) + 216 + 34 * (par & 15)) == 0 {
+            } else if load8(r3_nd(par >> 4) + R3_B_LENS + (par & 15)) == 0 {
                 r3_jbranch(x, d | (bx << 16), 1, par);
             }
         } else if k == R3_K_BRANCH {
@@ -1773,7 +1825,7 @@ const R3_QPF = 16;
                 r3_jbranch(x, d | (bx << 16), 0, par);
             } else if rdep != d {
                 r3_jbranch(x, d | (bx << 16), 1, par);
-            } else if load8(r3_nd(par >> 4) + 216 + 34 * (par & 15)) == 0 {
+            } else if load8(r3_nd(par >> 4) + R3_B_LENS + (par & 15)) == 0 {
                 r3_jbranch(x, d | (bx << 16), 1, par);
             }
             let i = 0;
@@ -1814,11 +1866,21 @@ const R3_QPF = 16;
             prefetch(wadd(pa, 320));
             prefetch(wadd(pa, 384));
             prefetch(wadd(pa, 448));
+            prefetch(wadd(pa, 512));
             prefetch(wadd(pa, 576));
+            prefetch(wadd(pa, 640));
             prefetch(wadd(pa, 704));
         }
         let id2 = r3_bsn[j];
-        if ((r3_bsd[j] >> 8) & 1) == 0 {
+        if ((r3_bsd[j] >> 8) & 1) == 0 && r3_canary != 10 && r3_dense(id2) == 1 {
+            // every child a 33-byte reference: the node's own bytes
+            // 216..747 are the message
+            r3_q_pool(id2);
+            r3_hset(id2, 8, 1, 0);
+            if r3_mn == R3_MN {
+                r3_qrun(0);
+            }
+        } else if ((r3_bsd[j] >> 8) & 1) == 0 {
             let s2 = r3_branch_msg(bufaddr(r3_mb), R3_MBB, R3_MS * r3_mn, id2);
             r3_q(id2, s2, 0);
             r3_hset(id2, 8, 1, 0);
@@ -1857,13 +1919,13 @@ const R3_QPF = 16;
             if l > 33 || l == 0 {
                 return r3_halt(R3_HALT + 40);
             }
-            let dst = mpt_sl(r3_pool(), R3_PB, r3_crb(p3 >> 4, p3 & 15), 40);
-            store8(dst, l);
-            store64(dst + 1, load64(sn + 40));
-            store64(dst + 9, load64(sn + 48));
-            store64(dst + 17, load64(sn + 56));
-            store64(dst + 25, load64(sn + 64));
-            store8(dst + 33, load8(sn + 72));
+            let dst = mpt_sl(r3_pool(), R3_PB, r3_crb(p3 >> 4, p3 & 15), 33);
+            pf_w8(r3_pool(), R3_PB, r3_clb(p3 >> 4, p3 & 15), l);
+            store64(dst, load64(sn + 40));
+            store64(dst + 8, load64(sn + 48));
+            store64(dst + 16, load64(sn + 56));
+            store64(dst + 24, load64(sn + 64));
+            store8(dst + 32, load8(sn + 72));
             store64(sn, (hd3 & not(255 << 16)) | ((d3 & 255) << 16));
         } else {
             let s3 = r3_ext_msg(bufaddr(r3_mb), R3_MBB, R3_MS * r3_mn, id3, d3);
@@ -2802,9 +2864,14 @@ fn r3_close_end(c: R3Combined, q: u64, bn: u64) -> u64 {
 // down its key's path one level per record applied, prefetching the next
 // node, so the apply finds the path in cache ----
 
-const R3_LA = 16;
-var r3_wkn: [u64; 16];
-var r3_wkk: [u64; 64];
+// Group prefetching: the next R3_GB records' paths, R3_GL levels, one
+// level of every record per round, so each record's next node is fetched
+// while the others' are walked (each walker steps once a level, not once a
+// record as a sliding window of walkers did).
+const R3_GB = 32;
+const R3_GL = 8;
+var r3_wkn: [u64; 64];
+var r3_wkk: [u64; 256];
 
 // The root block of owner words o0..o3 if this worker has it (0: none).
 @total fn r3_owner_find(o0: u64, o1: u64, o2: u64, o3: u64) -> u64 {
@@ -2825,7 +2892,7 @@ var r3_wkk: [u64; 64];
 
 // Start walker s on the SLOT record at shared offset at.
 @total fn r3_wk_start(s: u64, at: u64) -> u64 {
-    let w = s & 15;
+    let w = s & 63;
     r3_wkn[w] = 0;
     if r3_shr(at) != R3_R_SLOT {
         return 0;
@@ -2853,7 +2920,7 @@ var r3_wkk: [u64; 64];
 
 // Walker s one level down (its node was prefetched a record ago).
 @total fn r3_wk_step(s: u64) -> u64 {
-    let w = s & 15;
+    let w = s & 63;
     let x = r3_wkn[w];
     if x == 0 {
         return 0;
@@ -2888,19 +2955,31 @@ var r3_wkk: [u64; 64];
     // a call, not a record)
     let ta = r3s_now();
     let tfl = 0;
+    let gend = 0;
     let it = 0;
     while tail < head && it < R3_RCAP fuel 65536 {
         it = it + 1;
         let at = rbase + R3_RE * (tail % R3_RCAP);
-        if r3_canary != 4 {
-            if wadd(tail, R3_LA) < head {
-                r3_wk_start(wadd(tail, R3_LA), rbase + R3_RE * (wadd(tail, R3_LA) % R3_RCAP));
+        if r3_canary != 4 && tail >= gend {
+            let nb = head - tail;
+            if nb > R3_GB {
+                nb = R3_GB;
             }
             let s = 0;
-            while s < R3_LA fuel 16 {
-                r3_wk_step(s);
+            while s < nb fuel 32 {
+                r3_wk_start(s, rbase + R3_RE * (wadd(tail, s) % R3_RCAP));
                 s = s + 1;
             }
+            let lv = 0;
+            while lv < R3_GL fuel 8 {
+                s = 0;
+                while s < nb fuel 32 {
+                    r3_wk_step(s);
+                    s = s + 1;
+                }
+                lv = lv + 1;
+            }
+            gend = wadd(tail, nb);
         }
         rlp_copy_from(bufaddr(r3_rec), 256, 0, r3_sh(), R3_SHB, at, R3_RE);
         r3_nrec = wadd(r3_nrec, 1);
