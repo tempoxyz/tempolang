@@ -48,7 +48,11 @@ const D3H_RB = 96000000;            // ring values: D3H_CAP * 32
 const D3H_SB = 96000000;            // seen values: D3H_CAP entries * 32
 const D3H_FB = 24000000;            // free seen entries: D3H_CAP * 8
 const D3H_B = 417326592;            // all four
-const D3H_M = 417330688;            // and a 4096-byte header (the builder's words)
+const D3H_ZO = 417330688;           // and a 4096-byte header (the builder's words), then
+const D3H_ZB = 67108864;            // the owner's other keys: a key set (d3h_zput) of 8,388,608 cells
+const D3H_ZCAP = 8388608;
+const D3H_M = 484439552;            // the mapping
+const D3H_PN = 65536;               // keys evicted while a builder reads, kept for its adoption
 const D3H_QMAX = 3565158;           // 85% of the cells: past this the set is not held
 
 var d3h_mem: u64;                   // the mapping (shared with the builder), 0 before d3h_init
@@ -88,6 +92,24 @@ var d3h_raw2: [u8; 32];
 var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer read from the store too; a difference halts (75)
 var d3h_cmp: [u8; 32];
 var d3h_m7: [u8; 48] = "state_disk3: nonce answer differs, path ";
+// Absent keys (path 4): an owner slot the seen table does not name, that is
+// not the ring slot predicted, and whose hashed key the other-keys set
+// does not hold, is zero. The set holds every owner slot of the store's view
+// at the build that the seen table did not name, and every owner slot the
+// table evicted since with a nonzero committed value the seen table did not
+// name then (store/v3_rt.tl's eviction record, drained after each eviction:
+// d3h_evdrain). A key the record table does not hold was last written
+// before its last eviction (or the build's view), so its committed value is
+// the one recorded then: nonzero ones are named or in the set.
+var d3h_zok: u64;                   // 1: the set is complete (the tables held and no record lost)
+var d3h_hz: u64;                    // absent answers
+var d3h_zcan: u64;                  // tests (TL_D3H_ZCAN=1, the canary): the set not asked
+var d3h_zck: [u8; 16] = "TL_D3H_ZCAN=";
+var d3h_zek: [u8; 16] = "TL_D3H_ZERO=";
+var d3h_zon: u64;                   // 0 (TL_D3H_ZERO=0): absent keys go to the store as before
+var d3h_pend: [u64; 65536];         // keys evicted while a builder reads (their prefixes)
+@capacity(65536, drop) var d3h_npend: u64;
+var d3h_pover: u64;                 // 1: more than D3H_PN of them
 
 @trusted("raw syscall: madvise(MADV_REMOVE) of the D3H_M-byte shared anonymous mapping d3h_mem names (nd_shm made it): its pages are freed, and it reads as zeros in every process that maps it") fn d3h_zero() -> u64 {
     if d3h_mem != 0 {
@@ -144,6 +166,10 @@ var d3h_m7: [u8; 48] = "state_disk3: nonce answer differs, path ";
 
 @span(return, 64) fn d3h_hdr() -> u64 {
     return mpt_sl(d3h_tab(), D3H_M, D3H_B, 64);
+}
+
+@span(return, D3H_ZB) fn d3h_z() -> u64 {
+    return mpt_sl(d3h_tab(), D3H_M, D3H_ZO, D3H_ZB);
 }
 
 @span(return, 32) fn d3h_rv(i: u64) -> u64 {
@@ -210,16 +236,177 @@ fn d3h_init() -> u64 {
     }
     d3h_pid = d3_getpid();
     d3h_st = 0;
+    d3h_zok = 0;
+    d3h_zcan = d3_env_num(bufaddr(d3h_zck), 12, 0, 0);
+    d3h_zon = d3_env_num(bufaddr(d3h_zek), 12, 1, 0);
+    // the owner's slot entries the eviction drops, recorded (d3h_evdrain)
+    v3t_evwatch(bufaddr(d3h_naddr));
     return 0;
 }
 
 fn d3h_off(why: u64) -> u64 {
     d3h_st = 2;
+    d3h_zok = 0;
     d3h_why = why;
     d3hf_stop();
     d3h_zero();
     d3h_log(0);
     return 0;
+}
+
+// --- the other-keys set: 64-bit key prefixes in an open-addressed table of u64 cells
+// (cell 0 counts them; a cell holds prefix | 1, 0 empty). A prefix found
+// may be another key's (the caller then asks the store); a key put is
+// always found.
+
+// Cell i of the set (its count at 0).
+fn d3h_zr(i: u64) -> u64 {
+    return pf_r64(d3h_z(), D3H_ZB, 8 * (i % D3H_ZCAP));
+}
+
+fn d3h_zw(i: u64, v: u64) -> u64 {
+    return pf_w64(d3h_z(), D3H_ZB, 8 * (i % D3H_ZCAP), v);
+}
+
+// 1 when key prefix k (v2_k8 of a hashed key) is in the set.
+fn d3h_zhas(k: u64) -> u64 {
+    let i = d3h_zcell(k);
+    if i >= D3H_ZCAP || d3h_zr(i) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// The cell of key prefix k: the one holding it, else the empty one where it
+// would go (D3H_ZCAP: none).
+fn d3h_zcell(k: u64) -> u64 {
+    let c = k | 1;
+    let i = c & (D3H_ZCAP - 1);
+    let n = 0;
+    while n < D3H_ZCAP fuel 8388608 {
+        if i == 0 {
+            i = 1;
+        }
+        let v = d3h_zr(i);
+        if v == 0 || v == c {
+            return i;
+        }
+        i = (i + 1) & (D3H_ZCAP - 1);
+        n = n + 1;
+    }
+    return D3H_ZCAP;
+}
+
+// Key prefix k into the set: 1, or 0 when it holds 3/4 of its cells already.
+fn d3h_zput(k: u64) -> u64 {
+    let i = d3h_zcell(k);
+    if i >= D3H_ZCAP {
+        return 0;
+    }
+    if d3h_zr(i) != 0 {
+        return 1;
+    }
+    let cnt = d3h_zr(0);
+    if cnt >= D3H_ZCAP / 4 * 3 {
+        return 0;
+    }
+    d3h_zw(i, k | 1);
+    d3h_zw(0, cnt + 1);
+    return 1;
+}
+
+var d3h_zfull: u64;                 // d3h_scan_rest: 1 when its set filled up
+
+// v2q_scan, and the hashed key of every slot of owner hk that tab does not
+// name into the other-keys set (d3h_zput; d3h_zfull 1 when it filled up).
+@span(hk, 32, vals, vb) fn d3h_scan_rest(hk: u64, vals: u64, vb: u64) -> u64 {
+    if v2_isopen == 0 || v2q_db == 0 {
+        return V2_NONE;
+    }
+    d3h_zfull = 0;
+    let found = 0;
+    let k1 = v2_k8(hk);
+    let pos = v2x_find(V2X_FS, k1, 0);
+    if pos == V2X_NONE {
+        pos = v2x_next(V2X_FS, V2X_NONE);
+    } else if v2x_k1(v2x_at(V2X_FS, pos)) != k1 {
+        pos = v2x_next(V2X_FS, pos);
+    }
+    let it = 0;
+    while pos != V2X_NONE && it < 4294967296 fuel 4294967296 {
+        it = it + 1;
+        let e = v2x_at(V2X_FS, pos);
+        if v2x_k1(e) != k1 {
+            break;
+        }
+        let pg = v2_pgb(7);
+        if v2_pget(v2x_pid(e), v2x_cs(e), PF_FS, pg) == 0 {
+            return V2_NONE;
+        }
+        if pf_cmp(mpt_sl(pg, 4096, 16, 32), hk) == 1 {
+            let d = pf_fs_decode_r(pg, 4096, mpt_sl(v2q_db, 524288, 0, 524288), 524288, 96);
+            if d == PF_BAD {
+                v2_corrupt(2);
+                return V2_NONE;
+            }
+            let i = 0;
+            while i < d && i < 5461 fuel 5461 {
+                let r = mpt_sl(v2q_db, 524288, 96 * i, 96);
+                let j = v2q_get(d3h_q(), D3H_QB, mpt_sl(r, 96, 0, 32));
+                if v2q_set(vals, vb, j, mpt_sl(r, 96, 32, 32)) == 1 {
+                    found = wadd(found, 1);
+                } else if j == V2_NONE && d3h_zput(v2_k8(mpt_sl(r, 96, 0, 32))) == 0 {
+                    d3h_zfull = 1;
+                }
+                i = i + 1;
+            }
+        }
+        pos = v2x_next(V2X_FS, pos);
+    }
+    let l = 0;
+    while l < v2l_count() && l < 4096 fuel 4096 {
+        if v2l_wiped(l, hk) == 1 {
+            return V2_NONE;
+        }
+        let p = v2l_slo(l, hk, 0);
+        let it2 = 0;
+        while p < v2l_ns(l) && it2 < 268435456 fuel 268435456 {
+            it2 = it2 + 1;
+            let r2 = v2l_se(l, p);
+            if v2_eq32(r2, hk) == 0 {
+                break;
+            }
+            let j2 = v2q_get(d3h_q(), D3H_QB, mpt_sl(r2, V2_SSE, 32, 32));
+            if v2q_set(vals, vb, j2, mpt_sl(r2, V2_SSE, 64, 32)) == 1 {
+                found = wadd(found, 1);
+            } else if j2 == V2_NONE && d3h_zput(v2_k8(mpt_sl(r2, V2_SSE, 32, 32))) == 0 {
+                d3h_zfull = 1;
+            }
+            p = p + 1;
+        }
+        l = l + 1;
+    }
+    return found;
+}
+
+// d3h_scan, and every owner slot the seen table does not name into the
+// other-keys set: the scan's count, or V2_NONE; header word 48 is 1 when
+// the set holds them all.
+@span(oh, 32, vals, vb) fn d3h_scan2(oh: u64, vals: u64, vb: u64) -> u64 {
+    let t = 0;
+    while t < SD2R_TRIES fuel SD2R_TRIES {
+        sd2r_begin();
+        pf_zero(d3h_z(), D3H_ZB);
+        let n = d3h_scan_rest(oh, vals, vb);
+        if sd2r_retry(t) == 0 {
+            if n != V2_NONE && d3h_zfull == 0 {
+                pf_w64(d3h_hdr(), 64, 48, 1);
+            }
+            return n;
+        }
+        t = t + 1;
+    }
+    return V2_NONE;
 }
 
 // Owner hk's slots the seen table names, from the store, into vals.
@@ -284,7 +471,7 @@ fn d3h_build() -> u64 {
         }
         i = i + 1;
     }
-    let ns = d3h_scan(oh, d3h_svals(), D3H_SB);
+    let ns = d3h_scan2(oh, d3h_svals(), D3H_SB);
     if ns == V2_NONE {
         return d3h_off(5);
     }
@@ -379,8 +566,65 @@ fn d3h_adopt() -> u64 {
     d3h_ev = 0;
     d3h_sv = 0;
     d3h_st = 1;
+    d3h_zadopt();
     d3h_log(pf_r64(h, 64, 32));
     return 1;
+}
+
+// The other-keys set taken with the tables: complete when the build filled
+// it and no key evicted while it read was lost.
+fn d3h_zadopt() -> u64 {
+    d3h_zok = 0;
+    if pf_r64(d3h_hdr(), 64, 48) == 1 && d3h_pover == 0 {
+        d3h_zok = 1;
+    }
+    let i = 0;
+    while i < d3h_npend && i < D3H_PN fuel D3H_PN {
+        if d3h_zput(d3h_pend[i]) == 0 {
+            d3h_zok = 0;
+        }
+        i = i + 1;
+    }
+    d3h_npend = 0;
+    d3h_pover = 0;
+    return 0;
+}
+
+// After an eviction: the owner's slot entries it dropped (store/v3_rt.tl
+// v3t_evrec), each nonzero one the seen table does not name into the
+// other-keys set (kept for the adoption while a builder reads; a lost
+// record makes the set incomplete).
+fn d3h_evdrain() -> u64 {
+    let n = v3t_evq_n();
+    if v3t_evq_over() == 1 {
+        d3h_zok = 0;
+        d3h_pover = 1;
+    }
+    if d3h_mem == 0 || d3h_pid != d3_getpid() || (d3h_st != 1 && d3h_st != 3) {
+        return v3t_evq_clear();
+    }
+    let hk = bufaddr(d3h_old);
+    let i = 0;
+    while i < n && i < V3T_EVQN fuel V3T_EVQN {
+        let r = v3t_evq_rec(i);
+        if v3t_zero(mpt_sl(r, 64, 32, 32)) == 0 {
+            st_keccak256(mpt_sl(r, 64, 0, 32), 32, hk);
+            if d3h_st == 3 {
+                if d3h_npend < D3H_PN {
+                    d3h_pend[d3h_npend] = v2_k8(hk);
+                    d3h_npend = d3h_npend + 1;
+                } else {
+                    d3h_pover = 1;
+                }
+            } else if v2q_get(d3h_q(), D3H_QB, hk) == V2_NONE {
+                if d3h_zput(v2_k8(hk)) == 0 {
+                    d3h_zok = 0;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return v3t_evq_clear();
 }
 
 // The builder's tables adopted once it is done (wait 1: wait for it). Its
@@ -491,7 +735,7 @@ fn d3h_open() -> u64 {
     if r != 0 && d3h_check == 1 {
         let v = bufaddr(d3h_cmp);
         v3t_z32(v, 32, 0);
-        v2_slot(addr20, slot32, v);
+        d3_v2_slot(addr20, slot32, v);
         if v3t_eq32(v, 32, 0, out32, 32, 0) == 0 {
             d3h_puts(bufaddr(d3h_m7), 48);
             put_num(r);
@@ -537,6 +781,12 @@ fn d3h_open() -> u64 {
     }
     let i = d3h_ring_at(slot32);
     if i >= D3H_CAP {
+        // an absent key: no store read (d3h_zok's rule)
+        if d3h_zok == 1 && d3h_zon != 0 && (d3h_zcan == 1 || d3h_zhas(v2_k8(hk)) == 0) {
+            v3t_z32(out32, 32, 0);
+            d3h_hz = wadd(d3h_hz, 1);
+            return 4;
+        }
         d3h_fall = wadd(d3h_fall, 1);
         return 0;
     }
@@ -696,6 +946,7 @@ fn d3h_sync() -> u64 {
 // After an eviction: a ring that may have come round is read again, here,
 // over the finalized store (the kept layers popped first).
 fn d3h_after_evict() -> u64 {
+    d3h_evdrain();
     if d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
         d3_kpop_to(0);
         let p = d3h_ptr_store();
@@ -704,7 +955,11 @@ fn d3h_after_evict() -> u64 {
         }
         d3h_p0 = p;
         d3h_zero();
-        d3h_build();
+        d3h_npend = 0;
+        d3h_pover = 0;
+        if d3h_build() == 1 {
+            d3h_zadopt();
+        }
         d3h_log(0);
     }
     return 0;
@@ -1120,6 +1375,8 @@ fn d3h_log(n: u64) -> u64 {
     put_num(d3h_hs);
     put(32);
     put_num(d3h_ha);
+    put(32);
+    put_num(d3h_hz);
     d3h_puts(bufaddr(d3h_m5), 16);
     put_num(d3h_fall);
     d3h_puts(bufaddr(d3h_m8), 32);

@@ -441,6 +441,7 @@ python3 -I tests/node/state_disk3/nonce_dump.py "$W/d2.bin" 400 3
 "$W/dt" import "$W/h.kv" "$W/d2.bin" < "$W/g.lines" > /dev/null
 TL_V2_BUCKET=16 "$W/dt2" import "$W/h.v2" "$W/d2.bin" < "$W/g.lines" > /dev/null
 NS=$((STEPS * 10))
+AZ=0
 # the feeder (d3hf_*: ring and seen entries made resident between blocks,
 # their hashes from the builder's process) off in seed 1, so the misses
 # are answered, and on (the default) in seed 3 and with a 32 MiB budget in
@@ -462,11 +463,27 @@ for s in 1 3 5; do
   as=$(echo "$nl" | sed -n 's/.* answers ring\/seen\/absent \([0-9]*\) \([0-9]*\) .*/\2/p')
   fr=$(echo "$nl" | sed -n 's/.* fed ring\/seen\/refused\/bufs \([0-9]*\) \([0-9]*\) .*/\1/p')
   fs=$(echo "$nl" | sed -n 's/.* fed ring\/seen\/refused\/bufs \([0-9]*\) \([0-9]*\) .*/\2/p')
+  az=$(echo "$nl" | sed -n 's/.* answers ring\/seen\/absent [0-9]* [0-9]* [0-9]* \([0-9]*\) .*/\1/p')
+  AZ=$((AZ + ${az:-0}))
   if [ "$fd" = 0 ]; then want="${ar:-0} -ge 1 -a ${as:-0} -ge 1 -a ${fr:-1} -eq 0"; else want="${fr:-0} -ge 1 -a ${fs:-0} -ge 1"; fi
   # shellcheck disable=SC2086
-  if [ "$rf/$rh" = 0/0 ] && [ $want ]; then cmp_runs "nonce seed $s (feeder $fd, budget $mib MiB: ring $ar, seen $as answers, $fr, $fs fed)" "$W/f.out" "$W/h.out"
+  if [ "$rf/$rh" = 0/0 ] && [ $want ]; then cmp_runs "nonce seed $s (feeder $fd, budget $mib MiB: ring $ar, seen $as, absent keys $az answers, $fr, $fs fed)" "$W/f.out" "$W/h.out"
   else bad "nonce seed $s: exit full=$rf disk3=$rh: $nl"; fi
 done
+[ "$AZ" -ge 1 ] && ok "nonce: $AZ absent keys answered zero with no store read" || bad "nonce: no absent key answered"
+# absent keys answered zero with no store read (state_disk3_hot.tl's path
+# 4: not in the seen table, not the predicted ring slot, not in the set of
+# the owner's other keys); the canary (TL_D3H_ZCAN=1: the set not asked, so
+# a stored key such as the pointer answers zero) must be caught by the
+# check mode (exit 75)
+caught=0
+for s in 1 3; do
+  cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+  rh=0
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 TL_D3H_ZCAN=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+  [ "$rh" = 75 ] && caught=$((caught + 1))
+done
+[ "$caught" -ge 1 ] && ok "nonce: absent-key canary caught (exit 75) in $caught of 2 seeds" || bad "nonce: absent-key canary not caught"
 # the feeder's canary (TL_D3H_FEED=9: every 7th ring index's hashed key off
 # by a bit): the check mode stops at it (75)
 cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"

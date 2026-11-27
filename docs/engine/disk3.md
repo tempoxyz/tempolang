@@ -526,6 +526,28 @@ ring, 40 blocks of 2,000 marks, N=3 interleaved, populate on in both): execution
 per mark; ring and seen misses answered on the hot path 80,000 -> 6,000 (the first blocks, before the
 first window), 79,024 of each inserted between blocks.
 
+**Absent keys answered with no store read** (W1 d3v2). A transaction's seen[new hash] (selection's `pr_seen`,
+then the mark) was a miss the store answered: about 9 us/tx on the box's serial thread. An owner miss now answers
+zero (path 4, `d3h_answer1`) when the tables are held, the seen table does not name the key, it is not the
+ring slot predicted, and the **other-keys set** does not hold its hashed key's 64-bit prefix (store/v2.tl's
+`d3h_zhas`/`d3h_zput` in node/state_disk3_hot.tl, 8,388,608 cells, 64 MiB in the shared mapping, at most 3/4 full). The set holds:
+- every owner slot of the build's store view that the seen table does not name (the seen pass's scan,
+  `d3h_scan_rest`: the ring's stored slots, the pointer, any other key), and
+- every owner slot entry the record table evicted since with a nonzero committed value that the seen
+  table did not name at that point (store/v3_rt.tl records the watched account's evicted slot entries,
+  `v3t_evwatch`/`v3t_evrec`; `d3h_evdrain` empties that record after each eviction, and keeps the keys
+  for the adoption while a builder reads).
+
+Why that is exact: a key the record table does not hold was last written before its last eviction (or
+before the build's view; only eviction drops an entry), so its committed value is the one it had then. If
+that value is nonzero, the key is named in the seen table or held in the set. A prefix match on another
+key only sends the read to the store. Anything lost (the eviction record past 65,536 between drains, the
+pending keys past 65,536, the set full) makes the set incomplete (`d3h_zok` 0) until the next build. A
+committed destroy of the precompile turns the tables off as before (off 12). TL_D3H_CHECK=1 reads every
+answer from the store too, path 4 included. TL_D3H_ZCAN=1, the canary that skips the set, is caught
+(exit 75): the pointer slot answers zero. TL_D3H_ZERO=0 turns path 4 off. The nonce line adds the absent
+answers after "absent": "answers ring/seen/absent <r> <s> <a> <zero>".
+
 ## 10. The pipelined store (W3, TL_PIPE=1 with TL_D3_R3=1)
 
 node/state_disk3_pipe.tl (`d3p_`) is node/pipe.tl's store interface on disk3, in every disk3 build (off
