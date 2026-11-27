@@ -748,7 +748,7 @@ The build bench's +68% ("Pipelined disk3" above) does not carry to txgen's load.
 export SD=~/rsb/sd TL_FRONT=<bundle> TL_DATADIR_V1=1 CPUS=0-7 MEM_CAP=24G COLD=1 \
   SB_CG_ROOT=/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice \
   TXGEN_TEMPO_BIN=<txgen>/release/txgen-tempo TXGEN_BENCH_BIN=<txgen>/release/bench
-sh scripts/storage/setup.sh bin
+sh scripts/storage/setup.sh bin   # also nu >= 0.117.0 and uv into $SD/bin when missing (txgen's pipeline; load.sh stops early without them)
 SIZE_MIB=10240 sh scripts/storage/setup.sh bloat10g
 STATE_FILES=disk sh scripts/harness/pack.sh "$TL_FRONT"
 for r in 1 2 3; do for i in reth tempolang; do

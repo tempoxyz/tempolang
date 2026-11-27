@@ -56,6 +56,9 @@ case $impl in tempolang*) ;; *) sb_die "buildbench: tempolang only" ;; esac
 label=; case $impl in *@*) label=${impl#*@} ;; esac
 if [ -n "$label" ]; then L=$(echo "$label" | tr 'a-z-' 'A-Z_'); eval "TL_FRONT=\${TL_FRONT_$L:-\${TL_FRONT:-}}"; export TL_FRONT; fi
 SB_LABEL=$impl; export SB_LABEL
+# txgen.nu node-args (lib.sh SB_NU_MIN): nu from $SD/bin first (setup.sh bin)
+PATH=$SD/bin:$PATH; export PATH
+sb_nu_ok || sb_die "buildbench: txgen.nu needs nu >= $SB_NU_MIN, found $(nu --version 2> /dev/null || echo none) (scripts/storage/setup.sh bin installs it into $SD/bin)"
 bin=$(impl_bin tempolang); src=$(impl_datadir tempolang "$ds")
 [ -n "$bin" ] && [ -d "$src" ] || sb_die "buildbench: no bundle (TL_FRONT_<LABEL>) or no datadir $src (import it first)"
 COUNT=${COUNT:-80000}; WARM=${WARM:-40000}; NONCE=${NONCE:-protocol}; SEED=${SEED:-1}; ACC=${ACCOUNTS_TX:-1000}

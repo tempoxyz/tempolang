@@ -15,6 +15,10 @@
 #   legacy-import  zempo's tools/legacy-import (the mainnet dataset)
 #   node_follow / node_snapconv  STATE_FILES=full scripts/node-follow/build.sh
 #                (tempolang's current path) at this checkout
+#   nu, uv       txgen's pipeline (load.sh, buildbench.sh; lib.sh SB_NU_MIN):
+#                nu $NU_VERSION (default 0.117.0) from the nushell release
+#                when the nu on PATH (with $SD/bin first) is missing or older
+#                than 0.117.0, and uv from astral's installer when missing
 # Datasets ($SD/<name>/, with a counts file of shell assignments:
 # ACCOUNTS SLOTS ENTRIES DUMP_BYTES STATE_BYTES BLOCK):
 #   bloat<N>   tempo-xtask generate-localnet (zempo tools/e2e/run.sh's: two
@@ -42,6 +46,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 . scripts/storage/lib.sh; . scripts/storage/impl.sh
 TV=${TEMPO_VERSION:-1.19.0}
+NU_VERSION=${NU_VERSION:-0.117.0}
 what=${1:-}
 [ -d "$SD" ] || $SB_SUDO mkdir -p "$SD"
 [ -w "$SD" ] || $SB_SUDO chown "$(id -u):$(id -g)" "$SD"
@@ -72,6 +77,25 @@ bins() {
     (cd "$ZEMPO_SRC/tools/legacy-import" && ../../zig/zig build -Doptimize=ReleaseSafe)
     cp "$ZEMPO_SRC/tools/legacy-import/zig-out/bin/legacy-import" "$SD/bin/"
   fi
+  # txgen's pipeline: nu >= SB_NU_MIN and uv, into $SD/bin (first on PATH
+  # in load.sh and buildbench.sh)
+  PATH=$SD/bin:$PATH; export PATH
+  if ! sb_nu_ok; then
+    sb_vge "$NU_VERSION" "$SB_NU_MIN" || sb_die "setup: NU_VERSION=$NU_VERSION is older than $SB_NU_MIN"
+    log "installing nu $NU_VERSION into $SD/bin (found: $(nu --version 2> /dev/null || echo none))"
+    t=$(mktemp -d); a=nu-$NU_VERSION-x86_64-unknown-linux-gnu
+    curl -sfL "https://github.com/nushell/nushell/releases/download/$NU_VERSION/$a.tar.gz" | tar -xz -C "$t" ||
+      { rm -rf "$t"; sb_die "setup: nu $NU_VERSION download failed"; }
+    cp "$t/$a/nu" "$SD/bin/nu"; rm -rf "$t"
+    sb_nu_ok || sb_die "setup: nu in $SD/bin is $(nu --version 2> /dev/null), want at least $SB_NU_MIN"
+  fi
+  if ! command -v uv > /dev/null; then
+    log "installing uv into $SD/bin"
+    curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$SD/bin" INSTALLER_NO_MODIFY_PATH=1 sh > /dev/null ||
+      sb_die "setup: uv install failed"
+    command -v uv > /dev/null || sb_die "setup: no uv in $SD/bin after its installer"
+  fi
+  log "nu $(nu --version), $(uv --version)"
   TLC=$PWD/tests/crypto/tlc.sh
   STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$SD/bin/node_follow" > /dev/null
   STATE_FILES=full DRIVER=src-tl/drivers/node_snapconv.tl sh scripts/node-follow/build.sh "$TLC" "$SD/bin/node_snapconv" > /dev/null

@@ -37,7 +37,7 @@
 #   "none": $SD stays on the root filesystem), CPUS (0-7), MEM_CAP (24G), COLD
 #   (1), AXES ("import disk"), DURATION (90), TPS (50000), GROUP
 #   (s100-<host>), BIN_FROM (a directory of tempo-reth, tempo-xtask,
-#   txgen-tempo and bench built elsewhere, copied into $SD/bin), TEMPO_VERSION (1.19.0), NU_VERSION (0.108.0),
+#   txgen-tempo and bench built elsewhere, copied into $SD/bin), TEMPO_VERSION (1.19.0), NU_VERSION (0.117.0),
 #   TXGEN_PATCH (a patch applied to txgen before prep builds it, such as
 #   scripts/storage/txgen-fast-signers.patch: a pool's signers from one parent
 #   key, so WORKLOAD=cold can sign from up to millions of senders; default
@@ -61,7 +61,7 @@ export TXGEN_TEMPO_BIN=${TXGEN_TEMPO_BIN:-$SD/bin/txgen-tempo} TXGEN_BENCH_BIN=$
 export TL_FRONT_DISK2=${TL_FRONT_DISK2:-$SD/bundle/tl-disk2}
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"
 GROUP=${GROUP:-s100-$(hostname -s)}
-NU_VERSION=${NU_VERSION:-0.108.0}; TXGEN_REF=${TXGEN_REF:-ca43732}
+NU_VERSION=${NU_VERSION:-0.117.0}; TXGEN_REF=${TXGEN_REF:-ca43732}
 SUDO=; [ "$(id -u)" = 0 ] || SUDO=sudo
 log() { echo "stage100 $(date -u +%H:%M:%S): $*" >&2; }
 die() { log "$*"; exit 1; }
@@ -100,8 +100,10 @@ prep_pkgs() {
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $p "linux-tools-$(uname -r)" linux-tools-common > /dev/null 2>&1 ||
       $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $p > /dev/null
   fi
-  # txgen's pipeline (tempo's bench-e2e.nu) fails under a newer nu (0.117 on
-  # a stock box): install NU_VERSION into /usr/local/bin, first on PATH
+  # txgen's pipeline (tempo's bench-e2e.nu) needs nu >= 0.117.0 (lib.sh
+  # SB_NU_MIN; 0.99 fails its source; the 0.117 failure once blamed on it
+  # was helpers.nu's ulimit, which load.sh patches): NU_VERSION into
+  # /usr/local/bin, first on PATH
   if [ "$(nu --version 2> /dev/null)" != "$NU_VERSION" ]; then
     t=$(mktemp -d); a=nu-$NU_VERSION-x86_64-unknown-linux-gnu
     curl -sfL "https://github.com/nushell/nushell/releases/download/$NU_VERSION/$a.tar.gz" | tar -xz -C "$t"

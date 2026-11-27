@@ -27,6 +27,9 @@ SB_RUNLINE="$(sb_runline) group $group"
 echo "storage: group $group -> $SB_OUT" >&2
 one() { # axis impl
   base=${2%%@*}; label=; case $2 in *@*) label=${2#*@} ;; esac
+  # an axis script's status (its output goes through sed, whose status the
+  # pipeline returns): the first failure, so "failed" is printed
+  st=$SD/results/.one.st; rm -f "$st"
   (
     SB_OUT=; SB_LABEL=$2; export SB_OUT SB_LABEL
     if [ -n "$label" ]; then
@@ -38,13 +41,15 @@ one() { # axis impl
     cold)
       for a in ${COLD_AXES:-import startup replay}; do
         case $a:$ds in import:mainnet | replay:bloat*) continue ;; esac
-        sh scripts/storage/cold.sh "$a" "$base" "$ds" | sed "s/\"impl\":\"$base\"/\"impl\":\"$2\"/"
+        { sh scripts/storage/cold.sh "$a" "$base" "$ds" || echo $? >> "$st"; } | sed "s/\"impl\":\"$base\"/\"impl\":\"$2\"/"
       done ;;
     import | replay) case $1:$ds in import:mainnet | replay:bloat*) exit 0 ;; esac
-      sh "scripts/storage/$1.sh" "$base" "$ds" | sed "s/\"impl\":\"$base\"/\"impl\":\"$2\"/" ;;
-    *) sh "scripts/storage/$1.sh" "$base" "$ds" | sed "s/\"impl\":\"$base\"/\"impl\":\"$2\"/" ;;
+      { sh "scripts/storage/$1.sh" "$base" "$ds" || echo $? >> "$st"; } | sed "s/\"impl\":\"$base\"/\"impl\":\"$2\"/" ;;
+    *) { sh "scripts/storage/$1.sh" "$base" "$ds" || echo $? >> "$st"; } | sed "s/\"impl\":\"$base\"/\"impl\":\"$2\"/" ;;
     esac
-  ) > "$SD/results/.one" || echo "storage: $1 $2 failed" >&2
+  ) > "$SD/results/.one" || echo x >> "$st"
+  [ ! -s "$st" ] || echo "storage: $1 $2 failed (status $(head -n 1 "$st"))" >&2
+  rm -f "$st"
   cat "$SD/results/.one" >> "$SB_OUT"; cat "$SD/results/.one"
 }
 r=0

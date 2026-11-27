@@ -23,7 +23,9 @@
 # p50/p99 over the blocks after the first 5, and read_b_per_tx: bytes the
 # block device holding the datadir read over the phase per included tx (read
 # amplification: the state bytes a payment costs from disk). Needs
-# TXGEN_TEMPO_BIN, TXGEN_BENCH_BIN and nu; the reference's source at $SD/src/tempo.
+# TXGEN_TEMPO_BIN, TXGEN_BENCH_BIN, nu >= 0.117.0 and uv (setup.sh bin
+# installs both into $SD/bin, first on PATH here; without them the load stops
+# before the node starts); the reference's source at $SD/src/tempo.
 # A node that ends on its own before the harness stops it (a halt, a crash, a
 # signal) is reported as such: "the node exited during <phase> (status N)" on
 # stderr with its log's last lines, load_<phase> node_exited 1, the phases
@@ -75,6 +77,11 @@ PORT=${PORT:-18545}; TPS=${TPS:-50000}; DURATION=${DURATION:-90}; PRESET=${PRESE
 READY_TIMEOUT=${READY_TIMEOUT:-1800}
 WORKLOAD=${WORKLOAD:-hot}; ax=load; [ "$WORKLOAD" != cold ] || ax=coldload
 [ -d "$src" ] && [ -n "$bin" ] || { sb_emit $ax "$impl" "$ds" supported 0 bool; exit 0; }
+# txgen's pipeline (lib.sh SB_NU_MIN): an older nu failed in txgen.nu's
+# "source bench-e2e.nu" with its error in argv.removed and nothing on stderr
+PATH=$SD/bin:$PATH; export PATH
+sb_nu_ok || sb_die "load: txgen's pipeline needs nu >= $SB_NU_MIN, found $(nu --version 2> /dev/null || echo none) (scripts/storage/setup.sh bin installs it into $SD/bin)"
+command -v uv > /dev/null || sb_die "load: txgen's pipeline needs uv (tempo's helpers.nu runs uv run ... yq; scripts/storage/setup.sh bin installs it into $SD/bin)"
 export TL_DATADIR_V1=${TL_DATADIR_V1:-1}
 SB_IMPL_VERSION=$(sb_impl_version "$impl" "$bin")
 sb_counts "$SD/$ds"; bloat_mib=$(( ${DUMP_BYTES:-0} / 1048576 ))

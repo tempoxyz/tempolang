@@ -239,3 +239,13 @@ sb_impl_version() { # impl bin
 sb_counts() { ACCOUNTS= SLOTS= ENTRIES= DUMP_BYTES= BLOCK= SIGNABLE=; [ ! -f "$1/counts" ] || . "$1/counts"; }
 
 sb_die() { echo "storage: $*" >&2; exit 2; }
+# txgen's pipeline (scripts/storage/txgen.nu over tempo's bench-e2e.nu, run
+# by load.sh and buildbench.sh) needs nu >= SB_NU_MIN (0.99 fails its
+# "source bench-e2e.nu") and uv (tempo's contrib/bench/txgen/helpers.nu runs
+# "uv run --with yq==3.4.3 yq"): setup.sh bin installs both into $SD/bin,
+# which those scripts put first on PATH.
+SB_NU_MIN=0.117.0
+# sb_vge <a> <b>: dotted version a at least b
+sb_vge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" = "$2" ]; }
+# sb_nu_ok: the nu on PATH is at least SB_NU_MIN
+sb_nu_ok() { _sb_nv=$(nu --version 2> /dev/null | head -n 1); [ -n "$_sb_nv" ] && sb_vge "$_sb_nv" "$SB_NU_MIN"; }
