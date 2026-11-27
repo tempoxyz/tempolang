@@ -233,7 +233,7 @@ fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
 }
 
 // ensure_transfer_authorized(from, to) (is_transfer_authorized).
-@total fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
+@total @span(tok, 20, from20, 20, to20, 20) fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
     let r = tlg_tip403_registry_do_token_policy_id(tok);
     if r != NP_OK {
         return r;
@@ -563,7 +563,7 @@ fn ch_delete(payer20: u64) -> u64 {
 
 // TIP20 transfer(self, {to, amount}): the reserve sends amount word.
 fn ch_send(tok: Tip20Addr, to20: u64, amount: u64) -> u64 {
-    return np_t20_transfer(tok, ch_a, 0, to20, amount, 0);
+    return np_t20_xfer(tok, ch_a, to20, amount);
 }
 
 // Common prologue: preserve, channel id, existing state.
