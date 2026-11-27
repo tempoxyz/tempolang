@@ -128,6 +128,11 @@ fn node_intake(now: u64) -> u64 {
     return 0;
 }
 
+// A block before the voter sees it (val_glue: forks the early build child): nothing here.
+fn node_pre_block(digest: u64, bytes: u64, len: u64) -> u64 {
+    return 0;
+}
+
 // A transaction a tempolang peer gossiped (channel 6): no pool here.
 fn node_tx_in(p: u64, n: u64) -> u64 {
     return 0;
