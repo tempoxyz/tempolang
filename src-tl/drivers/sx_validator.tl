@@ -916,12 +916,20 @@ var ps_view: [u64; PS_W];
 var ps_mask: [u64; PS_W];
 var ps_n: [u64; PS_W];
 var ps_done: [u64; PS_W];
+var ps_emask: [u64; PS_W];      // of ps_mask: the signers whose partial came early (vd_es_in)
 var ps_buf: [u8; 49152];
 var ps_out: [u8; 48];
 var vd_seeds: u64;
 var vd_seed_bad: u64;
 
 @span(seed, 48) fn ps_add(now: u64, view: u64, signer: u64, seed: u64) -> u64 {
+    return ps_add_e(now, view, signer, seed, 0);
+}
+
+// ps_add; early 1 for a peer's early partial (vd_es_in), which no vote
+// proves later: if the seed it helps recover fails its check, ps_es_fail
+// finds the bad early ones.
+@span(seed, 48) fn ps_add_e(now: u64, view: u64, signer: u64, seed: u64, early: u64) -> u64 {
     if signer >= 16 || cws_t == 0 {
         return 0;
     }
@@ -937,12 +945,16 @@ var vd_seed_bad: u64;
         ps_mask[e] = 0;
         ps_n[e] = 0;
         ps_done[e] = 0;
+        ps_emask[e] = 0;
     }
     if ps_done[e] == 1 || ((ps_mask[e] >> signer) & 1) == 1 {
         return 0;
     }
     sx_copy(mem_sl(bufaddr(ps_buf), 49152, (e * 16 + signer) * 48, 48), seed, 48);
     ps_mask[e] = ps_mask[e] | (1 << signer);
+    if early == 1 {
+        ps_emask[e] = ps_emask[e] | (1 << signer);
+    }
     ps_n[e] = wadd(ps_n[e], 1);
     if ps_n[e] < cws_t {
         return 0;
@@ -963,6 +975,7 @@ var vd_seed_bad: u64;
         i = i + 1;
     }
     if threshold_recover_bytes(VD_SEED, k) != 1 {
+        ps_es_fail(e, view);
         return 0;
     }
     let q = pq_head % PQ_N;
@@ -972,12 +985,138 @@ var vd_seed_bad: u64;
     // a member could pick our leaders (a certificate's seed then decides)
     if cwv_seed(vd_id(), vd_epoch, view, bufaddr(pq_buf) + 48 * q) != 1 {
         vd_seed_bad = wadd(vd_seed_bad, 1);
+        ps_es_fail(e, view);
         return 0;
     }
     pq_view[q] = view;
     pq_head = wadd(pq_head, 1);
     vd_seeds = wadd(vd_seeds, 1);
     return 1;
+}
+
+// A seed recovered with slot e's partials failed (a bad point or a wrong
+// seed). Partials from votes are proven by their votes' BLS checks later,
+// but early ones (vd_es_in) never are: each early partial in the slot is
+// checked alone against its signer's share key (one pairing each, only
+// here, so only when one was bad); a bad one's signer sends no more early
+// partials we take this epoch (vd_es_ban), its bit is cleared and the slot
+// reopens, so the honest partials still to come (early or on votes) can
+// recover the seed. With no bad early partial the slot stays done, as
+// before early seeds: the certificate's seed elects.
+var vd_es_ban: [u64; 16];       // signer i: epoch + 1 when its early partials are ignored
+var vd_es_bad: u64;             // early partials found bad
+fn ps_es_fail(e: u64, view: u64) -> u64 {
+    if e >= PS_W || ps_emask[e] == 0 {
+        return 0;
+    }
+    let cut = 0;
+    let i = 0;
+    while i < 16 fuel 16 {
+        if ((ps_emask[e] >> i) & 1) == 1 {
+            let sd = mem_sl(bufaddr(ps_buf), 49152, (e * 16 + i) * 48, 48);
+            if cwv_seed(vd_spk_get(i), vd_epoch, view, sd) != 1 {
+                vd_es_ban[i] = wadd(vd_epoch, 1);
+                vd_es_bad = wadd(vd_es_bad, 1);
+                ps_mask[e] = ps_mask[e] ^ (1 << i);
+                ps_n[e] = wsub(ps_n[e], 1);
+                cut = 1;
+            }
+        }
+        i = i + 1;
+    }
+    ps_emask[e] = 0;
+    if cut != 0 {
+        ps_done[e] = 0;
+    }
+    return cut;
+}
+
+// Early seeds (TL_ES=0 turns them off; tempolang peers, channel 6): as it enters a view a
+// validator sends the peers its partial seed signature of that view (tag
+// VD_ES_TAG, version 1, epoch and view u64 LE, the 48 bytes), the same
+// partial its first vote of the view carries (the seed signs the round
+// alone, not a proposal), so the view's seed, and with it the next view's
+// leader, is recovered (ps_add, checked by one pairing) before the view's
+// block arrives: only that leader then forks an early build child on the
+// block (node/val_glue.tl vg_ex_try) and gets the block's write set. A
+// missing or bad partial costs only the shortcut: the votes' partials and
+// the certificate's seed elect as before.
+const VD_ES_TAG = 0xf8;
+const VD_ES_LEN = 66;
+var vd_es_v: u64;               // the view (+ 1) whose partial went out
+var vd_es_e: u64;               // its epoch
+var vd_es_buf: [u8; 66];
+var vd_es_rm: [u8; 64];
+var vd_es_out: u64;             // early partials sent
+var vd_es_got: u64;             // received from peers
+var vd_es_on: u64;              // 1 on: the node sets it at start (TL_ES, default 1: node/val_glue.tl vg_tr_init); 2..5 are tests/node/tlnet/es_fault.sh's faults
+var vd_es_k: [u8; 8] = "TL_ES=";
+
+fn vd_es_send() -> u64 {
+    let v = sx_view[0];
+    if v >= SX_VLIM || (vd_es_v == v + 1 && vd_es_e == vd_epoch) || vd_es_on == 0 {
+        return 0;
+    }
+    vd_es_v = v + 1;
+    vd_es_e = vd_epoch;
+    // the faults of tests/node/tlnet/es_fault.sh: 2 the partial of another
+    // round (a valid point, a wrong partial), 3 bytes that are no point,
+    // 4 a wrong epoch, 5 each sent twice and a far view's too
+    let sv = v;
+    if vd_es_on == 2 {
+        sv = wadd(v, 1000);
+    }
+    let rm = bufaddr(vd_es_rm);
+    let rl = cw_encode_round(rm, 64, 0, vd_epoch, sv);
+    if rl > 64 {
+        return 0;
+    }
+    let b = bufaddr(vd_es_buf);
+    if cws_sign(3, rm, rl, mem_sl(b, VD_ES_LEN, 18, 48)) == 0 {
+        return 0;
+    }
+    store8(b, VD_ES_TAG);
+    store8(b + 1, 1);
+    store64(b + 2, vd_epoch);
+    store64(b + 10, v);
+    if vd_es_on == 1 || vd_es_on == 5 {
+        ps_add(sx_now[0], v, vd_me, mem_sl(b, VD_ES_LEN, 18, 48));
+    }
+    if vd_es_on == 3 {
+        store8(b + 18, load8(b + 18) ^ 0x1f);
+    }
+    if vd_es_on == 4 {
+        store64(b + 2, wadd(vd_epoch, 1));
+    }
+    vd_es_out = wadd(vd_es_out, 1);
+    // only to tempolang peers (node_es_peers: bit i for peer i of
+    // net/peers.tl, the node's "G" lines): tempo registers no channel 6
+    // and drops a connection that sends on it
+    let tl = node_es_peers();
+    if tl == 0 {
+        return 0;
+    }
+    let skip = U64_ALL ^ tl;
+    let c = np_bcast_skip(6, 0, b, VD_ES_LEN, skip);
+    if vd_es_on == 5 {
+        c = wadd(c, np_bcast_skip(6, 0, b, VD_ES_LEN, skip));
+        store64(b + 10, wadd(v, 3 * PS_W));
+        c = wadd(c, np_bcast_skip(6, 0, b, VD_ES_LEN, skip));
+    }
+    return c;
+}
+
+// A peer's early partial (m, mn: one channel 6 message with VD_ES_TAG).
+@span(m, mn) fn vd_es_in(now: u64, m: u64, mn: u64) -> u64 {
+    if mn != VD_ES_LEN || np_from >= 16 || vd_faulty[np_from] == 1 || load64(m + 2) != vd_epoch {
+        return 0;
+    }
+    let sg = vd_pmap[np_from];
+    if sg >= vd_n || sg >= 16 || vd_es_ban[sg] == wadd(vd_epoch, 1) {
+        return 0;
+    }
+    vd_es_got = wadd(vd_es_got, 1);
+    return ps_add_e(now, load64(m + 10), sg, mem_sl(m, mn, 18, 48), 1);
 }
 
 // Recovered seeds wait here until the outbound queue was sent: sx_on_seed
@@ -1060,6 +1199,7 @@ fn vd_flush() -> u64 {
         o = o + 1;
     }
     sx_ob_n = 0;
+    vd_es_send();
     flush();
     return 0;
 }
@@ -3148,6 +3288,8 @@ fn main() -> u64 {
                         np_send(np_from, 5, dk_epoch, mem_sl(dk_reply_m(), 128, 0, rk), rk);
                     }
                 }
+            } else if np_ch == 6 && mn >= 2 && load8(m) == VD_ES_TAG && load8(m + 1) == 1 {
+                vd_es_in(now, m, mn);
             } else if np_ch == 6 {
                 vd_node_tx_in(m, mn);
             } else {
