@@ -1006,19 +1006,26 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
         if k != R3_K_BRANCH && k != R3_K_STUB {
             return r3_halt(R3_HALT + 25);
         }
-        let b = r3_b(c);
+        let b = (load64(r3_nd(c)) >> 24) & 255;
         if b > d && r3_lcpk(c) < b {
             return 0;
         }
         if k == R3_K_STUB {
             return c;
         }
-        if b >= 64 {
+        if b >= 64 || c >= R3_PU - 16 {
             return r3_halt(R3_HALT + 26);
         }
-        let i = r3_knib(b);
-        r3_push(c, i, loc);
-        loc = r3_cloc(c, i);
+        let i = (r3_kw[b >> 4] >> (60 - ((b & 15) << 2))) & 15;
+        let p = r3_np;
+        if p >= R3_PATH - 1 {
+            return r3_halt(R3_HALT);
+        }
+        r3_pb[p] = c;
+        r3_pi[p] = i;
+        r3_pl[p] = loc;
+        r3_np = p + 1;
+        loc = (c << 4) + R3_W_KID + i;
         d = b + 1;
     }
     return r3_halt(R3_HALT + 27);
@@ -2287,11 +2294,22 @@ var r3_cur: u64;          // epoch of the block being applied (its close count +
 
 // A SLOT record in r3_rec: owner @16, slot @48, value @80.
 @total fn r3_apply_slot() -> u64 {
-    r3_kload(mpt_sl(bufaddr(r3_rec), 256, 16, 32), 1);
-    r3_kload(mpt_sl(bufaddr(r3_rec), 256, 48, 32), 0);
+    return r3_apply_slot_at(bufaddr(r3_rec));
+}
+
+// Any other record copied to r3_rec (an ACCT reads its ACCT2 beside it):
+// its length.
+@span(rp, 128) fn r3_rec_copy(rp: u64) -> u64 {
+    return rlp_copy_from(bufaddr(r3_rec), 256, 0, rp, 128, 0, R3_RE);
+}
+
+// A SLOT record at rp (owner @16, slot @48, value @80): the ring's own bytes.
+@span(rp, 128) fn r3_apply_slot_at(rp: u64) -> u64 {
+    r3_kload(mpt_sl(rp, 128, 16, 32), 1);
+    r3_kload(mpt_sl(rp, 128, 48, 32), 0);
     let rb = r3_owner();
     r3_touch(rb);
-    let vl = r3_uval(mpt_sl(bufaddr(r3_rec), 256, 80, 32));
+    let vl = r3_uval(mpt_sl(rp, 128, 80, 32));
     if vl == 0 {
         r3_del(rb);
     } else {
@@ -3348,12 +3366,16 @@ var r3_wkk: [u64; 64];
             }
             r3_wk_all();
         }
-        rlp_copy_from(bufaddr(r3_rec), 256, 0, r3_sh(), R3_SHB, at, R3_RE);
         r3_nrec = wadd(r3_nrec, 1);
-        let kind = pf_r64(bufaddr(r3_rec), 256, 0);
+        let rp = mpt_sl(r3_sh(), R3_SHB, at, 128);
+        let kind = load64(rp);
         if kind == R3_R_SLOT {
-            r3_apply_slot();
+            // applied from the ring: the producer does not reuse a record
+            // before the tail passes it
+            r3_apply_slot_at(rp);
             tail = tail + 1;
+        } else if r3_rec_copy(rp) != R3_RE {
+            return r3_halt(R3_HALT);
         } else if kind == R3_R_ACCT {
             if tail + 1 >= head {
                 // its ACCT2 is not published yet
