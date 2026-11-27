@@ -325,6 +325,14 @@ fn vt_evict(num: u64) -> u64 {
 // RLP_E_* or U_CAP otherwise.
 var vt_dec_seq: u64;               // vt_decode calls
 fn vt_decode(p: u64, n: u64) -> u64 {
+    return vt_decode_s(p, n, 1);
+}
+
+// vt_decode without the seal (imp_hash left as it was) when seal is 0:
+// node/propose.tl's pr_classify decodes each pool transaction inside a
+// one-transaction block whose header nothing reads, and hashing that
+// header was a keccak of ~600 bytes per transaction classified.
+fn vt_decode_s(p: u64, n: u64, seal: u64) -> u64 {
     vt_dec_seq = wadd(vt_dec_seq, 1);
     pn = 1;
     codec_err = 0;
@@ -339,7 +347,9 @@ fn vt_decode(p: u64, n: u64) -> u64 {
     if rd_end != wadd(p, n) {
         return RLP_E_LENGTH;
     }
-    vtx_imp_seal(0);
+    if seal == 1 {
+        vtx_imp_seal(0);
+    }
     return 0;
 }
 
