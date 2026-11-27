@@ -2717,6 +2717,8 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
         return np_rev_empty();
     }
     let a = tlg_account_keychain_nw() + 128;
+    let o = np_o();
+    let t = tlg_account_keychain_nw() + 384;
     if sel == 0xbc298553 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
@@ -2742,7 +2744,6 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_account_keychain_nw() + 704);
         w_to_be(o, 32, tlg_account_keychain_nw() + 640);
         w_to_be(o, 64, tlg_account_keychain_nw() + 736);
@@ -2785,7 +2786,6 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_account_keychain_nw() + 704);
         np_out_len = 32;
         return NP_OK;
@@ -2824,7 +2824,6 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_account_keychain_nw() + 704);
         w_to_be(o, 32, tlg_account_keychain_nw() + 736);
         np_out_len = 64;
@@ -2887,7 +2886,6 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_account_keychain_nw() + 640);
         np_out_len = 32;
         return NP_OK;

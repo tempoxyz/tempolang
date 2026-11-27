@@ -196,6 +196,7 @@ op is_implicitly_approved(addr: address)
 // externs from pc_reg.tl's host function, MasterRegistered(bytes4 indexed
 // masterId, address indexed masterAddress) after it; every view over
 // metered storage, its address's externs from pc_reg.tl's np_reg_decode.
+node checked;
 node account np_a_fdc0;
 node slot master = 0 field 12 20;
 // Internal readers take a numeric master id and an out20 pointer, not ABI bytes4.

@@ -3889,6 +3889,8 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         return np_rev_empty();
     }
     let a = tlg_tip403_registry_nw() + 128;
+    let o = np_o();
+    let t = tlg_tip403_registry_nw() + 384;
     if sel == 0x25f7d376 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
@@ -4041,7 +4043,6 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip403_registry_nw() + 672);
         w_to_be(o, 32, tlg_tip403_registry_nw() + 704);
         np_out_len = 64;
@@ -4068,7 +4069,6 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip403_registry_nw() + 672);
         tlg_tip403_registry_get(tlg_tip403_registry_nw() + 384, tlg_tip403_registry_S_compound_recipient, a, a);
         w_to_be(o, 32, tlg_tip403_registry_nw() + 384);
@@ -4198,7 +4198,6 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip403_registry_nw() + 640);
         w_to_be(o, 32, tlg_tip403_registry_nw() + 672);
         np_out_len = 64;
@@ -4260,7 +4259,6 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip403_registry_nw() + 640);
         w_to_be(o, 32, tlg_tip403_registry_nw() + 672);
         np_out_len = 64;
@@ -4326,7 +4324,6 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         tlg_tip403_registry_get(tlg_tip403_registry_nw() + 384, tlg_tip403_registry_S_has_receive_policy, a, a);
         w_to_be(o, 0, tlg_tip403_registry_nw() + 384);
         tlg_tip403_registry_get(tlg_tip403_registry_nw() + 384, tlg_tip403_registry_S_recv_sender_policy_id, a, a);

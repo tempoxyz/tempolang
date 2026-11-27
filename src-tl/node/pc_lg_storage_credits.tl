@@ -436,6 +436,8 @@ fn tlg_storage_credits_read_credits(x0: u64) -> u64 {
         return np_rev_empty();
     }
     let a = tlg_storage_credits_nw() + 128;
+    let o = np_o();
+    let t = tlg_storage_credits_nw() + 384;
     if sel == 0x21175b4a {
         if np_need(n, 1) == 0 {
             return np_rev_empty();

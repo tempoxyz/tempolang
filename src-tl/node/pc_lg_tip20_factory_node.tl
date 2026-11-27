@@ -195,6 +195,8 @@ var tlg_tip20_factory_node_in_token_id: u64;
         return np_rev_empty();
     }
     let a = tlg_tip20_factory_node_nw() + 128;
+    let o = np_o();
+    let t = tlg_tip20_factory_node_nw() + 384;
     if sel == 0x35ec42c9 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
@@ -228,7 +230,6 @@ var tlg_tip20_factory_node_in_token_id: u64;
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_tip20_factory_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;

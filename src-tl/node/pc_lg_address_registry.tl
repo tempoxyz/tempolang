@@ -229,11 +229,12 @@ var tlg_address_registry_w: u64;
     return tlg_address_registry_w;
 }
 
-fn tlg_address_registry_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_address_registry_ws();
+@pre(c < 4) @span(return, 32) fn tlg_address_registry_const(c: u64) -> u64 {
+    let w = tlg_address_registry_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_address_registry_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_address_registry_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_address_registry_register_virtual_master(a);
     }
@@ -262,6 +263,19 @@ fn tlg_address_registry_call(op: u64, a: u64) -> u64 {
 var tlg_address_registry_nb: u64;
 var tlg_address_registry_m: u64;
 var tlg_address_registry_err: u64;
+
+// The precompile's account (node account np_a_fdc0), set by np_init before any
+// call.
+var tlg_address_registry_a0: [u8; 32];
+
+@span(return, 20) fn tlg_address_registry_acct() -> u64 {
+    if np_a_fdc0 != 0 {
+        return np_a_fdc0;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_address_registry_a0);
+}
 var tlg_address_registry_in_valid_master: u64;
 var tlg_address_registry_in_pow_ok: u64;
 var tlg_address_registry_in_master_id_of: u64;
@@ -270,16 +284,21 @@ var tlg_address_registry_in_virt_id: u64;
 var tlg_address_registry_in_virt_tag: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_address_registry_nw() -> u64 {
-    if tlg_address_registry_nb == 0 {
-        tlg_address_registry_nb = nd_alloc(864);
-        hd_zero(tlg_address_registry_nb, 864);
+@once @span(return, 864) fn tlg_address_registry_nw() -> u64 {
+    if tlg_address_registry_nb != 0 {
+        return tlg_address_registry_nb;
     }
-    return tlg_address_registry_nb;
+    tlg_address_registry_nb = nd_alloc(864);
+    if tlg_address_registry_nb != 0 {
+        hd_zero(tlg_address_registry_nb, 864);
+        return tlg_address_registry_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_address_registry_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_address_registry_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_address_registry_nw();
     if s == tlg_address_registry_S_master {
         w_to_be(b, 0, k0);
@@ -289,7 +308,7 @@ fn tlg_address_registry_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_address_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_address_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_address_registry_S_valid_master {
         return lr_set(d, tlg_address_registry_in_valid_master, 0, 0, 0);
     }
@@ -329,13 +348,13 @@ fn tlg_address_registry_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_address_registry_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_a_fdc0, sl, sl + 32);
+        let r = np_sload(tlg_address_registry_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_address_registry_err = r;
             return 0;
         }
     } else {
-        hd_sload(np_a_fdc0, sl, sl + 32);
+        hd_sload(tlg_address_registry_acct(), sl, sl + 32);
     }
     if s == tlg_address_registry_S_master {
         return w_from_be(d, sl, 44, 20);
@@ -343,7 +362,7 @@ fn tlg_address_registry_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_address_registry_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_address_registry_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_address_registry_S_out_addr {
         return lr_copy(tlg_address_registry_nw() + 640, v);
     }
@@ -358,7 +377,7 @@ fn tlg_address_registry_slot(s: u64, k0: u64, k1: u64) -> u64 {
     }
     let sl = tlg_address_registry_slot(s, k0, k1);
     if s == tlg_address_registry_S_master && tlg_address_registry_m != 0 && tlg_address_registry_err == NP_OK {
-        let r = np_group_load(np_a_fdc0, sl);
+        let r = np_group_load(tlg_address_registry_acct(), sl);
         if r != NP_OK {
             tlg_address_registry_err = r;
             return 0;
@@ -369,17 +388,17 @@ fn tlg_address_registry_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_address_registry_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_a_fdc0, sl, sl + 32);
+        let r = np_sstore(tlg_address_registry_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_address_registry_err = r;
         }
         return 0;
     }
-    return hd_sstore(np_a_fdc0, sl, sl + 32);
+    return hd_sstore(tlg_address_registry_acct(), sl, sl + 32);
 }
 
 // The numeric u64 key x0, read metered into out20 only on success.
-fn tlg_address_registry_read_master(x0: u64, out20: u64) -> u64 {
+@span(out20, 20) fn tlg_address_registry_read_master(x0: u64, out20: u64) -> u64 {
     let a = tlg_address_registry_nw() + 128;
     lr_set(a, x0, 0, 0, 0);
     tlg_address_registry_m = 1;
@@ -395,7 +414,7 @@ fn tlg_address_registry_read_master(x0: u64, out20: u64) -> u64 {
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -407,11 +426,13 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_REG, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_address_registry_nw() + 128;
+    let o = np_o();
+    let t = tlg_address_registry_nw() + 384;
     if sel == 0x5c559d20 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_address_registry_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -431,7 +452,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
             if tlg_address_registry_err != NP_OK {
                 return tlg_address_registry_err;
             }
-            let t = tlg_address_registry_nw() + 384;
             tlg_address_registry_get(t, tlg_address_registry_S_master, a + 64, a + 64);
             np_rev(0xd36e8de2);
             w_to_be(np_o(), 4, t);
@@ -446,7 +466,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, a + 64);
         hd_copy(o, o + 28, 4);
         hd_zero(o + 4, 28);
@@ -457,7 +476,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_address_registry_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 0, 4);
         tlg_address_registry_m = 1;
         tlg_address_registry_err = NP_OK;
@@ -467,7 +485,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
             if tlg_address_registry_err != NP_OK {
                 return tlg_address_registry_err;
             }
-            let t = tlg_address_registry_nw() + 384;
             tlg_address_registry_get(t, tlg_address_registry_S_master, a, a);
             np_rev(0xd36e8de2);
             w_to_be(np_o(), 4, t);
@@ -478,7 +495,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_address_registry_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -487,7 +503,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_address_registry_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         r = np_reg_decode(a);
         if r != NP_OK {
@@ -501,7 +516,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_address_registry_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -510,7 +524,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_address_registry_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         r = np_reg_decode(a);
         if r != NP_OK {
@@ -524,7 +537,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_address_registry_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -533,7 +545,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_address_registry_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         r = np_reg_decode(a);
         if r != NP_OK {
@@ -553,7 +564,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_address_registry_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         r = np_reg_decode(a);
         if r != NP_OK {
@@ -567,7 +577,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_address_registry_nw() + 672);
         w_to_be(o, 32, tlg_address_registry_nw() + 704);
         hd_copy(o + 32, o + 60, 4);
@@ -585,7 +594,6 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_address_registry_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_address_registry_m = 1;
         tlg_address_registry_err = NP_OK;
@@ -601,7 +609,7 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-@total fn tlg_address_registry_rev(e: u64) -> u64 {
+fn tlg_address_registry_rev(e: u64) -> u64 {
     if tlg_address_registry_err != NP_OK {
         return tlg_address_registry_err;
     }
@@ -636,7 +644,6 @@ fn tlg_address_registry_log_register_virtual_master(a: u64) -> u64 {
     hd_copy(t + 32, t + 60, 4);
     hd_zero(t + 36, 28);
     w_to_be(t, 64, a);
-    return np_emit(np_a_fdc0, 3, t, t + 128, 0);
+    return np_emit(tlg_address_registry_acct(), 3, t, t + 128, 0);
 }
 // ---- end of node bindings ----
-@legacy;
