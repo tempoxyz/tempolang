@@ -306,9 +306,9 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
 }
 
 // IpAddr::from_str(p[0..l]): 4 (ip_o[0..4]), 6 (ip_o[0..16]) or 0.
-fn ip_addr(p: u64, l: u64) -> u64 {
+@total @span(p, l) @pre(l <= 16777216) fn ip_addr(p: u64, l: u64) -> u64 {
     ip_init();
-    let i = ip_v4(p, 0, l, ip_o);
+    let i = ip_v4(p, 0, l, ip_ob());
     if i != IP_FAIL {
         // read_ipv4_addr matched: no V6 attempt
         if i == l {
@@ -325,8 +325,9 @@ fn ip_addr(p: u64, l: u64) -> u64 {
 
 // Ipv6Addr::to_ipv4_mapped of ip_o is some (::ffff:a.b.c.d): the V6 address
 // IpAddr::to_canonical turns into V4.
-fn ip_mapped() -> u64 {
-    return hd_iszero(ip_o, 10) && load8(ip_o + 10) == 255 && load8(ip_o + 11) == 255;
+@total fn ip_mapped() -> u64 {
+    let o = ip_ob();
+    return hd_iszero(o, 10) && load8(o + 10) == 255 && load8(o + 11) == 255;
 }
 
 // Decimal v (< 256) at dst: the bytes written.
@@ -443,14 +444,15 @@ fn ip_fmt(dst: u64, kind: u64) -> u64 {
 // ingress_key preimage of the parsed socket address (kind 4 or 6) at dst:
 // octets || port u16 be (V4), octets || scope_id u32 be || port u16 be
 // (V6); the length.
-fn ip_key_pre(dst: u64, kind: u64) -> u64 {
+@total @span(dst, 32) fn ip_key_pre(dst: u64, kind: u64) -> u64 {
+    let o = ip_ob();
     if kind == 4 {
-        hd_copy(dst, ip_o, 4);
+        hd_copy(dst, o, 4);
         store8(dst + 4, (ip_port >> 8) & 255);
         store8(dst + 5, ip_port & 255);
         return 6;
     }
-    hd_copy(dst, ip_o, 16);
+    hd_copy(dst, o, 16);
     store8(dst + 16, (ip_scope >> 24) & 255);
     store8(dst + 17, (ip_scope >> 16) & 255);
     store8(dst + 18, (ip_scope >> 8) & 255);
