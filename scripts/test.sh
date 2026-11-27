@@ -305,6 +305,12 @@ if [ -f scripts/bootstrap.sh ] && want bootstrap; then
   took bootstrap
 fi
 
+# scripts/autototal.sh on a small tree of its own (tests/autototal/run.sh):
+# what --apply marks, AT_EXCL, AT_JOBS and an AT_DIR resume.
+if [ -f tests/autototal/run.sh ] && want autototal; then
+  if TL0C="$TL0C" sh tests/autototal/run.sh > "$T/autototal" 2>&1; then ok autototal; else bad autototal "$(grep FAIL "$T/autototal" | head -3 | tr '\n' ' ')"; fi
+fi
+
 # Build lists (src-tl/tests/*.files, through scripts/list.sh): every path
 # exists, and no list repeats tl-exec's list instead of saying @exec.
 if want lint/files; then

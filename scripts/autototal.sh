@@ -26,6 +26,16 @@
 # unchecked functions by kind (the "site L kind K" lines of check0), and the
 # functions one or two sites short of checking. The compiler is $TL0C
 # (default seed/tlc).
+#
+#   AT_JOBS=n    check0 runs on up to n build inputs at once (default: the
+#                CPU count); the report is the same for any n
+#   AT_EXCL=RE   files matching RE are never marked (a file another lane is
+#                editing, generated code)
+#   AT_DIR=DIR   keep the work files in DIR (created if missing); when a
+#                --apply in DIR was stopped after marking its candidates
+#                (DIR/marked exists), --apply resumes its drop loop from
+#                there instead of starting again (the edits it made under
+#                src-tl/ must still be in place)
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -34,9 +44,19 @@ apply=0
 [ "${1:-}" = --apply ] && { apply=1; shift; }
 [ $# -ge 1 ] || { echo "usage: scripts/autototal.sh [--apply] LIST [REGEX]" >&2; exit 2; }
 list=$1; edit=${2:-.}
-T=$(mktemp -d "${TMPDIR:-/tmp}/autototal.XXXXXX")
-trap 'rm -rf "$T"' EXIT INT TERM
-mkdir "$T/in"
+jobs=${AT_JOBS:-$(nproc 2>/dev/null || echo 2)}
+excl=${AT_EXCL:-}
+resume=0
+if [ -n "${AT_DIR:-}" ]; then
+    T=$AT_DIR; mkdir -p "$T"
+    [ $apply = 1 ] && [ -f "$T/marked" ] && resume=1
+    # a fresh run starts from copies of the build inputs as they are now
+    [ $resume = 1 ] || { rm -rf "$T/in" "$T/marked"; mkdir "$T/in"; }
+else
+    T=$(mktemp -d "${TMPDIR:-/tmp}/autototal.XXXXXX")
+    trap 'rm -rf "$T"' EXIT INT TERM
+    mkdir "$T/in"
+fi
 # every name src-tl/ defines once (but its tests): name, file, line
 grep -rnE '(^|[ )])(priv )?fn [A-Za-z0-9_]+\(' --include='*.tl' src-tl | grep -v '^src-tl/tests/' |
     sed -E 's#^src-tl/([^:]*):([0-9]+):(.*[ )]|)(priv )?fn ([A-Za-z0-9_]+)\(.*#\5 \1 \2#' |
@@ -47,13 +67,28 @@ grep -rnE '(^|[ )])(priv )?fn [A-Za-z0-9_]+\(' --include='*.tl' src-tl | grep -v
 # F and I end with the build's number
 run() {
     : > "$T/loc"; : > "$T/rep"; b=0
+    # first check0 every build input of the directories, AT_JOBS at once,
+    # in the order the loop below reads their reports
+    : > "$T/jobs"; jb=0
     for l in $(echo "$list" | tr ':' ' '); do
         if [ -d "$l" ]; then
             for c in "$l"/*.tl; do
-                b=$((b + 1))
+                jb=$((jb + 1))
                 w=$T/in/$(echo "$c" | tr '/' '_')
                 [ -e "$w" ] || cp "$c" "$w"
-                "$tlc" check0 < "$w" > "$T/rep1" 2>&1
+                echo "$w $T/rep.$jb" >> "$T/jobs"
+                [ "$all" = 1 ] || break
+            done
+        fi
+        [ "$all" = 1 ] || break
+    done
+    [ -s "$T/jobs" ] && xargs -P "$jobs" -L 1 sh -c '"$0" check0 < "$1" > "$2" 2>&1' "$tlc" < "$T/jobs"
+    jb=0
+    for l in $(echo "$list" | tr ':' ' '); do
+        if [ -d "$l" ]; then
+            for c in "$l"/*.tl; do
+                b=$((b + 1)); jb=$((jb + 1))
+                mv "$T/rep.$jb" "$T/rep1"
                 cat "$T/rep1" >> "$T/rep"
                 # a site maps to its function's definition plus its offset in it
                 awk -v B=$b 'FNR == 1 { pass++ }
@@ -106,11 +141,14 @@ mark() {
     return 0
 }
 all=0
-run
+[ $resume = 1 ] || run
 if [ $apply = 1 ]; then
     all=1
+  if [ $resume = 1 ]; then
+    echo "autototal: resuming with the $(wc -l < "$T/marked") functions marked in $T" >&2
+  else
     run
-    : > "$T/marked"
+    : > "$T/mk"
     # candidates: with no unproven site or inferred total in every build
     # that has them
     awk '$1 == "F" { k = $2 " " $3 " " $4; has[k]++; if ($6 == 0 && $7 == 0) good[k, $10] = 1; if ($8 || $9) no[k] = 1 }
@@ -118,11 +156,15 @@ if [ $apply = 1 ]; then
     END { for (g in good) { split(g, p, SUBSEP); n[p[1]]++ } for (k in has) if (!(k in no) && n[k] >= has[k]) print k }' "$T/loc" | grep -v '^? ' | sort -u > "$T/cand"
     while read -r f l nm; do
         echo "$f" | grep -qE "$edit" || continue
+        [ -n "$excl" ] && echo "$f" | grep -qE "$excl" && continue
         if sed -n "${l}p" "src-tl/$f" | grep -qE "(^|[ )])(priv )?fn ${nm}\("; then
-            echo "$f $l $nm" >> "$T/marked"
+            echo "$f $l $nm" >> "$T/mk"
         fi
     done < "$T/cand"
-    mark on "$T/marked"
+    mark on "$T/mk"
+    # marked exists once every candidate is marked: what a resume needs
+    mv "$T/mk" "$T/marked"
+  fi
     for it in $(seq 1 60); do
         run
         awk '$1 == "V" { print $2, $3 }' "$T/loc" | sort -u > "$T/vl"
@@ -149,6 +191,8 @@ if [ $apply = 1 ]; then
             echo "checked by default: $f"
         fi
     done
+    # a finished run does not resume: the next --apply in DIR starts afresh
+    mv "$T/marked" "$T/applied"
     all=0
     run
 fi

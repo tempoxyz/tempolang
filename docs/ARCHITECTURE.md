@@ -1760,7 +1760,11 @@ and the functions one or two sites short; with `--apply` it marks `@total`
 every function with no unproven site, then drops the mark from every
 function whose check fails (usually a call to an unchecked one, 66) until
 every listed build checks clean. It is the one marker for inferred
-functions too. Applied to the compiler it marked 65 functions (checked 5,278 to
+functions too. Each pass runs check0 on up to `AT_JOBS` build inputs at
+once (the node's builds: about 25 minutes on a bench box rather than
+hours), `AT_EXCL` keeps files it must not edit unmarked, and `AT_DIR`
+keeps its work files so a stopped `--apply` resumes its drop loop
+(tests/autototal/run.sh pins all three). Applied to the compiler it marked 65 functions (checked 5,278 to
 5,894 lines on main with the latest passes).
 
 The compiler's own trap sites then went further, by edits a checker can read
