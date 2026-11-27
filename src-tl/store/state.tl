@@ -683,14 +683,14 @@ const ST_PSTEP = 262144;
 var st_cpop: u64;           // the committer's next table byte to populate, 0 when none
 var st_cpop_end: u64;       // 8 * st_acap + 8 * st_scap
 
-fn st_pop_arm() -> u64 {
+@total fn st_pop_arm() -> u64 {
     if st_atab == 0 || st_stab == 0 {
         return 0;
     }
     st_cpop = 1;
-    st_cpop_end = 8 * st_acap + 8 * st_scap + 1;
-    st_apopd = (st_aslab + ST_A_SIZE * st_an) & 18446744073709547520;
-    st_spopd = (st_sslab + ST_S_SIZE * st_sn) & 18446744073709547520;
+    st_cpop_end = wadd(wadd(wmul(8, st_acap), wmul(8, st_scap)), 1);
+    st_apopd = wadd(st_aslab, wmul(ST_A_SIZE, st_an)) & 18446744073709547520;
+    st_spopd = wadd(st_sslab, wmul(ST_S_SIZE, st_sn)) & 18446744073709547520;
     return 1;
 }
 
@@ -805,12 +805,12 @@ var st_qo: u64;            // which table is the old one (0 or 1)
 var st_qm: u64;            // old table's log entries already moved
 var st_qn: [u64; 2];       // log entries of each table
 
-fn st_q_tab(t: u64) -> u64 {
-    return st_qmem + 8 * ST_QCAP * t;
+@total fn st_q_tab(t: u64) -> u64 {
+    return wadd(st_qmem, wmul(8 * ST_QCAP, t));
 }
 
-fn st_q_log(t: u64) -> u64 {
-    return st_qmem + 16 * ST_QCAP + 8 * ST_QMAX * t;
+@total fn st_q_log(t: u64) -> u64 {
+    return wadd(wadd(st_qmem, 16 * ST_QCAP), wmul(8 * ST_QMAX, t));
 }
 
 // The cell of slot key k: its entry's in the big table or a small one,
@@ -1516,8 +1516,8 @@ fn state_delete_account(addr20: u64) -> u64 {
     return bk_state_destroy(addr20);
 }
 
-fn state_checkpoint() -> u64 {
-    st_jep = st_jep + 1;
+@total fn state_checkpoint() -> u64 {
+    st_jep = wadd(st_jep, 1);
     return st_jn;
 }
 
