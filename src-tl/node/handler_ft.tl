@@ -1370,8 +1370,8 @@ fn hd_ftt_sld(e: u64) -> u64 {
     np_ncalls = wadd(np_ncalls, 1);
     np_nomint = 0;
     np_abi_bad = 0;
-    np_t20_a = a20;
-    np_t20_c = c20;
+    np_t20_seta(a20);
+    np_t20_setc(c20);
     np_t20_ops[0] = wadd(np_t20_ops[0], 1);
     let saved = cf_gas;
     cf_gas = g0;
