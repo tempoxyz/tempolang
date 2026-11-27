@@ -776,7 +776,7 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     pr_sel[0] = s; pr_nsel = 1;
     let len = pr_block(ts, view, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
     pr_nsel = keepn; pr_sel[0] = keep;
-    if vt_decode(pr_buf, len) != 0 || pl[fld(0, B_TXS)] != 1 { mp_reject(s); return 0; }
+    if vt_decode_s(pr_buf, len, 0) != 0 || pl[fld(0, B_TXS)] != 1 { mp_reject(s); return 0; }
     let t = pv[fld(0, B_TXS)];
     // canonical: the mempool hash is the hash of the block's encoding
     enc_init();
