@@ -1794,6 +1794,74 @@ fn v3t_ixw(six: u64, i: u64, c: u64) -> u64 {
 // evicted (0: no limit): disk3's stager (node/state_disk3_stx.tl) finalizes
 // blocks after the table commits them, and the node reads the store at a
 // view that holds every block before lim only.
+// The slot entries of one watched account that eviction drops, recorded
+// (raw slot 32 | committed value 32) for disk3's nonce answers
+// (node/state_disk3_hot.tl: a key the table no longer holds whose value is
+// not zero must be read from the store); more than V3T_EVQN between two
+// clears sets the overflow mark.
+const V3T_EVQN = 65536;
+const V3T_EVQB = 4194304;          // V3T_EVQN * 64
+var v3t_evw: u64;                  // 1: an account is watched
+var v3t_evwa: [u8; 32];            // its address (20 bytes)
+var v3t_evq: u64;                  // V3T_EVQB
+@capacity(65536, drop) var v3t_evqn: u64;
+var v3t_evqo: u64;
+
+// Account addr20 watched from now on (the mapping made here, at open).
+@span(addr20, 20) fn v3t_evwatch(addr20: u64) -> u64 {
+    if v3t_evq == 0 {
+        v3t_evq = mpt_block(V3T_EVQB, 1);
+    }
+    rlp_copy_from(bufaddr(v3t_evwa), 32, 0, addr20, 20, 0, 20);
+    v3t_evqn = 0;
+    v3t_evqo = 0;
+    v3t_evw = 1;
+    return 0;
+}
+
+@span(return, 64) fn v3t_evq_rec(i: u64) -> u64 {
+    if v3t_evq == 0 || i >= V3T_EVQN {
+        exit(V3T_HALT);
+    }
+    return mpt_sl(v3t_evq, V3T_EVQB, 64 * i, 64);
+}
+
+@total fn v3t_evq_n() -> u64 {
+    return v3t_evqn;
+}
+
+@total fn v3t_evq_over() -> u64 {
+    return v3t_evqo;
+}
+
+@total fn v3t_evq_clear() -> u64 {
+    v3t_evqn = 0;
+    v3t_evqo = 0;
+    return 0;
+}
+
+// Slot entry e of account entry ai, about to be evicted: recorded when ai
+// is the watched account.
+fn v3t_evrec(e: u64, ai: u64) -> u64 {
+    let a = v3t_aaddr(ai);
+    let i = 0;
+    while i < 20 fuel 20 {
+        if load8(a + i) != v3t_evwa[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    if v3t_evqn >= V3T_EVQN {
+        v3t_evqo = 1;
+        return 0;
+    }
+    let r = v3t_evq_rec(v3t_evqn);
+    rlp_copy_from(r, 64, 0, v3t_sslot32(e), 32, 0, 32);
+    v3t_scommitted(e, mpt_sl(r, 64, 32, 32));
+    v3t_evqn = v3t_evqn + 1;
+    return 0;
+}
+
 fn v3t_evict_lim(lim: u64) -> u64 {
     v3t_evlim = lim;
     return 0;
@@ -1845,7 +1913,11 @@ fn v3t_evict_s1(e: u64) -> u64 {
         return 0;
     }
     v3t_ix_del(1, v3t_r(p, V3T_SE, 16), e);
-    let pa = v3t_a(v3t_r(p, V3T_SE, 24));
+    let ai = v3t_r(p, V3T_SE, 24);
+    if v3t_evw == 1 {
+        v3t_evrec(e, ai);
+    }
+    let pa = v3t_a(ai);
     v3t_w(pa, V3T_AE, 200, wsub(v3t_r(pa, V3T_AE, 200), 1));
     v3t_sq_put(p, V3T_SE, fl, 0, 0);
     v3t_w(p, V3T_SE, 8, v3t_sfree);
