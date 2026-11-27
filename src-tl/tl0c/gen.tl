@@ -684,6 +684,9 @@ var t0_ea_d: u64;
         }
         return lu;
     }
+    if op == P_SLASH && ri && ru > 0 {
+        return lu / ru;
+    }
     if op == P_SLASH || op == P_MINUS {
         return lu;
     }
@@ -1927,9 +1930,103 @@ var t0_open_at: u64;
     return 0;
 }
 
-// rax = rax op (the simple operand of kind sk, value v).
-@total fn t0_gen_op_simple(op: u64, sk: u64, v: u64) -> u64 {
+// k when v == 2^k, else 64.
+@total fn t0_log2(v: u64) -> u64 {
+    if v == 0 || (v & wsub(v, 1)) != 0 {
+        return 64;
+    }
+    let k = 0;
+    while k < 63 && (v >> k) != 1 fuel 64 {
+        k = k + 1;
+    }
+    return k;
+}
+
+// rax = rax * 2^k (k < 64) for rax at most u: shl rax, k, after a check
+// that traps exactly when the product does not fit (rax >= 2^(64 - k)),
+// none when u proves it fits.
+@total fn t0_shl_mul(k: u64, u: u64) -> u64 {
+    if k == 0 || k >= 64 {
+        return 0;
+    }
+    let s = 64 - k;
+    if (u >> s) != 0 {
+        if k == 1 {
+            // add rax, rax; jc trap
+            asm_b3(0x48, 0x01, 0xc0);
+            asm_jcc(CC_B, t0_g_trap);
+            return 0;
+        }
+        if s < 31 {
+            // cmp rax, 2^s; jae trap
+            asm_b2(0x48, 0x3d);
+            asm_u32(1 << s);
+            asm_jcc(CC_AE, t0_g_trap);
+        } else {
+            // mov rcx, rax; shr rcx, s; jnz trap
+            asm_b3(0x48, 0x89, 0xc1);
+            asm_b3(0x48, 0xc1, 0xe9);
+            asm_byte(s);
+            asm_jcc(CC_NE, t0_g_trap);
+        }
+    }
+    // shl rax, k
+    asm_b3(0x48, 0xc1, 0xe0);
+    asm_byte(k);
+    return 0;
+}
+
+// rax = rax / 2^k or rax % 2^k (k < 64): shr or and, exact (no divisor
+// to check).
+@total fn t0_pow2_divmod(op: u64, k: u64) -> u64 {
+    if k >= 64 {
+        fail_at(1, 0);
+    }
+    if k == 0 {
+        if op == P_PCT {
+            // xor eax, eax
+            asm_b2(0x31, 0xc0);
+        }
+        return 0;
+    }
+    if op == P_SLASH {
+        // shr rax, k
+        asm_b3(0x48, 0xc1, 0xe8);
+        asm_byte(k);
+        return 0;
+    }
+    let m = (1 << k) - 1;
+    if k < 32 {
+        // and rax, imm32
+        asm_b2(0x48, 0x25);
+        asm_u32(m);
+    } else if k == 32 {
+        // mov eax, eax
+        asm_b2(0x89, 0xc0);
+    } else {
+        // shl rax, 64 - k; shr rax, 64 - k
+        asm_b3(0x48, 0xc1, 0xe0);
+        asm_byte(64 - k);
+        asm_b3(0x48, 0xc1, 0xe8);
+        asm_byte(64 - k);
+    }
+    return 0;
+}
+
+// rax = rax op (the simple operand of kind sk, value v), rax at most lu.
+@total fn t0_gen_op_simple(op: u64, sk: u64, v: u64, lu: u64) -> u64 {
     let rm = t0_op_rm(op);
+    if sk == 1 && (op == P_STAR || op == P_SLASH || op == P_PCT) {
+        let pk = t0_log2(v);
+        if pk < 64 {
+            if op == P_STAR {
+                t0_shl_mul(pk, lu);
+            } else {
+                t0_pow2_divmod(op, pk);
+            }
+            return 0;
+        }
+    }
     if sk >= 4 {
         if sk == 4 && op == P_STAR {
             // mul qword [disp32]; jc trap
@@ -2392,10 +2489,24 @@ var r2_end: u64;
             let sk = 0;
             let comm = op == P_PLUS || op == P_AMP || op == P_PIPE || op == P_CARET || op == P_STAR;
             let lu = T0_NOB;
+            // 2^pk * r: the immediate just loaded is dropped, r computed in
+            // rax and shifted (t0_shl_mul).
+            let pk = 64;
             if ld == 0 {
                 gen_value(k);
                 lu = t0_ub_get();
-                sk = t0_simple_rhs(lv);
+                let al = asm_len;
+                if op == P_STAR && t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && asm_code[al - 5] == 0xb8 {
+                    pk = t0_log2(t0_im_v);
+                    if pk < 64 {
+                        asm_len = al - 5;
+                        t0_im_end = 0;
+                        t0_ub_end = 0;
+                    }
+                }
+                if pk == 64 {
+                    sk = t0_simple_rhs(lv);
+                }
             } else {
                 lu = t0_bm_get(ld - 1);
                 sk = t0_simple_rhs(lv);
@@ -2417,7 +2528,12 @@ var r2_end: u64;
                     ld = 0;
                 }
             }
-            if sk == 3 {
+            if pk < 64 {
+                gen_value(gen_expr(dep - 1, lv + 1));
+                let ru = t0_ub_get();
+                t0_shl_mul(pk, ru);
+                t0_ub_fin(op, lu, ru, 0);
+            } else if sk == 3 {
                 t0_adv();
             } else if ld != 0 {
                 gen_value(gen_expr(dep - 1, lv + 1));
@@ -2448,7 +2564,7 @@ var r2_end: u64;
                 gen_op(op);
             } else if sk != 0 {
                 let v = r_sym;
-                t0_gen_op_simple(op, sk, v);
+                t0_gen_op_simple(op, sk, v, lu);
                 t0_adv();
                 if sk == 1 {
                     t0_ub_fin(op, lu, v, 1);
