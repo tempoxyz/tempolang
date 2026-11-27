@@ -713,14 +713,14 @@ fn rd_aput(i: u64) -> u64 {
     rd_tobb(32, b + 6);
     rd_tobb(64, b + 10);
     let bb = bufaddr(rd_bb);
-    return v3t_aput(e, 1, rd_m[b + 1], bb, bb + 32, bb + 64);
+    return v3t_aput(v3t_own(0), e, 1, rd_m[b + 1], bb, bb + 32, bb + 64);
 }
 
 fn rd_akill(i: u64) -> u64 {
     let w = rd_open + 1;
     let b = rd_aw(w, i);
     let e = rd_aentry(i);
-    v3t_akill(e, bufaddr(rd_che));
+    v3t_akill(v3t_own(0), e, bufaddr(rd_che));
     rd_m[rd_fa(w, i)] = 3;
     rd_m[b] = 0;
     rd_m[b + 1] = 0;
@@ -741,7 +741,7 @@ fn rd_sput(i: u64, j: u64) -> u64 {
     if rd_m[b] == 0 {
         // the backend's touch before an sstore on an absent account
         let a = rd_aentry(i);
-        v3t_aput(a, 1, 0, bufaddr(rd_zero), bufaddr(rd_che), bufaddr(rd_zero));
+        v3t_aput(v3t_own(0), a, 1, 0, bufaddr(rd_zero), bufaddr(rd_che), bufaddr(rd_zero));
         rd_m[rd_fa(w, i)] = rd_m[rd_fa(w, i)] | 1;
         rd_m[b] = 1;
         rd_m[b + 1] = 0;
@@ -754,7 +754,7 @@ fn rd_sput(i: u64, j: u64) -> u64 {
     rd_rword(m);
     let e = rd_sentry(i, j);
     rd_tobb(96, m);
-    return v3t_sput(e, bufaddr(rd_bb) + 96);
+    return v3t_sput(v3t_own(0), e, bufaddr(rd_bb) + 96);
 }
 
 fn rd_checkpoint() -> u64 {
@@ -772,7 +772,7 @@ fn rd_revert() -> u64 {
         return 0;
     }
     let k = rd_below(rd_cpn);
-    let r = v3t_revert(rd_cpv[k]);
+    let r = v3t_revert(v3t_own(0), rd_cpv[k]);
     if r != 0 {
         rd_bad(13, k, 0, r, 0);
     }
@@ -798,7 +798,7 @@ fn rd_seal() -> u64 {
 }
 
 fn rd_abort() -> u64 {
-    v3t_abort();
+    v3t_abort(v3t_own(0));
     rd_tst[rd_open] = 0;
     rd_tpar[rd_open] = RD_NONE;
     rd_open = RD_NONE;
@@ -849,7 +849,7 @@ fn rd_position(t: u64) -> u64 {
 }
 
 fn rd_drop(x: u64) -> u64 {
-    let r = v3t_drop(x);
+    let r = v3t_drop(v3t_own(0), x);
     if r != 0 {
         rd_bad(16, x, 0, r, 0);
     }
@@ -890,7 +890,7 @@ fn rd_commit() -> u64 {
     if r == RD_NONE || rd_below(5) == 0 {
         let y = rd_pick();
         if y != RD_NONE && y != r {
-            let q = v3t_commit1(y);
+            let q = v3t_commit1(v3t_own(0), y);
             if q != 1 {
                 rd_bad(17, y, 0, q, 1);
             }
@@ -898,7 +898,7 @@ fn rd_commit() -> u64 {
         if rd_below(9) == 0 {
             // a free slot is not one either
             let f = rd_lowfree();
-            if f < RD_MB && v3t_commit1(f) != 1 {
+            if f < RD_MB && v3t_commit1(v3t_own(0), f) != 1 {
                 rd_bad(18, f, 0, 0, 1);
             }
         }
@@ -908,7 +908,7 @@ fn rd_commit() -> u64 {
     }
     // the store first (as v2_finalize before the table's commit)
     // (the store's epoch moves first, as before v2_finalize)
-    v3t_store_ahead();
+    v3t_store_ahead(v3t_own(0));
     rr_snap(v3t_rd_epoch() + 1, r + 1);
     rr_lag_done();
     // the store's finalize takes a while (a WAL record, a delta layer)
@@ -920,7 +920,7 @@ fn rd_commit() -> u64 {
             k = k + 1;
         }
     }
-    let res = v3t_commit1(r);
+    let res = v3t_commit1(v3t_own(0), r);
     if res != 0 {
         rd_bad(19, r, 0, res, 0);
         return 0;
@@ -960,7 +960,7 @@ fn rd_commit() -> u64 {
 
 fn rd_evict(abud: u64, sbud: u64) -> u64 {
     rr_lag_lim();
-    rd_evicted = rd_evicted + v3t_evict(abud, sbud);
+    rd_evicted = rd_evicted + v3t_evict(v3t_own(0), abud, sbud);
     return 0;
 }
 
@@ -1022,7 +1022,7 @@ fn rd_step1() -> u64 {
             rd_drop(y);
         } else {
             // not a sealed slot: 1, nothing changes
-            let q = v3t_drop(rd_below(RD_MB));
+            let q = v3t_drop(v3t_own(0), rd_below(RD_MB));
             if q != 1 {
                 rd_bad(20, 0, 0, q, 1);
             }

@@ -611,7 +611,7 @@ fn d3s_own() -> u64 {
 
 @span(bal, 32, ch, 32, cc, 32) fn d3s_aput(e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
     d3s_own();
-    let rc = v3t_aput(e, exists, nonce, bal, ch, cc);
+    let rc = v3t_aput(v3t_own(D3_O_APUT), e, exists, nonce, bal, ch, cc);
     if d3s_live() == 1 {
         d3s_acct_e(e);
     }
@@ -620,7 +620,7 @@ fn d3s_own() -> u64 {
 
 @span(val, 32) fn d3s_sput(s: u64, val: u64) -> u64 {
     d3s_own();
-    let rc = v3t_sput(s, val);
+    let rc = v3t_sput(v3t_own(D3_O_SPUT), s, val);
     if d3s_live() == 1 {
         d3s_slot_e(s);
     }
@@ -629,7 +629,7 @@ fn d3s_own() -> u64 {
 
 @span(ch, 32) fn d3s_akill(e: u64, ch: u64) -> u64 {
     d3s_own();
-    let rc = v3t_akill(e, ch);
+    let rc = v3t_akill(v3t_own(D3_O_AKILL), e, ch);
     if d3s_live() == 1 {
         d3s_acct_e(e);
     }
@@ -687,8 +687,9 @@ fn d3s_flush_cap() -> u64 {
 // the undone writes touched; each is streamed at its restored value.
 fn d3s_revert(cp: u64) -> u64 {
     d3s_own();
+    let ow = v3t_own(D3_O_REVERT);
     if d3s_up == 0 || cp > v3t_jn {
-        return v3t_revert(cp);
+        return v3t_revert(ow, cp);
     }
     d3s_sync();
     let o = v3t_open_slot();
@@ -706,7 +707,7 @@ fn d3s_revert(cp: u64) -> u64 {
         }
         i = i + 1;
     }
-    let rc = v3t_revert(cp);
+    let rc = v3t_revert(ow, cp);
     d3s_flush_cap();
     return rc;
 }
@@ -734,14 +735,15 @@ fn d3s_cap_slot(x: u64) -> u64 {
 // values.
 fn d3s_abort() -> u64 {
     d3s_own();
+    let ow = v3t_own(D3_O_ABORT);
     let o = v3t_open_slot();
     if d3s_up == 0 || o >= D3_OV {
-        return v3t_abort();
+        return v3t_abort(ow);
     }
     d3s_sync();
     d3s_ncap = 0;
     d3s_cap_slot(o);
-    let rc = v3t_abort();
+    let rc = v3t_abort(ow);
     if d3s_np > 0 && d3s_p[d3s_np - 1] == o {
         d3s_np = d3s_np - 1;
     }
@@ -757,6 +759,7 @@ fn d3s_abort() -> u64 {
 // v3t_drop would), so r3 follows while x's slots still list their writes.
 fn d3s_drop(x: u64) -> u64 {
     d3s_own();
+    let ow = v3t_own(D3_O_DROP);
     if d3s_up == 1 && x < D3_OV && v3t_state(x) == 2 && v3t_open_slot() == V3T_NONE {
         let t = v3t_tip_slot();
         if t < D3_OV && v3t_under(t, x) == 1 {
@@ -764,7 +767,7 @@ fn d3s_drop(x: u64) -> u64 {
         }
         d3s_sync();
     }
-    return v3t_drop(x);
+    return v3t_drop(ow, x);
 }
 
 // d3_commit1's v3t_commit1 (the table positioned at x): r3's bottom slot
@@ -772,13 +775,14 @@ fn d3s_drop(x: u64) -> u64 {
 // synced to x first.
 fn d3s_commit1(x: u64) -> u64 {
     d3s_own();
+    let ow = v3t_own(D3_O_COMMIT);
     if d3s_up == 0 {
-        return v3t_commit1(x);
+        return v3t_commit1(ow, x);
     }
     if d3s_np == 0 || d3s_p[0] != x {
         d3s_sync();
     }
-    let rc = v3t_commit1(x);
+    let rc = v3t_commit1(ow, x);
     if rc == 0 && d3s_np > 0 && d3s_p[0] == x {
         let n = d3s_np;
         let i = 1;
@@ -1024,13 +1028,13 @@ fn d3s_fin(x: u64) -> u64 {
     }
     if d3x_on == 1 {
         // the stager stages and finalizes it (node/state_disk3_stx.tl)
-        v3t_store_ahead();
+        v3t_store_ahead(v3t_own(D3_O_STORE));
         let q = d3x_build(x, d3s_cbn, srn, 1, bufaddr(d3s_fr));
         d3x_publish(q, wadd(v3t_epoch, 1), bufaddr(d3s_fr));
         d3x_n_fpub = wadd(d3x_n_fpub, 1);
         return 0;
     }
-    v3t_store_ahead();
+    v3t_store_ahead(v3t_own(D3_O_STORE));
     d3s_bk_hand(d3_onum[x], 0, bkn);
     v3p_note_staged();
     let sn = srn;

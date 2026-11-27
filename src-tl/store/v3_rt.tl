@@ -107,14 +107,25 @@ unit V3Ov;
 // without CLONE_VM, give every child the page zero-filled, so a forked copy
 // of the owner (a build child, a recovery or parallel worker, the mempool
 // process, a front worker, the stager, a fork site written later) holds no
-// handle with nothing run at its fork site. Every insert (v3t_afill,
-// v3t_sfill, v3t_sfill_h, and v3t_anew, v3t_snew, v3t_sfill1 under them)
-// takes a V3Own, which only v3t_own(site) makes, after it reads the handle
-// (one load, no system call); a token goes stale at a fork in the function
-// that holds it (tl0c 118), so none is handed to a child, and a child that
-// reaches an insert, on a read miss or anywhere else, halts in v3t_own
-// (exit 92, naming the caller's site) before it writes an index cell, a
-// slab entry or a seqlock word. Word 8 is the forked-reader handle: 1 in the
+// handle with nothing run at its fork site. Every function here that writes
+// a shared word takes a V3Own: the inserts (v3t_afill, v3t_sfill,
+// v3t_sfill_h; v3t_anew, v3t_snew, v3t_sfill1 under them), the open block's
+// writes (v3t_aput, v3t_sput, v3t_akill), its undo and drops (v3t_revert,
+// v3t_abort, v3t_drop), the commit (v3t_commit1), eviction (v3t_evict),
+// v3t_aset_srne, the store's published epoch (v3t_store_ahead) and every
+// helper under them that writes the slabs, the journal or the index. Only
+// v3t_own(site) makes one, after it reads the handle (one load, no system
+// call); a token goes stale at a fork in the function that holds it (tl0c
+// 118), so none is handed to a child, and a child that reaches a write, on
+// a read miss or anywhere else, halts in v3t_own (exit 92, naming the
+// caller's site) before it writes an index cell, a slab entry, a journal
+// record or a seqlock word. What takes none writes only this process's own
+// words (v3t_position, v3t_begin, v3t_seal, v3t_veil: the path marks and
+// overlay slots are private), or is a hit's referenced bit (v3t_aget,
+// v3t_sget: the reader dispatch, node/state_disk3.tl d3_rd, keeps a forked
+// process off them), or is called from the stager (node/state_disk3_stx.tl:
+// staging's dedup stamp v3t_stamp, eviction's published limit
+// v3t_evict_lim), left to that file's owner. Word 8 is the forked-reader handle: 1 in the
 // one process that reads through the v2 reader slot reserved for it
 // (v3t_rdhold_set, node/state_disk3.tl d3_rd), zero in its own children.
 unit V3Own = v3t_own until fork;
@@ -181,7 +192,7 @@ var v3t_slow: u64;                       // tests only: spins inside each change
 var v3t_slowx: u64;
 var v3t_ts: [u8; 16];                    // v3t_rd_nap's timespec
 var v3t_wof0: u64;                       // the owner's handle page (v3t_wof, in v3t_init)
-var v3t_m_own: [u8; 64] = "\nv3_rt: an insert outside the table's owner (forked), site ";
+var v3t_m_own: [u8; 64] = "\nv3_rt: a write outside the table's owner (forked), site ";
 const V3T_E_OWN = 92;                    // v3t_own's exit
 
 @total fn v3t_halt(code: u64) -> u64 {
@@ -220,7 +231,7 @@ const V3T_E_OWN = 92;                    // v3t_own's exit
     return 1;
 }
 
-// The owner's token, for an insert by the caller at site (a number its
+// The owner's token, for a write by the caller at site (a number its
 // file lists; 0 the drivers); outside the owner: a message and exit 92.
 @total fn v3t_own(site: u64) -> V3Own {
     if v3t_wof0 == 0 || pf_r64(v3t_wp(), 4096, 0) != 1 {
@@ -797,7 +808,7 @@ fn v3t_asrne(e: u64) -> u64 {
 
 // The stored storage's emptiness learned (the committed value is the same:
 // the stamp stays).
-fn v3t_aset_srne(e: u64, v: u64) -> u64 {
+fn v3t_aset_srne(o: V3Own, e: u64, v: u64) -> u64 {
     let p = v3t_a(e);
     let w0 = v3t_sq_on(p, V3T_AE);
     v3t_w(p, V3T_AE, 192, v);
@@ -1078,7 +1089,7 @@ fn v3t_aexists(e: u64) -> u64 {
     return v3t_cp32(out32, 32, 0, p, V3T_SE, 128);
 }
 
-fn v3t_avnew() -> u64 {
+fn v3t_avnew(o: V3Own) -> u64 {
     let v = v3t_avfree;
     if v != 0 {
         v3t_avfree = v3t_r(v3t_av(v), V3T_AV, 0);
@@ -1094,7 +1105,7 @@ fn v3t_avnew() -> u64 {
     return v;
 }
 
-fn v3t_svnew() -> u64 {
+fn v3t_svnew(o: V3Own) -> u64 {
     let v = v3t_svfree;
     if v != 0 {
         v3t_svfree = v3t_r(v3t_sv(v), V3T_SV, 0);
@@ -1110,7 +1121,7 @@ fn v3t_svnew() -> u64 {
     return v;
 }
 
-fn v3t_avfree1(v: u64) -> u64 {
+fn v3t_avfree1(o: V3Own, v: u64) -> u64 {
     let q = v3t_av(v);
     if v3t_r(q, V3T_AV, 40) != 0 && v3t_nwipe > 0 {
         v3t_nwipe = v3t_nwipe - 1;
@@ -1122,7 +1133,7 @@ fn v3t_avfree1(v: u64) -> u64 {
     return 0;
 }
 
-fn v3t_svfree1(v: u64) -> u64 {
+fn v3t_svfree1(o: V3Own, v: u64) -> u64 {
     let q = v3t_sv(v);
     v3t_w(q, V3T_SV, 16, V3T_NONE);
     v3t_w(q, V3T_SV, 0, v3t_svfree);
@@ -1132,7 +1143,7 @@ fn v3t_svfree1(v: u64) -> u64 {
 }
 
 // Version v unlinked from account entry e's chain (wherever it is).
-fn v3t_aunlink(e: u64, v: u64) -> u64 {
+fn v3t_aunlink(o: V3Own, e: u64, v: u64) -> u64 {
     let p = v3t_a(e);
     let c = v3t_r(p, V3T_AE, 8);
     if c == v {
@@ -1153,7 +1164,7 @@ fn v3t_aunlink(e: u64, v: u64) -> u64 {
     return v3t_halt(V3T_HALT);
 }
 
-fn v3t_sunlink(e: u64, v: u64) -> u64 {
+fn v3t_sunlink(o: V3Own, e: u64, v: u64) -> u64 {
     let p = v3t_s(e);
     let c = v3t_r(p, V3T_SE, 8);
     if c == v {
@@ -1180,7 +1191,7 @@ fn v3t_sunlink(e: u64, v: u64) -> u64 {
 // 24 old wipe | 32 old exists | 40 old nonce | 48 old balance (32) |
 // 80 old code hash | 112 old cc; a slot's old value at 48.
 
-@span(return, V3T_JE) fn v3t_jpush() -> u64 {
+@span(return, V3T_JE) fn v3t_jpush(o: V3Own) -> u64 {
     if v3t_jn == V3T_JMAX {
         // a block of more than 8,388,608 writes
         return v3t_halt(V3T_HALT);
@@ -1192,7 +1203,7 @@ fn v3t_sunlink(e: u64, v: u64) -> u64 {
 
 // The open block's version of account entry e (made, with the entry's
 // visible state, when the block has none yet).
-fn v3t_aown(e: u64) -> u64 {
+fn v3t_aown(o: V3Own, e: u64) -> u64 {
     let x = v3t_open;
     if x >= V3T_OV {
         return v3t_halt(V3T_HALT);
@@ -1201,7 +1212,7 @@ fn v3t_aown(e: u64) -> u64 {
     let h = v3t_r(p, V3T_AE, 8);
     if h != 0 && v3t_r(v3t_av(h), V3T_AV, 16) == x {
         let q0 = v3t_av(h);
-        let j0 = v3t_jpush();
+        let j0 = v3t_jpush(o);
         v3t_w(j0, V3T_JE, 0, 1);
         v3t_w(j0, V3T_JE, 8, h);
         v3t_w(j0, V3T_JE, 16, v3t_r(q0, V3T_AV, 32));
@@ -1213,12 +1224,12 @@ fn v3t_aown(e: u64) -> u64 {
         v3t_cp32(j0, V3T_JE, 112, q0, V3T_AV, 128);
         return h;
     }
-    let v = v3t_avnew();
-    v3t_aown_fill(v, e, x, h);
+    let v = v3t_avnew(o);
+    v3t_aown_fill(o, v, e, x, h);
     v3t_w(p, V3T_AE, 8, v);
     v3t_ov_ah[x] = v;
     v3t_ov_na[x] = wadd(v3t_ov_na[x], 1);
-    let j1 = v3t_jpush();
+    let j1 = v3t_jpush(o);
     v3t_w(j1, V3T_JE, 0, 3);
     v3t_w(j1, V3T_JE, 8, v);
     return v;
@@ -1226,7 +1237,7 @@ fn v3t_aown(e: u64) -> u64 {
 
 // A new account version v of entry e for slot x, with the entry's visible
 // state, linked before h (the entry's chain) and the slot's list.
-@pre(x < V3T_OV) fn v3t_aown_fill(v: u64, e: u64, x: u64, h: u64) -> u64 {
+@pre(x < V3T_OV) fn v3t_aown_fill(o: V3Own, v: u64, e: u64, x: u64, h: u64) -> u64 {
     let cur = bufaddr(v3t_cur);
     v3t_aget(e, cur);
     let q = v3t_av(v);
@@ -1242,7 +1253,7 @@ fn v3t_aown(e: u64) -> u64 {
     return 0;
 }
 
-fn v3t_sown(e: u64) -> u64 {
+fn v3t_sown(o: V3Own, e: u64) -> u64 {
     let x = v3t_open;
     if x >= V3T_OV {
         return v3t_halt(V3T_HALT);
@@ -1251,14 +1262,14 @@ fn v3t_sown(e: u64) -> u64 {
     let h = v3t_r(p, V3T_SE, 8);
     if h != 0 && v3t_r(v3t_sv(h), V3T_SV, 16) == x {
         let q0 = v3t_sv(h);
-        let j0 = v3t_jpush();
+        let j0 = v3t_jpush(o);
         v3t_w(j0, V3T_JE, 0, 2);
         v3t_w(j0, V3T_JE, 8, h);
         v3t_w(j0, V3T_JE, 16, v3t_r(q0, V3T_SV, 32));
         v3t_cp32(j0, V3T_JE, 48, q0, V3T_SV, 40);
         return h;
     }
-    let v = v3t_svnew();
+    let v = v3t_svnew(o);
     let q1 = v3t_sv(v);
     v3t_w(q1, V3T_SV, 8, e);
     v3t_w(q1, V3T_SV, 16, x);
@@ -1267,7 +1278,7 @@ fn v3t_sown(e: u64) -> u64 {
     v3t_w(p, V3T_SE, 8, v);
     v3t_ov_sh[x] = v;
     v3t_ov_ns[x] = wadd(v3t_ov_ns[x], 1);
-    let j1 = v3t_jpush();
+    let j1 = v3t_jpush(o);
     v3t_w(j1, V3T_JE, 0, 4);
     v3t_w(j1, V3T_JE, 8, v);
     return v;
@@ -1275,8 +1286,8 @@ fn v3t_sown(e: u64) -> u64 {
 
 // Account entry e written in the open block: exists, nonce, balance, code
 // hash and cc (a destroy since stays: its slots stay wiped).
-@span(bal, 32, ch, 32, cc, 32) fn v3t_aput(e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
-    let v = v3t_aown(e);
+@span(bal, 32, ch, 32, cc, 32) fn v3t_aput(o: V3Own, e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    let v = v3t_aown(o, e);
     let q = v3t_av(v);
     v3t_wp = wadd(v3t_wp, 1);
     v3t_w(q, V3T_AV, 32, v3t_wp);
@@ -1291,8 +1302,8 @@ fn v3t_sown(e: u64) -> u64 {
 // Account entry e destroyed in the open block: absent, its storage wiped
 // (every slot written before reads zero). ch: the code hash an absent
 // account reads (keccak of nothing).
-@span(ch, 32) fn v3t_akill(e: u64, ch: u64) -> u64 {
-    let v = v3t_aown(e);
+@span(ch, 32) fn v3t_akill(o: V3Own, e: u64, ch: u64) -> u64 {
+    let v = v3t_aown(o, e);
     let q = v3t_av(v);
     v3t_wp = wadd(v3t_wp, 1);
     if v3t_r(q, V3T_AV, 40) == 0 {
@@ -1312,8 +1323,8 @@ fn v3t_sown(e: u64) -> u64 {
     return 0;
 }
 
-@span(val, 32) fn v3t_sput(e: u64, val: u64) -> u64 {
-    let v = v3t_sown(e);
+@span(val, 32) fn v3t_sput(o: V3Own, e: u64, val: u64) -> u64 {
+    let v = v3t_sown(o, e);
     let q = v3t_sv(v);
     v3t_wp = wadd(v3t_wp, 1);
     v3t_w(q, V3T_SV, 32, v3t_wp);
@@ -1326,7 +1337,7 @@ fn v3t_sown(e: u64) -> u64 {
 }
 
 // Journal record j undone.
-@span(jr, V3T_JE) fn v3t_undo(jr: u64) -> u64 {
+@span(jr, V3T_JE) fn v3t_undo(o: V3Own, jr: u64) -> u64 {
     let kind = v3t_r(jr, V3T_JE, 0);
     let v = v3t_r(jr, V3T_JE, 8);
     let x = v3t_open;
@@ -1334,7 +1345,7 @@ fn v3t_sown(e: u64) -> u64 {
         return v3t_halt(V3T_HALT);
     }
     if kind == 1 {
-        return v3t_undo_a(jr, v, x);
+        return v3t_undo_a(o, jr, v, x);
     }
     if kind == 2 {
         let q2 = v3t_sv(v);
@@ -1346,15 +1357,15 @@ fn v3t_sown(e: u64) -> u64 {
         return 0;
     }
     if kind == 3 {
-        return v3t_undo_av(v, x);
+        return v3t_undo_av(o, v, x);
     }
     if kind == 4 {
-        return v3t_undo_sv(v, x);
+        return v3t_undo_sv(o, v, x);
     }
     return v3t_halt(V3T_HALT);
 }
 
-@span(jr, V3T_JE) @pre(x < V3T_OV) fn v3t_undo_a(jr: u64, v: u64, x: u64) -> u64 {
+@span(jr, V3T_JE) @pre(x < V3T_OV) fn v3t_undo_a(o: V3Own, jr: u64, v: u64, x: u64) -> u64 {
     let q = v3t_av(v);
     let ow = v3t_r(jr, V3T_JE, 24);
     let cw = v3t_r(q, V3T_AV, 40);
@@ -1376,7 +1387,7 @@ fn v3t_sown(e: u64) -> u64 {
 
 // A version the open block made, undone: the newest of its entry's chain
 // and of the open block's list.
-@pre(x < V3T_OV) fn v3t_undo_av(v: u64, x: u64) -> u64 {
+@pre(x < V3T_OV) fn v3t_undo_av(o: V3Own, v: u64, x: u64) -> u64 {
     let q = v3t_av(v);
     let e = v3t_r(q, V3T_AV, 8);
     if v3t_ov_ah[x] != v || v3t_r(v3t_a(e), V3T_AE, 8) != v {
@@ -1388,10 +1399,10 @@ fn v3t_sown(e: u64) -> u64 {
     v3t_ov_ah[x] = v3t_r(q, V3T_AV, 24);
     v3t_ov_na[x] = wsub(v3t_ov_na[x], 1);
     v3t_w(v3t_a(e), V3T_AE, 8, v3t_r(q, V3T_AV, 0));
-    return v3t_avfree1(v);
+    return v3t_avfree1(o, v);
 }
 
-@pre(x < V3T_OV) fn v3t_undo_sv(v: u64, x: u64) -> u64 {
+@pre(x < V3T_OV) fn v3t_undo_sv(o: V3Own, v: u64, x: u64) -> u64 {
     let q = v3t_sv(v);
     let e = v3t_r(q, V3T_SV, 8);
     if v3t_ov_sh[x] != v || v3t_r(v3t_s(e), V3T_SE, 8) != v {
@@ -1400,18 +1411,18 @@ fn v3t_sown(e: u64) -> u64 {
     v3t_ov_sh[x] = v3t_r(q, V3T_SV, 24);
     v3t_ov_ns[x] = wsub(v3t_ov_ns[x], 1);
     v3t_w(v3t_s(e), V3T_SE, 8, v3t_r(q, V3T_SV, 0));
-    return v3t_svfree1(v);
+    return v3t_svfree1(o, v);
 }
 
 // Every write since checkpoint cp undone: 0, or 1 when cp is not one.
-fn v3t_revert(cp: u64) -> u64 {
+fn v3t_revert(o: V3Own, cp: u64) -> u64 {
     if cp > v3t_jn {
         return 1;
     }
     let n = 0;
     while v3t_jn > cp && n < V3T_JMAX fuel V3T_JMAX {
         v3t_jn = v3t_jn - 1;
-        v3t_undo(v3t_j(v3t_jn));
+        v3t_undo(o, v3t_j(v3t_jn));
         n = n + 1;
     }
     return 0;
@@ -1529,7 +1540,7 @@ fn v3t_seal() -> u64 {
 }
 
 // Every version of slot x unlinked and freed (the slot stays).
-fn v3t_free_versions(x: u64) -> u64 {
+fn v3t_free_versions(o: V3Own, x: u64) -> u64 {
     if x >= V3T_OV {
         return v3t_halt(V3T_HALT);
     }
@@ -1538,8 +1549,8 @@ fn v3t_free_versions(x: u64) -> u64 {
     while v != 0 && n < V3T_AVMAX fuel V3T_AVMAX {
         let qa = v3t_av(v);
         let nx = v3t_r(qa, V3T_AV, 24);
-        v3t_aunlink(v3t_r(qa, V3T_AV, 8), v);
-        v3t_avfree1(v);
+        v3t_aunlink(o, v3t_r(qa, V3T_AV, 8), v);
+        v3t_avfree1(o, v);
         v = nx;
         n = n + 1;
     }
@@ -1548,8 +1559,8 @@ fn v3t_free_versions(x: u64) -> u64 {
     while u != 0 && k < V3T_SVMAX fuel V3T_SVMAX {
         let qs = v3t_sv(u);
         let ny = v3t_r(qs, V3T_SV, 24);
-        v3t_sunlink(v3t_r(qs, V3T_SV, 8), u);
-        v3t_svfree1(u);
+        v3t_sunlink(o, v3t_r(qs, V3T_SV, 8), u);
+        v3t_svfree1(o, u);
         u = ny;
         k = k + 1;
     }
@@ -1561,11 +1572,11 @@ fn v3t_free_versions(x: u64) -> u64 {
     return 0;
 }
 
-fn v3t_free_slot(x: u64) -> u64 {
+fn v3t_free_slot(o: V3Own, x: u64) -> u64 {
     if x >= V3T_OV {
         return v3t_halt(V3T_HALT);
     }
-    v3t_free_versions(x);
+    v3t_free_versions(o, x);
     v3t_ov_st[x] = 0;
     v3t_ov_par[x] = V3T_NONE;
     v3t_on[x] = 0;
@@ -1573,14 +1584,14 @@ fn v3t_free_slot(x: u64) -> u64 {
 }
 
 // The open block dropped; the state stays at its parent.
-fn v3t_abort() -> u64 {
+fn v3t_abort(o: V3Own) -> u64 {
     let x = v3t_open;
     if x >= V3T_OV {
         return 0;
     }
     v3t_open = V3T_NONE;
     v3t_jn = 0;
-    return v3t_free_slot(x);
+    return v3t_free_slot(o, x);
 }
 
 // 1 when slot i is x or descends from it.
@@ -1599,7 +1610,7 @@ fn v3t_under(i: u64, x: u64) -> u64 {
 
 // Sealed slot x and its descendants dropped (no block open). When the
 // state stands on one of them it moves to x's parent.
-fn v3t_drop(x: u64) -> u64 {
+fn v3t_drop(o: V3Own, x: u64) -> u64 {
     if x >= V3T_OV || v3t_ov_st[x] != 2 || v3t_open != V3T_NONE {
         return 1;
     }
@@ -1618,7 +1629,7 @@ fn v3t_drop(x: u64) -> u64 {
     i = 0;
     while i < V3T_OV fuel V3T_OV {
         if v3t_mark[i] == 1 {
-            v3t_free_slot(i);
+            v3t_free_slot(o, i);
         }
         i = i + 1;
     }
@@ -1631,7 +1642,7 @@ fn v3t_drop(x: u64) -> u64 {
 // slot entry of its account), its children become children of the head,
 // and every other child of the head is dropped with its descendants.
 // 0, or 1 when x is not such a slot.
-fn v3t_commit1(x: u64) -> u64 {
+fn v3t_commit1(o: V3Own, x: u64) -> u64 {
     if x >= V3T_OV || v3t_ov_st[x] != 2 || v3t_ov_par[x] != V3T_NONE || v3t_open != V3T_NONE {
         return 1;
     }
@@ -1652,14 +1663,14 @@ fn v3t_commit1(x: u64) -> u64 {
     i = 0;
     while i < V3T_OV fuel V3T_OV {
         if v3t_mark[i] == 1 {
-            v3t_free_slot(i);
+            v3t_free_slot(o, i);
         }
         i = i + 1;
     }
-    v3t_collapse_a(x);
-    v3t_collapse_s(x);
+    v3t_collapse_a(o, x);
+    v3t_collapse_s(o, x);
     v3t_on[x] = 0;
-    v3t_free_slot(x);
+    v3t_free_slot(o, x);
     i = 0;
     while i < V3T_OV fuel V3T_OV {
         if v3t_ov_st[i] != 0 && v3t_ov_par[i] == x {
@@ -1672,7 +1683,7 @@ fn v3t_commit1(x: u64) -> u64 {
     }
     v3t_epoch = v3t_nst;
     if v3t_sepoch < v3t_epoch {
-        v3t_store_set(v3t_epoch);
+        v3t_store_set(o, v3t_epoch);
     }
     // before the epoch: a reader that pins it sees its wipes
     v3t_w(v3t_hd(), V3T_HDB, 24, v3t_wep);
@@ -1682,7 +1693,7 @@ fn v3t_commit1(x: u64) -> u64 {
 
 // Accounts: committed := slot x's versions (a wipe zeroes the account's
 // slot entries first).
-@pre(x < V3T_OV) fn v3t_collapse_a(x: u64) -> u64 {
+@pre(x < V3T_OV) fn v3t_collapse_a(o: V3Own, x: u64) -> u64 {
     let v = v3t_ov_ah[x];
     let n = 0;
     while v != 0 && n < V3T_AVMAX fuel V3T_AVMAX {
@@ -1699,7 +1710,7 @@ fn v3t_commit1(x: u64) -> u64 {
             v3t_wep = v3t_nst;
             v3t_w(p, V3T_AE, 192, 0);
             if v3t_r(p, V3T_AE, 200) > 0 {
-                v3t_wipe_scan(e);
+                v3t_wipe_scan(o, e);
             }
         }
         v3t_sq_off(p, V3T_AE, w0, v3t_nst);
@@ -1711,7 +1722,7 @@ fn v3t_commit1(x: u64) -> u64 {
 
 // Slots: committed := slot x's versions, unless written before their
 // account's wipe in x.
-@pre(x < V3T_OV) fn v3t_collapse_s(x: u64) -> u64 {
+@pre(x < V3T_OV) fn v3t_collapse_s(o: V3Own, x: u64) -> u64 {
     let v = v3t_ov_sh[x];
     let n = 0;
     while v != 0 && n < V3T_SVMAX fuel V3T_SVMAX {
@@ -1755,7 +1766,7 @@ fn v3t_awipe_in(a: u64, x: u64) -> u64 {
 }
 
 // Every slot entry of account entry a committed as zero (a committed wipe).
-fn v3t_wipe_scan(a: u64) -> u64 {
+fn v3t_wipe_scan(o: V3Own, a: u64) -> u64 {
     v3t_n_wscan = wadd(v3t_n_wscan, 1);
     let i = 1;
     while i <= v3t_shw && i < V3T_SMAX fuel V3T_SMAX {
@@ -1820,7 +1831,7 @@ fn v3t_sv_ent(v: u64) -> u64 {
 
 // Index cell holding entry e of hash h emptied (linear probing: the cells
 // after it move back where their home allows).
-fn v3t_ix_del(six: u64, h: u64, e: u64) -> u64 {
+fn v3t_ix_del(o: V3Own, six: u64, h: u64, e: u64) -> u64 {
     let cap = v3t_acap;
     if six == 1 {
         cap = v3t_scap;
@@ -1867,14 +1878,14 @@ fn v3t_ix_del(six: u64, h: u64, e: u64) -> u64 {
         let dh = wsub(j, home) & m;
         let dj = wsub(j, hole) & m;
         if dh >= dj {
-            v3t_ixw(six, hole, c);
+            v3t_ixw(o, six, hole, c);
             hole = j;
             v3t_spin();
         }
         j = (j + 1) & m;
         n = n + 1;
     }
-    v3t_ixw(six, hole, 0);
+    v3t_ixw(o, six, hole, 0);
     return 0;
 }
 
@@ -1885,7 +1896,7 @@ fn v3t_ixr(six: u64, i: u64) -> u64 {
     return v3t_r(v3t_aixc(i), 8, 0);
 }
 
-fn v3t_ixw(six: u64, i: u64, c: u64) -> u64 {
+fn v3t_ixw(o: V3Own, six: u64, i: u64, c: u64) -> u64 {
     if six == 1 {
         return v3t_w(v3t_sixc(i), 8, 0, c);
     }
@@ -1910,26 +1921,26 @@ fn v3t_evict_lim(lim: u64) -> u64 {
 // Eviction's sequence word (header 16) one more: odd while a pass may move
 // index cells (v3t_ix_del's backward shift can hide a resident key from a
 // forked reader's probe meanwhile), even after it.
-fn v3t_evmark() -> u64 {
+fn v3t_evmark(o: V3Own) -> u64 {
     v3t_evseq = wadd(v3t_evseq, 1);
     return v3t_w(v3t_hd(), V3T_HDB, 16, v3t_evseq);
 }
 
-fn v3t_evict(abud: u64, sbud: u64) -> u64 {
+fn v3t_evict(o: V3Own, abud: u64, sbud: u64) -> u64 {
     if v3t_open != V3T_NONE {
         return 0;
     }
     if v3t_sn <= sbud && v3t_an <= abud {
         return 0;
     }
-    v3t_evmark();
-    let gs = v3t_evict_ss(sbud);
-    let got = wadd(gs, v3t_evict_aa(abud));
-    v3t_evmark();
+    v3t_evmark(o);
+    let gs = v3t_evict_ss(o, sbud);
+    let got = wadd(gs, v3t_evict_aa(o, abud));
+    v3t_evmark(o);
     return got;
 }
 
-fn v3t_evict_ss(sbud: u64) -> u64 {
+fn v3t_evict_ss(o: V3Own, sbud: u64) -> u64 {
     let got = 0;
     let steps = 0;
     let lim = wmul(v3t_shw, 2);
@@ -1939,13 +1950,13 @@ fn v3t_evict_ss(sbud: u64) -> u64 {
             e = 1;
         }
         v3t_shand = e;
-        got = wadd(got, v3t_evict_s1(e));
+        got = wadd(got, v3t_evict_s1(o, e));
         steps = steps + 1;
     }
     return got;
 }
 
-fn v3t_evict_aa(abud: u64) -> u64 {
+fn v3t_evict_aa(o: V3Own, abud: u64) -> u64 {
     let got = 0;
     let k = 0;
     let lim2 = wmul(v3t_ahw, 2);
@@ -1955,7 +1966,7 @@ fn v3t_evict_aa(abud: u64) -> u64 {
             f = 1;
         }
         v3t_ahand = f;
-        got = wadd(got, v3t_evict_a1(f));
+        got = wadd(got, v3t_evict_a1(o, f));
         k = k + 1;
     }
     return got;
@@ -1963,7 +1974,7 @@ fn v3t_evict_aa(abud: u64) -> u64 {
 
 // Slot entry e evicted when clean and not referenced since the last round
 // (a referenced one loses its mark): 1 when it was.
-fn v3t_evict_s1(e: u64) -> u64 {
+fn v3t_evict_s1(o: V3Own, e: u64) -> u64 {
     let p = v3t_s(e);
     let fl = v3t_r(p, V3T_SE, 0);
     if (fl & 1) == 0 || (v3t_r(p, V3T_SE, 8) != 0 && v3t_canary != 3) {
@@ -1976,7 +1987,7 @@ fn v3t_evict_s1(e: u64) -> u64 {
         v3t_w(p, V3T_SE, 0, fl & 0xFFFFFFFFFFFFFFFD);
         return 0;
     }
-    v3t_ix_del(1, v3t_r(p, V3T_SE, 16), e);
+    v3t_ix_del(o, 1, v3t_r(p, V3T_SE, 16), e);
     let pa = v3t_a(v3t_r(p, V3T_SE, 24));
     v3t_w(pa, V3T_AE, 200, wsub(v3t_r(pa, V3T_AE, 200), 1));
     v3t_sq_put(p, V3T_SE, fl, 0, 0);
@@ -1989,7 +2000,7 @@ fn v3t_evict_s1(e: u64) -> u64 {
     return 1;
 }
 
-fn v3t_evict_a1(e: u64) -> u64 {
+fn v3t_evict_a1(o: V3Own, e: u64) -> u64 {
     let p = v3t_a(e);
     let fl = v3t_r(p, V3T_AE, 0);
     if (fl & 1) == 0 || v3t_r(p, V3T_AE, 8) != 0 || v3t_r(p, V3T_AE, 200) != 0 {
@@ -2002,7 +2013,7 @@ fn v3t_evict_a1(e: u64) -> u64 {
         v3t_w(p, V3T_AE, 0, fl & 0xFFFFFFFFFFFFFFFD);
         return 0;
     }
-    v3t_ix_del(0, v3t_r(p, V3T_AE, 16), e);
+    v3t_ix_del(o, 0, v3t_r(p, V3T_AE, 16), e);
     v3t_sq_put(p, V3T_AE, fl, 0, 0);
     v3t_w(p, V3T_AE, 216, v3t_afree);
     v3t_afree = e;
@@ -2016,11 +2027,11 @@ fn v3t_evict_a1(e: u64) -> u64 {
 // The store is about to finalize the block the next commit makes (before
 // v2_finalize): its epoch, published, runs one ahead of the table's until
 // v3t_commit1.
-fn v3t_store_ahead() -> u64 {
-    return v3t_store_set(wadd(v3t_epoch, 1));
+fn v3t_store_ahead(o: V3Own) -> u64 {
+    return v3t_store_set(o, wadd(v3t_epoch, 1));
 }
 
-fn v3t_store_set(ep: u64) -> u64 {
+fn v3t_store_set(o: V3Own, ep: u64) -> u64 {
     v3t_sepoch = ep;
     return v3t_w(v3t_hd(), V3T_HDB, 8, ep);
 }

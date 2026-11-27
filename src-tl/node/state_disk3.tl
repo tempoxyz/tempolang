@@ -69,6 +69,18 @@ const D3_O_SETCODE = 4;            // bk_state_set_code's d3_cadd
 const D3_O_PFA = 5;                // the prefetch's account fill (node/state_disk3_pfb.tl)
 const D3_O_PFS = 6;                // the prefetch's slot fill
 const D3_O_FEED = 7;               // the nonce feeder's adopt (node/state_disk3_hot.tl d3hf_adopt)
+// ... and its writes (every entry of store/v3_rt.tl that writes a shared
+// word takes the token too)
+const D3_O_APUT = 8;               // an account written (node/state_disk3_r3.tl d3s_aput)
+const D3_O_SPUT = 9;               // a slot written (d3s_sput)
+const D3_O_AKILL = 10;             // an account destroyed (d3s_akill)
+const D3_O_REVERT = 11;            // state_revert (d3s_revert)
+const D3_O_ABORT = 12;             // the open block dropped (d3s_abort)
+const D3_O_DROP = 13;              // sealed blocks dropped (d3s_drop)
+const D3_O_COMMIT = 14;            // a block committed (d3s_commit1)
+const D3_O_EVICT = 15;             // eviction (d3_evict_idle)
+const D3_O_SRNE = 16;              // an account's stored-storage emptiness learned (v3t_aset_srne)
+const D3_O_STORE = 17;             // the store's epoch published ahead (v3t_store_ahead)
 const D3_E_NORD = 92;              // a forked process's state call without a reader slot (d3_rd)
 
 var d3_ready: u64;
@@ -873,7 +885,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
                 st = 1 + d3_any_stored(v3t_aaddr(e));
             }
         }
-        v3t_aset_srne(e, st);
+        v3t_aset_srne(v3t_own(D3_O_SRNE), e, st);
     }
     if st == 1 {
         return 0;
@@ -1296,6 +1308,9 @@ fn d3_begin(number: u64, parent_root32_in: u64) -> u64 {
     if d3_store == 0 {
         return d3_die(89);
     }
+    // the veto again (sb_store_load): the follower's front
+    // (node/rpc_trace_state.tl state_begin_block) clears it before each block
+    if_par_veto = 1;
     if d3_inblk == 0 {
         if parent_root32_in != 0 {
             let p = d3_parent_root(number, d3_raw(parent_root32_in, 32));
@@ -1439,7 +1454,7 @@ fn d3_commit1(x: u64) -> u64 {
     let wipes = v3t_ov_wipes(x);
     if d3_nk > 0 && d3_kept[0] == x {
         // its rooted batch is the bottom kept layer: final without a root
-        v3t_store_ahead();
+        v3t_store_ahead(v3t_own(D3_O_STORE));
         if d3x_on == 1 {
             // its entry, built at the keep, to the stager
             // (node/state_disk3_stx.tl)
@@ -1468,7 +1483,7 @@ fn d3_commit1(x: u64) -> u64 {
             d3s_fin(x);
         } else {
             d3_stage_path(x, V3T_NONE);
-            v3t_store_ahead();
+            v3t_store_ahead(v3t_own(D3_O_STORE));
             v3p_note_staged();
             d3_rc(v2_finalize(d3_onum[x]), 6);
         }
@@ -1550,11 +1565,12 @@ fn d3_evict_idle() -> u64 {
     // the nonce ring's tables take what commits wrote first: an evicted
     // entry's committed value leaves the table
     d3h_sync();
-    let n = v3t_evict(v3t_budget(1), v3t_budget(2));
+    let o = v3t_own(D3_O_EVICT);
+    let n = v3t_evict(o, v3t_budget(1), v3t_budget(2));
     if d3x_on == 1 && (v3t_stat(0) > v3t_budget(1) || v3t_stat(1) > v3t_budget(2)) && d3x_v < v3t_epoch {
         // what the stager's view held back: the view moved on, again
         d3x_advance();
-        n = wadd(n, v3t_evict(v3t_budget(1), v3t_budget(2)));
+        n = wadd(n, v3t_evict(o, v3t_budget(1), v3t_budget(2)));
     }
     d3h_after_evict();
     if n > 0 {
@@ -1922,7 +1938,9 @@ fn sb_store_load(path: u64) -> u64 {
     // child, over this table's one writer: they halted at their first
     // write (93, node/state_disk3_r3.tl d3s_own) and the block stalled, and
     // before that check they wrote the parent's open slot and r3's rings.
-    // Vetoed: every block runs in this process.
+    // Vetoed: every block runs in this process. So does the speculative
+    // build (node/propose.tl pr_fork, the node input's "P 2"): its child
+    // classified the pool through bk_state_* and halted (92) at every view.
     if_par_veto = 1;
     st_fetch = 1;
     // the split mempool process (TL_SPLITVAL=1, node/spv.tl) reads the

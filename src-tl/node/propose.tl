@@ -3619,11 +3619,14 @@ fn pr_fx_spawn(parent: u64, view: u64, ts_ms: u64) -> FxLive {
 
 // Starts the child building the block this validator would propose at
 // view on parent (the glue set the consensus context): 1 started; else
-// the build runs here (pr_sp_build).
+// the build runs here (pr_sp_build). A backend whose state only this
+// process may read builds here too: disk3's record table has one writer
+// (node/state_disk3.tl sb_store_load sets if_par_veto), so a build child
+// halted (exit 92) at its first state read, at every view.
 fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     pr_fx_reap(0); pr_fx_ps = 0;                    // a new child: no deferred load of the last one's block
     pr_sp_ok = 0;
-    if ovl_on() == 0 || vt_self_check != 0 {
+    if ovl_on() == 0 || vt_self_check != 0 || if_par_veto != 0 {
         return pr_sp_build(parent, view, ts_ms);
     }
     if pr_fx == 0 {

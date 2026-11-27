@@ -115,19 +115,31 @@ V2 datadir tool imports for disk3 too.
   process halts (93) before its first write to the table: TL_PAR's per-block workers (node/import.tl
   `imp_px_start`), forked with the block open, executed their share of it through `bk_state_*`, wrote the
   parent's open slot and then r3's ring heads (the R3_E_SEQ stop, exit 74, of 2026-11-27). The store's
-  open now vetoes them (`if_par_veto`, node/state_disk3.tl `sb_store_load`): with TL_PAR or TL_PARX's
-  run-ahead set, every block runs in the validator's process.
+  open now vetoes them (`if_par_veto`, node/state_disk3.tl `sb_store_load`, set again at each
+  `begin_block` since the follower's front clears it): with TL_PAR or TL_PARX's run-ahead set, every
+  block runs in the validator's process. The same veto keeps the speculative build in it
+  (node/propose.tl `pr_fork` builds with `pr_sp_build`, as "P 1" does): with "P 2" its forked child
+  classified the pool through `bk_state_*` and halted (92) at every view.
 - **Reads in a forked process** (one writer, by construction): a read is a write here too. A miss fills
   the shared table (`v3t_afill`, `v3t_sfill`, `v3t_sfill_h`) and a code miss appends to the shared code
   cache (`d3_cadd`), and every hit sets its entry's referenced bit in the seqlock word (`v3t_aget`,
   `v3t_sget`), so a forked child's read raced the owner's inserts, eviction and commits. The owner is
   the process that mapped the table: its handle is word 0 of a private page `v3t_init` maps with
   MADV_WIPEONFORK (`v3t_wof`), zero-filled in every child of fork(2) or clone(2) without CLONE_VM, with
-  nothing run at any fork site. Every insert takes a `V3Own` (`unit V3Own = v3t_own until fork`: a token
-  made before a fork and read after it is tl0c 118), which only `v3t_own(site)` makes after it reads the
-  handle; in a child it halts (exit 92, `v3_rt: an insert outside the table's owner (forked), site S`,
-  the `D3_O_*` sites: 1 d3_acct's miss, 2 d3_slot's, 3 d3_code_get's, 4 bk_state_set_code, 5 and 6 the
-  prefetch's fills, 7 the nonce feeder's adopt). Above that, every state call dispatches through `d3_rd`
+  nothing run at any fork site. Every function of store/v3_rt.tl that writes a shared word takes a
+  `V3Own` (`unit V3Own = v3t_own until fork`: a token made before a fork and read after it is tl0c 118):
+  the inserts, the open block's writes (`v3t_aput`, `v3t_sput`, `v3t_akill`), `v3t_revert`,
+  `v3t_abort`, `v3t_drop`, `v3t_commit1`, `v3t_evict`, `v3t_aset_srne`, `v3t_store_ahead` and the
+  helpers under them. Only `v3t_own(site)` makes one, after it reads the handle (one load per call, no
+  system call); in a child it halts (exit 92, `v3_rt: a write outside the table's owner (forked), site
+  S`, the `D3_O_*` sites: 1 d3_acct's miss, 2 d3_slot's, 3 d3_code_get's, 4 bk_state_set_code, 5 and 6
+  the prefetch's fills, 7 the nonce feeder's adopt, 8-10 `d3s_aput`, `d3s_sput`, `d3s_akill`, 11-14
+  `d3s_revert`, `d3s_abort`, `d3s_drop`, `d3s_commit1`, 15 `d3_evict_idle`, 16 `v3t_aset_srne`'s
+  caller, 17 `v3t_store_ahead`'s). `d3s_own` (93 with r3 up) and `d3_owner` (93, by pid) stay as
+  the run-time backstop. What takes no token writes only the process's own words (`v3t_position`,
+  `v3t_begin`, `v3t_seal`, `v3t_veil`), a hit's referenced bit (`v3t_aget`, `v3t_sget`, behind
+  `d3_rd`) or is called from the stager (node/state_disk3_stx.tl: staging's dedup stamp `v3t_stamp`, eviction's
+  published limit `v3t_evict_lim`). Above that, every state call dispatches through `d3_rd`
   (`bk_state_*`, `state_checkpoint`, `state_revert`, `state_root`, the prefetch's `d3pf_amay`): the owner
   (`v3t_isown`, one load, where st_fork_rd's load was) runs the backend; a forked process reads as a
   forked reader (section 3.1: committed values, misses through its reader slot, never inserting) only
@@ -136,7 +148,7 @@ V2 datadir tool imports for disk3 too.
   child, a recovery, parallel or verifier worker, a front worker, the mempool process's own children)
   halts there (exit 92, `state_disk3: a forked process read the state with no reader slot: pid P`)
   before it touches the table. store/drivers/v3_rt_fork.tl (tests/store/v3_rt.sh) and
-  bugrev/v3_fork_fill, bugrev/v3_own_token keep it so.
+  bugrev/v3_fork_fill, bugrev/v3_own_token, bugrev/v3_own_write keep it so.
 - Exits: 89 no store, 90 + rc % 10 a store call failed, 92 a forked process at the table (a read with no
   reader slot, or an insert), 93 a forked writer, 100 a forked process's r3 stream, 95 a table full, 96 a
   code past 16 MiB, 97 a storage check that needs slot preimages (unused now: hashed keys answer it).
@@ -482,12 +494,13 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
   commits it. One writer (store/drivers/v3_rt_fork.tl, seeds 1..8 of each mode): a forked reader holding
   the reader slot reads 20,000 random keys, resident and missed, only through the reader protocol and
   takes the store's values while the owner fills and evicts with spins inside each change; a forked child
-  on the owner's miss path, or filling an account, a slot or a hashed slot with its own token, halts in
-  `v3t_own` (exit 92) with the owner's index cells, live counts and high-water marks unchanged; a reader's
+  on the owner's miss path, or filling an account, a slot or a hashed slot, evicting with no budget or
+  writing an account in a block it opens with its own token, halts in `v3t_own` (exit 92) with the
+  owner's index cells, live counts, high-water marks and version heads unchanged; a reader's
   own child holds no slot and halts at its first read; after each, every index cell names a used entry
   of a key of the state, once, at its hash, with the store's value. bugrev/v3_fork_fill (the handle
   without MADV_WIPEONFORK: the child inserts, and in mode 1 the owner's index breaks) and
-  bugrev/v3_own_token (a token made before the fork: 118).
+  bugrev/v3_own_token and bugrev/v3_own_write (a token made before the fork, filling or evicting: 118).
 - tests/bugrev/d3_has_storage_top: a path walk that started at the open block alone (found in review
   before landing) put back; tests/node/state_disk3 must catch it.
 - tests/node/state_disk3/run.sh (GROUP=disk): STATE_FILES=full against disk3 through

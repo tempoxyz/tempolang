@@ -26,9 +26,14 @@
 //     (v3t_sfill_h) the owner never fills: it must halt (exit 92);
 //   6 a forked reader's own child (the reader holds the slot, then forks):
 //     it must not hold it (v3t_rdheld 0) and halts at its first read
-//     (exit 92, as d3_rd's d3_nord), while the reader exits 0.
+//     (exit 92, as d3_rd's d3_nord), while the reader exits 0;
+//   7, 8 the child makes its own token to write: eviction with no budget
+//     (v3t_evict: every clean entry's index cell), or an account in a block
+//     it opens (v3t_begin, its own words, then v3t_aput on the owner's
+//     entry of account 0): it must halt (exit 92), the entry's version head
+//     still empty.
 // Words in a shared page say whether the child got to its call and past it
-// (and in mode 6 the grandchild's exit status and hold). In modes 2-6 the
+// (and in mode 6 the grandchild's exit status and hold). In modes 2-8 the
 // owner is idle while the child runs, and its index cells, live counts and
 // slab high-water marks must be the ones before the fork. After the child,
 // and again after the owner's own fills and evictions, every account and
@@ -413,7 +418,7 @@ fn f_cells() -> u64 {
             f_bad = wadd(f_bad, 1);
         }
         if k % 64 == 63 {
-            v3t_evict(f_below(6), f_below(40));
+            v3t_evict(v3t_own(0), f_below(6), f_below(40));
         }
         k = k + 1;
     }
@@ -436,10 +441,16 @@ fn f_cells() -> u64 {
         let o = v3t_own(4);
         let a = v3t_afind(f_ap(0));
         v3t_sfill(o, a, f_ap(0), f_sp(FS), bufaddr(f_z));
-    } else {
+    } else if mode == 5 {
         let o = v3t_own(5);
         let a = v3t_afind(f_ap(0));
         v3t_sfill_h(o, a, f_ap(0), f_sp(FS), bufaddr(f_z), bufaddr(f_z));
+    } else if mode == 7 {
+        v3t_evict(v3t_own(7), 0, 0);
+    } else {
+        v3t_begin();
+        let o = v3t_own(8);
+        v3t_aput(o, v3t_afind(f_ap(0)), 1, 9, bufaddr(f_z), bufaddr(f_z), bufaddr(f_z));
     }
     pf_w64(sh, 4096, 8, 1);
     return 0;
@@ -592,10 +603,19 @@ fn main() -> u64 {
     let reached = pf_r64(sh, 4096, 0);
     let past = pf_r64(sh, 4096, 8);
     let reads = pf_r64(sh, 4096, 24);
-    if mode >= 2 && mode <= 5 {
+    if (mode >= 2 && mode <= 5) || mode == 7 || mode == 8 {
         if st != 92 || reached != 1 || past != 0 || f_cells() != before {
             ok = 0;
         }
+    }
+    // no version of account 0 (the owner opened no block; mode 8's child
+    // wrote it)
+    let a0 = v3t_afind(f_ap(0));
+    if a0 != 0 && v3t_r(v3t_a(a0), V3T_AE, 8) != 0 {
+        ok = 0;
+    }
+    if mode == 8 && a0 == 0 {
+        ok = 0;
     }
     // the reader met resident values and misses both
     if mode == 1 && (st != 0 || reads != FO || pf_r64(sh, 4096, 32) != 0 || pf_r64(sh, 4096, 56) == 0 || pf_r64(sh, 4096, 64) == 0) {
@@ -604,7 +624,7 @@ fn main() -> u64 {
     if mode == 6 && (st != 0 || reached != 1 || past != 0 || pf_r64(sh, 4096, 40) != 92 || pf_r64(sh, 4096, 48) != 1 || f_cells() != before) {
         ok = 0;
     }
-    if mode > 6 {
+    if mode > 8 {
         ok = 0;
     }
     f_check();
