@@ -238,14 +238,14 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
     if id >= R3_PU - 16 || k >= 160 {
         return r3_halt(R3_HALT);
     }
-    return r3_pw[16 * id + k];
+    return r3_pw[(id << 4) + k];
 }
 
 @total fn r3_s(id: u64, k: u64, v: u64) -> u64 {
     if id >= R3_PU - 16 || k >= 160 {
         return r3_halt(R3_HALT);
     }
-    r3_pw[16 * id + k] = v;
+    r3_pw[(id << 4) + k] = v;
     return 0;
 }
 
@@ -307,15 +307,15 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
     if i >= 64 {
         return r3_halt(R3_HALT);
     }
-    let w = r3_g(id, 1 + i / 16);
-    return (w >> (60 - 4 * (i % 16))) & 15;
+    let w = r3_g(id, 1 + (i >> 4));
+    return (w >> (60 - ((i & 15) << 2))) & 15;
 }
 
 @total fn r3_knib(i: u64) -> u64 {
     if i >= 64 {
         return r3_halt(R3_HALT);
     }
-    return (r3_kw[i / 16] >> (60 - 4 * (i % 16))) & 15;
+    return (r3_kw[i >> 4] >> (60 - ((i & 15) << 2))) & 15;
 }
 
 // Leading zero nibbles of x (16 for 0).
@@ -349,7 +349,7 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
     while j < 4 fuel 4 {
         let x = r3_g(id, 1 + j) ^ r3_kw[j];
         if x != 0 {
-            return 16 * j + r3_clzn(x);
+            return (j << 4) + r3_clzn(x);
         }
         j = j + 1;
     }
@@ -361,7 +361,7 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
     while j < 4 fuel 4 {
         let x = r3_g(a, 1 + j) ^ r3_g(b, 1 + j);
         if x != 0 {
-            return 16 * j + r3_clzn(x);
+            return (j << 4) + r3_clzn(x);
         }
         j = j + 1;
     }
@@ -377,16 +377,17 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
 
 // BE words of the 32 bytes at p into r3_kw (sel 0) or r3_ow (sel 1).
 @span(p, 32) fn r3_kload(p: u64, sel: u64) -> u64 {
-    let j = 0;
-    while j < 4 fuel 4 {
-        let w = bswap(pf_r64(p, 32, 8 * j));
-        if sel == 1 {
-            r3_ow[j] = w;
-        } else {
-            r3_kw[j] = w;
-        }
-        j = j + 1;
+    if sel == 1 {
+        r3_ow[0] = bswap(load64(p));
+        r3_ow[1] = bswap(load64(p + 8));
+        r3_ow[2] = bswap(load64(p + 16));
+        r3_ow[3] = bswap(load64(p + 24));
+        return 0;
     }
+    r3_kw[0] = bswap(load64(p));
+    r3_kw[1] = bswap(load64(p + 8));
+    r3_kw[2] = bswap(load64(p + 16));
+    r3_kw[3] = bswap(load64(p + 24));
     return 0;
 }
 
@@ -394,7 +395,7 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
 @span(p, 32) fn r3_kstore(id: u64, p: u64) -> u64 {
     let j = 0;
     while j < 4 fuel 4 {
-        pf_w64(p, 32, 8 * j, bswap(r3_g(id, 1 + j)));
+        pf_w64(p, 32, (j << 3), bswap(r3_g(id, 1 + j)));
         j = j + 1;
     }
     return 0;
@@ -423,7 +424,7 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
     if id >= R3_PU - 16 || k >= 1280 {
         return r3_halt(R3_HALT);
     }
-    return 128 * id + k;
+    return (id << 7) + k;
 }
 
 @total fn r3_ident(a: u64) -> u64 {
@@ -476,7 +477,7 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
         if (t + units) / 262144 != t / 262144 {
             let nx = ((t + units) / 262144 + 1) * 262144;
             if nx < R3_PU - 262144 {
-                r3s_populate(mpt_sl(r3_pool(), R3_PB, 128 * nx, 33554432), 33554432);
+                r3s_populate(mpt_sl(r3_pool(), R3_PB, (nx << 7), 33554432), 33554432);
             }
         }
     }
@@ -486,8 +487,8 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
     // zeroed through one span (word stores), not a checked call a word
     let zp = mpt_sl(r3_pool(), R3_PB, r3_bo(id, 0), 2048);
     let k = 0;
-    while k < 16 * units && k < 256 fuel 256 {
-        store64(zp + 8 * k, 0);
+    while k < (units << 4) && k < 256 fuel 256 {
+        store64(zp + (k << 3), 0);
         k = k + 1;
     }
     r3_live = wadd(r3_live, units);
@@ -569,10 +570,10 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
     let vb = bufaddr(r3_vb);
     let k = 0;
     while k * 8 < vl && k < 22 fuel 22 {
-        let x = load64(nv + 8 * k) ^ pf_r64(vb, 256, 8 * k);
-        let rem = wsub(vl, 8 * k);
+        let x = load64(nv + (k << 3)) ^ pf_r64(vb, 256, (k << 3));
+        let rem = wsub(vl, (k << 3));
         if rem < 8 {
-            x = x & ((1 << (8 * rem)) - 1);
+            x = x & ((1 << ((rem << 3))) - 1);
         }
         if x != 0 {
             return 0;
@@ -682,7 +683,7 @@ var r3_ops: u64;          // writes since the last flush
     if id >= R3_PU - 16 || i >= 16 {
         return r3_halt(R3_HALT);
     }
-    return 16 * id + R3_W_KID + i;
+    return (id << 4) + R3_W_KID + i;
 }
 
 @total fn r3_wget(loc: u64) -> u64 {
@@ -712,7 +713,10 @@ var r3_ops: u64;          // writes since the last flush
     let it = 0;
     while it < 70 fuel 70 {
         it = it + 1;
-        let c = r3_wget(loc);
+        if loc >= R3_PW {
+            return r3_halt(R3_HALT);
+        }
+        let c = r3_pw[loc];
         if c == 0 {
             let nl = r3_new_leaf(vl);
             r3_wset(loc, nl);
@@ -778,12 +782,19 @@ var r3_ops: u64;          // writes since the last flush
             }
             return c;
         }
-        if b >= 64 {
+        if b >= 64 || c >= R3_PU - 16 {
             return r3_halt(R3_HALT + 23);
         }
-        let i = r3_knib(b);
-        r3_push(c, i, loc);
-        loc = r3_cloc(c, i);
+        let i = (r3_kw[b >> 4] >> (60 - ((b & 15) << 2))) & 15;
+        let p = r3_np;
+        if p >= R3_PATH - 1 {
+            return r3_halt(R3_HALT);
+        }
+        r3_pb[p] = c;
+        r3_pi[p] = i;
+        r3_pl[p] = loc;
+        r3_np = p + 1;
+        loc = (c << 4) + R3_W_KID + i;
         d = b + 1;
     }
     return r3_halt(R3_HALT + 24);
@@ -852,10 +863,10 @@ var r3_hlfull: u64;
             return r3_mark(r3_np);
         }
         r3_hlrb[n] = rb;
-        r3_hlk[4 * n] = r3_kw[0];
-        r3_hlk[4 * n + 1] = r3_kw[1];
-        r3_hlk[4 * n + 2] = r3_kw[2];
-        r3_hlk[4 * n + 3] = r3_kw[3];
+        r3_hlk[(n << 2)] = r3_kw[0];
+        r3_hlk[(n << 2) + 1] = r3_kw[1];
+        r3_hlk[(n << 2) + 2] = r3_kw[2];
+        r3_hlk[(n << 2) + 3] = r3_kw[3];
         r3_nhl = n + 1;
         // its path as it is now is marked once, in case an earlier pass
         // left it clean (the close's walk marks it again where it moved)
@@ -871,10 +882,10 @@ var r3_hlfull: u64;
     let i = 0;
     while i < n && i < R3_HLCAP fuel 262144 {
         if r3_canary != 8 {
-            r3_kw[0] = r3_hlk[4 * i];
-            r3_kw[1] = r3_hlk[4 * i + 1];
-            r3_kw[2] = r3_hlk[4 * i + 2];
-            r3_kw[3] = r3_hlk[4 * i + 3];
+            r3_kw[0] = r3_hlk[(i << 2)];
+            r3_kw[1] = r3_hlk[(i << 2) + 1];
+            r3_kw[2] = r3_hlk[(i << 2) + 2];
+            r3_kw[3] = r3_hlk[(i << 2) + 3];
             r3_walk_mark(r3_hlrb[i]);
         }
         i = i + 1;
@@ -1125,7 +1136,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
     if id == 0 {
         let j = 0;
         while j < 4 fuel 4 {
-            pf_w64(bufaddr(r3_kb), 32, 8 * j, bswap(r3_kw[j]));
+            pf_w64(bufaddr(r3_kb), 32, (j << 3), bswap(r3_kw[j]));
             j = j + 1;
         }
     } else {
@@ -1341,7 +1352,7 @@ var r3_nhash: u64;
     }
     let o = 1;
     let i = s;
-    if n % 2 == 1 {
+    if (n & 1) == 1 {
         r3_hpb[0] = ((fl + 1) << 4) | r3_nib(id, s);
         i = wadd(s, 1);
     } else {
@@ -1376,7 +1387,7 @@ var r3_nhash: u64;
     if i >= 16 {
         return r3_halt(R3_HALT);
     }
-    return r3_bo(p, R3_B_REFS + 34 * i);
+    return r3_bo(p, R3_B_REFS + ((i << 5) + (i << 1)));
 }
 
 // The length of child i's reference held in p (0: none yet).
@@ -1427,13 +1438,26 @@ var r3_nhash: u64;
 
 // Wrap the payload at buf[p0 .. p0 + pl) as a list whose header ends at p0:
 // the message's first byte.
+// (A trie node's payload is under 64 KiB: one, two or three header bytes,
+// written in place.)
 @span(buf, cap) fn r3_wrap(buf: u64, cap: u64, p0: u64, pl: u64) -> u64 {
-    let h = rlp_put_hdr_len(pl);
-    if h > p0 || h > 8 {
+    if p0 < 3 || p0 > cap || pl > 65535 {
         return r3_halt(R3_HALT + 36);
     }
-    rlp_put_hdr_s(buf, cap, p0 - h, 0xc0, pl);
-    return p0 - h;
+    let w = mpt_sl(buf, cap, p0 - 3, 3);
+    if pl <= 55 {
+        store8(w + 2, 0xc0 + pl);
+        return p0 - 1;
+    }
+    if pl < 256 {
+        store8(w + 1, 0xf8);
+        store8(w + 2, pl);
+        return p0 - 2;
+    }
+    store8(w, 0xf9);
+    store8(w + 1, pl >> 8);
+    store8(w + 2, pl & 255);
+    return p0 - 3;
 }
 
 // Message bodies at buf[base ..] (base: a 640-byte slot): the first byte
@@ -1456,10 +1480,10 @@ var r3_ml1: u64;
     }
     let n = 64 - d;
     // the path's bytes: key bytes a .. 32, after one hex-prefix byte
-    let a = d / 2;
+    let a = d >> 1;
     let fb = 32;
-    if n % 2 == 1 {
-        a = (d + 1) / 2;
+    if (n & 1) == 1 {
+        a = (d + 1) >> 1;
         fb = 48 | r3_nib(id, d);
     }
     let hl = 1 + (32 - a);
@@ -1491,7 +1515,7 @@ var r3_ml1: u64;
     }
     let k = 0;
     while k * 8 < vl && k < 22 fuel 22 {
-        store64(w + vs + 8 * k, load64(ln + 40 + 8 * k));
+        store64(w + vs + (k << 3), load64(ln + 40 + (k << 3)));
         k = k + 1;
     }
     let pl = (vs + vl) - ps;
@@ -1508,12 +1532,12 @@ var r3_ml1: u64;
     let o = 8;
     let i = 0;
     while i < 16 && o < 560 fuel 16 {
-        let c = load64(xn + 88 + 8 * i);
+        let c = load64(xn + 88 + (i << 3));
         if c == 0 {
             store8(w + o, 0x80);
             o = o + 1;
         } else {
-            let src = xn + 216 + 34 * i;
+            let src = xn + 216 + ((i << 5) + (i << 1));
             let l = load8(src);
             if l == 0 || l > 33 {
                 return r3_halt(R3_HALT + 35);
@@ -1565,7 +1589,7 @@ var r3_ml1: u64;
     r3_mof[j] = s;
     r3_mlen[j] = r3_ml1;
     r3_msrc[j] = wadd(bufaddr(r3_mb), s);
-    r3_mdst[j] = wadd(bufaddr(r3_mdg), 32 * j);
+    r3_mdst[j] = wadd(bufaddr(r3_mdg), (j << 5));
     r3_mn = j + 1;
     return 0;
 }
@@ -1600,7 +1624,7 @@ var r3_mpar: [u64; 4096];
         let l = r3_mlen[j];
         if sel == 0 {
             if l >= 32 {
-                let dg = mpt_sl(bufaddr(r3_mdg), 131072, 32 * j, 32);
+                let dg = mpt_sl(bufaddr(r3_mdg), 131072, (j << 5), 32);
                 let x0 = load64(dg);
                 let x1 = load64(dg + 8);
                 let x2 = load64(dg + 16);
@@ -1619,7 +1643,7 @@ var r3_mpar: [u64; 4096];
         } else {
             let par = r3_mpar[j];
             if l >= 32 {
-                r3_setcref_h(par >> 4, par & 15, bufaddr(r3_mdg), 131072, 32 * j);
+                r3_setcref_h(par >> 4, par & 15, bufaddr(r3_mdg), 131072, (j << 5));
             } else {
                 r3_setcref(par >> 4, par & 15, bufaddr(r3_mb), R3_MBB, r3_mof[j], l);
             }
@@ -1793,13 +1817,15 @@ const R3_QPF = 16;
                 r3_jbranch(x, d | (bx << 16), 1, par);
             }
             let i = 0;
-            while i < 16 && m != 0 fuel 16 {
-                if ((m >> i) & 1) == 1 {
-                    let ch = load64(xn + 88 + 8 * i);
+            let mm = m & 65535;
+            while i < 16 && mm != 0 fuel 16 {
+                if (mm & 1) == 1 {
+                    let ch = load64(xn + 88 + (i << 3));
                     if ch != 0 && bx < 64 && x < R3_PU {
                         r3_qpush(ch, (bx + 1) | (defer << 8), (x << 4) | i);
                     }
                 }
+                mm = mm >> 1;
                 i = i + 1;
             }
             if defer == 0 {
@@ -2125,7 +2151,26 @@ var r3_dir: [u64; 2097152];
 }
 
 // The root block of owner r3_ow (made when absent).
+// A direct-mapped cache of root blocks by their owner's first word (64
+// lines): one compare a lookup for the few owners a block writes.
+var r3_oc: [u64; 64];
+
 @total fn r3_owner() -> u64 {
+    let o0 = r3_ow[0];
+    let li = o0 & 63;
+    let a = r3_oc[li];
+    if a != 0 && a < R3_PU - 16 {
+        let on = r3_nd(a);
+        if load64(on + 8) == o0 && load64(on + 16) == r3_ow[1] && load64(on + 24) == r3_ow[2] && load64(on + 32) == r3_ow[3] {
+            return a;
+        }
+    }
+    let rb0 = r3_owner_slow();
+    r3_oc[li] = rb0;
+    return rb0;
+}
+
+@total fn r3_owner_slow() -> u64 {
     let i = r3_dhash();
     let l = 0;
     while l < R3_DCAP && r3_dir[i] != 0 fuel 2097152 {
@@ -2183,7 +2228,10 @@ var r3_blk: u64;          // the block being applied (its number + 1; 0 before t
 var r3_cur: u64;          // epoch of the block being applied (its close count + 1)
 
 @total fn r3_touch(rb: u64) -> u64 {
-    if r3_g(rb, 5) != r3_cur {
+    if rb >= R3_PU - 16 {
+        return r3_halt(R3_HALT);
+    }
+    if load64(r3_nd(rb) + 40) != r3_cur {
         if r3_ntl >= R3_TCAP {
             r3_err = R3_E_EXPORT;
             return r3_halt(R3_HALT + R3_E_EXPORT);
@@ -2216,9 +2264,9 @@ var r3_cur: u64;          // epoch of the block being applied (its close count +
     let lz = 32;
     let j = 0;
     while j < 4 fuel 4 {
-        let x = bswap(load64(p + 8 * j));
+        let x = bswap(load64(p + (j << 3)));
         if x != 0 {
-            lz = 8 * j + r3_clzn(x) / 2;
+            lz = (j << 3) + (r3_clzn(x) >> 1);
             break;
         }
         j = j + 1;
@@ -2433,10 +2481,10 @@ var r3_xs: [u8; 2048];
     let n = 0;
     while n < 16 fuel 16 {
         let w = r3_g(cb, 10 * n);
-        pf_w64(bufaddr(r3_xs), 2048, 128 * n + 40, w & 255);
-        pf_w64(bufaddr(r3_xs), 2048, 128 * n + 48, (w >> 8) & 255);
-        rlp_copy_from(bufaddr(r3_xs), 2048, 128 * n + 56, r3_pool(), R3_PB, r3_bo(cb, 80 * n + 8), 40);
-        rlp_copy_from(bufaddr(r3_xs), 2048, 128 * n + 96, r3_pool(), R3_PB, r3_bo(cb, 80 * n + 48), 32);
+        pf_w64(bufaddr(r3_xs), 2048, (n << 7) + 40, w & 255);
+        pf_w64(bufaddr(r3_xs), 2048, (n << 7) + 48, (w >> 8) & 255);
+        rlp_copy_from(bufaddr(r3_xs), 2048, (n << 7) + 56, r3_pool(), R3_PB, r3_bo(cb, 80 * n + 8), 40);
+        rlp_copy_from(bufaddr(r3_xs), 2048, (n << 7) + 96, r3_pool(), R3_PB, r3_bo(cb, 80 * n + 48), 32);
         n = n + 1;
     }
     r3_combine(bufaddr(r3_xs), 2048, 0, 128, bufaddr(r3_dg));
@@ -2656,7 +2704,7 @@ var r3_bkrec: [u8; 296];
         return 0;
     }
     let wd = r3_wd;
-    let b = r3_kw[0] >> (64 - 4 * d);
+    let b = r3_kw[0] >> (64 - (d << 2));
     let e = r3_bm_get(rb, b, d);
     if e >= R3_BMCAP {
         return 0;
@@ -2691,7 +2739,7 @@ var r3_bkrec: [u8; 296];
     if rb != 1 {
         r3_kstore(rb, mpt_sl(rec, 296, 24, 32));
     }
-    r3_kw[0] = b << (64 - 4 * d);
+    r3_kw[0] = b << (64 - (d << 2));
     r3_kw[1] = 0;
     r3_kw[2] = 0;
     r3_kw[3] = 0;
@@ -2759,7 +2807,7 @@ var r3_bkrec: [u8; 296];
         if k == R3_K_STUB {
             // never along a written path; revealed, then walked again
             r3_reveal(rb, c);
-            r3_kw[0] = b << (64 - 4 * d);
+            r3_kw[0] = b << (64 - (d << 2));
             r3_kw[1] = 0;
             r3_kw[2] = 0;
             r3_kw[3] = 0;
@@ -3009,7 +3057,7 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
     let n = 0;
     while n < 16 fuel 16 {
         if ((mine >> n) & 1) == 1 && ((mt >> n) & 1) == 1 {
-            r3_summary(bufaddr(r3_acs), 2048, 128 * n, 1, n);
+            r3_summary(bufaddr(r3_acs), 2048, (n << 7), 1, n);
         }
         n = n + 1;
     }
@@ -3021,7 +3069,7 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
     n = 0;
     while n < 16 fuel 16 {
         if ((mine >> n) & 1) == 1 {
-            rlp_copy_from(r3_sh(), R3_SHB, ao + 128 * n, bufaddr(r3_acs), 2048, 128 * n, 128);
+            rlp_copy_from(r3_sh(), R3_SHB, ao + (n << 7), bufaddr(r3_acs), 2048, (n << 7), 128);
         }
         n = n + 1;
     }
@@ -3138,7 +3186,7 @@ fn r3_close_end(c: R3Combined, q: u64, bn: u64) -> u64 {
     r3_stat[15] = r3_nrec;
     let s = 0;
     while s < 16 fuel 16 {
-        r3_shw(1024 * (r3_w & 15) + 448 + 8 * s, r3_stat[s]);
+        r3_shw(1024 * (r3_w & 15) + 448 + (s << 3), r3_stat[s]);
         s = s + 1;
     }
     r3_cur = wadd(r3_cur, 1);
@@ -3172,6 +3220,13 @@ var r3_wkk: [u64; 64];
 
 // The root block of owner words o0..o3 if this worker has it (0: none).
 @total fn r3_owner_find(o0: u64, o1: u64, o2: u64, o3: u64) -> u64 {
+    let a = r3_oc[o0 & 63];
+    if a != 0 && a < R3_PU - 16 {
+        let on = r3_nd(a);
+        if load64(on + 8) == o0 && load64(on + 16) == o1 && load64(on + 24) == o2 && load64(on + 32) == o3 {
+            return a;
+        }
+    }
     let h = o0 ^ rotl(o1, 17) ^ rotl(o2, 31) ^ rotl(o3, 47);
     h = h ^ (h >> 29) ^ (h >> 41);
     let i = h & (R3_DCAP - 1);
@@ -3191,23 +3246,23 @@ var r3_wkk: [u64; 64];
 @total fn r3_wk_start(s: u64, at: u64) -> u64 {
     let w = s & 15;
     r3_wkn[w] = 0;
-    if r3_shr(at) != R3_R_SLOT {
+    let rp = mpt_sl(r3_sh(), R3_SHB, at, 128);
+    if load64(rp) != R3_R_SLOT {
         return 0;
     }
-    let o0 = bswap(r3_shr(at + 16));
-    let o1 = bswap(r3_shr(at + 24));
-    let o2 = bswap(r3_shr(at + 32));
-    let o3 = bswap(r3_shr(at + 40));
-    let j = 0;
-    while j < 4 fuel 4 {
-        r3_wkk[4 * w + j] = bswap(r3_shr(at + 48 + 8 * j));
-        j = j + 1;
-    }
+    let o0 = bswap(load64(rp + 16));
+    let o1 = bswap(load64(rp + 24));
+    let o2 = bswap(load64(rp + 32));
+    let o3 = bswap(load64(rp + 40));
+    r3_wkk[(w << 2)] = bswap(load64(rp + 48));
+    r3_wkk[(w << 2) + 1] = bswap(load64(rp + 56));
+    r3_wkk[(w << 2) + 2] = bswap(load64(rp + 64));
+    r3_wkk[(w << 2) + 3] = bswap(load64(rp + 72));
     let rb = r3_owner_find(o0, o1, o2, o3);
     if rb == 0 {
         return 0;
     }
-    let c = r3_g(rb, R3_W_KID + (r3_wkk[4 * w] >> 60));
+    let c = r3_g(rb, R3_W_KID + (r3_wkk[(w << 2)] >> 60));
     if c != 0 {
         r3_pf(c);
     }
@@ -3229,12 +3284,43 @@ var r3_wkk: [u64; 64];
         return 0;
     }
     let b = (hd >> 24) & 63;
-    let nib = (r3_wkk[4 * w + b / 16] >> (60 - 4 * (b % 16))) & 15;
-    let c = load64(xn + 88 + 8 * nib);
+    let nib = (r3_wkk[(w << 2) + (b >> 4)] >> (60 - ((b & 15) << 2))) & 15;
+    let c = load64(xn + 88 + (nib << 3));
     if c != 0 {
         r3_pf(c);
     }
     r3_wkn[w] = c;
+    return 0;
+}
+
+// Every walker one level down: one call a record (the loop of r3_wk_step's
+// body, its locals in registers).
+@total fn r3_wk_all() -> u64 {
+    let pool = r3_pool();
+    let w = 0;
+    while w < R3_LA fuel 16 {
+        let x = r3_wkn[w];
+        if x != 0 && x < R3_PU - 16 {
+            let xn = mpt_sl(pool, R3_PB, x << 7, 216);
+            let hd = load64(xn);
+            if (hd & 255) != R3_K_BRANCH {
+                r3_wkn[w] = 0;
+            } else {
+                let b = (hd >> 24) & 63;
+                let nib = (r3_wkk[(w << 2) + (b >> 4)] >> (60 - ((b & 15) << 2))) & 15;
+                let c = load64(xn + 88 + (nib << 3));
+                if c != 0 {
+                    let a = wadd(pool, (c & 134217727) << 7);
+                    prefetch(a);
+                    prefetch(wadd(a, 64));
+                    prefetch(wadd(a, 128));
+                    prefetch(wadd(a, 192));
+                }
+                r3_wkn[w] = c;
+            }
+        }
+        w = w + 1;
+    }
     return 0;
 }
 
@@ -3255,16 +3341,12 @@ var r3_wkk: [u64; 64];
     let it = 0;
     while tail < head && it < R3_RCAP fuel 65536 {
         it = it + 1;
-        let at = rbase + R3_RE * (tail % R3_RCAP);
+        let at = rbase + ((tail & (R3_RCAP - 1)) << 7);
         if r3_canary != 4 {
             if wadd(tail, R3_LA) < head {
-                r3_wk_start(wadd(tail, R3_LA), rbase + R3_RE * (wadd(tail, R3_LA) % R3_RCAP));
+                r3_wk_start(wadd(tail, R3_LA), rbase + ((wadd(tail, R3_LA) & (R3_RCAP - 1)) << 7));
             }
-            let s = 0;
-            while s < R3_LA fuel 16 {
-                r3_wk_step(s);
-                s = s + 1;
-            }
+            r3_wk_all();
         }
         rlp_copy_from(bufaddr(r3_rec), 256, 0, r3_sh(), R3_SHB, at, R3_RE);
         r3_nrec = wadd(r3_nrec, 1);
@@ -3279,7 +3361,7 @@ var r3_wkk: [u64; 64];
                 r3_stat[4] = wadd(r3_stat[4], wsub(wsub(r3s_now(), ta), tfl));
                 return 0;
             }
-            let at2 = rbase + R3_RE * ((tail + 1) % R3_RCAP);
+            let at2 = rbase + (((tail + 1) & (R3_RCAP - 1)) << 7);
             rlp_copy_from(bufaddr(r3_rec), 256, 128, r3_sh(), R3_SHB, at2, R3_RE);
             r3_apply_acct();
             tail = tail + 2;
@@ -3320,7 +3402,7 @@ var r3_wkk: [u64; 64];
             tfl = wadd(tfl, df);
             r3_stat[9] = wadd(r3_stat[9], df);
         }
-        if it % 64 == 0 {
+        if (it & 63) == 0 {
             r3_shw(ro + 128, tail);
         }
     }
@@ -3332,6 +3414,11 @@ var r3_wkk: [u64; 64];
 // The setup every worker runs first: its account slots from the provider.
 @total fn r3_wsetup() -> u64 {
     r3_isw = 1;
+    let oi = 0;
+    while oi < 64 fuel 64 {
+        r3_oc[oi] = 0;
+        oi = oi + 1;
+    }
     // the JIT keccak: set up by r3_start in the parent, inherited here
     r3_one[0] = 0x80;
     st_keccak256(bufaddr(r3_one), 1, bufaddr(r3_eroot));
@@ -3527,7 +3614,7 @@ var r3_ahset: u64;
             return r3_halt(R3_HALT + R3_E_DEAD);
         }
     }
-    return R3_ROFF + R3_RB * w + R3_RE * (r3_head[w] % R3_RCAP);
+    return R3_ROFF + R3_RB * w + ((r3_head[w] & (R3_RCAP - 1)) << 7);
 }
 
 @total fn r3_publish(w: u64, k: u64) -> u64 {
@@ -3662,7 +3749,7 @@ var r3_ahset: u64;
     if w >= R3_WMAX || k >= 16 {
         return 0;
     }
-    return r3_shr(1024 * w + 448 + 8 * k);
+    return r3_shr(1024 * w + 448 + (k << 3));
 }
 
 // Kill every worker (after an error).
