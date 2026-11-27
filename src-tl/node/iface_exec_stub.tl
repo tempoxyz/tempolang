@@ -152,4 +152,48 @@ fn exec_par_kput(tab: u64, x: u64, w: u64) -> u64 {
 fn exec_par_cls(rec: u64, n: u64, tabs: u64, tn: u64, nw: u64, w: u64) -> u64 {
     return 2;
 }
+// No merge commit without tl-exec (node/handler_pm.tl).
+fn pm_init(on: u64) -> u64 {
+    return 0;
+}
+var pm_rv: u64;
+fn pm_wbuild(mem: u64, memn: u64, w: u64, n: u64, sys: u64, sysn: u64, tg: u64, tgn: u64, x0: u64, gen: u64) -> u64 {
+    return 0;
+}
+fn pm_wfinish(mem: u64, memn: u64, w: u64, nw: u64, n: u64, gen: u64, ro: u64, room: u64, ok: u64) -> u64 {
+    return 0;
+}
+fn pm_word(w: u64, k: u64) -> u64 {
+    return 0;
+}
+fn pm_wfirst(nw: u64, k: u64, g: u64) -> u64 {
+    return 0;
+}
+fn pm_plan(mem: u64, memn: u64, nw: u64, n: u64, sys: u64, sysn: u64, skip: u64, skipn: u64, ok: u64, rq: u64) -> u64 {
+    return 0;
+}
+fn pm_wroot(mem: u64, memn: u64, w: u64, nw: u64, n: u64, gen: u64) -> u64 {
+    return 0;
+}
+fn pm_ty(k: u64, ty: u64, g: u64) -> u64 {
+    return 0;
+}
+fn pm_rskip() -> u64 {
+    return 0;
+}
+fn pm_rtake(out32: u64) -> u64 {
+    return 0;
+}
+fn pm_ready(nw: u64, gen: u64) -> u64 {
+    return 2;
+}
+fn pm_tx(mem: u64, memn: u64, k: u64, env: u64, need: u64, snd: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+fn pm_end(mem: u64, memn: u64, cut: u64, n: u64, env: u64, bl: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+fn pm_summary() -> u64 {
+    return 0;
+}
 @legacy;

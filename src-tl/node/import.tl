@@ -854,7 +854,36 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         imp_px_rb = 0;
         return imp_rq_put(typ, cum);
     }
+    if pm_rskip() == 1 {
+        return 0;                // worker 0's receipts root (node/handler_pm.tl pm_wroot)
+    }
     let i = 0;
+    if pm_rv != 0 && load64(pm_rv + 16) == cum && imp_px_rb != 0 {
+        // a merged build's (node/handler_pm.tl pm_wrcpt): the worker's whole
+        // receipt, its cumulative gas checked against this one
+        let q = imp_px_mem + load64(pm_rv);
+        let ql = load64(pm_rv + 8);
+        pm_rv = 0;
+        while i < 256 fuel 32 {
+            store64(imp_bloom + i, load64(imp_bloom + i) | load64(imp_px_rb + i));
+            i = i + 8;
+        }
+        imp_px_rb = 0;
+        imp_px_rt = 0;
+        if typ < 256 {
+            store8(q, typ);
+        } else {
+            q = q + 1;
+            ql = ql - 1;
+        }
+        enc_init();
+        enc_u64(k);
+        if trie_put(wb, wp, q, ql) != IF_OK {
+            return U_TRIE;
+        }
+        return 0;
+    }
+    pm_rv = 0;
     if imp_px_rt != 0 {
         // the worker's bloom and RLP after the cumulative gas (imp_px_bloom)
         let rt = imp_px_rt;
@@ -2104,6 +2133,60 @@ var imp_px_k6: [u8; 16] = "TL_PAR_SHARD=";
 var imp_px_k7: [u8; 16] = "TL_PAR_TIME=";
 var imp_px_k8: [u8; 16] = "TL_PAR_NOFORK=";
 var imp_px_k9: [u8; 16] = "TL_PAR_TRUST=";
+var imp_pm: u64;            // TL_PAR_MERGE (default 0): a parallel build's records merged per key (node/handler_pm.tl)
+var imp_pm_on: u64;         // this block's records merge
+var imp_pm_k: [u8; 16] = "TL_PAR_MERGE=";
+// TL_PAR_MERGE (node/handler_pm.tl): sleeps (FUTEX_WAIT, at most 200 us)
+// on the first of the workers' words of kind k without g (pm_wfirst): 1
+// once every one holds g. Each worker FUTEX_WAKEs its word after its store.
+fn imp_pm_sleep(k: u64, g: u64) -> u64 {
+    let a = pm_wfirst(imp_px_w, k, g);
+    if a == 0 {
+        return 1;
+    }
+    store64(bufaddr(imp_px_nts), 0);
+    store64(bufaddr(imp_px_nts) + 8, 2000000);
+    syscall6(202, a, 0, load64(a) & 4294967295, bufaddr(imp_px_nts), 0, 0);
+    return 0;
+}
+
+// Committer: 1 once every worker merged its table of generation g
+// (pm_ready), 0 when one died or timed out. While it waits it faults in
+// the state pages the workers' fork shared, as imp_px_exec does.
+fn imp_pm_wait(g: u64) -> u64 {
+    let i = 0;
+    let r = pm_ready(imp_px_w, g);
+    while r == 0 fuel 18446744073709551615 {
+        i = i + 1;
+        if (i & 255) == 0 && imp_px_anydead() == 1 {
+            return pm_ready(0, g) & 1;   // 0, its clock reset
+        }
+        if st_q_step(PX_QSTEP) == 0 && st_pop_step() == 0 {
+            imp_pm_sleep(1, g);
+        }
+        r = pm_ready(imp_px_w, g);
+    }
+    return r & 1;
+}
+
+// Worker w, its table of generation g in (pm_wbuild): wakes the workers
+// waiting on it, then waits for every worker's: 1, 0 after PM_WAIT_US.
+fn imp_pm_bar(w: u64, g: u64) -> u64 {
+    syscall6(202, pm_word(w, 0), 1, 2147483647, 0, 0, 0);
+    let t0 = imp_now_us();
+    while imp_pm_sleep(0, g) == 0 && imp_now_us() < t0 + 2000000 fuel 18446744073709551615 {
+    }
+    return imp_pm_sleep(0, g);
+}
+
+// The merge tables' generation (node/handler_pm.tl): a warm build's (wg,
+// the mailbox's, node/vpx.tl) tagged apart from a forked block's count b.
+@total fn imp_pm_gen(wg: u64, b: u64) -> u64 {
+    if wg != 0 {
+        return wg | 1099511627776;
+    }
+    return b;
+}
 var imp_px_trust: u64;      // TL_PAR_TRUST (default 1): the trusted commit (handler.tl exec_par_trust), and with TL_PAR_SHARD=1 no sharded-commit marks
 var imp_px_lbl6: [u8; 16] = " par_trust=";
 var imp_px_nofk: u64;       // TL_PAR_NOFORK=w (tests): worker w's fork fails, and with it its subtree
@@ -2221,6 +2304,7 @@ fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let h = imp_px_mem + PX_HDR * k;
+        pm_ty(k, dec_txl_rtype(pv[fld(0, B_TXS)] + k), g0 + 1);
         store64(h, 0);
         store64(h + 24, 0);
         store64(h + 48, 0);
@@ -2300,7 +2384,7 @@ fn imp_px_pdone(w: u64) -> u64 {
     return 0;
 }
 
-fn imp_px_us() -> u64 {
+@total fn imp_px_us() -> u64 {
     if imp_px_tim == 0 || imp_px_tim == 3 {
         return 0;
     }
@@ -2308,13 +2392,14 @@ fn imp_px_us() -> u64 {
 }
 
 // TL_PAR_TIME's clock (us): 1 monotonic, 2 and 3 the thread's CPU time
-fn imp_px_clkc() -> u64 {
+var imp_px_ck: [u8; 16];         // its timespec
+@total fn imp_px_clkc() -> u64 {
     let c = 1;
     if imp_px_tim >= 2 {
         c = 3;                   // CLOCK_THREAD_CPUTIME_ID
     }
-    syscall6(228, c, imp_clk, 0, 0, 0, 0);
-    return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
+    syscall6(228, c, bufaddr(imp_px_ck), 0, 0, 0, 0);
+    return wadd(wmul(load64(bufaddr(imp_px_ck)), 1000000), load64(bufaddr(imp_px_ck) + 8) / 1000);
 }
 
 // ---- stage timers (TL_STAGES=1, read at imp_init) ---------------------------
@@ -2457,6 +2542,7 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
     put_num(imp_px_nmin);
     imp_px_put(mem_sl(bufaddr(imp_px_lbl7), 64, 50, 9), 9);
     put_num(imp_px_nhot);
+    pm_summary();
     if imp_px_tim != 0 {
         imp_px_put(mem_sl(bufaddr(imp_px_lbl5), 64, 0, 13), 13);
         put_num(imp_px_tm);
@@ -2704,7 +2790,7 @@ var pxs_nref: u64;
 var pxs_lbl: [u8; 64] = " parx_sched= parx_sgrp= parx_smax= parx_spin= parx_sref=";
 
 // The key word of the 20-byte address at a with flag f.
-fn imp_pxs_hash(a: u64, f: u64) -> u64 {
+@total @span(a, 20) fn imp_pxs_hash(a: u64, f: u64) -> u64 {
     let h = wmul(load64(a) ^ 0x6A09E667F3BCC908, 0x9E3779B97F4A7C15);
     h = h ^ (h >> 29);
     h = wmul(h ^ load64(a + 8), 0x9E3779B97F4A7C15);
@@ -2939,12 +3025,15 @@ fn imp_pxs_slot(k: u64) -> u64 {
 
 // The least loaded worker for a group of s (round robin among those under
 // the even share, worker 0 under pxs_cut percent less).
-fn imp_pxs_least(nw: u64, tot: u64, s: u64) -> u64 {
-    let target = (tot + s) / nw + 1;
+@total fn imp_pxs_least(nw: u64, tot: u64, s: u64) -> u64 {
+    if nw == 0 || nw > 64 {
+        return 0;
+    }
+    let target = wadd(wadd(tot, s) / nw, 1);
     let j = 0;
     while j < nw fuel 64 {
-        let w = (pxs_rr + j) % nw;
-        if pxs_ld[w] < target && (w != 0 || pxs_cut == 0 || pxs_ld[0] < target / 100 * (100 - pxs_cut)) {
+        let w = wadd(pxs_rr, j) % nw;
+        if pxs_ld[w % 64] < target && (w != 0 || pxs_cut == 0 || pxs_ld[0] < wmul(target / 100, wsub(100, pxs_cut))) {
             pxs_rr = w + 1;
             return w;
         }
@@ -2953,7 +3042,7 @@ fn imp_pxs_least(nw: u64, tot: u64, s: u64) -> u64 {
     let b = 0;
     let w = 1;
     while w < nw fuel 64 {
-        if pxs_ld[w] < pxs_ld[b] || (b == 0 && pxs_cut != 0) {
+        if pxs_ld[w % 64] < pxs_ld[b % 64] || (b == 0 && pxs_cut != 0) {
             b = w;
         }
         w = w + 1;
@@ -3267,17 +3356,17 @@ fn imp_pxs_why(t: u64, snd: u64) -> u64 {
 }
 
 // The summary's TL_PX_SCHED counters (worker 0's, in tab's words from 1120).
-fn imp_px_sched_put(tab: u64) -> u64 {
+@total @span(tab, 1160) fn imp_px_sched_put(tab: u64) -> u64 {
     let s = bufaddr(pxs_lbl);
-    imp_px_put(s, 12);
+    imp_px_put(mem_sl(s, 64, 0, 12), 12);
     put_num(load64(tab + 1120));
-    imp_px_put(s + 12, 11);
+    imp_px_put(mem_sl(s, 64, 12, 11), 11);
     put_num(load64(tab + 1128));
-    imp_px_put(s + 23, 11);
+    imp_px_put(mem_sl(s, 64, 23, 11), 11);
     put_num(load64(tab + 1136));
-    imp_px_put(s + 34, 11);
+    imp_px_put(mem_sl(s, 64, 34, 11), 11);
     put_num(load64(tab + 1144));
-    imp_px_put(s + 45, 11);
+    imp_px_put(mem_sl(s, 64, 45, 11), 11);
     put_num(load64(tab + 1152));
     return 0;
 }
@@ -3457,6 +3546,7 @@ fn imp_px_init() -> u64 {
     imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
     imp_px_nofk = imp_px_getenv(b, n, bufaddr(imp_px_k8), 14, 0);
     imp_px_trust = imp_px_getenv(b, n, bufaddr(imp_px_k9), 13, 1);
+    imp_pm = imp_px_getenv(b, n, bufaddr(imp_pm_k), 13, 0);
     if imp_px_trust == 2 || imp_px_trust == 3 {
         exec_par_trust_canary(imp_px_trust - 1);   // 3: the ring pointer's read unchecked
         imp_px_trust = 1;
@@ -3500,6 +3590,7 @@ fn imp_px_init() -> u64 {
     }
     imp_px_mem = m;
     imp_px_w = w;
+    pm_init(imp_pm);
     // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE: zero in the committer,
     // so each worker forks a clear table
     let ht = syscall6(9, 0, 8 * PX_HTN, 3, 16418, 18446744073709551615, 0);
@@ -3984,6 +4075,14 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         }
         k = k + 1;
     }
+    if imp_pm == 1 && imp_build == 1 && (imp_wm_cur != 0 || imp_px_role == 0) {
+        let pg = imp_pm_gen(imp_wm_cur, imp_px_blocks + 1);
+        pm_wbuild(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, w, n, imp_sys, IMP_MAX_TX, imp_px_tg, 8 * IMP_MAX_TX, x0, pg);
+        let ok = imp_pm_bar(w, pg);
+        pm_wfinish(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, w, imp_px_w, n, pg, PX_HDR * IMP_MAX_TX + w * PX_WREG + pos, PX_WREG - pos, ok);
+        syscall6(202, pm_word(w, 1), 1, 2147483647, 0, 0, 0);   // wakes the committer (imp_pm_wait)
+        pm_wroot(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, w, imp_px_w, n, pg);
+    }
     if imp_px_trust == 0 || imp_px_shd >= 2 {
         imp_px_shard(w, n);      // with the trusted commit, marks only for TL_PAR_SHARD=2 and 3
     }
@@ -4322,11 +4421,12 @@ fn imp_px_slots() -> u64 {
 
 // The worker that forks worker x (imp_px_spawn halves [lo, hi) and forks
 // the upper half's first worker).
-fn imp_px_forker(x: u64) -> u64 {
+@total fn imp_px_forker(x: u64) -> u64 {
     let lo = 0;
     let hi = imp_px_w;
-    while hi - lo > 1 fuel 8 {
-        let mid = (lo + hi) / 2;
+    let i = 0;
+    while i < 8 && wsub(hi, lo) > 1 fuel 8 {
+        let mid = wadd(lo, hi) / 2;
         if x >= mid {
             if x == mid {
                 return lo;
@@ -4335,6 +4435,7 @@ fn imp_px_forker(x: u64) -> u64 {
         } else {
             hi = mid;
         }
+        i = i + 1;
     }
     return 0;
 }
@@ -4767,6 +4868,9 @@ fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
 }
 
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
+    if imp_pm_on == 1 {
+        return pm_tx(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, k, env, imp_px_need, imp_senders);
+    }
     let h = imp_px_mem + PX_HDR * k;
     let mb = imp_px_mem;
     let w = 0;
@@ -5227,6 +5331,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             return se;
         }
     }
+    imp_pm_on = 0;
+    if imp_px_on == 1 && imp_pm == 1 && imp_build == 1 && (imp_px_pool == 0 || imp_wm_pend == 1) && imp_px_aff == 1 {
+        imp_pm_on = pm_plan(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, imp_px_w, n, imp_sys, IMP_MAX_TX, imp_skip, IMP_MAX_TX, imp_pm_wait(imp_pm_gen(imp_wm_pend * imp_px_pgen, imp_px_blocks)), imp_rq_on);
+    }
     imp_st_mark(ST_PRE);
     let seen_sys = 0;
     let kk = 0;                  // the receipt's index (k less the skipped)
@@ -5367,6 +5475,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if lt0 != 0 {
         imp_px_ts = imp_px_ts + imp_px_clkc() - lt0 - (imp_px_tw + imp_px_tm - lw0);
     }
+    if imp_pm_on == 1 && pm_end(imp_px_mem, PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG, imp_b_cut, n, env, imp_bloom) != IF_OK {
+        return U_EXEC;
+    }
     imp_px_xnote(txs, n);
     imp_st_mark(ST_EXEC);
     let le = imp_lanes_end(hf, seen_sys);
@@ -5406,6 +5517,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         if trie_root(imp_b_rroot) != IF_OK {
             return U_TRIE;
         }
+        pm_rtake(imp_b_rroot);
         if state_root(imp_root) != IF_OK {
             return U_STATE_ROOT;
         }
