@@ -47,6 +47,7 @@ var if_pc_out: u64;
 var if_pc_out_len: u64;
 var if_pc_gas: u64;
 var if_nonce: u64;
+var if_rec: u64;
 var if_code: u64;
 var if_code_len: u64;
 

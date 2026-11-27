@@ -85,6 +85,11 @@ var tp_wbl: [u64; 65536];    // code length
 @range(140737488355328) var tp_wbb: u64;             // 32 * SX_MAXA: balance (word)
 var tp_n_wb_skip: u64;       // accounts not written again (stats)
 var tp_spend: [u8; 524288];  // SX_MAXS
+// The state record the node's read of account slot i (storage entry e)
+// gave (node/iface.tl if_rec), which its write-back's record carries as
+// the committer's hint (node/handler_par_tail.tl).
+var tp_arec: [u64; 65536];   // SX_MAXA
+var tp_srec: [u64; 524288];  // SX_MAXS
 
 const TP_ENVB = 288;        // 32 * ENV_N: evm.tl ev_env
 
@@ -1821,7 +1826,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
         px_b(ch32, 32);
         px_u(tp_load_failed);
         px_u(tp_live_empty);
-        px_u(0);                 // hint (node/handler.tl px_hints)
+        px_u(if_rec);            // hint: the record the read found (tp_arec)
     }
     return 0;
 }
@@ -1840,7 +1845,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
         px_b(v32, 32);
         px_u(0);
         px_u(0); px_u(0); px_u(0); px_u(0);
-        px_u(0);                 // hint (node/handler.tl px_hints)
+        px_u(if_rec);            // hint: the record the read found (tp_srec)
     }
     return 0;
 }
@@ -1894,12 +1899,12 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
     return tp_if_set_code(a20, code, n);
 }
 
-@span(a20, 20, bal32, 32, ch32, 32) @pre(a20 < TP_ADDR_MAX) fn px_set_account(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+@span(a20, 20, bal32, 32, ch32, 32) @pre(a20 < TP_ADDR_MAX) fn px_set_account(a20: u64, nonce: u64, bal32: u64, ch32: u64, h: u64) -> u64 {
     if px_rec == 1 && px_whead(PX_W_ACCT, a20, 112) == 1 {
         px_u(nonce);
         px_b(bal32, 32);
         px_b(ch32, 32);
-        px_u(0);                 // hint (node/handler.tl px_hints)
+        px_u(h);                 // hint (tp_arec)
     }
     if px_div == 1 {
         return IF_OK;
@@ -1919,11 +1924,11 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
     return tp_if_set_cc(a20, h32);
 }
 
-@span(a20, 20, k32, 32, v32, 32) @pre(a20 < TP_ADDR_MAX) fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
+@span(a20, 20, k32, 32, v32, 32) @pre(a20 < TP_ADDR_MAX) fn px_sstore(a20: u64, k32: u64, v32: u64, h: u64) -> u64 {
     if px_rec == 1 && px_whead(PX_W_SLOT, a20, 104) == 1 {
         px_b(k32, 32);
         px_b(v32, 32);
-        px_u(0);                 // hint (node/handler.tl px_hints)
+        px_u(h);                 // hint (tp_srec)
     }
     if px_div == 1 {
         return IF_OK;
@@ -2174,6 +2179,7 @@ var px_hm_h1: u64;
     tp_live_empty = 0;
     tp_cur = i;
     let st = tp_if_account(b + 12, b + 32, b + 64);
+    tp_arec[i] = if_rec;
     if px_rec == 1 {
         px_r_acct(b + 12, st, b + 32, b + 64);
     }
@@ -2391,6 +2397,7 @@ fn tp_miss_slot_post(e: u64, st: u64) -> u64 {
     }
     let a = sx_sto + SX_SE * e;
     let b = tp_mbb();
+    tp_srec[e] = if_rec;
     if px_rec == 1 {
         px_r_slot(e, b + 12, b + 32, st, b + 64);
     }
@@ -2813,7 +2820,7 @@ fn tp_bat_ent(e: u64) -> u64 {
                 tp_chl[i] = acct_code_len(i);
                 tp_chv[i] = 1;
             }
-            px_set_account(a20, acct_nonce(i), bal, ch);
+            px_set_account(a20, acct_nonce(i), bal, ch, tp_arec[i]);
             tp_wbv[i] = 1;
             tp_wbn[i] = acct_nonce(i);
             tp_wbc[i] = acct_code(i);
@@ -2884,7 +2891,7 @@ fn tp_bat_ent(e: u64) -> u64 {
             if hk == 1 {
                 tp_hk_offer(qi);
             }
-            px_sstore(tp_addr20(acct_addr(ai), 0), k32, v32);
+            px_sstore(tp_addr20(acct_addr(ai), 0), k32, v32, tp_srec[e]);
         }
     }
     return IF_OK;

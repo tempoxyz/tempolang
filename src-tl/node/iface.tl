@@ -178,9 +178,9 @@ var if_bh_miss: u64;
 // code hash (32) to codehash32. A missing account reads as nonce 0, balance
 // 0, code hash keccak("").
 var if_nonce: u64;
-// The record the full state (store/state.tl) last wrote for
-// bk_state_set_account or bk_state_sstore, maybe stale: exec/par_ahead.tl
-// logs it as a hint the workers take only when it holds that key
+// The record the full state (store/state.tl) last read or wrote for a key
+// (bk_state_account, _sload, _set_account, _sstore), maybe stale: hints
+// (exec/par_ahead.tl, exec/tempo.tl) taken only when it holds that key
 var if_rec: u64;
 
 

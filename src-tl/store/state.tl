@@ -487,9 +487,10 @@ fn st_mem_set(a: u64) -> u64 {
     return 0;
 }
 
-// ---- record hints (node/handler.tl px_hints) -----------------------------
+// ---- record hints (node/handler_par_tail.tl) -----------------------------
 // A parallel worker notes, in its record of each account or slot read, the
-// address of the record its own tables gave for the key (state_hint_find).
+// address of the record its own tables gave for the key (if_rec, which
+// bk_state_account and bk_state_sload set as the writes do).
 // Workers are forks of the committer, so a record that existed at the fork
 // sits at the same address in both; the committer offers that address
 // (state_hint_set) to its next bk_state_account, bk_state_sload, bk_state_set_account
@@ -1232,6 +1233,7 @@ fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
         a = st_aget(addr20);
     }
     st_want = 0;
+    if_rec = a;
     if a == 0 || load64(a + ST_A_EXISTS) == 0 {
         if_nonce = 0;
         st_zero32(bal32);
@@ -1285,12 +1287,11 @@ fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     } else {
         st_want = 0;
         let a = st_aget(addr20);
-        if a == 0 {
-            st_zero32(out32);
-            return IF_OK;
+        if a != 0 {
+            s = st_sget(a, slot32);
         }
-        s = st_sget(a, slot32);
     }
+    if_rec = s;
     if s == 0 {
         st_zero32(out32);
         return IF_OK;

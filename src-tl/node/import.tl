@@ -2156,7 +2156,7 @@ var imp_px_vpx: u64;         // TL_VPX (default 1): the validator's verification
 var imp_px_k12: [u8; 8] = "TL_VPX=";
 var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers skip the mirror
 var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
-var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (handler.tl px_hints)
+var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (exec/tempo.tl tp_arec)
 
 // Warm build (TL_WARM_BUILD=1, with TL_PAR=): a build's transactions run on
 // the persistent workers (node/vpx.tl) rather than on workers forked for
