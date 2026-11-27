@@ -193,7 +193,7 @@ var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
     return p;
 }
 
-@trusted("raw syscall: fork; 0 in the child, the child's pid in the parent; 0 with v2r_ms[0] = 1 when it fails") fn v2r_fork() -> u64 {
+@total fn v2r_fork() -> u64 {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     v2r_ms[0] = 0;
     if slt(pid, 0) == 1 {
@@ -211,16 +211,16 @@ var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
     return 0;
 }
 
-@trusted("raw syscall: getpid") fn v2r_getpid() -> u64 {
+@total fn v2r_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: exit_group(code): a worker ends without the runtime's exit path (its output buffer is the parent's copy)") fn v2r_exit(code: u64) -> u64 {
+@total fn v2r_exit(code: u64) -> u64 {
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
 }
 
-@trusted("raw syscalls: kill(pid, SIGKILL), then wait4(pid, &status, 0, NULL) into its own 16-byte v2r_ms, retried on EINTR") fn v2r_reap(pid: u64) -> u64 {
+@total fn v2r_reap(pid: u64) -> u64 {
     syscall6(62, pid, 9, 0, 0, 0, 0);
     let it = 0;
     while it < 1024 fuel 1024 {
@@ -246,11 +246,11 @@ var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
     return 0;
 }
 
-@trusted("raw syscall: close(fd)") fn v2r_close(fd: u64) -> u64 {
+@total fn v2r_close(fd: u64) -> u64 {
     return syscall6(3, fd, 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: sendto(fd, the 32 bytes of v2r_msg, MSG_NOSIGNAL) on a SOCK_SEQPACKET socket (one message; a gone peer is EPIPE, no SIGPIPE), retried on EINTR; the bytes sent") fn v2r_wmsg(fd: u64) -> u64 {
+@total fn v2r_wmsg(fd: u64) -> u64 {
     let it = 0;
     while it < 1024 fuel 1024 {
         let r = syscall6(44, fd, bufaddr(v2r_msg), 32, 16384, 0, 0);
@@ -262,7 +262,7 @@ var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
     return 0;
 }
 
-@trusted("raw syscall: read(fd) of at most 32 bytes into v2r_msg (64 bytes), retried on EINTR; the bytes read (0: the other end is gone)") fn v2r_rmsg(fd: u64) -> u64 {
+@total fn v2r_rmsg(fd: u64) -> u64 {
     let it = 0;
     while it < 1048576 fuel 1048576 {
         let r = syscall6(0, fd, bufaddr(v2r_msg), 32, 0, 0, 0);
@@ -364,7 +364,7 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     return def;
 }
 
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2r_tsb; nanoseconds") fn v2r_ns() -> u64 {
+@total fn v2r_ns() -> u64 {
     syscall6(228, 1, bufaddr(v2r_tsb), 0, 0, 0, 0);
     return wadd(wmul(load64(bufaddr(v2r_tsb)), 1000000000), load64(bufaddr(v2r_tsb) + 8));
 }

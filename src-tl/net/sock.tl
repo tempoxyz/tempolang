@@ -45,7 +45,7 @@ var sk_one: [u8; 8];
     return bufaddr(sk_addr);
 }
 
-@trusted("socket(2) and connect(2) syscalls") fn sk_connect(ip: u64, port: u64) -> u64 {
+@total fn sk_connect(ip: u64, port: u64) -> u64 {
     let fd = syscall6(SK_SOCKET, 2, 1, 0, 0, 0, 0);
     if sk_bad(fd) {
         return U64_ALL;
@@ -58,7 +58,7 @@ var sk_one: [u8; 8];
     return fd;
 }
 
-@trusted("socket(2), setsockopt(2), bind(2) and listen(2) syscalls") fn sk_listen(ip: u64, port: u64) -> u64 {
+@total fn sk_listen(ip: u64, port: u64) -> u64 {
     let fd = syscall6(SK_SOCKET, 2, 1, 0, 0, 0, 0);
     if sk_bad(fd) {
         return U64_ALL;
@@ -77,7 +77,7 @@ var sk_one: [u8; 8];
     return fd;
 }
 
-@trusted("accept(2) syscall") fn sk_accept(fd: u64) -> u64 {
+@total fn sk_accept(fd: u64) -> u64 {
     let r = syscall6(SK_ACCEPT, fd, 0, 0, 0, 0, 0);
     if sk_bad(r) {
         return U64_ALL;
@@ -100,7 +100,7 @@ var sk_one: [u8; 8];
 }
 
 // poll for POLLIN (1): 1 readable (or hung up: the read tells), 0 timeout, 2 error.
-@trusted("poll(2) syscall on sk_pfd") fn sk_wait(fd: u64, ms: u64) -> u64 {
+@total fn sk_wait(fd: u64, ms: u64) -> u64 {
     sk_pfd[0] = fd & 255;
     sk_pfd[1] = (fd >> 8) & 255;
     sk_pfd[2] = (fd >> 16) & 255;
@@ -157,7 +157,7 @@ var sk_one: [u8; 8];
     return 0;
 }
 
-@trusted("nanosleep(2) syscall on sk_ts") fn sk_sleep_ms(ms: u64) -> u64 {
+@total fn sk_sleep_ms(ms: u64) -> u64 {
     store64(bufaddr(sk_ts), ms / 1000);
     store64(bufaddr(sk_ts) + 8, (ms % 1000) * 1000000);
     syscall6(SK_NANOSLEEP, bufaddr(sk_ts), 0, 0, 0, 0, 0);

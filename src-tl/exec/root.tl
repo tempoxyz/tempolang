@@ -55,11 +55,11 @@ fn er_init() -> u64 {
 
 // ---- store/state_root.tl's sr_* (not checked yet), each forwarding as is ----
 
-@trusted("store/state_root.tl's sr_init: mpt_init and sr_buf, once") fn er_sr_init() -> u64 {
+@total fn er_sr_init() -> u64 {
     return sr_init();
 }
 
-@trusted("store/state_root.tl's sr_begin: starts a new state trie") fn er_sr_begin() -> u64 {
+@total fn er_sr_begin() -> u64 {
     return sr_begin();
 }
 

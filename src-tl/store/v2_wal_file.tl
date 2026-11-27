@@ -225,7 +225,7 @@ var v2wd_sm: [u8; 8];
     return 0;
 }
 
-@trusted("raw syscalls: two pipe2(O_CLOEXEC) into its own 16-byte v2wd_sp, fork; the child (prctl PR_SET_PDEATHSIG through v2wd_pdeath, the datadir fd dropped) closes the ends it does not use and runs v2wd_syncer_loop; the parent closes the child's ends and keeps the request write end and the answer read end. 0, or 1 when a pipe or the fork failed (the caller syncs in place)") fn v2wd_syncer_start() -> u64 {
+@total fn v2wd_syncer_start() -> u64 {
     let p = bufaddr(v2wd_sp);
     if syscall6(293, p, 524288, 0, 0, 0, 0) != 0 {
         return 1;
@@ -261,7 +261,7 @@ var v2wd_sm: [u8; 8];
     return 0;
 }
 
-@trusted("raw syscall: write of 8 bytes of its own 8-byte v2wd_sm to the syncer's request pipe: 1 when all were written") fn v2wd_sync_req(v: u64) -> u64 {
+@total fn v2wd_sync_req(v: u64) -> u64 {
     store64(bufaddr(v2wd_sm), v);
     if syscall6(1, v2wd_sq, bufaddr(v2wd_sm), 8, 0, 0, 0) == 8 {
         return 1;
@@ -269,7 +269,7 @@ var v2wd_sm: [u8; 8];
     return 0;
 }
 
-@trusted("raw syscall: read of the syncer's status byte from its answer pipe into its own 8-byte v2wd_sm, retried on EINTR: 0 when it synced, 1 when it failed or is gone") fn v2wd_sync_ans() -> u64 {
+@total fn v2wd_sync_ans() -> u64 {
     let t = 0;
     while t < 1000000 fuel 1000000 {
         t = t + 1;
@@ -284,7 +284,7 @@ var v2wd_sm: [u8; 8];
     return 1;
 }
 
-@trusted("raw syscalls: close of the syncer's two pipe ends") fn v2wd_sync_close_fds() -> u64 {
+@total fn v2wd_sync_close_fds() -> u64 {
     syscall6(3, v2wd_sq, 0, 0, 0, 0, 0);
     syscall6(3, v2wd_sa, 0, 0, 0, 0, 0);
     return 0;

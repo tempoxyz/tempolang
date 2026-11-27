@@ -114,11 +114,11 @@ var rx_sig: [u8; 65];
     return kx_digest(k, out);
 }
 
-@trusted("call into crypto/secp256k1_sign.tl: sign a 32-byte hash") @span(h, 32, k, 32, out, 65) fn rx_sign(h: u64, k: u64, out: u64) -> u64 {
+@total @span(h, 32, k, 32, out, 65) fn rx_sign(h: u64, k: u64, out: u64) -> u64 {
     return sign_hash(h, k, out);
 }
 
-@trusted("call into crypto/secp256k1.tl: recover from ec_in into ec_out") fn rx_recover(v: u64) -> u64 {
+@total fn rx_recover(v: u64) -> u64 {
     return ecrecover_bytes(v);
 }
 

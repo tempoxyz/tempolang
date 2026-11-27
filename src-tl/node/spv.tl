@@ -52,13 +52,13 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
     return spv_ctl;
 }
 @trusted("spv_m2 is 0 or the SPV_M2-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, SPV_M2) fn spv_m2p() -> u64 { if spv_m2 == 0 { exit(72); } return spv_m2; }
-@trusted("spv_sb is 0 or the SPV_SB-byte nd_mmap mapping spv_start made (its only assignment; never unmapped); halts on 0") @span(return, SPV_SB) fn spv_sbp() -> u64 {
+@total @span(return, SPV_SB) fn spv_sbp() -> u64 {
     if spv_sb == 0 {
         exit(72);
     }
     return spv_sb;
 }
-@trusted("spv_eh is 0 or the SPV_EH-byte arena block spv_start allocated (its only assignment; the arena never frees); halts on 0") @span(return, SPV_EH) fn spv_ehp() -> u64 {
+@total @span(return, SPV_EH) fn spv_ehp() -> u64 {
     if spv_eh == 0 {
         exit(72);
     }

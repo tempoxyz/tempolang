@@ -155,23 +155,23 @@ const DK_DEALMAX = 6433;   // 1 + DK_PUBCAP + 32
 const DK_OUTMAX = 18446744073709551551;   // 2^64 - 1 - 64
 
 // Crypto (legacy files the checker cannot follow): one trusted wrapper each.
-@trusted("call into crypto (transcript)") @span(t, TR_BYTES, ns, n) fn dkx_tr_new(t: u64, ns: u64, n: u64, ver: u64) -> u64 {
+@total @span(t, TR_BYTES, ns, n) fn dkx_tr_new(t: u64, ns: u64, n: u64, ver: u64) -> u64 {
     return tr_new(t, ns, n, ver);
 }
 
-@trusted("call into crypto (transcript)") @span(t, TR_BYTES, data, n) fn dkx_tr_commit(t: u64, data: u64, n: u64) -> u64 {
+@total @span(t, TR_BYTES, data, n) fn dkx_tr_commit(t: u64, data: u64, n: u64) -> u64 {
     return tr_commit(t, data, n);
 }
 
-@trusted("call into crypto (transcript)") @span(t, TR_BYTES, sum, 32) fn dkx_tr_resume(t: u64, sum: u64, ver: u64) -> u64 {
+@total @span(t, TR_BYTES, sum, 32) fn dkx_tr_resume(t: u64, sum: u64, ver: u64) -> u64 {
     return tr_resume(t, sum, ver);
 }
 
-@trusted("call into crypto (transcript)") @span(t, TR_BYTES, label, n, dst, TR_BYTES) fn dkx_tr_fork(t: u64, label: u64, n: u64, dst: u64) -> u64 {
+@total @span(t, TR_BYTES, label, n, dst, TR_BYTES) fn dkx_tr_fork(t: u64, label: u64, n: u64, dst: u64) -> u64 {
     return tr_fork(t, label, n, dst);
 }
 
-@trusted("call into crypto (transcript)") @span(t, TR_BYTES, out, 32) fn dkx_tr_summarize(t: u64, out: u64) -> u64 {
+@total @span(t, TR_BYTES, out, 32) fn dkx_tr_summarize(t: u64, out: u64) -> u64 {
     return tr_summarize(t, out);
 }
 
@@ -203,7 +203,7 @@ const DK_OUTMAX = 18446744073709551551;   // 2^64 - 1 - 64
     return ct_fr_from_mont(d, a);
 }
 
-@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_lagrange0(n: u64) -> u64 {
+@total fn dkx_lagrange0(n: u64) -> u64 {
     return th_lagrange0(n);
 }
 

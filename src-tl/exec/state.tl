@@ -623,7 +623,7 @@ var sx_rs_cnt: u64;      // 1024 words
     return 0;
 }
 
-@trusted("sx_halloc(n) maps n bytes and buf has n (its @span)") @span(buf, n) @pre(i < SX_MAXA) fn acct_set_code(i: u64, buf: u64, n: u64) -> u64 {
+@total @span(buf, n) @pre(i < SX_MAXA) fn acct_set_code(i: u64, buf: u64, n: u64) -> u64 {
     let a = sx_halloc(n);
     sx_bytes_copy(a, buf, n);
     sx_code[i] = a;
@@ -701,19 +701,19 @@ var sx_rs_cnt: u64;      // 1024 words
 // Hooks out of state.tl: the node's lazy loads (tempo.tl) and the state
 // trace (trace.tl) are not checked yet, so checked code reaches them only
 // through these @trusted forwarders.
-@trusted("hook: tempo.tl lazy-loads slot entry e from the node state") fn sx_h_miss_slot(e: u64) -> u64 {
+@total fn sx_h_miss_slot(e: u64) -> u64 {
     return tp_miss_slot(e);
 }
 
-@trusted("hook: tempo.tl retries a failed soft load of slot entry e") fn sx_h_hit_slot(e: u64) -> u64 {
+@total fn sx_h_hit_slot(e: u64) -> u64 {
     return tp_hit_slot(e);
 }
 
-@trusted("hook: trace.tl snapshots the state before a tx") fn sx_h_tr_pre() -> u64 {
+@total fn sx_h_tr_pre() -> u64 {
     return tr_state_pre();
 }
 
-@trusted("hook: trace.tl reports the state after a tx") fn sx_h_tr_post() -> u64 {
+@total fn sx_h_tr_post() -> u64 {
     return tr_state_post();
 }
 

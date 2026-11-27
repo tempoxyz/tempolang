@@ -43,7 +43,7 @@ const CJ_R14 = 14;
 const CJ_R15 = 15;
 
 // vpaddd zmm d, zmm a, zmm b (EVEX.512.66.0F.W0 FE).
-@trusted("JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page")
+@total
 fn cj_vpaddd(d: u64, a: u64, b: u64) -> u64 {
     xjk_w0 = 1;
     xjk_evex(d, a, b, 0, 1, 1, 0);
@@ -53,7 +53,7 @@ fn cj_vpaddd(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // vpaddd zmm d, zmm a, [base + disp32].
-@trusted("JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page")
+@total
 fn cj_vpaddd_m(d: u64, a: u64, base: u64, disp: u64) -> u64 {
     xjk_w0 = 1;
     xjk_evex(d, a, base, 1, 1, 1, 0);
@@ -63,7 +63,7 @@ fn cj_vpaddd_m(d: u64, a: u64, base: u64, disp: u64) -> u64 {
 }
 
 // vprold zmm d, zmm s, n (EVEX.512.66.0F.W0 72 /1 ib).
-@trusted("JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page")
+@total
 fn cj_vprold(d: u64, s: u64, n: u64) -> u64 {
     xjk_w0 = 1;
     xjk_evex(1, d, s, 0, 1, 1, 0);
@@ -74,7 +74,7 @@ fn cj_vprold(d: u64, s: u64, n: u64) -> u64 {
 }
 
 // vpshufd zmm d, zmm s, ib (EVEX.512.66.0F.W0 70 /r ib).
-@trusted("JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page")
+@total
 fn cj_vpshufd(d: u64, s: u64, ib: u64) -> u64 {
     xjk_w0 = 1;
     xjk_evex(d, 0, s, 0, 1, 1, 0);
@@ -85,7 +85,7 @@ fn cj_vpshufd(d: u64, s: u64, ib: u64) -> u64 {
 }
 
 // vshufi64x2 zmm d, zmm a, zmm b, ib (EVEX.512.66.0F3A.W1 43 /r ib).
-@trusted("JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page")
+@total
 fn cj_vshufi64x2(d: u64, a: u64, b: u64, ib: u64) -> u64 {
     xjk_evex(d, a, b, 0, 3, 1, 0);
     xj_b(0x43);
@@ -94,7 +94,7 @@ fn cj_vshufi64x2(d: u64, a: u64, b: u64, ib: u64) -> u64 {
 }
 
 // vbroadcasti32x4 zmm d, [base + disp32] (EVEX.512.66.0F38.W0 5A /r).
-@trusted("JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page")
+@total
 fn cj_vbcast4(d: u64, base: u64, disp: u64) -> u64 {
     xjk_w0 = 1;
     xjk_evex(d, 0, base, 1, 2, 1, 0);
@@ -104,7 +104,7 @@ fn cj_vbcast4(d: u64, base: u64, disp: u64) -> u64 {
 }
 
 // One ChaCha quarter round on the rows a b c d (zmm registers).
-@trusted("JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page")
+@total
 fn cj_qr(a: u64, b: u64, c: u64, d: u64) -> u64 {
     cj_vpaddd(a, a, b);
     xjk_vpxorq(d, d, a);
@@ -120,7 +120,7 @@ fn cj_qr(a: u64, b: u64, c: u64, d: u64) -> u64 {
     return cj_vprold(b, b, 7);
 }
 
-@trusted("JIT code emission: the ChaCha20 kernel, x86_jit.tl's encoders into a mapped page (xj_begin..xj_end), then jit_map's jm_fn")
+@total
 fn cj_cc_build() -> u64 {
     if cj_cc != 0 {
         return cj_cc;
@@ -191,7 +191,7 @@ fn cj_cc_build() -> u64 {
     return cj_cc;
 }
 
-@trusted("JIT code emission: the Poly1305 kernel, x86_jit.tl's encoders into a mapped page (xj_begin..xj_end), then jit_map's jm_fn")
+@total
 fn cj_py_build() -> u64 {
     if cj_py != 0 {
         return cj_py;

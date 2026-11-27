@@ -369,7 +369,7 @@ fn x25519(out: u64, scalar: u64, u: u64) -> u64 {
 // ct-entry
 // ct-public: out scalar
 @span(out, 32, scalar, 32)
-@trusted("passes bufaddr(x2_o), this file's 32-byte base point, as x25519's u: ctlint reads only bufaddr of a global as public")
+@total
 fn x25519_base(out: u64, scalar: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {

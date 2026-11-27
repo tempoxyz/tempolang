@@ -367,105 +367,105 @@ const ENG_MBN = 264;
     return eng_codes + ENG_CE * i;
 }
 
-@trusted("eng_ht is 0 or eng_init's ENG_HCAP-word block; halts on 0") @span(return, ENG_HTN) fn eng_htp() -> u64 {
+@total @span(return, ENG_HTN) fn eng_htp() -> u64 {
     if eng_ht == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_ht;
 }
 
-@trusted("eng_ov is 0 or eng_init's ENG_ACAP-word block; halts on 0") @span(return, ENG_OVN) fn eng_ovp() -> u64 {
+@total @span(return, ENG_OVN) fn eng_ovp() -> u64 {
     if eng_ov == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_ov;
 }
 
-@trusted("eng_sov is 0 or eng_init's ENG_SCAP-word block; halts on 0") @span(return, ENG_SOVN) fn eng_sovp() -> u64 {
+@total @span(return, ENG_SOVN) fn eng_sovp() -> u64 {
     if eng_sov == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_sov;
 }
 
-@trusted("eng_cbuf is 0 or eng_init's ENG_CBUF-byte block; halts on 0") @span(return, ENG_CBUF) fn eng_cbufp() -> u64 {
+@total @span(return, ENG_CBUF) fn eng_cbufp() -> u64 {
     if eng_cbuf == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_cbuf;
 }
 
-@trusted("eng_mbuf is 0 or eng_init's ENG_MMAX + 8-byte block; halts on 0") @span(return, ENG_MBN) fn eng_mbufp() -> u64 {
+@total @span(return, ENG_MBN) fn eng_mbufp() -> u64 {
     if eng_mbuf == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_mbuf;
 }
 
-@trusted("eng_buf is 0 or eng_init's ENG_BUFN-byte block; halts on 0") @span(return, ENG_BUFN) fn eng_bufp() -> u64 {
+@total @span(return, ENG_BUFN) fn eng_bufp() -> u64 {
     if eng_buf == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_buf;
 }
 
-@trusted("eng_hdr is 0 or eng_init's 512-byte block; halts on 0") @span(return, 512) fn eng_hdrp() -> u64 {
+@total @span(return, 512) fn eng_hdrp() -> u64 {
     if eng_hdr == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_hdr;
 }
 
-@trusted("eng_proot is 0 or eng_init's 32-byte block; halts on 0") @span(return, 32) fn eng_prootp() -> u64 {
+@total @span(return, 32) fn eng_prootp() -> u64 {
     if eng_proot == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_proot;
 }
 
-@trusted("eng_eroot is 0 or eng_init's 32-byte block; halts on 0") @span(return, 32) fn eng_erootp() -> u64 {
+@total @span(return, 32) fn eng_erootp() -> u64 {
     if eng_eroot == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_eroot;
 }
 
-@trusted("eng_zero is 0 or eng_init's 64-byte block; halts on 0") @span(return, 64) fn eng_zerop() -> u64 {
+@total @span(return, 64) fn eng_zerop() -> u64 {
     if eng_zero == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_zero;
 }
 
-@trusted("eng_mkey is 0 or eng_init's 32-byte block; halts on 0") @span(return, 32) fn eng_mkeyp() -> u64 {
+@total @span(return, 32) fn eng_mkeyp() -> u64 {
     if eng_mkey == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_mkey;
 }
 
-@trusted("eng_hk is 0 or eng_init's 64-byte block; halts on 0") @span(return, 64) fn eng_hkp() -> u64 {
+@total @span(return, 64) fn eng_hkp() -> u64 {
     if eng_hk == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_hk;
 }
 
-@trusted("eng_key is 0 or eng_init's 128-byte block; halts on 0") @span(return, 128) fn eng_keyp() -> u64 {
+@total @span(return, 128) fn eng_keyp() -> u64 {
     if eng_key == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_key;
 }
 
-@trusted("eng_it_key is 0 or eng_init's 64-byte block; halts on 0") @span(return, 64) fn eng_itkp() -> u64 {
+@total @span(return, 64) fn eng_itkp() -> u64 {
     if eng_it_key == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_it_key;
 }
 
-@trusted("eng_ai_key is 0 or eng_accounts_iter's 64-byte block; halts on 0") @span(return, 64) fn eng_aikp() -> u64 {
+@total @span(return, 64) fn eng_aikp() -> u64 {
     if eng_ai_key == 0 {
         eng_halt(ENG_HALT);
     }
@@ -510,7 +510,7 @@ const ENG_MBN = 264;
     return mpt_wrap_s(out, ENG_ENCN, 0, p, pl);
 }
 
-@trusted("kv_mix (@legacy kv.tl): a pure 64-bit mix") fn eng_mix(h: u64) -> u64 {
+@total fn eng_mix(h: u64) -> u64 {
     return kv_mix(h);
 }
 
@@ -569,7 +569,7 @@ var eng_rd_canary: u64;           // tests/store/eng_reader.sh: 1 skips the read
     return kv_reader_refresh();
 }
 
-@trusted("kv.tl's kv_bad word, read and cleared") fn eng_kv_bad() -> u64 {
+@total fn eng_kv_bad() -> u64 {
     let b = kv_bad;
     kv_bad = 0;
     return b;
@@ -695,28 +695,28 @@ fn eng_rd_again(t: u64) -> u64 {
 // --- bulk-import seams (eng_bulk_*): the external sorter, kv's bulk build
 // and the streaming trie builder, all @legacy in kv.tl / trie_db.tl.
 
-@trusted("eng_bk_ent0 is 0 or eng_bulk_begin's ENG_EN-byte block; halts on 0") @span(return, ENG_EN) fn eng_bkep() -> u64 {
+@total @span(return, ENG_EN) fn eng_bkep() -> u64 {
     if eng_bk_ent0 == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_bk_ent0;
 }
 
-@trusted("eng_bk_ent1 is 0 or eng_bulk_begin's ENG_EN-byte block; halts on 0") @span(return, ENG_EN) fn eng_bkpp() -> u64 {
+@total @span(return, ENG_EN) fn eng_bkpp() -> u64 {
     if eng_bk_ent1 == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_bk_ent1;
 }
 
-@trusted("eng_bk_wk is 0 or eng_bulk_begin's 256-byte block; halts on 0") @span(return, 256) fn eng_bkwp() -> u64 {
+@total @span(return, 256) fn eng_bkwp() -> u64 {
     if eng_bk_wk == 0 {
         eng_halt(ENG_HALT);
     }
     return eng_bk_wk;
 }
 
-@trusted("eng_bk_last is 0 or eng_bulk_begin's 64-byte block; halts on 0") @span(return, 64) fn eng_bklp() -> u64 {
+@total @span(return, 64) fn eng_bklp() -> u64 {
     if eng_bk_last == 0 {
         eng_halt(ENG_HALT);
     }

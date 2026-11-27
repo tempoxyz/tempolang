@@ -464,7 +464,7 @@ var rv_m: u64;
 }
 
 // Entry e's 32-byte digest in the block store's index.
-@trusted("bs_ed(e) is the 32-byte digest of entry e in bs_edig (32 * bs_cap bytes); it halts for e >= bs_cap") @span(return, 32) fn rv_ed(e: u64) -> u64 {
+@total @span(return, 32) fn rv_ed(e: u64) -> u64 {
     return bs_ed(e);
 }
 

@@ -186,7 +186,7 @@ var rd_val: u64;
 // ---- in-place encoders ----
 
 // Copy n bytes (32 then 8 bytes at a time; regions must not overlap).
-@trusted("copies n bytes: dst and src are n-byte spans that callers prove") @span(dst, n, src, n) fn rlp_copy(dst: u64, src: u64, n: u64) -> u64 {
+@total @span(dst, n, src, n) fn rlp_copy(dst: u64, src: u64, n: u64) -> u64 {
     return rlp_copy_s(dst, src, n);
 }
 

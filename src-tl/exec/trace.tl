@@ -136,7 +136,7 @@ var tr_post: u64;            // tr_state_post ran
 var tr_logk: u64;            // logs seen this transaction
 var tr_batch: u64;           // 1: frame 0 is the root a 0x76 batch's calls run under (handler.tl)
 
-@trusted("rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails") fn tr_mmap(n: u64) -> u64 {
+@total fn tr_mmap(n: u64) -> u64 {
     return rt_mmap(n);
 }
 

@@ -255,23 +255,23 @@ fn dw_mul(a: u64, b: u64) -> u64 {
     return syscall6(44, fd, buf, n, DW_DWNS, 0, 0);
 }
 
-@trusted("setsockopt(2) of the 4-byte int at dw_one") fn dw_sys_opt(fd: u64, level: u64, opt: u64) -> u64 {
+@total fn dw_sys_opt(fd: u64, level: u64, opt: u64) -> u64 {
     return syscall6(54, fd, level, opt, bufaddr(dw_one), 4, 0);
 }
 
-@trusted("socket(2): AF_INET, SOCK_STREAM | SOCK_NONBLOCK") fn dw_sys_socket() -> u64 {
+@total fn dw_sys_socket() -> u64 {
     return syscall6(41, 2, 2049, 0, 0, 0, 0);
 }
 
-@trusted("bind(2) to 0.0.0.0:port (sk_sockaddr's buffer)") fn dw_sys_bind(fd: u64, port: u64) -> u64 {
+@total fn dw_sys_bind(fd: u64, port: u64) -> u64 {
     return syscall6(49, fd, sk_sockaddr(0, port), 16, 0, 0, 0);
 }
 
-@trusted("listen(2), backlog 64") fn dw_sys_listen(fd: u64) -> u64 {
+@total fn dw_sys_listen(fd: u64) -> u64 {
     return syscall6(50, fd, 64, 0, 0, 0, 0);
 }
 
-@trusted("connect(2) to ip:port (sk_sockaddr's buffer)") fn dw_sys_connect(fd: u64, ip: u64, port: u64) -> u64 {
+@total fn dw_sys_connect(fd: u64, ip: u64, port: u64) -> u64 {
     return syscall6(42, fd, sk_sockaddr(ip, port), 16, 0, 0, 0);
 }
 
@@ -287,11 +287,11 @@ fn dw_mul(a: u64, b: u64) -> u64 {
     return syscall6(7, bufaddr(dw_pfd), k, 0, 0, 0, 0);
 }
 
-@trusted("call into sys.tl: the key file at dw_kpath into dw_kb (4000 bytes at most)") fn dw_read_key() -> u64 {
+@total fn dw_read_key() -> u64 {
     return sys_read_file(bufaddr(dw_kpath), bufaddr(dw_kb), 4000);
 }
 
-@trusted("call into sys.tl: the 64 hex digits at dw_kb to fd") fn dw_write_key(fd: u64) -> u64 {
+@total fn dw_write_key(fd: u64) -> u64 {
     return sys_write_all(fd, bufaddr(dw_kb), 64);
 }
 

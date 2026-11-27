@@ -308,7 +308,7 @@ fn mp_enable() -> u64 {
 }
 
 // read(2) from the source into mp_lb's bytes [ll, MP_LB).
-@trusted("a raw read syscall from mp_fd into mp_lb + ll for MP_LB - ll bytes: mp_lb is the MP_LB-byte arena block mp_init allocated (its only assignment); halts on mp_lb 0 or ll > MP_LB") fn mp_read_lb(ll: u64) -> u64 {
+@total fn mp_read_lb(ll: u64) -> u64 {
     if mp_lb == 0 || ll > MP_LB { rt_fatal(99); return 0; }
     return syscall6(0, mp_fd, mp_lb + ll, MP_LB - ll, 0, 0, 0);
 }

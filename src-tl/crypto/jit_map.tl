@@ -152,7 +152,7 @@ fn jm_putdec(v: u64) -> u64 {
     return 0;
 }
 
-@trusted("halts: exit(70), it never returns") fn jm_halt() -> u64 {
+@total fn jm_halt() -> u64 {
     exit(70);
 }
 
@@ -170,7 +170,7 @@ fn jm_putdec(v: u64) -> u64 {
     return syscall6(2, bufaddr(jm_line), 1089, 420, 0, 0, 0);
 }
 
-@trusted("raw write(2) of jm_line[0..jm_len) to the map, jm_len <= 255 (jm_putc)") fn jm_write_line() -> u64 {
+@total fn jm_write_line() -> u64 {
     syscall6(1, jm_fd, bufaddr(jm_line), jm_len, 0, 0, 0);
     return 0;
 }

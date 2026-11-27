@@ -25,7 +25,7 @@
 
 var bnp_buf: [u8; 192];   // the current input's padded copy
 
-@trusted("call into crypto (bn254.tl's bn_init and copies into its slots)")
+@total
 fn bnp_setup() -> u64 {
     bn_init();
     bn_copy(BNP_B1, BM_THREE);
@@ -112,12 +112,12 @@ fn bnp_out_g1(j: u64, out: u64) -> u64 {
     return bnj_pairing_precompile(inp, n, out);
 }
 
-@trusted("call into crypto (bn254.tl's bn_pt_add on this file's slots)") fn bnp_add() -> u64 {
+@total fn bnp_add() -> u64 {
     bn_pt_add(BNP_J3, BNP_J1, BNP_J2);
     return 0;
 }
 
-@trusted("call into crypto (bn254.tl's bn_pt_mul by the 32-byte scalar at bnp_buf[64..96))") fn bnp_mul() -> u64 {
+@total fn bnp_mul() -> u64 {
     bn_pt_mul(BNP_J3, BNP_J1, bufaddr(bnp_buf) + 64, 32);
     return 0;
 }
@@ -181,12 +181,12 @@ fn bnp_pair_one() -> u64 {
     return 1;
 }
 
-@trusted("call into crypto (bn254.tl's bn_pair_begin)") fn bnp_pair_begin() -> u64 {
+@total fn bnp_pair_begin() -> u64 {
     bn_pair_begin();
     return 0;
 }
 
-@trusted("call into crypto (bn254.tl's bn_pair_check)") fn bnp_pair_check() -> u64 {
+@total fn bnp_pair_check() -> u64 {
     return bn_pair_check();
 }
 

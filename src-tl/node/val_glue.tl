@@ -827,14 +827,14 @@ fn vg_gen_line() -> u64 {
 
 // node/import.tl's empty-trie and empty-ommers hashes (arena blocks of 32
 // bytes imp_init allocates), as spans.
-@trusted("node/import.tl's imp_empty_root: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0") @span(return, 32) fn vg_empty_root() -> u64 {
+@total @span(return, 32) fn vg_empty_root() -> u64 {
     if imp_empty_root == 0 {
         exit(72);
     }
     return imp_empty_root;
 }
 
-@trusted("node/import.tl's imp_empty_ommers: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0") @span(return, 32) fn vg_empty_ommers() -> u64 {
+@total @span(return, 32) fn vg_empty_ommers() -> u64 {
     if imp_empty_ommers == 0 {
         exit(72);
     }
@@ -1006,7 +1006,7 @@ fn vg_vpx_put() -> u64 {
 var vg_vx_pw: u64;
 var vga_bh: [u8; 64];        // the 64 bytes bh points at (node_start)
 var vga_tmp: [u8; 64];       // the 64 bytes tmp points at (node_start)
-@trusted("nanosleep(2) syscall: reads the 16-byte timespec at ts") @span(ts, 16) fn vga_nap(ts: u64) -> u64 {
+@total @span(ts, 16) fn vga_nap(ts: u64) -> u64 {
     return syscall6(35, ts, 0, 0, 0, 0, 0);
 }
 var vg_m_vxp: [u8; 16] = " prewarm ";

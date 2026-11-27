@@ -239,12 +239,12 @@ fn ev_pc_add(n: u64) -> u64 {
 
 // Byte i of the n-byte buffer at p (code, a JUMPDEST map, memory,
 // scratch), halting past n as an array index would.
-@trusted("raw load of byte i of the n-byte buffer at p; halts past n") @span(p, n) fn ev_ld8(p: u64, n: u64, i: u64) -> u64 {
+@total @span(p, n) fn ev_ld8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(99); }
     return load8(p + i);
 }
 
-@trusted("raw store of byte i of the n-byte buffer at p; halts past n or for v > 255") @span(p, n) fn ev_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@total @span(p, n) fn ev_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 { rt_fatal(99); }
     store8(p + i, v);
     return 0;
@@ -1922,7 +1922,7 @@ fn ev_copy_cost(dst_w: u64, size_w: u64) -> u64 {
     return ev_use(ev_mul(gp(GP_COPY), ev_words(n)));
 }
 
-@trusted("build seam: the embedder's tempo_blockhash (the zone EVM's is not checked yet)") fn ev_if_blockhash(d: u64, n: u64) -> u64 {
+@total fn ev_if_blockhash(d: u64, n: u64) -> u64 {
     return tempo_blockhash(d, n);
 }
 

@@ -27,7 +27,7 @@ var rn_trCall: [u8; 16] = "trace_call";
 @trusted("node/rpc_call.tl's rc_prepare (@legacy, not checked yet)") fn trcl_rc_prepare(o: u64, oe: u64) -> u64 { return rc_prepare(o, oe); }
 @trusted("node/rpc_call.tl's rc_exec (@legacy, not checked yet)") fn trcl_rc_exec(gl: u64) -> u64 { return rc_exec(gl); }
 @trusted("node/rpc_call.tl's rc_fail_invalid (@legacy, not checked yet)") fn trcl_rc_fail_invalid() -> u64 { return rc_fail_invalid(); }
-@trusted("node/rpc_call.tl's rc_set_env (@legacy, not checked yet)") fn trcl_rc_set_env() -> u64 { return rc_set_env(); }
+@total fn trcl_rc_set_env() -> u64 { return rc_set_env(); }
 @trusted("node/rpc_call.tl's rc_open (@legacy, not checked yet)") fn trcl_rc_open() -> u64 { return rc_open(); }
 @trusted("node/rpc_call.tl's rc_close (@legacy, not checked yet)") fn trcl_rc_close() -> u64 { return rc_close(); }
 @trusted("node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0") fn trc_emsg_inv() -> u64 { return rq_eq(rpc_emsg, rpc_emsg_n, rm_inv); }

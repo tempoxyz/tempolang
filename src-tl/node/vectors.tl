@@ -17,7 +17,7 @@ const MAX_TX = 65536;
 // node drivers keep half the input buffer again, as before the 1 GiB squeeze).
 const RAW_CAP = 134217728;
 
-@trusted("read(2) from stdin into inb[off..IN_CAP); halts unless off <= IN_CAP") fn vec_read(off: u64) -> u64 {
+@total fn vec_read(off: u64) -> u64 {
     if off > IN_CAP {
         exit(5);
     }

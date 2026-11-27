@@ -14,7 +14,7 @@
 // tests/crypto/sha256/run.sh in both modes and tests/crypto/x86/run.sh).
 // ct_sha256_block() (s2blk into s2h) always runs the tl0 rounds.
 
-@trusted("JIT code emission: x86_jit.tl's cpuid probe and SHA-NI builder write generated code into mapped pages")
+@total
 fn sha256_use_shani() -> u64 {
     if xjn_have() != 1 {
         s2_jit_fn = 0;

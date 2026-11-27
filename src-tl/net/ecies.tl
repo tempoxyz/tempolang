@@ -55,7 +55,7 @@ var ei_cx: u64;              // the one AES-CTR context ECIES reuses
 }
 
 // ei_tag = HMAC-SHA256(ei_mk, iv || c || s2) over the n bytes at ivc.
-@trusted("call into crypto/hmac_sha256.tl: the tag over caller bytes") fn ei_mac(ivc: u64, n: u64, s2: u64, s2n: u64) -> u64 {
+@total fn ei_mac(ivc: u64, n: u64, s2: u64, s2n: u64) -> u64 {
     hm_begin(bufaddr(ei_mk), 32);
     hm_update(ivc, n);
     if s2n > 0 {

@@ -247,7 +247,7 @@ var np_dfails: u64;
 // and connect(2): the fd, U64_ALL when socket failed, NP_NOCONN when the
 // connect failed (the socket closed).
 const NP_NOCONN = 18446744073709551614;
-@trusted("socket(2), setsockopt(2) and connect(2) syscalls; np_tv is 16 bytes") fn np_connect(ip: u64, port: u64) -> u64 {
+@total fn np_connect(ip: u64, port: u64) -> u64 {
     let fd = syscall6(SK_SOCKET, 2, 1, 0, 0, 0, 0);
     if sk_bad(fd) {
         return U64_ALL;

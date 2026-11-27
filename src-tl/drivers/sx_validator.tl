@@ -1007,7 +1007,7 @@ fn vd_seed_drain(now: u64) -> u64 {
 // once we hold the view's notarization); val_glue adds the rest.
 var vd_tr: u64;
 var vd_trts: [u8; 16];
-@trusted("clock_gettime(2) syscall: writes the 16 bytes at ts") @span(ts, 16) fn vd_clock(ts: u64) -> u64 {
+@total @span(ts, 16) fn vd_clock(ts: u64) -> u64 {
     return syscall6(228, 0, ts, 0, 0, 0, 0);
 }
 fn vd_tr_ev(ev: u64, view: u64, a: u64) -> u64 {

@@ -461,14 +461,14 @@ fn tz_madd(a: u64, g: u64, n: u64) -> u64 {
 // Calls into files not checked yet, each forwarding as is.
 // The embedder's fee hooks: node handler.tl, the SPF's zhandler.tl or
 // exec's tempo_iface_stub.tl.
-@trusted("the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes") fn tz_tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
+@total fn tz_tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
     if chain == 0 {
         return 1;
     }
     return tempo_tx_pre(chain, sender, gl);
 }
 
-@trusted("the embedder's tempo_tx_post (node handler.tl, not checked yet): settles the fee after the refund") fn tz_tempo_tx_post(sender: u64, used: Gas, gl: Gas) -> u64 {
+@total fn tz_tempo_tx_post(sender: u64, used: Gas, gl: Gas) -> u64 {
     return tempo_tx_post(sender, used, gl);
 }
 

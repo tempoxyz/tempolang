@@ -1865,17 +1865,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/cw_elect_fixtures.tl` | `cwe_load` | fixture file read: raw file I/O in sys_read_file |
 | `src-tl/consensus/cw_fixtures.tl` | `cwf_load` | fixture file read: raw file I/O in sys_read_file |
 | `src-tl/consensus/devnet_fixtures.tl` | `dvf_load` | fixture file read: raw file I/O in sys_read_file |
-| `src-tl/consensus/dkg.tl` | `dkx_tr_new` | call into crypto (transcript) |
-| `src-tl/consensus/dkg.tl` | `dkx_tr_commit` | call into crypto (transcript) |
-| `src-tl/consensus/dkg.tl` | `dkx_tr_resume` | call into crypto (transcript) |
-| `src-tl/consensus/dkg.tl` | `dkx_tr_fork` | call into crypto (transcript) |
-| `src-tl/consensus/dkg.tl` | `dkx_tr_summarize` | call into crypto (transcript) |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_from_u64` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_mul` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_add` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_to_mont` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_from_mont` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
-| `src-tl/consensus/dkg.tl` | `dkx_lagrange0` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fdatasync` | fdatasync(2) syscall |
 | `src-tl/consensus/dkg.tl` | `dk_buf_m` | dk_buf is 0 or the DK_BUFN-byte mapping dk_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/dkg.tl` | `dk_sum_m` | dk_sum is 0 or the 32-byte mapping dk_init made (its only assignment); halts on 0 |
@@ -1910,7 +1904,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/epoch.tl` | `ep_hpar` | ep_h_b / ep_h_n are assigned only in ep_hdr: zeroed at its start, set to its b / n only at its successful end, after ep_h_parent (field 0, rd_len 32) was set by that same call; b maps n bytes by ep_hdr's @span(b, n) and stays mapped (the arena never frees); halts unless ep_h_b != 0 and ep_h_parent..+32 lies inside ep_h_b..+ep_h_n |
 | `src-tl/consensus/epoch.tl` | `ep_rename` | rename(2) syscall |
 | `src-tl/consensus/epoch.tl` | `ep_readall` | open(2)/read(2) syscalls into the caller's buffer s..s+cap |
-| `src-tl/consensus/epoch.tl` | `ep_sha256` | call into crypto (sha256) |
 | `src-tl/consensus/hooks_stub.tl` | `hs_rv_want` | node hook: the resolver fetch request |
 | `src-tl/consensus/outcome.tl` | `oc_tmp_m` | oc_tmp is 0 or the 64-byte mapping oc_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/outcome.tl` | `oc_dl_m` | oc_dl is 0 or the OC_DLB-byte mapping oc_init made (its only assignment); halts on 0 |
@@ -1937,13 +1930,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/simplex.tl` | `sx_node_block` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_finalized` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_journal_persist` | node hook: defined by the node or driver |
-| `src-tl/consensus/vcfg.tl` | `vc_keccak` | call into crypto/keccak.tl |
 | `src-tl/consensus/vcfg.tl` | `vc_sload_h` | node hook: defined by the node or driver |
 | `src-tl/consensus/vcfg.tl` | `vc_b` | vc_buf is 0 or the VC_BUF-byte mapping vcv_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwx_fp_zero_raw` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_fp_push_hex` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_fp_raw_byte` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_g2_decompress` | call into crypto (bls12381): d and s are fe slot indices, bounded by the @slots and @pre it repeats from g2_decompress |
 | `src-tl/consensus/verify.tl` | `cwx_g2_compress` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_g1_compress` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_ct_g2_to_affine` | call into crypto (bls12381) |
@@ -1957,8 +1948,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwx_xmd3` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_h2c_field_from_uniform` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_h2c_finish` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_bl_gen_lines` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_bls_init` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_bls_pk_lines` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_ct_fp_copy` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_ct_fp_eq` | call into crypto (bls12381) |
@@ -1971,24 +1960,15 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwx_ct_g1_copy` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_ct_g1_dbl` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_ct_g1_set_inf` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_curve_init` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_g1_decompress` | call into crypto (bls12381): d and s are fe slot indices, bounded by the @slots and @pre it repeats from g1_decompress |
 | `src-tl/consensus/verify.tl` | `cwx_g1_mul_u64_pub` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_g1_mul_x2_jac` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_h2c_init` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_h2c_q` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_minsig_verify_ns` | call into crypto (bls12381): sig and pk are fe slot indices, bounded by the @slots and @pre it repeats from minsig_verify_ns |
-| `src-tl/consensus/verify.tl` | `cwx_pairing_check_multi` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_pairing_init` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_sha256_mem` | call into crypto (sha256) |
 | `src-tl/consensus/verify.tl` | `cwv_nsp` | cwv_ns is 0 or the 256-byte mapping cwv_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_nsk` | namespace k is inside the 256-byte cwv_nsp mapping at 64 k (k <= 3); halts unless n == cwv_nslen[k] and n <= 64 |
 | `src-tl/consensus/verify.tl` | `cwv_dstp` | h2c_dstpop is 0 or the 64-byte arena_alloc of h2c init (its only assignment), which holds the 43-byte DST; halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_h2cb` | h2c_buf is 0 or the 1024-byte arena_alloc of h2c's init (its only assignment); halts on 0 |
-| `src-tl/consensus/verify.tl` | `cwv_hcmp` | cwv_hcm is a CWV_HCMN-byte global array |
 | `src-tl/consensus/verify.tl` | `cwv_bptr_of` | cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k] |
 | `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
-| `src-tl/consensus/verify.tl` | `cwv_vbkp` | cwv_vbk is a 288-byte global array |
 | `src-tl/consensus/verify.tl` | `cwv_vb_rand` | getrandom(2) into cwv_vbr, a fixed 24-byte buffer |
 | `src-tl/crypto/aes_ctr.tl` | `ax_new` | a new AX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
 | `src-tl/crypto/aes_ctr.tl` | `ax_iv8` | byte i < 16 of the caller's 16-byte IV, or 0 when iv is 0 |
@@ -2029,43 +2009,24 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bls12381_jit.tl` | `ct_g1_lookup` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_g2_lookup` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_pairing.tl` | `miller_multi` | a pair's line table tb comes from bl_lb (BL_GEN or a BL_CACHE entry), set at run time |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_setup` | call into crypto (bn254.tl's bn_init and copies into its slots) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_g1` | call into crypto (bn254.tl's Fp decode of bnp_buf[o..o+64), o <= 128, slot copies and curve check) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_affine_be` | call into crypto (bn254.tl's bn_pt_affine and bn_fp_to_be writing the 64 bytes at out) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_jit` | call into crypto (bn254_jit.tl's bnj_ready) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_jit_add` | call into crypto (bn254_jit.tl's bnj_add_precompile over the caller's n input and 64 output bytes) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_jit_mul` | call into crypto (bn254_jit.tl's bnj_mul_precompile over the caller's n input and 64 output bytes) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_jit_pair` | call into crypto (bn254_jit.tl's bnj_pairing_precompile over the caller's n input and 32 output bytes) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_add` | call into crypto (bn254.tl's bn_pt_add on this file's slots) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_mul` | call into crypto (bn254.tl's bn_pt_mul by the 32-byte scalar at bnp_buf[64..96)) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_one` | call into crypto (bn254.tl's Fp decode of bnp_buf[64..192), G2 curve and subgroup checks and bn_pair_add) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_begin` | call into crypto (bn254.tl's bn_pair_begin) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_check` | call into crypto (bn254.tl's bn_pair_check) |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_cp_jcall` | calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) reads the control block c (cp_jctl) and the 256 n bytes at its src and writes the 256 n bytes at its dst; k 1 cp_jit_py (cj_py_build) updates the accumulator in c (cp_jpc) and reads the 16 n bytes at the address in its word 6 |
-| `src-tl/crypto/chacha_jit.tl` | `cj_vpaddd` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
-| `src-tl/crypto/chacha_jit.tl` | `cj_vpaddd_m` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
-| `src-tl/crypto/chacha_jit.tl` | `cj_vprold` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
-| `src-tl/crypto/chacha_jit.tl` | `cj_vpshufd` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
-| `src-tl/crypto/chacha_jit.tl` | `cj_vshufi64x2` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
-| `src-tl/crypto/chacha_jit.tl` | `cj_vbcast4` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
-| `src-tl/crypto/chacha_jit.tl` | `cj_qr` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
-| `src-tl/crypto/chacha_jit.tl` | `cj_cc_build` | JIT code emission: the ChaCha20 kernel, x86_jit.tl's encoders into a mapped page (xj_begin..xj_end), then jit_map's jm_fn |
-| `src-tl/crypto/chacha_jit.tl` | `cj_py_build` | JIT code emission: the Poly1305 kernel, x86_jit.tl's encoders into a mapped page (xj_begin..xj_end), then jit_map's jm_fn |
 | `src-tl/crypto/ctx86.tl` | `cx_open` | open(2) of a NUL-terminated path in a 512-byte global (cx_path, cx_arg) |
 | `src-tl/crypto/ctx86.tl` | `cx_read_src` | read(2) into src[off..MAX_SRC], off <= MAX_SRC checked here |
 | `src-tl/crypto/ctx86.tl` | `cx_read_lst` | read(2) into cx_list[m..65535], m <= 65535 checked here |
 | `src-tl/crypto/ctx86.tl` | `cx_argv1` | copies argv 1 into cx_arg[0..511] |
 | `src-tl/crypto/ctx86.tl` | `cx_close` | close(2) of an fd this file opened |
 | `src-tl/crypto/ctx86.tl` | `cx_compile` | tl0c's lexer, scopes, parser and generator: tl0c/gen.tl keeps @legacy for its recursive generator |
-| `src-tl/crypto/ecrecover.tl` | `ec_hash_address` | call into crypto (keccak.tl's keccak256_buf over kmsg) |
-| `src-tl/crypto/ecrecover.tl` | `ecrecover_address` | call into crypto (secp256k1.tl's ecrecover_bytes) |
-| `src-tl/crypto/ecrecover.tl` | `ecrecover_address_batch` | call into crypto (secp256k1.tl's ec_recover_batch, keccak.tl's keccak256_buf over kmsg) |
 | `src-tl/crypto/hooks.tl` | `srq_flush` | raw stores of each 20-byte address to the destination secp256k1_recover queued (its out20, a 20-byte @span there); i < srq_n <= EB_MAX |
 | `src-tl/crypto/hooks.tl` | `sha256` | call into crypto (sha256.tl) |
 | `src-tl/crypto/jit_map.tl` | `jm_env_read` | raw mmap, open, read, close and munmap (2) of /proc/self/environ into its own 1 MiB mapping; n < cap holds for the scan |
-| `src-tl/crypto/jit_map.tl` | `jm_halt` | halts: exit(70), it never returns |
 | `src-tl/crypto/jit_map.tl` | `jm_open_line` | raw open(2) of the NUL-terminated path jm_open wrote into jm_line |
-| `src-tl/crypto/jit_map.tl` | `jm_write_line` | raw write(2) of jm_line[0..jm_len) to the map, jm_len <= 255 (jm_putc) |
 | `src-tl/crypto/jit_map.tl` | `jm_nb` | raw load of byte i of the caller's NUL-terminated names, i at most its NUL |
 | `src-tl/crypto/keccak.tl` | `keccak_permute_jit` | runs the generated permutation on kst through k_jit_st and k_jit_ctl, which keccak_jit maps at setup |
 | `src-tl/crypto/keccak.tl` | `keccak256_jit` | hashes n bytes at caller memory src into the 32 bytes at dst through the generated code and its state at k_jit_st/k_jit_ctl, mapped by keccak_jit at setup |
@@ -2078,11 +2039,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak_jit.tl` | `kj_state` | arena allocation of the plain code's 880-byte state, once; raw stores of krc at +400..+592 inside it |
 | `src-tl/crypto/keccak_jit.tl` | `kj_ctl` | arena allocation of the AVX-512 control block (XJK_CTL bytes), once; raw stores at constant offsets inside it |
 | `src-tl/crypto/keccak_jit.tl` | `kj8_ctl` | arena allocation of the 8-way control block (K8_SIZE bytes), once; raw stores at constant offsets inside it |
-| `src-tl/crypto/keccak_jit.tl` | `kj_init` | call into crypto (keccak.tl's keccak_init) |
-| `src-tl/crypto/keccak_jit.tl` | `kj_build` | JIT code emission: x86_jit.tl's xj_keccak_build writes generated code into mapped pages |
-| `src-tl/crypto/keccak_jit.tl` | `kj_have` | JIT code emission: x86_jit.tl's xjk_have runs a generated cpuid probe |
-| `src-tl/crypto/keccak_jit.tl` | `kj_build_avx` | JIT code emission: x86_jit.tl's xjk_build writes generated code into mapped pages |
-| `src-tl/crypto/keccak_jit.tl` | `kj_build8` | JIT code emission: x86_jit.tl's xjk8_build writes generated code into mapped pages |
 | `src-tl/crypto/keccak_stream.tl` | `kx_new` | a new KX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
 | `src-tl/crypto/secp256k1.tl` | `ct_sk_mulraw` | sk_u column accumulators below 2^40 across the product loops, a bound the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ct_sk_foldn` | sk_u column accumulators below 2^40 across the fold loops, a bound the interval prover does not keep |
@@ -2100,7 +2056,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `ecb_ninv` | dispatches to JIT-generated code through call2 on k6n addresses |
 | `src-tl/crypto/secp256k1.tl` | `ecb_range` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecb_root` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
-| `src-tl/crypto/secp256k1.tl` | `ecb_point` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecb_mul` | IFMA engine path: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_rec` | IFMA lane buffers and digit recoding: offsets and digit positions stay inside the ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_fill` | 8-byte stores at k6j_kv + KV_IZ..KV_IY rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8, entry i < EB_MAX from ec_recover_batch |
@@ -2122,8 +2077,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/sha256.tl` | `sha256_blocks` | compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds |
 | `src-tl/crypto/sha256.tl` | `sha256_update` | streams len caller bytes at addr through s2blk; s2_fill < 64 between calls (sha256_init zeroes it, each call leaves it below 64) |
 | `src-tl/crypto/sha256.tl` | `sha256_final` | pads s2blk from s2_fill < 64 (kept by sha256_init and sha256_update) and writes s2out |
-| `src-tl/crypto/sha256.tl` | `sha256_to` | hashes the n-byte span src into the 32-byte span dst |
-| `src-tl/crypto/sha256_shani.tl` | `sha256_use_shani` | JIT code emission: x86_jit.tl's cpuid probe and SHA-NI builder write generated code into mapped pages |
 | `src-tl/crypto/sha256_shani.tl` | `sha256_use_x86` | JIT code emission (x86_jit.tl's xj_sha256_build) and its 512-byte state, allocated once; arena_alloc halts when the arena is full |
 | `src-tl/crypto/x25519.tl` | `ct_x2_carry` | limb carry: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
 | `src-tl/crypto/x25519.tl` | `ct_x2_add` | limb add: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
@@ -2131,7 +2084,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x25519.tl` | `ct_x2_mul` | limb mul: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
 | `src-tl/crypto/x25519.tl` | `ct_x2_mul_a24` | limb mul by 121665: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
 | `src-tl/crypto/x25519.tl` | `ct_x2_tobytes` | limb carry and freeze; out is the caller's 32 bytes: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
-| `src-tl/crypto/x25519.tl` | `x25519_base` | passes bufaddr(x2_o), this file's 32-byte base point, as x25519's u: ctlint reads only bufaddr of a global as public |
 | `src-tl/crypto/x86_jit.tl` | `xj_b` | stores one byte at xj_pos in the JIT buffer xj_code (the 64 KiB page xj_begin maps); xj_pos is that page's fill counter, @capacity(XJ_PAGE, trusted) |
 | `src-tl/crypto/x86_jit.tl` | `xj_begin` | mmap(2) of a fresh XJ_PAGE-byte page for the function being built; xj_pos restarts at 0 in it |
 | `src-tl/crypto/x86_jit.tl` | `xj_end` | mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec |
@@ -2219,7 +2171,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
-| `src-tl/drivers/sx_validator.tl` | `vd_clock` | clock_gettime(2) syscall: writes the 16 bytes at ts |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
 | `src-tl/exec/alist.tl` | `al_ahtp` | al_aht is 0 or the 8 * AL_AHT-byte block al_init made (its only assignment); halts on 0 |
 | `src-tl/exec/alist.tl` | `al_kp` | al_k is 0 or the 32 * AL_KMAX-byte block al_init made (its only assignment); halts on 0 |
@@ -2313,8 +2264,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_blobsp` | ev_blobs is 0 or the 32 * 64-byte block ev_init_mem made (its only assignment); halts on 0 |
 | `src-tl/exec/evm.tl` | `ev_bufp` | ev_buf is 0 or the 256-byte block ev_init_mem made (its only assignment); halts on 0 |
 | `src-tl/exec/evm.tl` | `ev_tw` | ev_t is 0 or the 32 * 16-byte block ev_init_mem made (its only assignment); k < 16; halts on 0 |
-| `src-tl/exec/evm.tl` | `ev_ld8` | raw load of byte i of the n-byte buffer at p; halts past n |
-| `src-tl/exec/evm.tl` | `ev_st8` | raw store of byte i of the n-byte buffer at p; halts past n or for v > 255 |
 | `src-tl/exec/evm.tl` | `ev_cwin` | inside a frame cf_code is the analysis block with (cf_clen + 47) / 8 * 8 >= cf_clen + 40 bytes (ev_analyze lays it out); outside one it is 0, checked here; n checked equal to cf_clen + 40; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_jdwin` | inside a frame cf_jd is the jumpdest map of (cf_clen + 47) / 8 * 8 >= cf_clen bytes (ev_analyze lays it out); outside one it is 0, checked here unless n is 0; n checked equal to cf_clen; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_mwin` | cf_mem has cf_mwords * 32 bytes (ev_mem grows it); off + n checked against it, n == 0 passes; halts otherwise |
@@ -2334,7 +2283,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_pac_hit` | raw loads of ev_pac_ent's bit for word (code - ev_pac) / 8 (< EV_PAC_BYTES / 8, so inside its EV_PAC_ENTB bytes, mapped with ev_pac) and of the length word 16 bytes before code, only for an 8-aligned code inside ev_pac |
 | `src-tl/exec/evm.tl` | `ev_run` | dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter) |
 | `src-tl/exec/evm.tl` | `ev_slot` | stack slot address at cf_sp: ev_run checked the stack height against ev_tab, so cf_sp < 1024 |
-| `src-tl/exec/evm.tl` | `ev_if_blockhash` | build seam: the embedder's tempo_blockhash (the zone EVM's is not checked yet) |
 | `src-tl/exec/forks.tl` | `fk_ap` | fk_a is 0 or the 32-byte block fk_init made (its only assignment); halts on 0 |
 | `src-tl/exec/forks.tl` | `fk_vp` | fk_v is 0 or the 32-byte block fk_init made (its only assignment); halts on 0 |
 | `src-tl/exec/forks.tl` | `fk_codep` | fk_code is 0 or the ZR_MAX-byte block fk_init made (its only assignment); halts on 0 |
@@ -2358,23 +2306,18 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_off` | pax_off is 0, pax_init's rt_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_bn` | pax_bn is 0 or pax_init's rt_alloc(8 * 65536) (its only assignment); halts on 0 |
-| `src-tl/exec/par_ahead.tl` | `pax_g_snd` | pax_snd is 0 or pax_init's rt_alloc(64) (its only assignment); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_env_read` | open, read and close of /proc/self/environ into the caller's cap bytes at b |
 | `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the nd_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
-| `src-tl/exec/par_ahead.tl` | `pax_lg_ent` | pax_lg_at: pax_lgm maps 2 * PAX_LOGCAP bytes; halts unless e >= pax_lgm and the n bytes at e - pax_lgm lie inside them |
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32), px_onote_a when the slot is 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_getenv` | import.tl's imp_px_getenv: the decimal value of variable key (klen bytes) in the n environment bytes at e, else def |
 | `src-tl/exec/par_ahead.tl` | `pax_read` | open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable |
 | `src-tl/exec/par_ahead.tl` | `pax_affine` | sched_setaffinity(2) of this process to the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_affine_pid` | sched_setaffinity(2) of process pid to the 128-byte mask m |
-| `src-tl/exec/par_ahead.tl` | `pax_nap` | sched_yield(2) for the first 64 looks, then nanosleep(2) of 50 us through pax_ts |
 | `src-tl/exec/par_ahead.tl` | `pax_x_on` | node state interface: store/state.tl st_x_on (new slot entries in fresh pages while the workers live) |
-| `src-tl/exec/par_ahead.tl` | `pax_xcount` | node state interface: store/state.tl st_x_count, the committer's slot entries in the overlay |
 | `src-tl/exec/par_ahead.tl` | `pax_fresh` | madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh |
 | `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
 | `src-tl/exec/par_ahead.tl` | `pax_clonep` | clone(2) CLONE_PARENT   SIGCHLD on the caller's stack, as fork(2) but a child of the caller's parent (the committer): its pid, 0 in it |
-| `src-tl/exec/par_ahead.tl` | `pax_kill` | kill(2) SIGKILL of pid |
 | `src-tl/exec/par_ahead.tl` | `pax_dead` | import.tl's imp_px_dead: wait4(2) WNOHANG on worker w |
 | `src-tl/exec/par_ahead.tl` | `pax_us` | import.tl's imp_px_us: the monotonic clock in microseconds |
 | `src-tl/exec/par_ahead.tl` | `pax_settle` | node state interface: the backend's state_par_settle |
@@ -2391,10 +2334,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_sched_put` | import.tl's imp_px_sched_put: the summary's TL_PX_SCHED counters |
 | `src-tl/exec/par_ahead.tl` | `pax_tmeta` | import.tl's imp_px_meta on decoded parse slot t: imp_is_system (bit 0), with TL_PAR_XPTR whether imp_px_ltag tags it PX_TEXP (bit 1); with all 1 its payment and subblock nonce bits too |
 | `src-tl/exec/par_ahead.tl` | `pax_recover_q` | sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position |
-| `src-tl/exec/par_ahead.tl` | `pax_sq_flush` | crypto/hooks.tl's srq_flush: the queued recoveries, at once |
-| `src-tl/exec/par_ahead.tl` | `pax_sq_rc` | crypto/hooks.tl's srq_rc: queued recovery p's code (2 past the queue) |
 | `src-tl/exec/par_ahead.tl` | `pax_sigbatch` | import.tl's imp_sigbatch: TL_SIGBATCH, read once |
-| `src-tl/exec/par_ahead.tl` | `pax_hint_info` | the node state's state_hint_info |
 | `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
 | `src-tl/exec/pc_jit.tl` | `pcj_secp` | crypto/secp256k1_jit.tl's secp256k1_use_jit (@legacy, not checked yet): one-time jit switch |
 | `src-tl/exec/pc_jit.tl` | `pcj_stp` | pcx_st and xjn_st are 0 or the 512-byte blocks pcj_setup and crypto/x86_jit.tl allocate (their only assignments); halts on 0 |
@@ -2413,25 +2353,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/precompile.tl` | `pc_blkp` | pc_blk is 0 or the 256-byte block pc_init made (its only assignment); halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_memop` | pc_memo_buf is 0 or the PC_MEMO_CAP + 8-byte block pc_init made (its only assignment); halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_inp` | the caller's @span(buf, len) maps the input and every caller passes off 0 (pc_call's callers all do; halts otherwise) |
-| `src-tl/exec/precompile.tl` | `pc_x_sha256_to` | crypto: sha256 of the input span into the 32-byte out span |
-| `src-tl/exec/precompile.tl` | `pc_x_sha_blocks` | crypto: sha256 compression of the n 64-byte blocks at the start of the len-byte span p into pc_h; halts unless 64 * n <= len |
-| `src-tl/exec/precompile.tl` | `pc_x_ripemd160` | crypto: ripemd160 of the input span into the 32-byte out span |
-| `src-tl/exec/precompile.tl` | `pc_x_bn254_add` | crypto: bn254 add of the input span into the 64-byte out span |
-| `src-tl/exec/precompile.tl` | `pc_x_bn254_mul` | crypto: bn254 mul of the input span into the 64-byte out span |
-| `src-tl/exec/precompile.tl` | `pc_x_bn254_pairing` | crypto: bn254 pairing of the input span into the 32-byte out span; len <= 192000000 checked (its @pre), longer inputs fail as their gas could never be paid |
-| `src-tl/exec/precompile.tl` | `pc_x_blake2f` | crypto: blake2f of the input span into the 64-byte out span |
 | `src-tl/exec/precompile.tl` | `pc_x_bls_gas` | precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic) |
 | `src-tl/exec/precompile.tl` | `pc_sub` | o + n <= len, checked: the window lies inside the span; halts otherwise |
 | `src-tl/exec/precompile.tl` | `pc_wld` | w < len / 8, checked: bytes 8w .. 8w + 8 lie inside the len bytes at p; halts otherwise |
-| `src-tl/exec/root.tl` | `er_sr_init` | store/state_root.tl's sr_init: mpt_init and sr_buf, once |
-| `src-tl/exec/root.tl` | `er_sr_begin` | store/state_root.tl's sr_begin: starts a new state trie |
 | `src-tl/exec/root.tl` | `er_sr_account` | store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b |
 | `src-tl/exec/root.tl` | `er_sr_slot` | store/state_root.tl's sr_slot: 32-byte key and value in er_b |
 | `src-tl/exec/root.tl` | `er_sr_root` | store/state_root.tl's sr_root: the root into the caller's 32 bytes |
 | `src-tl/exec/span.tl` | `span_ld64` | raw arena load; @pre and a halting check keep word i inside the n-word span |
-| `src-tl/exec/span.tl` | `span_st64` | raw arena store; @pre and a halting check keep word i inside the n-word span |
-| `src-tl/exec/span.tl` | `span_ld8` | raw arena load; @pre and a halting check keep i inside the span |
-| `src-tl/exec/span.tl` | `span_st8` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/state.tl` | `sx_lw` | raw load: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_lw_set` | raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_rsort` | allocates the 8388608-byte scratch and 8192-byte counts once, then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
@@ -2454,12 +2382,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_tf_set` | raw store: sx_ts holds SX_MAXT entries of SX_TE bytes |
 | `src-tl/exec/state.tl` | `sx_addrp` | sx_addr is 0 or sx_init's rt_alloc(32 * SX_MAXA) (its only assignment); halts on 0 |
 | `src-tl/exec/state.tl` | `sx_balp` | sx_bal is 0 or sx_init's rt_alloc(32 * SX_MAXA) (its only assignment); halts on 0 |
-| `src-tl/exec/state.tl` | `acct_set_code` | sx_halloc(n) maps n bytes and buf has n (its @span) |
 | `src-tl/exec/state.tl` | `sx_shash_of` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/state.tl` | `sx_h_miss_slot` | hook: tempo.tl lazy-loads slot entry e from the node state |
-| `src-tl/exec/state.tl` | `sx_h_hit_slot` | hook: tempo.tl retries a failed soft load of slot entry e |
-| `src-tl/exec/state.tl` | `sx_h_tr_pre` | hook: trace.tl snapshots the state before a tx |
-| `src-tl/exec/state.tl` | `sx_h_tr_post` | hook: trace.tl reports the state after a tx |
 | `src-tl/exec/state.tl` | `sx_dla_at` | raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates |
 | `src-tl/exec/statetest.tl` | `st_t0p` | every assignment of st_t0 (here and in blocktest.tl) is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0 |
 | `src-tl/exec/statetest.tl` | `st_ld8` | raw byte load; @pre and a halting check keep i inside the span |
@@ -2489,7 +2412,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `tp_if_set_cc` | node state interface: the embedder's state_set_config_commitment |
 | `src-tl/exec/tempo.tl` | `tp_if_sstore` | node state interface: the embedder's state_sstore |
 | `src-tl/exec/tempo.tl` | `tp_if_precompile_call` | node seam: the embedder's tempo_precompile_call |
-| `src-tl/exec/tempo.tl` | `tp_if_precompile_set` | build seam: the embedder's tempo_precompile_set (the zone EVM's is not checked yet) |
 | `src-tl/exec/tempo.tl` | `tp_if_account_call` | node seam: the embedder's tempo_account_call |
 | `src-tl/exec/tempo.tl` | `tp_cfcode` | cf_code maps cf_clen bytes (the frame's code copy); halts unless n == cf_clen |
 | `src-tl/exec/tempo.tl` | `tp_sxcode` | sx_code[s] maps sx_clen[s] bytes (account s's code); halts unless n == sx_clen[s] |
@@ -2504,8 +2426,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `px_urp` | px_ut is 0 or px_begin's rt_alloc(PX_UROW * PX_UMAX + 32) (its only assignment), so row i < PX_UMAX lies inside; halts on 0 or i >= PX_UMAX |
 | `src-tl/exec/tempo.tl` | `px_wsg` | px_ws is 0 or the PX_WSB-byte block px_wbegin allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `px_wslg` | px_wsl is 0 or the PX_WSLB-byte block px_wbegin allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_hit_slot` | on the SPF zone iface's load cycle (state_sload -> zx_sfind_tempo -> here); its steps are checked |
-| `src-tl/exec/tempo.tl` | `tp_miss_slot` | on the SPF zone iface's load cycle (state_sload -> zx_sfind_tempo -> here); its steps are checked |
 | `src-tl/exec/tempo.tl` | `tp_empty_hash_at` | raw limb access: its argument is a 32-byte cell |
 | `src-tl/exec/tempo.tl` | `tp_wlg` | tp_wl is 0 or the TP_WLB-byte block tp_wb_lists allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_elg` | tp_el is 0 or the TP_SXSB-byte block tp_wb_lists allocated (its only assignment); halts on 0 |
@@ -2520,7 +2440,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_sg` | tns_s is 0 or the TNS_SB-byte block tns_reset allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_ehg` | tns_eh is 0 or the 32-byte block tns_reset allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_dlg` | tns_dl is 0 or the 32-byte block tns_reset allocated (its only assignment); halts on 0 |
-| `src-tl/exec/trace.tl` | `tr_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
 | `src-tl/exec/trace.tl` | `tr_fm` | tr_f is 0 or the TR_FS * TR_MAXF-byte mapping tr_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_lm` | tr_l is 0 or the TR_LS * TR_MAXL-byte mapping tr_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_am` | tr_a is 0 or the TR_AS * TR_MAXA-byte mapping tr_init made (its only assignment); halts on 0 |
@@ -2537,8 +2456,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tx.tl` | `tz_datawin` | tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); n <= TZ_DATACAP checked; halts otherwise |
 | `src-tl/exec/tx.tl` | `tz_datap` | tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); halts on 0 |
 | `src-tl/exec/tx.tl` | `tz_f` | tz_w is 0 or the 32 * TX_N-byte block tz_init made (its only assignment); k < TX_N checked; halts otherwise |
-| `src-tl/exec/tx.tl` | `tz_tempo_tx_pre` | the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes |
-| `src-tl/exec/tx.tl` | `tz_tempo_tx_post` | the embedder's tempo_tx_post (node handler.tl, not checked yet): settles the fee after the refund |
 | `src-tl/exec/word.tl` | `w_sg` | raw load: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_ss` | raw store: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_init` | arena allocation of the 1 KB scratch at init; arena_alloc traps when full |
@@ -2571,7 +2488,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/launcher/linux.tl` | `lp_age_kill_abi` | Linux x86-64 kill syscall 62; scalar signed pid or negative process-group target and signal, raw kernel result |
 | `src-tl/lib/cap.tl` | `cap_key_ld` | raw load of the caller's n-word key array; @pre keeps s below n |
 | `src-tl/lib/cap.tl` | `cap_key_st` | raw store into the caller's n-word key array; @pre keeps s below n |
-| `src-tl/lib/json.tl` | `js_ewrite` | raw write(2) of js_msg[0..n] to stderr, n <= 64 |
 | `src-tl/lib/json.tl` | `js_read_chunk` | raw read(2) into rt.tl's src, copied to js_in[js_len..js_len + r] with js_len + r < JS_CAP checked |
 | `src-tl/lib/json.tl` | `js_ib` | js_in is 0 or the JS_CAP-byte mapping js_read_all made (its only assignment); halts on 0 |
 | `src-tl/lib/json.tl` | `js_sb` | js_scratch is 0 or the JS_CAP-byte mapping js_init or j_parse made (its only assignments); halts on 0 |
@@ -2586,10 +2502,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/json.tl` | `j_hex_bytes` | decodes into an arena buffer of j_hex_len bytes; the cache j_hexc (J_NODE_CAP * 16 bytes, private) holds (buffer, length) per node id < J_NODE_CAP, filled only here, and a cached buffer is returned only when its length equals j_hex_len(n); raw loads of the node's digits |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_alloc8` | arena allocation at init |
-| `src-tl/lib/mem.tl` | `mem_ld64` | raw arena load; @pre and a halting check keep word i inside the n-word span |
-| `src-tl/lib/mem.tl` | `mem_st64` | raw arena store; @pre and a halting check keep word i inside the n-word span |
-| `src-tl/lib/mem.tl` | `mem_ld8` | raw arena load; @pre and a halting check keep i inside the span |
-| `src-tl/lib/mem.tl` | `mem_st8` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/lib/mem.tl` | `mem_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/lib/mem.tl` | `mem_at` | address inside a span; @pre and a halting check keep i within it |
 | `src-tl/net/args.tl` | `na_arg` | argv: copies argument i into na_a[0..4095) |
@@ -2612,16 +2524,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/devp2p.tl` | `dw_in_msg` | dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise |
 | `src-tl/net/dpeers.tl` | `dw_sys_recv` | recvfrom(2) of at most n bytes into buf, MSG_DONTWAIT |
 | `src-tl/net/dpeers.tl` | `dw_sys_send` | sendto(2) of n bytes from buf, MSG_DONTWAIT   MSG_NOSIGNAL |
-| `src-tl/net/dpeers.tl` | `dw_sys_opt` | setsockopt(2) of the 4-byte int at dw_one |
-| `src-tl/net/dpeers.tl` | `dw_sys_socket` | socket(2): AF_INET, SOCK_STREAM   SOCK_NONBLOCK |
-| `src-tl/net/dpeers.tl` | `dw_sys_bind` | bind(2) to 0.0.0.0:port (sk_sockaddr's buffer) |
-| `src-tl/net/dpeers.tl` | `dw_sys_listen` | listen(2), backlog 64 |
-| `src-tl/net/dpeers.tl` | `dw_sys_connect` | connect(2) to ip:port (sk_sockaddr's buffer) |
 | `src-tl/net/dpeers.tl` | `dw_sys_soerr` | getsockopt(2) SO_ERROR into dw_sol (its length in dw_sol + 8) |
 | `src-tl/net/dpeers.tl` | `dw_sys_accept` | accept4(2) SOCK_NONBLOCK, the peer's address into dw_aaddr/dw_alen |
 | `src-tl/net/dpeers.tl` | `dw_sys_poll` | poll(2) on the k pollfds of dw_pfd (k <= 20), no wait |
-| `src-tl/net/dpeers.tl` | `dw_read_key` | call into sys.tl: the key file at dw_kpath into dw_kb (4000 bytes at most) |
-| `src-tl/net/dpeers.tl` | `dw_write_key` | call into sys.tl: the 64 hex digits at dw_kb to fd |
 | `src-tl/net/dpeers.tl` | `dw_have` | the program's hook node_dw_have: 1 when the pool holds hash h |
 | `src-tl/net/dpeers.tl` | `dw_get` | the program's hook node_dw_get: the raw length of hash h's transaction (dw_gp its bytes, dw_gn their count) |
 | `src-tl/net/dpeers.tl` | `dw_tx` | the program's hook node_dw_tx: 1 when transaction raw (n bytes) entered the pool |
@@ -2640,7 +2545,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/ecies.tl` | `ei_ctx` | call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k |
 | `src-tl/net/ecies.tl` | `ei_ctr` | call into crypto/aes_ctr.tl: CTR keystream over n caller bytes |
 | `src-tl/net/ecies.tl` | `ei_mul` | call into crypto/secp256k1_ecdh.tl: the constant-time ladder |
-| `src-tl/net/ecies.tl` | `ei_mac` | call into crypto/hmac_sha256.tl: the tag over caller bytes |
 | `src-tl/net/p2p_fetch.tl` | `pf_cg` | pf_c is 0 or the RX_SIZE-byte block pf_session got from rx_blk (pf_dial, its only assignment); halts on 0 |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_fk` | argv: copies argument i into pf_fk[0..4095), its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_pa` | argv: copies argument i into pf_pa[0..4095), its length |
@@ -2663,7 +2567,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/peers.tl` | `np_g_buf` | np_buf is 0 or the NP_CAP + 64-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_out` | npv_out is 0 or the NP_CAP + 64-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_sk` | np_sk is 0 or npv_init's sk, which npv_init's @span(sk, 32) proves maps 32 bytes (its only assignment); halts on 0 |
-| `src-tl/net/peers.tl` | `np_connect` | socket(2), setsockopt(2) and connect(2) syscalls; np_tv is 16 bytes |
 | `src-tl/net/peers.tl` | `np_key` | np_keys is 0 or npv_init's keys, which npv_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise |
 | `src-tl/net/peers.tl` | `np_recv` | recvfrom(2) MSG_DONTWAIT into the caller's buffer buf..buf+n |
 | `src-tl/net/peers.tl` | `np_sendto` | sendto(2) MSG_DONTWAIT   MSG_NOSIGNAL from the caller's buffer buf..buf+n |
@@ -2686,7 +2589,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/resolver.tl` | `rv_lbufg` | rv_lbuf is 0 or the RV_LBUFN-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_bf_digg` | rv_bf_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
-| `src-tl/net/resolver.tl` | `rv_ed` | bs_ed(e) is the 32-byte digest of entry e in bs_edig (32 * bs_cap bytes); it halts for e >= bs_cap |
 | `src-tl/net/resolver.tl` | `rv_np_send` | node hook: np_send of net/peers.tl or the driver |
 | `src-tl/net/resolver.tl` | `rv_sy_alloc` | arena allocation of the catch-up window's buffers on first use |
 | `src-tl/net/resolver.tl` | `rv_sy_bufg` | rv_sy_buf is 0 or the RV_SY_BUFN-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
@@ -2700,18 +2602,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/rlpx.tl` | `rx_kx` | call into crypto/keccak_stream.tl: a new or reset state |
 | `src-tl/net/rlpx.tl` | `rx_kxu` | call into crypto/keccak_stream.tl: absorb n caller bytes |
 | `src-tl/net/rlpx.tl` | `rx_kxd` | call into crypto/keccak_stream.tl: the 32-byte digest |
-| `src-tl/net/rlpx.tl` | `rx_sign` | call into crypto/secp256k1_sign.tl: sign a 32-byte hash |
-| `src-tl/net/rlpx.tl` | `rx_recover` | call into crypto/secp256k1.tl: recover from ec_in into ec_out |
 | `src-tl/net/rlpx_dial.tl` | `dl_arg` | argv: copies argument i into dl_fk, at most max bytes (max < 4096) |
-| `src-tl/net/sock.tl` | `sk_connect` | socket(2) and connect(2) syscalls |
-| `src-tl/net/sock.tl` | `sk_listen` | socket(2), setsockopt(2), bind(2) and listen(2) syscalls |
-| `src-tl/net/sock.tl` | `sk_accept` | accept(2) syscall |
 | `src-tl/net/sock.tl` | `sk_write_all` | sendto(2) loop from the caller's buffer buf..buf+n |
-| `src-tl/net/sock.tl` | `sk_wait` | poll(2) syscall on sk_pfd |
 | `src-tl/net/sock.tl` | `sk_read_exact` | read(2) loop into the caller's buffer buf..buf+n |
 | `src-tl/net/sock.tl` | `sk_now_ms` | clock_gettime(2) syscall into sk_ts |
 | `src-tl/net/sock.tl` | `sk_random` | getrandom(2) loop into the caller's buffer buf..buf+n |
-| `src-tl/net/sock.tl` | `sk_sleep_ms` | nanosleep(2) syscall on sk_ts |
 | `src-tl/net/stream.tl` | `ns_tr_new` | call into crypto (transcript.tl) |
 | `src-tl/net/stream.tl` | `ns_tr_fork` | call into crypto (transcript.tl) |
 | `src-tl/net/stream.tl` | `ns_tr_commit` | call into crypto (transcript.tl) |
@@ -2730,20 +2625,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/sxres.tl` | `sq_txb` | sq_tx is 0 or the SQ_TXN-byte block sq_init made (its only assignment); halts on 0 |
 | `src-tl/node/codec.tl` | `pool_span` | dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes (dec_txl_at inside the list payload dec_listof recorded), which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here) |
 | `src-tl/node/fin.tl` | `nfin_idsp` | nfin_ids is 0 or the 96 * NFIN_SLOTS-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0 |
-| `src-tl/node/fin.tl` | `nfin_bufp` | nfin_buf is 0 or the 4096-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0 |
-| `src-tl/node/fin.tl` | `nfin_ltidp` | nfin_lt_id is 0 or the 96-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/fin.tl` | `nfin_id96` | id is a nonzero nfin_identity result: one of the NFIN_SLOTS 96-byte entries of nfin_ids or the 96-byte nfin_anchor (arena blocks nfin_init allocated, never freed); halts otherwise |
 | `src-tl/node/fin.tl` | `nfin_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
-| `src-tl/node/handler.tl` | `hd_eqs` | hd_eq on two n-byte buffers its checked callers prove |
-| `src-tl/node/handler.tl` | `hd_ent` | reads a20 (20 bytes) and k32 (32 bytes) through hd_acct and w_from_be into state.tl's tables; halts on an entry past SX_MAXS |
-| `src-tl/node/handler.tl` | `hd_sload` | hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); its 32-byte value goes to out32 |
-| `src-tl/node/handler.tl` | `hd_sstore` | hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); v32 is read as one 32-byte word |
 | `src-tl/node/handler.tl` | `hd_cto_at` | hd_cto[k] is 0 (a create) or po[tf], the decoded to of call k, and hd_ctol[k] its length pl[tf] (hd_calls_of, their only stores); halts unless k < hd_ncalls, the pointer is nonzero and its length is 20 |
 | `src-tl/node/handler.tl` | `hd_cdata_at` | hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts unless k < hd_ncalls and n <= hd_clen[k] |
 | `src-tl/node/handler.tl` | `hdl_np_fee_warm` | node/pc_sys.tl's np_fee_warm (@legacy, not checked yet) |
-| `src-tl/node/handler.tl` | `hdl_tlg_nonce_mark` | node/pc_lg_nonce.tl's generated check_and_mark_expiring_nonce (@legacy, not checked yet) |
-| `src-tl/node/handler.tl` | `hdl_tlg_nonce_incr` | node/pc_lg_nonce.tl's generated increment_nonce (@legacy, not checked yet) |
 | `src-tl/node/handler.tl` | `hd_envp` | hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0 |
 | `src-tl/node/handler.tl` | `hd_fk_madv` | hd_fk_a[i], hd_fk_l[i] are 0 or a page-aligned interior of an exec index (hd_fk_set) or hd_mc's HD_MC_BYTES (exec_nocow_fresh), their only stores; adv is one of its callers' literals 4, 18, 19, 23, which keep the range mapped |
 | `src-tl/node/handler.tl` | `hd_lg_add` | logs.tl's record layout in lg_init's LG_HEAP-byte heap and LG_MAX-entry table; halts unless ntop <= 4 and the 44 + 32 * ntop + n record bytes at lg_hp fit in LG_HEAP, and past LG_MAX logs; copies a20 (20 bytes), ntop topic words and n data bytes |
@@ -2763,13 +2650,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |
 | `src-tl/node/import.tl` | `imp_wm_ld` | imp_wm_box is 0 or the shared 4096-byte mapping vpx_init made (its only assignment); w < PX_MAXW (16) and k < 4 keep 1024 + 32 * w + 8 * k + 8 <= 1536; halts otherwise |
 | `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
-| `src-tl/node/import.tl` | `cr_slowdown` | nanosleep of a 2 ms timespec in cr_sl |
 | `src-tl/node/import.tl` | `cr_self` | raw store of the event count of slot s < CR_SLOTS of the trace map cr_init made |
 | `src-tl/node/import.tl` | `cr_ev` | appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ |
-| `src-tl/node/import.tl` | `cr_wk` | cr_ev: an append to the trace map, bounded by CR_SZ |
-| `src-tl/node/import.tl` | `cr_nap` | cr_ev: an append to the trace map, bounded by CR_SZ |
-| `src-tl/node/import.tl` | `cr_resume` | cr_ev: an append to the trace map, bounded by CR_SZ |
-| `src-tl/node/import.tl` | `cr_back` | cr_ev: an append to the trace map, bounded by CR_SZ |
 | `src-tl/node/import.tl` | `cr_mark` | appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ |
 | `src-tl/node/import.tl` | `imp_rc_pin` | sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m |
 | `src-tl/node/mempool.tl` | `mp_sys_open` | open(2) of the caller's 0-terminated path, O_RDONLY   O_NONBLOCK (a raw syscall; the kernel reads the path and fails on a bad pointer) |
@@ -2779,11 +2661,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/mempool.tl` | `mp_lbp` | mp_lb is 0 or the MP_LB-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/mempool.tl` | `mp_txp` | mp_tx is 0 or the MP_MAXTX-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/mempool.tl` | `mp_key` | load64 of the caller's hash: every caller passes a 32-byte hash (mp_hh, a slot's mp_h entry, a driver's or RPC request's hash buffer), as callers pass mem_eq its buffers |
-| `src-tl/node/mempool.tl` | `mp_read_lb` | a raw read syscall from mp_fd into mp_lb + ll for MP_LB - ll bytes: mp_lb is the MP_LB-byte arena block mp_init allocated (its only assignment); halts on mp_lb 0 or ll > MP_LB |
 | `src-tl/node/mempool.tl` | `mp_tr_us` | a raw clock_gettime(CLOCK_REALTIME) syscall into the 16-byte global mp_trts and its two words read back; the sum's checked ops still trap |
 | `src-tl/node/mempool.tl` | `sc_sys_open` | open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall) |
 | `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
-| `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
 | `src-tl/node/pc.tl` | `np_c20` | arena_alloc(32) maps 32 fresh bytes (it halts when full); stores at offsets 0..3 |
 | `src-tl/node/pc.tl` | `np_c32` | arena_alloc(32) maps 32 fresh bytes (it halts when full); four 8-byte stores at offsets 0..24 |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
@@ -2843,7 +2723,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_prepare` | node/rpc_call.tl's rc_prepare (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_exec` | node/rpc_call.tl's rc_exec (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_fail_invalid` | node/rpc_call.tl's rc_fail_invalid (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_set_env` | node/rpc_call.tl's rc_set_env (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_open` | node/rpc_call.tl's rc_open (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_close` | node/rpc_call.tl's rc_close (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trc_emsg_inv` | node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0 |
@@ -2855,8 +2734,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/spv.tl` | `spvl_rfr_start` | node/rpc_workers.tl's rfr_start (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spv_ctlp` | spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_m2p` | spv_m2 is 0 or the SPV_M2-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
-| `src-tl/node/spv.tl` | `spv_sbp` | spv_sb is 0 or the SPV_SB-byte nd_mmap mapping spv_start made (its only assignment; never unmapped); halts on 0 |
-| `src-tl/node/spv.tl` | `spv_ehp` | spv_eh is 0 or the SPV_EH-byte arena block spv_start allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/state_disk2.tl` | `pp_st_defer` | the pipelined store interface (node/pipe.tl) over this file's staging and kept layers (@legacy, not checked yet): the open block block's writes kept as the waiting layer and published to the sealer; 0 when deferred, else nonzero with nothing kept |
 | `src-tl/node/state_disk2.tl` | `pp_st_drop` | the pipelined store interface (node/pipe.tl) over this file's kept layers (@legacy, not checked yet): block's kept layer and every one above it dropped, their records listed again; 0, or 1 outside the store's process |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own SD2E_ENVB-byte sd2e_envb, close; returns the bytes read, at most SD2E_ENVB |
@@ -2889,7 +2766,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_rec_s` | s is a state.tl slot record (ST_S_SIZE bytes): its 32-byte value at ST_S_VAL, then 80 zero bytes, to the 112-byte span dst |
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_listed` | p is a state.tl record of kind 1 (account) or 2 (slot): 1 when node/state_disk2.tl's lists hold it (ST_A_SRNEW, ST_S_PSEQ nonzero) |
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_pre` | a is a state.tl account record: its ST_A_PRE word |
-| `src-tl/node/state_disk2_kept.tl` | `sd2k_jn` | state.tl's journal (st_j, st_jn records of ST_J_REC bytes): its record count |
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_jkind` | j < st_jn: journal record j's kind (1 account, 2 slot) |
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_jptr` | j < st_jn: journal record j's record pointer |
 | `src-tl/node/state_disk2_kept.tl` | `sd2k_jval` | j < st_jn: journal record j's value before (exists, nonce, balance, code hash, commitment of an account; a slot's value, then zeros) to the 112-byte span dst, laid out as sd2k_rec_a / sd2k_rec_s |
@@ -2907,11 +2783,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk3_pfb.tl` | `d3pf_need` | need is node/import.tl's imp_px_need (arena_alloc(IMP_MAX_TX), a byte a tx) the seam passes when nonzero, and k < n <= IMP_MAX_TX its transaction, so need + k maps a byte |
 | `src-tl/node/state_disk3_pftx.tl` | `d3pf_coinbase` | imp_env is node/import.tl's BE_SIZE-byte arena block (imp_init's arena_alloc(BE_SIZE), its only assignment; the arena never frees), nonzero (checked by the caller), and BE_COINBASE + 20 <= BE_SIZE: its 20-byte beneficiary |
 | `src-tl/node/state_disk3_rd.tl` | `d3m_ext` | p is node/spv.tl's state ring or one of its two cursor words as ovl_mirror2 was given them (spv_start's nd_shm mappings: SPV_M2 bytes and the 4096-byte control page, never unmapped), or a record ovl_mirror2_op's caller passes (node/val_rpc.tl spv_post_block: its SPV_OB-byte spv_ob holding wn bytes, and 32 bytes at d32 and par32 inside it) |
-| `src-tl/node/val_glue.tl` | `vg_empty_root` | node/import.tl's imp_empty_root: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
-| `src-tl/node/val_glue.tl` | `vg_empty_ommers` | node/import.tl's imp_empty_ommers: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |
 | `src-tl/node/val_glue.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to nd_alloc(n + 64) / n + 64 (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
-| `src-tl/node/val_glue.tl` | `vga_nap` | nanosleep(2) syscall: reads the 16-byte timespec at ts |
 | `src-tl/node/val_glue.tl` | `vg_gkey` | vg_g_keys is 0 or the 32 * VG_GMAX-byte arena block vg_gossip_line allocated (its only assignment; the arena never frees); halts on 0 and on j >= VG_GMAX |
 | `src-tl/node/val_glue.tl` | `vg_gbp` | vg_gb is 0 or the VG_GB_CAP-byte block node_gossip_tx allocated (its only assignment); halts on 0 and on n > VG_GB_CAP |
 | `src-tl/node/val_glue.tl` | `vgb_blk` | each block is 0 or the block of its size made at its only assignment, never freed: vg_st_tx and vg_st_rx nd_alloc(VG_ST_CAP) in vg_st_init, vg_sb_tx nd_alloc(VG_SB_CAP), vg_sb_rq nd_alloc(VG_ST_CAP) and vg_sb_buf nd_alloc(VG_SB_NMAX * VG_SB_CAP) in vg_sb_init; halts on 0, on another w and on n past the block's size |
@@ -2953,9 +2826,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_has` | node/val_rpc.tl's vr_pool_has (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
 | `src-tl/node/val_glue_prop.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
-| `src-tl/node/vectors.tl` | `vec_read` | read(2) from stdin into inb[off..IN_CAP); halts unless off <= IN_CAP |
 | `src-tl/node/voter.tl` | `vtx_advance0` | node/import.tl's imp_advance (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_imp_seal` | node/import.tl's imp_seal (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_header_alone` | node/import.tl's imp_header_alone (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_header_parent` | node/import.tl's imp_header_parent (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_body` | node/import.tl's imp_body (@legacy, not checked yet) |
@@ -2991,10 +2862,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_hdrs` | imp_px_mem is 0 or the shared mapping of PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG + 4096 bytes node/import.tl's imp_px_init (or imp_px_own) maps, never unmapped while it holds it with imp_px_w != 0; its first PX_HDR * IMP_MAX_TX bytes are the transaction headers; halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_slots` | imp_px_mem as for vpx_hdrs: node/import.tl's imp_px_slots() is its last 4096-byte page (past the headers and the imp_px_w worker regions); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_htp` | imp_px_ht is 0 or the 8 * PX_HTN-byte private mapping node/import.tl's imp_px_init made (its only assignment, never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_ld64` | raw load; @pre and a halting check keep word i inside the n-word span |
-| `src-tl/node/vpx.tl` | `vpx_st64` | raw store; @pre and a halting check keep word i inside the n-word span |
 | `src-tl/node/vpx.tl` | `vpx_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
-| `src-tl/node/vpx.tl` | `vpx_at` | address inside a span of n bytes; @pre and a halting check keep i within it |
 | `src-tl/node/vpx.tl` | `vpx_mmap` | mmap (tl's builtin) of n private bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpx_alloc` | arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpx_nap` | nanosleep(2) of us microseconds (callers pass 50), its timespec the 16-byte vpx_ts |
@@ -3025,7 +2893,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/proto/simplex_sym.tl` | `sy_sp` | sy_orig, sy_cand, sy_best and sy_save are 0 or KW * 8 + 8-byte mappings from mem_alloc8 (their only assignments); halts on 0 or k past 4 |
 | `src-tl/rlp.tl` | `rlp_hdr` | raw byte loads in [p, lim): each is checked against lim first |
 | `src-tl/rlp.tl` | `rlp_uint` | raw byte loads of rd_off..rd_off+rd_len, which rlp_str checked against lim |
-| `src-tl/rlp.tl` | `rlp_copy` | copies n bytes: dst and src are n-byte spans that callers prove |
 | `src-tl/rlp.tl` | `rlp_bad` | traps: it never returns |
 | `src-tl/rlp.tl` | `rlp_copy_from` | copies src[i..i + n] to buf[o..o + n]: buf and src are spans of cap and sn bytes, and o + n <= cap and i + n <= sn are checked (halts otherwise) |
 | `src-tl/rlp.tl` | `rlp_check` | buf + off and buf + end are addresses in the caller's buffer |
@@ -3088,32 +2955,15 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/eng.tl` | `eng_ae` | eng_accts is 0 or eng_init's ENG_ACAP entries of ENG_AE bytes; halts on 0 or i >= ENG_ACAP |
 | `src-tl/store/eng.tl` | `eng_se` | eng_slots is 0 or eng_init's ENG_SCAP entries of ENG_SE bytes; halts on 0 or i >= ENG_SCAP |
 | `src-tl/store/eng.tl` | `eng_ce` | eng_codes is 0 or eng_init's ENG_CCAP entries of ENG_CE bytes; halts on 0 or i >= ENG_CCAP |
-| `src-tl/store/eng.tl` | `eng_htp` | eng_ht is 0 or eng_init's ENG_HCAP-word block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_ovp` | eng_ov is 0 or eng_init's ENG_ACAP-word block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_sovp` | eng_sov is 0 or eng_init's ENG_SCAP-word block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_cbufp` | eng_cbuf is 0 or eng_init's ENG_CBUF-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_mbufp` | eng_mbuf is 0 or eng_init's ENG_MMAX + 8-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_bufp` | eng_buf is 0 or eng_init's ENG_BUFN-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_hdrp` | eng_hdr is 0 or eng_init's 512-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_prootp` | eng_proot is 0 or eng_init's 32-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_erootp` | eng_eroot is 0 or eng_init's 32-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_zerop` | eng_zero is 0 or eng_init's 64-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_mkeyp` | eng_mkey is 0 or eng_init's 32-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_hkp` | eng_hk is 0 or eng_init's 64-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_keyp` | eng_key is 0 or eng_init's 128-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_itkp` | eng_it_key is 0 or eng_init's 64-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_aikp` | eng_ai_key is 0 or eng_accounts_iter's 64-byte block; halts on 0 |
 | `src-tl/store/eng.tl` | `eng_td_init` | trie_db.tl's td_init (@legacy): allocates its own blocks once |
 | `src-tl/store/eng.tl` | `eng_td_begin` | trie_db.tl's td_begin (@legacy): clears its staged node lists |
 | `src-tl/store/eng.tl` | `eng_td_stage` | trie_db.tl's td_stage (@legacy): stages its node lists into kv's batch |
 | `src-tl/store/eng.tl` | `eng_td_sort` | td_sort (@legacy) sorts the n entry pointers at ov[0..8n) in place, keeping the last of equal keys; returns their new count, at most n |
 | `src-tl/store/eng.tl` | `eng_td_root` | td_trie_root (@legacy) reads the n entry pointers at ov (eng_ae or eng_se entries: key 32, vlen at +32, value address at +40), pre's 32 bytes when pre is not 0, and writes out32's 32 |
 | `src-tl/store/eng.tl` | `eng_td_wipe` | td_wipe (@legacy) reads hk32's 32 bytes and stages deletes |
-| `src-tl/store/eng.tl` | `eng_mix` | kv_mix (@legacy kv.tl): a pure 64-bit mix |
 | `src-tl/store/eng.tl` | `eng_kv_get` | kv_getk (@legacy) reads key's klen bytes and copies the value, at most KV_VMAX bytes (kv_rec's limit), to dst |
 | `src-tl/store/eng.tl` | `eng_kv_reader_on` | kv_reader_on (@legacy): caps kv's pool at pages nodes, then its first refresh (reads only; the device refuses writes from then on) |
 | `src-tl/store/eng.tl` | `eng_kv_refresh` | kv_reader_refresh (@legacy): reads the superblocks and the root page into kv's pool |
-| `src-tl/store/eng.tl` | `eng_kv_bad` | kv.tl's kv_bad word, read and cleared |
 | `src-tl/store/eng.tl` | `eng_kv_put` | kv_putk (@legacy) copies key's klen and val's vlen bytes into kv's batch (kv_rec exits past KV_KMAX or KV_VMAX); ly_put reads the same spans |
 | `src-tl/store/eng.tl` | `eng_kv_puto` | kv_putk (@legacy) of the n value bytes at v + voff, inside v[0..vn): voff + n <= vn, checked; halts otherwise |
 | `src-tl/store/eng.tl` | `eng_kv_del` | kv_delk (@legacy) copies key's klen bytes into kv's batch; ly_del reads the same span |
@@ -3127,10 +2977,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/eng.tl` | `eng_kv_config` | kv_config, kv_tune, kv_defer_on and kv_pf_on (@legacy): kv's geometry, checkpoint mode and commit prefetch, once per process |
 | `src-tl/store/eng.tl` | `eng_sd_read` | sd_read (@legacy disk) writes dst's n bytes |
 | `src-tl/store/eng.tl` | `eng_sd_write` | sd_write and sd_fsync (@legacy disk): reads src's n bytes |
-| `src-tl/store/eng.tl` | `eng_bkep` | eng_bk_ent0 is 0 or eng_bulk_begin's ENG_EN-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_bkpp` | eng_bk_ent1 is 0 or eng_bulk_begin's ENG_EN-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_bkwp` | eng_bk_wk is 0 or eng_bulk_begin's 256-byte block; halts on 0 |
-| `src-tl/store/eng.tl` | `eng_bklp` | eng_bk_last is 0 or eng_bulk_begin's 64-byte block; halts on 0 |
 | `src-tl/store/eng.tl` | `eng_xs_init` | kv_xs_init (@legacy kv.tl): the spool starts at device offset off |
 | `src-tl/store/eng.tl` | `eng_xs_open` | kv_xs_open (@legacy): sorter id over size bytes of eng_bk_mem, eng_bulk_begin's block of eng_bk_memn bytes; halts past it |
 | `src-tl/store/eng.tl` | `eng_xs_room` | kv_xs_room (@legacy) |
@@ -3232,8 +3078,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/uring.tl` | `ur_scribble` | stores into bytes k to UR_PAGE of the caller's buffer p, k <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes |
 | `src-tl/store/uring.tl` | `ur_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own UR_ENVB-byte ur_envb, close; returns the bytes read |
 | `src-tl/store/v2_delta.tl` | `v2l_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
-| `src-tl/store/v2_delta.tl` | `v2l_getpid` | raw syscall: getpid |
-| `src-tl/store/v2_delta.tl` | `v2l_alive` | raw syscall: kill(pid, 0): 1 when pid is a live process, else 0 |
 | `src-tl/store/v2_delta.tl` | `v2l_punch_raw` | raw syscall: madvise(p, n, MADV_REMOVE) of the n-byte span p, a page-aligned range of the shared layer arena (v2l_punch passes it through v2l_at): only those pages are freed, and they read back as zeros |
 | `src-tl/store/v2_eng.tl` | `v2e_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2E_ENVB-byte v2e_env, close; the bytes read |
 | `src-tl/store/v2_eng.tl` | `v2e_cc_in` | cc is 0 or a caller's 32-byte TIP-1108 commitment (eng_put_account's contract, as eng.tl's eng_bulk_cc) |
@@ -3242,7 +3086,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_file.tl` | `v2d_pread1` | raw syscall: pread64 of at most n bytes at off into the n-byte span dst |
 | `src-tl/store/v2_file.tl` | `v2d_pwrite1` | raw syscall: pwrite64 of at most n bytes of the n-byte span src at off |
 | `src-tl/store/v2_file.tl` | `v2d_sync` | raw syscall: fdatasync of the open datadir file |
-| `src-tl/store/v2_file.tl` | `v2d_drop_fd` | raw syscall: close of this process's datadir fd, in a forked child that never reads the store (the WAL's syncer): its reference to the file, and so to the node's flock, goes |
 | `src-tl/store/v2_file.tl` | `v2d_close` | raw syscall: close of the open datadir file (its flock goes with it) |
 | `src-tl/store/v2_import.tl` | `v2i_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/v2_import.tl` | `v2i_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, halts when it fails |
@@ -3260,18 +3103,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_import.tl` | `v2i_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2i_ms |
 | `src-tl/store/v2_import.tl` | `v2i_hash` | keccak256_many over the caller arrays v2i_srcs, v2i_lens and v2i_dsts (V2I_CH words each, v2i_wbufs mapped them), whose cnt <= V2I_CH entries name 32-byte slots and digests inside v2i_run |
 | `src-tl/store/v2_root.tl` | `v2r_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
-| `src-tl/store/v2_root.tl` | `v2r_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent; 0 with v2r_ms[0] = 1 when it fails |
 | `src-tl/store/v2_root.tl` | `v2r_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
-| `src-tl/store/v2_root.tl` | `v2r_getpid` | raw syscall: getpid |
-| `src-tl/store/v2_root.tl` | `v2r_exit` | raw syscall: exit_group(code): a worker ends without the runtime's exit path (its output buffer is the parent's copy) |
-| `src-tl/store/v2_root.tl` | `v2r_reap` | raw syscalls: kill(pid, SIGKILL), then wait4(pid, &status, 0, NULL) into its own 16-byte v2r_ms, retried on EINTR |
 | `src-tl/store/v2_root.tl` | `v2r_pair` | raw syscall: socketpair(AF_UNIX, SOCK_SEQPACKET   SOCK_CLOEXEC, 0, sv) into its own 16-byte v2r_ms; the two fds into v2r_ch at 2w (the parent's end) and 2w + 1 (the worker's; w < V2R_WMAX checked); 1 when it fails |
-| `src-tl/store/v2_root.tl` | `v2r_close` | raw syscall: close(fd) |
-| `src-tl/store/v2_root.tl` | `v2r_wmsg` | raw syscall: sendto(fd, the 32 bytes of v2r_msg, MSG_NOSIGNAL) on a SOCK_SEQPACKET socket (one message; a gone peer is EPIPE, no SIGPIPE), retried on EINTR; the bytes sent |
-| `src-tl/store/v2_root.tl` | `v2r_rmsg` | raw syscall: read(fd) of at most 32 bytes into v2r_msg (64 bytes), retried on EINTR; the bytes read (0: the other end is gone) |
 | `src-tl/store/v2_root.tl` | `v2r_hash` | keccak256_many over the caller arrays v2r_ks, v2r_kl and v2r_kd (V2R_CH words each, v2r_bsetup mapped them), whose first cnt <= V2R_CH entries v2r_kset filled: messages inside v2r_mg, 32-byte digests inside v2r_lref, v2r_br or the result region |
 | `src-tl/store/v2_root.tl` | `v2r_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2R_ENVB-byte v2r_envb, close; returns the bytes read |
-| `src-tl/store/v2_root.tl` | `v2r_ns` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2r_tsb; nanoseconds |
 | `src-tl/store/v2_sim.tl` | `v2d_size` | simdisk.tl's sd_size (@legacy): the simulated device's bytes |
 | `src-tl/store/v2_sim.tl` | `v2d_read` | simdisk.tl's sd_read (@legacy) writes dst's n bytes from the device's current image; off and n are 512-byte aligned (v2.tl writes whole pages) |
 | `src-tl/store/v2_sim.tl` | `v2d_write` | simdisk.tl's sd_write (@legacy) buffers src's n bytes at off (512-byte aligned; a crash may drop, tear or reorder it) |
@@ -3283,10 +3118,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_wal_file.tl` | `v2wd_pwrite1` | raw syscall: pwrite64 of at most n bytes of the n-byte span src at off of the WAL file |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_sync` | raw syscall: fdatasync of the open WAL file |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_syncer_loop` | raw syscalls, in the forked syncer only: read 8 bytes from the request pipe rq into its own 8-byte v2wd_sm (retried on EINTR), fdatasync of the open WAL file, write one status byte to the answer pipe ws; exit_group(0) on EOF, a short read or a 0 request; never returns |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_syncer_start` | raw syscalls: two pipe2(O_CLOEXEC) into its own 16-byte v2wd_sp, fork; the child (prctl PR_SET_PDEATHSIG through v2wd_pdeath, the datadir fd dropped) closes the ends it does not use and runs v2wd_syncer_loop; the parent closes the child's ends and keeps the request write end and the answer read end. 0, or 1 when a pipe or the fork failed (the caller syncs in place) |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_sync_req` | raw syscall: write of 8 bytes of its own 8-byte v2wd_sm to the syncer's request pipe: 1 when all were written |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_sync_ans` | raw syscall: read of the syncer's status byte from its answer pipe into its own 8-byte v2wd_sm, retried on EINTR: 0 when it synced, 1 when it failed or is gone |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_sync_close_fds` | raw syscalls: close of the syncer's two pipe ends |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_close` | raw syscall: close of the open WAL file |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_nonce` | raw syscalls: clock_gettime(CLOCK_REALTIME) into its own 16-byte v2wd_ts and getpid, mixed into a WAL id |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, halts (78) when it fails |

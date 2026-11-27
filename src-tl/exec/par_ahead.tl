@@ -253,7 +253,7 @@ fn pax_bad() -> u64 {
     return pax_bn;
 }
 
-@trusted("pax_snd is 0 or pax_init's rt_alloc(64) (its only assignment); halts on 0") @span(return, 64) fn pax_g_snd() -> u64 {
+@total @span(return, 64) fn pax_g_snd() -> u64 {
     if pax_snd == 0 {
         return pax_bad();
     }
@@ -1396,7 +1396,7 @@ fn pax_after() -> u64 {
 
 // Entry e (a pax_lg_put result, not 0) as a span of its n bytes. Halts
 // unless e lies in the write logs with n bytes after it.
-@trusted("pax_lg_at: pax_lgm maps 2 * PAX_LOGCAP bytes; halts unless e >= pax_lgm and the n bytes at e - pax_lgm lie inside them") @span(return, n) fn pax_lg_ent(e: u64, n: u64) -> u64 {
+@total @span(return, n) fn pax_lg_ent(e: u64, n: u64) -> u64 {
     if e < pax_lgm {
         return pax_bad();
     }
@@ -2810,7 +2810,7 @@ fn pax_summary() -> u64 {
     return 0;
 }
 
-@trusted("sched_yield(2) for the first 64 looks, then nanosleep(2) of 50 us through pax_ts") fn pax_nap(i: u64) -> u64 {
+@total fn pax_nap(i: u64) -> u64 {
     if i < 64 {
         syscall6(24, 0, 0, 0, 0, 0, 0);
         return 0;
@@ -2825,7 +2825,7 @@ fn pax_summary() -> u64 {
     return st_x_on();
 }
 
-@trusted("node state interface: store/state.tl st_x_count, the committer's slot entries in the overlay") fn pax_xcount() -> u64 {
+@total fn pax_xcount() -> u64 {
     return st_x_count();
 }
 
@@ -2861,7 +2861,7 @@ fn pax_summary() -> u64 {
 }
 
 
-@trusted("kill(2) SIGKILL of pid") fn pax_kill(pid: u64) -> u64 {
+@total fn pax_kill(pid: u64) -> u64 {
     return syscall6(62, pid, 9, 0, 0, 0, 0);
 }
 
@@ -2999,11 +2999,11 @@ fn pax_tkind(t: u64) -> u64 {
     return rc;
 }
 
-@trusted("crypto/hooks.tl's srq_flush: the queued recoveries, at once") fn pax_sq_flush() -> u64 {
+@total fn pax_sq_flush() -> u64 {
     return srq_flush();
 }
 
-@trusted("crypto/hooks.tl's srq_rc: queued recovery p's code (2 past the queue)") fn pax_sq_rc(p: u64) -> u64 {
+@total fn pax_sq_rc(p: u64) -> u64 {
     if p >= 256 {
         return 2;
     }
@@ -3014,7 +3014,7 @@ fn pax_tkind(t: u64) -> u64 {
     return imp_sigbatch();
 }
 
-@trusted("the node state's state_hint_info") fn pax_hint_info(i: u64) -> u64 {
+@total fn pax_hint_info(i: u64) -> u64 {
     return state_hint_info(i);
 }
 @trusted("handler.tl's exec_par_run: tx t's record into cap bytes at rec") fn pax_par_run(t: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {

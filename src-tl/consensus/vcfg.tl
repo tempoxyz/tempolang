@@ -38,7 +38,7 @@ const VC_BIG = 3074457345618258602;
 // 4 * EP_MAXSET: at most that many active indices or records
 const VC_MAXN = 256;
 
-@trusted("call into crypto/keccak.tl") @span(src, n, dst, 32) fn vc_keccak(src: u64, n: u64, dst: u64) -> u64 {
+@total @span(src, n, dst, 32) fn vc_keccak(src: u64, n: u64, dst: u64) -> u64 {
     keccak256(src, n, dst);
     return 0;
 }

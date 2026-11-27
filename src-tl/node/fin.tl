@@ -121,14 +121,14 @@ fn nfin_init() -> u64 {
     return nfin_ids;
 }
 
-@trusted("nfin_buf is 0 or the 4096-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, 4096) fn nfin_bufp() -> u64 {
+@total @span(return, 4096) fn nfin_bufp() -> u64 {
     if nfin_buf == 0 {
         exit(72);
     }
     return nfin_buf;
 }
 
-@trusted("nfin_lt_id is 0 or the 96-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, 96) fn nfin_ltidp() -> u64 {
+@total @span(return, 96) fn nfin_ltidp() -> u64 {
     if nfin_lt_id == 0 {
         exit(72);
     }

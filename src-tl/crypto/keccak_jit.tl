@@ -73,27 +73,27 @@ fn kj8_ctl() -> u64 {
 }
 
 // x86_jit.tl's builders and cpuid probe, and keccak.tl's table init.
-@trusted("call into crypto (keccak.tl's keccak_init)")
+@total
 fn kj_init() -> u64 {
     return keccak_init();
 }
 
-@trusted("JIT code emission: x86_jit.tl's xj_keccak_build writes generated code into mapped pages")
+@total
 fn kj_build() -> u64 {
     return xj_keccak_build();
 }
 
-@trusted("JIT code emission: x86_jit.tl's xjk_have runs a generated cpuid probe")
+@total
 fn kj_have() -> u64 {
     return xjk_have();
 }
 
-@trusted("JIT code emission: x86_jit.tl's xjk_build writes generated code into mapped pages")
+@total
 fn kj_build_avx() -> u64 {
     return xjk_build();
 }
 
-@trusted("JIT code emission: x86_jit.tl's xjk8_build writes generated code into mapped pages")
+@total
 fn kj_build8() -> u64 {
     return xjk8_build();
 }

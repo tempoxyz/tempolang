@@ -141,7 +141,7 @@ var sd2k_skips: u64;
     return load64(a + ST_A_PRE);
 }
 
-@trusted("state.tl's journal (st_j, st_jn records of ST_J_REC bytes): its record count") fn sd2k_jn() -> u64 {
+@total fn sd2k_jn() -> u64 {
     return st_jn;
 }
 

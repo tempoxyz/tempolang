@@ -285,7 +285,7 @@ var tp_bh_hit: u64;
 @trusted("node seam: the embedder's tempo_precompile_call") fn tp_if_precompile_call(a20: u64, c20: u64, v32: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
     return tempo_precompile_call(a20, c20, v32, inp, n, gas, env);
 }
-@trusted("build seam: the embedder's tempo_precompile_set (the zone EVM's is not checked yet)") fn tp_if_precompile_set(a: u64) -> u64 {
+@total fn tp_if_precompile_set(a: u64) -> u64 {
     return tempo_precompile_set(a);
 }
 @trusted("node seam: the embedder's tempo_account_call") fn tp_if_account_call(a20: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
@@ -2288,7 +2288,7 @@ var px_hm_h1: u64;
 // builds the iface's state_sload loads through zx_sfind_tempo, which calls
 // tp_miss_slot / tp_hit_slot. Each hook is a trusted three-step shell on
 // that cycle; its steps before and after the read are checked.
-@trusted("on the SPF zone iface's load cycle (state_sload -> zx_sfind_tempo -> here); its steps are checked") fn tp_hit_slot(e: u64) -> u64 {
+@total fn tp_hit_slot(e: u64) -> u64 {
     if tp_hit_slot_pre(e) == 0 {
         return 0;
     }
@@ -2296,7 +2296,7 @@ var px_hm_h1: u64;
     tp_if_sload(b + 12, b + 32, b + 64);
     return tp_slot_spend(e);
 }
-@trusted("on the SPF zone iface's load cycle (state_sload -> zx_sfind_tempo -> here); its steps are checked") fn tp_miss_slot(e: u64) -> u64 {
+@total fn tp_miss_slot(e: u64) -> u64 {
     if tp_miss_slot_pre(e) == 0 {
         return 0;
     }

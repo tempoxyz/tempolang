@@ -145,11 +145,11 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 }
 // lib/mem.tl's span accessors, here for the builds that do not link it
 // (scripts/node-build/build.sh)
-@trusted("raw load; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn vpx_ld64(base: u64, n: u64, i: u64) -> u64 {
+@total @span(base, n * 8) @pre(i < n) fn vpx_ld64(base: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(70); return 0; }
     return load64(base + i * 8);
 }
-@trusted("raw store; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn vpx_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@total @span(base, n * 8) @pre(i < n) fn vpx_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n { rt_fatal(70); return 0; }
     store64(base + i * 8, v);
     return 0;
@@ -158,7 +158,7 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if off > n || k > n - off { rt_fatal(70); return 0; }
     return base + off;
 }
-@trusted("address inside a span of n bytes; @pre and a halting check keep i within it") @span(base, n) @pre(i <= n) fn vpx_at(base: u64, n: u64, i: u64) -> u64 {
+@total @span(base, n) @pre(i <= n) fn vpx_at(base: u64, n: u64, i: u64) -> u64 {
     if i > n { rt_fatal(70); return 0; }
     return base + i;
 }

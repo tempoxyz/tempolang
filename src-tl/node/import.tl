@@ -5882,7 +5882,7 @@ fn cr_init(on: u64) -> u64 {
 
 // The tracer's canary (TL_CRIT=2): the root verifier sleeps 2 ms a block
 // (in its root's state), so the report must name it the critical stage.
-@trusted("nanosleep of a 2 ms timespec in cr_sl") fn cr_slowdown() -> u64 {
+@total fn cr_slowdown() -> u64 {
     if cr_slow == 0 || cr_me == 0 {
         return 0;
     }
@@ -5937,7 +5937,7 @@ fn cr_put(kind: u64, arg: u64) -> u64 {
 
 // A wait of kind k (CR_SPIN, CR_SLEEP, CR_BLOCK) on slot to; cr_resume
 // returns to the work it interrupted.
-@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_wk(k: u64, to: u64) -> u64 {
+@total fn cr_wk(k: u64, to: u64) -> u64 {
     if cr_on == 0 || cr_me == 0 {
         return 0;
     }
@@ -5949,14 +5949,14 @@ fn cr_put(kind: u64, arg: u64) -> u64 {
 }
 
 // exec/par_ahead.tl pax_nap's look i: a spin, from the 64th a sleep
-@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_nap(i: u64, to: u64) -> u64 {
+@total fn cr_nap(i: u64, to: u64) -> u64 {
     if i >= 64 {
         return cr_wk(CR_SLEEP, to);
     }
     return cr_wk(CR_SPIN, to);
 }
 
-@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_resume() -> u64 {
+@total fn cr_resume() -> u64 {
     if cr_on == 0 || cr_me == 0 {
         return 0;
     }
@@ -5967,7 +5967,7 @@ fn cr_put(kind: u64, arg: u64) -> u64 {
 }
 
 // Back to state kind after a wait (work states only; 0: nothing).
-@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_back(kind: u64) -> u64 {
+@total fn cr_back(kind: u64) -> u64 {
     if kind == 0 || kind > CR_WORK {
         return 0;
     }

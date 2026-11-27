@@ -175,7 +175,7 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return 1;
 }
 
-@trusted("hd_eq on two n-byte buffers its checked callers prove") @span(a, n, b, n) fn hd_eqs(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) fn hd_eqs(a: u64, b: u64, n: u64) -> u64 {
     return hd_eq(a, b, n);
 }
 
@@ -247,7 +247,7 @@ var hd_ac: [u64; 512];
 }
 
 // state.tl entry of slot k32 (32 bytes) of account a20, loaded on first sight.
-@effect(rawstate) @trusted("reads a20 (20 bytes) and k32 (32 bytes) through hd_acct and w_from_be into state.tl's tables; halts on an entry past SX_MAXS") @span(a20, 20, k32, 32) fn hd_ent(a20: u64, k32: u64) -> u64 {
+@effect(rawstate) @total @span(a20, 20, k32, 32) fn hd_ent(a20: u64, k32: u64) -> u64 {
     let ai = hd_acct(a20);
     let kw = hd_tw(21);
     w_from_be(kw, k32, 0, 32);
@@ -261,7 +261,7 @@ var hd_ac: [u64; 512];
     return e - 1;
 }
 
-@effect(rawstate) @trusted("hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); its 32-byte value goes to out32") @span(a20, 20, k32, 32, out32, 32) fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+@effect(rawstate) @total @span(a20, 20, k32, 32, out32, 32) fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
     let e = hd_ent(a20, k32);
     hd_warm(a20, e);
     w_to_be(out32, 0, sx_ent(e) + 40);
@@ -284,7 +284,7 @@ var hd_ac: [u64; 512];
     return 0;
 }
 
-@effect(rawstate) @trusted("hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); v32 is read as one 32-byte word") @span(a20, 20, k32, 32, v32, 32) fn hd_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
+@effect(rawstate) @total @span(a20, 20, k32, 32, v32, 32) fn hd_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     let e = hd_ent(a20, k32);
     hd_warm(a20, e);
     let vw = hd_tw(22);
@@ -1471,8 +1471,8 @@ fn hd_gas_limit(tx: u64) -> Gas {
 var hd_env: u64;        // block env of the current tx (BE_* record)
 // Seams to callees in @legacy files (not checked yet).
 @trusted("node/pc_sys.tl's np_fee_warm (@legacy, not checked yet)") fn hdl_np_fee_warm(tok20: u64, payer20: u64, cb20: u64) -> u64 { return np_fee_warm(tok20, payer20, cb20); }
-@trusted("node/pc_lg_nonce.tl's generated check_and_mark_expiring_nonce (@legacy, not checked yet)") fn hdl_tlg_nonce_mark(h: u64, vb: u64) -> u64 { return tlg_nonce_do_check_and_mark_expiring_nonce(h, vb); }
-@trusted("node/pc_lg_nonce.tl's generated increment_nonce (@legacy, not checked yet)") fn hdl_tlg_nonce_incr(a: u64, k: u64) -> u64 { return tlg_nonce_do_increment_nonce(a, k); }
+@total fn hdl_tlg_nonce_mark(h: u64, vb: u64) -> u64 { return tlg_nonce_do_check_and_mark_expiring_nonce(h, vb); }
+@total fn hdl_tlg_nonce_incr(a: u64, k: u64) -> u64 { return tlg_nonce_do_increment_nonce(a, k); }
 
 @trusted("hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0") @span(return, BE_SIZE) fn hd_envp() -> u64 {
     if hd_env == 0 { exit(95); }

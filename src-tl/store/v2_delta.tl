@@ -128,11 +128,11 @@ var v2l_veiled: u64;              // 1: the top layer is hidden (v2l_veil)
     return p;
 }
 
-@trusted("raw syscall: getpid") fn v2l_getpid() -> u64 {
+@total fn v2l_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: kill(pid, 0): 1 when pid is a live process, else 0") fn v2l_alive(pid: u64) -> u64 {
+@total fn v2l_alive(pid: u64) -> u64 {
     if pid == 0 || pid > 4194304 {
         return 0;
     }

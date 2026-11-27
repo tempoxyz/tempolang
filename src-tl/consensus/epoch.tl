@@ -706,6 +706,6 @@ fn ep_load(path: u64) -> u64 {
 }
 
 // crypto/sha256.tl (legacy) over n bytes at src into dst.
-@trusted("call into crypto (sha256)") @span(src, n, dst, 32) fn ep_sha256(src: u64, n: u64, dst: u64) -> u64 {
+@total @span(src, n, dst, 32) fn ep_sha256(src: u64, n: u64, dst: u64) -> u64 {
     return sha256_to(src, n, dst);
 }

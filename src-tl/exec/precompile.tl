@@ -95,37 +95,37 @@ fn pc_init() -> u64 {
 }
 
 // The crypto lane's entry points (not checked yet), on the input span.
-@trusted("crypto: sha256 of the input span into the 32-byte out span") @span(p, len, out, 32) fn pc_x_sha256_to(p: u64, len: u64, out: u64) -> u64 {
+@total @span(p, len, out, 32) fn pc_x_sha256_to(p: u64, len: u64, out: u64) -> u64 {
     return sha256_to(p, len, out);
 }
 
-@trusted("crypto: sha256 compression of the n 64-byte blocks at the start of the len-byte span p into pc_h; halts unless 64 * n <= len") @span(p, len) fn pc_x_sha_blocks(p: u64, len: u64, n: u64) -> u64 {
+@total @span(p, len) fn pc_x_sha_blocks(p: u64, len: u64, n: u64) -> u64 {
     if n > len / 64 {
         rt_fatal(SPAN_BAD); return 0;
     }
     return pc_sha_blocks(p, n);
 }
 
-@trusted("crypto: ripemd160 of the input span into the 32-byte out span") @span(p, len, out, 32) fn pc_x_ripemd160(p: u64, len: u64, out: u64) -> u64 {
+@total @span(p, len, out, 32) fn pc_x_ripemd160(p: u64, len: u64, out: u64) -> u64 {
     return ripemd160_precompile(p, len, out);
 }
 
-@trusted("crypto: bn254 add of the input span into the 64-byte out span") @span(p, len, out, 64) fn pc_x_bn254_add(p: u64, len: u64, out: u64) -> u64 {
+@total @span(p, len, out, 64) fn pc_x_bn254_add(p: u64, len: u64, out: u64) -> u64 {
     return bn254_add_precompile(p, len, out);
 }
 
-@trusted("crypto: bn254 mul of the input span into the 64-byte out span") @span(p, len, out, 64) fn pc_x_bn254_mul(p: u64, len: u64, out: u64) -> u64 {
+@total @span(p, len, out, 64) fn pc_x_bn254_mul(p: u64, len: u64, out: u64) -> u64 {
     return bn254_mul_precompile(p, len, out);
 }
 
-@trusted("crypto: bn254 pairing of the input span into the 32-byte out span; len <= 192000000 checked (its @pre), longer inputs fail as their gas could never be paid") @span(p, len, out, 32) fn pc_x_bn254_pairing(p: u64, len: u64, out: u64) -> u64 {
+@total @span(p, len, out, 32) fn pc_x_bn254_pairing(p: u64, len: u64, out: u64) -> u64 {
     if len > 192000000 {
         return 0;
     }
     return bn254_pairing_precompile(p, len, out);
 }
 
-@trusted("crypto: blake2f of the input span into the 64-byte out span") @span(p, len, out, 64) fn pc_x_blake2f(p: u64, len: u64, out: u64) -> u64 {
+@total @span(p, len, out, 64) fn pc_x_blake2f(p: u64, len: u64, out: u64) -> u64 {
     return blake2f_precompile(p, len, out);
 }
 

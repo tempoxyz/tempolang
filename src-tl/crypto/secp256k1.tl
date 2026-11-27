@@ -6032,7 +6032,7 @@ fn ecb_root(i: u64) -> u64 {
 }
 
 // Pass 1 for entry i: 1 with R in K6_BAT + 4 i, r at K6N_BAT + 2 i.
-@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+@total
 fn ecb_point(i: u64) -> u64 {
     if ecb_range(i) == 0 {
         return 0;

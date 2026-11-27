@@ -68,7 +68,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 
 @slots(fe, d, s)
 @pre(d < BFP_NS4 && s < BFP_NS2)
-@trusted("call into crypto (bls12381): d and s are fe slot indices, bounded by the @slots and @pre it repeats from g2_decompress") fn cwx_g2_decompress(d: u64, s: u64) -> u64 {
+@total fn cwx_g2_decompress(d: u64, s: u64) -> u64 {
     return g2_decompress(d, s);
 }
 
@@ -124,11 +124,11 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return h2c_finish(d, u);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_bl_gen_lines() -> u64 {
+@total fn cwx_bl_gen_lines() -> u64 {
     return bl_gen_lines();
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_bls_init() -> u64 {
+@total fn cwx_bls_init() -> u64 {
     return bls_init();
 }
 
@@ -180,13 +180,13 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return ct_g1_set_inf(d);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_curve_init() -> u64 {
+@total fn cwx_curve_init() -> u64 {
     return curve_init();
 }
 
 @slots(fe, d, s)
 @pre(d < BFP_NS2 && s < NSLOT)
-@trusted("call into crypto (bls12381): d and s are fe slot indices, bounded by the @slots and @pre it repeats from g1_decompress") fn cwx_g1_decompress(d: u64, s: u64) -> u64 {
+@total fn cwx_g1_decompress(d: u64, s: u64) -> u64 {
     return g1_decompress(d, s);
 }
 
@@ -198,7 +198,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return g1_mul_x2_jac(d, a, t);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_h2c_init() -> u64 {
+@total fn cwx_h2c_init() -> u64 {
     return h2c_init();
 }
 
@@ -208,19 +208,19 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 
 @slots(fe, sig, pk)
 @pre(sig < NSLOT && pk < BFP_NS2)
-@trusted("call into crypto (bls12381): sig and pk are fe slot indices, bounded by the @slots and @pre it repeats from minsig_verify_ns") @span(ns, nslen, msg, mlen) fn cwx_minsig_verify_ns(sig: u64, pk: u64, ns: u64, nslen: u64, msg: u64, mlen: u64) -> u64 {
+@total @span(ns, nslen, msg, mlen) fn cwx_minsig_verify_ns(sig: u64, pk: u64, ns: u64, nslen: u64, msg: u64, mlen: u64) -> u64 {
     return minsig_verify_ns(sig, pk, ns, nslen, msg, mlen);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_pairing_check_multi(n: u64) -> u64 {
+@total fn cwx_pairing_check_multi(n: u64) -> u64 {
     return pairing_check_multi(n);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_pairing_init() -> u64 {
+@total fn cwx_pairing_init() -> u64 {
     return pairing_init();
 }
 
-@trusted("call into crypto (sha256)") @span(addr, len) fn cwx_sha256_mem(addr: u64, len: u64) -> u64 {
+@total @span(addr, len) fn cwx_sha256_mem(addr: u64, len: u64) -> u64 {
     return sha256_mem(addr, len);
 }
 
@@ -396,7 +396,7 @@ var cwv_hcq: [u64; 288];
 var cwv_hchit: u64;
 var cwv_hcoff: u64;
 
-@trusted("cwv_hcm is a CWV_HCMN-byte global array") @span(return, CWV_HCMN) fn cwv_hcmp() -> u64 {
+@total @span(return, CWV_HCMN) fn cwv_hcmp() -> u64 {
     return bufaddr(cwv_hcm);
 }
 
@@ -1247,7 +1247,7 @@ fn cwv_vb_reset() -> u64 {
 // The keys' line tables, all live at once: a key found in the cache may sit
 // in the entry a later key's miss replaces, so the tables are fetched until
 // one pass changes none (a pass of hits replaces nothing). 1 when stable.
-@trusted("cwv_vbk is a 288-byte global array") @span(return, 288) fn cwv_vbkp() -> u64 {
+@total @span(return, 288) fn cwv_vbkp() -> u64 {
     return bufaddr(cwv_vbk);
 }
 
