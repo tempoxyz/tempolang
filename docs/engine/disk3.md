@@ -18,6 +18,7 @@ node/state_full.tl nor store/mpt_mem.tl:
 | src-tl/store/v3_rt.tl | the record table (`v3t_*`, checked): entries, versions, overlay slots, journal, eviction |
 | src-tl/node/state_disk3.tl | the backend (`bk_state_*`, `state_root`, `ovl_*`, checkpoints, genesis, store open; checked) |
 | src-tl/node/state_disk3_r3.tl | roots through W2's r3 with TL_D3_R3=1 (`d3s_*`, checked; section 4) |
+| src-tl/node/state_disk3_pipe.tl | the pipelined node's store interface, `pp_st_*` (`d3p_*`, checked; section 10) |
 | src-tl/store/v3_r3p.tl | r3's provider over datadir v2 (`v3p_*`, checked; section 4) |
 | src-tl/node/state_disk3_stub.tl | the rest of the validator's symbol set, stubbed (section 6) |
 | src-tl/node/rpc_proof_disk3.tl | eth_getProof unavailable (section 6) |
@@ -384,9 +385,8 @@ node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_st
    with zeros and synced before its id is, so a crash leaves it to be written again and recovery stops at
    the zeros (no magic) as at unwritten blocks. Smoke on the hosted Hand, 4 KiB records each synced:
    458-511 µs appending into fallocated blocks vs 135-205 µs over pre-written ones.
-5. r3 (section 4): finalization takes r3's root and keeps layers (landed). Next: deferred roots (M2:
-   block N+1 executes while r3 closes N: r3 already queues N+1's writes behind N's close, the node must stop
-   waiting in `d3_close` and seal N when its root arrives); a provider view that advances (the pages-only
+5. r3 (section 4): finalization takes r3's root and keeps layers (landed); deferred roots for the
+   pipelined node landed (section 10: block N+1 executes while r3's workers root N). Next: a provider view that advances (the pages-only
    provider can move to a newer generation's index with its fork's summaries, since r3 never asks about a
    prefix written since its base) instead of the epoch restarts; tries made and deepened under given roots
    (the merge knows each owner's leaf count: the node can promote at the adoption); r3's eviction of
@@ -483,3 +483,42 @@ the store too and halts (75) on a difference. tests/node/state_disk3/run.sh: a s
 holds a ring that came round (nonce_dump.py), the workload's check_and_mark (the driver's nonce
 argument) and a 1 MiB budget: alike with the check mode on and ring and seen answers given, and alike
 with destroys of the precompile.
+
+## 10. The pipelined store (W3, TL_PIPE=1 with TL_D3_R3=1)
+
+node/state_disk3_pipe.tl (`d3p_`) is node/pipe.tl's store interface on disk3, in every disk3 build (off
+unless TL_PIPE=1 at the store's open); a PIPE_PROPOSE=1 disk3 validator links node/pipe.tl over it
+(scripts/node-devnet/build-validator.sh). A pending block is an overlay slot whose writes r3 has already
+streamed (section 4), so deferring its root costs one close:
+
+- `pp_st_defer(N)`, with N open where build mode would root it (before `ovl_seal`): r3 closed at the
+  open block without waiting (`d3s_post`: the sync, `r3_close`), the close's number kept. Refused (1,
+  nothing changed: the caller roots at once) with the pipeline or r3 off (v2's roots are made on this thread
+  anyway), a deferral already pending, no block open or another number, or a root already known (the block
+  wrote nothing since). `ovl_seal(d')` then seals the slot with no root; N + 1 begins after `ovl_open(d')`
+  with parent root 0 and reads through the slot (versions, so nothing else is needed); its writes stream
+  into r3 behind N's close (r3 closes in order and keeps the last 64 roots, readable in any order).
+- `pp_st_attach(N, out)`: `r3_root` of the close (`d3s_take`; it waits only while the workers still
+  root it): the slot's sealed root, and the slot kept as v2's next unfinalized layer with r3's storage roots
+  (`d3s_keep`, as a seal with its root keeps it) so its finalization is `v2_finalize_kept`, no root. N + 1
+  is open on the slot by then, and staging reads visible values: the keep runs with the open block's
+  versions hidden (store/v3_rt.tl `v3t_veil`, the open slot's path mark off), so it stages the slot's own
+  writes; with no block open (no next block: an empty pool) it is positioned at the slot for the keep and
+  back, path marks only; with a block open elsewhere no keep is made (the slot finalizes from staging, two
+  closes: section 4).
+  `pp_st_ready` is the non-blocking poll (store/r3.tl `r3_ready`); `pp_st_drop` forgets the deferral
+  (the close's root is never read), and `pp_st_rename(d', d)` rewrites the slot's digest only.
+- Settling, slower and never wrong: a root of a position the deferred slot is on (`d3_close`: a stray
+  `state_root`, a parent check), its finalization (`d3_commit1`), an r3 restart (which forgets roots) and
+  a close 32 past it (`d3s_post`) take its root first; the attach then returns the root taken. A drop or
+  an abort of the slot, or its fork's drop at another commit, forgets it. A write into the deferred block
+  after its close (none in the pipeline) marks it stale: the attach refuses (9) rather than give the
+  close's root for a different state.
+- Counters (`d3p_stat`) and the node's line after each attach: "PD <block> <deferred> <refused> <attached>
+  <kept at the attach> <settled early> <dropped> <collections that waited> <us waited> <finalized from a
+  kept layer> <r3 restarts>".
+- Tests: tests/node/state_disk3/run.sh's pipelined runs (PIPE_ONLY=1 for them alone: the driver's pipeline
+  phase with roots out of turn over and at the pending block, against full mode's fake, inline and at 1 and 4
+  workers, with r3 restarts every finalization, merges every block, a 1 MiB budget, TL_D3_R3=0, kills;
+  canaries TL_D3P_CANARY=1, the keep staged with the open block shown, and 2, a root off by a bit) and
+  tests/node/pipe_devnet with VAL_STATE=disk3 VAL_ENV="TL_PIPE=1 TL_D3_R3=1".

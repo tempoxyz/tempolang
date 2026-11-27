@@ -542,6 +542,9 @@ fn d3_top() -> u64 {
 @total fn d3_wrote() -> u64 {
     d3_root_ok = 0;
     d3_stg = 0;
+    // a block the pipeline deferred, written after its close
+    // (node/state_disk3_pipe.tl)
+    d3p_wrote();
     return 0;
 }
 
@@ -1056,6 +1059,11 @@ fn d3_path_writes(x: u64) -> u64 {
 // nothing else.
 @span(out32, 32) fn d3_close(out32: u64) -> u64 {
     d3_stg = 0;
+    // a block the pipeline deferred on this path: its root first
+    // (node/state_disk3_pipe.tl)
+    if d3p_on_path() == 1 {
+        d3p_settle(1);
+    }
     let x = d3_top();
     if x == V3T_NONE || d3_path_writes(x) == 0 {
         v2_abort();
@@ -1198,6 +1206,7 @@ fn bk_state_abort() -> u64 {
         d3_inblk = 0;
         v2_abort();
         d3_root_at_tip();
+        d3p_gone();
     }
     return IF_OK;
 }
@@ -1275,6 +1284,11 @@ fn d3_commit1(x: u64) -> u64 {
         return d3_die(95);
     }
     v3t_position(x);
+    // the block the pipeline deferred: its root first, and kept with it
+    // when it can be (node/state_disk3_pipe.tl)
+    if d3p_blk != 0 && d3p_x == x {
+        d3p_take(1);
+    }
     if d3_nk > 0 && d3_kept[0] == x {
         // its rooted batch is the bottom kept layer: final without a root
         v3t_store_ahead();
@@ -1323,6 +1337,9 @@ fn d3_commit1(x: u64) -> u64 {
     if d3s_commit1(x) != 0 {
         return d3_die(95);
     }
+    // the deferred block final (its root kept for pp_st_attach), or
+    // dropped with another fork
+    d3p_committed(x);
     d3_n_commits = wadd(d3_n_commits, 1);
     return 0;
 }
@@ -1469,6 +1486,7 @@ fn ovl_drop(d32: u64) -> u64 {
     }
     let t = v3t_tip_slot();
     d3s_drop(x);
+    d3p_gone();
     if v3t_tip_slot() != t {
         d3_root_at_tip();
     }
@@ -1747,6 +1765,8 @@ fn sb_store_load(path: u64) -> u64 {
         sf_bl_n = v;
     }
     d3s_start();
+    // the pipelined node's deferrals (TL_PIPE=1, node/state_disk3_pipe.tl)
+    d3p_open();
     d3_root_at_tip();
     // the expiring-nonce ring and seen set, read by a forked builder
     d3h_open();

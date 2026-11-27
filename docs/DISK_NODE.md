@@ -1031,7 +1031,8 @@ rebuilds it at its next use (37f83d09).
 The store side of the pipelined validator (node/state_disk2_pipe.tl over
 node/sealer2.tl; off unless TL_PIPE=1 at the store's open). Block N's
 root is made in a sealer process while the node executes N + 1 over N's
-state:
+state (disk3's side, where r3's workers make it, is node/state_disk3_pipe.tl:
+docs/engine/disk3.md section 10):
 
 - pp_st_defer(N), with N still open (state.tl's st_in_block, before
   ovl_seal: the kept-layer binding takes each record's value before the

@@ -678,6 +678,18 @@ fn d3s_commit1(x: u64) -> u64 {
 
 // d3_close with r3 on: the state at the current position, closed and rooted.
 @span(out32, 32) fn d3s_root(out32: u64) -> u64 {
+    let bn = d3s_post();
+    d3s_take(bn, out32);
+    d3s_ns = wadd(d3s_ns, wsub(r3s_now(), d3s_pt0));
+    return 0;
+}
+
+// The state at the current position closed in r3, its root not waited for
+// (the pipelined node's deferral, node/state_disk3_pipe.tl): the close's
+// number, for d3s_take. A root the pipeline deferred is collected first
+// when r3 restarts (a restart forgets its roots) or the close is 32 past
+// it (r3 keeps the last 64).
+fn d3s_post() -> u64 {
     d3_owner();
     let dch = 0;
     if d3s_inl == 0 && v2g_stat(11) != d3s_loads {
@@ -685,26 +697,41 @@ fn d3s_commit1(x: u64) -> u64 {
         dch = 1;
         d3s_n_drest = wadd(d3s_n_drest, 1);
     }
+    let rs = 0;
     if d3s_inl == 0 && (dch == 1 || (d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)))) {
+        rs = 1;
+    }
+    if d3p_blk != 0 && (rs == 1 || wsub(d3s_bn, d3p_bn) >= 32) {
+        d3p_settle(0);
+    }
+    if rs == 1 {
         // rebase on the store: the workers' pinned views go back
         d3s_stop();
         d3s_regp();
         d3s_n_restart = wadd(d3s_n_restart, 1);
     }
     d3s_sync();
-    let t0 = r3s_now();
+    d3s_pt0 = r3s_now();
     d3s_ctop = d3_top();
     d3s_cbn = d3s_bn;
     r3_close(d3s_bn);
-    let e = r3_root(d3s_bn, out32);
+    let bn = d3s_bn;
     d3s_bn = wadd(d3s_bn, 1);
+    return bn;
+}
+
+// Root bn (a close d3s_post made) into out32, waiting while r3's workers
+// root it; r3 failed: exit 74.
+@span(out32, 32) fn d3s_take(bn: u64, out32: u64) -> u64 {
+    let e = r3_root(bn, out32);
     if e != 0 {
         return d3s_fail(e);
     }
-    d3s_ns = wadd(d3s_ns, wsub(r3s_now(), t0));
     d3s_n_roots = wadd(d3s_n_roots, 1);
     return 0;
 }
+
+var d3s_pt0: u64;                  // d3s_post's close time (ns)
 
 // r3's storage roots of close bn (every account its writes changed since
 // the close before) into d3s_srs as v2 takes them (store/v2_wal.tl

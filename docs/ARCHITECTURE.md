@@ -6379,9 +6379,12 @@ store's four functions: pp_st_defer(num) where build mode would compute
 the root (the block still open: the store keeps its writes as the base the
 next block executes on, 0 when deferred, else the pipeline roots it at
 once), pp_st_ready(num), pp_st_attach(num, out32) (waits for the root) and
-pp_st_drop(num). node/pipe_st_full.tl is the in-memory test fake (it roots
-at once and keeps the root), linked only into PIPE_PROPOSE builds; the disk
-stores provide their own. The shipped full validator links
+pp_st_drop(num), and pp_st_rename(old32, new32), the overlay's digest
+d' -> d (digest bytes only, never state). node/pipe_st_full.tl is the
+in-memory test fake (it roots at once and keeps the root), linked only into
+PIPE_PROPOSE builds; the disk stores provide their own. The rename is
+node/pipe_st_sf.tl's over node/state_full.tl's overlay table for full and
+disk2 (a pipeline-only file), disk3's own over its overlay slots. The shipped full validator links
 node/val_glue_prop.tl, val_glue.tl's last function moved into a file of its
 own and concatenated with val_glue.tl with no separator, so its source and
 ELF are byte-identical; a pipelined build links node/pipe.tl, the store's
@@ -6476,6 +6479,21 @@ the pre=3 blocks with none in between attached at pp_st_attach. The root
 is still the sealer's (sealer roots = deferred, none made on the node)
 and none of the 8 waited for it (the waits counter did not move), so it
 moves when the root is taken, not what it is.
+On disk3 (STATE_FILES=disk3 PIPE_PROPOSE=1, TL_PIPE=1 with r3's roots,
+TL_D3_R3=1; docs/engine/disk3.md section 10) the five functions are
+node/state_disk3_pipe.tl's (checked): a pending block is an overlay slot
+whose writes r3 already streamed, so pp_st_defer is one r3_close with the
+block open (state_disk3_r3.tl d3s_post) and r3's workers root it while
+the next block's writes queue behind that close; pp_st_attach takes the
+root (d3s_take) and keeps the slot as v2's next layer with r3's storage
+roots, staging its own writes with the next block, open on it, veiled
+(store/v3_rt.tl v3t_veil), so its finalization roots nothing. A root of a
+position the pending slot is on, its finalization, an r3 restart or a
+close 32 past it take its root first. With v2's roots (TL_D3_R3=0) every
+deferral is refused and the pipeline roots at once. After each attach the
+node prints "PD <block> <deferred> <refused> <attached> <kept at the
+attach> <settled early> <dropped> <collections that waited> <us waited>
+<finalized from a kept layer> <r3 restarts>".
 scripts/harness/pack.sh with PIPE_PROPOSE=1 builds it and marks the bundle
 (bin/PIPE): the front then runs it with TL_PIPE=1 unless TL_PIPE is set.
 tests/node/pipe_devnet runs it (VAL_ENV="TL_PIPE=1"): a lone validator and
