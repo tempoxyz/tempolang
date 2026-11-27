@@ -483,9 +483,11 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
     if id >= R3_PU - 16 {
         return r3_halt(R3_HALT);
     }
+    // zeroed through one span (word stores), not a checked call a word
+    let zp = mpt_sl(r3_pool(), R3_PB, r3_bo(id, 0), 2048);
     let k = 0;
     while k < 16 * units && k < 256 fuel 256 {
-        r3_s(id, k, 0);
+        store64(zp + 8 * k, 0);
         k = k + 1;
     }
     r3_live = wadd(r3_live, units);
