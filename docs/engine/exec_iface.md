@@ -54,3 +54,29 @@ For W1 (store side, not done here):
 3. The seen-table invariant the batch relies on for a new hash (seen[h] nonzero only while h is in the ring, and the table names every nonzero one) is d3h_answer's; a test that restarts with a ring that has come round (seen-table hits and evictions) through the handler path is still missing: the buildbench datadir starts each round with an empty ring.
 4. In-memory (store/state.tl, not W1's but the same shape): the "new-record zero-fill faults" in st_snew are not the slab (st_pop_ahead covers it) but the slot hash table st_stab (256 MiB at the default 16M-slot config): a probe of an absent key read-faults the zero page and the insert write-faults a copy (ptep_clear_flush + clear_page_erms). Populating st_atab/st_stab once at 1/4 of the slot table's pages, plus exec's hd_mc and sx indexes at the first 1,024-transaction block, cut page faults 165k -> 84k and the mean exec-root of blocks 2.. by ~18% (7.7 -> 6.3 us/tx, TXG input), but the whole-run execution time was unchanged on the Hand (8.6 vs 8.8 us/tx over all blocks): the populate pays for pages a short bench never touches. Not landed; a node that loaded its state has touched them anyway.
 
+
+
+## Receipts, bloom and roots on disk3's serial thread (W5 r4, for W3; 2026-11-27)
+
+Hand, bloat1gf, buildbench NONCE=expiring, main 901b4b43 + d3x, perf on the validator process for 10 s (22,515 transactions with TL_PIPE off, 27,620 with PIPE_PROPOSE=1 / TL_PIPE=1); us/tx are Hand numbers (the box is ~3x faster), samples / 2000 Hz / transactions.
+
+| Computation | Where | TL_PIPE off | TL_PIPE=1 |
+|---|---|---|---|
+| receipts root (trie_root over the receipts trie) | imp_execute1 / imp_rq_roots | 0.84 | 0.91 |
+| transactions root (pr_root) | pr_build / pp_xbuild | 0.56 | 0.76 |
+| receipt encode and trie put (imp_receipt_put, imp_receipt_tail) | imp_execute1 | 0.42 | 0.25 |
+| logs and receipt bloom (hd_logs_build) | hd_aa | 0.78 | 1.01 |
+| each pool transaction hashed (imp_seal in vt_decode) at preclassify | pr_preclassify (node_finalized, node_idle) | 2.5 | 2.2 |
+| the same transactions hashed again at selection | pr_select -> pr_classify | 1.3 | 1.2 |
+| the built block decoded again | pr_seal (+ vt_rewind_to); pp_seal and pr_build with TL_PIPE=1 | 1.24 | 2.2 (three decodes) |
+| transactions hashed again at finalize to drop them from the pool (mp_txh) | vt_fin_ovl | 0.11 | 0.20 |
+| block header hash | imp_header_alone | below 0.05 | below 0.05 |
+
+What it says: receipts, bloom and both roots are ~2.6-2.9 us/tx on the Hand (~0.9 on the box, matching W2's 0.5 mpt + 0.4 bloom), so taking them off the thread is worth at most ~1 us/tx on the box. The repeated work is larger and is not in the receipt path: every transaction is decoded and hashed at preclassify and again at selection (W4), and the block the builder just encoded is decoded again in pr_seal (once without the pipeline, three times with it: pr_build, pp_seal, pr_seal; W3). On the Hand the finalize stage (vg_commit) is v2's merges (v2m_merge_g, v2_rewrite), not receipts.
+
+The hook proposed for W3 (not implemented: the receipt path's share above is too small to pay for a forked helper before the decodes are gone):
+
+- imp_rq_on already lets the executor queue receipts instead of putting them (imp_rq_put). A sealer that owns the roots calls imp_rq_roots(out_receipts_root, out_bloom) itself, after the executor hands it the queue (the kept tails, one cumulative gas word each), and the executor reads the roots back before the header is written. The serial thread then patches only cumulative gas per receipt.
+- pr_root's transactions root is a function of the selected transactions' bytes alone: computed by the same helper from the selection (pr_sel) while the block executes, read at pr_block.
+- pr_seal's vt_decode of its own block: the builder knows every field it encoded; a seal that keeps the selection's decoded pool slots (pr_sel) needs no decode of pr_buf. That change is W3's (propose.tl's sealing path).
+
