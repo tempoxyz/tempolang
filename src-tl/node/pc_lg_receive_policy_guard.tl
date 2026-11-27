@@ -324,11 +324,12 @@ var tlg_receive_policy_guard_w: u64;
     return tlg_receive_policy_guard_w;
 }
 
-fn tlg_receive_policy_guard_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_receive_policy_guard_ws();
+@pre(c < 6) @span(return, 32) fn tlg_receive_policy_guard_const(c: u64) -> u64 {
+    let w = tlg_receive_policy_guard_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_receive_policy_guard_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_receive_policy_guard_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_receive_policy_guard_store_blocked(a);
     }
@@ -348,19 +349,37 @@ fn tlg_receive_policy_guard_call(op: u64, a: u64) -> u64 {
 var tlg_receive_policy_guard_nb: u64;
 var tlg_receive_policy_guard_m: u64;
 var tlg_receive_policy_guard_err: u64;
+
+// The precompile's account (node account np_a_guard), set by np_init before any
+// call.
+var tlg_receive_policy_guard_a0: [u8; 32];
+
+@span(return, 20) fn tlg_receive_policy_guard_acct() -> u64 {
+    if np_a_guard != 0 {
+        return np_a_guard;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_receive_policy_guard_a0);
+}
 var tlg_receive_policy_guard_hk: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_receive_policy_guard_nw() -> u64 {
-    if tlg_receive_policy_guard_nb == 0 {
-        tlg_receive_policy_guard_nb = nd_alloc(864);
-        hd_zero(tlg_receive_policy_guard_nb, 864);
+@once @span(return, 864) fn tlg_receive_policy_guard_nw() -> u64 {
+    if tlg_receive_policy_guard_nb != 0 {
+        return tlg_receive_policy_guard_nb;
     }
-    return tlg_receive_policy_guard_nb;
+    tlg_receive_policy_guard_nb = nd_alloc(864);
+    if tlg_receive_policy_guard_nb != 0 {
+        hd_zero(tlg_receive_policy_guard_nb, 864);
+        return tlg_receive_policy_guard_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_receive_policy_guard_nw();
     if s == tlg_receive_policy_guard_S_nonce {
         hd_u64_32(b + 64, 0);
@@ -374,7 +393,7 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_receive_policy_guard_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_receive_policy_guard_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_receive_policy_guard_S_escrowed && tlg_receive_policy_guard_hk == 1 {
         return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
     }
@@ -548,13 +567,13 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_receive_policy_guard_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_a_guard, sl, sl + 32);
+        let r = np_sload(tlg_receive_policy_guard_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_receive_policy_guard_err = r;
             return 0;
         }
     } else {
-        hd_sload(np_a_guard, sl, sl + 32);
+        hd_sload(tlg_receive_policy_guard_acct(), sl, sl + 32);
     }
     if s == tlg_receive_policy_guard_S_nonce {
         if hd_iszero(sl + 32, 24) == 0 {
@@ -565,7 +584,7 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_receive_policy_guard_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_receive_policy_guard_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_receive_policy_guard_S_escrowed && tlg_receive_policy_guard_hk == 1 {
         if tlg_receive_policy_guard_err == NP_OK {
             let r = gd_burn_hook(v);
@@ -595,7 +614,7 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
     }
     let sl = tlg_receive_policy_guard_slot(s, k0, k1);
     if s == tlg_receive_policy_guard_S_nonce && tlg_receive_policy_guard_m != 0 && tlg_receive_policy_guard_err == NP_OK {
-        let r = np_group_load(np_a_guard, sl);
+        let r = np_group_load(tlg_receive_policy_guard_acct(), sl);
         if r != NP_OK {
             tlg_receive_policy_guard_err = r;
             return 0;
@@ -606,7 +625,7 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_receive_policy_guard_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_a_guard, sl, sl + 32);
+        let r = np_sstore(tlg_receive_policy_guard_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_receive_policy_guard_err = r;
         }
@@ -615,13 +634,14 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if tlg_receive_policy_guard_err != NP_OK {
         return 0;
     }
-    return hd_sstore(np_a_guard, sl, sl + 32);
+    return hd_sstore(tlg_receive_policy_guard_acct(), sl, sl + 32);
 }
 
 // The word of the seed cell the entry's caller loaded (metered), at
 // P_nw() + 768: the op's reads of it until it writes the cell.
 var tlg_receive_policy_guard_sd: u64;
 
+@span(sd, 32)
 fn tlg_receive_policy_guard_do_store_blocked(x0: u64, x1: u64, x2: u64, x3: u64, sd: u64) -> u64 {
     let a = tlg_receive_policy_guard_nw() + 128;
     w_from_be(a, x0, 0, 32);
@@ -643,7 +663,7 @@ fn tlg_receive_policy_guard_do_store_blocked(x0: u64, x1: u64, x2: u64, x3: u64,
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_receive_policy_guard_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_receive_policy_guard_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -655,11 +675,13 @@ fn tlg_receive_policy_guard_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_GUARD, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_receive_policy_guard_nw() + 128;
+    let o = np_o();
+    let t = tlg_receive_policy_guard_nw() + 384;
     if sel == 0x78415365 {
         if np_need(n, 1) == 0 || np_arg_bytes(inp, n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_receive_policy_guard_nw() + 128;
         r = gd_abi_key(a);
         if r != NP_OK {
             return r;
@@ -672,7 +694,6 @@ fn tlg_receive_policy_guard_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         tlg_receive_policy_guard_get(tlg_receive_policy_guard_nw() + 384, tlg_receive_policy_guard_S_balances, a, a);
         w_to_be(o, 0, tlg_receive_policy_guard_nw() + 384);
         np_out_len = 32;
@@ -682,7 +703,6 @@ fn tlg_receive_policy_guard_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 || np_arg_bytes(inp, n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_receive_policy_guard_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -713,7 +733,6 @@ fn tlg_receive_policy_guard_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 || np_arg_bytes(inp, n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_receive_policy_guard_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -745,7 +764,7 @@ fn tlg_receive_policy_guard_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-@total fn tlg_receive_policy_guard_rev(e: u64) -> u64 {
+fn tlg_receive_policy_guard_rev(e: u64) -> u64 {
     if tlg_receive_policy_guard_err != NP_OK {
         return tlg_receive_policy_guard_err;
     }
@@ -808,4 +827,3 @@ fn tlg_receive_policy_guard_ovf(d: u64) -> u64 {
     return 0;
 }
 // ---- end of node bindings ----
-@legacy;
