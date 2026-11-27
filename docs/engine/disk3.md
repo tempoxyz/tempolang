@@ -109,7 +109,14 @@ V2 datadir tool imports for disk3 too.
 - **Fork safety**: the table is shared memory with one writer; a state write in another process
   (`d3_owner` at begin_block, ovl_open, commits) halts with exit 93. r3's rings have one producer too:
   a forked process that reaches a stream (`d3s_*`, `v3p_catchup`) halts in `r3_prod` before it writes a
-  record or a head (exit 100, naming the `D3S_P_*` site; docs/engine/r3.md "One producer"). The split mempool process reads it
+  record or a head (exit 100, naming the `D3S_P_*` site; docs/engine/r3.md "One producer"). With r3 up,
+  every write wrapper (`d3s_aput`, `d3s_sput`, `d3s_akill`, `d3s_revert`, `d3s_abort`, `d3s_drop`,
+  `d3s_commit1`) checks r3's handle first (`d3s_own`: one load, 0 in every forked child), so a forked
+  process halts (93) before its first write to the table: TL_PAR's per-block workers (node/import.tl
+  `imp_px_start`), forked with the block open, executed their share of it through `bk_state_*`, wrote the
+  parent's open slot and then r3's ring heads (the R3_E_SEQ stop, exit 74, of 2026-11-27). The store's
+  open now vetoes them (`if_par_veto`, node/state_disk3.tl `sb_store_load`): with TL_PAR or TL_PARX's
+  run-ahead set, every block runs in the validator's process. The split mempool process reads it
   as a forked reader (section 3.1); the speculative builder child and TL_PAR's persistent workers would
   halt: section 6.
 - Exits: 89 no store, 90 + rc % 10 a store call failed, 93 a forked writer, 100 a forked process's r3 stream, 95 a table full, 96 a code past

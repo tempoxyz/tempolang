@@ -1853,6 +1853,13 @@ fn sb_store_load(path: u64) -> u64 {
     }
     d3_store = 1;
     d3_pid = d3_getpid();
+    // TL_PAR's per-block workers and TL_PARX's run-ahead (node/import.tl
+    // imp_px_start, imp_pa) fork with the block open and execute it in the
+    // child, over this table's one writer: they halted at their first
+    // write (93, node/state_disk3_r3.tl d3s_own) and the block stalled, and
+    // before that check they wrote the parent's open slot and r3's rings.
+    // Vetoed: every block runs in this process.
+    if_par_veto = 1;
     st_fetch = 1;
     // the split mempool process (TL_SPLITVAL=1, node/spv.tl) reads the
     // table and, through this reserved v2 slot, the store

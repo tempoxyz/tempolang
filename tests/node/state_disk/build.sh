@@ -25,6 +25,8 @@ TMPD=$(mktemp -d)
 echo 'fn sf_exec_full() -> u64 { return 0; }' > "$TMPD/sf_exec.tl"
 # node/iface.tl's if_nohist, which node/state_full.tl reads (f60d20c9): this build links no iface.tl
 echo 'var if_nohist: u64;' >> "$TMPD/sf_exec.tl"
+# and its if_par_veto, which node/state_disk3.tl sets at the store's open
+echo 'var if_par_veto: u64;' >> "$TMPD/sf_exec.tl"
 # shellcheck disable=SC2154
 SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| $S/node/state_disk2*.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
 # disk2 answers bk_state_has_storage itself: state_full.tl's walk is linked

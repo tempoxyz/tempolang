@@ -511,7 +511,23 @@ fn d3s_live() -> u64 {
 
 // --- the record table's writes and moves, wrapped -----------------------------------
 
+// The record table and r3's rings have one writer: the process that opened
+// the store and started r3 (node/state_disk3.tl d3_owner, store/r3.tl
+// r3_prod). With r3 up every wrapper below checks r3's handle first, one
+// load (0 in every forked child: a MADV_WIPEONFORK page), so a forked
+// process halts (93) before it changes the shared table, not only at
+// begin_block, ovl_open and the commits: TL_PAR's per-block workers, forked
+// with the block open, executed their share of it through bk_state_* and
+// wrote the parent's open slot, then r3's rings.
+fn d3s_own() -> u64 {
+    if d3s_up == 1 && r3_isprod() == 0 {
+        return d3_die(93);
+    }
+    return 0;
+}
+
 @span(bal, 32, ch, 32, cc, 32) fn d3s_aput(e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    d3s_own();
     let rc = v3t_aput(e, exists, nonce, bal, ch, cc);
     if d3s_live() == 1 {
         d3s_acct_e(e);
@@ -520,6 +536,7 @@ fn d3s_live() -> u64 {
 }
 
 @span(val, 32) fn d3s_sput(s: u64, val: u64) -> u64 {
+    d3s_own();
     let rc = v3t_sput(s, val);
     if d3s_live() == 1 {
         d3s_slot_e(s);
@@ -528,6 +545,7 @@ fn d3s_live() -> u64 {
 }
 
 @span(ch, 32) fn d3s_akill(e: u64, ch: u64) -> u64 {
+    d3s_own();
     let rc = v3t_akill(e, ch);
     if d3s_live() == 1 {
         d3s_acct_e(e);
@@ -585,6 +603,7 @@ fn d3s_flush_cap() -> u64 {
 // state_revert's v3t_revert: the journal's records from cp name the keys
 // the undone writes touched; each is streamed at its restored value.
 fn d3s_revert(cp: u64) -> u64 {
+    d3s_own();
     if d3s_up == 0 || cp > v3t_jn {
         return v3t_revert(cp);
     }
@@ -631,6 +650,7 @@ fn d3s_cap_slot(x: u64) -> u64 {
 // bk_state_abort's v3t_abort: the open block's keys back to the tip's
 // values.
 fn d3s_abort() -> u64 {
+    d3s_own();
     let o = v3t_open_slot();
     if d3s_up == 0 || o >= D3_OV {
         return v3t_abort();
@@ -653,6 +673,7 @@ fn d3s_abort() -> u64 {
 // ovl_drop's v3t_drop: a position under x moves to x's parent first (as
 // v3t_drop would), so r3 follows while x's slots still list their writes.
 fn d3s_drop(x: u64) -> u64 {
+    d3s_own();
     if d3s_up == 1 && x < D3_OV && v3t_state(x) == 2 && v3t_open_slot() == V3T_NONE {
         let t = v3t_tip_slot();
         if t < D3_OV && v3t_under(t, x) == 1 {
@@ -667,6 +688,7 @@ fn d3s_drop(x: u64) -> u64 {
 // becomes the head (nothing changes for r3); another fork's position is
 // synced to x first.
 fn d3s_commit1(x: u64) -> u64 {
+    d3s_own();
     if d3s_up == 0 {
         return v3t_commit1(x);
     }
