@@ -1,5 +1,7 @@
 # Parallel block building: sender shards, a merge commit, and what is left serial
 
+> Outcome (Nov 27): dropped. Parallel building lost to the serial builder on the bench box (section 11), so none of its code is on main; it stays on wip/w5-par3 (also wip/w5-par2, wip/w5-par) behind TL_PAR_MERGE=1. This note keeps the design, the measurements and why it lost.
+
 Status: design + prototype (wip/w5-par, TL_PAR_MERGE=1), Nov 26; phase 2
 (warm workers, the workers' receipts and receipts root) in section 9. Every number
 here is from the shared 5-vCPU Hand under the parent's builds (load 2.5-4.5):
