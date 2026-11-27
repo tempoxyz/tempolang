@@ -237,7 +237,10 @@ esac
 # build with its own front sets STATE_API (scripts/node-follow/build.sh sets
 # it empty: node/rpc_trace_state.tl answers them).
 STATE_API=${STATE_API-$S/node/state_api.tl}
-HOOKS="$STATE_API $PC $ST $EXEC ${HANDLER_FILES:-} $DKG"
+# node/sel_seen.tl: the validator's expiring-nonce marks (node/handler.tl
+# records them, node/propose.tl pr_seen reads them); off, so a no-op, in
+# every process but a validator's consensus process (node/spv.tl).
+HOOKS="$STATE_API $PC $ST $EXEC ${HANDLER_FILES:-} $S/node/sel_seen.tl $DKG"
 # FIN=1: node/fin.tl (finalization certificates, network identity) over
 # consensus/codec.tl + verify.tl and CRYPTO_DIR's BLS files; FINS links
 # after HOOKS (exec, when it lists them, already carries the BLS files).

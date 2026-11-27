@@ -63,6 +63,12 @@ var mp_skip: u64;                 // dropping the rest of an overlong line
 var mp_tx: u64;                   // MP_MAXTX scratch
 var mp_hh: u64;                   // 32 scratch
 var mp_hh_pre: u64;               // mp_add's hash when the caller has it (32), else 0
+// mp_add's stamp (node/spv.tl spv_take: the ready record's): the number of
+// the committed head the split mempool process checked the entry's
+// expiring nonce free on, 0 none (file feed, gossip, unsplit, other
+// types); per slot in mp_adm_blk (node/sel_seen.tl xm_free, propose.tl pr_seen)
+var mp_adm_pre: u64;
+var mp_adm_blk: [u64; MP_N];
 var mp_now: u64;
 // TL_TRACE (val_glue sets mp_tr from the environment; 0: off, one compare
 // per transaction): of the transactions whose hash's first byte has its low
@@ -469,6 +475,7 @@ fn mp_add(p: u64, n: u64) -> u64 {
     mp_st[s] = MP_NEW;
     mp_strk[s] = 0;
     mp_t[s] = mp_now;
+    mp_adm_blk[s] = mp_adm_pre;
     mp_h64[s] = load64(hh);
     mem_copy(mp_hash_of(s), hh, 32);
     mp_ix_put(s);

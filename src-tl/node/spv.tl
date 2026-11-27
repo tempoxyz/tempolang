@@ -107,7 +107,26 @@ fn spv_start() -> u64 {
     let c = spv_ctlp();
     ovl_mirror2(spv_m2, SPV_M2, c + SPV_C_MW, c + SPV_C_MR);
     spv_role = 1;
+    // the expiring-nonce marks of every block from here on (node/sel_seen.tl;
+    // TL_SEL_SEEN=0 off, 2 its canary), in this process only
+    xm_start(vgl_imp_env(bufaddr(spv_ssk), 12, 1), spv_held_top());
     return 1;
+}
+
+var spv_ssk: [u8; 16] = "TL_SEL_SEEN=";
+
+// The highest block the voter finalized or holds (verified or not): the
+// marks of every block numbered above it are still to be made.
+@total fn spv_held_top() -> u64 {
+    let f = vt_tip_num;
+    let s = 0;
+    while s < VT_N fuel VT_N {
+        if vt_st[s] != VT_EMPTY && vt_num[s] > f {
+            f = vt_num[s];
+        }
+        s = s + 1;
+    }
+    return f;
 }
 
 // --- the consensus process ---------------------------------------------------------
@@ -139,14 +158,14 @@ fn spv_take(typ: u64) -> u64 {
     }
     // spv_rget halts on a payload longer than SPV_SB
     let rn = spv_rn;
-    if typ != 1 || rn < 152 || rn > SPV_SB {
+    if typ != 1 || rn < SPV_RH || rn > SPV_SB {
         return 0;
     }
     let f = load64(q);
     let h = q + 8;
-    let raw = q + 152;
+    let raw = q + SPV_RH;
     let n = load64(q + 144);
-    let lim = rn - 152;
+    let lim = rn - SPV_RH;
     if n > lim {
         return 0;
     }
@@ -168,8 +187,10 @@ fn spv_take(typ: u64) -> u64 {
         return 0;
     }
     mp_hh_pre = h;
+    mp_adm_pre = load64(q + 152);   // the record's stamp (node/val_rpc.tl spv_sink)
     let r = mp_add(raw, n);
     mp_hh_pre = 0;
+    mp_adm_pre = 0;
     if r == 1 {
         spv_n_add = wadd(spv_n_add, 1);
         vr_n_sink = wadd(vr_n_sink, 1);
@@ -223,6 +244,7 @@ fn spv_pump(now: u64) -> u64 {
 
 var spv_m_stale: [u8; 48] = "node: splitval mempool process stale ";
 var spv_m_st: [u8; 96] = " spv blk/drop take/add gin/drop st/bad/stale pump_ms mp_busy_ms/rep_ms ";
+var spv_m_ss: [u8; 48] = " selseen fast/read/nostamp floor/lift ";
 
 // The consensus process's part of the stats line.
 @total fn spv_stats() -> u64 {
@@ -253,6 +275,19 @@ var spv_m_st: [u8; 96] = " spv blk/drop take/add gin/drop st/bad/stale pump_ms m
     na_enum(spv_c_busy / 1000);
     na_eput(47);
     na_enum(spv_c_rep / 1000);
+    // node/sel_seen.tl: pr_seen's answers without the store read, its
+    // reads (a mark above the stamp or the stamp below the floor), its
+    // reads for want of a stamp; the floor and its raises
+    na_eputs(bufaddr(spv_m_ss), 48);
+    na_enum(xm_n_fast);
+    na_eput(47);
+    na_enum(xm_n_read);
+    na_eput(47);
+    na_enum(xm_n_nost);
+    na_eput(32);
+    na_enum(xm_floor);
+    na_eput(47);
+    na_enum(xm_n_lift);
     return 0;
 }
 

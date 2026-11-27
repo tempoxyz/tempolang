@@ -471,7 +471,9 @@ fn nb_feed(k: u64) -> u64 {
             break;
         }
         let i = nb_used - nb_w0;
+        mp_adm_pre = vt_tip_num * nb_stamp;
         mp_add(nb_txb + load64(nb_off + 8 * i), load64(nb_len + 8 * i));
+        mp_adm_pre = 0;
         nb_used = nb_used + 1;
         a = a + 1;
     }
@@ -970,6 +972,27 @@ var nb_ek8: [u8; 16] = "NB_MAXTX=";
 var nb_maxtx: u64;
 var nb_ek7: [u8; 16] = "NB_DECOY=";
 var nb_decoy: u64;
+// The sequential build (not pipe) runs node/sel_seen.tl as a validator's
+// consensus process does (TL_SEL_SEEN: 0 off, 1 on (default), 2 its
+// canary): every entry fed is stamped with the finalized tip's number,
+// the committed head the split mempool process would have checked it on
+// (an input whose expiring transaction repeats a replay hash a block
+// finalized before its feed would make that stamp a lie). NB_FIN_LAG=<k>:
+// each block is built on the last one built and the block k below it is
+// finalized, so the builder builds on k unfinalized ancestors (with
+// twins, drivers/node_load.tl kind 9, a copy fed after its twin was built
+// meets a mark above its stamp). NB_SELLOG=1: a line per block
+//   nbs blk= txs= exp= strk= skip= live= rd= fast=
+// (what the selection took, skipped as expired or replayed and struck,
+// the mempool's entries, pr_seen's reads and answers without them).
+var nb_ek9: [u8; 16] = "TL_SEL_SEEN=";
+var nb_ek10: [u8; 16] = "NB_FIN_LAG=";
+var nb_ek11: [u8; 16] = "NB_SELLOG=";
+var nb_stamp: u64;
+var nb_lag: u64;
+var nb_sellog: u64;
+const NB_FQ = 64;
+var nb_fq: [u8; 2048];          // NB_FQ digests of the blocks built, by number % NB_FQ
 var nb_ndecoy: u64;
 
 fn nbk_rand() -> u64 {
@@ -1665,6 +1688,13 @@ fn main() -> u64 {
         }
         return nb_pipe(bms, feed, nw, maxb, nb_e_ts * 1000);
     }
+    xm_start(imp_env(bufaddr(nb_ek9), 12, 1), vt_tip_num);
+    nb_stamp = 1;
+    nb_lag = imp_env(bufaddr(nb_ek10), 11, 0);
+    if nb_lag >= NB_FQ {
+        nb_lag = NB_FQ - 1;
+    }
+    nb_sellog = imp_env(bufaddr(nb_ek11), 10, 0);
     if nw > 0 {
         rcw_start(nw);
     }
@@ -1721,6 +1751,9 @@ fn main() -> u64 {
         num = num + 1;
         ts = ts + bms;
         mem_copy(bh, bufaddr(vt_tip), 32);
+        if nb_lag > 0 && num > 1 {
+            mem_copy(bh, bufaddr(nb_fq) + 32 * ((num - 1) % NB_FQ), 32);
+        }
         vt_build_ms = nb_bdl;
         vt_build_maxtx = nb_maxtx;
         vpx_wm_tick();
@@ -1758,12 +1791,33 @@ fn main() -> u64 {
             put('R'); put(' '); nb_hex(pr_buf, len); put('\n');
         }
         let te = nb_us();
-        vt_node_finalized(out, 0, num, 0, 0);
+        mem_copy(bufaddr(nb_fq) + 32 * (num % NB_FQ), out, 32);
+        if nb_lag == 0 {
+            vt_node_finalized(out, 0, num, 0, 0);
+        } else if num > nb_lag {
+            vt_node_finalized(bufaddr(nb_fq) + 32 * ((num - nb_lag) % NB_FQ), 0, num - nb_lag, 0, 0);
+        }
         let tf = nb_us();
-        if mem_eq(bufaddr(vt_tip), out, 32) == 0 {
+        if nb_lag > 0 && num <= nb_lag {
+            built = built + 1;
+        } else if mem_eq(bufaddr(vt_tip), bufaddr(nb_fq) + 32 * ((num - nb_lag) % NB_FQ), 32) == 0 {
             bad = bad + 1;
         } else {
             built = built + 1;
+        }
+        if nb_sellog == 1 {
+            put('n'); put('b'); put('s'); put(' ');
+            nb_kv('b', 'l', 'k', num);
+            nb_kv('t', 'x', 's', k);
+            nb_kv('e', 'x', 'p', vt_n_build_expired);
+            nb_kv('s', 't', 'k', mp_n_strike);
+            nb_kv('s', 'k', 'p', vt_n_build_skip);
+            nb_kv('l', 'i', 'v', mp_live);
+            nb_kv('r', 'd', 0, xm_n_read + xm_n_nost);
+            nb_kv('f', 's', 't', xm_n_fast);
+            put('
+');
+            flush();
         }
         let root = pr_stg[PR_G_ROOT];
         let ex = pr_ms_exec * 1000;
@@ -1882,6 +1936,13 @@ fn main() -> u64 {
     imp_px_summary();
     if nb_decoy > 0 {
         nb_kv('d', 'c', 'y', nb_ndecoy);
+    }
+    if nb_stamp == 1 {
+        // node/sel_seen.tl: pr_seen's answers without the read, its reads
+        // (a mark above the stamp, the stamp below the floor), the marks
+        nb_kv('x', 'm', 'f', xm_n_fast);
+        nb_kv('x', 'm', 'r', xm_n_read);
+        nb_kv('x', 'm', 'm', xm_n_mark);
     }
     nb_prop_summary();
     put('\n');

@@ -730,7 +730,8 @@ var spv_ctl: u64;             // shared words (SPV_C_*)
 var spv_rdy: u64;
 var spv_gin: u64;
 var spv_hdr: [u8; 16];
-var spv_rh: [u8; 152];        // a ready record's header
+const SPV_RH = 160;           // a ready record's header (spv_sink)
+var spv_rh: [u8; SPV_RH];
 var spv_wq: [u8; 8];          // where a reader's store entries are (type 3, node/state_disk.tl)
 var spv_ob: u64;              // op 6's payload scratch
 var spv_n_rput: u64;          // ready records written (mempool)
@@ -845,7 +846,12 @@ fn spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 {
 // over a disk store after what the pool read from it (type 3, store/warm.tl)
 // (type 1: flags u64 (1 gossip and announce it, 2 the sender cache entry
 // follows, 4 the pool's sender, 8 announce it only), hash 32, sender 20 (+4), sender cache
-// entry 80, its length u64, then its bytes).
+// entry 80, its length u64, the stamp u64, then its bytes: SPV_RH bytes
+// before them). The stamp (node/sel_seen.tl): the number of the committed
+// head the pool just checked the transaction on (node/rpc_pool.tl
+// pl_sink_head: pl_admit's own entry, never a promotion or an offer again
+// after a block), 0 for those and once the state replay stopped
+// (SPV_C_STALE: the head would move on without the state).
 fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
     let rh = bufaddr(spv_rh);
     let f = 0;
@@ -860,9 +866,7 @@ fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
         }
     }
     mem_copy(rh + 8, h32, 32);
-    store64(rh + 40, 0);
-    store64(rh + 48, 0);
-    store64(rh + 56, 0);
+    store64(rh + 40, 0); store64(rh + 48, 0); store64(rh + 56, 0);   // no sender (20 + 4) unless pl_sink_from
     if pl_sink_from != 0 {
         mem_copy(rh + 40, pl_sink_from, 20);
         f = f | 4;
@@ -873,14 +877,14 @@ fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
         f = f | 2;
     }
     store64(rh, f);
-    store64(rh + 144, n);
+    store64(rh + 144, n); store64(rh + 152, pl_sink_head * (load64(spv_ctl + SPV_C_STALE) == 0));   // its length, the stamp
     if st_fetch == 1 {
         let wn = st_back(ST_BK_WARM, bufaddr(spv_wq), 0, 0);
         if wn > 0 {
             spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 3, load64(bufaddr(spv_wq)), wn, 0, 0);
         }
     }
-    if spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, 152, p, n) == 0 {
+    if spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, SPV_RH, p, n) == 0 {
         // counted (pl_sink_lost): the pool offers it again after the block
         spv_n_rdrop = spv_n_rdrop + 1;
         pl_sink_miss = 1;

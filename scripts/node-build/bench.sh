@@ -47,7 +47,10 @@
 #      kind 8: 0x76 on expiring nonces with a drawn nonce, priority fee =
 #      max fee, the fee token pathUSD named in the transaction, the
 #      transfers' token pathUSD or AlphaUSD by signing group; MIX is then
-#      ignored)
+#      ignored), TWINS (node_load's kind 9 weight next to MIX's, default
+#      0: expiring transfers sponsored twice, one replay hash under two
+#      transaction hashes; each second twin is moved FEED lines later, so
+#      it arrives with the next block's feed)
 set -eu
 R=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$R"
@@ -55,7 +58,7 @@ ACCOUNTS=${ACCOUNTS:-40000}; PER=${PER:-4}; BMS=${BMS:-500}; FEED=${FEED:-20000}
 BLOCKS=${BLOCKS:-0}; GAS_LIMIT=${GAS_LIMIT:-4000000000}; GAS=${GAS:-300000}
 GENESIS=${GENESIS:-tests/node/val_full/genesis.json.gz}; SIGNERS=${SIGNERS:-$(nproc)}
 W=${W:-$HOME/.cache/tl-build-bench}; TLC=${TLC:-tests/crypto/tlc.sh}; CHECK=${CHECK:-0}; PIPE=${PIPE:-0}; SEAL=${SEAL:-1}; BH=${BH:-0}
-MIX=${MIX:-1}; set -- $MIX 0 0 0 0 0 0; MIX6="$1 $2 $3 $4 $5 $6"; VALID=${VALID:-3600}; TXG=${TXG:-0}
+MIX=${MIX:-1}; set -- $MIX 0 0 0 0 0 0; MIX6="$1 $2 $3 $4 $5 $6"; VALID=${VALID:-3600}; TXG=${TXG:-0}; TWINS=${TWINS:-0}
 [ "$TXG" = 1 ] && MIX6="0 0 0 0 0 0"
 mkdir -p "$W"
 SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl | sha256sum | cut -c1-12)
@@ -89,7 +92,7 @@ if [ "$BH" != 0 ]; then
   mv "$W/genesis.json.tmp" "$W/genesis.json"
 fi
 # the input: genesis lines (the E line's gas limit replaced), F, X
-KEY=$(echo "n1 $ACCOUNTS $PER $GAS $GAS_LIMIT $VALID $MIX6 txg$TXG $(sha256sum < "$W/genesis.json") $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
+KEY=$(echo "n1 $ACCOUNTS $PER $GAS $GAS_LIMIT $VALID $MIX6 txg$TXG tw$TWINS $(sha256sum < "$W/genesis.json") $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
 IN=$W/in-$KEY
 if [ ! -s "$IN" ]; then
   t0=$(date +%s)
@@ -102,17 +105,19 @@ if [ ! -s "$IN" ]; then
     tok=0x20c0000000000000000000000000000000000000; ft=0x20c0000000000000000000000000000000000001; ex=
     [ "$8" = 0 ] || case $((g % 4)) in 1) tok=$9 ;; 2) tok=${10} ;; esac
     if [ "${12}" = 1 ]; then ft=0x20c0000000000000000000000000000000000000; ex=" 0 0 1"; [ $((g % 2)) = 1 ] && tok=0x20c0000000000000000000000000000000000001; fi
+    [ "${12}" = 1 ] || [ "${13}" = 0 ] || ex=" 0 0 0 0 0 0 ${13}"
     i=0; : > "$1/k$g"
     while [ $i -lt $n ]; do "$4" $((g + i * $3)) 1 >> "$1/k$g"; i=$((i + 1)); done
     { echo "C 1337 40000000000 $5 0 $((n * $6)) 0 ${11} $tok $ft$ex"; awk "{ \$4 = 1; print }" "$1/k$g"; } |
-      "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load" "$BH" $BHC1 $BHC2 "$VALID $MIX6" "$TXG"
+      "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load" "$BH" $BHC1 $BHC2 "$VALID $MIX6" "$TXG" "$TWINS"
   # genesis.sh first, on its own: in a pipeline its failure (no jq on the
   # box) went unseen and node_build failed later on a chain with no genesis
   sh src-tl/node/genesis.sh "$W/genesis.json" - > "$W/genesis.v" || { echo "bench: genesis.sh failed" >&2; exit 1; }
   {
     awk -v gl="$GAS_LIMIT" '$1 == "E" { $4 = gl } $1 == "G" { $4 = gl } { print }' "$W/genesis.v"
     cat "$D"/k* | awk '{ print "F", $3 }'
-    paste -d '\n' $(seq 0 $((NG - 1)) | sed "s|^|$D/x|") | grep '^X '
+    paste -d '\n' $(seq 0 $((NG - 1)) | sed "s|^|$D/x|") | grep '^X ' |
+      awk -v d="$FEED" '$3 == 10 { q[c + d] = q[c + d] $0 "\n"; next } { print; c++; if (c in q) { printf "%s", q[c]; delete q[c] } } END { for (k in q) printf "%s", q[k] }'
   } > "$IN.tmp"
   mv "$IN.tmp" "$IN"; rm -rf "$D"
   echo "bench: signed $(grep -c '^X ' "$IN") transactions of $ACCOUNTS accounts in $(( $(date +%s) - t0 )) s" >&2

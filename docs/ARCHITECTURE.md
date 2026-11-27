@@ -4795,6 +4795,26 @@ subpool at its 50,000 cap and #549's shed nonce lanes: the generator never
 resends a refused nonce), with no ready ring, gossip ring or block record
 dropped (ready put/drop 6.7M/0). Those runs predate the hold.
 
+Expiring-nonce marks (node/sel_seen.tl). A ready record carries a stamp,
+the number of the committed head pl_admit just checked the transaction
+on (0 for a promotion, an offer again after a block, or a stale replay;
+node/val_rpc.tl spv_sink, node/mempool.tl mp_adm_blk). The pool admits an
+expiring 0x76 transaction only when expiring_nonce_seen[replay hash] is 0
+on that head (the replay hash binds valid_before, later than the head's
+timestamp), and every block up to it is finalized, so at any parent the
+builder builds on, a nonzero seen[R] needs a block numbered above the
+stamp to have marked R. The consensus process keeps each replay hash its
+blocks mark with the block's number (node/handler.tl hd_aa after
+check_and_mark_expiring_nonce, hd_xm_rep for a replayed TL_PAR record;
+generations of 64 block numbers, four kept), and pr_seen answers "not
+seen" without its store read when no mark above the stamp is held and the
+set's floor (blocks whose marks it may lack: those before it started, a
+forked child's build loaded, a recycled or full generation) is at most the
+stamp; else it reads as before. TL_SEL_SEEN=0 turns it off, 2 is its
+canary (tests/node/build_bench must catch it); the node: line's selseen
+field counts the answers without the read, the reads, the reads for want
+of a stamp, and the floor with its raises.
+
 The mempool process's cost per admitted transaction (the same tlnet on the
 Hand, 60,000 transfers blasted into one validator, perf on its front
 workers): before, batched secp256k1 recovery was 40% of the front workers

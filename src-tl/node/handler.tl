@@ -1630,6 +1630,28 @@ fn exec_fork_fresh() -> u64 {
     return 0;
 }
 
+// A transaction whose TL_PAR record the committer replayed
+// (node/import.tl imp_px_exec, imp_sb_commit), so hd_aa did not run here:
+// its expiring nonce's mark for node/sel_seen.tl, with the replay hash
+// hd_aa takes from T1B (hd_ftk_hh's record), else its block left out of
+// the marks (xm_gap). Any other transaction marks nothing.
+var hd_xmw: [u8; 32];
+var hd_xmh: [u8; 32];
+@span(sender, 20, env, BE_SIZE) fn hd_xm_rep(tx: u64, sender: u64, env: u64) -> u64 {
+    if xm_on == 0 || TxType(pool_o(tx)) != TxType.Tempo {
+        return 0;
+    }
+    let num = load64(env + BE_NUMBER);
+    na_span(bufaddr(hd_xmw), fld(pool_v(tx), 6));
+    if hd_is_max32(bufaddr(hd_xmw)) == 0 {
+        return 0;
+    }
+    if HD_FT == 1 && na_tempo(load64(env + BE_HARDFORK)) >= Fork.T1B && hd_ftk_hh(tx, sender, bufaddr(hd_xmh)) == 1 {
+        return xm_mark(bufaddr(hd_xmh), num);
+    }
+    return xm_gap(num);
+}
+
 fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     lg_reset();
     hd_fee_log = 0;
@@ -2665,6 +2687,7 @@ sealed IntrOk = hd_intr_ok;
         if nm != 0 {
             return hd_tx_drop(txj, hd_inv(17));
         }
+        xm_mark(hh, load64(env + BE_NUMBER));   // node/sel_seen.tl (off but in a validator's consensus process)
     } else {
         let ns = hd_xw(18);
         let kb = hd_xw(19);

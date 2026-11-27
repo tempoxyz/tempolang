@@ -5,7 +5,7 @@
 //
 //   C <chain id> <max fee> <gas> <now> <count> <first> <valid secs>
 //     <w1559> <wproto> <w2d> <wfresh> <wexp> <wfee> <token> <fee token>
-//     [<wkey> <wsponsor> [<wexpfee> [<valid after> <prio> <value>]]]
+//     [<wkey> <wsponsor> [<wexpfee> [<valid after> <prio> <value> [<wtwins>]]]]
 //   K <key, 64 hex> <address, 40 hex> <nonce> <n1> <n2> <n3> <n4> <fresh>
 //     [<access key, 64 hex> <its address, 40 hex> <access key state>]
 //   ... (one K line per sender)
@@ -45,6 +45,11 @@
 //     preset signs it (contrib/bench/txgen, nonce: expiring, fee_token:
 //     pathusd): key 2^256-1, a drawn 64-bit nonce, priority fee = max fee,
 //     valid_before now + <valid secs> (scripts/engine/decode_bench.sh)
+//   9 twins: a 0x76 expiring nonce (as 4) sponsored as 7, the sender's
+//     signature once, its fee payer signature by the next sender and, on
+//     a second line "X <sender> 10 ...", by the one after: one replay hash
+//     (keccak(the sender's signing payload || sender)), two transaction
+//     hashes, as a malleated copy has (tests/node/build_bench's seen run)
 // The optional <valid after> (0 none), <prio> (kind 8's priority fee + 1;
 // 0: the max fee) and <value> (each 0x76 call's value, default 0) shape
 // tests/node/adm_fast's mutations.
@@ -92,7 +97,7 @@ var ld_prio: u64;               // the priority fee (kind 8: max fee, else 0)
 var ld_va: u64;                 // 0x76 valid_after (C line, default 0)
 var ld_pset: u64;               // kind 8's priority fee + 1 (0: the max fee)
 var ld_value: u64;              // 0x76 calls' value (default 0)
-const LD_NKIND = 9;
+const LD_NKIND = 10;
 var ld_w: [u64; LD_NKIND];
 // The key authorization's expiry (2100-01-01), and the gas its transaction
 // gets on top of <gas> (tempo v1.18.3 asks about 1.53M of intrinsic gas
@@ -638,6 +643,55 @@ fn ld_sponsored(k: u64, pk: u64, to: u64, amount: u64) -> u64 {
     return ld_put_tx();
 }
 
+// Kind 9: sender k's expiring transfer sponsored by sender k + 1, then
+// (printed as kind 10) the same signed by sender k + 2 as fee payer.
+fn ld_twins(k: u64, to: u64, amount: u64) -> u64 {
+    let vb = ld_now + ld_vsecs;
+    ld_calldata(to, amount);
+    ep = 0;
+    e8(0x76);
+    let s = ebegin();
+    ld_fields(0, 1, 0, vb, 1);
+    e8(0x80);
+    e8(0x00);
+    e8(0xc0);
+    eend(s);
+    let par = ld_sign(k);
+    ld_copy(ld_usig, ld_sig, 64);
+    store8(ld_usig + 64, 27 + par);
+    let j = 1;
+    while j <= 2 fuel 2 {
+        let pk = (k + j) % ld_n;
+        if j == 2 {
+            put('X'); put(' '); put_num(k); put(' '); put_num(10); put(' ');
+        }
+        ep = 0;
+        e8(0x78);
+        let sp = ebegin();
+        ld_fields(0, 1, 0, vb, 1);
+        estr(ld_ftok, 20);
+        estr(ld_addr[k], 20);
+        e8(0xc0);
+        eend(sp);
+        keccak256(eb, ep, ld_hash);
+        let ppar = ld_signh(ld_key[pk]);
+        ep = 0;
+        e8(0x76);
+        let st = ebegin();
+        ld_fields(0, 1, 0, vb, 1);
+        estr(ld_ftok, 20);
+        let fp = ebegin();
+        eu64(ppar); eint32(ld_sig); eint32(ld_sig + 32);
+        eend(fp);
+        e8(0xc0);
+        estr(ld_usig, 65);
+        eend(st);
+        ld_put_tx();
+        j = j + 1;
+    }
+    return 0;
+}
+
 fn ld_parse() -> u64 {
     ld_pos = 0;
     ld_n = 0;
@@ -661,6 +715,7 @@ fn ld_parse() -> u64 {
             ld_va = ld_optnum();
             ld_pset = ld_optnum();
             ld_value = ld_optnum();
+            ld_w[9] = ld_optnum();
         } else if c == 'K' {
             if ld_n >= LD_MAXK {
                 ld_die(6);
@@ -803,6 +858,8 @@ fn main() -> u64 {
             ld_nonce[k] = ld_nonce[k] + 1;
         } else if kind == 6 {
             ld_keytx(k, to, amount);
+        } else if kind == 9 {
+            ld_twins(k, to, amount);
         } else {
             ld_sponsored(k, (k + 1 + (r >> 16) % (ld_n - 1)) % ld_n, to, amount);
         }

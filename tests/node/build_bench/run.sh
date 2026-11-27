@@ -41,6 +41,8 @@
 # stay linked until a selection passes them, and when pr_link_to walked
 # past them from the lane's end, each arrival met all of them (lwalk
 # ~360,000 for 1,800 transfers here; a third of an offline build of 80,000).
+# Seen: expiring transfers with replay-hash twins, finalization two blocks
+# behind, node/sel_seen.tl's marks off, on and its canary (below).
 # usage: tests/node/build_bench/run.sh <tlc>   (a stdin build0 like seed/tlc)
 # env: BUILD_BENCH_ONLY (run only the scenarios whose name contains it)
 set -eu
@@ -87,9 +89,9 @@ run() { # run <name> <env...>: the bench's output in $o
   if [ -n "$keep" ]; then
     d=$keep/$(printf '%02d' "$scenario")
     mkdir "$d"
-    printf '%s\n' "$@" "W=$W" RCW=1 CHECK=1 "SIGNERS=$S" > "$d/settings"
+    printf '%s\n' "W=$W" RCW=1 CHECK=1 "SIGNERS=$S" "$@" > "$d/settings"
   fi
-  if o=$(env "$@" W=$W RCW=1 CHECK=1 SIGNERS=$S sh scripts/node-build/bench.sh 2>&1); then rc=0; else rc=$?; fi
+  if o=$(env W=$W RCW=1 CHECK=1 SIGNERS=$S "$@" sh scripts/node-build/bench.sh 2>&1); then rc=0; else rc=$?; fi
   capture
   [ "$rc" = 0 ] || { echo "$o"; echo "build_bench: FAIL ($n: bench)"; exit 1; }
   echo "== $n"; echo "$o"
@@ -124,6 +126,38 @@ if [ $skip = 0 ]; then
   lw=$(echo "$o" | sed -n 's/^RESULT blocks=.* txs=\([0-9]*\) .* lwalk=\([0-9]*\) .*/\1 \2/p')
   if [ -n "$lw" ] && [ "${lw#* }" -le $((4 * ${lw% *})) ]; then echo "expiring lane walk: ok (txs lwalk: $lw)"
   else echo "expiring lane walk: FAIL (txs lwalk: ${lw:-none}, want lwalk <= 4 txs)"; fail=1; fi
+fi
+# Seen marks (node/sel_seen.tl, propose.tl pr_seen): expiring transfers and
+# twins (drivers/node_load.tl kind 9: a second transaction with the first's
+# replay hash and another hash, as a malleated copy, fed with the next
+# block's arrivals; 200 a block) built with finalization two blocks behind
+# (NB_FIN_LAG=2), so the builder meets its own included entries and the
+# twins while the blocks that marked them are not finalized, each entry
+# stamped with the finalized tip at its feed: with the marks off
+# (TL_SEL_SEEN=0), on (1) and the canary (2: answers without consulting
+# the marks). On must build off's chain (every block's bytes:
+# transactions, receipts and state roots, imported and checked) with off's
+# selections (nbs: taken, skipped as replayed or expired, struck, the
+# mempool's size), answer candidates without the read (xmf > 0) and read
+# for the ones a block above their stamp marked (xmr > 0); the canary must
+# differ from off. RCW=0: each selection recovers the senders it lacks, so
+# what a block takes does not hang on when a recovery worker got to its
+# arrivals (with one, off and off differ from block 2 on).
+for m in 0 1 2; do
+  run "seen $m" ACCOUNTS=600 PER=3 FEED=200 RCW=0 MIX="0 0 0 0 1" VALID=25 TWINS=1 NB_FIN_LAG=2 NB_SELLOG=1 TL_SEL_SEEN=$m
+  [ $skip = 0 ] || continue
+  want "seen $m check" '^RESULT check all_ok=1 blocks=[1-9]'
+  sed -n 's/^\(nbs .*\) rd=.*/\1/p' "$W/out" > "$W/seen$m.sel"
+  grep '^[BR] ' "$W/chain.raw" > "$W/seen$m.chain" || :
+  echo "$o" | grep '^RESULT blocks=' > "$W/seen$m.res" || :
+done
+if [ -s "$W/seen0.sel" ] && [ -s "$W/seen1.sel" ] && [ -s "$W/seen2.sel" ]; then
+  sf=$(sed -n 's/.* xmf=\([0-9]*\) xmr=\([0-9]*\) .*/\1 \2/p' "$W/seen1.res")
+  echo "seen: on/off $(wc -l < "$W/seen1.sel") selections, $(grep -c '^B ' "$W/seen1.chain") blocks; on's xmf xmr: ${sf:-none}"
+  if cmp -s "$W/seen0.sel" "$W/seen1.sel" && cmp -s "$W/seen0.chain" "$W/seen1.chain" && [ -n "$sf" ] && [ "${sf% *}" -gt 0 ] && [ "${sf#* }" -gt 0 ]; then echo "seen on = off: ok"
+  else echo "seen on = off: FAIL"; diff "$W/seen0.sel" "$W/seen1.sel" | head -5; fail=1; fi
+  if cmp -s "$W/seen0.sel" "$W/seen2.sel" && cmp -s "$W/seen0.chain" "$W/seen2.chain"; then echo "seen canary: FAIL (the canary built off's chain and selections)"; fail=1
+  else echo "seen canary: ok (caught: $(diff "$W/seen0.sel" "$W/seen2.sel" | grep -c '^>') selections differ)"; fi
 fi
 run "parent hash" $B BH=1 PIPE=1 NB_SEAL_LAG=20000
 want "parent hash builder" '^RESULT pipe=1 blocks=[0-9]* txs=1800 .* all_built=1 .* k_retry=[1-9][0-9]* k_bad=0 k_reorg=0 k_dead=0 .* skip=0 cut=0 left=0'

@@ -4796,7 +4796,7 @@ fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
     exec_par_full(0);
     px_hon = ho;
     if r == IF_OK {
-        imp_sb_rep = imp_sb_rep + 1;
+        imp_sb_rep = imp_sb_rep + 1; hd_xm_rep(t, imp_senders + k * 32, env);   // its expiring nonce's mark (node/sel_seen.tl)
         return IF_OK;
     }
     if r == IF_UNAVAILABLE {
@@ -5002,7 +5002,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         imp_px_tc = imp_px_tc + t2 - t1;
         t1 = t2;
         if r == IF_OK {
-            imp_px_rep = imp_px_rep + 1;
+            imp_px_rep = imp_px_rep + 1; hd_xm_rep(t, imp_senders + k * 32, env);   // its expiring nonce's mark (node/sel_seen.tl)
             if imp_px_on == 1 && load8(h + 54) == 1 {
                 imp_px_rb = imp_px_mem + load64(h + 8) + load64(h + 16);
                 if (load8(h + 55) & 2) != 0 {

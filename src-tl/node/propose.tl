@@ -1577,8 +1577,11 @@ fn pr_key_ok(s: u64) -> u64 {
 }
 
 // 1 when expiring entry s's replay hash is marked seen at the parent
-// (NonceManager expiring_nonce_seen[hash] after the block's timestamp).
+// (NonceManager expiring_nonce_seen[hash] after the block's timestamp);
+// 0 without the read when node/sel_seen.tl knows no block above the
+// committed head the mempool process checked it free on marked it.
 fn pr_seen(s: u64) -> u64 {
+    if xm_free(pr_xh + s * 32, mp_adm_blk[s]) == 1 { return 0; }
     hd_map(pr_k, pr_xh + s * 32, 32, HD_SEEN);
     if state_sload(hd_a_nonce, pr_k, pr_v) != IF_OK {
         return 0;
@@ -3654,7 +3657,7 @@ fn pr_fx_load(s: u64, parent: u64) -> u64 {
     if ovl_open(at) == IF_OK && state_begin_block(vt_num[s], 0) == IF_OK && ovl_load(h + PR_FX_HDR + PR_FX_RAW, load64(h + 24)) == IF_OK && ovl_seal(h + 136) == IF_OK { ok = 1; }
     vt_rewind();
     if ok == 0 { vt_n_spec_lost = vt_n_spec_lost + 1; return 0; }
-    vt_mark_ok(s);
+    vt_mark_ok(s); xm_gap(vt_num[s]);                     // its marks are the child's (node/sel_seen.tl)
     vt_code[s] = 0;
     vt_n_self = vt_n_self + 1;
     return 1;
