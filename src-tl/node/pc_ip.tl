@@ -30,17 +30,53 @@ var ip_tl: u64;      // the groups after "::", 8 bytes each
 var ip_nv: u64;      // ip_num: the value read
 var ip_gn: u64;      // ip_groups: groups read
 var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
-var ip_bad: u64;     // ip_utf8_seq: length of the maximal invalid prefix
 
 @total @once fn ip_init() -> u64 {
     if ip_inited == 1 {
         return 0;
     }
     ip_inited = 1;
-    ip_o = nd_alloc(32);
-    ip_seg = nd_alloc(64);
-    ip_tl = nd_alloc(64);
+    ip_ob();
+    ip_segb();
+    ip_tlb();
     return 0;
+}
+
+// ip_o, ip_seg and ip_tl, allocated on first use.
+@once @span(return, 32) fn ip_ob() -> u64 {
+    if ip_o != 0 {
+        return ip_o;
+    }
+    ip_o = nd_alloc(32);
+    if ip_o != 0 {
+        return ip_o;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(32);
+}
+
+@once @span(return, 64) fn ip_segb() -> u64 {
+    if ip_seg != 0 {
+        return ip_seg;
+    }
+    ip_seg = nd_alloc(64);
+    if ip_seg != 0 {
+        return ip_seg;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(64);
+}
+
+@once @span(return, 64) fn ip_tlb() -> u64 {
+    if ip_tl != 0 {
+        return ip_tl;
+    }
+    ip_tl = nd_alloc(64);
+    if ip_tl != 0 {
+        return ip_tl;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(64);
 }
 
 // char::to_digit(radix) of byte c, or IP_FAIL.
@@ -108,7 +144,7 @@ var ip_bad: u64;     // ip_utf8_seq: length of the maximal invalid prefix
 }
 
 // read_ipv4_addr at p[i..l] into dst[0..4]: the index past it, or IP_FAIL.
-fn ip_v4(p: u64, i: u64, l: u64, dst: u64) -> u64 {
+@total @span(p, l, dst, 4) @pre(l <= 16777216) fn ip_v4(p: u64, i: u64, l: u64, dst: u64) -> u64 {
     let g = 0;
     while g < 4 fuel 4 {
         if g > 0 {
@@ -121,7 +157,7 @@ fn ip_v4(p: u64, i: u64, l: u64, dst: u64) -> u64 {
         if i == IP_FAIL {
             return IP_FAIL;
         }
-        store8(dst + g, ip_nv);
+        store8(dst + g, ip_nv & 255);           // ip_num: at most 255
         g = g + 1;
     }
     return i;
@@ -130,8 +166,9 @@ fn ip_v4(p: u64, i: u64, l: u64, dst: u64) -> u64 {
 // read_ipv6_addr's read_groups at p[i..l] into the 8-byte groups at dst, at
 // most limit of them: the index past them, the count in ip_gn and whether
 // an IPv4 tail ended them in ip_g4.
-fn ip_groups(p: u64, i: u64, l: u64, dst: u64, limit: u64) -> u64 {
+@total @span(p, l, dst, 64) @pre(l <= 16777216 && limit <= 8) fn ip_groups(p: u64, i: u64, l: u64, dst: u64, limit: u64) -> u64 {
     ip_g4 = 0;
+    let t = ip_ob();
     let k = 0;
     while k < limit fuel 8 {
         if k + 1 < limit {
@@ -140,11 +177,11 @@ fn ip_groups(p: u64, i: u64, l: u64, dst: u64, limit: u64) -> u64 {
                 j = ip_char(p, j, l, 58);
             }
             if j != IP_FAIL {
-                j = ip_v4(p, j, l, ip_o + 16);
+                j = ip_v4(p, j, l, t + 16);
             }
             if j != IP_FAIL {
-                store64(dst + 8 * k, load8(ip_o + 16) * 256 + load8(ip_o + 17));
-                store64(dst + 8 * k + 8, load8(ip_o + 18) * 256 + load8(ip_o + 19));
+                store64(dst + 8 * k, load8(t + 16) * 256 + load8(t + 17));
+                store64(dst + 8 * k + 8, load8(t + 18) * 256 + load8(t + 19));
                 ip_gn = k + 2;
                 ip_g4 = 1;
                 return j;
@@ -170,13 +207,16 @@ fn ip_groups(p: u64, i: u64, l: u64, dst: u64, limit: u64) -> u64 {
 }
 
 // read_ipv6_addr at p[i..l] into ip_o[0..16]: the index past it, or IP_FAIL.
-fn ip_v6(p: u64, i: u64, l: u64) -> u64 {
+@total @span(p, l) @pre(l <= 16777216) fn ip_v6(p: u64, i: u64, l: u64) -> u64 {
+    let seg = ip_segb();
+    let tl = ip_tlb();
+    let ob = ip_ob();
     let k = 0;
     while k < 8 fuel 8 {
-        store64(ip_seg + 8 * k, 0);
+        store64(seg + 8 * k, 0);
         k = k + 1;
     }
-    i = ip_groups(p, i, l, ip_seg, 8);
+    i = ip_groups(p, i, l, seg, 8);
     let hs = ip_gn;
     if hs < 8 {
         if ip_g4 == 1 {
@@ -187,26 +227,29 @@ fn ip_v6(p: u64, i: u64, l: u64) -> u64 {
         if i == IP_FAIL {
             return IP_FAIL;
         }
-        i = ip_groups(p, i, l, ip_tl, 7 - hs);
+        i = ip_groups(p, i, l, tl, 7 - hs);
         let ts = ip_gn;
+        if ts > 7 - hs {
+            return IP_FAIL;                     // unreachable: ip_groups reads at most its limit
+        }
         k = 0;
         while k < ts fuel 8 {
-            store64(ip_seg + 8 * (8 - ts + k), load64(ip_tl + 8 * k));
+            store64(mem_sl(seg, 64, 8 * (8 - ts + k), 8), load64(tl + 8 * k));
             k = k + 1;
         }
     }
     k = 0;
     while k < 8 fuel 8 {
-        let s = load64(ip_seg + 8 * k);
-        store8(ip_o + 2 * k, s >> 8);
-        store8(ip_o + 2 * k + 1, s & 255);
+        let s = load64(seg + 8 * k);
+        store8(ob + 2 * k, (s >> 8) & 255);     // a group is at most 0xffff
+        store8(ob + 2 * k + 1, s & 255);
         k = k + 1;
     }
     return i;
 }
 
 // read_port at p[i..l] into ip_port: the index past it, or IP_FAIL.
-fn ip_port_at(p: u64, i: u64, l: u64) -> u64 {
+@total @span(p, l) @pre(l <= 16777216) fn ip_port_at(p: u64, i: u64, l: u64) -> u64 {
     i = ip_char(p, i, l, 58);
     if i == IP_FAIL {
         return IP_FAIL;
@@ -220,9 +263,9 @@ fn ip_port_at(p: u64, i: u64, l: u64) -> u64 {
 
 // SocketAddr::from_str(p[0..l]): 4 (V4: ip_o[0..4], ip_port), 6 (V6:
 // ip_o[0..16], ip_scope, ip_port) or 0 (AddrParseError).
-fn ip_sock(p: u64, l: u64) -> u64 {
+@total @span(p, l) @pre(l <= 16777216) fn ip_sock(p: u64, l: u64) -> u64 {
     ip_init();
-    let i = ip_v4(p, 0, l, ip_o);
+    let i = ip_v4(p, 0, l, ip_ob());
     if i != IP_FAIL {
         i = ip_port_at(p, i, l);
     }
@@ -419,49 +462,49 @@ fn ip_key_pre(dst: u64, kind: u64) -> u64 {
 
 // ---- UTF-8 ------------------------------------------------------------------
 
-// The length of the valid UTF-8 sequence at p[j] (j < l), or 0 when it is
-// invalid, with ip_bad the length of its maximal invalid prefix (Utf8Chunks:
-// the lead byte and the continuation bytes accepted before the failure).
-@span(p, l) @pre(j < l) fn ip_utf8_seq(p: u64, j: u64, l: u64) -> u64 {
-    let r = pa_utf8_step(p, j, l);
-    if (r >> 63) != 0 {
-        ip_bad = (r & ((1 << 63) - 1)) - j;
-        return 0;
-    }
-    // Success deliberately leaves ip_bad unchanged.
-    return r - j;
-}
-
 // str::from_utf8(p[0..l]).is_ok()
-fn ip_utf8(p: u64, l: u64) -> u64 {
+@total @span(p, l) @pre(l <= 16777216) fn ip_utf8(p: u64, l: u64) -> u64 {
     let j = 0;
-    while j < l fuel 16777216 {
-        let s = ip_utf8_seq(p, j, l);
-        if s == 0 {
+    let k = 0;                                  // steps: each reads a byte at least, so k <= j
+    while j < l && k < l fuel 16777216 {
+        let r = pa_utf8_step(p, j, l);
+        if (r >> 63) != 0 {
             return 0;
         }
-        j = j + s;
+        j = r;
+        k = k + 1;
+    }
+    if j < l {
+        return 0;                               // unreachable (k <= j)
     }
     return 1;
 }
 
-// String::from_utf8_lossy(p[0..l]) into dst (room for 3 l bytes): the length.
-fn ip_lossy(p: u64, l: u64, dst: u64) -> u64 {
+// String::from_utf8_lossy(p[0..l]) into dst (cap bytes, at least 3 l): the
+// length.
+@total @span(p, l, dst, cap) @pre(l <= 16777216) fn ip_lossy(p: u64, l: u64, dst: u64, cap: u64) -> u64 {
     let j = 0;
     let n = 0;
-    while j < l fuel 16777216 {
-        let s = ip_utf8_seq(p, j, l);
-        if s == 0 {
-            store8(dst + n, 0xef);
-            store8(dst + n + 1, 0xbf);
-            store8(dst + n + 2, 0xbd);
-            n = n + 3;
-            j = j + ip_bad;
-        } else {
-            hd_copy(dst + n, p + j, s);
-            n = n + s;
-            j = j + s;
+    let k = 0;                                  // steps: each takes a byte at least, so k <= j
+    while j < l && k < l fuel 16777216 {
+        let r = pa_utf8_step(p, j, l);
+        let e = r & ((1 << 63) - 1);
+        if e > l || e <= j {
+            return n;                           // unreachable: a step reads bytes j .. e - 1 of l
         }
+        if (r >> 63) != 0 {
+            let q = mem_sl(dst, cap, n, 3);
+            store8(q, 0xef);
+            store8(q + 1, 0xbf);
+            store8(q + 2, 0xbd);
+            n = wadd(n, 3);
+        } else {
+            let s = e - j;
+            hd_copy(mem_sl(dst, cap, n, s), mem_sl(p, l, j, s), s);
+            n = wadd(n, s);
+        }
+        j = e;
+        k = k + 1;
     }
     return n;
 }

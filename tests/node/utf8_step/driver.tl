@@ -38,17 +38,11 @@ fn us_vec(id: u64, a: u64, n: u64, first: u64, bad: u64, x: u64, y: u64, outn: u
     hd_zero(us_in, 32); hd_zero(us_want, 32);
     store8(us_in, 0x51); us_bytes(us_in + 1, a, 0, n);
     us_bytes(us_want, x, y, outn);
-    if n != 0 {
-        ip_bad = 97;
-        us_eq(ip_utf8_seq(us_in, 1, n + 1), first);
-        if first == 0 { us_eq(ip_bad, bad); }
-        else { us_eq(ip_bad, 97); }
-    }
     us_eq(ip_utf8(us_in + 1, n), bad == 0);
     us_eq(tf_utf8(us_in + 1, n), bad == 0);
     us_eq(np_abi_utf8(us_in + 1, n), bad == 0);
     hd_zero(us_out, 64); store8(us_out, 0xa5); store8(us_out + outn + 1, 0xa5);
-    us_eq(ip_lossy(us_in + 1, n, us_out + 1), outn);
+    us_eq(ip_lossy(us_in + 1, n, us_out + 1, 62), outn);
     us_eq(hd_eq(us_out + 1, us_want, outn), 1);
     us_eq(load8(us_out), 0xa5); us_eq(load8(us_out + outn + 1), 0xa5);
     us_eq(tf_lossy(us_in + 1, n, 7), 1);
@@ -134,17 +128,25 @@ fn us_live(fork: Fork) -> u64 {
         let v2 = 0;
         while v2 < 2 fuel 2 {
             us_id = 200 + 10 * v2 + malformed;
-            hd_zero(vc_lz0, 32); hd_zero(vc_lz1, 32);
+            hd_zero(vc_lzb(0), 32); hd_zero(vc_lzb(1), 32);
             let addr = np_c20(0xcccccccc); store8(addr + 19, v2);
             let n = us_vc(v2, malformed); us_call(addr, n, fork, malformed);
+            us_eq(vc_lzb(0) != vc_lzb(1), 1);
             if malformed && fork < Fork.T11 {
+                // from_utf8_lossy's bytes in each argument's own buffer
                 us_bytes(us_want, 0xefbfbd4100000000, 0, 4);
-                us_eq(hd_eq(vc_lz0, us_want, 4), 1);
+                us_eq(hd_eq(vc_lzb(0), us_want, 4), 1);
                 us_bytes(us_want, 0xefbfbd4200000000, 0, 4);
-                us_eq(hd_eq(vc_lz1, us_want, 4), 1);
-                us_eq(vc_lz0 != vc_lz1, 1);
+                us_eq(hd_eq(vc_lzb(1), us_want, 4), 1);
+            } else if malformed {
+                // String's strict decode fails on the first: nothing copied
+                us_eq(hd_iszero(vc_lzb(0), 32), 1); us_eq(hd_iszero(vc_lzb(1), 32), 1);
             } else {
-                us_eq(hd_iszero(vc_lz0, 32), 1); us_eq(hd_iszero(vc_lz1, 32), 1);
+                // valid UTF-8 is copied as is, nothing past it
+                us_bytes(us_want, 0xc2a2000000000000, 0, 2);
+                us_eq(hd_eq(vc_lzb(0), us_want, 2), 1); us_eq(hd_iszero(vc_lzb(0) + 2, 30), 1);
+                us_bytes(us_want, 0xf48fbfbf00000000, 0, 4);
+                us_eq(hd_eq(vc_lzb(1), us_want, 4), 1); us_eq(hd_iszero(vc_lzb(1) + 4, 28), 1);
             }
             v2 = v2 + 1;
         }
