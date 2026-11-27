@@ -391,6 +391,10 @@ on CPUS=0-7, N=2 alternating:
   p99 holds (551 ms against Rust's 1,150 ms).
 - No pipeline died: all four bench pipelines ran to the end in every run.
 
+- Rust at 75 GiB on a separate box of this model (performance governor,
+  N=3): 23,566 cold / 23,517 warm tx/s, so disk3 M2a is 0.78x Rust there
+  (75 GiB section below).
+
 ### NVMe 4 KiB random reads on the bench box (2026-11-26)
 
 fio 3.36 on `pyramid-prd-rrl-c689`'s data disk (Samsung PM9A3 MZQL23T8HCLS,
@@ -549,6 +553,17 @@ block p50/p99 cold 300 / 882 ms; device read per tx 55 / 54 B; import 636 s;
 datadir 48.3 GB. The load cgroup's peak reached MEM_CAP (25.8 GB, page
 cache included) in all three runs, without an OOM kill. From 10 to 75 GiB it
 loses 6% cold (19,597 to 18,363), against 20% at M1b.
+
+**Rust tempo 1.19.0 at 75 GiB beside M2a (2026-11-27)**, `pyramid-prd-r75-620e`
+(EPYC 9254, direct NVMe, performance governor; clock gate one core 4,149
+MHz, cores 0-7 4,068 MHz; sha3 micro 1.761M / 1.747M Python hashes/s at
+start / end), same caps, N=3 (all three loads ran): cold **23,566
+[23,520-23,883]**, warm **23,517 [23,445-23,552]** tx/s; block p50/p99 cold
+289 / 475 ms; device read per tx 439 / 236 B; node CPU 1,395 s; load cgroup
+peak 19.5 GB; import 5,174 s; datadir 197.3 GB; startup 0.27 s. **disk3 M2a
+is 0.78x Rust cold and 0.79x warm at 75 GiB** (18,363 / 18,642), against
+0.82x cold at 10 GiB: Rust loses 2% from 10 to 75 GiB (24,030 to 23,566),
+disk3 6%. disk3 imports 8.1x faster (636 s) into a quarter of the datadir.
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
