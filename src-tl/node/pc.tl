@@ -78,6 +78,7 @@ var np_ncalls: u64;
 var np_a_403: u64;        // 20-byte constants
 var np_a_kc: u64;        // bufaddr(np_akc): checked code names np_akc itself
 var np_akc: [u8; 32];     // AccountKeychain 0xaaaaaaaa.. (20 bytes, 12 zero)
+var np_agd: [u8; 32];     // ReceivePolicyGuard 0xb10c.. (np_a_guard = np_agd_at())
 var np_a_zv: u64;
 var np_a_guard: u64;
 var np_a_fdc0: u64;
@@ -118,7 +119,8 @@ var np_v: u64;            // 32-byte value scratch
     hd_copy(bufaddr(np_akc), np_c20(0xaaaaaaaa), 32);
     np_a_kc = np_akc_at();
     np_a_zv = np_c20(0x5a560000);
-    np_a_guard = np_c20(0xb10c0000);
+    hd_copy(bufaddr(np_agd), np_c20(0xb10c0000), 32);
+    np_a_guard = np_agd_at();
     np_a_fdc0 = np_c20(0xfdc00000);
     np_a_cred = np_c20(0x10600000);
     np_a_cc = np_c20(0xc077e000);
@@ -158,6 +160,11 @@ var np_v: u64;            // 32-byte value scratch
 // (tl0c/region.tl) the generated module's checked account accessor returns.
 @total @span(return, 32) fn np_akc_at() -> u64 {
     return bufaddr(np_akc);
+}
+
+// bufaddr(np_agd), the guard's address np_a_guard, for checked code.
+@total @span(return, 32) fn np_agd_at() -> u64 {
+    return bufaddr(np_agd);
 }
 
 // 20-byte address whose first 4 bytes are hi32, the rest zero (32 allocated).
