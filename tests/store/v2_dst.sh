@@ -39,9 +39,10 @@
 # forked merger's path to the node), H leaves storage roots unknown; each
 # also runs merging every block and every 32. Canaries 41 (the import
 # skipped), 42 (a sixth of the given roots wrong: the merge or recovery
-# must catch them, the driver's own root check off) and 43 (a given
-# finalization keeps a wiped owner's trie) and 44 (a quarter of the storage
-# roots passed wrong) run in mode G.
+# must catch them, the driver's own root check off), 44 (a quarter of the
+# storage roots passed wrong) and 45 (the merges make and deepen no trie:
+# after every finalization each live trie must be at its count's depth)
+# run in mode G.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -170,7 +171,9 @@ while [ $o -le 64 ]; do
     o=$((o + 1))
 done
 echo "v2_dst every-op runs=$swept"
-for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 43 44; do
+# 45: given-roots merges make and deepen no trie (simdisk: in-line merges;
+# 46 and 47, the adoption's loads, run in tests/store/v2_kill.sh)
+for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 44 45; do
     m=c
     [ $c -gt 10 ] && m=C
     [ $c -gt 16 ] && m=U

@@ -3041,6 +3041,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/uring_test.tl` | `ut_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/store/drivers/uring_test.tl` | `ut_path_arg` | argv(i) into its own 4096-byte ut_path, at most 4095 bytes, then a NUL |
 | `src-tl/store/drivers/uring_test.tl` | `ut_argv` | argv(i) into its own 40-byte ut_arg, at most 32 bytes |
+| `src-tl/store/drivers/v2_given_bench.tl` | `gb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte gb_arg; its length |
+| `src-tl/store/drivers/v2_given_bench.tl` | `gb_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte gb_ts; nanoseconds |
+| `src-tl/store/drivers/v2_given_bench.tl` | `gb_sim` | simdisk.tl's sd_init (@legacy): maps the n-byte simulated device, seed 1 |
 | `src-tl/store/drivers/v2_root_bench.tl` | `vb_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; microseconds |
 | `src-tl/store/drivers/v2_root_bench.tl` | `vb_argv` | the argv intrinsic: at most cap <= 4000 bytes of argument i into the 4096-byte vb_arg; its length |
 | `src-tl/store/drivers/v2g_dst.tl` | `g_argv` | argv(i) into its own 4096-byte g_path, at most 4000 bytes |

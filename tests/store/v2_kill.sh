@@ -36,8 +36,11 @@
 #     and no v2 root (store/v2_wal.tl v2_finalize_given); each forked merge
 #     roots its layers over the pages, must reach the given root, exports
 #     its summary changes and the node imports them at the adoption
-#     (store/v2_merge.tl v2g_adopt). Canaries 41 (the adoption skips the
-#     import) and 43 (a wiped owner's trie kept) must fail.
+#     (store/v2_merge.tl v2g_adopt), and loads every trie the merge made or
+#     deepened from the new superblock's TT pages. Canaries 41 (the
+#     adoption skips the import), 45 (no merge makes or deepens a trie), 46
+#     (the adoption loads none) and 47 (it keeps the node's trie of an owner
+#     the merge made again at the same depth) must fail.
 # Usage: sh tests/store/v2_kill.sh [KILLS] [BLOCKS] [SEED] [SEEDS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -157,8 +160,11 @@ for c in 15 16 23 30; do
     done
     if [ $caught = 0 ]; then echo "v2_kill canary $c NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary $c caught (seed $caught)"; fi
 done
-# given roots on a file: forked merges export, adoptions import
+# given roots on a file: forked merges export, adoptions import, and load
+# from the new superblock's TT pages every trie the merge made or deepened
+# (their count must not be 0 over the runs)
 gr=0
+gl=0
 s=1
 while [ $s -le $SEEDS ]; do
     for m in G H; do
@@ -167,6 +173,7 @@ while [ $s -le $SEEDS ]; do
             out=$("$T/v2k" $m $s 150 $b $((s % 2)) 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
             last=$(echo "$out" | tail -n 1)
             gr=$((gr + 1))
+            gl=$((gl + $(echo "$out" | grep '^v2_dst given' | sed -n 's/.* loads=\([0-9]*\).*/\1/p' | tail -n 1)))
             case "$last" in
                 *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL $m seed $s bucket $b rc=$rc: $last"; fail=1; } ;;
                 *) echo "v2_kill FAIL $m seed $s bucket $b rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
@@ -175,8 +182,13 @@ while [ $s -le $SEEDS ]; do
     done
     s=$((s + 1))
 done
-echo "v2_kill file given-root runs=$gr $(echo "$out" | grep '^v2_dst given' | cut -d' ' -f3-)"
-for c in 41 43; do
+echo "v2_kill file given-root runs=$gr tries loaded at adoptions=$gl $(echo "$out" | grep '^v2_dst given' | cut -d' ' -f3-)"
+[ "$gl" -gt 0 ] || { echo "v2_kill FAIL: no adoption loaded a trie the merge made"; fail=1; }
+# 45 no trie made or deepened by a merge, 46 none loaded at the adoption,
+# 47 a trie made again at its depth kept with its stale summaries (43, a
+# wiped owner's trie kept, is retired: a given-roots merge's own
+# v2_commit_tries drops wiped owners' tries as every finalization does)
+for c in 41 45 46 47; do
     s=1; caught=0
     while [ $s -le 12 ] && [ $caught = 0 ]; do
         rm -f "$T/f.v2" "$T/f.v2.wal"

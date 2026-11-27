@@ -565,7 +565,11 @@ var v2g_on: u64;                  // 1: this process finalized with a given root
 var v2g_jx: u64;                  // v2g_on at the newest merge's fork: its child exports, its adoption imports
 var v2g_xb: u64;                  // 0, or the merger's export (shared, mapped before the first fork)
 var v2g_xk: u64;                  // 1 (tests): an in-line merge exports, undoes and imports its changes
-var v2g_canary: u64;              // tests: 1 the adoption (or the in-line import) skips the summaries, 3 a wiped owner's trie kept
+var v2g_canary: u64;              // tests: 1 the adoption (or the in-line import) skips the summaries, 3 a wiped owner's trie kept, 5 the merge makes and deepens no trie, 6 the adoption loads no trie the merge made, 7 the adoption keeps a trie the merge made again at its depth
+var v2g_mk: u64;                  // 1 while a given-roots merge writes: its commit makes and deepens tries (v2_commit_tries)
+var v2g_loads: u64;               // tries an adoption loaded from the new superblock's TT pages
+var v2g_newo: [u64; 4096];        // the meta stream offsets of the superblock's tries this process lacks (v2m_parse)
+@range(4096) var v2g_nnew: u64;
 var v2g_s: [u8; 80];              // a summary being imported
 // counters
 var v2g_fins: u64;
@@ -1010,6 +1014,9 @@ fn v2_given_settle() -> u64 {
 // 7 skipped, 8 kept with a given root, 9 keeps refused (a storage root
 // unknown), 10 storage roots kept for slots that change nothing.
 @total fn v2g_stat(i: u64) -> u64 {
+    if i == 11 {
+        return v2g_loads;
+    }
     if i == 8 {
         return v2g_keeps;
     }

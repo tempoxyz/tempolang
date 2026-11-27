@@ -98,7 +98,13 @@
 //     41 the import skipped, 42 a sixth of the given roots wrong (the
 //     driver's own root check off: the merge or recovery must catch them),
 //     43 a wiped owner's trie kept, 44 a quarter of the storage roots
-//     passed wrong (the layers' account reads must catch them).
+//     passed wrong (the layers' account reads must catch them), 45 the
+//     merges make and deepen no trie, 46 the adoption loads none (both:
+//     after every finalization every live trie is at the depth its count
+//     wants and the account trie split once it outgrows 2 buckets: 91),
+//     47 the adoption keeps the node's trie of an owner the merge wiped and
+//     made again at the same depth (its stale summaries: the next merge's
+//     root differs, exit 116).
 // The last line: "v2_dst mode=M seed= blocks= roots= reads= crashes=
 // detected= fail=", exit status 0 when fail=0.
 
@@ -905,7 +911,12 @@ fn vd_close() -> u64 {
 
 fn vd_commit(b: u64) -> u64 {
     if vd_wal == 1 && vd_given != 0 {
-        return vd_commit_given(b);
+        let rc = vd_commit_given(b);
+        // the tries a merge made or deepened reached this process (in-line,
+        // or at a forked merge's adoption): none stays whole or shallow
+        // while its owner grows (canaries 45, 46)
+        vd_ok(v2g_depth_ok() == 1, 91);
+        return rc;
     }
     if vd_wal == 1 {
         return v2_finalize(b);
@@ -1247,21 +1258,25 @@ fn vd_mword(k: u64) -> u64 {
     return 0;
 }
 
-var vd_gwords: [u8; 128] = "v2_dst given fins=| srgiven=| srunknown=| drops=| exports=| imports=| sums=| skipped=|";
+var vd_gwords: [u8; 136] = "v2_dst given fins=| srgiven=| srunknown=| drops=| exports=| imports=| sums=| skipped=| loads=|";
 
 // Modes G, H, I: store/v2_wal.tl's v2g_stat counters.
 fn vd_gstats() -> u64 {
     let i = 0;
     let w = 0;
-    while i < 8 fuel 8 {
+    while i < 9 fuel 9 {
         let it = 0;
-        while it < 128 && vd_gwords[w] != '|' fuel 128 {
+        while it < 136 && w < 136 && vd_gwords[w] != '|' fuel 136 {
             put(vd_gwords[w]);
             w = w + 1;
             it = it + 1;
         }
         w = w + 1;
-        put_num(v2g_stat(i));
+        let si = i;
+        if i == 8 {
+            si = 11;
+        }
+        put_num(v2g_stat(si));
         i = i + 1;
     }
     put(10);
@@ -1700,7 +1715,13 @@ fn main() -> u64 {
     } else if can == 42 {
         vd_gwrong = 1;           // a sixth of the given roots wrong: the merge or recovery must catch them
     } else if can == 43 {
-        v2g_canary = 3;          // store/v2_wal.tl: a given finalization keeps a wiped owner's trie
+        v2g_canary = 3;          // store/v2_wal.tl: a given finalization keeps a wiped owner's trie (retired: the merge's v2_commit_tries drops it)
+    } else if can == 45 {
+        v2g_canary = 5;          // store/v2_merge.tl: a given-roots merge makes and deepens no trie
+    } else if can == 46 {
+        v2g_canary = 6;          // store/v2_merge.tl: the adoption loads no trie the merge made (file runs)
+    } else if can == 47 {
+        v2g_canary = 7;          // store/v2_merge.tl: the adoption keeps a trie the merge made again at its depth (file runs)
     } else if can == 44 {
         vd_gsrbad = 1;           // a quarter of the storage roots passed wrong: the layer's account reads must catch them
     } else if can == 40 {

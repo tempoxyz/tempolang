@@ -115,7 +115,7 @@ fn v2m_cancel(p: Planned) -> u64 {
 // The batch as pages, TT pages, index chunks and the meta chain (not yet
 // durable).
 fn v2m_write(p: Planned) -> Written {
-    let rc = v2_commit_data(0);
+    let rc = v2_commit_data(v2g_mk);
     if rc != 0 {
         v2m_rc = rc;
         return 0;
@@ -840,8 +840,10 @@ fn v2m_parse() -> u64 {
         x = x + 1;
     }
     let own = bufaddr(v2m_own);
+    v2g_nnew = 0;
     let t = 0;
     while t < ntr && t < V2_TCAP fuel V2_TCAP {
+        let off0 = v2_mrp;
         v2_mr32(own);
         let d = v2_mr8();
         let kind = v2_mr8();
@@ -861,8 +863,22 @@ fn v2m_parse() -> u64 {
                 tp = V2_NONE;
             }
         }
+        if tp != V2_NONE && kind == 0 && v2g_jx == 1 && v2g_mk_has(own) == 1 {
+            // made again by the merge: its summaries are not the node's
+            tp = V2_NONE;
+        }
         if tp != V2_NONE && tp < V2_TCAP {
             store8(v2m_tm + tp, 1);
+        }
+        if tp == V2_NONE && v2g_jx == 1 && d >= 1 {
+            // a trie the merge made or deepened (given roots): loaded at
+            // the adoption from these TT pages (v2g_load_new)
+            let nn = v2g_nnew;
+            if nn >= 4096 {
+                return 2;
+            }
+            v2g_newo[nn] = off0;
+            v2g_nnew = nn + 1;
         }
         let j = 0;
         while j < ttn && j < V2_TTCAP fuel V2_TTCAP {
@@ -1033,6 +1049,60 @@ fn v2m_adopt() -> u64 {
 
 // The summaries the merge's root changed into the export: its bytes, or 0
 // when it does not fit.
+// The tries the merge made or made again (v2_commit_tries: new records at
+// or past the count before its commit), in the export's last V2G_MKB
+// bytes: a count, then each owner (32 bytes); the account trie, deepened in
+// place, shows by its depth. The adoption loads each from its TT pages even
+// where the node holds a trie of that owner at that depth (an owner wiped
+// and grown again in one merge).
+const V2G_MKB = 4194304;
+const V2G_MKCAP = 131071;         // (V2G_MKB - 32) / 32
+
+@total fn v2g_mk_off() -> u64 {
+    return V2G_XB - V2G_MKB;
+}
+
+// After the child's commit: the storage tries made at index nt0 or past.
+// 0, or 18 when they do not fit.
+fn v2g_mk_export(nt0: u64) -> u64 {
+    if v2g_xb == 0 {
+        return 0;
+    }
+    let base = v2g_mk_off();
+    let n = 0;
+    let t = nt0;
+    while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
+        let r = v2_trp(t);
+        if pf_r64(r, V2_TRE, 80) == 1 && pf_r64(r, V2_TRE, 40) == 0 {
+            if n >= V2G_MKCAP {
+                return 18;
+            }
+            rlp_copy_from(v2g_xb, V2G_XB, base + 32 + 32 * n, r, V2_TRE, 0, 32);
+            n = n + 1;
+        }
+        t = t + 1;
+    }
+    pf_w64(v2g_xb, V2G_XB, base, n);
+    return 0;
+}
+
+// Owner (32 bytes) in the export's made list (a forked merge's).
+@span(own, 32) fn v2g_mk_has(own: u64) -> u64 {
+    if v2g_xb == 0 || v2g_canary == 7 {
+        return 0;
+    }
+    let base = v2g_mk_off();
+    let n = pf_r64(v2g_xb, V2G_XB, base);
+    let i = 0;
+    while i < n && i < V2G_MKCAP fuel 131071 {
+        if v2_eq32(mpt_sl(v2g_xb, V2G_XB, base + 32 + 32 * i, 32), own) == 1 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn v2g_export() -> u64 {
     if v2g_xb == 0 {
         return 0;
@@ -1044,7 +1114,7 @@ fn v2g_export() -> u64 {
         let u = v2_up(j);
         let t = pf_r64(u, V2_UE, 0);
         let s = v2_sp(t, pf_r64(u, V2_UE, 8), pf_r64(u, V2_UE, 16));
-        if o > V2G_XB - V2K_SE - V2_VE {
+        if o > V2G_XB - V2G_MKB - V2K_SE - V2_VE {
             return 0;
         }
         let w = mpt_sl(v2g_xb, V2G_XB, o, V2K_SE);
@@ -1173,12 +1243,25 @@ fn v2m_merge_g(child: u64) -> u64 {
             }
         }
     }
+    // the commit makes and deepens tries from this root's counts, as each
+    // finalization did before given roots (the node then loads them at the
+    // adoption: v2g_load_new), so no trie stays whole or shallow while it
+    // grows and the merge's own root stays as cheap as the tries allow
+    if v2g_canary != 5 {
+        v2g_mk = 1;
+    }
+    let nt0 = v2_ntr;
+    if v2g_xb != 0 {
+        pf_w64(v2g_xb, V2G_XB, v2g_mk_off(), 0);
+    }
     let w = v2m_write(p);
+    v2g_mk = 0;
     if w == 0 {
         v2_abort();
         v2l_off = 0;
         return v2m_rc;
     }
+
     let s = v2m_sync(w);
     if s == 0 {
         return 2;
@@ -1187,7 +1270,13 @@ fn v2m_merge_g(child: u64) -> u64 {
     if f == 0 {
         return 2;
     }
-    return v2m_done(f);
+    let rc = v2m_done(f);
+    if rc == 0 && child == 1 && v2g_mk_export(nt0) != 0 {
+        // the adoption could not tell the tries made: the child fails, so
+        // the node halts and its reopen loads the superblock whole
+        return 18;
+    }
+    return rc;
 }
 
 // After v2m_adopt, for a job forked with given finalizations: its export
@@ -1221,7 +1310,154 @@ fn v2g_adopt() -> u64 {
         }
         t = t + 1;
     }
+    let rc2 = 0;
+    if v2g_canary != 6 {
+        rc2 = v2g_load_new();
+    }
+    // every TT page those drops (and the account trie's reset) let go was
+    // the old superblock's, which the child already retired: none is freed
+    // again
+    v2_npf = 0;
+    if rc2 != 0 {
+        v2_corrupt(2);
+        return 4;
+    }
     return 0;
+}
+
+// The tries the adopted superblock names that this process lacks or holds
+// at another depth (the merge made or deepened them: v2m_merge_g), each
+// made here at the superblock's depth over its TT pages, as an open loads
+// them (v2_load_pages): the buckets from the pages, the levels above
+// recomputed. The account trie (kind 1) is reset in place. 0, or 2.
+fn v2g_load_new() -> u64 {
+    let own = bufaddr(v2m_own);
+    let q = 0;
+    while q < v2g_nnew && q < 4096 fuel 4096 {
+        v2_mrp = v2g_newo[q];
+        v2_mr32(own);
+        let d = v2_mr8();
+        let kind = v2_mr8();
+        let ttn = v2_mr8();
+        if d < 1 || d > V2_DMAX || kind > 1 || ttn != (v2_p16(d) + V2_TPP - 1) / V2_TPP {
+            return 2;
+        }
+        let t = 0;
+        if kind == 1 {
+            if v2g_acct_reset(d) != 0 {
+                return 2;
+            }
+        } else {
+            let old = v2_trie_find(own);
+            if old != V2_NONE {
+                v2_trie_drop(old);
+            }
+            t = v2_trie_new(own, 0, d);
+        }
+        let j = 0;
+        while j < ttn && j < V2_TTCAP fuel V2_TTCAP {
+            let w2 = v2_mr8();
+            let e = v2_ttp(t, j);
+            pf_w32(e, 16, 0, w2 & 0xFFFFFFFF);
+            pf_w32(e, 16, 4, w2 >> 32);
+            pf_w64(e, 16, 8, 0);
+            j = j + 1;
+        }
+        if v2g_tt_load(t) != 0 {
+            return 2;
+        }
+        v2g_loads = wadd(v2g_loads, 1);
+        q = q + 1;
+    }
+    v2g_nnew = 0;
+    return 0;
+}
+
+// Trie t's buckets read from its TT pages and its upper levels rebuilt
+// over the pages alone (v2_load_pages for one trie). 0, or 2.
+fn v2g_tt_load(t: u64) -> u64 {
+    let r = v2_trp(t);
+    let d2 = v2_tr_d(r);
+    let ttn = pf_r64(r, V2_TRE, 64);
+    let nb = v2_p16(d2);
+    let j = 0;
+    while j < ttn && j < V2_TTCAP fuel V2_TTCAP {
+        let e = v2_ttp(t, j);
+        let pg2 = v2_pgb(4);
+        if v2_pget(pf_r32(e, 16, 0), pf_r32(e, 16, 4), PF_TT, pg2) == 0 {
+            return 2;
+        }
+        let i = 0;
+        let b0 = j * V2_TPP;
+        while i < V2_TPP && b0 + i < nb fuel V2_TPP {
+            if v2_tt_dec(t, d2, b0 + i, mpt_sl(pg2, 4096, PF_HDR + i * V2_TE, V2_TE)) != 0 {
+                return 2;
+            }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    // the levels above are the superblock's: a bucket whose summary needs
+    // its leaves (v2_lazy) reads the pages alone, not the delta layers of
+    // the blocks after it
+    let off = v2l_off;
+    v2l_off = 1;
+    v2_fix_up(t);
+    v2l_off = off;
+    return v2_bad;
+}
+
+// The account trie's record (t = 0) made again at depth d over fresh
+// summaries, its old TT pages not freed (the child that deepened it retired
+// them): v2_acct_trie_rebuild's record without its fill. 0, or 2.
+fn v2g_acct_reset(d: u64) -> u64 {
+    let r = v2_trp(0);
+    let ents = v2_lbase(d + 1);
+    let ttn2 = (v2_p16(d) + V2_TPP - 1) / V2_TPP;
+    let bytes = ents * V2_SE;
+    if v2_lvhw > V2_LVB || bytes > V2_LVB - v2_lvhw || v2_tthw > V2_TTCAP || ttn2 > V2_TTCAP - v2_tthw {
+        return 2;
+    }
+    if v2_lv == 0 {
+        exit(V2_HALT);
+    }
+    pf_w64(r, V2_TRE, 32, d);
+    pf_w64(r, V2_TRE, 48, v2_lvhw);
+    pf_w64(r, V2_TRE, 56, ents);
+    pf_w64(r, V2_TRE, 64, ttn2);
+    pf_w64(r, V2_TRE, 72, v2_tthw);
+    pf_zero(mpt_sl(v2_lv, V2_LVB, v2_lvhw, bytes), bytes);
+    let nh = v2_lvhw + bytes;
+    let nt = v2_tthw + ttn2;
+    if nh > V2_LVB || nt > V2_TTCAP {
+        return 2;
+    }
+    v2_lvhw = nh;
+    v2_tthw = nt;
+    return 0;
+}
+
+// Tests: every live trie no deeper-bound than a merge leaves it: its level-0
+// count at most 4 v2_bk() per bucket (or V2_DMAX), and the account trie
+// split once it holds more than 2 v2_bk() accounts. 1 when it holds.
+fn v2g_depth_ok() -> u64 {
+    let t = 0;
+    while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
+        let r = v2_trp(t);
+        let d = v2_tr_d(r);
+        if pf_r64(r, V2_TRE, 80) == 1 && d >= 1 && d < V2_DMAX {
+            let cnt = v2_s_cnt(v2_sp(t, 0, 0));
+            if cnt / v2_p16(d) > 4 * v2_bk() {
+                return 0;
+            }
+        }
+        t = t + 1;
+    }
+    let d0 = v2_tr_d(v2_trp(0));
+    if d0 == 0 && v2_acct_n > 2 * v2_bk() {
+        return 0;
+    }
+    return 1;
 }
 
 
