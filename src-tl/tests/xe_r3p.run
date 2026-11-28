@@ -1,0 +1,14 @@
+# r3's provider over the in-memory store (src-tl/xe/xe_r3p_mem.tl) against
+# store/state.tl's own roots and a model rooted from scratch
+# (src-tl/tests/xe_r3p.tl): mode seed R blocks ops canary flush; R 0 is
+# the inline engine.
+0 1 0 40 300 0 0
+0 2 1 40 300 0 3
+0 3 4 40 300 0 0
+0 4 8 40 300 0 6
+0 5 4 12 3000 0 0
+0 6 2 40 300 0 9
+# canaries: a NODE answer's reference off by a bit; a branch whose encoding
+# is inline answered as NODE (seed 4 reveals such branches)
+!1 0 1 4 20 60 1 0
+!1 0 4 4 20 60 2 0
