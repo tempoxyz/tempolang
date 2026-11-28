@@ -5077,8 +5077,7 @@ fn imp_px_commit_rec(h: u64, mb: u64, env: u64, fore: u64) -> u64 {
             break;
         }
         if imp_px_on == 2 && imp_pa_wait == 0 {
-            // the record is not in: run it here (recovering the sender too
-            // when no worker has yet), never waiting for a worker
+            // the record is not in: run it here (recovering the sender too when no worker has yet), never waiting for a worker
             if load64(h + 64) == imp_pa_gen {
                 imp_px_late = wadd(imp_px_late, 1);
             } else {
@@ -5238,6 +5237,7 @@ fn imp_px_commit_rec(h: u64, mb: u64, env: u64, fore: u64) -> u64 {
             }
             imp_px_nfast = wadd(imp_px_nfast, 1);
         }
+        imp_px_pfnext(h, mb, wadd(wadd(imp_pa_g, k), 1));
         let r = imp_px_commit_rec(h, mb, env, 0);
         exec_par_own(0);
         if imp_px_on == 2 && r == IF_INVALID {
@@ -6087,6 +6087,19 @@ var imp_gh_moderato: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115
     imp_p_base_fee = imp_u(hdr, I_BASE_FEE);
     imp_p_excess = imp_u(hdr, I_EXCESS_BLOB);
     imp_p_blob_used = imp_u(hdr, I_BLOB_USED);
+    return 0;
+}
+
+// TL_PARX: the next transaction's record (header gk, at h + PX_HDR), when
+// its worker published it, asked for while this one commits, so
+// exec_par_commit1 finds its lines here when it walks it next.
+@total @span(h, 144) fn imp_px_pfnext(h: u64, mb: u64, gk: u64) -> u64 {
+    if imp_px_on != 2 || gk >= 1048576 {     // par_ahead.tl PAX_CAP: the table's headers
+        return 0;
+    }
+    if imp_px_state(h + PX_HDR) == 1 {
+        px_rpf(wadd(mb, load64(h + PX_HDR + 8)), load64(h + PX_HDR + 16));
+    }
     return 0;
 }
 

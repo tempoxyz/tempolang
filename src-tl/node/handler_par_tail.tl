@@ -797,11 +797,9 @@ fn px_fd_flush() -> u64 {
 }
 
 // The record's own lines (its worker's core wrote them), asked for at
-// once, so their transfers overlap instead of following the walk's offsets.
-@span(rec, n) fn px_rpf(rec: u64, n: u64) -> u64 {
-    if rec >= PX_RMAX || n >= PX_NMAX {
-        exit(70);
-    }
+// once, so their transfers overlap instead of following the walk's offsets
+// (only asked for: rec need not be readable).
+@total fn px_rpf(rec: u64, n: u64) -> u64 {
     let b = 64;
     while b < n && b < 4096 fuel 64 {
         prefetch(wadd(rec, b));
