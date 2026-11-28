@@ -698,7 +698,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 // ---- keys and signatures -----------------------------------------------------
 
 // PublicKey::decode: 1 when pk32 is a valid ed25519 point encoding.
-fn v2_pk_ok(pk32: u64) -> u64 {
+@total @span(pk32, 32) fn v2_pk_ok(pk32: u64) -> u64 {
     ed_setup();
     return ed_decode(ED_PA, pk32);
 }
@@ -722,8 +722,10 @@ fn v2_pk_ok(pk32: u64) -> u64 {
     return NP_OK;
 }
 
-// verify_validator_signature: fee20 = 0 for a rotation.
-fn v2_verify(pk32: u64, sig: u64, sl: u64, val20: u64, ip: u64, il: u64, ep: u64, el: u64, fee20: u64) -> u64 {
+// verify_validator_signature over the signature the call decoded (sl
+// bytes; its 64 at v2_sgb, v2_cap): with the fee recipient fee20 when wf
+// is 1 (addValidator), without it when 0 (a rotation).
+@total @span(pk32, 32, val20, 20, ip, il, ep, el, fee20, 20) fn v2_verify(pk32: u64, sl: u64, val20: u64, ip: u64, il: u64, ep: u64, el: u64, fee20: u64, wf: u64) -> u64 {
     if sl != 64 {
         return np_rev(V2_E_SIG_FMT);
     }
@@ -732,34 +734,41 @@ fn v2_verify(pk32: u64, sig: u64, sl: u64, val20: u64, ip: u64, il: u64, ep: u64
         // valid block has it
         return np_uns(147);
     }
-    let m = v2_ev;
-    hd_put64be(m, load64(np_env + BE_CHAIN_ID));
-    hd_copy(m + 8, v2_a, 20);
-    hd_copy(m + 28, val20, 20);
-    store8(m + 48, il);
-    hd_copy(m + 49, ip, il);
+    let m = v2_evd();
+    hd_put64be(m, np_chain);                    // np_env's BE_CHAIN_ID
+    hd_copy(mem_sl(m, V2_EVN, 8, 20), v2_acct(), 20);
+    hd_copy(mem_sl(m, V2_EVN, 28, 20), val20, 20);
+    store8(mem_sl(m, V2_EVN, 48, 1), il);
+    hd_copy(mem_sl(m, V2_EVN, 49, il), ip, il);
     let at = 49 + il;
-    store8(m + at, el);
-    hd_copy(m + at + 1, ep, el);
+    store8(mem_sl(m, V2_EVN, at, 1), el);
+    hd_copy(mem_sl(m, V2_EVN, at + 1, el), ep, el);
     at = at + 1 + el;
-    let ns = v2_txb + 39;
-    let nsl = 42;
-    if fee20 != 0 {
-        hd_copy(m + at, fee20, 20);
+    if wf != 0 {
+        hd_copy(mem_sl(m, V2_EVN, at, 20), fee20, 20);
         at = at + 20;
-        ns = v2_txb;
-        nsl = 39;
     }
     let msg = v2_w(23);
     keccak256(m, at, msg);
     if v2_pk_ok(pk32) == 0 {
         return np_rev(V2_E_PUBKEY);
     }
-    let sg = v2_w(24);
-    hd_copy(sg, sig, 64);
+    if v2_sgc == 0 || v2_sgp != v2_sgc {
+        return np_uns(154);                     // unreachable: v2_cap kept the 64 bytes the call decoded
+    }
+    let sg = mem_sl(bufaddr(v2_b_buf), 1280, 768, 64);     // v2_w(24), v2_w(25)
+    hd_copy(sg, bufaddr(v2_sgb), 64);
     let pk = v2_w(26);
     hd_copy(pk, pk32, 32);
-    if ed25519_verify_ns(pk, ns, nsl, msg, 32, sg) != 0 {
+    // the namespace, from v2_txt: ADD's (39 bytes) or ROTATE's (42)
+    let t = bufaddr(v2_txt);
+    let bad = 0;
+    if wf != 0 {
+        bad = ed25519_verify_ns(pk, mem_sl(t, V2_TXT_LEN, 0, 39), 39, msg, 32, sg);
+    } else {
+        bad = ed25519_verify_ns(pk, mem_sl(t, V2_TXT_LEN, 39, 42), 42, msg, 32, sg);
+    }
+    if bad != 0 {
         return np_rev(V2_E_SIG);
     }
     return NP_OK;
@@ -881,7 +890,7 @@ fn v2_verify(pk32: u64, sig: u64, sl: u64, val20: u64, ip: u64, il: u64, ep: u64
 // saturating; AddressAlreadyHasValidator for an address an active record
 // holds; else append_validator, the ingress tracked when active and
 // ValidatorMigrated.
-fn v2_mig_step(v: u64) -> u64 {
+@total @span(v, 32) fn v2_mig_step(v: u64) -> u64 {
     v2_init();
     vc_init();
     let idx = load64(v);
@@ -889,7 +898,7 @@ fn v2_mig_step(v: u64) -> u64 {
     if skipped > 255 || load64(v + 16) != 0 || load64(v + 24) != 0 {
         return np_uns(151);                     // unreachable: the op sets a u8 count and a u64 index
     }
-    let h = load64(np_env + BE_NUMBER);
+    let h = tlg_validator_config_v2_node_in_height;     // np_env's BE_NUMBER (np_valconf2)
     // v1.validators(v1.validators_array(idx))
     let r = vc_len();
     if r != NP_OK {
@@ -901,7 +910,7 @@ fn v2_mig_step(v: u64) -> u64 {
     let k = v2_w(26);
     let vw = v2_w(27);
     vc_elem_slot(idx, k);
-    r = np_sload(vc_a, k, vw);
+    r = np_sload(bufaddr(vc_ab), k, vw);
     if r != NP_OK {
         return r;
     }
@@ -911,24 +920,32 @@ fn v2_mig_step(v: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    hd_copy(v2_pk, vc_pk, 32);
-    hd_copy(v2_ad, vc_s1 + 3, 20);
-    let active = load8(vc_s1 + 31) != 0;
+    let il = vc_in_len;
+    let ol = vc_out_len;
+    if il > VC_STRCAP || ol > VC_STRCAP {
+        return np_uns(143);                     // unreachable: vc_load keeps calldata-bounded strings
+    }
+    let pk = v2_pkb();
+    let ad = v2_adb();
+    let s1 = bufaddr(vc_s1b);
+    hd_copy(pk, bufaddr(vc_pkb), 32);
+    hd_copy(ad, s1 + 3, 20);
+    let active = load8(s1 + 31) != 0;
     let skip = 0;
-    if v2_pk_ok(v2_pk) == 0 {
+    if v2_pk_ok(pk) == 0 {
         skip = 1;
     }
     let el = 0;
     if skip == 0 {
-        let s = ip_sock(vc_out, vc_out_len);
+        let s = ip_sock(mem_sl(bufaddr(vc_outb), VC_STRBUF, 0, ol), ol);
         if s == 0 {
             skip = 1;
         } else {
-            el = ip_fmt(v2_eg, s);               // SocketAddr::ip().to_string()
+            el = ip_fmt(mem_sl(v2_egb(), VC_STRBUF, 0, 39), s);     // SocketAddr::ip().to_string()
         }
     }
     if skip == 0 {
-        r = v2_map_u64(v2_pk, 32, 3);
+        r = v2_map_u64(pk, 32, 3);
         if r != NP_OK {
             return r;
         }
@@ -937,7 +954,7 @@ fn v2_mig_step(v: u64) -> u64 {
         }
     }
     if skip == 0 {
-        r = v2_addr_free(v2_ad);
+        r = v2_addr_free(ad);
         if r != NP_OK {
             return r;
         }
@@ -946,8 +963,9 @@ fn v2_mig_step(v: u64) -> u64 {
         }
     }
     let ik = v2_w(29);
+    let ib = mem_sl(bufaddr(vc_inb), VC_STRBUF, 0, il);
     if skip == 0 {
-        r = v2_ingress_key(vc_in, vc_in_len, ik);
+        r = v2_ingress_key(ib, il, ik);
         if r != NP_OK {
             return r;
         }
@@ -963,8 +981,8 @@ fn v2_mig_step(v: u64) -> u64 {
     }
     if skip == 1 {
         v2_t_u64(1, idx);
-        v2_t_addr(2, v2_ad);
-        hd_copy(v2_ev, v2_pk, 32);
+        v2_t_addr(2, ad);
+        hd_copy(v2_evd(), pk, 32);
         r = v2_emit(V2_T_SKIP, 3, 32);
         if r != NP_OK {
             return r;
@@ -976,10 +994,10 @@ fn v2_mig_step(v: u64) -> u64 {
         }
         return v2_put_packed(k, 2, 1, ns);
     }
-    hd_copy(v2_in, vc_in, vc_in_len);
-    v2_inl = vc_in_len;
+    hd_copy(mem_sl(v2_inb(), VC_STRBUF, 0, il), ib, il);
+    v2_inl = il;
     v2_egl = el;
-    hd_zero(v2_fee, 20);
+    hd_zero(v2_feeb(), 20);
     v2_added = h;
     v2_deact = 0;
     if active == 0 {
@@ -997,8 +1015,8 @@ fn v2_mig_step(v: u64) -> u64 {
         }
     }
     v2_t_u64(1, mi);
-    v2_t_addr(2, v2_ad);
-    hd_copy(v2_ev, v2_pk, 32);
+    v2_t_addr(2, ad);
+    hd_copy(v2_evd(), pk, 32);
     return v2_emit(V2_T_MIGRATED, 3, 32);
 }
 
@@ -1033,16 +1051,25 @@ fn v2_mig_step(v: u64) -> u64 {
 fn v2_deact_step(v: u64) -> u64 {
     v2_init();
     vc_init();
-    let ip = tlg_validator_config_v2_node_vsp(2);
-    if ip == 0 {
+    if tlg_validator_config_v2_node_vsok() == 0 {
         return np_uns(77);                      // unreachable: the op reads its record first
     }
+    let l = tlg_validator_config_v2_node_vsn(2);
+    if l > 65536 {
+        return np_uns(143);                     // unreachable: the record's loads and P_vsa keep at most 64 KiB
+    }
     let ik = v2_w(29);
-    let r = v2_ingress_key(ip, tlg_validator_config_v2_node_vsn(2), ik);
+    let r = v2_ingress_key(mem_sl(tlg_validator_config_v2_node_vsp(2), 65536, 0, l), l, ik);
     if r != NP_OK {
         return r;
     }
     return v2_ingress_set(ik, 0);
+}
+
+// String argument k's bytes (vc_str_arg's copy at vc_lzb(k), vc_an[k]
+// of them).
+@total @span(return, l) fn v2_sbytes(k: u64, l: u64) -> u64 {
+    return mem_sl(vc_lzb(k), VC_LZN, 0, l);
 }
 
 // addValidator's step (node hook add_validator step_addr), given the
@@ -1050,7 +1077,7 @@ fn v2_deact_step(v: u64) -> u64 {
 // require_unique_ingress, verify_validator_signature (with the fee
 // recipient), active_ingress_ips[key] set and append_validator, whose index
 // the op reads (node input add_index).
-fn v2_add_step(v: u64) -> u64 {
+@total fn v2_add_step(v: u64) -> u64 {
     if vc_big != 0 {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
@@ -1058,10 +1085,10 @@ fn v2_add_step(v: u64) -> u64 {
     w_to_be(va, 0, v);
     let pk = np_arg(v2_inp, 1);
     let fee = np_arg_addr(v2_inp, 4);
-    let ip = vc_ap[0];
     let il = vc_an[0];
-    let ep = vc_ap[1];
     let el = vc_an[1];
+    let ip = v2_sbytes(0, il);
+    let ep = v2_sbytes(1, el);
     let r = v2_validate(ip, il, ep, el);
     if r != NP_OK {
         return r;
@@ -1071,22 +1098,25 @@ fn v2_add_step(v: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = v2_verify(pk, v2_sgp, v2_sgn, va + 12, ip, il, ep, el, fee);
+    r = v2_verify(pk, v2_sgn, va + 12, ip, il, ep, el, fee, 1);
     if r != NP_OK {
         return r;
+    }
+    if il > 255 || el > 255 {
+        return np_uns(147);                     // unreachable: v2_verify bounds them
     }
     r = v2_ingress_set(ik, 1);
     if r != NP_OK {
         return r;
     }
-    hd_copy(v2_pk, pk, 32);
-    hd_copy(v2_ad, va + 12, 20);
-    hd_copy(v2_in, ip, il);
+    hd_copy(v2_pkb(), pk, 32);
+    hd_copy(v2_adb(), va + 12, 20);
+    hd_copy(mem_sl(v2_inb(), VC_STRBUF, 0, il), ip, il);
     v2_inl = il;
-    hd_copy(v2_eg, ep, el);
+    hd_copy(mem_sl(v2_egb(), VC_STRBUF, 0, el), ep, el);
     v2_egl = el;
-    hd_copy(v2_fee, fee, 20);
-    v2_added = load64(np_env + BE_NUMBER);
+    hd_copy(v2_feeb(), fee, 20);
+    v2_added = tlg_validator_config_v2_node_in_height;     // np_env's BE_NUMBER (np_valconf2)
     v2_deact = 0;
     r = v2_append();
     if r != NP_OK {
@@ -1096,27 +1126,94 @@ fn v2_add_step(v: u64) -> u64 {
     return NP_OK;
 }
 
-// ValidatorAdded(index, validatorAddress, publicKey, ingress, egress,
-// feeRecipient), after an addValidator call (node emit).
-fn v2_add_log(a: u64) -> u64 {
-    v2_t_u64(1, tlg_validator_config_v2_node_in_add_index);
-    v2_t_addr(2, v2_w(30) + 12);
-    hd_copy(v2_ev, np_arg(v2_inp, 1), 32);
-    v2_d_addr(96, np_arg_addr(v2_inp, 4));
-    let dn = v2_d_strs(4, 1, 2, vc_ap[0], vc_an[0], vc_ap[1], vc_an[1]);
-    return v2_emit(V2_T_ADDED, 3, dn);
+// The (ingress, egress) string pair of the call's log after a data head of
+// nh words (v2_d_strs over the string arguments): the data size.
+@total fn v2_d_args(nh: u64, oi: u64, oe: u64) -> u64 {
+    let il = vc_an[0];
+    let el = vc_an[1];
+    if il > 16777216 || el > 16777216 {
+        return 0xffffffffffffffff;              // unreachable: the call's host step parsed both
+    }
+    return v2_d_strs(nh, oi, oe, v2_sbytes(0, il), il, v2_sbytes(1, el), el);
 }
 
-// rotateValidator's signature (node abi .. arg signature bytes
-// v2_sig_arg): its bytes as np_arg_bytes left them, kept for v2_rot_check
-// (Signature::decode is a step of the verification there).
+// v2_emit of a log whose data v2_d_args wrote (dn bytes).
+@total @pre(t <= 10 && ntop <= 4) fn v2_emit_args(t: u64, ntop: u64, dn: u64) -> u64 {
+    if dn > 16777216 {
+        return np_uns(144);                     // unreachable: the call's host step parsed both strings
+    }
+    return v2_emit(t, ntop, dn);
+}
+
+// ValidatorAdded(index, validatorAddress, publicKey, ingress, egress,
+// feeRecipient), after an addValidator call (node emit).
+@total fn v2_add_log(a: u64) -> u64 {
+    v2_t_u64(1, tlg_validator_config_v2_node_in_add_index);
+    v2_t_addr(2, v2_w(30) + 12);
+    hd_copy(v2_evd(), np_arg(v2_inp, 1), 32);
+    v2_d_addr(96, np_arg_addr(v2_inp, 4));
+    return v2_emit_args(V2_T_ADDED, 3, v2_d_args(4, 1, 2));
+}
+
+// rotateValidator's and addValidator's signature (node abi .. arg signature
+// bytes v2_sig_arg): its address and length as np_arg_bytes left them,
+// kept for v2_rot_check and v2_add_step (Signature::decode is a step of
+// the verification there). v2_cap, at the call's start, keeps its 64 bytes
+// at v2_sgb when it has that many (v2_sgc: their address, which
+// v2_verify checks is v2_sgp), so the verification reads them through a
+// global array; np_dp, np_dn and the scratch words np_arg_boff writes are
+// the generated call's own again when it decodes the argument (as
+// pc_guard.tl's gd_cap).
 var v2_sgp: u64;
 var v2_sgn: u64;
+var v2_sgb: [u8; 64];
+var v2_sgc: u64;
 
 @total fn v2_sig_arg(d: u64) -> u64 {
     v2_sgp = np_dp;
     v2_sgn = np_dn;
     return NP_OK;
+}
+
+@span(c20, 20, inp, n) fn v2_abi(c20: u64, inp: u64, n: u64) -> u64 {
+    v2_cap(inp, n);
+    return tlg_validator_config_v2_node_abi(c20, inp, n);
+}
+
+@total @span(inp, n) fn v2_cap(inp: u64, n: u64) -> u64 {
+    v2_sgc = 0;
+    if n < 4 {
+        return 0;
+    }
+    let sel = np_be(inp, 4);
+    let i = 4;                                  // rotateValidator's fifth argument
+    if sel == 0x6dcf616a {
+        i = 5;                                  // addValidator's sixth
+    } else if sel != 0x82f20dbe {
+        return 0;
+    }
+    if np_need(n, i + 1) == 0 {
+        return 0;
+    }
+    let sp = np_dp;
+    let sn = np_dn;
+    let o = np_arg_boff(inp, n, i);
+    let dn = np_dn;
+    np_dp = sp;
+    np_dn = sn;
+    if o > n || dn != 64 {
+        return 0;
+    }
+    return v2_cap_at(inp + o, n - o);
+}
+
+@total @span(q, qn) fn v2_cap_at(q: u64, qn: u64) -> u64 {
+    if qn < 64 {
+        return 0;                               // unreachable: np_arg_boff keeps the bytes inside the input
+    }
+    hd_copy(bufaddr(v2_sgb), q, 64);
+    v2_sgc = q;
+    return 0;
 }
 
 // rotateValidator's checks (node hook rotate_validator step_addr), given
@@ -1127,15 +1224,16 @@ fn v2_rot_check(v: u64) -> u64 {
     if vc_big != 0 {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
-    let op = tlg_validator_config_v2_node_vsp(2);
-    if op == 0 {
+    if tlg_validator_config_v2_node_vsok() == 0 {
         return np_uns(77);                      // unreachable: the op reads its record first
     }
     let va = v2_w(30);
     w_to_be(va, 0, v);
-    let ip = vc_ap[0];
     let il = vc_an[0];
-    let r = v2_validate(ip, il, vc_ap[1], vc_an[1]);
+    let el = vc_an[1];
+    let ip = v2_sbytes(0, il);
+    let ep = v2_sbytes(1, el);
+    let r = v2_validate(ip, il, ep, el);
     if r != NP_OK {
         return r;
     }
@@ -1143,11 +1241,15 @@ fn v2_rot_check(v: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = v2_verify(np_arg(v2_inp, 1), v2_sgp, v2_sgn, va + 12, ip, il, vc_ap[1], vc_an[1], 0);
+    r = v2_verify(np_arg(v2_inp, 1), v2_sgn, va + 12, ip, il, ep, el, v2_feeb(), 0);
     if r != NP_OK {
         return r;
     }
-    return v2_track_ingress(op, tlg_validator_config_v2_node_vsn(2), ip, il);
+    let ol = tlg_validator_config_v2_node_vsn(2);
+    if ol > 65536 {
+        return np_uns(143);                     // unreachable: the record's loads and P_vsa keep at most 64 KiB
+    }
+    return v2_track_ingress(mem_sl(tlg_validator_config_v2_node_vsp(2), 65536, 0, ol), ol, ip, il);
 }
 
 // rotateValidator's push of the old identity (node hook rotate_validator
@@ -1159,7 +1261,7 @@ fn v2_rot_check(v: u64) -> u64 {
 // stay for the log.
 var v2_rk_app: u64;
 
-fn v2_rot_push(v: u64) -> u64 {
+@total fn v2_rot_push(v: u64) -> u64 {
     let x = v2_w(31);
     w_to_be(x, 0, v);
     let r = v2_rec_load(np_be(x + 24, 8));
@@ -1167,7 +1269,7 @@ fn v2_rot_push(v: u64) -> u64 {
         return r;
     }
     let opk = v2_w(34);
-    hd_copy(opk, v2_pk, 32);
+    hd_copy(opk, v2_pkb(), 32);
     r = v2_vlen(1);
     if r != NP_OK {
         return r;
@@ -1180,34 +1282,34 @@ fn v2_rot_push(v: u64) -> u64 {
     v2_rk_app = app;
     v2_idx = app;
     v2_aidx = 0;
-    v2_deact = load64(np_env + BE_NUMBER);
+    v2_deact = tlg_validator_config_v2_node_in_height;     // np_env's BE_NUMBER (np_valconf2)
     r = v2_rec_store(app, 1);
     if r != NP_OK {
         return r;
     }
-    r = v2_set_len(1, app + 1);
+    r = v2_set_len(1, wadd(app, 1));            // app < 2^32 (v2_vlen)
     if r != NP_OK {
         return r;
     }
-    return v2_map_put(opk, 32, 3, app + 1);
+    return v2_map_put(opk, 32, 3, wadd(app, 1));
 }
 
 // ValidatorRotated(index, deactivatedIndex, validatorAddress, oldPublicKey,
 // newPublicKey, ingress, egress, caller), after a rotateValidator call
 // (node emit); its arguments at a, the address v2_rot_check read.
-fn v2_rot_log(a: u64) -> u64 {
+@total fn v2_rot_log(a: u64) -> u64 {
     let c = v2_w(32);
     w_to_be(c, 0, a);
     let x = v2_w(31);
-    w_to_be(x, 0, a + 32);
+    w_to_be(x, 0, wadd(a, 32));
     v2_t_u64(1, np_be(x + 24, 8));
     v2_t_u64(2, v2_rk_app);
     v2_t_addr(3, v2_w(30) + 12);
-    hd_copy(v2_ev, v2_w(34), 32);
-    hd_copy(v2_ev + 32, np_arg(v2_inp, 1), 32);
+    let e = v2_evd();
+    hd_copy(e, v2_w(34), 32);
+    hd_copy(mem_sl(e, V2_EVN, 32, 32), np_arg(v2_inp, 1), 32);
     v2_d_addr(128, c + 12);
-    let dn = v2_d_strs(5, 2, 3, vc_ap[0], vc_an[0], vc_ap[1], vc_an[1]);
-    return v2_emit(V2_T_ROTATED, 4, dn);
+    return v2_emit_args(V2_T_ROTATED, 4, v2_d_args(5, 2, 3));
 }
 
 // transferValidatorOwnership's require_new_address lookup (the generated
@@ -1221,18 +1323,26 @@ fn v2_rot_log(a: u64) -> u64 {
 }
 
 // String argument jj of a generated call (node abi .. arg P string
-// v2_str_arg), the declaration's string k (0 or 1): 1 with its bytes'
-// address at o and their count at o + 8, kept for the host steps in
-// vc_ap, vc_an (pc_vc.tl's vc_str_arg, V1 addValidator's too), or 0 on a
-// decode error.
+// v2_str_arg), the declaration's string k (0 or 1), for the checked
+// module: 1 with their count at o + 8 and the bytes (at most 64 KiB, as
+// the record keeps) copied to o + 16, kept for the host steps in vc_ap,
+// vc_an (pc_vc.tl's vc_str_arg, V1 addValidator's too), or 0 on a decode
+// error.
 var v2_inp: u64;         // the call's input, for rotateValidator's host steps
 
-@total @span(inp, n, o, 16) fn v2_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
+@total @span(inp, n, o, 65552) fn v2_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
     v2_init();
     if k == 0 {
         v2_inp = inp;
     }
-    return vc_str_arg(inp, n, jj, k, o);
+    if vc_str_arg(inp, n, jj, k, o) == 0 {
+        return 0;
+    }
+    let l = load64(o + 8);
+    if l <= 65536 && l <= VC_LZN {
+        hd_copy(mem_sl(o, 65552, 16, l), v2_sbytes(k, l), l);
+    }
+    return 1;
 }
 
 // setIpAddresses' host step (node hook set_ip_addresses step), after
@@ -1242,28 +1352,33 @@ fn v2_ip_step(v: u64) -> u64 {
     if vc_big != 0 {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
-    let op = tlg_validator_config_v2_node_vsp(2);
-    if op == 0 {
+    if tlg_validator_config_v2_node_vsok() == 0 {
         return np_uns(77);                      // unreachable: the op reads its record first
     }
-    let r = v2_validate(vc_ap[0], vc_an[0], vc_ap[1], vc_an[1]);
+    let il = vc_an[0];
+    let el = vc_an[1];
+    let ip = v2_sbytes(0, il);
+    let r = v2_validate(ip, il, v2_sbytes(1, el), el);
     if r != NP_OK {
         return r;
     }
-    return v2_track_ingress(op, tlg_validator_config_v2_node_vsn(2), vc_ap[0], vc_an[0]);
+    let ol = tlg_validator_config_v2_node_vsn(2);
+    if ol > 65536 {
+        return np_uns(143);                     // unreachable: the record's loads and P_vsa keep at most 64 KiB
+    }
+    return v2_track_ingress(mem_sl(tlg_validator_config_v2_node_vsp(2), 65536, 0, ol), ol, ip, il);
 }
 
 // IpAddressesUpdated(index, ingress, egress, caller), after a setIpAddresses
 // call (node emit); its arguments at a.
-fn v2_ip_log(a: u64) -> u64 {
+@total fn v2_ip_log(a: u64) -> u64 {
     let c = v2_w(30);
     w_to_be(c, 0, a);
     let x = v2_w(31);
-    w_to_be(x, 0, a + 32);
+    w_to_be(x, 0, wadd(a, 32));
     v2_t_u64(1, np_be(x + 24, 8));
     v2_d_addr(64, c + 12);
-    let dn = v2_d_strs(3, 0, 1, vc_ap[0], vc_an[0], vc_ap[1], vc_an[1]);
-    return v2_emit(V2_T_IP, 2, dn);
+    return v2_emit_args(V2_T_IP, 2, v2_d_args(3, 0, 1));
 }
 
 // ---- dispatch -------------------------------------------------------------------
@@ -1271,13 +1386,23 @@ fn v2_ip_log(a: u64) -> u64 {
 // The precompile's call: before T2 an empty contract (every call succeeds
 // with empty output, the input charged); from T2 gen0's module
 // (examples/precompiles/validator_config_v2_node.tl), which runs every
-// selector.
-var np_a_vc2: u64;        // 0xcccccccc00..01, the module's account
+// selector (v2_abi).
+var np_a_vc2: u64;        // 0xcccccccc00..01, the module's account (a span global)
+var v2_acb: [u8; 32];     // its bytes (static: no allocation in the run phase)
 
-fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
+@total @span(return, 32) fn v2_acb_at() -> u64 {
+    return bufaddr(v2_acb);
+}
+
+@span(caller20, 20, inp, n) fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     if np_a_vc2 == 0 {
-        np_a_vc2 = np_c20(0xcccccccc);
-        store8(np_a_vc2 + 19, 1);
+        let a = v2_acb_at();
+        store8(a, 0xcc);
+        store8(a + 1, 0xcc);
+        store8(a + 2, 0xcc);
+        store8(a + 3, 0xcc);
+        store8(a + 19, 1);
+        np_a_vc2 = v2_acb_at();
     }
     if gas_tempo < Fork.T2 {
         let r = np_use(np_input_cost(n));
@@ -1287,8 +1412,6 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 0;
         return NP_OK;
     }
-    tlg_validator_config_v2_node_in_height = load64(np_env + BE_NUMBER);
-    return tlg_validator_config_v2_node_abi(caller20, inp, n);
+    tlg_validator_config_v2_node_in_height = np_bn;
+    return v2_abi(caller20, inp, n);
 }
-
-@legacy;

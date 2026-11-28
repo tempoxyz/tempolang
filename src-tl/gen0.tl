@@ -1187,7 +1187,7 @@ fn g0_opname(o: u64) -> u64 {
 // The names gen0's runtime gives its own functions (P_get, P_slot, P_ws,
 // ...): an op of one of these names would be defined twice (a variable
 // may share an op's name).
-var g0_rsv: [u8; 345] = "|abi|abuf|aget|aput|call|const|cput|fbuf|fkey|get|lat|lbuf|lget|lput|lset|lslot|lst|nw|oget|ovf|pbuf|pdone|pflush|pforget|pfresh|pstore|put|pword|rat|rawld|rawst|rbit|rbuf|rdm|rend|rev|rget|risr|rput|rput1|rsa|rsz|slot|sx16|tflush|tsget|tsput|tword|vbase|vbuf|veach|vend|vfput|vfw|vget|vis|vld|vlds|vone|vput|vrec|vsa|vsn|vsp|vstr|vtext|vwb|ws|";
+var g0_rsv: [u8; 368] = "|abi|abuf|aget|aput|call|const|cput|fbuf|fkey|get|lat|lbuf|lget|lput|lset|lslot|lst|nw|oget|ovf|pbuf|pdone|pflush|pforget|pfresh|pstore|put|put1|pword|rat|rawld|rawst|rbit|rbuf|rdm|rend|rev|rget|risr|rput|rput1|rsa|rsz|sab|sak|sbb|slot|sx16|tflush|tsget|tsput|tword|vbase|vbuf|veach|vend|vfput|vfw|vget|vis|vld|vlds|vone|vput|vrec|vsa|vsn|vsok|vsp|vstr|vtext|vwb|ws|";
 
 // Exits 4 with a message when op o is named as one of g0_rsv's.
 fn g0_oprsv(o: u64) -> u64 {
@@ -1198,7 +1198,7 @@ fn g0_oprsv(o: u64) -> u64 {
     }
     let i = 1;
     let j = 0;
-    while i < 345 && g0_rsv[i] != 0 fuel 345 {
+    while i < 368 && g0_rsv[i] != 0 fuel 368 {
         if g0_rsv[i] == '|' {
             if j == e - s {
                 n_out = 0;
@@ -1222,7 +1222,7 @@ fn g0_oprsv(o: u64) -> u64 {
         }
         i = i + 1;
     }
-    if i >= 345 {
+    if i >= 368 {
         fail(K_LIMIT, 0);
     }
     return 0;
@@ -1240,6 +1240,7 @@ fn g0_ckswap() -> u64 {
     g0_cpy(bufaddr(g0_pz), bufaddr(g0_pz_c), 1567);
     g0_cpy(bufaddr(g0_vx), bufaddr(g0_vx_c), 1280);
     g0_cpy(bufaddr(g0_ah), bufaddr(g0_ah_c), 1794);
+    g0_cpy(bufaddr(g0_sx), bufaddr(g0_sx_c), 3072);
     return 0;
 }
 
@@ -4601,7 +4602,11 @@ var g0_awd: [u64; 32];
 // the op record runtime), where P_vsa copies the bytes in; a host step
 // reads the record's old string with P_vsp and P_vsn. g0_sxf(k) emits
 // fragment k of g0_sx ('~' ends one, $ is the prefix).
-var g0_sx: [u8; 1639] = "\n// The op's string arguments (node abi .. arg P string FN): argument K's\n// bytes at word 2 K of $_sa, word 2 K + 1 of them, as FN decoded it. P's word is\n// K's marker, 31 bytes 0xff then 2 K + 1, which no record string's head\n// word loads as (a long head's length past u32 is Panic(0x11)).\nvar $_sa: [u8; 64];\n\n// A write of the word at t to the op record's string k (its head word at\n// h): 1 when the word is a string argument's marker, whose bytes become\n// the string, else 0.\nfn $_vsa(h: u64, t: u64, k: u64) -> u64 {\n    let i = 0;\n    while i < 31 fuel 31 {\n        if load8(t + i) != 255 {\n            return 0;\n        }\n        i = i + 1;\n    }\n    let j = load8(t + 31);\n    if (j & 1) == 0 || j > 7 {\n        return 0;\n    }\n    let l = load64(bufaddr($_sa) + 8 * (j & 7));\n    if l > 65536 {\n        // unreachable: the program bounds its string arguments in a host step before it stores them (VC2's endpoints: 255 bytes), as the record's loads stop past 64 KiB\n        $_err = np_uns(143);\n        return 1;\n    }\n    hd_copy($_vs + 65536 * (k & 63), load64(bufaddr($_sa) + 8 * ((j - 1) & 7)), l);\n    $_vl[k & 63] = l;\n    hd_copy(h, t, 32);\n    return 1;\n}\n\n// String k of the op's record, for a host step: its bytes (0 before the\n// record loads) and (P_vsn) how many.\n@total fn $_vsp(k: u64) -> u64 {\n    if $_vll == 0 {\n        return 0;\n    }\n    return $_vs + 65536 * (k & 63);\n}\n\n@total fn $_vsn(k: u64) -> u64 {\n    return $_vl[k & 63];\n}\n~ && $_vsa(w + ~) {\n        return 0;\n    }\n~ || ~(inp, n, ~, ~, bufaddr($_sa) + ~) == 0~, 0xffffffffffffff0~, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);\n~";
+var g0_sx: [u8; 3072] = "\n// The op's string arguments (node abi .. arg P string FN): argument K's\n// bytes at word 2 K of $_sa, word 2 K + 1 of them, as FN decoded it. P's word is\n// K's marker, 31 bytes 0xff then 2 K + 1, which no record string's head\n// word loads as (a long head's length past u32 is Panic(0x11)).\nvar $_sa: [u8; 64];\n\n// A write of the word at t to the op record's string k (its head word at\n// h): 1 when the word is a string argument's marker, whose bytes become\n// the string, else 0.\nfn $_vsa(h: u64, t: u64, k: u64) -> u64 {\n    let i = 0;\n    while i < 31 fuel 31 {\n        if load8(t + i) != 255 {\n            return 0;\n        }\n        i = i + 1;\n    }\n    let j = load8(t + 31);\n    if (j & 1) == 0 || j > 7 {\n        return 0;\n    }\n    let l = load64(bufaddr($_sa) + 8 * (j & 7));\n    if l > 65536 {\n        // unreachable: the program bounds its string arguments in a host step before it stores them (VC2's endpoints: 255 bytes), as the record's loads stop past 64 KiB\n        $_err = np_uns(143);\n        return 1;\n    }\n    hd_copy($_vs + 65536 * (k & 63), load64(bufaddr($_sa) + 8 * ((j - 1) & 7)), l);\n    $_vl[k & 63] = l;\n    hd_copy(h, t, 32);\n    return 1;\n}\n\n// String k of the op's record, for a host step: its bytes (0 before the\n// record loads) and (P_vsn) how many.\n@total fn $_vsp(k: u64) -> u64 {\n    if $_vll == 0 {\n        return 0;\n    }\n    return $_vs + 65536 * (k & 63);\n}\n\n@total fn $_vsn(k: u64) -> u64 {\n    return $_vl[k & 63];\n}\n~ && $_vsa(w + ~) {\n        return 0;\n    }\n~ || ~(inp, n, ~, ~, bufaddr($_sa) + ~) == 0~, 0xffffffffffffff0~, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);\n~";
+// Its checked runtime's version ("node checked", g0_ckswap): with the op
+// record runtime (g0_qops), FN copies the bytes into the module's spanned
+// buffer (fragments 10 and 11 for 6 and 7) and P_vsp returns a span.
+var g0_sx_c: [u8; 3072] = "\n// The op's string arguments (node abi .. arg P string FN), checked: FN\n// copies argument K into $_sak(16 K), its count at + 8 and at most 64 KiB\n// of its bytes from + 16. P's word is K's marker, 31 bytes 0xff then 2 K + 1,\n// which no record string's head word loads as (a long head's length past u32\n// is Panic(0x11)).\nvar $_sb: u64;\n\n@once @span(return, 262208) fn $_sbb() -> u64 {\n    if $_sb != 0 {\n        return $_sb;\n    }\n    $_sb = nd_mmap(262208);\n    if $_sb != 0 {\n        return $_sb;\n    }\n    // unreachable: nd_mmap halts rather than return 0\n    return nd_mmap(262208);\n}\n\n// String argument (o / 16 & 3)'s 16 + 65536 bytes.\n@span(return, 65552) fn $_sak(o: u64) -> u64 {\n    return mem_sl($_sbb(), 262208, 65552 * ((o >> 4) & 3), 65552);\n}\n\n// A write of the word at t to the op record's string k (its head word at\n// h): 1 when the word is a string argument's marker, whose bytes become\n// the string, else 0.\n@span(h, 32, t, 32) fn $_vsa(h: u64, t: u64, k: u64) -> u64 {\n    let i = 0;\n    while i < 31 fuel 31 {\n        if load8(t + i) != 255 {\n            return 0;\n        }\n        i = i + 1;\n    }\n    let j = load8(t + 31);\n    if (j & 1) == 0 || j > 7 {\n        return 0;\n    }\n    let a = $_sak(16 * (j >> 1));\n    let l = load64(a + 8);\n    if l > 65536 {\n        // unreachable: the program bounds its string arguments in a host step before it stores them (VC2's endpoints: 255 bytes), as the record's loads stop past 64 KiB\n        $_err = np_uns(143);\n        return 1;\n    }\n    hd_copy($_vsk(k), mem_sl(a, 65552, 16, l), l);\n    $_vl[k & 63] = l;\n    hd_copy(h, t, 32);\n    return 1;\n}\n\n// String k of the op's record, for a host step: its 64 KiB, P_vsn bytes\n// of it the string's once the record loaded (P_vsok).\n@span(return, 65536) fn $_vsp(k: u64) -> u64 {\n    return $_vsk(k);\n}\n\n@total fn $_vsok() -> u64 {\n    return $_vll;\n}\n\n@total fn $_vsn(k: u64) -> u64 {\n    return $_vl[k & 63];\n}\n~ && $_vsa(w + ~) {\n        return 0;\n    }\n~ || ~(inp, n, ~, ~, bufaddr($_sa) + ~) == 0~, 0xffffffffffffff0~, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);\n~, $_sak(~)) == 0~";
 // a string argument in any abi declaration (g0_hook's scan)
 var g0_hassa: u64;
 // the declaration's string parameters: 1 + K, and FN's token
@@ -4614,17 +4619,17 @@ var g0_xm: u64;
 fn g0_sxf(k: u64) -> u64 {
     let p = 0;
     let n = 0;
-    while n < k fuel 10 {
-        while p < 1639 && g0_sx[p] != '~' fuel 1639 {
+    while n < k fuel 12 {
+        while p < 3072 && g0_sx[p] != '~' fuel 3072 {
             p = p + 1;
         }
-        if p >= 1639 {
+        if p >= 3072 {
             fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while p < 1639 && g0_sx[p] != '~' fuel 1639 {
+    while p < 3072 && g0_sx[p] != '~' fuel 3072 {
         if g0_sx[p] == '$' {
             g0_pre();
         } else {
@@ -4632,7 +4637,7 @@ fn g0_sxf(k: u64) -> u64 {
         }
         p = p + 1;
     }
-    if p >= 1639 {
+    if p >= 3072 {
         fail(K_LIMIT, 0);
     }
     return 0;
@@ -4818,9 +4823,15 @@ fn g0_sxdo(i: u64, c: u64, w: u64, jj: u64, wr: u64) -> u64 {
         put_num(jj);
         g0_sxf(5);
         put_num(k);
-        g0_sxf(6);
-        put_num(g0_mul(16, k));
-        g0_sxf(7);
+        if g0_chk && g0_qops {
+            g0_sxf(10);
+            put_num(g0_mul(16, k));
+            g0_sxf(11);
+        } else {
+            g0_sxf(6);
+            put_num(g0_mul(16, k));
+            g0_sxf(7);
+        }
     } else {
         g0_n(170);
         g0_aoff(i);
@@ -8680,21 +8691,21 @@ fn g0_fxhook(k: u64) -> u64 {
 var g0_nfl: u64;
 var g0_flc: [u64; 8];
 var g0_flj: [u64; MAX_OPS];
-var g0_flx: [u8; 768] = "\n// Mid-op stores (node flush OP CELL): OP's write of CELL stores the pending\n// packed word at once (the reference's struct write there: its group load,\n// then one SSTORE), and the word stays loaded as written, the reference's\n// local struct; a later write stores it again at the op's end.\nvar $_pf: u64;\n\nfn $_pstore() -> u64 {\n    if $_pd != 0 && $_err == NP_OK {\n        let b = $_pbuf();\n        let r = np_group_load(#, b);\n        if r == NP_OK {\n            r = np_sstore(#, b, b + 32);\n        }\n        if r != NP_OK {\n            $_err = r;\n        }\n    }\n    $_pd = 0;\n    return 0;\n}\n~    if $_pf == ~ && s == ~ {\n        $_pf = 0;\n        $_put(s, k0, k1, v);\n        $_pf = ~;\n        return $_pstore();\n    }\n~        $_pf = ~;\n~        $_pf = 0;\n~";
+var g0_flx: [u8; 1280] = "\n// Mid-op stores (node flush OP CELL): OP's write of CELL stores the pending\n// packed word at once (the reference's struct write there: its group load,\n// then one SSTORE), and the word stays loaded as written, the reference's\n// local struct; a later write stores it again at the op's end.\nvar $_pf: u64;\n\nfn $_pstore() -> u64 {\n    if $_pd != 0 && $_err == NP_OK {\n        let b = $_pbuf();\n        let r = np_group_load(#, b);\n        if r == NP_OK {\n            r = np_sstore(#, b, b + 32);\n        }\n        if r != NP_OK {\n            $_err = r;\n        }\n    }\n    $_pd = 0;\n    return 0;\n}\n~    if $_pf == ~ && s == ~ {\n        $_pf = 0;\n        $_put1(s, k0, k1, v);\n        $_pf = ~;\n        return $_pstore();\n    }\n~        $_pf = ~;\n~        $_pf = 0;\n~    return $_put1(s, k0, k1, v);\n}\n\n// P_put past its flushes (P_put calls it once, never itself).\n@grant(rawstate) fn $_put1(s: u64, k0: u64, k1: u64, v: u64) -> u64 {\n~    return $_put1(s, k0, k1, v);\n}\n\n// P_put past its flushes (P_put calls it once, never itself).\n@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn $_put1(s: u64, k0: u64, k1: u64, v: u64) -> u64 {\n~";
 var g0_flk: [u64; 16];
 
 fn g0_flf(k: u64) -> u64 {
     if g0_flk[0] == 0 {
         let i = 0;
         let n = 1;
-        while i < 768 && g0_flx[i] != 0 && n < 16 fuel 768 {
+        while i < 1280 && g0_flx[i] != 0 && n < 16 fuel 1280 {
             if g0_flx[i] == '~' {
                 g0_flk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
         }
-        if i >= 768 {
+        if i >= 1280 {
             fail(K_LIMIT, 0);
         }
         g0_flk[0] = 1;
@@ -8703,7 +8714,7 @@ fn g0_flf(k: u64) -> u64 {
     if k > 0 && k < 16 {
         p = g0_flk[k];
     }
-    while p < 768 && g0_flx[p] != '~' fuel 768 {
+    while p < 1280 && g0_flx[p] != '~' fuel 1280 {
         if g0_flx[p] == '$' {
             g0_pre();
         } else if g0_flx[p] == '#' {
@@ -8713,7 +8724,7 @@ fn g0_flf(k: u64) -> u64 {
         }
         p = p + 1;
     }
-    if p >= 768 {
+    if p >= 1280 {
         fail(K_LIMIT, 0);
     }
     return 0;
@@ -8743,6 +8754,18 @@ fn g0_flput() -> u64 {
         put_num(j + 1);
         g0_flf(4);
         j = j + 1;
+    }
+    if g0_nfl != 0 {
+        // the rest of P_put is P_put1, which the arms above call (a
+        // checked module's functions do not recurse)
+        if g0_chk {
+            g0_flf(9);
+            if g0_shoist() {
+                g0_ck(19);
+            }
+        } else {
+            g0_flf(8);
+        }
     }
     return 0;
 }
@@ -9648,9 +9671,9 @@ fn g0_rpo_at(i: u64) -> u64 {
     return g0_rpo[i];
 }
 
-// g0_rsv[i], i checked against its 345 elements.
+// g0_rsv[i], i checked against its 368 elements.
 fn g0_rsv_at(i: u64) -> u64 {
-    if i >= 345 {
+    if i >= 368 {
         fail(K_LIMIT, 0);
     }
     return g0_rsv[i];
