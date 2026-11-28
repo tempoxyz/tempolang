@@ -2466,7 +2466,11 @@ var pr_rt_n: u64;
     imp_b_root_us = 0;
     let tx0 = pr_exec_t0();
     imp_wm_hand(pr_buf, len);       // TL_WARM_BUILD: on the persistent workers
+    let bbu = sf_bb_us;
     e = imp_execute(0);
+    pr_stg[PR_G_LANES] = sf_bb_us - bbu;
+    pr_stg[PR_G_CLS] = sf_bb_fl;
+    pr_stg[PR_G_LRES] = sf_bb_dirty;
     imp_wm_done();
     pr_ms_exec = pr_ms_exec + pr_build_took(tx0);
     pr_stg[PR_G_ROOT] = pr_stg[PR_G_ROOT] + imp_b_root_us;

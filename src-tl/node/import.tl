@@ -1781,6 +1781,9 @@ var imp_build: u64;
 var imp_bad_tx: u64;
 var imp_b_gas: u64;
 var imp_b_rroot: u64;     // 32
+var sf_bb_us: u64;
+var sf_bb_fl: u64;
+var sf_bb_dirty: u64;
 var imp_b_root_us: u64;   // the build's receipts and state roots (us)
 var imp_b_skip: u64;
 var imp_b_deadline: u64;
@@ -5476,7 +5479,12 @@ fn imp_st_root(out32: u64) -> u64 {
     if imp_root_deferred == 1 || imp_b_defer == 1 {
         proot = 0;
     }
-    if imp_st_begin(num, proot) != IF_OK {
+    sf_bb_fl = st_in_block * 10 + st_root_ok;
+    sf_bb_dirty = st_dan + st_dsn;
+    let bbt0 = imp_now_us();
+    let bbr = imp_st_begin(num, proot);
+    sf_bb_us = sf_bb_us + imp_now_us() - bbt0;
+    if bbr != IF_OK {
         return U_STATE;
     }
     // apply_pre_execution_changes: from T15 a boundary block's DKG outcome
