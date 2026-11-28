@@ -572,6 +572,19 @@ if [ -f scripts/tv.sh ] && grp tv && want tv; then
   took tv
 fi
 
+# HOOK: translation validation of gen0's modules (scripts/tv0.sh,
+# src-tl/tv0.tl: every op of the node's modules and of every program gen0
+# accepts against the tl0 interpreter's semantics, and the oracle's module
+# mutants each refuted).
+if [ -f scripts/tv0.sh ] && grp tv && want tv0; then
+  if TL0C="$TL0C" JOBS="$BUILD_JOBS" sh scripts/tv0.sh > "$T/tv0" 2>&1; then
+    ok "tv0 ($(grep '^tv0: [0-9]' "$T/tv0" | tail -n 1 | sed 's/^tv0: //; s/ translation-validated.*//'); $(tail -n 1 "$T/tv0"))"
+  else
+    bad tv0 "$(grep '^FAIL' "$T/tv0" | head -n 3 | tr '\n' ' ') $(tail -n 2 "$T/tv0" | tr '\n' ' ')"
+  fi
+  took tv0
+fi
+
 # HOOK: the tl-ledger language tests (scripts/lang2-test.sh: tests/lang2
 # against tests/golden-tl/lang2; FEES=1 adds the long fees programs).
 if [ -f scripts/lang2-test.sh ] && grp lang2 && want lang2; then
