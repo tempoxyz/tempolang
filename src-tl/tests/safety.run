@@ -947,3 +947,9 @@ mem0 < tests/safety/ok_mem_fill.tl => tests/safety/ok_mem_fill.mem
 check0 < tests/safety/ok_mem_fill.tl => tests/safety/ok_mem_fill.report
 !1 mem0 < tests/safety/reject_mem_fill.tl => tests/safety/reject_mem_fill.mem
 !1 check0 < tests/safety/reject_mem_fill.tl => tests/safety/reject_mem_fill.report
+# Every load and store (docs/ARCHITECTURE.md, tl0): the instruction counts
+# of a spin loop and of repeated stores to one word; a lower count means a
+# memory access was merged or dropped.
+build0 < tests/safety/ok_mem_every_access.tl
+check0 < tests/safety/ok_mem_every_access.tl => tests/safety/ok_mem_every_access.report
+build0 insns < tests/safety/ok_mem_every_access.tl => tests/safety/ok_mem_every_access.insns
