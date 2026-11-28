@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+  <img alt="tempolang" src="docs/assets/banner-light.svg">
+</picture>
+
 # tempolang
 
 tempolang is a set of small languages, and their compiler, for building a Tempo
@@ -5,6 +10,15 @@ node in which Tempo's invariants are compiler checks. The compiler is written in
 tempolang itself. Every program is checked first, then compiled to native x86-64
 code. The interpreter for the same source is the executable spec, and native
 code is tested against it.
+
+```mermaid
+flowchart LR
+    src["tl-ledger / tl0 source"] --> check["checker + prover<br/>overflow, invariants, units,<br/>sessions, @total"]
+    check --> interp["interpreter<br/>(executable spec)"]
+    check --> gen["x86-64 code generator"] --> elf["native ELF"]
+    interp <-->|"same results<br/>DST from a seed, fuzzing"| elf
+    elf <-->|"differential oracle"| rust["Tempo's Rust precompiles"]
+```
 
 ## Status
 
@@ -65,6 +79,31 @@ code is tested against it.
   follows a chain with no RPC: blocks over devp2p eth/68 and finalization
   certificates over tempo/1 from tempo or tl nodes, every block executed and
   every certificate verified (docs/ARCHITECTURE.md, Sync from peers).
+
+## How it fits together
+
+The compiler builds itself from a committed seed, with no Rust in the build:
+
+```mermaid
+flowchart LR
+    seed["seed/tlc<br/>(committed, SHA-256 pinned)"] -->|"build0 src-tl/"| s1["stage1 tlc"]
+    s1 -->|"build0 src-tl/"| s2["stage2 tlc"]
+    s2 -.->|"byte-identical:<br/>seed = stage1 = stage2"| seed
+```
+
+The node it builds is checked against Tempo's own Rust node on a mixed devnet
+and on mainnet data:
+
+```mermaid
+flowchart TB
+    subgraph devnet["mixed devnet (scripts/mixnet)"]
+        rv["tempo validators (Rust)"] <-->|"consensus + p2p"| tv["tl validators"]
+        rv --> rf["followers"]
+        tv --> rf
+    end
+    devnet --> cmp["compare finalized hashes<br/>and state roots under faults"]
+    mn["mainnet blocks + certificates<br/>(devp2p eth/68, tempo/1)"] --> fol["tl follower"] --> rep["every block executed,<br/>every root and certificate checked"]
+```
 
 ## Build and test
 
