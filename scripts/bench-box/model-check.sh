@@ -35,7 +35,8 @@
 #      100000), HZ (samples a second per event, default 499), TOP (default
 #      30), MD (a machine description to price with, default the ref's
 #      src-tl/tl0c/target_zen4.tl), NOSTAT=1 (skip the perf stat run),
-#      PERF (default perf)
+#      PERF (default perf, else the newest /usr/lib/linux-tools/*/perf), PP (a
+#      modifier for the sampled cycles and instructions, e.g. p for precise)
 # Writes WORK/mc/<id>/: header, stat.txt, perf.data, report.txt, fn.tsv and
 # class.tsv.
 set -euo pipefail
@@ -97,7 +98,7 @@ if [ "${NOSTAT:-0}" != 1 ]; then
   feed | TL_PARX=$((RC - 1)) taskset -c "0-$((RC - 1))" "$PERF" stat -x, -o "$O/stat.txt" -e "$evs" -- "$B/nf" > "$O/stat-replay.log" 2>&1
   check "$O/stat-replay.log" | tee -a "$O/header"
 fi
-rec=cycles:u,instructions:u
+rec=cycles:u${PP:-},instructions:u${PP:-}
 for e in branch-misses:u L1-dcache-load-misses:u; do case ",$evs," in *",$e,"*) rec="$rec,$e";; esac; done
 feed | TL_PARX=$((RC - 1)) taskset -c "0-$((RC - 1))" "$PERF" record -q -F "$HZ" -e "$rec" -o "$O/perf.data" -- "$B/nf" > "$O/rec-replay.log" 2>&1
 check "$O/rec-replay.log" | tee -a "$O/header"

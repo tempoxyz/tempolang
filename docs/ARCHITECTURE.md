@@ -6147,6 +6147,16 @@ takes it, as before; the ELF is byte-identical). A backend choice that depends o
 number from here; one that changes the code lands only with a same-box
 replay A/B (docs/PERF.md).
 
+Checking the model against the box: scripts/bench-box/model-check.sh <ref> replays ab.sh's synth chain
+into that ref's follower under perf stat and perf record (cycles:u, instructions:u, branch-misses:u,
+L1-dcache-load-misses:u), classes every sampled instruction with this file's TZ_K_* map and prices it
+with its TZ_C_* costs (scripts/bench-box/zen4-model.awk, over objdump of the ELF and tlc build0 syms),
+and prints per function and per class the model's cycles next to the measured ones, with branch and
+L1D misses per thousand instructions; scripts/bench-box/class-mix.sh gives the same pricing statically
+(every function's class mix and model CPI, no counters), which agrees with build0 insns' cyc/ins.
+The model is an issue bound: it prices no cache miss, mispredict or dependency chain, so its error by
+class says which of those to add.
+
 #### Pipelined building
 
 PIPE=1 runs the selection in its own process (drivers/node_build.tl
