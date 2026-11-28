@@ -12,7 +12,7 @@ The headline comparison as it stands, re-measured on one idle host with the
 corrected (funded) load of "Funded re-baseline" below. Sections after this
 one are history, each on its own commit.
 
-- Host: boxctl box `pyramid-prd-rs-calib-68f8` (m4-metal-small, FRA: AMD
+- Host: boxctl box bench box 1 (m4-metal-small, FRA: AMD
   EPYC 4245P, 6 cores / 12 threads, 46 GB RAM, two 894 GB NVMe), nothing else
   running. `SD` on the second NVMe, XFS with reflinks (each load's datadir
   copy is a reflink).
@@ -79,7 +79,7 @@ DURATION=90 TPS=50000 READY_TIMEOUT=1800 sh scripts/storage/run.sh bloat10gf loa
 ### Rerun at main d8630e8c on the same box model (2026-11-24)
 
 Same method and box model (m4-metal-small FRA, AMD EPYC 4245P, 6 cores /
-12 threads, `pyramid-prd-rr10-bf7a`), disk2 bundle 0.1.0-tempolang+d8630e8cc98a
+12 threads, bench box 2), disk2 bundle 0.1.0-tempolang+d8630e8cc98a
 (includes 9066a0d5, the M2 WAL syncer). bloat10gf generated on the box;
 imports N=1, loads N=3 rotated, startup last. Load averages at load start
 3.5-11.2 (the previous node winding down).
@@ -106,7 +106,7 @@ imports N=1, loads N=3 rotated, startup last. Load averages at load start
 
 ### m4-metal-large, and d8630e8c halves disk2's load (2026-11-25)
 
-The same method on a boxctl m4-metal-large (`pyramid-prd-rrl-8d0f`, FRA2: AMD
+The same method on a boxctl m4-metal-large (bench box 3, FRA2: AMD
 EPYC 9254, 24 cores / 48 threads, 377 GiB RAM; `SD` on XFS with reflinks on a
 3.5 TB NVMe), where `CPUS=0-7` are 8 distinct cores, as on dev-georgios.
 txgen on `TXGEN_CPUS=8-15` (8 cores, as on dev-georgios). bloat10gf
@@ -138,7 +138,7 @@ generated on the box; one import each, loads N=3 rotated. Load averages
 
 ### m4-metal-large at main 5f46c19d, d8630e8c reverted (2026-11-25)
 
-Same box model and method as the subsection above (`pyramid-prd-rrl-5c65`,
+Same box model and method as the subsection above (bench box 4,
 EPYC 9254, `CPUS=0-7`, `TXGEN_CPUS=8-15`), disk2 bundle
 0.1.0-tempolang+5f46c19d (5e5402f3's revert of d8630e8c, 35e07df4's root
 rings, b83c634f's two root processes on CPUs 16-23, bddfdbd4). Arms
@@ -160,7 +160,7 @@ interleaved and rotated; load averages at load start 3.0-15.4.
 
 ### m4-metal-large at main 5aea7b1b (2026-11-25)
 
-Same box model and method (`pyramid-prd-rrl-b520`, EPYC 9254, `CPUS=0-7`,
+Same box model and method (bench box 5, EPYC 9254, `CPUS=0-7`,
 `TXGEN_CPUS=8-15`), disk2 bundle 0.1.0-tempolang+5aea7b1b (adds 2047cb48's
 build child at its block and ba746d40's path-copying forked builder since
 5f46c19d). Rust tempo 1.19.0 (the release binary) and txgen ca43732, rebuilt
@@ -184,7 +184,7 @@ load start 2.6-13.3.
 Same method (`CPUS=0-7`, `TXGEN_CPUS=8-15`, N=3 rotated), disk2 bundle
 0.1.0-tempolang+09ebed8a (5fcbcccf's radix staged sort, d5a93381's galloping
 union, 09ebed8a's reader index reload, 8233c757/988508b0's kept-root export).
-Box `pyramid-prd-rrl-2cb1`: the same EPYC 9254 but its disks are SSDs behind a
+Box bench box 6: the same EPYC 9254 but its disks are SSDs behind a
 Dell PERC H755N (`SD` on one 3.5 TB volume), not direct NVMe as on the
 earlier m4-metal-large boxes, so Rust is ~5% lower here; compare the arms
 within this box.
@@ -206,7 +206,7 @@ within this box.
 
 Same method, disk2 bundle 0.1.0-tempolang+cda3d973 (a6197a6a stages with
 hashed keys; 9f8916f5 and a7ed5f6d load the child's overlay and reap it
-after the broadcast; 372bd4e5's root fix). Box `pyramid-prd-rrl-0e6d`, EPYC
+after the broadcast; 372bd4e5's root fix). Box bench box 7, EPYC
 9254, direct NVMe (Micron 3.84 TB), as the 5aea7b1b box.
 
 | Metric | Rust tempo | **disk2 cda3d973** | disk2 09ebed8a (PERC box) | disk2 5aea7b1b (NVMe box) |
@@ -225,7 +225,7 @@ after the broadcast; 372bd4e5's root fix). Box `pyramid-prd-rrl-0e6d`, EPYC
 
 Same method, disk2 bundle 0.1.0-tempolang+5e0501a8 (da262cc8: a reader's
 advance merges only the appended layers; 1a7caa9e, 70ae35a7, 0d63b9a3 in
-TL_PAR's workers). Box `pyramid-prd-rrl-9967`, EPYC 9254, direct NVMe
+TL_PAR's workers). Box bench box 8, EPYC 9254, direct NVMe
 (Samsung PM9A3 3.84 TB).
 
 | Metric | Rust tempo | **disk2 5e0501a8** | disk2 cda3d973 (NVMe box) |
@@ -244,7 +244,7 @@ TL_PAR's workers). Box `pyramid-prd-rrl-9967`, EPYC 9254, direct NVMe
 
 Same method, disk2 bundle 0.1.0-tempolang+0b4faae4 (e0c80f96: a forked
 builder puts its new slot entries in the overlay; 25deba2e's WAL repair).
-Box `pyramid-prd-rrl-c689`, EPYC 9254, direct NVMe (`SD` on a Samsung PM9A3
+Box bench box 9, EPYC 9254, direct NVMe (`SD` on a Samsung PM9A3
 3.84 TB).
 
 | Metric | Rust tempo | **disk2 0b4faae4** | disk2 5e0501a8 (NVMe box) |
@@ -263,7 +263,7 @@ Box `pyramid-prd-rrl-c689`, EPYC 9254, direct NVMe (`SD` on a Samsung PM9A3
 ### m4-metal-large at main 29247689 (2026-11-26)
 
 Same method, disk2 bundle 0.1.0-tempolang+29247689 (disk2 holds the
-expiring-nonce ring and seen set resident). Box `pyramid-prd-rrl-102b`,
+expiring-nonce ring and seen set resident). Box bench box 10,
 EPYC 9254, direct NVMe (`SD` on a Micron 3.84 TB).
 
 | Metric | Rust tempo | **disk2 29247689** | disk2 0b4faae4 (PM9A3 box) |
@@ -284,7 +284,7 @@ EPYC 9254, direct NVMe (`SD` on a Micron 3.84 TB).
 Same method with three arms: Rust 1.19.0, disk3 and disk2, both bundles
 0.1.0-tempolang+a12cc61c6f99. disk3 still roots through v2 kept layers (not
 r3), with prefetch (TL_V3_PF) off and no resident nonce ring, so this is
-the M1 baseline, not the target. Box `pyramid-prd-rrd3-08e7`, EPYC 9254,
+the M1 baseline, not the target. Box bench box 11, EPYC 9254,
 direct NVMe.
 
 | Metric | Rust tempo | **disk3 a12cc61c** | disk2 a12cc61c |
@@ -308,8 +308,8 @@ direct NVMe.
 
 Same method and three arms as M1, bundles 0.1.0-tempolang+a2a67cf600df
 (disk3 holds the expiring-nonce ring resident; roots through v2 by
-default). Box `pyramid-prd-rrd3b-01a3`, the same server as M1's
-`pyramid-prd-rrd3-08e7` (EPYC 9254, direct NVMe). Box clock: governor
+default). Box bench box 12, the same server as M1's
+bench box 11 (EPYC 9254, direct NVMe). Box clock: governor
 schedutil; node cores 0-7 averaged 3.1 GHz over the loads, above 3.5 GHz
 in 59% of 10 s samples, and peaked at 4.15 GHz. A 1 s single-core sha3-256
 micro gave 1.749M (start) and 1.731M (end) 64-byte hashes/s in Python,
@@ -338,7 +338,7 @@ throttled; Rust is within 2% of M1 on this server.
 
 Milestone M2a: disk3 roots through r3 by default (5b9b57cf), bundle
 0.1.0-tempolang+a8c3e36ba802, against Rust 1.19.0 (no disk2 arm). Box
-`pyramid-prd-m2a-c51f`, EPYC 9254, direct NVMe. **Governor `performance`**
+bench box 13, EPYC 9254, direct NVMe. **Governor `performance`**
 on all 48 CPUs (the first row with it; earlier rows ran `schedutil`).
 Clock gate before the run: one busy core 4,149 MHz, cores 0-7 all busy
 4,057 MHz median; over the run cores 0-7 averaged 3,915 MHz, above 4.0 GHz
@@ -402,7 +402,7 @@ Milestone M2b on main's head 147db04c (perf 3cad3488): since M2a, the
 recovery workers' classification, the nonce feeder, the populated record
 table, the admission stager, pipelined finalize without re-execution and
 r3 warm-up at open. Bundle 0.1.0-tempolang+147db04ce561 against Rust 1.19.0.
-10 GiB on `pyramid-prd-m2b-3118`; 75 GiB on `pyramid-prd-m2b75-4799` (the
+10 GiB on bench box 14; 75 GiB on bench box 15 (the
 first box's 2 h ran out before its 75 GiB loads, so the whole 75 GiB stage
 ran again, N=3, on a second box). Both EPYC 9254, direct NVMe, governor
 `performance` on all 48 CPUs. Clock gate: one busy core 4,150 / 4,149 MHz,
@@ -459,7 +459,7 @@ N=2 alternating:
 Milestone M2c on main's head 5a44c733 (since M2b: the admission prefetch off
 by default in bundles, W4's RPC hold fix, W3's harness fixes 17a764c7 and
 355917f8). Bundle 0.1.0-tempolang+5a44c733b01b against Rust 1.19.0. 10 GiB
-on `pyramid-prd-m2c-7ad4`, 75 GiB on `pyramid-prd-m2c75-5d44`, both EPYC 9254,
+on bench box 16, 75 GiB on bench box 17, both EPYC 9254,
 direct NVMe, governor `performance` on all 48 CPUs; clock gate on both: one
 busy core 4,150 MHz, cores 0-7 all busy 4,050 MHz; 1 s sha3-256 micro on
 cpu 0 182-184 MB/s (openssl, 64 B), 1.73-1.76M Python hashes/s.
@@ -513,7 +513,7 @@ N=2 alternating):
 
 ### NVMe 4 KiB random reads on the bench box (2026-11-26)
 
-fio 3.36 on `pyramid-prd-rrl-c689`'s data disk (Samsung PM9A3 MZQL23T8HCLS,
+fio 3.36 on bench box 9's data disk (Samsung PM9A3 MZQL23T8HCLS,
 3.84 TB, XFS), a 64 GiB file written first, `--rw=randread --bs=4k
 --direct=1 --ioengine=io_uring`, 25 s per point, clat percentiles:
 
@@ -594,8 +594,8 @@ r3-rust [46119761778](https://github.com/tempoxyz/tempo-multi-region-benchmark/a
   path (2,000 concurrent requests over 4 validators) and the RPC's latency,
   not the node's capacity: disk3's RPC answers in 1.24 ms p50 / 172 ms p99
   against Rust's 0.79 / 75 ms, and makes 11% fewer blocks per phase. W2
-  (thread 45ae2df8) leads the profiling.
-- **Correction (W2, thread 45ae2df8): the matrix measured the harness, not
+  leads the profiling.
+- **Correction (W2): the matrix measured the harness, not
   the nodes.** txgen's `bench send` keeps `--max-pending 50000` by default,
   and a slot frees only when its transaction is seen in a block, so tx/s =
   50,000 / inclusion latency on both arms (3.95 s disk3, 3.78 s Rust: 12.7k
@@ -604,7 +604,7 @@ r3-rust [46119761778](https://github.com/tempoxyz/tempo-multi-region-benchmark/a
   `SEND_ARGS="--max-pending 0"` on both arms (aws.sh, and the test branch's
   c27e7b5 routes it to `bench send`), as every bench-box row already does,
   after W2's gossip A/B lands.
-- **Gossip A/B (W2, thread 45ae2df8; docs/engine/netbench_gap.md): every
+- **Gossip A/B (W2; docs/engine/netbench_gap.md): every
   transaction gossiped (TL_GOSSIP_DEEP=0) takes disk3 from 12,904 / 13,071
   to 15,782 / 15,428 tx/s** (runs [46123986949](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46123986949)
   and [46123955563](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46123955563),
@@ -629,7 +629,7 @@ r3-rust [46119761778](https://github.com/tempoxyz/tempo-multi-region-benchmark/a
   (SMOKE=1 for one tempolang run; without GO it prints the workflow inputs).
 
 **Uncapped 6-run matrix, disk3 at f44592f5 (always-gossip, e28baa34) vs
-Rust 1.19.0** (2026-11-28, run by W2, thread 45ae2df8): the matrix setup
+Rust 1.19.0** (2026-11-28, run by W2): the matrix setup
 plus bench-args `--max-pending 0` on both arms (bench-args.json lists it in
 all 12 phases). Before it, W2's always-gossip A/B gave disk3 15,428-15,782
 tx/s against 12,904-13,071 without it (capped harness). Runs: r1-disk3
@@ -663,7 +663,7 @@ per phase), so the rows give **included** tx/s (txgen-report
   the thread that verifies, so intake competes with verification (W3).
   Analysis: [docs/engine/netbench_gap.md](https://github.com/tempoxyz/tempolang/blob/main/docs/engine/netbench_gap.md), "Uncapped matrix" (9eb42f08).
 
-**RPC hold A/B on a network** (2026-11-28, run by W2, thread 45ae2df8):
+**RPC hold A/B on a network** (2026-11-28, run by W2):
 main 9eb42f08 plus loop accounting and vxlog, against the same build with the
 RPC holding sends at 64,000 pending (pool cap 72,000). Matrix setup,
 uncapped (`--max-pending 0`), both phase orders; included tx/s:
@@ -757,63 +757,63 @@ From 10 to 75 GiB d8630e8c loses 18% (2,656 to 2,168 cold), with d8630e8c's
 regression (above) in both.
 
 **disk2 at main 5f46c19d (d8630e8c reverted) on an m4-metal-large
-(2026-11-25)**, `pyramid-prd-rrl-5c65`, N=3: cold **4,509 [4,417-4,890]**,
+(2026-11-25)**, bench box 4, N=3: cold **4,509 [4,417-4,890]**,
 warm **4,856 [4,753-4,911]** tx/s; block p50/p99 cold 380 / 1,090 ms; device
 read per tx 1,225 / 217 B cold / warm; import 765 s into 48.3 GB; startup
 5.10 s. From 10 to 75 GiB it loses 17% (5,401 to 4,509 cold); against the
 m4-metal-small Rust 75 GiB row (25,807 cold) that is 5.7x, across two hosts.
 
-**disk2 at main 5aea7b1b on an m4-metal-large (2026-11-25)**, `pyramid-prd-rrl-b520`,
+**disk2 at main 5aea7b1b on an m4-metal-large (2026-11-25)**, bench box 5,
 N=3: cold **4,958 [4,901-4,959]**, warm **4,960 [4,918-4,993]** tx/s (+10% / +2%
 over 5f46c19d); block p50/p99 cold 383 / 1,059 ms; device read per tx 1,111 /
 212 B; import 767 s into 48.3 GB; startup 4.96 s. From 10 to 75 GiB it loses
 10% cold (5,512 to 4,958).
 
-**disk2 at main 09ebed8a (2026-11-25)**, `pyramid-prd-rrl-2cb1` (EPYC 9254, PERC
+**disk2 at main 09ebed8a (2026-11-25)**, bench box 6 (EPYC 9254, PERC
 SSDs), N=3: cold **5,285 [5,245-5,313]**, warm **5,307 [5,280-5,346]** tx/s
 (+7% over 5aea7b1b's 4,958 on another box); block p50/p99 cold 378 / 1,035
 ms; device read per tx 1,472 / 286 B; import 789 s into 48.3 GB; startup
 4.65 s. From 10 to 75 GiB it loses 18% cold (6,439 to 5,285).
 
-**disk2 at main cda3d973 (2026-11-25)**, `pyramid-prd-rrl-0e6d` (EPYC 9254,
+**disk2 at main cda3d973 (2026-11-25)**, bench box 7 (EPYC 9254,
 direct NVMe), N=3: cold **5,469 [5,446-5,487]**, warm **5,508 [5,498-5,537]**
 tx/s (+10% over 5aea7b1b's 4,958 on the same disk type); block p50/p99 cold
 380 / 983 ms; device read per tx 904 / 190 B; import 779 s; startup 4.94 s.
 From 10 to 75 GiB it loses 18% cold (6,653 to 5,469).
 
-**disk2 at main 5e0501a8 (2026-11-26)**, `pyramid-prd-rrl-9967` (EPYC 9254,
+**disk2 at main 5e0501a8 (2026-11-26)**, bench box 8 (EPYC 9254,
 direct NVMe), N=3: cold **5,533 [5,526-5,548]**, warm **5,562 [5,497-5,587]**
 tx/s (+1% over cda3d973); block p50/p99 cold 386 / 980 ms; device read per tx
 1,019 / 191 B; import 744 s; startup 3.52 s. From 10 to 75 GiB it loses 18%
 cold (6,751 to 5,533).
 
-**disk2 at main 0b4faae4 (2026-11-26)**, `pyramid-prd-rrl-c689` (EPYC 9254,
+**disk2 at main 0b4faae4 (2026-11-26)**, bench box 9 (EPYC 9254,
 direct NVMe), N=3: cold **6,053 [6,052-6,066]**, warm **6,035 [5,987-6,050]**
 tx/s (+9% over 5e0501a8); block p50/p99 cold 382 / 919 ms; device read per tx
 924 / 177 B; import 679 s; startup 2.90 s. From 10 to 75 GiB it loses 16%
 cold (7,236 to 6,053).
 
-**disk2 at main 29247689 (2026-11-26)**, `pyramid-prd-rrl-102b` (EPYC 9254,
+**disk2 at main 29247689 (2026-11-26)**, bench box 10 (EPYC 9254,
 direct NVMe), N=3: cold **7,054 [7,039-7,118]**, warm **6,850 [6,808-6,853]**
 tx/s (+17% cold, +14% warm over 0b4faae4); block p50/p99 cold 369 / 898 ms;
 device read per tx 157 / 159 B; import 694 s; startup 3.00 s. From 10 to
 75 GiB it loses 17% cold (8,533 to 7,054).
 
-**disk3 at a12cc61c, M1 (2026-11-26)**, `pyramid-prd-rrd3-08e7` (EPYC 9254,
+**disk3 at a12cc61c, M1 (2026-11-26)**, bench box 11 (EPYC 9254,
 direct NVMe), N=3: cold **6,727 [6,657-6,737]**, warm **6,690 [6,659-6,705]**
 tx/s; block p50/p99 cold 369 / 920 ms; device read per tx 813 / 161 B;
 import 680 s; datadir 48.3 GB; startup 2.88 s. From 10 to 75 GiB it loses
 20% cold (8,366 to 6,727). disk2 at 29247689 on another box of this model
 did 7,054 cold.
 
-**disk3 at a2a67cf6, M1b (2026-11-26)**, `pyramid-prd-rrd3b-01a3` (EPYC 9254,
+**disk3 at a2a67cf6, M1b (2026-11-26)**, bench box 12 (EPYC 9254,
 direct NVMe, same server as M1), N=3: cold **7,436 [7,415-7,442]**, warm
 **7,308 [7,277-7,376]** tx/s (+11% cold over M1's 6,727, and above disk2's
 7,054 at 29247689); block p50/p99 cold 366 / 968 ms; device read per tx
 148 / 146 B; import 674 s; datadir 48.3 GB; startup 3.30 s. From 10 to
 75 GiB it loses 20% cold (9,342 to 7,436).
 
-**disk3 at a8c3e36b, M2a (2026-11-27)**, `pyramid-prd-m2a-c51f` (EPYC 9254,
+**disk3 at a8c3e36b, M2a (2026-11-27)**, bench box 13 (EPYC 9254,
 direct NVMe, performance governor, clock gate passed), N=3: cold **18,363
 [18,328-18,579]**, warm **18,642 [18,175-18,655]** tx/s (2.5x M1b's 7,436);
 block p50/p99 cold 300 / 882 ms; device read per tx 55 / 54 B; import 636 s;
@@ -821,7 +821,7 @@ datadir 48.3 GB. The load cgroup's peak reached MEM_CAP (25.8 GB, page
 cache included) in all three runs, without an OOM kill. From 10 to 75 GiB it
 loses 6% cold (19,597 to 18,363), against 20% at M1b.
 
-**Rust tempo 1.19.0 at 75 GiB beside M2a (2026-11-27)**, `pyramid-prd-r75-620e`
+**Rust tempo 1.19.0 at 75 GiB beside M2a (2026-11-27)**, bench box 18
 (EPYC 9254, direct NVMe, performance governor; clock gate one core 4,149
 MHz, cores 0-7 4,068 MHz; sha3 micro 1.761M / 1.747M Python hashes/s at
 start / end), same caps, N=3 (all three loads ran): cold **23,566
@@ -832,23 +832,23 @@ is 0.78x Rust cold and 0.79x warm at 75 GiB** (18,363 / 18,642), against
 0.82x cold at 10 GiB: Rust loses 2% from 10 to 75 GiB (24,030 to 23,566),
 disk3 6%. disk3 imports 8.1x faster (636 s) into a quarter of the datadir.
 
-**disk3 at 147db04c, M2b (2026-11-27)**, `pyramid-prd-m2b75-4799` (EPYC 9254,
+**disk3 at 147db04c, M2b (2026-11-27)**, bench box 15 (EPYC 9254,
 direct NVMe, performance governor, clock gate passed), N=3: cold **21,446
 [21,208-21,502]**, warm **21,610 [20,866-21,685]** tx/s (+17% over M2a's
 18,363); block p50/p99 cold 322 / 451 ms; device read per tx 50 / 292 B;
 import 621 s; datadir 48.3 GB; startup 5.82 s (RSS 9.0 GB). **0.91x Rust
-cold and 0.92x warm at 75 GiB** (23,566 / 23,517 on `pyramid-prd-r75-620e`),
+cold and 0.92x warm at 75 GiB** (23,566 / 23,517 on bench box 18),
 against 0.78x at M2a. The load cgroup peak sits at MEM_CAP (25.8 GB, page
 cache included) in all three runs, without an OOM kill. From 10 to 75 GiB
 disk3 loses 9% cold (23,600 to 21,446), Rust 2%.
 
-**disk3 at 5a44c733, M2c (2026-11-27)**, `pyramid-prd-m2c75-5d44` (EPYC 9254,
+**disk3 at 5a44c733, M2c (2026-11-27)**, bench box 17 (EPYC 9254,
 direct NVMe, performance governor, clock gate passed), N=3: cold **27,873
 [27,861-27,994]**, warm **27,150 [27,037-27,260]** tx/s (+30% over M2b's
 21,446); block p50/p99 cold 300 / 438 ms; device read per tx 52 / 536 B;
 node CPU 142 us/tx (1.78x over the 80 us budget); import 615 s; datadir
 48.3 GB; startup 5.81 s (RSS 9.0 GB). **1.18x Rust cold and 1.15x warm at
-75 GiB** (23,566 / 23,517 on `pyramid-prd-r75-620e`), the first 75 GiB row
+75 GiB** (23,566 / 23,517 on bench box 18), the first 75 GiB row
 ahead of Rust. The load cgroup peak sits at MEM_CAP (25.8 GB, page cache
 included) without an OOM kill. From 10 to 75 GiB disk3 loses 9% cold
 (30,575 to 27,873), Rust 2%.
@@ -2486,7 +2486,7 @@ Rust tempo and the disk2 node on one box, with the method above (`CPUS=0-7`,
 `MEM_CAP=24G`, `COLD=1`). The import and the datadir are measured; the load
 is not (below).
 
-- Box: boxctl m4-metal-large in FRA2 (pyramid-prd-s100t-f9e4), AMD EPYC
+- Box: boxctl m4-metal-large in FRA2 (bench box 19), AMD EPYC
   9254 (24 cores, 48 CPUs), 377 GiB RAM, Ubuntu 24.04.5, kernel 7.0.0-43;
   the data on an ext4 RAID0 of two Samsung MZQL23T8HCLS (PM9A3, 3.84 TB)
   NVMe disks. One box only, so the arms ran one after the other, not
@@ -2711,7 +2711,7 @@ with disk2 at main a34bb9ce (bundle 0.1.0-tempolang+a34bb9ce4a50-dirty:
 the dirty file is scripts/storage/stage100.sh's profile output, which the
 ELF does not include; sx_validator_full sha256 dcbf8a7e...).
 
-- Box: boxctl m4-metal-large in FRA2 (pyramid-prd-s100l-f0d3), the same
+- Box: boxctl m4-metal-large in FRA2 (bench box 20), the same
   hardware as that section (EPYC 9254, 377 GiB, ext4 RAID0 of two PM9A3 NVMe
   disks, kernel 7.0.0-43). bloat100gf generated in 57 s. `CPUS=0-7`,
   `COLD=1`, txgen `tip20` at 50,000 tx/s offered for 90 s cold then warm,
@@ -2766,7 +2766,7 @@ MEM_CAP= sh scripts/storage/stage100.sh load tempolang@disk2     # after a fresh
   449 GB written. It cannot be completed on boxctl. keep_alive is at most
   2 h, which Rust's import (~1.5 h, est.) plus its load does not fit. A
   datadir cannot move to a second box either: boxes have no shared storage, and
-  copy_files streams through Pyramid, not 450+ GB. It needs a host
+  the copy streams through the agent host, not 450+ GB. It needs a host
   with ~1.2 TB free (dump 108 GB, datadir > 449 GB, the load's copy as
   much again) for ~2.5 h: dev-georgios has 89 GB free.
 
@@ -2820,7 +2820,7 @@ the start: 7.40 and 8.08.
 
 ### bloat100gf at MEM_CAP=24G (a box, N=3)
 
-- Box: boxctl m4-metal-large in FRA2 (pyramid-prd-s100m-bf7f), AMD EPYC 9254,
+- Box: boxctl m4-metal-large in FRA2 (bench box 21), AMD EPYC 9254,
   377 GiB, kernel 6.8.0-151; the data on an ext4 RAID0 of two 3.5 TB disks
   behind a PERC H755N controller (the earlier 100 GiB boxes had two PM9A3
   NVMe disks and kernel 7.0). Bundle 0.1.0-tempolang+c172a7b04221: the
@@ -3764,7 +3764,7 @@ an m4-metal-large against ~8.8k on dev-georgios, while Rust drops 34k to
 24k). The same commit, method and stage tracing on both hosts.
 
 - Hosts: dev-georgios (AMD EPYC 4585PX, Zen 5, ext4 on md RAID1) and a
-  boxctl m4-metal-large (`pyramid-prd-cmp-994c`, FRA2: AMD EPYC 9254, Zen 4,
+  boxctl m4-metal-large (bench box 22, FRA2: AMD EPYC 9254, Zen 4,
   one NUMA node, schedutil, boost on, kernel 6.8.0-151, ext4 on an md RAID0
   of two disks behind a PERC H755N). Both: main 7a7a2a09
   (0.1.0-tempolang+7a7a2a098c04), bloat10gf freshly imported under its own
@@ -4446,7 +4446,7 @@ node/state_disk2_hot.tl from the resident seen set instead of the store
 keccak256(h . 1) equals it; the set names every nonzero seen slot). Branch
 wip/nring-seen 7f27b900 rebased onto 29247689 and landed by W4.
 
-m4-metal-large pyramid-prd-eng-w4intake-0a57 (EPYC 9254; this box ran at
+m4-metal-large bench box 23 (EPYC 9254; this box ran at
 2.5 GHz, ~1.7x slower per core than the M0 box, so absolute rates sit below
 the bench thread's), bloat10gf, CPUS=0-7, MEM_CAP=24G, COLD=1, txgen tip20
 50k offered, 90 s cold then warm, N=3 rounds rotated (scripts/storage/run.sh
@@ -4474,7 +4474,7 @@ offered_tps (calls the RPC answered over DURATION) from the pipelines' logs.
 txgen (ca437320, upstream 853e77ff) has no JSON-RPC batching: one call per POST.
 
 Ceiling against a sink that answers at once (sink.c, 16 threads on CPUs
-0-7,24-31), m4-metal-large pyramid-prd-eng-w4txg-7324b (EPYC 9254 at
+0-7,24-31), m4-metal-large bench box 24 (EPYC 9254 at
 4.15 GHz), tip20 preset, --max-pending 0, 30 s, 3 rounds:
 
 | TXGEN_CPUS (physical cores) | pipes | offered tx/s (3 rounds) |
@@ -4513,7 +4513,7 @@ scripts/harness/tempo now defaults TL_RPC_HOLD=110000 and
 TL_POOL_PENDING=120000 for v2 bundles (disk2, disk3; the binaries'
 defaults, and so the tests, are unchanged).
 
-Bench box m4-metal-large pyramid-prd-eng-w4ld-1da1 (EPYC 9254, 4.15 GHz),
+Bench box m4-metal-large bench box 25 (EPYC 9254, 4.15 GHz),
 main e2562fa6 disk3 bundle, bloat10gf, CPUS=0-7, MEM_CAP=24G, COLD=1,
 TXGEN_CPUS=8-23, TXGEN_PIPES=4, --max-pending 0, 150k offered, 60 s cold.
 One run each first:
