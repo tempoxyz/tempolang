@@ -948,3 +948,426 @@ check and 437 s facts.
   and nonce.tl's golden flag as an order point).
 - Externs are taken as functions of their keys (depth from their keys, no
   class); see the permit caveat above.
+
+## Implemented: gens
+
+Status: sections 3.4 and 3.5 (first move 3) in tl0c, on branch
+hillclimb/gens: generations, @pure_in functions, generation-indexed values,
+@cache globals, binding-time stages and per-generation memos, applied to
+exec/state.tl's entry tables and node/handler_ft.tl's entry cache. The
+checks live in src-tl/tl0c/gens.tl (with hooks in units.tl, parse.tl,
+safety.tl and gen.tl); the compiler's own sources use none of the new
+syntax, so the committed seed still builds it (seed/FILES gains
+tl0c/gens.tl; the seed binary is to be regenerated).
+
+### Syntax
+
+    gen Sx ends by sx_reset counter sx_gen grows by sx_init, sx_slot, sx_slookup
+        protects sx_n, sx_sn, sx_shead, sx_snext, sx_shmax, sx_aslot, sx_ahash,
+                 sx_shash, sx_addr, sx_ah_set, sx_sh_set
+        reads sx_sto;                    (one line in exec/state.tl)
+    unit SxEnt@Sx;                       a value indexed by generation Sx
+    @pure_in(Sx) fn f(...) -> SxEnt      pure in the generation
+    @pure_in(Sx, keccak256) fn ...       and these helpers are trusted pure
+    @cache(Sx) var c: [SxEnt; 6];        a cache of the generation's values
+    @stage(chain) const K = ...;  @stage(block) var g: u64;
+    @stage(c0: block, return: block) fn f(c0: u64) -> u64
+                                          const < fork < chain < block < tx < dynamic
+
+A gen item names the ender, an optional counter (only the ender may write
+it), the growers (the other functions that may write the generation's data:
+they make the tables and add to them; they are the audit list, as @grant
+functions are for effects), the protected data (globals, and writer
+accessor functions: calling one is a write) and a read list (data pure
+functions may read whose writes are not checked).
+
+### Checks and error numbers (150-157, unused before)
+
+| error | rule |
+|---|---|
+| 150 | a malformed or unresolved gen, unit U@G, @pure_in or @cache (unknown generation, ender not a function, a protected name that is neither a global nor a function, a @cache over 64 words) |
+| 151 | a write of a generation's protected data outside its ender, its growers and helpers called only by them: an assignment to a protected global or element, a store64/store8 whose address derives from a protected pointer or array, a call to a protected writer, or passing such an address to a parameter the callee writes through (per-function summaries over the call graph); an assignment to the counter outside the ender |
+| 152 | a @pure_in(G) function with an effect: it may reach G's ender, assigns a global other than its scratch (a global only G's pure functions name), stores to memory not derived from that scratch, does I/O, or calls a function that is not @pure_in(G), not a listed helper and not quiet (no stores, no I/O but exit, transitively) |
+| 153 | a @pure_in(G) function, or a quiet function it calls, reads a mutable global that is not G's data, read list or scratch (a global no function assigns is immutable and allowed) |
+| 154 | a G-indexed value (a local or parameter of unit U@G) read after a call that may reach G's ender (call-graph reachability, by the calls earlier in the function's text, a loop whose body may reach it making it stale at entry, as 118 does for forks) without a new value since |
+| 155 | a G-indexed value stored into a global, a global array element or memory (store64/store8) that is not a @cache(G) |
+| 156 | a value of a stage flowing where an earlier stage is declared: an argument for a staged parameter, a store into a staged global, a return from a function with a declared result stage. A value's stage is the latest of what it names (literals and consts: const; staged globals and parameters; locals joined over their assignments; a call with a declared result stage: that stage); unstaged values are unknown and go anywhere, as plain u64 does for units |
+| 157 | a memoised function that loads through a parameter or declares a @span (its key would be a pointer, not the bytes), or a @pure_in function whose parameters are all staged at block or earlier but number more than three |
+
+Attribute syntax errors stay 60. check0 prints "gens: G generations, P
+pure, M memoised, C caches, S staged, N stage sites".
+
+### Memoisation (code generation)
+
+A @pure_in(G) function whose parameters are all staged at block or earlier
+(at most three: they arrive in rax, rcx, rdx) is memoised: its entry is a
+stub (gen.tl gen_func, gens.tl gn_emit_memo) that returns the kept result
+when it is non-zero and every argument register equals its slot, and
+otherwise calls the body and keeps its non-zero result and arguments. The
+slots are hidden words laid out first in the data (disp32 operands; a hit
+is one load, a test and one compare per argument). A result of 0 is never
+kept: in a generation that grows, "not found yet" is not stable, while a
+found entry is. The ender empties every memo and @cache of its generation
+as it returns (gn_emit_clear: one store per word; the ender is then never
+inlined). This is equivalent to keying the slots by the counter: only the
+ender ends a generation (151 makes sure nothing else writes its data or
+counter) and no pure function can reach the ender (152), so no counter load
+is needed on a hit. Programs with no memo and no cache compile byte for
+byte as before.
+
+### Applied to the node
+
+- exec/state.tl declares gen Sx and unit SxEnt@Sx. 151 over the validator
+  and follower builds found no other writer of the index tables: sx_ah_set
+  and sx_sh_set are called only by sx_slot, sx_slookup and sx_reset, and
+  sx_addr's rows are written only through sx_slot's sx_wcopy.
+- node/handler_ft.tl: the ring pointer (NonceManager slot 3) and the fee
+  manager's validator_tokens[coinbase] no longer have hand-kept slots.
+  hd_ftg_ring() and hd_ftg_vt(c0, c1, c2) (the coinbase's address word,
+  @stage block; the consts @stage chain) are @pure_in(Sx) find-only lookups
+  over the tables (sx_lookup's and sx_slookup's probes without the create,
+  through state.tl's own accessors, a private scratch and keccak256 as the
+  one helper), memoised by the compiler. On a miss (0) the lane calls
+  hd_ent as before.
+- The token-keyed slots (transaction stage, so not memoised) stay a hand
+  cache, but hd_ftc_e, hd_fts_e, the group flags and the fee lane's kept
+  entries (hd_ftf_eb, _ec, _ev, _ef) are @cache(Sx) SxEnt values: sx_reset
+  empties them, so the sx_gen stamps, hd_ftc_sync and the fork stamp are
+  gone, and an entry kept in any other global is 155.
+- A kept or memoised entry is taken with the hooks hd_ent's lookup of an
+  existing entry runs (hd_ftg_hit: tp_hit_acct, then sx_h_hit_slot's soft
+  load retry and px_touch), so the lookup alone is skipped. The design's
+  hd_ent cannot itself be @pure_in: it creates and loads entries on a miss
+  and runs those hooks on a hit, which is exactly what the purity check
+  rejects. The old comment's three-point argument is now: point 1 is 151,
+  point 2 is the memo's key (its arguments) plus the token check before each
+  hand-cache read, point 3 is gone (the hooks always run).
+
+What stays trusted: the growers only add (the audit list); sx_sto's
+account and key fields are written only by sx_slookup (the read list is not
+write-checked: other code writes the rows' values and flags); a helper on a
+@pure_in list (keccak256) is pure; a pure function writes the scratch bytes
+it reads; a value passed to an unannotated parameter or returned as plain
+leaves the checks, as units do; data reached through a pointer stored in
+memory is not tracked.
+
+### Tests
+
+- tests/gens (src-tl/tests/gens.run, run by scripts/test.sh's drivers
+  group): 17 reject programs, one per rule and form (60 a malformed
+  @stage; 150 an unknown generation; 151 a direct write and a write through a pointer helper;
+  152 an effect and an ender call; 153 a mutable read; 154 the stale-read
+  shape and its loop form; 155 a global and memory; 156 a parameter, a
+  global, a return and a staged call's result; 157 four arguments and a pointer key), and 5 ok
+  programs that scripts/test.sh also runs to exit 0 (ok_memo shows the memo
+  hit by a grower that breaks its contract, ok_cache the ender emptying
+  caches, ok_scratch a private scratch and helper, ok_fresh, ok_stage):
+  27 PASS (22 builds, 5 runs).
+- bugrev/ftc_entry_kept (docs/BUGS.md, "Planted generation bugs"): the fee
+  lane's kept balances[holder] entry put back in a plain global is 155 at
+  hd_fts_e = e + 1.
+- tests/gens/fuzz_memo.py: random programs over a grow-only table with
+  memoised lookups of 0 to 3 arguments (nested, in loops, across the ender)
+  and @cache stores, each built with the annotations and with them stripped
+  (the ender then clears the caches by hand): the exit checksums must
+  agree.
+- scripts/mutate.sh gains a gens area (gens.tl mutated; tests/gens builds,
+  runs and the fuzz).
+
+### Measured
+
+- Zero cost without memos: the compiler alone (1117e4e) builds the
+  validator, the follower and the offline builder byte for byte as the seed
+  does (sha256 10d7698d..., 5d945614..., 41fb177f...), and with exec/state.tl's
+  gen Sx and unit SxEnt@Sx (no memo, no cache) the validator and follower
+  are still those bytes. tlc builds itself to a fixed point (stage1 ==
+  stage2 == stage3); the analysis adds well under a second to the
+  validator's compile (phase timer: 0.4 s).
+- With the memos and caches: the validator is 7,373,605 bytes (7,377,661
+  before). Offline builder bench (scripts/node-build/bench.sh TXG=1
+  ACCOUNTS=1000 PER=48 FEED=4000 VALID=25 TASKSET=4, 48,000 transfers,
+  40,000 in blocks 2-11), under the shared lock on the Hand: whole-run
+  instructions:u 24,070.36M -> 24,061.64M (-8.7M, -0.036%, about -218 a
+  transaction; identical across 3 runs each); execution us/tx over blocks
+  2-11, interleaved: before 9.74, 10.50, 10.89 -> after 9.76, 10.28, 10.25
+  (noise: the Hand is shared). The first version, which always called both
+  hit hooks, cost +17.8M instructions (+444 a transaction); hd_ftg_hit now
+  calls a hook only when its own first test would not return at once.
+  The chains the two builders print are identical (CHECK runs).
+- tests/node/ft/run.sh (the lanes' blocks imported by an HD_FT=0
+  validator, three mixes: all_ok=1; difffuzz 6 seeds, 78 blocks, every
+  mode including TL_PARX: 0 divergences), tests/node/run.sh (node vectors:
+  4753 lines match), tests/node/check0 (validator and follower: 0
+  violations), bugrev/ftc_entry_kept and bugrev/table pass;
+  scripts/scorecard.sh --check is ok.
+- tests/gens/fuzz_memo.py: 0 differences over 90 programs (seed 1: 60, seed 2: 30).
+  Hand mutants of the memo code it kills: no ender clear of memos (9 of 40
+  differ), of caches (5 of 40), a wrong argument slot (2 of 40);
+  equivalent ones it cannot: keeping a 0 result (0 is the empty marker)
+  and dropping the alignment push (no tl0 code relies on stack alignment).
+- scripts/mutate.sh run gens 24 1: 21 mutants of gens.tl built, 15 killed
+  at first; of the 6 survivors, a deleted result-stage join (gn_estage)
+  was a test gap, now reject_stage_call (killed on a rerun of those
+  sites); the other 5 are equivalent (a loop bound one off at 64 or 256
+  iterations, a scan one token past a body's brace, an ignored return
+  value, and gn_attr's early check of "@stage()", which gn_fstage_of and
+  gn_stage1 also refuse with 60, now pinned by reject_attr_malformed).
+  tests/gens: 17 reject and 5 ok programs.
+
+## Implemented: footprint
+
+Status: section 3.1, first move 2, on branch hillclimb/footprint. gen0
+emits every node-bound op's depth-0 footprint with its algebra, the
+TL_PARX scheduler's phase 1 takes its keys from it for the TIP-20 calls
+that run spec-defined ops, and admission can ask for the exact slots. No
+new syntax and no new checker or tl0c diagnostic: the footprint is derived
+from the checked program, not stated, so a stated footprint the spec breaks
+(the error the design names) is the facts piece's.
+
+### What gen0 emits
+
+For every op of a program with node bindings (17 of the 18 generated
+modules; dex_price_kernel has none), inside the node bindings after
+P_slot (so the oracle's native side, which drops the bindings, is
+unchanged):
+
+    const P_FPD_OP = d;
+    fn P_fp_OP(c20, a, out, sl) -> n      // op OP's entries at out
+    fn P_fp(op, c20, a, out, sl) -> n     // the dispatcher, every op
+    fn P_fpd(op) -> d
+    const P_FP_MAX = m;                   // out holds 128 * m bytes
+
+Ops with the same entries share the first one's P_fp_OP (so the
+scorecard's duplicate bodies do not grow), and an op with no entries has
+no function (P_fp answers 0). a is the op's arguments as P_call takes them, c20 the account the program
+runs at (a parameter rather than P_acct(), so admission can ask about any
+token). An entry is 128 bytes: the 32-byte slot (P_slot's, the node's
+exact key, when sl != 0; phase 1 passes 0 and pays no keccak), the 20-byte
+account (an account cell's is its key's), a flags word at 56, and the two
+key words, big-endian, at 64 and 96. Flags:
+
+| bits | meaning |
+|---|---|
+| 0..1 | class of the (op, cell) pair: 1 read (the op writes the cell nowhere), 2 additive, 3 exact |
+| 2 / 5 (4 / 32) | a require reads it monotonically: needs it at least (lower window) / at most (upper window) something |
+| 3 (8) | written |
+| 4 (16) | the binding goes through the node's host (node slot C = N host LD ST), where the node keeps delta windows |
+| 6 / 7 (64 / 128) | the first / second key is an address |
+| 8..15, 16..23 | each key's parameter + 1 (0: a constant or none) |
+| 32..63 | the binding's word id (one per storage word; packed cells share it) |
+
+Additive means written only by += and -= and read only by monotone
+requires: lhs <= rhs, <, >= or > whose sides are sums, differences,
+products and quotients the cell enters in one direction (gen0 g0_fpm,
+g0_fpadir; values are unsigned and the checker proved no step wraps).
+Anything else is exact: a write by =, a read in a let, an if, a value or a
+key, an equality or a two-sided require, or a field of a packed word
+written (its write stores the word). A slot named by several entries (cells
+packed in one word) takes the strongest class. The depth is 0 when the
+entries are every key the op may touch, d when some key needs d cell reads
+first (those keys are left out: set_role's roles[sender][role_admins[role]]
+is depth 1), 255 when no fixed number reaches them (a loop's element, a
+walk's cursor, record, string, list and model cells, more than 48 keys).
+Transient cells, ghosts and inputs have no entries (not storage the op
+owns). Over the 167 node-bound ops: 133 depth 0, 21 depth 1, 13 depth 255;
+of their 335 entries 198 are read, 9 additive and 128 exact.
+examples/tip20_core.tl gives, for example:
+
+    transfer(from, to, amount)        balance[from] add+lower+host+written, balance[to] add+host+written
+    mint(to, amount)                  total_supply add+upper+host+written, supply_cap read+lower, balance[to] add
+    burn(from, amount)                balance[from] add+lower, total_supply add (no require reads it)
+    transfer_from(spender, from, to)  allowance[from][spender] exact (an if reads it), balances add
+
+The one new rejection is gen0's exit 4 for an op of a node-bound program
+named fp_X (its P_fp_ name could be op X's footprint function), with the
+message "op `fp_X` is named as the footprint function of another op"
+(tests/gen0/bad_op_fp.tl). No numbered error was added.
+
+### Phase 1 and admission (node/import.tl)
+
+From T8, imp_pxs_call takes a TIP-20 call's keys from imp_pxf_call
+(TL_PX_FP, default 1; 0 the hand-written cases, which also stay for blocks
+before T8, whose rewards step reads balances as values): the selector maps
+to the op it runs (transfer and its memo form, transferFrom and its memo
+form, mint, burn and their memo forms, burnBlocked and burnAt to
+tip20_core's transfer, transfer_from, mint and burn; approve to
+tip20_core's approve, whose cell is tip20_node's approve's, allowances at
+slot 10) and the footprint's entries become side-table key
+words: read entries none; exact ones (and additive ones the node reads
+directly) PXS_E; additive ones behind a host PXS_A, and when keyed by an
+address, that holder's account word, as the hand-written cases and the
+sender's balance key are (a contract a later call runs may read its own
+balance as a value, which that call's exact account word then joins).
+Other words are a hash of the slot with no keccak: a linear sum (mod 2^59)
+of the account's, the word id's and the key words' hashes, mixed. Phase 1
+runs before the sender is recovered, so a key at the caller's parameter
+(the spender, approve's owner) is stored as PXS_C (low bits 3, the sum
+without the caller's share) and worker 0 adds the sender's share in
+imp_px_sched's pass 1 (imp_pxf_word); allowance[owner][spender] is then one word whether
+approve or transferFrom named it (the hand-written path keyed transferFrom
+by its owner's address and approve by nothing).
+
+imp_fp_call(c20, snd, inp, n, out) is the admission and prefetch entry: a
+spec-defined TIP-20 call's entries with their exact slots (the caller's
+key set from the sender), at every fork; PXS_NONE for any other call. It
+covers the op's keys (balances, allowance, supply, cap), not the call's
+prelude (the token's paused, policy and reward words). It is not wired
+into the validator's admission.
+
+### Tests
+
+- tests/gen0/fp.sh (in tests/gen0/run.sh, GROUP=oracle): fp.tl (one op
+  per class rule), fp2.tl (packed fields, account cells) and
+  examples/tip20_core.tl: every op's flags and depth as fp.golden, and
+  tip20_core's slots for transfer_from and mint equal to the reference
+  layout's (cast index: balances at 9, allowances at 10, total_supply 8,
+  supply_cap 13); then a fuzz over a recording stub with keccak slots
+  (fz.tl): cover (every slot an op reads or writes is an entry's, a
+  written one marked written and not read), window (the op succeeds again
+  with a windowed or unread additive cell moved the safe way, and adds the
+  same amounts) and commute (two ops whose shared slots are additive or
+  read in both end in the same state in either order). 30,000 trials each:
+  fp cover 24,112, window 11,044, commute 5,460; fp2 30,000 / 17,880 /
+  12,672; tip20_core 30,000 / 23,131 / 8,733; no failure.
+- FP_MUT=1 tests/gen0/fp.sh: 11 mutants of gen0's analysis (a write by =
+  counted additive, a value read ignored, an equality counted monotone, a
+  difference's direction kept, a <= window flipped, a non-monotone require
+  read as a guard, an if read as a require, a constant key dropped, an
+  account cell at the program's account, a key node at depth 0, an access
+  left out): 11 of 11 killed (9 by the fuzz, 2 by the golden).
+- tests/gen0/run.sh: 177 checks pass (bad_op_fp.tl and fp.sh new).
+
+### Measured
+
+- Correctness. The synthetic chain (scripts/node-replay/synth.sh,
+  BLOCKS=40 TXS=16000: 656,000 transactions, 37.18 Ggas) replayed at
+  TL_PARX=3 with every root checked: all_ok=40, state, receipts, bloom and
+  gas all 40, in every run (17 runs over the three binaries below). The
+  mixed devnet run as a Y file (tests/node/par/sched.sh's): blk lines
+  identical to the sequential import, all_ok=1201, at TL_PARX=2 and 3.
+  tests/node/par/sched.sh passes; tests/node/par/run.sh passes every check
+  but "crit d=1: path within 2% of the wall time", a timing check of the
+  critical-path tracer that failed under load 10+; rerun under the lock it
+  missed once for main and once for this branch out of three each, so it
+  is load, not this change.
+- Refused records. With the committer waiting for every record
+  (TL_PARX_WAIT=1, so the count depends on the schedule alone) the synth
+  replay refuses 1,004 records with main, with TL_PX_FP=1 and with
+  TL_PX_FP=0, with the same groups (parx_sgrp 23,489, parx_smax 43): on
+  this mix (transfers, memos, mints, burns) the generated keys group
+  exactly as the hand-written ones. The mixed devnet run: parx_inv 136
+  (TL_PARX=2) and 161 (3) for both; keyed by the slot's own word instead
+  of the holder's account word (TL_PX_FP=2) it refuses 146 and 183, which
+  is why additive balance keys use the account word. Without waiting the
+  count follows the late records (timing): main 2,341 / 2,497 / 2,526,
+  this branch 2,630 / 2,401 / 2,567.
+- Speed. Synth replay at TL_PARX=3 on the 5-core Hand under the heavy
+  lock, interleaved, 3 rounds (Mgas/s): main 3,816.5 / 3,806.0 / 3,470.5
+  (median 3,806), TL_PX_FP=1 3,784.2 / 3,505.7 / 3,904.6 (median 3,784),
+  TL_PX_FP=0 on the same binary 3,812.0 / 3,408.4 / 3,581.7. Within the
+  noise: phase 1 hashes the generated keys without keccak (workers' summed
+  phase-1 time, TL_PAR_TIME=1: main 9.67 / 11.27 s, this branch 9.28 /
+  10.60 s). A box A/B is the lead's.
+- Binaries. Not byte-identical, by construction: every node-bound module
+  gains its footprint functions and import.tl the phase-1 glue. Follower
+  (STATE_FILES=full scripts/node-follow/build.sh) 6,573,317 -> 6,647,061
+  bytes, validator (scripts/node-devnet/build-validator.sh) 7,377,661 ->
+  7,447,309. The validator calls none of it (phase 1 is TL_PARX's,
+  imp_fp_call is not wired), and the replay's roots and blk lines above
+  are unchanged; the follower's behaviour differs only in which worker
+  phase 1 places a TIP-20 call on.
+- Scorecard (scripts/scorecard.sh --check): ok. hand_written_lines
+  39,537 -> 39,521 (the glue is @total, and so are imp_pxs_hash and
+  imp_pxs_put now), proven_lines 22,424 -> 24,361, trusted and duplicate
+  counts unchanged (dup_bodies 12: ops of one footprint share a function).
+  docs/scorecard.txt is left for the lead to lower after merging.
+- sh scripts/bootstrap.sh: fixed point (gen0.tl and import.tl are not in
+  tlc; the compiler sources use no new syntax).
+
+### Left out
+
+- The validator's admission prefetch is not wired (imp_fp_call is there
+  for it); the depth-1 footprints (d prefetch rounds) are not emitted.
+- The hand-written prediction stays for blocks before T8 and for calls
+  that are no spec-defined op (other TIP-20 selectors, contracts).
+- A stated footprint or class that the spec breaks is the facts piece
+  (tlc facts); this piece derives, it does not check a statement.
+- gen0's word id hashes the binding, so the same slot named through two
+  bindings (a program's cell and another's account cell) gets two
+  scheduler words: a missed join, never a wrong root.
+
+
+## Results on the integration branch (hillclimb/all)
+
+All four pieces merged (aara, facts, gens, footprint), seed rebuilt to a
+fixed point. Measured Nov 28 on bench machines:
+
+- Tests: scripts/test.sh on a 24-job bench machine (BUILD_JOBS=24): 1,447 passed,
+  3 failed; the 3 (two build lists missing aara.tl / tl0c/gens.tl, and
+  bugc's tip20_reward_finalise golden whose line moved 41 lines with the
+  facts clauses) are fixed in the commit that adds this section and pass
+  rerun alone (mutant_check 2/0, gens 27/0, hillclimb_facts 43/0, aara
+  46/0). The hosted Hand cannot run the whole suite (ulimit -u 276).
+- Replay A/B (ab.sh MODES=replay, synth 200 x 16,000, 16 cores, TL_PARX=15),
+  base 8226266 vs hillclimb/all, N=4: every block all_ok in every run;
+  13,694 ±7 vs 13,603 ±12 Mgas/s, -0.66% (95% CI [-0.75%, -0.58%]), a loss.
+  hillclimb/all with TL_PX_FP=0 vs =1, N=3: +0.54% (CI [-0.03%, +1.1%],
+  noise): the generated phase-1 footprints account for most of it. The
+  win footprints are for (exact admission prefetch, conflict groups before
+  execution) is not in this replay, whose keys the hand-written phase 1
+  already predicts; TL_PX_FP should default to 0 until a workload shows a
+  gain.
+- Moderato sync from genesis (scripts/node-replay/run.sh NET=moderato, the
+  hillclimb build, a bench machine): every block through the last summary matched state root, receipts, bloom and gas (last=367999 rcpt_ok=367999 state_ok=367999 all_ok=368000 txs_total=9623502 wall_ms=3915944 boundary_ok=17 0). The public RPC limits it to
+  ~94 blocks/s, so the 46.3M-block chain needs a block archive, not RPC.
+- Not measured: the gens memoisation on the validator's landed path (the
+  builder bench in the gens section measured -0.036% instructions).
+
+
+## On main
+
+The four pieces were brought onto main (hillclimb/main) as separate commits
+after main had made the whole compiler checked by default: every function
+of parse.tl, check.tl, tlc.tl, gen0.tl and src-tl/tl0c is `@total` unless it
+is `@trusted("reason")`, and no compiler file carries `@legacy;`. The new
+code checks the same way, with no new `@trusted` and no `@legacy;`:
+
+- aara: aara.tl checked as it was; parse.tl's sized-list test and the skip
+  over a vector clause moved into two checked helpers (tok_is_list,
+  op_skip_costv). tests/aara/fuzz.sh's counting interpreter appends its
+  counters as checked functions (interp.tl no longer ends in `@legacy;`).
+- facts: the recording in check.tl and the printing and clause checks in
+  tlc.tl were written for a `@legacy;` file. Their recursions (key, cell and
+  expression walks, the clause's key reader) take a `@rec` depth parameter
+  behind wrappers of the old names; table indexes, token positions and
+  counters are guarded where the old code would have trapped; the path an
+  error line prints is copied once into a fixed buffer instead of kept as a
+  pointer.
+- gens: tl0c/gens.tl checks by default (halting guards, `@capacity` on its
+  counters, `@rec` walks); its attribute words follow main's `@budget`;
+  the tests/gens programs check too.
+- footprint: gen0's footprint code checks (`@rec` walks, gen0's checked
+  array readers, counted statement loops); import.tl's phase-1 glue stays
+  `@total`.
+
+The 18 committed pc_lg_* modules are gen0's output byte for byte (meter and
+scorecard count them proven), and the seed is rebuilt to a fixed point with
+aara.tl and tl0c/gens.tl in seed/FILES, so the notes above that the seed is
+not regenerated no longer apply. Numbers and checks on main are in the
+list below.
+
+Checked on main (base 5ba9c7b): scripts/meter.sh --check ok (checked 89.6%,
+trusted table current, no @trusted function added: 1,141 with main's
+table); scripts/scorecard.sh --check ok (hand_written_lines 16,142 ->
+16,126, proven_lines 22,467 -> 24,404, trusted and legacy counts
+unchanged; the ratchet is tightened to the new values); sh
+scripts/bootstrap.sh ok (seed == stage1 == stage2, 1,760,099 bytes). The
+validator and the follower of main's tree built by main's seed and by
+this branch's seed are byte-identical (6,669,301 and 5,754,005 bytes), so
+aara, facts and the gens compiler change no code by themselves; this
+branch's own node (gens' memos and caches, footprint's functions) is
+6,734,893 and 5,819,597 bytes. GROUP=drivers 1,215 passed (the moved
+tip20_reward_finalise golden is fixed since; fuzz_tlc deep's seed
+3739811931 times out with main's seed too), GROUP=core 442 passed
+(bugrev/d3_vpx_churn needs 8 CPUs to fork its workers), GROUP=lang2,
+tests/gen0/run.sh (177) and tests/node/par/sched.sh pass.
