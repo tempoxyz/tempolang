@@ -7,10 +7,10 @@ parse.tl
 interp.tl
 x86.tl
 errs.tl
-gen.tl
+gen0.tl
 dst/rng.tl
 dst/store.tl
-dst/native.tl
+dst/native_g0.tl
 dst/modes.tl
 dst/steer2.tl
 dst/main.tl

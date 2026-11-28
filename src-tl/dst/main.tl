@@ -2,12 +2,15 @@
 // seeded SplitMix64 draws random operations of a tl-ledger program with the
 // same value distributions (a small address pool so aliasing is common,
 // zero and max amounts, existing cell values and their neighbours, infinite
-// allowances), runs each through the program's native code and checks every
+// allowances), runs each through the interpreter and through the module gen0
+// makes of the program (the code the node links) and checks every
 // invariant after each. The FNV-1a trace of outcomes equals the Rust DST's
 // for the same seed, so the streams are identical.
 //
-// stdin: the program's source. Its native code comes from gen.tl in the
-// same process (dst/native.tl), so nothing but tl0 runs. argv: [seed [n_seeds [n_ops [mode]]]], decimal or 0x hex;
+// stdin: the program's source. gen0 makes its module in the same process
+// and a module host built from it runs it (dst/native_g0.tl,
+// scripts/dst-host.sh, from the repository root), so nothing but tl0 runs.
+// argv: [seed [n_seeds [n_ops [mode]]]], decimal or 0x hex;
 // mode (default 0, the stream above) picks a generator of dst/modes.tl.
 // Output per seed: "seed 0x.. ops N ok N reverts N trace 0x..", then totals.
 // A failure prints "DST FAILURE seed=0x.. op#N: why" and exits 1.
