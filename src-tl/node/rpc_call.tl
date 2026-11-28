@@ -2376,12 +2376,12 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // A u64 field of the call's env (rc_set_env's copy).
-@total @pre(off <= BE_SIZE - 8) fn rc_be64(off: u64) -> u64 {
+@total @pre(off <= 192) fn rc_be64(off: u64) -> u64 {
     return load64(bufaddr(rc_benvb) + off);
 }
 
 // A u64 field of the head's env (import.tl imp_env; halts before the first import).
-@total @pre(off <= BE_SIZE - 8) fn rc_imp64(off: u64) -> u64 {
+@total @pre(off <= 192) fn rc_imp64(off: u64) -> u64 {
     if imp_env == 0 {
         rt_fatal(99);
     }
@@ -2469,7 +2469,7 @@ fn rc_enc_data() -> u64 {
 }
 
 // A u64 field of rc_base (rc_set_env's copy).
-@total @pre(off <= BE_SIZE - 8) fn rc_base64(off: u64) -> u64 {
+@total @pre(off <= 192) fn rc_base64(off: u64) -> u64 {
     return load64(bufaddr(rc_basev) + off);
 }
 
