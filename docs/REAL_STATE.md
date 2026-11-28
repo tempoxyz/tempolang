@@ -511,6 +511,63 @@ N=2 alternating):
   3.1 KB per transaction: the admission path, not the store, sets the
   ceiling here. No pipeline died.
 
+### m4-metal-large at 6a77e583, disk3 M2d (2026-11-28)
+
+Milestone M2d on main 6a77e583. Since M2c:
+- disk3's misses are served from a lagging view by default (d8465133);
+- checked record-table probes (ca8aa220) and seen-once (7c88bbb1);
+- the nonce-feeder and table-fill cuts (327b8b0, 67f8ba3);
+- the lone-node gossip fix (0cca20d0), which undoes a lone-node regression
+  from e28baa34, so main between e28baa34 and 0cca20d0 has no scoreboard.
+
+Bundle 0.1.0-tempolang+6a77e583a124 against Rust 1.19.0. 10 GiB ran on bench
+box 26 and 75 GiB on bench box 27, both EPYC 9254 with direct NVMe and the
+`performance` governor on all 48 CPUs. Clock gate: one busy core 4,150 /
+4,149 MHz, cores 0-7 all busy 4,050 / 4,055 MHz. 1 s sha3-256 micro on cpu 0:
+openssl 181-184 MB/s at 64 B, Python 1.76M hashes/s. A first box, held at
+2,499 MHz under the performance governor, failed the gate and was not used.
+**Rust and disk3 alternate in every round** (reth then disk3, disk3 then
+reth, reth then disk3); startup ran after every load.
+
+At 50k offered (TXGEN_CPUS=8-15, one pipeline), N=3:
+
+| Metric | Rust tempo | **disk3 6a77e583** | disk3 M2c 5a44c733 |
+|---|---|---|---|
+| Load, cold: tx/s | 23,913 [23,851-23,941] | **32,802 [32,702-32,950]** (1.37x Rust) | 30,575 |
+| Load, warm: tx/s | 23,754 [23,610-23,773] | **33,831 [33,828-33,966]** (1.42x Rust) | 30,092 |
+| Offered (RPC answered) cold / warm | 24,418 / 24,230 | 35,694 / 35,692 | 31,258 / 30,915 |
+| Send failed per phase, cold / warm | 0 / 0 | 9,667 / 9,413 (0.3%) | 0 / 0 |
+| Block p50 / p99, cold | 290 / 457 ms | 286 / 428 ms | 294 / 428 ms |
+| Block p50 / p99, warm | 291 / 474 ms | 278 / 430 ms | 292 / 429 ms |
+| Device read per tx, cold / warm | 424 / 123 B | 8 / 118 B | 22 / 170 B |
+| Node CPU, both phases / per tx (budget.py) | 1,399 s / 327 us | 846 s / **141 us** (1.76x over 80) | 740 s / 135 us |
+| Load memory peak (cgroup, incl. page cache) | 19.3 GB | 25.8 GB (at MEM_CAP) | 25.8 GB |
+| Import / startup to ready | 778 s / 0.28 s | 80 s / 5.61 s | 77 s / 5.43 s |
+| Datadir | 27.7 GB | 6.91 GB | 6.91 GB |
+
+- **disk3 is 1.37x Rust cold and 1.42x warm**, with every disk3 run above
+  Rust's best (23,941). It is +7% cold and +12% warm over M2c, and its
+  block p99 sits below Rust's in both phases.
+- CPU per transaction rises 4% (135 to 141 us): disk3 includes 7-12% more
+  transactions for 14% more node CPU.
+
+High-offered row at 10 GiB (TPS=150000 TXGEN_PIPES=4 TXGEN_CPUS=8-23
+LOAD_ACCOUNTS=1250 TXGEN_SEND_ARGS='--max-pending 0', node on CPUS=0-7,
+N=2 alternating):
+
+| Metric | Rust tempo | **disk3 6a77e583** | disk3 M2c |
+|---|---|---|---|
+| Included cold / warm: tx/s | 18,666 / 18,922 | **30,076 / 32,264** (1.61x / 1.71x Rust) | 29,519 / 24,245 |
+| Offered (RPC answered) cold / warm | 25,244 / 24,248 | 110,480 / 106,495 | 64,863 / 36,704 |
+| Send failed cold / warm (median) | 470,394 / 374,917 (21% / 17%) | 7,126,707 / 6,578,093 (72% / 69%) | 53% / 31% |
+| Block p50 / p99, cold | 291 / 1,195 ms | 342 / 557 ms | 328 / 508 ms |
+| Device read per tx, cold / warm | 836 / 325 B | 48 / 317 B | 60 / 3,085 B |
+| Node CPU per tx (budget.py) | 452 us | 218 us | 177 us |
+
+- disk3's RPC now answers ~110k calls/s under the flood, about 4.4x Rust's.
+  Its warm phase holds its cold rate (32,264 against 24,245 at M2c). No
+  pipeline died.
+
 ### NVMe 4 KiB random reads on the bench box (2026-11-26)
 
 fio 3.36 on bench box 9's data disk (Samsung PM9A3 MZQL23T8HCLS,
@@ -886,6 +943,17 @@ node CPU 142 us/tx (1.78x over the 80 us budget); import 615 s; datadir
 ahead of Rust. The load cgroup peak sits at MEM_CAP (25.8 GB, page cache
 included) without an OOM kill. From 10 to 75 GiB disk3 loses 9% cold
 (30,575 to 27,873), Rust 2%.
+
+**disk3 at 6a77e583, M2d (2026-11-28)**, bench box 27 (EPYC 9254, direct
+NVMe, performance governor, clock gate passed), N=3: cold **33,302
+[32,235-34,032]**, warm **32,515 [32,106-33,949]** tx/s (+19% over M2c's
+27,873); block p50/p99 cold 282 / 529 ms; device read per tx 34 / 511 B;
+node CPU 144 us/tx (1.80x over the 80 us budget); import 640 s; datadir
+48.3 GB; startup 5.81 s (RSS 8.9 GB). **1.41x Rust cold and 1.38x warm at
+75 GiB** (23,566 / 23,517 on bench box 25). The load cgroup peak sits at
+MEM_CAP (25.8 GB, page cache included) without an OOM kill. disk3 now holds
+its 10 GiB rate at 75 GiB (32,802 cold at 10 GiB, 33,302 at 75 GiB); Rust
+loses 2%.
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
