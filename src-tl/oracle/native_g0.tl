@@ -12,9 +12,9 @@
 const NAT_FAULT = 4;
 const NAT_SKIP = 5;          // never: gen0 runs every op
 
-var nat_tab: u64;
-var nat_cap: u64;
-var nat_used: u64;
+@range(140737488355328) var nat_tab: u64;
+@range(134217728) var nat_cap: u64;
+@range(134217728) var nat_used: u64;
 var nat_ready: u64;
 var nat_args: u64;
 var nat_stop_s: u64;
@@ -27,55 +27,71 @@ var nat_mut_on: u64;
 var nat_mut_at: u64;
 // 1 while a rollback op runs (g0m_put journals its writes)
 var nat_rb: u64;
+// The cells' first table (NAT_TAB0 entries; interp.tl's st_grow moves them
+// to a bigger one) and the module's argument words.
+const NAT_TAB0 = 64;
+const NAT_TAB0W = 896;
+var nat_tab_b: [u8; 7168];
+var nat_args_b: [u8; 384];
 
-fn nat_swap() -> u64 {
+@total fn nat_swap() -> u64 {
     let t = tab;
     tab = nat_tab;
     nat_tab = t;
-    t = tab_cap;
+    let c = tab_cap;
     tab_cap = nat_cap;
-    nat_cap = t;
-    t = tab_used;
+    nat_cap = c;
+    let u = tab_used;
     tab_used = nat_used;
-    nat_used = t;
+    nat_used = u;
     return 0;
 }
 
-fn nat_init() -> u64 {
-    nat_cap = 64;
-    nat_tab = arena_alloc(nat_cap * ENT_WORDS * 8);
-    nat_used = 0;
-    nat_args = arena_alloc(MAX_PARAMS * 32);
+@total fn nat_init() -> u64 {
+    nat_reset();
+    nat_args = bufaddr(nat_args_b);
     w_init();
     return 0;
 }
 
-fn nat_reset() -> u64 {
+// Empty the cells: a zeroed first table again.
+@total fn nat_reset() -> u64 {
+    let b = bufaddr(nat_tab_b);
     let i = 0;
-    while i < nat_cap * ENT_WORDS fuel MAX_TAB {
-        store64(nat_tab + i * 8, 0);
+    while i < NAT_TAB0W fuel NAT_TAB0W {
+        store64(b + i * 8, 0);
         i = i + 1;
     }
+    if b >= 140737488355328 {
+        exit(77);
+        return 0;
+    }
+    nat_tab = b;
+    nat_cap = NAT_TAB0;
     nat_used = 0;
     return 0;
 }
 
-fn nat_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@total fn nat_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     nat_swap();
-    st_put(s, k0, k1, v);
+    side_st_put(s, k0, k1, v);
     nat_swap();
     return 0;
 }
 
-fn nat_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@total fn nat_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     nat_swap();
-    st_get(d, s, k0, k1);
+    side_get(d, s, k0, k1);
     nat_swap();
     return 0;
 }
 
 // Limb slot q = the word at p.
-fn g0n_in(q: u64, p: u64) -> u64 {
+@total @span(p, 32) fn g0n_in(q: u64, p: u64) -> u64 {
+    if q >= U_LIMBS / 4 {
+        rt_fatal(2);
+        return 0;
+    }
     let j = 0;
     while j < 4 fuel 4 {
         limb[q * 4 + j] = load64(p + 8 * j);
@@ -87,10 +103,10 @@ fn g0n_in(q: u64, p: u64) -> u64 {
 // The module's cells (called inside nat_call, where the tables are swapped
 // already), keys and value through slots IS_K0, IS_K1 and IS_V (st_grow
 // uses IS_T2 and IS_CUR).
-fn g0m_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@total @span(d, 32, k0, 32, k1, 32) fn g0m_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     g0n_in(IS_K0, k0);
     g0n_in(IS_K1, k1);
-    st_get(IS_V, s, IS_K0, IS_K1);
+    side_get(IS_V, s, IS_K0, IS_K1);
     let j = 0;
     while j < 4 fuel 4 {
         store64(d + 8 * j, limb[IS_V * 4 + j]);
@@ -103,32 +119,36 @@ fn g0m_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
 // value in IS_CUR), so its revert after writes leaves the cells as they
 // were, as the interpreter's own call does (any other op reverts before
 // its first write).
-fn g0m_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@total @span(k0, 32, k1, 32, v, 32) fn g0m_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     g0n_in(IS_K0, k0);
     g0n_in(IS_K1, k1);
     if nat_rb {
-        st_get(IS_CUR, s, IS_K0, IS_K1);
-        journal(s);
+        side_get(IS_CUR, s, IS_K0, IS_K1);
+        g0n_journal(s);
     }
     g0n_in(IS_V, v);
-    return st_put(s, IS_K0, IS_K1, IS_V);
+    return side_st_put(s, IS_K0, IS_K1, IS_V);
+}
+
+@trusted("calls interp.tl's journal until interp.tl is checked by the compiler swarm") fn g0n_journal(s: u64) -> u64 {
+    return journal(s);
 }
 
 // A fresh op's unpacked read ("node fresh"): the replay's cells are not
 // packed words, so there is nothing to forget.
-fn g0m_pfresh() -> u64 {
+@total fn g0m_pfresh() -> u64 {
     return 0;
 }
 
 // A fresh let's packed word ("node fresh OP CELL"): likewise nothing to
 // forget.
-fn g0m_pforget(s: u64, k0: u64, k1: u64) -> u64 {
+@total fn g0m_pforget(s: u64, k0: u64, k1: u64) -> u64 {
     return 0;
 }
 
 // The error table (gen.tl's Program::errors, the module's numbering).
 // Native-only jcc mutants have no meaning here: 2 (the replay stops).
-fn nat_compile() -> u64 {
+@trusted("calls gen.tl's g_errors until gen.tl is checked by the compiler swarm") fn nat_compile() -> u64 {
     if nat_mut_on {
         return 2;
     }
@@ -145,7 +165,7 @@ fn nat_compile() -> u64 {
     return 0;
 }
 
-fn nat_mutate(op: u64, n: u64) -> u64 {
+@total fn nat_mutate(op: u64, n: u64) -> u64 {
     nat_mut_op = op;
     nat_mut_n = n;
     nat_mut_on = 1;
@@ -162,34 +182,49 @@ var pa_len: u64;
 var nat_cd: u64;
 var nat_cw: u64;
 const NAT_CD_WORDS = 4096;
-fn nat_abi(op: u64) -> u64 {
-    if nat_cd == 0 {
-        nat_cd = arena_alloc(NAT_CD_WORDS * 32);
-        nat_cw = arena_alloc(32);
+var nat_cd_b: [u8; 131072];
+var nat_cw_b: [u8; 32];
+@total fn nat_abi(op: u64) -> u64 {
+    nat_cd = bufaddr(nat_cd_b);
+    nat_cw = bufaddr(nat_cw_b);
+    if op >= MAX_OPS {
+        rt_fatal(31);
+        return 0;
     }
     let np = op_np[op];
+    let p0 = op_p0[op];
     let o = np * 32;
     let p = 0;
     while p < np fuel MAX_PARAMS {
         g0m_aj[p] = p;
         g0m_an[p] = 0;
-        lr_set(nat_cw, 0, 0, 0, 0);
-        if pa_role[op_p0[op] + p] == 1 {
+        lr_set(bufaddr(nat_cw_b), 0, 0, 0, 0);
+        let k = p0 + p;
+        if k >= MAX_ALL_PARAMS {
+            rt_fatal(31);
+            return 0;
+        }
+        if pa_role[k] == 1 {
             let n = it_alen[p];
-            if o / 32 + 1 + n > NAT_CD_WORDS {
+            if n > NAT_CD_WORDS || o > NAT_CD_WORDS * 32 || o / 32 + 1 + n > NAT_CD_WORDS {
                 rt_fatal(31);
+                return 0;
             }
             g0m_an[p] = n;
-            lr_set(nat_cw, o, 0, 0, 0);
+            lr_set(bufaddr(nat_cw_b), o, 0, 0, 0);
             w_to_be(nat_cd, p * 32, nat_cw);
-            lr_set(nat_cw, n, 0, 0, 0);
+            lr_set(bufaddr(nat_cw_b), n, 0, 0, 0);
             w_to_be(nat_cd, o, nat_cw);
             o = o + 32;
-            let k = 0;
-            while k < n fuel NAT_CD_WORDS {
-                w_to_be(nat_cd, o, it_aptr[p] + k * 32);
+            let i = 0;
+            while i < n fuel NAT_CD_WORDS {
+                w_to_be(nat_cd, o, wadd(it_aptr[p], i * 32));
+                if o > NAT_CD_WORDS * 32 {
+                    rt_fatal(31);
+                    return 0;
+                }
                 o = o + 32;
-                k = k + 1;
+                i = i + 1;
             }
         } else {
             w_to_be(nat_cd, p * 32, nat_cw);
@@ -202,15 +237,35 @@ fn nat_abi(op: u64) -> u64 {
 }
 
 // Run op through the module with arguments IS_ARG.. on the side's cells.
-fn nat_call(op: u64) -> u64 {
-    nat_calls = nat_calls + 1;
+@total fn nat_call(op: u64) -> u64 {
+    nat_calls = wadd(nat_calls, 1);
     nat_abi(op);
+    if op >= MAX_OPS {
+        rt_fatal(31);
+        return 0;
+    }
+    let n = op_np[op] * 4;
     let j = 0;
-    while j < op_np[op] * 4 fuel 48 {
-        store64(nat_args + j * 8, limb[IS_ARG * 4 + j]);
+    while j < n fuel 48 {
+        store64(bufaddr(nat_args_b) + j * 8, limb[IS_ARG * 4 + j]);
         j = j + 1;
     }
-    // The constants as the replay set them (TOKEN from NEW).
+    let r = g0n_run(op);
+    if r == 0 {
+        return STOP_NONE;
+    }
+    if r == LR_FAULT || r > g_n_errs {
+        nat_faults = wadd(nat_faults, 1);
+        return NAT_FAULT;
+    }
+    nat_stop_s = g_err_s[r - 1];
+    nat_stop_e = g_err_e[r - 1];
+    return STOP_REVERT;
+}
+
+// The constants as the replay set them (TOKEN from NEW), then op on the
+// side's cells, rolled back when a rollback op fails.
+@trusted("g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it), and interp.tl's rollback until interp.tl is checked by the compiler swarm") fn g0n_run(op: u64) -> u64 {
     let c = 0;
     while c < n_consts fuel MAX_CONSTS {
         let p = g0m_const(c);
@@ -231,15 +286,5 @@ fn nat_call(op: u64) -> u64 {
     jr_n = 0;
     nat_rb = 0;
     nat_swap();
-    if r == 0 {
-        return STOP_NONE;
-    }
-    if r == LR_FAULT || r > g_n_errs {
-        nat_faults = nat_faults + 1;
-        return NAT_FAULT;
-    }
-    nat_stop_s = g_err_s[r - 1];
-    nat_stop_e = g_err_e[r - 1];
-    return STOP_REVERT;
+    return r;
 }
-@legacy;

@@ -69,10 +69,22 @@ const LAST_OP = 1;
 const MSG_LEN = 753;
 var msgs: [u8; MSG_LEN] = "replay: cannot read the trace\nreplay: truncated frame header\nreplay: frame too long\nreplay: truncated frame\ndivergence step  op replay: bad CELLS request\nreplay: state not in the program: replay: CELLS reply does not match its list\ncell  tl  ref replay: bad EXTERNS reply\nreplay: extern not in the program: okrevert fault overflowfault underflowerror  outcome tl not-in-program ref outcome tl replay: not a TLORTRC1 trace\nreplay: request without a reply\nreplay: unknown request tag replay:  ops,  matched,  divergences ( cells)\nscan:  ops ( ok,  revert,  error),  env,  regrant,  externs,  cells requests over  cells\n cells,  times,  permits\ncover:  ops ok and checked,  witnesses,  edits; uncovered:replay: bad WITNESS reply\nreplay: bad EXTERNS2 reply\n";
 
-fn put_msg(o: u64, n: u64) -> u64 {
+@total fn put_msg(o: u64, n: u64) -> u64 {
+    if o > MSG_LEN {
+        tr_die(2);
+        return 0;
+    }
+    if n > MSG_LEN - o {
+        tr_die(2);
+        return 0;
+    }
     let i = 0;
     while i < n fuel MSG_LEN {
-        put(msgs[o + i]);
+        let k = o + i;
+        if k >= MSG_LEN {
+            break;
+        }
+        put(msgs[k]);
         i = i + 1;
     }
     return 0;
@@ -80,6 +92,7 @@ fn put_msg(o: u64, n: u64) -> u64 {
 
 var tr_fd: u64;
 var tr_buf: u64;
+var tr_bufb: [u8; 1048640];
 var tr_len: u64;
 var tr_pos: u64;
 var tr_eof: u64;
@@ -101,6 +114,7 @@ var rp_buf: [u8; 6291456];
 var cl_n: u64;
 var cl_st: [u64; MAX_CELLS];
 var cl_k: u64;
+var cl_kb: [u8; 4194304];
 
 var rp_ops: u64;
 var rp_matched: u64;
@@ -131,7 +145,7 @@ var nmsgs: [u8; NMSG_LEN] = "native fault native: gen.tl refuses the program\n f
 // The native side's line: "native: N ops, M matched, D divergences (C
 // cells)", and ", skipped (gen0) K" inside the parenthesis' close when
 // gen.tl left K ops to gen0 (oracle/live.tl prints it too).
-fn put_native() -> u64 {
+@total fn put_native() -> u64 {
     put_nmsg(13, 8); // "native: "
     put_num(rn_ops);
     put_msg(490, 6); // " ops, "
@@ -151,10 +165,22 @@ fn put_native() -> u64 {
     return 0;
 }
 
-fn put_nmsg(o: u64, n: u64) -> u64 {
+@total fn put_nmsg(o: u64, n: u64) -> u64 {
+    if o > NMSG_LEN {
+        tr_die(2);
+        return 0;
+    }
+    if n > NMSG_LEN - o {
+        tr_die(2);
+        return 0;
+    }
     let i = 0;
     while i < n fuel NMSG_LEN {
-        put(nmsgs[o + i]);
+        let k = o + i;
+        if k >= NMSG_LEN {
+            break;
+        }
+        put(nmsgs[k]);
         i = i + 1;
     }
     return 0;
@@ -166,6 +192,7 @@ const WT_CAP = 64;
 var wt_pend: u64;
 var wt_n: u64;
 var wt_w: u64;
+var wt_wb: [u8; 2048];
 var rp_wit: u64;
 var rp_edits: u64;
 // Coverage: per op, the ops the reference ran OK that matched every cell.
@@ -179,38 +206,75 @@ var cov_ok: [u64; MAX_OPS];
 }
 
 // Make k bytes available at tr_pos; 1 when they are.
-fn tr_ensure(k: u64) -> u64 {
-    if tr_len - tr_pos >= k {
+@total fn tr_ensure(k: u64) -> u64 {
+    let b = bufaddr(tr_bufb);
+    let len = tr_len;
+    let pos = tr_pos;
+    if len > TR_BUF {
+        tr_die(2);
+        return 0;
+    }
+    if pos > len {
+        tr_die(2);
+        return 0;
+    }
+    if len - pos >= k {
         return 1;
     }
     if tr_eof {
         return 0;
     }
-    let rem = tr_len - tr_pos;
+    let rem = len - pos;
+    if rem > 64 {
+        tr_die(2);
+        return 0;
+    }
     let i = 0;
     while i < rem fuel 64 {
-        store8(tr_buf + i, load8(tr_buf + tr_pos + i));
+        let a = pos + i;
+        if a >= TR_BUF {
+            tr_die(2);
+            return 0;
+        }
+        store8(b + i, load8(b + a));
         i = i + 1;
     }
     tr_len = rem;
     tr_pos = 0;
+    len = rem;
     // Stop as soon as k bytes are there: a pipe (live.tl) has no more yet.
-    while tr_len - tr_pos < k fuel TR_BUF {
-        let r = syscall6(SYS_READ, tr_fd, tr_buf + tr_len, TR_BUF - tr_len, 0, 0, 0);
+    if k > 64 {
+        tr_die(2);
+        return 0;
+    }
+    // Each read brings at least one byte, so k <= 64 reads do.
+    let it = 0;
+    while it < 64 fuel 64 {
+        if len >= k || len >= TR_BUF {
+            break;
+        }
+        it = it + 1;
+        let r = syscall6(SYS_READ, tr_fd, b + len, TR_BUF - len, 0, 0, 0);
         if slt(r, 0) == 1 {
             rp_msg_read();
             tr_die(2);
+            return 0;
         }
         if r == 0 {
             tr_eof = 1;
             break;
         }
-        tr_len = tr_len + r;
+        if r > TR_BUF - len {
+            tr_die(2);
+            return 0;
+        }
+        len = len + r;
+        tr_len = len;
     }
-    return tr_len - tr_pos >= k;
+    return len >= k;
 }
 
-fn rp_msg_read() -> u64 {
+@total fn rp_msg_read() -> u64 {
     put_msg(0, 30); // "replay: cannot read the trace\n"
     return 0;
 }
@@ -219,7 +283,7 @@ fn rp_msg_read() -> u64 {
 // Read one frame into (tag, n, words at w); 0 at a clean end of file.
 var fr_tag: u64;
 var fr_n: u64;
-fn tr_frame(w: u64) -> u64 {
+@total @span(w, TC_FWB) fn tr_frame(w: u64) -> u64 {
     if !tr_ensure(8) {
         if tr_len != tr_pos {
             put_msg(30, 31); // "replay: truncated frame header\n"
@@ -227,26 +291,40 @@ fn tr_frame(w: u64) -> u64 {
         }
         return 0;
     }
-    let h = load64(tr_buf + tr_pos);
-    tr_pos = tr_pos + 8;
+    let b = bufaddr(tr_bufb);
+    let pos = tr_pos;
+    if pos > TR_BUF - 8 {
+        tr_die(2);
+        return 0;
+    }
+    let h = load64(b + pos);
+    tr_pos = pos + 8;
     fr_tag = h & M32;
     fr_n = h >> 32;
     if fr_n > FW_CAP {
         put_msg(61, 23); // "replay: frame too long\n"
         tr_die(2);
+        return 0;
     }
+    let n = fr_n;
     let i = 0;
-    while i < fr_n fuel FW_CAP {
+    while i < n fuel FW_CAP {
         if !tr_ensure(32) {
             put_msg(84, 24); // "replay: truncated frame\n"
             tr_die(2);
+            return 0;
         }
-        let j = 0;
-        while j < 4 fuel 4 {
-            store64(w + i * 32 + j * 8, load64(tr_buf + tr_pos + j * 8));
-            j = j + 1;
+        pos = tr_pos;
+        if pos > TR_BUF - 32 {
+            tr_die(2);
+            return 0;
         }
-        tr_pos = tr_pos + 32;
+        let d = w + i * 32;
+        store64(d, load64(b + pos));
+        store64(d + 8, load64(b + pos + 8));
+        store64(d + 16, load64(b + pos + 16));
+        store64(d + 24, load64(b + pos + 24));
+        tr_pos = pos + 32;
         i = i + 1;
     }
     return 1;
@@ -254,8 +332,8 @@ fn tr_frame(w: u64) -> u64 {
 
 // The reply just read (fr_tag, fr_n, words at rp_w) to request rq_tag, a
 // v3 DELTA expanded (oracle/trc.tl), into rp_tag and rp_n.
-fn tr_reply() -> u64 {
-    tc_dec(rq_tag, fr_tag, fr_n, rp_w);
+@total fn tr_reply() -> u64 {
+    tc_dec(rq_tag, fr_tag, fr_n, rp_rpb());
     if tc_bad {
         put_msg(84, 24); // "replay: truncated frame\n"
         tr_die(2);
@@ -322,22 +400,30 @@ fn tr_reply() -> u64 {
     return 0;
 }
 
-fn put_hexd(d: u64) -> u64 {
+@total fn put_hexd(d: u64) -> u64 {
     if d < 10 {
         return put('0' + d);
+    }
+    if d > 15 {
+        tr_die(2);
+        return 0;
     }
     return put('a' + d - 10);
 }
 
 // A word (4 limbs at w) as 0x hex without leading zeros.
-fn put_hex(w: u64) -> u64 {
+@total @span(w, 32) fn put_hex(w: u64) -> u64 {
     put('0');
     put('x');
     let started = 0;
     let i = 64;
     while i > 0 fuel 64 {
         i = i - 1;
-        let d = (load64(w + (i / 16) * 8) >> ((i % 16) * 4)) & 15;
+        let l = i / 16;
+        if l >= 4 {
+            break;
+        }
+        let d = (load64(w + l * 8) >> ((i % 16) * 4)) & 15;
         if d != 0 || started || i == 0 {
             put_hexd(d);
             started = 1;
@@ -348,7 +434,11 @@ fn put_hex(w: u64) -> u64 {
 
 // The same, for a limb slot.
 var hx: [u8; 32];
-fn put_hex_slot(a: u64) -> u64 {
+@total fn put_hex_slot(a: u64) -> u64 {
+    if a >= U_LIMBS / 4 {
+        tr_die(2);
+        return 0;
+    }
     let j = 0;
     while j < 4 fuel 4 {
         store64(bufaddr(hx) + j * 8, limb[a * 4 + j]);
@@ -374,9 +464,23 @@ fn put_hex_slot(a: u64) -> u64 {
 
 // The arguments a frame carries for op: its parameters but its for loops'
 // elements (role 3, after the parameters).
-fn rp_nargs(op: u64) -> u64 {
+@total fn rp_nargs(op: u64) -> u64 {
+    if op >= MAX_OPS {
+        tr_die(2);
+        return 0;
+    }
+    let p0 = op_p0[op];
+    let np = op_np[op];
     let n = 0;
-    while n < op_np[op] && pa_role[op_p0[op] + n] != 3 fuel MAX_PARAMS {
+    while n < np fuel MAX_PARAMS {
+        let k = p0 + n;
+        if k >= MAX_ALL_PARAMS {
+            tr_die(2);
+            return 0;
+        }
+        if pa_role[k] == 3 {
+            break;
+        }
         n = n + 1;
     }
     return n;
@@ -428,15 +532,28 @@ fn rp_nargs(op: u64) -> u64 {
 // NEW's OK reply names the reference token first: a program constant named
 // TOKEN takes its value (the reference token's address is derived, so
 // tip20.tl's placeholder 0x20c0...01 is replaced, as full::with_token does).
-fn set_token() -> u64 {
+@total fn set_token() -> u64 {
     if rp_tag != 0 || rp_n == 0 {
         return 0;
     }
     let c = 0;
     while c < n_consts fuel MAX_CONSTS {
+        if c >= MAX_CONSTS {
+            break;
+        }
         let s = cn_s[c];
-        if cn_e[c] - s == 5 && src[s] == 'T' && src[s + 1] == 'O' && src[s + 2] == 'K' && src[s + 3] == 'E' && src[s + 4] == 'N' {
-            slot_from(CN_SLOT + c, rp_w);
+        let e = cn_e[c];
+        if s > MAX_SRC - 5 {
+            tr_die(2);
+            return 0;
+        }
+        if e >= s {
+            if e - s == 5 && src[s] == 'T' && src[s + 1] == 'O' && src[s + 2] == 'K' && src[s + 3] == 'E' && src[s + 4] == 'N' {
+                slot_from(CN_SLOT + c, rp_rpw(0));
+            }
+        } else {
+            tr_die(2);
+            return 0;
         }
         c = c + 1;
     }
@@ -446,10 +563,14 @@ fn set_token() -> u64 {
 // The tl side. side hook: a further side (oracle3-native's gen.tl code)
 // mirrors each of these three.
 // Cell (state s, keys in slots k0, k1) = slot v.
-fn side_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@total fn side_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if rp_native {
         nat_put(s, k0, k1, v);
     }
+    return side_st_put(s, k0, k1, v);
+}
+
+@trusted("calls interp.tl's st_put until interp.tl is checked by the compiler swarm") fn side_st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     return st_put(s, k0, k1, v);
 }
 
@@ -460,51 +581,118 @@ fn side_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
 
 // Run op with its arguments in slots IS_ARG..: a STOP_* code, and for
 // STOP_REVERT the reason's name in src[stop_s..stop_e].
-fn side_call(op: u64) -> u64 {
+@trusted("calls interp.tl's interp_call until interp.tl is checked by the compiler swarm") fn side_call(op: u64) -> u64 {
     return interp_call(op);
 }
 
 // Keys of cell c into IS_K0, IS_K1.
-fn cell_keys(c: u64) -> u64 {
-    slot_from(IS_K0, cl_k + c * 64);
-    slot_from(IS_K1, cl_k + c * 64 + 32);
+@total fn cell_keys(c: u64) -> u64 {
+    slot_from(IS_K0, cl_kw(c, 0));
+    slot_from(IS_K1, cl_kw(c, 1));
     return 0;
 }
 
-fn put_cell(c: u64) -> u64 {
+// Key word j (0 or 1) of cell c.
+@total @span(return, 32) fn cl_kw(c: u64, j: u64) -> u64 {
+    if c >= MAX_CELLS || j >= 2 {
+        tr_die(2);
+        return bufaddr(cl_kb);
+    }
+    return bufaddr(cl_kb) + c * 64 + j * 32;
+}
+
+// Words k of the request and reply frames and of the WITNESS reply.
+@total @span(return, 32) fn rp_rqw(k: u64) -> u64 {
+    if k >= FW_CAP {
+        tr_die(2);
+        return bufaddr(rq_buf);
+    }
+    return bufaddr(rq_buf) + k * 32;
+}
+
+@total @span(return, 32) fn rp_rpw(k: u64) -> u64 {
+    if k >= FW_CAP {
+        tr_die(2);
+        return bufaddr(rp_buf);
+    }
+    return bufaddr(rp_buf) + k * 32;
+}
+
+@total @span(return, 32) fn wt_wd(k: u64) -> u64 {
+    if k >= WT_CAP {
+        tr_die(2);
+        return bufaddr(wt_wb);
+    }
+    return bufaddr(wt_wb) + k * 32;
+}
+
+// The request and reply frames whole (TC_FW words each).
+@total @span(return, TC_FWB) fn rp_rqb() -> u64 {
+    return bufaddr(rq_buf);
+}
+
+@total @span(return, TC_FWB) fn rp_rpb() -> u64 {
+    return bufaddr(rp_buf);
+}
+
+@total @span(d, 32, a, 32) fn rp_wcopy(d: u64, a: u64) -> u64 {
+    store64(d, load64(a));
+    store64(d + 8, load64(a + 8));
+    store64(d + 16, load64(a + 16));
+    store64(d + 24, load64(a + 24));
+    return 0;
+}
+
+@total fn put_cell(c: u64) -> u64 {
+    if c >= MAX_CELLS {
+        tr_die(2);
+        return 0;
+    }
     let s = cl_st[c];
+    if s >= MAX_STATES {
+        tr_die(2);
+        return 0;
+    }
     put_src(st_s[s], st_e[s]);
     if st_kind[s] >= 1 {
         put('[');
-        put_hex(cl_k + c * 64);
+        put_hex(cl_kw(c, 0));
         put(']');
     }
     if st_kind[s] == 2 {
         put('[');
-        put_hex(cl_k + c * 64 + 32);
+        put_hex(cl_kw(c, 1));
         put(']');
     }
     return 0;
 }
 
-fn put_div_head() -> u64 {
+@total fn put_div_head() -> u64 {
     put_msg(108, 16); // "divergence step "
     put_num(rp_step);
     put_msg(124, 4); // " op "
+    if rp_op >= MAX_OPS {
+        tr_die(2);
+        return 0;
+    }
     put_src(op_s[rp_op], op_e[rp_op]);
     return put(' ');
 }
 
 // A CELLS request with m > 0 sets the list.
-fn set_list() -> u64 {
+@total fn set_list() -> u64 {
     if rq_n % 3 != 0 || rq_n / 3 > MAX_CELLS {
         put_msg(128, 26); // "replay: bad CELLS request\n"
         tr_die(2);
+        return 0;
     }
     cl_n = rq_n / 3;
     let c = 0;
-    while c < cl_n fuel MAX_CELLS {
-        let w = rq_w + c * 96;
+    while c < MAX_CELLS fuel MAX_CELLS {
+        if c >= cl_n {
+            break;
+        }
+        let w = rp_rqw(c * 3);
         let s = rp_find_state(w);
         if s == NIL {
             put_msg(154, 34); // "replay: state not in the program: "
@@ -513,25 +701,26 @@ fn set_list() -> u64 {
             tr_die(2);
         }
         cl_st[c] = s;
-        let j = 0;
-        while j < 8 fuel 8 {
-            store64(cl_k + c * 64 + j * 8, load64(w + 32 + j * 8));
-            j = j + 1;
-        }
+        rp_wcopy(cl_kw(c, 0), rp_rqw(c * 3 + 1));
+        rp_wcopy(cl_kw(c, 1), rp_rqw(c * 3 + 2));
         c = c + 1;
     }
     return 0;
 }
 
 // Compare (cmp = 1) or load the reply's values into the state.
-fn do_cells(cmp: u64) -> u64 {
+@total fn do_cells(cmp: u64) -> u64 {
     if rp_tag != 0 || rp_n != cl_n {
         put_msg(188, 44); // "replay: CELLS reply does not match its list\n"
         tr_die(2);
+        return 0;
     }
     let c = 0;
-    while c < cl_n fuel MAX_CELLS {
-        let w = rp_w + c * 32;
+    while c < MAX_CELLS fuel MAX_CELLS {
+        if c >= cl_n {
+            break;
+        }
+        let w = rp_rpw(c);
         cell_keys(c);
         if cmp {
             side_get(IS_V, cl_st[c], IS_K0, IS_K1);
@@ -545,7 +734,7 @@ fn do_cells(cmp: u64) -> u64 {
                 put_hex(w);
                 put('\n');
                 rp_bad = 1;
-                rp_cells = rp_cells + 1;
+                rp_cells = wadd(rp_cells, 1);
                 cell_keys(c);
             }
         }
@@ -562,7 +751,7 @@ fn do_cells(cmp: u64) -> u64 {
                 put_hex(w);
                 put('\n');
                 rn_bad = 1;
-                rn_cells = rn_cells + 1;
+                rn_cells = wadd(rn_cells, 1);
             }
         }
         slot_from(IS_V, w);
@@ -572,14 +761,20 @@ fn do_cells(cmp: u64) -> u64 {
     return 0;
 }
 
-fn do_externs() -> u64 {
+@total fn do_externs() -> u64 {
     if rp_tag != 0 || rp_n % 3 != 0 {
         put_msg(246, 26); // "replay: bad EXTERNS reply\n"
         tr_die(2);
+        return 0;
+    }
+    let n = rp_n / 3;
+    if n > MAX_CELLS {
+        tr_die(2);
+        return 0;
     }
     let i = 0;
-    while i < rp_n / 3 fuel MAX_CELLS {
-        let w = rp_w + i * 96;
+    while i < n fuel MAX_CELLS {
+        let w = rp_rpw(i * 3);
         let s = rp_find_state(w);
         if s == NIL {
             put_msg(272, 35); // "replay: extern not in the program: "
@@ -587,9 +782,9 @@ fn do_externs() -> u64 {
             put('\n');
             tr_die(2);
         }
-        slot_from(IS_K0, w + 32);
+        slot_from(IS_K0, rp_rpw(i * 3 + 1));
         u_zero(IS_K1);
-        slot_from(IS_V, w + 64);
+        slot_from(IS_V, rp_rpw(i * 3 + 2));
         side_put(s, IS_K0, IS_K1, IS_V);
         i = i + 1;
     }
@@ -599,14 +794,20 @@ fn do_externs() -> u64 {
 // Close the pending op: matched unless a mismatch was reported.
 // EXTERNS2: (name, k0, k1, value) quadruples, for two-key externs; written
 // through side_put, so every side gets them.
-fn do_externs2() -> u64 {
+@total fn do_externs2() -> u64 {
     if rp_tag != 0 || rp_n % 4 != 0 {
         put_msg(726, 27); // "replay: bad EXTERNS2 reply\n"
         tr_die(2);
+        return 0;
+    }
+    let n = rp_n / 4;
+    if n > MAX_CELLS {
+        tr_die(2);
+        return 0;
     }
     let i = 0;
-    while i < rp_n / 4 fuel MAX_CELLS {
-        let w = rp_w + i * 128;
+    while i < n fuel MAX_CELLS {
+        let w = rp_rpw(i * 4);
         let s = rp_find_state(w);
         if s == NIL {
             put_msg(272, 35); // "replay: extern not in the program: "
@@ -614,9 +815,9 @@ fn do_externs2() -> u64 {
             put('\n');
             tr_die(2);
         }
-        slot_from(IS_K0, w + 32);
-        slot_from(IS_K1, w + 64);
-        slot_from(IS_V, w + 96);
+        slot_from(IS_K0, rp_rpw(i * 4 + 1));
+        slot_from(IS_K1, rp_rpw(i * 4 + 2));
+        slot_from(IS_V, rp_rpw(i * 4 + 3));
         side_put(s, IS_K0, IS_K1, IS_V);
         i = i + 1;
     }
@@ -624,37 +825,39 @@ fn do_externs2() -> u64 {
 }
 
 // WITNESS: keep the reply's words for the next OP.
-fn do_witness() -> u64 {
+@total fn do_witness() -> u64 {
     if rp_tag != 0 || rp_n == 0 || rp_n > WT_CAP {
         put_msg(700, 26); // "replay: bad WITNESS reply\n"
         tr_die(2);
+        return 0;
     }
+    let n = rp_n;
     let i = 0;
-    while i < rp_n * 4 fuel 256 {
-        store64(wt_w + i * 8, load64(rp_w + i * 8));
+    while i < n fuel WT_CAP {
+        rp_wcopy(wt_wd(i), rp_rpw(i));
         i = i + 1;
     }
-    wt_n = rp_n;
+    wt_n = n;
     wt_pend = 1;
     return 0;
 }
 
-fn finish_op() -> u64 {
+@total fn finish_op() -> u64 {
     if rp_pending {
         if rp_bad {
-            rp_div = rp_div + 1;
+            rp_div = wadd(rp_div, 1);
         } else {
-            rp_matched = rp_matched + 1;
-            if rp_okref && rp_op != NIL {
-                cov_ok[rp_op] = cov_ok[rp_op] + 1;
+            rp_matched = wadd(rp_matched, 1);
+            if rp_okref && rp_op < MAX_OPS {
+                cov_ok[rp_op] = wadd(cov_ok[rp_op], 1);
             }
         }
         if rn_ran {
-            rn_ops = rn_ops + 1;
+            rn_ops = wadd(rn_ops, 1);
             if rn_bad {
-                rn_div = rn_div + 1;
+                rn_div = wadd(rn_div, 1);
             } else {
-                rn_matched = rn_matched + 1;
+                rn_matched = wadd(rn_matched, 1);
             }
         }
     }
@@ -665,7 +868,7 @@ fn finish_op() -> u64 {
     return 0;
 }
 
-fn put_tl_outcome(r: u64) -> u64 {
+@total fn put_tl_outcome(r: u64) -> u64 {
     if r == STOP_NONE {
         return put_msg(307, 2); // "ok"
     }
@@ -679,51 +882,65 @@ fn put_tl_outcome(r: u64) -> u64 {
     return put_msg(330, 15); // "fault underflow"
 }
 
-fn put_ref_outcome() -> u64 {
+@total fn put_ref_outcome() -> u64 {
     if rp_tag == 0 {
         return put_msg(307, 2); // "ok"
     }
     if rp_tag == 1 && rp_n >= 1 {
         put_msg(309, 7); // "revert "
-        return put_nm(rp_w);
+        return put_nm(rp_rpw(0));
     }
     put_msg(345, 6); // "error "
+    let n = rp_n;
+    if n > FW_CAP {
+        tr_die(2);
+        return 0;
+    }
     let i = 0;
-    while i < rp_n fuel FW_CAP {
-        put_nm(rp_w + i * 32);
+    while i < n fuel FW_CAP {
+        put_nm(rp_rpw(i));
         i = i + 1;
     }
     return 0;
 }
 
-fn do_op() -> u64 {
-    rp_ops = rp_ops + 1;
+// Word k of the words an op runs with: the WITNESS reply (wt) or the
+// request.
+@total @span(return, 32) fn rp_aw(wt: u64, k: u64) -> u64 {
+    if wt {
+        return wt_wd(k);
+    }
+    return rp_rqw(k);
+}
+
+@total fn do_op() -> u64 {
+    rp_ops = wadd(rp_ops, 1);
     rp_step = rp_steps;
-    rp_steps = rp_steps + 1;
+    rp_steps = wadd(rp_steps, 1);
     rp_pending = 1;
     rp_bad = 0;
     rp_okref = rp_tag == 0;
     // The words the op runs with (on every side): the WITNESS reply when one
     // came first; words after the arguments are call context for the
     // reference.
-    let aw = rq_w;
+    let wt = 0;
     let an = rq_n;
     if wt_pend {
-        aw = wt_w;
+        wt = 1;
         an = wt_n;
         wt_pend = 0;
-        rp_wit = rp_wit + 1;
+        rp_wit = wadd(rp_wit, 1);
     }
     let op = NIL;
     if an >= 1 {
-        op = rp_find_op(aw);
+        op = rp_find_op(rp_aw(wt, 0));
     }
     if op == NIL || an < rp_nargs(op) + 1 {
         put_msg(108, 16); // "divergence step "
         put_num(rp_step);
         put_msg(124, 4); // " op "
         if rq_n >= 1 {
-            put_nm(rq_w);
+            put_nm(rp_rqw(0));
         }
         put_msg(351, 31); // " outcome tl not-in-program ref "
         put_ref_outcome();
@@ -732,20 +949,34 @@ fn do_op() -> u64 {
         rp_op = NIL;
         return 0;
     }
+    if op >= MAX_OPS {
+        tr_die(2);
+        return 0;
+    }
     rp_op = op;
     let na = rp_nargs(op);
+    let p0 = op_p0[op];
     let p = 0;
     while p < na fuel MAX_PARAMS {
-        slot_from(IS_ARG + p, aw + (p + 1) * 32);
+        slot_from(IS_ARG + p, rp_aw(wt, p + 1));
         // An array (lang3; only as the op's last parameter): its word is
         // its first element and the frame's words after the arguments are
         // the rest; an array before the last parameter is its word alone.
-        if pa_role[op_p0[op] + p] == 1 {
+        let k = p0 + p;
+        if k >= MAX_ALL_PARAMS {
+            tr_die(2);
+            return 0;
+        }
+        if pa_role[k] == 1 {
             let n = 1;
             if p + 1 == na {
+                if an < na {
+                    tr_die(2);
+                    return 0;
+                }
                 n = an - na;
             }
-            it_arr_set(p, aw + (p + 1) * 32, n);
+            it_arr_set(p, rp_aw(wt, p + 1), n);
         } else {
             it_arr_set(p, 0, 0);
         }
@@ -756,7 +987,7 @@ fn do_op() -> u64 {
     if rp_tag == 0 {
         same = r == STOP_NONE;
     } else if rp_tag == 1 && rp_n >= 1 {
-        same = r == STOP_REVERT && nm_eq(rp_w, stop_s, stop_e);
+        same = r == STOP_REVERT && nm_eq(rp_rpw(0), stop_s, stop_e);
     }
     if !same {
         put_div_head();
@@ -776,30 +1007,35 @@ fn do_op() -> u64 {
 // An op the native side skipped: the cells the interpreter wrote (its
 // journal, kept after a call that succeeded; a revert rolled them back)
 // get the interpreter's values, so the native cells stay the same state.
-fn native_mirror() -> u64 {
-    rn_skip = rn_skip + 1;
+// Word off / 8 of interp.tl's journal entry i (JR_WORDS words each).
+@trusted("raw load from interp.tl's journal block (blk_at(IP_JR, ..)), entry i < jr_n, until interp.tl is checked by the compiler swarm") fn rp_jr(i: u64, off: u64) -> u64 {
+    return load64(blk_at(IP_JR, i * JR_WORDS * 8) + off);
+}
+
+@total fn native_mirror() -> u64 {
+    rn_skip = wadd(rn_skip, 1);
     if stop != STOP_NONE {
         return 0;
     }
     let i = 0;
     // jr_n reaches MAX_STMTS + IT_WALK_JR + 1 (interp.tl journal: @range(81922))
     while i < jr_n fuel 81922 {
-        let e = blk_at(IP_JR, i * JR_WORDS * 8);
         let j = 0;
         while j < 4 fuel 4 {
-            limb[IS_K0 * 4 + j] = load64(e + 8 + j * 8);
-            limb[IS_K1 * 4 + j] = load64(e + 40 + j * 8);
+            limb[IS_K0 * 4 + j] = rp_jr(i, 8 + j * 8);
+            limb[IS_K1 * 4 + j] = rp_jr(i, 40 + j * 8);
             j = j + 1;
         }
-        st_get(IS_V, load64(e), IS_K0, IS_K1);
-        nat_put(load64(e), IS_K0, IS_K1, IS_V);
+        let s = rp_jr(i, 0);
+        side_get(IS_V, s, IS_K0, IS_K1);
+        nat_put(s, IS_K0, IS_K1, IS_V);
         i = i + 1;
     }
     return 0;
 }
 
 // The same op natively: compile on first use, run, compare the outcome.
-fn native_op(op: u64) -> u64 {
+@total fn native_op(op: u64) -> u64 {
     if !nat_ready {
         let c = nat_compile();
         if c == 2 {
@@ -812,6 +1048,10 @@ fn native_op(op: u64) -> u64 {
         }
         if nat_mut_on {
             put_nmsg(13, 8); // "native: "
+            if nat_mut_op >= MAX_OPS {
+                tr_die(2);
+                return 0;
+            }
             put_src(op_s[nat_mut_op], op_e[nat_mut_op]);
             put_nmsg(48, 18); // " flipped jcc at 0x"
             put_hex_u64(nat_mut_at);
@@ -828,7 +1068,7 @@ fn native_op(op: u64) -> u64 {
     if rp_tag == 0 {
         same = r == STOP_NONE;
     } else if rp_tag == 1 && rp_n >= 1 {
-        same = r == STOP_REVERT && nm_eq(rp_w, nat_stop_s, nat_stop_e);
+        same = r == STOP_REVERT && nm_eq(rp_rpw(0), nat_stop_s, nat_stop_e);
     }
     if !same {
         put_div_head();
@@ -850,9 +1090,12 @@ fn native_op(op: u64) -> u64 {
     return 0;
 }
 
-fn put_hex_u64(v: u64) -> u64 {
+@total fn put_hex_u64(v: u64) -> u64 {
     let n = 1;
-    while (v >> (4 * n)) != 0 && n < 16 fuel 16 {
+    while n < 16 fuel 16 {
+        if (v >> (4 * n)) == 0 {
+            break;
+        }
         n = n + 1;
     }
     while n > 0 fuel 16 {
@@ -863,7 +1106,7 @@ fn put_hex_u64(v: u64) -> u64 {
 }
 
 // Apply the current pair (rq_*, rp_*) to the tl side.
-fn rp_pair() -> u64 {
+@total fn rp_pair() -> u64 {
     if rq_tag == T_CELLS {
         if rq_n > 0 {
             set_list();
@@ -884,11 +1127,11 @@ fn rp_pair() -> u64 {
     } else if rq_tag == T_WITNESS {
         do_witness();
     } else if rq_tag == T_EDIT {
-        rp_steps = rp_steps + 1;
-        rp_edits = rp_edits + 1;
+        rp_steps = wadd(rp_steps, 1);
+        rp_edits = wadd(rp_edits, 1);
         rp_last = LAST_LOAD;
     } else if rq_tag == T_ENV {
-        rp_steps = rp_steps + 1;
+        rp_steps = wadd(rp_steps, 1);
         rp_last = LAST_LOAD;
     } else if rq_tag == T_NEW {
         set_token();
@@ -905,12 +1148,12 @@ fn rp_pair() -> u64 {
 }
 
 // The frame buffers and the cell list's keys.
-fn rp_alloc() -> u64 {
-    tr_buf = arena_alloc(TR_BUF + 64);
+@total fn rp_alloc() -> u64 {
+    tr_buf = bufaddr(tr_bufb);
     rq_w = bufaddr(rq_buf);
     rp_w = bufaddr(rp_buf);
-    cl_k = arena_alloc(MAX_CELLS * 64);
-    wt_w = arena_alloc(WT_CAP * 32);
+    cl_k = bufaddr(cl_kb);
+    wt_w = bufaddr(wt_wb);
     tc_init();
     return 0;
 }
@@ -918,11 +1161,14 @@ fn rp_alloc() -> u64 {
 // "cover: n/N ops ok and checked, W witnesses, E edits; uncovered: op ...":
 // n of the program's N ops ran OK on the reference and matched every cell
 // at least once.
-fn put_cover() -> u64 {
+@total fn put_cover() -> u64 {
     let n = 0;
     let o = 0;
     while o < n_ops fuel MAX_OPS {
-        if cov_ok[o] > 0 {
+        if o >= MAX_OPS {
+            break;
+        }
+        if cov_ok[o] > 0 && n < MAX_OPS {
             n = n + 1;
         }
         o = o + 1;
@@ -938,6 +1184,9 @@ fn put_cover() -> u64 {
     put_msg(682, 18); // " edits; uncovered:"
     o = 0;
     while o < n_ops fuel MAX_OPS {
+        if o >= MAX_OPS {
+            break;
+        }
         if cov_ok[o] == 0 {
             put(' ');
             put_src(op_s[o], op_e[o]);
@@ -948,7 +1197,7 @@ fn put_cover() -> u64 {
 }
 
 // Print "cover: ..." and "replay: N ops, M matched, D divergences (C cells)".
-fn rp_summary() -> u64 {
+@total fn rp_summary() -> u64 {
     put_cover();
     put_msg(482, 8); // "replay: "
     put_num(rp_ops);
@@ -966,26 +1215,34 @@ fn rp_summary() -> u64 {
 }
 
 // Replay the trace at path; returns the number of divergent ops.
-fn replay(path: u64) -> u64 {
-    tr_fd = syscall6(SYS_OPEN, path, 0, 0, 0, 0, 0);
+// Whether the trace starts with a known magic.
+@total fn tr_magic_ok() -> u64 {
+    let m = load64(bufaddr(tr_bufb));
+    return m == MAGIC_V1 || m == MAGIC_V2 || m == TC_MAGIC3;
+}
+
+@total fn replay(path: u64) -> u64 {
+    tr_fd = sys_open(path, 0, 0);
     if slt(tr_fd, 0) == 1 {
         rp_msg_read();
         tr_die(2);
     }
     rp_alloc();
-    if !tr_ensure(8) || (load64(tr_buf) != MAGIC_V1 && load64(tr_buf) != MAGIC_V2 && load64(tr_buf) != TC_MAGIC3) {
+    if !tr_ensure(8) || !tr_magic_ok() {
         put_msg(393, 29); // "replay: not a TLORTRC1 trace\n"
         tr_die(2);
     }
     tr_pos = 8;
     rp_last = LAST_LOAD;
-    while 1 fuel TR_FUEL {
-        if !tr_frame(rq_w) {
+    let it = 0;
+    while it < TR_FUEL fuel TR_FUEL {
+        it = it + 1;
+        if !tr_frame(rp_rqb()) {
             break;
         }
         rq_tag = fr_tag;
         rq_n = fr_n;
-        if !tr_frame(rp_w) {
+        if !tr_frame(rp_rpb()) {
             put_msg(422, 32); // "replay: request without a reply\n"
             tr_die(2);
         }
@@ -995,7 +1252,7 @@ fn replay(path: u64) -> u64 {
     finish_op();
     sys_close(tr_fd);
     rp_summary();
-    return rp_div + rn_div;
+    return wadd(rp_div, rn_div);
 }
 
 // Read the trace at path without a program: check its framing and count
@@ -1006,45 +1263,44 @@ var sc_ok: u64;
 var sc_rev: u64;
 var sc_err: u64;
 var sc_cells: u64;
-fn scan(path: u64) -> u64 {
-    tr_fd = syscall6(SYS_OPEN, path, 0, 0, 0, 0, 0);
+@total fn scan(path: u64) -> u64 {
+    tr_fd = sys_open(path, 0, 0);
     if slt(tr_fd, 0) == 1 {
         rp_msg_read();
         tr_die(2);
     }
-    tr_buf = arena_alloc(TR_BUF + 64);
-    rq_w = bufaddr(rq_buf);
-    rp_w = bufaddr(rp_buf);
-    tc_init();
-    if !tr_ensure(8) || (load64(tr_buf) != MAGIC_V1 && load64(tr_buf) != MAGIC_V2 && load64(tr_buf) != TC_MAGIC3) {
+    rp_alloc();
+    if !tr_ensure(8) || !tr_magic_ok() {
         put_msg(393, 29); // "replay: not a TLORTRC1 trace\n"
         tr_die(2);
     }
     tr_pos = 8;
-    while 1 fuel TR_FUEL {
-        if !tr_frame(rq_w) {
+    let it = 0;
+    while it < TR_FUEL fuel TR_FUEL {
+        it = it + 1;
+        if !tr_frame(rp_rqb()) {
             break;
         }
         rq_tag = fr_tag;
         rq_n = fr_n;
-        if !tr_frame(rp_w) {
+        if !tr_frame(rp_rpb()) {
             put_msg(422, 32); // "replay: request without a reply\n"
             tr_die(2);
         }
         tr_reply();
         if rq_tag < 32 {
-            sc_req[rq_tag] = sc_req[rq_tag] + 1;
+            sc_req[rq_tag] = wadd(sc_req[rq_tag], 1);
         }
         if rq_tag == T_CELLS && rq_n > 0 {
             sc_cells = rq_n / 3;
         }
         if rq_tag == T_OP {
             if rp_tag == 0 {
-                sc_ok = sc_ok + 1;
+                sc_ok = wadd(sc_ok, 1);
             } else if rp_tag == 1 {
-                sc_rev = sc_rev + 1;
+                sc_rev = wadd(sc_rev, 1);
             } else {
-                sc_err = sc_err + 1;
+                sc_err = wadd(sc_err, 1);
             }
         }
     }
@@ -1073,4 +1329,3 @@ fn scan(path: u64) -> u64 {
     put_msg(633, 9); // " permits\n"
     return 0;
 }
-@legacy;
