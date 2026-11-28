@@ -1665,7 +1665,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 56.4% of src-tl function lines.
 
-Ratchet: legacy files <= 363 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 362 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2170,6 +2170,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_decode.tl` | `dbx_epoll_wait` | raw syscall: epoll_wait(ep) of one event into its own 16-byte dbx_ev, timeout 0 |
 | `src-tl/drivers/engine_decode.tl` | `dbx_futex_wake` | raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw |
 | `src-tl/drivers/gen0.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
+| `src-tl/drivers/interp.tl` | `cmd_op` | lang3 array arguments are stored raw into the di_ab arena block (DI_AWORDS * 32 bytes), each count checked against DI_AWORDS before the stores; calls run_op |
+| `src-tl/drivers/interp.tl` | `cmd_put` | calls interp.tl's st_put, the @legacy differential-spec interpreter (compiler swarm); its slot indexes are G_K0, G_K1, G_V |
+| `src-tl/drivers/interp.tl` | `run_op` | calls interp.tl's interp_call, st_count, st_hash and it_check_invariants, the @legacy differential-spec interpreter (compiler swarm) |
+| `src-tl/drivers/interp.tl` | `cmd_dump` | reads interp.tl's state table through ent(i) (i < tab_cap and MAX_TAB), raw 112-byte entries of the @legacy interpreter |
+| `src-tl/drivers/interp.tl` | `gen_put` | calls interp.tl's st_put, the @legacy differential-spec interpreter (compiler swarm) |
+| `src-tl/drivers/interp.tl` | `ir_interesting` | calls interp.tl's st_get, the @legacy differential-spec interpreter (compiler swarm) |
+| `src-tl/drivers/interp.tl` | `ir_go` | tlc run's entry: calls lex.tl's lex, parse.tl's program and interp.tl's interp_init and interp_reset, still @legacy compiler files |
 | `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
