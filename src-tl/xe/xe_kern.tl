@@ -1,7 +1,8 @@
 // xe_kern.tl: the xe engine's serial execution kernel for the admitted
 // TIP-20 transfer shape (docs/engine/xe_kernel_shape.md): one 0x76
 // transaction on the expiring nonce, the payer the sender, one call
-// transfer(to, amount) into a TIP-20, its fee in a named USD TIP-20. It is
+// transfer(to, amount) or transferWithMemo(to, amount, memo) into a TIP-20,
+// its fee in a named USD TIP-20. It is
 // node/handler_ft.tl's lanes (hd_ftf_resolve, hd_ftn_mark, hd_ftf_pre,
 // hd_ftt_call, hd_ftf_post) over struct-of-arrays state instead of the
 // state.tl entries: every slot is a cell found by an account index, a token
@@ -115,6 +116,26 @@ const XE_WINDOW = 300;            // MAX_EXPIRY_SECS from T11
 const XE_MARGIN = 4401;           // the lane's margin: cold SLOAD 2100 + SSTORE stipend 2300 + 1
 const XE_U64 = 18446744073709551615;
 
+// The record's admission flags (word 8, bits 16 and up). Bits 4-7 of them
+// (word bits 20-23) are the call's kind, as in XR's flags (src-tl/xe/
+// xe_rec.tl), so the leader copies the nibble: XE_K_TRANSFER, transfer(to,
+// amount) (selector 0xa9059cbb, 68 bytes of calldata; 0, a record written
+// without a kind, is transfer too), or XE_K_MEMO, transferWithMemo(to,
+// amount, memo) (selector 0x95777d59, 100 bytes): the same reads, writes,
+// checks and order, 30 more gas of input (4 words) and, on success, its
+// TransferWithMemo LOG4 after Transfer. The memo's bytes are not read
+// here: no state depends on them; the receipt builder takes them
+// (TransferWithMemo's third topic, the bloom) from the raw transaction.
+// Any other kind, and any other admission flag (XE_RF_OTHER), is XE_SLOW.
+const XE_K_SHIFT = 20;
+const XE_K_TRANSFER = 1;
+const XE_K_MEMO = 2;
+const XE_RF_OTHER = 18446744073693757440;   // bits 16 and up but the kind's 20-23
+// transferWithMemo's input words (4 x 30) and TransferWithMemo(from, to,
+// amount, memo): 4 topics, 32 data bytes (375 + 4 * 375 + 8 * 32)
+const XE_MEMO_IN = 120;
+const XE_MEMO_LOG = 2131;
+
 // The call's gas (node/handler_ft.tl hd_ftt_call, T12+, outside zones):
 // input 90 (3 words), is_initialized's warm account read 100, the token's
 // paused, the registry's token_transfer_policies[token] and the token's
@@ -122,7 +143,8 @@ const XE_U64 = 18446744073709551615;
 // them; else cold 2100), the keychain's TLOAD 100, receive_policies[to]
 // (cold 2100), balances[from] (warm when it is the fee token's payer slot)
 // and its SSTORE, balances[to] (cold) and its SSTORE, and LOG3 with 32 data
-// bytes (375 + 3 * 375 + 8 * 32 = 1756).
+// bytes (375 + 3 * 375 + 8 * 32 = 1756). transferWithMemo (XE_K_MEMO):
+// input 120 (4 words) instead of 90, and after Transfer its LOG4 (2131).
 @total @pre(same <= 1) fn xe_cfg_gas(same: u64) -> u64 {
     if same == 1 {
         return 300;
@@ -355,16 +377,17 @@ const XE_U64 = 18446744073709551615;
 //
 // The record (XE_REC bytes, little-endian words):
 //    0 sender index | recipient index << 32 (the sender pays: no sponsor)
-//    8 token id | fee token id << 8 | admission flags << 16 (nonzero: the
-//      decoder saw something past this kernel: an amount of 2^128 or more,
+//    8 token id | fee token id << 8 | admission flags << 16: the call's
+//      kind in their bits 4-7 (XE_K_*), any other bit set means the
+//      decoder saw something past this kernel (an amount of 2^128 or more,
 //      a max fee or priority fee of 2^64 or more, a valid_after, a
-//      signature other than secp256k1 without a keychain: XE_SLOW)
+//      signature other than secp256k1 without a keychain): XE_SLOW
 //   16 amount, low 64 bits      24 amount, high 64 bits
 //   32 gas limit                40 max fee per gas
 //   48 max priority fee per gas 56 valid_before
 //   64 intrinsic gas (21000 + signature gas + 4 per calldata token +
 //      13000 for the expiring nonce)   72 the EIP-7623 floor (21000 + 10
-//      per token)
+//      per token); the tokens are the whole calldata's, memo included
 //   80 the replay hash (32 bytes: keccak256(0x76 || signing payload ||
 //      sender), admission's)
 //  112 out: status | gas used << 8   120 out: the fee charged (token units)
@@ -385,7 +408,8 @@ const XE_U64 = 18446744073709551615;
     let a1 = load64(r + 8);
     let tok = a1 & 255;
     let ftk = (a1 >> 8) & 255;
-    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (a1 >> 16) != 0 || s == t {
+    let kind = (a1 >> XE_K_SHIFT) & 15;
+    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (a1 & XE_RF_OTHER) != 0 || kind > XE_K_MEMO || s == t {
         xe_none(m, r, XE_SLOW);
         return wo;
     }
@@ -508,6 +532,14 @@ const XE_U64 = 18446744073709551615;
     let ntlo = 0;
     let nthi = 0;
     let callg = 0;
+    // the call's input gas and its success logs: transfer's, or
+    // transferWithMemo's (XE_K_MEMO)
+    let cin = 90;
+    let clog = 1756;
+    if kind == XE_K_MEMO {
+        cin = XE_MEMO_IN;
+        clog = 1756 + XE_MEMO_LOG;
+    }
     if (parts & XP_XFER) != 0 {
         if (cfg_t & XC_PLAIN) == 0 || ft != 0 || (fs & (XF_SLOW | XF_WIDE)) != 0 {
             xe_none(m, r, XE_SLOW);
@@ -518,7 +550,7 @@ const XE_U64 = 18446744073709551615;
             slf = 100;
         }
         // input, account read, the three config slots, TLOAD, receive policy, balances[from]
-        callg = 2390 + xe_cfg_gas(same) + slf;
+        callg = cin + 2300 + xe_cfg_gas(same) + slf;
         nflo = sbb(flo, amlo, 0);
         nfhi = sbb(fhi, amhi, carry());
         if carry() != 0 {
@@ -555,7 +587,7 @@ const XE_U64 = 18446744073709551615;
             }
             // balances[from]: dirty when the fee debited it (orig != cur)
             let ocf = 1 - same;
-            callg = callg + xe_sst_gas(unch, ocf) + 2100 + xe_sst_gas(unch, 1) + 1756;
+            callg = callg + xe_sst_gas(unch, ocf) + 2100 + xe_sst_gas(unch, 1) + clog;
         }
     }
     // gas: intrinsic + the call, no refund on these paths, at least the floor

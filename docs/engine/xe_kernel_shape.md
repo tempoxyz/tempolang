@@ -1,6 +1,6 @@
 # The xe kernel's transaction shape: what one TIP-20 transfer reads, writes and checks
 
-Status: X-M0 (2026-11-28), derived from source at 5ba9c7b (node/handler_ft.tl's lanes and node/handler.tl's hd_aa around them; the generated precompiles they mirror). This becomes a section of docs/EXEC_ENGINE.md. Kernel: src-tl/xe/xe_kern.tl; microbenchmark and check: src-tl/xe/drivers/xe_kernbench.tl, scripts/engine/xe_kern.sh.
+Status: X-M0 (2026-11-28), derived from source at 5ba9c7b; the transferWithMemo section from source at 81f8824 (node/handler_ft.tl's lanes and node/handler.tl's hd_aa around them; the generated precompiles they mirror). This becomes a section of docs/EXEC_ENGINE.md. Kernel: src-tl/xe/xe_kern.tl; microbenchmark and check: src-tl/xe/drivers/xe_kernbench.tl, scripts/engine/xe_kern.sh.
 
 ## The shape
 
@@ -56,21 +56,42 @@ The call's gas with the warm set the lanes leave (handler_ft.tl hd_ftt_call; T7+
 | transfer in the fee token, success | 90 + 100 + 3 x 100 (config warm from the fee lane) + 100 (TLOAD) + 2,100 (receive policy) + 100 (balances[from] warm) + 100 (dirty SSTORE) + 2,100 + 2,900 (balances[to]) + 1,756 (LOG3, 32 data bytes) = 9,646 | 44,230 |
 | transfer in another token, success | 90 + 100 + 3 x 2,100 + 100 + 2,100 + 2,100 + 2,900 + 2,100 + 2,900 + 1,756 = 20,446 | 55,030 |
 | InsufficientBalance, fee token | 2,790 (to and including the balances[from] read) | 37,374 |
-| InsufficientBalance, other token | 8,790 | 43,374 |
+| InsufficientBalance, other token | 90 + 100 + 3 x 2,100 + 100 + 2,100 + 2,100 = 10,790 | 45,374 |
 | amount 0 | each SSTORE 100 (unchanged) | |
 
-The revert rows are the generic path's gas to its failing check (tempo_precompile_call's np_gas_used: the gas spent, the rest returned); the kernel's check pins them, but they have not been compared with a Rust receipt.
+The revert rows are the generic path's gas to its failing check (tempo_precompile_call's np_gas_used: the gas spent, the rest returned); the kernel's check pins them (groups 3 and 17), but they have not been compared with a Rust receipt. (This table said 8,790 for the other-token revert until the memo work; the kernel always computed 10,790, the sum above.)
 
 ## Receipt, logs and bloom
 
 Status 1 (success) or 0 (revert), cumulative gas used, logs in order: on success Transfer(from, to, amount) by the token (address, topics [0xddf252ad...b3ef, pad(from), pad(to)], data u(amount)), then the fee log Transfer(payer, FeeManager, actual) by the fee token (hd_logs_build appends it after the call's logs); on revert the fee log only. Bloom: keccak256 of each log's address (20 bytes) and each topic (32 bytes), three 11-bit indices from the hash's first six bytes: the token, the topic, pad(from), pad(to), the fee token, pad(payer), pad(FeeManager). All but pad(from)/pad(to)/pad(payer) are constants; those three are per account and can be cached with the account.
+
+## transferWithMemo
+
+txgen's public-mix sends transferWithMemo as its most common transaction (template public_transfer_memo, 40 of the mix's 65 transfer weights): the same 0x76 transaction as public_transfer (from a random user, gas limit 300,000, fee token pathUSD named, expiring nonce with a drawn 64-bit nonce, valid for 25 s, one call into pathUSD or AlphaUSD, amount 1, a recipient from the funded bloat holders) with the call transferWithMemo(to, amount, memo), memo random_bytes: 32. So every field of the shape above holds, and only the call differs:
+
+- Selector 0x95777d59, calldata 100 bytes: the selector, the address word, the amount word, the memo word (bytes32, any value; nothing checks it). The generic dispatcher takes 100 or more bytes (np_need(n, 3), node/pc_lg_tip20_node.tl:1722); the kernel's shape is exactly 100, as transfer's is exactly 68 (hd_ft_admit, node/handler_ft.tl:54, refuses everything but transfer, so today every memo transfer runs the generic handler).
+- The call (node/pc_lg_tip20_node.tl:1722, the same tlg_tip20_node_transfer and np_t20_xfer_em as transfer, with the form word's memo bit set): np_t20_xfer_em (node/pc_tip20.tl:1023) runs np_t20_transfer with hm = 1 (pc_tip20.tl:566): the same validate_transfer (np_t20_validate_k: recipient, paused, policies, the keychain's TLOAD, the receive policy), the same _transfer (np_t20_move: the two balances, Transfer(from, to, amount)), then np_t20_xfer_tail (pc_tip20.tl:600) emits TransferWithMemo(from, to, amount, memo) (np_t20_ev_memo, pc_tip20.tl:338) after Transfer. Slots read and written, their order, warm marks and every failure (reject, revert, generic) are transfer's. The output is empty (np_out_len 0) where transfer returns true: neither reaches the receipt or the gas.
+- Gas: the input costs 4 words, not 3 (np_input_cost, node/pc.tl:604: ceil(100 / 32) x 30 = 120, 30 more), charged first, so it is in every row including the reverts; on success TransferWithMemo is a LOG4 with 32 data bytes (np_emit, pc.tl:524: 375 + 4 x 375 + 8 x 32 = 2,131). The memo word's calldata tokens join the intrinsic gas (32 bytes: 32 + 3 per nonzero byte, so 128 when all are nonzero; each zero byte 3 fewer). The EIP-7623 floor cannot bind: intrinsic 34,000 + 4 x tokens exceeds 21,000 + 10 x tokens below 2,166 tokens, and 100 bytes are at most 400.
+
+| case | call gas | used, the check's calldata (274 tokens: intrinsic 35,096) | used, public-mix (271 tokens: intrinsic 35,084) |
+|---|---|---|---|
+| fee token, success | 9,646 + 30 + 2,131 = 11,807 | 46,903 | 46,891 |
+| other token, success | 20,446 + 30 + 2,131 = 22,607 | 57,703 | 57,691 |
+| InsufficientBalance, fee token | 2,790 + 30 = 2,820 | 37,916 | 37,904 |
+| InsufficientBalance, other token | 10,790 + 30 = 10,820 | 45,916 | 45,904 |
+
+Against a transfer of the same amount to the same recipient a memo transfer costs 2,161 more in the call and 4 x (32 + 3 x nonzero memo bytes) more intrinsic: 2,673 with a random memo (scripts/storage/mixw.py's estimate for public_transfer_memo was 1,200 more).
+
+- Logs, on success: Transfer(from, to, amount) by the token (as transfer's), then TransferWithMemo by the token (topics [0x57bc7354aa85aed339e000bccffabbc529466af35f0772c8f8ee1145927de7f0, pad(from), pad(to), memo], data u(amount)), then the fee log Transfer(payer, FeeManager, actual) by the fee token. On revert the fee log only, as transfer's. Bloom inputs: transfer's, plus the TransferWithMemo topic (a constant) and the memo word (new every transaction: 3 more bits from its keccak, which nothing can cache).
+- Checked against the tl node's generic handler: scripts/node-build/bench.sh with ACCOUNTS=2000 PER=4 FEED=1500 VALID=25 TXG=1 ZMIX="0 1 0 0" CHECK=1 signs 8,000 transferWithMemo transactions of this shape (the fee token pathUSD, the token pathUSD or AlphaUSD by signing group); the builder runs them on the generic path (its lanes refuse memo transfers) and an HD_FT=0 validator imports the chain (all_ok=1). Each block's gas is the sum over its transactions of 34,000 + 4 x calldata tokens + the success row's call gas, exactly, at two token splits (SIGNERS=5: 3 pathUSD to 2 AlphaUSD, 407,058,584 gas; SIGNERS=2: 1 to 1, 415,716,764), so both success rows hold; the same run without ZMIX matches transfer's rows (388,378,280). No transaction there reverts: the revert rows rest on the input cost being charged first (tlg_tip20_node_abi's np_use(np_input_cost(n)), node/pc_lg_tip20_node.tl:1243).
+- What the kernel needs: the call's kind in the record (word 8's admission flags, their bits 4-7 as in XR's flags: XE_K_TRANSFER 1, XE_K_MEMO 2, 0 read as transfer; any other kind or admission flag is still XE_SLOW), and the memo's tokens in the record's intrinsic gas and floor. It does not need the memo's bytes: no state depends on them. The receipt builder takes them from the raw transaction (calldata bytes 68..100) for the TransferWithMemo log and the bloom.
 
 ## What the kernel does with it (src-tl/xe/xe_kern.tl)
 
 - State is struct-of-arrays in one shared mapping (327 MiB, 156 2 MiB pages): per-token u128 balance columns by account index, an account flags byte (XF_POLICY: a receive policy; XF_SLOW: code, precompile, TIP-20, FeeManager, reserved or virtual address, retired root key; XF_WIDE: a balance of 2^128 or more), the ring as 3,000,000 x 32 bytes, the seen map as 2^23 8-byte cells (linear probing, backward-shift deletion; a cell keeps 42 bits of the hash and the ring slot that holds all of it, so a lookup compares the full 32 bytes through the ring) and its expiries as a 3,000,000 x 8-byte column by ring slot (read only for the replay check and at eviction; a hash in two ring slots has one cell naming the newest), and a misc page (ring_ptr, the block's time, base fee and gas limit, the FeeManager's index, per-token config bits, collected fees).
 - Per-token config bits are the block's constant reads, decided once per block outside the kernel: XC_PLAIN (initialized, not paused, unbound, policy 1) for step 6, XC_FEE (USD, not paused, unbound, policy 1, and validator_tokens[coinbase] names it) for steps 2 and 5. A transaction that changes any of those slots runs generically and must refresh them.
 - The kernel does steps 1-8's checks first, reading only, and writes only once the outcome is known: a rejected or generic transaction leaves the state untouched, so no journal is needed. Outcomes: XE_OK, XE_REVERT, six reject codes, XE_SLOW. Balances use a two-limb (u128) fast path; a carry out of 128 bits or an XF_WIDE account is XE_SLOW.
-- No keccak: account indices, the replay hash and calldata tokens come from admission in a 128-byte record. The write set is per transaction: a 32-byte XW_BAL entry (token, index, new value) per balance written, and an XW_NONCE entry (ring slot, expiry, evicted flag) followed by the new hash and the evicted one; the FeeManager's balance, collected_fees and ring_ptr are written once per block by xe_close.
+- No keccak: account indices, the replay hash and calldata tokens come from admission in a 128-byte record, whose kind (XE_K_MEMO) marks a transferWithMemo (the call's gas only; the state logic is transfer's). The write set is per transaction: a 32-byte XW_BAL entry (token, index, new value) per balance written, and an XW_NONCE entry (ring slot, expiry, evicted flag) followed by the new hash and the evicted one; the FeeManager's balance, collected_fees and ring_ptr are written once per block by xe_close.
 
 ## Keccak still needed per transaction (scripts/engine/xe_kern.sh bench=keccak)
 

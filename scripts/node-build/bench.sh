@@ -47,7 +47,9 @@
 #      kind 8: 0x76 on expiring nonces with a drawn nonce, priority fee =
 #      max fee, the fee token pathUSD named in the transaction, the
 #      transfers' token pathUSD or AlphaUSD by signing group; MIX is then
-#      ignored)
+#      ignored), ZMIX (node_load's payments-mix call weights "wxfer wmemo
+#      wmint wburn", its Z line, e.g. "0 1 0 0": every call transferWithMemo
+#      (memo "tl" || the transaction's index); default none: transfers)
 set -eu
 R=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$R"
@@ -57,6 +59,7 @@ GENESIS=${GENESIS:-tests/node/val_full/genesis.json.gz}; SIGNERS=${SIGNERS:-$(np
 W=${W:-$HOME/.cache/tl-build-bench}; TLC=${TLC:-tests/crypto/tlc.sh}; CHECK=${CHECK:-0}; PIPE=${PIPE:-0}; SEAL=${SEAL:-1}; BH=${BH:-0}
 MIX=${MIX:-1}; set -- $MIX 0 0 0 0 0 0; MIX6="$1 $2 $3 $4 $5 $6"; VALID=${VALID:-3600}; TXG=${TXG:-0}
 [ "$TXG" = 1 ] && MIX6="0 0 0 0 0 0"
+ZMIX=${ZMIX:-}
 mkdir -p "$W"
 SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl | sha256sum | cut -c1-12)
 B=$W/bin-$SRC; mkdir -p "$B"
@@ -89,7 +92,7 @@ if [ "$BH" != 0 ]; then
   mv "$W/genesis.json.tmp" "$W/genesis.json"
 fi
 # the input: genesis lines (the E line's gas limit replaced), F, X
-KEY=$(echo "n1 $ACCOUNTS $PER $GAS $GAS_LIMIT $VALID $MIX6 txg$TXG $(sha256sum < "$W/genesis.json") $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
+KEY=$(echo "n1 $ACCOUNTS $PER $GAS $GAS_LIMIT $VALID $MIX6 txg$TXG${ZMIX:+ z$ZMIX} $(sha256sum < "$W/genesis.json") $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
 IN=$W/in-$KEY
 if [ ! -s "$IN" ]; then
   t0=$(date +%s)
@@ -104,8 +107,8 @@ if [ ! -s "$IN" ]; then
     if [ "${12}" = 1 ]; then ft=0x20c0000000000000000000000000000000000000; ex=" 0 0 1"; [ $((g % 2)) = 1 ] && tok=0x20c0000000000000000000000000000000000001; fi
     i=0; : > "$1/k$g"
     while [ $i -lt $n ]; do "$4" $((g + i * $3)) 1 >> "$1/k$g"; i=$((i + 1)); done
-    { echo "C 1337 40000000000 $5 0 $((n * $6)) 0 ${11} $tok $ft$ex"; awk "{ \$4 = 1; print }" "$1/k$g"; } |
-      "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load" "$BH" $BHC1 $BHC2 "$VALID $MIX6" "$TXG"
+    { echo "C 1337 40000000000 $5 0 $((n * $6)) 0 ${11} $tok $ft$ex"; [ -z "${13}" ] || echo "Z 1 ${13} 0 0"; awk "{ \$4 = 1; print }" "$1/k$g"; } |
+      "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load" "$BH" $BHC1 $BHC2 "$VALID $MIX6" "$TXG" "$ZMIX"
   # genesis.sh first, on its own: in a pipeline its failure (no jq on the
   # box) went unseen and node_build failed later on a chain with no genesis
   sh src-tl/node/genesis.sh "$W/genesis.json" - > "$W/genesis.v" || { echo "bench: genesis.sh failed" >&2; exit 1; }

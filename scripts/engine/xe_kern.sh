@@ -14,10 +14,11 @@
 # failure stops the run.
 # Then the configs, interleaved one of each per round after one discarded
 # warm-up run, so drift over a session lands on every config alike:
-#   bench=kernel  ACCTS x PFS with every part on (parts=7), and at PF_PARTS
+#   bench=kernel  ACCTS x PFS x MEMO with every part on (parts=7), and at PF_PARTS
 #                 each part off in turn (parts=6 no fee, 5 no transfer, 3
 #                 no nonce) and all off (parts=0: the loop and the record
 #                 stream alone): a part's cost is parts=7 less its parts=
+#                 (the parts runs at MEMO's first value)
 #   bench=keccak  the slot keys per transaction: set=slot (5 x 64 B
 #                 mapping keys nothing caches: seen[h], seen[old],
 #                 ring[ptr], balances[from], balances[to]), set=seen (the 1
@@ -25,14 +26,16 @@
 #                 secure-trie paths of the written slots); way=1 keccak256
 #                 one at a time, way=8 keccak256_many
 # Prints every run's line, then per config a summary line:
-#   xe_kern summary bench=kernel accounts=20000 pf=8 parts=7 toks=1 huge=2 N=3 ns_tx_med=... range=...-...
+#   xe_kern summary bench=kernel accounts=20000 pf=8 parts=7 toks=1 memo=0 huge=2 N=3 ns_tx_med=... range=...-...
 # and per account count the parts' costs from the medians:
 #   xe_kern parts accounts=20000 pf=8 base_ns=... fee_ns=... xfer_ns=... nonce_ns=... all_ns=...
 #
 # Env: N (3), TXS (transactions a run, 1000000), ACCTS ("20000 1000000"),
 # PFS ("0 8 16": records prefetched ahead, 0 none), PF_PARTS (8), TOKS (1:
 # transfers alternate pathUSD (the fee token) and AlphaUSD; 0 all pathUSD,
-# 2 all AlphaUSD), KECCAK (1: run the keccak configs), CPU (the core to pin
+# 2 all AlphaUSD), MEMO ("0": the percents of transfers that are
+# transferWithMemo, one config each, e.g. "0 55 100"), KECCAK (1: run the
+# keccak configs), CPU (the core to pin
 # to; default the first of CPUS, else 0), HUGE (1: 2 MiB pages, reserving
 # HUGEPAGES (180) with sudo -n sysctl vm.nr_hugepages when fewer are free and
 # restoring the old count on exit; without sudo or pages the driver falls
@@ -46,6 +49,7 @@ ACCTS=${ACCTS:-20000 1000000}
 PFS=${PFS:-0 8 16}
 PF_PARTS=${PF_PARTS:-8}
 TOKS=${TOKS:-1}
+MEMO=${MEMO:-0}
 HUGE=${HUGE:-1}
 KECCAK=${KECCAK:-1}
 CPU=${CPU:-$(echo "${CPUS:-0}" | sed 's/[-,].*//')}
@@ -73,20 +77,23 @@ if [ "$HUGE" = 1 ]; then
 fi
 head=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 echo "xe_kern head=$head host=$(hostname) cpu=\"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')\" pin=$CPU governor=$(cat /sys/devices/system/cpu/cpu$CPU/cpufreq/scaling_governor 2>/dev/null || echo unknown) hugepages_free=$(awk '/HugePages_Free/ { print $2 }' /proc/meminfo) shmem_thp=$(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null | sed 's/.*\[\(.*\)\].*/\1/') txs=$TXS"
-# the configs: one per line, "kernel A PF PARTS" or "keccak"
+# the configs: one per line, "kernel A PF PARTS MEMO" or "keccak"
+m0=$(echo $MEMO | cut -d' ' -f1)
 for a in $ACCTS; do
-    for pf in $PFS; do echo "kernel $a $pf 7"; done
-    for p in 6 5 3 0; do echo "kernel $a $PF_PARTS $p"; done
+    for mp in $MEMO; do
+        for pf in $PFS; do echo "kernel $a $pf 7 $mp"; done
+    done
+    for p in 6 5 3 0; do echo "kernel $a $PF_PARTS $p $m0"; done
 done | awk '!seen[$0]++' > "$T/configs"
 [ "$KECCAK" = 1 ] && echo keccak >> "$T/configs"
 run() { # run CONFIG...
     if [ "$1" = keccak ]; then
         taskset -c "$CPU" "$T/xkb" 2 "$TXS"
     else
-        taskset -c "$CPU" "$T/xkb" 0 "$TXS" "$2" "$3" "$4" "$HUGE" "$TOKS" 1
+        taskset -c "$CPU" "$T/xkb" 0 "$TXS" "$2" "$3" "$4" "$HUGE" "$TOKS" 1 1 "$5"
     fi
 }
-run kernel "$(echo $ACCTS | cut -d' ' -f1)" "$PF_PARTS" 7 > /dev/null
+run kernel "$(echo $ACCTS | cut -d' ' -f1)" "$PF_PARTS" 7 "$m0" > /dev/null
 i=1
 while [ "$i" -le "$N" ]; do
     while read -r c; do
@@ -97,7 +104,7 @@ while [ "$i" -le "$N" ]; do
     done < "$T/configs"
     i=$((i + 1))
 done
-awk -v pfp="$PF_PARTS" '
+awk -v pfp="$PF_PARTS" -v m0="$m0" '
   function med(key,   n, i, j, t, b) {
       n = cnt[key]
       for (i = 1; i <= n; i++) b[i] = v[key, i]
@@ -109,9 +116,9 @@ awk -v pfp="$PF_PARTS" '
       delete f
       for (i = 1; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
       if (f["bench"] == "kernel") {
-          key = "bench=kernel accounts=" f["accounts"] " pf=" f["pf"] " parts=" f["parts"] " toks=" f["toks"] " huge=" f["huge"]
+          key = "bench=kernel accounts=" f["accounts"] " pf=" f["pf"] " parts=" f["parts"] " toks=" f["toks"] " memo=" f["memo"] " huge=" f["huge"]
           acc[f["accounts"]] = 1
-          part[f["accounts"], f["pf"], f["parts"]] = key
+          if (f["memo"] == m0) part[f["accounts"], f["pf"], f["parts"]] = key
       } else {
           key = "bench=keccak set=" f["set"] " way=" f["way"] " k64=" f["k64"] " k32=" f["k32"]
       }

@@ -1,13 +1,15 @@
 // xe_kernbench.tl: the X-M0 kernel microbenchmark and check for
 // src-tl/xe/xe_kern.tl (scripts/engine/xe_kern.sh builds and runs it).
 //
-//   xe_kernbench 0 T A PF PARTS HUGE TOKS SEED FILL   time T transactions over A
+//   xe_kernbench 0 T A PF PARTS HUGE TOKS SEED FILL MEMO   time T transactions over A
 //       accounts on one core, PF records ahead prefetched (0: none), PARTS
 //       the XP_* parts on (7: all), HUGE 1 to ask for 2 MiB pages, TOKS 0
 //       every transfer in pathUSD (the fee token), 1 alternating pathUSD and
 //       AlphaUSD (node-build/bench.sh's signing groups), 2 all AlphaUSD;
 //       FILL 1 (default) starts from a full ring of expired hashes (the
-//       steady state: every transaction evicts one), 0 from an empty one
+//       steady state: every transaction evicts one), 0 from an empty one;
+//       MEMO the percent of transfers that are transferWithMemo (default
+//       0; public-mix's transfers are 40 memo to 25 plain, about 62%)
 //   xe_kernbench 1                               the correctness check
 //   xe_kernbench 2 T                             keccak of the slot keys
 //
@@ -17,7 +19,7 @@
 // first (random sender, recipient, replay hash), then timed in batches of
 // XE_BATCH with the block's timestamp advanced one second per 100,000.
 // Prints one line: xe_kern bench=kernel accounts= txs= pf= parts= toks=
-// huge= ns_tx= ok= revert= slow= inv=.
+// huge= memo= ns_tx= ok= revert= slow= inv=.
 
 const XB_TMAX = 4193792;          // records at most (2^22 - 2 * XE_BATCH)
 const XB_RB = 536870912;          // 2^22 * XE_REC
@@ -63,7 +65,7 @@ fn xb_num(i: u64, def: u64) -> u64 {
     return z ^ (z >> 31);
 }
 
-var xb_words: [u8; 512] = "xe_kern bench=kernel accounts=| txs=| pf=| parts=| toks=| huge=| ns_tx=| ok=| revert=| slow=| inv=|xe_kern bench=keccak set=| way=| k64=| k32=|xe_kern check fail=| pass=|xe_kern check FAIL |slot|seen|root|";
+var xb_words: [u8; 512] = "xe_kern bench=kernel accounts=| txs=| pf=| parts=| toks=| huge=| ns_tx=| ok=| revert=| slow=| inv=|xe_kern bench=keccak set=| way=| k64=| k32=|xe_kern check fail=| pass=|xe_kern check FAIL |slot|seen|root| memo=|";
 
 @total fn xb_word(k: u64) -> u64 {
     let i = 0;
@@ -111,6 +113,10 @@ var xb_words: [u8; 512] = "xe_kern bench=kernel accounts=| txs=| pf=| parts=| to
     return 16 + 12 + 80 + (32 - nz) + 4 * nz;
 }
 
+// A transferWithMemo's 32-byte memo word, 32 nonzero bytes (txgen's
+// random_bytes: 32): 128 more tokens.
+const XB_MEMO_TOK = 128;
+
 // The state's misc words, its token config and fee manager.
 @total @span(m, XE_BYTES) @pre(fm < XE_MAXA) fn xb_misc(m: u64, fm: u64, parts: u64) -> u64 {
     let mi = m + XE_MISC;
@@ -151,19 +157,20 @@ var xb_words: [u8; 512] = "xe_kern bench=kernel accounts=| txs=| pf=| parts=| to
 }
 
 // Record k of the n at recs.
-@total @span(recs, XB_RB) @pre(k < XB_TMAX) fn xb_rec(recs: u64, k: u64, s: u64, t: u64, tok: u64, amount: u64, now: u64) -> u64 {
+// memo 1: transferWithMemo (XE_K_MEMO, its memo's tokens), else transfer (XE_K_TRANSFER).
+@total @span(recs, XB_RB) @pre(k < XB_TMAX && memo <= 1) fn xb_rec(recs: u64, k: u64, s: u64, t: u64, tok: u64, amount: u64, now: u64, memo: u64) -> u64 {
     let r = recs + XE_REC * k;
     store64(r, s | (t << 32));
-    store64(r + 8, tok);         // fee token 0 (pathUSD)
+    store64(r + 8, tok | ((XE_K_TRANSFER + memo) << XE_K_SHIFT));   // fee token 0 (pathUSD)
     store64(r + 16, amount);
     store64(r + 24, 0);
     store64(r + 32, XB_GL);
     store64(r + 40, XB_MAXF);
     store64(r + 48, XB_MAXF);    // txgen's tip20 preset: priority fee = max fee
     store64(r + 56, wadd(now, 10));
-    let tk = xb_tokens(amount);
-    if tk > 256 {
-        tk = 256;
+    let tk = xb_tokens(amount) + memo * XB_MEMO_TOK;
+    if tk > 512 {
+        tk = 512;
     }
     store64(r + 64, 21000 + 4 * tk + 13000);
     store64(r + 72, 21000 + 10 * tk);
@@ -189,7 +196,8 @@ fn xb_bench() -> u64 {
     let huge = xb_num(6, 1);
     let toks = xb_num(7, 1);
     xb_rng = xb_num(8, 1);
-    if n == 0 || n > XB_TMAX || na < 2 || na >= XE_MAXA - 1 || pf > 64 || parts > 7 {
+    let mpct = xb_num(10, 0);
+    if n == 0 || n > XB_TMAX || na < 2 || na >= XE_MAXA - 1 || pf > 64 || parts > 7 || mpct > 100 {
         return 2;
     }
     let mopt = XO_POP;
@@ -227,7 +235,12 @@ fn xb_bench() -> u64 {
         if toks == 2 || (toks == 1 && (k & 1) == 1) {
             tok = 1;
         }
-        xb_rec(recs, k, s, t, tok, 1 + k % 1000, XB_NOW0 + k / XB_TPS);
+        // MEMO 0 draws nothing more: the stream is the one before memos
+        let mm = 0;
+        if mpct != 0 && xb_next() % 100 < mpct {
+            mm = 1;
+        }
+        xb_rec(recs, k, s, t, tok, 1 + k % 1000, XB_NOW0 + k / XB_TPS, mm);
         k = k + 1;
     }
     let t0 = xo_now();
@@ -248,7 +261,7 @@ fn xb_bench() -> u64 {
     let t1 = xo_now();
     let ns = wsub(t1, t0);
     xb_word(0); put_num(na); xb_word(1); put_num(n); xb_word(2); put_num(pf); xb_word(3); put_num(parts);
-    xb_word(4); put_num(toks); xb_word(5); put_num(xb_hg); xb_word(6); xb_put2(wmul(ns, 100) / n);
+    xb_word(4); put_num(toks); xb_word(5); put_num(xb_hg); xb_word(21); put_num(mpct); xb_word(6); xb_put2(wmul(ns, 100) / n);
     let inv = 0;
     let st = XE_INV_PRICE;
     while st <= XE_INV_RING fuel 8 {
@@ -372,7 +385,7 @@ fn xb_keccak() -> u64 {
 
 @total @span(r, XE_REC) fn xb_hrec(r: u64, s: u64, t: u64, tok: u64, amount: u64, vb: u64, hseed: u64) -> u64 {
     store64(r, s | (t << 32));
-    store64(r + 8, tok);
+    store64(r + 8, tok | (XE_K_TRANSFER << XE_K_SHIFT));
     store64(r + 16, amount);
     store64(r + 24, 0);
     store64(r + 32, XB_GL);
@@ -385,6 +398,17 @@ fn xb_keccak() -> u64 {
     store64(r + 88, hseed);
     store64(r + 96, 0);
     store64(r + 104, 0);
+    return 0;
+}
+
+// xb_hrec's transaction as transferWithMemo with a memo of 32 nonzero
+// bytes: 146 + 128 = 274 calldata tokens, intrinsic 21,000 + 4 * 274 +
+// 13,000 = 35,096, floor 21,000 + 10 * 274 = 23,740.
+@total @span(r, XE_REC) fn xb_mrec(r: u64, s: u64, t: u64, tok: u64, amount: u64, vb: u64, hseed: u64) -> u64 {
+    xb_hrec(r, s, t, tok, amount, vb, hseed);
+    store64(r + 8, tok | (XE_K_MEMO << XE_K_SHIFT));
+    store64(r + 64, 35096);
+    store64(r + 72, 23740);
     return 0;
 }
 
@@ -612,6 +636,67 @@ fn xb_check() -> u64 {
     // 15: the layout: 2 MiB regions, the seen cell's pos + 1 fits 22 bits
     xb_ck(XE_RN + 1 <= XE_PMASK && XE_EXP == XE_SEEN + 8 * XE_SCAP && XE_MISC >= XE_EXP + 8 * XE_RN && XE_BYTES == XE_MISC + 2097152, 1501);
     xb_ck(XE_SEEN % 2097152 == 0 && XE_EXP % 2097152 == 0 && XE_MISC % 2097152 == 0 && XE_SEEN >= XE_RING + 32 * XE_RN, 1502);
+    // 16-20: transferWithMemo (XE_K_MEMO), from ring slot 3000 on (empty:
+    // no eviction; memos change nothing in the nonce's handling)
+    let fm0 = xb_bal(m, 0, fm);
+    let cl0 = xb_coll(m, 0);
+    store64(m + XE_MISC + XM_PTR, 3000);
+    // 16: transferWithMemo in pathUSD (the fee token) 11 -> 12: call gas
+    // 9,646 + 30 (a fourth input word) + 2,131 (TransferWithMemo, LOG4 with
+    // 32 data bytes) = 11,807, used 35,096 + 11,807 = 46,903, fee
+    // ceil(46,903 * 2e10 / 1e12) = 939. The state changes as a transfer's.
+    xb_setbal(m, 0, 11, 1000000000);
+    xb_setbal(m, 0, 12, 500);
+    xb_mrec(r, 11, 12, 0, 1000, now + 10, 31);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 46903 && xb_fee(r) == 939, 1601);
+    xb_ck(xb_bal(m, 0, 11) == 1000000000 - 939 - 1000 && xb_bal(m, 0, 12) == 1500 && xb_ptr(m) == 3001 && xb_seen(m, r + 80) == now + 10, 1602);
+    xb_ck(n == 128 && xb_wsw(w, 0, 0) == (XW_NONCE | (3000 << 32)) && xb_wsw(w, 64, 0) == (XW_BAL | (12 << 32)) && xb_wsw(w, 64, 1) == 1500 && xb_wsw(w, 96, 0) == (XW_BAL | (11 << 32)) && xb_wsw(w, 96, 1) == 1000000000 - 1939, 1603);
+    // 17: transferWithMemo of AlphaUSD 13 -> 14, fee in pathUSD: call gas
+    // 20,446 + 2,161 = 22,607, used 57,703, fee 1,155
+    xb_setbal(m, 0, 13, 1000000000);
+    xb_setbal(m, 1, 13, 100);
+    xb_setbal(m, 1, 14, 50);
+    xb_mrec(r, 13, 14, 1, 7, now + 10, 32);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 57703 && xb_fee(r) == 1155, 1701);
+    xb_ck(xb_bal(m, 1, 13) == 93 && xb_bal(m, 1, 14) == 57 && xb_bal(m, 0, 13) == 1000000000 - 1155 && xb_ptr(m) == 3002, 1702);
+    xb_ck(n == 160 && xb_wsw(w, 64, 0) == (XW_BAL | (1 << 8) | (13 << 32)) && xb_wsw(w, 96, 0) == (XW_BAL | (1 << 8) | (14 << 32)) && xb_wsw(w, 128, 0) == (XW_BAL | (13 << 32)), 1703);
+    // 18: transferWithMemo's failing debit in the fee token: the call
+    // reverts after 2,790 + 30 = 2,820 (no log), used 37,916, fee 759
+    xb_setbal(m, 0, 6, 5000000);
+    xb_setbal(m, 0, 1, 1500);
+    xb_mrec(r, 6, 1, 0, 10000000, now + 10, 33);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_REVERT && xb_gas(r) == 37916 && xb_fee(r) == 759, 1801);
+    xb_ck(xb_bal(m, 0, 6) == 5000000 - 759 && xb_bal(m, 0, 1) == 1500 && xb_ptr(m) == 3003, 1802);
+    xb_ck(n == 96 && xb_wsw(w, 0, 0) == (XW_NONCE | (3002 << 32)) && xb_wsw(w, 64, 0) == (XW_BAL | (6 << 32)), 1803);
+    // 19: the failing debit in another token (AlphaUSD), fee in pathUSD:
+    // transfer reverts after 90 + 100 + 3 x 2,100 + 100 + 2,100 + 2,100 =
+    // 10,790 (used 34,584 + 10,790 = 45,374, fee 908), transferWithMemo
+    // after 10,820 (used 45,916, fee 919)
+    xb_setbal(m, 0, 7, 1000000000);
+    xb_setbal(m, 1, 7, 5);
+    xb_setbal(m, 1, 1, 1000000);
+    xb_hrec(r, 7, 1, 1, 10, now + 10, 34);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_REVERT && xb_gas(r) == 45374 && xb_fee(r) == 908, 1901);
+    xb_ck(xb_bal(m, 0, 7) == 1000000000 - 908 && xb_bal(m, 1, 7) == 5 && xb_bal(m, 1, 1) == 1000000 && n == 96, 1902);
+    xb_mrec(r, 7, 1, 1, 10, now + 10, 35);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_REVERT && xb_gas(r) == 45916 && xb_fee(r) == 919, 1903);
+    xb_ck(xb_bal(m, 0, 7) == 1000000000 - 908 - 919 && xb_bal(m, 1, 7) == 5 && xb_bal(m, 1, 1) == 1000000 && n == 96 && xb_ptr(m) == 3005, 1904);
+    // 20: an admission flag beside the memo kind (bit 16), or a kind past
+    // XE_K_MEMO: the generic path, nothing written
+    xb_mrec(r, 8, 9, 0, 5, now + 10, 36);
+    store64(r + 8, (XE_K_MEMO << XE_K_SHIFT) | 65536);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_SLOW && n == 0 && xb_ptr(m) == 3005 && xb_seen(m, r + 80) == 0, 2001);
+    store64(r + 8, 3 << XE_K_SHIFT);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_SLOW && n == 0 && xb_ptr(m) == 3005 && xb_seen(m, r + 80) == 0, 2003);
+    // the fee manager and collected fees took every fee of 16-19
+    xb_ck(xb_bal(m, 0, fm) == wadd(fm0, 939 + 1155 + 759 + 908 + 919) && xb_coll(m, 0) == wadd(cl0, 939 + 1155 + 759 + 908 + 919), 2002);
     xb_word(15); put_num(xb_fail); xb_word(16); put_num(xb_fail == 0); put(10);
     flush();
     if xb_fail != 0 {
