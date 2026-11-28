@@ -37,15 +37,24 @@ var cp_pb: [u8; 17];
 var cp_tag: [u8; 16];
 var cp_otk: [u8; 32];
 // Generated code (crypto/chacha_jit.tl's cp_use_jit; 0: the tl0 rounds):
-// cp_jit_cc four ChaCha20 blocks at a time, cp_jit_py Poly1305 blocks.
+// cp_jit_cc four ChaCha20 blocks at a time, cp_jit_cc16 sixteen (0: four
+// only), cp_jit_py Poly1305 blocks (radix 2^64, plain x86-64), cp_jit_pz
+// eight Poly1305 blocks at a time on AVX-512 IFMA (0: cp_jit_py only).
 // ct-public: cp_jit_cc
 var cp_jit_cc: u64;
+// ct-public: cp_jit_cc16
+var cp_jit_cc16: u64;
 // ct-public: cp_jit_py
 var cp_jit_py: u64;
-var cp_jctl: [u8; 256];
+// ct-public: cp_jit_pz
+var cp_jit_pz: u64;
+// cp_jit_pz runs on cp_jfeed's runs of at least this many 16-byte blocks
+// (it derives r^1..r^8 each call, ~150 cycles, and sums its lanes).
+const CP_PZMIN = 32;
+var cp_jctl: [u8; 384];
 var cp_jks: [u8; 256];
 var cp_jz: [u8; 256];
-var cp_jpc: [u8; 64];
+var cp_jpc: [u8; 384];
 var cp_jpb: [u8; 16];
 
 // ChaCha20 state from key (32 bytes), counter and nonce (12 bytes).
@@ -169,7 +178,8 @@ fn cp_stream(ctr: u64, src: u64, n: u64, dst: u64) -> u64 {
     return 0;
 }
 
-// The lane counter offsets and step cj_cc_build's code reads from cp_jctl.
+// The lane counter offsets and step cj_cc_build's code reads from cp_jctl,
+// and cj_cc16_build's: the dwords 0..15 at 256, 16 at 320.
 fn cp_jinit() -> u64 {
     let c = bufaddr(cp_jctl);
     let i = 0;
@@ -180,26 +190,53 @@ fn cp_jinit() -> u64 {
         store64(c + 200 + 16 * i, 0);
         i = i + 1;
     }
+    let j = 0;
+    while j < 8 fuel 8 {
+        store64(c + 256 + 8 * j, (2 * j) | ((2 * j + 1) << 32));
+        j = j + 1;
+    }
+    store64(c + 320, 16);
     return 0;
 }
 
-// The generated code, the only calls into it: k 0 runs the ChaCha20
-// kernel on the control block c (cp_jctl), n groups of four blocks;
-// k 1 runs the Poly1305 kernel on c (cp_jpc), n 16-byte blocks from
-// the address in its word 6.
-// ct-public: k c n
-@trusted("calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) reads the control block c (cp_jctl) and the 256 n bytes at its src and writes the 256 n bytes at its dst; k 1 cp_jit_py (cj_py_build) updates the accumulator in c (cp_jpc) and reads the 16 n bytes at the address in its word 6")
-fn ct_cp_jcall(k: u64, c: u64, n: u64) -> u64 {
-    // k is 0 or 1: the mask picks cp_jit_cc or cp_jit_py without a branch
-    let f = cp_jit_cc ^ ((cp_jit_cc ^ cp_jit_py) & wsub(0, k));
-    // ct-trusted: generated code (chacha_jit.tl), constant time by construction
-    return call2(f, c, n);
+// The constants cj_pz_build's code reads from cp_jpc: 2^44 - 1 at 64,
+// 2^42 - 1 at 72, 2^40 at 80, 1 at 88 (cp_jtag leaves them as they are).
+fn cp_jpinit() -> u64 {
+    let c = bufaddr(cp_jpc);
+    store64(c + 64, 17592186044415);
+    store64(c + 72, 4398046511103);
+    store64(c + 80, 1099511627776);
+    store64(c + 88, 1);
+    return 0;
 }
 
-// ng >= 1 groups of four blocks from block counter ctr (state in cp_in):
-// dst[0..256 ng] = src[0..256 ng] ^ keystream.
-// ct-public: ctr src dst ng
-fn ct_cp_jrun(ctr: u64, src: u64, dst: u64, ng: u64) -> u64 {
+// ct_cp_jcall's function k (0..3), picked by masks without a branch.
+// ct-public: k
+fn ct_cp_jfn(k: u64) -> u64 {
+    let m0 = wsub(0, wsub(k, 1) >> 63);
+    let m1 = wsub(0, wsub(k ^ 1, 1) >> 63);
+    let m2 = wsub(0, wsub(k ^ 2, 1) >> 63);
+    let m3 = wsub(0, wsub(k ^ 3, 1) >> 63);
+    return (cp_jit_cc & m0) | (cp_jit_py & m1) | (cp_jit_cc16 & m2) | (cp_jit_pz & m3);
+}
+
+// The generated code, the only calls into it: k 0 runs the ChaCha20
+// kernel on the control block c (cp_jctl), n groups of four blocks; k 2
+// the same with n groups of sixteen; k 1 runs the Poly1305 kernel on c
+// (cp_jpc), n 16-byte blocks from the address in its word 6; k 3 the IFMA
+// one, 8 n blocks.
+// ct-public: k c n
+@trusted("calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) and k 2 cp_jit_cc16 (cj_cc16_build) read the control block c (cp_jctl) and the 256 n (k 0) or 1024 n (k 2) bytes at its src and write as many at its dst; k 1 cp_jit_py (cj_py_build) and k 3 cp_jit_pz (cj_pz_build) update the accumulator in c (cp_jpc, k 3 also its scratch at 104..320) and read the 16 n (k 1) or 128 n (k 3) bytes at the address in its word 6")
+fn ct_cp_jcall(k: u64, c: u64, n: u64) -> u64 {
+    // ct-trusted: generated code (chacha_jit.tl), constant time by construction
+    return call2(ct_cp_jfn(k), c, n);
+}
+
+// ng >= 1 groups of four blocks (k 0) or sixteen (k 2) from block counter
+// ctr (state in cp_in): dst[0..g ng] = src[0..g ng] ^ keystream, g 256 or
+// 1024.
+// ct-public: k ctr src dst ng
+fn ct_cp_jrunk(k: u64, ctr: u64, src: u64, dst: u64, ng: u64) -> u64 {
     let c = bufaddr(cp_jctl);
     let i = 0;
     while i < 8 fuel 8 {
@@ -209,8 +246,15 @@ fn ct_cp_jrun(ctr: u64, src: u64, dst: u64, ng: u64) -> u64 {
     store64(c + 48, (ctr & CP_M32) | (cp_in[13] << 32));
     store64(c + 64, src);
     store64(c + 72, dst);
-    ct_cp_jcall(0, c, ng);
+    ct_cp_jcall(k, c, ng);
     return 0;
+}
+
+// ng >= 1 groups of four blocks from block counter ctr (state in cp_in):
+// dst[0..256 ng] = src[0..256 ng] ^ keystream.
+// ct-public: ctr src dst ng
+fn ct_cp_jrun(ctr: u64, src: u64, dst: u64, ng: u64) -> u64 {
+    return ct_cp_jrunk(0, ctr, src, dst, ng);
 }
 
 // dst[0..k] = src[0..k] ^ ks[0..k], eight bytes at a time.
@@ -256,12 +300,36 @@ fn cp_jtail(src: u64, dst: u64, n: u64, p: u64) -> u64 {
     return 0;
 }
 
-// cp_stream on the generated code: whole 256-byte groups in place, the
-// rest against one group of keystream in cp_jks.
+// cp_stream on the generated code: whole 1 KiB groups (sixteen blocks),
+// then whole 256-byte groups in place, the rest against one group of
+// keystream in cp_jks.
 // ct-entry
 // ct-public: ctr src n dst
 @span(src, n, dst, n)
 fn cp_jstream(ctr: u64, src: u64, n: u64, dst: u64) -> u64 {
+    let c = ctr & CP_M32;
+    let p = 0;
+    if cp_jit_cc16 != 0 {
+        let h = n / 1024;
+        if h > 0 {
+            ct_cp_jrunk(2, c, src, dst, h);
+        }
+        p = h * 1024;
+        c = c + 16 * h;
+    }
+    // always taken (p = 1024 (n / 1024)); the test gives the checker p <= n
+    if p <= n {
+        cp_jstream4(c, src + p, n - p, dst + p);
+    }
+    return 0;
+}
+
+// cp_jstream's whole 256-byte groups in place, then the rest against one
+// group of keystream in cp_jks.
+// ct-entry
+// ct-public: ctr src n dst
+@span(src, n, dst, n)
+fn cp_jstream4(ctr: u64, src: u64, n: u64, dst: u64) -> u64 {
     let g = n / 256;
     if g > 0 {
         ct_cp_jrun(ctr, src, dst, g);
@@ -576,16 +644,24 @@ fn cp_aead_tag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
 }
 
 // n bytes at a into the generated Poly1305 (cp_jpc), the last partial
-// block zero-padded.
+// block zero-padded: a run of at least CP_PZMIN full blocks on the IFMA
+// kernel eight at a time, the rest on the scalar one.
 // ct-entry
 // ct-public: a n
 @span(a, n)
 fn cp_jfeed(a: u64, n: u64) -> u64 {
     let c = bufaddr(cp_jpc);
     let nb = n / 16;
-    if nb > 0 {
+    let g = nb / 8;
+    let q = 0;
+    if cp_jit_pz != 0 && nb >= CP_PZMIN {
         store64(c + 48, a);
-        ct_cp_jcall(1, bufaddr(cp_jpc), nb);
+        ct_cp_jcall(3, bufaddr(cp_jpc), g);
+        q = 8 * g;
+    }
+    if nb > q {
+        store64(c + 48, a + 16 * q);
+        ct_cp_jcall(1, bufaddr(cp_jpc), nb - q);
     }
     let p = 16 * nb;
     if p < n {

@@ -1,14 +1,16 @@
 #!/bin/sh
-# x86_crypto.tl and x86_jit.tl encodings match GNU as on 10000 random
-# instances of 100 forms (1400 of x86_crypto.tl's 14, 8600 of x86_jit.tl's
-# 86: 20 general-register forms, 13 SHA-extension xmm/cpuid forms, 10
+# x86_crypto.tl and x86_jit.tl encodings match GNU as on 10700 random
+# instances of 107 forms (1400 of x86_crypto.tl's 14, 9300 of x86_jit.tl's
+# 93: 20 general-register forms, 13 SHA-extension xmm/cpuid forms, 10
 # forms of the AVX-512 keccak code: EVEX xmm0..31, xgetbv, jz, test, and 21
 # of the 8-way and padding code: EVEX zmm, gathers, opmask loads and
 # stores, k-register forms, bzhi, cmovb, ALU imm, jb/jmp/call, and 10 IFMA
 # forms of the secp256k1 engine: vpmadd52luq/huq, vpaddq, vpsubq, vpandq
 # {1to8}, vpsrlq, vpsllq, and 12 of its scalar and square root code:
 # vpsraq, vporq, vpandq, vpaddq/vpsubq/vporq/vpxorq {1to8}, vptestmq,
-# vmovdqa64 zmm{k}, kmovw store, vpternlogq); then
+# vmovdqa64 zmm{k}, kmovw store, vpternlogq, and 7 of the ChaCha20 and
+# Poly1305 kernels: vpbroadcastd/q, vpaddd {1to16}, vpunpck{l,h}{dq,qdq});
+# then
 # x86_jit.tl's generated blake2b, sha256 and SHA-NI sha256 code runs on
 # random inputs against the tl0 code (drivers/x86_jit_rt.tl; SHA-NI only
 # when cpuid reports it).
@@ -32,7 +34,7 @@ if ! cmp -s "$out/got.txt" "$out/want.txt"; then
   echo "x86_crypto: FAIL"
   exit 1
 fi
-echo "x86_crypto: $n encodings match GNU as (mulx adcx adox, AVX-512 IFMA/F zmm forms; x86_jit ALU/mem/shift/imm/bswap/push/pop/dec/jnz rel32 forms; SHA-NI sha256rnds2/msg1/msg2, pshufb pshufd palignr pblendw paddd punpckhqdq movdqa movdqu, cpuid; EVEX xmm vpxorq vpternlogq vprolq vmovdqa64 vmovq, xgetbv, jz rel32, test; EVEX zmm vpxorq vpternlogq vprolq vmovdqa64 vmovdqu64 vmovdqu8 vpgatherqq, kxnorw kmovw kmovq vzeroupper, bzhi cmovb or/sub/cmp imm, jb jmp call rel32, sub; IFMA zmm vpmadd52luq vpmadd52huq vpaddq vpsubq vpandq vpsrlq vpsllq; zmm vpsraq vporq vpandq vpaddq/vpsubq/vporq/vpxorq {1to8} vptestmq vmovdqa64{k} kmovw store vpternlogq)"
+echo "x86_crypto: $n encodings match GNU as (mulx adcx adox, AVX-512 IFMA/F zmm forms; x86_jit ALU/mem/shift/imm/bswap/push/pop/dec/jnz rel32 forms; SHA-NI sha256rnds2/msg1/msg2, pshufb pshufd palignr pblendw paddd punpckhqdq movdqa movdqu, cpuid; EVEX xmm vpxorq vpternlogq vprolq vmovdqa64 vmovq, xgetbv, jz rel32, test; EVEX zmm vpxorq vpternlogq vprolq vmovdqa64 vmovdqu64 vmovdqu8 vpgatherqq, kxnorw kmovw kmovq vzeroupper, bzhi cmovb or/sub/cmp imm, jb jmp call rel32, sub; IFMA zmm vpmadd52luq vpmadd52huq vpaddq vpsubq vpandq vpsrlq vpsllq; zmm vpsraq vporq vpandq vpaddq/vpsubq/vporq/vpxorq {1to8} vptestmq vmovdqa64{k} kmovw store vpternlogq; zmm vpbroadcastd vpbroadcastq vpaddd {1to16} vpunpckldq vpunpckhdq vpunpcklqdq vpunpckhqdq)"
 "$out/rt"
 "$out/rt" z | grep -q '^sha-ni: skipped (no cpu support)$' || { echo "x86_jit: forced no-SHA-NI path failed"; exit 1; }
 # the perf map (crypto/jit_map.tl): with TL_PERFMAP=1 each built function's
