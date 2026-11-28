@@ -1609,7 +1609,9 @@ intervals, which is more than a cheap change, so it is left out.
   0 failed (tests/modes, tests/gens, safety, units, tlc and the rest);
   GROUP=core 303 passed, 0 failed (bootstrap, the build lists, the meter
   at 53.7% checked, the tl0 programs) before the job hit the Hand's
-  two-hour limit in the DST mutants.
+  two-hour limit in the DST mutants. scripts/scorecard.sh --check is ok
+  (proven lines 22,424 to 24,361 with the checked modes.tl, hand-written
+  lines 39,537 to 39,521; docs/scorecard.txt tightened to both).
 - Kept loads (uniqueness): tests/modes/ok_unique_mac.tl's 4-word
   multiply-accumulate, 361 to 323 instructions per call (-10.5%), straight
   line; tests/modes/ok_unique.tl's addto 112 to 108. No node function is
