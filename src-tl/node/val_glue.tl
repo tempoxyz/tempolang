@@ -1781,7 +1781,7 @@ fn vg_iq_post() -> u64 {
         let jp = VG_IQ_SELF;
         if n <= RCW_PAY {
             let pos = rcw_post;
-            let j = vgb_job(pos);
+            let j = rcw_jobp(pos);
             if pos >= RCW_N && load64(j + 8) != wadd(pos - RCW_N, 1) {
                 vt_n_rcw_full = wadd(vt_n_rcw_full, 1);
                 return 0;               // no free job: later
@@ -1831,7 +1831,7 @@ fn vg_iq_admit(end: u64) -> u64 {
             let claim = 0;
             let cjp = 0;
             if jp != 0 && jp != VG_IQ_SELF {
-                let j = vgb_job(jp - 1);
+                let j = rcw_jobp(jp - 1);
                 if load64(j) == jp {
                     if load64(j + 8) == jp {
                         use = jp;
@@ -1934,11 +1934,6 @@ fn node_intake(now: u64) -> u64 {
     return a;
 }
 
-// Recovery job p's RCW_SZ bytes in the workers' ring (node/propose.tl).
-@trusted("rcw_base is 0 or the RCW_N * RCW_SZ (+ 4096)-byte shared ring rcw_start maps (its only nonzero assignment; never unmapped), and rcw_job(p) is job p % RCW_N's RCW_SZ bytes in it; halts on 0") @span(return, RCW_SZ) fn vgb_job(p: u64) -> u64 {
-    if rcw_base == 0 { rt_fatal(99); return 0; }
-    return rcw_job(p);
-}
 
 var vg_m_rpcw: [u8; 8] = " rpcw ";
 var vg_m_gskip: [u8; 8] = " gskip ";

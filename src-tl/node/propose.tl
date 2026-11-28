@@ -1786,6 +1786,12 @@ var vt_n_sel_wait: u64;           // selections that left recent arrivals to the
     return wadd(rcw_base, (p % RCW_N) * RCW_SZ);
 }
 
+// Recovery job p's RCW_SZ bytes in the workers' ring, as a span.
+@trusted("rcw_base is 0 or the RCW_N * RCW_SZ (+ 4096)-byte shared ring rcw_start maps (its only nonzero assignment; never unmapped), and rcw_job(p) is job p % RCW_N's RCW_SZ bytes in it; halts on 0") @span(return, RCW_SZ) fn rcw_jobp(p: u64) -> u64 {
+    if rcw_base == 0 { rt_fatal(99); return 0; }
+    return rcw_job(p);
+}
+
 // Worker w: runs the jobs of its positions until the validator exits.
 // The jobs already posted at its next positions (up to TL_SIGBATCH,
 // imp_sigbatch) go as one batch: each is decoded and classified, a plain
