@@ -1111,6 +1111,28 @@ var vg_m_vq6: [u8; 8] = " st=";
 var vg_m_vq7: [u8; 8] = " vpx=";
 var vg_m_vq8: [u8; 8] = " hint=";
 var vg_m_vq9: [u8; 8] = " hx_us=";
+// and the rest of node_verify's time, split: nvp= the us of node_verify's
+// steps before the snapshot (vg_dl_run, sx_participant_pk, vg_st_rebuilt,
+// vpx_want) and of the previous call's steps after the vx line
+// (vg_check_boundary, vg_spec_want); nvs= the snapshot's split of nv_us
+// (node/voter.tl vt_nvs, its slots named there) and a last slot, the rest
+// up to the vx line; hm= why senders were or were not taken from the pool
+// (voter.tl vt_hm); snd= execution's senders (node/import.tl imp_sn_*):
+// hinted/recovered/left to workers/the sender loop's us/hd_ftk_block's us;
+// ft= the fast lanes' counts (node/handler_ft.tl hd_ft_c: 0x76
+// transactions, expiring-nonce mark, fee lane, TIP-20 transfer lane).
+var vg_nvp: [u64; 6];
+var vg_vs_ft: [u64; 4];
+var vg_m_vqa: [u8; 8] = " nvp=";
+var vg_m_vqb: [u8; 8] = " nvs=";
+var vg_m_vqc: [u8; 8] = " hm=";
+var vg_m_vqd: [u8; 8] = " snd=";
+var vg_m_vqe: [u8; 8] = " ft=";
+@total @pre(i < 6) fn vg_nv(i: u64, t0: u64) -> u64 {
+    let t = imp_now_us();
+    vg_nvp[i] = wsub(t, t0);
+    return t;
+}
 fn vg_vx_snap() -> u64 {
     vg_vs_us = imp_now_us();
     vg_vs_ms = sk_now_ms();
@@ -1122,6 +1144,27 @@ fn vg_vx_snap() -> u64 {
         vg_vs_st[i] = imp_st[i];
         i = i + 1;
     }
+    i = 0;
+    while i < 18 fuel 18 {
+        vt_nvs[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 10 fuel 10 {
+        vt_hm[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        vg_vs_ft[i] = hd_ft_c[i];
+        i = i + 1;
+    }
+    vt_nv_t = vg_vs_us;
+    imp_sn_hint = 0;
+    imp_sn_rec = 0;
+    imp_sn_px = 0;
+    imp_sn_us = 0;
+    imp_sn_ftk = 0;
     return 0;
 }
 fn vg_vx_more(s: u64) -> u64 {
@@ -1153,6 +1196,52 @@ fn vg_vx_more(s: u64) -> u64 {
     put_num(vt_hx_got);
     vga_puts(bufaddr(vg_m_vq9), 7);
     put_num(vt_hx_us);
+    let now = imp_now_us();
+    vga_puts(bufaddr(vg_m_vqa), 5);
+    let i = 0;
+    while i < 6 fuel 6 {
+        if i > 0 {
+            put('/');
+        }
+        put_num(vg_nvp[i]);
+        i = i + 1;
+    }
+    vga_puts(bufaddr(vg_m_vqb), 5);
+    i = 0;
+    while i < 18 fuel 18 {
+        put_num(vt_nvs[i]);
+        put('/');
+        i = i + 1;
+    }
+    put_num(wsub(now, vt_nv_t));
+    vga_puts(bufaddr(vg_m_vqc), 4);
+    i = 0;
+    while i < 10 fuel 10 {
+        if i > 0 {
+            put('/');
+        }
+        put_num(vt_hm[i]);
+        i = i + 1;
+    }
+    vga_puts(bufaddr(vg_m_vqd), 5);
+    put_num(imp_sn_hint);
+    put('/');
+    put_num(imp_sn_rec);
+    put('/');
+    put_num(imp_sn_px);
+    put('/');
+    put_num(imp_sn_us);
+    put('/');
+    put_num(imp_sn_ftk);
+    vga_puts(bufaddr(vg_m_vqe), 4);
+    i = 0;
+    while i < 4 fuel 4 {
+        if i > 0 {
+            put('/');
+        }
+        put_num(wsub(hd_ft_c[i], vg_vs_ft[i]));
+        i = i + 1;
+    }
     if imp_st_on != 0 {
         vga_puts(bufaddr(vg_m_vq6), 4);
         let i = 0;
@@ -3450,7 +3539,9 @@ fn vg_spec_run() -> u64 {
 }
 
 @span(parent, 32, digest, 32) fn node_verify(parent: u64, digest: u64) -> u64 {
+    let q = imp_now_us();
     vg_dl_run();
+    q = vg_nv(0, q);
     // the epoch's boundary block re-proposed in a later view (commonware
     // marshal: no block past an epoch's last height)
     if ep_len != 0 && mem_eq(digest, parent, 32) == 1 {
@@ -3474,18 +3565,22 @@ fn vg_spec_run() -> u64 {
     vt_ctx_epoch = sx_hook_epoch;
     vt_ctx_view = sx_hook_view;
     vt_ctx_pview = sx_hook_parent_view;
+    q = imp_now_us();
     if sx_participant_pk(sx_hook_leader, vgc_v32(VT_N + 1)) != 1 {
         vg_ver_bad = wadd(vg_ver_bad, 1);
         vt_ctx_on = 0;
         return 0;
     }
+    q = vg_nv(1, q);
     if vg_st_rebuilt(digest) == 1 {
         vg_n_st_hit = wadd(vg_n_st_hit, 1);
     }
     if vd_tr != 0 {
         vd_tr_ev('v', sx_hook_view, 0);
     }
+    q = vg_nv(2, q);
     vpx_want(digest, 0);
+    vg_nv(3, q);
     let vx0 = vt_vx_n;
     if vg_vx != 0 {
         vg_vx_snap();
@@ -3494,6 +3589,8 @@ fn vg_spec_run() -> u64 {
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);
     }
+    q = imp_now_us();
+    vg_nvp[5] = 0;
     if vd_tr != 0 {
         vd_tr_ev('w', sx_hook_view, r);
     }
@@ -3501,10 +3598,12 @@ fn vg_spec_run() -> u64 {
     if r == 1 {
         r = vg_check_boundary(parent, digest);
     }
+    q = vg_nv(4, q);
     if r == 1 {
         vg_ver_ok = wadd(vg_ver_ok, 1);
         vd_ver_ok = wadd(vd_ver_ok, 1);
         vg_spec_want(digest, sx_hook_view);
+        vg_nv(5, q);
     } else if r == 0 {
         vg_ver_bad = wadd(vg_ver_bad, 1);
         vd_ver_no = wadd(vd_ver_no, 1);
