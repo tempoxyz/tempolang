@@ -577,6 +577,39 @@ fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
     return load64(ctl + XS_C_NV);
 }
 
+// ---- footprints (docs/HILLCLIMB.md 3.1) ----
+//
+// A general-tier op's keys known at admission: gen0's footprint functions
+// (P_fp(op, c20, calldata, out, sl)) and imp_fp_call give an op's depth-0
+// storage keys as 128-byte entries, slot 32 @0 | account 20 @32 | flags u64
+// @56 (bits 0-1: class, 1 read, 2 additive, 3 exact; 8 written; 64 and 128
+// an address key) | key words @64, @96. Each entry is interned here (one
+// kid per key, so L's fill reads the cold tier for it before the tx is
+// selected, and the write set names it), and its kid goes to kids with the
+// entry's low flag byte at bits 32-39: the scheduler reads written (8) and
+// the class there without the entry. The kids interned (an entry whose
+// intern fails, the table full, gets kid 0 and stops the walk).
+const XS_FPE = 128;
+const XS_FP_SLOT = 0;
+const XS_FP_ACCT = 32;
+const XS_FP_FLAGS = 56;
+const XS_FP_MAX = 48;     // entries of one op's footprint (6144 bytes, imp_fp_call's out)
+
+@total @span(fp, 6144, kids, 384) @pre(n <= XS_FP_MAX) fn xk_intern_fp(o: XsOwn, fp: u64, n: u64, kids: u64) -> u64 {
+    let i = 0;
+    while i < n && i < XS_FP_MAX fuel 48 {
+        let e = fp + XS_FPE * i;
+        let kid = xk_intern(o, e + XS_FP_ACCT, e + XS_FP_SLOT, XS_K_SLOT);
+        if kid == 0 {
+            store64(kids + 8 * i, 0);
+            return i;
+        }
+        store64(kids + 8 * i, kid | ((load64(e + XS_FP_FLAGS) & 255) << 32));
+        i = i + 1;
+    }
+    return i;
+}
+
 // ---- the write set ----
 
 @total fn xw_kid(i: u64) -> u64 { return load64(xw_ent(i) + XS_W_KK) & 4294967295; }

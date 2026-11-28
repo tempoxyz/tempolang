@@ -13,6 +13,7 @@ const XT_NA = 16;
 const XT_NS = 64;
 const XT_NU = 1040;       // XT_NA * (XT_NS + 1): slot keys, then one account key per address
 const XT_KCAP = 2048;
+const XT_NAS = 1024;      // XT_NA * XT_NS
 
 var xt_rng: [u8; 8];
 var xt_addr: [u8; 320];   // XT_NA x 20
@@ -336,6 +337,52 @@ fn xt_ws(blocks: u64) -> u64 {
     return 0;
 }
 
+// Footprints: n entries in the gen0 layout interned in one call; every kid
+// is the key's own, a second call gives the same kids, flags come along.
+var xt_fp: [u8; 6144];
+var xt_fk: [u8; 384];
+@span(return, 128) @pre(i < 48) fn xt_fpe(i: u64) -> u64 { return bufaddr(xt_fp) + 128 * i; }
+@span(e, 128) @pre(u < XT_NAS) fn xt_fpset(e: u64, u: u64, f: u64) -> u64 {
+    xs_cp32(e, xt_sp(u % XT_NS));
+    xs_cp20(e + 32, xt_ap(u / XT_NS));
+    store64(e + 56, f);
+    return 0;
+}
+
+@span(e, 128) fn xt_fpfind(e: u64) -> u64 {
+    let o = xs_own(7);
+    return xk_find(o, e + 32, e, XS_K_SLOT);
+}
+
+fn xt_footprint() -> u64 {
+    let o = xs_own(6);
+    let n = 40;
+    let i = 0;
+    while i < 40 fuel 40 {
+        let u = xt_below(XT_NAS);
+        if u >= XT_NAS {
+            u = 0;
+        }
+        xt_fpset(xt_fpe(i), u, (i & 3) | 8);
+        i = i + 1;
+    }
+    if xk_intern_fp(o, bufaddr(xt_fp), 40, bufaddr(xt_fk)) != n {
+        return xt_fail(50, 0, 0);
+    }
+    i = 0;
+    while i < 40 fuel 40 {
+        let k = load64(bufaddr(xt_fk) + 8 * i);
+        if k >> 32 != ((i & 3) | 8) {
+            xt_fail(51, i, k);
+        }
+        if xt_fpfind(xt_fpe(i)) != k & 4294967295 {
+            xt_fail(52, i, k);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // An owner call in a forked child halts with XS_HALT.
 fn xt_child_owner() -> u64 {
     let pid = xt_fork();
@@ -373,6 +420,7 @@ fn main() -> u64 {
     }
     xt_keys(ops);
     xt_ws(60);
+    xt_footprint();
     xt_child_owner();
     mv_puts_lit();
     mv_num(seed);
