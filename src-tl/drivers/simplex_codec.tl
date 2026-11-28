@@ -21,17 +21,18 @@
 // reports finalized must equal the F lines.
 //
 // Prints counts and "ok" or the failing line numbers; exits 1 on failure.
-
-var cwt_buf: u64;
-var cwt_len: u64;
-var cwt_pos: u64;
+// The input text is rt.tl's src (stdin through read_all, or the fixture
+// loaded into it), cwt_len bytes; scratch buffers are fixed arrays read
+// and written through lib/mem.tl spans.
+@range(MAX_SRC) var cwt_len: u64;
+@range(MAX_SRC) var cwt_pos: u64;
 var cwt_line: u64;
 var cwt_fail: u64;
-var cwt_tmp: u64;
-var cwt_enc: u64;
-var cwt_pay: u64;
-var cwt_ident: u64;
-var cwt_pks: u64;
+var cwt_tmpa: [u8; 8192];
+var cwt_enca: [u8; 8192];
+var cwt_paya: [u8; 64];
+var cwt_identa: [u8; 128];
+var cwt_pksa: [u8; 1536];
 var cwt_have_keys: u64;
 var cwt_votes: u64;
 var cwt_certs: u64;
@@ -39,20 +40,61 @@ var cwt_rt: u64;
 var cwt_neg: u64;
 var cwt_ver: u64;
 var cwt_rep_msgs: u64;
-var cwt_exp_n: u64;
+@range(64) var cwt_exp_n: u64;
 var cwt_got_cert: u64;
 // "quick": with BLS linked in, verify only the first vote and the first
 // three certificates (the tampered one included), for the fast test.
 var cwt_quick: u64;
 var cwt_exp_view: [u64; 64];
-var cwt_exp_dig: u64;
-var cwt_got_n: u64;
+var cwt_expd: [u8; 2048];
+@range(64) var cwt_got_n: u64;
 var cwt_got_view: [u64; 64];
-var cwt_got_dig: u64;
+var cwt_gotd: [u8; 2048];
 var cwt_now: u64;
-var cwt_tokb: u64;
-var cwt_tokn: u64;
-var cwt_arg: [u8; 8];
+var cwt_g: [u8; 32];
+
+// The scratch spans: the first n bytes of the 8192-byte message buffers,
+// the payload, the identity, participant i's share key, and slot k of the
+// expected and reported finalized digests.
+@span(return, n) fn cwt_tmp(n: u64) -> u64 {
+    return mem_sl(bufaddr(cwt_tmpa), 8192, 0, n);
+}
+
+@span(return, n) fn cwt_enc(n: u64) -> u64 {
+    return mem_sl(bufaddr(cwt_enca), 8192, 0, n);
+}
+
+@span(return, 64) fn cwt_pay() -> u64 {
+    return mem_sl(bufaddr(cwt_paya), 64, 0, 64);
+}
+
+@span(return, 128) fn cwt_ident() -> u64 {
+    return mem_sl(bufaddr(cwt_identa), 128, 0, 128);
+}
+
+@span(return, 96) fn cwt_pk(i: u64) -> u64 {
+    if i >= 16 {
+        rt_fatal(70);
+        return mem_sl(bufaddr(cwt_pksa), 1536, 0, 96);
+    }
+    return mem_sl(bufaddr(cwt_pksa), 1536, 96 * i, 96);
+}
+
+@span(return, 32) @pre(k < 64) fn cwt_exp_at(k: u64) -> u64 {
+    return mem_sl(bufaddr(cwt_expd), 2048, 32 * k, 32);
+}
+
+@span(return, 32) @pre(k < 64) fn cwt_got_at(k: u64) -> u64 {
+    return mem_sl(bufaddr(cwt_gotd), 2048, 32 * k, 32);
+}
+
+// Byte i of the input (0 past its end).
+fn cwt_ch(i: u64) -> u64 {
+    if i < cwt_len && i < MAX_SRC {
+        return src[i];
+    }
+    return 0;
+}
 
 fn cwt_hexv(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
@@ -65,51 +107,70 @@ fn cwt_hexv(c: u64) -> u64 {
 }
 
 fn cwt_skip_sp() -> u64 {
-    while cwt_pos < cwt_len && load8(cwt_buf + cwt_pos) == 32 fuel 1048576 {
-        cwt_pos = cwt_pos + 1;
+    let p = cwt_pos;
+    while p < cwt_len && cwt_ch(p) == 32 fuel MAX_SRC {
+        p = p + 1;
     }
+    cwt_pos = p;
     return 0;
 }
 
 fn cwt_num() -> u64 {
     cwt_skip_sp();
     let v = 0;
-    while cwt_pos < cwt_len && cwt_hexv(load8(cwt_buf + cwt_pos)) < 10 fuel 24 {
-        v = v * 10 + load8(cwt_buf + cwt_pos) - '0';
-        cwt_pos = cwt_pos + 1;
+    let p = cwt_pos;
+    while p < cwt_len fuel MAX_SRC {
+        let d = cwt_hexv(cwt_ch(p));
+        if d >= 10 {
+            break;
+        }
+        if v >= 1844674407370955161 {
+            rt_fatal(70);
+            return 0;
+        }
+        v = mem_add(v * 10, d);
+        p = p + 1;
     }
+    cwt_pos = p;
     return v;
 }
 
-// Hex token into dst; returns its byte length.
-fn cwt_hex(dst: u64) -> u64 {
+// Hex token into dst (at most cap bytes); returns its byte length.
+@span(dst, cap) fn cwt_hex(dst: u64, cap: u64) -> u64 {
     cwt_skip_sp();
     let n = 0;
-    while cwt_pos + 1 < cwt_len && cwt_hexv(load8(cwt_buf + cwt_pos)) < 16 fuel 1048576 {
-        let hi = cwt_hexv(load8(cwt_buf + cwt_pos));
-        let lo = cwt_hexv(load8(cwt_buf + cwt_pos + 1));
-        if lo > 15 {
-            return n;
+    let p = cwt_pos;
+    while p + 1 < cwt_len && n < cap fuel MAX_SRC {
+        let hi = cwt_hexv(cwt_ch(p));
+        if hi > 15 {
+            break;
         }
-        store8(dst + n, hi * 16 + lo);
+        let lo = cwt_hexv(cwt_ch(p + 1));
+        if lo > 15 {
+            break;
+        }
+        mem_st8(dst, cap, n, hi * 16 + lo);
         n = n + 1;
-        cwt_pos = cwt_pos + 2;
+        p = p + 2;
     }
+    cwt_pos = p;
     return n;
 }
 
 fn cwt_eol() -> u64 {
-    while cwt_pos < cwt_len && load8(cwt_buf + cwt_pos) != 10 fuel 1048576 {
-        cwt_pos = cwt_pos + 1;
+    let p = cwt_pos;
+    while p < cwt_len && cwt_ch(p) != 10 fuel MAX_SRC {
+        p = p + 1;
     }
-    if cwt_pos < cwt_len {
-        cwt_pos = cwt_pos + 1;
+    if p < cwt_len {
+        p = p + 1;
     }
+    cwt_pos = p;
     return 0;
 }
 
 fn cwt_bad(code: u64) -> u64 {
-    cwt_fail = cwt_fail + 1;
+    cwt_fail = mem_inc(cwt_fail);
     if cwt_fail <= 20 {
         put('f'); put('a'); put('i'); put('l'); put(' ');
         put_num(cwt_line); put(' '); put_num(code); put(10);
@@ -117,42 +178,50 @@ fn cwt_bad(code: u64) -> u64 {
     return 0;
 }
 
-// Rejection checks on a valid message of length n at cwt_tmp.
+fn cwt_decode(cert: u64, n: u64) -> u64 {
+    if cert == 1 {
+        return cw_decode_cert(cwt_tmp(n), n);
+    }
+    return cw_decode_vote(cwt_tmp(n), n);
+}
+
+// Rejection checks on a valid message of length n at cwt_tmpa.
 fn cwt_negatives(n: u64, cert: u64) -> u64 {
+    if n == 0 || n >= 8191 {
+        rt_fatal(70);
+        return 0;
+    }
     let ok = 1;
     // Truncated.
-    if cert == 1 {
-        if cw_decode_cert(cwt_tmp, n - 1) != 0 { ok = 0; }
-    } else if cw_decode_vote(cwt_tmp, n - 1) != 0 { ok = 0; }
+    if cwt_decode(cert, n - 1) != 0 { ok = 0; }
     // Trailing byte.
-    store8(cwt_tmp + n, 0);
-    if cert == 1 {
-        if cw_decode_cert(cwt_tmp, n + 1) != 0 { ok = 0; }
-    } else if cw_decode_vote(cwt_tmp, n + 1) != 0 { ok = 0; }
+    let t8 = cwt_tmp(8192);
+    mem_st8(t8, 8192, n, 0);
+    if cwt_decode(cert, n + 1) != 0 { ok = 0; }
     // Unknown tag.
-    let t = load8(cwt_tmp);
-    store8(cwt_tmp, 3);
-    if cert == 1 {
-        if cw_decode_cert(cwt_tmp, n) != 0 { ok = 0; }
-    } else if cw_decode_vote(cwt_tmp, n) != 0 { ok = 0; }
-    store8(cwt_tmp, t);
+    let t = mem_ld8(t8, 8192, 0);
+    mem_st8(t8, 8192, 0, 3);
+    if cwt_decode(cert, n) != 0 { ok = 0; }
+    mem_st8(t8, 8192, 0, t & 255);
     // Non-canonical epoch varint: e -> (e | 0x80), 0x00 (insert a byte).
-    let e = load8(cwt_tmp + 1);
+    let e = mem_ld8(t8, 8192, 1);
     if e < 128 {
-        store8(cwt_enc, t);
-        store8(cwt_enc + 1, e | 128);
-        store8(cwt_enc + 2, 0);
+        let e8 = cwt_enc(8192);
+        mem_st8(e8, 8192, 0, t & 255);
+        mem_st8(e8, 8192, 1, e | 128);
+        mem_st8(e8, 8192, 2, 0);
         let i = 2;
-        while i < n fuel 4096 {
-            store8(cwt_enc + i + 1, load8(cwt_tmp + i));
+        while i < n fuel 8192 {
+            mem_st8(e8, 8192, i + 1, mem_ld8(t8, 8192, i) & 255);
             i = i + 1;
         }
+        let n1 = n + 1;
         if cert == 1 {
-            if cw_decode_cert(cwt_enc, n + 1) != 0 { ok = 0; }
-        } else if cw_decode_vote(cwt_enc, n + 1) != 0 { ok = 0; }
+            if cw_decode_cert(cwt_enc(n1), n1) != 0 { ok = 0; }
+        } else if cw_decode_vote(cwt_enc(n1), n1) != 0 { ok = 0; }
     }
     if ok == 1 {
-        cwt_neg = cwt_neg + 1;
+        cwt_neg = mem_inc(cwt_neg);
     } else {
         cwt_bad(20);
     }
@@ -163,10 +232,33 @@ fn cwt_fields(kind: u64, e: u64, v: u64, p: u64) -> u64 {
     if cw_kind != kind || cw_epoch != e || cw_view != v {
         return 0;
     }
-    if kind != VoteKind.Nullify && (cw_parent != p || sx_eq(cw_payload, cwt_pay, 32) == 0) {
+    if kind != VoteKind.Nullify && (cw_parent != p || sx_eq(cw_payload_s(), mem_sl(cwt_pay(), 64, 0, 32), 32) == 0) {
         return 0;
     }
     return 1;
+}
+
+// The re-encoded n bytes equal the decoded ones.
+fn cwt_same(m: u64, n: u64) -> u64 {
+    if m != n {
+        return 0;
+    }
+    if n > 4096 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sx_eq(cwt_enc(n), cwt_tmp(n), n);
+}
+
+// Flips the low bit of byte i of the message buffer.
+fn cwt_flip(i: u64) -> u64 {
+    if i >= 8192 {
+        rt_fatal(70);
+        return 0;
+    }
+    let t8 = cwt_tmp(8192);
+    mem_st8(t8, 8192, i, (mem_ld8(t8, 8192, i) ^ 1) & 255);
+    return 0;
 }
 
 fn cwt_do_vote() -> u64 {
@@ -175,38 +267,41 @@ fn cwt_do_vote() -> u64 {
     let v = cwt_num();
     let p = cwt_num();
     let signer = cwt_num();
-    cwt_hex(cwt_pay);
-    let n = cwt_hex(cwt_tmp);
-    cwt_votes = cwt_votes + 1;
-    if cw_decode_vote(cwt_tmp, n) != 1 {
+    cwt_hex(cwt_pay(), 64);
+    let n = cwt_hex(cwt_tmp(8192), 8192);
+    cwt_votes = mem_inc(cwt_votes);
+    if cwt_decode(0, n) != 1 {
         return cwt_bad(1);
     }
     if cwt_fields(kind, e, v, p) == 0 || cw_signer != signer {
         return cwt_bad(2);
     }
-    let m = cw_encode_vote(cwt_enc, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload, cw_signer, cw_vsig, cw_ssig);
-    if m != n || sx_eq(cwt_enc, cwt_tmp, n) == 0 {
+    let m = cw_encode_vote(cwt_enc(CW_VMAX), cw_kind, cw_epoch, cw_view, cw_parent, cw_payload_s(), cw_signer, cw_vsig_s(), cw_ssig_s());
+    if cwt_same(m, n) == 0 {
         return cwt_bad(3);
     }
-    cwt_rt = cwt_rt + 1;
+    cwt_rt = mem_inc(cwt_rt);
     if cwt_have_keys == 1 && cwt_verify_on() == 1 && (cwt_quick == 0 || cwt_ver == 0) {
-        if cwt_verify_vote(cwt_pks + 96 * signer) != 1 {
+        if cwt_verify_vote(cwt_pk(signer)) != 1 {
             return cwt_bad(4);
         }
-        cwt_ver = cwt_ver + 1;
+        cwt_ver = mem_inc(cwt_ver);
         // A flipped payload (or round) bit must fail, once per kind.
         if signer == 0 && v == 5 {
-            let last = cwt_tmp + n - 97 - 1;
-            store8(last, load8(last) ^ 1);
-            if cw_decode_vote(cwt_tmp, n) == 1 && cwt_verify_vote(cwt_pks + 96 * signer) == 1 {
+            if n < 98 {
+                rt_fatal(70);
+                return 0;
+            }
+            cwt_flip(n - 98);
+            if cwt_decode(0, n) == 1 && cwt_verify_vote(cwt_pk(signer)) == 1 {
                 return cwt_bad(5);
             }
-            store8(last, load8(last) ^ 1);
-            cw_decode_vote(cwt_tmp, n);
-            if cwt_verify_vote(cwt_pks + 96 * 1) == 1 {
+            cwt_flip(n - 98);
+            cwt_decode(0, n);
+            if cwt_verify_vote(cwt_pk(1)) == 1 {
                 return cwt_bad(6);
             }
-            cwt_neg = cwt_neg + 1;
+            cwt_neg = mem_inc(cwt_neg);
         }
     }
     cwt_negatives(n, 0);
@@ -218,33 +313,36 @@ fn cwt_do_cert() -> u64 {
     let e = cwt_num();
     let v = cwt_num();
     let p = cwt_num();
-    cwt_hex(cwt_pay);
-    let n = cwt_hex(cwt_tmp);
-    cwt_certs = cwt_certs + 1;
-    if cw_decode_cert(cwt_tmp, n) != 1 {
+    cwt_hex(cwt_pay(), 64);
+    let n = cwt_hex(cwt_tmp(8192), 8192);
+    cwt_certs = mem_inc(cwt_certs);
+    if cwt_decode(1, n) != 1 {
         return cwt_bad(11);
     }
     if cwt_fields(kind, e, v, p) == 0 {
         return cwt_bad(12);
     }
-    let m = cw_encode_cert(cwt_enc, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload, cw_vsig, cw_ssig);
-    if m != n || sx_eq(cwt_enc, cwt_tmp, n) == 0 {
+    let m = cw_encode_cert(cwt_enc(CW_VMAX), cw_kind, cw_epoch, cw_view, cw_parent, cw_payload_s(), cw_vsig_s(), cw_ssig_s());
+    if cwt_same(m, n) == 0 {
         return cwt_bad(13);
     }
-    cwt_rt = cwt_rt + 1;
+    cwt_rt = mem_inc(cwt_rt);
     if cwt_have_keys == 1 && cwt_verify_on() == 1 && (cwt_quick == 0 || cwt_ver < 4) {
-        if cwt_verify_cert(cwt_ident) != 1 {
+        if cwt_verify_cert(mem_sl(cwt_ident(), 128, 0, 96)) != 1 {
             return cwt_bad(14);
         }
-        cwt_ver = cwt_ver + 1;
+        cwt_ver = mem_inc(cwt_ver);
         if v == 5 {
-            let last = cwt_tmp + n - 96 - 1;
-            store8(last, load8(last) ^ 1);
-            if cw_decode_cert(cwt_tmp, n) == 1 && cwt_verify_cert(cwt_ident) == 1 {
+            if n < 97 {
+                rt_fatal(70);
+                return 0;
+            }
+            cwt_flip(n - 97);
+            if cwt_decode(1, n) == 1 && cwt_verify_cert(mem_sl(cwt_ident(), 128, 0, 96)) == 1 {
                 return cwt_bad(15);
             }
-            store8(last, load8(last) ^ 1);
-            cwt_neg = cwt_neg + 1;
+            cwt_flip(n - 97);
+            cwt_neg = mem_inc(cwt_neg);
         }
     }
     cwt_negatives(n, 1);
@@ -252,27 +350,27 @@ fn cwt_do_cert() -> u64 {
 }
 
 fn cwt_do_replay(cert: u64) -> u64 {
-    let n = cwt_hex(cwt_tmp);
-    cwt_rep_msgs = cwt_rep_msgs + 1;
-    cwt_now = cwt_now + 1;
+    let n = cwt_hex(cwt_tmp(8192), 8192);
+    cwt_rep_msgs = mem_inc(cwt_rep_msgs);
+    cwt_now = mem_inc(cwt_now);
     if cert == 1 {
-        if cw_decode_cert(cwt_tmp, n) != 1 {
+        if cwt_decode(1, n) != 1 {
             return cwt_bad(31);
         }
-        if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_quick == 0 && cwt_verify_cert(cwt_ident) != 1 {
+        if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_quick == 0 && cwt_verify_cert(mem_sl(cwt_ident(), 128, 0, 96)) != 1 {
             return cwt_bad(32);
         }
         sx_select(0);
-        sx_on_cert(cwt_now, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload, cwt_tmp, n);
+        sx_on_cert(cwt_now, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload_s(), cwt_tmp(n), n);
     } else {
-        if cw_decode_vote(cwt_tmp, n) != 1 {
+        if cwt_decode(0, n) != 1 {
             return cwt_bad(33);
         }
-        if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_quick == 0 && cwt_verify_vote(cwt_pks + 96 * cw_signer) != 1 {
+        if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_quick == 0 && cwt_verify_vote(cwt_pk(cw_signer)) != 1 {
             return cwt_bad(34);
         }
         sx_select(0);
-        sx_on_vote(cwt_now, cw_kind, cw_signer, cw_epoch, cw_view, cw_parent, cw_payload);
+        sx_on_vote(cwt_now, cw_kind, cw_signer, cw_epoch, cw_view, cw_parent, cw_payload_s());
     }
     return 0;
 }
@@ -293,22 +391,23 @@ fn node_certify(digest: u64) -> u64 {
     return 1;
 }
 
-fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     // A finalization certificate handed over must be this view's, for this
     // digest (and verify, with BLS linked in).
     if cert != 0 {
-        cwt_got_cert = cwt_got_cert + 1;
-        if cw_decode_cert(cert, certlen) != 1 || cw_kind != VoteKind.Finalize || cw_view != view || cw_epoch != epoch || sx_eq(cw_payload, digest, 32) != 1 {
+        cwt_got_cert = mem_inc(cwt_got_cert);
+        if cw_decode_cert(cert, certlen) != 1 || cw_kind != VoteKind.Finalize || cw_view != view || cw_epoch != epoch || sx_eq(cw_payload_s(), digest, 32) != 1 {
             return cwt_bad(41);
         }
-        if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_quick == 0 && cwt_verify_cert(cwt_ident) != 1 {
+        if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_quick == 0 && cwt_verify_cert(mem_sl(cwt_ident(), 128, 0, 96)) != 1 {
             return cwt_bad(42);
         }
     }
-    if cwt_got_n < 64 {
-        cwt_got_view[cwt_got_n] = view;
-        sx_copy(cwt_got_dig + 32 * cwt_got_n, digest, 32);
-        cwt_got_n = cwt_got_n + 1;
+    let k = cwt_got_n;
+    if k < 64 {
+        cwt_got_view[k] = view;
+        sx_copy(cwt_got_at(k), digest, 32);
+        cwt_got_n = k + 1;
     }
     return 0;
 }
@@ -319,59 +418,56 @@ fn journal_persist(addr: u64, len: u64) -> u64 {
 
 fn cwt_word(w: u64) -> u64 {
     put(' ');
-    let x = w;
-    while x != 0 fuel 8 {
-        put(x & 255);
-        x = x >> 8;
+    let i = 0;
+    while i < 8 fuel 8 {
+        let c = (w >> (8 * i)) & 255;
+        if c == 0 {
+            break;
+        }
+        put(c);
+        i = i + 1;
     }
     put('=');
     return 0;
 }
 
 fn main() -> u64 {
-    cwt_tmp = arena_alloc(8192);
-    cwt_enc = arena_alloc(8192);
-    cwt_pay = arena_alloc(64);
-    cwt_ident = arena_alloc(128);
-    cwt_pks = arena_alloc(96 * 16);
-    cwt_exp_dig = arena_alloc(32 * 64);
-    cwt_got_dig = arena_alloc(32 * 64);
     let from_stdin = 0;
     if argc() > 1 {
-        argv(1, cwt_arg, 0, 8);
-        if cwt_arg[0] == 'q' {
+        let a0 = mem_ld8(sys_argv(1), 4097, 0);
+        if a0 == 'q' {
             cwt_quick = 1;
         }
-        if cwt_arg[0] == '-' {
+        if a0 == '-' {
             from_stdin = 1;
         }
     }
     if from_stdin == 1 {
         read_all();
-        cwt_buf = arena_alloc(len + 8);
-        let i = 0;
-        while i < len fuel MAX_SRC {    // len's declared @range (tl0c 119): stdin up to 16 MiB, not 1
-            store8(cwt_buf + i, src[i]);
-            i = i + 1;
-        }
         cwt_len = len;
     } else {
-        cwt_buf = arena_alloc(1048576);
-        cwt_len = cwf_load(cwt_buf, 1048576);
+        let l = cwf_load(bufaddr(src), 1048576);
+        if l > 1048576 {
+            rt_fatal(70);
+            return 1;
+        }
+        cwt_len = l;
     }
-    let g = arena_alloc(32);
-    sxv_init(0, 4, 4, 1, 1, 0, 1000, g);
+    sxv_init(0, 4, 4, 1, 1, 0, 1000, mem_sl(bufaddr(cwt_g), 32, 0, 32));
     cwt_verify_init();
     cwt_pos = 0;
-    while cwt_pos < cwt_len fuel 1048576 {
-        cwt_line = cwt_line + 1;
-        let op = load8(cwt_buf + cwt_pos);
+    let it = 0;
+    // Each line takes at least its first byte, so MAX_SRC turns cover any input.
+    while cwt_pos < cwt_len && it < MAX_SRC fuel MAX_SRC {
+        it = it + 1;
+        cwt_line = mem_inc(cwt_line);
+        let op = cwt_ch(cwt_pos);
         cwt_pos = cwt_pos + 1;
         if op == 'I' {
-            cwt_hex(cwt_ident);
+            cwt_hex(cwt_ident(), 128);
         } else if op == 'P' {
             let i = cwt_num();
-            cwt_hex(cwt_pks + 96 * (i % 16));
+            cwt_hex(cwt_pk(i % 16), 96);
             if i == 3 {
                 cwt_have_keys = 1;
             }
@@ -385,10 +481,11 @@ fn main() -> u64 {
             cwt_do_replay(1);
         } else if op == 'F' {
             let v = cwt_num();
-            if cwt_exp_n < 64 {
-                cwt_exp_view[cwt_exp_n] = v;
-                cwt_hex(cwt_exp_dig + 32 * cwt_exp_n);
-                cwt_exp_n = cwt_exp_n + 1;
+            let k = cwt_exp_n;
+            if k < 64 {
+                cwt_exp_view[k] = v;
+                cwt_hex(cwt_exp_at(k), 32);
+                cwt_exp_n = k + 1;
             }
         }
         cwt_eol();
@@ -397,8 +494,8 @@ fn main() -> u64 {
     let matched = 0;
     let k = 0;
     while k < cwt_exp_n fuel 64 {
-        if k < cwt_got_n && cwt_got_view[k] == cwt_exp_view[k] && sx_eq(cwt_got_dig + 32 * k, cwt_exp_dig + 32 * k, 32) == 1 {
-            matched = matched + 1;
+        if k < cwt_got_n && cwt_got_view[k] == cwt_exp_view[k] && sx_eq(cwt_got_at(k), cwt_exp_at(k), 32) == 1 {
+            matched = mem_inc(matched);
         }
         k = k + 1;
     }
@@ -424,4 +521,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

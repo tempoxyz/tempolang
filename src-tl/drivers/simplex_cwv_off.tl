@@ -7,11 +7,10 @@ fn cwt_verify_init() -> u64 {
     return 0;
 }
 
-fn cwt_verify_vote(pk: u64) -> u64 {
+@span(pk, 96) fn cwt_verify_vote(pk: u64) -> u64 {
     return 1;
 }
 
-fn cwt_verify_cert(identity: u64) -> u64 {
+@span(identity, 96) fn cwt_verify_cert(identity: u64) -> u64 {
     return 1;
 }
-@legacy;

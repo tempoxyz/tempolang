@@ -8802,12 +8802,10 @@ Bench commands (box or devnet):
   verification of votes and certificates (`verify.tl`). `simplex_dst` runs
   the voter under DST with a byzantine node and differentially against
   `proto/simplex.tl`; `simplex_codec` decodes, checks and re-encodes golden
-  bytes printed by commonware (`consensus/fixtures/`). The passive observer
-  (`drivers/simplex_observe.tl`) replays a capture of channel 0 (votes) and 1
-  (certificates) payloads as `0 <hex>` / `1 <hex>` lines, plus `I <identity>`
-  and `P <i> <share pk>`, and prints finalized digests in order. Watching a
-  live network also needs the commonware stream handshake and framed
-  transport, and a peer slot in the validators' tracked set.
+  bytes printed by commonware (`consensus/fixtures/`) and replays the
+  recorded run through a passive voter. Watching a live network also needs
+  the commonware stream handshake and framed transport, and a peer slot in
+  the validators' tracked set.
 
 ### Node scorecard
 

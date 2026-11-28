@@ -11,7 +11,7 @@
 #      channels 0..5) tracking the tl observer's key: the tl observer dials it
 #      and receives every vote and certificate of the commonware consensus
 #      fixture on channels 0/1 (epoch-muxed), each decoded by
-#      consensus/codec.tl; the capture then feeds simplex_observe.
+#      consensus/codec.tl.
 # usage: tests/net/interop.sh   (TL0C: the compiler, default seed/tlc)
 #
 # net-shim is not in the tree (no Rust in tlc's build, no cargo in CI): a
@@ -58,7 +58,6 @@ tlc build0 $(cat tests/net_stream.files) -o "$out/net_stream" >/dev/null
 C="rt.tl lib/mem.tl sys.tl crypto/blake3.tl crypto/transcript.tl crypto/sha512.tl crypto/ed25519.tl crypto/x25519.tl crypto/chacha20poly1305.tl net/stream.tl net/sock.tl net/conn.tl net/args.tl"
 tlc build0 $C drivers/net_echo.tl -o "$out/net_echo" >/dev/null
 tlc build0 $C net/p2p.tl consensus/vote.tl consensus/codec.tl drivers/net_observe.tl -o "$out/net_observe" >/dev/null
-tlc build0 rt.tl consensus/vote.tl consensus/simplex.tl consensus/codec.tl drivers/simplex_cwv_off.tl drivers/simplex_observe.tl -o "$out/simplex_observe" >/dev/null 2>&1 || true
 
 TL_SK=$(printf '7a%.0s' $(seq 32))
 RS_SK=$(printf '3c%.0s' $(seq 32))
@@ -112,8 +111,4 @@ else
   echo "p2p lookup: FAIL"; cat "$out/obs.log"; tail -5 "$out/p2p.log"; fail=1
 fi
 wait $sp || { echo "p2p shim: FAIL"; tail -5 "$out/p2p.log"; fail=1; }
-if [ -x "$out/simplex_observe" ]; then
-  { grep -E '^(I|P) ' consensus/fixtures/cw_simplex_2026_10_0.txt; cat "$out/capture.txt"; } > "$out/obs_in.txt"
-  echo "simplex_observe on the live capture: $("$out/simplex_observe" < "$out/obs_in.txt" | grep -c '^fin') finalized"
-fi
 if [ $fail = 0 ]; then echo "interop: all ok"; else echo "interop: FAIL"; exit 1; fi
