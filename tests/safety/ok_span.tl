@@ -1,5 +1,5 @@
 // Typed spans (tl0c/region.tl): @span(p, n) says p has n bytes mapped, a
-// checker fact only (same machine code). Callees prove raw accesses against
+// checker fact (its proven sums drop their jb). Callees prove raw accesses against
 // the span: a loop index below n, a guarded constant offset, i + 8 <= n for
 // a word; every caller proves the span from a global array, a narrowed
 // span or its own span passed through. Runs: exit 42.

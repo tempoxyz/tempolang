@@ -20,8 +20,8 @@
 // trap site in it is proven unreachable, it has no raw memory or syscall
 // sites, it is off every cycle and every function it calls is checked
 // (by default, @total, @trusted or inferred). Checked code may call it
-// without 66. Facts only: the ELF is the same (the checks run after code
-// generation).
+// without 66. Facts only, but a + these walks prove cannot carry compiles
+// without its jb trap (tl0c/safety.tl sf_pv_final).
 //
 // @range: a var without one is known in [0, hi] when every store to it
 // in the program is (tl0c/safety.tl's stores report to in_store); the

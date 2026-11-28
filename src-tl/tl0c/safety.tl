@@ -1,7 +1,8 @@
 // tl0c safety checks (docs/ARCHITECTURE.md, "tl0 safety: past bug classes
 // as compile errors"): the attributes a tl0 fn may carry and the checks
-// they turn on, run after pass 2 (gen.tl) accepted the program, so a
-// program without attributes compiles exactly as before.
+// they turn on, run before code generation (tl0c/compile.tl). Their facts
+// change the code in one way: a + they prove cannot carry is compiled
+// without its jb trap (sf_pv_final, gen.tl t0_pv; tlc build0 sums).
 //
 //     @init           an init-phase entry (allocation is allowed in what
 //                     only init reaches)
