@@ -1219,6 +1219,9 @@ var vd_t48: [u8; 48];
     }
     vd_vin = wadd(vd_vin, 1);
     vq_push(np_from, m, mn);
+    if vd_tr != 0 && cw_kind == VoteKind.Notarize && cw_signer == sx_leader(cw_view) {
+        vd_tr_ev('L', cw_view, cw_parent);   // the leader's proposal arrived
+    }
     if vd_verbose == 1 && cw_kind == VoteKind.Notarize {
         put('N');
         put(' ');

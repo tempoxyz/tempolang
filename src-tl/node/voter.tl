@@ -647,6 +647,8 @@ fn vt_ctx_ok() -> u64 {
 // again. Hints already made for this block (node/vpx.tl, handing it to
 // its workers) are kept.
 var vt_n_mphint: u64;              // senders taken from the mempool
+var vt_hx_got: u64;                // the last block's: senders it took (node/val_glue.tl's vx line)
+var vt_hx_us: u64;                 // and its hints' time
 var vt_n_rwhint: u64;              // of those, from a recovery worker's job
 var vt_hint_d: [u8; 32];           // the block the hints were made for
 @trusted("imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255") fn vtx_hint_flag(k: u64, v: u64) -> u64 {
@@ -671,7 +673,14 @@ var vt_hint_d: [u8; 32];           // the block the hints were made for
     return rcw_res + 32;
 }
 fn vt_mempool_hints(hdr: u64) -> u64 {
+    let t0 = imp_now_us();
+    let r = vt_mp_hints(hdr);
+    vt_hx_us = wsub(imp_now_us(), t0);
+    return r;
+}
+fn vt_mp_hints(hdr: u64) -> u64 {
     if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
+        vt_hx_got = 0;
         return 0;
     }
     let txs = fld(0, B_TXS);
@@ -722,6 +731,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
         }
         k = k + 1;
     }
+    vt_hx_got = got;
     if got > 0 {
         imp_hint_n = n;
         mem_copy(bufaddr(vt_hint_d), bufaddr(imp_hash), 32);

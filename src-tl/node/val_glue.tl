@@ -1079,6 +1079,84 @@ var vg_arr_d: [u64; VT_N];          // the first 8 bytes of the digest it is for
 var vg_m_vxv: [u8; 8] = " view=";
 var vg_m_vxa: [u8; 16] = " arr_ms=";
 var vg_m_vxo: [u8; 8] = " ok=";
+// and where that time went: vs_ms from its arrival to node_verify, nb the
+// blocks vt_at executed for it (more than 1: ancestors without an
+// overlay), at_us their vt_apply time, nv_us node_verify's whole time,
+// cached the ancestors positioned on from an overlay, vpx= TL_PAR's
+// verify workers forked/restarted so far, hint= the last block's senders
+// taken from the pool (the rest recovered in execution), hx_us the hints'
+// time, and with
+// TL_STAGES=1 st= each import stage's us (node/import.tl ST_*) in it.
+var vg_vs_us: u64;
+var vg_vs_ms: u64;
+var vg_vs_n: u64;
+var vg_vs_xus: u64;
+var vg_vs_c: u64;
+var vg_vs_st: [u64; 12];
+var vg_m_vq1: [u8; 8] = " vs_ms=";
+var vg_m_vq2: [u8; 8] = " nb=";
+var vg_m_vq3: [u8; 8] = " at_us=";
+var vg_m_vq4: [u8; 8] = " nv_us=";
+var vg_m_vq5: [u8; 8] = " cached=";
+var vg_m_vq6: [u8; 8] = " st=";
+var vg_m_vq7: [u8; 8] = " vpx=";
+var vg_m_vq8: [u8; 8] = " hint=";
+var vg_m_vq9: [u8; 8] = " hx_us=";
+fn vg_vx_snap() -> u64 {
+    vg_vs_us = imp_now_us();
+    vg_vs_ms = sk_now_ms();
+    vg_vs_n = vt_vx_n;
+    vg_vs_xus = vt_vx_us;
+    vg_vs_c = vt_n_cached;
+    let i = 0;
+    while i < 12 fuel 12 {
+        vg_vs_st[i] = imp_st[i];
+        i = i + 1;
+    }
+    return 0;
+}
+fn vg_vx_more(s: u64) -> u64 {
+    vga_puts(bufaddr(vg_m_vq1), 7);
+    let pr = 0;
+    if s < VT_N && vg_vs_ms >= vg_arr[s] {
+        put_num(wsub(vg_vs_ms, vg_arr[s]));
+        pr = 1;
+    }
+    if pr == 0 {
+        put('?');
+    }
+    vga_puts(bufaddr(vg_m_vq2), 4);
+    put_num(wsub(vt_vx_n, vg_vs_n));
+    vga_puts(bufaddr(vg_m_vq3), 7);
+    put_num(wsub(vt_vx_us, vg_vs_xus));
+    vga_puts(bufaddr(vg_m_vq4), 7);
+    put_num(wsub(imp_now_us(), vg_vs_us));
+    vga_puts(bufaddr(vg_m_vq5), 8);
+    put_num(wsub(vt_n_cached, vg_vs_c));
+    // TL_PAR's persistent workers (node/vpx.tl) so far: forks/restarts
+    vga_puts(bufaddr(vg_m_vq7), 5);
+    put_num(vpx_forks);
+    put('/');
+    put_num(vpx_restarts);
+    // the last block's senders from the pool (voter.tl vt_mempool_hints;
+    // the rest recovered in execution) and the hints' time
+    vga_puts(bufaddr(vg_m_vq8), 6);
+    put_num(vt_hx_got);
+    vga_puts(bufaddr(vg_m_vq9), 7);
+    put_num(vt_hx_us);
+    if imp_st_on != 0 {
+        vga_puts(bufaddr(vg_m_vq6), 4);
+        let i = 0;
+        while i < 12 fuel 12 {
+            if i > 0 {
+                put('/');
+            }
+            put_num(wsub(imp_st[i], vg_vs_st[i]));
+            i = i + 1;
+        }
+    }
+    return 0;
+}
 fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     let s = vt_find(digest);
     let now = sk_now_ms();
@@ -1110,6 +1188,11 @@ fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     }
     vga_puts(bufaddr(vg_m_vxo), 8);
     put_num(r);
+    if s != VT_NONE && s < VT_N && vg_arr_d[s] == load64(bufaddr(vga_wd)) {
+        vg_vx_more(s);
+    } else {
+        vg_vx_more(VT_N);
+    }
     vg_wall();
     put(10);
     return 0;
@@ -3339,6 +3422,9 @@ fn vg_spec_run() -> u64 {
         if vg_arr_d[s] != load64(digest) {
             vg_arr_d[s] = load64(digest);
             vg_arr[s] = sk_now_ms();
+            if vd_tr != 0 {
+                vd_tr_ev('a', vt_num[s], 0);
+            }
         }
         // its workers start on it now (node/vpx.tl), before node_verify
         vpx_hand(s, 1);
@@ -3385,6 +3471,9 @@ fn vg_spec_run() -> u64 {
     }
     vpx_want(digest, 0);
     let vx0 = vt_vx_n;
+    if vg_vx != 0 {
+        vg_vx_snap();
+    }
     let r = vt_node_verify(parent, digest);
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);
