@@ -570,10 +570,17 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     if id >= R3_PU - 16 {
         return r3_halt(R3_HALT);
     }
-    // zeroed through one span (word stores), not a checked call a word
+    // zeroed through one span (word stores), not a checked call a word; a
+    // leaf (1 or 2 units) only its header: its key and value are written
+    // next, and the bytes past its value are scratch (r3_veq masks them,
+    // r3_leaf_msg's length leaves them out)
     let zp = mpt_sl(r3_pool(), R3_PB, r3_bo(id, 0), 2048);
+    let zn = units << 4;
+    if units <= 2 {
+        zn = 1;
+    }
     let k = 0;
-    while k < (units << 4) && k < 256 fuel 256 {
+    while k < zn && k < 256 fuel 256 {
         store64(zp + (k << 3), 0);
         k = k + 1;
     }
@@ -640,9 +647,23 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     }
     let id = r3_new(kind);
     r3_kset(id);
-    r3_hset(id, 48, 65535, vl);
-    rlp_copy_from(r3_pool(), R3_PB, r3_bo(id, R3_B_VAL), bufaddr(r3_vb), 256, 0, vl);
+    let ln = r3_nd(id);
+    store64(ln, load64(ln) | (vl << 48));
+    r3_vcopy(ln, vl);
     return id;
+}
+
+// Value r3_vb[0..vl) into the leaf at span ln (byte R3_B_VAL), whole words:
+// up to 7 bytes past vl are scratch, inside the leaf (vl <= 88 in one
+// unit, <= 176 in two).
+@span(ln, 768) fn r3_vcopy(ln: u64, vl: u64) -> u64 {
+    let vb = mpt_sl(bufaddr(r3_vb), 256, 0, 176);
+    let k = 0;
+    while k * 8 < vl && k < 22 fuel 22 {
+        store64(ln + 40 + (k << 3), load64(vb + (k << 3)));
+        k = k + 1;
+    }
+    return 0;
 }
 
 // Leaf id's value equals r3_vb[0..vl).
@@ -687,9 +708,10 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
         r3_free(id);
         return r3_new_leaf(vl);
     }
-    r3_hset(n, 48, 65535, vl);
-    r3_hset(n, 8, 1, 1);
-    rlp_copy_from(r3_pool(), R3_PB, r3_bo(n, R3_B_VAL), bufaddr(r3_vb), 256, 0, vl);
+    // its length and dirty bit in one store, then the value
+    let nn = r3_nd(n);
+    store64(nn, (load64(nn) & not(65535 << 48)) | ((vl & 65535) << 48) | 256);
+    r3_vcopy(nn, vl);
     return n;
 }
 
@@ -2358,30 +2380,58 @@ var r3_cur: u64;          // epoch of the block being applied (its close count +
 }
 
 // The RLP of the 32-byte big-endian value at p into r3_vb: its length (0:
-// zero).
-// (Leading zero bytes found a word at a time.)
+// zero). The value's words are shifted left past its leading zero bytes
+// and stored whole after the header byte (r3_vb's bytes past the length
+// are scratch: a leaf copies and compares only its length).
 @span(p, 32) fn r3_uval(p: u64) -> u64 {
+    let w0 = bswap(load64(p));
+    let w1 = bswap(load64(p + 8));
+    let w2 = bswap(load64(p + 16));
+    let w3 = bswap(load64(p + 24));
     let lz = 32;
-    let j = 0;
-    while j < 4 fuel 4 {
-        let x = bswap(load64(p + (j << 3)));
-        if x != 0 {
-            lz = (j << 3) + (r3_clzn(x) >> 1);
-            break;
-        }
-        j = j + 1;
+    if w0 != 0 {
+        lz = r3_clzn(w0) >> 1;
+    } else if w1 != 0 {
+        lz = 8 + (r3_clzn(w1) >> 1);
+    } else if w2 != 0 {
+        lz = 16 + (r3_clzn(w2) >> 1);
+    } else if w3 != 0 {
+        lz = 24 + (r3_clzn(w3) >> 1);
     }
     if lz >= 32 {
         return 0;
     }
     let n = 32 - lz;
-    let b0 = load8(p + lz);
-    if n == 1 && b0 < 0x80 {
-        r3_vb[0] = b0;
+    if n == 1 && w3 < 0x80 {
+        r3_vb[0] = w3;
         return 1;
     }
-    r3_vb[0] = 0x80 + n;
-    rlp_copy_from(bufaddr(r3_vb), 256, 1, p, 32, lz, n);
+    // whole words first, then the bits left of the first nonzero byte
+    let a0 = w0;
+    let a1 = w1;
+    let a2 = w2;
+    let a3 = w3;
+    let q = lz >> 3;
+    if q == 1 {
+        a0 = w1; a1 = w2; a2 = w3; a3 = 0;
+    } else if q == 2 {
+        a0 = w2; a1 = w3; a2 = 0; a3 = 0;
+    } else if q == 3 {
+        a0 = w3; a1 = 0; a2 = 0; a3 = 0;
+    }
+    let r = (lz & 7) << 3;
+    if r != 0 {
+        a0 = (a0 << r) | (a1 >> (64 - r));
+        a1 = (a1 << r) | (a2 >> (64 - r));
+        a2 = (a2 << r) | (a3 >> (64 - r));
+        a3 = a3 << r;
+    }
+    let vb = mpt_sl(bufaddr(r3_vb), 256, 0, 40);
+    store8(vb, 0x80 + n);
+    store64(vb + 1, bswap(a0));
+    store64(vb + 9, bswap(a1));
+    store64(vb + 17, bswap(a2));
+    store64(vb + 25, bswap(a3));
     return n + 1;
 }
 
