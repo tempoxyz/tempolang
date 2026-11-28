@@ -790,7 +790,7 @@ fn px_fd_flush() -> u64 {
                 exit(70);
             }
             let q7 = rec + off;
-            dw = load64(q7 + 112) & 1;
+            dw = load64(q7 + 8) & 1;     // word 1: the additive marking (exec/tempo.tl px_end), on the kind's line
         }
         if fast == 1 && k < PX_W_DESTROY && (k != PX_R_SLOT || dw != 1 || px_canary == 4) {
             // sharded commit: no other worker wrote the key (exec_par_cls;
