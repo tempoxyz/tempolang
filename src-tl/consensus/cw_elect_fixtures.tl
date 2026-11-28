@@ -13,3 +13,5 @@ var cwe_len: u64;
     cwe_len = sys_read_file(bufaddr(cwe_path), dst, cap);
     return cwe_len;
 }
+
+@deterministic;

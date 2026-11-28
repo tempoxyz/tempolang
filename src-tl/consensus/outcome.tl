@@ -736,3 +736,5 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
     ep_put8(out, EP_SCAP, p, full);
     return p + 1;
 }
+
+@deterministic;

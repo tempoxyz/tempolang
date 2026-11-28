@@ -43,3 +43,7 @@ build0 < tests/det/ok_det_escape.tl
 check0 < tests/det/ok_det_escape.tl => tests/det/ok_det_escape.report
 !1 build0 < tests/det/reject_det_host.tl => tests/det/reject_det_host.out
 !1 check0 < tests/det/reject_det_host.tl => tests/det/reject_det_host.report
+!1 build0 < tests/det/reject_det_madvise.tl => tests/det/reject_det_madvise.out
+!1 check0 < tests/det/reject_det_madvise.tl => tests/det/reject_det_madvise.report
+build0 < tests/det/ok_det_madvise.tl
+check0 < tests/det/ok_det_madvise.tl => tests/det/ok_det_madvise.report

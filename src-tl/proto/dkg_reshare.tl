@@ -970,3 +970,5 @@ fn proto_put_action(a: u64) -> u64 {
     put_num(rs_out_rev);
     return 0;
 }
+
+@deterministic;

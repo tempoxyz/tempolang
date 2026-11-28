@@ -1995,6 +1995,11 @@ fn bj_entry(n: u64, r: u64) -> u64 {
     return f;
 }
 
+// The world seam of the BLS JIT (tl0c/det.tl): the CPU's features, and the
+// dispatchers into generated code that are not @trusted (the generated
+// code is a function of its inputs; call2 hides it from the call graph).
+world bls_jit { env: bj_cpuid7_ebx; jit: g1_mul_x2_jac, ml_dbl, ml_add, g2_mul_absx_jac, h2c_mul_jac; }
+
 // cpuid leaf 7's ebx (0 when the CPU has no leaf 7), through a probe
 // written at the page start: f(leaf, out) stores eax ebx ecx edx at out.
 fn bj_cpuid7_ebx() -> u64 {

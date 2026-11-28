@@ -1148,6 +1148,15 @@ fn vg_par_default() -> u64 {
     return 0;
 }
 
+// The voter's host world in the full node (tl0c/det.tl): consensus/ is
+// deterministic up to these hooks (the simulation runs it against its own
+// hooks, drivers/vopr.tl); the node behind them is not yet a root (it forks
+// workers over shared memory, madvises, yields and reads its environment).
+world node_host {
+    host: node_start, node_block, node_verify, node_certify, node_propose, node_finalized,
+          node_peer_addr, node_active, node_sync, node_sync_later, node_sync_commit;
+}
+
 fn node_start(gen: u64) -> u64 {
     vg_tr_init();
     vg_par_default();

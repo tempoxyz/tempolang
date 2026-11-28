@@ -550,3 +550,5 @@ fn mc_put_trace() -> u64 {
     }
     return 0;
 }
+
+@deterministic;

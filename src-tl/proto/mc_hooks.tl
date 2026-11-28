@@ -13,3 +13,5 @@ fn proto_next_action(a: u64) -> u64 {
 fn proto_ample() -> u64 {
     return 0;
 }
+
+@deterministic;

@@ -10,3 +10,5 @@ enum VoteKind {
     Nullify,
     Finalize,
 }
+
+@deterministic;

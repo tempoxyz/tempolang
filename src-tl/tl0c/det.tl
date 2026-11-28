@@ -11,7 +11,7 @@
 //                                file's escape: never a root (the meter's
 //                                ratchet counts it; a file may not carry both)
 //     world W { clock: f, g; rand: h; net: ..; disk: ..; spawn: ..;
-//               env: ..; host: ..; }
+//               env: ..; host: ..; out: ..; jit: ..; }
 //                                f, g, h, .. are the world's seam: calls
 //                                to them end the reach (the simulation
 //                                world defines the same functions)
@@ -20,7 +20,9 @@
 // function reached without passing a seam function (the reach) contains
 // none of
 //
-//     180  a syscall6 (any number, or one that is not one value)
+//     180  a syscall6 (any number, or one that is not one value; exit and
+//          exit_group are fine: nothing runs after them; so is madvise
+//          with a literal hint that keeps memory's contents)
 //     181  a syscall6 that reads or waits on time (clock_gettime,
 //          gettimeofday, time, nanosleep, clock_nanosleep)
 //     182  a syscall6 that reads randomness (getrandom)
@@ -37,9 +39,11 @@
 //          with n stepped in the loop) unless the function also calls a
 //          @sorts function
 //     188  a read of a table key outside its @keyed functions; a malformed
-//          world (unknown capability, a seam that is not a function) or a
+//          world (unknown capability, a seam that names a var or const) or a
 //          file both deterministic and nondeterministic
-//     189  call2 (an indirect call) outside a @trusted function
+//     189  call2 (an indirect call) outside a @trusted function and
+//          outside a jit seam function (generated code: a function of its
+//          inputs that the call graph does not see)
 //
 // Keyed tables:
 //
@@ -61,16 +65,16 @@
 // root or a world, and one "det violation C line L fn F root R" line per
 // violation.
 
-const DT_NW = 11;               // dt_text's words
+const DT_NW = 13;               // dt_text's words
 const DT_TXT = 72;
 const DT_TL = 4096;             // tainted locals of one function
 const DT_VMAX = 256;            // violations kept for the report
 const DT_ROUNDS = 6;            // taint fixpoint rounds
 
-var dt_text: [u8; DT_TXT] = "world clock rand net disk spawn env host put put_num flush ";
+var dt_text: [u8; DT_TXT] = "world clock rand net disk spawn env host out jit put put_num flush ";
 var dt_ws: [u64; DT_NW];        // each word's symbol + 1, 0 when not spelled
 var dt_wdone: u64;
-var dt_seam: [u8; SYM_CAP];     // capability (1 clock .. 7 host) per seam fn
+var dt_seam: [u8; SYM_CAP];     // capability (1 clock .. 9 jit) per seam fn
 var dt_fdet: [u8; SYM_CAP];     // @deterministic on the function
 var dt_fold: [u8; SYM_CAP];     // @commutative
 var dt_sorts: [u8; SYM_CAP];    // @sorts
@@ -455,7 +459,7 @@ var dt_cur: u64;                // the walked function (fl_*)
         let c = dt_id(j);
         let cap = 0;
         let w = 1;
-        while w < 8 fuel 8 {
+        while w < 10 fuel 10 {
             if c < SYM_CAP && dt_is(c, w) {
                 cap = w;
             }
@@ -470,15 +474,19 @@ var dt_cur: u64;                // the walked function (fl_*)
         let it2 = 0;
         while it2 < MAX_TOK && more != 0 && j < e fuel MAX_TOK {
             it2 = it2 + 1;
+            // a name the program does not define is skipped (one world
+            // file serves every build); a var or const is 188
             let s = dt_id(j);
-            if s >= SYM_CAP || fn_def[s] == 0 {
+            if s >= SYM_CAP || gv_def[s] != 0 || cn_def[s] != 0 {
                 dt_viol(188, j);
                 return 0;
             }
-            if dt_seam[s] == 0 {
-                dt_nseam = wadd(dt_nseam, 1);
+            if fn_def[s] != 0 {
+                if dt_seam[s] == 0 {
+                    dt_nseam = wadd(dt_nseam, 1);
+                }
+                dt_seam[s] = cap;
             }
-            dt_seam[s] = cap;
             j = j + 1;
             if dt_isp(j, P_COMMA) {
                 j = j + 1;
@@ -822,6 +830,44 @@ var dt_cur: u64;                // the walked function (fl_*)
     return 0;
 }
 
+// The value of argument k (0: the number) of the call at t when that
+// argument is one literal or const token, else T0_U64_MAX.
+@total fn dt_argv(t: u64, k: u64) -> u64 {
+    if t >= MAX_TOK - 2 {
+        return T0_U64_MAX;
+    }
+    let j = t + 2;
+    let a = 0;
+    let d = 0;
+    let st = j;
+    let it = 0;
+    while it < 4096 && j < MAX_TOK && a <= k fuel 4096 {
+        it = it + 1;
+        if dt_isp(j, P_LP) || dt_isp(j, P_LS) {
+            d = wadd(d, 1);
+        } else if dt_isp(j, P_RP) || dt_isp(j, P_RS) {
+            if d == 0 {
+                if a == k && j == st + 1 {
+                    return dt_val(st);
+                }
+                return T0_U64_MAX;
+            }
+            d = d - 1;
+        } else if d == 0 && dt_isp(j, P_COMMA) {
+            if a == k {
+                if j == st + 1 {
+                    return dt_val(st);
+                }
+                return T0_U64_MAX;
+            }
+            a = wadd(a, 1);
+            st = j + 1;
+        }
+        j = j + 1;
+    }
+    return T0_U64_MAX;
+}
+
 // A syscall6 at t (its "syscall6" token): the code it breaks.
 @total fn dt_sys(t: u64) -> u64 {
     if t >= MAX_TOK - 6 {
@@ -830,6 +876,19 @@ var dt_cur: u64;                // the walked function (fl_*)
     let v = dt_val(t + 2);
     if !dt_isp(t + 3, P_COMMA) {
         return 180;
+    }
+    // exit and exit_group end the run: no later step can differ
+    if v == 60 || v == 231 {
+        return 0;
+    }
+    // madvise with a hint that keeps every byte's value (normal, random,
+    // sequential, willneed, hugepage, nohugepage, cold, pageout,
+    // populate_read, populate_write): only speed changes
+    if v == 28 {
+        let a = dt_argv(t, 3);
+        if a <= 3 || a == 14 || a == 15 || a == 20 || a == 21 || a == 22 || a == 23 {
+            return 0;
+        }
     }
     if v == 228 || v == 96 || v == 201 || v == 35 || v == 230 {
         return 181;
@@ -894,7 +953,7 @@ var dt_cur: u64;                // the walked function (fl_*)
             dt_viol(187, t);
             return 0;
         }
-        if s < SYM_CAP && dt_call(t) && (dt_seam[s] != 0 || dt_is(s, 8) || dt_is(s, 9) || dt_is(s, 10)) {
+        if s < SYM_CAP && dt_call(t) && (dt_seam[s] != 0 || dt_is(s, 10) || dt_is(s, 11) || dt_is(s, 12)) {
             dt_viol(187, t);
             return 0;
         }
@@ -950,7 +1009,10 @@ var dt_cur: u64;                // the walked function (fl_*)
         let s = dt_id(t);
         if s < SYM_CAP && dt_call(t) {
             if s == S_SYSCALL6 {
-                dt_viol(dt_sys(t), t);
+                let c = dt_sys(t);
+                if c != 0 {
+                    dt_viol(c, t);
+                }
             } else if s == S_ARGC || s == S_ARGV {
                 dt_viol(183, t);
             } else if s == S_CALL2 {

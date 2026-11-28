@@ -54,7 +54,7 @@ PST=${PIPE_ST-}
 [ "${SF_DISK:-0}" = 3 ] || PST="$PST $S/node/pipe_st_sf.tl"
 [ "${PIPE_PROPOSE:-0}" = 1 ] && VGP="$S/node/pipe.tl $PST $S/node/pipe_cand.tl $S/node/pipe_glue.tl"
 SD2=$(mktemp -d)
-HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/world/os.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/vt_cert_none.tl"
 # the validator's list, minus what the node already links and the stub hooks

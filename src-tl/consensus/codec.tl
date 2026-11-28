@@ -407,3 +407,5 @@ fn cw_encode_cert(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, paylo
     p = cw_put_bytes(out, CW_VMAX, p, vsig, 48);
     return cw_put_bytes(out, CW_VMAX, p, ssig, 48);
 }
+
+@deterministic;

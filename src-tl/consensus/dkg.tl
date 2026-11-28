@@ -207,6 +207,9 @@ const DK_OUTMAX = 18446744073709551551;   // 2^64 - 1 - 64
     return th_lagrange0(n);
 }
 
+// The world seam of the DKG journal (tl0c/det.tl).
+world dkg_disk { disk: dkx_fdatasync; }
+
 @trusted("fdatasync(2) syscall") fn dkx_fdatasync(fd: u64) -> u64 {
     return syscall6(75, fd, 0, 0, 0, 0, 0);
 }
@@ -1400,3 +1403,5 @@ fn dk_deal_msg(j: u64) -> u64 {
     dkx_sign_ns(dk_sk_m(), dk_tmp_m(), 0, dk_tmp_m(), 32, mem_sl(out, DK_LOGCAP, p, 64));
     return p + 64;
 }
+
+@deterministic;

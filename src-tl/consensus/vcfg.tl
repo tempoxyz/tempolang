@@ -284,3 +284,5 @@ fn vc_rotation() -> u64 {
     }
     return m;
 }
+
+@deterministic;

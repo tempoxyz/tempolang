@@ -380,6 +380,9 @@ fn bs_prune() -> u64 {
 
 // --- file ------------------------------------------------------------------------
 
+// The world seam of the block store's file (tl0c/det.tl).
+world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_sys_trunc; }
+
 @trusted("pread(2) loop into the caller's buffer dst..dst+n") @span(dst, n) fn bs_pread(dst: u64, n: u64, off: u64) -> u64 {
     let k = 0;
     while k < n fuel 1048576 {

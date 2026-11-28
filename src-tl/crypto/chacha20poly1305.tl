@@ -183,6 +183,10 @@ fn cp_jinit() -> u64 {
     return 0;
 }
 
+// The world seam of the generated code (tl0c/det.tl): its dispatcher picks
+// between two code addresses with a mask, which is no output.
+world chacha_jit { jit: ct_cp_jcall; }
+
 // The generated code, the only calls into it: k 0 runs the ChaCha20
 // kernel on the control block c (cp_jctl), n groups of four blocks;
 // k 1 runs the Poly1305 kernel on c (cp_jpc), n 16-byte blocks from

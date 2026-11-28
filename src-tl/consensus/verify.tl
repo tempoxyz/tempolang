@@ -918,6 +918,10 @@ const CWV_CBIG = 4294967296;
     return 0;
 }
 
+// The world seam of batch verification (tl0c/det.tl): its random
+// coefficients.
+world verify_rand { rand: cwv_getrandom, cwv_vb_rand; }
+
 // getrandom(2) of k bytes into cwv_dg at off; the bytes it wrote.
 @trusted("getrandom(2) into cwv_dg; a halting check keeps it inside") fn cwv_getrandom(off: u64, k: u64) -> u64 {
     if off > CWV_DGN || k > CWV_DGN - off {
@@ -1342,3 +1346,5 @@ fn cwv_vb_check() -> u64 {
     cwv_vbat = mem_inc(cwv_vbat);
     return cwx_pairing_check_multi(n + 1);
 }
+
+@deterministic;

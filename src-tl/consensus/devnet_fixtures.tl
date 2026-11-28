@@ -11,3 +11,5 @@ var dvf_len: u64;
     dvf_len = sys_read_file(bufaddr(dvf_path), dst, cap);
     return dvf_len;
 }
+
+@deterministic;

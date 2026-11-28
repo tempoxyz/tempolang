@@ -76,6 +76,9 @@ var np_oh: [u64; NP_MAX];
 var np_ot: [u64; NP_MAX];
 var np_oprog: [u64; NP_MAX];
 var np_keys: u64;
+// The world seam of the peer sockets (tl0c/det.tl).
+world peers { net: np_connect, np_nonblock, np_peername, np_pollfds, np_recv, np_sendto; }
+
 @range(16) var np_n: u64;
 var np_me: u64;
 var np_sk: u64;

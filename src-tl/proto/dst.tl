@@ -754,3 +754,5 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
     }
     return d_viol;
 }
+
+@deterministic;

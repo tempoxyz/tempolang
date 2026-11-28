@@ -1072,3 +1072,5 @@ fn proto_put_action(a: u64) -> u64 {
     put_num(dk_out_sel);
     return 0;
 }
+
+@deterministic;
