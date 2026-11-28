@@ -18,13 +18,22 @@
 //             fee manager, a reserved or virtual address), XF_WIDE.
 //   ring      XE_RN (3,000,000) 32-byte replay hashes: NonceManager's
 //             expiring_nonce_ring, zero = empty.
-//   seen      XE_SCAP 16-byte cells, open addressing with linear probing
-//             and backward-shift deletion: expiring_nonce_seen. A cell is
-//             (tag | pos, expiry): tag the high 42 bits of the hash's first
-//             8 bytes (little-endian), pos the ring slot holding the whole
+//   seen      XE_SCAP 8-byte cells, open addressing with linear probing
+//             and backward-shift deletion: expiring_nonce_seen's keys. A
+//             cell is tag << 22 | (pos + 1), 0 = empty: tag the high 42
+//             bits of the hash's first 8 bytes (little-endian; its low 23
+//             bits are the home cell), pos the ring slot holding the whole
 //             hash (every live cell's pos holds its hash: the ring slot is
 //             written before the cell and the cell deleted before the slot
-//             is reused), expiry the stored u64 (0 = absent, as in the map).
+//             is reused). XE_RN + 1 < 2^22, so pos + 1 fits.
+//   exp       XE_RN u64 expiries by ring slot: exp[pos] is the stored
+//             expiring_nonce_seen value of the hash whose cell names pos
+//             (unread for a slot no cell names). Read only for the replay
+//             check and at eviction, never on a probe; a backward shift
+//             moves cells, not expiries. A hash in two ring slots (reused
+//             once its expiry passed: docs/engine/xe_parallel.md item 7)
+//             has one cell, naming the newest slot: evicting either slot
+//             finds it and is checked against the newest slot's expiry.
 //   misc      ring pointer, block time, base fee, block gas limit, the fee
 //             manager's index, the parts mask, per-token config and the fee
 //             manager's collected fees per token.
@@ -44,8 +53,10 @@ const XE_RN = 3000000;            // ring slots from T11
 const XE_SEEN = 232783872;        // XE_RING + 96468992 (XE_RN * 32 rounded up to 2 MiB)
 const XE_SCAP = 8388608;          // seen cells (2^23): at most XE_RN live, load <= 0.36
 const XE_SMASK = 8388607;
-const XE_MISC = 367001600;        // XE_SEEN + XE_SCAP * 16
-const XE_BYTES = 369098752;       // XE_MISC + 2 MiB: 176 huge pages
+const XE_PMASK = 4194303;         // a cell's pos + 1 (22 bits)
+const XE_EXP = 299892736;         // XE_SEEN + XE_SCAP * 8 (64 MiB)
+const XE_MISC = 325058560;        // XE_EXP + 25165824 (XE_RN * 8 rounded up to 2 MiB)
+const XE_BYTES = 327155712;       // XE_MISC + 2 MiB: 156 huge pages
 
 // misc words (byte offsets from XE_MISC)
 const XM_PTR = 0;                 // expiring_nonce_ring_ptr
@@ -167,13 +178,12 @@ const XE_U64 = 18446744073709551615;
     let i = tag & XE_SMASK;
     let n = 0;
     while n < XE_SCAP fuel XE_SCAP {
-        let c = m + XE_SEEN + 16 * i;
-        if load64(c + 8) == 0 {
+        let cw = load64(m + XE_SEEN + 8 * i);
+        if cw == 0 {
             return 0;
         }
-        let cw = load64(c);
         if (cw >> 22) == tag {
-            let pos = cw & 4194303;
+            let pos = wsub(cw & XE_PMASK, 1);
             if pos < XE_RN {
                 if xe_eq32(m + XE_RING + 32 * pos, h) == 1 {
                     return i + 1;
@@ -187,12 +197,13 @@ const XE_U64 = 18446744073709551615;
     return 0;
 }
 
-// Seen cell i takes (w0, ex).
-@total @span(m, XE_BYTES) @pre(i < XE_SCAP) fn xe_cell_set(m: u64, i: u64, w0: u64, ex: u64) -> u64 {
-    let c = m + XE_SEEN + 16 * i;
-    store64(c, w0);
-    store64(c + 8, ex);
-    return 0;
+// The expiry of the hash seen cell i names: exp[pos], 0 for an empty cell.
+@total @span(m, XE_BYTES) @pre(i < XE_SCAP) fn xe_seen_exp(m: u64, i: u64) -> u64 {
+    let pos = wsub(load64(m + XE_SEEN + 8 * i) & XE_PMASK, 1);
+    if pos >= XE_RN {
+        return 0;
+    }
+    return load64(m + XE_EXP + 8 * pos);
 }
 
 // Delete seen cell i (backward shift: a later cell of the run moves into
@@ -202,16 +213,14 @@ const XE_U64 = 18446744073709551615;
     let j = (i + 1) & XE_SMASK;
     let n = 0;
     while n < XE_SCAP fuel XE_SCAP {
-        let c = m + XE_SEEN + 16 * j;
-        let ex = load64(c + 8);
-        if ex == 0 {
-            xe_cell_set(m, hole & XE_SMASK, 0, 0);
+        let cw = load64(m + XE_SEEN + 8 * j);
+        if cw == 0 {
+            store64(m + XE_SEEN + 8 * (hole & XE_SMASK), 0);
             return 0;
         }
-        let cw = load64(c);
         let home = (cw >> 22) & XE_SMASK;
         if (wsub(j, home) & XE_SMASK) >= (wsub(j, hole) & XE_SMASK) {
-            xe_cell_set(m, hole & XE_SMASK, cw, ex);
+            store64(m + XE_SEEN + 8 * (hole & XE_SMASK), cw);
             hole = j;
         }
         j = (j + 1) & XE_SMASK;
@@ -222,27 +231,29 @@ const XE_U64 = 18446744073709551615;
 }
 
 // seen[h] = ex (ex != 0) with its hash at ring slot pos: the existing cell
-// updated, or the first empty cell of its run taken.
+// updated to name pos (a hash reused while still in an older slot keeps
+// one cell, naming the newest slot), or the first empty cell of its run
+// taken; exp[pos] = ex.
 @total @span(m, XE_BYTES, h, 32) @pre(pos < XE_RN) fn xe_seen_put(m: u64, h: u64, pos: u64, ex: u64) -> u64 {
     let h0 = load64(h);
     let tag = h0 >> 22;
     let i = tag & XE_SMASK;
     let n = 0;
     while n < XE_SCAP fuel XE_SCAP {
-        let c = m + XE_SEEN + 16 * i;
+        let c = m + XE_SEEN + 8 * i;
         let cw = load64(c);
         let found = 0;
-        if load64(c + 8) == 0 {
+        if cw == 0 {
             found = 1;
         } else if (cw >> 22) == tag {
-            let p = cw & 4194303;
+            let p = wsub(cw & XE_PMASK, 1);
             if p < XE_RN {
                 found = xe_eq32(m + XE_RING + 32 * p, h);
             }
         }
         if found == 1 {
-            store64(c, (h0 & 18446744073705357312) | pos);
-            store64(c + 8, ex);
+            store64(c, (h0 & 18446744073705357312) | (pos + 1));
+            store64(m + XE_EXP + 8 * pos, ex);
             return 0;
         }
         i = (i + 1) & XE_SMASK;
@@ -403,7 +414,7 @@ const XE_U64 = 18446744073709551615;
         } else {
             let hc = xe_seen_find(m, h);
             if hc != 0 && hc <= XE_SCAP {
-                if load64(m + XE_SEEN + 16 * (hc - 1) + 8) > now {
+                if xe_seen_exp(m, hc - 1) > now {
                     st = XE_INV_REPLAY;
                 }
             }
@@ -411,7 +422,7 @@ const XE_U64 = 18446744073709551615;
                 evict = 1;
                 oldc = xe_seen_find(m, ring);
                 if oldc != 0 && oldc <= XE_SCAP {
-                    if load64(m + XE_SEEN + 16 * (oldc - 1) + 8) > now {
+                    if xe_seen_exp(m, oldc - 1) > now {
                         st = XE_INV_RING;
                     }
                 }
@@ -622,10 +633,10 @@ const XE_U64 = 18446744073709551615;
         prefetch(m + XE_COLB * tok + 16 * t);
         prefetch(m + XE_FLG + t);
     }
-    // the probe may run into the next line (a home in a line's last cell)
-    let c = m + XE_SEEN + 16 * ((load64(r + 80) >> 22) & XE_SMASK);
+    // the probe may run into the next line (a home in a line's last cells)
+    let c = m + XE_SEEN + 8 * ((load64(r + 80) >> 22) & XE_SMASK);
     prefetch(c);
-    prefetch(c + 48);
+    prefetch(c + 24);
     return 0;
 }
 
@@ -636,9 +647,9 @@ const XE_PFR_K = 1;
 // the pointer reaches it).
 @total @span(m, XE_BYTES) @pre(p < XE_RN) fn xe_pf_ring(m: u64, p: u64) -> u64 {
     let h0 = load64(m + XE_RING + 32 * p);
-    let c = m + XE_SEEN + 16 * ((h0 >> 22) & XE_SMASK);
+    let c = m + XE_SEEN + 8 * ((h0 >> 22) & XE_SMASK);
     prefetch(c);
-    prefetch(c + 48);
+    prefetch(c + 24);
     // the ring slot read here XE_PF_RING transactions from now (a demand
     // load: the stream prefetcher may not run that far ahead of a strided
     // read among random ones)

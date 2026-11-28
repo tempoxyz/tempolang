@@ -414,7 +414,16 @@ fn xb_keccak() -> u64 {
     if c == 0 || c > XE_SCAP {
         return 0;
     }
-    return load64(m + XE_SEEN + 16 * (c - 1) + 8);
+    return xe_seen_exp(m, c - 1);
+}
+
+// The ring slot seen[h]'s cell names + 1, 0 when absent.
+@total @span(m, XE_BYTES, h, 32) fn xb_seen_pos(m: u64, h: u64) -> u64 {
+    let c = xe_seen_find(m, h);
+    if c == 0 || c > XE_SCAP {
+        return 0;
+    }
+    return load64(m + XE_SEEN + 8 * (c - 1)) & XE_PMASK;
 }
 
 @total @span(w, XE_WSB) @pre(o <= XE_WSL_E) fn xb_wsw(w: u64, o: u64, k: u64) -> u64 {
@@ -561,6 +570,48 @@ fn xb_check() -> u64 {
     let cw = xe_close(m, w, 0);
     xb_ck(cw == 96 && xb_wsw(w, 0, 0) == (XW_BAL | (fm << 32)) && xb_wsw(w, 32, 0) == XW_COLL && xb_wsw(w, 64, 0) == XW_PTR && xb_wsw(w, 64, 1) == 1, 1301);
     xb_ck(xb_wsw(w, 32, 1) == xb_bal(m, 0, fm) && xb_bal(m, 0, fm) == 2734 + 885 + 885 && xb_coll(m, 0) == 1986 + 748 + 885 + 885, 1302);
+    // 14: a hash in two ring slots (docs/engine/xe_parallel.md item 7): h
+    // marked at slot a, expired, marked again at slot b; its one cell names
+    // b, so evicting a is refused while b's expiry lives, clears seen[h]
+    // once it passed, and a later eviction of b finds nothing
+    let sa = 1000;
+    let sb = 2000;
+    store64(m + XE_MISC + XM_PTR, sa);
+    xb_hrec(r, 12, 13, 0, 1, now + 10, 14);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK && xb_ptr(m) == sa + 1 && xb_seen(m, r + 80) == now + 10 && xb_seen_pos(m, r + 80) == sa + 1, 1401);
+    store64(oh, load64(r + 80));
+    store64(oh + 8, load64(r + 88));
+    store64(oh + 16, 0);
+    store64(oh + 24, 0);
+    now = now + 20;
+    store64(m + XE_MISC + XM_NOW, now);
+    store64(m + XE_MISC + XM_PTR, sb);
+    xb_hrec(r, 12, 13, 0, 1, now + 10, 14);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK && n == 128 && xb_ptr(m) == sb + 1 && xb_seen(m, oh) == now + 10 && xb_seen_pos(m, oh) == sb + 1, 1402);
+    xb_ck(xe_eq32(m + XE_RING + 32 * sa, oh) == 1 && xe_eq32(m + XE_RING + 32 * sb, oh) == 1, 1403);
+    store64(m + XE_MISC + XM_PTR, sa);
+    xb_hrec(r, 12, 13, 0, 1, now + 10, 15);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_INV_RING && n == 0 && xb_ptr(m) == sa && xb_seen(m, oh) == now + 10 && xb_seen(m, r + 80) == 0, 1404);
+    now = now + 20;
+    store64(m + XE_MISC + XM_NOW, now);
+    xb_hrec(r, 12, 13, 0, 1, now + 10, 15);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK && xb_ptr(m) == sa + 1 && xb_seen(m, oh) == 0 && xb_seen(m, r + 80) == now + 10 && xb_seen_pos(m, r + 80) == sa + 1, 1405);
+    xb_ck(n == 160 && xb_wsw(w, 0, 0) == (XW_NONCE | (1 << 8) | (sa << 32)) && xb_wsw(w, 64, 0) == load64(oh) && xb_wsw(w, 64, 1) == load64(oh + 8), 1406);
+    let h15 = load64(r + 80);
+    store64(m + XE_MISC + XM_PTR, sb);
+    xb_hrec(r, 12, 13, 0, 1, now + 10, 16);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK && xb_ptr(m) == sb + 1 && xb_seen(m, oh) == 0 && xb_seen(m, r + 80) == now + 10 && xb_seen_pos(m, r + 80) == sb + 1, 1407);
+    xb_ck(n == 160 && xb_wsw(w, 0, 0) == (XW_NONCE | (1 << 8) | (sb << 32)) && xb_wsw(w, 64, 0) == load64(oh), 1408);
+    xb_hrec(r, 12, 13, 0, 1, now + 10, 15);
+    xb_ck(load64(r + 80) == h15 && xb_seen(m, r + 80) == now + 10 && xb_seen_pos(m, r + 80) == sa + 1, 1409);
+    // 15: the layout: 2 MiB regions, the seen cell's pos + 1 fits 22 bits
+    xb_ck(XE_RN + 1 <= XE_PMASK && XE_EXP == XE_SEEN + 8 * XE_SCAP && XE_MISC >= XE_EXP + 8 * XE_RN && XE_BYTES == XE_MISC + 2097152, 1501);
+    xb_ck(XE_SEEN % 2097152 == 0 && XE_EXP % 2097152 == 0 && XE_MISC % 2097152 == 0 && XE_SEEN >= XE_RING + 32 * XE_RN, 1502);
     xb_word(15); put_num(xb_fail); xb_word(16); put_num(xb_fail == 0); put(10);
     flush();
     if xb_fail != 0 {

@@ -10,7 +10,8 @@
 #
 # First the correctness check (xe_kernbench 1: hand-built transactions with
 # a failing debit, a replay, a ring eviction and wrap, a full ring, policy
-# and TIP-1060 fallbacks, colliding seen cells); a failure stops the run.
+# and TIP-1060 fallbacks, colliding seen cells, a hash in two ring slots); a
+# failure stops the run.
 # Then the configs, interleaved one of each per round after one discarded
 # warm-up run, so drift over a session lands on every config alike:
 #   bench=kernel  ACCTS x PFS with every part on (parts=7), and at PF_PARTS

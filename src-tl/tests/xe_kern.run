@@ -2,6 +2,6 @@
 # docs/engine/xe_kernel_shape.md): hand-built transactions (fee-token and
 # other-token transfers, a failing debit, a replay, an unpaid max fee,
 # receive-policy and TIP-1060 fallbacks, a ring eviction with wrap, a full
-# ring, the 300 s window, colliding seen cells) against worked-out balances,
-# gas, fees, nonce cells and write sets.
+# ring, the 300 s window, colliding seen cells, a hash in two ring slots)
+# against worked-out balances, gas, fees, nonce cells and write sets.
 1
