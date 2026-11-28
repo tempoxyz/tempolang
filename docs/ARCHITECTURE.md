@@ -1665,7 +1665,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 64.8% of src-tl function lines.
 
-Ratchet: legacy files <= 290 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 276 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2916,6 +2916,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/datadir_import.tl` | `dd_sys_fsize` | raw syscall: fstat into its own 256-byte dd_st (a struct stat is 144 bytes); st_size at +48 |
 | `src-tl/store/datadir_import.tl` | `dd_sys_pread` | raw syscall: pread(fd) of at most n bytes at off into the n-byte span p |
 | `src-tl/store/drivers/datadir_tool.tl` | `dt_argv` | argv builtin: argument i into the 4200-byte dt_av, at most 4095 bytes; its length |
+| `src-tl/store/drivers/genesis_vec.tl` | `gv_argv1` | argv: copies argument 1 into gv_arg[0..80) |
 | `src-tl/store/drivers/r3_bench.tl` | `b_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte b_arg; its length |
 | `src-tl/store/drivers/r3_bench.tl` | `b_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte b_ts; nanoseconds |
 | `src-tl/store/drivers/r3_bench.tl` | `b_nap` | raw syscall: nanosleep of ns nanoseconds (below 1 s) on its own 16-byte b_nts |
@@ -2930,6 +2931,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_read` | the device's sd_read (@legacy): n bytes at off into the n-byte span dst, off + n <= SBD_SIZE |
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_batch` | the device's sd_get_batch: 4096 bytes at offs[i] into bufs[i] for i < n; every bufs[i] here is a 4096-byte page of sbd_a |
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_argv` | argv(i) into its own 40-byte sbd_arg, at most 32 bytes |
+| `src-tl/store/drivers/trie_vec.tl` | `tv_argv1` | argv: copies argument 1 into tv_arg[0..64) |
 | `src-tl/store/drivers/uring_test.tl` | `ut_open` | raw syscall: open(ut_path, O_RDONLY); ut_path is NUL-terminated within its 4096 bytes (ut_path_arg) |
 | `src-tl/store/drivers/uring_test.tl` | `ut_fsize` | raw syscall: fstat into its own 256-byte ut_st (a struct stat is 144 bytes); st_size at +48 |
 | `src-tl/store/drivers/uring_test.tl` | `ut_pread` | raw syscall: pread(fd) of at most n bytes at off into the n-byte span p |
@@ -2956,6 +2958,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/v3_rt_bench.tl` | `vb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte vb_arg; its length |
 | `src-tl/store/drivers/v3_rt_fork.tl` | `f_argv` | the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length |
 | `src-tl/store/drivers/v3_rt_fork.tl` | `f_reap` | raw syscall: wait4(pid, &status, 0, NULL) into its own 8-byte f_st; the child's exit status (0-255), 256 + its signal when one ended it, 512 when wait4 failed |
+| `src-tl/store/lines.tl` | `mv_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte mv_arg; its length |
 | `src-tl/store/mpt.tl` | `mpt_block` | arena_alloc and mmap halt when they fail, and give at least n bytes |
 | `src-tl/store/mpt.tl` | `mpt_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/store/mpt.tl` | `mpt_slw` | base maps n bytes (its declared span); k <= n / 8 and off <= n - 8 k are checked (halts otherwise), so base + off maps 8 k bytes |

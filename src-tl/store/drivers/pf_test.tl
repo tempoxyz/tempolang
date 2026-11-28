@@ -13,6 +13,19 @@
 //
 //   pf_test [SEED] [ROUNDS]
 // Last line: pf_test ... fail=0; exit 0 iff no check failed.
+//
+// Checked: every region is a global array (records, decoded records, pages,
+// index, TP stream, scratch) and every record or page in it a slice taken
+// with mpt_sl (store/mpt.tl), which halts (exit 74) outside the array.
+
+const PT_CAP = 6000;
+const PT_RC = 1252096;      // PT_CAP * PF_AR + 4096
+const PT_OCAP = 1248000;    // PT_CAP * PF_AR
+const PT_PC = 1353216;      // PT_CAP * 80 * 2 + 4 * 32768 + 2 * 32768 * 4
+const PT_IXC = 1048576;     // 16 * 65536
+const PT_TBC = 67108864;    // 64 MiB
+const PT_DEC = 1048576;
+const PT_SAVE = 32768;
 
 var pt_rng: [u8; 8];
 var pt_words: [u8; 512] = "pf_test|checks|fail|fs_pages|fs_entries|fa_entries|fp_entries|tries|tp_pages|canaries|seed|rounds|FAIL|code|";
@@ -25,10 +38,23 @@ var pt_n_fp: u64;
 var pt_n_tries: u64;
 var pt_n_tp: u64;
 var pt_n_canary: u64;
-var pt_arg: [u8; 64];
-var pt_tmp: u64;
-var pt_own: u64;
-var pt_dec: u64;
+var pt_tmp: [u8; 256];      // pt_sort's held record
+var pt_pre: [u8; 32];       // pt_gen's shared prefix
+var pt_v: [u8; 32];         // a looked-up value
+var pt_abs: [u8; 32];       // an absent key
+var pt_rv: [u8; 512];       // pt_oracle's leaf value
+var pt_pay: [u8; 400];      // pt_oracle's account payload
+var pt_o1: [u8; 32];
+var pt_o2: [u8; 32];
+var pt_o3: [u8; 32];
+var pt_save: [u8; 32768];
+var pt_own: [u8; 32];
+var pt_dec: [u8; 1048576];
+var pt_recs: [u8; 1252096];
+var pt_out: [u8; 1252096];
+var pt_pages: [u8; 1353216];
+var pt_ix: [u8; 1048576];
+var pt_tb: [u8; 67108864];
 
 fn pt_word(k: u64) -> u64 {
     let i = 0;
@@ -39,7 +65,7 @@ fn pt_word(k: u64) -> u64 {
             if w == k {
                 return 0;
             }
-            w = w + 1;
+            w = wadd(w, 1);
         } else if w == k {
             mv_put(c);
         } else if c == 0 {
@@ -59,9 +85,9 @@ fn pt_kv(k: u64, v: u64) -> u64 {
 }
 
 fn pt_ok(c: u64, code: u64) -> u64 {
-    pt_n_checks = pt_n_checks + 1;
+    pt_n_checks = wadd(pt_n_checks, 1);
     if c == 0 {
-        pt_n_fail = pt_n_fail + 1;
+        pt_n_fail = wadd(pt_n_fail, 1);
         if pt_n_fail < 20 {
             pt_word(12);
             pt_kv(13, code);
@@ -76,23 +102,27 @@ fn pt_r() -> u64 {
     return kvr_next(bufaddr(pt_rng));
 }
 
-fn pt_argnum(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
-    }
-    let l = argv(i, pt_arg, 0, 64);
-    let v = 0;
-    let j = 0;
-    while j < l fuel 64 {
-        v = v * 10 + (pt_arg[j] - '0');
-        j = j + 1;
-    }
-    return v;
+// Record i of rsz bytes in pt_recs, and the n-byte slices of the other
+// regions at off.
+@span(return, rsz) fn pt_rec(i: u64, rsz: u64) -> u64 {
+    return mpt_sl(bufaddr(pt_recs), PT_RC, wmul(i, rsz), rsz);
 }
 
-fn pt_eq(a: u64, b: u64, n: u64) -> u64 {
+@span(return, n) fn pt_outp(off: u64, n: u64) -> u64 {
+    return mpt_sl(bufaddr(pt_out), PT_RC, off, n);
+}
+
+@span(return, psz) fn pt_page(p: u64, psz: u64) -> u64 {
+    return mpt_sl(bufaddr(pt_pages), PT_PC, wmul(p, psz), psz);
+}
+
+@span(return, 32) fn pt_dec96(j: u64) -> u64 {
+    return mpt_sl(bufaddr(pt_dec), PT_DEC, wmul(j, 96), 96);
+}
+
+@span(a, n, b, n) fn pt_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 1099511627776 {
+    while i < n && i < PF_LMAX fuel PF_LMAX {
         if load8(a + i) != load8(b + i) {
             return 0;
         }
@@ -101,18 +131,18 @@ fn pt_eq(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn pt_cp(d: u64, s: u64, n: u64) -> u64 {
+@span(d, n, s, n) fn pt_cp(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 1099511627776 {
+    while i < n && i < PF_LMAX fuel PF_LMAX {
         store8(d + i, load8(s + i));
         i = i + 1;
     }
     return 0;
 }
 
-fn pt_rand(d: u64, n: u64) -> u64 {
+@span(d, n) fn pt_rand(d: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 1099511627776 {
+    while i < n && i < PF_LMAX fuel PF_LMAX {
         store8(d + i, pt_r() & 255);
         i = i + 1;
     }
@@ -120,9 +150,9 @@ fn pt_rand(d: u64, n: u64) -> u64 {
 }
 
 // 0 if a < b, 1 equal, 2 greater, over n bytes.
-fn pt_cmp(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) fn pt_cmp(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 1099511627776 {
+    while i < n && i < PF_LMAX fuel PF_LMAX {
         let x = load8(a + i);
         let y = load8(b + i);
         if x < y {
@@ -136,59 +166,77 @@ fn pt_cmp(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
-// Shell sort of n rsz-byte records by their first 32 bytes, then drop
-// duplicates: the count kept.
-fn pt_sort(recs: u64, n: u64, rsz: u64) -> u64 {
+// Shell sort of n rsz-byte records of pt_recs by their first 32 bytes,
+// then drop duplicates: the count kept.
+@pre(rsz >= 32 && rsz <= 256) fn pt_sort(n: u64, rsz: u64) -> u64 {
+    let tmp = mpt_sl(bufaddr(pt_tmp), 256, 0, rsz);
     let gap = 1;
-    while gap < n / 3 fuel 64 {
-        gap = gap * 3 + 1;
+    let it = 0;
+    while gap < n / 3 && it < 64 fuel 64 {
+        gap = wadd(wmul(gap, 3), 1);
+        it = it + 1;
     }
-    while gap > 0 fuel 64 {
+    let g = 0;
+    while gap > 0 && g < 64 fuel 64 {
         let i = gap;
-        while i < n fuel 1099511627776 {
-            pt_cp(pt_tmp, recs + i * rsz, rsz);
+        while i < n && i < PF_LMAX fuel PF_LMAX {
+            pt_cp(tmp, pt_rec(i, rsz), rsz);
             let j = i;
-            while j >= gap && pt_cmp(recs + (j - gap) * rsz, pt_tmp, 32) == 2 fuel 1099511627776 {
-                pt_cp(recs + j * rsz, recs + (j - gap) * rsz, rsz);
+            let s = 0;
+            while j >= gap && s < PF_LMAX fuel PF_LMAX {
+                let a = pt_rec(j - gap, rsz);
+                if pt_cmp(mpt_sl(a, rsz, 0, 32), mpt_sl(tmp, rsz, 0, 32), 32) != 2 {
+                    break;
+                }
+                pt_cp(pt_rec(j, rsz), a, rsz);
                 j = j - gap;
+                s = s + 1;
             }
-            pt_cp(recs + j * rsz, pt_tmp, rsz);
+            pt_cp(pt_rec(j, rsz), tmp, rsz);
             i = i + 1;
         }
         gap = gap / 3;
+        g = g + 1;
     }
     if n == 0 {
         return 0;
     }
     let k = 1;
-    let i = 1;
-    while i < n fuel 1099511627776 {
-        if pt_cmp(recs + (k - 1) * rsz, recs + i * rsz, 32) != 1 {
-            if k != i {
-                pt_cp(recs + k * rsz, recs + i * rsz, rsz);
+    let q = 1;
+    while q < n && q < PF_LMAX fuel PF_LMAX {
+        let pa = pt_rec(wsub(k, 1), rsz);
+        let pb = pt_rec(q, rsz);
+        if pt_cmp(mpt_sl(pa, rsz, 0, 32), mpt_sl(pb, rsz, 0, 32), 32) != 1 {
+            if k != q {
+                pt_cp(pt_rec(k, rsz), pb, rsz);
             }
-            k = k + 1;
+            k = wadd(k, 1);
         }
-        i = i + 1;
+        q = q + 1;
     }
     return k;
+}
+
+// The shared prefix's length: 0 when cl is 0, else random below 32.
+fn pt_plen(cl: u64) -> u64 {
+    if cl > 0 {
+        return pt_r() % 32;
+    }
+    return 0;
 }
 
 // n random storage records (hslot 32 | value 32 | raw 32): cl > 0 shares a
 // random prefix of up to 31 bytes; vm 0 random stripped lengths 1..32, 1
 // all 32 bytes long, 2 all 1 byte. Sorted and unique: the count.
-fn pt_gen(recs: u64, n: u64, cl: u64, vm: u64) -> u64 {
-    let pre = pt_tmp + 512;
+fn pt_gen(n: u64, cl: u64, vm: u64) -> u64 {
+    let pre = bufaddr(pt_pre);
     pt_rand(pre, 32);
-    let pl = 0;
-    if cl > 0 {
-        pl = pt_r() % 32;
-    }
+    let pl = pt_plen(cl);
     let i = 0;
-    while i < n fuel 1099511627776 {
-        let r = recs + i * 96;
+    while i < n && i < PF_LMAX fuel PF_LMAX {
+        let r = pt_rec(i, 96);
         pt_rand(r, 96);
-        pt_cp(r, pre, pl);
+        pt_cp(mpt_sl(r, 96, 0, pl), mpt_sl(pre, 32, 0, pl), pl);
         let lz = pt_r() % 32;
         if vm == 1 {
             lz = 0;
@@ -196,94 +244,106 @@ fn pt_gen(recs: u64, n: u64, cl: u64, vm: u64) -> u64 {
             lz = 31;
         }
         let j = 0;
-        while j < lz fuel 32 {
-            store8(r + 32 + j, 0);
+        while j < lz && j < 32 fuel 32 {
+            pf_w8(r, 96, 32 + j, 0);
             j = j + 1;
         }
-        if load8(r + 32 + lz) == 0 {
-            store8(r + 32 + lz, 1);
+        if pf_r8(r, 96, 32 + lz) == 0 {
+            pf_w8(r, 96, 32 + lz, 1);
         }
         i = i + 1;
     }
-    return pt_sort(recs, n, 96);
+    return pt_sort(n, 96);
 }
 
-// Encode the n records to FS pages at pages (mode, psz), checking that a
-// refused entry did not fit; their count.
-fn pt_fs_encode(recs: u64, n: u64, psz: u64, mode: u64, pages: u64, ix: u64, ixcap: u64) -> u64 {
+// Encode the n records to FS pages (mode, psz), checking that a refused
+// entry did not fit; their count.
+fn pt_fs_encode(n: u64, psz: u64, mode: u64) -> u64 {
+    let own = bufaddr(pt_own);
+    let ix = bufaddr(pt_ix);
     let np = 0;
     let i = 0;
-    while i < n fuel 1099511627776 {
-        let pg = pages + np * psz;
+    while i < n && i < PF_LMAX fuel PF_LMAX {
+        let pg = pt_page(np, psz);
         if i == 0 {
-            pf_fs_init(pg, psz, pt_own, mode);
+            pf_fs_init(pg, psz, own, mode);
         }
-        let r = recs + i * 96;
-        if pf_fs_addp(pg, psz, r, r + 32, r + 64) == 0 {
+        let r = pt_rec(i, 96);
+        if pf_fs_addp(pg, psz, mpt_sl(r, 96, 0, 32), mpt_sl(r, 96, 32, 32), mpt_sl(r, 96, 64, 32)) == 0 {
             // it did not fit: entry size against the room left
             let cn = pf_n(pg, psz);
             let sp = 0;
             if (mode & 1) == 0 {
-                sp = pf_lcp(recs + (i - 1) * 96, r);
+                sp = pf_lcp(mpt_sl(pt_rec(wsub(i, 1), 96), 96, 0, 32), mpt_sl(r, 96, 0, 32));
             } else {
-                sp = pf_lcp(recs + (i - cn) * 96, r);
+                sp = pf_lcp(mpt_sl(pt_rec(wsub(i, cn), 96), 96, 0, 32), mpt_sl(r, 96, 0, 32));
             }
-            let esz = 2 + 32 - sp + 32 - pf_lz(r + 32);
+            let esz = wsub(wadd(wsub(34, sp), 32), pf_lz(mpt_sl(r, 96, 32, 32)));
             if (mode & 2) != 0 {
-                esz = esz + 1 + 32 - pf_lz(r + 64);
+                esz = wsub(wadd(esz, 33), pf_lz(mpt_sl(r, 96, 64, 32)));
             }
-            pt_ok(pf_end(pg, psz) + esz + 2 * (cn + 1) > psz, 1);
+            pt_ok(wadd(wadd(pf_end(pg, psz), esz), wmul(2, wadd(cn, 1))) > psz, 1);
             pt_ok(pf_used(pg, psz) <= psz, 2);
             pf_seal(pg, psz, 7);
-            pf_ix_put(ix, ixcap, np, pf_key8(pt_own, recs + (i - cn) * 96), np, pf_r32(pg, psz, 12));
-            np = np + 1;
-            pg = pages + np * psz;
-            pf_fs_init(pg, psz, pt_own, mode);
-            pt_ok(pf_fs_addp(pg, psz, r, r + 32, r + 64) == 1, 3);
+            pf_ix_put(ix, PT_IXC, np, pf_key8(own, mpt_sl(pt_rec(wsub(i, cn), 96), 96, 0, 32)), np, pf_r32(pg, psz, 12));
+            np = wadd(np, 1);
+            let pg2 = pt_page(np, psz);
+            pf_fs_init(pg2, psz, own, mode);
+            pt_ok(pf_fs_addp(pg2, psz, mpt_sl(r, 96, 0, 32), mpt_sl(r, 96, 32, 32), mpt_sl(r, 96, 64, 32)) == 1, 3);
         }
         i = i + 1;
     }
     if n > 0 {
-        let pg = pages + np * psz;
-        pf_seal(pg, psz, 7);
-        let cn = pf_n(pg, psz);
-        pf_ix_put(ix, ixcap, np, pf_key8(pt_own, recs + (n - cn) * 96), np, pf_r32(pg, psz, 12));
-        np = np + 1;
+        let lp = pt_page(np, psz);
+        pf_seal(lp, psz, 7);
+        let ln = pf_n(lp, psz);
+        pf_ix_put(ix, PT_IXC, np, pf_key8(own, mpt_sl(pt_rec(wsub(n, ln), 96), 96, 0, 32)), np, pf_r32(lp, psz, 12));
+        np = wadd(np, 1);
     }
     return np;
 }
 
-// Decode np FS pages to out (64-byte records) and compare with recs:
-// the entries decoded.
-fn pt_fs_check(recs: u64, n: u64, psz: u64, pages: u64, np: u64, out: u64, ocap: u64) -> u64 {
+// Decode np FS pages to pt_out (64-byte records, ocap bytes) and compare
+// with the records: the entries decoded.
+fn pt_fs_check(n: u64, psz: u64, np: u64, ocap: u64) -> u64 {
     let k = 0;
     let p = 0;
-    while p < np fuel 1099511627776 {
-        let pre = load8(pages + p * psz + 1) & PF_FS_PRE;
+    while p < np && p < PF_LMAX fuel PF_LMAX {
+        let pg = pt_page(p, psz);
+        let pre = pf_r8(pg, psz, 1) & PF_FS_PRE;
         let d = 0;
         if pre != 0 {
-            d = pf_fs_decode_r(pages + p * psz, psz, pt_dec, 1048576, 96);
+            d = pf_fs_decode_r(pg, psz, bufaddr(pt_dec), PT_DEC, 96);
         } else {
-            d = pf_fs_decode(pages + p * psz, psz, out + k * 64, ocap - k * 64);
+            let ko = wmul(k, 64);
+            let rem = wsub(ocap, ko);
+            d = pf_fs_decode(pg, psz, pt_outp(ko, rem), rem);
         }
         pt_ok(d != PF_BAD && d > 0, 4);
         if d == PF_BAD {
             return k;
         }
         let j = 0;
-        while j < d fuel 1099511627776 {
-            let r = recs + (k + j) * 96;
+        while j < d && j < PF_LMAX fuel PF_LMAX {
+            let kj = wadd(k, j);
+            let r = pt_rec(kj, 96);
+            let ok = 0;
             if pre != 0 {
                 // the raw slot comes back too
-                pt_ok(k + j < n && pt_eq(pt_dec + j * 96, r, 96) == 1, 5);
-                pt_cp(out + (k + j) * 64, r, 64);
+                if kj < n {
+                    ok = pt_eq(mpt_sl(bufaddr(pt_dec), PT_DEC, wmul(j, 96), 96), r, 96);
+                }
+                pt_ok(ok, 5);
+                pt_cp(pt_outp(wmul(kj, 64), 64), mpt_sl(r, 96, 0, 64), 64);
             } else {
-                let e = out + (k + j) * 64;
-                pt_ok(k + j < n && pt_eq(e, r, 64) == 1, 5);
+                if kj < n {
+                    ok = pt_eq(pt_outp(wmul(kj, 64), 64), mpt_sl(r, 96, 0, 64), 64);
+                }
+                pt_ok(ok, 5);
             }
             j = j + 1;
         }
-        k = k + d;
+        k = wadd(k, d);
         p = p + 1;
     }
     pt_ok(k == n, 6);
@@ -292,42 +352,54 @@ fn pt_fs_check(recs: u64, n: u64, psz: u64, pages: u64, np: u64, out: u64, ocap:
 
 // The page key would be in: index bisect, then step back over pages whose
 // first key is past it.
-fn pt_fs_page(key: u64, psz: u64, pages: u64, np: u64, ix: u64, ixcap: u64) -> u64 {
-    let p = pf_ix_find(ix, ixcap, np, pf_key8(pt_own, key));
+@span(key, 32) fn pt_fs_page(key: u64, psz: u64, np: u64) -> u64 {
+    let p = pf_ix_find(bufaddr(pt_ix), PT_IXC, np, pf_key8(bufaddr(pt_own), key));
     let go = 1;
-    while go == 1 && p > 0 fuel 1099511627776 {
-        pf_fs_decode(pages + p * psz, psz, pt_dec, 1048576);
+    let s = 0;
+    while go == 1 && p > 0 && s < PF_LMAX fuel PF_LMAX {
+        pf_fs_decode(pt_page(p, psz), psz, bufaddr(pt_dec), PT_DEC);
         if pt_cmp(bufaddr(pf_df), key, 32) == 2 {
             p = p - 1;
         } else {
             go = 0;
         }
+        s = s + 1;
     }
     return p;
 }
 
-fn pt_fs_lookups(recs: u64, n: u64, psz: u64, pages: u64, np: u64, ix: u64, ixcap: u64) -> u64 {
-    let v = pt_tmp + 768;
+fn pt_fs_lookups(n: u64, psz: u64, np: u64) -> u64 {
+    let v = bufaddr(pt_v);
+    let ab = bufaddr(pt_abs);
     let s = 0;
     while s < 64 && n > 0 fuel 64 {
         let i = pt_r() % n;
-        let r = recs + i * 96;
-        let p = pt_fs_page(r, psz, pages, np, ix, ixcap);
-        pt_ok(pf_fs_find(pages + p * psz, psz, r, v) == 1 && pt_eq(v, r + 32, 32) == 1, 7);
-        if (load8(pages + p * psz + 1) & PF_FS_PRE) != 0 {
-            pt_ok(pt_eq(bufaddr(pf_dr), r + 64, 32) == 1, 9);
+        let r = pt_rec(i, 96);
+        let key = mpt_sl(r, 96, 0, 32);
+        let p = pt_fs_page(key, psz, np);
+        let pg = pt_page(p, psz);
+        let ok = 0;
+        if pf_fs_find(pg, psz, key, v) == 1 {
+            ok = pt_eq(v, mpt_sl(r, 96, 32, 32), 32);
+        }
+        pt_ok(ok, 7);
+        if (pf_r8(pg, psz, 1) & PF_FS_PRE) != 0 {
+            pt_ok(pt_eq(bufaddr(pf_dr), mpt_sl(r, 96, 64, 32), 32) == 1, 9);
         }
         // absent: the key plus one in its last byte, when that is not the
         // next key
-        pt_cp(pt_tmp + 800, r, 32);
-        store8(pt_tmp + 831, (load8(r + 31) + 1) & 255);
+        pt_cp(ab, key, 32);
+        let last = pf_r8(r, 96, 31);
+        pf_w8(ab, 32, 31, (last + 1) & 255);
         let present = 0;
-        if i + 1 < n && pt_eq(recs + (i + 1) * 96, pt_tmp + 800, 32) == 1 {
-            present = 1;
+        if i + 1 < n {
+            if pt_eq(mpt_sl(pt_rec(i + 1, 96), 96, 0, 32), ab, 32) == 1 {
+                present = 1;
+            }
         }
-        if present == 0 && load8(r + 31) != 255 {
-            p = pt_fs_page(pt_tmp + 800, psz, pages, np, ix, ixcap);
-            pt_ok(pf_fs_find(pages + p * psz, psz, pt_tmp + 800, v) == 0, 8);
+        if present == 0 && last != 255 {
+            let p2 = pt_fs_page(ab, psz, np);
+            pt_ok(pf_fs_find(pt_page(p2, psz), psz, ab, v) == 0, 8);
         }
         s = s + 1;
     }
@@ -335,53 +407,61 @@ fn pt_fs_lookups(recs: u64, n: u64, psz: u64, pages: u64, np: u64, ix: u64, ixca
 }
 
 // FP pages of the records' raw keys, decoded back.
-fn pt_fp(recs: u64, n: u64, psz: u64, pages: u64, out: u64) -> u64 {
+fn pt_fp(n: u64, psz: u64) -> u64 {
+    let own = bufaddr(pt_own);
     let np = 0;
     let i = 0;
-    while i < n fuel 1099511627776 {
-        let r = recs + i * 96;
+    while i < n && i < PF_LMAX fuel PF_LMAX {
+        let r = pt_rec(i, 96);
         if i == 0 {
-            pf_fp_init(pages, psz, pt_own, r);
+            pf_fp_init(pt_page(0, psz), psz, own, mpt_sl(r, 96, 0, 32));
         }
-        if pf_fp_add(pages + np * psz, psz, r + 64) == 0 {
-            pf_seal(pages + np * psz, psz, 1);
-            np = np + 1;
-            pf_fp_init(pages + np * psz, psz, pt_own, r);
-            pt_ok(pf_fp_add(pages + np * psz, psz, r + 64) == 1, 9);
+        if pf_fp_add(pt_page(np, psz), psz, mpt_sl(r, 96, 64, 32)) == 0 {
+            pf_seal(pt_page(np, psz), psz, 1);
+            np = wadd(np, 1);
+            let pg = pt_page(np, psz);
+            pf_fp_init(pg, psz, own, mpt_sl(r, 96, 0, 32));
+            pt_ok(pf_fp_add(pg, psz, mpt_sl(r, 96, 64, 32)) == 1, 9);
         }
         i = i + 1;
     }
     if n > 0 {
-        pf_seal(pages + np * psz, psz, 1);
-        np = np + 1;
+        pf_seal(pt_page(np, psz), psz, 1);
+        np = wadd(np, 1);
     }
     let k = 0;
     let p = 0;
-    while p < np fuel 1099511627776 {
-        let d = pf_fp_decode(pages + p * psz, psz, out + k * 32, (n - k) * 32 + 32 * 4096);
+    while p < np && p < PF_LMAX fuel PF_LMAX {
+        let oc = wadd(wmul(wsub(n, k), 32), 131072);
+        let d = pf_fp_decode(pt_page(p, psz), psz, pt_outp(wmul(k, 32), oc), oc);
         pt_ok(d != PF_BAD, 10);
         if d == PF_BAD {
             return 0;
         }
         let j = 0;
-        while j < d fuel 1099511627776 {
-            pt_ok(k + j < n && pt_eq(out + (k + j) * 32, recs + (k + j) * 96 + 64, 32) == 1, 11);
+        while j < d && j < PF_LMAX fuel PF_LMAX {
+            let kj = wadd(k, j);
+            let ok = 0;
+            if kj < n {
+                ok = pt_eq(pt_outp(wmul(kj, 32), 32), mpt_sl(pt_rec(kj, 96), 96, 64, 32), 32);
+            }
+            pt_ok(ok, 11);
             j = j + 1;
         }
-        k = k + d;
+        k = wadd(k, d);
         p = p + 1;
     }
     pt_ok(k == n, 12);
-    pt_n_fp = pt_n_fp + k;
+    pt_n_fp = wadd(pt_n_fp, k);
     return np;
 }
 
 // n random account records, sorted: haddr, nonce (0, small or near the
 // top), balance of random stripped length, flags random.
-fn pt_gen_acct(recs: u64, n: u64) -> u64 {
+fn pt_gen_acct(n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 1099511627776 {
-        let a = recs + i * PF_AR;
+    while i < n && i < PF_LMAX fuel PF_LMAX {
+        let a = pt_rec(i, PF_AR);
         pt_rand(a, PF_AR);
         let m = pt_r() % 3;
         let nonce = 0;
@@ -393,24 +473,23 @@ fn pt_gen_acct(recs: u64, n: u64) -> u64 {
         pf_w64(a, PF_AR, 32, nonce);
         let lz = pt_r() % 33;
         let j = 0;
-        while j < lz fuel 33 {
-            store8(a + 40 + j, 0);
+        while j < lz && j < 33 fuel 33 {
+            pf_w8(a, PF_AR, 40 + j, 0);
             j = j + 1;
         }
-        store8(a + 72, pt_r() % 16);
-        store8(a + 73, 0);
-        store8(a + 74, 0);
-        store8(a + 75, 0);
-        store8(a + 76, 0);
-        store8(a + 77, 0);
-        store8(a + 78, 0);
-        store8(a + 79, 0);
+        pf_w8(a, PF_AR, 72, pt_r() % 16);
+        let z0 = 73;
+        while z0 < 80 fuel 7 {
+            pf_w8(a, PF_AR, z0, 0);
+            z0 = z0 + 1;
+        }
+        let fl = pf_r8(a, PF_AR, 72);
         let f = 0;
         while f < 3 fuel 3 {
-            if (load8(a + 72) >> f) & 1 == 0 {
+            if (fl >> f) & 1 == 0 {
                 let z = 0;
                 while z < 32 fuel 32 {
-                    store8(a + 80 + 32 * f + z, 0);
+                    pf_w8(a, PF_AR, 80 + 32 * f + z, 0);
                     z = z + 1;
                 }
             }
@@ -419,59 +498,67 @@ fn pt_gen_acct(recs: u64, n: u64) -> u64 {
         // the address preimage (fl & 8) and the record's zero tail
         let z2 = 0;
         while z2 < 32 fuel 32 {
-            if z2 >= 20 || (load8(a + 72) & 8) == 0 {
-                store8(a + 176 + z2, 0);
+            if z2 >= 20 || (fl & 8) == 0 {
+                pf_w8(a, PF_AR, 176 + z2, 0);
             }
             z2 = z2 + 1;
         }
         i = i + 1;
     }
-    return pt_sort(recs, n, PF_AR);
+    return pt_sort(n, PF_AR);
 }
 
-fn pt_fa(recs: u64, n: u64, psz: u64, pages: u64, out: u64) -> u64 {
+fn pt_fa(n: u64, psz: u64) -> u64 {
     let np = 0;
     let i = 0;
-    while i < n fuel 1099511627776 {
+    while i < n && i < PF_LMAX fuel PF_LMAX {
         if i == 0 {
-            pf_fa_init(pages, psz);
+            pf_fa_init(pt_page(0, psz), psz);
         }
-        if pf_fa_add(pages + np * psz, psz, recs + i * PF_AR) == 0 {
-            pf_seal(pages + np * psz, psz, 2);
-            np = np + 1;
-            pf_fa_init(pages + np * psz, psz);
-            pt_ok(pf_fa_add(pages + np * psz, psz, recs + i * PF_AR) == 1, 13);
+        let a = pt_rec(i, PF_AR);
+        if pf_fa_add(pt_page(np, psz), psz, a) == 0 {
+            pf_seal(pt_page(np, psz), psz, 2);
+            np = wadd(np, 1);
+            let pg = pt_page(np, psz);
+            pf_fa_init(pg, psz);
+            pt_ok(pf_fa_add(pg, psz, a) == 1, 13);
         }
         i = i + 1;
     }
     if n > 0 {
-        pf_seal(pages + np * psz, psz, 2);
-        np = np + 1;
+        pf_seal(pt_page(np, psz), psz, 2);
+        np = wadd(np, 1);
     }
     let k = 0;
     let p = 0;
-    while p < np fuel 1099511627776 {
-        let d = pf_fa_decode(pages + p * psz, psz, out + k * PF_AR, (n - k) * PF_AR + PF_AR * 512);
+    while p < np && p < PF_LMAX fuel PF_LMAX {
+        let oc = wadd(wmul(wsub(n, k), PF_AR), PF_AR * 512);
+        let d = pf_fa_decode(pt_page(p, psz), psz, pt_outp(wmul(k, PF_AR), oc), oc);
         pt_ok(d != PF_BAD, 14);
         if d == PF_BAD {
             return 0;
         }
         let j = 0;
-        while j < d fuel 1099511627776 {
-            pt_ok(k + j < n && pt_eq(out + (k + j) * PF_AR, recs + (k + j) * PF_AR, PF_AR) == 1, 15);
+        while j < d && j < PF_LMAX fuel PF_LMAX {
+            let kj = wadd(k, j);
+            let ok = 0;
+            if kj < n {
+                ok = pt_eq(pt_outp(wmul(kj, PF_AR), PF_AR), pt_rec(kj, PF_AR), PF_AR);
+            }
+            pt_ok(ok, 15);
             j = j + 1;
         }
-        k = k + d;
+        k = wadd(k, d);
         p = p + 1;
     }
     pt_ok(k == n, 16);
-    pt_n_fa = pt_n_fa + k;
+    pt_n_fa = wadd(pt_n_fa, k);
     return np;
 }
 
 // mpt.tl's root over the records: storage (kind 0, value RLP) or accounts
 // (kind 1, the account list built here).
-fn pt_z32(p: u64) -> u64 {
+@span(p, 32) fn pt_z32(p: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         if load8(p + i) != 0 {
@@ -482,43 +569,47 @@ fn pt_z32(p: u64) -> u64 {
     return 1;
 }
 
-fn pt_oracle(recs: u64, n: u64, rsz: u64, kind: u64, out: u64) -> u64 {
+@span(out, 32) fn pt_oracle(n: u64, rsz: u64, kind: u64, out: u64) -> u64 {
     let m = mpt_mark();
-    let v = pt_tmp + 2048;
+    let v = bufaddr(pt_rv);
+    let pay = bufaddr(pt_pay);
     let i = 0;
-    while i < n fuel 1099511627776 {
-        let r = recs + i * rsz;
-        let w = 0;
+    while i < n && i < PF_LMAX fuel PF_LMAX {
+        let r = mpt_sl(bufaddr(pt_recs), PT_RC, wmul(i, rsz), 96);
+        let key = mpt_sl(r, 96, 0, 32);
         if kind == 0 {
-            w = rlp_put_uint_be_s(v, 512, 0, r + 32, 32);
+            let w0 = rlp_put_uint_be_s(v, 512, 0, mpt_sl(r, 96, 32, 32), 32);
+            mpt_put(key, 32, mpt_sl(v, 512, 0, w0), w0);
         } else {
-            let pay = pt_tmp + 2600;
-            let o = rlp_put_u64_s(pay, 400, 0, load64(r + 32));
-            o = o + rlp_put_uint_be_s(pay, 400, o, r + 40, 32);
-            store8(pay + o, 0xa0);
-            if load8(r + 72) & 2 != 0 {
-                pt_cp(pay + o + 1, r + 112, 32);
+            let a = mpt_sl(bufaddr(pt_recs), PT_RC, wmul(i, rsz), PF_AR);
+            let fl = pf_r8(a, PF_AR, 72);
+            let o = rlp_put_u64_s(pay, 400, 0, pf_r64(a, PF_AR, 32));
+            o = wadd(o, rlp_put_uint_be_s(pay, 400, o, mpt_sl(a, PF_AR, 40, 32), 32));
+            pf_w8(pay, 400, o, 0xa0);
+            if fl & 2 != 0 {
+                pt_cp(mpt_sl(pay, 400, wadd(o, 1), 32), mpt_sl(a, PF_AR, 112, 32), 32);
             } else {
-                pt_cp(pay + o + 1, bufaddr(pf_root0), 32);
+                pt_cp(mpt_sl(pay, 400, wadd(o, 1), 32), bufaddr(pf_root0), 32);
             }
-            o = o + 33;
-            store8(pay + o, 0xa0);
-            if load8(r + 72) & 1 != 0 {
-                pt_cp(pay + o + 1, r + 80, 32);
+            o = wadd(o, 33);
+            pf_w8(pay, 400, o, 0xa0);
+            if fl & 1 != 0 {
+                pt_cp(mpt_sl(pay, 400, wadd(o, 1), 32), mpt_sl(a, PF_AR, 80, 32), 32);
             } else {
-                pt_cp(pay + o + 1, bufaddr(pf_code0), 32);
+                pt_cp(mpt_sl(pay, 400, wadd(o, 1), 32), bufaddr(pf_code0), 32);
             }
-            o = o + 33;
+            o = wadd(o, 33);
             // the TIP-1108 commitment item (store/state.tl st_put_ext)
-            if load8(r + 72) & 4 != 0 && pt_z32(r + 144) == 0 {
-                store8(pay + o, 0xa1);
-                store8(pay + o + 1, 0);
-                pt_cp(pay + o + 2, r + 144, 32);
-                o = o + 34;
+            if fl & 4 != 0 && pt_z32(mpt_sl(a, PF_AR, 144, 32)) == 0 {
+                pf_w8(pay, 400, o, 0xa1);
+                pf_w8(pay, 400, wadd(o, 1), 0);
+                pt_cp(mpt_sl(pay, 400, wadd(o, 2), 32), mpt_sl(a, PF_AR, 144, 32), 32);
+                o = wadd(o, 34);
             }
-            w = mpt_wrap_s(v, 512, 0, pay, o);
+            let pl = o;
+            let w1 = mpt_wrap_s(v, 512, 0, mpt_sl(pay, 400, 0, pl), pl);
+            mpt_put(key, 32, mpt_sl(v, 512, 0, w1), w1);
         }
-        mpt_put(r, 32, v, w);
         i = i + 1;
     }
     mpt_root(m, out);
@@ -526,48 +617,62 @@ fn pt_oracle(recs: u64, n: u64, rsz: u64, kind: u64, out: u64) -> u64 {
     return 0;
 }
 
-// Builder root vs the oracle, then the verifier over the TP pages and the
-// decoded leaves lv (lsz-byte records), then a flipped stored hash.
-fn pt_trie(recs: u64, n: u64, rsz: u64, kind: u64, lv: u64, lsz: u64, psz: u64, tb: u64, tcap: u64) -> u64 {
-    // a TP page holds a full branch (5 + 16 * 32 bytes and the header)
+// a TP page holds a full branch (5 + 16 * 32 bytes and the header)
+fn pt_tpsz(psz: u64) -> u64 {
     if psz < 1024 {
-        psz = 4096;
+        return 4096;
     }
-    let o1 = pt_tmp + 3200;
-    let o2 = pt_tmp + 3232;
-    let o3 = pt_tmp + 3264;
-    pt_oracle(recs, n, rsz, kind, o1);
-    pf_tp_begin(psz, pt_own, kind);
-    pf_tb_root(recs, n * rsz + rsz, rsz, kind, n, tb, tcap, o2);
-    let np = pf_tp_finish(tb, tcap, 3);
+    return psz;
+}
+
+// Builder root vs the oracle, then the verifier over the TP pages and the
+// decoded leaves (lsz-byte records of pt_out), then a flipped stored hash.
+fn pt_trie(n: u64, rsz: u64, kind: u64, lsz: u64, psz0: u64) -> u64 {
+    let psz = pt_tpsz(psz0);
+    let tb = bufaddr(pt_tb);
+    let o1 = bufaddr(pt_o1);
+    let o2 = bufaddr(pt_o2);
+    let o3 = bufaddr(pt_o3);
+    pt_oracle(n, rsz, kind, o1);
+    pf_tp_begin(psz, bufaddr(pt_own), kind);
+    let rc = wadd(wmul(n, rsz), rsz);
+    pf_tb_root(mpt_sl(bufaddr(pt_recs), PT_RC, 0, rc), rc, rsz, kind, n, tb, PT_TBC, o2);
+    let np = pf_tp_finish(tb, PT_TBC, 3);
     pt_ok(pt_eq(o1, o2, 32) == 1, 17);
-    let mis = pf_tv_root(lv, n * lsz + lsz, lsz, kind, n, tb, tcap, np, psz, o3);
-    pt_ok(mis == 0 && pt_eq(o1, o3, 32) == 1, 18);
-    pt_n_tries = pt_n_tries + 1;
-    pt_n_tp = pt_n_tp + np;
+    let lc = wadd(wmul(n, lsz), lsz);
+    let lv = pt_outp(0, lc);
+    let mis = pf_tv_root(lv, lc, lsz, kind, n, tb, PT_TBC, np, psz, o3);
+    let ok = 0;
+    if mis == 0 {
+        ok = pt_eq(o1, o3, 32);
+    }
+    pt_ok(ok, 18);
+    pt_n_tries = wadd(pt_n_tries, 1);
+    pt_n_tp = wadd(pt_n_tp, np);
     // canary: flip the first stored hash's first byte, reseal
     let p = 0;
     let done = 0;
-    while p < np && done == 0 fuel 1099511627776 {
-        let pg = tb + p * psz;
+    while p < np && done == 0 && p < PF_LMAX fuel PF_LMAX {
+        let pg = mpt_sl(tb, PT_TBC, wmul(p, psz), psz);
         let off = PF_TPH;
         let c = pf_n(pg, psz);
         let j = 0;
-        while j < c && done == 0 fuel 4096 {
-            let br = pf_r16(pg, psz, off + 2);
-            let el = pf_r8(pg, psz, off + 4);
+        while j < c && done == 0 && j < 4096 fuel 4096 {
+            let br = pf_r16(pg, psz, wadd(off, 2));
+            let el = pf_r8(pg, psz, wadd(off, 4));
             let xb = (el + 1) / 2;
+            let at = wadd(wadd(off, 5), xb);
             if br != 0 {
-                store8(pg + off + 5 + xb, load8(pg + off + 5 + xb) ^ 1);
+                pf_w8(pg, psz, at, pf_r8(pg, psz, at) ^ 1);
                 pf_seal(pg, psz, 3);
-                let m2 = pf_tv_root(lv, n * lsz + lsz, lsz, kind, n, tb, tcap, np, psz, o3);
+                let m2 = pf_tv_root(lv, lc, lsz, kind, n, tb, PT_TBC, np, psz, o3);
                 pt_ok(m2 != 0, 19);
-                pt_n_canary = pt_n_canary + 1;
-                store8(pg + off + 5 + xb, load8(pg + off + 5 + xb) ^ 1);
+                pt_n_canary = wadd(pt_n_canary, 1);
+                pf_w8(pg, psz, at, pf_r8(pg, psz, at) ^ 1);
                 pf_seal(pg, psz, 3);
                 done = 1;
             }
-            off = off + 5 + xb + 32 * pf_pop16(br);
+            off = wadd(at, wmul(32, pf_pop16(br)));
             j = j + 1;
         }
         p = p + 1;
@@ -575,36 +680,38 @@ fn pt_trie(recs: u64, n: u64, rsz: u64, kind: u64, lv: u64, lsz: u64, psz: u64, 
     return np;
 }
 
-// Canaries on FS page pg (at least 2 entries, mode 0): a wrong shared-prefix
+// Canaries on FS page 0 (at least 2 entries, mode 0): a wrong shared-prefix
 // length resealed, a flipped byte, a short end.
-fn pt_fs_canary(pg: u64, psz: u64, out: u64, ocap: u64, recs: u64) -> u64 {
+fn pt_fs_canary(psz: u64, ocap: u64) -> u64 {
+    let pg = pt_page(0, psz);
+    let out = pt_outp(0, ocap);
     let n = pf_n(pg, psz);
     if n < 2 {
         return 0;
     }
-    let save = pt_tmp + 4096;
+    let save = mpt_sl(bufaddr(pt_save), PT_SAVE, 0, psz);
     pt_cp(save, pg, psz);
-    let off = pf_r16(pg, psz, psz - 4);
-    let sp = load8(pg + off);
+    let off = pf_r16(pg, psz, wsub(psz, 4));
+    let sp = pf_r8(pg, psz, off);
     if sp < 31 {
-        store8(pg + off, sp + 1);
+        pf_w8(pg, psz, off, sp + 1);
         pf_seal(pg, psz, 7);
         let d = pf_fs_decode(pg, psz, out, ocap);
         let caught = 0;
-        if d == PF_BAD || pt_eq(out + 64, recs + 96, 64) == 0 {
+        if d == PF_BAD || pt_eq(mpt_sl(out, ocap, 64, 64), mpt_sl(pt_rec(1, 96), 96, 0, 64), 64) == 0 {
             caught = 1;
         }
         pt_ok(caught, 20);
-        pt_n_canary = pt_n_canary + 1;
+        pt_n_canary = wadd(pt_n_canary, 1);
         pt_cp(pg, save, psz);
     }
-    store8(pg + PF_HDR + 3, load8(pg + PF_HDR + 3) ^ 0x40);
+    pf_w8(pg, psz, PF_HDR + 3, pf_r8(pg, psz, PF_HDR + 3) ^ 0x40);
     pt_ok(pf_fs_decode(pg, psz, out, ocap) == PF_BAD, 21);
     pt_cp(pg, save, psz);
-    pf_w16(pg, psz, 4, pf_end(pg, psz) - 1);
+    pf_w16(pg, psz, 4, wsub(pf_end(pg, psz), 1));
     pf_seal(pg, psz, 7);
     pt_ok(pf_fs_decode(pg, psz, out, ocap) == PF_BAD, 22);
-    pt_n_canary = pt_n_canary + 2;
+    pt_n_canary = wadd(pt_n_canary, 2);
     pt_cp(pg, save, psz);
     pt_ok(pf_fs_decode(pg, psz, out, ocap) == n, 23);
     return 0;
@@ -613,27 +720,17 @@ fn pt_fs_canary(pg: u64, psz: u64, out: u64, ocap: u64, recs: u64) -> u64 {
 var pt_psz: [u64; 3];
 
 fn main() -> u64 {
-    let seed = pt_argnum(1, 1);
-    let rounds = pt_argnum(2, 6);
-    arena_reserve(1610612736);
+    let seed = mv_argnum(1, 1);
+    let rounds = mv_argnum(2, 6);
     kvr_seed(bufaddr(pt_rng), seed);
     mpt_init();
     pf_consts();
-    pt_tmp = arena_alloc(65536 + 8192);
-    pt_own = arena_alloc(32);
-    pt_dec = arena_alloc(1048576);
-    pt_rand(pt_own, 32);
-    let cap = 6000;
-    let recs = arena_alloc(cap * PF_AR + 4096);
-    let out = arena_alloc(cap * PF_AR + 4096);
-    let pages = arena_alloc(cap * 80 * 2 + 4 * 32768 + 2 * 32768 * 4);
-    let ix = arena_alloc(16 * 65536);
-    let tb = arena_alloc(64 * 1048576);
+    pt_rand(bufaddr(pt_own), 32);
     pt_psz[0] = 512;
     pt_psz[1] = 4096;
     pt_psz[2] = 32768;
     let r = 0;
-    while r < rounds fuel 1000000 {
+    while r < rounds && r < 1000000 fuel 1000000 {
         let si = 0;
         while si < 3 fuel 3 {
             let psz = pt_psz[si];
@@ -654,58 +751,67 @@ fn main() -> u64 {
                     } else if k == 5 {
                         want = 2000 + pt_r() % 3000;
                     }
-                    let n = pt_gen(recs, want, pt_r() % 2, (r + k) % 3);
-                    let np = pt_fs_encode(recs, n, psz, mode, pages, ix, 16 * 65536);
-                    pt_n_fs_pages = pt_n_fs_pages + np;
-                    pt_n_fs = pt_n_fs + pt_fs_check(recs, n, psz, pages, np, out, cap * PF_AR);
-                    pt_fs_lookups(recs, n, psz, pages, np, ix, 16 * 65536);
+                    let n = pt_gen(want, pt_r() % 2, (r + k) % 3);
+                    let np = pt_fs_encode(n, psz, mode);
+                    pt_n_fs_pages = wadd(pt_n_fs_pages, np);
+                    pt_n_fs = wadd(pt_n_fs, pt_fs_check(n, psz, np, PT_OCAP));
+                    pt_fs_lookups(n, psz, np);
                     if mode == 0 && np > 0 {
-                        pt_fs_canary(pages, psz, out, cap * PF_AR, recs);
+                        pt_fs_canary(psz, PT_OCAP);
                     }
                     if mode == 0 {
-                        pt_fp(recs, n, psz, pages, out);
+                        pt_fp(n, psz);
                     }
                     if mode == 1 && si == r % 3 {
                         // decoded leaves for the verifier: the FS round trip
-                        pt_fs_check(recs, n, psz, pages, np, out, cap * PF_AR);
-                        pt_trie(recs, n, 96, 0, out, 64, psz, tb, 64 * 1048576);
+                        pt_fs_check(n, psz, np, PT_OCAP);
+                        pt_trie(n, 96, 0, 64, psz);
                     }
                     k = k + 1;
                 }
                 mode = mode + 1;
             }
             // accounts
-            let na = pt_gen_acct(recs, pt_r() % 300 + (si % 2));
-            pt_fa(recs, na, psz, pages, out);
+            let na = pt_gen_acct(pt_r() % 300 + (si % 2));
+            pt_fa(na, psz);
             if si == r % 3 {
-                pt_trie(recs, na, PF_AR, 1, out, PF_AR, psz, tb, 64 * 1048576);
+                pt_trie(na, PF_AR, 1, PF_AR, psz);
             }
             si = si + 1;
         }
         r = r + 1;
     }
     // one-entry pages: seal after each single max-length entry and decode
-    let n1 = pt_gen(recs, 50, 0, 1);
+    let n1 = pt_gen(50, 0, 1);
+    let pg = pt_page(0, 512);
+    let out = pt_outp(0, 4096);
+    let own = bufaddr(pt_own);
     let i = 0;
-    while i < n1 fuel 64 {
-        pf_fs_init(pages, 512, pt_own, i % 2);
-        pt_ok(pf_fs_add(pages, 512, recs + i * 96, recs + i * 96 + 32) == 1, 24);
-        pf_seal(pages, 512, 9);
-        pt_ok(pf_fs_decode(pages, 512, out, 4096) == 1 && pt_eq(out, recs + i * 96, 64) == 1, 25);
-        pt_ok(pf_used(pages, 512) == PF_HDR + 2 + 66, 26);
+    while i < n1 && i < 64 fuel 64 {
+        let r1 = pt_rec(i, 96);
+        pf_fs_init(pg, 512, own, i % 2);
+        pt_ok(pf_fs_add(pg, 512, mpt_sl(r1, 96, 0, 32), mpt_sl(r1, 96, 32, 32)) == 1, 24);
+        pf_seal(pg, 512, 9);
+        let ok = 0;
+        if pf_fs_decode(pg, 512, out, 4096) == 1 {
+            ok = pt_eq(mpt_sl(out, 4096, 0, 64), mpt_sl(r1, 96, 0, 64), 64);
+        }
+        pt_ok(ok, 25);
+        pt_ok(pf_used(pg, 512) == PF_HDR + 2 + 66, 26);
         i = i + 1;
     }
     // a full 512-byte page of max-length entries (66 bytes and a 2-byte
     // directory slot each, 464 bytes after the header): 6 fit, the 7th not
-    pf_fs_init(pages, 512, pt_own, 0);
-    i = 0;
+    pf_fs_init(pg, 512, own, 0);
+    let i2 = 0;
     let added = 0;
-    while i < 8 fuel 8 {
+    while i2 < 8 fuel 8 {
         // keys differing in byte 0: no shared prefix
-        pt_rand(recs + i * 96 + 1, 31);
-        store8(recs + i * 96, i * 16);
-        added = added + pf_fs_add(pages, 512, recs + i * 96, recs + i * 96 + 32);
-        i = i + 1;
+        let r2 = pt_rec(i2, 96);
+        pt_rand(mpt_sl(r2, 96, 1, 31), 31);
+        pf_w8(r2, 96, 0, i2 * 16);
+        added = wadd(added, pf_fs_add(pg, 512, mpt_sl(r2, 96, 0, 32), mpt_sl(r2, 96, 32, 32)));
+        i2 = i2 + 1;
     }
     pt_ok(added == 6, 27);
     pt_word(0);
@@ -727,4 +833,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
