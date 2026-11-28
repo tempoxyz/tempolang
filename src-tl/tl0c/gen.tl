@@ -2835,6 +2835,54 @@ var r3_u: u64;
     return 1;
 }
 
+// Whether the tokens at tp are a right operand x * y of an operator of
+// level lv, the * proven not to overflow (so imul's low half is the
+// product and nothing traps), x a lone number, const or local or one of
+// t0_rhs2's parenthesized forms, y a lone number, const or local, not both
+// numbers: r3_kind 4, r3_d x's first token, r3_ot the *, r3_j y's token.
+@total fn t0_rhs4(lv: u64) -> u64 {
+    let t = tp;
+    if t >= MAX_TOK - 8 || lv >= 9 {
+        return 0;
+    }
+    let ot = 0;
+    let k1 = 0;
+    if tok_kind[t] == TK_P && tok_val[t] == P_LP {
+        if t0_rhs2(9) == 0 {
+            return 0;
+        }
+        ot = r2_end;
+    } else {
+        if t0_simple_tok(t) == 0 {
+            return 0;
+        }
+        k1 = sa_k;
+        ot = t + 1;
+    }
+    if ot >= MAX_TOK - 3 {
+        fail_at(1, 0);
+    }
+    if tok_kind[ot] != TK_P || tok_val[ot] != P_STAR || t0_pv(ot) == 0 {
+        return 0;
+    }
+    if t0_simple_tok(ot + 1) == 0 || (k1 == 1 && sa_k == 1) {
+        return 0;
+    }
+    if sa_k == 1 && sa_v >= 0x80000000 {
+        return 0;
+    }
+    let e = ot + 2;
+    if t0_postfix_at(e) || t0_level_at(e) > lv {
+        return 0;
+    }
+    r3_kind = 4;
+    r3_d = t;
+    r3_ot = ot;
+    r3_j = ot + 1;
+    r3_end = e;
+    return 1;
+}
+
 // REX.W, opcode op (one byte, or 0x0f then op2 when op2 != 0) and the
 // ModRM (with SIB for r12 and rsp) of reg, [base + disp] (disp < 2^31).
 @total fn t0_mrm(op: u64, op2: u64, reg: u64, base: u64, disp: u64) -> u64 {
@@ -2870,6 +2918,49 @@ var r3_u: u64;
     let d = r3_d;
     tp = r3_end;
     r3_u = T0_NOB;
+    if r3_kind == 4 {
+        // rcx = x; imul rcx, y
+        let e = r3_end;
+        let yt = r3_j;
+        if d >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        if tok_kind[d] == TK_P {
+            tp = d;
+            if t0_rhs2(9) == 0 {
+                fail_at(1, 0);
+            }
+            t0_gen_rhs2();
+        } else {
+            if t0_simple_tok(d) == 0 {
+                fail_at(1, 0);
+            }
+            t0_rcx_simple(sa_k, sa_v);
+        }
+        if t0_simple_tok(yt) == 0 {
+            fail_at(1, 0);
+        }
+        if sa_k == 1 {
+            // imul rcx, rcx, imm32
+            asm_b3(0x48, 0x69, 0xc9);
+            asm_u32(sa_v);
+        } else {
+            // imul rcx, y
+            let r = rc_use(sa_v);
+            if r == 0 {
+                asm_b2(0x48, 0x0f);
+                asm_b2(0xaf, 0x8d);
+                asm_u32(sa_v);
+            } else {
+                r = r - 1;
+                asm_rex(1, RCX, r);
+                asm_b2(0x0f, 0xaf);
+                asm_byte(0xc8 | (r & 7));
+            }
+        }
+        tp = e;
+        return 0;
+    }
     if r3_kind == 1 {
         t0_loc_rcx(d);
         let u = t0_bm_get(d);
@@ -2955,6 +3046,22 @@ var r3_u: u64;
     // mov rcx, [base + c]
     t0_mrm(0x8b, 0, RCX, base, c);
     return 0;
+}
+
+// Whether the argument at token t is a t0_rhs3 form followed by ")".
+@total fn t0_rhs3_arg(t: u64) -> u64 {
+    let save = tp;
+    tp = t;
+    let ok = t0_rhs3(0) || t0_rhs4(0);
+    tp = save;
+    if ok == 0 {
+        return 0;
+    }
+    let e = r3_end;
+    if e >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    return tok_kind[e] == TK_P && tok_val[e] == P_RP;
 }
 
 // ---- rotations ----
@@ -3244,7 +3351,7 @@ var r3_u: u64;
                 }
                 tp = ct + 5;
                 t0_ub_fin(op, lu, 1, 0);
-            } else if sk == 0 && t0_rhs3(lv) {
+            } else if sk == 0 && (t0_rhs3(lv) || t0_rhs4(lv)) {
                 t0_nc = (op == P_PLUS || op == P_MINUS || op == P_STAR) && t0_pv(ot);
                 if t0_gen_rhs3(op) == 0 {
                     gen_op(op);
@@ -4594,6 +4701,18 @@ const IL_KLVL = 4;
                 tp = a1 + 4;
                 na = 2;
                 fast = 6;
+            } else if kind == 2 && t0_rhs3_arg(a1) {
+                // the second argument straight into rcx (t0_rhs3)
+                gen_value(gen_expr(dep - 1, 1));
+                want_p(P_COMMA);
+                if t0_rhs3_arg(a1) == 0 {
+                    fail_at(1, 0);
+                }
+                t0_gen_rhs3(0);
+                u1 = r3_u;
+                want_p(P_RP);
+                na = 2;
+                fast = 1;
             } else if kind == 2 && t0_simple_at(a1, P_RP) {
                 gen_value(gen_expr(dep - 1, 1));
                 want_p(P_COMMA);
