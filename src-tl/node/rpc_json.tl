@@ -639,6 +639,29 @@ var rq_en: [u64; 64];
     return rq_elems_i(a, n);
 }
 
+// Eight hex digits at v (little-endian: the first digit in the low byte)
+// as four bytes in the low 32 bits, in order; bit 32 set when any of the
+// eight is not a digit (0-9, a-f, A-F). Branch-free SWAR: each byte below
+// 0x80 adds without carrying into the next, so x + (0x80 - lo) has its top
+// bit set when x >= lo and x + (0x7f - hi) when x > hi; letters fold to
+// lower case (x | 0x20 lands in a..f only from A..F or a..f).
+@total fn rq_hex8(v: u64) -> u64 {
+    let dg = wadd(v, 5787213827046133840) & (wadd(v, 5063812098665367110) ^ 18446744073709551615);
+    let f = v | 2314885530818453536;
+    let lt = wadd(f, 2242545357980376863) & (wadd(f, 1808504320951916825) ^ 18446744073709551615);
+    let ok = (dg | lt) & (v ^ 18446744073709551615) & 9259542123273814144;
+    let bad = 0;
+    if ok != 9259542123273814144 {
+        bad = 4294967296;
+    }
+    let t = (v >> 6) & 72340172838076673;
+    let nb = wadd(v & 1085102592571150095, wmul(t, 9));
+    let x = ((nb << 4) | (nb >> 8)) & 71777214294589695;
+    x = (x | (x >> 8)) & 281470681808895;
+    x = (x | (x >> 16)) & 4294967295;
+    return x | bad;
+}
+
 // A JSON string "0x<hex>" at a..a+n as bytes into dst (at most max bytes,
 // an odd digit count left-padded); returns the byte count, or 0xffffffff
 // when it is not such a string or too long. rq_hex_digits: its digit count.
@@ -676,6 +699,29 @@ var rq_hex_digits: u64;
         store8(dst, v);
         i = 1;
         o = 1;
+    }
+    while i < d && d - i >= 16 fuel 268435456 {
+        // sixteen digits at a time (rq_hex8); the bounds below always hold
+        // (i + 16 <= d = n - 4, and o + 8 <= nb <= max) and state them for
+        // the checker in the form it proves loads and stores by
+        let j = wadd(i, 3);
+        let k = wadd(j, 8);
+        let w0 = 4294967296;
+        let w1 = 4294967296;
+        if j < n && n - j >= 8 && k < n && n - k >= 8 {
+            w0 = rq_hex8(load64(a + j));
+            w1 = rq_hex8(load64(a + k));
+        }
+        if (w0 | w1) > 4294967295 {
+            return 4294967295;
+        }
+        if o < max && max - o >= 8 {
+            store64(dst + o, w0 | (w1 << 32));
+        } else {
+            return 4294967295;
+        }
+        o = o + 8;
+        i = i + 16;
     }
     while i < d fuel 268435456 {
         // never taken: i and d have the same parity, and o < nb <= max
