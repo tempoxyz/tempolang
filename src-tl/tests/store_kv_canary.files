@@ -1,5 +1,0 @@
-rt.tl
-store/kv_rng.tl
-store/simdisk.tl
-store/kv.tl
-store/drivers/store_kv_canary.tl

@@ -56,7 +56,7 @@ cd "$(dirname "$0")/../.."
 export SD=${SD:-/data/storage} DS=${DS:-bloat100gf}
 export SIZE_MIB=${SIZE_MIB:-102400} BLOAT_BALANCE=${BLOAT_BALANCE:-16777215}
 export CPUS=${CPUS:-0-7} MEM_CAP=${MEM_CAP-24G} COLD=${COLD:-1}
-export TEMPO_VERSION=${TEMPO_VERSION:-1.19.0} TL_DATADIR_V1=${TL_DATADIR_V1:-1}
+export TEMPO_VERSION=${TEMPO_VERSION:-1.19.0}
 export TXGEN_TEMPO_BIN=${TXGEN_TEMPO_BIN:-$SD/bin/txgen-tempo} TXGEN_BENCH_BIN=${TXGEN_BENCH_BIN:-$SD/bin/bench}
 export TL_FRONT_DISK2=${TL_FRONT_DISK2:-$SD/bundle/tl-disk2}
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"

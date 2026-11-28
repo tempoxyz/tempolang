@@ -12,11 +12,10 @@
 set -eu
 . "$(dirname "$0")/lib.sh"; . "$(dirname "$0")/impl.sh"
 impl=$1; ds=$2; dd=${3:-$(impl_datadir "$impl" "$ds")}
-if [ "$impl" = tempolang ] && ! impl_cli tempolang && ! impl_eng tempolang; then dd=$SD/$ds/snap.bin; fi
+if [ "$impl" = tempolang ] && ! impl_cli tempolang; then dd=$SD/$ds/snap.bin; fi
 # mainnet: the datadirs setup.sh made (reth's snapshot, zempo's legacy-import of it)
 [ -n "${3:-}" ] || [ "$ds" != mainnet ] || [ "$impl" = tempolang ] || dd=$SD/mainnet/$impl
 SB_IMPL_VERSION=$(sb_impl_version "$impl" "$(impl_bin "$impl")")
-! impl_eng "$impl" || SB_IMPL_VERSION=eng_bench-$(sb_field commit)
 sb_counts "$SD/$ds"
 if [ ! -e "$dd" ]; then sb_emit disk "$impl" "$ds" supported 0 bool; exit 0; fi
 b=$(sb_du "$dd"); a=$(sb_du_apparent "$dd")

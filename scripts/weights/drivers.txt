@@ -12,7 +12,6 @@
 5 crypto_bls
 4 proto_ext_dst
 4 proto_dst
-4 store_kv_every
 3 tlc
 2 crypto_x25519
 2 simplex_long_dst

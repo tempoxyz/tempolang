@@ -82,7 +82,6 @@ WORKLOAD=${WORKLOAD:-hot}; ax=load; [ "$WORKLOAD" != cold ] || ax=coldload
 PATH=$SD/bin:$PATH; export PATH
 sb_nu_ok || sb_die "load: txgen's pipeline needs nu >= $SB_NU_MIN, found $(nu --version 2> /dev/null || echo none) (scripts/storage/setup.sh bin installs it into $SD/bin)"
 command -v uv > /dev/null || sb_die "load: txgen's pipeline needs uv (tempo's helpers.nu runs uv run ... yq; scripts/storage/setup.sh bin installs it into $SD/bin)"
-export TL_DATADIR_V1=${TL_DATADIR_V1:-1}
 SB_IMPL_VERSION=$(sb_impl_version "$impl" "$bin")
 sb_counts "$SD/$ds"; bloat_mib=$(( ${DUMP_BYTES:-0} / 1048576 ))
 mkdir -p "$SD/logs"; log=$SD/logs/load-$impl-$ds-$(date +%s).log; out=$log.d; mkdir -p "$out"

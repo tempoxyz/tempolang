@@ -1,7 +1,7 @@
 #!/bin/sh
 # store/uring.tl, io_uring batched page reads with a pread fallback
 # (docs/DISK_NODE.md 3.3), and the device layer's batch API
-# (sd_get_batch) on both devices.
+# (sd_get_batch) on simdisk.
 # Usage: sh tests/store/uring.sh [items [dst_ops]]   (defaults 20000 3000)
 # Checks, each one "store uring ..." line:
 #   - eq: random batches (1..1000 items at random byte offsets of a 64 MiB
@@ -15,9 +15,9 @@
 #     correctly, then the parent;
 #   - fallback: TL_URING=0, and io_uring_setup failing with EPERM and
 #     ENOSYS (ur_fault_setup), read every batch by pread;
-#   - device: sd_batch_dst on simdisk (power loss with its fault model)
-#     and on filedisk through the ring and with TL_URING=0: every batch
-#     returns what sd_read returns through writes, fsyncs and crashes.
+#   - device: sd_batch_dst on simdisk (power loss with its fault model):
+#     every batch returns what sd_read returns through writes, fsyncs and
+#     crashes.
 # When the kernel refuses io_uring here, the ring checks say so and the
 # fallback checks still run. TLC selects the compiler; URING_DIR the
 # directory for the test file (default $TMPDIR or /tmp).
@@ -33,7 +33,6 @@ OPS=${2:-3000}
 fail=0
 "$TLC" build0 src-tl/rt.tl $S/uring.tl $S/drivers/uring_test.tl -o "$D/ut" >/dev/null || { echo "store uring build FAILED"; exit 1; }
 "$TLC" build0 src-tl/rt.tl $S/kv_rng.tl $S/simdisk.tl $S/drivers/sd_batch_dst.tl -o "$D/sbs" >/dev/null || { echo "store uring build sd_batch_dst (simdisk) FAILED"; exit 1; }
-"$TLC" build0 src-tl/rt.tl $S/filedisk.tl $S/uring.tl $S/filedisk_batch.tl $S/drivers/sd_batch_dst.tl -o "$D/sbf" >/dev/null || { echo "store uring build sd_batch_dst (filedisk) FAILED"; exit 1; }
 # run BIN [args], retrying a freshly written binary that is busy
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 check() { # name, an extended regex its output must match, then the command
@@ -57,7 +56,6 @@ if [ "$ring" = 1 ]; then
     check "eof qd=64" "ring=1 .*preads=0 eof=[1-9]" "$D/ut" 2 "$F" 6 64
     check "eof qd=1" "ring=1 .*preads=0 eof=[1-9]" "$D/ut" 2 "$F" 7 1
     check "fork" "child=0 " "$D/ut" 3 "$F" $((ITEMS / 4)) 8 32
-    check "device filedisk ring" "mismatches=0 " "$D/sbf" 1 "$OPS" "$D/dev.img"
 else
     echo "store uring: io_uring unavailable here ($(run "$D/ut" 5)): ring checks skipped"
 fi
@@ -67,6 +65,5 @@ check "fallback EPERM" "ring=0 why=3 errno=1 .*enters=0 " "$D/ut" 1 "$F" $((ITEM
 check "fallback ENOSYS" "ring=0 why=3 errno=38 .*enters=0 " "$D/ut" 1 "$F" $((ITEMS / 4)) 12 64 0 0 38
 check "device simdisk seed=1" "crashes=[1-9].*mismatches=0 " "$D/sbs" 1 "$OPS"
 check "device simdisk seed=2" "crashes=[1-9].*mismatches=0 " "$D/sbs" 2 "$OPS"
-check "device filedisk TL_URING=0" "crashes=[1-9].*mismatches=0 " env TL_URING=0 "$D/sbf" 3 "$OPS" "$D/dev.img"
 [ $fail -eq 0 ] && echo "store uring: all ok" || echo "store uring: FAILED"
 exit $fail

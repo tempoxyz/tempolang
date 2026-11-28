@@ -1,10 +1,8 @@
 // sd_batch_dst.tl: the device layer's batched page read (sd_get_batch)
-// against sd_read, through random writes, fsyncs and crashes. Build it on
-// the simulated disk (rt.tl store/kv_rng.tl store/simdisk.tl
-// store/drivers/sd_batch_dst.tl: power loss with simdisk's fault model)
-// or on a real file (rt.tl store/filedisk.tl store/uring.tl
-// store/filedisk_batch.tl store/drivers/sd_batch_dst.tl: io_uring reads,
-// process crashes). Every batch must return exactly the bytes sd_read
+// against sd_read, through random writes, fsyncs and crashes, on the
+// simulated disk (rt.tl store/kv_rng.tl store/simdisk.tl
+// store/drivers/sd_batch_dst.tl: power loss with simdisk's fault model).
+// Every batch must return exactly the bytes sd_read
 // returns for the same offsets in that state: unsynced writes (read your
 // writes), after an fsync, and after a crash.
 //

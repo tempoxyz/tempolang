@@ -21,25 +21,14 @@ dd=$(impl_datadir "$impl" "$ds"); bin=$(impl_bin "$impl")
 [ "$ds" != mainnet ] || sb_die "import: mainnet has no dump (the import axis is init-from-binary-dump)"
 SB_IMPL_VERSION=$(sb_impl_version "$impl" "$bin")
 sb_counts "$SD/$ds"
-impl_cli "$impl" || impl_eng "$impl" || { sb_emit import "$impl" "$ds" supported 0 bool; exit 0; }
+impl_cli "$impl" || { sb_emit import "$impl" "$ds" supported 0 bool; exit 0; }
 chain=$(impl_chain "$ds"); dump=$SD/$ds/state_bloat.bin
 [ -f "$dump" ] || sb_die "import: no $dump (scripts/storage/setup.sh)"
 rm -rf "$dd"; mkdir -p "$dd" "$SD/logs"
 log=$SD/logs/import-$impl-$ds-$(date +%s).log
-if impl_eng "$impl"; then
-  SB_IMPL_VERSION=eng_bench-$(sb_field commit); SB_RAM_MIB=${ENG_RAM_MIB:-1024}
-  # eng_bench PATH N RAM_MIB OWNERS LOG_MIB DUMP (N, OWNERS ignored with a dump)
-  SB_DIR=$dd sb_run "$log" "$TL_ENG" "$dd/eng.img" 0 "${ENG_RAM_MIB:-1024}" 1 "${ENG_LOG_MIB:-256}" "$dump"
-  grep -q 'ok=1' "$log" || [ "$SB_STATUS" != 0 ] || SB_STATUS=1
-  sb_emit import "$impl" "$ds" eng_ram_mib "${ENG_RAM_MIB:-1024}" MiB
-  grep -q 'root_match=1' "$log" && sb_emit import "$impl" "$ds" root_match 1 bool || sb_emit import "$impl" "$ds" root_match 0 bool
-else
-  # tempolang's front makes a datadir v1 (store/eng.tl, what STATE_FILES=disk
-  # opens) with TL_DATADIR_V1=1; TL_DATADIR_RAM_MIB is its import page pool
-  if [ "$impl" = tempolang ]; then export TL_DATADIR_V1=${TL_DATADIR_V1:-1}; SB_RAM_MIB=${TL_DATADIR_RAM_MIB:-}; fi
-  "$bin" init --chain "$chain" --datadir "$dd" > "$log.init" 2>&1 || { cat "$log.init" >&2; sb_die "import: $impl init failed"; }
-  SB_DIR=$dd sb_run "$log" "$bin" init-from-binary-dump --chain "$chain" --datadir "$dd" "$dump"
-fi
+# tempolang's front (a STATE_FILES=disk2 or disk3 bundle) makes a datadir v2
+"$bin" init --chain "$chain" --datadir "$dd" > "$log.init" 2>&1 || { cat "$log.init" >&2; sb_die "import: $impl init failed"; }
+SB_DIR=$dd sb_run "$log" "$bin" init-from-binary-dump --chain "$chain" --datadir "$dd" "$dump"
 ok=1; [ "$SB_STATUS" = 0 ] || ok=0
 [ $ok = 1 ] || { echo "storage: import $impl $ds exit $SB_STATUS (log $log):" >&2; tail -5 "$log" >&2; }
 size=$(sb_du "$dd")

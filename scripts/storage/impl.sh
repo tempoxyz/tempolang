@@ -30,16 +30,10 @@ impl_bin() {
 }
 # 1 when the impl runs the tempo command line (init, init-from-binary-dump, node)
 impl_cli() { [ "$1" != tempolang ] || [ -n "${TL_FRONT:-}" ]; }
-# 1 when tempolang is its store engine alone: $TL_ENG is an eng_bench binary
-# (src-tl/store/drivers/eng_bench.tl over eng.tl + eng_file.tl, built as
-# tests/store/eng_dst.sh builds it), which bulk-imports a TEMPOSB dump into a
-# datadir file, reopens it and checks the root (run.sh: tempolang@eng with
-# TL_ENG_ENG). No node runs on it yet: import and disk only.
-impl_eng() { [ "$1" = tempolang ] && [ -n "${TL_ENG:-}" ]; }
 impl_chain() { # dataset -> --chain argument
   case $1 in mainnet) echo mainnet ;; *) echo "$SD/$1/genesis.json" ;; esac
 }
-# impl dataset; run.sh's SB_LABEL (tempolang@eng-main) gives each labelled
+# impl dataset; run.sh's SB_LABEL (tempolang@disk3-main) gives each labelled
 # build its own datadir, so a later label's import cannot replace an earlier one's
 impl_datadir() { echo "$SD/dd/${SB_LABEL:-$1}-$2"; }
 # dataset log -> the one-validator devnet a lone validator runs on (made once

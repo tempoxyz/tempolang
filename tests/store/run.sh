@@ -3,17 +3,16 @@
 # then runs every TrieTests file and every genesis state root of
 # tests/store/vectors/state_roots.txt through the MPT driver, the RLPTests
 # through the RLP driver, keccak vectors (unrolled vs loop permutation), the
-# alloy-trie oracle (random tries/states, genesis and trie_db.tl block
-# sequences via oracle/'s tl-trie) and its recorded roots
+# alloy-trie oracle (random tries/states and genesis via oracle/'s
+# tl-trie) and its recorded roots
 # ($V/alloy_trie_roots.txt, no cargo needed),
 # the trie DST (incremental trie vs batch builder)
-# the node state seam DST and the KV crash DST when present. Prints one 'store ...' line per check
+# the node state seam DST and the datadir v2 / disk3 checks. Prints one 'store ...' line per check
 # and a final summary; exits non-zero on any failure.
 # Usage: sh tests/store/run.sh   (from anywhere; TLC overrides the compiler,
 # TRIE_DST="seeds ops" scales the trie DST, TRIE_ORACLE="tests seed" the
-# oracle run, TRIE_ORACLE_DB="blocks maxops seeds" the trie_db block run,
-# TL_TRIE the tl-trie binary, ORACLE=off skips it), KV_DST="seeds ops" the
-# KV crash DST, V2_DST="seeds blocks" the datadir v2 DST, V2_ROOT="seeds blocks" its roots at R = 1..8, STATE_KILL="seeds restarts" the real-process kill DST,
+# oracle run, TL_TRIE the tl-trie binary, ORACLE=off skips it),
+# V2_DST="seeds blocks" the datadir v2 DST, V2_ROOT="seeds blocks" its roots at R = 1..8,
 # SHARD=i/n only the checks of slice i (part K below: (K - 1) % n + 1 = i;
 # CI runs two, each about half the time).
 set -u
@@ -68,11 +67,7 @@ out=$(run "$T/keccak_test"); rc=$?
 echo "store $out"; [ $rc -eq 0 ] || fail=1
 # alloy-trie oracle (oracle/'s tl-trie: the HashBuilder Tempo and reth root
 # state with): random tries and states from trie_gen and every genesis,
-# rooted by alloy and checked by trie.tl (mpt.tl) and, for the genesis
-# states, by trie_db.tl's persisted root; then trie_db_dst oracle: random
-# blocks (account writes, slot writes and zeroing, destroys, storage wipes,
-# re-creation) applied to trie_db.tl incrementally, each committed root
-# compared with alloy's root of the whole state from scratch. TL_TRIE (or
+# rooted by alloy and checked by trie.tl (mpt.tl). TL_TRIE (or
 # tl-trie next to TL_REF) selects the binary; else it is built when cargo
 # can do it offline, and otherwise one 'store oracle: skipped (...)' line
 # says why and the rest runs.
@@ -93,10 +88,7 @@ elif [ ! -x "$ORACLE" ]; then
     fi
 fi
 if [ -z "$oskip" ]; then
-    oc=0; ofail=0; odb=0
-    "$TLC" build0 src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl \
-        $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/kv.tl $S/tdb_kv.tl $S/trie_db.tl $S/drivers/trie_db_dst.tl \
-        -o "$T/trie_db_dst" >/dev/null || { echo "store build trie_db_dst FAILED"; exit 1; }
+    oc=0; ofail=0
     run "$T/trie_gen" ${TRIE_ORACLE:-4000 1} > "$T/gen.lines"
     "$ORACLE" < "$T/gen.lines" > "$T/gen.o" 2> "$T/gen.err" || ofail=1
     out=$(run "$T/trie" < "$T/gen.o"); [ $? -eq 0 ] || ofail=1
@@ -110,22 +102,8 @@ if [ -z "$oskip" ]; then
         "$ORACLE" < "$T/$name.olines" > "$T/$name.o" 2> "$T/$name.err" || ofail=1
         grep -q 'input_mismatch=0' "$T/$name.err" || { ofail=1; echo "store oracle $name: $(cat "$T/$name.err")"; }
         out=$(run "$T/trie" < "$T/$name.o") && oc=$((oc + 1)) || { ofail=1; echo "store oracle $name: $out"; }
-        out=$(run "$T/trie_db_dst" genesis < "$T/$name.o") && odb=$((odb + 1)) || { ofail=1; echo "store oracle trie_db $name: $out"; }
     done < $V/state_roots.txt
-    echo "store oracle: alloy-trie roots matching mpt.tl: $oc, genesis roots matching trie_db.tl: $odb"
-    set -- ${TRIE_ORACLE_DB:-1000 40 3}
-    ob=0; s=1
-    while [ $s -le $3 ]; do
-        run "$T/trie_db_dst" oracle $1 $2 $s | "$ORACLE" > "$T/db.o" 2> "$T/db.err" || ofail=1
-        r=$(tail -n 1 "$T/db.err")
-        grep -q '^trie_db_dst .* mismatches=0$' "$T/db.o" || { ofail=1; grep '^trie_db_dst\|MISMATCH' "$T/db.o" | sed "s/^/store oracle trie_db: /"; }
-        case $r in
-            *" input_mismatch=0") ob=$((ob + $(echo "$r" | sed 's/^oracle roots=\([0-9]*\) .*/\1/'))) ;;
-            *) ofail=1; sed "s/^/store oracle trie_db seed $s: /" "$T/db.err" | tail -n 5 ;;
-        esac
-        s=$((s + 1))
-    done
-    echo "store oracle: trie_db.tl incremental block roots matching alloy-trie from scratch: $ob"
+    echo "store oracle: alloy-trie roots matching mpt.tl: $oc"
     [ $ofail -eq 0 ] || fail=1
 else
     echo "store oracle: skipped ($oskip)"
@@ -156,20 +134,7 @@ fi
 if part 1 && [ -f tests/store/state_dst.sh ]; then
     sh tests/store/state_dst.sh || fail=1
 fi
-if part 1 && [ -f tests/store/trie_db_dst.sh ]; then
-    sh tests/store/trie_db_dst.sh ${TRIE_DB_DST:-60 30 1 1} || fail=1
-fi
-if part 1 && [ -f tests/store/kv_file.sh ]; then
-    sh tests/store/kv_file.sh ${KV_FILE:-5 5000} || fail=1
-fi
-part 1 && [ -f tests/store/trie_db_canary.sh ] && { sh tests/store/trie_db_canary.sh || fail=1; }
 part 2 && [ -f tests/store/canaries.sh ] && { sh tests/store/canaries.sh || fail=1; }
-part 2 && [ -f tests/store/root_bench.sh ] && { sh tests/store/root_bench.sh || fail=1; }
-for t in kv_keys kv_scen kv_evict; do
-    part 1 && [ -f tests/store/$t.sh ] && { sh tests/store/$t.sh || fail=1; }
-done
-part 2 && [ -f tests/store/state_crash.sh ] && { sh tests/store/state_crash.sh || fail=1; }
-part 2 && [ -f tests/store/eng_dst.sh ] && { sh tests/store/eng_dst.sh || fail=1; }
 # the compact page format (store/pages.tl: FS with optional preimages, FA, FP, TP)
 part 1 && [ -f tests/store/pf_test.sh ] && { sh tests/store/pf_test.sh || fail=1; }
 # datadir v2 (store/v2.tl): crash DST and mpt_mem root differential, canaries
@@ -194,10 +159,6 @@ part 1 && [ -f tests/store/v3_pf.sh ] && { sh tests/store/v3_pf.sh || fail=1; }
 part 1 && [ -f tests/store/holders.sh ] && { sh tests/store/holders.sh || fail=1; }
 # datadir v2 import (store/v2_import.tl, datadir tool V2=1) against datadir v1; needs python3
 part 1 && [ -f tests/store/v2_import.sh ] && command -v python3 >/dev/null && { sh tests/store/v2_import.sh || fail=1; }
-part 2 && [ -f tests/store/eng_reader.sh ] && { sh tests/store/eng_reader.sh || fail=1; }
-part 2 && [ -f tests/store/warm.sh ] && { sh tests/store/warm.sh || fail=1; }
-# STATE_KILL="seeds restarts" scales the real-process kill DST.
-part 2 && [ -f tests/store/state_kill.sh ] && { sh tests/store/state_kill.sh ${STATE_KILL:-2 4} || fail=1; }
 # datadir v1 (tool, tl-datadir, node store load) on the disk engine; needs
 # bash, python3 and jq.
 if part 2 && [ -f tests/store/datadir.sh ] && command -v python3 >/dev/null && command -v jq >/dev/null; then
@@ -207,9 +168,6 @@ if part 2 && [ -f tests/store/datadir.sh ] && command -v python3 >/dev/null && c
 fi
 # io_uring batched page reads (store/uring.tl) and the device batch API.
 part 2 && [ -f tests/store/uring.sh ] && { sh tests/store/uring.sh || fail=1; }
-if part 2 && [ -f $S/drivers/kv_dst.tl ] && [ -f tests/store/kv_dst.sh ]; then
-    sh tests/store/kv_dst.sh ${KV_DST:-} || fail=1
-fi
 [ $fail -eq 0 ] && echo "store: all ok" || echo "store: FAILED"
 exit $fail
 

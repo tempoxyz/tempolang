@@ -1,8 +1,7 @@
 #!/bin/sh
-# Store canaries (src-tl/store/drivers/store_canaries.tl and
-# store_kv_canary.tl): incremental state root vs a full rebuild after a
-# second commit (fixed slot set and randomized), RLP declared lengths
-# bounded by the input, and the KV cursor's exact-key seek. Then each
+# Store canaries (src-tl/store/drivers/store_canaries.tl): incremental
+# state root vs a full rebuild after a second commit (fixed slot set and
+# randomized) and RLP declared lengths bounded by the input. Then each
 # mutant below is applied to a temporary copy of the store file it names,
 # the canaries are rebuilt against it, and at least one of them must fail:
 # that shows the canary catches the behaviour it guards.
@@ -19,14 +18,12 @@ S=src-tl/store
 fail=0
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 
-# build OUT DIR: the two canary drivers from the store files (and rlp.tl)
+# build OUT DIR: the canary driver from the store files (and rlp.tl)
 # in DIR.
 build() {
     "$TLC" build0 src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl $2/rlp.tl $2/mpt.tl $2/mpt_mem.tl \
         $2/state_root.tl $2/lines.tl $2/kv_rng.tl $2/state.tl $S/drivers/state_kv_stub.tl \
         $S/drivers/store_canaries.tl -o "$1.sc" >/dev/null 2>&1 || return 1
-    "$TLC" build0 src-tl/rt.tl $2/kv_rng.tl $2/simdisk.tl $2/kv.tl $S/drivers/store_kv_canary.tl \
-        -o "$1.kv" >/dev/null 2>&1 || return 1
 }
 
 # check OUT: runs every canary, printing its line unless QUIET; the last
@@ -37,8 +34,6 @@ check() {
         out=$(run "$1.sc" $m 2>&1) || bad="$bad ${m%% *}"
         [ -n "${QUIET:-}" ] || echo "store canary $out"
     done
-    out=$(run "$1.kv" 2>&1) || bad="$bad kv_seek"
-    [ -n "${QUIET:-}" ] || echo "store canary $out"
     echo "failed:$bad"
 }
 
@@ -108,9 +103,6 @@ mutant rlp_no_len_bound rlp.tl 's/    if len > lim - off \{\n        return RLP_
 # fields over 7 bytes, so it would be an equivalent mutant.)
 # RLP: no nesting bound (the walk's stack and both depth checks raised).
 mutant rlp_no_depth_bound rlp.tl 's/\[u64; 1026\]/[u64; 2097154]/g; s/if d > 1024 \{/if d > 2097152 {/; s/d > 1025 \{/d > 2097153 {/'
-# KV: a key that is a prefix of another compares equal to it (seek and
-# insert match on a prefix instead of the exact key).
-mutant kv_prefix_equal kv.tl 's/    if la < lb \{\n        return 0;\n    \}\n    if la > lb \{\n        return 2;\n    \}\n    return 1;/    return 1;/'
 
 [ $fail -eq 0 ] && echo "store canaries: all ok" || echo "store canaries: FAILED"
 exit $fail

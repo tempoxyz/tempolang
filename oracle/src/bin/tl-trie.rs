@@ -7,7 +7,7 @@
 //!   T <name> | S | P <key> <val> | D <key> | A <addr> <nonce> <bal> <code> |
 //!   K <slot> <val> | R <root|->     (hex, optional 0x, `-` empty)
 //!
-//! Block mode (drivers/trie_db_dst.tl oracle), pre-hashed keys, state kept
+//! Block mode (drivers/v2_dst.tl oracle), pre-hashed keys, state kept
 //! across R lines and rooted from scratch at each:
 //!   H <hkey> <nonce> <bal> <codehash>   set account fields (slots kept)
 //!   X <hkey>                            destroy account and its storage

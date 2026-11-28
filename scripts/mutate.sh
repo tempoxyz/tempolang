@@ -51,7 +51,7 @@ area() {
       MFILES="src-tl/exec/tempo.tl src-tl/exec/tx.tl src-tl/exec/forks.tl"
       PROGS="statetest=@exec:src-tl/exec/drivers/statetest.tl"; TEST=t_evm ;;
     store)
-      MFILES="src-tl/store/kv.tl src-tl/store/mpt.tl src-tl/store/trie_db.tl src-tl/store/state_kv.tl src-tl/store/state_root.tl"
+      MFILES="src-tl/store/mpt.tl src-tl/store/state_root.tl"
       PROGS="statetest=@exec:src-tl/exec/drivers/statetest.tl"; TEST=t_evm ;;
     tl0c)
       MFILES="src-tl/tl0c/gen.tl src-tl/tl0c/parse.tl src-tl/tl0c/safety.tl src-tl/tl0c/capck.tl src-tl/tl0c/effects.tl src-tl/tl0c/after.tl src-tl/tl0c/lex.tl src-tl/tl0c/scope.tl src-tl/tl0c/enum.tl src-tl/tl0c/compile.tl src-tl/x86.tl src-tl/elf.tl"

@@ -34,8 +34,8 @@ one() { # axis impl
     SB_OUT=; SB_LABEL=$2; export SB_OUT SB_LABEL
     if [ -n "$label" ]; then
       L=$(echo "$label" | tr 'a-z-' 'A-Z_')
-      eval "TL_FRONT=\${TL_FRONT_$L:-}; TL_FOLLOW=\${TL_FOLLOW_$L:-}; TL_ENG=\${TL_ENG_$L:-}"
-      export TL_FRONT TL_FOLLOW TL_ENG
+      eval "TL_FRONT=\${TL_FRONT_$L:-}; TL_FOLLOW=\${TL_FOLLOW_$L:-}"
+      export TL_FRONT TL_FOLLOW
     fi
     case $1 in
     cold)

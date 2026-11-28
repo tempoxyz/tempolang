@@ -7,9 +7,9 @@
 # without peers, as a follower of an upstream that is not there (the one
 # node mode reth and zempo share: no signing keys), and times it to the
 # first eth_blockNumber answer on its JSON-RPC (ready_s). tempolang's front
-# ($TL_FRONT, STATE_FILES=disk: node/state_disk.tl opens the v1 store and
-# walks nothing) starts as a lone validator instead (below); eng.tl alone
-# (tempolang@eng, TL_ENG) has an open-only mode, below. tempolang's current path has no datadir: it loads the
+# ($TL_FRONT, a STATE_FILES=disk2 or disk3 bundle: the node opens the v2
+# store and walks nothing) starts as a lone validator instead (below).
+# tempolang's current path has no datadir: it loads the
 # whole-state snapshot snap.bin (U line), imports the first block after it
 # (blocks.txt) and serves the JSON-RPC (H line); ready means eth_blockNumber
 # answers that block, so ready_s there is snapshot load + one block.
@@ -32,38 +32,16 @@ url=http://127.0.0.1:$PORT
 want=0
 why=$(impl_node_unsupported "$impl" "$ds")
 [ -z "$why" ] || { echo "storage: startup $impl $ds: $why" >&2; sb_emit startup "$impl" "$ds" supported 0 bool; exit 0; }
-# eng.tl alone (TL_ENG): no node yet, so startup is the datadir's open alone:
-# eng_open_bench ($TL_ENG_OPEN, default eng_open_bench next to $TL_ENG) opens
-# the datadir import.sh left and reads its state root. ready_s = open + root;
-# not the same span as a node's start to its first RPC answer.
-if impl_eng "$impl"; then
-  ob=${TL_ENG_OPEN:-$(dirname "$TL_ENG")/eng_open_bench}; img=$dd/eng.img
-  [ -x "$ob" ] && [ -f "$img" ] || { echo "storage: startup $impl $ds: no $ob or $img" >&2; sb_emit startup "$impl" "$ds" supported 0 bool; exit 0; }
-  SB_IMPL_VERSION=eng_open_bench-$(sb_field commit); SB_RAM_MIB=${ENG_RAM_MIB:-1024}
-  SB_DIR=$dd sb_run "$log" "$ob" "$img" "$SB_RAM_MIB"
-  kv() { tr ' ' '\n' < "$log" | sed -n "s/^$1=//p" | tail -n 1; }
-  ok=1; [ "$SB_STATUS" = 0 ] || ok=0
-  [ $ok = 1 ] || { echo "storage: startup $impl $ds exit $SB_STATUS (log $log):" >&2; tail -3 "$log" >&2; }
-  us=$(( $(kv open_us) + $(kv root_us) ))
-  sb_emit startup "$impl" "$ds" ok $ok bool
-  sb_emit startup "$impl" "$ds" ready_s "$(sb_div "$us" 1000000 3)" s
-  sb_emit startup "$impl" "$ds" open_s "$(sb_div "$(kv open_us)" 1000000 3)" s
-  sb_emit rss "$impl" "$ds" peak_rss_bytes "$(( $(kv peak_rss_mib) * 1048576 ))" B
-  sb_emit startup "$impl" "$ds" read_bytes "$SB_RCG" B
-  echo "storage: startup $impl $ds root $(kv root)" >&2
-  exit 0
-fi
 up=
 if [ "$impl" = tempolang ] && impl_cli "$impl"; then
-  # tempolang's front ($TL_FRONT, a STATE_FILES=disk bundle) runs validators
+  # tempolang's front ($TL_FRONT, a STATE_FILES=disk2 or disk3 bundle) runs validators
   # only, so its node is the one validator of a generate-devnet genesis (plain
   # keys; generate-localnet's are age-encrypted) that regenesis wrote into the
-  # v1 datadir import.sh left, as the benchmark and tests/harness/disk-net.sh
+  # v2 datadir import.sh left, as the benchmark and tests/harness/disk-net.sh
   # do. That setup runs once per datadir, unmeasured; ready_s is then the
   # node's start to its first eth_blockNumber answer, as for reth. No peers:
   # it serves RPC and proposes alone.
   [ -d "$dd" ] || { sb_emit startup "$impl" "$ds" supported 0 bool; exit 0; }
-  export TL_DATADIR_V1=${TL_DATADIR_V1:-1}
   nd=$(impl_lone_devnet "$ds" "$log"); keys=$nd/127.0.0.1:8000
   if [ ! -f "$dd/.sb-regenesis" ]; then
     "$bin" regenesis --chain "$nd/genesis.json" --datadir "$dd" --sync-validator-config-v2 > "$log.regenesis" 2>&1 ||
