@@ -9,6 +9,7 @@ const UD_SA = 1;
 const UD_SB = 2;
 const UD_SD = 3;
 const UD_SE = 4;
+const UD_FMAX = 1000000000;
 
 var ud_a: [u64; 32];
 var ud_b: [u64; 32];
@@ -16,7 +17,7 @@ var ud_d: [u64; 32];
 var ud_t: [u64; 48];
 var ud_m: [u64; 8];
 var ud_rng: u64;
-var ud_fail: u64;
+@capacity(UD_FMAX, drop) var ud_fail: u64;
 
 fn ud_next() -> u64 {
     let x = ud_rng;
@@ -94,11 +95,12 @@ fn ref_sub() -> u64 {
     let j = 0;
     while j < 32 fuel 32 {
         let y = ud_b[j] + w;
-        if ud_a[j] >= y {
-            ud_d[j] = ud_a[j] - y;
+        let a = ud_a[j];
+        if a >= y {
+            ud_d[j] = a - y;
             w = 0;
         } else {
-            ud_d[j] = ud_a[j] + 256 - y;
+            ud_d[j] = a + 256 - y;
             w = 1;
         }
         j = j + 1;
@@ -141,7 +143,12 @@ fn ref_mul_small_add(m: u64, c: u64) -> u64 {
     while i < 32 fuel 32 {
         j = 0;
         while j < 8 fuel 8 {
-            ud_t[i + j] = ud_t[i + j] + ud_a[i] * ud_m[j];
+            let t = ud_t[i + j];
+            let p = ud_a[i] * ud_m[j];
+            if t > U64_MAX - p {
+                rt_fatal(1);
+            }
+            ud_t[i + j] = t + p;
             j = j + 1;
         }
         i = i + 1;
@@ -149,7 +156,11 @@ fn ref_mul_small_add(m: u64, c: u64) -> u64 {
     let cy = 0;
     k = 0;
     while k < 48 fuel 48 {
-        let v = ud_t[k] + cy;
+        let t = ud_t[k];
+        if t > U64_MAX - cy {
+            rt_fatal(1);
+        }
+        let v = t + cy;
         ud_t[k] = v & 255;
         cy = v >> 8;
         k = k + 1;
@@ -184,7 +195,9 @@ fn ud_bad(what: u64, n: u64) -> u64 {
         u_put(UD_SB);
         put(10);
     }
-    ud_fail = ud_fail + 1;
+    if ud_fail < UD_FMAX {
+        ud_fail = ud_fail + 1;
+    }
     return 0;
 }
 
@@ -289,4 +302,3 @@ fn main() -> u64 {
     flush();
     return ud_fail != 0;
 }
-@legacy;
