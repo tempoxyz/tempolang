@@ -20,6 +20,8 @@ the compiler itself written in tempolang.
 4. **Compilation is checked, not trusted.** Generated code is checked against
    its source by translation validation: the native code must agree with the
    interpreter.
+   (Today tv.tl validates gen.tl, whose code no product runs; see "One
+   tl-ledger backend" under Verification for the move to gen0 alone.)
 
 ## Results
 
@@ -9075,6 +9077,46 @@ heaviest first to the lightest slice). CI runs them as fourteen parallel
 jobs, most about a minute, tlnet the longest. Builds run in parallel (a seed build takes well
 under a second, so they are not cached), and the runner ends with each
 section's seconds and the slowest drivers.
+
+### One tl-ledger backend: gen.tl retires in favour of gen0
+
+tl-ledger has two backends: gen.tl (direct x86 into a JIT page, with
+x86.tl and flow.tl) and gen0.tl (each checked program as a tl0 module that
+tl0c compiles with the node). Only gen0's output runs in a product: the
+node links the 18 src-tl/node/pc_lg_*.tl modules, and no node build list
+names gen.tl. gen.tl's code runs only in tests (tlc dst and the DST
+program, fuzz_native, fuzz_tlc's ledger modes, the oracle's native side
+oracle/native.tl, opbench) and is what tv.tl validates, so the random
+differential tests and translation validation (Principle 4) cover a backend
+nobody ships, while gen0 is covered by the oracle's traces of the 18
+programs, tests/gen0 and pcvec. gen0 accepts every program gen.tl compiles
+(221 of 221 checked programs, 49 of 49 random fuzz_tlc ledger programs)
+and 7 precompiles gen.tl refuses (gen.tl has no for loops, rollback ops,
+gas metering, abi groups or hooks). Decision: one backend, gen0;
+interp.tl stays as the independent reference. The steps, each landed green
+on its own:
+
+0. gen0 builds without gen.tl: g_errors and the error tables live in
+   src-tl/errs.tl (done; the 18 pc_lg modules regenerate byte for byte).
+1. The oracle runs on gen0 only: the per-program replay the gen0 jobs build
+   replaces the shared replay, module mutants replace the 44 native jcc
+   mutants, oracle/native.tl goes. Gate: oracle shards, core. Measure the
+   oracle job's wall time (same box, interleaved N >= 8).
+2. The DST and native fuzzing run gen0 modules (dst/native_g0.tl, built per
+   program or through a module host; decided by measuring both). Gate: every
+   frozen sha256 of dst.run, fuzz_native.run and tlc.run unchanged (the DST
+   prints only what the interpreter and its seed produce), drivers, core,
+   lang2.
+3. The unbuilt gen.tl benches go (done for tlbench and tests/batch.tl;
+   opbench stays while scripts/engine/run_box.sh runs it).
+4. tlc loses gen and dst; gen.tl, drivers/gen.tl and the gen-only x86.tl
+   helpers are deleted with the gen goldens. Gate: every group; the follower
+   and validator ELFs byte-identical (tl0c is untouched).
+5. tv.tl retires with gen.tl: its lifter reads gen.tl's x86 and does not
+   apply to tl0c's output. Principle 4 then rests on the gen0 DST and module
+   mutants against the interpreter, the oracle against the Rust reference and
+   tl0c's bootstrap fixed point; a validator at the tl0 level is the open
+   item that would restore per-program validation.
 
 ## Oracle
 
