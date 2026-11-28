@@ -1506,7 +1506,7 @@ and requires byte-identical output. results on this branch's seed:
 - tl-ledger: all 26 programs of examples/ and examples/precompiles/
   rewritten (237 fn, 862 require!, 1,199 types, 25 state blocks, 4 #[facts],
   2 #[cost], 15 #[rollback]): tlc gen's listing and code, gen0's module
-  (the 18 with node bindings) and tlc check identical for all 26 (check and
+  (the 19 with node lines) and tlc check identical for all 26 (check and
   gen of account_keychain and tip403_registry, minutes each, with --heavy).
 - self: the 40 compiler files of tlc.files rewritten (448 for loops, 1,637
   compound assignments, 1,834 let mut under #![mut_checked], 1,270
