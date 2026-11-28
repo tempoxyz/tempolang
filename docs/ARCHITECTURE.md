@@ -1783,7 +1783,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 88.5% of src-tl function lines.
 
-Ratchet: legacy files <= 76 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 69 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
@@ -2138,7 +2138,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_cp_jcall` | calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) reads the control block c (cp_jctl) and the 256 n bytes at its src and writes the 256 n bytes at its dst; k 1 cp_jit_py (cj_py_build) updates the accumulator in c (cp_jpc) and reads the 16 n bytes at the address in its word 6 |
 | `src-tl/crypto/ctx86.tl` | `cx_open` | open(2) of a NUL-terminated path in a 512-byte global (cx_path, cx_arg) |
 | `src-tl/crypto/ctx86.tl` | `cx_argv1` | copies argv 1 into cx_arg[0..511] |
-| `src-tl/crypto/ctx86.tl` | `cx_compile` | tl0c's lexer, scopes, parser and generator: tl0c/gen.tl keeps @legacy for its recursive generator |
 | `src-tl/crypto/drivers/bls_bench.tl` | `bb_argv` | the argv intrinsic: at most 16 bytes of argument i into the 16-byte bb_arg; its length |
 | `src-tl/crypto/drivers/keccak_many.tl` | `km_guard` | mmap(2) of 128 KiB (mmap halts when it fails) and mprotect(2) PROT_NONE of its upper 64 KiB: the lower KM_PG bytes stay mapped |
 | `src-tl/crypto/hooks.tl` | `srq_flush` | raw stores of each 20-byte address to the destination secp256k1_recover queued (its out20, a 20-byte @span there); i < srq_n <= EB_MAX |
@@ -2920,12 +2919,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpl_sf_ml_op` | node/state_full.tl's sf_ml_op (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_pdone` | node/import.tl's imp_px_pdone (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_hot` | node/import.tl's imp_px_hot (@legacy, not checked yet) |
-| `src-tl/oracle/native_g0.tl` | `g0n_journal` | calls interp.tl's journal until interp.tl is checked by the compiler swarm |
 | `src-tl/oracle/native_g0.tl` | `nat_g_errors` | calls errs.tl's g_errors, which is not @total |
 | `src-tl/oracle/native_g0.tl` | `g0n_const` | g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it) |
-| `src-tl/oracle/native_g0.tl` | `g0n_rollback` | calls interp.tl's rollback until interp.tl is checked by the compiler swarm |
-| `src-tl/oracle/replay.tl` | `side_st_put` | calls interp.tl's st_put until interp.tl is checked by the compiler swarm |
-| `src-tl/oracle/replay.tl` | `side_get` | calls interp.tl's st_get until interp.tl is checked by the compiler swarm |
 | `src-tl/oracle/replay.tl` | `side_call` | calls interp.tl's interp_call until interp.tl is checked by the compiler swarm |
 | `src-tl/proto/mc.tl` | `mc_slot` | mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it |
 | `src-tl/proto/mc.tl` | `mc_tp` | mc_tmp is 0 or the KW * 8 + 8-byte mapping mc_init made (its only assignment); halts on 0 |
