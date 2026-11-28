@@ -168,6 +168,9 @@ if [ "${STATE_FILES:-}" = disk2 ]; then echo "sources.sh: STATE_FILES=disk2 is r
 # (node/state_disk3_xe.tl, docs/engine/disk3.md section 13, ahead of it its
 # test-only seam's no-ops, node/state_disk3_xe_canary_none.tl); without it the
 # stager's xe calls are node/state_disk3_xestub.tl's.
+# node/state_disk3_fxs.tl is the speculative build child's hooks for the
+# builds without node/propose.tl (none); the validator builds put
+# node/state_disk3_fx.tl in its place.
 if [ "${STATE_FILES:-}" = disk3 ]; then
   SF_DISK=3
   SD3=$(mktemp -d)
@@ -177,7 +180,7 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
   else
     echo 'fn sf_exec_full() -> u64 { return 0; }' > "$SD3/sf_exec.tl"
   fi
-  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/seed.tl $T/v3_rt.tl $T/r3_sys.tl $T/fork_skip.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3_canary_none.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
+  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/seed.tl $T/v3_rt.tl $T/r3_sys.tl $T/fork_skip.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3_canary_none.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $S/node/state_disk3_fxs.tl $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
 fi
 if [ "${STATE_FILES:-}" = full ]; then
   # store/fork_skip.tl (fork hygiene: state_r3.tl's workers and xe_x4.tl's

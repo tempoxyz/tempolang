@@ -33,6 +33,7 @@ min proven_lines 24376
 # file a node build mode links). unlinked <path> <reason>
 unlinked src-tl/node/crypto_stub_p256.tl linked only when the crypto files lack p256_verify (a CRYPTO_DIR without it); the tree's crypto has it
 unlinked src-tl/node/state_disk3_pfstub.tl linked only by disk3 builds without node/handler.tl (state drivers, stub-exec builds); every node mode links the handler
+unlinked src-tl/node/state_disk3_fxs.tl the speculative build child's hooks for disk3 builds without node/propose.tl (state drivers); every node mode links node/state_disk3_fx.tl in its place
 
 # ---- the storage scorecard (scripts/scorecard.sh --storage; docs/ARCHITECTURE.md,
 # "Storage scorecard") ----

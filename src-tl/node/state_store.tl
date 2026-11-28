@@ -1524,3 +1524,14 @@ fn st_q_step(n: u64) -> u64 {
 @total fn bk_state_far_take() -> u64 {
     return 0;
 }
+
+// The disk3 speculative build child's hooks (node/state_disk3_fx.tl, from
+// node/propose.tl pr_fork and pr_fx_*): none here. pr_fork's child forks
+// as before (nd_fork) and builds on its copy of this state.
+@total fn ovl_kid_fork(d32: u64) -> u64 { return 18446744073709551615; }
+@total fn ovl_kid_child(h: u64, parent: u64, view: View, ts_ms: Millis) -> u64 { return 0; }
+@total fn ovl_kid_at(n: u64) -> u64 { return 0; }
+@total fn ovl_kid_gone() -> u64 { return 0; }
+@total fn ovl_kid_take(h: u64, parent: u64) -> u64 { return 0; }
+@total fn ovl_kid_early() -> u64 { return 0; }
+@total fn ovl_kid_stat(i: u64) -> u64 { return 0; }
