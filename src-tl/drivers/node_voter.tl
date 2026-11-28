@@ -676,7 +676,7 @@ fn main() -> u64 {
     put_num(vt_n_mh_blk); put(' ');
     put_num(vt_n_mh_mark); put(' ');
     put_num(vt_n_mh_skip); put(' ');
-    put_num(vt_n_build_expired - vt_n_mh_skip);
+    put_num(wsub(vt_n_build_expired, vt_n_mh_skip));
     put('\n');
     flush();
     return 0;
