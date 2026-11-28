@@ -60,7 +60,7 @@ var dq_blk: [u64; DQ];
 @capacity(DQ, drop) var dq_n: u64;
 var dnow: u64;
 var dbyz: u64;
-var dviews: u64;
+@range(VMAX) var dviews: u64;
 var d_diff: u64;
 var d_unsafe: u64;
 var d_votes: u64;
@@ -71,14 +71,13 @@ var d_pend: u64;
 var d_hook: u64;
 var d_prng: u64;
 var d_finat: [u64; MAXB];
-var d_dig: u64;
-var d_gen: u64;
+var d_dig: [u8; 64];
+var d_gen: [u8; 64];
 var d_first_diff: u64;
-var argb: [u8; 24];
 var d_byzp: [u64; 64];
-var d_late_n: u64;
+@range(64) var d_late_n: u64;
 var d_late_to: [u64; 64];
-var d_late_b: [u64; 64];
+@range(MAXB - 1) var d_late_b: [u64; 64];
 
 fn drnd() -> u64 {
     drng = wadd(drng, 0x9e3779b97f4a7c15);
@@ -105,16 +104,26 @@ var dx_v: [u64; DXD];
 var dx_n: [u64; DXD];
 
 fn dchoice(m: u64) -> u64 {
+    if m == 0 {
+        rt_fatal(70);
+        return 0;
+    }
     if dx_pos >= dx_d {
         return drnd() % m;
     }
-    let c = 0;
-    if dx_pos < dx_len {
-        c = dx_v[dx_pos];
+    let p = dx_pos;
+    if p >= DXD {
+        // dx_d <= DXD (main clamps it)
+        rt_fatal(70);
+        return 0;
     }
-    dx_v[dx_pos] = c;
-    dx_n[dx_pos] = m;
-    dx_pos = dx_pos + 1;
+    let c = 0;
+    if p < dx_len {
+        c = dx_v[p];
+    }
+    dx_v[p] = c;
+    dx_n[p] = m;
+    dx_pos = p + 1;
     return c;
 }
 
@@ -122,10 +131,15 @@ fn dchoice(m: u64) -> u64 {
 // of depth dx_d was run.
 fn dx_next() -> u64 {
     let i = dx_pos;
+    if i > DXD {
+        rt_fatal(70);
+        return 0;
+    }
     while i > 0 fuel DXD {
         i = i - 1;
-        if dx_v[i] + 1 < dx_n[i] {
-            dx_v[i] = dx_v[i] + 1;
+        let nx = mem_inc(dx_v[i]);
+        if nx < dx_n[i] {
+            dx_v[i] = nx;
             dx_len = i + 1;
             return 1;
         }
@@ -139,27 +153,98 @@ fn dbelow(n: u64) -> u64 {
         if m > dx_b {
             m = dx_b;
         }
+        if m < 2 {
+            // n > 1 and dx_b >= 2 (main raises it)
+            rt_fatal(70);
+            return 0;
+        }
         let c = dchoice(m);
-        return c * (n - 1) / (m - 1);
+        return wmul(c, n - 1) / (m - 1);
+    }
+    if n == 0 {
+        rt_fatal(70);
+        return 0;
     }
     return drnd() % n;
 }
 
 // Digest of model block b: id (8 bytes LE), a marker, zeros.
-fn dig_of(b: u64) -> u64 {
-    let a = d_dig;
+@span(return, 32) fn dig_of(b: u64) -> u64 {
+    let a = mem_sl(bufaddr(d_dig), 64, 0, 32);
     let i = 0;
     while i < 32 fuel 32 {
-        store8(a + i, 0);
+        mem_st8(a, 32, i, 0);
         i = i + 1;
     }
-    mem_put_le64(a, b);
-    store8(a + 8, 0x7e);
+    mem_put_le64(mem_sl(a, 32, 0, 8), b);
+    mem_st8(a, 32, 8, 0x7e);
     return a;
 }
 
-fn blk_of(dig: u64) -> u64 {
-    return mem_get_le64(dig);
+@span(dig, 32) fn blk_of(dig: u64) -> u64 {
+    return mem_get_le64(mem_sl(dig, 32, 0, 8));
+}
+
+// The view of model block b (b must be one: halts otherwise).
+fn bview(b: u64) -> u64 {
+    if b >= MAXB {
+        rt_fatal(70);
+        return 0;
+    }
+    return b_view[b];
+}
+
+// A block drawn from [lo, hi) (dbelow(hi - lo) above lo): one of the
+// model's (halts otherwise, as the index would trap).
+fn dblk(lo: u64, hi: u64) -> u64 {
+    let b = mem_add(lo, dbelow(mem_sub(hi, lo)));
+    if b >= MAXB {
+        rt_fatal(70);
+        return 0;
+    }
+    return b;
+}
+
+// A digest the voter hands out without a span (sx_notarized_dig: genesis,
+// a proposal, the finalized or anchor digest, an older anchor): the same 32
+// bytes, as a span of the voter mapping that holds them (halts if none).
+// pd's offset in the n bytes at base when its 32 bytes lie there, else
+// DNONE.
+fn dsx_off(base: u64, n: u64, pd: u64) -> u64 {
+    if pd < base || n < 32 || pd - base > n - 32 {
+        return DNONE;
+    }
+    return pd - base;
+}
+
+@span(return, 32) fn dsx_dig(pd: u64) -> u64 {
+    let g = sx_mem_m();
+    let o = dsx_off(g, SX_IDN, pd);
+    if o != DNONE {
+        return mem_sl(g, SX_IDN, o, 32);
+    }
+    let d = sx_dig_m();
+    o = dsx_off(d, SX_DIGN, pd);
+    if o != DNONE {
+        return mem_sl(d, SX_DIGN, o, 32);
+    }
+    let f = sx_findig_m();
+    o = dsx_off(f, SX_IDN, pd);
+    if o != DNONE {
+        return mem_sl(f, SX_IDN, o, 32);
+    }
+    let a = sx_anc_dig_m();
+    o = dsx_off(a, SX_IDN, pd);
+    if o != DNONE {
+        return mem_sl(a, SX_IDN, o, 32);
+    }
+    let sa = sa_dig_m();
+    o = dsx_off(sa, SX_SAN, pd);
+    if o != DNONE {
+        return mem_sl(sa, SX_SAN, o, 32);
+    }
+    rt_fatal(70);
+    return mem_sl(g, SX_IDN, 0, 32);
 }
 
 // --- hooks -------------------------------------------------------------------
@@ -168,24 +253,25 @@ fn blk_of(dig: u64) -> u64 {
 // parent's view and the view's leader (the model's leader; the voter itself
 // when proposing); a mismatch is a differential failure (code 70).
 fn dhook(v: u64, pv: u64, leader: u64) -> u64 {
-    d_hook = d_hook + 1;
+    d_hook = mem_inc(d_hook);
     if sx_hook_epoch != 0 || sx_hook_view != v || sx_hook_parent_view != pv || sx_hook_leader != leader {
         diff_fail(70);
     }
     return 0;
 }
 
-fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
-    if sx_me[sx_inst] != (view + loff) % N {
+@span(parent, 32, out, 32) fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    if sx_me[sx_inst] != mem_add(view, loff) % N {
         diff_fail(71);
     }
-    dhook(view, b_view[blk_of(parent)], sx_me[sx_inst]);
+    dhook(view, bview(blk_of(parent)), sx_me[sx_inst]);
     if view > dviews {
         return 0;
     }
     let p = blk_of(parent);
     let b = v_first[view];
-    while b < v_end[view] fuel MAXB {
+    let be = v_end[view];
+    while b < be fuel MAXB {
         if b_parent[b] == p && b_payload[b] == 0 {
             sx_copy(out, dig_of(b), 32);
             return 1;
@@ -204,16 +290,16 @@ fn dpending() -> u64 {
     z = wmul(z ^ (z >> 27), 0x94d049bb133111eb);
     z = z ^ (z >> 31);
     if z % 4 == 0 {
-        d_pend = d_pend + 1;
+        d_pend = mem_inc(d_pend);
         return 1;
     }
     return 0;
 }
 
-fn node_verify(parent: u64, digest: u64) -> u64 {
+@span(parent, 32, digest, 32) fn node_verify(parent: u64, digest: u64) -> u64 {
     let bv = blk_of(digest);
     if bv != 0 && bv < nblocks {
-        dhook(b_view[bv], b_view[blk_of(parent)], (b_view[bv] + loff) % N);
+        dhook(b_view[bv], bview(blk_of(parent)), (b_view[bv] + loff) % N);
     }
     if dpending() == 1 {
         return 2;
@@ -225,7 +311,7 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     return 1;
 }
 
-fn node_certify(digest: u64) -> u64 {
+@span(digest, 32) fn node_certify(digest: u64) -> u64 {
     let bc = blk_of(digest);
     if bc != 0 && bc < nblocks {
         dhook(b_view[bc], b_view[b_parent[bc]], (b_view[bc] + loff) % N);
@@ -241,22 +327,28 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
 }
 
 // Safety oracle: b and its ancestors must agree with every earlier report.
-fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
-    d_fin = d_fin + 1;
+@span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    d_fin = mem_inc(d_fin);
     let x = blk_of(digest);
     if x >= nblocks || b_view[x] != view {
-        d_unsafe = d_unsafe + 1;
+        d_unsafe = mem_inc(d_unsafe);
         return 0;
     }
-    while x != 0 fuel VS {
+    // a chain of at most VMAX + 1 blocks (one per height)
+    let g = 0;
+    while g < VS && x != 0 fuel VS {
+        g = g + 1;
         let h = b_height[x];
         if d_finat[h] == 0 {
             d_finat[h] = x + 1;
         } else if d_finat[h] != x + 1 {
-            d_unsafe = d_unsafe + 1;
+            d_unsafe = mem_inc(d_unsafe);
             return 0;
         }
         x = b_parent[x];
+    }
+    if x != 0 {
+        rt_fatal(70);
     }
     return 0;
 }
@@ -282,7 +374,7 @@ fn denq(to: u64, from: u64, kind: u64, v: u64, parent: u64, blk: u64) -> u64 {
 }
 
 fn dbroadcast(from: u64, kind: u64, v: u64, parent: u64, blk: u64) -> u64 {
-    d_votes = d_votes + 1;
+    d_votes = mem_inc(d_votes);
     let j = 0;
     while j < 4 fuel 4 {
         if j != from {
@@ -297,20 +389,21 @@ fn diff_fail(code: u64) -> u64 {
     if d_diff == 0 {
         d_first_diff = code;
     }
-    d_diff = d_diff + 1;
+    d_diff = mem_inc(d_diff);
     return 0;
 }
 
 // Whether model node j knows view v equivocated against block b: its own
 // notarize, or the leader's, is for another block of v.
-fn model_equivocated(j: u64, v: u64, b: u64) -> u64 {
+@pre(j < N && v <= VMAX) fn model_equivocated(j: u64, v: u64, b: u64) -> u64 {
     let own = s_notar[j * VS + v];
     if own != 0 && own != b {
         return 1;
     }
     let c = v_first[v];
-    while c < v_end[v] fuel MAXB {
-        if c != b && k_notar(leader(v), c) == 1 {
+    let ce = v_end[v];
+    while c < ce fuel MAXB {
+        if c != b && k_notar(leader(v) % N, c) == 1 {
             return 1;
         }
         c = c + 1;
@@ -319,13 +412,23 @@ fn model_equivocated(j: u64, v: u64, b: u64) -> u64 {
 }
 
 // Bring model node j's view up to target through ADV, FIN or JUMP.
-fn model_reach(j: u64, target: u64) -> u64 {
+@pre(j < N) fn model_reach(j: u64, target: u64) -> u64 {
     let t = target;
     if t > dviews + 1 {
         t = dviews + 1;
     }
-    while s_view[j] < t fuel 64 {
+    let it = 0;
+    while it < 64 fuel 64 {
+        it = it + 1;
         let v = s_view[j];
+        if v >= t {
+            break;
+        }
+        if v > VMAX {
+            // v < t <= dviews + 1
+            rt_fatal(70);
+            return 0;
+        }
         let done = 0;
         // The furthest jump first (the voter jumps straight past a later
         // view that is notarized or nullified), then advance, then finalize.
@@ -345,7 +448,8 @@ fn model_reach(j: u64, target: u64) -> u64 {
             continue;
         }
         let b = v_first[v];
-        while b < v_end[v] fuel MAXB {
+        let be = v_end[v];
+        while b < be fuel MAXB {
             if done == 0 && notarized(b) == 1 && node_enabled(j, K_FIN, b) == 1 && s_null[j * VS + v] == 1 {
                 node_apply(j, K_FIN, b);
                 done = 1;
@@ -358,7 +462,7 @@ fn model_reach(j: u64, target: u64) -> u64 {
         // another block: commonware's construct_finalize refuses): an
         // advance with no vote, which changes no knowledge.
         b = v_first[v];
-        while b < v_end[v] fuel MAXB {
+        while b < be fuel MAXB {
             if done == 0 && notarized(b) == 1 && (finalized(b) == 1 || model_equivocated(j, v, b) == 1) {
                 s_view[j] = v + 1;
                 done = 1;
@@ -374,11 +478,15 @@ fn model_reach(j: u64, target: u64) -> u64 {
             return 0;
         }
     }
+    if s_view[j] < t {
+        // out of fuel (each pass raises s_view[j] or returns)
+        rt_fatal(70);
+    }
     return 1;
 }
 
 // Check voter j's outbound votes against model node j, then send them.
-fn dprocess(j: u64) -> u64 {
+@pre(j < N) fn dprocess(j: u64) -> u64 {
     kmode = 1;
     kself = j;
     let o = 0;
@@ -387,7 +495,7 @@ fn dprocess(j: u64) -> u64 {
         let v = sx_ob_view[o];
         let b = 0;
         if kind != VoteKind.Nullify {
-            b = blk_of(sx_ob_dig + o * 32);
+            b = blk_of(mem_sl(sx_ob_dig_m(), SX_OBN, o * 32, 32));
         }
         if v <= dviews && sx_ob_re[o] == 1 {
             // A retransmission must repeat a vote in model j's journal.
@@ -442,12 +550,12 @@ fn dprocess(j: u64) -> u64 {
 // proposes a random block of that view (any parent, payload 0 or 1) to all
 // three honest nodes (delivered in random order, so some time out first),
 // and sometimes a second, conflicting block to one of them.
-fn dbyz_react(j: u64) -> u64 {
+@pre(j < N) fn dbyz_react(j: u64) -> u64 {
     let v = sx_view[j];
     if dbyz == 0 || j >= 3 || v > dviews || (v + loff) % N != BYZ || d_byzp[v] != 0 {
         return 0;
     }
-    let b = v_first[v] + dbelow(v_end[v] - v_first[v]);
+    let b = dblk(v_first[v], v_end[v]);
     if dbelow(4) != 0 {
         // Mostly a valid proposal (j's parent, either payload).
         sx_select(j);
@@ -455,10 +563,11 @@ fn dbyz_react(j: u64) -> u64 {
         if pv < v {
             let pd = sx_notarized_dig(pv);
             if pd != 0 {
-                let p = blk_of(pd);
+                let p = blk_of(dsx_dig(pd));
                 let c = v_first[v];
+                let ce = v_end[v];
                 let pay = dbelow(2);
-                while c < v_end[v] fuel MAXB {
+                while c < ce fuel MAXB {
                     if b_parent[c] == p && b_payload[c] == pay {
                         b = c;
                     }
@@ -481,13 +590,17 @@ fn dbyz_react(j: u64) -> u64 {
         i = i + 1;
     }
     if dbelow(4) == 0 {
-        let c = v_first[v] + dbelow(v_end[v] - v_first[v]);
+        let c = dblk(v_first[v], v_end[v]);
         denq(dbelow(3), 3, VoteKind.Notarize, v, b_view[b_parent[c]], c);
     }
     return 0;
 }
 
 fn ddeliver(k: u64) -> u64 {
+    if k >= DQ {
+        rt_fatal(70);
+        return 0;
+    }
     let j = dq_to[k];
     let from = dq_from[k];
     let kind = VoteKind(dq_kind[k]);
@@ -495,6 +608,11 @@ fn ddeliver(k: u64) -> u64 {
     let parent = dq_parent[k];
     let b = dq_blk[k];
     if dbelow(100) >= 10 {
+        if dq_n == 0 {
+            // dq_n > 0 here (dst_one delivers only from a nonempty queue)
+            rt_fatal(70);
+            return 0;
+        }
         dq_n = dq_n - 1;
         dq_to[k] = dq_to[dq_n];
         dq_from[k] = dq_from[dq_n];
@@ -509,8 +627,14 @@ fn ddeliver(k: u64) -> u64 {
     if j == 3 && dbyz == 1 {
         return 0;
     }
-    d_deliv = d_deliv + 1;
+    d_deliv = mem_inc(d_deliv);
     if j < H {
+        // a queued vote's sender is a node and its block and view the
+        // model's (denq's callers)
+        if from >= N || b >= MAXB || v >= VS {
+            rt_fatal(70);
+            return 0;
+        }
         if kind == VoteKind.Notarize {
             r_notar[(j * N + from) * MAXB + b] = 1;
         } else if kind == VoteKind.Nullify {
@@ -520,13 +644,17 @@ fn ddeliver(k: u64) -> u64 {
         }
     }
     sx_select(j);
+    if j >= N {
+        // sx_select halted already
+        return 0;
+    }
     sx_on_vote(dnow, kind, from, 0, v, parent, dig_of(b));
     dprocess(j);
     return 0;
 }
 
 fn dtimeouts() -> u64 {
-    dnow = dnow + 1 + dbelow(DT / 2);
+    dnow = mem_add(mem_inc(dnow), dbelow(DT / 2));
     // Late byzantine proposals go out after some time passed.
     if d_late_n > 0 && dbelow(3) == 0 {
         let i = 0;
@@ -553,21 +681,21 @@ fn dtimeouts() -> u64 {
 fn dbyz_step() -> u64 {
     let to = dbelow(3);
     let k = dbelow(3);
-    let b = 1 + dbelow(nblocks - 1);
+    let b = dblk(1, nblocks);
     if dbelow(2) == 0 {
         // A proposal in a view node 3 leads, when it leads one.
         let w = 1;
         while w <= dviews fuel VS {
             if (w + loff) % N == BYZ && dbelow(2) == 0 {
                 k = VoteKind.Notarize;
-                b = v_first[w] + dbelow(v_end[w] - v_first[w]);
+                b = dblk(v_first[w], v_end[w]);
             }
             w = w + 1;
         }
     }
     let v = b_view[b];
     if k == VoteKind.Nullify {
-        v = 1 + dbelow(dviews);
+        v = mem_inc(dbelow(dviews));
     }
     denq(to, 3, k, v, b_view[b_parent[b]], b);
     return 0;
@@ -575,8 +703,12 @@ fn dbyz_step() -> u64 {
 
 fn dcrash() -> u64 {
     let j = dbelow(3);
-    d_crash = d_crash + 1;
+    d_crash = mem_inc(d_crash);
     sx_select(j);
+    if j >= N {
+        // sx_select halted already
+        return 0;
+    }
     sx_restore(dnow);
     kmode = 1;
     kself = j;
@@ -589,7 +721,7 @@ fn dcrash() -> u64 {
     // nullified run after it, from certificates it held): the model node
     // keeps the votes behind those certificates, and may advance through
     // the views they let it leave.
-    let anc = blk_of(sx_anc_dig + j * 32);
+    let anc = blk_of(mem_sl(sx_anc_dig_m(), SX_IDN, j * 32, 32));
     let i = 0;
     while i < N fuel N {
         let b = 0;
@@ -616,7 +748,7 @@ fn dcrash() -> u64 {
     return 0;
 }
 
-fn dst_one(seed: u64, views: u64, m: u64, steps: u64) -> u64 {
+@pre(views <= VMAX && steps <= 1048576) fn dst_one(seed: u64, views: u64, m: u64, steps: u64) -> u64 {
     drng = seed;
     d_prng = seed ^ 0x5bd1e9955bd1e995;
     dviews = views;
@@ -651,11 +783,11 @@ fn dst_one(seed: u64, views: u64, m: u64, steps: u64) -> u64 {
     }
     d_diff = 0;
     d_unsafe = 0;
-    dig_of(0);
-    sx_copy(d_gen, d_dig, 32);
+    let gen = mem_sl(bufaddr(d_gen), 64, 0, 32);
+    sx_copy(gen, dig_of(0), 32);
     let j = 0;
     while j < 4 fuel 4 {
-        sxv_init(j, 4, j, 0, 0, seed % 4, DT, d_gen);
+        sxv_init(j, 4, j, 0, 0, seed % 4, DT, gen);
         j = j + 1;
     }
     j = 0;
@@ -708,11 +840,19 @@ fn darg(i: u64, dflt: u64) -> u64 {
     if argc() <= i {
         return dflt;
     }
-    let n = argv(i, argb, 0, 24);
+    let n = sys_argv_raw(i);
+    if n > 24 {
+        rt_fatal(70);
+        return 0;
+    }
     let v = 0;
     let k = 0;
     while k < n fuel 24 {
-        v = v * 10 + argb[k] - '0';
+        if v > 1844674407370955161 {
+            rt_fatal(70);
+            return 0;
+        }
+        v = mem_sub(mem_add(v * 10, sys_arg[k]), '0');
         k = k + 1;
     }
     return v;
@@ -726,6 +866,11 @@ fn put_str8(w: u64) -> u64 {
 fn main() -> u64 {
     let seeds = darg(1, 100);
     let views = darg(2, 4);
+    if views > VMAX {
+        // at most 6 views (the model's VMAX)
+        rt_fatal(70);
+        return 0;
+    }
     let base = darg(3, 1592590336);
     let only = darg(4, 99);
     dbyz = darg(5, 1);
@@ -741,8 +886,6 @@ fn main() -> u64 {
     if dx_b < 2 {
         dx_b = 2;
     }
-    d_dig = arena_alloc(64);
-    d_gen = arena_alloc(64);
     let caught = 0;
     let honest_bad = 0;
     let m = 0;
@@ -760,9 +903,11 @@ fn main() -> u64 {
             let s = 0;
             dx_len = 0;
             let more = 1;
-            while more == 1 && (s < seeds || dx_on == 1) fuel 1073741824 {
+            let it = 0;
+            while it < 1073741824 && more == 1 && (s < seeds || dx_on == 1) fuel 1073741824 {
+                it = it + 1;
                 dx_pos = 0;
-                let sd = base + s;
+                let sd = mem_add(base, s);
                 if dx_on == 1 {
                     sd = base;
                 }
@@ -771,16 +916,20 @@ fn main() -> u64 {
                     more = dx_next();
                 }
                 if one == 1 {
-                    bad = bad + 1;
+                    bad = mem_inc(bad);
                     if first == DNONE {
-                        first = base + s;
+                        first = mem_add(base, s);
                         code = d_first_diff;
                         if d_diff == 0 {
                             code = 999;
                         }
                     }
                 }
-                s = s + 1;
+                s = mem_inc(s);
+            }
+            if more == 1 && (s < seeds || dx_on == 1) {
+                // out of fuel
+                rt_fatal(70);
             }
             put('m'); put_num(m); put(' ');
             put_word(0x203d646162); put_num(bad); put('/'); put_num(s);
@@ -798,7 +947,7 @@ fn main() -> u64 {
             if m == 0 {
                 honest_bad = bad;
             } else if bad > 0 {
-                caught = caught + 1;
+                caught = mem_inc(caught);
             }
         }
         m = m + 1;
@@ -814,4 +963,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

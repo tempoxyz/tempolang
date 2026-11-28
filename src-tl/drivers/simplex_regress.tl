@@ -33,12 +33,14 @@ var rg_cert: u64;
 var rg_prop: u64;
 var rg_fin: u64;
 var rg_bad: u64;
-var rg_d: u64;
-var rg_g: u64;
+// rg_dig's 2048 digests of 32 bytes (also read as seeds), and the genesis.
+const RG_DN = 65536;
+var rg_d: [u8; 65536];
+var rg_g: [u8; 64];
 
-fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@span(out, 32) fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     rg_prop = view;
-    sx_copy(out, rg_dig(1000 + view), 32);
+    sx_copy(out, rg_dig(mem_add(1000, view)), 32);
     return 1;
 }
 
@@ -55,7 +57,7 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
 }
 
 fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
-    rg_fin = rg_fin + 1;
+    rg_fin = mem_inc(rg_fin);
     return 0;
 }
 
@@ -64,11 +66,27 @@ fn journal_persist(addr: u64, len: u64) -> u64 {
 }
 
 // A digest naming x.
-fn rg_dig(x: u64) -> u64 {
-    let a = rg_d + (x % 2048) * 32;
-    mem_put_le64(a, x);
-    store8(a + 8, 0x7e);
+@span(return, 32) fn rg_dig(x: u64) -> u64 {
+    let a = mem_sl(bufaddr(rg_d), RG_DN, (x % 2048) * 32, 32);
+    mem_put_le64(mem_sl(a, 32, 0, 8), x);
+    mem_st8(a, 32, 8, 0x7e);
     return a;
+}
+
+// The genesis digest (64 zero bytes; the voter reads its first 32).
+@span(return, 32) fn rg_gen() -> u64 {
+    return mem_sl(bufaddr(rg_g), 64, 0, 32);
+}
+
+// A certificate passed with length 0: sx_on_cert reads none of its bytes,
+// the same as passing cert = 0 (which no span proves).
+@span(return, 32) fn rg_nocert() -> u64 {
+    return rg_gen();
+}
+
+// The first n bytes of the digest area, as seeds.
+@span(return, n) fn rg_seeds(n: u64) -> u64 {
+    return mem_sl(bufaddr(rg_d), RG_DN, 0, n);
 }
 
 fn rg_init() -> u64 {
@@ -76,7 +94,7 @@ fn rg_init() -> u64 {
     rg_cert = 1;
     rg_prop = 0;
     rg_fin = 0;
-    sxv_init(0, 4, 0, 0, 0, 0, 100, rg_g);
+    sxv_init(0, 4, 0, 0, 0, 0, 100, rg_gen());
     return 0;
 }
 
@@ -101,7 +119,7 @@ fn rg_report(n: u64, ok: u64) -> u64 {
         put('A');
         put('I');
         put('L');
-        rg_bad = rg_bad + 1;
+        rg_bad = mem_inc(rg_bad);
     }
     put(' ');
     put_num(n);
@@ -151,10 +169,10 @@ fn sc_null_then_certify() -> u64 {
 }
 
 // Views 2 .. last nullified by certificates.
-fn rg_nullify_to(last: u64) -> u64 {
+@pre(last <= 4096) fn rg_nullify_to(last: u64) -> u64 {
     let v = 2;
     while v <= last fuel 4096 {
-        sx_on_cert(v * 10, VoteKind.Nullify, 0, v, 0, rg_g, 0, 0);
+        sx_on_cert(v * 10, VoteKind.Nullify, 0, v, 0, rg_gen(), rg_nocert(), 0);
         v = v + 1;
     }
     return 0;
@@ -170,7 +188,7 @@ fn sc_long_null_run() -> u64 {
         ok = 0;
     }
     // View 73 (leader 1) on view 1 too, once 72 is nullified.
-    sx_on_cert(800, VoteKind.Nullify, 0, 72, 0, rg_g, 0, 0);
+    sx_on_cert(800, VoteKind.Nullify, 0, 72, 0, rg_gen(), rg_nocert(), 0);
     sx_on_vote(801, VoteKind.Notarize, 1, 0, 73, 1, rg_dig(14));
     if sx_view[0] != 73 || rg_sent(VoteKind.Notarize, 73) == 0 {
         ok = 0;
@@ -180,7 +198,7 @@ fn sc_long_null_run() -> u64 {
 
 fn sc_far_null() -> u64 {
     rg_init();
-    sx_on_cert(10, VoteKind.Nullify, 0, 200, 0, rg_g, 0, 0);
+    sx_on_cert(10, VoteKind.Nullify, 0, 200, 0, rg_gen(), rg_nocert(), 0);
     let ok = 1;
     if sx_view[0] != 201 {
         ok = 0;
@@ -193,7 +211,7 @@ fn sc_equivocation() -> u64 {
     // Leader 1 proposes A to us; B is notarized by the others.
     sx_on_vote(1, VoteKind.Notarize, 1, 0, 1, 0, rg_dig(15));
     let ok = rg_sent(VoteKind.Notarize, 1);
-    sx_on_cert(2, VoteKind.Notarize, 0, 1, 0, rg_dig(16), 0, 0);
+    sx_on_cert(2, VoteKind.Notarize, 0, 1, 0, rg_dig(16), rg_nocert(), 0);
     if rg_sent(VoteKind.Finalize, 1) == 1 || sx_view[0] != 2 {
         ok = 0;
     }
@@ -215,12 +233,12 @@ fn sc_restore_anchor() -> u64 {
 fn sc_huge_view() -> u64 {
     rg_init();
     let top = 18446744073709551615;
-    sx_on_vote(1, VoteKind.Nullify, 1, 0, top, 0, rg_g);
+    sx_on_vote(1, VoteKind.Nullify, 1, 0, top, 0, rg_gen());
     sx_on_vote(2, VoteKind.Notarize, 2, 0, top - 10, top - 11, rg_dig(18));
-    sx_on_cert(3, VoteKind.Finalize, 0, top, top - 1, rg_dig(18), 0, 0);
+    sx_on_cert(3, VoteKind.Finalize, 0, top, top - 1, rg_dig(18), rg_nocert(), 0);
     sx_elector(0, SX_EL_V0);
-    sx_on_seed(4, top, rg_d);
-    sx_on_cert(5, VoteKind.Notarize, 0, top - 1, 0, rg_dig(18), rg_d, 2 * SX_SEEDLEN);
+    sx_on_seed(4, top, rg_seeds(SX_SEEDLEN));
+    sx_on_cert(5, VoteKind.Notarize, 0, top - 1, 0, rg_dig(18), rg_seeds(2 * SX_SEEDLEN), 2 * SX_SEEDLEN);
     let ok = 1;
     if sx_view[0] != 1 {
         ok = 0;
@@ -234,7 +252,7 @@ fn sc_restore_epoch() -> u64 {
     rg_nullify_to(40);
     // the same journal, read back by the voter of epoch 1
     let jl = sx_jlen[0];
-    sxv_init(0, 4, 0, 0, 1, 0, 100, rg_g);
+    sxv_init(0, 4, 0, 0, 1, 0, 100, rg_gen());
     sx_jlen[0] = jl;
     sx_restore(1000);
     let ok = 1;
@@ -256,7 +274,7 @@ fn sc_edge_evict() -> u64 {
         ok = 0;
     }
     // view 65 shares view 1's slot and is 63 views ahead of view 2
-    sx_on_vote(10, VoteKind.Nullify, 3, 0, 65, 0, rg_g);
+    sx_on_vote(10, VoteKind.Nullify, 3, 0, 65, 0, rg_gen());
     let s = sxv_slot(1);
     if s == SX_W * SX_NI || sv_cnotar[s] == 0 || sv_mynotar[s] == 0 {
         ok = 0;
@@ -276,11 +294,11 @@ fn sc_edge_evict() -> u64 {
 fn rg_both_setup() -> u64 {
     rg_init();
     rg_notarize_v1(31);
-    sx_on_cert(20, VoteKind.Notarize, 0, 2, 1, rg_dig(32), 0, 0);
-    sx_on_cert(21, VoteKind.Nullify, 0, 2, 0, rg_g, 0, 0);
+    sx_on_cert(20, VoteKind.Notarize, 0, 2, 1, rg_dig(32), rg_nocert(), 0);
+    sx_on_cert(21, VoteKind.Nullify, 0, 2, 0, rg_gen(), rg_nocert(), 0);
     let v = 3;
     while v <= 80 fuel 128 {
-        sx_on_cert(v * 10, VoteKind.Nullify, 0, v, 0, rg_g, 0, 0);
+        sx_on_cert(v * 10, VoteKind.Nullify, 0, v, 0, rg_gen(), rg_nocert(), 0);
         v = v + 1;
     }
     return 0;
@@ -301,7 +319,7 @@ fn sc_both_older_parent() -> u64 {
 
 fn sc_both_restart() -> u64 {
     rg_both_setup();
-    sx_compact(0, sx_view[0] - SX_W);
+    sx_compact(0, mem_sub(sx_view[0], SX_W));
     sx_restore(1000);
     let ok = 1;
     if sx_anc_v[0] != 2 || sx_null_to[0] != 80 || sx_view[0] != 81 {
@@ -316,12 +334,12 @@ fn sc_both_restart() -> u64 {
 
 fn sc_fetched_older_parent() -> u64 {
     rg_init();
-    sx_on_cert(10, VoteKind.Nullify, 0, 1, 0, rg_g, 0, 0);
-    sx_on_cert(20, VoteKind.Notarize, 0, 2, 0, rg_dig(35), 0, 0);
-    sx_on_cert(21, VoteKind.Nullify, 0, 2, 0, rg_g, 0, 0);
+    sx_on_cert(10, VoteKind.Nullify, 0, 1, 0, rg_gen(), rg_nocert(), 0);
+    sx_on_cert(20, VoteKind.Notarize, 0, 2, 0, rg_dig(35), rg_nocert(), 0);
+    sx_on_cert(21, VoteKind.Nullify, 0, 2, 0, rg_gen(), rg_nocert(), 0);
     let v = 3;
     while v <= 80 fuel 128 {
-        sx_on_cert(v * 10, VoteKind.Nullify, 0, v, 0, rg_g, 0, 0);
+        sx_on_cert(v * 10, VoteKind.Nullify, 0, v, 0, rg_gen(), rg_nocert(), 0);
         v = v + 1;
     }
     let ok = 1;
@@ -329,7 +347,7 @@ fn sc_fetched_older_parent() -> u64 {
     if sx_view[0] != 81 || rg_sent(VoteKind.Notarize, 81) == 1 || sx_have_notar(1) == 1 {
         ok = 0;
     }
-    sx_on_cert(1010, VoteKind.Notarize, 0, 1, 0, rg_dig(37), 0, 0);
+    sx_on_cert(1010, VoteKind.Notarize, 0, 1, 0, rg_dig(37), rg_nocert(), 0);
     if rg_sent(VoteKind.Notarize, 81) == 0 || sx_have_notar(1) == 0 {
         ok = 0;
     }
@@ -337,8 +355,6 @@ fn sc_fetched_older_parent() -> u64 {
 }
 
 fn main() -> u64 {
-    rg_d = arena_alloc(2048 * 32);
-    rg_g = arena_alloc(64);
     sc_fin_pending();
     sc_null_then_certify();
     sc_long_null_run();
@@ -356,4 +372,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
