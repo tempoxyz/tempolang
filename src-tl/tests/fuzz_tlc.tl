@@ -36,10 +36,10 @@
 //       0, kept when the evaluator still runs it without a trap and TLC's
 //       build still disagrees with it; repeated until nothing changes.
 //       Writes DIR/reduced.tl with the expect header.
-//   fuzz_tlc lstress DIR SEED N TLC
+//   fuzz_tlc lstress DIR SEED N TLC DST
 //       ledger with tg_stress (long ops, deep terms and if / else chains,
 //       edge constants); fuzz_tlc lsgen SEED prints one.
-//   fuzz_tlc lgarble DIR SEED N TLC
+//   fuzz_tlc lgarble DIR SEED N TLC DST
 //       ledger with each program garbled first (garble's edits): TLC check
 //       exits 0 or 1, a rejection's every diagnostic has a kind and its
 //       own message (no "error[]", no bare "parse error"), and what it
@@ -54,11 +54,12 @@
 //       it compiles exits 1 (0 for an odd run of !). 6 ledger shapes (sums,
 //       products, parentheses either side, else if chains, nested ifs) go
 //       to TLC check: exit 0 or 1, never a signal.
-//   fuzz_tlc ledger DIR SEED N TLC
+//   fuzz_tlc ledger DIR SEED N TLC DST
 //       Each ledger program goes to TLC check (exit 0 or 1, never a signal);
-//       one it accepts runs TLC dst from seed SEED + i, 2 seeds of 2000 ops
-//       in generator mode i % 4 (mode 4 is tests/cover.tl's): the
-//       interpreter and the native code must
+//       one it accepts runs the DST program DST (src-tl/tests/dst.files, the
+//       program on stdin, run from the repository root) from seed SEED + i,
+//       2 seeds of 2000 ops in generator mode i % 4 (mode 4 is
+//       tests/cover.tl's): the interpreter and gen0's module must
 //       agree on every outcome, cell and invariant (exit 0). Prints the
 //       accepted and rejected counts.
 //   fuzz_tlc limits DIR TLC
@@ -720,7 +721,6 @@ fn tf_dstr(v: u64) -> u64 {
 }
 
 var tf_check: [u8; 8] = "check";
-var tf_dstw: [u8; 8] = "dst";
 
 // argv TLC check DIR/p.tl.
 @total fn tf_av_check(tlc: u64) -> u64 {
@@ -742,6 +742,10 @@ fn tf_ledger() -> u64 {
     let n = tf_num(sys_argv(4));
     tf_paths();
     let tlc = sys_argv(5);
+    if argc() < 7 {
+        exit(2);
+    }
+    let dst = sys_argv(6);
     tl_init();
     if tf_got == 0 {
         exit(4);
@@ -770,16 +774,14 @@ fn tf_ledger() -> u64 {
             tf_keep(si, M_CKSTATUS, st);
         } else {
             accepted = wadd(accepted, 1);
-            let dv = rt_alloc(64);
-            store64(dv, tlc);
-            store64(dv + 8, bufaddr(tf_dstw));
-            store64(dv + 16, tf_ptl);
-            store64(dv + 24, tf_dstr(si));
-            store64(dv + 32, tf_dstr(2));
-            store64(dv + 40, tf_dstr(2000));
-            store64(dv + 48, tf_dstr(i % 4));
-            store64(dv + 56, 0);
-            let ds = tf_spawn(dv, tf_null, tf_pout, tf_perr, 300);
+            let dv = rt_alloc(48);
+            store64(dv, dst);
+            store64(dv + 8, tf_dstr(si));
+            store64(dv + 16, tf_dstr(2));
+            store64(dv + 24, tf_dstr(2000));
+            store64(dv + 32, tf_dstr(i % 4));
+            store64(dv + 40, 0);
+            let ds = tf_spawn(dv, tf_ptl, tf_pout, tf_perr, 300);
             if ds != 0 {
                 tf_keep(si, M_DSTSTATUS, ds);
             }

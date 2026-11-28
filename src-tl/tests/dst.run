@@ -1,6 +1,12 @@
 # tests/dst.rs, frozen. 8 seeds x 20000 ops on tip20_core.tl and on the full tip20.tl (roles, policies, pause, externs, bytes32/u64 keys): each 'seed .. ops .. ok .. reverts .. trace ..' line equals the Rust DST's run_seed (tl0_dst_matches_the_rust_dst).
 0x5eed0001 8 20000 < examples/tip20_core.tl => sha256 050a7492c418d041b93adb83b0e375f5803159bb21d282b42fd5e8d0e2072197
 0x5eed0001 8 20000 < examples/tip20.tl => sha256 7adefe26b2227fa8e5fac139fb0bed72a438ff142e32c1b13300eab71563cf80
+# tlc.run's former tlc dst lines, unchanged (tlc dst ran this DST with gen.tl's code).
+0x5eed0001 1 2000 < examples/tip20_core.tl => sha256 591824f8afd6ac4b2ed41f0f1b797e930187bb1f3c3173c9fedd4c684f303429
+0x5eed0001 1 2000 < examples/tip20.tl => sha256 4267fab0420c7fe40172c92b64cb98506777fd0183668289a15352b730a2a29b
+# The golden tlc case dst-tip20 (tests/golden/tlc.tar.gz, frozen from the Rust tlc dst, 2 seeds of 300 ops on
+# an earlier TIP-20 core, now tests/dst/tip20_golden.tl): the same stdout.
+1 2 300 < tests/dst/tip20_golden.tl => sha256 46dc9d76b6e170a531cb26b19d547311bc803dfd64af50dd9c9388ee2f13e0b8
 # A seed replays exactly (dst_a_seed_replays_exactly).
 0xdecaf 1 5000 < examples/tip20.tl => sha256 01aace3a22692c7d6f69d7a51989b0351c93f79b4b0c2d0b764ad6bea2eaae70
 # native_cover (mode 4) on tests/cover.tl: 'mode 4 distinct reverts 13 never ok 0'.

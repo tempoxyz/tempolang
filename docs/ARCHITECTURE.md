@@ -8600,15 +8600,22 @@ Bench commands (box or devnet):
   after a write, ...) that must each be rejected with the expected error.
 - **DST**: a seeded generator draws long random operation sequences with
   aliased addresses and edge values. Each operation runs through the
-  interpreter and the native code side by side, and outcomes, every state cell
-  and every invariant must agree after each one. A seed replays a run. The DST
-  is written in tl0. Its generator modes 0 to 3 fit any program; mode 4
+  interpreter and through gen0's module of the program (the code the node
+  links) side by side, and outcomes, every state cell and every invariant
+  must agree after each one. A seed replays a run. The DST is written in
+  tl0. tl0c emits a static ELF at fixed addresses, so the module runs in a
+  module host of its own (src-tl/dst/native_g0.tl, src-tl/dst/g0host.tl,
+  scripts/dst-host.sh): the DST runs gen0 on the parsed program, the script
+  builds the host from the module, and each op is one round trip over a
+  pair of pipes (the host keeps the cells; the DST sends the cells it wrote
+  itself and takes back every cell the op wrote). The DST runs from the
+  repository root. Its generator modes 0 to 3 fit any program; mode 4
   (cover) is tests/cover.tl's check, and its non-vacuity test (every op
   succeeds somewhere, exactly 13 distinct reverts) exits 1 on other programs,
   such as one whose ops have no require, by design.
 - **Native fuzzing**: random programs go through the checker, and for each
-  accepted operation the native code must match the interpreter from random
-  and extreme states. Checker fuzzing and prover property tests cover the
+  accepted operation gen0's module (a module host per program, as the DST's)
+  must match the interpreter from random and extreme states. Checker fuzzing and prover property tests cover the
   checker itself.
 - **Compiler mutation fuzzing**: `fuzz_tlc mutate` (src-tl/tests/fuzz_mut.tl)
   edits real sources a token at a time (stray statements such as `1512;`,
@@ -9172,11 +9179,27 @@ on its own:
    replaces the shared replay, module mutants replace the 44 native jcc
    mutants, oracle/native.tl goes. Gate: oracle shards, core. Measure the
    oracle job's wall time (same box, interleaved N >= 8).
-2. The DST and native fuzzing run gen0 modules (dst/native_g0.tl, built per
-   program or through a module host; decided by measuring both). Gate: every
-   frozen sha256 of dst.run, fuzz_native.run and tlc.run unchanged (the DST
-   prints only what the interpreter and its seed produce), drivers, core,
-   lang2.
+2. The DST and native fuzzing run gen0 modules (done): dst/native_g0.tl
+   runs gen0 in the DST's process and a module host per program
+   (dst/g0host.tl, built by scripts/dst-host.sh in about 0.2 s) runs the
+   module, one pipe round trip per op. A DST built per program with the
+   module linked would cost about 2.4 s of tl0c per program (the DST's own
+   files), which fuzz_native's 109 and fuzz_tlc's hundreds of accepted
+   programs cannot pay. tlc loses dst: tlc.run's dst lines and the golden tlc
+   dst-tip20 case are dst.run lines, fuzz_tlc's ledger modes and lang2 run
+   the dst program. Every frozen sha256 is unchanged. The gen0 DST found a
+   gen0 miscompile at once: a let declared in a branch and read after it
+   read the word an earlier call or op left (tests/dst/stale.tl); gen0 now
+   zeroes such lets at the op's entry (no committed pc_lg module has one).
+   Walks differ by design where the reference runs out of gas: interp.tl
+   reverts a walk past 65,536 links or 16,384 journalled writes with the
+   walk's token, while the module meters every link read (the node charges
+   gas, so a cycle ends the call out of gas first) and stops at 2^24 links.
+   The DST has no gas, so on a cyclic list (tests/lang3/walk.tl links any
+   ids) the module runs on to its cap: mode 0 reports interp's revert
+   against the module's ok, and modes 1-3 stop the host at 4,096 writes in
+   one op. walk.tl therefore stays out of dst.run until the host models
+   that limit.
 3. The gen.tl benches go: tlbench, tests/batch.tl and opbench (with
    scripts/opbench*.sh and its run in scripts/engine/run_box.sh's exec
    step) are deleted.
