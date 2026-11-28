@@ -1113,3 +1113,185 @@ memory is not tracked.
   value, and gn_attr's early check of "@stage()", which gn_fstage_of and
   gn_stage1 also refuse with 60, now pinned by reject_attr_malformed).
   tests/gens: 17 reject and 5 ok programs.
+
+## Implemented: footprint
+
+Status: section 3.1, first move 2, on branch hillclimb/footprint. gen0
+emits every node-bound op's depth-0 footprint with its algebra, the
+TL_PARX scheduler's phase 1 takes its keys from it for the TIP-20 calls
+that run spec-defined ops, and admission can ask for the exact slots. No
+new syntax and no new checker or tl0c diagnostic: the footprint is derived
+from the checked program, not stated, so a stated footprint the spec breaks
+(the error the design names) is the facts piece's.
+
+### What gen0 emits
+
+For every op of a program with node bindings (17 of the 18 generated
+modules; dex_price_kernel has none), inside the node bindings after
+P_slot (so the oracle's native side, which drops the bindings, is
+unchanged):
+
+    const P_FPD_OP = d;
+    fn P_fp_OP(c20, a, out, sl) -> n      // op OP's entries at out
+    fn P_fp(op, c20, a, out, sl) -> n     // the dispatcher, every op
+    fn P_fpd(op) -> d
+    const P_FP_MAX = m;                   // out holds 128 * m bytes
+
+Ops with the same entries share the first one's P_fp_OP (so the
+scorecard's duplicate bodies do not grow), and an op with no entries has
+no function (P_fp answers 0). a is the op's arguments as P_call takes them, c20 the account the program
+runs at (a parameter rather than P_acct(), so admission can ask about any
+token). An entry is 128 bytes: the 32-byte slot (P_slot's, the node's
+exact key, when sl != 0; phase 1 passes 0 and pays no keccak), the 20-byte
+account (an account cell's is its key's), a flags word at 56, and the two
+key words, big-endian, at 64 and 96. Flags:
+
+| bits | meaning |
+|---|---|
+| 0..1 | class of the (op, cell) pair: 1 read (the op writes the cell nowhere), 2 additive, 3 exact |
+| 2 / 5 (4 / 32) | a require reads it monotonically: needs it at least (lower window) / at most (upper window) something |
+| 3 (8) | written |
+| 4 (16) | the binding goes through the node's host (node slot C = N host LD ST), where the node keeps delta windows |
+| 6 / 7 (64 / 128) | the first / second key is an address |
+| 8..15, 16..23 | each key's parameter + 1 (0: a constant or none) |
+| 32..63 | the binding's word id (one per storage word; packed cells share it) |
+
+Additive means written only by += and -= and read only by monotone
+requires: lhs <= rhs, <, >= or > whose sides are sums, differences,
+products and quotients the cell enters in one direction (gen0 g0_fpm,
+g0_fpadir; values are unsigned and the checker proved no step wraps).
+Anything else is exact: a write by =, a read in a let, an if, a value or a
+key, an equality or a two-sided require, or a field of a packed word
+written (its write stores the word). A slot named by several entries (cells
+packed in one word) takes the strongest class. The depth is 0 when the
+entries are every key the op may touch, d when some key needs d cell reads
+first (those keys are left out: set_role's roles[sender][role_admins[role]]
+is depth 1), 255 when no fixed number reaches them (a loop's element, a
+walk's cursor, record, string, list and model cells, more than 48 keys).
+Transient cells, ghosts and inputs have no entries (not storage the op
+owns). Over the 167 node-bound ops: 133 depth 0, 21 depth 1, 13 depth 255;
+of their 335 entries 198 are read, 9 additive and 128 exact.
+examples/tip20_core.tl gives, for example:
+
+    transfer(from, to, amount)        balance[from] add+lower+host+written, balance[to] add+host+written
+    mint(to, amount)                  total_supply add+upper+host+written, supply_cap read+lower, balance[to] add
+    burn(from, amount)                balance[from] add+lower, total_supply add (no require reads it)
+    transfer_from(spender, from, to)  allowance[from][spender] exact (an if reads it), balances add
+
+The one new rejection is gen0's exit 4 for an op of a node-bound program
+named fp_X (its P_fp_ name could be op X's footprint function), with the
+message "op `fp_X` is named as the footprint function of another op"
+(tests/gen0/bad_op_fp.tl). No numbered error was added.
+
+### Phase 1 and admission (node/import.tl)
+
+From T8, imp_pxs_call takes a TIP-20 call's keys from imp_pxf_call
+(TL_PX_FP, default 1; 0 the hand-written cases, which also stay for blocks
+before T8, whose rewards step reads balances as values): the selector maps
+to the op it runs (transfer and its memo form, transferFrom and its memo
+form, mint, burn and their memo forms, burnBlocked and burnAt to
+tip20_core's transfer, transfer_from, mint and burn; approve to
+tip20_core's approve, whose cell is tip20_node's approve's, allowances at
+slot 10) and the footprint's entries become side-table key
+words: read entries none; exact ones (and additive ones the node reads
+directly) PXS_E; additive ones behind a host PXS_A, and when keyed by an
+address, that holder's account word, as the hand-written cases and the
+sender's balance key are (a contract a later call runs may read its own
+balance as a value, which that call's exact account word then joins).
+Other words are a hash of the slot with no keccak: a linear sum (mod 2^59)
+of the account's, the word id's and the key words' hashes, mixed. Phase 1
+runs before the sender is recovered, so a key at the caller's parameter
+(the spender, approve's owner) is stored as PXS_C (low bits 3, the sum
+without the caller's share) and worker 0 adds the sender's share in
+imp_px_sched's pass 1 (imp_pxf_word); allowance[owner][spender] is then one word whether
+approve or transferFrom named it (the hand-written path keyed transferFrom
+by its owner's address and approve by nothing).
+
+imp_fp_call(c20, snd, inp, n, out) is the admission and prefetch entry: a
+spec-defined TIP-20 call's entries with their exact slots (the caller's
+key set from the sender), at every fork; PXS_NONE for any other call. It
+covers the op's keys (balances, allowance, supply, cap), not the call's
+prelude (the token's paused, policy and reward words). It is not wired
+into the validator's admission.
+
+### Tests
+
+- tests/gen0/fp.sh (in tests/gen0/run.sh, GROUP=oracle): fp.tl (one op
+  per class rule), fp2.tl (packed fields, account cells) and
+  examples/tip20_core.tl: every op's flags and depth as fp.golden, and
+  tip20_core's slots for transfer_from and mint equal to the reference
+  layout's (cast index: balances at 9, allowances at 10, total_supply 8,
+  supply_cap 13); then a fuzz over a recording stub with keccak slots
+  (fz.tl): cover (every slot an op reads or writes is an entry's, a
+  written one marked written and not read), window (the op succeeds again
+  with a windowed or unread additive cell moved the safe way, and adds the
+  same amounts) and commute (two ops whose shared slots are additive or
+  read in both end in the same state in either order). 30,000 trials each:
+  fp cover 24,112, window 11,044, commute 5,460; fp2 30,000 / 17,880 /
+  12,672; tip20_core 30,000 / 23,131 / 8,733; no failure.
+- FP_MUT=1 tests/gen0/fp.sh: 11 mutants of gen0's analysis (a write by =
+  counted additive, a value read ignored, an equality counted monotone, a
+  difference's direction kept, a <= window flipped, a non-monotone require
+  read as a guard, an if read as a require, a constant key dropped, an
+  account cell at the program's account, a key node at depth 0, an access
+  left out): 11 of 11 killed (9 by the fuzz, 2 by the golden).
+- tests/gen0/run.sh: 177 checks pass (bad_op_fp.tl and fp.sh new).
+
+### Measured
+
+- Correctness. The synthetic chain (scripts/node-replay/synth.sh,
+  BLOCKS=40 TXS=16000: 656,000 transactions, 37.18 Ggas) replayed at
+  TL_PARX=3 with every root checked: all_ok=40, state, receipts, bloom and
+  gas all 40, in every run (17 runs over the three binaries below). The
+  mixed devnet run as a Y file (tests/node/par/sched.sh's): blk lines
+  identical to the sequential import, all_ok=1201, at TL_PARX=2 and 3.
+  tests/node/par/sched.sh passes; tests/node/par/run.sh passes every check
+  but "crit d=1: path within 2% of the wall time", a timing check of the
+  critical-path tracer that failed under load 10+; rerun under the lock it
+  missed once for main and once for this branch out of three each, so it
+  is load, not this change.
+- Refused records. With the committer waiting for every record
+  (TL_PARX_WAIT=1, so the count depends on the schedule alone) the synth
+  replay refuses 1,004 records with main, with TL_PX_FP=1 and with
+  TL_PX_FP=0, with the same groups (parx_sgrp 23,489, parx_smax 43): on
+  this mix (transfers, memos, mints, burns) the generated keys group
+  exactly as the hand-written ones. The mixed devnet run: parx_inv 136
+  (TL_PARX=2) and 161 (3) for both; keyed by the slot's own word instead
+  of the holder's account word (TL_PX_FP=2) it refuses 146 and 183, which
+  is why additive balance keys use the account word. Without waiting the
+  count follows the late records (timing): main 2,341 / 2,497 / 2,526,
+  this branch 2,630 / 2,401 / 2,567.
+- Speed. Synth replay at TL_PARX=3 on the 5-core Hand under the heavy
+  lock, interleaved, 3 rounds (Mgas/s): main 3,816.5 / 3,806.0 / 3,470.5
+  (median 3,806), TL_PX_FP=1 3,784.2 / 3,505.7 / 3,904.6 (median 3,784),
+  TL_PX_FP=0 on the same binary 3,812.0 / 3,408.4 / 3,581.7. Within the
+  noise: phase 1 hashes the generated keys without keccak (workers' summed
+  phase-1 time, TL_PAR_TIME=1: main 9.67 / 11.27 s, this branch 9.28 /
+  10.60 s). A box A/B is the lead's.
+- Binaries. Not byte-identical, by construction: every node-bound module
+  gains its footprint functions and import.tl the phase-1 glue. Follower
+  (STATE_FILES=full scripts/node-follow/build.sh) 6,573,317 -> 6,647,061
+  bytes, validator (scripts/node-devnet/build-validator.sh) 7,377,661 ->
+  7,447,309. The validator calls none of it (phase 1 is TL_PARX's,
+  imp_fp_call is not wired), and the replay's roots and blk lines above
+  are unchanged; the follower's behaviour differs only in which worker
+  phase 1 places a TIP-20 call on.
+- Scorecard (scripts/scorecard.sh --check): ok. hand_written_lines
+  39,537 -> 39,521 (the glue is @total, and so are imp_pxs_hash and
+  imp_pxs_put now), proven_lines 22,424 -> 24,361, trusted and duplicate
+  counts unchanged (dup_bodies 12: ops of one footprint share a function).
+  docs/scorecard.txt is left for the lead to lower after merging.
+- sh scripts/bootstrap.sh: fixed point (gen0.tl and import.tl are not in
+  tlc; the compiler sources use no new syntax).
+
+### Left out
+
+- The validator's admission prefetch is not wired (imp_fp_call is there
+  for it); the depth-1 footprints (d prefetch rounds) are not emitted.
+- The hand-written prediction stays for blocks before T8 and for calls
+  that are no spec-defined op (other TIP-20 selectors, contracts).
+- A stated footprint or class that the spec breaks is the facts piece
+  (tlc facts); this piece derives, it does not check a statement.
+- gen0's word id hashes the binding, so the same slot named through two
+  bindings (a program's cell and another's account cell) gets two
+  scheduler words: a missed join, never a wrong root.
