@@ -281,9 +281,7 @@ fn vpx_stop() -> u64 {
 // Forks the workers over the verifier's state now (between hooks: the
 // committed head, every kept overlay); 1 started.
 @grant(wmbox) fn vpx_start() -> u64 {
-    // nor for warm builds (vpx_wm_tick: disk3's speculative build forked
-    // and reaped them at every view it led next)
-    if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || if_par_veto == 1 {
+    if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || vpx_ctl == 0 {
         return 0;
     }
     vpx_n = imp_px_w;
@@ -376,14 +374,7 @@ fn vpx_idle() -> u64 {
 // least TL_PAR_MIN transactions) to the workers; 1 handed (now or before).
 // early 1: from node_block.
 fn vpx_hand(s: u64, early: u64) -> u64 {
-    // Not over a backend whose node reads stay in this process
-    // (node/iface.tl if_par_veto: disk3's one-writer record table, which
-    // has no write-set mirror either, node/state_disk3_stub.tl): with
-    // workers configured (the validator's default on 8 CPUs or more) every
-    // block of imp_px_min txs or more forked them here and in node_verify's
-    // vpx_want, found the mirror missing and reaped them, on the thread
-    // between the block's arrival and its verdict (bugrev/d3_vpx_churn).
-    if imp_px_w == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || s == VT_NONE || if_par_veto == 1 {
+    if imp_px_w == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || s == VT_NONE {
         return 0;
     }
     if vpx_wm_busy() == 1 {

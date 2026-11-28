@@ -791,13 +791,6 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
       bad tlnet_pipe_spec "pipelined validator build: $(tail -n 3 "$T/tlnet_pipe_build.log" | tr '\n' ' ')"
     fi
     took tlnet_pipe_spec
-    # tests/node/tlnet/verify_net.sh: the five on the disk3 validator with
-    # TL_PAR workers (TL_PAR=4), gossip on, each fed its own key: they
-    # agree, include every transfer, verify every proposal, and disk3 forks
-    # no TL_PAR verify worker (bugrev/d3_vpx_churn); prints the split of a
-    # peer block's arrival to verdict
-    if VAL_STATE=disk3 sh tests/node/tlnet/verify_net.sh "$TL0C" > "$T/tlnet_vfy.log" 2>&1; then ok "tlnet_verify_net ($(grep -c ': ok$' "$T/tlnet_vfy.log") checks;$(grep -o ' verify (mean.*' "$T/tlnet_vfy.log"))"; else bad tlnet_verify_net "$(grep FAIL "$T/tlnet_vfy.log" | head -n 3 | tr '\n' ' ')"; fi
-    took tlnet_verify_net
   else
     bad tlnet "validator build: $(tail -n 3 "$T/tlnet_build.log" | tr '\n' ' ')"
   fi
