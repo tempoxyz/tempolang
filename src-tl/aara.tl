@@ -114,7 +114,7 @@ var aa_cert: u64;
 // Errors reported (tlc cost's and tlc check's exit status).
 var aa_nerr: u64;
 
-var aa_txt: [u8; AA_TXT] = "sload\0sstore\0keccak\0log\0ops\0: op \0: \0 (worst path)\0 + \0*|\0|\0, \0:\0: error[cost]: E\0 a malformed cost clause: expected 'RESOURCE N [+ K * len(X)] ..' at '\0 an unknown resource '\0' (sload, sstore, keccak, log or ops)\0 len(\0) does not name a sized list or walk of the op\0 states \0, below the inferred \0 at \0 = \0 large\0 states a resource twice: \0 states its log bound, but a host emits its logs\0 the cost analysis's limit (tables or nesting)\0 the inferred ops are below check.tl's worst path \0 (an AARA bug)\0 the solution fails its certificate check (an AARA bug)\0 + host\0; the checker's worst feasible path does \0; not certified least (\0 variables)\0each\0when\0event\0emit\0len\0list\0";
+var aa_txt: [u8; AA_TXT] = "sload\0sstore\0keccak\0log\0ops\0: op \0: \0 (worst path)\0 + \0*|\0|\0, \0:\0: error[cost]: E\0 a malformed cost clause: expected 'RESOURCE N [+ K * len(X)] ..' at '\0 an unknown resource '\0' (sload, sstore, keccak, log or ops)\0 len(\0) does not name a sized list or walk of the op\0 states \0, below the inferred \0 at \0 = \0 large\0 states a resource twice: \0 states its log bound, but a host emits its logs\0 the cost analysis's limit (tables or nesting)\0 the inferred ops are below check.tl's worst path \0 (an AARA bug)\0 the solution fails its certificate check (an AARA bug)\0 + host\0; the checker's worst feasible path does \0; not certified least (\0 variables)\0each\0when\0event\0emit\0len\0list\0facts\0";
 
 // The offset of the n-th string of aa_txt and its length, into aa_so/aa_sl.
 var aa_so: u64;
@@ -1180,7 +1180,8 @@ var aa_err: u64;
 // ---- the stated clause: cost (RES C [+ K * len(X)] .., ..) ----
 
 // The clause's '(' for op o, or NIL: after the parameters' ')', at depth 0
-// before the body's '{', 'cost' then '('.
+// before the body's '{', 'cost' then '('. A 'facts { .. }' clause (tlc
+// facts) before it is skipped whole.
 @total fn aa_clause_tok(o: u64) -> u64 {
     let t = aa_op_tok(o);
     if t == NIL {
@@ -1188,14 +1189,28 @@ var aa_err: u64;
     }
     let d = 0;
     let seen = 0;
+    let bd = 0;
     t = t + 1;
     while t < AA_TOKS1 && t < n_tok fuel MAX_TOKS {
         let g = tk_tag[t];
-        if g == T_LPAREN && d < MAX_TOKS {
+        if bd > 0 && (g == T_LPAREN || g == T_RPAREN) {
+            // parentheses inside a facts clause
+        } else if g == T_LPAREN && d < MAX_TOKS {
             d = d + 1;
             seen = 1;
         } else if g == T_RPAREN && d > 0 {
             d = d - 1;
+        } else if bd > 0 {
+            // inside a facts { .. } clause
+            if g == T_LBRACE && bd < MAX_TOKS {
+                bd = bd + 1;
+            } else if g == T_RBRACE {
+                bd = bd - 1;
+            } else if g == T_EOF {
+                return NIL;
+            }
+        } else if d == 0 && seen && g == T_LBRACE && t > 0 && aa_tok_is(t - 1, 40) {
+            bd = 1;
         } else if g == T_EOF || (d == 0 && seen && g == T_LBRACE) {
             return NIL;
         } else if d == 0 && seen && g == T_IDENT && tk_tag[t + 1] == T_LPAREN && src_is_cost(tk_s[t], tk_e[t]) {
