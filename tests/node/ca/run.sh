@@ -22,8 +22,7 @@ S=src-tl
 D=tests/node/ca
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-STATE_FILES="$S/node/state_vec.tl"
-export STATE_FILES
+unset STATE_FILES
 . "$S/node/sources.sh" > /dev/null
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/drivers/node_pc_ca.tl -o "$OUT/ca" > /dev/null
 "$OUT/ca" < $D/vectors.txt > "$OUT/got" || echo "driver exited $?" >> "$OUT/got"

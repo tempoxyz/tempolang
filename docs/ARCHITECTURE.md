@@ -1665,7 +1665,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 68.8% of src-tl function lines.
 
-Ratchet: legacy files <= 200 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 199 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -4193,7 +4193,7 @@ trailing bytes allowed from T12, and a 16 MiB decoder memory limit throughout.
 State has two forms. `STATE_FILES=full` (`state_full.tl` over tl-store's
 `state.tl`) loads the genesis alloc and keeps the whole state, so a range
 replays from genesis with no prestate or proofs and every block's root must
-match. Each backend (`state_store.tl` over `witness.tl`, `state_vec.tl`, or
+match. Each backend (`state_store.tl` over `witness.tl`, or
 `state_full.tl` over `state.tl`'s table, whose own block calls are
 `st_begin_one` and `st_commit_one`) defines the `bk_state_*` calls and none
 defines iface.tl's `state_*`: one front per build does, `state_api.tl`'s

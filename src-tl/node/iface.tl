@@ -236,8 +236,7 @@ var if_code_len: u64;
 // was written (state_set_account / state_set_code / state_sstore) this
 // block. Lets exec tell an existing empty account (EIP-161 touch-delete,
 // via state_destroy) from an absent one. The witness-backed state answers
-// from the parent trie; the prestate table (state_vec.tl) cannot see
-// existing empty accounts and answers 0 for them.
+// from the parent trie.
 //
 // fn state_has_storage(addr20) -> 0/1 (a value, not a status)
 // 1 when the account's storage is non-empty now: the parent storage root

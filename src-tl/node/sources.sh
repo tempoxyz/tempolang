@@ -107,7 +107,7 @@ for f in $PC; do
 done
 PC="$PC$DEX_MODULES"
 # State: witness-backed sparse MPT (eth_getProof W lines) over the A/S
-# prestate table; STATE_FILES=src-tl/node/state_vec.tl for the old table.
+# prestate table (node/witness.tl, node/state_store.tl).
 # STATE_FILES=full: the stateful node (node/state_full.tl over tl-store's
 # state.tl and mpt_mem.tl from STORE_DIR): full state from genesis, no
 # prestate or witness lines after it.

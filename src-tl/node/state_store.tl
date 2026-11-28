@@ -1,6 +1,6 @@
 // Witness-backed state for the replay follower: the
 // state_* hooks of node/iface.tl over (1) the prestate table of the block's
-// A/S vector lines (prestateTracer, as node/state_vec.tl) and (2) the parent
+// A/S vector lines (prestateTracer) and (2) the parent
 // state's sparse trie built from its W lines (eth_getProof nodes at block
 // N-1, node/fetch_witness.sh; node/witness.tl). Reads missing from the table
 // fall back to the trie; state_root applies every account and slot written

@@ -1,15 +1,13 @@
 // TIP-1108 config commitments in the node state (node/iface.tl
 // state_config_commitment): account leaves carrying Tempo's extension item
 // (alloy-trie account-ext: rlp([nonce, balance, storage_root, code_hash,
-// 0x00 || h])). CC_VEC = 0: node/state_store.tl over a witness built here
-// from hand-encoded leaves; CC_VEC = 1: node/state_vec.tl (no trie: only
-// the commitment reads and writes). The roots are checked against
+// 0x00 || h])): node/state_store.tl over a witness built here from
+// hand-encoded leaves. The roots are checked against
 // constants alloy-trie 0.9.9 (account-ext) computed for the same accounts
 // (cc_gold), and against tl-store's batch builder (store/state_root.tl
-// with sr_account_ext). CC_VEC comes from a one-line file the test script
-// writes. Build (tests/node/state/run.sh):
+// with sr_account_ext). Build (tests/node/state/run.sh):
 //   rt.tl node/hex.tl rlp.tl node/rlp.tl <crypto> store/{mpt,state_root}.tl
-//   node/iface.tl node/witness.tl <state file> <mode file> this file
+//   node/iface.tl node/witness.tl node/state_store.tl node/state_api.tl this file
 // Prints "fail <id> got <v> want <w>" per failed check and a summary line;
 // exits 1 on any failure.
 //
@@ -179,16 +177,8 @@ fn cc_ext(j: u64) -> u64 {
     return e;
 }
 
-// The parent's accounts A, B, C (both modes); in witness mode their leaves.
+// The parent's accounts A, B, C: their leaves.
 fn cc_parent_abc() -> u64 {
-    if CC_VEC == 1 {
-        prestate_account(cc_a(CA), cc_word(11, 100), 1, cc_one, 1);
-        prestate_slot(cc_a(CA), cc_word(10, 1), cc_word(11, 5));
-        prestate_account(cc_a(CB), cc_word(11, 50), 0, cc_one, 0);
-        prestate_account(cc_a(CC), cc_word(11, 10), 2, cc_one, 1);
-        prestate_slot(cc_a(CC), cc_word(10, 3), cc_word(11, 9));
-        return 0;
-    }
     cc_strie = 0;
     cc_slot(1, 5);
     cc_leaf(CA, 1, 100, 1, cc_ext(1), 34);
@@ -250,9 +240,6 @@ fn cc_bad_ext(k: u64) -> u64 {
 fn cc_parents() -> u64 {
     cc_atrie = 0;
     cc_parent_abc();
-    if CC_VEC == 1 {
-        return 0;
-    }
     wt_root(cc_atrie, cc_root_p);
     cc_dump(cc_atrie);
     // P plus the malformed leaves
@@ -296,9 +283,6 @@ fn cc_sr_abc(abal: u64, acc: u64, b: u64, c: u64, ext: u64) -> u64 {
 
 fn cc_begin(hf: u64, root: u64) -> u64 {
     prestate_reset();
-    if CC_VEC == 1 {
-        cc_parent_abc();
-    }
     if_state_hf = hf;
     return state_begin_block(2, root);
 }
@@ -377,29 +361,6 @@ fn cc_witness_blocks() -> u64 {
     return 0;
 }
 
-// The prestate table: commitments are unknown from T14 on unless written.
-fn cc_vec_blocks() -> u64 {
-    ck(100, cc_begin(IF_HF_T14 - 1, cc_root_p), IF_OK);
-    ck_cc(101, CA, 0);
-    ck_cc(103, CE, 0);
-    state_abort();
-    ck(110, cc_begin(IF_HF_T14, cc_root_p), IF_OK);
-    ck(111, state_config_commitment(cc_a(CA), cc_got), IF_UNAVAILABLE);
-    ck(112, state_config_commitment(cc_a(CE), cc_got), IF_UNAVAILABLE);
-    let cp = state_checkpoint();
-    state_set_config_commitment(cc_a(CB), cc_hh(3));
-    ck_cc(113, CB, 3);
-    state_revert(cp);
-    ck(115, state_config_commitment(cc_a(CB), cc_got), IF_UNAVAILABLE);
-    state_set_config_commitment(cc_a(CB), cc_hh(3));
-    state_destroy(cc_a(CB));
-    ck_cc(116, CB, 0);
-    state_destroy(cc_a(CA));
-    ck_cc(118, CA, 0);
-    state_abort();
-    return 0;
-}
-
 var cc_txt: [u8; 64] = "config_commitment |vec|witness| checks=| failed=|";
 
 fn cc_say(k: u64) -> u64 {
@@ -464,17 +425,9 @@ fn main() -> u64 {
     prestate_reset();
     wt_init();
     cc_parents();
-    if CC_VEC == 0 {
-        cc_witness_blocks();
-    } else {
-        cc_vec_blocks();
-    }
+    cc_witness_blocks();
     cc_say(0);
-    if CC_VEC == 1 {
-        cc_say(1);
-    } else {
-        cc_say(2);
-    }
+    cc_say(2);
     cc_say(3);
     put_num(cc_n);
     cc_say(4);

@@ -1,7 +1,7 @@
 // ConfigurableAccount precompile check (node/pc_ca.tl at 0xAACC00..): reads
 // a vector script on stdin and prints what the precompile did, for
 // tests/node/ca/run.sh to compare with tests/node/ca/expected.txt. The node
-// state is node/state_vec.tl (if_state_hf below T14, so an account never
+// state is node/state_store.tl over an empty witness (if_state_hf below T14, so an account never
 // written has no commitment); tl-exec loads it lazily (tp_miss) and writes
 // back through tempo.tl tp_write_back. Lines:
 //   # ...                                    comment, echoed

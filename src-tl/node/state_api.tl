@@ -1,6 +1,6 @@
 // The node/iface.tl state calls where nothing traces them: each forwards to
 // the linked state backend's bk_state_* (node/state_store.tl over
-// node/witness.tl, node/state_vec.tl, or node/state_full.tl over
+// node/witness.tl, or node/state_full.tl over
 // store/state.tl's table). Every backend defines the bk_state_* names and
 // none defines state_*: a build links exactly one front, this file or
 // node/rpc_trace_state.tl (the follower's tracing overlay,

@@ -1,14 +1,12 @@
 // state_destroy / state_exists / state_has_storage check (node2 state).
-// Builds a parent state (witness mode: a sparse-trie witness built here and
-// fed into witness.tl's node table; SD_VEC = 1: the prestate table of
-// node/state_vec.tl), then in one block: destroys accounts with storage,
+// Builds a parent state (a sparse-trie witness built here and fed into
+// witness.tl's node table), then in one block: destroys accounts with storage,
 // refunds / rewrites them, reverts destroys at checkpoints, and checks every
 // read (no resurrection of parent storage) and the state root against an
 // independent root from tl-store's batch MPT (store/state_root.tl, its own
-// keccak) over the expected final account set. SD_VEC comes from a one-line
-// file the test script writes. Build (tests/node/state/run.sh):
+// keccak) over the expected final account set. Build (tests/node/state/run.sh):
 //   rt.tl node/hex.tl node/rlp.tl <crypto> store/{keccak,rlp,mpt,state_root}.tl
-//   node/iface.tl node/witness.tl <state file> <mode file> this file
+//   node/iface.tl node/witness.tl node/state_store.tl node/state_api.tl this file
 // Prints "fail <id> got <v> want <w>" per failed check and a summary line;
 // exits 1 on any failure.
 
@@ -181,24 +179,15 @@ fn sd_pre_acct(k: u64, nonce: u64, bal: u64, code: u64) -> u64 {
     sd_pb = bal;
     sd_pc = code;
     sd_strie = 0;
-    if SD_VEC == 1 {
-        return prestate_account(sd_a(k), sd_word(11, bal), nonce, sd_code, 3 * code);
-    }
     return 0;
 }
 
 fn sd_pre_slot(slot: u64, v: u64) -> u64 {
-    if SD_VEC == 1 {
-        sd_word(10, slot);
-        return prestate_slot(sd_a(sd_pk), sd_w + 32 * 10, sd_word(11, v));
-    }
     return sd_slot(slot, v);
 }
 
 fn sd_pre_end() -> u64 {
-    if SD_VEC == 0 {
-        sd_leaf(sd_pk, sd_pn, sd_pb, sd_pc);
-    }
+    sd_leaf(sd_pk, sd_pn, sd_pb, sd_pc);
     return 0;
 }
 
@@ -225,10 +214,8 @@ fn sd_parent() -> u64 {
     sd_pre_acct(SH, 0, 3, 0);
     sd_pre_slot(9, 9);
     sd_pre_end();
-    if SD_VEC == 0 {
-        wt_root(sd_atrie, sd_root);
-        sd_dump(sd_atrie);
-    }
+    wt_root(sd_atrie, sd_root);
+    sd_dump(sd_atrie);
     return 0;
 }
 
@@ -277,11 +264,7 @@ fn sd_block() -> u64 {
     ck(103, state_has_storage(sd_a(SB)), 0);
     ck(104, state_exists(sd_a(SE)), 0);
     ck(105, state_exists(sd_a(SB)), 1);
-    if SD_VEC == 0 {
-        ck(106, state_exists(sd_a(SD)), 1);   // existing empty account
-    } else {
-        ck(106, state_exists(sd_a(SD)), 0);   // the prestate table cannot tell
-    }
+    ck(106, state_exists(sd_a(SD)), 1);   // existing empty account
     ck(107, state_has_storage(sd_a(SF)), 1);
     ck(108, state_has_storage(sd_a(SE)), 0);
     ck_acct(110, SA, 1, 100, 1);
@@ -406,46 +389,30 @@ fn main() -> u64 {
     prestate_reset();
     wt_init();
     sd_parent();
-    if SD_VEC == 0 {
-        sd_exp_parent(sd_exp);
-        ck(1, mem_eq(sd_root, sd_exp, 32), 1);
-    } else {
-        let z = 0;
-        while z < 32 fuel 32 {
-            store8(sd_root + z, 0);
-            z = z + 1;
-        }
-    }
+    sd_exp_parent(sd_exp);
+    ck(1, mem_eq(sd_root, sd_exp, 32), 1);
     state_begin_block(2, sd_root);
     sd_block();
     let r = state_root(sd_got);
     let rs = 0;    // 0 skipped, 1 match, 2 mismatch
-    if SD_VEC == 0 {
-        ck(200, r, IF_OK);
-        sd_exp_final(sd_exp);
-        rs = 2 - mem_eq(sd_got, sd_exp, 32);
-        ck(201, rs, 1);
-        // a destroy reverted to the block start leaves the parent root
-        state_abort();
-        prestate_reset();   // a new block: fresh table over the same witness
-        state_begin_block(3, sd_root);
-        let cp = state_checkpoint();
-        state_destroy(sd_a(SA));
-        state_destroy(sd_a(SF));
-        state_revert(cp);
-        ck(210, sload(SA, 2), 7);
-        ck(211, state_has_storage(sd_a(SF)), 1);
-        state_root(sd_got);
-        ck(212, mem_eq(sd_got, sd_root, 32), 1);
-    } else {
-        ck(200, r, IF_UNAVAILABLE);
-    }
+    ck(200, r, IF_OK);
+    sd_exp_final(sd_exp);
+    rs = 2 - mem_eq(sd_got, sd_exp, 32);
+    ck(201, rs, 1);
+    // a destroy reverted to the block start leaves the parent root
+    state_abort();
+    prestate_reset();   // a new block: fresh table over the same witness
+    state_begin_block(3, sd_root);
+    let cp = state_checkpoint();
+    state_destroy(sd_a(SA));
+    state_destroy(sd_a(SF));
+    state_revert(cp);
+    ck(210, sload(SA, 2), 7);
+    ck(211, state_has_storage(sd_a(SF)), 1);
+    state_root(sd_got);
+    ck(212, mem_eq(sd_got, sd_root, 32), 1);
     sd_say(0);
-    if SD_VEC == 1 {
-        sd_say(1);
-    } else {
-        sd_say(2);
-    }
+    sd_say(2);
     sd_say(3);
     put_num(sd_n);
     sd_say(4);
