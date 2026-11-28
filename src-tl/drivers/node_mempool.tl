@@ -14,6 +14,8 @@
 //  4. mp_expire drops exactly the entries older than MP_TTL_MS.
 //  5. A full ring of entries younger than MP_HOLD_MS refuses a newcomer;
 //     past that age its oldest entry makes room.
+//  6. A full ring of positions holding one young live entry and holes
+//     admits a newcomer by moving that entry to the tail (mp_compact).
 // Prints "mempool ..." with the counts and exits 1 on any disagreement.
 
 const B_TXS = 1;                  // node/import.tl's, for mp_seen (not linked here)
@@ -124,6 +126,8 @@ var tm_ka: [u8; 16] = "checks";
 var tm_kb: [u8; 16] = "mismatches";
 var tm_kc: [u8; 16] = "live";
 var tm_kd: [u8; 16] = "refused";
+var tm_kcm: [u8; 32] = "mempool compact accepted=";
+var tm_kmv: [u8; 16] = "moved";
 
 // A full index table (argument ix: mp_ix, inc: mp_incx): a put or a
 // lookup must halt with 97, never drop the insert or answer absent.
@@ -377,6 +381,60 @@ fn main() -> u64 {
     mp_tr = 0;
     tm_puts(bufaddr(tm_kt), 32);
     put_num(traced);
+    put('\n');
+    // 6. holes behind a young live entry (node/mempool.tl mp_compact): a
+    // full ring whose entries but the oldest were dropped (live 1, its
+    // positions full) admits a newcomer by moving the oldest to the tail
+    // (moved 1), which stays found; with TL_MP_COMPACT=0 it is refused.
+    let t6 = wadd(mp_now, MP_TTL_MS * 4);
+    mp_expire(t6);
+    tm_fail(mp_live == 0);
+    mp_now = t6;
+    i = 0;
+    while i < MP_N fuel 1048576 {
+        tm_tx(i, 4);
+        tm_fail(mp_add(tm_buf, 100) == 1);
+        i = i + 1;
+    }
+    i = 1;
+    while i < MP_N fuel 1048576 {
+        tm_tx(i, 4);
+        keccak256(tm_buf, 100, tm_h);
+        if tm_h == 0 {
+            exit(1);
+        }
+        let s6 = mp_find(tm_h);
+        if s6 != MP_NONE {
+            mp_drop(s6);
+        }
+        i = i + 1;
+    }
+    tm_fail(mp_live == 1);
+    tm_fail(wsub(mp_tail, mp_head) == MP_N);
+    let c6 = mp_n_compact;
+    let r6 = mp_n_refuse;
+    tm_tx(MP_N, 4);
+    let acc = mp_add(tm_buf, 100);
+    tm_fail(acc == 1);
+    tm_fail(mp_live == 2);
+    tm_fail(mp_n_refuse == r6);
+    let moved = wsub(mp_n_compact, c6);
+    tm_tx(0, 4);
+    keccak256(tm_buf, 100, tm_h);
+    if tm_h == 0 {
+        exit(1);
+    }
+    tm_fail(mp_find(tm_h) != MP_NONE);
+    tm_tx(MP_N, 4);
+    keccak256(tm_buf, 100, tm_h);
+    if tm_h == 0 {
+        exit(1);
+    }
+    tm_fail(mp_find(tm_h) != MP_NONE);
+    tm_puts(bufaddr(tm_kcm), 32);
+    put_num(acc);
+    tm_kv(bufaddr(tm_kmv), moved);
+    tm_kv(bufaddr(tm_kc), mp_live);
     put('\n');
     flush();
     if tm_bad != 0 {
