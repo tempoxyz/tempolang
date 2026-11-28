@@ -1,6 +1,6 @@
 # disk3 under load: where the validator's time goes (2026-11-27)
 
-Owner: W2 (engine swarm, lead thread c17488bd). Measured on main with r3 rooting disk3 by default
+Owner: W2 (engine swarm). Measured on main with r3 rooting disk3 by default
 (5b9b57cf; tree cfcd784f = aa18a926 plus the F line's `fin_us` landed with this note), before tl0c's
 strength reduction (eee822c5, 49356067). For W1, W3, W4 and W5: what to cut next, ranked.
 

@@ -80,9 +80,8 @@ txs[n-1], r about 0.9):
   ~10 ms is votes: it builds about 9 ms after its verdict. The verdict comes
   ~400 ms after arrival while the block's execution (vx us) is ~226 ms, so
   ~180 ms per block is spent before or around verification on the peer's
-  main loop. That share and verify-before-vote ordering are W3's next work
-  (thread bea19691), with forwarding transactions to the next leader instead
-  of gossiping to all.
+  main loop. That share and verify-before-vote ordering are W3's next work, with
+  forwarding transactions to the next leader instead of gossiping to all.
 - With every pool full, blocks reach the selection cap (about 12k, the 300 ms
   build budget VG_BUILD_MS) in 86 of 117 and 93 of 122 blocks: disk3 is now
   capacity-bound like Rust. The interval model's asymptote is 24.9-26.9k tx/s.
@@ -127,7 +126,7 @@ Rust [46132044886](https://github.com/tempoxyz/tempo-multi-region-benchmark/acti
   ~515 ms here (37-39 us/tx), while the proposer's build stayed ~306 ms.
   Each validator now admits ~1.7M sends per phase plus every peer's
   gossiped copy on the same thread that verifies, so intake competes with
-  verify. That path (W3, thread bea19691: batched sender recovery, verify
+  verify. That path (W3: batched sender recovery, verify
   ahead of intake) is disk3's networked cap now; the interval model's
   asymptote is 18.8-20.2k tx/s.
 - disk3's inclusion latency is twice Rust's because it accepts 36% more
