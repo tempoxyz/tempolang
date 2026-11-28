@@ -260,12 +260,18 @@ const SF_GL = 4096;
 var sf_gls: [u64; SF_GL];
 @capacity(SF_GL, drop) var sf_ngl: u64;
 var sf_ncall: u64;
-const SF_NG = 2048;      // stored scalar globals with a mod bit
-const SF_GW = 32;        // SF_NG / 64 words per function
+// Mod summaries' bitsets (sf_mods): every stored scalar global gets an
+// index (sf_gix), each function sf_gw words of bits, sf_gw = the indices /
+// 64 rounded up, as many as fit SF_MBW words over n_fl functions; a global
+// past the bits (sf_ncap) stores everything (sf_mall) where it is stored.
+const SF_NG = SYM_CAP;   // stored scalar globals with an index
+const SF_MBW = 8388608;  // sf_mb's words, n_fl * sf_gw of them used
 const SF_MPASS = 64;
 var sf_gix: [u64; SYM_CAP];
 @capacity(SF_NG, drop) var sf_ngi: u64;
-var sf_mb: [u64; 2097152];   // SF_FN * SF_GW
+var sf_mb: [u64; SF_MBW];
+var sf_gw: u64;          // words of bits per function
+var sf_ncap: u64;        // globals with a bit: sf_gix 1 .. sf_ncap
 var sf_mall: [u8; SF_FN];
 var sf_mok: u64;
 // Inferred ranges (sf_vinf): a global scalar indexing arrays of length up
@@ -1133,9 +1139,10 @@ fn sf_alloc_at_in(i: u64, t: u64) -> u64 {
 // Global mod summaries (sf_mods): per function, the scalar globals a call
 // of it may store ("g = ..." in it or in any function it reaches), as a
 // bitset over the globals stored anywhere (sf_gix: bit + 1), or sf_mall
-// when it reaches call2, more stored globals than SF_NG, or the fixpoint
-// did not settle. A call puts back to their range only the tracked globals
-// its callee may store (sf_gh_call).
+// when it reaches call2, a global past sf_ncap, or the fixpoint did not
+// settle. A call puts back to their range only the tracked globals its
+// callee may store (sf_gh_call). Two scans: the first numbers the stored
+// globals (sizing sf_gw), the second sets the bits.
 fn sf_mods() -> u64 {
     if n_fl > SF_FN {
         t0_lim(7);
@@ -1143,11 +1150,6 @@ fn sf_mods() -> u64 {
     let i = 0;
     while i < n_fl fuel SF_FN {
         sf_mall[i] = 0;
-        let w = 0;
-        while w < SF_GW fuel SF_GW {
-            sf_mb[i * SF_GW + w] = 0;
-            w = w + 1;
-        }
         let t = sf_bs[i];
         let e = sf_be[i];
         if t == 0 || e >= MAX_TOK - 1 {
@@ -1163,18 +1165,58 @@ fn sf_mods() -> u64 {
                 if s == S_CALL2 {
                     sf_mall[i] = 1;
                 } else if sf_isp(t + 1, P_EQ) && !sf_isp(sf_csub(t, 1), P_DOT) && sf_gscalar(s) {
-                    if sf_gix[s] == 0 {
-                        if sf_ngi < SF_NG {
-                            sf_ngi = sf_ngi + 1;
-                            sf_gix[s] = sf_ngi;
-                        }
+                    if sf_gix[s] == 0 && sf_ngi < SF_NG {
+                        sf_ngi = sf_ngi + 1;
+                        sf_gix[s] = sf_ngi;
                     }
+                }
+            }
+            t = t + 1;
+        }
+        i = i + 1;
+    }
+    let gw = (sf_ngi + 63) / 64;
+    if n_fl != 0 && gw > SF_MBW / n_fl {
+        gw = SF_MBW / n_fl;
+    }
+    sf_gw = gw;
+    sf_ncap = gw * 64;
+    i = 0;
+    while i < n_fl fuel SF_FN {
+        let r = i * gw;
+        if r + gw > SF_MBW {
+            fail_at(1, 0);
+        }
+        let w = 0;
+        while w < gw fuel SF_MBW {
+            let x = r + w;
+            if x >= SF_MBW {
+                fail_at(1, 0);
+            }
+            sf_mb[x] = 0;
+            w = w + 1;
+        }
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        if t == 0 || e >= MAX_TOK - 1 {
+            t = e;
+        }
+        while t < e fuel MAX_TOK {
+            if tok_kind[t] == TK_IDENT {
+                let s = tok_val[t];
+                if s >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                if s != S_CALL2 && sf_isp(t + 1, P_EQ) && !sf_isp(sf_csub(t, 1), P_DOT) && sf_gscalar(s) {
                     let b = sf_gix[s];
-                    if b == 0 {
+                    if b == 0 || b > sf_ncap {
                         sf_mall[i] = 1;
                     } else {
-                        let bi = b - 1;
-                        sf_mb[i * SF_GW + bi / 64] = sf_mb[i * SF_GW + bi / 64] | (1 << (bi % 64));
+                        let x = r + (b - 1) / 64;
+                        if x >= SF_MBW {
+                            fail_at(1, 0);
+                        }
+                        sf_mb[x] = sf_mb[x] | (1 << ((b - 1) % 64));
                     }
                 }
             }
@@ -1200,12 +1242,22 @@ fn sf_mods() -> u64 {
                     sf_mall[i] = 1;
                     changed = 1;
                 }
+                let ri = i * gw;
+                let rj = j * gw;
+                if ri + gw > SF_MBW || rj + gw > SF_MBW {
+                    fail_at(1, 0);
+                }
                 let w = 0;
-                while w < SF_GW && sf_mall[i] == 0 fuel SF_GW {
-                    let a = sf_mb[i * SF_GW + w];
-                    let o = a | sf_mb[j * SF_GW + w];
+                while w < gw && sf_mall[i] == 0 fuel SF_MBW {
+                    let xi = ri + w;
+                    let xj = rj + w;
+                    if xi >= SF_MBW || xj >= SF_MBW {
+                        fail_at(1, 0);
+                    }
+                    let a = sf_mb[xi];
+                    let o = a | sf_mb[xj];
                     if o != a {
-                        sf_mb[i * SF_GW + w] = o;
+                        sf_mb[xi] = o;
                         changed = 1;
                     }
                     w = w + 1;
@@ -1248,9 +1300,13 @@ fn sf_gh_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         let b = sf_gix[g];
-        if sf_loc[g] == 3 && b != 0 {
+        if sf_loc[g] == 3 && b != 0 && b <= sf_ncap {
             let bi = b - 1;
-            if (sf_mb[j * SF_GW + bi / 64] >> (bi % 64)) & 1 {
+            let x = j * sf_gw + bi / 64;
+            if x >= SF_MBW {
+                fail_at(1, 0);
+            }
+            if (sf_mb[x] >> (bi % 64)) & 1 {
                 sf_set(g, 3, 0, sf_ghi(g));
                 let ic2 = sf_ver[g];
                 if ic2 >= T0_U64_MAX {
