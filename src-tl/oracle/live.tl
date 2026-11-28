@@ -1390,6 +1390,10 @@ fn lv_seed(fork: u64, seed: u64, steps: u64) -> u64 {
     lv_universe();
     lv_gen_start(seed);
     let step = 0;
+    if steps > 4000000000 {
+        lv_die(2);
+        return 0;
+    }
     while step < steps fuel 4000000000 {
         lv_gen_step(step);
         step = step + 1;
@@ -1400,21 +1404,21 @@ fn lv_seed(fork: u64, seed: u64, steps: u64) -> u64 {
     lv_put(233, 6);
     put_num(seed);
     lv_put(239, 2);
-    put_num(rp_ops - ops0);
+    put_num(wsub(rp_ops, ops0));
     lv_put(241, 6);
-    put_num(lv_ops_ok - k0);
+    put_num(wsub(lv_ops_ok, k0));
     lv_put(247, 6);
-    put_num(rp_matched - m0);
+    put_num(wsub(rp_matched, m0));
     lv_put(253, 10);
-    put_num(rp_div - d0);
+    put_num(wsub(rp_div, d0));
     lv_put(263, 14);
-    put_num(lv_envs - e0);
+    put_num(wsub(lv_envs, e0));
     lv_put(277, 6);
-    put_num(lv_permits - p0);
+    put_num(wsub(lv_permits, p0));
     lv_put(283, 10);
-    put_num(lv_pok - q0);
+    put_num(wsub(lv_pok, q0));
     lv_put(247, 6);
-    put_num(lv_times - t0);
+    put_num(wsub(lv_times, t0));
     lv_put(293, 7);
     flush();
     return 0;
@@ -1448,4 +1452,3 @@ fn lv_seed(fork: u64, seed: u64, steps: u64) -> u64 {
     return wadd(rp_div, rn_div);
 }
 
-@legacy;
