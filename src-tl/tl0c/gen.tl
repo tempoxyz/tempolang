@@ -2339,7 +2339,9 @@ var t0_nc: u64;
             }
             return 0;
         }
-        if op != P_STAR && v > 2 && v < 0x8000000000000000 {
+        // a multiply by the reciprocal when the machine's DIV is slower
+        // (tl0c/target_zen4.tl tz_div_by_mul)
+        if op != P_STAR && v > 2 && v < 0x8000000000000000 && tz_div_by_mul() {
             t0_magic_divmod(op, v);
             return 0;
         }
