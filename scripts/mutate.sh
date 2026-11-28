@@ -56,6 +56,11 @@ area() {
     tl0c)
       MFILES="src-tl/tl0c/gen.tl src-tl/tl0c/parse.tl src-tl/tl0c/safety.tl src-tl/tl0c/capck.tl src-tl/tl0c/effects.tl src-tl/tl0c/after.tl src-tl/tl0c/lex.tl src-tl/tl0c/scope.tl src-tl/tl0c/enum.tl src-tl/tl0c/compile.tl src-tl/x86.tl src-tl/elf.tl"
       PROGS="tlc=@tlc"; TEST=t_tl0c ;;
+    gens)
+      # generations, @pure_in memos and stages (tl0c/gens.tl): tests/gens'
+      # reject and ok programs, the ok ones run, and the memo fuzz
+      MFILES="src-tl/tl0c/gens.tl"
+      PROGS="tlc=@tlc"; TEST=t_gens ;;
     gen)
       MFILES="src-tl/gen.tl"
       PROGS="gen=rt.tl,u256.tl,lex.tl,parse.tl,x86.tl,gen.tl,drivers/gen.tl dst=@tests:dst"; TEST=t_gen ;;
@@ -63,7 +68,7 @@ area() {
       MFILES="src-tl/proto/simplex.tl src-tl/consensus/simplex.tl src-tl/consensus/codec.tl src-tl/consensus/verify.tl"
       PROGS="simplex_codec=@tests:simplex_codec simplex_dst=@tests:simplex_dst simplex_elect=@tests:simplex_elect proto_dst=@tests:proto_dst proto_mc=@tests:proto_mc proto_mc_sym=@tests:proto_mc_sym proto_ext_dst=@tests:proto_ext_dst"
       TEST=t_tltests ;;
-    *) echo "mutate: unknown area $1 (areas: exec fee store tl0c gen consensus)" >&2; exit 2 ;;
+    *) echo "mutate: unknown area $1 (areas: exec fee store tl0c gens gen consensus)" >&2; exit 2 ;;
   esac
 }
 
@@ -311,6 +316,20 @@ t_tl0c() {
   runlines flow "$MB/tlc" || return 1
 }
 
+# tests/gens against the mutant compiler: its reject programs stop with
+# their errors, its ok programs build and run to exit 0, and the memo fuzz
+# (tests/gens/fuzz_memo.py: memoised programs against their unannotated
+# copies) agrees (FAST=1: the reject and ok builds only).
+t_gens() {
+  local f
+  runlines gens "$MB/tlc" || return 1
+  [ "${FAST:-0}" = 0 ] || return 0
+  for f in "$ROOT"/tests/gens/ok_*.tl; do
+    timeout 60 "$MB/tlc" build0 < "$f" > "$W/gk.$TLMUT" 2> /dev/null && chmod +x "$W/gk.$TLMUT" && timeout 60 "$W/gk.$TLMUT" || { echo "gens run ${f##*/}"; return 1; }
+  done
+  timeout 600 python3 "$ROOT/tests/gens/fuzz_memo.py" "$MB/tlc" 30 3 > "$W/gf.$TLMUT" 2>&1 || { echo "gens fuzz_memo: $(tail -1 "$W/gf.$TLMUT")"; return 1; }
+}
+
 # The gen goldens (scripts/test.sh's golden loop for the gen driver),
 # compared with bash builtins (one process per case: a loaded machine
 # forks slowly); FAST=1 runs every 8th case and no DST.
@@ -520,7 +539,7 @@ ledger_report() { # OUT
 
 case ${1:-} in
   sites) shift; sites "$@" ;;
-  areas) for a in exec fee store tl0c gen consensus; do area $a; echo "$a: $MFILES"; done
+  areas) for a in exec fee store tl0c gens gen consensus; do area $a; echo "$a: $MFILES"; done
     echo "ledger: the programs of tests/oracle/traces.txt (scripts/mutate.sh ledger)" ;;
   run)
     AREA=${2:?area}; N=${3:-60}; SEED=${4:-1}
@@ -572,7 +591,7 @@ case ${1:-} in
       build_prog "$name" $list || exit 1
     done
     ROOT=$W
-    export -f t_evm t_tl0c t_gen t_tltests tl0_progs runlines
+    export -f t_evm t_tl0c t_gens t_gen t_tltests tl0_progs runlines
     export W MB ROOT PROGS TIMEOUT OUT TEST EXTRA
     TLMUT=0 $TEST > "$OUT/base.log" 2>&1 || { echo "mutate: the unmutated build fails $AREA's tests: $(tail -3 "$OUT/base.log")"; exit 1; }
     runone() {

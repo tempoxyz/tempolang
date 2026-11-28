@@ -258,6 +258,18 @@ outside its role halts (exit 94), and its canaries (a run released before
 it is read, an arena that never pads, a flat barrier that skips a
 participant) each fail their run.
 
+## Planted generation bugs (the stale-read class)
+
+node/handler_ft.tl's entry cache kept state.tl entry indexes across
+transactions and argued in its comment that each was dropped when
+sx_reset ends the tables' generation; no bug of it was found, but its
+class is the bug table's stale reads. With the generations of
+docs/HILLCLIMB.md ("Implemented: gens") the kept indexes are SxEnt values
+in @cache(Sx) globals; bugrev/ftc_entry_kept puts the fee lane's kept
+balances[holder] entry back in a plain global (no stamp, no cache): 155.
+tests/gens reject_stale and reject_stale_loop show 154 (an entry read past
+a call that may reach the ender).
+
 ## Planted bugs (tests/oracle/mutants.txt)
 
 The oracle's mutants are bugs on purpose: each must make the tl precompile
