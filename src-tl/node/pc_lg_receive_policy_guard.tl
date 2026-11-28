@@ -642,6 +642,7 @@ var tlg_receive_policy_guard_hk: u64;
 var tlg_receive_policy_guard_sd: u64;
 
 @span(sd, 32)
+@ensures(tlg_receive_policy_guard_m == 0 && tlg_receive_policy_guard_sd == 0)
 fn tlg_receive_policy_guard_do_store_blocked(x0: u64, x1: u64, x2: u64, x3: u64, sd: u64) -> u64 {
     let a = tlg_receive_policy_guard_nw() + 128;
     w_from_be(a, x0, 0, 32);
