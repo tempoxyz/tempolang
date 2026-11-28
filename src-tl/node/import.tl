@@ -1682,6 +1682,32 @@ var imp_clk: u64;         // 16
     return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
 }
 
+// The offline builder's instruction counter (drivers/node_build.tl, its
+// tenth argument 1: perf_event_open(2) of instructions:u for this thread):
+// its fd + 1, 0 none. imp_ins_now reads it (0 without one); imp_b_root_ins
+// is the build's receipts and state roots, as imp_b_root_us, so the builder
+// can count execution alone (tests/node/ft_budget).
+var imp_ins_fd: u64;
+var imp_ins_v: [u8; 8];
+var imp_b_root_ins: u64;
+
+@total fn imp_ins_now() -> u64 {
+    let f = imp_ins_fd;
+    if f == 0 {
+        return 0;
+    }
+    if syscall6(0, f - 1, bufaddr(imp_ins_v), 8, 0, 0, 0) != 8 {
+        return 0;
+    }
+    let v = 0;
+    let i = 0;
+    while i < 8 fuel 8 {
+        v = v | (imp_ins_v[i] << (8 * i));
+        i = i + 1;
+    }
+    return v;
+}
+
 // Build mode with skipping: leaves out tx k.
 @total @span(k, 140737488355329) @bound(IMP_STEP_COST) fn imp_skip_tx(k: u64) -> u64 {
     if imp_bad_tx == 18446744073709551615 {
@@ -5454,6 +5480,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         imp_b_gas = imp_gas_sum;
         imp_trie_open = 0;
         let ru = imp_now_us();
+        let ri = imp_ins_now();
         if trie_root(imp_b_rroot) != IF_OK {
             return U_TRIE;
         }
@@ -5461,6 +5488,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             return U_STATE_ROOT;
         }
         imp_b_root_us = imp_now_us() - ru;
+        imp_b_root_ins = wsub(imp_ins_now(), ri);
         if r0 != 0 {
             imp_px_troot = imp_px_troot + imp_now_us() - r0;
         }

@@ -18,7 +18,12 @@
 // than the input buffer (synth.sh's chains); the first window is read
 // before the clock starts, which for an input of at most NB_TXN
 // transactions is all of it.
-// usage: node_build <block ms> <feed> <recovery workers> <max blocks> [chain] [pipe] [hold] [seal]
+// usage: node_build <block ms> <feed> <recovery workers> <max blocks> [chain] [pipe] [hold] [seal] [sb] [ins]
+//   ins: 1 counts the execution's instructions (instructions:u of this
+//     thread by perf_event_open(2); node/import.tl imp_ins_now), without
+//     the roots: each nb line's exec_ins= and the RESULT line's exec_ins=
+//     and exec_ins_tx= (over every block; tests/node/ft_budget); with no
+//     counter (perf_event_paranoid, a container) they read ins=none
 //   block ms: each block's timestamp step (default 500)
 //   feed: transactions added to the mempool before each block (0: as many
 //     as the mempool holds before the first, the rest as room frees)
@@ -213,6 +218,41 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
 fn nb_us() -> u64 {
     syscall6(228, 1, nb_clk, 0, 0, 0, 0);
     return load64(nb_clk) * 1000000 + load64(nb_clk + 8) / 1000;
+}
+
+// perf_event_attr (128 bytes): PERF_TYPE_HARDWARE, size 128,
+// PERF_COUNT_HW_INSTRUCTIONS, exclude_kernel and exclude_hv; for this
+// thread on any CPU, close-on-exec. 1 when it is open.
+var nb_pa: [u8; 128];
+var nb_ins_tot: u64;
+
+fn nb_ins_open() -> u64 {
+    let i = 0;
+    while i < 128 fuel 128 {
+        nb_pa[i] = 0;
+        i = i + 1;
+    }
+    nb_pa[4] = 128;      // size
+    nb_pa[8] = 1;        // config
+    nb_pa[40] = 96;      // flags
+    let fd = syscall6(298, bufaddr(nb_pa), 0, 18446744073709551615, 18446744073709551615, 8, 0);
+    if fd >= 65536 {
+        return 0;
+    }
+    imp_ins_fd = fd + 1;
+    return 1;
+}
+
+// " exec_ins=v", or " ins=none" without the counter.
+fn nb_ins_kv(v: u64) -> u64 {
+    put(' ');
+    if imp_ins_fd == 0 {
+        put('i'); put('n'); put('s'); put('='); put('n'); put('o'); put('n'); put('e');
+        return 0;
+    }
+    put('e'); put('x'); put('e'); put('c'); put('_'); put('i'); put('n'); put('s'); put('=');
+    put_num(v);
+    return 0;
 }
 
 fn nb_arg(i: u64, d: u64) -> u64 {
@@ -1665,6 +1705,10 @@ fn main() -> u64 {
     let pm = nb_arg(6, 0);
     nbk_on = nb_arg(8, 0);
     nb_sb = nb_arg(9, 0);
+    let ins = nb_arg(10, 0);
+    if ins == 1 {
+        nb_ins_open();
+    }
     if nb_sb > NB_SBN {
         nb_sb = NB_SBN;
     }
@@ -1809,6 +1853,7 @@ fn main() -> u64 {
         t_root = t_root + root;
         t_seal = t_seal + pr_stg[PR_G_SEAL];
         t_fin = t_fin + tf - te;
+        nb_ins_tot = nb_ins_tot + pr_ins_exec;
         ntx = ntx + k;
         nb_gas = nb_gas + pr_gas;
         if k > maxtx {
@@ -1834,6 +1879,9 @@ fn main() -> u64 {
             nb_kw(9, tf - te);
             nb_kw(10, mp_live);
             nb_kv('c', 'a', 'p', pr_selcap);
+            if ins == 1 {
+                nb_ins_kv(pr_ins_exec);
+            }
             put('\n');
             flush();
         }
@@ -1906,6 +1954,13 @@ fn main() -> u64 {
     nb_kw(29, vt_n_build_skip);
     nb_kw(30, vt_n_build_cut);
     nb_kw(31, nb_n - nb_used + mp_live);
+    if ins == 1 {
+        nb_ins_kv(nb_ins_tot);
+        if imp_ins_fd != 0 {
+            put(' '); put('e'); put('x'); put('e'); put('c'); put('_'); put('i'); put('n'); put('s'); put('_'); put('t'); put('x'); put('=');
+            put_num(nb_ins_tot / (ntx + 1 - (ntx != 0)));
+        }
+    }
     imp_px_summary();
     if nb_decoy > 0 {
         nb_kv('d', 'c', 'y', nb_ndecoy);
