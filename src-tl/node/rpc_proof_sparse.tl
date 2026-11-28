@@ -71,7 +71,7 @@ fn pf_home() -> u64 {
     }
     pf_miss = 0;
     pf_misses = pf_misses + 1;
-    let p = pf_cat(0, rm_pf_miss);
+    let p = pf_cat(0, rm_pf_miss, 80);
     pf_emit(p);
     put_hex(bufaddr(pf_addr), 20);
     put('"'); put(','); put('[');

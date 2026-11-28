@@ -22,7 +22,6 @@ var rn_trCall: [u8; 16] = "trace_call";
 @trusted("node/rpc_trace.tl's trp_run (@legacy, not checked yet)") fn trcl_trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 { return trp_run(s, last, want, block); }
 @trusted("node/rpc_trace.tl's trq_parse (@legacy, not checked yet)") fn trcl_trq_parse(i: u64) -> u64 { return trq_parse(i); }
 @trusted("node/rpc_trace_parity.tl's rpt_types_parse (@legacy, not checked yet)") fn trcl_rpt_types_parse(i: u64) -> u64 { return rpt_types_parse(i); }
-@trusted("node/rpc.tl's rh_goto (@legacy, not checked yet)") fn trcl_rh_goto(s: u64, b: u64) -> u64 { return rh_goto(s, b); }
 @trusted("node/rpc_call.tl's rc_parse (@legacy, not checked yet)") fn trcl_rc_parse(o: u64, oe: u64) -> u64 { return rc_parse(o, oe); }
 @trusted("node/rpc_call.tl's rc_prepare (@legacy, not checked yet)") fn trcl_rc_prepare(o: u64, oe: u64) -> u64 { return rc_prepare(o, oe); }
 @trusted("node/rpc_call.tl's rc_exec (@legacy, not checked yet)") fn trcl_rc_exec(gl: u64) -> u64 { return rc_exec(gl); }
@@ -30,7 +29,6 @@ var rn_trCall: [u8; 16] = "trace_call";
 @total fn trcl_rc_set_env() -> u64 { return rc_set_env(); }
 @trusted("node/rpc_call.tl's rc_open (@legacy, not checked yet)") fn trcl_rc_open() -> u64 { return rc_open(); }
 @trusted("node/rpc_call.tl's rc_close (@legacy, not checked yet)") fn trcl_rc_close() -> u64 { return rc_close(); }
-@trusted("node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0") fn trc_emsg_inv() -> u64 { return rq_eq(rpc_emsg, rpc_emsg_n, rm_inv); }
 
 // node/rpc_call.tl's hooks around a traced run.
 fn rc_tr_begin() -> u64 {
@@ -91,7 +89,7 @@ fn trc_block(i: u64, nf: u64) -> u64 {
         return trc_nf(nf);
     }
     if rpc_sel_num != rs_head {
-        return trcl_rh_goto(s, rpc_sel_num);       // node/rpc.tl's historical state
+        return rh_goto(s, rpc_sel_num);       // node/rpc.tl's historical state
     }
     return 0;
 }
@@ -559,7 +557,7 @@ var trc_parse_only: u64;
     }
     if trc_parse_only == 1 {
         // the params' serde pass: the call object's own errors only
-        if trcl_rc_parse(co, wadd(co, cn)) != 0 && rpc_ecode == 32602 && trc_emsg_inv() == 1 {
+        if trcl_rc_parse(co, wadd(co, cn)) != 0 && rpc_ecode == 32602 && rpc_emsg_is_inv() == 1 {
             return 1;
         }
         return 0;

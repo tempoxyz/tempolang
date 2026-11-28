@@ -41,7 +41,6 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
 @trusted("node/val_rpc.tl's spv_rget (@legacy, not checked yet)") fn spvl_spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 { return spv_rget(base, cap, cw, cr, dst, dcap); }
 @trusted("node/val_rpc.tl's spv_take_block (@legacy, not checked yet)") fn spvl_spv_take_block(q: u64) -> u64 { return spv_take_block(q); }
 @trusted("node/state_full.tl's ovl_ws_apply (@legacy, not checked yet)") fn spvl_ovl_ws_apply(p: u64, n: u64) -> u64 { return ovl_ws_apply(p, n); }
-@trusted("node/rpc_workers.tl's rfr_start (@legacy, not checked yet)") fn spvl_rfr_start(k: u64) -> u64 { return rfr_start(k); }
 
 // The shared words, the record payload buffer and the state record header
 // as spans.
@@ -86,7 +85,7 @@ fn spv_start() -> u64 {
     spv_m2 = nd_shm(SPV_M2);
     spv_ob = nd_shm(SPV_OB);
     if spv_ctl == 0 || spv_rdy == 0 || spv_gin == 0 || spv_m2 == 0 || spv_ob == 0 {
-        vr_fr_n = spvl_rfr_start(vr_fr_k);
+        vr_fr_n = rfr_start(vr_fr_k);
         return 0;
     }
     spv_sb = nd_mmap(SPV_SB);
@@ -100,7 +99,7 @@ fn spv_start() -> u64 {
         spv_child(imp_pdeath(spv_ppid));
     }
     if pid > 18446744073709547520 {
-        vr_fr_n = spvl_rfr_start(vr_fr_k);
+        vr_fr_n = rfr_start(vr_fr_k);
         return 0;
     }
     spv_pid = pid;
@@ -400,7 +399,7 @@ fn spv_child(armed: PdArmed) -> u64 {
     // process's own, forked without the state they never read
     // (node/val_harness.tl vh_fork_idle)
     vh_fork_idle(1);
-    vr_fr_n = spvl_rfr_start(vr_fr_k);
+    vr_fr_n = rfr_start(vr_fr_k);
     vgl_rcw_start(vg_recw);
     vh_fork_idle(0);
     vg_inrun = 1;

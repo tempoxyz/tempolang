@@ -31,6 +31,7 @@
 // holds; the request is then -32000 "state unavailable".
 
 const PF_MAXK = 1024;
+const PF_KB = 32768;         // PF_MAXK x 32: the keys' bytes
 const PF_WINDOW = 5000;
 
 var rn_getProof: [u8; 16] = "eth_getProof";
@@ -68,37 +69,67 @@ var pf_sroot: [u8; 32];
 
 @total fn pf_buf_init() -> u64 {
     if pf_keys == 0 {
-        pf_keys = nd_mmap(32 * PF_MAXK);
+        pf_keys = nd_mmap(PF_KB);
         pf_msg = nd_alloc(256);
     }
     return 0;
 }
 
-// Appends the zero-terminated literal s at pf_msg + n; returns the new length.
-fn pf_cat(n: u64, s: u64) -> u64 {
+// The message buffer and the keys (pf_buf_init maps both before any use;
+// halts on 0).
+@total @span(return, 256) fn pf_mem() -> u64 {
+    if pf_msg == 0 {
+        rt_fatal(99);
+    }
+    return mem_sl(pf_msg, 256, 0, 256);
+}
+
+@total @span(return, PF_KB) fn pf_kmem() -> u64 {
+    if pf_keys == 0 {
+        rt_fatal(99);
+    }
+    return mem_sl(pf_keys, PF_KB, 0, PF_KB);
+}
+
+// The m bytes of message built at pf_msg as error code -code.
+@total fn pf_fail(code: u64, m: u64) -> u64 {
+    if m > 256 {
+        m = 256; // never: pf_cat* stop below 256
+    }
+    return rpc_fail_buf(1, code, pf_mem(), m);
+}
+
+// Appends the zero-terminated literal s (a cap-byte array) at pf_msg + n;
+// returns the new length.
+@total @span(s, cap) fn pf_cat(n: u64, s: u64, cap: u64) -> u64 {
+    let m = pf_mem();
     let i = 0;
-    while load8(s + i) != 0 && n < 250 fuel 256 {
-        store8(pf_msg + n, load8(s + i));
+    while i < cap && i < 256 && n < 250 && load8(s + i) != 0 fuel 256 {
+        store8(m + n, load8(s + i));
         n = n + 1;
         i = i + 1;
     }
     return n;
 }
 
-fn pf_cat_dec(n: u64, v: u64) -> u64 {
+@total fn pf_cat_dec(n: u64, v: u64) -> u64 {
+    let m = pf_mem();
+    if n > 230 {
+        return n; // never: the messages are short
+    }
     let k = 0;
     if v == 0 {
-        store8(pf_msg + n, '0');
+        store8(m + n, '0');
         return n + 1;
     }
-    while v > 0 fuel 24 {
+    while v > 0 && k < 24 fuel 24 {
         pf_dd[k] = '0' + v % 10;
         v = v / 10;
         k = k + 1;
     }
-    while k > 0 fuel 24 {
+    while k > 0 && n < 255 fuel 24 {
         k = k - 1;
-        store8(pf_msg + n, pf_dd[k]);
+        store8(m + n, pf_dd[k]);
         n = n + 1;
     }
     return n;
@@ -106,67 +137,81 @@ fn pf_cat_dec(n: u64, v: u64) -> u64 {
 
 
 // "0x" + minimal hex of v.
-fn pf_cat_qty(n: u64, v: u64) -> u64 {
-    store8(pf_msg + n, '0');
-    store8(pf_msg + n + 1, 'x');
+@total fn pf_cat_qty(n: u64, v: u64) -> u64 {
+    let m = pf_mem();
+    if n > 230 {
+        return n; // never: the messages are short
+    }
+    store8(m + n, '0');
+    store8(m + n + 1, 'x');
     n = n + 2;
     let s = 60;
-    while s > 0 && ((v >> s) & 15) == 0 fuel 16 {
+    while s >= 4 && ((v >> s) & 15) == 0 fuel 16 {
         s = s - 4;
     }
-    while 1 fuel 17 {
-        store8(pf_msg + n, hex_nib((v >> s) & 15));
+    let t = 0;
+    while t < 16 && n < 255 fuel 16 {
+        store8(m + n, hex_nib((v >> s) & 15));
         n = n + 1;
-        if s == 0 {
+        if s < 4 {
             break;
         }
         s = s - 4;
+        t = t + 1;
     }
     return n;
 }
 
-fn pf_cat_hex(n: u64, a: u64, len: u64) -> u64 {
-    store8(pf_msg + n, '0');
-    store8(pf_msg + n + 1, 'x');
+@total @span(a, len) @pre(len <= 64) fn pf_cat_hex(n: u64, a: u64, len: u64) -> u64 {
+    let m = pf_mem();
+    if n > 120 {
+        return n; // never: the messages are short
+    }
+    store8(m + n, '0');
+    store8(m + n + 1, 'x');
     n = n + 2;
     let i = 0;
-    while i < len fuel 64 {
+    while i < len && n < 254 fuel 64 {
         let b = load8(a + i);
-        store8(pf_msg + n, hex_nib(b >> 4));
-        store8(pf_msg + n + 1, hex_nib(b & 15));
+        store8(m + n, hex_nib(b >> 4));
+        store8(m + n + 1, hex_nib(b & 15));
         n = n + 2;
         i = i + 1;
     }
     return n;
 }
 
-// One JsonStorageKey (the raw JSON value a..a+n) into key i; 1 when
+// One JsonStorageKey (the raw JSON value a[0..n]) into key i; 1 when
 // malformed. Untagged as alloy has it: B256 first (64 hex digits, the 0x
 // optional), then U256 (0x hex up to 2^256-1, leading zeros allowed, or
 // decimal).
-fn pf_key(a: u64, n: u64, i: u64) -> u64 {
-    if n < 2 || load8(a) != '"' || load8(a + n - 1) != '"' {
+@total @span(a, n) @pre(i < PF_MAXK) fn pf_key(a: u64, n: u64, i: u64) -> u64 {
+    if n < 2 || load8(a) != '"' || load8(a + (n - 1)) != '"' {
         return 1;
     }
-    let s = a + 1;
-    let sl = n - 2;
-    let dst = pf_keys + 32 * i;
+    let dst = mem_sl(pf_kmem(), PF_KB, 32 * i, 32);
     let j = 0;
     while j < 32 fuel 32 {
         store8(dst + j, 0);
         j = j + 1;
     }
+    // the string's inside, then its digits (after its 0x)
+    let sl = n - 2;
+    let s = mem_sl(a, n, 1, sl);
     let hex = 0;
-    let p = s;
-    let pl = sl;
+    let h2 = 0;
     if sl >= 2 && load8(s) == '0' && (load8(s + 1) == 'x' || load8(s + 1) == 'X') {
         hex = 1;
-        p = s + 2;
-        pl = sl - 2;
+        h2 = 2;
     }
+    if h2 > sl {
+        return 1; // never: sl >= 2 with the 0x
+    }
+    let pl = sl - h2;
+    let p = mem_sl(s, sl, h2, pl);
     let allhex = 1;
     j = 0;
-    while j < pl fuel 268435456 {
+    while j < pl && j < 268435456 fuel 268435456 {
         if hex_val(load8(p + j)) > 15 {
             allhex = 0;
             break;
@@ -177,7 +222,12 @@ fn pf_key(a: u64, n: u64, i: u64) -> u64 {
         pf_kfull[i] = 1;
         j = 0;
         while j < 32 fuel 32 {
-            store8(dst + j, hex_val(load8(p + 2 * j)) * 16 + hex_val(load8(p + 2 * j + 1)));
+            let hi = hex_val(load8(p + 2 * j));
+            let lo = hex_val(load8(p + 2 * j + 1));
+            if hi > 15 || lo > 15 {
+                return 1; // never: every digit is hex
+            }
+            store8(dst + j, hi * 16 + lo);
             j = j + 1;
         }
         return 0;
@@ -189,17 +239,24 @@ fn pf_key(a: u64, n: u64, i: u64) -> u64 {
         }
         // leading zeros skipped, then at most 64 digits, right-aligned
         let z = 0;
-        while z < pl && load8(p + z) == '0' fuel 268435456 {
+        while z < pl && z < 268435456 && load8(p + z) == '0' fuel 268435456 {
             z = z + 1;
+        }
+        if z > pl {
+            return 1; // never: the loop stops at pl
         }
         let d = pl - z;
         if d > 64 {
             return 1;
         }
+        let q = mem_sl(p, pl, z, d);
         j = 0;
-        while j < d fuel 64 {
-            let v = hex_val(load8(p + z + j));
+        while j < d && j < 64 fuel 64 {
+            let v = hex_val(load8(q + j));
             let pos = 64 - d + j;
+            if v > 15 || pos >= 64 {
+                return 1; // never: every digit is hex, j < d
+            }
             let b = dst + pos / 2;
             if pos % 2 == 0 {
                 store8(b, load8(b) | (v << 4));
@@ -215,21 +272,22 @@ fn pf_key(a: u64, n: u64, i: u64) -> u64 {
         return 1;
     }
     j = 0;
-    while j < pl fuel 268435456 {
+    while j < pl && j < 268435456 fuel 268435456 {
         let c = load8(p + j);
         if c < '0' || c > '9' {
             return 1;
         }
         let carry = c - '0';
-        let k = 31;
-        while 1 fuel 33 {
+        let t = 0;
+        while t < 32 fuel 32 {
+            let k = 31 - t;
+            if carry > 255 {
+                return 1; // never: a carry is at most 9
+            }
             let v = load8(dst + k) * 10 + carry;
             store8(dst + k, v & 255);
             carry = v >> 8;
-            if k == 0 {
-                break;
-            }
-            k = k - 1;
+            t = t + 1;
         }
         if carry != 0 {
             return 1;
@@ -250,12 +308,12 @@ fn pf_block() -> u64 {
         }
         return 0;
     }
-    let a = rq_param(2, rpc_pl[2]);
     let n = rpc_pl[2];
+    let a = rq_param(2, n);
     if rq_is_str(a, n, rt_pending) == 1 {
-        let m = pf_cat(0, rm_pf_nf);
-        m = pf_cat(m, rm_pf_pending);
-        return rpc_fail_buf(1, 32001, pf_msg, m);
+        let m = pf_cat(0, rm_pf_nf, 24);
+        m = pf_cat(m, rm_pf_pending, 8);
+        return pf_fail(32001, m);
     }
     let s = RS_NONE;
     let byhash = 0;
@@ -273,9 +331,13 @@ fn pf_block() -> u64 {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if s == RS_NONE {
-        let m = pf_cat(0, rm_pf_nf);
+        let m = pf_cat(0, rm_pf_nf, 24);
         if byhash == 1 {
-            m = pf_cat(m, rm_pf_hash);
+            m = pf_cat(m, rm_pf_hash, 8);
+            if rs_tmp == 0 {
+                rt_fatal(99); // never: rpc_init maps it
+                return 1;
+            }
             m = pf_cat_hex(m, rs_tmp, 32);
         } else {
             if rpc_sel_num <= rs_head {
@@ -287,10 +349,10 @@ fn pf_block() -> u64 {
             }
             m = pf_cat_qty(m, rpc_sel_num);
         }
-        return rpc_fail_buf(1, 32001, pf_msg, m);
+        return pf_fail(32001, m);
     }
     pf_at = load64(rs_rec(s));
-    if rs_head - pf_at > PF_WINDOW {
+    if pf_at > rs_head || rs_head - pf_at > PF_WINDOW {
         return rpc_fail(0, 4444, rm_pf_window, 56);
     }
     return 0;
@@ -307,13 +369,13 @@ fn pf_seek() -> u64 {
         return 1;
     }
     let sr = fld(imp_inner(fld(rpc_root, 0)), 3);
-    if pl[sr] != 32 {
+    if sr >= POOL || pl[sr] != 32 {
         return 1;
     }
     if pf_goto(pf_at, po[sr]) != 0 {
         return 1;
     }
-    pf_n_old = pf_n_old + 1;
+    pf_n_old = wadd(pf_n_old, 1);
     return 0;
 }
 
@@ -328,38 +390,43 @@ fn pf_answer() -> u64 {
     if rpc_np < 2 {
         return rpc_inv();
     }
-    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], bufaddr(pf_addr), 20) != 20 || rq_hex_digits != 40 {
+    let n0 = rpc_pl[0];
+    if rq_hex(rq_param(0, n0), n0, bufaddr(pf_addr), 20) != 20 || rq_hex_digits != 40 {
         return rpc_inv();
     }
     // the keys array, walked value by value (rq_elems holds 64)
-    let a = rq_param(1, rpc_pl[1]);
-    let ae = a + rpc_pl[1];
+    let n1 = rpc_pl[1];
+    if n1 == 0 || n1 > 268435456 {
+        return rpc_inv(); // n1 > 2^28: never, a request body is smaller
+    }
+    let a = rq_param(1, n1);
     if load8(a) != '[' {
         return rpc_inv();
     }
-    let q = rq_ws(a + 1, ae - (a + 1));
+    let o = rq_ws_i(a, n1, 1);
     let k = 0;
-    while q < ae && load8(q) != ']' fuel 1048576 {
-        let ve = rq_skip(q, ae - q);
-        if ve <= q {
+    while o < n1 && k < 1048576 && load8(a + o) != ']' fuel 1048576 {
+        let ve = rq_skip_i(a, n1, o);
+        if ve <= o || ve > n1 {
             return rpc_inv();
         }
         if k < PF_MAXK {
-            if pf_key(q, ve - q, k) != 0 {
+            let vn = ve - o;
+            if pf_key(mem_sl(a, n1, o, vn), vn, k) != 0 {
                 return rpc_inv();
             }
         }
         k = k + 1;
-        q = rq_ws(ve, ae - ve);
-        if q < ae && load8(q) == ',' {
-            q = rq_ws(q + 1, ae - (q + 1));
+        o = rq_ws_i(a, n1, ve);
+        if o < n1 && load8(a + o) == ',' {
+            o = rq_ws_i(a, n1, o + 1);
         }
     }
     if k > PF_MAXK {
-        let m = pf_cat(0, rm_pf_count);
+        let m = pf_cat(0, rm_pf_count, 24);
         m = pf_cat_dec(m, k);
-        m = pf_cat(m, rm_pf_limit);
-        return rpc_fail_buf(1, 32602, pf_msg, m);
+        m = pf_cat(m, rm_pf_limit, 24);
+        return pf_fail(32602, m);
     }
     pf_nk = k;
     if pf_block() != 0 {
@@ -387,8 +454,8 @@ fn pf_answer() -> u64 {
     rj_key(rk_pf_storageProof);
     rj_arr();
     let i = 0;
-    while i < pf_nk fuel PF_MAXK {
-        let key = pf_keys + 32 * i;
+    while i < pf_nk && i < PF_MAXK fuel PF_MAXK {
+        let key = mem_sl(pf_kmem(), PF_KB, 32 * i, 32);
         rj_obj();
         rj_key(rk_pf_key);
         if pf_kfull[i] == 1 {
@@ -420,4 +487,3 @@ fn pf_answer() -> u64 {
     rj_end_obj();
     return 0;
 }
-@legacy;

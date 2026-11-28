@@ -42,8 +42,6 @@ var rh_pf1: [u8; 8];         // rh_ready's pollfd
 
 // The calls into node/rpc_workers.tl, which is not checked yet, each a
 // one-line audited forwarder.
-@trusted("node/rpc_workers.tl's rwp_req (@legacy, not checked yet)") fn rhl_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 { return rwp_req(fd, n, hlen, p, pn); }
-@trusted("node/rpc_workers.tl's rwp_poll_done (@legacy, not checked yet)") fn rhl_poll_done(p: u64) -> u64 { return rwp_poll_done(p); }
 
 // A listening TCP socket on rh_addr:port (SO_REUSEADDR, backlog 65535,
 // which the kernel caps at net.core.somaxconn): its fd + 1, 0 when it
@@ -227,7 +225,7 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
     if sk_bad(r) || r == 0 {
         return 0;
     }
-    rhl_poll_done(bufaddr(rh_pfd) + 16);
+    rwp_poll_done(bufaddr(rh_pfd) + 16);
     let pi = nk;
     while pi < nh && pi < RH_PN fuel RH_PN {
         if ((mem_ld64(bufaddr(rh_pfd), RH_PN, pi) >> 48) & 65535) != 0 {
@@ -525,7 +523,7 @@ fn rh_serve(fd: u64) -> u64 {
     }
     // a read worker hands WebSocket upgrades to the follower
     if rwp_role == 1 {
-        let hu = rhl_req(fd, n, body, 0, 0);
+        let hu = rwp_head(fd, n, body);
         if hu != 0 {
             return hu;
         }
@@ -592,7 +590,8 @@ fn rh_serve(fd: u64) -> u64 {
     // worker hands the methods that change or read the follower's own pool,
     // filters or subscriptions to it; a front worker stages
     // eth_sendRawTransaction calls)
-    let hm = rhl_req(fd, n, body, mem_sl(b, RH_BUF, body, clen), clen);
+    let cl = clen;
+    let hm = rwp_req(fd, n, mem_sl(b, RH_BUF, body, cl), cl);
     if hm != 0 {
         return hm;
     }

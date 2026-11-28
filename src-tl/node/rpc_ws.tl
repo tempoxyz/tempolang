@@ -207,7 +207,6 @@ var rw_halt: [u8; 16];
 }
 
 // node/rpc.tl's dispatcher answers one message into rj.
-@trusted("node/rpc.tl's rpc_handle (@legacy, not checked yet)") fn rw_rpc_handle(p: u64, n: u64) -> u64 { return rpc_handle(p, n); }
 
 // ---- connections -------------------------------------------------------------
 
@@ -401,7 +400,7 @@ fn rw_fail(i: u64, st: u64) -> u64 {
     }
     rw_cur = i + 1;
     rw_nsnew = 0;
-    rw_rpc_handle(p, n);
+    rpc_handle(p, n);
     rw_cur = 0;
     let rn = rj_n;
     if rn > RJ_CAP {
