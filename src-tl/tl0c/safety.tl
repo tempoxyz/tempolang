@@ -149,7 +149,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 192] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies ";
+var sf_words: [u8; 192] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event ";
 // @roots per function symbol (1, or 2 for @roots(report)), the pending one,
 // and per function the strictest dispatcher that calls it (1 strict, 2
 // report, 0 none: not a root).
@@ -670,6 +670,8 @@ fn sf_attrs() -> u64 {
             es_attr(0);
         } else if w == 28 {
             es_attr(1);
+        } else if w == IC_WORD_EVENT {
+            ic_attr_event();
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -4653,6 +4655,10 @@ fn sf_call(n: u64) -> u64 {
             in_escape(sf_rsym);
         }
         sf_val(k);
+        // the argument's upper bound, for @insns (tl0c/cost.tl)
+        if sf_quiet == 0 && sf_infer == 0 && sf_kmode == 0 {
+            ic_arg_note(ast, sf_rhi);
+        }
         if na == 1 {
             a1 = sf_rhi;
         } else if na == 2 {
@@ -6148,6 +6154,8 @@ fn sf_gkept(x: u64, bs: u64, be: u64) -> u64 {
 // body (bs..be) increments x by a literal K >= 1 once per iteration.
 fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
     let best = SF_NONE;
+    // the first conjunct bounded by a parameter, for @insns (tl0c/cost.tl)
+    ic_itp = 0;
     // A continue skips the rest of the body, so the step counts only when it
     // comes before the first continue (it is top-level, so it runs first).
     let cpos = sf_find_kw(bs, S_CONTINUE);
@@ -6249,6 +6257,7 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
                         b = b + 1;
                     }
                     best = sf_min(best, b);
+                    ic_lin_iter(tt, op == P_LE);
                 }
             }
             a = t + 1;
@@ -6730,6 +6739,7 @@ fn sf_while() -> u64 {
     // the loop's trip bound for @insns (tl0c/cost.tl), from real walks
     if sf_quiet == 0 && sf_infer == 0 && sf_kmode == 0 {
         ic_trip_note(cs, n, it != SF_NONE);
+        ic_lin_trip(cs);
     }
     sf_assume(cs, ce, 1);
     sf_bkb = b;

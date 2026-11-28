@@ -3596,6 +3596,8 @@ var il_kb: u64;             // the first binding of the body being compiled
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
+    // the first argument's token, for @insns (tl0c/cost.tl ic_evt)
+    let at = tp;
     // il_can saw il_cost[n] != 0, which il_scan sets only with il_fi[n].
     let fi1 = il_fi[n];
     if fi1 == 0 {
@@ -3749,7 +3751,7 @@ var il_kb: u64;             // the first binding of the body being compiled
     il_kdo(kn0, il_kn);
     il_sn = st;
     il_cur = fi;
-    ic_ev(IC_INL, n);
+    ic_evt(IC_INL, n, at);
     t0_pre_entry(dep - 1, fi);
     tp = t0_find_lb(fl_tok[fi]);
     want_p(P_LB);
@@ -3872,6 +3874,7 @@ const T0_RA_MAX = 3;
     if np == 0 || np > T0_RA_MAX {
         fail_at(1, 0);
     }
+    let at = tp;
     // A simple argument k's token + 1 (loaded after the others), else 0.
     let s0 = 0;
     let s1 = 0;
@@ -3937,7 +3940,7 @@ const T0_RA_MAX = 3;
     }
     t0_ncall = 1;
     asm_call(fn_label[n]);
-    ic_ev(IC_CALL, n);
+    ic_evt(IC_CALL, n, at);
     if il_lvl != 0 {
         il_bump(5, il_lvl);
     }
@@ -4215,6 +4218,7 @@ const IL_KLVL = 4;
     }
     // the token after the call's "(" (t0_pv_call)
     let cs0 = tp;
+    let at = tp;
     // 0 a function, 1 one argument, 2 two (rax, rcx), 3 (x, buf, y, z), 4 argc,
     // 5 three pushed (mprotect, call2), 6 seven pushed (syscall6), 7 a buffer
     // (bufaddr).
@@ -4653,7 +4657,7 @@ const IL_KLVL = 4;
         }
         t0_ncall = 1;
         asm_call_args(fn_label[n], na);
-        ic_ev(IC_CALL, n);
+        ic_evt(IC_CALL, n, at);
         if il_lvl != 0 {
             il_bump(5, il_lvl);
         }
