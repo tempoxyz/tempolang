@@ -61,11 +61,19 @@ const T_REQ = 8;
 const T_TRUST = 9;
 const MAXP = 4096;
 const MAXSIG = 8192;
+// A token ends at most two bytes past the source (an unterminated string
+// ending in a backslash), so token positions stay at most MAXPOS.
+const MAXPOS = 16777218;
+// Recursion depth budget of pub_range and check_expr: the runtime's call
+// depth limit (x86.tl's ASM_MAX_DEPTH), which traps first.
+const CT_REC = 10000;
 
-var tk: [u64; MAXT];
-var ts: [u64; MAXT];
-var te: [u64; MAXT];
-var tl: [u64; MAXT];
+// The token arrays: 8 slots past MAXT, so the look-ahead t + 1 .. t + 3 of
+// a token t < MAXT reads zeros there, as it does for any token past nt.
+var tk: [u64; MAXT + 8];
+@range(MAXPOS) var ts: [u64; MAXT + 8];
+@range(MAXPOS) var te: [u64; MAXT + 8];
+var tl: [u64; MAXT + 8];
 @capacity(MAXT, fatal) var nt: u64;
 var pub_s: [u64; MAXP];
 var pub_e: [u64; MAXP];
@@ -100,7 +108,8 @@ fn is_digit(c: u64) -> u64 {
 }
 
 fn push_tok(k: u64, s: u64, e: u64) -> u64 {
-    if nt == MAXT {
+    // (a token never ends before it starts or past MAXPOS)
+    if nt >= MAXT || s > e || e > MAXPOS {
         exit(6);
     }
     tk[nt] = k;
@@ -134,10 +143,13 @@ fn ann_at(i: u64, k: u64, n: u64) -> u64 {
 fn lex_all() -> u64 {
     line = 1;
     let i = 0;
-    while i < len fuel MAX_SRC {
+    // every step moves i forward, so steps stays below len
+    let steps = 0;
+    while i < len && steps < MAX_SRC fuel MAX_SRC {
+        steps = steps + 1;
         let c = src[i];
         if c == '\n' {
-            line = line + 1;
+            line = wadd(line, 1);
             i = i + 1;
         } else if c == ' ' || c == '\t' || c == '\r' {
             i = i + 1;
@@ -169,7 +181,9 @@ fn lex_all() -> u64 {
             }
             if i < len && src[i] == '(' {
                 let depth = 0;
-                while i < len fuel MAX_SRC {
+                let n = 0;
+                while i < len && n < MAX_SRC fuel MAX_SRC {
+                    n = n + 1;
                     let a = src[i];
                     if a == '"' {
                         i = i + 1;
@@ -177,15 +191,16 @@ fn lex_all() -> u64 {
                             i = i + 1;
                         }
                     } else if a == '(' {
-                        depth = depth + 1;
+                        depth = wadd(depth, 1);
                     } else if a == ')' {
-                        depth = depth - 1;
-                        if depth == 0 {
+                        // depth >= 1: the first byte was the opener
+                        if depth <= 1 {
                             i = i + 1;
                             break;
                         }
+                        depth = depth - 1;
                     } else if a == '\n' {
-                        line = line + 1;
+                        line = wadd(line, 1);
                     }
                     i = i + 1;
                 }
@@ -205,7 +220,9 @@ fn lex_all() -> u64 {
         } else if c == '"' || c == 39 {
             let s = i;
             i = i + 1;
-            while i < len && src[i] != c fuel MAX_SRC {
+            let n = 0;
+            while i < len && src[i] != c && n < MAX_SRC fuel MAX_SRC {
+                n = n + 1;
                 if src[i] == 92 {
                     i = i + 1;
                 }
@@ -237,19 +254,55 @@ fn is_p(t: u64, a: u64, b: u64) -> u64 {
     if t >= nt || tk[t] != T_P {
         return 0;
     }
+    let s = ts[t];
     if b == 0 {
-        return te[t] - ts[t] == 1 && src[ts[t]] == a;
+        return te[t] == s + 1 && at(s) == a;
     }
-    return te[t] - ts[t] == 2 && src[ts[t]] == a && src[ts[t] + 1] == b;
+    return te[t] == s + 2 && at(s) == a && at(s + 1) == b;
 }
 
+// Token t's start, end and kind, and the kind of the token before it (0
+// past the token arrays, as past nt, and before the first token).
+fn tsa(t: u64) -> u64 {
+    if t < MAXT + 8 {
+        return ts[t];
+    }
+    return 0;
+}
+
+fn tea(t: u64) -> u64 {
+    if t < MAXT + 8 {
+        return te[t];
+    }
+    return 0;
+}
+
+fn tka(t: u64) -> u64 {
+    if t < MAXT + 8 {
+        return tk[t];
+    }
+    return 0;
+}
+
+fn tk_before(t: u64) -> u64 {
+    if t == 0 {
+        return 0;
+    }
+    return tka(t - 1);
+}
+
+// Source spans s1..e1 and s2..e2 (s <= e <= MAXPOS) hold the same bytes.
 fn same(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
-    if e1 - s1 != e2 - s2 {
+    if s1 > e1 || s2 > e2 || e1 > MAXPOS || e2 > MAXPOS {
+        return 0;
+    }
+    let n = e1 - s1;
+    if n != e2 - s2 {
         return 0;
     }
     let i = 0;
-    while i < e1 - s1 fuel MAX_SRC {
-        if src[s1 + i] != src[s2 + i] {
+    while i < n fuel MAXPOS {
+        if at(s1 + i) != at(s2 + i) {
             return 0;
         }
         i = i + 1;
@@ -267,22 +320,33 @@ fn id_is(t: u64, w: u64) -> u64 {
     // w-th word of kw
     let i = 0;
     let k = 0;
-    while k < w fuel 256 {
-        while kw[i] != ' ' fuel 256 {
-            i = i + 1;
+    while i < 255 && k < w fuel 255 {
+        if kw[i] == ' ' {
+            k = k + 1;
         }
         i = i + 1;
-        k = k + 1;
     }
-    let j = 0;
-    let n = te[t] - ts[t];
-    while j < n fuel 256 {
-        if kw[i + j] != src[ts[t] + j] {
+    let s = ts[t];
+    let e = te[t];
+    if s > e || e - s > 255 {
+        return 0;
+    }
+    // m: the word's end; past kw's last byte no word is this long (kw
+    // ends in zeros, which no identifier byte matches)
+    let m = i + (e - s);
+    if m > 255 {
+        return 0;
+    }
+    let j = i;
+    let p = s;
+    while j < m fuel 256 {
+        if kw[j] != at(p) {
             return 0;
         }
         j = j + 1;
+        p = wadd(p, 1);
     }
-    return kw[i + n] == ' ';
+    return kw[m] == ' ';
 }
 
 const W_IF = 0;
@@ -305,14 +369,14 @@ const W_BUFADDR = 27;
 fn is_pub_id(t: u64) -> u64 {
     let i = 0;
     while i < npub fuel MAXP {
-        if same(ts[t], te[t], pub_s[i], pub_e[i]) {
+        if same(tsa(t), tea(t), pub_s[i], pub_e[i]) {
             return 1;
         }
         i = i + 1;
     }
     i = 0;
     while i < ncon fuel MAXP {
-        if same(ts[t], te[t], con_s[i], con_e[i]) {
+        if same(tsa(t), tea(t), con_s[i], con_e[i]) {
             return 1;
         }
         i = i + 1;
@@ -324,7 +388,7 @@ fn is_pub_id(t: u64) -> u64 {
 fn is_pub_var(t: u64) -> u64 {
     let i = 0;
     while i < ncon fuel MAXP {
-        if con_var[i] && same(ts[t], te[t], con_s[i], con_e[i]) {
+        if con_var[i] && same(tsa(t), tea(t), con_s[i], con_e[i]) {
             return 1;
         }
         i = i + 1;
@@ -339,8 +403,8 @@ fn add_pub(t: u64) -> u64 {
     if npub == MAXP {
         exit(7);
     }
-    pub_s[npub] = ts[t];
-    pub_e[npub] = te[t];
+    pub_s[npub] = tsa(t);
+    pub_e[npub] = tea(t);
     pub_pin[npub] = 0;
     npub = npub + 1;
     return 0;
@@ -351,7 +415,7 @@ fn add_pub(t: u64) -> u64 {
 fn drop_pub(t: u64) -> u64 {
     let i = 0;
     while i < npub fuel MAXP {
-        if same(ts[t], te[t], pub_s[i], pub_e[i]) {
+        if same(tsa(t), tea(t), pub_s[i], pub_e[i]) {
             if pub_pin[i] {
                 viol(t, R_TAINT);
             }
@@ -378,7 +442,7 @@ fn assign_rhs(t: u64, body: u64) -> u64 {
         }
         return r + 1;
     }
-    if tk[t] == T_ID && is_p(t + 1, '=', 0) && (t == body + 1 || is_p(t - 1, ';', 0) || is_p(t - 1, '{', 0) || is_p(t - 1, '}', 0) || tk[t - 1] == T_DECL) {
+    if t >= 1 && tka(t) == T_ID && is_p(t + 1, '=', 0) && (t == body + 1 || is_p(t - 1, ';', 0) || is_p(t - 1, '{', 0) || is_p(t - 1, '}', 0) || tka(t - 1) == T_DECL) {
         return t + 2;
     }
     return 0;
@@ -390,24 +454,27 @@ fn assign_rhs(t: u64, body: u64) -> u64 {
 // value is published on purpose (a verification result, say).
 fn prepass(body: u64, end: u64) -> u64 {
     let t = body + 1;
-    while t < end fuel MAXT {
+    while t < end && t < MAXT fuel MAXT {
         if id_is(t, W_LET) {
             add_pub(t + 1);
         }
         t = t + 1;
     }
+    // each round that changes drops a public local (at most MAXP)
     let changed = 1;
-    while changed fuel 4096 {
+    let rounds = 0;
+    while changed && rounds < 4097 fuel 4097 {
+        rounds = rounds + 1;
         changed = 0;
         t = body + 1;
-        while t < end fuel MAXT {
+        while t < end && t < MAXT fuel MAXT {
             let r = assign_rhs(t, body);
             if r != 0 {
                 let x = t;
                 if id_is(t, W_LET) {
                     x = t + 1;
                 }
-                if is_pub_id(x) && tk[t - 1] != T_DECL && !pub_range(r, stmt_end(r)) {
+                if is_pub_id(x) && tk_before(t) != T_DECL && !pub_range(r, stmt_end(r)) {
                     // a public global stays public (its stores are checked
                     // as taint); a local turns secret
                     if drop_pub(x) {
@@ -423,18 +490,28 @@ fn prepass(body: u64, end: u64) -> u64 {
 
 // Tokens a..b (exclusive) form a public expression.
 fn pub_range(a: u64, b: u64) -> u64 {
+    return pub_range_d(CT_REC, a, b);
+}
+
+// pub_range within dep nested brackets (b <= nt; every step moves t on).
+@rec(CT_REC) fn pub_range_d(dep: u64, a: u64, b: u64) -> u64 {
+    if dep == 0 {
+        return 0;
+    }
     let t = a;
-    while t < b fuel MAXT {
+    let n = 0;
+    while t < b && t < MAXT && n < MAXT fuel MAXT {
+        n = n + 1;
         if tk[t] == T_ID {
             if id_is(t, W_BUFADDR) && is_p(t + 1, '(', 0) && tk[t + 2] == T_ID && is_p(t + 3, ')', 0) {
                 // the address of a global buffer is public
                 t = t + 3;
             } else if is_p(t + 1, '[', 0) && is_pub_var(t) {
-                let e = skip_group(t + 1);
-                if !pub_range(t + 2, e - 1) {
+                let c = group_close(t + 1);
+                if !pub_range_d(dep - 1, t + 2, c) {
                     return 0;
                 }
-                t = e - 1;
+                t = c;
             } else if is_p(t + 1, '(', 0) || is_p(t + 1, '[', 0) {
                 return 0;
             } else if !is_pub_id(t) {
@@ -453,7 +530,11 @@ fn put_tok(t: u64) -> u64 {
 }
 
 fn viol(t: u64, rule: u64) -> u64 {
-    nviol = nviol + 1;
+    nviol = wadd(nviol, 1);
+    let ln = 0;
+    if t < MAXT + 8 {
+        ln = tl[t];
+    }
     put('c');
     put('t');
     put('l');
@@ -469,7 +550,7 @@ fn viol(t: u64, rule: u64) -> u64 {
     put('n');
     put('e');
     put(' ');
-    put_num(tl[t]);
+    put_num(ln);
     put(':');
     put(' ');
     put_word(rule);
@@ -482,14 +563,13 @@ var rules: [u8; 128] = "branch return loop index div addr call taint pubarg requ
 fn put_word(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w fuel 128 {
-        while rules[i] != ' ' fuel 128 {
-            i = i + 1;
+    while i < 127 && k < w fuel 127 {
+        if rules[i] == ' ' {
+            k = k + 1;
         }
         i = i + 1;
-        k = k + 1;
     }
-    while rules[i] != ' ' fuel 128 {
+    while i < 127 && rules[i] != ' ' fuel 127 {
         put(rules[i]);
         i = i + 1;
     }
@@ -513,22 +593,34 @@ fn skip_group(t: u64) -> u64 {
     let i = t;
     while i < nt fuel MAXT {
         if is_p(i, '(', 0) || is_p(i, '[', 0) || is_p(i, '{', 0) {
-            d = d + 1;
+            d = wadd(d, 1);
         } else if is_p(i, ')', 0) || is_p(i, ']', 0) || is_p(i, '}', 0) {
-            d = d - 1;
-            if d == 0 {
+            // d >= 1 when t is an opener
+            if d <= 1 {
                 return i + 1;
             }
+            d = d - 1;
         }
         i = i + 1;
     }
     return nt;
 }
 
+// The closer of the opener at t (skip_group(t) - 1; nt - 1 when unclosed).
+fn group_close(t: u64) -> u64 {
+    let e = skip_group(t);
+    if e == 0 {
+        return 0;
+    }
+    return e - 1;
+}
+
 // The index of the next ';' at depth 0 from t.
 fn stmt_end(t: u64) -> u64 {
     let i = t;
-    while i < nt fuel MAXT {
+    let n = 0;
+    while i < nt && n < MAXT fuel MAXT {
+        n = n + 1;
         if is_p(i, ';', 0) {
             return i;
         }
@@ -542,7 +634,11 @@ fn stmt_end(t: u64) -> u64 {
 }
 
 fn starts_ct(t: u64) -> u64 {
-    return te[t] - ts[t] > 3 && src[ts[t]] == 'c' && src[ts[t] + 1] == 't' && src[ts[t] + 2] == '_';
+    let s = tsa(t);
+    if s > MAXPOS {
+        return 0;
+    }
+    return tea(t) > s + 3 && at(s) == 'c' && at(s + 1) == 't' && at(s + 2) == '_';
 }
 
 fn allowed_intrinsic(t: u64) -> u64 {
@@ -560,8 +656,18 @@ fn allowed_intrinsic(t: u64) -> u64 {
 // rules; pub_stmt says the whole statement is public (div then allowed),
 // logic that && and || are allowed (a ct-entry condition already public).
 fn check_expr(a: u64, b: u64, pub_stmt: u64, logic: u64) -> u64 {
+    return check_expr_d(CT_REC, a, b, pub_stmt, logic);
+}
+
+// check_expr within dep nested calls (b <= nt; every step moves t on).
+@rec(CT_REC) fn check_expr_d(dep: u64, a: u64, b: u64, pub_stmt: u64, logic: u64) -> u64 {
+    if dep == 0 {
+        return 0;
+    }
     let t = a;
-    while t < b fuel MAXT {
+    let n = 0;
+    while t < b && t < MAXT && n < MAXT fuel MAXT {
+        n = n + 1;
         if (is_p(t, '&', '&') || is_p(t, '|', '|')) && !logic {
             viol(t, R_BRANCH);
         }
@@ -569,24 +675,27 @@ fn check_expr(a: u64, b: u64, pub_stmt: u64, logic: u64) -> u64 {
             viol(t, R_DIV);
         }
         if is_p(t, '[', 0) {
-            let e = skip_group(t);
-            if !pub_range(t + 1, e - 1) {
+            let c = group_close(t);
+            if !pub_range(t + 1, c) {
                 viol(t, R_INDEX);
             }
-            t = e;
+            t = c + 1;
         } else if tk[t] == T_ID && is_p(t + 1, '(', 0) {
-            let e = skip_group(t + 1);
+            // ce: the call's ')'
+            let ce = group_close(t + 1);
             let g = find_sig(t);
             if g == nsig && !starts_ct(t) && !allowed_intrinsic(t) && !trust {
                 viol(t, R_CALL);
             }
             if g < nsig {
-                check_args(t, g, e);
+                check_args(t, g, ce);
             }
             if id_is(t, W_LOAD64) || id_is(t, W_LOAD64 + 1) || id_is(t, W_LOAD64 + 2) || id_is(t, W_STORE8) {
                 // the first argument is the address
                 let c = t + 2;
-                while c < e - 1 && !is_p(c, ',', 0) fuel MAXT {
+                let k = 0;
+                while c < ce && !is_p(c, ',', 0) && k < MAXT fuel MAXT {
+                    k = k + 1;
                     if is_p(c, '(', 0) || is_p(c, '[', 0) {
                         c = skip_group(c);
                     } else {
@@ -597,8 +706,8 @@ fn check_expr(a: u64, b: u64, pub_stmt: u64, logic: u64) -> u64 {
                     viol(t, R_ADDR);
                 }
             }
-            check_expr(t + 2, e - 1, pub_stmt, logic);
-            t = e;
+            check_expr_d(dep - 1, t + 2, ce, pub_stmt, logic);
+            t = ce + 1;
         } else {
             t = t + 1;
         }
@@ -613,10 +722,15 @@ var ab_entry: u64;
 fn ann_before(f: u64) -> u64 {
     ab_entry = 0;
     let a = 0;
+    if f == 0 {
+        return 0;
+    }
     let k = f - 1;
-    while k >= 1 && (tk[k - 1] == T_ANN || tk[k - 1] == T_ENTRY) fuel 4 {
+    let n = 0;
+    while n < 4 && k >= 1 && (tka(k - 1) == T_ANN || tka(k - 1) == T_ENTRY) fuel 4 {
+        n = n + 1;
         k = k - 1;
-        if tk[k] == T_ANN {
+        if tka(k) == T_ANN {
             a = k;
         } else {
             ab_entry = 1;
@@ -627,13 +741,20 @@ fn ann_before(f: u64) -> u64 {
 
 // Does annotation token a name identifier token p?
 fn ann_names(a: u64, p: u64) -> u64 {
-    let s = ts[a];
-    while s < te[a] fuel MAX_SRC {
+    let s = tsa(a);
+    let end = tea(a);
+    if end > MAXPOS {
+        return 0;
+    }
+    // every step moves s past a word and its separator
+    let n = 0;
+    while s < end && n < MAXPOS fuel MAXPOS {
+        n = n + 1;
         let e = s;
-        while e < te[a] && (is_alpha(src[e]) || is_digit(src[e])) fuel MAX_SRC {
+        while e < end && (is_alpha(at(e)) || is_digit(at(e))) fuel MAXPOS {
             e = e + 1;
         }
-        if e > s && same(s, e, ts[p], te[p]) {
+        if e > s && same(s, e, tsa(p), tea(p)) {
             return 1;
         }
         s = e + 1;
@@ -649,13 +770,13 @@ fn pub_mask(f: u64, a: u64) -> u64 {
     let m = 0;
     let k = 0;
     let p = f + 2;
-    let close = skip_group(f + 1) - 1;
-    while p < close fuel MAXT {
+    let close = group_close(f + 1);
+    while p < close && p < MAXT fuel MAXT {
         if tk[p] == T_ID && is_p(p + 1, ':', 0) {
             if k < 64 && ann_names(a, p) {
                 m = m | (1 << k);
             }
-            k = k + 1;
+            k = wadd(k, 1);
         }
         p = p + 1;
     }
@@ -666,7 +787,7 @@ fn pub_mask(f: u64, a: u64) -> u64 {
 fn find_sig(t: u64) -> u64 {
     let g = 0;
     while g < nsig fuel MAXSIG {
-        if same(ts[t], te[t], sig_s[g], sig_e[g]) {
+        if same(tsa(t), tea(t), sig_s[g], sig_e[g]) {
             return g;
         }
         g = g + 1;
@@ -674,18 +795,26 @@ fn find_sig(t: u64) -> u64 {
     return nsig;
 }
 
-// The call of signature g whose name is token t (its ')' is token e - 1):
+// The call of signature g whose name is token t (its ')' is token ce):
 // every argument in a ct-public position of the callee is public.
-fn check_args(t: u64, g: u64, e: u64) -> u64 {
+fn check_args(t: u64, g: u64, ce: u64) -> u64 {
+    if g >= MAXSIG {
+        return 0;
+    }
     let m = sig_mask[g];
     if m == 0 {
         return 0;
     }
     let k = 0;
     let a = t + 2;
-    while a < e - 1 fuel MAXT {
+    // every step moves a past an argument (ce <= nt)
+    let n = 0;
+    while a < ce && n < MAXT fuel MAXT {
+        n = n + 1;
         let b = a;
-        while b < e - 1 && !is_p(b, ',', 0) fuel MAXT {
+        let j = 0;
+        while b < ce && !is_p(b, ',', 0) && j < MAXT fuel MAXT {
+            j = j + 1;
             if is_p(b, '(', 0) || is_p(b, '[', 0) {
                 b = skip_group(b);
             } else {
@@ -695,8 +824,8 @@ fn check_args(t: u64, g: u64, e: u64) -> u64 {
         if k < 64 && ((m >> k) & 1) == 1 && !pub_range(a, b) {
             viol(a, R_PUBARG);
         }
-        k = k + 1;
-        a = b + 1;
+        k = wadd(k, 1);
+        a = wadd(b, 1);
     }
     return 0;
 }
@@ -704,7 +833,9 @@ fn check_args(t: u64, g: u64, e: u64) -> u64 {
 // The token index of the '{' that opens the block of the if at t.
 fn cond_end(t: u64) -> u64 {
     let i = t + 1;
-    while i < nt && !is_p(i, '{', 0) fuel MAXT {
+    let n = 0;
+    while i < nt && !is_p(i, '{', 0) && n < MAXT fuel MAXT {
+        n = n + 1;
         if is_p(i, '(', 0) || is_p(i, '[', 0) {
             i = skip_group(i);
         } else {
@@ -724,18 +855,21 @@ fn cond_end(t: u64) -> u64 {
 fn check_fn(f: u64, entry: u64) -> u64 {
     cur_fn = f;
     cur_entry = entry;
-    nfn = nfn + 1;
-    nentry = nentry + entry;
+    nfn = wadd(nfn, 1);
+    nentry = wadd(nentry, entry);
     npub = 0;
     // parameters named by a ct-public annotation right before "fn"
     let a = ann_before(f);
     if a != 0 {
         let p = f + 2;
-        let close = skip_group(f + 1) - 1;
-        while p < close fuel MAXT {
+        let close = group_close(f + 1);
+        while p < close && p < MAXT fuel MAXT {
             if tk[p] == T_ID && is_p(p + 1, ':', 0) && ann_names(a, p) {
                 add_pub(p);
-                pub_pin[npub - 1] = 1;
+                // npub >= 1: p is (now) public
+                if npub >= 1 {
+                    pub_pin[npub - 1] = 1;
+                }
             }
             p = p + 1;
         }
@@ -744,15 +878,18 @@ fn check_fn(f: u64, entry: u64) -> u64 {
     while body < nt && !is_p(body, '{', 0) fuel MAXT {
         body = body + 1;
     }
-    let end = skip_group(body) - 1;
+    let end = group_close(body);
     prepass(body, end);
     let t = body + 1;
     let returns = 0;
-    while t < end fuel MAXT {
-        trust = tk[t - 1] == T_TRUST;
-        ntrust = ntrust + trust;
+    // every step moves t on (end < nt)
+    let n = 0;
+    while t < end && t < MAXT && n < MAXT fuel MAXT {
+        n = n + 1;
+        trust = tk_before(t) == T_TRUST;
+        ntrust = wadd(ntrust, trust);
         if is_p(t, '{', 0) || is_p(t, '}', 0) || tk[t] == T_DECL || tk[t] == T_ANN || tk[t] == T_ENTRY || tk[t] == T_REQ || tk[t] == T_TRUST {
-            ntrust = ntrust - trust;
+            ntrust = wsub(ntrust, trust);
             t = t + 1;
         } else if entry && id_is(t, W_IF) {
             let c = cond_end(t);
@@ -768,7 +905,7 @@ fn check_fn(f: u64, entry: u64) -> u64 {
             t = t + 1;
         } else if id_is(t, W_WHILE) {
             let fu = t + 1;
-            while fu < end && !id_is(fu, W_FUEL) fuel MAXT {
+            while fu < end && fu < MAXT && !id_is(fu, W_FUEL) fuel MAXT {
                 fu = fu + 1;
             }
             if entry {
@@ -782,7 +919,7 @@ fn check_fn(f: u64, entry: u64) -> u64 {
             t = fu + 2;
         } else if id_is(t, W_RETURN) {
             let e = stmt_end(t);
-            returns = returns + 1;
+            returns = wadd(returns, 1);
             if e + 1 != end && !entry {
                 viol(t, R_RETURN);
             }
@@ -791,10 +928,12 @@ fn check_fn(f: u64, entry: u64) -> u64 {
         } else if id_is(t, W_LET) {
             let e = stmt_end(t);
             let rhs = t + 2;
-            while rhs < e && !is_p(rhs, '=', 0) fuel 8 {
+            let k = 0;
+            while k < 8 && rhs < e && !is_p(rhs, '=', 0) fuel 8 {
                 rhs = rhs + 1;
+                k = k + 1;
             }
-            check_expr(rhs + 1, e, is_pub_id(t + 1) && tk[t - 1] != T_DECL, 0);
+            check_expr(rhs + 1, e, is_pub_id(t + 1) && tk_before(t) != T_DECL, 0);
             t = e + 1;
         } else {
             let e = stmt_end(t);
@@ -802,11 +941,11 @@ fn check_fn(f: u64, entry: u64) -> u64 {
             if tk[t] == T_ID && is_p(t + 1, '[', 0) {
                 lhs = skip_group(t + 1);
             }
-            if tk[t] == T_ID && is_p(lhs, '=', 0) && is_pub_var(t) && tk[t - 1] != T_DECL && (!pub_range(lhs + 1, e) || !pub_range(t + 1, lhs)) {
+            if tk[t] == T_ID && is_p(lhs, '=', 0) && is_pub_var(t) && tk_before(t) != T_DECL && (!pub_range(lhs + 1, e) || !pub_range(t + 1, lhs)) {
                 viol(t, R_TAINT);
             }
             if tk[t] == T_ID && is_p(t + 1, '=', 0) {
-                check_expr(t + 2, e, is_pub_id(t) && tk[t - 1] != T_DECL, 0);
+                check_expr(t + 2, e, is_pub_id(t) && tk_before(t) != T_DECL, 0);
             } else {
                 check_expr(t, e, 0, 0);
             }
@@ -819,17 +958,20 @@ fn check_fn(f: u64, entry: u64) -> u64 {
     return end + 1;
 }
 
-fn put_str(a: u64) -> u64 {
-    let i = 0;
-    while load8(a + i) != 0 fuel 256 {
-        put(load8(a + i));
+// The messages of check_required, each ending in a zero byte, at MSG_*.
+var msgs: [u8; 64] = "ctlint: require \0: not a ct_ or ct-entry function\n";
+const MSG_REQ = 0;
+const MSG_UNCHK = 17;
+
+// msgs from offset o to its zero byte.
+fn put_msg(o: u64) -> u64 {
+    let i = o;
+    while i < 63 && msgs[i] != 0 fuel 64 {
+        put(msgs[i]);
         i = i + 1;
     }
     return 0;
 }
-
-var msg_req: [u8; 32] = "ctlint: require ";
-var msg_unchk: [u8; 64] = ": not a ct_ or ct-entry function\n";
 
 // Every name of the "// ct-require:" lines is a checked function: the
 // secret-handling entry points stay inside the lint whatever they are
@@ -839,9 +981,13 @@ fn check_required() -> u64 {
     while t < nt fuel MAXT {
         if tk[t] == T_REQ {
             let s = ts[t];
-            while s < te[t] fuel MAX_SRC {
+            let end = te[t];
+            // every step moves s past a word and its separator
+            let n = 0;
+            while s < end && n < MAXPOS fuel MAXPOS {
+                n = n + 1;
                 let e = s;
-                while e < te[t] && (is_alpha(src[e]) || is_digit(src[e])) fuel MAX_SRC {
+                while e < end && (is_alpha(at(e)) || is_digit(at(e))) fuel MAXPOS {
                     e = e + 1;
                 }
                 if e > s {
@@ -854,10 +1000,10 @@ fn check_required() -> u64 {
                         g = g + 1;
                     }
                     if !found {
-                        nviol = nviol + 1;
-                        put_str(bufaddr(msg_req));
+                        nviol = wadd(nviol, 1);
+                        put_msg(MSG_REQ);
                         put_src(s, e);
-                        put_str(bufaddr(msg_unchk));
+                        put_msg(MSG_UNCHK);
                     }
                 }
                 s = e + 1;
@@ -909,7 +1055,10 @@ fn main() -> u64 {
         t = t + 1;
     }
     t = 0;
-    while t < nt fuel MAXT {
+    // every step moves t on (check_fn returns past the fn's body)
+    let n = 0;
+    while t < nt && n < MAXT fuel MAXT {
+        n = n + 1;
         if id_is(t, W_FN) && t + 1 < nt && tk[t + 1] == T_ID {
             ann_before(t + 1);
             if starts_ct(t + 1) || ab_entry {
@@ -967,4 +1116,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
