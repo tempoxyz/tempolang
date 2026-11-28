@@ -501,10 +501,11 @@ as `K * len(name)`:
 (the constant always, a size's term only when its coefficient is not 0;
 an op whose logs a host emits prints `log N + host`). E173 prints the
 stated and the inferred forms the same way, with the witness size as
-`len(name) = N`. The code
-is [src-tl/aara.tl](../src-tl/aara.tl) (checked by default: 54 functions,
-523 trap sites, all proven, none `@trusted`), called from tlc.tl's cost and
-check commands; it changes no code generation.
+`len(name) = N`. The code is [src-tl/aara.tl](../src-tl/aara.tl) (57
+functions, 490 trap sites) over [src-tl/lin.tl](../src-tl/lin.tl) (30
+functions, 200 trap sites), both checked by default, every site proven,
+none `@trusted`, called from tlc.tl's cost and check commands; it changes
+no code generation.
 
 ### Syntax
 
@@ -567,6 +568,36 @@ checked by the same prover: S(n) - B(n) >= 0 for every 0 <= |x| <= N (a
 walk's |v| >= 0), with a witness size when it fails. Linear potential
 suffices: tl-ledger loops are at an op's top level and never nest
 (parse.tl), so no bound is quadratic.
+
+### Linear forms (lin.tl)
+
+The forms, the clause's parser and the stated-vs-inferred check are
+[src-tl/lin.tl](../src-tl/lin.tl), apart from the ledger: it builds on
+rt.tl and prover.tl only (no lexer, parser, checker or op table), so tl0c's
+linear `@insns`/`@cost` budgets (the static-budget branch's tl0c/cost.tl
+ic_lin_* helpers) can share it. Its API, all over fixed tables:
+
+- forms: LN_NF = 32 forms, each a constant and 16 per-size coefficients,
+  saturating at 2^40: `ln_clear`, `ln_copy`, `ln_add`, `ln_max`
+  (coefficient-wise, an upper bound of both since sizes are >= 0),
+  `ln_scale`, `ln_add_c`, `ln_add_k`;
+- the box: `ln_box(n)`, `ln_bound(i, N)` (LN_INF: unbounded, a walk's),
+  `ln_name(i, s, e)`; `ln_ge(a, b)` is 1 when prover.tl's Fourier-Motzkin
+  proves a(x) >= b(x) at every x in the box (E173 is its 0);
+- `ln_put(f, w)` prints `C + K * name ..` (w 1: `K * len(name)`);
+- `ln_parse_form(s, e)` and `ln_parse_clause(s, e)` read source bytes
+  (form := term {+ term}, term := factor {* factor}, factor := NUMBER |
+  NAME | len(NAME); clause := ( WORD form {, WORD form} )) into a term
+  table (each term's offset, its numbers' product and count, its atoms'
+  spans and whether each is len()), and return LN_OK or an error
+  (LN_E_SYNTAX, LN_E_NUM, LN_E_FULL) with its byte offset.
+
+lin.tl resolves no name: aara.tl maps each WORD to a resource (E171,
+E174) and each len(X) to a list or walk of the op (E172), allows one
+number and one len(X) a term (E170 otherwise), and maps an offset back to
+the token its message names; tl0c would map a NAME to a parameter. Moving
+the code changed no output or message (tests/aara's goldens, and the
+malformed clauses the old parser refused, compared with the old tlc).
 
 ### gen0's cost flag and costw.tl
 

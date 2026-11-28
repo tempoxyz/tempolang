@@ -38,11 +38,11 @@
 //   factor := NUMBER | NAME | 'len' '(' NAME ')'
 // NUMBER is decimal, at most 12 digits, below LN_INF; NAME and WORD are
 // identifiers. They resolve no name: each term goes to the term table,
-// ln_tc[t] the product of its numbers (1 with none), ln_tnn[t] how many
-// there are and ln_tn2[t] the offset of the second (LN_NIL with fewer than
-// two), ln_to[t] the term's offset; its atoms, NAME or len(NAME) (at most LN_TA), at t * LN_TA + j:
-// ln_tna[t] their count, ln_as/ln_ae the name's span, ln_al 1 for
-// len(NAME), ln_ao the factor's offset. A clause's entries go to ln_ews,
+// ln_to[t] its offset, ln_tc[t] the product of its numbers (1 with none),
+// ln_tnn[t] how many there are and ln_tn2[t] the offset of the second
+// (LN_NIL with fewer than two); its atoms, NAME or len(NAME) (at most
+// LN_TA), at t * LN_TA + j: ln_tna[t] their count, ln_as/ln_ae the name's
+// span, ln_al 1 for len(NAME), ln_ao the factor's offset. A clause's entries go to ln_ews,
 // ln_ewe (the WORD's span) and ln_et0, ln_ent (its terms). Each returns
 // LN_OK, with ln_end past what it read, or an error (LN_E_SYNTAX,
 // LN_E_NUM a number that is not one, LN_E_FULL past a table) with ln_eoff
