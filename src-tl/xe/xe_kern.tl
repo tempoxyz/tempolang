@@ -263,6 +263,53 @@ const XE_U64 = 18446744073709551615;
     return 0;
 }
 
+// ---- seen-table queries for the parallel kernel (xe_par.tl), which
+// partitions the cells by home; the layout stays behind these ----
+
+// The cell a hash whose first word is h0 probes first (its home).
+@total fn xe_seen_home(h0: u64) -> u64 {
+    return (h0 >> 22) & XE_SMASK;
+}
+
+// seen[h] (the expiry exp[pos] its cell names; 0 when absent).
+@total @span(m, XE_BYTES, h, 32) fn xe_seen_val(m: u64, h: u64) -> u64 {
+    let c = xe_seen_find(m, h);
+    if c == 0 || c > XE_SCAP {
+        return 0;
+    }
+    return xe_seen_exp(m, c - 1);
+}
+
+// The first empty cell from cell i on, below lim (lim when there is none):
+// a find, put or delete of a hash homed at i touches only cells from i to
+// that one (linear probing, backward-shift deletion).
+@total @span(m, XE_BYTES) fn xe_seen_run(m: u64, i: u64, lim: u64) -> u64 {
+    let c = i;
+    while c < lim && c < XE_SCAP fuel XE_SCAP {
+        if load64(m + XE_SEEN + 8 * c) == 0 {
+            return c;
+        }
+        c = c + 1;
+    }
+    return lim;
+}
+
+// Cell i's ring slot + 1 (the slot holding its whole hash), 0 when empty.
+@total @span(m, XE_BYTES) fn xe_seen_slot(m: u64, i: u64) -> u64 {
+    if i >= XE_SCAP {
+        return 0;
+    }
+    return load64(m + XE_SEEN + 8 * i) & XE_PMASK;
+}
+
+// Prefetch the cells a lookup of a hash whose first word is h0 starts at.
+@total @span(m, XE_BYTES) fn xe_pf_seen(m: u64, h0: u64) -> u64 {
+    let c = m + XE_SEEN + 8 * xe_seen_home(h0);
+    prefetch(c);
+    prefetch(c + 24);
+    return 0;
+}
+
 // The record's out words: status | gas << 8, the fee charged.
 @total @span(r, XE_REC) @pre(gas <= XE_TXCAP) fn xe_out(r: u64, st: u64, gas: u64, fee: u64) -> u64 {
     store64(r + 112, st | (gas << 8));

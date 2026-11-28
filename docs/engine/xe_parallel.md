@@ -1,6 +1,6 @@
 # xe: why the parallel segment equals sequential execution
 
-Status: 2026-11-28, B3. Model and property test: src-tl/xe/xe_ref.tl (sequential, parallel with K shards, builder, verifier, digest), src-tl/xe/xe_adv.tl (adversarial block generator), src-tl/tests/xe_prop.tl (`GROUP=xe bash scripts/test.sh`; 500,000 blocks in xe_prop.heavy). xe's kernel (src-tl/xe/xe_par.tl) is checked against xr_seq_block by the same driver once it lands. The serial kernel (src-tl/xe/xe_kern.tl) is checked against xr_seq_tx and xr_seq_block on the same generator's blocks by src-tl/tests/xe_kprop.tl (its header lists the translation; 500,000 blocks in xe_kprop.heavy).
+Status: 2026-11-28, B3. Model and property test: src-tl/xe/xe_ref.tl (sequential, parallel with K shards, builder, verifier, digest), src-tl/xe/xe_adv.tl (adversarial block generator), src-tl/tests/xe_prop.tl (`GROUP=xe bash scripts/test.sh`; 500,000 blocks in xe_prop.heavy). xe's parallel kernel (src-tl/xe/xe_par.tl, below) is checked against its serial twin by src-tl/tests/xe_par.tl. The serial kernel (src-tl/xe/xe_kern.tl) is checked against xr_seq_tx and xr_seq_block on the same generator's blocks by src-tl/tests/xe_kprop.tl (its header lists the translation; 500,000 blocks in xe_kprop.heavy).
 
 The hot shape (each must hold, else the transaction is general and runs in the serial segment after the parallel one):
 - a 0x76 transaction at T12+ on the expiring nonce key with valid_before in (now, now + 300], no keychain signature, no key authorization, no authorization list;
@@ -48,3 +48,55 @@ Guarantee: when nothing is flagged, the result is byte-identical. Otherwise only
 10. hd_aa checks only each transaction's gas limit against the block gas limit (handler.tl:2282). The cumulative limit is the builder's. Self-sponsorship is invalid from T2 (handler.tl:2544). hd_ft_admit refuses sponsored transactions (handler_ft.tl:62) and any TL_PAR record (px_rec != 0, :55), so the existing parallel importer and the lanes never run together.
 11. The transfer lane sends to the generic path any self-transfer (handler_ft.tl:1220), any recipient that is a TIP-20, virtual or the guard, and any receive policy. The model gives self-transfers the generic semantics: same slot written twice, warm second load, and refund 2800 when the slot returns to its original value. It keeps them in the hot shape, which the property shows is sound under condition 3. The access set is then {sender, fee token, token}.
 12. Modelling decisions that do not touch the claim: fixed intrinsic gas (35,000) and floor; price scale 1e3 instead of 1e12 so rounding bites; the window and ring size are parameters (2-12 s, 16-64 slots); one 2D nonce key per account; the fee manager is a cell, not an account; the bloom is one bit per log.
+
+
+## The kernel (X-M2)
+
+Code: [src-tl/xe/xe_par.tl](../../src-tl/xe/xe_par.tl) (xe_par_block, xe_ser_block, the phases; prefix xy_), [src-tl/xe/xe_pool.tl](../../src-tl/xe/xe_pool.tl) (the shard pool, prefix xh_, which xe_topo.tl replaces). Test: src-tl/tests/xe_par.tl (GROUP=xe). Benchmark: scripts/engine/xe_par.sh (src-tl/xe/drivers/xe_parbench.tl).
+
+xe_par_block(blk, n, ws, dg) runs n of the kernel's records (xe_kern.tl, XE_REC bytes each) on P shards over the kernel's state; xe_ser_block(blk, n, ws, dg) runs the same records through the kernel's own xe_batch on one core. Both leave each record's status, gas and fee in its out words, and the digest words at dg: a sum over transactions of a mix of (position, out words), total gas, total fees, write-set bytes. When xe_par_block returns 0 the state and every out word equal xe_ser_block's.
+
+**Flagged blocks.** xe_par_block returns 1 + the first flagged position and the committed state is exactly as before the call: route, phase A and the merge check write no state (only private maps, the shards' lists, the shared debit/credit cells, which are zeroed before return, and the records' out words, which then mean nothing). There is no undo log and no shadow copy. The builder defers the flagged transaction; a verifier runs the block with xe_ser_block from the same state. Every position before the first flag passed phase A with the serial run's status, gas and fee.
+
+**Ownership.** Account idx belongs to shard idx % P (or contiguous ranges of [0, nacct): the benchmark measures both). A replay hash belongs to the shard whose range of seen cells (2^23 / P each) holds its home cell. The leader L, the calling process, is shard 0; P - 1 workers are forked once by xy_open, pinned one per CPU, and sleep on a futex between blocks.
+
+**Phases**, each ended by a barrier (L gathers every worker at the step, does its serial part, releases it with a decision):
+
+| phase | each shard | state |
+|---|---|---|
+| route | its n/P slice of positions to their senders' owners | reads |
+| A | its senders' transactions in block order: the static checks, the fee check on gl * max fee and the transfer against committed less the sender's own earlier debits (credits never counted), the sender's zero-balance rule, the nonce at slot ptr + j against the committed seen and ring; a pass writes its out words, adds its debits to its own accounts' debit cells, sends a credit to the recipient's owner and an insert and an eviction to the hashes' owners; a failure flags it and stops its sender | reads |
+| M | its credits: the recipient's committed balance above all its own debits (condition 3's second half), committed plus all credits below 2^128; its hashes: a hash inserted twice, a hash evicted at j after an insert at i < j (the later position is flagged) | reads |
+| L | the first flag over all shards, and the fee manager's balance and collected fees against overflow: a flag ends the round | |
+| B1 | its balance cells, once each (committed - debits + credits), then its evictions | writes |
+| B2 | the ring slot of each hash it owns, then its inserts (every eviction before any insert) | writes |
+| L | ring pointer, fee manager balance, collected fees, status count | writes |
+
+A sender stops at its first flag: none of its later transactions runs, so its debits count only up to there. Every flag then depends on the block alone, not on P (the test checks that the first flag is the same for P 1, 2, 3 and 8, and equals an independent reference's).
+
+**Seen table.** The seen table is open addressing over the whole table, so a shard changes only cells of its own range: an eviction or insert whose run (its home to the first empty cell) reaches the range's end goes to L, which runs those alone after the phase's barrier (with the ranges' ends at 2^23 k / P, a few in a million at the steady state's load).
+
+**Write set** (ws != 0): each shard emits the final value of each key it owns into its own slice, once a block: the kernel's XW_BAL per balance cell, XY_W_RING (slot, hash) and XY_W_SEEN (expiry, hash; 0 when evicted and not inserted again); L appends xe_close's entries. xe_st.tl's kids come when L interns the keys.
+
+**Not here:** cumulative gas per receipt (the block total only), logs and blooms (the kernel has none), the block gas limit's sum (condition 5, the builder's: the kernel checks each transaction's own limit).
+
+**Memory.** The pool's shared regions (the shards' arenas, the debit/credit columns, the write-set slices) are xe_mem.tl regions XM_R_PAR, XM_R_PDC and XM_R_PWS (xy_plan, before xm_open, beside XM_R_KERN for the state); every worker calls xm_attach before its first block, since a forked process has none of the shared mapping's page tables. The benchmark meters page faults per block in L and in every worker (faults=, wfaults=: 0 on the Hand). Without a plan (the test's five states) xy_open maps the regions itself. The seen table is used only through xe_kern.tl's functions: xe_seen_find, xe_seen_put, xe_seen_del, and the queries added for this kernel, xe_seen_home, xe_seen_val, xe_seen_run (where a probe run ends, for the range check), xe_seen_slot and xe_pf_seen.
+
+**Tokens.** XhOwn (unit, until fork) is a process's own shard identity: made by xh_own in the process that uses it, so a worker cannot pass on the leader's identity it inherited. A round is session XhRound on L (posted, gathered, released, finished on every path) and XhTurn on a worker (taken, arrived at, rested).
+
+**Tests** (tests/xe_par, 2,000 blocks; tests/xe_par.heavy 20,000): five copies of the kernel state in lockstep, S serial and four parallel ones with P 1, 2, 3, 8 of one pool. Blocks have shared recipients, senders spending their whole balance, recipients at 0, balances near 2^128, a fee manager near 2^128, duplicate and replayed hashes, hashes evicted earlier or later in the same block, hashes in two ring slots, ring wrap, colliding seen tags and seen runs across the shards' ranges (homes clustered below the ranges' ends; chains also force deferral with a margin). Half are built (the reference's flags dropped one by one). Per block: the flag equals the reference's for every P; a flagged run leaves the state as it was, and running the block serially then matches S; an unflagged run's state digest and out words equal S's and every serial transaction is XE_OK; before a flag, phase A's out words equal the serial run's; the write set names each balance key once with its final value. Every chain end checks the seen cells logically against S. Three mutants must fail: no recipient zero-balance rule, inserts merged before evictions, no sender zero-balance rule.
+
+
+**Measured** on the bench box (EPYC 9254, CPUs 0-7, 2 MiB pages; scripts/engine/xe_par.sh N=3, blocks of 20,000 transfers in the steady state; the branch at 4d0cbfa, before the kernel's 8-byte seen cells), ns per transaction, medians:
+
+| run | 20k accounts | 1M accounts | vs serial |
+|---|---|---|---|
+| xe_ser_block, one core | 114.9 | 134.7 | 1 |
+| xe_par_block P=1 | 261 | 337 | 0.44 / 0.40 |
+| P=2 | 153 | 187 | 0.75 / 0.72 |
+| P=4 (contiguous ownership, pmode 1) | 77 | 99 | 1.49 / 1.36 |
+| P=6 | 54.5 | 67.2 | 2.1 / 2.0 |
+| P=8 | 85 | 97 | 1.35 / 1.39 |
+
+At P=8 the shards span CCD0 and CPUs 6-7 of the next CCD, and the barrier wait grows to about 350 us a block. The three passes cost 2.3-2.5x the serial kernel's one at P=1, so sharding pays only within one CCD (P=6, 2x), and the hot transfer shape does not need it: the serial kernel alone runs it at about 95-115 ns/tx (with the 8-byte seen cells), far inside the budget. xe_par_block stays for the heavy and footprint-bound operations, where a transaction's own work dwarfs the three passes.
+

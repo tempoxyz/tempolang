@@ -55,6 +55,10 @@ const XM_R_KIX = 5;     // xe_st.tl's key index (IFACE)
 const XM_R_WR = 6;      // xe_st.tl's write-set ring (IFACE)
 const XM_R_CTL = 7;     // xe_st.tl's 4 KiB control page (IFACE)
 const XM_R_WO = 8;      // xe_st.tl's write-set old values (IFACE)
+const XM_R_PAR = 9;     // xe_par.tl's shard arenas, P x XY_ARB (X-M2)
+const XM_R_PDC = 10;    // xe_par.tl's debit/credit columns, XY_DCB (X-M2)
+const XM_R_PWS = 11;    // xe_par.tl's write-set slices, P x XY_SLB (X-M2)
+const XM_R_DRV = 12;    // a driver's own region (xe_parbench.tl's records)
 const XM_R_RING = 16;   // rings between stages: 16 .. 31 (TPC)
 
 var xm_roff: [u64; 32];           // region offsets in the mapping
