@@ -3450,6 +3450,7 @@ var t0_nret: u64;
     }
     il_sn = st;
     il_cur = fi;
+    t0_pre_entry(dep - 1, fi);
     tp = t0_find_lb(fl_tok[fi]);
     want_p(P_LB);
     g_ret = asm_label();
@@ -4698,6 +4699,35 @@ fn gen_func(i: u64) -> u64 {
     return 0;
 }
 
+// Function i's @pre on entry, when some call did not prove it (an
+// unchecked caller compiles so; tl0c/safety.tl sf_pv_ck): its condition,
+// compiled as an if's, jumps to the trap when false, so every fact the
+// checker drew from the @pre holds in the body and past it (the sums it
+// proves compile without their trap). Leaves tp anywhere.
+@rec(T0_DEPTH256) fn t0_pre_entry(dep: u64, i: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
+    if sf_pv_ck(i) == 0 {
+        return 0;
+    }
+    let s = fl_sym[i];
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let ps = sf_pret[s];
+    if ps == 0 || ps >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    tp = ps;
+    t0_stmt_tp = ps;
+    t0_cond(dep - 1, t0_g_trap);
+    return 0;
+}
+
 // The depth guard and the epilogue's decrement on r10, which holds the
 // call depth for the whole program (_start zeroes it; the allocator never
 // hands it out; syscalls and call2 keep it): the same count and the same
@@ -4843,6 +4873,9 @@ fn gen_func_body(i: u64) -> u64 {
     }
     n_slots = 0;
     max_slots = 0;
+    let bt = tp;
+    t0_pre_entry(T0_DEPTH256, i);
+    tp = bt;
     gen_block(T0_DEPTH256);
     asm_mov_imm(RAX, 0);
     asm_bind(g_ret);

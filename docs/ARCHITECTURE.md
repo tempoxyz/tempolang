@@ -1515,20 +1515,28 @@ own.tl's region ends; tests/safety ok_fit_guard and reject_fit_guard).
 #### Proven sums
 
 The checks run before code generation (`tl0c/compile.tl`: sf_check, then
-gen_program), and a `+` they prove cannot carry is compiled without its
-`jb` trap (`safety.tl` sf_pv_note / sf_pv_final, `gen.tl` t0_pv). A sum
-counts when every real walk of it proved it (by intervals, a relation or a
-region), in a checked function or not, with two exceptions where the
-proof rests on a contract an unchecked caller need not meet: a sum proven
-only by a requirement on a parameter (region facts, below) in an open
-function (one an unchecked function calls, or nothing calls) keeps its
-trap, and an open function carrying `@pre` or `@span` keeps every trap.
-Every other `+`, and every `-` and `*`, keeps its check. `tlc build0
-sums` lists each function's proven and kept sums (tests/safety/pv_sums.tl;
-pv_span_cut.tl is the same program without a `@span`, whose `p + i`
-keeps its trap). On the follower, 22,682 sums are proven and 6,954 kept;
-its add / jb-to-trap pairs went from 76,917 to 35,869 (inlining copies
-them).
+gen_program), and a `+` or `-` they prove cannot carry or borrow is
+compiled without its `jb` trap (`safety.tl` sf_pv_note / sf_pv_final,
+`gen.tl` t0_pv). It counts when every real walk of it proved it (by
+intervals, a relation or a region), in a checked function or not. A proof
+may rest on a contract the walk assumed, which an unchecked (`@trusted`)
+caller compiles without meeting; every call is direct, so a contract
+every call proves holds. A `@pre` some call does not prove is checked on
+entry instead (sf_pv_ck, `gen.tl` t0_pre_entry: its condition compiled as
+an if's, false jumping to the trap, in the function and in every inlined
+copy), so it holds in the body and in every interval, relation, parameter
+join, return summary and var range drawn from it. A region contract (a
+`@span`, a requirement on a parameter) cannot be checked so: in a function
+some call of which does not prove one, and, to a fixed point, in a callee
+with a region contract that such a function calls, in a caller of one
+that gives its results a region, and (once one does) in every function
+that uses a span global's span, the sums a region fact proved keep their
+trap (sf_pv_taint). Every `*` keeps its check. `tlc build0 sums` lists
+each function's proven and kept sums, then the totals, the functions with
+unbacked region facts and those that check their `@pre` on entry
+(tests/safety/pv_sums.tl; pv_span_cut.tl is the same program without a
+`@span`, whose `p + i` keeps its trap; tests/tl0 pv_trusted_*_trap: an
+unchecked caller passing past a contract traps).
 
 #### Region facts and inference
 

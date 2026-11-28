@@ -2,10 +2,11 @@
 // proves cannot carry compiles without its jb trap, every other + keeps it;
 // tlc build0 sums lists them per function (pv_sums.sums). Proven: a loop
 // step under its bound, an address in a typed span or a global array, a
-// sum under a guard, a @pre that its only (checked) caller proves. Kept: a
-// + of values nothing bounds (add2, @trusted so the build allows it), and
-// the @pre sum of bump_open, which an unchecked caller reaches (it need
-// not meet the @pre, and the trap is what catches it). wadd has no trap.
+// sum under a guard, a @pre that its only (checked) caller proves, and the
+// @pre sum of bump_open, which an unchecked caller reaches without proving
+// the @pre: bump_open checks it on entry instead (gen.tl t0_pre_entry), so
+// it holds in the body. Kept: a + of values nothing bounds (add2, @trusted
+// so the build allows it). wadd has no trap.
 // pv_span_cut.tl is this program with sum8 unspanned: its p + i keeps the
 // trap. Runs: exit 42 (tests/tl0/pv_sums.tl).
 const SPAN_MAX = 140737488355328;
