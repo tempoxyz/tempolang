@@ -1471,8 +1471,8 @@ var un_pgt: u64;
 }
 
 // After "if": a guard on a name X (116) is "X != 0", "X == 1" or "X"
-// (X is checked in the then block) or "X == 0" (X is checked after an if
-// with no else whose then block leaves); so is "p(X)" in place of X for a
+// (X is checked in the then block) or "X == 0" (X is checked in its else,
+// and after an if whose then block leaves); so is "p(X)" in place of X for a
 // predicate p of a predicate-sealed type, which proves X one.
 fn un_if() -> u64 {
     return un_if_d(ASM_MAX_DEPTH);
@@ -1566,12 +1566,21 @@ fn un_if() -> u64 {
     }
     let ex = 0;
     if eat_kw(S_ELSE) {
+        // The else of "X == 0": X is non-zero there, so checked, as in the
+        // then block of "X != 0". Past the if only when the then block
+        // leaves (the else is then the only path on).
+        if neg {
+            un_set_chk(tok_val[c], 1);
+        }
         if eat_kw(S_IF) {
             un_if_d(dep - 1);
         } else {
             un_block_d(dep - 1);
         }
         ex = un_lastx;
+        if neg && lx == 0 {
+            un_undo(m);
+        }
     }
     ses_if_end(sb, m, lx, ex, line);
     un_lastx = lx && ex;

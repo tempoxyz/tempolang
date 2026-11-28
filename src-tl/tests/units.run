@@ -73,6 +73,8 @@ check0 < tests/units/ok_admok_ring.tl => tests/units/ok_admok_ring.report
 !1 build0 < tests/session/reject_park_two.tl => tests/session/reject_park_two.out
 !1 build0 < tests/session/reject_handshake_skip.tl => tests/session/reject_handshake_skip.out
 !1 build0 < tests/session/reject_handshake_drop.tl => tests/session/reject_handshake_drop.out
+!1 build0 < tests/session/reject_ret_live.tl => tests/session/reject_ret_live.out
+!1 build0 < tests/session/reject_else_past.tl => tests/session/reject_else_past.out
 build0 < tests/session/ok_flow.tl
 build0 < tests/session/ok_tx.tl
 build0 < tests/session/ok_outlives.tl
@@ -83,4 +85,6 @@ build0 < tests/session/ok_park_callee.tl
 build0 < tests/session/ok_park_noout.tl
 build0 < tests/session/ok_park_tail.tl
 build0 < tests/session/ok_handshake.tl
+build0 < tests/session/ok_use_ret.tl
+build0 < tests/session/ok_else_checked.tl
 !1 build0 < tests/units/reject_fuel_nounit.tl => tests/units/reject_fuel_nounit.out
