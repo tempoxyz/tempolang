@@ -2872,6 +2872,149 @@ var st_n: u64;
     return 0;
 }
 
+// ---- global elements as right operands ----
+// A binary operator's right operand g[i], g a global array of u64 or u8
+// below 2^31 and i a lone number, const or local (no postfix after the
+// "]", nothing binding tighter after it), is loaded straight into rcx while
+// rax keeps the left operand, instead of push rax / eval / mov rcx, rax /
+// pop rax: rcx = i; cmp rcx, n; jae trap (left out when i is known or
+// proven below n, as t0_index decides); mov rcx, [rcx * sz + g] (movzx for
+// u8). A constant index below n is [g + i * sz] with no check. Nothing
+// runs between the left operand and the element, so the check traps where
+// the pushed form's did (every trap is the same ud2) and the load is the
+// same one load.
+var el_k: u64;
+var el_v: u64;
+var el_g: u64;
+var el_n: u64;
+var el_sz: u64;
+var el_p: u64;
+var el_end: u64;
+var el_ka: u64;     // a constant index's address
+
+// Whether the tokens at tp are such an operand of an operator of level
+// lv: el_* hold its parts.
+@total fn t0_rhs_el(lv: u64) -> u64 {
+    let t = tp;
+    if t >= MAX_TOK - 5 {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] != TK_IDENT || tok_val[t] <= S_CONTINUE {
+        return 0;
+    }
+    if tok_kind[t + 1] != TK_P || tok_val[t + 1] != P_LS || tok_kind[t + 3] != TK_P || tok_val[t + 3] != P_RS {
+        return 0;
+    }
+    let s = tok_val[t];
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if gen_local(s) != 0 || cn_def[s] || gv_def[s] == 0 {
+        return 0;
+    }
+    let gt = gv_ty[s];
+    if gt >= MAX_TY {
+        fail_at(1, 0);
+    }
+    if ty_kind[gt] != TYK_ARR {
+        return 0;
+    }
+    let a = ty_a[gt];
+    if a >= MAX_TY {
+        fail_at(1, 0);
+    }
+    let sz = 0;
+    if ty_kind[a] == TYK_U64 {
+        sz = 8;
+    } else if ty_kind[a] == TYK_U8 {
+        sz = 1;
+    } else {
+        return 0;
+    }
+    let n = ty_b[gt];
+    let g = gv_addr[s];
+    if n == 0 || n >= 0x80000000 || g >= 0x80000000 || g + n * sz >= 0x80000000 {
+        return 0;
+    }
+    if t0_simple_tok(t + 2) == 0 {
+        return 0;
+    }
+    let ik = sa_k;
+    let iv = sa_v;
+    if ik == 1 && (iv >= n || iv >= 0x80000000) {
+        return 0;
+    }
+    let e = t + 4;
+    if t0_postfix_at(e) || t0_level_at(e) > lv {
+        return 0;
+    }
+    el_k = ik;
+    el_v = iv;
+    el_g = g;
+    el_ka = 0;
+    if ik == 1 && iv < 0x80000000 && sz <= 8 {
+        // below g + n * sz < 2^31
+        el_ka = g + iv * sz;
+    }
+    el_n = n;
+    el_sz = sz;
+    el_p = t + 2;
+    el_end = e;
+    return 1;
+}
+
+// rcx = the element t0_rhs_el found; tp moves past it. Its bound (255 for
+// u8, else none).
+@total fn t0_gen_rhs_el() -> u64 {
+    let ru = T0_NOB;
+    if el_sz == 1 {
+        ru = 255;
+    }
+    if el_k == 1 {
+        // mov rcx, [g + i * sz] / movzx ecx, byte [g + i]
+        if el_sz == 8 {
+            asm_b3(0x48, 0x8b, 0x0c);
+        } else {
+            asm_b3(0x0f, 0xb6, 0x0c);
+        }
+        asm_byte(0x25);
+        asm_u32(el_ka);
+        tp = el_end;
+        return ru;
+    }
+    let v = el_v;
+    // the index's register: its own when the local lives in one, else rcx
+    let r = rc_use(v);
+    let ir = 1;
+    if r == 0 {
+        t0_loc_rcx(v);
+    } else {
+        ir = r - 1;
+    }
+    if ir >= 16 || ir == 4 {
+        fail_at(1, 0);
+    }
+    if t0_bm_get(v) >= el_n && t0_pv_ix(el_p) == 0 {
+        t0_bounds_reg(ir, el_n);
+        t0_bm_learn(wadd(v, 1), 1, 0, el_n);
+    }
+    // mov rcx, [ir * 8 + g] / movzx ecx, byte [ir + g] (SIB, no base)
+    let x = (ir >> 3) << 1;
+    if el_sz == 8 {
+        asm_b3(0x48 | x, 0x8b, 0x0c);
+        asm_byte(0xc5 | ((ir & 7) << 3));
+    } else {
+        if x != 0 {
+            asm_byte(0x40 | x);
+        }
+        asm_b3(0x0f, 0xb6, 0x0c);
+        asm_byte(0x05 | ((ir & 7) << 3));
+    }
+    asm_u32(el_g);
+    tp = el_end;
+    return ru;
+}
+
 // The condition code cc with its operands swapped (a cc b == b cc' a).
 @total fn t0_cc_swap(cc: u64) -> u64 {
     if cc == CC_B {
@@ -3176,6 +3319,12 @@ var st_n: u64;
                 t0_nc = t0_pvop(op) && t0_pv(ot);
                 gen_op(op);
                 t0_nc = 0;
+            } else if sk == 0 && t0_rhs_el(lv) {
+                let ru = t0_gen_rhs_el();
+                t0_nc = t0_pvop(op) && t0_pv(ot);
+                gen_op(op);
+                t0_nc = 0;
+                t0_ub_fin(op, lu, ru, 0);
             } else if sk == 1 && op == P_PCT && t0_div_test(r_sym, min) {
                 // x % d == 0 or != 0: tp is past the 0
             } else if sk != 0 {
