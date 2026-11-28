@@ -47,7 +47,7 @@
 #   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's
 #   TL_SPLITVAL               defaults to 1 for a v2 bundle (bin/DATADIR_V2: disk3)
 #   TL_V3_PF, TL_V3_PF_BLK    default to 0 and 1 for a v2 bundle (disk3's admission prefetch off)
-#   TL_GOSSIP_DEEP            defaults to 0 (every transaction gossiped; node/val_rpc.tl)
+#   TL_GOSSIP_DEEP            defaults to 0 with --trusted-peers (every transaction gossiped; node/val_rpc.tl)
 #   TL_D3_STX                 defaults to 1 for a v2 bundle (disk3's stager owns datadir v2)
 #   TL_D3R_LAG                defaults to 1 for a v2 bundle (disk3's mempool reads a view behind the table)
 #   TL_RPC_HOLD, TL_POOL_PENDING  default to 110000 and 120000 for a v2 bundle, 64000 and 72000 with --trusted-peers (the RPC's
@@ -350,8 +350,12 @@ run_node() {
   # 4 x c6id.8xlarge, txgen tip20 with --max-pending 50,000 (a closed loop:
   # tx/s = 50,000 / send-to-inclusion), run 46123986949: 12,904 -> 15,782
   # tx/s, inclusion p99 10.7 -> 3.0 s, 8,255 -> 11,964 tx per block, verify
-  # 27.2 -> 18.9 us/tx (docs/engine/netbench_gap.md). A single node has no peers.
-  export TL_GOSSIP_DEEP=${TL_GOSSIP_DEEP:-0}
+  # 27.2 -> 18.9 us/tx (docs/engine/netbench_gap.md). Only with peers
+  # (--trusted-peers), as the hold above: a lone node keeps the binary's
+  # 16,384, since gossiping every transaction to nobody still costs it the
+  # per-transaction gossip work (bench box, disk3, 50k: 29,843 / 30,958
+  # cold / warm tx/s with 0 against 32,612 / 33,949 with 16,384).
+  if [ -n "$tpeers" ] && [ -z "${TL_GOSSIP_DEEP:-}" ]; then export TL_GOSSIP_DEEP=0; fi
   # disk3's stager (node/state_disk3_stx.tl, TL_D3_STX=1): a forked process
   # owns datadir v2, so staging, the WAL record, the delta layer and merges
   # leave the validator thread. Bench box at 989bd41c (EPYC 9254 at 4.16 GHz,
