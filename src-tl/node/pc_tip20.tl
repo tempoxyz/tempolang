@@ -389,6 +389,7 @@ var np_lg_rwbb: [u8; 32];
 // first store host runs it (np_lg_rwstep). The token and the accounts are
 // copied (np_lg_tokat, np_lg_rwab, np_lg_rwbb).
 @ensures(np_lg_kn == 0)
+@modifies(np_lg_ta, np_lg_kn, np_lg_rw, np_lg_tokb, np_lg_bb, np_lg_rwab, np_lg_rwbb)
 @total @span(tok, 20, a20, 20, b20, 20) fn np_lg_init(tok: Tip20Addr, amount: u64, rw: u64, a20: u64, b20: u64) -> u64 {
     let b = np_lg_bw();
     hd_copy(np_lg_tokat(), tok, 20);
@@ -518,7 +519,7 @@ var np_lg_rwbb: [u8; 32];
 // against the supply cap the module read.
 var np_lg_mw: u64;       // 1: in np_lg_mint (total_supply written in its window)
 
-@ensures(np_lg_mw == 0 && np_lg_rw == 0)
+@ensures(np_lg_mw == 0 && np_lg_rw == 0 && tlg_tip20_core_m == 0 && tlg_tip20_core_sd == 0)
 @total @span(tok, 20, to20, 20, amount, 32) fn np_lg_mint(tok: Tip20Addr, to20: u64, amount: u64, ts: u64) -> u64 {
     px_fee_amt(amount);
     let am = np_lg_init(tok, amount, 1, to20, np_t20_z32());
