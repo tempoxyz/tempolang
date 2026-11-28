@@ -195,3 +195,5 @@ var pp_err: u64;
     pp_len = n - p;
     return 1;
 }
+
+@deterministic;

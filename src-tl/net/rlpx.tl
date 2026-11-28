@@ -740,3 +740,5 @@ fn rx_body_len(size: u64) -> u64 {
     ei_ctr(rx_ld(c, RX_DEC), in, pn);
     return 0;
 }
+
+@deterministic;

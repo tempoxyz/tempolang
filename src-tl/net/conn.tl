@@ -238,3 +238,5 @@ const NC_OMIN = 65536;
     }
     return ns_open_body(c, nc_out, n16, out);
 }
+
+@deterministic;

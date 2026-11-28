@@ -734,3 +734,5 @@ fn sq_result(now: u64, ok: u64) -> u64 {
     }
     return 0;
 }
+
+@deterministic;

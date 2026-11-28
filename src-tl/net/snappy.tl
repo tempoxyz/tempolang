@@ -349,3 +349,5 @@ fn sn_sub(a: u64, b: u64) -> u64 {
     }
     return sn_lit(src, n, lit, n, dst, m, o);
 }
+
+@deterministic;

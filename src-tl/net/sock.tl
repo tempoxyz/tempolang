@@ -170,3 +170,5 @@ world sock {
     syscall6(SK_NANOSLEEP, bufaddr(sk_ts), 0, 0, 0, 0, 0);
     return 0;
 }
+
+@deterministic;

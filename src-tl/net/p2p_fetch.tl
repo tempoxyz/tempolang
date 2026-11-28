@@ -1364,3 +1364,5 @@ fn main() -> u64 {
     rt_fatal(70);
     return 0;
 }
+
+@nondeterministic("the p2p follower fetch program: main reads its arguments and drives the fetch loop");

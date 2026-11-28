@@ -7,6 +7,9 @@
 
 var na_a: [u8; 4096];
 var na_e: [u8; 4096];
+// The world seam of the arguments (tl0c/det.tl).
+world net_args { env: na_arg; }
+
 @range(4096) var na_en: u64;
 // na_enum's digits, the last one at na_dg[19]
 var na_dg: [u8; 20];
@@ -181,3 +184,5 @@ fn na_enum(v: u64) -> u64 {
     }
     return 0;
 }
+
+@deterministic;
