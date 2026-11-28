@@ -1,6 +1,6 @@
 # Engine cost model: hardware microbenchmarks on the bench box
 
-Agent 4 (swarm of [c17488bd](https://pyramid.tehq.net/threads/c17488bd-e4d4-4015-b68b-66471800fb21)), 2026-11-26.
+Agent 4 (engine swarm), 2026-11-26.
 **Every number below was measured by me on one bench box**, `pyramid-prd-eng-microbench-41cb`
 (boxctl m4-metal-large, FRA2, created 08:31Z, destroyed 09:27Z), unless marked *cited* or *estimate*.
 tempolang code: `tempoxyz/tempolang` main **4f98d3668e0d** (worktree `~/wt/microbench`), binaries built on the

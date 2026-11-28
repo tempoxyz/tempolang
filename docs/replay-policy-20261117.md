@@ -49,7 +49,7 @@ identities: measured source `6b2933376dd1b303cafd7ad07e310ba12b517264`, source
 archive SHA-256 `fc727e4663175fa3b6f29d7dc43efe23430d7e00732093039f9149f0e7641651`,
 ELF SHA-256 `65b6dd949089f363c84e6f2467ea0ddae1eae4da537fb4fecb4cbb9cc3c68172`.
 
-The [private work thread](https://pyramid.tehq.net/threads/9a71d422-221a-4f1f-8957-edf185b835f1)
+A private work log
 holds full raw evidence: `artifacts/replay-parxpair-attempt1-evidence.tar.gz`
 (447877 bytes), SHA-256
 `07b9673a06ba62cc0157edad0566ad9ecd28756fe7ffcc9e648b007515d43bad`.

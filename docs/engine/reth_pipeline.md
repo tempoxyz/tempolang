@@ -1,7 +1,6 @@
 # How Rust tempo (tempo v1.19.0 on reth 2.11.0) reaches ~24k tx/s cold on bloated state, and where it stops
 
-Author: swarm agent 1 (reth_pipeline), 2026-11-26. Lead thread: https://pyramid.tehq.net/threads/c17488bd-e4d4-4015-b68b-66471800fb21
-
+Author: swarm agent 1 (reth_pipeline), 2026-11-26.
 Sources read (all on the shared hosted Hand):
 
 - tempo at **697ea978e6** ("chore(release): prepare v1.19.0", tag tempo/v1.19.0), cloned at ~/src/tempo. This is the binary REAL_STATE.md benchmarks ("Rust tempo 1.19.0 (697ea978)", docs/REAL_STATE.md:18).

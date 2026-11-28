@@ -1,6 +1,6 @@
 # Integration map: what a new tempolang storage engine + node pipeline plugs into
 
-Author: agent 3 (integration mapper), swarm lead thread https://pyramid.tehq.net/threads/c17488bd-e4d4-4015-b68b-66471800fb21.
+Author: agent 3 (integration mapper), engine swarm.
 Tree: tempoxyz/tempolang origin/main = `4f98d3668e0d2b744e0738eec17cfe913216e2e2` (2026-11-26), worktree `~/wt/intmap`.
 All `path:line` refs are repo-relative at that commit. Numbers say where they come from; "(est.)" marks guesses.
 Timings marked "Hand" were measured by me on this shared hosted Hand (AMD EPYC 9555, 5 vCPU visible, 30 GB, load avg ~1 at the time); they are build/test wall times, never throughput results.

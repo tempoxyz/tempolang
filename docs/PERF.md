@@ -428,7 +428,7 @@ committer (replay) and the serial deliver / re-execute / build interval
 
 From mojempo (tempoxyz/mojempo, a zero-dependency Tempo node in Mojo; best
 ~11.2k TPS on AWS, 9 validators in 3 regions; numbers from its thread
-/threads/97b2e7e6-08a9-4e78-9e99-1b4ff79217dd and its docs/sel.md,
+ and its docs/sel.md,
 gap.md, warm.md, perf-log.md). Status: adopted (tempolang already has it
 or landed it), rejected (with why), not yet tested (backlog row).
 
@@ -458,7 +458,7 @@ or landed it), rejected (with why), not yet tested (backlog row).
 | Disk-first store that rebuilds low trie nodes on demand | +21% TPS (4.4-4.5k -> 5.3k), root 189-236 -> 70-73 ms on a 100 GiB bench; 20 GiB state restarts in ~1 s | docs/STORAGE.md's engine (STATE_FILES=disk) | not yet tested: input for the storage design, not a replay change |
 | Parallel transaction execution on workers (Block-STM over MVMemory; txs whose last call hits the same contract run in order on one worker whose overlay carries over) | 4 workers: execution -43 to -46% vs one thread; 2 and 8 slower, 16 no faster than 8; chain-mode Jacobi passes dropped (never converge on vault derivations) | TL_PARX workers and one committer, delta windows, TL_PX_SCHED conflict groups, workers ahead (TL_PX_AHEAD); scaling flat past 4 cores too | adopted (same design); carried overlays are backlog #8 (MVCC speculation), not yet tested |
 
-perf2 (/threads/6eedc5fb-3e60-4e2d-8f55-1f0ddb8c8fbc) owns the execution
+perf2 owns the execution
 and state/roots ideas (rows marked perf2 above). Every port follows the
 rules above: a box A/B against main with ab.sh, N >= 3, digests and roots
 identical, and no new @legacy or growth of @trusted on the hot path

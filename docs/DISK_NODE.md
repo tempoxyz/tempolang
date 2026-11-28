@@ -7,7 +7,6 @@ This is the design of tempolang's second disk-backed node: a new store
 Rust tempo on real state, not to tune the v1 store. Where it and
 docs/STORAGE.md disagree, this document wins; STORAGE.md stays the record of
 v1. Every measured number names its source. "(est.)" marks arithmetic.
-Thread: https://pyramid.tehq.net/threads/8d060f72-3edb-40d5-b20b-d620719cf187
 
 ## 0. Targets
 

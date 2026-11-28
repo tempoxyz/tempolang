@@ -4,8 +4,7 @@
 
 tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
-load on one lone validator each. Thread:
-https://pyramid.tehq.net/threads/315c369a-5954-469f-b500-fb8219f93303
+load on one lone validator each.
 
 ## Current: bloat10gf, Rust tempo vs disk2 at main 709e99f9 (2026-11-24)
 
@@ -696,8 +695,7 @@ uncapped (`--max-pending 0`), both phase orders; included tx/s:
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
 "Current" above; 100 GiB is its own section below
-(scripts/storage/stage100.sh). Thread:
-https://pyramid.tehq.net/threads/315c369a-5954-469f-b500-fb8219f93303
+(scripts/storage/stage100.sh).
 
 - Two boxctl m4-metal-small boxes in FRA, one per implementation, created
   together (a box lives at most 2 h, which one import of each and their
@@ -871,7 +869,7 @@ included) without an OOM kill. From 10 to 75 GiB disk3 loses 9% cold
 
 ## Pipelined disk2 (TL_PIPE=1): the build bench, mode B (2026-11-27)
 
-W3's pipeline (docs/ARCHITECTURE.md "Pipelined propose", DISK_NODE.md 9.7): block N+1 executes on N's post-state while a forked sealer roots N; N is sealed when its root is attached. Thread: https://pyramid.tehq.net/threads/bea19691-3d7f-45ac-be49-28aa6f0d7cf5
+W3's pipeline (docs/ARCHITECTURE.md "Pipelined propose", DISK_NODE.md 9.7): block N+1 executes on N's post-state while a forked sealer roots N; N is sealed when its root is attached.
 
 Box m4-metal-large eng-w3-1cdc (EPYC 9254, 48 threads; datasets on a PERC H755N virtual disk, not direct NVMe, root md mirror resyncing), main 3f2287c5 plus the v2 flat-merge build fix (tree 26975be1). Two bundles from the same tree: STATE_FILES=disk2 (d2) and STATE_FILES=disk2 PIPE_PROPOSE=1 (d2pp, bin/PIPE turns TL_PIPE=1 on). bloat10gf generated and imported on the box; ROUNDS=1 NONCE=expiring scripts/storage/buildbench.sh, CPUS=0-7 MEM_CAP=24G COLD=1 TXGEN_CPUS=8-15, rotated d2 d2pp | d2pp d2 | d2 d2pp, N=3 per arm.
 
@@ -897,7 +895,7 @@ python3 -I scripts/storage/bbrate.py   # wall rate between consecutive full bloc
 
 ## Pipelined disk3 (TL_PIPE=1, r3 roots): the build bench, mode B (2026-11-27)
 
-W3's pipeline on disk3 (docs/engine/disk3.md section 10): block N's root runs in r3's workers while N+1 executes; N is sealed at attach. Thread: https://pyramid.tehq.net/threads/bea19691-3d7f-45ac-be49-28aa6f0d7cf5
+W3's pipeline on disk3 (docs/engine/disk3.md section 10): block N's root runs in r3's workers while N+1 executes; N is sealed at attach.
 
 Box m4-metal-large eng-w3-253d (FRA; EPYC 9254, 48 threads; datasets on a direct Samsung PM9A3 3.84 TB NVMe), main e32d73e0. Two bundles from that tree: STATE_FILES=disk3 (d3, TL_D3_R3=1 by default) and STATE_FILES=disk3 PIPE_PROPOSE=1 (d3pp, bin/PIPE turns TL_PIPE=1 on). bloat10gf generated and imported on the box; ROUNDS=1 NONCE=expiring scripts/storage/buildbench.sh, CPUS=0-7 MEM_CAP=24G COLD=1 TXGEN_CPUS=8-15, rotated d3 d3pp | d3pp d3 | d3 d3pp, N=3 per arm. Rate as in "Pipelined disk2" above (scripts/storage/bbrate.py: wall time between consecutive full blocks; the pipelined P line's x, s and ft_* fields are the next block's).
 
@@ -929,7 +927,7 @@ The build bench's +68% ("Pipelined disk3" above) does not carry to txgen's load.
 
 ## Pipelined disk3 with the cadence rule, at main 3676ce55: still no win (2026-11-28)
 
-The load A/B again, now that intake is no longer the cap (admission prefetch off, 5a44c733) and the pipeline keeps the node's cadence (db532afa). Box m4-metal-large eng-w3-f06e (FRA, sv_bBmw0KyKw59VR; EPYC 9254, 3,568 MHz average all-core under a 48-way spin, governor set to performance; datasets on a direct PM9A3 NVMe). The first box offered, sv_3xMV0xwdyamQp, was deleted unused: docs/PERF.md records it as ~10x slow under all-core load. Bundles from main 3676ce55: STATE_FILES=disk3 (d3) and STATE_FILES=disk3 PIPE_PROPOSE=1 (d3pp), both with the stager on (TL_D3_STX=1). Arms rotated d3 d3pp | d3pp d3 | d3 d3pp, CPUS=0-7 MEM_CAP=24G COLD=1, run with scripts/storage/run.sh bloat10gf load. Thread: https://pyramid.tehq.net/threads/bea19691-3d7f-45ac-be49-28aa6f0d7cf5
+The load A/B again, now that intake is no longer the cap (admission prefetch off, 5a44c733) and the pipeline keeps the node's cadence (db532afa). Box m4-metal-large eng-w3-f06e (FRA, sv_bBmw0KyKw59VR; EPYC 9254, 3,568 MHz average all-core under a 48-way spin, governor set to performance; datasets on a direct PM9A3 NVMe). The first box offered, sv_3xMV0xwdyamQp, was deleted unused: docs/PERF.md records it as ~10x slow under all-core load. Bundles from main 3676ce55: STATE_FILES=disk3 (d3) and STATE_FILES=disk3 PIPE_PROPOSE=1 (d3pp), both with the stager on (TL_D3_STX=1). Arms rotated d3 d3pp | d3pp d3 | d3 d3pp, CPUS=0-7 MEM_CAP=24G COLD=1, run with scripts/storage/run.sh bloat10gf load.
 
 | Offered | Arm | cold tx/s (runs) | cold mean ± sd | warm tx/s (runs) | warm mean ± sd | block p50 / p99 cold, warm (ms) |
 |---|---|---|---|---|---|---|
@@ -1068,8 +1066,7 @@ pool 256 MiB -> 2 GiB, its dirty budget 32,768 -> 262,144 pages), and the
 root reuse: `sdk_final` commits the batch `st_persist_root` already staged
 and rooted when every input `sdk_stage` reads is byte for byte what it was
 then (`sdk_pack`: the lists and the listed records' fields), instead of
-staging again and recomputing the same root. Thread:
-https://pyramid.tehq.net/threads/181ecf07-b6a2-4148-b015-7c8011a9efd8
+staging again and recomputing the same root.
 
 Where the time went before it (main 95e989cd, profiled cold run: perf record
 on cores 0-7, syscall tracepoints, the node's P and F lines):
@@ -1468,8 +1465,7 @@ funded senders.
 
 Rust tempo's 2,246 cold tx/s (first table, and every "N x away" since) was
 the load's funding cap, not Rust's speed. This section re-measures both
-implementations on a load that neither runs out of. Thread:
-https://pyramid.tehq.net/threads/181ecf07-b6a2-4148-b015-7c8011a9efd8
+implementations on a load that neither runs out of.
 
 - **More senders on bloat10g do not un-cap it.** The dump gives 10,000
   signable accounts 1,000,000 pathUSD each (~186 transfers per sender at
@@ -1629,7 +1625,6 @@ How much of the gap to Rust tempo is the disk store, and how much the
 validator loop, intake and load path every tempolang node shares? The
 STATE_FILES=full validator (the in-memory node of the harness builds,
 docs/PERF.md's ~31.6k landed tx/s) run on the same load as the disk node.
-Thread: https://pyramid.tehq.net/threads/181ecf07-b6a2-4148-b015-7c8011a9efd8
 
 - **It does not fit bloat10gf under the cap.** With a v0 datadir (the dump
   linked, `F <dump>` in the node input: the whole state loaded into the
@@ -1912,7 +1907,6 @@ front workers the disk node should run now that TL_RPCW may pass 16, and
 whether admission (pl_exec of every arriving transaction, 15% of the
 validator thread in "Ceiling") can leave the validator thread before v2's
 reader epochs exist.
-Thread: https://pyramid.tehq.net/threads/e8508514-cf9d-45e5-8878-298a9631a452
 
 Changes (main 9ba9d28c, 4dddebac, 5b075f3c, 3d7d997a, and the default here):
 
@@ -1997,8 +1991,7 @@ bucket depth, synchronous copy-on-write commits), its parallel import
 pipeline. Bundle: `STATE_FILES=disk2 sh scripts/harness/pack.sh` at main
 d4dfb20a (0.1.0-tempolang+d4dfb20ab4d3), before M2's WAL and delta layers
 (c91ed8ac), run as `tempolang@disk2` so its datadir is its own
-(`$SD/dd/tempolang@disk2-bloat10gf`). Thread:
-https://pyramid.tehq.net/threads/a0031ded-6ded-470d-90f9-e7ef4771ea32
+(`$SD/dd/tempolang@disk2-bloat10gf`).
 
 - dev-georgios, kernel 6.8.0-149, the method above: `CPUS=0-7`,
   `MEM_CAP=24G`, `COLD=1`, bloat10gf, txgen `tip20` at 50,000 tx/s offered
@@ -2129,8 +2122,7 @@ Medians [min-max] of the three runs:
 M6 (docs/DISK_NODE.md 6.3) on the in-memory node (STATE_FILES=full), the
 stand-in for the serial build path every tempolang node shares, on the
 "Ceiling" load: bloat1gf, txgen tip20 (every transfer an expiring nonce,
-the loose nonce lane in node/propose.tl). Thread:
-https://pyramid.tehq.net/threads/685a66a2-a167-4cfe-bedf-a2aec76f700b
+the loose nonce lane in node/propose.tl).
 
 What capped it before (main b191980d, single runs s1-s3; P lines of the
 validator, means over blocks with transactions):
@@ -2492,8 +2484,7 @@ Medians [min-max] of the three runs:
 The 100 GiB stage of docs/DISK_NODE.md (§9, step 7): bloat100gf imported by
 Rust tempo and the disk2 node on one box, with the method above (`CPUS=0-7`,
 `MEM_CAP=24G`, `COLD=1`). The import and the datadir are measured; the load
-is not (below). Thread:
-https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+is not (below).
 
 - Box: boxctl m4-metal-large in FRA2 (pyramid-prd-s100t-f9e4), AMD EPYC
   9254 (24 cores, 48 CPUs), 377 GiB RAM, Ubuntu 24.04.5, kernel 7.0.0-43;
@@ -2591,7 +2582,6 @@ on the same lock, a nanocode-sim workload and a nanofactory node pinned to
 CPUs 0-15. Load averages (1 min) at the start of the disk2 runs: b
 5.1-9.7, c 3.1-11.7, f 3.4-13.6, h 1.5-11.9, s0 7.3-10.0, s1 3.8-8.4, t
 6.4-18.0. Results: `~/rsb/sd/results/m2-<arm>-load-r{1,2,3}.jsonl`.
-Thread: https://pyramid.tehq.net/threads/df08c461-3e36-47b2-849a-da972efefc90
 
 ```
 flock ~/rsb/heavy.lock ~/rsb/m2/run.sh load <impl> <arm>-load-r<n> [TL_SPLITVAL=0|1]
@@ -2651,8 +2641,7 @@ v2c-diag-m5a).
   environment does; the binary's default is unchanged.
 - **t wins over s0**: +11% cold, +7% warm, ranges apart (4,623-4,774
   against 4,117-4,351; 4,664-4,923 against 4,432-4,468), block p99 426 ms
-  against 453. Not landed: main has daee73f5 (thread
-  https://pyramid.tehq.net/threads/d73efb6b-f055-45c5-891b-ff76076feff7),
+  against 453. Not landed: main has daee73f5
   the same pass that also notes slots written again since their note, with
   a fix for root-ahead rounds filling the workers' sockets. Neither is
   measured here with TL_SPLITVAL=1.
@@ -2720,8 +2709,7 @@ Rust / B, Rust, A / Rust, A, B). A is main 70ab9389
 The load half of "100 GiB: bloat100gf import and datadir on a box" above, on a second box (the first expired),
 with disk2 at main a34bb9ce (bundle 0.1.0-tempolang+a34bb9ce4a50-dirty:
 the dirty file is scripts/storage/stage100.sh's profile output, which the
-ELF does not include; sx_validator_full sha256 dcbf8a7e...). Thread:
-https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+ELF does not include; sx_validator_full sha256 dcbf8a7e...).
 
 - Box: boxctl m4-metal-large in FRA2 (pyramid-prd-s100l-f0d3), the same
   hardware as that section (EPYC 9254, 377 GiB, ext4 RAID0 of two PM9A3 NVMe
@@ -2785,8 +2773,7 @@ MEM_CAP= sh scripts/storage/stage100.sh load tempolang@disk2     # after a fresh
 ## disk2 memory: the record cache bounded, 100 GiB at MEM_CAP=24G (2026-11-24)
 
 What the disk2 node's memory is, per allocation, and the one structure
-that grew with the dataset. Thread:
-https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+that grew with the dataset.
 
 - **Accounting.** The node runs under `strace -f -e trace=mmap,munmap,mremap`
   (every allocation the node and its forks make, in order and with its
@@ -3214,8 +3201,7 @@ the node log (`~/rsb/m3/rootus.py`).
 Whether the validator thread waits on page reads now that disk2 runs about
 9k tx/s on bloat10gf (lead, 2026-11-24 12:15 HST: wire store/uring.tl's
 `ur_get_batch` into v2's read path only if pread and page-fault waits pass
-~5%). Thread:
-https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+~5%).
 
 - Method as above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
   `COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s cold then warm,
@@ -3444,7 +3430,6 @@ when nothing is pending (drivers/sx_validator.tl), and the node log's P lines
 put blocks ~400 ms apart against a build of 210-365 ms. That pointed at the
 cadence wait, vg_pace_wait (VG_BLOCK_MS 400). Tested: the disk2 node at
 `TL_BLOCK_MS=300` and at `TL_BLOCK_MS=0` (no pace wait) against main.
-Thread: https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
 
 Method as above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
 `COLD=1`, txgen `tip20` at 50,000 tx/s, 90 s cold then warm, every load
@@ -3650,7 +3635,6 @@ finalize votes), f (finalization seen) and c (committed). A diagnostic bundle
 also printed every poll of the validator loop that may sleep, with its
 timeout (o / i: drivers/sx_validator.tl's np_poll; not landed). Each run
 wrote its node's stdout to its own file, headed by the settings it saw.
-Thread: https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
 
 - dev-georgios, the method above, main a5aec7fa (t1, t2) and a5aec7fa plus
   the poll lines (t3), one load each under `flock ~/rsb/heavy.lock`. Load
@@ -3777,8 +3761,7 @@ s once). Load averages (1 min) at the start: Rust 11.86, 6.08, 7.64; main
 
 Why disk2 loses more than Rust on bench boxes (bench thread: ~5.4k cold on
 an m4-metal-large against ~8.8k on dev-georgios, while Rust drops 34k to
-24k). The same commit, method and stage tracing on both hosts. Thread:
-https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+24k). The same commit, method and stage tracing on both hosts.
 
 - Hosts: dev-georgios (AMD EPYC 4585PX, Zen 5, ext4 on md RAID1) and a
   boxctl m4-metal-large (`pyramid-prd-cmp-994c`, FRA2: AMD EPYC 9254, Zen 4,
@@ -3832,8 +3815,7 @@ root computed right after pops (node/state_disk2.tl `sd2_kdrop`, then a
 root from staging) saw the popped layers' accounts and came out wrong.
 tests/store/v2_dst.sh swept seeds 1-4 only; mode U fails at seed 6
 (FAIL 69, 72) on every commit from 37f83d09 to 15740b8e, found while
-testing the sealer's deferred keep (thread
-https://pyramid.tehq.net/threads/df08c461-3e36-47b2-849a-da972efefc90).
+testing the sealer's deferred keep.
 
 No landed bench number ran through it. Pops happen only when a
 finalization cannot use the bottom kept layer (sd2_kdrop) or on an
@@ -3916,8 +3898,7 @@ store's and held under load with evictions.
 
 `scripts/storage/buildbench.sh` measures the disk2 builder's own cost per
 block and per transaction: no txgen running beside the node, no RPC, no front
-workers or admission. Thread:
-https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+workers or admission.
 
 - **What it runs.** A lone validator on a copy of an imported datadir, as
   load.sh starts it (regenesis to the one-validator devnet, bench-e2e.nu's
@@ -4036,8 +4017,7 @@ The receipts root was named as a cut (~5-6 ms a block on the build path).
 Measured with the build bench and a diagnostic bundle that times each
 receipt's bloom, encode and trie write (node/import.tl imp_receipt_enc)
 and the build's receipts trie root (trie_root, store/mpt.tl mpt_root), per
-block. That bundle (branch diag-rr, not pushed) is not landed. Thread:
-https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+block. That bundle (branch diag-rr, not pushed) is not landed.
 
 dev-georgios, bloat10gf, scripts/storage/buildbench.sh (`TL_SPEC=0`), main
 a8d34062 plus the timers, two rounds under `flock ~/rsb/heavy.lock` (load
@@ -4104,8 +4084,7 @@ three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
 
 The build bench executed protocol-nonce transfers at ~12 us a transaction
 where a loaded block costs ~77. Measured in four steps, each adding one
-thing the load has, N=3 each, to split the gap and name its owners. Thread:
-https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+thing the load has, N=3 each, to split the gap and name its owners.
 
 The bench now feeds in chunks (`CHUNK`, 20,000), each written once the
 node has included all but `BACKLOG` (40,000) of what was fed, so
@@ -4268,7 +4247,6 @@ seen set resident: read from the owner's pages when the store opens, and
 answers record-table misses on ring[ptr] and seen[ring[ptr]] from them.
 Measured with the build bench's mode B (`NONCE=expiring`, file feed),
 the step that isolates the expiring nonces ("Build bench to load" above).
-Thread: https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
 
 dev-georgios, bloat10gf, disk2 bundles of ba7401db and 40217551 (validators
 built with `STATE_FILES=disk2`), `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
