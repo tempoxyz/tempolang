@@ -102,20 +102,25 @@ var sd2k_skips: u64;
 
 // --- the record and journal fields (state.tl's tables) ------------------------
 
-@trusted("a is a state.tl account record (ST_A_SIZE bytes, ST_A_EXISTS + 112 <= ST_A_SIZE): its exists, nonce, balance, code hash and commitment words copied to the 112-byte span dst") @span(dst, 112) fn sd2k_rec_a(a: u64, dst: u64) -> u64 {
+// Account record a's exists, nonce, balance, code hash and commitment
+// words to dst (store/state.tl's st_ar halts unless a is in its slab).
+@span(dst, 112) fn sd2k_rec_a(a: u64, dst: u64) -> u64 {
+    let r = st_ar(a);
     let i = 0;
-    while i < 112 fuel 14 {
-        store64(dst + i, load64(a + ST_A_EXISTS + i));
+    while i < 112 && i + 8 <= 112 fuel 14 {
+        store64(dst + i, load64(r + ST_A_EXISTS + i));
         i = i + 8;
     }
     return 0;
 }
 
-@trusted("s is a state.tl slot record (ST_S_SIZE bytes): its 32-byte value at ST_S_VAL, then 80 zero bytes, to the 112-byte span dst") @span(dst, 112) fn sd2k_rec_s(s: u64, dst: u64) -> u64 {
+// Slot record s's 32-byte value, then 80 zero bytes, to dst.
+@span(dst, 112) fn sd2k_rec_s(s: u64, dst: u64) -> u64 {
+    let r = st_sr(s);
     let i = 0;
-    while i < 112 fuel 14 {
+    while i < 112 && i + 8 <= 112 fuel 14 {
         if i < 32 {
-            store64(dst + i, load64(s + ST_S_VAL + i));
+            store64(dst + i, load64(r + ST_S_VAL + i));
         } else {
             store64(dst + i, 0);
         }
@@ -124,48 +129,56 @@ var sd2k_skips: u64;
     return 0;
 }
 
-@trusted("p is a state.tl record of kind 1 (account) or 2 (slot): 1 when node/state_disk2.tl's lists hold it (ST_A_SRNEW, ST_S_PSEQ nonzero)") fn sd2k_listed(p: u64, kind: u64) -> u64 {
+// 1 when node/state_disk2.tl's lists hold record p of kind 1 (account)
+// or 2 (slot) (ST_A_SRNEW, ST_S_PSEQ nonzero).
+fn sd2k_listed(p: u64, kind: u64) -> u64 {
     if kind == 1 {
-        if load64(p + ST_A_SRNEW) != 0 {
+        if load64(st_ar(p) + ST_A_SRNEW) != 0 {
             return 1;
         }
         return 0;
     }
-    if load64(p + ST_S_PSEQ) != 0 {
+    if load64(st_sr(p) + ST_S_PSEQ) != 0 {
         return 1;
     }
     return 0;
 }
 
-@trusted("a is a state.tl account record: its ST_A_PRE word") fn sd2k_pre(a: u64) -> u64 {
-    return load64(a + ST_A_PRE);
+// Account record a's ST_A_PRE word.
+fn sd2k_pre(a: u64) -> u64 {
+    return load64(st_ar(a) + ST_A_PRE);
 }
 
 @total fn sd2k_jn() -> u64 {
     return st_jn;
 }
 
-@trusted("j < st_jn: journal record j's kind (1 account, 2 slot)") fn sd2k_jkind(j: u64) -> u64 {
+// Journal record j's kind (1 account, 2 slot), 0 past st_jn.
+fn sd2k_jkind(j: u64) -> u64 {
     if j >= st_jn {
         return 0;
     }
-    return load64(st_j + ST_J_REC * j);
+    return load64(st_jent(j));
 }
 
-@trusted("j < st_jn: journal record j's record pointer") fn sd2k_jptr(j: u64) -> u64 {
+// Journal record j's record pointer, 0 past st_jn.
+fn sd2k_jptr(j: u64) -> u64 {
     if j >= st_jn {
         return 0;
     }
-    return load64(st_j + ST_J_REC * j + 8);
+    return load64(st_jent(j) + 8);
 }
 
-@trusted("j < st_jn: journal record j's value before (exists, nonce, balance, code hash, commitment of an account; a slot's value, then zeros) to the 112-byte span dst, laid out as sd2k_rec_a / sd2k_rec_s") @span(dst, 112) fn sd2k_jval(j: u64, dst: u64) -> u64 {
+// Journal record j's value before (exists, nonce, balance, code hash,
+// commitment of an account; a slot's value, then zeros) to dst, laid out
+// as sd2k_rec_a / sd2k_rec_s; nothing past st_jn.
+@span(dst, 112) fn sd2k_jval(j: u64, dst: u64) -> u64 {
     if j >= st_jn {
         return 0;
     }
-    let r = st_j + ST_J_REC * j;
+    let r = st_jent(j);
     let i = 0;
-    while i < 112 fuel 14 {
+    while i < 112 && i + 8 <= 112 fuel 14 {
         store64(dst + i, 0);
         i = i + 8;
     }
@@ -173,13 +186,13 @@ var sd2k_skips: u64;
         store64(dst, load64(r + 24) & 1);
         store64(dst + 8, load64(r + 16));
         i = 0;
-        while i < 96 fuel 12 {
+        while i < 96 && i + 8 <= 96 fuel 12 {
             store64(dst + 16 + i, load64(r + 32 + i));
             i = i + 8;
         }
     } else {
         i = 0;
-        while i < 32 fuel 4 {
+        while i < 32 && i + 8 <= 32 fuel 4 {
             store64(dst + i, load64(r + 32 + i));
             i = i + 8;
         }

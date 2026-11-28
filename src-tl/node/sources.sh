@@ -156,7 +156,7 @@ if [ "${STATE_FILES:-}" = full ]; then
   # state-bloat dump): a stub loader (SB_E_FORMAT) in full builds;
   # STATE_FILES=disk2 links node/state_disk2.tl (its own sb_store_load).
   if [ "$SF_DISK" = 2 ]; then
-    STATE_FILES="$STATE_FILES $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $S/node/state_disk2.tl $S/node/state_disk2_kept.tl $S/node/state_disk2_ev.tl $S/node/state_disk2_rd.tl $S/node/state_disk2_hot.tl $S/node/sealer2.tl $S/node/state_disk2_pipe.tl"
+    STATE_FILES="$STATE_FILES $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $S/node/state_disk2.tl $S/node/state_disk2_seam.tl $S/node/state_disk2_kept.tl $S/node/state_disk2_ev.tl $S/node/state_disk2_rd.tl $S/node/state_disk2_hot.tl $S/node/sealer2.tl $S/node/state_disk2_pipe.tl"
   else
     STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"
   fi

@@ -1738,7 +1738,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 75.6% of src-tl function lines.
 
-Ratchet: legacy files <= 191 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 190 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2386,7 +2386,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_read` | open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable |
 | `src-tl/exec/par_ahead.tl` | `pax_affine` | sched_setaffinity(2) of this process to the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_affine_pid` | sched_setaffinity(2) of process pid to the 128-byte mask m |
-| `src-tl/exec/par_ahead.tl` | `pax_x_on` | node state interface: store/state.tl st_x_on (new slot entries in fresh pages while the workers live) |
 | `src-tl/exec/par_ahead.tl` | `pax_fresh` | madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh |
 | `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
 | `src-tl/exec/par_ahead.tl` | `pax_clonep` | clone(2) CLONE_PARENT   SIGCHLD on the caller's stack, as fork(2) but a child of the caller's parent (the committer): its pid, 0 in it |
@@ -2764,7 +2763,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pipe.tl` | `pp_xpropose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/node/pipe.tl` | `pp_xenv` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/pipe.tl` | `pp_xhist` | store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten |
-| `src-tl/node/pipe.tl` | `pp_xroot` | store/state.tl's state_root (@legacy, not checked yet): writes 32 bytes at out32; 0 ok |
 | `src-tl/node/pipe.tl` | `pp_xbytes` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on n > PR_CAP |
 | `src-tl/node/pipe.tl` | `pp_xbuf` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP |
 | `src-tl/node/pipe_cand.tl` | `ppc_kill_group` | kill(2): SIGKILL of the caller's process group (pid 0); no memory argument |
@@ -2804,7 +2802,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk2.tl` | `pp_st_drop` | the pipelined store interface (node/pipe.tl) over this file's kept layers (@legacy, not checked yet): block's kept layer and every one above it dropped, their records listed again; 0, or 1 outside the store's process |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own SD2E_ENVB-byte sd2e_envb, close; returns the bytes read, at most SD2E_ENVB |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_now` | node/state_disk2.tl's sd2_ms (@legacy, not checked yet): CLOCK_MONOTONIC in ms |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_reset` | store/state.tl's st_q_flush and st_tab_reset (@legacy, not checked yet), its tables first dropped whole: madvise(MADV_DONTNEED) of st_atab, st_stab and st_ctab (8 * cap bytes each, private anonymous mappings st_init made, so they read as zeros after), then the record counts 0 so st_tab_reset unlinks nothing and resets the rest; st_pmode 1 and st_number as they were, as node/state_disk2.tl's sb_store_load leaves them |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_reset` | store/state.tl's st_q_flush and st_tab_reset, its tables first dropped whole: madvise(MADV_DONTNEED) of st_atab, st_stab and st_ctab (8 * cap bytes each, private anonymous mappings st_init made, so they read as zeros after), then the record counts 0 so st_tab_reset unlinks nothing and resets the rest; st_pmode 1 and st_number as they were, as node/state_disk2.tl's sb_store_load leaves them |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_pinit` | mmap (halts when it fails) of the pin bitmaps (one bit per configured record of each slab, store/state.tl's st_cfg_acc and st_cfg_slots) and the copy areas, private anonymous, once, at the store's open (node/state_disk2.tl sb_store_load), never from a block's path |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_pmark` | p is 0 or a record pointer a holder names; the bit for p in the account (kind 1) or slot (kind 2) slab's pin bitmap (sd2e_pinit sized them by the configured records) set, counted once; halts (86) when p is not a record of that slab below its count (st_an, st_sn); 1 when it was not set |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_pmark_all` | a is an account record sd2e_pmark accepted: when complete (ST_A_PSEQ 1) every slot record on its list (ST_A_SLOTS, ST_S_NEXT; store/state.tl links each slot record of the account there) marked |
@@ -2815,26 +2813,21 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_spin` | s is 0 or a slot record (ST_S_SIZE bytes): 1 while an eviction's pins are set (sd2e_pon) and s is a slot record of the slab below st_sn whose pin bit is set, else 0 |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_psave` | the pin bitmaps' words below the slabs' counts (st_an, st_sn bits) walked in order: each pinned account record copied whole (ST_A_SIZE) to sd2e_psa and each pinned slot record (ST_S_SIZE) with its account's address (32 bytes) to sd2e_pss, k-th of its slab at k (k < SD2E_PMAX, checked by the caller's counts); its forward address (the slab's base + k * size) left in its journal-epoch word after the copy |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_pclear` | the pin bitmaps cleared: sd2e_pbab and sd2e_pbsb bytes, the private mappings sd2e_pinit made |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_prestore` | the emptied tables refilled from sd2e_psave's copies: each account through store/state.tl's st_akey, st_probe and st_anew (@legacy, not checked yet), which must give slab index k for the k-th, every word copied but its slot list, trie node, dirty mark and journal epoch; then each slot, its account found (st_akey, st_probe, st_aent) or read from the store again (node/state_disk2.tl's sd2_acct, @legacy), through st_skey, st_sfind and st_snew, which must give slab index k for the k-th, its value, trie key, list marks and preimage word copied; halts (86) otherwise |
+| `src-tl/node/state_disk2_ev.tl` | `sd2e_prestore` | the emptied tables refilled from sd2e_psave's copies: each account through store/state.tl's st_akey, st_probe and st_anew, which must give slab index k for the k-th, every word copied but its slot list, trie node, dirty mark and journal epoch; then each slot, its account found (st_akey, st_probe, st_aent) or read from the store again (node/state_disk2.tl's sd2_acct, @legacy), through st_skey, st_sfind and st_snew, which must give slab index k for the k-th, its value, trie key, list marks and preimage word copied; halts (86) otherwise |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_pcode_save` | the 32-byte code hash of code entry c (a store/state.tl code record: hash at 0) to sd2e_pcd's j-th cell, j < SD2K_CCAP |
 | `src-tl/node/state_disk2_ev.tl` | `sd2e_pcode_load` | the code entry of sd2e_pcd's j-th hash in the emptied tables: found (st_probe, st_cent) or read from the store again (node/state_disk2.tl's sd2_code, which reads through every kept layer; @legacy, not checked yet); halts (86) when the store lacks it |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_zero` | raw syscall: madvise(MADV_REMOVE) of the SD2H_M-byte shared anonymous mapping sd2h_mem names (nd_shm made it): its pages are freed, and it reads as zeros in every process that maps it |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_nice` | raw syscall: setpriority(PRIO_PROCESS, this process, 10): the builder yields the cores to the node; no memory argument |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_wait` | raw syscall: wait4(pid, sd2h_wst, WNOHANG when nohang, 0) on the builder this process forked; its 16-byte status buffer; the pid when it was reaped, else 0 or -errno |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_tab` | sd2h_mem is 0 (halts) or the SD2H_M-byte mapping nd_shm made (sd2h_init): returned with that span |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_arec` | store/state.tl's st_akey, st_probe and st_aent (@legacy, not checked yet): the account record of the Nonce precompile in the tables, or 0; nothing is fetched |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_srec` | store/state.tl's st_skey and st_sfind (@legacy, not checked yet) without making a cell: account record a's slot record for slot (32 bytes), or 0; nothing is fetched. A slot record maps ST_S_SIZE bytes |
+| `src-tl/node/state_disk2_hot.tl` | `sd2h_srec` | store/state.tl's st_skey and st_sfind without making a cell: account record a's slot record for slot (32 bytes), or 0; nothing is fetched. A slot record maps ST_S_SIZE bytes |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_hdkey` | node/handler.tl's hd_b: 0 before hd_init, else its 512 scratch bytes (nd_alloc), whose first 32 hd_mkey sets to the padded key hd_map and hd_map2 hash: copied to out (32 bytes) |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_sync_a` | node/state_disk2_hot.tl's sd2h_sync_one on account record a, which sd2h_arec found in the tables (a record maps ST_A_SIZE bytes) |
 | `src-tl/node/state_disk2_hot.tl` | `sd2h_ptr_a` | the ring pointer's slot record of account record a (sd2h_arec), its value's low word, or SD2H_CAP when the tables do not hold it |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_nslots` | store/state.tl's slot record list of account record a (ST_A_SLOTS, each record's ST_S_NEXT; @legacy, not checked yet): how many records it holds, counted up to lim |
-| `src-tl/node/state_disk2_kept.tl` | `sd2k_rec_a` | a is a state.tl account record (ST_A_SIZE bytes, ST_A_EXISTS + 112 <= ST_A_SIZE): its exists, nonce, balance, code hash and commitment words copied to the 112-byte span dst |
-| `src-tl/node/state_disk2_kept.tl` | `sd2k_rec_s` | s is a state.tl slot record (ST_S_SIZE bytes): its 32-byte value at ST_S_VAL, then 80 zero bytes, to the 112-byte span dst |
-| `src-tl/node/state_disk2_kept.tl` | `sd2k_listed` | p is a state.tl record of kind 1 (account) or 2 (slot): 1 when node/state_disk2.tl's lists hold it (ST_A_SRNEW, ST_S_PSEQ nonzero) |
-| `src-tl/node/state_disk2_kept.tl` | `sd2k_pre` | a is a state.tl account record: its ST_A_PRE word |
-| `src-tl/node/state_disk2_kept.tl` | `sd2k_jkind` | j < st_jn: journal record j's kind (1 account, 2 slot) |
-| `src-tl/node/state_disk2_kept.tl` | `sd2k_jptr` | j < st_jn: journal record j's record pointer |
-| `src-tl/node/state_disk2_kept.tl` | `sd2k_jval` | j < st_jn: journal record j's value before (exists, nonce, balance, code hash, commitment of an account; a slot's value, then zeros) to the 112-byte span dst, laid out as sd2k_rec_a / sd2k_rec_s |
+| `src-tl/node/state_disk2_seam.tl` | `st_back` | node/state_disk2.tl's sd2_back (@legacy, not checked yet): the store side of store/state.tl's ST_BK_* hooks |
+| `src-tl/node/state_disk2_seam.tl` | `st_persist_root` | node/state_disk2.tl's sd2_persist_root (@legacy, not checked yet): the store's root into out32 (store/state.tl's 32-byte st_rootb) |
+| `src-tl/node/state_disk2_seam.tl` | `st_persist_block` | node/state_disk2.tl's sd2_persist_block (@legacy, not checked yet): the block's records to the store |
+| `src-tl/node/state_disk2_seam.tl` | `st_persist_abort` | node/state_disk2.tl's sd2_persist_abort (@legacy, not checked yet) |
 | `src-tl/node/state_disk3.tl` | `d3_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own D3_ENVB-byte d3_envb, close; returns the bytes read, at most D3_ENVB |
 | `src-tl/node/state_disk3.tl` | `d3_getpid` | raw syscall: getpid |
 | `src-tl/node/state_disk3.tl` | `d3_raw` | p is a caller's buffer of n bytes: a 32-byte root or digest the node passes, or a NUL-terminated path read only up to its NUL |
@@ -3023,7 +3016,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/mpt_mem.tl` | `mm_at` | mm_pool maps mm_cap bytes once mm_init set it (mm_os_init halts unless it maps them; state.tl's pool sharing only remaps them MAP_FIXED, and mm_fork_skip's MADV_DONTFORK keeps them mapped in this process); p - mm_pool <= mm_cap and k <= mm_cap - (p - mm_pool) are checked (halts otherwise) |
 | `src-tl/store/mpt_mem.tl` | `mm_os_init` | mmap(2) of n bytes for the pool (halts when it fails, so the result maps n bytes) and madvise(2) MADV_HUGEPAGE on them; mprotect(2) read+exec of img, a page mapped for the stubs alone (mm_pf_build) that nothing writes after: mm_pf_code |
 | `src-tl/store/mpt_mem.tl` | `mm_pf` | call2 of a stub mm_pf_build assembled (mm_os_init sealed it read+exec): + 0 and + 64 only prefetch (never fault, write nothing); + 512 reads node words of the trie its cursor a (in mm_pw) names, and the cursor's 32-byte key, and writes only the cursor |
-| `src-tl/store/mpt_mem.tl` | `mm_madv` | madvise(2): 23 (MADV_POPULATE_WRITE) of pool pages keeps them mapped and zero; 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), so they stay mapped in every process that reads them |
+| `src-tl/store/mpt_mem.tl` | `mm_madv` | madvise(2): 14 (MADV_HUGEPAGE), 22 (MADV_POPULATE_READ) and 23 (MADV_POPULATE_WRITE) of pool pages, and of store/state.tl's tables, slabs and overlay, keep them mapped with their contents (a hint, or the pages faulted in); 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), so they stay mapped in every process that reads them |
 | `src-tl/store/r3.tl` | `r3_wp` | r3_wp0 is 0 or the 4096-byte private page r3s_wof made in r3_respawn (its only assignment); halts on 0 |
 | `src-tl/store/r3.tl` | `r3_sh` | r3_sh0 is 0 or the R3_SHB-byte shared mapping r3s_shm made in r3_start (its only assignment); halts on 0 |
 | `src-tl/store/r3.tl` | `r3_pool` | r3_pw is a global array of R3_PW words, R3_PB bytes: its address (an argument naming a global array passes its address) maps R3_PB bytes |
@@ -3044,9 +3037,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/simdisk.tl` | `sd_at` | sd_mem maps sd_memsz bytes once sd_init set both (sd_alloc's n-byte span, never freed); sd_mem != 0, off <= sd_memsz and k <= sd_memsz - off are checked (halts otherwise), so sd_mem + off maps k bytes |
 | `src-tl/store/simdisk.tl` | `sd_bread` | p is a raw page address from the caller's bufs word array; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
+| `src-tl/store/state.tl` | `st_shm_over` | memfd_create(2) named by the 16-byte st_mfn, ftruncate(2) to len and mmap(2) MAP_SHARED   MAP_FIXED of it over [at, at + len), a range the caller mapped (the slot slab, the node pool): the range stays mapped, by the memfd's len bytes or, when a step fails (the fd closed, 0 returned), by its old mapping |
+| `src-tl/store/state.tl` | `st_shm_back` | mmap(2) MAP_PRIVATE   MAP_FIXED   MAP_NORESERVE of memfd fd over [at, at + len), the range st_shm_over mapped from it: the same pages, copy on write, so it stays mapped; close(2) of fd, madvise(2) MADV_HUGEPAGE (a hint) |
+| `src-tl/store/state.tl` | `st_shmap` | mmap(2) MAP_SHARED   MAP_ANONYMOUS of n bytes, shared with forked workers: n bytes mapped, or 0 when the mapping fails (callers test it before use) |
+| `src-tl/store/state.tl` | `st_unmap` | munmap(2) of the n bytes at p that st_shmap mapped (callers drop p) |
+| `src-tl/store/state.tl` | `st_pdeath` | prctl(2) PR_SET_PDEATHSIG SIGKILL and getppid(2) take no memory; exit_group(2) when the parent is gone |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_take` | read(2) of a 16-byte token into ta_tmp, bounded to the ring; a shared-page store |
-| `src-tl/store/trie_async.tl` | `ta_await` | poll(2) on the verifier's pipe with a scratch pollfd in ta_tmp |
 | `src-tl/store/trie_async.tl` | `ta_verify` | verifier child: raw loads of the records ta_take finds in the ring, bounded by its token before use; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `ta_rverify` | receipts verifier child: raw loads of the messages ta_take finds in the ring, bounded by its token before use; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `ta_start` | mmap of the rings and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits |
@@ -3054,7 +3051,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `ta_ship` | raw stores of dirty records and receipts into the rings; halts (exit 83) past TA_CAP |
 | `src-tl/store/trie_async.tl` | `ta_finish` | close and wait4 on the verifier, raw loads of the shared page |
 | `src-tl/store/trie_async.tl` | `ta_apply` | raw loads of the message records (bounded by the reader) and of table cells; prefetch calls |
-| `src-tl/store/trie_async.tl` | `pv_now` | clock_gettime(CLOCK_MONOTONIC) into a scratch word pair |
 | `src-tl/store/trie_async.tl` | `pv_wait` | raw loads of shared progress words, sched_yield, nanosleep, wait4 WNOHANG on helpers |
 | `src-tl/store/trie_async.tl` | `pv_big` | raw load of the per-record big index table |
 | `src-tl/store/trie_async.tl` | `pv_branch` | raw loads of shared references, encoding into pv_scr |
@@ -3062,8 +3058,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_touch` | raw byte flags and list entries of this process's touched children |
 | `src-tl/store/trie_async.tl` | `pv_child` | raw loads of a big account's storage root node |
 | `src-tl/store/trie_async.tl` | `pv_flush_touched` | raw loads of the touched lists; shared reference stores |
-| `src-tl/store/trie_async.tl` | `pv_bput` | raw loads and stores of pv_bset cells, probed within its PV_BSZ cells |
-| `src-tl/store/trie_async.tl` | `pv_bget` | raw loads of pv_bset cells, probed within its PV_BSZ cells |
 | `src-tl/store/trie_async.tl` | `pv_big_rec` | raw loads of a message slot record and of a big account's record |
 | `src-tl/store/trie_async.tl` | `pv_phase_s` | raw loads of the dirty slot list and records |
 | `src-tl/store/trie_async.tl` | `pv_acct_leaf` | rlp encoding into pv_scr |

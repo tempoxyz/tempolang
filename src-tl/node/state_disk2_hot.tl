@@ -132,12 +132,17 @@ var sd2h_w: [u8; 32];
     return sd2h_mem;
 }
 
-@trusted("store/state.tl's st_akey, st_probe and st_aent (@legacy, not checked yet): the account record of the Nonce precompile in the tables, or 0; nothing is fetched") fn sd2h_arec() -> u64 {
+// The account record of the Nonce precompile in the tables, or 0; nothing
+// is fetched.
+fn sd2h_arec() -> u64 {
     st_akey(bufaddr(sd2h_naddr));
-    return st_aent(st_probe(st_atab, st_acap, st_tmp, 32));
+    if st_atab == 0 {
+        return 0;
+    }
+    return st_aent(st_probe_a(st_atab, st_acap, bufaddr(st_tb)));
 }
 
-@trusted("store/state.tl's st_skey and st_sfind (@legacy, not checked yet) without making a cell: account record a's slot record for slot (32 bytes), or 0; nothing is fetched. A slot record maps ST_S_SIZE bytes") @span(slot, 32, return, ST_S_SIZE) fn sd2h_srec(a: u64, slot: u64) -> u64 {
+@trusted("store/state.tl's st_skey and st_sfind without making a cell: account record a's slot record for slot (32 bytes), or 0; nothing is fetched. A slot record maps ST_S_SIZE bytes") @span(slot, 32, return, ST_S_SIZE) fn sd2h_srec(a: u64, slot: u64) -> u64 {
     return load64(st_sfind(st_skey(a, slot), 0));
 }
 
@@ -680,12 +685,14 @@ fn sd2h_open() -> u64 {
     return sd2h_be64(ep + ST_S_VAL);
 }
 
-@trusted("store/state.tl's slot record list of account record a (ST_A_SLOTS, each record's ST_S_NEXT; @legacy, not checked yet): how many records it holds, counted up to lim") fn sd2h_nslots(a: u64, lim: u64) -> u64 {
+// The slot records on account record a's list (ST_A_SLOTS, each record's
+// ST_S_NEXT), counted up to lim.
+fn sd2h_nslots(a: u64, lim: u64) -> u64 {
     let n = 0;
-    let e = load64(a + ST_A_SLOTS);
-    while e != 0 && n < lim fuel 4294967296 {
+    let e = load64(st_ar(a) + ST_A_SLOTS);
+    while e != 0 && n < lim && n < 4294967296 fuel 4294967296 {
         n = n + 1;
-        e = load64(e + ST_S_NEXT);
+        e = load64(st_sr(e) + ST_S_NEXT);
     }
     return n;
 }

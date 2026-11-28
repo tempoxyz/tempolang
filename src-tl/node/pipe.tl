@@ -259,7 +259,8 @@ session Build {
     }
     return 0;
 }
-@trusted("store/state.tl's state_root (@legacy, not checked yet): writes 32 bytes at out32; 0 ok") fn pp_xroot(out32: u64) -> u64 {
+// The state root into the 32 bytes at out32 (store/state.tl state_root); 0 ok.
+@span(out32, 32) fn pp_xroot(out32: u64) -> u64 {
     if state_root(out32) != IF_OK {
         return 1;
     }

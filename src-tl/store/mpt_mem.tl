@@ -1018,8 +1018,8 @@ var mm_pf_code: u64;
 }
 
 // madvise(2) of [at, at + len) with advice adv.
-@trusted("madvise(2): 23 (MADV_POPULATE_WRITE) of pool pages keeps them mapped and zero; 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), so they stay mapped in every process that reads them") fn mm_madv(at: u64, len: u64, adv: u64) -> u64 {
-    if adv != 10 && adv != 11 && adv != 23 {
+@trusted("madvise(2): 14 (MADV_HUGEPAGE), 22 (MADV_POPULATE_READ) and 23 (MADV_POPULATE_WRITE) of pool pages, and of store/state.tl's tables, slabs and overlay, keep them mapped with their contents (a hint, or the pages faulted in); 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), so they stay mapped in every process that reads them") fn mm_madv(at: u64, len: u64, adv: u64) -> u64 {
+    if adv != 10 && adv != 11 && adv != 14 && adv != 22 && adv != 23 {
         exit(81);
     }
     return syscall6(28, at, len, adv, 0, 0, 0);

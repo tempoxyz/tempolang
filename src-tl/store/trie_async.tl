@@ -156,13 +156,18 @@ var ta_tk: [u8; 16];          // writer: a token (position, bytes)
 
 // Blocks until the pipe has a byte or is closed (poll(2), no timeout); 1 on
 // an error.
-@trusted("poll(2) on the verifier's pipe with a scratch pollfd in ta_tmp") fn ta_await() -> u64 {
+fn ta_await() -> u64 {
+    if ta_tmp == 0 {
+        return 1;
+    }
     let pfd = ta_tmp + 96;
     // fd, events POLLIN, revents 0
     store64(pfd, ta_fd | (1 << 32));
     let r = syscall6(7, pfd, 1, 4294967295, 0, 0, 0);
-    while r == wsub(0, 4) fuel 1048576 {
+    let k = 0;
+    while r == wsub(0, 4) && k < 1048576 fuel 1048576 {
         r = syscall6(7, pfd, 1, 4294967295, 0, 0, 0);
+        k = k + 1;
     }
     if slt(r, 0) == 1 {
         return 1;
@@ -783,6 +788,7 @@ const PV_DA = 4160;           // + 64 w: phase A done through block seq
 const PV_AREF = 8256;         // 2 x 16 account root children references (by block parity)
 const PV_BREF = 9792;         // 2 x PV_BIGCAP x 16 storage root children references
 const PV_BSZ = 131072;        // pv_bset cells (a power of two, 2 x PV_BIGCAP)
+const PV_BSB = 2097152;       // their bytes, 16 x PV_BSZ
 
 var ta_rcopy: u64;            // TL_ROOTCOPY (ta_start): path copying in the root processes
 var ta_k_rc: [u8; 16] = "TL_ROOTCOPY=";
@@ -812,10 +818,12 @@ var ta_idle_us: u64;
 var ta_max_us: u64;
 var ta_nbig: u64;              // executor: the verifier's pv_nbig
 var pv_ts: u64;
+var pv_nowb: [u8; 16];        // pv_now's clock_gettime result
 
-@trusted("clock_gettime(CLOCK_MONOTONIC) into a scratch word pair") fn pv_now() -> u64 {
-    syscall6(228, 1, pv_ts, 0, 0, 0, 0);
-    return load64(pv_ts) * 1000000 + load64(pv_ts + 8) / 1000;
+fn pv_now() -> u64 {
+    let ts = bufaddr(pv_nowb);
+    syscall6(228, 1, ts, 0, 0, 0, 0);
+    return wadd(wmul(load64(ts), 1000000), load64(ts + 8) / 1000);
 }
 
 // Waits for a progress word: yields for up to 300 us, then sleeps 20 us
@@ -1047,7 +1055,10 @@ fn pv_wait_all(off: u64, want: u64) -> u64 {
 // v its big index + 1; a prefix two big accounts share is marked ambiguous
 // (PV_BAMB), and lookups of it fall back to the account table.
 const PV_BAMB = 4294967295;
-@trusted("raw loads and stores of pv_bset cells, probed within its PV_BSZ cells") fn pv_bput(k8: u64, v: u64) -> u64 {
+fn pv_bput(k8: u64, v: u64) -> u64 {
+    if pv_bset == 0 {
+        return 0;
+    }
     let h = k8 & (PV_BSZ - 1);
     let n = 0;
     while n < PV_BSZ fuel PV_BSZ {
@@ -1067,7 +1078,10 @@ const PV_BAMB = 4294967295;
     return 0;
 }
 
-@trusted("raw loads of pv_bset cells, probed within its PV_BSZ cells") fn pv_bget(k8: u64) -> u64 {
+fn pv_bget(k8: u64) -> u64 {
+    if pv_bset == 0 {
+        return 0;
+    }
     let h = k8 & (PV_BSZ - 1);
     let n = 0;
     while n < PV_BSZ fuel PV_BSZ {
@@ -1318,7 +1332,7 @@ const PV_BAMB = 4294967295;
     pv_pn[0] = 0;
     pv_pn[1] = 0;
     pv_al = mmap(8 * ST_D_CAP);
-    pv_bset = mmap(16 * PV_BSZ);
+    pv_bset = mmap(PV_BSB);
     let g = 0;
     while g < 16 fuel 16 {
         pv_pub(pv_shm + PV_AREF + PV_REF * g, mm_w(r, MM_CH + g));

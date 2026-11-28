@@ -2821,7 +2821,8 @@ fn pax_summary() -> u64 {
     return 0;
 }
 
-@trusted("node state interface: store/state.tl st_x_on (new slot entries in fresh pages while the workers live)") fn pax_x_on() -> u64 {
+// New slot entries in fresh pages while the workers live (store/state.tl st_x_on).
+fn pax_x_on() -> u64 {
     return st_x_on();
 }
 

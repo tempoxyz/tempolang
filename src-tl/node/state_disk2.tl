@@ -508,7 +508,7 @@ fn sd2_stage_codes() -> u64 {
 }
 
 // state.tl's persisted-mode root: the tables' state as they stand.
-fn st_persist_root(out32: u64) -> u64 {
+fn sd2_persist_root(out32: u64) -> u64 {
     sd2_init();
     // a layer kept before its root (node/state_disk2_pipe.tl) gets it
     // first: every root below is over the kept layers' roots
@@ -773,7 +773,7 @@ var sd2_mark_ok: u64;
 
 // The open block's state as it stands is kept (state.tl st_commit_one: an
 // overlay sealed, or a block committed after its finalization).
-fn st_persist_block() -> u64 {
+fn sd2_persist_block() -> u64 {
     if sd2_fin_inb == 1 {
         sd2_fin_inb = 0;
     } else if sd2_pp_open != 0 && sd2_pp_open == st_number + 1 {
@@ -795,7 +795,7 @@ fn st_persist_block() -> u64 {
 // aborted execution (the RPC pool's admission runs one per transaction,
 // node/rpc_pool.tl pl_exec) neither stages those records again nor makes
 // sd2_final miss the root the build already staged (sd2_snap).
-fn st_persist_abort() -> u64 {
+fn sd2_persist_abort() -> u64 {
     if sd2_mark_ok == 1 && sd2_lan >= sd2_mark_a && sd2_lsn >= sd2_mark_s {
         let i = sd2_mark_a;
         while i < sd2_lan fuel SD2_LCAP {
@@ -1125,7 +1125,7 @@ var sd2_pp_open: u64;               // the open block's number + 1 when pp_st_de
 }
 
 // state.tl's hook (ST_BK_*).
-fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
+fn sd2_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
     if st_fork_rd == 3 && sd2r_is() == 0 {
         // the split mempool process (node/spv.tl): a reader from here on
         // (node/state_disk2_rd.tl), over the slot reserved at open

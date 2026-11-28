@@ -175,7 +175,7 @@ fn sd2e_quiet() -> u64 {
     return sd2_ms();
 }
 
-@trusted("store/state.tl's st_q_flush and st_tab_reset (@legacy, not checked yet), its tables first dropped whole: madvise(MADV_DONTNEED) of st_atab, st_stab and st_ctab (8 * cap bytes each, private anonymous mappings st_init made, so they read as zeros after), then the record counts 0 so st_tab_reset unlinks nothing and resets the rest; st_pmode 1 and st_number as they were, as node/state_disk2.tl's sb_store_load leaves them") fn sd2e_reset() -> u64 {
+@trusted("store/state.tl's st_q_flush and st_tab_reset, its tables first dropped whole: madvise(MADV_DONTNEED) of st_atab, st_stab and st_ctab (8 * cap bytes each, private anonymous mappings st_init made, so they read as zeros after), then the record counts 0 so st_tab_reset unlinks nothing and resets the rest; st_pmode 1 and st_number as they were, as node/state_disk2.tl's sb_store_load leaves them") fn sd2e_reset() -> u64 {
     let num = st_number;
     st_q_flush();
     syscall6(28, st_atab, 8 * st_acap, 4, 0, 0, 0);
@@ -605,7 +605,7 @@ fn sd2e_pquiet() -> u64 {
     return 0;
 }
 
-@trusted("the emptied tables refilled from sd2e_psave's copies: each account through store/state.tl's st_akey, st_probe and st_anew (@legacy, not checked yet), which must give slab index k for the k-th, every word copied but its slot list, trie node, dirty mark and journal epoch; then each slot, its account found (st_akey, st_probe, st_aent) or read from the store again (node/state_disk2.tl's sd2_acct, @legacy), through st_skey, st_sfind and st_snew, which must give slab index k for the k-th, its value, trie key, list marks and preimage word copied; halts (86) otherwise") fn sd2e_prestore() -> u64 {
+@trusted("the emptied tables refilled from sd2e_psave's copies: each account through store/state.tl's st_akey, st_probe and st_anew, which must give slab index k for the k-th, every word copied but its slot list, trie node, dirty mark and journal epoch; then each slot, its account found (st_akey, st_probe, st_aent) or read from the store again (node/state_disk2.tl's sd2_acct, @legacy), through st_skey, st_sfind and st_snew, which must give slab index k for the k-th, its value, trie key, list marks and preimage word copied; halts (86) otherwise") fn sd2e_prestore() -> u64 {
     let k = 0;
     while k < sd2e_pna fuel SD2E_PMAX {
         let s = sd2e_psa + ST_A_SIZE * k;

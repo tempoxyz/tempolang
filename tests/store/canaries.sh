@@ -79,12 +79,12 @@ mutant cow_branch_short mpt_mem.tl 's/    let sz = mm_nsz\(load64\(s\)\);\n    m
 # The batched flush encodes a height's nodes before the hashes of the
 # height below are written (parents embed stale child references).
 # A rebuild's grouped insert loses slots (every one lands on the first).
-mutant compact_group_scatter state.tl 's/store64\(st_srt2 \+ 8 \* at, s\);/store64(st_srt2 + 8 * at, load64(st_srt));/'
+mutant compact_group_scatter state.tl 's/store64\(st_srt2_at\(at\), s\);/store64(st_srt2_at(at), load64(st_srt_at(0)));/'
 # A parallel rebuild's subtries keep their first nibble (keys of 64, not 63).
-mutant par_subtrie_nibble state.tl 's/mm_put\(st_nibbles\(s2 \+ ST_S_HSLOT\) \+ 1, 63, v, w\);/mm_put(st_nibbles(s2 + ST_S_HSLOT), 64, v, w);/'
+mutant par_subtrie_nibble state.tl 's/mm_put\(st_nibbles\(s2 \+ ST_S_HSLOT\) \+ 1, 63, /mm_put(st_nibbles(s2 + ST_S_HSLOT), 64, /'
 mutant flush_level_order mpt_mem.tl 's/        mm_hash_batch\(\);\n        lo = hi;/        lo = hi;/'
 # The sync's key-ordered pass loses records (every one lands on the first).
-mutant sync_order_scatter state.tl 's/store64\(st_dsrt \+ 8 \* at, e\);/store64(st_dsrt + 8 * at, load64(src));/'
+mutant sync_order_scatter state.tl 's/store64\(st_cell\(st_dsrt, ST_D_CAP, at\), e\);/store64(st_cell(st_dsrt, ST_D_CAP, at), load64(src));/'
 # A branch's batched child hashes are never computed (its references keep
 # whatever the scratch held).
 mutant branch_batch_unhashed mpt.tl 's/        keccak256_many\(nq, qs, ql, qd\);\n//'
