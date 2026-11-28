@@ -280,6 +280,13 @@ fn cx_compile() -> u64 {
     t0_enum();
     t0_scope();
     decls();
+    en_post();
+    // The checks first, as tl0c_main: the sums they prove cannot carry
+    // compile without their jb trap (tl0c/safety.tl sf_pv_final). Report
+    // mode: a program the checks reject (x86bad) still compiles here.
+    sf_rep = 1;
+    sf_check();
+    sf_pv_final();
     gen_program();
     return 0;
 }
