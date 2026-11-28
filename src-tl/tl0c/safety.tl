@@ -140,7 +140,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 192] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget modifies_assumed ";
+var sf_words: [u8; 192] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget ensures modifies modifies_assumed ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -446,12 +446,12 @@ var sf_usl: [u64; SF_US];
         fail_at(1, 0);
     }
     while k < n fuel 64 {
-        if k >= 64 || st >= POOL_CAP || ws >= 160 {
+        if k >= 64 || st >= POOL_CAP || ws >= 192 {
             fail_at(1, 0);
         }
         let p = st + k;
         let q = ws + k;
-        if p >= POOL_CAP || q >= 160 {
+        if p >= POOL_CAP || q >= 192 {
             fail_at(1, 0);
         }
         if sym_pool[p] != sf_words[q] {
@@ -463,7 +463,7 @@ var sf_usl: [u64; SF_US];
 }
 
 // The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
-// 11 legacy .. 22 modifies_assumed, or 0.
+// 11 legacy .. 22 ensures, 23 modifies, 24 modifies_assumed, or 0.
 @total fn sf_word_of(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
@@ -508,6 +508,8 @@ fn sf_attrs() -> u64 {
     ef_pc = 0;
     ef_pg = 0;
     af_pp = 0;
+    es_pe = 0;
+    es_pm = 0;
     bg_p0 = bg_n;
     sf_psl = 0;
     sf_proot = 0;
@@ -660,6 +662,11 @@ fn sf_attrs() -> u64 {
         } else if w == 21 {
             bg_attr();
         } else if w == 22 {
+            // @ensures(C), @modifies(g, ...): tl0c/ensures.tl.
+            es_attr(0);
+        } else if w == 23 {
+            es_attr(1);
+        } else if w == 24 {
             // @modifies_assumed("reason"): the reason is required.
             if eat_p(P_LP) == 0 {
                 t0_fail(60);
@@ -677,6 +684,9 @@ fn sf_attrs() -> u64 {
         }
     }
     if any && tk_is_p(P_SEMI) {
+        if es_pe != 0 || es_pm != 0 {
+            t0_fail(60);
+        }
         bg_not_fn();
         return sf_module_attr();
     }
@@ -698,13 +708,13 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || sf_pc2 != 0 {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 {
                 tp = j;
                 t0_fail(60);
             }
         }
         // @slots alone may also come before a const (tl0c/own.tl).
-        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0;
+        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0 && es_pe == 0 && es_pm == 0;
         if !(sf_tk(j) == TK_IDENT && sf_tv(j) == want) && !(lone && sf_iskw(j, S_CONST)) {
             tp = j;
             t0_fail(60);
@@ -748,6 +758,7 @@ fn sf_attrs() -> u64 {
     sf_ptr = 0;
     ef_attr_fn(name);
     af_attr_fn(name);
+    es_attr_fn(name);
     bg_attr_fn(name);
     sf_root[name] = sf_proot;
     sf_proot = 0;
@@ -1333,9 +1344,11 @@ fn sf_gh_call(n: u64) -> u64 {
     if j >= SF_FN {
         fail_at(1, 0);
     }
-    if sf_mall[j] {
+    let all = sf_mall[j];
+    if all && es_ens[n] == 0 {
         return sf_gh();
     }
+    // A global the callee's @ensures keeps (g == old(g)) keeps its facts.
     let i = 0;
     while i < sf_ngl fuel SF_GL {
         let g = sf_gls[i];
@@ -1343,13 +1356,17 @@ fn sf_gh_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         let b = sf_gix[g];
-        if sf_loc[g] == 3 && b != 0 && b <= sf_ncap {
-            let bi = b - 1;
-            let x = j * sf_gw + bi / 64;
-            if x >= SF_MBW {
-                fail_at(1, 0);
+        if sf_loc[g] == 3 && (b != 0 || all) && es_keeps(j, g) == 0 {
+            let hit = all;
+            if hit == 0 && b <= sf_ncap {
+                let bi = b - 1;
+                let x = j * sf_gw + bi / 64;
+                if x >= SF_MBW {
+                    fail_at(1, 0);
+                }
+                hit = ((sf_mb[x] >> (bi % 64)) & 1) != 0;
             }
-            if (sf_mb[x] >> (bi % 64)) & 1 {
+            if hit {
                 sf_set(g, 3, 0, sf_ghi(g));
                 let ic2 = sf_ver[g];
                 if ic2 >= T0_U64_MAX {
@@ -4200,6 +4217,7 @@ fn sf_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         sf_ncall = c_ncall + 1;
+        es_call_pre(n);
         sf_gh_call(n);
     }
     if sf_user(n) && sf_pcol {
@@ -4296,6 +4314,8 @@ fn sf_call(n: u64) -> u64 {
             sf_rlo = sf_rtlo[j];
             sf_rhi = sf_rthi[j];
         }
+        // The callee's @ensures holds after it (tl0c/ensures.tl).
+        es_call_post(j, base, na);
         return 0;
     }
     sf_asp = base;
@@ -4953,6 +4973,13 @@ fn sf_stmt() -> u64 {
             if sf_dvx == 0 {
                 sf_crlo = sf_min(sf_crlo, sf_rlo);
                 sf_crhi = sf_max(sf_crhi, sf_rhi);
+                // @ensures at this return (tl0c/ensures.tl): the value's
+                // bare local, when it is one, keeps its relations.
+                let rs = SF_NONE;
+                if sf_tk(s0) == TK_IDENT && sf_isp(sf_cadd(s0, 1), P_SEMI) && sf_loc[sf_ts(s0)] != 0 {
+                    rs = sf_ts(s0);
+                }
+                es_ret(tok_line[s0], sf_rlo, sf_rhi, rs);
             }
         } else {
             rg_rbad = 1;
@@ -4963,6 +4990,7 @@ fn sf_stmt() -> u64 {
             rg_rnone(tok_line[c_tl]);
             sf_crlo = 0;
             sf_crhi = T0_U64_MAX;
+            es_ret(tok_line[c_tl], 0, T0_U64_MAX, SF_NONE);
         }
         sf_lastx = 1;
         return sf_sadd(sf_unit, sf_ecost);
@@ -5064,6 +5092,7 @@ fn sf_stmt() -> u64 {
                 fail_at(1, 0);
             }
             sf_ver[gs] = c_ver + 1;
+            es_assigned(gs, s0, c_ver);
         }
         in_store(rt, sf_rhi);
         return sf_sadd(sf_unit, sf_ecost);
@@ -6191,6 +6220,7 @@ fn sf_walk(i: u64) -> u64 {
         }
         sf_assume(ps, pe, 1);
     }
+    es_enter(i, s);
     let cm = sf_nlg;
     cy_reset();
     sf_cy_keep(cm);
@@ -6209,6 +6239,7 @@ fn sf_walk(i: u64) -> u64 {
         sf_crhi = T0_U64_MAX;
         if bdv == 0 {
             rg_rnone(line);
+            es_ret(sf_tl(sf_csub(be, 1)), 0, T0_U64_MAX, SF_NONE);
         }
     }
     if bdv > 255 {
@@ -6588,6 +6619,7 @@ fn sf_check() -> u64 {
     rg_gspans();
     ef_check();
     af_check();
+    es_check();
     cy_check();
     sf_once_reach();
     sf_once_assigns();
@@ -7165,6 +7197,7 @@ fn sf_report() -> u64 {
     ef_report();
     bg_report();
     af_report();
+    es_report();
     sf_roots_report();
     cy_report();
     flush();
