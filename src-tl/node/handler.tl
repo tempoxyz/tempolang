@@ -149,13 +149,42 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return hd_w + 32 * k;
 }
 
-// A constant n of 32 (an inlined call's argument) folds to four stores.
+// A constant n of 32, 12, 20, 24 or 64 (an inlined call's argument) folds
+// to its word stores (12 and 20: the last overlapping by four bytes).
 @total @span(a, n) @pre(n <= 1048576) fn hd_zero(a: u64, n: u64) -> u64 {
     if n == 32 {
         store64(a, 0);
         store64(a + 8, 0);
         store64(a + 16, 0);
         store64(a + 24, 0);
+        return 0;
+    }
+    if n == 12 {
+        store64(a, 0);
+        store64(a + 4, 0);
+        return 0;
+    }
+    if n == 20 {
+        store64(a, 0);
+        store64(a + 8, 0);
+        store64(a + 12, 0);
+        return 0;
+    }
+    if n == 24 {
+        store64(a, 0);
+        store64(a + 8, 0);
+        store64(a + 16, 0);
+        return 0;
+    }
+    if n == 64 {
+        store64(a, 0);
+        store64(a + 8, 0);
+        store64(a + 16, 0);
+        store64(a + 24, 0);
+        store64(a + 32, 0);
+        store64(a + 40, 0);
+        store64(a + 48, 0);
+        store64(a + 56, 0);
         return 0;
     }
     return hd_zero_n(a, n);
@@ -187,14 +216,35 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return 1;
 }
 
+// A constant n of 20 or 32 (an inlined call's argument) compares words
+// (20: the last one overlapping the second by four bytes).
 @total @span(a, n, b, n) fn hd_eqs(a: u64, b: u64, n: u64) -> u64 {
+    if n == 20 {
+        return ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8)) | (load64(a + 12) ^ load64(b + 12))) == 0;
+    }
+    if n == 32 {
+        return ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8)) | (load64(a + 16) ^ load64(b + 16)) | (load64(a + 24) ^ load64(b + 24))) == 0;
+    }
     return hd_eq(a, b, n);
 }
 
-// A constant n of 32 (an inlined call's argument) folds to four loads.
+// A constant n of 32, 28, 24, 20 or 16 (an inlined call's argument) folds
+// to word loads (28 and 20: the last overlapping by four bytes).
 @total @span(a, n) @pre(n <= 1048576) fn hd_iszero(a: u64, n: u64) -> u64 {
     if n == 32 {
         return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
+    }
+    if n == 28 {
+        return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 20)) == 0;
+    }
+    if n == 24 {
+        return (load64(a) | load64(a + 8) | load64(a + 16)) == 0;
+    }
+    if n == 20 {
+        return (load64(a) | load64(a + 8) | load64(a + 12)) == 0;
+    }
+    if n == 16 {
+        return (load64(a) | load64(a + 8)) == 0;
     }
     return hd_iszero_n(a, n);
 }
