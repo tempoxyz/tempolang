@@ -2,12 +2,12 @@
 // state is one u64 word in memory (an arena address), so several
 // independent streams (workload, disk faults) can run side by side.
 
-fn kvr_seed(st: u64, seed: u64) -> u64 {
+@total @span(st, 8) fn kvr_seed(st: u64, seed: u64) -> u64 {
     store64(st, wmul(seed, 0x9E3779B97F4A7C15) ^ 0xD1B54A32D192ED03);
     return 0;
 }
 
-fn kvr_next(st: u64) -> u64 {
+@total @span(st, 8) fn kvr_next(st: u64) -> u64 {
     let s = wadd(load64(st), 0x9E3779B97F4A7C15);
     store64(st, s);
     let z = s;
@@ -17,7 +17,6 @@ fn kvr_next(st: u64) -> u64 {
 }
 
 // Uniform-ish in 0..n-1 (n > 0; modulo bias is irrelevant here).
-fn kvr_below(st: u64, n: u64) -> u64 {
+@total @span(st, 8) @pre(n > 0) fn kvr_below(st: u64, n: u64) -> u64 {
     return kvr_next(st) % n;
 }
-@legacy;

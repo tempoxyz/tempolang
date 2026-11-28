@@ -29,11 +29,11 @@ fn kt_eq(a: u64, b: u64, n: u64) -> u64 {
 }
 
 fn main() -> u64 {
-    let buf = arena_alloc(1024);
-    let o1 = arena_alloc(64);
-    let o2 = arena_alloc(64);
-    let o3 = arena_alloc(64);
-    let w = arena_alloc(64);
+    let buf = mpt_block(1024, 0);
+    let o1 = mpt_block(64, 0);
+    let o2 = mpt_block(64, 0);
+    let o3 = mpt_block(64, 0);
+    let w = mpt_block(64, 0);
     let bad = 0;
     let vec = 0;
     // keccak256("") and keccak256("abc"), as little-endian u64 words
@@ -64,7 +64,7 @@ fn main() -> u64 {
         k_use_ref = 0;
         keccak256(buf, n, o3);
         if kt_eq(o1, o2, 32) == 0 || kt_eq(o1, o3, 32) == 0 {
-            bad = bad + 1;
+            bad = wadd(bad, 1);
         }
         cmp = cmp + 1;
         n = n + 1;
@@ -84,4 +84,3 @@ fn main() -> u64 {
     return 1;
 }
 
-@legacy;

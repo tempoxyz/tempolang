@@ -522,7 +522,7 @@ fn sd_dst() -> u64 {
 // --- genesis ----------------------------------------------------------------
 
 fn sd_word32(dst: u64) -> u64 {
-    let n = mv_unhex(sd_t + 3072);
+    let n = mv_unhex(sd_t + 3072, 1024);
     if n > 32 {
         exit(6);
     }
@@ -548,7 +548,7 @@ fn sd_genesis() -> u64 {
         let c = mv_in[mv_tok_s];
         if c == 'A' {
             mv_tok();
-            if mv_unhex(ab) != 20 {
+            if mv_unhex(ab, 32) != 20 {
                 exit(5);
             }
             mv_tok();
@@ -562,7 +562,7 @@ fn sd_genesis() -> u64 {
             mv_tok();
             sd_word32(ab + 64);
             mv_tok();
-            let cl = mv_unhex(mv_kb);
+            let cl = mv_unhex(mv_kb, 4194304);
             bk_state_set_account(ab, nonce, ab + 64, st_kempty);
             if cl > 0 {
                 bk_state_set_code(ab, mv_kb, cl);
@@ -577,7 +577,7 @@ fn sd_genesis() -> u64 {
             slots = slots + 1;
         } else if c == 'R' {
             mv_tok();
-            let wl = mv_unhex(mv_vb);
+            let wl = mv_unhex(mv_vb, 4194304);
             state_root(ab + 256);
             state_root_full(ab + 288);
             sd_roots = sd_roots + 2;

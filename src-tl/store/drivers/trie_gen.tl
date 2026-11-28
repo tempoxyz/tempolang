@@ -16,9 +16,8 @@
 //   trie_gen [tests] [seed]    needs lines.tl
 
 var tg_rng: u64;
-var tg_arg: [u8; 32];
 
-fn tg_next() -> u64 {
+@total fn tg_next() -> u64 {
     tg_rng = wadd(tg_rng, 0x9E3779B97F4A7C15);
     let z = tg_rng;
     z = wmul(z ^ (z >> 30), 0xBF58476D1CE4E5B9);
@@ -26,42 +25,26 @@ fn tg_next() -> u64 {
     return z ^ (z >> 31);
 }
 
-fn tg_below(n: u64) -> u64 {
-    return tg_next() % n;
-}
-
-fn tg_argnum(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
-    }
-    let l = argv(i, tg_arg, 0, 32);
-    let v = 0;
-    let j = 0;
-    while j < l fuel 32 {
-        v = v * 10 + (tg_arg[j] - '0');
-        j = j + 1;
-    }
-    return v;
-}
-
 const TG_MAXK = 160;
 const TG_KW = 48;
-var tg_keys: u64;
-var tg_klen: u64;
-@capacity(TG_MAXK, drop) var tg_nk: u64;
-var tg_buf: u64;
+const TG_NK = 224;
+var tg_keys: [u8; 10752];
+var tg_klen: [u64; TG_NK];
+@range(TG_MAXK) var tg_nk: u64;
+var tg_buf: [u8; 256];
 
 // A byte from a small alphabet (so nibbles collide) or any byte.
-fn tg_byte() -> u64 {
-    let p = tg_below(6);
+@total fn tg_byte() -> u64 {
+    let p = tg_next() % 6;
     if p == 0 { return 0x00; }
     if p == 1 { return 0x01; }
     if p == 2 { return 0x10; }
     if p == 3 { return 0xab; }
-    return tg_below(256);
+    return tg_next() % 256;
 }
 
-fn tg_hex(a: u64, n: u64) -> u64 {
+// The n bytes at a in hex, "-" when empty.
+@total @span(a, n) @pre(n <= 256) fn tg_hex(a: u64, n: u64) -> u64 {
     if n == 0 {
         mv_put('-');
         return 0;
@@ -70,36 +53,36 @@ fn tg_hex(a: u64, n: u64) -> u64 {
     return 0;
 }
 
-// Random value of 1..80 bytes at tg_buf; returns its length.
-fn tg_val() -> u64 {
-    let k = tg_below(5);
+// Random value of 1..80 bytes in tg_buf; returns its length.
+@total fn tg_val() -> u64 {
+    let k = tg_next() % 5;
     let n = 1;
     if k == 0 {
         n = 1;
     } else if k == 1 {
-        n = 1 + tg_below(8);
+        n = 1 + tg_next() % 8;
     } else if k == 2 {
-        n = 20 + tg_below(16);
+        n = 20 + tg_next() % 16;
     } else {
-        n = 1 + tg_below(80);
+        n = 1 + tg_next() % 80;
     }
     let i = 0;
-    while i < n fuel 128 {
-        store8(tg_buf + i, tg_byte());
+    while i < n && i < 128 fuel 128 {
+        tg_buf[i] = tg_byte();
         i = i + 1;
     }
     return n;
 }
 
-// Key i is a prefix of j or j of i.
-fn tg_prefix_rel(a: u64, al: u64, b: u64, bl: u64) -> u64 {
+// Key a is a prefix of b or b of a (keys ki and kj, of al and bl bytes).
+@total @pre(ki < TG_NK && kj < TG_NK && al <= TG_KW && bl <= TG_KW) fn tg_prefix_rel(ki: u64, al: u64, kj: u64, bl: u64) -> u64 {
     let m = al;
     if bl < m {
         m = bl;
     }
     let i = 0;
-    while i < m fuel 64 {
-        if load8(a + i) != load8(b + i) {
+    while i < m && i < TG_KW fuel 64 {
+        if tg_keys[TG_KW * ki + i] != tg_keys[TG_KW * kj + i] {
             return 0;
         }
         i = i + 1;
@@ -107,87 +90,102 @@ fn tg_prefix_rel(a: u64, al: u64, b: u64, bl: u64) -> u64 {
     return 1;
 }
 
-// New key of length l at slot tg_nk, grown from an earlier key's prefix.
-fn tg_newkey(l: u64) -> u64 {
-    let ka = tg_keys + TG_KW * tg_nk;
+// New key of length l (<= 32) at slot tg_nk, grown from an earlier key's
+// prefix.
+@total @pre(l <= 32) fn tg_newkey(l: u64) -> u64 {
+    let nk = tg_nk;
+    let ka = TG_KW * nk;
     let keep = 0;
-    if tg_nk > 0 && tg_below(3) != 0 {
-        let src = tg_below(tg_nk);
-        keep = tg_below(l + 1);
-        if keep > load64(tg_klen + 8 * src) {
-            keep = load64(tg_klen + 8 * src);
+    if nk > 0 && tg_next() % 3 != 0 {
+        let src = tg_next() % nk;
+        keep = tg_next() % (l + 1);
+        if keep > tg_klen[src] {
+            keep = tg_klen[src];
         }
         let j = 0;
-        while j < keep fuel 64 {
-            store8(ka + j, load8(tg_keys + TG_KW * src + j));
+        while j < keep && j < TG_KW fuel 64 {
+            tg_keys[ka + j] = tg_keys[TG_KW * src + j];
             j = j + 1;
         }
     }
     let j = keep;
-    while j < l fuel 64 {
-        store8(ka + j, tg_byte());
+    while j < l && j < TG_KW fuel 64 {
+        tg_keys[ka + j] = tg_byte();
         j = j + 1;
     }
-    store64(tg_klen + 8 * tg_nk, l);
-    return ka;
+    tg_klen[nk] = l;
+    return nk;
 }
 
-fn tg_kv_ops(kind: u64) -> u64 {
-    let fixed = 1 + tg_below(32);
-    let ops = 1 + tg_below(120);
+// Key ki (its length from tg_klen) in hex.
+@total @pre(ki < TG_NK) fn tg_key_hex(ki: u64) -> u64 {
+    let kl = tg_klen[ki];
+    if kl > TG_KW {
+        kl = TG_KW;
+    }
+    tg_hex(bufaddr(tg_keys) + TG_KW * ki, kl);
+    return 0;
+}
+
+@total fn tg_kv_ops(kind: u64) -> u64 {
+    let fixed = 1 + tg_next() % 32;
+    let ops = 1 + tg_next() % 120;
     let i = 0;
-    while i < ops fuel 1024 {
-        let r = tg_below(10);
+    while i < ops && i < 1024 fuel 1024 {
+        let r = tg_next() % 10;
         let ki = 0;
-        if tg_nk == 0 || (r < 6 && tg_nk < TG_MAXK) {
+        let ok = 1;
+        let nk = tg_nk;
+        if nk == 0 || (r < 6 && nk < TG_MAXK) {
             let l = fixed;
             if kind != 0 {
-                l = 1 + tg_below(10);
+                l = 1 + tg_next() % 10;
             }
             let ka = tg_newkey(l);
-            let ok = 1;
             if kind == 1 {
                 let j = 0;
-                while j < tg_nk fuel TG_MAXK {
-                    if tg_prefix_rel(ka, l, tg_keys + TG_KW * j, load64(tg_klen + 8 * j)) == 1 {
+                while j < nk && j < TG_MAXK fuel TG_MAXK {
+                    let jl = tg_klen[j];
+                    if jl <= TG_KW && tg_prefix_rel(ka, l, j, jl) == 1 {
                         ok = 0;
                     }
                     j = j + 1;
                 }
             }
-            if ok == 0 {
-                i = i + 1;
-                continue;
-            }
-            ki = tg_nk;
-            if tg_nk < TG_MAXK {
-                tg_nk = tg_nk + 1;
+            if ok == 1 {
+                ki = nk;
+                if nk < TG_MAXK {
+                    tg_nk = nk + 1;
+                }
             }
         } else {
-            ki = tg_below(tg_nk);
+            ki = tg_next() % nk;
         }
-        let ka = tg_keys + TG_KW * ki;
-        let kl = load64(tg_klen + 8 * ki);
-        if r >= 8 {
-            mv_put('D'); mv_put(' ');
-            tg_hex(ka, kl);
-        } else {
-            let vl = tg_val();
-            mv_put('P'); mv_put(' ');
-            tg_hex(ka, kl);
-            mv_put(' ');
-            tg_hex(tg_buf, vl);
+        if ok == 1 {
+            if r >= 8 {
+                mv_put('D'); mv_put(' ');
+                tg_key_hex(ki);
+            } else {
+                let vl = tg_val();
+                mv_put('P'); mv_put(' ');
+                tg_key_hex(ki);
+                mv_put(' ');
+                if vl > 256 {
+                    vl = 256;
+                }
+                tg_hex(bufaddr(tg_buf), vl);
+            }
+            mv_put('\n');
         }
-        mv_put('\n');
         i = i + 1;
     }
     return 0;
 }
 
 // A big-endian word of 0..n random bytes (n <= 32), often small or zero.
-fn tg_word(n: u64) -> u64 {
-    let l = tg_below(n + 1);
-    if tg_below(4) == 0 {
+@total @pre(n <= 32) fn tg_word(n: u64) -> u64 {
+    let l = tg_next() % (n + 1);
+    if tg_next() % 4 == 0 {
         l = 0;
     }
     if l == 0 {
@@ -195,60 +193,61 @@ fn tg_word(n: u64) -> u64 {
         return 0;
     }
     let i = 0;
-    while i < l fuel 32 {
-        store8(tg_buf + i, tg_below(256));
+    while i < l && i < 32 fuel 32 {
+        tg_buf[i] = tg_next() % 256;
         i = i + 1;
     }
-    mv_hexout(tg_buf, l);
+    mv_hexout(bufaddr(tg_buf), l);
     return 0;
 }
 
-fn tg_state() -> u64 {
-    let na = 1 + tg_below(60);
+@total fn tg_state() -> u64 {
+    let na = 1 + tg_next() % 60;
     let i = 0;
-    while i < na fuel 64 {
+    while i < na && i < 64 fuel 64 {
         // a repeated address now and then: the later listing wins
-        let ka = tg_keys + TG_KW * tg_nk;
-        if tg_nk > 0 && (tg_nk == TG_MAXK || tg_below(8) == 0) {
-            ka = tg_keys + TG_KW * tg_below(tg_nk);
+        let nk = tg_nk;
+        let ki = nk;
+        if nk > 0 && (nk == TG_MAXK || tg_next() % 8 == 0) {
+            ki = tg_next() % nk;
         } else {
             let j = 0;
             while j < 20 fuel 20 {
-                store8(ka + j, tg_byte());
+                tg_keys[TG_KW * nk + j] = tg_byte();
                 j = j + 1;
             }
-            if tg_nk < TG_MAXK {
-                tg_nk = tg_nk + 1;
+            if nk < TG_MAXK {
+                tg_nk = nk + 1;
             }
         }
         mv_put('A'); mv_put(' ');
-        mv_hexout(ka, 20);
+        mv_hexout(bufaddr(tg_keys) + TG_KW * ki, 20);
         mv_put(' ');
         tg_word(8);
         mv_put(' ');
         tg_word(32);
         mv_put(' ');
         let cl = 0;
-        if tg_below(3) == 0 {
-            cl = 1 + tg_below(100);
+        if tg_next() % 3 == 0 {
+            cl = 1 + tg_next() % 100;
         }
         let j = 0;
-        while j < cl fuel 128 {
-            store8(tg_buf + j, tg_below(256));
+        while j < cl && j < 128 fuel 128 {
+            tg_buf[j] = tg_next() % 256;
             j = j + 1;
         }
-        tg_hex(tg_buf, cl);
+        tg_hex(bufaddr(tg_buf), cl);
         mv_put('\n');
-        let ns = tg_below(30);
-        if tg_below(3) == 0 {
+        let ns = tg_next() % 30;
+        if tg_next() % 3 == 0 {
             ns = 0;
         }
         j = 0;
-        while j < ns fuel 32 {
+        while j < ns && j < 32 fuel 32 {
             mv_put('K'); mv_put(' ');
-            if tg_below(4) == 0 {
+            if tg_next() % 4 == 0 {
                 // a small slot, so repeats happen
-                mv_num(tg_below(4));
+                mv_num(tg_next() % 4);
             } else {
                 tg_word(32);
             }
@@ -263,14 +262,11 @@ fn tg_state() -> u64 {
 }
 
 fn main() -> u64 {
-    let tests = tg_argnum(1, 400);
-    let seed = tg_argnum(2, 1);
-    tg_keys = arena_alloc(TG_KW * (TG_MAXK + 64));
-    tg_klen = arena_alloc(8 * (TG_MAXK + 64));
-    tg_buf = arena_alloc(256);
+    let tests = mv_argnum(1, 400);
+    let seed = mv_argnum(2, 1);
     tg_rng = wmul(seed, 0xD1B54A32D192ED03);
     let t = 0;
-    while t < tests fuel 1099511627776 {
+    while t < tests && t < 1099511627776 fuel 1099511627776 {
         let kind = t % 4;
         tg_nk = 0;
         mv_put('T'); mv_put(' '); mv_put('g');
@@ -290,4 +286,3 @@ fn main() -> u64 {
     mv_flush();
     return 0;
 }
-@legacy;

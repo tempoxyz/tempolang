@@ -6,8 +6,8 @@
 fn main() -> u64 {
     mm_init();
     let vl = 1048576;
-    let v = mmap(vl);
-    let k = mmap(64);
+    let v = mpt_block(vl, 1);
+    let k = mpt_block(64, 1);
     let i = 0;
     while i < 320 fuel 1000 {
         store8(v, i & 255);
@@ -18,14 +18,17 @@ fn main() -> u64 {
         mm_put(k, 4, v, vl);
         i = i + 1;
     }
-    if mm_pp - mm_pool < 320 * vl {
+    if mm_pp < mm_pool {
+        return 1;
+    }
+    let used = mm_pp - mm_pool;
+    if used < 320 * vl {
         return 1;
     }
     mv_put('m'); mv_put('m'); mv_put('_'); mv_put('p'); mv_put('o'); mv_put('o'); mv_put('l');
     mv_put(' '); mv_put('m'); mv_put('i'); mv_put('b'); mv_put('=');
-    mv_num((mm_pp - mm_pool) >> 20);
+    mv_num(used >> 20);
     mv_put('\n');
     mv_flush();
     return 0;
 }
-@legacy;
