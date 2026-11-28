@@ -1,4 +1,3 @@
-@legacy;
 // Original tl-follow policy, not an embedded sh program. jq/curl/genesis/
 // fetch/build remain external argv helpers; no shell -c and no fallback.
 var mf_root: u64;
@@ -62,45 +61,65 @@ var mf_rejected: [u8; 22] = "tl-follow: snapshot ";
 var mf_rebuild: [u8; 36] = " rejected, rebuilding from genesis\n";
 var mf_restart: [u8; 55] = "tl-follow: the block stream ended, starting over\n";
 
+// The raw path syscalls: the checker does not model a path's run to its NUL.
+@trusted("execve(2) (nr 59: path the executable, a and b the 0-terminated mf_av and mf_env tables) or access(2), chdir(2), unlink(2) (nr 21, 80, 87) of path: every string passed is NUL-terminated (a literal, an argv copy or an mf_pool string mf_len measured)")
+fn mf_sys_abi(nr: u64, path: u64, a: u64, b: u64) -> u64 {
+    if nr != 59 && nr != 21 && nr != 80 && nr != 87 { exit(70); }
+    return syscall6(nr, path, a, b, 0, 0, 0);
+}
+fn mf_exec_abi(exe: u64, av: u64, env: u64) -> u64 {
+    return mf_sys_abi(59, exe, av, env);
+}
+fn mf_path(nr: u64, path: u64, mode: u64) -> u64 {
+    mf_len(path);
+    return mf_sys_abi(nr, path, mode, 0);
+}
 fn mf_pause(value: u64) -> u64 {
     mf_args(bufaddr(mf_sleep)); mf_arg(value);
     let st = mf_run(0); if st != 0 { exit(st); } return 0;
 }
-fn mf_line(tag: u64, value: u64) -> u64 {
-    mf_text(1, tag); mf_text(1, value); return mf_text(1, bufaddr(mf_nl));
+// A literal tag (a tc-byte array), a pool string and a newline on stdout.
+@span(tag, tc) fn mf_line(tag: u64, tc: u64, value: u64) -> u64 {
+    mf_say(1, tag, tc); mf_text(1, value); return mf_say(1, bufaddr(mf_nl), 2);
 }
 fn mf_pick() -> u64 {
     let tries = 0; let n = mf_len(mf_rpcs);
+    if n >= MF_CAP { return rt_fatal(70); }
+    let s = mf_at(mf_rpcs, n);
     while tries < 600 fuel 600 {
-        let i = 0;
-        while i < n fuel MF_CAP {
-            let a = mf_token_start(mf_rpcs, n, i); if a >= n { break; }
-            let b = mf_token_end(mf_rpcs, n, a); i = b;
-            flb_copy(bufaddr(mf_url), MF_CAP, mf_rpcs + a, b - a);
+        // Each token takes at least one byte, so n < MF_CAP rounds cover them.
+        let i = 0; let round = 0;
+        while i < n && round < MF_CAP fuel MF_CAP {
+            round = round + 1;
+            let a = mf_token_start(s, n, i); if a >= n { break; }
+            let b = mf_token_end(s, n, a); i = b;
+            if b < a || b > n { return rt_fatal(70); }
+            let k = b - a;
+            flb_copy(bufaddr(mf_url), MF_CAP, flb_prefix(s + a, n - a, k), k);
             mf_args(bufaddr(mf_curl)); mf_arg(bufaddr(mf_sf));
             mf_arg(bufaddr(mf_m)); mf_arg(bufaddr(mf_5)); mf_arg(bufaddr(mf_X)); mf_arg(bufaddr(mf_POST));
             mf_arg(bufaddr(mf_H)); mf_arg(bufaddr(mf_type)); mf_arg(bufaddr(mf_data));
             mf_arg(bufaddr(mf_request)); mf_arg(bufaddr(mf_url));
-            if mf_run(2) == 0 { mf_rpc = bufaddr(mf_url); return 0; }
+            if mf_run(2) == 0 { mf_rpc = mf_lit(bufaddr(mf_url), MF_CAP); return 0; }
         }
         tries = tries + 1; if tries < 600 { mf_pause(bufaddr(mf_1)); }
     }
-    mf_text(2, bufaddr(mf_norpc)); mf_text(2, mf_rpcs); mf_text(2, bufaddr(mf_nl)); exit(1); return 1;
+    mf_say(2, bufaddr(mf_norpc), 23); mf_text(2, mf_rpcs); mf_say(2, bufaddr(mf_nl), 2); exit(1); return 1;
 }
 fn mf_produce(next: u64) -> u64 {
     if next > 1 {
         mf_args(bufaddr(mf_jq)); mf_arg(bufaddr(mf_r)); mf_arg(bufaddr(mf_qchain)); mf_arg(mf_genesis_path); mf_run(0);
     } else {
-        mf_args(bufaddr(mf_sh)); mf_arg(mf_cat(mf_root, bufaddr(mf_genpath)));
+        mf_args(bufaddr(mf_sh)); mf_arg(mf_cat(mf_root, bufaddr(mf_genpath), 25));
         mf_arg(mf_genesis_path); mf_arg(mf_rpc); mf_genesis();
     }
-    mf_line(bufaddr(mf_E), mf_epoch);
+    mf_line(bufaddr(mf_E), 3, mf_epoch);
     if mf_len(mf_snap) != 0 {
-        mf_text(1, bufaddr(mf_P)); mf_text(1, mf_every); mf_text(1, bufaddr(mf_space));
-        mf_text(1, mf_snap); mf_text(1, bufaddr(mf_nl));
+        mf_say(1, bufaddr(mf_P), 3); mf_text(1, mf_every); mf_say(1, bufaddr(mf_space), 2);
+        mf_text(1, mf_snap); mf_say(1, bufaddr(mf_nl), 2);
     }
-    if next > 1 { mf_line(bufaddr(mf_U), mf_snap); }
-    mf_args(bufaddr(mf_sh)); mf_arg(mf_cat(mf_root, bufaddr(mf_fetchpath)));
+    if next > 1 { mf_line(bufaddr(mf_U), 3, mf_snap); }
+    mf_args(bufaddr(mf_sh)); mf_arg(mf_cat(mf_root, bufaddr(mf_fetchpath), 36));
     mf_arg(mf_rpc); mf_arg(mf_dec(next)); mf_arg(mf_count); return mf_run(0);
 }
 fn mf_pipeline(next: u64) -> u64 {
@@ -112,28 +131,37 @@ fn mf_pipeline(next: u64) -> u64 {
         if fd != 0 { sys_close(fd); }
         // Unlike helper lookup, the original follower is a direct path.
         mf_av[0] = mf_bin; mf_av[1] = 0;
+        mf_len(mf_bin);
         mf_exec_abi(mf_bin, mf_av, mf_env); exit(127);
     }
     sys_close(fd);
     if slt(follower, 0) { return rt_fatal(71); }
     let st = sys_wait(follower); sys_wait(producer); return st;
 }
+// Whether the block count is anything but the one-byte "0" (a finite run).
+fn mf_finite() -> u64 {
+    let cn = mf_len(mf_count);
+    if cn != 1 { return 1; }
+    let cs = mf_at(mf_count, cn);
+    return flb_eq(flb_prefix(cs, cn, 1), bufaddr(mf_0), 1) == 0;
+}
 fn mf_main() -> u64 {
     mf_init();
     if argc() < 3 { return 64; }
-    mf_root = mf_get(bufaddr(mf_rootkey)); if mf_len(mf_root) == 0 { return 64; }
-    mf_genesis_path = sys_argv(1); mf_rpcs = sys_argv(2);
-    mf_count = bufaddr(mf_0);
-    if argc() > 3 { let p = sys_argv(3); if mf_len(p) != 0 { mf_count = p; } }
-    let mix = mf_default(bufaddr(mf_mixnet), mf_cat(mf_default(bufaddr(mf_home), bufaddr(mf_empty)), bufaddr(mf_mixsuffix)));
-    mf_assign(bufaddr(mf_mixnet), mix);
-    mf_bin = mf_default(bufaddr(mf_binkey), mf_cat(mix, bufaddr(mf_bindefault)));
-    mf_assign(bufaddr(mf_BIN), mf_bin);
-    let tlc = mf_default(bufaddr(mf_tlc), mf_cat(mf_root, bufaddr(mf_tlcdefault))); mf_set(bufaddr(mf_tlc), tlc);
-    mf_snap = mf_default(bufaddr(mf_snapkey), bufaddr(mf_empty));
-    mf_every = mf_default(bufaddr(mf_everykey), bufaddr(mf_100));
-    mf_assign(bufaddr(mf_snapkey), mf_snap); mf_assign(bufaddr(mf_everykey), mf_every);
-    if syscall6(21, mf_bin, 1, 0, 0, 0, 0) != 0 {
+    mf_root = mf_get(bufaddr(mf_rootkey), 20); if mf_len(mf_root) == 0 { return 64; }
+    mf_genesis_path = sys_argv(1); mf_rpcs = mf_argv(2);
+    mf_count = mf_lit(bufaddr(mf_0), 2);
+    if argc() > 3 { let p = mf_argv(3); if mf_len(p) != 0 { mf_count = p; } }
+    let empty = mf_lit(bufaddr(mf_empty), 1);
+    let mix = mf_default(bufaddr(mf_mixnet), 7, mf_cat(mf_default(bufaddr(mf_home), 5, empty), bufaddr(mf_mixsuffix), 8));
+    mf_assign(bufaddr(mf_mixnet), 7, mix);
+    mf_bin = mf_default(bufaddr(mf_binkey), 14, mf_cat(mix, bufaddr(mf_bindefault), 22));
+    mf_assign(bufaddr(mf_BIN), 4, mf_bin);
+    let tlc = mf_default(bufaddr(mf_tlc), 4, mf_cat(mf_root, bufaddr(mf_tlcdefault), 21)); mf_set(bufaddr(mf_tlc), 4, tlc);
+    mf_snap = mf_default(bufaddr(mf_snapkey), 5, empty);
+    mf_every = mf_default(bufaddr(mf_everykey), 11, mf_lit(bufaddr(mf_100), 4));
+    mf_assign(bufaddr(mf_snapkey), 5, mf_snap); mf_assign(bufaddr(mf_everykey), 11, mf_every);
+    if mf_path(21, mf_bin, 1) != 0 {
         mf_args(bufaddr(mf_dirname)); mf_arg(mf_bin); let dir = mf_capture();
         mf_args(bufaddr(mf_mkdir)); mf_arg(bufaddr(mf_p)); mf_arg(dir);
         let status = mf_run(0); if status != 0 { return status; }
@@ -141,28 +169,28 @@ fn mf_main() -> u64 {
         flush(); let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if slt(pid, 0) { return 71; }
         if pid == 0 {
-            if syscall6(80, mf_root, 0, 0, 0, 0, 0) != 0 { exit(74); }
-            mf_set(bufaddr(mf_STATE), bufaddr(mf_full));
-            mf_args(bufaddr(mf_sh)); mf_arg(mf_cat(mf_root, bufaddr(mf_build))); mf_arg(tlc); mf_arg(mf_bin); exit(mf_run(1));
+            if mf_path(80, mf_root, 0) != 0 { exit(74); }
+            mf_set(bufaddr(mf_STATE), 12, mf_lit(bufaddr(mf_full), 5));
+            mf_args(bufaddr(mf_sh)); mf_arg(mf_cat(mf_root, bufaddr(mf_build), 31)); mf_arg(tlc); mf_arg(mf_bin); exit(mf_run(1));
         }
         status = sys_wait(pid); if status != 0 { return status; }
     }
     mf_args(bufaddr(mf_jq)); mf_arg(bufaddr(mf_r)); mf_arg(bufaddr(mf_qepoch)); mf_arg(mf_genesis_path);
-    mf_epoch = mf_capture(); mf_set(bufaddr(mf_EPOCH), mf_epoch); mf_set(bufaddr(mf_PRE), bufaddr(mf_0));
+    mf_epoch = mf_capture(); mf_set(bufaddr(mf_EPOCH), 6, mf_epoch); mf_set(bufaddr(mf_PRE), 4, mf_lit(bufaddr(mf_0), 2));
     let floor = mf_used; let rounds = 0;
     while rounds < 1073741824 fuel 1073741824 {
         rounds = rounds + 1; mf_used = floor; mf_pick(); let next = mf_next(mf_snap);
-        mf_text(2, bufaddr(mf_from)); mf_text(2, mf_dec(next)); mf_text(2, bufaddr(mf_over)); mf_text(2, mf_rpc); mf_text(2, bufaddr(mf_nl));
+        mf_say(2, bufaddr(mf_from), 23); mf_text(2, mf_dec(next)); mf_say(2, bufaddr(mf_over), 7); mf_text(2, mf_rpc); mf_say(2, bufaddr(mf_nl), 2);
         let st = mf_pipeline(next);
-        let action = mf_after(st, flb_eq(mf_count, bufaddr(mf_0), 1) == 0 || mf_len(mf_count) != 1);
+        let action = mf_after(st, mf_finite());
         if action == 1 {
-            mf_text(2, bufaddr(mf_rejected)); mf_text(2, mf_snap); mf_text(2, bufaddr(mf_rebuild));
-            let removed = syscall6(87, mf_snap, 0, 0, 0, 0, 0);
+            mf_say(2, bufaddr(mf_rejected), 22); mf_text(2, mf_snap); mf_say(2, bufaddr(mf_rebuild), 36);
+            let removed = mf_path(87, mf_snap, 0);
             if removed != 0 && removed != wsub(0, 2) { return 74; }
             continue;
         }
         if action == 2 { return st; } if action == 3 { return 0; }
-        mf_text(2, bufaddr(mf_restart)); mf_pause(bufaddr(mf_5));
+        mf_say(2, bufaddr(mf_restart), 55); mf_pause(bufaddr(mf_5));
     }
     return 70;
 }

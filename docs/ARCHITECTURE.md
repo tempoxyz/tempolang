@@ -1665,7 +1665,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 64.8% of src-tl function lines.
 
-Ratchet: legacy files <= 270 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 265 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2180,6 +2180,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
+| `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
 | `src-tl/exec/alist.tl` | `al_ahtp` | al_aht is 0 or the 8 * AL_AHT-byte block al_init made (its only assignment); halts on 0 |
 | `src-tl/exec/alist.tl` | `al_kp` | al_k is 0 or the 32 * AL_KMAX-byte block al_init made (its only assignment); halts on 0 |
@@ -2511,6 +2512,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/mem.tl` | `mem_alloc8` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/lib/mem.tl` | `mem_at` | address inside a span; @pre and a halting check keep i within it |
+| `src-tl/mixnet_follow/follow.tl` | `mf_sys_abi` | execve(2) (nr 59: path the executable, a and b the 0-terminated mf_av and mf_env tables) or access(2), chdir(2), unlink(2) (nr 21, 80, 87) of path: every string passed is NUL-terminated (a literal, an argv copy or an mf_pool string mf_len measured) |
 | `src-tl/net/args.tl` | `na_arg` | argv: copies argument i into na_a[0..4095) |
 | `src-tl/net/args.tl` | `na_write` | write(2) of na_e[0..n), n <= 4096 |
 | `src-tl/net/bstore.tl` | `bs_tld` | bs_tab halts unless word i is inside word table k (a bs_open mem_alloc64 span of its length) |

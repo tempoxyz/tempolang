@@ -3,8 +3,8 @@
 var tsh_out: [u8; 32];
 var tsh_msg: [u8; 128];
 var tsh_hex: [u8; 48];
-var tsh_ok: u64;
-var tsh_n: u64;
+@range(64) var tsh_ok: u64;
+@range(64) var tsh_n: u64;
 var tsh_l1: [u8; 4] = "abc";
 var tsh_e1: [u8; 48] = "a9993e364706816aba3e25717850c26c9cd0d89d";
 var tsh_l2: [u8; 64] = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
@@ -14,15 +14,27 @@ var tsh_e4: [u8; 48] = "34aa973cd4c4daa4f61eeb2bdbad27316534016f";
 var tsh_key: [u8; 32] = "dGhlIHNhbXBsZSBub25jZQ==";
 var tsh_acc: [u8; 32] = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
 
-fn tsh_len(s: u64) -> u64 {
+// Length of the NUL-terminated string in s[0..cap] (cap if none).
+@span(s, cap) fn tsh_len(s: u64, cap: u64) -> u64 {
     let n = 0;
-    while load8(s + n) != 0 fuel 4096 {
+    while n < cap && mem_ld8(s, cap, n) != 0 fuel 4096 {
         n = n + 1;
     }
     return n;
 }
 
-fn tsh_check(p: u64, n: u64, e: u64) -> u64 {
+// Counts one vector, and one pass when ok is 1.
+fn tsh_count(ok: u64) -> u64 {
+    if tsh_n < 64 {
+        tsh_n = tsh_n + 1;
+    }
+    if ok == 1 && tsh_ok < 64 {
+        tsh_ok = tsh_ok + 1;
+    }
+    return 0;
+}
+
+@span(p, n, e, 40) @pre(n <= 1048576) fn tsh_check(p: u64, n: u64, e: u64) -> u64 {
     sha1_to(p, n, bufaddr(tsh_out));
     let i = 0;
     while i < 20 fuel 20 {
@@ -31,10 +43,10 @@ fn tsh_check(p: u64, n: u64, e: u64) -> u64 {
         tsh_hex[2 * i + 1] = hex_nib(b & 15);
         i = i + 1;
     }
-    tsh_n = tsh_n + 1;
     if mem_eq(bufaddr(tsh_hex), e, 40) == 1 {
-        tsh_ok = tsh_ok + 1;
+        tsh_count(1);
     } else {
+        tsh_count(0);
         put('x'); put(' ');
         let j = 0;
         while j < 40 fuel 40 {
@@ -48,22 +60,26 @@ fn tsh_check(p: u64, n: u64, e: u64) -> u64 {
 
 fn main() -> u64 {
     tsh_check(bufaddr(tsh_l1), 3, bufaddr(tsh_e1));
-    tsh_check(bufaddr(tsh_l2), tsh_len(bufaddr(tsh_l2)), bufaddr(tsh_e2));
+    let n2 = tsh_len(bufaddr(tsh_l2), 64);
+    if n2 > 64 {
+        exit(1);
+    }
+    tsh_check(bufaddr(tsh_l2), n2, bufaddr(tsh_e2));
     tsh_check(bufaddr(tsh_l1), 0, bufaddr(tsh_e3));
     // a million 'a'
-    let big = mmap(1000000);
+    let big = rt_alloc(1000000);
     let i = 0;
     while i < 1000000 fuel 1000000 {
-        store8(big + i, 'a');
+        mem_st8(big, 1000000, i, 'a');
         i = i + 1;
     }
     tsh_check(big, 1000000, bufaddr(tsh_e4));
     // Sec-WebSocket-Accept of RFC 6455's sample key
     let n = rws_accept(bufaddr(tsh_key), 24, bufaddr(tsh_msg));
-    tsh_n = tsh_n + 1;
     if n == 28 && mem_eq(bufaddr(tsh_msg), bufaddr(tsh_acc), 28) == 1 {
-        tsh_ok = tsh_ok + 1;
+        tsh_count(1);
     } else {
+        tsh_count(0);
         put('x'); put(' '); put_num(n); put(' ');
         let j = 0;
         while j < n && j < 60 fuel 60 {
@@ -83,4 +99,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
