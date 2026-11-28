@@ -2418,8 +2418,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_fresh` | madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh |
 | `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
 | `src-tl/exec/par_ahead.tl` | `pax_clonep` | clone(2) CLONE_PARENT   SIGCHLD on the caller's stack, as fork(2) but a child of the caller's parent (the committer): its pid, 0 in it |
-| `src-tl/exec/par_ahead.tl` | `pax_dead` | import.tl's imp_px_dead: wait4(2) WNOHANG on worker w |
-| `src-tl/exec/par_ahead.tl` | `pax_us` | import.tl's imp_px_us: the monotonic clock in microseconds |
 | `src-tl/exec/par_ahead.tl` | `pax_settle` | node state interface: the backend's state_par_settle |
 | `src-tl/exec/par_ahead.tl` | `pax_abort` | node state interface: the backend's state_abort |
 | `src-tl/exec/par_ahead.tl` | `pax_sbegin0` | node state interface: state_begin_block without a number or root (a worker's log replay) |
@@ -2427,14 +2425,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_destroy` | node state interface: the backend's state_destroy |
 | `src-tl/exec/par_ahead.tl` | `pax_blk_open` | import.tl's imp_block_env and imp_u, the state's state_begin_block, then exec_block_begin on the env |
 | `src-tl/exec/par_ahead.tl` | `pax_dec` | node codec's dec_field over the len bytes at p into the parse tables' block 0: 0 when the block decodes whole |
-| `src-tl/exec/par_ahead.tl` | `pax_owner` | import.tl's imp_px_owner: the owner word of parse slot t from sender word s |
-| `src-tl/exec/par_ahead.tl` | `pax_blk` | import.tl's imp_pa_blk on the decoded block: with keys 1 its fork for the keys of its transactions (imp_px_kblk); with root 1, 1 when its transactions root matches its header's |
 | `src-tl/exec/par_ahead.tl` | `pax_keys` | import.tl's imp_px_keys: parse slot t's predicted keys into side-table entry gk |
 | `src-tl/exec/par_ahead.tl` | `pax_sslice` | import.tl's imp_px_sched: owners for window transactions [g, g + n) from their headers and side-table entries |
-| `src-tl/exec/par_ahead.tl` | `pax_sched_put` | import.tl's imp_px_sched_put: the summary's TL_PX_SCHED counters |
 | `src-tl/exec/par_ahead.tl` | `pax_tmeta` | import.tl's imp_px_meta on decoded parse slot t: imp_is_system (bit 0), with TL_PAR_XPTR whether imp_px_ltag tags it PX_TEXP (bit 1); with all 1 its payment and subblock nonce bits too |
 | `src-tl/exec/par_ahead.tl` | `pax_recover_q` | sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position |
-| `src-tl/exec/par_ahead.tl` | `pax_sigbatch` | import.tl's imp_sigbatch: TL_SIGBATCH, read once |
 | `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
 | `src-tl/exec/pc_jit.tl` | `pcj_stp` | pcx_st and xjn_st are 0 or the 512-byte blocks pcj_setup and crypto/x86_jit.tl allocate (their only assignments); halts on 0 |
 | `src-tl/exec/pc_jit.tl` | `pcj_run` | call into generated code: the sha256 block function on the 512-byte state st and the n blocks at src |
@@ -2745,7 +2739,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/hex.tl` | `nd_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/node/hex.tl` | `nd_reap` | kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte st, again while wait4 returns -EINTR |
 | `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |
-| `src-tl/node/import.tl` | `imp_wm_ld` | imp_wm_box is 0 or the shared 4096-byte mapping vpx_init made (its only assignment); w < PX_MAXW (16) and k < 4 keep 1024 + 32 * w + 8 * k + 8 <= 1536; halts otherwise |
+| `src-tl/node/import.tl` | `imp_px_futex` | futex(2) FUTEX_WAIT or FUTEX_WAKE (shared) on the 8-byte word a spans, its timeout the 16-byte imp_px_fts or none: the kernel reads nothing else |
+| `src-tl/node/import.tl` | `imp_px_proc` | setpgid(2) (nr 109) or clone(2) (nr 56) with flags CLONE_PARENT and SIGCHLD (32785) and no stack: no memory arguments; halts on any other call |
+| `src-tl/node/import.tl` | `imp_pa_at` | imp_pa_tab is 0 or exec/par_ahead.tl's pax_tab, the nd_shm map of PAX_REG0 + pax_w * PAX_WREG bytes pax_init makes (never unmapped): its control page, headers and the record regions whose offsets and lengths the headers hold; halts on 0 and on an offset or length past 2^40 |
+| `src-tl/node/import.tl` | `imp_env_read` | open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most IMP_ENVCAP |
+| `src-tl/node/import.tl` | `imp_px_pop` | madvise(2) MADV_POPULATE_WRITE (23) of the whole pages over [a, a + len): it only faults in pages already mapped read-write, and fails harmlessly past them |
 | `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
 | `src-tl/node/import.tl` | `cr_self` | raw store of the event count of slot s < CR_SLOTS of the trace map cr_init made |
 | `src-tl/node/import.tl` | `cr_ev` | appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ |
@@ -2793,7 +2791,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pipe.tl` | `pp_xseal` | node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0 |
 | `src-tl/node/pipe.tl` | `pp_xblock` | node/propose.tl's pr_block (@legacy, not checked yet): the block of pr_sel on the parent record into pr_buf; its length |
 | `src-tl/node/pipe.tl` | `pp_xpropose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
-| `src-tl/node/pipe.tl` | `pp_xenv` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/pipe.tl` | `pp_xhist` | store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten |
 | `src-tl/node/pipe.tl` | `pp_xbytes` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on n > PR_CAP |
 | `src-tl/node/pipe.tl` | `pp_xbuf` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP |
@@ -2852,7 +2849,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vg_dwbp` | vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0 |
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded |
-| `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_px_getenv` | node/import.tl's imp_px_getenv (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_begin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
@@ -2903,12 +2899,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_payp` | vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_bufp` | vpx_buf is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_ehp` | vpx_eh is 0 or the VPX_HDR-byte arena block vpx_init allocates (its only assignment; the arena never frees); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_boxp` | imp_wm_box is 0 or the 4096-byte shared mailbox vpx_init maps with nd_shm (its only nonzero assignment; never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_wpayp` | imp_wm_pay is the WM_PAY-byte shared payload vpx_init maps with nd_shm (its only assignment; imp_wm_box stays 0 unless both mapped; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_fxp` | pr_fx is 0 or the PR_FX_SZ-byte shared mapping node/propose.tl's pr_fork made (its only assignment, never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_hdrs` | imp_px_mem is 0 or the shared mapping of PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG + 4096 bytes node/import.tl's imp_px_init (or imp_px_own) maps, never unmapped while it holds it with imp_px_w != 0; its first PX_HDR * IMP_MAX_TX bytes are the transaction headers; halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_slots` | imp_px_mem as for vpx_hdrs: node/import.tl's imp_px_slots() is its last 4096-byte page (past the headers and the imp_px_w worker regions); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_htp` | imp_px_ht is 0 or the 8 * PX_HTN-byte private mapping node/import.tl's imp_px_init made (its only assignment, never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/node/vpx.tl` | `vpx_mmap` | mmap (tl's builtin) of n private bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpx_alloc` | arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init) |
@@ -2916,8 +2907,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpl_ovl_load` | node/state_full.tl's ovl_load (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_state_begin_block` | node/state_full.tl's state_begin_block (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_sf_ml_op` | node/state_full.tl's sf_ml_op (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_imp_px_pdone` | node/import.tl's imp_px_pdone (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_imp_px_hot` | node/import.tl's imp_px_hot (@legacy, not checked yet) |
 | `src-tl/oracle/native_g0.tl` | `nat_g_errors` | calls errs.tl's g_errors, which is not @total |
 | `src-tl/oracle/native_g0.tl` | `g0n_const` | g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it) |
 | `src-tl/oracle/replay.tl` | `side_call` | calls interp.tl's interp_call until interp.tl is checked by the compiler swarm |

@@ -79,7 +79,7 @@ def main():
     off = function(tail, "exec_par_ooff")
     need("px_oon=0;px_ow=0;" in off, "overflow must disable both current and future owner skips")
     resolve = function(source, "imp_po_resolve")
-    need("ifs==1{exec_par_ofore(imp_pa_tab+load64(hh+8),load64(hh+16));}" in resolve,
+    need("ifs==1{letrl=load64(hh+16);exec_par_ofore(imp_pa_at(load64(hh+8),rl),rl);}" in resolve,
          "a late published record must mark its writes foreign")
     need("elseifs==2{" in resolve and "imp_po_taint(o-1);" in resolve,
          "a late no-record write must taint its worker")

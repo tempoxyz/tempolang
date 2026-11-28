@@ -2655,9 +2655,9 @@ fn vg_sb_cfg() -> u64 {
         return 0;
     }
     vg_sb_cfgd = 1;
-    vg_sb_ms = vgl_imp_env(bufaddr(vg_sb_k1), 10, 0);
-    vg_sb_bms = vgl_imp_env(bufaddr(vg_sb_k2), 16, VG_SB_BMS);
-    vg_sb_cap = vgl_imp_env(bufaddr(vg_sb_k3), 14, 0);
+    vg_sb_ms = imp_env(bufaddr(vg_sb_k1), 10, 0);
+    vg_sb_bms = imp_env(bufaddr(vg_sb_k2), 16, VG_SB_BMS);
+    vg_sb_cap = imp_env(bufaddr(vg_sb_k3), 14, 0);
     vg_sb_xns = VG_SB_XNS;
     if vg_sb_ms > 0 {
         vg_sb_on = 1;
@@ -4734,8 +4734,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     st_cp32(out32, r);
     return 1;
 }
-
-@trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn vgl_imp_env(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
 @trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }
 @trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
 // node/propose.tl's build session, through these wrappers.

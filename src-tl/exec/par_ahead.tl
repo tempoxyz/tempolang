@@ -2866,11 +2866,11 @@ fn pax_x_on() -> u64 {
     return syscall6(62, pid, 9, 0, 0, 0, 0);
 }
 
-@trusted("import.tl's imp_px_dead: wait4(2) WNOHANG on worker w") fn pax_dead(w: u64) -> u64 {
+fn pax_dead(w: u64) -> u64 {
     return imp_px_dead(w);
 }
 
-@trusted("import.tl's imp_px_us: the monotonic clock in microseconds") fn pax_us() -> u64 {
+fn pax_us() -> u64 {
     return imp_px_us();
 }
 
@@ -2928,11 +2928,11 @@ fn pax_x_on() -> u64 {
 // own, and keyed by sender alone one worker ran all of them. The account
 // nonce (key 0) and the expiring nonces (key 2^256-1, one ring for every
 // sender) stay by sender.
-@trusted("import.tl's imp_px_owner: the owner word of parse slot t from sender word s") fn pax_owner(t: u64, s: u64) -> u64 {
+fn pax_owner(t: u64, s: u64) -> u64 {
     return imp_px_owner(t, s);
 }
 
-@trusted("import.tl's imp_pa_blk on the decoded block: with keys 1 its fork for the keys of its transactions (imp_px_kblk); with root 1, 1 when its transactions root matches its header's") fn pax_blk(keys: u64, root: u64) -> u64 {
+fn pax_blk(keys: u64, root: u64) -> u64 {
     return imp_pa_blk(keys, root);
 }
 
@@ -2944,8 +2944,8 @@ fn pax_x_on() -> u64 {
     return imp_px_sched(pax_tab + PAX_HDR0, pax_skm, g, n, pax_w, pax_scap, pax_gen, pax_tab, pax_sched);
 }
 
-@trusted("import.tl's imp_px_sched_put: the summary's TL_PX_SCHED counters") fn pax_sched_put() -> u64 {
-    return imp_px_sched_put(pax_tab);
+fn pax_sched_put() -> u64 {
+    return imp_px_sched_put(pax_g_tab());
 }
 
 @trusted("import.tl's imp_px_meta on decoded parse slot t: imp_is_system (bit 0), with TL_PAR_XPTR whether imp_px_ltag tags it PX_TEXP (bit 1); with all 1 its payment and subblock nonce bits too") fn pax_tmeta(t: u64, all: u64) -> u64 {
@@ -3011,7 +3011,7 @@ fn pax_tkind(t: u64) -> u64 {
     return srq_rc[p];
 }
 
-@trusted("import.tl's imp_sigbatch: TL_SIGBATCH, read once") fn pax_sigbatch() -> u64 {
+fn pax_sigbatch() -> u64 {
     return imp_sigbatch();
 }
 
