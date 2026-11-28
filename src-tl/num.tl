@@ -158,7 +158,7 @@ fn u_divmod32(d: u64, a: u64, k: u64) -> u64 {
 }
 
 // Display for U256: decimal.
-fn u_put_dec(a: u64) -> u64 {
+@pre(a < U_POOL) fn u_put_dec(a: u64) -> u64 {
     u_copy(U_TD, a);
     let n = 0;
     while n < 80 fuel 80 {
@@ -554,7 +554,7 @@ fn i_len(a: u64) -> u64 {
 }
 
 // 0 if a < b, 1 if a == b, 2 if a > b.
-fn i_cmp(a: u64, b: u64) -> u64 {
+@pre(a < NUM_WWORDS && b < NUM_WWORDS) fn i_cmp(a: u64, b: u64) -> u64 {
     let na = i_is_neg(a);
     let nb = i_is_neg(b);
     if na && !nb {
@@ -710,4 +710,3 @@ fn i_put_dec(a: u64) -> u64 {
     }
     return n_put_digits(n);
 }
-@legacy;

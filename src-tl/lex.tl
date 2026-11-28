@@ -180,4 +180,3 @@ var lex_pos: u64;
     rt_fatal(1);
     return 0;
 }
-@legacy;
