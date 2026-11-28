@@ -56,12 +56,17 @@ const TC_CODE_N = 131072;       // code table entries (power of two)
 const TC_CE = 64;               // entry: hash 32 | heap offset + 1 | length | references | temp (a replay's)
 const TC_CODE_HEAP = 134217728; // default heap bytes
 const TC_TMP_N = 4096;          // a replay's created codes at most
+const TC_CHB = 8388608;         // TC_CODE_N * TC_CE: the code table's bytes
+const TC_TMPB = 131072;         // TC_TMP_N * 32
+const TS_NB = 8388608;          // TS_N * 8
+const TC_STAGE_LAST = 33554312; // TC_STAGE - TR_REC: the last record's offset in a stage
+const TC_HEAP_MAX = 140737488355328;   // 2^47: no mapping is larger
 
 var trs_mode: u64;              // 0 pass-through (capturing when the RPC keeps blocks), 2 replay
 var trs_miss: u64;              // a replay read had no record
 var trs_ready: u64;
 var tc_ring: u64;
-var tc_max: u64;                // capture ring bytes at most (TC_RATIO x rs_cap)
+var tc_max: u64;                // capture ring bytes at most (TC_RATIO x rs_cap): set once
 var tc_cap: u64;                // wrap point (grows up to tc_max)
 var tc_head: u64;               // next write offset
 var tc_used: u64;               // bytes of the filed blocks the ring holds
@@ -85,75 +90,96 @@ var ts_n: u64;                  // entries this generation
 var tc_ch: u64;                 // TC_CODE_N x TC_CE
 var tc_cheap: u64;              // chunks: entry index + 1 (0 free) | length | code
 var tc_code_cap: u64;           // heap bytes (0: TC_CODE_HEAP)
+var tc_cheap_n: u64;            // tc_cheap's bytes (tc_code_cap when mapped): set once
 var tc_chp: u64;                // heap bytes of live entries (trace_code_bytes)
 var tc_cbump: u64;              // heap bytes written (live and freed)
 var tc_cn: u64;                 // live entries
 var tc_tmp: u64;                // TC_TMP_N x 32: hashes a replay created
 @capacity(TC_TMP_N, drop) var tc_tmpn: u64;
-var tc_z20: u64;                // 32 zero bytes
+var tc_z32: [u8; 32];           // 32 zero bytes (never written)
 var trs_arena: u64;             // replay records (copies, overwritten by writes)
 var trs_an: u64;
 var trs_tmp: u64;               // 256 scratch
 var trs_wiped: u64;             // replay: accounts destroyed (their unrecorded slots read zero)
+// the accessors' mapping after rt_fatal (never reached: rt_fatal exits)
+var trs_halt: [u8; 128];
 
-fn trs_init() -> u64 {
+@once fn trs_init() -> u64 {
     if trs_ready == 1 {
         return 0;
     }
     trs_ready = 1;
-    tc_max = TC_RATIO * rs_cap;
-    if tc_max > TC_MAX {
-        tc_max = TC_MAX;
+    let mx = TC_MAX;
+    if rs_cap <= TC_MAX / TC_RATIO {
+        mx = TC_RATIO * rs_cap;
     }
+    tc_max = mx;
     tc_ring = nd_mmap(tc_max);
     tc_stage = nd_mmap(TC_STAGE);
-    ts_key = nd_mmap(TS_N * 8);
-    ts_gen = nd_mmap(TS_N * 8);
-    ts_val = nd_mmap(TS_N * 8);
-    tc_ch = nd_mmap(TC_CODE_N * TC_CE);
+    ts_key = nd_mmap(TS_NB);
+    ts_gen = nd_mmap(TS_NB);
+    ts_val = nd_mmap(TS_NB);
+    tc_ch = nd_mmap(TC_CHB);
     if tc_code_cap == 0 {
         tc_code_cap = TC_CODE_HEAP;
     }
-    tc_cheap = nd_mmap(tc_code_cap);
-    tc_tmp = nd_mmap(TC_TMP_N * 32);
-    tc_z20 = nd_alloc(32);
-    hd_zero(tc_z20, 32);
+    let cc = tc_code_cap;
+    if cc > TC_HEAP_MAX {
+        cc = TC_HEAP_MAX;
+    }
+    tc_cheap_n = cc;
+    tc_cheap = nd_mmap(tc_cheap_n);
+    tc_tmp = nd_mmap(TC_TMPB);
     trs_arena = nd_mmap(TC_STAGE);
     trs_tmp = nd_alloc(256);
     ts_g = 1;
     return 0;
 }
 
-// The key of (kind, addr20, key32 or 0): a 64-bit hash.
-fn trs_hash(kind: u64, a20: u64, k32: u64) -> u64 {
+// The 64-bit key of (kind, addr20) and of (kind, addr20, key32).
+@span(a20, 20) @pre(kind <= 7) fn trs_h0(kind: u64, a20: u64) -> u64 {
     let h = wmul(0x9E3779B97F4A7C15, kind + 1);
     let i = 0;
     while i < 20 fuel 20 {
         h = wmul(h ^ load8(a20 + i), 0x100000001B3);
         i = i + 1;
     }
-    if k32 != 0 {
-        i = 0;
-        while i < 32 fuel 32 {
-            h = wmul(h ^ load8(k32 + i), 0x100000001B3);
-            i = i + 1;
-        }
+    return h;
+}
+
+@total fn trs_fin(h: u64) -> u64 {
+    let x = h ^ (h >> 29);
+    x = wmul(x, 0xBF58476D1CE4E5B9);
+    return x ^ (x >> 32);
+}
+
+@span(a20, 20) @pre(kind <= 7) fn trs_hash(kind: u64, a20: u64) -> u64 {
+    return trs_fin(trs_h0(kind, a20));
+}
+
+@span(a20, 20, k32, 32) @pre(kind <= 7) fn trs_hash_k(kind: u64, a20: u64, k32: u64) -> u64 {
+    let h = trs_h0(kind, a20);
+    let i = 0;
+    while i < 32 fuel 32 {
+        h = wmul(h ^ load8(k32 + i), 0x100000001B3);
+        i = i + 1;
     }
-    h = h ^ (h >> 29);
-    h = wmul(h, 0xBF58476D1CE4E5B9);
-    return h ^ (h >> 32);
+    return trs_fin(h);
 }
 
 // The map entry of key h this generation: its index, or TS_N when absent
 // (create: made, value 0).
 fn ts_find(h: u64, create: u64) -> u64 {
+    if ts_gen == 0 || ts_key == 0 || ts_val == 0 {
+        return TS_N;
+    }
     let k = h | 1;
     let i = (h >> 3) & (TS_N - 1);
     let j = 0;
     while j < TS_N fuel TS_N {
         let e = (i + j) & (TS_N - 1);
         if load64(ts_gen + e * 8) != ts_g {
-            if create == 0 || ts_n * 2 > TS_N {
+            if create == 0 || ts_n > TS_N / 2 {
                 return TS_N;
             }
             store64(ts_gen + e * 8, ts_g);
@@ -170,7 +196,27 @@ fn ts_find(h: u64, create: u64) -> u64 {
     return TS_N;
 }
 
+// Entry e's value, and a store to it.
+fn ts_get(e: u64) -> u64 {
+    if ts_val == 0 || e >= TS_N {
+        return 0;
+    }
+    return load64(ts_val + e * 8);
+}
+
+fn ts_set(e: u64, v: u64) -> u64 {
+    if ts_val == 0 || e >= TS_N {
+        return 0;
+    }
+    store64(ts_val + e * 8, v);
+    return 0;
+}
+
 fn ts_clear() -> u64 {
+    if ts_g >= 18446744073709551615 {
+        rt_fatal(99);
+        return 0;
+    }
     ts_g = ts_g + 1;
     ts_n = 0;
     return 0;
@@ -178,9 +224,45 @@ fn ts_clear() -> u64 {
 
 // ---- code by hash ------------------------------------------------------------
 
+// The code table's entry i (TC_CE bytes).
+@span(return, TC_CE) fn tc_ei(i: u64) -> u64 {
+    if tc_ch == 0 || i >= TC_CODE_N {
+        rt_fatal(99);
+        return mem_sl(bufaddr(trs_halt), 128, 0, TC_CE);
+    }
+    return tc_ch + i * TC_CE;
+}
+
+// The index of entry address e (tc_code_find's), halting past the table.
+fn tc_eix(e: u64) -> u64 {
+    let b = tc_ch;
+    if b == 0 || e < b {
+        rt_fatal(99);
+        return 0;
+    }
+    let i = (e - b) / TC_CE;
+    if i >= TC_CODE_N {
+        rt_fatal(99);
+        return 0;
+    }
+    return i;
+}
+
+// The k bytes at offset o of the code heap (halts past it).
+@span(return, k) fn tc_hp(o: u64, k: u64) -> u64 {
+    if tc_cheap == 0 {
+        rt_fatal(99);
+        return mem_sl(bufaddr(trs_halt), 128, 0, k);
+    }
+    return mem_sl(tc_cheap, tc_cheap_n, o, k);
+}
+
 // The entry of hash h32, or the empty one it would take; 0 when its 64
 // probes are all taken.
-fn tc_code_find(h32: u64) -> u64 {
+@span(h32, 32) fn tc_code_find(h32: u64) -> u64 {
+    if tc_ch == 0 {
+        return 0;
+    }
     let i = load64(h32) & (TC_CODE_N - 1);
     let j = 0;
     while j < 64 fuel 64 {
@@ -196,27 +278,37 @@ fn tc_code_find(h32: u64) -> u64 {
     return 0;
 }
 
-// A chunk's heap bytes for n code bytes.
-fn tc_chunk(n: u64) -> u64 {
+// A chunk's heap bytes for n code bytes (past any heap: RS_NONE).
+@total fn tc_chunk(n: u64) -> u64 {
+    if n > TC_HEAP_MAX {
+        return RS_NONE;
+    }
     return 16 + (n + 7) / 8 * 8;
 }
 
 // Moves the live chunks down over the freed ones.
 fn tc_code_compact() -> u64 {
+    let cap = tc_cheap_n;
     let r = 0;
     let w = 0;
-    while r < tc_cbump fuel TC_CODE_HEAP {
-        let c = tc_cheap + r;
-        let n = tc_chunk(load64(c + 8));
-        let ix = load64(c);
+    let t = 0;
+    while r < tc_cbump && t < TC_CODE_HEAP fuel TC_CODE_HEAP {
+        let hd = tc_hp(r, 16);
+        let n = tc_chunk(load64(hd + 8));
+        let ix = load64(hd);
+        if n > cap || r > cap - n || w > cap - n {
+            rt_fatal(99);
+            return 0;
+        }
         if ix != 0 {
             if w != r {
-                mem_copy(tc_cheap + w, c, n);
+                mem_copy(tc_hp(w, n), tc_hp(r, n), n);
             }
-            store64(tc_ch + (ix - 1) * TC_CE + 32, w + 16 + 1);
+            store64(tc_ei(ix - 1) + 32, w + 16 + 1);
             w = w + n;
         }
         r = r + n;
+        t = t + 1;
     }
     tc_cbump = w;
     return 0;
@@ -224,76 +316,110 @@ fn tc_code_compact() -> u64 {
 
 // Frees entry e (backward-shift deletion: the probe chains stay whole).
 fn tc_code_del(e: u64) -> u64 {
-    let off = load64(e + 32) - 1;
-    store64(tc_cheap + off - 16, 0);
-    tc_chp = tc_chp - tc_chunk(load64(e + 40));
-    tc_cn = tc_cn - 1;
-    let i = (e - tc_ch) / TC_CE;
+    let i = tc_eix(e);
+    let ep = tc_ei(i);
+    let off = load64(ep + 32);
+    if off < 17 {
+        rt_fatal(99);
+        return 0;
+    }
+    store64(tc_hp(off - 17, 8), 0);
+    let c = tc_chunk(load64(ep + 40));
+    if c > tc_chp {
+        tc_chp = 0;
+    } else {
+        tc_chp = tc_chp - c;
+    }
+    if tc_cn > 0 {
+        tc_cn = tc_cn - 1;
+    }
     let j = (i + 1) & (TC_CODE_N - 1);
-    while j != i fuel TC_CODE_N {
-        let ej = tc_ch + j * TC_CE;
-        if load64(ej + 32) == 0 {
+    let t = 0;
+    while j != i && t < TC_CODE_N fuel TC_CODE_N {
+        let ej = tc_ei(j);
+        let jo = load64(ej + 32);
+        if jo == 0 {
             break;
         }
         let home = load64(ej) & (TC_CODE_N - 1);
         if ((j + TC_CODE_N - home) & (TC_CODE_N - 1)) >= ((j + TC_CODE_N - i) & (TC_CODE_N - 1)) {
-            mem_copy(tc_ch + i * TC_CE, ej, TC_CE);
-            store64(tc_cheap + load64(ej + 32) - 1 - 16, i + 1);
+            mem_copy(tc_ei(i), ej, TC_CE);
+            if jo < 17 {
+                rt_fatal(99);
+                return 0;
+            }
+            store64(tc_hp(jo - 17, 8), i + 1);
             i = j;
         }
         j = (j + 1) & (TC_CODE_N - 1);
+        t = t + 1;
     }
-    hd_zero(tc_ch + i * TC_CE, TC_CE);
+    hd_zero(tc_ei(i), TC_CE);
     return 0;
 }
 
 // The entry holding code (n bytes) by h32, made when absent (temp: a
 // replay's, which never compacts); 0 when it does not fit.
-fn tc_code_put(h32: u64, code: u64, n: u64, temp: u64) -> u64 {
+@span(h32, 32) fn tc_code_put(h32: u64, code: u64, n: u64, temp: u64) -> u64 {
     let e = tc_code_find(h32);
     if e == 0 {
         return 0;
     }
-    if load64(e + 32) != 0 {
+    let ix = tc_eix(e);
+    let ep = tc_ei(ix);
+    if load64(ep + 32) != 0 {
         return e;
     }
     let need = tc_chunk(n);
-    if tc_chp + need > tc_code_cap {
+    let cap = tc_cheap_n;
+    let chp = tc_chp;
+    if need < 16 || need > cap || chp > cap - need {
         return 0;
     }
-    if tc_cbump + need > tc_code_cap {
+    let b0 = tc_cbump;
+    if b0 > cap || need > cap - b0 {
         if temp == 1 {
             return 0;
         }
         tc_code_compact();
     }
-    let c = tc_cheap + tc_cbump;
-    store64(c, (e - tc_ch) / TC_CE + 1);
+    let bump = tc_cbump;
+    if bump > cap || need > cap - bump {
+        return 0;
+    }
+    let c = tc_hp(bump, need);
+    store64(c, ix + 1);
     store64(c + 8, n);
     mem_copy(c + 16, code, n);
-    mem_copy(e, h32, 32);
-    store64(e + 32, tc_cbump + 16 + 1);
-    store64(e + 40, n);
-    store64(e + 48, 0);
-    store64(e + 56, temp);
-    tc_cbump = tc_cbump + need;
-    tc_chp = tc_chp + need;
-    tc_cn = tc_cn + 1;
+    mem_copy(ep, h32, 32);
+    store64(ep + 32, bump + 16 + 1);
+    store64(ep + 40, n);
+    store64(ep + 48, 0);
+    store64(ep + 56, temp);
+    tc_cbump = bump + need;
+    tc_chp = chp + need;
+    if tc_cn < 18446744073709551615 {
+        tc_cn = tc_cn + 1;
+    }
     return e;
 }
 
 // One more reference to code h32 (capture): made when absent, dropping
 // the capture's oldest blocks until it fits; 0 when it cannot.
-fn tc_code_ref(h32: u64, code: u64, n: u64) -> u64 {
-    if tc_chunk(n) > tc_code_cap {
+@span(h32, 32) fn tc_code_ref(h32: u64, code: u64, n: u64) -> u64 {
+    if tc_chunk(n) > tc_cheap_n {
         return 0;
     }
     let k = 0;
-    while k <= TC_SLOTS fuel 65537 {
+    while k < 65537 fuel 65537 {
         let e = tc_code_put(h32, code, n, 0);
         if e != 0 {
-            store64(e + 48, load64(e + 48) + 1);
-            store64(e + 56, 0);
+            let ep = tc_ei(tc_eix(e));
+            let rc = load64(ep + 48);
+            if rc < RS_NONE {
+                store64(ep + 48, rc + 1);
+            }
+            store64(ep + 56, 0);
             return 1;
         }
         if tc_fn == 0 {
@@ -306,43 +432,85 @@ fn tc_code_ref(h32: u64, code: u64, n: u64) -> u64 {
 }
 
 // One reference less to code h32; freed at none.
-fn tc_code_unref(h32: u64) -> u64 {
+@span(h32, 32) fn tc_code_unref(h32: u64) -> u64 {
     let e = tc_code_find(h32);
-    if e == 0 || load64(e + 32) == 0 {
+    if e == 0 {
         return 0;
     }
-    let c = load64(e + 48);
+    let ep = tc_ei(tc_eix(e));
+    if load64(ep + 32) == 0 {
+        return 0;
+    }
+    let c = load64(ep + 48);
     if c > 0 {
         c = c - 1;
-        store64(e + 48, c);
+        store64(ep + 48, c);
     }
-    if c == 0 && load64(e + 56) == 0 {
+    if c == 0 && load64(ep + 56) == 0 {
         tc_code_del(e);
     }
     return 0;
 }
 
 // Drops the references of the records at p (n bytes).
-fn tc_code_release(p: u64, n: u64) -> u64 {
+@span(p, n) fn tc_code_release(p: u64, n: u64) -> u64 {
     let o = 0;
-    while o < n fuel TC_STAGE {
+    let t = 0;
+    while o < n && t < TC_STAGE fuel TC_STAGE {
+        if TR_REC > n - o {
+            break;
+        }
         if load64(p + o) == TK_CODE {
             tc_code_unref(p + o + 56);
         }
         o = o + TR_REC;
+        t = t + 1;
     }
     return 0;
 }
 
+// The stage's records' references, and those of slot s's filed block.
+fn tc_release_stage() -> u64 {
+    let sn = tc_sn;
+    if tc_stage == 0 || sn > TC_STAGE {
+        return 0;
+    }
+    return tc_code_release(tc_stage, sn);
+}
+
+fn tc_release_slot(s: u64) -> u64 {
+    if s >= TC_SLOTS {
+        return 0;
+    }
+    let l = tc_blen[s];
+    return tc_code_release(tc_rp(tc_boff[s], l), l);
+}
+
+// The k bytes at offset o of the capture ring (halts past it).
+@span(return, k) fn tc_rp(o: u64, k: u64) -> u64 {
+    if tc_ring == 0 {
+        rt_fatal(99);
+        return mem_sl(bufaddr(trs_halt), 128, 0, k);
+    }
+    return mem_sl(tc_ring, tc_max, o, k);
+}
+
 // Frees the codes the last replay created that no block references.
 fn tc_code_tmp_clear() -> u64 {
+    if tc_tmp == 0 {
+        tc_tmpn = 0;
+        return 0;
+    }
     let i = 0;
-    while i < tc_tmpn fuel TC_TMP_N {
+    while i < tc_tmpn && i < TC_TMP_N fuel TC_TMP_N {
         let e = tc_code_find(tc_tmp + i * 32);
-        if e != 0 && load64(e + 32) != 0 && load64(e + 56) == 1 {
-            store64(e + 56, 0);
-            if load64(e + 48) == 0 {
-                tc_code_del(e);
+        if e != 0 {
+            let ep = tc_ei(tc_eix(e));
+            if load64(ep + 32) != 0 && load64(ep + 56) == 1 {
+                store64(ep + 56, 0);
+                if load64(ep + 48) == 0 {
+                    tc_code_del(e);
+                }
             }
         }
         i = i + 1;
@@ -356,7 +524,7 @@ fn tc_code_tmp_clear() -> u64 {
 fn tc_begin(number: u64) -> u64 {
     trs_init();
     if tc_on == 1 {
-        tc_code_release(tc_stage, tc_sn);
+        tc_release_stage();
     }
     tc_code_tmp_clear();
     tc_on = 1;
@@ -374,58 +542,92 @@ fn tc_first(h: u64) -> u64 {
         tc_over = 1;
         return 0;
     }
-    if load64(ts_val + e * 8) != 0 {
+    if ts_get(e) != 0 {
         return 0;
     }
-    store64(ts_val + e * 8, 1);
+    ts_set(e, 1);
     return 1;
 }
 
-// A staged record (zeroed), or 0 when the stage is full.
-fn tc_rec(kind: u64, st: u64, a20: u64) -> u64 {
-    if tc_sn + TR_REC > TC_STAGE {
+// A staged record (zeroed): its stage offset + 1, or 0 when the stage is
+// full.
+@span(a20, 20) fn tc_rec(kind: u64, st: u64, a20: u64) -> u64 {
+    let sn = tc_sn;
+    if sn > TC_STAGE_LAST || tc_stage == 0 {
         tc_over = 1;
         return 0;
     }
-    let r = tc_stage + tc_sn;
+    let r = tc_stage + sn;
     let i = 0;
-    while i < TR_REC fuel TR_REC {
-        store64(r + i, 0);
-        i = i + 8;
+    while i < 15 fuel 15 {
+        store64(r + 8 * i, 0);
+        i = i + 1;
     }
     store64(r, kind);
     store64(r + 8, st);
     mem_copy(r + 32, a20, 20);
-    tc_sn = tc_sn + TR_REC;
-    return r;
+    tc_sn = sn + TR_REC;
+    return sn + 1;
+}
+
+// Staged record x (tc_rec's).
+@span(return, TR_REC) fn tc_srec(x: u64) -> u64 {
+    if tc_stage == 0 || x == 0 || x > TC_STAGE_LAST + 1 {
+        rt_fatal(99);
+        return mem_sl(bufaddr(trs_halt), 128, 0, TR_REC);
+    }
+    return tc_stage + (x - 1);
 }
 
 // 1 when fifo entry f still holds its slot's records.
 fn tc_live(f: u64) -> u64 {
+    if f >= TC_SLOTS {
+        return 0;
+    }
     let s = tc_fs[f];
+    if s >= TC_SLOTS {
+        return 0;
+    }
     return tc_bnum[s] != 0 && tc_boff[s] == tc_fo[f];
 }
 
 // Drops the oldest fifo entry (and its records when it holds them).
 fn tc_pop() -> u64 {
-    if tc_live(tc_ft) == 1 {
-        let s = tc_fs[tc_ft];
-        tc_bnum[s] = 0;
-        tc_used = tc_used - tc_blen[s];
-        tc_code_release(tc_ring + tc_boff[s], tc_blen[s]);
+    let ft = tc_ft;
+    if ft >= TC_SLOTS {
+        rt_fatal(99);
+        return 0;
     }
-    tc_ft = (tc_ft + 1) % TC_SLOTS;
-    tc_fn = tc_fn - 1;
+    if tc_live(ft) == 1 {
+        let s = tc_fs[ft];
+        if s < TC_SLOTS {
+            tc_bnum[s] = 0;
+            let l = tc_blen[s];
+            if l > tc_used {
+                tc_used = 0;
+            } else {
+                tc_used = tc_used - l;
+            }
+            tc_release_slot(s);
+        }
+    }
+    tc_ft = (ft + 1) % TC_SLOTS;
+    if tc_fn > 0 {
+        tc_fn = tc_fn - 1;
+    }
     return 0;
 }
 
 // The oldest block whose records the ring holds, or RS_NONE.
 fn tc_oldest() -> u64 {
     let i = 0;
-    while i < tc_fn fuel TC_SLOTS {
+    while i < tc_fn && i < TC_SLOTS fuel TC_SLOTS {
         let f = (tc_ft + i) % TC_SLOTS;
         if tc_live(f) == 1 {
-            return tc_bnum[tc_fs[f]] - 1;
+            let bn = tc_bnum[tc_fs[f] % TC_SLOTS];
+            if bn != 0 {
+                return bn - 1;
+            }
         }
         i = i + 1;
     }
@@ -436,8 +638,10 @@ fn tc_oldest() -> u64 {
 fn tc_blocks() -> u64 {
     let n = 0;
     let i = 0;
-    while i < tc_fn fuel TC_SLOTS {
-        n = n + tc_live((tc_ft + i) % TC_SLOTS);
+    while i < tc_fn && i < TC_SLOTS fuel TC_SLOTS {
+        if tc_live((tc_ft + i) % TC_SLOTS) == 1 {
+            n = n + 1;
+        }
         i = i + 1;
     }
     return n;
@@ -456,29 +660,47 @@ fn tc_blocks() -> u64 {
 // while the capture reaches back no further than the block ring, else
 // wraps, evicting the records it overlaps; returns the offset.
 fn tc_alloc(n: u64) -> u64 {
+    let mx = tc_max;
+    if n > mx {
+        rt_fatal(99);
+        return 0;
+    }
     let h = tc_head;
-    if h + n > tc_cap {
+    let hn = RS_NONE;
+    if h <= mx - n {
+        hn = h + n;
+    }
+    if hn == RS_NONE || hn > tc_cap {
         let co = tc_oldest();
         let ro = rs_oldest();
-        if h + n <= tc_max && (co == RS_NONE || ro == RS_NONE || co >= ro) {
-            tc_cap = h + n;
+        if hn != RS_NONE && (co == RS_NONE || ro == RS_NONE || co >= ro) {
+            tc_cap = hn;
         } else {
-            while tc_fn > 0 && tc_fo[tc_ft] >= h fuel TC_SLOTS {
+            let t = 0;
+            while tc_fn > 0 && t < TC_SLOTS && tc_fo[tc_ft % TC_SLOTS] >= h fuel TC_SLOTS {
                 tc_pop();
+                t = t + 1;
             }
             h = 0;
+            hn = n;
         }
     }
-    while tc_fn > 0 fuel TC_SLOTS {
-        if tc_live(tc_ft) == 1 {
-            let o = tc_fo[tc_ft];
-            if o + tc_room(tc_blen[tc_fs[tc_ft]]) <= h || o >= h + n {
-                break;
+    let t = 0;
+    while tc_fn > 0 && t < TC_SLOTS fuel TC_SLOTS {
+        let ft = tc_ft % TC_SLOTS;
+        if tc_live(ft) == 1 {
+            let o = tc_fo[ft];
+            let rm = tc_room(tc_blen[tc_fs[ft] % TC_SLOTS]);
+            if o <= mx && rm <= mx - o {
+                if o + rm <= h || o >= hn {
+                    break;
+                }
             }
         }
         tc_pop();
+        t = t + 1;
     }
-    tc_head = h + n;
+    tc_head = hn;
     return h;
 }
 
@@ -491,60 +713,104 @@ fn tc_commit() -> u64 {
     // a re-imported number (a reorg) or a slot reused: its old records go
     if tc_bnum[s] != 0 {
         tc_bnum[s] = 0;
-        tc_used = tc_used - tc_blen[s];
-        tc_code_release(tc_ring + tc_boff[s], tc_blen[s]);
+        let l = tc_blen[s];
+        if l > tc_used {
+            tc_used = 0;
+        } else {
+            tc_used = tc_used - l;
+        }
+        tc_release_slot(s);
     }
-    if tc_over == 1 || tc_sn > tc_max / 4 {
-        tc_code_release(tc_stage, tc_sn);
+    let sn = tc_sn;
+    if tc_over == 1 || sn > tc_max / 4 || tc_stage == 0 || sn > TC_STAGE || tc_num >= RS_NONE {
+        tc_release_stage();
         return 0;
     }
-    let p = tc_alloc(tc_room(tc_sn));
-    mem_copy(tc_ring + p, tc_stage, tc_sn);
+    let p = tc_alloc(tc_room(sn));
+    mem_copy(tc_rp(p, sn), tc_stage, sn);
     tc_bnum[s] = tc_num + 1;
     tc_boff[s] = p;
-    tc_blen[s] = tc_sn;
-    tc_used = tc_used + tc_sn;
-    if tc_fn == TC_SLOTS {
-        // tc_pop's body: the oldest fifo entry goes
-        if tc_live(tc_ft) == 1 {
-            let os = tc_fs[tc_ft];
-            tc_bnum[os] = 0;
-            tc_used = tc_used - tc_blen[os];
-            tc_code_release(tc_ring + tc_boff[os], tc_blen[os]);
-        }
-        tc_ft = (tc_ft + 1) % TC_SLOTS;
-        tc_fn = tc_fn - 1;
+    tc_blen[s] = sn;
+    if tc_used <= RS_NONE - sn {
+        tc_used = tc_used + sn;
     }
-    let i = (tc_ft + tc_fn) % TC_SLOTS;
+    if tc_fn >= TC_SLOTS {
+        tc_pop();               // the oldest fifo entry goes
+    }
+    let fnn = tc_fn;
+    if fnn >= TC_SLOTS {
+        rt_fatal(99);
+        return 0;
+    }
+    let i = (tc_ft % TC_SLOTS + fnn) % TC_SLOTS;
     tc_fs[i] = s;
     tc_fo[i] = p;
-    tc_fn = tc_fn + 1;
+    tc_fn = fnn + 1;
     return 0;
 }
 
-// The records of block number: their address (length in tc_found_len), or
-// 0 when they were not kept or the ring has overwritten them.
+// The records of block number: their ring offset + 1 (length in
+// tc_found_len), or 0 when they were not kept or the ring has overwritten
+// them.
 var tc_found_len: u64;
 fn tc_block(number: u64) -> u64 {
     if trs_ready == 0 {
         return 0;
     }
     let s = number % TC_SLOTS;
-    if tc_bnum[s] != number + 1 {
+    if number == RS_NONE || tc_bnum[s] != number + 1 {
+        return 0;
+    }
+    let o = tc_boff[s];
+    if o >= RS_NONE {
         return 0;
     }
     tc_found_len = tc_blen[s];
-    return tc_ring + tc_boff[s];
+    return o + 1;
 }
 
 // ---- replay ----------------------------------------------------------------------
 
+// Replay record r (trs_get's address in trs_arena), halting past it.
+@span(return, TR_REC) fn trs_rec(r: u64) -> u64 {
+    let b = trs_arena;
+    if b != 0 && r >= b {
+        let o = r - b;
+        if o <= TC_STAGE_LAST {
+            return mem_sl(trs_arena_m(), TC_STAGE, o, TR_REC);
+        }
+    }
+    rt_fatal(99);
+    return mem_sl(bufaddr(trs_halt), 128, 0, TR_REC);
+}
+
+// trs_arena (TC_STAGE bytes once trs_init ran; halts before).
+@span(return, TC_STAGE) fn trs_arena_m() -> u64 {
+    if trs_arena == 0 {
+        rt_fatal(99);
+        return mem_sl(bufaddr(trs_halt), 128, 0, TC_STAGE);
+    }
+    return trs_arena;
+}
+
+// Ring record r (trs_fb_find's address in tc_ring), halting past it.
+@span(return, TR_REC) fn tc_rrec(r: u64) -> u64 {
+    let b = tc_ring;
+    if b != 0 && r >= b {
+        let o = r - b;
+        return tc_rp(o, TR_REC);
+    }
+    rt_fatal(99);
+    return mem_sl(bufaddr(trs_halt), 128, 0, TR_REC);
+}
+
 // Loads block number's records into the map: 0 ok, 1 not kept.
 fn trs_load(number: u64) -> u64 {
-    let p = tc_block(number);
-    if p == 0 {
+    let p1 = tc_block(number);
+    if p1 == 0 {
         return 1;
     }
+    let p = p1 - 1;
     tc_code_tmp_clear();
     ts_clear();
     trs_an = 0;
@@ -552,55 +818,74 @@ fn trs_load(number: u64) -> u64 {
     trs_miss = 0;
     trs_bnum = number;
     let n = tc_found_len;
+    if n > TC_STAGE {
+        return 1;
+    }
+    let src = tc_rp(p, n);
+    let a = trs_arena_m();
     let o = 0;
-    while o < n fuel TC_STAGE {
-        let r = trs_arena + o;
-        mem_copy(r, p + o, TR_REC);
-        let kind = load64(r);
-        let k = 0;
-        if kind == TK_SLOT {
-            k = r + 56;
+    let t = 0;
+    while o < n && t < TC_STAGE fuel TC_STAGE {
+        if TR_REC > n - o {
+            break;
         }
-        if kind != TK_CODE {
-            let e = ts_find(trs_hash(kind, r + 32, k), 1);
+        let r = a + o;
+        mem_copy(r, src + o, TR_REC);
+        let kind = load64(r);
+        if kind == TK_SLOT {
+            let e = ts_find(trs_hash_k(kind, r + 32, r + 56), 1);
             if e != TS_N {
-                store64(ts_val + e * 8, r);
+                ts_set(e, r);
+            }
+        } else if kind != TK_CODE && kind <= TK_CODE {
+            let e = ts_find(trs_hash(kind, r + 32), 1);
+            if e != TS_N {
+                ts_set(e, r);
             }
         }
         o = o + TR_REC;
+        t = t + 1;
     }
     trs_an = n;
     return 0;
 }
 
-// The replay record of a key, made (zeroed, status IF_OK) when create; 0
-// when absent.
-fn trs_get(kind: u64, a20: u64, k32: u64, create: u64) -> u64 {
-    let e = ts_find(trs_hash(kind, a20, k32), create);
+// The replay record of a key (k32: a slot's, else ignored), made (zeroed,
+// status IF_OK) when create; 0 when absent.
+@span(a20, 20, k32, 32) @pre(kind <= 7) fn trs_get(kind: u64, a20: u64, k32: u64, create: u64) -> u64 {
+    let h = 0;
+    if kind == TK_SLOT {
+        h = trs_hash_k(kind, a20, k32);
+    } else {
+        h = trs_hash(kind, a20);
+    }
+    let e = ts_find(h, create);
     if e == TS_N {
         return 0;
     }
-    let r = load64(ts_val + e * 8);
+    let r = ts_get(e);
     if r != 0 || create == 0 {
         return r;
     }
-    if trs_an + TR_REC > TC_STAGE {
+    let an = trs_an;
+    if an > TC_STAGE_LAST {
         return 0;
     }
-    r = trs_arena + trs_an;
-    trs_an = trs_an + TR_REC;
+    let a = trs_arena_m();
+    let rp = a + an;
+    trs_an = an + TR_REC;
     let i = 0;
-    while i < TR_REC fuel TR_REC {
-        store64(r + i, 0);
-        i = i + 8;
+    while i < 15 fuel 15 {
+        store64(rp + 8 * i, 0);
+        i = i + 1;
     }
-    store64(r, kind);
-    mem_copy(r + 32, a20, 20);
-    if k32 != 0 {
-        mem_copy(r + 56, k32, 32);
+    store64(rp, kind);
+    mem_copy(rp + 32, a20, 20);
+    if kind == TK_SLOT {
+        mem_copy(rp + 56, k32, 32);
     }
-    store64(ts_val + e * 8, r);
-    return r;
+    ts_set(e, rp);
+    return rp;
 }
 
 @total fn trs_missed() -> u64 {
@@ -609,8 +894,8 @@ fn trs_get(kind: u64, a20: u64, k32: u64, create: u64) -> u64 {
 }
 
 // 1 when addr20 was destroyed during the replay.
-fn trs_is_wiped(a20: u64) -> u64 {
-    let r = trs_get(6, a20, 0, 0);
+@span(addr20, 20) fn trs_is_wiped(addr20: u64) -> u64 {
+    let r = trs_get(6, addr20, bufaddr(tc_z32), 0);
     return r != 0;
 }
 
@@ -623,28 +908,41 @@ fn trs_is_wiped(a20: u64) -> u64 {
 // later block that touched the address without the read's own record (or,
 // for the storage-emptiness read, any slot of it) leaves the key
 // unavailable, as do the EIP-2935 history slots, written unread each block.
-// trs_fb_find: 0 unavailable, 1 the head state, else the record.
+// trs_fb_find: 0 unavailable, 1 the head state, else the record (k32: a
+// slot's key, else ignored).
 
 var trs_fb: u64;
 var trs_bnum: u64;              // the replayed block (trs_load)
 
-fn trs_fb_find(kind: u64, a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn trs_fb_find(kind: u64, a20: u64, k32: u64) -> u64 {
     if trs_fb == 0 {
         return 0;
     }
     if load8(a20) == 0 && load8(a20 + 1) == 0 && load8(a20 + 2) == 0xf9 && load8(a20 + 3) == 0x08 && load8(a20 + 18) == 0x29 && load8(a20 + 19) == 0x35 {
         return 0;
     }
+    if trs_bnum >= RS_NONE {
+        return 0;
+    }
     let b = trs_bnum + 1;
-    while b <= rs_head fuel TC_SLOTS {
-        let p = tc_block(b);
-        if p == 0 {
+    let u = 0;
+    while b <= rs_head && u < TC_SLOTS fuel TC_SLOTS {
+        let p1 = tc_block(b);
+        if p1 == 0 {
             return 0;
         }
         let n = tc_found_len;
+        if n > TC_STAGE {
+            return 0;
+        }
+        let p = tc_rp(p1 - 1, n);
         let seen = 0;
         let o = 0;
-        while o < n fuel TC_STAGE {
+        let t = 0;
+        while o < n && t < TC_STAGE fuel TC_STAGE {
+            if TR_REC > n - o {
+                break;
+            }
             let r = p + o;
             if load64(r) != TK_CODE && mem_eq(r + 32, a20, 20) == 1 {
                 let kd = load64(r);
@@ -658,11 +956,16 @@ fn trs_fb_find(kind: u64, a20: u64, k32: u64) -> u64 {
                 }
             }
             o = o + TR_REC;
+            t = t + 1;
         }
         if seen == 1 {
             return 0;
         }
+        if b >= RS_NONE {
+            return 0;
+        }
         b = b + 1;
+        u = u + 1;
     }
     if na_full_state == 0 {
         return 0;
@@ -700,7 +1003,7 @@ fn state_commit() -> u64 {
 
 fn state_abort() -> u64 {
     if tc_on == 1 {
-        tc_code_release(tc_stage, tc_sn);
+        tc_release_stage();
     }
     tc_on = 0;
     let r = bk_state_abort();
@@ -710,9 +1013,9 @@ fn state_abort() -> u64 {
     return r;
 }
 
-fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_ACCT, addr20, 0, 0);
+        let r = trs_get(TK_ACCT, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
                 if_nonce = 0;
@@ -720,27 +1023,30 @@ fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
                 mem_copy(codehash32, imp_ehash, 32);
                 return IF_OK;
             }
-            let fr = trs_fb_find(TK_ACCT, addr20, 0);
+            let fr = trs_fb_find(TK_ACCT, addr20, bufaddr(tc_z32));
             if fr == 1 {
                 return bk_state_account(addr20, bal32, codehash32);
             }
             if fr > 1 {
-                if_nonce = load64(fr + 16);
-                mem_copy(bal32, fr + 88, 32);
-                mem_copy(codehash32, fr + 56, 32);
-                return load64(fr + 8);
+                let q = tc_rrec(fr);
+                if_nonce = load64(q + 16);
+                mem_copy(bal32, q + 88, 32);
+                mem_copy(codehash32, q + 56, 32);
+                return load64(q + 8);
             }
             return trs_missed();
         }
-        if_nonce = load64(r + 16);
-        mem_copy(bal32, r + 88, 32);
-        mem_copy(codehash32, r + 56, 32);
-        return load64(r + 8);
+        let q = trs_rec(r);
+        if_nonce = load64(q + 16);
+        mem_copy(bal32, q + 88, 32);
+        mem_copy(codehash32, q + 56, 32);
+        return load64(q + 8);
     }
     let st = bk_state_account(addr20, bal32, codehash32);
-    if tc_on == 1 && tc_first(trs_hash(TK_ACCT, addr20, 0)) == 1 {
-        let r = tc_rec(TK_ACCT, st, addr20);
-        if r != 0 {
+    if tc_on == 1 && tc_first(trs_hash(TK_ACCT, addr20)) == 1 {
+        let x = tc_rec(TK_ACCT, st, addr20);
+        if x != 0 {
+            let r = tc_srec(x);
             store64(r + 16, if_nonce);
             mem_copy(r + 88, bal32, 32);
             mem_copy(r + 56, codehash32, 32);
@@ -749,25 +1055,26 @@ fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     return st;
 }
 
-fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_ACCT, addr20, 0, 1);
+        let r = trs_get(TK_ACCT, addr20, bufaddr(tc_z32), 1);
         if r == 0 {
             return trs_missed();
         }
-        store64(r + 8, IF_OK);
-        store64(r + 16, nonce);
-        mem_copy(r + 88, bal32, 32);
-        mem_copy(r + 56, codehash32, 32);
-        let x = trs_get(TK_EXISTS, addr20, 0, 1);
+        let q = trs_rec(r);
+        store64(q + 8, IF_OK);
+        store64(q + 16, nonce);
+        mem_copy(q + 88, bal32, 32);
+        mem_copy(q + 56, codehash32, 32);
+        let x = trs_get(TK_EXISTS, addr20, bufaddr(tc_z32), 1);
         if x != 0 {
-            store64(x + 16, 1);
+            store64(trs_rec(x) + 16, 1);
         }
         return IF_OK;
     }
     if tc_on == 1 {
-        tc_first(trs_hash(TK_ACCT, addr20, 0));
-        tc_first(trs_hash(TK_EXISTS, addr20, 0));
+        tc_first(trs_hash(TK_ACCT, addr20));
+        tc_first(trs_hash(TK_EXISTS, addr20));
     }
     let r = bk_state_set_account(addr20, nonce, bal32, codehash32);
     if pax_wl == 1 {
@@ -777,7 +1084,7 @@ fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u6
     return r;
 }
 
-fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+@span(addr20, 20, slot32, 32, out32, 32) fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     if trs_mode == 2 {
         let r = trs_get(TK_SLOT, addr20, slot32, 0);
         if r == 0 {
@@ -790,18 +1097,21 @@ fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
                 return bk_state_sload(addr20, slot32, out32);
             }
             if fr > 1 {
-                mem_copy(out32, fr + 88, 32);
-                return load64(fr + 8);
+                let q = tc_rrec(fr);
+                mem_copy(out32, q + 88, 32);
+                return load64(q + 8);
             }
             return trs_missed();
         }
-        mem_copy(out32, r + 88, 32);
-        return load64(r + 8);
+        let q = trs_rec(r);
+        mem_copy(out32, q + 88, 32);
+        return load64(q + 8);
     }
     let st = bk_state_sload(addr20, slot32, out32);
-    if tc_on == 1 && tc_first(trs_hash(TK_SLOT, addr20, slot32)) == 1 {
-        let r = tc_rec(TK_SLOT, st, addr20);
-        if r != 0 {
+    if tc_on == 1 && tc_first(trs_hash_k(TK_SLOT, addr20, slot32)) == 1 {
+        let x = tc_rec(TK_SLOT, st, addr20);
+        if x != 0 {
+            let r = tc_srec(x);
             mem_copy(r + 56, slot32, 32);
             mem_copy(r + 88, out32, 32);
         }
@@ -809,18 +1119,19 @@ fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     return st;
 }
 
-fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+@span(addr20, 20, slot32, 32, val32, 32) fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if trs_mode == 2 {
         let r = trs_get(TK_SLOT, addr20, slot32, 1);
         if r == 0 {
             return trs_missed();
         }
-        store64(r + 8, IF_OK);
-        mem_copy(r + 88, val32, 32);
+        let q = trs_rec(r);
+        store64(q + 8, IF_OK);
+        mem_copy(q + 88, val32, 32);
         return IF_OK;
     }
     if tc_on == 1 {
-        tc_first(trs_hash(TK_SLOT, addr20, slot32));
+        tc_first(trs_hash_k(TK_SLOT, addr20, slot32));
     }
     let r = bk_state_sstore(addr20, slot32, val32);
     if pax_wl == 1 {
@@ -835,10 +1146,14 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     return 0;
 }
 
-fn state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn state_code(codehash32: u64) -> u64 {
     if trs_mode == 2 {
         let e = tc_code_find(codehash32);
-        if e == 0 || load64(e + 32) == 0 {
+        let live = 0;
+        if e != 0 {
+            live = load64(tc_ei(tc_eix(e)) + 32) != 0;
+        }
+        if live == 0 {
             // code by hash never changes: the backend's when it has it
             if trs_fb == 1 && na_full_state == 1 && bk_state_code(codehash32) == IF_OK {
                 return IF_OK;
@@ -847,34 +1162,46 @@ fn state_code(codehash32: u64) -> u64 {
             if_code_len = 0;
             return trs_missed();
         }
-        if_code = tc_cheap + load64(e + 32) - 1;
-        if_code_len = load64(e + 40);
+        let ep = tc_ei(tc_eix(e));
+        let o1 = load64(ep + 32);
+        let n = load64(ep + 40);
+        if o1 == 0 {
+            return trs_missed();
+        }
+        if_code = tc_hp(o1 - 1, n);
+        if_code_len = n;
         return IF_OK;
     }
     let st = bk_state_code(codehash32);
-    if tc_on == 1 && st == IF_OK && tc_first(trs_hash(TK_CODE, tc_z20, codehash32)) == 1 {
+    if tc_on == 1 && st == IF_OK && tc_first(trs_hash_k(TK_CODE, bufaddr(tc_z32), codehash32)) == 1 {
         if tc_code_ref(codehash32, if_code, if_code_len) == 0 {
             tc_over = 1;
         } else {
-            let r = tc_rec(TK_CODE, IF_OK, tc_z20);
-            if r == 0 {
+            let x = tc_rec(TK_CODE, IF_OK, bufaddr(tc_z32));
+            if x == 0 {
                 tc_code_unref(codehash32);
             } else {
-                mem_copy(r + 56, codehash32, 32);
+                mem_copy(tc_srec(x) + 56, codehash32, 32);
             }
         }
     }
     return st;
 }
 
-fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     if trs_mode == 2 {
+        if trs_tmp == 0 {
+            return IF_OK;
+        }
         keccak256(code, code_len, trs_tmp);
         let e = tc_code_find(trs_tmp);
-        if e != 0 && load64(e + 32) == 0 && tc_tmpn < TC_TMP_N {
-            if tc_code_put(trs_tmp, code, code_len, 1) != 0 {
-                mem_copy(tc_tmp + tc_tmpn * 32, trs_tmp, 32);
-                tc_tmpn = tc_tmpn + 1;
+        let n = tc_tmpn;
+        if e != 0 && n < TC_TMP_N && tc_tmp != 0 {
+            if load64(tc_ei(tc_eix(e)) + 32) == 0 && trs_tmp != 0 {
+                if tc_code_put(trs_tmp, code, code_len, 1) != 0 && tc_tmp != 0 && trs_tmp != 0 {
+                    mem_copy(tc_tmp + n * 32, trs_tmp, 32);
+                    tc_tmpn = n + 1;
+                }
             }
         }
         return IF_OK;
@@ -887,49 +1214,52 @@ fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     return r;
 }
 
-fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
+@span(addr20, 20, out32, 32) fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_CC, addr20, 0, 0);
+        let r = trs_get(TK_CC, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
                 hd_zero(out32, 32);
                 return IF_OK;
             }
-            let fr = trs_fb_find(TK_CC, addr20, 0);
+            let fr = trs_fb_find(TK_CC, addr20, bufaddr(tc_z32));
             if fr == 1 {
                 return bk_state_config_commitment(addr20, out32);
             }
             if fr > 1 {
-                mem_copy(out32, fr + 88, 32);
-                return load64(fr + 8);
+                let q = tc_rrec(fr);
+                mem_copy(out32, q + 88, 32);
+                return load64(q + 8);
             }
             return trs_missed();
         }
-        mem_copy(out32, r + 88, 32);
-        return load64(r + 8);
+        let q = trs_rec(r);
+        mem_copy(out32, q + 88, 32);
+        return load64(q + 8);
     }
     let st = bk_state_config_commitment(addr20, out32);
-    if tc_on == 1 && tc_first(trs_hash(TK_CC, addr20, 0)) == 1 {
-        let r = tc_rec(TK_CC, st, addr20);
-        if r != 0 {
-            mem_copy(r + 88, out32, 32);
+    if tc_on == 1 && tc_first(trs_hash(TK_CC, addr20)) == 1 {
+        let x = tc_rec(TK_CC, st, addr20);
+        if x != 0 {
+            mem_copy(tc_srec(x) + 88, out32, 32);
         }
     }
     return st;
 }
 
-fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+@span(addr20, 20, h32, 32) fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_CC, addr20, 0, 1);
+        let r = trs_get(TK_CC, addr20, bufaddr(tc_z32), 1);
         if r == 0 {
             return trs_missed();
         }
-        store64(r + 8, IF_OK);
-        mem_copy(r + 88, h32, 32);
+        let q = trs_rec(r);
+        store64(q + 8, IF_OK);
+        mem_copy(q + 88, h32, 32);
         return IF_OK;
     }
     if tc_on == 1 {
-        tc_first(trs_hash(TK_CC, addr20, 0));
+        tc_first(trs_hash(TK_CC, addr20));
     }
     let r = bk_state_set_config_commitment(addr20, h32);
     if pax_wl == 1 {
@@ -939,108 +1269,126 @@ fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     return r;
 }
 
-fn state_exists(addr20: u64) -> u64 {
+@span(addr20, 20) fn state_exists(addr20: u64) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_EXISTS, addr20, 0, 0);
+        let r = trs_get(TK_EXISTS, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
                 return 0;
             }
-            let fr = trs_fb_find(TK_EXISTS, addr20, 0);
+            let fr = trs_fb_find(TK_EXISTS, addr20, bufaddr(tc_z32));
             if fr == 1 {
                 return bk_state_exists(addr20);
             }
             if fr > 1 {
-                return load64(fr + 16);
+                return load64(tc_rrec(fr) + 16);
             }
             trs_miss = 1;
             return 0;
         }
-        return load64(r + 16);
+        return load64(trs_rec(r) + 16);
     }
     let v = bk_state_exists(addr20);
-    if tc_on == 1 && tc_first(trs_hash(TK_EXISTS, addr20, 0)) == 1 {
-        let r = tc_rec(TK_EXISTS, IF_OK, addr20);
-        if r != 0 {
-            store64(r + 16, v);
+    if tc_on == 1 && tc_first(trs_hash(TK_EXISTS, addr20)) == 1 {
+        let x = tc_rec(TK_EXISTS, IF_OK, addr20);
+        if x != 0 {
+            store64(tc_srec(x) + 16, v);
         }
     }
     return v;
 }
 
-fn state_has_storage(addr20: u64) -> u64 {
+// 1 when the replay's records hold a non-zero slot of addr20 (written or
+// recorded); with clear, they are zeroed instead (its destruction).
+@span(addr20, 20) fn trs_slots_of(addr20: u64, clear: u64) -> u64 {
+    let n = trs_an;
+    if n > TC_STAGE {
+        return 0;
+    }
+    let a = trs_arena_m();
+    let o = 0;
+    let t = 0;
+    while o < n && t < TC_STAGE fuel TC_STAGE {
+        if TR_REC > n - o {
+            break;
+        }
+        let s = a + o;
+        if load64(s) == TK_SLOT && mem_eq(s + 32, addr20, 20) == 1 {
+            if clear == 1 {
+                hd_zero(s + 88, 32);
+            } else if hd_iszero(s + 88, 32) == 0 {
+                return 1;
+            }
+        }
+        o = o + TR_REC;
+        t = t + 1;
+    }
+    return 0;
+}
+
+@span(addr20, 20) fn state_has_storage(addr20: u64) -> u64 {
     if trs_mode == 2 {
         let w = trs_is_wiped(addr20);
         // a non-zero slot written (or recorded) for it answers 1
-        let o = 0;
-        while o < trs_an fuel TC_STAGE {
-            let s = trs_arena + o;
-            if load64(s) == TK_SLOT && mem_eq(s + 32, addr20, 20) == 1 && hd_iszero(s + 88, 32) == 0 {
-                return 1;
-            }
-            o = o + TR_REC;
+        if trs_slots_of(addr20, 0) == 1 {
+            return 1;
         }
         if w == 1 {
             return 0;
         }
-        let r = trs_get(TK_HASST, addr20, 0, 0);
+        let r = trs_get(TK_HASST, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
-            let fr = trs_fb_find(TK_HASST, addr20, 0);
+            let fr = trs_fb_find(TK_HASST, addr20, bufaddr(tc_z32));
             if fr == 1 {
                 return bk_state_has_storage(addr20);
             }
             if fr > 1 {
-                return load64(fr + 16);
+                return load64(tc_rrec(fr) + 16);
             }
             trs_miss = 1;
             return 0;
         }
-        return load64(r + 16);
+        return load64(trs_rec(r) + 16);
     }
     let v = bk_state_has_storage(addr20);
-    if tc_on == 1 && tc_first(trs_hash(TK_HASST, addr20, 0)) == 1 {
-        let r = tc_rec(TK_HASST, IF_OK, addr20);
-        if r != 0 {
-            store64(r + 16, v);
+    if tc_on == 1 && tc_first(trs_hash(TK_HASST, addr20)) == 1 {
+        let x = tc_rec(TK_HASST, IF_OK, addr20);
+        if x != 0 {
+            store64(tc_srec(x) + 16, v);
         }
     }
     return v;
 }
 
-fn state_destroy(addr20: u64) -> u64 {
+@span(addr20, 20) fn state_destroy(addr20: u64) -> u64 {
     if trs_mode == 2 {
-        trs_get(6, addr20, 0, 1);
-        let o = 0;
-        while o < trs_an fuel TC_STAGE {
-            let s = trs_arena + o;
-            if load64(s) == TK_SLOT && mem_eq(s + 32, addr20, 20) == 1 {
-                hd_zero(s + 88, 32);
-            }
-            o = o + TR_REC;
-        }
-        let r = trs_get(TK_ACCT, addr20, 0, 1);
+        trs_get(6, addr20, bufaddr(tc_z32), 1);
+        trs_slots_of(addr20, 1);
+        let r = trs_get(TK_ACCT, addr20, bufaddr(tc_z32), 1);
         if r != 0 {
-            store64(r + 8, IF_OK);
-            store64(r + 16, 0);
-            hd_zero(r + 88, 32);
-            mem_copy(r + 56, imp_ehash, 32);
+            let q = trs_rec(r);
+            store64(q + 8, IF_OK);
+            store64(q + 16, 0);
+            hd_zero(q + 88, 32);
+            mem_copy(q + 56, imp_ehash, 32);
         }
-        r = trs_get(TK_CC, addr20, 0, 1);
+        r = trs_get(TK_CC, addr20, bufaddr(tc_z32), 1);
         if r != 0 {
-            store64(r + 8, IF_OK);
-            hd_zero(r + 88, 32);
+            let q = trs_rec(r);
+            store64(q + 8, IF_OK);
+            hd_zero(q + 88, 32);
         }
-        r = trs_get(TK_EXISTS, addr20, 0, 1);
+        r = trs_get(TK_EXISTS, addr20, bufaddr(tc_z32), 1);
         if r != 0 {
-            store64(r + 16, 0);
+            store64(trs_rec(r) + 16, 0);
         }
         return IF_OK;
     }
     if tc_on == 1 {
-        tc_first(trs_hash(TK_ACCT, addr20, 0));
-        tc_first(trs_hash(TK_CC, addr20, 0));
-        tc_first(trs_hash(TK_EXISTS, addr20, 0));
-        tc_first(trs_hash(TK_HASST, addr20, 0));
+        tc_first(trs_hash(TK_ACCT, addr20));
+        tc_first(trs_hash(TK_CC, addr20));
+        tc_first(trs_hash(TK_EXISTS, addr20));
+        tc_first(trs_hash(TK_HASST, addr20));
     }
     let r = bk_state_destroy(addr20);
     if pax_wl == 1 {
