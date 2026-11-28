@@ -4562,6 +4562,220 @@ const IL_KLVL = 4;
     return cost <= IL_SMALL || (n_loops != 0 && cost <= IL_MAX);
 }
 
+// ---- the wide memory forms (lex.tl S_VCOPY..S_VEQ) ----
+//
+// vcopy(d, s, n), vzero(d, n), viszero(a, n) and veq(a, b, n), n a number
+// or const in 16..256, touch the n bytes at each address in VEX chunks:
+// T0_VW-byte ymm chunks at 0, W, 2W, ... and, when W does not divide n,
+// one more ending at n (overlapping the one before it); below T0_VW bytes,
+// 16-byte xmm chunks the same way. The checks prove the n bytes at every
+// address (safety.tl sf_vop: rg_raw(arg, n), as load64's 8 bytes), so the
+// chunks read and write only those bytes. vcopy reads every chunk (at most
+// 8, ymm0..ymm7) before it writes any, so it is a memmove and the
+// overlapping chunk writes back the bytes it read; viszero and veq OR the
+// chunks (or their XOR) together and vptest the result once, a
+// comparison's flags a branch takes directly (t0_vtest). An address that
+// is a local's register, or a proven + C on one (t0_ad_take), is the
+// chunks' base and displacement itself.
+// The chunk width: moves to target_zen4.tl's TZ_WIDE_BYTES.
+const T0_VW = 32;
+
+// VEX (map 0F) of vector register r (0-7), first source v (0-7), length
+// l (0 xmm, 1 ymm), pp (1: 66, 2: F3) and opcode op on [b + d] (b any
+// general register; d below 2^31): the two-byte prefix c5 R~ vvvv~ L pp,
+// or the three-byte one (c4, B~ clear) for b in r8-r15; ModRM, rsp's and
+// r12's SIB, then no displacement, disp8 or disp32 (rbp and r13 take
+// disp8 0).
+@total fn t0_vxm(v: u64, l: u64, pp: u64, op: u64, r: u64, b: u64, d: u64) -> u64 {
+    let p = ((15 - (v & 15)) << 3) | ((l & 1) << 2) | (pp & 3);
+    if b >= 8 {
+        asm_b3(0xc4, 0xc1, p);
+    } else {
+        asm_b2(0xc5, 0x80 | p);
+    }
+    asm_byte(op & 255);
+    let g = ((r & 7) << 3) | (b & 7);
+    if d == 0 && (b & 7) != 5 {
+        asm_byte(g);
+    } else if d < 128 {
+        asm_byte(0x40 | g);
+    } else {
+        asm_byte(0x80 | g);
+    }
+    if (b & 7) == 4 {
+        asm_byte(0x24);
+    }
+    if d < 128 {
+        if d != 0 || (b & 7) == 5 {
+            asm_byte(d);
+        }
+    } else {
+        asm_u32(d & 0x7fffffff);
+    }
+    return 0;
+}
+
+// The offset of chunk i of n bytes in c-byte chunks (n >= c).
+@total fn t0_vo(i: u64, c: u64, n: u64) -> u64 {
+    if c == 0 || c > 32 || n < c || n > 256 || i >= 8 {
+        fail_at(1, 0);
+    }
+    if (i + 1) * c <= n {
+        return i * c;
+    }
+    return n - c;
+}
+
+// vptest v0, v0; sete al; movzx eax, al: rax = 1 when v0 is all zero, as
+// a comparison's setcc; movzx (t0_cc_end), so a branch on it right after
+// jumps on ZF itself (t0_jfalse).
+@total fn t0_vtest(l: u64) -> u64 {
+    asm_b3(0xc4, 0xe2, 0x79 | ((l & 1) << 2));
+    asm_b2(0x17, 0xc0);
+    asm_setcc(CC_E);
+    asm_movzx_eax_al();
+    t0_cc_end = asm_len;
+    t0_cc = CC_E;
+    return 0;
+}
+
+// asm_len after vcopy's or vzero's xor eax, eax (its value 0): an
+// expression statement drops it (gen_stmt).
+var t0_vz_end: u64;
+
+// A wide form's call, tp after its "(" (see above).
+@rec(T0_DEPTH256) fn t0_vop(dep: u64, n: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
+    let two = n == S_VCOPY || n == S_VEQ;
+    // the second address: simple (a number, const or local) or not
+    let a1 = MAX_TOK;
+    let s1 = 0;
+    if two {
+        let e0 = t0_arg_end(tp);
+        if e0 >= MAX_TOK - 1 {
+            fail_at(1, 0);
+        }
+        a1 = e0 + 1;
+        s1 = t0_simple_at(a1, P_COMMA);
+    }
+    gen_value(gen_expr(dep - 1, 1));
+    // the first address: base b0 (rax unless a local's register), disp o0
+    let b0 = 0;
+    let o0 = 0;
+    if two == 0 || s1 {
+        // nothing runs between here and the chunks but a load into rcx
+        let dv = t0_ad_take();
+        if dv != 0 {
+            o0 = dv - 1;
+            if t0_ad_r != 0 {
+                b0 = t0_ad_r - 1;
+            }
+        }
+    }
+    want_p(P_COMMA);
+    let b1 = 1;
+    if two {
+        if s1 {
+            t0_simple_at(a1, P_COMMA);
+            if sa_k == 1 {
+                asm_mov_imm(RCX, sa_v);
+            } else {
+                let r = rc_use(sa_v);
+                if r != 0 {
+                    // a local's register itself
+                    b1 = r - 1;
+                } else {
+                    // mov rcx, [rbp + disp32] (t0_load_simple)
+                    asm_b3(0x48, 0x8b, 0x8d);
+                    asm_u32(sa_v);
+                }
+            }
+            tp = a1 + 1;
+        } else {
+            asm_push_rax();
+            gen_value(gen_expr(dep - 1, 1));
+            asm_bin_operands();
+        }
+        want_p(P_COMMA);
+    }
+    // n: a number or const in 16..256 (error 39 otherwise)
+    if t0_simple_at(tp, P_RP) == 0 || sa_k != 1 || sa_v < 16 || sa_v > 256 {
+        t0_fail(39);
+    }
+    let w = sa_v;
+    let t2 = tp;
+    if t2 >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    tp = t2 + 2;
+    if o0 > 0x7fffff00 {
+        fail_at(1, 0);
+    }
+    let c = T0_VW;
+    let l = 1;
+    if w < T0_VW {
+        c = 16;
+        l = 0;
+    }
+    let cnt = (w + c - 1) / c;
+    if cnt > 8 || cnt == 0 {
+        fail_at(1, 0);
+    }
+    let i = 0;
+    if n == S_VCOPY {
+        // vmovdqu vI, [s + oI] for every chunk, then vmovdqu [d + oI], vI
+        while i < cnt fuel 8 {
+            t0_vxm(0, l, 2, 0x6f, i, b1, t0_vo(i, c, w));
+            i = i + 1;
+        }
+        i = 0;
+        while i < cnt fuel 8 {
+            t0_vxm(0, l, 2, 0x7f, i, b0, o0 + t0_vo(i, c, w));
+            i = i + 1;
+        }
+        asm_b2(0x31, 0xc0);
+        t0_vz_end = asm_len;
+    } else if n == S_VZERO {
+        // vpxor xmm0, xmm0, xmm0 (ymm0's upper half too); vmovdqu [d + oI], v0
+        asm_b2(0xc5, 0xf9);
+        asm_b2(0xef, 0xc0);
+        while i < cnt fuel 8 {
+            t0_vxm(0, l, 2, 0x7f, 0, b0, o0 + t0_vo(i, c, w));
+            i = i + 1;
+        }
+        asm_b2(0x31, 0xc0);
+        t0_vz_end = asm_len;
+    } else if n == S_VISZERO {
+        // vmovdqu v0, [a]; vpor v0, v0, [a + oI] for the rest; vptest
+        t0_vxm(0, l, 2, 0x6f, 0, b0, o0);
+        i = 1;
+        while i < cnt fuel 8 {
+            t0_vxm(0, l, 1, 0xeb, 0, b0, o0 + t0_vo(i, c, w));
+            i = i + 1;
+        }
+        t0_vtest(l);
+    } else {
+        // vmovdqu v0, [a]; vpxor v0, v0, [b]; for the rest vmovdqu v1,
+        // [a + oI]; vpxor v1, v1, [b + oI]; vpor v0, v0, v1; vptest
+        t0_vxm(0, l, 2, 0x6f, 0, b0, o0);
+        t0_vxm(0, l, 1, 0xef, 0, b1, 0);
+        i = 1;
+        while i < cnt fuel 8 {
+            let o = t0_vo(i, c, w);
+            t0_vxm(0, l, 2, 0x6f, 1, b0, o0 + o);
+            t0_vxm(1, l, 1, 0xef, 1, b1, o);
+            // vpor v0, v0, v1
+            asm_b2(0xc5, 0xfd ^ ((1 - l) << 2));
+            asm_b2(0xeb, 0xc1);
+            i = i + 1;
+        }
+        t0_vtest(l);
+    }
+    return 0;
+}
+
 @rec(T0_DEPTH256) fn gen_call(dep: u64, n: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
@@ -4571,6 +4785,9 @@ const IL_KLVL = 4;
     }
     if il_can(n) || il_kcan(n) {
         return il_call(dep - 1, n);
+    }
+    if n == S_VCOPY || n == S_VZERO || n == S_VISZERO || n == S_VEQ {
+        return t0_vop(dep - 1, n);
     }
     // the token after the call's "(" (t0_pv_call)
     let cs0 = tp;
@@ -5742,6 +5959,14 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         t0_ub_end = 0;
         t0_cc_end = 0;
         t0_ea_end = 0;
+    } else if t0_vz_end != 0 && t0_vz_end == al && asm_bound_at != al + 1 && al >= 2 && asm_code[al - 2] == 0x31 && asm_code[al - 1] == 0xc0 {
+        // vcopy's and vzero's xor eax, eax goes too.
+        asm_len = al - 2;
+        t0_vz_end = 0;
+        t0_st_end = 0;
+        t0_ub_end = 0;
+        t0_cc_end = 0;
+        t0_ea_end = 0;
     }
     return 0;
 }
@@ -6147,6 +6372,7 @@ fn gen_func(i: u64) -> u64 {
     t0_st_end = 0;
     t0_im_end = 0;
     t0_sv_end = 0;
+    t0_vz_end = 0;
     rc_mode = 0;
     rc_assign();
     rc_save_base = slots;
