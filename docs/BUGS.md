@@ -258,6 +258,19 @@ outside its role halts (exit 94), and its canaries (a run released before
 it is read, an arena that never pads, a flat barrier that skips a
 participant) each fail their run.
 
+## Planted two-state spec bugs (no past bug)
+
+tl0's two-state specs (docs/PROPERTIES.md, tl0 properties; tl0c/ensures.tl)
+and the core ledger's ensures have no fixed bug of their own; these cases
+put plausible ones into the real files: bugrev/lg_mint_rw_owed (np_lg_mint
+no longer clears the owed rewards step np_lg_rw, against its
+`@ensures(np_lg_mw == 0 && np_lg_rw == 0)`: 130 at its return),
+bugrev/lg_init_hidden_store (np_lg_bw, a helper np_lg_init calls, grows a
+store to mint's window flag np_lg_mw, which np_lg_init's `@modifies` does
+not list: 131 at the store) and bugrev/tip20_credit_from
+(examples/tip20_core.tl's transfer credits from instead of to: supply is
+conserved, so only transfer's ensures catches it, error[ensures]).
+
 ## Planted bugs (tests/oracle/mutants.txt)
 
 The oracle's mutants are bugs on purpose: each must make the tl precompile
