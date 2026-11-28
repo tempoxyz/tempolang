@@ -466,7 +466,7 @@ without the typestate / props threads agreeing.
 
 ## Perf: hpc
 
-The machine-level layer (lane hpc, Nov 28), on box pyramid-prd-hchpc-8014
+The machine-level layer (lane hpc, Nov 28), 
 (m4-metal-large class: AMD EPYC 9254, 24 cores / 48 threads, one NUMA
 node, kernel 7.0.0-44; THP enabled=madvise and shmem_enabled=never, the
 kernel's defaults). Based on main 56fd043.
