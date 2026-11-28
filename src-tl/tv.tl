@@ -41,6 +41,13 @@ const TV_FRAME = 4096;
 const TV_OBJS = 64;
 const TV_OB4 = 256;
 const TV_MAX_PATHS = 1048576;
+// Bounds the halting guards below check (consts: check0 reads one token in a
+// condition): TV_CH8 limbs of chains, TV_BIG past any count a run reaches.
+const TV_CH8 = 32768;
+const TV_CH8_3 = 32765;
+const TV_BIG = 4611686018427387904;
+const TV_KEYMAX = 1125899906842624;
+const TV_STMAX = 1099511627776;
 
 // Node kinds; node 0 is unknown.
 const N_ARG = 1;
@@ -98,7 +105,7 @@ var fi: u64;
 // KEY_CELL) its slots use as map keys. Elements of one class have equal
 // values; parameters that are no keys (u256) keep classes of their own.
 const TV_ELS = 32;
-var cls: [u64; TV_ELS];
+@range(255) var cls: [u64; TV_ELS];
 var el_kind: [u64; TV_ELS];
 var el_v: [u64; TV_ELS];
 var el_ty: [u64; TV_ELS];
@@ -108,7 +115,7 @@ var tv_np: u64;
 var tv_p0: u64;
 // Cells of the case: object key per object, object per slot.
 var ob_key: [u64; TV_OBJS];
-var n_ob: u64;
+@capacity(TV_OBJS, fatal) var n_ob: u64;
 var slot_ob: [u64; G_MAX_SLOTS];
 var tv_ns: u64;
 
@@ -130,7 +137,7 @@ var s_err: u64;
 // Error names in order of first appearance, independent of gen.tl's table.
 var tv_err_s: [u64; MAX_STMTS];
 var tv_err_e: [u64; MAX_STMTS];
-var tv_n_errs: u64;
+@capacity(MAX_STMTS, fatal) var tv_n_errs: u64;
 
 // Why validation failed: a code (TV_W_*), the code position and op.
 var tv_why: u64;
@@ -187,6 +194,14 @@ fn kref_cls(k: u64) -> u64 {
     if e == NIL {
         return NIL;
     }
+    return cls_of(e);
+}
+
+// The class of element e (below n_el).
+fn cls_of(e: u64) -> u64 {
+    if e >= TV_ELS {
+        fail(K_LIMIT, 0);
+    }
     return cls[e];
 }
 
@@ -200,11 +215,41 @@ fn tv_fail(w: u64, at: u64) -> u64 {
 
 // --- hash-consed nodes ---
 
+// A node's fields; an id past the table is a limit failure (ids are below nn).
+fn nd_k(t: u64) -> u64 {
+    if t >= TV_NODES {
+        fail(K_LIMIT, 0);
+    }
+    return nk[t];
+}
+
+fn nd_a(t: u64) -> u64 {
+    if t >= TV_NODES {
+        fail(K_LIMIT, 0);
+    }
+    return na[t];
+}
+
+fn nd_b(t: u64) -> u64 {
+    if t >= TV_NODES {
+        fail(K_LIMIT, 0);
+    }
+    return nb[t];
+}
+
+fn nd_c(t: u64) -> u64 {
+    if t >= TV_NODES {
+        fail(K_LIMIT, 0);
+    }
+    return nc[t];
+}
+
 fn node(k: u64, a: u64, b: u64, c: u64) -> u64 {
     let h = wmul(wadd(wmul(wadd(wmul(wadd(k, 0x9e3779b97f4a7c15), 0xff51afd7ed558ccd), a), 0xc4ceb9fe1a85ec53), b), 0x9e3779b97f4a7c15);
     h = wadd(h, wmul(c, 0x2545f4914f6cdd1d));
     let i = (h >> 40) & TV_HMASK;
-    while 1 fuel TV_HT {
+    let q = 0;
+    while q < TV_HT fuel TV_HT {
         if ht_gen[i] != tv_gen {
             if nn == TV_NODES {
                 tv_fail(TV_W_NODES, 0);
@@ -220,11 +265,13 @@ fn node(k: u64, a: u64, b: u64, c: u64) -> u64 {
             return nn - 1;
         }
         let n = ht[i];
-        if nk[n] == k && na[n] == a && nb[n] == b && nc[n] == c {
+        if nd_k(n) == k && nd_a(n) == a && nd_b(n) == b && nd_c(n) == c {
             return n;
         }
         i = (i + 1) & TV_HMASK;
+        q = q + 1;
     }
+    fail(K_LIMIT, 0);
     return 0;
 }
 
@@ -239,7 +286,11 @@ fn cnode(k: u64, a: u64, b: u64) -> u64 {
 }
 
 fn tv_reset_nodes() -> u64 {
-    tv_gen = tv_gen + 1;
+    let g = tv_gen;
+    if g >= TV_BIG {
+        fail(K_LIMIT, 0);
+    }
+    tv_gen = g + 1;
     nn = 1;
     nk[0] = 0;
     n_ch = 0;
@@ -260,12 +311,20 @@ fn limbof(t: u64, i: u64) -> u64 {
     if t == 0 {
         return 0;
     }
-    if nk[t] == N_PC {
+    if i >= TV_BIG {
+        fail(K_LIMIT, 0);
+    }
+    if nd_k(t) == N_PC {
         let p = t;
-        while nc[p] > i + 1 fuel 4 {
-            p = na[p];
+        let q = 0;
+        while q < 4 && nd_c(p) > i + 1 fuel 4 {
+            p = nd_a(p);
+            q = q + 1;
         }
-        return node(N_C64, nb[p], 0, 0);
+        if q == 4 && nd_c(p) > i + 1 {
+            fail(K_LIMIT, 0);
+        }
+        return node(N_C64, nd_b(p), 0, 0);
     }
     return node(N_LIMB, t, i, 0);
 }
@@ -273,33 +332,42 @@ fn limbof(t: u64, i: u64) -> u64 {
 // A register value in canonical form: a finished chain's result limb
 // becomes a limb of its term; an unfinished one is unknown.
 fn canon(v: u64) -> u64 {
-    if nk[v] == N_RL {
-        let c = na[v];
+    if nd_k(v) == N_RL {
+        let c = nd_a(v);
+        if c >= TV_CH {
+            fail(K_LIMIT, 0);
+        }
         if ch_t[c] == 0 {
             return 0;
         }
-        return limbof(ch_t[c], nb[v]);
+        return limbof(ch_t[c], nd_b(v));
     }
     return v;
 }
 
 // The term whose four limbs are v[o..o+4] (canonical), or 0.
 fn vec2term_ch(o: u64) -> u64 {
+    if o >= TV_CH8_3 {
+        fail(K_LIMIT, 0);
+    }
     return vec_term(ch_v[o], ch_v[o + 1], ch_v[o + 2], ch_v[o + 3]);
 }
 
 fn vec2term_zc(o: u64) -> u64 {
+    if o >= TV_CH8_3 {
+        fail(K_LIMIT, 0);
+    }
     return vec_term(zc_v[o], zc_v[o + 1], zc_v[o + 2], zc_v[o + 3]);
 }
 
 fn vec_term(v0: u64, v1: u64, v2: u64, v3: u64) -> u64 {
-    if nk[v0] == N_C64 && nk[v1] == N_C64 && nk[v2] == N_C64 && nk[v3] == N_C64 {
-        return konst(na[v0], na[v1], na[v2], na[v3]);
+    if nd_k(v0) == N_C64 && nd_k(v1) == N_C64 && nd_k(v2) == N_C64 && nd_k(v3) == N_C64 {
+        return konst(nd_a(v0), nd_a(v1), nd_a(v2), nd_a(v3));
     }
-    if nk[v0] != N_LIMB || nb[v0] != 0 {
+    if nd_k(v0) != N_LIMB || nd_b(v0) != 0 {
         return 0;
     }
-    let t = na[v0];
+    let t = nd_a(v0);
     if v1 != node(N_LIMB, t, 1, 0) || v2 != node(N_LIMB, t, 2, 0) || v3 != node(N_LIMB, t, 3, 0) {
         return 0;
     }
@@ -331,10 +399,23 @@ fn lit_set(p: u64, v: u64) -> u64 {
 }
 
 fn is_addr_arg(t: u64) -> u64 {
-    if nk[t] != N_ARG {
+    if nd_k(t) != N_ARG {
         return 0;
     }
-    return pa_ty[tv_p0 + na[t]] == 0;
+    return tv_pty(nd_a(t)) == 0;
+}
+
+// The type of the op's parameter i (pa_ty[tv_p0 + i]).
+fn tv_pty(i: u64) -> u64 {
+    let p0 = tv_p0;
+    if p0 >= MAX_ALL_PARAMS || i >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let x = p0 + i;
+    if x >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_ty[x];
 }
 
 // The truth (0/1) of predicate p on this path: decided earlier, by the
@@ -344,8 +425,8 @@ fn decide(p: u64) -> u64 {
     if v != 0 {
         return v - 1;
     }
-    if nk[p] == N_EQ && is_addr_arg(na[p]) && is_addr_arg(nb[p]) {
-        let e = cls[na[na[p]]] == cls[na[nb[p]]];
+    if nd_k(p) == N_EQ && is_addr_arg(nd_a(p)) && is_addr_arg(nd_b(p)) {
+        let e = cls_of(nd_a(nd_a(p))) == cls_of(nd_a(nd_b(p)));
         lit_set(p, e + 1);
         return e;
     }
@@ -360,7 +441,11 @@ fn decide(p: u64) -> u64 {
         dv[n_dv] = 0;
         n_dv = n_dv + 1;
     }
-    fi = fi + 1;
+    let f = fi;
+    if f >= TV_BIG {
+        fail(K_LIMIT, 0);
+    }
+    fi = f + 1;
     lit_set(p, d + 1);
     return d;
 }
@@ -368,14 +453,23 @@ fn decide(p: u64) -> u64 {
 // --- the machine ---
 
 fn cb(p: u64) -> u64 {
+    if p >= ASM_CAP {
+        fail(K_LIMIT, 0);
+    }
     return asm_code[p];
 }
 
 fn rd32(p: u64) -> u64 {
+    if p >= ASM_CAP3 {
+        fail(K_LIMIT, 0);
+    }
     return cb(p) | (cb(p + 1) << 8) | (cb(p + 2) << 16) | (cb(p + 3) << 24);
 }
 
 fn rd64(p: u64) -> u64 {
+    if p >= TV_BIG {
+        fail(K_LIMIT, 0);
+    }
     return rd32(p) | (rd32(p + 4) << 32);
 }
 
@@ -441,7 +535,7 @@ var mc_i: u64;
 
 fn resolve(at: u64) -> u64 {
     let b = reg[md_base];
-    let k = nk[b];
+    let k = nd_k(b);
     mc_kind = 0;
     if k == N_SPM8 && md_base == RBP {
         if md_neg && md_d % 8 == 0 && md_d >= 8 && md_d <= frame && md_d / 8 < TV_FRAME {
@@ -451,8 +545,12 @@ fn resolve(at: u64) -> u64 {
         }
     } else if k == N_PTR {
         if !md_neg && md_d % 8 == 0 && md_d < 32 {
+            let ob = nd_a(b);
+            if ob >= TV_OBJS {
+                fail(K_LIMIT, 0);
+            }
             mc_kind = 2;
-            mc_i = na[b] * 4 + md_d / 8;
+            mc_i = ob * 4 + md_d / 8;
             return 1;
         }
     } else if k == N_ARGS {
@@ -463,8 +561,12 @@ fn resolve(at: u64) -> u64 {
         }
     } else if k == N_CELLS {
         if !md_neg && md_d % 8 == 0 && md_d / 8 < tv_ns {
+            let si = md_d / 8;
+            if si >= G_MAX_SLOTS {
+                fail(K_LIMIT, 0);
+            }
             mc_kind = 4;
-            mc_i = node(N_PTR, slot_ob[md_d / 8], 0, 0);
+            mc_i = node(N_PTR, slot_ob[si], 0, 0);
             return 1;
         }
     }
@@ -476,23 +578,37 @@ fn mem_load(at: u64) -> u64 {
     if resolve(at) == 0 {
         return 0;
     }
+    let i = mc_i;
     if mc_kind == 1 {
-        return fr[mc_i];
+        if i >= TV_FRAME {
+            fail(K_LIMIT, 0);
+        }
+        return fr[i];
     }
     if mc_kind == 2 {
-        return om[mc_i];
+        if i >= TV_OB4 {
+            fail(K_LIMIT, 0);
+        }
+        return om[i];
     }
-    return mc_i;
+    return i;
 }
 
 fn mem_store(v: u64, at: u64) -> u64 {
     if resolve(at) == 0 {
         return 0;
     }
+    let i = mc_i;
     if mc_kind == 1 {
-        fr[mc_i] = v;
+        if i >= TV_FRAME {
+            fail(K_LIMIT, 0);
+        }
+        fr[i] = v;
     } else if mc_kind == 2 {
-        om[mc_i] = v;
+        if i >= TV_OB4 {
+            fail(K_LIMIT, 0);
+        }
+        om[i] = v;
     } else {
         tv_fail(TV_W_MEM, at);
     }
@@ -524,13 +640,21 @@ fn alu(op: u64, x: u64, y: u64, same: u64, at: u64) -> u64 {
         return node(N_RL, c, 0, 0);
     }
     if op == 1 || op == 3 {
-        if nk[cf] != N_CF {
+        if nd_k(cf) != N_CF {
             tv_fail(TV_W_FLAG, at);
             return 0;
         }
-        let c = na[cf];
-        let i = nb[cf] + 1;
-        if ch_op[c] != op - 1 || ch_n[c] != i || i > 3 {
+        let c = nd_a(cf);
+        let i0 = nd_b(cf);
+        if c >= TV_CH {
+            fail(K_LIMIT, 0);
+        }
+        if i0 >= 3 {
+            tv_fail(TV_W_CHAIN, at);
+            return 0;
+        }
+        let i = i0 + 1;
+        if ch_op[c] != op - 1 || ch_n[c] != i {
             tv_fail(TV_W_CHAIN, at);
             return 0;
         }
@@ -561,28 +685,36 @@ fn alu(op: u64, x: u64, y: u64, same: u64, at: u64) -> u64 {
     }
     // or
     cf = 0;
-    if nk[y] != N_XL {
+    if nd_k(y) != N_XL {
         tv_fail(TV_W_CHAIN, at);
         return 0;
     }
     let z = 0;
     let i = 0;
-    if nk[x] == N_XL {
+    if nd_k(x) == N_XL {
         if n_zc == TV_CH {
             tv_fail(TV_W_NODES, at);
             return 0;
         }
         z = n_zc;
         n_zc = n_zc + 1;
-        zc_v[z * 8] = na[x];
-        zc_v[z * 8 + 4] = nb[x];
+        zc_v[z * 8] = nd_a(x);
+        zc_v[z * 8 + 4] = nd_b(x);
         zc_n[z] = 1;
         zc_t[z] = 0;
         i = 1;
-    } else if nk[x] == N_ZA {
-        z = na[x];
-        i = nb[x] + 1;
-        if zc_n[z] != i || i > 3 {
+    } else if nd_k(x) == N_ZA {
+        z = nd_a(x);
+        let i0 = nd_b(x);
+        if z >= TV_CH {
+            fail(K_LIMIT, 0);
+        }
+        if i0 >= 3 {
+            tv_fail(TV_W_CHAIN, at);
+            return 0;
+        }
+        i = i0 + 1;
+        if zc_n[z] != i {
             tv_fail(TV_W_CHAIN, at);
             return 0;
         }
@@ -590,8 +722,8 @@ fn alu(op: u64, x: u64, y: u64, same: u64, at: u64) -> u64 {
         tv_fail(TV_W_CHAIN, at);
         return 0;
     }
-    zc_v[z * 8 + i] = na[y];
-    zc_v[z * 8 + 4 + i] = nb[y];
+    zc_v[z * 8 + i] = nd_a(y);
+    zc_v[z * 8 + 4 + i] = nd_b(y);
     zc_n[z] = i + 1;
     if i == 3 {
         let a = vec2term_zc(z * 8);
@@ -649,18 +781,26 @@ fn m_run(off: u64, end: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < n_ob * 4 fuel TV_OB4 {
+    let n4 = n_ob * 4;
+    while i < n4 fuel TV_OB4 {
         om[i] = limbof(node(N_INIT, i / 4, 0, 0), i % 4);
         i = i + 1;
     }
     let pc = off;
     let steps = 0;
-    while 1 fuel 4194304 {
+    while steps < 4194304 fuel 4194304 {
         if tv_why != 0 {
             return 2;
         }
         steps = steps + 1;
-        if steps > 4 * (end - off) + 64 {
+        if end < off {
+            fail(K_LIMIT, 0);
+        }
+        let span = end - off;
+        if span >= TV_BIG {
+            fail(K_LIMIT, 0);
+        }
+        if steps > 4 * span + 64 {
             tv_fail(TV_W_STEPS, pc);
             return 2;
         }
@@ -684,14 +824,14 @@ fn m_run(off: u64, end: u64) -> u64 {
             return 2;
         }
         if b == 0x55 && rex == 0 {
-            if nk[reg[RSP]] != N_SP0 {
+            if nd_k(reg[RSP]) != N_SP0 {
                 tv_fail(TV_W_STACK, at);
                 return 2;
             }
             reg[RSP] = node(N_SPM8, 0, 0, 0);
             pc = pc + 1;
         } else if b == 0xc9 && rex == 0 {
-            if nk[reg[RBP]] != N_SPM8 {
+            if nd_k(reg[RBP]) != N_SPM8 {
                 tv_fail(TV_W_STACK, at);
                 return 2;
             }
@@ -699,7 +839,7 @@ fn m_run(off: u64, end: u64) -> u64 {
             reg[RBP] = node(N_RBP0, 0, 0, 0);
             pc = pc + 1;
         } else if b == 0xc3 && rex == 0 {
-            if nk[reg[RSP]] != N_SP0 || nk[reg[RBP]] != N_RBP0 {
+            if nd_k(reg[RSP]) != N_SP0 || nd_k(reg[RBP]) != N_RBP0 {
                 tv_fail(TV_W_STACK, at);
                 return 2;
             }
@@ -723,11 +863,12 @@ fn m_run(off: u64, end: u64) -> u64 {
             if rel < 2147483648 {
                 tgt = next + rel;
             } else {
-                if 4294967296 - rel > next {
+                let back = 4294967296 - rel;
+                if back > next {
                     tv_fail(TV_W_JUMP, at);
                     return 2;
                 }
-                tgt = next - (4294967296 - rel);
+                tgt = next - back;
             }
             if tgt < off || tgt >= end {
                 tv_fail(TV_W_JUMP, at);
@@ -736,17 +877,17 @@ fn m_run(off: u64, end: u64) -> u64 {
             let cc = b2 & 15;
             let p = 0;
             if cc == 2 || cc == 3 {
-                if nk[cf] != N_CF || nb[cf] != 3 || ch_t[na[cf]] == 0 {
+                if nd_k(cf) != N_CF || nd_b(cf) != 3 || ch_term(nd_a(cf)) == 0 {
                     tv_fail(TV_W_FLAG, at);
                     return 2;
                 }
-                p = ch_t[na[cf]];
+                p = ch_term(nd_a(cf));
             } else {
-                if nk[zf] != N_ZF || nb[zf] != 3 || zc_t[na[zf]] == 0 {
+                if nd_k(zf) != N_ZF || nd_b(zf) != 3 || zc_term(nd_a(zf)) == 0 {
                     tv_fail(TV_W_FLAG, at);
                     return 2;
                 }
-                p = zc_t[na[zf]];
+                p = zc_term(nd_a(zf));
             }
             let v = decide(p);
             let taken = v;
@@ -765,11 +906,12 @@ fn m_run(off: u64, end: u64) -> u64 {
             if rel < 2147483648 {
                 tgt = next + rel;
             } else {
-                if 4294967296 - rel > next {
+                let back = 4294967296 - rel;
+                if back > next {
                     tv_fail(TV_W_JUMP, at);
                     return 2;
                 }
-                tgt = next - (4294967296 - rel);
+                tgt = next - back;
             }
             if tgt < off || tgt >= end {
                 tv_fail(TV_W_JUMP, at);
@@ -786,7 +928,7 @@ fn m_run(off: u64, end: u64) -> u64 {
                 pc = pc + 5;
             }
         } else if b == 0x81 && w && cb(pc + 1) == 0xec {
-            if nk[reg[RSP]] != N_SPM8 || nk[reg[RBP]] != N_SPM8 || frame != 0 {
+            if nd_k(reg[RSP]) != N_SPM8 || nd_k(reg[RBP]) != N_SPM8 || frame != 0 {
                 tv_fail(TV_W_STACK, at);
                 return 2;
             }
@@ -825,7 +967,7 @@ fn m_run(off: u64, end: u64) -> u64 {
                 }
                 if b == 0x89 {
                     if d == RBP && s == RSP {
-                        if nk[reg[RSP]] != N_SPM8 || nk[reg[RBP]] != N_RBP0 {
+                        if nd_k(reg[RSP]) != N_SPM8 || nd_k(reg[RBP]) != N_RBP0 {
                             tv_fail(TV_W_STACK, at);
                             return 2;
                         }
@@ -858,7 +1000,23 @@ fn m_run(off: u64, end: u64) -> u64 {
             return 2;
         }
     }
+    fail(K_LIMIT, 0);
     return 2;
+}
+
+// The term of chain c (add/sub, ch_t) or of equality chain c (zc_t).
+fn ch_term(c: u64) -> u64 {
+    if c >= TV_CH {
+        fail(K_LIMIT, 0);
+    }
+    return ch_t[c];
+}
+
+fn zc_term(c: u64) -> u64 {
+    if c >= TV_CH {
+        fail(K_LIMIT, 0);
+    }
+    return zc_t[c];
 }
 
 // --- the source, symbolically (src-tl/interp.tl's semantics) ---
@@ -871,6 +1029,9 @@ fn s_keycell(k: u64) -> u64 {
     // native harness resolves it before the call): the cell must not have
     // been written yet on this path.
     let c = k - KEY_CELL;
+    if c >= TV_KEYMAX {
+        fail(K_LIMIT, 0);
+    }
     let key = (c >> 3) * 65536 + cls[c & 7] * 256 + NO_KEY;
     let i = 0;
     while i < n_ob fuel TV_OBJS {
@@ -895,6 +1056,15 @@ fn s_obj(st: u64, k0: u64, k1: u64) -> u64 {
         tv_fail(TV_W_SRCCELL, 0);
         return 0;
     }
+    if st >= TV_STMAX {
+        fail(K_LIMIT, 0);
+    }
+    if c0 > NIL {
+        fail(K_LIMIT, 0);
+    }
+    if c1 > NIL {
+        fail(K_LIMIT, 0);
+    }
     let key = st * 65536 + c0 * 256 + c1;
     let i = 0;
     while i < n_ob fuel TV_OBJS {
@@ -913,8 +1083,8 @@ fn s_obj(st: u64, k0: u64, k1: u64) -> u64 {
 fn s_pred(p: u64) -> u64 {
     let v = lit_get(p);
     if v == 0 {
-        if nk[p] == N_EQ && is_addr_arg(na[p]) && is_addr_arg(nb[p]) {
-            return cls[na[na[p]]] == cls[na[nb[p]]];
+        if nd_k(p) == N_EQ && is_addr_arg(nd_a(p)) && is_addr_arg(nd_b(p)) {
+            return cls_of(nd_a(nd_a(p))) == cls_of(nd_a(nd_b(p)));
         }
         s_stop = 3;
         tv_fail(TV_W_SRCPRED, 0);
@@ -924,6 +1094,17 @@ fn s_pred(p: u64) -> u64 {
 }
 
 fn s_eval(id: u64) -> u64 {
+    return s_eval_d(ASM_MAX_DEPTH, id);
+}
+
+// s_eval with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn s_eval_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let k = ek[id];
     if k == 0 {
         return konst(limb[id * 4], limb[id * 4 + 1], limb[id * 4 + 2], limb[id * 4 + 3]);
@@ -932,7 +1113,11 @@ fn s_eval(id: u64) -> u64 {
         return node(N_ARG, e_a[id], 0, 0);
     }
     if k == 2 {
-        return s_loc[e_a[id]];
+        let l = e_a[id];
+        if l >= MAX_LOCALS {
+            fail(K_LIMIT, 0);
+        }
+        return s_loc[l];
     }
     if k == 3 {
         return s_cur[s_obj(e_a[id], NO_KEY, NO_KEY)];
@@ -940,11 +1125,11 @@ fn s_eval(id: u64) -> u64 {
     if k == 4 {
         return s_cur[s_obj(e_a[id], e_b[id], e_c[id])];
     }
-    let a = s_eval(e_a[id]);
+    let a = s_eval_d(dep - 1, e_a[id]);
     if s_stop != 0 {
         return 0;
     }
-    let b = s_eval(e_b[id]);
+    let b = s_eval_d(dep - 1, e_b[id]);
     if s_stop != 0 {
         return 0;
     }
@@ -966,11 +1151,18 @@ fn s_eval(id: u64) -> u64 {
 }
 
 fn s_cond(a0: u64, n: u64) -> u64 {
-    let k = a0;
-    while k < a0 + n fuel MAX_ATOMS {
+    if a0 >= MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
+    let j = 0;
+    while j < n && j < MAX_ATOMS fuel MAX_ATOMS {
+        let k = a0 + j;
+        if k >= MAX_ATOMS {
+            fail(K_LIMIT, 0);
+        }
         let h = 0;
         if ak[k] == 1 {
-            h = (cls[a_y[k]] == cls[a_z[k]]) == a_x[k];
+            h = (cls_of(a_y[k]) == cls_of(a_z[k])) == a_x[k];
         } else {
             let l = s_eval(a_y[k]);
             if s_stop != 0 {
@@ -1001,7 +1193,10 @@ fn s_cond(a0: u64, n: u64) -> u64 {
         if !h {
             return 0;
         }
-        k = k + 1;
+        j = j + 1;
+    }
+    if j < n {
+        fail(K_LIMIT, 0);
     }
     return 1;
 }
@@ -1018,7 +1213,16 @@ fn tv_err_index(s: u64, e: u64) -> u64 {
 }
 
 fn s_block(st: u64) -> u64 {
-    while st != NIL fuel MAX_STMTS {
+    return s_block_d(ASM_MAX_DEPTH, st);
+}
+
+// s_block with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn s_block_d(dep: u64, st: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let fk = 0;
+    while fk < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
         let k = sk[st];
         if k == 0 {
             let c = s_cond(s_a[st], s_b[st]);
@@ -1035,7 +1239,11 @@ fn s_block(st: u64) -> u64 {
             if s_stop != 0 {
                 return 0;
             }
-            s_loc[s_a[st]] = v;
+            let l = s_a[st];
+            if l >= MAX_LOCALS {
+                fail(K_LIMIT, 0);
+            }
+            s_loc[l] = v;
         } else if k == 2 {
             let v = s_eval(s_f[st]);
             if s_stop != 0 {
@@ -1076,15 +1284,19 @@ fn s_block(st: u64) -> u64 {
                 return 0;
             }
             if c {
-                s_block(s_c[st]);
+                s_block_d(dep - 1, s_c[st]);
             } else {
-                s_block(s_d[st]);
+                s_block_d(dep - 1, s_d[st]);
             }
             if s_stop != 0 {
                 return 0;
             }
         }
         st = s_next[st];
+        fk = fk + 1;
+    }
+    if st != NIL {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -1105,6 +1317,9 @@ fn s_run(o: u64) -> u64 {
     }
     s_stop = 0;
     s_err = 0;
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     s_block(op_body[o]);
     return s_stop;
 }
@@ -1112,18 +1327,34 @@ fn s_run(o: u64) -> u64 {
 // --- driver ---
 
 fn tv_errors(st: u64) -> u64 {
-    while st != NIL fuel MAX_STMTS {
+    return tv_errors_d(ASM_MAX_DEPTH, st);
+}
+
+// tv_errors with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn tv_errors_d(dep: u64, st: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let fk = 0;
+    while fk < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
         if sk[st] == 0 {
             if tv_err_index(s_c[st], s_d[st]) == 0 {
+                if tv_n_errs == MAX_STMTS {
+                    fail(K_LIMIT, 0);
+                }
                 tv_err_s[tv_n_errs] = s_c[st];
                 tv_err_e[tv_n_errs] = s_d[st];
                 tv_n_errs = tv_n_errs + 1;
             }
         } else if sk[st] == 3 {
-            tv_errors(s_c[st]);
-            tv_errors(s_d[st]);
+            tv_errors_d(dep - 1, s_c[st]);
+            tv_errors_d(dep - 1, s_d[st]);
         }
         st = s_next[st];
+        fk = fk + 1;
+    }
+    if st != NIL {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -1143,13 +1374,17 @@ fn tv_init() -> u64 {
 // The case's objects from the slot table; 0 when a slot is malformed.
 fn tv_objects(o: u64) -> u64 {
     n_ob = 0;
-    tv_ns = g_op_ns[o];
-    if tv_ns > G_MAX_SLOTS {
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let ns = g_op_ns[o];
+    tv_ns = ns;
+    if ns > G_MAX_SLOTS {
         return 0;
     }
     let s = 0;
-    while s < tv_ns fuel G_MAX_SLOTS {
-        let sl = g_all_slot[g_op_s0[o] + s];
+    while s < ns fuel G_MAX_SLOTS {
+        let sl = tv_slot(o, s);
         let key = 0;
         if sl < G_MAP {
             if sl >= n_states {
@@ -1176,6 +1411,9 @@ fn tv_objects(o: u64) -> u64 {
             i = i + 1;
         }
         if i == n_ob {
+            if n_ob == TV_OBJS || i >= TV_OBJS {
+                fail(K_LIMIT, 0);
+            }
             ob_key[i] = key;
             n_ob = n_ob + 1;
         }
@@ -1192,9 +1430,17 @@ fn tv_case(o: u64) -> u64 {
         return 1;
     }
     n_dv = 0;
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     let off = g_op_off[o];
-    let end = off + g_op_len[o];
-    while 1 fuel TV_MAX_PATHS {
+    let len = g_op_len[o];
+    if off >= TV_BIG || len >= TV_BIG {
+        fail(K_LIMIT, 0);
+    }
+    let end = off + len;
+    let np = 0;
+    while np < TV_MAX_PATHS fuel TV_MAX_PATHS {
         tv_reset_nodes();
         n_lit = 0;
         fi = 0;
@@ -1206,14 +1452,18 @@ fn tv_case(o: u64) -> u64 {
         if so == 3 || tv_why != 0 {
             return 1;
         }
-        tv_paths = tv_paths + 1;
+        let tp = tv_paths;
+        if tp >= TV_BIG {
+            fail(K_LIMIT, 0);
+        }
+        tv_paths = tp + 1;
         if mo == 1 {
             if so != 2 {
                 tv_fail(TV_W_OUTCOME, 0);
                 return 1;
             }
         } else {
-            if so == 2 || nk[m_rax] != N_C64 {
+            if so == 2 || nd_k(m_rax) != N_C64 {
                 tv_fail(TV_W_OUTCOME, 0);
                 return 1;
             }
@@ -1226,12 +1476,13 @@ fn tv_case(o: u64) -> u64 {
                     i = i + 1;
                 }
             }
-            if na[m_rax] != want || want > tv_n_errs {
+            if nd_a(m_rax) != want || want > tv_n_errs {
                 tv_fail(TV_W_OUTCOME, 0);
                 return 1;
             }
             let j = 0;
-            while j < n_ob * 4 fuel TV_OB4 {
+            let n4 = n_ob * 4;
+            while j < n4 fuel TV_OB4 {
                 if canon(om[j]) != limbof(s_cur[j / 4], j % 4) {
                     tv_fail(TV_W_STATE, 0);
                     return 1;
@@ -1240,16 +1491,36 @@ fn tv_case(o: u64) -> u64 {
             }
         }
         // Next path: flip the last 0 decision.
-        while n_dv > 0 && dv[n_dv - 1] == 1 fuel TV_DV {
+        let q = 0;
+        while q < TV_DV && n_dv > 0 && dv[n_dv - 1] == 1 fuel TV_DV {
             n_dv = n_dv - 1;
+            q = q + 1;
         }
         if n_dv == 0 {
             return 0;
         }
         dv[n_dv - 1] = 1;
+        np = np + 1;
     }
+    fail(K_LIMIT, 0);
     tv_fail(TV_W_PATHS, 0);
     return 1;
+}
+
+// Slot s of op o's slot table (g_all_slot[g_op_s0[o] + s]).
+fn tv_slot(o: u64, s: u64) -> u64 {
+    if o >= MAX_OPS || s >= G_MAX_SLOTS {
+        fail(K_LIMIT, 0);
+    }
+    let s0 = g_op_s0[o];
+    if s0 >= G_ALL_SLOTS {
+        fail(K_LIMIT, 0);
+    }
+    let x = s0 + s;
+    if x >= G_ALL_SLOTS {
+        fail(K_LIMIT, 0);
+    }
+    return g_all_slot[x];
 }
 
 fn tv_add_el(kind: u64, v: u64, ty: u64) -> u64 {
@@ -1288,17 +1559,20 @@ fn tv_elements(o: u64) -> u64 {
     } else {
         exit(40);
     }
+    if np > MAX_PARAMS || o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     let i = 0;
-    while i < tv_np fuel MAX_PARAMS {
+    while i < np fuel MAX_PARAMS {
         el_kind[i] = 0;
         el_v[i] = i;
-        el_ty[i] = pa_ty[tv_p0 + i];
-        el_part[i] = pa_ty[tv_p0 + i] != 1;
+        el_ty[i] = tv_pty(i);
+        el_part[i] = tv_pty(i) != 1;
         i = i + 1;
     }
     let s = 0;
     while s < g_op_ns[o] && s < G_MAX_SLOTS fuel G_MAX_SLOTS {
-        let sl = g_all_slot[g_op_s0[o] + s];
+        let sl = tv_slot(o, s);
         if sl >= G_MAP {
             tv_key_el(((sl - G_MAP) >> 10) & 1023);
             tv_key_el((sl - G_MAP) & 1023);
@@ -1309,6 +1583,9 @@ fn tv_elements(o: u64) -> u64 {
 }
 
 fn tv_cn_eq(a: u64, b: u64) -> u64 {
+    if a >= MAX_CONSTS || b >= MAX_CONSTS {
+        fail(K_LIMIT, 0);
+    }
     let i = 0;
     while i < 4 fuel 4 {
         if limb[(CN_SLOT + a) * 4 + i] != limb[(CN_SLOT + b) * 4 + i] {
@@ -1351,6 +1628,9 @@ fn tv_op(o: u64) -> u64 {
     tv_at = 0;
     tv_paths = 0;
     tv_cases = 0;
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     tv_np = op_np[o];
     tv_p0 = op_p0[o];
     tv_elements(o);
@@ -1365,9 +1645,14 @@ fn tv_op(o: u64) -> u64 {
         }
         i = i + 1;
     }
-    while 1 fuel 100000000 {
+    let nc = 0;
+    while nc < 100000000 fuel 100000000 {
         if tv_feasible() {
-            tv_cases = tv_cases + 1;
+            let tc = tv_cases;
+            if tc >= TV_BIG {
+                fail(K_LIMIT, 0);
+            }
+            tv_cases = tc + 1;
             if tv_case(o) != 0 {
                 return 1;
             }
@@ -1375,7 +1660,8 @@ fn tv_op(o: u64) -> u64 {
         // Next partition: the rightmost element that can grow.
         let j = n_el;
         let found = 0;
-        while j > 0 && !found fuel TV_ELS {
+        let sj = 0;
+        while sj < TV_ELS && j > 0 && !found fuel TV_ELS {
             j = j - 1;
             if el_part[j] {
                 let mx = 0;
@@ -1390,8 +1676,12 @@ fn tv_op(o: u64) -> u64 {
                     }
                     q = q + 1;
                 }
-                if any && cls[j] < mx {
-                    cls[j] = cls[j] + 1;
+                let cj = cls[j];
+                if any && cj < mx {
+                    if cj >= 254 {
+                        fail(K_LIMIT, 0);
+                    }
+                    cls[j] = cj + 1;
                     q = j + 1;
                     while q < n_el fuel TV_ELS {
                         if el_part[q] {
@@ -1402,13 +1692,22 @@ fn tv_op(o: u64) -> u64 {
                     found = 1;
                 }
             }
+            sj = sj + 1;
         }
         if !found {
-            tv_tot_paths = tv_tot_paths + tv_paths;
-            tv_tot_cases = tv_tot_cases + tv_cases;
+            let pa = tv_tot_paths;
+            let pb = tv_paths;
+            let ca = tv_tot_cases;
+            let cb2 = tv_cases;
+            if pa >= TV_BIG || pb >= TV_BIG || ca >= TV_BIG || cb2 >= TV_BIG {
+                fail(K_LIMIT, 0);
+            }
+            tv_tot_paths = pa + pb;
+            tv_tot_cases = ca + cb2;
             return 0;
         }
+        nc = nc + 1;
     }
+    fail(K_LIMIT, 0);
     return 1;
 }
-@legacy;
