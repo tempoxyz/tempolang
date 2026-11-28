@@ -43,14 +43,38 @@ invariant cap_bound: supply_cap <= max_u128;
 invariant supply_bound: total_supply <= supply_cap;
 invariant conserve: sum(balance) == total_supply;
 
-op transfer(from: address, to: address, amount: u256) {
+// The facts clauses (docs/HILLCLIMB.md, "Implemented: facts") state what
+// the node's fast paths rely on, and tlc check proves them: every key is
+// a function of calldata (depth 0), balances are deltas whose debit window
+// is its guard, and every balance fits in 128 bits (cap_bound, supply_bound
+// and conserve bound every write). The checker, gen0 and the backends
+// ignore them otherwise.
+op transfer(from: address, to: address, amount: u256)
+    facts {
+        footprint depth 0: balance[from], balance[to], invalid_recipient[to];
+        algebra balance[from] delta window amount;
+        algebra balance[to] delta;
+        cost sload 3, sstore 2, keccak 2;
+        width balance u128;
+    }
+{
     require !invalid_recipient[to] else InvalidRecipient;
     require amount <= balance[from] else InsufficientBalance;
     balance[from] -= amount;
     balance[to] += amount;
 }
 
-op mint(to: address, amount: u256) {
+op mint(to: address, amount: u256)
+    facts {
+        footprint depth 0: balance[to], total_supply, supply_cap, invalid_recipient[to];
+        algebra total_supply delta cap max_u256 - amount, cap supply_cap - amount;
+        algebra supply_cap read;
+        algebra balance[to] delta;
+        cost sload 5, sstore 2, keccak 1;
+        width balance u128;
+        width total_supply u128;
+    }
+{
     require !invalid_recipient[to] else InvalidRecipient;
     require amount <= max_u256 - total_supply else UnderOverflow;
     require amount <= supply_cap - total_supply else SupplyCapExceeded;
@@ -58,7 +82,16 @@ op mint(to: address, amount: u256) {
     balance[to] += amount;
 }
 
-op burn(from: address, amount: u256) {
+op burn(from: address, amount: u256)
+    facts {
+        footprint depth 0: balance[from], total_supply;
+        algebra balance[from] delta window amount;
+        algebra total_supply delta;
+        cost sload 3, sstore 2, keccak 1;
+        width balance u128;
+        width total_supply u128;
+    }
+{
     require amount <= balance[from] else InsufficientBalance;
     balance[from] -= amount;
     total_supply -= amount;
@@ -68,7 +101,16 @@ op approve(owner: address, spender: address, amount: u256) {
     allowance[owner][spender] = amount;
 }
 
-op transfer_from(spender: address, from: address, to: address, amount: u256) {
+op transfer_from(spender: address, from: address, to: address, amount: u256)
+    facts {
+        footprint depth 0: allowance[from][spender], balance[from], balance[to], invalid_recipient[to];
+        algebra allowance[from][spender] exact;
+        algebra balance[from] delta window amount;
+        algebra balance[to] delta;
+        cost sload 6, sstore 3, keccak 4;
+        width balance u128;
+    }
+{
     require !invalid_recipient[to] else InvalidRecipient;
     require amount <= allowance[from][spender] else InsufficientAllowance;
     require amount <= balance[from] else InsufficientBalance;
