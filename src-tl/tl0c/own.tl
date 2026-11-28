@@ -546,4 +546,3 @@ var ow_nun: u64;
     }
     return 0;
 }
-@legacy;

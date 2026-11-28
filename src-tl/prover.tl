@@ -792,4 +792,3 @@ fn prove_nonneg(n: u64) -> u64 {
     }
     return infeasible(n + 1);
 }
-@legacy;
