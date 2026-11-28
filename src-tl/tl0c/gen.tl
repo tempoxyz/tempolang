@@ -4712,9 +4712,20 @@ var t0_kf_lb: u64;    // the folded if's block
 var t0_kf_at: u64;    // the rest of its condition (after &&)
 
 // 0: no fold; 1 false; 2 true; 3 true so far, the rest at t0_kf_at.
+// The same for a zero test of a name a guard on it decided (tl0c/units.tl
+// un_kd: the name holds one value, and the guard's own test, on every
+// path here, gave its outcome).
 @total fn t0_kfold(c: u64) -> u64 {
     if c >= MAX_TOK - 4 {
         return 0;
+    }
+    let kd = un_kd[c];
+    if kd == 1 || kd == 2 {
+        let k = c + 1;
+        if tok_kind[c + 1] == TK_P && (tok_val[c + 1] == P_EQEQ || tok_val[c + 1] == P_NE) {
+            k = c + 3;
+        }
+        return t0_kf_tail(c, k, kd == 2);
     }
     if tok_kind[c + 1] != TK_P {
         return 0;
@@ -4745,19 +4756,28 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
     } else {
         r = a >= b;
     }
-    if tok_kind[c + 3] != TK_P {
+    return t0_kf_tail(c, c + 3, r);
+}
+
+// The fold of an if whose condition's first test, tokens [c, k), is r
+// (0 or 1): then "{" or "&&".
+@total fn t0_kf_tail(c: u64, k: u64, r: u64) -> u64 {
+    if k >= MAX_TOK - 1 || k <= c || r > 1 {
         return 0;
     }
-    let nx = tok_val[c + 3];
+    if tok_kind[k] != TK_P {
+        return 0;
+    }
+    let nx = tok_val[k];
     if nx == P_LB {
-        t0_kf_lb = c + 3;
+        t0_kf_lb = k;
         return 1 + r;
     }
     if nx != P_ANDAND {
         return 0;
     }
     // the block: the first { outside parentheses; no || before it
-    let t = c + 4;
+    let t = k + 1;
     let depth = 0;
     while t < MAX_TOK && tok_kind[t] != TK_EOF fuel MAX_TOK {
         if tok_kind[t] == TK_P {
@@ -4776,7 +4796,7 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
                 return 0;
             } else if depth == 0 && v == P_LB {
                 t0_kf_lb = t;
-                t0_kf_at = c + 4;
+                t0_kf_at = k + 1;
                 if r {
                     return 3;
                 }

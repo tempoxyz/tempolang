@@ -141,6 +141,30 @@ var un_chk: [u8; SYM_CAP];
 var un_ref: [u64; SYM_CAP];
 var un_lr: [u64; UN_LOG];
 var un_lg: [u64; UN_LOG];
+// Zero tests a guard decides (tl0c/gen.tl t0_kfold reads un_kd). A local
+// the function binds once (one parameter or one let) and never assigns
+// (un_zscan) holds one value all through its scope, so the test of a guard
+// on it ("if X != 0 {", "if X == 1 {", "if X {", "if X == 0 {") decides
+// the same test of it wherever that guard's outcome is known: in the
+// guard's then block, in its else block, past a then block that always
+// leaves, and past a let of a session start that cannot fail
+// (tl0c/session.tl ses_one_ret: its one return, its last statement, is a
+// non-zero literal). un_nz per symbol: 1 known non-zero, 2 known zero, 0
+// unknown; restored with the rest of a local's state at a block's end
+// (un_lz). un_kd at an if's condition token: 1 when the condition's first
+// test "X == N", "X != N" or "X" (then "{" or "&&") is false there, 2
+// when true. The facts rest only on the guards' own tests, which run
+// before the decided if on every path to it (tl0 has no goto), and on
+// the single binding, which rules out a new value in between. Sealed
+// parameters (checked by every caller, 116) are not used: their facts
+// rest on un_chk, which a block's end restores after an assignment in it.
+var un_nz: [u8; SYM_CAP];
+var un_lz: [u8; UN_LOG];
+var un_kd: [u8; MAX_TOK];
+var un_zst: [u64; SYM_CAP];
+var un_zbn: [u8; SYM_CAP];
+var un_zfn: u64;
+var un_nkd: u64;
 // The last expression's symbol + 1 when it was one name alone, else 0.
 var un_rname: u64;
 // Whether the last statement of the last block left it (return, break,
@@ -907,6 +931,7 @@ fn un_call(n: u64) -> u64 {
     un_lc[un_nlog] = un_chk[n];
     un_lr[un_nlog] = un_ref[n];
     un_lg[un_nlog] = un_fg[n];
+    un_lz[un_nlog] = un_nz[n];
     un_nlog = un_nlog + 1;
     return 0;
 }
@@ -920,6 +945,7 @@ fn un_call(n: u64) -> u64 {
     un_isl[n] = 1;
     un_chk[n] = 0;
     un_ref[n] = 0;
+    un_nz[n] = 0;
     un_fg[n] = un_nfork;
     return 0;
 }
@@ -1197,6 +1223,7 @@ fn un_set_ref(n: u64, r: u64) -> u64 {
         un_chk[n] = un_lc[un_nlog];
         un_ref[n] = un_lr[un_nlog];
         un_fg[n] = un_lg[un_nlog];
+        un_nz[n] = un_lz[un_nlog];
         ses_undo(un_nlog, n);
     }
     return 0;
@@ -1242,6 +1269,7 @@ fn un_stmt() -> u64 {
         // checked token
         if tm && ses_always[ses_tmpf] {
             un_set_chk(n, 1);
+            un_set_nz(n, 1);
         }
         return 0;
     }
@@ -1424,6 +1452,157 @@ var un_pgt: u64;
     return 0;
 }
 
+// Name n is known non-zero (z 1) or zero (z 2) from here to the end of
+// the enclosing block (un_nz).
+@total fn un_set_nz(n: u64, z: u64) -> u64 {
+    un_log(n);
+    if n >= SYM_CAP || z > 2 {
+        fail_at(1, 0);
+    }
+    un_nz[n] = z;
+    return 0;
+}
+
+// One more binding (w 1) or an assignment (w 2) of name n in the function
+// un_zfn: un_zbn counts up to 2 (more than one binding, or assigned).
+@total fn un_zadd(n: u64, w: u64) -> u64 {
+    if n >= SYM_CAP || w > 2 {
+        fail_at(1, 0);
+    }
+    if un_zst[n] != un_zfn {
+        un_zst[n] = un_zfn;
+        un_zbn[n] = 0;
+    }
+    let c = un_zbn[n] + w;
+    if c > 2 {
+        c = 2;
+    }
+    un_zbn[n] = c;
+    return 0;
+}
+
+// Before function i's walk: its body's lets and assignments (its
+// parameters are counted as un_func binds them). A body un_zscan cannot
+// find leaves un_zfn 0: no name of it is stable.
+@total fn un_zscan(i: u64) -> u64 {
+    un_zfn = 0;
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let b = ses_body_of(i);
+    if b >= MAX_TOK {
+        return 0;
+    }
+    un_zfn = i + 1;
+    let e = ses_body_end(b);
+    let k = b;
+    let pl = 0;
+    while k < MAX_TOK && k < e fuel MAX_TOK {
+        let l = 0;
+        if un_tk(k) == TK_IDENT {
+            let v = un_tv(k);
+            if v == S_LET {
+                l = 1;
+            } else if v < SYM_CAP && pl {
+                un_zadd(v, 1);
+            } else if v < SYM_CAP && un_tp(k + 1, P_EQ) {
+                un_zadd(v, 2);
+            }
+        }
+        pl = l;
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Whether name n is a local of the function being walked with one binding
+// and no assignment.
+@total fn un_zstable(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    return un_zfn != 0 && un_isl[n] != 0 && un_zst[n] == un_zfn && un_zbn[n] == 1;
+}
+
+// An if's condition at c: when its first test is "X", "X == N" or
+// "X != N" (N a number) followed by "{" or "&&", with X stable and its
+// zero test known (un_nz), un_kd[c] records the outcome (1 false, 2 true).
+@total fn un_zdecide(c: u64) -> u64 {
+    if c >= MAX_TOK - 4 {
+        return 0;
+    }
+    if un_tk(c) != TK_IDENT {
+        return 0;
+    }
+    let x = un_tv(c);
+    if x >= SYM_CAP || un_zstable(x) == 0 {
+        return 0;
+    }
+    let z = un_nz[x];
+    if z == 0 {
+        return 0;
+    }
+    let r = 0;
+    let nx = c + 1;
+    if un_isp(c + 1, P_LB) || un_isp(c + 1, P_ANDAND) {
+        // "X": true when X is non-zero
+        r = z == 1;
+    } else if (un_isp(c + 1, P_EQEQ) || un_isp(c + 1, P_NE)) && un_tk(c + 2) == TK_NUM {
+        let v = un_tv(c + 2);
+        if z == 1 && v != 0 {
+            // non-zero says nothing of X == 1
+            return 0;
+        }
+        // z 2: X is 0; z 1 and v 0: X is not v
+        let eq = z == 2 && v == 0;
+        if un_isp(c + 1, P_EQEQ) {
+            r = eq;
+        } else {
+            r = eq == 0;
+        }
+        nx = c + 3;
+    } else {
+        return 0;
+    }
+    if un_isp(nx, P_LB) == 0 && un_isp(nx, P_ANDAND) == 0 {
+        return 0;
+    }
+    un_kd[c] = 1 + r;
+    let d = un_nkd;
+    if d < T0_U64_MAX {
+        un_nkd = d + 1;
+    }
+    return 0;
+}
+
+// tlc build0 sums' last line: "zero tests decided: N" (un_kd).
+var un_text3: [u8; 24] = "zero tests decided: ";
+@total fn un_zreport() -> u64 {
+    let i = 0;
+    while i < 20 fuel 24 {
+        put(un_text3[i]);
+        i = i + 1;
+    }
+    put_num(un_nkd);
+    put(10);
+    return 0;
+}
+
+// The zero facts of entries un_ls[m..un_nlog) undone, the rest of them
+// kept: an else branch's facts end with it.
+@total fn un_zundo(m: u64) -> u64 {
+    let k = un_nlog;
+    while k > m && k <= UN_LOG fuel UN_LOG {
+        k = k - 1;
+        let n = un_ls[k];
+        if n >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        un_nz[n] = un_lz[k];
+    }
+    return 0;
+}
+
 // After "if": a guard on a name X (116) is "X != 0", "X == 1" or "X"
 // (X is checked in the then block) or "X == 0" (X is checked after an if
 // with no else whose then block leaves); so is "p(X)" in place of X for a
@@ -1444,6 +1623,7 @@ fn un_if() -> u64 {
     if c >= MAX_TOK {
         fail_at(1, 0);
     }
+    un_zdecide(c);
     if tok_kind[c] == TK_IDENT {
         if un_isp(c + 1, P_LB) {
             pos = 1;
@@ -1494,6 +1674,19 @@ fn un_if() -> u64 {
     if pos {
         un_set_chk(tok_val[c], 1);
     }
+    // the guard's zero facts (un_nz): in the then block, and (zl) in the
+    // else block and past a then block that leaves; "X == 1" says
+    // nothing when false
+    let zl = 0;
+    if neg {
+        un_set_nz(gv, 2);
+        zl = 1;
+    } else if pos {
+        un_set_nz(gv, 1);
+        if (un_isp(c + 1, P_EQEQ) && un_isnum(c + 2, 1)) == 0 {
+            zl = 2;
+        }
+    }
     if k == 1 {
         un_set_ref(rn, rt);
     }
@@ -1503,6 +1696,9 @@ fn un_if() -> u64 {
     ses_if_mid(sb, m);
     if pos {
         ses_null(g);
+    }
+    if zl != 0 && lx && tk_is_kw(S_ELSE) == 0 {
+        un_set_nz(gv, zl);
     }
     if (neg || k == 2) && lx && tk_is_kw(S_ELSE) == 0 {
         if neg {
@@ -1520,12 +1716,17 @@ fn un_if() -> u64 {
     }
     let ex = 0;
     if eat_kw(S_ELSE) {
+        let me = un_nlog;
+        if zl != 0 {
+            un_set_nz(gv, zl);
+        }
         if eat_kw(S_IF) {
             un_if_d(dep - 1);
         } else {
             un_block_d(dep - 1);
         }
         ex = un_lastx;
+        un_zundo(me);
     }
     ses_if_end(sb, m, lx, ex, line);
     un_lastx = lx && ex;
@@ -1537,6 +1738,7 @@ fn un_func(i: u64) -> u64 {
     un_cfn = s;
     un_inck = sf_is_checked(i);
     un_cf = un_file_of(fl_tok[i]);
+    un_zscan(i);
     tp = fl_tok[i];
     un_nfork = 0;
     ses_fstart();
@@ -1554,6 +1756,7 @@ fn un_func(i: u64) -> u64 {
             fail_at(1, 0);
         }
         un_bind(p, un_pu[q]);
+        un_zadd(p, 1);
         ses_bind(p, 0, 0);
         ses_param(p, un_pu[q], s);
         // A sealed parameter is checked on entry: every call passes a

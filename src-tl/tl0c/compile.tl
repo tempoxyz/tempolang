@@ -131,6 +131,7 @@ fn tl0c_sums() -> u64 {
     sf_check();
     sf_pv_final();
     sf_pv_report();
+    un_zreport();
     flush();
     return 0;
 }
