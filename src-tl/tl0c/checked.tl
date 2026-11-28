@@ -151,7 +151,7 @@ var mt_tr: [u64; SF_FN];
 var mt_w: [u8; 16] = "meter0";
 
 // Whether the NUL-terminated argument at a is "meter0".
-fn mt_is_meter0(a: u64) -> u64 {
+@span(a, 8) fn mt_is_meter0(a: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         if load8(a + i) != mt_w[i] {
@@ -411,4 +411,3 @@ fn tl0c_meter0() -> u64 {
     flush();
     return 0;
 }
-@legacy;

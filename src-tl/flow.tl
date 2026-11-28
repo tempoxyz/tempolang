@@ -69,7 +69,7 @@ const FS_BUT = 29;
 const FL_MAX_LC = 64;
 const FL_MAX_PW = 512;
 
-var fl_path: u64;
+var fl_path: [u8; 4097];
 var fl_nd: u64;
 var fl_o: u64;
 var fl_ctx: u64;
@@ -159,7 +159,7 @@ fn fl_head(line: u64) -> u64 {
     fl_nd = ck_inc(fl_nd);
     let i = 0;
     while i < 4096 fuel 4096 {
-        let c = load8(fl_path + i);
+        let c = fl_path[i];
         if c == 0 {
             break;
         }
@@ -628,11 +628,20 @@ fn fl_op(o: u64) -> u64 {
 
 // Check every op; the number of diagnostics printed (to stderr, as
 // tlc_diag) for the program at the NUL-terminated path.
-fn flow_check(path: u64) -> u64 {
+@span(path, 4097) fn flow_check(path: u64) -> u64 {
     if !fl_used {
         return 0;
     }
-    fl_path = path;
+    let i = 0;
+    while i < 4096 fuel 4096 {
+        let c = load8(path + i);
+        fl_path[i] = c;
+        if c == 0 {
+            break;
+        }
+        i = i + 1;
+    }
+    fl_path[4096] = 0;
     fl_nd = 0;
     let o = 0;
     while o < n_ops fuel MAX_OPS {
@@ -658,4 +667,3 @@ fn flow_check(path: u64) -> u64 {
     return og_g[j];
 }
 
-@legacy;

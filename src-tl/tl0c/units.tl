@@ -1550,6 +1550,9 @@ fn un_func(i: u64) -> u64 {
         // name already ruled non-zero (116 at the call), so the callee
         // need not test it again.
         if un_sealed(un_pu[q]) {
+            if p >= SYM_CAP {
+                fail_at(1, 0);
+            }
             un_chk[p] = 1;
         }
         k = k + 1;
@@ -1644,4 +1647,3 @@ fn un_check() -> u64 {
     }
     return 0;
 }
-@legacy;
