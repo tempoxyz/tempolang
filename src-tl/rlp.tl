@@ -196,14 +196,8 @@ var rd_val: u64;
         if n - i < 32 {
             break;
         }
-        let a = load64(src + i);
-        let b = load64(src + i + 8);
-        let c = load64(src + i + 16);
-        let d = load64(src + i + 24);
-        store64(dst + i, a);
-        store64(dst + i + 8, b);
-        store64(dst + i + 16, c);
-        store64(dst + i + 24, d);
+        // the chunk's four words loaded before any is stored, as vcopy
+        vcopy(dst + i, src + i, 32);
         i = i + 32;
     }
     while i < n fuel 17592186044416 {
