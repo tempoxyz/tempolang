@@ -2,9 +2,9 @@
 # "slowest drivers" line), for scripts/shard.sh. Remeasure when a shard
 # runs long.
 0.5 *
-75 fuzz_tlc
-18 dst
-15 fuzz_native
+83 fuzz_tlc
+24 dst
+24 fuzz_native
 13 proto_ext_mc
 12 proto_dkg_reshare
 5 net_sxres
