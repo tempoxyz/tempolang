@@ -1690,6 +1690,7 @@ var imp_clk: u64;         // 16
 var imp_ins_fd: u64;
 var imp_ins_v: [u8; 8];
 var imp_b_root_ins: u64;
+var imp_ins_r0: u64;
 
 @total fn imp_ins_now() -> u64 {
     let f = imp_ins_fd;
@@ -1700,6 +1701,18 @@ var imp_b_root_ins: u64;
     let i = 8;
     while i > 0 fuel 8 { i = i - 1; v = (v << 8) | imp_ins_v[i]; }   // little-endian
     return v;
+}
+
+// The build's roots (imp_px_exec): their start's clock (us), and their time
+// (us) with imp_b_root_ins their instructions.
+@total fn imp_root_t0() -> u64 {
+    imp_ins_r0 = imp_ins_now();
+    return imp_now_us();
+}
+
+@total fn imp_root_took(ru: u64) -> u64 {
+    imp_b_root_ins = wsub(imp_ins_now(), imp_ins_r0);
+    return wsub(imp_now_us(), ru);
 }
 
 // Build mode with skipping: leaves out tx k.
@@ -5473,16 +5486,14 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if imp_build == 1 {
         imp_b_gas = imp_gas_sum;
         imp_trie_open = 0;
-        let ru = imp_now_us();
-        let ri = imp_ins_now();
+        let ru = imp_root_t0();
         if trie_root(imp_b_rroot) != IF_OK {
             return U_TRIE;
         }
         if state_root(imp_root) != IF_OK {
             return U_STATE_ROOT;
         }
-        imp_b_root_us = imp_now_us() - ru;
-        imp_b_root_ins = wsub(imp_ins_now(), ri);
+        imp_b_root_us = imp_root_took(ru);
         if r0 != 0 {
             imp_px_troot = imp_px_troot + imp_now_us() - r0;
         }
