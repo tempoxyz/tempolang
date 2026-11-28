@@ -453,6 +453,20 @@ fn ta_snext(i: u64, p: u64) -> u64 {
     return ta_next(i, p);
 }
 
+// ta_ship's account loop step: ta_next, and the lines of the dirty
+// account record 16 entries on (up to ST_A_SLOTS) asked for.
+fn ta_anext(i: u64, p: u64) -> u64 {
+    let j = wadd(i, 16);
+    if j < st_dan && j < ST_D_CAP {
+        let a = span_ld64(st_da_s(), ST_D_CAP, j);
+        prefetch(a);
+        prefetch(wadd(a, 64));
+        prefetch(wadd(a, 128));
+        prefetch(wadd(a, 191));
+    }
+    return ta_next(i, p);
+}
+
 // After a committed block (executor): its dirty records to the verifier,
 // with the header's state root root32, and its staged receipts with
 // ta_rq_root and ta_rq_bloom; clears the dirty lists and the staging.
@@ -493,7 +507,7 @@ fn ta_snext(i: u64, p: u64) -> u64 {
         st_cp32(p + 112, a + ST_A_CC);
         st_cp32(p + 144, a + ST_A_HKEY);
         p = p + TA_ACC;
-        i = ta_next(i, p);
+        i = ta_anext(i, p);
     }
     i = 0;
     while i < st_dsn fuel 1099511627776 {
