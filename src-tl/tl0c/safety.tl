@@ -4942,7 +4942,10 @@ fn sf_stmt() -> u64 {
         sf_val(sf_expr(1));
         want_p(P_SEMI);
         sf_unpend(x);
+        let ov = sf_ver[x];
         sf_assign(x, sf_rlo, sf_rhi);
+        // A @capacity counter is tracked as a local (tl0c/ensures.tl).
+        es_assigned(x, xt, ov);
         if sf_loc[x] != 4 {
             cy_store(x, xt, sf_rhi, line);
         }
@@ -6141,10 +6144,10 @@ fn sf_walk(i: u64) -> u64 {
         }
         sf_assume(ps, pe, 1);
     }
-    es_enter(i, s);
     let cm = sf_nlg;
     cy_reset();
     sf_cy_keep(cm);
+    es_enter(i, s);
     if (sf_attr[s] & SF_A_REC) != 0 && sf_p0 == SF_NONE {
         sf_viol(69, line);
     }
