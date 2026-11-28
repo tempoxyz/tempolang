@@ -1,8 +1,7 @@
 // The error table of a tl-ledger program (Program::errors): every
 // require's error name in order of first appearance and each require's
-// 1-based index into it. Both backends number errors this way: gen0.tl
-// emits them as the module's P_E_<error> consts and gen.tl returns them
-// from its native code. Built after rt.tl u256.tl lex.tl parse.tl x86.tl
+// 1-based index into it; gen0.tl emits them as the module's P_E_<error>
+// consts. Built after rt.tl u256.tl lex.tl parse.tl x86.tl
 // (ASM_MAX_DEPTH bounds the walk's recursion).
 
 // Every require's error name in order of first appearance (Program::errors),
