@@ -1,13 +1,15 @@
 #!/bin/sh
-# Networked disk2 against Rust tempo on AWS: a 4-validator devnet of each on
+# Networked disk3 against Rust tempo on AWS: a 4-validator devnet of each on
 # bloat10g state, through tempoxyz/tempo-multi-region-benchmark's
 # bench-e2e-multi-region workflow on its test branch tempolang-bench-test
-# (never merged there), which builds tempolang:disk2@REF with
-# STATE_FILES=disk2 scripts/harness/pack.sh, uploads it to the benchmark S3
-# bucket and runs it as a prebuilt zempo-interface client. That workflow runs
-# one implementation per run (baseline and feature both tempolang, or
-# neither), so disk2 and Rust are separate runs, alternated ROUNDS times so a
-# drift of the cloud falls on both.
+# (never merged there), which builds tempolang:REF with
+# scripts/harness/pack.sh and no STATE_FILES (pack.sh's default, disk3:
+# datadir v2, Store Format 3), uploads it to the benchmark S3 bucket and
+# runs it as a prebuilt zempo-interface client. (Its tempolang:disk2@REF
+# packs STATE_FILES=disk2, which is retired: pack.sh refuses it.) That
+# workflow runs one implementation per run (baseline and feature both
+# tempolang, or neither), so disk3 and Rust are separate runs, alternated
+# ROUNDS times so a drift of the cloud falls on both.
 #
 # Spends AWS money (the workflow's own role, benchmark-runner in account
 # 934822761402): it only prints the gh commands unless GO=1.
@@ -15,7 +17,7 @@
 #   sh scripts/netbench/aws.sh                  # print the plan
 #   GO=1 sh scripts/netbench/aws.sh             # dispatch, watch, download
 #
-# env: TL_REF (default main: the tempolang commit, packed as disk2), RUST_REF
+# env: TL_REF (default main: the tempolang commit, packed as disk3), RUST_REF
 #      (default tempo/v1.19.0, docs/REAL_STATE.md's reference), ROUNDS
 #      (default 3), VALIDATORS (4), REGIONS (us-east-1), BLOAT (10, GiB),
 #      TPS (50000), DURATION (90), ACCOUNTS (1000), MCR (2000: txgen's
@@ -56,14 +58,14 @@ dispatch() { # name ref
   gh run view "$id" -R "$R" --log > "$OUT/$1.log" 2>&1 || :
 }
 mkdir -p "$OUT"
-echo "netbench: disk2 tempolang:disk2@$TL_REF vs Rust $RUST_REF, $VALIDATORS validators in $REGIONS, bloat ${BLOAT} GiB, $TPS tx/s for ${DURATION} s, $ROUNDS rounds" | tee "$OUT/plan"
+echo "netbench: disk3 tempolang:$TL_REF vs Rust $RUST_REF, $VALIDATORS validators in $REGIONS, bloat ${BLOAT} GiB, $TPS tx/s for ${DURATION} s, $ROUNDS rounds" | tee "$OUT/plan"
 r=1
 while [ $r -le "$ROUNDS" ]; do
   # alternate which goes first
   if [ $((r % 2)) = 1 ]; then
-    dispatch "r$r-disk2" "tempolang:disk2@$TL_REF"; dispatch "r$r-rust" "$RUST_REF"
+    dispatch "r$r-disk3" "tempolang:$TL_REF"; dispatch "r$r-rust" "$RUST_REF"
   else
-    dispatch "r$r-rust" "$RUST_REF"; dispatch "r$r-disk2" "tempolang:disk2@$TL_REF"
+    dispatch "r$r-rust" "$RUST_REF"; dispatch "r$r-disk3" "tempolang:$TL_REF"
   fi
   r=$((r + 1))
 done

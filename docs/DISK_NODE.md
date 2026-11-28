@@ -1,7 +1,8 @@
 # The disk node, redesigned from the hardware up
 
 This is the design of tempolang's second disk-backed node: a new store
-(datadir v2) and a new node path (`STATE_FILES=disk2`). The goal is to beat
+(datadir v2) and a new node path (`STATE_FILES=disk2`, retired: the datadir
+v2 node is `STATE_FILES=disk3` now, docs/engine/disk3.md, over this store). The goal is to beat
 Rust tempo on real state, not to tune the v1 store. Where it and
 docs/STORAGE.md disagree, this document wins; STORAGE.md stays the record of
 v1. Every measured number names its source. "(est.)" marks arithmetic.
@@ -1027,6 +1028,11 @@ Also: a pop of a kept layer leaves the delta-layer union stale and
 rebuilds it at its next use (37f83d09).
 
 ### 9.7 The pipelined store (W3, TL_PIPE=1)
+
+Retired with STATE_FILES=disk2: no build links node/state_disk2_pipe.tl or
+node/sealer2.tl. The pipelined store is disk3's now, in
+[docs/engine/disk3.md section 10](engine/disk3.md#10-the-pipelined-store-w3-tl_pipe1-with-tl_d3_r31);
+what follows is the record of the disk2 one.
 
 The store side of the pipelined validator (node/state_disk2_pipe.tl over
 node/sealer2.tl; off unless TL_PIPE=1 at the store's open). Block N's

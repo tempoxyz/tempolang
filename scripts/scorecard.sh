@@ -105,16 +105,16 @@ run_build() { # name script [env...]
     { echo "scorecard: FAIL: $script did not run:" >&2; cat "$T/log/$name/stdout" >&2; exit 1; }
   touch "$T/log/$name/sed.log"
 }
-# The disk node's state seams (STATE_FILES=disk, disk2: node/state_disk.tl
-# and state_disk2.tl under node/state_full.tl, as the disk validators link
-# them; disk3: node/state_disk3.tl, the backend itself) are built too, in the background beside the counted builds, and
+# The disk node's state seams (STATE_FILES=disk: node/state_disk.tl under
+# node/state_full.tl, as the disk validator links it; disk3:
+# node/state_disk3.tl, the backend itself; disk2 is retired) are built too, in the background beside the counted builds, and
 # must build: a change that checks a function only the full builds can
 # prove (53fd6377 marked state_full.tl's sf_store_block @total; disk's and
-# disk2's st_back are not) broke every disk build on main unnoticed. The
+# the retired disk2's st_back are not) broke every disk build on main unnoticed. The
 # state drivers (tests/node/state_disk/build.sh) link exactly those files
 # in seconds, where a disk validator takes minutes. They count toward
 # nothing. SC_NO_DISK=1 skips them (--files does already).
-disk_build() { # disk | disk2 | disk3
+disk_build() { # disk | disk3
   mkdir -p "$T/disk"
   env -u STATE_FILES TL0C="$tlc" sh tests/node/state_disk/build.sh "$1" "$T/disk/$1" \
     < /dev/null > "$T/disk/$1.log" 2>&1 && echo ok > "$T/disk/$1.rc" || echo fail > "$T/disk/$1.rc"
@@ -123,7 +123,6 @@ sc_disk=0
 if [ "$mode" != --files ] && [ -z "${SC_NO_DISK:-}" ]; then
   sc_disk=1
   disk_build disk & sc_dk1=$!
-  disk_build disk2 & sc_dk2=$!
   disk_build disk3 & sc_dk3=$!
 fi
 run_build validator scripts/node-devnet/build-validator.sh
@@ -149,12 +148,12 @@ for b in validator follower; do
 done
 cat "$T/validator.files" "$T/follower.files" | awk '!s[$0]++' > "$T/node.files"
 if [ "$sc_disk" = 1 ]; then
-  wait "$sc_dk1" "$sc_dk2" "$sc_dk3"
-  for sf in disk disk2 disk3; do
+  wait "$sc_dk1" "$sc_dk3"
+  for sf in disk disk3; do
     [ "$(cat "$T/disk/$sf.rc" 2>/dev/null)" = ok ] ||
       { echo "scorecard: FAIL: the STATE_FILES=$sf state seam does not build (tests/node/state_disk/build.sh $sf):" >&2; tail -n 3 "$T/disk/$sf.log" >&2; exit 1; }
   done
-  echo "scorecard: the STATE_FILES=disk, disk2 and disk3 state seams build"
+  echo "scorecard: the STATE_FILES=disk and disk3 state seams build"
 fi
 if [ "$mode" = --files ]; then
   for b in validator follower; do sed "s/^/$b /" "$T/$b.files"; sed "s/^/$b (written by the build) /" "$T/$b.gen"; done

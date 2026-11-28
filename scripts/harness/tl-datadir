@@ -77,12 +77,16 @@ V1_DEFAULT=0
 VCV2=0xcccccccc00000000000000000000000000000001
 H=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 # datadir v2 (Store Format 3, docs/DISK_NODE.md: store/v2.tl, the node's
-# STATE_FILES=disk2): a bundle packed with STATE_FILES=disk2 carries
-# bin/DATADIR_V2 and a datadir tool built over v2; TL_DATADIR_V2=1 selects
-# it from the repository (target/datadir_tool_v2). It is the v1 backend
-# below with state.v2 for state.kv; new datadirs are v2.
+# STATE_FILES=disk3, docs/engine/disk3.md): a bundle packed with
+# STATE_FILES=disk3 (scripts/harness/pack.sh's default) carries
+# bin/DATADIR_V2 and a datadir tool built over v2. It is the v1 backend
+# below with state.v2 for state.kv; new datadirs are v2. A bundle without
+# bin/DATADIR_V2 (STATE_FILES=full or disk) keeps v0 and v1 as described
+# above. From the repository (no bin/ next to this script) v2 is the
+# default too (target/datadir_tool_v2); TL_DATADIR_V2=0 there gives v0 and
+# v1 (TL_DATADIR_V1=1), for the full and datadir v1 nodes.
 SF=state.kv TOOL_NAME=datadir_tool TOOL_V2=
-if [ -f "$H/bin/DATADIR_V2" ] || [ "${TL_DATADIR_V2:-0}" = 1 ]; then
+if [ -f "$H/bin/DATADIR_V2" ] || { [ ! -d "$H/bin" ] && [ "${TL_DATADIR_V2:-1}" = 1 ]; }; then
   STORE_FORMAT_V1=3; V1_DEFAULT=1; SF=state.v2; TOOL_NAME=datadir_tool_v2; TOOL_V2=1
 fi
 if [ -f "$H/node/genesis.sh" ]; then GENESIS_SH=$H/node/genesis.sh
@@ -349,7 +353,9 @@ v1_sizes() {
 ' | sed -n "s/^$1=//p"; }
   acc=$(kv meta_accounts); sl=$(( $(kv entries) + $(kv genesis_slots) ))
   sl=$(( sl + sl / 4 + 16777216 ))
-  # Store Format 3 (disk2): the record tables cache the records a run
+  # Store Format 3: disk3 reads no L line (node/state_disk3_stub.tl's
+  # prestate_config); this sizing and its cap were disk2's, whose record
+  # tables cache the records a run
   # touches; the store holds the state. Sized from the store they grow
   # with it: state.tl's slot hash table is 8 B x pow2(2 x slots), huge
   # pages and random probes make all of it resident within a minute, and

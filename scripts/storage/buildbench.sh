@@ -1,5 +1,5 @@
 #!/bin/sh
-# The disk2 builder's own cost, without txgen at load time, RPC or intake
+# The disk node's builder's own cost (disk3; written for disk2), without txgen at load time, RPC or intake
 # (docs/REAL_STATE.md, "Build bench"): a lone validator on a copy of an
 # imported datadir, its mempool fed straight from the node input's
 # "M <file>" (scripts/harness/tempo writes that line when the node runs
@@ -9,7 +9,7 @@
 # transactions, build (b), selection (s) and execution (x) ms, and its
 # merge, root and seal us.
 #   scripts/storage/buildbench.sh <impl> <dataset>
-#   ROUNDS=3 CPUS=0-7 MEM_CAP=24G COLD=1 scripts/storage/buildbench.sh tempolang@disk2 bloat10gf
+#   ROUNDS=3 CPUS=0-7 MEM_CAP=24G COLD=1 scripts/storage/buildbench.sh tempolang@disk3 bloat10gf
 # The transfers are txgen's tip20 preset (tempo's contrib/bench/txgen
 # presets: random senders and recipients among ACCOUNTS_TX of txgen's
 # mnemonic, which generate-state-bloat funds, 4 tokens, fee token pathUSD),

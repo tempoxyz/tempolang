@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# memacct.py: resident memory of the disk2 node by allocation (docs/REAL_STATE.md,
+# memacct.py: resident memory of the disk node by allocation (written for disk2: docs/REAL_STATE.md,
 # "disk2 memory"). scripts/storage/stage100.sh runs it with ACCT=1.
 #   python3 -I scripts/storage/memacct.py STRACE_DIR OUT_DIR [interval_s]
 # STRACE_DIR holds strace -f -e trace=mmap,munmap,mremap output (one file, or
