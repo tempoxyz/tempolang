@@ -142,9 +142,18 @@ op mint facts {
     cost sload 0, sstore 0, keccak 0;
 }
 op burn facts {
-    footprint depth 0;
-    cost sload 0, sstore 0, keccak 0;
+    footprint depth 0: pre_t3, paused_word, roles[sender][ISSUER_ROLE];
+    algebra paused_word read;
+    algebra roles[sender][ISSUER_ROLE] read;
+    cost sload 2, sstore 0, keccak 2;
     // ghost (a word of the module, not storage): out
+}
+op burn_from facts {
+    footprint depth 0: pre_t3, paused_word, roles[sender][BURN_BLOCKED_ROLE], roles[sender][BURN_AT_ROLE];
+    algebra paused_word read;
+    algebra roles[sender][BURN_BLOCKED_ROLE] read;
+    algebra roles[sender][BURN_AT_ROLE] read;
+    cost sload 2, sstore 0, keccak 2;
 }
 op set_role facts {
     footprint depth 1: role_admins[role], roles[sender][role_admins[role]], roles[account][role];
@@ -203,5 +212,5 @@ op set_next_quote facts {
     // ghost (a word of the module, not storage): nq_set
 }
 examples/precompiles/tip20_node.tl: widths: roles u64, quote_word u64 (never written), next_quote_word u256, total_supply u64 (never written), balances u64 (never written), allowances u256, permit_nonces u64 (never written), paused_word u64, supply_cap u128, global_reward_per_token u64 (never written), opted_in_supply u64 (never written), uri_rpt u64 (never written), uri_bal u64 (never written)
-examples/precompiles/tip20_node.tl: facts: 33 ops, 31 with every key a function of calldata (depth 0)
-examples/precompiles/tip20_node.tl: (op, state) pairs: read 28, delta 0, order 0, exact 8
+examples/precompiles/tip20_node.tl: facts: 34 ops, 32 with every key a function of calldata (depth 0)
+examples/precompiles/tip20_node.tl: (op, state) pairs: read 32, delta 0, order 0, exact 8

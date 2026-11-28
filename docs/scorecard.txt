@@ -10,8 +10,8 @@
 #
 # kind key value
 max hand_written_lines 8287
-max trusted_lines 7808
-max trusted_fns 880
+max trusted_lines 7802
+max trusted_fns 878
 max forwarders 26
 max legacy_files 8
 max cost_assumed 14
@@ -23,7 +23,7 @@ max dup_renames 0
 max dup_bodies 37
 max spec_only 8
 max spec_only_twins 6
-min proven_lines 24642
+min proven_lines 24726
 
 # Files the node's build scripts name that no counted build links (the
 # scorecard fails on any other such file: scripts/scorecard.sh counts every
