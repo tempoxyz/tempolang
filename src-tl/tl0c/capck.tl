@@ -781,4 +781,3 @@ fn cy_check() -> u64 {
     sf_putw(24);
     return 0;
 }
-@legacy;

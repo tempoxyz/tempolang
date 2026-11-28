@@ -743,4 +743,3 @@ fn t0_lex() -> u64 {
     fail_at(1, 0);
     return 0;
 }
-@legacy;
