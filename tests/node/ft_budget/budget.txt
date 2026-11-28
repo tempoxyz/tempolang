@@ -6,5 +6,5 @@
 # change, with the figure and where it was measured.
 #
 # input budget  figure  measured
-expiring 55032 53953 main + region entry checks, constant-length words, load/store displacements, commuted operands, mid-size constant inlining, immediate wrapping ops, tail-counted loops, word-wise w_from_be_s, proven div/shift/store8 checks, hosted Hand, AMD EPYC 9554, Nov 28 2026 (main c21c2764: 61322)
-txg 58303 57160 main + region entry checks, constant-length words, load/store displacements, commuted operands, mid-size constant inlining, immediate wrapping ops, tail-counted loops, word-wise w_from_be_s, proven div/shift/store8 checks, hosted Hand, AMD EPYC 9554, Nov 28 2026 (main c21c2764: 64835)
+expiring 54101 53040 main + region entry checks, constant-length words, load/store displacements, commuted operands, mid-size constant inlining, immediate wrapping ops, tail-counted loops, word-wise w_from_be_s, proven div/shift/store8 checks, proven fuel, hosted Hand, AMD EPYC 9554, Nov 28 2026 (main c21c2764: 61322)
+txg 57334 56210 main + region entry checks, constant-length words, load/store displacements, commuted operands, mid-size constant inlining, immediate wrapping ops, tail-counted loops, word-wise w_from_be_s, proven div/shift/store8 checks, proven fuel, hosted Hand, AMD EPYC 9554, Nov 28 2026 (main c21c2764: 64835)
