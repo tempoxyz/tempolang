@@ -724,9 +724,75 @@ fn px_fd_flush() -> u64 {
     return r;
 }
 
+// The state records a record's hints name (its account and slot reads and
+// writes), asked for before exec_par_commit1 checks them one at a time, so
+// their cache misses overlap instead of following each other.
+@span(rec, n) fn px_hpf(rec: u64, n: u64) -> u64 {
+    if rec >= PX_RMAX || n >= PX_NMAX {
+        exit(70);
+    }
+    let off = 32;
+    let i = 0;
+    while i < PX_SCAN fuel PX_SCAN {
+        i = i + 1;
+        if off > n || n - off < 40 {
+            exit(70);
+        }
+        let k = load64(rec + off);
+        if k == PX_END {
+            break;
+        }
+        let h = 0;
+        if k == PX_R_SLOT {
+            if n - off < 160 {
+                exit(70);
+            }
+            let q160 = rec + off;
+            h = load64(q160 + 152);
+        } else if k == PX_R_ACCT {
+            if n - off < 136 {
+                exit(70);
+            }
+            let q136 = rec + off;
+            h = load64(q136 + 128);
+        } else if k == PX_W_SLOT {
+            if n - off < 104 {
+                exit(70);
+            }
+            let q104 = rec + off;
+            h = load64(q104 + 96);
+        } else if k == PX_W_ACCT {
+            if n - off < 112 {
+                exit(70);
+            }
+            let q112 = rec + off;
+            h = load64(q112 + 104);
+        }
+        if h != 0 {
+            prefetch(h);
+        }
+        let rm = wsub(n, off);   // off <= n (checked at the top)
+        if k == PX_R_SLOT && rm >= 160 {
+            off = wadd(off, 160);       // at most n (checked)
+        } else if k == PX_R_ACCT && rm >= 136 {
+            off = wadd(off, 136);       // at most n (checked)
+        } else if k == PX_W_SLOT && rm >= 104 {
+            off = wadd(off, 104);       // at most n (checked)
+        } else if k == PX_W_ACCT && rm >= 112 {
+            off = wadd(off, 112);       // at most n (checked)
+        } else {
+            off = px_rnext(rec, n, off);
+        }
+    }
+    return 0;
+}
+
 @span(rec, n, env, 8) fn exec_par_commit1(rec: u64, n: u64, env: u64) -> u64 {
     if rec >= PX_RMAX || n >= PX_NMAX || n < 32 {
         exit(70);
+    }
+    if px_hon == 1 {
+        px_hpf(rec, n);
     }
     if px_t == 0 {
         px_t = nd_alloc(PX_TB);
