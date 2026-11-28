@@ -1163,6 +1163,109 @@ fn g0_block(s: u64) -> u64 {
     return 0;
 }
 
+// A let declared in a nested block (an if or else branch, a loop body)
+// reads 0 on a path that skips its declaration, as in the interpreter,
+// which zeroes an op's locals at each call, and the checker. The module's
+// words persist across calls (and ops share them), so lr_zero at the op's
+// entry each let whose name appears in the op's body outside the block
+// that declares it. A let declared at the op's top level, or read only in
+// its own block, is set before every read.
+fn g0_zlets(o: u64) -> u64 {
+    let bt = g0_tfind(g0_at_op_bt(o), T_LBRACE);
+    let end = g0_tmatch(bt);
+    let j = 0;
+    while j < MAX_LOCALS && j < g0_at_op_nl(o) fuel MAX_LOCALS {
+        if g0_lesc(g0_at_op_l0(o) + j, bt, end) {
+            g0_ind();
+            g0_f(40);
+            g0_loc(1 + j);
+            g0_f(39);
+            g0_nl();
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The first token at or after t tagged tag (n_tok when none).
+fn g0_tfind(t: u64, tag: u64) -> u64 {
+    let i = t;
+    while i < n_tok && i < MAX_TOKS fuel MAX_TOKS {
+        if g0_at_tk_tag(i) == tag {
+            return i;
+        }
+        i = i + 1;
+    }
+    return n_tok;
+}
+
+// The '}' matching the '{' at b (n_tok when none).
+fn g0_tmatch(b: u64) -> u64 {
+    let d = 0;
+    let i = b;
+    while i < n_tok && i < MAX_TOKS fuel MAX_TOKS {
+        let g = g0_at_tk_tag(i);
+        if g == T_LBRACE {
+            if d < MAX_TOKS {
+                d = d + 1;
+            }
+        } else if g == T_RBRACE {
+            if d <= 1 {
+                return i;
+            }
+            d = d - 1;
+        }
+        i = i + 1;
+    }
+    return n_tok;
+}
+
+// Whether let l, declared in the op body bt..end, needs its word zeroed:
+// its declaration is not found there (to be safe), or its innermost block
+// is not the body and its name appears in the body outside that block.
+fn g0_lesc(l: u64, bt: u64, end: u64) -> u64 {
+    let ls = g0_at_la_s(l);
+    let le = g0_at_la_e(l);
+    let t = bt;
+    while t < end && t < MAX_TOKS fuel MAX_TOKS {
+        if g0_at_tk_s(t) == ls {
+            break;
+        }
+        t = t + 1;
+    }
+    if t >= end {
+        return 1;
+    }
+    let d = 0;
+    let b = t;
+    while b > bt fuel MAX_TOKS {
+        b = b - 1;
+        let g = g0_at_tk_tag(b);
+        if g == T_RBRACE {
+            if d < MAX_TOKS {
+                d = d + 1;
+            }
+        } else if g == T_LBRACE {
+            if d == 0 {
+                break;
+            }
+            d = d - 1;
+        }
+    }
+    if b <= bt {
+        return 0;
+    }
+    let be = g0_tmatch(b);
+    let i = bt;
+    while i < end && i < MAX_TOKS fuel MAX_TOKS {
+        if (i < b || i > be) && g0_at_tk_tag(i) == T_IDENT && src_eq(g0_at_tk_s(i), g0_at_tk_e(i), ls, le) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // const P<mid><name s..e> = v;
 fn g0_const(mid: u64, s: u64, e: u64, v: u64) -> u64 {
     g0_f(28);
@@ -1498,6 +1601,7 @@ fn g0_ckswap() -> u64 {
         g0_ind();
         g0_f(4);
         g0_nl();
+        g0_zlets(o);
         g0_rl = 0;
         g0_cs = NIL;
         g0_tb = G0_T0;
