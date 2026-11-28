@@ -53,7 +53,7 @@ const XM_R_AIX = 3;     // the account index: address -> u32 idx (ALLOC)
 const XM_R_KT = 4;      // xe_st.tl's key table (IFACE)
 const XM_R_KIX = 5;     // xe_st.tl's key index (IFACE)
 const XM_R_WR = 6;      // xe_st.tl's write-set ring (IFACE)
-const XM_R_CTL = 7;     // xe_st.tl's control page and shard slices (IFACE)
+const XM_R_CTL = 7;     // xe_st.tl's 4 KiB control page (IFACE)
 const XM_R_WO = 8;      // xe_st.tl's write-set old values (IFACE)
 const XM_R_RING = 16;   // rings between stages: 16 .. 31 (TPC)
 
