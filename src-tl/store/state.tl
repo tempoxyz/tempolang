@@ -560,7 +560,7 @@ var st_mfn: [u8; 16];      // a memfd's name
         h = h ^ (h >> 29);
         i = i + 8;
     }
-    return h;
+    return st_hfold(h);
 }
 
 // Index of key's record in tab, or of the empty cell where it belongs
@@ -568,7 +568,10 @@ var st_mfn: [u8; 16];      // a memfd's name
 // 32- and 40-byte keys (accounts, codes; slots) hash and compare as
 // unrolled words held in registers: st_hidx's hash, st_eq's test. Each
 // table's probe reads its own records (st_probe_a, st_probe_s, st_probe_c);
-// st_probe picks one by the key's length and table.
+// st_probe picks one by the key's length and table. Every hash ends in
+// st_hfold: a word's last mix spreads a change only upward, so without it
+// slots 0, 1, 2, ... of one account (big-endian, the same low bits) shared
+// a home cell and its cluster, which every probe of them walked.
 @span(tab, cap * 8, key, kl) fn st_probe(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
     if kl == 40 {
         return st_probe_s(tab, cap, key);
@@ -595,6 +598,13 @@ var st_mfn: [u8; 16];      // a memfd's name
     return h;
 }
 
+// The last step of every state-table hash: a multiply and a fold of its
+// high half, so the bits under the mask depend on every key word.
+@total fn st_hfold(h: u64) -> u64 {
+    let x = wmul(h, 0x9E3779B97F4A7C15);
+    return x ^ (x >> 32);
+}
+
 // st_probe over the accounts table (a 32-byte key).
 @span(tab, cap * 8, key, 32, slab, sb) fn st_pa(tab: u64, cap: u64, key: u64, slab: u64, sb: u64) -> u64 {
     let k0 = load64(key);
@@ -602,7 +612,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     let k2 = load64(key + 16);
     let k3 = load64(key + 24);
     let m = wsub(cap, 1);
-    let h = st_h4(k0, k1, k2, k3) & m;
+    let h = st_hfold(st_h4(k0, k1, k2, k3)) & m;
     let n = 0;
     while n < cap fuel 17592186044416 {
         if h >= cap {
@@ -636,7 +646,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     let k2 = load64(key + 16);
     let k3 = load64(key + 24);
     let m = wsub(cap, 1);
-    let h = st_h4(k0, k1, k2, k3) & m;
+    let h = st_hfold(st_h4(k0, k1, k2, k3)) & m;
     let n = 0;
     while n < cap fuel 17592186044416 {
         if h >= cap {
@@ -673,7 +683,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     let k4 = load64(key + 32);
     let m = wsub(cap, 1);
     let h = wmul(st_h4(k0, k1, k2, k3) ^ k4, 0x9E3779B97F4A7C15);
-    h = (h ^ (h >> 29)) & m;
+    h = st_hfold(h ^ (h >> 29)) & m;
     let n = 0;
     while n < cap fuel 17592186044416 {
         if h >= cap {
