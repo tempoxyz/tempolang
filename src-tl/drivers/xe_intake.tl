@@ -21,7 +21,8 @@
 // runs it), recover_sender and tx_direct_secp (the sender flag set exactly
 // when the sender is one secp256k1 recovery and it succeeded, the same
 // address), the hot shape (af_shape, the chain id, hd_ft_admit's call
-// shape, the recipient and amount widths), a hot record's fields against
+// shape with transferWithMemo too, the recipient and amount widths), its
+// kind and calldata offset (flags), a hot record's fields against
 // the decoded ones (af_gl, af_vb, af_tok's intrinsic gas, the fee fields,
 // valid_after, the calldata's recipient and amount, the call's target),
 // its replay hash (keccak of tx_sigenc's payload and the sender, as
@@ -36,7 +37,7 @@
 // Connection, Transfer-Encoding, GET (not mine); a cut body or head (more);
 // two pipelined requests (the first staged, its length used). Prints
 // "xe_fe FAIL <code> <tx>" per mismatch and
-//   xe_fe check n=<txs> staged=<n> hot=<n> sender=<n> notmine=<n> lenient=<n> shapes=<n> fail=<n>
+//   xe_fe check n=<txs> staged=<n> hot=<n> sender=<n> notmine=<n> lenient=<n> shapes=<n> memo=<n> fail=<n>
 // and exits 1 on any failure.
 //
 // MODE 0, the bench: RUNS timed passes (after one warm-up) over all N
@@ -91,7 +92,7 @@ var xit_rh: [u8; 32];
 var xit_n: u64;
 var xit_runs: u64;
 var xit_fail: u64;
-var xit_cnt: [u64; 8];          // staged, hot, sender, notmine, lenient, shapes
+var xit_cnt: [u64; 8];          // staged, hot, sender, notmine, lenient, shapes, memo
 
 var xit_m_x: [u8; 16] = "xe_intake ";
 var xit_m_f: [u8; 16] = "xe_fe FAIL ";
@@ -103,6 +104,7 @@ var xit_m_c4: [u8; 16] = " notmine=";
 var xit_m_c5: [u8; 16] = " lenient=";
 var xit_m_c6: [u8; 16] = " shapes=";
 var xit_m_c7: [u8; 16] = " fail=";
+var xit_m_c8: [u8; 16] = " memo=";
 var xit_m_k: [u8; 16] = "check hot=";
 var xit_m_h: [u8; 8] = " hash=";
 var xit_s0: [u8; 16] = "fe_head";
@@ -483,10 +485,11 @@ fn xit_refdec(i: u64) -> u64 {
     return t;
 }
 
-// The hot shape of decoded tx t, from the codec's fields: af_shape (which
-// sets af_tok, af_gl, af_vb), the chain id, hd_ft_admit's call (a TIP-20
-// target, 68 bytes of calldata, transfer's selector), the recipient word's
-// 12 high bytes and the amount word's 16 zero.
+// The hot kind of decoded tx t (0: not hot), from the codec's fields:
+// af_shape (which sets af_tok, af_gl, af_vb), the chain id, hd_ft_admit's
+// call (a TIP-20 target; 68 bytes of calldata with transfer's selector,
+// XR_K_TRANSFER, or 100 with transferWithMemo's, XR_K_MEMO), the recipient
+// word's 12 high bytes and the amount word's 16 zero.
 fn xit_hot_ref(t: u64) -> u64 {
     if t >= POOL || af_shape(t) == 0 {
         return 0;
@@ -498,17 +501,28 @@ fn xit_hot_ref(t: u64) -> u64 {
     let c = fld(fld(s, 4), 0);
     let tf = fld(c, 0);
     let df = fld(c, 2);
-    if pool_l(tf) != 20 || pool_l(df) != 68 {
+    let dl = pool_l(df);
+    if pool_l(tf) != 20 || (dl != 68 && dl != 100) {
         return 0;
     }
     if hd_is_tip20(pool_span(tf, 20)) == 0 {
         return 0;
     }
-    let dp = pool_span(df, 68);
-    if hd_get32be(dp) != 0xa9059cbb || hd_iszero(mem_sl(dp, 68, 4, 12), 12) == 0 || hd_iszero(mem_sl(dp, 68, 36, 16), 16) == 0 {
+    let dn = 68 + (dl & 32);         // dl: 68 or 100
+    let dp = pool_span(df, dn);
+    let sel = hd_get32be(dp);
+    let kind = 0;
+    if dl == 68 && sel == 0xa9059cbb {
+        kind = XR_K_TRANSFER;
+    } else if dl == 100 && sel == 0x95777d59 {
+        kind = XR_K_MEMO;
+    } else {
         return 0;
     }
-    return 1;
+    if hd_iszero(mem_sl(dp, 68, 4, 12), 12) == 0 || hd_iszero(mem_sl(dp, 68, 36, 16), 16) == 0 {
+        return 0;
+    }
+    return kind;
 }
 
 // A u64 field of record r against v.
@@ -557,7 +571,7 @@ fn xit_hot_ref(t: u64) -> u64 {
     xit_eq64(r, XR_LEN, m | (xr_igas(r) << 32), 11, i);
     xit_eq64(r, XR_IDX, 18446744073709551615, 12, i);
     let fl = xr_flags(r);
-    if xr_token_col(r) != XR_NOCOL || xr_fee_col(r) != XR_NOCOL || (fl & 0xfffffffc) != 0 {
+    if xr_token_col(r) != XR_NOCOL || xr_fee_col(r) != XR_NOCOL || (fl & 0xf000ff0c) != 0 || ((fl & 1) == 0 && (fl & 0x0fff00f0) != 0) {
         xit_bad(13, i);
     }
     if i == 0 {
@@ -594,7 +608,11 @@ fn xit_hot_ref(t: u64) -> u64 {
         xit_bad(17, i);
     }
     // the hot shape and its fields
-    let hot = xit_hot_ref(t);
+    let kind = xit_hot_ref(t);
+    let hot = 0;
+    if kind != 0 {
+        hot = 1;
+    }
     if (fl & XR_F_HOT) != hot {
         xit_bad(18, i);
         rs_pool_release();
@@ -608,6 +626,12 @@ fn xit_hot_ref(t: u64) -> u64 {
         return 0;
     }
     xit_inc(1);
+    if kind == XR_K_MEMO {
+        xit_inc(6);
+    }
+    if ((fl >> XR_K_SHIFT) & 15) != kind {
+        xit_bad(35, i);
+    }
     let s = pool_v(t);
     let fp = fld(s, 1);
     let fm = fld(s, 2);
@@ -624,7 +648,12 @@ fn xit_hot_ref(t: u64) -> u64 {
     xit_eq64(r, XR_MAXFEE, np_be(pool_span(fm, mn), mn), 24, i);
     xit_eq64(r, XR_VA, pool_v(fld(s, 9)), 25, i);
     let c = fld(fld(s, 4), 0);
-    let dp = pool_span(fld(c, 2), 68);
+    let cdn = 68 + 16 * (kind & 2);   // 68 for a transfer, 100 for a memo
+    let dp = pool_span(fld(c, 2), cdn);
+    // the calldata's offset in the raw bytes (copied to xit_tb + 16)
+    if ((fl >> XR_CD_SHIFT) & 4095) != wsub(dp, wadd(xit_tbm(), 16)) {
+        xit_bad(36, i);
+    }
     xit_eq64(r, XR_AMT, mem_get_be64(mem_sl(dp, 68, 60, 8)), 26, i);
     xit_eq64(r, XR_AMT + 8, mem_get_be64(mem_sl(dp, 68, 52, 8)), 27, i);
     xit_eqb(r, XR_TO, mem_sl(dp, 68, 16, 20), 20, 28, i);
@@ -1127,6 +1156,8 @@ fn main() -> u64 {
         xit_count(4);
         xit_puts(bufaddr(xit_m_c6), 16);
         xit_count(5);
+        xit_puts(bufaddr(xit_m_c8), 16);
+        xit_count(6);
         xit_puts(bufaddr(xit_m_c7), 16);
         put_num(xit_fail);
         put('\n');

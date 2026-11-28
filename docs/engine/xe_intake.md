@@ -288,8 +288,10 @@ src-tl/xe/xe_fe.tl (checked, in xe.files; not wired into node/rpc_fw.tl yet, whi
   JSON object with exactly jsonrpc, id (number, plain string or null), method and params in any order and any
   whitespace, and a canonical 0x76, 0x01, 0x02, 0x04 or legacy transaction of at most 2048 bytes, hex-decoded 16
   digits a step (SWAR validation and packing) straight into the caller's raw arena (raw stays there until the
-  batch). One RLP walk fills the record and decides the hot shape (section 2.1, plus a recipient word with 12 zero
-  high bytes); the sender's signing payload is sliced from the raw bytes (a fee payer's 0x76 rewrites two items, a
+  batch). One RLP walk fills the record and decides the hot shape (section 2.1 with transferWithMemo too: 68 bytes of
+  calldata with 0xa9059cbb, kind XR_K_TRANSFER, or 100 with 0x95777d59, XR_K_MEMO; plus a recipient word with 12
+  zero high bytes; flags bits 4-7 hold the kind and bits 16-27 the calldata's offset in the raw bytes, so the memo
+  is at raw + offset + 68); the sender's signing payload is sliced from the raw bytes (a fee payer's 0x76 rewrites two items, a
   legacy one appends the EIP-155 chain id).
 - `xe_fe_batch()` (`_hash`, `_recover`, `_seen`): tx and signing hashes in one keccak256_many, the senders in one
   batched recovery (srq_*), then replay hashes and seen slots in one keccak256_many each. Sender (flag bit 1) only
@@ -302,11 +304,13 @@ src-tl/xe/xe_fe.tl (checked, in xe.files; not wired into node/rpc_fw.tl yet, whi
 
 Budgets: 1.5 us/tx for xe_fe_stage + xe_fe_answer and 0.35 for the keccaks are comment lines on the functions (no node
 log line measures them yet, docs/engine/budgets.md). Check: tests/xe/fe.sh (GROUP=xe ONLY=xe_fe) runs
-drivers/xe_intake.tl MODE 1 over node_load's kinds and mutations, an EIP-155 legacy transfer and the rpc_front
+drivers/xe_intake.tl MODE 1 over node_load's kinds and mutations (a transfer and transferWithMemo mix among them),
+an EIP-155 legacy transfer and the rpc_front
 fixture: every record field, flag and answer equals the reference path's (codec decode, recover_sender,
 tx_direct_secp, af_shape, af_wfin's replay hash, af_map's seen slot, rpc_one), plus 20 request shapes.
 
-Bench: `N=20000 RUNS=7 CPU=0 sh scripts/engine/xe_intake_bench.sh` (TXGEN=<ndjson> for txgen's bytes; CMP=0 skips
+Bench: `N=20000 RUNS=7 CPU=0 sh scripts/engine/xe_intake_bench.sh` (TXGEN=<ndjson> for txgen's bytes; MEMO=55 for the public mix's
+transferWithMemo share; CMP=0 skips
 decode_bench.sh's comparison; run_box.sh step xe_intake). Hosted Hand, indicative only (AMD EPYC 8224P, shared with
 other agents, N=20000, RUNS=5, no pinning; not a bench-box result), ns/tx best:
 

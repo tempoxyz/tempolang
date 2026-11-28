@@ -12,8 +12,9 @@
 #   the other kinds (EIP-1559, protocol, 2D, fresh-key and expiring 0x76,
 #   sponsored ones with a fee payer signature, kind 8);
 #   kind 8 with a priority fee over the max fee, with a call value, on
-#   another chain, paying fees in AlphaUSD, calling a non-TIP-20, and a
-#   payments mix with transferWithMemo calls (all not hot);
+#   another chain, paying fees in AlphaUSD, calling a non-TIP-20 (all not
+#   hot); a payments mix of transfer and transferWithMemo calls (both hot,
+#   kinds XR_K_TRANSFER and XR_K_MEMO);
 #   an EIP-155 legacy transfer (EIP-155's example);
 #   tests/node/rpc_front/mix.txt.gz (direct, 2D, keychain V1/V2, P256,
 #   WebAuthn and bad-signature 0x76, EIP-1559 ones).
@@ -50,7 +51,7 @@ T=1795684700
   gen "1338 100000000000 300000 $T 64 4000 25 0 0 0 0 0 0 $TOK $PATHX 0 0 1"
   gen "1337 100000000000 300000 $T 64 5000 25 0 0 0 0 0 0 $TOK $TOK 0 0 1"
   gen "1337 100000000000 300000 $T 64 6000 25 0 0 0 0 0 0 0x00000000000000000000000000000000000000aa $PATHX 0 0 1"
-  gen "1337 100000000000 300000 $T 64 7000 25 0 0 0 0 0 0 $TOK $PATHX 0 0 1" "Z 7 1 1 0 0 0 0"
+  gen "1337 100000000000 300000 $T 128 7000 25 0 0 0 0 0 0 $TOK $PATHX 0 0 1" "Z 7 1 1 0 0 0 0"
   echo "legacy 0xf86c098504a817c800825208943535353535353535353535353535353535353535880de0b6b3a76400008025a028ef61340bd939bc2195fe537567866003e1a15d3c71ff63e1590620aa636276a067cbe9d8997f761aecb703304b3800ccf555c9f3dc64214b297fb1966a3b6d83"
   gzip -dc tests/node/rpc_front/mix.txt.gz | grep -v '^BATCH'
 } > "$OUT/in.txt"
@@ -65,4 +66,5 @@ get() { echo "$line" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
 [ "$(get hot)" -ge 576 ] || fail "hot $(get hot) < 576"
 [ "$(get notmine)" = 0 ] || fail "not mine $(get notmine)"
 [ "$(get shapes)" -ge 20 ] || fail "shapes $(get shapes)"
+[ "$(get memo)" -ge 16 ] || fail "memo $(get memo) < 16"
 echo "xe_fe: ok"

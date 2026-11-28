@@ -45,13 +45,16 @@
 // (XR_F_HOT) for the hot shape, af_shape's (node/adm_fast.tl) intersected
 // with hd_ft_admit's (node/handler_ft.tl): a 0x76 with the chain id of
 // xe_fe_cfg, one call to a TIP-20 (0x20c0 and 10 zero bytes) with value 0
-// and 68 bytes of calldata starting with transfer's selector 0xa9059cbb,
-// whose recipient word has 12 zero high bytes and amount word 16 (amount <
-// 2^128), an empty access list, nonce key 2^256 - 1, fee token pathUSD, no
+// and calldata of 68 bytes starting with transfer's selector 0xa9059cbb
+// (kind XR_K_TRANSFER) or 100 bytes starting with transferWithMemo's
+// 0x95777d59 (XR_K_MEMO; the memo word any), whose recipient word has 12
+// zero high bytes and amount word 16 (amount < 2^128), an empty access list, nonce key 2^256 - 1, fee token pathUSD, no
 // fee payer signature, an empty authorization list, no key authorization,
 // a 65-byte signature with v giving parity 0 or 1, max fee and priority
 // fee below 2^64, priority <= max fee, max fee and gas limit nonzero (so
-// hd_spend's max fee is nonzero). Only a hot record has gas_limit,
+// hd_spend's max fee is nonzero). A hot record's flags also hold its kind
+// (bits 4-7, XR_K_SHIFT) and its calldata's offset in the raw bytes (bits
+// 16-27, XR_CD_SHIFT: the memo is at raw + offset + 68). Only a hot record has gas_limit,
 // valid_before, valid_after, the fees, amount, recipient, token and
 // intrinsic gas (max(gtx + tokens * gzero + gexp, gtx + gfloor * tokens),
 // af_hchk's with xe_fe_cfg's constants); and only a hot record whose
@@ -465,13 +468,13 @@ fn xe_fe_init() -> u64 {
     return 2;
 }
 
-// The tokens of the 68 calldata bytes at a (a zero byte 1, any other 4),
+// The tokens of the n calldata bytes at a (a zero byte 1, any other 4),
 // as node/handler_ft.tl hd_ft_tokens counts them, eight bytes a load.
-@span(a, 68) fn xfe_tokens(a: u64) -> u64 {
+@span(a, n) @pre(n <= 128) fn xfe_tokens(a: u64, n: u64) -> u64 {
     let z = 0;
     let i = 0;
     let k = 0;
-    while k < 8 && i + 8 <= 68 fuel 8 {
+    while k < 16 && i + 8 <= n fuel 16 {
         let x = load64(a + i);
         let y = wadd(x & 0x7f7f7f7f7f7f7f7f, 0x7f7f7f7f7f7f7f7f) | x;
         let m = ((y ^ 0xffffffffffffffff) & 0x8080808080808080) >> 7;
@@ -480,14 +483,14 @@ fn xe_fe_init() -> u64 {
         k = k + 1;
     }
     k = 0;
-    while k < 4 && i < 68 fuel 4 {
+    while k < 8 && i < n fuel 8 {
         if load8(a + i) == 0 {
             z = wadd(z, 1);
         }
         i = i + 1;
         k = k + 1;
     }
-    return wsub(272, wmul(z, 3));
+    return wsub(wmul(n, 4), wmul(z, 3));
 }
 
 // ---- the transaction walks ------------------------------------------------------
@@ -544,6 +547,8 @@ fn xe_fe_init() -> u64 {
     let cpo = xfe_ho;
     let to = 0;
     let ino = 0;
+    let cdl = 0;
+    let kind = 0;
     if hot == 1 {
         let c1 = xfe_hdr(raw, rn, cpo);
         if c1 != ce || xfe_hk != 1 {
@@ -559,10 +564,11 @@ fn xe_fe_init() -> u64 {
                     hot = 0;
                 } else {
                     q = xfe_hdr(raw, rn, q);
-                    if q != ce || xfe_hk != 0 || xfe_hl != 68 {
+                    if q != ce || xfe_hk != 0 || (xfe_hl != 68 && xfe_hl != 100) {
                         hot = 0;
                     } else {
                         ino = xfe_ho;
+                        cdl = xfe_hl;
                     }
                 }
             }
@@ -577,7 +583,11 @@ fn xe_fe_init() -> u64 {
         if load8(ta) != 0x20 || load8(ta + 1) != 0xc0 || load64(ta + 2) != 0 || load8(ta + 10) != 0 || load8(ta + 11) != 0 {
             hot = 0;
         }
-        if load8(ia) != 0xa9 || load8(ia + 1) != 0x05 || load8(ia + 2) != 0x9c || load8(ia + 3) != 0xbb {
+        if cdl == 68 && load8(ia) == 0xa9 && load8(ia + 1) == 0x05 && load8(ia + 2) == 0x9c && load8(ia + 3) == 0xbb {
+            kind = XR_K_TRANSFER;
+        } else if cdl == 100 && load8(ia) == 0x95 && load8(ia + 1) == 0x77 && load8(ia + 2) == 0x7d && load8(ia + 3) == 0x59 {
+            kind = XR_K_MEMO;
+        } else {
             hot = 0;
         }
         if load64(ia + 4) != 0 || load64(ia + 8) != 0 || load64(ia + 36) != 0 || load64(ia + 44) != 0 {
@@ -697,11 +707,12 @@ fn xe_fe_init() -> u64 {
     let fl = 0;
     let ig = 0;
     if hot == 1 {
-        if to > rn || rn - to < 20 || ino > rn || rn - ino < 68 {
+        if to > rn || rn - to < 20 || ino > rn || rn - ino < 68 || ino > 4095 || (cdl != 68 && cdl != 100) {
             return 1;
         }
         let ib = mem_sl(raw, rn, ino, 68);
-        let tok = xfe_tokens(ib);
+        let cn = cdl & 127;
+        let tok = xfe_tokens(mem_sl(raw, rn, ino, cn), cn);
         ig = wadd(wadd(xfe_gtx, wmul(tok, xfe_gzero)), xfe_gexp);
         if xfe_gfloor != 0 {
             let fl2 = wadd(xfe_gtx, wmul(xfe_gfloor, tok));
@@ -709,7 +720,7 @@ fn xe_fe_init() -> u64 {
                 ig = fl2;
             }
         }
-        fl = XR_F_HOT;
+        fl = XR_F_HOT | ((kind & 15) << XR_K_SHIFT) | (ino << XR_CD_SHIFT);
         store64(x + XR_GAS, gas);
         store64(x + XR_VB, vb);
         store64(x + XR_MAXFEE, maxf);

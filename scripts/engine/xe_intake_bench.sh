@@ -16,14 +16,17 @@
 # json, hex, keccak, decode, sighash, recover_b256, replay, answer).
 # usage: scripts/engine/xe_intake_bench.sh [OUT]   (OUT: also the raw output there)
 # env: N (default 20000), RUNS (default 7), CPU (taskset -c CPU), TXGEN (a
-#      txgen ndjson), CMP (1: also decode_bench.sh), W (binaries and inputs,
+#      txgen ndjson), MEMO (percent of node_load's transactions that call
+#      transferWithMemo instead of transfer, default 0: txgen's tip20; 55 is
+#      the public mix's share; both hot), CMP (1: also decode_bench.sh, on
+#      its own tip20 input), W (binaries and inputs,
 #      default ~/.cache/tl-xe-intake-bench), TLC (default tests/crypto/tlc.sh)
 # Works from any checkout with seed/tlc (a bench box too: scripts/engine/run_box.sh
 # step xe_intake).
 set -eu
 R=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$R"
-N=${N:-20000}; RUNS=${RUNS:-7}; CPU=${CPU:-}; CMP=${CMP:-1}
+N=${N:-20000}; RUNS=${RUNS:-7}; CPU=${CPU:-}; CMP=${CMP:-1}; MEMO=${MEMO:-0}
 W=${W:-$HOME/.cache/tl-xe-intake-bench}; TLC=${TLC:-tests/crypto/tlc.sh}
 mkdir -p "$W"
 SRC=$(cat src-tl/*.tl src-tl/*/*.tl scripts/node-follow/build.sh src-tl/node/*.sh | sha256sum | cut -c1-12)
@@ -52,12 +55,14 @@ else
   # 300000, valid_before now + 25 s, transfers of 0x20c0..01 paying fees in
   # pathUSD (0x20c0..00), 1000 senders round robin
   KEY=$(echo "dec1 $N $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
+  [ "$MEMO" = 0 ] || KEY=$KEY-memo$MEMO
   IN=$W/in-$KEY
   if [ ! -s "$IN" ]; then
     NK=1000; [ "$N" -lt 2000 ] && NK=$((N / 2))
     "$B/keys" 0 $NK > "$W/keys-$KEY"
     { echo "C 1337 100000000000 300000 1795684700 $N 0 25 0 0 0 0 0 0 0x20c0000000000000000000000000000000000001 0x20c0000000000000000000000000000000000000 0 0 1"
-      cat "$W/keys-$KEY"; } | "$B/load" | grep '^X ' > "$IN.x"
+      cat "$W/keys-$KEY"
+      [ "$MEMO" = 0 ] || echo "Z 1 $((100 - MEMO)) $MEMO 0 0 0 0"; } | "$B/load" | grep '^X ' > "$IN.x"
     s0=$(awk 'NR == 1 { print $2 }' "$IN.x")
     awk -v s="$s0" 'NR == s + 1 { print $3 }' "$W/keys-$KEY" > "$IN.from"
     awk '{ print $4 }' "$IN.x" > "$IN.tmp"

@@ -44,6 +44,10 @@ const XR_SEEN_KID = 252;     // u32
 const XR_F_HOT = 1;          // the hot shape (af_shape's and hd_ft_admit's)
 const XR_F_SENDER = 2;       // the sender was recovered
 const XR_F_ADMIT = 4;        // admitted
+const XR_K_SHIFT = 4;        // flags bits 4-7: the hot kind
+const XR_K_TRANSFER = 1;     // transfer(to, amount)
+const XR_K_MEMO = 2;         // transferWithMemo(to, amount, memo)
+const XR_CD_SHIFT = 16;      // flags bits 16-27: the calldata's offset in the raw bytes (memo = raw + off + 68)
 const XR_NOIDX = 4294967295;
 const XR_NOCOL = 65535;
 
