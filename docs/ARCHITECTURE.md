@@ -1705,8 +1705,9 @@ code, temporarily lowering the ratchet to 34.8%. Proving the existing fe64
 multiply bounds adds 159 checked lines; removing three unused registry
 helpers removes 48 legacy lines. This restores the 34.9% ratchet without
 new trust. The fe64 proof covers an optional/reference implementation, not
-additional default-node code. The ledger properties (ensures, modifies)
-added about 420 legacy lines to parse.tl and check.tl; scripts/autototal.sh
+additional default-node code; the fe64 fields (crypto/fe64/, a second field
+implementation the node never built) were later deleted with their drivers.
+The ledger properties (ensures, modifies) added about 420 legacy lines to parse.tl and check.tl; scripts/autototal.sh
 --apply over every build list with parse.tl, check.tl or tlc.tl marked 52 of
 their functions @total (about 1,650 checked lines), which raises the
 ratchet to 35.1%. Checking crypto/blake3.tl by default (its 296 legacy lines

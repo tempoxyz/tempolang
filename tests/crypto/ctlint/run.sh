@@ -28,7 +28,4 @@ for l in $(grep -v '^[#!]' src-tl/tests/crypto_ctx86.run); do
   nx=$((nx + 1))
 done
 echo "ctx86: x86bad caught (4 planted); $nx programs' ct_ code branches only to the trap and loop exits"
-cd "$root/src-tl"
-# the 4 x 64-bit limb fields (built only by the selfhost4 compiler; linted always)
-cat crypto/fe64/*.tl | "$out/ctlint" || { echo "ctlint: FAIL (src-tl/crypto/fe64)"; exit 1; }
-echo "ctlint: all 10 rules fire on bad.tl ($(tail -n 1 "$here/bad.expected" | cut -d' ' -f2-) as expected); src-tl/crypto/*.tl with required.tl clean (${sum#ctlint: }); crypto/fe64/*.tl clean"
+echo "ctlint: all 10 rules fire on bad.tl ($(tail -n 1 "$here/bad.expected" | cut -d' ' -f2-) as expected); src-tl/crypto/*.tl with required.tl clean (${sum#ctlint: })"
