@@ -185,6 +185,7 @@ fn pl_init() -> u64 {
         return 0;
     }
     pl_ready = 1;
+    pl_hk = nd_random64();
     pl_cap_p = imp_env(bufaddr(pk_cap_p), 16, PL_CAP_P);
     pl_cap_q = imp_env(bufaddr(pk_cap_q), 15, PL_CAP_Q);
     pl_capb_p = imp_env(bufaddr(pk_capb_p), 19, PL_CAPB_MB) * 1048576;
@@ -1091,9 +1092,10 @@ fn pl_validate(n: u64) -> u64 {
 // newcomer (the room section below).
 
 const PL_HN = 262144;              // index tables: 2 * PL_N, a power of two
-var pl_hx: u64;                   // PL_HN cells
-var pl_sx: u64;                   // PL_HN cells
-var pl_ax: u64;                   // PL_HN cells
+var pl_hk: u64;                   // the index tables' key (nd_random64 at pl_init)
+@keyed(pl_hk) var pl_hx: u64;                   // PL_HN cells
+@keyed(pl_hk) var pl_sx: u64;                   // PL_HN cells
+@keyed(pl_hk) var pl_ax: u64;                   // PL_HN cells
 var pl_h64: [u64; PL_N];           // the hash's first 8 bytes
 var pl_k64: [u64; PL_N];           // pl_lkey of the entry's nonce slot
 var pl_a64: [u64; PL_N];           // pl_akey of its sender
@@ -1145,8 +1147,11 @@ var pl_l64: [u64; PL_N];           // pl_lfpk of the entry's nonce lane (0 for a
 var pl_lfp: [u64; PL_LN];          // dropped lanes: pl_lfpk (0: none)
 var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropped
 
-@total fn pl_home(k: u64) -> u64 {
-    return (k ^ (k >> 29)) & (PL_HN - 1);
+// A key's home in the index tables: keyed (SipHash-1-3 under pl_hk, drawn
+// once at pl_init), since hashes and sender addresses are attacker-chosen
+// (tl0c/det.tl's @keyed; tests/node/keyed).
+@keyed(pl_hk) @total fn pl_home(k: u64) -> u64 {
+    return nd_khome(pl_hk, k, PL_HN);
 }
 
 @total @span(a20, 20) fn pl_akey(a20: u64) -> u64 {
@@ -1173,7 +1178,7 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
     return pl_a64[s];
 }
 
-@total fn pl_tab(w: u64) -> u64 {
+@keyed(pl_hk) @total fn pl_tab(w: u64) -> u64 {
     if w == 0 {
         return pl_hx;
     }
@@ -1183,7 +1188,7 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
     return pl_ax;
 }
 
-fn pl_ix_put(w: u64, s: u64) -> u64 {
+@keyed(pl_hk) fn pl_ix_put(w: u64, s: u64) -> u64 {
     let t = pl_tab(w);
     let i = pl_home(pl_skey(w, s));
     while load64(t + 8 * i) != 0 fuel PL_HN {
@@ -1195,7 +1200,7 @@ fn pl_ix_put(w: u64, s: u64) -> u64 {
 
 // Empties cell i0 of table w, shifting back the cells after it that probed
 // past it.
-fn pl_ix_hole(w: u64, i0: u64) -> u64 {
+@keyed(pl_hk) fn pl_ix_hole(w: u64, i0: u64) -> u64 {
     let t = pl_tab(w);
     let i = i0;
     let j = i;
@@ -1216,7 +1221,7 @@ fn pl_ix_hole(w: u64, i0: u64) -> u64 {
 }
 
 // The cell of table w holding slot s, PL_NONE when none does.
-fn pl_ix_cell(w: u64, s: u64) -> u64 {
+@keyed(pl_hk) fn pl_ix_cell(w: u64, s: u64) -> u64 {
     let t = pl_tab(w);
     let i = pl_home(pl_skey(w, s));
     while load64(t + 8 * i) != 0 fuel PL_HN {
@@ -1228,7 +1233,7 @@ fn pl_ix_cell(w: u64, s: u64) -> u64 {
     return PL_NONE;
 }
 
-fn pl_ix_del(w: u64, s: u64) -> u64 {
+@keyed(pl_hk) fn pl_ix_del(w: u64, s: u64) -> u64 {
     let c = pl_ix_cell(w, s);
     if c != PL_NONE {
         pl_ix_hole(w, c);
@@ -1236,7 +1241,7 @@ fn pl_ix_del(w: u64, s: u64) -> u64 {
     return 0;
 }
 
-fn pl_find_hash(h32: u64) -> u64 {
+@keyed(pl_hk) fn pl_find_hash(h32: u64) -> u64 {
     if pl_ready == 0 {
         return PL_NONE;
     }
@@ -1254,7 +1259,7 @@ fn pl_find_hash(h32: u64) -> u64 {
 
 // The entry at sender a20, nonce kind, nonce key and nonce n (expiring
 // nonces never collide: each is its own), PL_NONE when none.
-fn pl_at(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
+@keyed(pl_hk) fn pl_at(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
     if kind == PL_KEXP || pl_ready == 0 {
         return PL_NONE;
     }
@@ -1281,7 +1286,7 @@ fn pl_has_nonce(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
 }
 
 // The first entry of sender a20, PL_NONE when it has none.
-fn pl_afirst(a20: u64) -> u64 {
+@keyed(pl_hk) fn pl_afirst(a20: u64) -> u64 {
     let k = pl_akey(a20);
     let i = pl_home(k);
     while load64(pl_ax + 8 * i) != 0 fuel PL_HN {

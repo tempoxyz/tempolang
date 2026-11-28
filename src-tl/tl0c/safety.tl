@@ -3622,6 +3622,10 @@ fn sf_sys_ok(base: u64) -> u64 {
     if v == 35 {
         return rg_span_ok(base + 1, SF_NONE, 16) && (sf_ash[base + 2] == 0 || rg_span_ok(base + 2, SF_NONE, 16));
     }
+    // getrandom(2) of (b, n, flags): n bytes at b (tl0c/det.tl's rand seams)
+    if v == 318 {
+        return rg_span_ok(base + 1, base + 2, 0) || rg_subspan_ok(base + 1, base + 2);
+    }
     return 0;
 }
 

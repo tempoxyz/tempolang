@@ -650,7 +650,7 @@ fi
 # sequentially and under TL_PAR (difffuzz: 6 seeds, 48 with TL_HEAVY=1);
 # the RPC pool's admission fast path against full validation, every
 # verdict, message and pooled entry with it on and off (adm_fast).
-for g in abi_boundary adm_fast ca chan check0 dex_price_kernel devnet difffuzz dkg fee fetch_blocks fetch_live fetch_witness fin ip_fmt_hex utf8_step keychain launcher loadgen_accounting mempool mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
+for g in abi_boundary adm_fast ca chan check0 dex_price_kernel devnet difffuzz dkg fee fetch_blocks fetch_live fetch_witness fin ip_fmt_hex utf8_step keychain launcher loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
   case $g in
     dex_price_kernel) set -- sh tests/node/dex_price_kernel/run.sh "$TL0C" ;;
     fetch_blocks) set -- sh tests/node/fetch_blocks/run.sh --compiler "$TL0C" --out "$T/fetch-blocks" --phase all ;;

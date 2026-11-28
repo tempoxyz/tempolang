@@ -634,3 +634,7 @@ build0 < tests/safety/ok_after.tl
 !1 check0 < tests/safety/reject_after_order.tl => tests/safety/reject_after_order.report
 !1 build0 < tests/safety/reject_after_name.tl => tests/safety/reject_after_name.out
 !1 check0 < tests/safety/reject_after_name.tl => tests/safety/reject_after_name.report
+!1 build0 < tests/safety/reject_sys_random_short.tl => tests/safety/reject_sys_random_short.out
+!1 check0 < tests/safety/reject_sys_random_short.tl => tests/safety/reject_sys_random_short.report
+build0 < tests/safety/ok_sys_random.tl
+check0 < tests/safety/ok_sys_random.tl => tests/safety/ok_sys_random.report

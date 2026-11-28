@@ -93,7 +93,9 @@ fn flt_now() -> u64 {
 }
 
 // 16 random bytes into flt_rnd.
-@trusted("getrandom(2) of 16 bytes into flt_rnd, a 16-byte global") fn flt_getrandom() -> u64 {
+// getrandom(2) is a typed syscall (16 bytes into a 16-byte global), so
+// this is checked, not @trusted.
+@total fn flt_getrandom() -> u64 {
     return syscall6(318, bufaddr(flt_rnd), 16, 0, 0, 0, 0);
 }
 
