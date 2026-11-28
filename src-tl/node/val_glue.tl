@@ -999,6 +999,7 @@ var vg_m_vxu: [u8; 8] = " us=";
 var vg_m_vxs: [u8; 16] = " vx summary";
 var vg_m_vxh: [u8; 16] = " mp_hints=";
 var vg_m_vxr: [u8; 16] = " rcw_hints=";
+var vg_m_vxw: [u8; 16] = " rw_hints=";
 var vg_m_vpx: [u8; 64] = " vpx forks/hands/early/waits/restarts/missed ";
 // node/vpx.tl's counts (with TL_PAR)
 fn vg_vpx_put() -> u64 {
@@ -1094,7 +1095,8 @@ var vg_m_vxo: [u8; 8] = " ok=";
 // cached the ancestors positioned on from an overlay, vpx= TL_PAR's
 // verify workers forked/restarted so far, hint= the last block's senders
 // taken from the pool (the rest recovered in execution), hx_us the hints'
-// time, and with
+// time, rw= how many of those hints were recovered for it (voter.tl
+// vt_rw_help; all / by the recovery workers), and with
 // TL_STAGES=1 st= each import stage's us (node/import.tl ST_*) in it.
 var vg_vs_us: u64;
 var vg_vs_ms: u64;
@@ -1111,6 +1113,7 @@ var vg_m_vq6: [u8; 8] = " st=";
 var vg_m_vq7: [u8; 8] = " vpx=";
 var vg_m_vq8: [u8; 8] = " hint=";
 var vg_m_vq9: [u8; 8] = " hx_us=";
+var vg_m_vqa: [u8; 8] = " rw=";
 fn vg_vx_snap() -> u64 {
     vg_vs_us = imp_now_us();
     vg_vs_ms = sk_now_ms();
@@ -1153,6 +1156,12 @@ fn vg_vx_more(s: u64) -> u64 {
     put_num(vt_hx_got);
     vga_puts(bufaddr(vg_m_vq9), 7);
     put_num(vt_hx_us);
+    // of those hints, the senders recovered for them (voter.tl vt_rw_help):
+    // all / by the recovery workers
+    vga_puts(bufaddr(vg_m_vqa), 4);
+    put_num(vt_rw_got);
+    put('/');
+    put_num(vt_rw_jobs);
     if imp_st_on != 0 {
         vga_puts(bufaddr(vg_m_vq6), 4);
         let i = 0;
@@ -1471,6 +1480,10 @@ fn node_start(gen: u64) -> u64 {
         put_num(vt_n_mphint);
         vga_puts(bufaddr(vg_m_vxr), 16);
         put_num(vt_n_rwhint);
+        // senders the workers and the thread recovered for vt_mp_hints
+        // (voter.tl vt_rw_help)
+        vga_puts(bufaddr(vg_m_vxw), 16);
+        put_num(vt_n_rw);
         vg_vpx_put();
         imp_px_summary();
         put(10);
