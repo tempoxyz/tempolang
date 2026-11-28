@@ -9,9 +9,9 @@
 # {1to8}, vpsrlq, vpsllq, and 12 of its scalar and square root code:
 # vpsraq, vporq, vpandq, vpaddq/vpsubq/vporq/vpxorq {1to8}, vptestmq,
 # vmovdqa64 zmm{k}, kmovw store, vpternlogq); then
-# x86_jit.tl's generated blake2b, sha256 and SHA-NI sha256 functions run
-# against the tl0 references (drivers/x86_jit_rt.tl; SHA-NI only when cpuid
-# reports it).
+# x86_jit.tl's generated blake2b, sha256 and SHA-NI sha256 code runs on
+# random inputs against the tl0 code (drivers/x86_jit_rt.tl; SHA-NI only
+# when cpuid reports it).
 # usage: tests/crypto/x86/run.sh [TLC]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,7 +22,7 @@ trap 'rm -rf "$out"' EXIT
 cd "$root/src-tl"
 "$tlc" build0 rt.tl x86.tl crypto/x86_crypto.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/drivers/x86_crypto.tl -o "$out/x" >/dev/null
 "$tlc" build0 rt.tl crypto/sha256.tl crypto/blake2f.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/sha256_shani.tl crypto/drivers/x86_jit_rt.tl -o "$out/rt" >/dev/null
-"$out/x" asm > "$out/a.s"
+"$out/x" > "$out/a.s"
 "$out/x" hex > "$out/got.txt"
 as --64 -o "$out/a.o" "$out/a.s"
 objdump -d --insn-width=16 "$out/a.o" | awk -F'	' '/^ *[0-9a-f]+:	/ { gsub(/ /, "", $2); print $2 }' > "$out/want.txt"

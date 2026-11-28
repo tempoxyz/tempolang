@@ -1,12 +1,10 @@
 // Driver for src-tl/crypto/x86_crypto.tl and crypto/x86_jit.tl (build: tlc
-// build0 rt.tl x86.tl crypto/x86_crypto.tl crypto/x86_jit.tl
-// crypto/drivers/x86_crypto.tl -o x). "x asm" prints
-// a GNU as (AT&T) listing of pseudo-random instances of every form; "x hex"
-// prints the bytes this encoder produces for the same instances, as hex;
-// "x fn" prints x86_jit.tl's generated SHA-NI sha256 function and cpuid
-// probe as hex. tests/crypto/x86/run.sh assembles the listings and compares.
+// build0 rt.tl x86.tl crypto/x86_crypto.tl crypto/jit_map.tl
+// crypto/x86_jit.tl crypto/drivers/x86_crypto.tl -o x). "x" prints a GNU
+// as (AT&T) listing of pseudo-random instances of every form; "x hex" (any
+// argument) prints the bytes this encoder produces for the same instances,
+// as hex. tests/crypto/x86/run.sh assembles the listing and compares.
 
-var mode: [u8; 8];
 var rng: u64;
 var gname: [u8; 32] = "raxrcxrdxrbxrsprbprsirdi";
 
@@ -51,38 +49,38 @@ fn cm() -> u64 {
     return put(' ');
 }
 
-var names: [u8; 256] = "mulx adcx adox vpmadd52luq vpmadd52huq vpxorq vpandq vpaddq vpternlogq vprolq vpsrlq vpsllq vmovdqu64 vmovdqu64 ";
 
-fn put_name(k: u64) -> u64 {
+// Every mnemonic the listings print, space-terminated: put_word(k) prints
+// word k and a space (words 0..13 x86_crypto.tl's forms, then x86_jit.tl's
+// SHA-NI forms from 14, AVX-512 keccak from 27, zmm from 37, IFMA from 58 and
+// its scalar code from 68).
+const XC_WN = 623;
+var xc_words: [u8; 623] = "mulx adcx adox vpmadd52luq vpmadd52huq vpxorq vpandq vpaddq vpternlogq vprolq vpsrlq vpsllq vmovdqu64 vmovdqu64 movdqa paddd punpckhqdq pshufb pshufd palignr pblendw sha256rnds2 sha256msg1 sha256msg2 movdqu movdqu cpuid vpxorq vpxorq vpternlogq vprolq vmovdqa64 vmovq vmovq xgetbv jz testq vpxorq vpxorq vpternlogq vprolq vmovdqa64 vpxorq vmovdqu64 vmovdqu64 vmovdqu8 vpgatherqq kxnorw kmovw kmovq vzeroupper bzhi cmovb orq jb jmp call sub vpmadd52luq vpmadd52huq vpmadd52luq vpmadd52huq vpaddq vpsubq vpandq vpsrlq vpsllq vpaddq vpsraq vporq vpandq vpaddq vpsubq vporq vpxorq vptestmq vmovdqa64 kmovw vpternlogq vmovdqa64 ";
+
+fn put_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while w < k fuel 16 {
-        while names[i] != ' ' fuel 256 {
-            i = i + 1;
+    while i < XC_WN && w < k fuel 623 {
+        if xc_words[i] == ' ' {
+            w = w + 1;
         }
         i = i + 1;
-        w = w + 1;
     }
-    while names[i] != ' ' fuel 256 {
-        put(names[i]);
+    while i < XC_WN && xc_words[i] != ' ' fuel 623 {
+        put(xc_words[i]);
         i = i + 1;
     }
     return put(' ');
 }
 
 fn main() -> u64 {
-    argv(1, mode, 0, 8);
-    if mode[0] == 'f' {
-        return xjn_fn_main();
-    }
-    let asm = mode[0] == 'a';
+    let asm = argc() < 2;
     rng = 12345;
     let n = 0;
-    dbuf = arena_alloc(64);
     while n < 10000 fuel 10000 {
       if n >= 1400 {
         if !asm {
-            xj_code = dbuf;
+            xj_code = bufaddr(xc_buf);
             xj_pos = 0;
         }
         let xk = (n - 1400) % 20;
@@ -105,8 +103,8 @@ fn main() -> u64 {
         if !asm {
             let i = 0;
             while i < xj_pos && i < 32 fuel 32 {
-                put(hexd(load8(dbuf + i) >> 4));
-                put(hexd(load8(dbuf + i) & 15));
+                put(hexd(xc_buf[i] >> 4));
+                put(hexd(xc_buf[i] & 15));
                 i = i + 1;
             }
         }
@@ -129,7 +127,7 @@ fn main() -> u64 {
                     b = (b + 1) % 16;
                 }
                 if asm {
-                    put_name(k);
+                    put_word(k);
                     put_g(c);
                     cm();
                     put_g(b);
@@ -139,7 +137,7 @@ fn main() -> u64 {
                     asm_mulx(a, b, c);
                 }
             } else if asm {
-                put_name(k);
+                put_word(k);
                 put_g(b);
                 cm();
                 put_g(a);
@@ -150,7 +148,7 @@ fn main() -> u64 {
             }
         } else if k <= 8 {
             if asm {
-                put_name(k);
+                put_word(k);
                 if k == 8 {
                     put_imm(imm);
                     cm();
@@ -175,7 +173,7 @@ fn main() -> u64 {
             }
         } else if k <= 11 {
             if asm {
-                put_name(k);
+                put_word(k);
                 put_imm(imm);
                 cm();
                 put_z(b);
@@ -200,7 +198,7 @@ fn main() -> u64 {
                 put_s3('p', '3', '2');
                 put('}');
                 put(' ');
-                put_name(k);
+                put_word(k);
                 if k == 12 {
                     put_num(disp);
                     put('(');
@@ -250,7 +248,8 @@ fn hexd(v: u64) -> u64 {
 var xj_opn: [u8; 20] = "addor andxormov";
 var xj_shn: [u8; 12] = "rolrorshlshr";
 var r32n: [u8; 24] = "eaxecxedxebxespebpesiedi";
-var dbuf: u64;
+// the x86_jit.tl forms are encoded here (xj_code), one instruction each
+var xc_buf: [u8; 64];
 
 fn xj_opc(i: u64) -> u64 {
     if i == 0 {
@@ -295,13 +294,25 @@ fn put_gw(w: u64, r: u64) -> u64 {
     return put_g32(r);
 }
 
+// op name i < 5 (add or and xor mov)
 fn put_opn(i: u64) -> u64 {
+    if i >= 5 {
+        return 0;
+    }
     put(xj_opn[3 * i]);
     put(xj_opn[3 * i + 1]);
     if xj_opn[3 * i + 2] != ' ' {
         put(xj_opn[3 * i + 2]);
     }
     return 0;
+}
+
+// shift name i < 4 (rol ror shl shr)
+fn put_shn(i: u64) -> u64 {
+    if i >= 4 {
+        return 0;
+    }
+    return put_s3(xj_shn[3 * i], xj_shn[3 * i + 1], xj_shn[3 * i + 2]);
 }
 
 fn put_wsuf(w: u64) -> u64 {
@@ -424,9 +435,7 @@ fn xj_case(k: u64, asm: u64) -> u64 {
             if k >= 8 {
                 put_d32();
             }
-            put(xj_shn[3 * si]);
-            put(xj_shn[3 * si + 1]);
-            put(xj_shn[3 * si + 2]);
+            put_shn(si);
             put_wsuf(w);
             put(' ');
             put('$');
@@ -549,24 +558,6 @@ fn put_rn(r: u64) -> u64 {
 // ---- crypto/x86_jit.tl SHA-extension forms (13 kinds, instances
 // 3400..4699): xmm reg-reg, imm8, movdqu [base + disp32] and cpuid.
 
-var xjn_names: [u8; 160] = "movdqa paddd punpckhqdq pshufb pshufd palignr pblendw sha256rnds2 sha256msg1 sha256msg2 movdqu movdqu cpuid ";
-
-fn put_xjn_name(k: u64) -> u64 {
-    let i = 0;
-    let w = 0;
-    while w < k fuel 16 {
-        while xjn_names[i] != ' ' fuel 160 {
-            i = i + 1;
-        }
-        i = i + 1;
-        w = w + 1;
-    }
-    while xjn_names[i] != ' ' fuel 160 {
-        put(xjn_names[i]);
-        i = i + 1;
-    }
-    return put(' ');
-}
 
 fn put_x(r: u64) -> u64 {
     put('%');
@@ -589,7 +580,7 @@ fn xjn_case(k: u64, asm: u64) -> u64 {
         if j == 10 || j == 11 {
             put_d32();
         }
-        put_xjn_name(j);
+        put_word(14 + j);
         if j == 12 {
             return 0;
         }
@@ -652,22 +643,6 @@ fn xjn_case(k: u64, asm: u64) -> u64 {
 
 // "x fn": the generated SHA-NI sha256 function and the cpuid probe as two
 // hex lines.
-fn xjn_dump(code: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel 65536 {
-        put(hexd(load8(code + i) >> 4));
-        put(hexd(load8(code + i) & 15));
-        i = i + 1;
-    }
-    return put('\n');
-}
-
-fn xjn_fn_main() -> u64 {
-    xjn_dump(xjn_sha256_build(), xjn_len);
-    xjn_dump(xjn_probe_build(), xjn_probe_len);
-    flush();
-    return 0;
-}
 
 
 
@@ -676,25 +651,7 @@ fn xjn_fn_main() -> u64 {
 // memory), vpternlogq, vprolq, vmovdqa64, vmovq load/store; xgetbv, jz
 // rel32, test.
 
-var xjk_names: [u8; 96] = "vpxorq vpxorq vpternlogq vprolq vmovdqa64 vmovq vmovq xgetbv jz testq ";
 var xjk_ev: [u8; 8] = "{evex} ";
-
-fn put_xjk_name(j: u64) -> u64 {
-    let i = 0;
-    let w = 0;
-    while w < j fuel 16 {
-        while xjk_names[i] != ' ' fuel 96 {
-            i = i + 1;
-        }
-        i = i + 1;
-        w = w + 1;
-    }
-    while xjk_names[i] != ' ' fuel 96 {
-        put(xjk_names[i]);
-        i = i + 1;
-    }
-    return put(' ');
-}
 
 fn xjk_case(k: u64, asm: u64) -> u64 {
     let a = next(32);
@@ -718,7 +675,7 @@ fn xjk_case(k: u64, asm: u64) -> u64 {
             put_s3(xjk_ev[3], xjk_ev[4], xjk_ev[5]);
             put(xjk_ev[6]);
         }
-        put_xjk_name(j);
+        put_word(27 + j);
         if j == 0 {
             put_x(b);
             cm();
@@ -820,24 +777,6 @@ fn xjk_case(k: u64, asm: u64) -> u64 {
 // load, kmovq from r64, vzeroupper; bzhi, cmovb, or/sub/cmp imm32, jb
 // rel32, jmp rel32, call rel32, sub r64.
 
-var xjz_names: [u8; 192] = "vpxorq vpxorq vpternlogq vprolq vmovdqa64 vpxorq vmovdqu64 vmovdqu64 vmovdqu8 vpgatherqq kxnorw kmovw kmovq vzeroupper bzhi cmovb orq jb jmp call sub ";
-
-fn put_xjz_name(j: u64) -> u64 {
-    let i = 0;
-    let w = 0;
-    while w < j fuel 32 {
-        while xjz_names[i] != ' ' fuel 192 {
-            i = i + 1;
-        }
-        i = i + 1;
-        w = w + 1;
-    }
-    while xjz_names[i] != ' ' fuel 192 {
-        put(xjz_names[i]);
-        i = i + 1;
-    }
-    return put(' ');
-}
 
 fn put_k(k: u64) -> u64 {
     put('%');
@@ -899,7 +838,7 @@ fn xjz_case(k: u64, asm: u64) -> u64 {
             }
             put(' ');
         } else {
-            put_xjz_name(j);
+            put_word(37 + j);
         }
         if j == 0 {
             put_z(b);
@@ -1111,24 +1050,6 @@ fn xjz_case(k: u64, asm: u64) -> u64 {
 // ---- crypto/x86_jit.tl AVX-512 IFMA forms of the secp256k1 engine (10
 // kinds): vpmadd52luq/huq reg, memory and {1to8}, vpaddq/vpsubq reg and
 // memory, vpandq {1to8}, vpsrlq/vpsllq imm.
-var xjf_names: [u8; 128] = "vpmadd52luq vpmadd52huq vpmadd52luq vpmadd52huq vpaddq vpsubq vpandq vpsrlq vpsllq vpaddq ";
-
-fn put_xjf_name(j: u64) -> u64 {
-    let i = 0;
-    let k = 0;
-    while k < j fuel 10 {
-        while xjf_names[i] != ' ' fuel 128 {
-            i = i + 1;
-        }
-        i = i + 1;
-        k = k + 1;
-    }
-    while xjf_names[i] != ' ' fuel 128 {
-        put(xjf_names[i]);
-        i = i + 1;
-    }
-    return put(' ');
-}
 
 fn put_bc8() -> u64 {
     put('{');
@@ -1155,7 +1076,7 @@ fn xjf_case(k: u64, asm: u64) -> u64 {
         if mem {
             put_d32();
         }
-        put_xjf_name(j);
+        put_word(58 + j);
         if j == 7 || j == 8 {
             put_imm(ib);
             cm();
@@ -1209,24 +1130,6 @@ fn xjf_case(k: u64, asm: u64) -> u64 {
 // root code (12 kinds): vpsraq imm, vporq / vpandq reg, vpaddq / vpsubq /
 // vporq / vpxorq {1to8}, vptestmq {1to8} into k, vmovdqa64 zmm{k},
 // kmovw store, vpternlogq, vmovdqa64 zmm.
-var xjg_names: [u8; 160] = "vpsraq vporq vpandq vpaddq vpsubq vporq vpxorq vptestmq vmovdqa64 kmovw vpternlogq vmovdqa64 ";
-
-fn put_xjg_name(j: u64) -> u64 {
-    let i = 0;
-    let k = 0;
-    while k < j fuel 12 {
-        while xjg_names[i] != ' ' fuel 160 {
-            i = i + 1;
-        }
-        i = i + 1;
-        k = k + 1;
-    }
-    while xjg_names[i] != ' ' fuel 160 {
-        put(xjg_names[i]);
-        i = i + 1;
-    }
-    return put(' ');
-}
 
 fn xjg_case(k: u64, asm: u64) -> u64 {
     let a = next(32);
@@ -1262,7 +1165,7 @@ fn xjg_case(k: u64, asm: u64) -> u64 {
         if (j >= 3 && j <= 7) || j == 9 {
             put_d32();
         }
-        put_xjg_name(j);
+        put_word(68 + j);
         if j == 0 {
             put_imm(ib);
             cm();
@@ -1339,4 +1242,3 @@ fn xjg_case(k: u64, asm: u64) -> u64 {
     return xjz_mov(d, b);
 }
 
-@legacy;
