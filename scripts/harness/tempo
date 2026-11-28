@@ -46,7 +46,7 @@
 #   --tl.timeout-ms N (2000)  --tl.fetch-ms N (300)  --tl.alone-ms N (20000)
 #   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's
 #   TL_SPLITVAL               defaults to 1 for a disk2 bundle (bin/DATADIR_V2)
-#   TL_V3_PF, TL_V3_PF_BLK    default to 1 and 0 for a v2 bundle (disk3's admission prefetch)
+#   TL_V3_PF, TL_V3_PF_BLK    default to 0 and 1 for a v2 bundle (disk3's admission prefetch off)
 #   TL_D3_STX                 defaults to 1 for a v2 bundle (disk3's stager owns datadir v2)
 #   TL_RPC_HOLD, TL_POOL_PENDING  default to 110000 and 120000 for a v2 bundle (the RPC's
 #                             hold and the pool's pending cap past what the pipeline has in flight)
@@ -308,14 +308,17 @@ run_node() {
   # appending into fallocated ones (docs/engine/microbench.md); tests keep
   # the binary's default 0 (no 1 GiB write per fresh datadir)
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V2_PREWRITE:-}" ]; then export TL_V2_PREWRITE=1; fi
-  # disk3 reads each admitted transaction's cold keys ahead in the mempool
-  # process (TL_V3_PF=1, node/state_disk3_pfb.tl) and derives none on the
-  # block path (TL_V3_PF_BLK=0). Bench box at eb545aea, bloat10gf, cold,
-  # MEM_CAP=24G, N=2: hot load 10,891 -> 11,269 cold tx/s, WORKLOAD=cold
-  # 5,728 -> 7,872 (docs/engine/disk3.md section 5). disk2 reads neither knob;
-  # the binary's default stays 0, so tests are unchanged.
-  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF:-}" ]; then export TL_V3_PF=1; fi
-  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF_BLK:-}" ]; then export TL_V3_PF_BLK=0; fi
+  # disk3's admission prefetch (TL_V3_PF, node/state_disk3_pfb.tl) is off and
+  # the block path derives its own keys (TL_V3_PF_BLK=1), the binary's
+  # defaults: with the stager and the RPC hold on, reading ahead in the
+  # mempool process capped admission (~30k offered at 150k). Bench box at
+  # 0420b199 (EPYC 9254 at 4.15 GHz, MEM_CAP=24G, cold, N=3 interleaved),
+  # medians on -> off: bloat10gf 50k 27,991 -> 29,880 cold, 28,156 -> 30,226
+  # warm; 150k 28,921 -> 29,772, 28,870 -> 31,448; bloat75gf 50k 25,324 ->
+  # 26,710, 18,784 -> 20,133; 150k 26,545 -> 27,881, 19,587 -> 24,801 tx/s
+  # (docs/engine/disk3.md section 5). disk2 reads neither knob.
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF:-}" ]; then export TL_V3_PF=0; fi
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF_BLK:-}" ]; then export TL_V3_PF_BLK=1; fi
   # the RPC holds sends at TL_RPC_HOLD pending pool entries (node/val_rpc.tl,
   # binary default 32,768) and the pool takes at most TL_POOL_PENDING (50,000),
   # but the pool counts what the validator already selected into blocks not

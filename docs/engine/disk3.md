@@ -316,8 +316,32 @@ into out (on bytes, a word each) and return how many were found; they find and n
 `v3t_afind` / `v3t_sfind` over lines now in cache: the answers are the single probes' by construction.
 tl0 has no prefetch instruction; the independent loads are how the misses get in flight.
 
-**On by default in v2 bundles (since the box A/B below).** scripts/harness/tempo sets TL_V3_PF=1 and
-TL_V3_PF_BLK=0 for any v2 bundle (the binary's default stays 0). Bench box (m4-metal-large, performance
+**Off in v2 bundles again (Nov 28, the box A/B right below).** scripts/harness/tempo now sets TL_V3_PF=0 and
+TL_V3_PF_BLK=1 for v2 bundles when unset (the binary's defaults). With the stager (TL_D3_STX=1) and the RPC
+hold on, the admission prefetch caps the mempool process: at 150k offered txgen gets ~30k through with it and
+46-67k without, and the consensus process then fills its blocks. Bench boxes (m4-metal-large FRA, EPYC 9254 at
+4.15 GHz, performance governor), bundle pack.sh at 0420b199, K=1, cold, MEM_CAP=24G, DURATION=60, TXGEN_PIPES=4,
+N=3 interleaved on per dataset and rate (one box per dataset/rate pair, two for bloat10gf), harness defaults
+otherwise; "off" is TL_V3_PF=0 TL_V3_PF_BLK=1; serial busy and build us/tx from scripts/engine/loadprof's
+psamp.py and breakdown.py (the validator thread's CPU share and P lines' b per transaction); 150k mp0 is
+TXGEN_SEND_ARGS="--max-pending 0":
+
+| Dataset | Offered | Prefetch | cold tx/s (runs) | med | warm tx/s (runs) | med | offered cold/warm (med) | read B/tx cold/warm (med) | serial busy cold/warm (med) | build us/tx cold/warm (med) | cgroup peak GB (max) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| bloat10gf | 50k | on | 27,991, 28,178, 27,897 | 27,991 | 28,156, 28,204, 27,695 | 28,156 | 29,335 / 29,347 | 104 / 178 | 0.77 / 0.72 | 21.8 / 20.5 | 25.8 |
+| bloat10gf | 50k | off | 29,504, 29,880, 29,988 | 29,880 | 29,744, 30,412, 30,226 | 30,226 | 31,017 / 31,544 | 100 / 180 | 0.81 / 0.76 | 22.1 / 20.9 | 25.8 |
+| bloat10gf | 150k mp0 | on | 28,921, 28,981, 28,460 | 28,921 | 29,004, 28,870, 28,591 | 28,870 | 31,096 / 30,241 | 101 / 174 | 0.78 / 0.73 | 21.7 / 20.4 | 25.8 |
+| bloat10gf | 150k mp0 | off | 29,772, 29,238, 29,920 | 29,772 | 31,448, 31,303, 31,511 | 31,448 | 67,262 / 61,446 | 96 / 378 | 0.85 / 0.84 | 24.4 / 22.7 | 25.8 |
+| bloat75gf | 50k | on | 25,324, 25,124, 25,362 | 25,324 | 17,654, 20,165, 18,784 | 18,784 | 26,467 / 19,791 | 332 / 3,281 | 0.72 / 0.52 | 23.2 / 23.3 | 25.8 |
+| bloat75gf | 50k | off | 26,710, 26,462, 27,082 | 26,710 | 20,481, 19,491, 20,133 | 20,133 | 27,918 / 21,586 | 328 / 3,331 | 0.75 / 0.55 | 23.2 / 23.8 | 25.8 |
+| bloat75gf | 150k mp0 | on | 26,630, 26,545, 26,533 | 26,545 | 19,587, 19,146, 20,524 | 19,587 | 29,469 / 22,079 | 291 / 2,738 | 0.74 / 0.55 | 23.3 / 23.4 | 25.8 |
+| bloat75gf | 150k mp0 | off | 27,730, 28,255, 27,881 | 27,881 | 24,445, 25,165, 24,801 | 24,801 | 65,214 / 46,082 | 246 / 2,368 | 0.82 / 0.70 | 26.5 / 24.3 | 25.8 |
+Off wins in every cell, cold and warm at both sizes (75 GiB 50k warm by median; its runs overlap). The
+serial thread gets busier (0.77 -> 0.85 cold at 10 GiB 150k) and build us/tx rises (21.7 -> 24.4) since the
+block path reads its own cold keys, but blocks fill faster than the prefetch saved. The cgroup peak is the
+24 GiB cap in every arm (page cache included), no OOM.
+
+The earlier A/B that turned it on: Bench box (m4-metal-large, performance
 governor, bloat10gf, cold, MEM_CAP=24G, 45 s phases, N=2, eb545aea, TL_D3_R3=0), off against on:
 hot load 10,886 / 10,896 -> 11,343 / 11,196 cold and 10,504 / 10,619 -> 10,805 / 10,628 warm tx/s;
 WORKLOAD=cold 5,739 / 5,717 -> 7,849 / 7,894 cold and 7,541 / 7,647 -> 8,444 / 8,349 warm (TL_V3_PF_BLK=1:
