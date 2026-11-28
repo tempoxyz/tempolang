@@ -66,6 +66,9 @@ const XQ_K_BAR = 3;
 // ring options (xq_new opt)
 const XQ_O_NOFENCE = 1;           // no mfence before reading the sleep flag (the
                                   // futex value check and the backstop cover the gap)
+const XQ_O_NT = 2;                // xq_put / xq_acopy write the payload with
+                                  // non-temporal stores (a ring whose ends sit on
+                                  // different CCDs), and the next publish sfences first
 
 // barrier kinds (xq_bnew)
 const XQ_FLAT = 0;                // everyone waits for every word
@@ -115,6 +118,7 @@ var xq_cch: [u64; 1024];
 
 var xq_bs: u64;                   // futex backstop (ns), 0: XQ_BS0
 const XQ_BS0 = 200000;
+var xq_ntpend: u64;               // 1 after a non-temporal copy not yet fenced (xq_pub fences)
 var xq_canary: u64;               // tests: 1 peek releases at once, 2 arena never pads, 3 flat barrier skips the last word
 
 var xq_rp0: u64;                  // the role page (xo_wof)
@@ -541,6 +545,7 @@ session XqBatch {
     -> RgFree by xq_reserve;
     RgFree: xq_slot;
     RgFree: xq_free_n;
+    RgFree: xq_put;
     RgFree -> by xq_pub;
     -> RgFull by xq_peek;
     RgFull: xq_at;
@@ -593,12 +598,47 @@ session XqBatch {
     return xq_ent(q, wadd(xq_ph[q], i), k);
 }
 
-// Publish the first k (<= n) entries of the reservation f: one store of
-// the head, then a wake when the consumer sleeps. The entries published.
+// Copy k bytes from s to d for region q: with non-temporal stores when
+// it has XQ_O_NT (whole words; the tail plainly), marking a fence due
+// before the next publish; else plain stores.
+@total @span(d, k, s, k) fn xq_copy(q: u64, d: u64, s: u64, k: u64) -> u64 {
+    let j = 0;
+    if q < XQ_MAX && (xq_opt[q] & XQ_O_NT) != 0 && k >= 8 {
+        xo_ntcpy(d, s, k);
+        xq_ntpend = 1;
+        j = k - (k & 7);
+    } else {
+        while j + 8 <= k && j < XQ_FUEL fuel XQ_FUEL {
+            store64(d + j, load64(s + j));
+            j = j + 8;
+        }
+    }
+    while j < k && j < XQ_FUEL fuel XQ_FUEL {
+        store8(d + j, load8(s + j));
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Write entry i (< n) of the reservation f from the k bytes at src (k <=
+// the ring's esz): non-temporal stores when the ring has XQ_O_NT.
+@total @span(src, k) fn xq_put(p: XqP, f: RgFree, i: u64, src: u64, k: u64) -> u64 {
+    let q = xq_qof(p, XQ_K_RING);
+    let e = xq_slot(p, f, i, k);
+    return xq_copy(q, e, src, k);
+}
+
+// Publish the first k (<= n) entries of the reservation f: an sfence when
+// non-temporal stores are pending, one store of the head, then a wake when
+// the consumer sleeps. The entries published.
 @total fn xq_pub(p: XqP, f: RgFree, k: u64) -> u64 {
     let q = xq_qof(p, XQ_K_RING);
     if k > f {
         return xq_die();
+    }
+    if xq_ntpend != 0 {
+        xo_sfence();
+        xq_ntpend = 0;
     }
     let h = wadd(xq_ph[q], k);
     xq_ph[q] = h;
@@ -755,6 +795,17 @@ session XqBatch {
     return s - at;
 }
 
+// The bytes a reservation of len takes in arena a: len, or on an XQ_O_NT
+// arena len rounded up to whole 64-byte lines (so every reservation starts
+// on a line and its non-temporal stores write whole lines: a partial line
+// costs the memory a read-modify-write).
+@total fn xq_alen(a: u64, len: u64) -> u64 {
+    if a < XQ_MAX && (xq_opt[a] & XQ_O_NT) != 0 && len <= XQ_AMAX {
+        return (len + 63) & 18446744073709551552;
+    }
+    return len;
+}
+
 // The offset of len (1..size) contiguous bytes of p's arena, XQ_NONE when
 // the arena has no room for them (and their padding) now.
 @total fn xq_aput(p: XqP, len: u64) -> u64 {
@@ -763,12 +814,16 @@ session XqBatch {
     if len == 0 || len > sz {
         return xq_die();
     }
+    let l2 = xq_alen(a, len);
+    if l2 > sz {
+        return xq_die();
+    }
     let h = xq_ph[a];
-    let need = wadd(xq_apad(a, h, len), len);
+    let need = wadd(xq_apad(a, h, l2), l2);
     if xq_free(a, need) < need {
         return XQ_NONE;
     }
-    let off = wsub(wadd(h, need), len);
+    let off = wsub(wadd(h, need), l2);
     xq_ph[a] = wadd(h, need);
     store64(xq_reg(a) + XQ_HEAD, xq_ph[a]);
     return off;
@@ -778,7 +833,8 @@ session XqBatch {
 // they fit.
 @total fn xq_await(p: XqP, len: u64, polls: u64) -> u64 {
     let a = xq_qof(p, XQ_K_ARENA);
-    let need = wadd(xq_apad(a, xq_ph[a], len), len);
+    let l2 = xq_alen(a, len);
+    let need = wadd(xq_apad(a, xq_ph[a], l2), l2);
     if xq_room_wait(a, need, polls) >= need {
         return 1;
     }
@@ -793,6 +849,45 @@ session XqBatch {
         xq_die();
     }
     return xq_abyte(a, off, len);
+}
+
+// Write the reserved bytes [off, off + len) from the len bytes at src:
+// non-temporal stores when the arena has XQ_O_NT (the record ring's next
+// xq_pub fences them).
+@total @span(src, len) fn xq_acopy(p: XqP, off: u64, src: u64, len: u64) -> u64 {
+    let a = xq_qof(p, XQ_K_ARENA);
+    let w = xq_aw(p, off, len);
+    if (xq_opt[a] & XQ_O_NT) != 0 {
+        xq_ntlines(xq_abyte(a, off, xq_alen(a, len)), src, len);
+        xq_ntpend = 1;
+        return 0;
+    }
+    return xq_copy(a, w, src, len);
+}
+
+var xq_tw: [u8; 8];
+var xq_z64: [u8; 64];
+
+// Whole lines at d (its len rounded up to 64 bytes, which an XQ_O_NT
+// arena reserved) from the len bytes at s, all with non-temporal stores:
+// the words, the tail bytes as one word, then zeros to the line's end.
+@trusted("d maps (len + 63) & ~63 bytes (xq_abyte over the line-rounded reservation xq_aput made) and s maps len (the caller's span): xo_ntcpy writes d[0, len & ~7) from s, then one word built in the 8-byte xq_tw from s's last len & 7 bytes at d + (len & ~7), then zeros from the 64-byte xq_z64 up to the rounded end; reads s only below len") fn xq_ntlines(d: u64, s: u64, len: u64) -> u64 {
+    let w = len - (len & 7);
+    xo_ntcpy(d, s, w);
+    let e = w;
+    if (len & 7) != 0 {
+        store64(bufaddr(xq_tw), 0);
+        let j = 0;
+        while j < (len & 7) fuel 8 {
+            store8(bufaddr(xq_tw) + j, load8(s + w + j));
+            j = j + 1;
+        }
+        xo_ntcpy(d + w, bufaddr(xq_tw), 8);
+        e = w + 8;
+    }
+    let r = ((len + 63) & 18446744073709551552) - e;
+    xo_ntcpy(d + e, bufaddr(xq_z64), r);
+    return 0;
 }
 
 // A reader's view of bytes [off, off + len) of arena a (any process, after

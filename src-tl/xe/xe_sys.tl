@@ -227,10 +227,13 @@ var xo_cs: [u8; 16];
 //   +0  lfence; rdtsc; shl rdx, 32; or rax, rdx; ret   (xo_tsc)
 //   +16 pause; ret                                      (xo_pause)
 //   +32 mfence; ret                                     (xo_fence)
+//   +48 sfence; ret                                     (xo_sfence)
+//   +64 rdi = a block {dst, src, n}: while n >= 8 { rax = [src];
+//       movnti [dst], rax; src += 8; dst += 8; n -= 8 }; ret   (xo_ntcpy)
 // Each line below is 8 code bytes, little-endian; 0x90 (nop) pads.
 var xo_jit: u64;
 
-@trusted("raw mmap(2) of one 4096-byte private page, 48 constant code bytes stored into its first 48, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets") fn xo_jit_init() -> u64 {
+@trusted("raw mmap(2) of one 4096-byte private page, 104 constant code bytes stored into its first 104, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets") fn xo_jit_init() -> u64 {
     if xo_jit != 0 {
         return xo_jit;
     }
@@ -241,6 +244,16 @@ var xo_jit: u64;
     store64(p + 24, 0x9090909090909090);
     store64(p + 32, 0x90909090c3f0ae0f);
     store64(p + 40, 0x9090909090909090);
+    store64(p + 48, 0x90909090c3f8ae0f);
+    store64(p + 56, 0x9090909090909090);
+    // mov rdx, [rdi+16]; mov rsi, [rdi+8]; mov rdi, [rdi]
+    // loop: cmp rdx, 8; jb done; mov rax, [rsi]; movnti [rdi], rax;
+    // add rsi, 8; add rdi, 8; sub rdx, 8; jmp loop; done: ret
+    store64(p + 64, 0x08778b4810578b48);
+    store64(p + 72, 0x7208fa83483f8b48);
+    store64(p + 80, 0x07c30f48068b4815);
+    store64(p + 88, 0x08c7834808c68348);
+    store64(p + 96, 0x90c3e5eb08ea8348);
     mprotect(p, 4096, 5);
     xo_jit = p;
     return p;
@@ -261,6 +274,27 @@ var xo_jit: u64;
 // A full fence (mfence): no load after it passes a store before it.
 @trusted("call2 into xo_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory") fn xo_fence() -> u64 {
     call2(xo_jit_init() + 32, 0, 0);
+    return 0;
+}
+
+// A store fence (sfence): every non-temporal store before it is globally
+// visible before any store after it (an index store that publishes them).
+@trusted("call2 into xo_jit_init's read+exec page at offset 48: sfence; ret, which touches no memory") fn xo_sfence() -> u64 {
+    call2(xo_jit_init() + 48, 0, 0);
+    return 0;
+}
+
+// Copy n bytes (n rounded down to a multiple of 8) from s to d with
+// non-temporal stores (movnti): the lines go to memory, not this core's
+// cache, so a consumer on another CCD reads them without a remote dirty
+// line per 64 bytes. Weakly ordered: xo_sfence before the store that
+// publishes them.
+var xo_ntb: [u8; 32];
+@trusted("call2 into xo_jit_init's read+exec page at offset 64 with rdi = its own 32-byte xo_ntb holding d, s and n: reads n & ~7 bytes at s and writes them at d (both the caller's n-byte spans), 8 at a time with movnti; touches nothing else") @span(d, n, s, n) fn xo_ntcpy(d: u64, s: u64, n: u64) -> u64 {
+    store64(bufaddr(xo_ntb), d);
+    store64(bufaddr(xo_ntb) + 8, s);
+    store64(bufaddr(xo_ntb) + 16, n);
+    call2(xo_jit_init() + 64, bufaddr(xo_ntb), 0);
     return 0;
 }
 

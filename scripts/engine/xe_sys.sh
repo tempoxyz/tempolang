@@ -45,6 +45,7 @@
 #   xe_ring benches (the C side implements the same protocols):
 #   QPAIRS ["$RING_PAIRS"]  e.g. "0:1 0:6" (same CCD, across CCDs on the bench box)
 #   ESZS [4 64 256]  QBS [1 16 64 256]  QPPS [0 1]  QPOLLS [1000000] polls before a futex sleep
+#   QNTS [0 1]  (1: XQ_O_NT, non-temporal payload stores, for qring and qarena)
 #   FENCES [1]  (0: XQ_O_NOFENCE)  QCAP [4096]  QRECORDS [4194304] (ping-pong runs use QRECORDS/64)
 #   QLENS ["100:600 1000:3840"] arena record lengths  QARECORDS [1048576]  QASIZE [4194304]  QAB [64]
 #   QPS [2 4 6 8]  QKINDS [0 1] (flat central)  QBARPOLLS ["1000000000 2000"] (spin; futex after 2000 polls)  QROUNDS [200000]
@@ -141,15 +142,15 @@ for b in ${BENCHES:-probe bal ring bar fault qring qarena qbar qwake}; do
     fault)
         echo "pin fault ${FAULT_MB:-1024}" >> "$C" ;;
     qring)
-        for pair in ${QPAIRS:-$RING_PAIRS}; do for pp in ${QPPS:-0 1}; do for es in ${ESZS:-4 64 256}; do for bb in ${QBS:-1 16 64 256}; do for po in ${QPOLLS:-1000000}; do for fe in ${FENCES:-1}; do
+        for pair in ${QPAIRS:-$RING_PAIRS}; do for pp in ${QPPS:-0 1}; do for es in ${ESZS:-4 64 256}; do for bb in ${QBS:-1 16 64 256}; do for po in ${QPOLLS:-1000000}; do for fe in ${FENCES:-1}; do for nt in ${QNTS:-0 1}; do
             recs=${QRECORDS:-4194304}
             [ "$pp" = 1 ] && recs=$((recs / 64))
-            echo "nopin qring ${pair%%:*} ${pair##*:} $es $bb $recs $pp $po $fe ${QCAP:-4096}" >> "$C"
-        done; done; done; done; done; done ;;
+            echo "nopin qring ${pair%%:*} ${pair##*:} $es $bb $recs $pp $po $fe ${QCAP:-4096} $nt" >> "$C"
+        done; done; done; done; done; done; done ;;
     qarena)
-        for pair in ${QPAIRS:-$RING_PAIRS}; do for ln in ${QLENS:-100:600 1000:3840}; do
-            echo "nopin qarena ${pair%%:*} ${pair##*:} ${QARECORDS:-1048576} ${ln%%:*} ${ln##*:} ${QAB:-64} ${QPOLLS:-1000000} ${QASIZE:-4194304}" >> "$C"
-        done; done ;;
+        for pair in ${QPAIRS:-$RING_PAIRS}; do for ln in ${QLENS:-100:600 1000:3840}; do for nt in ${QNTS:-0 1}; do
+            echo "nopin qarena ${pair%%:*} ${pair##*:} ${QARECORDS:-1048576} ${ln%%:*} ${ln##*:} ${QAB:-64} ${QPOLLS:-1000000} ${QASIZE:-4194304} $nt" >> "$C"
+        done; done; done ;;
     qbar)
         for p in ${QPS:-2 4 6 8}; do
             set -- $CPUL

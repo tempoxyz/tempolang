@@ -6,12 +6,17 @@
 //       empty, partial publish and release, wraparound many times over, the
 //       entries in order), and byte arenas (no reservation straddles the end,
 //       padding at the wrap, room exactly as the model says, the bytes intact
-//       until released); bad sizes refused.
+//       until released), and the same through xq_put and xq_acopy on
+//       XQ_O_NT rings and arenas (line-rounded reservations); bad sizes
+//       refused.
 //   xe_ring pair N CAP ESZ B POLLS OPT [CANARY]   a forked producer and
 //       consumer pass N entries (batches of 1..B, the consumer peeking 1..B)
 //       through a CAP-entry ring: every entry's sequence number and checksum
 //       word, and the sum over all, are checked; POLLS 0 sleeps on every wait
-//       (the futex path), OPT 1 skips the fence before the sleep-flag read.
+//       (the futex path); OPT is xq_new's options: 1 XQ_O_NOFENCE skips the
+//       fence before the sleep-flag read, 2 XQ_O_NT writes every entry with
+//       xq_put from a staging buffer (non-temporal stores, an sfence before
+//       the head store).
 //   xe_ring bar P G KIND POLLS [CANARY]   P processes pass G generations of
 //       a barrier (KIND 0 flat, 1 central): each writes its generation into
 //       its slot of a shared array before it arrives, and after passing g
@@ -121,8 +126,29 @@ fn xu_kv(c0: u64, c1: u64, v: u64) -> u64 {
 
 // One ring of cap entries of esz bytes in this process (both ends), OPS
 // random operations against the model.
-@pre(cap >= 2 && cap <= 256 && esz <= 256) fn xu_mring(cap: u64, esz: u64, ops: u64, seed: u64) -> u64 {
-    let q = xq_new(cap, esz, 1, 1, 0);
+var xu_stg: [u8; 16];
+
+// Entry i of the reservation f written as the helpers write it, through a
+// staging buffer and xq_put (non-temporal stores on an XQ_O_NT ring).
+fn xu_wput(p: XqP, f: RgFree, i: u64, esz: u64, s: u64) -> u64 {
+    if esz >= 16 {
+        xu_w16(bufaddr(xu_stg), s);
+        return xq_put(p, f, i, bufaddr(xu_stg), 16);
+    }
+    if esz >= 8 {
+        xu_w8(bufaddr(xu_stg), s);
+        return xq_put(p, f, i, bufaddr(xu_stg), 8);
+    }
+    xu_w4(bufaddr(xu_stg), s);
+    return xq_put(p, f, i, bufaddr(xu_stg), 4);
+}
+
+session XqBatch {
+    RgFree: xu_wput;
+}
+
+@pre(cap >= 2 && cap <= 256 && esz <= 256) fn xu_mring(cap: u64, esz: u64, ops: u64, seed: u64, opt: u64) -> u64 {
+    let q = xq_new(cap, esz, 1, 1, opt);
     if q == XQ_NONE {
         return xu_fail(1, cap, esz);
     }
@@ -164,7 +190,9 @@ fn xu_kv(c0: u64, c1: u64, v: u64) -> u64 {
                 let i = 0;
                 while i < k && i < 512 fuel 512 {
                     let s = wadd(mh, i);
-                    if esz >= 16 {
+                    if (opt & XQ_O_NT) != 0 {
+                        xu_wput(p, f, i, esz, s);
+                    } else if esz >= 16 {
                         xu_w16(xq_slot(p, f, i, 16), s);
                     } else if esz >= 8 {
                         xu_w8(xq_slot(p, f, i, 8), s);
@@ -264,8 +292,21 @@ var xu_len: [u64; 4096];
     return 1;
 }
 
-@pre(size >= 4096 && size <= 65536 && maxlen >= 1 && maxlen <= 4096) fn xu_marena(size: u64, maxlen: u64, ops: u64, seed: u64) -> u64 {
-    let a = xq_anew(size, 1, 1, 0);
+var xu_abuf: [u8; 4096];
+
+// The bytes as xu_fill writes them, through a staging buffer and xq_acopy
+// (non-temporal on an XQ_O_NT arena).
+@pre(len <= 4096) fn xu_fill_cp(p: XqP, len: u64, off: u64) -> u64 {
+    let j = 0;
+    while j < len && j < 4096 fuel 4096 {
+        xu_abuf[j] = xu_byte(off, j);
+        j = j + 1;
+    }
+    return xq_acopy(p, off, bufaddr(xu_abuf), len);
+}
+
+@pre(size >= 4096 && size <= 65536 && maxlen >= 1 && maxlen <= 4096) fn xu_marena(size: u64, maxlen: u64, ops: u64, seed: u64, opt: u64) -> u64 {
+    let a = xq_anew(size, 1, 1, opt);
     if a == XQ_NONE {
         return xu_fail(20, size, 0);
     }
@@ -282,13 +323,18 @@ var xu_len: [u64; 4096];
         rng = xu_rnd(rng);
         if (rng >> 9) % 3 != 0 && wsub(qh, qt) < 4096 {
             let len = 1 + rng % maxlen;
+            // an XQ_O_NT arena reserves whole lines
+            let l2 = len;
+            if (opt & XQ_O_NT) != 0 {
+                l2 = (len + 63) / 64 * 64;
+            }
             let at = mh % size;
             let pad = 0;
-            if wadd(at, len) > size {
+            if wadd(at, l2) > size {
                 pad = wsub(size, at);
             }
             let room = 0;
-            if wsub(size, wsub(mh, mt)) >= wadd(pad, len) {
+            if wsub(size, wsub(mh, mt)) >= wadd(pad, l2) {
                 room = 1;
             }
             let off = xq_aput(p, len);
@@ -304,11 +350,18 @@ var xu_len: [u64; 4096];
                 if pad != 0 {
                     pads = wadd(pads, 1);
                 }
-                xu_fill(p, len, off);
+                if (opt & XQ_O_NT) != 0 {
+                    xu_fill_cp(p, len, off);
+                } else {
+                    xu_fill(p, len, off);
+                }
                 xu_off[qh % 4096] = off;
                 xu_len[qh % 4096] = len;
                 qh = wadd(qh, 1);
-                mh = wadd(off, len);
+                mh = wadd(off, l2);
+                if (opt & XQ_O_NT) != 0 && off % 64 != 0 {
+                    xu_fail(25, off, len);
+                }
             }
         } else if qt < qh {
             let off = xu_off[qt % 4096];
@@ -351,14 +404,20 @@ fn xu_model(seed: u64, ops: u64) -> u64 {
             } else if ek == 2 {
                 esz = 64;
             }
-            laps = wadd(laps, xu_mring(cap, esz, ops, wadd(seed, cap * 1000 + esz)));
+            laps = wadd(laps, xu_mring(cap, esz, ops, wadd(seed, cap * 1000 + esz), 0));
             ek = ek + 1;
         }
         ck = ck + 1;
     }
-    let pads = xu_marena(4096, 3840, ops, seed);
-    pads = wadd(pads, xu_marena(8192, 3840, ops, wadd(seed, 1)));
-    pads = wadd(pads, xu_marena(65536, 300, ops, wadd(seed, 2)));
+    // non-temporal rings: xq_put through a staging buffer
+    laps = wadd(laps, xu_mring(2, 4, ops, wadd(seed, 3), XQ_O_NT));
+    laps = wadd(laps, xu_mring(8, 16, ops, wadd(seed, 4), XQ_O_NT));
+    laps = wadd(laps, xu_mring(32, 64, ops, wadd(seed, 5), XQ_O_NT | XQ_O_NOFENCE));
+    laps = wadd(laps, xu_mring(256, 8, ops, wadd(seed, 6), XQ_O_NT));
+    let pads = xu_marena(4096, 3840, ops, seed, 0);
+    pads = wadd(pads, xu_marena(8192, 3840, ops, wadd(seed, 7), XQ_O_NT));
+    pads = wadd(pads, xu_marena(8192, 3840, ops, wadd(seed, 1), 0));
+    pads = wadd(pads, xu_marena(65536, 300, ops, wadd(seed, 2), XQ_O_NT));
     // refused sizes
     if xq_new(3, 8, 1, 1, 0) != XQ_NONE || xq_new(1, 8, 1, 1, 0) != XQ_NONE || xq_new(8, 12, 1, 1, 0) != XQ_NONE || xq_new(8, 2, 1, 1, 0) != XQ_NONE {
         xu_fail(30, 0, 0);
@@ -382,7 +441,7 @@ fn xu_model(seed: u64, ops: u64) -> u64 {
 
 // ---- pair: a forked producer and consumer ----
 
-fn xu_produce(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64) -> u64 {
+fn xu_produce(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64, opt: u64) -> u64 {
     let p = xq_prod(q, 5);
     let s = 0;
     let sum = 0;
@@ -403,7 +462,11 @@ fn xu_produce(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64) -> u64
         let k = xq_free_n(f);
         let i = 0;
         while i < k && i < 4096 fuel 4096 {
-            xu_w16(xq_slot(p, f, i, 16), wadd(s, i));
+            if (opt & XQ_O_NT) != 0 {
+                xu_wput(p, f, i, 16, wadd(s, i));
+            } else {
+                xu_w16(xq_slot(p, f, i, 16), wadd(s, i));
+            }
             sum = wadd(sum, xu_mix(wadd(s, i)));
             i = i + 1;
         }
@@ -482,7 +545,7 @@ fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
         return xu_fail(42, 0, 0);
     }
     let t0 = xo_now();
-    let sum = xu_produce(q, n, bmax, esz, polls, 99);
+    let sum = xu_produce(q, n, bmax, esz, polls, 99, opt);
     let st = xu_wait(pid);
     let t1 = xo_now();
     if st != 0 || load64(res + 24) != 1 {

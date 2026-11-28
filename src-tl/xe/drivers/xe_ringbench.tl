@@ -5,8 +5,8 @@
 // store per batch, a fence before reading the sleep flag, futex sleeps with
 // a backstop) and takes medians. Lines read xe_sys bench=q... lang=tl.
 //
-//   xe_sysbench qring  A_CPU B_CPU ESZ B RECORDS PINGPONG POLLS FENCE CAP
-//   xe_sysbench qarena A_CPU B_CPU RECORDS LMIN LMAX B POLLS SIZE
+//   xe_sysbench qring  A_CPU B_CPU ESZ B RECORDS PINGPONG POLLS FENCE CAP NT
+//   xe_sysbench qarena A_CPU B_CPU RECORDS LMIN LMAX B POLLS SIZE NT
 //   xe_sysbench qbar   P ROUNDS KIND POLLS CPU0 CPU1 ...
 //   xe_sysbench qwake  A_CPU B_CPU ROUNDS MODE
 //
@@ -18,12 +18,16 @@
 // POLLS: pause-polls before a futex sleep. FENCE 0 makes the ring with
 // XQ_O_NOFENCE. PINGPONG 1: after each batch the consumer publishes one
 // entry on a second ring and the producer waits for it: oneway_ns is half
-// that round trip. ns is per batch, ns_rec per entry.
+// that round trip. ns is per batch, ns_rec per entry. NT 1: the ring has
+// XQ_O_NT and the producer builds each entry in a private staging buffer and
+// writes it with xq_put (non-temporal stores, an sfence before the head
+// store); NT 0 writes in place with plain stores.
 // qarena: raw-transaction-shaped bytes: per record LMIN..LMAX bytes into a
 // SIZE-byte arena (xq_await, xq_aput, write) and a 16-byte (offset, length)
 // entry in a ring, published every B records; the consumer reads the bytes
 // and releases the arena to the last record's end per batch. ns_rec per
-// record, gbs bytes per ns.
+// record, gbs bytes per ns. NT 1: an XQ_O_NT arena written with xq_acopy
+// from a staging buffer.
 // qbar: P processes on the CPUs pass ROUNDS generations of an xq barrier,
 // KIND 0 flat, 1 central; POLLS pause-polls before each futex sleep (0:
 // sleep at once; a huge value: spin). ns per generation.
@@ -52,6 +56,8 @@ var xv_k_size: [u8; 8] = " size=";
 var xv_k_min: [u8; 16] = " min_ns=";
 var xv_k_wk: [u8; 16] = " wakes_k=";
 var xv_k_tout: [u8; 16] = " touts=";
+var xv_k_nt: [u8; 8] = " nt=";
+var xv_stg: [u8; 4096];
 
 // ---- entry contents ----
 
@@ -106,8 +112,18 @@ var xv_first: u64;
 
 // ---- qring ----
 
+// Entry i of f built in the staging buffer and written by xq_put.
+@pre(esz <= 4096) fn xv_wput(p: XqP, f: RgFree, i: u64, esz: u64, s: u64) -> u64 {
+    xv_wr(bufaddr(xv_stg), esz, s);
+    return xq_put(p, f, i, bufaddr(xv_stg), esz);
+}
+
+session XqBatch {
+    RgFree: xv_wput;
+}
+
 // The producer's side: n entries (a multiple of b) in batches of b.
-fn xv_prod(q: u64, qb: u64, n: u64, b: u64, esz: u64, pp: u64, polls: u64) -> u64 {
+@pre(esz <= 4096) fn xv_prod(q: u64, qb: u64, n: u64, b: u64, esz: u64, pp: u64, polls: u64, nt: u64) -> u64 {
     let p = xq_prod(q, 1);
     let s = 0;
     let it = 0;
@@ -123,7 +139,11 @@ fn xv_prod(q: u64, qb: u64, n: u64, b: u64, esz: u64, pp: u64, polls: u64) -> u6
         let k = xq_free_n(f);
         let i = 0;
         while i < k && i < 4096 fuel 4096 {
-            xv_wr(xq_slot(p, f, i, esz), esz, wadd(s, i));
+            if nt == 1 {
+                xv_wput(p, f, i, esz, wadd(s, i));
+            } else {
+                xv_wr(xq_slot(p, f, i, esz), esz, wadd(s, i));
+            }
             i = i + 1;
         }
         xq_pub(p, f, k);
@@ -219,13 +239,17 @@ fn xv_qring() -> u64 {
     let polls = xb_num(8, 1000000);
     let fence = xb_num(9, 1);
     let cap = xb_num(10, 4096);
-    if acpu >= 1024 || bcpu >= 1024 || b < 1 || b > 4096 || b > cap || n > XB_MAXQ {
+    let nt = xb_num(11, 0);
+    if acpu >= 1024 || bcpu >= 1024 || b < 1 || b > 4096 || b > cap || n > XB_MAXQ || esz > 4096 {
         return xb_halt();
     }
     n = n / b * b;
     let opt = 0;
     if fence == 0 {
         opt = XQ_O_NOFENCE;
+    }
+    if nt == 1 {
+        opt = opt | XQ_O_NT;
     }
     xq_set_role(1);
     let q = xq_new(cap, esz, 1, 2, opt);
@@ -248,7 +272,7 @@ fn xv_qring() -> u64 {
     xo_pin(acpu);
     xv_spin_until(res, 4096, 24, 1);
     let t0 = xo_now();
-    xv_prod(q, qb, n, b, esz, pp, polls);
+    xv_prod(q, qb, n, b, esz, pp, polls, nt);
     xv_spin_until(res, 4096, 16, 1);
     let t1 = xo_now();
     xo_reap(pid);
@@ -264,6 +288,7 @@ fn xv_qring() -> u64 {
     xb_kv(xv_k_polls, 8, polls);
     xb_kv(xv_k_fence, 8, fence);
     xb_kv(xv_k_cap, 8, cap);
+    xb_kv(xv_k_nt, 8, nt);
     xb_ps(xb_s_lang, 16);
     if nb > 0 && n > 0 {
         xb_kfx(xb_k_ns, 8, xb_per(ns, nb));
@@ -318,13 +343,18 @@ fn xv_qring() -> u64 {
     return 0;
 }
 
-@total fn xv_aone(pa: XqP, len: u64, polls: u64) -> u64 {
+@total @pre(len <= 4096) fn xv_aone(pa: XqP, len: u64, polls: u64, nt: u64) -> u64 {
     let it = 0;
     while it < XV_FUEL fuel XV_FUEL {
         it = it + 1;
         let off = xq_aput(pa, len);
         if off != XQ_NONE {
-            xv_fill(xq_aw(pa, off, len), len, off);
+            if nt == 1 {
+                xv_fill(bufaddr(xv_stg), len, off);
+                xq_acopy(pa, off, bufaddr(xv_stg), len);
+            } else {
+                xv_fill(xq_aw(pa, off, len), len, off);
+            }
             return off;
         }
         xq_await(pa, len, polls);
@@ -333,7 +363,7 @@ fn xv_qring() -> u64 {
 }
 
 // The producer: n records (a multiple of b); the bytes written.
-fn xv_aprod(q: u64, a: u64, n: u64, lmin: u64, lmax: u64, b: u64, polls: u64) -> u64 {
+@pre(lmax <= 3840) fn xv_aprod(q: u64, a: u64, n: u64, lmin: u64, lmax: u64, b: u64, polls: u64, nt: u64) -> u64 {
     let p = xq_prod(q, 5);
     let pa = xq_prod(a, 6);
     let rng = 88172645463325252;
@@ -360,7 +390,10 @@ fn xv_aprod(q: u64, a: u64, n: u64, lmin: u64, lmax: u64, b: u64, polls: u64) ->
             if span != 0 {
                 len = wadd(lmin, rng % span);
             }
-            let off = xv_aone(pa, len, polls);
+            if len > 3840 {
+                len = 3840;
+            }
+            let off = xv_aone(pa, len, polls, nt);
             xv_rec(xq_slot(p, f, i, 16), off, len);
             bytes = wadd(bytes, len);
             i = i + 1;
@@ -419,13 +452,18 @@ fn xv_qarena() -> u64 {
     let b = xb_num(7, 64);
     let polls = xb_num(8, 1000000);
     let size = xb_num(9, 4194304);
+    let nt = xb_num(10, 0);
     if acpu >= 1024 || bcpu >= 1024 || b < 1 || b > 1024 || n > XB_MAXQ || lmin < 1 || lmax < lmin || lmax > 3840 || size < 65536 {
         return xb_halt();
     }
     n = n / b * b;
     xq_set_role(1);
     let q = xq_new(4096, 16, 1, 2, 0);
-    let a = xq_anew(size, 1, 2, 0);
+    let aopt = 0;
+    if nt == 1 {
+        aopt = XQ_O_NT;
+    }
+    let a = xq_anew(size, 1, 2, aopt);
     if q == XQ_NONE || a == XQ_NONE {
         return xb_halt();
     }
@@ -444,7 +482,7 @@ fn xv_qarena() -> u64 {
     xo_pin(acpu);
     xv_spin_until(res, 4096, 24, 1);
     let t0 = xo_now();
-    let bytes = xv_aprod(q, a, n, lmin, lmax, b, polls);
+    let bytes = xv_aprod(q, a, n, lmin, lmax, b, polls, nt);
     xv_spin_until(res, 4096, 16, 1);
     let t1 = xo_now();
     xo_reap(pid);
@@ -458,6 +496,7 @@ fn xv_qarena() -> u64 {
     xb_kv(xb_k_b, 8, b);
     xb_kv(xv_k_polls, 8, polls);
     xb_kv(xv_k_size, 8, size);
+    xb_kv(xv_k_nt, 8, nt);
     xb_ps(xb_s_lang, 16);
     if n > 0 && ns > 0 {
         xb_kfx(xb_k_ns, 8, xb_per(ns, n / b));

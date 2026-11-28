@@ -576,6 +576,10 @@ typedef uint32_t u32;
 #define QX_HDR 4096
 static u64 q_backstop = 200000;
 
+// NT rings (XQ_O_NT): the producer writes the payload with movnti and the
+// next publish does sfence before its head store.
+static int q_ntpend;
+
 typedef struct {
     char *b;
     u64 mask, esz, fence;
@@ -624,6 +628,7 @@ static inline u64 q_free(qring_t *r, u64 want) {
 static inline u64 q_reserve(qring_t *r, u64 want) { return q_free(r, want); }
 static inline char *q_slot(qring_t *r, u64 i) { return r->b + QX_HDR + (((r->ph + i) & r->mask) * r->esz); }
 static inline void q_pub(qring_t *r, u64 k) {
+    if (q_ntpend) { _mm_sfence(); q_ntpend = 0; }
     r->ph += k;
     *QW(r, 0) = r->ph;
     q_kick(r, 0, 128, 320);
@@ -661,6 +666,11 @@ static void q_wr(char *e, u64 esz, u64 s) {
     if (esz < 8) { *(volatile uint32_t *)e = (uint32_t)s; return; }
     for (u64 j = 0; j + 8 <= esz; j += 8) *(volatile u64 *)(e + j) = s + j;
 }
+static void q_wr_nt(char *e, u64 esz, u64 s) {
+    if (esz < 8) { _mm_stream_si32((int *)e, (int)s); q_ntpend = 1; return; }
+    for (u64 j = 0; j + 8 <= esz; j += 8) _mm_stream_si64((long long *)(e + j), (long long)(s + j));
+    q_ntpend = 1;
+}
 static u64 q_first;
 static u64 q_rd(const char *e, u64 esz) {
     if (esz < 8) { u64 v = *(volatile uint32_t *)e; q_first = v; return v; }
@@ -682,6 +692,7 @@ static int qring(int argc, char **argv) {
     u64 acpu = arg(argc, argv, 2, 0), bcpu = arg(argc, argv, 3, 1), esz = arg(argc, argv, 4, 64);
     u64 b = arg(argc, argv, 5, 64), n = arg(argc, argv, 6, 4194304), pp = arg(argc, argv, 7, 0);
     u64 polls = arg(argc, argv, 8, 1000000), fence = arg(argc, argv, 9, 1), cap = arg(argc, argv, 10, 4096);
+    u64 nt = arg(argc, argv, 11, 0);
     if (b < 1 || b > 4096 || b > cap) return 88;
     n = n / b * b;
     qring_t q, qb;
@@ -716,7 +727,8 @@ static int qring(int argc, char **argv) {
     for (u64 s = 0; s < n;) {
         if (q_wait_room(&q, b, polls) < b) continue;
         u64 k = q_reserve(&q, b);
-        for (u64 i = 0; i < k; i++) q_wr(q_slot(&q, i), esz, s + i);
+        if (nt) for (u64 i = 0; i < k; i++) q_wr_nt(q_slot(&q, i), esz, s + i);
+        else for (u64 i = 0; i < k; i++) q_wr(q_slot(&q, i), esz, s + i);
         q_pub(&q, k);
         s += k;
         if (pp) q_echo_wait(&qb, polls);
@@ -725,9 +737,9 @@ static int qring(int argc, char **argv) {
     u64 t1 = now_ns();
     waitpid(pid, 0, 0);
     u64 ns = t1 - t0, nb = n / b;
-    printf("xe_sys bench=qring a_cpu=%llu b_cpu=%llu esz=%llu b=%llu pp=%llu polls=%llu fence=%llu cap=%llu lang=c ns=%.2f ns_rec=%.2f mrec_s=%.2f",
+    printf("xe_sys bench=qring a_cpu=%llu b_cpu=%llu esz=%llu b=%llu pp=%llu polls=%llu fence=%llu cap=%llu nt=%llu lang=c ns=%.2f ns_rec=%.2f mrec_s=%.2f",
            (unsigned long long)acpu, (unsigned long long)bcpu, (unsigned long long)esz, (unsigned long long)b, (unsigned long long)pp,
-           (unsigned long long)polls, (unsigned long long)fence, (unsigned long long)cap, fx(ns, nb), fx(ns, n), ns ? (double)(n * 100000 / ns) / 100.0 : 0);
+           (unsigned long long)polls, (unsigned long long)fence, (unsigned long long)cap, (unsigned long long)nt, fx(ns, nb), fx(ns, n), ns ? (double)(n * 100000 / ns) / 100.0 : 0);
     if (pp) printf(" oneway_ns=%.2f", fx(ns, nb * 2));
     printf(" sleeps_k=%.2f err=%llu\n", fx(*QW(&q, 136) * 1000, nb), (unsigned long long)(res[0] + (1 - res[2])));
     return 0;
@@ -738,7 +750,9 @@ static u64 a_pad(qring_t *a, u64 h, u64 len) {
     u64 s = a->mask + 1, at = h & a->mask;
     return at + len <= s ? 0 : s - at;
 }
+static int a_nt;
 static u64 a_put(qring_t *a, u64 len) {
+    if (a_nt) len = (len + 63) & ~63ull;
     u64 need = a_pad(a, a->ph, len) + len;
     if (q_free(a, need) < need) return ~0ull;
     u64 off = a->ph + need - len;
@@ -755,7 +769,7 @@ static void a_rel(qring_t *a, u64 e) {
 static int qarena(int argc, char **argv) {
     u64 acpu = arg(argc, argv, 2, 0), bcpu = arg(argc, argv, 3, 1), n = arg(argc, argv, 4, 1048576);
     u64 lmin = arg(argc, argv, 5, 100), lmax = arg(argc, argv, 6, 600), b = arg(argc, argv, 7, 64);
-    u64 polls = arg(argc, argv, 8, 1000000), size = arg(argc, argv, 9, 4194304);
+    u64 polls = arg(argc, argv, 8, 1000000), size = arg(argc, argv, 9, 4194304), nt = arg(argc, argv, 10, 0);
     if (b < 1 || b > 1024 || lmin < 1 || lmax < lmin || lmax > 3840) return 88;
     n = n / b * b;
     qring_t q, a;
@@ -797,10 +811,18 @@ static int qarena(int argc, char **argv) {
             rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
             u64 len = lmax > lmin ? lmin + rng % (lmax - lmin) : lmin;
             u64 off;
-            while ((off = a_put(&a, len)) == ~0ull) q_wait_room(&a, a_pad(&a, a.ph, len) + len, polls);
+            a_nt = (int)nt;
+            u64 l2 = nt ? (len + 63) & ~63ull : len;
+            while ((off = a_put(&a, len)) == ~0ull) q_wait_room(&a, a_pad(&a, a.ph, l2) + l2, polls);
             char *w = a.b + QX_HDR + (off & a.mask);
             u64 j = 0;
-            for (; j + 8 <= len; j += 8) *(volatile u64 *)(w + j) = off + j;
+            if (nt) {
+                for (; j < len; j += 8) _mm_stream_si64((long long *)(w + j), (long long)(off + j));
+                for (; j < l2; j += 8) _mm_stream_si64((long long *)(w + j), 0);
+                q_ntpend = 1;
+            } else {
+                for (; j + 8 <= len; j += 8) *(volatile u64 *)(w + j) = off + j;
+            }
             for (; j < len; j++) *(volatile unsigned char *)(w + j) = (unsigned char)off;
             volatile u64 *e = (volatile u64 *)q_slot(&q, i);
             e[0] = off; e[1] = len;
@@ -813,9 +835,9 @@ static int qarena(int argc, char **argv) {
     u64 t1 = now_ns();
     waitpid(pid, 0, 0);
     u64 ns = t1 - t0;
-    printf("xe_sys bench=qarena a_cpu=%llu b_cpu=%llu lmin=%llu lmax=%llu b=%llu polls=%llu size=%llu lang=c ns=%.2f ns_rec=%.2f gbs=%.2f err=%llu\n",
+    printf("xe_sys bench=qarena a_cpu=%llu b_cpu=%llu lmin=%llu lmax=%llu b=%llu polls=%llu size=%llu nt=%llu lang=c ns=%.2f ns_rec=%.2f gbs=%.2f err=%llu\n",
            (unsigned long long)acpu, (unsigned long long)bcpu, (unsigned long long)lmin, (unsigned long long)lmax, (unsigned long long)b,
-           (unsigned long long)polls, (unsigned long long)size, fx(ns, n / b), fx(ns, n), ns ? (double)(bytes * 100 / ns) / 100.0 : 0,
+           (unsigned long long)polls, (unsigned long long)size, (unsigned long long)nt, fx(ns, n / b), fx(ns, n), ns ? (double)(bytes * 100 / ns) / 100.0 : 0,
            (unsigned long long)(1 - res[2]));
     return 0;
 }

@@ -3135,6 +3135,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_ring.tl` | `xq_regn` | xq_base[q] maps xq_bytes[q] bytes (xq_mk sets both, their only assignment); q is checked below xq_n and n against xq_bytes[q] (halts otherwise) |
 | `src-tl/xe/xe_ring.tl` | `xq_sl8` | base maps 4096 bytes (its declared span) and off <= 4088 (the precondition), so base + off maps 8 |
 | `src-tl/xe/xe_ring.tl` | `xq_rp` | xq_rp0 is 0 or the 4096-byte private page xo_wof made in xq_roleinit (its only assignment); halts on 0 |
+| `src-tl/xe/xe_ring.tl` | `xq_ntlines` | d maps (len + 63) & ~63 bytes (xq_abyte over the line-rounded reservation xq_aput made) and s maps len (the caller's span): xo_ntcpy writes d[0, len & ~7) from s, then one word built in the 8-byte xq_tw from s's last len & 7 bytes at d + (len & ~7), then zeros from the 64-byte xq_z64 up to the rounded end; reads s only below len |
 | `src-tl/xe/xe_seal.tl` | `xsl_tsrc` | xsl_tp[k] is the address of xsl_tl[k] readable bytes: xsl_val, xsl_put and xsl_put_gen's contract with their caller, which keeps them mapped and unchanged until xsl_root or xsl_block returns; k < XSL_MAXN and l == xsl_tl[k] are checked (halts otherwise) |
 | `src-tl/xe/xe_seal.tl` | `xsl_qsrc` | xsl_qp[k] is the address of xsl_ql[k] readable bytes: xsl_put_gen's contract with its caller, which keeps them mapped and unchanged until xsl_block returns; k < XSL_MAXN and l == xsl_ql[k] are checked (halts otherwise) |
 | `src-tl/xe/xe_seal.tl` | `xsl_rec` | xsl_rp[k] is the address of an XR_SZ-byte record: xsl_put's contract with its caller, which keeps it mapped and unchanged until xsl_block returns; k < XSL_MAXN is checked (halts otherwise) |
@@ -3166,10 +3167,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_sys.tl` | `xo_wake` | raw syscall: futex(a, FUTEX_WAKE, n) on the 8-byte word at a (its declared span) |
 | `src-tl/xe/xe_sys.tl` | `xo_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte xo_ts; nanoseconds |
 | `src-tl/xe/xe_sys.tl` | `xo_cpu` | raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte xo_cs; this process's CPU time in nanoseconds |
-| `src-tl/xe/xe_sys.tl` | `xo_jit_init` | raw mmap(2) of one 4096-byte private page, 48 constant code bytes stored into its first 48, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets |
+| `src-tl/xe/xe_sys.tl` | `xo_jit_init` | raw mmap(2) of one 4096-byte private page, 104 constant code bytes stored into its first 104, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets |
 | `src-tl/xe/xe_sys.tl` | `xo_tsc` | call2 into xo_jit_init's read+exec page at offset 0: lfence; rdtsc; shl rdx, 32; or rax, rdx; ret, which touches no memory |
 | `src-tl/xe/xe_sys.tl` | `xo_pause` | call2 into xo_jit_init's read+exec page at offset 16: pause; ret, which touches no memory |
 | `src-tl/xe/xe_sys.tl` | `xo_fence` | call2 into xo_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory |
+| `src-tl/xe/xe_sys.tl` | `xo_sfence` | call2 into xo_jit_init's read+exec page at offset 48: sfence; ret, which touches no memory |
+| `src-tl/xe/xe_sys.tl` | `xo_ntcpy` | call2 into xo_jit_init's read+exec page at offset 64 with rdi = its own 32-byte xo_ntb holding d, s and n: reads n & ~7 bytes at s and writes them at d (both the caller's n-byte spans), 8 at a time with movnti; touches nothing else |
 | `src-tl/xe/xe_sys.tl` | `xo_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
 | `src-tl/xe/xe_sys.tl` | `xo_kill` | raw syscall: kill(pid, sig): no buffers |
 | `src-tl/xe/xe_sys.tl` | `xo_wait4` | raw syscall: wait4(pid, xo_wst, nohang ? WNOHANG : 0, NULL), the status into its own 8-byte xo_wst, copied to xo_wstat |
