@@ -1030,6 +1030,37 @@ its size class or smaller, not on the large arrays other files of the
 program declare, and the small ones must end below 2 GiB less 64 KiB (error
 45 otherwise). `tests/tl0/layout_*.tl` pin it.
 
+Every load and store. tl0c emits every memory access a program makes, each
+time it runs, where the source puts it: each `load64`, `load8`, `store64`
+and `store8`, global read or write and element access is its own x86
+access, in program order. Nothing keeps memory in a register across
+statements or loop iterations (only locals live in registers, and a local
+has no address), no load is hoisted out of a loop and no store sunk out of
+one, and no store is merged with or dropped for a later store to the same
+word. The peepholes that rewrite emitted code change how an address or a
+value reaches an access, never whether it happens: a proven `+ C` or a
+pending lea folded into the access's displacement (`[r + C]`, `[disp32]`),
+a memory operand in an ALU op or a compare, an imm32 moved straight into
+a local, a store statement's dead `mov rax, rcx` dropped, a comparison's
+setcc replaced by its jump. Inlining, the constant folding of inlined
+calls (il_kcan) and constant-trip unrolling copy accesses with the code
+around them; check hoisting (t0_hoist) stops at any call that is not a
+pure arithmetic intrinsic, raw loads and stores included; loop rotation
+repeats a loop's condition at its bottom, one evaluation per iteration as
+before. The checker's facts do not model memory: a `load64` is any value
+and a `load8` below 256 (the `@range` and `@capacity` facts are about
+globals, which a process never shares: fork copies them). So a word
+another process writes (`xo_map` shared memory) is re-read on every trip
+of a spin loop, and a ring index stored after its payload is published
+there: with x86's TSO ordering that is the whole publish protocol
+(`src-tl/xe/xe_sys.tl`); only a later load passing an earlier store needs
+an `mfence`. A pass that wants to merge or drop accesses must be opt-in, on
+memory a program marks private; without such a mark this guarantee holds.
+`tests/tl0/mem_every_access.tl` runs two processes that each spin on a
+word only the other writes (a hoisted load would spin until its fuel
+traps), and `tests/safety/ok_mem_every_access.insns` pins the instruction
+counts of a spin loop and of repeated stores to one word.
+
 #### tl0 safety: past bug classes as compile errors
 
 Attributes on a function turn on checks that run before code generation
