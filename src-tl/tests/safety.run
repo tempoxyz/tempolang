@@ -645,3 +645,9 @@ check0 < tests/safety/pv_sums.tl => tests/safety/pv_sums.report
 build0 sums < tests/safety/pv_sums.tl => tests/safety/pv_sums.sums
 check0 < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.report
 build0 sums < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.sums
+!1 build0 < tests/safety/reject_span_let_shadow.tl => tests/safety/reject_span_let_shadow.out
+!1 check0 < tests/safety/reject_span_let_shadow.tl => tests/safety/reject_span_let_shadow.report
+!1 build0 < tests/safety/reject_span_let_noform.tl => tests/safety/reject_span_let_noform.out
+!1 check0 < tests/safety/reject_span_let_noform.tl => tests/safety/reject_span_let_noform.report
+build0 < tests/safety/ok_span_let_sibling.tl
+check0 < tests/safety/ok_span_let_sibling.tl => tests/safety/ok_span_let_sibling.report

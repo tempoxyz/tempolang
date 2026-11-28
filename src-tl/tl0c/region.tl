@@ -29,8 +29,12 @@
 // on its own parameter.
 //
 // Forms live only on stable locals: a parameter the body never assigns, or
-// a let the body declares once and never assigns, so a form never goes
-// stale. Parameters get forms only in a function that is not on a call
+// a let name the body never assigns whose declarations' scopes are
+// disjoint (declared once, or once in each of sibling blocks such as an
+// if's two branches), so a form never goes stale: at any use the name
+// means the last let walked, set by rg_let. A let inside the scope of an
+// earlier let of the same name (a shadow, in the same block or a nested
+// one) makes the name unstable. Parameters get forms only in a function that is not on a call
 // cycle and whose name is never used as a value (call2 targets have
 // callers the call graph does not see). Every mapped region lies below
 // 2^47, so p + k inside p's region does not overflow either: when the
@@ -62,6 +66,16 @@ var rg_fk: [u8; SYM_CAP];
 var rg_fv: [u64; SYM_CAP];
 var rg_fr: [u64; SYM_CAP];
 var rg_fl: [u64; SYM_CAP];
+// Per symbol, valid while rg_sep[s] == rg_ep (rg_begin): whether a let of
+// it was counted, and the last such let's brace depth and block (rg_bk at
+// that depth when it was declared). Block ids are unique over the run;
+// rg_bk holds the open block at each depth while rg_begin scans.
+const RG_DMAX = 4096;
+var rg_hl: [u8; SYM_CAP];
+var rg_ld: [u64; SYM_CAP];
+var rg_lb: [u64; SYM_CAP];
+var rg_bk: [u64; RG_DMAX];
+var rg_nbk: u64;
 // Per function (fl_*): bytes each of its first RG_PMAX parameters must
 // have mapped (0: none), and whether its name is used as a value.
 var rg_req: [u64; 524288];
@@ -266,6 +280,7 @@ var rg_ncall: u64;
         rg_sep[s] = rg_ep;
         rg_cnt[s] = 0;
         rg_par[s] = 0;
+        rg_hl[s] = 0;
     }
     let ic1 = rg_cnt[s];
     if ic1 >= T0_U64_MAX {
@@ -294,13 +309,70 @@ var rg_ncall: u64;
     }
     let t = sf_bs[i];
     let e = sf_be[i];
+    let d = 0;
+    rg_newbk(0);
     while t < e fuel MAX_TOK {
+        if sf_isp(t, P_LB) {
+            if d >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            d = d + 1;
+            rg_newbk(d);
+        } else if sf_isp(t, P_RB) && d > 0 {
+            d = d - 1;
+        }
         if tok_kind[t] == TK_IDENT && t > 0 {
-            if (sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET) {
+            if sf_iskw(t - 1, S_LET) {
+                rg_letc(tok_val[t], d);
+            } else if sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) {
                 rg_bump(tok_val[t]);
             }
         }
         t = t + 1;
+    }
+    return 0;
+}
+
+// A block opens at brace depth d (rg_begin).
+@total fn rg_newbk(d: u64) -> u64 {
+    let ic1 = rg_nbk;
+    if ic1 >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    rg_nbk = ic1 + 1;
+    if d < RG_DMAX {
+        rg_bk[d] = rg_nbk;
+    }
+    return 0;
+}
+
+// "let s" at brace depth d (rg_begin): counted once for all its lets
+// whose scopes are disjoint, and again for one inside the last let's
+// scope (its block still open), which keeps s unstable from then on. A
+// depth past RG_DMAX counts as inside.
+@total fn rg_letc(s: u64, d: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if rg_sep[s] == rg_ep && rg_hl[s] != 0 {
+        let ld = rg_ld[s];
+        let open = 1;
+        if d < RG_DMAX && ld < RG_DMAX {
+            if d < ld || rg_bk[ld] != rg_lb[s] {
+                open = 0;
+            }
+        }
+        if open {
+            rg_bump(s);
+        }
+    } else {
+        rg_bump(s);
+        rg_hl[s] = 1;
+    }
+    rg_ld[s] = d;
+    rg_lb[s] = 0;
+    if d < RG_DMAX {
+        rg_lb[s] = rg_bk[d];
     }
     return 0;
 }
@@ -335,11 +407,13 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
     return 0;
 }
 
-// "let n = <expr>;" just walked, its form in rg_x*.
+// "let n = <expr>;" just walked, its form in rg_x*. A let with no form
+// clears the one an earlier let of n (in a disjoint scope) left.
 @total fn rg_let(n: u64) -> u64 {
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
+    rg_fep[n] = 0;
     if rg_xk != RG_NONE && rg_sep[n] == rg_ep && rg_cnt[n] == 1 && rg_par[n] == 0 {
         rg_fep[n] = rg_ep;
         let xk = rg_xk;
@@ -411,8 +485,8 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
 }
 
 // Whether local s holds one value for the rest of the function: a
-// parameter the body never assigns, or a let it declares once and never
-// assigns (SF_NONE: no).
+// parameter the body never assigns, or a let it never assigns whose lets'
+// scopes are disjoint (rg_letc; SF_NONE: no).
 @total fn rg_stable(s: u64) -> u64 {
     if s >= SYM_CAP {
         return 0;
