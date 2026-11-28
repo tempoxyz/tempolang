@@ -136,3 +136,8 @@ the branch rebased onto main, then squash-merges it. Nothing gates a merge.
 - `oracle/`: the differential oracle against Tempo's reference
 - `docs/ARCHITECTURE.md`: the design
 - `docs/STORAGE.md`: the disk-backed state engine (design, targets, baseline numbers)
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.
