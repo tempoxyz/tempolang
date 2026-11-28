@@ -244,6 +244,10 @@ build0 < tests/safety/ok_cap_mempool_final.tl
 build0 < tests/safety/ok_cap_reack.tl
 check0 < tests/safety/ok_cap_rawstate.tl => tests/safety/ok_cap_rawstate.report
 build0 < tests/safety/ok_cap_rawstate.tl
+!1 build0 < tests/safety/reject_cap_decode.tl => tests/safety/reject_cap_decode.out
+!1 check0 < tests/safety/reject_cap_decode.tl => tests/safety/reject_cap_decode.report
+check0 < tests/safety/ok_cap_decode.tl => tests/safety/ok_cap_decode.report
+build0 < tests/safety/ok_cap_decode.tl
 check0 < tests/safety/ok_cap_txstate.tl => tests/safety/ok_cap_txstate.report
 build0 < tests/safety/ok_cap_txstate.tl
 !1 build0 < tests/safety/reject_cap_full_silent.tl => tests/safety/reject_cap_full_silent.out
