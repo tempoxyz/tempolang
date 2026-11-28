@@ -99,16 +99,22 @@ The test (tests/xe_mem) runs the real kernel (xe_batch over the steady state: 3,
 
 ### Measured (bench box m4-metal-large, governor performance, 4.06 GHz on CPUs 0-7, tempolang e65bdd2e, N=3 medians)
 
-**The kernel's state traffic per transaction** (xe_mem.sh lines: xe_kernbench parts=7 less parts=0 at 3,000,000 transactions, so the record stream and the generator cancel; pf 8, one core):
+**The kernel's state traffic per transaction** (xe_mem.sh lines: xe_kernbench parts=7 less parts=0 at 3,000,000 transactions, so the record stream and the generator cancel; pf 8, one core, four counters so perf does not multiplex them). 16 B seen cells at 280779d0, 8 B seen cells (594ac0e4) at 881ed5bb, the two trees interleaved, N=3, medians (range):
 
-| accounts | pages | DRAM lines/tx | L1 dTLB misses/tx | L2 dTLB misses/tx | instructions/tx | kernel ns/tx (xe_kern.sh) |
-|---|---|---|---|---|---|---|
-| 20,000 | 2 MiB hugetlb | 1.45 | 0.19 | 0.002 | 1,009 | 103.0 |
-| 20,000 | 4 KiB | 1.29 | 4.97 | 0.95 | 1,011 | 113.8 |
-| 1,000,000 | 2 MiB hugetlb | 1.85 | 0.37 | 0.003 | 1,009 | 125.2 |
-| 1,000,000 | 4 KiB | 1.77 | 5.41 | 1.15 | 1,009 | 123.0 |
+| accounts | seen cell | pages | DRAM lines/tx | L1 dTLB misses/tx | L2 dTLB misses/tx | instructions/tx | kernel ns/tx (section 2, 4830330d) |
+|---|---|---|---|---|---|---|---|
+| 20,000 | 16 B | 2 MiB hugetlb | 1.03 (0.84-1.09) | 0.152 | 0.0007 | 1,009 | 102.5 |
+| 20,000 | **8 B** | 2 MiB hugetlb | **0.40** (0.19-0.47) | **0.007** | 0.0010 | 997 | **94.5** |
+| 1,000,000 | 16 B | 2 MiB hugetlb | 1.42 (1.23-1.48) | 0.340 | 0.0011 | 1,009 | 125.4 |
+| 1,000,000 | **8 B** | 2 MiB hugetlb | **0.77** (0.75-0.92) | **0.035** | 0.0014 | 997 | **115.2** |
+| 20,000 | 8 B | 4 KiB | - | 5.03 | 0.85 | 999 | |
+| 1,000,000 | 8 B | 4 KiB | - | 5.40 | 1.08 | 998 | |
 
-On the hot shape the kernel's state misses 1.45-1.85 lines per transaction, inside the 3-line target. The rest is the record stream (a 256 B XR is 4 lines, read sequentially and prefetched by the hardware). At 100k tx/s that is ~35 MB/s of DRAM (5.5 lines x 64 B x 100k), under 0.1% of the box's 47 GB/s: the cost of a miss is its latency on the serial path, not bandwidth, which is why every table is probed in prefetched batches. 4 KiB pages cost one page walk per transaction and +10% kernel time at 20,000 accounts. The kernel's region must be on hugetlb.
+The 8 B cells take 0.6 DRAM lines per transaction off the kernel's state (-61% at 20,000 accounts, -46% at 1,000,000): 0.4-0.8 lines per transaction on the hot shape, well inside the 3-line target. They also take almost every L1 dTLB miss away (0.152 to 0.007 per transaction at 20,000 accounts): the table now spans 32 huge pages instead of 64. On 4 KiB pages the difference of DRAM fills between parts=7 and parts=0 falls inside the noise (page-walk and prefetch fills move between the two runs; some differences come out negative), so only the TLB columns are given there: about one page walk per transaction, against 0.001 on hugetlb. The kernel's region must be on hugetlb. An earlier run of this table (1.45 / 1.85 lines at e65bdd2e) counted five or six events at once, multiplexed and scaled; these replace it.
+
+The rest of a transaction's lines is the record stream (a 256 B XR is 4 lines, read sequentially and prefetched by the hardware). At 100k tx/s that is ~30 MB/s of DRAM (under 5 lines x 64 B x 100k), under 0.1% of the box's 47 GB/s: the cost of a miss is its latency on the serial path, not bandwidth, which is why every table is probed in prefetched batches.
+
+The fault test on the same box (xe_mem.sh faults, 16 blocks x 8,192 transactions): 0 faults in every steady-state block in the opener and an attached child, on hugetlb and on plain shmem; a child without the attach takes 42 faults in its first block on hugetlb and at least 254 on plain pages.
 
 **The expiring-nonce seen table** (xe_mem_seen.c: the steady state with 3,000,000 live hashes, one operation = delete the evicted hash + look up and insert the new one, 2^23 cells, linear probing with backward-shift deletion, 3.42 cells read per operation):
 
@@ -135,7 +141,7 @@ Moving the expiry out of the cell halves the table (128 to 64 MiB) and cuts the 
 
 ### What this means for the budget
 
-- At 100k tx/s the kernel's state is 1.5-1.9 DRAM lines per transaction on one core. Any stage that touches a cell a second time on another core adds a line transfer per touch, so cells are touched once per block by their owner shard and handed on by kid in the write set (xe_state_iface.md).
+- At 100k tx/s the kernel's state is 0.4-0.8 DRAM lines per transaction on one core (8 B seen cells). Any stage that touches a cell a second time on another core adds a line transfer per touch, so cells are touched once per block by their owner shard and handed on by kid in the write set (xe_state_iface.md).
 - Page faults: 0 per steady-state block, enforced by tests/xe_mem. A new region, or a worker that forks without attaching, fails the test.
 - Next (ALLOC): xe_st.tl's regions moved into the plan (agreed with IFACE); the node's block line printing `xm_fault_bad`; the zero_alloc mode as the compile-time proof that hot functions don't allocate, adopted once it lands on main.
 
