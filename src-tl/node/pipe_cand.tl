@@ -151,8 +151,8 @@ fn ppc_init() -> u64 {
     ppc_fd = fd;
     let r = ppc_restore();
     if ppc_size == 0 && ppc_n_rec == 0 {
-        ppc_die_h = pp_xenv(bufaddr(ppc_k_dh), 12, 0);
-        ppc_die_p = pp_xenv(bufaddr(ppc_k_dp), 15, 0);
+        ppc_die_h = imp_env(bufaddr(ppc_k_dh), 12, 0);
+        ppc_die_p = imp_env(bufaddr(ppc_k_dp), 15, 0);
     }
     return r;
 }

@@ -2795,7 +2795,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pipe.tl` | `pp_xseal` | node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0 |
 | `src-tl/node/pipe.tl` | `pp_xblock` | node/propose.tl's pr_block (@legacy, not checked yet): the block of pr_sel on the parent record into pr_buf; its length |
 | `src-tl/node/pipe.tl` | `pp_xpropose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
-| `src-tl/node/pipe.tl` | `pp_xenv` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/pipe.tl` | `pp_xhist` | store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten |
 | `src-tl/node/pipe.tl` | `pp_xbytes` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on n > PR_CAP |
 | `src-tl/node/pipe.tl` | `pp_xbuf` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP |
@@ -2854,9 +2853,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vg_dwbp` | vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0 |
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded |
-| `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_imp_px_getenv` | node/import.tl's imp_px_getenv (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_begin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_end` | node/propose.tl's pr_end (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_fork` | node/propose.tl's pr_fork (@legacy, not checked yet) |

@@ -1,0 +1,13 @@
+# node/import.tl imp_px_getenv (every TL_* setting the node reads with
+# imp_env) read a value's digits in a loop under fuel 20 with no bound of
+# its own, so a value of more than 20 digits ran the loop out of steps.
+# imp_px_getenv is @total and reads at most 20 digits, so a loop whose
+# fuel may run out before its condition ends is an unproven trap. Put back
+# the unbounded digit loop.
+class=unbounded-cost
+fix="imp_px_getenv digits (2026-11-28)"
+file=node/import.tl
+edit='s/            while q < n && d < 20 fuel 20 \{/            while q < n fuel 20 {/'
+build=follow
+expect=65
+at='while q < n fuel 20'

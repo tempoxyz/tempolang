@@ -241,7 +241,6 @@ session Build {
 }
 @trusted("node/propose.tl's pr_block (@legacy, not checked yet): the block of pr_sel on the parent record into pr_buf; its length") fn pp_xblock(ts: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 { return pr_block(ts, view, sr32, txr32, rr32, bloom, gas); }
 @trusted("node/propose.tl's vt_node_propose (@legacy, not checked yet)") fn pp_xpropose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
-@trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn pp_xenv(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
 @trusted("store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten") fn pp_xhist(num: u64, old32: u64, new32: u64) -> u64 {
     let a = bufaddr(pp_hbuf);
     let k = a + 32;
@@ -820,8 +819,8 @@ fn pp_init() -> u64 {
     }
     pp_ready = 1;
     vt_init();
-    pp_on = pp_xenv(bufaddr(pp_k_on), 8, 0);
-    pp_tsstep = pp_xenv(bufaddr(pp_k_ts), 11, 0);
+    pp_on = imp_env(bufaddr(pp_k_on), 8, 0);
+    pp_tsstep = imp_env(bufaddr(pp_k_ts), 11, 0);
     return 0;
 }
 

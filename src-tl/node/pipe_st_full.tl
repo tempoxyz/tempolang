@@ -25,7 +25,7 @@ var ppf_k: [u8; 16] = "TL_PIPE_REFUSE=";
 fn pp_st_defer(num: u64) -> u64 {
     if ppf_ready == 0 {
         ppf_ready = 1;
-        ppf_refuse = pp_xenv(bufaddr(ppf_k), 15, 0);
+        ppf_refuse = imp_env(bufaddr(ppf_k), 15, 0);
     }
     ppf_n = wadd(ppf_n, 1);
     if ppf_refuse > 0 && ppf_n % ppf_refuse == 0 {

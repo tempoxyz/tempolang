@@ -648,13 +648,17 @@ fn vg_tr_init() -> u64 {
         }
         syscall6(3, fd, 0, 0, 0, 0, 0);
     }
-    let t = vgl_imp_px_getenv(b, n, bufaddr(vg_tr_k), 9, 0);
+    if n > 65536 {
+        return 0;                    // never: each read is held to cap - n
+    }
+    let e = mem_sl(b, 65536, 0, n);
+    let t = imp_px_getenv(e, n, bufaddr(vg_tr_k), 9, 0);
     if t > 8 {
         t = 8;
     }
     mp_tr = t;
     vd_tr = t;
-    vd_es_on = vgl_imp_px_getenv(b, n, bufaddr(vd_es_k), 6, 1);
+    vd_es_on = imp_px_getenv(e, n, bufaddr(vd_es_k), 6, 1);
     return 0;
 }
 
@@ -2655,9 +2659,9 @@ fn vg_sb_cfg() -> u64 {
         return 0;
     }
     vg_sb_cfgd = 1;
-    vg_sb_ms = vgl_imp_env(bufaddr(vg_sb_k1), 10, 0);
-    vg_sb_bms = vgl_imp_env(bufaddr(vg_sb_k2), 16, VG_SB_BMS);
-    vg_sb_cap = vgl_imp_env(bufaddr(vg_sb_k3), 14, 0);
+    vg_sb_ms = imp_env(bufaddr(vg_sb_k1), 10, 0);
+    vg_sb_bms = imp_env(bufaddr(vg_sb_k2), 16, VG_SB_BMS);
+    vg_sb_cap = imp_env(bufaddr(vg_sb_k3), 14, 0);
     vg_sb_xns = VG_SB_XNS;
     if vg_sb_ms > 0 {
         vg_sb_on = 1;
@@ -4735,9 +4739,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     return 1;
 }
 
-@trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn vgl_imp_env(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
 @trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }
-@trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
 // node/propose.tl's build session, through these wrappers.
 session Build {
     -> Selected by vgl_pr_begin;

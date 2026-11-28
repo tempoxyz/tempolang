@@ -3501,25 +3501,45 @@ fn imp_px_sched_put(tab: u64) -> u64 {
 }
 
 // The decimal value of environment entry key (klen bytes with its '=') in
-// e[0..n), or def.
-fn imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 {
+// e[0..n), or def; its first 20 digits.
+@total @span(e, n, key, klen) fn imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 {
+    if n > 1048576 || klen > 64 {
+        return def;                  // never: environments and keys are smaller
+    }
     let i = 0;
+    let start = 1;                   // i begins an entry
     while i < n fuel 1048576 {
-        let j = 0;
-        while j < klen && i + j < n && load8(e + i + j) == load8(key + j) fuel 64 {
-            j = j + 1;
-        }
-        if j == klen {
-            let v = 0;
-            let q = i + j;
-            while q < n && load8(e + q) >= '0' && load8(e + q) <= '9' fuel 20 {
-                v = v * 10 + load8(e + q) - '0';
-                q = q + 1;
+        if start == 1 {
+            let j = 0;
+            while j < klen && j < 64 fuel 64 {
+                let p = i + j;
+                if p >= n {
+                    break;
+                }
+                if load8(e + p) != load8(key + j) {
+                    break;
+                }
+                j = j + 1;
             }
-            return v;
+            if j == klen {
+                let v = 0;
+                let q = i + j;
+                let d = 0;
+                while q < n && d < 20 fuel 20 {
+                    let c = load8(e + q);
+                    if c < '0' || c > '9' {
+                        break;
+                    }
+                    v = wadd(wmul(v, 10), c - '0');
+                    q = q + 1;
+                    d = d + 1;
+                }
+                return v;
+            }
         }
-        while i < n && load8(e + i) != 0 fuel 1048576 {
-            i = i + 1;
+        start = 0;
+        if load8(e + i) == 0 {
+            start = 1;
         }
         i = i + 1;
     }
@@ -3528,18 +3548,29 @@ fn imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 {
 
 // The decimal value of environment variable key (klen bytes with its
 // '='), or def; the environment is read once per process.
+const IMP_ENVCAP = 1048576;
 var imp_envb: u64;
 var imp_envn: u64;
-fn imp_env(key: u64, klen: u64, def: u64) -> u64 {
+var imp_ekey: [u8; 64];
+@total @span(return, IMP_ENVCAP) fn imp_envbp() -> u64 {
+    if imp_envb == 0 { exit(95); }
+    return imp_envb;
+}
+@total @span(key, klen) fn imp_env(key: u64, klen: u64, def: u64) -> u64 {
+    if klen > 64 {
+        return def;                  // never: keys are short literals
+    }
     if imp_envb == 0 {
-        let cap = 1048576;
-        imp_envb = mmap(cap);
+        imp_envb = nd_mmap(IMP_ENVCAP);
+        let b = imp_envbp();
         let n = 0;
-        let fd = syscall6(2, bufaddr(imp_px_env), 0, 0, 0, 0, 0);
+        let fd = kv_env_open();
         if slt(fd, 0) == 0 {
-            while n < cap fuel 1024 {
-                let r = syscall6(0, fd, imp_envb + n, cap - n, 0, 0, 0);
-                if slt(r, 1) == 1 {
+            let rd = 0;
+            while n < IMP_ENVCAP && rd < 1024 fuel 1024 {
+                rd = rd + 1;
+                let r = syscall6(0, fd, b + n, IMP_ENVCAP - n, 0, 0, 0);
+                if slt(r, 1) == 1 || r > IMP_ENVCAP - n {
                     break;
                 }
                 n = n + r;
@@ -3548,7 +3579,17 @@ fn imp_env(key: u64, klen: u64, def: u64) -> u64 {
         }
         imp_envn = n;
     }
-    return imp_px_getenv(imp_envb, imp_envn, key, klen, def);
+    let n = imp_envn;
+    if n > IMP_ENVCAP {
+        return def;                  // never: imp_envn <= IMP_ENVCAP
+    }
+    let j = 0;
+    while j < klen fuel 64 {
+        imp_ekey[j] = load8(key + j);
+        j = j + 1;
+    }
+    let e = mem_sl(imp_envbp(), IMP_ENVCAP, 0, n);
+    return imp_px_getenv(e, n, bufaddr(imp_ekey), klen, def);
 }
 
 // The sender loop's queued recoveries (imp_execute1): tx imp_sq_k[i] at
