@@ -724,10 +724,25 @@ fn px_fd_flush() -> u64 {
     return r;
 }
 
+// The record's own lines (its worker's core wrote them), asked for at
+// once, so their transfers overlap instead of following the walk's offsets.
+@span(rec, n) fn px_rpf(rec: u64, n: u64) -> u64 {
+    if rec >= PX_RMAX || n >= PX_NMAX {
+        exit(70);
+    }
+    let b = 64;
+    while b < n && b < 4096 fuel 64 {
+        prefetch(wadd(rec, b));
+        b = b + 64;
+    }
+    return 0;
+}
+
 @span(rec, n, env, 8) fn exec_par_commit1(rec: u64, n: u64, env: u64) -> u64 {
     if rec >= PX_RMAX || n >= PX_NMAX || n < 32 {
         exit(70);
     }
+    px_rpf(rec, n);
     if px_t == 0 {
         px_t = nd_alloc(PX_TB);
     }
