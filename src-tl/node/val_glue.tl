@@ -236,6 +236,7 @@ var vg_sp_any: u64;               // 1 once a speculative build was wanted
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
+var vg_m_kd: [u8; 88] = " disk3 kids refused/taken/failed/early, sums pre_ms/build_ms/fork_ms/take_ms ";   // node/state_disk3_fx.tl ovl_kid_stat
 var vg_m_mh: [u8; 40] = " held blocks/marked/skipped/read ";  // node/pr_held.tl: kept blocks marked, entries marked, selection skips without a state read, replay/expiry drops that read state
 var vg_m_cmp: [u8; 24] = " mempool compacted ";   // node/mempool.tl mp_compact: entries moved to the tail so a ring with holes admits
 var vg_m_px: [u8; 32] = " par blocks/rep/run ";      // with TL_PAR: verified, rebuilt and built (children's included)
@@ -479,6 +480,17 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
         na_enum(vt_n_spec_waits);
         na_eput('/');
         na_enum(vt_n_spec_lost);
+        if if_par_veto != 0 {
+            na_eputs(vg_m_kd, 88);
+            let ki = 1;
+            while ki < 9 fuel 8 {
+                if ki > 1 {
+                    na_eput('/');
+                }
+                na_enum(ovl_kid_stat(ki));
+                ki = ki + 1;
+            }
+        }
         na_eputs(vg_m_skip, 32);
         na_enum(vg_n_sp_skip);
         na_eputs(vg_m_mh, 40);
@@ -4236,6 +4248,7 @@ fn vg_dl_run() -> u64 {
 fn node_idle(now: u64) -> u64 {
     vt_settle(VT_DS_IDLE);           // voter.tl vt_ds
     vg_dl_run();
+    ovl_kid_early();                 // disk3: a finished speculative child's block loaded now (node/state_disk3_fx.tl)
     if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
         vg_idle_t = now;
         mp_poll(now);

@@ -989,6 +989,28 @@ first state call, `d3c_park` after the fork and `d3c_reaped` in pr_fx_reaped / p
 posted), and `ovl_load` in the take; lift if_par_veto for that fork only (sb_store_load sets it for every
 fork).
 
+**W3's glue (node/state_disk3_fx.tl).** node/propose.tl's pr_fork forks this child on disk3 (it built
+on the validator's thread before: tests/node/tlnet/pipe_spec.sh showed spec forks 0 on disk3). The
+backend hooks `ovl_kid_*` (stubs in node/state_full.tl and node/state_store.tl, and in
+node/state_disk3_fxs.tl for the disk3 builds without propose.tl; the validator builds link
+node/state_disk3_fx.tl in its place):
+
+- `ovl_kid_fork(P)` (pr_fx_spawn's fork): `ovl_open(P)`, `d3c_arm(P)`, the fork, `d3c_claim` in the
+  child, `d3c_park` in the validator. A refused arm returns no child: pr_fork builds in this process as
+  before. `TL_D3_FX=0` refuses every arm (the A/B switch: the same binary builds on the thread).
+- The child (`ovl_kid_child`, from pr_fx_child): pr_begin's selection, positioned by `ovl_kid_at` (from
+  pr_reapply: the parent record only, no overlay move), executed with the state root deferred
+  (node/import.tl `imp_b_defer`, as node/pipe.tl pp_xbuild: transactions root, receipts root and bloom
+  here, BLOCKHASH(P) the real hash), the block's bytes with a zero state root, its receipts (`vt_rx_put`)
+  and its write set (`ovl_dump(0, ...)`) into pr_fx's mapping, then its state word and exit. A struck
+  transaction or nothing selected fails it (the proposal builds in this process).
+- The take (`ovl_kid_take`, from pr_fx_take after the child's state word): `ovl_open(P)`,
+  `state_begin_block`, `ovl_load`, `state_root` (r3), the root written into the header's 32 bytes (the RLP
+  lengths are unchanged), the real digest, `vt_node_keep`, `ovl_seal`, VALID. The child's own digest
+  never leaves it; the block proposed is rooted by r3 over P and the child's writes.
+- `ovl_kid_gone` (pr_fx_reap: the child published or was killed and reaped) is `d3c_reaped`. A child that
+  stopped without its state word (81, 82, a halt) is waited for until the build deadline, then counted lost.
+
 ## 13. The xe seam: disk3 as xe's cold tier
 
 The in-memory execution engine xe keeps the tip of every key it touches in its own arenas, so disk3 makes no

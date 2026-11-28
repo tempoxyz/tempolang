@@ -15,6 +15,9 @@ export STATE_FILES
 . "$S/node/sources.sh" > /dev/null
 HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+# disk3's speculative build child (node/state_disk3_fx.tl, which calls into
+# node/propose.tl) in place of sources.sh's stubs for the store-only builds
+if [ "${SF_DISK:-0}" = 3 ]; then HOOKS=$(echo " $HOOKS " | sed "s| $S/node/state_disk3_fxs.tl | $S/node/state_disk3_fx.tl |; s|^ *||; s| *$||"); fi
 NBP="$S/drivers/node_build_prop.tl"
 # the store interface: the in-memory fake for STATE_FILES=full only; disk3
 # (sources.sh SF_DISK=3) links its own pp_st_* (node/state_disk3_pipe.tl),

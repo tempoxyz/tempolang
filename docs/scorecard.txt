@@ -32,6 +32,7 @@ unlinked src-tl/node/crypto_stub_p256.tl linked only when the crypto files lack 
 unlinked src-tl/store/state_r3.tl linked only with FULL_R3=1 (state.tl's roots through r3); every other build links store/state_r3_none.tl; its tests are tests/node/state_full/run.sh and GROUP=state_full
 unlinked src-tl/xe/xe_r3p_mem.tl linked only with FULL_R3=1 (the in-memory node's roots through r3, off by default until its box A/B with xe); its tests are GROUP=xe's tests/xe_r3p and tests/node/state_full/run.sh
 unlinked src-tl/node/state_disk3_pfstub.tl linked only by disk3 builds without node/handler.tl (state drivers, stub-exec builds); every node mode links the handler
+unlinked src-tl/node/state_disk3_fxs.tl the speculative build child's hooks for disk3 builds without node/propose.tl (state drivers); every node mode links node/state_disk3_fx.tl in its place
 
 # ---- the storage scorecard (scripts/scorecard.sh --storage; docs/ARCHITECTURE.md,
 # "Storage scorecard") ----
