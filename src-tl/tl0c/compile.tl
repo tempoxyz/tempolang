@@ -115,6 +115,7 @@ fn t0_sym_line(pos: u64, s: u64) -> u64 {
             put(sym_pool[q]);
             k = k + 1;
         }
+        bg_syms(s - 1);
     }
     put(10);
     return 0;

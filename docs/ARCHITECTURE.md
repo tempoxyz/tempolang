@@ -6035,6 +6035,25 @@ attribute names gets no spans inferred from its callers, so name one with
 its own `@span` (vt_node_finalized) rather than one that relies on them
 (vg_commit). Tests: `tests/safety/ok_after` and `reject_after_{branch,loop,short,order,name}`.
 
+#### Hot-path budgets (@budget)
+
+`@budget(us_per_tx = X, stage = NAME)` on a function states its time budget
+per transaction in the bench stage NAME (`ns_per_tx = X` for a budget under a
+microsecond: write `ns_per_tx = 300`, not 0.3 us; X is a positive integer
+literal, at most 10^12 us). The keys come in either order, each once
+(us_per_tx and ns_per_tx together are one key twice); anything else, or
+@budget before a var, is error 60 like any malformed attribute
+(src-tl/tl0c/effects.tl bg_attr). It has no effect on the code (the ELF is
+byte for byte the one without it): it is metadata for the bench gates, which
+read it from `tlc build0 syms` on the same build list, where the function's
+line becomes `<address> <name> budget stage=NAME ns_per_tx=N` (N in
+nanoseconds, so a us_per_tx budget is X * 1000), and `tlc check0` prints
+`budgets fns N`. A gate joins the syms lines with its own per-stage
+measurement (the budget is per function, the measurement per stage: a stage's
+budget is the sum of its functions'). Tests: tests/tl0/budget (builds and
+runs, and scripts/test.sh's syms/budget check reads its two lines) and
+tests/tl0/budget_* (each malformed shape is 60).
+
 #### Pipelined building
 
 PIPE=1 runs the selection in its own process (drivers/node_build.tl

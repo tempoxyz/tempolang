@@ -376,6 +376,15 @@ if want syms; then
   else
     bad syms "entry=$entry nfn=$nfn nsym=$nsym"
   fi
+  # @budget's metadata (docs/ARCHITECTURE.md, Hot-path budgets): the
+  # function's syms line carries its stage and budget in ns per tx.
+  for f in tests/tl0/budget.tl; do cat "$f"; printf '\n\034'; done > "$T/bsyms_in"
+  bl=$("$TL0C" build0 syms < "$T/bsyms_in" | grep ' budget ' | cut -d' ' -f2-)
+  if [ "$bl" = "$(printf 'pick budget stage=select ns_per_tx=2000\nadmit budget stage=admit ns_per_tx=300')" ]; then
+    ok "syms/budget"
+  else
+    bad syms/budget "$(echo $bl)"
+  fi
 fi
 
 # HOOK: tl test drivers in src-tl/tests/. Each src-tl/tests/NAME.files (one

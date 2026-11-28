@@ -151,3 +151,219 @@ var ef_txt: [u8; 40] = "effects caps \0 grants \0 sites \0";
     put('\n');
     return 0;
 }
+
+// ---- @budget: a hot-path function's time budget (no codegen effect) ----
+//
+//     @budget(us_per_tx = X, stage = NAME)   X microseconds per transaction
+//     @budget(ns_per_tx = X, stage = NAME)   X nanoseconds (for sub-us budgets)
+//
+// X is a positive integer literal (no decimals: write ns_per_tx = 300 for
+// 0.3 us) and NAME one identifier, the bench stage it is measured in; the
+// two keys come in either order, each exactly once, else 60 (as for any
+// malformed attribute). The build does not change (the ELF is byte for
+// byte the one without it): the budget is metadata for the bench gates,
+// which read it from tlc build0 syms (a function's line gets
+// " budget stage=NAME ns_per_tx=N") and tlc check0 ("budgets fns N").
+
+var bg_ns: [u64; SYM_CAP];      // the budget in ns per tx per function (0: none)
+var bg_stage: [u64; SYM_CAP];   // its stage name symbol + 1
+var bg_pn: u64;                 // pending, while pass 1 reads them
+var bg_ps: u64;
+var bg_n: u64;                  // functions with @budget
+var bg_keys: [u8; 32] = "us_per_tx ns_per_tx stage \0";
+
+// The key symbol s spells: 1 us_per_tx, 2 ns_per_tx, 3 stage, or 0.
+@total fn bg_key(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let n = sym_len[s];
+    let st = sym_start[s];
+    let w = 1;
+    let ws = 0;
+    let i = 0;
+    while i < 32 && bg_keys[i] != 0 fuel 32 {
+        if bg_keys[i] == ' ' {
+            if i >= ws && i - ws == n {
+                let k = 0;
+                let same = 1;
+                while k < n && k < 32 fuel 32 {
+                    let p = st + k;
+                    let q = ws + k;
+                    if p >= POOL_CAP || q >= 32 {
+                        fail_at(1, 0);
+                    }
+                    if sym_pool[p] != bg_keys[q] {
+                        same = 0;
+                    }
+                    k = k + 1;
+                }
+                if same {
+                    return w;
+                }
+            }
+            if w >= 8 {
+                return 0;
+            }
+            w = w + 1;
+            ws = i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// sf_attrs read @budget; tp is at its "(".
+@total fn bg_attr() -> u64 {
+    if eat_p(P_LP) == 0 {
+        t0_fail(60);
+    }
+    let seen = 0;
+    let k = 0;
+    while k < 2 fuel 2 {
+        let t = tp;
+        if t >= MAX_TOK - 3 {
+            fail_at(1, 0);
+        }
+        if tok_kind[t] != TK_IDENT {
+            t0_fail(60);
+        }
+        let key = bg_key(tok_val[t]);
+        // us_per_tx and ns_per_tx are one key (the budget) given in two units.
+        let bit = 1;
+        if key == 3 {
+            bit = 2;
+        }
+        if key == 0 || (seen & bit) != 0 {
+            t0_fail(60);
+        }
+        seen = seen | bit;
+        tp = t + 1;
+        if eat_p(P_EQ) == 0 {
+            t0_fail(60);
+        }
+        let v = tp;
+        if v >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        if key == 3 {
+            if tok_kind[v] != TK_IDENT {
+                t0_fail(60);
+            }
+            let s = tok_val[v];
+            if s >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            bg_ps = s + 1;
+        } else {
+            if tok_kind[v] != TK_NUM {
+                t0_fail(60);
+            }
+            let x = tok_val[v];
+            // a positive budget, at most 10^12 us (no overflow in ns)
+            if x == 0 || x > 1000000000000 {
+                t0_fail(60);
+            }
+            if key == 1 {
+                x = x * 1000;
+            }
+            bg_pn = x;
+        }
+        tp = v + 1;
+        if k == 0 && eat_p(P_COMMA) == 0 {
+            t0_fail(60);
+        }
+        k = k + 1;
+    }
+    if eat_p(P_RP) == 0 {
+        t0_fail(60);
+    }
+    return 0;
+}
+
+// decl_fn: function name's @budget.
+@total fn bg_attr_fn(name: u64) -> u64 {
+    if name >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    bg_ns[name] = bg_pn;
+    bg_stage[name] = bg_ps;
+    if bg_pn != 0 {
+        let n = bg_n;
+        if n >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        bg_n = n + 1;
+    }
+    bg_pn = 0;
+    bg_ps = 0;
+    return 0;
+}
+
+// The spelling of symbol s.
+@total fn bg_put_sym(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let n = sym_len[s];
+    let b = sym_start[s];
+    if n > MAX_SRC || b > POOL_CAP {
+        fail_at(1, 0);
+    }
+    let k = 0;
+    while k < n fuel MAX_SRC {
+        let q = b + k;
+        if q >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        put(sym_pool[q]);
+        k = k + 1;
+    }
+    return 0;
+}
+
+var bg_txt: [u8; 48] = " budget stage=\0 ns_per_tx=\0budgets fns \0";
+
+@total fn bg_putw(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 48 fuel 48 {
+        if bg_txt[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 48 && bg_txt[i] != 0 fuel 48 {
+        put(bg_txt[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// tlc build0 syms: the rest of function s's line when it has a budget.
+@total fn bg_syms(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let st = bg_stage[s];
+    if bg_ns[s] == 0 || st == 0 {
+        return 0;
+    }
+    bg_putw(0);
+    bg_put_sym(st - 1);
+    bg_putw(1);
+    put_num(bg_ns[s]);
+    return 0;
+}
+
+// tlc check0's line for programs that use @budget.
+@total fn bg_report() -> u64 {
+    if bg_n == 0 {
+        return 0;
+    }
+    bg_putw(2);
+    put_num(bg_n);
+    put('\n');
+    return 0;
+}
+

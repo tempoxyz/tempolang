@@ -136,7 +136,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 128] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after ";
+var sf_words: [u8; 160] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget ";
 // @roots per function symbol (1, or 2 for @roots(report)), the pending one,
 // and per function the strictest dispatcher that calls it (1 strict, 2
 // report, 0 none: not a root).
@@ -404,12 +404,12 @@ var sf_usl: [u64; SF_US];
         fail_at(1, 0);
     }
     while k < n fuel 64 {
-        if k >= 64 || st >= POOL_CAP || ws >= 128 {
+        if k >= 64 || st >= POOL_CAP || ws >= 160 {
             fail_at(1, 0);
         }
         let p = st + k;
         let q = ws + k;
-        if p >= POOL_CAP || q >= 128 {
+        if p >= POOL_CAP || q >= 160 {
             fail_at(1, 0);
         }
         if sym_pool[p] != sf_words[q] {
@@ -431,7 +431,7 @@ var sf_usl: [u64; SF_US];
     let i = 0;
     let w = 1;
     let ws = 0;
-    while i < 128 fuel 128 {
+    while i < 160 fuel 160 {
         let c = sf_words[i];
         if c == 0 {
             return 0;
@@ -466,6 +466,8 @@ fn sf_attrs() -> u64 {
     ef_pc = 0;
     ef_pg = 0;
     af_pp = 0;
+    bg_pn = 0;
+    bg_ps = 0;
     sf_psl = 0;
     sf_proot = 0;
     cy_pn = 0;
@@ -612,6 +614,8 @@ fn sf_attrs() -> u64 {
             ef_attr(w - 12);
         } else if w == 20 {
             af_attr();
+        } else if w == 21 {
+            bg_attr();
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -635,13 +639,13 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || sf_proot != 0 {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_pn != 0 || sf_proot != 0 {
                 tp = j;
                 t0_fail(60);
             }
         }
         // @slots alone may also come before a const (tl0c/own.tl).
-        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0;
+        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_pn == 0;
         if !(sf_tk(j) == TK_IDENT && sf_tv(j) == want) && !(lone && sf_iskw(j, S_CONST)) {
             tp = j;
             t0_fail(60);
@@ -685,6 +689,7 @@ fn sf_attrs() -> u64 {
     sf_ptr = 0;
     ef_attr_fn(name);
     af_attr_fn(name);
+    bg_attr_fn(name);
     sf_root[name] = sf_proot;
     sf_proot = 0;
     sf_pa = 0;
@@ -6614,6 +6619,7 @@ fn sf_report() -> u64 {
     sf_putn(35, sf_ndrop);
     sf_putw(24);
     ef_report();
+    bg_report();
     af_report();
     sf_roots_report();
     cy_report();
