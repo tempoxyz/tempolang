@@ -614,7 +614,7 @@ done
 pfn() { pfline "$1" | sed -n "s/.* $2 \([0-9]*\)\/\([0-9]*\).*/\1 \2/p"; }
 for e in "TL_V3_PF=4" "TL_V3_PF=4 TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_V3_PF=4 TL_V3_RT_MIB=1" "TL_V3_PF=4 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1" "TL_V3_PF=10 TL_D3_MERGE_K=1" "TL_V3_PF=11"; do
   for s in 1 2; do
-    "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
     cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
     rx=0
     # shellcheck disable=SC2086
