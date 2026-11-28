@@ -140,7 +140,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 160] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget ";
+var sf_words: [u8; 160] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost ";
 // @roots per function symbol (1, or 2 for @roots(report)), the pending one,
 // and per function the strictest dispatcher that calls it (1 strict, 2
 // report, 0 none: not a root).
@@ -496,6 +496,7 @@ fn sf_attrs() -> u64 {
     ef_pg = 0;
     af_pp = 0;
     bg_p0 = bg_n;
+    ic_attr_reset();
     sf_psl = 0;
     sf_proot = 0;
     cy_pn = 0;
@@ -645,10 +646,17 @@ fn sf_attrs() -> u64 {
             af_attr();
         } else if w == 21 {
             bg_attr();
+        } else if w == 22 {
+            ic_attr_insns();
+        } else if w == 23 {
+            ic_attr_cost();
         }
     }
     if any && tk_is_p(P_SEMI) {
         bg_not_fn();
+        if ic_pending() {
+            t0_fail(60);
+        }
         return sf_module_attr();
     }
     if sf_plg {
@@ -669,13 +677,13 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() {
                 tp = j;
                 t0_fail(60);
             }
         }
         // @slots alone may also come before a const (tl0c/own.tl).
-        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0;
+        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0 && ic_pending() == 0;
         if !(sf_tk(j) == TK_IDENT && sf_tv(j) == want) && !(lone && sf_iskw(j, S_CONST)) {
             tp = j;
             t0_fail(60);
@@ -720,6 +728,7 @@ fn sf_attrs() -> u64 {
     ef_attr_fn(name);
     af_attr_fn(name);
     bg_attr_fn(name);
+    ic_attr_fn(name);
     sf_root[name] = sf_proot;
     sf_proot = 0;
     sf_pa = 0;
@@ -5955,6 +5964,10 @@ fn sf_while() -> u64 {
     sf_wlon = wb;
     sf_sitek(it <= fv, line, 14);
     let n = sf_min(fv, it);
+    // the loop's trip bound for @insns (tl0c/cost.tl), from real walks
+    if sf_quiet == 0 && sf_infer == 0 && sf_kmode == 0 {
+        ic_trip_note(cs, n, it != SF_NONE);
+    }
     sf_assume(cs, ce, 1);
     sf_bkb = b;
     sf_bkk = kb;
@@ -7084,14 +7097,19 @@ fn tl0c_check0() -> u64 {
     t0_scope();
     decls();
     en_post();
-    gen_program();
+    // build0's order (tl0c/compile.tl): the checks, then the code they
+    // shape, so @insns bounds (tl0c/cost.tl) are the build's
     sf_check();
+    sf_pv_final();
+    gen_program();
+    ic_check();
     sf_report();
     rg_report();
     sf_infer_report();
     // Units and sealed types (tl0c/units.tl; checked from sf_passes).
     un_report();
     ses_report();
+    ic_report();
     if sf_nv != 0 {
         rt_fatal(1);
     }
