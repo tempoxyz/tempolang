@@ -135,8 +135,9 @@ const CK_RESET = 14;
 const CK_SHRESET = 15;
 const CK_MAIN = 20;
 
-// The draw: k functions, main at index k.
-var cz_k: u64;
+// The draw: k functions, main at index k (k is 2 to 7, so main's index
+// is below CZ_MF).
+@range(7) var cz_k: u64;
 var cz_feat: u64;
 var cz_cap: [u64; CZ_MF];
 var cz_gr: [u64; CZ_MF];
@@ -151,7 +152,7 @@ var cz_og: [u64; CZ_MF];
 // 4 "= a", 5 "= 1" only when a == 3.
 var cz_set: [u64; CZ_MF];
 var cz_eret: [u64; CZ_MF];
-var cz_ns: [u64; CZ_MF];
+@range(CZ_MS) var cz_ns: [u64; CZ_MF];
 var cz_sk: [u64; 144];
 var cz_sa: [u64; 144];
 var cz_sb: [u64; 144];
@@ -204,9 +205,10 @@ fn cz_init() -> u64 {
     return 0;
 }
 
-fn cz_word(k: u64) -> u64 {
+@pre(k < 20) fn cz_word(k: u64) -> u64 {
     let i = cz_ms[k];
-    while i < cz_me[k] fuel 256 {
+    let e = cz_me[k];
+    while i < e && i < 256 fuel 256 {
         put(cz_msg[i]);
         i = i + 1;
     }
@@ -222,21 +224,28 @@ fn cz_c(c: u64) -> u64 {
     return 0;
 }
 
-fn cz_s(t: u64) -> u64 {
+@pre(t < 64) fn cz_s(t: u64) -> u64 {
     let i = cz_ts[t];
-    while i < cz_te[t] fuel 1536 {
+    let e = cz_te[t];
+    while i < e && i < 1536 fuel 1536 {
         cz_c(cz_txt[i]);
         i = i + 1;
     }
     return 0;
 }
 
+// v in decimal (p is a power of ten at most v, so it stays at most 10^19
+// and the counts q change nothing).
 fn cz_num(v: u64) -> u64 {
     let p = 1;
-    while v / p >= 10 fuel 20 {
+    let q = 0;
+    while q < 20 && p <= 1000000000000000000 && v / p >= 10 fuel 20 {
+        q = q + 1;
         p = p * 10;
     }
-    while p > 0 fuel 21 {
+    q = 0;
+    while q < 21 && p > 0 fuel 21 {
+        q = q + 1;
         cz_c('0' + v / p % 10);
         p = p / 10;
     }
@@ -317,28 +326,36 @@ fn cz_bad_edge(c: u64, d: u64) -> u64 {
 }
 
 // What @run reaches (cz_rr), by direct calls outside well-shaped regions.
+// (Each function enters the queue once, so nq stays at most cz_k + 1.)
 fn cz_reach() -> u64 {
     let nq = 0;
     let i = 0;
     while i <= cz_k fuel CZ_MF {
         cz_rr[i] = cz_run[i];
         if cz_run[i] != 0 {
+            if nq >= CZ_MF {
+                exit(5);
+            }
             cz_q[nq] = i;
             nq = nq + 1;
         }
         i = i + 1;
     }
     let h = 0;
-    while h < nq fuel CZ_MF {
+    while h < nq && h < CZ_MF fuel CZ_MF {
         let c = cz_q[h];
         h = h + 1;
         let s = 0;
-        while s < cz_ns[c] fuel CZ_MS {
+        while s < cz_ns[c] && s < CZ_MS fuel CZ_MS {
             let j = c * CZ_MS + s;
             let e = 0;
             while e < 2 && cz_inreg(c, j) == 0 fuel 2 {
+                // A callee is CZ_NONE or a function index (below CZ_MF).
                 let d = cz_callee(j, e);
-                if d != CZ_NONE && cz_rr[d] == 0 {
+                if d < CZ_MF && cz_rr[d] == 0 {
+                    if nq >= CZ_MF {
+                        exit(5);
+                    }
                     cz_rr[d] = 1;
                     cz_q[nq] = d;
                     nq = nq + 1;
@@ -354,7 +371,7 @@ fn cz_reach() -> u64 {
 // Whether function c allocates outside a well-shaped region.
 fn cz_allocs(c: u64) -> u64 {
     let s = 0;
-    while s < cz_ns[c] fuel CZ_MS {
+    while s < cz_ns[c] && s < CZ_MS fuel CZ_MS {
         let j = c * CZ_MS + s;
         if cz_alloc_kind(cz_sk[j]) && cz_inreg(c, j) == 0 {
             return 1;
@@ -371,12 +388,12 @@ fn cz_fix_effects() -> u64 {
     let c = 0;
     while c <= cz_k fuel CZ_MF {
         let s = 0;
-        while s < cz_ns[c] fuel CZ_MS {
+        while s < cz_ns[c] && s < CZ_MS fuel CZ_MS {
             let j = c * CZ_MS + s;
             let e = 0;
             while e < 2 fuel 2 {
                 let d = cz_callee(j, e);
-                if d != CZ_NONE && cz_bad_edge(c, d) {
+                if d < CZ_MF && cz_bad_edge(c, d) {
                     if cz_gr[c] == 0 {
                         cz_gr[c] = cz_cap[d];
                     } else if cz_sk[j] == CK_MAIN {
@@ -401,7 +418,7 @@ fn cz_fix_run() -> u64 {
     while c <= cz_k fuel CZ_MF {
         if cz_rr[c] != 0 {
             let s = 0;
-            while s < cz_ns[c] fuel CZ_MS {
+            while s < cz_ns[c] && s < CZ_MS fuel CZ_MS {
                 let j = c * CZ_MS + s;
                 if cz_alloc_kind(cz_sk[j]) {
                     cz_sk[j] = CK_SYS39;
@@ -420,7 +437,8 @@ fn cz_fix_run() -> u64 {
 fn cz_gen(seed: u64) -> u64 {
     tg_rs = wmul(seed, 0x2545f4914f6cdd1d) ^ 0xca95;
     cz_n = 0;
-    cz_k = 2 + cz_r(6);
+    // (tg_below(n) is below n, so each % n below changes no draw.)
+    cz_k = 2 + cz_r(6) % 6;
     let ne = 1 + cz_r(2);
     let i = 0;
     while i <= cz_k fuel CZ_MF {
@@ -436,7 +454,7 @@ fn cz_gen(seed: u64) -> u64 {
         cz_ini[i] = cz_r(8) == 0 && i < cz_k;
         cz_bad[i] = 0;
         if cz_r(60) == 0 && i < cz_k {
-            cz_bad[i] = 1 + cz_r(4);
+            cz_bad[i] = 1 + cz_r(4) % 4;
         }
         cz_once[i] = 0;
         cz_og[i] = cz_r(2);
@@ -467,9 +485,10 @@ fn cz_gen(seed: u64) -> u64 {
             cz_eret[i] = cz_r(6) == 0;
         }
         if i < cz_k {
-            cz_ns[i] = 1 + cz_r(5);
+            let ns = 1 + cz_r(5) % 5;
+            cz_ns[i] = ns;
             let s = 0;
-            while s < cz_ns[i] fuel CZ_MS {
+            while s < ns fuel CZ_MS {
                 cz_draw_stmt(i, s);
                 if cz_once[i] != 0 {
                     cz_sr[i * CZ_MS + s] = cz_r(2);
@@ -477,19 +496,20 @@ fn cz_gen(seed: u64) -> u64 {
                 s = s + 1;
             }
             if cz_feat != 0 && cz_r(10) == 0 {
-                let j = i * CZ_MS + cz_ns[i];
-                cz_sk[j] = CK_RESET + cz_r(2);
+                let j = i * CZ_MS + ns;
+                cz_sk[j] = CK_RESET + cz_r(2) % 2;
                 cz_sa[j] = cz_r(2);
                 cz_sr[j] = 0;
-                cz_ns[i] = cz_ns[i] + 1;
+                cz_ns[i] = ns + 1;
             }
         } else {
-            cz_ns[i] = 1 + cz_r(cz_k + 4);
+            let ns = 1 + cz_r(cz_k + 4) % (cz_k + 4);
             if cz_feat != 0 {
-                cz_ns[i] = 2 + cz_r(11);
+                ns = 2 + cz_r(11) % 11;
             }
+            cz_ns[i] = ns;
             let s = 0;
-            while s < cz_ns[i] fuel CZ_MS {
+            while s < ns fuel CZ_MS {
                 let j = i * CZ_MS + s;
                 cz_sk[j] = CK_MAIN;
                 cz_sa[j] = cz_r(cz_k);
@@ -504,20 +524,21 @@ fn cz_gen(seed: u64) -> u64 {
     if cz_r(5) < 3 {
         cz_fix_effects();
         if cz_r(3) == 0 {
-            let c = cz_r(cz_k + 1);
+            let c = cz_r(cz_k + 1) % (cz_k + 1);
             cz_gr[c] = 0;
         }
     }
     if cz_r(5) < 3 {
         cz_fix_run();
         if cz_r(4) == 0 {
-            let c = cz_r(cz_k);
-            if cz_rr[c] != 0 && cz_ns[c] < CZ_MS {
-                let j = c * CZ_MS + cz_ns[c];
+            let c = cz_r(cz_k) % CZ_MF;
+            let ns = cz_ns[c];
+            if cz_rr[c] != 0 && ns < CZ_MS {
+                let j = c * CZ_MS + ns;
                 // arena_alloc, syscall6(12, ...) or syscall6(KA, ...).
-                cz_sk[j] = CK_ALLOC + 2 * cz_r(3);
+                cz_sk[j] = CK_ALLOC + 2 * (cz_r(3) % 3);
                 cz_sr[j] = 0;
-                cz_ns[c] = cz_ns[c] + 1;
+                cz_ns[c] = ns + 1;
             }
         }
     }
@@ -621,7 +642,7 @@ fn cz_stmt(j: u64) -> u64 {
 // Function i's statements drawn in (r 1) or out of (r 0) its region.
 fn cz_stmts(i: u64, r: u64) -> u64 {
     let s = 0;
-    while s < cz_ns[i] fuel CZ_MS {
+    while s < cz_ns[i] && s < CZ_MS fuel CZ_MS {
         let j = i * CZ_MS + s;
         if (cz_sr[j] != 0) == r {
             cz_stmt(j);
@@ -667,17 +688,20 @@ fn cz_region(i: u64) -> u64 {
 }
 
 fn cz_attrs(i: u64) -> u64 {
-    if cz_bad[i] != 0 {
-        cz_s(CT_BAD1 + cz_bad[i] - 1);
+    let bd = cz_bad[i];
+    if bd != 0 {
+        cz_s(CT_BAD1 + bd - 1);
     }
-    if cz_cap[i] != 0 {
+    let cp = cz_cap[i];
+    if cp != 0 {
         cz_s(CT_EFF);
-        cz_num(cz_cap[i] - 1);
+        cz_num(cp - 1);
         cz_s(CT_RPN);
     }
-    if cz_gr[i] != 0 {
+    let gr = cz_gr[i];
+    if gr != 0 {
         cz_s(CT_GRANT);
-        cz_num(cz_gr[i] - 1);
+        cz_num(gr - 1);
         cz_s(CT_RPN);
     }
     if cz_run[i] != 0 {
@@ -793,12 +817,12 @@ fn cz_expect() -> u64 {
     let c = 0;
     while c <= cz_k fuel CZ_MF {
         let s = 0;
-        while s < cz_ns[c] fuel CZ_MS {
+        while s < cz_ns[c] && s < CZ_MS fuel CZ_MS {
             let j = c * CZ_MS + s;
             let e = 0;
             while e < 2 fuel 2 {
                 let d = cz_callee(j, e);
-                if d != CZ_NONE && cz_bad_edge(c, d) {
+                if d < CZ_MF && cz_bad_edge(c, d) {
                     m = m | CE_90;
                 }
                 e = e + 1;
@@ -870,11 +894,17 @@ fn cz_bit(e: u64) -> u64 {
 
 // Add d to the queue cz_q of what cz_why reaches.
 var cz_nq: u64;
+// (d is CZ_NONE or a function index; each enters once, so cz_nq stays at
+// most cz_k.)
 fn cz_push(d: u64) -> u64 {
-    if d != CZ_NONE && cz_rr[d] == 0 {
+    if d < CZ_MF && cz_rr[d] == 0 {
+        let nq = cz_nq;
+        if nq >= CZ_MF {
+            exit(5);
+        }
         cz_rr[d] = 1;
-        cz_q[cz_nq] = d;
-        cz_nq = cz_nq + 1;
+        cz_q[nq] = d;
+        cz_nq = nq + 1;
     }
     return 0;
 }
@@ -885,7 +915,7 @@ fn cz_why() -> u64 {
     let i = 0;
     while i <= cz_k fuel CZ_MF {
         let s = 0;
-        while s < cz_ns[i] fuel CZ_MS {
+        while s < cz_ns[i] && s < CZ_MS fuel CZ_MS {
             if cz_sk[i * CZ_MS + s] == CK_SHRESET {
                 cz_tags = cz_tags | 8;
             }
@@ -910,7 +940,7 @@ fn cz_why() -> u64 {
             }
             cz_nq = 0;
             let s = 0;
-            while s < cz_ns[i] fuel CZ_MS {
+            while s < cz_ns[i] && s < CZ_MS fuel CZ_MS {
                 let j = i * CZ_MS + s;
                 if cz_inreg(i, j) && cz_sr[j] != 0 {
                     cz_push(cz_callee(j, 0));
@@ -919,11 +949,11 @@ fn cz_why() -> u64 {
                 s = s + 1;
             }
             let h = 0;
-            while h < cz_nq fuel CZ_MF {
+            while h < cz_nq && h < CZ_MF fuel CZ_MF {
                 let c = cz_q[h];
                 h = h + 1;
                 s = 0;
-                while s < cz_ns[c] fuel CZ_MS {
+                while s < cz_ns[c] && s < CZ_MS fuel CZ_MS {
                     cz_push(cz_callee(c * CZ_MS + s, 0));
                     cz_push(cz_callee(c * CZ_MS + s, 1));
                     s = s + 1;
@@ -943,9 +973,9 @@ fn cz_why() -> u64 {
 fn cz_paths() -> u64 {
     let k = 0;
     let i = 0;
-    while k < 4 fuel 4 {
+    while k < 4 && i < 32 fuel 4 {
         let n = 0;
-        while cz_names[i] != 0 fuel 32 {
+        while i < 32 && cz_names[i] != 0 fuel 32 {
             tf_buf[n] = cz_names[i];
             n = n + 1;
             i = i + 1;
@@ -958,15 +988,26 @@ fn cz_paths() -> u64 {
 }
 
 // tl0c's error number N from "tl0c: error N line L" on stderr, or CZ_NONE.
+// (tl0c's error numbers have a few digits: one past 10^17 is no number.)
 fn cz_errno() -> u64 {
+    if tf_got == 0 {
+        return CZ_NONE;
+    }
     let n = sys_read_file(cz_path[1], tf_got, TF_CAP);
     if n < 13 || n > TF_CAP || load8(tf_got) != 't' || load8(tf_got + 6) != 'e' || load8(tf_got + 11) != ' ' {
         return CZ_NONE;
     }
     let v = 0;
     let i = 12;
-    while i < n && load8(tf_got + i) >= '0' && load8(tf_got + i) <= '9' fuel 20 {
-        v = v * 10 + load8(tf_got + i) - '0';
+    while i < n && i < 32 fuel 20 {
+        let c = load8(tf_got + i);
+        if c < '0' || c > '9' {
+            break;
+        }
+        if v >= 100000000000000000 {
+            return CZ_NONE;
+        }
+        v = v * 10 + c - '0';
         i = i + 1;
     }
     if i == 12 {
@@ -1029,10 +1070,14 @@ fn cz_keep(seed: u64, w: u64, v: u64, m: u64) -> u64 {
     tf_buf[4] = '-';
     let n = 5;
     let p = 1;
-    while seed / p >= 10 fuel 19 {
+    let q = 0;
+    while q < 19 && p <= 1000000000000000000 && seed / p >= 10 fuel 19 {
+        q = q + 1;
         p = p * 10;
     }
-    while p > 0 fuel 20 {
+    q = 0;
+    while q < 20 && p > 0 fuel 20 {
+        q = q + 1;
         tf_buf[n] = '0' + seed / p % 10;
         n = n + 1;
         p = p / 10;
@@ -1057,43 +1102,44 @@ fn cz_one(seed: u64, tlc: u64) -> u64 {
     if st == 1 {
         let e = cz_errno();
         if e == CZ_NONE {
-            cz_fails = cz_fails + 1;
+            cz_fails = wadd(cz_fails, 1);
             cz_keep(seed, 12, 0, m);
             return 2;
         }
         let b = cz_bit(e);
         if b == 0 {
-            cz_fails = cz_fails + 1;
+            cz_fails = wadd(cz_fails, 1);
             cz_keep(seed, 13, e, m);
             return 2;
         }
-        cz_rj[e & 127] = cz_rj[e & 127] + 1;
+        // The counts stay below the run's fuel: wadd never wraps here.
+        cz_rj[e & 127] = wadd(cz_rj[e & 127], 1);
         if (m & b) == 0 {
-            cz_over = cz_over + 1;
-            cz_os[e & 127] = cz_os[e & 127] + 1;
+            cz_over = wadd(cz_over, 1);
+            cz_os[e & 127] = wadd(cz_os[e & 127], 1);
         }
         return 0;
     }
     if st != 0 {
-        cz_fails = cz_fails + 1;
+        cz_fails = wadd(cz_fails, 1);
         cz_keep(seed, 11, st, m);
         return 2;
     }
     if m != 0 {
-        cz_uns = cz_uns + 1;
+        cz_uns = wadd(cz_uns, 1);
         cz_keep(seed, 4, 0, m);
         return 2;
     }
     if cz_feat != 0 {
         let r = tf_spawn(tf_av2(cz_path[3], 0), tf_null, cz_path[2], cz_path[1], 20);
         if r == 3 {
-            cz_uns = cz_uns + 1;
-            cz_twice = cz_twice + 1;
+            cz_uns = wadd(cz_uns, 1);
+            cz_twice = wadd(cz_twice, 1);
             cz_keep(seed, 10, r, m);
             return 2;
         }
         if r != 0 {
-            cz_fails = cz_fails + 1;
+            cz_fails = wadd(cz_fails, 1);
             cz_keep(seed, 9, r, m);
             return 2;
         }
@@ -1136,12 +1182,13 @@ fn cz_run() -> u64 {
     cz_init();
     cz_paths();
     let i = 0;
-    while i < n fuel 100000000 {
-        let r = cz_one(seed + i, tlc);
+    while i < n && i < 100000000 fuel 100000000 {
+        // Seeds are small and the counts below the fuel: wadd never wraps.
+        let r = cz_one(wadd(seed, i), tlc);
         if r == 1 {
-            cz_acc = cz_acc + 1;
+            cz_acc = wadd(cz_acc, 1);
         } else if r == 0 {
-            cz_rej = cz_rej + 1;
+            cz_rej = wadd(cz_rej, 1);
         }
         i = i + 1;
     }
@@ -1187,4 +1234,3 @@ fn cz_print() -> u64 {
     flush();
     return 0;
 }
-@legacy;
