@@ -26,39 +26,26 @@
 
 // Copies n bytes from s to d, front to back: a word at a time unless d
 // is less than 8 bytes past s (a forward copy that repeats the pattern).
-// A constant n of 32, 20, 64, 16 or 8 (an inlined call's argument) folds
-// to its words and bytes in the same order.
+// A constant n of 32, 64, 20 or 16 (an inlined call's argument) with d not
+// past s, or at least n bytes past it, folds to vcopy (its chunks all read
+// before any is written: the same bytes as front to back when the copy
+// never reads a byte it wrote); 8 to one word. Any other d (8 to n - 1
+// bytes past s) takes hd_copy_n's word loop.
 @total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
-    if n == 32 && (d <= s || d - s >= 8) {
-        store64(d, load64(s));
-        store64(d + 8, load64(s + 8));
-        store64(d + 16, load64(s + 16));
-        store64(d + 24, load64(s + 24));
+    if n == 32 && (d <= s || d - s >= 32) {
+        vcopy(d, s, 32);
         return 0;
     }
-    if n == 20 && (d <= s || d - s >= 8) {
-        store64(d, load64(s));
-        store64(d + 8, load64(s + 8));
-        store8(d + 16, load8(s + 16));
-        store8(d + 17, load8(s + 17));
-        store8(d + 18, load8(s + 18));
-        store8(d + 19, load8(s + 19));
+    if n == 64 && (d <= s || d - s >= 64) {
+        vcopy(d, s, 64);
         return 0;
     }
-    if n == 64 && (d <= s || d - s >= 8) {
-        store64(d, load64(s));
-        store64(d + 8, load64(s + 8));
-        store64(d + 16, load64(s + 16));
-        store64(d + 24, load64(s + 24));
-        store64(d + 32, load64(s + 32));
-        store64(d + 40, load64(s + 40));
-        store64(d + 48, load64(s + 48));
-        store64(d + 56, load64(s + 56));
+    if n == 20 && (d <= s || d - s >= 20) {
+        vcopy(d, s, 20);
         return 0;
     }
-    if n == 16 && (d <= s || d - s >= 8) {
-        store64(d, load64(s));
-        store64(d + 8, load64(s + 8));
+    if n == 16 && (d <= s || d - s >= 16) {
+        vcopy(d, s, 16);
         return 0;
     }
     if n == 8 && (d <= s || d - s >= 8) {

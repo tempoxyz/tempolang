@@ -87,7 +87,7 @@ const W_CDR = 93;
 }
 
 @trusted("raw limb access: its word arguments are 32-byte cells") fn w_copy(d: u64, a: u64) -> u64 {
-    return w_store4(d, load64(a), load64(a + 8), load64(a + 16), load64(a + 24));
+    return vcopy(d, a, 32);
 }
 
 @total fn w_set64(d: u64, v: u64) -> u64 {
@@ -103,12 +103,11 @@ const W_CDR = 93;
 }
 
 @trusted("raw limb access: its word arguments are 32-byte cells") fn w_is_zero(a: u64) -> u64 {
-    return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
+    return viszero(a, 32);
 }
 
 @trusted("raw limb access: its word arguments are 32-byte cells") fn w_eq(a: u64, b: u64) -> u64 {
-    return ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8))
-        | (load64(a + 16) ^ load64(b + 16)) | (load64(a + 24) ^ load64(b + 24))) == 0;
+    return veq(a, b, 32);
 }
 
 @trusted("passes its two 32-byte word cells") fn w_lt(a: u64, b: u64) -> u64 {
