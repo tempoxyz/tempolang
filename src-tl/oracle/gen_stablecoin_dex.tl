@@ -60,75 +60,85 @@ var gd_st_qbt: u64;
 var gd_st_at: u64;
 var gd_st_bt: u64;
 
-fn gd_name(w: u64, o: u64, n: u64) -> u64 {
+// The name word gd_msgs[o..o + n] at w; halts past the table (callers pass constants).
+@span(w, 32) fn gd_name(w: u64, o: u64, n: u64) -> u64 {
+    if o > GD_MSG_LEN {
+        lv_die(2);
+        return 0;
+    }
     lv_wzero(w);
     let i = 0;
-    while i < n fuel 32 {
-        store8(w + i, gd_msgs[o + i]);
+    while i < n && i < 32 fuel 32 {
+        let k = o + i;
+        if k >= GD_MSG_LEN {
+            lv_die(2);
+            return 0;
+        }
+        store8(w + i, gd_msgs[k]);
         i = i + 1;
     }
     return 0;
 }
 
 fn gen_stablecoin_dex_init() -> u64 {
-    gd_name(rq_w, 0, 11);
-    gd_op[0] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 0, 11);
+    gd_op[0] = lv_need_op_w(lv_rqw(0));
     gd_wt[0] = 2;
-    gd_name(rq_w, 11, 14);
-    gd_op[1] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 11, 14);
+    gd_op[1] = lv_need_op_w(lv_rqw(0));
     gd_wt[1] = 1;
-    gd_name(rq_w, 25, 9);
-    gd_op[2] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 25, 9);
+    gd_op[2] = lv_need_op_w(lv_rqw(0));
     gd_wt[2] = 8;
-    gd_name(rq_w, 34, 9);
-    gd_op[3] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 34, 9);
+    gd_op[3] = lv_need_op_w(lv_rqw(0));
     gd_wt[3] = 8;
-    gd_name(rq_w, 43, 14);
-    gd_op[4] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 43, 14);
+    gd_op[4] = lv_need_op_w(lv_rqw(0));
     gd_wt[4] = 3;
-    gd_name(rq_w, 57, 14);
-    gd_op[5] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 57, 14);
+    gd_op[5] = lv_need_op_w(lv_rqw(0));
     gd_wt[5] = 3;
-    gd_name(rq_w, 71, 6);
-    gd_op[6] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 71, 6);
+    gd_op[6] = lv_need_op_w(lv_rqw(0));
     gd_wt[6] = 5;
-    gd_name(rq_w, 77, 18);
-    gd_op[7] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 77, 18);
+    gd_op[7] = lv_need_op_w(lv_rqw(0));
     gd_wt[7] = 3;
-    gd_name(rq_w, 95, 13);
-    gd_op[8] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 95, 13);
+    gd_op[8] = lv_need_op_w(lv_rqw(0));
     gd_wt[8] = 3;
-    gd_name(rq_w, 108, 14);
-    gd_op[9] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 108, 14);
+    gd_op[9] = lv_need_op_w(lv_rqw(0));
     gd_wt[9] = 3;
-    gd_name(rq_w, 122, 17);
-    gd_op[10] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 122, 17);
+    gd_op[10] = lv_need_op_w(lv_rqw(0));
     gd_wt[10] = 8;
-    gd_name(rq_w, 139, 18);
-    gd_op[11] = lv_need_op_w(rq_w);
+    gd_name(lv_rqw(0), 139, 18);
+    gd_op[11] = lv_need_op_w(lv_rqw(0));
     gd_wt[11] = 8;
-    gd_name(rq_w, 157, 8);
-    gd_st_bb = lv_need_state_w(rq_w);
-    gd_name(rq_w, 165, 9);
-    gd_st_qb = lv_need_state_w(rq_w);
-    gd_name(rq_w, 174, 7);
-    gd_st_ask = lv_need_state_w(rq_w);
-    gd_name(rq_w, 181, 7);
-    gd_st_bid = lv_need_state_w(rq_w);
-    gd_name(rq_w, 188, 11);
-    gd_st_mk = lv_need_state_w(rq_w);
-    gd_name(rq_w, 199, 9);
-    gd_st_seq = lv_need_state_w(rq_w);
-    gd_name(rq_w, 208, 13);
-    gd_st_bk = lv_need_state_w(rq_w);
-    gd_name(rq_w, 242, 14);
-    gd_st_bbt = lv_need_state_w(rq_w);
-    gd_name(rq_w, 256, 15);
-    gd_st_qbt = lv_need_state_w(rq_w);
-    gd_name(rq_w, 271, 9);
-    gd_st_at = lv_need_state_w(rq_w);
-    gd_name(rq_w, 280, 9);
-    gd_st_bt = lv_need_state_w(rq_w);
+    gd_name(lv_rqw(0), 157, 8);
+    gd_st_bb = lv_need_state_w(lv_rqw(0));
+    gd_name(lv_rqw(0), 165, 9);
+    gd_st_qb = lv_need_state_w(lv_rqw(0));
+    gd_name(lv_rqw(0), 174, 7);
+    gd_st_ask = lv_need_state_w(lv_rqw(0));
+    gd_name(lv_rqw(0), 181, 7);
+    gd_st_bid = lv_need_state_w(lv_rqw(0));
+    gd_name(lv_rqw(0), 188, 11);
+    gd_st_mk = lv_need_state_w(lv_rqw(0));
+    gd_name(lv_rqw(0), 199, 9);
+    gd_st_seq = lv_need_state_w(lv_rqw(0));
+    gd_name(lv_rqw(0), 208, 13);
+    gd_st_bk = lv_need_state_w(lv_rqw(0));
+    gd_name(lv_rqw(0), 242, 14);
+    gd_st_bbt = lv_need_state_w(lv_rqw(0));
+    gd_name(lv_rqw(0), 256, 15);
+    gd_st_qbt = lv_need_state_w(lv_rqw(0));
+    gd_name(lv_rqw(0), 271, 9);
+    gd_st_at = lv_need_state_w(lv_rqw(0));
+    gd_name(lv_rqw(0), 280, 9);
+    gd_st_bt = lv_need_state_w(lv_rqw(0));
     return 0;
 }
 
@@ -145,22 +155,24 @@ fn gen_stablecoin_dex_init() -> u64 {
 
 fn gen_stablecoin_dex_start(seed: u64) -> u64 {
     // Ticks: the u64 ids in [30000, 65535]; valid ones aligned in bounds.
-    gd_ntick = 0;
-    gd_nvtick = 0;
+    let nt = 0;
+    let nv = 0;
     let i = 0;
-    while i < lv_npol fuel LV_MAX_U {
-        let w = lv_pol + i * 32;
+    while i < lv_npol && i < LV_MAX_U fuel LV_MAX_U {
+        let w = lv_polw(i);
         let t = load64(w);
-        if load64(w + 8) == 0 && load64(w + 16) == 0 && load64(w + 24) == 0 && t >= 30000 && t <= 65535 {
-            gd_tick[gd_ntick] = i;
-            gd_ntick = gd_ntick + 1;
-            if t >= 30768 && t <= 34768 && (t - 30768) % 10 == 0 {
-                gd_vtick[gd_nvtick] = i;
-                gd_nvtick = gd_nvtick + 1;
+        if load64(w + 8) == 0 && load64(w + 16) == 0 && load64(w + 24) == 0 && t >= 30000 && t <= 65535 && nt < LV_MAX_U {
+            gd_tick[nt] = i;
+            nt = nt + 1;
+            if t >= 30768 && t <= 34768 && (t - 30768) % 10 == 0 && nv < LV_MAX_U {
+                gd_vtick[nv] = i;
+                nv = nv + 1;
             }
         }
         i = i + 1;
     }
+    gd_ntick = nt;
+    gd_nvtick = nv;
     gd_reset();
     gd_seed = seed;
     lv_ask(T_CELLS, lv_list());
@@ -170,11 +182,11 @@ fn gen_stablecoin_dex_start(seed: u64) -> u64 {
 }
 
 fn gd_addr(i: u64) -> u64 {
-    return lv_addr + i * 32;
+    return lv_addrw(i);
 }
 
 fn gd_id(i: u64) -> u64 {
-    return lv_pol + i * 32;
+    return lv_polw(i);
 }
 
 // The low limb of the tl side's cell (s, k0, k1) (U64_MAX above 2^64).
@@ -193,48 +205,67 @@ fn gd_low(w: u64) -> u64 {
     return load64(w);
 }
 
+// The first universe address that is order i's maker; NIL when none is.
+fn gd_maker_of(i: u64) -> u64 {
+    let m = 0;
+    while m < lv_naddr && m < LV_MAX_U fuel LV_MAX_U {
+        if gd_cell(gd_st_mk, gd_id(i), gd_addr(m)) != 0 {
+            return m;
+        }
+        m = m + 1;
+    }
+    return NIL;
+}
+
 // Live orders (ask_rem or bid_rem > 0) and their makers.
 fn gd_scan() -> u64 {
-    gd_nlive = 0;
+    let n = 0;
     let i = 0;
-    while i < GD_CAP + 2 fuel LV_MAX_U {
-        if gd_cell(gd_st_ask, gd_id(i), lv_zw) != 0 || gd_cell(gd_st_bid, gd_id(i), lv_zw) != 0 {
-            let m = 0;
-            while m < lv_naddr fuel LV_MAX_U {
-                if gd_cell(gd_st_mk, gd_id(i), gd_addr(m)) != 0 {
-                    gd_live[gd_nlive] = i;
-                    gd_maker[gd_nlive] = m;
-                    gd_nlive = gd_nlive + 1;
-                    break;
-                }
-                m = m + 1;
+    while i < GD_CAP + 2 && i < LV_MAX_U fuel LV_MAX_U {
+        if gd_cell(gd_st_ask, gd_id(i), lv_zww()) != 0 || gd_cell(gd_st_bid, gd_id(i), lv_zww()) != 0 {
+            let m = gd_maker_of(i);
+            if m != NIL && n < LV_MAX_U {
+                gd_live[n] = i;
+                gd_maker[n] = m;
+                n = n + 1;
             }
         }
         i = i + 1;
     }
+    gd_nlive = n;
     return 0;
 }
 
 fn gd_amount(w: u64) -> u64 {
     let r = lv_below(10);
     if r == 0 {
-        return lv_wsmall(w, GD_MIN - 1 - lv_below(1000));
+        return lv_wsmall(w, lv_sub(GD_MIN - 1, lv_below(1000)));
     }
     if r == 1 {
         return lv_wsmall(w, GD_MIN);
     }
     if r == 2 {
-        return lv_wsmall(w, 5000000000 + lv_below(5000000000));
+        return lv_wsmall(w, lv_add(5000000000, lv_below(5000000000)));
     }
-    return lv_wsmall(w, GD_MIN + lv_below(400000000));
+    return lv_wsmall(w, lv_add(GD_MIN, lv_below(400000000)));
 }
 
 // A tick id: mostly a valid one.
 fn gd_tick_id() -> u64 {
     if gd_nvtick > 0 && lv_below(8) != 0 {
-        return gd_vtick[lv_below(gd_nvtick)];
+        let v = lv_below(gd_nvtick);
+        if v >= LV_MAX_U {
+            lv_die(2);
+            return 0;
+        }
+        return gd_vtick[v];
     }
-    return gd_tick[lv_below(gd_ntick)];
+    let t = lv_below(gd_ntick);
+    if t >= LV_MAX_U {
+        lv_die(2);
+        return 0;
+    }
+    return gd_tick[t];
 }
 
 // A flip tick for tick id t: mostly valid and on the right side (ask: <=,
@@ -248,7 +279,7 @@ fn gd_flip(w: u64, t: u64, bid: u64) -> u64 {
         if lv_below(2) == 0 {
             // A valid tick on the right side, when one exists.
             let i = 0;
-            while i < gd_nvtick fuel LV_MAX_U {
+            while i < gd_nvtick && i < LV_MAX_U fuel LV_MAX_U {
                 let v = load64(gd_id(gd_vtick[i]));
                 if (bid && v > tv) || (!bid && v < tv) {
                     f = gd_vtick[i];
@@ -271,19 +302,19 @@ fn gd_clear_args() -> u64 {
 }
 
 fn gd_env(a: u64, b: u64, c: u64) -> u64 {
-    lv_wcopy(rq_w + 32, a);
-    lv_wcopy(rq_w + 64, b);
-    lv_wcopy(rq_w + 96, c);
+    lv_wcopy(lv_rqw(1), a);
+    lv_wcopy(lv_rqw(2), b);
+    lv_wcopy(lv_rqw(3), c);
     lv_env4();
     return lv_cells();
 }
 
 // A withdrawal of the internal balance in cell state s.
 fn gd_withdraw(w: u64, s: u64, sender: u64) -> u64 {
-    let b = gd_cell(s, gd_addr(sender), lv_zw);
+    let b = gd_cell(s, gd_addr(sender), lv_zww());
     let r = lv_below(6);
     if r == 0 || b == 0 {
-        return lv_wsmall(w, b + 1 + lv_below(1000));
+        return lv_wsmall(w, lv_add(lv_add(b, 1), lv_below(1000)));
     }
     if r <= 2 {
         return lv_wsmall(w, b);
@@ -297,7 +328,7 @@ fn gd_withdraw(w: u64, s: u64, sender: u64) -> u64 {
 // The universe's id of offset tick v (the first id when none is).
 fn gd_tick_v(v: u64) -> u64 {
     let i = 0;
-    while i < gd_ntick fuel LV_MAX_U {
+    while i < gd_ntick && i < LV_MAX_U fuel LV_MAX_U {
         if load64(gd_id(gd_tick[i])) == v {
             return gd_tick[i];
         }
@@ -309,7 +340,7 @@ fn gd_tick_v(v: u64) -> u64 {
 // ENV blacklist of actor a on BASE (bt 0) or pathUSD (bt 1), restricted
 // when on, then CELLS.
 fn gd_open_bl(bt: u64, a: u64, on: u64) -> u64 {
-    gd_name(rq_w, 233, 9);
+    gd_name(lv_rqw(0), 233, 9);
     lv_wcopy(lv_arg(0), gd_addr(6 - bt));
     lv_wcopy(lv_arg(1), gd_addr(a));
     lv_wsmall(lv_arg(2), on);
@@ -445,14 +476,14 @@ fn gd_open(step: u64) -> u64 {
 // ENV genesis (bt 2) or ENV whale of BASE (bt 0) or pathUSD (bt 1) to actor
 // a, sweeping every actor's wallet to it, then CELLS.
 fn gd_open_env(bt: u64, a: u64) -> u64 {
-    let tw = lv_args + 7 * 32;
+    let tw = lv_arg(7);
     if bt == 2 {
-        gd_name(rq_w, 221, 7);
+        gd_name(lv_rqw(0), 221, 7);
         lv_wzero(tw);
         gd_env(tw, tw, tw);
         return gd_reset();
     }
-    gd_name(rq_w, 289, 5);
+    gd_name(lv_rqw(0), 289, 5);
     lv_wcopy(lv_arg(0), gd_addr(6 - bt));
     lv_wcopy(lv_arg(1), gd_addr(a));
     lv_wsmall(lv_arg(2), 1);
@@ -472,11 +503,11 @@ fn gd_room(bt: u64, a: u64) -> u64 {
         se = gd_st_bt;
     }
     u_set(GD_A, U64_MAX, U64_MAX, 0, 0);
-    lv_get(GD_B, st, lv_zw, lv_zw);
+    lv_get(GD_B, st, lv_zww(), lv_zww());
     u_sub(GD_A, GD_A, GD_B);
-    lv_get(GD_B, se, lv_zw, lv_zw);
+    lv_get(GD_B, se, lv_zww(), lv_zww());
     u_sub(GD_A, GD_A, GD_B);
-    lv_get(GD_B, sb, gd_addr(a), lv_zw);
+    lv_get(GD_B, sb, gd_addr(a), lv_zww());
     u_add(GD_A, GD_A, GD_B);
     return 0;
 }
@@ -590,16 +621,20 @@ fn gen_stablecoin_dex_step(step: u64) -> u64 {
     if gd_seed == 2 && step < GD_OPEN + GD_WN {
         return gd_whale(step - GD_OPEN);
     }
-    let tw = lv_args + 7 * 32;
-    if gd_cell(gd_st_seq, lv_zw, lv_zw) >= GD_CAP {
-        gd_name(rq_w, 221, 7);
+    let tw = lv_arg(7);
+    if gd_cell(gd_st_seq, lv_zww(), lv_zww()) >= GD_CAP {
+        gd_name(lv_rqw(0), 221, 7);
         lv_wzero(tw);
         gd_env(tw, tw, tw);
         gd_reset();
     }
     let pt = lv_below(2);
+    if pt > 1 {
+        lv_die(2);
+        return 0;
+    }
     if (gd_pz[pt] && lv_below(8) == 0) || (!gd_pz[pt] && lv_below(120) == 0) {
-        gd_name(rq_w, 228, 5);
+        gd_name(lv_rqw(0), 228, 5);
         lv_wcopy(lv_arg(0), gd_addr(6 - pt));
         lv_wsmall(lv_arg(1), !gd_pz[pt]);
         lv_wzero(lv_arg(2));
@@ -613,8 +648,16 @@ fn gen_stablecoin_dex_step(step: u64) -> u64 {
             a = 4;
         }
         let bt = lv_below(2);
+        if bt > 1 || a >= 16 {
+            lv_die(2);
+            return 0;
+        }
         let j = bt * 8 + a;
-        gd_name(rq_w, 233, 9);
+        if j >= 16 {
+            lv_die(2);
+            return 0;
+        }
+        gd_name(lv_rqw(0), 233, 9);
         lv_wcopy(lv_arg(0), gd_addr(6 - bt));
         lv_wcopy(lv_arg(1), gd_addr(a));
         lv_wsmall(lv_arg(2), !gd_bl[j]);
@@ -625,17 +668,22 @@ fn gen_stablecoin_dex_step(step: u64) -> u64 {
     let total = 0;
     let i = 0;
     while i < GD_NOPS fuel GD_NOPS {
-        total = total + gd_wt[i];
+        total = lv_add(total, gd_wt[i]);
         i = i + 1;
     }
     let x = lv_below(total);
     let k = 0;
     while k < GD_NOPS fuel GD_NOPS {
-        if x < gd_wt[k] {
+        let wt = gd_wt[k];
+        if x < wt {
             break;
         }
-        x = x - gd_wt[k];
+        x = x - wt;
         k = k + 1;
+    }
+    if k >= GD_NOPS {
+        lv_die(2);
+        return 0;
     }
     let op = gd_op[k];
     let s = lv_below(lv_na);
@@ -657,9 +705,18 @@ fn gen_stablecoin_dex_step(step: u64) -> u64 {
     } else if k == 1 {
         // set_book_index(index)
         if lv_below(8) == 0 {
+            if lv_npol == 0 {
+                lv_die(2);
+                return 0;
+            }
             lv_wcopy(lv_arg(0), gd_id(lv_npol - 1));
         } else {
-            lv_wsmall(lv_arg(0), lv_below(gd_cell(gd_st_bk, lv_zw, lv_zw) + 2));
+            let bk = gd_cell(gd_st_bk, lv_zww(), lv_zww());
+            if bk > U64_MAX - 2 {
+                lv_die(2);
+                return 0;
+            }
+            lv_wsmall(lv_arg(0), lv_below(bk + 2));
         }
     } else if k >= 2 && k <= 5 {
         // place_*(sender, amount, tick[, flip_tick][, quote_amount W])
@@ -677,9 +734,17 @@ fn gen_stablecoin_dex_step(step: u64) -> u64 {
         let id = lv_below(GD_CAP + 2);
         let m = s;
         if lv_below(10) == 0 {
+            if lv_npol == 0 {
+                lv_die(2);
+                return 0;
+            }
             id = lv_npol - 1;
         } else if gd_nlive > 0 && lv_below(4) != 0 {
             let j = lv_below(gd_nlive);
+            if j >= LV_MAX_U {
+                lv_die(2);
+                return 0;
+            }
             id = gd_live[j];
             if lv_below(4) != 0 {
                 m = gd_maker[j];
@@ -707,14 +772,14 @@ fn gen_stablecoin_dex_step(step: u64) -> u64 {
         if k == 11 {
             rs = gd_st_ask;
         }
-        let rem = gd_cell(rs, lv_arg(2), lv_zw);
+        let rem = gd_cell(rs, lv_arg(2), lv_zww());
         let r = lv_below(8);
-        let a = GD_MIN + lv_below(100000000);
+        let a = lv_add(GD_MIN, lv_below(100000000));
         if rem > 0 && rem < U64_MAX {
             if r == 0 {
                 a = rem;
             } else if r == 1 {
-                a = rem + 1 + lv_below(1000);
+                a = lv_add(rem + 1, lv_below(1000));
             } else if r == 2 {
                 a = 0;
             } else if rem > 1 {
@@ -754,4 +819,3 @@ fn gen_stablecoin_dex_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
-@legacy;

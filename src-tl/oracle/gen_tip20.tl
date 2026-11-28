@@ -54,13 +54,29 @@ var g20_tok_sender: u64;
 
 var g20_msgs: [u8; 43] = "toreserved_recipientprotectedfromrolesTOKEN";
 
+// Whether src[s..e] spells g20_msgs[o..o + n]; halts where an index or
+// difference would leave its range (spans come from the parser).
 fn g20_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
+    if e < s {
+        lv_die(2);
+        return 0;
+    }
     if e - s != n {
+        return 0;
+    }
+    if n > 32 || s > MAX_SRC || o > 43 {
+        lv_die(2);
         return 0;
     }
     let i = 0;
     while i < n fuel 32 {
-        if src[s + i] != g20_msgs[o + i] {
+        let a = s + i;
+        let b = o + i;
+        if a >= MAX_SRC || b >= 43 {
+            lv_die(2);
+            return 0;
+        }
+        if src[a] != g20_msgs[b] {
             return 0;
         }
         i = i + 1;
@@ -78,8 +94,12 @@ fn g20_state(o: u64, n: u64) -> u64 {
     }
     lv_put(179, 30);
     let j = 0;
-    while j < n fuel 32 {
-        put(g20_msgs[o + j]);
+    while j < n && j < 32 && o <= 43 fuel 32 {
+        let b = o + j;
+        if b >= 43 {
+            break;
+        }
+        put(g20_msgs[b]);
         j = j + 1;
     }
     put('\n');
@@ -100,15 +120,15 @@ fn g20_is_token(w: u64) -> u64 {
     return 0;
 }
 
-// A universe address whose one-key bool extern s holds as last loaded,
-// uniformly; NIL when none does (before the first EXTERNS).
+// The index of a universe address whose one-key bool extern s holds as
+// last loaded, uniformly; NIL when none does (before the first EXTERNS).
 fn g20_flagged(s: u64) -> u64 {
     let n = 0;
     let i = 0;
-    while i < lv_naddr fuel LV_MAX_U {
-        lv_get(LV_R1, s, lv_addr + i * 32, lv_zw);
+    while i < lv_naddr && i < LV_MAX_U fuel LV_MAX_U {
+        lv_get(LV_R1, s, lv_addrw(i), lv_zww());
         if !u_is_zero(LV_R1) {
-            n = n + 1;
+            n = lv_add(n, 1);
         }
         i = i + 1;
     }
@@ -117,11 +137,11 @@ fn g20_flagged(s: u64) -> u64 {
     }
     let k = lv_below(n);
     i = 0;
-    while i < lv_naddr fuel LV_MAX_U {
-        lv_get(LV_R1, s, lv_addr + i * 32, lv_zw);
+    while i < lv_naddr && i < LV_MAX_U fuel LV_MAX_U {
+        lv_get(LV_R1, s, lv_addrw(i), lv_zww());
         if !u_is_zero(LV_R1) {
             if k == 0 {
-                return lv_addr + i * 32;
+                return i;
             }
             k = k - 1;
         }
@@ -130,26 +150,27 @@ fn g20_flagged(s: u64) -> u64 {
     return NIL;
 }
 
-// An actor holding the role whose id's top limb is top, uniformly; NIL when
-// none does.
+// The index of an actor holding the role whose id's top limb is top,
+// uniformly; NIL when none does.
 fn g20_holder(top: u64) -> u64 {
-    let role = NIL;
+    let ri = NIL;
     let r = 0;
-    while r < lv_nrole fuel LV_MAX_U {
-        if load64(lv_role + r * 32 + 24) == top {
-            role = lv_role + r * 32;
+    while r < lv_nrole && r < LV_MAX_U fuel LV_MAX_U {
+        if lv_ld64(lv_rolew(r), 3) == top {
+            ri = r;
         }
         r = r + 1;
     }
-    if role == NIL {
+    if ri == NIL {
         return NIL;
     }
+    let role = lv_rolew(ri);
     let n = 0;
     let i = 0;
-    while i < lv_na fuel LV_MAX_U {
-        lv_get(LV_R1, g20_st_roles, lv_addr + i * 32, role);
+    while i < lv_na && i < LV_MAX_U fuel LV_MAX_U {
+        lv_get(LV_R1, g20_st_roles, lv_addrw(i), role);
         if !u_is_zero(LV_R1) {
-            n = n + 1;
+            n = lv_add(n, 1);
         }
         i = i + 1;
     }
@@ -158,11 +179,11 @@ fn g20_holder(top: u64) -> u64 {
     }
     let k = lv_below(n);
     i = 0;
-    while i < lv_na fuel LV_MAX_U {
-        lv_get(LV_R1, g20_st_roles, lv_addr + i * 32, role);
+    while i < lv_na && i < LV_MAX_U fuel LV_MAX_U {
+        lv_get(LV_R1, g20_st_roles, lv_addrw(i), role);
         if !u_is_zero(LV_R1) {
             if k == 0 {
-                return lv_addr + i * 32;
+                return i;
             }
             k = k - 1;
         }
@@ -171,12 +192,12 @@ fn g20_holder(top: u64) -> u64 {
     return NIL;
 }
 
-// The token's own address in the universe; NIL when absent.
+// The index of the token's own address in the universe; NIL when absent.
 fn g20_token() -> u64 {
     let i = 0;
-    while i < lv_naddr fuel LV_MAX_U {
-        if g20_is_token(lv_addr + i * 32) {
-            return lv_addr + i * 32;
+    while i < lv_naddr && i < LV_MAX_U fuel LV_MAX_U {
+        if g20_is_token(lv_addrw(i)) {
+            return i;
         }
         i = i + 1;
     }
@@ -193,7 +214,7 @@ fn lv_wset(i: u64, o: u64, n: u64, wt: u64) -> u64 {
     }
     lv_wop[i] = op;
     lv_wwt[i] = wt;
-    lv_wtotal = lv_wtotal + wt;
+    lv_wtotal = lv_add(lv_wtotal, wt);
     return 0;
 }
 
@@ -250,7 +271,12 @@ fn gen_tip20_init() -> u64 {
 
 // Slot d = one of the nrel related values in LV_R0, LV_R1.
 fn lv_pick(d: u64, nrel: u64) -> u64 {
-    return u_copy(d, LV_R0 + lv_below(nrel));
+    let k = lv_below(nrel);
+    if k > LV_R1 - LV_R0 || d >= U_POOL {
+        lv_die(2);
+        return 0;
+    }
+    return u_copy(d, LV_R0 + k);
 }
 
 // An amount at the edges (full.rs amount): with the supply in LV_SUP, the
@@ -306,34 +332,47 @@ fn lv_amount(d: u64, nrel: u64) -> u64 {
 // An address of the universe: an actor, or any address one time in eight.
 fn lv_any_addr() -> u64 {
     if lv_below(8) == 0 {
-        return lv_addr + lv_below(lv_naddr) * 32;
+        return lv_addrw(lv_below(lv_naddr));
     }
-    return lv_addr + lv_below(lv_na) * 32;
+    return lv_addrw(lv_below(lv_na));
 }
 
 fn lv_param_is(q: u64, o: u64, n: u64) -> u64 {
+    if q >= MAX_ALL_PARAMS {
+        lv_die(2);
+        return 0;
+    }
     return lv_src_is(pa_s[q], pa_e[q], o, n);
 }
 
-// Draw an op and its arguments (lv_args); returns the op.
+// Draw an op and its arguments (lv_arg(0)); returns the op.
 fn lv_gen_op() -> u64 {
     let x = lv_below(lv_wtotal);
     let op = lv_wop[0];
     let i = 0;
     while i < LV_N_W fuel LV_N_W {
-        if x < lv_wwt[i] {
+        let wt = lv_wwt[i];
+        if x < wt {
             op = lv_wop[i];
             break;
         }
-        x = x - lv_wwt[i];
+        x = x - wt;
         i = i + 1;
+    }
+    if op >= n_ops {
+        lv_die(2);
+        return 0;
     }
     let p0 = op_p0[op];
     let np = op_np[op];
+    if p0 > MAX_ALL_PARAMS - MAX_PARAMS {
+        lv_die(2);
+        return 0;
+    }
     g20_to_reserved = 0;
     g20_tok_sender = 0;
     let p = 0;
-    while p < np fuel MAX_PARAMS {
+    while p < np && p < MAX_PARAMS fuel MAX_PARAMS {
         let q = p0 + p;
         let ty = pa_ty[q];
         let w = lv_arg(p);
@@ -354,28 +393,32 @@ fn lv_gen_op() -> u64 {
             special = g20_flagged(g20_st_protected);
         }
         if special != NIL {
-            lv_wcopy(w, special);
+            lv_wcopy(w, lv_addrw(special));
         } else if lv_param_is(q, 687, 6) {
             // msg.sender: the admin a third of the time, so role-gated ops run.
             let r = lv_below(16);
             if r <= 4 {
-                lv_wcopy(w, lv_addr);
+                lv_wcopy(w, lv_addrw(0));
             } else if r == 5 {
-                lv_wcopy(w, lv_addr + lv_below(lv_naddr) * 32);
+                lv_wcopy(w, lv_addrw(lv_below(lv_naddr)));
             } else {
-                lv_wcopy(w, lv_addr + lv_below(lv_na) * 32);
+                lv_wcopy(w, lv_addrw(lv_below(lv_na)));
             }
         } else if ty == 0 && lv_param_is(q, 693, 5) && lv_below(4) != 0 {
             // Quote token candidates: probes, this token, the other tokens.
-            lv_wcopy(w, lv_addr + (lv_na + lv_below(lv_naddr - lv_na)) * 32);
+            if lv_naddr < lv_na {
+                lv_die(2);
+                return 0;
+            }
+            lv_wcopy(w, lv_addrw(lv_add(lv_na, lv_below(lv_naddr - lv_na))));
         } else if ty == 3 && lv_param_is(q, 698, 3) {
-            lv_wcopy(w, lv_uri + lv_below(lv_nuri) * 32);
+            lv_wcopy(w, lv_uriw(lv_below(lv_nuri)));
         } else if ty == 0 {
             lv_wcopy(w, lv_any_addr());
         } else if ty == 3 {
-            lv_wcopy(w, lv_role + lv_below(lv_nrole) * 32);
+            lv_wcopy(w, lv_rolew(lv_below(lv_nrole)));
         } else if ty == 2 {
-            lv_wcopy(w, lv_pol + lv_below(lv_npol) * 32);
+            lv_wcopy(w, lv_polw(lv_below(lv_npol)));
         } else if lv_param_is(q, 701, 4) {
             store64(w, lv_next());
             store64(w + 8, lv_next());
@@ -384,10 +427,10 @@ fn lv_gen_op() -> u64 {
         }
         p = p + 1;
     }
-    lv_get(LV_SUP, lv_st_supply, lv_zw, lv_zw);
-    lv_get(LV_CAP, lv_st_cap, lv_zw, lv_zw);
+    lv_get(LV_SUP, lv_st_supply, lv_zww(), lv_zww());
+    lv_get(LV_CAP, lv_st_cap, lv_zww(), lv_zww());
     p = 0;
-    while p < np fuel MAX_PARAMS {
+    while p < np && p < MAX_PARAMS fuel MAX_PARAMS {
         let q = p0 + p;
         if pa_ty[q] == 1 && !lv_param_is(q, 701, 4) {
             let d = LV_X;
@@ -431,7 +474,7 @@ fn lv_gen_op() -> u64 {
                 if lv_below(4) == 0 {
                     lv_max(d);
                 } else {
-                    lv_get(LV_R0, lv_st_bal, lv_arg(0), lv_zw);
+                    lv_get(LV_R0, lv_st_bal, lv_arg(0), lv_zww());
                     lv_amount(d, 1);
                 }
             } else if (op == lv_op_tf || op == lv_op_tfm) && g20_to_reserved && lv_below(2) == 0 {
@@ -439,21 +482,21 @@ fn lv_gen_op() -> u64 {
                 u_zero(d);
             } else if op == lv_op_tf || op == lv_op_tfm {
                 lv_get(LV_R0, lv_st_allow, lv_arg(1), lv_arg(0));
-                lv_get(LV_R1, lv_st_bal, lv_arg(1), lv_zw);
+                lv_get(LV_R1, lv_st_bal, lv_arg(1), lv_zww());
                 lv_amount(d, 2);
             } else if g20_tok_sender && lv_below(2) == 0 {
                 // Part of the pool: claims after it pay what is left.
-                lv_get(LV_R0, lv_st_bal, lv_arg(0), lv_zw);
+                lv_get(LV_R0, lv_st_bal, lv_arg(0), lv_zww());
                 let lo = limb[LV_R0 * 4];
                 if limb[LV_R0 * 4 + 1] != 0 || limb[LV_R0 * 4 + 2] != 0 || limb[LV_R0 * 4 + 3] != 0 || lo == U64_MAX {
                     lo = U64_MAX - 1;
                 }
                 u_set(d, lv_below(lo + 1), 0, 0, 0);
             } else if op == lv_op_bb || op == lv_op_ba {
-                lv_get(LV_R0, lv_st_bal, lv_arg(1), lv_zw);
+                lv_get(LV_R0, lv_st_bal, lv_arg(1), lv_zww());
                 lv_amount(d, 1);
             } else {
-                lv_get(LV_R0, lv_st_bal, lv_arg(0), lv_zw);
+                lv_get(LV_R0, lv_st_bal, lv_arg(0), lv_zww());
                 lv_amount(d, 1);
             }
             lv_wslot(lv_arg(p), d);
@@ -469,14 +512,14 @@ fn lv_env() -> u64 {
     let counter = LV_MAX_CREATED;
     if k <= 1 {
         lv_ask(T_COUNTER, 0);
-        counter = load64(rp_w);
+        counter = load64(lv_rpw(0));
     }
     if k == 0 && counter < LV_MAX_CREATED {
         let wl = lv_below(2) == 0;
-        lv_name(rq_w, 705, 6);
-        lv_wsmall(rq_w + 32, wl);
-        lv_wzero(rq_w + 64);
-        lv_wzero(rq_w + 96);
+        lv_name(lv_rqw(0), 705, 6);
+        lv_wsmall(lv_rqw(1), wl);
+        lv_wzero(lv_rqw(2));
+        lv_wzero(lv_rqw(3));
         if lv_ask(T_ENV, 4) == 0 && lv_nsimple < LV_MAX_U {
             lv_simple[lv_nsimple] = counter;
             lv_nsimple = lv_nsimple + 1;
@@ -489,68 +532,73 @@ fn lv_env() -> u64 {
         let a = lv_below(m);
         let b = lv_below(m);
         let c = lv_below(m);
-        lv_name(rq_w, 711, 8);
-        lv_wsmall(rq_w + 32, a);
-        lv_wsmall(rq_w + 64, b);
-        lv_wsmall(rq_w + 96, c);
+        lv_name(lv_rqw(0), 711, 8);
+        lv_wsmall(lv_rqw(1), a);
+        lv_wsmall(lv_rqw(2), b);
+        lv_wsmall(lv_rqw(3), c);
         lv_ask(T_ENV, 4);
     } else {
-        let policy = lv_simple[lv_below(lv_nsimple)];
+        let c = lv_below(lv_nsimple);
+        if c >= LV_MAX_U {
+            lv_die(2);
+            return 0;
+        }
+        let policy = lv_simple[c];
         let acct = lv_below(lv_naddr);
         let set = lv_below(3) != 0;
-        lv_name(rq_w, 719, 6);
-        lv_wsmall(rq_w + 32, policy);
-        lv_wcopy(rq_w + 64, lv_addr + acct * 32);
-        lv_wsmall(rq_w + 96, set);
+        lv_name(lv_rqw(0), 719, 6);
+        lv_wsmall(lv_rqw(1), policy);
+        lv_wcopy(lv_rqw(2), lv_addrw(acct));
+        lv_wsmall(lv_rqw(3), set);
         lv_ask(T_ENV, 4);
     }
-    lv_envs = lv_envs + 1;
+    lv_envs = lv_add(lv_envs, 1);
     return 0;
 }
 
-// The PERMIT request for the permit in lv_args: deadlines at the clock's
+// The PERMIT request for the permit in lv_arg(0): deadlines at the clock's
 // edge half the time, then how the reference signs it.
 fn lv_permit() -> u64 {
     if lv_below(2) == 0 {
         let k = lv_below(4);
-        let d = lv_ts + 3600;
+        let d = lv_add(lv_ts, 3600);
         if k == 0 {
-            d = lv_ts - 1;
+            d = lv_sub(lv_ts, 1);
         } else if k == 1 {
             d = lv_ts;
         } else if k == 2 {
-            d = lv_ts + 1;
+            d = lv_add(lv_ts, 1);
         }
         lv_wsmall(lv_arg(3), d);
     }
     let i = 0;
     while i < 4 fuel 4 {
-        lv_wcopy(rq_w + i * 32, lv_arg(i));
+        lv_wcopy(lv_rqw(i), lv_arg(i));
         i = i + 1;
     }
     let m = lv_below(10);
     let v = 0;
     if m <= 4 {
-        lv_name(rq_w + 128, 725, 5);
+        lv_name(lv_rqw(4), 725, 5);
     } else if m == 5 {
-        lv_name(rq_w + 128, 730, 9);
+        lv_name(lv_rqw(4), 730, 9);
     } else if m == 6 {
-        lv_name(rq_w + 128, 739, 11);
+        lv_name(lv_rqw(4), 739, 11);
     } else if m == 7 {
-        lv_name(rq_w + 128, 750, 14);
+        lv_name(lv_rqw(4), 750, 14);
     } else if m == 8 {
-        lv_name(rq_w + 128, 764, 5);
+        lv_name(lv_rqw(4), 764, 5);
         let b = lv_below(3);
         v = 29;
         if b < 2 {
             v = b;
         }
     } else {
-        lv_name(rq_w + 128, 769, 6);
+        lv_name(lv_rqw(4), 769, 6);
     }
-    lv_wsmall(rq_w + 160, v);
+    lv_wsmall(lv_rqw(5), v);
     lv_ask(T_PERMIT, 6);
-    lv_permits = lv_permits + 1;
+    lv_permits = lv_add(lv_permits, 1);
     return 0;
 }
 
@@ -567,23 +615,27 @@ fn gen_tip20_step(step: u64) -> u64 {
     let op = lv_gen_op();
     // Time moves on (permit deadlines read it).
     if lv_below(4) == 0 {
-        lv_ts = lv_ts + lv_below(40);
+        lv_ts = lv_add(lv_ts, lv_below(40));
         lv_time();
     }
     if op == lv_op_permit {
         lv_permit();
     }
     lv_ask(T_EXTERNS, 0);
-    lv_name_src(rq_w, op_s[op], op_e[op]);
+    if op >= n_ops || op_np[op] > MAX_PARAMS {
+        lv_die(2);
+        return 0;
+    }
+    lv_name_src(lv_rqw(0), op_s[op], op_e[op]);
     let p = 0;
-    while p < op_np[op] fuel MAX_PARAMS {
-        lv_wcopy(rq_w + (p + 1) * 32, lv_arg(p));
+    while p < op_np[op] && p < MAX_PARAMS fuel MAX_PARAMS {
+        lv_wcopy(lv_rqw(p + 1), lv_arg(p));
         p = p + 1;
     }
     if lv_ask(T_OP, op_np[op] + 1) == 0 {
-        lv_ops_ok = lv_ops_ok + 1;
+        lv_ops_ok = lv_add(lv_ops_ok, 1);
         if op == lv_op_permit {
-            lv_pok = lv_pok + 1;
+            lv_pok = lv_add(lv_pok, 1);
         }
     }
     lv_ask(T_CELLS, 0);
@@ -596,4 +648,3 @@ fn gen_tip20_start(seed: u64) -> u64 {
     lv_time();
     return 0;
 }
-@legacy;
