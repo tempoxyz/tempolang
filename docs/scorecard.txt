@@ -13,7 +13,7 @@ max hand_written_lines 28713
 max trusted_lines 6865
 max trusted_fns 801
 max forwarders 77
-max legacy_files 26
+max legacy_files 25
 max duplicates 12
 max dup_names 0
 max dup_renames 0
