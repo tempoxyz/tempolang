@@ -1438,14 +1438,16 @@ fn rpc_head_state(i: u64) -> u64 {
 // for the block rpc_sel_id did not find.
 fn rh_nf() -> u64 {
     pf_buf_init();
-    let m = pf_cat(0, rm_pf_nf);
+    let m = pf_cat(0, rm_pf_nf, 24);
     if rpc_sel_hash == 1 {
-        m = pf_cat(m, rm_pf_hash);
-        m = pf_cat_hex(m, rs_tmp, 32);
+        m = pf_cat(m, rm_pf_hash, 8);
+        if rs_tmp != 0 {
+            m = pf_cat_hex(m, mem_sl(rs_tmp, 256, 0, 32), 32);
+        }
     } else {
         m = pf_cat_qty(m, rpc_sel_num);
     }
-    return rpc_fail_buf(1, 32001, pf_msg, m);
+    return pf_fail(1, 32001, m);
 }
 
 // Historical state. A state read or call at an older block within
