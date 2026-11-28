@@ -8,7 +8,10 @@
 #   3. refutes each module mutant of tests/oracle/mutants.txt (the N-th if
 #      of op OP's function that compares with == or !=, flipped, as
 #      tests/oracle/run.sh's module() does): tv0 must reject that op, and
-#      prints the path that tells the mutant from the program.
+#      prints the path that tells the mutant from the program;
+#   4. refutes a planted gen0.tl (or errs.tl) edit per rule family: gen0
+#      built from the edited source compiles a program wrongly, and tv0 must
+#      reject some op of that module.
 # With files given, only those programs' modules are validated (2).
 #
 #   TL0C=path/to/tl0c JOBS=n scripts/tv0.sh [file.tl ...]
@@ -132,4 +135,40 @@ while IFS='|' read -r kind name prog tr op nth; do
 done < tests/oracle/mutants.txt
 rm -f "$OUT/mutant.tl"
 echo "tv0 mutants refuted $k/$n"
+
+# Planted gen0 edits, one per rule family: gen0 built from an edited
+# gen0.tl (or errs.tl) compiles PROGRAM wrongly, and tv0 must reject some op
+# of that module. gmut NAME FILE PERL PROGRAM (PERL a perl -0pe edit).
+gk=0; gn=0
+gmut() {
+    gn=$((gn + 1))
+    d=$OUT/gm.$1; rm -rf "$d"; mkdir -p "$d"
+    perl -0pe "$3" "$S/$2" > "$d/$2"
+    if cmp -s "$S/$2" "$d/$2"; then bad=$((bad + 1)); echo "FAIL gen0 mutant $1: the edit did not apply"; rm -rf "$d"; return; fi
+    files=$(echo "$GEN0" | sed "s|$S/$2|$d/$2|")
+    # shellcheck disable=SC2086
+    for f in $files; do cat "$f"; printf '\n\034'; done | "$TL0C" build0 > "$d/gen0" 2> "$d/err" ||
+        { bad=$((bad + 1)); echo "FAIL gen0 mutant $1: build: $(head -c 200 "$d/err")"; rm -rf "$d"; return; }
+    chmod +x "$d/gen0"
+    if ! "$d/gen0" "$4" g0m > "$d/mod.tl" 2> /dev/null; then bad=$((bad + 1)); echo "FAIL gen0 mutant $1: it rejects $4"; rm -rf "$d"; return; fi
+    "$OUT/gen0" "$4" g0m > "$d/mod0.tl" 2> /dev/null
+    if cmp -s "$d/mod.tl" "$d/mod0.tl"; then bad=$((bad + 1)); echo "FAIL gen0 mutant $1: the edit does not change $4's module"; rm -rf "$d"; return; fi
+    out=$("$OUT/tv0" "$4" "$d/mod.tl" 2>&1)
+    code=$?
+    if [ $code = 1 ] && printf '%s\n' "$out" | grep -q '^tv0: .* FAIL'; then
+        gk=$((gk + 1)); echo "refuted gen0 mutant $1 ($4): $(printf '%s\n' "$out" | grep -m 1 '^tv0: .* FAIL' | sed 's/^tv0: //')"
+    else
+        bad=$((bad + 1)); echo "FAIL gen0 mutant $1 survives on $4: exit $code"
+    fi
+    rm -rf "$d"
+}
+gmut sub-assign gen0.tl 's/g0_chk3\(9, nv, cur, v\);/g0_chk3(8, nv, cur, v);/' examples/tip20.tl
+gmut add-expr gen0.tl 's/(\n {8})g0_chk3\(8, t, l, r\);/$1g0_chk3(9, t, l, r);/' tests/cover.tl
+gmut le-as-lt gen0.tl 's/rel = 49;/rel = 47;/' examples/tip20.tl
+gmut map-key gen0.tl 's/k0 = g0_key\(g0_at_e_b\(id\)\);/k0 = g0_key(g0_at_e_c(id));/' examples/tip20.tl
+gmut u128-bound gen0.tl 's/if g0_at_st_u128\(g0_at_s_b\(s\)\) \{/if g0_at_st_u128(g0_at_s_b(s)) == 2 {/' examples/precompiles/stablecoin_dex_node.tl
+gmut addr-eq gen0.tl 's/rel = 45;/rel = 46;/' tests/cover.tl
+gmut error-index errs.tl 's/g_req_k\[st\] = k \+ 1;/g_req_k[st] = k;/' examples/tip20.tl
+gmut walk-next gen0.tl 's/n = g0_get\(g0_at_s_wn\(s\), 0, 0\);/n = g0_get(g0_at_s_wn(s), cur, 0);/' examples/precompiles/stablecoin_dex_node.tl
+echo "tv0 gen0 mutants refuted $gk/$gn"
 [ $bad = 0 ]
