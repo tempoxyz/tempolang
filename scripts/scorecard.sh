@@ -302,6 +302,10 @@ echo "legacy_files $(grep -l '^@legacy;' $(awk 'NR == FNR { g[$1] = 1; next } !(
 # mode (STATE_FILES=xe, the disk3 seam) counts too. An attribute is a line
 # that starts with @cost( (comments that mention it don't count).
 echo "cost_assumed $(find src-tl -name '*.tl' ! -path 'src-tl/tests/*' -exec grep -hE '^[[:space:]]*@cost[(]' {} + | wc -l)" >> "$T/sum"
+# @event("reason") cold paths (tl0c/cost.tl): calls the budgets count as 0.
+# Counted the same way: every line that starts with @event( outside
+# src-tl/tests.
+echo "cost_events $(find src-tl -name '*.tl' ! -path 'src-tl/tests/*' -exec grep -hE '^[[:space:]]*@event[(]' {} + | wc -l)" >> "$T/sum"
 
 # ---- duplicate definitions ----
 # (a) a name defined in more than one source file of a build

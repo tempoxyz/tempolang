@@ -6180,12 +6180,44 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   throughput on the bench box (tl0c/target_zen4.tl, below), a `@cost` callee TZ_CPI_CC per instruction.
   It is reported, not checked.
 
+- **Linear budgets** (sizes, as tl-ledger's AARA `cost (RES C + K * len(xs))`): `@insns` and `@cost` also
+  take a linear form in the function's u64 parameters, terms joined by `+` in any order, each a product of
+  numbers and consts with at most one parameter (`@insns(40 + 12 * n)`, `K * p + C`, `p * K`, a bare `p`
+  for `1 * p`; the first 8 parameters; another name or a product of two is 60). A loop whose trip bound
+  is a parameter p (sf_iters: a conjunct `x < p` or `x <= p`, x stepping up, p never assigned and no local
+  of its name: at most p or p + 1 trips; cost.tl ic_lin_iter, ic_lin_trip, every real walk agreeing)
+  adds its body times p to p's coefficient, so loops bounded by the same parameter add up; an if takes
+  the coefficient-wise larger arm (sizes are >= 0, so it bounds both); a loop by p inside a loop by q
+  (not linear) falls back to the numeric trip bound. A call substitutes the callee's form: a caller's
+  own parameter passed as the argument stays symbolic, any other argument its proven upper bound at
+  that site (safety.tl's real walks, ic_arg_note: the largest), so `copy(20)` costs C + K * 20, not
+  the bound at @pre's N; a loop of an inlined body bounded by its parameter takes that call's argument
+  the same way. With an argument of unknown bound the call has none: 137 under a constant budget,
+  `unbounded size <p> of <callee> line L`. A stated linear `@insns` holds when the inferred form is
+  within it coefficient by coefficient (exact for linear forms over sizes >= 0), or the constant bound
+  within its constant. The constant bound stays: with `@pre(p <= N)` or a `@range` it is the numeric
+  walk (the form at N or below). A linear `@cost` has no constant bound: only its call sites'
+  arguments bound it. The ledger compiler's `P_<op>(a)` functions carry `@cost(C + K * n, "aara: ...")`.
+- **Cold paths**: `@event("reason")` on a function (attribute word 26; not with `@cost`, 60) makes its
+  calls count 0 in their callers' bounds and its body is not walked for them; check0's summary adds
+  ` events N`, the @event call sites in the code (inlined ones too), and the node scorecard counts the
+  marks (`cost_events`, a `max` ratchet).
+- **Linear reports**: where a bound is linear and there is no constant one (or the budget is linear),
+  the ins field prints it as `C + K * p` (each parameter by name, in parameter order; cycles the same,
+  each coefficient rounded up), as does the budget field of a linear budget:
+  `insns copy line 14 ins 19 + 12 * n budget 40 + 12 * n cycles 7 + 5 * n top loop line 17 768`
+  (top stays numeric, at the constant bound); `tlc build0 insns` prints `fn <name> line L ins C + K * p
+  cyc C' + K' * p` for a function with only a linear bound. Other lines are as before.
+
 Not counted: a runtime routine's body (arena_alloc, mmap and argv's shared code, reached by a call that
 records no event), a `rep` string op's iterations (one instruction, as instructions:u counts it) and the
 kernel side of a syscall. Tests: tests/tl0/insns (in budget, an assumed `@cost`), insns_over (136),
 insns_unbounded (137), insns_bad_cost and insns_on_var (60); tests/safety ok_insns, ok_insns_cost,
 reject_insns_over and reject_insns_unbounded with their reports, and ok_insns.insns
-(src-tl/tests/safety.run). The measured counterpart is tests/node/ft_budget (instructions:u of the
+(src-tl/tests/safety.run). Linear forms and events: tests/tl0 insns_lin (stated forms in any term
+order, per-call arguments), insns_lin_over (136), insns_lin_arg (137), insns_lin_bad and insns_lin_bad2
+(60), insns_event, insns_event_cost (60); tests/safety ok_insns_lin (with .insns), reject_insns_lin_over,
+reject_insns_lin_arg and ok_insns_event with their reports. The measured counterpart is tests/node/ft_budget (instructions:u of the
 builder's execution, per transaction).
 
 #### The machine description (tl0c/target_zen4.tl)

@@ -657,3 +657,15 @@ check0 < tests/safety/ok_insns.tl => tests/safety/ok_insns.report
 build0 < tests/safety/ok_insns_cost.tl
 check0 < tests/safety/ok_insns_cost.tl => tests/safety/ok_insns_cost.report
 build0 insns < tests/safety/ok_insns.tl => tests/safety/ok_insns.insns
+# Linear budgets (C + K * p): a loop bounded by a parameter, per-call
+# arguments, coefficient-wise checks; an argument with no bound is 137;
+# @event cold paths count 0 and check0 counts their call sites.
+build0 < tests/safety/ok_insns_lin.tl
+check0 < tests/safety/ok_insns_lin.tl => tests/safety/ok_insns_lin.report
+build0 insns < tests/safety/ok_insns_lin.tl => tests/safety/ok_insns_lin.insns
+!1 build0 < tests/safety/reject_insns_lin_over.tl => tests/safety/reject_insns_lin_over.out
+!1 check0 < tests/safety/reject_insns_lin_over.tl => tests/safety/reject_insns_lin_over.report
+!1 build0 < tests/safety/reject_insns_lin_arg.tl => tests/safety/reject_insns_lin_arg.out
+!1 check0 < tests/safety/reject_insns_lin_arg.tl => tests/safety/reject_insns_lin_arg.report
+build0 < tests/safety/ok_insns_event.tl
+check0 < tests/safety/ok_insns_event.tl => tests/safety/ok_insns_event.report
