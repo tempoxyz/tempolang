@@ -34,7 +34,7 @@ fn t_put(k: u64) -> u64 {
 }
 
 gen Tp ends by tp_reset grows by tp_init protects t_tabp;
-var t_tabp: u64;
+@range(140737488355328) var t_tabp: u64;
 @trusted("arena_alloc maps n bytes or halts") @span(return, n) fn t_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }

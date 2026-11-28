@@ -956,6 +956,20 @@ fn gn_gbits(s: u64) -> u64 {
     return (gn_prot[s] << 48) | (gn_scr[s] << 52);
 }
 
+// The taint of global s named at token t: the bits of an address only, a
+// global array named whole (an argument naming one passes its address) or a
+// pointer global (@range(2^47), the tree's mark of an arena or mmap
+// address); an element or a counter is a value, not where data lives.
+fn gn_gtaint(s: u64, t: u64) -> u64 {
+    if un_tp(t + 1, P_LS) {
+        return 0;
+    }
+    if ty_kind[gv_ty[s]] != TYK_ARR && sf_vrng[s] != SF_ADDR_TOP + 1 {
+        return 0;
+    }
+    return gn_gbits(s);
+}
+
 // The taint mask of the expression tokens [a, b) in the function being
 // scanned: what its value may be derived from (a load's value is data,
 // not the pointer it loaded through).
@@ -989,7 +1003,7 @@ fn gn_emask(a: u64, b: u64) -> u64 {
                 if gn_isl[s] {
                     m = m | gn_lm[s];
                 } else if gv_def[s] {
-                    m = m | gn_gbits(s);
+                    m = m | gn_gtaint(s, t);
                 }
             }
         }

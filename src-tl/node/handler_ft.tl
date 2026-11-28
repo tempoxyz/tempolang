@@ -65,68 +65,41 @@ fn hd_ft_admit(sender20: u64, keychain: u64, has_ka: u64, expiring: u64) -> FtTx
 }
 
 // ---- the entry cache ------------------------------------------------------
-// The lanes' slots whose key does not change from one transaction to the
-// next keep their state.tl entry (index + 1) here and skip hd_ent (hd_acct,
-// the key word, sx_sfind) and the key's derivation (hd_map) on later
-// transactions: the NonceManager's ring pointer (slot 3); the token's
-// currency (slot 4), paused (12) and policy word (7), the registry's
-// token_transfer_policies[token] and the token's balances[fee manager];
-// the fee manager's validator_tokens[coinbase] and collected_fees
-// [coinbase][token]. hd_fts_* keeps one more, balances[holder] in a token,
-// so the TIP-20 lane takes the fee lane's balances[payer] entry as its
-// balances[from] when the payer is the sender. Values are always read from
-// the entry, never kept here.
-//
-// Why a kept index is what hd_ent would return:
-//  1. hd_ent(a20, k32) is sx_sfind(0, sx_slot(a20)'s index, k32's word, 1):
-//     the entry state.tl's hash finds for (account index, key word), made on
-//     first sight. state.tl adds accounts and entries (sx_slot, sx_slookup:
-//     sx_n and sx_sn only grow, a hash slot is set only where it was empty,
-//     an entry's account and key fields are written only when it is made)
-//     and removes them only in sx_reset, which bumps sx_gen; no other file
-//     writes sx_n, sx_sn, the hash tables or the entries' account and key
-//     (they are priv to state.tl, or written only there). So within one
-//     sx_gen, once hd_ent(a20, k32) returned e it returns e for the same
-//     address and key, whatever the transactions do to values, warm marks,
-//     the journal (jr_revert restores values and marks, never the tables)
-//     or accounts (sx_delete clears fields, not the entries).
-//  2. Each kept slot's address and key is a function of the cache's key
-//     alone: the NonceManager, the fee manager and the registry are fixed
-//     addresses; the ring pointer's key is the constant 3; the token's slots
-//     4, 7, 12 and the mapping slots keccak(pad(token) . 4) at the registry
-//     and keccak(pad(fee manager) . 9) at the token depend on the token;
-//     keccak(pad(coinbase) . 0) on the coinbase; collected_fees' nested key
-//     on both. The cache holds sx_gen + 1, the fork (no key depends on it,
-//     kept anyway), the token and the coinbase its entries were found for;
-//     a change of the generation or fork empties all of it, of the token the
-//     token's slots and collected_fees, of the coinbase validator_tokens and
-//     collected_fees (hd_ftc_sync, hd_ftc_tok, hd_ftc_cb, called before
-//     each read with the inputs of the key being read).
-//  3. hd_ent's lookup of an existing entry does more than return it in
-//     three cases only: tp_hit_acct (from hd_acct or sx_slot) retries a
-//     failed soft load of the account when tp_apend[ai] != 0; sx_sfind_s's
-//     tp_hit_slot marks the entry (px_touch) when px_rec == 1 and retries a
-//     failed soft load when tp_spend[e] != 0. A kept index is used only when
-//     none holds (hd_ftc_use); otherwise the lane calls hd_ent as before.
-//     hd_acct's memo (hd_ac), hd_map's (hd_mc) and their scratch words
-//     (hd_tw(20), hd_tw(21), hd_bp()[0..64]) are read by nothing else.
-const HD_FTC_N = 8;
-const HD_FTC_RING = 0;     // NonceManager slot 3
-const HD_FTC_CUR = 1;      // the token's currency, slot 4
-const HD_FTC_PAUSED = 2;   // the token's paused, slot 12
-const HD_FTC_S7 = 3;       // the token's slot 7 (transfer_policy_id)
-const HD_FTC_BIND = 4;     // the registry's token_transfer_policies[token]
-const HD_FTC_BFM = 5;      // the token's balances[fee manager]
-const HD_FTC_VT = 6;       // the fee manager's validator_tokens[coinbase]
-const HD_FTC_COLL = 7;     // the fee manager's collected_fees[coinbase][token]
-var hd_ftc_e: [u64; 8];    // entry + 1, 0 none
-var hd_ftc_gen: u64;       // sx_gen + 1 of the kept entries
-var hd_ftc_fork: u64;
-var hd_ftc_tv: u64;        // 1: the token group is for the token at hd_ftcb()
-var hd_ftc_cv: u64;        // 1: the coinbase group is for the coinbase at hd_ftcb() + 32
-var hd_ftc_hit: u64;       // stats
-var hd_fts_e: u64;         // balances[holder] in token: entry + 1
-var hd_fts_gen: u64;       // its sx_gen + 1
+// A state.tl entry's index stays what hd_ent returned until sx_reset ends
+// its generation: exec/state.tl's "gen Sx" protects the tables an index is
+// found in, and tl0c refuses a write of them outside sx_reset, sx_init,
+// sx_slot and sx_slookup (151). Kept indexes skip hd_ent (hd_acct, the key
+// word, sx_sfind) and the key's derivation (hd_map) on later transactions:
+//  - slots whose key is fixed for the block: the NonceManager's ring
+//    pointer (slot 3, hd_ftg_ring) and the fee manager's validator_tokens
+//    [coinbase] (hd_ftg_vt) are looked up in the tables by @pure_in(Sx)
+//    functions (they read only the tables and constants and write only
+//    their scratch: 152, 153), which the compiler memoises per generation,
+//    keyed by their chain- and block-stage arguments (@stage, 156);
+//  - slots keyed by the token (transaction stage: no memo) are kept in
+//    @cache(Sx) globals, which sx_reset empties (an entry kept anywhere
+//    else is 155, one read past a call that may reach sx_reset 154):
+//    hd_ftc_e, the token's currency (slot 4), paused (12) and policy word
+//    (7), the registry's token_transfer_policies[token], the token's
+//    balances[fee manager] and the fee manager's collected_fees[coinbase]
+//    [token], for the token and coinbase at hd_ftcb() (hd_ftc_tok and
+//    hd_ftc_cb check them before each read); hd_fts_e, balances[holder] in
+//    a token, so the TIP-20 lane takes the fee lane's balances[payer] entry
+//    as its balances[from] when the payer is the sender.
+// A kept index is taken with the hooks hd_ent's lookup of an existing entry
+// runs (hd_ftg_hit), so only the lookup is skipped. Values are always read
+// from the entry.
+const HD_FTC_N = 6;
+const HD_FTC_CUR = 0;      // the token's currency, slot 4
+const HD_FTC_PAUSED = 1;   // the token's paused, slot 12
+const HD_FTC_S7 = 2;       // the token's slot 7 (transfer_policy_id)
+const HD_FTC_BIND = 3;     // the registry's token_transfer_policies[token]
+const HD_FTC_BFM = 4;      // the token's balances[fee manager]
+const HD_FTC_COLL = 5;     // the fee manager's collected_fees[coinbase][token]
+@cache(Sx) var hd_ftc_e: [SxEnt; 6];   // entry + 1, 0 none
+@cache(Sx) var hd_ftc_tv: u64;   // 1: the token group is for the token at hd_ftcb()
+@cache(Sx) var hd_ftc_cv: u64;   // 1: collected_fees is for the coinbase at hd_ftcb() + 32
+@cache(Sx) var hd_fts_e: SxEnt;  // balances[holder] in token: entry + 1
 
 // 128 bytes: the token (0..20), the coinbase (32..52), hd_fts's token
 // (64..84) and holder (96..116).
@@ -146,26 +119,8 @@ var hd_ftc_b: u64;
     return 0;
 }
 
-// A new generation or fork: nothing kept.
-fn hd_ftc_sync() -> u64 {
-    let g = wadd(sx_gen, 1);
-    if hd_ftc_gen != g || hd_ftc_fork != gas_tempo {
-        let i = 0;
-        while i < HD_FTC_N fuel 8 {
-            hd_ftc_e[i] = 0;
-            i = i + 1;
-        }
-        hd_ftc_gen = g;
-        hd_ftc_fork = gas_tempo;
-        hd_ftc_tv = 0;
-        hd_ftc_cv = 0;
-    }
-    return 0;
-}
-
 // The token group (and collected_fees) for token tok20.
 @span(tok20, 20) fn hd_ftc_tok(tok20: u64) -> u64 {
-    hd_ftc_sync();
     let b = hd_ftcb();
     if hd_ftc_tv == 0 || hd_eqs(b, tok20, 20) == 0 {
         hd_ftc_drop(HD_FTC_CUR);
@@ -180,12 +135,10 @@ fn hd_ftc_sync() -> u64 {
     return 0;
 }
 
-// The coinbase group (and collected_fees) for coinbase cb20.
+// collected_fees for coinbase cb20.
 @span(cb20, 20) fn hd_ftc_cb(cb20: u64) -> u64 {
-    hd_ftc_sync();
     let b = hd_ftcb();
     if hd_ftc_cv == 0 || hd_eqs(b + 32, cb20, 20) == 0 {
-        hd_ftc_drop(HD_FTC_VT);
         hd_ftc_drop(HD_FTC_COLL);
         hd_copy(b + 32, cb20, 20);
         hd_ftc_cv = 1;
@@ -193,41 +146,40 @@ fn hd_ftc_sync() -> u64 {
     return 0;
 }
 
-// e, when hd_ent's lookup of its key would only return it (point 3 above);
-// SX_MAXS otherwise.
-fn hd_ftc_use(e: u64) -> u64 {
-    if px_rec != 0 || e >= SX_MAXS {
-        return SX_MAXS;
-    }
-    if tp_spend[e] != 0 {
-        return SX_MAXS;
+// What hd_ent's lookup of an existing entry e does besides finding it:
+// state.tl's hooks for its account (sx_slot's tp_hit_acct) and for the
+// entry (sx_sfind_s's sx_h_hit_slot: a failed soft load retried, px_touch
+// under TL_PARX); e.
+fn hd_ftg_hit(e: SxEnt) -> SxEnt {
+    if e >= SX_MAXS {
+        rt_fatal(95); return 0;
     }
     let ai = sx_ef(e, 0);
     if ai >= SX_MAXA {
-        return SX_MAXS;
+        rt_fatal(95); return 0;
     }
-    if tp_apend[ai] != 0 {
-        return SX_MAXS;
-    }
+    tp_hit_acct(ai);
+    sx_h_hit_slot(e);
     return e;
 }
 
-// The kept entry of slot c (after the group's sync with the key's inputs),
+// A kept entry + 1 (0: none): the entry, taken as hd_ent takes it, or
+// SX_MAXS: then the caller looks it up.
+fn hd_ftg_take(e1: SxEnt) -> SxEnt {
+    if e1 == 0 || e1 > SX_MAXS {
+        return SX_MAXS;
+    }
+    return hd_ftg_hit(e1 - 1);
+}
+
+// The kept entry of slot c (after the group's check of the key's inputs),
 // or SX_MAXS: then the caller looks it up and keeps it (hd_ftc_put).
-@pre(c < HD_FTC_N) fn hd_ftc_get(c: u64) -> u64 {
-    let v = hd_ftc_e[c];
-    if v == 0 || v > SX_MAXS {
-        return SX_MAXS;
-    }
-    let e = hd_ftc_use(v - 1);
-    if e < SX_MAXS {
-        hd_ftc_hit = wadd(hd_ftc_hit, 1);
-    }
-    return e;
+@pre(c < HD_FTC_N) fn hd_ftc_get(c: u64) -> SxEnt {
+    return hd_ftg_take(hd_ftc_e[c]);
 }
 
-@pre(c < HD_FTC_N) fn hd_ftc_put(c: u64, e: u64) -> u64 {
-    if px_rec == 0 && e < SX_MAXS {
+@pre(c < HD_FTC_N) fn hd_ftc_put(c: u64, e: SxEnt) -> u64 {
+    if e < SX_MAXS {
         hd_ftc_e[c] = e + 1;
     }
     return 0;
@@ -235,32 +187,135 @@ fn hd_ftc_use(e: u64) -> u64 {
 
 // balances[holder h20] in token tok20, kept by the fee lane: the entry, or
 // SX_MAXS.
-@span(tok20, 20, h20, 20) fn hd_fts_get(tok20: u64, h20: u64) -> u64 {
+@span(tok20, 20, h20, 20) fn hd_fts_get(tok20: u64, h20: u64) -> SxEnt {
     let v = hd_fts_e;
-    if v == 0 || v > SX_MAXS || hd_fts_gen != wadd(sx_gen, 1) {
+    if v == 0 || v > SX_MAXS {
         return SX_MAXS;
     }
     let b = hd_ftcb();
     if hd_eqs(b + 64, tok20, 20) == 0 || hd_eqs(b + 96, h20, 20) == 0 {
         return SX_MAXS;
     }
-    let e = hd_ftc_use(v - 1);
-    if e < SX_MAXS {
-        hd_ftc_hit = wadd(hd_ftc_hit, 1);
-    }
-    return e;
+    return hd_ftg_take(v);
 }
 
-@span(tok20, 20, h20, 20) fn hd_fts_put(tok20: u64, h20: u64, e: u64) -> u64 {
-    if px_rec != 0 || e >= SX_MAXS {
+@span(tok20, 20, h20, 20) fn hd_fts_put(tok20: u64, h20: u64, e: SxEnt) -> u64 {
+    if e >= SX_MAXS {
         return 0;
     }
     let b = hd_ftcb();
     hd_copy(b + 64, tok20, 20);
     hd_copy(b + 96, h20, 20);
     hd_fts_e = e + 1;
-    hd_fts_gen = wadd(sx_gen, 1);
     return 0;
+}
+
+// ---- generation Sx's lookups: memoised per generation ----------------------
+// The address word of the NonceManager (0x4e4f4e4345 00..) and of the fee
+// manager (0xfeec 00..): limbs 0..2 (state.tl words, little-endian limbs).
+@stage(chain) const HD_FTG_NM1 = 0x4500000000000000;
+@stage(chain) const HD_FTG_NM2 = 0x4e4f4e43;
+@stage(chain) const HD_FTG_FM2 = 0xfeec0000;
+
+// The entry + 1 of slot (account word aw, key word kw) as state.tl's tables
+// hold it now, or 0 when there is none yet: sx_lookup's probe for the
+// account and sx_slookup's for the entry, without sx_slookup's create.
+@pure_in(Sx) @span(aw, 32, kw, 32) fn hd_ftg_find(aw: u64, kw: u64) -> SxEnt {
+    let ah = sx_ahash_of(aw) & SX_AMASK;
+    let ai = SX_MAXA;
+    let p = 0;
+    while p < 131072 fuel 131072 {
+        let h = (ah + p) & SX_AMASK;
+        let e = sx_ah(h);
+        if e == 0 {
+            return 0;
+        }
+        if e > SX_MAXA {
+            return 0;
+        }
+        if sx_aeq(e - 1, aw) {
+            ai = e - 1;
+            break;
+        }
+        p = p + 1;
+    }
+    if ai >= SX_MAXA {
+        return 0;
+    }
+    let sh = sx_shash_of(ai, kw) & SX_SMASK;
+    let q = 0;
+    while q < 1048576 fuel 1048576 {
+        let h = (sh + q) & SX_SMASK;
+        let e = sx_sh(h);
+        if e == 0 {
+            return 0;
+        }
+        if e > SX_MAXS {
+            return 0;
+        }
+        let x = e - 1;
+        if sx_ef(x, 0) == ai && sx_weq(sx_ent(x) + 8, kw) {
+            return e;
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// 160 bytes of scratch for Sx's lookups: a preimage (0..64), its digest
+// (64..96), an account word (96..128) and a key word (128..160). Only Sx's
+// pure functions name it.
+var hd_ftg_s: [u8; 160];
+
+// The NonceManager's expiring_nonce_ring_ptr (slot 3): entry + 1, or 0.
+@pure_in(Sx) fn hd_ftg_ring() -> SxEnt {
+    let s = bufaddr(hd_ftg_s);
+    store64(s + 96, 0);
+    store64(s + 104, HD_FTG_NM1);
+    store64(s + 112, HD_FTG_NM2);
+    store64(s + 120, 0);
+    store64(s + 128, HD_RING_PTR);
+    store64(s + 136, 0);
+    store64(s + 144, 0);
+    store64(s + 152, 0);
+    return hd_ftg_find(s + 96, s + 128);
+}
+
+// The fee manager's validator_tokens[coinbase] (keccak256(pad32(coinbase) .
+// pad32(0)), as hd_map makes it), the coinbase as its address word's limbs
+// c0 c1 c2: entry + 1, or 0.
+@pure_in(Sx, keccak256) @stage(c0: block, c1: block, c2: block) fn hd_ftg_vt(c0: u64, c1: u64, c2: u64) -> SxEnt {
+    let s = bufaddr(hd_ftg_s);
+    store64(s, 0);
+    store64(s + 8, bswap(c2));
+    store64(s + 16, bswap(c1));
+    store64(s + 24, bswap(c0));
+    store64(s + 32, 0);
+    store64(s + 40, 0);
+    store64(s + 48, 0);
+    store64(s + 56, bswap(HD_FM_VALIDATOR));
+    keccak256(s, 64, s + 64);
+    store64(s + 96, 0);
+    store64(s + 104, 0);
+    store64(s + 112, HD_FTG_FM2);
+    store64(s + 120, 0);
+    store64(s + 128, bswap(load64(s + 88)));
+    store64(s + 136, bswap(load64(s + 80)));
+    store64(s + 144, bswap(load64(s + 72)));
+    store64(s + 152, bswap(load64(s + 64)));
+    return hd_ftg_find(s + 96, s + 128);
+}
+
+// Limb k (0..2) of the address word of the 20 bytes at a20 (w_from_be's
+// 20-byte form): the block's coinbase, read once per transaction.
+@stage(return: block) @span(a20, 20) fn hd_ftg_limb(a20: u64, k: u64) -> u64 {
+    if k == 0 {
+        return bswap(load64(a20 + 12));
+    }
+    if k == 1 {
+        return bswap(load64(a20 + 4));
+    }
+    return bswap(load64(a20)) >> 32;
 }
 
 // ---- the replay hash, its seen slot and the ring slots, hashed ahead --------
@@ -571,14 +626,12 @@ var hd_ftk_nmk: u64;           // stats: records made
     let k = b + 64;
     let w = b + 128;
     // the pointer: expiring_nonce_ring_ptr, slot 3 (a u32 in its word)
-    hd_ftc_sync();
-    let ep = hd_ftc_get(HD_FTC_RING);
+    let ep = hd_ftg_take(hd_ftg_ring());
     if ep < SX_MAXS {
         hd_warm(hd_a_nonce, ep);     // hd_ftn_ent's marks
     } else {
         hd_u64_32(k, HD_RING_PTR);
         ep = hd_ftn_ent(k);
-        hd_ftc_put(HD_FTC_RING, ep);
     }
     let pw = sx_ent(ep) + 40;
     let ptr = w_low64(pw);
@@ -671,10 +724,10 @@ var hd_ft_c: [u64; 4];
 // hd_fr (resolve_fee_context's read log) is left empty: only hd_exec_tx's
 // non-0x76 path and simulations replay it, and they resolve generically.
 var hd_ftf_on: u64;   // 1: hd_ftf_resolve took this tx; 2: hd_ftf_pre collected its fee
-var hd_ftf_eb: u64;   // entry: balances[payer] in the fee token
-var hd_ftf_ec: u64;   // entry: the fee token's currency (slot 4)
-var hd_ftf_ev: u64;   // entry: the fee manager's validator_tokens[coinbase]
-var hd_ftf_ef: u64;   // entry: balances[fee manager] in the fee token
+@cache(Sx) var hd_ftf_eb: SxEnt;   // entry: balances[payer] in the fee token
+@cache(Sx) var hd_ftf_ec: SxEnt;   // entry: the fee token's currency (slot 4)
+@cache(Sx) var hd_ftf_ev: SxEnt;   // entry: the fee manager's validator_tokens[coinbase]
+@cache(Sx) var hd_ftf_ef: SxEnt;   // entry: balances[fee manager] in the fee token
 
 // 256 bytes of scratch: the payer's balance slot (0..32), the fee manager's
 // (32..64), a key (64..96), a value's 32 bytes (96..128), two words
@@ -823,14 +876,13 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
     let v = b + 96;
     // np_fee_warm: validator_tokens[coinbase], which must name the fee
     // token (zero: pathUSD)
-    hd_ftc_cb(env + BE_COINBASE);
-    let ev = hd_ftc_get(HD_FTC_VT);
+    let cb = env + BE_COINBASE;
+    let ev = hd_ftg_take(hd_ftg_vt(hd_ftg_limb(cb, 0), hd_ftg_limb(cb, 1), hd_ftg_limb(cb, 2)));
     if ev < SX_MAXS {
         hd_warm(hd_afm(), ev);
     } else {
-        hd_map(k, env + BE_COINBASE, 20, HD_FM_VALIDATOR);
+        hd_map(k, cb, 20, HD_FM_VALIDATOR);
         ev = hd_ftf_ent(hd_afm(), k);
-        hd_ftc_put(HD_FTC_VT, ev);
     }
     hd_ftf_be(ev, v);
     if hd_iszero(v, 32) {
