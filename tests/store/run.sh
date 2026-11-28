@@ -157,14 +157,12 @@ part 2 && [ -f tests/store/v2_kill.sh ] && { sh tests/store/v2_kill.sh ${V2_KILL
 part 1 && [ -f tests/store/v3_pf.sh ] && { sh tests/store/v3_pf.sh || fail=1; }
 # the bloat holders WORKLOAD=cold loads send to (scripts/storage/holders.py)
 part 1 && [ -f tests/store/holders.sh ] && { sh tests/store/holders.sh || fail=1; }
-# datadir v2 import (store/v2_import.tl, datadir tool V2=1) against datadir v1; needs python3
+# datadir v2 import (store/v2_import.tl): workers, buckets and preimages alike; needs python3
 part 1 && [ -f tests/store/v2_import.sh ] && command -v python3 >/dev/null && { sh tests/store/v2_import.sh || fail=1; }
-# datadir v1 (tool, tl-datadir, node store load) on the disk engine; needs
-# bash, python3 and jq.
+# datadir v2 (Store Format 3: the datadir tool over store/v2.tl,
+# tl-datadir); needs bash, python3 and jq.
 if part 2 && [ -f tests/store/datadir.sh ] && command -v python3 >/dev/null && command -v jq >/dev/null; then
     bash tests/store/datadir.sh || fail=1
-    # the same on datadir v2 (Store Format 3, the tool over store/v2.tl)
-    DATADIR_V2=1 bash tests/store/datadir.sh || fail=1
 fi
 # io_uring batched page reads (store/uring.tl) and the device batch API.
 part 2 && [ -f tests/store/uring.sh ] && { sh tests/store/uring.sh || fail=1; }

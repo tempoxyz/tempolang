@@ -21,9 +21,9 @@
 set -eu
 TLC=$1; O=$2
 S=src-tl
-# STATE_FILES=disk (node/state_disk.tl: the state in a datadir v1 store) or full
+# STATE_FILES=full (the default), disk2 (node/state_disk2.tl over datadir v2)
 # or disk3 (node/state_disk3.tl: the backend at layer 2, docs/engine/disk3.md)
-case "${STATE_FILES:-}" in disk) export STATE_FILES=disk;; disk2) export STATE_FILES=disk2;; disk3) export STATE_FILES=disk3;; *) export STATE_FILES=full;; esac
+case "${STATE_FILES:-}" in disk) echo "build-validator: STATE_FILES=disk (datadir v1) was deleted; use disk2 or disk3" >&2; exit 2;; disk2) export STATE_FILES=disk2;; disk3) export STATE_FILES=disk3;; *) export STATE_FILES=full;; esac
 . "$S/node/sources.sh" > /dev/null
 # the follower's JSON-RPC ("H <port>" on the node input; node/val_rpc.tl
 # joins it to the validator: its pool feeds the mempool, committed blocks

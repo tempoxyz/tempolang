@@ -722,7 +722,7 @@ var spv_k: [u8; 16] = "TL_SPLITVAL=";
 var spv_dflt: u64;            // TL_SPLITVAL's default: 1 in the full validator
                               // (node/val_glue.tl's H line), 0 where no node/spv.tl forks it;
                               // over a disk store (st_fetch) 0, and on only when the store
-                              // serves forked readers (st_fork_rd, node/state_disk.tl)
+                              // serves forked readers (st_fork_rd, node/state_disk2.tl)
 fn spv_env() -> u64 {
     return imp_env(bufaddr(spv_k), 12, spv_dflt * (1 - st_fetch)) * (1 - st_fetch + st_fetch * st_fork_rd);  // st_fetch, st_fork_rd: 0 or 1
 }
@@ -731,7 +731,7 @@ var spv_rdy: u64;
 var spv_gin: u64;
 var spv_hdr: [u8; 16];
 var spv_rh: [u8; 152];        // a ready record's header
-var spv_wq: [u8; 8];          // where a reader's store entries are (type 3, node/state_disk.tl)
+var spv_wq: [u8; 8];          // where a reader's store entries are (type 3)
 var spv_ob: u64;              // op 6's payload scratch
 var spv_n_rput: u64;          // ready records written (mempool)
 var spv_n_rdrop: u64;         // and refused, the ring full

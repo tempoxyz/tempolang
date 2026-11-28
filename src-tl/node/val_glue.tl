@@ -4117,7 +4117,7 @@ var vg_sr_n: u64;
 var vg_m_sdk: [u8; 40] = " disk state ahead of the block store ";
 
 fn vg_store_replay() -> u64 {
-    // STATE_FILES=disk: the node's store already holds the state of every
+    // STATE_FILES=disk2 and disk3: the node's store already holds the state of every
     // block up to sb; those blocks are anchored, not executed again
     let sb = vgl_sf_store_block();
     if bs_n == 0 || vt_have_tip == 0 {

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# tests/store/datadir.sh: tempolang datadir v1 (Store Format 2): the datadir
-# tool (src-tl/store/datadir.tl over the eng_* API, built by
-# scripts/harness/build-datadir.sh), scripts/harness/tl-datadir and
-# node/store_load.tl, on the TEST-ONLY engine stub
-# (src-tl/store/drivers/eng_mem_stub.tl) until src-tl/store/eng.tl lands.
+# tests/store/datadir.sh: tempolang datadir v2 (Store Format 3): the
+# datadir tool (src-tl/store/datadir.tl over store/v2_eng.tl's eng_* API,
+# built by scripts/harness/build-datadir.sh, state.v2 with slot preimages
+# kept so db-state and dump-lines have raw keys) and
+# scripts/harness/tl-datadir.
 #
 # Roots are checked against drivers/node_state_full.tl (the node's own state
 # stack) fed with tests/store/datadir_oracle.py's model of what Rust tempo
@@ -11,11 +11,8 @@
 # value on a repeated key, regenesis replacing synced accounts whole.
 # db-state is checked byte for byte against the worked example in
 # RUST_SEMANTICS.md 5 (ValidatorConfigV2 of the dev genesis).
-#
-# DATADIR_V2=1: the same checks on datadir v2 (Store Format 3: the tool
-# built V2=1 over store/v2.tl, state.v2, slot preimages kept so db-state
-# and dump-lines have raw keys), but node/store_load.tl's (it reads v1) and
-# genesis_collisions (v2 keeps the larger value without counting).
+# (Datadir v1, Store Format 2 over store/eng.tl, and node/store_load.tl,
+# which loaded it into a full node, were deleted.)
 # Usage: bash tests/store/datadir.sh        (about 10 s; 1 core)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -27,15 +24,12 @@ FAIL=0
 ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
 bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
 eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2' want '$3'"; fi; }
-V2=${DATADIR_V2:-0} SF=state.kv FMT=2
-if [ "$V2" = 1 ]; then SF=state.v2 FMT=3; export TL_DATADIR_V2=1 TL_V2_PREIMAGES=1; fi
-# v1eq: a check of what only datadir v1 has (store_load.tl, collision counts)
-v1eq() { if [ "$V2" = 0 ]; then eq "$@"; fi; }
+SF=state.v2 FMT=3
+export TL_DATADIR_V2=1 TL_V2_PREIMAGES=1
 
 # ---- builds ----
 TOOL=$W/datadir_tool
-V2=$V2 nice sh scripts/harness/build-datadir.sh "$TOOL"
-nice sh tests/store/build_store_load.sh "$W/nsl"
+nice sh scripts/harness/build-datadir.sh "$TOOL"
 build_oracle() {
   local S=src-tl TLC=tests/store/tlc
   export STATE_FILES=full
@@ -77,12 +71,6 @@ eq "init alloc_root = vector" "$(echo "$OUT" | tkv alloc_root)" "$VEC"
 eq "init accounts" "$(echo "$OUT" | tkv accounts)" "$(grep -c '^A' "$W/g.lines")"
 "$TOOL" dump-lines "$W/a.kv" > "$W/a.lines"
 eq "init: dump-lines root (node_state_full) = vector" "$(oroot "$W/a.lines")" "$VEC"
-# store_load.tl reads the node input (genesis lines, then F <store>)
-nsl() { if [ "$V2" = 0 ]; then { cat "$1"; echo "F $2"; } | "$W/nsl"; fi; }
-OUT=$(nsl "$W/g.lines" "$W/a.kv")
-v1eq "init: store_load root" "$(echo "$OUT" | tkv node_root)" "$VEC"
-v1eq "init: store_load block 0 root" "$(echo "$OUT" | tkv genesis_root)" "$VEC"
-v1eq "init: store_load store root" "$(echo "$OUT" | tkv store_root)" "$VEC"
 
 # ---- a small synthetic dump ----
 # random slots over three genesis tokens/precompiles, two blocks each, zero
@@ -117,13 +105,8 @@ echo "$OUT"
 eq "import root = model root (node_state_full)" "$(echo "$OUT" | troot)" "$M1"
 eq "import alloc_root = vector" "$(echo "$OUT" | tkv alloc_root)" "$VEC"
 eq "import entries = non-zero dump entries" "$(echo "$OUT" | tkv entries)" "$NZ"
-v1eq "import genesis_collisions" "$(echo "$OUT" | tkv genesis_collisions)" 2
 "$TOOL" dump-lines "$W/a.kv" > "$W/b.lines"
 eq "import: dump-lines root (node_state_full)" "$(oroot "$W/b.lines")" "$M1"
-OUT=$(nsl "$W/g.lines" "$W/a.kv")
-v1eq "import: store_load block 0 root = alloc root" "$(echo "$OUT" | tkv genesis_root)" "$VEC"
-v1eq "import: store_load node root" "$(echo "$OUT" | tkv node_root)" "$M1"
-v1eq "import: store_load slots = model slots" "$(echo "$OUT" | tkv slots)" "$(grep -c '^S' "$W/m1.lines")"
 eq "collision: genesis slot takes the larger dump value" \
   "$("$TOOL" slots "$W/a.kv" "$P0" | awk -v s="${GS[0]}" '$3 "" == s "" { print $4 }')" "$(printf 'f%.0s' $(seq 64))"
 eq "collision: genesis value kept over a smaller dump value" \
@@ -160,7 +143,6 @@ M3=$(oroot "$W/m3.lines")
 OUT=$("$TOOL" import "$W/c.kv" "$W/d3.bin" < "$W/g.lines")
 eq "repeated keys: import root = model root (node_state_full)" "$(echo "$OUT" | troot)" "$M3"
 eq "repeated keys: entries = non-zero dump entries" "$(echo "$OUT" | tkv entries)" 14
-v1eq "repeated keys: genesis_collisions" "$(echo "$OUT" | tkv genesis_collisions)" 5
 sv() { "$TOOL" slots "$W/c.kv" "$1" | awk -v s="$2" '$3 "" == s "" { print $4 }'; }
 eq "repeated keys: K1 keeps its first, larger value" "$(sv "$P1" "$(printf 'a1%.0s' $(seq 32))")" "$(printf '%064x' 5)"
 eq "repeated keys: K2 keeps its larger value from a later block" "$(sv "$P1" "$(printf 'b2%.0s' $(seq 32))")" "$(printf '%064x' 9)"
@@ -170,8 +152,6 @@ eq "repeated keys: genesis value kept over repeated smaller dump values" "$(sv "
   "$(awk -v a="$P0" -v s="${GX[1]}" '$1 == "S" && $2 "" == a "" && $3 "" == s "" { print $4 }' "$W/g.lines")"
 "$TOOL" dump-lines "$W/c.kv" > "$W/c.lines"
 eq "repeated keys: dump-lines = model lines" "$(grep '^S' "$W/c.lines" | sort | md5sum)" "$(grep '^S' "$W/m3.lines" | sort | md5sum)"
-OUT=$(nsl "$W/g.lines" "$W/c.kv")
-v1eq "repeated keys: store_load node root" "$(echo "$OUT" | tkv node_root)" "$M3"
 
 # ---- db-state (reth JSON) ----
 cat > "$W/vc2.json" <<'EOF'
@@ -231,7 +211,7 @@ hdr TEMPOSB 1 0 "$P0" 2 100 > "$W/e5.bin"; dump_err "a truncated entry" "$W/e5.b
 hdr TEMPOSB 1 0 0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed 1 64 > "$W/e7.bin"; dump_err "an address missing from genesis" "$W/e7.bin"
 
 # ---- tl-datadir, harness argv ----
-export TL_DATADIR_TOOL=$TOOL TL_DATADIR_V1=1
+export TL_DATADIR_TOOL=$TOOL
 D=$W/datadir
 H=scripts/harness/tl-datadir
 eq "store-format" "$($H store-format)" "$FMT"
@@ -246,8 +226,6 @@ $H node-input --datadir "$D" > "$W/ni"
 eq "node-input ends with F <state.kv>" "$(tail -1 "$W/ni")" "F $D/tempolang/$SF"
 eq "node-input starts with the L sizes" "$(head -1 "$W/ni" | awk '{ print $1, NF, ($3 > 16777216) }')" "L 6 1"
 eq "node-input genesis lines" "$(sed '1d;$d' "$W/ni" | md5sum)" "$(md5sum < "$W/g.lines")"
-OUT=""; [ "$V2" = 1 ] || OUT=$("$W/nsl" < "$W/ni")
-v1eq "node-input: store_load node root = store root" "$(echo "$OUT" | tkv node_root)/$(echo "$OUT" | tkv store_root)" "$M1/$M1"
 G9=$W/other.json
 jq '.config.chainId = 99' "$G" > "$G9"
 rc=0; $H init --chain "$G9" --datadir "$D" 2> /dev/null || rc=$?
@@ -255,23 +233,22 @@ eq "init refuses a different genesis" "$rc" 2
 # genesis / run-dir / initialized (the front's node path), v0's contract
 eq "initialized" "$($H initialized --datadir "$D" && echo yes)" yes
 eq "not initialized" "$($H initialized --datadir "$W/none" || echo no)" no
-eq "store-format of the datadir" "$(TL_DATADIR_V1=0 $H store-format --datadir "$D")" "$FMT"
+eq "store-format of the datadir" "$(TL_DATADIR_V2=0 $H store-format --datadir "$D")" "$FMT"
 eq "run-dir" "$($H run-dir --datadir "$D")" "$(readlink -m "$D")/tempolang/run"
 GJ=$($H genesis --datadir "$D")
 eq "genesis = header genesis with the state alloc" "$(jq -S -c . "$GJ" | md5sum)" \
   "$(jq -S -c '.alloc |= with_entries(.key |= ascii_downcase)' "$G" | md5sum)"
 rc=0; $H run-dir --datadir "$W/none" > /dev/null 2>&1 || rc=$?
 eq "run-dir refuses a datadir that is not initialized" "$rc" 2
-# v0 is the default for new datadirs (the node does not link store_load.tl
-# yet); TL_DATADIR_V1=0 makes v0, and an existing v0 datadir stays v0
-# without TL_DATADIR_V1
-v1eq "store-format without TL_DATADIR_V1" "$(TL_DATADIR_V1= $H store-format)" 1
-eq "store-format with TL_DATADIR_V1=0" "$(TL_DATADIR_V1=0 $H store-format)" 1
+# TL_DATADIR_V2=0 makes v0 (the default for new datadirs outside a
+# disk2/disk3 bundle), and an existing v0 datadir stays v0 with
+# TL_DATADIR_V2=1
+eq "store-format with TL_DATADIR_V2=0" "$(TL_DATADIR_V2=0 $H store-format)" 1
 D0=$W/datadir0
-TL_DATADIR_V1=0 $H init --chain "$G" --datadir "$D0" > /dev/null
-TL_DATADIR_V1=0 $H init-from-binary-dump --chain "$G" --datadir "$D0" "$W/d1.bin" > /dev/null
-eq "v0 datadir" "$(cat "$D0/tempolang-v0/STORE_FORMAT")/$([ -e "$D0/tempolang" ] && echo v1 || echo none)" 1/none
-eq "v0 is kept without TL_DATADIR_V1" "$(TL_DATADIR_V1= $H store-format --datadir "$D0")/$(TL_DATADIR_V1= $H node-input --datadir "$D0" | tail -1)" "1/F $(readlink -m "$D0")/tempolang-v0/dump"
+TL_DATADIR_V2=0 $H init --chain "$G" --datadir "$D0" > /dev/null
+TL_DATADIR_V2=0 $H init-from-binary-dump --chain "$G" --datadir "$D0" "$W/d1.bin" > /dev/null
+eq "v0 datadir" "$(cat "$D0/tempolang-v0/STORE_FORMAT")/$([ -e "$D0/tempolang" ] && echo v2 || echo none)" 1/none
+eq "v0 is kept with TL_DATADIR_V2=1" "$($H store-format --datadir "$D0")/$($H node-input --datadir "$D0" | tail -1)" "1/F $(readlink -m "$D0")/tempolang-v0/dump"
 eq "v0 run-dir" "$($H run-dir --datadir "$D0")" "$(readlink -m "$D0")/tempolang-v0/run"
 
 # ---- regenesis ----
@@ -296,12 +273,8 @@ if grep -q 'warning: synced account state root differs' "$W/rg.err"; then ok "re
 eq "regenesis: P0's bloat replaced by the new genesis storage" "$("$TOOL" slots "$D/tempolang/$SF" "$P0" | wc -l)" 1
 eq "regenesis: db-state VC2 slots" "$($H db-state -q db --datadir "$D" --chain "$G2" state --format json --limit 144 "$VC2" | jq '.storage | length')" 2
 eq "regenesis: genesis.json is the new genesis" "$(md5sum < "$D/tempolang/genesis.json")" "$(md5sum < "$G2")"
-# the node after regenesis: block 0 is G2's (its alloc-only root), block 1
-# runs on the store's state, which keeps G's P1 and P3 and lacks G2's new
-# account (the store overrides the alloc)
-OUT=""; [ "$V2" = 1 ] || OUT=$($H node-input --datadir "$D" | "$W/nsl")
-v1eq "regenesis: store_load block 0 root = new genesis root" "$(echo "$OUT" | tkv genesis_root)" "$("$TOOL" alloc-root < "$W/g2.lines")"
-v1eq "regenesis: store_load node root = store root = model" "$(echo "$OUT" | tkv node_root)/$(echo "$OUT" | tkv store_root)" "$M2/$M2"
+# the store keeps G's P1 and P3 and lacks G2's new account (it overrides
+# the alloc)
 eq "regenesis: the store keeps G's P1 and P3, not G2's" "$("$TOOL" slots "$D/tempolang/$SF" "$P1" | md5sum)/$("$TOOL" slots "$D/tempolang/$SF" "$P3" | md5sum)" "$P13"
 rc=0; $H regenesis --chain "$G2" --datadir "$D" --sync-genesis-account 0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed > /dev/null 2>&1 || rc=$?
 eq "regenesis refuses an account missing from the new alloc" "$rc" 3

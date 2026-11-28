@@ -626,7 +626,7 @@ fn ovl_commit(d32: u64) -> u64 {
     }
     sf_position(x);
     if st_fetch == 1 {
-        // the disk store (node/state_disk.tl): the path is final
+        // the disk store (node/state_disk2.tl): the path is final
         st_back(ST_BK_FINAL, sf_ov_num[x], 0, 0);
     }
     // the mempool process's stream: each overlay on the committed path,
@@ -899,7 +899,7 @@ fn sfh_file_journal() -> u64 {
     return sfh_close(c, st_number);
 }
 
-// STATE_FILES=disk (node/state_disk.tl): the last block committed into the
+// STATE_FILES=disk2 (node/state_disk2.tl): the last block committed into the
 // node's store, whose state the tables then stand on (0: a fresh store, or
 // memory mode). A restart anchors at it (val_glue.tl's vg_store_replay).
 fn sf_store_block() -> u64 {
@@ -919,7 +919,7 @@ fn bk_state_commit() -> u64 {
     }
     sf_tpos = 0;
     if st_fetch == 1 && st_in_block == 1 {
-        // the disk store (node/state_disk.tl): the block is final
+        // the disk store (node/state_disk2.tl): the block is final
         st_back(ST_BK_FINAL, st_number, 0, 0);
     }
     return st_commit_one();

@@ -180,7 +180,7 @@ cp "$W/dump.bin" "$W/dump_bad.bin"
 python3 -I -c 'import sys; f = open(sys.argv[1], "r+b"); f.seek(40 + 64 * 5 + 63); b = f.read(1); f.seek(-1, 1); f.write(bytes([b[0] ^ 1]))' "$W/dump_bad.bin"
 sh src-tl/node/genesis.sh "$G" - > "$W/g.lines"
 dd_env() { # dd_env <state>: tl-datadir's environment for that backend
-  if v2st "$1"; then echo "TL_DATADIR_V2=1 TL_DATADIR_TOOL=$DT"; else echo "TL_DATADIR_V1=0"; fi
+  if v2st "$1"; then echo "TL_DATADIR_V2=1 TL_DATADIR_TOOL=$DT"; else echo "TL_DATADIR_V2=0"; fi
 }
 # shellcheck disable=SC2046
 tld() { local st=$1; shift; env $(dd_env "$st") bash scripts/harness/tl-datadir "$@"; }

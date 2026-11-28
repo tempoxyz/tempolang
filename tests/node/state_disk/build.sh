@@ -1,11 +1,10 @@
 #!/bin/sh
 # Builds src-tl/drivers/node_state_disk.tl over the node's state stack in one
-# STATE_FILES mode (full: node/store_load.tl walks the store into the
-# tables; disk: node/state_disk.tl opens it), as
-# tests/store/build_store_load.sh builds node_store_load.
-# disk2: node/state_disk2.tl over datadir v2 (store/v2.tl).
-# disk3: node/state_disk3.tl, the backend itself (docs/engine/disk3.md).
-# Usage: sh tests/node/state_disk/build.sh full|disk|disk2|disk3 OUT (KEEP_TMPD=1 keeps the generated helpers;
+# STATE_FILES mode: full (the reference: the state-bloat dump given as the
+# store argument loads into the tables, prestate_bloat_file), disk2
+# (node/state_disk2.tl over datadir v2, store/v2.tl) or disk3
+# (node/state_disk3.tl, the backend itself, docs/engine/disk3.md).
+# Usage: sh tests/node/state_disk/build.sh full|disk2|disk3 OUT (KEEP_TMPD=1 keeps the generated helpers;
 # disk3 only: DRIVER=file links that driver in place of drivers/node_state_disk.tl)
 set -eu
 cd "$(dirname "$0")/../../.."
@@ -13,10 +12,8 @@ MODE=$1
 OUT=$2
 TLC=tests/store/tlc
 S=src-tl
+case $MODE in full|disk2|disk3) ;; *) echo "state_disk/build.sh: mode full, disk2 or disk3" >&2; exit 2;; esac
 export STATE_FILES=$MODE
-# full mode walks the store with node/store_load.tl, which sources.sh links
-# (with the engine) only with STORE_LOAD=1
-if [ "$MODE" = full ]; then export STORE_LOAD=1; fi
 . "$S/node/sources.sh" > /dev/null
 T=$S/store
 K="$S/crypto/keccak.tl $S/crypto/keccak_f.tl"
@@ -39,8 +36,11 @@ fi
 # eng_kept_fast: blocks the store finalized from a kept root (disk2's one
 # root per block; 0 elsewhere)
 echo 'fn eng_kept_fast() -> u64 { return 0; }' > "$TMPD/kept0.tl"
+# eng_root: the store's own root, which the driver reads only over a disk
+# store (st_fetch 1); full mode has none
+echo 'fn eng_root(out: u64) -> u64 { exit(88); return 0; }' >> "$TMPD/kept0.tl"
 # the pipelined validator's store interface (W3) for the driver's pipeline
-# phase: full and disk root at pp_st_defer and keep the root for
+# phase: full roots at pp_st_defer and keep the root for
 # pp_st_attach (disk2 links node/state_disk2_pipe.tl)
 cat > "$TMPD/pp_fake.tl" <<'PPEOF'
 var pp_fk_root: [u8; 32];
@@ -54,8 +54,7 @@ fn d_pipe_stat() -> u64 { return 0; }
 fn d_seen_note(k32: u64) -> u64 { return 0; }
 @legacy;
 PPEOF
-EXTRA="$S/node/store_load.tl $TMPD/kept0.tl $TMPD/pp_fake.tl"
-if [ "$MODE" = disk ]; then EXTRA="$S/node/state_disk.tl $TMPD/kept0.tl $TMPD/pp_fake.tl"; fi
+EXTRA="$S/node/store_load_stub.tl $TMPD/kept0.tl $TMPD/pp_fake.tl"
 if [ "$MODE" = disk3 ]; then
   # node/state_disk3.tl is the whole backend (no state.tl, state_full.tl or
   # mpt_mem.tl): the driver's helpers from those files, its store root

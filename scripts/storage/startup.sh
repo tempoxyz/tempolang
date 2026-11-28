@@ -37,8 +37,7 @@ if [ "$impl" = tempolang ] && impl_cli "$impl"; then
   # tempolang's front ($TL_FRONT, a STATE_FILES=disk2 or disk3 bundle) runs validators
   # only, so its node is the one validator of a generate-devnet genesis (plain
   # keys; generate-localnet's are age-encrypted) that regenesis wrote into the
-  # v2 datadir import.sh left, as the benchmark and tests/harness/disk-net.sh
-  # do. That setup runs once per datadir, unmeasured; ready_s is then the
+  # v2 datadir import.sh left, as the benchmark does. That setup runs once per datadir, unmeasured; ready_s is then the
   # node's start to its first eth_blockNumber answer, as for reth. No peers:
   # it serves RPC and proposes alone.
   [ -d "$dd" ] || { sb_emit startup "$impl" "$ds" supported 0 bool; exit 0; }

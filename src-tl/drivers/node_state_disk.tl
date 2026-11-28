@@ -1,12 +1,15 @@
-// STATE_FILES=full against STATE_FILES=disk (node/state_disk.tl): the
-// overlay workload of drivers/node_state_full.tl over a datadir v1 store,
-// built once per mode; tests/node/state_disk/run.sh diffs the two runs.
+// STATE_FILES=full against the disk stores (disk2: node/state_disk2.tl,
+// disk3: node/state_disk3.tl): the overlay workload of
+// drivers/node_state_full.tl, built once per mode
+// (tests/node/state_disk/build.sh); tests/node/state_disk2/run.sh and
+// state_disk3/run.sh diff the runs.
 //
 //   node_state_disk <steps> <seed> 0 <full-root period> <store> [print]
 //     < genesis lines
 //     loads the genesis lines, then the store as the node input's F line
-//     does (prestate_load_file: full mode walks it into the tables, disk
-//     mode opens it), then runs the workload: node_state_full's writes
+//     does (prestate_load_file: full mode loads a state-bloat dump into the
+//     tables, the disk modes open a datadir v2 store imported from it),
+//     then runs the workload: node_state_full's writes
 //     plus reads (sload, exists, has_storage, code) folded into a running
 //     checksum, and destroys. print 1: an "R <tag> <step> <root> <sum>"
 //     line at every root check and a "C <block> <root>" line at every

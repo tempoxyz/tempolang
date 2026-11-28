@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # tests/node/state_disk3/run.sh: STATE_FILES=disk3 (node/state_disk3.tl,
 # the backend at layer 2 over the record table store/v3_rt.tl and datadir
-# v2; docs/engine/disk3.md) against STATE_FILES=full, as
-# tests/node/state_disk3/run.sh does for disk3. One genesis and dump
-# imported twice: into a datadir v1 store (full mode walks it into its
-# tables) and a datadir v2 store (disk3 opens it), with slot preimages and
-# without; both start at the same root. Then drivers/node_state_disk.tl's
+# v2; docs/engine/disk3.md) against STATE_FILES=full. One genesis and
+# dump: full mode loads the dump into its tables (prestate_bloat_file, as
+# a v0 datadir's node does) and disk3 opens it imported into a datadir v2
+# store, with slot preimages and without; both start at the same root.
+# Then drivers/node_state_disk.tl's
 # overlay workload (random blocks on random parents, checkpoints and
 # reverts, seals, aborts, drops, finality commits, destroys, has_storage
 # and exists reads, 48 pipelined blocks, stacked blocks, a 1,048,576-write
@@ -13,9 +13,8 @@
 # disk3 the store's own root after every commit the head's, and at least 40
 # of the 48 pipelined blocks finalized from their kept roots (one root per
 # block).
-# Restart: disk3's store, reopened, starts at its last commit's root; the
-# v1 disk node with the same seed reaches the same commits, and a second
-# workload on each reopened store is alike.
+# Restart: disk3's store, reopened, starts at its last commit's root and
+# a second workload passes the run's own checks.
 # Kills: each seed's disk3 run, on a fresh copy, killed (SIGKILL) early and
 # later; the reopened store starts at the import's root, one of the seed's
 # commits or a sealed block below one, and passes a second workload.
@@ -65,21 +64,20 @@ ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
 bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
 
 nice sh tests/node/state_disk/build.sh full "$W/sf" > /dev/null
-nice sh tests/node/state_disk/build.sh disk "$W/sd" > /dev/null
 nice sh tests/node/state_disk/build.sh disk3 "$W/s3" > /dev/null
-nice sh scripts/harness/build-datadir.sh "$W/dt" > /dev/null
 V2=1 nice sh scripts/harness/build-datadir.sh "$W/dt2" > /dev/null
 sh src-tl/node/genesis.sh tests/store/vectors/tempo_dev.json - > "$W/g.lines"
 P0=0x20c0000000000000000000000000000000000000
 P1=0x20c0000000000000000000000000000000000001
 FE=0xfeec000000000000000000000000000000000000
 python3 -I tests/store/temposb_gen.py "$W/d1.bin" "$P0,$P1,$FE" 1500 --blocks-per-addr 2 --seed 7 --zero-every 7 --dup-every 11
-"$W/dt" import "$W/a.kv" "$W/d1.bin" < "$W/g.lines" > "$W/imp.out"
 TL_V2_PREIMAGES=1 TL_V2_BUCKET=16 "$W/dt2" import "$W/a.v2" "$W/d1.bin" < "$W/g.lines" > "$W/imp2.out"
 TL_V2_BUCKET=16 "$W/dt2" import "$W/n.v2" "$W/d1.bin" < "$W/g.lines" > /dev/null
-ROOT=$(sed -n 's/.* root=0x\([0-9a-f]*\).*/\1/p' "$W/imp.out" | head -1)
 ROOT2=$(sed -n 's/.* root=0x\([0-9a-f]*\).*/\1/p' "$W/imp2.out" | head -1)
-[ -n "$ROOT" ] && [ "$ROOT" = "$ROOT2" ] && ok "v1 and v2 imports: the same root" || bad "imports: v1 $ROOT v2 $ROOT2"
+# full mode loads the dump itself (prestate_bloat_file): its start root
+# is the v2 import's
+ROOT=$(sed -n 's/^G //p' <("$W/sf" 1 1 0 16 "$W/d1.bin" 1 < "$W/g.lines"))
+[ -n "$ROOT" ] && [ "$ROOT" = "$ROOT2" ] && ok "full mode from the dump and the v2 import: the same root" || bad "roots: full mode $ROOT v2 import $ROOT2"
 
 cmp_runs() { # tag full.out disk.out
   if [ "$(grep -c '^[RC] ' "$2")" -gt 0 ] && diff <(grep '^[GERC] ' "$2") <(grep '^[GERC] ' "$3") > "$W/diff"; then
@@ -97,7 +95,7 @@ PA="1 0 0 1 0 3"
 pipe_runs() {
   for s in $(seq 1 "$SEEDS"); do
     # shellcheck disable=SC2086
-    "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || bad "pipe seed $s: full run exit $?"
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" $PA < "$W/g.lines" > "$W/pf.out" || bad "pipe seed $s: full run exit $?"
     for R in 0 1 4; do
       cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
       rp=0
@@ -113,7 +111,7 @@ pipe_runs() {
       else bad "$t: counters $(grep '^P ' "$W/pd.out") K $k"; fi
     done
   done
-  "$W/sf" "$STEPS" 2 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || :
+  "$W/sf" "$STEPS" 2 0 16 "$W/d1.bin" $PA < "$W/g.lines" > "$W/pf.out" || :
   for e in "TL_D3_R3_W=2 TL_D3_R3_EPOCH=1" "TL_D3_R3_W=1 TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_R3_W=2 TL_V3_RT_MIB=1" "TL_D3_R3=0"; do
     cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
     rp=0
@@ -135,7 +133,7 @@ pipe_runs() {
     caught=0
     for s in 1 2 3; do
       # shellcheck disable=SC2086
-      "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || :
+      "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" $PA < "$W/g.lines" > "$W/pf.out" || :
       cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
       rp=0; ro=0
       # shellcheck disable=SC2086
@@ -151,7 +149,7 @@ pipe_runs() {
     TL_PIPE=1 TL_D3_R3=1 TL_D3_R3_W=2 "$W/s3" "$STEPS" 3 0 16 "$W/pk.v2" $PA < "$W/g.lines" > /dev/null 2>&1 & kp=$!
     sleep "0.$(printf '%03d' "$ms")"; kill -9 "$kp" 2>/dev/null || :; wait "$kp" 2>/dev/null || :
     # shellcheck disable=SC2086
-    "$W/sf" "$STEPS" 3 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || :
+    "$W/sf" "$STEPS" 3 0 16 "$W/d1.bin" $PA < "$W/g.lines" > "$W/pf.out" || :
     rk=0
     # shellcheck disable=SC2086
     TL_PIPE=1 TL_D3_R3=1 TL_D3_R3_W=2 "$W/s3" "$STEPS" 99 0 16 "$W/pk.v2" $PA < "$W/g.lines" > "$W/pk.out" 2>&1 || rk=$?
@@ -172,7 +170,7 @@ pipe_runs
 for s in $(seq 1 "$SEEDS"); do
   cp --sparse=always "$W/a.v2" "$W/b.v2"
   rf=0; rd=0
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
   "$W/s3" "$STEPS" "$s" 0 16 "$W/b.v2" 1 < "$W/g.lines" > "$W/d.out" || rd=$?
   if [ "$rf/$rd" = 0/0 ]; then ok "seed $s: both runs pass their own checks"; else bad "seed $s: exit full=$rf disk3=$rd"; fi
   [ "$(sed -n 's/^G //p' "$W/d.out")" = "$ROOT" ] && ok "seed $s: disk3 start root = store root" || bad "seed $s: disk3 start root"
@@ -206,7 +204,7 @@ done
 for s in 1 2; do
   cp --sparse=always "$W/a.v2" "$W/e.v2"; rm -f "$W/e.v2.wal"
   rf=0; re=0
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
   TL_V3_RT_MIB=1 "$W/s3" "$STEPS" "$s" 0 16 "$W/e.v2" 1 < "$W/g.lines" > "$W/e.out" || re=$?
   ne=$(grep -c '^state_disk3: evicted ' "$W/e.out" || :)
   if [ "$rf/$re" = 0/0 ] && [ "$ne" -ge 1 ]; then cmp_runs "evict seed $s ($ne evictions)" "$W/f.out" "$W/e.out"
@@ -223,7 +221,7 @@ done
 # the prefetch fills.
 pfline() { grep '^state_disk3: pf blocks ' "$1" | tail -1; }
 for s in 1 2; do
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   for mib in 0 1; do
     for pf in 3 2; do
       cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
@@ -250,7 +248,7 @@ done
 cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
 rc8=0
 TL_V3_PF=8 "$W/s3" "$STEPS" 1 0 16 "$W/p.v2" 1 < "$W/g.lines" > "$W/p8.out" 2>&1 || rc8=$?
-"$W/sf" "$STEPS" 1 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+"$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
 if [ "$rc8" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/p8.out") > /dev/null; then
   ok "prefetch canary (slots filled zero) caught: exit $rc8"
 else bad "prefetch canary not caught"; fi
@@ -267,7 +265,7 @@ else bad "prefetch canary not caught"; fi
 # (store a/s) drop against TL_V3_PF=3's. The canary (TL_V3_PF=9: the side table's rule
 # not applied, entries of older views taken) must not pass in every seed.
 for s in 1 2; do
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
   TL_V3_PF=3 "$W/s3" "$STEPS" "$s" 0 16 "$W/p.v2" 1 < "$W/g.lines" > "$W/p3.out" || :
   m3=$(pfline "$W/p3.out" | sed -n 's/.* store a\/s \([0-9]*\)\/\([0-9]*\).*/\1 \2/p')
@@ -295,7 +293,7 @@ for s in 1 2; do
 done
 caught=0
 for s in 1 2 3; do
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
   rc9=0
   TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=9 TL_V3_RT_MIB=1 "$W/s3" "$STEPS" "$s" 0 16 "$W/p.v2" 1 < "$W/g.lines" > "$W/p9.out" 2>&1 || rc9=$?
@@ -303,24 +301,20 @@ for s in 1 2 3; do
 done
 [ "$caught" -ge 1 ] && ok "admission prefetch canary (the side table's rule not applied) caught in $caught of 3 seeds" || bad "admission prefetch canary not caught"
 
-# restart: the last disk3 run's store holds its last commit; the v1 disk
-# node with that seed commits the same blocks into a v1 copy
+# restart: the last disk3 run's store holds its last commit; reopened, it
+# starts there and a second workload passes the run's own checks (the
+# store's root after every commit the head's)
 LAST=$(grep '^C ' "$W/d.out" | tail -1 | awk '{ print $3 }')
-cp --sparse=always "$W/a.kv" "$W/b.kv"
-"$W/sd" "$STEPS" "$SEEDS" 0 16 "$W/b.kv" 1 < "$W/g.lines" > "$W/d1.out" || :
-[ "$(grep '^C ' "$W/d1.out" | tail -1 | awk '{ print $3 }')" = "$LAST" ] && ok "restart: v1 disk run reaches the same last commit" || bad "restart: v1 disk run's last commit differs"
-r1=0; r2=0
-"$W/sf" "$STEPS" 99 0 16 "$W/b.kv" 1 < "$W/g.lines" > "$W/f2.out" || r1=$?
+r2=0
 "$W/s3" "$STEPS" 99 0 16 "$W/b.v2" 1 < "$W/g.lines" > "$W/d2.out" || r2=$?
 [ "$(sed -n 's/^G //p' "$W/d2.out")" = "$LAST" ] && ok "restart: reopened v2 store root = last commit" || bad "restart: reopened root $(sed -n 's/^G //p' "$W/d2.out") want $LAST"
-if [ "$r1/$r2" = 0/0 ]; then ok "restart: both runs pass"; else bad "restart: exit full=$r1 disk3=$r2"; fi
-cmp_runs "restart" "$W/f2.out" "$W/d2.out"
+if [ "$r2" = 0 ]; then ok "restart: the second workload passes"; else bad "restart: exit disk3=$r2"; fi
 
 # no preimages: alike, or exit 97 at a storage check that needs them
 for s in 1 2; do
   cp --sparse=always "$W/n.v2" "$W/c.v2"
   rf=0; rn=0
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
   "$W/s3" "$STEPS" "$s" 0 16 "$W/c.v2" 1 < "$W/g.lines" > "$W/n.out" || rn=$?
   if [ "$rn" = 97 ] && grep -q '^state_disk3: a storage check needs slot preimages' "$W/n.out"; then
     # every line before the stop is full mode's
@@ -347,7 +341,7 @@ done
 # be caught.
 RB=0
 for s in $(seq 1 "$SEEDS"); do
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   for R in 0 1 4; do
     cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
     rr=0
@@ -364,7 +358,7 @@ done
 [ "$RB" -ge 1 ] && ok "r3: $RB accounts rebuilt after an undone wipe" || bad "r3: no undone wipe was rebuilt"
 # r3's warm-up in the background (TL_D3_WARM_BG=1: the open posts it and does
 # not wait, node/state_disk3_r3.tl d3s_warm): alike, and the open said so
-"$W/sf" "$STEPS" 1 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+"$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
 for R in 1 4; do
   cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
   rr=0
@@ -374,11 +368,11 @@ for R in 1 4; do
   else bad "r3 R=$R warm-up in the background: exit $rr $(grep -m2 'warm-up' "$W/r.out" | tr '\n' ' ')"; fi
 done
 cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
-"$W/sf" "$STEPS" 2 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+"$W/sf" "$STEPS" 2 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
 rr=0
 env -u TL_D3_R3 "$W/s3" "$STEPS" 2 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
 if [ "$rr" = 0 ] && [ -n "$(r3s "$W/r.out" finchecked)" ]; then cmp_runs "r3 roots by default (no TL_D3_R3)" "$W/f.out" "$W/r.out"; else bad "default: exit $rr, or r3 did not run without TL_D3_R3"; fi
-"$W/sf" "$STEPS" 1 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+"$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
 cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
 rr=0
 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_R3_EPOCH=3 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" || rr=$?
@@ -411,7 +405,7 @@ else bad "r3 canary (a restart without the layers streamed) not caught"; fi
 caught=0
 for s in 2 3 4; do
   [ "$caught" = 0 ] || break
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f5.out" || :
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f5.out" || :
   cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
   rr=0
   TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_MERGE_K=1 TL_V2_RECHECK=1 TL_D3_R3_PCAN=5 "$W/s3" "$STEPS" "$s" 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" 2>&1 || rr=$?
@@ -457,7 +451,6 @@ done
 # slots, the pointer answered zero), which the check must catch (exit 75).
 cp "$W/d1.bin" "$W/d2.bin"
 python3 -I tests/node/state_disk3/nonce_dump.py "$W/d2.bin" 400 3
-"$W/dt" import "$W/h.kv" "$W/d2.bin" < "$W/g.lines" > /dev/null
 TL_V2_BUCKET=16 "$W/dt2" import "$W/h.v2" "$W/d2.bin" < "$W/g.lines" > /dev/null
 NS=$((STEPS * 10))
 # the feeder (d3hf_*: ring and seen entries made resident between blocks,
@@ -468,7 +461,7 @@ NS=$((STEPS * 10))
 for s in 1 3 5; do
   cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
   rf=0; rh=0
-  "$W/sf" "$NS" "$s" 0 16 "$W/h.kv" 1 1 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+  "$W/sf" "$NS" "$s" 0 16 "$W/d2.bin" 1 1 400 < "$W/g.lines" > "$W/f.out" || rf=$?
   # seed 3 with r3's roots (TL_D3_R3=1, 2 workers)
   r3=0; [ "$s" = 3 ] && r3=1
   fd=1; [ "$s" = 1 ] && fd=0
@@ -504,7 +497,7 @@ else bad "nonce canary not caught: exit $rh"; fi
 for s in 2 4; do
   cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
   rf=0; rh=0
-  "$W/sf" "$NS" "$s" 0 16 "$W/h.kv" 1 2 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+  "$W/sf" "$NS" "$s" 0 16 "$W/d2.bin" 1 2 400 < "$W/g.lines" > "$W/f.out" || rf=$?
   TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 2 400 < "$W/g.lines" > "$W/h.out" || rh=$?
   if [ "$rf/$rh" = 0/0 ]; then cmp_runs "nonce seed $s with destroys ($(grep -c ' off 12' "$W/h.out" || :) off-12 lines)" "$W/f.out" "$W/h.out"
   else bad "nonce seed $s with destroys: exit full=$rf disk3=$rh: $(grep '^state_disk3: nonce' "$W/h.out" | tail -n 1)"; fi
@@ -540,7 +533,7 @@ rds_run() { # seed TL_D3R_SEEN extra-env
 }
 for s in 1 5; do
   rf=0
-  "$W/sf" "$NS" "$s" 0 16 "$W/h.kv" 1 1 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+  "$W/sf" "$NS" "$s" 0 16 "$W/d2.bin" 1 1 400 < "$W/g.lines" > "$W/f.out" || rf=$?
   m=1; ex=""; [ "$s" = 5 ] && { m=2; ex=TL_D3H_WAIT=1; }
   rds_run "$s" "$m" "$ex"
   l=$(grep '^state_disk3: rd seen answered ' "$W/h.out" | tail -n 1)
@@ -582,7 +575,7 @@ done
 # attach's keep staged with the open block shown (TL_D3P_CANARY=1) caught.
 stx() { grep '^stx ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 for s in $(seq 1 "$SEEDS"); do
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   for R in 1 4; do
     cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
     rx=0
@@ -593,14 +586,14 @@ for s in $(seq 1 "$SEEDS"); do
     else bad "stager R=$R seed $s: exit $rx K $k $(grep '^stx ' "$W/x.out" | tail -1) $(grep -m1 'state_disk3' "$W/x.out")"; fi
   done
 done
-"$W/sf" "$STEPS" 1 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+"$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
 cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
 rx=0
 TL_D3_R3=1 TL_D3_R3_W=0 TL_D3_STX=1 "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
 if [ "$rx" = 0 ] && ! grep -q '^stx ' "$W/x.out"; then cmp_runs "stager: inline r3 runs none" "$W/f.out" "$W/x.out"; else bad "stager inline: exit $rx $(grep '^stx ' "$W/x.out")"; fi
 for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_D3_R3_W=4" "TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1 TL_D3R_LAG=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1 TL_D3R_LAG=1"; do
   for s in 1 2; do
-    "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
     cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
     rx=0
     # shellcheck disable=SC2086
@@ -642,7 +635,7 @@ for e in "TL_V3_PF=4" "TL_V3_PF=4 TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_V3_PF=4 T
 done
 caught=0
 for s in 1 2 3; do
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
   rx=0
   TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_R3_CANARY=10 "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
@@ -659,7 +652,7 @@ done
 [ "$caught" -ge 1 ] && ok "stager: a record off by one caught (exit 119) in $caught of 3 seeds" || bad "stager: the record canary not caught"
 for s in 1 2; do
   # shellcheck disable=SC2086
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || :
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" $PA < "$W/g.lines" > "$W/pf.out" || :
   cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
   rx=0
   # shellcheck disable=SC2086
@@ -671,7 +664,7 @@ done
 caught=0
 for s in 1 2 3; do
   # shellcheck disable=SC2086
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" $PA < "$W/g.lines" > "$W/pf.out" || :
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" $PA < "$W/g.lines" > "$W/pf.out" || :
   cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
   rx=0; ro=0
   # shellcheck disable=SC2086
@@ -680,7 +673,7 @@ for s in 1 2 3; do
   if [ "$rx/$ro" != 0/0 ] || ! diff <(grep '^[GERC] ' "$W/pf.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
 done
 [ "$caught" -ge 1 ] && ok "stager: the attach's keep with the open block shown caught in $caught of 3 seeds" || bad "stager: the attach canary not caught"
-"$W/sf" "$STEPS" 2 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+"$W/sf" "$STEPS" 2 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
 for ms in 150 450 900; do
   cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
   TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" 2 0 16 "$W/x.v2" 1 < "$W/g.lines" > /dev/null 2>&1 & kp=$!
@@ -696,7 +689,7 @@ for sm in "3 1" "2 2"; do
   read -r s m <<< "$sm"
   cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
   rf=0; rh=0
-  "$W/sf" "$NS" "$s" 0 16 "$W/h.kv" 1 "$m" 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+  "$W/sf" "$NS" "$s" 0 16 "$W/d2.bin" 1 "$m" 400 < "$W/g.lines" > "$W/f.out" || rf=$?
   TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 "$m" 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
   if [ "$rf/$rh" = 0/0 ] && [ -n "$(stx "$W/h.out" taken)" ]; then cmp_runs "stager nonce seed $s mode $m" "$W/f.out" "$W/h.out"
   else bad "stager nonce seed $s mode $m: exit full=$rf disk3=$rh: $(grep -m1 'state_disk3' "$W/h.out")"; fi

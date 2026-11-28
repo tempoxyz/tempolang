@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # tests/node/state_disk2/run.sh: STATE_FILES=disk2 (node/state_disk2.tl over
-# datadir v2) against STATE_FILES=full, as tests/node/state_disk/run.sh does
-# for disk. One genesis and dump imported twice: into a datadir v1 store
-# (full mode walks it into the tables) and a datadir v2 store with slot
-# preimages (disk2 opens it); both start at the same root. Then
+# datadir v2) against STATE_FILES=full. One genesis and dump: full mode
+# loads the dump into its tables (prestate_bloat_file, as a v0 datadir's
+# node does) and disk2 opens it imported into a datadir v2 store with slot
+# preimages; both start at the same root. Then
 # drivers/node_state_disk.tl's overlay workload (random blocks on random
 # parents, checkpoints and reverts, seals, aborts, drops, finality commits,
 # a 1,048,576-write block, reads folded into a checksum, destroys) per
@@ -12,10 +12,8 @@
 # pipelined blocks (each built on the newest sealed one, the oldest
 # committed once two are sealed): disk2 must finalize at least 40 of them
 # from the root it kept when it built them (DISK_NODE.md 4.1).
-# Restart: disk2's store, reopened, starts at its last commit's root; the
-# v1 disk node run with the same seed reaches the same commits, and a
-# second workload on each reopened store (full mode walking the v1 one,
-# disk2 opening the v2 one) is alike.
+# Restart: disk2's store, reopened, starts at its last commit's root and
+# a second workload passes the run's own checks.
 # Kills: each seed's disk2 run, on a fresh copy, killed (SIGKILL) early,
 # before its first merge, and later; the reopened store starts at the
 # import's root or one of the seed's commits and passes a second workload.
@@ -55,21 +53,20 @@ ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
 bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
 
 nice sh tests/node/state_disk/build.sh full "$W/sf"
-nice sh tests/node/state_disk/build.sh disk "$W/sd"
 nice sh tests/node/state_disk/build.sh disk2 "$W/s2"
-nice sh scripts/harness/build-datadir.sh "$W/dt"
 V2=1 nice sh scripts/harness/build-datadir.sh "$W/dt2"
 sh src-tl/node/genesis.sh tests/store/vectors/tempo_dev.json - > "$W/g.lines"
 P0=0x20c0000000000000000000000000000000000000
 P1=0x20c0000000000000000000000000000000000001
 FE=0xfeec000000000000000000000000000000000000
 python3 -I tests/store/temposb_gen.py "$W/d1.bin" "$P0,$P1,$FE" 1500 --blocks-per-addr 2 --seed 7 --zero-every 7 --dup-every 11
-"$W/dt" import "$W/a.kv" "$W/d1.bin" < "$W/g.lines" > "$W/imp.out"
 TL_V2_PREIMAGES=1 TL_V2_BUCKET=16 "$W/dt2" import "$W/a.v2" "$W/d1.bin" < "$W/g.lines" > "$W/imp2.out"
 "$W/dt2" import "$W/n.v2" "$W/d1.bin" < "$W/g.lines" > /dev/null
-ROOT=$(sed -n 's/.* root=0x\([0-9a-f]*\).*/\1/p' "$W/imp.out" | head -1)
 ROOT2=$(sed -n 's/.* root=0x\([0-9a-f]*\).*/\1/p' "$W/imp2.out" | head -1)
-[ -n "$ROOT" ] && [ "$ROOT" = "$ROOT2" ] && ok "v1 and v2 imports: the same root" || bad "imports: v1 $ROOT v2 $ROOT2"
+# full mode loads the dump itself (prestate_bloat_file): its start root
+# is the v2 import's
+ROOT=$(sed -n 's/^G //p' <("$W/sf" 1 1 0 16 "$W/d1.bin" 1 < "$W/g.lines"))
+[ -n "$ROOT" ] && [ "$ROOT" = "$ROOT2" ] && ok "full mode from the dump and the v2 import: the same root" || bad "roots: full mode $ROOT v2 import $ROOT2"
 
 cmp_runs() { # tag full.out disk.out
   if [ "$(grep -c '^[RC] ' "$2")" -gt 0 ] && diff <(grep '^[GRC] ' "$2") <(grep '^[GRC] ' "$3") > "$W/diff"; then
@@ -82,7 +79,7 @@ pipe_runs() {
   for s in $(seq 1 "$SEEDS"); do
     cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
     rf=0; rp=0
-    "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 0 0 1 < "$W/g.lines" > "$W/pf.out" || rf=$?
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 0 0 1 < "$W/g.lines" > "$W/pf.out" || rf=$?
     TL_PIPE=1 "$W/s2" "$STEPS" "$s" 0 16 "$W/p.v2" 1 0 0 1 < "$W/g.lines" > "$W/pd.out" 2>&1 || rp=$?
     if [ "$rf/$rp" = 0/0 ]; then ok "pipe seed $s: both runs pass their own checks"; else bad "pipe seed $s: exit full=$rf disk2=$rp: $(grep '^M ' "$W/pd.out" | head -3 | tr '\n' ' ')"; fi
     cmp_runs "pipe seed $s" "$W/pf.out" "$W/pd.out"
@@ -96,12 +93,12 @@ pipe_runs() {
   cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
   rp=0
   "$W/s2" "$STEPS" 1 0 16 "$W/p.v2" 1 0 0 1 < "$W/g.lines" > "$W/pn.out" 2>&1 || rp=$?
-  "$W/sf" "$STEPS" 1 0 16 "$W/a.kv" 1 0 0 1 < "$W/g.lines" > "$W/pf.out" || :
+  "$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 0 0 1 < "$W/g.lines" > "$W/pf.out" || :
   if [ "$rp" = 0 ] && ! grep -q '^Q [0-9]* [^3]' "$W/pn.out"; then cmp_runs "pipe off" "$W/pf.out" "$W/pn.out"; else bad "pipe off: exit $rp"; fi
   for s in 1 2; do
     cp --sparse=always "$W/a.v2" "$W/pe.v2"; rm -f "$W/pe.v2.wal"
     rf=0; re=0
-    "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 0 0 1 < "$W/g.lines" > "$W/pf.out" || rf=$?
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 0 0 1 < "$W/g.lines" > "$W/pf.out" || rf=$?
     TL_PIPE=1 TL_V2_CACHE_MIB=1 "$W/s2" "$STEPS" "$s" 0 16 "$W/pe.v2" 1 0 0 1 < "$W/g.lines" > "$W/pe.out" 2>&1 || re=$?
     np=$(grep -c '^state_disk2: pinned, kept ' "$W/pe.out" || :)
     if [ "$rf/$re" = 0/0 ] && [ "$np" -ge 1 ]; then cmp_runs "pipe evict seed $s ($np evictions with pins)" "$W/pf.out" "$W/pe.out"
@@ -111,7 +108,7 @@ pipe_runs() {
     cp --sparse=always "$W/n.v2" "$W/pc.v2"; rm -f "$W/pc.v2.wal"
     rf=0; rn=0
     # no destroys (argument 10): every storage check answered without raw keys
-    "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 0 0 1 1 < "$W/g.lines" > "$W/pf.out" || rf=$?
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 0 0 1 1 < "$W/g.lines" > "$W/pf.out" || rf=$?
     TL_PIPE=1 TL_V2_CACHE_MIB=1 "$W/s2" "$STEPS" "$s" 0 16 "$W/pc.v2" 1 0 0 1 1 < "$W/g.lines" > "$W/pc.out" 2>&1 || rn=$?
     np=$(grep -c '^state_disk2: pinned, kept ' "$W/pc.out" || :)
     if [ "$rf/$rn" = 0/0 ]; then cmp_runs "pipe no preimages seed $s ($np evictions with pins)" "$W/pf.out" "$W/pc.out"
@@ -121,7 +118,7 @@ pipe_runs() {
     cp --sparse=always "$W/a.v2" "$W/pk.v2"; rm -f "$W/pk.v2.wal"
     TL_PIPE=1 "$W/s2" "$STEPS" 2 0 16 "$W/pk.v2" 1 0 0 1 < "$W/g.lines" > /dev/null 2>&1 & kp=$!
     sleep "0.$(printf '%03d' "$ms")"; kill -9 "$kp" 2>/dev/null || :; wait "$kp" 2>/dev/null || :
-    "$W/sf" "$STEPS" 2 0 16 "$W/a.kv" 1 0 0 1 < "$W/g.lines" > "$W/pf.out" || :
+    "$W/sf" "$STEPS" 2 0 16 "$W/d1.bin" 1 0 0 1 < "$W/g.lines" > "$W/pf.out" || :
     rk=0
     TL_PIPE=1 "$W/s2" "$STEPS" 99 0 16 "$W/pk.v2" 1 0 0 1 < "$W/g.lines" > "$W/pk.out" 2>&1 || rk=$?
     g=$(sed -n 's/^G //p' "$W/pk.out")
@@ -141,7 +138,7 @@ pipe_runs
 for s in $(seq 1 "$SEEDS"); do
   cp --sparse=always "$W/a.v2" "$W/b.v2"
   rf=0; rd=0
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
   "$W/s2" "$STEPS" "$s" 0 16 "$W/b.v2" 1 < "$W/g.lines" > "$W/d.out" || rd=$?
   if [ "$rf/$rd" = 0/0 ]; then ok "seed $s: both runs pass their own checks"; else bad "seed $s: exit full=$rf disk2=$rd"; fi
   [ "$(sed -n 's/^G //p' "$W/d.out")" = "$ROOT" ] && ok "seed $s: disk2 start root = store root" || bad "seed $s: disk2 start root"
@@ -173,31 +170,27 @@ done
 for s in 1 2; do
   cp --sparse=always "$W/a.v2" "$W/e.v2"; rm -f "$W/e.v2.wal"
   rf=0; re=0
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
   TL_V2_CACHE_MIB=1 "$W/s2" "$STEPS" "$s" 0 16 "$W/e.v2" 1 < "$W/g.lines" > "$W/e.out" || re=$?
   ne=$(grep -c '^state_disk2: evicted ' "$W/e.out" || :)
   if [ "$rf/$re" = 0/0 ] && [ "$ne" -ge 1 ]; then cmp_runs "evict seed $s ($ne evictions)" "$W/f.out" "$W/e.out"
   else bad "evict seed $s: exit full=$rf disk2=$re, $ne evictions"; fi
 done
 
-# restart: the last disk2 run's store holds its last commit; the v1 disk
-# node with that seed commits the same blocks into a v1 copy
+# restart: the last disk2 run's store holds its last commit; reopened, it
+# starts there and a second workload passes the run's own checks (the
+# store's root after every commit the head's)
 LAST=$(grep '^C ' "$W/d.out" | tail -1 | awk '{ print $3 }')
-cp --sparse=always "$W/a.kv" "$W/b.kv"
-"$W/sd" "$STEPS" "$SEEDS" 0 16 "$W/b.kv" 1 < "$W/g.lines" > "$W/d1.out" || :
-[ "$(grep '^C ' "$W/d1.out" | tail -1 | awk '{ print $3 }')" = "$LAST" ] && ok "restart: v1 disk run reaches the same last commit" || bad "restart: v1 disk run's last commit differs"
-r1=0; r2=0
-"$W/sf" "$STEPS" 99 0 16 "$W/b.kv" 1 < "$W/g.lines" > "$W/f2.out" || r1=$?
+r2=0
 "$W/s2" "$STEPS" 99 0 16 "$W/b.v2" 1 < "$W/g.lines" > "$W/d2.out" || r2=$?
 [ "$(sed -n 's/^G //p' "$W/d2.out")" = "$LAST" ] && ok "restart: reopened v2 store root = last commit" || bad "restart: reopened root $(sed -n 's/^G //p' "$W/d2.out") want $LAST"
-if [ "$r1/$r2" = 0/0 ]; then ok "restart: both runs pass"; else bad "restart: exit full=$r1 disk2=$r2"; fi
-cmp_runs "restart" "$W/f2.out" "$W/d2.out"
+if [ "$r2" = 0 ]; then ok "restart: the second workload passes"; else bad "restart: exit disk2=$r2"; fi
 
 # no preimages: alike, or exit 97 at a destroy that needs them
 for s in 1 2; do
   cp --sparse=always "$W/n.v2" "$W/c.v2"
   rf=0; rn=0
-  "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
   "$W/s2" "$STEPS" "$s" 0 16 "$W/c.v2" 1 < "$W/g.lines" > "$W/n.out" || rn=$?
   if [ "$rn" = 97 ] && grep -q '^state_disk2: a destroy needs slot preimages' "$W/n.out"; then
     # every line before the stop is full mode's

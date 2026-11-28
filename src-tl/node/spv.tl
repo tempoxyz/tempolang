@@ -76,7 +76,7 @@ fn spv_nap(us: u64) -> u64 {
 // process runs.
 fn spv_start() -> u64 {
     // over a disk store: with TL_SPLITVAL=1, when the store serves forked
-    // readers (st_fork_rd 1, node/state_disk.tl)
+    // readers (st_fork_rd 1, node/state_disk2.tl)
     if vr_on == 0 || spv_role != 0 || st_fetch > st_fork_rd || vgl_imp_env(bufaddr(spv_k), 12, wmul(spv_dflt, wsub(1, st_fetch))) != 1 {
         return 0;
     }
@@ -390,7 +390,7 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
 // armed: its death signal, made after the fork (#518)
 fn spv_child(armed: PdArmed) -> u64 {
     spv_role = 2;
-    st_fork_rd = wmul(st_fork_rd, 3);   // a reader of the disk store (node/state_disk.tl sdk_reader)
+    st_fork_rd = wmul(st_fork_rd, 3);   // a reader of the disk store (node/state_disk2_rd.tl)
     store64(spv_ctlp() + SPV_C_PID, nd_getpid());
     ovl_mirror(0, 0, 0, 0, 0);
     imp_px_vpx = 0;

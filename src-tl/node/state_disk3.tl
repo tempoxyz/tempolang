@@ -2001,7 +2001,7 @@ fn sb_store_root(path: u64, dst: u64) -> u64 {
 @total fn sb_store_ms_open() -> u64 { return 0; }
 @total fn sb_store_ms_iter() -> u64 { return d3_n_commits; }
 
-// STATE_FILES=disk's restart anchor (node/val_glue.tl vg_store_replay):
+// the disk stores' restart anchor (node/val_glue.tl vg_store_replay):
 // the store's last committed block.
 fn sf_store_block() -> u64 {
     if d3_store == 0 {

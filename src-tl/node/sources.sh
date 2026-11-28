@@ -116,14 +116,12 @@ PC="$PC$DEX_MODULES"
 # STATE_FILES=full: the stateful node (node/state_full.tl over tl-store's
 # state.tl and mpt_mem.tl from STORE_DIR): full state from genesis, no
 # prestate or witness lines after it.
-# STATE_FILES=disk: the same stateful node over a tempolang datadir v1
-# store (node/state_disk.tl over store/eng.tl): tl-store's tables are a
-# cache over the store that the node input's F line opens, not the whole
-# state (design: STATE_DISK.md, thread a2afb516).
-# STATE_FILES=disk2: the same over datadir v2 (node/state_disk2.tl over
-# store/v2.tl; docs/DISK_NODE.md). Its files link only into disk2 builds.
+# STATE_FILES=disk2: the same stateful node over datadir v2
+# (node/state_disk2.tl over store/v2.tl; docs/DISK_NODE.md): tl-store's
+# tables are a cache over the store that the node input's F line opens,
+# not the whole state. Its files link only into disk2 builds.
+# (STATE_FILES=disk, datadir v1 over store/eng.tl, was deleted.)
 SF_DISK=0
-if [ "${STATE_FILES:-}" = disk ]; then SF_DISK=1; STATE_FILES=full; fi
 if [ "${STATE_FILES:-}" = disk2 ]; then SF_DISK=2; STATE_FILES=full; fi
 # STATE_FILES=disk3: the backend at layer 2 (node/state_disk3.tl over the
 # record table store/v3_rt.tl and datadir v2; docs/engine/disk3.md): its
@@ -160,21 +158,10 @@ if [ "${STATE_FILES:-}" = full ]; then
     STATE_FILES="$T/mpt_mem.tl $T/state.tl $HS/state_full.tl"
   fi
   # sb_store_load (the node input's F line of a file that is no
-  # state-bloat dump): node/store_load.tl over the disk engine (store/eng.tl
-  # over kv.tl and trie_db.tl, on a file: store/eng_file.tl) only with
-  # STORE_LOAD=1 (tests/store/build_store_load.sh): the node does not link
-  # the engine yet, so datadir v1 is opt-in (scripts/harness/tl-datadir,
-  # TL_DATADIR_V1=1); else a stub loader (SB_E_FORMAT). STATE_FILES=disk
-  # links the engine and node/state_disk.tl (its own sb_store_load) in
-  # place of either, whatever STORE_LOAD says.
-  if [ "$SF_DISK" = 1 ]; then
-    # store/uring.tl (io_uring batched page reads, pread fallback) and its
-    # filedisk glue (sd_get_batch) link only into disk builds.
-    STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/uring.tl $T/filedisk_batch.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $T/warm.tl $S/node/state_disk.tl"
-  elif [ "$SF_DISK" = 2 ]; then
+  # state-bloat dump): a stub loader (SB_E_FORMAT) in full builds;
+  # STATE_FILES=disk2 links node/state_disk2.tl (its own sb_store_load).
+  if [ "$SF_DISK" = 2 ]; then
     STATE_FILES="$STATE_FILES $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $S/node/state_disk2.tl $S/node/state_disk2_kept.tl $S/node/state_disk2_ev.tl $S/node/state_disk2_rd.tl $S/node/state_disk2_hot.tl $S/node/sealer2.tl $S/node/state_disk2_pipe.tl"
-  elif [ "${STORE_LOAD:-}" = 1 ] && [ -f "$S/node/store_load.tl" ] && [ -f "$T/eng.tl" ]; then
-    STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $S/node/store_load.tl"
   else
     STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"
   fi

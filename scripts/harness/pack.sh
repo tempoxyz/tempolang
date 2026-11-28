@@ -1,8 +1,8 @@
 #!/bin/sh
 # Packs scripts/harness into ONE self-contained file for the benchmark
 # harness (uploaded as s3://.../tempolang/<sha>/tempo): a bash stub with a
-# tar.gz of the front, tl-datadir and its datadir tool (bin/datadir_tool,
-# for Store Format 2 datadirs, or 3 with STATE_FILES=disk2 or disk3), genesis.sh/forks.sh and the static
+# tar.gz of the front, tl-datadir (with STATE_FILES=disk2 or disk3 its
+# datadir tool, bin/datadir_tool, for Store Format 3 datadirs), genesis.sh/forks.sh and the static
 # sx_validator_full ELF appended. On first run the stub unpacks next to
 # itself (bin/.tempolang/<id>), or under $HOME/.cache/tempolang or
 # $TMPDIR/tempolang-<uid> when that is not writable, and execs the front.
@@ -29,19 +29,19 @@ cp "$ELF" "$B/bin/sx_validator_full"
 [ "${PIPE_PROPOSE:-0}" != 1 ] || echo 1 > "$B/bin/PIPE"
 # STATE_FILES=disk2 or disk3: the node opens datadir v2, so the tool is
 # v2's and tl-datadir makes v2 datadirs (bin/DATADIR_V2; a disk3 node never
-# forks the split mempool process TL_SPLITVAL asks for, node/val_rpc.tl)
+# forks the split mempool process TL_SPLITVAL asks for, node/val_rpc.tl);
+# a full bundle makes v0 datadirs, which need no tool
 if [ "${STATE_FILES:-}" = disk2 ] || [ "${STATE_FILES:-}" = disk3 ]; then
-  (cd "$R" && V2=1 sh scripts/harness/build-datadir.sh "$B/bin/datadir_tool")
-  echo 3 > "$B/bin/DATADIR_V2"
-else
   (cd "$R" && sh scripts/harness/build-datadir.sh "$B/bin/datadir_tool")
+  echo 3 > "$B/bin/DATADIR_V2"
+  chmod 0755 "$B/bin/datadir_tool"
 fi
 cp "$R/scripts/harness/tempo" "$R/scripts/harness/tl-datadir" "$B/"
 cp "$R/src-tl/node/genesis.sh" "$R/src-tl/node/forks.sh" "$B/node/"
 SHA=$(cd "$R" && git rev-parse --short=12 HEAD 2> /dev/null || echo unknown)
 DIRTY=$(cd "$R" && git status --porcelain 2> /dev/null | grep -q . && echo "-dirty" || :)
 echo "0.1.0-tempolang+$SHA$DIRTY" > "$B/VERSION"
-chmod 0755 "$B/tempo" "$B/tl-datadir" "$B/bin/sx_validator_full" "$B/bin/datadir_tool"
+chmod 0755 "$B/tempo" "$B/tl-datadir" "$B/bin/sx_validator_full"
 (cd "$B" && tar --owner=0 --group=0 --numeric-owner --mtime=@0 --sort=name -czf "$W/payload.tgz" .)
 ID=$(sha256sum "$W/payload.tgz" | cut -c1-16)
 # the stub, its payload offset padded to a fixed width so its length is known
