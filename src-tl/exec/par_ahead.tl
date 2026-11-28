@@ -590,9 +590,9 @@ fn pax_dpin(pid: u64) -> u64 {
     return 0;
 }
 
-// The nap counter of a waiting loop: pax_nap only tells i < 64 apart.
+// The nap counter of a waiting loop: pax_nap only tells i < 1024 apart.
 fn pax_napn(i: u64) -> u64 {
-    if i < 64 {
+    if i < 1024 {
         return i + 1;
     }
     return i;
@@ -2811,7 +2811,7 @@ fn pax_summary() -> u64 {
 }
 
 @total fn pax_nap(i: u64) -> u64 {
-    if i < 64 {
+    if i < 1024 {
         syscall6(24, 0, 0, 0, 0, 0, 0);
         return 0;
     }
