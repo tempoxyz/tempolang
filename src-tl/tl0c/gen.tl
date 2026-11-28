@@ -217,14 +217,27 @@ var rc_save_base: u64;
     asm_rex(1, r, 0);
     asm_byte(0x89);
     asm_byte(0xc0 | ((r & 7) << 3));
+    t0_rl_end = asm_len;
+    t0_rl_r = r;
     return 0;
 }
+
+// Where t0_loc_load's mov rax, r (a local in register r) ended, and r.
+var t0_rl_end: u64;
+var t0_rl_r: u64;
 
 // asm_len after a store intrinsic's mov rax, rcx (its value).
 var t0_sv_end: u64;
 // rax = v (a number or const); a store right after takes v itself.
 var t0_im_end: u64;
 var t0_im_v: u64;
+// Where a "+ C" the checks proved (add rax, imm32 without its jb trap,
+// t0_gen_op_simple) ended: a load64 / load8 / store64 / store8 right after
+// it takes C as its displacement instead (t0_ad_take).
+var t0_ad_end: u64;
+// After t0_ad_take: the register + 1 the address's base is in when the add
+// came right after t0_loc_load's mov rax, r (dropped too), else 0 (rax).
+var t0_ad_r: u64;
 @total fn t0_imm(v: u64) -> u64 {
     asm_mov_imm(RAX, v);
     t0_ub_set(v);
@@ -1786,6 +1799,92 @@ var t0_nc: u64;
 }
 
 // After rax op= operand: the trap check or the comparison's setcc.
+// Right after an address "e + C" whose + the checks proved (add rax,
+// imm32 with no trap after it, nothing bound or emitted since): drops the
+// add and returns C + 1, for the load or store to take as a displacement
+// ([rax + disp32] sign-extends it as the add did, so the address is the
+// same); else 0. When e (or the whole address) is a local in register r,
+// t0_loc_load's mov rax, r just before goes too and the base is r
+// (t0_ad_r = r + 1).
+@total fn t0_ad_take() -> u64 {
+    let al = asm_len;
+    t0_ad_r = 0;
+    if asm_bound_at == al + 1 {
+        return 0;
+    }
+    let r0 = t0_rl_r;
+    if t0_rl_end != 0 && t0_rl_end == al && al >= 3 && r0 < 16 && asm_code[al - 3] == (0x48 | ((r0 >> 3) << 2)) && asm_code[al - 2] == 0x89 && asm_code[al - 1] == (0xc0 | ((r0 & 7) << 3)) {
+        // rax = r (a local's register) just before: [r] itself
+        asm_len = al - 3;
+        t0_rl_end = 0;
+        t0_ad_r = r0 + 1;
+        return 1;
+    }
+    if t0_ad_end == 0 || t0_ad_end != al || al < 6 {
+        return 0;
+    }
+    if asm_code[al - 6] != 0x48 || asm_code[al - 5] != 0x05 {
+        return 0;
+    }
+    let v = asm_code[al - 4] | (asm_code[al - 3] << 8) | (asm_code[al - 2] << 16) | (asm_code[al - 1] << 24);
+    if v >= 0x80000000 {
+        return 0;
+    }
+    asm_len = al - 6;
+    t0_ad_end = 0;
+    let r = t0_rl_r;
+    if t0_rl_end != 0 && t0_rl_end == al - 6 && al >= 9 && r < 16 && asm_bound_at != al - 5 && asm_code[al - 9] == (0x48 | ((r >> 3) << 2)) && asm_code[al - 8] == 0x89 && asm_code[al - 7] == (0xc0 | ((r & 7) << 3)) {
+        // rax = r; rax += C: [r + C] itself
+        asm_len = al - 9;
+        t0_rl_end = 0;
+        t0_ad_r = r + 1;
+    }
+    return v + 1;
+}
+
+// The ModRM (mod 10: disp32) of [base + disp32] with reg field g, the SIB
+// rsp and r12 need, and the displacement.
+@total fn t0_ad_mem(g: u64, b: u64, v: u64) -> u64 {
+    asm_byte(0x80 | ((g & 7) << 3) | (b & 7));
+    if (b & 7) == 4 {
+        asm_byte(0x24);
+    }
+    asm_u32(v);
+    return 0;
+}
+
+// load64 / load8 / store64 / store8 at [base + v] (t0_ad_take's base: rax
+// or t0_ad_r - 1): kind 0 mov rax, [m]; 1 movzx eax, byte [m]; 2 mov [m],
+// rcx; 3 mov [m], cl.
+@total fn t0_ad_emit(kind: u64, v: u64) -> u64 {
+    let b = 0;
+    if t0_ad_r != 0 {
+        b = t0_ad_r - 1;
+    }
+    if b >= 16 {
+        fail_at(1, 0);
+    }
+    if kind == 0 {
+        asm_rex(1, 0, b);
+        asm_byte(0x8b);
+        t0_ad_mem(0, b, v);
+    } else if kind == 1 {
+        asm_rex(0, 0, b);
+        asm_b2(0x0f, 0xb6);
+        t0_ad_mem(0, b, v);
+    } else if kind == 2 {
+        asm_rex(1, 1, b);
+        asm_byte(0x89);
+        t0_ad_mem(1, b, v);
+    } else {
+        asm_rex(0, 1, b);
+        asm_byte(0x88);
+        t0_ad_mem(1, b, v);
+    }
+    t0_ad_r = 0;
+    return 0;
+}
+
 @total fn t0_op_tail(op: u64) -> u64 {
     if op == P_PLUS || op == P_MINUS {
         if t0_nc == 0 {
@@ -2272,7 +2371,11 @@ var t0_nc: u64;
         // op rax, imm32: the rax-only opcode is rm + 2 (05 2d 25 0d 35 3d).
         asm_b2(0x48, rm + 2);
         asm_u32(v);
+        let ae = asm_len;
         t0_op_tail(op);
+        if op == P_PLUS && asm_len == ae {
+            t0_ad_end = ae;
+        }
         return 0;
     }
     if (op == P_SHL || op == P_SHR) && v < 64 {
@@ -4098,6 +4201,8 @@ const IL_KLVL = 4;
     // A bound of a two-argument intrinsic's second argument (store8's
     // value: at most 255 needs no check).
     let u1 = T0_NOB;
+    // store64 / store8's displacement + 1 (t0_ad_take), 0 for none
+    let sdisp = 0;
     if kind == 2 || (kind == 5 && (n == S_ADC || n == S_SBB)) {
         let e0 = t0_arg_end(tp);
         if e0 >= MAX_TOK {
@@ -4107,6 +4212,9 @@ const IL_KLVL = 4;
             let a1 = e0 + 1;
             if kind == 2 && t0_simple_at(a1, P_RP) {
                 gen_value(gen_expr(dep - 1, 1));
+                if n == S_STORE64 || n == S_STORE8 {
+                    sdisp = t0_ad_take();
+                }
                 want_p(P_COMMA);
                 t0_load_simple(a1, P_RP, 1);
                 if sa_k == 1 {
@@ -4216,7 +4324,12 @@ const IL_KLVL = 4;
         } else if n == S_MMAP {
             asm_call(l_mmap);
         } else if n == S_LOAD64 {
-            asm_load_rax_mrax();
+            let dv = t0_ad_take();
+            if dv != 0 {
+                t0_ad_emit(0, dv - 1);
+            } else {
+                asm_load_rax_mrax();
+            }
         } else if n == S_NOT {
             // not rax
             asm_b3(0x48, 0xf7, 0xd0);
@@ -4240,7 +4353,12 @@ const IL_KLVL = 4;
             asm_b2(0x41, 0x18);
             asm_mov_imm(RAX, 0);
         } else {
-            asm_movzx_eax_mrax();
+            let dv = t0_ad_take();
+            if dv != 0 {
+                t0_ad_emit(1, dv - 1);
+            } else {
+                asm_movzx_eax_mrax();
+            }
         }
     } else if kind == 2 {
         if na != 2 {
@@ -4276,7 +4394,11 @@ const IL_KLVL = 4;
             }
         } else if n == S_STORE64 {
             // mov [rax], rcx; mov rax, rcx (xchg rax, rcx is 3 uops)
-            asm_b3(0x48, 0x89, 0x08);
+            if sdisp != 0 {
+                t0_ad_emit(2, sdisp - 1);
+            } else {
+                asm_b3(0x48, 0x89, 0x08);
+            }
             asm_b3(0x48, 0x89, 0xc8);
             t0_sv_end = asm_len;
         } else {
@@ -4287,7 +4409,11 @@ const IL_KLVL = 4;
                 asm_u32(255);
                 asm_jcc(ASM_CC_A, t0_g_trap);
             }
-            asm_b2(0x88, 0x08);
+            if sdisp != 0 {
+                t0_ad_emit(3, sdisp - 1);
+            } else {
+                asm_b2(0x88, 0x08);
+            }
             asm_b3(0x48, 0x89, 0xc8);
             t0_sv_end = asm_len;
         }
