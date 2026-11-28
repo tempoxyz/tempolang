@@ -24,7 +24,7 @@ M = [
  ("za_mmap_sys", "tl0c/modes.tl", "    return v == 9 || v == 12 || v == 25;", "    return v == 12 || v == 25;"),
  ("za_strict_as_relaxed", "tl0c/modes.tl", "        if (m == 2 && md_zs[i]) || (m == 1 && md_zr[i]) {", "        if (m == 2 && md_zr[i]) || (m == 1 && md_zr[i]) {"),
  ("cse_self_store", "tl0c/modes.tl", "            if md_cse_p[k] == q {\n                md_cse_at[k] = 0;", "            if md_cse_p[k] == q && 0 {\n                md_cse_at[k] = 0;"),
- ("cse_labels", "tl0c/modes.tl", "(bound <= at || bound > now + 1)", "(bound <= at || bound > 0)"),
+ ("cse_labels", "tl0c/modes.tl", "md_cse_epoch && bound <= at && at <= now;", "md_cse_epoch && at <= now;"),
  ("cse_calls", "tl0c/modes.tl", " || n == S_ARGV || n > S_NW_LAST {", " || n == S_ARGV {"),
  ("cse_globals", "tl0c/gen.tl", "        if md_cse_n != 0 && (k != T0_K_NAME || gen_local(r_sym) == 0) {", "        if md_cse_n != 0 && (k != T0_K_NAME || gen_local(r_sym) == 0) && 0 {"),
  ("stage_args_join", "tl0c/modes.tl", "                            if gn_rst[s] == 0 {\n                                v = v | (md_ev & MD_STG);", "                            if gn_rst[s] == 0 {\n                                v = v;"),

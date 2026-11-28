@@ -2367,6 +2367,11 @@ var md_cf_e: u64;
         k = k + 1;
     }
     md_cse_n = m;
+    if m != 0 {
+        // a label here, so asm_bound_at belongs to this pass: gen_func's
+        // first pass left its own last bind there (md_cse_hit)
+        asm_bind(asm_label());
+    }
     return 0;
 }
 
@@ -2379,15 +2384,15 @@ var md_cf_e: u64;
 }
 
 // Whether key k's kept value may be read here (asm_len now): kept in this
-// epoch, and no label bound since. bound is asm_bound_at, the last bind's
-// position + 1; past now it is stale, left by the first pass's code that
-// gen_func rewound, and no label was bound since this pass began there.
+// epoch, and no label bound since (bound is asm_bound_at, the last bind's
+// position + 1; md_cse_begin binds one at the body's start, so it is never
+// left over from gen_func's first pass, whose code was rewound).
 @total fn md_cse_hit(k: u64, bound: u64, now: u64) -> u64 {
     if k >= MD_CSE_MAX || now >= T0_U64_MAX {
         fail_at(1, 0);
     }
     let at = md_cse_at[k];
-    return at != 0 && md_cse_ep[k] == md_cse_epoch && (bound <= at || bound > now + 1);
+    return at != 0 && md_cse_ep[k] == md_cse_epoch && bound <= at && at <= now;
 }
 
 // Key k's value was just kept (asm_len now at).
