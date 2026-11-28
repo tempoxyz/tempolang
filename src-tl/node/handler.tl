@@ -149,7 +149,19 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return hd_w + 32 * k;
 }
 
+// A constant n of 32 (an inlined call's argument) folds to four stores.
 @total @span(a, n) @pre(n <= 1048576) fn hd_zero(a: u64, n: u64) -> u64 {
+    if n == 32 {
+        store64(a, 0);
+        store64(a + 8, 0);
+        store64(a + 16, 0);
+        store64(a + 24, 0);
+        return 0;
+    }
+    return hd_zero_n(a, n);
+}
+
+@total @span(a, n) @pre(n <= 1048576) fn hd_zero_n(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1048576 {
         if n - i < 8 {
@@ -179,7 +191,15 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return hd_eq(a, b, n);
 }
 
+// A constant n of 32 (an inlined call's argument) folds to four loads.
 @total @span(a, n) @pre(n <= 1048576) fn hd_iszero(a: u64, n: u64) -> u64 {
+    if n == 32 {
+        return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
+    }
+    return hd_iszero_n(a, n);
+}
+
+@total @span(a, n) @pre(n <= 1048576) fn hd_iszero_n(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n && n - i >= 8 fuel 131072 {   // a word at a time
         if load64(a + i) != 0 {
