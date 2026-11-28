@@ -144,16 +144,16 @@ fn pd_ok(c: u64, tag: u64) -> u64 {
     return argv(i, pd_path, 0, 4000);
 }
 
-@trusted("simdisk.tl's sd_init (@legacy): a fresh simulated device of PD_SIM bytes") fn pd_sim(seed: u64) -> u64 {
+fn pd_sim(seed: u64) -> u64 {
     sd_init(PD_SIM, seed);
     return 0;
 }
 
-@trusted("raw syscall: fork; 0 in the child") fn pd_fork() -> u64 {
+fn pd_fork() -> u64 {
     return syscall6(57, 0, 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: wait4(pid, status into its own 8-byte pd_ws, 0, NULL): 0 when the child exited with status 0") fn pd_wait(pid: u64) -> u64 {
+fn pd_wait(pid: u64) -> u64 {
     syscall6(61, pid, bufaddr(pd_ws), 0, 0, 0, 0);
     return load64(bufaddr(pd_ws)) & 0xFFFF;
 }

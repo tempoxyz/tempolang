@@ -2986,15 +2986,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/v2g_dst.tl` | `g_argv` | argv(i) into its own 4096-byte g_path, at most 4000 bytes |
 | `src-tl/store/drivers/v2g_dst.tl` | `g_ru_children` | raw syscall: getrusage(RUSAGE_CHILDREN, its own 144-byte g_ru): the user and system time of reaped children, in us |
 | `src-tl/store/drivers/v3_pf_dst.tl` | `pd_argv` | argv(i) into its own 4096-byte pd_path, at most 4000 bytes |
-| `src-tl/store/drivers/v3_pf_dst.tl` | `pd_sim` | simdisk.tl's sd_init (@legacy): a fresh simulated device of PD_SIM bytes |
-| `src-tl/store/drivers/v3_pf_dst.tl` | `pd_fork` | raw syscall: fork; 0 in the child |
-| `src-tl/store/drivers/v3_pf_dst.tl` | `pd_wait` | raw syscall: wait4(pid, status into its own 8-byte pd_ws, 0, NULL): 0 when the child exited with status 0 |
 | `src-tl/store/drivers/v3_r3p_dst.tl` | `rp_argv` | argv(i) into its own 4096-byte rp_path, at most 4000 bytes |
 | `src-tl/store/drivers/v3_r3p_dst.tl` | `rp_sim` | simdisk.tl's sd_init (@legacy): a fresh simulated device of RP_SIM bytes |
 | `src-tl/store/drivers/v3_rt_bench.tl` | `vb_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; nanoseconds |
 | `src-tl/store/drivers/v3_rt_bench.tl` | `vb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte vb_arg; its length |
 | `src-tl/store/drivers/v3_rt_fork.tl` | `f_argv` | the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length |
-| `src-tl/store/drivers/v3_rt_fork.tl` | `f_reap` | raw syscall: wait4(pid, &status, 0, NULL) into its own 8-byte f_st; the child's exit status (0-255), 256 + its signal when one ended it, 512 when wait4 failed |
 | `src-tl/store/lines.tl` | `mv_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte mv_arg; its length |
 | `src-tl/store/mpt.tl` | `mpt_block` | arena_alloc and mmap halt when they fail, and give at least n bytes |
 | `src-tl/store/mpt.tl` | `mpt_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |

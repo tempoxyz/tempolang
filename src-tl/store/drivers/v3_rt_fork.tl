@@ -72,7 +72,7 @@ var f_m_bad: [u8; 48] = "v3_rt_fork: FAIL: a forked child inserted";
     return argv(i, f_arg, 0, 28);
 }
 
-@trusted("raw syscall: wait4(pid, &status, 0, NULL) into its own 8-byte f_st; the child's exit status (0-255), 256 + its signal when one ended it, 512 when wait4 failed") fn f_reap(pid: u64) -> u64 {
+fn f_reap(pid: u64) -> u64 {
     store64(bufaddr(f_st), 0);
     let r = syscall6(61, pid, bufaddr(f_st), 0, 0, 0, 0);
     if r != pid {
