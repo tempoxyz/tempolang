@@ -1165,7 +1165,7 @@ fn rg_span_ok(a: u64, b: u64, q0: u64) -> u64 {
         // The same length, or a local known at most it (a scaled span
         // has at least as many bytes).
         let m = rg_sn(rg_ar[a]);
-        if bs == m || (sf_loc[bs] != 0 && sf_rel(bs, m)) {
+        if bs == m || (bs < SYM_CAP && sf_loc[bs] != 0 && sf_rel(bs, m)) {
             return 1;
         }
     }
@@ -1325,7 +1325,7 @@ fn rg_span_scaled(a: u64, b: u64, k: u64) -> u64 {
     let bs = sf_ass[b];
     if bs != SF_NONE && rg_ak[a] == RG_SPAN && rg_av[a] == 0 && rg_sk(rg_ar[a]) >= k {
         let m = rg_sn(rg_ar[a]);
-        if bs == m || (sf_loc[bs] != 0 && sf_rel(bs, m)) {
+        if bs == m || (bs < SYM_CAP && sf_loc[bs] != 0 && sf_rel(bs, m)) {
             return 1;
         }
     }
@@ -1501,7 +1501,6 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
     return 0;
 }
 
-@legacy;
 
 // ---- span-carrying globals ----
 // A scalar u64 global g whose every assignment in the program is "g = A;",
@@ -1579,7 +1578,9 @@ fn rg_gargn(l: u64, want: u64) -> u64 {
     let t = l + 1;
     let s = t;
     let ix = 0;
-    while t < e fuel MAX_TOK {
+    let kq = 0;
+    while kq < MAX_TOK && t < e fuel MAX_TOK {
+        kq = kq + 1;
         if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
             t = sf_match(t) + 1;
         } else if sf_isp(t, P_COMMA) {
@@ -1698,7 +1699,11 @@ fn rg_grhs(a: u64) -> u64 {
             if t == SF_NONE || !rg_garg(t, rg_gae) || sc == 0 || sc > RG_SMAX || rg_gval > SF_ADDR_TOP / sc {
                 return SF_NONE;
             }
-            k = rg_gval * sc;
+            let gv = rg_gval;
+            if sc == 0 || gv > SF_ADDR_TOP / sc {
+                return SF_NONE;
+            }
+            k = gv * sc;
             kc = rg_gcap;
         } else {
             return SF_NONE;
@@ -1744,7 +1749,7 @@ fn rg_gspans() -> u64 {
     }
     // Names of locals, parameters and fields.
     let t = 1;
-    while t + 1 < n fuel MAX_TOK {
+    while t < n && t + 1 < n fuel MAX_TOK {
         if sf_tk(t) == TK_IDENT && !sf_isp(t - 1, P_DOT) {
             let s = sf_ts(t);
             if sf_iskw(t - 1, S_LET) || (sf_isp(t + 1, P_COLON) && !sf_iskw(t - 1, S_VAR)) {
@@ -1756,7 +1761,7 @@ fn rg_gspans() -> u64 {
     }
     // Initializers and unmapping calls.
     t = 1;
-    while t + 6 < n fuel MAX_TOK {
+    while t < n && t + 6 < n fuel MAX_TOK {
         if sf_iskw(t - 1, S_VAR) && sf_tk(t) == TK_IDENT && sf_isp(t + 3, P_EQ) {
             let s = sf_ts(t);
             if !(sf_tk(t + 4) == TK_NUM && sf_tv(t + 4) == 0 && sf_isp(t + 5, P_SEMI)) {
@@ -1790,7 +1795,7 @@ fn rg_gspans() -> u64 {
         more = 0;
         round = round + 1;
         t = 1;
-        while t + 2 < n fuel MAX_TOK {
+        while t < n && t + 2 < n fuel MAX_TOK {
             if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
                 let s = sf_ts(t);
                 if rg_gcand(s) && rg_gbad[s] == 0 {
@@ -1839,7 +1844,7 @@ fn rg_gspans() -> u64 {
         more = 0;
         round = round + 1;
         t = 1;
-        while t + 2 < n fuel MAX_TOK {
+        while t < n && t + 2 < n fuel MAX_TOK {
             if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
                 let s = sf_ts(t);
                 if rg_gcand(s) && rg_gbad[s] == 0 {
@@ -1874,13 +1879,15 @@ fn rg_gspans() -> u64 {
     // before the global can be nonzero (rg_gcap_ok).
     let g = 0;
     while g < SYM_CAP fuel SYM_CAP {
-        if rg_gcs[g] != 0 && !rg_gcap_ok(g, rg_gcs[g] - 1) {
+        let gc = rg_gcs[g];
+        if gc != 0 && !rg_gcap_ok(g, gc - 1) {
             rg_gbad[g] = 1;
             rg_gsp[g] = 0;
             rg_gcs[g] = 0;
+            gc = 0;
         }
-        if rg_gcs[g] != 0 {
-            rg_giscap[rg_gcs[g] - 1] = 1;
+        if gc != 0 {
+            rg_giscap[gc - 1] = 1;
         }
         g = g + 1;
     }
@@ -1916,7 +1923,7 @@ fn rg_gcap_ok(g: u64, c: u64) -> u64 {
     let tc = SF_NONE;
     let tg = SF_NONE;
     let t = 1;
-    while t + 6 < n fuel MAX_TOK {
+    while t < n && t + 6 < n fuel MAX_TOK {
         if sf_tk(t) == TK_IDENT && !sf_isp(t - 1, P_DOT) {
             let s = sf_ts(t);
             if s == c && t >= 2 && sf_isp(t - 1, P_LP) && sf_tk(t - 2) == TK_IDENT && sf_ts(t - 2) == S_BUFADDR {
@@ -1957,6 +1964,9 @@ fn rg_gcap_ok(g: u64, c: u64) -> u64 {
         return 0;
     }
     // Depth 0 in the region: not inside a loop or a branch's block.
+    if tc >= MAX_TOK {
+        return 0;
+    }
     let d = 0;
     t = rs;
     while t < tc fuel MAX_TOK {

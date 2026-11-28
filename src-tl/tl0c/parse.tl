@@ -919,4 +919,3 @@ fn decls() -> u64 {
     }
     return 0;
 }
-@legacy;

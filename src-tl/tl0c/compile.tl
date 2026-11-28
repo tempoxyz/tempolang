@@ -72,17 +72,24 @@ fn tl0c_syms() -> u64 {
 // tl0c_syms' budget lines (tl0c/effects.tl): each budget's function with
 // its address range, up to the next function's start or the code's end.
 fn t0_sym_budgets() -> u64 {
+    let nb = bg_count();
+    if nb > 1024 {
+        fail_at(1, 0);
+    }
     let b = 0;
-    while b < bg_count() fuel 1024 {
+    while b < nb fuel 1024 {
         let f = bg_fn_of(b);
         let i = 0;
         while i < n_fl fuel MAX_FN {
             let s = fl_sym[i];
+            if s >= SYM_CAP {
+                fail_at(1, 0);
+            }
             if s + 1 == f {
-                let pa = asm_label_pos[fn_label[s]];
+                let pa = t0_sym_pos(s);
                 let pe = asm_len + 1;
                 if i + 1 < n_fl {
-                    pe = asm_label_pos[fn_label[fl_sym[i + 1]]];
+                    pe = t0_sym_pos(fl_sym[i + 1]);
                 }
                 bg_syms_line(b, ELF_TEXT_BASE + ELF_HDR, pa, pe);
             }
@@ -91,6 +98,18 @@ fn t0_sym_budgets() -> u64 {
         b = b + 1;
     }
     return 0;
+}
+
+// The code position (asm_label_pos) of function symbol s's label.
+fn t0_sym_pos(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let lb = fn_label[s];
+    if lb >= ASM_MAX_LABELS {
+        fail_at(1, 0);
+    }
+    return asm_label_pos[lb];
 }
 
 // One line of tl0c_syms: pos is asm_label_pos (offset + 1, 0 for the
@@ -144,4 +163,3 @@ fn t0_sym_line(pos: u64, s: u64) -> u64 {
     put(10);
     return 0;
 }
-@legacy;

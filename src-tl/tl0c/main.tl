@@ -8,4 +8,3 @@
 fn main() -> u64 {
     return tl0c_main();
 }
-@legacy;
