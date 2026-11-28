@@ -1,7 +1,7 @@
 // v3_rt_bench.tl: the record table's probe costs (store/v3_rt.tl), for
 // tests/store/v3_rt_bench.sh. Never linked into a node.
 //
-//   v3_rt_bench <slot keys N> <queries Q> [rounds R] [repeat distance D]
+//   v3_rt_bench <slot keys N> <queries Q> [rounds R] [repeat distance D] [only M]
 //
 // Fills N slot entries of 16 accounts (random 32-byte slots, as TIP-20
 // balances: one token address, keccak'd holders), then times per op:
@@ -15,6 +15,8 @@
 //         other writes,
 //   key   making the key alone (subtracted from the others).
 // Prints "R <r> N <n> fill .. key .. hit .. hitg .. rep .. miss .. many .. wb .. ns".
+// M (a 5th argument) runs one loop of Q probes alone after the fill, for
+// perf stat: 1 hits, 2 the keys alone, 3 misses, 4 batched hits.
 
 const VB_TB = 67108864;            // the other writes between a read and its write-back
 var vb_ts: [u8; 16];
@@ -222,6 +224,45 @@ fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
     return 0;
 }
 
+// One loop of q probes (main's 5th argument): 1 hits, 2 the keys alone,
+// 3 misses, 4 batched hits (groups of 256).
+fn vb_only(m: u64, n: u64, q: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    let k = bufaddr(vb_key);
+    let kp = mpt_sl(k, 52, 0, 20);
+    let ks = mpt_sl(k, 52, 20, 32);
+    let i = 0;
+    while i < q fuel 18446744073709551615 {
+        if m == 4 {
+            let g = 0;
+            while g < 256 fuel 256 {
+                vb_mk(v3t_mix(wadd(i, g)) % n, mpt_sl(bufaddr(vb_keys), 13312, g * 52, 52));
+                g = g + 1;
+            }
+            vb_sum = wadd(vb_sum, v3t_sfind_many(bufaddr(vb_keys), 13312, bufaddr(vb_eo), 2048));
+            i = wadd(i, 256);
+        } else {
+            if m == 3 {
+                vb_mk(wadd(n, v3t_mix(i) % n), k);
+            } else {
+                vb_mk(v3t_mix(i) % n, k);
+            }
+            if m != 2 {
+                vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
+            } else {
+                vb_sum = wadd(vb_sum, pf_r64(k, 52, 20));
+            }
+            i = i + 1;
+        }
+    }
+    put_num(vb_sum & 255);
+    put(10);
+    flush();
+    return 0;
+}
+
 fn main() -> u64 {
     let n = vb_argn(1, 1000000);
     let q = vb_argn(2, 1000000);
@@ -261,6 +302,10 @@ fn main() -> u64 {
     }
     let tf = wsub(vb_now(), t0);
     v3t_ahead();
+    let only = vb_argn(5, 0);
+    if only != 0 {
+        return vb_only(only, n, q);
+    }
     let r = 0;
     while r < rounds && r < 1000 fuel 1000 {
         vb_round(r, n, q, dist, thr, vb_per(tf, 0, n));

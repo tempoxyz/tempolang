@@ -668,13 +668,13 @@ fn v3t_ahead() -> u64 {
 @total @span(addr, 20) fn v3t_ahash(addr: u64) -> u64 {
     let w0 = load64(addr);
     let w1 = load64(addr + 8);
-    let w2 = pf_r32(addr, 20, 16);
+    let w2 = load64(addr + 12) >> 32;
     return v3t_mix(wadd(wadd(wmul(w0, 0x9E3779B97F4A7C15), wmul(w1, 0xC2B2AE3D27D4EB4F)), wmul(w2, 0x165667B19E3779F9)));
 }
 
 @total @span(addr, 20, slot, 32) fn v3t_shash(addr: u64, slot: u64) -> u64 {
     let h = wadd(wmul(load64(addr), 0x9E3779B97F4A7C15), wmul(load64(addr + 8), 0xC2B2AE3D27D4EB4F));
-    h = wadd(h, wmul(pf_r32(addr, 20, 16), 0x165667B19E3779F9));
+    h = wadd(h, wmul(load64(addr + 12) >> 32, 0x165667B19E3779F9));
     h = wadd(h, wmul(load64(slot), 0x27D4EB2F165667C5));
     h = wadd(h, wmul(load64(slot + 8), 0x94D049BB133111EB));
     h = wadd(h, wmul(load64(slot + 16), 0xBF58476D1CE4E5B9));
@@ -713,13 +713,22 @@ fn v3t_ahead() -> u64 {
 // 200 slot entries naming it | 208 stamp | 216 free list link
 
 // The entry of addr, or 0.
+// v3t_sfind's form: the index and slab read from their span globals
+// (v3t_aix: V3T_AIXB bytes, v3t_aslab: V3T_ASLAB), no check per load.
 @span(addr, 20) fn v3t_afind(addr: u64) -> u64 {
     let h = v3t_ahash(addr);
+    if v3t_aix == 0 || v3t_aslab == 0 || v3t_acap == 0 {
+        return v3t_halt(V3T_HALT);
+    }
     let tag = h >> 40;
+    let m = v3t_acap - 1;
+    let a0 = load64(addr);
+    let a1 = load64(addr + 8);
+    let a2 = load64(addr + 12) >> 32;
     let i = h;
     let n = 0;
     while n < v3t_acap && n < V3T_AIXMAX fuel V3T_AIXMAX {
-        let c = v3t_r(v3t_aixc(i), 8, 0);
+        let c = load64(v3t_aix + (i & m & 33554431) * 8);
         if c == 0 {
             v3t_am_ok = 1;
             v3t_am_h = h;
@@ -730,8 +739,11 @@ fn v3t_ahead() -> u64 {
         }
         if (c >> 40) == tag {
             let e = c & V3T_IDX;
-            let p = v3t_a(e);
-            if v3t_aeq(p, V3T_AE, 24, addr) == 1 {
+            if e == 0 || e > V3T_AMAX {
+                return v3t_halt(V3T_HALT);
+            }
+            let b = v3t_aslab + (e - 1) * 224;
+            if load64(b + 24) == a0 && load64(b + 32) == a1 && (load64(b + 40) & 0xFFFFFFFF) == a2 {
                 return e;
             }
         }
@@ -744,7 +756,7 @@ fn v3t_ahead() -> u64 {
 @total @span(d, 20, s, 20) fn v3t_cp20(d: u64, s: u64) -> u64 {
     store64(d, load64(s));
     store64(d + 8, load64(s + 8));
-    pf_w32(d, 20, 16, pf_r32(s, 20, 16));
+    store64(d + 12, load64(s + 12));
     return 0;
 }
 
@@ -796,11 +808,14 @@ fn v3t_anew(o: V3Own) -> u64 {
 
 // Index cell for a new entry of hash h: its address.
 fn v3t_aslot(h: u64) -> u64 {
+    if v3t_aix == 0 || v3t_acap == 0 {
+        return v3t_halt(V3T_HALT);
+    }
+    let m = v3t_acap - 1;
     let i = h;
     let n = 0;
     while n < v3t_acap && n < V3T_AIXMAX fuel V3T_AIXMAX {
-        let c = v3t_aixc(i);
-        if v3t_r(c, 8, 0) == 0 {
+        if load64(v3t_aix + (i & m & 33554431) * 8) == 0 {
             return i;
         }
         i = wadd(i, 1);
@@ -886,27 +901,53 @@ fn v3t_anslots(e: u64) -> u64 {
 // 0 flags (1 used, 2 referenced, 4 hs set) | 8 version head | 16 hash |
 // 24 account entry | 32 addr (20) | 56 stamp | 64 slot | 96 hs | 128 value
 
+// The probe reads the index and the slab straight from their span globals
+// (v3t_six: V3T_SIXB bytes, v3t_sslab: V3T_SSLAB bytes, both mapped once by
+// v3t_init; docs/ARCHITECTURE.md "Span globals"): the cell index is masked
+// to the index's largest size and an entry's index bounded by V3T_SMAX, so
+// the checker proves every load and tl0c emits no bounds or halting check
+// for them, and the key's words are loaded once, outside the walk.
 @span(addr, 20, slot, 32) fn v3t_sfind(addr: u64, slot: u64) -> u64 {
     let h = v3t_shash(addr, slot);
+    if v3t_six == 0 || v3t_sslab == 0 || v3t_scap == 0 {
+        return v3t_halt(V3T_HALT);
+    }
     let tag = h >> 40;
+    let m = v3t_scap - 1;
+    let a0 = load64(addr);
+    let a1 = load64(addr + 8);
+    let a2 = load64(addr + 12) >> 32;
+    let s0 = load64(slot);
+    let s1 = load64(slot + 8);
+    let s2 = load64(slot + 16);
+    let s3 = load64(slot + 24);
     let i = h;
     let n = 0;
     while n < v3t_scap && n < V3T_SIXMAX fuel V3T_SIXMAX {
-        let c = v3t_r(v3t_sixc(i), 8, 0);
+        let ci = i & m & 268435455;
+        let c = load64(v3t_six + ci * 8);
         if c == 0 {
             v3t_sm_ok = 1;
             v3t_sm_h = h;
             v3t_sm_c = i;
             v3t_sm_g = v3t_ixg;
             let k = bufaddr(v3t_sm_k);
-            v3t_cp20(mpt_sl(k, 52, 0, 20), addr);
-            v3t_cp32(k, 52, 20, slot, 32, 0);
+            store64(k, a0);
+            store64(k + 8, a1);
+            store64(k + 16, a2 | (s0 << 32));
+            store64(k + 24, (s0 >> 32) | (s1 << 32));
+            store64(k + 32, (s1 >> 32) | (s2 << 32));
+            store64(k + 40, (s2 >> 32) | (s3 << 32));
+            store64(k + 44, s3);
             return 0;
         }
         if (c >> 40) == tag {
             let e = c & V3T_IDX;
-            let p = v3t_s(e);
-            if v3t_eq32(p, V3T_SE, 64, slot, 32, 0) == 1 && v3t_aeq(p, V3T_SE, 32, addr) == 1 {
+            if e == 0 || e > V3T_SMAX {
+                return v3t_halt(V3T_HALT);
+            }
+            let b = v3t_sslab + (e - 1) * 160;
+            if load64(b + 64) == s0 && load64(b + 72) == s1 && load64(b + 80) == s2 && load64(b + 88) == s3 && load64(b + 32) == a0 && load64(b + 40) == a1 && (load64(b + 48) & 0xFFFFFFFF) == a2 {
                 return e;
             }
         }
@@ -964,10 +1005,14 @@ fn v3t_snew(o: V3Own) -> u64 {
 }
 
 fn v3t_sslot(h: u64) -> u64 {
+    if v3t_six == 0 || v3t_scap == 0 {
+        return v3t_halt(V3T_HALT);
+    }
+    let m = v3t_scap - 1;
     let i = h;
     let n = 0;
     while n < v3t_scap && n < V3T_SIXMAX fuel V3T_SIXMAX {
-        if v3t_r(v3t_sixc(i), 8, 0) == 0 {
+        if load64(v3t_six + (i & m & 268435455) * 8) == 0 {
             return i;
         }
         i = wadd(i, 1);
@@ -2175,9 +2220,9 @@ var v3t_bw: u64;                         // the warming loads' sum (kept, so no 
     while k < m && k < V3T_BG fuel V3T_BG {
         let c = 0;
         if kind == 1 {
-            c = v3t_r(v3t_aixc(v3t_bh[k]), 8, 0);
+            c = v3t_ahome_h(v3t_bh[k]);
         } else {
-            c = v3t_r(v3t_sixc(v3t_bh[k]), 8, 0);
+            c = v3t_shome_h(v3t_bh[k]);
         }
         // the cell's entry index, reused below (0: an empty cell)
         v3t_bh[k] = c & V3T_IDX;
@@ -2186,11 +2231,11 @@ var v3t_bw: u64;                         // the warming loads' sum (kept, so no 
     k = 0;
     while k < m && k < V3T_BG fuel V3T_BG {
         let e = v3t_bh[k];
-        if kind == 1 && e != 0 && e <= V3T_AMAX {
-            w = wadd(w, v3t_r(v3t_a(e), V3T_AE, 24));
+        if kind == 1 && v3t_aslab != 0 && e != 0 && e <= V3T_AMAX {
+            w = wadd(w, load64(v3t_aslab + (e - 1) * 224 + 24));
         }
-        if kind == 2 && e != 0 && e <= V3T_SMAX {
-            w = wadd(w, v3t_r(v3t_s(e), V3T_SE, 64));
+        if kind == 2 && v3t_sslab != 0 && e != 0 && e <= V3T_SMAX {
+            w = wadd(w, load64(v3t_sslab + (e - 1) * 160 + 64));
         }
         k = k + 1;
     }
@@ -2205,13 +2250,28 @@ var v3t_bw: u64;                         // the warming loads' sum (kept, so no 
 // then their entries, then probes each (v3t_sfind), so the group's misses
 // are in flight together; no answer depends on them.
 @span(addr, 20, slot, 32) fn v3t_shome(addr: u64, slot: u64) -> u64 {
-    return v3t_r(v3t_sixc(v3t_shash(addr, slot)), 8, 0);
+    return v3t_shome_h(v3t_shash(addr, slot));
+}
+
+// The home index cell of hash h (0 before v3t_init): one load.
+fn v3t_shome_h(h: u64) -> u64 {
+    if v3t_six == 0 || v3t_scap == 0 {
+        return 0;
+    }
+    return load64(v3t_six + (h & (v3t_scap - 1) & 268435455) * 8);
+}
+
+fn v3t_ahome_h(h: u64) -> u64 {
+    if v3t_aix == 0 || v3t_acap == 0 {
+        return 0;
+    }
+    return load64(v3t_aix + (h & (v3t_acap - 1) & 33554431) * 8);
 }
 
 fn v3t_swent(c: u64) -> u64 {
     let e = c & V3T_IDX;
-    if e != 0 && e <= V3T_SMAX {
-        v3t_bw = wadd(v3t_bw, v3t_r(v3t_s(e), V3T_SE, 64));
+    if v3t_sslab != 0 && e != 0 && e <= V3T_SMAX {
+        v3t_bw = wadd(v3t_bw, load64(v3t_sslab + (e - 1) * 160 + 64));
     }
     return 0;
 }
@@ -2272,15 +2332,12 @@ fn v3t_swent(c: u64) -> u64 {
         }
         w = 0;
         while w < m && w < V3T_BG fuel V3T_BG {
-            v3t_bh[w] = v3t_r(v3t_sixc(v3t_bh[w]), 8, 0) & V3T_IDX;
+            v3t_bh[w] = v3t_shome_h(v3t_bh[w]);
             w = w + 1;
         }
         w = 0;
         while w < m && w < V3T_BG fuel V3T_BG {
-            let ew = v3t_bh[w];
-            if ew != 0 && ew <= V3T_SMAX {
-                v3t_bw = wadd(v3t_bw, v3t_r(v3t_s(ew), V3T_SE, 64));
-            }
+            v3t_swent(v3t_bh[w]);
             w = w + 1;
         }
         let k = 0;

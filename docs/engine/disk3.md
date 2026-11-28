@@ -80,6 +80,28 @@ V2 datadir tool imports for disk3 too.
   be checked and read in one line: an entry's key and value are 84 bytes, and a fingerprint in the cell would
   only be a hint, so a hit keeps its two misses unless its probe is batched (`v3t_sfind_many`,
   `v3t_shome` / `v3t_swent`) or the cells are on huge pages (below).
+- **The probe's machine code** (d3probe, 2026-11-28). `v3t_sfind`, `v3t_afind`, the fill walks
+  (`v3t_sslot`, `v3t_aslot`) and the batched probes' warming loads read the index and slab straight from
+  their span globals (`v3t_six`, `v3t_aix`, `v3t_sslab`, `v3t_aslab`: one `v3t_shm` of a constant size each,
+  docs/ARCHITECTURE.md "Span globals"): the cell index is masked to the index's largest size
+  (`i & (cap - 1) & (V3T_SIXMAX - 1)`: the second mask changes nothing, since cap is a power of two at most
+  that, but bounds it for the checker), the entry index is guarded once (1..V3T_SMAX, else the halt the
+  accessor made), and the key's words are loaded once, before the walk. The checker proves every load,
+  so tl0c emits no bounds or halting check for them: the accessors `v3t_sixc` / `v3t_s` / `v3t_r` and
+  `mpt_sl` each carried their own (about 40 instructions a cell and again per key compare). An address's
+  last four bytes are read as `load64(addr + 12) >> 32` instead of `pf_r32(addr, 20, 16)`, whose inlined
+  body tl0c does not fold for constant arguments (both its branches, ~40 instructions, ran every
+  hash). Instructions per probe (perf stat instructions:u over 1M and 3M probes of the bench's
+  single-loop mode, 200k entries, the key's own making subtracted): hit 460 -> 265, miss 470 -> 274,
+  batched hit (`v3t_sfind_many`) 880 -> 570. Cache-resident time (4,096 entries): hit 108-152 -> 53-75
+  ns, miss 77-119 -> 19-29 ns; at 2M entries the walk is DRAM-bound and this Hand's load (12) hides it.
+  What tl0c still emits on the hit path (the compiler's work, not this file's): an overflow trap
+  (`add $k; jb`) on every proven in-span address (26 in `v3t_sfind`, where `[reg + disp]` would do);
+  expression temporaries through push and pop and every let in the frame (54 frame references), with
+  globals reloaded at each use; no constant folding of an inlined helper's branches; every call's
+  prologue saving eight registers and the call-depth count (about 20 instructions, paid for
+  `v3t_shash`'s call); the loop's fuel counter in memory. A hit stays two dependent loads (the cell
+  names the entry); the entry's seven key words are independent loads off one base.
 - **A fill probes once** (d3probe, 2026-11-28). A probe that misses records the key, its hash, the empty cell
   that ended its walk and the index's generation (`v3t_ixg`, one more at every index cell written: fills and
   eviction's deletes); `v3t_sfill`, `v3t_sfill_h`, `v3t_sfill1` and `v3t_afill` take that cell when the
