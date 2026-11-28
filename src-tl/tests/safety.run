@@ -679,6 +679,14 @@ build0 < tests/safety/ok_modifies_span.tl
 !1 check0 < tests/safety/reject_words_branch.tl => tests/safety/reject_words_branch.report
 !1 build0 < tests/safety/reject_words_alias.tl => tests/safety/reject_words_alias.out
 !1 check0 < tests/safety/reject_words_alias.tl => tests/safety/reject_words_alias.report
+check0 < tests/safety/ok_ensures_word.tl => tests/safety/ok_ensures_word.report
+build0 < tests/safety/ok_ensures_word.tl
+!1 build0 < tests/safety/reject_ensures_word.tl => tests/safety/reject_ensures_word.out
+!1 check0 < tests/safety/reject_ensures_word.tl => tests/safety/reject_ensures_word.report
+!1 build0 < tests/safety/reject_ensures_word_use.tl => tests/safety/reject_ensures_word_use.out
+!1 check0 < tests/safety/reject_ensures_word_use.tl => tests/safety/reject_ensures_word_use.report
+!1 build0 < tests/safety/reject_ensures_word_term.tl => tests/safety/reject_ensures_word_term.out
+!1 check0 < tests/safety/reject_ensures_word_term.tl => tests/safety/reject_ensures_word_term.report
 # Proven sums (tl0c/safety.tl sf_pv_final): tlc build0 sums lists the +
 # sums compiled without their jb trap; pv_span_cut.tl is pv_sums.tl with
 # sum8's @span cut, whose p + i keeps its trap.
