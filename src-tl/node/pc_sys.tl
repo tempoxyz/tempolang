@@ -243,9 +243,9 @@ fn np_kc_approve(acct20: u64, tok20: u64, old: u64, new: u64) -> u64 {
 // The view zones(), after tlg_zone_factory_abi charged the input, checked
 // the selector's arguments and answered owner(), nextZoneId() and
 // isZonePortal() (pc_zone.tl's np_zf_rest).
-fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@total @span(caller20, 20, inp, n) fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let r = NP_OK;
-    let a = np_zf_a();
+    let a = zc_fa();
     let k = np_pb(20);
     let v = np_pb(21);
     if sel == 0x90b7f6fd {
@@ -256,7 +256,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         }
         let kb = np_pb(22);
         hd_zero(kb, 28);
-        hd_copy(kb + 28, wadd(np_arg(inp, 0), 28), 4);
+        hd_copy(kb + 28, np_arg(inp, 0) + 28, 4);
         let base = np_pb(23);
         hd_map(base, kb, 32, 1);
         let bw = np_tw(36);
@@ -319,9 +319,10 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             if r != NP_OK {
                 return r;
             }
-            hd_copy(seq + 32 + 32 * i, ev, 32);
-            store64(seq + 32 + 32 * i, 0);
-            store64(seq + 32 + 32 * i + 4, 0);
+            let d = seq + 32 + 32 * i;
+            hd_copy(d, ev, 32);
+            store64(d, 0);
+            store64(d + 4, 0);
             w_add(ew, ew, one);
             i = i + 1;
         }
@@ -335,8 +336,9 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         hd_zero(h + 192, 64);
         store8(h + 223, load8(s3 + 31));        // threshold
         hd_copy(h + 224 + 12, s3 + 11, 20);    // verifier
-        let tail = seq + 32 + 32 * ns;
-        hd_put64be(h + 256 + 24, tail - h);    // rpcUrl offset
+        let to = 32 + 9 * 32 + 32 + 32 * ns;   // rpc_url's offset in the output
+        let tail = o + to;
+        hd_put64be(h + 256 + 24, to - 32);     // rpcUrl offset (from h)
         w_add(bw, bw, one);
         w_to_be(k, 0, bw);
         let sv = np_pb(31);
@@ -348,7 +350,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if (last & 1) != 0 {
             // load_bytes_like: a long string's chunks at keccak(slot) + i
             let ll = vc_long_len(sv);
-            if ll == 0xffffffffffffffff {
+            if ll > 0xffffffff {                // vc_long_len: past u32 is all ones
                 return vc_panic(0x11);          // calc_string_length UnderOverflow
             }
             let nch = (ll + 31) / 32;
@@ -371,8 +373,9 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
                 w_add(cw, cw, one);
                 c = c + 1;
             }
-            hd_zero(tail + 32 + ll, 32 * nch - ll);
-            np_out_len = tail - o + 32 + 32 * nch;
+            let zl = (32 - ll % 32) % 32;      // 32 nch - ll
+            hd_zero(mem_sl(o, NP_OUTCAP, to + 32 + ll, zl), zl);
+            np_out_len = to + 32 + 32 * nch;
             return NP_OK;
         }
         let sl = last / 2;
@@ -384,9 +387,9 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         hd_zero(tail, 64);
         hd_put64be(tail + 24, sl);
         hd_copy(tail + 32, sv, sl);
-        np_out_len = tail - o + 32;
+        np_out_len = to + 32;
         if sl > 0 {
-            np_out_len = np_out_len + 32;
+            np_out_len = to + 64;
         }
         return NP_OK;
     }

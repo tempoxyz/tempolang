@@ -69,6 +69,7 @@ var np_out_len: u64;
 var np_env: u64;
 var np_chain: u64;        // the chain id of the call (np_env's BE_CHAIN_ID)
 var np_now: u64;          // the block timestamp of the call (np_env's BE_TIMESTAMP)          // BE_* block env of the call
+var np_number: u64;       // the block number of the call (np_env's BE_NUMBER)
 var np_flag: u64;         // boolean results of the np_* checks
 var np_pid: u64;          // transfer policy id result
 var np_nuns: u64;         // calls answered IF_UNAVAILABLE
@@ -797,6 +798,7 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
     np_init();
     np_env = env;
     np_now = load64(env + BE_TIMESTAMP);
+    np_number = load64(env + BE_NUMBER);
     np_chain = load64(env + BE_CHAIN_ID);
     np_ncalls = np_ncalls + 1;
     np_nomint = 0;
@@ -847,6 +849,7 @@ fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64)
     np_init();
     np_env = env;
     np_now = load64(env + BE_TIMESTAMP);
+    np_number = load64(env + BE_NUMBER);
     np_chain = load64(env + BE_CHAIN_ID);
     np_abi_bad = 0;
     let saved = cf_gas;
