@@ -407,9 +407,9 @@ interp.tl's semantics, so cells are read in the interpreter's order, which
 follows the reference's. The arithmetic is `src-tl/node/pc_lg.tl` over
 exec/word.tl. `tests/oracle/run.sh` checks every module against Tempo's
 Rust precompiles: `src-tl/oracle/native_g0.tl` runs the module as the
-replay's native side over each program's traces (gen0 jobs: all 18
-programs, 0 divergences; a planted constant or error-index edit in the
-nonce module diverges on 502 of its 4,000 ops).
+replay's native side over each program's traces (one replay per program
+with its module linked: all 18 programs, 0 divergences; a planted constant
+or error-index edit in the nonce module diverges on 502 of its 4,000 ops).
 
 `src-tl/node/pc_lg_fee_manager_node.tl`, gen0's module of
 examples/precompiles/fee_manager_node.tl (prefix tlg_fee_manager_node),
@@ -517,9 +517,7 @@ checked by the per-key input `node input is_virtual host np_403_virtual`,
 gen0's extern read through a host fn of the key) are generated too; the
 oracle frames an array argument as its word plus the frame's words after
 the arguments (oracle/replay.tl do_op, tl-ref's proto_programs), the gen0
-replay lays it out as calldata (oracle/native_g0.tl nat_abi), and the
-native side skips the ops gen.tl leaves to gen0 (loops, rollback ops),
-copying the interpreter's writes to its cells (replay.tl native_mirror).
+replay lays it out as calldata (oracle/native_g0.tl nat_abi).
 The TIP-1028
 setReceivePolicy (T6+, host np_403_recv_host for the precompile checks, ReceivePolicyUpdated from `node event`) and the
 receivePolicy view (op receive_policy: the config word's cells as `returns`
@@ -2940,17 +2938,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpl_sf_ml_op` | node/state_full.tl's sf_ml_op (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_pdone` | node/import.tl's imp_px_pdone (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_hot` | node/import.tl's imp_px_hot (@legacy, not checked yet) |
-| `src-tl/oracle/native.tl` | `nat_gen_compile` | calls gen.tl's compile() until gen.tl is checked by the compiler swarm |
-| `src-tl/oracle/native.tl` | `nat_map` | mmap of n bytes, gen.tl's nat_len code bytes and nat_handler's NAT_STUB-byte stub copied below n (n leaves NAT_STUB past the code rounded to 16), mprotect, rt_sigaction |
-| `src-tl/oracle/native.tl` | `nat_exec` | interp.tl's st_grow, key_val and st_find (until interp.tl is checked by the compiler swarm) for op's g_op_ns[op] <= NAT_MAX_SLOTS slots into nat_cellp's NAT_MAX_SLOTS words, then generated code: the entry stub nat_compile mapped, op's code at nat_code + g_op_off[op] |
 | `src-tl/oracle/native_g0.tl` | `g0n_journal` | calls interp.tl's journal until interp.tl is checked by the compiler swarm |
-| `src-tl/oracle/native_g0.tl` | `nat_g_errors` | calls gen.tl's g_errors until gen.tl is checked by the compiler swarm |
+| `src-tl/oracle/native_g0.tl` | `nat_g_errors` | calls errs.tl's g_errors, which is not @total |
 | `src-tl/oracle/native_g0.tl` | `g0n_const` | g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it) |
 | `src-tl/oracle/native_g0.tl` | `g0n_rollback` | calls interp.tl's rollback until interp.tl is checked by the compiler swarm |
 | `src-tl/oracle/replay.tl` | `side_st_put` | calls interp.tl's st_put until interp.tl is checked by the compiler swarm |
 | `src-tl/oracle/replay.tl` | `side_get` | calls interp.tl's st_get until interp.tl is checked by the compiler swarm |
 | `src-tl/oracle/replay.tl` | `side_call` | calls interp.tl's interp_call until interp.tl is checked by the compiler swarm |
-| `src-tl/oracle/replay.tl` | `rp_jr` | raw load from interp.tl's journal block (blk_at(IP_JR, ..)), entry i < jr_n, until interp.tl is checked by the compiler swarm |
 | `src-tl/proto/mc.tl` | `mc_slot` | mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it |
 | `src-tl/proto/mc.tl` | `mc_tp` | mc_tmp is 0 or the KW * 8 + 8-byte mapping mc_init made (its only assignment); halts on 0 |
 | `src-tl/proto/mc.tl` | `mc_rp` | mc_r1..mc_r4 are 0 or the KW * 8 + 8-byte mappings mc_init made (their only assignments); halts on 0 or k past 4 |
@@ -9122,7 +9116,8 @@ on its own:
 
 The oracle runs tempolang programs against Tempo's own Rust precompiles and
 compares outcome, revert reason and every state cell after every operation,
-on both tl sides: interp.tl and gen.tl's native code. Its only Rust is the
+on both tl sides: interp.tl and the program's gen0 module, the code the node
+links (oracle/native_g0.tl). Its only Rust is the
 reference shim; everything that draws, compares, records, replays and mutates
 sessions is tl0.
 
@@ -9167,10 +9162,10 @@ sessions is tl0.
   permits signed validly or not, edge states such as a nonce at 2^64 - 1 or a
   policy counter near 2^64), runs each op on both tl sides and compares, and
   can record the session as a trace.
-- **replay driver** (`src-tl/oracle/replay.tl`, `src-tl/oracle/native.tl`,
-  `src-tl/drivers/oracle_replay.tl`): replays a trace the same way.
-  `--native-mutant OP N` flips the N-th conditional jump of OP's native code;
-  `--scan` counts a trace's frames.
+- **replay driver** (`src-tl/oracle/replay.tl`, `src-tl/drivers/oracle_replay.tl`
+  and a native side: `src-tl/oracle/native_g0.tl` with the program's gen0
+  module, built per program, or `src-tl/oracle/native_off.tl`, none):
+  replays a trace the same way. `--scan` counts a trace's frames.
 - **trace mutator** (`src-tl/drivers/oracle_mutate.tl`): `oracle_mutate IN
   OUT FLIP CELL INDEX [HEAD]` flips one OP outcome and one compared cell so a
   replay reports exactly those two divergences; `-` turns either off and HEAD
@@ -9382,8 +9377,13 @@ divergences (C cells)" and the same "native:" line.
 the checked-in traces of `tests/oracle/traces.txt` (gzipped v3, recorded from
 the reference) and expects every op matched on both sides and the listed
 cover; checks the mutator; and requires every planted bug of
-`tests/oracle/mutants.txt` to be caught: source edits of each program, and
-flipped jumps in native code that only the native side may report. A source
+`tests/oracle/mutants.txt` to be caught: source edits of each program
+(replayed on interp.tl alone), and flipped conditions in an op's gen0 module
+(`module|NAME|PROGRAM|TRACE|OP|N`: the N-th `if` of the op's function whose
+condition compares with `==` or `!=`, from 0) that only the native side may
+report. Each program's module is generated, checked against its
+`src-tl/node/pc_lg_<name>.tl` byte for byte, and linked into the program's
+own replay before the checks start ("module <name>"). A source
 edit that `tlc check` rejects (a stated property rules it out,
 docs/PROPERTIES.md) is caught before it runs and reported as SKIP; those
 listed in `tests/oracle/static.txt` must stay rejected (`oracle/static` in
@@ -9410,8 +9410,9 @@ precompile the Rust node dispatches (tempo-precompiles' lib.rs) has a
 program.
 
 Every program of the live gate (and tip20.tl) carries planted bugs of all
-three kinds in mutants.txt, a source edit its trace catches, a flipped jump
-only the native side reports and a source edit a live session catches, and
+three kinds in mutants.txt, a source edit its trace catches, a flipped
+condition in its gen0 module only the native side reports and a source edit
+a live session catches, and
 the gate's "canary coverage" check fails when a program lacks one. Most
 live canaries now also break a clause of their program's spec (an ensures,
 modifies, completes or reverts clause or an invariant,

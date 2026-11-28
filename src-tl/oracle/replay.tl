@@ -28,11 +28,12 @@
 // The tl side is reached only through side_put, side_get and side_call
 // (interp.tl today; another side hooks in there).
 //
-// With oracle/native.tl linked, every op also runs natively (gen.tl's x86-64
-// code, the third side) on its own copy of the cells, loaded and compared the
+// With oracle/native_g0.tl and the program's gen0 module linked, every op
+// also runs natively (the module, the third side) on its own copy of the cells, loaded and compared the
 // same way; its mismatches print "divergence step N op X native ..." lines
 // and a second summary line "native: N ops, M matched, D divergences (C
-// cells)". rp_native = 0 turns the native side off.
+// cells)". rp_native = 0 turns the native side off (oracle/native_off.tl's
+// NAT_ON).
 //
 // Each mismatch prints one "divergence" line (step, op, cell or outcome, tl
 // value, reference value) and the reference's value is loaded, so a
@@ -136,15 +137,11 @@ var rn_ops: u64;
 var rn_matched: u64;
 var rn_div: u64;
 var rn_cells: u64;
-// ops the native side skipped (gen.tl leaves them to gen0: for loops and
-// rollback ops); the interpreter's writes are copied to the native cells
-var rn_skip: u64;
-const NMSG_LEN = 84;
-var nmsgs: [u8; NMSG_LEN] = "native fault native: gen.tl refuses the program\n flipped jcc at 0x), skipped (gen0) ";
+const NMSG_LEN = 48;
+var nmsgs: [u8; NMSG_LEN] = "native fault native: no module for this program\n";
 
 // The native side's line: "native: N ops, M matched, D divergences (C
-// cells)", and ", skipped (gen0) K" inside the parenthesis' close when
-// gen.tl left K ops to gen0 (oracle/live.tl prints it too).
+// cells)" (oracle/live.tl prints it too).
 @total fn put_native() -> u64 {
     put_nmsg(13, 8); // "native: "
     put_num(rn_ops);
@@ -154,14 +151,7 @@ var nmsgs: [u8; NMSG_LEN] = "native fault native: gen.tl refuses the program\n f
     put_num(rn_div);
     put_msg(506, 14); // " divergences ("
     put_num(rn_cells);
-    if rn_skip > 0 {
-        put_msg(520, 6); // " cells"
-        put_nmsg(66, 18); // "), skipped (gen0) "
-        put_num(rn_skip);
-        put('\n');
-    } else {
-        put_msg(520, 8); // " cells)\n"
-    }
+    put_msg(520, 8); // " cells)\n"
     return 0;
 }
 
@@ -560,7 +550,7 @@ var hx: [u8; 32];
     return 0;
 }
 
-// The tl side. side hook: a further side (oracle3-native's gen.tl code)
+// The tl side. side hook: a further side (the native side's gen0 module)
 // mirrors each of these three.
 // Cell (state s, keys in slots k0, k1) = slot v.
 @total fn side_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
@@ -998,63 +988,16 @@ var hx: [u8; 32];
     return 0;
 }
 
-// An op the native side skipped: the cells the interpreter wrote (its
-// journal, kept after a call that succeeded; a revert rolled them back)
-// get the interpreter's values, so the native cells stay the same state.
-// Word off / 8 of interp.tl's journal entry i (JR_WORDS words each).
-@trusted("raw load from interp.tl's journal block (blk_at(IP_JR, ..)), entry i < jr_n, until interp.tl is checked by the compiler swarm") fn rp_jr(i: u64, off: u64) -> u64 { return load64(blk_at(IP_JR, i * JR_WORDS * 8) + off); }
-
-@total fn native_mirror() -> u64 {
-    rn_skip = wadd(rn_skip, 1);
-    if stop != STOP_NONE {
-        return 0;
-    }
-    let i = 0;
-    // jr_n reaches MAX_STMTS + IT_WALK_JR + 1 (interp.tl journal: @range(81922))
-    while i < jr_n fuel 81922 {
-        let j = 0;
-        while j < 4 fuel 4 {
-            limb[IS_K0 * 4 + j] = rp_jr(i, 8 + j * 8);
-            limb[IS_K1 * 4 + j] = rp_jr(i, 40 + j * 8);
-            j = j + 1;
-        }
-        let s = rp_jr(i, 0);
-        side_get(IS_V, s, IS_K0, IS_K1);
-        nat_put(s, IS_K0, IS_K1, IS_V);
-        i = i + 1;
-    }
-    return 0;
-}
-
 // The same op natively: compile on first use, run, compare the outcome.
 @total fn native_op(op: u64) -> u64 {
     if !nat_ready {
-        let c = nat_compile();
-        if c == 2 {
-            tr_die(2);
-        }
-        if c != 0 {
-            put_nmsg(13, 35); // "native: gen.tl refuses the program\n"
+        if nat_compile() != 0 {
+            put_nmsg(13, 35); // "native: no module for this program\n"
             rp_native = 0;
             return 0;
         }
-        if nat_mut_on {
-            put_nmsg(13, 8); // "native: "
-            if nat_mut_op >= MAX_OPS {
-                tr_die(2);
-                return 0;
-            }
-            put_src(op_s[nat_mut_op], op_e[nat_mut_op]);
-            put_nmsg(48, 18); // " flipped jcc at 0x"
-            put_hex_u64(nat_mut_at);
-            put('\n');
-        }
     }
     let r = nat_call(op);
-    if r == NAT_SKIP {
-        native_mirror();
-        return 0;
-    }
     rn_ran = 1;
     let same = 0;
     if rp_tag == 0 {
@@ -1078,21 +1021,6 @@ var hx: [u8; 32];
         put_ref_outcome();
         put('\n');
         rn_bad = 1;
-    }
-    return 0;
-}
-
-@total fn put_hex_u64(v: u64) -> u64 {
-    let n = 1;
-    while n < 16 fuel 16 {
-        if (v >> (4 * n)) == 0 {
-            break;
-        }
-        n = n + 1;
-    }
-    while n > 0 fuel 16 {
-        n = n - 1;
-        put_hexd((v >> (4 * n)) & 15);
     }
     return 0;
 }

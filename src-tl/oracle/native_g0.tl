@@ -1,16 +1,16 @@
-// The oracle's third side over gen0's tl0 module instead of gen.tl's
-// machine code: the same API as oracle/native.tl (which it replaces in the
-// replay build), running the module src-tl/gen0.tl emits for the program
-// with prefix g0m (tests/oracle/run.sh's gen0 replays generate it), so a
-// trace recorded against Tempo's Rust precompiles also checks the code the
-// node links. Its cells are a table of their own in interp.tl's hash table
+// The oracle's third side: gen0's tl0 module for the program, the code the
+// node links, run as the replay's native side. It runs the module
+// src-tl/gen0.tl emits for the program with prefix g0m (tests/oracle/run.sh
+// builds one replay per program with it), so a trace recorded against
+// Tempo's Rust precompiles checks the generated code too. oracle/native_off.tl
+// has the same API with no native side. Its cells are a table of their own in interp.tl's hash table
 // code, as native.tl's; the module reaches them through g0m_get and g0m_put.
 //
 // Build after rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl
 // interp.tl sys.tl x86.tl errs.tl exec/word.tl node/pc_lg.tl and the module.
 
+const NAT_ON = 1;
 const NAT_FAULT = 4;
-const NAT_SKIP = 5;          // never: gen0 runs every op
 
 @range(140737488355328) var nat_tab: u64;
 @range(134217728) var nat_cap: u64;
@@ -21,10 +21,6 @@ var nat_stop_s: u64;
 var nat_stop_e: u64;
 var nat_calls: u64;
 var nat_faults: u64;
-var nat_mut_op: u64;
-var nat_mut_n: u64;
-var nat_mut_on: u64;
-var nat_mut_at: u64;
 // 1 while a rollback op runs (g0m_put journals its writes)
 var nat_rb: u64;
 // The cells' first table (NAT_TAB0 entries; interp.tl's st_grow moves them
@@ -144,12 +140,9 @@ var nat_args_b: [u8; 384];
     return 0;
 }
 
-// The error table (errs.tl's Program::errors, the module's numbering).
-// Native-only jcc mutants have no meaning here: 2 (the replay stops).
+// The error table (errs.tl's Program::errors, the module's numbering); 1
+// when the module is not the program's (its op count differs).
 @total fn nat_compile() -> u64 {
-    if nat_mut_on {
-        return 2;
-    }
     g_n_errs = 0;
     let o = 0;
     while o < n_ops fuel MAX_OPS {
@@ -166,14 +159,7 @@ var nat_args_b: [u8; 384];
     return 0;
 }
 
-@trusted("calls gen.tl's g_errors until gen.tl is checked by the compiler swarm") fn nat_g_errors(st: u64) -> u64 { return g_errors(st); }
-
-@total fn nat_mutate(op: u64, n: u64) -> u64 {
-    nat_mut_op = op;
-    nat_mut_n = n;
-    nat_mut_on = 1;
-    return 0;
-}
+@trusted("calls errs.tl's g_errors, which is not @total") fn nat_g_errors(st: u64) -> u64 { return g_errors(st); }
 
 // The module's array arguments (lang3) read the call's ABI data (its
 // g0m_aj / g0m_an and pa_data, pa_len, as node/pc_abi.tl's decoder leaves

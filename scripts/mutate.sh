@@ -363,7 +363,8 @@ report() {
 # an assignment dropped (del), and a require's error replaced by the next
 # error name the program uses (err); witness checks (WitnessMismatch, which
 # the reference never returns) are not sites. A mutant is KILLED when a
-# trace shows a divergence (interp.tl's or gen.tl's native side), REJECTED
+# trace shows a divergence (interp.tl's: the replay has no native side, a
+# module per mutant would cost a build each), REJECTED
 # when the checker refuses it (a diagnostic: the prover caught it),
 # STILLBORN when it does not parse or type (not counted), else SURVIVED (with TL_REF, a survivor also runs LIVE_SEEDS live
 # sessions of LIVE_STEPS steps against tl-ref: LIVE-KILLED on a divergence).
@@ -599,7 +600,7 @@ case ${1:-} in
     OUT=${OUT:-${TMPDIR:-/tmp}/tlmut.ledger}
     rm -rf "$OUT"; mkdir -p "$OUT/traces" "$OUT/m"; MB=$OUT/bin; mkdir -p "$MB"
     S=$ROOT/src-tl
-    CORE="rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl sys.tl x86.tl errs.tl gen.tl oracle/trc.tl oracle/native.tl oracle/replay.tl"
+    CORE="rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl sys.tl oracle/trc.tl oracle/native_off.tl oracle/replay.tl"
     # shellcheck disable=SC2086
     for f in $CORE drivers/oracle_replay.tl; do cat "$S/$f"; echo; done > "$OUT/replay.src"
     "$TL0C" build0 < "$OUT/replay.src" > "$MB/replay" 2> "$OUT/replay.err" || { echo "mutate: build replay: $(head -c 300 "$OUT/replay.err")"; exit 1; }
