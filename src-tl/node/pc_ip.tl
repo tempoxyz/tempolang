@@ -331,30 +331,32 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
 }
 
 // Decimal v (< 256) at dst: the bytes written.
-fn ip_fmt_dec(dst: u64, v: u64) -> u64 {
-    let n = 0;
+@total @span(dst, 3) @pre(v <= 255) fn ip_fmt_dec(dst: u64, v: u64) -> u64 {
     if v >= 100 {
-        store8(dst + n, 48 + v / 100);
-        n = n + 1;
+        store8(dst, 48 + v / 100);
+        store8(dst + 1, 48 + v / 10 % 10);
+        store8(dst + 2, 48 + v % 10);
+        return 3;
     }
     if v >= 10 {
-        store8(dst + n, 48 + v / 10 % 10);
-        n = n + 1;
+        store8(dst, 48 + v / 10 % 10);
+        store8(dst + 1, 48 + v % 10);
+        return 2;
     }
-    store8(dst + n, 48 + v % 10);
-    return n + 1;
+    store8(dst, 48 + v % 10);
+    return 1;
 }
 
-// Ipv4Addr Display of the 4 octets at o into dst: the length.
-fn ip_fmt4(dst: u64, o: u64) -> u64 {
+// Ipv4Addr Display of the 4 octets at o into dst: the length (at most 15).
+@total @span(dst, 15, o, 4) fn ip_fmt4(dst: u64, o: u64) -> u64 {
     let n = 0;
     let k = 0;
     while k < 4 fuel 4 {
         if k > 0 {
-            store8(dst + n, 46);
-            n = n + 1;
+            store8(mem_sl(dst, 15, n, 1), 46);
+            n = wadd(n, 1);
         }
-        n = n + ip_fmt_dec(dst + n, load8(o + k));
+        n = wadd(n, ip_fmt_dec(mem_sl(dst, 15, n, 3), load8(o + k)));
         k = k + 1;
     }
     return n;
@@ -379,16 +381,18 @@ fn ip_fmt4(dst: u64, o: u64) -> u64 {
     return n;
 }
 
-// Groups [a, b) of ip_o colon-separated at dst: the bytes written.
-fn ip_fmt_groups(dst: u64, a: u64, b: u64) -> u64 {
+// Groups [a, b) of ip_o colon-separated at dst (dn bytes): the bytes
+// written (at most 5 (b - a) - 1).
+@total @span(dst, dn) @pre(b <= 8) fn ip_fmt_groups(dst: u64, dn: u64, a: u64, b: u64) -> u64 {
+    let o = ip_ob();
     let n = 0;
     let k = a;
     while k < b fuel 8 {
         if k > a {
-            store8(dst + n, 58);
-            n = n + 1;
+            store8(mem_sl(dst, dn, n, 1), 58);
+            n = wadd(n, 1);
         }
-        n = n + ip_fmt_hex(dst + n, load8(ip_o + 2 * k) * 256 + load8(ip_o + 2 * k + 1));
+        n = wadd(n, ip_fmt_hex(mem_sl(dst, dn, n, 4), load8(o + 2 * k) * 256 + load8(o + 2 * k + 1)));
         k = k + 1;
     }
     return n;
@@ -396,9 +400,10 @@ fn ip_fmt_groups(dst: u64, a: u64, b: u64) -> u64 {
 
 // IpAddr Display of the parsed address (kind 4 or 6) into dst: the length
 // (at most 39).
-fn ip_fmt(dst: u64, kind: u64) -> u64 {
+@total @span(dst, 39) fn ip_fmt(dst: u64, kind: u64) -> u64 {
+    let o = ip_ob();
     if kind == 4 {
-        return ip_fmt4(dst, ip_o);
+        return ip_fmt4(mem_sl(dst, 39, 0, 15), mem_sl(o, 32, 0, 4));
     }
     if ip_mapped() {
         store8(dst, 58);
@@ -408,7 +413,7 @@ fn ip_fmt(dst: u64, kind: u64) -> u64 {
         store8(dst + 4, 102);
         store8(dst + 5, 102);
         store8(dst + 6, 58);
-        return 7 + ip_fmt4(dst + 7, ip_o + 12);
+        return wadd(7, ip_fmt4(mem_sl(dst, 39, 7, 15), mem_sl(o, 32, 12, 4)));
     }
     // the first longest run of zero groups
     let ls = 0;
@@ -417,11 +422,11 @@ fn ip_fmt(dst: u64, kind: u64) -> u64 {
     let cl = 0;
     let k = 0;
     while k < 8 fuel 8 {
-        if load8(ip_o + 2 * k) == 0 && load8(ip_o + 2 * k + 1) == 0 {
+        if load8(o + 2 * k) == 0 && load8(o + 2 * k + 1) == 0 {
             if cl == 0 {
                 cs = k;
             }
-            cl = cl + 1;
+            cl = wadd(cl, 1);
             if cl > ll {
                 ls = cs;
                 ll = cl;
@@ -432,13 +437,17 @@ fn ip_fmt(dst: u64, kind: u64) -> u64 {
         k = k + 1;
     }
     if ll > 1 {
-        let n = ip_fmt_groups(dst, 0, ls);
-        store8(dst + n, 58);
-        store8(dst + n + 1, 58);
-        n = n + 2;
-        return n + ip_fmt_groups(dst + n, ls + ll, 8);
+        if ls > 8 || ll > 8 || ls + ll > 8 {
+            return 0;                           // unreachable: a run of ll of the 8 groups from ls
+        }
+        let n = ip_fmt_groups(dst, 39, 0, ls);
+        store8(mem_sl(dst, 39, n, 1), 58);
+        store8(mem_sl(dst, 39, wadd(n, 1), 1), 58);
+        n = wadd(n, 2);
+        let rn = wsub(39, n);                   // n <= 31: at most 6 groups before "::"
+        return wadd(n, ip_fmt_groups(mem_sl(dst, 39, n, rn), rn, ls + ll, 8));
     }
-    return ip_fmt_groups(dst, 0, 8);
+    return ip_fmt_groups(dst, 39, 0, 8);
 }
 
 // ingress_key preimage of the parsed socket address (kind 4 or 6) at dst:
