@@ -17,6 +17,10 @@
 # the figure it was set from; a change that costs more fails here, and one
 # that saves lowers the line in the same change (each line says where its
 # figure came from).
+# The inputs are signed with SIGNERS=2: the signed input is the same bytes
+# for the same signer count, but the count changes how the signing groups
+# interleave (TXG=1 with 5 signers counts 68,431 a transaction, with 2
+# 69,463), so it is pinned rather than nproc.
 # Without a counter (perf_event_paranoid above 2, a container without
 # perf events) the builder prints ins=none and this test says skip.
 # usage: tests/node/ft_budget/run.sh <tlc>   (from the repository root)
@@ -35,7 +39,7 @@ for inp in expiring txg; do
   # the second input reuses the first one's builder (bench.sh keys it by
   # the sources)
   [ $inp = txg ] && [ -d "$W/expiring" ] && cp -pR "$W"/expiring/bin-* "$d"/ 2> /dev/null || :
-  W=$d ACCOUNTS=1000 PER=48 FEED=4000 VALID=25 MIX="$mix" TXG=$txg TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh > "$d/bench.log" 2>&1 || { echo "ft_budget: bench failed ($inp): $(tail -3 "$d/bench.log")" >&2; exit 1; }
+  W=$d ACCOUNTS=1000 PER=48 FEED=4000 VALID=25 SIGNERS=2 MIX="$mix" TXG=$txg TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh > "$d/bench.log" 2>&1 || { echo "ft_budget: bench failed ($inp): $(tail -3 "$d/bench.log")" >&2; exit 1; }
   nb=$(ls -t "$d"/bin-*/nb | head -1); in=$(ls -t "$d"/in-* | head -1)
   out=$("$nb" 500 4000 0 0 0 0 0 1 0 1 < "$in" 2> /dev/null | grep '^RESULT') || { echo "ft_budget: builder failed ($inp)" >&2; exit 1; }
   case $out in *all_built=1*) ;; *) echo "ft_budget: $inp: not every block built: $out" >&2; exit 1 ;; esac
