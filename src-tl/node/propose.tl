@@ -133,6 +133,7 @@ var pr_ms: u64;                    // the last build's time (ms)
 var pr_ms_sel: u64;                // of it: the first selection's (ms)
 var pr_ms_exec: u64;               // of it: build execution (imp_execute, ms)
 var pr_ins_exec: u64;              // the last build's execution without its roots, in instructions (node/import.tl imp_ins_now; 0 without the counter)
+var pr_ins_x0: u64;                // the counter at its start
 var pr_fx_kid: u64;                // 1 in the forked child (pr_fx_child)
 // 1: pr_fx_take's next call loads the overlay of the child's block, which
 // it finds again by the block's digest (pr_fx + 136), never by a slot kept
@@ -2487,13 +2488,10 @@ var pr_rt_n: u64;
     }
     imp_b_maxtx = vt_build_maxtx;
     imp_b_root_us = 0;
-    imp_b_root_ins = 0;
-    let tx0 = imp_now_ms();
-    let ix0 = imp_ins_now();
+    let tx0 = pr_exec_t0();
     imp_wm_hand(pr_buf, len);       // TL_WARM_BUILD: on the persistent workers
     e = imp_execute(0);
     imp_wm_done();
-    pr_ins_exec = wsub(wsub(imp_ins_now(), ix0), imp_b_root_ins);
     pr_ms_exec = pr_ms_exec + pr_build_took(tx0);
     pr_stg[PR_G_ROOT] = pr_stg[PR_G_ROOT] + imp_b_root_us;
     imp_build = 0;
@@ -3191,7 +3189,16 @@ fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
 
 // pr_build's execution, begun at t0 (imp_now_ms), ended: its ms, kept with
 // the deadline it ran under (imp_b_deadline) for pr_retry_fits.
+// The build execution's start (pr_build): the clock (ms), the instruction
+// counter (pr_build_took takes its difference, the roots' apart).
+@total fn pr_exec_t0() -> Millis {
+    imp_b_root_ins = 0;
+    pr_ins_x0 = imp_ins_now();
+    return imp_now_ms();
+}
+
 @total fn pr_build_took(t0: u64) -> u64 {
+    pr_ins_exec = wsub(wsub(imp_ins_now(), pr_ins_x0), imp_b_root_ins);
     pr_b_dl = imp_b_deadline;
     pr_b_xms = wsub(imp_now_ms(), t0);
     return pr_b_xms;
