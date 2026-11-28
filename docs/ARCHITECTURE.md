@@ -1301,6 +1301,59 @@ byte the ones built without the fee annotations. None of these sites is in
 a checked function yet ("0 in checked functions"): the node's files are
 `@legacy`, and the meter's checked share is 0.4%.
 
+#### Range-typed values through memory (design, not built)
+
+W2's r3 node ids are u64 words inside node records (a branch's children at
+w11.., free lists through w1, root slots), so every access re-proves what
+the allocator already knew: r3_g, r3_s and r3_bo test `id >= R3_PU - 16`
+(one cmp/jcc after the constant-chain folding in gen.tl), and r3_nd's
+mpt_sl tests `off > n || k > n - off` because a loaded id carries no bound.
+What exists today and what is missing:
+
+- `sealed NodeId = r3_id_ok(x);` (r3_id_ok: x < R3_PU - 16) already makes a
+  NodeId parameter a checked fact, but only in the checker: the code
+  generator never sees the bound, and a NodeId stored into a word comes
+  back as a plain u64, so passing it on needs `if r3_id_ok(x)` again (116):
+  the runtime check we want gone.
+- Missing piece 1, ranged units into codegen: a unit declared with a
+  bound, `unit NodeId < R3_PU - 16 = r3_alloc, r3_gid;` (a minted unit with its
+  minters, the bound proven at each minter's returns by the interval prover,
+  else 65). gen.tl then sets the bound of every NodeId parameter at entry
+  (t0_bm_set on its slot) and of every call result whose callee returns
+  NodeId (t0_ub_set), so t0_cmp_known drops `id >= R3_PU - 16` and
+  t0_ub_op's shift and add bound (id << 7) + 768 <= R3_PB, which folds
+  mpt_sl's compares once il_call keeps its returns' bound. Parsing must keep
+  each parameter's unit for gen (p_ty maps a unit to u64 today).
+- Missing piece 2, typed slots: the words that hold ids are written only
+  through `r3_sid(id: NodeId, k: u64, v: NodeId)` and read through
+  `r3_gid(id: NodeId, k: u64) -> NodeId`, which mints without a test. That is
+  sound only if no other store reaches those words, so the slots are
+  declared, `@slots_unit(r3_pw, 16, NodeId, 1, 11..26)` (word k of each 16-word
+  unit), and check0 rejects (a new error) a store whose index has the form
+  (id << 4) + K with K in the set and a value not of unit NodeId, and any
+  store whose K it cannot tell (r3_s with a variable k, r3_copy's loop,
+  raw store64 or span writes into r3_pw): those go through r3_sid or a
+  `@trusted` copy. region.tl already gives addresses base-plus-offset forms;
+  the residue K needs the offset's low bits, which it does not keep yet.
+
+Assumptions it rests on, beyond the checker: every process that writes the
+pool runs this binary's checked code (r3's workers are forked from it; no
+file-backed or foreign writer), words are written whole (8-byte aligned
+stores), and zero-filled memory is a valid id (0 < R3_PU - 16). A MAP_SHARED
+pool written by a different program would need the TOCTOU rule above
+(copy, then check).
+
+Cost: units.tl ranged and multi-minter units (about 150 lines), the slot
+declaration and its store rule in region.tl or units.tl (about 250
+lines, most of it the residue tracking), gen.tl's entry and call-result
+bounds (about 60 lines), tests per rule. Runtime gain, by the r3_bench
+measurement of the constant folding (R3_PU - 16 as an immediate and
+the k test of every inlined r3_g/r3_s/r3_bo with a constant k dropped
+cut 3.6% of the bench's instructions): the id test is about the size of
+the k test on every access, so of the same order again
+(2-4% of r3_bench instructions, est.), plus mpt_sl's two compares and
+two carry checks on each of r3_nd's ~12 calls per transaction.
+
 #### Session types
 
 Multi-step type-state (`src-tl/tl0c/session.tl`, run inside the units
