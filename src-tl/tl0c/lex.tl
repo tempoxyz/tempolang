@@ -653,6 +653,11 @@ fn t0_lex() -> u64 {
             lx_push(TK_EOF, 0, 0, line);
             return 0;
         }
+        // Rust-style attributes, #![a] and #[a]: tl0c/det.tl rewrites
+        // them in place to @a; and @a.
+        if src[i] == '#' {
+            dt_lex_hash(i, n);
+        }
         let c = src[i];
         let start = i;
         if t0_is_alpha(c) || c == '_' {
