@@ -1055,8 +1055,8 @@ one, and no store is merged with or dropped for a later store to the same
 word. The peepholes that rewrite emitted code change how an address or a
 value reaches an access, never whether it happens: a proven `+ C` or a
 pending lea folded into the access's displacement (`[r + C]`, `[disp32]`),
-a memory operand in an ALU op or a compare, an imm32 moved straight into
-a local, a store statement's dead `mov rax, rcx` dropped, a comparison's
+a memory operand in an ALU op or a compare, a global element loaded
+straight into rcx as a right operand, an imm32 moved straight into a local, a store statement's dead `mov rax, rcx` dropped, a comparison's
 setcc replaced by its jump. Inlining, the constant folding of inlined
 calls (il_kcan) and constant-trip unrolling copy accesses with the code
 around them; check hoisting (t0_hoist) stops at any call that is not a
@@ -1069,8 +1069,14 @@ another process writes (`xo_map` shared memory) is re-read on every trip
 of a spin loop, and a ring index stored after its payload is published
 there: with x86's TSO ordering that is the whole publish protocol
 (`src-tl/xe/xe_sys.tl`); only a later load passing an earlier store needs
-an `mfence`. A pass that wants to merge or drop accesses must be opt-in, on
-memory a program marks private; without such a mark this guarantee holds.
+an `mfence`. What a program may rely on is the raw accesses (the load and
+store intrinsics, through any address): no pass merges, drops or moves
+one. A global's own reads and writes (a name or an element) are emitted
+the same way today, but a process never shares its globals, so a later
+pass may drop one it proves redundant (a guard re-read after inlining);
+such a pass leaves raw accesses alone. A pass that wants to merge or drop
+raw accesses needs a mark on the memory first (a private span), never the
+reverse.
 `tests/tl0/mem_every_access.tl` runs two processes that each spin on a
 word only the other writes (a hoisted load would spin until its fuel
 traps), and `tests/safety/ok_mem_every_access.insns` pins the instruction
