@@ -42,7 +42,7 @@
 //      (handler.tl hd_spend). Gas used is never zero, so the actual fee is
 //      zero only at a zero price, where nothing was collected and there is
 //      no fee log: a fee of 0 here means no fee log.
-// transferWithMemo(to, amount, memo) (the record's kind XSL_K_MEMO; its
+// transferWithMemo(to, amount, memo) (the record's kind XR_K_MEMO; its
 // memo the 32 bytes at the calldata's offset + 68 in the raw bytes) adds,
 // after the token's Transfer and only when the call succeeded,
 //   1b. TransferWithMemo(sender, to, amount, memo) by the token
@@ -85,14 +85,8 @@ const XSL_NLEV = 40;              // levels, at most (each at most two per key n
 const XSL_LOG = 157;              // one hot log: 0xf8 0x9b, then 155 bytes
 const XSL_MLOG = 190;             // a TransferWithMemo log: 0xf8 0xbc, then 188 bytes
 
-// The record's hot kind and calldata offset, in its flags (xr_flags):
-// bits 4-7 the kind, bits 16-27 the calldata's offset in the raw bytes.
-// The same values as xe/xe_rec.tl's XR_K_SHIFT, XR_K_TRANSFER, XR_K_MEMO
-// and XR_CD_SHIFT, which replace these once that file defines them.
-const XSL_K_SHIFT = 4;
-const XSL_K_TRANSFER = 1;         // transfer(to, amount): 0xa9059cbb
-const XSL_K_MEMO = 2;             // transferWithMemo(to, amount, memo): 0x95777d59, 100 bytes of calldata
-const XSL_CD_SHIFT = 16;
+// The record's hot kind and calldata offset are in its flags (xr_flags,
+// xe/xe_rec.tl XR_K_SHIFT, XR_K_TRANSFER, XR_K_MEMO, XR_CD_SHIFT).
 const XSL_BCN = 65536;            // xsl_bc entries
 const XSL_BCW = 327680;           // XSL_BCN * 5 words
 const XSL_JN = 1024;              // addresses a hash batch (two messages each)
@@ -1257,12 +1251,12 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 // memo's calldata (100 bytes) past the raw bytes.
 @span(rec, XR_SZ) fn xsl_put(k: u64, raw: u64, rl: u64, rec: u64, st: u64, gas: u64, fee: u64) -> u64 {
     let f = xr_flags(rec);
-    let kind = (f >> XSL_K_SHIFT) & 15;
-    let cd = (f >> XSL_CD_SHIFT) & 0xfff;
+    let kind = (f >> XR_K_SHIFT) & 15;
+    let cd = (f >> XR_CD_SHIFT) & 0xfff;
     let mo = 0;
-    if kind == XSL_K_MEMO && cd <= rl && rl - cd >= 100 {
+    if kind == XR_K_MEMO && cd <= rl && rl - cd >= 100 {
         mo = cd + 68;
-    } else if kind != XSL_K_TRANSFER {
+    } else if kind != XR_K_TRANSFER {
         xsl_bad = 1;
         return XSL_E_PUT;
     }
