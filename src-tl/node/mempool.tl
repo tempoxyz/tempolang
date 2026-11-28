@@ -15,7 +15,9 @@
 // such a block is the parent's ancestor), after MP_STRIKES builds it failed
 // in, or after MP_TTL_MS. When the ring's positions are full, the oldest
 // entry makes room only when it is older than MP_HOLD_MS (a straggler);
-// else the newcomer is refused (mp_add). The hashes of the last MP_INC
+// else, while fewer than MP_N entries are live, the oldest live entries
+// move to the tail past the holes (mp_compact), and only a ring of MP_N
+// live entries refuses the newcomer (mp_add). The hashes of the last MP_INC
 // transactions seen in blocks are kept, so one that reaches the mempool
 // after its block (the feed lags the pool) is refused at once. A
 // duplicate of a live entry is refused too.
@@ -83,6 +85,14 @@ var mp_n_strike: u64;             // dropped: failed MP_STRIKES builds
 var mp_n_old: u64;                // dropped: older than MP_TTL_MS
 var mp_n_full: u64;               // dropped: the ring was full, the oldest past MP_HOLD_MS
 var mp_n_refuse: u64;             // refused: the ring was full of entries younger than that
+// Compaction (mp_compact, W4): a full ring of positions with holes (live
+// entries fewer than MP_N) makes room by moving its oldest live entries
+// to the tail instead of refusing, so admission is full only when MP_N
+// entries are live. TL_MP_COMPACT=0 turns it off (the tests' canary).
+const MP_CMP_MAX = 4096;          // entries one admission may move
+var mp_n_compact: u64;            // entries moved to the tail
+var mp_cmp_k: [u8; 16] = "TL_MP_COMPACT=";
+var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
 
 // The table index a key starts its probe at (keys are hash bytes: their
 // low bits are as good as any).
@@ -346,6 +356,55 @@ fn mp_drop(s: u64) -> u64 {
     return 0;
 }
 
+// The ring's positions are full (mp_tail - mp_head == MP_N) and its oldest
+// entry is young: while live entries are fewer than MP_N (the rest are
+// holes behind it), the oldest live entry moves to the tail. Position
+// mp_tail is the same slot as mp_head (mod MP_N), so the move is the two
+// counters' step: nothing is copied, its slot, hash index, classification
+// and lane stay (propose.tl pr_seq reads its position from the slot), and
+// mp_head then steps past the holes behind it. Up to MP_CMP_MAX moves; 1
+// when a position is free after.
+fn mp_compact() -> u64 {
+    if mp_cmp_on == 0 {
+        mp_cmp_on = 1;
+        if mp_env_flag(bufaddr(mp_cmp_k), 14) != 0 {
+            mp_cmp_on = 2;
+        }
+    }
+    let k = 0;
+    while k < MP_CMP_MAX && mp_cmp_on == 2 fuel MP_CMP_MAX {
+        let hd = mp_head;
+        let tl = mp_tail;
+        if hd > tl || tl >= MP_NONE - 1 {
+            rt_fatal(99);
+            return 0;
+        }
+        if tl - hd < MP_N {
+            return 1;
+        }
+        if mp_live >= MP_N || mp_st[mp_slot(hd)] == MP_FREE {
+            return 0;                       // no hole to reclaim (mp_drop leaves a live head)
+        }
+        let t1 = wadd(tl, 1);
+        mp_tail = t1;
+        let h = wadd(hd, 1);
+        let c = 0;
+        while c < MP_N && h < t1 && mp_st[mp_slot(h)] == MP_FREE fuel MP_N {
+            c = c + 1;
+            h = wadd(h, 1);
+        }
+        mp_head = h;
+        mp_n_compact = wadd(mp_n_compact, 1);
+        k = k + 1;
+    }
+    let h2 = mp_head;
+    let t2 = mp_tail;
+    if h2 <= t2 && t2 - h2 < MP_N {
+        return 1;
+    }
+    return 0;
+}
+
 // The live entry with hash h32, or MP_NONE.
 @span(h32, 32) fn mp_find(h32: u64) -> u64 {
     let k = mp_key(h32);
@@ -441,13 +500,15 @@ fn mp_add(p: u64, n: u64) -> u64 {
                 rt_fatal(99);               // where the old sum trapped
                 return 0;
             }
-            if mp_now <= t0 + MP_HOLD_MS {
+            if mp_now <= t0 + MP_HOLD_MS && mp_compact() == 0 {
                 mp_n_refuse = wadd(mp_n_refuse, 1);
                 return 0;
             }
         }
-        mp_n_full = wadd(mp_n_full, 1);
-        mp_drop(h0);
+        if wsub(mp_tail, mp_head) == MP_N {
+            mp_n_full = wadd(mp_n_full, 1);
+            mp_drop(h0);
+        }
     }
     let t1 = mp_tail;
     if t1 >= MP_NONE {
