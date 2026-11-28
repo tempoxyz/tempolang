@@ -122,6 +122,17 @@ invariant nonce_mono[a: address]: old(permit_nonces[a]) <= permit_nonces[a];
 // --- transfers (validate_transfer + _transfer) --------------------------------
 
 op transfer(sender: address, to: address, amount: u256)
+    // hillclimb facts (docs/HILLCLIMB.md, "Implemented: facts"), checked by
+    // tlc check: calldata keys only, balances are deltas (the debit's window
+    // its guard), every balance fits 128 bits.
+    facts {
+        footprint depth 0: balance[sender], balance[to], paused, invalid_recipient[to], may_send[sender], may_receive[to], reserved_recipient[to];
+        algebra balance[sender] delta window amount;
+        algebra balance[to] delta;
+        algebra paused read;
+        cost sload 4, sstore 2, keccak 2;
+        width balance u128;
+    }
     // _transfer: amount moves from sender to to (a self-transfer is a no-op).
     modifies balance[sender], balance[to]
     ensures balance[sender] == old(balance[sender]) - amount && balance[to] == old(balance[to]) + amount when sender != to
@@ -161,6 +172,15 @@ op transfer_with_memo(sender: address, to: address, amount: u256, memo: u256)
 }
 
 op transfer_from(sender: address, from: address, to: address, amount: u256)
+    facts {
+        footprint depth 0: allowance[from][sender], balance[from], balance[to], paused, invalid_recipient[to], may_send[from], may_receive[to], reserved_recipient[to];
+        algebra allowance[from][sender] exact;
+        algebra balance[from] delta window amount;
+        algebra balance[to] delta;
+        algebra paused read;
+        cost sload 7, sstore 3, keccak 4;
+        width balance u128;
+    }
     // _spend_allowance: an infinite (u256::MAX) allowance is not spent.
     modifies balance[from], balance[to], allowance[from][sender]
     ensures allowance[from][sender] == old(allowance[from][sender]) - amount when allowance[from][sender] < max_u256
@@ -236,6 +256,17 @@ op permit(owner: address, spender: address, value: u256, deadline: u256)
 // --- supply (validate_mint + _mint, _burn, burn_blocked, burn_at) -------------
 
 op mint(sender: address, to: address, amount: u256)
+    facts {
+        footprint depth 0: balance[to], total_supply, supply_cap, paused, roles[sender][ISSUER_ROLE], invalid_recipient[to], may_mint_to[to], reserved_recipient[to];
+        algebra total_supply delta cap max_u256 - amount, cap supply_cap - amount;
+        algebra balance[to] delta;
+        algebra supply_cap read;
+        algebra paused read;
+        algebra roles[sender][ISSUER_ROLE] read;
+        cost sload 7, sstore 2, keccak 3;
+        width balance u128;
+        width total_supply u128;
+    }
     // validate_mint + _mint: total supply and the recipient grow by amount,
     // within the supply cap.
     modifies total_supply, balance[to]
@@ -276,15 +307,25 @@ op mint_with_memo(sender: address, to: address, amount: u256, memo: u256)
 }
 
 op burn(sender: address, amount: u256)
-    modifies balance[sender], total_supply
-    ensures balance[sender] == old(balance[sender]) - amount && total_supply == old(total_supply) - amount
-    ensures roles[sender][ISSUER_ROLE] && !paused
     // Liveness (reference _burn: unpaused (T3+), issuer, then _transfer's
     // amount <= balance check) is not stated as a completes clause here:
     // tlc_c drops the balance cell's sum facts when a when-condition first
     // reads it, so 'completes when !paused && roles[sender][ISSUER_ROLE] &&
     // amount <= balance[sender]' reports a spurious supply_bound error. The
     // same holds for burn_with_memo, burn_blocked and burn_at.
+    facts {
+        footprint depth 0: balance[sender], total_supply, paused, roles[sender][ISSUER_ROLE];
+        algebra balance[sender] delta window amount;
+        algebra total_supply delta;
+        algebra paused read;
+        algebra roles[sender][ISSUER_ROLE] read;
+        cost sload 5, sstore 2, keccak 3;
+        width balance u128;
+        width total_supply u128;
+    }
+    modifies balance[sender], total_supply
+    ensures balance[sender] == old(balance[sender]) - amount && total_supply == old(total_supply) - amount
+    ensures roles[sender][ISSUER_ROLE] && !paused
 {
     require !paused else ContractPaused;
     require roles[sender][ISSUER_ROLE] else Unauthorized;
