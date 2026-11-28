@@ -428,6 +428,16 @@ fn ta_await() -> u64 {
     return n;
 }
 
+// ta_ship's next entry index after i, the entry just written ending at p:
+// the ring's lines 1 KB past p asked for first, so its stores (lines last
+// read by the verifier, a lap ago) do not each wait on their own fetch.
+@total fn ta_next(i: u64, p: u64) -> u64 {
+    prefetch(wadd(p, 1024));
+    prefetch(wadd(p, 1088));
+    prefetch(wadd(p, 1152));
+    return wadd(i, 1);
+}
+
 // After a committed block (executor): its dirty records to the verifier,
 // with the header's state root root32, and its staged receipts with
 // ta_rq_root and ta_rq_bloom; clears the dirty lists and the staging.
@@ -468,7 +478,7 @@ fn ta_await() -> u64 {
         st_cp32(p + 112, a + ST_A_CC);
         st_cp32(p + 144, a + ST_A_HKEY);
         p = p + TA_ACC;
-        i = i + 1;
+        i = ta_next(i, p);
     }
     i = 0;
     while i < st_dsn fuel 1099511627776 {
@@ -480,7 +490,7 @@ fn ta_await() -> u64 {
         st_cp32(p + 96, s + ST_S_HSLOT);
         store64(p + 128, load64(load64(s + ST_S_ACCT) + ST_A_HKEY));
         p = p + TA_SLOT;
-        i = i + 1;
+        i = ta_next(i, p);
     }
     ta_shipped = ta_shipped + 1;
     if ta_canary == 2 && ta_shipped == 5 {
