@@ -24,6 +24,11 @@ grep -q '^mempool adds=[0-9]* full=3616 found=[0-9]* .* live=0 .*checks=[0-9]* m
 # TL_TRACE's admitted lines: as many as the driver sampled, none while off
 t=$(sed -n 's/^mempool traced=//p' "$OUT/o")
 [ "${t:-0}" -gt 0 ] && [ "$(grep -c '^TA [0-9a-f]\{16\} [0-9]*$' "$OUT/o")" = "$t" ] || { echo "mempool: trace FAIL"; exit 1; }
+# holes behind a young live entry: the newcomer is admitted by moving it to
+# the tail (node/mempool.tl mp_compact); canary: TL_MP_COMPACT=0 refuses it
+grep -q '^mempool compact accepted=1 moved=1 live=2$' "$OUT/o" || { echo "mempool: compaction FAIL"; exit 1; }
+st=0; TL_MP_COMPACT=0 "$OUT/mp" > "$OUT/c0" || st=$?
+if [ "$st" = 1 ] && grep -q '^mempool compact accepted=0 ' "$OUT/c0"; then echo "mempool: compaction canary (TL_MP_COMPACT=0 refuses): caught"; else echo "mempool: compaction canary exit $st: FAIL"; exit 1; fi
 # a full mp_ix (put) and a full mp_incx (lookup) halt with 97
 for m in ix inc; do
     st=0; "$OUT/mp" $m > "$OUT/f" || st=$?
