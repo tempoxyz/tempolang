@@ -1486,6 +1486,22 @@ var r3_nhash: u64;
     return rlp_put_bytes_s(buf, cap, off, bufaddr(r3_hpb), o);
 }
 
+// A reference's 33 bytes s -> d: four words then a byte, front to back,
+// which is vcopy's two overlapping ymm chunks when d is before s or 33
+// bytes or more past it (wsub(d, s) >= 33).
+@total @span(d, 33, s, 33) fn r3_cp33(d: u64, s: u64) -> u64 {
+    if wsub(d, s) >= 33 {
+        vcopy(d, s, 33);
+        return 0;
+    }
+    store64(d, load64(s));
+    store64(d + 8, load64(s + 8));
+    store64(d + 16, load64(s + 16));
+    store64(d + 24, load64(s + 24));
+    store8(d + 32, load8(s + 32));
+    return 0;
+}
+
 // Copy branch id's own reference (bref, at byte 40) to buf[off ..]: its
 // length. (Five word stores: up to 7 bytes past the reference are scratch
 // the message's next item overwrites; callers leave 8 bytes of room.)
@@ -1524,11 +1540,7 @@ var r3_nhash: u64;
     if l == 0 || l > 33 {
         return r3_halt(R3_HALT + 35);
     }
-    store64(dst, load64(src + 1));
-    store64(dst + 8, load64(src + 9));
-    store64(dst + 16, load64(src + 17));
-    store64(dst + 24, load64(src + 25));
-    store8(dst + 32, load8(src + 33));
+    r3_cp33(dst, src + 1);
     return l;
 }
 
@@ -1549,6 +1561,10 @@ var r3_nhash: u64;
     let s = mpt_sl(src, sn, so, 32);
     store8(dst, 33);
     store8(dst + 1, 0xa0);
+    if wsub(dst + 2, s) >= 32 {
+        vcopy(dst + 2, s, 32);
+        return 0;
+    }
     store64(dst + 2, load64(s));
     store64(dst + 10, load64(s + 8));
     store64(dst + 18, load64(s + 16));
@@ -1781,11 +1797,7 @@ fn r3_bmj_build() -> u64 {
             if l == 0 || l > 33 {
                 return r3_halt(R3_HALT + 35);
             }
-            store64(w + o, load64(src + 1));
-            store64(w + o + 8, load64(src + 9));
-            store64(w + o + 16, load64(src + 17));
-            store64(w + o + 24, load64(src + 25));
-            store8(w + o + 32, load8(src + 33));
+            r3_cp33(w + o, src + 1);
             o = o + l;
         }
         i = i + 1;
@@ -2153,11 +2165,7 @@ const R3_QPF = 16;
             }
             let dst = mpt_sl(r3_pool(), R3_PB, r3_crb(p3 >> 4, p3 & 15), 40);
             store8(dst, l);
-            store64(dst + 1, load64(sn + 40));
-            store64(dst + 9, load64(sn + 48));
-            store64(dst + 17, load64(sn + 56));
-            store64(dst + 25, load64(sn + 64));
-            store8(dst + 33, load8(sn + 72));
+            r3_cp33(dst + 1, sn + 40);
             store64(sn, (hd3 & not(255 << 16)) | ((d3 & 255) << 16));
         } else {
             let s3 = r3_ext_msg(bufaddr(r3_mb), R3_MBB, R3_MS * r3_mn, id3, d3);
