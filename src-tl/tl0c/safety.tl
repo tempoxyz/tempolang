@@ -5914,6 +5914,10 @@ fn sf_while() -> u64 {
     let it = sf_iters(cs, ce, bs, be, wb, wn);
     sf_wlon = wb;
     sf_sitek(it <= fv, line, 14);
+    // proven on every real walk: gen.tl compiles the loop without its fuel
+    // counter (sf_pvs at the fuel keyword)
+    sf_opt = sf_csub(c_tp, 1);
+    sf_pv_note(it <= fv, 0);
     let n = sf_min(fv, it);
     sf_assume(cs, ce, 1);
     sf_bkb = b;

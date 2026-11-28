@@ -4430,10 +4430,24 @@ const IL_KLVL = 4;
         if na != 2 {
             t0_fail(39);
         }
-        if fast == 0 {
+        if fast == 0 && (n == S_STORE64 || n == S_STORE8) {
+            // the value in rax, the pushed address into rcx: mov [rcx],
+            // rax (al after its range check) leaves the store's result,
+            // the value, in rax already
+            asm_pop_rcx();
+            if n == S_STORE64 {
+                asm_store_mrcx_rax();
+            } else if u1 <= 255 || t0_pv_call(cs0) {
+                asm_store_mrcx_al();
+            } else {
+                asm_store_u8(t0_g_trap);
+            }
+        } else if fast == 0 {
             asm_bin_operands();
         }
-        if wimm != 0 && n == S_WADD {
+        if fast == 0 && (n == S_STORE64 || n == S_STORE8) {
+            // stored above
+        } else if wimm != 0 && n == S_WADD {
             // add rax, imm32 (wrapping, as the trapless proven + is: a
             // load or store right after takes it as its displacement)
             asm_b2(0x48, 0x05);
@@ -5104,7 +5118,9 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         t0_fail(12);
     }
     let fd = gen_slot();
-    let counted = t0_counted(j, fv);
+    // no fuel counter when the loop runs at most fv times: its shape says
+    // so (t0_counted), or the safety pass proved it (sf_pvs at "fuel")
+    let counted = t0_counted(j, fv) || t0_pv(j);
     if counted == 0 {
         t0_imm(fv);
         t0_loc_store(fd);
