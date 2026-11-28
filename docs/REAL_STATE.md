@@ -538,6 +538,37 @@ fio --name=r --filename=F --size=64G --rw=randread --bs=4k --direct=1 --ioengine
   --iodepth=QD --numjobs=J --group_reporting --time_based --runtime=25
 ```
 
+## Networked: AWS 4 validators (2026-11-27)
+
+tempoxyz/tempo-multi-region-benchmark's bench-e2e-multi-region workflow on
+its test branch tempolang-bench-test, driven by `scripts/netbench/aws.sh`:
+4 validators in us-east-1 (c6id.8xlarge) plus a load generator, bloat 10
+GiB restored from a block snapshot and regenesis to the 4-validator set,
+txgen `tip20` at 50,000 tx/s offered for 90 s, 1,000 senders,
+max-concurrent-requests 2,000 (500 per validator), hardfork T13. Each run
+has two phases (baseline-1 and feature-1) of the same build. Throughput is
+txgen's successful sends per second (each a transaction the validators
+included; `inclusion_failed` counts the ones that did not land).
+
+To run it the test branch gained `tempolang:disk3@REF` (82de964), and its
+post-regenesis ValidatorConfigV2 check, which reads raw slots through
+`db state --format json`, now skips tempolang bundles, which keep no slot
+preimages by default (e4e8311); the first smoke failed there before any
+load. aws.sh packs disk3 by default and has SMOKE=1 (0d4c01f2), names its
+files per run and polls each run (e433ec7f).
+
+**Smoke, disk3 at 5a44c733 (M2c)**, [run 46106864857](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46106864857):
+
+| Phase | Included tx/s | Sent (90 s) | Send failed | Inclusion failed | RPC latency p50 / p99 | Blocks |
+|---|---|---|---|---|---|---|
+| baseline-1 | 12,902 | 1,161,193 | 0 | 530 | 1.25 / 170 ms | 301 |
+| feature-1 | 12,704 | 1,143,350 | 0 | 2,906 | 1.22 / 169 ms | 315 |
+
+- disk3 runs as a 4-validator network end to end: consensus, 300+ blocks
+  in each 90 s phase, every send accepted. 12.7-12.9k tx/s networked
+  against 30.6k on one bench-box node. The Rust rows come from the 6-run
+  matrix (3 rounds alternating disk3 and Rust, dispatched after this smoke).
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
