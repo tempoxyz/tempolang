@@ -7,6 +7,9 @@
 # The golden tlc case dst-tip20 (tests/golden/tlc.tar.gz, frozen from the Rust tlc dst, 2 seeds of 300 ops on
 # an earlier TIP-20 core, now tests/dst/tip20_golden.tl): the same stdout.
 1 2 300 < tests/dst/tip20_golden.tl => sha256 46dc9d76b6e170a531cb26b19d547311bc803dfd64af50dd9c9388ee2f13e0b8
+# lang3.run's former tlc dst lines (MulV/DivV, gas and fees), the same goldens.
+0x5eed0001 4 3000 < tests/lang3/arith_rt.tl => tests/golden-tl/lang3/arith_rt.dst.out
+0x5eed0001 2 2000 < tests/lang3/gas_fee.tl => tests/golden-tl/lang3/gas_fee.dst.out
 # A seed replays exactly (dst_a_seed_replays_exactly).
 0xdecaf 1 5000 < examples/tip20.tl => sha256 01aace3a22692c7d6f69d7a51989b0351c93f79b4b0c2d0b764ad6bea2eaae70
 # native_cover (mode 4) on tests/cover.tl: 'mode 4 distinct reverts 13 never ok 0'.
