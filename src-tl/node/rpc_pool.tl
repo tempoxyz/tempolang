@@ -2016,7 +2016,7 @@ fn pl_key(i: u64) -> u64 {
     return pl_mkkey(pl_loc[i], pl_depth(i), pl_mf[i], pl_sub[i], pl_seq[i]);
 }
 
-fn pl_kswap(a: u64, b: u64) -> u64 {
+@total fn pl_kswap(a: u64, b: u64) -> u64 {
     if a >= PL_N {
         exit(99);                  // never: slots are below PL_N
     }
@@ -2033,8 +2033,10 @@ fn pl_kswap(a: u64, b: u64) -> u64 {
 }
 
 // pl_kk / pl_ks[lo0..hi0) reordered so that its k - lo0 lowest keys come
-// first, at lo0..k (a quickselect with three-way partitions).
-fn pl_qsel(lo0: u64, hi0: u64, k: u64) -> u64 {
+// first, at lo0..k (a quickselect with three-way partitions; its rounds
+// are counted under the fuel, so a key order that needs more stops it with
+// a partial selection rather than running the loop out of steps).
+@total fn pl_qsel(lo0: u64, hi0: u64, k: u64) -> u64 {
     let lo = lo0;
     let hi = hi0;
     if hi > PL_N {
