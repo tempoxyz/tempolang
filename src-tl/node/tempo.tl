@@ -357,7 +357,7 @@ const T_SIG = 14;
 
 // enc_tx_2718_2 of tx slot i, from the bytes it came as when dec_tx kept
 // them (dec_tx_raw): a copy instead of an encode.
-fn enc_tx_2718_k(i: u64) -> u64 {
+@effect(decode) fn enc_tx_2718_k(i: u64) -> u64 {
     let r = dec_tx_raw(i);
     if r >= POOL {
         return enc_tx_2718_2(i);
@@ -367,7 +367,7 @@ fn enc_tx_2718_k(i: u64) -> u64 {
 }
 
 // Writes the EIP-2718 encoding of tx slot i (no block-list wrapping).
-@total fn enc_tx_2718(i: u64) -> u64 {
+@effect(decode) @total fn enc_tx_2718(i: u64) -> u64 {
     if i >= POOL {
         exit(72);                       // never: a tx slot from the pool
     }
@@ -430,7 +430,7 @@ fn tx_sbn(t: u64) -> u64 {
 }
 
 // The bytes enc_tx_2718(i) writes, two-pass (codec.tl enc_field2).
-@total fn enc_tx_2718_2(i: u64) -> u64 {
+@effect(decode) @total fn enc_tx_2718_2(i: u64) -> u64 {
     if i >= POOL {
         exit(72);                       // never: a tx slot from the pool
     }

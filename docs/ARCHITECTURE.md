@@ -1283,6 +1283,20 @@ is a u64 name, nothing stops a predicate from reading shared memory: keep
 predicates over private memory only. (Predicate-sealed arguments now count
 in check0's checked sites, as unit-typed ones did.)
 
+W4's AdmOk (node/admok.tl, linked after propose.tl): `sealed AdmOk =
+ak_ok(s);` is entry s's classification done by a recovery worker
+(propose.tl rcw_cls). The rcw ring is a MAP_SHARED mapping the workers keep
+writing, and the checker cannot tell shared memory from private, so the rule
+(review's, not the compiler's) is to check a private copy: ak_take copies the
+job's RCW_HDR-byte header out of the ring into the thread's own ak_rec, ak_ok
+reads only that copy and the thread's memory (the job's position and done
+words are rcw_jp[s], its tx hash is mp_h[s], its fork word is hf + 1, its
+code IF_OK), and the checked ak_fill, taking the AdmOk, fills the pr_* fields
+from the copy alone, with no decode, encode or hash (it holds no
+`@grant(decode)`: "Effect capabilities"). pr_classify calls ak_admit and
+links the entry; a copy that does not check is classified on the thread as
+before.
+
 Applied in the node: the follower (scripts/node-follow/build.sh) has 9
 types (4 sealed), 66 annotations and 449 checked sites (211 before
 BlockNum, Timestamp and Gas on node/import.tl's parent header, fork
@@ -3249,6 +3263,24 @@ encode or sighash call there, direct or through a helper that carries the
 effect, is 90. A function holds at most one `@grant`, so a caller that already
 grants another effect needs the call moved into a granted helper.
 tests/safety/ok_cap_decode and reject_cap_decode are the pattern.
+
+Keeping the selection's take of a worker's classification off decoding
+(W4's AdmOk): `@effect(decode)` on voter.tl's vt_decode, vt_decode_s,
+vt_decode_tx and vt_decode_kept, tempo.tl's enc_tx_2718, enc_tx_2718_2 and
+enc_tx_2718_k, and sighash.tl's tx_sigenc and tx_sighash; `@grant(decode)`
+on their direct callers (classification: propose.tl pr_classify,
+pr_cls_nonce, rcw_one, rcw_cls; the build and seal: pr_build,
+pr_build_retry, pr_seal, pipe.tl pp_seal; verification and the chain:
+voter.tl's vt_node_verify, vt_node_block, vt_apply, vt_anchor, vt_fin_ovl,
+vt_rewind_to, vt_parent_at, vpx.tl's vpx_hand, vpx_w_exec; recovery and
+admission: sighash.tl recover_sender, tx_keyid, adm_fast.tl af_admit,
+mempool.tl mp_txh; the handler: hd_chctx_get, handler_ft.tl hd_ftp_check,
+state_disk3_pftx.tl v3k_exph; import.tl imp_list_root, rpc.tl rs_tx_hash,
+m_raw_tx, rpc_tx.tl rpc_tx_hash, and the test drivers). A function holds at
+most one `@grant`, so hd_aa (txstate's grant) and vpx_w_build (wmbox's)
+reach theirs through the granted helpers hd_aa_enc and vpx_w_decode.
+node/admok.tl and pr_select hold none: a decode, encode or sighash call there
+is 90.
 
 `tlc check0` prints `effects caps N grants N sites N`. A syscall6 whose number
 is a const (SYS_WRITE) no longer counts as allocation. `@run` (nothing

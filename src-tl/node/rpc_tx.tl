@@ -732,7 +732,7 @@ fn rx_tempo_fields(s: u64) -> u64 {
 }
 
 // keccak256 of tx slot t's EIP-2718 bytes (its hash) into out32.
-fn rpc_tx_hash(t: u64, out32: u64) -> u64 {
+@grant(decode) fn rpc_tx_hash(t: u64, out32: u64) -> u64 {
     enc_init();
     enc_tx_2718(t);
     return keccak256(wb, wp, out32);

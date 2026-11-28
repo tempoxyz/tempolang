@@ -261,7 +261,7 @@ fn cd_dec_tx() -> u64 {
     return t;
 }
 
-fn cd_sighash() -> u64 {
+@grant(decode) fn cd_sighash() -> u64 {
     let t = cd_dec_tx();
     let c = bufaddr(cd_cb);
     put(72); put(32);

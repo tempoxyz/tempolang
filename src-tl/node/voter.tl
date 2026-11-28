@@ -324,7 +324,7 @@ fn vt_evict(num: u64) -> u64 {
 // Decodes n bytes at p into pool slot 0 and seals it (imp_hash). 0 ok,
 // RLP_E_* or U_CAP otherwise.
 var vt_dec_seq: u64;               // vt_decode calls
-fn vt_decode(p: u64, n: u64) -> u64 {
+@effect(decode) fn vt_decode(p: u64, n: u64) -> u64 {
     return vt_decode_s(p, n, 1);
 }
 
@@ -332,7 +332,7 @@ fn vt_decode(p: u64, n: u64) -> u64 {
 // node/propose.tl's pr_classify decodes each pool transaction inside a
 // one-transaction block whose header nothing reads, and hashing that
 // header was a keccak of ~600 bytes per transaction classified.
-fn vt_decode_s(p: u64, n: u64, seal: u64) -> u64 {
+@effect(decode) fn vt_decode_s(p: u64, n: u64, seal: u64) -> u64 {
     vt_dec_seq = wadd(vt_dec_seq, 1);
     pn = 1;
     codec_err = 0;
@@ -357,7 +357,7 @@ fn vt_decode_s(p: u64, n: u64, seal: u64) -> u64 {
 // typed one as a string) decoded alone into the pool as a block's
 // transaction (node/propose.tl pr_classify): its slot, else 0 (they do not
 // decode whole).
-fn vt_decode_tx(p: u64, n: u64) -> u64 {
+@effect(decode) fn vt_decode_tx(p: u64, n: u64) -> u64 {
     vt_dec_seq = wadd(vt_dec_seq, 1);
     pn = 1;
     codec_err = 0;
@@ -404,7 +404,7 @@ var vt_dc_pn: u64;
 
 // vt_decode of n bytes at p, the block of digest dig, or the decode
 // vt_dc_arm kept of them.
-@span(dig, 32) fn vt_decode_kept(p: u64, n: u64, dig: u64) -> u64 {
+@effect(decode) @span(dig, 32) fn vt_decode_kept(p: u64, n: u64, dig: u64) -> u64 {
     let kept = 0;
     if p != 0 && vt_dc_p == p && vt_dc_n == n && vt_dc_seq == vt_dec_seq && vt_dc_pn == pn {
         kept = 1;
@@ -454,7 +454,7 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
 
 // ---- hooks ----
 
-@span(digest, 32) fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+@grant(decode) @span(digest, 32) fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vt_init();
     vt_n_block = wadd(vt_n_block, 1);
     if vt_find(digest) != VT_NONE {
@@ -539,7 +539,7 @@ fn vt_rewind_rec() -> u64 {
     return vt_rewind_to(1);
 }
 
-fn vt_rewind_to(rec: u64) -> u64 {
+@grant(decode) fn vt_rewind_to(rec: u64) -> u64 {
     vtx_state_abort();
     vtx_ovl_home();
     if vt_have_tip == 0 {
@@ -587,7 +587,7 @@ fn vt_ctx_ok() -> u64 {
 
 // Imports slot s's block on the current parent record and state (applied,
 // not committed). 0 when every check and root matches.
-@roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
+@grant(decode) @roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
     if s >= VT_N {
         px_exit(70);
         return 0;
@@ -867,7 +867,7 @@ fn vt_ad_save() -> u64 {
 
 // The parent record at block vt_chain[k - 1] (k == 0: the tip) without
 // executing: the block hashes of the chain below it, then its header.
-fn vt_parent_at(k: u64) -> u64 {
+@grant(decode) fn vt_parent_at(k: u64) -> u64 {
     if k > VT_DEPTH {
         rt_fatal(70);
         return 0;
@@ -1023,7 +1023,7 @@ fn vt_prune() -> u64 {
     return 0;
 }
 
-@span(parent, 32, digest, 32) fn vt_node_verify(parent: u64, digest: u64) -> u64 {
+@grant(decode) @span(parent, 32, digest, 32) fn vt_node_verify(parent: u64, digest: u64) -> u64 {
     vt_init();
     vt_n_verify = wadd(vt_n_verify, 1);
     let s = vt_find(digest);
@@ -1135,7 +1135,7 @@ fn vt_prune() -> u64 {
 
 // Anchors the node at a block known final (genesis, or the first block of
 // a follow run) without executing it: its bytes become the tip.
-fn vt_anchor(bytes: u64, len: u64) -> u64 {
+@grant(decode) fn vt_anchor(bytes: u64, len: u64) -> u64 {
     vt_init();
     if vt_decode(bytes, len) != 0 {
         return 1;
@@ -1342,7 +1342,7 @@ var vt_rxh: [u8; 24];
 // from their overlays (executing those that have none), each executed once
 // more on the committed state when the RPC wants its receipts and its own
 // execution's were not kept (vt_rx_load).
-@effect(final) fn vt_fin_ovl(n: u64) -> u64 {
+@grant(decode) @effect(final) fn vt_fin_ovl(n: u64) -> u64 {
     if n > VT_DEPTH {
         px_exit(70);
         return 0;

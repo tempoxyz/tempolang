@@ -164,7 +164,7 @@ fn kv(w: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn do_tx(t: u64, k: u64) -> u64 {
+@grant(decode) fn do_tx(t: u64, k: u64) -> u64 {
     if k >= MAX_TX {
         exit(4);
     }
