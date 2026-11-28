@@ -2225,9 +2225,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_admit_state.tl` | `state_destroy` | the count build's state front: node/state_full.tl's bk_state_destroy (@legacy, not checked yet) |
 | `src-tl/drivers/engine_decode.tl` | `dbx_pl_init` | node/rpc_pool.tl's pl_init (@legacy, not checked yet): maps the pool's buffers once |
 | `src-tl/drivers/engine_decode.tl` | `dbx_pl_decode` | node/rpc_pool.tl's pl_decode (@legacy, not checked yet) of the n bytes the caller copied to pl_buf (n <= PL_BUFCAP) |
-| `src-tl/drivers/engine_decode.tl` | `dbx_rfr_stage` | node/rpc_workers.tl's rfr_stage (@legacy, not checked yet) of the request body p[0..n) the caller holds |
-| `src-tl/drivers/engine_decode.tl` | `dbx_rpc_handle` | node/rpc.tl's rpc_handle (@legacy, not checked yet) of the request body p[0..n) the caller holds |
-| `src-tl/drivers/engine_decode.tl` | `dbx_stg_hash` | bytes 16..48 of rpc_workers.tl's first staged entry (rfr_stg: 0, else the RFR_MAXB x RFR_ES-byte mapping the first rfr_stage made; halts on 0) |
 | `src-tl/drivers/engine_decode.tl` | `dbx_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte dbx_arg |
 | `src-tl/drivers/engine_decode.tl` | `dbx_getsockname` | raw syscall: getsockname(fd) into its own 16-byte dbx_sa, the length in its own 8-byte dbx_sal |
 | `src-tl/drivers/engine_decode.tl` | `dbx_epoll_create` | raw syscall: epoll_create1(0), no memory argument |

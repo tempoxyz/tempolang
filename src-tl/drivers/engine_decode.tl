@@ -56,10 +56,10 @@
 //   pipeline_b256   all of the above per request in order, on hot buffers,
 //                   recovery queued and flushed every 256 (replay and answer
 //                   after each flush)
-//   worker_stage    a front worker's real phase 1, rpc_workers.tl
-//                   rfr_stage (rpc_handle: JSON, hex, copy, keccak,
-//                   decode; no recovery for 0x76) on the body
-//   worker_front    rfr_stage, then phase 2's rpc_handle (rfr_reply)
+//   worker_stage    a front worker's real phase 1, node/rpc_fw.tl
+//                   fw_rpc 1 (rpc_handle: JSON, hex, copy, keccak,
+//                   decode, the sender as fw_sender stages it) on the body
+//   worker_front    fw_rpc 1, then phase 2's fw_rpc 2 (rfr_reply)
 //   batch100_*      http_head, worker_stage and worker_front per tx on
 //                   100-call requests
 // then "decode total_b<k> best median": the sum of http_head, json, hex,
@@ -76,8 +76,7 @@
 //
 // Checked: the buffers are span globals of constant size (one nd_mmap
 // each), read per transaction through mem_sl slices. The @trusted
-// functions are one-line forwarders: into @legacy node code (rpc.tl's
-// rpc_handle, rpc_workers.tl's rfr_stage and its staged entry, rpc_pool.tl's
+// functions are one-line forwarders: into @legacy node code (rpc_pool.tl's
 // pl_init and pl_decode), argv, and the syscalls outside the checker's
 // typed set (getsockname, epoll_create1, epoll_ctl, epoll_wait, futex).
 
@@ -198,9 +197,8 @@ var dbx_t256: [u8; 16] = "total_b256";
 
 @trusted("node/rpc_pool.tl's pl_init (@legacy, not checked yet): maps the pool's buffers once") fn dbx_pl_init() -> u64 { return pl_init(); }
 @trusted("node/rpc_pool.tl's pl_decode (@legacy, not checked yet) of the n bytes the caller copied to pl_buf (n <= PL_BUFCAP)") fn dbx_pl_decode(n: u64) -> u64 { return pl_decode(n); }
-@trusted("node/rpc_workers.tl's rfr_stage (@legacy, not checked yet) of the request body p[0..n) the caller holds") fn dbx_rfr_stage(p: u64, n: u64) -> u64 { return rfr_stage(p, n); }
-@trusted("node/rpc.tl's rpc_handle (@legacy, not checked yet) of the request body p[0..n) the caller holds") fn dbx_rpc_handle(p: u64, n: u64) -> u64 { return rpc_handle(p, n); }
-@trusted("bytes 16..48 of rpc_workers.tl's first staged entry (rfr_stg: 0, else the RFR_MAXB x RFR_ES-byte mapping the first rfr_stage made; halts on 0)") @span(return, 32) fn dbx_stg_hash() -> u64 { if rfr_stg == 0 { exit(95); } return rfr_stg + 16; }
+// Bytes 16..48 of worker 0's first ring entry: the staged call's hash (node/rpc_fw.tl rfr_ent).
+@total @span(return, 32) fn dbx_stg_hash() -> u64 { return mem_sl(rfr_ent(0, 0), RFR_ES, 16, 32); }
 @trusted("argv: copies command-line argument i (at most 23 bytes) into the 24-byte dbx_arg") fn dbx_argv(i: u64) -> u64 { return argv(i, dbx_arg, 0, 23); }
 @trusted("raw syscall: getsockname(fd) into its own 16-byte dbx_sa, the length in its own 8-byte dbx_sal") fn dbx_getsockname(fd: u64) -> u64 { return syscall6(51, fd, bufaddr(dbx_sa), bufaddr(dbx_sal), 0, 0, 0); }
 @trusted("raw syscall: epoll_create1(0), no memory argument") fn dbx_epoll_create() -> u64 { return syscall6(291, 0, 0, 0, 0, 0, 0); }
@@ -945,18 +943,17 @@ fn dbx_pipe1(i: u64) -> u64 {
     return 0;
 }
 
-// A front worker's request body p[0..n): phase 1 (rfr_stage) and, with ph2,
-// phase 2's answer from the stage; staged must be its call count.
+// A front worker's request body p[0..n): phase 1 (node/rpc_fw.tl fw_rpc 1,
+// staging its calls into worker 0's ring from position 0) and, with ph2,
+// phase 2's answer from the stage (fw_rpc 2, every call staged); staged
+// must be its call count.
 fn dbx_front(p: u64, n: u64, staged: u64, ph2: u64) -> u64 {
-    if dbx_rfr_stage(p, n) != 0 || rfr_ns != staged {
+    fw_map();
+    if fw_rpc(1, 0, RFR_MAXB, p, n) != staged || rfr_main != 0 || rfr_again != 0 {
         return dbx_bad(17);
     }
     if ph2 == 1 {
-        rfr_ph = 2;
-        rfr_ci = 0;
-        rfr_k = 0;
-        dbx_rpc_handle(p, n);
-        rfr_ph = 0;
+        fw_rpc(2, 0, 1, p, n);
     }
     return 0;
 }
