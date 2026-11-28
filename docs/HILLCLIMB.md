@@ -494,7 +494,7 @@ tl-ledger, over storage). `tlc cost` prints, after check.tl's worst-path line,
 each op's cost vector as a linear function of its list and walk sizes, and
 `tlc cost` and `tlc check` refuse a stated vector clause below it. The code
 is [src-tl/aara.tl](../src-tl/aara.tl) (checked by default: 54 functions,
-520 trap sites, all proven, none `@trusted`), called from tlc.tl's cost and
+523 trap sites, all proven, none `@trusted`), called from tlc.tl's cost and
 check commands; it changes no code generation.
 
 ### Syntax
