@@ -2672,7 +2672,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/rlpx_dial.tl` | `dl_arg` | argv: copies argument i into dl_fk, at most max bytes (max < 4096) |
 | `src-tl/net/sock.tl` | `sk_write_all` | sendto(2) loop from the caller's buffer buf..buf+n |
 | `src-tl/net/sock.tl` | `sk_read_exact` | read(2) loop into the caller's buffer buf..buf+n |
-| `src-tl/net/sock.tl` | `sk_now_ms` | clock_gettime(2) syscall into sk_ts |
+| `src-tl/net/sock.tl` | `sk_now_us` | clock_gettime(2) syscall into sk_ts |
 | `src-tl/net/sock.tl` | `sk_random` | getrandom(2) loop into the caller's buffer buf..buf+n |
 | `src-tl/net/stream.tl` | `ns_tr_new` | call into crypto (transcript.tl) |
 | `src-tl/net/stream.tl` | `ns_tr_fork` | call into crypto (transcript.tl) |
