@@ -134,6 +134,9 @@ var sf_n_tclean: u64;         // positionings that kept the root (stats)
         return 0;
     }
     st_init();
+    // TL_FULL_R3=1: roots through r3 (store/state_r3.tl), which only this
+    // process can take, so no build child (node/propose.tl pr_fork)
+    if_root_here = sr3_cfg();
     sf_pool = nd_mmap(SF_POOL);
     sf_set_key = nd_mmap(SF_SET_B);
     sf_set_ep = nd_mmap(SF_SET_B);
@@ -235,7 +238,7 @@ var sf_stacked: u64;          // blocks stacked on an open one (stats)
         sf_blk_first = number;
         return st_begin_one(number, parent_root32);
     }
-    if parent_root32 != 0 {
+    if parent_root32 != 0 && sr3_here() == 1 {
         let rb = bufaddr(sf_tb) + 128;
         state_root(rb);
         if st_eq(rb, parent_root32, 32) == 0 {

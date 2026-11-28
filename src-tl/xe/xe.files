@@ -14,13 +14,8 @@ xe/xe_ring.tl
 xe/xe_topo.tl
 xe/xe_fe.tl
 # r3's provider over the in-memory store (xe/xe_r3p_mem.tl) links with r3
-# itself, once the node calls r3 (a function nothing calls is an entry
-# point, whose region proofs do not hold: r3.tl fails with error 65 as dead
-# code), in this order:
-#   store/pages.tl
-#   store/r3_sys.tl
-#   store/r3.tl
-#   xe/xe_r3p_mem.tl
+# itself and its caller, store/state_r3.tl, in a STATE_FILES=full build
+# with FULL_R3=1 (node/sources.sh), which STATE_FILES=xe is; then
 #   xe/xe_r3.tl (the write set fed to r3 as WSR records; tests/xe_r3
 #                builds it today, src-tl/tests/xe_r3.files)
 xe/xe_seal.tl

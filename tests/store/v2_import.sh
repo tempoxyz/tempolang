@@ -30,6 +30,8 @@ sh scripts/harness/build-datadir.sh "$T/dt2" > /dev/null 2>&1 || { echo "v2_impo
   . "$S/node/sources.sh" > /dev/null
   echo 'fn sf_exec_full() -> u64 { return 0; }' > "$O/sf_exec.tl"
   echo 'var if_nohist: u64;' >> "$O/sf_exec.tl"
+  # and its if_root_here, which node/state_full.tl sets (TL_FULL_R3)
+  echo 'var if_root_here: u64;' >> "$O/sf_exec.tl"
   # shellcheck disable=SC2154
   SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| [^ ]*/sf_exec.tl | $O/sf_exec.tl |")
   # shellcheck disable=SC2086

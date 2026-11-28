@@ -3825,7 +3825,7 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
 @span(parent, 32) fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     pr_fx_reap(0); pr_fx_ps = 0;                    // a new child: no deferred load of the last one's block
     pr_sp_ok = 0;
-    if ovl_on() == 0 || vt_self_check != 0 || if_par_veto != 0 {
+    if ovl_on() == 0 || vt_self_check != 0 || if_par_veto != 0 || if_root_here != 0 {
         return pr_sp_build(parent, view, ts_ms);
     }
     if pr_fx == 0 {

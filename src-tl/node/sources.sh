@@ -147,6 +147,17 @@ if [ "${STATE_FILES:-}" = xe ]; then
 fi
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"
+  # FULL_R3=1: state.tl's roots through r3 when the node runs with
+  # TL_FULL_R3=1 (store/state_r3.tl): the engine, its provider over
+  # state.tl's tries (xe/xe_r3p_mem.tl) and the caller; r3 needs the JIT
+  # keccak (crypto/keccak_jit.tl: CRYPTO above, or the build line's own).
+  # Without it (the default until a box A/B) the seam's stub, which keeps
+  # the tries' roots.
+  if [ "${FULL_R3:-0}" = 1 ]; then
+    STATE_FILES="$STATE_FILES $T/pages.tl $T/r3_sys.tl $T/r3.tl $S/xe/xe_r3p_mem.tl $T/state_r3.tl"
+  else
+    STATE_FILES="$STATE_FILES $T/state_r3_none.tl"
+  fi
   # state_full.tl's bk_state_begin_block stacks pending blocks on tl-store's
   # st_begin_one, and its bk_state_commit files the block's records (for
   # older-block proofs) around st_commit_one.

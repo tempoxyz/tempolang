@@ -23,6 +23,8 @@ TMPD=$(mktemp -d)
 echo 'fn sf_exec_full() -> u64 { return 0; }' > "$TMPD/sf_exec.tl"
 # node/iface.tl's if_nohist, which node/state_full.tl reads (f60d20c9): this build links no iface.tl
 echo 'var if_nohist: u64;' >> "$TMPD/sf_exec.tl"
+# and its if_root_here, which node/state_full.tl sets (TL_FULL_R3)
+echo 'var if_root_here: u64;' >> "$TMPD/sf_exec.tl"
 # and its if_par_veto, which node/state_disk3.tl sets at the store's open
 echo 'var if_par_veto: u64;' >> "$TMPD/sf_exec.tl"
 # shellcheck disable=SC2154

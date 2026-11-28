@@ -1001,6 +1001,8 @@ fn snap_image_write(epoch_len: u64) -> u64 {
         state_abort();
     }
     state_root(sn_scr + 64);
+    // the image holds the tries: r3's roots leave them behind (store/state_r3.tl)
+    sr3_mm_cur();
     if st_img_ready() == 0 {
         return sn_img_fail();
     }
