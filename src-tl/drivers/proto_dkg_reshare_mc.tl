@@ -18,21 +18,6 @@ const RS_MUTANTS = 8;
 
 var rs_total: u64;
 var rs_cap: u64;
-var argbuf: [u8; 16];
-
-fn arg_num(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
-    }
-    let n = argv(i, argbuf, 0, 16);
-    let v = 0;
-    let k = 0;
-    while k < n fuel 16 {
-        v = v * 10 + argbuf[k] - '0';
-        k = k + 1;
-    }
-    return v;
-}
 
 // dkg_reshare mutant <k> states <n> violation <code> no <no> nn <nn> byzd <m>
 //   byzp <m> prevrev <m> flags <f> edges <e> cov ok <n> fail <n> byzsel <n>
@@ -91,7 +76,7 @@ fn rs_line(k: u64, flags: u64) -> u64 {
 fn rs_run(mutant: u64, no: u64, fo: u64, nn: u64, fnn: u64, byzd: u64, byzp: u64, prevrev: u64, flags: u64) -> u64 {
     rs_setup(mutant, no, fo, nn, fnn, byzd, byzp, prevrev, flags);
     let v = mc_run(rs_cap);
-    rs_total = rs_total + mc_n;
+    rs_total = wadd(rs_total, mc_n);
     rs_line(mutant, flags);
     if v == 1 {
         mc_put_trace();
@@ -103,8 +88,8 @@ fn rs_run(mutant: u64, no: u64, fo: u64, nn: u64, fnn: u64, byzd: u64, byzp: u64
 fn main() -> u64 {
     rs_cap = RS_CAP;
     if argc() > 1 {
-        rs_cap = arg_num(11, RS_CAP);
-        let v = rs_run(arg_num(10, 0), arg_num(2, 4), arg_num(3, 1), arg_num(4, 4), arg_num(5, 1), arg_num(6, 8), arg_num(7, 8), arg_num(8, 0), arg_num(9, 0));
+        rs_cap = mc_arg(11, RS_CAP);
+        let v = rs_run(mc_arg(10, 0), mc_arg(2, 4), mc_arg(3, 1), mc_arg(4, 4), mc_arg(5, 1), mc_arg(6, 8), mc_arg(7, 8), mc_arg(8, 0), mc_arg(9, 0));
         if mc_truncated == 1 {
             return 2;
         }
@@ -125,7 +110,7 @@ fn main() -> u64 {
         if k == 7 {
             fl = 4;
         }
-        caught = caught + rs_run(k, 4, 1, 4, 1, 8, 8, 0, fl);
+        caught = wadd(caught, rs_run(k, 4, 1, 4, 1, 8, 8, 0, fl));
         k = k + 1;
     }
     // Previously-revealed dealer leak (dealer 0's old share public; confirmed
@@ -165,4 +150,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

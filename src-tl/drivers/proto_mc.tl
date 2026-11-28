@@ -9,28 +9,17 @@
 // N_EXPECT mutants are caught (only when all mutants and offsets ran), else 0.
 
 const CAP = 8388608;
-var argbuf: [u8; 16];
-
-fn arg_num(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
-    }
-    let n = argv(i, argbuf, 0, 16);
-    let v = 0;
-    let k = 0;
-    while k < n fuel 16 {
-        v = v * 10 + argbuf[k] - '0';
-        k = k + 1;
-    }
-    return v;
-}
 
 fn main() -> u64 {
-    let views = arg_num(1, 3);
-    let only_m = arg_num(2, 99);
-    let only_off = arg_num(3, 99);
-    let vmin = arg_num(4, 1);
-    let crashes = arg_num(5, 1);
+    let views = mc_arg(1, 3);
+    let only_m = mc_arg(2, 99);
+    let only_off = mc_arg(3, 99);
+    let vmin = mc_arg(4, 1);
+    if views > VMAX || vmin == 0 {
+        rt_fatal(70);
+        return 1;
+    }
+    let crashes = mc_arg(5, 1);
     let total = 0;
     let viol = 0;
     let caught = 0;
@@ -63,8 +52,8 @@ fn main() -> u64 {
                 }
                 put('\n');
                 if m == 0 {
-                    total = total + mc_n;
-                    viol = viol + bad;
+                    total = wadd(total, mc_n);
+                    viol = wadd(viol, bad);
                 }
                 if bad == 1 && found == 0 {
                     found = 1;
@@ -76,7 +65,7 @@ fn main() -> u64 {
             off = off + 1;
         }
         if m > 0 && found == 1 {
-            caught = caught + 1;
+            caught = wadd(caught, 1);
         }
         m = m + 1;
     }
@@ -101,4 +90,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

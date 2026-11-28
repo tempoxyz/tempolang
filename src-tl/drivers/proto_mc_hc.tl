@@ -9,31 +9,24 @@
 // Each line adds the peak frontier, the fingerprint comparisons and the
 // omission bound: expected omitted states <= cmp / 2^48, printed x 1e9.
 
-var argbuf: [u8; 16];
-
-fn arg_num(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
-    }
-    let n = argv(i, argbuf, 0, 16);
-    let v = 0;
-    let k = 0;
-    while k < n fuel 16 {
-        v = v * 10 + argbuf[k] - '0';
-        k = k + 1;
-    }
-    return v;
-}
-
 fn main() -> u64 {
-    let views = arg_num(1, 3);
-    let only_m = arg_num(2, 99);
-    let only_off = arg_num(3, 99);
-    let vmin = arg_num(4, 1);
-    let lg = arg_num(5, 24);
-    let qcap = 1 << arg_num(6, 20);
-    hc_verbose = arg_num(7, 0);
-    mc_por = arg_num(8, 0);
+    let views = mc_arg(1, 3);
+    let only_m = mc_arg(2, 99);
+    let only_off = mc_arg(3, 99);
+    let vmin = mc_arg(4, 1);
+    if views > VMAX || vmin == 0 {
+        rt_fatal(70);
+        return 1;
+    }
+    let lg = mc_arg(5, 24);
+    let lq = mc_arg(6, 20);
+    if lq > 40 {
+        rt_fatal(70);
+        return 1;
+    }
+    let qcap = 1 << lq;
+    hc_verbose = mc_arg(7, 0);
+    mc_por = mc_arg(8, 0);
     let total = 0;
     let viol = 0;
     let caught = 0;
@@ -70,13 +63,13 @@ fn main() -> u64 {
                 put_num(hc_cmp / 281475);
                 if mc_truncated == 1 {
                     put_word(0x434e55525420);
-                    trunc = trunc + 1;
+                    trunc = wadd(trunc, 1);
                 }
                 put('\n');
                 flush();
                 if m == 0 {
-                    total = total + mc_n;
-                    viol = viol + bad;
+                    total = wadd(total, mc_n);
+                    viol = wadd(viol, bad);
                 }
                 if bad == 1 && found == 0 {
                     found = 1;
@@ -88,7 +81,7 @@ fn main() -> u64 {
             off = off + 1;
         }
         if m > 0 && found == 1 {
-            caught = caught + 1;
+            caught = wadd(caught, 1);
         }
         m = m + 1;
     }
@@ -107,4 +100,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

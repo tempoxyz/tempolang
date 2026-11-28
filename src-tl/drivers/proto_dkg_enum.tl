@@ -56,26 +56,11 @@ var en_parts: u64;
 var en_opt: [u64; 896];
 var en_nopt: [u64; 7];
 var en_muts: [u64; 5];
-var argbuf: [u8; 16];
-
-fn arg_num(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
-    }
-    let n = argv(i, argbuf, 0, 16);
-    let v = 0;
-    let k = 0;
-    while k < n fuel 16 {
-        v = v * 10 + argbuf[k] - '0';
-        k = k + 1;
-    }
-    return v;
-}
 
 // Dealer d posts its log with ack mask mask on chain: the honest players in
 // it hold a dealing of commitment 0 (byzantine players' shares are never
 // read).
-fn en_set(d: u64, mask: u64) -> u64 {
+@pre(d < 7) fn en_set(d: u64, mask: u64) -> u64 {
     let p = 0;
     while p < dk_n fuel DK_NMAX {
         if (mask >> p) & 1 == 1 {
@@ -87,7 +72,7 @@ fn en_set(d: u64, mask: u64) -> u64 {
     return 0;
 }
 
-fn en_clear(d: u64) -> u64 {
+@pre(d < 7) fn en_clear(d: u64) -> u64 {
     let p = 0;
     while p < dk_n fuel DK_NMAX {
         dk_rcv[d * DK_NMAX + p] = 0;
@@ -109,7 +94,7 @@ fn en_options() -> u64 {
         let m = 0;
         while m < dk_m fuel 128 {
             en_set(d, m);
-            if dk_usable(d) == 1 {
+            if dk_usable(d) == 1 && k < EN_OMAX {
                 en_opt[d * EN_OMAX + k] = m;
                 k = k + 1;
             }
@@ -147,13 +132,17 @@ fn en_put_cfg() -> u64 {
 fn en_leaf() -> u64 {
     dk_close();
     let c = proto_check();
-    en_total = en_total + 1;
-    if dk_out_ok == 1 {
-        en_ok = en_ok + 1;
-    } else {
-        en_fail = en_fail + 1;
+    if c >= 10 {
+        rt_fatal(70);
+        return 0;
     }
-    en_tally[c] = en_tally[c] + 1;
+    en_total = wadd(en_total, 1);
+    if dk_out_ok == 1 {
+        en_ok = wadd(en_ok, 1);
+    } else {
+        en_fail = wadd(en_fail, 1);
+    }
+    en_tally[c] = wadd(en_tally[c], 1);
     if c != 0 && en_shown[c] == 0 {
         en_shown[c] = 1;
         put_word(0x2065646f63202020);
@@ -175,8 +164,13 @@ fn en_leaf() -> u64 {
 }
 
 // Walk dealers d.. with k logs selected so far; code numbers the choices of
-// dealers 0 and 1 (part = code % parts).
-fn en_walk(d: u64, k: u64, code: u64) -> u64 {
+// dealers 0 and 1 (part = code % parts). Each level walks the next dealer,
+// so dep (DK_NMAX + 1 at the top) never runs out.
+@rec(8) fn en_walk(dep: u64, d: u64, k: u64, code: u64) -> u64 {
+    if dep == 0 || en_parts == 0 {
+        rt_fatal(70);
+        return 0;
+    }
     if k == dk_required() || d == dk_n {
         if code % en_parts == en_part {
             en_leaf();
@@ -186,18 +180,27 @@ fn en_walk(d: u64, k: u64, code: u64) -> u64 {
     if d == 2 && code % en_parts != en_part {
         return 0;
     }
-    let nc = en_nopt[d] + 1;
+    if d >= DK_NMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    let no = en_nopt[d];
+    if no >= 129 {
+        rt_fatal(70);
+        return 0;
+    }
+    let nc = no + 1;
     let ch = 0;
     while ch < nc fuel 129 {
         let ncode = code;
         if d < 2 {
-            ncode = code * 129 + ch;
+            ncode = wadd(wmul(code, 129), ch);
         }
         if ch == 0 {
-            en_walk(d + 1, k, ncode);
+            en_walk(dep - 1, d + 1, k, ncode);
         } else {
             en_set(d, en_opt[d * EN_OMAX + ch - 1]);
-            en_walk(d + 1, k + 1, ncode);
+            en_walk(dep - 1, d + 1, wadd(k, 1), ncode);
             en_clear(d);
         }
         ch = ch + 1;
@@ -207,6 +210,10 @@ fn en_walk(d: u64, k: u64, code: u64) -> u64 {
 
 // One enumeration; returns the number of violating outcomes.
 fn en_run(n: u64, f: u64, byzm: u64, mutant: u64, part: u64, parts: u64) -> u64 {
+    if parts == 0 || part >= parts {
+        rt_fatal(70);
+        return 1;
+    }
     dk_setup(mutant, byzm, n, f, 0, 0);
     proto_reset();
     en_part = part;
@@ -221,7 +228,7 @@ fn en_run(n: u64, f: u64, byzm: u64, mutant: u64, part: u64, parts: u64) -> u64 
         i = i + 1;
     }
     en_options();
-    en_walk(0, 0, 0);
+    en_walk(DK_NMAX + 1, 0, 0, 0);
     put_word(0x6d756e65676b64);
     put(' ');
     put_num(n);
@@ -249,7 +256,7 @@ fn en_run(n: u64, f: u64, byzm: u64, mutant: u64, part: u64, parts: u64) -> u64 
         put_num(en_tally[i]);
         put(' ');
         if i != 0 {
-            bad = bad + en_tally[i];
+            bad = wadd(bad, en_tally[i]);
         }
         i = i + 1;
     }
@@ -261,11 +268,11 @@ fn en_run(n: u64, f: u64, byzm: u64, mutant: u64, part: u64, parts: u64) -> u64 
 fn main() -> u64 {
     let mode = 'g';
     if argc() > 1 {
-        argv(1, argbuf, 0, 16);
-        mode = argbuf[0];
+        mc_argv(1);
+        mode = mc_argbuf[0];
     }
     if mode == 'o' {
-        let bad = en_run(arg_num(2, 7), arg_num(3, 2), arg_num(4, 96), arg_num(5, 0), arg_num(6, 0), arg_num(7, 1));
+        let bad = en_run(mc_arg(2, 7), mc_arg(3, 2), mc_arg(4, 96), mc_arg(5, 0), mc_arg(6, 0), mc_arg(7, 1));
         if bad != 0 {
             return 1;
         }
@@ -296,7 +303,7 @@ fn main() -> u64 {
                 got = 1;
             }
             if got != want {
-                fails = fails + 1;
+                fails = wadd(fails, 1);
                 put_word(0x4843544d5349204d);
                 put('\n');
             }
@@ -314,11 +321,11 @@ fn main() -> u64 {
                 put_num(mc_code);
                 if mc_truncated == 1 {
                     put_word(0x434e55525420);
-                    fails = fails + 1;
+                    fails = wadd(fails, 1);
                 }
                 put('\n');
-                if v != got || (v == 1 && en_shown[mc_code] == 0) {
-                    fails = fails + 1;
+                if v != got || (v == 1 && (mc_code >= 10 || en_shown[mc_code] == 0)) {
+                    fails = wadd(fails, 1);
                     put_word(0x4843544d5349204d);
                     put('\n');
                 }
@@ -338,4 +345,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

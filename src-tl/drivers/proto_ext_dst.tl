@@ -55,7 +55,6 @@ var d_fin_height: u64;
 var d_skips: u64;
 var d_timers: u64;
 var d_blocks: u64;
-var argbuf: [u8; 24];
 
 fn rnd() -> u64 {
     rng = wadd(rng, 0x9e3779b97f4a7c15);
@@ -838,34 +837,6 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
     return d_viol;
 }
 
-@trusted("argv: copies command-line argument i into argbuf") fn arg_copy(i: u64) -> u64 {
-    return argv(i, argbuf, 0, 24);
-}
-
-// A decimal argument; anything else (or an overflow) halts.
-fn arg_num(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
-    }
-    let n = arg_copy(i);
-    if n > 24 {
-        rt_fatal(70);
-        return dflt;
-    }
-    let v = 0;
-    let k = 0;
-    while k < n fuel 24 {
-        let c = argbuf[k];
-        if c >= '0' && c <= '9' && v < 1000000000000000000 {
-            v = v * 10 + (c - '0');
-        } else {
-            rt_fatal(70);
-        }
-        k = k + 1;
-    }
-    return v;
-}
-
 fn cfg_apply(c: u64) -> u64 {
     if c == 0 {
         ext_config(1, 1, 0, 1);
@@ -1010,12 +981,12 @@ fn dst_sweep(seeds: u64, views_arg: u64, base: u64, only_c: u64, only_m: u64) ->
 }
 
 fn main() -> u64 {
-    let mode = arg_num(1, 0);
-    let seeds = arg_num(2, 200);
-    let views = arg_num(3, 4);
-    let base = arg_num(4, 1592590336);
-    let only_c = arg_num(5, 99);
-    let only_m = arg_num(6, 99);
+    let mode = mc_arg(1, 0);
+    let seeds = mc_arg(2, 200);
+    let views = mc_arg(3, 4);
+    let base = mc_arg(4, 1592590336);
+    let only_c = mc_arg(5, 99);
+    let only_m = mc_arg(6, 99);
     if mode == 1 {
         return or_main(seeds, views, base, only_c);
     }

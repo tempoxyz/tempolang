@@ -14,22 +14,7 @@
 
 const CAP = 8388608;
 const NCFG = 5;
-var argbuf: [u8; 16];
 var caught_m: [u64; 32];
-
-fn arg_num(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
-    }
-    let n = argv(i, argbuf, 0, 16);
-    let v = 0;
-    let k = 0;
-    while k < n fuel 16 {
-        v = v * 10 + argbuf[k] - '0';
-        k = k + 1;
-    }
-    return v;
-}
 
 fn cfg_apply(c: u64) -> u64 {
     if c == 0 {
@@ -80,11 +65,11 @@ fn applies(c: u64, m: u64) -> u64 {
 }
 
 fn main() -> u64 {
-    let only_c = arg_num(1, 99);
-    let views_arg = arg_num(2, 0);
-    let only_m = arg_num(3, 99);
-    let only_off = arg_num(4, 99);
-    let vmin = arg_num(5, 1);
+    let only_c = mc_arg(1, 99);
+    let views_arg = mc_arg(2, 0);
+    let only_m = mc_arg(3, 99);
+    let only_off = mc_arg(4, 99);
+    let vmin = mc_arg(5, 1);
     let total = 0;
     let viol = 0;
     let trunc = 0;
@@ -100,6 +85,10 @@ fn main() -> u64 {
             let views = views_arg;
             if views == 0 {
                 views = cfg_views(c);
+            }
+            if views > VMAX || vmin == 0 {
+                rt_fatal(70);
+                return 1;
             }
             m = 0;
             while m <= N_MUTANTS fuel 64 {
@@ -136,8 +125,8 @@ fn main() -> u64 {
                                 }
                                 put('\n');
                                 if m == 0 {
-                                    total = total + mc_n;
-                                    viol = viol + bad;
+                                    total = wadd(total, mc_n);
+                                    viol = wadd(viol, bad);
                                 }
                                 if bad == 1 && caught_m[m] == 0 {
                                     caught_m[m] = c + 1;
@@ -160,7 +149,7 @@ fn main() -> u64 {
     m = 1;
     while m <= N_MUTANTS fuel 64 {
         if caught_m[m] != 0 {
-            caught = caught + 1;
+            caught = wadd(caught, 1);
             put('m');
             put_num(m);
             put(' ');
@@ -187,4 +176,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

@@ -55,7 +55,7 @@ fn dc_line(k: u64) -> u64 {
 fn dc_run(mutant: u64, byz: u64) -> u64 {
     dc_setup(mutant, byz);
     let v = mc_run(DC_CAP);
-    dc_total = dc_total + mc_n;
+    dc_total = wadd(dc_total, mc_n);
     dc_line(mutant);
     if v == 1 {
         mc_put_trace();
@@ -74,7 +74,7 @@ fn main() -> u64 {
     let caught = 0;
     let k = 1;
     while k <= DC_MUTANTS fuel DC_MUTANTS {
-        caught = caught + dc_run(k, 3);
+        caught = wadd(caught, dc_run(k, 3));
         k = k + 1;
     }
     put_word(0x696168635f676b64);
@@ -96,4 +96,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

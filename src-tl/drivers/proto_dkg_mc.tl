@@ -21,21 +21,6 @@ const DK_MUTANTS = 10;
 
 var dk_total: u64;
 var dk_cap: u64;
-var argbuf: [u8; 16];
-
-fn arg_num(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
-    }
-    let n = argv(i, argbuf, 0, 16);
-    let v = 0;
-    let k = 0;
-    while k < n fuel 16 {
-        v = v * 10 + argbuf[k] - '0';
-        k = k + 1;
-    }
-    return v;
-}
 
 // dkg mutant <k> states <n> violation <code> byz <mask> edges <e> n <n>
 //   reshare <r> cmode <c> [cov ok .. fail .. byzsel .. reveal .. revealed ..
@@ -92,7 +77,7 @@ fn dk_line(k: u64) -> u64 {
 fn dk_run(mutant: u64, byzm: u64, n: u64, f: u64, reshare: u64, cmode: u64) -> u64 {
     dk_setup(mutant, byzm, n, f, reshare, cmode);
     let v = mc_run(dk_cap);
-    dk_total = dk_total + mc_n;
+    dk_total = wadd(dk_total, mc_n);
     dk_line(mutant);
     if v == 1 {
         mc_put_trace();
@@ -126,8 +111,8 @@ fn mut_byz(k: u64) -> u64 {
 fn main() -> u64 {
     dk_cap = DK_CAP;
     if argc() > 1 {
-        dk_cap = arg_num(8, DK_CAP);
-        let v = dk_run(arg_num(7, 0), arg_num(4, 8), arg_num(2, 4), arg_num(3, 1), arg_num(5, 0), arg_num(6, 0));
+        dk_cap = mc_arg(8, DK_CAP);
+        let v = dk_run(mc_arg(7, 0), mc_arg(4, 8), mc_arg(2, 4), mc_arg(3, 1), mc_arg(5, 0), mc_arg(6, 0));
         if mc_truncated == 1 {
             return 2;
         }
@@ -148,10 +133,10 @@ fn main() -> u64 {
         // cmode 1 (dealer-led log inclusion) exceeds the 8.39M-state cap at
         // n = 4 (box 68 at 5716ca3: truncated, 0 violations); it is a bounded
         // check and its truncation does not fail the suite.
-        honest_viol = honest_viol + dk_run(0, 8, 4, 1, rs, cm);
-        trunc = trunc + mc_truncated * (1 - cm);
-        honest_viol = honest_viol + dk_run(0, 1, 4, 1, rs, cm);
-        trunc = trunc + mc_truncated * (1 - cm);
+        honest_viol = wadd(honest_viol, dk_run(0, 8, 4, 1, rs, cm));
+        trunc = wadd(trunc, mc_truncated * (1 - cm));
+        honest_viol = wadd(honest_viol, dk_run(0, 1, 4, 1, rs, cm));
+        trunc = wadd(trunc, mc_truncated * (1 - cm));
         cfg = cfg + 1;
     }
     let caught = 0;
@@ -160,7 +145,7 @@ fn main() -> u64 {
         // 8..11 are dkg.tl's reshare cross-checks; the reshare model and its
         // gate are src-tl/proto/dkg_reshare.tl (drivers/proto_dkg_reshare_mc.tl).
         if k < 8 || k > 11 {
-            caught = caught + dk_run(k, mut_byz(k), 4, 1, mut_reshare(k), mut_cmode(k));
+            caught = wadd(caught, dk_run(k, mut_byz(k), 4, 1, mut_reshare(k), mut_cmode(k)));
         }
         k = k + 1;
     }
@@ -185,4 +170,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

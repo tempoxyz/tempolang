@@ -1665,7 +1665,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 64.8% of src-tl function lines.
 
-Ratchet: legacy files <= 244 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 231 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2178,7 +2178,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/interp.tl` | `ir_interesting` | calls interp.tl's st_get, the @legacy differential-spec interpreter (compiler swarm) |
 | `src-tl/drivers/interp.tl` | `ir_go` | tlc run's entry: calls lex.tl's lex, parse.tl's program and interp.tl's interp_init and interp_reset, still @legacy compiler files |
 | `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
-| `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
@@ -2888,6 +2887,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/proto/mc.tl` | `mc_tab_st` | mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots and the table is mapped; mc_st checks i < n |
 | `src-tl/proto/mc.tl` | `mc_inf_ld` | mc_info maps mc_alloc words (mc_init sets both together); halts unless n is mc_alloc and it is mapped; mc_ld checks i < n |
 | `src-tl/proto/mc.tl` | `mc_inf_st` | mc_info maps mc_alloc words (mc_init sets both together); halts unless n is mc_alloc and it is mapped; mc_st checks i < n |
+| `src-tl/proto/mc.tl` | `mc_argv` | argv: at most 23 bytes of command-line argument i into the 24-byte mc_argbuf; its length |
 | `src-tl/proto/mc_hc.tl` | `hc_ld48` | unaligned 6-byte slot load from hc_table, which maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless the table is mapped, 6 * n + 8 <= hc_talloc and s < n, so the 8 bytes at 6 * s lie inside it |
 | `src-tl/proto/mc_hc.tl` | `hc_st48` | unaligned 6-byte slot store into hc_table, which maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless the table is mapped, 6 * n + 8 <= hc_talloc and s < n, so the 8 bytes at 6 * s lie inside it |
 | `src-tl/proto/mc_hc.tl` | `hc_tab_st` | hc_table maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless n <= hc_talloc / 8 (so n * 8 <= hc_talloc), the table is mapped and k < n |

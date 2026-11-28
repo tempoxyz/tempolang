@@ -48,24 +48,9 @@ var en_opt_c: [u64; 3584];
 var en_opt_m: [u64; 3584];
 var en_nopt: [u64; 7];
 var en_flags: u64;
-var argbuf: [u8; 16];
-
-fn arg_num(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
-    }
-    let n = argv(i, argbuf, 0, 16);
-    let v = 0;
-    let k = 0;
-    while k < n fuel 16 {
-        v = v * 10 + argbuf[k] - '0';
-        k = k + 1;
-    }
-    return v;
-}
 
 // Dealer d posts (c, mask): the players in mask hold its share.
-fn en_set(d: u64, c: u64, mask: u64) -> u64 {
+@pre(d < 7 && c < 3) fn en_set(d: u64, c: u64, mask: u64) -> u64 {
     let p = 0;
     while p < rs_nn fuel RS_NMAX {
         if (mask >> p) & 1 == 1 {
@@ -77,7 +62,7 @@ fn en_set(d: u64, c: u64, mask: u64) -> u64 {
     return 0;
 }
 
-fn en_clear(d: u64) -> u64 {
+@pre(d < 7) fn en_clear(d: u64) -> u64 {
     let p = 0;
     while p < rs_nn fuel RS_NMAX {
         rs_rcv[d * RS_NMAX + p] = 0;
@@ -91,7 +76,7 @@ fn en_clear(d: u64) -> u64 {
 }
 
 // Is (c, mask) a usable log dealer d can post?
-fn en_valid(d: u64, c: u64, mask: u64) -> u64 {
+@pre(d < 7 && c < 3) fn en_valid(d: u64, c: u64, mask: u64) -> u64 {
     if rs_bd(d) == 0 && d < rs_nn && rs_bp(d) == 0 && (mask >> d) & 1 == 0 {
         return 0;
     }
@@ -126,7 +111,7 @@ fn en_options() -> u64 {
             if take == 1 {
                 let m = 0;
                 while m < rs_mn fuel 128 {
-                    if en_valid(d, c, m) == 1 {
+                    if en_valid(d, c, m) == 1 && n < EN_OMAX {
                         en_opt_c[d * EN_OMAX + n] = c;
                         en_opt_m[d * EN_OMAX + n] = m;
                         n = n + 1;
@@ -177,8 +162,12 @@ fn en_eval() -> u64 {
     let leak0 = rs_cov_leak;
     rs_close();
     let c = proto_check();
-    en_tally[c] = en_tally[c] + 1;
-    en_total = en_total + 1;
+    if c >= 10 {
+        rt_fatal(70);
+        return 0;
+    }
+    en_tally[c] = wadd(en_tally[c], 1);
+    en_total = wadd(en_total, 1);
     let ex = c;
     if c == 0 && rs_cov_leak > leak0 {
         // First leak seen with code 8 unchecked: print it under code 8.
@@ -200,19 +189,34 @@ fn en_eval() -> u64 {
     return 0;
 }
 
-fn en(d: u64, nsel: u64) -> u64 {
+// Each level walks the next dealer, so dep (RS_NMAX + 1 at the top) never
+// runs out.
+@rec(8) fn en(dep: u64, d: u64, nsel: u64) -> u64 {
+    if dep == 0 || en_parts == 0 {
+        rt_fatal(70);
+        return 0;
+    }
     if nsel == rs_req || d == rs_no {
         en_eval();
         return 0;
     }
+    if d >= RS_NMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    let no = en_nopt[d];
+    if no > EN_OMAX {
+        rt_fatal(70);
+        return 0;
+    }
     let k = 0;
     // k = 0: absent; k = 1..nopt: option k - 1.
-    while k <= en_nopt[d] fuel 513 {
+    while k <= no fuel 513 {
         let go = 1;
         if d == 0 {
             en_k0 = k;
         }
-        if d == 1 && (en_k0 * 513 + k) % en_parts != en_part {
+        if d == 1 && wadd(wmul(en_k0, 513), k) % en_parts != en_part {
             go = 0;
         }
         if d == 0 && rs_no == 1 && k % en_parts != en_part {
@@ -220,10 +224,15 @@ fn en(d: u64, nsel: u64) -> u64 {
         }
         if go == 1 {
             if k == 0 {
-                en(d + 1, nsel);
+                en(dep - 1, d + 1, nsel);
             } else {
-                en_set(d, en_opt_c[d * EN_OMAX + k - 1], en_opt_m[d * EN_OMAX + k - 1]);
-                en(d + 1, nsel + 1);
+                let oc = en_opt_c[d * EN_OMAX + k - 1];
+                if oc >= 3 {
+                    rt_fatal(70);
+                    return 0;
+                }
+                en_set(d, oc, en_opt_m[d * EN_OMAX + k - 1]);
+                en(dep - 1, d + 1, wadd(nsel, 1));
                 en_clear(d);
             }
         }
@@ -251,7 +260,7 @@ fn en_run(mutant: u64, no: u64, fo: u64, nn: u64, fnn: u64, byzd: u64, byzp: u64
     }
     en_total = 0;
     en_options();
-    en(0, 0);
+    en(RS_NMAX + 1, 0, 0);
     put_word(0x74756d206d756e65);
     put_word(0x20746e61);
     put_num(mutant);
@@ -311,18 +320,18 @@ fn main() -> u64 {
     en_part = 0;
     en_parts = 1;
     if argc() > 1 {
-        en_part = arg_num(11, 0);
-        en_parts = arg_num(12, 1);
-        return en_run(arg_num(10, 0), arg_num(2, 4), arg_num(3, 1), arg_num(4, 4), arg_num(5, 1), arg_num(6, 8), arg_num(7, 8), arg_num(8, 0), arg_num(9, 0));
+        en_part = mc_arg(11, 0);
+        en_parts = mc_arg(12, 1);
+        return en_run(mc_arg(10, 0), mc_arg(2, 4), mc_arg(3, 1), mc_arg(4, 4), mc_arg(5, 1), mc_arg(6, 8), mc_arg(7, 8), mc_arg(8, 0), mc_arg(9, 0));
     }
     // n = 4 cross-check against the unreduced BFS.
     let bad = 0;
-    bad = bad + en_run(0, 4, 1, 4, 1, 8, 8, 0, 0);
+    bad = wadd(bad, en_run(0, 4, 1, 4, 1, 8, 8, 0, 0));
     if rs_cov_maxknown != 2 || rs_cov_maxrev != 1 {
-        bad = bad + 1;
+        bad = wadd(bad, 1);
     }
-    bad = bad + en_run(0, 4, 1, 4, 1, 1, 1, 0, 0);
-    bad = bad + en_run(0, 4, 1, 4, 1, 8, 8, 0, 4);
+    bad = wadd(bad, en_run(0, 4, 1, 4, 1, 1, 1, 0, 0));
+    bad = wadd(bad, en_run(0, 4, 1, 4, 1, 8, 8, 0, 4));
     let caught = 0;
     let k = 1;
     while k <= 8 fuel 8 {
@@ -330,19 +339,19 @@ fn main() -> u64 {
         if k == 7 {
             fl = 4;
         }
-        caught = caught + en_run(k, 4, 1, 4, 1, 8, 8, 0, fl);
+        caught = wadd(caught, en_run(k, 4, 1, 4, 1, 8, 8, 0, fl));
         k = k + 1;
     }
     // Leak: found as code 8 when checked; with it off, code 9 and all else hold.
     let lk = en_run(0, 4, 1, 4, 1, 8, 8, 1, 1);
     if lk != 1 || en_tally[8] == 0 {
-        bad = bad + 1;
+        bad = wadd(bad, 1);
     }
-    bad = bad + en_run(0, 4, 1, 4, 1, 8, 8, 1, 0);
+    bad = wadd(bad, en_run(0, 4, 1, 4, 1, 8, 8, 1, 0));
     if rs_cov_leak == 0 {
-        bad = bad + 1;
+        bad = wadd(bad, 1);
     }
-    bad = bad + en_run(0, 4, 1, 4, 1, 1, 1, 2, 0);
+    bad = wadd(bad, en_run(0, 4, 1, 4, 1, 1, 1, 2, 0));
     put_word(0x6d756e65);
     put_word(0x2064616220);
     put_num(bad);
@@ -357,4 +366,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

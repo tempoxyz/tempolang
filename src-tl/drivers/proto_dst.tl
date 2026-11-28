@@ -22,28 +22,16 @@
 // all three at 2 views.
 const DST_EXPECT = 6;
 
-var argbuf: [u8; 24];
-
-fn arg_num(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
-    }
-    let n = argv(i, argbuf, 0, 24);
-    let v = 0;
-    let k = 0;
-    while k < n fuel 24 {
-        v = v * 10 + argbuf[k] - '0';
-        k = k + 1;
-    }
-    return v;
-}
-
 fn main() -> u64 {
-    let seeds = arg_num(1, 200);
-    let views = arg_num(2, 4);
-    let base = arg_num(3, 1592590336);
-    let only_m = arg_num(4, 99);
-    let expect = arg_num(5, DST_EXPECT);
+    let seeds = mc_arg(1, 200);
+    let views = mc_arg(2, 4);
+    let base = mc_arg(3, 1592590336);
+    let only_m = mc_arg(4, 99);
+    let expect = mc_arg(5, DST_EXPECT);
+    if seeds > 1073741824 {
+        rt_fatal(70);
+        return 1;
+    }
     let caught = 0;
     let honest_viol = 0;
     let honest_live = 0;
@@ -64,18 +52,18 @@ fn main() -> u64 {
             while s < seeds fuel 1073741824 {
                 d_sent = 0;
                 if dst_run(base + s, views, m, 20000) == 1 {
-                    bad = bad + 1;
+                    bad = wadd(bad, 1);
                     if first == NONE {
                         first = base + s;
                     }
                 }
-                live = live + d_live_fail;
-                pviews = pviews + d_live_views;
-                fin = fin + d_fin_height;
-                sent = sent + d_sent;
+                live = wadd(live, d_live_fail);
+                pviews = wadd(pviews, d_live_views);
+                fin = wadd(fin, d_fin_height);
+                sent = wadd(sent, d_sent);
                 s = s + 1;
             }
-            runs = runs + seeds;
+            runs = wadd(runs, seeds);
             put_word(0x2074756d20747364);
             put_num(m);
             put_word(0x20736465657320);
@@ -108,7 +96,7 @@ fn main() -> u64 {
                     live_caught = 0;
                 }
             } else if bad > 0 {
-                caught = caught + 1;
+                caught = wadd(caught, 1);
             }
         }
         m = m + 1;
@@ -141,4 +129,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
