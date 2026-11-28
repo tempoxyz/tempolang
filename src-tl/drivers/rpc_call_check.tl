@@ -931,11 +931,10 @@ fn j_line() -> u64 {
         // serde error columns count from the byte after the params' '['
         rpc_req_base = rq_vo + 1;
         let po0 = rq_eo[0];
-        let pe0 = po0 + rq_en[0];
         if m == 1 {
-            r = rpc_eth_call(po0, pe0);
+            r = rpc_eth_call(po0, rq_en[0]);
         } else {
-            r = rpc_eth_estimate(po0, pe0);
+            r = rpc_eth_estimate(po0, rq_en[0]);
         }
     }
     if r != 0 {

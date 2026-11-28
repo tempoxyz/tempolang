@@ -1589,9 +1589,9 @@ fn m_call(est: u64) -> u64 {
         return 1;
     }
     if est == 1 {
-        return rpc_eth_estimate(rq_param(0, rpc_pl[0]), rq_param(0, rpc_pl[0]) + rpc_pl[0]);
+        return rpc_eth_estimate(rq_param(0, rpc_pl[0]), rpc_pl[0]);
     }
-    return rpc_eth_call(rq_param(0, rpc_pl[0]), rq_param(0, rpc_pl[0]) + rpc_pl[0]);
+    return rpc_eth_call(rq_param(0, rpc_pl[0]), rpc_pl[0]);
 }
 
 fn m_sha3() -> u64 {

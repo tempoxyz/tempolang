@@ -23,13 +23,6 @@ var rn_trCall: [u8; 16] = "trace_call";
 @trusted("node/rpc_trace.tl's trq_parse (@legacy, not checked yet)") fn trcl_trq_parse(i: u64) -> u64 { return trq_parse(i); }
 @trusted("node/rpc_trace_parity.tl's rpt_types_parse (@legacy, not checked yet)") fn trcl_rpt_types_parse(i: u64) -> u64 { return rpt_types_parse(i); }
 @trusted("node/rpc.tl's rh_goto (@legacy, not checked yet)") fn trcl_rh_goto(s: u64, b: u64) -> u64 { return rh_goto(s, b); }
-@trusted("node/rpc_call.tl's rc_parse (@legacy, not checked yet)") fn trcl_rc_parse(o: u64, oe: u64) -> u64 { return rc_parse(o, oe); }
-@trusted("node/rpc_call.tl's rc_prepare (@legacy, not checked yet)") fn trcl_rc_prepare(o: u64, oe: u64) -> u64 { return rc_prepare(o, oe); }
-@trusted("node/rpc_call.tl's rc_exec (@legacy, not checked yet)") fn trcl_rc_exec(gl: u64) -> u64 { return rc_exec(gl); }
-@trusted("node/rpc_call.tl's rc_fail_invalid (@legacy, not checked yet)") fn trcl_rc_fail_invalid() -> u64 { return rc_fail_invalid(); }
-@total fn trcl_rc_set_env() -> u64 { return rc_set_env(); }
-@trusted("node/rpc_call.tl's rc_open (@legacy, not checked yet)") fn trcl_rc_open() -> u64 { return rc_open(); }
-@trusted("node/rpc_call.tl's rc_close (@legacy, not checked yet)") fn trcl_rc_close() -> u64 { return rc_close(); }
 @trusted("node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0") fn trc_emsg_inv() -> u64 { return rq_eq(rpc_emsg, rpc_emsg_n, rm_inv); }
 
 // node/rpc_call.tl's hooks around a traced run.
@@ -163,10 +156,10 @@ fn trc_no_more() -> u64 {
 // Runs the prepared request traced; its result is written, or the error set.
 fn trc_run() -> u64 {
     rc_tr = 1;
-    let k = trcl_rc_exec(rc_gl);
+    let k = rc_exec(rc_gl);
     rc_tr = 0;
     if k == RC_INVALID {
-        return trcl_rc_fail_invalid();
+        return rc_fail_invalid();
     }
     if k == RC_NA {
         return rpc_fail(1, 32603, rc_m_na, 40);
@@ -203,8 +196,7 @@ var rm_trc_idxty2: [u8; 64] = "`, expected a 8 byte hex string at line 1 column 
 }
 
 var trc_idx_on: u64;
-var trc_idx_co: u64;
-var trc_idx_ce: u64;
+var trc_idx_n: u64;          // param 0's length (the call object, rq_param(0, n))
 
 // trp_run's hook at tx want: 0 the result written, 1 historical state
 // unavailable, 3 an error set.
@@ -212,7 +204,8 @@ fn trc_idx_hook(env: u64) -> u64 {
     rc_base = env;
     trs_miss = 0;
     trs_fb = 1;                 // node/rpc_trace_state.tl's head-state fallback
-    let p = trcl_rc_prepare(trc_idx_co, trc_idx_ce);
+    let n0 = trc_idx_n;
+    let p = rc_prepare(rq_param(0, n0), n0);
     if trs_miss == 1 {
         rc_base = 0;
         return 1;
@@ -222,14 +215,14 @@ fn trc_idx_hook(env: u64) -> u64 {
         return 3;
     }
     rc_tr = 1;
-    let k = trcl_rc_exec(rc_gl);
+    let k = rc_exec(rc_gl);
     rc_tr = 0;
     rc_base = 0;
     if trs_miss == 1 {
         return 1;
     }
     if k == RC_INVALID {
-        trcl_rc_fail_invalid();
+        rc_fail_invalid();
         return 3;
     }
     if k == RC_NA {
@@ -280,8 +273,7 @@ fn trc_at_index(i: u64) -> u64 {
         return rom_m_fail(32602);
     }
     let n0 = rpc_pl[0];
-    trc_idx_co = rq_param(0, n0);
-    trc_idx_ce = wadd(trc_idx_co, n0);
+    trc_idx_n = n0;
     trc_idx_on = 1;
     let r = trcl_trp_run(s, i, i, 0);
     trc_idx_on = 0;
@@ -385,7 +377,7 @@ fn m_trace_call() -> u64 {
         return 1;
     }
     let c0 = rq_param(0, n0);
-    if trcl_rc_prepare(c0, wadd(c0, n0)) != 0 {
+    if rc_prepare(c0, n0) != 0 {
         return 1;
     }
     if trq_t == TRQ_BAD {
@@ -431,7 +423,7 @@ fn m_ptrace_call() -> u64 {
         return 1;
     }
     let c0 = rq_param(0, n0);
-    if trcl_rc_prepare(c0, wadd(c0, n0)) != 0 {
+    if rc_prepare(c0, n0) != 0 {
         return 1;
     }
     trp_pmode = 2;
@@ -559,12 +551,12 @@ var trc_parse_only: u64;
     }
     if trc_parse_only == 1 {
         // the params' serde pass: the call object's own errors only
-        if trcl_rc_parse(co, wadd(co, cn)) != 0 && rpc_ecode == 32602 && trc_emsg_inv() == 1 {
+        if rc_parse(co, cn) != 0 && rpc_ecode == 32602 && trc_emsg_inv() == 1 {
             return 1;
         }
         return 0;
     }
-    if trcl_rc_prepare(co, wadd(co, cn)) != 0 {
+    if rc_prepare(co, cn) != 0 {
         return 1;
     }
     let gl = rc_gl;
@@ -576,14 +568,14 @@ var trc_parse_only: u64;
     trp_pmode = 2;
     rc_tr = 1;
     rc_keep = 1;
-    let k = trcl_rc_exec(gl);
+    let k = rc_exec(gl);
     rc_keep = 0;
     rc_tr = 0;
     if k == RC_INVALID {
         if capped == 1 && rc_gas_low(k) {
             return trc_cap_err();
         }
-        return trcl_rc_fail_invalid();
+        return rc_fail_invalid();
     }
     if k == RC_NA {
         return rpc_fail(1, 32603, rc_m_na, 40);
@@ -658,9 +650,9 @@ fn m_ptrace_call_many() -> u64 {
     if empty == 1 {
         return rj_end_arr();
     }
-    trcl_rc_set_env();
+    rc_set_env();
     rc_zero_bf = 0;
-    if trcl_rc_open() != 0 {
+    if rc_open() != 0 {
         return rpc_fail(1, 32603, rc_m_na, 40);
     }
     let pn0 = rc_save_pn;
@@ -682,7 +674,7 @@ fn m_ptrace_call_many() -> u64 {
         }
     }
     rc_many = 0;
-    trcl_rc_close();
+    rc_close();
     pn = pn0;
     if r != 0 {
         rj_full = 0;            // reth fails before writing any result
