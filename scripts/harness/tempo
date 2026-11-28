@@ -48,6 +48,7 @@
 #   TL_SPLITVAL               defaults to 1 for a disk2 bundle (bin/DATADIR_V2)
 #   TL_V3_PF, TL_V3_PF_BLK    default to 0 and 1 for a v2 bundle (disk3's admission prefetch off)
 #   TL_D3_STX                 defaults to 1 for a v2 bundle (disk3's stager owns datadir v2)
+#   TL_D3R_LAG                defaults to 1 for a v2 bundle (disk3's mempool reads a view behind the table)
 #   TL_RPC_HOLD, TL_POOL_PENDING  default to 110000 and 120000 for a v2 bundle (the RPC's
 #                             hold and the pool's pending cap past what the pipeline has in flight)
 #   TL_V2_PREWRITE            defaults to 1 for a v2 bundle: a fresh WAL pre-written
@@ -336,6 +337,16 @@ run_node() {
   # (medians); cgroup peak 24.6 -> 25.8 GB (the cap, page cache included; no
   # OOM). disk2 reads no such knob; the binary's default stays 0.
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_D3_STX:-}" ]; then export TL_D3_STX=1; fi
+  # disk3's split mempool process pins the table's newest epoch without
+  # waiting for the stager and answers misses from a store view behind it
+  # (node/state_disk3_rd.tl, TL_D3R_LAG=1; docs/engine/disk3.md 3.1). Bench
+  # box at 6935ecf9 (EPYC 9254 at 4.15 GHz, CPUS=0-7, MEM_CAP=24G, cold,
+  # TXGEN_PIPES=4, 50k offered, N=2 interleaved): bloat75gf 25,264 / 24,859
+  # -> 29,419 / 29,214 cold and 20,256 / 19,301 -> 21,407 / 21,059 warm
+  # tx/s; bloat10gf (with TL_D3_WARM_BG=1) 27,558 / 27,743 -> 30,726 /
+  # 30,341 cold and 27,849 / 27,803 -> 32,234 / 32,536 warm. The binary's
+  # default stays 0, so tests are unchanged.
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_D3R_LAG:-}" ]; then export TL_D3R_LAG=1; fi
   # a pipelined bundle (bin/PIPE, pack.sh PIPE_PROPOSE=1) proposes through
   # node/pipe.tl unless TL_PIPE says otherwise (TL_PIPE=0: the same binary
   # on the default path)
