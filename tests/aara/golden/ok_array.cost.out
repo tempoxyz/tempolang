@@ -1,0 +1,2 @@
+tests/aara/ok_array.tl: op `touch`: 2 storage operations on the worst path (1 reads, 1 writes)
+tests/aara/ok_array.tl: op `touch`: sload 0 + 1*|xs|, sstore 1 + 1*|xs|, keccak 0 + 1*|xs|, log 0 (worst path)

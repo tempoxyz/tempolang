@@ -1983,6 +1983,57 @@ fn op_props(nt: u64) -> u64 {
     return 1;
 }
 
+var pc_list: [u8; 8] = "list";
+
+// hillclimb (aara.tl): 1 if token t is the identifier list, the head of a
+// sized list type 'list[T; <= N]' (not reserved: a name elsewhere).
+@total fn tok_is_list(t: u64) -> u64 {
+    if t >= MAX_TOKS || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if e < s || e - s != 4 || s > PA_SRC4 {
+        return 0;
+    }
+    let i = 0;
+    while i < 4 fuel 4 {
+        if src[s + i] != pc_list[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// hillclimb (aara.tl): steps past a vector bound 'cost (sload 7 + len(xs),
+// ..)' at pos (the word cost, then its balanced parentheses), which tlc cost
+// reads and checks; every other pass skips it.
+@total fn op_skip_costv() -> u64 {
+    pa_next();
+    let cvd = 0;
+    let fk = 0;
+    while fk < MAX_TOKS && tk_tag[pos] != T_EOF && (cvd == 0 || tk_tag[pos] != T_LBRACE) fuel MAX_TOKS {
+        if tk_tag[pos] == T_LPAREN {
+            if cvd >= MAX_TOKS {
+                fail(K_LIMIT, 0);
+            }
+            cvd = cvd + 1;
+        } else if tk_tag[pos] == T_RPAREN {
+            if cvd == 0 {
+                break;
+            }
+            cvd = cvd - 1;
+        }
+        pa_next();
+        if cvd == 0 {
+            break;
+        }
+        fk = fk + 1;
+    }
+    return 0;
+}
+
 fn op() -> u64 {
     let kw = expect_word(W_OP);
     let nt = new_name();
@@ -2009,6 +2060,14 @@ fn op() -> u64 {
         expect(T_COLON);
         let tt = pos;
         let ty = 0;
+        // hillclimb (aara.tl): 'list[T; <= N]', a sized list, is the array
+        // parameter T[N] with its bound in the type (tlc cost's size |name|).
+        let lst = 0;
+        if tok_is_list(tt) && tk_tag[peek_at(1)] == T_LBRACKET {
+            pa_skip(2);
+            tt = pos;
+            lst = 1;
+        }
         if is_kw(tt, W_ADDRESS) {
             ty = 0;
         } else if is_kw(tt, W_U256) {
@@ -2030,8 +2089,13 @@ fn op() -> u64 {
         // u256 or bytes32).
         let role = 0;
         let alen = 0;
-        if pos < MAX_TOKS && tk_tag[pos] == T_LBRACKET {
-            pa_next();
+        if lst || (pos < MAX_TOKS && tk_tag[pos] == T_LBRACKET) {
+            if lst {
+                expect(T_SEMI);
+                expect(T_LE);
+            } else {
+                pa_next();
+            }
             let nt2 = expect(T_NUMBER);
             if nt2 >= MAX_TOKS || n_exprs >= MAX_EXPRS {
                 fail(K_LIMIT, 0);
@@ -2083,6 +2147,11 @@ fn op() -> u64 {
     if tk_tag[pos] == T_IDENT && src_is_rb(tk_s[pos], tk_e[pos]) {
         pa_next();
         op_rb[n_ops] = 1;
+    }
+    // hillclimb (aara.tl): a vector bound 'cost (sload 7 + len(xs), ..)',
+    // read and checked by tlc cost; every other pass skips it.
+    if tk_tag[pos] == T_IDENT && src_is_cost(tk_s[pos], tk_e[pos]) && tk_tag[peek_at(1)] == T_LPAREN {
+        op_skip_costv();
     }
     // lang3: an optional cost bound, 'cost N' (N < 2^32 storage operations).
     op_cost[n_ops] = NIL;
