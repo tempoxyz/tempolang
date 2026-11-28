@@ -18,10 +18,6 @@ var rn_dtCall: [u8; 16] = "debug_traceCall";
 var rn_trCall: [u8; 16] = "trace_call";
 
 // The callees in files that are not checked yet, wrapped one each.
-@trusted("node/rpc_trace.tl's trf_result (@legacy, not checked yet)") fn trcl_trf_result() -> u64 { return trf_result(); }
-@trusted("node/rpc_trace.tl's trp_run (@legacy, not checked yet)") fn trcl_trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 { return trp_run(s, last, want, block); }
-@trusted("node/rpc_trace.tl's trq_parse (@legacy, not checked yet)") fn trcl_trq_parse(i: u64) -> u64 { return trq_parse(i); }
-@trusted("node/rpc_trace_parity.tl's rpt_types_parse (@legacy, not checked yet)") fn trcl_rpt_types_parse(i: u64) -> u64 { return rpt_types_parse(i); }
 @trusted("node/rpc.tl's rh_goto (@legacy, not checked yet)") fn trcl_rh_goto(s: u64, b: u64) -> u64 { return rh_goto(s, b); }
 @trusted("node/rpc_call.tl's rc_parse (@legacy, not checked yet)") fn trcl_rc_parse(o: u64, oe: u64) -> u64 { return rc_parse(o, oe); }
 @trusted("node/rpc_call.tl's rc_prepare (@legacy, not checked yet)") fn trcl_rc_prepare(o: u64, oe: u64) -> u64 { return rc_prepare(o, oe); }
@@ -60,7 +56,7 @@ fn rc_tr_begin() -> u64 {
 fn rc_tr_done(t: u64) -> u64 {
     trp_t = t;
     trp_e = 0;
-    return trcl_trf_result();
+    return trf_result();
 }
 
 // The block of param i (absent or null: latest) must be the head: 0, or 1
@@ -283,7 +279,7 @@ fn trc_at_index(i: u64) -> u64 {
     trc_idx_co = rq_param(0, n0);
     trc_idx_ce = wadd(trc_idx_co, n0);
     trc_idx_on = 1;
-    let r = trcl_trp_run(s, i, i, 0);
+    let r = trp_run(s, i, i, 0);
     trc_idx_on = 0;
     trs_fb = 0;
     rs_pool_release();
@@ -370,7 +366,7 @@ fn m_trace_call() -> u64 {
             }
         }
     }
-    trcl_trq_parse(2);
+    trq_parse(2);
     trl_parse(2);
     if has_idx == 1 {
         if trq_t == TRQ_BAD {
@@ -410,7 +406,7 @@ fn m_ptrace_call() -> u64 {
     }
     rpt_reset();
     rpt_mode = 0;
-    if trcl_rpt_types_parse(1) != 0 {
+    if rpt_types_parse(1) != 0 {
         return rpc_inv();
     }
     if rpc_np > 3 {
@@ -551,7 +547,7 @@ var trc_parse_only: u64;
     rpc_po[63] = e1 - rq_buf;
     rpc_pl[63] = l1;
     rpc_np = 64;
-    let bad = trcl_rpt_types_parse(63);
+    let bad = rpt_types_parse(63);
     rpc_np = np;
     if bad != 0 {
         let l63 = rpc_pl[63];

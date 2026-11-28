@@ -97,20 +97,28 @@ var rpt_after: u64;
 var rpt_count: u64;             // RS_NONE: no limit
 var rpt_seen: u64;              // traces matching the filter so far
 var rpt_out: u64;               // traces written
+const RPT_KN = 61;              // rpt_kinds' bytes: each string and its '|'
+const RPT_TN = 42;              // rpt_types'
+const RPT_EN = 272;             // rpt_errs'
+const RPT_LB = 5120;            // rpt_fa / rpt_ta: 256 addresses
+var rpt_z: [u8; 32];            // 32 zero bytes (never written)
 
 // A JSON number (decimal digits) at a..a+n: its value, rq_bad = 1 when it
 // is not one.
-fn rq_num_or(a: u64, n: u64) -> u64 {
+@span(a, n) fn rq_num_or(a: u64, n: u64) -> u64 {
     rq_bad = 1;
     if n == 0 || n > 19 {
         return 0;
     }
     let v = 0;
     let i = 0;
-    while i < n fuel 19 {
+    while i < n && i < 19 fuel 19 {
         let c = load8(a + i);
         if c < '0' || c > '9' {
             return 0;
+        }
+        if v > 1844674407370955160 {
+            return 0;           // past u64 (19 digits never are)
         }
         v = v * 10 + (c - '0');
         i = i + 1;
@@ -119,13 +127,10 @@ fn rq_num_or(a: u64, n: u64) -> u64 {
     return v;
 }
 
-var rpt_zero: u64;              // 32 zero bytes
-
 @total fn rpt_init() -> u64 {
     if rpt_fa == 0 {
-        rpt_zero = nd_alloc(32);
-        rpt_fa = nd_alloc(20 * 256);
-        rpt_ta = nd_alloc(20 * 256);
+        rpt_fa = nd_alloc(RPT_LB);
+        rpt_ta = nd_alloc(RPT_LB);
     }
     return 0;
 }
@@ -133,33 +138,37 @@ var rpt_zero: u64;              // 32 zero bytes
 // 1 when frame f is a call parity leaves out: an Ethereum precompile called
 // without value.
 fn rpt_excluded(f: u64) -> u64 {
-    let r = tr_fr(f);
-    if load64(r + TRF_PRE) == 0 || hd_iszero(r + TRF_TO, 18) == 0 {
+    if tr_fw(f, TRF_PRE / 8) == 0 || hd_iszero(trf_fb(f, TRF_TO, 18), 18) == 0 {
         return 0;
     }
-    return hd_iszero(r + TRF_VAL, 32);
+    return hd_iszero(trf_fb(f, TRF_VAL, 32), 32);
 }
 
 // Subtraces of frame f: children parity keeps (plus a self-destruct).
 fn rpt_subtraces(f: u64) -> u64 {
     let n = 0;
-    let c = load64(tr_fr(f) + TRF_FIRST);
-    while c != 0 fuel TR_MAXF {
+    let c = tr_fw(f, TRF_FIRST / 8);
+    let t = 0;
+    while c != 0 && t < TR_MAXF fuel TR_MAXF {
         if rpt_excluded(c - 1) == 0 {
-            n = n + 1;
+            n = wadd(n, 1);
         }
-        c = load64(tr_fr(c - 1) + TRF_NEXT);
+        c = tr_fw(c - 1, TRF_NEXT / 8);
+        t = t + 1;
     }
-    return n + load64(tr_fr(f) + TRF_SD);
+    if tr_fw(f, TRF_SD / 8) == 1 {
+        n = wadd(n, 1);
+    }
+    return n;
 }
 
 // The addresses of a trace_filter match (from, to).
-fn rpt_in(list: u64, n: u64, a: u64) -> u64 {
+@span(list, RPT_LB, a, 20) fn rpt_in(list: u64, n: u64, a: u64) -> u64 {
     if n == 0 {
         return 1;
     }
     let i = 0;
-    while i < n fuel 256 {
+    while i < n && i < 256 fuel 256 {
         if mem_eq(list + 20 * i, a, 20) == 1 {
             return 1;
         }
@@ -170,13 +179,13 @@ fn rpt_in(list: u64, n: u64, a: u64) -> u64 {
 
 // 1 when the trace about to be written is wanted (trace_get's address,
 // trace_filter's addresses and window); counts it.
-fn rpt_want(depth: u64, from: u64, to: u64) -> u64 {
+@span(from, 20, to, 20) fn rpt_want(depth: u64, from: u64, to: u64) -> u64 {
     if rpt_get == 1 {
         if depth != rpt_getn || rpt_found == 1 {
             return 0;
         }
         let i = 0;
-        while i < depth fuel 64 {
+        while i < depth && i < 64 fuel 64 {
             if rpt_addr[i] != rpt_geta[i] {
                 return 0;
             }
@@ -186,10 +195,18 @@ fn rpt_want(depth: u64, from: u64, to: u64) -> u64 {
         return 1;
     }
     if rpt_flt == 1 {
-        if rpt_in(rpt_fa, rpt_fan, from) == 0 || rpt_in(rpt_ta, rpt_tan, to) == 0 {
+        if rpt_fa == 0 || rpt_ta == 0 {
             return 0;
         }
-        rpt_seen = rpt_seen + 1;
+        if rpt_in(rpt_fa, rpt_fan, from) == 0 {
+            return 0;
+        }
+        if rpt_ta == 0 || rpt_in(rpt_ta, rpt_tan, to) == 0 {
+            return 0;
+        }
+        if rpt_seen < 18446744073709551615 {
+            rpt_seen = rpt_seen + 1;
+        }
         if rpt_seen <= rpt_after {
             return 0;
         }
@@ -197,7 +214,9 @@ fn rpt_want(depth: u64, from: u64, to: u64) -> u64 {
             return 0;
         }
     }
-    rpt_out = rpt_out + 1;
+    if rpt_out < 18446744073709551615 {
+        rpt_out = rpt_out + 1;
+    }
     return 1;
 }
 
@@ -205,7 +224,7 @@ fn rpt_trace_address(depth: u64) -> u64 {
     rj_key(rk_traceAddress);
     rj_arr();
     let i = 0;
-    while i < depth fuel 1026 {
+    while i < depth && i < 1026 fuel 1026 {
         rj_num(rpt_addr[i]);
         i = i + 1;
     }
@@ -228,29 +247,31 @@ fn rpt_local_tx() -> u64 {
         return 0;
     }
     rj_key(rk_transactionHash);
-    rj_hex(trp_e + 32, 32);
+    rj_hex(rpc_txe(trp_k) + 32, 32);
     rj_key(rk_transactionPosition);
-    rj_num((trp_e - rpc_hdr() - RS_HDR) / RS_TX);
+    rj_num(trp_k);
     return 0;
 }
 
 // Writes frame f's trace (at trace address rpt_addr[0..depth)) and its
 // descendants', in reth's order.
-fn rpt_frame(f: u64, depth: u64) -> u64 {
-    let r = tr_fr(f);
-    let kind = TraceKind(load64(r + TRF_KIND));
-    let st = load64(r + TRF_ST);
+@rec(TRF_DEP) fn rpt_frame(dep: u64, f: u64, depth: u64) -> u64 {
+    if dep == 0 || depth > 1025 {
+        return 0;
+    }
+    let kind = TraceKind(tr_fw(f, TRF_KIND / 8));
+    let st = tr_fw(f, TRF_ST / 8);
     let zero_root = f == 0 && tr_batch == 1;
     let create = kind == TraceKind.Create || kind == TraceKind.Create2;
     let rev = st == EV_REVERT;
     let err = st != EV_OK && zero_root == 0;
-    let to = r + TRF_TO;
-    let from = r + TRF_FROM;
+    let want = 0;
     if zero_root {
-        to = rpt_zero;
-        from = rpt_zero;
+        want = rpt_want(depth, bufaddr(rpt_z), bufaddr(rpt_z));
+    } else {
+        want = rpt_want(depth, trf_fb(f, TRF_FROM, 20), trf_fb(f, TRF_TO, 20));
     }
-    if rpt_want(depth, from, to) == 1 {
+    if want == 1 {
         // field order: a replay's (TransactionTrace) puts the type first; a
         // localized trace's own serializer writes action, blockHash,
         // blockNumber, error, result, subtraces, traceAddress,
@@ -258,71 +279,75 @@ fn rpt_frame(f: u64, depth: u64) -> u64 {
         rj_obj();
         if rpt_mode != RPT_LOCAL {
             rj_key(rk_type);
-            trs_nth(bufaddr(rpt_types), kind);
+            trs_nth(bufaddr(rpt_types), RPT_TN, kind);
         }
         rj_key(rk_action);
         rj_obj();
         rj_key(rk_from);
         if zero_root {
-            rj_hex(to, 20);
+            rj_hex(bufaddr(rpt_z), 20);
         } else {
-            rj_hex(r + TRF_FROM, 20);
+            rj_hex(trf_fb(f, TRF_FROM, 20), 20);
         }
         if create == 0 {
             rj_key(rk_callType);
             if zero_root {
-                trs_nth(bufaddr(rpt_kinds), 0);
+                trs_nth(bufaddr(rpt_kinds), RPT_KN, 0);
             } else {
-                trs_nth(bufaddr(rpt_kinds), kind);
+                trs_nth(bufaddr(rpt_kinds), RPT_KN, kind);
             }
         }
         rj_key(rk_gas);
         if zero_root {
             rj_qty(0);
         } else {
-            rj_qty(load64(r + TRF_GAS));
+            rj_qty(tr_fw(f, TRF_GAS / 8));
         }
         if create {
             rj_key(rk_init);
         } else {
             rj_key(rk_input);
         }
-        rj_hex(tr_heap + load64(r + TRF_IN), load64(r + TRF_INN));
+        trf_heap_hex(tr_fw(f, TRF_IN / 8), tr_fw(f, TRF_INN / 8));
         if create == 0 {
             rj_key(rk_to);
-            rj_hex(to, 20);
+            if zero_root {
+                rj_hex(bufaddr(rpt_z), 20);
+            } else {
+                rj_hex(trf_fb(f, TRF_TO, 20), 20);
+            }
         }
         rj_key(rk_value);
-        rj_qty_be(r + TRF_VAL, 32);
+        rj_qty_be(trf_fb(f, TRF_VAL, 32), 32);
         if create {
             rj_key(rk_creationMethod);
-            trs_nth(bufaddr(rpt_kinds), kind);
+            trs_nth(bufaddr(rpt_kinds), RPT_KN, kind);
         }
         rj_end_obj();
         rpt_local();
         if err {
             rj_key(rk_error2);
-            trs_nth(bufaddr(rpt_errs), load64(r + TRF_HALT));
+            trs_nth(bufaddr(rpt_errs), RPT_EN, tr_fw(f, TRF_HALT / 8));
         }
         if err == 0 || rev {
             rj_key(rk_result);
             rj_obj();
-            let used = load64(r + TRF_GAS) - load64(r + TRF_LEFT);
+            let used = trf_used(f);
             if zero_root {
                 used = 0;
             }
             if create && rev == 0 {
                 rj_key(rk_address);
-                rj_hex(r + TRF_TO, 20);
+                rj_hex(trf_fb(f, TRF_TO, 20), 20);
                 rj_key(rk_tcode);
-                rj_hex(tr_heap + load64(r + TRF_OUT), load64(r + TRF_OUTN));
+                trf_heap_hex(tr_fw(f, TRF_OUT / 8), tr_fw(f, TRF_OUTN / 8));
                 rj_key(rk_gasUsed);
                 rj_qty(used);
             } else {
                 rj_key(rk_gasUsed);
                 rj_qty(used);
                 rj_key(rk_output);
-                rj_hex(tr_heap + load64(r + TRF_OUT), load64(r + TRF_OUTN));
+                trf_heap_hex(tr_fw(f, TRF_OUT / 8), tr_fw(f, TRF_OUTN / 8));
             }
             rj_end_obj();
         } else {
@@ -335,29 +360,34 @@ fn rpt_frame(f: u64, depth: u64) -> u64 {
         rpt_local_tx();
         if rpt_mode == RPT_LOCAL {
             rj_key(rk_type);
-            trs_nth(bufaddr(rpt_types), kind);
+            trs_nth(bufaddr(rpt_types), RPT_TN, kind);
         }
         rj_end_obj();
     }
     let k = 0;
-    let c = load64(r + TRF_FIRST);
-    while c != 0 fuel TR_MAXF {
+    let c = tr_fw(f, TRF_FIRST / 8);
+    let t = 0;
+    while c != 0 && t < TR_MAXF fuel TR_MAXF {
         if rpt_excluded(c - 1) == 0 {
             if depth < 1024 {
                 rpt_addr[depth] = k;
             }
-            rpt_frame(c - 1, depth + 1);
-            k = k + 1;
+            rpt_frame(dep - 1, c - 1, depth + 1);
+            if k < TR_MAXF {
+                k = k + 1;
+            }
         }
-        c = load64(tr_fr(c - 1) + TRF_NEXT);
+        c = tr_fw(c - 1, TRF_NEXT / 8);
+        t = t + 1;
     }
-    if load64(r + TRF_SD) == 1 {
+    if tr_fw(f, TRF_SD / 8) == 1 {
         rpt_addr[depth] = k;
-        let self = r + TRF_TO;
+        let so = TRF_TO;
         if kind == TraceKind.DelegateCall || kind == TraceKind.CallCode {
-            self = r + TRF_FROM;
+            so = TRF_FROM;
         }
-        if rpt_want(depth + 1, self, r + TRF_SDTO) == 1 {
+        let self = trf_fb(f, so, 20);
+        if rpt_want(depth + 1, self, trf_fb(f, TRF_SDTO, 20)) == 1 {
             rj_obj();
             if rpt_mode != RPT_LOCAL {
                 rj_key(rk_type);
@@ -368,9 +398,9 @@ fn rpt_frame(f: u64, depth: u64) -> u64 {
             rj_key(rk_address);
             rj_hex(self, 20);
             rj_key(rk_balance);
-            rj_qty_be(r + TRF_SDVAL, 32);
+            rj_qty_be(trf_fb(f, TRF_SDVAL, 32), 32);
             rj_key(rk_refundAddress);
-            rj_hex(r + TRF_SDTO, 20);
+            rj_hex(trf_fb(f, TRF_SDTO, 20), 20);
             rj_end_obj();
             rpt_local();
             rj_key(rk_result);
@@ -394,7 +424,7 @@ fn rpt_traces() -> u64 {
     if tr_nf == 0 {
         return 0;
     }
-    return rpt_frame(0, 0);
+    return rpt_frame(TRF_DEP, 0, 0);
 }
 
 // ---- stateDiff -----------------------------------------------------------------------
@@ -409,58 +439,57 @@ fn rpt_state_diff() -> u64 {
     let n = trf_accounts();
     rj_obj();
     let i = 0;
-    while i < n fuel TR_MAXA {
-        let j = load64(trp_idx + 8 * i);
-        let r = tr_acct(j);
-        let existed = load64(r + 152) & 1;
-        let dead = (load64(r + 152) >> 1) & 1;
-        let created = (load64(r + 144) >> 2) & 1;
-        let pn = load64(r + 96);
-        let qn = load64(r + 104);
-        let post_empty = qn == 0 && w_is_zero(r + 64) == 1 && load64(r + 136) == 0;
-        let same_code = trf_same_code(r);
+    while i < n && i < TR_MAXA fuel TR_MAXA {
+        let j = trp_ix[i];
+        let existed = tr_ar(j, 19) & 1;
+        let dead = (tr_ar(j, 19) >> 1) & 1;
+        let created = (tr_ar(j, 18) >> 2) & 1;
+        let pn = tr_ar(j, 12);
+        let qn = tr_ar(j, 13);
+        let post_empty = qn == 0 && w_is_zero(trf_ab(j, 64, 32)) == 1 && tr_ar(j, 17) == 0;
+        let same_code = trf_same_code(j);
         let m = trf_slots(j, 1);
         let show = 1;
         let born = existed == 0 && (created == 1 || post_empty == 0);
         if dead == 1 && existed == 0 {
             show = 0;
         }
-        if dead == 0 && born == 0 && m == 0 && sx_weq(r + 32, r + 64) == 1 && pn == qn && same_code == 1 {
+        if dead == 0 && born == 0 && m == 0 && sx_weq(trf_ab(j, 32, 32), trf_ab(j, 64, 32)) == 1 && pn == qn && same_code == 1 {
             show = 0;
         }
         if show == 1 {
-            trf_addr_key(trf_aaddr(r));
+            trf_addr_key(trf_aaddr(j));
             rj_obj();
             if dead == 1 {
-                rj_key(rk_balance); rpt_delta1(rk_minus); trf_bal(r + 32); rj_end_obj();
-                rj_key(rk_tcode); rpt_delta1(rk_minus); rj_hex(load64(r + 112), load64(r + 120)); rj_end_obj();
+                rj_key(rk_balance); rpt_delta1(rk_minus); trf_bal(trf_ab(j, 32, 32)); rj_end_obj();
+                rj_key(rk_tcode); rpt_delta1(rk_minus); trf_code_hex(j, 14); rj_end_obj();
                 rj_key(rk_nonce); rpt_delta1(rk_minus); rj_qty(pn); rj_end_obj();
                 rj_key(rk_storage); rj_obj(); rj_end_obj();
             } else if born == 1 {
-                rj_key(rk_balance); rpt_delta1(rk_plus); trf_bal(r + 64); rj_end_obj();
-                rj_key(rk_tcode); rpt_delta1(rk_plus); rj_hex(load64(r + 128), load64(r + 136)); rj_end_obj();
+                rj_key(rk_balance); rpt_delta1(rk_plus); trf_bal(trf_ab(j, 64, 32)); rj_end_obj();
+                rj_key(rk_tcode); rpt_delta1(rk_plus); trf_code_hex(j, 16); rj_end_obj();
                 rj_key(rk_nonce); rpt_delta1(rk_plus); rj_qty(qn); rj_end_obj();
                 rj_key(rk_storage);
                 rj_obj();
                 let q = 0;
-                while q < m fuel TR_MAXS {
-                    let s = tr_slot(load64(trp_idx2 + 8 * q));
-                    trf_word_key(s + 8);
+                while q < m && q < TR_MAXS fuel TR_MAXS {
+                    let s = trp_ix2[q];
+                    trf_word_key(trf_sb(s, 8, 32));
                     rpt_delta1(rk_plus);
-                    trf_word(s + 72);
+                    trf_word(trf_sb(s, 72, 32));
                     rj_end_obj();
                     q = q + 1;
                 }
                 rj_end_obj();
             } else {
                 rj_key(rk_balance);
-                if sx_weq(r + 32, r + 64) == 1 {
+                if sx_weq(trf_ab(j, 32, 32), trf_ab(j, 64, 32)) == 1 {
                     rj_strz(rt_eq);
                 } else {
                     rpt_delta1(rk_star);
                     rj_obj();
-                    rj_key(rk_from); trf_bal(r + 32);
-                    rj_key(rk_to); trf_bal(r + 64);
+                    rj_key(rk_from); trf_bal(trf_ab(j, 32, 32));
+                    rj_key(rk_to); trf_bal(trf_ab(j, 64, 32));
                     rj_end_obj();
                     rj_end_obj();
                 }
@@ -470,8 +499,8 @@ fn rpt_state_diff() -> u64 {
                 } else {
                     rpt_delta1(rk_star);
                     rj_obj();
-                    rj_key(rk_from); rj_hex(load64(r + 112), load64(r + 120));
-                    rj_key(rk_to); rj_hex(load64(r + 128), load64(r + 136));
+                    rj_key(rk_from); trf_code_hex(j, 14);
+                    rj_key(rk_to); trf_code_hex(j, 16);
                     rj_end_obj();
                     rj_end_obj();
                 }
@@ -489,13 +518,13 @@ fn rpt_state_diff() -> u64 {
                 rj_key(rk_storage);
                 rj_obj();
                 let q = 0;
-                while q < m fuel TR_MAXS {
-                    let s = tr_slot(load64(trp_idx2 + 8 * q));
-                    trf_word_key(s + 8);
+                while q < m && q < TR_MAXS fuel TR_MAXS {
+                    let s = trp_ix2[q];
+                    trf_word_key(trf_sb(s, 8, 32));
                     rpt_delta1(rk_star);
                     rj_obj();
-                    rj_key(rk_from); trf_word(s + 40);
-                    rj_key(rk_to); trf_word(s + 72);
+                    rj_key(rk_from); trf_word(trf_sb(s, 40, 32));
+                    rj_key(rk_to); trf_word(trf_sb(s, 72, 32));
                     rj_end_obj();
                     rj_end_obj();
                     q = q + 1;
@@ -536,7 +565,7 @@ fn rpt_replay_result(block: u64) -> u64 {
     }
     if trp_e != 0 {
         rj_key(rk_transactionHash);  // not for trace_call (node/rpc_trace_call.tl)
-        rj_hex(trp_e + 32, 32);
+        rj_hex(rpc_txe(trp_k) + 32, 32);
     }
     return rj_end_obj();
 }
@@ -563,45 +592,39 @@ var rk_sub: [u8; 4] = "sub";
 
 // Each frame's steps as a chain and each call step's child frame, built in
 // one pass, so writing a frame walks its own steps only.
-var rpt_vm_next: u64;           // per step: the next step of its frame + 1
-var rpt_vm_kid: u64;            // per step: the frame its call entered + 1
-var rpt_vm_first: u64;          // per frame: its first step + 1
-var rpt_vm_last: u64;           // per frame: its last step + 1
+var rpt_vm_next: [u64; TR_MAXST];   // per step: the next step of its frame + 1
+var rpt_vm_kid: [u64; TR_MAXST];    // per step: the frame its call entered + 1
+var rpt_vm_first: [u64; TR_MAXF];   // per frame: its first step + 1
+var rpt_vm_last: [u64; TR_MAXF];    // per frame: its last step + 1
 
 fn rpt_vm_index() -> u64 {
-    if rpt_vm_next == 0 {
-        rpt_vm_next = nd_mmap(8 * TR_MAXST);
-        rpt_vm_kid = nd_mmap(8 * TR_MAXST);
-        rpt_vm_first = nd_mmap(8 * TR_MAXF);
-        rpt_vm_last = nd_mmap(8 * TR_MAXF);
-    }
     let f = 0;
-    while f < tr_nf fuel TR_MAXF {
-        store64(rpt_vm_first + 8 * f, 0);
-        store64(rpt_vm_last + 8 * f, 0);
+    while f < tr_nf && f < TR_MAXF fuel TR_MAXF {
+        rpt_vm_first[f] = 0;
+        rpt_vm_last[f] = 0;
         f = f + 1;
     }
     let i = 0;
-    while i < tr_nst fuel TR_MAXST {
-        store64(rpt_vm_next + 8 * i, 0);
-        store64(rpt_vm_kid + 8 * i, 0);
-        let g = load64(tr_sr2(i) + 104);
-        if g != 0 {
-            let l = load64(rpt_vm_last + 8 * (g - 1));
+    while i < tr_nst && i < TR_MAXST fuel TR_MAXST {
+        rpt_vm_next[i] = 0;
+        rpt_vm_kid[i] = 0;
+        let g = tr_s2(i, 13);
+        if g != 0 && g <= TR_MAXF {
+            let l = rpt_vm_last[g - 1];
             if l == 0 {
-                store64(rpt_vm_first + 8 * (g - 1), i + 1);
-            } else {
-                store64(rpt_vm_next + 8 * (l - 1), i + 1);
+                rpt_vm_first[g - 1] = i + 1;
+            } else if l <= TR_MAXST {
+                rpt_vm_next[l - 1] = i + 1;
             }
-            store64(rpt_vm_last + 8 * (g - 1), i + 1);
+            rpt_vm_last[g - 1] = i + 1;
         }
         i = i + 1;
     }
     let c = 1;
-    while c < tr_nf fuel TR_MAXF {
-        let s = load64(tr_fr(c) + TRF_CSTEP);
-        if s != 0 && s <= tr_nst && load64(rpt_vm_kid + 8 * (s - 1)) == 0 {
-            store64(rpt_vm_kid + 8 * (s - 1), c + 1);
+    while c < tr_nf && c < TR_MAXF fuel TR_MAXF {
+        let s = tr_fw(c, TRF_CSTEP / 8);
+        if s != 0 && s <= tr_nst && s <= TR_MAXST && rpt_vm_kid[s - 1] == 0 {
+            rpt_vm_kid[s - 1] = c + 1;
         }
         c = c + 1;
     }
@@ -612,51 +635,56 @@ fn rpt_vm_root() -> u64 {
     if tr_nf == 0 || tr_batch == 1 {
         rj_obj();
         rj_key(rk_tcode);
-        rj_hex(rpt_zero, 0);
+        rj_hex(bufaddr(rpt_z), 0);
         rj_key(rk_ops);
         rj_arr();
         rj_end_arr();
         return rj_end_obj();
     }
     rpt_vm_index();
-    return rpt_vm_frame(0, 0);
+    return rpt_vm_frame(TRF_DEP, 0, 0);
 }
 
 // The frame child of f whose call step is step s, or TR_MAXF.
 fn rpt_vm_child(f: u64, s: u64) -> u64 {
-    let c = load64(rpt_vm_kid + 8 * s);
-    if c == 0 || load64(tr_fr(c - 1) + TRF_PARENT) != f + 1 {
+    if s >= TR_MAXST || f >= TR_MAXF {
+        return TR_MAXF;
+    }
+    let c = rpt_vm_kid[s];
+    if c == 0 || tr_fw(c - 1, TRF_PARENT / 8) != f + 1 {
         return TR_MAXF;
     }
     return c - 1;
 }
 
-fn rpt_vm_frame(f: u64, from: u64) -> u64 {
+@rec(TRF_DEP) fn rpt_vm_frame(dep: u64, f: u64, from: u64) -> u64 {
+    if dep == 0 || f >= TR_MAXF {
+        return rj_null();
+    }
     trl_init();
-    let r = tr_fr(f);
-    let clen = load64(r + TRF_CODE_LEN);
+    let clen = tr_fw(f, TRF_CODE_LEN / 8);
     rj_obj();
     rj_key(rk_tcode);
-    rj_hex(tr_heap + load64(r + TRF_CODE_OFF), clen);
+    trf_heap_hex(tr_fw(f, TRF_CODE_OFF / 8), clen);
     rj_key(rk_ops);
     rj_arr();
-    let q = load64(rpt_vm_first + 8 * f);
-    while q != 0 fuel TR_MAXST {
+    let q = rpt_vm_first[f];
+    let t = 0;
+    while q != 0 && q <= TR_MAXST && t < TR_MAXST fuel TR_MAXST {
         let i = q - 1;
-        q = load64(rpt_vm_next + 8 * i);
-        let s = tr_sr(i);
-        let s2 = tr_sr2(i);
+        q = rpt_vm_next[i];
+        t = t + 1;
         if i >= from {
-            let op = load64(s + 8);
+            let op = tr_s1(i, 1);
             let h = trl_halt(i);
-            let rejected = h == Halt.OpcodeNotFound || h == Halt.InvalidFE || h == Halt.StackUnderflow || h == Halt.StackOverflow || load64(s) >= clen;
+            let rejected = h == Halt.OpcodeNotFound || h == Halt.InvalidFE || h == Halt.StackUnderflow || h == Halt.StackOverflow || tr_s1(i, 0) >= clen;
             if rejected == 0 {
                 rj_obj();
                 rj_key(rk_cost);
                 if h == Halt.OutOfGas {
-                    rj_num(load64(s + 16));
+                    rj_num(tr_s1(i, 2));
                 } else {
-                    rj_num(load64(s + 24));
+                    rj_num(tr_s1(i, 3));
                 }
                 rj_key(rk_ex);
                 if h != Halt.None {
@@ -664,22 +692,28 @@ fn rpt_vm_frame(f: u64, from: u64) -> u64 {
                 } else {
                     rj_obj();
                     rj_key(rk_used);
-                    rj_num(load64(s2 + 144));
+                    rj_num(tr_s2(i, 18));
                     rj_key(rk_push);
                     rj_arr();
+                    let po = tr_s2(i, 16);
+                    let pn = tr_s2(i, 17);
+                    if po > TR_HEAP {
+                        rt_fatal(99);
+                        return 0;
+                    }
                     let k = 0;
-                    while k < load64(s2 + 136) fuel 1025 {
-                        trl_word_qty(tr_heap + load64(s2 + 128) + 32 * k);
+                    while k < pn && k < 1025 fuel 1025 {
+                        trl_word_qty(trl_heap(po + 32 * k, 32));
                         k = k + 1;
                     }
                     rj_end_arr();
                     rj_key(rk_mem);
-                    if load64(s2 + 120) != TRS_NONE {
+                    if tr_s2(i, 15) != TRS_NONE {
                         rj_obj();
                         rj_key(rk_off);
-                        rj_num(load64(s2 + 112));
+                        rj_num(tr_s2(i, 14));
                         rj_key(rk_data2);
-                        rpt_vm_mem(s2);
+                        rpt_vm_mem(i);
                         rj_end_obj();
                     } else {
                         rj_null();
@@ -688,9 +722,9 @@ fn rpt_vm_frame(f: u64, from: u64) -> u64 {
                     if op == 0x55 {
                         rj_obj();
                         rj_key(rk_key2);
-                        rj_qty_be(s2 + 8, 32);
+                        rj_qty_be(trl_s2b(i, 8, 32), 32);
                         rj_key(rk_val);
-                        rj_qty_be(s2 + 40, 32);
+                        rj_qty_be(trl_s2b(i, 40, 32), 32);
                         rj_end_obj();
                     } else {
                         rj_null();
@@ -698,13 +732,13 @@ fn rpt_vm_frame(f: u64, from: u64) -> u64 {
                     rj_end_obj();
                 }
                 rj_key(rk_pc);
-                rj_num(load64(s));
+                rj_num(tr_s1(i, 0));
                 rj_key(rk_sub);
                 let c = TR_MAXF;
                 if h == Halt.None && (op == 0xf0 || op == 0xf1 || op == 0xf2 || op == 0xf4 || op == 0xf5 || op == 0xfa) {
                     c = rpt_vm_child(f, i);
                     if c != TR_MAXF {
-                        let ch = load64(tr_fr(c) + TRF_HALT);
+                        let ch = tr_fw(c, TRF_HALT / 8);
                         if ch == Halt.OutOfFunds || ch == Halt.CallTooDeep {
                             c = TR_MAXF;     // refused before its frame: no sub
                         }
@@ -713,10 +747,10 @@ fn rpt_vm_frame(f: u64, from: u64) -> u64 {
                 if c == TR_MAXF {
                     rj_null();
                 } else {
-                    rpt_vm_frame(c, i + 1);
+                    rpt_vm_frame(dep - 1, c, i + 1);
                 }
                 rj_key(rk_op);
-                rj_str(bufaddr(trl_ops) + trl_off[op], trl_off[op + 1] - trl_off[op] - 1);
+                trl_opname(op);
                 rj_end_obj();
             }
         }
@@ -725,18 +759,22 @@ fn rpt_vm_frame(f: u64, from: u64) -> u64 {
     return rj_end_obj();
 }
 
-// The bytes a step wrote, zero past the memory it had then.
-fn rpt_vm_mem(s2: u64) -> u64 {
-    let n = load64(s2 + 120);
-    let have = load64(s2 + 160);
+// The bytes step i wrote, zero past the memory it had then.
+fn rpt_vm_mem(i: u64) -> u64 {
+    let n = tr_s2(i, 15);
+    let have = tr_s2(i, 20);
+    if have > TR_HEAP {
+        rt_fatal(99);
+        return 0;
+    }
     // tr_bytes copied only what memory held: the rest reads as zero
-    let p = tr_heap + load64(s2 + 152);
+    let p = trl_heap(tr_s2(i, 19), have);
     rj_pre();
     rj_b('"');
     rj_b('0');
     rj_b('x');
     let k = 0;
-    while k < n fuel 268435456 {
+    while k < n && k < 268435456 fuel 268435456 {
         let b = 0;
         if k < have {
             b = load8(p + k);
@@ -756,22 +794,33 @@ fn rpt_types_parse(i: u64) -> u64 {
     rpt_trace = 0;
     rpt_diff = 0;
     rpt_vm = 0;
-    if i >= rpc_np || rpc_pl[i] == 0 || load8(rq_param(i, rpc_pl[i])) != '[' {
+    if i >= rpc_np || i >= 64 {
         return 1;
     }
-    let c = rq_elems(rq_param(i, rpc_pl[i]), rpc_pl[i]);
+    let n = rpc_pl[i];
+    if n == 0 {
+        return 1;
+    }
+    let o = rq_param(i, n);
+    if load8(o) != '[' {
+        return 1;
+    }
+    let c = rq_elems(o, n);
     if c == 4294967295 || c > 8 {
         return 1;
     }
     let k = 0;
-    while k < c fuel 8 {
-        let a = rq_eo[k];
-        let n = rq_en[k];
-        if rq_is_str(a, n, rt_trace) == 1 {
+    while k < c && k < 8 fuel 8 {
+        let en = rq_en[k];
+        if en > 268435456 {
+            return 1;
+        }
+        let a = rq_elem(k, en);
+        if rq_is_str(a, en, rt_trace) == 1 {
             rpt_trace = 1;
-        } else if rq_is_str(a, n, rt_stateDiff) == 1 {
+        } else if rq_is_str(a, en, rt_stateDiff) == 1 {
             rpt_diff = 1;
-        } else if rq_is_str(a, n, rt_vmTrace) == 1 {
+        } else if rq_is_str(a, en, rt_vmTrace) == 1 {
             rpt_vm = 1;
         } else {
             return 1;
@@ -795,44 +844,72 @@ fn rpt_types_parse(i: u64) -> u64 {
     return 0;
 }
 
+// trace_get's indices (param 1) into rpt_geta: 0, or 1 when malformed.
+fn rpt_get_parse() -> u64 {
+    if rpc_np < 2 {
+        return 1;
+    }
+    let n = rpc_pl[1];
+    if n == 0 {
+        return 1;
+    }
+    let o = rq_param(1, n);
+    if load8(o) != '[' {
+        return 1;
+    }
+    let c = rq_elems(o, n);
+    if c == 4294967295 || c > 64 {
+        return 1;
+    }
+    let k = 0;
+    while k < c && k < 64 fuel 64 {
+        let en = rq_en[k];
+        if en > 268435456 {
+            return 1;
+        }
+        let a = rq_elem(k, en);
+        let v = rq_qty(a, en);
+        if rq_bad == 1 {
+            v = rq_num_or(a, en);
+            if rq_bad == 1 {
+                return 1;
+            }
+        }
+        rpt_geta[k] = v;
+        k = k + 1;
+    }
+    rpt_get = 1;
+    rpt_getn = c;
+    return 0;
+}
+
 // trace_transaction / trace_get / trace_replayTransaction: replays tx hash's
 // block through it. mode: 0 traces, 1 get, 2 replay.
 fn m_ptrace_tx(mode: u64) -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 32) != 32 {
+    let n0 = rpc_pl[0];
+    if rs_tmp == 0 || n0 > 268435456 {
+        return rpc_inv();
+    }
+    if rq_hex(rq_param(0, n0), n0, rs_tmp, 32) != 32 {
         return rpc_inv();
     }
     rpt_reset();
     if mode == 1 {
-        if rpc_np < 2 || rpc_pl[1] == 0 || load8(rq_param(1, rpc_pl[1])) != '[' {
+        if rpt_get_parse() != 0 {
             return rpc_inv();
         }
-        let c = rq_elems(rq_param(1, rpc_pl[1]), rpc_pl[1]);
-        if c == 4294967295 || c > 64 {
-            return rpc_inv();
-        }
-        let k = 0;
-        while k < c fuel 64 {
-            let v = rq_qty(rq_eo[k], rq_en[k]);
-            if rq_bad == 1 {
-                v = rq_num_or(rq_eo[k], rq_en[k]);
-                if rq_bad == 1 {
-                    return rpc_inv();
-                }
-            }
-            rpt_geta[k] = v;
-            k = k + 1;
-        }
-        rpt_get = 1;
-        rpt_getn = c;
     }
     if mode == 2 {
         rpt_mode = 0;
         if rpt_types_parse(1) != 0 {
             return rpc_inv();
         }
+    }
+    if rs_tmp == 0 {
+        return rpc_inv();
     }
     let s = rs_tx_by_hash(rs_tmp);
     if s == RS_NONE {
@@ -888,7 +965,11 @@ fn m_ptrace_block(mode: u64) -> u64 {
             return rpc_inv();
         }
     }
-    let s = rpc_sel_tag(rq_param(0, rpc_pl[0]), rpc_pl[0]);
+    let n0 = rpc_pl[0];
+    if n0 > 268435456 {
+        return rpc_inv();
+    }
+    let s = rpc_sel_tag(rq_param(0, n0), n0);
     if rpc_bad == 1 {
         return rpc_inv();
     }
@@ -916,43 +997,63 @@ fn m_ptrace_block(mode: u64) -> u64 {
 // "block not found: <param>" (-32001, reth's trace namespace)
 var rm_bnf: [u8; 24] = "block not found: ";
 fn rpt_block_nf(i: u64) -> u64 {
-    let p = rq_param(i, rpc_pl[i]);
-    let n = rpc_pl[i];
-    if n >= 2 && load8(p) == '"' {
-        p = p + 1;
-        n = n - 2;
+    if i >= 64 {
+        return rpc_inv();
     }
-    let b = rpc_emsg;
+    let n = rpc_pl[i];
+    let p = rq_param(i, n);
+    let st = 0;
+    let m = n;
+    if n >= 2 && load8(p) == '"' {
+        st = 1;
+        m = n - 2;
+    }
+    let b = bufaddr(trp_nfb);
     let j = 0;
     while j < 17 fuel 17 {
         store8(b + j, rm_bnf[j]);
         j = j + 1;
     }
     let q = 0;
-    while q < n && q < 200 fuel 200 {
-        store8(b + 17 + q, load8(p + q));
+    while q < m && q < 200 fuel 200 {
+        let x = st + q;
+        if x < n {
+            store8(b + 17 + q, load8(p + x));
+        }
         q = q + 1;
     }
     return rpc_fail_buf(1, 32001, b, 17 + q);
 }
 
-fn rpt_addr_list(o: u64, oe: u64, k: u64, list: u64) -> u64 {
-    if rq_get(o, oe - o, k) == 0 {
+// The address list of key k of the filter o[0..n] into list (256 at most):
+// its count, 0 when absent or null, RS_NONE when malformed.
+@span(o, n, list, RPT_LB) fn rpt_addr_list(o: u64, n: u64, k: u64, list: u64) -> u64 {
+    if rq_get(o, n, k) == 0 {
         return 0;
     }
-    if rq_vn == 4 && load8(rq_vo) == 'n' {
+    let vo = rq_voff;
+    let vn = rq_vn;
+    let v = mem_sl(o, n, vo, vn);
+    if vn == 0 {
+        return RS_NONE;
+    }
+    if vn == 4 && load8(v) == 'n' {
         return 0;
     }
-    if load8(rq_vo) != '[' {
+    if load8(v) != '[' {
         return RS_NONE;
     }
-    let c = rq_elems(rq_vo, rq_vn);
-    if c == 4294967295 || c > 256 {
-        return RS_NONE;
+    let c = rq_elems(v, vn);
+    if c == 4294967295 || c > 64 {
+        return RS_NONE;             // (rq_elems finds 64 at most)
     }
     let i = 0;
-    while i < c fuel 256 {
-        if rq_hex(rq_eo[i], rq_en[i], list + 20 * i, 20) != 20 {
+    while i < c && i < 64 fuel 64 {
+        let en = rq_en[i];
+        if en > 268435456 {
+            return RS_NONE;
+        }
+        if rq_hex(rq_elem(i, en), en, list + 20 * i, 20) != 20 {
             return RS_NONE;
         }
         i = i + 1;
@@ -964,46 +1065,92 @@ var rk_fromBlock2: [u8; 16] = "fromBlock";
 var rm_range100: [u8; 56] = "Block range too large; currently limited to 100 blocks";
 var rk_toBlock2: [u8; 8] = "toBlock";
 
+// Key k of the filter o[0..n] as a quantity or decimal number (rq_bad set),
+// def when absent.
+@span(o, n) fn rpt_filter_num(o: u64, n: u64, k: u64, def: u64) -> u64 {
+    if rq_get(o, n, k) != 1 {
+        return def;
+    }
+    let vo = rq_voff;
+    let vn = rq_vn;
+    if vn > 268435456 {
+        rq_bad = 1;
+        return 0;
+    }
+    let v = mem_sl(o, n, vo, vn);
+    let x = rq_qty(v, vn);
+    if rq_bad == 1 {
+        x = rq_num_or(v, vn);
+    }
+    return x;
+}
+
+// Key k of the filter o[0..n] as a block (rpc_sel_tag: rpc_sel_num, rpc_bad
+// set): 1 when present.
+@span(o, n) fn rpt_filter_block(o: u64, n: u64, k: u64) -> u64 {
+    if rq_get(o, n, k) != 1 {
+        return 0;
+    }
+    let vo = rq_voff;
+    let vn = rq_vn;
+    if vn > 268435456 {
+        rpc_bad = 1;
+        return 1;
+    }
+    rpc_sel_tag(mem_sl(o, n, vo, vn), vn);
+    return 1;
+}
+
 fn m_ptrace_filter() -> u64 {
-    if rpc_np < 1 || rpc_pl[0] == 0 || load8(rq_param(0, rpc_pl[0])) != '{' {
+    if rpc_np < 1 {
+        return rpc_inv();
+    }
+    let n = rpc_pl[0];
+    if n == 0 {
+        return rpc_inv();
+    }
+    let o = rq_param(0, n);
+    if load8(o) != '{' {
         return rpc_inv();
     }
     rpt_reset();
     rpt_flt = 1;
-    let o = rq_param(0, rpc_pl[0]);
-    let oe = o + rpc_pl[0];
-    rpt_fan = rpt_addr_list(o, oe, rk_fromAddress, rpt_fa);
-    rpt_tan = rpt_addr_list(o, oe, rk_toAddress, rpt_ta);
+    if rpt_fa == 0 {
+        return rpc_inv();
+    }
+    rpt_fan = rpt_addr_list(o, n, rk_fromAddress, rpt_fa);
+    if rpt_ta == 0 {
+        return rpc_inv();
+    }
+    rpt_tan = rpt_addr_list(o, n, rk_toAddress, rpt_ta);
     if rpt_fan == RS_NONE || rpt_tan == RS_NONE {
         return rpc_inv();
     }
-    if rq_get(o, oe - o, rk_after) == 1 {
-        rpt_after = rq_qty(rq_vo, rq_vn);
-        if rq_bad == 1 { rpt_after = rq_num_or(rq_vo, rq_vn); }
-    }
-    if rq_get(o, oe - o, rk_count) == 1 {
-        rpt_count = rq_qty(rq_vo, rq_vn);
-        if rq_bad == 1 { rpt_count = rq_num_or(rq_vo, rq_vn); }
-    }
+    rpt_after = rpt_filter_num(o, n, rk_after, 0);
+    rpt_count = rpt_filter_num(o, n, rk_count, RS_NONE);
     let from = 0;
     let to = rs_head;
-    if rq_get(o, oe - o, rk_fromBlock2) == 1 {
-        rpc_sel_tag(rq_vo, rq_vn);
+    if rpt_filter_block(o, n, rk_fromBlock2) == 1 {
         if rpc_bad == 1 { return rpc_inv(); }
         from = rpc_sel_num;
     }
-    if rq_get(o, oe - o, rk_toBlock2) == 1 {
-        rpc_sel_tag(rq_vo, rq_vn);
+    if rpt_filter_block(o, n, rk_toBlock2) == 1 {
         if rpc_bad == 1 { return rpc_inv(); }
         to = rpc_sel_num;
     }
-    if to > from + 100 {
-        return rpc_fail(1, 32602, rm_range100, 56);
+    let cnt = 0;
+    if to >= from {
+        let d = to - from;
+        if d > 100 {
+            return rpc_fail(1, 32602, rm_range100, 56);
+        }
+        cnt = d + 1;
     }
     trp_pmode = 0;
     rj_arr();
-    let b = from;
-    while b <= to fuel RS_SLOTS {
+    let t = 0;
+    while t < cnt && t < 101 fuel 101 {
+        let b = wadd(from, t);
         let s = rs_slot(b);
         if s != RS_NONE && b != 0 {
             rs_pool_mark();
@@ -1016,12 +1163,12 @@ fn m_ptrace_filter() -> u64 {
             }
             rs_pool_release();
         }
-        b = b + 1;
+        t = t + 1;
     }
     return rj_end_arr();
 }
 
-fn rpc_ptrace_dispatch(m: u64, mn: u64) -> u64 {
+@span(m, mn) @pre(mn <= 65536) fn rpc_ptrace_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_trTx) == 1 { rpc_extra_ret = m_ptrace_tx(0); return 1; }
     if rq_eq(m, mn, rn_trGet) == 1 { rpc_extra_ret = m_ptrace_tx(1); return 1; }
     if rq_eq(m, mn, rn_trReplayTx) == 1 { rpc_extra_ret = m_ptrace_tx(2); return 1; }
@@ -1030,4 +1177,3 @@ fn rpc_ptrace_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_trFilter) == 1 { rpc_extra_ret = m_ptrace_filter(); return 1; }
     return 0;
 }
-@legacy;

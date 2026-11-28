@@ -103,36 +103,52 @@ var trp_bh: u64;                // 256 x 32 saved BLOCKHASH ring
 var trp_bhn: [u64; 256];
 var trp_t: u64;                 // the traced tx's codec slot
 var trp_e: u64;                 // its RS_TX entry
-var trp_idx: u64;               // scratch index arrays
-var trp_idx2: u64;
-var trp_w: u64;                 // scratch
+var trp_k: u64;                 // its index in the open block (trp_e != 0)
+// scratch: index arrays (accounts or frames; slots), bytes
+var trp_ix: [u64; 524288];
+var trp_ix2: [u64; 524288];
+var trp_wb: [u8; 256];
+var trp_nfb: [u8; 224];         // "block ... not found"
+var trf_dect: [u8; 32];
+var trf_cx: [u8; 32];
+var trf_cy: [u8; 32];
+// trf_fb's mapping after rt_fatal (never reached: rt_fatal exits)
+var trp_halt: [u8; 336];
+const RTE_N = 336;              // rte_msgs' bytes: each string and its '|'
+const RTK_N = 66;               // rtk_names'
+const RTP_N = 400;              // rtp_msgs'
+const TRF_DEP = 1100;           // frame nesting: 1024 calls deep under the root, and the batch root
 
 @total fn trp_init() -> u64 {
     if trp_bh == 0 {
         trp_bh = nd_alloc(256 * 32);
-        trp_idx = nd_mmap(8 * 524288);
-        trp_idx2 = nd_mmap(8 * 524288);
-        trp_w = nd_alloc(256);
     }
     return 0;
 }
 
-// Writes the '|'-separated string k of tab as a JSON string.
-fn trs_nth(tab: u64, k: u64) -> u64 {
-    let p = tab;
+// Writes the '|'-separated string k of tab (tn bytes) as a JSON string
+// ("" past its last).
+@span(tab, tn) @pre(tn <= 4096) fn trs_nth(tab: u64, tn: u64, k: u64) -> u64 {
     let i = 0;
-    while i < k fuel 64 {
-        while load8(p) != '|' fuel 256 {
-            p = p + 1;
+    let s = 0;
+    let p = 0;
+    while p < tn && p < 4096 fuel 4096 {
+        if load8(tab + p) == '|' {
+            if i == k {
+                if s > p {
+                    return rj_str(tab, 0);
+                }
+                let l = p - s;
+                return rj_str(mem_sl(tab, tn, s, l), l);
+            }
+            if i < k {
+                i = i + 1;
+            }
+            s = p + 1;
         }
         p = p + 1;
-        i = i + 1;
     }
-    let n = 0;
-    while load8(p + n) != '|' fuel 256 {
-        n = n + 1;
-    }
-    return rj_str(p, n);
+    return rj_str(tab, 0);
 }
 
 // Index of a panic code in rtp_msgs, 10 when unknown.
@@ -166,6 +182,68 @@ var rm_tracer_cfg: [u8; 24] = "invalid tracer config";
     return rq_true(a, n);
 }
 
+// Key k of the object o[0..n] as a config flag (trq_flag), 0 when absent.
+@span(o, n) fn trq_flag_at(o: u64, n: u64, k: u64) -> u64 {
+    if rq_get(o, n, k) != 1 {
+        return 0;
+    }
+    let vo = rq_voff;
+    let vn = rq_vn;
+    return trq_flag(mem_sl(o, n, vo, vn), vn);
+}
+
+// The tracer the object o[0..n] names: TRQ_STRUCT without one.
+@span(o, n) fn trq_tracer(o: u64, n: u64) -> u64 {
+    if rq_get(o, n, rk_tracer) != 1 {
+        return TRQ_STRUCT;
+    }
+    let vo = rq_voff;
+    let vn = rq_vn;
+    if vn > 268435456 {
+        return TRQ_BAD;
+    }
+    let v = mem_sl(o, n, vo, vn);
+    if rq_is_str(v, vn, rt_call) == 1 {
+        return TRQ_CALL;
+    }
+    if rq_is_str(v, vn, rt_pre) == 1 {
+        return TRQ_PRE;
+    }
+    if rq_is_str(v, vn, rt_4b) == 1 {
+        return TRQ_4B;
+    }
+    if rq_is_str(v, vn, rt_noop) == 1 {
+        return TRQ_NOOP;
+    }
+    return TRQ_BAD;
+}
+
+// The tracerConfig object of o[0..n], when there is one.
+@span(o, n) fn trq_config(o: u64, n: u64) -> u64 {
+    if rq_get(o, n, rk_tracerConfig) != 1 {
+        return 0;
+    }
+    let vo = rq_voff;
+    let vn = rq_vn;
+    let c = mem_sl(o, n, vo, vn);
+    if vn == 0 {
+        return 0;
+    }
+    if load8(c) != '{' {
+        return 0;
+    }
+    if trq_t == TRQ_CALL {
+        trq_log = trq_flag_at(c, vn, rk_withLog);
+        trq_top = trq_flag_at(c, vn, rk_onlyTopCall);
+    }
+    if trq_t == TRQ_PRE {
+        trq_diff = trq_flag_at(c, vn, rk_diffMode);
+        trq_nocode = trq_flag_at(c, vn, rk_disableCode);
+        trq_nost = trq_flag_at(c, vn, rk_disableStorage);
+    }
+    return 0;
+}
+
 // Reads the options object (param i, when given).
 fn trq_parse(i: u64) -> u64 {
     trq_t = TRQ_STRUCT;
@@ -175,39 +253,94 @@ fn trq_parse(i: u64) -> u64 {
     trq_nocode = 0;
     trq_nost = 0;
     trq_cfg_bad = 0;
-    if i >= rpc_np {
+    if i >= rpc_np || i >= 64 {
         return 0;
     }
-    let o = rq_param(i, rpc_pl[i]);
-    let oe = o + rpc_pl[i];
-    if rpc_pl[i] == 0 || load8(o) != '{' {
+    let n = rpc_pl[i];
+    if n == 0 {
         return 0;
     }
-    if rq_get(o, oe - o, rk_tracer) == 1 {
-        if rq_is_str(rq_vo, rq_vn, rt_call) == 1 {
-            trq_t = TRQ_CALL;
-        } else if rq_is_str(rq_vo, rq_vn, rt_pre) == 1 {
-            trq_t = TRQ_PRE;
-        } else if rq_is_str(rq_vo, rq_vn, rt_4b) == 1 {
-            trq_t = TRQ_4B;
-        } else if rq_is_str(rq_vo, rq_vn, rt_noop) == 1 {
-            trq_t = TRQ_NOOP;
-        } else {
-            trq_t = TRQ_BAD;
-        }
+    let o = rq_param(i, n);
+    if load8(o) != '{' {
+        return 0;
     }
-    if rq_get(o, oe - o, rk_tracerConfig) == 1 && rq_vn > 0 && load8(rq_vo) == '{' {
-        let c = rq_vo;
-        let ce = rq_vo + rq_vn;
-        let cl = trq_t == TRQ_CALL;
-        let pr = trq_t == TRQ_PRE;
-        if cl && rq_get(c, ce - c, rk_withLog) == 1 { trq_log = trq_flag(rq_vo, rq_vn); }
-        if cl && rq_get(c, ce - c, rk_onlyTopCall) == 1 { trq_top = trq_flag(rq_vo, rq_vn); }
-        if pr && rq_get(c, ce - c, rk_diffMode) == 1 { trq_diff = trq_flag(rq_vo, rq_vn); }
-        if pr && rq_get(c, ce - c, rk_disableCode) == 1 { trq_nocode = trq_flag(rq_vo, rq_vn); }
-        if pr && rq_get(c, ce - c, rk_disableStorage) == 1 { trq_nost = trq_flag(rq_vo, rq_vn); }
+    trq_t = trq_tracer(o, n);
+    return trq_config(o, n);
+}
+
+// ---- trace records -------------------------------------------------------------
+// exec/trace.tl's tables, read through its checked word accessors (tr_fw,
+// tr_ar) and as byte spans of its mappings (mem_sl halts past them).
+
+// Bytes off..off + n of frame f's record.
+@span(return, n) @pre(off <= TR_FS && n <= TR_FS) fn trf_fb(f: u64, off: u64, n: u64) -> u64 {
+    if f >= TR_MAXF {
+        rt_fatal(99);
+        return mem_sl(bufaddr(trp_halt), 336, 0, n);
     }
-    return 0;
+    return mem_sl(tr_fm(), TR_FB, TR_FS * f + off, n);
+}
+
+// Bytes off..off + n of account j's record.
+@span(return, n) @pre(off <= TR_AS && n <= TR_AS) fn trf_ab(j: u64, off: u64, n: u64) -> u64 {
+    if j >= TR_MAXA {
+        rt_fatal(99);
+        return mem_sl(bufaddr(trp_halt), 336, 0, n);
+    }
+    return mem_sl(tr_am(), TR_AB, TR_AS * j + off, n);
+}
+
+// Bytes off..off + n of slot e's record.
+@span(return, n) @pre(off <= TR_SS && n <= TR_SS) fn trf_sb(e: u64, off: u64, n: u64) -> u64 {
+    if e >= TR_MAXS {
+        rt_fatal(99);
+        return mem_sl(bufaddr(trp_halt), 336, 0, n);
+    }
+    return mem_sl(tr_sm(), TR_SB, TR_SS * e + off, n);
+}
+
+// The callees in node/import.tl, not checked yet, wrapped one each.
+@trusted("node/import.tl's imp_block_env (@legacy, not checked yet) of the replayed block's decoded header") fn trl_imp_block_env(hdr: u64) -> u64 { return imp_block_env(hdr); }
+@trusted("node/rpc_trace_state.tl's trs_load (@legacy, not checked yet): the replayed block's captured state") fn trl_trs_load(number: u64) -> u64 { return trs_load(number); }
+@trusted("node/import.tl's imp_is_system (@legacy, not checked yet) of a decoded transaction slot of the replayed block") fn trl_imp_is_system(t: u64) -> u64 { return imp_is_system(t); }
+
+// Slot e's account index.
+fn trf_sacct(e: u64) -> u64 {
+    return load64(trf_sb(e, 0, 8));
+}
+
+// Word w of log record l.
+@total fn trf_lw(l: u64, w: u64) -> u64 {
+    if l >= TR_MAXL { rt_fatal(99); return 0; }
+    if w >= TR_LSW { rt_fatal(99); return 0; }
+    return span_ld64(tr_lm(), TR_LW, l * TR_LSW + w);
+}
+
+// Account j's code (word w: 14 its pre code, 16 its post code; its length
+// at word w + 1, which n must be).
+@trusted("words w, w + 1 of an account record (14/15 pre, 16/17 post) are the code address and length exec/trace.tl's tr_state_pre/tr_state_post took from state.tl's code (if_code, if_code_len), mapped while the trace is written; halts unless n is that length") @span(return, n) fn trf_code(j: u64, w: u64, n: u64) -> u64 { if w != 14 && w != 16 { rt_fatal(99); return 0; } if n != tr_ar(j, w + 1) { rt_fatal(99); return 0; } return tr_ar(j, w); }
+
+// Account j's code (word w, as trf_code) as hex.
+fn trf_code_hex(j: u64, w: u64) -> u64 {
+    if w != 14 && w != 16 {
+        rt_fatal(99);
+        return 0;
+    }
+    let n = tr_ar(j, w + 1);
+    if n > 268435456 {
+        rt_fatal(99);
+        return 0;
+    }
+    return rj_hex(trf_code(j, w, n), n);
+}
+
+// The n heap bytes at offset o as hex.
+fn trf_heap_hex(o: u64, n: u64) -> u64 {
+    if n > TR_HEAP {
+        rt_fatal(99);
+        return 0;
+    }
+    return rj_hex(trl_heap(o, n), n);
 }
 
 // ---- replay --------------------------------------------------------------------
@@ -221,8 +354,9 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     let rec = rpc_hdr();
     let num = load64(rec);
     let hdr = fld(rpc_root, 0);
-    let txs = fld(rpc_root, B_TXS);
-    if (load64(rec + 24) & RS_F_RCPT) == 0 || trs_load(num) != 0 {
+    let ntx = pool_l(fld(rpc_root, B_TXS));
+    let rn = rpc_ntx();
+    if (load64(rec + 24) & RS_F_RCPT) == 0 || trl_trs_load(num) != 0 {
         return rpc_fail(1, 32000, rm_hist, 32);
     }
     // the env, the BLOCKHASH ring and the head's fork rule are the import's:
@@ -241,30 +375,34 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     if num > 256 {
         m = num - 256;
     }
-    while m < num fuel 256 {
+    let j = 0;
+    while j < 256 && m < num fuel 256 {
         let bs = rs_slot(m);
         if bs != RS_NONE {
             if_bh_put(m, rs_rec(bs) + 32);
         }
         m = m + 1;
+        j = j + 1;
     }
-    let env = imp_block_env(hdr);
+    trl_imp_block_env(hdr);
     trs_mode = 2;
     let err = 0;
-    if exec_block_begin(env) != IF_OK {
+    if imp_env == 0 {
+        err = 1;
+    } else if exec_block_begin(imp_env) != IF_OK {
         err = 1;
     }
     if block == 1 {
         rj_arr();
     }
     let k = 0;
-    while err == 0 && k <= last && k < pl[txs] fuel IMP_MAX_TX {
-        let t = pv[txs] + k;
-        let e = rec + RS_HDR + k * RS_TX;
+    while err == 0 && k <= last && k < ntx && k < rn && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        let t = rpc_tx_slot(k);
+        let e = rpc_txe(k);
         if trc_idx_on == 1 && k == want {
             // debug_traceCall's txIndex: the call in the tx's place
             // (node/rpc_trace_call.tl)
-            err = trc_idx_hook(env);
+            err = trc_idx_hook(imp_env);
             break;
         }
         let tm = tp_miss;
@@ -290,11 +428,13 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
             }
         }
         let r = IF_OK;
-        if imp_is_system(t) == 1 {
+        if trl_imp_is_system(t) == 1 {
             if_success = 1;
             if_gas_used = 0;
+        } else if imp_env == 0 {
+            r = IF_UNAVAILABLE;
         } else {
-            r = exec_tx(t, e, env);
+            r = exec_tx(t, e, imp_env);
         }
         tr_on = 0;
         ev_trace = 0;
@@ -305,6 +445,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         } else if on {
             trp_t = t;
             trp_e = e;
+            trp_k = k;
             if block == 1 {
                 rj_obj();
                 rj_key(rk_result);
@@ -368,14 +509,20 @@ fn trf_result() -> u64 {
 
 // ---- methods ---------------------------------------------------------------------
 
+var trq_th: [u8; 32];          // m_trace_tx: the transaction hash
 fn m_trace_tx() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 32) != 32 {
+    let n0 = rpc_pl[0];
+    if n0 > 268435456 {
         return rpc_inv();
     }
-    let s = rs_tx_by_hash(rs_tmp);
+    let h = bufaddr(trq_th);
+    if rq_hex(rq_param(0, n0), n0, h, 32) != 32 {
+        return rpc_inv();
+    }
+    let s = rs_tx_by_hash(h);
     if s == RS_NONE {
         return rpc_fail(1, 32000, rm_txnf, 24);
     }
@@ -400,21 +547,29 @@ fn m_trace_tx() -> u64 {
 
 // "block <param> not found"
 fn trp_block_nf(i: u64) -> u64 {
-    let p = rq_param(i, rpc_pl[i]);
-    let n = rpc_pl[i];
-    if n >= 2 && load8(p) == '"' {
-        p = p + 1;
-        n = n - 2;
+    if i >= 64 {
+        return rpc_inv();
     }
-    let b = rpc_emsg;
+    let n = rpc_pl[i];
+    let p = rq_param(i, n);
+    let st = 0;
+    let m = n;
+    if n >= 2 && load8(p) == '"' {
+        st = 1;
+        m = n - 2;
+    }
+    let b = bufaddr(trp_nfb);
     let j = 0;
     while j < 6 fuel 6 {
         store8(b + j, rm_block[j]);
         j = j + 1;
     }
     let q = 0;
-    while q < n && q < 200 fuel 200 {
-        store8(b + 6 + q, load8(p + q));
+    while q < m && q < 200 fuel 200 {
+        let x = st + q;
+        if x < n {
+            store8(b + 6 + q, load8(p + x));
+        }
         q = q + 1;
     }
     j = 0;
@@ -457,7 +612,10 @@ fn m_trace_block(by_hash: u64) -> u64 {
     return r;
 }
 
-@roots(report) fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
+@roots(report) @span(m, mn) fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
+    if mn > 65536 {
+        return 0;
+    }
     if rpc_ptrace_dispatch(m, mn) == 1 {
         return 1;
     }
@@ -484,24 +642,30 @@ fn m_trace_block(by_hash: u64) -> u64 {
 // The revert reason of an output (revm-inspectors maybe_revert_reason):
 // Error(string) as its string, Panic(uint256) as geth names it; written
 // with the key when there is one.
-fn trf_revert_reason(p: u64, n: u64) -> u64 {
+@span(p, n) fn trf_revert_reason(p: u64, n: u64) -> u64 {
     if n < 4 {
         return 0;
     }
     let sel = (load8(p) << 24) | (load8(p + 1) << 16) | (load8(p + 2) << 8) | load8(p + 3);
     if sel == 0x08c379a0 && n >= 68 {
-        let off = trf_be64(p + 4);
-        if off == RS_NONE || off + 32 > n - 4 {
+        let off = trf_be64(mem_sl(p, n, 4, 32));
+        if off == RS_NONE || off > n - 36 {
             return 0;
         }
-        let len = trf_be64(p + 4 + off);
-        if len == RS_NONE || len > n - 4 - off - 32 {
+        let lo = 4 + off;
+        let len = trf_be64(mem_sl(p, n, lo, 32));
+        let e = lo + 32;
+        if e > n {
             return 0;
         }
-        let a = p + 4 + off + 32;
+        let rest = n - e;
+        if len == RS_NONE || len > rest || len > 268435456 {
+            return 0;
+        }
+        let a = mem_sl(p, n, e, len);
         let nz = 0;
         let i = 0;
-        while i < len fuel 268435456 {
+        while i < len && i < 268435456 fuel 268435456 {
             if load8(a + i) != 0 {
                 nz = 1;
             }
@@ -514,26 +678,26 @@ fn trf_revert_reason(p: u64, n: u64) -> u64 {
         return rj_str(a, len);
     }
     if sel == 0x4e487b71 && n >= 36 {
-        let c = trf_be64(p + 4);
+        let w = mem_sl(p, n, 4, 32);
+        let c = trf_be64(w);
         rj_key(rk_revertReason);
         let pk = trp_panic(c);
         if pk < 10 {
-            return trs_nth(bufaddr(rtp_msgs), pk);
+            return trs_nth(bufaddr(rtp_msgs), RTP_N, pk);
         }
         // unknown panic code: {:#x}
-        let b = trp_w;
+        let b = bufaddr(trp_wb);
         let j = 0;
         while j < 22 fuel 22 {
             store8(b + j, rtp_unknown[j]);
             j = j + 1;
         }
-        let w = p + 4;
         let q = 0;
         while q < 31 && load8(w + q) == 0 fuel 32 {
             q = q + 1;
         }
         let first = 1;
-        while q < 32 fuel 32 {
+        while q < 32 && j < 250 fuel 32 {
             let x = load8(w + q);
             if first == 0 || x >= 16 {
                 store8(b + j, hex_nib(x >> 4));
@@ -549,9 +713,8 @@ fn trf_revert_reason(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-
 // A 32-byte big-endian word as u64, RS_NONE when it does not fit.
-fn trf_be64(p: u64) -> u64 {
+@total @span(p, 32) fn trf_be64(p: u64) -> u64 {
     let i = 0;
     while i < 24 fuel 24 {
         if load8(p + i) != 0 {
@@ -560,9 +723,10 @@ fn trf_be64(p: u64) -> u64 {
         i = i + 1;
     }
     let v = 0;
-    while i < 32 fuel 8 {
-        v = (v << 8) | load8(p + i);
-        i = i + 1;
+    let k = 0;
+    while k < 8 fuel 8 {
+        v = (v << 8) | load8(p + 24 + k);
+        k = k + 1;
     }
     return v;
 }
@@ -572,17 +736,18 @@ fn trf_logs_visible(f: u64) -> u64 {
     if trq_log == 0 {
         return 0;
     }
-    let g = f + 1;
-    while g != 0 fuel TR_MAXF {
-        let r = tr_fr(g - 1);
-        let failed = load64(r + TRF_ST) != EV_OK;
+    let g = wadd(f, 1);
+    let t = 0;
+    while g != 0 && t < TR_MAXF fuel TR_MAXF {
+        let failed = tr_fw(g - 1, TRF_ST / 8) != EV_OK;
         if g == 1 && tr_batch == 1 {
             failed = 0;
         }
         if failed == 1 {
             return 0;
         }
-        g = load64(r + TRF_PARENT);
+        g = tr_fw(g - 1, TRF_PARENT / 8);
+        t = t + 1;
     }
     return 1;
 }
@@ -592,13 +757,25 @@ fn trf_call_root() -> u64 {
         rj_obj();
         return rj_end_obj();
     }
-    return trf_call(0, 1);
+    return trf_call(TRF_DEP, 0, 1);
 }
 
-fn trf_call(f: u64, root: u64) -> u64 {
-    let r = tr_fr(f);
-    let kind = TraceKind(load64(r + TRF_KIND));
-    let st = load64(r + TRF_ST);
+// Gas frame f used (its given gas less what it returned).
+fn trf_used(f: u64) -> u64 {
+    let g = tr_fw(f, TRF_GAS / 8);
+    let left = tr_fw(f, TRF_LEFT / 8);
+    if left > g {
+        return 0;
+    }
+    return g - left;
+}
+
+@rec(TRF_DEP) fn trf_call(dep: u64, f: u64, root: u64) -> u64 {
+    if dep == 0 {
+        return rj_null();
+    }
+    let kind = TraceKind(tr_fw(f, TRF_KIND / 8));
+    let st = tr_fw(f, TRF_ST / 8);
     if root == 1 && tr_batch == 1 {
         st = EV_OK;
     }
@@ -606,18 +783,18 @@ fn trf_call(f: u64, root: u64) -> u64 {
     let rev = st == EV_REVERT;
     rj_obj();
     rj_key(rk_from);
-    rj_hex(r + TRF_FROM, 20);
+    rj_hex(trf_fb(f, TRF_FROM, 20), 20);
     rj_key(rk_gas);
-    let gas = load64(r + TRF_GAS);
+    let gas = tr_fw(f, TRF_GAS / 8);
     if root == 1 {
         gas = hd_gas_limit(trp_t);
     }
     rj_qty(gas);
     rj_key(rk_gasUsed);
-    let used = load64(r + TRF_GAS) - load64(r + TRF_LEFT);
-    let h = Halt(load64(r + TRF_HALT));
+    let used = trf_used(f);
+    let h = Halt(tr_fw(f, TRF_HALT / 8));
     if ok == 0 && rev == 0 && h != Halt.OutOfFunds && h != Halt.CallTooDeep {
-        used = load64(r + TRF_GAS);  // a halt spends it all; a call refused before its frame spends none
+        used = tr_fw(f, TRF_GAS / 8);  // a halt spends it all; a call refused before its frame spends none
     }
     if root == 1 {
         used = if_gas_used;
@@ -625,105 +802,120 @@ fn trf_call(f: u64, root: u64) -> u64 {
     rj_qty(used);
     if ok == 1 || (kind != TraceKind.Create && kind != TraceKind.Create2) {
         rj_key(rk_to);
-        rj_hex(r + TRF_TO, 20);
+        rj_hex(trf_fb(f, TRF_TO, 20), 20);
     }
     rj_key(rk_input);
-    rj_hex(tr_heap + load64(r + TRF_IN), load64(r + TRF_INN));
-    let on = load64(r + TRF_OUTN);
+    trf_heap_hex(tr_fw(f, TRF_IN / 8), tr_fw(f, TRF_INN / 8));
+    let on = tr_fw(f, TRF_OUTN / 8);
     if on > 0 && (ok == 1 || rev == 1) {
         rj_key(rk_output);
-        rj_hex(tr_heap + load64(r + TRF_OUT), on);
+        trf_heap_hex(tr_fw(f, TRF_OUT / 8), on);
     }
     if ok == 0 {
         rj_key(rk_error2);
-        trs_nth(bufaddr(rte_msgs), load64(r + TRF_HALT));
-        trf_revert_reason(tr_heap + load64(r + TRF_OUT), on);
+        trs_nth(bufaddr(rte_msgs), RTE_N, tr_fw(f, TRF_HALT / 8));
+        trf_revert_reason(trl_heap(tr_fw(f, TRF_OUT / 8), on), on);
     }
-    let sd = load64(r + TRF_SD);
-    if (load64(r + TRF_FIRST) != 0 || sd == 1) && (root == 0 || trq_top == 0) {
+    let sd = tr_fw(f, TRF_SD / 8);
+    if (tr_fw(f, TRF_FIRST / 8) != 0 || sd == 1) && (root == 0 || trq_top == 0) {
         rj_key(rk_calls);
         rj_arr();
-        let c = load64(r + TRF_FIRST);
-        while c != 0 fuel TR_MAXF {
-            trf_call(c - 1, 0);
-            c = load64(tr_fr(c - 1) + TRF_NEXT);
+        let c = tr_fw(f, TRF_FIRST / 8);
+        let t = 0;
+        while c != 0 && t < TR_MAXF fuel TR_MAXF {
+            trf_call(dep - 1, c - 1, 0);
+            c = tr_fw(c - 1, TRF_NEXT / 8);
+            t = t + 1;
         }
         if sd == 1 {
             rj_obj();
             rj_key(rk_from);
             if kind == TraceKind.DelegateCall || kind == TraceKind.CallCode {
-                rj_hex(r + TRF_FROM, 20);
+                rj_hex(trf_fb(f, TRF_FROM, 20), 20);
             } else {
-                rj_hex(r + TRF_TO, 20);
+                rj_hex(trf_fb(f, TRF_TO, 20), 20);
             }
             rj_key(rk_gas);
             rj_qty(0);
             rj_key(rk_gasUsed);
             rj_qty(0);
             rj_key(rk_to);
-            rj_hex(r + TRF_SDTO, 20);
+            rj_hex(trf_fb(f, TRF_SDTO, 20), 20);
             rj_key(rk_input);
-            rj_hex(r, 0);
+            rj_hex(bufaddr(trp_wb), 0);
             rj_key(rk_value);
-            rj_qty_be(r + TRF_SDVAL, 32);
+            rj_qty_be(trf_fb(f, TRF_SDVAL, 32), 32);
             rj_key(rk_type);
-            trs_nth(bufaddr(rtk_names), TraceKind.SelfDestruct);
+            trs_nth(bufaddr(rtk_names), RTK_N, TraceKind.SelfDestruct);
             rj_end_obj();
         }
         rj_end_arr();
     }
-    if load64(r + TRF_LOG0) != 0 && trf_logs_visible(f) == 1 {
+    if tr_fw(f, TRF_LOG0 / 8) != 0 && trf_logs_visible(f) == 1 {
         rj_key(rk_logs);
         rj_arr();
-        let l = load64(r + TRF_LOG0);
-        while l != 0 fuel TR_MAXL {
-            let lr = tr_l + TR_LS * (l - 1);
-            let p = tr_heap + load64(lr + 32);
-            let nt = load64(lr + 40);
+        let l = tr_fw(f, TRF_LOG0 / 8);
+        let u = 0;
+        while l != 0 && u < TR_MAXL fuel TR_MAXL {
+            let ho = trf_lw(l - 1, 4);
+            let nt = trf_lw(l - 1, 5);
+            if ho > TR_HEAP || nt > 4 {
+                rt_fatal(99);
+                return 0;
+            }
             rj_obj();
             rj_key(rk_address);
-            rj_hex(p, 20);
+            rj_hex(trl_heap(ho, 20), 20);
             rj_key(rk_topics);
             rj_arr();
             let t = 0;
-            while t < nt fuel 4 {
-                rj_hex(p + 20 + 32 * t, 32);
+            while t < nt && t < 4 fuel 4 {
+                rj_hex(trl_heap(ho + 20 + 32 * t, 32), 32);
                 t = t + 1;
             }
             rj_end_arr();
             rj_key(rk_data2);
-            rj_hex(p + 20 + 32 * nt, load64(lr + 48));
+            trf_heap_hex(ho + 20 + 32 * nt, trf_lw(l - 1, 6));
             rj_key(rk_position);
-            rj_qty(load64(lr + 8));
+            rj_qty(trf_lw(l - 1, 1));
             rj_key(rk_index);
-            rj_qty(load64(lr + 16));
+            rj_qty(trf_lw(l - 1, 2));
             rj_end_obj();
-            l = load64(lr + 24);
+            l = trf_lw(l - 1, 3);
+            u = u + 1;
         }
         rj_end_arr();
     }
     if kind != TraceKind.StaticCall {
         rj_key(rk_value);
-        rj_qty_be(r + TRF_VAL, 32);
+        rj_qty_be(trf_fb(f, TRF_VAL, 32), 32);
     }
     rj_key(rk_type);
-    trs_nth(bufaddr(rtk_names), kind);
+    trs_nth(bufaddr(rtk_names), RTK_N, kind);
     return rj_end_obj();
 }
 
 // ---- 4byteTracer -------------------------------------------------------------------
 
+// Frame f's input length less its 4-byte selector.
+fn trf_args_len(f: u64) -> u64 {
+    let n = tr_fw(f, TRF_INN / 8);
+    if n < 4 {
+        return 0;
+    }
+    return n - 4;
+}
+
 fn trf_4byte() -> u64 {
     // keys "0x<selector>-<calldata size>" with counts, in key order
     let n = 0;
     let f = 0;
-    while f < tr_nf fuel TR_MAXF {
-        let r = tr_fr(f);
-        let k = load64(r + TRF_KIND);
+    while f < tr_nf && f < TR_MAXF fuel TR_MAXF {
+        let k = tr_fw(f, TRF_KIND / 8);
         // evm2's precompile set is Ethereum's: calls to Tempo's precompiles count
-        let std = load64(r + TRF_PRE) == 1 && hd_iszero(r + TRF_TO, 18) == 1;
-        if load64(r + TRF_INN) >= 4 && std == 0 && k != TraceKind.Create && k != TraceKind.Create2 {
-            store64(trp_idx + 8 * n, f);
+        let std = tr_fw(f, TRF_PRE / 8) == 1 && hd_iszero(trf_fb(f, TRF_TO, 18), 18) == 1;
+        if tr_fw(f, TRF_INN / 8) >= 4 && std == 0 && k != TraceKind.Create && k != TraceKind.Create2 && n < TR_MAXF {
+            trp_ix[n] = f;
             n = n + 1;
         }
         f = f + 1;
@@ -731,15 +923,16 @@ fn trf_4byte() -> u64 {
     trs_sort(n, 2);
     rj_obj();
     let i = 0;
-    while i < n fuel TR_MAXF {
-        let r = tr_fr(load64(trp_idx + 8 * i));
+    let it = 0;
+    while i < n && it < TR_MAXF fuel TR_MAXF {
+        let fi = trp_ix[i];
         let c = 1;
-        while i + c < n && trs_cmp4(load64(trp_idx + 8 * i), load64(trp_idx + 8 * (i + c))) == 1 fuel TR_MAXF {
+        while i + c < n && c < TR_MAXF && trs_cmp4(fi, trp_ix[i + c]) == 1 fuel TR_MAXF {
             c = c + 1;
         }
         // the key
-        let b = trp_w;
-        let p = tr_heap + load64(r + TRF_IN);
+        let b = bufaddr(trp_wb);
+        let p = trl_heap(tr_fw(fi, TRF_IN / 8), 4);
         store8(b, '0');
         store8(b + 1, 'x');
         let j = 0;
@@ -749,30 +942,38 @@ fn trf_4byte() -> u64 {
             j = j + 1;
         }
         store8(b + 10, '-');
-        let q = trf_dec(b + 11, load64(r + TRF_INN) - 4);
+        let q = trf_dec(mem_sl(b, 256, 11, 24), trf_args_len(fi));
+        if q > 24 {
+            q = 24;
+        }
         store8(b + 11 + q, 0);
         rj_key(b);
         rj_num(c);
         i = i + c;
+        it = it + 1;
     }
     return rj_end_obj();
 }
 
-fn trf_dec(d: u64, v: u64) -> u64 {
-    let t = trp_w + 128;
+// v in decimal at d: its digits.
+@span(d, 24) fn trf_dec(d: u64, v: u64) -> u64 {
+    let t = bufaddr(trf_dect);
     let k = 0;
     if v == 0 {
         store8(d, '0');
         return 1;
     }
-    while v > 0 fuel 24 {
+    while v > 0 && k < 24 fuel 24 {
         store8(t + k, '0' + v % 10);
         v = v / 10;
         k = k + 1;
     }
     let i = 0;
-    while i < k fuel 24 {
-        store8(d + i, load8(t + k - 1 - i));
+    while i < k && i < 24 fuel 24 {
+        let j = wsub(wsub(k, 1), i);
+        if j < 24 {
+            store8(d + i, load8(t + j));
+        }
         i = i + 1;
     }
     return k;
@@ -781,16 +982,17 @@ fn trf_dec(d: u64, v: u64) -> u64 {
 // The key order of frames a and b for 4byteTracer: selector bytes, then
 // the size as its decimal string (HashMap keys sorted as strings).
 fn trs_cmp4(a: u64, b: u64) -> u64 {
-    let ra = tr_fr(a);
-    let rb = tr_fr(b);
-    let c = trs_memcmp(tr_heap + load64(ra + TRF_IN), tr_heap + load64(rb + TRF_IN), 4);
+    let c = trs_memcmp(trl_heap(tr_fw(a, TRF_IN / 8), 4), trl_heap(tr_fw(b, TRF_IN / 8), 4), 4);
     if c != 1 {
         return c;
     }
-    let x = trp_w + 160;
-    let y = trp_w + 200;
-    let nx = trf_dec(x, load64(ra + TRF_INN) - 4);
-    let ny = trf_dec(y, load64(rb + TRF_INN) - 4);
+    let x = bufaddr(trf_cx);
+    let y = bufaddr(trf_cy);
+    let nx = trf_dec(x, trf_args_len(a));
+    let ny = trf_dec(y, trf_args_len(b));
+    if nx > 24 || ny > 24 {
+        return 1;
+    }
     let m = nx;
     if ny < m {
         m = ny;
@@ -829,7 +1031,7 @@ fn trs_cmp4(a: u64, b: u64) -> u64 {
 // address, 1 slots by key, 2 4byte keys.
 fn trs_less(mode: u64, a: u64, b: u64) -> u64 {
     if mode == 0 {
-        return trs_word_cmp(tr_acct(a), tr_acct(b));
+        return trs_word_cmp(trf_ab(a, 0, 32), trf_ab(b, 0, 32));
     }
     if mode == 1 {
         return trs_slot_cmp(a, b);
@@ -838,14 +1040,14 @@ fn trs_less(mode: u64, a: u64, b: u64) -> u64 {
 }
 
 fn trs_slot_cmp(a: u64, b: u64) -> u64 {
-    return trs_word_cmp(tr_slot(a) + 8, tr_slot(b) + 8);
+    return trs_word_cmp(trf_sb(a, 8, 32), trf_sb(b, 8, 32));
 }
 
 // Words (little-endian limbs) compared from the top limb: 0 less, 1 equal, 2 greater.
-fn trs_word_cmp(x: u64, y: u64) -> u64 {
-    let i = 4;
-    while i > 0 fuel 4 {
-        i = i - 1;
+@total @span(x, 32, y, 32) fn trs_word_cmp(x: u64, y: u64) -> u64 {
+    let k = 0;
+    while k < 4 fuel 4 {
+        let i = 3 - k;
         let u = load64(x + 8 * i);
         let v = load64(y + 8 * i);
         if u < v {
@@ -854,21 +1056,24 @@ fn trs_word_cmp(x: u64, y: u64) -> u64 {
         if u > v {
             return 2;
         }
+        k = k + 1;
     }
     return 1;
 }
 
-// Insertion sort of n indices at trp_idx (stable).
+// Insertion sort of n indices at trp_ix (stable).
 fn trs_sort(n: u64, mode: u64) -> u64 {
     let i = 1;
-    while i < n fuel TR_MAXF {
-        let v = load64(trp_idx + 8 * i);
+    while i < n && i < TR_MAXF fuel TR_MAXF {
+        let v = trp_ix[i];
         let j = i;
-        while j > 0 && trs_less(mode, v, load64(trp_idx + 8 * (j - 1))) == 0 fuel TR_MAXF {
-            store64(trp_idx + 8 * j, load64(trp_idx + 8 * (j - 1)));
+        let t = 0;
+        while j > 0 && t < TR_MAXF && trs_less(mode, v, trp_ix[j - 1]) == 0 fuel TR_MAXF {
+            trp_ix[j] = trp_ix[j - 1];
             j = j - 1;
+            t = t + 1;
         }
-        store64(trp_idx + 8 * j, v);
+        trp_ix[j] = v;
         i = i + 1;
     }
     return 0;
@@ -876,75 +1081,80 @@ fn trs_sort(n: u64, mode: u64) -> u64 {
 
 // ---- prestateTracer ------------------------------------------------------------------
 
-// The accounts in address order at trp_idx: their count.
+// The accounts in address order at trp_ix: their count.
 fn trf_accounts() -> u64 {
+    let n = tr_na;
+    if n > TR_MAXA {
+        n = TR_MAXA;
+    }
     let i = 0;
-    while i < tr_na fuel TR_MAXA {
-        store64(trp_idx + 8 * i, i);
+    while i < n && i < TR_MAXA fuel TR_MAXA {
+        trp_ix[i] = i;
         i = i + 1;
     }
-    trs_sort(tr_na, 0);
-    // the account index's position, for the slot pass
-    return tr_na;
+    trs_sort(n, 0);
+    return n;
 }
 
-// Account j's slots in key order at trp_idx2 (only changed ones when
+// Account j's slots in key order at trp_ix2 (only changed ones when
 // changed): their count.
 fn trf_slots(j: u64, changed: u64) -> u64 {
     let n = 0;
     let e = 0;
-    while e < tr_ns fuel TR_MAXS {
-        let s = tr_slot(e);
-        if load64(s) == j && (changed == 0 || sx_weq(s + 40, s + 72) == 0) {
-            store64(trp_idx2 + 8 * n, e);
+    while e < tr_ns && e < TR_MAXS fuel TR_MAXS {
+        if trf_sacct(e) == j && (changed == 0 || sx_weq(trf_sb(e, 40, 32), trf_sb(e, 72, 32)) == 0) && n < TR_MAXS {
+            trp_ix2[n] = e;
             n = n + 1;
         }
         e = e + 1;
     }
     // insertion sort by key (trs_slot_cmp)
     let i = 1;
-    while i < n fuel TR_MAXS {
-        let v = load64(trp_idx2 + 8 * i);
+    while i < n && i < TR_MAXS fuel TR_MAXS {
+        let v = trp_ix2[i];
         let k = i;
-        while k > 0 && trs_slot_cmp(v, load64(trp_idx2 + 8 * (k - 1))) == 0 fuel TR_MAXS {
-            store64(trp_idx2 + 8 * k, load64(trp_idx2 + 8 * (k - 1)));
+        let t = 0;
+        while k > 0 && t < TR_MAXS && trs_slot_cmp(v, trp_ix2[k - 1]) == 0 fuel TR_MAXS {
+            trp_ix2[k] = trp_ix2[k - 1];
             k = k - 1;
+            t = t + 1;
         }
-        store64(trp_idx2 + 8 * k, v);
+        trp_ix2[k] = v;
         i = i + 1;
     }
     return n;
 }
 
 // A balance word (little-endian limbs) as a quantity.
-fn trf_bal(w: u64) -> u64 {
-    w_to_be(trp_w, 0, w);
-    return rj_qty_be(trp_w, 32);
+@span(w, 32) fn trf_bal(w: u64) -> u64 {
+    w_to_be(bufaddr(trp_wb), 0, w);
+    return rj_qty_be(bufaddr(trp_wb), 32);
 }
 
-fn trf_word(w: u64) -> u64 {
-    w_to_be(trp_w, 0, w);
-    return rj_hex(trp_w, 32);
+@span(w, 32) fn trf_word(w: u64) -> u64 {
+    w_to_be(bufaddr(trp_wb), 0, w);
+    return rj_hex(bufaddr(trp_wb), 32);
 }
 
 // A storage key written as an object key.
-fn trf_word_key(w: u64) -> u64 {
-    w_to_be(trp_w, 0, w);
-    let b = trp_w + 64;
+@span(w, 32) fn trf_word_key(w: u64) -> u64 {
+    let a = bufaddr(trp_wb);
+    w_to_be(a, 0, w);
+    let b = a + 64;
     store8(b, '0');
     store8(b + 1, 'x');
     let i = 0;
     while i < 32 fuel 32 {
-        store8(b + 2 + 2 * i, hex_nib(load8(trp_w + i) >> 4));
-        store8(b + 3 + 2 * i, hex_nib(load8(trp_w + i) & 15));
+        store8(b + 2 + 2 * i, hex_nib(load8(a + i) >> 4));
+        store8(b + 3 + 2 * i, hex_nib(load8(a + i) & 15));
         i = i + 1;
     }
     store8(b + 66, 0);
     return rj_key(b);
 }
 
-fn trf_addr_key(a: u64) -> u64 {
-    let b = trp_w + 160;
+@span(a, 20) fn trf_addr_key(a: u64) -> u64 {
+    let b = bufaddr(trp_wb) + 160;
     store8(b, '0');
     store8(b + 1, 'x');
     let i = 0;
@@ -957,32 +1167,34 @@ fn trf_addr_key(a: u64) -> u64 {
     return rj_key(b);
 }
 
-// The 20 address bytes of account record r.
-@total fn trf_aaddr(r: u64) -> u64 {
-    w_to_be(trp_w + 224, 0, r);
-    return trp_w + 236;
+// The 20 address bytes of account j.
+@span(return, 20) fn trf_aaddr(j: u64) -> u64 {
+    w_to_be(bufaddr(trp_wb) + 224, 0, trf_ab(j, 0, 32));
+    return mem_sl(bufaddr(trp_wb), 256, 236, 20);
 }
 
 // 1 when account j is a Tempo precompile (code 0xef) that tl-exec looked at
 // without revm loading it: no frame calls it and no slot of it was read
 // (the handler's keychain transient slot, configurable-account checks).
 fn trf_internal(j: u64) -> u64 {
-    let r = tr_acct(j);
-    if (load64(r + 120) != 1 || load8(load64(r + 112)) != 0xef) && trf_delegate_target(j) == 0 {
+    let ef = 0;
+    if tr_ar(j, 15) == 1 {
+        ef = load8(trf_code(j, 14, 1)) == 0xef;
+    }
+    if ef == 0 && trf_delegate_target(j) == 0 {
         return 0;
     }
     let e = 0;
-    while e < tr_ns fuel TR_MAXS {
-        if load64(tr_slot(e)) == j {
+    while e < tr_ns && e < TR_MAXS fuel TR_MAXS {
+        if trf_sacct(e) == j {
             return 0;
         }
         e = e + 1;
     }
-    let a = trf_aaddr(r);
+    let a = trf_aaddr(j);
     let f = 0;
-    while f < tr_nf fuel TR_MAXF {
-        let fr = tr_fr(f);
-        if mem_eq(fr + TRF_TO, a, 20) == 1 || mem_eq(fr + TRF_FROM, a, 20) == 1 {
+    while f < tr_nf && f < TR_MAXF fuel TR_MAXF {
+        if mem_eq(trf_fb(f, TRF_TO, 20), a, 20) == 1 || mem_eq(trf_fb(f, TRF_FROM, 20), a, 20) == 1 {
             return 0;
         }
         f = f + 1;
@@ -990,30 +1202,36 @@ fn trf_internal(j: u64) -> u64 {
     return 1;
 }
 
+// 1 when account k's code (word w: 14 pre, 16 post) is an EIP-7702
+// designator for the address at trp_wb + 96.
+fn trf_delegates(k: u64, w: u64) -> u64 {
+    if w != 14 && w != 16 {
+        return 0;
+    }
+    if tr_ar(k, w + 1) != 23 {
+        return 0;
+    }
+    let c = trf_code(k, w, 23);
+    return load8(c) == 0xef && load8(c + 1) == 0x01 && load8(c + 2) == 0x00 && mem_eq(c + 3, bufaddr(trp_wb) + 96, 20) == 1;
+}
+
 // 1 when account j is the code an EIP-7702 delegation of another loaded
 // account points at (tl-exec loads it to run the code; revm reads only its
 // code).
-// 1 when code c (n bytes) is an EIP-7702 designator for the address at trp_w + 96.
-fn trf_delegates(c: u64, n: u64) -> u64 {
-    return n == 23 && load8(c) == 0xef && load8(c + 1) == 0x01 && load8(c + 2) == 0x00 && mem_eq(c + 3, trp_w + 96, 20) == 1;
-}
-
 fn trf_delegate_target(j: u64) -> u64 {
-    let a = trf_aaddr(tr_acct(j));
-    mem_copy(trp_w + 96, a, 20);
+    mem_copy(bufaddr(trp_wb) + 96, trf_aaddr(j), 20);
     let k = 0;
-    while k < tr_na fuel TR_MAXA {
-        let r = tr_acct(k);
-        let pre = k != j && trf_delegates(load64(r + 112), load64(r + 120)) == 1;
-        let post = k != j && trf_delegates(load64(r + 128), load64(r + 136)) == 1;
+    while k < tr_na && k < TR_MAXA fuel TR_MAXA {
+        let pre = k != j && trf_delegates(k, 14) == 1;
+        let post = k != j && trf_delegates(k, 16) == 1;
         if pre || post {
             // a call into the delegating account ran the code (the
             // delegation in force after the authorizations): revm loaded it
             if post {
-                let ka = trf_aaddr(r);
+                let ka = trf_aaddr(k);
                 let f = 0;
-                while f < tr_nf fuel TR_MAXF {
-                    if mem_eq(tr_fr(f) + TRF_TO, ka, 20) == 1 {
+                while f < tr_nf && f < TR_MAXF fuel TR_MAXF {
+                    if mem_eq(trf_fb(f, TRF_TO, 20), ka, 20) == 1 {
                         return 0;
                     }
                     f = f + 1;
@@ -1030,20 +1248,19 @@ fn trf_prestate() -> u64 {
     let n = trf_accounts();
     rj_obj();
     let i = 0;
-    while i < n fuel TR_MAXA {
-        let j = load64(trp_idx + 8 * i);
-        let r = tr_acct(j);
-        let nonce = load64(r + 96);
-        let clen = load64(r + 120);
+    while i < n && i < TR_MAXA fuel TR_MAXA {
+        let j = trp_ix[i];
+        let nonce = tr_ar(j, 12);
+        let clen = tr_ar(j, 15);
         // geth omits accounts that were empty before the transaction
-        if (nonce != 0 || w_is_zero(r + 32) == 0 || clen != 0) && trf_internal(j) == 0 {
-            trf_addr_key(trf_aaddr(r));
+        if (nonce != 0 || w_is_zero(trf_ab(j, 32, 32)) == 0 || clen != 0) && trf_internal(j) == 0 {
+            trf_addr_key(trf_aaddr(j));
             rj_obj();
             rj_key(rk_balance);
-            trf_bal(r + 32);
+            trf_bal(trf_ab(j, 32, 32));
             if clen != 0 && trq_nocode == 0 {
                 rj_key(rk_tcode);
-                rj_hex(load64(r + 112), clen);
+                trf_code_hex(j, 14);
             }
             if nonce != 0 {
                 rj_key(rk_nonce);
@@ -1055,10 +1272,10 @@ fn trf_prestate() -> u64 {
                     rj_key(rk_storage);
                     rj_obj();
                     let q = 0;
-                    while q < m fuel TR_MAXS {
-                        let s = tr_slot(load64(trp_idx2 + 8 * q));
-                        trf_word_key(s + 8);
-                        trf_word(s + 40);
+                    while q < m && q < TR_MAXS fuel TR_MAXS {
+                        let s = trp_ix2[q];
+                        trf_word_key(trf_sb(s, 8, 32));
+                        trf_word(trf_sb(s, 40, 32));
                         q = q + 1;
                     }
                     rj_end_obj();
@@ -1071,13 +1288,13 @@ fn trf_prestate() -> u64 {
     return rj_end_obj();
 }
 
-// 1 when account record r's pre and post code bytes are the same.
-fn trf_same_code(r: u64) -> u64 {
-    let n = load64(r + 120);
-    if n != load64(r + 136) {
+// 1 when account j's pre and post code bytes are the same.
+fn trf_same_code(j: u64) -> u64 {
+    let n = tr_ar(j, 15);
+    if n != tr_ar(j, 17) || n > 268435456 {
         return 0;
     }
-    return trs_memcmp(load64(r + 112), load64(r + 128), n) == 1;
+    return trs_memcmp(trf_code(j, 14, n), trf_code(j, 16, n), n) == 1;
 }
 
 // prestateTracer diffMode (geth_prestate_diff_traces, retain_changed,
@@ -1094,22 +1311,21 @@ fn trf_diff() -> u64 {
         }
         rj_obj();
         let i = 0;
-        while i < n fuel TR_MAXA {
-            let j = load64(trp_idx + 8 * i);
-            let r = tr_acct(j);
-            let pn = load64(r + 96);
-            let qn = load64(r + 104);
-            let pc = load64(r + 120);
-            let dead = (load64(r + 152) >> 1) & 1;
-            let created = (load64(r + 144) >> 2) & 1;
-            let pre_empty = pn == 0 && w_is_zero(r + 32) == 1 && pc == 0;
+        while i < n && i < TR_MAXA fuel TR_MAXA {
+            let j = trp_ix[i];
+            let pn = tr_ar(j, 12);
+            let qn = tr_ar(j, 13);
+            let pc = tr_ar(j, 15);
+            let dead = (tr_ar(j, 19) >> 1) & 1;
+            let created = (tr_ar(j, 18) >> 2) & 1;
+            let pre_empty = pn == 0 && w_is_zero(trf_ab(j, 32, 32)) == 1 && pc == 0;
             // an EIP-7702 delegation installed on an empty account counts
             // as its creation (evm2 marks the authority created)
-            if pre_empty == 1 && (qn != 0 || load64(r + 136) != 0 || w_is_zero(r + 64) == 0) {
+            if pre_empty == 1 && (qn != 0 || tr_ar(j, 17) != 0 || w_is_zero(trf_ab(j, 64, 32)) == 0) {
                 created = 1;                 // evm2 marks an account that comes into being created
             }
-            let same_bal = sx_weq(r + 32, r + 64);
-            let same_code = trf_same_code(r);
+            let same_bal = sx_weq(trf_ab(j, 32, 32), trf_ab(j, 64, 32));
+            let same_code = trf_same_code(j);
             let m = trf_slots(j, 1);
             let unchanged = same_bal && pn == qn && same_code && m == 0;
             let show = 1;
@@ -1126,14 +1342,14 @@ fn trf_diff() -> u64 {
                 m = 0;
             }
             if show == 1 {
-                trf_addr_key(trf_aaddr(r));
+                trf_addr_key(trf_aaddr(j));
                 rj_obj();
                 if side == 1 {
                     rj_key(rk_balance);
-                    trf_bal(r + 32);
+                    trf_bal(trf_ab(j, 32, 32));
                     if pc != 0 && trq_nocode == 0 {
                         rj_key(rk_tcode);
-                        rj_hex(load64(r + 112), pc);
+                        trf_code_hex(j, 14);
                     }
                     if pn != 0 {
                         rj_key(rk_nonce);
@@ -1142,11 +1358,11 @@ fn trf_diff() -> u64 {
                 } else {
                     if same_bal == 0 {
                         rj_key(rk_balance);
-                        trf_bal(r + 64);
+                        trf_bal(trf_ab(j, 64, 32));
                     }
                     if same_code == 0 && trq_nocode == 0 {
                         rj_key(rk_tcode);
-                        rj_hex(load64(r + 128), load64(r + 136));
+                        trf_code_hex(j, 16);
                     }
                     if pn != qn && qn != 0 {
                         rj_key(rk_nonce);
@@ -1156,19 +1372,20 @@ fn trf_diff() -> u64 {
                 // changed slots, zero values left out
                 let nz = 0;
                 let q = 0;
-                while q < m fuel TR_MAXS {
-                    let s = tr_slot(load64(trp_idx2 + 8 * q));
-                    let v = s + 72;
+                while q < m && q < TR_MAXS fuel TR_MAXS {
+                    let s = trp_ix2[q];
+                    let vo = 72;
                     if side == 1 {
-                        v = s + 40;
+                        vo = 40;
                     }
+                    let v = trf_sb(s, vo, 32);
                     if w_is_zero(v) == 0 {
                         if nz == 0 {
                             rj_key(rk_storage);
                             rj_obj();
                         }
                         nz = 1;
-                        trf_word_key(s + 8);
+                        trf_word_key(trf_sb(s, 8, 32));
                         trf_word(v);
                     }
                     q = q + 1;
@@ -1185,4 +1402,3 @@ fn trf_diff() -> u64 {
     }
     return rj_end_obj();
 }
-@legacy;
