@@ -45,6 +45,10 @@ fn rng_u256(d: u64) -> u64 {
 }
 
 fn rng_u128(d: u64) -> u64 {
+    if d >= U_POOL {
+        rt_fatal(2);
+        return 0;
+    }
     let l0 = rng_next();
     let l1 = rng_next();
     u_set(d, l0, l1, 0, 0);
@@ -110,4 +114,15 @@ fn tr_src(s: u64, e: u64) -> u64 {
     return 0;
 }
 
-@legacy;
+
+// Forwarders to the compiler swarm's unchecked functions (interp.tl,
+// parse.tl), one per callee, for every DST build (all have interp.tl).
+@trusted("calls interp.tl's st_get until interp.tl is checked by the compiler swarm") fn dst_st_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 { return st_get(d, s, k0, k1); }
+@trusted("calls interp.tl's st_put until interp.tl is checked by the compiler swarm") fn dst_st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 { return st_put(s, k0, k1, v); }
+@trusted("calls interp.tl's interp_reset until interp.tl is checked by the compiler swarm") fn dst_interp_reset() -> u64 { return interp_reset(); }
+@trusted("calls interp.tl's interp_init until interp.tl is checked by the compiler swarm") fn dst_interp_init() -> u64 { return interp_init(); }
+@trusted("calls interp.tl's interp_call until interp.tl is checked by the compiler swarm") fn dst_interp_call(op: u64) -> u64 { return interp_call(op); }
+@trusted("calls interp.tl's it_eval until interp.tl is checked by the compiler swarm") fn dst_it_eval(id: u64) -> u64 { return it_eval(id); }
+@trusted("calls interp.tl's pop until interp.tl is checked by the compiler swarm") fn dst_pop(d: u64) -> u64 { return pop(d); }
+@trusted("calls interp.tl's it_check_invariants until interp.tl is checked by the compiler swarm") fn dst_it_check_invariants() -> u64 { return it_check_invariants(); }
+@trusted("calls parse.tl's program until parse.tl is checked by the compiler swarm") fn dst_program() -> u64 { return program(); }

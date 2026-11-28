@@ -140,7 +140,7 @@ fn md_exist() -> u64 {
     if st_kind[v] != 2 {
         b = IS_ZERO;
     }
-    st_get(SL_EXIST, v, a, b);
+    dst_st_get(SL_EXIST, v, a, b);
     return 0;
 }
 
@@ -237,8 +237,8 @@ fn md_cover_value(d: u64) -> u64 {
     u_zero(M_LO);
     u_zero(M_HI);
     if n_states > 4 {
-        st_get(M_LO, 4, IS_ZERO, IS_ZERO);
-        st_get(M_HI, 3, IS_ZERO, IS_ZERO);
+        dst_st_get(M_LO, 4, IS_ZERO, IS_ZERO);
+        dst_st_get(M_HI, 3, IS_ZERO, IS_ZERO);
     }
     let c = rng_below(14);
     if c == 0 {
@@ -432,13 +432,13 @@ fn md_eval(id: u64, d: u64) -> u64 {
     }
     vs_n = 0;
     stop = STOP_NONE;
-    it_eval(id);
+    dst_it_eval(id);
     if stop != STOP_NONE {
         stop = STOP_NONE;
         vs_n = 0;
         return 0;
     }
-    pop(d);
+    dst_pop(d);
     return 1;
 }
 
@@ -937,4 +937,3 @@ fn mode_report() -> u64 {
     return 0;
 }
 
-@legacy;

@@ -35,8 +35,10 @@ fn dst_bump(v: u64) -> u64 {
     return v + 1;
 }
 
+@trusted("calls the argv builtin, which writes at most 64 bytes into dst_abuf ([u8; 64])") fn dst_argv(i: u64) -> u64 { return argv(i, dst_abuf, 0, 64); }
+
 fn arg_num(i: u64) -> u64 {
-    let n = argv(i, dst_abuf, 0, 64);
+    let n = dst_argv(i);
     let v = 0;
     let k = 0;
     let hex = 0;
@@ -189,7 +191,7 @@ fn interesting(d: u64) -> u64 {
         }
         kb = SL_POOL + rb;
     }
-    st_get(SL_EXIST, v, ka, kb);
+    dst_st_get(SL_EXIST, v, ka, kb);
     let c = rng_below(16);
     if c <= 1 {
         u_zero(d);
@@ -406,7 +408,7 @@ fn put_at(v: u64, a0: u64, b0: u64, val: u64) -> u64 {
         b = 0;
         kb = IS_ZERO;
     }
-    st_put(v, ka, kb, val);
+    dst_st_put(v, ka, kb, val);
     cell_set(v, a, b, val);
     return 0;
 }
@@ -675,7 +677,7 @@ fn rewind_scalar_keys() -> u64 {
                 continue;
             }
             let s = k - KEY_SCALAR;
-            st_get(SL_RW, s, IS_ZERO, IS_ZERO);
+            dst_st_get(SL_RW, s, IS_ZERO, IS_ZERO);
             if in_pool(SL_RW) {
                 continue;
             }
@@ -691,7 +693,7 @@ fn rewind_scalar_keys() -> u64 {
                     rt_fatal(2);
                 }
                 put_at(s, 0, 0, SL_POOL + cand);
-                if it_check_invariants() == NIL {
+                if dst_it_check_invariants() == NIL {
                     ok = 1;
                     break;
                 }
@@ -839,7 +841,7 @@ fn compare_cells(i: u64, op: u64) -> u64 {
                 if k != 2 {
                     kb = IS_ZERO;
                 }
-                st_get(SL_CI, v, ka, kb);
+                dst_st_get(SL_CI, v, ka, kb);
                 cell_get(SL_CN, v, a, b);
                 if u_cmp(SL_CI, SL_CN) != 1 {
                     dst_fail_head(i);
@@ -873,7 +875,7 @@ fn compare_cells(i: u64, op: u64) -> u64 {
 fn run_seed(seed: u64, n: u64) -> u64 {
     dst_seed = seed;
     store_clear();
-    interp_reset();
+    dst_interp_reset();
     rng_seed(seed);
     tr_init(seed);
     s2_now = 0;
@@ -967,7 +969,7 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             if g0 >= DST_POOL || g1 >= DST_POOL {
                 rt_fatal(2);
             }
-            st_get(SL_PRE, dst_allow, SL_POOL + g1, SL_POOL + g0);
+            dst_st_get(SL_PRE, dst_allow, SL_POOL + g1, SL_POOL + g0);
         }
         let j2 = 0;
         if np > MAX_PARAMS {
@@ -977,7 +979,7 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             u_copy(IS_ARG + j2, SL_ARG0 + j2);
             j2 = j2 + 1;
         }
-        let want = interp_call(op);
+        let want = dst_interp_call(op);
         let got = native_run(op);
         if dst_dbg {
             put_num(i);
@@ -1020,7 +1022,7 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             dst_fail_outcome(i, op, want, got);
         }
         compare_cells(i, op);
-        let inv = it_check_invariants();
+        let inv = dst_it_check_invariants();
         if inv != NIL {
             dst_fail_head(i);
             put_msg(1);
@@ -1147,14 +1149,18 @@ fn dst_main(z1: u64, z2: u64, total: u64, ab: u64) -> u64 {
     if lex() != 0 {
         fail(K_SYNTAX, lex_line);
     }
-    program();
+    dst_program();
     return dst_run(ab);
 }
 
 // The DST on the parsed program (dst/hand.tl patches the tables first).
 fn dst_run(ab: u64) -> u64 {
+    if ab > MAX_SRC {
+        rt_fatal(2);
+        return 0;
+    }
     pool_init();
-    interp_init();
+    dst_interp_init();
     load_gen();
     map_code();
     find_names();
@@ -1419,4 +1425,3 @@ fn not_vacuous() -> u64 {
     return tm_k[j];
 }
 
-@legacy;
