@@ -3,10 +3,12 @@
 // for these functions pin it: spin's loop body re-reads its word on every
 // iteration (6 instructions per trip: the load, its compare and jump, the
 // counter's add, compare and jump), and two and gtwo emit both stores to
-// one word and the load between them. A count that drops here means a
-// pass merged or dropped a memory access: that breaks the guarantee
+// one word and the load between them. A count that drops in spin or two
+// means a pass merged or dropped a raw access: that breaks the guarantee
 // shared-memory code (src-tl/xe) relies on, rather than a golden to
-// refreeze. tests/tl0/mem_every_access.tl checks it across two processes.
+// refreeze. gtwo's globals are private to the process: a pass that drops
+// redundant global accesses may lower its count. tests/tl0/mem_every_access.tl
+// checks the raw case across two processes.
 // Runs: exit 0.
 var g: u64;
 var w: [u64; 4];
