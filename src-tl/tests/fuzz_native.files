@@ -7,7 +7,6 @@ prover.tl
 check.tl
 interp.tl
 sys.tl
-x86.tl
 errs.tl
 lin.tl
 aara.tl

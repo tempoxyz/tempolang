@@ -31,7 +31,7 @@ TL0C=${TL0C:-$ROOT/seed/tlc}
 T=$(mktemp -d "${TMPDIR:-/tmp}/tlgen0.XXXXXX")
 trap 'rm -rf "$T"' EXIT INT TERM
 fail=0
-for f in $S/rt.tl $S/sys.tl $S/u256.tl $S/num.tl $S/lex.tl $S/parse.tl $S/prover.tl $S/check.tl $S/x86.tl $S/flow.tl $S/errs.tl $S/lin.tl $S/aara.tl $S/costw.tl $S/gen0.tl $S/drivers/gen0.tl; do cat "$f"; printf '\n\034'; done > "$T/gen0.src"
+for f in $S/rt.tl $S/sys.tl $S/u256.tl $S/num.tl $S/lex.tl $S/parse.tl $S/prover.tl $S/check.tl $S/flow.tl $S/errs.tl $S/lin.tl $S/aara.tl $S/costw.tl $S/gen0.tl $S/drivers/gen0.tl; do cat "$f"; printf '\n\034'; done > "$T/gen0.src"
 "$TL0C" build0 < "$T/gen0.src" > "$T/gen0" 2> "$T/err" || { echo "FAIL gen0 build: $(head -c 300 "$T/err")"; exit 1; }
 chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER

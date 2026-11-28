@@ -5,7 +5,6 @@ num.tl
 lex.tl
 parse.tl
 interp.tl
-x86.tl
 errs.tl
 prover.tl
 lin.tl
