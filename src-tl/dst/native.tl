@@ -222,6 +222,9 @@ fn dst_stride(op: u64) -> u64 {
     if op >= DST_MAX_OPS {
         rt_fatal(2);
     }
+    if op >= MAX_OPS {
+        rt_fatal(2);
+    }
     return 8 * dst_op_ns[op] + 32 * op_np[op];
 }
 
