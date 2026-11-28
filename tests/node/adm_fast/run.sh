@@ -48,7 +48,7 @@ trap 'rm -rf "$OUT"' EXIT
 fail() { echo "adm_fast: FAIL $*"; exit 1; }
 src() { for x in "$@"; do printf ' src-tl/%s' "$x"; done; }
 C0="rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl"
-"$TLC" build0 $(src $C0 crypto/ecrecover.tl drivers/node_keys.tl) -o "$OUT/keys" > /dev/null
+"$TLC" build0 $(src $C0 sys.tl crypto/ecrecover.tl drivers/node_keys.tl) -o "$OUT/keys" > /dev/null
 "$TLC" build0 $(src $C0 drivers/node_load.tl) -o "$OUT/load" > /dev/null
 if [ -n "${ADMIT_BIN:-}" ]; then
   cp "$ADMIT_BIN" "$OUT/admit"     # a driver built from this tree already

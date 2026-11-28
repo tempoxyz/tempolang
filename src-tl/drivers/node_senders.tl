@@ -16,87 +16,137 @@
 
 // A decoded block's txs: its field 1 (import.tl B_TXS).
 const SW_TXS = 1;
+// MAX_TX hints of 21 bytes
+const SW_HINTS = 1376256;
 
-var hints: u64;
+var sw_hints: [u8; SW_HINTS];
 var w_eof: u64;
+
+// The first newline in inb[max(from, ip) .. in_len), or IN_CAP + 1 when
+// there is none.
+fn w_find(from: u64) -> u64 {
+    let len = in_len;
+    let p = ip;
+    if len > IN_CAP || p > len {
+        exit(3);
+    }
+    let e = from;
+    if e < p {
+        e = p;
+    }
+    while e < len fuel IN_CAP {
+        if inb[e] == '\n' {
+            return e;
+        }
+        e = e + 1;
+    }
+    return IN_CAP + 1;
+}
+
+// Consumed input compacted away (inb[ip..in_len) moved to inb[0..)), then
+// one read appended (w_eof set at EOF or on an error): how far the
+// unconsumed bytes moved. A full buffer (a line of IN_CAP bytes) exits 3.
+fn w_fill() -> u64 {
+    let len = in_len;
+    let p = ip;
+    if len > IN_CAP || p > len {
+        exit(3);
+    }
+    if p > 0 {
+        let n = len - p;
+        let i = 0;
+        while i < n fuel IN_CAP {
+            let s = p + i;
+            if s >= IN_CAP {
+                exit(3);
+            }
+            inb[i] = inb[s];
+            i = i + 1;
+        }
+        len = n;
+        in_len = n;
+        ip = 0;
+    }
+    if len == IN_CAP {
+        exit(3);
+    }
+    let r = vec_read(len);
+    if r == 0 || r > IN_CAP - len {
+        w_eof = 1;
+    } else {
+        in_len = len + r;
+    }
+    return p;
+}
 
 // inb[ip..] up to its newline (or to EOF): returns the line's end, or
 // in_len + 1 at EOF with nothing left. Consumed input is compacted away so
 // a stream of any length fits in inb.
 fn w_line() -> u64 {
     let e = ip;
-    while 1 fuel 1000000000 {
-        while e < in_len fuel IN_CAP {
-            if inb[e] == '\n' {
-                return e;
-            }
-            e = e + 1;
+    let it = 0;
+    while it < 1000000000 fuel 1000000000 {
+        it = it + 1;
+        let f = w_find(e);
+        if f <= IN_CAP {
+            return f;
         }
-        if w_eof == 1 {
-            if ip < in_len {
-                return in_len;
-            }
-            return in_len + 1;
-        }
-        if ip > 0 {
-            let n = in_len - ip;
-            let i = 0;
-            while i < n fuel IN_CAP {
-                inb[i] = inb[ip + i];
-                i = i + 1;
-            }
-            e = e - ip;
-            in_len = n;
-            ip = 0;
-        }
-        if in_len == IN_CAP {
+        let len = in_len;
+        if len > IN_CAP {
             exit(3);
         }
-        let r = read(0, inb, in_len, IN_CAP - in_len);
-        if r == 0 || r > IN_CAP {
-            w_eof = 1;
-        } else {
-            in_len = in_len + r;
+        if w_eof == 1 {
+            if ip < len {
+                return len;
+            }
+            return len + 1;
         }
+        e = wsub(len, w_fill());
     }
-    return in_len + 1;
+    exit(3);
+    return 0;
 }
 
-fn do_r(n: u64) -> u64 {
+// The R line's block, n bytes at rb (a span of RAW_CAP bytes): its N line,
+// or the R line again when it does not decode or has no txs or more than
+// MAX_TX.
+@span(rb, RAW_CAP) @pre(n <= RAW_CAP) fn do_r(rb: u64, n: u64) -> u64 {
     pn = 1;
     codec_err = 0;
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, n);
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, rb, n);
     let nt = 0;
-    if e == 0 && rd_end == raw + n {
-        nt = pl[fld(0, SW_TXS)];
+    let t0 = 0;
+    let txs = fld(0, SW_TXS);
+    if e == 0 && rd_end == rb + n && txs < POOL {
+        nt = pl[txs];
+        t0 = pv[txs];
     }
     if nt == 0 || nt > MAX_TX {
         put('R');
         put(' ');
-        put_hex(raw, n);
+        put_hex(rb, n);
         put('\n');
         return 0;
     }
-    let txs = fld(0, SW_TXS);
     let k = 0;
     while k < nt fuel MAX_TX {
-        let o = hints + k * 21;
-        store8(o, 0);
-        if recover_sender(pv[txs] + k, o + 1) != 0 {
+        let o = k * 21;
+        sw_hints[o] = 0;
+        if recover_sender(wadd(t0, k), mem_sl(bufaddr(sw_hints), SW_HINTS, o + 1, 20)) != 0 {
             let i = 0;
             while i < 21 fuel 21 {
-                store8(o + i, 0);
+                sw_hints[o + i] = 0;
                 i = i + 1;
             }
-            store8(o, 1);
+            sw_hints[o] = 1;
         }
         k = k + 1;
     }
     put('N');
     put(' ');
-    put_hex(hints, nt * 21);
+    put_hex(bufaddr(sw_hints), nt * 21);
     put(' ');
-    put_hex(raw, n);
+    put_hex(rb, n);
     put('\n');
     return 0;
 }
@@ -104,25 +154,36 @@ fn do_r(n: u64) -> u64 {
 fn main() -> u64 {
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
-    raw = arena_alloc(RAW_CAP);
-    tmp = arena_alloc(64);
-    hints = arena_alloc(MAX_TX * 21);
-    while 1 fuel 1000000000 {
+    let rb = nd_alloc(RAW_CAP);
+    raw = rb;
+    tmp = nd_alloc(64);
+    let it = 0;
+    while it < 1000000000 fuel 1000000000 {
+        it = it + 1;
         skip_sp();
         let e = w_line();
-        if e > in_len {
+        let len = in_len;
+        let p = ip;
+        if len > IN_CAP {
+            exit(3);
+        }
+        if e > len {
             break;
         }
-        if inb[ip] == 'R' {
-            ip = ip + 1;
-            let n = get_hex(raw, RAW_CAP);
+        if p < e && inb[p] == 'R' {
+            ip = p + 1;
+            let n = get_hex(rb, RAW_CAP);
             ip = e;
-            do_r(n);
-        } else {
-            while ip < e fuel IN_CAP {
-                put(inb[ip]);
-                ip = ip + 1;
+            if n > RAW_CAP {
+                exit(5);
             }
+            do_r(rb, n);
+        } else {
+            while p < e fuel IN_CAP {
+                put(inb[p]);
+                p = p + 1;
+            }
+            ip = p;
             put('\n');
         }
         flush();
@@ -130,4 +191,4 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;
+
