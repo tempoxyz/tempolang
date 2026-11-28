@@ -21,6 +21,9 @@ const CK_MAX_ATOMS = 64;
 // Slots of a Lin: its constant, then CK_MAX_ATOMS coefficients.
 const CK_LS = 65;
 const CK_DEPTHS = 18;
+// Recursion depth budget of the checker's recursive walks (eval, entry, mark_expr, ...):
+// the call-depth trap (10,000 frames, x86.tl's ASM_MAX_DEPTH) stops them first.
+const CK_REC = 10000;
 // Past any read or write count a path reaches (a limit, not a wrap).
 const CK_BIG = 4294967296;
 const CK_LW = 520;
@@ -754,6 +757,14 @@ fn put_alias() -> u64 {
 
 // KeyRef k of operation op in tl syntax (Program::key_text).
 fn ck_put_key(op: u64, k: u64) -> u64 {
+    return ck_put_key_d(CK_REC, op, k);
+}
+
+// ck_put_key with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn ck_put_key_d(dep: u64, op: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if k < KEY_CONST {
         if op >= MAX_OPS {
             fail(K_LIMIT, 0);
@@ -786,11 +797,11 @@ fn ck_put_key(op: u64, k: u64) -> u64 {
         }
         put_name(st_s[kn_st[n]], st_e[kn_st[n]]);
         put('[');
-        ck_put_key(op, kn_k0[n]);
+        ck_put_key_d(dep - 1, op, kn_k0[n]);
         put(']');
         if kn_k1[n] != NO_KEY {
             put('[');
-            ck_put_key(op, kn_k1[n]);
+            ck_put_key_d(dep - 1, op, kn_k1[n]);
             put(']');
         }
         return 0;
@@ -815,7 +826,7 @@ fn ck_put_key(op: u64, k: u64) -> u64 {
 }
 
 // Restore a record's alias case (ck_record's words 560..) for put_alias.
-fn ck_alias_load(r: u64) -> u64 {
+@span(r, CK_REC_WORDS * 8) fn ck_alias_load(r: u64) -> u64 {
     ck_op = load64(r + 16);
     let r_nt = load64(r + CK_R_NT);
     if r_nt > CK_NTERMS {
@@ -844,7 +855,7 @@ var ck_kf: [u8; 64] = ": cannot prove key  fits in u64 in ";
 // tlc check's u128 write text: BQ ": cannot prove " BQ target BQ " does not
 // overflow u128 in " BQ stmt BQ.
 var ck_u8: [u8; 48] = ": cannot prove  does not overflow u128 in ";
-fn ck_put_u128(r: u64) -> u64 {
+@span(r, CK_REC_WORDS * 8) fn ck_put_u128(r: u64) -> u64 {
     let op = load64(r + 16);
     let s = load64(r + 32);
     put(96);
@@ -884,7 +895,7 @@ fn ck_put_u128(r: u64) -> u64 {
     return 0;
 }
 
-fn ck_put_kfit(r: u64) -> u64 {
+@span(r, CK_REC_WORDS * 8) fn ck_put_kfit(r: u64) -> u64 {
     let op = load64(r + 16);
     put(96);
     let i = 0;
@@ -961,7 +972,7 @@ fn ck_record(kind: u64, line: u64, op: u64, inv: u64, d: u64) -> u64 {
         }
         return 1;
     }
-    let r = arena_alloc(CK_REC_WORDS * 8);
+    let r = rt_alloc(CK_REC_WORDS * 8);
     ck_recs[ck_nrec] = r;
     ck_nrec = ck_nrec + 1;
     store64(r, kind);
@@ -1143,6 +1154,14 @@ fn ck_limit(d: u64) -> u64 {
 // An invariant expression in the all-zero state into Lin d's constant: 1
 // when Rust's eval_const is None.
 fn eval_const(id: u64, d: u64) -> u64 {
+    return eval_const_d(CK_REC, id, d);
+}
+
+// eval_const with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn eval_const_d(dep: u64, id: u64, d: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if d >= CK_WORDS / CK_LW {
         fail(K_LIMIT, 0);
     }
@@ -1161,7 +1180,7 @@ fn eval_const(id: u64, d: u64) -> u64 {
     }
     if k == 9 || k == 10 {
         let t9 = ck_push();
-        let r9 = eval_const(e_a[id], t9);
+        let r9 = eval_const_d(dep - 1, e_a[id], t9);
         if !r9 {
             l_zero(d);
             if k == 9 {
@@ -1185,9 +1204,9 @@ fn eval_const(id: u64, d: u64) -> u64 {
     let t = ck_push();
     let u = ck_push();
     let r = 0;
-    if eval_const(e_a[id], t) {
+    if eval_const_d(dep - 1, e_a[id], t) {
         r = 1;
-    } else if eval_const(e_b[id], u) {
+    } else if eval_const_d(dep - 1, e_b[id], u) {
         r = 1;
     } else {
         l_zero(d);
@@ -1451,6 +1470,14 @@ fn new_atom(d: u64, k: u64, x: u64) -> u64 {
 // value <= max_u64 (max_u128) on Ctx d, else an overflow diagnostic
 // (ck_mwhat 2000 + the key, the map in ck_mst/ck_mk0/ck_mk1).
 fn ck_key_fits(d: u64, st: u64, k0: u64, k1: u64, k: u64) -> u64 {
+    return ck_key_fits_d(CK_REC, d, st, k0, k1, k);
+}
+
+// ck_key_fits with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn ck_key_fits_d(dep: u64, d: u64, st: u64, k0: u64, k1: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -1471,7 +1498,7 @@ fn ck_key_fits(d: u64, st: u64, k0: u64, k1: u64, k: u64) -> u64 {
         if n >= MAX_KNODES {
             fail(K_LIMIT, 0);
         }
-        if entry(d, kn_st[n], kn_k0[n], kn_k1[n]) {
+        if entry_d(dep - 1, d, kn_st[n], kn_k0[n], kn_k1[n]) {
             return 1;
         }
         val = d * CK_PER + CK_EN + ck_out;
@@ -1503,6 +1530,14 @@ fn ck_key_fits(d: u64, st: u64, k0: u64, k1: u64, k: u64) -> u64 {
 
 // 1 if KeyRef k is a cell or scalar key whose state Ctx d has written.
 fn cell_written(d: u64, k: u64) -> u64 {
+    return cell_written_d(CK_REC, d, k);
+}
+
+// cell_written with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn cell_written_d(dep: u64, d: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if k == NO_KEY || k < KEY_CELL {
         return 0;
     }
@@ -1516,7 +1551,7 @@ fn cell_written(d: u64, k: u64) -> u64 {
         if sh >= 64 {
             fail(K_LIMIT, 0);
         }
-        return ((c_wr[d] >> sh) & 1) || cell_written(d, kn_k0[n]) || cell_written(d, kn_k1[n]);
+        return ((c_wr[d] >> sh) & 1) || cell_written_d(dep - 1, d, kn_k0[n]) || cell_written_d(dep - 1, d, kn_k1[n]);
     }
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
@@ -1532,6 +1567,14 @@ fn cell_written(d: u64, k: u64) -> u64 {
 // after a write to its state on this path is a limit (ck_mwhat 1000 + the
 // key).
 fn entry(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
+    return entry_d(CK_REC, d, st, k0, k1);
+}
+
+// entry with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn entry_d(dep: u64, d: u64, st: u64, k0: u64, k1: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if cell_written(d, k0) {
         if k0 > U64_MAX - 1000 {
             fail(K_LIMIT, 0);
@@ -1546,10 +1589,10 @@ fn entry(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
         ck_mwhat = 1000 + k1;
         return ck_limit(d);
     }
-    if ck_key_fits(d, st, k0, k1, k0) {
+    if ck_key_fits_d(dep - 1, d, st, k0, k1, k0) {
         return 1;
     }
-    if ck_key_fits(d, st, k0, k1, k1) {
+    if ck_key_fits_d(dep - 1, d, st, k0, k1, k1) {
         return 1;
     }
     return entry_r(d, st, key_rep(k0), key_rep(k1));
@@ -1559,6 +1602,14 @@ fn entry(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
 // a new entry's pre-state atom gets the per-entry bounds of the keyed
 // invariants (lang2 d).
 fn entry_r(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
+    return entry_r_d(CK_REC, d, st, r0, r1);
+}
+
+// entry_r with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn entry_r_d(dep: u64, d: u64, st: u64, r0: u64, r1: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -1607,10 +1658,10 @@ fn entry_r(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
     c_eat[b] = a;
     l_var(d * CK_PER + CK_EN + n, a);
     c_nent[d] = n + 1;
-    if entry_bounds(d, st, r0, r1) {
+    if entry_bounds_d(dep - 1, d, st, r0, r1) {
         return 1;
     }
-    if kinst_on_entry(d, st, r0, r1) {
+    if kinst_on_entry_d(dep - 1, d, st, r0, r1) {
         return 1;
     }
     ck_out = n;
@@ -1963,6 +2014,14 @@ fn assume_c(d: u64, src: u64, c: u64, op: u64) -> u64 {
 
 // A u256 expression into Lin dst, discharging an obligation per + and -.
 fn eval(d: u64, id: u64, dst: u64) -> u64 {
+    return eval_d(CK_REC, d, id, dst);
+}
+
+// eval with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn eval_d(dep: u64, d: u64, id: u64, dst: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -2072,21 +2131,21 @@ fn eval(d: u64, id: u64, dst: u64) -> u64 {
         return 0;
     }
     if k == 9 || k == 10 {
-        return eval_muldiv(d, id, dst);
+        return eval_muldiv_d(dep - 1, d, id, dst);
     }
     if k == 11 {
-        return eval_mulv(d, id, dst);
+        return eval_mulv_d(dep - 1, d, id, dst);
     }
     if k == 12 {
-        return eval_divv(d, id, dst);
+        return eval_divv_d(dep - 1, d, id, dst);
     }
     let l = ck_push();
     let r = ck_push();
     let v = ck_push();
     let res = 0;
-    if eval(d, e_a[id], l) {
+    if eval_d(dep - 1, d, e_a[id], l) {
         res = 1;
-    } else if eval(d, e_b[id], r) {
+    } else if eval_d(dep - 1, d, e_b[id], r) {
         res = 1;
     } else if k == 5 {
         if l_add(v, l, r) {
@@ -2117,6 +2176,14 @@ fn eval(d: u64, id: u64, dst: u64) -> u64 {
 // lang2 (g): x * C is linear with an overflow obligation; x / D is a fresh
 // quotient q >= 0 with D*q <= x <= D*q + D - 1 (floor).
 fn eval_muldiv(d: u64, id: u64, dst: u64) -> u64 {
+    return eval_muldiv_d(CK_REC, d, id, dst);
+}
+
+// eval_muldiv with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn eval_muldiv_d(dep: u64, d: u64, id: u64, dst: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -2128,7 +2195,7 @@ fn eval_muldiv(d: u64, id: u64, dst: u64) -> u64 {
     let l = ck_push();
     let v = ck_push();
     let res = 0;
-    if eval(d, e_a[id], l) {
+    if eval_d(dep - 1, d, e_a[id], l) {
         res = 1;
     } else if ek[id] == 9 {
         if l_scale(v, l, c) {
@@ -2634,15 +2701,23 @@ fn l_const64(l: u64) -> u64 {
 // guard, and a fresh product atom m with m <= bx * by, m <= bx * y and
 // m <= by * x (when bx, by fit a u64). One obligation.
 fn eval_mulv(d: u64, id: u64, dst: u64) -> u64 {
+    return eval_mulv_d(CK_REC, d, id, dst);
+}
+
+// eval_mulv with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn eval_mulv_d(dep: u64, d: u64, id: u64, dst: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let l = ck_push();
     let r = ck_push();
     let res = 0;
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
-    if eval(d, e_a[id], l) {
+    if eval_d(dep - 1, d, e_a[id], l) {
         res = 1;
-    } else if eval(d, e_b[id], r) {
+    } else if eval_d(dep - 1, d, e_b[id], r) {
         res = 1;
     } else if l_const64(l) {
         if id >= MAX_EXPRS || l >= CK_WORDS / CK_LW {
@@ -2880,6 +2955,9 @@ fn mul_nonlinear(d: u64, id: u64, l: u64, r: u64, dst: u64) -> u64 {
 // upper bound, or apparent key alias is not enough. Keep the existing
 // divisor-nonzero proof and q <= x fact; add no assumption on the input.
 fn div_const_bound(d: u64, divisor: u64, q: u64) -> u64 {
+    if divisor >= CK_NLINS {
+        fail(K_LIMIT, 0);
+    }
     let cs = divisor * CK_LS;
     if !l_is_constant(divisor) || v_neg_sign(cs) || v_is_zero(cs) || v_cmp(cs, CK_MAXL * CK_LS) == 2 {
         return 0;
@@ -2911,6 +2989,14 @@ fn div_const_bound(d: u64, divisor: u64, q: u64) -> u64 {
 // positive constant. Recorded quotients also support q * y and, with a
 // constant C as x, a quotient guard.
 fn eval_divv(d: u64, id: u64, dst: u64) -> u64 {
+    return eval_divv_d(CK_REC, d, id, dst);
+}
+
+// eval_divv with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn eval_divv_d(dep: u64, d: u64, id: u64, dst: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -2921,9 +3007,9 @@ fn eval_divv(d: u64, id: u64, dst: u64) -> u64 {
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
-    if eval(d, e_a[id], l) {
+    if eval_d(dep - 1, d, e_a[id], l) {
         res = 1;
-    } else if eval(d, e_b[id], r) {
+    } else if eval_d(dep - 1, d, e_b[id], r) {
         res = 1;
     } else if l_is_constant(r) && v_is_zero(r * CK_LS) {
         st_obl = ck_inc(st_obl);
@@ -3009,6 +3095,14 @@ fn eval_divv(d: u64, id: u64, dst: u64) -> u64 {
 // Storage reads of evaluating KeyRef k: a cell or scalar key reads its
 // state (an extern is an input, not storage), a node its keys too.
 fn cost_key(k: u64) -> u64 {
+    return cost_key_d(CK_REC, k);
+}
+
+// cost_key with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn cost_key_d(dep: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if k == NO_KEY || k < KEY_CELL {
         return 0;
     }
@@ -3029,11 +3123,19 @@ fn cost_key(k: u64) -> u64 {
     if sn >= MAX_STATES {
         fail(K_LIMIT, 0);
     }
-    return ck_add(ck_add(!st_ext[sn], cost_key(kn_k0[n])), cost_key(kn_k1[n]));
+    return ck_add(ck_add(!st_ext[sn], cost_key_d(dep - 1, kn_k0[n])), cost_key_d(dep - 1, kn_k1[n]));
 }
 
 // Storage reads of evaluating expression id.
 fn cost_expr(id: u64) -> u64 {
+    return cost_expr_d(CK_REC, id);
+}
+
+// cost_expr with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn cost_expr_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -3059,10 +3161,10 @@ fn cost_expr(id: u64) -> u64 {
         return ck_add(ck_add(!st_ext[sa], cost_key(e_b[id])), cost_key(e_c[id]));
     }
     if k == 5 || k == 6 || k == 11 || k == 12 {
-        return ck_add(cost_expr(e_a[id]), cost_expr(e_b[id]));
+        return ck_add(cost_expr_d(dep - 1, e_a[id]), cost_expr_d(dep - 1, e_b[id]));
     }
     if k == 9 || k == 10 {
-        return cost_expr(e_a[id]);
+        return cost_expr_d(dep - 1, e_a[id]);
     }
     return 0;
 }
@@ -3132,10 +3234,18 @@ fn cost_stmt(d: u64, s: u64) -> u64 {
 
 // Mark the cell of map state st at keys k0, k1 read on Ctx d, and its keys.
 fn mark_cell(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
+    return mark_cell_d(CK_REC, d, st, k0, k1);
+}
+
+// mark_cell with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn mark_cell_d(dep: u64, d: u64, st: u64, k0: u64, k1: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if st >= MAX_STATES {
         fail(K_LIMIT, 0);
     }
-    if mark_key(d, k0) || mark_key(d, k1) {
+    if mark_key_d(dep - 1, d, k0) || mark_key_d(dep - 1, d, k1) {
         return 1;
     }
     if st_ext[st] {
@@ -3173,6 +3283,14 @@ fn mark_entry(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
 
 // Mark what evaluating KeyRef k reads (cost_key's reads).
 fn mark_key(d: u64, k: u64) -> u64 {
+    return mark_key_d(CK_REC, d, k);
+}
+
+// mark_key with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn mark_key_d(dep: u64, d: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if k == NO_KEY || k < KEY_CELL {
         return 0;
     }
@@ -3193,11 +3311,19 @@ fn mark_key(d: u64, k: u64) -> u64 {
     if n >= MAX_KNODES {
         fail(K_LIMIT, 0);
     }
-    return mark_cell(d, kn_st[n], kn_k0[n], kn_k1[n]);
+    return mark_cell_d(dep - 1, d, kn_st[n], kn_k0[n], kn_k1[n]);
 }
 
 // Mark what evaluating expression id reads (cost_expr's reads).
 fn mark_expr(d: u64, id: u64) -> u64 {
+    return mark_expr_d(CK_REC, d, id);
+}
+
+// mark_expr with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn mark_expr_d(dep: u64, d: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -3209,10 +3335,10 @@ fn mark_expr(d: u64, id: u64) -> u64 {
         return mark_cell(d, e_a[id], e_b[id], e_c[id]);
     }
     if k == 5 || k == 6 || k == 11 || k == 12 {
-        return mark_expr(d, e_a[id]) || mark_expr(d, e_b[id]);
+        return mark_expr_d(dep - 1, d, e_a[id]) || mark_expr_d(dep - 1, d, e_b[id]);
     }
     if k == 9 || k == 10 {
-        return mark_expr(d, e_a[id]);
+        return mark_expr_d(dep - 1, d, e_a[id]);
     }
     return 0;
 }
@@ -3491,6 +3617,14 @@ var ck_mhi: u64;
 // The maps a linear invariant's expression id sums, each once, in order:
 // an atom for each into c_sumat of Ctx 0 (Checker::run_case).
 fn sum_atoms(id: u64) -> u64 {
+    return sum_atoms_d(CK_REC, id);
+}
+
+// sum_atoms with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn sum_atoms_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -3522,19 +3656,27 @@ fn sum_atoms(id: u64) -> u64 {
         return r;
     }
     if k == 9 || k == 10 {
-        return sum_atoms(e_a[id]);
+        return sum_atoms_d(dep - 1, e_a[id]);
     }
     if k == 5 || k == 6 {
-        if sum_atoms(e_a[id]) {
+        if sum_atoms_d(dep - 1, e_a[id]) {
             return 1;
         }
-        return sum_atoms(e_b[id]);
+        return sum_atoms_d(dep - 1, e_b[id]);
     }
     return 0;
 }
 
 // An invariant expression (scalars and literals) of Ctx d into dst.
 fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
+    return eval_pure_d(CK_REC, d, id, dst);
+}
+
+// eval_pure with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn eval_pure_d(dep: u64, d: u64, id: u64, dst: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -3552,7 +3694,7 @@ fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
     }
     if k == 9 {
         let m = ck_push();
-        let res9 = eval_pure(d, e_a[id], m);
+        let res9 = eval_pure_d(dep - 1, d, e_a[id], m);
         if !res9 && l_scale(dst, m, ck_elimb(id)) {
             res9 = ck_limit(d);
         }
@@ -3561,7 +3703,7 @@ fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
     }
     if k == 10 {
         let m = ck_push();
-        let res10 = eval_pure(d, e_a[id], m);
+        let res10 = eval_pure_d(dep - 1, d, e_a[id], m);
         if !res10 {
             if id >= MAX_EXPRS {
                 fail(K_LIMIT, 0);
@@ -3581,9 +3723,9 @@ fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
     let l = ck_push();
     let r = ck_push();
     let res = 0;
-    if eval_pure(d, e_a[id], l) {
+    if eval_pure_d(dep - 1, d, e_a[id], l) {
         res = 1;
-    } else if eval_pure(d, e_b[id], r) {
+    } else if eval_pure_d(dep - 1, d, e_b[id], r) {
         res = 1;
     } else if k == 5 {
         if l_add(dst, l, r) {
@@ -4139,6 +4281,14 @@ fn exec_assign(d: u64, s: u64) -> u64 {
 
 // Run the statement lists ck_kst[kb .. kb + kn] in order on Ctx d.
 fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
+    return exec_seq_d(CK_REC, d, kb, kn);
+}
+
+// exec_seq with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn exec_seq_d(dep: u64, d: u64, kb: u64, kn: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -4272,7 +4422,7 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     if k >= kn {
                         fail(K_LIMIT, 0);
                     }
-                    let r = exec_seq(d + 1, nb, 1 + (kn - k));
+                    let r = exec_seq_d(dep - 1, d + 1, nb, 1 + (kn - k));
                     ck_ktop = top;
                     if r {
                         return 1;
@@ -4317,7 +4467,7 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                         if k >= kn {
                             fail(K_LIMIT, 0);
                         }
-                        let r = exec_seq(d + 1, nb, 1 + (kn - k));
+                        let r = exec_seq_d(dep - 1, d + 1, nb, 1 + (kn - k));
                         ck_ktop = top;
                         if r {
                             return 1;
@@ -4350,7 +4500,7 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     if k >= kn {
                         fail(K_LIMIT, 0);
                     }
-                    let r = exec_seq(d + 1, nb, 1 + (kn - k));
+                    let r = exec_seq_d(dep - 1, d + 1, nb, 1 + (kn - k));
                     ck_ktop = top;
                     if r {
                         return 1;
@@ -4891,6 +5041,14 @@ const CK_GEN = 3000;
 
 // Assume keyed invariant inv's instance at r on the pre-state of Ctx d.
 fn kinst_assume(d: u64, inv: u64, r: u64) -> u64 {
+    return kinst_assume_d(CK_REC, d, inv, r);
+}
+
+// kinst_assume with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn kinst_assume_d(dep: u64, d: u64, inv: u64, r: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if kinst_mark(d, inv, r) == 1 {
         return 0;
     }
@@ -4903,9 +5061,9 @@ fn kinst_assume(d: u64, inv: u64, r: u64) -> u64 {
             let l = ck_push();
             let rr = ck_push();
             let res = 0;
-            if eval_kinst(d, a_y[k], r, 0, l) {
+            if eval_kinst_d(dep - 1, d, a_y[k], r, 0, l) {
                 res = 1;
-            } else if eval_kinst(d, a_z[k], r, 0, rr) {
+            } else if eval_kinst_d(dep - 1, d, a_z[k], r, 0, rr) {
                 res = 1;
             } else {
                 res = assume_cmp(d, a_x[k], l, rr);
@@ -4924,6 +5082,14 @@ fn kinst_assume(d: u64, inv: u64, r: u64) -> u64 {
 // A new entry of map st at reps r0, r1: assume every keyed invariant that
 // reads st at each of the entry's keys of its bound variable's type.
 fn kinst_on_entry(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
+    return kinst_on_entry_d(CK_REC, d, st, r0, r1);
+}
+
+// kinst_on_entry with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn kinst_on_entry_d(dep: u64, d: u64, st: u64, r0: u64, r1: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let i = 0;
     while i < n_invs fuel MAX_INVS {
         if inv_kind[i] == 2 && !kinv_simple(i, st) {
@@ -4938,12 +5104,12 @@ fn kinst_on_entry(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
             let pm = kinv_pos(i, st);
             if rd {
                 if (pm & 1) && r0 < CK_NTERMS && rep_ty(r0) == inv_vty[i] {
-                    if kinst_assume(d, i, r0) {
+                    if kinst_assume_d(dep - 1, d, i, r0) {
                         return 1;
                     }
                 }
                 if (pm & 2) && r1 != NO_KEY && r1 < CK_NTERMS && r1 != r0 && rep_ty(r1) == inv_vty[i] {
-                    if kinst_assume(d, i, r1) {
+                    if kinst_assume_d(dep - 1, d, i, r1) {
                         return 1;
                     }
                 }
@@ -5000,6 +5166,14 @@ fn kref_rep(d: u64, st: u64, k: u64, r: u64) -> u64 {
 // An invariant expression at instance r on Ctx d: the pre-state value
 // (post 0) or the post-state value (post 1) into dst.
 fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
+    return eval_kinst_d(CK_REC, d, id, r, post, dst);
+}
+
+// eval_kinst with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn eval_kinst_d(dep: u64, d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -5048,7 +5222,7 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
         if r0 == NIL || r1 == NIL {
             return 1;
         }
-        if entry_r(d, st, r0, r1) {
+        if entry_r_d(dep - 1, d, st, r0, r1) {
             return 1;
         }
         let b = d * CK_MAX_ENTRIES + ck_out;
@@ -5144,7 +5318,7 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
     }
     if k == 9 || k == 10 {
         let m = ck_push();
-        let res9 = eval_kinst(d, e_a[id], r, post, m);
+        let res9 = eval_kinst_d(dep - 1, d, e_a[id], r, post, m);
         if !res9 {
             if k == 9 {
                 if id >= MAX_EXPRS {
@@ -5170,9 +5344,9 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
         let l = ck_push();
         let rr2 = ck_push();
         let res = 0;
-        if eval_kinst(d, e_a[id], r, post, l) {
+        if eval_kinst_d(dep - 1, d, e_a[id], r, post, l) {
             res = 1;
-        } else if eval_kinst(d, e_b[id], r, post, rr2) {
+        } else if eval_kinst_d(dep - 1, d, e_b[id], r, post, rr2) {
             res = 1;
         } else if k == 5 {
             if l_add(dst, l, rr2) {
@@ -5207,6 +5381,14 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
 }
 
 fn kinst_global(id: u64) -> u64 {
+    return kinst_global_d(CK_REC, id);
+}
+
+// kinst_global with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn kinst_global_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -5221,16 +5403,24 @@ fn kinst_global(id: u64) -> u64 {
         return e_b[id] != KEY_BOUND;
     }
     if k == 9 || k == 10 {
-        return kinst_global(e_a[id]);
+        return kinst_global_d(dep - 1, e_a[id]);
     }
     if k == 5 || k == 6 {
-        return kinst_global(e_a[id]) || kinst_global(e_b[id]);
+        return kinst_global_d(dep - 1, e_a[id]) || kinst_global_d(dep - 1, e_b[id]);
     }
     return 0;
 }
 
 // 1 if expression id reads map state st (a cell or a keyed sum).
 fn kinst_reads(id: u64, st: u64) -> u64 {
+    return kinst_reads_d(CK_REC, id, st);
+}
+
+// kinst_reads with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn kinst_reads_d(dep: u64, id: u64, st: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -5239,10 +5429,10 @@ fn kinst_reads(id: u64, st: u64) -> u64 {
         return e_a[id] == st;
     }
     if k == 9 || k == 10 {
-        return kinst_reads(e_a[id], st);
+        return kinst_reads_d(dep - 1, e_a[id], st);
     }
     if k == 5 || k == 6 {
-        return kinst_reads(e_a[id], st) || kinst_reads(e_b[id], st);
+        return kinst_reads_d(dep - 1, e_a[id], st) || kinst_reads_d(dep - 1, e_b[id], st);
     }
     return 0;
 }
@@ -5373,6 +5563,14 @@ fn kstep_atoms(d: u64, inv: u64, r: u64, a: u64, ke: u64, post: u64) -> u64 {
 // Key positions the bound variable indexes in map st's cells and keyed
 // sums of expression id: bit 0 the first key, bit 1 the second.
 fn kpos(id: u64, st: u64) -> u64 {
+    return kpos_d(CK_REC, id, st);
+}
+
+// kpos with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn kpos_d(dep: u64, id: u64, st: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -5391,10 +5589,10 @@ fn kpos(id: u64, st: u64) -> u64 {
         return 1;
     }
     if k == 9 || k == 10 {
-        return kpos(e_a[id], st);
+        return kpos_d(dep - 1, e_a[id], st);
     }
     if k == 5 || k == 6 {
-        return kpos(e_a[id], st) | kpos(e_b[id], st);
+        return kpos_d(dep - 1, e_a[id], st) | kpos_d(dep - 1, e_b[id], st);
     }
     return 0;
 }
@@ -5413,6 +5611,14 @@ fn kinv_pos(inv: u64, st: u64) -> u64 {
 
 // 1 if expression id has a Div.
 fn kdiv(id: u64) -> u64 {
+    return kdiv_d(CK_REC, id);
+}
+
+// kdiv with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn kdiv_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -5421,10 +5627,10 @@ fn kdiv(id: u64) -> u64 {
         return 1;
     }
     if k == 9 {
-        return kdiv(e_a[id]);
+        return kdiv_d(dep - 1, e_a[id]);
     }
     if k == 5 || k == 6 {
-        return kdiv(e_a[id]) || kdiv(e_b[id]);
+        return kdiv_d(dep - 1, e_a[id]) || kdiv_d(dep - 1, e_b[id]);
     }
     return 0;
 }
@@ -5446,6 +5652,14 @@ fn kinv_eqs(inv: u64) -> u64 {
 // Ctx d into dst, creating no atoms: an untouched cell or keyed sum
 // changes by 0.
 fn eval_kdelta(d: u64, id: u64, r: u64, dst: u64) -> u64 {
+    return eval_kdelta_d(CK_REC, d, id, r, dst);
+}
+
+// eval_kdelta with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn eval_kdelta_d(dep: u64, d: u64, id: u64, r: u64, dst: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -5526,7 +5740,7 @@ fn eval_kdelta(d: u64, id: u64, r: u64, dst: u64) -> u64 {
         if id >= MAX_EXPRS {
             fail(K_LIMIT, 0);
         }
-        if eval_kdelta(d, e_a[id], r, t) {
+        if eval_kdelta_d(dep - 1, d, e_a[id], r, t) {
             res = 1;
         } else if l_scale(dst, t, ck_elimb(id)) {
             res = ck_limit(d);
@@ -5535,9 +5749,9 @@ fn eval_kdelta(d: u64, id: u64, r: u64, dst: u64) -> u64 {
         if id >= MAX_EXPRS {
             fail(K_LIMIT, 0);
         }
-        if eval_kdelta(d, e_a[id], r, t) {
+        if eval_kdelta_d(dep - 1, d, e_a[id], r, t) {
             res = 1;
-        } else if eval_kdelta(d, e_b[id], r, dd) {
+        } else if eval_kdelta_d(dep - 1, d, e_b[id], r, dd) {
             res = 1;
         } else if k == 5 {
             if l_add(dst, t, dd) {
@@ -5774,6 +5988,14 @@ fn check_keyed2(d: u64, inv: u64) -> u64 {
 // bound variable alone (no sums, scalars or other maps) holds for every
 // entry, so a new entry of st assumes it at its pre-state atom.
 fn entry_bounds(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
+    return entry_bounds_d(CK_REC, d, st, r0, r1);
+}
+
+// entry_bounds with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn entry_bounds_d(dep: u64, d: u64, st: u64, r0: u64, r1: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let i = 0;
     while i < n_invs fuel MAX_INVS {
         if inv_kind[i] == 2 && kinv_simple(i, st) {
@@ -5788,9 +6010,9 @@ fn entry_bounds(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
                         let l = ck_push();
                         let rr = ck_push();
                         let res = 0;
-                        if eval_kinst(d, a_y[k], r, 0, l) {
+                        if eval_kinst_d(dep - 1, d, a_y[k], r, 0, l) {
                             res = 1;
-                        } else if eval_kinst(d, a_z[k], r, 0, rr) {
+                        } else if eval_kinst_d(dep - 1, d, a_z[k], r, 0, rr) {
                             res = 1;
                         } else {
                             res = assume_cmp(d, a_x[k], l, rr);
@@ -5882,11 +6104,19 @@ fn kinv_simple(inv: u64, st: u64) -> u64 {
             }
             n = n + 1;
         } else if sk[s] == 3 {
-            n = n + ck_count_sites(dep - 1, s_c[s], st);
+            let c1 = ck_count_sites(dep - 1, s_c[s], st);
+            if c1 > 1 {
+                return 2;
+            }
+            n = n + c1;
             if n > 1 {
                 return 2;
             }
-            n = n + ck_count_sites(dep - 1, s_d[s], st);
+            let c2 = ck_count_sites(dep - 1, s_d[s], st);
+            if c2 > 1 {
+                return 2;
+            }
+            n = n + c2;
         }
         if n > 1 {
             return 2;
@@ -5957,7 +6187,11 @@ fn run_case() -> u64 {
                 if ap >= MAX_PARAMS || pb >= MAX_ALL_PARAMS || ap >= MAX_ALL_PARAMS - pb {
                     fail(K_LIMIT, 0);
                 }
-                ck_lcap = pa_alen[pb + ap];
+                let pq = pb + ap;
+                if pq >= MAX_ALL_PARAMS {
+                    fail(K_LIMIT, 0);
+                }
+                ck_lcap = pa_alen[pq];
                 if ck_lcap == 0 || ck_lcap > MAX_ALEN {
                     fail(K_LIMIT, 0);
                 }
@@ -6118,6 +6352,14 @@ fn run_entry(body: u64) -> u64 {
 // one type and never two different constants; equal constants must share a
 // class.
 fn partitions(i: u64, used: u64) -> u64 {
+    return partitions_d(CK_REC, i, used);
+}
+
+// partitions with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn partitions_d(dep: u64, i: u64, used: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if i == ck_nt {
         let a = 0;
         while a < ck_nt && a < CK_NTERMS fuel CK_NTERMS {
@@ -6218,7 +6460,7 @@ fn partitions(i: u64, used: u64) -> u64 {
             if g == used {
                 nu = used + 1;
             }
-            if partitions(i + 1, nu) {
+            if partitions_d(dep - 1, i + 1, nu) {
                 return 1;
             }
         }
@@ -6388,4 +6630,3 @@ fn check() -> u64 {
     return tm_k[j];
 }
 
-@legacy;
