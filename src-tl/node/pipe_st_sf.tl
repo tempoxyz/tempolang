@@ -8,11 +8,11 @@
 //     became new32 (the digest only, never its records); 0 when old32 is
 //     not an overlay or new32 is one already.
 
-@trusted("node/state_full.tl's overlay table (@legacy, not checked yet): overlay old32's digest becomes new32 (sf_ov_dig only, never its records); 1 when renamed") fn pp_st_rename(old32: u64, new32: u64) -> u64 {
+@span(old32, 32, new32, 32) fn pp_st_rename(old32: u64, new32: u64) -> u64 {
     let x = sf_find(old32);
-    if x == SF_NONE || sf_find(new32) != SF_NONE {
+    if x >= SF_OV_MAX || sf_find(new32) != SF_NONE {
         return 0;
     }
-    st_cp32(sf_ov_dig + 32 * x, new32);
+    st_cp32(bufaddr(sf_ov_dg) + 32 * x, new32);
     return 1;
 }

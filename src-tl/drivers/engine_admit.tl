@@ -164,10 +164,6 @@ const EA_PC = 1048576;
 @trusted("the state front's state_abort (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted)") fn eal_state_abort() -> u64 { return state_abort(); }
 @trusted("the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted)") fn eal_state_account(a20: u64, bal32: u64, ch32: u64) -> u64 { return state_account(a20, bal32, ch32); }
 @trusted("the state front's state_set_account of the 20 bytes at a20, the 32-byte bal32 and codehash32 (@legacy or trusted)") fn eal_state_set_account(a20: u64, nonce: Nonce, bal32: u64, ch32: u64) -> u64 { return state_set_account(a20, nonce, bal32, ch32); }
-@trusted("node/state_full.tl's state_root into the 32 bytes at out32 (@legacy, not checked yet)") fn eal_state_root(out32: u64) -> u64 { return state_root(out32); }
-@trusted("node/state_full.tl's prestate_reset (@legacy, not checked yet)") fn eal_prestate_reset() -> u64 { return prestate_reset(); }
-@trusted("node/state_full.tl's prestate_account of the 20 bytes at a20, the 32-byte bal32 and code_len bytes of code (@legacy, not checked yet)") fn eal_prestate_account(a20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 { return prestate_account(a20, bal32, nonce, code, code_len); }
-@trusted("node/state_full.tl's prestate_slot of the 20 bytes at a20 and 32-byte key32 and val32 (@legacy, not checked yet)") fn eal_prestate_slot(a20: u64, key32: u64, val32: u64) -> u64 { return prestate_slot(a20, key32, val32); }
 
 // ---- the pool's arena blocks and the checked exec calls -----------------------
 
@@ -490,7 +486,7 @@ fn ea_gen_line() -> u64 {
 }
 
 fn ea_gen_synth() -> u64 {
-    if eal_state_root(bufaddr(ea_e_root)) != IF_OK {
+    if state_root(bufaddr(ea_e_root)) != IF_OK {
         exit(62);
     }
     let i = 0;
@@ -565,10 +561,10 @@ fn ea_gen_synth() -> u64 {
 
 // pathUSD and AlphaUSD balances[a20] := 2^100 (the 20 bytes at the 64-byte a20).
 @span(a20, 64) fn ea_fund(a20: u64) -> u64 {
-    eal_prestate_account(a20, bufaddr(ea_zero), 1, bufaddr(ea_zero), 0);
+    prestate_account(a20, bufaddr(ea_zero), 1, bufaddr(ea_zero), 0);
     hd_map(bufaddr(ea_k), a20, 20, HD_T20_BALANCES);
-    eal_prestate_slot(bufaddr(ea_tok0), bufaddr(ea_k), bufaddr(ea_big));
-    eal_prestate_slot(bufaddr(ea_tok1), bufaddr(ea_k), bufaddr(ea_big));
+    prestate_slot(bufaddr(ea_tok0), bufaddr(ea_k), bufaddr(ea_big));
+    prestate_slot(bufaddr(ea_tok1), bufaddr(ea_k), bufaddr(ea_big));
     return 0;
 }
 
@@ -587,7 +583,7 @@ fn ea_mline() -> u64 {
     get_hex(pc, 32);
     hd_put64be(pb + 56, sl);
     keccak256(pb, 64, pb);
-    eal_prestate_slot(pa, pb, pc);
+    prestate_slot(pa, pb, pc);
     return 0;
 }
 
@@ -607,7 +603,7 @@ fn ea_nline() -> u64 {
     keccak256(pb, 64, pb);
     hd_zero(pc, 32);
     get_hex(pc, 32);
-    eal_prestate_slot(pa, pb, pc);
+    prestate_slot(pa, pb, pc);
     return 0;
 }
 
@@ -646,7 +642,7 @@ fn ea_nline() -> u64 {
     let a = bufaddr(ea_non);
     hd_zero(a, 32);
     store8(a, 0x4e); store8(a + 1, 0x4f); store8(a + 2, 0x4e); store8(a + 3, 0x43); store8(a + 4, 0x45);
-    eal_prestate_slot(a, bufaddr(ea_pb), pc);
+    prestate_slot(a, bufaddr(ea_pb), pc);
     return 0;
 }
 
@@ -1548,19 +1544,22 @@ fn ea_input(want: u64) -> u64 {
                 vt_init();
                 inited = 1;
             }
-            eal_prestate_reset();
+            prestate_reset();
             ea_gen_line();
         } else if tag == 'A' {
             get_hex(bufaddr(ea_pa), 64);
             get_hex(bufaddr(ea_pb), 64);
             let pnonce = get_dec();
             let cl = get_hex(bufaddr(ea_pc), EA_PC);
-            eal_prestate_account(bufaddr(ea_pa), bufaddr(ea_pb), pnonce, bufaddr(ea_pc), cl);
+            if cl > EA_PC {
+                cl = EA_PC;           // get_hex writes at most its cap
+            }
+            prestate_account(bufaddr(ea_pa), bufaddr(ea_pb), pnonce, bufaddr(ea_pc), cl);
         } else if tag == 'S' {
             get_hex(bufaddr(ea_pa), 64);
             get_hex(bufaddr(ea_pb), 64);
             get_hex(bufaddr(ea_pc), EA_PC);
-            eal_prestate_slot(bufaddr(ea_pa), bufaddr(ea_pb), bufaddr(ea_pc));
+            prestate_slot(bufaddr(ea_pa), bufaddr(ea_pb), bufaddr(ea_pc));
         } else if tag == 'F' {
             get_hex(bufaddr(ea_pa), 64);
             ea_fund(bufaddr(ea_pa));
@@ -1625,7 +1624,7 @@ fn main() -> u64 {
     read_in();
     ea_n = ea_input(want);
     // block 0 from the alloc: the voter's tip and the RPC's head
-    eal_prestate_reset();
+    prestate_reset();
     let n0 = ea_gen_synth();
     if vt_anchor(raw, n0) != 0 {
         exit(63);

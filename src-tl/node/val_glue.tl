@@ -689,7 +689,7 @@ fn vg_path_at() -> u64 {
 fn vg_state_file() -> u64 {
     let p = vg_path_at();
     let t0 = sk_now_ms();
-    let e = vgl_prestate_load_file(p);
+    let e = prestate_load_file(p);
     vga_puts(bufaddr(vg_m_node), 16);
     vga_puts(bufaddr(vg_m_sf), 16);
     vga_puts(p, 4096);
@@ -751,7 +751,7 @@ fn vg_state_presize() -> u64 {
         }
         if tag == 'F' {
             ip = k + 1;
-            total = wadd(total, vgl_sf_file_size(vg_path_at()));
+            total = wadd(total, sf_file_size(vg_path_at()));
         } else if tag == 'L' {
             ip = k + 1;
             let a = get_dec();
@@ -857,7 +857,7 @@ fn vg_gen_line() -> u64 {
 fn vg_gen_synth(gen: u64) -> u64 {
     vg_state_files_root();
     // the alloc's root: without the state files (F lines) block 1 runs on
-    if vgl_state_genesis_root(bufaddr(vg_e_root)) != IF_OK {
+    if state_genesis_root(bufaddr(vg_e_root)) != IF_OK {
         vd_die(62);
     }
     let req = nd_alloc(32);
@@ -1364,7 +1364,7 @@ fn node_start(gen: u64) -> u64 {
             get_hex(bufaddr(vga_bh), 64);
             get_dec();
             // ends the genesis load on the first block after it (st_load_done)
-            vgl_prestate_reset();
+            prestate_reset();
             if vg_anchored == 0 && vg_e_on == 1 {
                 vg_gen_synth(gen);
             }
@@ -1378,7 +1378,7 @@ fn node_start(gen: u64) -> u64 {
                 inited = 1;
             }
             num = 0;
-            vgl_prestate_reset();
+            prestate_reset();
             vg_gen_line();
         } else if tag == 'F' {
             vg_state_file();
@@ -1387,12 +1387,15 @@ fn node_start(gen: u64) -> u64 {
             get_hex(pb, 64);
             let pnonce = get_dec();
             let cl = get_hex(pc, 1048576);
-            vgl_prestate_account(pa, pb, pnonce, pc, cl);
+            if cl > 1048576 {
+                cl = 1048576;           // get_hex writes at most its cap
+            }
+            prestate_account(pa, pb, pnonce, pc, cl);
         } else if tag == 'S' {
             get_hex(pa, 64);
             get_hex(pb, 64);
             get_hex(pc, 1048576);
-            vgl_prestate_slot(pa, pb, pc);
+            prestate_slot(pa, pb, pc);
         } else if tag == 'R' {
             let n = get_hex(vg_rawb(), RAW_CAP);
             if vg_anchored == 0 {
@@ -1431,13 +1434,13 @@ fn node_start(gen: u64) -> u64 {
         px_exit(99);   // the old loop's fuel ran out
     }
     if vg_anchored == 0 && vg_e_on == 1 {
-        vgl_prestate_reset();
+        prestate_reset();
         vg_gen_synth(gen);
     }
     if vg_anchored == 0 {
         vd_die(60);
     }
-    vgl_prestate_reset();
+    prestate_reset();
     vg_rpc_anchor();
     if cfail == 0 {
         vg_store_replay();
@@ -4208,7 +4211,7 @@ var vg_m_sdk: [u8; 40] = " disk state ahead of the block store ";
 fn vg_store_replay() -> u64 {
     // STATE_FILES=disk2 and disk3: the node's store already holds the state of every
     // block up to sb; those blocks are anchored, not executed again
-    let sb = vgl_sf_store_block();
+    let sb = sf_store_block();
     if bs_n == 0 || vt_have_tip == 0 {
         if sb > 0 {
             vga_puts(bufaddr(vg_m_node), 16);
@@ -4709,10 +4712,8 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 
 // The legacy files val_glue calls into (each @legacy, not checked yet): one
 // forwarder each, so the glue itself is checked and the trust is counted here.
-@trusted("node/state_full.tl's prestate_load_file (@legacy, not checked yet): reads the NUL-terminated path at p") fn vgl_prestate_load_file(p: u64) -> u64 { return prestate_load_file(p); }
-@trusted("node/state_full.tl's sf_file_size (@legacy, not checked yet): stat(2) of the NUL-terminated path at p") fn vgl_sf_file_size(p: u64) -> u64 { return sf_file_size(p); }
-@trusted("node/state_full.tl's sf_store_block (@legacy, not checked yet)") fn vgl_sf_store_block() -> u64 { return sf_store_block(); }
-@trusted("node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded") fn vgl_sf_bl_root(out32: u64) -> u64 {
+
+@trusted("the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded") fn vgl_sf_bl_root(out32: u64) -> u64 {
     let r = sf_bl_root();
     if r == 0 {
         return 0;
@@ -4720,7 +4721,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     st_cp32(out32, r);
     return 1;
 }
-@trusted("node/state_full.tl's state_genesis_root (@legacy, not checked yet): writes 32 bytes at out32") fn vgl_state_genesis_root(out32: u64) -> u64 { return state_genesis_root(out32); }
+
 @trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn vgl_imp_env(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
 @trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }
 @trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
@@ -4741,9 +4742,6 @@ session Build {
 @trusted("node/propose.tl's pr_sp_build (@legacy, not checked yet)") fn vgl_pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 { return pr_sp_build(parent, view, ts_ms); }
 @trusted("node/propose.tl's pr_spec (@legacy, not checked yet)") fn vgl_pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 { return pr_spec(parent, view, ts, out); }
 @trusted("node/propose.tl's pr_subblock (@legacy, not checked yet)") fn vgl_pr_subblock(parent: u64, view: u64, ts: u64) -> u64 { return pr_subblock(parent, view, ts); }
-@trusted("node/state_full.tl's prestate_account in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 { return prestate_account(addr20, bal32, nonce, code, code_len); }
-@trusted("node/state_full.tl's prestate_reset in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_prestate_reset() -> u64 { return prestate_reset(); }
-@trusted("node/state_full.tl's prestate_slot in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 { return prestate_slot(addr20, key32, val32); }
 @trusted("node/propose.tl's rcw_dispatch (@legacy, not checked yet)") fn vgl_rcw_dispatch() -> u64 { return rcw_dispatch(); }
 @trusted("node/propose.tl's rcw_start (@legacy, not checked yet)") fn vgl_rcw_start(n: u64) -> u64 { return rcw_start(n); }
 @trusted("node/snap.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }

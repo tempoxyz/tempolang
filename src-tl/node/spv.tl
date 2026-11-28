@@ -91,7 +91,7 @@ fn spv_start() -> u64 {
     }
     spv_sb = nd_mmap(SPV_SB);
     spv_eh = nd_alloc(SPV_EH);
-    vpl_ovl_mirror_init();
+    ovl_mirror_init();
     flush();
     na_eflush();
     spv_ppid = nd_getpid();
@@ -278,7 +278,7 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
         } else if spvl_ovl_ws_apply(spv_sb, pn) != IF_OK {
             bad = 1;
         }
-        vpl_state_par_settle();
+        state_par_settle();
     }
     if bad == 1 {
         spv_stale = 1;

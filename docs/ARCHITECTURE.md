@@ -1750,9 +1750,9 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 82.1% of src-tl function lines.
+Ratchet: checked >= 83.4% of src-tl function lines.
 
-Ratchet: legacy files <= 131 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 129 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 81.7% when crypto/secp256k1_jit.tl and its drivers secp256k1_jit_check.tl, ecrecover_bench.tl and ecrecover_batch_bench.tl dropped @legacy (285,401 of 349,099 function lines, 81.75%). Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2214,10 +2214,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_admit.tl` | `eal_state_abort` | the state front's state_abort (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_account` | the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_set_account` | the state front's state_set_account of the 20 bytes at a20, the 32-byte bal32 and codehash32 (@legacy or trusted) |
-| `src-tl/drivers/engine_admit.tl` | `eal_state_root` | node/state_full.tl's state_root into the 32 bytes at out32 (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_prestate_reset` | node/state_full.tl's prestate_reset (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_prestate_account` | node/state_full.tl's prestate_account of the 20 bytes at a20, the 32-byte bal32 and code_len bytes of code (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_prestate_slot` | node/state_full.tl's prestate_slot of the 20 bytes at a20 and 32-byte key32 and val32 (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `ea_k2d` | pl_tw(12) and pl_tw(13) are rpc_pool.tl's 32-byte scratch words: pl_exec's 2D-nonce branch copied line for line (the tx's nonce into nonces[a20][key]) |
 | `src-tl/drivers/engine_admit.tl` | `ea_arg_copy` | argv: copies command-line argument i into the 32-byte ea_args, at most 31 bytes |
 | `src-tl/drivers/engine_admit.tl` | `ea_note` | the state front's arguments: a20 is 0 or a 20-byte address, s32 0 or a 32-byte slot, as node/iface.tl's state calls take them |
@@ -2772,7 +2768,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pipe.tl` | `pp_xbytes` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on n > PR_CAP |
 | `src-tl/node/pipe.tl` | `pp_xbuf` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP |
 | `src-tl/node/pipe_cand.tl` | `ppc_kill_group` | kill(2): SIGKILL of the caller's process group (pid 0); no memory argument |
-| `src-tl/node/pipe_st_sf.tl` | `pp_st_rename` | node/state_full.tl's overlay table (@legacy, not checked yet): overlay old32's digest becomes new32 (sf_ov_dig only, never its records); 1 when renamed |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
@@ -2848,6 +2843,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk3_pfb.tl` | `d3pf_need` | need is node/import.tl's imp_px_need (arena_alloc(IMP_MAX_TX), a byte a tx) the seam passes when nonzero, and k < n <= IMP_MAX_TX its transaction, so need + k maps a byte |
 | `src-tl/node/state_disk3_pftx.tl` | `d3pf_coinbase` | imp_env is node/import.tl's BE_SIZE-byte arena block (imp_init's arena_alloc(BE_SIZE), its only assignment; the arena never frees), nonzero (checked by the caller), and BE_COINBASE + 20 <= BE_SIZE: its 20-byte beneficiary |
 | `src-tl/node/state_disk3_rd.tl` | `d3m_ext` | p is node/spv.tl's state ring or one of its two cursor words as ovl_mirror2 was given them (spv_start's nd_shm mappings: SPV_M2 bytes and the 4096-byte control page, never unmapped), or a record ovl_mirror2_op's caller passes (node/val_rpc.tl spv_post_block: its SPV_OB-byte spv_ob holding wn bytes, and 32 bytes at d32 and par32 inside it) |
+| `src-tl/node/state_full.tl` | `sf_ext` | p is a ring, or one of its cursor words, as ovl_mirror or ovl_mirror2 was given them (node/fpx.tl's fpx_log of FPX_LOG bytes and its fpx_ctl words, node/vpx.tl's vpx_log of VPX_LOG bytes and its vpx_ctl words, node/spv.tl's spv_m2 of SPV_M2 bytes and its two control words: shared mappings made once, never unmapped), n at most the ring's size or 8 |
+| `src-tl/node/state_full.tl` | `sf_sys_open` | open(2) O_RDONLY of the caller's NUL-terminated path (a raw syscall: the kernel reads the path and fails on a bad pointer) |
+| `src-tl/node/state_full.tl` | `sf_sys_stat` | stat(2) of the caller's NUL-terminated path into the 256-byte sf_stb (struct stat is 144 bytes; the kernel reads the path and fails on a bad pointer) |
+| `src-tl/node/state_full.tl` | `sf_unmap` | munmap(2) of the n bytes at p that prestate_bloat_file mapped with mmap(n) (it drops p after) |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |
 | `src-tl/node/val_glue.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to nd_alloc(n + 64) / n + 64 (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
 | `src-tl/node/val_glue.tl` | `vg_gkey` | vg_g_keys is 0 or the 32 * VG_GMAX-byte arena block vg_gossip_line allocated (its only assignment; the arena never frees); halts on 0 and on j >= VG_GMAX |
@@ -2857,11 +2856,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgb_from` | pr_from is 0 or the MP_N * 32-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on 0 and on s >= MP_N |
 | `src-tl/node/val_glue.tl` | `vg_dwbp` | vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0 |
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
-| `src-tl/node/val_glue.tl` | `vgl_prestate_load_file` | node/state_full.tl's prestate_load_file (@legacy, not checked yet): reads the NUL-terminated path at p |
-| `src-tl/node/val_glue.tl` | `vgl_sf_file_size` | node/state_full.tl's sf_file_size (@legacy, not checked yet): stat(2) of the NUL-terminated path at p |
-| `src-tl/node/val_glue.tl` | `vgl_sf_store_block` | node/state_full.tl's sf_store_block (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded |
-| `src-tl/node/val_glue.tl` | `vgl_state_genesis_root` | node/state_full.tl's state_genesis_root (@legacy, not checked yet): writes 32 bytes at out32 |
+| `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded |
 | `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_px_getenv` | node/import.tl's imp_px_getenv (@legacy, not checked yet) |
@@ -2877,9 +2872,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_pr_sp_build` | node/propose.tl's pr_sp_build (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_spec` | node/propose.tl's pr_spec (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_subblock` | node/propose.tl's pr_subblock (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_prestate_account` | node/state_full.tl's prestate_account in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
-| `src-tl/node/val_glue.tl` | `vgl_prestate_reset` | node/state_full.tl's prestate_reset in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
-| `src-tl/node/val_glue.tl` | `vgl_prestate_slot` | node/state_full.tl's prestate_slot in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_rcw_dispatch` | node/propose.tl's rcw_dispatch (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_rcw_start` | node/propose.tl's rcw_start (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_snap_write` | node/snap.tl's snap_write (@legacy, not checked yet) |
@@ -2898,15 +2890,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_imp_execute` | node/import.tl's imp_execute (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_rcw_state` | node/propose.tl's rcw_state (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_committed` | node/val_rpc.tl's vt_committed (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_state_abort` | store/state.tl's state_abort in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
-| `src-tl/node/voter.tl` | `vtx_state_commit` | node/state_full.tl's state_commit (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_ovl_home` | node/state_full.tl's ovl_home (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_ovl_has` | node/state_full.tl's ovl_has (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_ovl_open` | node/state_full.tl's ovl_open (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_ovl_seal` | node/state_full.tl's ovl_seal (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_ovl_drop` | node/state_full.tl's ovl_drop (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_ovl_head` | node/state_full.tl's ovl_head (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_ovl_commit` | node/state_full.tl's ovl_commit (@legacy, not checked yet) |
+| `src-tl/node/voter.tl` | `vtx_state_abort` | the state front's state_abort: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build |
+| `src-tl/node/voter.tl` | `vtx_state_commit` | the state front's state_commit: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build |
+| `src-tl/node/voter.tl` | `vtx_ovl_has` | the state backend's ovl_has for node/vpx.tl and node/pipe.tl: d32 is 32 bytes (vpx_vdig, vpx_vpar and pp_dg slot digests, which carry no span) |
+| `src-tl/node/voter.tl` | `vtx_ovl_open` | the state backend's ovl_open for node/vpx.tl: d32 is 0 (the committed head) or 32 bytes |
+| `src-tl/node/voter.tl` | `vtx_ovl_seal` | the state backend's ovl_seal for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest) |
+| `src-tl/node/voter.tl` | `vtx_ovl_drop` | the state backend's ovl_drop for node/vpx.tl and node/pipe.tl: d32 is 0 (the open block) or 32 bytes |
+| `src-tl/node/voter.tl` | `vtx_ovl_commit` | the state backend's ovl_commit for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest) |
 | `src-tl/node/voter.tl` | `vt_now_ms` | clock_gettime(2) (CLOCK_REALTIME) into vt_ts, the 16-byte arena block vt_init allocates (its only assignment; the arena never frees), read back as ms (seconds * 1000 does not wrap for 584 million years); halts on 0 |
 | `src-tl/node/voter.tl` | `vt_bytes` | p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps |
 | `src-tl/node/voter.tl` | `vtx_hint_flag` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255 |
@@ -2931,10 +2921,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_mmap` | mmap (tl's builtin) of n private bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpx_alloc` | arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpx_nap` | nanosleep(2) of us microseconds (callers pass 50), its timespec the 16-byte vpx_ts |
-| `src-tl/node/vpx.tl` | `vpl_ovl_mirror_init` | node/state_full.tl's ovl_mirror_init (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_ovl_load` | node/state_full.tl's ovl_load (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_state_begin_block` | node/state_full.tl's state_begin_block (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_state_par_settle` | node/state_full.tl's state_par_settle (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_sf_ml_op` | node/state_full.tl's sf_ml_op (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_pdone` | node/import.tl's imp_px_pdone (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_hot` | node/import.tl's imp_px_hot (@legacy, not checked yet) |

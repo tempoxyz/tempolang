@@ -200,7 +200,7 @@ fn vpx_init() -> u64 {
     vpx_pay = vpx_mmap(VPX_BUF);
     vpx_buf = vpx_mmap(VPX_BUF);
     vpx_eh = vpx_alloc(VPX_HDR);
-    vpl_ovl_mirror_init();
+    ovl_mirror_init();
     if vpx_ctl == 0 || vpx_log == 0 {
         imp_px_vpx = 0;
     }
@@ -540,7 +540,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
         vtx_ovl_drop(0);
         return 1;
     }
-    vpl_state_par_settle();
+    state_par_settle();
     return 0;
 }
 
@@ -594,7 +594,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
         imp_trie_open = 0;
     }
     vtx_ovl_drop(0);
-    vpl_state_par_settle();
+    state_par_settle();
     if e == U_PXW {
         return 0;
     }
@@ -683,7 +683,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
         imp_trie_open = 0;
     }
     vtx_ovl_drop(0);
-    vpl_state_par_settle();
+    state_par_settle();
     if e == U_PXW {
         return 0;
     }
@@ -766,14 +766,14 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
                 if vtx_ovl_commit(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
                     vpx_stale = 1;
                 }
-                vpl_state_par_settle();
+                state_par_settle();
             }
         } else if op == 3 && imp_px_vcan == 0 {
             if vpx_stale == 0 {
                 if vtx_ovl_drop(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
                     vpx_stale = 1;
                 }
-                vpl_state_par_settle();
+                state_par_settle();
             }
         } else if op == 4 {
             let g = vpx_ld64(vpx_bufp(), VPX_BUF / 8, 0);
@@ -790,10 +790,8 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
 }
 
 // ---- calls into files not checked yet ----
-@trusted("node/state_full.tl's ovl_mirror_init (@legacy, not checked yet)") fn vpl_ovl_mirror_init() -> u64 { return ovl_mirror_init(); }
 @trusted("node/state_full.tl's ovl_load (@legacy, not checked yet)") fn vpl_ovl_load(p: u64, n: u64) -> u64 { return ovl_load(p, n); }
 @trusted("node/state_full.tl's state_begin_block (@legacy, not checked yet)") fn vpl_state_begin_block(number: u64, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
-@trusted("node/state_full.tl's state_par_settle (@legacy, not checked yet)") fn vpl_state_par_settle() -> u64 { return state_par_settle(); }
 @trusted("node/state_full.tl's sf_ml_op (@legacy, not checked yet)") fn vpl_sf_ml_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return sf_ml_op(op, d32, par32, num, src, wn); }
 @trusted("node/import.tl's imp_px_pdone (@legacy, not checked yet)") fn vpl_imp_px_pdone(w: u64) -> u64 { return imp_px_pdone(w); }
 @trusted("node/import.tl's imp_px_hot (@legacy, not checked yet)") fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
