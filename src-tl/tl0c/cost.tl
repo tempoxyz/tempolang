@@ -1098,7 +1098,7 @@ var ic_isym: [u64; IC_D];
 var ic_iat: [u64; IC_D];
 
 // Clears construct d's linear sums and arms.
-@total fn ic_lclr(d: u64) -> u64 {
+@total fn ic_lin_clr(d: u64) -> u64 {
     if d >= IC_D {
         fail_at(1, 0);
     }
@@ -1125,7 +1125,7 @@ var ic_iat: [u64; IC_D];
 }
 
 // Adds a constant (n instructions, c cycles) to construct d's linear sums.
-@total fn ic_ladd(d: u64, n: u64, c: u64) -> u64 {
+@total fn ic_lin_add(d: u64, n: u64, c: u64) -> u64 {
     if d >= IC_D {
         fail_at(1, 0);
     }
@@ -1135,7 +1135,7 @@ var ic_iat: [u64; IC_D];
 }
 
 // Adds n and c to construct d's coefficient of position q.
-@total fn ic_lco(d: u64, q: u64, n: u64, c: u64) -> u64 {
+@total fn ic_lin_co(d: u64, q: u64, n: u64, c: u64) -> u64 {
     if d >= IC_D || q >= IC_NP {
         fail_at(1, 0);
     }
@@ -1149,7 +1149,7 @@ var ic_iat: [u64; IC_D];
 }
 
 // Whether construct d's sums name a size.
-@total fn ic_lany(d: u64) -> u64 {
+@total fn ic_lin_any(d: u64) -> u64 {
     if d >= IC_D {
         fail_at(1, 0);
     }
@@ -1170,7 +1170,7 @@ var ic_iat: [u64; IC_D];
 
 // Arm d into its if q = d - 1: the coefficient-wise larger (sizes are >= 0,
 // so it bounds both arms).
-@total fn ic_larm(d: u64) -> u64 {
+@total fn ic_lin_arm(d: u64) -> u64 {
     if d >= IC_D || d == 0 {
         fail_at(1, 0);
     }
@@ -1192,19 +1192,19 @@ var ic_iat: [u64; IC_D];
 }
 
 // If q's arms' max into q - 1.
-@total fn ic_lfi(q: u64) -> u64 {
+@total fn ic_lin_fi(q: u64) -> u64 {
     if q >= IC_D || q == 0 {
         fail_at(1, 0);
     }
     let o = q - 1;
-    ic_ladd(o, ic_slm0[q], ic_slmc0[q]);
+    ic_lin_add(o, ic_slm0[q], ic_slmc0[q]);
     let j = 0;
     while j < IC_NP fuel IC_NP {
         let y = q * IC_NP + j;
         if y >= 32768 {
             fail_at(1, 0);
         }
-        ic_lco(o, j, ic_slmk[y], ic_slmck[y]);
+        ic_lin_co(o, j, ic_slmk[y], ic_slmck[y]);
         j = j + 1;
     }
     return 0;
@@ -1214,31 +1214,31 @@ var ic_iat: [u64; IC_D];
 // c + p over a body without a size adds body x c and body to p's
 // coefficient; else the numeric bound m multiplies it all; else none
 // (ic_lbad).
-@total fn ic_lpool(d: u64) -> u64 {
+@total fn ic_lin_pool(d: u64) -> u64 {
     if d >= IC_D || d == 0 {
         fail_at(1, 0);
     }
     let o = d - 1;
     let sp = ic_slp[d];
     let m = ic_smul[d];
-    if sp != 0 && sp <= IC_NP && ic_lany(d) == 0 {
+    if sp != 0 && sp <= IC_NP && ic_lin_any(d) == 0 {
         let c = ic_slpc[d];
-        ic_ladd(o, sf_smul(ic_sl0[d], c), sf_smul(ic_slc0[d], c));
-        ic_lco(o, sp - 1, ic_sl0[d], ic_slc0[d]);
+        ic_lin_add(o, sf_smul(ic_sl0[d], c), sf_smul(ic_slc0[d], c));
+        ic_lin_co(o, sp - 1, ic_sl0[d], ic_slc0[d]);
         return 0;
     }
     if m >= SF_INF {
         ic_lbad = 1;
         return 0;
     }
-    ic_ladd(o, sf_smul(ic_sl0[d], m), sf_smul(ic_slc0[d], m));
+    ic_lin_add(o, sf_smul(ic_sl0[d], m), sf_smul(ic_slc0[d], m));
     let j = 0;
     while j < IC_NP fuel IC_NP {
         let x = d * IC_NP + j;
         if x >= 32768 {
             fail_at(1, 0);
         }
-        ic_lco(o, j, sf_smul(ic_slk[x], m), sf_smul(ic_slck[x], m));
+        ic_lin_co(o, j, sf_smul(ic_slk[x], m), sf_smul(ic_slck[x], m));
         j = j + 1;
     }
     return 0;
@@ -1450,7 +1450,7 @@ var ic_cwa: u64;
 // known: no bound, IC_WARG naming the size), in the linear sums a
 // parameter of f that keeps its value as itself, else its upper bound. An
 // @event callee counts 0.
-fn ic_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
+fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -1533,22 +1533,22 @@ fn ic_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
             }
         }
         if lok && l0 < SF_INF {
-            ic_ladd(d, l0, lc0);
+            ic_lin_add(d, l0, lc0);
             let q = 0;
             while q < IC_NP fuel IC_NP {
                 if q + IC_NP >= 16 {
                     fail_at(1, 0);
                 }
-                ic_lco(d, q, ic_ta[q], ic_ta[q + IC_NP]);
+                ic_lin_co(d, q, ic_ta[q], ic_ta[q + IC_NP]);
                 q = q + 1;
             }
         } else if v < SF_INF {
-            ic_ladd(d, v, vc);
+            ic_lin_add(d, v, vc);
         } else {
             ic_lbad = 1;
         }
     } else if v < SF_INF {
-        ic_ladd(d, v, vc);
+        ic_lin_add(d, v, vc);
     } else {
         ic_lbad = 1;
     }
@@ -1585,7 +1585,7 @@ fn ic_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
     ic_smul[d] = m;
     ic_sprod[d] = sf_smul(ic_sprod[d - 1], m);
     ic_stok[d] = tok;
-    ic_lclr(d);
+    ic_lin_clr(d);
     return 0;
 }
 
@@ -1623,7 +1623,7 @@ fn ic_eval(f: u64) -> u64 {
     ic_sc2[0] = 0;
     ic_smul[0] = 1;
     ic_sprod[0] = 1;
-    ic_lclr(0);
+    ic_lin_clr(0);
     ic_lbad = 0;
     ic_sx = 0;
     let d = 0;
@@ -1656,7 +1656,7 @@ fn ic_eval(f: u64) -> u64 {
             } else if k == IC_LNI {
                 skip = skip - 1;
                 if skip == 0 {
-                    ic_site(f, ksym, ktok, inl, d);
+                    ic_lin_site(f, ksym, ktok, inl, d);
                     if ic_cok == 0 && why == 0 {
                         why = ic_cwhy;
                         wa = ic_cwa;
@@ -1669,7 +1669,7 @@ fn ic_eval(f: u64) -> u64 {
             if p > lp {
                 ic_seg(lp, p);
                 ic_add(d, ic_sn, ic_sc);
-                ic_ladd(d, ic_sn, ic_sc);
+                ic_lin_add(d, ic_sn, ic_sc);
             }
             lp = p;
             skip = 1;
@@ -1679,7 +1679,7 @@ fn ic_eval(f: u64) -> u64 {
         if p > lp {
             ic_seg(lp, p);
             ic_add(d, ic_sn, ic_sc);
-            ic_ladd(d, ic_sn, ic_sc);
+            ic_lin_add(d, ic_sn, ic_sc);
             if ic_sx && why == 0 {
                 why = IC_WCALL2;
                 wa = s;
@@ -1708,12 +1708,12 @@ fn ic_eval(f: u64) -> u64 {
                 if ic_sc2[d] > ic_smc[q] {
                     ic_smc[q] = ic_sc2[d];
                 }
-                ic_larm(d);
+                ic_lin_arm(d);
                 if k == IC_ARM {
                     ic_open(d, IC_ARM, 1, 0);
                 } else {
                     ic_add(q - 1, ic_sm[q], ic_smc[q]);
-                    ic_lfi(q);
+                    ic_lin_fi(q);
                     d = q - 1;
                 }
             }
@@ -1796,11 +1796,11 @@ fn ic_eval(f: u64) -> u64 {
                     ic_note(t * 2 + 1, sf_smul(v, ic_sprod[d - 1]));
                 }
                 ic_add(d - 1, v, sf_smul(ic_sc2[d], m));
-                ic_lpool(d);
+                ic_lin_pool(d);
                 d = d - 1;
             }
         } else if k == IC_CALL {
-            ic_site(f, a, ic_et[e], inl, d);
+            ic_lin_site(f, a, ic_et[e], inl, d);
             if ic_cok == 0 && why == 0 {
                 why = ic_cwhy;
                 wa = ic_cwa;
@@ -1825,7 +1825,7 @@ fn ic_eval(f: u64) -> u64 {
     if p1 > lp {
         ic_seg(lp, p1);
         ic_add(d, ic_sn, ic_sc);
-        ic_ladd(d, ic_sn, ic_sc);
+        ic_lin_add(d, ic_sn, ic_sc);
         if ic_sx && why == 0 {
             why = IC_WCALL2;
             wa = s;
