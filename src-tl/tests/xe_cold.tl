@@ -187,6 +187,9 @@ fn main() -> u64 {
     }
     st_config(64, 4096, 4, 4096);
     st_init();
+    if xs_plan(1024, 4096, 1, 1024) != 0 || xm_open(XO_POP) != 0 {
+        return 3;
+    }
     if xs_open(1024, 4096, 1, 1024) != 0 {
         return 3;
     }

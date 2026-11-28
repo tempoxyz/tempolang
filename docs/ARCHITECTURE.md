@@ -3116,18 +3116,17 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_ring.tl` | `xq_regn` | xq_base[q] maps xq_bytes[q] bytes (xq_mk sets both, their only assignment); q is checked below xq_n and n against xq_bytes[q] (halts otherwise) |
 | `src-tl/xe/xe_ring.tl` | `xq_sl8` | base maps 4096 bytes (its declared span) and off <= 4088 (the precondition), so base + off maps 8 |
 | `src-tl/xe/xe_ring.tl` | `xq_rp` | xq_rp0 is 0 or the 4096-byte private page xo_wof made in xq_roleinit (its only assignment); halts on 0 |
-| `src-tl/xe/xe_st.tl` | `xs_shm` | mmap(2) MAP_SHARED   MAP_ANONYMOUS   MAP_POPULATE (  MAP_HUGETLB when n is a multiple of 2 MiB) of n bytes; when the huge-page mapping fails, the same without MAP_HUGETLB, then madvise(2) MADV_HUGEPAGE and MADV_POPULATE_WRITE (hints; their failure leaves the mapping as is); halts when both mappings fail, so the result maps n zeroed bytes shared with later forks |
 | `src-tl/xe/xe_st.tl` | `xs_pmap` | mmap(2) MAP_PRIVATE   MAP_ANONYMOUS   MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes |
 | `src-tl/xe/xe_st.tl` | `xs_wof` | mmap(2) of one private page, then madvise(2) MADV_WIPEONFORK: every later fork's child sees it zero-filled; halts when either fails |
 | `src-tl/xe/xe_st.tl` | `xs_getpid` | raw syscall: getpid |
-| `src-tl/xe/xe_st.tl` | `xk_ent` | xs_kt is 0 or the XS_KE * xs_kcap-byte shared mapping xs_open made; kid is checked below xs_kcap (a halt otherwise), so the entry lies inside it; halts on 0 |
-| `src-tl/xe/xe_st.tl` | `xs_icell` | xs_ix is 0 or the 8 * xs_icap-byte shared mapping xs_open made (xs_icap a power of two); c is masked by xs_icap - 1; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xk_ent` | xs_kt is 0 or the XS_KE * xs_kcap-byte shared region xs_open took from xe_mem's plan (xm_at); kid is checked below xs_kcap (a halt otherwise), so the entry lies inside it; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xs_icell` | xs_ix is 0 or the 8 * xs_icap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_icap a power of two); c is masked by xs_icap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xs_fqe` | xs_fq is 0 or the 16 * xs_kcap-byte private mapping xs_open made (xs_kcap a power of two); i is masked by xs_kcap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xs_fse` | xs_fs is 0 or the 8 * xs_kcap-byte private mapping xs_open made (xs_kcap a power of two); i is masked by xs_kcap - 1; halts on 0 |
-| `src-tl/xe/xe_st.tl` | `xw_ent` | xs_ws is 0 or the XS_WE * xs_wcap-byte shared mapping xs_open made (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
-| `src-tl/xe/xe_st.tl` | `xw_oldp` | xs_wo is 0 or the 32 * xs_wcap-byte shared mapping xs_open made (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
-| `src-tl/xe/xe_st.tl` | `xs_ctlp` | xs_ctl is 0 or the xs_ctlb-byte shared mapping xs_open made, xs_ctlb >= XS_CTLB; halts on 0 |
-| `src-tl/xe/xe_st.tl` | `xw_slh` | xs_ctl is 0 or the shared mapping of XS_CTLB + xs_nsl * (XS_SLH + xs_slcap * XS_SE) bytes xs_open made; s is checked below xs_nsl (a halt otherwise); halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xw_ent` | xs_ws is 0 or the XS_WE * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xw_oldp` | xs_wo is 0 or the 32 * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xs_ctlp` | xs_ctl is 0 or the xs_ctlb-byte shared region xs_open took from xe_mem's plan (xm_at), xs_ctlb >= XS_CTLB; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xw_slh` | xs_ctl is 0 or the shared region of XS_CTLB + xs_nsl * (XS_SLH + xs_slcap * XS_SE) bytes xs_open took from xe_mem's plan (xm_at); s is checked below xs_nsl (a halt otherwise); halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xw_sle` | as xw_slh, and k masked by xs_slcap - 1 (a power of two), so the entry lies inside slice s |
 | `src-tl/xe/xe_st.tl` | `xs_wp` | xs_wp0 is 0 or the 4096-byte private page xs_wof made in xs_open (its only assignment); halts on 0 |
 | `src-tl/xe/xe_sys.tl` | `xo_populate` | raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a; when the kernel refuses it (before Linux 5.14) rewrites the byte at every 4 KiB step with its own value, which faults the zero-filled pages in unchanged; 1 when the madvise did it |

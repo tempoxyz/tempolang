@@ -52,8 +52,9 @@ const XM_R_WS = 2;      // the kernel's write-set buffers, one per executor (SCH
 const XM_R_AIX = 3;     // the account index: address -> u32 idx (ALLOC)
 const XM_R_KT = 4;      // xe_st.tl's key table (IFACE)
 const XM_R_KIX = 5;     // xe_st.tl's key index (IFACE)
-const XM_R_WR = 6;      // xe_st.tl's write-set ring and old values (IFACE)
+const XM_R_WR = 6;      // xe_st.tl's write-set ring (IFACE)
 const XM_R_CTL = 7;     // xe_st.tl's control page and shard slices (IFACE)
+const XM_R_WO = 8;      // xe_st.tl's write-set old values (IFACE)
 const XM_R_RING = 16;   // rings between stages: 16 .. 31 (TPC)
 
 var xm_roff: [u64; 32];           // region offsets in the mapping
@@ -122,6 +123,14 @@ fn xm_node(id: u64, node: u64) -> u64 {
         exit(XM_HALT);
     }
     return xm_base + xm_roff[id];
+}
+
+// 1 once xm_open mapped the plan.
+@total fn xm_isopen() -> u64 {
+    if xm_base == 0 {
+        return 0;
+    }
+    return 1;
 }
 
 // Region id's planned bytes (0: not planned).

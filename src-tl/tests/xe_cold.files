@@ -8,6 +8,8 @@ store/state_root.tl
 store/lines.tl
 store/kv_rng.tl
 store/state.tl
+xe/xe_sys.tl
+xe/xe_mem.tl
 xe/xe_st.tl
 xe/xe_cold_mem.tl
 tests/xe_cold.tl

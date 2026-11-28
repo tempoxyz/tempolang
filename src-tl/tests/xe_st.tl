@@ -448,6 +448,15 @@ fn main() -> u64 {
         xt_slot[i] = kvr_next(bufaddr(xt_rng)) & 255;
         i = i + 1;
     }
+    if xs_open(XT_KCAP, 1024, 3, 64) == 0 {
+        xt_fail(42, 0, 0);
+    }
+    if xs_plan(XT_KCAP, 1024, 3, 64) != 0 || xm_open(XO_POP) != 0 {
+        xt_fail(43, 0, 0);
+    }
+    if xs_open(XT_KCAP, 2048, 3, 64) == 0 {
+        xt_fail(44, 0, 0);
+    }
     if xs_open(XT_KCAP, 1024, 3, 64) != 0 {
         xt_fail(40, 0, 0);
     }

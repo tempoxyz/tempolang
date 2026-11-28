@@ -110,26 +110,9 @@ var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
 
 // ---- memory ----
 
-// n bytes shared with every process forked after it, faulted in now:
-// MAP_SHARED | MAP_ANONYMOUS | MAP_HUGETLB (2 MiB pages from the reserved
-// pool) when n is a multiple of 2 MiB and the pool has them, else 4 KiB
-// pages with MAP_POPULATE, MADV_HUGEPAGE (a hint) and MADV_POPULATE_WRITE,
-// so the hot path takes no page fault.
-@trusted("mmap(2) MAP_SHARED | MAP_ANONYMOUS | MAP_POPULATE (| MAP_HUGETLB when n is a multiple of 2 MiB) of n bytes; when the huge-page mapping fails, the same without MAP_HUGETLB, then madvise(2) MADV_HUGEPAGE and MADV_POPULATE_WRITE (hints; their failure leaves the mapping as is); halts when both mappings fail, so the result maps n zeroed bytes shared with later forks") @span(return, n) fn xs_shm(n: u64) -> u64 {
-    if n % 2097152 == 0 {
-        let h = syscall6(9, 0, n, 3, 0x48021, wsub(0, 1), 0);
-        if h < 18446744073709547520 {
-            return h;
-        }
-    }
-    let p = syscall6(9, 0, n, 3, 0x8021, wsub(0, 1), 0);
-    if p > 18446744073709547520 {
-        exit(XS_HALT);
-    }
-    syscall6(28, p, n, 14, 0, 0, 0);
-    syscall6(28, p, n, 23, 0, 0, 0);
-    return p;
-}
+// The shared regions are xe_mem's (src-tl/xe/xe_mem.tl): xs_plan plans
+// them, xm_open maps and prefaults them before any fork, xs_open takes
+// them. A process forked later attaches (xm_attach) before its hot loop.
 
 // n private bytes (the owner's own queues), faulted in now.
 @trusted("mmap(2) MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes") @span(return, n) fn xs_pmap(n: u64) -> u64 {
@@ -188,14 +171,14 @@ var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
 // xs_open set once (their only assignment): the index is masked by, or
 // checked against, the capacity, so the entry lies inside the mapping.
 
-@trusted("xs_kt is 0 or the XS_KE * xs_kcap-byte shared mapping xs_open made; kid is checked below xs_kcap (a halt otherwise), so the entry lies inside it; halts on 0") @span(return, XS_KE) fn xk_ent(kid: u64) -> u64 {
+@trusted("xs_kt is 0 or the XS_KE * xs_kcap-byte shared region xs_open took from xe_mem's plan (xm_at); kid is checked below xs_kcap (a halt otherwise), so the entry lies inside it; halts on 0") @span(return, XS_KE) fn xk_ent(kid: u64) -> u64 {
     if xs_kt == 0 || kid == 0 || kid >= xs_kcap {
         exit(XS_HALT);
     }
     return xs_kt + kid * XS_KE;
 }
 
-@trusted("xs_ix is 0 or the 8 * xs_icap-byte shared mapping xs_open made (xs_icap a power of two); c is masked by xs_icap - 1; halts on 0") @span(return, 8) fn xs_icell(c: u64) -> u64 {
+@trusted("xs_ix is 0 or the 8 * xs_icap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_icap a power of two); c is masked by xs_icap - 1; halts on 0") @span(return, 8) fn xs_icell(c: u64) -> u64 {
     if xs_ix == 0 {
         exit(XS_HALT);
     }
@@ -217,21 +200,21 @@ var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
 }
 
 // Ring entry i (a monotonic index, masked), and its old value.
-@trusted("xs_ws is 0 or the XS_WE * xs_wcap-byte shared mapping xs_open made (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0") @span(return, XS_WE) fn xw_ent(i: u64) -> u64 {
+@trusted("xs_ws is 0 or the XS_WE * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0") @span(return, XS_WE) fn xw_ent(i: u64) -> u64 {
     if xs_ws == 0 {
         exit(XS_HALT);
     }
     return xs_ws + XS_WE * (i & (xs_wcap - 1));
 }
 
-@trusted("xs_wo is 0 or the 32 * xs_wcap-byte shared mapping xs_open made (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0") @span(return, 32) fn xw_oldp(i: u64) -> u64 {
+@trusted("xs_wo is 0 or the 32 * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0") @span(return, 32) fn xw_oldp(i: u64) -> u64 {
     if xs_wo == 0 {
         exit(XS_HALT);
     }
     return xs_wo + 32 * (i & (xs_wcap - 1));
 }
 
-@trusted("xs_ctl is 0 or the xs_ctlb-byte shared mapping xs_open made, xs_ctlb >= XS_CTLB; halts on 0") @span(return, XS_CTLB) fn xs_ctlp() -> u64 {
+@trusted("xs_ctl is 0 or the xs_ctlb-byte shared region xs_open took from xe_mem's plan (xm_at), xs_ctlb >= XS_CTLB; halts on 0") @span(return, XS_CTLB) fn xs_ctlp() -> u64 {
     if xs_ctl == 0 {
         exit(XS_HALT);
     }
@@ -239,7 +222,7 @@ var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
 }
 
 // Slice s's header (produced @0, taken @64) and its entry k (masked).
-@trusted("xs_ctl is 0 or the shared mapping of XS_CTLB + xs_nsl * (XS_SLH + xs_slcap * XS_SE) bytes xs_open made; s is checked below xs_nsl (a halt otherwise); halts on 0") @span(return, XS_SLH) fn xw_slh(s: u64) -> u64 {
+@trusted("xs_ctl is 0 or the shared region of XS_CTLB + xs_nsl * (XS_SLH + xs_slcap * XS_SE) bytes xs_open took from xe_mem's plan (xm_at); s is checked below xs_nsl (a halt otherwise); halts on 0") @span(return, XS_SLH) fn xw_slh(s: u64) -> u64 {
     if xs_ctl == 0 || s >= xs_nsl {
         exit(XS_HALT);
     }
@@ -303,12 +286,46 @@ unit XsOwn = xs_own until fork;
     return 1;
 }
 
-// Map every region once, before any fork: kcap keys (a power of two),
-// wcap write-set entries (a power of two), nsl slices of slcap entries
-// each (a power of two). The caller becomes the owner. 0, or 1 when a size
-// is out of range (nothing mapped).
+// Plan the shared regions in xe_mem's plan (src-tl/xe/xe_mem.tl), before
+// xm_open, for kcap keys (a power of two), wcap write-set entries (a power
+// of two) and nsl slices of slcap entries each (a power of two): the key table XM_R_KT, its index XM_R_KIX, the write-set ring
+// XM_R_WR and its old values XM_R_WO, the control page and slices
+// XM_R_CTL, each on its own 2 MiB pages. 0, or 1 (a size out of range, or
+// xm_plan refused one).
+fn xs_plan(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
+    if kcap < 16 || kcap > XS_CAPMAX || kcap & (kcap - 1) != 0 {
+        return 1;
+    }
+    if wcap < 16 || wcap > XS_CAPMAX || wcap & (wcap - 1) != 0 {
+        return 1;
+    }
+    if nsl > XS_SMAX || slcap < 16 || slcap > XS_CAPMAX || slcap & (slcap - 1) != 0 {
+        return 1;
+    }
+    if xm_plan(XM_R_KT, XS_KE * kcap, 2097152) != 0 {
+        return 1;
+    }
+    if xm_plan(XM_R_KIX, 16 * kcap, 2097152) != 0 {
+        return 1;
+    }
+    if xm_plan(XM_R_WR, XS_WE * wcap, 2097152) != 0 {
+        return 1;
+    }
+    if xm_plan(XM_R_WO, 32 * wcap, 2097152) != 0 {
+        return 1;
+    }
+    if xm_plan(XM_R_CTL, XS_CTLB + nsl * (XS_SLH + slcap * XS_SE), 2097152) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Take the regions xs_plan planned, once xm_open mapped them (before any
+// fork), with the same sizes. The caller becomes the owner. 0, or 1 (owner
+// already, a size out of range, the plan not open or planned with other
+// sizes; nothing taken).
 fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
-    if xs_wp0 != 0 {
+    if xs_wp0 != 0 || xm_isopen() == 0 {
         return 1;
     }
     if kcap < 16 || kcap > XS_CAPMAX || kcap & (kcap - 1) != 0 {
@@ -320,10 +337,14 @@ fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
     if nsl > XS_SMAX || slcap < 16 || slcap > XS_CAPMAX || slcap & (slcap - 1) != 0 {
         return 1;
     }
+    let ctlb = XS_CTLB + nsl * (XS_SLH + slcap * XS_SE);
+    if xm_len(XM_R_KT) != XS_KE * kcap || xm_len(XM_R_KIX) != 16 * kcap || xm_len(XM_R_WR) != XS_WE * wcap || xm_len(XM_R_WO) != 32 * wcap || xm_len(XM_R_CTL) != ctlb {
+        return 1;
+    }
     xs_kcap = kcap;
-    xs_kt = xs_shm(XS_KE * kcap);
+    xs_kt = xm_at(XM_R_KT, XS_KE * kcap);
     xs_icap = 2 * kcap;
-    xs_ix = xs_shm(8 * xs_icap);
+    xs_ix = xm_at(XM_R_KIX, 16 * kcap);
     xs_fq = xs_pmap(16 * kcap);
     xs_fs = xs_pmap(8 * kcap);
     let c = 0;
@@ -335,12 +356,12 @@ fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
     // kid 0 is none: class 0 starts at 16
     xs_nx[0] = 16;
     xs_wcap = wcap;
-    xs_ws = xs_shm(XS_WE * wcap);
-    xs_wo = xs_shm(32 * wcap);
+    xs_ws = xm_at(XM_R_WR, XS_WE * wcap);
+    xs_wo = xm_at(XM_R_WO, 32 * wcap);
     xs_nsl = nsl;
     xs_slcap = slcap;
-    xs_ctlb = XS_CTLB + nsl * (XS_SLH + slcap * XS_SE);
-    xs_ctl = xs_shm(xs_ctlb);
+    xs_ctlb = ctlb;
+    xs_ctl = xm_at(XM_R_CTL, ctlb);
     xs_wp0 = xs_wof();
     store64(xs_wp(), 1);
     return 0;
