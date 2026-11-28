@@ -1317,6 +1317,7 @@ fn pl_afirst(a20: u64) -> u64 {
 }
 
 // A free slot, PL_NONE when the pool is full.
+@ensures(pl_nfr <= old(pl_nfr))
 @total fn pl_free_slot() -> u64 {
     // pl_nfr > PL_N never happens (it trapped before)
     if pl_nfr == 0 || pl_nfr > PL_N {
@@ -1335,6 +1336,7 @@ fn pl_rawp(i: u64) -> u64 {
     return pl_raw + i * PL_SMALL;
 }
 
+@ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1)
 fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
     if n > PL_SMALL {
         if pl_big[i] == 0 || pl_bcap[i] < n {
@@ -1405,6 +1407,7 @@ fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
 // state nonce (rpool_on_block, pl_sender_pass), an expiring nonce (no
 // lane), replaced at its nonce (pl_admit), every entry at once (val_rpc
 // pl_sink_more).
+@ensures(pl_count <= old(pl_count) && pl_nfr >= old(pl_nfr))
 @effect(lanegap) fn pl_remove(i: u64) -> u64 {
     if pl_used[i] == 0 {
         return 0;
