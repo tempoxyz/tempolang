@@ -443,11 +443,12 @@ var lv_hdr: u64;
 var lv_rec: u64;
 var lv_rfd: u64;
 var lv_rb: u64;
-var lv_rbn: u64;
+var lv_rb_buf: [u8; 1048640];
+@range(LV_RB) var lv_rbn: u64;
 
-fn lv_rec_flush() -> u64 {
+@total fn lv_rec_flush() -> u64 {
     if lv_rbn > 0 {
-        if sys_write_all(lv_rfd, lv_rb, lv_rbn) {
+        if sys_write_all(lv_rfd, bufaddr(lv_rb_buf), lv_rbn) {
             lv_put(0, 29);
             lv_die(2);
         }
@@ -457,60 +458,97 @@ fn lv_rec_flush() -> u64 {
 }
 
 // Append 8 * k bytes at a to the trace.
-fn lv_rec_bytes(a: u64, k: u64) -> u64 {
-    if lv_rbn + k * 8 > LV_RB {
+// Append the nb bytes at a (a multiple of 8) to the trace.
+@total @span(a, nb) fn lv_rec_bytes(a: u64, nb: u64) -> u64 {
+    if nb > LV_RB - lv_rbn {
         lv_rec_flush();
     }
-    if k * 8 > LV_RB {
-        if sys_write_all(lv_rfd, a, k * 8) {
+    if nb > LV_RB {
+        if sys_write_all(lv_rfd, a, nb) {
             lv_put(0, 29);
             lv_die(2);
         }
         return 0;
     }
-    let i = 0;
-    while i < k fuel LV_RB {
-        store64(lv_rb + lv_rbn + i * 8, load64(a + i * 8));
-        i = i + 1;
+    let o = lv_rbn;
+    if nb > LV_RB - o {
+        lv_die(2);
+        return 0;
     }
-    lv_rbn = lv_rbn + k * 8;
+    let b = bufaddr(lv_rb_buf);
+    let i = 0;
+    while i < nb fuel LV_RB {
+        if nb - i < 8 {
+            break;
+        }
+        let q = o + i;
+        if q > LV_RB {
+            lv_die(2);
+            return 0;
+        }
+        store64(b + q, load64(a + i));
+        i = i + 8;
+    }
+    let e = o + nb;
+    if e > LV_RB {
+        lv_die(2);
+        return 0;
+    }
+    lv_rbn = e;
     return 0;
 }
 
-fn lv_rec_frame(tag: u64, n: u64, w: u64) -> u64 {
-    store64(lv_hdr, tag | (n << 32));
-    lv_rec_bytes(lv_hdr, 1);
-    lv_rec_bytes(w, n * 4);
+@total @span(w, TC_FWB) fn lv_rec_frame(tag: u64, n: u64, w: u64) -> u64 {
+    if n > FW_CAP {
+        lv_die(2);
+        return 0;
+    }
+    store64(bufaddr(lv_hdr_buf), tag | (n << 32));
+    lv_rec_bytes(bufaddr(lv_hdr_buf), 8);
+    lv_rec_bytes(w, n * 32);
     return 0;
 }
 
 // Send the request (tag, n words already at rq_w), read its reply into
 // rp_*, record both, and apply the pair to the tl side. Returns the reply's
 // status; an ERROR reply prints its message and exits 2.
-fn lv_ask(tag: u64, n: u64) -> u64 {
+@total fn lv_ask(tag: u64, n: u64) -> u64 {
+    if n > FW_CAP {
+        lv_die(2);
+        return 0;
+    }
     rq_tag = tag;
     rq_n = n;
-    store64(lv_hdr, tag | (n << 32));
-    if sys_write_all(lv_wfd, lv_hdr, 8) || sys_write_all(lv_wfd, rq_w, n * 32) {
+    store64(bufaddr(lv_hdr_buf), tag | (n << 32));
+    if sys_write_all(lv_wfd, bufaddr(lv_hdr_buf), 8) || sys_write_all(lv_wfd, rp_rqb(), n * 32) {
         lv_put(29, 30);
         lv_die(2);
     }
-    if !tr_frame(rp_w) {
+    if !tr_frame(rp_rpb()) {
         lv_put(59, 27);
         lv_die(2);
     }
     rp_tag = fr_tag;
     rp_n = fr_n;
     if lv_rec {
-        lv_rec_frame(rq_tag, rq_n, rq_w);
-        tc_enc(rq_tag, rp_tag, rp_n, rp_w);
-        lv_rec_frame(tc_tag, tc_n, tc_w);
+        lv_rec_frame(rq_tag, rq_n, rp_rqb());
+        tc_enc(rq_tag, rp_tag, rp_n, rp_rpb());
+        if tc_delta {
+            lv_rec_frame(tc_tag, tc_n, tc_obuf());
+        } else {
+            lv_rec_frame(tc_tag, tc_n, rp_rpb());
+        }
     }
     if rp_tag == 2 {
         lv_put(86, 20);
+        let k = rp_n;
+        if k > FW_CAP {
+            lv_die(2);
+            return 0;
+        }
         let i = 0;
-        while i < rp_n fuel FW_CAP {
-            put_nm(rp_w + i * 32);
+        while i < k fuel FW_CAP {
+            put_nm(lv_rpw(i));
             i = i + 1;
         }
         put('\n');
@@ -592,7 +630,15 @@ var lv_zw: u64;
     return v;
 }
 
-fn lv_universe() -> u64 {
+// Key i of the roles (nrole of them) then the logo URI ids.
+@total @span(return, 32) fn lv_keyw(i: u64, nrole: u64) -> u64 {
+    if i >= nrole {
+        return lv_uriw(i - nrole);
+    }
+    return lv_rolew(i);
+}
+
+@total fn lv_universe() -> u64 {
     if lv_ask(T_UNIVERSE, 0) != 0 || rp_n < 6 {
         lv_put(106, 25);
         lv_die(2);
@@ -604,7 +650,13 @@ fn lv_universe() -> u64 {
     let npol = lv_ucount(4);
     let nsimple = lv_ucount(5);
     let total = 6 + naddr + nrole + nuri + npol + nsimple;
-    if rp_n != total || nrole + nuri > LV_MAX_U || na == 0 || na > naddr || (nsimple == 0 && lv_prog == LV_TIP20) {
+    let nk = nrole + nuri;
+    if nk > LV_MAX_U {
+        lv_put(106, 25);
+        lv_die(2);
+        return 0;
+    }
+    if rp_n != total || na == 0 || na > naddr || (nsimple == 0 && lv_prog == LV_TIP20) {
         lv_put(106, 25);
         lv_die(2);
         return 0;
@@ -627,11 +679,8 @@ fn lv_universe() -> u64 {
     // bytes32 keys: the roles, then the logo URI ids not already there.
     lv_nb32 = 0;
     i = 0;
-    while i < nrole + nuri fuel LV_MAX_U {
-        let w = lv_rolew(i);
-        if i >= nrole {
-            w = lv_uriw(i - nrole);
-        }
+    while i < nk fuel LV_MAX_U {
+        let w = lv_keyw(i, nrole);
         let dup = 0;
         let j = 0;
         while j < lv_nb32 fuel LV_MAX_U {
@@ -678,10 +727,13 @@ fn lv_universe() -> u64 {
 
 // The genesis CELLS request at rq_w: every cell of the program's own state
 // (but those lv_skip names) over the universe; returns its word count.
-fn lv_list() -> u64 {
+@total fn lv_list() -> u64 {
     let n = 0;
     let s = 0;
     while s < n_states fuel MAX_STATES {
+        if s >= MAX_STATES {
+            break;
+        }
         if !st_ext[s] && !lv_skip[s] {
             let n0 = 1;
             if st_kind[s] >= 1 {
@@ -691,6 +743,10 @@ fn lv_list() -> u64 {
             if st_kind[s] == 2 {
                 n1 = lv_dom_n(st_k1ty[s]);
             }
+            if n0 > LV_MAX_U || n1 > LV_MAX_U {
+                lv_die(2);
+                return 0;
+            }
             let i = 0;
             while i < n0 fuel LV_MAX_U {
                 let j = 0;
@@ -698,16 +754,17 @@ fn lv_list() -> u64 {
                     if n >= MAX_CELLS {
                         lv_put(131, 21);
                         lv_die(2);
+                        return 0;
                     }
-                    let w = rq_w + n * 96;
+                    let w = lv_rqw(n * 3);
                     lv_name_src(w, st_s[s], st_e[s]);
-                    lv_wzero(w + 32);
-                    lv_wzero(w + 64);
+                    lv_wzero(lv_rqw(n * 3 + 1));
+                    lv_wzero(lv_rqw(n * 3 + 2));
                     if st_kind[s] >= 1 {
-                        lv_wcopy(w + 32, lv_dom(st_k0ty[s], i));
+                        lv_wcopy(lv_rqw(n * 3 + 1), lv_dom(st_k0ty[s], i));
                     }
                     if st_kind[s] == 2 {
-                        lv_wcopy(w + 64, lv_dom(st_k1ty[s], j));
+                        lv_wcopy(lv_rqw(n * 3 + 2), lv_dom(st_k1ty[s], j));
                     }
                     n = n + 1;
                     j = j + 1;
@@ -716,6 +773,10 @@ fn lv_list() -> u64 {
             }
         }
         s = s + 1;
+    }
+    if n > MAX_CELLS {
+        lv_die(2);
+        return 0;
     }
     return n * 3;
 }
@@ -846,20 +907,32 @@ var lv_ctx: u64;
 
 // The program of a path: its file name without ".tl" (fees.tl is
 // fee_manager); exits 2 on another.
-fn lv_prog_of_path(p: u64) -> u64 {
+@total @span(p, 4097) fn lv_prog_of_path(p: u64) -> u64 {
     let b = 0;
     let e = 0;
-    while load8(p + e) != 0 fuel 4096 {
-        if load8(p + e) == '/' {
+    while e < 4096 fuel 4096 {
+        let c = load8(p + e);
+        if c == 0 {
+            break;
+        }
+        if c == '/' {
             b = e + 1;
         }
         e = e + 1;
     }
+    if e >= 4096 {
+        lv_die(2);
+        return 0;
+    }
     if e >= b + 3 && load8(p + e - 3) == '.' && load8(p + e - 2) == 't' && load8(p + e - 1) == 'l' {
         e = e - 3;
     }
+    if b > e {
+        lv_die(2);
+        return 0;
+    }
     let k = 0;
-    while k < LV_NPROG + 1 fuel 32 {
+    while k <= LV_NPROG fuel 32 {
         let o = 827;
         let n = 4;
         let prog = LV_FEES;
@@ -872,7 +945,13 @@ fn lv_prog_of_path(p: u64) -> u64 {
             let same = 1;
             let i = 0;
             while i < n fuel 32 {
-                if load8(p + b + i) != lv_msgs[o + i] {
+                let q = b + i;
+                let m = o + i;
+                if q >= 4096 || m >= LV_MSG_LEN {
+                    lv_die(2);
+                    return 0;
+                }
+                if load8(p + q) != lv_msgs[m] {
                     same = 0;
                 }
                 i = i + 1;
@@ -984,14 +1063,19 @@ var lv_ts: u64;
 
 
 // rq_w = op's name word, then its arguments from lv_args; returns the count.
-fn lv_op_words(op: u64) -> u64 {
-    lv_name_src(rq_w, op_s[op], op_e[op]);
+@total fn lv_op_words(op: u64) -> u64 {
+    if op >= MAX_OPS {
+        lv_die(2);
+        return 0;
+    }
+    lv_name_src(lv_rqw(0), op_s[op], op_e[op]);
+    let np = op_np[op];
     let p = 0;
-    while p < op_np[op] fuel MAX_PARAMS {
-        lv_wcopy(rq_w + (p + 1) * 32, lv_arg(p));
+    while p < np fuel MAX_PARAMS {
+        lv_wcopy(lv_rqw(p + 1), lv_arg(p));
         p = p + 1;
     }
-    return op_np[op] + 1;
+    return np + 1;
 }
 
 var lv_envs: u64;
@@ -1000,20 +1084,20 @@ var lv_pok: u64;
 var lv_ops_ok: u64;
 var lv_times: u64;
 
-fn lv_time() -> u64 {
-    lv_wsmall(rq_w, lv_ts);
+@total fn lv_time() -> u64 {
+    lv_wsmall(lv_rqw(0), lv_ts);
     lv_ask(T_TIME, 1);
-    lv_times = lv_times + 1;
+    lv_times = wadd(lv_times, 1);
     return 0;
 }
 
 // CELLS (m = 0): the previous list again.
-fn lv_cells() -> u64 {
+@total fn lv_cells() -> u64 {
     return lv_ask(T_CELLS, 0);
 }
 
 // EXTERNS2: with_op sends op's words (lv_args), for externs priced on them.
-fn lv_externs2(op: u64, with_op: u64) -> u64 {
+@total fn lv_externs2(op: u64, with_op: u64) -> u64 {
     let n = 0;
     if with_op {
         n = lv_op_words(op);
@@ -1024,12 +1108,20 @@ fn lv_externs2(op: u64, with_op: u64) -> u64 {
 // WITNESS: op's words with lv_args (its WITNESS arguments left as drawn,
 // such as 0); the reference's reply words go back into lv_args, so the OP
 // that follows carries them.
-fn lv_witness(op: u64) -> u64 {
+@total fn lv_witness(op: u64) -> u64 {
     let n = lv_op_words(op);
     lv_ask(T_WITNESS, n);
+    if op >= MAX_OPS {
+        lv_die(2);
+        return 0;
+    }
+    let np = op_np[op];
     let p = 0;
-    while p < op_np[op] && p + 1 < rp_n fuel MAX_PARAMS {
-        lv_wcopy(lv_arg(p), rp_w + (p + 1) * 32);
+    while p < np fuel MAX_PARAMS {
+        if p + 1 >= rp_n {
+            break;
+        }
+        lv_wcopy(lv_arg(p), lv_rpw(p + 1));
         p = p + 1;
     }
     return 0;
@@ -1037,28 +1129,32 @@ fn lv_witness(op: u64) -> u64 {
 
 // OP: op with lv_args, then nctx context words from lv_ctx; returns the
 // reply's status (0 OK, 1 REVERT).
-fn lv_op(op: u64, nctx: u64) -> u64 {
+@total fn lv_op(op: u64, nctx: u64) -> u64 {
     let n = lv_op_words(op);
+    if nctx > 8 {
+        lv_die(2);
+        return 0;
+    }
     let i = 0;
     while i < nctx fuel 8 {
-        lv_wcopy(rq_w + (n + i) * 32, lv_ctx + i * 32);
+        lv_wcopy(lv_rqw(n + i), lv_ctxw(i));
         i = i + 1;
     }
     let t = lv_ask(T_OP, n + nctx);
     if t == 0 {
-        lv_ops_ok = lv_ops_ok + 1;
+        lv_ops_ok = wadd(lv_ops_ok, 1);
     }
     return t;
 }
 
 // ENV with the kind and three words the generator put at rq_w.
-fn lv_env4() -> u64 {
-    lv_envs = lv_envs + 1;
+@total fn lv_env4() -> u64 {
+    lv_envs = wadd(lv_envs, 1);
     return lv_ask(T_ENV, 4);
 }
 
 // The program's name word at w.
-fn lv_prog_name(w: u64) -> u64 {
+@total @span(w, 32) fn lv_prog_name(w: u64) -> u64 {
     return lv_name(w, lv_pn_o(lv_prog), lv_pn_n(lv_prog));
 }
 
@@ -1248,17 +1344,21 @@ fn lv_init(wfd: u64, rfd: u64, rec: u64) -> u64 {
     lv_gen_init();
     lv_rec = 0;
     if rec != 0 {
-        lv_rfd = syscall6(SYS_OPEN, rec, O_WRONLY_CREAT_TRUNC, 420, 0, 0, 0);
+        lv_rfd = sys_open(rec, O_WRONLY_CREAT_TRUNC, 420);
         if slt(lv_rfd, 0) == 1 {
             lv_put(0, 29);
             lv_die(2);
         }
-        lv_rb = arena_alloc(LV_RB + 64);
+        lv_rb = bufaddr(lv_rb_buf);
         lv_rec = 1;
-        store64(lv_hdr, TC_MAGIC3);
-        lv_rec_bytes(lv_hdr, 1);
+        store64(bufaddr(lv_hdr_buf), TC_MAGIC3);
+        lv_rec_bytes(bufaddr(lv_hdr_buf), 8);
     }
     return 0;
+}
+
+@trusted("calls interp.tl's interp_reset until interp.tl is checked by the compiler swarm") fn lv_interp_reset() -> u64 {
+    return interp_reset();
 }
 
 // One seed: steps steps on fork. Prints "live: T<fork> seed <seed>: N
@@ -1272,17 +1372,17 @@ fn lv_seed(fork: u64, seed: u64, steps: u64) -> u64 {
     let q0 = lv_pok;
     let k0 = lv_ops_ok;
     let t0 = lv_times;
-    interp_reset();
+    lv_interp_reset();
     if rp_native {
         nat_reset();
     }
     lv_rng = seed;
-    lv_wsmall(rq_w, fork);
-    lv_wsmall(rq_w + 32, LV_ACTORS);
+    lv_wsmall(lv_rqw(0), fork);
+    lv_wsmall(lv_rqw(1), LV_ACTORS);
     let nw = 2;
     if lv_prog != LV_TIP20 {
-        lv_prog_name(rq_w + 64);
-        lv_wsmall(rq_w + 96, seed);
+        lv_prog_name(lv_rqw(2));
+        lv_wsmall(lv_rqw(3), seed);
         nw = 4;
     }
     if lv_ask(T_NEW, nw) != 0 {
@@ -1325,7 +1425,7 @@ fn lv_seed(fork: u64, seed: u64, steps: u64) -> u64 {
 // The end of a session: flush the trace, print the native side's "native:
 // N ops, M matched, D divergences (C cells)" when it runs, then the totals
 // as "live: N ops (K ok), M matched, D divergences, P permits (Q ok)".
-fn lv_done() -> u64 {
+@total fn lv_done() -> u64 {
     if lv_rec {
         lv_rec_flush();
         sys_close(lv_rfd);
@@ -1347,7 +1447,7 @@ fn lv_done() -> u64 {
     lv_put(283, 10);
     put_num(lv_pok);
     lv_put(306, 5);
-    return rp_div + rn_div;
+    return wadd(rp_div, rn_div);
 }
 
 @legacy;
