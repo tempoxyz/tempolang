@@ -13,7 +13,7 @@ reps="${1:-2}"; n="${2:-200000}"; runs="${3:-41}"
 out=target/opbench-batch
 mkdir -p "$out"
 files=""
-for f in rt.tl u256.tl num.tl lex.tl parse.tl x86.tl gen.tl dst/store.tl dst/native.tl bench-backend/opbench.tl; do files="$files src-tl/$f"; done
+for f in rt.tl u256.tl num.tl lex.tl parse.tl x86.tl errs.tl gen.tl dst/store.tl dst/native.tl bench-backend/opbench.tl; do files="$files src-tl/$f"; done
 "$TL0" build0 $files -o "$out/opbench"
 pin=""; [ -n "${PIN:-}" ] && pin="taskset -c $PIN"
 i=0

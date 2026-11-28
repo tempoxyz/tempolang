@@ -6,7 +6,7 @@
 // side: a divergence only here is a backend bug.
 //
 // Build after rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl
-// interp.tl sys.tl x86.tl gen.tl.
+// interp.tl sys.tl x86.tl errs.tl gen.tl.
 //
 // State. The native side keeps its own cells in interp.tl's hash table code
 // with its own table (nat_tab, swapped into tab/tab_cap/tab_used around

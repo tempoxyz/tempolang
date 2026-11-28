@@ -1,7 +1,7 @@
 // The tl-ledger x86-64 code generator in tl0: a port of Gen and compile in
 // src/x86.rs over the flat AST of parse.tl, emitting through x86.tl's
-// encoder. Built from rt.tl u256.tl lex.tl parse.tl x86.tl gen.tl and a
-// driver (drivers/gen.tl prints what tlc gen prints; tests/selfhost_gen.rs
+// encoder. Built from rt.tl u256.tl lex.tl parse.tl x86.tl errs.tl gen.tl
+// and a driver (drivers/gen.tl prints what tlc gen prints; tests/selfhost_gen.rs
 // diffs the two byte for byte).
 //
 // The code model is src/x86.rs's: one SysV function per operation,
@@ -44,13 +44,6 @@ const G_IMM = 3;
 const G_LPTR = 9;
 const G_RPTR = 2;
 const G_SCR = 8;
-
-// Every require's error name in order of first appearance (Program::errors),
-// as source ranges, and each require statement's 1-based error index.
-var g_err_s: [u64; MAX_STMTS];
-var g_err_e: [u64; MAX_STMTS];
-@capacity(MAX_STMTS, fatal) var g_n_errs: u64;
-var g_req_k: [u64; MAX_STMTS];
 
 // The current op's slots.
 var g_slot: [u64; G_SLOT_CAP];
@@ -101,51 +94,6 @@ var g_fail_stmt: u64;
         return R10;
     }
     return R11;
-}
-
-// --- Program::errors ---
-
-fn g_errors(st: u64) -> u64 {
-    return g_errors_d(ASM_MAX_DEPTH, st);
-}
-
-// g_errors with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
-@rec(ASM_MAX_DEPTH) fn g_errors_d(dep: u64, st: u64) -> u64 {
-    if dep == 0 {
-        rt_fatal(2);
-    }
-    let fk104 = 0;
-    while fk104 < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
-        if sk[st] == 0 {
-            let k = 0;
-            while k < g_n_errs && !src_eq(g_err_s[k], g_err_e[k], s_c[st], s_d[st]) fuel MAX_STMTS {
-                k = k + 1;
-            }
-            if k == g_n_errs {
-                if g_n_errs == MAX_STMTS {
-                    rt_fatal(30);
-                }
-                g_err_s[g_n_errs] = s_c[st];
-                g_err_e[g_n_errs] = s_d[st];
-                g_n_errs = g_n_errs + 1;
-            }
-            g_req_k[st] = k + 1;
-        } else if sk[st] == 3 {
-            g_errors_d(dep - 1, s_c[st]);
-            g_errors_d(dep - 1, s_d[st]);
-        } else if sk[st] == 4 {
-            // a for loop's body (lang3; gen0 compiles it)
-            g_errors_d(dep - 1, s_c[st]);
-        }
-        st = s_next[st];
-        fk104 = fk104 + 1;
-    }
-    if fk104 >= MAX_STMTS {
-        if st < MAX_STMTS {
-            fail(K_LIMIT, 0);
-        }
-    }
-    return 0;
 }
 
 // --- collect_slots ---

@@ -3,7 +3,7 @@
 // what tlc gen does: first the code as one line of lowercase hex (the bytes
 // tlc gen writes to its output file), then tlc gen's report without the
 // "<out>: " prefix of its first line, the op table and the error table.
-// Built from rt.tl u256.tl lex.tl parse.tl x86.tl gen.tl drivers/gen.tl.
+// Built from rt.tl u256.tl lex.tl parse.tl x86.tl errs.tl gen.tl drivers/gen.tl.
 // A program compile refuses prints "error <message>" and exits 1, the
 // message as tempolang::x86::compile's Err; a parse error prints parse.tl's
 // "error <kind> <line>" and exits 1. tl0 has no type checker yet, so the

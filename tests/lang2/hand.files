@@ -6,6 +6,7 @@ lex.tl
 parse.tl
 interp.tl
 x86.tl
+errs.tl
 gen.tl
 dst/rng.tl
 dst/store.tl

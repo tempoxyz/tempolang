@@ -12,7 +12,7 @@
 // net (transfer minus stub) of the minima, robust to a loaded machine.
 //
 // Built by scripts/opbench.sh from rt.tl u256.tl num.tl lex.tl parse.tl
-// x86.tl gen.tl dst/store.tl dst/native.tl and this file. stdin: the
+// x86.tl errs.tl gen.tl dst/store.tl dst/native.tl and this file. stdin: the
 // program's source (examples/tip20.tl or tip20_core.tl). argv:
 // [n_calls [runs [tf [batch]]]], default 200000 and 41; tf = 1 benches
 // transfer_from (spender pool 3, allowance[1][3] = 2^128) instead. Prints, in hundredths of a ns,
