@@ -9,7 +9,6 @@ check.tl
 interp.tl
 x86.tl
 errs.tl
-gen.tl
 flow.tl
 drivers/interp.tl
 elf.tl

@@ -17,7 +17,7 @@
 // tell the embedder which packed words to load again (metering); they read
 // and write no cell.
 //
-// Method (src-tl/tv.tl's, one level up): both sides run symbolically over
+// Method (the retired src-tl/tv.tl's, one level up): both sides run symbolically over
 // hash-consed u256 terms (arguments, a cell's initial value per state and
 // key terms, constants, +, -, *, /, unknown workspace words). A comparison
 // is one predicate per pair of terms (less, equal, greater; a - b borrows
