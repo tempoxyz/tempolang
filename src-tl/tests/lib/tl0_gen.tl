@@ -47,6 +47,11 @@ const TG_BL0 = 20;
 const TG_NONE = 99;
 const TG_STEPS = 400000;
 const TG_KEEP = 8;
+// Node ids are below TG_NCAP: a mask by TG_NM is the identity on them.
+const TG_NM = 65535;
+// The depth budget of the recursive walks (generation, printing,
+// evaluation): the runtime's call-depth trap (10000 frames) comes first.
+const TG_DEP = 10000;
 
 // Node kinds: expressions.
 const E_NUM = 1;
@@ -151,6 +156,8 @@ const T_NT = 38;
 
 var tg_txt: [u8; 1500] = "fn |return |while | fuel |if | else |break;|continue;|let |: u64|) -> u64 {|ga[|gb[|gs[|].x|].t|adc(|sbb(|carry();|print(|struct S { x: u64, t: u8, }\nvar ga: [u64; 8];\nvar gb: [u8; 8];\nvar gs: [S; 4];\nvar gm: [[u64; 3]; 5];\nvar obuf: [u8; 32];\nfn print(v: u64) -> u64 {\n    let n = 0;\n    let t = v;\n    while 1 fuel 21 {\n        n = n + 1;\n        t = t / 10;\n        if t == 0 { break; }\n    }\n    let i = n;\n    while i > 0 fuel 21 {\n        i = i - 1;\n        obuf[i] = '0' + v % 10;\n        v = v / 10;\n    }\n    obuf[n] = '\\n';\n    write(1, obuf, 0, n + 1);\n    return 0;\n}\n|fn main() -> u64 {\n|@total |wadd(|wsub(|wmul(|mulhi(|rotl(|rotr(|sar(|slt(|neg(|not(|gm[|const |var |@range(|@pre(v0 < |";
 var tg_ts: [u64; 40];
+// Decimal digits of tg_dec and tg_onum.
+var tg_db: [u8; 20];
 var tg_te: [u64; 40];
 var tg_ready: u64;
 
@@ -168,7 +175,7 @@ var tg_par: [u8; TG_NCAP];
 // Functions: parameters, locals (parameters first, then lets, then loop
 // counters), let initializers, body, return value, whether it writes
 // globals or the carry (impure), and its call arguments in main.
-var tg_nf: u64;
+@range(TG_MAXF) var tg_nf: u64;
 var tg_fnp: [u64; TG_MAXF];
 var tg_fnl: [u64; TG_MAXF];
 var tg_fnlets: [u64; TG_MAXF];
@@ -186,7 +193,7 @@ var tg_marg: [u64; 64];
 // Generation state.
 var tg_rs: u64;
 var tg_cf: u64;
-var tg_cl: u64;
+@capacity(TG_MAXL, fatal) var tg_cl: u64;
 @capacity(TG_MAXL, drop) var tg_ncnt: u64;
 var tg_loopd: u64;
 var tg_imp: u64;
@@ -199,7 +206,7 @@ var tg_sdeep: u64;
 // its last entry), which are loop counters (read only), the next block
 // let slot and fresh name number, and the function being printed.
 var tg_vis: [u64; 64];
-var tg_nvis: u64;
+@capacity(TG_FRAME, fatal) var tg_nvis: u64;
 var tg_slcnt: [u64; 64];
 @capacity(TG_FRAME, drop) var tg_nbl: u64;
 var tg_nw: u64;
@@ -261,7 +268,7 @@ fn tg_val() -> u64 {
     }
     if r == 5 {
         let s = tg_below(64);
-        let v = 1 << s;
+        let v = 1 << (s & 63);
         let d = tg_below(3);
         if d == 0 {
             return v;
@@ -297,7 +304,7 @@ fn tg_edge() -> u64 {
     } else if r == 4 {
         v = 0x100;
     } else if r == 5 {
-        v = 1 << tg_below(64);
+        v = 1 << (tg_below(64) & 63);
     }
     if tg_ch(1, 3) {
         v = wsub(0, v);
@@ -317,8 +324,11 @@ fn tg_init() -> u64 {
     let i = 0;
     let k = 0;
     let st = 0;
-    while tg_txt[i] != 0 fuel 1500 {
+    while i < 1500 && tg_txt[i] != 0 fuel 1500 {
         if tg_txt[i] == '|' {
+            if k >= T_NT {
+                exit(6);
+            }
             tg_ts[k] = st;
             tg_te[k] = i;
             k = k + 1;
@@ -337,28 +347,48 @@ fn tg_c1(c: u64) -> u64 {
     if tg_pn == TG_PCAP {
         exit(5);
     }
-    tg_p[tg_pn] = c;
+    tg_p[tg_pn] = c & 255;
     tg_pn = tg_pn + 1;
     return 0;
 }
 
 fn tg_w(t: u64) -> u64 {
+    if t >= T_NT {
+        exit(6);
+    }
     let i = tg_ts[t];
-    while i < tg_te[t] fuel 1500 {
+    let e = tg_te[t];
+    while i < e && i < 1500 fuel 1500 {
         tg_c1(tg_txt[i]);
         i = i + 1;
     }
     return 0;
 }
 
-fn tg_dec(v: u64) -> u64 {
-    let p = 1;
-    while v / p >= 10 fuel 19 {
-        p = p * 10;
+// v's decimal digits into tg_db[20 - n..20]; returns n.
+fn tg_digits(v: u64) -> u64 {
+    let n = 0;
+    let x = v;
+    while n < 20 fuel 20 {
+        tg_db[19 - n] = '0' + x % 10;
+        n = n + 1;
+        x = x / 10;
+        if x == 0 {
+            break;
+        }
     }
-    while p > 0 fuel 20 {
-        tg_c1('0' + v / p % 10);
-        p = p / 10;
+    return n;
+}
+
+fn tg_dec(v: u64) -> u64 {
+    let n = tg_digits(v);
+    if n > 20 {
+        return 0;
+    }
+    let i = 20 - n;
+    while i < 20 fuel 20 {
+        tg_c1(tg_db[i]);
+        i = i + 1;
     }
     return 0;
 }
@@ -366,9 +396,10 @@ fn tg_dec(v: u64) -> u64 {
 fn tg_hex(v: u64) -> u64 {
     tg_c1('0');
     tg_c1('x');
-    let s = 60;
     let started = 0;
-    while 1 fuel 16 {
+    let q = 0;
+    while q < 16 fuel 16 {
+        let s = 60 - 4 * q;
         let d = (v >> s) & 15;
         if d != 0 || started != 0 || s == 0 {
             started = 1;
@@ -380,17 +411,14 @@ fn tg_hex(v: u64) -> u64 {
                 tg_c1('A' + d - 10);
             }
         }
-        if s == 0 {
-            break;
-        }
-        s = s - 4;
+        q = q + 1;
     }
     return 0;
 }
 
 fn tg_ind(d: u64) -> u64 {
     let i = 0;
-    while i < d fuel 64 {
+    while i < d && i < 64 fuel 64 {
         tg_c1(' ');
         tg_c1(' ');
         tg_c1(' ');
@@ -407,8 +435,13 @@ fn tg_name(c: u64, i: u64) -> u64 {
 }
 
 // The name of local slot s of the function being printed.
+// The tg_slnm (and tg_fninit) index of slot s of function f.
+fn tg_si(f: u64, s: u64) -> u64 {
+    return (f & 7) * TG_FRAME + (s & 63);
+}
+
 fn tg_lname(s: u64) -> u64 {
-    let nm = tg_slnm[tg_pf * TG_FRAME + s];
+    let nm = tg_slnm[tg_si(tg_pf, s)];
     tg_name(nm >> 16, nm & 65535);
     return 0;
 }
@@ -429,13 +462,14 @@ fn tg_o1(c: u64) -> u64 {
 }
 
 fn tg_onum(v: u64) -> u64 {
-    let p = 1;
-    while v / p >= 10 fuel 19 {
-        p = p * 10;
+    let n = tg_digits(v);
+    if n > 20 {
+        return 0;
     }
-    while p > 0 fuel 20 {
-        tg_o1('0' + v / p % 10);
-        p = p / 10;
+    let i = 20 - n;
+    while i < 20 fuel 20 {
+        tg_o1(tg_db[i]);
+        i = i + 1;
     }
     tg_o1(10);
     return 0;
@@ -482,10 +516,13 @@ fn tg_num(v: u64) -> u64 {
 }
 
 fn tg_push(slot: u64, name: u64, cnt: u64) -> u64 {
+    if tg_nvis == TG_FRAME {
+        exit(5);
+    }
     tg_vis[tg_nvis] = slot;
     tg_nvis = tg_nvis + 1;
-    tg_slcnt[slot] = cnt;
-    tg_slnm[tg_cf * TG_FRAME + slot] = name;
+    tg_slcnt[slot & 63] = cnt;
+    tg_slnm[tg_si(tg_cf, slot)] = name;
     return 0;
 }
 
@@ -494,12 +531,14 @@ fn tg_rd() -> u64 {
     if tg_nvis == 0 {
         return TG_NONE;
     }
-    let i = tg_below(tg_nvis);
-    let nm = tg_slnm[tg_cf * TG_FRAME + tg_vis[i]];
+    let i = tg_below(tg_nvis) & 63;
+    let nm = tg_slnm[tg_si(tg_cf, tg_vis[i])];
     let j = tg_nvis;
-    while j > i fuel 64 {
+    let t = 0;
+    while t < 64 && j > i fuel 64 {
         j = j - 1;
-        if tg_slnm[tg_cf * TG_FRAME + tg_vis[j]] == nm {
+        t = t + 1;
+        if tg_slnm[tg_si(tg_cf, tg_vis[j])] == nm {
             return tg_vis[j];
         }
     }
@@ -511,7 +550,7 @@ fn tg_wr() -> u64 {
     let t = 0;
     while t < 4 fuel 4 {
         let s = tg_rd();
-        if s != TG_NONE && tg_slcnt[s] == 0 {
+        if s != TG_NONE && tg_slcnt[s & 63] == 0 {
             return s;
         }
         t = t + 1;
@@ -520,19 +559,25 @@ fn tg_wr() -> u64 {
 }
 
 // An array index expression: in range or a value the evaluator repairs.
-fn tg_index(a: u64, d: u64) -> u64 {
+@rec(TG_DEP) fn tg_index(dep: u64, a: u64, d: u64) -> u64 {
+    if dep == 0 {
+        exit(5);
+    }
     if tg_total_mode != 0 || tg_ch(1, 2) {
         return tg_num(tg_below(tg_alen(a)));
     }
-    return tg_expr(d + 1);
+    return tg_expr_r(dep - 1, wadd(d, 1));
 }
 
 // gm's second index.
-fn tg_index2(d: u64) -> u64 {
+@rec(TG_DEP) fn tg_index2(dep: u64, d: u64) -> u64 {
+    if dep == 0 {
+        exit(5);
+    }
     if tg_total_mode != 0 || tg_ch(1, 2) {
         return tg_num(tg_below(3));
     }
-    return tg_expr(d + 1);
+    return tg_expr_r(dep - 1, wadd(d, 1));
 }
 
 fn tg_leaf() -> u64 {
@@ -558,26 +603,29 @@ fn tg_pure_callee() -> u64 {
     if tg_cf == 0 {
         return TG_MAXF;
     }
-    let j = tg_below(tg_cf);
+    let j = tg_below(tg_cf) & 7;
     if tg_fnimp[j] != 0 {
         return TG_MAXF;
     }
     return j;
 }
 
-fn tg_call(f: u64, d: u64) -> u64 {
+@rec(TG_DEP) fn tg_call(dep: u64, f: u64, d: u64) -> u64 {
+    if dep == 0 || f >= TG_MAXF {
+        exit(5);
+    }
     let n = tg_node(E_CALL, f, 0, 0, 0);
     let last = 0;
     let i = 0;
-    while i < tg_fnp[f] fuel 8 {
-        let a = tg_node(E_ARG, 0, tg_expr(d + 2), 0, 0);
+    while i < tg_fnp[f] && i < 8 fuel 8 {
+        let a = tg_node(E_ARG, 0, tg_expr_r(dep - 1, wadd(d, 2)), 0, 0);
         if i == 0 && tg_pre[f] != 0 && tg_ch(7, 8) {
             tg_b[a] = tg_node(E_BIN, O_MOD, tg_b[a], tg_num(tg_pre[f]), 0);
         }
         if last == 0 {
             tg_b[n] = a;
         } else {
-            tg_x[last] = a;
+            tg_x[last & TG_NM] = a;
         }
         last = a;
         i = i + 1;
@@ -586,6 +634,13 @@ fn tg_call(f: u64, d: u64) -> u64 {
 }
 
 fn tg_expr(d: u64) -> u64 {
+    return tg_expr_r(TG_DEP, d);
+}
+
+@rec(TG_DEP) fn tg_expr_r(dep: u64, d: u64) -> u64 {
+    if dep == 0 {
+        exit(5);
+    }
     if d >= tg_maxd || tg_ch(1, 4 + 4 * (tg_skind == 1)) {
         return tg_leaf();
     }
@@ -597,10 +652,10 @@ fn tg_expr(d: u64) -> u64 {
         let op = tg_below(O_N) + 1;
         let safe = tg_total_mode != 0 && (tg_raw == 0 || tg_below(tg_raw) != 0);
         if safe && (op == O_ADD || op == O_SUB || op == O_MUL) {
-            return tg_node(E_IN2, op, tg_expr(d + 1), tg_expr(d + 1), 0);
+            return tg_node(E_IN2, op, tg_expr_r(dep - 1, wadd(d, 1)), tg_expr_r(dep - 1, wadd(d, 1)), 0);
         }
-        let l = tg_expr(d + 1);
-        let rr = tg_expr(d + 1);
+        let l = tg_expr_r(dep - 1, wadd(d, 1));
+        let rr = tg_expr_r(dep - 1, wadd(d, 1));
         if safe && (op == O_DIV || op == O_MOD) {
             rr = tg_node(E_BIN, O_OR, rr, tg_num(1), 0);
         }
@@ -612,47 +667,50 @@ fn tg_expr(d: u64) -> u64 {
         return n;
     }
     if r < 12 {
-        return tg_node(E_NOT, 0, tg_expr(d + 1), 0, 0);
+        return tg_node(E_NOT, 0, tg_expr_r(dep - 1, wadd(d, 1)), 0, 0);
     }
     if r < 15 {
         let i = tg_below(8) + 1;
-        let x = tg_expr(d + 1);
-        let rr = tg_expr(d + 1);
+        let x = tg_expr_r(dep - 1, wadd(d, 1));
+        let rr = tg_expr_r(dep - 1, wadd(d, 1));
         if tg_total_mode != 0 && (i == I_ROTL || i == I_ROTR || i == I_SAR) {
             rr = tg_node(E_BIN, O_AND, rr, tg_num(63), 0);
         }
         return tg_node(E_IN2, i, x, rr, 0);
     }
     if r < 16 {
-        return tg_node(E_IN1, I_NEG + tg_below(2), tg_expr(d + 1), 0, 0);
+        return tg_node(E_IN1, I_NEG + (tg_below(2) & 1), tg_expr_r(dep - 1, wadd(d, 1)), 0, 0);
     }
     if r < 18 {
         let a = tg_below(TG_NA);
-        let ix = tg_index(a, d);
+        let ix = tg_index(dep - 1, a, d);
         let n = tg_node(E_ARR, a, ix, 0, 0);
         if a == A_GM {
-            tg_c[n] = tg_index2(d);
+            tg_c[n] = tg_index2(dep - 1, d);
         }
         return n;
     }
     let f = tg_pure_callee();
     if f < TG_MAXF {
-        return tg_call(f, d);
+        return tg_call(dep - 1, f, d);
     }
     return tg_leaf();
 }
 
 fn tg_set_global(e: u64) -> u64 {
     tg_imp = 1;
-    let g = tg_below(TG_NG);
+    let g = tg_below(TG_NG) & 3;
     if tg_rng[g] != 0 && tg_ch(7, 8) {
-        e = tg_node(E_BIN, O_MOD, e, tg_num(tg_rng[g] + 1), 0);
+        e = tg_node(E_BIN, O_MOD, e, tg_num(wadd(tg_rng[g], 1)), 0);
     }
     return tg_node(S_SET, 1, g, 0, e);
 }
 
 // A statement at nesting depth d.
-fn tg_stmt(d: u64) -> u64 {
+@rec(TG_DEP) fn tg_stmt(dep: u64, d: u64) -> u64 {
+    if dep == 0 {
+        exit(5);
+    }
     let r = tg_below(24);
     if tg_stress != 0 && tg_n > TG_NCAP / 2 {
         r = 0;
@@ -675,10 +733,10 @@ fn tg_stmt(d: u64) -> u64 {
         }
         tg_imp = 1;
         let a = tg_below(TG_NA);
-        let ix = tg_index(a, 0);
+        let ix = tg_index(TG_DEP, a, 0);
         let ix2 = 0;
         if a == A_GM {
-            ix2 = tg_index2(0);
+            ix2 = tg_index2(TG_DEP, 0);
         }
         let v = tg_expr(0);
         if tg_total_mode != 0 && (a == A_GB || a == A_GST) {
@@ -689,12 +747,12 @@ fn tg_stmt(d: u64) -> u64 {
         return n;
     }
     if r < 13 && d < tg_sdeep {
-        let n = tg_node(S_IF, tg_expr(1), tg_block(d + 1), 0, 0);
+        let n = tg_node(S_IF, tg_expr(1), tg_block_r(dep - 1, wadd(d, 1)), 0, 0);
         let k = tg_below(4);
         if k == 1 {
-            tg_c[n] = tg_block(d + 1);
+            tg_c[n] = tg_block_r(dep - 1, wadd(d, 1));
         } else if k == 2 {
-            tg_c[n] = tg_stmt_if(d);
+            tg_c[n] = tg_stmt_if(dep - 1, d);
             tg_d[n] = 1;
         }
         return n;
@@ -703,15 +761,16 @@ fn tg_stmt(d: u64) -> u64 {
         let c = tg_cl + tg_ncnt;
         tg_ncnt = tg_ncnt + 1;
         tg_push(c, ('v' << 16) | c, 1);
-        let bound = tg_below(6);
-        tg_loopd = tg_loopd + 1;
-        let body = tg_block(d + 1);
-        tg_loopd = tg_loopd - 1;
+        let bound = tg_below(6) & 7;
+        let ld = tg_loopd;
+        tg_loopd = wadd(ld, 1);
+        let body = tg_block_r(dep - 1, wadd(d, 1));
+        tg_loopd = ld;
         let fl = bound;
         if tg_total_mode == 0 && bound > 1 && tg_ch(1, 6) {
             fl = bound - 1;
         } else if tg_ch(1, 4) {
-            fl = bound + tg_below(3);
+            fl = bound + (tg_below(3) & 3);
         }
         if fl == 0 {
             fl = 1;
@@ -742,15 +801,15 @@ fn tg_stmt(d: u64) -> u64 {
         let y = tg_expr(1);
         let n = tg_node(S_ADC, a, b, x, y);
         tg_e[n] = tg_expr(2);
-        tg_par[n] = tg_below(2);
+        tg_par[n] = tg_below(2) & 1;
         return n;
     }
     if r < 22 && tg_cf > 0 {
-        let f = tg_below(tg_cf);
+        let f = tg_below(tg_cf) & 7;
         if tg_fnimp[f] != 0 {
             tg_imp = 1;
         }
-        let call = tg_call(f, 1);
+        let call = tg_call(TG_DEP, f, 1);
         let k = tg_below(3);
         // A pure function's result may not be dropped (tl0c/pure.tl).
         if tg_fnimp[f] == 0 {
@@ -771,9 +830,9 @@ fn tg_stmt(d: u64) -> u64 {
         let nm = ('w' << 16) | tg_nw;
         let sh = tg_rd();
         if sh != TG_NONE && tg_ch(1, 2) {
-            nm = tg_slnm[tg_cf * TG_FRAME + sh];
+            nm = tg_slnm[tg_si(tg_cf, sh)];
         } else {
-            tg_nw = tg_nw + 1;
+            tg_nw = wadd(tg_nw, 1);
         }
         tg_push(slot, nm, 0);
         return tg_node(S_LET, slot, init, tg_below(2), 0);
@@ -784,19 +843,29 @@ fn tg_stmt(d: u64) -> u64 {
     return tg_set_global(tg_expr(0));
 }
 
-fn tg_stmt_if(d: u64) -> u64 {
-    let n = tg_node(S_IF, tg_expr(1), tg_block(d + 1), 0, 0);
+@rec(TG_DEP) fn tg_stmt_if(dep: u64, d: u64) -> u64 {
+    if dep == 0 {
+        exit(5);
+    }
+    let n = tg_node(S_IF, tg_expr(1), tg_block_r(dep - 1, wadd(d, 1)), 0, 0);
     let k = tg_below(3);
     if k == 1 {
-        tg_c[n] = tg_block(d + 1);
-    } else if k == 2 && d < tg_sdeep + 1 {
-        tg_c[n] = tg_stmt_if(d + 1);
+        tg_c[n] = tg_block_r(dep - 1, wadd(d, 1));
+    } else if k == 2 && d <= tg_sdeep {
+        tg_c[n] = tg_stmt_if(dep - 1, wadd(d, 1));
         tg_d[n] = 1;
     }
     return n;
 }
 
 fn tg_block(d: u64) -> u64 {
+    return tg_block_r(TG_DEP, d);
+}
+
+@rec(TG_DEP) fn tg_block_r(dep: u64, d: u64) -> u64 {
+    if dep == 0 {
+        exit(5);
+    }
     let n = tg_below(4) + 1;
     if d == 0 {
         n = tg_below(tg_size) + 1;
@@ -805,12 +874,12 @@ fn tg_block(d: u64) -> u64 {
     let last = 0;
     let i = 0;
     let nv = tg_nvis;
-    while i < n fuel 64 {
-        let s = tg_stmt(d);
+    while i < n && i < 64 fuel 64 {
+        let s = tg_stmt(dep - 1, d);
         if last == 0 {
             head = s;
         } else {
-            tg_x[last] = s;
+            tg_x[last & TG_NM] = s;
         }
         last = s;
         i = i + 1;
@@ -823,6 +892,9 @@ fn tg_block(d: u64) -> u64 {
 }
 
 fn tg_function(f: u64) -> u64 {
+    if f >= TG_MAXF {
+        exit(5);
+    }
     tg_cf = f;
     tg_imp = 0;
     tg_ncnt = 0;
@@ -830,9 +902,9 @@ fn tg_function(f: u64) -> u64 {
     tg_nvis = 0;
     tg_nbl = TG_BL0;
     tg_nw = 0;
-    let np = tg_below(4);
+    let np = tg_below(4) & 3;
     if tg_ch(1, 5) {
-        np = tg_below(9);
+        np = tg_below(9) % 9;
     }
     tg_fnp[f] = np;
     tg_cl = np;
@@ -850,9 +922,12 @@ fn tg_function(f: u64) -> u64 {
         nlets = tg_below(4);
     }
     let i = 0;
-    while i < nlets fuel TG_MAXL {
-        tg_fninit[f * TG_FRAME + i] = tg_expr(1);
+    while i < nlets && i < TG_MAXL fuel TG_MAXL {
+        tg_fninit[tg_si(f, i)] = tg_expr(1);
         tg_push(tg_cl, ('v' << 16) | tg_cl, 0);
+        if tg_cl == TG_MAXL {
+            exit(5);
+        }
         tg_cl = tg_cl + 1;
         i = i + 1;
     }
@@ -863,7 +938,7 @@ fn tg_function(f: u64) -> u64 {
     tg_fnimp[f] = tg_imp;
     tg_fntot[f] = tg_total_mode;
     i = 0;
-    while i < np fuel 8 {
+    while i < np && i < 8 fuel 8 {
         tg_marg[f * 8 + i] = tg_val();
         i = i + 1;
     }
@@ -954,6 +1029,13 @@ fn tg_opstr(op: u64) -> u64 {
 }
 
 fn tg_parr(a: u64, ix: u64, ix2: u64) -> u64 {
+    return tg_parr_r(TG_DEP, a, ix, ix2);
+}
+
+@rec(TG_DEP) fn tg_parr_r(dep: u64, a: u64, ix: u64, ix2: u64) -> u64 {
+    if dep == 0 {
+        exit(5);
+    }
     if a == A_GA {
         tg_w(T_GA);
     } else if a == A_GB {
@@ -963,11 +1045,11 @@ fn tg_parr(a: u64, ix: u64, ix2: u64) -> u64 {
     } else {
         tg_w(T_GS);
     }
-    tg_pe(ix, 0, 0);
+    tg_pe_r(dep - 1, ix, 0, 0);
     if a == A_GM {
         tg_c1(']');
         tg_c1('[');
-        tg_pe(ix2, 0, 0);
+        tg_pe_r(dep - 1, ix2, 0, 0);
         tg_c1(']');
     } else if a == A_GSX {
         tg_w(T_DX);
@@ -982,6 +1064,13 @@ fn tg_parr(a: u64, ix: u64, ix2: u64) -> u64 {
 // Expression n as the operand of an operator of level lv (right: 1 for a
 // right operand, where an equal level needs parentheses too).
 fn tg_pe(n: u64, lv: u64, right: u64) -> u64 {
+    return tg_pe_r(TG_DEP, n, lv, right);
+}
+
+@rec(TG_DEP) fn tg_pe_r(dep: u64, n: u64, lv: u64, right: u64) -> u64 {
+    if dep == 0 || n >= TG_NCAP {
+        exit(5);
+    }
     let k = tg_k[n];
     if k == E_BIN {
         let my = tg_lvl(tg_a[n]);
@@ -989,9 +1078,9 @@ fn tg_pe(n: u64, lv: u64, right: u64) -> u64 {
         if p {
             tg_c1('(');
         }
-        tg_pe(tg_b[n], my, 0);
+        tg_pe_r(dep - 1, tg_b[n], my, 0);
         tg_opstr(tg_a[n]);
-        tg_pe(tg_c[n], my, 1);
+        tg_pe_r(dep - 1, tg_c[n], my, 1);
         if p {
             tg_c1(')');
         }
@@ -1014,7 +1103,7 @@ fn tg_pe(n: u64, lv: u64, right: u64) -> u64 {
         return 0;
     }
     if k == E_ARR {
-        tg_parr(tg_a[n], tg_b[n], tg_c[n]);
+        tg_parr_r(dep - 1, tg_a[n], tg_b[n], tg_c[n]);
         return 0;
     }
     if k == E_KON {
@@ -1024,27 +1113,27 @@ fn tg_pe(n: u64, lv: u64, right: u64) -> u64 {
     if k == E_NOT {
         tg_c1('!');
         let b = tg_b[n];
-        if tg_k[b] == E_BIN {
+        if tg_k[b & TG_NM] == E_BIN {
             tg_c1('(');
-            tg_pe(b, 0, 0);
+            tg_pe_r(dep - 1, b, 0, 0);
             tg_c1(')');
         } else {
-            tg_pe(b, 10, 0);
+            tg_pe_r(dep - 1, b, 10, 0);
         }
         return 0;
     }
     if k == E_IN2 {
-        tg_w(T_IN0 + tg_a[n] - 1);
-        tg_pe(tg_b[n], 0, 0);
+        tg_w((tg_a[n] & 15) + T_IN0 - 1);
+        tg_pe_r(dep - 1, tg_b[n], 0, 0);
         tg_c1(',');
         tg_c1(' ');
-        tg_pe(tg_c[n], 0, 0);
+        tg_pe_r(dep - 1, tg_c[n], 0, 0);
         tg_c1(')');
         return 0;
     }
     if k == E_IN1 {
-        tg_w(T_IN0 + tg_a[n] - 1);
-        tg_pe(tg_b[n], 0, 0);
+        tg_w((tg_a[n] & 15) + T_IN0 - 1);
+        tg_pe_r(dep - 1, tg_b[n], 0, 0);
         tg_c1(')');
         return 0;
     }
@@ -1053,52 +1142,66 @@ fn tg_pe(n: u64, lv: u64, right: u64) -> u64 {
     tg_c1('(');
     let a = tg_b[n];
     let first = 1;
-    while a != 0 fuel 8 {
+    let q = 0;
+    while q < 8 && a != 0 fuel 8 {
+        q = q + 1;
         if first == 0 {
             tg_c1(',');
             tg_c1(' ');
         }
         first = 0;
-        tg_pe(tg_b[a], 0, 0);
-        a = tg_x[a];
+        tg_pe_r(dep - 1, tg_b[a & TG_NM], 0, 0);
+        a = tg_x[a & TG_NM];
     }
     tg_c1(')');
     return 0;
 }
 
-fn tg_pblock(s: u64, d: u64) -> u64 {
-    while s != 0 fuel 1000 {
-        tg_pstmt(s, d);
-        s = tg_x[s];
+@rec(TG_DEP) fn tg_pblock(dep: u64, s: u64, d: u64) -> u64 {
+    if dep == 0 {
+        exit(5);
+    }
+    let q = 0;
+    while q < 1000 && s != 0 fuel 1000 {
+        q = q + 1;
+        let t = s & TG_NM;
+        tg_pstmt(dep - 1, t, d);
+        s = tg_x[t];
     }
     return 0;
 }
 
-fn tg_pif(s: u64, d: u64) -> u64 {
+@rec(TG_DEP) fn tg_pif(dep: u64, s: u64, d: u64) -> u64 {
+    if dep == 0 || s >= TG_NCAP {
+        exit(5);
+    }
     tg_w(T_IF);
     tg_pe(tg_a[s], 0, 0);
     tg_c1(' ');
     tg_c1('{');
     tg_c1(10);
-    tg_pblock(tg_b[s], d + 1);
+    tg_pblock(dep - 1, tg_b[s], wadd(d, 1));
     tg_ind(d);
     tg_c1('}');
     if tg_c[s] != 0 {
         tg_w(T_ELSE);
         if tg_d[s] != 0 {
-            tg_pif(tg_c[s], d);
+            tg_pif(dep - 1, tg_c[s], d);
             return 0;
         }
         tg_c1('{');
         tg_c1(10);
-        tg_pblock(tg_c[s], d + 1);
+        tg_pblock(dep - 1, tg_c[s], wadd(d, 1));
         tg_ind(d);
         tg_c1('}');
     }
     return 0;
 }
 
-fn tg_pstmt(s: u64, d: u64) -> u64 {
+@rec(TG_DEP) fn tg_pstmt(dep: u64, s: u64, d: u64) -> u64 {
+    if dep == 0 || s >= TG_NCAP {
+        exit(5);
+    }
     let k = tg_k[s];
     tg_ind(d);
     if k == S_SET {
@@ -1114,7 +1217,7 @@ fn tg_pstmt(s: u64, d: u64) -> u64 {
         tg_pe(tg_d[s], 0, 0);
         tg_c1(';');
     } else if k == S_IF {
-        tg_pif(s, d);
+        tg_pif(dep - 1, s, d);
     } else if k == S_LOOP {
         let c = tg_a[s];
         tg_name('v', c);
@@ -1134,7 +1237,7 @@ fn tg_pstmt(s: u64, d: u64) -> u64 {
         tg_c1(' ');
         tg_c1('{');
         tg_c1(10);
-        tg_ind(d + 1);
+        tg_ind(wadd(d, 1));
         tg_name('v', c);
         tg_eq();
         tg_name('v', c);
@@ -1144,7 +1247,7 @@ fn tg_pstmt(s: u64, d: u64) -> u64 {
         tg_c1('1');
         tg_c1(';');
         tg_c1(10);
-        tg_pblock(tg_c[s], d + 1);
+        tg_pblock(dep - 1, tg_c[s], wadd(d, 1));
         tg_ind(d);
         tg_c1('}');
     } else if k == S_BRK {
@@ -1154,7 +1257,9 @@ fn tg_pstmt(s: u64, d: u64) -> u64 {
     } else if k == S_RET {
         if tg_a[s] == 0 {
             tg_w(T_RET);
-            tg_pn = tg_pn - 1;
+            if tg_pn > 0 {
+                tg_pn = tg_pn - 1;
+            }
         } else {
             tg_w(T_RET);
             tg_pe(tg_a[s], 0, 0);
@@ -1204,6 +1309,9 @@ fn tg_pstmt(s: u64, d: u64) -> u64 {
 }
 
 fn tg_pfn(f: u64) -> u64 {
+    if f >= TG_MAXF {
+        exit(5);
+    }
     tg_pf = f;
     if tg_pre[f] != 0 {
         tg_w(T_PRE);
@@ -1218,7 +1326,7 @@ fn tg_pfn(f: u64) -> u64 {
     tg_name('f', f);
     tg_c1('(');
     let i = 0;
-    while i < tg_fnp[f] fuel 8 {
+    while i < tg_fnp[f] && i < 8 fuel 8 {
         if i > 0 {
             tg_c1(',');
             tg_c1(' ');
@@ -1229,9 +1337,10 @@ fn tg_pfn(f: u64) -> u64 {
     }
     tg_w(T_ARROW);
     tg_c1(10);
-    let np = tg_fnp[f];
+    let np = tg_fnp[f] & 15;
+    let nl = tg_fnl[f];
     i = 0;
-    while i < tg_fnl[f] - np fuel TG_MAXL {
+    while np + i < nl && i < TG_MAXL fuel TG_MAXL {
         tg_ind(1);
         tg_w(T_LET);
         tg_name('v', np + i);
@@ -1240,7 +1349,7 @@ fn tg_pfn(f: u64) -> u64 {
         }
         tg_eq();
         if i < tg_fnlets[f] {
-            tg_pe(tg_fninit[f * TG_FRAME + i], 0, 0);
+            tg_pe(tg_fninit[tg_si(f, i)], 0, 0);
         } else {
             tg_c1('0');
         }
@@ -1248,7 +1357,7 @@ fn tg_pfn(f: u64) -> u64 {
         tg_c1(10);
         i = i + 1;
     }
-    tg_pblock(tg_fnb[f], 1);
+    tg_pblock(TG_DEP, tg_fnb[f], 1);
     tg_ind(1);
     tg_w(T_RET);
     tg_pe(tg_fnr[f], 0, 0);
@@ -1275,7 +1384,7 @@ fn tg_pmain() -> u64 {
         tg_name('f', f);
         tg_c1('(');
         let i = 0;
-        while i < tg_fnp[f] fuel 8 {
+        while i < tg_fnp[f] && i < 8 fuel 8 {
             if i > 0 {
                 tg_c1(',');
                 tg_c1(' ');
@@ -1298,7 +1407,7 @@ fn tg_pmain() -> u64 {
     let a = 0;
     while a < 4 fuel 4 {
         let i = 0;
-        while i < tg_alen(a) fuel 8 {
+        while i < tg_alen(a) && i < 8 fuel 8 {
             tg_ind(1);
             tg_w(T_PRINT);
             tg_parr(a, tg_num(i), 0);
@@ -1338,8 +1447,8 @@ fn tg_pmain() -> u64 {
 // ---- evaluation ----
 var tv_loc: [u64; 1024];
 var tv_astk: [u64; 1024];
-var tv_asp: u64;
-var tv_fp: u64;
+@range(1024) var tv_asp: u64;
+@range(960) var tv_fp: u64;
 var tv_g: [u64; 4];
 var tv_arr: [u64; 48];
 var tv_trap: u64;
@@ -1361,7 +1470,7 @@ fn tv_bin(n: u64, op: u64, x: u64, y: u64) -> u64 {
         if wadd(x, y) < x {
             return tv_trapat(n, 1);
         }
-        return x + y;
+        return wadd(x, y);
     }
     if op == O_SUB {
         if y > x {
@@ -1454,7 +1563,10 @@ fn tv_in2(n: u64, i: u64, x: u64, y: u64) -> u64 {
     return sar(x, y);
 }
 
-fn tv_expr(n: u64) -> u64 {
+@rec(TG_DEP) fn tv_expr(dep: u64, n: u64) -> u64 {
+    if dep == 0 || n >= TG_NCAP {
+        exit(7);
+    }
     if tv_trap != 0 {
         return 0;
     }
@@ -1468,37 +1580,42 @@ fn tv_expr(n: u64) -> u64 {
         return tg_a[n];
     }
     if k == E_LOC {
-        return tv_loc[tv_fp + tg_a[n]];
+        return tv_loc[tv_fp + (tg_a[n] & 63)];
     }
     if k == E_GLB {
-        return tv_g[tg_a[n]];
+        return tv_g[tg_a[n] & 3];
     }
     if k == E_KON {
-        return tg_kv[tg_a[n]];
+        return tg_kv[tg_a[n] & 3];
     }
     if k == E_ARR {
-        let i = tv_expr(tg_b[n]);
+        let a = tg_a[n];
+        let i = tv_expr(dep - 1, tg_b[n]);
         if tv_trap != 0 {
             return 0;
         }
-        if i >= tg_alen(tg_a[n]) {
+        if i >= tg_alen(a) {
             return tv_trapat(n, 4);
         }
-        if tg_a[n] == A_GM {
-            let j = tv_expr(tg_c[n]);
+        if a == A_GM {
+            let j = tv_expr(dep - 1, tg_c[n]);
             if tv_trap != 0 {
                 return 0;
             }
             if j >= 3 {
                 return tv_trapat(n, 7);
             }
+            // i < tg_alen(A_GM) = 5 already
+            if i >= 5 {
+                return tv_trapat(n, 4);
+            }
             return tv_arr[32 + i * 3 + j];
         }
-        return tv_arr[tg_a[n] * 8 + i];
+        return tv_arr[(a & 3) * 8 + (i & 7)];
     }
     if k == E_BIN {
         let op = tg_a[n];
-        let x = tv_expr(tg_b[n]);
+        let x = tv_expr(dep - 1, tg_b[n]);
         if tv_trap != 0 {
             return 0;
         }
@@ -1506,43 +1623,46 @@ fn tv_expr(n: u64) -> u64 {
             if x == 0 {
                 return 0;
             }
-            return tv_expr(tg_c[n]) != 0;
+            return tv_expr(dep - 1, tg_c[n]) != 0;
         }
         if op == O_LOR {
             if x != 0 {
                 return 1;
             }
-            return tv_expr(tg_c[n]) != 0;
+            return tv_expr(dep - 1, tg_c[n]) != 0;
         }
-        let y = tv_expr(tg_c[n]);
+        let y = tv_expr(dep - 1, tg_c[n]);
         if tv_trap != 0 {
             return 0;
         }
         return tv_bin(n, op, x, y);
     }
     if k == E_NOT {
-        return tv_expr(tg_b[n]) == 0;
+        return tv_expr(dep - 1, tg_b[n]) == 0;
     }
     if k == E_IN2 {
-        let x = tv_expr(tg_b[n]);
-        let y = tv_expr(tg_c[n]);
+        let x = tv_expr(dep - 1, tg_b[n]);
+        let y = tv_expr(dep - 1, tg_c[n]);
         if tv_trap != 0 {
             return 0;
         }
         return tv_in2(n, tg_a[n], x, y);
     }
     if k == E_IN1 {
-        let x = tv_expr(tg_b[n]);
+        let x = tv_expr(dep - 1, tg_b[n]);
         if tg_a[n] == I_NEG {
             return wsub(0, x);
         }
         return x ^ 18446744073709551615;
     }
     // E_CALL
-    return tv_call(tg_a[n], tg_b[n]);
+    return tv_call(dep - 1, tg_a[n], tg_b[n]);
 }
 
-fn tv_call(f: u64, args: u64) -> u64 {
+@rec(TG_DEP) fn tv_call(dep: u64, f: u64, args: u64) -> u64 {
+    if dep == 0 || f >= TG_MAXF {
+        exit(7);
+    }
     let base = tv_fp + TG_FRAME;
     if base + TG_FRAME > 1024 {
         exit(7);
@@ -1551,66 +1671,87 @@ fn tv_call(f: u64, args: u64) -> u64 {
     // Arguments go to a stack first: a call inside one runs in the frame
     // above this one, where they will live.
     let sp = tv_asp;
-    tv_asp = tv_asp + 8;
-    if tv_asp > 1024 {
+    if sp + 8 > 1024 {
         exit(7);
     }
+    tv_asp = sp + 8;
     let a = args;
     let i = 0;
-    while a != 0 fuel 8 {
-        tv_astk[sp + i] = tv_expr(tg_b[a]);
+    while i < 8 && a != 0 fuel 8 {
+        let t = a & TG_NM;
+        tv_astk[sp + i] = tv_expr(dep - 1, tg_b[t]);
         i = i + 1;
-        a = tg_x[a];
+        a = tg_x[t];
     }
     tv_asp = sp;
     if tv_trap != 0 {
         return 0;
     }
+    if base > 1024 - TG_FRAME {
+        exit(7);
+    }
     let j = 0;
-    while j < i fuel 8 {
+    while j < i && j < 8 fuel 8 {
         tv_loc[base + j] = tv_astk[sp + j];
         j = j + 1;
     }
     if tg_pre[f] != 0 && tv_loc[base] >= tg_pre[f] {
         tg_viol = 1;
     }
-    return tv_run(f, base);
+    return tv_run_r(dep - 1, f, base);
 }
 
 fn tv_run(f: u64, base: u64) -> u64 {
+    return tv_run_r(TG_DEP, f, base);
+}
+
+@rec(TG_DEP) fn tv_run_r(dep: u64, f: u64, base: u64) -> u64 {
+    if dep == 0 || f >= TG_MAXF || base > 1024 - TG_FRAME {
+        exit(7);
+    }
     let saved = tv_fp;
     tv_fp = base;
-    let np = tg_fnp[f];
+    let np = tg_fnp[f] & 15;
+    let nl = tg_fnl[f];
     let i = 0;
-    while i < tg_fnl[f] - np fuel TG_MAXL {
+    while np + i < nl && i < TG_MAXL fuel TG_MAXL {
         let v = 0;
         if i < tg_fnlets[f] {
-            v = tv_expr(tg_fninit[f * TG_FRAME + i]);
+            v = tv_expr(dep - 1, tg_fninit[tg_si(f, i)]);
         }
         tv_loc[base + np + i] = v;
         i = i + 1;
     }
-    tv_block(tg_fnb[f]);
+    tv_block(dep - 1, tg_fnb[f]);
     let r = 0;
     if tv_ctl == 3 {
         r = tv_loc[base + TG_FRAME - 1];
         tv_ctl = 0;
     } else {
-        r = tv_expr(tg_fnr[f]);
+        r = tv_expr(dep - 1, tg_fnr[f]);
     }
     tv_fp = saved;
     return r;
 }
 
-fn tv_block(s: u64) -> u64 {
-    while s != 0 && tv_trap == 0 && tv_ctl == 0 fuel 1000 {
-        tv_stmt(s);
-        s = tg_x[s];
+@rec(TG_DEP) fn tv_block(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        exit(7);
+    }
+    let q = 0;
+    while q < 1000 && s != 0 && tv_trap == 0 && tv_ctl == 0 fuel 1000 {
+        q = q + 1;
+        let t = s & TG_NM;
+        tv_stmt(dep - 1, t);
+        s = tg_x[t];
     }
     return 0;
 }
 
-fn tv_stmt(s: u64) -> u64 {
+@rec(TG_DEP) fn tv_stmt(dep: u64, s: u64) -> u64 {
+    if dep == 0 || s >= TG_NCAP {
+        exit(7);
+    }
     // saturates past the budget: only tv_steps > TG_STEPS is ever asked
     if tv_steps < TV_STEPS_CAP {
         tv_steps = tv_steps + 1;
@@ -1620,12 +1761,12 @@ fn tv_stmt(s: u64) -> u64 {
         let lk = tg_a[s];
         if lk == 2 {
             let a = tg_b[s];
-            let i = tv_expr(tg_c[s]);
+            let i = tv_expr(dep - 1, tg_c[s]);
             let j = 0;
             if a == A_GM {
-                j = tv_expr(tg_e[s]);
+                j = tv_expr(dep - 1, tg_e[s]);
             }
-            let v = tv_expr(tg_d[s]);
+            let v = tv_expr(dep - 1, tg_d[s]);
             if tv_trap != 0 {
                 return 0;
             }
@@ -1636,57 +1777,61 @@ fn tv_stmt(s: u64) -> u64 {
                 if j >= 3 {
                     return tv_trapat(s, 7);
                 }
+                // i < tg_alen(A_GM) = 5 already
+                if i >= 5 {
+                    return tv_trapat(s, 4);
+                }
                 tv_arr[32 + i * 3 + j] = v;
                 return 0;
             }
             if (a == A_GB || a == A_GST) && v > 255 {
                 return tv_trapat(s, 5);
             }
-            tv_arr[a * 8 + i] = v;
+            tv_arr[(a & 3) * 8 + (i & 7)] = v;
             return 0;
         }
-        let v = tv_expr(tg_d[s]);
+        let v = tv_expr(dep - 1, tg_d[s]);
         if tv_trap != 0 {
             return 0;
         }
         if lk == 0 {
-            tv_loc[tv_fp + tg_b[s]] = v;
+            tv_loc[tv_fp + (tg_b[s] & 63)] = v;
         } else {
-            let rg = tg_rng[tg_b[s]];
+            let rg = tg_rng[tg_b[s] & 3];
             if rg != 0 && v > rg {
                 tg_viol = 1;
             }
-            tv_g[tg_b[s]] = v;
+            tv_g[tg_b[s] & 3] = v;
         }
         return 0;
     }
     if k == S_IF {
-        let c = tv_expr(tg_a[s]);
+        let c = tv_expr(dep - 1, tg_a[s]);
         if tv_trap != 0 {
             return 0;
         }
         if c != 0 {
-            tv_block(tg_b[s]);
+            tv_block(dep - 1, tg_b[s]);
         } else if tg_c[s] != 0 {
             if tg_d[s] != 0 {
-                tv_stmt(tg_c[s]);
+                tv_stmt(dep - 1, tg_c[s]);
             } else {
-                tv_block(tg_c[s]);
+                tv_block(dep - 1, tg_c[s]);
             }
         }
         return 0;
     }
     if k == S_LOOP {
-        let c = tv_fp + tg_a[s];
+        let c = tv_fp + (tg_a[s] & 63);
         tv_loc[c] = 0;
         let it = 0;
-        while tv_loc[c] < tg_b[s] fuel 16 {
+        while it < 16 && tv_loc[c] < tg_b[s] fuel 16 {
             if it == tg_d[s] {
                 return tv_trapat(s, 6);
             }
             it = it + 1;
-            tv_loc[c] = tv_loc[c] + 1;
-            tv_block(tg_c[s]);
+            tv_loc[c] = wadd(tv_loc[c], 1);
+            tv_block(dep - 1, tg_c[s]);
             if tv_trap != 0 {
                 return 0;
             }
@@ -1712,17 +1857,17 @@ fn tv_stmt(s: u64) -> u64 {
         return 0;
     }
     if k == S_LET {
-        let v = tv_expr(tg_b[s]);
+        let v = tv_expr(dep - 1, tg_b[s]);
         if tv_trap != 0 {
             return 0;
         }
-        tv_loc[tv_fp + tg_a[s]] = v;
+        tv_loc[tv_fp + (tg_a[s] & 63)] = v;
         return 0;
     }
     if k == S_RET {
         let v = 0;
         if tg_a[s] != 0 {
-            v = tv_expr(tg_a[s]);
+            v = tv_expr(dep - 1, tg_a[s]);
         }
         if tv_trap != 0 {
             return 0;
@@ -1732,9 +1877,9 @@ fn tv_stmt(s: u64) -> u64 {
         return 0;
     }
     if k == S_ADC {
-        let x = tv_expr(tg_c[s]);
-        let y = tv_expr(tg_d[s]);
-        let ci = tv_expr(tg_e[s]) & 1;
+        let x = tv_expr(dep - 1, tg_c[s]);
+        let y = tv_expr(dep - 1, tg_d[s]);
+        let ci = tv_expr(dep - 1, tg_e[s]) & 1;
         if tv_trap != 0 {
             return 0;
         }
@@ -1747,12 +1892,12 @@ fn tv_stmt(s: u64) -> u64 {
             r = wadd(wadd(x, y), ci);
             cf = wadd(x, y) < x || (ci == 1 && wadd(x, y) == 18446744073709551615);
         }
-        tv_loc[tv_fp + tg_a[s]] = r;
-        tv_loc[tv_fp + tg_b[s]] = cf;
+        tv_loc[tv_fp + (tg_a[s] & 63)] = r;
+        tv_loc[tv_fp + (tg_b[s] & 63)] = cf;
         return 0;
     }
     // S_CALLS
-    tv_expr(tg_a[s]);
+    tv_expr(dep - 1, tg_a[s]);
     return 0;
 }
 
@@ -1779,7 +1924,7 @@ fn tv_main() -> u64 {
     while f < tg_nf fuel TG_MAXF {
         let base = TG_FRAME;
         let j = 0;
-        while j < tg_fnp[f] fuel 8 {
+        while j < tg_fnp[f] && j < 8 fuel 8 {
             tv_loc[base + j] = tg_marg[f * 8 + j];
             j = j + 1;
         }
@@ -1799,7 +1944,7 @@ fn tv_main() -> u64 {
     let a = 0;
     while a < 4 fuel 4 {
         i = 0;
-        while i < tg_alen(a) fuel 8 {
+        while i < tg_alen(a) && i < 8 fuel 8 {
             tg_onum(tv_arr[a * 8 + i]);
             i = i + 1;
         }
@@ -1818,6 +1963,9 @@ fn tv_main() -> u64 {
 // amount, 4 index, 5 byte, 6 fuel, 7 gm's second index); 0 when it
 // can't be repaired.
 fn tg_repair(n: u64, why: u64) -> u64 {
+    if n >= TG_NCAP {
+        return 0;
+    }
     let k = tg_k[n];
     if why == 1 {
         tg_k[n] = E_IN2;
@@ -1868,11 +2016,11 @@ fn tg_program(s: u64) -> u64 {
     tg_rs = s;
     tg_n = 1;
     tg_pn = 0;
-    tg_nf = tg_below(TG_MAXF) + 1;
-    tg_size = tg_below(10) + 2;
+    tg_nf = (tg_below(TG_MAXF) & 7) + 1;
+    tg_size = (tg_below(10) & 15) + 2;
     tg_raw = 0;
     if tg_ch(1, 2) {
-        tg_raw = 10 + tg_below(60);
+        tg_raw = 10 + (tg_below(60) & 63);
     }
     tg_maxd = 4;
     if tg_ch(1, 4) {
@@ -1883,11 +2031,11 @@ fn tg_program(s: u64) -> u64 {
     if tg_stress != 0 {
         tg_skind = tg_below(4);
         if tg_skind == 0 {
-            tg_sdeep = tg_below(10) + 3;
+            tg_sdeep = (tg_below(10) & 15) + 3;
         } else if tg_skind == 1 {
-            tg_maxd = tg_below(8) + 8;
+            tg_maxd = (tg_below(8) & 7) + 8;
         } else if tg_skind == 2 {
-            tg_size = tg_below(52) + 12;
+            tg_size = (tg_below(52) & 63) + 12;
         }
     }
     let ki = 0;
@@ -1913,24 +2061,24 @@ fn tg_program(s: u64) -> u64 {
         f = f + 1;
     }
     let tries = 0;
-    while 1 fuel 512 {
+    while tries < 512 fuel 512 {
         tv_main();
         if tv_trap == 0 || tv_why == 9 || keep != 0 {
             break;
         }
         if tries == 500 || tg_repair(tv_trap, tv_why) == 0 {
-            tg_slow = tg_slow + 1;
+            tg_slow = wadd(tg_slow, 1);
             return 1;
         }
-        tg_repairs = tg_repairs + 1;
+        tg_repairs = wadd(tg_repairs, 1);
         tries = tries + 1;
     }
     if tv_trap != 0 && tv_why == 9 {
-        tg_slow = tg_slow + 1;
+        tg_slow = wadd(tg_slow, 1);
         return 1;
     }
     if tv_trap != 0 {
-        tg_kept = tg_kept + 1;
+        tg_kept = wadd(tg_kept, 1);
     }
     tg_print();
     return 0;
@@ -1976,4 +2124,3 @@ fn tg_print() -> u64 {
     tg_n = mark;
     return 0;
 }
-@legacy;

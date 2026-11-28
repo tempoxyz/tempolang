@@ -61,8 +61,11 @@ fn lg_init() -> u64 {
     let i = 0;
     let k = 0;
     let st = 0;
-    while lg_txt[i] != 0 fuel 800 {
+    while i < 800 && lg_txt[i] != 0 fuel 800 {
         if lg_txt[i] == '|' {
+            if k >= LG_NT {
+                exit(6);
+            }
             lg_ts[k] = st;
             lg_te[k] = i;
             k = k + 1;
@@ -85,14 +88,18 @@ fn lg_c(c: u64) -> u64 {
     if lg_fn == LG_FCAP {
         exit(5);
     }
-    lg_fx[lg_fn] = c;
+    lg_fx[lg_fn] = c & 255;
     lg_fn = lg_fn + 1;
     return 0;
 }
 
 fn lg_w(t: u64) -> u64 {
+    if t >= LG_NT {
+        exit(6);
+    }
     let i = lg_ts[t];
-    while i < lg_te[t] fuel 800 {
+    let e = lg_te[t];
+    while i < e && i < 800 fuel 800 {
         lg_c(lg_txt[i]);
         i = i + 1;
     }
@@ -100,13 +107,14 @@ fn lg_w(t: u64) -> u64 {
 }
 
 fn lg_dec(v: u64) -> u64 {
-    let p = 1;
-    while v / p >= 10 fuel 19 {
-        p = p * 10;
+    let n = tg_digits(v);
+    if n > 20 {
+        return 0;
     }
-    while p > 0 fuel 20 {
-        lg_c('0' + v / p % 10);
-        p = p / 10;
+    let i = 20 - n;
+    while i < 20 fuel 20 {
+        lg_c(tg_db[i]);
+        i = i + 1;
     }
     return 0;
 }
@@ -119,7 +127,7 @@ fn lg_name(c: u64, i: u64) -> u64 {
 
 fn lg_ind(d: u64) -> u64 {
     let i = 0;
-    while i < d fuel 16 {
+    while i < d && i < 16 fuel 16 {
         lg_c(' ');
         lg_c(' ');
         lg_c(' ');
@@ -158,6 +166,13 @@ fn lg_bp1() -> u64 {
 // A value term: a parameter, a let, a constant, a product or quotient, a
 // cell.
 fn lg_term(depth: u64) -> u64 {
+    return lg_term_r(TG_DEP, depth);
+}
+
+@rec(TG_DEP) fn lg_term_r(dep: u64, depth: u64) -> u64 {
+    if dep == 0 {
+        exit(5);
+    }
     let r = tg_below(12);
     let dmax = 2 + 2 * (tg_stress != 0);
     if r == 0 {
@@ -180,12 +195,12 @@ fn lg_term(depth: u64) -> u64 {
         lg_bp1();
     } else if r == 7 && depth < dmax {
         lg_c('(');
-        lg_term(depth + 1);
+        lg_term_r(dep - 1, wadd(depth, 1));
         lg_op('/', 0);
         lg_dec(tg_below(9) + 1);
         lg_c(')');
     } else if r == 8 {
-        lg_dec(tg_val() >> tg_below(64));
+        lg_dec(tg_val() >> (tg_below(64) & 63));
     } else if r == 9 && depth < dmax {
         lg_c('(');
         lg_c('a');
@@ -193,9 +208,9 @@ fn lg_term(depth: u64) -> u64 {
         lg_c('b');
         lg_c(')');
     } else if r == 10 {
-        lg_w(L_MP + tg_below(4));
+        lg_w(L_MP + (tg_below(4) & 3));
     } else {
-        lg_w(L_S0 + tg_below(3));
+        lg_w(L_S0 + (tg_below(3) & 3));
     }
     return 0;
 }
@@ -234,7 +249,7 @@ fn lg_req() -> u64 {
 fn lg_req_end() -> u64 {
     lg_w(L_ELSE);
     lg_dec(lg_nerr);
-    lg_nerr = lg_nerr + 1;
+    lg_nerr = wadd(lg_nerr, 1);
     lg_end();
     return 0;
 }
@@ -275,7 +290,7 @@ fn lg_have(x: u64, place: u64) -> u64 {
 // let xN = term; (a check)
 fn lg_let_x() -> u64 {
     let x = lg_nx;
-    lg_nx = lg_nx + 1;
+    lg_nx = wadd(lg_nx, 1);
     lg_ind(1);
     lg_w(L_LET);
     lg_name('x', x);
@@ -304,7 +319,7 @@ fn lg_effect(kind: u64, ind: u64, x: u64, w: u64) -> u64 {
         lg_upd(ind, L_S0, '-', x);
     } else if kind == 2 {
         lg_upd(ind, w, '-', x);
-        lg_upd(ind, L_MQ - (w - L_MP), '+', x);
+        lg_upd(ind, wsub(L_MQ, wsub(w, L_MP)), '+', x);
     } else if kind == 3 {
         lg_upd(ind, L_S1, '+', x);
         lg_upd(ind, w, '+', x);
@@ -329,18 +344,25 @@ fn lg_effect(kind: u64, ind: u64, x: u64, w: u64) -> u64 {
 // Stress mode's effects: if cond { effect } with, half the time, an else
 // holding the effect or (left > 0) another such chain, at indent ind.
 fn lg_branch(kind: u64, ind: u64, x: u64, w: u64, left: u64) -> u64 {
+    return lg_branch_r(TG_DEP, kind, ind, x, w, left);
+}
+
+@rec(TG_DEP) fn lg_branch_r(dep: u64, kind: u64, ind: u64, x: u64, w: u64, left: u64) -> u64 {
+    if dep == 0 {
+        exit(5);
+    }
     lg_ind(ind);
     lg_w(L_IF);
     lg_cond();
     lg_w(L_OPEN);
-    lg_effect(kind, ind + 1, x, w);
+    lg_effect(kind, wadd(ind, 1), x, w);
     if tg_ch(1, 2) {
         lg_ind(ind);
         lg_w(L_ELSEB);
         if left > 0 && tg_ch(2, 3) {
-            lg_branch(kind, ind + 1, x, w, left - 1);
+            lg_branch_r(dep - 1, kind, wadd(ind, 1), x, w, left - 1);
         } else {
-            lg_effect(kind, ind + 1, x, w);
+            lg_effect(kind, wadd(ind, 1), x, w);
         }
     }
     lg_ind(ind);
@@ -354,12 +376,12 @@ fn lg_branch(kind: u64, ind: u64, x: u64, w: u64, left: u64) -> u64 {
 fn lg_action() -> u64 {
     let r = tg_below(12);
     // The checker takes at most 8 lets an op.
-    if tg_stress != 0 && r < 9 && lg_nx + lg_nlet >= 8 {
+    if tg_stress != 0 && r < 9 && wadd(lg_nx, lg_nlet) >= 8 {
         r = 9;
     }
     if r < 6 {
         let x = lg_let_x();
-        let w = L_MP + tg_below(2);
+        let w = L_MP + (tg_below(2) & 1);
         if r == 0 {
             lg_room(x, L_MAX256, L_S0);
             lg_room(x, L_MAX256, w);
@@ -369,7 +391,7 @@ fn lg_action() -> u64 {
         } else if r == 2 {
             lg_have(x, w);
         } else if r == 3 {
-            w = L_NP + tg_below(2);
+            w = L_NP + (tg_below(2) & 1);
             lg_room(x, L_MAX128, L_S1);
             lg_room(x, L_MAX128, w);
         } else if r == 5 && lg_keep() {
@@ -418,7 +440,7 @@ fn lg_action() -> u64 {
         lg_ind(1);
         lg_w(L_LET);
         lg_name('v', lg_nlet);
-        lg_nlet = lg_nlet + 1;
+        lg_nlet = wadd(lg_nlet, 1);
         lg_op('=', 0);
         lg_c('a');
         lg_op('*', 0);
@@ -437,7 +459,7 @@ fn lg_action() -> u64 {
         lg_ind(1);
         lg_w(L_LET);
         lg_name('v', lg_nlet);
-        lg_nlet = lg_nlet + 1;
+        lg_nlet = wadd(lg_nlet, 1);
         lg_op('=', 0);
         lg_c('c');
         lg_op('*', 0);
@@ -447,7 +469,7 @@ fn lg_action() -> u64 {
     }
     if r == 8 {
         let v = lg_nlet;
-        lg_nlet = lg_nlet + 1;
+        lg_nlet = wadd(lg_nlet, 1);
         lg_ind(1);
         lg_w(L_LET);
         lg_name('v', v);
@@ -478,10 +500,11 @@ fn lg_program(s: u64) -> u64 {
     tg_pn = 0;
     lg_ph = 0;
     lg_nerr = 0;
-    lg_drop = 8 + tg_below(40);
+    let dr = 8 + (tg_below(40) & 63);
     if tg_stress != 0 {
-        lg_drop = lg_drop * 10;
+        dr = dr * 10;
     }
+    lg_drop = dr;
     lg_w(L_HEAD);
     let k = 0;
     while k < 3 fuel 3 {
@@ -502,7 +525,7 @@ fn lg_program(s: u64) -> u64 {
     if tg_ch(1, 2) {
         lg_w(L_INV1);
     }
-    let nops = tg_below(4) + 1;
+    let nops = (tg_below(4) & 3) + 1;
     let o = 0;
     while o < nops fuel 4 {
         lg_w(L_OP);
@@ -511,12 +534,12 @@ fn lg_program(s: u64) -> u64 {
         lg_nlet = 0;
         lg_nx = 0;
         lg_fn = 0;
-        let na = tg_below(6) + 1;
+        let na = (tg_below(6) & 7) + 1;
         if tg_stress != 0 {
-            na = tg_below(40) + 1;
+            na = (tg_below(40) & 63) + 1;
         }
         let i = 0;
-        while i < na fuel 40 {
+        while i < na && i < 40 fuel 40 {
             lg_action();
             i = i + 1;
         }
@@ -531,4 +554,3 @@ fn lg_program(s: u64) -> u64 {
     }
     return 0;
 }
-@legacy;
