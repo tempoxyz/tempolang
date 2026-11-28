@@ -57,6 +57,9 @@ PST=${PIPE_ST-}
 [ -n "$PST" ] || [ "${SF_DISK:-0}" != 0 ] || PST="$S/node/pipe_st_full.tl"
 [ "${SF_DISK:-0}" = 3 ] || PST="$PST $S/node/pipe_st_sf.tl"
 [ "${PIPE_PROPOSE:-0}" = 1 ] && VGP="$S/node/pipe.tl $PST $S/node/pipe_cand.tl $S/node/pipe_glue.tl"
+# STATE_FILES=xe: xe's glue (sources.sh XE_GLUE, src-tl/xe/xe_glue.tl), a
+# lone validator proposing through xe's pipeline
+[ -n "${XE_GLUE:-}" ] && VGP="$XE_GLUE"
 SD2=$(mktemp -d)
 HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"

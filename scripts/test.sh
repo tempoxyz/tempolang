@@ -22,7 +22,8 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, and tests/xe/fe.sh),
+#              tests/xe/run.sh when present, tests/xe/fe.sh, and xe's block
+#              pipeline tests/node/xe_pipe, also in val_full),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
@@ -759,6 +760,18 @@ fi
 if [ -f tests/node/pipe/run.sh ] && grp val_full && want pipe; then
   if sh tests/node/pipe/run.sh "$TL0C" > "$T/pipe.log" 2>&1; then ok "pipe"; else cat "$T/pipe.log"; bad pipe "complete scenario log above"; fi
   took pipe
+fi
+
+# xe's block pipeline v0 on the in-memory node (tests/node/xe_pipe/run.sh,
+# src-tl/xe/xe_pipe.tl): the offline builder built STATE_FILES=xe builds
+# the same chain byte for byte as the default node where the selection is
+# arrival order (plain, arrivals block by block, txgen's 0x76 shape, dropped
+# decoys, extra data), and every xe chain, a mixed load's too, is imported
+# by the default full validator, every root checked. In the xe group and
+# val_full.
+if [ -f tests/node/xe_pipe/run.sh ] && { grp xe || grp val_full; } && want xe_pipe; then
+  if sh tests/node/xe_pipe/run.sh "$TL0C" > "$T/xe_pipe.log" 2>&1; then ok "xe_pipe"; else cat "$T/xe_pipe.log"; bad xe_pipe "complete scenario log above"; fi
+  took xe_pipe
 fi
 
 # The pipelined node's per-block stage budgets (tests/node/pipe_budget/run.sh,

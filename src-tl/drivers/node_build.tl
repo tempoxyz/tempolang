@@ -58,6 +58,10 @@
 // their nonce lanes, about one an arrival when they come in order), with
 // TL_PAR set followed by node/import.tl's par_* fields.
 
+// the proposed block's bytes when the proposal hook keeps them elsewhere
+// (drivers/node_build_xe.tl: xe's block buffer), else pr_buf
+var nb_blk: u64;
+var nb_blk_n: u64;
 var nb_args: [u8; 32];
 const NB_WN = 512;
 var nb_w: [u8; NB_WN] = "admit_us post_us prop_us cls_us lres_us merge_us exec_us root_us seal_us fin_us live blocks txs gas built all_built total_us tx_per_s mgas_per_s admit_tx_s select_tx_s exec_tx_s root_tx_s seal_tx_s fin_tx_s prop_other_us p50_txs max_txs rcw_hit skip cut left wait_us fill_us dump_us e_wait_us s_wait_us apply_tx_s fill_tx_s dump_tx_s pipe s_busy_us sealer k_apply_tx_s k_root_tx_s k_rroot_tx_s k_txr_tx_s k_seal_tx_s k_fin_tx_s k_wait_us k_busy_us e_kwait_us k_slow k_retry k_bad k_reorg k_dead lwalk ";
@@ -1843,7 +1847,7 @@ fn main() -> u64 {
         }
         if nb_chain == 1 {
             put('B'); put(' '); put_num(num); put(' '); nb_hex(out, 32); put(' '); put('0'); put('\n');
-            put('R'); put(' '); nb_hex(pr_buf, len); put('\n');
+            put('R'); put(' '); if nb_blk_n > 0 { nb_hex(nb_blk, nb_blk_n); } else { nb_hex(pr_buf, len); } put('\n');
         }
         let te = nb_us();
         vt_node_finalized(out, 0, num, 0, 0);

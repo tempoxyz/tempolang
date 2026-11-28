@@ -1,6 +1,9 @@
 # The xe files of a STATE_FILES=xe validator (node/sources.sh), one path
 # under src-tl per line, in link order: tl0c inlines a function only into
-# callers compiled after it. Comments and blank lines are skipped.
+# callers compiled after it. Comments and blank lines are skipped. A file
+# named *_glue.tl is the validator's glue (sources.sh XE_GLUE): linked
+# after node/val_glue.tl in place of node/val_glue_prop.tl, not into the
+# offline builder.
 xe/xe_rec.tl
 xe/xe_sys.tl
 xe/xe_mem.tl
@@ -30,3 +33,6 @@ xe/xe_idx.tl
 xe/xe_nst.tl
 xe/xe_nb.tl
 xe/xe_shadow.tl
+xe/xe_src.tl
+xe/xe_pipe.tl
+xe/xe_glue.tl

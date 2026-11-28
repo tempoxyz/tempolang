@@ -53,7 +53,8 @@
 # env:
 #   VAL        validator under test: an sx_validator ELF or a scripts/harness/pack.sh
 #              bundle (default: built from this tree with STATE_FILES=VAL_STATE)
-#   VAL_STATE  disk3 (default) or full: VAL's backend (a bundle with
+#   VAL_STATE  disk3 (default), full or xe (built STATE_FILES=xe, run as
+#              full): VAL's backend (a bundle with
 #              bin/DATADIR_V2 is disk3; disk2 is retired)
 #   VAL_ENV    extra environment for VAL, e.g. "TL_PIPE=1" (default empty)
 #   REF        the STATE_FILES=full validator ELF that verifies (default: built)
@@ -152,7 +153,10 @@ if [ -n "${VAL:-}" ]; then
 else
   VAL=$(build_val "$VAL_STATE")
 fi
-case $VAL_STATE in disk3|full) ;; *) die "VAL_STATE is disk3 or full (disk2 is retired)" ;; esac
+# an xe validator (STATE_FILES=xe: the in-memory node proposing through
+# xe's pipeline, src-tl/xe/xe_glue.tl) runs the full state's datadirs
+[ "$VAL_STATE" = xe ] && VAL_STATE=full
+case $VAL_STATE in disk3|full) ;; *) die "VAL_STATE is disk3, full or xe (disk2 is retired)" ;; esac
 # disk3 opens a datadir v2 (the V2 datadir tool's import)
 v2st() { [ "$1" = disk3 ]; }
 REF=${REF:-$(build_val full)}; REF=$(readlink -f "$REF")
@@ -414,6 +418,20 @@ cadence_check() {
   if [ "$med" -ge $((CADENCE / 2)) ]; then ok "$1: pipelined blocks on the cadence: interval p50 $med ms, min $mn ms over $n consecutive heights (at least $((CADENCE / 2)) ms: half of $CADENCE)"
   else bad "$1: pipelined blocks below the cadence: interval p50 $med ms, min $mn ms over $n consecutive heights (want at least $((CADENCE / 2)) ms: a block every call?)"; fi
 }
+# xe_check <name>: an xe VAL (XP lines, src-tl/xe/xe_glue.tl) proposed every
+# block with transactions through xe's pipeline: no proposal left to the old
+# path (XP old=0), no block verified as a peer's (slow=0), and its XP lines
+# hold every transfer
+xe_check() {
+  grep -q '^XP ' "$W/$1.out" || return 0
+  local last n t
+  last=$(grep '^XP ' "$W/$1.out" | tail -n 1)
+  n=$(grep -c '^XP ' "$W/$1.out")
+  t=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^n=/) s += substr($i, 3) } END { print s + 0 }' "$W/$1.out")
+  if echo "$last" | grep -q ' slow=0 old=0'; then ok "$1: $n proposals through xe's pipeline, $t transactions, none left to the old path or verified as a peer's"
+  else bad "$1: xe's last XP line: $last"; fi
+  [ "$t" -ge "$TOTAL" ] && ok "$1: xe's blocks hold all $TOTAL transfers" || bad "$1: xe's blocks hold $t of $TOTAL transfers"
+}
 # ---------------------------------------------------------------- steps
 for s in $STEPS; do case $s in 1|2|3|4) ;; *) die "STEPS: 1 2 3 4" ;; esac; done
 has() { case " $STEPS " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -452,7 +470,7 @@ verify_step() { # verify_step <name>: both proofs, over its RPC's chain and over
 if has 1 || has 2; then
   t=$(now_ms)
   echo "== 1. lone validator"
-  if run_lone lone; then collect lone "$VRPC" || :; cadence_check lone; fi
+  if run_lone lone; then collect lone "$VRPC" || :; cadence_check lone; xe_check lone; fi
   stop lone
   # a pipelined block finalizes from its kept receipts, never executed again
   # (the PP line's rx=: node/voter.tl vt_n_rx)

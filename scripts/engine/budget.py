@@ -32,8 +32,9 @@
 # (F.fin_us, F.txs: the transactions of the blocks it committed, F.n). A
 # record counts when its block number is over --skip (20: r3's warm-up), its
 # per is at least --min-txs (1000: full blocks) and, for P records, its call
-# was piped (PP piped=1). A log without PP lines is not the pipelined node:
-# skipped. Each stage's measured value is the median over every counted
+# was piped (PP piped=1), or it is an xe node's (an XP line for its block,
+# src-tl/xe/xe_glue.tl: each block's stages are its own call's). A log with
+# neither PP nor XP lines is not the pipelined node: skipped. Each stage's measured value is the median over every counted
 # record of every log, with N and sd.
 import os, re, statistics, sys
 
@@ -186,7 +187,7 @@ def kv(toks):
 
 
 def parse_log(path):
-    P, PP, PD, F = {}, {}, {}, []
+    P, PP, PD, F, XP = {}, {}, {}, [], {}
     prev = None
     with open(path, errors='replace') as fh:
         for l in fh:
@@ -200,6 +201,8 @@ def parse_log(path):
                     P[int(tk[2])] = d
                 elif tk[0] == 'PP' and len(tk) > 2 and tk[2].isdigit():
                     PP[int(tk[2])] = kv(tk[3:])
+                elif tk[0] == 'XP' and len(tk) > 2 and tk[2].isdigit():
+                    XP[int(tk[2])] = kv(tk[3:])
                 elif tk[0] == 'PD':
                     v = [int(x) for x in tk[1:]]
                     cur = {k: v[i - 1] for k, i in PD_NAMES.items() if i - 1 < len(v)}
@@ -213,7 +216,7 @@ def parse_log(path):
                 continue
     recs_p = []
     for n in sorted(P):
-        recs_p.append({'n': n, 'P': P[n], 'PP': PP.get(n), 'PD': PD.get(n, {})})
+        recs_p.append({'n': n, 'P': P[n], 'PP': PP.get(n), 'PD': PD.get(n, {}), 'XP': XP.get(n)})
     recs_f = []
     last = None
     for d in F:
@@ -226,7 +229,7 @@ def parse_log(path):
                 recs_f.append({'n': n, 'F': d})
         if last is None or n > last:
             last = n
-    return {'piped': bool(PP), 'p': recs_p, 'f': recs_f}
+    return {'piped': bool(PP) or bool(XP), 'p': recs_p, 'f': recs_f}
 
 
 def value(alts, rec):
@@ -248,7 +251,7 @@ def measure(b, logs, skip, min_txs):
         if b['family'] == 'F':
             recs = lg['f']
         else:
-            recs = [r for r in lg['p'] if r['PP'] is not None and r['PP'].get('piped') == 1]
+            recs = [r for r in lg['p'] if (r['PP'] is not None and r['PP'].get('piped') == 1) or r['XP'] is not None]
         for r in recs:
             if r['n'] <= skip:
                 continue
@@ -293,7 +296,7 @@ def main(argv):
             with open(f, errors='replace') as fh:
                 for l in fh:
                     tk = l.split()
-                    if len(tk) < 3 or tk[0] not in ('P', 'PP', 'PD', 'F'):
+                    if len(tk) < 3 or tk[0] not in ('P', 'PP', 'PD', 'F', 'XP'):
                         continue
                     if tk[0] == 'F':
                         m = re.search(r' n=(\d+)', l)

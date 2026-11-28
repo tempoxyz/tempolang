@@ -3116,6 +3116,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/drivers/xe_sysbench.tl` | `xb_sm_read` | open, read and close of /proc/self/smaps_rollup into the 8192-byte global xb_sm; its length, at most 8191 |
 | `src-tl/xe/xe_adm.tl` | `xad_mem` | xad_mem0 is 0 or the XAD_MEMB-byte block passed to xe_adm_init (its @span, proven at that call; its only assignment), which its caller keeps mapped; halts on 0 |
 | `src-tl/xe/xe_aix.tl` | `xai_cell` | xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * xai_cap) (set once in xai_init, xai_cap a power of two set once in xai_plan); i is masked by xai_cap - 1, so the 32-byte cell lies inside the region; halts on 0 |
+| `src-tl/xe/xe_glue.tl` | `xgl_vt_node_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/xe/xe_mem.tl` | `xm_at` | xm_base is 0 or xm_open's shared mapping of xm_size + pad bytes rounded up to the pad (its only assignment, never unmapped), so xm_size bytes from it are mapped; id is checked below XM_RMAX and planned, n checked at most its planned length, and every planned region lies inside xm_total <= xm_size bytes (xm_plan), so the n bytes at xm_base + its offset are mapped; halts otherwise |
 | `src-tl/xe/xe_mem.tl` | `xm_all` | xm_base is 0 or xm_open's shared mapping of xm_size + pad bytes rounded up to the pad (both set once there, never unmapped), so xm_size bytes from it are mapped; n is checked at most xm_size; halts otherwise |
 | `src-tl/xe/xe_nb.tl` | `xe_getenv` | node/import.tl imp_env (@legacy): reads /proc/self/environ once into its own mapping and parses the value of the key's klen bytes (a global byte array of the caller's) |
@@ -3129,6 +3130,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_par.tl` | `xy_ent` | entry e (esz bytes) of chunk c in arena s: c is checked below XY_NCH and 16 + (e + 1) * esz within the chunk, and a chunk or the slack page follows every chunk, so 48 bytes from the entry are mapped |
 | `src-tl/xe/xe_par.tl` | `xy_msg` | a message address taken from this round's lists (an entry of a chunk in an arena, kept in a table or a deferred list): checked to lie in the arenas with 48 bytes left, which every chunk entry has (a chunk or the slack page follows each chunk) |
 | `src-tl/xe/xe_par.tl` | `xy_slw` | the write-set slice of shard s from offset off, checked at most XY_SLWL so XE_WSB bytes follow inside the slice |
+| `src-tl/xe/xe_pipe.tl` | `xpl_pr_init` | node/propose.tl's pr_init (@legacy, not checked yet) |
+| `src-tl/xe/xe_pipe.tl` | `xpl_pr_at_parent` | node/propose.tl's pr_at_parent (@legacy, not checked yet) |
 | `src-tl/xe/xe_pool.tl` | `xh_cp` | xh_ctl is 0 or the XH_CTLB-byte shared mapping xh_open made (its only assignment); halts on 0 |
 | `src-tl/xe/xe_pool.tl` | `xh_word` | xh_ctl is 0 or the XH_CTLB-byte shared mapping xh_open made; off is checked to leave 8 bytes inside it (a halt otherwise); halts on 0 |
 | `src-tl/xe/xe_ring.tl` | `xq_reg` | xq_base[q] is 0 or the shared mapping of at least XQ_HDR bytes xq_mk made for q (its only assignment); q is checked below xq_n; halts on 0 |

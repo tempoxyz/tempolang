@@ -64,7 +64,7 @@ MIX=${MIX:-1}; set -- $MIX 0 0 0 0 0 0; MIX6="$1 $2 $3 $4 $5 $6"; VALID=${VALID:
 [ "$TXG" = 1 ] && MIX6="0 0 0 0 0 0"
 ZMIX=${ZMIX:-}
 mkdir -p "$W"
-SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl | sha256sum | cut -c1-12)
+SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl src-tl/xe/xe.files | sha256sum | cut -c1-12)
 B=$W/bin-$SRC; mkdir -p "$B"
 one() { # one <out> <files under src-tl>
   o=$1; shift
@@ -78,8 +78,12 @@ one "$B/load" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha25
 NB=$B/nb; [ "${PIPE_PROPOSE:-0}" = 1 ] && NB=$B/nb-pp
 # XE: the builder with xe's files (STATE_FILES=xe), whatever STATE_FILES says
 NBS=${STATE_FILES:-full}; [ "${XE:-0}" != 0 ] && NB=$NB-xe && NBS=xe
+# XE_PIPE=1: the builder proposing through xe's pipeline (STATE_FILES=xe
+# with drivers/node_build_xe.tl: src-tl/xe/xe_pipe.tl), checked by the
+# default validator
+[ "${XE_PIPE:-0}" = 1 ] && NB=$NB-xepipe && NBS=xe
 [ -x "$NB" ] || STATE_FILES=$NBS sh scripts/node-build/build.sh "$TLC" "$NB" > /dev/null
-if [ "$CHECK" = 1 ] && [ ! -x "$B/val" ]; then env -u PIPE_PROPOSE sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$B/val" > /dev/null; fi
+if [ "$CHECK" = 1 ] && [ ! -x "$B/val" ]; then env -u PIPE_PROPOSE -u STATE_FILES -u XE_PIPE sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$B/val" > /dev/null; fi
 case $GENESIS in *.gz) gzip -dc "$GENESIS" > "$W/genesis.json" ;; *) cp "$GENESIS" "$W/genesis.json" ;; esac
 # BH: two contracts in the genesis that read block hashes, each storing the
 # hash it read in its slot 0 and logging it, at depth slot2 + amount % slot1

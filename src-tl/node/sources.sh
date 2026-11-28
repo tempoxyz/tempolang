@@ -134,10 +134,15 @@ fi
 # STATE_FILES=xe: the in-memory (full) state files, plus xe's own files
 # (XE_FILES, src-tl/xe/xe.files in link order: docs/engine/xe_intake.md),
 # which the validator (scripts/node-devnet/build-validator.sh) and the
-# offline builder bench (scripts/node-build/build.sh) link after the node.
+# offline builder bench (scripts/node-build/build.sh) link after the node;
+# the files there named *_glue.tl are the validator's glue (XE_GLUE), which
+# build-validator.sh links after node/val_glue.tl in place of
+# node/val_glue_prop.tl.
 XE_FILES=""
+XE_GLUE=""
 if [ "${STATE_FILES:-}" = xe ]; then
-  XE_FILES=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | tr '\n' ' ')
+  XE_FILES=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e '/_glue\.tl[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | tr '\n' ' ')
+  XE_GLUE=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | grep '_glue\.tl[[:space:]]*$' | tr '\n' ' ' || :)
   STATE_FILES=full
 fi
 if [ "${STATE_FILES:-}" = full ]; then

@@ -214,9 +214,50 @@ Each stage's function carries an `@budget` line with its target and a ratchet fr
 ## 3. Node mode
 
 `STATE_FILES=xe` builds the validator with the full (in-memory) state files plus the xe files listed in
-src-tl/xe/xe.files (in link order), and xe's glue in place of node/val_glue_prop.tl
-(scripts/node-devnet/build-validator.sh, node/sources.sh); `STATE_FILES=xe scripts/harness/pack.sh OUT`
-packs it. The offline builder bench gets the same mode (scripts/node-build/bench.sh).
+src-tl/xe/xe.files (in link order), and xe's glue (the files there named `*_glue.tl`, src-tl/xe/xe_glue.tl)
+in place of node/val_glue_prop.tl (scripts/node-devnet/build-validator.sh, node/sources.sh `XE_GLUE`); the
+full and disk3 builds are unchanged byte for byte. The offline builder bench gets the same mode
+(`XE_PIPE=1 scripts/node-build/bench.sh`: STATE_FILES=xe with drivers/node_build_xe.tl).
+
+### 3.1 Pipeline v0: the node proposing through xe's dataflow
+
+A lone validator (`vd_n <= 1`) proposes every block through xe's pipeline (src-tl/xe/xe_pipe.tl
+`xg_propose`, the session `XeBlock`); more validators keep the old path (node/propose.tl
+vt_node_propose), as does a block whose execution fails whole (its transactions back in xe's queue). The
+stages are the seams the later lanes plug into:
+
+| Stage | Function (seam) | v0 | Replaced by |
+|---|---|---|---|
+| Source | `xe_src_pop(max, out)`, `xe_src_requeue(ref)` (head), `xe_src_retry(ref)` (tail, dropped after XSV_TRIES), `xe_src_drop(ref)`, `xe_src_fin(refs, n)`, `xe_src_rec(ref)` (XR at base + 256 ref), `xe_src_raw(ref, n)` (raw cell at raw base + 4096 ref) (xe_src.tl) | `xe_src_v0_feed`: at each proposal, the consensus process's mempool arrivals since the last one (the ring after spv_take's mp_add) copied into an XR (hash, sender from the sender cache, gas limit, length) and a raw cell, ref queued; over 4 KiB stays in the mempool | ADMIT's admission (xe_adm.tl) behind the same names |
+| Select | `xe_sel_take` -> XeSelected | refs popped in arrival order up to the cap: build deadline over the measured ns/tx (pr_select's), gas limits up to 16 blocks, the byte budget | the same (a ring pop) |
+| Execute | `xe_exec_run` -> XeExecuted (`xpp_exec_once`) | the block assembled from the raw cells in ref order, senders as hints from the records, today's build-mode imp_execute; failed txs retried at the queue's tail (the block executed again without them, as pr_end), cut ones back at its head; per-tx result {status, gas used} in `xpp_res` | SCHED's xe_ser_block / xe_par_block for XR_F_HOT records at the marked switch point; the general tier stays here |
+| Seal | `xe_seal_block` -> XeSealed | tx root over the raw cells, receipts root, bloom and gas from the execution, header and block bytes written once (no decode), digest = keccak of the header item; then pr_seal's steps: mp_hx hashes (`xe_seal_keep`), vt_node_keep, ovl_seal, vt_rx_save, vt_mark_ok | ROOTS' sealer core |
+| Finalize | `xe_fin_keep` (end of XeBlock), `xe_fin_poll` at the next proposal | the finalized tip's chain of our blocks: refs freed (`xe_src_fin`); blocks on no path to the new parent: refs back to the queue's head | TPC's rings to admission |
+
+The P line keeps its fields (t=, b=, s=, x=, root_us, seal_us; cls_us is the feed's us, merge_us the
+selection's, lres_us the finalization poll's) and each xe proposal adds, before it, an XP line:
+`XP <view> <number> n= sel_us= exe_us= seal_us= fin_us= feed_us= fed= hint= rounds= struck= cut= freed= back=
+ready= live= slow= old=` (xe_glue.tl). The @budget lines on xe_sel_take (0.3 us/tx, P.merge_us), xe_seal_block
+(1.5, P.seal_us), xe_fin_poll (0.2, P.lres_us) and the glue carry generous ratchets until the first box run;
+scripts/engine/budget.py counts an xe log's P records by their XP lines.
+
+Tests: tests/node/xe_pipe/run.sh (the offline builder as the default node and as xe: the same chain byte
+for byte where the selection is arrival order, every xe chain imported by the full validator with every
+root checked; decoy, extra data, txgen's 0x76 shape, a mixed load), and tests/node/pipe_devnet with
+`VAL_STATE=xe` (a lone xe validator under consensus, its chain verified by the full node and followed by a
+full follower).
+
+### 3.2 Bundle for the bench
+
+```
+STATE_FILES=xe sh scripts/harness/pack.sh ~/rsb/tl-xe          # or: ... pack.sh OUT <xe validator ELF>
+export TL_FRONT_MEM=~/rsb/tl-xe TL_DATADIR_V1=0 CPUS=0-7 MEM_CAP=24G COLD=1 PHASES=cold
+DURATION=60 TPS=150000 TXGEN_PIPES=4 sh scripts/storage/run.sh bloat1gf load tempolang@mem
+```
+
+An xe bundle carries no bin/DATADIR_V2, so the front (scripts/harness/tempo) and tl-datadir run it as the
+in-memory node (v0 datadirs), exactly as a STATE_FILES=full bundle; nothing else in scripts/storage needs to
+know it is xe. Its log's XP lines give xe's stages per block.
 
 ## 4. Measurement
 
