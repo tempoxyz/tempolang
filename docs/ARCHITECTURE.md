@@ -1781,9 +1781,9 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 88.5% of src-tl function lines.
+Ratchet: checked >= 91.5% of src-tl function lines.
 
-Ratchet: legacy files <= 53 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 46 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
@@ -2273,7 +2273,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
-| `src-tl/dst/main.tl` | `dst_main` | the DST entry tlc.tl calls: lex.tl's lex, parse.tl's program and dst_run (dst/main.tl, @legacy until interp.tl, parse.tl and gen.tl are checked by the compiler swarm); z1 <= MAX_SRC checked |
+| `src-tl/dst/native.tl` | `map_code` | maps fresh pages (mmap), copies gen.tl's asm_code[0..asm_len] into them (asm_len <= ASM_CAP) and makes them read-only and executable (mprotect) |
+| `src-tl/dst/rng.tl` | `dst_argv` | calls the argv builtin, which writes at most 64 bytes into dst_abuf ([u8; 64]) |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
 | `src-tl/exec/alist.tl` | `al_ahtp` | al_aht is 0 or the 8 * AL_AHT-byte block al_init made (its only assignment); halts on 0 |
 | `src-tl/exec/alist.tl` | `al_kp` | al_k is 0 or the 32 * AL_KMAX-byte block al_init made (its only assignment); halts on 0 |
