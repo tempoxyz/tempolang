@@ -1636,6 +1636,10 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
     if vg_g_all == 0 && vg_g_n == 0 {
         return 0;
     }
+    // "*" in a committee of one: nobody to send to, so no batch to build
+    if vg_g_all == 1 && np_n <= 1 {
+        return 0;
+    }
     if n == 0 || n > VG_GB_CAP - 30 {
         return 0;
     }
