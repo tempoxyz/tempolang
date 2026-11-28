@@ -76,7 +76,6 @@ PROGRAMS='
 lexer      rt.tl lex.tl lexer.tl
 parse      rt.tl u256.tl lex.tl parse.tl drivers/parse.tl
 check      rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl drivers/check.tl
-gen        rt.tl u256.tl lex.tl parse.tl x86.tl errs.tl gen.tl drivers/gen.tl
 num        rt.tl u256.tl num.tl drivers/num.tl
 prover     rt.tl u256.tl num.tl prover.tl drivers/prover.tl
 x86_asm    rt.tl x86.tl drivers/x86_asm.tl
@@ -587,14 +586,6 @@ if [ -f tests/bugrev/run.sh ]; then
   esac
 fi
 took bugrev
-fi
-
-# HOOK: translation validation (lane backend's scripts/tv.sh: every op of
-# examples, tests/*.tl and tests/golden/gen/*.in, gen.tl's code against the
-# tl0 interpreter), when present.
-if [ -f scripts/tv.sh ] && grp tv && want tv; then
-  if TL0C="$TL0C" bash scripts/tv.sh > "$T/tv" 2>&1; then ok tv; else bad tv "$(tail -n 3 "$T/tv")"; fi
-  took tv
 fi
 
 # HOOK: translation validation of gen0's modules (scripts/tv0.sh,

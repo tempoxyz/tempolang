@@ -3,7 +3,6 @@
 // last):
 //
 //   tlc check FILE         check; diagnostics as tempolang::diag's Display
-//   tlc gen FILE OUT       check, then write gen.tl's x86-64 code and listing
 //   tlc run FILE           the tl0 interpreter (drivers/interp.tl's commands
 //                          on stdin, the program from FILE)
 //   tlc build0             tl0c (tl0c/compile.tl): a tl0 program on stdin,
@@ -25,7 +24,7 @@
 //                          "Implemented: facts")
 //   tlc bench              not yet (exit 2)
 //
-// check and gen print what src/main.rs prints, byte for byte. A parse
+// check prints what src/main.rs printed, byte for byte. A parse
 // error's message comes from the id, token and operand parse.tl's fail_m
 // records (pe_full), formatted as src/parse.rs's Diag text (tlc_pm), which
 // also has the tl-only bounds' and lang2/lang3 forms' messages (ids 27 on).
@@ -89,25 +88,14 @@ const TS_M256 = 900;
 const TS_M128 = 909;
 const TS_PLUS = 918;
 const TS_MINUS = 922;
-const TS_GBYTES = 926;
-const TS_GB2 = 1008;
-const TS_GCELLS = 1017;
 const TS_COMMA = 1028;
-const TS_GEND = 1031;
-const TS_GERR = 1034;
 const TS_COLON = 1043;
-const TS_GLINE = 1046;
-const TS_GFOLLOW = 1055;
-const TS_GCELLS64 = 1079;
-const TS_GFOR = 1496;
 const TS_NOREAD = 1101;
-const TS_NOWRITE = 1156;
 const TS_USAGE = 1205;
 const TS_BUILD0 = 1341;
 const TS_BENCH = 1405;
 const TS_PERR = 1450;
 const TS_C_CHECK = 1465;
-const TS_C_GEN = 1471;
 const TS_C_RUN = 1475;
 const TS_C_BENCH = 1483;
 const TS_C_BUILD0 = 1489;
@@ -899,123 +887,11 @@ fn tlc_diag(path: u64, i: u64) -> u64 {
     return tlc_eflush();
 }
 
-// ---- tlc gen's report (as drivers/gen.tl) ----
-
-@total fn tlc_hex(d: u64) -> u64 {
-    if d < 10 {
-        put('0' + d);
-    } else {
-        put('a' + d - 10);
-    }
-    return 0;
-}
-
-@total fn tlc_hex4(v: u64) -> u64 {
-    put('0');
-    put('x');
-    let n = 4;
-    while n < 16 && (v >> (4 * n)) != 0 fuel 16 {
-        n = n + 1;
-    }
-    while n > 0 fuel 16 {
-        n = n - 1;
-        tlc_hex((v >> (4 * n)) & 15);
-    }
-    return 0;
-}
-
-@total fn tlc_num4(v: u64) -> u64 {
-    let n = 1;
-    let x = v;
-    while n < 20 && x >= 10 fuel 20 {
-        x = x / 10;
-        n = n + 1;
-    }
-    while n < 4 fuel 4 {
-        put(' ');
-        n = n + 1;
-    }
-    put_num(v);
-    return 0;
-}
-
-// The listing after "OUT: N bytes ...": op table and error table.
-fn tlc_listing() -> u64 {
-    let o = 0;
-    while o < n_ops fuel MAX_OPS {
-        put(' ');
-        put(' ');
-        tlc_hex4(g_op_off[o]);
-        put(' ');
-        tlc_num4(g_op_len[o]);
-        tlc_s(TS_GB2);
-        put_src(op_s[o], op_e[o]);
-        tlc_s(TS_GCELLS);
-        let k = 0;
-        let ns = g_op_ns[o];
-        let s0 = g_op_s0[o];
-        if ns > G_MAX_SLOTS || s0 > G_ALL_SLOTS {
-            fail(K_LIMIT, 0);
-        }
-        while k < ns fuel G_MAX_SLOTS {
-            if k != 0 {
-                tlc_s(TS_COMMA);
-            }
-            let q = s0 + k;
-            if q >= G_ALL_SLOTS {
-                fail(K_LIMIT, 0);
-            }
-            g_put_slot(o, g_all_slot[q]);
-            k = k + 1;
-        }
-        tlc_s(TS_GEND);
-        o = o + 1;
-    }
-    let i = 0;
-    let ne = g_n_errs;
-    if ne > MAX_STMTS {
-        fail(K_LIMIT, 0);
-    }
-    while i < ne fuel MAX_STMTS {
-        tlc_s(TS_GERR);
-        put_num(i + 1);
-        tlc_s(TS_COLON);
-        put_src(g_err_s[i], g_err_e[i]);
-        put('\n');
-        i = i + 1;
-    }
-    return 0;
-}
-
-// compile()'s refusal, as tempolang::x86::compile's Err.
-@total fn tlc_gen_refusal() -> u64 {
-    tlc_opq(g_fail_op);
-    if g_fail == 1 {
-        tlc_s(TS_GLINE);
-        let gs = g_fail_stmt;
-        if gs >= MAX_STMTS {
-            fail(K_LIMIT, 0);
-        }
-        put_num(s_line[gs]);
-        put(':');
-        put(' ');
-        put(96);
-        tlc_stmt_text(g_fail_stmt);
-        tlc_s(TS_GFOLLOW);
-    } else if g_fail == 3 {
-        tlc_s(TS_GFOR);
-    } else {
-        tlc_s(TS_GCELLS64);
-    }
-    put('\n');
-    return 0;
-}
-
 // ---- subcommands ----
 
 // The usage line. (The DST is a program of its own, src-tl/tests/dst.files,
 // which runs gen0's module of the program.)
-var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc run <file.tl> | tlc cost <file.tl> | tlc facts <file.tl> | tlc build0\n";
+var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc run <file.tl> | tlc cost <file.tl> | tlc facts <file.tl> | tlc build0\n";
 
 @total fn tlc_usage() -> u64 {
     let i = 0;
@@ -1268,7 +1144,7 @@ fn tlc_diags(path: u64) -> u64 {
     return 0;
 }
 
-fn tlc_check(is_gen: u64) -> u64 {
+fn tlc_check() -> u64 {
     let path = sys_argv(2);
     tlc_load(path);
     ck_rec = 1;
@@ -1299,41 +1175,16 @@ fn tlc_check(is_gen: u64) -> u64 {
         tlc_eflush();
         rt_fatal(1);
     }
-    if !is_gen {
-        tlc_z(path);
-        tlc_s(TS_OK);
-        put_num(st_ops);
-        tlc_s(TS_OPS);
-        put_num(st_cases);
-        tlc_s(TS_ALIAS);
-        put_num(st_paths);
-        tlc_s(TS_PATHS);
-        put_num(st_obl);
-        tlc_s(TS_OBL);
-        flush();
-        return 0;
-    }
-    if compile() != 0 {
-        tlc_z(path);
-        put(':');
-        put(' ');
-        tlc_gen_refusal();
-        tlc_eflush();
-        rt_fatal(1);
-    }
-    let outp = sys_argv(3);
-    if sys_write_file(outp, bufaddr(asm_code), asm_len) != 0 {
-        tlc_z(outp);
-        tlc_s(TS_NOWRITE);
-        tlc_eflush();
-        rt_fatal(1);
-    }
-    tlc_z(outp);
-    put(':');
-    put(' ');
-    put_num(asm_len);
-    tlc_s(TS_GBYTES);
-    tlc_listing();
+    tlc_z(path);
+    tlc_s(TS_OK);
+    put_num(st_ops);
+    tlc_s(TS_OPS);
+    put_num(st_cases);
+    tlc_s(TS_ALIAS);
+    put_num(st_paths);
+    tlc_s(TS_PATHS);
+    put_num(st_obl);
+    tlc_s(TS_OBL);
     flush();
     return 0;
 }
@@ -3230,10 +3081,7 @@ fn main() -> u64 {
         return tlc_usage();
     }
     if tlc_is(cmd, TS_C_CHECK) && argc() == 3 {
-        return tlc_check(0);
-    }
-    if tlc_is(cmd, TS_C_GEN) && argc() == 4 {
-        return tlc_check(1);
+        return tlc_check();
     }
     if tlc_is(cmd, TS_C_RUN) && argc() == 3 {
         return tlc_run();

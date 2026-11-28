@@ -22,7 +22,7 @@
 //              exits 1 by design. Fuzzing uses modes 0 to 3.
 //
 // Needs rt.tl, u256.tl, num.tl, parse.tl, interp.tl, dst/rng.tl,
-// dst/store.tl and dst/native.tl; build before dst/main.tl.
+// dst/store.tl and dst/native_g0.tl; build before dst/main.tl.
 
 const M_LO = 65591;
 const M_HI = 65592;
