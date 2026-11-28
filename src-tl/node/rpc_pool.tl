@@ -1106,6 +1106,7 @@ var pl_tsn: [u64; PL_N];           // that pass's state nonce for it
 var pl_fr: [u64; PL_N];            // free slots
 var pl_nfr: u64;
 var pl_nexp: u64;                  // expiring-nonce entries
+var pl_vbmin: u64;                 // at most the earliest valid_before among them (rpool_on_block's scan)
 var pl_blk: u64;                   // block passes
 var pl_bf: u64;                    // the head's base fee
 var pl_bfset: u64;                 // 1 + the base fee the subpools were last set at
@@ -1374,6 +1375,9 @@ fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
     pl_l64[i] = 0;
     if plf_kind == PL_KEXP {
         pl_nexp = pl_nexp + 1;
+        if plf_vb != 0 && plf_vb < pl_vbmin {
+            pl_vbmin = plf_vb;
+        }
     } else {
         pl_k64[i] = pl_lkey(bufaddr(pl_from20), plf_kind, plf_nk, plf_nonce);
         pl_l64[i] = pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nk);
@@ -2181,18 +2185,28 @@ fn pl_fit(i: u64) -> u64 {
         all = 1;
         pl_bfset = pl_bf + 1;
     }
-    if all == 1 || pl_nexp > 0 {
+    // the store is walked only when the base fee moved or an expiring
+    // nonce is due (pl_vbmin, a lower bound the walk makes exact): with
+    // expiring-nonce entries pooled it walked all PL_N slots every block
+    if all == 1 || (pl_nexp > 0 && pl_vbmin <= ts) {
+        let mn = 18446744073709551615;
         let i = 0;
         while i < PL_N fuel PL_N {
             if pl_used[i] == 1 {
                 if pl_kind[i] == PL_KEXP && pl_vb[i] != 0 && pl_vb[i] <= ts {
                     pl_remove(i);
-                } else if all == 1 {
-                    pl_resub(i);
+                } else {
+                    if all == 1 {
+                        pl_resub(i);
+                    }
+                    if pl_kind[i] == PL_KEXP && pl_vb[i] != 0 && pl_vb[i] < mn {
+                        mn = pl_vb[i];
+                    }
                 }
             }
             i = i + 1;
         }
+        pl_vbmin = mn;
     }
     pl_announce_new();
     // every pending entry again when the builder may have dropped one (its
