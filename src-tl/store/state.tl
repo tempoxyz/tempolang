@@ -3,8 +3,8 @@
 // store/keccak.tl, store/rlp.tl, store/mpt.tl, store/mpt_mem.tl,
 // store/state_root.tl and after a file declaring IF_OK, IF_UNAVAILABLE,
 // IF_INVALID, if_nonce, if_code and if_code_len (node/iface.tl minus its
-// state_* stubs, or a driver's shim); then either store/state_kv.tl (the
-// persisted path, with store/trie_db.tl) or drivers/state_kv_stub.tl.
+// state_* stubs, or a driver's shim). Memory only: the persisted path
+// (store/state_kv.tl) and its stub (drivers/state_kv_stub.tl) were deleted.
 //
 // Tables, journal, root and semantics: docs/ARCHITECTURE.md, "State
 // tables (store/state.tl)".
@@ -61,10 +61,10 @@ const ST_HB_B = 98304;        // 24 * ST_HB
 var st_ready: u64;
 var st_canary: u64;
 var st_eip161: u64;
-var st_pmode: u64;    // 1: the root comes from st_persist_root
 // 1: the tables are a cache over a disk store (node/state_disk.tl): a miss
 // asks st_back (ST_BK_*) for the record, writes and new code are reported
-// to it. 0 (memory mode, state_kv.tl): st_back is never called.
+// to it (node/state_disk3_stub.tl's). 0 in every build that links this
+// file: st_back, below, is never called.
 var st_fetch: u64;
 // Forked readers of a persisted store (node/state_disk.tl): 0 none, 1 the
 // store serves them, 3 in the split mempool process forked over it
@@ -1409,12 +1409,6 @@ fn st_q_flush() -> u64 {
 
 @span(a, ST_A_SIZE) fn st_dirty_a(a: u64) -> u64 {
     st_root_ok = 0;
-    if st_pmode == 1 {
-        if st_fetch == 1 {
-            st_back(ST_BK_DIRTY_A, a, 0, 0);
-        }
-        return 0;
-    }
     if st_trk == 1 && st_trk_a != 0 {
         st_bit_set(st_trk_a, st_awl, wsub(a, st_aslab) / ST_A_SIZE);
     }
@@ -1431,12 +1425,6 @@ fn st_q_flush() -> u64 {
 
 @span(s, ST_S_SIZE) fn st_dirty_s(s: u64) -> u64 {
     st_root_ok = 0;
-    if st_pmode == 1 {
-        if st_fetch == 1 {
-            st_back(ST_BK_DIRTY_S, s, 0, 0);
-        }
-        return 0;
-    }
     if st_trk == 1 && st_trk_s != 0 {
         st_bit_set(st_trk_s, st_swl, wsub(s, st_sslab) / ST_S_SIZE);
     }
@@ -1940,19 +1928,15 @@ fn state_cow_own() -> u64 { st_x_on(); return mm_cow_mark(); }
         return IF_UNAVAILABLE;
     }
     if st_root_ok == 0 {
-        if st_pmode == 1 {
-            st_persist_root(bufaddr(st_rootb));
-        } else {
-            if wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
-                st_compact();
-            }
-            let saved = mpt_node_max;
-            mpt_node_max = 1024;
-            st_sync();
-            mm_root_node = st_atrie;
-            mm_root(bufaddr(st_rootb));
-            mpt_node_max = saved;
+        if wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
+            st_compact();
         }
+        let saved = mpt_node_max;
+        mpt_node_max = 1024;
+        st_sync();
+        mm_root_node = st_atrie;
+        mm_root(bufaddr(st_rootb));
+        mpt_node_max = saved;
         st_root_ok = 1;
     }
     st_cp32(out32, bufaddr(st_rootb));
@@ -1963,7 +1947,6 @@ fn st_commit_one() -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
-    st_persist_block();
     if st_nwiped > 0 {
         let j = 0;
         while j < st_jn fuel 1099511627776 {
@@ -1991,7 +1974,6 @@ fn bk_state_abort() -> u64 {
         st_jn = st_jn - 1;
     }
     state_revert(0);
-    st_persist_abort();
     st_nwiped = 0;
     st_in_block = 0;
     return IF_OK;
@@ -2932,17 +2914,15 @@ var st_par_ran: u64;
 @total fn st_stats_slots() -> u64 { return st_sn; }
 @total fn st_stats_full() -> u64 { return st_n_full; }
 
-// --- persistence hooks (state_kv.tl; drivers/state_kv_stub.tl is the
-// memory-only no-op) ---------------------------------------------------------
-// st_persist_root(out32): the root in persisted mode (state_root calls it
-// whenever a write happened since the last one). st_persist_block():
-// st_commit_one calls it while the journal still lists every record the
-// block changed and st_ds / WIPED are still set; it writes the block's net
-// changes as one kv commit. st_persist_abort(): bk_state_abort calls it after
-// the revert. st_cnew lists the code entries created since the last commit
-// (also by aborted blocks: code is never undone), so the next commit
-// persists them; past ST_CN_CAP the rest stay memory-only (logged by
-// state_kv.tl).
+// The disk store's hook: no build links a store under this file (st_fetch
+// stays 0), so st_back is never called; node/val_rpc.tl and
+// node/state_full.tl name it. (The persistence hooks st_persist_root,
+// st_persist_block and st_persist_abort, and st_pmode, were datadir v1's and
+// disk2's, both deleted.)
+fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
+    exit(88);
+    return 0;
+}
 
 // Clear the cell of table tab (cap) holding record e (its key the kl bytes
 // at e): scans from its home cell without stopping at holes, so cells can
@@ -3008,7 +2988,6 @@ fn st_tab_reset() -> u64 {
     st_root_ok = 0;
     st_in_block = 0;
     st_number = 0;
-    st_pmode = 0;
     return 0;
 }
 
@@ -3087,9 +3066,7 @@ fn st_load_done(number: u64) -> u64 {
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
     st_in_block = 0;
-    if st_pmode == 0 {
-        st_compact();
-    }
+    st_compact();
     st_unshare_slab();
     st_root_ok = 0;
     return 0;
@@ -3172,7 +3149,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
 // 1 when the state can be imaged now: fixed addresses, memory mode,
 // between blocks, every trie hashed and nothing dirty.
 @total fn st_img_ready() -> u64 {
-    if st_ready == 0 || st_fix == 0 || st_pmode != 0 || st_in_block != 0 || st_sfd != 0 {
+    if st_ready == 0 || st_fix == 0 || st_in_block != 0 || st_sfd != 0 {
         return 0;
     }
     if st_jn != 0 || st_dan != 0 || st_dsn != 0 || st_root_ok == 0 {

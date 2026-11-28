@@ -64,10 +64,9 @@
 // sf_exec_full(), which sets tl-exec's na_full_state when the exec seam
 // has it (the EIP-2935 write is skipped for a code-less history contract
 // only on a full state).
-// Memory mode only (state.tl's st_pmode 0): ovl_seal ends the block with
-// bk_state_commit, whose persistence hook must be the no-op.
-// Build (sources.sh STATE_FILES): store mpt_mem.tl, state.tl,
-// drivers/state_kv_stub.tl, then this file.
+// Memory mode only: ovl_seal ends the block with bk_state_commit.
+// Build (sources.sh STATE_FILES): store mpt_mem.tl, state.tl, then this
+// file.
 
 const SF_NONE = 18446744073709551615;
 const SF_OV_MAX = 1024;
@@ -391,7 +390,7 @@ fn sf_position(x: u64) -> u64 {
 fn sf_tat() -> u64 {
     let at = 1;
     if sf_depth > 0 { at = sf_path[sf_depth - 1] + 2; }
-    if sf_tpos == at && sf_tgen == st_tgen && st_in_block == 0 && st_pmode == 0 { sf_tclean(); }
+    if sf_tpos == at && sf_tgen == st_tgen && st_in_block == 0 { sf_tclean(); }
     return 0;
 }
 
@@ -533,7 +532,7 @@ fn sf_set_add(e: u64) -> u64 {
     // the tries hold the block's post-state when its root was the last
     // thing computed (see sf_tpos)
     let tok = 0;
-    if st_root_ok == 1 && st_dan == 0 && st_dsn == 0 && st_pmode == 0 {
+    if st_root_ok == 1 && st_dan == 0 && st_dsn == 0 {
         tok = 1;
     }
     let jn = st_jn;

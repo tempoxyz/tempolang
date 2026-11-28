@@ -1752,7 +1752,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 85.4% of src-tl function lines.
 
-Ratchet: legacy files <= 107 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 106 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 85.4% when the hash drivers (keccak, keccak_many, sha256,
 sha512, ripemd160, blake2f, blake3, hmac, transcript, hash_bench) dropped
@@ -2801,36 +2801,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/spv.tl` | `spvl_rfr_start` | node/rpc_workers.tl's rfr_start (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spv_ctlp` | spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_m2p` | spv_m2 is 0 or the SPV_M2-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
-| `src-tl/node/state_disk2.tl` | `pp_st_defer` | the pipelined store interface (node/pipe.tl) over this file's staging and kept layers (@legacy, not checked yet): the open block block's writes kept as the waiting layer and published to the sealer; 0 when deferred, else nonzero with nothing kept |
-| `src-tl/node/state_disk2.tl` | `pp_st_drop` | the pipelined store interface (node/pipe.tl) over this file's kept layers (@legacy, not checked yet): block's kept layer and every one above it dropped, their records listed again; 0, or 1 outside the store's process |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own SD2E_ENVB-byte sd2e_envb, close; returns the bytes read, at most SD2E_ENVB |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_now` | node/state_disk2.tl's sd2_ms (@legacy, not checked yet): CLOCK_MONOTONIC in ms |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_reset` | store/state.tl's st_q_flush and st_tab_reset, its tables first dropped whole: madvise(MADV_DONTNEED) of st_atab, st_stab and st_ctab (8 * cap bytes each, private anonymous mappings st_init made, so they read as zeros after), then the record counts 0 so st_tab_reset unlinks nothing and resets the rest; st_pmode 1 and st_number as they were, as node/state_disk2.tl's sb_store_load leaves them |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_pinit` | mmap (halts when it fails) of the pin bitmaps (one bit per configured record of each slab, store/state.tl's st_cfg_acc and st_cfg_slots) and the copy areas, private anonymous, once, at the store's open (node/state_disk2.tl sb_store_load), never from a block's path |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_pmark` | p is 0 or a record pointer a holder names; the bit for p in the account (kind 1) or slot (kind 2) slab's pin bitmap (sd2e_pinit sized them by the configured records) set, counted once; halts (86) when p is not a record of that slab below its count (st_an, st_sn); 1 when it was not set |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_pmark_all` | a is an account record sd2e_pmark accepted: when complete (ST_A_PSEQ 1) every slot record on its list (ST_A_SLOTS, ST_S_NEXT; store/state.tl links each slot record of the account there) marked |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_lget` | node/state_disk2.tl's lists (sd2_la, sd2_ls: mmap'd 8 * SD2_LCAP each, sd2_lan and sd2_lsn entries used): entry i of list k (1 accounts, 2 slots), i below its count |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_lset` | as sd2e_lget: entry i of list k set to v |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_pfwd` | a record pointer sd2e_psave visited (pinned): the forward address it left in the record's journal-epoch word (ST_A_JEP, ST_S_JEP), the record's place once the tables are refilled; 0 stays 0 |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_pchk` | halts (86) unless p is a record of the account (kind 1) or slot (kind 2) slab below its count whose pin bit is set |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_spin` | s is 0 or a slot record (ST_S_SIZE bytes): 1 while an eviction's pins are set (sd2e_pon) and s is a slot record of the slab below st_sn whose pin bit is set, else 0 |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_psave` | the pin bitmaps' words below the slabs' counts (st_an, st_sn bits) walked in order: each pinned account record copied whole (ST_A_SIZE) to sd2e_psa and each pinned slot record (ST_S_SIZE) with its account's address (32 bytes) to sd2e_pss, k-th of its slab at k (k < SD2E_PMAX, checked by the caller's counts); its forward address (the slab's base + k * size) left in its journal-epoch word after the copy |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_pclear` | the pin bitmaps cleared: sd2e_pbab and sd2e_pbsb bytes, the private mappings sd2e_pinit made |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_prestore` | the emptied tables refilled from sd2e_psave's copies: each account through store/state.tl's st_akey, st_probe and st_anew, which must give slab index k for the k-th, every word copied but its slot list, trie node, dirty mark and journal epoch; then each slot, its account found (st_akey, st_probe, st_aent) or read from the store again (node/state_disk2.tl's sd2_acct, @legacy), through st_skey, st_sfind and st_snew, which must give slab index k for the k-th, its value, trie key, list marks and preimage word copied; halts (86) otherwise |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_pcode_save` | the 32-byte code hash of code entry c (a store/state.tl code record: hash at 0) to sd2e_pcd's j-th cell, j < SD2K_CCAP |
-| `src-tl/node/state_disk2_ev.tl` | `sd2e_pcode_load` | the code entry of sd2e_pcd's j-th hash in the emptied tables: found (st_probe, st_cent) or read from the store again (node/state_disk2.tl's sd2_code, which reads through every kept layer; @legacy, not checked yet); halts (86) when the store lacks it |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_zero` | raw syscall: madvise(MADV_REMOVE) of the SD2H_M-byte shared anonymous mapping sd2h_mem names (nd_shm made it): its pages are freed, and it reads as zeros in every process that maps it |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_nice` | raw syscall: setpriority(PRIO_PROCESS, this process, 10): the builder yields the cores to the node; no memory argument |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_wait` | raw syscall: wait4(pid, sd2h_wst, WNOHANG when nohang, 0) on the builder this process forked; its 16-byte status buffer; the pid when it was reaped, else 0 or -errno |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_tab` | sd2h_mem is 0 (halts) or the SD2H_M-byte mapping nd_shm made (sd2h_init): returned with that span |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_srec` | store/state.tl's st_skey and st_sfind without making a cell: account record a's slot record for slot (32 bytes), or 0; nothing is fetched. A slot record maps ST_S_SIZE bytes |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_hdkey` | node/handler.tl's hd_b: 0 before hd_init, else its 512 scratch bytes (nd_alloc), whose first 32 hd_mkey sets to the padded key hd_map and hd_map2 hash: copied to out (32 bytes) |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_sync_a` | node/state_disk2_hot.tl's sd2h_sync_one on account record a, which sd2h_arec found in the tables (a record maps ST_A_SIZE bytes) |
-| `src-tl/node/state_disk2_hot.tl` | `sd2h_ptr_a` | the ring pointer's slot record of account record a (sd2h_arec), its value's low word, or SD2H_CAP when the tables do not hold it |
-| `src-tl/node/state_disk2_seam.tl` | `st_back` | node/state_disk2.tl's sd2_back (@legacy, not checked yet): the store side of store/state.tl's ST_BK_* hooks |
-| `src-tl/node/state_disk2_seam.tl` | `st_persist_root` | node/state_disk2.tl's sd2_persist_root (@legacy, not checked yet): the store's root into out32 (store/state.tl's 32-byte st_rootb) |
-| `src-tl/node/state_disk2_seam.tl` | `st_persist_block` | node/state_disk2.tl's sd2_persist_block (@legacy, not checked yet): the block's records to the store |
-| `src-tl/node/state_disk2_seam.tl` | `st_persist_abort` | node/state_disk2.tl's sd2_persist_abort (@legacy, not checked yet) |
 | `src-tl/node/state_disk3.tl` | `d3_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own D3_ENVB-byte d3_envb, close; returns the bytes read, at most D3_ENVB |
 | `src-tl/node/state_disk3.tl` | `d3_getpid` | raw syscall: getpid |
 | `src-tl/node/state_disk3.tl` | `d3_raw` | p is a caller's buffer of n bytes: a 32-byte root or digest the node passes, or a NUL-terminated path read only up to its NUL |
@@ -5212,7 +5182,7 @@ entry or code bytes past its slab gets IF_UNAVAILABLE (FULL) and changes
 nothing. st_init must be called once before any state_* call (state_open
 calls it); until then every state_* returns IF_UNAVAILABLE.
 
-State root. Memory mode (drivers/state_kv_stub.tl, or before
+State root. Memory mode (the only mode left, or before
 state_open): an account trie and one storage trie per account
 (mpt_mem.tl nodes, kept across blocks; mm_root_node is swapped to the
 trie being edited). Every written or reverted record goes on a dirty
@@ -5222,8 +5192,10 @@ references) into the account trie. A revert or abort marks the restored
 records dirty, so the tries converge back without any trie undo: tries
 are canonical, so the root depends only on the current key/value set.
 (Persisted mode, st_pmode = 1 over store/state_kv.tl and trie_db.tl, was
-deleted with datadir v1 on Nov 28 2026: drivers/state_kv_stub.tl's hooks
-do nothing, and the disk2 store, node/state_disk2.tl, brings its own.)
+deleted with datadir v1 on Nov 28 2026; st_pmode, the st_persist_* hooks
+and drivers/state_kv_stub.tl were deleted with disk2's node files.
+st_back, the disk store's hook, is store/state.tl's own exit(88): st_fetch
+stays 0 in every build that links it.)
 state_root_full() recomputes the same root from scratch (state_root.tl)
 over the tables, as a cross-check.
 
@@ -6380,23 +6352,8 @@ third deferral (4 rooted at once), and NB_DECOY=3 (a decoy proposal in
 another view before every third block takes the block executed ahead; the
 real proposal drops the one executed on the decoy: 3 drops).
 
-On disk2 (STATE_FILES=disk2 PIPE_PROPOSE=1; docs/DISK_NODE.md 9.7) the
-store's four functions are node/state_disk2.tl's pp_st_defer and
-pp_st_drop (@trusted: they enter that @legacy file) and
-node/state_disk2_pipe.tl's pp_st_ready and pp_st_attach: the root is the
-sealer process's (node/sealer2.tl), and after each attach the node prints
-"PS <block> <deferred> <sealer roots> <roots made here> <attached early>
-<dropped> <attaches that waited> <us waited> <finalized from a kept layer>
-<kept layers dropped> <re-keeps> <root-ahead rounds>" (running totals).
-"Attached early" counts roots attached before pp_st_attach asked for them
-(sd2p_settle): state_disk2.tl attaches a waiting layer first when it
-roots anything else, finalizes, or drops every kept layer. On the lone
-pipe_devnet validator (8 of 30) every one was a block executed a call
-ahead (pre=3) with a finalization between its deferral and its attach;
-the pre=3 blocks with none in between attached at pp_st_attach. The root
-is still the sealer's (sealer roots = deferred, none made on the node)
-and none of the 8 waited for it (the waits counter did not move), so it
-moves when the root is taken, not what it is.
+On disk2 (retired, its node files deleted) the store's root was a sealer
+process's: docs/DISK_NODE.md 9.7 has the record.
 On disk3 (STATE_FILES=disk3 PIPE_PROPOSE=1, TL_PIPE=1 with r3's roots,
 TL_D3_R3=1; docs/engine/disk3.md section 10) the five functions are
 node/state_disk3_pipe.tl's (checked): a pending block is an overlay slot

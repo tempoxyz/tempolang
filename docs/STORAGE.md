@@ -33,9 +33,10 @@ kv.tl's limits at 1.6B slots:
 - The disk size is fixed at init, and a full disk exits with code 78.
 - A checkpoint rewrites every dirty leaf as a whole 4 KiB page.
 
-No node build links persistence. `STATE_FILES=full`, which the validator,
-follower and replay builds use, links `drivers/state_kv_stub.tl`, where
-`st_persist_*` does nothing. Snapshots (`snap.tl`) are the only persistence.
+`STATE_FILES=full`, which the validator, follower and replay builds use,
+links no persistence: store/state.tl is memory only (`st_pmode`,
+`st_persist_*` and `drivers/state_kv_stub.tl` were deleted). Snapshots
+(`snap.tl`) are its only persistence; disk3 is the datadir v2 node.
 
 The crash DSTs in `tests/store/` are good, and they stay the base:
 

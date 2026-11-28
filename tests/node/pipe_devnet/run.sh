@@ -53,8 +53,8 @@
 # env:
 #   VAL        validator under test: an sx_validator ELF or a scripts/harness/pack.sh
 #              bundle (default: built from this tree with STATE_FILES=VAL_STATE)
-#   VAL_STATE  disk2 (default), disk3 or full: VAL's backend (a bundle with
-#              bin/DATADIR_V2 is disk2: the same datadir for disk3)
+#   VAL_STATE  disk3 (default) or full: VAL's backend (a bundle with
+#              bin/DATADIR_V2 is disk3; disk2 is retired)
 #   VAL_ENV    extra environment for VAL, e.g. "TL_PIPE=1" (default empty)
 #   REF        the STATE_FILES=full validator ELF that verifies (default: built)
 #   FOL, FOL_STATE (full), FOL_ENV   step 3's follower (default REF)
@@ -83,7 +83,7 @@ STEPS=${STEPS:-1 2 3 4}
 ACCOUNTS=${ACCOUNTS:-1000}; PER=${PER:-3}; EXP=${EXP:-1000}; CHUNK=${CHUNK:-150}; FEED_MS=${FEED_MS:-250}
 GAS=${GAS:-300000}; PAIRS=${PAIRS:-20000}; KILL_AT=${KILL_AT:-40}; TIMEOUT=${TIMEOUT:-180}
 SPEC=${SPEC-0}; CANARY=${CANARY:-0}; PIPE_RUN=${PIPE_RUN:-3}; CADENCE=${CADENCE:-400}
-VAL_STATE=${VAL_STATE:-disk2}; FOL_STATE=${FOL_STATE:-full}
+VAL_STATE=${VAL_STATE:-disk3}; FOL_STATE=${FOL_STATE:-full}
 VAL_ENV=${VAL_ENV:-}; FOL_ENV=${FOL_ENV:-}
 CACHE=${CACHE:-$HOME/.cache/tl-pipe-devnet}
 [ "$ACCOUNTS" -le 1000 ] || { echo "pipe_devnet: ACCOUNTS is at most 1000 (the genesis funds 1000)" >&2; exit 2; }
@@ -126,7 +126,7 @@ one "$LOAD" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.
 # and not, so a commit that changes nothing they read reuses the builds
 TREE=$( { git rev-parse HEAD:src-tl HEAD:seed HEAD:scripts/node-devnet HEAD:scripts/harness; git status --porcelain -- src-tl seed scripts/node-devnet scripts/harness
   git diff HEAD -- src-tl seed scripts/node-devnet scripts/harness; } | sha256sum | cut -c1-12)
-build_val() { # build_val <full|disk2|disk3> -> path (cached per input tree)
+build_val() { # build_val <full|disk3> -> path (cached per input tree)
   local o=$CACHE/val-$1-$TREE
   if [ ! -x "$o" ]; then
     echo "pipe_devnet: building the STATE_FILES=$1 validator (scripts/node-devnet/build-validator.sh)" >&2
@@ -147,14 +147,14 @@ if [ -n "${VAL:-}" ]; then
   VAL=$(readlink -f "$VAL"); [ -f "$VAL" ] || die "VAL $VAL: no such file"
   if ! is_elf "$VAL"; then
     unbundle "$VAL" "$W/valbundle"; VAL=$W/valbundle/bin/sx_validator_full
-    if [ -f "$W/valbundle/bin/DATADIR_V2" ]; then VAL_STATE=disk2; VAL_DT=$W/valbundle/bin/datadir_tool; else VAL_STATE=full; fi
+    if [ -f "$W/valbundle/bin/DATADIR_V2" ]; then VAL_STATE=disk3; VAL_DT=$W/valbundle/bin/datadir_tool; else VAL_STATE=full; fi
   fi
 else
   VAL=$(build_val "$VAL_STATE")
 fi
-case $VAL_STATE in disk2|disk3|full) ;; *) die "VAL_STATE is disk2, disk3 or full" ;; esac
-# disk2 and disk3 open the same datadir v2 (the V2 datadir tool's import)
-v2st() { [ "$1" = disk2 ] || [ "$1" = disk3 ]; }
+case $VAL_STATE in disk3|full) ;; *) die "VAL_STATE is disk3 or full (disk2 is retired)" ;; esac
+# disk3 opens a datadir v2 (the V2 datadir tool's import)
+v2st() { [ "$1" = disk3 ]; }
 REF=${REF:-$(build_val full)}; REF=$(readlink -f "$REF")
 FOL=${FOL:-$REF}; FOL=$(readlink -f "$FOL")
 DT=${DT:-$VAL_DT}

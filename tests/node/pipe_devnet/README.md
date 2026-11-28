@@ -6,9 +6,9 @@ follower devnet, and SIGKILL/restart, for any validator ELF or packed
 bundle. Numbers it prints are timings of the harness, never performance
 results.
 
-    bash tests/node/pipe_devnet/run.sh                      # main's disk2 validator, built from this tree
+    bash tests/node/pipe_devnet/run.sh                      # main's disk3 validator, built from this tree
     VAL_STATE=full bash tests/node/pipe_devnet/run.sh       # main's full-state validator
-    VAL=<elf|bundle> [VAL_STATE=disk2|disk3|full] VAL_ENV="TL_PIPE=1" bash tests/node/pipe_devnet/run.sh
+    VAL=<elf|bundle> [VAL_STATE=disk3|full] VAL_ENV="TL_PIPE=1" bash tests/node/pipe_devnet/run.sh
     CANARY=1 ...   # also: the verifier must refuse a one-byte-off dump and a changed state root
     CANARY=2 ...   # also: a follower on the one-byte-off dump must not follow
 
@@ -26,19 +26,19 @@ The header of run.sh lists every step, check and knob. Files:
 ## Pointing it at a pipelined build
 
 The validator under test is VAL (an ELF from scripts/node-devnet/build-validator.sh,
-or a scripts/harness/pack.sh bundle, whose bin/DATADIR_V2 makes it disk2);
+or a scripts/harness/pack.sh bundle, whose bin/DATADIR_V2 makes it disk3; disk2 is retired);
 VAL_ENV is passed to it, so the same script runs a pipelined build
 (VAL_ENV="TL_PIPE=1"; TL_PIPE_TS=<ms> and TL_PIPE_REFUSE=<k> are its test knobs; its PP lines are ignored, P lines' t= still counted) and the
 non-pipelined one. REF (the verifier) stays main's STATE_FILES=full validator
 unless set. For example, with agent B's and A's branches built:
 
     # w3/prop: build switch PIPE_PROPOSE=1 (PIPE_ST picks the store file), runtime switch TL_PIPE=1
-    PIPE_PROPOSE=1 STATE_FILES=disk2 sh scripts/node-devnet/build-validator.sh seed/tlc /tmp/pipe-disk2
+    PIPE_PROPOSE=1 STATE_FILES=disk3 sh scripts/node-devnet/build-validator.sh seed/tlc /tmp/pipe-disk3
     PIPE_PROPOSE=1 STATE_FILES=full sh scripts/node-devnet/build-validator.sh seed/tlc /tmp/pipe-full
-    VAL=/tmp/pipe-disk2 VAL_ENV="TL_PIPE=1" CANARY=1 bash tests/node/pipe_devnet/run.sh
-    VAL=/tmp/pipe-disk2 bash tests/node/pipe_devnet/run.sh     # same binary, pipeline off
+    VAL=/tmp/pipe-disk3 VAL_ENV="TL_PIPE=1" CANARY=1 bash tests/node/pipe_devnet/run.sh
+    VAL=/tmp/pipe-disk3 bash tests/node/pipe_devnet/run.sh     # same binary, pipeline off
     VAL=/tmp/pipe-full VAL_STATE=full VAL_ENV="TL_PIPE=1" bash tests/node/pipe_devnet/run.sh   # the full-mode fake
-    FOL=/tmp/pipe-disk2 FOL_STATE=disk2 FOL_ENV="TL_PIPE=1" ...   # a disk2 follower in step 3
+    FOL=/tmp/pipe-disk3 FOL_STATE=disk3 FOL_ENV="TL_PIPE=1" ...   # a disk3 follower in step 3
     # disk3 (node/state_disk3_pipe.tl): the same datadir v2; its roots defer only through r3
     PIPE_PROPOSE=1 STATE_FILES=disk3 sh scripts/node-devnet/build-validator.sh seed/tlc /tmp/pipe-disk3
     VAL=/tmp/pipe-disk3 VAL_STATE=disk3 VAL_ENV="TL_PIPE=1 TL_D3_R3=1" bash tests/node/pipe_devnet/run.sh   # PD lines: r3's roots attached

@@ -7,5 +7,4 @@ store/state_root.tl
 store/lines.tl
 store/kv_rng.tl
 store/state.tl
-store/drivers/state_kv_stub.tl
 store/drivers/store_canaries.tl

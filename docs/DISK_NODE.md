@@ -675,7 +675,7 @@ store code is checked tl0 (`@total`, `@span`), never `@legacy`.
 | store/v2_import.tl | parallel import |
 | store/uring.tl | io_uring with a pread fallback; simdisk's batch API |
 | store/v2.tl | the engine API the node calls |
-| node/state_disk2.tl | the node binding (`STATE_FILES=disk2`) |
+| node/state_disk2.tl | the node binding (`STATE_FILES=disk2`; deleted, disk3's node/state_disk3.tl replaced it) |
 | tests/store/v2_*.sh | crash DST, kill test, root differential against mpt_mem and the oracle |
 
 Landing order, each stage measured and recorded in REAL_STATE.md before the
@@ -1030,8 +1030,8 @@ rebuilds it at its next use (37f83d09).
 
 ### 9.7 The pipelined store (W3, TL_PIPE=1)
 
-Retired with STATE_FILES=disk2: no build links node/state_disk2_pipe.tl or
-node/sealer2.tl. The pipelined store is disk3's now, in
+Retired with STATE_FILES=disk2: node/state_disk2_pipe.tl and
+node/sealer2.tl are deleted. The pipelined store is disk3's now, in
 [docs/engine/disk3.md section 10](engine/disk3.md#10-the-pipelined-store-w3-tl_pipe1-with-tl_d3_r31);
 what follows is the record of the disk2 one.
 

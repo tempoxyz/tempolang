@@ -172,8 +172,9 @@ raised for the build, regenerated files): #52, #61, #129, #137, #153, #155, #184
 
 Bugs fixed in code that STATE_FILES=disk2 linked (node/state_disk2*.tl,
 node/sealer2.tl, store/v2_wal.tl's pipelined keep and attach) and that no
-build links since disk3 became the datadir v2 node: their cases are gone with
-tests/node/state_disk2 and their rows stay here, out of the table above,
+build links since disk3 became the datadir v2 node (the node files are
+deleted): their cases are gone with tests/node/state_disk2 and their rows
+stay here, out of the table above,
 with the classes still counting them. docs/engine/disk3.md section 10 has
 the disk3 pipeline that replaced the code.
 
