@@ -13,10 +13,11 @@ tempolang one:
   `initialized`. v0 (Store Format 1): state lives in memory, and the datadir
   keeps what the node input is built from, under `D/tempolang-v0/`. v2
   (Store Format 3): a disk store under `D/tempolang/`, written by the datadir
-  tool (`build-datadir.sh`), which the disk2 and disk3 nodes open. A datadir
-  with `D/tempolang/FORMAT` is v2; new datadirs are v0, v2 in a bundle packed
-  with STATE_FILES=disk2 or disk3 (the script's header has the details).
-- `pack.sh OUT [ELF]`: packs the front, the backend, genesis.sh, forks.sh and
+  tool (`build-datadir.sh`), which the disk3 node opens. A datadir with
+  `D/tempolang/FORMAT` is v2; new datadirs are v2 in a disk3 bundle
+  (pack.sh's default) and from the repository, v0 in a STATE_FILES=full
+  bundle (the script's header has the details).
+- `pack.sh OUT [ELF]`: packs (STATE_FILES=disk3 by default, or full) the front, the backend, genesis.sh, forks.sh and
   the static validator ELF into ONE self-extracting `tempo` file, for upload
   to `s3://.../tempolang/<sha>/tempo`. On first run it unpacks next to itself,
   or else under `$HOME/.cache` or `$TMPDIR`. The host needs bash, coreutils,

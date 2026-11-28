@@ -45,7 +45,7 @@
 #   --tl.vxlog 1 "U 1"   --tl.rpc-ring N  (H's ring bytes)
 #   --tl.timeout-ms N (2000)  --tl.fetch-ms N (300)  --tl.alone-ms N (20000)
 #   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's
-#   TL_SPLITVAL               defaults to 1 for a disk2 bundle (bin/DATADIR_V2)
+#   TL_SPLITVAL               defaults to 1 for a v2 bundle (bin/DATADIR_V2: disk3)
 #   TL_V3_PF, TL_V3_PF_BLK    default to 0 and 1 for a v2 bundle (disk3's admission prefetch off)
 #   TL_GOSSIP_DEEP            defaults to 0 (every transaction gossiped; node/val_rpc.tl)
 #   TL_D3_STX                 defaults to 1 for a v2 bundle (disk3's stager owns datadir v2)
@@ -299,11 +299,12 @@ run_node() {
     return 0
   fi
   [ -x "$BIN" ] || die "no validator at $BIN (TL_VALIDATOR_BIN, or a packed tempo)"
-  # a disk2 bundle (bin/DATADIR_V2) splits admission into its own process
-  # unless TL_SPLITVAL says otherwise: on bloat10gf it took disk2 from
-  # 4,282 to 5,403 cold tx/s (docs/REAL_STATE.md "M2: forked merger, one
-  # root per block, layer union"). The binary's own default stays 0 over a
-  # disk store, so the full validator is unchanged.
+  # a v2 bundle (bin/DATADIR_V2: pack.sh's default, disk3) splits admission
+  # into its own process unless TL_SPLITVAL says otherwise (first measured
+  # on disk2 at bloat10gf: 4,282 to 5,403 cold tx/s, docs/REAL_STATE.md "M2:
+  # forked merger, one root per block, layer union"; disk3's split mempool,
+  # docs/engine/disk3.md section 3.1). The binary's own default stays 0, so
+  # the full validator is unchanged.
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_SPLITVAL:-}" ]; then export TL_SPLITVAL=1; fi
   # and a fresh WAL is pre-written with zeros at its first open (store/v2_wal.tl
   # v2w_prewrite): fdatasync over written blocks costs 17 us against 75 us
@@ -318,7 +319,7 @@ run_node() {
   # medians on -> off: bloat10gf 50k 27,991 -> 29,880 cold, 28,156 -> 30,226
   # warm; 150k 28,921 -> 29,772, 28,870 -> 31,448; bloat75gf 50k 25,324 ->
   # 26,710, 18,784 -> 20,133; 150k 26,545 -> 27,881, 19,587 -> 24,801 tx/s
-  # (docs/engine/disk3.md section 5). disk2 reads neither knob.
+  # (docs/engine/disk3.md section 5).
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF:-}" ]; then export TL_V3_PF=0; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF_BLK:-}" ]; then export TL_V3_PF_BLK=1; fi
   # the RPC holds sends at TL_RPC_HOLD pending pool entries (node/val_rpc.tl,
@@ -345,7 +346,7 @@ run_node() {
   # performance governor, bloat10gf, cold, MEM_CAP=24G, TXGEN_PIPES=4, N=3
   # interleaved): 21,247 -> 22,576 cold and 21,035 -> 23,288 warm tx/s
   # (medians); cgroup peak 24.6 -> 25.8 GB (the cap, page cache included; no
-  # OOM). disk2 reads no such knob; the binary's default stays 0.
+  # OOM). The binary's default stays 0.
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_D3_STX:-}" ]; then export TL_D3_STX=1; fi
   # disk3's split mempool process pins the table's newest epoch without
   # waiting for the stager and answers misses from a store view behind it

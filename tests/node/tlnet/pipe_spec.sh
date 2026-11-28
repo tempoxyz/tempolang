@@ -16,12 +16,12 @@
 #    ok/invalid/pending" has invalid 0, and no X line);
 #  - speculative blocks were built and proposed: the five's "spec
 #    built/used" sums are above 0, and with VAL_STATE=full so are their "spec
-#    forks" (disk2 and disk3 build the child on the thread, no fork).
+#    forks" (disk3 builds the child on the thread, no fork).
 # Before node/pipe_glue.tl turned vg_spec off only on the lone path, the
 # first pipelined call turned it off for good, so every count was 0/0
 # (bugrev/pipe_spec_multi is the compile rule that keeps it there).
 # With SPEC_MIN=0 the last check only prints the counts (the old build, to
-# show the bug). With VAL_STATE=disk3 (or disk2) the validators are that
+# show the bug). With VAL_STATE=disk3 the validators are that
 # backend's build: each opens its own copy of one datadir v2 that the V2
 # datadir tool imported from the genesis and a small state-bloat dump
 # (tests/store/temposb_gen.py, PAIRS pairs a block, as
@@ -31,8 +31,8 @@
 #      from this tree), VAL_ENV (its environment, default "TL_PIPE=1"; ""
 #      for a plain build), FIN (30), NONCES (240), CHUNK (8), FEED_MS (300),
 #      WAIT (seconds, 240), PORT (RPC base port, 18980), SPEC_MIN (1),
-#      KEEP (copy the logs there on failure), VAL_STATE (full, disk2 or disk3:
-#      BIN's backend), DT (the V2 datadir tool for disk2 and disk3;
+#      KEEP (copy the logs there on failure), VAL_STATE (full or disk3; disk2 is retired:
+#      BIN's backend), DT (the V2 datadir tool for disk3;
 #      default built, scripts/harness/build-datadir.sh V2=1), PAIRS (2000)
 #      (the consensus ports are the localnet's 8200..8600: one run per
 #      host, tests/node/tlnet/lock.sh)
@@ -46,7 +46,7 @@ stop() { for p in $PIDS; do kill $p 2> /dev/null || :; done; for p in $PIDS; do 
 trap 'stop; rm -rf "$OUT"' EXIT
 V=${BIN:-}
 ST=${VAL_STATE:-full}
-case $ST in full|disk2|disk3) ;; *) echo "tlnet pipe_spec: VAL_STATE is full, disk2 or disk3"; exit 2 ;; esac
+case $ST in full|disk3) ;; *) echo "tlnet pipe_spec: VAL_STATE is full or disk3 (disk2 is retired)"; exit 2 ;; esac
 if [ -z "$V" ]; then V=$OUT/val; PIPE_PROPOSE=1 STATE_FILES=$ST sh scripts/node-devnet/build-validator.sh "$TLC" "$V"; fi
 VE=${VAL_ENV-TL_PIPE=1}
 for x in rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl \
@@ -65,7 +65,7 @@ gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
 SLOTS="2 3 4 5 6"
 while read -r i k s; do echo "$k" > "$OUT/key$i"; echo "$s" > "$OUT/share$i"; done < $D/slots.txt
-# disk2 and disk3: one datadir v2 imported once, a copy per validator
+# disk3: one datadir v2 imported once, a copy per validator
 SV=""
 if [ "$ST" != full ]; then
   DTL=${DT:-}
@@ -147,7 +147,7 @@ echo "  total: verified $nv, proposals $np (txs $ntx), pipelined (PP lines) $npp
 [ "$nb" = 0 ] && [ "$nx" = 0 ] && [ "$nv" -gt 0 ] && r=ok || r=bad
 check "every proposal verified ($nv verified)" $r "($nb invalid, $nx X lines)"
 if [ "$SMIN" != 0 ]; then
-  # full forks the child (pr_fork); disk2 and disk3 build it inline
+  # full forks the child (pr_fork); disk3 builds it inline
   [ "$sb" -gt 0 ] && [ "$su" -gt 0 ] && { [ "$sf" -gt 0 ] || [ "$ST" != full ]; } && r=ok || r=bad
   check "speculative blocks built and proposed (spec built/used $sb/$su, forks $sf)" $r
 fi

@@ -26,7 +26,7 @@ chain=$(impl_chain "$ds"); dump=$SD/$ds/state_bloat.bin
 [ -f "$dump" ] || sb_die "import: no $dump (scripts/storage/setup.sh)"
 rm -rf "$dd"; mkdir -p "$dd" "$SD/logs"
 log=$SD/logs/import-$impl-$ds-$(date +%s).log
-# tempolang's front (a STATE_FILES=disk2 or disk3 bundle) makes a datadir v2
+# tempolang's front (a STATE_FILES=disk3 bundle, pack.sh's default) makes a datadir v2
 "$bin" init --chain "$chain" --datadir "$dd" > "$log.init" 2>&1 || { cat "$log.init" >&2; sb_die "import: $impl init failed"; }
 SB_DIR=$dd sb_run "$log" "$bin" init-from-binary-dump --chain "$chain" --datadir "$dd" "$dump"
 ok=1; [ "$SB_STATUS" = 0 ] || ok=0

@@ -20,7 +20,7 @@
 #              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
-#              store, disk (the disk2 and disk3 nodes against full),
+#              store, disk (the disk3 node against full),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
@@ -835,13 +835,11 @@ if [ -f tests/node/fin/follow.sh ] && grp fin_follow && want fin_follow; then
   took fin_follow
 fi
 
-# The disk nodes against STATE_FILES=full on the same state: datadir v2
-# (tests/node/state_disk2/run.sh, STATE_FILES=disk2) and the layer-2
-# backend over it (tests/node/state_disk3/run.sh, STATE_FILES=disk3):
-# every root and commit of the overlay workload alike, restarts; needs bash
-# and python3.
-if [ -f tests/node/state_disk2/run.sh ] && grp disk && want state_disk && command -v python3 > /dev/null; then
-  if bash tests/node/state_disk2/run.sh 2 300 > "$T/state_disk2.log" 2>&1; then ok "state_disk2 ($(tail -n 1 "$T/state_disk2.log"))"; else bad state_disk2 "$(grep FAIL "$T/state_disk2.log" | head -n 3 | tr '\n' ' ')"; fi
+# The disk node against STATE_FILES=full on the same state: the datadir v2
+# node (tests/node/state_disk3/run.sh, STATE_FILES=disk3; disk2 is
+# retired): every root and commit of the overlay workload alike, restarts;
+# needs bash and python3.
+if [ -f tests/node/state_disk3/run.sh ] && grp disk && want state_disk && command -v python3 > /dev/null; then
   if bash tests/node/state_disk3/run.sh 2 300 > "$T/state_disk3.log" 2>&1; then ok "state_disk3 ($(tail -n 1 "$T/state_disk3.log"))"; else bad state_disk3 "$(grep FAIL "$T/state_disk3.log" | head -n 3 | tr '\n' ' ')"; fi
   took disk
 fi

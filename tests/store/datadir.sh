@@ -240,9 +240,10 @@ eq "genesis = header genesis with the state alloc" "$(jq -S -c . "$GJ" | md5sum)
   "$(jq -S -c '.alloc |= with_entries(.key |= ascii_downcase)' "$G" | md5sum)"
 rc=0; $H run-dir --datadir "$W/none" > /dev/null 2>&1 || rc=$?
 eq "run-dir refuses a datadir that is not initialized" "$rc" 2
-# TL_DATADIR_V2=0 makes v0 (the default for new datadirs outside a
-# disk2/disk3 bundle), and an existing v0 datadir stays v0 with
-# TL_DATADIR_V2=1
+# from the repository new datadirs are v2 without TL_DATADIR_V2 (as in a
+# disk3 bundle); TL_DATADIR_V2=0 makes v0 (the default of a STATE_FILES=full
+# bundle), and an existing v0 datadir stays v0 with TL_DATADIR_V2=1
+eq "store-format from the repository without TL_DATADIR_V2" "$(env -u TL_DATADIR_V2 $H store-format)" 3
 eq "store-format with TL_DATADIR_V2=0" "$(TL_DATADIR_V2=0 $H store-format)" 1
 D0=$W/datadir0
 TL_DATADIR_V2=0 $H init --chain "$G" --datadir "$D0" > /dev/null

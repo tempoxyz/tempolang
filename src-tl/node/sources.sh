@@ -111,13 +111,11 @@ PC="$PC$DEX_MODULES"
 # STATE_FILES=full: the stateful node (node/state_full.tl over tl-store's
 # state.tl and mpt_mem.tl from STORE_DIR): full state from genesis, no
 # prestate or witness lines after it.
-# STATE_FILES=disk2: the same stateful node over datadir v2
-# (node/state_disk2.tl over store/v2.tl; docs/DISK_NODE.md): tl-store's
-# tables are a cache over the store that the node input's F line opens,
-# not the whole state. Its files link only into disk2 builds.
-# (STATE_FILES=disk, datadir v1 over store/eng.tl, was deleted.)
+# (STATE_FILES=disk, datadir v1 over store/eng.tl, was deleted, and
+# STATE_FILES=disk2, node/state_disk2.tl over datadir v2, is retired: disk3
+# below is the datadir v2 node, docs/engine/disk3.md.)
 SF_DISK=0
-if [ "${STATE_FILES:-}" = disk2 ]; then SF_DISK=2; STATE_FILES=full; fi
+if [ "${STATE_FILES:-}" = disk2 ]; then echo "sources.sh: STATE_FILES=disk2 is retired: use disk3 (docs/engine/disk3.md)" >&2; exit 2; fi
 # STATE_FILES=disk3: the backend at layer 2 (node/state_disk3.tl over the
 # record table store/v3_rt.tl and datadir v2; docs/engine/disk3.md): its
 # own bk_state_*, roots and overlays, so neither store/state.tl,
@@ -143,23 +141,9 @@ if [ "${STATE_FILES:-}" = full ]; then
   # st_begin_one, and its bk_state_commit files the block's records (for
   # older-block proofs) around st_commit_one.
   STATE_FILES="$STATE_FILES $S/node/state_full.tl"
-  # STATE_FILES=disk2 answers bk_state_has_storage itself (node/state_disk2.tl:
-  # a storage check needs no raw slot keys, so a datadir without slot
-  # preimages answers it from the store); state_full.tl's walk is linked as
-  # sf_has_storage_tab in a staged copy. Other builds link state_full.tl as is.
-  if [ "$SF_DISK" = 2 ]; then
-    HS=$(mktemp -d)
-    sed 's/^fn bk_state_has_storage(/fn sf_has_storage_tab(/' "$S/node/state_full.tl" > "$HS/state_full.tl"
-    STATE_FILES="$T/mpt_mem.tl $T/state.tl $HS/state_full.tl"
-  fi
   # sb_store_load (the node input's F line of a file that is no
-  # state-bloat dump): a stub loader (SB_E_FORMAT) in full builds;
-  # STATE_FILES=disk2 links node/state_disk2.tl (its own sb_store_load).
-  if [ "$SF_DISK" = 2 ]; then
-    STATE_FILES="$STATE_FILES $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $S/node/state_disk2.tl $S/node/state_disk2_seam.tl $S/node/state_disk2_kept.tl $S/node/state_disk2_ev.tl $S/node/state_disk2_rd.tl $S/node/state_disk2_hot.tl $S/node/sealer2.tl $S/node/state_disk2_pipe.tl"
-  else
-    STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"
-  fi
+  # state-bloat dump): a stub loader (SB_E_FORMAT) in full builds.
+  STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"
   SD=$(mktemp -d)
   # sf_exec_full (state_full.tl calls it before each block): tells tl-exec it
   # runs on the full state (na_full_state: absent accounts are known absent)
@@ -172,11 +156,11 @@ if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$STATE_FILES $SD/sf_exec.tl"
 fi
 ST=${STATE_FILES:-$S/node/witness.tl $S/node/state_store.tl}
-# STATE_FILES=disk2 and disk3: store/mpt.tl (from EXEC or TRIE) links ahead of the
+# STATE_FILES=disk3: store/mpt.tl (from EXEC or TRIE) links ahead of the
 # state files, so its span accessors mpt_sl and mpt_slw, which the store's
-# hot paths (pages.tl, v2*.tl, state.tl) call, inline there (tl0c inlines
-# a function only into callers after it). Other builds keep their order.
-if [ "$SF_DISK" = 2 ] || [ "$SF_DISK" = 3 ]; then
+# hot paths (pages.tl, v2*.tl) call, inline there (tl0c inlines a function
+# only into callers after it). Other builds keep their order.
+if [ "$SF_DISK" = 3 ]; then
   MPT=""
   for f in $EXEC $TRIE; do case "$f" in */store/mpt.tl) MPT=$f;; esac; done
   if [ -n "$MPT" ]; then

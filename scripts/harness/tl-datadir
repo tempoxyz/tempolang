@@ -20,9 +20,10 @@
 #
 # Two backends share these subcommands. A datadir is v2 when D/tempolang/FORMAT
 # exists and v0 when D/tempolang-v0/STORE_FORMAT does. init and
-# init-from-binary-dump on a new datadir create v0, or v2 in a bundle that
-# carries bin/DATADIR_V2 (pack.sh with STATE_FILES=disk2 or disk3: those
-# nodes open v2) or with TL_DATADIR_V2=1 (TL_DATADIR_V2=0 forces v0).
+# init-from-binary-dump on a new datadir create v2 in a bundle that carries
+# bin/DATADIR_V2 (pack.sh with STATE_FILES=disk3, its default: that node
+# opens v2) and from the repository (no bin/ next to this script), v0 in a
+# STATE_FILES=full bundle; TL_DATADIR_V2=1 or 0 forces v2 or v0.
 # store-format prints the format of D's backend with --datadir D, else the
 # one a new datadir gets: 1 (v0) or 3 (v2). (Datadir v1, Store Format 2
 # over store/eng.tl, was deleted.)
@@ -54,7 +55,7 @@
 # zeros are skipped, the larger value wins a repeated key) and not kept. The
 # node input is an "L" line sizing the state from the store's meta,
 # genesis.sh's lines of genesis.json (block 0's header and alloc-only root),
-# then "F <state.v2>" (the disk2 and disk3 nodes open it: the store's state
+# then "F <state.v2>" (the disk3 node opens it: the store's state
 # replaces the alloc, as Rust's datadir keeps init's state); genesis gives, as v0, the header genesis
 # with the state alloc (init's alloc, synced accounts replaced). db-state
 # reads the store: reth's JSON byte for byte (hashed slot keys in hashed
@@ -75,10 +76,10 @@ STORE_FORMAT_V2=3
 V2_DEFAULT=0
 VCV2=0xcccccccc00000000000000000000000000000001
 H=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-# a bundle packed with STATE_FILES=disk2 or disk3 carries bin/DATADIR_V2:
-# new datadirs are v2 there
+# a bundle packed with STATE_FILES=disk3 carries bin/DATADIR_V2: new
+# datadirs are v2 there, and from the repository (no bin/)
 SF=state.v2 TOOL_NAME=datadir_tool_v2
-if [ -f "$H/bin/DATADIR_V2" ]; then V2_DEFAULT=1; fi
+if [ -f "$H/bin/DATADIR_V2" ] || [ ! -d "$H/bin" ]; then V2_DEFAULT=1; fi
 if [ -f "$H/node/genesis.sh" ]; then GENESIS_SH=$H/node/genesis.sh
 else GENESIS_SH=$H/../../src-tl/node/genesis.sh; fi
 
@@ -343,7 +344,9 @@ v2_sizes() {
 ' | sed -n "s/^$1=//p"; }
   acc=$(kv meta_accounts); sl=$(( $(kv entries) + $(kv genesis_slots) ))
   sl=$(( sl + sl / 4 + 16777216 ))
-  # Store Format 3 (disk2): the record tables cache the records a run
+  # Store Format 3: disk3 reads no L line (node/state_disk3_stub.tl's
+  # prestate_config); this sizing and its cap were disk2's, whose record
+  # tables cache the records a run
   # touches; the store holds the state. Sized from the store they grow
   # with it: state.tl's slot hash table is 8 B x pow2(2 x slots), huge
   # pages and random probes make all of it resident within a minute, and

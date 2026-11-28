@@ -7,7 +7,7 @@
 # without peers, as a follower of an upstream that is not there (the one
 # node mode reth and zempo share: no signing keys), and times it to the
 # first eth_blockNumber answer on its JSON-RPC (ready_s). tempolang's front
-# ($TL_FRONT, a STATE_FILES=disk2 or disk3 bundle: the node opens the v2
+# ($TL_FRONT, a STATE_FILES=disk3 bundle, pack.sh's default: the node opens the v2
 # store and walks nothing) starts as a lone validator instead (below).
 # tempolang's current path has no datadir: it loads the
 # whole-state snapshot snap.bin (U line), imports the first block after it
@@ -34,7 +34,7 @@ why=$(impl_node_unsupported "$impl" "$ds")
 [ -z "$why" ] || { echo "storage: startup $impl $ds: $why" >&2; sb_emit startup "$impl" "$ds" supported 0 bool; exit 0; }
 up=
 if [ "$impl" = tempolang ] && impl_cli "$impl"; then
-  # tempolang's front ($TL_FRONT, a STATE_FILES=disk2 or disk3 bundle) runs validators
+  # tempolang's front ($TL_FRONT, a STATE_FILES=disk3 bundle, pack.sh's default) runs validators
   # only, so its node is the one validator of a generate-devnet genesis (plain
   # keys; generate-localnet's are age-encrypted) that regenesis wrote into the
   # v2 datadir import.sh left, as the benchmark does. That setup runs once per datadir, unmeasured; ready_s is then the
