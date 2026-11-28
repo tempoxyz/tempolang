@@ -1326,8 +1326,8 @@ fixed point. Measured Nov 28 on bench boxes (box-server, FRA2):
 
 ## Perf: base
 
-The scoreboard the perf lanes aim at, measured Nov 28 on one box,
-pyramid-prd-hcbase-77ea (m4-metal-small, AMD EPYC 4245P, 6 cores / 12
+The scoreboard the perf lanes aim at, measured Nov 28 on one box
+(m4-metal-small, AMD EPYC 4245P, 6 cores / 12
 CPUs; every number on 12 CPUs). No code changed in this lane: it measures
 tempo v1.18.3, zempo f79f9d4, tl main 56fd043 and hillclimb/all (e8af3de)
 side by side. The full table is docs/PERF.md, "Cross-client scorecard".
@@ -1350,14 +1350,16 @@ on 56fd043), not disk3.
   txs against 12.9k-15.4k): worth a bisect over aara, facts, gens and
   footprint with N >= 5. The same driver into one tempo validator lands
   50,261 (all it was offered) and into one zempo 24,568.
+  At 100,000 offered (SECS=20, WARM=5, N=1 each) tempo lands 61,801,
+  its ceiling here, and tl main 44,600: 0.72x.
 - Mixed devnet (ramp.sh, VALS "tempo tl zempo tempo", 8 loaders): every
   client keeps up to 10,000 offered (9,138 landed; the loaders are the
   ceiling); validator CPU per landed tx at 10,000: tempo 189-192 us, zempo
   146, tl main 134.
 
 What 2x means, per row: one-core real chain <= 692 ms for those blocks
-(-19%); lone >= 100,522 tx/s landed (and a driver that finds tempo's
-ceiling above 50,000); mixnet CPU <= 95 us/tx against tempo, <= 73 against
+(-19%); lone >= 123,602 tx/s landed (2x tempo's 61,801 at 100,000
+offered); mixnet CPU <= 95 us/tx against tempo, <= 73 against
 zempo. Next: the lone build path is furthest from 2x, and its limit is RPC
 admission (short > 0, wait_ms 1.3-3.1 s while tempo answers in 0.3 s): an
 admission tile off the leader's thread (RPC, recovery and pool on their own
