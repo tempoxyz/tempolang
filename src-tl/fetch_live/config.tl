@@ -1,4 +1,3 @@
-@legacy;
 // Static data only; JSON/jq programs are argv data, never shell programs.
 var fls_nl: [u8; 2] = "\n";
 var fls_space: [u8; 2] = " ";

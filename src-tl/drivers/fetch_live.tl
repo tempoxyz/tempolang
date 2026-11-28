@@ -1,4 +1,3 @@
-@legacy;
 // Live fetcher driver; scripts/node-follow/fetch-live.sh builds and execs it.
 // Usage: FETCH_LIVE_ROOT=/absolute/repo fetch-live RPC [head|FIRST] [COUNT]
 // WITNESS: nonempty TLC is a file-list frontend; only absent/empty TLC
@@ -8,17 +7,17 @@
 // except PRE, whose shell-compatible default is explicitly exported.
 fn fl_init() -> u64 {
     fl_last = U64_ALL; fl_held = U64_ALL;
-    fl_pool = rt_mmap(FL_MEM); fl_data = rt_mmap(FL_FILE);
+    fl_maps();
     let ep = rt_mmap(FL_STR); let en = fl_read(bufaddr(fl_envfile), ep, FL_STR);
-    if en == U64_ALL { return fl_die(71); }
+    if en >= FL_STR { return fl_die(71); }
     let parsed = fl_env_parse(ep, en); if parsed != 0 { return fl_die(parsed); }
     let i = 0;
     // Default SIGCHLD makes direct-child ownership observable; parent
     // blocks termination/PIPE and services them via signalfd between I/O.
-    if syscall6(13, 17, bufaddr(fl_action), 0, 8, 0, 0) != 0 { return fl_die(71); }
+    if fl_sys(13, 17, bufaddr(fl_action), 0, 8) != 0 { return fl_die(71); }
     store64(bufaddr(fl_mask), 20483);
-    if syscall6(14, 0, bufaddr(fl_mask), 0, 8, 0, 0) != 0 { return fl_die(71); }
-    fl_sigfd = syscall6(289, U64_ALL, bufaddr(fl_mask), 8, 526336, 0, 0);
+    if fl_sys(14, 0, bufaddr(fl_mask), 0, 8) != 0 { return fl_die(71); }
+    fl_sigfd = fl_sys(289, U64_ALL, bufaddr(fl_mask), 8, 526336);
     if fl_bad(fl_sigfd) { return fl_die(71); }
     fl_root = fl_default(bufaddr(fls_rootkey), bufaddr(fls_dot));
     fl_node = fl_cat(fl_root, bufaddr(fls_nodepath)); fl_source = fl_cat(fl_root, bufaddr(fls_srcpath));
@@ -44,9 +43,9 @@ fn fl_init() -> u64 {
     let tempbase = fl_default(bufaddr(fls_TMPDIR), bufaddr(fls_tmpdefault));
     i = 0;
     while i < 16 fuel 16 {
-        if syscall6(318, bufaddr(fl_random), 8, 0, 0, 0, 0) != 8 { return fl_die(71); }
+        if fl_sys(318, bufaddr(fl_random), 8, 0, 0) != 8 { return fl_die(71); }
         fl_tmp = fl_cat(fl_cat(tempbase, bufaddr(fls_tmpstem)), fl_fmt(load64(bufaddr(fl_random)), 16));
-        if syscall6(83, fl_tmp, 448, 0, 0, 0, 0) == 0 { fl_owned = 1; break; } i = i + 1;
+        if fl_sys(83, fl_tmp, 448, 0, 0) == 0 { fl_owned = 1; break; } i = i + 1;
     }
     if fl_owned == 0 { return fl_die(73); }
     fl_request = fl_tempfile(bufaddr(fls_file_request)); fl_response = fl_tempfile(bufaddr(fls_file_response));
@@ -59,12 +58,13 @@ fn fl_init() -> u64 {
     if fl_witness == 1 { if fl_len(fl_tlc) == 0 { return fl_die(64); } fl_build_state(0); fl_build_state(1); }
     if fl_eq(first, bufaddr(fls_head)) { fl_next = fl_head(); } else { fl_next = fl_num(first); }
     if count > 0 {
-        if fl_next > 9223372036854775807 - count { return fl_die(64); } fl_end = fl_next + count;
+        if count > 9223372036854775807 || fl_next > 9223372036854775807 - count { return fl_die(64); } fl_end = wadd(fl_next, count);
     }
     if fl_fin == 1 {
-        let epnum = fl_next / fl_epoch; let boundary = 0; if epnum != 0 { boundary = epnum * fl_epoch - 1; }
+        let epnum = fl_next / fl_epoch; let boundary = 0; if epnum != 0 { boundary = wsub(wmul(epnum, fl_epoch), 1); }
         let extra = fl_field(boundary, bufaddr(fls_q_extra));
-        if fl_len(extra) >= 2 && load8(extra) == '0' && load8(extra + 1) == 'x' { extra = extra + 2; }
+        let xn = fl_len(extra);
+        if xn >= 2 { let xs = fl_sp(extra, xn); if load8(xs) == '0' && load8(xs + 1) == 'x' { extra = wadd(extra, 2); } }
         if fl_text(1, bufaddr(fls_Kline)) != 0 || fl_text(1, extra) != 0 || fl_text(1, bufaddr(fls_nl)) != 0 { return fl_die(2); }
     }
     fl_floor = fl_used; return 0;

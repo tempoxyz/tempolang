@@ -1,4 +1,3 @@
-@legacy;
 // STATIC Linux x86-64 adapter. No proof claim. rt.tl + sys.tl are read-only
 // dependencies. Commands are argv arrays, never evaluated command strings.
 var fl_pool: u64;
@@ -32,34 +31,50 @@ var fl_clean: [u64; 16];
 var fl_nc: u64;
 
 @total fn fl_bad(v: u64) -> u64 { return slt(v, 0); }
+@trusted("NUL scan of a string this program built or was given: a static literal, an fl_alloc copy, an argv or /proc/self/environ record, each NUL-terminated within FL_STR bytes; halts (70) past FL_STR")
 fn fl_len(p: u64) -> u64 {
     if p == 0 { return 0; }
     let n = 0;
     while n < FL_STR fuel FL_STR { if load8(p + n) == 0 { return n; } n = n + 1; }
     return fl_die(70);
 }
-fn fl_alloc(n: u64) -> u64 {
-    if n > FL_MEM || fl_used > FL_MEM - n { return fl_die(70); }
-    let p = flb_alloc_at(fl_pool, FL_MEM, fl_used, n); fl_used = fl_used + n; return p;
+// The string at p as the span of its n = fl_len(p) bytes before the NUL.
+@trusted("p is NUL-terminated with n = fl_len(p) bytes before its NUL (fl_len's contract), so [p, p + n] is mapped; halts (70) unless n < FL_STR")
+@span(return, n) fn fl_sp(p: u64, n: u64) -> u64 { if n >= FL_STR { return fl_die(70); } return p; }
+// Raw Linux x86-64 calls the kernel table of tl0c does not type. Halts
+// (70) on any other number.
+@trusted("Linux x86-64 syscalls on scalar arguments, NUL-terminated paths and static buffers: stat 4 (144-byte fl_st), munmap 11 (a whole rt_mmap mapping), rt_sigaction 13 (32-byte fl_action), rt_sigprocmask 14 (8-byte fl_mask), access 21, execve 59 (0-terminated fl_av and fl_env), fcntl 72, mkdir 83, rmdir 84, unlink 87, setpgid 109, getpgid 121, waitid 247 (128-byte fl_info), signalfd4 289 (8-byte fl_mask), getrandom 318 (8-byte fl_random)")
+fn fl_sys(nr: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
+    if nr != 4 && nr != 11 && nr != 13 && nr != 14 && nr != 21 && nr != 59 && nr != 72 && nr != 83 && nr != 84 && nr != 87 && nr != 109 && nr != 121 && nr != 247 && nr != 289 && nr != 318 { exit(70); }
+    return syscall6(nr, a, b, c, d, 0, 0);
 }
-fn fl_copy(p: u64, n: u64) -> u64 {
+@span(return, n) fn fl_alloc(n: u64) -> u64 {
+    if fl_pool == 0 { return fl_die(70); }
+    let u = fl_used;
+    if n > FL_MEM || u > FL_MEM - n { return fl_die(70); }
+    let p = flb_alloc_at(fl_pool, FL_MEM, u, n); fl_used = u + n; return p;
+}
+@span(p, n) fn fl_copy(p: u64, n: u64) -> u64 {
     if n >= FL_STR { return fl_die(70); }
-    let q = fl_alloc(n + 1);
-    flb_copy(q, n + 1, p, n); return q;
+    let m = n + 1; if n >= m { return fl_die(70); }
+    let q = fl_alloc(m);
+    flb_copy(q, m, p, n); return q;
 }
 fn fl_cat(a: u64, b: u64) -> u64 {
     let n = fl_len(a); let m = fl_len(b);
-    if n + m >= FL_STR { return fl_die(70); }
-    let p = fl_alloc(n + m + 1);
-    if flb_cat(p, n + m + 1, a, n, b, m) != 0 { return fl_die(70); }
+    if n >= FL_STR || m >= FL_STR - n { return fl_die(70); }
+    let cap = n + m + 1; let p = fl_alloc(cap);
+    if flb_cat(p, cap, fl_sp(a, n), n, fl_sp(b, m), m) != 0 { return fl_die(70); }
     return p;
 }
 fn fl_eq(a: u64, b: u64) -> u64 {
     let n = fl_len(a); if n != fl_len(b) { return 0; }
-    return flb_eq(a, b, n);
+    if n >= FL_STR { return fl_die(70); }
+    return flb_eq(fl_sp(a, n), fl_sp(b, n), n);
 }
 fn fl_num(p: u64) -> u64 {
-    let v = flb_num(p, fl_len(p));
+    let n = fl_len(p); if n >= FL_STR { return fl_die(70); }
+    let v = flb_num(fl_sp(p, n), n);
     if v == U64_ALL { return fl_die(64); }
     return v;
 }
@@ -70,9 +85,13 @@ fn fl_fmt(v: u64, base: u64) -> u64 {
 }
 fn fl_get(key: u64) -> u64 {
     let n = fl_len(key); let i = 0;
-    while i < fl_ec fuel 8192 {
-        let p = fl_env[i];
-        if flb_env_match(p, fl_len(p), key, n) != 0 { return p + n + 1; }
+    if n >= FL_STR { return fl_die(70); }
+    let k = fl_sp(key, n);
+    while i < fl_ec && i < 8192 fuel 8192 {
+        let p = fl_env[i]; let pn = fl_len(p);
+        if pn >= FL_STR { return fl_die(70); }
+        // n < pn < FL_STR: the value after "=" of a record below 2^47.
+        if flb_env_match(fl_sp(p, pn), pn, k, n) != 0 { return wadd(p, n + 1); }
         i = i + 1;
     }
     return 0;
@@ -83,12 +102,15 @@ fn fl_default(key: u64, value: u64) -> u64 {
 fn fl_export(key: u64, value: u64) -> u64 {
     let n = fl_len(key); let i = 0;
     let entry = fl_cat(fl_cat(key, bufaddr(fl_eqsign)), value);
-    while i < fl_ec fuel 8192 {
-        let p = fl_env[i];
-        if flb_env_match(p, fl_len(p), key, n) != 0 { fl_env[i] = entry; return 0; }
+    if n >= FL_STR { return fl_die(70); }
+    let k = fl_sp(key, n);
+    while i < fl_ec && i < 8192 fuel 8192 {
+        let p = fl_env[i]; let pn = fl_len(p);
+        if pn >= FL_STR { return fl_die(70); }
+        if flb_env_match(fl_sp(p, pn), pn, k, n) != 0 { fl_env[i] = entry; return 0; }
         i = i + 1;
     }
-    if fl_ec == 8192 { return fl_die(70); }
+    if fl_ec >= 8192 { return fl_die(70); }
     fl_env[fl_ec] = entry; fl_ec = fl_ec + 1; fl_env[fl_ec] = 0; return 0;
 }
 // Parse a complete /proc/self/environ buffer into the fixed owned table.
@@ -134,13 +156,22 @@ fn fl_export(key: u64, value: u64) -> u64 {
     if n >= cap { return U64_ALL; }
     store8(dst + n, 0); return result;
 }
+// The scratch pool and file buffer: their only nonzero assignments, so
+// each is 0 or the base of its whole mapping (span globals).
+fn fl_maps() -> u64 { fl_pool = rt_mmap(FL_MEM); fl_data = rt_mmap(FL_FILE); return 0; }
+// fl_data as the span of its first n <= FL_FILE bytes.
+@span(return, n) fn fl_dat(n: u64) -> u64 {
+    if fl_data == 0 || n > FL_FILE { return fl_die(70); }
+    return fl_data;
+}
+// fl_read returns U64_ALL or a length below FL_FILE.
 fn fl_load(path: u64) -> u64 {
-    fl_n = fl_read(path, fl_data, FL_FILE);
-    if fl_n == U64_ALL { return fl_die(74); } return fl_n;
+    let n = fl_read(path, fl_dat(FL_FILE), FL_FILE); fl_n = n;
+    if n > FL_FILE { return fl_die(74); } return n;
 }
 fn fl_fd(fd: u64) -> u64 {
     if fl_bad(fd) || fd > 2 { return fd; }
-    let copy = syscall6(72, fd, 1030, 3, 0, 0, 0);
+    let copy = fl_sys(72, fd, 1030, 3, 0);
     sys_close(fd); return copy;
 }
 @total @span(p, n) fn fl_write(fd: u64, p: u64, n: u64) -> u64 {
@@ -155,8 +186,10 @@ fn fl_fd(fd: u64) -> u64 {
     }
     return i != n;
 }
-fn fl_text(fd: u64, p: u64) -> u64 { return fl_write(fd, p, fl_len(p)); }
-fn fl_save(path: u64, p: u64, n: u64) -> u64 {
+fn fl_text(fd: u64, p: u64) -> u64 {
+    let n = fl_len(p); if n > FL_FILE { return fl_die(70); } return fl_write(fd, fl_sp(p, n), n);
+}
+@span(p, n) fn fl_save(path: u64, p: u64, n: u64) -> u64 {
     let fd = sys_open(path, 524865, 384); if fl_bad(fd) { return fl_die(74); }
     let r = fl_write(fd, p, n); sys_close(fd); if r != 0 { return fl_die(74); } return 0;
 }
@@ -173,12 +206,14 @@ fn fl_save(path: u64, p: u64, n: u64) -> u64 {
 }
 fn fl_pause(ms: u64) -> u64 {
     let start = fl_now(); if start == U64_ALL { return fl_die(71); }
-    while 1 fuel 1073741824 {
+    let k = 0;
+    while k < 1073741824 fuel 1073741824 {
+        k = k + 1;
         if fl_signal() != 0 { return fl_die(128 + fl_cancel); }
         let now = fl_now(); if now == U64_ALL || now < start { return fl_die(71); }
-        if now - start >= ms { return 0; }
-        let left = ms - (now - start); if left > 10 { left = 10; }
-        syscall6(7, 0, 0, left, 0, 0, 0);
+        let el = now - start; if el >= ms { return 0; }
+        let left = ms - el; if left > 10 { left = 10; }
+        syscall6(7, bufaddr(fl_st), 0, left, 0, 0, 0);
     }
     return fl_die(71);
 }
@@ -189,14 +224,19 @@ fn fl_arg(p: u64) -> u64 {
 }
 fn fl_resolve(exe: u64) -> u64 {
     let n = fl_len(exe); let j = 0;
-    while j < n fuel FL_STR { if load8(exe + j) == '/' { return exe; } j = j + 1; }
-    let path = fl_default(bufaddr(fl_pathkey), bufaddr(fl_pathdefault)); let i = 0; n = fl_len(path);
-    while i <= n fuel FL_STR {
-        let a = i;
-        while i < n fuel FL_STR { if load8(path + i) == ':' { break; } i = i + 1; }
+    if n >= FL_STR { return fl_die(70); }
+    let e = fl_sp(exe, n);
+    while j < n fuel FL_STR { if load8(e + j) == '/' { return exe; } j = j + 1; }
+    let path = fl_default(bufaddr(fl_pathkey), bufaddr(fl_pathdefault)); let i = 0; let m = fl_len(path);
+    if m >= FL_STR { return fl_die(70); }
+    let ps = fl_sp(path, m);
+    let it = 0;
+    while i <= m && it < FL_STR fuel FL_STR {
+        it = it + 1; let a = i;
+        while i < m fuel FL_STR { if load8(ps + i) == ':' { break; } i = i + 1; }
         let p = exe;
-        if i > a { p = fl_cat(fl_cat(fl_copy(path + a, i - a), bufaddr(fl_slash)), exe); }
-        if syscall6(21, p, 1, 0, 0, 0, 0) == 0 { return p; }
+        if i > a && i <= m { p = fl_cat(fl_cat(fl_copy(ps + a, i - a), bufaddr(fl_slash)), exe); }
+        if fl_sys(21, p, 1, 0, 0) == 0 { return p; }
         i = i + 1;
     }
     return 0;
@@ -206,7 +246,7 @@ fn fl_resolve(exe: u64) -> u64 {
 fn fl_observe() -> u64 {
     if fl_pid <= 1 { return 2; }
     store64(bufaddr(fl_info) + 16, 0);
-    let r = syscall6(247, 1, fl_pid, bufaddr(fl_info), 16777221, 0, 0);
+    let r = fl_sys(247, 1, fl_pid, bufaddr(fl_info), 16777221);
     if r == wsub(0, 4) { return 0; }
     if r != 0 { if r == wsub(0, 10) { fl_pid = 0; fl_group = 0; } return 2; }
     if (load64(bufaddr(fl_info) + 16) & 4294967295) == fl_pid { return 1; }
@@ -223,7 +263,7 @@ fn fl_stop() -> u64 {
     fl_kill(15); let i = 0;
     while i < 100 fuel 100 {
         let r = fl_observe(); if r == 2 { return 1; } if r == 1 { break; }
-        syscall6(7, 0, 0, 10, 0, 0, 0); i = i + 1;
+        syscall6(7, bufaddr(fl_st), 0, 10, 0, 0, 0); i = i + 1;
     }
     fl_kill(9); i = 0;
     while i < 1048576 fuel 1048576 {
@@ -233,14 +273,9 @@ fn fl_stop() -> u64 {
         if r != 0 && r != wsub(0, 4) { return 1; }
         // Bounded reap, never block indefinitely on a failed helper.
         if i >= 1000 { return 1; }
-        syscall6(7, 0, 0, 1, 0, 0, 0); i = i + 1;
+        syscall6(7, bufaddr(fl_st), 0, 1, 0, 0, 0); i = i + 1;
     }
     return 1;
-}
-// Ordinary function args accept global aggregate addresses; syscall6's
-// intrinsic args require scalar values, so bridge argv/envp here.
-fn fl_execve(exe: u64, av: u64, env: u64) -> u64 {
-    return syscall6(59, exe, av, env, 0, 0, 0);
 }
 // File redirections avoid pipe deadlock; only fresh CLOEXEC fds >=3 are
 // duped. The explicit timeout is a safety bound, not a proof of helper work.
@@ -255,20 +290,22 @@ fn fl_run(input: u64, output: u64, errors: u64, ms: u64) -> u64 {
     let start = fl_now(); if start == U64_ALL { return fl_die(71); }
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
-        if syscall6(109, 0, 0, 0, 0, 0, 0) != 0 { exit(126); }
+        if fl_sys(109, 0, 0, 0, 0) != 0 { exit(126); }
         if input != 0 && syscall6(33, infd, 0, 0, 0, 0, 0) != 0 { exit(126); }
         if output != 0 && syscall6(33, outfd, 1, 0, 0, 0, 0) != 1 { exit(126); }
         if errors != 0 && syscall6(33, errfd, 2, 0, 0, 0, 0) != 2 { exit(126); }
-        syscall6(14, 1, bufaddr(fl_mask), 0, 8, 0, 0);
-        fl_execve(exe, fl_av, fl_env); exit(127);
+        fl_sys(14, 1, bufaddr(fl_mask), 0, 8);
+        // Ordinary function args accept global aggregate addresses.
+        fl_sys(59, exe, fl_av, fl_env, 0); exit(127);
     }
     if input != 0 { sys_close(infd); } if output != 0 { sys_close(outfd); } if errors != 0 { sys_close(errfd); }
     if fl_bad(pid) { return 125; }
     fl_pid = pid; fl_group = 0;
-    if syscall6(109, pid, pid, 0, 0, 0, 0) == 0 || syscall6(121, pid, 0, 0, 0, 0, 0) == pid { fl_group = 1; }
+    if fl_sys(109, pid, pid, 0, 0) == 0 || fl_sys(121, pid, 0, 0, 0) == pid { fl_group = 1; }
     else { fl_stop(); return 125; }
-    let result = 125;
-    while 1 fuel 1073741824 {
+    let result = 125; let k = 0;
+    while k < 1073741824 fuel 1073741824 {
+        k = k + 1;
         let r = fl_observe(); if r == 2 { break; }
         if r == 1 {
             // waitid si_status (x86-64 offset 24) survives cleanup scratch.
@@ -279,7 +316,7 @@ fn fl_run(input: u64, output: u64, errors: u64, ms: u64) -> u64 {
         if fl_signal() != 0 { result = 128 + fl_cancel; break; }
         let now = fl_now(); if now == U64_ALL || now < start { break; }
         if now - start >= ms { result = 124; break; }
-        syscall6(7, 0, 0, 10, 0, 0, 0);
+        syscall6(7, bufaddr(fl_st), 0, 10, 0, 0, 0);
     }
     if fl_stop() != 0 { return fl_die(125); }
     if fl_cancel != 0 { return fl_die(128 + fl_cancel); }
@@ -289,8 +326,8 @@ fn fl_cleanup() -> u64 {
     let result = fl_stop();
     if fl_pid != 0 { return 1; }
     let i = 0;
-    while i < fl_nc fuel 16 { syscall6(87, fl_clean[i], 0, 0, 0, 0, 0); i = i + 1; }
-    if fl_owned != 0 { if syscall6(84, fl_tmp, 0, 0, 0, 0, 0) != 0 { result = 1; } else { fl_owned = 0; } }
+    while i < fl_nc && i < 16 fuel 16 { fl_sys(87, fl_clean[i], 0, 0, 0); i = i + 1; }
+    if fl_owned != 0 { if fl_sys(84, fl_tmp, 0, 0, 0) != 0 { result = 1; } else { fl_owned = 0; } }
     return result;
 }
 fn fl_die(code: u64) -> u64 { fl_cleanup(); exit(code); return code; }
