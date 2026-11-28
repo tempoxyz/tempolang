@@ -2858,6 +2858,14 @@ fn sf_infer_ranges() -> u64 {
 
 // One atom of a condition, tokens s..e.
 fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
+    return sf_atom_d(ASM_MAX_DEPTH, s, e, pos);
+}
+
+// sf_atom with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_atom_d(dep: u64, s: u64, e: u64, pos: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     t0_deep();
     if e <= s {
         return 0;
@@ -2868,14 +2876,14 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
         sf_atom_fit(s, pos);
     }
     if sf_isp(s, P_LP) && sf_match(s) == e - 1 {
-        return sf_assume(s + 1, e - 1, pos);
+        return sf_assume_d(dep - 1, s + 1, e - 1, pos);
     }
     if sf_isp(s, P_BANG) {
         if e - s == 2 {
-            return sf_atom(s + 1, e, pos == 0);
+            return sf_atom_d(dep - 1, s + 1, e, pos == 0);
         }
         if sf_isp(s + 1, P_LP) && sf_match(s + 1) == e - 1 {
-            return sf_assume(sf_cadd(s, 2), e - 1, pos == 0);
+            return sf_assume_d(dep - 1, sf_cadd(s, 2), e - 1, pos == 0);
         }
         return 0;
     }
@@ -2933,12 +2941,12 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
     }
     let x = sf_offx(s, k);
     let kk = sf_offk;
-    if x != SF_NONE && sf_span(k + 1, e) {
+    if x != SF_NONE && sf_span_d(dep - 1, k + 1, e) {
         sf_cmp_off(x, kk, op, sf_rlo, sf_rhi);
     }
     x = sf_offx(k + 1, e);
     kk = sf_offk;
-    if x != SF_NONE && sf_span(s, k) {
+    if x != SF_NONE && sf_span_d(dep - 1, s, k) {
         sf_cmp_off(x, kk, sf_flip(op), sf_rlo, sf_rhi);
     }
     return 0;
@@ -2980,12 +2988,20 @@ var sf_offk: u64;
 // The interval of tokens a..b as one operand of a comparison, walked
 // quietly; 0 (and the full interval) when they are not exactly one.
 fn sf_span(a: u64, b: u64) -> u64 {
+    return sf_span_d(ASM_MAX_DEPTH, a, b);
+}
+
+// sf_span with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_span_d(dep: u64, a: u64, b: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let st = tp;
     let q = sf_quiet;
     let ec = sf_ecost;
     sf_quiet = 1;
     tp = a;
-    sf_val(sf_expr(4));
+    sf_val(sf_expr_d(dep - 1, 4));
     let ok = tp == b;
     tp = st;
     sf_quiet = q;
@@ -2999,12 +3015,20 @@ fn sf_span(a: u64, b: u64) -> u64 {
 // The interval of the one token at a (a name or a number), walked quietly;
 // 0 (and the full interval) when it is not one operand.
 fn sf_span1(a: u64) -> u64 {
+    return sf_span1_d(ASM_MAX_DEPTH, a);
+}
+
+// sf_span1 with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_span1_d(dep: u64, a: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let st = tp;
     let q = sf_quiet;
     let ec = sf_ecost;
     sf_quiet = 1;
     tp = a;
-    sf_val(sf_unary());
+    sf_val(sf_unary_d(dep - 1));
     let ok = tp == sf_cadd(a, 1);
     tp = st;
     sf_quiet = q;
@@ -3049,6 +3073,14 @@ fn sf_span1(a: u64) -> u64 {
 // conjunction gives each conjunct, a failing disjunction each negated
 // disjunct; anything else gives nothing.
 fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
+    return sf_assume_d(ASM_MAX_DEPTH, s, e, pos);
+}
+
+// sf_assume with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_assume_d(dep: u64, s: u64, e: u64, pos: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let d = 0;
     let t = s;
     let has_or = 0;
@@ -3104,13 +3136,13 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
             d = d - 1;
         } else if d == 0 && sf_isp(t, sep) {
             cy_clb = a;
-            sf_atom(a, t, pos);
+            sf_atom_d(dep - 1, a, t, pos);
             a = t + 1;
         }
         t = t + 1;
     }
     cy_clb = a;
-    sf_atom(a, e, pos);
+    sf_atom_d(dep - 1, a, e, pos);
     if own {
         cy_cle = 0;
     }
@@ -3294,9 +3326,17 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
 // Precedence climbing as gen_expr; the left operand of && / || is assumed
 // (true / false) while its right operand is walked.
 fn sf_expr(min: u64) -> u64 {
+    return sf_expr_d(ASM_MAX_DEPTH, min);
+}
+
+// sf_expr with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_expr_d(dep: u64, min: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     t0_deep();
     let s0 = tp;
-    let k = sf_unary();
+    let k = sf_unary_d(dep - 1);
     let fk = rg_xk;
     let fv = rg_xv;
     let fl = rg_xl;
@@ -3334,8 +3374,8 @@ fn sf_expr(min: u64) -> u64 {
             let rm = sf_nrl;
             let nc = sf_ncall;
             let r0 = tp;
-            sf_assume(s0, opt, op == P_ANDAND);
-            sf_val(sf_expr(lv + 1));
+            sf_assume_d(dep - 1, s0, opt, op == P_ANDAND);
+            sf_val(sf_expr_d(dep - 1, lv + 1));
             let r1 = tp;
             sf_undo(m);
             sf_nrl = rm;
@@ -3349,7 +3389,7 @@ fn sf_expr(min: u64) -> u64 {
             rg_none();
         } else {
             let rt0 = tp;
-            let k2 = sf_expr(lv + 1);
+            let k2 = sf_expr_d(dep - 1, lv + 1);
             let rs = SF_NONE;
             if k2 == SFK_NAME {
                 let s2 = sf_rsym;
@@ -3407,9 +3447,17 @@ fn sf_expr(min: u64) -> u64 {
 }
 
 fn sf_unary() -> u64 {
+    return sf_unary_d(ASM_MAX_DEPTH);
+}
+
+// sf_unary with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_unary_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     t0_deep();
     if eat_p(P_BANG) {
-        sf_val(sf_unary());
+        sf_val(sf_unary_d(dep - 1));
         sf_rlo = 0;
         sf_rhi = 1;
         rg_none();
@@ -3426,12 +3474,12 @@ fn sf_unary() -> u64 {
         }
         tp = c_tp + 1;
     } else if eat_p(P_LP) {
-        k = sf_expr(1);
+        k = sf_expr_d(dep - 1, 1);
         want_p(P_RP);
     } else {
         let n = p_ident();
         if eat_p(P_LP) {
-            sf_call(n);
+            sf_call_d(dep - 1, n);
         } else {
             k = SFK_NAME;
             sf_rsym = n;
@@ -3472,7 +3520,7 @@ fn sf_unary() -> u64 {
                 e = ty_a[t];
                 n = ty_b[t];
             }
-            sf_val(sf_expr(1));
+            sf_val(sf_expr_d(dep - 1, 1));
             want_p(P_RS);
             sf_sitek(n != 0 && sf_rhi < n, line, 8);
             k = SFK_PLACE;
@@ -3613,6 +3661,14 @@ fn sf_sys_ok(base: u64) -> u64 {
 
 // A call after "(": its arguments, cost and sites; rlo/rhi its result.
 fn sf_call(n: u64) -> u64 {
+    return sf_call_d(ASM_MAX_DEPTH, n);
+}
+
+// sf_call with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_call_d(dep: u64, n: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let line = sf_tl(sf_csub(tp, 1));
     let at = tp;
     let base = sf_asp;
@@ -3629,7 +3685,7 @@ fn sf_call(n: u64) -> u64 {
     while steps < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
         steps = steps + 1;
         let ast = tp;
-        let k = sf_expr(1);
+        let k = sf_expr_d(dep - 1, 1);
         let bs = SF_NONE;
         if k == SFK_NAME {
             let s3 = sf_rsym;
@@ -3682,7 +3738,7 @@ fn sf_call(n: u64) -> u64 {
         } else if na == 3 && rwo != SF_NONE && tp == sf_cadd(ast, 3) && sf_isp(sf_cadd(ast, 1), P_MINUS) && sf_tk(sf_cadd(ast, 2)) == TK_IDENT && sf_tv(sf_cadd(ast, 2)) == rwo {
             // x - off as the length after off: the checked - traps unless
             // off <= x, so off + len is exactly x.
-            if sf_span1(ast) {
+            if sf_span1_d(dep - 1, ast) {
                 rwx = sf_rhi;
             }
         }
@@ -4370,6 +4426,14 @@ fn sf_pb_check(r: u64, ex: u64, s: u64, line: u64) -> u64 {
 }
 
 fn sf_stmt() -> u64 {
+    return sf_stmt_d(ASM_MAX_DEPTH);
+}
+
+// sf_stmt with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_stmt_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let line = sf_tl(tp);
     sf_dvx = 0;
     if eat_kw(S_LET) {
@@ -4394,7 +4458,7 @@ fn sf_stmt() -> u64 {
     if eat_kw(S_IF) {
         sf_pb_guard(tp);
         let ph = sf_pb_halt(tp);
-        let c = sf_if();
+        let c = sf_if_d(dep - 1);
         if ph < PB_N && sf_iftx && pb_lv[ph] == sf_ver[pb_l[ph]] && pb_iv[ph] == sf_ver[pb_i[ph]] {
             pb_h[ph] = 1;
         }
@@ -4409,7 +4473,7 @@ fn sf_stmt() -> u64 {
         let fi = pb_fi;
         let fl = pb_fl;
         let fk = pb_fk;
-        let c = sf_while();
+        let c = sf_while_d(dep - 1);
         if pb {
             pb_ft = ft;
             pb_fi = fi;
@@ -4575,6 +4639,14 @@ fn sf_stmt() -> u64 {
 }
 
 fn sf_block() -> u64 {
+    return sf_block_d(ASM_MAX_DEPTH);
+}
+
+// sf_block with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_block_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     want_p(P_LB);
     let c = 0;
     let lx = 0;
@@ -4583,7 +4655,7 @@ fn sf_block() -> u64 {
     let steps = 0;
     while steps < MAX_TOK && eat_p(P_RB) == 0 fuel MAX_TOK {
         steps = steps + 1;
-        c = sf_sadd(c, sf_stmt());
+        c = sf_sadd(c, sf_stmt_d(dep - 1));
         lx = sf_lastx;
         if sf_lastx && ended == 0 {
             ended = 1;
@@ -4841,6 +4913,14 @@ fn sf_ij_put(b: u64, k: u64) -> u64 {
 // leaves adds nothing), and the negation holds when the then block always
 // leaves and there is no else.
 fn sf_if() -> u64 {
+    return sf_if_d(ASM_MAX_DEPTH);
+}
+
+// sf_if with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_if_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     t0_deep();
     let tp0 = tp;
     if tp0 == 0 {
@@ -4861,7 +4941,7 @@ fn sf_if() -> u64 {
     let p0 = sf_npm;
     let pb = sf_pm_save(p0);
     sf_assume(cs, ce, 1);
-    let ct = sf_block();
+    let ct = sf_block_d(dep - 1);
     let tx = sf_lastx;
     let tdv = sf_dvx;
     let te = tp;
@@ -4898,13 +4978,13 @@ fn sf_if() -> u64 {
         has_else = 1;
         sf_assume(cs, ce, 0);
         if eat_kw(S_IF) {
-            ce2 = sf_if();
+            ce2 = sf_if_d(dep - 1);
             ex = sf_ifx;
             edv = sf_ifdv;
             sf_ij_take(b, k);
             jx = 0;
         } else {
-            ce2 = sf_block();
+            ce2 = sf_block_d(dep - 1);
             ex = sf_lastx;
             edv = sf_dvx;
             if sf_lastx == 0 {
@@ -5258,6 +5338,14 @@ fn sf_lw_move(b: u64, k: u64, cs: u64, ce: u64, be: u64) -> u64 {
 // break leaves the loop and adds nothing to the head. Walks already quiet
 // (a @rec cycle's re-walks, infer's) keep the havoc alone.
 fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u64) -> u64 {
+    return sf_lw_fix_d(ASM_MAX_DEPTH, st, cs, ce, bs, be, b, k, fv);
+}
+
+// sf_lw_fix with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_lw_fix_d(dep: u64, st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     // Fuel caps: a local the body steps up only by one top-level
     // "x = x + K;" passes the head at most fv + 1 times, so it stays at
     // most its entry high + K * fv there, wherever the walk would widen it.
@@ -5329,7 +5417,7 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
         sf_lcce = ce;
         sf_lcbe = be;
         sf_lcmv = 0;
-        sf_block();
+        sf_block_d(dep - 1);
         let moved = sf_lcmv;
         if sf_lastx == 0 && sf_lw_move(b, k, cs, ce, be) != 0 {
             moved = 1;
@@ -5362,6 +5450,14 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
 
 // After "while": cond "fuel" (number | const) block.
 fn sf_while() -> u64 {
+    return sf_while_d(ASM_MAX_DEPTH);
+}
+
+// sf_while with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_while_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     t0_deep();
     let tp0 = tp;
     if tp0 == 0 {
@@ -5420,7 +5516,7 @@ fn sf_while() -> u64 {
     if sf_quiet == 0 {
         kj = sf_ij_push(st, be + 1);
         sf_ij_take(b, kj);
-        if kj != 0 && sf_lw_fix(st, cs, ce, bs, be, b, kj, fv) == 0 {
+        if kj != 0 && sf_lw_fix_d(dep - 1, st, cs, ce, bs, be, b, kj, fv) == 0 {
             kj = 0;
         }
     }
@@ -5452,7 +5548,7 @@ fn sf_while() -> u64 {
         tp = bs;
         sf_assume(cs, ce, 1);
         sf_invd = sf_invd + 1;
-        sf_block();
+        sf_block_d(dep - 1);
         let c_invd = sf_invd;
         if c_invd == 0 {
             fail_at(1, 0);
@@ -5514,7 +5610,7 @@ fn sf_while() -> u64 {
     sf_assume(cs, ce, 1);
     sf_bkb = b;
     sf_bkk = kb;
-    let cb = sf_block();
+    let cb = sf_block_d(dep - 1);
     sf_bkk = 0;
     sf_loop_reads(cs, be);
     sf_undo(m);
@@ -6655,7 +6751,7 @@ fn tl0c_check0() -> u64 {
 }
 
 // Whether the NUL-terminated argument at a is "check0".
-fn sf_is_check0(a: u64) -> u64 {
+@span(a, 8) fn sf_is_check0(a: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         if load8(a + i) != sf_cmd[i] {
@@ -6669,4 +6765,3 @@ fn sf_is_check0(a: u64) -> u64 {
     return 0;
 }
 
-@legacy;

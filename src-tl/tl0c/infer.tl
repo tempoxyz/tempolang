@@ -514,7 +514,7 @@ fn in_widen_all() -> u64 {
 
 var in_cmd: [u8; 8] = "infer0";
 
-fn in_is_infer0(a: u64) -> u64 {
+@span(a, 8) fn in_is_infer0(a: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         if load8(a + i) != in_cmd[i] {
@@ -666,4 +666,3 @@ fn tl0c_infer0() -> u64 {
     flush();
     return 0;
 }
-@legacy;
