@@ -48,22 +48,32 @@
 // answers the resolver refused for their body), with the fixture
 // " dkg_msgs D dkg_acc T dkg_refused R", and exits 1 on
 // any check failure (the seed and part are printed).
-
 const CF_MAXB = 160;
 const CF_Q = 4096;
 const CF_RQ = 96;
 const CF_RESP = 140000;
+const CF_BL = 4608;
+// cf_bbuf: CF_MAXB blocks of at most CF_BL bytes; a block starts at most at
+// CF_BOFF (CF_BBN - CF_BL)
+const CF_BBN = 737280;
+const CF_BOFF = 732672;
+const CF_DGN = 5120;          // cf_bdig: 32 * CF_MAXB
+const CF_CTN = 40960;         // cf_cert: 256 * CF_MAXB
+const CF_QBN = 393216;        // cf_qbuf: CF_RQ * CF_Q
+const CF_LASTN = 2240000;     // cf_last: CF_RESP * NP_MAX
+const CF_EN = 2200;           // cf_t, cf_e
+const CF_PATHN = 4160;
 
 var cf_rng: u64;
 var cf_now: u64;
-var cf_n: u64;
-var cf_boff: [u64; CF_MAXB];
-var cf_blen: [u64; CF_MAXB];
-var cf_bdig: u64;
-var cf_bbuf: u64;
-var cf_cert: u64;
-var cf_clen: [u64; CF_MAXB];
-var cf_ident: u64;
+@range(CF_MAXB - 1) var cf_n: u64;
+@range(CF_BBN) var cf_boff: [u64; CF_MAXB];
+@range(CF_BL) var cf_blen: [u64; CF_MAXB];
+var cf_bdig: [u8; CF_DGN];
+var cf_bbuf: [u8; CF_BBN];
+var cf_cert: [u8; CF_CTN];
+@range(256) var cf_clen: [u64; CF_MAXB];
+var cf_ident: [u8; 96];
 var cf_fail: u64;
 var cf_m: [u8; 200] = "cons_fuzz seeds certs cert_acc votes vote_acc batches gap runs commits wrong stalls bad err tmo body tampered body_bad dkg_msgs dkg_acc dkg_refused sync_cases sync_stalls ";
 var cf_m_fail: [u8; 32] = "cons_fuzz: FAIL seed ";
@@ -86,10 +96,44 @@ fn cf_below(n: u64) -> u64 {
     return cf_rnd() % n;
 }
 
-fn cf_eqn(a: u64, b: u64, n: u64) -> u64 {
+// 1 + cf_below(cf_n): a random height of the chain, also in cf_h.
+@range(CF_MAXB - 1) var cf_h: u64;
+fn cf_pick() -> u64 {
+    let nn = cf_n;
+    let h = 1;
+    if nn > 0 {
+        h = 1 + cf_below(nn) % nn;
+    }
+    cf_h = h;
+    return h;
+}
+
+// Byte i of the span (b, cap), and v written there; each halts outside it.
+@span(b, cap) fn cf_ld(b: u64, cap: u64, i: u64) -> u64 {
+    if i >= cap {
+        rt_fatal(70);
+        return 0;
+    }
+    return mem_ld8(b, cap, i);
+}
+
+@span(b, cap) fn cf_st(b: u64, cap: u64, i: u64, v: u64) -> u64 {
+    if i >= cap || v > 255 {
+        rt_fatal(70);
+        return 0;
+    }
+    return mem_st8(b, cap, i, v);
+}
+
+// 1 when the first n bytes of the spans (a, an) and (b, bn) are the same.
+@span(a, an, b, bn) fn cf_eqn(a: u64, an: u64, b: u64, bn: u64, n: u64) -> u64 {
+    if n > 1048576 {
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
     while i < n fuel 1048576 {
-        if load8(a + i) != load8(b + i) {
+        if cf_ld(a, an, i) != cf_ld(b, bn, i) {
             return 0;
         }
         i = i + 1;
@@ -97,9 +141,29 @@ fn cf_eqn(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
+// The k bytes at p, an address inside the n-byte span a (mem_sl halts
+// unless they lie in it).
+@span(a, n, return, k) fn cf_win(a: u64, n: u64, p: u64, k: u64) -> u64 {
+    return mem_sl(a, n, wsub(p, a), k);
+}
+
+// The chain's buffers as spans: block h's digest, its certificate slot,
+// n bytes of the blocks at off.
+@span(return, 32) @pre(h < CF_MAXB) fn cf_dig(h: u64) -> u64 {
+    return mem_sl(bufaddr(cf_bdig), CF_DGN, 32 * h, 32);
+}
+
+@span(return, 256) @pre(h < CF_MAXB) fn cf_ct(h: u64) -> u64 {
+    return mem_sl(bufaddr(cf_cert), CF_CTN, 256 * h, 256);
+}
+
+@span(return, n) fn cf_bb(off: u64, n: u64) -> u64 {
+    return mem_sl(bufaddr(cf_bbuf), CF_BBN, off, n);
+}
+
 // A check failed: seed s, check c.
 fn cf_bad(s: u64, c: u64) -> u64 {
-    cf_fail = cf_fail + 1;
+    cf_fail = wadd(cf_fail, 1);
     na_eputs(bufaddr(cf_m_fail), 32);
     na_enum(s);
     na_eputs(bufaddr(cf_m_what), 16);
@@ -112,14 +176,14 @@ fn cf_bad(s: u64, c: u64) -> u64 {
 // " word v": word k of cf_m and v.
 fn cf_kv(k: u64, v: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 200 {
+    while k > 0 && i < 200 fuel 200 {
         if cf_m[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
     put(' ');
-    while cf_m[i] != ' ' fuel 200 {
+    while i < 200 && cf_m[i] != ' ' fuel 200 {
         put(cf_m[i]);
         i = i + 1;
     }
@@ -130,26 +194,79 @@ fn cf_kv(k: u64, v: u64) -> u64 {
 
 // --- the chain ----------------------------------------------------------------------
 
-// An RLP header for a string (list 0) or list (list 1) of n bytes at out;
-// its length.
-fn cf_rlp(out: u64, list: u64, n: u64) -> u64 {
+// An RLP header for a string (list 0) or list (list 1) of n bytes in header
+// slot k (cf_rh at 4 k, cf_rhn[k] bytes); its length.
+@range(3) var cf_rhn: [u64; 4];
+var cf_rh: [u8; 16];
+@pre(k < 4) fn cf_rlp(k: u64, list: u64, n: u64) -> u64 {
     let b = 128;
     if list == 1 {
         b = 192;
     }
+    let o = 4 * k;
     if n < 56 {
-        store8(out, b + n);
+        cf_rh[o] = b + n;
+        cf_rhn[k] = 1;
         return 1;
     }
     if n < 256 {
-        store8(out, b + 56);
-        store8(out + 1, n);
+        cf_rh[o] = b + 56;
+        cf_rh[o + 1] = n;
+        cf_rhn[k] = 2;
         return 2;
     }
-    store8(out, b + 57);
-    store8(out + 1, n >> 8);
-    store8(out + 2, n & 255);
+    if n >= 65536 {
+        rt_fatal(70);
+        return 0;
+    }
+    cf_rh[o] = b + 57;
+    cf_rh[o + 1] = n >> 8;
+    cf_rh[o + 2] = n & 255;
+    cf_rhn[k] = 3;
     return 3;
+}
+
+// Header slot k copied to byte at of cf_t, cf_e or cf_bbuf; its length.
+@pre(k < 4) fn cf_t_hdr(k: u64, at: u64) -> u64 {
+    let n = cf_rhn[k];
+    if at > 2190 {
+        rt_fatal(70);
+        return 0;
+    }
+    let j = 0;
+    while j < n fuel 3 {
+        cf_t[at + j] = cf_rh[4 * k + j];
+        j = j + 1;
+    }
+    return n;
+}
+
+@pre(k < 4) fn cf_e_hdr(k: u64, at: u64) -> u64 {
+    let n = cf_rhn[k];
+    if at > 2190 {
+        rt_fatal(70);
+        return 0;
+    }
+    let j = 0;
+    while j < n fuel 3 {
+        cf_e[at + j] = cf_rh[4 * k + j];
+        j = j + 1;
+    }
+    return n;
+}
+
+@pre(k < 4) fn cf_b_hdr(k: u64, at: u64) -> u64 {
+    let n = cf_rhn[k];
+    if at > 737276 {
+        rt_fatal(70);
+        return 0;
+    }
+    let j = 0;
+    while j < n fuel 3 {
+        cf_bbuf[at + j] = cf_rh[4 * k + j];
+        j = j + 1;
+    }
+    return n;
 }
 
 // Blocks 1..n in the shape resolver.tl reads: [[0, 0, 0, [parent, ommers
@@ -160,136 +277,173 @@ fn cf_rlp(out: u64, list: u64, n: u64) -> u64 {
 // in one block of 8, 128 to 327 three-byte typed ones (index keys of one,
 // two and three bytes). cf_toff[h] is where the transactions list starts
 // in block h, cf_tlen[h] its length. Block 0's digest is a fixed value.
-const CF_BL = 4608;
-var cf_toff: [u64; CF_MAXB];
-var cf_tlen: [u64; CF_MAXB];
+@range(CF_BL) var cf_toff: [u64; CF_MAXB];
+@range(CF_BL) var cf_tlen: [u64; CF_MAXB];
+var cf_t: [u8; CF_EN];
+var cf_e: [u8; CF_EN];
+var cf_ox: [u8; 8];
 fn cf_chain(n: u64) -> u64 {
-    cf_bdig = arena_alloc(32 * CF_MAXB);
-    cf_bbuf = arena_alloc(CF_MAXB * CF_BL);
-    let e = arena_alloc(2200);
-    let t = arena_alloc(2200);
-    let x = arena_alloc(64);
     let i = 0;
     while i < 32 fuel 32 {
-        store8(cf_bdig + i, 7 * i + 1);
+        cf_bdig[i] = 7 * i + 1;
         i = i + 1;
     }
     let off = 0;
     let h = 1;
     while h <= n && h < CF_MAXB fuel CF_MAXB {
-        // the transactions list at t (its payload from t + 3)
+        if h < 1 || off > CF_BOFF {
+            rt_fatal(70);
+            return 0;
+        }
+        // the transactions list at cf_t (its payload from 3)
         let tp = 3;
         let nt = cf_below(6);
         let tiny = 0;
         if cf_below(8) == 0 {
-            nt = 128 + cf_below(200);
+            nt = 128 + cf_below(200) % 200;
             tiny = 1;
+        }
+        if nt > 400 {
+            rt_fatal(70);
+            return 0;
         }
         i = 0;
         while i < nt fuel 400 {
-            let l = 20 + cf_below(180);
+            if tp > 1990 {
+                rt_fatal(70);
+                return 0;
+            }
+            let l = 20 + cf_below(180) % 180;
             if tiny == 1 {
-                store8(t + tp, 0x82);
-                store8(t + tp + 1, 1 + cf_below(4));
-                store8(t + tp + 2, cf_below(256));
+                cf_t[tp] = 0x82;
+                cf_t[tp + 1] = 1 + cf_below(4) % 4;
+                cf_t[tp + 2] = cf_below(256) & 255;
                 tp = tp + 3;
                 l = 0;
             } else if cf_below(2) == 0 {
-                tp = tp + cf_rlp(t + tp, 0, l);
-                store8(t + tp, 1 + cf_below(4));
+                cf_rlp(0, 0, l);
+                cf_t_hdr(0, tp);
+                tp = tp + cf_rhn[0];
+                cf_t[tp] = 1 + cf_below(4) % 4;
                 tp = tp + 1;
                 l = l - 1;
             } else {
-                tp = tp + cf_rlp(t + tp, 1, cf_rlp(x, 0, l) + l);
-                tp = tp + cf_rlp(t + tp, 0, l);
+                cf_rlp(1, 0, l);
+                cf_rlp(0, 1, cf_rhn[1] + l);
+                cf_t_hdr(0, tp);
+                tp = tp + cf_rhn[0];
+                cf_rlp(0, 0, l);
+                cf_t_hdr(0, tp);
+                tp = tp + cf_rhn[0];
             }
             let j = 0;
             while j < l fuel 200 {
-                store8(t + tp + j, cf_below(256));
+                cf_t[tp + j] = cf_below(256) & 255;
                 j = j + 1;
             }
             tp = tp + l;
             i = i + 1;
         }
-        let th = cf_rlp(x, 1, tp - 3);
-        let tl0 = t + 3 - th;
-        rv_cpy(tl0, x, th);
-        let txl = tp - 3 + th;
-        // the inner header's items
-        let p = 0;
-        store8(e + p, 160);
-        rv_cpy(e + p + 1, cf_bdig + 32 * (h - 1), 32);
-        store8(e + 33, 160);
-        store8(x, 192);
-        keccak256(x, 1, e + 34);
-        store8(e + 66, 128);
-        store8(e + 67, 128);
-        store8(e + 68, 160);
-        if rv_list_root(tl0, txl, tl0, tl0 + txl, 1, e + 69) != 1 {
+        if tp < 3 || tp > 2190 {
+            rt_fatal(70);
             return 0;
         }
-        p = 101;
-        i = 0;
-        while i < 3 fuel 3 {
-            store8(e + p, 128);
-            p = p + 1;
-            i = i + 1;
+        // its list header right before the payload
+        cf_rlp(0, 1, tp - 3);
+        let th = cf_rhn[0];
+        let t0 = 3 - th;
+        cf_t_hdr(0, t0);
+        let txl = tp - t0;
+        // the inner header's items
+        cf_e[0] = 160;
+        let hp = h - 1;
+        let j2 = 0;
+        while j2 < 32 fuel 32 {
+            cf_e[1 + j2] = cf_bdig[32 * hp + j2];
+            j2 = j2 + 1;
         }
+        cf_e[33] = 160;
+        cf_ox[0] = 192;
+        keccak256(bufaddr(cf_ox), 1, mem_sl(bufaddr(cf_e), CF_EN, 34, 32));
+        cf_e[66] = 128;
+        cf_e[67] = 128;
+        cf_e[68] = 160;
+        let tb = mem_sl(bufaddr(cf_t), CF_EN, t0, txl);
+        if rv_list_root(tb, txl, tb, mem_at(bufaddr(cf_t), CF_EN, tp), 1, mem_sl(bufaddr(cf_e), CF_EN, 69, 32)) != 1 {
+            return 0;
+        }
+        cf_e[101] = 128;
+        cf_e[102] = 128;
+        cf_e[103] = 128;
+        let p = 104;
         if h < 128 {
-            store8(e + p, h);
-            p = p + 1;
+            cf_e[104] = h;
+            p = 105;
         } else {
-            store8(e + p, 129);
-            store8(e + p + 1, h);
-            p = p + 2;
+            cf_e[104] = 129;
+            cf_e[105] = h;
+            p = 106;
         }
-        let pad = cf_below(2000);
-        p = p + cf_rlp(e + p, 0, pad);
-        i = 0;
-        while i < pad fuel 2000 {
-            store8(e + p + i, cf_below(256));
-            i = i + 1;
+        let pad = cf_below(2000) % 2000;
+        cf_rlp(0, 0, pad);
+        cf_e_hdr(0, p);
+        p = p + cf_rhn[0];
+        let j3 = 0;
+        while j3 < pad fuel 2000 {
+            cf_e[p + j3] = cf_below(256) & 255;
+            j3 = j3 + 1;
         }
         // one byte below 0x80 is its own encoding: as 0x81 b it is not
         // canonical and rv_body_ok refuses the block (the same draws, so
         // every other chain stays as it was)
         if pad == 1 {
-            store8(e + p, load8(e + p) | 128);
+            cf_e[p] = (cf_e[p] | 128) & 255;
         }
         p = p + pad;
         // [0, 0, 0, [inner]] then the block [that, txs, []]
-        let b = cf_bbuf + off;
-        let hl = cf_rlp(x, 1, p);
+        cf_rlp(1, 1, p);
+        let hl = cf_rhn[1];
         let wl = 3 + hl + p;
-        let ol = cf_rlp(x + 8, 1, wl);
-        let bl = cf_rlp(x + 16, 1, ol + wl + txl + 1);
+        cf_rlp(2, 1, wl);
+        let ol = cf_rhn[2];
+        cf_rlp(3, 1, ol + wl + txl + 1);
+        let bl = cf_rhn[3];
         let q = 0;
-        rv_cpy(b + q, x + 16, bl);
+        cf_b_hdr(3, off);
         q = q + bl;
-        let hs = b + q;
-        rv_cpy(b + q, x + 8, ol);
+        let hs = q;
+        cf_b_hdr(2, off + q);
         q = q + ol;
-        store8(b + q, 128);
-        store8(b + q + 1, 128);
-        store8(b + q + 2, 128);
+        cf_bbuf[off + q] = 128;
+        cf_bbuf[off + q + 1] = 128;
+        cf_bbuf[off + q + 2] = 128;
         q = q + 3;
-        rv_cpy(b + q, x, hl);
+        cf_b_hdr(1, off + q);
         q = q + hl;
-        rv_cpy(b + q, e, p);
+        let j4 = 0;
+        while j4 < p fuel CF_EN {
+            cf_bbuf[off + q + j4] = cf_e[j4];
+            j4 = j4 + 1;
+        }
         q = q + p;
         cf_toff[h] = q;
         cf_tlen[h] = txl;
-        rv_cpy(b + q, tl0, txl);
+        let j5 = 0;
+        while j5 < txl fuel CF_EN {
+            cf_bbuf[off + q + j5] = cf_t[t0 + j5];
+            j5 = j5 + 1;
+        }
         q = q + txl;
-        store8(b + q, 192);
+        cf_bbuf[off + q] = 192;
         q = q + 1;
-        keccak256(hs, ol + wl, cf_bdig + 32 * h);
+        keccak256(mem_at(bufaddr(cf_bbuf), CF_BBN, off + hs), ol + wl, cf_dig(h));
         cf_boff[h] = off;
         cf_blen[h] = q;
-        if q > CF_BL || rv_binfo(b, q) != 1 || rv_bh != h || mem_eq(rv_bpar, cf_bdig + 32 * (h - 1), 32) != 1 || rv_body_ok(b, q) != 1 {
+        let bq = q;
+        if bq > CF_BL || rv_binfo(cf_bb(off, bq), bq) != 1 || rv_bh != h || mem_eq(rv_bparg(), cf_dig(hp), 32) != 1 || rv_body_ok(cf_bb(off, bq), bq) != 1 {
             return 0;
         }
-        off = off + q;
+        off = off + bq;
         cf_n = h;
         h = h + 1;
     }
@@ -297,83 +451,108 @@ fn cf_chain(n: u64) -> u64 {
 }
 
 // Finalizations of blocks 1..N under the test key; 1 when the first checks.
-var cf_sk: u64;
+var cf_sk: [u8; 32];
+var cf_v: [u8; 512];
 fn cf_sign() -> u64 {
     cw_init();
     cwv_init(bufaddr(cf_ns), 5);
-    cf_sk = arena_alloc(32);
     let i = 0;
     while i < 32 fuel 32 {
-        store8(cf_sk + i, i + 1);
+        cf_sk[i] = i + 1;
         i = i + 1;
     }
-    cws_set_share(cf_sk);
-    cf_ident = arena_alloc(96);
-    cws_my_pk(cf_ident);
-    cf_cert = arena_alloc(256 * CF_MAXB);
-    let v = arena_alloc(512);
+    cws_set_share(bufaddr(cf_sk));
+    cws_my_pk(bufaddr(cf_ident));
+    let nn = cf_n;
     let h = 1;
-    while h <= cf_n fuel CF_MAXB {
-        let vl = cws_vote(v, VoteKind.Finalize, 0, h, h - 1, cf_bdig + 32 * h, 0);
-        if vl == 0 || cw_decode_vote(v, vl) != 1 {
+    while h <= nn fuel CF_MAXB {
+        if h < 1 {
+            rt_fatal(70);
             return 0;
         }
-        cf_clen[h] = cw_encode_cert(cf_cert + 256 * h, VoteKind.Finalize, 0, h, h - 1, cf_bdig + 32 * h, cw_vsig, cw_ssig);
+        let vl = cws_vote(bufaddr(cf_v), VoteKind.Finalize, 0, h, h - 1, cf_dig(h), 0);
+        if vl == 0 || vl > 512 || cw_decode_vote(bufaddr(cf_v), vl) != 1 {
+            return 0;
+        }
+        let cl = cw_encode_cert(cf_ct(h), VoteKind.Finalize, 0, h, h - 1, cf_dig(h), cw_vsig_s(), cw_ssig_s());
+        if cl > 256 {
+            return 0;
+        }
+        cf_clen[h] = cl;
         h = h + 1;
     }
-    if cw_decode_cert(cf_cert + 256, cf_clen[1]) != 1 {
+    if cw_decode_cert(cf_ct(1), cf_clen[1]) != 1 {
         return 0;
     }
-    return cwv_cert(cf_ident);
+    return cwv_cert(bufaddr(cf_ident));
 }
 
 // --- part A: certificates and votes ---------------------------------------------------
 
-// Mutates the n bytes at b (room for n + 64) once or more, other from a
-// second message of on bytes: its new length.
-fn cf_mutate(b: u64, n: u64, other: u64, on: u64) -> u64 {
-    let k = 1 + cf_below(3);
-    while k > 0 fuel 8 {
-        k = k - 1;
+// Mutates the n bytes at b (a span of cap bytes, room for n + 3) once or
+// more, other from a second message (a span of on bytes): its new length.
+@span(b, cap, other, on) fn cf_mutate(b: u64, cap: u64, n: u64, other: u64, on: u64) -> u64 {
+    if n > 4096 {
+        rt_fatal(70);
+        return 0;
+    }
+    let k = 1 + cf_below(3) % 3;
+    let r = 0;
+    while r < k fuel 8 {
+        r = r + 1;
         let op = cf_below(8);
         if n == 0 {
             op = 4;
         }
-        let i = cf_below(n);
+        let i = 0;
+        if n > 0 {
+            i = cf_below(n) % n;
+        }
         if op == 0 || op == 1 {
-            store8(b + i, load8(b + i) ^ (1 << cf_below(8)));
+            cf_st(b, cap, i, cf_ld(b, cap, i) ^ (1 << (cf_below(8) % 8)));
         } else if op == 2 {
-            store8(b + i, cf_below(256));
+            cf_st(b, cap, i, cf_below(256) & 255);
         } else if op == 3 {
             n = i;
         } else if op == 4 {
             if n < 4000 {
-                store8(b + n, cf_below(256));
+                cf_st(b, cap, n, cf_below(256) & 255);
                 n = n + 1;
             }
         } else if op == 5 {
             if n < 4000 {
-                let j = n;
-                while j > i fuel 4096 {
-                    store8(b + j, load8(b + j - 1));
-                    j = j - 1;
+                if i > n {
+                    rt_fatal(70);
+                    return 0;
                 }
-                store8(b + i, cf_below(256));
+                let m = n - i;
+                let s = 0;
+                while s < m fuel 4096 {
+                    let j = wsub(n, s);
+                    cf_st(b, cap, j, cf_ld(b, cap, wsub(j, 1)));
+                    s = s + 1;
+                }
+                cf_st(b, cap, i, cf_below(256) & 255);
                 n = n + 1;
             }
         } else if op == 6 {
+            if n < 1 {
+                rt_fatal(70);
+                return 0;
+            }
+            let e = n - 1;
             let j = i;
-            while j + 1 < n fuel 4096 {
-                store8(b + j, load8(b + j + 1));
+            while j < e fuel 4096 {
+                cf_st(b, cap, j, cf_ld(b, cap, j + 1));
                 j = j + 1;
             }
-            n = n - 1;
+            n = e;
         } else {
             // a run of the other message's bytes at the same offset
-            let l = 1 + cf_below(48);
+            let l = 1 + cf_below(48) % 48;
             let j = 0;
             while j < l && i + j < n && i + j < on fuel 64 {
-                store8(b + i + j, load8(other + i + j));
+                cf_st(b, cap, i + j, cf_ld(other, on, i + j));
                 j = j + 1;
             }
         }
@@ -386,37 +565,50 @@ var cf_cert_acc: u64;
 var cf_votes: u64;
 var cf_vote_acc: u64;
 var cf_batches: u64;
-var cf_mb: u64;
-var cf_ob: u64;
+var cf_mb: [u8; 4096];
+var cf_ob: [u8; 1024];
+@range(512) var cf_bln: [u64; 8];
+var cf_badd: [u64; 8];
+
+// Slot i (512 bytes) of cf_mb; the second half of cf_ob.
+@span(return, 512) @pre(i < 8) fn cf_mbs(i: u64) -> u64 {
+    return mem_sl(bufaddr(cf_mb), 4096, 512 * i, 512);
+}
+
+@span(return, 512) fn cf_ob2() -> u64 {
+    return mem_sl(bufaddr(cf_ob), 1024, 512, 512);
+}
 
 // A certificate (tag and body): 1 when it decodes as a finalization and
 // verifies.
-fn cf_cert_ok(c: u64, n: u64) -> u64 {
-    return cw_decode_cert(c, n) == 1 && cw_kind == VoteKind.Finalize && cwv_cert(cf_ident) == 1;
+@span(c, n) fn cf_cert_ok(c: u64, n: u64) -> u64 {
+    return cw_decode_cert(c, n) == 1 && cw_kind == VoteKind.Finalize && cwv_cert(bufaddr(cf_ident)) == 1;
 }
 
 fn cf_part_a(seed: u64) -> u64 {
-    if cf_mb == 0 {
-        cf_mb = arena_alloc(4096);
-        cf_ob = arena_alloc(1024);
-    }
     // certificates
     let c = 0;
     while c < 6 fuel 6 {
-        let h = 1 + cf_below(cf_n);
-        let h2 = 1 + cf_below(cf_n);
-        let o = cf_cert + 256 * h;
+        cf_pick();
+        let h = cf_h;
+        cf_pick();
+        let h2 = cf_h;
         let on = cf_clen[h];
-        rv_cpy(cf_mb, o, on);
-        let n = cf_mutate(cf_mb, on, cf_cert + 256 * h2, cf_clen[h2]);
-        cf_certs = cf_certs + 1;
-        if cf_cert_ok(cf_mb, n) == 1 {
-            cf_cert_acc = cf_cert_acc + 1;
-            if n != on || cf_eqn(cf_mb, o, on) == 0 {
+        rv_cpy(bufaddr(cf_mb), cf_ct(h), on);
+        let on2 = cf_clen[h2];
+        let n = cf_mutate(bufaddr(cf_mb), 4096, on, cf_ct(h2), on2);
+        if n > 4096 {
+            rt_fatal(70);
+            return 0;
+        }
+        cf_certs = wadd(cf_certs, 1);
+        if cf_cert_ok(bufaddr(cf_mb), n) == 1 {
+            cf_cert_acc = wadd(cf_cert_acc, 1);
+            if n != on || cf_eqn(bufaddr(cf_mb), 4096, cf_ct(h), 256, on) == 0 {
                 cf_bad(seed, 1);
             }
         }
-        if cf_below(4) == 0 && cf_cert_ok(o, on) == 0 {
+        if cf_below(4) == 0 && cf_cert_ok(cf_ct(h), on) == 0 {
             cf_bad(seed, 2);
         }
         c = c + 1;
@@ -429,64 +621,83 @@ fn cf_part_a(seed: u64) -> u64 {
         let ep = cf_below(4);
         let view = cf_below(1000);
         if cf_below(8) == 0 {
-            view = 18446744073709551615 - cf_below(4);
+            view = 18446744073709551615 - cf_below(4) % 4;
         }
         let par = 0;
         if view > 0 {
             par = cf_below(view);
         }
-        let h = 1 + cf_below(cf_n);
-        let on = cws_vote(cf_ob, kind, ep, view, par, cf_bdig + 32 * h, 0);
-        let ol = cws_vote(cf_ob + 512, VoteKind(cf_below(3)), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
-        rv_cpy(cf_mb, cf_ob, on);
-        let n = cf_mutate(cf_mb, on, cf_ob + 512, ol);
-        cf_votes = cf_votes + 1;
-        if cw_decode_vote(cf_mb, n) == 1 && cw_signer == 0 && cwv_vote(cf_ident) == 1 {
-            cf_vote_acc = cf_vote_acc + 1;
-            if n != on || cf_eqn(cf_mb, cf_ob, on) == 0 {
+        cf_pick();
+        let h = cf_h;
+        let on = cws_vote(bufaddr(cf_ob), kind, ep, view, par, cf_dig(h), 0);
+        let kind2 = VoteKind(cf_below(3));
+        let ep2 = cf_below(4);
+        let view2 = cf_below(1000);
+        cf_pick();
+        let h2 = cf_h;
+        let ol = cws_vote(cf_ob2(), kind2, ep2, view2, 0, cf_dig(h2), 0);
+        if on > 512 || ol > 512 {
+            rt_fatal(70);
+            return 0;
+        }
+        rv_cpy(bufaddr(cf_mb), bufaddr(cf_ob), on);
+        let n = cf_mutate(bufaddr(cf_mb), 4096, on, cf_ob2(), ol);
+        if n > 4096 {
+            rt_fatal(70);
+            return 0;
+        }
+        cf_votes = wadd(cf_votes, 1);
+        if cw_decode_vote(bufaddr(cf_mb), n) == 1 && cw_signer == 0 && cwv_vote(bufaddr(cf_ident)) == 1 {
+            cf_vote_acc = wadd(cf_vote_acc, 1);
+            if n != on || cf_eqn(bufaddr(cf_mb), 4096, bufaddr(cf_ob), 1024, on) == 0 {
                 cf_bad(seed, 3);
             }
         }
-        if cf_below(4) == 0 && (cw_decode_vote(cf_ob, on) != 1 || cwv_vote(cf_ident) != 1) {
+        if cf_below(4) == 0 && (cw_decode_vote(bufaddr(cf_ob), on) != 1 || cwv_vote(bufaddr(cf_ident)) != 1) {
             cf_bad(seed, 4);
         }
         v = v + 1;
     }
     // a batch of up to 6, originals and mutants, against the one-by-one checks
-    let k = 1 + cf_below(6);
+    let k = 1 + cf_below(6) % 6;
     let all = 1;
     let added = 0;
-    let lens = arena_alloc(128);
     cwv_batch_reset();
     let i = 0;
     while i < k fuel 6 {
-        let h = 1 + cf_below(cf_n);
-        let b = cf_mb + 512 * i;
+        cf_pick();
+        let h = cf_h;
         let n = cf_clen[h];
-        rv_cpy(b, cf_cert + 256 * h, n);
+        rv_cpy(cf_mbs(i), cf_ct(h), n);
         if cf_below(3) == 0 {
-            let h2 = 1 + cf_below(cf_n);
-            n = cf_mutate(b, n, cf_cert + 256 * h2, cf_clen[h2]);
+            cf_pick();
+            let h2 = cf_h;
+            let on2 = cf_clen[h2];
+            n = cf_mutate(cf_mbs(i), 512, n, cf_ct(h2), on2);
         }
-        store64(lens + 8 * i, n);
-        store64(lens + 8 * i + 48, 0);
-        if cw_decode_cert(b, n) == 1 && cw_kind == VoteKind.Finalize && cwv_batch_add() == 1 {
-            added = added + 1;
-            store64(lens + 8 * i + 48, 1);
+        if n > 512 {
+            rt_fatal(70);
+            return 0;
+        }
+        cf_bln[i] = n;
+        cf_badd[i] = 0;
+        if cw_decode_cert(cf_mbs(i), n) == 1 && cw_kind == VoteKind.Finalize && cwv_batch_add() == 1 {
+            added = wadd(added, 1);
+            cf_badd[i] = 1;
         } else {
             all = 0;
         }
         i = i + 1;
     }
     let batch = 0;
-    if added > 0 && cwv_batch_check(cf_ident) == 1 {
+    if added > 0 && cwv_batch_check(bufaddr(cf_ident)) == 1 {
         batch = 1;
     }
     i = 0;
     while i < k fuel 6 {
-        if cf_cert_ok(cf_mb + 512 * i, load64(lens + 8 * i)) == 0 {
+        if cf_cert_ok(cf_mbs(i), cf_bln[i]) == 0 {
             all = 0;
-            if batch == 1 && load64(lens + 8 * i + 48) == 1 {
+            if batch == 1 && cf_badd[i] == 1 {
                 // the batch took a member that fails alone
                 cf_bad(seed, 5);
             }
@@ -496,7 +707,7 @@ fn cf_part_a(seed: u64) -> u64 {
     if all == 1 && batch == 0 {
         cf_bad(seed, 6);
     }
-    cf_batches = cf_batches + 1;
+    cf_batches = wadd(cf_batches, 1);
     cf_vote_batch(seed);
     return 0;
 }
@@ -505,24 +716,40 @@ fn cf_part_a(seed: u64) -> u64 {
 // originals and mutants, against the one-by-one checks: it accepts only
 // when every member verifies alone, and accepts when they all do.
 fn cf_vote_batch(seed: u64) -> u64 {
-    let k = 1 + cf_below(3);
+    let k = 1 + cf_below(3) % 3;
     let all = 1;
     let added = 0;
-    let lens = arena_alloc(64);
     cwv_vb_reset();
     let i = 0;
     while i < k fuel 3 {
-        let b = cf_mb + 512 * i;
-        let n = cws_vote(b, VoteKind(cf_below(3)), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
+        let kind = VoteKind(cf_below(3));
+        let ep = cf_below(4);
+        let view = cf_below(1000);
+        cf_pick();
+        let h = cf_h;
+        let n = cws_vote(cf_mbs(i), kind, ep, view, 0, cf_dig(h), 0);
         if cf_below(3) == 0 {
-            let ol = cws_vote(cf_ob, VoteKind(cf_below(3)), cf_below(4), cf_below(1000), 0, cf_bdig + 32 * (1 + cf_below(cf_n)), 0);
-            n = cf_mutate(b, n, cf_ob, ol);
+            let kind2 = VoteKind(cf_below(3));
+            let ep2 = cf_below(4);
+            let view2 = cf_below(1000);
+            cf_pick();
+            let h2 = cf_h;
+            let ol = cws_vote(bufaddr(cf_ob), kind2, ep2, view2, 0, cf_dig(h2), 0);
+            if ol > 1024 {
+                rt_fatal(70);
+                return 0;
+            }
+            n = cf_mutate(cf_mbs(i), 512, n, bufaddr(cf_ob), ol);
         }
-        store64(lens + 8 * i, n);
-        store64(lens + 8 * i + 32, 0);
-        if cw_decode_vote(b, n) == 1 && cw_signer == 0 && cwv_vb_add(cf_ident) == 1 {
-            added = added + 1;
-            store64(lens + 8 * i + 32, 1);
+        if n > 512 {
+            rt_fatal(70);
+            return 0;
+        }
+        cf_bln[i] = n;
+        cf_badd[i] = 0;
+        if cw_decode_vote(cf_mbs(i), n) == 1 && cw_signer == 0 && cwv_vb_add(bufaddr(cf_ident)) == 1 {
+            added = wadd(added, 1);
+            cf_badd[i] = 1;
         } else {
             all = 0;
         }
@@ -534,10 +761,9 @@ fn cf_vote_batch(seed: u64) -> u64 {
     }
     i = 0;
     while i < k fuel 3 {
-        let b = cf_mb + 512 * i;
-        if cw_decode_vote(b, load64(lens + 8 * i)) != 1 || cw_signer != 0 || cwv_vote(cf_ident) != 1 {
+        if cw_decode_vote(cf_mbs(i), cf_bln[i]) != 1 || cw_signer != 0 || cwv_vote(bufaddr(cf_ident)) != 1 {
             all = 0;
-            if batch == 1 && load64(lens + 8 * i + 32) == 1 {
+            if batch == 1 && cf_badd[i] == 1 {
                 cf_bad(seed, 7);
             }
         }
@@ -546,7 +772,7 @@ fn cf_vote_batch(seed: u64) -> u64 {
     if all == 1 && batch == 0 {
         cf_bad(seed, 8);
     }
-    cf_batches = cf_batches + 1;
+    cf_batches = wadd(cf_batches, 1);
     return 0;
 }
 
@@ -559,19 +785,32 @@ var np_fd: [u64; NP_MAX];
 var np_n: u64;
 var np_me: u64;
 
-var cf_qpeer: [u64; CF_Q];
+@range(NP_MAX - 1) var cf_qpeer: [u64; CF_Q];
 var cf_qdue: [u64; CF_Q];
-var cf_qlen: [u64; CF_Q];
+@range(CF_RQ) var cf_qlen: [u64; CF_Q];
 var cf_qon: [u64; CF_Q];
-var cf_qbuf: u64;
+var cf_qbuf: [u8; CF_QBN];
 var cf_role: [u64; NP_MAX];
-var cf_last: u64;              // per peer: its previous answer (role 64)
-var cf_lastn: [u64; NP_MAX];
-var cf_resp: u64;
-var cf_req: u64;
+var cf_last: [u8; CF_LASTN];   // per peer: its previous answer (role 64)
+@range(CF_RESP) var cf_lastn: [u64; NP_MAX];
+var cf_resp: [u8; CF_RESP];
+var cf_req: [u8; CF_RQ];
 
-fn cf_enq(peer: u64, m: u64, n: u64, delay: u64) -> u64 {
-    if n > CF_RQ {
+// Queue slot i; peer p's previous answer; n bytes of cf_resp at off.
+@span(return, CF_RQ) @pre(i < CF_Q) fn cf_qs(i: u64) -> u64 {
+    return mem_sl(bufaddr(cf_qbuf), CF_QBN, CF_RQ * i, CF_RQ);
+}
+
+@span(return, CF_RESP) @pre(p < NP_MAX) fn cf_lasts(p: u64) -> u64 {
+    return mem_sl(bufaddr(cf_last), CF_LASTN, CF_RESP * p, CF_RESP);
+}
+
+@span(return, n) fn cf_rs(off: u64, n: u64) -> u64 {
+    return mem_sl(bufaddr(cf_resp), CF_RESP, off, n);
+}
+
+@span(m, n) fn cf_enq(peer: u64, m: u64, n: u64, delay: u64) -> u64 {
+    if n > CF_RQ || peer >= NP_MAX {
         return 0;
     }
     let i = 0;
@@ -579,9 +818,9 @@ fn cf_enq(peer: u64, m: u64, n: u64, delay: u64) -> u64 {
         if cf_qon[i] == 0 {
             cf_qon[i] = 1;
             cf_qpeer[i] = peer;
-            cf_qdue[i] = cf_now + delay;
+            cf_qdue[i] = wadd(cf_now, delay);
             cf_qlen[i] = n;
-            rv_cpy(cf_qbuf + CF_RQ * i, m, n);
+            rv_cpy(cf_qs(i), m, n);
             return 1;
         }
         i = i + 1;
@@ -589,7 +828,7 @@ fn cf_enq(peer: u64, m: u64, n: u64, delay: u64) -> u64 {
     return 0;
 }
 
-fn np_send(peer: u64, ch: u64, ep: u64, m: u64, n: u64) -> u64 {
+@span(m, n) fn np_send(peer: u64, ch: u64, ep: u64, m: u64, n: u64) -> u64 {
     if peer >= np_n || peer == np_me {
         return 0;
     }
@@ -609,10 +848,10 @@ fn np_send(peer: u64, ch: u64, ep: u64, m: u64, n: u64) -> u64 {
     return 1;
 }
 
-// Peer p answers request m (n bytes) as its role says.
-fn cf_answer(p: u64, m: u64, n: u64) -> u64 {
+// Peer p answers the request in cf_req (n bytes) as its role says.
+@pre(p < NP_MAX && n <= CF_RQ) fn cf_answer(p: u64, n: u64) -> u64 {
     let role = cf_role[p];
-    if rv_decode(m, n) != 1 || rv_kind != 0 {
+    if rv_decode(bufaddr(cf_req), n) != 1 || rv_kind != 0 {
         return 0;
     }
     if (role & 32) != 0 && cf_below(2) == 0 {
@@ -620,17 +859,17 @@ fn cf_answer(p: u64, m: u64, n: u64) -> u64 {
     }
     if (role & 8) != 0 && rv_ksub == 1 && cf_below(2) == 0 {
         // the answer for another height
-        let h = rv_kh + 1 + cf_below(3);
-        rv_kh = h;
+        rv_kh = wadd(rv_kh, 1 + cf_below(3) % 3);
     }
     // the height of the block the answer carries
+    let nn = cf_n;
     let bh = 0;
     if rv_ksub == 1 {
         bh = rv_kh;
     } else if rv_ksub == 0 {
         let j = 1;
-        while j <= cf_n fuel CF_MAXB {
-            if mem_eq(m + rv_kdig, cf_bdig + 32 * j, 32) == 1 {
+        while j <= nn fuel CF_MAXB {
+            if mem_eq(mem_sl(bufaddr(cf_req), CF_RQ, rv_kdig, 32), cf_dig(j), 32) == 1 {
                 bh = j;
                 break;
             }
@@ -639,51 +878,55 @@ fn cf_answer(p: u64, m: u64, n: u64) -> u64 {
     }
     let k = 0;
     if (role & 1) != 0 && cf_below(2) == 0 {
-        k = rv_err(rv_tx, rv_id);
+        k = rv_err(rv_txg(), rv_id);
     } else {
-        k = rv_answer(m);
+        k = rv_answer(bufaddr(cf_req));
     }
     if k == 0 || k > CF_RESP {
         return 0;
     }
-    rv_cpy(cf_resp, rv_tx, k);
+    rv_cpy(bufaddr(cf_resp), rv_txg(), k);
     if (role & 64) != 0 && cf_lastn[p] != 0 && cf_below(3) == 0 {
         // a stale earlier answer
         let t = cf_lastn[p];
-        rv_cpy(cf_resp, cf_last + CF_RESP * p, t);
+        rv_cpy(bufaddr(cf_resp), cf_lasts(p), t);
         cf_lastn[p] = 0;
         k = t;
     } else if (role & 64) != 0 {
-        rv_cpy(cf_last + CF_RESP * p, cf_resp, k);
+        rv_cpy(cf_lasts(p), bufaddr(cf_resp), k);
         cf_lastn[p] = k;
     }
-    if (role & 256) != 0 && cf_below(2) == 0 && bh >= 1 && bh <= cf_n && load8(cf_resp + 8) == 1 && k >= cf_blen[bh] && cf_tlen[bh] > 1 {
-        // the block's transactions changed, its header kept (its digest
-        // still matches)
-        let b0 = cf_resp + k - cf_blen[bh];
-        if cf_eqn(b0, cf_bbuf + cf_boff[bh], cf_blen[bh]) == 1 {
-            let i = cf_toff[bh] + cf_below(cf_tlen[bh]);
-            store8(b0 + i, load8(b0 + i) ^ (1 + cf_below(255)));
-            cf_tamper = cf_tamper + 1;
+    if (role & 256) != 0 && cf_below(2) == 0 && bh >= 1 && bh <= nn && cf_resp[8] == 1 {
+        let bl = cf_blen[bh];
+        let tl = cf_tlen[bh];
+        if k >= bl && tl > 1 {
+            // the block's transactions changed, its header kept (its digest
+            // still matches)
+            let o = k - bl;
+            if cf_eqn(cf_rs(o, bl), bl, cf_bb(cf_boff[bh], bl), bl, bl) == 1 {
+                let i = o + cf_toff[bh] + cf_below(tl) % tl;
+                cf_st(bufaddr(cf_resp), CF_RESP, i, cf_ld(bufaddr(cf_resp), CF_RESP, i) ^ (1 + cf_below(255) % 255));
+                cf_tamper = wadd(cf_tamper, 1);
+            }
         }
     }
     if (role & 2) != 0 && cf_below(2) == 0 && k > 9 {
-        let i = 9 + cf_below(k - 9);
-        store8(cf_resp + i, load8(cf_resp + i) ^ (1 << cf_below(8)));
+        let i = 9 + cf_below(k - 9) % (k - 9);
+        cf_st(bufaddr(cf_resp), CF_RESP, i, cf_ld(bufaddr(cf_resp), CF_RESP, i) ^ (1 << (cf_below(8) % 8)));
     }
     if (role & 4) != 0 && cf_below(3) == 0 {
-        store8(cf_resp + 7, load8(cf_resp + 7) ^ (1 + cf_below(255)));
+        cf_st(bufaddr(cf_resp), CF_RESP, 7, cf_ld(bufaddr(cf_resp), CF_RESP, 7) ^ (1 + cf_below(255) % 255));
     }
     if (role & 16) != 0 && cf_below(3) == 0 && k > 1 {
-        k = 1 + cf_below(k - 1);
+        k = 1 + cf_below(k - 1) % (k - 1);
     }
-    if (role & 1024) != 0 && rv_ksub == 1 && bh >= 1 && bh <= cf_n && ((cf_exbad >> bh) & 1) == 1 && ((cf_exused >> bh) & 1) == 0 {
+    if (role & 1024) != 0 && rv_ksub == 1 && bh >= 1 && bh <= nn && bh < 64 && ((cf_exbad >> bh) & 1) == 1 && ((cf_exused >> bh) & 1) == 0 {
         cf_exused = cf_exused | (1 << bh);
         cf_sigflip(k, bh);
     }
-    rv_on_msg(p, cf_resp, k, cf_now);
+    rv_on_msg(p, bufaddr(cf_resp), k, cf_now);
     if (role & 128) != 0 {
-        rv_on_msg(p, cf_resp, k, cf_now);
+        rv_on_msg(p, bufaddr(cf_resp), k, cf_now);
     }
     return 1;
 }
@@ -694,10 +937,11 @@ fn cf_deliver() -> u64 {
     while i < CF_Q fuel CF_Q {
         if cf_qon[i] == 1 && cf_qdue[i] <= cf_now {
             cf_qon[i] = 0;
-            let m = cf_qbuf + CF_RQ * i;
             // the request may be overwritten by requests sent meanwhile
-            rv_cpy(cf_req, m, cf_qlen[i]);
-            cf_answer(cf_qpeer[i], cf_req, cf_qlen[i]);
+            let ql = cf_qlen[i];
+            let qp = cf_qpeer[i];
+            rv_cpy(bufaddr(cf_req), cf_qs(i), ql);
+            cf_answer(qp, ql);
         }
         i = i + 1;
     }
@@ -712,21 +956,39 @@ var cf_body: u64;
 var cf_tamper: u64;
 var cf_stop: u64;
 var cf_stalls: u64;
-var cf_cb: u64;
-var cf_cl: [u64; 32];
-var cf_hb: u64;
+var cf_cb: [u8; 8192];
+@range(256) var cf_cl: [u64; 32];
+var cf_hb: [u8; 32];
+
+// Finalization slot i (256 bytes) of cf_cb.
+@span(return, 256) @pre(i < 32) fn cf_cbs(i: u64) -> u64 {
+    return mem_sl(bufaddr(cf_cb), 8192, 256 * i, 256);
+}
+
+// The n bytes at p, which rv_sy_pick_at points into the resolver's sync
+// buffer, as a span (halts unless they lie in it); the picked entry's
+// digest (rv_sy_d, in the resolver's sync digests).
+@span(return, n) fn cf_syin(p: u64, n: u64) -> u64 {
+    return mem_sl(rv_sy_bufg(), RV_SY_BUFN, wsub(p, rv_sy_bufg()), n);
+}
+
+@span(return, 32) fn cf_sydig() -> u64 {
+    return mem_sl(rv_sy_digg(), RV_SY_DIGN, wsub(rv_sy_d, rv_sy_digg()), 32);
+}
 
 // The block at base (rv_sy_pick_at(0)) is the chain's: its digest and the
 // hash of its header; 1 when it is.
 fn cf_right() -> u64 {
     let h = rv_sy_base;
-    if h == 0 || h > cf_n {
+    let nn = cf_n;
+    if h < 1 || h > nn {
         return 0;
     }
-    if mem_eq(rv_sy_d, cf_bdig + 32 * h, 32) == 0 {
+    if mem_eq(cf_sydig(), cf_dig(h), 32) == 0 {
         return 0;
     }
-    if rv_block_hash(rv_sy_b, rv_sy_bl, cf_hb) == 0 || mem_eq(cf_hb, cf_bdig + 32 * h, 32) == 0 {
+    let bl = rv_sy_bl;
+    if rv_block_hash(cf_syin(rv_sy_b, bl), bl, bufaddr(cf_hb)) == 0 || mem_eq(bufaddr(cf_hb), cf_dig(h), 32) == 0 {
         return 0;
     }
     return 1;
@@ -738,7 +1000,16 @@ fn cf_right() -> u64 {
 // committed.
 fn cf_body_ok() -> u64 {
     let h = rv_sy_base;
-    return rv_sy_bl == cf_blen[h] && cf_eqn(rv_sy_b, cf_bbuf + cf_boff[h], rv_sy_bl) == 1;
+    if h >= CF_MAXB {
+        rt_fatal(70);
+        return 0;
+    }
+    let bl = rv_sy_bl;
+    let cl = cf_blen[h];
+    if bl != cl {
+        return 0;
+    }
+    return cf_eqn(cf_syin(rv_sy_b, cl), cl, cf_bb(cf_boff[h], cl), cl, cl) == 1;
 }
 
 // One run as vd_sync takes it; the blocks committed.
@@ -752,24 +1023,29 @@ fn cf_take(seed: u64) -> u64 {
         return 0;
     }
     k = rv_sy_len(run);
-    cf_runs = cf_runs + 1;
+    if k > 32 {
+        // never: rv_sy_run returns at most the batch it was given
+        rt_fatal(70);
+        return 0;
+    }
+    cf_runs = wadd(cf_runs, 1);
     let gap = rv_sy_rgap;
     let good = 1;
     let bad = rv_sy_fin(mem_sub(k, 1));
     let i = 0;
     while i < k fuel 32 {
         rv_sy_pick_at(i);
-        let c = cf_cb + 256 * i;
         cf_cl[i] = 0;
-        if rv_sy_cl != 0 {
-            if rv_sy_cl + 1 > 256 {
+        let scl = rv_sy_cl;
+        if scl != 0 {
+            if scl >= 256 {
                 k = i;
                 break;
             }
-            cf_cl[i] = rv_sy_cl + 1;
-            store8(c, VoteKind.Finalize);
-            rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
-            if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 {
+            cf_cl[i] = scl + 1;
+            store8(cf_cbs(i), VoteKind.Finalize);
+            rv_cpy(mem_sl(cf_cbs(i), 256, 1, scl), cf_syin(rv_sy_c, scl), scl);
+            if cw_decode_cert(cf_cbs(i), scl + 1) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload_s(), cf_sydig(), 32) == 0 {
                 if good == 1 {
                     bad = rv_sy_fin(i);
                 }
@@ -789,7 +1065,7 @@ fn cf_take(seed: u64) -> u64 {
     }
     let ok = 0;
     let top = 0;
-    if good == 1 && cf_cl[k - 1] != 0 && cw_decode_cert(cf_cb + 256 * (k - 1), cf_cl[k - 1]) == 1 && cwv_cert(cf_ident) == 1 {
+    if good == 1 && cf_cl[k - 1] != 0 && cw_decode_cert(cf_cbs(k - 1), cf_cl[k - 1]) == 1 && cwv_cert(bufaddr(cf_ident)) == 1 {
         ok = k;
         top = 1;
     }
@@ -803,9 +1079,8 @@ fn cf_take(seed: u64) -> u64 {
     }
     if ok == 0 {
         while ok < k fuel 32 {
-            let c = cf_cb + 256 * ok;
             rv_sy_pick_at(ok);
-            if cf_cl[ok] == 0 || cw_decode_cert(c, cf_cl[ok]) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(cf_ident) != 1 {
+            if cf_cl[ok] == 0 || cw_decode_cert(cf_cbs(ok), cf_cl[ok]) == 0 || cw_kind != VoteKind.Finalize || mem_eq(cw_payload_s(), cf_sydig(), 32) == 0 || cwv_cert(bufaddr(cf_ident)) != 1 {
                 break;
             }
             ok = ok + 1;
@@ -828,18 +1103,18 @@ fn cf_take(seed: u64) -> u64 {
     while i < ok fuel 32 {
         rv_sy_pick_at(0);
         if cf_right() == 0 {
-            cf_wrong = cf_wrong + 1;
+            cf_wrong = wadd(cf_wrong, 1);
             cf_bad(seed, 7);
             cf_stop = 1;
             return i;
         }
         if cf_body_ok() == 0 {
-            cf_body = cf_body + 1;
+            cf_body = wadd(cf_body, 1);
             cf_bad(seed, 10);
             cf_stop = 1;
             return i;
         }
-        cf_commits = cf_commits + 1;
+        cf_commits = wadd(cf_commits, 1);
         if top == 1 && i + 1 < ok {
             rv_sy_apply(rok, 1, cf_now);
         } else {
@@ -850,29 +1125,43 @@ fn cf_take(seed: u64) -> u64 {
     return ok;
 }
 
-var cf_path: u64;
+var cf_path: [u8; CF_PATHN];
+var cf_tip: [u8; 32];
+
+@trusted("unlink(2) of cf_path, the NUL-terminated block store path main writes there before any call") fn cf_unlink() -> u64 {
+    return syscall6(87, bufaddr(cf_path), 0, 0, 0, 0, 0);
+}
+
 fn cf_part_b(seed: u64) -> u64 {
     // a fresh store: every block, no finalization at the gap heights
     sys_close(bs_fd);
-    syscall6(87, cf_path, 0, 0, 0, 0, 0);
-    if bs_open(cf_path, 4096) != 1 {
+    cf_unlink();
+    if bs_open(bufaddr(cf_path), 4096) != 1 {
         cf_bad(seed, 8);
         return 0;
     }
     let gaps = 0;
+    let nn = cf_n;
     let h = 1;
-    while h <= cf_n fuel CF_MAXB {
-        let c = cf_cert + 256 * h;
-        let cl = cf_clen[h] - 1;
-        if h < cf_n && cf_below(10) == 0 {
-            cl = 0;
-            gaps = gaps + 1;
+    while h <= nn fuel CF_MAXB {
+        let cl0 = cf_clen[h];
+        if cl0 < 1 {
+            rt_fatal(70);
+            return 0;
         }
-        bs_put(h, cf_bdig + 32 * h, c + 1, cl, cf_bbuf + cf_boff[h], cf_blen[h]);
+        let cl = cl0 - 1;
+        if h < nn && cf_below(10) == 0 {
+            cl = 0;
+            gaps = wadd(gaps, 1);
+        }
+        let bo = cf_boff[h];
+        let bl = cf_blen[h];
+        let cn = cl;
+        bs_put(h, cf_dig(h), mem_sl(cf_ct(h), 256, 1, cn), cn, cf_bb(bo, bl), bl);
         h = h + 1;
     }
     // the peers and their faults; the node is the last member
-    let np = 2 + cf_below(4);
+    let np = 2 + cf_below(4) % 4;
     let i = 0;
     while i < NP_MAX fuel NP_MAX {
         np_fd[i] = U64_ALL;
@@ -902,13 +1191,13 @@ fn cf_part_b(seed: u64) -> u64 {
         i = i + 1;
     }
     let g0 = rv_sy_gap;
-    let tip = arena_alloc(32);
-    rv_cpy(tip, cf_bdig, 32);
-    rv_sy_set(0, 0);
-    rv_sy_set(1, tip);
-    let t0 = cf_now;
+    rv_cpy(bufaddr(cf_tip), cf_dig(0), 32);
+    rv_sy_set(0, bufaddr(cf_tip));
+    rv_sy_set(1, bufaddr(cf_tip));
+    // 300 simulated seconds in 5 ms steps
     let done = 0;
-    while cf_now < t0 + 300000 fuel 100000000 {
+    let st = 0;
+    while st < 60000 fuel 60000 {
         rv_sy_tick(cf_now);
         cf_deliver();
         cf_take(seed);
@@ -920,15 +1209,16 @@ fn cf_part_b(seed: u64) -> u64 {
             done = 1;
             break;
         }
-        cf_now = cf_now + 5;
+        cf_now = wadd(cf_now, 5);
+        st = st + 1;
     }
     if done == 0 {
-        cf_stalls = cf_stalls + 1;
+        cf_stalls = wadd(cf_stalls, 1);
         cf_bad(seed, 9);
     }
-    cf_gaps = cf_gaps + rv_sy_gap - g0;
+    cf_gaps = wadd(cf_gaps, wsub(rv_sy_gap, g0));
     rv_dv_pop(rv_dv_count());
-    rv_sy_set(0, 0);
+    rv_sy_set(0, bufaddr(cf_tip));
     return 0;
 }
 
@@ -946,6 +1236,7 @@ fn cf_part_b(seed: u64) -> u64 {
 // (rv_sy_done(0) above a gap) holds the bad top forever and stalls.
 const CF_DN = 6;
 const CF_DT = 60000;
+const CF_DTS = 12000;         // CF_DT in 5 ms steps
 const CF_DG = 64;
 const CF_DB = 128;
 var cf_ex: u64;
@@ -956,16 +1247,21 @@ var cf_dstall: u64;
 
 // The finalization for height bh inside the answer (k bytes in cf_resp):
 // its last byte flipped, so it decodes as before but fails its check.
-fn cf_sigflip(k: u64, bh: u64) -> u64 {
-    let c = cf_cert + 256 * bh + 1;
-    let cl = cf_clen[bh] - 1;
-    if cl == 0 || k < cl {
+@pre(k <= CF_RESP && bh < CF_MAXB) fn cf_sigflip(k: u64, bh: u64) -> u64 {
+    let cl0 = cf_clen[bh];
+    if cl0 < 2 {
         return 0;
     }
+    let cl = cl0 - 1;
+    if k < cl {
+        return 0;
+    }
+    let lim = k - cl;
     let i = 0;
-    while i + cl <= k fuel CF_RESP {
-        if cf_eqn(cf_resp + i, c, cl) == 1 {
-            store8(cf_resp + i + cl - 1, load8(cf_resp + i + cl - 1) ^ 1);
+    while i <= lim fuel 140001 {
+        if cf_eqn(cf_rs(i, cl), cl, mem_sl(cf_ct(bh), 256, 1, cl), cl, cl) == 1 {
+            let at = i + cl - 1;
+            cf_st(bufaddr(cf_resp), CF_RESP, at, cf_ld(bufaddr(cf_resp), CF_RESP, at) ^ 1);
             return 1;
         }
         i = i + 1;
@@ -973,20 +1269,29 @@ fn cf_sigflip(k: u64, bh: u64) -> u64 {
     return 0;
 }
 
-fn cf_dcase(gmask: u64, bmask: u64) -> u64 {
+@pre(gmask < CF_DG && bmask < CF_DB) fn cf_dcase(gmask: u64, bmask: u64) -> u64 {
     sys_close(bs_fd);
-    syscall6(87, cf_path, 0, 0, 0, 0, 0);
-    if bs_open(cf_path, 4096) != 1 {
+    cf_unlink();
+    if bs_open(bufaddr(cf_path), 4096) != 1 {
         cf_bad(0, 11);
         return 0;
     }
+    let nn = cf_n;
     let h = 1;
-    while h <= cf_n fuel CF_MAXB {
-        let cl = cf_clen[h] - 1;
-        if ((gmask >> h) & 1) == 1 {
+    while h <= nn fuel CF_MAXB {
+        let cl0 = cf_clen[h];
+        if cl0 < 1 {
+            rt_fatal(70);
+            return 0;
+        }
+        let cl = cl0 - 1;
+        if h < 64 && ((gmask >> h) & 1) == 1 {
             cl = 0;
         }
-        bs_put(h, cf_bdig + 32 * h, cf_cert + 256 * h + 1, cl, cf_bbuf + cf_boff[h], cf_blen[h]);
+        let bo = cf_boff[h];
+        let bl = cf_blen[h];
+        let cn = cl;
+        bs_put(h, cf_dig(h), mem_sl(cf_ct(h), 256, 1, cn), cn, cf_bb(bo, bl), bl);
         h = h + 1;
     }
     let i = 0;
@@ -1015,13 +1320,12 @@ fn cf_dcase(gmask: u64, bmask: u64) -> u64 {
     }
     cf_exbad = bmask;
     cf_exused = 0;
-    let tip = cf_hb;
-    rv_cpy(tip, cf_bdig, 32);
-    rv_sy_set(0, 0);
-    rv_sy_set(1, tip);
-    let t0 = cf_now;
+    rv_cpy(bufaddr(cf_hb), cf_dig(0), 32);
+    rv_sy_set(0, bufaddr(cf_hb));
+    rv_sy_set(1, bufaddr(cf_hb));
     let done = 0;
-    while cf_now < t0 + CF_DT fuel 100000000 {
+    let st = 0;
+    while st < CF_DTS fuel CF_DTS {
         rv_sy_tick(cf_now);
         cf_deliver();
         cf_take(gmask * 128 + bmask);
@@ -1033,15 +1337,16 @@ fn cf_dcase(gmask: u64, bmask: u64) -> u64 {
             done = 1;
             break;
         }
-        cf_now = cf_now + 5;
+        cf_now = wadd(cf_now, 5);
+        st = st + 1;
     }
-    cf_dcases = cf_dcases + 1;
+    cf_dcases = wadd(cf_dcases, 1);
     if done == 0 {
-        cf_dstall = cf_dstall + 1;
+        cf_dstall = wadd(cf_dstall, 1);
         cf_bad(gmask * 128 + bmask, 12);
     }
     rv_dv_pop(rv_dv_count());
-    rv_sy_set(0, 0);
+    rv_sy_set(0, bufaddr(cf_hb));
     return done;
 }
 
@@ -1081,31 +1386,61 @@ fn cf_part_d() -> u64 {
 // length, are all refused: only our own player's ack counts.
 
 const CF_DKM = 16;
+const CF_INN = 1048576;       // the fixture's most bytes
+const CF_DON = 32768;         // an outcome's most bytes
+const CF_DMBN = 8192;
 var cf_dk: u64;
-var cf_dsk: u64;
-var cf_dpk: u64;
-var cf_do: u64;
-var cf_don: u64;
-var cf_dnb: u64;
-var cf_dnbn: u64;
-var cf_kd: u64;
-var cf_km: u64;
-var cf_kn: [u64; CF_DKM];
+var cf_in: [u8; CF_INN];
+var cf_dsk: [u8; 32];
+var cf_dpk: [u8; 32];
+var cf_do: [u8; CF_DON];
+@range(CF_DON) var cf_don: u64;
+var cf_dnb: [u8; CF_DON];
+@range(CF_DON) var cf_dnbn: u64;
+var cf_tmp: [u8; CF_DON];
+var cf_kd: [u8; 512];
+var cf_km: [u8; 16384];
+@range(1024) var cf_kn: [u64; CF_DKM];
 @capacity(CF_DKM, drop) var cf_kc: u64;
-var cf_xb: u64;
-var cf_xn: [u64; CF_DKM];
+var cf_xb: [u8; 65536];
+@range(4096) var cf_xn: [u64; CF_DKM];
 @capacity(CF_DKM, drop) var cf_xc: u64;
 var cf_e0: u64;
-var cf_dref: u64;
-var cf_dacks: u64;
+var cf_dref: [u8; 32];
+var cf_dacks: [u8; 4160];
 var cf_dackn: [u64; 64];
-var cf_dmb: u64;
-var cf_dko: u64;
-var cf_evk: [u64; 128];
-var cf_evi: [u64; 128];
+var cf_dmb: [u8; CF_DMBN];
+var cf_dko: [u8; 64];
+@range(6) var cf_evk: [u64; 128];
+@range(CF_DKM - 1) var cf_evi: [u64; 128];
 var cf_dkg_msgs: u64;
 var cf_dkg_acc: u64;
 var cf_dkg_ref: u64;
+
+// Dealer k's key, dealing and log slots; dealer d's ack; key f (CF_DKM:
+// the stranger's, cf_dko).
+@span(return, 32) @pre(k < CF_DKM) fn cf_kds(k: u64) -> u64 {
+    return mem_sl(bufaddr(cf_kd), 512, 32 * k, 32);
+}
+
+@span(return, 1024) @pre(k < CF_DKM) fn cf_kms(k: u64) -> u64 {
+    return mem_sl(bufaddr(cf_km), 16384, 1024 * k, 1024);
+}
+
+@span(return, 4096) @pre(k < CF_DKM) fn cf_xbs(k: u64) -> u64 {
+    return mem_sl(bufaddr(cf_xb), 65536, 4096 * k, 4096);
+}
+
+@span(return, 65) @pre(d < 64) fn cf_dack(d: u64) -> u64 {
+    return mem_sl(bufaddr(cf_dacks), 4160, 65 * d, 65);
+}
+
+@span(return, 32) fn cf_from(f: u64) -> u64 {
+    if f < CF_DKM {
+        return cf_kds(f);
+    }
+    return mem_sl(bufaddr(cf_dko), 64, 0, 32);
+}
 
 fn cf_nib(c: u64) -> u64 {
     if c >= 48 && c <= 57 {
@@ -1117,21 +1452,40 @@ fn cf_nib(c: u64) -> u64 {
     return 16;
 }
 
-fn cf_hex(p: u64, end: u64, dst: u64) -> u64 {
+// The hex digits of cf_in from p (before end) as bytes into the span
+// (dst, dn); their count.
+@span(dst, dn) fn cf_hex(p: u64, end: u64, dst: u64, dn: u64) -> u64 {
+    if end > CF_INN || dn > CF_INN || p > CF_INN {
+        rt_fatal(70);
+        return 0;
+    }
     let n = 0;
-    while p + 2 * n + 1 < end && cf_nib(load8(p + 2 * n)) < 16 && cf_nib(load8(p + 2 * n + 1)) < 16 fuel 1048576 {
-        store8(dst + n, cf_nib(load8(p + 2 * n)) * 16 + cf_nib(load8(p + 2 * n + 1)));
+    while n < dn fuel 1048576 {
+        let a1 = p + 2 * n + 1;
+        if a1 >= end || a1 >= CF_INN {
+            break;
+        }
+        let c0 = cf_nib(cf_in[a1 - 1]);
+        let c1 = cf_nib(cf_in[a1]);
+        if c0 >= 16 || c1 >= 16 {
+            break;
+        }
+        cf_st(dst, dn, n, c0 * 16 + c1);
         n = n + 1;
     }
     return n;
 }
 
 fn cf_skip(p: u64, end: u64) -> u64 {
+    if end > CF_INN {
+        rt_fatal(70);
+        return 0;
+    }
     let q = p;
-    while q < end && load8(q) != 32 && load8(q) != 10 fuel 1048576 {
+    while q < end && cf_in[q] != 32 && cf_in[q] != 10 fuel 1048576 {
         q = q + 1;
     }
-    while q < end && load8(q) == 32 fuel 16 {
+    while q < end && cf_in[q] == 32 fuel 1048576 {
         q = q + 1;
     }
     return q;
@@ -1139,28 +1493,30 @@ fn cf_skip(p: u64, end: u64) -> u64 {
 
 // The round of epoch e over the fixture's outcome (O).
 fn cf_dk_round(e: u64) -> u64 {
-    ep_outcome(cf_do, cf_don);
+    ep_outcome(bufaddr(cf_do), cf_don);
     let ocn = ep_o_cn;
-    let opn1125 = ep_o_playersn;
-    let onn1125 = ep_o_nextn;
-    return dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(opn1125), opn1125, ep_o_nplayers, ep_onextw(onn1125), onn1125, ep_o_nnext, 1);
+    let opn = ep_o_playersn;
+    let onn = ep_o_nextn;
+    let outn = ep_o_outn;
+    return dk_round(e, ep_o_full, cf_win(bufaddr(cf_do), CF_DON, ep_o_out, outn), outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(opn), opn, ep_o_nplayers, ep_onextw(onn), onn, ep_o_nnext, 1);
 }
 
 fn cf_dk_finish() -> u64 {
-    ep_outcome(cf_dnb, cf_dnbn);
+    ep_outcome(bufaddr(cf_dnb), cf_dnbn);
     let ocn = ep_o_cn;
-    let opn1131 = ep_o_playersn;
-    return dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(opn1131), opn1131, ep_o_nplayers);
+    let opn = ep_o_playersn;
+    let odn = ep_o_dealersn;
+    return dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(odn), odn, ep_o_ndealers, ep_oplayersw(opn), opn, ep_o_nplayers);
 }
 
 // Reads the fixture from stdin; 1 when the clean round gives a share.
 fn cf_dk_load() -> u64 {
-    let cap = 1048576;
-    let in = arena_alloc(cap);
     let inn = 0;
-    while inn < cap fuel 1048576 {
-        let r = syscall6(SYS_READ, 0, in + inn, cap - inn, 0, 0, 0);
-        if slt(r, 0) == 1 || r == 0 {
+    let it = 0;
+    while it < CF_INN && inn < CF_INN fuel 1048576 {
+        it = it + 1;
+        let r = read(0, cf_in, inn, CF_INN - inn);
+        if r == 0 || r > CF_INN {
             break;
         }
         inn = inn + r;
@@ -1168,85 +1524,114 @@ fn cf_dk_load() -> u64 {
     if inn == 0 {
         return 0;
     }
-    cf_dsk = arena_alloc(32);
-    cf_dpk = arena_alloc(32);
-    cf_do = arena_alloc(32768);
-    cf_dnb = arena_alloc(32768);
-    cf_kd = arena_alloc(32 * CF_DKM);
-    cf_km = arena_alloc(1024 * CF_DKM);
-    cf_xb = arena_alloc(4096 * CF_DKM);
-    cf_dref = arena_alloc(32);
-    cf_dacks = arena_alloc(65 * 64);
-    cf_dmb = arena_alloc(8192);
-    cf_dko = arena_alloc(64);
-    let tmp = arena_alloc(32768);
-    let end = in + inn;
-    let p = in;
-    while p < end fuel 4096 {
-        let c = load8(p);
+    let end = inn;
+    if end > CF_INN {
+        rt_fatal(70);
+        return 0;
+    }
+    let p = 0;
+    let ln = 0;
+    while ln < 4096 && p < end fuel 4096 {
+        ln = ln + 1;
+        let c = cf_in[p];
         let a = cf_skip(p, end);
         if c == 'S' {
-            cf_hex(a, end, cf_dsk);
+            cf_hex(a, end, bufaddr(cf_dsk), 32);
         } else if c == 'O' {
-            cf_don = cf_hex(a, end, cf_do);
+            let n = cf_hex(a, end, bufaddr(cf_do), CF_DON);
+            if n > CF_DON {
+                rt_fatal(70);
+                return 0;
+            }
+            cf_don = n;
         } else if c == 'K' && cf_kc < CF_DKM {
-            cf_hex(a, end, cf_kd + 32 * cf_kc);
-            cf_kn[cf_kc] = cf_hex(cf_skip(a, end), end, cf_km + 1024 * cf_kc);
+            let kc = cf_kc;
+            if kc >= CF_DKM {
+                rt_fatal(70);
+                return 0;
+            }
+            cf_hex(a, end, cf_kds(kc), 32);
+            let n = cf_hex(cf_skip(a, end), end, cf_kms(kc), 1024);
+            if n > 1024 {
+                rt_fatal(70);
+                return 0;
+            }
+            cf_kn[kc] = n;
             cf_kc = cf_kc + 1;
         } else if c == 'X' {
-            let n = cf_hex(cf_skip(a, end), end, tmp);
-            if ep_outcome(tmp, n) == 1 {
-                ep_cpy(cf_dnb, tmp, n);
+            let n = cf_hex(cf_skip(a, end), end, bufaddr(cf_tmp), CF_DON);
+            if n > CF_DON {
+                rt_fatal(70);
+                return 0;
+            }
+            if ep_outcome(bufaddr(cf_tmp), n) == 1 {
+                ep_cpy(bufaddr(cf_dnb), bufaddr(cf_tmp), n);
                 cf_dnbn = n;
             } else if cf_xc < CF_DKM && n <= 4096 {
-                ep_cpy(cf_xb + 4096 * cf_xc, tmp, n);
-                cf_xn[cf_xc] = n;
+                let xc = cf_xc;
+                if xc >= CF_DKM {
+                    rt_fatal(70);
+                    return 0;
+                }
+                ep_cpy(cf_xbs(xc), bufaddr(cf_tmp), n);
+                cf_xn[xc] = n;
                 cf_xc = cf_xc + 1;
             }
         }
-        while p < end && load8(p) != 10 fuel 1048576 {
+        while p < end && cf_in[p] != 10 fuel 1048576 {
             p = p + 1;
         }
         p = p + 1;
     }
     fr_init();
-    ed25519_pubkey(cf_dsk, cf_dpk);
-    dk_init(cf_dsk, cf_dpk);
-    if cf_kc == 0 || cf_xc == 0 || cf_dnbn == 0 || ep_outcome(cf_do, cf_don) != 1 {
+    ed25519_pubkey(bufaddr(cf_dsk), bufaddr(cf_dpk));
+    dk_init(bufaddr(cf_dsk), bufaddr(cf_dpk));
+    if cf_kc == 0 || cf_xc == 0 || cf_dnbn == 0 || ep_outcome(bufaddr(cf_do), cf_don) != 1 {
         return 0;
     }
     cf_e0 = ep_o_epoch;
     // the clean round
     cf_dk_round(cf_e0);
+    let kc = cf_kc;
+    let xc = cf_xc;
+    if kc > CF_DKM || xc > CF_DKM {
+        rt_fatal(70);
+        return 0;
+    }
     let k = 0;
-    while k < cf_kc fuel CF_DKM {
-        dk_on_msg(cf_kd + 32 * k, cf_km + 1024 * k, cf_kn[k]);
+    while k < kc fuel CF_DKM {
+        dk_on_msg(cf_kds(k), cf_kms(k), cf_kn[k]);
         k = k + 1;
     }
     k = 0;
-    while k < cf_xc fuel CF_DKM {
-        dk_on_log(cf_xb + 4096 * k, cf_xn[k]);
+    while k < xc fuel CF_DKM {
+        dk_on_log(cf_xbs(k), cf_xn[k]);
         k = k + 1;
     }
     if cf_dk_finish() != 1 {
         return 0;
     }
-    ep_cpy(cf_dref, dk_share, 32);
+    ep_cpy(bufaddr(cf_dref), dk_share_m(), 32);
     return 1;
 }
 
 // A dealing (n bytes at m) from key: taken only as the original of that
 // key, the same ack each time.
-fn cf_dk_deal(seed: u64, from: u64, m: u64, n: u64) -> u64 {
-    cf_dkg_msgs = cf_dkg_msgs + 1;
+@span(from, 32, m, n) fn cf_dk_deal(seed: u64, from: u64, m: u64, n: u64) -> u64 {
+    cf_dkg_msgs = wadd(cf_dkg_msgs, 1);
     let r = dk_on_msg(from, m, n);
     let d = dk_dfind(from);
     if dk_new == 1 {
-        cf_dkg_acc = cf_dkg_acc + 1;
+        cf_dkg_acc = wadd(cf_dkg_acc, 1);
+        let kc = cf_kc;
+        if kc > CF_DKM {
+            rt_fatal(70);
+            return 0;
+        }
         let ok = 0;
         let k = 0;
-        while k < cf_kc fuel CF_DKM {
-            if ep_eq(cf_kd + 32 * k, from, 32) == 1 && cf_kn[k] == n && cf_eqn(cf_km + 1024 * k, m, n) == 1 {
+        while k < kc fuel CF_DKM {
+            if ep_eq(cf_kds(k), from, 32) == 1 && cf_kn[k] == n && cf_eqn(cf_kms(k), 1024, m, n, n) == 1 {
                 ok = 1;
             }
             k = k + 1;
@@ -1255,13 +1640,13 @@ fn cf_dk_deal(seed: u64, from: u64, m: u64, n: u64) -> u64 {
             cf_bad(seed, 11);
         }
     } else if r == 0 {
-        cf_dkg_ref = cf_dkg_ref + 1;
+        cf_dkg_ref = wadd(cf_dkg_ref, 1);
     }
     if r == 65 && d != U64_ALL && d < 64 {
         if cf_dackn[d] == 0 {
-            ep_cpy(cf_dacks + 65 * d, dk_reply, 65);
+            ep_cpy(cf_dack(d), dk_reply_m(), 65);
             cf_dackn[d] = 1;
-        } else if cf_eqn(cf_dacks + 65 * d, dk_reply, 65) == 0 {
+        } else if cf_eqn(cf_dack(d), 65, dk_reply_m(), 128, 65) == 0 {
             cf_bad(seed, 12);
         }
     }
@@ -1269,14 +1654,19 @@ fn cf_dk_deal(seed: u64, from: u64, m: u64, n: u64) -> u64 {
 }
 
 // A log (n bytes at x): taken only as an original.
-fn cf_dk_log(seed: u64, x: u64, n: u64, want: u64) -> u64 {
-    cf_dkg_msgs = cf_dkg_msgs + 1;
+@span(x, n) fn cf_dk_log(seed: u64, x: u64, n: u64, want: u64) -> u64 {
+    cf_dkg_msgs = wadd(cf_dkg_msgs, 1);
     if dk_on_log(x, n) == 1 {
-        cf_dkg_acc = cf_dkg_acc + 1;
+        cf_dkg_acc = wadd(cf_dkg_acc, 1);
+        let xc = cf_xc;
+        if xc > CF_DKM {
+            rt_fatal(70);
+            return 0;
+        }
         let ok = 0;
         let k = 0;
-        while k < cf_xc fuel CF_DKM {
-            if cf_xn[k] == n && cf_eqn(cf_xb + 4096 * k, x, n) == 1 {
+        while k < xc fuel CF_DKM {
+            if cf_xn[k] == n && cf_eqn(cf_xbs(k), 4096, x, n, n) == 1 {
                 ok = 1;
             }
             k = k + 1;
@@ -1285,13 +1675,19 @@ fn cf_dk_log(seed: u64, x: u64, n: u64, want: u64) -> u64 {
             cf_bad(seed, 13);
         }
     } else {
-        cf_dkg_ref = cf_dkg_ref + 1;
+        cf_dkg_ref = wadd(cf_dkg_ref, 1);
     }
     return 0;
 }
 
 fn cf_part_c(seed: u64) -> u64 {
     if cf_dk == 0 {
+        return 0;
+    }
+    let kc = cf_kc;
+    let xc = cf_xc;
+    if kc > CF_DKM || xc > CF_DKM {
+        rt_fatal(70);
         return 0;
     }
     cf_dk_round(cf_e0);
@@ -1305,45 +1701,67 @@ fn cf_part_c(seed: u64) -> u64 {
     // 6 a mutant of it
     let ne = 0;
     let k = 0;
-    while k < cf_kc fuel CF_DKM {
-        let c = 1 + cf_below(2);
-        while c > 0 fuel 2 {
+    while k < kc fuel CF_DKM {
+        let c = 1 + cf_below(2) % 2;
+        let r = 0;
+        while r < c fuel 2 {
+            if ne >= 128 {
+                rt_fatal(70);
+                return 0;
+            }
             cf_evk[ne] = 0;
             cf_evi[ne] = k;
             ne = ne + 1;
-            c = c - 1;
+            r = r + 1;
         }
-        c = cf_below(4);
-        while c > 0 fuel 4 {
-            cf_evk[ne] = 1 + cf_below(4);
+        let c2 = cf_below(4) % 4;
+        let r2 = 0;
+        while r2 < c2 fuel 4 {
+            if ne >= 128 {
+                rt_fatal(70);
+                return 0;
+            }
+            cf_evk[ne] = 1 + cf_below(4) % 4;
             cf_evi[ne] = k;
             ne = ne + 1;
-            c = c - 1;
+            r2 = r2 + 1;
         }
         k = k + 1;
     }
     k = 0;
-    while k < cf_xc fuel CF_DKM {
-        let c = 1 + cf_below(2);
-        while c > 0 fuel 2 {
+    while k < xc fuel CF_DKM {
+        let c = 1 + cf_below(2) % 2;
+        let r = 0;
+        while r < c fuel 2 {
+            if ne >= 128 {
+                rt_fatal(70);
+                return 0;
+            }
             cf_evk[ne] = 5;
             cf_evi[ne] = k;
             ne = ne + 1;
-            c = c - 1;
+            r = r + 1;
         }
-        c = cf_below(3);
-        while c > 0 fuel 3 {
+        let c2 = cf_below(3) % 3;
+        let r2 = 0;
+        while r2 < c2 fuel 3 {
+            if ne >= 128 {
+                rt_fatal(70);
+                return 0;
+            }
             cf_evk[ne] = 6;
             cf_evi[ne] = k;
             ne = ne + 1;
-            c = c - 1;
+            r2 = r2 + 1;
         }
         k = k + 1;
     }
     // shuffled
     i = ne;
-    while i > 1 fuel 128 {
-        let j = cf_below(i);
+    let sh = 0;
+    while sh < 128 && i > 1 fuel 128 {
+        sh = sh + 1;
+        let j = cf_below(i) % i;
         i = i - 1;
         let tk = cf_evk[i];
         let ti = cf_evi[i];
@@ -1357,92 +1775,127 @@ fn cf_part_c(seed: u64) -> u64 {
         let kind = cf_evk[i];
         k = cf_evi[i];
         if kind <= 4 {
-            let m = cf_km + 1024 * k;
             let n = cf_kn[k];
-            let from = cf_kd + 32 * k;
-            rv_cpy(cf_dmb, m, n);
+            let fsel = k;
+            rv_cpy(bufaddr(cf_dmb), cf_kms(k), n);
             if kind == 1 {
-                let o = cf_below(cf_kc);
-                n = cf_mutate(cf_dmb, n, cf_km + 1024 * o, cf_kn[o]);
+                let o = 0;
+                if kc > 0 {
+                    o = cf_below(kc) % kc;
+                }
+                let on = cf_kn[o];
+                n = cf_mutate(bufaddr(cf_dmb), CF_DMBN, n, cf_kms(o), on);
             } else if kind == 2 {
-                from = cf_kd + 32 * ((k + 1 + cf_below(cf_kc - 1)) % cf_kc);
-                if cf_kc == 1 {
-                    from = cf_kd;
+                let d = 0;
+                if kc > 1 {
+                    d = cf_below(kc - 1) % (kc - 1);
+                }
+                if kc > 0 {
+                    fsel = (k + 1 + d) % kc;
                 }
             } else if kind == 3 {
-                from = cf_dko;
+                fsel = CF_DKM;
                 let b = 0;
                 while b < 32 fuel 32 {
-                    store8(cf_dko + b, cf_below(256));
+                    cf_dko[b] = cf_below(256) & 255;
                     b = b + 1;
                 }
             } else if kind == 4 {
-                store8(cf_dmb, 1);
-                n = cf_below(80);
+                cf_dmb[0] = 1;
+                n = cf_below(80) % 80;
             }
-            cf_dk_deal(seed, from, cf_dmb, n);
+            if n > CF_DMBN {
+                rt_fatal(70);
+                return 0;
+            }
+            cf_dk_deal(seed, cf_from(fsel), bufaddr(cf_dmb), n);
         } else {
-            let x = cf_xb + 4096 * k;
             let n = cf_xn[k];
-            rv_cpy(cf_dmb, x, n);
+            rv_cpy(bufaddr(cf_dmb), cf_xbs(k), n);
             if kind == 6 {
-                let o = cf_below(cf_xc);
-                n = cf_mutate(cf_dmb, n, cf_xb + 4096 * o, cf_xn[o]);
+                let o = 0;
+                if xc > 0 {
+                    o = cf_below(xc) % xc;
+                }
+                let on = cf_xn[o];
+                n = cf_mutate(bufaddr(cf_dmb), CF_DMBN, n, cf_xbs(o), on);
             }
-            cf_dk_log(seed, cf_dmb, n, 1);
+            if n > CF_DMBN {
+                rt_fatal(70);
+                return 0;
+            }
+            cf_dk_log(seed, bufaddr(cf_dmb), n, 1);
         }
         i = i + 1;
     }
     // the boundary's share
-    if cf_dk_finish() != 1 || ep_eq(dk_share, cf_dref, 32) == 0 {
+    if cf_dk_finish() != 1 || ep_eq(dk_share_m(), bufaddr(cf_dref), 32) == 0 {
         cf_bad(seed, 14);
     }
     // another round's summary: no log of this one
-    let e = cf_e0 + 1 + cf_below(2);
+    let e = wadd(cf_e0, 1 + cf_below(2) % 2);
     if cf_below(3) == 0 {
-        e = cf_e0 - 1;
+        e = wsub(cf_e0, 1);
     }
     cf_dk_round(e);
     k = 0;
-    while k < cf_xc fuel CF_DKM {
-        let x = cf_xb + 4096 * k;
-        let n = cf_xn[k];
-        rv_cpy(cf_dmb, x, n);
+    while k < xc fuel CF_DKM {
+        let xn = cf_xn[k];
+        let n = xn;
+        rv_cpy(bufaddr(cf_dmb), cf_xbs(k), n);
         if cf_below(2) == 0 {
-            n = cf_mutate(cf_dmb, n, x, cf_xn[k]);
+            n = cf_mutate(bufaddr(cf_dmb), CF_DMBN, n, cf_xbs(k), xn);
         }
-        cf_dk_log(seed, cf_dmb, n, 0);
+        if n > CF_DMBN {
+            rt_fatal(70);
+            return 0;
+        }
+        cf_dk_log(seed, bufaddr(cf_dmb), n, 0);
         k = k + 1;
     }
     // the dealer of the next round: only our own player's ack counts
-    ep_outcome(cf_dnb, cf_dnbn);
+    ep_outcome(bufaddr(cf_dnb), cf_dnbn);
     let ocn = ep_o_cn;
-    let opn1398 = ep_o_playersn;
-    let onn1398 = ep_o_nextn;
-    dk_round(cf_e0 + 1, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(opn1398), opn1398, ep_o_nplayers, ep_onextw(onn1398), onn1398, ep_o_nnext, 1);
-    if dk_deal_start(1, cf_dref) != 1 || dk_n_dacks != 1 {
+    let opn = ep_o_playersn;
+    let onn = ep_o_nextn;
+    let outn = ep_o_outn;
+    dk_round(wadd(cf_e0, 1), ep_o_full, cf_win(bufaddr(cf_dnb), CF_DON, ep_o_out, outn), outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(opn), opn, ep_o_nplayers, ep_onextw(onn), onn, ep_o_nnext, 1);
+    if dk_deal_start(1, bufaddr(cf_dref)) != 1 || dk_n_dacks != 1 {
         cf_bad(seed, 15);
         return 0;
     }
     let a = 0;
     while a < 6 fuel 6 {
-        let j = cf_below(dk_np);
-        store8(cf_dmb, 1);
-        rv_cpy(cf_dmb + 1, dk_dack + 64 * dk_me, 64);
+        let me = dk_me;
+        let np = dk_np;
+        if me >= 64 || np < 1 {
+            rt_fatal(70);
+            return 0;
+        }
+        let j = cf_below(np);
+        cf_dmb[0] = 1;
+        rv_cpy(mem_sl(bufaddr(cf_dmb), CF_DMBN, 1, 64), mem_sl(dk_dack_m(), DK_64N, 64 * me, 64), 64);
         let n = 65;
         let kind = cf_below(3);
         if kind == 0 {
-            n = cf_mutate(cf_dmb, 65, cf_dmb, 65);
+            n = cf_mutate(bufaddr(cf_dmb), CF_DMBN, 65, bufaddr(cf_dmb), 65);
         } else if kind == 1 {
-            j = (dk_me + 1 + cf_below(dk_np - 1)) % dk_np;
+            let d = 0;
+            if np > 1 {
+                d = cf_below(np - 1) % (np - 1);
+            }
+            j = (me + 1 + d) % np;
         }
-        cf_dkg_msgs = cf_dkg_msgs + 1;
-        let from = dk_pkey(j);
-        let r = dk_on_msg(from, cf_dmb, n);
+        if n > CF_DMBN {
+            rt_fatal(70);
+            return 0;
+        }
+        cf_dkg_msgs = wadd(cf_dkg_msgs, 1);
+        let r = dk_on_msg(dk_pkey(j), bufaddr(cf_dmb), n);
         if dk_n_dacks != 1 || r != 0 {
             cf_bad(seed, 16);
         }
-        cf_dkg_ref = cf_dkg_ref + 1;
+        cf_dkg_ref = wadd(cf_dkg_ref, 1);
         a = a + 1;
     }
     return 0;
@@ -1472,32 +1925,29 @@ fn main() -> u64 {
     if cf_sign() != 1 {
         return 4;
     }
-    cf_path = arena_alloc(dl + 32);
-    rv_cpy(cf_path, dir, dl);
-    rv_cpy(cf_path + dl, bufaddr(cf_ext), 17);
-    store8(cf_path + dl + 17, 0);
-    syscall6(87, cf_path, 0, 0, 0, 0, 0);
-    if bs_open(cf_path, 4096) != 1 {
+    if dl > 4096 || seeds > 1000000 {
+        return 2;
+    }
+    rv_cpy(mem_sl(bufaddr(cf_path), CF_PATHN, 0, dl), mem_sl(dir, 4097, 0, dl), dl);
+    rv_cpy(mem_sl(bufaddr(cf_path), CF_PATHN, dl, 17), bufaddr(cf_ext), 17);
+    cf_path[dl + 17] = 0;
+    cf_unlink();
+    if bs_open(bufaddr(cf_path), 4096) != 1 {
         return 5;
     }
-    cf_qbuf = arena_alloc(CF_RQ * CF_Q);
-    cf_resp = arena_alloc(CF_RESP);
-    cf_req = arena_alloc(CF_RQ);
-    cf_last = arena_alloc(CF_RESP * NP_MAX);
-    cf_cb = arena_alloc(256 * 32);
-    cf_hb = arena_alloc(32);
     cf_now = 1000;
     cf_dk = cf_dk_load();
     let s = 0;
     while s < seeds fuel 1000000 {
-        cf_rng = base + s;
-        cf_part_a(base + s);
-        cf_part_b(base + s);
-        cf_part_c(base + s);
+        let sd = wadd(base, s);
+        cf_rng = sd;
+        cf_part_a(sd);
+        cf_part_b(sd);
+        cf_part_c(sd);
         s = s + 1;
     }
     cf_part_d();
-    syscall6(87, cf_path, 0, 0, 0, 0, 0);
+    cf_unlink();
     put('c'); put('o'); put('n'); put('s'); put('_'); put('f'); put('u'); put('z'); put('z');
     cf_kv(1, seeds);
     cf_kv(2, cf_certs);
@@ -1530,4 +1980,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

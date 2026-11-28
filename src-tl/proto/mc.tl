@@ -551,19 +551,14 @@ fn mc_put_trace() -> u64 {
     return 0;
 }
 
-var mc_argbuf: [u8; 24];
-
-@trusted("argv: at most 23 bytes of command-line argument i into the 24-byte mc_argbuf; its length") fn mc_argv(i: u64) -> u64 {
-    return argv(i, mc_argbuf, 0, 23);
-}
-
 // Decimal command-line argument i of a model-checking driver, dflt when
-// absent; anything else (or an overflow) halts.
+// absent (read through sys.tl's sys_argv_raw); anything else (or an
+// overflow) halts.
 fn mc_arg(i: u64, dflt: u64) -> u64 {
     if argc() <= i {
         return dflt;
     }
-    let n = mc_argv(i);
+    let n = sys_argv_raw(i);
     if n > 23 {
         rt_fatal(70);
         return dflt;
@@ -571,7 +566,7 @@ fn mc_arg(i: u64, dflt: u64) -> u64 {
     let v = 0;
     let k = 0;
     while k < n fuel 23 {
-        let c = mc_argbuf[k];
+        let c = sys_arg[k];
         if c >= '0' && c <= '9' && v < 1000000000000000000 {
             v = v * 10 + (c - '0');
         } else {

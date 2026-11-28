@@ -268,8 +268,8 @@ fn en_run(n: u64, f: u64, byzm: u64, mutant: u64, part: u64, parts: u64) -> u64 
 fn main() -> u64 {
     let mode = 'g';
     if argc() > 1 {
-        mc_argv(1);
-        mode = mc_argbuf[0];
+        sys_argv_raw(1);
+        mode = sys_arg[0];
     }
     if mode == 'o' {
         let bad = en_run(mc_arg(2, 7), mc_arg(3, 2), mc_arg(4, 96), mc_arg(5, 0), mc_arg(6, 0), mc_arg(7, 1));

@@ -1738,7 +1738,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 75.6% of src-tl function lines.
 
-Ratchet: legacy files <= 192 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 191 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2167,6 +2167,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xjk_land` | patches the rel32 of the forward jcc xjk_fwd emitted at offset at (< xj_pos) in the JIT page xj_code |
 | `src-tl/crypto/x86_jit.tl` | `xjk_land5` | patches the rel32 of the forward jmp/call xjk_fwd5 emitted at offset at (< xj_pos) in the JIT page xj_code |
 | `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
+| `src-tl/drivers/cons_fuzz.tl` | `cf_unlink` | unlink(2) of cf_path, the NUL-terminated block store path main writes there before any call |
 | `src-tl/drivers/engine_admit.tl` | `eal_pl_init` | node/rpc_pool.tl's pl_init (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_pl_head_env` | node/rpc_pool.tl's pl_head_env (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_pl_decode` | node/rpc_pool.tl's pl_decode of the n bytes at pl_buf (@legacy, not checked yet) |
@@ -2956,7 +2957,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/proto/mc.tl` | `mc_tab_st` | mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots and the table is mapped; mc_st checks i < n |
 | `src-tl/proto/mc.tl` | `mc_inf_ld` | mc_info maps mc_alloc words (mc_init sets both together); halts unless n is mc_alloc and it is mapped; mc_ld checks i < n |
 | `src-tl/proto/mc.tl` | `mc_inf_st` | mc_info maps mc_alloc words (mc_init sets both together); halts unless n is mc_alloc and it is mapped; mc_st checks i < n |
-| `src-tl/proto/mc.tl` | `mc_argv` | argv: at most 23 bytes of command-line argument i into the 24-byte mc_argbuf; its length |
 | `src-tl/proto/mc_hc.tl` | `hc_ld48` | unaligned 6-byte slot load from hc_table, which maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless the table is mapped, 6 * n + 8 <= hc_talloc and s < n, so the 8 bytes at 6 * s lie inside it |
 | `src-tl/proto/mc_hc.tl` | `hc_st48` | unaligned 6-byte slot store into hc_table, which maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless the table is mapped, 6 * n + 8 <= hc_talloc and s < n, so the 8 bytes at 6 * s lie inside it |
 | `src-tl/proto/mc_hc.tl` | `hc_tab_st` | hc_table maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless n <= hc_talloc / 8 (so n * 8 <= hc_talloc), the table is mapped and k < n |
