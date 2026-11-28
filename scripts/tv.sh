@@ -6,7 +6,8 @@
 #
 #   TL0C=path/to/tl0c scripts/tv.sh [file.tl ...]
 #
-# TL0C reads one program on stdin (each file followed by a newline) and
+# TL0C reads one program on stdin (each file followed by a newline and a
+# 0x1c file separator, so each file keeps its own module mode) and
 # writes the ELF to stdout, run as "$TL0C build0" (default seed/tlc). Programs gen.tl refuses to
 # compile are skipped. Exits 1 if any op fails validation.
 set -u
@@ -14,7 +15,7 @@ cd "$(dirname "$0")/.."
 TL0C="${TL0C:-seed/tlc}"
 OUT="${TL_TV_OUT:-target/tv}"
 mkdir -p "$OUT"
-for f in rt.tl u256.tl lex.tl parse.tl x86.tl gen.tl tv.tl drivers/tv.tl; do cat "src-tl/$f"; echo; done | "$TL0C" build0 > "$OUT/tv.tmp" || exit 1
+for f in rt.tl sys.tl u256.tl lex.tl parse.tl x86.tl gen.tl tv.tl drivers/tv.tl; do cat "src-tl/$f"; printf '\n\034'; done | "$TL0C" build0 > "$OUT/tv.tmp" || exit 1
 chmod +x "$OUT/tv.tmp" && mv "$OUT/tv.tmp" "$OUT/tv"
 if [ $# = 0 ]; then
     set -- examples/*.tl tests/*.tl
