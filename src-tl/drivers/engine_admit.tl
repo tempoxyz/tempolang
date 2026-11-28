@@ -114,9 +114,11 @@
 // Checked: the node code it drives (node/rpc_pool.tl, val_rpc.tl, propose.tl,
 // import.tl, the state front and backend) is @legacy, and is reached only
 // through the one-line @trusted forwarders below (eal_*), each with its row
-// in docs/ARCHITECTURE.md's trusted table; the few raw reads of the pool's
-// arena blocks (pl_env, the ready ring's control words, rpc_emsg) go through
-// the accessors after them. The driver's own buffers are fixed global
+// in docs/ARCHITECTURE.md's trusted table. The calls into checked code
+// (exec_block_begin, exec_tx, node/adm_fast.tl's af_admit) and the few raw
+// reads of the pool's arena blocks (pl_env, the ready ring's control words,
+// rpc_emsg) go through the checked accessors after them, which halt or
+// return 0 on an unmapped block. The driver's own buffers are fixed global
 // arrays.
 
 const EA_MAXN = 49152;
@@ -167,16 +169,16 @@ const EA_PC = 1048576;
 @trusted("node/state_full.tl's prestate_account of the 20 bytes at a20, the 32-byte bal32 and code_len bytes of code (@legacy, not checked yet)") fn eal_prestate_account(a20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 { return prestate_account(a20, bal32, nonce, code, code_len); }
 @trusted("node/state_full.tl's prestate_slot of the 20 bytes at a20 and 32-byte key32 and val32 (@legacy, not checked yet)") fn eal_prestate_slot(a20: u64, key32: u64, val32: u64) -> u64 { return prestate_slot(a20, key32, val32); }
 
-// ---- the pool's arena blocks, read and written raw ---------------------------
+// ---- the pool's arena blocks and the checked exec calls -----------------------
 
-@trusted("pl_env and pl_xenv are rpc_pool.tl's BE_SIZE-byte nd_alloc blocks (pl_init allocates both, eal_pl_init ran first), and TPE_SIZE <= BE_SIZE: exec_block_begin on pl_xenv") fn eal_exec_block_begin() -> u64 { return exec_block_begin(pl_xenv); }
-@trusted("pl_xenv is rpc_pool.tl's BE_SIZE-byte block (pl_init) and pl_from20 a 32-byte array: exec_tx of decoded slot t from the 20 bytes at a20") fn eal_exec_tx(t: u64, a20: u64) -> u64 { return exec_tx(t, a20, pl_xenv); }
-@trusted("pl_env is rpc_pool.tl's BE_SIZE-byte block (pl_init): node/adm_fast.tl af_admit of decoded slot t from the 20 bytes at a20 at the head env, as pl_exec calls it") fn eal_af_admit(t: u64, a20: u64) -> u64 { return af_admit(t, a20, pl_env, pl_xmode, pl_env_n, pl_env_h); }
-@trusted("pl_env is rpc_pool.tl's BE_SIZE-byte block (pl_init): its u64 at off, which is checked to leave 8 bytes (0 when pl_env is 0)") fn ea_env64(off: u64) -> u64 {
+fn eal_exec_block_begin() -> u64 { if pl_xenv == 0 { exit(97); } return exec_block_begin(pl_xenv); }
+fn eal_exec_tx(t: u64, a20: u64) -> u64 { if pl_xenv == 0 { exit(97); } return exec_tx(t, a20, pl_xenv); }
+fn eal_af_admit(t: u64, a20: u64) -> u64 { if pl_env == 0 { exit(97); } return af_admit(t, a20, pl_env, pl_xmode, pl_env_n, pl_env_h); }
+fn ea_env64(off: u64) -> u64 {
     if pl_env == 0 || off > BE_SIZE - 8 { return 0; }
     return load64(pl_env + off);
 }
-@trusted("pl_xenv is rpc_pool.tl's BE_SIZE-byte block (pl_init): its u64 at off, which is checked to leave 8 bytes, := v") fn ea_xenv_set(off: u64, v: u64) -> u64 {
+fn ea_xenv_set(off: u64, v: u64) -> u64 {
     if pl_xenv == 0 || off > BE_SIZE - 8 { return 0; }
     store64(pl_xenv + off, v);
     return 0;
@@ -197,20 +199,20 @@ const EA_PC = 1048576;
     }
     return state_sstore(pl_nonce_addr(), sl, v);
 }
-@trusted("spv_ctl is the 4096-byte control block main maps (nd_mmap): the ready ring's write cursor at SPV_C_RW") fn ea_ring_w() -> u64 {
+fn ea_ring_w() -> u64 {
     if spv_ctl == 0 { return 0; }
     return load64(spv_ctl + SPV_C_RW);
 }
-@trusted("spv_ctl is the 4096-byte control block main maps (nd_mmap): the ready ring's read cursor at SPV_C_RR := its write cursor (the ring drained)") fn ea_ring_drain() -> u64 {
+fn ea_ring_drain() -> u64 {
     if spv_ctl == 0 { return 0; }
     store64(spv_ctl + SPV_C_RR, load64(spv_ctl + SPV_C_RW));
     return 0;
 }
-@trusted("rpc_emsg is rpc.tl's 4096-byte nd_alloc block (rpc_init): its byte k, k < 4096 checked (0 when rpc_emsg is 0)") fn ea_emsg_at(k: u64) -> u64 {
+fn ea_emsg_at(k: u64) -> u64 {
     if rpc_emsg == 0 || k >= 4096 { return 0; }
     return load8(rpc_emsg + k);
 }
-@trusted("clock_gettime(2) syscall (CLOCK_PROCESS_CPUTIME_ID): writes the 16 bytes at ts") @span(ts, 16) fn ea_clock(ts: u64) -> u64 {
+@span(ts, 16) fn ea_clock(ts: u64) -> u64 {
     return syscall6(228, 2, ts, 0, 0, 0, 0);
 }
 @trusted("argv: copies command-line argument i into the 32-byte ea_args, at most 31 bytes") fn ea_arg_copy(i: u64) -> u64 {

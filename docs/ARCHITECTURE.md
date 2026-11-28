@@ -2133,16 +2133,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_admit.tl` | `eal_prestate_reset` | node/state_full.tl's prestate_reset (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_prestate_account` | node/state_full.tl's prestate_account of the 20 bytes at a20, the 32-byte bal32 and code_len bytes of code (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_prestate_slot` | node/state_full.tl's prestate_slot of the 20 bytes at a20 and 32-byte key32 and val32 (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_exec_block_begin` | pl_env and pl_xenv are rpc_pool.tl's BE_SIZE-byte nd_alloc blocks (pl_init allocates both, eal_pl_init ran first), and TPE_SIZE <= BE_SIZE: exec_block_begin on pl_xenv |
-| `src-tl/drivers/engine_admit.tl` | `eal_exec_tx` | pl_xenv is rpc_pool.tl's BE_SIZE-byte block (pl_init) and pl_from20 a 32-byte array: exec_tx of decoded slot t from the 20 bytes at a20 |
-| `src-tl/drivers/engine_admit.tl` | `eal_af_admit` | pl_env is rpc_pool.tl's BE_SIZE-byte block (pl_init): node/adm_fast.tl af_admit of decoded slot t from the 20 bytes at a20 at the head env, as pl_exec calls it |
-| `src-tl/drivers/engine_admit.tl` | `ea_env64` | pl_env is rpc_pool.tl's BE_SIZE-byte block (pl_init): its u64 at off, which is checked to leave 8 bytes (0 when pl_env is 0) |
-| `src-tl/drivers/engine_admit.tl` | `ea_xenv_set` | pl_xenv is rpc_pool.tl's BE_SIZE-byte block (pl_init): its u64 at off, which is checked to leave 8 bytes, := v |
 | `src-tl/drivers/engine_admit.tl` | `ea_k2d` | pl_tw(12) and pl_tw(13) are rpc_pool.tl's 32-byte scratch words: pl_exec's 2D-nonce branch copied line for line (the tx's nonce into nonces[a20][key]) |
-| `src-tl/drivers/engine_admit.tl` | `ea_ring_w` | spv_ctl is the 4096-byte control block main maps (nd_mmap): the ready ring's write cursor at SPV_C_RW |
-| `src-tl/drivers/engine_admit.tl` | `ea_ring_drain` | spv_ctl is the 4096-byte control block main maps (nd_mmap): the ready ring's read cursor at SPV_C_RR := its write cursor (the ring drained) |
-| `src-tl/drivers/engine_admit.tl` | `ea_emsg_at` | rpc_emsg is rpc.tl's 4096-byte nd_alloc block (rpc_init): its byte k, k < 4096 checked (0 when rpc_emsg is 0) |
-| `src-tl/drivers/engine_admit.tl` | `ea_clock` | clock_gettime(2) syscall (CLOCK_PROCESS_CPUTIME_ID): writes the 16 bytes at ts |
 | `src-tl/drivers/engine_admit.tl` | `ea_arg_copy` | argv: copies command-line argument i into the 32-byte ea_args, at most 31 bytes |
 | `src-tl/drivers/engine_admit.tl` | `ea_note` | the state front's arguments: a20 is 0 or a 20-byte address, s32 0 or a 32-byte slot, as node/iface.tl's state calls take them |
 | `src-tl/drivers/engine_admit_state.tl` | `state_begin_block` | the count build's state front: ea_note, then node/state_full.tl's bk_state_begin_block (@legacy, not checked yet) |
