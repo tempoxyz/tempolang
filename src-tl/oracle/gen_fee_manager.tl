@@ -81,10 +81,10 @@ var gf_st_lps: u64;
 var gf_st_esc: u64;
 var gf_st_sup: u64;
 var gf_tx: u64;
-var gf_txw: u64;
-var gf_ben: u64;
-var gf_tok: u64;
-var gf_fm: u64;
+// The open transaction (payer, token, beneficiary, max) and the block's
+// beneficiary word.
+var gf_txb: [u8; 128];
+var gf_benb: [u8; 32];
 var gf_hold: [u64; GF_MAXH];
 var gf_envs: u64;
 var gf_endtx: u64;
@@ -102,13 +102,58 @@ var gf_drain: u64;
 var gf_edge: [u64; GF_MAXH];
 var gf_seed: u64;
 
+// Word k of the open transaction.
+@total @span(return, 32) fn gf_txw(k: u64) -> u64 {
+    if k >= 4 {
+        lv_die(2);
+    }
+    return bufaddr(gf_txb) + k * 32;
+}
+
+@total @span(return, 32) fn gf_ben() -> u64 {
+    return bufaddr(gf_benb);
+}
+
+// Token i (pathUSD, A, B, E: addresses lv_na + 2 ..) and the fee manager
+// (lv_na + 6), as gen_fee_manager_start checked the universe.
+@total @span(return, 32) fn gf_tok(i: u64) -> u64 {
+    if i >= 4 {
+        lv_die(2);
+    }
+    return lv_addrw(lv_na + 2 + i);
+}
+
+@total @span(return, 32) fn gf_fm() -> u64 {
+    return lv_addrw(lv_na + 6);
+}
+
+// gf_edge[k] and gf_hold[k] for a drawn k (halts past the table).
+@total fn gf_edge_at(k: u64) -> u64 {
+    if k >= GF_MAXH {
+        lv_die(2);
+    }
+    return gf_edge[k];
+}
+
+@total fn gf_hold_at(k: u64) -> u64 {
+    if k >= GF_MAXH {
+        lv_die(2);
+    }
+    return gf_hold[k];
+}
+
 fn gf_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
-    if e - s != n {
+    if lv_sub(e, s) != n {
         return 0;
     }
     let i = 0;
     while i < n fuel 64 {
-        if src[s + i] != gf_msgs[o + i] {
+        let a = lv_add(s, i);
+        let b = lv_add(o, i);
+        if a >= MAX_SRC || b >= GF_MSG_LEN {
+            lv_die(2);
+        }
+        if src[a] != gf_msgs[b] {
             return 0;
         }
         i = i + 1;
@@ -124,7 +169,11 @@ fn gf_lacks(o: u64, n: u64) -> u64 {
     }
     i = 0;
     while i < n fuel 64 {
-        put(gf_msgs[o + i]);
+        let k = lv_add(o, i);
+        if k >= GF_MSG_LEN {
+            lv_die(2);
+        }
+        put(gf_msgs[k]);
         i = i + 1;
     }
     put('\n');
@@ -134,6 +183,9 @@ fn gf_lacks(o: u64, n: u64) -> u64 {
 fn gf_find_op(o: u64, n: u64) -> u64 {
     let i = 0;
     while i < n_ops fuel MAX_OPS {
+        if i >= MAX_OPS {
+            lv_die(2);
+        }
         if gf_src_is(op_s[i], op_e[i], o, n) {
             return i;
         }
@@ -146,6 +198,9 @@ fn gf_find_op(o: u64, n: u64) -> u64 {
 fn gf_find_state(o: u64, n: u64) -> u64 {
     let i = 0;
     while i < n_states fuel MAX_STATES {
+        if i >= MAX_STATES {
+            lv_die(2);
+        }
         if gf_src_is(st_s[i], st_e[i], o, n) {
             return i;
         }
@@ -155,11 +210,18 @@ fn gf_find_state(o: u64, n: u64) -> u64 {
     return NIL;
 }
 
-fn gf_name(w: u64, o: u64, n: u64) -> u64 {
+@span(w, 32) fn gf_name(w: u64, o: u64, n: u64) -> u64 {
+    if n > 32 || o > GF_MSG_LEN {
+        lv_die(2);
+    }
     lv_wzero(w);
     let i = 0;
     while i < n fuel 32 {
-        store8(w + i, gf_msgs[o + i]);
+        let k = o + i;
+        if k >= GF_MSG_LEN {
+            lv_die(2);
+        }
+        lv_st8(w, i, gf_msgs[k]);
         i = i + 1;
     }
     return 0;
@@ -181,21 +243,24 @@ fn gf_list(ghost: u64) -> u64 {
             if st_kind[s] == 2 {
                 n1 = lv_dom_n(st_k1ty[s]);
             }
+            if n0 > LV_MAX_U || n1 > LV_MAX_U {
+                lv_die(2);
+            }
             let i = 0;
             while i < n0 fuel LV_MAX_U {
                 let j = 0;
                 while j < n1 fuel LV_MAX_U {
-                    let w = rq_w + n * 96;
-                    lv_name_src(w, st_s[s], st_e[s]);
-                    lv_wzero(w + 32);
-                    lv_wzero(w + 64);
+                    let k = lv_mul(n, 3);
+                    lv_name_src(lv_rqw(k), st_s[s], st_e[s]);
+                    lv_wzero(lv_rqw(lv_add(k, 1)));
+                    lv_wzero(lv_rqw(lv_add(k, 2)));
                     if st_kind[s] >= 1 {
-                        lv_wcopy(w + 32, lv_dom(st_k0ty[s], i));
+                        lv_wcopy(lv_rqw(lv_add(k, 1)), lv_dom(st_k0ty[s], i));
                     }
                     if st_kind[s] == 2 {
-                        lv_wcopy(w + 64, lv_dom(st_k1ty[s], j));
+                        lv_wcopy(lv_rqw(lv_add(k, 2)), lv_dom(st_k1ty[s], j));
                     }
-                    n = n + 1;
+                    n = lv_add(n, 1);
                     j = j + 1;
                 }
                 i = i + 1;
@@ -203,7 +268,7 @@ fn gf_list(ghost: u64) -> u64 {
         }
         s = s + 1;
     }
-    return n * 3;
+    return lv_mul(n, 3);
 }
 
 fn gen_fee_manager_init() -> u64 {
@@ -227,8 +292,6 @@ fn gen_fee_manager_init() -> u64 {
         gf_st_cf = gf_find_state(284, 14);
         gf_st_res = gf_find_state(298, 11);
         gf_st_fmb = gf_find_state(309, 10);
-        gf_txw = arena_alloc(4 * 32);
-        gf_ben = arena_alloc(32);
         gf_ready = 1;
     }
     return 0;
@@ -244,9 +307,7 @@ fn gen_fee_manager_start(seed: u64) -> u64 {
         }
         lv_die(2);
     }
-    gf_tok = lv_addr + (lv_na + 2) * 32;
     gf_seed = seed;
-    gf_fm = lv_addr + (lv_na + 6) * 32;
     gf_tx = 0;
     gf_drain = 0;
     gf_blfm = 0;
@@ -267,12 +328,12 @@ fn gen_fee_manager_start(seed: u64) -> u64 {
 
 // ---- draws ----
 
-fn gf_iszero(a: u64) -> u64 {
+@pre(a < U_POOL) fn gf_iszero(a: u64) -> u64 {
     return (limb[a * 4] | limb[a * 4 + 1] | limb[a * 4 + 2] | limb[a * 4 + 3]) == 0;
 }
 
 // d = d << 1; returns the bit shifted out.
-fn gf_shl1(d: u64) -> u64 {
+@pre(d < U_POOL) fn gf_shl1(d: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < 4 fuel 4 {
@@ -285,27 +346,130 @@ fn gf_shl1(d: u64) -> u64 {
 }
 
 // d = a * c mod 2^256 for c < 2^64.
-fn gf_mul64(d: u64, a: u64, c: u64) -> u64 {
+@pre(d < U_POOL && a < U_POOL) fn gf_mul64(d: u64, a: u64, c: u64) -> u64 {
     let carry = 0;
     let i = 0;
     while i < 4 fuel 4 {
         let lo = mul64(limb[a * 4 + i], c);
         let hi = m_hi;
         limb[d * 4 + i] = add64(lo, carry, 0);
-        carry = hi + u_carry;
+        carry = wadd(hi, u_carry);
         i = i + 1;
     }
     return 0;
 }
 
+// The divisor of gf_divw, least significant limb first.
+var gf_dv: [u64; 4];
+var gf_q: [u64; 4];
+var gf_r: [u64; 5];
+
+// d = floor(a / gf_dv) by shift and subtract (d may be a); halts on a zero
+// divisor.
+@pre(d < U_POOL && a < U_POOL) fn gf_divw(d: u64, a: u64) -> u64 {
+    if (gf_dv[0] | gf_dv[1] | gf_dv[2] | gf_dv[3]) == 0 {
+        rt_fatal(1);
+    }
+    let i = 0;
+    while i < 4 fuel 4 {
+        gf_q[i] = 0;
+        gf_r[i] = 0;
+        i = i + 1;
+    }
+    gf_r[4] = 0;
+    let bit = 256;
+    while bit > 0 fuel 256 {
+        bit = bit - 1;
+        let c = (limb[a * 4 + bit / 64] >> (bit % 64)) & 1;
+        let k = 0;
+        while k < 5 fuel 5 {
+            let x = gf_r[k];
+            gf_r[k] = ((x & 0x7fffffffffffffff) << 1) | c;
+            c = x >> 63;
+            k = k + 1;
+        }
+        // r >= the divisor: r has a fifth limb, else compare from the top.
+        let ge = gf_r[4] != 0;
+        if !ge {
+            ge = 1;
+            let j = 4;
+            let done = 0;
+            while j > 0 && !done fuel 4 {
+                j = j - 1;
+                if gf_r[j] != gf_dv[j] {
+                    ge = gf_r[j] > gf_dv[j];
+                    done = 1;
+                }
+            }
+        }
+        if ge {
+            let bw = 0;
+            k = 0;
+            while k < 4 fuel 4 {
+                gf_r[k] = sub64(gf_r[k], gf_dv[k], bw);
+                bw = u_carry;
+                k = k + 1;
+            }
+            gf_r[4] = wsub(gf_r[4], bw);
+            gf_q[bit / 64] = gf_q[bit / 64] | (1 << (bit % 64));
+        }
+    }
+    u_set(d, gf_q[0], gf_q[1], gf_q[2], gf_q[3]);
+    return 0;
+}
+
 // d = floor(a / k) for 0 < k < 2^32.
-fn gf_div64(d: u64, a: u64, k: u64) -> u64 {
-    u_divmod32(d, a, k);
+@pre(d < U_POOL && a < U_POOL) fn gf_div64(d: u64, a: u64, k: u64) -> u64 {
+    if k == 0 || k > M32 {
+        rt_fatal(1);
+    }
+    gf_dv[0] = k;
+    gf_dv[1] = 0;
+    gf_dv[2] = 0;
+    gf_dv[3] = 0;
+    return gf_divw(d, a);
+}
+
+// d = floor(a / b) for b != 0.
+@pre(d < U_POOL && a < U_POOL && b < U_POOL) fn gf_div256(d: u64, a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        gf_dv[i] = limb[b * 4 + i];
+        i = i + 1;
+    }
+    return gf_divw(d, a);
+}
+
+// d = a * b mod 2^256.
+var gf_m8: [u64; 8];
+@pre(d < U_POOL && a < U_POOL && b < U_POOL) fn gf_mul256(d: u64, a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        gf_m8[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        let carry = 0;
+        let j = 0;
+        while j < 4 fuel 4 {
+            let lo = mul64(limb[a * 4 + i], limb[b * 4 + j]);
+            let hi = m_hi;
+            let s1 = add64(gf_m8[i + j], lo, 0);
+            let c1 = u_carry;
+            gf_m8[i + j] = add64(s1, carry, 0);
+            carry = wadd(wadd(hi, c1), u_carry);
+            j = j + 1;
+        }
+        gf_m8[i + 4] = carry;
+        i = i + 1;
+    }
+    u_set(d, gf_m8[0], gf_m8[1], gf_m8[2], gf_m8[3]);
     return 0;
 }
 
 // d = a mod m (m != 0; d is neither a nor m).
-fn gf_mod(d: u64, a: u64, m: u64) -> u64 {
+@pre(d < U_POOL && a < U_POOL && m < U_POOL) fn gf_mod(d: u64, a: u64, m: u64) -> u64 {
     u_zero(d);
     let i = 256;
     while i > 0 fuel 256 {
@@ -320,12 +484,12 @@ fn gf_mod(d: u64, a: u64, m: u64) -> u64 {
 }
 
 // Slot d = the tl side's balance[tok][who] (words).
-fn gf_bal(d: u64, tok: u64, who: u64) -> u64 {
+@span(tok, 32, who, 32) fn gf_bal(d: u64, tok: u64, who: u64) -> u64 {
     return lv_get(d, gf_st_bal, tok, who);
 }
 
 // An amount (fees::pick_amount) with nrel related values in GF_R0..
-fn gf_pick(d: u64, nrel: u64) -> u64 {
+@pre(d < U_POOL) fn gf_pick(d: u64, nrel: u64) -> u64 {
     u_set(GF_ONE, 1, 0, 0, 0);
     if lv_below(2) == 0 && !gf_iszero(GF_R0) {
         // 1 + (a * b) % min(rel0, 2^128 - 1): fits the first bound.
@@ -343,16 +507,16 @@ fn gf_pick(d: u64, nrel: u64) -> u64 {
     if k == 0 {
         u_zero(d);
     } else if k == 1 {
-        u_set(d, 1 + lv_below(3000), 0, 0, 0);
+        u_set(d, 1 + lv_below(3000) % 3000, 0, 0, 0);
     } else if k <= 7 {
-        let r = GF_R0 + lv_below(nrel);
+        let r = GF_R0 + lv_below(nrel) % 3;
         let j = lv_below(5);
         if j == 0 {
             lv_sat_sub(d, r, GF_ONE);
         } else if j == 1 {
             lv_sat_add(d, r, GF_ONE);
         } else if j == 2 {
-            gf_div64(d, r, 1 + lv_below(9));
+            gf_div64(d, r, 1 + lv_below(9) % 9);
         } else {
             u_copy(d, r);
         }
@@ -366,7 +530,7 @@ fn gf_pick(d: u64, nrel: u64) -> u64 {
         u_set(d, U64_MAX - lv_below(2), U64_MAX, U64_MAX, U64_MAX);
     } else {
         u_set(d, lv_next(), 0, 0, 0);
-        let s = lv_below(160);
+        let s = lv_below(160) % 160;
         let i = 0;
         while i < s fuel 160 {
             gf_shl1(d);
@@ -376,45 +540,50 @@ fn gf_pick(d: u64, nrel: u64) -> u64 {
     return 0;
 }
 
-fn gf_actor() -> u64 {
-    return lv_addr + lv_below(lv_na) * 32;
+// An actor's index, and its word.
+fn gf_actor_i() -> u64 {
+    return lv_below(lv_na);
+}
+
+@span(return, 32) fn gf_actor() -> u64 {
+    return lv_addrw(gf_actor_i());
 }
 
 // Any address of the universe but the fee manager one time in eight.
-fn gf_holder() -> u64 {
+@span(return, 32) fn gf_holder() -> u64 {
     if lv_below(8) == 0 {
-        return lv_addr + lv_below(lv_naddr - 1) * 32;
+        return lv_addrw(lv_below(lv_sub(lv_naddr, 1)));
     }
     return gf_actor();
 }
 
 // A recipient: the fee manager about one time in eight.
-fn gf_recip() -> u64 {
+@span(return, 32) fn gf_recip() -> u64 {
     if lv_below(8) == 0 {
-        return gf_fm;
+        return gf_fm();
     }
     return gf_holder();
 }
 
-fn gf_token() -> u64 {
+@span(return, 32) fn gf_token() -> u64 {
     if lv_below(16) == 0 {
         return gf_actor();
     }
-    return gf_tok + lv_below(4) * 32;
+    return gf_tok(lv_below(4));
 }
 
-fn gf_usd() -> u64 {
+@span(return, 32) fn gf_usd() -> u64 {
     if lv_below(10) == 0 {
         return gf_token();
     }
-    return gf_tok + lv_below(3) * 32;
+    return gf_tok(lv_below(3));
 }
 
 // The index of token word w among the four, or 4.
-fn gf_tix(w: u64) -> u64 {
+@span(w, 32) fn gf_tix(w: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
-        if lv_wsame(gf_tok + i * 32, w) {
+        if lv_wsame(gf_tok(i), w) {
             return i;
         }
         i = i + 1;
@@ -423,13 +592,13 @@ fn gf_tix(w: u64) -> u64 {
 }
 
 // The pool id of (x, y) for two tokens, else the zero word.
-fn gf_pid(x: u64, y: u64) -> u64 {
+@span(x, 32, y, 32, return, 32) fn gf_pid(x: u64, y: u64) -> u64 {
     let a = gf_tix(x);
     let b = gf_tix(y);
     if a < 4 && b < 4 {
-        return lv_role + (a * 4 + b) * 32;
+        return lv_rolew(a * 4 + b);
     }
-    return lv_zw;
+    return lv_zww();
 }
 
 // A payer probe: the fee manager as the payer, one draw in 24.
@@ -439,10 +608,10 @@ fn gf_probe() -> u64 {
 
 // The word at w = the validator token the handler resolves for the
 // beneficiary word b (pathUSD when unset).
-fn gf_vt(w: u64, b: u64) -> u64 {
-    lv_get(GF_V, gf_st_vt, b, lv_zw);
+@span(w, 32, b, 32) fn gf_vt(w: u64, b: u64) -> u64 {
+    lv_get(GF_V, gf_st_vt, b, lv_zww());
     if gf_iszero(GF_V) {
-        lv_wcopy(w, gf_tok);
+        lv_wcopy(w, gf_tok(0));
     } else {
         lv_wslot(w, GF_V);
     }
@@ -459,9 +628,9 @@ fn gf_one_in(early: u64, n: u64) -> u64 {
 
 // The block's beneficiary: zero, the guard or a token address (a recipient
 // distribute_fees refuses, or one that is not an actor) one time in six.
-fn gf_bnf() -> u64 {
+@span(return, 32) fn gf_bnf() -> u64 {
     if lv_below(6) == 0 {
-        return lv_addr + (lv_na + lv_below(6)) * 32;
+        return lv_addrw(lv_na + lv_below(6) % 6);
     }
     return gf_actor();
 }
@@ -472,6 +641,9 @@ fn gf_blacked() -> u64 {
     let i = 0;
     while i < lv_na fuel GF_MAXH {
         if gf_bl[i] {
+            if n >= GF_MAXH {
+                lv_die(2);
+            }
             gf_edge[n] = i;
             n = n + 1;
         }
@@ -480,33 +652,44 @@ fn gf_blacked() -> u64 {
     if n == 0 {
         return NIL;
     }
-    return gf_edge[lv_below(n)];
+    return gf_edge_at(lv_below(n));
 }
 
-// An actor the generator has not blacklisted (any actor when all are).
-fn gf_clean() -> u64 {
+// An actor the generator has not blacklisted (any actor when all are): its
+// index, and its word.
+@span(return, 32) fn gf_clean() -> u64 {
+    return lv_addrw(gf_clean_i());
+}
+
+fn gf_clean_i() -> u64 {
     let n = 0;
     let i = 0;
     while i < lv_na fuel GF_MAXH {
         if !gf_bl[i] {
+            if n >= GF_MAXH {
+                lv_die(2);
+            }
             gf_edge[n] = i;
             n = n + 1;
         }
         i = i + 1;
     }
     if n == 0 {
-        return gf_actor();
+        return gf_actor_i();
     }
-    return lv_addr + gf_edge[lv_below(n)] * 32;
+    return gf_edge_at(lv_below(n));
 }
 
 // The index of a clean actor holding at least GF_X of token word t, or NIL.
-fn gf_rich(t: u64) -> u64 {
+@span(t, 32) fn gf_rich(t: u64) -> u64 {
     let n = 0;
     let i = 0;
     while i < lv_na fuel GF_MAXH {
-        gf_bal(GF_T, t, lv_addr + i * 32);
+        gf_bal(GF_T, t, lv_addrw(i));
         if u_cmp(GF_T, GF_X) != 0 && !gf_bl[i] {
+            if n >= GF_MAXH {
+                lv_die(2);
+            }
             gf_edge[n] = i;
             n = n + 1;
         }
@@ -515,7 +698,7 @@ fn gf_rich(t: u64) -> u64 {
     if n == 0 {
         return NIL;
     }
-    return gf_edge[lv_below(n)];
+    return gf_edge_at(lv_below(n));
 }
 
 // distribute_fees on a (validator, token) owed fees, the edges one time in
@@ -529,12 +712,18 @@ fn gf_owed() -> u64 {
     while i < lv_naddr fuel LV_MAX_U {
         let j = 0;
         while j < 4 fuel 4 {
-            lv_get(GF_T, gf_st_cf, lv_addr + i * 32, gf_tok + j * 32);
+            lv_get(GF_T, gf_st_cf, lv_addrw(i), gf_tok(j));
             if !gf_iszero(GF_T) && n < GF_MAXH {
+                if n >= GF_MAXH {
+                    lv_die(2);
+                }
                 gf_hold[n] = i * 4 + j;
                 n = n + 1;
-                lv_get(GF_U, gf_st_fmb, gf_tok + j * 32, lv_zw);
+                lv_get(GF_U, gf_st_fmb, gf_tok(j), lv_zww());
                 if i >= lv_na || u_cmp(GF_T, GF_ONE) == 1 || u_cmp(GF_T, GF_U) == 1 {
+                    if ne >= GF_MAXH {
+                        lv_die(2);
+                    }
                     gf_edge[ne] = i * 4 + j;
                     ne = ne + 1;
                 }
@@ -548,12 +737,12 @@ fn gf_owed() -> u64 {
     }
     let c = 0;
     if ne > 0 && lv_below(2) == 0 {
-        c = gf_edge[lv_below(ne)];
+        c = gf_edge_at(lv_below(ne));
     } else {
-        c = gf_hold[lv_below(n)];
+        c = gf_hold_at(lv_below(n));
     }
-    lv_wcopy(lv_arg(0), lv_addr + (c / 4) * 32);
-    lv_wcopy(lv_arg(1), gf_tok + (c % 4) * 32);
+    lv_wcopy(lv_arg(0), lv_addrw(c / 4));
+    lv_wcopy(lv_arg(1), gf_tok(c % 4));
     return 1;
 }
 
@@ -571,9 +760,12 @@ fn gf_first() -> u64 {
         let x = i / 3;
         let y = i % 3;
         if x != y {
-            lv_get(GF_T, gf_st_rv, gf_tok + x * 32, gf_tok + y * 32);
-            lv_get(GF_U, gf_st_ru, gf_tok + x * 32, gf_tok + y * 32);
+            lv_get(GF_T, gf_st_rv, gf_tok(x), gf_tok(y));
+            lv_get(GF_U, gf_st_ru, gf_tok(x), gf_tok(y));
             if gf_iszero(GF_T) && gf_iszero(GF_U) {
+                if n >= GF_MAXH {
+                    lv_die(2);
+                }
                 gf_hold[n] = i;
                 n = n + 1;
                 if i == 2 {
@@ -586,9 +778,9 @@ fn gf_first() -> u64 {
     if n == 0 {
         return 0;
     }
-    let pick = gf_hold[lv_below(n)];
+    let pick = gf_hold_at(lv_below(n));
     let bad = gf_blacked();
-    let s = 0;
+    let si = 0;
     let probe = 0;
     if pb && !gf_pz[2] {
         if bad != NIL || gf_blfm {
@@ -598,33 +790,33 @@ fn gf_first() -> u64 {
     if probe {
         pick = 2;
         if bad != NIL {
-            s = lv_addr + bad * 32;
+            si = bad;
         } else {
-            s = gf_clean();
+            si = gf_clean_i();
         }
-        u_set(GF_X, 2002 + lv_below(1000000), 0, 0, 0);
+        u_set(GF_X, 2002 + lv_below(1000000) % 1000000, 0, 0, 0);
         lv_wcopy(lv_arg(5), gf_clean());
     } else {
-        s = gf_clean();
+        si = gf_clean_i();
         let k = lv_below(8);
         if k <= 3 {
             u_set(GF_X, 2001, 0, 0, 0);
         } else if k <= 5 {
-            u_set(GF_X, 1 + lv_below(2000), 0, 0, 0);
+            u_set(GF_X, 1 + lv_below(2000) % 2000, 0, 0, 0);
         } else if k == 6 {
             u_set(GF_X, 2002, 0, 0, 0);
         } else {
-            u_set(GF_X, 2003 + lv_below(1073741824), 0, 0, 0);
+            u_set(GF_X, 2003 + lv_below(1073741824) % 1073741824, 0, 0, 0);
         }
         if lv_below(2) == 0 {
-            lv_wcopy(lv_arg(5), s);
+            lv_wcopy(lv_arg(5), lv_addrw(si));
         } else {
             lv_wcopy(lv_arg(5), gf_clean());
         }
     }
-    lv_wcopy(lv_arg(0), s);
-    lv_wcopy(lv_arg(1), gf_tok + (pick / 3) * 32);
-    lv_wcopy(lv_arg(2), gf_tok + (pick % 3) * 32);
+    lv_wcopy(lv_arg(0), lv_addrw(si));
+    lv_wcopy(lv_arg(1), gf_tok(pick / 3));
+    lv_wcopy(lv_arg(2), gf_tok(pick % 3));
     lv_wcopy(lv_arg(3), gf_pid(lv_arg(1), lv_arg(2)));
     lv_wslot(lv_arg(4), GF_X);
     return 1;
@@ -637,19 +829,25 @@ fn gf_pool_where(mode: u64) -> u64 {
     let n = 0;
     let i = 0;
     while i < 9 fuel 9 {
-        let x = gf_tok + (i / 3) * 32;
-        let y = gf_tok + (i % 3) * 32;
+        let x = gf_tok(i / 3);
+        let y = gf_tok(i % 3);
         if i / 3 != i % 3 {
             lv_get(GF_T, gf_st_rv, x, y);
             if mode == 1 {
                 lv_get(GF_U, gf_st_res, x, y);
                 if !gf_iszero(GF_U) && u_cmp(GF_U, GF_T) != 2 {
+                    if n >= GF_MAXH {
+                        lv_die(2);
+                    }
                     gf_hold[n] = i;
                     n = n + 1;
                 }
             } else {
                 lv_get(GF_U, gf_st_ru, x, y);
                 if gf_iszero(GF_T) && !gf_iszero(GF_U) {
+                    if n >= GF_MAXH {
+                        lv_die(2);
+                    }
                     gf_hold[n] = i;
                     n = n + 1;
                 }
@@ -660,19 +858,19 @@ fn gf_pool_where(mode: u64) -> u64 {
     if n == 0 {
         return 0;
     }
-    let c = gf_hold[lv_below(n)];
-    lv_wcopy(lv_arg(1), gf_tok + (c / 3) * 32);
-    lv_wcopy(lv_arg(2), gf_tok + (c % 3) * 32);
+    let c = gf_hold_at(lv_below(n));
+    lv_wcopy(lv_arg(1), gf_tok(c / 3));
+    lv_wcopy(lv_arg(2), gf_tok(c % 3));
     return 1;
 }
 
 // GF_X = the liquidity whose burn leaves exactly the reservation of pool
 // (x, y) in its validator reserve, when one does: ceil((V - r) * S / V), or
 // 1 when V == r.
-fn gf_down_to(x: u64, y: u64) -> u64 {
+@span(x, 32, y, 32) fn gf_down_to(x: u64, y: u64) -> u64 {
     lv_get(GF_T, gf_st_rv, x, y);
     lv_get(GF_U, gf_st_res, x, y);
-    lv_get(GF_M, gf_st_lps, gf_pid(x, y), lv_zw);
+    lv_get(GF_M, gf_st_lps, gf_pid(x, y), lv_zww());
     if gf_iszero(GF_T) || u_cmp(GF_U, GF_T) == 2 {
         return 0;
     }
@@ -681,26 +879,26 @@ fn gf_down_to(x: u64, y: u64) -> u64 {
         u_set(GF_X, 1, 0, 0, 0);
         return 0;
     }
-    u_mul256(GF_W, GF_W, GF_M);
+    gf_mul256(GF_W, GF_W, GF_M);
     u_add(GF_W, GF_W, GF_T);
     u_set(GF_ONE, 1, 0, 0, 0);
     u_sub(GF_W, GF_W, GF_ONE);
-    u_div256(GF_X, GF_W, GF_T);
+    gf_div256(GF_X, GF_W, GF_T);
     return 0;
 }
 
 // The opening's fee transaction: pre_tx (payer, token, beneficiary; max 1
 // when small) at step k, post_tx (actual = max less a refund, all of max
 // when small) at k + 1.
-fn gf_open_pre(payer: u64, tok: u64, ben: u64, small: u64) -> u64 {
+@span(payer, 32, tok, 32, ben, 32) fn gf_open_pre(payer: u64, tok: u64, ben: u64, small: u64) -> u64 {
     lv_wcopy(lv_arg(0), payer);
     lv_wcopy(lv_arg(1), tok);
-    lv_wcopy(gf_ben, ben);
-    gf_vt(lv_arg(2), gf_ben);
+    lv_wcopy(gf_ben(), ben);
+    gf_vt(lv_arg(2), gf_ben());
     if small {
         u_set(GF_X, 1, 0, 0, 0);
     } else {
-        u_set(GF_X, 1000000 + lv_below(1000000), 0, 0, 0);
+        u_set(GF_X, 1000000 + lv_below(1000000) % 1000000, 0, 0, 0);
     }
     lv_wslot(lv_arg(3), GF_X);
     lv_wsmall(lv_arg(4), 0);
@@ -709,19 +907,19 @@ fn gf_open_pre(payer: u64, tok: u64, ben: u64, small: u64) -> u64 {
 }
 
 fn gf_open_post(small: u64) -> u64 {
-    slot_from(GF_M, gf_txw + 96);
+    slot_from(GF_M, gf_txw(3));
     u_zero(GF_U);
     if !small {
         u_set(GF_U, lv_below(1000), 0, 0, 0);
     }
     u_sub(GF_X, GF_M, GF_U);
-    lv_wcopy(lv_arg(0), gf_txw);
-    lv_wcopy(lv_arg(1), gf_txw + 32);
-    gf_vt(lv_arg(2), gf_txw + 64);
-    lv_wcopy(lv_arg(3), gf_txw + 64);
+    lv_wcopy(lv_arg(0), gf_txw(0));
+    lv_wcopy(lv_arg(1), gf_txw(1));
+    gf_vt(lv_arg(2), gf_txw(2));
+    lv_wcopy(lv_arg(3), gf_txw(2));
     lv_wslot(lv_arg(4), GF_X);
     lv_wslot(lv_arg(5), GF_U);
-    lv_wcopy(gf_ben, gf_txw + 64);
+    lv_wcopy(gf_ben(), gf_txw(2));
     return gf_op[7];
 }
 
@@ -735,36 +933,36 @@ fn gf_open_post(small: u64) -> u64 {
 // (pathUSD -> B) (PolicyForbids at the first deposit's own check). Returns
 // the op.
 fn gf_open(step: u64) -> u64 {
-    let b = gf_tok + 2 * 32;
-    let v = lv_addr + 2 * 32;
-    lv_wzero(gf_ben);
+    let b = gf_tok(2);
+    let v = lv_addrw(2);
+    lv_wzero(gf_ben());
     if step == 0 {
         lv_wcopy(lv_arg(0), v);
         lv_wcopy(lv_arg(1), b);
-        lv_wcopy(lv_arg(2), lv_addr);
+        lv_wcopy(lv_arg(2), lv_addrw(0));
         return gf_op[0];
     }
     if step == 1 || step == 4 {
-        return gf_open_pre(lv_addr, b, v, step == 4);
+        return gf_open_pre(lv_addrw(0), b, v, step == 4);
     }
     if step == 10 {
-        return gf_open_pre(lv_addr, gf_tok, lv_addr + (lv_na + 1) * 32, 0);
+        return gf_open_pre(lv_addrw(0), gf_tok(0), lv_addrw(lv_na + 1), 0);
     }
     if (step == 2 || step == 5 || step == 11) && gf_tx {
         return gf_open_post(step == 5);
     }
     if step == 14 {
-        lv_wcopy(lv_arg(0), lv_addr + 32);
-        lv_wcopy(lv_arg(1), gf_tok);
+        lv_wcopy(lv_arg(0), lv_addrw(1));
+        lv_wcopy(lv_arg(1), gf_tok(0));
         lv_wcopy(lv_arg(2), b);
-        lv_wcopy(lv_arg(3), gf_pid(gf_tok, b));
+        lv_wcopy(lv_arg(3), gf_pid(gf_tok(0), b));
         lv_wsmall(lv_arg(4), 5000);
-        lv_wcopy(lv_arg(5), lv_addr);
+        lv_wcopy(lv_arg(5), lv_addrw(0));
         return gf_op[3];
     }
     if step >= 10 {
-        lv_wcopy(lv_arg(0), lv_addr + (lv_na + 1) * 32);
-        lv_wcopy(lv_arg(1), gf_tok);
+        lv_wcopy(lv_arg(0), lv_addrw(lv_na + 1));
+        lv_wcopy(lv_arg(1), gf_tok(0));
         return gf_op[2];
     }
     lv_wcopy(lv_arg(0), v);
@@ -775,7 +973,7 @@ fn gf_open(step: u64) -> u64 {
 // GF_X = the max_amount whose fee swap takes pool (x, y)'s validator reserve
 // down to t: ceil((V - t) * 10000 / 9970), so price_out is exactly V - t
 // (1 when V <= t).
-fn gf_drain_to(x: u64, y: u64, t: u64) -> u64 {
+@span(x, 32, y, 32) fn gf_drain_to(x: u64, y: u64, t: u64) -> u64 {
     lv_get(GF_T, gf_st_rv, x, y);
     u_set(GF_U, t, 0, 0, 0);
     if u_cmp(GF_T, GF_U) != 2 {
@@ -791,11 +989,11 @@ fn gf_drain_to(x: u64, y: u64, t: u64) -> u64 {
 }
 
 // pre_tx (payer, token; the beneficiary's validator token; max GF_X).
-fn gf_pre(payer: u64, tok: u64, ben: u64) -> u64 {
+@span(payer, 32, tok, 32, ben, 32) fn gf_pre(payer: u64, tok: u64, ben: u64) -> u64 {
     lv_wcopy(lv_arg(0), payer);
     lv_wcopy(lv_arg(1), tok);
-    lv_wcopy(gf_ben, ben);
-    gf_vt(lv_arg(2), gf_ben);
+    lv_wcopy(gf_ben(), ben);
+    gf_vt(lv_arg(2), gf_ben());
     lv_wslot(lv_arg(3), GF_X);
     lv_wsmall(lv_arg(4), 0);
     gf_drain = 0;
@@ -806,27 +1004,27 @@ fn gf_pre(payer: u64, tok: u64, ben: u64) -> u64 {
 // distribute_fees(actor 0, pathUSD) when the pre_tx failed.
 fn gf_post(r: u64) -> u64 {
     if !gf_tx {
-        lv_wcopy(lv_arg(0), lv_addr);
-        lv_wcopy(lv_arg(1), gf_tok);
+        lv_wcopy(lv_arg(0), lv_addrw(0));
+        lv_wcopy(lv_arg(1), gf_tok(0));
         return gf_op[2];
     }
-    slot_from(GF_M, gf_txw + 96);
+    slot_from(GF_M, gf_txw(3));
     u_set(GF_U, r, 0, 0, 0);
     lv_sat_sub(GF_X, GF_M, GF_U);
     u_sub(GF_U, GF_M, GF_X);
-    lv_wcopy(lv_arg(0), gf_txw);
-    lv_wcopy(lv_arg(1), gf_txw + 32);
-    gf_vt(lv_arg(2), gf_txw + 64);
-    lv_wcopy(lv_arg(3), gf_txw + 64);
+    lv_wcopy(lv_arg(0), gf_txw(0));
+    lv_wcopy(lv_arg(1), gf_txw(1));
+    gf_vt(lv_arg(2), gf_txw(2));
+    lv_wcopy(lv_arg(3), gf_txw(2));
     lv_wslot(lv_arg(4), GF_X);
     lv_wslot(lv_arg(5), GF_U);
-    lv_wcopy(gf_ben, gf_txw + 64);
+    lv_wcopy(gf_ben(), gf_txw(2));
     return gf_op[7];
 }
 
 // Fills the arguments of mint, burn (amount GF_X; op 3 or 4) or
 // rebalance_swap (amount_out GF_X; op 5) on the pair (u, v); returns the op.
-fn gf_amm(op: u64, s: u64, u: u64, v: u64, to: u64) -> u64 {
+@span(s, 32, u, 32, v, 32, to, 32) fn gf_amm(op: u64, s: u64, u: u64, v: u64, to: u64) -> u64 {
     lv_wcopy(lv_arg(0), s);
     lv_wcopy(lv_arg(1), u);
     lv_wcopy(lv_arg(2), v);
@@ -855,14 +1053,17 @@ fn gf_amm(op: u64, s: u64, u: u64, v: u64, to: u64) -> u64 {
 // burn past a pending reservation; first deposits of 2002 (one LP token) and
 // 2001.
 fn gf_open2(s: u64) -> u64 {
-    let p = gf_tok;
-    let a = gf_tok + 32;
-    let b = gf_tok + 2 * 32;
-    let a0 = lv_addr;
-    let a1 = lv_addr + 32;
-    let a2 = lv_addr + 2 * 32;
-    let a3 = lv_addr + (3 % lv_na) * 32;
-    lv_wzero(gf_ben);
+    let p = gf_tok(0);
+    let a = gf_tok(1);
+    let b = gf_tok(2);
+    let a0 = lv_addrw(0);
+    let a1 = lv_addrw(1);
+    let a2 = lv_addrw(2);
+    if lv_na == 0 {
+        rt_fatal(1);
+    }
+    let a3 = lv_addrw(3 % lv_na);
+    lv_wzero(gf_ben());
     if s == 1 || s == 3 || s == 7 || s == 11 || s == 17 || s == 19 || s == 28 {
         return gf_post(0);
     }
@@ -933,7 +1134,7 @@ fn gf_open2(s: u64) -> u64 {
         // MAX_REBALANCE_OUT, and one past it.
         lv_max(GF_T);
         u_set(GF_U, 9985, 0, 0, 0);
-        u_div256(GF_X, GF_T, GF_U);
+        gf_div256(GF_X, GF_T, GF_U);
         if s == 31 {
             u_set(GF_U, 1, 0, 0, 0);
             u_add(GF_X, GF_X, GF_U);
@@ -951,13 +1152,13 @@ fn gf_open2(s: u64) -> u64 {
     }
     if s == 24 {
         u_set(GF_X, 1000, 0, 0, 0);
-        return gf_amm(5, a0, a, p, lv_addr + (lv_na + 1) * 32);
+        return gf_amm(5, a0, a, p, lv_addrw(lv_na + 1));
     }
     if s == 25 {
         lv_wcopy(lv_arg(0), a0);
         lv_wcopy(lv_arg(1), a1);
-        lv_wcopy(gf_ben, a0);
-        gf_vt(lv_arg(2), gf_ben);
+        lv_wcopy(gf_ben(), a0);
+        gf_vt(lv_arg(2), gf_ben());
         lv_wcopy(lv_arg(3), a0);
         lv_wzero(lv_arg(4));
         lv_wzero(lv_arg(5));
@@ -994,7 +1195,7 @@ fn gf_open2(s: u64) -> u64 {
     if s == 37 {
         // A burn paying the guard (AddressReserved after the pool checks).
         u_set(GF_X, 1000, 0, 0, 0);
-        return gf_amm(4, a1, b, a, lv_addr + (lv_na + 1) * 32);
+        return gf_amm(4, a1, b, a, lv_addrw(lv_na + 1));
     }
     return gf_post(0);
 }
@@ -1002,10 +1203,10 @@ fn gf_open2(s: u64) -> u64 {
 // Draw an op (fees::gen_op): its arguments into lv_args, the beneficiary
 // context word into gf_ben; returns the op.
 fn gf_gen() -> u64 {
-    lv_wzero(gf_ben);
+    lv_wzero(gf_ben());
     if gf_tx {
         if lv_below(3) == 0 {
-            slot_from(GF_M, gf_txw + 96);
+            slot_from(GF_M, gf_txw(3));
             u_set(GF_ONE, 1, 0, 0, 0);
             let k = lv_below(4);
             if gf_drain {
@@ -1023,29 +1224,29 @@ fn gf_gen() -> u64 {
                 gf_mod(GF_X, GF_U, GF_T);
             }
             u_sub(GF_U, GF_M, GF_X);
-            gf_vt(lv_arg(2), gf_txw + 64);
+            gf_vt(lv_arg(2), gf_txw(2));
             let fmp = lv_below(8) == 0;
             if fmp && !gf_drain {
-                lv_wcopy(lv_arg(0), gf_fm);
+                lv_wcopy(lv_arg(0), gf_fm());
             } else {
-                lv_wcopy(lv_arg(0), gf_txw);
+                lv_wcopy(lv_arg(0), gf_txw(0));
             }
-            lv_wcopy(lv_arg(1), gf_txw + 32);
-            lv_wcopy(lv_arg(3), gf_txw + 64);
+            lv_wcopy(lv_arg(1), gf_txw(1));
+            lv_wcopy(lv_arg(3), gf_txw(2));
             lv_wslot(lv_arg(4), GF_X);
             lv_wslot(lv_arg(5), GF_U);
-            lv_wcopy(gf_ben, gf_txw + 64);
+            lv_wcopy(gf_ben(), gf_txw(2));
             return gf_op[7];
         }
     } else if lv_below(3) == 0 {
         if gf_probe() {
-            lv_wcopy(lv_arg(0), gf_fm);
+            lv_wcopy(lv_arg(0), gf_fm());
         } else {
             lv_wcopy(lv_arg(0), gf_holder());
         }
         lv_wcopy(lv_arg(1), gf_usd());
-        lv_wcopy(gf_ben, gf_bnf());
-        gf_vt(lv_arg(2), gf_ben);
+        lv_wcopy(gf_ben(), gf_bnf());
+        gf_vt(lv_arg(2), gf_ben());
         if lv_below(5) == 0 {
             lv_wcopy(lv_arg(1), lv_arg(2));
         }
@@ -1064,11 +1265,11 @@ fn gf_gen() -> u64 {
             gf_div64(GF_X, GF_X, 9970);
             let i = gf_rich(lv_arg(1));
             if i != NIL {
-                lv_wcopy(lv_arg(0), lv_addr + i * 32);
+                lv_wcopy(lv_arg(0), lv_addrw(i));
             }
             gf_drain = 1;
         } else if lv_below(10) == 0 {
-            u_set(GF_X, 1 + lv_below(3), 0, 0, 0);
+            u_set(GF_X, 1 + lv_below(3) % 3, 0, 0, 0);
         } else {
             gf_pick(GF_X, 3);
             if lv_below(4) != 0 {
@@ -1085,22 +1286,20 @@ fn gf_gen() -> u64 {
     }
     let k = lv_below(20);
     if k <= 1 {
-        let s = gf_actor();
+        let s = gf_actor_i();
         let b = s;
         if lv_below(4) == 0 {
             b = s;
         } else {
-            b = gf_actor();
+            b = gf_actor_i();
         }
-        let t = 0;
         if lv_below(6) == 0 {
-            t = gf_holder();
+            lv_wcopy(lv_arg(1), gf_holder());
         } else {
-            t = gf_token();
+            lv_wcopy(lv_arg(1), gf_token());
         }
-        lv_wcopy(lv_arg(0), s);
-        lv_wcopy(lv_arg(1), t);
-        lv_wcopy(lv_arg(2), b);
+        lv_wcopy(lv_arg(0), lv_addrw(s));
+        lv_wcopy(lv_arg(2), lv_addrw(b));
         return gf_op[0];
     }
     if k <= 3 {
@@ -1125,7 +1324,7 @@ fn gf_gen() -> u64 {
             }
         }
         if gf_probe() {
-            lv_wcopy(lv_arg(0), gf_fm);
+            lv_wcopy(lv_arg(0), gf_fm());
         } else {
             lv_wcopy(lv_arg(0), gf_actor());
         }
@@ -1136,7 +1335,7 @@ fn gf_gen() -> u64 {
         lv_get(GF_R2, gf_st_rv, lv_arg(1), lv_arg(2));
         gf_pick(GF_X, 3);
         if lv_below(10) == 0 {
-            u_set(GF_X, 1 + lv_below(4), 0, 0, 0);
+            u_set(GF_X, 1 + lv_below(4) % 4, 0, 0, 0);
         }
         lv_wslot(lv_arg(4), GF_X);
         if lv_below(2) == 0 {
@@ -1167,8 +1366,11 @@ fn gf_gen() -> u64 {
         let nh = 0;
         let i = 0;
         while i < lv_na fuel GF_MAXH {
-            lv_get(GF_X, gf_st_lpb, p, lv_addr + i * 32);
+            lv_get(GF_X, gf_st_lpb, p, lv_addrw(i));
             if !gf_iszero(GF_X) {
+                if nh >= GF_MAXH {
+                    lv_die(2);
+                }
                 gf_hold[nh] = i;
                 nh = nh + 1;
             }
@@ -1176,12 +1378,12 @@ fn gf_gen() -> u64 {
         }
         let any = lv_below(4) == 0;
         if nh > 0 && (mode != 0 || !any) {
-            lv_wcopy(lv_arg(0), lv_addr + gf_hold[lv_below(nh)] * 32);
+            lv_wcopy(lv_arg(0), lv_addrw(gf_hold_at(lv_below(nh))));
         } else {
             lv_wcopy(lv_arg(0), gf_actor());
         }
         lv_get(GF_R0, gf_st_lpb, p, lv_arg(0));
-        lv_get(GF_R1, gf_st_lps, p, lv_zw);
+        lv_get(GF_R1, gf_st_lps, p, lv_zww());
         gf_pick(GF_X, 2);
         if mode == 1 {
             gf_down_to(lv_arg(1), lv_arg(2));
@@ -1189,14 +1391,14 @@ fn gf_gen() -> u64 {
         lv_wslot(lv_arg(4), GF_X);
         let z = lv_below(2) == 0;
         if mode != 0 && z {
-            lv_wcopy(lv_arg(5), lv_addr + lv_na * 32);
+            lv_wcopy(lv_arg(5), lv_addrw(lv_na));
         } else {
             lv_wcopy(lv_arg(5), gf_recip());
         }
         return gf_op[4];
     }
     if gf_probe() {
-        lv_wcopy(lv_arg(0), gf_fm);
+        lv_wcopy(lv_arg(0), gf_fm());
     } else {
         lv_wcopy(lv_arg(0), gf_actor());
     }
@@ -1223,22 +1425,11 @@ fn gf_pair() -> u64 {
     return 0;
 }
 
-// The op's words (name, then its arguments) at rq_w; returns their count.
-fn gf_words(op: u64) -> u64 {
-    lv_name_src(rq_w, op_s[op], op_e[op]);
-    let p = 0;
-    while p < op_np[op] fuel MAX_PARAMS {
-        lv_wcopy(rq_w + (p + 1) * 32, lv_arg(p));
-        p = p + 1;
-    }
-    return op_np[op] + 1;
-}
-
-fn gf_env4(o: u64, n: u64, a: u64, b: u64) -> u64 {
-    gf_name(rq_w, o, n);
-    lv_wcopy(rq_w + 32, a);
-    lv_wsmall(rq_w + 64, b);
-    lv_wzero(rq_w + 96);
+@span(a, 32) fn gf_env4(o: u64, n: u64, a: u64, b: u64) -> u64 {
+    gf_name(lv_rqw(0), o, n);
+    lv_wcopy(lv_rqw(1), a);
+    lv_wsmall(lv_rqw(2), b);
+    lv_wzero(lv_rqw(3));
     lv_ask(T_ENV, 4);
     return 0;
 }
@@ -1246,14 +1437,14 @@ fn gf_env4(o: u64, n: u64, a: u64, b: u64) -> u64 {
 // ENV whale: token t's supply filled to u128::MAX, every actor's balance of
 // it swept to actor a first; then CELLS of the ghosts (token_supply moved)
 // and of the compared list again.
-fn gf_whale_env(t: u64, a: u64) -> u64 {
-    gf_name(rq_w, 319, 5);
-    lv_wcopy(rq_w + 32, t);
-    lv_wcopy(rq_w + 64, a);
-    lv_wsmall(rq_w + 96, 1);
+@span(t, 32, a, 32) fn gf_whale_env(t: u64, a: u64) -> u64 {
+    gf_name(lv_rqw(0), 319, 5);
+    lv_wcopy(lv_rqw(1), t);
+    lv_wcopy(lv_rqw(2), a);
+    lv_wsmall(lv_rqw(3), 1);
     lv_ask(T_ENV, 4);
-    lv_envs = lv_envs + 1;
-    gf_envs = gf_envs + 1;
+    lv_envs = lv_add(lv_envs, 1);
+    gf_envs = lv_add(gf_envs, 1);
     lv_ask(T_CELLS, gf_list(1));
     lv_ask(T_CELLS, gf_list(0));
     return NIL;
@@ -1270,11 +1461,11 @@ fn gf_whale_env(t: u64, a: u64) -> u64 {
 // validator token is A) and spends all of it (post_tx's u128 bounds at
 // equality, with B's user reserve 0). Returns the op, or NIL after an ENV.
 fn gf_whale(j: u64) -> u64 {
-    let a = gf_tok + 32;
-    let b = gf_tok + 2 * 32;
-    let a2 = lv_addr + 2 * 32;
-    let a3 = lv_addr + 3 * 32;
-    lv_wzero(gf_ben);
+    let a = gf_tok(1);
+    let b = gf_tok(2);
+    let a2 = lv_addrw(2);
+    let a3 = lv_addrw(3);
+    lv_wzero(gf_ben());
     if gf_seed == 2 {
         if j == 0 {
             return gf_whale_env(b, a2);
@@ -1327,56 +1518,56 @@ fn gen_fee_manager_step(step0: u64) -> u64 {
     gf_step = step;
     if step == 6 || step == 8 {
         // The opening's pause of B, and its lifting.
-        gf_env4(209, 5, gf_tok + 2 * 32, step == 6);
+        gf_env4(209, 5, gf_tok(2), step == 6);
         gf_pz[2] = step == 6;
-        lv_envs = lv_envs + 1;
-        gf_envs = gf_envs + 1;
+        lv_envs = lv_add(lv_envs, 1);
+        gf_envs = lv_add(gf_envs, 1);
         lv_ask(T_CELLS, 0);
         return 0;
     }
     if step == GF_OPEN1 + 32 || step == GF_OPEN1 + 34 {
         // The opening's pause of pathUSD, and its lifting.
-        gf_env4(209, 5, gf_tok, step == GF_OPEN1 + 32);
+        gf_env4(209, 5, gf_tok(0), step == GF_OPEN1 + 32);
         gf_pz[0] = step == GF_OPEN1 + 32;
-        lv_envs = lv_envs + 1;
-        gf_envs = gf_envs + 1;
+        lv_envs = lv_add(lv_envs, 1);
+        gf_envs = lv_add(gf_envs, 1);
         lv_ask(T_CELLS, 0);
         return 0;
     }
     if step == 13 || step == 15 {
         // The opening's blacklist of actor 1, and its lifting.
-        gf_env4(200, 9, lv_addr + 32, step == 13);
+        gf_env4(200, 9, lv_addrw(1), step == 13);
         gf_bl[1] = step == 13;
-        lv_envs = lv_envs + 1;
-        gf_envs = gf_envs + 1;
+        lv_envs = lv_add(lv_envs, 1);
+        gf_envs = lv_add(gf_envs, 1);
         lv_ask(T_CELLS, 0);
         return 0;
     }
     if step >= GF_OPEN && !gf_tx && gf_one_in(8, 16) {
         if lv_below(2) == 0 {
-            let a = lv_zw;
             let ai = NIL;
-            if lv_below(5) == 0 {
-                a = gf_fm;
-            } else {
+            if lv_below(5) != 0 {
                 ai = lv_below(lv_na);
-                a = lv_addr + ai * 32;
             }
             let set = gf_one_in(2, 3);
-            gf_env4(200, 9, a, set);
             if ai == NIL {
+                gf_env4(200, 9, gf_fm(), set);
                 gf_blfm = set;
             } else {
+                gf_env4(200, 9, lv_addrw(ai), set);
+                if ai >= GF_MAXH {
+                    lv_die(2);
+                }
                 gf_bl[ai] = set;
             }
         } else {
-            let ti = lv_below(3);
+            let ti = lv_below(3) % 3;
             let set = lv_below(3) == 0;
-            gf_env4(209, 5, gf_tok + ti * 32, set);
+            gf_env4(209, 5, gf_tok(ti), set);
             gf_pz[ti] = set;
         }
-        lv_envs = lv_envs + 1;
-        gf_envs = gf_envs + 1;
+        lv_envs = lv_add(lv_envs, 1);
+        gf_envs = lv_add(gf_envs, 1);
         lv_ask(T_CELLS, 0);
         return 0;
     }
@@ -1395,22 +1586,22 @@ fn gen_fee_manager_step(step0: u64) -> u64 {
 // succeeds opens the transaction, a post_tx or a failed pre_tx ends it
 // (ENV endtx, CELLS).
 fn gf_run(op: u64) -> u64 {
-    lv_ask(T_EXTERNS2, gf_words(op));
-    let n = gf_words(op);
-    lv_wcopy(rq_w + n * 32, gf_ben);
-    let r = lv_ask(T_OP, n + 1);
+    lv_ask(T_EXTERNS2, lv_op_words(op));
+    let n = lv_op_words(op);
+    lv_wcopy(lv_rqw(n), gf_ben());
+    let r = lv_ask(T_OP, lv_add(n, 1));
     if r == 0 {
-        lv_ops_ok = lv_ops_ok + 1;
+        lv_ops_ok = lv_add(lv_ops_ok, 1);
     }
     lv_ask(T_CELLS, 0);
     let end = 0;
     if op == gf_op[6] {
         if r == 0 {
             gf_tx = 1;
-            lv_wcopy(gf_txw, lv_arg(0));
-            lv_wcopy(gf_txw + 32, lv_arg(1));
-            lv_wcopy(gf_txw + 64, gf_ben);
-            lv_wcopy(gf_txw + 96, lv_arg(3));
+            lv_wcopy(gf_txw(0), lv_arg(0));
+            lv_wcopy(gf_txw(1), lv_arg(1));
+            lv_wcopy(gf_txw(2), gf_ben());
+            lv_wcopy(gf_txw(3), lv_arg(3));
         } else {
             end = 1;
         }
@@ -1419,12 +1610,11 @@ fn gf_run(op: u64) -> u64 {
         end = 1;
     }
     if end {
-        gf_env4(214, 5, lv_zw, 0);
+        gf_env4(214, 5, lv_zww(), 0);
         gf_tx = 0;
         gf_drain = 0;
-        gf_endtx = gf_endtx + 1;
+        gf_endtx = lv_add(gf_endtx, 1);
         lv_ask(T_CELLS, 0);
     }
     return 0;
 }
-@legacy;

@@ -25,23 +25,30 @@ var gn_mark: u64;
 var gn_st_ptr: u64;
 
 // The name word gn_msgs[o..o + n] at w.
-fn gn_name(w: u64, o: u64, n: u64) -> u64 {
+@span(w, 32) fn gn_name(w: u64, o: u64, n: u64) -> u64 {
+    if n > 32 || o > GN_MSG_LEN {
+        lv_die(2);
+    }
     lv_wzero(w);
     let i = 0;
     while i < n fuel 32 {
-        store8(w + i, gn_msgs[o + i]);
+        let k = o + i;
+        if k >= GN_MSG_LEN {
+            lv_die(2);
+        }
+        lv_st8(w, i, gn_msgs[k]);
         i = i + 1;
     }
     return 0;
 }
 
 fn gen_nonce_init() -> u64 {
-    gn_name(rq_w, 0, 15);
-    gn_inc = lv_need_op_w(rq_w);
-    gn_name(rq_w, 15, 29);
-    gn_mark = lv_need_op_w(rq_w);
-    gn_name(rq_w, 44, 23);
-    gn_st_ptr = lv_need_state_w(rq_w);
+    gn_name(lv_rqw(0), 0, 15);
+    gn_inc = lv_need_op_w(lv_rqw(0));
+    gn_name(lv_rqw(0), 15, 29);
+    gn_mark = lv_need_op_w(lv_rqw(0));
+    gn_name(lv_rqw(0), 44, 23);
+    gn_st_ptr = lv_need_state_w(lv_rqw(0));
     return 0;
 }
 
@@ -54,7 +61,7 @@ fn gen_nonce_start(seed: u64) -> u64 {
 
 // The tl side's ring pointer (the reference's, after the last CELLS).
 fn gn_ptr() -> u64 {
-    lv_get(LV_X, gn_st_ptr, lv_zw, lv_zw);
+    lv_get(LV_X, gn_st_ptr, lv_zww(), lv_zww());
     if limb[LV_X * 4 + 1] != 0 || limb[LV_X * 4 + 2] != 0 || limb[LV_X * 4 + 3] != 0 {
         return GN_CAPACITY;
     }
@@ -64,41 +71,41 @@ fn gn_ptr() -> u64 {
 fn gen_nonce_step(step: u64) -> u64 {
     let ptr = gn_ptr();
     if ptr >= GN_WINDOW && ptr < GN_CAPACITY - GN_WINDOW {
-        let to = GN_CAPACITY - 1 - lv_below(GN_WINDOW);
+        let to = GN_CAPACITY - 1 - lv_below(GN_WINDOW) % GN_WINDOW;
         if lv_below(3) == 0 {
             to = lv_below(GN_WINDOW);
         }
-        gn_name(rq_w, 67, 8);
-        lv_wsmall(rq_w + 32, to);
-        lv_wzero(rq_w + 64);
-        lv_wzero(rq_w + 96);
+        gn_name(lv_rqw(0), 67, 8);
+        lv_wsmall(lv_rqw(1), to);
+        lv_wzero(lv_rqw(2));
+        lv_wzero(lv_rqw(3));
         lv_env4();
         lv_cells();
     }
     if lv_below(64) == 0 {
-        let a = lv_addr + lv_below(lv_naddr) * 32;
-        let k = lv_b32 + (1 + lv_below(lv_nb32 - 1)) * 32;
-        gn_name(rq_w, 75, 5);
-        lv_wcopy(rq_w + 32, a);
-        lv_wcopy(rq_w + 64, k);
-        lv_wsmall(rq_w + 96, U64_MAX - lv_below(2));
+        let a = lv_addrw(lv_below(lv_naddr));
+        let kw = lv_b32w(lv_add(1, lv_below(lv_sub(lv_nb32, 1))));
+        gn_name(lv_rqw(0), 75, 5);
+        lv_wcopy(lv_rqw(1), a);
+        lv_wcopy(lv_rqw(2), kw);
+        lv_wsmall(lv_rqw(3), U64_MAX - lv_below(2));
         lv_env4();
         lv_cells();
     }
     let ts = lv_ts;
     if lv_below(3) == 0 {
-        lv_ts = lv_ts + lv_below(21);
+        lv_ts = lv_add(lv_ts, lv_below(21));
     }
     if lv_below(50) == 0 {
-        lv_ts = lv_ts + 200 + lv_below(501);
+        lv_ts = lv_add(lv_add(lv_ts, 200), lv_below(501));
     }
     if lv_ts != ts {
         lv_time();
     }
     let now = lv_ts;
     if lv_below(3) == 0 {
-        lv_wcopy(lv_arg(0), lv_addr + lv_below(lv_naddr) * 32);
-        lv_wcopy(lv_arg(1), lv_b32 + lv_below(lv_nb32) * 32);
+        lv_wcopy(lv_arg(0), lv_addrw(lv_below(lv_naddr)));
+        lv_wcopy(lv_arg(1), lv_b32w(lv_below(lv_nb32)));
         lv_externs2(gn_inc, 0);
         lv_op(gn_inc, 0);
         lv_cells();
@@ -106,26 +113,26 @@ fn gen_nonce_step(step: u64) -> u64 {
     }
     lv_wzero(lv_arg(0));
     if lv_below(16) != 0 {
-        lv_wcopy(lv_arg(0), lv_b32 + (1 + lv_below(7)) * 32);
+        lv_wcopy(lv_arg(0), lv_b32w(1 + lv_below(7)));
     }
     let k = lv_below(12);
-    let vb = now + 1 + lv_below(300);
+    let vb = lv_add(lv_add(now, 1), lv_below(300));
     if k == 0 {
         vb = now;
     } else if k == 1 {
-        vb = now - 1;
+        vb = lv_sub(now, 1);
     } else if k == 2 {
-        vb = now + 300;
+        vb = lv_add(now, 300);
     } else if k == 3 {
-        vb = now + 301;
+        vb = lv_add(now, 301);
     } else if k == 4 {
-        vb = now + 1;
+        vb = lv_add(now, 1);
     } else if k == 5 {
         vb = U64_MAX;
     } else if k == 6 {
         vb = 0;
     } else if k == 7 {
-        vb = now + 299;
+        vb = lv_add(now, 299);
     }
     lv_wsmall(lv_arg(1), vb);
     // WITNESS: idx (the ring pointer) is the reference's.
@@ -136,4 +143,3 @@ fn gen_nonce_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
-@legacy;

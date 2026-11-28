@@ -19,13 +19,13 @@ var gzv_verify: u64;
 var gzv_seed: u64;
 
 fn gen_zone_verifier_init() -> u64 {
-    lv_wzero(rq_w);
+    lv_wzero(lv_rqw(0));
     let i = 0;
     while i < 6 fuel 8 {
-        store8(rq_w + i, gzv_msgs[i]);
+        lv_st8(lv_rqw(0), i, gzv_msgs[i]);
         i = i + 1;
     }
-    gzv_verify = lv_need_op_w(rq_w);
+    gzv_verify = lv_need_op_w(lv_rqw(0));
     return 0;
 }
 
@@ -43,9 +43,9 @@ fn gen_zone_verifier_start(seed: u64) -> u64 {
 fn gen_zone_verifier_step(step: u64) -> u64 {
     let s = lv_below(lv_naddr);
     if lv_below(5) < 3 {
-        s = 5 + lv_below(3);
+        s = 5 + lv_below(3) % 3;
     }
-    lv_wcopy(lv_arg(0), lv_addr + s * 32);
+    lv_wcopy(lv_arg(0), lv_addrw(s));
     let z = lv_below(lv_npol);
     if s >= 5 && lv_below(4) != 0 {
         z = 1;
@@ -55,7 +55,7 @@ fn gen_zone_verifier_step(step: u64) -> u64 {
             z = 7;
         }
     }
-    lv_wcopy(lv_arg(1), lv_pol + z * 32);
+    lv_wcopy(lv_arg(1), lv_polw(z));
     let c = lv_below(10);
     let config = lv_below(5);
     if c < 4 {
@@ -77,4 +77,3 @@ fn gen_zone_verifier_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
-@legacy;
