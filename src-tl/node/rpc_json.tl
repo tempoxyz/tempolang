@@ -153,6 +153,19 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
     return rj_b(hex_nib(d));
 }
 
+// Four bytes (the low 32 bits of v, the first in the low byte) as eight
+// lower-case hex digits, the first byte's high digit in the low byte:
+// branch-free SWAR (each byte's nibbles spread into a 16-bit lane, then
+// '0' + d, plus 39 where d > 9: d + 0x76 has its top bit set exactly then).
+@total fn rj_hex4(v: u64) -> u64 {
+    let x = v & 4294967295;
+    x = (x | (x << 16)) & 281470681808895;
+    x = (x | (x << 8)) & 71777214294589695;
+    let nb = ((x >> 4) & 4222189076152335) | ((x & 4222189076152335) << 8);
+    let gt = (wadd(nb, 8536140394893047414) >> 7) & 72340172838076673;
+    return wadd(wadd(nb, 3472328296227680304), wmul(gt, 39));
+}
+
 // "0x" + the n bytes at a, as data (every byte, leading zeros kept).
 // The guard before the loop keeps q + 2 below RJ_CAP - 16 for every
 // digit pair; the one in the loop never fires and states it for the checker.
@@ -169,6 +182,18 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
     store8(m + o + 2, 'x');
     let q = o + 3;
     let i = 0;
+    while i < n && n - i >= 8 fuel 268435456 {
+        // eight bytes a step (rj_hex4); never taken: the guard before the
+        // loop keeps q + 16 below RJ_CAP - 16
+        if q >= RJ_CAP - 32 {
+            break;
+        }
+        let v = load64(a + i);
+        store64(m + q, rj_hex4(v));
+        store64(m + q + 8, rj_hex4(v >> 32));
+        q = q + 16;
+        i = i + 8;
+    }
     while i < n fuel 268435456 {
         if q >= RJ_CAP - 16 {
             break;
