@@ -571,6 +571,9 @@ fn main() -> u64 {
         flush();
         return 2;
     }
+    // A sugared program (tip20_core.tl is written in tl-ledger's Rust-style
+    // sugar) is mutated as the plain program it stands for (lex.tl dsl_run).
+    dsl_run();
     cn_nbase = len;
     cn_base = arena_alloc(len + 1);
     let i = 0;

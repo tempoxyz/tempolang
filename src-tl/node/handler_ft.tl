@@ -18,7 +18,7 @@ const HD_FT = 1;
 const HD_FT_BYTES = 256;
 var hd_ft_b: u64;
 
-@span(return, HD_FT_BYTES) fn hd_ftb() -> u64 {
+#[span(return, HD_FT_BYTES)] fn hd_ftb() -> u64 {
     if hd_ft_b == 0 {
         hd_ft_b = nd_alloc(HD_FT_BYTES);
     }
@@ -58,17 +58,17 @@ const HD_FTC_S7 = 2;       // the token's slot 7 (transfer_policy_id)
 const HD_FTC_BIND = 3;     // the registry's token_transfer_policies[token]
 const HD_FTC_BFM = 4;      // the token's balances[fee manager]
 const HD_FTC_COLL = 5;     // the fee manager's collected_fees[coinbase][token]
-@cache(Sx) var hd_ftc_e: [SxEnt; 6];   // entry + 1, 0 none
-@cache(Sx) var hd_ftc_tv: u64;   // 1: the token group is for the token at hd_ftcb()
-@cache(Sx) var hd_ftc_cv: u64;   // 1: collected_fees is for the coinbase at hd_ftcb() + 32
-@cache(Sx) var hd_fts_e: SxEnt;  // balances[holder] in token: entry + 1
+#[cache('Sx)] var hd_ftc_e: [SxEnt<'Sx>; 6];   // entry + 1, 0 none
+#[cache('Sx)] var hd_ftc_tv: u64;   // 1: the token group is for the token at hd_ftcb()
+#[cache('Sx)] var hd_ftc_cv: u64;   // 1: collected_fees is for the coinbase at hd_ftcb() + 32
+#[cache('Sx)] var hd_fts_e: SxEnt<'Sx>;  // balances[holder] in token: entry + 1
 
 // 128 bytes: the token (0..20), the coinbase (32..52), hd_fts's token
 // (64..84) and holder (96..116).
 const HD_FTC_BYTES = 128;
 var hd_ftc_b: u64;
 
-@span(return, HD_FTC_BYTES) fn hd_ftcb() -> u64 {
+#[span(return, HD_FTC_BYTES)] fn hd_ftcb() -> u64 {
     if hd_ftc_b == 0 {
         hd_ftc_b = nd_alloc(HD_FTC_BYTES);
     }
@@ -76,13 +76,13 @@ var hd_ftc_b: u64;
     return hd_ftc_b;
 }
 
-@pre(c < HD_FTC_N) fn hd_ftc_drop(c: u64) -> u64 {
+#[pre(c < HD_FTC_N)] fn hd_ftc_drop(c: u64) -> u64 {
     hd_ftc_e[c] = 0;
     return 0;
 }
 
 // The token group (and collected_fees) for token tok20.
-@span(tok20, 20) fn hd_ftc_tok(tok20: u64) -> u64 {
+#[span(tok20, 20)] fn hd_ftc_tok(tok20: u64) -> u64 {
     let b = hd_ftcb();
     if hd_ftc_tv == 0 || hd_eqs(b, tok20, 20) == 0 {
         hd_ftc_drop(HD_FTC_CUR);
@@ -98,7 +98,7 @@ var hd_ftc_b: u64;
 }
 
 // collected_fees for coinbase cb20.
-@span(cb20, 20) fn hd_ftc_cb(cb20: u64) -> u64 {
+#[span(cb20, 20)] fn hd_ftc_cb(cb20: u64) -> u64 {
     let b = hd_ftcb();
     if hd_ftc_cv == 0 || hd_eqs(b + 32, cb20, 20) == 0 {
         hd_ftc_drop(HD_FTC_COLL);
@@ -114,7 +114,7 @@ var hd_ftc_b: u64;
 // under TL_PARX); e. A hook is skipped only where its own first test
 // returns at once (exec/tempo.tl tp_hit_acct: tp_apend[i] == 0;
 // tp_hit_slot_pre: px_rec != 1 and tp_spend[e] == 0).
-fn hd_ftg_hit(e: SxEnt) -> SxEnt {
+fn hd_ftg_hit(e: SxEnt<'Sx>) -> SxEnt<'Sx> {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
     }
@@ -133,7 +133,7 @@ fn hd_ftg_hit(e: SxEnt) -> SxEnt {
 
 // A kept entry + 1 (0: none): the entry, taken as hd_ent takes it, or
 // SX_MAXS: then the caller looks it up.
-fn hd_ftg_take(e1: SxEnt) -> SxEnt {
+fn hd_ftg_take(e1: SxEnt<'Sx>) -> SxEnt<'Sx> {
     if e1 == 0 || e1 > SX_MAXS {
         return SX_MAXS;
     }
@@ -142,11 +142,11 @@ fn hd_ftg_take(e1: SxEnt) -> SxEnt {
 
 // The kept entry of slot c (after the group's check of the key's inputs),
 // or SX_MAXS: then the caller looks it up and keeps it (hd_ftc_put).
-@pre(c < HD_FTC_N) fn hd_ftc_get(c: u64) -> SxEnt {
+#[pre(c < HD_FTC_N)] fn hd_ftc_get(c: u64) -> SxEnt<'Sx> {
     return hd_ftg_take(hd_ftc_e[c]);
 }
 
-@pre(c < HD_FTC_N) fn hd_ftc_put(c: u64, e: SxEnt) -> u64 {
+#[pre(c < HD_FTC_N)] fn hd_ftc_put(c: u64, e: SxEnt<'Sx>) -> u64 {
     if e < SX_MAXS {
         hd_ftc_e[c] = e + 1;
     }
@@ -155,7 +155,7 @@ fn hd_ftg_take(e1: SxEnt) -> SxEnt {
 
 // balances[holder h20] in token tok20, kept by the fee lane: the entry, or
 // SX_MAXS.
-@span(tok20, 20, h20, 20) fn hd_fts_get(tok20: u64, h20: u64) -> SxEnt {
+#[span(tok20, 20, h20, 20)] fn hd_fts_get(tok20: u64, h20: u64) -> SxEnt<'Sx> {
     let v = hd_fts_e;
     if v == 0 || v > SX_MAXS {
         return SX_MAXS;
@@ -167,7 +167,7 @@ fn hd_ftg_take(e1: SxEnt) -> SxEnt {
     return hd_ftg_take(v);
 }
 
-@span(tok20, 20, h20, 20) fn hd_fts_put(tok20: u64, h20: u64, e: SxEnt) -> u64 {
+#[span(tok20, 20, h20, 20)] fn hd_fts_put(tok20: u64, h20: u64, e: SxEnt<'Sx>) -> u64 {
     if e >= SX_MAXS {
         return 0;
     }
@@ -181,14 +181,14 @@ fn hd_ftg_take(e1: SxEnt) -> SxEnt {
 // ---- generation Sx's lookups: memoised per generation ----------------------
 // The address word of the NonceManager (0x4e4f4e4345 00..) and of the fee
 // manager (0xfeec 00..): limbs 0..2 (state.tl words, little-endian limbs).
-@stage(chain) const HD_FTG_NM1 = 0x4500000000000000;
-@stage(chain) const HD_FTG_NM2 = 0x4e4f4e43;
-@stage(chain) const HD_FTG_FM2 = 0xfeec0000;
+#[stage(chain)] const HD_FTG_NM1 = 0x4500000000000000;
+#[stage(chain)] const HD_FTG_NM2 = 0x4e4f4e43;
+#[stage(chain)] const HD_FTG_FM2 = 0xfeec0000;
 
 // The entry + 1 of slot (account word aw, key word kw) as state.tl's tables
 // hold it now, or 0 when there is none yet: sx_lookup's probe for the
 // account and sx_slookup's for the entry, without sx_slookup's create.
-@pure_in(Sx) @span(aw, 32, kw, 32) fn hd_ftg_find(aw: u64, kw: u64) -> SxEnt {
+#[pure_in('Sx)] #[span(aw, 32, kw, 32)] fn hd_ftg_find(aw: u64, kw: u64) -> SxEnt<'Sx> {
     let ah = sx_ahash_of(aw) & SX_AMASK;
     let ai = SX_MAXA;
     let p = 0;
@@ -236,7 +236,7 @@ fn hd_ftg_take(e1: SxEnt) -> SxEnt {
 var hd_ftg_s: [u8; 160];
 
 // The NonceManager's expiring_nonce_ring_ptr (slot 3): entry + 1, or 0.
-@pure_in(Sx) fn hd_ftg_ring() -> SxEnt {
+#[pure_in('Sx)] fn hd_ftg_ring() -> SxEnt<'Sx> {
     let s = bufaddr(hd_ftg_s);
     store64(s + 96, 0);
     store64(s + 104, HD_FTG_NM1);
@@ -252,7 +252,7 @@ var hd_ftg_s: [u8; 160];
 // The fee manager's validator_tokens[coinbase] (keccak256(pad32(coinbase) .
 // pad32(0)), as hd_map makes it), the coinbase as its address word's limbs
 // c0 c1 c2: entry + 1, or 0.
-@pure_in(Sx, keccak256) @stage(c0: block, c1: block, c2: block) fn hd_ftg_vt(c0: u64, c1: u64, c2: u64) -> SxEnt {
+#[pure_in('Sx, keccak256)] #[stage(c0: block, c1: block, c2: block)] fn hd_ftg_vt(c0: u64, c1: u64, c2: u64) -> SxEnt<'Sx> {
     let s = bufaddr(hd_ftg_s);
     store64(s, 0);
     store64(s + 8, bswap(c2));
@@ -276,7 +276,7 @@ var hd_ftg_s: [u8; 160];
 
 // Limb k (0..2) of the address word of the 20 bytes at a20 (w_from_be's
 // 20-byte form): the block's coinbase, read once per transaction.
-@stage(return: block) @span(a20, 20) fn hd_ftg_limb(a20: u64, k: u64) -> u64 {
+#[stage(return: block)] #[span(a20, 20)] fn hd_ftg_limb(a20: u64, k: u64) -> u64 {
     if k == 0 {
         return bswap(load64(a20 + 12));
     }
@@ -335,7 +335,7 @@ var hd_ftk_rb: u64;            // first ring pointer at hd_ftk_q, + 1 (0: none)
 var hd_ftk_hit: u64;           // stats: hashes taken (replay, seen, ring)
 var hd_ftk_nmk: u64;           // stats: records made
 
-@span(return, HD_FTK_RECB) fn hd_ftkr() -> u64 {
+#[span(return, HD_FTK_RECB)] fn hd_ftkr() -> u64 {
     if hd_ftk_r == 0 {
         hd_ftk_r = nd_mmap(HD_FTK_RECB);
     }
@@ -343,7 +343,7 @@ var hd_ftk_nmk: u64;           // stats: records made
     return hd_ftk_r;
 }
 
-@span(return, HD_FTK_PB) fn hd_ftkp() -> u64 {
+#[span(return, HD_FTK_PB)] fn hd_ftkp() -> u64 {
     if hd_ftk_p == 0 {
         hd_ftk_p = nd_mmap(HD_FTK_PB);
     }
@@ -351,7 +351,7 @@ var hd_ftk_nmk: u64;           // stats: records made
     return hd_ftk_p;
 }
 
-@span(return, HD_FTK_AB) fn hd_ftka() -> u64 {
+#[span(return, HD_FTK_AB)] fn hd_ftka() -> u64 {
     if hd_ftk_a == 0 {
         hd_ftk_a = nd_alloc(HD_FTK_AB);
     }
@@ -359,7 +359,7 @@ var hd_ftk_nmk: u64;           // stats: records made
     return hd_ftk_a;
 }
 
-@span(return, HD_FTK_QB) fn hd_ftkq() -> u64 {
+#[span(return, HD_FTK_QB)] fn hd_ftkq() -> u64 {
     if hd_ftk_q == 0 {
         hd_ftk_q = nd_alloc(HD_FTK_QB);
     }
@@ -368,13 +368,13 @@ var hd_ftk_nmk: u64;           // stats: records made
 }
 
 // Record k (k < HD_FTK_MAX).
-@span(return, HD_FTK_REC) @pre(k < HD_FTK_MAX) fn hd_ftk_rec(k: u64) -> u64 {
+#[span(return, HD_FTK_REC)] #[pre(k < HD_FTK_MAX)] fn hd_ftk_rec(k: u64) -> u64 {
     return mem_sl(hd_ftkr(), HD_FTK_RECB, k * HD_FTK_REC, HD_FTK_REC);
 }
 
 // The batch's m messages (each one's replay hash into its record), then
 // their records' seen slots (the record's first 64 bytes hashed into it).
-@pre(m <= HD_FTK_B) fn hd_ftk_run(m: u64) -> u64 {
+#[pre(m <= HD_FTK_B)] fn hd_ftk_run(m: u64) -> u64 {
     let a = hd_ftka();
     keccak256_many(m, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B);
     let i = 0;
@@ -394,7 +394,7 @@ var hd_ftk_nmk: u64;           // stats: records made
 // first 20 of each 32 bytes at snd (import.tl's imp_senders, IMP_MAX_TX * 32
 // bytes); px (imp_px_on) nonzero when some are not recovered yet (a TL_PAR
 // worker recovers them). Sets hd_hx_t0 and hd_hx_n, then the records.
-@span(snd, HD_FTK_SB) fn hd_ftk_block(t0: u64, n: u64, snd: u64, px: u64) -> u64 {
+#[span(snd, HD_FTK_SB)] fn hd_ftk_block(t0: u64, n: u64, snd: u64, px: u64) -> u64 {
     hd_hx_t0 = t0;
     hd_hx_n = n;
     hd_ftk_n = 0;
@@ -470,7 +470,7 @@ var hd_ftk_nmk: u64;           // stats: records made
 
 // hd_aa's replay hash of pool slot tx from sender snd20 into out32 when
 // this block's record holds it: 1; else 0, nothing written.
-@span(snd20, 20, out32, 32) fn hd_ftk_hh(tx: u64, snd20: u64, out32: u64) -> u64 {
+#[span(snd20, 20, out32, 32)] fn hd_ftk_hh(tx: u64, snd20: u64, out32: u64) -> u64 {
     hd_ftk_cur = 0;
     let n = hd_ftk_n;
     let t0 = hd_ftk_t0;
@@ -493,7 +493,7 @@ var hd_ftk_nmk: u64;           // stats: records made
 
 // The seen slot of hash hh into out32 when the record hd_ftk_hh last took
 // is hh's: 1; else 0, nothing written.
-@span(hh, 32, out32, 32) fn hd_ftk_seen(hh: u64, out32: u64) -> u64 {
+#[span(hh, 32, out32, 32)] fn hd_ftk_seen(hh: u64, out32: u64) -> u64 {
     let c = hd_ftk_cur;
     if c == 0 || c > HD_FTK_MAX {
         return 0;
@@ -510,7 +510,7 @@ var hd_ftk_nmk: u64;           // stats: records made
 // The ring slot of pointer ptr (below 2^32: hd_ftn_mark's ring pointer is a
 // u32) into out32: keccak256(pad32(ptr) || pad32(HD_RING)), hashed
 // HD_FTK_RN at a time.
-@span(out32, 32) fn hd_ftk_ring(ptr: u64, out32: u64) -> u64 {
+#[span(out32, 32)] fn hd_ftk_ring(ptr: u64, out32: u64) -> u64 {
     if ptr >= 4294967296 { exit(99); }
     let o = HD_FTK_RN;
     let b = hd_ftk_rb;
@@ -549,7 +549,7 @@ var hd_ftk_nmk: u64;           // stats: records made
 // The NonceManager slot k32's state.tl entry, read as hd_sload reads it
 // (looked up, made and loaded when new, then the slot and the account
 // warmed): the entry, below SX_MAXS.
-@grant(rawstate) @effect(txstate) @span(k32, 32) fn hd_ftn_ent(k32: u64) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] #[span(k32, 32)] fn hd_ftn_ent(k32: u64) -> u64 {
     if hd_a_nonce == 0 { exit(99); }   // hd_aa_init allocated it
     let e = hd_ent(hd_a_nonce, k32);
     if e >= SX_MAXS {
@@ -561,7 +561,7 @@ var hd_ftk_nmk: u64;           // stats: records made
 
 // Entry e takes word w, as hd_sstore writes it (journaled, only when it
 // changes the value).
-@grant(rawstate) @effect(txstate) fn hd_ftn_set(e: u64, w: u64) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] fn hd_ftn_set(e: u64, w: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
     }
@@ -574,7 +574,7 @@ var hd_ftk_nmk: u64;           // stats: records made
 // The slot of expiring_nonce_seen[k32] (32 bytes) into out32:
 // keccak256(k32 || pad32(HD_SEEN)), as hd_map derives it, without its memo
 // (a replay hash is new every time), noted (node/handler.tl hd_seen_note).
-@span(out32, 32, k32, 32, b, 64) fn hd_ftn_seen_slot(out32: u64, k32: u64, b: u64) -> u64 {
+#[span(out32, 32, k32, 32, b, 64)] fn hd_ftn_seen_slot(out32: u64, k32: u64, b: u64) -> u64 {
     hd_copy(b, k32, 32);
     hd_u64_32(b + 32, HD_SEEN);
     if hd_ftk_seen(k32, out32) == 0 {
@@ -590,7 +590,7 @@ var hd_ftk_nmk: u64;           // stats: records made
 // the same order, each slot looked up once. 0 when marked; otherwise
 // nonzero (the window, a replay, a full ring or a stored word that does
 // not fit its cell), with nothing written, as the generated op's errors.
-@grant(rawstate) @effect(txstate) @span(hh, 32) fn hd_ftn_mark(hh: u64, vb: u64, now: u64) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] #[span(hh, 32)] fn hd_ftn_mark(hh: u64, vb: u64, now: u64) -> u64 {
     let b = hd_ftb();
     let k = b + 64;
     let w = b + 128;
@@ -673,12 +673,12 @@ var hd_ftk_nmk: u64;           // stats: records made
 // transfer lane took.
 var hd_ft_c: [u64; 4];
 
-@total @pre(k < 4) fn hd_ft_count(k: u64) -> u64 {
+#[total] #[pre(k < 4)] fn hd_ft_count(k: u64) -> u64 {
     hd_ft_c[k] = wadd(hd_ft_c[k], 1);
     return 0;
 }
 
-@total @pre(k < 4) fn hd_ft_take(k: u64) -> u64 {
+#[total] #[pre(k < 4)] fn hd_ft_take(k: u64) -> u64 {
     let v = hd_ft_c[k];
     hd_ft_c[k] = 0;
     return v;
@@ -703,10 +703,10 @@ var hd_ft_c: [u64; 4];
 // hd_fr (resolve_fee_context's read log) is left empty: only hd_exec_tx's
 // non-0x76 path and simulations replay it, and they resolve generically.
 var hd_ftf_on: u64;   // 1: hd_ftf_resolve took this tx; 2: hd_ftf_pre collected its fee
-@cache(Sx) var hd_ftf_eb: SxEnt;   // entry: balances[payer] in the fee token
-@cache(Sx) var hd_ftf_ec: SxEnt;   // entry: the fee token's currency (slot 4)
-@cache(Sx) var hd_ftf_ev: SxEnt;   // entry: the fee manager's validator_tokens[coinbase]
-@cache(Sx) var hd_ftf_ef: SxEnt;   // entry: balances[fee manager] in the fee token
+#[cache('Sx)] var hd_ftf_eb: SxEnt<'Sx>;   // entry: balances[payer] in the fee token
+#[cache('Sx)] var hd_ftf_ec: SxEnt<'Sx>;   // entry: the fee token's currency (slot 4)
+#[cache('Sx)] var hd_ftf_ev: SxEnt<'Sx>;   // entry: the fee manager's validator_tokens[coinbase]
+#[cache('Sx)] var hd_ftf_ef: SxEnt<'Sx>;   // entry: balances[fee manager] in the fee token
 
 // 256 bytes of scratch: the payer's balance slot (0..32), the fee manager's
 // (32..64), a key (64..96), a value's 32 bytes (96..128), two words
@@ -715,7 +715,7 @@ const HD_FTF_BYTES = 256;
 var hd_ftf_b: u64;
 var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or inferred)
 
-@span(return, 32) fn hd_ftc_named() -> u64 {
+#[span(return, 32)] fn hd_ftc_named() -> u64 {
     if hd_ftf_t == 0 {
         hd_ftf_t = nd_alloc(32);
     }
@@ -723,7 +723,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
     return hd_ftf_t;
 }
 
-@span(return, HD_FTF_BYTES) fn hd_ftfb() -> u64 {
+#[span(return, HD_FTF_BYTES)] fn hd_ftfb() -> u64 {
     if hd_ftf_b == 0 {
         hd_ftf_b = nd_alloc(HD_FTF_BYTES);
     }
@@ -733,7 +733,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 
 // Slot k32 of a20 as hd_sload reads it (looked up, loaded when new, the
 // slot and its account warmed): the entry, below SX_MAXS.
-@grant(rawstate) @effect(txstate) @span(a20, 20, k32, 32) fn hd_ftf_ent(a20: u64, k32: u64) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] #[span(a20, 20, k32, 32)] fn hd_ftf_ent(a20: u64, k32: u64) -> u64 {
     let e = hd_ent(a20, k32);
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
@@ -744,7 +744,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 
 // Entry e's value: big-endian into out32 (hd_ftf_be), or as a word into w
 // (hd_ftf_word).
-@grant(rawstate) @effect(txstate) @span(out32, 32) fn hd_ftf_be(e: u64, out32: u64) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] #[span(out32, 32)] fn hd_ftf_be(e: u64, out32: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
     }
@@ -752,7 +752,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
     return 0;
 }
 
-@grant(rawstate) @effect(txstate) @span(w, 32) fn hd_ftf_word(w: u64, e: u64) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] #[span(w, 32)] fn hd_ftf_word(w: u64, e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
     }
@@ -764,7 +764,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // maxw: 0 not taken (run both generically); 1 resolved and covered (both
 // IF_OK); 2 the payer's balance is below max_fee (hd_fee_check's
 // IF_INVALID, hd_fc_last 3).
-@grant(rawstate) @effect(txstate) fn hd_ftf_resolve(tx: u64, sender20: u64, maxw: AmountW) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] fn hd_ftf_resolve(tx: u64, sender20: u64, maxw: AmountW) -> u64 {
     hd_ftf_on = 0;
     if px_rec != 0 || hd_rpc != 0 || HD_FCDEBUG != 0 || gas_tempo < Fork.T9 {
         return 0;
@@ -849,7 +849,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // hd_fee_pre(coll) after hd_ftf_resolve took the tx: 0 collected, 1 the
 // transaction is invalid (FeeTokenPaused, or the balance below coll), as
 // hd_fee_pre returns; 2 not taken (run hd_fee_pre).
-@grant(rawstate) @effect(txstate) fn hd_ftf_pre(cok: AaChainOk, coll: AmountW) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] fn hd_ftf_pre(cok: AaChainOk, coll: AmountW) -> u64 {
     if hd_ftf_on != 1 {
         return 2;
     }
@@ -978,7 +978,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // 1 not taken (run hd_fee_post). The batch may have moved either balance;
 // each is read again from its entry, and the validator token must still be
 // the fee token.
-@grant(rawstate) @effect(txstate) @span(env, BE_SIZE) fn hd_ftf_post(actual: AmountW, coll: AmountW, env: u64) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] #[span(env, BE_SIZE)] fn hd_ftf_post(actual: AmountW, coll: AmountW, env: u64) -> u64 {
     if hd_ftf_on != 2 {
         return 1;
     }
@@ -1088,7 +1088,7 @@ var hd_ftt_k: u64;       // 1: the constants are written
 var hd_ftt_rf: u64;      // hd_ftt_sg's refund
 var hd_ftt_n: u64;       // calls the lane ran (stats)
 
-@span(return, HD_FTT_BYTES) fn hd_fttb() -> u64 {
+#[span(return, HD_FTT_BYTES)] fn hd_fttb() -> u64 {
     if hd_ftt_b == 0 {
         hd_ftt_b = nd_alloc(HD_FTT_BYTES);
     }
@@ -1097,7 +1097,7 @@ var hd_ftt_n: u64;       // calls the lane ran (stats)
 }
 
 // The constants: TIP403Registry 0x403c00.. and the Transfer topic.
-@span(b, HD_FTT_BYTES) fn hd_ftt_init(b: u64) -> u64 {
+#[span(b, HD_FTT_BYTES)] fn hd_ftt_init(b: u64) -> u64 {
     hd_zero(b, HD_FTT_BYTES);
     hd_put64be(b + 32, 0x403c000000000000);
     hd_put64be(b + 256, 0xddf252ad1be2c89b);
@@ -1110,7 +1110,7 @@ var hd_ftt_n: u64;       // calls the lane ran (stats)
 
 // The entry of slot k32 of a20 as np_sload's hd_ent finds it (made and
 // loaded when new to the block), not warmed: below SX_MAXS.
-@grant(rawstate) @effect(txstate) @span(a20, 20, k32, 32) fn hd_ftt_ent(a20: u64, k32: u64) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] #[span(a20, 20, k32, 32)] fn hd_ftt_ent(a20: u64, k32: u64) -> u64 {
     let e = hd_ent(a20, k32);
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
@@ -1202,7 +1202,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
 
 // np_sstore of word val to entry e (warm, nonzero to nonzero or zero to
 // zero: no TIP-1060 credit): its gas, refund and journaled write.
-@grant(rawstate) @effect(txstate) fn hd_ftt_sst(e: u64, val: u64) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] fn hd_ftt_sst(e: u64, val: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
     }
@@ -1220,7 +1220,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
 // The call of sender si into account t with calldata d[0..n] and gas (env
 // and now: hd_aa's block env and timestamp): the frame status with ev_r_*
 // set as ev_precompile leaves them, or HD_FTT_NO with nothing done.
-@grant(rawstate) @effect(txstate) @span(d, n) fn hd_ftt_call(t: u64, si: u64, d: u64, n: u64, gas: Gas, env: u64, now: u64) -> u64 {
+#[grant(rawstate)] #[effect(txstate)] #[span(d, n)] fn hd_ftt_call(t: u64, si: u64, d: u64, n: u64, gas: Gas, env: u64, now: u64) -> u64 {
     // ---- the shape and the context, from what is at hand
     if n != 68 || t >= SX_MAXA || si >= SX_MAXA {
         return HD_FTT_NO;
@@ -1607,7 +1607,7 @@ fn hd_ftp_check(tx: u64) -> u64 {
 // ((x & 0x7f..7f) + 0x7f..7f) | x (each byte's sum is at most 0xfe, so no
 // byte carries into the next), the zero bytes' marks summed by the
 // multiply (at most 8, in the top byte).
-@total @span(a, n) @pre(n <= 16777216) fn hd_ft_tokens(a: u64, n: u64) -> u64 {
+#[total] #[span(a, n)] #[pre(n <= 16777216)] fn hd_ft_tokens(a: u64, n: u64) -> u64 {
     let z = 0;
     let i = 0;
     while i < n && n - i >= 8 fuel 2097152 {
@@ -1657,7 +1657,7 @@ fn hd_ftp_check(tx: u64) -> u64 {
 // untouched live precompile account is not written back unchanged.
 // Recording, parallel, traced, RPC and list-less runs take the generic one.
 var hd_ftw_l: [u64; 65];
-@range(65) var hd_ftw_n: u64;
+#[range(65)] var hd_ftw_n: u64;
 
 fn hd_ftw_warm() -> u64 {
     hd_ftw_n = 0;
@@ -1711,7 +1711,7 @@ const HD_BL_B = 2621440;     // HD_BL_N * 40
 var hd_bl_c: u64;
 var hd_bl_h: [u8; 32];
 
-@span(return, HD_BL_B) fn hd_blc() -> u64 {
+#[span(return, HD_BL_B)] fn hd_blc() -> u64 {
     if hd_bl_c == 0 {
         hd_bl_c = nd_mmap(HD_BL_B);
     }
@@ -1719,7 +1719,7 @@ var hd_bl_h: [u8; 32];
     return hd_bl_c;
 }
 
-@span(bl, 256) fn hd_bl_zero(bl: u64) -> u64 {
+#[span(bl, 256)] fn hd_bl_zero(bl: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         store64(bl + 32 * i, 0);
@@ -1741,7 +1741,7 @@ const HD_TT3 = 0xefb323f54d5af528;
 var hd_bl_mt: u64;
 
 // Sets the three bloom bits packed in m (11 bits each) in bl.
-@span(bl, 256) fn hd_bl_bits(bl: u64, m: u64) -> u64 {
+#[span(bl, 256)] fn hd_bl_bits(bl: u64, m: u64) -> u64 {
     let b0 = m & 2047;
     let b1 = (m >> 11) & 2047;
     let b2 = (m >> 22) & 2047;
@@ -1762,7 +1762,7 @@ fn hd_bl_at(k0: u64, k1: u64, k2: u64, k3: u64) -> u64 {
 
 // The packed indices of the item (n bytes at a, its words k0..k3) from its
 // hash, kept in hd_bl's entry at offset o.
-@span(a, n) fn hd_bl_fill(a: u64, n: u64, o: u64, k0: u64, k1: u64, k2: u64, k3: u64) -> u64 {
+#[span(a, n)] fn hd_bl_fill(a: u64, n: u64, o: u64, k0: u64, k1: u64, k2: u64, k3: u64) -> u64 {
     let hb = bufaddr(hd_bl_h);
     keccak256(a, n, hb);
     let m = (n << 33) | (((load8(hb) << 8) | load8(hb + 1)) & 2047) | ((((load8(hb + 2) << 8) | load8(hb + 3)) & 2047) << 11) | ((((load8(hb + 4) << 8) | load8(hb + 5)) & 2047) << 22);
@@ -1777,7 +1777,7 @@ fn hd_bl_at(k0: u64, k1: u64, k2: u64, k3: u64) -> u64 {
 }
 
 // An address's (20 bytes at a) bloom bits ORed into bl.
-@span(bl, 256, a, 20) fn hd_bl_a20(bl: u64, a: u64) -> u64 {
+#[span(bl, 256, a, 20)] fn hd_bl_a20(bl: u64, a: u64) -> u64 {
     let k0 = load64(a);
     let k1 = load64(a + 8);
     let k2 = load64(a + 12);
@@ -1792,7 +1792,7 @@ fn hd_bl_at(k0: u64, k1: u64, k2: u64, k3: u64) -> u64 {
 }
 
 // A word's (32 bytes at a: a topic) bloom bits ORed into bl.
-@span(bl, 256, a, 32) fn hd_bl_w32(bl: u64, a: u64) -> u64 {
+#[span(bl, 256, a, 32)] fn hd_bl_w32(bl: u64, a: u64) -> u64 {
     let k0 = load64(a);
     let k1 = load64(a + 8);
     let k2 = load64(a + 24);
@@ -1815,7 +1815,7 @@ fn hd_bl_at(k0: u64, k1: u64, k2: u64, k3: u64) -> u64 {
 }
 
 // Log k's address and topics (its record, logs.tl) into bl.
-@span(bl, 256) fn hd_bl_log(bl: u64, k: u64) -> u64 {
+#[span(bl, 256)] fn hd_bl_log(bl: u64, k: u64) -> u64 {
     let o = lg_ro(k);
     if o >= LG_RTOP { exit(99); }
     let ntop = load64(mem_sl(lg_h(), LG_HEAP, o, 24) + 8);

@@ -30,90 +30,90 @@
 // events, rewards.
 
 ledger tip20_core;
-
-state balance: map[address] u256;
-state allowance: map[address][address] u256;
-state total_supply: u256;
-state supply_cap: u256;
-
+state {
+    balance: Map<Address, U256>,
+    allowance: Map<Address, Map<Address, U256>>,
+    total_supply: U256,
+    supply_cap: U256,
+}
 // Recipient::validate: the target is zero or carries the TIP-20 prefix.
-extern invalid_recipient: map[address] bool;
+extern invalid_recipient: Map<Address, Bool>;
 
 invariant cap_bound: supply_cap <= max_u128;
 invariant supply_bound: total_supply <= supply_cap;
 invariant conserve: sum(balance) == total_supply;
 
-// The facts clauses (docs/HILLCLIMB.md, "Implemented: facts") state what
-// the node's fast paths rely on, and tlc check proves them: every key is
-// a function of calldata (depth 0), balances are deltas whose debit window
-// is its guard, and every balance fits in 128 bits (cap_bound, supply_bound
-// and conserve bound every write). The checker, gen0 and the backends
-// ignore them otherwise.
-op transfer(from: address, to: address, amount: u256)
-    facts {
-        footprint depth 0: balance[from], balance[to], invalid_recipient[to];
-        algebra balance[from] delta window amount;
-        algebra balance[to] delta;
-        cost sload 3, sstore 2, keccak 2;
-        width balance u128;
-    }
-{
-    require !invalid_recipient[to] else InvalidRecipient;
-    require amount <= balance[from] else InsufficientBalance;
+// Written in tl-ledger's Rust-style sugar (docs/HILLCLIMB.md, "Implemented:
+// sugar"): tlc desugar prints the plain program. The #[facts] attributes
+// ("Implemented: facts") state what the node's fast paths rely on, and tlc
+// check proves them: every key is a function of calldata (depth 0), balances
+// are deltas whose debit window is its guard, and every balance fits in 128
+// bits (cap_bound, supply_bound and conserve bound every write).
+// transfer: debit the sender, then credit the recipient.
+#[facts {
+    footprint depth 0: balance[from], balance[to], invalid_recipient[to];
+    algebra balance[from] delta window amount;
+    algebra balance[to] delta;
+    cost sload 3, sstore 2, keccak 2;
+    width balance u128;
+}]
+pub fn transfer(from: Address, to: Address, amount: U256) {
+    require!(!invalid_recipient[to], InvalidRecipient);
+    require!(amount <= balance[from], InsufficientBalance);
     balance[from] -= amount;
     balance[to] += amount;
 }
 
-op mint(to: address, amount: u256)
-    facts {
-        footprint depth 0: balance[to], total_supply, supply_cap, invalid_recipient[to];
-        algebra total_supply delta cap max_u256 - amount, cap supply_cap - amount;
-        algebra supply_cap read;
-        algebra balance[to] delta;
-        cost sload 5, sstore 2, keccak 1;
-        width balance u128;
-        width total_supply u128;
-    }
-{
-    require !invalid_recipient[to] else InvalidRecipient;
-    require amount <= max_u256 - total_supply else UnderOverflow;
-    require amount <= supply_cap - total_supply else SupplyCapExceeded;
+// mint: raise the supply within the cap, then credit the recipient.
+#[facts {
+    footprint depth 0: balance[to], total_supply, supply_cap, invalid_recipient[to];
+    algebra total_supply delta cap max_u256 - amount, cap supply_cap - amount;
+    algebra supply_cap read;
+    algebra balance[to] delta;
+    cost sload 5, sstore 2, keccak 1;
+    width balance u128;
+    width total_supply u128;
+}]
+pub fn mint(to: Address, amount: U256) {
+    require!(!invalid_recipient[to], InvalidRecipient);
+    require!(amount <= max_u256 - total_supply, UnderOverflow);
+    require!(amount <= supply_cap - total_supply, SupplyCapExceeded);
     total_supply += amount;
     balance[to] += amount;
 }
 
-op burn(from: address, amount: u256)
-    facts {
-        footprint depth 0: balance[from], total_supply;
-        algebra balance[from] delta window amount;
-        algebra total_supply delta;
-        cost sload 3, sstore 2, keccak 1;
-        width balance u128;
-        width total_supply u128;
-    }
-{
-    require amount <= balance[from] else InsufficientBalance;
+// burn: debit the holder, then lower the supply.
+#[facts {
+    footprint depth 0: balance[from], total_supply;
+    algebra balance[from] delta window amount;
+    algebra total_supply delta;
+    cost sload 3, sstore 2, keccak 1;
+    width balance u128;
+    width total_supply u128;
+}]
+pub fn burn(from: Address, amount: U256) {
+    require!(amount <= balance[from], InsufficientBalance);
     balance[from] -= amount;
     total_supply -= amount;
 }
 
-op approve(owner: address, spender: address, amount: u256) {
+pub fn approve(owner: Address, spender: Address, amount: U256) {
     allowance[owner][spender] = amount;
 }
 
-op transfer_from(spender: address, from: address, to: address, amount: u256)
-    facts {
-        footprint depth 0: allowance[from][spender], balance[from], balance[to], invalid_recipient[to];
-        algebra allowance[from][spender] exact;
-        algebra balance[from] delta window amount;
-        algebra balance[to] delta;
-        cost sload 6, sstore 3, keccak 4;
-        width balance u128;
-    }
-{
-    require !invalid_recipient[to] else InvalidRecipient;
-    require amount <= allowance[from][spender] else InsufficientAllowance;
-    require amount <= balance[from] else InsufficientBalance;
+// transfer_from: consume the allowance (max_u256 is infinite), then transfer.
+#[facts {
+    footprint depth 0: allowance[from][spender], balance[from], balance[to], invalid_recipient[to];
+    algebra allowance[from][spender] exact;
+    algebra balance[from] delta window amount;
+    algebra balance[to] delta;
+    cost sload 6, sstore 3, keccak 4;
+    width balance u128;
+}]
+pub fn transfer_from(spender: Address, from: Address, to: Address, amount: U256) {
+    require!(!invalid_recipient[to], InvalidRecipient);
+    require!(amount <= allowance[from][spender], InsufficientAllowance);
+    require!(amount <= balance[from], InsufficientBalance);
     if allowance[from][spender] != max_u256 {
         allowance[from][spender] -= amount;
     }
@@ -121,11 +121,12 @@ op transfer_from(spender: address, from: address, to: address, amount: u256)
     balance[to] += amount;
 }
 
-op set_supply_cap(cap: u256) {
-    require cap >= total_supply else InvalidSupplyCap;
-    require cap <= max_u128 else SupplyCapExceeded;
+pub fn set_supply_cap(cap: U256) {
+    require!(cap >= total_supply, InvalidSupplyCap);
+    require!(cap <= max_u128, SupplyCapExceeded);
     supply_cap = cap;
 }
+
 
 // Node bindings (gen0 makes node/pc_lg_tip20_core.tl from them; the
 // checker, interpreter and prover skip them): _transfer to a nonzero
