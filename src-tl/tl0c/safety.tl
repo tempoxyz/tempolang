@@ -5134,6 +5134,39 @@ fn sf_sys_ok(base: u64) -> u64 {
 }
 
 // A call after "(": its arguments, cost and sites; rlo/rhi its result.
+// The wide forms vcopy(d, s, n), vzero(d, n), viszero(a, n) and veq(a, b,
+// n) (lex.tl; gen.tl t0_vop) touch the n bytes at each address argument,
+// n their last argument: gen.tl compiles only a number or const in
+// 16..256 there, so n is that value exactly here. Each address must hold n
+// bytes in a region (tl0c/region.tl rg_raw, as load64's 8), else it is a
+// raw access (sf_raw: a violation in a checked function).
+fn sf_vop(n: u64, base: u64, na: u64, line: u64) -> u64 {
+    let two = n == S_VCOPY || n == S_VEQ;
+    let want = 2;
+    if two {
+        want = 3;
+    }
+    if na != want {
+        sf_raw(line);
+        return 0;
+    }
+    let k = base + na - 1;
+    if k >= SF_ARGS {
+        fail_at(1, 0);
+    }
+    let w = sf_ash[k];
+    if sf_asl[k] != w || w < 16 || w > 256 {
+        sf_raw(line);
+        return 0;
+    }
+    if rg_raw(base, w) == 0 {
+        sf_raw(line);
+    } else if two && rg_raw(base + 1, w) == 0 {
+        sf_raw(line);
+    }
+    return 0;
+}
+
 fn sf_call(n: u64) -> u64 {
     return sf_call_d(ASM_MAX_DEPTH, n);
 }
@@ -5377,6 +5410,11 @@ fn sf_call(n: u64) -> u64 {
         sf_pv_note(a1 <= 255, 0);
         if rg_raw(base, 1) == 0 {
             sf_raw(line);
+        }
+    } else if n == S_VCOPY || n == S_VZERO || n == S_VISZERO || n == S_VEQ {
+        sf_vop(n, base, na, line);
+        if n == S_VISZERO || n == S_VEQ {
+            sf_rhi = 1;
         }
     } else if (n == S_LOAD64 || n == S_STORE64) && rg_raw(base, 8) {
         // Inside a region (tl0c/region.tl).
