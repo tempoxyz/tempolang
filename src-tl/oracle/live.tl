@@ -1357,10 +1357,6 @@ fn lv_init(wfd: u64, rfd: u64, rec: u64) -> u64 {
     return 0;
 }
 
-@trusted("calls interp.tl's interp_reset until interp.tl is checked by the compiler swarm") fn lv_interp_reset() -> u64 {
-    return interp_reset();
-}
-
 // One seed: steps steps on fork. Prints "live: T<fork> seed <seed>: N
 // ops (K ok), M matched, D divergences, E env, P permits (Q ok), T times".
 fn lv_seed(fork: u64, seed: u64, steps: u64) -> u64 {
@@ -1372,7 +1368,7 @@ fn lv_seed(fork: u64, seed: u64, steps: u64) -> u64 {
     let q0 = lv_pok;
     let k0 = lv_ops_ok;
     let t0 = lv_times;
-    lv_interp_reset();
+    interp_reset();
     if rp_native {
         nat_reset();
     }

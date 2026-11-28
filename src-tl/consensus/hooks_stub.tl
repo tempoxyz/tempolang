@@ -166,7 +166,7 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 
 
 // net/resolver.tl (legacy): ask the peers for block d by time at.
-@trusted("node hook: the resolver fetch request") fn hs_rv_want(d: u64, at: u64) -> u64 {
+@total fn hs_rv_want(d: u64, at: u64) -> u64 {
     return rv_want(d, at);
 }
 

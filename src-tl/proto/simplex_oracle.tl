@@ -62,7 +62,7 @@ var or_only_c: u64;
 // Counters halt past 2^62 instead of overflowing (never reached).
 const OR_CAP = 4611686018427387904;
 
-@trusted("exit(2) when the oracle pipe closes") fn or_exit(code: u64) -> u64 {
+@total fn or_exit(code: u64) -> u64 {
     exit(code);
     return 0;
 }
@@ -75,7 +75,7 @@ fn or_add(a: u64, b: u64) -> u64 {
     return OR_CAP;
 }
 
-@trusted("write(2) of the oracle pipe buffer") fn ob_flush() -> u64 {
+@total fn ob_flush() -> u64 {
     if ob_n > 0 {
         write(1, ob, 0, ob_n);
     }
@@ -119,7 +119,7 @@ fn ob_num(v: u64) -> u64 {
     return 0;
 }
 
-@trusted("write(2) of the stderr report buffer") fn e_flush() -> u64 {
+@total fn e_flush() -> u64 {
     if eb_n > 0 {
         write(2, eb, 0, eb_n);
     }
@@ -179,7 +179,7 @@ fn e_word(w: u64) -> u64 {
 
 // Read one line from stdin into lb; returns 0 at end of input.
 // read(2) into ib; a read error counts as end of input.
-@trusted("read(2) of the oracle pipe") fn ib_fill() -> u64 {
+@total fn ib_fill() -> u64 {
     let r = read(0, ib, 0, 65536);
     if r > 65536 {
         return 0;

@@ -570,20 +570,14 @@ var hx: [u8; 32];
     return side_st_put(s, k0, k1, v);
 }
 
-@trusted("calls interp.tl's st_put until interp.tl is checked by the compiler swarm") fn side_st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
-    return st_put(s, k0, k1, v);
-}
+@trusted("calls interp.tl's st_put until interp.tl is checked by the compiler swarm") fn side_st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 { return st_put(s, k0, k1, v); }
 
 // Slot d = cell (state s, keys in slots k0, k1).
-@trusted("calls interp.tl's st_get until interp.tl is checked by the compiler swarm") fn side_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
-    return st_get(d, s, k0, k1);
-}
+@trusted("calls interp.tl's st_get until interp.tl is checked by the compiler swarm") fn side_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 { return st_get(d, s, k0, k1); }
 
 // Run op with its arguments in slots IS_ARG..: a STOP_* code, and for
 // STOP_REVERT the reason's name in src[stop_s..stop_e].
-@trusted("calls interp.tl's interp_call until interp.tl is checked by the compiler swarm") fn side_call(op: u64) -> u64 {
-    return interp_call(op);
-}
+@trusted("calls interp.tl's interp_call until interp.tl is checked by the compiler swarm") fn side_call(op: u64) -> u64 { return interp_call(op); }
 
 // Keys of cell c into IS_K0, IS_K1.
 @total fn cell_keys(c: u64) -> u64 {
@@ -1008,9 +1002,7 @@ var hx: [u8; 32];
 // journal, kept after a call that succeeded; a revert rolled them back)
 // get the interpreter's values, so the native cells stay the same state.
 // Word off / 8 of interp.tl's journal entry i (JR_WORDS words each).
-@trusted("raw load from interp.tl's journal block (blk_at(IP_JR, ..)), entry i < jr_n, until interp.tl is checked by the compiler swarm") fn rp_jr(i: u64, off: u64) -> u64 {
-    return load64(blk_at(IP_JR, i * JR_WORDS * 8) + off);
-}
+@trusted("raw load from interp.tl's journal block (blk_at(IP_JR, ..)), entry i < jr_n, until interp.tl is checked by the compiler swarm") fn rp_jr(i: u64, off: u64) -> u64 { return load64(blk_at(IP_JR, i * JR_WORDS * 8) + off); }
 
 @total fn native_mirror() -> u64 {
     rn_skip = wadd(rn_skip, 1);

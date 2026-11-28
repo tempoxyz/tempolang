@@ -267,7 +267,7 @@ fn pf_snappy_on() -> u64 {
     return argv(i, pf_pa, 0, 4095);
 }
 
-@trusted("exits the process with code") fn pf_exit(code: u64) -> u64 {
+@total fn pf_exit(code: u64) -> u64 {
     exit(code);
     return 0;
 }

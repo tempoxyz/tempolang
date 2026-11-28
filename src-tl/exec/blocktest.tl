@@ -2482,7 +2482,7 @@ fn bt_mutants() -> u64 {
 
 // ---- calls into files not checked yet, each forwarding as is ----
 
-@trusted("crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid") fn bz_ecrecover_address(v: u64) -> u64 {
+@total fn bz_ecrecover_address(v: u64) -> u64 {
     return ecrecover_address(v);
 }
 

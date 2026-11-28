@@ -254,34 +254,34 @@ var nat_slot: u64;
 }
 
 // Compile the program with gen.tl and map it: code, then the fault stub.
-@trusted("runs gen.tl's compile() (until gen.tl is checked by the compiler swarm) and maps its code executable: mmap of n bytes, the code and nat_handler's NAT_STUB-byte stub copied below n, mprotect, rt_sigaction") fn nat_compile() -> u64 {
+@total fn nat_compile() -> u64 {
     g_skip_ok = 1;
-    if compile() != 0 {
+    if nat_gen_compile() != 0 {
         return 1;
     }
     if nat_mutate_code() != 0 {
         return 2;
     }
     nat_len = asm_len;
-    let n = ((nat_len + NAT_STUB) / 4096 + 1) * 4096;
+    nat_map(((nat_len + NAT_STUB) / 4096 + 1) * 4096);
+    nat_ready = 1;
+    return 0;
+}
+
+@trusted("calls gen.tl's compile() until gen.tl is checked by the compiler swarm") fn nat_gen_compile() -> u64 { return compile(); }
+
+// Map n bytes: the code, nat_handler's stub after it, executable; the stub
+// handles SIGSEGV, SIGILL and SIGBUS.
+@trusted("mmap of n bytes, gen.tl's nat_len code bytes and nat_handler's NAT_STUB-byte stub copied below n (n leaves NAT_STUB past the code rounded to 16), mprotect, rt_sigaction") fn nat_map(n: u64) -> u64 {
     nat_code = mmap(n);
     let i = 0;
-    while i < nat_len fuel ASM_CAP {
-        store8(nat_code + i, asm_code[i]);
-        i = i + 1;
-    }
+    while i < nat_len fuel ASM_CAP { store8(nat_code + i, asm_code[i]); i = i + 1; }
     let h = nat_code + ((nat_len + 15) / 16) * 16;
     let act = nat_handler(h);
     i = 0;
-    while i < NAT_STUB fuel NAT_STUB {
-        store8(h + i, load8(bufaddr(nat_stub_b) + i));
-        i = i + 1;
-    }
+    while i < NAT_STUB fuel NAT_STUB { store8(h + i, load8(bufaddr(nat_stub_b) + i)); i = i + 1; }
     mprotect(nat_code, n, 5);
-    syscall6(13, 4, act, 0, 8, 0, 0);
-    syscall6(13, 11, act, 0, 8, 0, 0);
-    syscall6(13, 7, act, 0, 8, 0, 0);
-    nat_ready = 1;
+    syscall6(13, 4, act, 0, 8, 0, 0); syscall6(13, 11, act, 0, 8, 0, 0); syscall6(13, 7, act, 0, 8, 0, 0);
     return 0;
 }
 
@@ -345,15 +345,14 @@ var nat_mut_at: u64;
         return NAT_SKIP;
     }
     nat_calls = wadd(nat_calls, 1);
-    nat_swap();
-    nat_slots(op);
     let n = op_np[op] * 4;
     let j = 0;
     while j < n fuel 48 {
         store64(bufaddr(nat_args_b) + j * 8, limb[IS_ARG * 4 + j]);
         j = j + 1;
     }
-    let r = nat_run(op);
+    nat_swap();
+    let r = nat_exec(op);
     nat_swap();
     if r == 0 {
         return STOP_NONE;
@@ -368,14 +367,13 @@ var nat_mut_at: u64;
 }
 
 // Op's cell pointers (value at entry + 80) into nat_cellp, after room for
-// every slot: st_find grows the table on an insert and st_grow keeps only
-// nonzero entries, either of which would lose a pointer already taken.
-@trusted("calls interp.tl's st_grow, key_val and st_find (until interp.tl is checked by the compiler swarm) for op's g_op_ns[op] <= NAT_MAX_SLOTS slots, into nat_cellp's NAT_MAX_SLOTS words") fn nat_slots(op: u64) -> u64 {
+// every slot (st_find grows the table on an insert and st_grow keeps only
+// nonzero entries, either of which would lose a pointer already taken), then
+// the op's code through the entry stub.
+@trusted("interp.tl's st_grow, key_val and st_find (until interp.tl is checked by the compiler swarm) for op's g_op_ns[op] <= NAT_MAX_SLOTS slots into nat_cellp's NAT_MAX_SLOTS words, then generated code: the entry stub nat_compile mapped, op's code at nat_code + g_op_off[op]") fn nat_exec(op: u64) -> u64 {
     let s0 = g_op_s0[op];
     let ns = g_op_ns[op];
-    while (tab_used + ns + 1) * 2 > tab_cap fuel 64 {
-        st_grow();
-    }
+    while (tab_used + ns + 1) * 2 > tab_cap fuel 64 { st_grow(); }
     let i = 0;
     while i < ns fuel NAT_MAX_SLOTS {
         let sl = g_all_slot[s0 + i];
@@ -384,11 +382,6 @@ var nat_mut_at: u64;
         store64(nat_cellp + i * 8, st_find(g_sl_st(sl), IS_K0, IS_K1, 1) + 80);
         i = i + 1;
     }
-    return 0;
-}
-
-// The op's generated code, through the entry stub, on nat_cellp and nat_args.
-@trusted("calls generated code: the entry stub nat_compile mapped, with op's code at nat_code + g_op_off[op] in nat_slot's second word") fn nat_run(op: u64) -> u64 {
     store64(nat_slot + 8, nat_code + g_op_off[op]);
     return call2(nat_entry, nat_cellp, nat_args);
 }

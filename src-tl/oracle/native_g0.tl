@@ -130,9 +130,7 @@ var nat_args_b: [u8; 384];
     return side_st_put(s, IS_K0, IS_K1, IS_V);
 }
 
-@trusted("calls interp.tl's journal until interp.tl is checked by the compiler swarm") fn g0n_journal(s: u64) -> u64 {
-    return journal(s);
-}
+@trusted("calls interp.tl's journal until interp.tl is checked by the compiler swarm") fn g0n_journal(s: u64) -> u64 { return journal(s); }
 
 // A fresh op's unpacked read ("node fresh"): the replay's cells are not
 // packed words, so there is nothing to forget.
@@ -168,9 +166,7 @@ var nat_args_b: [u8; 384];
     return 0;
 }
 
-@trusted("calls gen.tl's g_errors until gen.tl is checked by the compiler swarm") fn nat_g_errors(st: u64) -> u64 {
-    return g_errors(st);
-}
+@trusted("calls gen.tl's g_errors until gen.tl is checked by the compiler swarm") fn nat_g_errors(st: u64) -> u64 { return g_errors(st); }
 
 @total fn nat_mutate(op: u64, n: u64) -> u64 {
     nat_mut_op = op;
@@ -301,10 +297,6 @@ var nat_cw_b: [u8; 32];
 
 // The module's constant word c (c < n_consts, its own constant count, which
 // gen0 emits no name for).
-@trusted("g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it)") @span(return, 32) fn g0n_const(c: u64) -> u64 {
-    return g0m_const(c);
-}
+@trusted("g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it)") @span(return, 32) fn g0n_const(c: u64) -> u64 { return g0m_const(c); }
 
-@trusted("calls interp.tl's rollback until interp.tl is checked by the compiler swarm") fn g0n_rollback() -> u64 {
-    return rollback();
-}
+@trusted("calls interp.tl's rollback until interp.tl is checked by the compiler swarm") fn g0n_rollback() -> u64 { return rollback(); }

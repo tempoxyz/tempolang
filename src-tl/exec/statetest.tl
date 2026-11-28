@@ -885,12 +885,12 @@ fn st_main() -> u64 {
 }
 
 // Byte access to a harness buffer p[0..n) (words: p[0..8n)): @pre and a halting check keep it inside.
-@trusted("raw byte load; @pre and a halting check keep i inside the span") @span(p, n) @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
+@total @span(p, n) @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(99); return 0; }
     return load8(p + i);
 }
 
-@trusted("raw byte store; @pre and a halting check keep i inside the span") @span(p, n) @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@total @span(p, n) @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 { rt_fatal(99); return 0; }
     store8(p + i, v);
     return 0;
