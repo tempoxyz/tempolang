@@ -61,15 +61,17 @@ if [ "${FEES:-0}" = 1 ]; then
 fi
 # --- end check ---
 
-# back helpers: run NAME CMD ARGS.. (tlc CMD file ARGS.., output + "exit N")
-TLC=$OUT/tlc
-run() {
-    local name=$1 cmd=$2; shift 2
-    golden "$name.$cmd" bash -c '"$0" "$@"; echo "exit $?"' "$TLC" "$cmd" "tests/lang2/$name.tl" "$@"
-}
 # --- stage: back (execution backends) ---
 golden dst_supply_rare "$OUT/tlc" check tests/lang2/dst_supply_rare.tl
-run dst_supply_rare dst 0x5eed0001 1 10000
+# dstrun NAME ARGS..: the DST (src-tl/tests/dst.files, which runs gen0's
+# module of the program) on tests/lang2/NAME.tl  vs NAME.dst.out
+DST=$OUT/dst
+b0 "$DST" $(cat src-tl/tests/dst.files) || { echo "dst build failed"; exit 1; }
+dstrun() {
+    local name=$1; shift
+    golden "$name.dst" bash -c 'f=$1; shift; "$0" "$@" < "$f"; echo "exit $?"' "$DST" "tests/lang2/$name.tl" "$@"
+}
+dstrun dst_supply_rare 0x5eed0001 1 10000
 # hand NAME ARGS..: the DST with dst/hand.tl's table patches (lang2 runtime
 # before the parser emits it) on tests/lang2/NAME.tl  vs NAME.hand.out
 HAND=$OUT/hand
@@ -82,7 +84,7 @@ hand hand_arith 0x5eed0001 2 10000
 hand hand_cons_mutant 0x5eed0001 1 10000
 hand hand_mul_mutant 0x5eed0001 1 10000
 # Enable once lane/lang2-front parses KEY_SCALAR keys and opaque ==/!=:
-run keys dst 0x5eed0001 2 10000
+dstrun keys 0x5eed0001 2 10000
 # --- end stage: back ---
 
 # --- stage: prover scaling (feature i, agent 112) ---
