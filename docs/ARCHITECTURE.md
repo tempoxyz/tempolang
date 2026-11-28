@@ -2644,9 +2644,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler_par_tail.tl` | `px_hint_find` | node state interface: the embedder's state_hint_find, reading the key's 20 (and 32) bytes |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
-| `src-tl/node/hex.tl` | `nd_mmap_shared` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes |
+| `src-tl/node/hex.tl` | `nd_mmap_shared` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more (ND_HUGE), a hint that changes no contents |
 | `src-tl/node/hex.tl` | `nd_getppid` | getppid(2): no memory argument |
-| `src-tl/node/hex.tl` | `nd_shm` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails |
+| `src-tl/node/hex.tl` | `nd_shm` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more, a hint that changes no contents |
 | `src-tl/node/hex.tl` | `nd_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/node/hex.tl` | `nd_reap` | kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte st, again while wait4 returns -EINTR |
 | `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |

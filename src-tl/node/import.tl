@@ -3549,6 +3549,9 @@ fn imp_px_init() -> u64 {
     if m > 18446744073709547520 {
         return 0;
     }
+    // huge pages for the staging the workers and the committer share
+    // (node/hex.tl ND_HUGE: shmem_enabled advise or always)
+    syscall6(28, m, PX_HDR * IMP_MAX_TX + w * PX_WREG + 4096, 14, 0, 0, 0);
     imp_px_mem = m;
     imp_px_w = w;
     // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE: zero in the committer,
@@ -3558,12 +3561,14 @@ fn imp_px_init() -> u64 {
         imp_px_aff = 0;
     } else {
         imp_px_ht = ht;
+        syscall6(28, ht, 8 * PX_HTN, 14, 0, 0, 0);   // probed at random: huge pages
     }
     let hc = syscall6(9, 0, 8 * PX_HTN + 17 * IMP_MAX_TX, 3, 16418, 18446744073709551615, 0);
     if hc > 18446744073709547520 {
         imp_px_aff = 0;
     } else {
         imp_px_hc = hc;
+        syscall6(28, hc, 8 * PX_HTN + 17 * IMP_MAX_TX, 14, 0, 0, 0);
         imp_px_tg = hc + 8 * PX_HTN;
         imp_px_hu = imp_px_tg + 8 * IMP_MAX_TX;
         imp_px_hk = imp_px_hu + 8 * IMP_MAX_TX;

@@ -9,6 +9,10 @@
 #     genesis gas limit set to GAS_LIMIT and ACCOUNTS mnemonic accounts from
 #     index FIRST funded (scripts/mixnet/fund.sh), so every run of both arms
 #     starts from the same genesis
+#   - transparent huge pages for shared anonymous memory where the node asks
+#     for them (shmem_enabled advise, from the kernel's default never; the
+#     node's worker rings, staging and logs, node/hex.tl ND_HUGE); not kept
+#     across a reboot
 #   - WORK/localnet1: the same with one validator (ab.sh's lone mode;
 #     LONE=0 skips it, LOCALNET1=<dir> copies one)
 # Everything is skipped when already there; FORCE=1 remakes the localnets.
@@ -30,6 +34,8 @@ if [ -n "$need" ]; then
   $SUDO apt-get update -qq
   $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential clang pkg-config libssl-dev jq curl git util-linux bc > /dev/null
 fi
+T=/sys/kernel/mm/transparent_hugepage/shmem_enabled
+if [ -r "$T" ] && grep -q '\[never\]' "$T"; then echo advise | $SUDO tee "$T" > /dev/null || echo "setup: could not set $T to advise" >&2; fi
 if [ ! -x "$HOME/devnet/bin/tempo" ]; then
   a=tempo-v$VERSION-x86_64-unknown-linux-gnu
   curl -sfL "https://github.com/tempoxyz/tempo/releases/download/tempo%2Fv$VERSION/$a.tar.gz" | tar -xz -C "$HOME/devnet/bin"
