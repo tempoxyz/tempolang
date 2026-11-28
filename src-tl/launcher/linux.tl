@@ -1,4 +1,3 @@
-@legacy;
 // Launcher-only Linux x86-64 adapters. UNACTIVATED / statically authored.
 // Build after rt.tl, sys.tl, fetch_live/bytes.tl. No sys.tl changes. Strings NUL-ended,
 // <= 1 MiB; argv/envp <= 8192 entries. Raw syscall spans need gate review.
@@ -13,7 +12,7 @@ var lp_buf: [u8; 65536];
 var lp_stat: [u8; 256];
 var lp_ts: [u8; 16];
 var lp_siginfo: [u8; 128];
-var lp_mask: [u8; 8];
+var lp_mask: [u8; 32];
 var lp_sigfd: u64;
 var lp_cancel: u64;
 var lp_status: u64;
@@ -21,6 +20,7 @@ var lp_n: u64;
 var lp_decimal_out: [u8; 8];
 var lp_owned_temp: u64;
 var lp_proc: [u8; 32] = "/proc/self/environ";
+var lp_envbuf: [u8; LP_CAP];
 var lp_path: [u8; 8] = "PATH";
 var lp_default_path: [u8; 32] = "/usr/local/bin:/usr/bin:/bin";
 var lp_slash: [u8; 2] = "/";
@@ -35,34 +35,57 @@ var lp_waitinfo: [u8; 128];
 var lp_chld_default: [u8; 32];
 
 @total fn lp_bad(r: u64) -> u64 { return slt(r, 0); }
-fn lp_len(p: u64) -> u64 {
+// The one C-string trust point. Every launcher string is NUL-terminated
+// and <= 1 MiB: a NUL-ended literal global, an lp_copy/lp_cat/lp_dec arena
+// copy (flb_copy/flb_cat/flb_fmt write the NUL), sys_argv's buffer, an
+// lp_env entry lp_env_decode found NUL-terminated, or a suffix of one.
+// Callers ask for at most the bytes before and including that NUL.
+@trusted("launcher C strings: p is a NUL-terminated launcher string (literal global, lp_copy/lp_cat/lp_dec arena copy, sys_argv buffer, lp_env_decode entry, or a suffix of one) and n is at most its length plus its NUL") @span(return, n)
+fn lp_sp(p: u64, n: u64) -> u64 { return p; }
+@total fn lp_len(p: u64) -> u64 {
     if p == 0 { return 0; }
     let n = 0;
     while n < LP_CAP fuel LP_CAP {
-        if load8(p + n) == 0 { return n; }
+        let s = lp_sp(wadd(p, n), 1);
+        if load8(s) == 0 { return n; }
         n = n + 1;
     }
     return rt_fatal(70);
 }
-// Length discovery and arena provenance remain legacy obligations here.
 // Kernels receive only actual source lengths and the exact new allocation,
 // never a fabricated LP_CAP-byte span for a short NUL-terminated string.
+@total @span(p, n)
 fn lp_copy(p: u64, n: u64) -> u64 {
     if n >= LP_CAP { return rt_fatal(70); }
-    let q = arena_alloc(n + 1);
-    flb_copy(q, n + 1, p, n); return q;
-}
-fn lp_cat(a: u64, b: u64) -> u64 {
-    let n = lp_len(a); let m = lp_len(b);
-    if n + m >= LP_CAP { return rt_fatal(70); }
-    let q = arena_alloc(n + m + 1);
-    if flb_cat(q, n + m + 1, a, n, b, m) != 0 { return rt_fatal(70); }
+    let cap = n + 1;
+    let q = rt_alloc(cap);
+    if flb_cat(q, cap, p, n, bufaddr(lp_empty), 0) != 0 { return rt_fatal(70); }
     return q;
 }
-fn lp_eq(a: u64, b: u64) -> u64 {
+// A fresh NUL-terminated copy of bytes [start, end) of an n-byte span.
+@total @span(p, n) @pre(n < LP_CAP)
+fn lp_slice(p: u64, n: u64, start: u64, end: u64) -> u64 {
+    if end > n { return rt_fatal(70); }
+    if start > end { return rt_fatal(70); }
+    if start > n { return rt_fatal(70); }
+    let len = end - start;
+    let part = flb_prefix(p + start, n - start, len);
+    return lp_copy(part, len);
+}
+@total fn lp_cat(first: u64, second: u64) -> u64 {
+    let n = lp_len(first); let m = lp_len(second);
+    if n >= LP_CAP || m >= LP_CAP - n { return rt_fatal(70); }
+    let a = lp_sp(first, n); let b = lp_sp(second, m);
+    let cap = n + m + 1;
+    let q = rt_alloc(cap);
+    if flb_cat(q, cap, a, n, b, m) != 0 { return rt_fatal(70); }
+    return q;
+}
+@total fn lp_eq(a: u64, b: u64) -> u64 {
     let n = lp_len(a);
     if n != lp_len(b) { return 0; }
-    return flb_eq(a, b, n);
+    let sa = lp_sp(a, n); let sb = lp_sp(b, n);
+    return flb_eq(sa, sb, n);
 }
 // Unlike fetch's signed-63 decimal/hex parser, launcher policy accepts
 // decimal-only full u64 and empty -> 0. A separate status keeps U64_ALL valid.
@@ -78,45 +101,59 @@ fn lp_decimal_bytes(p: u64, n: u64, out: u64) -> u64 {
     }
     store64(out, v); return 0;
 }
-fn lp_decimal(p: u64) -> u64 {
-    if lp_decimal_bytes(p, lp_len(p), bufaddr(lp_decimal_out)) != 0 { return rt_fatal(64); }
+@total fn lp_decimal(p: u64) -> u64 {
+    let n = lp_len(p);
+    if n >= LP_CAP { return rt_fatal(64); }
+    let s = lp_sp(p, n);
+    if lp_decimal_bytes(s, n, bufaddr(lp_decimal_out)) != 0 { return rt_fatal(64); }
     return load64(bufaddr(lp_decimal_out));
 }
-fn lp_dec(v: u64) -> u64 {
-    let q = arena_alloc(32);
+@total fn lp_dec(v: u64) -> u64 {
+    let q = rt_alloc(32);
     if flb_fmt(q, 32, v, 10) != 0 { return rt_fatal(70); }
     return q;
 }
 // Preserve missing (0) versus exported empty (pointer to NUL). No env data
 // ever goes to stdout/stderr or disk. Full inherited envp, not an allowlist.
-fn lp_get(name: u64) -> u64 {
+@total fn lp_get(name: u64) -> u64 {
     let n = lp_len(name); let i = 0;
-    while i < lp_ec fuel 8192 {
+    if n >= LP_CAP { return rt_fatal(70); }
+    let sn = lp_sp(name, n);
+    while i < lp_ec && i < 8192 fuel 8192 {
         let p = lp_env[i];
-        if flb_env_match(p, lp_len(p), name, n) != 0 { return p + n + 1; }
+        let pn = lp_len(p);
+        if pn >= LP_CAP { return rt_fatal(70); }
+        let sp = lp_sp(p, pn);
+        if flb_env_match(sp, pn, sn, n) != 0 { return sp + n + 1; }
         i = i + 1;
     }
     return 0;
 }
-fn lp_default(name: u64, value: u64) -> u64 {
+@total fn lp_default(name: u64, value: u64) -> u64 {
     let p = lp_get(name);
     if lp_len(p) == 0 { return value; }
     return p;
 }
-fn lp_set(name: u64, value: u64) -> u64 {
+@total fn lp_set(name: u64, value: u64) -> u64 {
     let n = lp_len(name); let i = 0;
+    if n >= LP_CAP { return rt_fatal(70); }
     let entry = lp_cat(lp_cat(name, bufaddr(lp_equal)), value);
-    while i < lp_ec fuel 8192 {
+    let sn = lp_sp(name, n);
+    while i < lp_ec && i < 8192 fuel 8192 {
         let p = lp_env[i];
-        if flb_env_match(p, lp_len(p), name, n) != 0 { lp_env[i] = entry; return 0; }
+        let pn = lp_len(p);
+        if pn >= LP_CAP { return rt_fatal(70); }
+        let sp = lp_sp(p, pn);
+        if flb_env_match(sp, pn, sn, n) != 0 { lp_env[i] = entry; return 0; }
         i = i + 1;
     }
-    if lp_ec >= 8192 { return rt_fatal(70); }
-    lp_env[lp_ec] = entry; lp_ec = lp_ec + 1; lp_env[lp_ec] = 0; return 0;
+    let ec = lp_ec;
+    if ec >= 8192 { return rt_fatal(70); }
+    lp_env[ec] = entry; lp_ec = ec + 1; lp_env[ec + 1] = 0; return 0;
 }
 // Shell assignment retains export attribute: absence remains absent;
 // exported empty defaults and later assignments update existing env entries.
-fn lp_assign(name: u64, value: u64) -> u64 {
+@total fn lp_assign(name: u64, value: u64) -> u64 {
     if lp_get(name) != 0 { lp_set(name, value); }
     return value;
 }
@@ -202,34 +239,88 @@ fn lp_basename_end(p: u64, n: u64) -> u64 {
     return end;
 }
 
-fn lp_init_env() -> u64 {
+// Raw kernel ABI leaves for the syscalls outside check0's syscall table
+// (tl0c/safety.tl sf_sys_ok). Each allows only the listed numbers and
+// passes scalars, launcher C strings (lp_sp) or the named static buffers;
+// ownership and retry policy stay in the checked callers.
+// The one raw syscall leaf. Its callers, the checked wrappers below, fix
+// each request and prove every buffer span they pass.
+@trusted("Linux x86-64 syscalls from a fixed list (any other number halts): scalar ioctl 16, fcntl 72, flock 73, fsync 74, umask 95, setpgid 109, setsid 112, getpgid 121, socketpair 53 and getrandom 318 into static buffers; stat 4, access 21, chdir 80, rename 82, mkdir 83, rmdir 84, unlink 87 and execve 59 on NUL-terminated launcher paths (lp_sp's strings) with the 0-terminated lp_av/lp_env tables; rt_sigaction 13, rt_sigprocmask 14, signalfd4 289 and waitid 247 on buffers whose spans the calling wrapper proves; raw kernel result")
+fn lp_sys(nr: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
+    if nr != 4 && nr != 13 && nr != 14 && nr != 16 && nr != 21 && nr != 53 && nr != 59 && nr != 72 && nr != 73 && nr != 74 && nr != 80 && nr != 82 && nr != 83 && nr != 84 && nr != 87 && nr != 95 && nr != 109 && nr != 112 && nr != 121 && nr != 247 && nr != 289 && nr != 318 { exit(70); }
+    return syscall6(nr, a, b, c, d, 0, 0);
+}
+@total fn lp_scalar_abi(nr: u64, a: u64, b: u64, c: u64) -> u64 {
+    if nr == 16 && (b != 21518 || c != 0) { exit(70); }
+    if nr == 72 && b != 4 && b != 1030 { exit(70); }
+    if nr != 16 && nr != 72 && nr != 73 && nr != 74 && nr != 95 && nr != 109 && nr != 112 && nr != 121 { exit(70); }
+    return lp_sys(nr, a, b, c, 0);
+}
+@total fn lp_path_abi(nr: u64, path: u64, arg: u64) -> u64 {
+    if nr == 4 { return lp_sys(4, path, bufaddr(lp_stat), 0, 0); }
+    if nr != 21 && nr != 80 && nr != 83 && nr != 84 && nr != 87 { exit(70); }
+    return lp_sys(nr, path, arg, 0, 0);
+}
+@total fn lp_rename_abi(from: u64, to: u64) -> u64 {
+    return lp_sys(82, from, to, 0, 0);
+}
+@total @span(buf, 32)
+fn lp_sig_abi(nr: u64, a: u64, buf: u64, flags: u64) -> u64 {
+    if nr == 13 || nr == 14 { return lp_sys(nr, a, buf, 0, 8); }
+    if nr != 289 { exit(70); }
+    return lp_sys(289, a, buf, 8, flags);
+}
+@total @span(info, 128)
+fn lp_waitid_abi(pid: u64, info: u64, flags: u64) -> u64 {
+    return lp_sys(247, 1, pid, info, flags);
+}
+@total fn lp_random_abi() -> u64 {
+    return lp_sys(318, bufaddr(lp_stat), 8, 0, 0);
+}
+// Ordinary function arguments pass aggregate addresses; syscall6 intrinsic
+// arguments do not. Keep the existing u64 argv/env tables and their exact
+// pointer/terminator bytes, passing their addresses through this wrapper.
+@total fn lp_execve(exe: u64, av: u64, env: u64) -> u64 {
+    return lp_sys(59, exe, av, env, 0);
+}
+@total fn lp_init_env() -> u64 {
     // Scalar global initializers are not supported by build0. Initialize
     // exactly once: a later environment refresh must not forget owned FDs.
     if lp_sentinels_ready == 0 {
         lpa_master = U64_ALL; lpa_ctl = U64_ALL; lpa_childctl = U64_ALL;
         lp_sentinels_ready = 1;
     }
-    let p = rt_mmap(LP_CAP);
-    if lp_read(bufaddr(lp_proc), p, LP_CAP) != 0 { return 1; }
+    // The environment bytes live in their own static 1 MiB, read once.
+    if lp_read(bufaddr(lp_proc), bufaddr(lp_envbuf), LP_CAP) != 0 { return 1; }
+    let p = bufaddr(lp_envbuf);
+    if lp_n >= LP_CAP { return 1; }
     return lp_env_decode(p, lp_n);
 }
-fn lp_exists(p: u64) -> u64 {
+@total fn lp_exists(p: u64) -> u64 {
     // stat follows symlinks, regular files only (matching shell -f).
-    if syscall6(4, p, bufaddr(lp_stat), 0, 0, 0, 0) != 0 { return 0; }
+    if lp_path_abi(4, p, 0) != 0 { return 0; }
     return (load64(bufaddr(lp_stat) + 24) & 61440) == 32768;
 }
-fn lp_executable(p: u64) -> u64 {
-    return lp_exists(p) && syscall6(21, p, 1, 0, 0, 0, 0) == 0;
+@total fn lp_executable(p: u64) -> u64 {
+    return lp_exists(p) && lp_path_abi(21, p, 1) == 0;
 }
-fn lp_resolve(p: u64) -> u64 {
-    let n = lp_len(p); let i = 0;
-    if lp_find_byte(p, n, 0, '/') < n { return p; }
-    let path = lp_default(bufaddr(lp_path), bufaddr(lp_default_path));
-    n = lp_len(path); i = 0;
-    while i <= n fuel LP_CAP {
+@total fn lp_resolve(p: u64) -> u64 {
+    let pn = lp_len(p);
+    if pn >= LP_CAP { return rt_fatal(70); }
+    let sp = lp_sp(p, pn);
+    if lp_find_byte(sp, pn, 0, '/') < pn { return p; }
+    let search = lp_default(bufaddr(lp_path), bufaddr(lp_default_path));
+    let n = lp_len(search); let i = 0;
+    if n >= LP_CAP { return rt_fatal(70); }
+    let path = lp_sp(search, n);
+    let it = 0;
+    while i <= n && it < LP_CAP fuel LP_CAP {
+        it = it + 1;
         let start = i;
+        if start > n { return rt_fatal(70); }
         i = lp_find_byte(path, n, i, ':');
-        let dir = lp_copy(path + start, i - start);
+        if i < start || i > n { return rt_fatal(70); }
+        let dir = lp_slice(path, n, start, i);
         let q = p;
         if i != start { q = lp_cat(lp_cat(dir, bufaddr(lp_slash)), p); }
         if lp_executable(q) { return q; }
@@ -242,22 +333,23 @@ fn lp_resolve(p: u64) -> u64 {
     if lp_ac >= 127 { return rt_fatal(70); }
     lp_av[lp_ac] = p; lp_ac = lp_ac + 1; lp_av[lp_ac] = 0; return 0;
 }
-fn lp_now() -> u64 {
-    if syscall6(228, 1, bufaddr(lp_ts), 0, 0, 0, 0) != 0 { return rt_fatal(71); }
-    return load64(bufaddr(lp_ts)) * 1000 + load64(bufaddr(lp_ts) + 8) / 1000000;
+@total fn lp_now() -> u64 {
+    let now = lp_age_now();
+    if now == U64_ALL { return rt_fatal(71); }
+    return now;
 }
 @total fn lp_sleep(ms: u64) -> u64 {
     // Zero pollfds touch no bytes; keep an owned region for the typed ABI.
     syscall6(7, bufaddr(lp_stat), 0, ms, 0, 0, 0); return 0;
 }
-fn lp_signals() -> u64 {
+@total fn lp_signals() -> u64 {
     // Block HUP, INT, TERM; consume via nonblocking CLOEXEC signalfd.
     store64(bufaddr(lp_mask), 16387);
     // Ignore/SA_NOCLDWAIT inherited from the invoker must not auto-reap our
     // children and invalidate ownership. Applies before any launcher fork.
-    if syscall6(13, 17, bufaddr(lp_chld_default), 0, 8, 0, 0) != 0 { return 1; }
-    if syscall6(14, 0, bufaddr(lp_mask), 0, 8, 0, 0) != 0 { return 1; }
-    lp_sigfd = lp_age_fd(syscall6(289, U64_ALL, bufaddr(lp_mask), 8, 526336, 0, 0));
+    if lp_sig_abi(13, 17, bufaddr(lp_chld_default), 0) != 0 { return 1; }
+    if lp_sig_abi(14, 0, bufaddr(lp_mask), 0) != 0 { return 1; }
+    lp_sigfd = lp_age_fd(lp_sig_abi(289, U64_ALL, bufaddr(lp_mask), 526336));
     return lp_bad(lp_sigfd);
 }
 @total fn lp_child_index(pid: u64) -> u64 {
@@ -278,14 +370,14 @@ fn lp_fork() -> u64 {
     if pid == 0 {
         let i = 0;
         while i < 128 fuel 128 { lp_children[i] = 0; lp_groups[i] = 0; i = i + 1; }
-        if lp_same_group == 0 && syscall6(109, 0, 0, 0, 0, 0, 0) != 0 { exit(126); }
+        if lp_same_group == 0 && lp_scalar_abi(109, 0, 0, 0) != 0 { exit(126); }
         return 0;
     }
     if lp_bad(pid) { return U64_ALL; }
     lp_children[slot] = pid; lp_groups[slot] = 0;
     if lp_same_group == 0 {
-        let r = syscall6(109, pid, pid, 0, 0, 0, 0);
-        if r != 0 && syscall6(121, pid, 0, 0, 0, 0, 0) != pid {
+        let r = lp_scalar_abi(109, pid, pid, 0);
+        if r != 0 && lp_scalar_abi(121, pid, 0, 0) != pid {
             // No blind ownership claim after a failed setpgid. lp_stop's
             // unknown-PG path KILLs the direct child, observes terminal state
             // without reaping, THEN queries any group it established.
@@ -300,15 +392,9 @@ fn lp_signal() -> u64 {
     if r == 128 { lp_cancel = load64(bufaddr(lp_siginfo)) & 4294967295; }
     return lp_cancel;
 }
-fn lp_unblock() -> u64 {
+@total fn lp_unblock() -> u64 {
     // Executed children inherit original env and default signal delivery.
-    syscall6(14, 1, bufaddr(lp_mask), 0, 8, 0, 0); return 0;
-}
-// Ordinary function arguments pass aggregate addresses; syscall6 intrinsic
-// arguments do not. Keep the existing u64 argv/env tables and their exact
-// pointer/terminator bytes, passing their addresses through this wrapper.
-fn lp_execve(exe: u64, av: u64, env: u64) -> u64 {
-    return syscall6(59, exe, av, env, 0, 0, 0);
+    lp_sig_abi(14, 1, bufaddr(lp_mask), 0); return 0;
 }
 // Start structured argv with inherited envp; fd=U64_ALL means inherit.
 // New process group makes timeout/cleanup cover helpers' descendants.
@@ -331,13 +417,13 @@ fn lp_spawn(infd: u64, outfd: u64, errfd: u64) -> u64 {
 // no subsequent signal may use that numeric PID or PGID.
 fn lp_observe(pid: u64, block: u64) -> u64 {
     let slot = lp_child_index(pid);
-    if slot == U64_ALL { lp_status = 125; return 2; }
+    if slot >= 128 { lp_status = 125; return 2; }
     let flags = 16777221;
     if block != 0 { flags = 16777220; }
     let i = 0;
     while i < 1048576 fuel 1048576 {
         i = i + 1; store64(bufaddr(lp_waitinfo) + 16, 0);
-        let r = syscall6(247, 1, pid, bufaddr(lp_waitinfo), flags, 0, 0);
+        let r = lp_waitid_abi(pid, bufaddr(lp_waitinfo), flags);
         if r == LP_EINTR { continue; }
         if r != 0 {
             if r == wsub(0, 10) { lp_children[slot] = 0; lp_groups[slot] = 0; }
@@ -373,7 +459,7 @@ fn lp_observe(pid: u64, block: u64) -> u64 {
 }
 fn lp_kill(pid: u64, sig: u64) -> u64 {
     let slot = lp_child_index(pid);
-    if slot == U64_ALL { return 1; }
+    if slot >= 128 { return 1; }
     let target = pid;
     if lp_groups[slot] == pid { target = wsub(0, pid); }
     return syscall6(62, target, sig, 0, 0, 0, 0);
@@ -381,13 +467,13 @@ fn lp_kill(pid: u64, sig: u64) -> u64 {
 fn lp_stop(pid: u64) -> u64 {
     if pid == 0 || pid == U64_ALL { return 0; }
     let slot = lp_child_index(pid);
-    if slot == U64_ALL || lp_observe(pid, 0) == 2 { return 1; }
+    if slot >= 128 || lp_observe(pid, 0) == 2 { return 1; }
     if lp_groups[slot] == 0 && lp_same_group == 0 {
         // Failed group setup: stop execution before discovering whether the
         // child won the setpgid race. It cannot exec on failed child setpgid.
         lp_kill(pid, 9);
         if lp_observe(pid, 1) != 1 { return 1; }
-        if syscall6(121, pid, 0, 0, 0, 0, 0) == pid { lp_groups[slot] = pid; }
+        if lp_scalar_abi(121, pid, 0, 0) == pid { lp_groups[slot] = pid; }
     } else {
         lp_kill(pid, 15); let start = lp_age_now(); let i = 0;
         while i < 100 fuel 100 {
@@ -408,7 +494,9 @@ fn lp_wait(pid: u64, ms: u64) -> u64 {
     if pid == U64_ALL { return 127; }
     let start = lp_age_now();
     if start == U64_ALL { lp_stop(pid); return 125; }
-    while 1 fuel 1073741824 {
+    let turns = 0;
+    while turns < 1073741824 fuel 1073741824 {
+        turns = turns + 1;
         let r = lp_observe(pid, 0);
         if r == 2 { return 125; }
         if r == 1 {
@@ -445,7 +533,12 @@ fn lp_write(fd: u64, p: u64, n: u64) -> u64 {
     }
     return i != n;
 }
-fn lp_text(fd: u64, p: u64) -> u64 { return lp_write(fd, p, lp_len(p)); }
+@total fn lp_text(fd: u64, p: u64) -> u64 {
+    let n = lp_len(p);
+    if n >= LP_CAP { return 1; }
+    let sp = lp_sp(p, n);
+    return lp_write(fd, sp, n);
+}
 @total fn lp_stream(infd: u64, outfd: u64) -> u64 {
     let it = 0;
     while it < 1073741824 fuel 1073741824 {
@@ -458,7 +551,7 @@ fn lp_text(fd: u64, p: u64) -> u64 { return lp_write(fd, p, lp_len(p)); }
     }
     return 1;
 }
-fn lp_unlink(p: u64) -> u64 { return syscall6(87, p, 0, 0, 0, 0, 0); }
+@total fn lp_unlink(p: u64) -> u64 { return lp_path_abi(87, p, 0); }
 // Prefix then streaming copy to exclusive same-directory temp; fsync then
 // rename. Does not hold arbitrarily large cache/node streams in memory.
 fn lp_atomic(srcpath: u64, dstpath: u64, temp: u64, prefix: u64) -> u64 {
@@ -470,9 +563,9 @@ fn lp_atomic(srcpath: u64, dstpath: u64, temp: u64, prefix: u64) -> u64 {
         let input = sys_open(srcpath, 524288, 0);
         if lp_bad(input) { r = 1; } else { r = lp_stream(input, fd); sys_close(input); }
     }
-    if r == 0 && syscall6(74, fd, 0, 0, 0, 0, 0) != 0 { r = 1; }
+    if r == 0 && lp_scalar_abi(74, fd, 0, 0) != 0 { r = 1; }
     if sys_close(fd) != 0 { r = 1; }
-    if r == 0 && syscall6(82, temp, dstpath, 0, 0, 0, 0) != 0 { r = 1; }
+    if r == 0 && lp_rename_abi(temp, dstpath) != 0 { r = 1; }
     if r != 0 { lp_unlink(temp); }
     lp_owned_temp = 0;
     return r;
@@ -481,8 +574,10 @@ fn lp_lock(path: u64) -> u64 {
     let fd = sys_open(path, 524353, 384);
     if lp_bad(fd) { return U64_ALL; }
     // Nonblocking lock + signal-aware retry; lock fd CLOEXEC.
-    while 1 fuel 1073741824 {
-        let r = syscall6(73, fd, 6, 0, 0, 0, 0);
+    let turns = 0;
+    while turns < 1073741824 fuel 1073741824 {
+        turns = turns + 1;
+        let r = lp_scalar_abi(73, fd, 6, 0);
         if r == 0 { return fd; }
         if r != LP_EINTR && r != wsub(0, 11) { break; }
         if lp_signal() != 0 { break; }
@@ -530,27 +625,30 @@ var lpa_o: [u8; 4] = "-o";
 // fd is freshly opened/created and owned. Shared by the PTY and launcher
 // redirect paths: normalize away from 0/1/2 before any child redirection.
 // In particular, dup2(fd, fd) would retain CLOEXEC and close it at exec.
-@trusted("Linux x86-64 fcntl syscall 72, F_DUPFD_CLOEXEC 1030, minimum fd 3; scalar arguments and raw kernel result")
-fn lp_age_dupfd_abi(fd: u64) -> u64 {
-    return syscall6(72, fd, 1030, 3, 0, 0, 0);
-}
 @total fn lp_age_fd(fd: u64) -> u64 {
     if lp_bad(fd) || fd > 2 { return fd; }
-    let copy = lp_age_dupfd_abi(fd);
+    // fcntl F_DUPFD_CLOEXEC (1030), minimum fd 3.
+    let copy = lp_scalar_abi(72, fd, 1030, 3);
     sys_close(fd); return copy;
 }
-@trusted("sigaction x86-64 32-byte kernel layout, static zero default action, 8-byte signal set")
-fn lp_age_default(sig: u64) -> u64 {
-    return syscall6(13, sig, bufaddr(lpa_default), 0, 8, 0, 0);
+// sigaction to the static zero (SIG_DFL) 32-byte action.
+@total fn lp_age_default(sig: u64) -> u64 {
+    return lp_sig_abi(13, sig, bufaddr(lpa_default), 0);
 }
-@trusted("Linux x86-64 waitid syscall 247, P_PID 1, options 16777221; kernel writes fixed static 128-byte lpa_info, si_pid is 32 bits at offset 16; raw result")
-fn lp_age_waitid_abi(pid: u64) -> u64 {
-    return syscall6(247, 1, pid, bufaddr(lpa_info), 16777221, 0, 0);
+@total fn lp_chld_save_abi() -> u64 {
+    return lp_sys(13, 17, bufaddr(lpa_default), bufaddr(lpa_oldchld), 8);
+}
+@total fn lp_ptm_abi(fd: u64, req: u64) -> u64 {
+    if req != 1074025521 && req != 2147767344 { exit(70); }
+    return lp_sys(16, fd, req, bufaddr(lpa_word), 0);
+}
+@total fn lp_pair_abi() -> u64 {
+    return lp_sys(53, 1, 524289, 0, bufaddr(lpa_pair));
 }
 @total fn lp_age_observe() -> u64 {
     if lpa_pid == 0 { return 2; }
     store64(bufaddr(lpa_info) + 16, 0);
-    let r = lp_age_waitid_abi(lpa_pid);
+    let r = lp_waitid_abi(lpa_pid, bufaddr(lpa_info), 16777221);
     if r == LP_EINTR { return 0; }
     if r != 0 {
         // ECHILD means ownership was lost: do NOT signal this numeric PID.
@@ -562,8 +660,8 @@ fn lp_age_waitid_abi(pid: u64) -> u64 {
     if pid != lpa_pid { return 2; }
     return 1;
 }
-@trusted("Linux x86-64 kill syscall 62; scalar signed pid or negative process-group target and signal, raw kernel result")
-fn lp_age_kill_abi(target: u64, sig: u64) -> u64 {
+// kill 62: scalar signed pid or negative process-group target and signal.
+@total fn lp_age_kill_abi(target: u64, sig: u64) -> u64 {
     return syscall6(62, target, sig, 0, 0, 0, 0);
 }
 @total fn lp_age_kill(sig: u64) -> u64 {
@@ -643,11 +741,11 @@ fn lp_age_kill_abi(target: u64, sig: u64) -> u64 {
 // Called in fork child only; all pointers/argv are prepared before fork.
 fn lp_age_child(exe: u64, slavepath: u64) -> u64 {
     sys_close(lpa_master); sys_close(lpa_ctl);
-    if lp_bad(syscall6(112, 0, 0, 0, 0, 0, 0)) { exit(126); }
+    if lp_bad(lp_scalar_abi(112, 0, 0, 0)) { exit(126); }
     // Session leader explicitly acquires this terminal, never caller's tty.
     let slave = lp_age_fd(sys_open(slavepath, 524546, 0));
     if lp_bad(slave) { exit(126); }
-    if syscall6(16, slave, 21518, 0, 0, 0, 0) != 0 { exit(126); }
+    if lp_scalar_abi(16, slave, 21518, 0) != 0 { exit(126); }
     if syscall6(33, slave, 0, 0, 0, 0, 0) != 0 { exit(126); }
     if syscall6(33, slave, 1, 0, 0, 0, 0) != 1 { exit(126); }
     if syscall6(33, slave, 2, 0, 0, 0, 0) != 2 { exit(126); }
@@ -656,15 +754,17 @@ fn lp_age_child(exe: u64, slavepath: u64) -> u64 {
     // descendants. Parent owns the new session/group before writing ACK.
     store8(bufaddr(lpa_word), 1); let i = 0; let ready = 0;
     while i < 1048576 fuel 1048576 {
+        i = i + 1;
         let r = syscall6(1, lpa_childctl, bufaddr(lpa_word), 1, 0, 0, 0);
-        if r == LP_EINTR { i = i + 1; continue; }
+        if r == LP_EINTR { continue; }
         if r == 1 { ready = 1; } break;
     }
     if ready == 0 { exit(126); }
     store8(bufaddr(lpa_word), 0); i = 0; ready = 0;
     while i < 1048576 fuel 1048576 {
+        i = i + 1;
         let r = syscall6(0, lpa_childctl, bufaddr(lpa_word), 1, 0, 0, 0);
-        if r == LP_EINTR { i = i + 1; continue; }
+        if r == LP_EINTR { continue; }
         if r == 1 && load8(bufaddr(lpa_word)) == 1 { ready = 1; } break;
     }
     if ready == 0 { exit(126); }
@@ -672,8 +772,8 @@ fn lp_age_child(exe: u64, slavepath: u64) -> u64 {
     // Reset launcher signal policy for age, including inherited ignored PIPE.
     if lp_age_default(1) != 0 || lp_age_default(2) != 0 || lp_age_default(15) != 0 { exit(126); }
     if lp_age_default(13) != 0 || lp_age_default(17) != 0 { exit(126); }
-    if syscall6(14, 1, bufaddr(lp_mask), 0, 8, 0, 0) != 0 { exit(126); }
-    syscall6(95, 63, 0, 0, 0, 0, 0);
+    if lp_sig_abi(14, 1, bufaddr(lp_mask), 0) != 0 { exit(126); }
+    lp_scalar_abi(95, 63, 0, 0);
     // Exact inherited/launcher-overlaid lp_env: no SECRET overlay or argv.
     lp_execve(exe, lp_av, lp_env); exit(127);
     return 0;
@@ -687,12 +787,12 @@ fn lp_age_attempt(exe: u64, delay: u64, n: u64) -> u64 {
     lpa_master = lp_age_fd(sys_open(bufaddr(lpa_ptmx), 524546, 0));
     if lp_bad(lpa_master) { lpa_master = U64_ALL; return 1; }
     store64(bufaddr(lpa_word), 0);
-    if syscall6(16, lpa_master, 1074025521, bufaddr(lpa_word), 0, 0, 0) != 0 { lp_age_cleanup(); return 1; }
-    if syscall6(16, lpa_master, 2147767344, bufaddr(lpa_word), 0, 0, 0) != 0 { lp_age_cleanup(); return 1; }
+    if lp_ptm_abi(lpa_master, 1074025521) != 0 { lp_age_cleanup(); return 1; }
+    if lp_ptm_abi(lpa_master, 2147767344) != 0 { lp_age_cleanup(); return 1; }
     // Allocating helpers are allowed here only: no child exists yet.
     let slavepath = lp_cat(bufaddr(lpa_pts), lp_dec(load64(bufaddr(lpa_word)) & 4294967295));
-    if syscall6(72, lpa_master, 4, 2048, 0, 0, 0) != 0 { lp_age_cleanup(); return 1; }
-    if syscall6(53, 1, 524289, 0, bufaddr(lpa_pair), 0, 0) != 0 { lp_age_cleanup(); return 1; }
+    if lp_scalar_abi(72, lpa_master, 4, 2048) != 0 { lp_age_cleanup(); return 1; }
+    if lp_pair_abi() != 0 { lp_age_cleanup(); return 1; }
     let pair = load64(bufaddr(lpa_pair));
     lpa_ctl = lp_age_fd(pair & 4294967295);
     lpa_childctl = lp_age_fd(pair >> 32);
@@ -701,7 +801,7 @@ fn lp_age_attempt(exe: u64, delay: u64, n: u64) -> u64 {
         if lp_bad(lpa_childctl) { lpa_childctl = U64_ALL; }
         lp_age_cleanup(); return 1;
     }
-    if syscall6(72, lpa_ctl, 4, 2048, 0, 0, 0) != 0 { lp_age_cleanup(); return 1; }
+    if lp_scalar_abi(72, lpa_ctl, 4, 2048) != 0 { lp_age_cleanup(); return 1; }
     if lp_signal() != 0 { lp_age_cleanup(); return 1; }
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 { lp_age_child(exe, slavepath); exit(126); }
@@ -778,11 +878,12 @@ fn lp_age(age: u64, source: u64, output: u64, secret: u64, secret_n: u64) -> u64
     if lp_age_prepare(secret, secret_n) != 0 { return 1; }
     // Ensure children remain waitable even if invoking environment ignored
     // SIGCHLD/SA_NOCLDWAIT. Restore exact parent's action only after reaping.
-    let installed = syscall6(13, 17, bufaddr(lpa_default), bufaddr(lpa_oldchld), 8, 0, 0) == 0;
+    let installed = lp_chld_save_abi() == 0;
     let result = 1;
     if installed {
-        let delay = 1000;
-        while delay <= 8000 fuel 4 {
+        let delay = 1000; let tries = 0;
+        while delay <= 8000 && tries < 4 fuel 4 {
+            tries = tries + 1;
             if lp_signal() != 0 { break; }
             let st = lp_age_attempt(exe, delay, secret_n + 1);
             if lp_signal() != 0 || lpa_pid != 0 { break; }
@@ -792,13 +893,13 @@ fn lp_age(age: u64, source: u64, output: u64, secret: u64, secret_n: u64) -> u64
             if st != 0 { break; }
             // Preserve original retry rule, including age's partial nonempty
             // output. Never delete/truncate output between attempts.
-            if syscall6(4, output, bufaddr(lp_stat), 0, 0, 0, 0) == 0 {
+            if lp_path_abi(4, output, 0) == 0 {
                 if load64(bufaddr(lp_stat) + 48) != 0 { result = 0; break; }
             }
             delay = delay * 2;
         }
         if lpa_pid == 0 {
-            if syscall6(13, 17, bufaddr(lpa_oldchld), 0, 8, 0, 0) != 0 { result = 1; }
+            if lp_sig_abi(13, 17, bufaddr(lpa_oldchld), 0) != 0 { result = 1; }
         } else { result = 1; }
     }
     lp_age_erase(secret_n);

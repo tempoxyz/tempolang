@@ -1665,7 +1665,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 64.8% of src-tl function lines.
 
-Ratchet: legacy files <= 275 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 270 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2491,10 +2491,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_load_be32` | passes the 32-byte cell d and the 32 bytes at p |
 | `src-tl/exec/word.tl` | `w_store_be32` | passes the 32 bytes at p and the 32-byte cell a |
 | `src-tl/exec/word.tl` | `w_from_be` | passes buf[off..off+n], n <= 32, and the 32-byte cell d |
-| `src-tl/launcher/linux.tl` | `lp_age_dupfd_abi` | Linux x86-64 fcntl syscall 72, F_DUPFD_CLOEXEC 1030, minimum fd 3; scalar arguments and raw kernel result |
-| `src-tl/launcher/linux.tl` | `lp_age_default` | sigaction x86-64 32-byte kernel layout, static zero default action, 8-byte signal set |
-| `src-tl/launcher/linux.tl` | `lp_age_waitid_abi` | Linux x86-64 waitid syscall 247, P_PID 1, options 16777221; kernel writes fixed static 128-byte lpa_info, si_pid is 32 bits at offset 16; raw result |
-| `src-tl/launcher/linux.tl` | `lp_age_kill_abi` | Linux x86-64 kill syscall 62; scalar signed pid or negative process-group target and signal, raw kernel result |
+| `src-tl/launcher/linux.tl` | `lp_sp` | launcher C strings: p is a NUL-terminated launcher string (literal global, lp_copy/lp_cat/lp_dec arena copy, sys_argv buffer, lp_env_decode entry, or a suffix of one) and n is at most its length plus its NUL |
+| `src-tl/launcher/linux.tl` | `lp_sys` | Linux x86-64 syscalls from a fixed list (any other number halts): scalar ioctl 16, fcntl 72, flock 73, fsync 74, umask 95, setpgid 109, setsid 112, getpgid 121, socketpair 53 and getrandom 318 into static buffers; stat 4, access 21, chdir 80, rename 82, mkdir 83, rmdir 84, unlink 87 and execve 59 on NUL-terminated launcher paths (lp_sp's strings) with the 0-terminated lp_av/lp_env tables; rt_sigaction 13, rt_sigprocmask 14, signalfd4 289 and waitid 247 on buffers whose spans the calling wrapper proves; raw kernel result |
 | `src-tl/lib/cap.tl` | `cap_key_ld` | raw load of the caller's n-word key array; @pre keeps s below n |
 | `src-tl/lib/cap.tl` | `cap_key_st` | raw store into the caller's n-word key array; @pre keeps s below n |
 | `src-tl/lib/json.tl` | `js_read_chunk` | raw read(2) into rt.tl's src, copied to js_in[js_len..js_len + r] with js_len + r < JS_CAP checked |

@@ -1,4 +1,3 @@
-@legacy;
 // Launcher constants and local formatting helpers. No raw env/key diagnostics.
 var v_HOME: [u8; 32] = "HOME";
 var v_RPC: [u8; 32] = "RPC";
@@ -124,9 +123,11 @@ fn vl_optional(tag: u64, key: u64) -> u64 {
     if lp_len(value) == 0 { return bufaddr(lp_empty); }
     return vl_line(tag, value);
 }
-fn vl_lines(tag: u64, values: u64) -> u64 {
-    let tn = lp_len(tag); let n = lp_len(values);
-    let dst = arena_alloc(LP_CAP);
+fn vl_lines(tag_str: u64, values_str: u64) -> u64 {
+    let tn = lp_len(tag_str); let n = lp_len(values_str);
+    if tn >= LP_CAP || n >= LP_CAP { return rt_fatal(70); }
+    let tag = lp_sp(tag_str, tn); let values = lp_sp(values_str, n);
+    let dst = rt_alloc(LP_CAP);
     let used = vl_lines_bytes(dst, LP_CAP, tag, tn, values, n);
     if used == U64_ALL { return rt_fatal(70); }
     return dst;

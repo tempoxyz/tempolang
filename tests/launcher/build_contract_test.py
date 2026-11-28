@@ -63,14 +63,14 @@ def main():
           "lifecycle-compiles-the-real-adapter-and-canonical-kernel")
     linux = (ROOT / "src-tl/launcher/linux.tl").read_text()
     check(not re.search(r"\bfn flb_", linux), "do-not-fork-canonical-kernels")
-    for call in ("flb_copy(q, n + 1, p, n)",
-                 "flb_cat(q, n + m + 1, a, n, b, m)",
-                 "flb_env_match(p, lp_len(p), name, n)",
+    for call in ("flb_cat(q, cap, p, n, bufaddr(lp_empty), 0)",
+                 "flb_cat(q, cap, a, n, b, m)",
+                 "flb_env_match(sp, pn, sn, n)",
                  "flb_fmt(q, 32, v, 10)"):
         check(call in linux, "real-capacity-call: " + call)
     check("flb_num(" not in linux,
           "launcher-full-u64-empty-zero-decimal-is-not-fetch-signed63-hex")
-    check("lp_decimal_bytes(p, lp_len(p), bufaddr(lp_decimal_out))" in linux,
+    check("lp_decimal_bytes(s, n, bufaddr(lp_decimal_out))" in linux,
           "full-u64-value-has-separate-status-not-U64_ALL-sentinel")
     # A u64 address variable is never a byte array. Check only declarations
     # in these candidate files; this is not a type checker for the language.

@@ -10,16 +10,16 @@
 // object node/rpc_tx.tl's rpc_tx_json writes, as eth_getBlockByNumber(full)
 // serves it. A block that does not decode prints "error <n> <codec error>".
 
-var rc_bh: u64;     // arena: block hash
-var rc_th: u64;     // arena: tx hash
-var rc_from: u64;   // arena: sender
+var rc_bh: [u8; 32];     // block hash
+var rc_th: [u8; 32];     // tx hash
+var rc_from: [u8; 32];   // sender
 
-fn rc_block(n: u64, rawlen: u64) -> u64 {
+@span(rb, RAW_CAP) @pre(rawlen <= RAW_CAP) fn rc_block(rb: u64, n: u64, rawlen: u64) -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
-    if e != 0 || rd_end != raw + rawlen {
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, mem_sl(rb, RAW_CAP, 0, rawlen), rawlen);
+    if e != 0 || rd_end < rb || rd_end - rb != rawlen {
         put('e');
         put(' ');
         put_num(n);
@@ -31,31 +31,37 @@ fn rc_block(n: u64, rawlen: u64) -> u64 {
     let hdr = fld(0, 0);
     enc_init();
     enc_field(DEC_DEP, hdr);
-    keccak256(wb, wp, rc_bh);
+    keccak256(wb, wp, bufaddr(rc_bh));
     let inner = fld(hdr, H_INNER);
-    let number = pv[fld(inner, I_NUMBER)];
-    let ts = pv[fld(inner, I_TIMESTAMP)];
+    let number = pool_v(fld(inner, I_NUMBER));
+    let ts = pool_v(fld(inner, I_TIMESTAMP));
     let basefee = 0;
-    if pl[inner] > I_BASE_FEE {
-        basefee = pv[fld(inner, I_BASE_FEE)];
+    if pool_l(inner) > I_BASE_FEE {
+        basefee = pool_v(fld(inner, I_BASE_FEE));
     }
     let txs = fld(0, 1);
+    let ntx = pool_l(txs);
+    let t0 = pool_v(txs);
     let k = 0;
-    while k < pl[txs] fuel MAX_TX {
-        let t = pv[txs] + k;
-        rpc_tx_hash(t, rc_th);
+    while k < ntx && k < MAX_TX fuel MAX_TX {
+        if t0 > 18446744073709551615 - k {
+            break;
+        }
+        let t = t0 + k;
+        rpc_tx_hash(t, bufaddr(rc_th));
         let i = 0;
         while i < 20 fuel 20 {
-            store8(rc_from + i, 0);
+            rc_from[i] = 0;
             i = i + 1;
         }
-        recover_sender(t, rc_from);
+        recover_sender(t, bufaddr(rc_from));
         rj_init();
-        rx_kid_ok = tx_keyid(t, rx_kid);
-        rpc_tx_json(t, rc_th, rc_from, rc_bh, number, ts, k, basefee);
+        rx_kid_ok = tx_keyid(t, bufaddr(rx_kid));
+        rpc_tx_json(t, bufaddr(rc_th), bufaddr(rc_from), bufaddr(rc_bh), number, ts, k, basefee);
+        let m = rj_mem();
         let j = 0;
-        while j < rj_n fuel 268435456 {
-            put(load8(rj + j));
+        while j < rj_n && j < RJ_CAP fuel RJ_CAP {
+            put(span_ld8(m, RJ_CAP, j));
             j = j + 1;
         }
         put('\n');
@@ -68,21 +74,26 @@ fn rc_block(n: u64, rawlen: u64) -> u64 {
 fn main() -> u64 {
     hash_use_jit();
     tempo_schemas();
-    raw = arena_alloc(RAW_CAP);
-    rc_bh = arena_alloc(32);
-    rc_th = arena_alloc(32);
-    rc_from = arena_alloc(32);
+    let rb = nd_alloc(RAW_CAP);
+    raw = rb;
     read_in();
     let n = 0;
-    while 1 fuel 100000000 {
+    let it = 0;
+    while it < 100000000 fuel 100000000 {
+        it = it + 1;
         let tag = get_tag();
         if tag == 0 {
             break;
         }
         if tag == 'R' {
-            let len = get_hex(raw, RAW_CAP);
-            rc_block(n, len);
-            n = n + 1;
+            let len = get_hex(rb, RAW_CAP);
+            if len > RAW_CAP {
+                exit(1);
+            }
+            rc_block(rb, n, len);
+            if n < it {
+                n = n + 1;
+            }
         } else {
             skip_line();
         }
@@ -90,4 +101,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

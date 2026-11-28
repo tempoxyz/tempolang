@@ -1,4 +1,3 @@
-@legacy;
 // Genuine launcher entrypoint, NOT wired into the original launch script.
 // Static source only: compile/native/differential gates have NOT run.
 // Usage: validator-launcher SLOT GENESIS [JOURNAL]
@@ -17,6 +16,7 @@ var vl_cleanup_failed: u64;
 var vl_cleanup_causebuf: [u8; 24];
 var vl_data: [u8; LP_CAP];
 var vl_keybuf: [u8; 4096];
+var vl_skbuf: [u8; 65];
 var vl_copytemp: u64; var vl_portstr: u64;
 var vl_rpc_interval: [u8; 16];
 
@@ -33,7 +33,7 @@ fn vl_capture_file(timeout: u64) -> u64 {
     let st = vl_run(fd, vl_null, timeout); sys_close(fd);
     // Even an interrupted transfer must not disguise an already oversized
     // body as an unavailable endpoint and silently select a lower head.
-    if syscall6(4, vl_capture, bufaddr(lp_stat), 0, 0, 0, 0) == 0 {
+    if lp_path_abi(4, vl_capture, 0) == 0 {
         if load64(bufaddr(lp_stat) + 48) >= JS_CAP { return 65; }
     }
     if st != 0 { return 1; }
@@ -47,21 +47,29 @@ fn vl_capture_run(timeout: u64) -> u64 {
 // child, read bounded chunks into the existing parser's supported JS_CAP
 // span, and reserve one byte to distinguish EOF from capacity exhaustion.
 // Return 65 explicitly for oversized input; never treat it as offline RPC.
+@total fn vl_min(a: u64, b: u64) -> u64 {
+    if a < b { return a; }
+    return b;
+}
 fn vl_json_read(path: u64) -> u64 {
     let input = sys_open(path, 524288, 0);
     if lp_bad(input) { return 1; }
     // Use the same checked mapping path as js_read_all. Allocation failure
     // halts only this disposable parser child; its parent reports failure.
     js_in = rt_mmap(JS_CAP);
+    let buf = js_ib();
     js_len = 0; let turns = 0; let result = 1;
     while turns < 1073741824 fuel 1073741824 {
-        turns = turns + 1; let take = JS_CAP - js_len;
-        if take > 65536 { take = 65536; }
-        let r = syscall6(0, input, js_in + js_len, take, 0, 0, 0);
+        turns = turns + 1;
+        let at = js_len;
+        let take = vl_min(JS_CAP - at, 65536);
+        let dst = flb_prefix(buf + at, JS_CAP - at, take);
+        let r = syscall6(0, input, dst, take, 0, 0, 0);
         if r == LP_EINTR { continue; }
-        if lp_bad(r) || r > take { break; }
+        if lp_bad(r) { break; }
+        if r > take || r > 65536 { break; }
         if r == 0 { result = 0; break; }
-        let next = js_len + r;
+        let next = at + r;
         if next >= JS_CAP { result = 65; break; }
         js_len = next;
     }
@@ -83,9 +91,9 @@ fn vl_json(mode: u64, path: u64) -> u64 {
         if read_status != 0 { exit(read_status); }
         j_init();
         let root = j_parse();
-        let output = arena_alloc(LP_CAP);
+        let output = rt_alloc(LP_CAP);
         let n = vl_json_project(mode, root, output, LP_CAP);
-        if n == U64_ALL { exit(1); }
+        if n == U64_ALL || n > LP_CAP { exit(1); }
         if lp_write(fd, output, n) != 0 { exit(1); }
         exit(0);
     }
@@ -95,20 +103,26 @@ fn vl_json(mode: u64, path: u64) -> u64 {
     if status == 65 { return 65; }
     if status != 0 { return 1; }
     if lp_read(vl_parsed, bufaddr(vl_data), LP_CAP - 1) != 0 { return 1; }
-    vl_data[lp_n] = 0; return 0;
+    let got = lp_n;
+    if got >= LP_CAP { return 1; }
+    vl_data[got] = 0; return 0;
 }
 fn vl_pick(rounds: u64) -> u64 {
     let round = 0;
     while round < 1048576 fuel 1048576 {
+        round = round + 1;
         vl_best = U64_ALL;
         if lp_eq(vl_rpcs, bufaddr(v_dash)) { return 1; }
-        let n = lp_len(vl_rpcs); let i = 0;
-        while i < n fuel LP_CAP {
+        let n = lp_len(vl_rpcs); let i = 0; let tokens = 0;
+        if n >= LP_CAP { return 1; }
+        let rpcs = lp_sp(vl_rpcs, n);
+        while i < n && tokens < LP_CAP fuel LP_CAP {
+            tokens = tokens + 1;
             // Exact comma/IFS policy lives in the checked byte scanner.
-            i = vl_rpc_token(vl_rpcs, n, i, bufaddr(vl_rpc_interval));
+            i = vl_rpc_token(rpcs, n, i, bufaddr(vl_rpc_interval));
             let start = load64(bufaddr(vl_rpc_interval));
             if start == i { break; }
-            let endpoint = lp_copy(vl_rpcs + start, i - start);
+            let endpoint = lp_slice(rpcs, n, start, i);
             lp_args(); lp_arg(bufaddr(v_curl)); lp_arg(bufaddr(v_sf));
             lp_arg(bufaddr(v_minus_m)); lp_arg(lp_dec(5));
             lp_arg(bufaddr(v_minus_X)); lp_arg(bufaddr(v_POST));
@@ -126,7 +140,6 @@ fn vl_pick(rounds: u64) -> u64 {
             }
         }
         if vl_best != U64_ALL { return 0; }
-        round = round + 1;
         if round >= rounds || lp_signal() != 0 { return 1; }
         lp_sleep(1000);
     }
@@ -225,8 +238,9 @@ fn vl_key() -> u64 {
     // Only first two bytes determine plaintext (not the whole bounded read).
     let fd = sys_open(key, 524288, 0);
     if lp_bad(fd) { return 1; }
-    let got = 0;
-    while got < 2 fuel 1048576 {
+    let got = 0; let tries = 0;
+    while got < 2 && tries < 1048576 fuel 1048576 {
+        tries = tries + 1;
         let r = syscall6(0, fd, bufaddr(vl_keybuf) + got, 2 - got, 0, 0, 0);
         if r == LP_EINTR { continue; }
         if lp_bad(r) || r == 0 || r > 2 - got { break; }
@@ -235,19 +249,24 @@ fn vl_key() -> u64 {
     sys_close(fd);
     if got == 2 && vl_keybuf[0] == '0' && vl_keybuf[1] == 'x' {
         if lp_read(key, bufaddr(vl_keybuf), 4096) != 0 { return 1; }
-        vl_sk = arena_alloc(65);
-        return vl_key_plain(bufaddr(vl_keybuf), lp_n, vl_sk, 65);
+        let n = lp_n;
+        if n > 4096 { return 1; }
+        vl_sk = bufaddr(vl_skbuf);
+        return vl_key_plain(bufaddr(vl_keybuf), n, bufaddr(vl_skbuf), 65);
     }
     // Direct TL PTY bridge owns/reaps its session itself; do not wrap it in
     // lp_wait (generic group cleanup cannot reach a child after setsid).
     // The passphrase is memory/PTY only; age gets the exact lp_env, without
     // exporting a previously absent default SECRET into later helpers.
-    let st = lp_age(vl_age, key, vl_keyfile, vl_secret, lp_len(vl_secret));
+    let secret_n = lp_len(vl_secret);
+    if secret_n >= LP_CAP { return 1; }
+    let secret = lp_sp(vl_secret, secret_n);
+    let st = lp_age(vl_age, key, vl_keyfile, secret, secret_n);
     if st != 0 { lp_unlink(vl_keyfile); return 1; }
     let result = lp_read(vl_keyfile, bufaddr(vl_keybuf), 4096); lp_unlink(vl_keyfile);
     if result != 0 || lp_n != 32 { return 1; }
-    vl_sk = arena_alloc(65);
-    return vl_key_hex(bufaddr(vl_keybuf), vl_sk, 65);
+    vl_sk = bufaddr(vl_skbuf);
+    return vl_key_hex(bufaddr(vl_keybuf), bufaddr(vl_skbuf), 65);
 }
 fn vl_build() -> u64 {
     if lp_executable(vl_binary) { return 0; }
@@ -263,7 +282,7 @@ fn vl_build() -> u64 {
         // The original build runs at R. Only this fork changes cwd.
         let pid = lp_fork();
         if pid == 0 {
-            if syscall6(80, vl_root, 0, 0, 0, 0, 0) != 0 { exit(126); }
+            if lp_path_abi(80, vl_root, 0) != 0 { exit(126); }
             let exe = lp_resolve(lp_av[0]); if exe == 0 { exit(127); }
             lp_unblock(); lp_execve(exe, lp_av, lp_env); exit(127);
         }
@@ -277,7 +296,9 @@ fn vl_build() -> u64 {
 }
 fn vl_refresh() -> u64 {
     let parent = syscall6(39, 0, 0, 0, 0, 0, 0);
-    let interval = vl_numenv(bufaddr(v_REFRESH), 30) * 1000;
+    let seconds = vl_numenv(bufaddr(v_REFRESH), 30);
+    if seconds > 18446744073709551 { return U64_ALL; }
+    let interval = seconds * 1000;
     let pid = lp_fork();
     if pid == 0 {
         // One outer owned refresh PG. Worker, parser and exec helpers all
@@ -285,9 +306,14 @@ fn vl_refresh() -> u64 {
         lp_same_group = 1;
         sys_close(lp_sigfd); lp_cancel = 0;
         if lp_signals() != 0 { exit(1); }
-        while 1 fuel 1073741824 {
-            let end = lp_now() + interval;
-            while lp_now() < end fuel 1073741824 {
+        let rounds = 0;
+        while rounds < 1073741824 fuel 1073741824 {
+            rounds = rounds + 1;
+            let begin = lp_now();
+            if begin > U64_ALL - interval { exit(1); }
+            let end = begin + interval; let waits = 0;
+            while lp_now() < end && waits < 1073741824 fuel 1073741824 {
+                waits = waits + 1;
                 if lp_signal() != 0 { exit(0); }
                 lp_sleep(25);
             }
@@ -312,6 +338,14 @@ fn vl_refresh() -> u64 {
     if lp_bad(pid) { return U64_ALL; }
     return pid;
 }
+// Bytes [off, cap) of a cap-byte span to stderr.
+@total @span(p, cap) @pre(cap <= LP_CAP)
+fn vl_write_tail(p: u64, cap: u64, off: u64) -> u64 {
+    if off >= cap { return 1; }
+    let len = cap - off;
+    let tail = flb_prefix(p + off, cap - off, len);
+    return lp_write(2, tail, len);
+}
 fn vl_cleanup(cause: u64) -> u64 {
     // Deliberate improvement: synchronously stop/reap refresh and feed on
     // every path, not only removed+follow. See lifecycle gate limitations.
@@ -327,22 +361,22 @@ fn vl_cleanup(cause: u64) -> u64 {
         // status without allocation/fatal helpers while children are owned.
         let n = cause; let at = 23;
         vl_cleanup_causebuf[at] = '0' + n % 10; n = n / 10;
-        while n > 0 fuel 19 {
+        while n > 0 && at > 0 fuel 23 {
             at = at - 1; vl_cleanup_causebuf[at] = '0' + n % 10; n = n / 10;
         }
         lp_text(2, bufaddr(v_cleanup_error));
-        lp_write(2, bufaddr(vl_cleanup_causebuf) + at, 24 - at);
+        vl_write_tail(bufaddr(vl_cleanup_causebuf), 24, at);
         lp_text(2, bufaddr(v_nl));
         return 125;
     }
     vl_feed_pid = 0; vl_refresh_pid = 0;
     if vl_sk != 0 {
-        vl_zero(vl_sk, 65);
+        vl_zero(bufaddr(vl_skbuf), 65);
     }
     vl_zero(bufaddr(vl_keybuf), 4096);
     if vl_temp != 0 {
         lp_unlink(vl_keyfile); lp_unlink(vl_capture); lp_unlink(vl_parsed);
-        syscall6(84, vl_temp, 0, 0, 0, 0, 0);
+        lp_path_abi(84, vl_temp, 0);
     }
     if lp_owned_temp != 0 { lp_unlink(lp_owned_temp); lp_owned_temp = 0; }
     return 0;
@@ -365,20 +399,22 @@ fn vl_execute(port: u64) -> u64 {
     // SIGPIPE ignore, inherited across exec, matching trap '' PIPE.
     store64(bufaddr(lp_stat), 1); store64(bufaddr(lp_stat) + 8, 0);
     store64(bufaddr(lp_stat) + 16, 0); store64(bufaddr(lp_stat) + 24, 0);
-    if syscall6(13, 13, bufaddr(lp_stat), 0, 8, 0, 0) != 0 { sys_close(fd); return 1; }
+    if lp_sig_abi(13, 13, bufaddr(lp_stat), 0) != 0 { sys_close(fd); return 1; }
     let pid = lp_spawn(fd, U64_ALL, U64_ALL); sys_close(fd);
     return lp_wait(pid, 0);
 }
 fn vl_start() -> u64 {
     // mktemp equivalent uses unpredictable bytes + exclusive mkdir(0700).
     let random = bufaddr(lp_stat);
-    if syscall6(318, random, 8, 0, 0, 0, 0) != 8 { return 1; }
+    if lp_random_abi() != 8 { return 1; }
     let temp = lp_cat(bufaddr(v_tmpbase), lp_dec(load64(random)));
-    if syscall6(83, temp, 448, 0, 0, 0, 0) != 0 { return 1; }
+    if lp_path_abi(83, temp, 448) != 0 { return 1; }
     vl_temp = temp; vl_capture = lp_cat(temp, bufaddr(v_capture));
     vl_parsed = lp_cat(temp, bufaddr(v_parsed)); vl_keyfile = lp_cat(temp, bufaddr(v_decrypted));
     vl_root = lp_get(bufaddr(v_root));
-    if lp_len(vl_root) == 0 || load8(vl_root) != '/' { return 64; }
+    if lp_len(vl_root) == 0 { return 64; }
+    let root = lp_sp(vl_root, 1);
+    if load8(root) != '/' { return 64; }
     let home = lp_get(bufaddr(v_HOME));
     if lp_len(home) == 0 { return 64; }
     vl_slot = sys_argv(1); vl_genesis = sys_argv(2);
@@ -388,11 +424,14 @@ fn vl_start() -> u64 {
     vl_age = lp_assign(bufaddr(v_AGE), lp_default(bufaddr(v_AGE), lp_cat(home, bufaddr(v_default_age))));
     vl_secret = lp_assign(bufaddr(v_SECRET), lp_default(bufaddr(v_SECRET), bufaddr(v_default_secret)));
     let slotlen = lp_len(vl_slot);
-    let end = lp_basename_end(vl_slot, slotlen);
-    let start = lp_after_last(vl_slot, end, '/');
+    if slotlen >= LP_CAP { return 64; }
+    let slot = lp_sp(vl_slot, slotlen);
+    let end = lp_basename_end(slot, slotlen);
+    if end > slotlen { return 64; }
+    let start = lp_after_last(flb_prefix(slot, slotlen, end), end, '/');
     vl_journal = sys_argv(3);
     if lp_len(vl_journal) == 0 {
-        vl_journal = lp_cat(lp_cat(vl_bindir, bufaddr(v_journal)), lp_copy(vl_slot + start, end - start));
+        vl_journal = lp_cat(lp_cat(vl_bindir, bufaddr(v_journal)), lp_slice(slot, slotlen, start, end));
     }
     vl_node = lp_cat(vl_journal, bufaddr(v_node));
     vl_copytemp = lp_cat(lp_cat(vl_node, bufaddr(v_atomic)), lp_dec(syscall6(39, 0, 0, 0, 0, 0, 0)));
@@ -400,8 +439,10 @@ fn vl_start() -> u64 {
     lp_arg(bufaddr(v_revparse)); lp_arg(bufaddr(v_short)); lp_arg(bufaddr(v_HEAD));
     vl_commit = bufaddr(v_local);
     if vl_capture_run(10000) == 0 {
-        let n = flb_trim_end(bufaddr(vl_data), lp_n);
-        vl_commit = lp_copy(bufaddr(vl_data), n);
+        let got = lp_n;
+        if got >= LP_CAP { return 1; }
+        let n = flb_trim_end(bufaddr(vl_data), got);
+        vl_commit = lp_slice(bufaddr(vl_data), LP_CAP - 1, 0, n);
     }
     vl_binary = lp_assign(bufaddr(v_BIN), lp_default(bufaddr(v_BIN), lp_cat(lp_cat(vl_bindir, bufaddr(v_binary)), vl_commit)));
     if vl_build() != 0 { return 1; }
@@ -435,7 +476,7 @@ fn vl_start() -> u64 {
         let target = lp_cat(vl_journal, bufaddr(v_mempool));
         if lp_atomic(pre, target, vl_copytemp, bufaddr(lp_empty)) != 0 { return 1; }
     }
-    let pos = lp_after_last(vl_slot, slotlen, ':');
+    let pos = lp_after_last(slot, slotlen, ':');
     vl_portstr = vl_slot + pos;
     let port = lp_decimal(vl_portstr);
     if port > 65534 { return 64; }
