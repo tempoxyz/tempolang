@@ -1816,6 +1816,7 @@ fn sf_gh_span(a: u64, b: u64) -> u64 {
     if b >= MAX_TOK - 1 {
         fail_at(1, 0);
     }
+    es_mhavoc(a, b);
     let t = sf_nct(a);
     let q = 0;
     while t < b && q < MAX_TOK fuel MAX_TOK {
@@ -3536,6 +3537,7 @@ fn sf_infer_ranges() -> u64 {
 
 // Every local assigned or declared in tokens s..e loses its facts.
 @total fn sf_havoc(s: u64, e: u64) -> u64 {
+    es_mhavoc(s, e);
     // sf_nxt steps forward, so q never reaches MAX_TOK first.
     let t = sf_nxt(s);
     let q = 0;
@@ -4696,6 +4698,7 @@ fn sf_call(n: u64) -> u64 {
         }
         sf_ncall = c_ncall + 1;
         es_call_pre(n);
+        es_mcall(n);
         sf_gh_call(n);
     }
     if sf_user(n) && sf_pcol {
@@ -4852,6 +4855,8 @@ fn sf_call(n: u64) -> u64 {
     } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
         sf_sitek((n == S_READ || n == S_WRITE) && na == 4 && sf_rw_ok(rwb, base, rwx), line, 12);
     }
+    // Word facts (tl0c/ensures.tl).
+    es_mbuiltin(n, base, na);
     if n == S_ARENA || n == S_MMAP {
         // The arena is one hint-less mmap and arena_alloc traps past its
         // end, so an arena address is below SF_ADDR_TOP (2^47): a var with
@@ -5529,6 +5534,7 @@ fn sf_stmt() -> u64 {
     let pbr = sf_pb_find(s0);
     let pbx = pb_ex;
     let k = sf_expr(1);
+    let eqt = tp;
     if eat_p(P_EQ) {
         let t = TY_U64;
         let rg = 0;
@@ -5586,6 +5592,7 @@ fn sf_stmt() -> u64 {
             es_assigned(gs, s0, c_ver);
         }
         in_store(rt, sf_rhi);
+        es_mstore(k == SFK_PLACE, eqt, tv);
         return sf_sadd(sf_unit, sf_ecost);
     }
     sf_val(k);

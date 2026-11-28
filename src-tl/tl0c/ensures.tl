@@ -31,9 +31,31 @@
 //                     (a bare mention, as in bufaddr(g) or an argument g,
 //                     lets raw stores reach it). A store outside the list,
 //                     or a call2 (an unknown callee), is 131 at the store,
-//                     naming the global and the function it is in. Span
-//                     parameters' bytes are the caller's regions
-//                     (tl0c/region.tl) and are not part of the frame.
+//                     naming the global and the function it is in.
+//     @modifies(.., p)  p a parameter the function's @span names: its bytes
+//                     (the caller's region, tl0c/region.tl) may be written.
+//                     Every @span parameter of a @modifies function that
+//                     the list leaves out is only read: each mention of it
+//                     in the body must sit inside the address of a load64
+//                     or load8, or inside an argument a callee with
+//                     @modifies takes as a @span parameter its own list
+//                     leaves out (checked there the same way), else 131 at
+//                     the mention: a store through it, a copy into a local,
+//                     a return, or a pass to anything else.
+//
+// Word facts. In a program that uses @modifies or u64at, the walk keeps a
+// few facts about memory words (es_m*): "the word at b + K", b a local or
+// parameter (at its current version) and K a number or const, is in
+// [lo, hi] after "store64(b + K, v);" and until something may write it:
+// another raw store (one to b + K' at least 8 bytes away keeps it), a
+// builtin that is not pure, a store to an element, a field or a global
+// whose address is taken, a branch or loop that does any of these (joined
+// back), or a call. A call keeps every fact when its callee has @modifies
+// and neither it nor anything it calls writes memory (es_mw: no raw store,
+// no element or field store, no impure builtin, no call2), which is what a
+// callee that lists none of its spans and writes only scalar globals is,
+// so a caller keeps what it knew about the bytes it passed. load64(b + K)
+// of a kept word gets its interval.
 //
 //     @ensures(C when P)  C holds at the returns where P can hold (tl-ledger's
 //                     "ensures C when P", docs/PROPERTIES.md). P is conjuncts
@@ -170,7 +192,27 @@ var es_npend: u64;
 // The result's interval while a return's when-condition narrows it.
 var es_glo: u64;
 var es_ghi: u64;
+// Word facts (es_m*): ES_MC slots, slot k three pseudo symbols at the top
+// of the symbol table (es_msym) so that the walk's log undoes them with
+// everything else: its value (sf_loc 0: none), its base local and offset
+// (vlo, vhi) and the base's version (vlo).
+const ES_MC = 8;
+var es_mon: u64;
+var es_mrr: u64;
+// A parsed address (es_mshape): base local and offset.
+var es_mb: u64;
+var es_mk: u64;
+// Per function: it or something it calls may write memory (es_mw_all).
+var es_mw: [u8; SF_FN];
+// The first "=" at or after each token below es_neqn (es_mhavoc's scans).
+var es_neq: [u64; MAX_TOK];
+var es_neqn: u64;
+// Per global: bufaddr(g) takes its address somewhere.
+var es_gad: [u8; SYM_CAP];
 // Counts for tlc check0.
+var es_nspl: u64;
+var es_nspu: u64;
+var es_nkept: u64;
 var es_nwhen: u64;
 var es_nvac: u64;
 var es_nwas: u64;
@@ -367,7 +409,7 @@ var es_words: [u8; 24] = "result\0old\0when\0";
 // ---- messages ----
 
 var es_ptxt: [u8; 96] = "-> == != <= >= << >> && || ( ) { } [ ] ; : , . + - * / % & | ^ ! < > = @ ";
-var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0 does not list \0, stored in \0 reaches call2 in \0@ensures term is not result, a parameter, a scalar global, a number, a const or old(x) +/- K\0@modifies names no global\0@ensures when-condition term is not result, a parameter, a number, a const or old(x) +/- K\0";
+var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0 does not list \0, stored in \0 reaches call2 in \0@ensures term is not result, a parameter, a scalar global, a number, a const or old(x) +/- K\0@modifies names no global or span parameter\0@ensures when-condition term is not result, a parameter, a number, a const or old(x) +/- K\0 does not list span \0, written or passed on in \0";
 
 @total fn es_putw(w: u64) -> u64 {
     let i = 0;
@@ -523,6 +565,22 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
     return es_end();
 }
 
+// 131: function f's @modifies does not list its span parameter p, which
+// function f writes or passes on at line.
+@total fn es_fail131s(line: u64, f: u64, p: u64) -> u64 {
+    if es_quiet(131, line) {
+        return 0;
+    }
+    es_head(131, line);
+    es_putw(2);
+    es_putsym(f);
+    es_putw(9);
+    es_putsym(p);
+    es_putw(10);
+    es_putsym(f);
+    return es_end();
+}
+
 // 134 at line: a malformed term (w 6), @modifies name (w 7) or
 // when-condition term (w 8).
 @total fn es_fail134(line: u64, w: u64) -> u64 {
@@ -548,7 +606,7 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
             es_valid(i, s);
         }
         if es_mod[s] != 0 {
-            es_mod_names(s);
+            es_mod_names(i, s);
         }
         i = i + 1;
     }
@@ -557,8 +615,14 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
         let s = sf_fs(i);
         if es_mod[s] != 0 {
             es_mod_fn(i, s);
+            es_mod_spans(i, s);
         }
         i = i + 1;
+    }
+    // Word facts, and which functions may write memory.
+    if es_nmod != 0 {
+        es_mw_all();
+        es_mon = n_sym < SYM_CAP - 3 * ES_MC - 2;
     }
     return 0;
 }
@@ -685,7 +749,8 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
 }
 
 // Every @modifies name is a global: 134 otherwise.
-@total fn es_mod_names(s: u64) -> u64 {
+// Every @modifies name is a global or a @span parameter: 134 otherwise.
+@total fn es_mod_names(i: u64, s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -699,7 +764,15 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
     let it = 0;
     while t < e && it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
-        if tok_kind[t] != TK_IDENT || gv_def[sf_ts(t)] == 0 {
+        if tok_kind[t] != TK_IDENT {
+            return es_fail134(line, 7);
+        }
+        let x = sf_ts(t);
+        if es_spanp(s, x) {
+            if sf_quiet == 0 && sf_infer == 0 {
+                es_nspl = sf_add64(es_nspl, 1);
+            }
+        } else if gv_def[x] == 0 {
             return es_fail134(line, 7);
         }
         let u = t + 1;
@@ -712,6 +785,590 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
         t = u + 1;
     }
     return 0;
+}
+
+// The pair after the @span pair at t (name, ",", length of 1 or 3 tokens,
+// ",").
+@total fn es_snext(t: u64) -> u64 {
+    if t >= MAX_TOK - 8 {
+        fail_at(1, 0);
+    }
+    if sf_isp(t + 3, P_STAR) {
+        return t + 6;
+    }
+    return t + 4;
+}
+
+// Whether x is a parameter function s's @span names (not its return).
+@total fn es_spanp(s: u64, x: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let t = rg_spn[s];
+    if t == 0 || t > MAX_TOK {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    let c = 0;
+    while t < e && c < 64 fuel 64 {
+        c = c + 1;
+        if tok_kind[t] == TK_IDENT && tok_val[t] == x && !sf_iskw(t, S_RETURN) {
+            return 1;
+        }
+        t = es_snext(t);
+    }
+    return 0;
+}
+
+// Function i (symbol s) with @modifies: each @span parameter it does not
+// list is only read (es_ro).
+@total fn es_mod_spans(i: u64, s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let t = rg_spn[s];
+    if t == 0 || t > MAX_TOK {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    let c = 0;
+    while t < e && c < 64 fuel 64 {
+        c = c + 1;
+        if tok_kind[t] == TK_IDENT && !sf_iskw(t, S_RETURN) {
+            let p = tok_val[t];
+            if es_lists(s, p) == 0 {
+                es_nspu = sf_add64(es_nspu, 1);
+                es_ro(i, s, p);
+            }
+        }
+        t = es_snext(t);
+    }
+    return 0;
+}
+
+// Every mention of span parameter p in function i's (symbol s) body only
+// reads its bytes (es_ro_at), else 131.
+@total fn es_ro(i: u64, s: u64, p: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    let bs = sf_bs[i];
+    let t = bs;
+    let e = sf_be[i];
+    if e >= MAX_TOK - 2 {
+        fail_at(1, 0);
+    }
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        if t > 0 && tok_kind[t] == TK_IDENT && tok_val[t] == p && !sf_isp(t - 1, P_DOT) {
+            if es_ro_at(bs, t) == 0 {
+                es_fail131s(tok_line[t], s, p);
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// The mention at t (body from bs) sits inside the innermost call around
+// it as an argument that only reads: load64's or load8's address, or a
+// @span parameter a callee with @modifies leaves out of its list.
+@total fn es_ro_at(bs: u64, t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let u = t;
+    let d = 0;
+    let it = 0;
+    while u > bs && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        u = u - 1;
+        if sf_isp(u, P_RP) || sf_isp(u, P_RS) {
+            if d >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            d = d + 1;
+        } else if sf_isp(u, P_LS) {
+            if d == 0 {
+                return 0;
+            }
+            d = d - 1;
+        } else if sf_isp(u, P_LP) {
+            if d > 0 {
+                d = d - 1;
+            } else if u > 0 && tok_kind[u - 1] == TK_IDENT {
+                return es_ro_arg(sf_ts(u - 1), u, t);
+            }
+        } else if d == 0 && (sf_isp(u, P_SEMI) || sf_isp(u, P_LB) || sf_isp(u, P_RB)) {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// Callee c's call opens at lp; the mention at t is in which argument, and
+// does that argument only read.
+@total fn es_ro_arg(c: u64, lp: u64, t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let k = 0;
+    let d = 0;
+    let u = lp + 1;
+    while u < t fuel MAX_TOK {
+        if sf_isp(u, P_LP) || sf_isp(u, P_LS) {
+            if d >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            d = d + 1;
+        } else if (sf_isp(u, P_RP) || sf_isp(u, P_RS)) && d > 0 {
+            d = d - 1;
+        } else if d == 0 && sf_isp(u, P_COMMA) {
+            if k >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            k = k + 1;
+        }
+        u = u + 1;
+    }
+    if c == S_LOAD64 || c == S_LOAD8 {
+        return k == 0;
+    }
+    if c >= SYM_CAP || !sf_user(c) || es_mod[c] == 0 {
+        return 0;
+    }
+    let q = rg_pnth(sf_fn_of(c), k);
+    if q == SF_NONE {
+        return 0;
+    }
+    return es_spanp(c, q) && es_lists(c, q) == 0;
+}
+
+// ---- which functions may write memory ----
+
+// es_mw for every function: its body writes memory (es_mw_body), or a
+// function it calls may; and es_gad.
+@total fn es_mw_all() -> u64 {
+    let t = 1;
+    while t < MAX_TOK && t + 3 < t0_n_tok fuel MAX_TOK {
+        if t < MAX_TOK - 4 && tok_kind[t] == TK_IDENT && es_gaddr(t) {
+            es_gad[sf_ts(t)] = 1;
+        }
+        t = t + 1;
+    }
+    // es_neq, from the end down.
+    let n = t0_n_tok;
+    if n > MAX_TOK {
+        n = MAX_TOK;
+    }
+    let u = n;
+    let nx = n;
+    while u > 0 fuel MAX_TOK {
+        u = u - 1;
+        if tok_kind[u] == TK_P && tok_val[u] == P_EQ {
+            nx = u;
+        }
+        es_neq[u] = nx;
+    }
+    es_neqn = n;
+    if n_fl > SF_FN {
+        fail_at(1, 0);
+    }
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        es_mw[i] = es_mw_body(i);
+        i = i + 1;
+    }
+    let pass = 0;
+    let changed = 1;
+    while changed && pass < SF_MPASS fuel SF_MPASS {
+        changed = 0;
+        pass = pass + 1;
+        i = 0;
+        while i < n_fl fuel SF_FN {
+            if es_mw[i] == 0 {
+                let k = sf_ef[i];
+                let ke = sf_eend(i);
+                while k < ke fuel SF_MAXE {
+                    let j = sf_edge[k];
+                    if j >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    if es_mw[j] != 0 {
+                        es_mw[i] = 1;
+                        changed = 1;
+                    }
+                    k = k + 1;
+                }
+            }
+            i = i + 1;
+        }
+    }
+    if changed {
+        i = 0;
+        while i < n_fl fuel SF_FN {
+            es_mw[i] = 1;
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+// Whether the mention at t takes a global array or struct's address: it
+// is no element or field access (bufaddr(g), an argument g, any value g).
+@total fn es_gaddr(t: u64) -> u64 {
+    if t == 0 || t >= MAX_TOK - 2 {
+        return 0;
+    }
+    let g = sf_ts(t);
+    if gv_def[g] == 0 || sf_gscalar(g) || sf_isp(t - 1, P_DOT) || tok_val[t - 1] == S_LET {
+        return 0;
+    }
+    if sf_isp(t + 1, P_LS) || sf_isp(t + 1, P_DOT) || sf_isp(t + 1, P_COLON) {
+        return 0;
+    }
+    return 1;
+}
+
+// The place stored at the "=" at t, "G[..] =" or "G.f =" with G a global
+// whose address no mention takes: its bytes alias no word fact's (1).
+@total fn es_gplace(t: u64) -> u64 {
+    if t < 2 || t >= MAX_TOK {
+        return 0;
+    }
+    let r = SF_NONE;
+    if sf_isp(t - 1, P_RS) {
+        let u = t - 1;
+        let d = 0;
+        let it = 0;
+        while u > 0 && it < MAX_TOK fuel MAX_TOK {
+            it = it + 1;
+            if sf_isp(u, P_RS) {
+                if d >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                d = d + 1;
+            } else if sf_isp(u, P_LS) {
+                if d == 0 {
+                    break;
+                }
+                d = d - 1;
+                if d == 0 {
+                    if tok_kind[u - 1] == TK_IDENT && (u < 2 || !sf_isp(u - 2, P_DOT)) {
+                        r = sf_ts(u - 1);
+                    }
+                    break;
+                }
+            }
+            u = u - 1;
+        }
+    } else if sf_isp(t - 2, P_DOT) && t >= 3 && tok_kind[t - 3] == TK_IDENT && (t < 4 || !sf_isp(t - 4, P_DOT)) {
+        r = sf_ts(t - 3);
+    }
+    if r >= SYM_CAP {
+        return 0;
+    }
+    return gv_def[r] != 0 && es_gad[r] == 0;
+}
+
+// Function i's own body writes memory: a builtin that is not pure (exit,
+// write and the carry's adc and sbb aside; call2 among them), an element or
+// field store but one to a global whose address no mention takes, or a
+// store to a global whose address is taken.
+@total fn es_mw_body(i: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    let t = sf_bs[i];
+    let e = sf_be[i];
+    if t == 0 || e >= MAX_TOK - 2 {
+        return 1;
+    }
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        if tok_kind[t] == TK_IDENT {
+            let c = tok_val[t];
+            if c >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            let intr = (c >= S_EXIT && c <= S_BUFADDR) || (c >= S_ARENA_RESERVE && c <= S_NW_LAST);
+            if intr && !pu_intrinsic_pure(c) && c != S_EXIT && c != S_WRITE && c != S_ADC && c != S_SBB {
+                return 1;
+            }
+            if sf_isp(t + 1, P_EQ) && t > 0 && !sf_isp(t - 1, P_DOT) && gv_def[c] && es_gad[c] && es_local(i, c) == 0 {
+                return 1;
+            }
+        } else if sf_isp(t, P_EQ) && t > 0 && (sf_isp(t - 1, P_RS) || (t > 1 && sf_isp(t - 2, P_DOT))) && es_gplace(t) == 0 {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// ---- word facts ----
+
+// Slot k's pseudo symbol w (0 value, 1 base and offset, 2 base version).
+@total fn es_msym(k: u64, w: u64) -> u64 {
+    if k >= ES_MC || w > 2 {
+        fail_at(1, 0);
+    }
+    return SYM_CAP - 1 - (3 * k + w);
+}
+
+// The address at token t, "b", "b + K" or "b - 0"-free forms only, ended
+// by "," or ")": es_mb (a local or parameter) and es_mk; 0 otherwise.
+@total fn es_mshape(t: u64) -> u64 {
+    if t >= MAX_TOK - 4 {
+        return 0;
+    }
+    if tok_kind[t] != TK_IDENT {
+        return 0;
+    }
+    let b = sf_ts(t);
+    if sf_loc[b] == 0 || sf_loc[b] == 3 {
+        return 0;
+    }
+    es_mb = b;
+    es_mk = 0;
+    if sf_isp(t + 1, P_COMMA) || sf_isp(t + 1, P_RP) {
+        return 1;
+    }
+    if !sf_isp(t + 1, P_PLUS) || !(sf_isp(t + 3, P_COMMA) || sf_isp(t + 3, P_RP)) {
+        return 0;
+    }
+    if tok_kind[t + 2] == TK_NUM {
+        es_mk = tok_val[t + 2];
+        return 1;
+    }
+    if tok_kind[t + 2] == TK_IDENT && cn_def[sf_ts(t + 2)] {
+        es_mk = cn_val[sf_ts(t + 2)];
+        return 1;
+    }
+    return 0;
+}
+
+// The live slot for the word at b + k (b at its current version), or
+// ES_MC.
+@total fn es_mfind(b: u64, k: u64) -> u64 {
+    if b >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let i = 0;
+    while i < ES_MC fuel ES_MC {
+        let v = es_msym(i, 0);
+        let m = es_msym(i, 1);
+        if sf_loc[v] != 0 && sf_vlo[m] == b && sf_vhi[m] == k && sf_vlo[es_msym(i, 2)] == sf_ver[b] {
+            return i;
+        }
+        i = i + 1;
+    }
+    return ES_MC;
+}
+
+// Whether some word fact is live.
+@total fn es_mlive() -> u64 {
+    let i = 0;
+    while i < ES_MC fuel ES_MC {
+        if sf_loc[es_msym(i, 0)] != 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Every word fact is gone.
+@total fn es_mkill() -> u64 {
+    if es_mon == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < ES_MC fuel ES_MC {
+        let v = es_msym(i, 0);
+        if sf_loc[v] != 0 {
+            sf_set(v, 0, 0, T0_U64_MAX);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A store of w bytes at b + k: every fact it may overlap is gone (all but
+// b's own words at least 8 bytes away).
+@total fn es_mclob(b: u64, k: u64, w: u64) -> u64 {
+    let i = 0;
+    while i < ES_MC fuel ES_MC {
+        let v = es_msym(i, 0);
+        let m = es_msym(i, 1);
+        if sf_loc[v] != 0 {
+            let keep = 0;
+            if sf_vlo[m] == b && b < SYM_CAP && sf_vlo[es_msym(i, 2)] == sf_ver[b] {
+                let k2 = sf_vhi[m];
+                keep = (k <= T0_U64_MAX - w && k + w <= k2) || (k2 <= T0_U64_MAX - 8 && k2 + 8 <= k);
+            }
+            if keep == 0 {
+                sf_set(v, 0, 0, T0_U64_MAX);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The word at b + k is in [lo, hi] now.
+@total fn es_mset(b: u64, k: u64, lo: u64, hi: u64) -> u64 {
+    if es_mon == 0 || b >= SYM_CAP || lo > hi {
+        return 0;
+    }
+    let i = es_mfind(b, k);
+    if i == ES_MC {
+        i = 0;
+        while i < ES_MC && sf_loc[es_msym(i, 0)] != 0 fuel ES_MC {
+            i = i + 1;
+        }
+        if i == ES_MC {
+            i = es_mrr % ES_MC;
+            es_mrr = sf_add64(es_mrr, 1);
+        }
+        sf_set(es_msym(i, 1), 1, b, k);
+        sf_set(es_msym(i, 2), 1, sf_ver[b], 0);
+    }
+    sf_set(es_msym(i, 0), 1, lo, hi);
+    return 0;
+}
+
+// A builtin n with its arguments at base (na): store64 and store8 clobber
+// (store64 at a known word sets it), load64 of a known word gets its
+// interval (sf_rlo, sf_rhi), any other builtin that is not pure clobbers
+// everything.
+@total fn es_mbuiltin(n: u64, base: u64, na: u64) -> u64 {
+    if es_mon == 0 {
+        return 0;
+    }
+    if base >= SF_ARGS - 1 {
+        fail_at(1, 0);
+    }
+    if n == S_STORE64 || n == S_STORE8 {
+        if na >= 2 && es_mshape(rg_at[base]) {
+            let b = es_mb;
+            let k = es_mk;
+            let w = 8;
+            if n == S_STORE8 {
+                w = 1;
+            }
+            es_mclob(b, k, w);
+            if n == S_STORE64 {
+                es_mset(b, k, sf_asl[base + 1], sf_ash[base + 1]);
+            }
+        } else {
+            es_mkill();
+        }
+        return 0;
+    }
+    if n == S_LOAD64 {
+        if na >= 1 && es_mshape(rg_at[base]) {
+            let i = es_mfind(es_mb, es_mk);
+            if i < ES_MC {
+                let v = es_msym(i, 0);
+                sf_rlo = sf_vlo[v];
+                sf_rhi = sf_vhi[v];
+            }
+        }
+        return 0;
+    }
+    if !pu_intrinsic_pure(n) && n != S_EXIT && n != S_WRITE && n != S_ADC && n != S_SBB {
+        es_mkill();
+    }
+    return 0;
+}
+
+// Whether a call of c keeps every word fact: a builtin that writes no
+// memory, or a callee with @modifies that writes none (nor anything it
+// calls).
+@total fn es_mkeeps(c: u64) -> u64 {
+    if c >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if c == S_CALL2 {
+        return 0;
+    }
+    if sf_user(c) {
+        return es_mod[c] != 0 && es_mw[sf_fn_of(c)] == 0;
+    }
+    let intr = (c >= S_EXIT && c <= S_BUFADDR) || (c >= S_ARENA_RESERVE && c <= S_NW_LAST);
+    return intr && (pu_intrinsic_pure(c) || c == S_EXIT || c == S_WRITE || c == S_ADC || c == S_SBB);
+}
+
+// Before a call of n: a callee with @modifies that writes no memory (nor
+// anything it calls) keeps every word fact; any other call clobbers them.
+@total fn es_mcall(n: u64) -> u64 {
+    if es_mon == 0 || n >= SYM_CAP {
+        return 0;
+    }
+    if n != S_CALL2 && sf_user(n) && es_mkeeps(n) {
+        if sf_quiet == 0 && sf_infer == 0 && es_mlive() {
+            es_nkept = sf_add64(es_nkept, 1);
+        }
+        return 0;
+    }
+    return es_mkill();
+}
+
+// A statement stored an element or field (place, its "=" at t) or global
+// g (SF_NONE: none): memory it may alias is no longer known.
+@total fn es_mstore(place: u64, t: u64, g: u64) -> u64 {
+    if es_mon == 0 {
+        return 0;
+    }
+    if place && es_gplace(t) == 0 {
+        return es_mkill();
+    }
+    if place == 0 && g < SYM_CAP && es_gad[g] != 0 {
+        es_mkill();
+    }
+    return 0;
+}
+
+// Tokens s..e ran on some path the walk joins back (a branch, a loop): a
+// call or a write there may have changed any word.
+@total fn es_mhavoc(s: u64, e: u64) -> u64 {
+    // Nothing to forget, or nothing in s..e (es_next) can write.
+    if es_mon == 0 || es_mlive() == 0 {
+        return 0;
+    }
+    let t = es_next(s);
+    let q = 0;
+    while t < e && t < T0_TOK1 && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
+            if es_mkeeps(sf_ts(t)) == 0 {
+                return es_mkill();
+            }
+        } else if sf_isp(t, P_EQ) && t > 0 && (sf_isp(t - 1, P_RS) || (t > 1 && sf_isp(t - 2, P_DOT))) && es_gplace(t) == 0 {
+            return es_mkill();
+        } else if sf_isp(t, P_EQ) && t > 0 && tok_kind[t - 1] == TK_IDENT && es_gad[sf_ts(t - 1)] != 0 {
+            return es_mkill();
+        }
+        t = es_next(t + 1);
+    }
+    return 0;
+}
+
+// The first token at or after t that es_mhavoc tests: a call (sf_nct) or
+// an "=" (es_neq, built by es_mw_all); t itself past the tables.
+@total fn es_next(t: u64) -> u64 {
+    if t >= MAX_TOK || es_neqn == 0 || t >= es_neqn {
+        return t;
+    }
+    let c = sf_nct(t);
+    let q = es_neq[t];
+    if c < q {
+        return c;
+    }
+    return q;
 }
 
 // Whether function s's @modifies lists global g.
@@ -1953,18 +2610,18 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // ---- report ----
 
-var es_txt: [u8; 128] = "ensures fns \0 returns \0 calls \0modifies fns \0 reached \0ensures when \0 vacuous \0 assumed \0";
+var es_txt: [u8; 192] = "ensures fns \0 returns \0 calls \0modifies fns \0 reached \0ensures when \0 vacuous \0 assumed \0modifies spans \0 read-only \0 calls kept \0";
 
 @total fn es_rputw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 128 fuel 128 {
+    while k < w && i < 192 fuel 192 {
         if es_txt[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 128 && es_txt[i] != 0 fuel 128 {
+    while i < 192 && es_txt[i] != 0 fuel 192 {
         put(es_txt[i]);
         i = i + 1;
     }
@@ -1996,6 +2653,15 @@ var es_txt: [u8; 128] = "ensures fns \0 returns \0 calls \0modifies fns \0 reach
         put_num(es_nmod);
         es_rputw(4);
         put_num(es_nreach);
+        put('\n');
+    }
+    if es_nspl != 0 || es_nspu != 0 || es_nkept != 0 {
+        es_rputw(8);
+        put_num(es_nspl);
+        es_rputw(9);
+        put_num(es_nspu);
+        es_rputw(10);
+        put_num(es_nkept);
         put('\n');
     }
     return 0;
