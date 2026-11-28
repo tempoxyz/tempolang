@@ -30,18 +30,28 @@ fn at_get(i: u64) -> u64 { if i == 0 { return 0; } return at_get(i - 1); }
 fn at_use(i: u64) -> u64 { return at_get(i); }
 @total fn at_hk(x: u64) -> u64 { return x; }
 fn at_fw(x: u64) -> u64 { return at_hk(x); }
+@total fn at_hk2(x: u64) -> u64 { return x; }
+fn at_fw2(x: u64) -> u64 { return at_hk2(x); }
 @trusted("reads the caller's word at p") fn at_rd(p: u64) -> u64 { return load64(p); }
 fn at_pc(x: u64) -> u64 { return at_rd(x); }
 EOF
-    # c.tl is in no build: a stub of at_hk, as a driver defines a node hook
+    # c.tl is a stub of at_hk, as a driver defines a node hook, and a driver
+    # build list links it with a.tl; d.tl stubs at_hk2 and no list or script
+    # names it, so at_fw2 is still marked
+    mkdir -p "$T/r/src-tl/tests"
     cat > "$T/r/src-tl/c.tl" <<'EOF'
 @legacy;
 fn at_hk(x: u64) -> u64 { return 0; }
 EOF
+    echo "a.tl c.tl" > "$T/r/src-tl/tests/at_drv.files"
+    cat > "$T/r/src-tl/d.tl" <<'EOF'
+@legacy;
+fn at_hk2(x: u64) -> u64 { return 0; }
+EOF
     cat > "$T/r/src-tl/b.tl" <<'EOF'
 @legacy;
 fn at_two(x: u64) -> u64 { return 2; }
-fn main() -> u64 { return at_one(0) + at_two(0) - 3 + at_use(5) * 0 + at_fw(0) + at_pc(0) * 0; }
+fn main() -> u64 { return at_one(0) + at_two(0) - 3 + at_use(5) * 0 + at_fw(0) + at_fw2(0) + at_pc(0) * 0; }
 EOF
     for k in 1 2 3; do inp "$T/r/in/b$k.tl"; done
 }
@@ -56,6 +66,7 @@ has a.tl at_use && bad "at_use marked (calls an unchecked function)"
 has a.tl at_fw && bad "at_fw marked (calls at_hk, a hook c.tl's stub defines bare)"
 has a.tl at_pc && bad "at_pc marked (calls at_rd, whose @trusted reason puts a promise on its caller)"
 grep -q 'skips at_fw (a.tl): calls hook at_hk' "$T/o1" || bad "no skip line for at_fw: $(grep skips "$T/o1")"
+has a.tl at_fw2 || bad "at_fw2 not marked (at_hk2's stub d.tl is in no build list or script)"
 grep -q 'skips at_pc (a.tl): calls promise at_rd' "$T/o1" || bad "no skip line for at_pc"
 tree
 AT_EXCL='^b\.tl$' at bash scripts/autototal.sh --apply in > "$T/o2" 2>&1 || bad "AT_EXCL --apply exited $?"

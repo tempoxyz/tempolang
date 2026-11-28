@@ -172,23 +172,64 @@ if [ $apply = 1 ]; then
     # where the @total caller fails with 66) or a promise (@trusted with a
     # reason about its caller and no @span stating it, such as rt_call2's
     # JIT page or keccak256_many's arrays: check0 proves the caller without
-    # the obligation the reason puts on it)
-    find src-tl -name '*.tl' ! -path 'src-tl/tests/*' ! -path 'src-tl/bench*' | sort | xargs awk '
-    FNR == 1 { n = 0 }
+    # the obligation the reason puts on it). A hook counts only for a
+    # candidate some build can link with its bare definition: a build list
+    # (*.files, @exec being tl-exec's lists) naming both files, or any
+    # candidate when a script (scripts/, tests/ *.sh) names the stub's file
+    # and no build of LIST links it; a stub no list or script names, or one
+    # LIST's builds link (as the node's state backends), is left to the drop
+    # loop below, which checks those builds.
+    for l in $(find src-tl tests -name '*.files' 2>/dev/null | sort); do
+        for w in $(cat "$l"); do
+            case $w in
+            @exec) cat src-tl/exec/build.d/*.list 2>/dev/null | sed -e 's/#.*//' -e '/^[[:space:]]*$/d' ;;
+            *) echo "$w" ;;
+            esac
+        done | sed -E 's#^(\.\./)*(src-tl/)?##' | tr '\n' ' '; echo
+    done > "$T/lists"
+    # the files LIST's builds link: each file of a build input is its text
+    # and a newline, so a file is linked when its checksum is one of theirs
+    rm -rf "$T/ck"; mkdir "$T/ck"
+    for l in $(echo "$list" | tr ':' ' '); do
+        if [ -d "$l" ]; then cat "$l"/*.tl; else for f in $(cat "$l"); do cat "src-tl/$f"; printf '\n\034'; done; fi
+    done | awk -v D="$T/ck" 'BEGIN { RS = "\034" } { f = D "/" NR; printf "%s", $0 > f; close(f) }'
+    (cd "$T/ck" && for c in *; do [ -f "$c" ] && cksum < "$c"; done) | sort -u > "$T/cks"
+    rm -rf "$T/ck"
+    grep -rhoE '[A-Za-z0-9_./-]+\.tl' scripts tests --include='*.sh' 2>/dev/null |
+        sed -E 's#^(\./)?(\.\./)*(src-tl/)?##' | sort -u | while read -r f; do
+        [ -f "src-tl/$f" ] || continue
+        k=$({ cat "src-tl/$f"; printf '\n'; } | cksum)
+        grep -qxF "$k" "$T/cks" || echo "$f"
+    done > "$T/scripted"
+    find src-tl -name '*.tl' ! -path 'src-tl/tests/*' ! -path 'src-tl/bench*' | sort | xargs awk -v LS="$T/lists" -v SC="$T/scripted" '
+    BEGIN { while ((getline ln < SC) > 0) sc[ln] = 1
+            nl = 0; while ((getline ln < LS) > 0) L[++nl] = " " ln " " }
+    FNR == 1 { n = 0; fp = FILENAME; sub(/^src-tl\//, "", fp) }
     { if ($0 ~ /^[ \t]*@/ && $0 !~ /(^|[ )])(priv )?fn [A-Za-z0-9_]+\(/) { att[++n] = $0; next }
       if (match($0, /(^|[ )])(priv )?fn [A-Za-z0-9_]+\(/)) {
         s = substr($0, RSTART, RLENGTH); sub(/^.*fn /, "", s); sub(/\($/, "", s)
         a = $0; for (i = 1; i <= n; i++) a = a " " att[i]
         nd[s]++
-        if (a !~ /@total/ && a !~ /@trusted/) bare[s] = 1
+        if (a !~ /@total/ && a !~ /@trusted/) { bare[s] = 1; bf[s] = bf[s] " " fp }
         if (a ~ /@trusted\("[^"]*caller/ && a !~ /@span\(/) prom[s] = 1
       }
       n = 0 }
-    END { for (s in nd) if (nd[s] > 1 && (s in bare)) print s, "hook"; else if (s in prom) print s, "promise" }' > "$T/risky"
+    END {
+      for (s in nd) if (nd[s] > 1 && (s in bare)) {
+        k = split(bf[s], b, " "); all = 0; delete w
+        for (j = 1; j <= k; j++) {
+          if (b[j] in sc) all = 1
+          for (i = 1; i <= nl; i++) if (index(L[i], " " b[j] " ")) {
+            m = split(L[i], x, " "); for (q = 1; q <= m; q++) w[x[q]] = 1 }
+        }
+        if (all) { print s, "hook *"; continue }
+        o = ""; for (f in w) o = o " " f
+        if (o != "") print s, "hook" o
+      } else if (s in prom) print s, "promise" }' > "$T/risky"
     : > "$T/mk2"
     for f in $(cut -d' ' -f1 "$T/mk" | sort -u); do
         awk -v F="$f" -v O="$T/mk2" '
-        FILENAME == ARGV[1] { r[$1] = $2; next }
+        FILENAME == ARGV[1] { if (NF == 2 || $3 == "*" || index($0 " ", " " F " ")) r[$1] = $2; next }
         FILENAME == ARGV[2] { if ($1 == F) L[$2] = $3; next }
         (FNR in L) { cur = L[FNR]; ln = FNR; d = 0; open = 0; why = "" }
         cur != "" {
