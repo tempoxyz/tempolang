@@ -399,6 +399,7 @@ var tm_hk: u64;            // scratch
 var tm_code: u64;
 var tm_na: u64;
 var tm_ns: u64;
+var tm_ncc: u64;           // accounts with a config commitment (account-ext)
 var tk_tab: u64;           // hashed keys: 64-byte entries, hash 32 | preimage 32
 var tk_fl: u64;            // per entry: 0 empty, 1 a key, 2 its preimage written
 var tk_cap: u64;
@@ -561,7 +562,10 @@ fn tm_item(k: u64, v: u64, n: u64) -> u64 {
         let nl = f & 15;
         let bl = (f >> 4) & 63;
         let hc = (f >> 10) & 1;
-        if nl > 8 || bl > 32 || 2 + nl + bl + 32 * hc != n {
+        // then, with reth's account-ext (T14+), u16 (big-endian) 33 and the
+        // extension: TIP-1108's config commitment, tag 0x00 and its hash
+        let base = 2 + nl + bl + 32 * hc;
+        if nl > 8 || bl > 32 || (base != n && base + 35 != n) {
             exit(15);
         }
         let nonce = tm_be(v + 2, nl);
@@ -572,7 +576,18 @@ fn tm_item(k: u64, v: u64, n: u64) -> u64 {
         } else {
             st_cp32(pc, st_kempty);
         }
-        cv_account(tk_get(k), k, nonce, pb, pc);
+        let e = st_load_acct(tk_get(k), k, nonce, pb, pc);
+        if e == 0 {
+            exit(8);
+        }
+        cv_na = cv_na + 1;
+        if base != n {
+            if tm_be(v + base, 2) != 33 || load8(v + base + 2) != 0 {
+                exit(15);
+            }
+            st_load_cc(e, v + base + 3);
+            tm_ncc = tm_ncc + 1;
+        }
     } else if tm_mode == 5 {
         // reth's Bytecode: u32 length, bytes, kind (2: analyzed, then
         // the original length; 4: EIP-7702)
