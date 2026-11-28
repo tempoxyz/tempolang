@@ -691,6 +691,40 @@ uncapped (`--max-pending 0`), both phase orders; included tx/s:
   [docs/engine/netbench_gap.md](https://github.com/tempoxyz/tempolang/blob/main/docs/engine/netbench_gap.md),
   "The RPC hold on a network".
 
+**Verify-path A/B on a network** (2026-11-28, run by W2). ON is main fa7a8adb:
+- 3455bdfb: no TL_PAR verify workers over disk3;
+- fa7a8adb: TCP_NODELAY on the consensus connections;
+- 714ece8f: the vx split;
+- plus the RPC hold, loop accounting and vxlog.
+
+OFF is the same build with 3455bdfb and fa7a8adb reverted. The setup is
+the matrix's, uncapped (`--max-pending 0`, checked in bench-args.json), in
+both phase orders.
+
+| Run / phase | Arm | Included tx/s | tx/block | Interval p50 | Arrival to verdict | Exec (vx) | Arrival to node_verify |
+|---|---|---|---|---|---|---|---|
+| [46149787794](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46149787794) ph1 | ON | **19,361** | 12,271 | 642 ms | 277 ms | 255 ms | 1.4 ms |
+| 46149787794 ph2 | OFF | 14,535 | 12,001 | 835 ms | 457 ms | 274 ms | 160 ms |
+| [46149816023](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46149816023) ph1 | OFF | 14,929 | 11,583 | 807 ms | 436 ms | 257 ms | 157 ms |
+| 46149816023 ph2 | ON | **19,889** | 13,162 | 665 ms | 294 ms | 270 ms | 0.8 ms |
+
+- **ON is +33% in both orders.** Its median of 19,625 included tx/s is
+  **1.47x the uncapped matrix's Rust** (13,357) and 1.36x the RPC hold
+  alone (14,441).
+- Inclusion latency: p50 2.8 s against 3.9 s OFF, and p99 5.5 s against
+  8.8-9.3 s.
+- **Verify wait:** the wait from a block's arrival to node_verify drops from
+  157-160 ms to 0.8-1.4 ms. No block took the parallel-verify path (vpx 0/0
+  on every block, against 327-348 OFF). The loop's block handling falls from
+  8.5-8.7% of its time to 1.5%.
+- **Block interval:** 171-174 ms + 37 us/tx ON, against 277-320 ms +
+  41-42 us/tx OFF. It splits into build ~304-315 ms, delivery ~39 ms
+  (46-51 ms OFF) and the next leader's arrival-to-build ~300 ms.
+- **Arrival to verdict** is exec plus ~23 ms: ~21.5 ms in node_verify on
+  full blocks, of which the hint hashing is 3.5 ms (the hint covers 81-84%
+  of transactions).
+- Analysis: [docs/engine/netbench_gap.md](https://github.com/tempoxyz/tempolang/blob/main/docs/engine/netbench_gap.md).
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
