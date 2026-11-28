@@ -72,7 +72,7 @@ var dx_u: u64;            // u64 result of the last dx_* getter
 var dx_has: u64;          // bool result
 var dx_nt: u64;           // next_initialized_tick result (biased)
 
-@once fn dx_init() -> u64 {
+@once @total fn dx_init() -> u64 {
     if dx_inited == 1 {
         return 0;
     }
@@ -80,14 +80,14 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
     hd_copy(bufaddr(dx_ab), np_c20(0xdec00000), 32);
     dx_a = bufaddr(dx_ab);
     dx_pusd = np_c20(0x20c00000);
-    dx_heap = mmap(DX_HEAP);
-    dx_s_fill = arena_alloc(32);
-    dx_s_acc = arena_alloc(32);
-    dx_s_next = arena_alloc(32);
-    dx_route = mmap(40 * DX_RCAP);
-    dx_pbuf = mmap(128 * DX_PCAP);
-    dx_cd = mmap(40 * DX_CD_CAP);
-    dx_cd_ix = mmap(16 * DX_CD_CAP);
+    dx_heap = nd_mmap(DX_HEAP);
+    dx_s_fill = nd_alloc(32);
+    dx_s_acc = nd_alloc(32);
+    dx_s_next = nd_alloc(32);
+    dx_routeb();
+    dx_pbufb();
+    dx_cdb();
+    dx_cdixb();
     np_put32(bufaddr(dx_tb) + 0, 0x16c08f8f2c17b3c8, 0x879b3e3cf5efdbdc, 0xdfdbd0fcb3890f9d, 0x3086f470cd601ddd);
     np_put32(bufaddr(dx_tb) + 32, 0xc200d837816d02c5, 0xee9bf081cba1a32a, 0xb1482de7a738b41c, 0x0b357186b0b998cd);
     np_put32(bufaddr(dx_tb) + 64, 0x37a42d10bbce3e94, 0xe109a6a44e4479f0, 0xee45dd6ecc6ca902, 0x168ea58e01ba32fe);
@@ -95,6 +95,73 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
     np_put32(bufaddr(dx_tb) + 128, 0x06ff08ed6b6987bb, 0x7df963009d8b54dc, 0x03988f4e465c0099, 0x24929bb010fe03e7);
     np_put32(bufaddr(dx_tb) + 160, 0xaff90cfc97c741e6, 0xd1ffffa62656c16a, 0x763f41dc773055d7, 0xb0c36950a823babf);
     return 0;
+}
+
+// The route, path, credit-delta and index buffers, mapped on first use
+// (dx_init's order).
+const DX_ROUTEN = 1310720;      // 40 DX_RCAP
+const DX_PBUFN = 2097152;       // 128 DX_PCAP
+const DX_CDN = 2621440;         // 40 DX_CD_CAP
+const DX_CDIXN = 1048576;       // 16 DX_CD_CAP
+
+@once @total @span(return, DX_ROUTEN) fn dx_routeb() -> u64 {
+    if dx_route != 0 {
+        return dx_route;
+    }
+    dx_route = nd_mmap(DX_ROUTEN);
+    if dx_route != 0 {
+        return dx_route;
+    }
+    // unreachable: nd_mmap halts rather than return 0
+    return nd_mmap(DX_ROUTEN);
+}
+
+@once @total @span(return, DX_PBUFN) fn dx_pbufb() -> u64 {
+    if dx_pbuf != 0 {
+        return dx_pbuf;
+    }
+    dx_pbuf = nd_mmap(DX_PBUFN);
+    if dx_pbuf != 0 {
+        return dx_pbuf;
+    }
+    // unreachable: nd_mmap halts rather than return 0
+    return nd_mmap(DX_PBUFN);
+}
+
+@once @total @span(return, DX_CDN) fn dx_cdb() -> u64 {
+    if dx_cd != 0 {
+        return dx_cd;
+    }
+    dx_cd = nd_mmap(DX_CDN);
+    if dx_cd != 0 {
+        return dx_cd;
+    }
+    // unreachable: nd_mmap halts rather than return 0
+    return nd_mmap(DX_CDN);
+}
+
+@once @total @span(return, DX_CDIXN) fn dx_cdixb() -> u64 {
+    if dx_cd_ix != 0 {
+        return dx_cd_ix;
+    }
+    dx_cd_ix = nd_mmap(DX_CDIXN);
+    if dx_cd_ix != 0 {
+        return dx_cd_ix;
+    }
+    // unreachable: nd_mmap halts rather than return 0
+    return nd_mmap(DX_CDIXN);
+}
+
+// np_a_dex (np_init's 0xdec0.. address) for checked code, as the generated
+// module's account accessor reads it; the hosts that map nothing (no
+// dx_init) name the DEX through it.
+@total @span(return, 20) fn dx_npa() -> u64 {
+    if np_a_dex != 0 {
+        return np_a_dex;
+    }
+    // unreachable: np_init sets it before any call
+    rt_fatal(98);
+    return bufaddr(dx_ab);
 }
 
 // Bump allocation of zeroed scratch for one call (dx_hp resets per call;
@@ -190,7 +257,7 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
 }
 
 // balances[user][token] slot.
-@span(return, 32) fn dx_bal_slot(user20: u64, tok20: u64) -> u64 {
+@total @span(return, 32, user20, 20, tok20, 20) fn dx_bal_slot(user20: u64, tok20: u64) -> u64 {
     let k1 = dx_alloc(32);
     hd_map(k1, user20, 20, DX_BAL);
     let k = dx_alloc(32);
@@ -282,7 +349,7 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
 }
 
 // A struct's packed slot group store: before T4 the group is loaded first.
-fn dx_sstore_group(k: u64, v: u64) -> u64 {
+@total @span(k, 32, v, 32) fn dx_sstore_group(k: u64, v: u64) -> u64 {
     if gas_tempo < Fork.T4 {
         let t = dx_alloc(32);
         let r = dx_sload(k, t);
@@ -294,7 +361,7 @@ fn dx_sstore_group(k: u64, v: u64) -> u64 {
 }
 
 // Packed field write (Slot::new_at_loc): SLOAD, insert, SSTORE.
-@pre(off <= 16 && n <= 16) fn dx_fwrite(k: u64, off: u64, n: u64, w: u64) -> u64 {
+@total @span(k, 32) @pre(off <= 16 && n <= 16) fn dx_fwrite(k: u64, off: u64, n: u64, w: u64) -> u64 {
     let v = dx_alloc(32);
     let r = dx_sload(k, v);
     if r != NP_OK {
@@ -317,7 +384,7 @@ fn dx_sstore_group(k: u64, v: u64) -> u64 {
 // ---- TIP-20 reads ---------------------------------------------------------
 
 // quote_token (slot 6) of tok into out20.
-fn dx_quote_of(tok20: u64, out20: u64) -> u64 {
+@total @span(tok20, 20, out20, 20) fn dx_quote_of(tok20: u64, out20: u64) -> u64 {
     let k = dx_k64(6);
     let v = dx_alloc(32);
     let r = np_sload(tok20, k, v);
@@ -329,7 +396,7 @@ fn dx_quote_of(tok20: u64, out20: u64) -> u64 {
 }
 
 // check_not_paused.
-fn dx_not_paused(tok20: Tip20Addr) -> u64 {
+@total @span(tok20, 20) fn dx_not_paused(tok20: Tip20Addr) -> u64 {
     let r = np_t20_paused(tok20);
     if r != NP_OK {
         return r;
@@ -367,7 +434,7 @@ fn dx_not_paused(tok20: Tip20Addr) -> u64 {
 
 // TIP20 currency() == "USD" (validate_usd_currency): the whole string, every
 // chunk of a long one metered (pc_tip20.tl np_t20_is_usd).
-fn dx_usd(tok20: Tip20Addr) -> u64 {
+@total @span(tok20, 20) fn dx_usd(tok20: Tip20Addr) -> u64 {
     let r = np_t20_is_usd(tok20);
     if r != NP_OK {
         if r == NP_REV {
@@ -431,7 +498,7 @@ fn dx_usd(tok20: Tip20Addr) -> u64 {
 }
 
 // book key = keccak(base || quote) into out32.
-fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
+@total @span(base20, 20, quote20, 20) fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
     let b = dx_alloc(40);
     hd_copy(b, base20, 20);
     hd_copy(b + 20, quote20, 20);
@@ -482,7 +549,7 @@ fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
     return NP_OK;
 }
 
-@span(lv, 64, bk, 160) fn dx_lvl_write(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
+@total @span(lv, 64, bk, 160) fn dx_lvl_write(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
     let k = dx_lvl_slot(bk, tb, is_bid);
     let v = dx_alloc(32);
     let a = dx_w();
@@ -522,7 +589,7 @@ fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
 // ---- tick bitmaps -----------------------------------------------------------------
 
 // bitmap word slot of word index wib (biased: tick >> 8 = wib - 128).
-@span(bk, 160, return, 32) fn dx_bm_slot(bk: u64, wib: u64, is_bid: u64) -> u64 {
+@total @span(bk, 160, return, 32) fn dx_bm_slot(bk: u64, wib: u64, is_bid: u64) -> u64 {
     let side = 6;
     if is_bid {
         side = 5;
@@ -563,7 +630,7 @@ fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
 }
 
 // next_initialized_tick(tb, is_bid) -> dx_nt, dx_has.
-@span(bk, 160) fn dx_next_tick(bk: u64, tb: u64, is_bid: u64) -> u64 {
+@total @span(bk, 160) fn dx_next_tick(bk: u64, tb: u64, is_bid: u64) -> u64 {
     let v = dx_alloc(32);
     dx_has = 0;
     if is_bid {
@@ -592,10 +659,9 @@ fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
                 if dx_bit(v, bb) {
                     hb = bb;
                     found = 1;
-                    i = b + 1;
-                } else {
-                    i = i + 1;
+                    break;
                 }
+                i = i + 1;
             }
             if found {
                 dx_nt = (wib << 8) | hb;
@@ -700,7 +766,7 @@ fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> u64 {
 
 // OrderHandler::version_and_slot: T8+ loads slot 0 (into v) and decodes the
 // version byte (offset 31) into dx_u; before T8 Legacy without a load.
-@span(v, 32) fn dx_oversion(base: u64, v: u64) -> u64 {
+@total @span(base, 32, v, 32) fn dx_oversion(base: u64, v: u64) -> u64 {
     hd_zero(v, 32);
     if gas_tempo < Fork.T8 {
         dx_u = 0;
@@ -717,9 +783,9 @@ fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> u64 {
     return NP_OK;
 }
 
-// read_in_book (bk32 known) or read (bk32 = 0: a V2 record resolves its book
-// key from book_keys[index]).
-@span(o, 224) fn dx_oread(o: u64, id: u64, bk32: u64) -> u64 {
+// read_in_book (kn = 1: the book key bk32 known) or read (kn = 0, bk32 not
+// read: a V2 record resolves its book key from book_keys[index]).
+@total @span(o, 224, bk32, 32) fn dx_oread(o: u64, id: u64, bk32: u64, kn: u64) -> u64 {
     let base = dx_oslot(id);
     let v = dx_alloc(32);
     let r = dx_oversion(base, v);
@@ -815,7 +881,7 @@ fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> u64 {
     if ver == 1 {
         return dx_sload(dx_oslot_i(base, 3), o + 96);
     }
-    if bk32 != 0 {
+    if kn != 0 {
         hd_copy(o + 96, bk32, 32);
         return NP_OK;
     }
@@ -871,7 +937,7 @@ fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> u64 {
 }
 
 // orders[id].remaining()/prev()/next() ?.write(w): version (T8+) then RMW.
-fn dx_ofield_write(id: u64, f: u64, w: u64) -> u64 {
+@total fn dx_ofield_write(id: u64, f: u64, w: u64) -> u64 {
     let base = dx_oslot(id);
     let v = dx_alloc(32);
     let r = dx_oversion(base, v);
@@ -883,14 +949,14 @@ fn dx_ofield_write(id: u64, f: u64, w: u64) -> u64 {
     return dx_fwrite(dx_oslot_i(base, dx_u), off, 16, w);
 }
 
-fn dx_ofield_write64(id: u64, f: u64, x: u64) -> u64 {
+@total fn dx_ofield_write64(id: u64, f: u64, x: u64) -> u64 {
     let w = dx_w();
     w_set64(w, x);
     return dx_ofield_write(id, f, w);
 }
 
 // orders[id].maker() into out20.
-fn dx_omaker(id: u64, out20: u64) -> u64 {
+@total @span(out20, 20) fn dx_omaker(id: u64, out20: u64) -> u64 {
     let base = dx_oslot(id);
     let v = dx_alloc(32);
     let r = dx_oversion(base, v);
@@ -921,7 +987,7 @@ fn dx_omaker(id: u64, out20: u64) -> u64 {
 
 // write_in_book(order, book_id): before T8 the legacy struct store; T8+ a V2
 // record (book id set) or V1, clearing the legacy tail when slot 0 was set.
-@span(o, 224) fn dx_owrite(o: u64, book_id: u64) -> u64 {
+@total @span(o, 224) fn dx_owrite(o: u64, book_id: u64) -> u64 {
     let id = load64(o);
     let base = dx_oslot(id);
     let a = dx_w();
@@ -1024,7 +1090,7 @@ fn dx_omaker(id: u64, out20: u64) -> u64 {
 }
 
 // orders[id].delete(): every slot of the record's version.
-fn dx_odelete(id: u64) -> u64 {
+@total fn dx_odelete(id: u64) -> u64 {
     let base = dx_oslot(id);
     let v = dx_alloc(32);
     let r = dx_oversion(base, v);
@@ -1046,7 +1112,7 @@ fn dx_odelete(id: u64) -> u64 {
 
 // ---- balances -------------------------------------------------------------------
 
-fn dx_bal_read(w: u64, user20: u64, tok20: u64) -> u64 {
+@total @span(w, 32, user20, 20, tok20, 20) fn dx_bal_read(w: u64, user20: u64, tok20: u64) -> u64 {
     let v = dx_alloc(32);
     let r = dx_sload(dx_bal_slot(user20, tok20), v);
     if r != NP_OK {
@@ -1059,13 +1125,13 @@ fn dx_bal_read(w: u64, user20: u64, tok20: u64) -> u64 {
     return NP_OK;
 }
 
-fn dx_bal_write(user20: u64, tok20: u64, w: u64) -> u64 {
+@total @span(user20, 20, tok20, 20) fn dx_bal_write(user20: u64, tok20: u64, w: u64) -> u64 {
     let v = dx_alloc(32);
     w_to_be(v, 0, w);
     return dx_sstore(dx_bal_slot(user20, tok20), v);
 }
 
-fn dx_bal_inc(user20: u64, tok20: u64, w: u64) -> u64 {
+@total @span(user20, 20, tok20, 20) fn dx_bal_inc(user20: u64, tok20: u64, w: u64) -> u64 {
     let c = dx_w();
     let r = dx_bal_read(c, user20, tok20);
     if r != NP_OK {
@@ -1078,7 +1144,7 @@ fn dx_bal_inc(user20: u64, tok20: u64, w: u64) -> u64 {
     return dx_bal_write(user20, tok20, c);
 }
 
-fn dx_bal_sub(user20: u64, tok20: u64, w: u64) -> u64 {
+@total @span(user20, 20, tok20, 20) fn dx_bal_sub(user20: u64, tok20: u64, w: u64) -> u64 {
     let c = dx_w();
     let r = dx_bal_read(c, user20, tok20);
     if r != NP_OK {
@@ -1105,41 +1171,30 @@ fn dx_bal_sub(user20: u64, tok20: u64, w: u64) -> u64 {
     return tlg_storage_credits_do_end_budget(dx_a);
 }
 
-// with_budget(DEX, limit, f) around f = dx_owrite(o, id) (op 0) or a write of
-// dex_storage_credits[user] = val (op 1). Delta (after - before) into dx_u as
-// a signed value: dx_has = 1 when negative, dx_u its magnitude.
-var dx_wb_user: u64;
-var dx_wb_val: u64;
-
-fn dx_wb_f(op: u64, o: u64, id: u64) -> u64 {
-    if op == 0 {
-        return dx_owrite(o, id);
-    }
-    let v = dx_k64(dx_wb_val);
-    return dx_sstore(dx_cslot(dx_wb_user), v);
-}
-
-fn dx_with_budget(limit: u64, op: u64, o: u64, id: u64) -> u64 {
-    let r = 0;
+// with_budget(DEX, limit, f) around a write f the caller makes between the
+// two halves (dx_owrite of an order, or dex_storage_credits[user] = val):
+// dx_wb_pre sets the budget (limit != 0) and reads the credits (before, in
+// tlg_storage_credits_rd_credits), dx_wb_post takes f's result fr. Delta
+// (after - before) into dx_u as a signed value: dx_has = 1 when negative,
+// dx_u its magnitude.
+@total fn dx_wb_pre(limit: u64) -> u64 {
     if limit != 0 {
-        r = tlg_storage_credits_do_set_budget(dx_a, limit);
+        let r = tlg_storage_credits_do_set_budget(dx_a, limit);
         if r != NP_OK {
             return r;
         }
     }
-    r = tlg_storage_credits_read_credits(dx_a);
-    if r != NP_OK {
-        return r;
-    }
-    let before = tlg_storage_credits_rd_credits;
-    let fr = dx_wb_f(op, o, id);
+    return tlg_storage_credits_read_credits(dx_a);
+}
+
+@total fn dx_wb_post(limit: u64, fr: u64, before: u64) -> u64 {
     if fr == NP_OOG || fr == NP_UNS {
         return fr;
     }
     if limit == 0 && fr != NP_OK {
         return fr;
     }
-    r = tlg_storage_credits_read_credits(dx_a);
+    let r = tlg_storage_credits_read_credits(dx_a);
     if r != NP_OK {
         return r;
     }
@@ -1163,14 +1218,14 @@ fn dx_with_budget(limit: u64, op: u64, o: u64, id: u64) -> u64 {
     return NP_OK;
 }
 
-@span(return, 32) fn dx_cslot(user20: u64) -> u64 {
+@total @span(return, 32, user20, 20) fn dx_cslot(user20: u64) -> u64 {
     let k = dx_alloc(32);
     hd_map(k, user20, 20, DX_CREDS);
     return k;
 }
 
 // credit_dex_storage_slots(user, slots).
-fn dx_credit_slots(user20: u64, slots: u64) -> u64 {
+@total @span(user20, 20) fn dx_credit_slots(user20: u64, slots: u64) -> u64 {
     if slots == 0 || gas_tempo < Fork.T7 {
         return NP_OK;
     }
@@ -1190,9 +1245,14 @@ fn dx_credit_slots(user20: u64, slots: u64) -> u64 {
     if cur != 0 {
         return dx_sstore(dx_cslot(user20), dx_k64(upd));
     }
-    dx_wb_user = user20;
-    dx_wb_val = upd;
-    r = dx_with_budget(1, 1, 0, 0);
+    r = dx_wb_pre(1);
+    if r != NP_OK {
+        return r;
+    }
+    let before = tlg_storage_credits_rd_credits;
+    let v1 = dx_k64(upd);
+    let fr = dx_sstore(dx_cslot(user20), v1);
+    r = dx_wb_post(1, fr, before);
     if r != NP_OK {
         return r;
     }
@@ -1203,7 +1263,7 @@ fn dx_credit_slots(user20: u64, slots: u64) -> u64 {
 }
 
 // track_minted_credits(DEX, delete order) -> minted into dx_u (0 before T7).
-fn dx_delete_tracked(id: u64) -> u64 {
+@total fn dx_delete_tracked(id: u64) -> u64 {
     if gas_tempo < Fork.T7 {
         dx_u = 0;
         return dx_odelete(id);
@@ -1229,10 +1289,9 @@ fn dx_delete_tracked(id: u64) -> u64 {
 }
 
 // write_order_spending_dex_storage_credits(order, id).
-@span(o, 224) fn dx_owrite_spending(o: u64, book_id: u64) -> u64 {
-    let user = o + 64;
+@total @span(o, 224) fn dx_owrite_spending(o: u64, book_id: u64) -> u64 {
     let v = dx_alloc(32);
-    let r = dx_sload(dx_cslot(user), v);
+    let r = dx_sload(dx_cslot(o + 64), v);
     if r != NP_OK {
         return r;
     }
@@ -1243,11 +1302,17 @@ fn dx_delete_tracked(id: u64) -> u64 {
     if uc == 0 {
         return dx_owrite(o, book_id);
     }
-    r = dx_sstore(dx_cslot(user), dx_alloc(32));
+    r = dx_sstore(dx_cslot(o + 64), dx_alloc(32));
     if r != NP_OK {
         return r;
     }
-    r = dx_with_budget(uc, 0, o, book_id);
+    r = dx_wb_pre(uc);
+    if r != NP_OK {
+        return r;
+    }
+    let before = tlg_storage_credits_rd_credits;
+    let fr = dx_owrite(o, book_id);
+    r = dx_wb_post(uc, fr, before);
     if r != NP_OK {
         return r;
     }
@@ -1259,7 +1324,7 @@ fn dx_delete_tracked(id: u64) -> u64 {
     if uc > spent {
         left = uc - spent;
     }
-    return dx_credit_slots(user, left);
+    return dx_credit_slots(o + 64, left);
 }
 
 // StorageCreditDeltas (an unbounded BTreeMap in the reference): every
@@ -1272,14 +1337,14 @@ const DX_CD_CAP = 65536;
 var dx_cd: u64;           // DX_CD_CAP entries of 40 bytes: maker (32), slots
 var dx_cd_ix: u64;        // 2 * DX_CD_CAP indices (merge sort)
 
-@must fn dx_cd_add(maker20: u64, slots: u64) -> u64 {
+@must @total @span(maker20, 20) fn dx_cd_add(maker20: u64, slots: u64) -> u64 {
     if slots == 0 {
         return NP_OK;
     }
     if dx_cd_n == DX_CD_CAP {
         return np_uns(45);                      // unreachable: see above
     }
-    let e = dx_cd + 40 * dx_cd_n;
+    let e = mem_sl(dx_cdb(), 40 * DX_CD_CAP, 40 * dx_cd_n, 40);
     hd_zero(e, 40);
     hd_copy(e, maker20, 20);
     store64(e + 32, slots);
@@ -1300,20 +1365,40 @@ var dx_cd_ix: u64;        // 2 * DX_CD_CAP indices (merge sort)
     return 0;
 }
 
-fn dx_cd_flush() -> u64 {
+// Add i's entry (i < DX_CD_CAP): maker at +0, slots at +32.
+@total @span(return, 40) fn dx_cde(i: u64) -> u64 {
+    if i < DX_CD_CAP {
+        return mem_sl(dx_cdb(), 40 * DX_CD_CAP, 40 * i, 40);
+    }
+    // unreachable: the sorted indices are adds 0 .. dx_cd_n - 1
+    mem_bad();
+    return mem_sl(dx_cdb(), 40 * DX_CD_CAP, 0, 40);
+}
+
+// Half h (0 or 1) of the merge sort's indices: DX_CD_CAP words.
+@total @span(return, 8 * DX_CD_CAP) @pre(h <= 1) fn dx_cdix(h: u64) -> u64 {
+    return mem_sl(dx_cdixb(), 16 * DX_CD_CAP, 8 * DX_CD_CAP * h, 8 * DX_CD_CAP);
+}
+
+@total fn dx_cd_flush() -> u64 {
     let n = dx_cd_n;
-    let a = dx_cd_ix;
-    let b = dx_cd_ix + 8 * DX_CD_CAP;
+    let ah = 0;                         // the sorted indices are in half ah
+    let a0 = dx_cdix(0);
     let i = 0;
     while i < n fuel DX_CD_CAP {
-        store64(a + 8 * i, i);
+        mem_st64(a0, DX_CD_CAP, i, i);
         i = i + 1;
     }
-    // bottom-up merge sort of the indices by maker address
+    // bottom-up merge sort of the indices by maker address (w doubles: 17
+    // passes cover DX_CD_CAP adds)
     let w = 1;
-    while w < n fuel 20 {
+    let pass = 0;
+    while w < n && pass < 20 fuel 20 {
+        let a = dx_cdix(ah);
+        let b = dx_cdix(1 - ah);
         let lo = 0;
-        while lo < n fuel DX_CD_CAP {
+        let run = 0;
+        while lo < n && run < DX_CD_CAP fuel DX_CD_CAP {
             let mid = lo + w;
             if mid > n {
                 mid = n;
@@ -1329,37 +1414,42 @@ fn dx_cd_flush() -> u64 {
                 let takex = 0;
                 if x < mid {
                     takex = 1;
-                    if y < hi && dx_addr_lt(dx_cd + 40 * load64(a + 8 * y), dx_cd + 40 * load64(a + 8 * x)) {
+                    if y < hi && dx_addr_lt(dx_cde(mem_ld64(a, DX_CD_CAP, y)), dx_cde(mem_ld64(a, DX_CD_CAP, x))) {
                         takex = 0;
                     }
                 }
-                if takex {
-                    store64(b + 8 * k, load64(a + 8 * x));
+                // takex holds x < mid; otherwise y < hi (k < hi counts both runs)
+                if takex && x < mid {
+                    mem_st64(b, DX_CD_CAP, k, mem_ld64(a, DX_CD_CAP, x));
                     x = x + 1;
-                } else {
-                    store64(b + 8 * k, load64(a + 8 * y));
+                } else if y < hi {
+                    mem_st64(b, DX_CD_CAP, k, mem_ld64(a, DX_CD_CAP, y));
                     y = y + 1;
+                } else {
+                    return np_uns(45);          // unreachable: see above
                 }
                 k = k + 1;
             }
             lo = hi;
+            run = run + 1;
         }
-        let t = a;
-        a = b;
-        b = t;
+        ah = 1 - ah;
         w = 2 * w;
+        pass = pass + 1;
     }
+    let s0 = dx_cdix(ah);
     let k2 = 0;
-    while k2 < n fuel DX_CD_CAP {
-        let e = dx_cd + 40 * load64(a + 8 * k2);
+    let grp = 0;
+    while k2 < n && grp < DX_CD_CAP fuel DX_CD_CAP {
+        let e = dx_cde(mem_ld64(s0, DX_CD_CAP, k2));
         let s = load64(e + 32);
         let j = k2 + 1;
         while j < n fuel DX_CD_CAP {
-            let e2 = dx_cd + 40 * load64(a + 8 * j);
+            let e2 = dx_cde(mem_ld64(s0, DX_CD_CAP, j));
             if hd_eq(e2, e, 20) == 0 {
                 break;
             }
-            let s2 = s + load64(e2 + 32);
+            let s2 = wadd(s, load64(e2 + 32));
             if s2 < s {
                 s2 = 0xffffffffffffffff;
             }
@@ -1373,6 +1463,7 @@ fn dx_cd_flush() -> u64 {
         }
         dx_hp = mark;
         k2 = j;
+        grp = grp + 1;
     }
     dx_cd_n = 0;
     return NP_OK;
@@ -1634,33 +1725,33 @@ fn dx_taker_out(out: u64, fill: u64, tb: u64, is_bid: u64) -> u64 {
 
 // TIP20Token::transfer(DEX -> to, amount). TIP20Token::from_address rejects a
 // token without the TIP-20 prefix (InvalidToken) before any storage access.
-fn dx_transfer(tok20: u64, to20: u64, amt: u64) -> u64 {
+@total @span(tok20, 20, to20, 20, amt, 32) fn dx_transfer(tok20: u64, to20: u64, amt: u64) -> u64 {
     if np_is_tip20(tok20) == 0 {
         return dx_rev(E_INVALID_TOKEN_T20);
     }
-    let r = np_t20_xfer(tok20, dx_a, to20, amt);
+    let r = np_t20_xfer(tok20, bufaddr(dx_ab), to20, amt);
     dx_panic = 0;
     return r;
 }
 
 // transfer_from(token, sender, amount) into the DEX: T5+ system_transfer_from
 // (implicit approval list), before transfer_from with the DEX as spender.
-fn dx_transfer_from(tok20: u64, from20: u64, amt: u64) -> u64 {
+@total @span(tok20, 20, from20, 20, amt, 32) fn dx_transfer_from(tok20: u64, from20: u64, amt: u64) -> u64 {
     if np_is_tip20(tok20) == 0 {
         return dx_rev(E_INVALID_TOKEN_T20);
     }
     let r = 0;
     if gas_tempo >= Fork.T5 {
-        r = np_t20_xfer(tok20, from20, dx_a, amt);
+        r = np_t20_xfer(tok20, from20, bufaddr(dx_ab), amt);
     } else {
-        r = np_t20_transfer(tok20, from20, dx_a, 1, dx_a, amt, np_t20_z32(), 0);
+        r = np_t20_transfer(tok20, from20, bufaddr(dx_ab), 1, bufaddr(dx_ab), amt, np_t20_z32(), 0);
     }
     dx_panic = 0;
     return r;
 }
 
 // decrement_balance_or_transfer_from(sender, token, amount, check_pause).
-fn dx_debit(sender20: u64, tok20: u64, amt: u64, check_pause: u64) -> u64 {
+@total @span(sender20, 20, tok20, 20, amt, 32) fn dx_debit(sender20: u64, tok20: u64, amt: u64, check_pause: u64) -> u64 {
     if np_is_tip20(tok20) == 0 {                 // TIP20Token::from_address(token)?
         return dx_rev(E_INVALID_TOKEN_T20);
     }
@@ -1694,7 +1785,7 @@ fn dx_debit(sender20: u64, tok20: u64, amt: u64, check_pause: u64) -> u64 {
 // ---- commit / place ------------------------------------------------------------------
 
 // commit_order_to_book(order, charge_credits).
-@span(o, 224) fn dx_commit(o: u64, charge: u64) -> u64 {
+@total @span(o, 224) fn dx_commit(o: u64, charge: u64) -> u64 {
     let bk = dx_book_new(o + 96);
     let r = dx_book_read(bk);
     if r != NP_OK {
@@ -1732,7 +1823,7 @@ fn dx_debit(sender20: u64, tok20: u64, amt: u64, check_pause: u64) -> u64 {
             r = dx_ofield_write64(prev_tail, 2, id);
         } else {
             let po = dx_order_new();
-            r = dx_oread(po, prev_tail, o + 96);
+            r = dx_oread(po, prev_tail, o + 96, 1);
             if r != NP_OK {
                 return r;
             }
@@ -1769,7 +1860,7 @@ fn dx_debit(sender20: u64, tok20: u64, amt: u64, check_pause: u64) -> u64 {
 }
 
 // rewrite_order: track_minted_credits(DEX, write_in_book) -> dx_u.
-@span(o, 224) fn dx_rewrite_tracked(o: u64, book_id: u64) -> u64 {
+@total @span(o, 224) fn dx_rewrite_tracked(o: u64, book_id: u64) -> u64 {
     let r = tlg_storage_credits_read_credits(dx_a);
     if r != NP_OK {
         return r;
@@ -2007,7 +2098,7 @@ fn dx_create_pair(base20: u64) -> u64 {
 // its quote_token, validate_usd_currency of both, the quote a TIP-20) and
 // compute_book_key: the generated op's witness pair_key_at and its
 // pair_quote.
-fn dx_cp_pre(base20: u64) -> u64 {
+@total @span(base20, 20) fn dx_cp_pre(base20: u64) -> u64 {
     if np_is_tip20(base20) == 0 {
         return dx_rev(DXE_INVALID_BASE);
     }
@@ -2042,10 +2133,10 @@ fn dx_cp_pre(base20: u64) -> u64 {
 // create_pair's push element (book_keys[n] := key, n the length the op
 // read: peeked here, one below the length it stored) and PairCreated, after
 // the op: stores of two slots and a log commute.
-@grant(rawstate) fn dx_cp_push(base20: u64) -> u64 {
+@grant(rawstate) @total @span(base20, 20) fn dx_cp_push(base20: u64) -> u64 {
     let lk = dx_k64(DX_KEYS);
     let lv = dx_alloc(32);
-    hd_peek(dx_a, lk, lv);
+    hd_peek(bufaddr(dx_ab), lk, lv);
     let n = np_be(lv + 24, 8);
     if n == 0 {
         return np_uns(47);               // unreachable: the op stored the length + 1
@@ -2280,7 +2371,7 @@ const E_INVALID_TOKEN_T20 = 0xc1ab6dc1;
         if r != NP_OK {
             return r;
         }
-        r = dx_oread(o, load64(lv), bk + 96);
+        r = dx_oread(o, load64(lv), bk + 96, 1);
         if r != NP_OK {
             return r;
         }
@@ -2322,7 +2413,7 @@ const E_INVALID_TOKEN_T20 = 0xc1ab6dc1;
     if r != NP_OK {
         return r;
     }
-    r = dx_oread(o, next, bk + 96);
+    r = dx_oread(o, next, bk + 96, 1);
     if r != NP_OK {
         return r;
     }
@@ -2377,7 +2468,7 @@ fn dx_fill_walk(out: u64, key32: u64, is_bid: u64, amount: u64, taker20: u64, ex
         return r;
     }
     let o = dx_order_new();
-    r = dx_oread(o, load64(lv), key32);
+    r = dx_oread(o, load64(lv), key32, 1);
     if r != NP_OK {
         return r;
     }
@@ -2437,15 +2528,32 @@ fn dx_fill_walk(out: u64, key32: u64, is_bid: u64, amount: u64, taker20: u64, ex
 var dx_route: u64;
 var dx_rn: u64;
 
+// Hop i of the route (i < DX_RCAP).
+@total @span(return, 40) fn dx_hop(i: u64) -> u64 {
+    if i < DX_RCAP {
+        return mem_sl(dx_routeb(), 40 * DX_RCAP, 40 * i, 40);
+    }
+    // unreachable: a path has at most 2 DX_PCAP = DX_RCAP tokens
+    mem_bad();
+    return mem_sl(dx_routeb(), 40 * DX_RCAP, 0, 40);
+}
+
 // validate_and_build_route(path of n tokens at p, 32 bytes each).
-fn dx_build_route(p: u64, n: u64) -> u64 {
+@total @span(p, 64 * DX_PCAP) fn dx_build_route(p: u64, n: u64) -> u64 {
     dx_rn = 0;
+    if n > 2 * DX_PCAP {
+        return np_uns(46);                      // unreachable: dx_find_path's paths fit p
+    }
     let q = dx_alloc(32);
+    let hops = 0;
+    if n > 0 {
+        hops = n - 1;
+    }
     let i = 0;
-    while i + 1 < n fuel DX_RCAP {
+    while i < hops fuel DX_RCAP {
         let mark = dx_hp;
-        let tin = p + 32 * i;
-        let tout = p + 32 * (i + 1);
+        let tin = mem_sl(p, 64 * DX_PCAP, 32 * i, 32);
+        let tout = mem_sl(p, 64 * DX_PCAP, 32 * (i + 1), 32);
         if np_is_tip20(tin) == 0 {
             return dx_rev(E_INVALID_TOKEN_T20);
         }
@@ -2460,8 +2568,7 @@ fn dx_build_route(p: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let base = tin;
-        let quote = tout;
+        let sw = 0;                             // 1: base tout, quote tin
         if hd_eq(q, tout, 20) == 0 {
             if np_is_tip20(tout) == 0 {
                 return dx_rev(E_INVALID_TOKEN_T20);
@@ -2473,11 +2580,14 @@ fn dx_build_route(p: u64, n: u64) -> u64 {
             if hd_eq(q, tin, 20) == 0 {
                 return dx_rev(DXE_PAIR_NONE);
             }
-            base = tout;
-            quote = tin;
+            sw = 1;
         }
-        let e = dx_route + 40 * dx_rn;
-        dx_book_key(e, base, quote);
+        let e = dx_hop(i);                      // dx_rn == i
+        if sw {
+            dx_book_key(e, tout, tin);
+        } else {
+            dx_book_key(e, tin, tout);
+        }
         let bk = dx_book_new(e);
         r = dx_book_read(bk);
         if r != NP_OK {
@@ -2486,8 +2596,12 @@ fn dx_build_route(p: u64, n: u64) -> u64 {
         if np_nz20(bk) == 0 {
             return dx_rev(DXE_PAIR_NONE);
         }
-        store64(e + 32, hd_eq(tin, base, 20));
-        dx_rn = dx_rn + 1;
+        let bq = 1;                             // tin == base
+        if sw {
+            bq = hd_eq(tin, tout, 20);
+        }
+        store64(e + 32, bq);
+        dx_rn = i + 1;
         dx_hp = mark;
         i = i + 1;
     }
@@ -2503,31 +2617,36 @@ const DX_PCAP = 16384;
 const DX_RCAP = 32768;
 var dx_pbuf: u64;          // 4 * DX_PCAP entries of 32 bytes: path_in, path_out, trade path
 
-fn dx_path_root(tok20: u64, p: u64) -> u64 {
+@total @span(tok20, 20, p, 32 * DX_PCAP) fn dx_path_root(tok20: u64, p: u64) -> u64 {
     hd_zero(p, 32);
     hd_copy(p, tok20, 20);
     let n = 1;
-    while hd_eq(p + 32 * (n - 1), dx_pusd, 20) == 0 fuel 400000 {
-        if n == DX_PCAP {
-            return np_uns(46);                  // unreachable: see above
+    while n < DX_PCAP fuel DX_PCAP {
+        let cur = mem_sl(p, 32 * DX_PCAP, 32 * (n - 1), 32);
+        if hd_eq(cur, dx_pusd, 20) {
+            dx_u = n;
+            return NP_OK;
         }
-        let cur = p + 32 * (n - 1);
         if np_is_tip20(cur) == 0 {
             return dx_rev(E_INVALID_TOKEN_T20);
         }
-        hd_zero(p + 32 * n, 32);
-        let r = dx_quote_of(cur, p + 32 * n);
+        let nx = mem_sl(p, 32 * DX_PCAP, 32 * n, 32);
+        hd_zero(nx, 32);
+        let r = dx_quote_of(cur, nx);
         if r != NP_OK {
             return r;
         }
         n = n + 1;
     }
-    dx_u = n;
-    return NP_OK;
+    if hd_eq(mem_sl(p, 32 * DX_PCAP, 32 * (DX_PCAP - 1), 32), dx_pusd, 20) {
+        dx_u = DX_PCAP;
+        return NP_OK;
+    }
+    return np_uns(46);                          // unreachable: see above
 }
 
 // find_trade_path(token_in, token_out) -> dx_route / dx_rn.
-fn dx_find_path(tin: u64, tout: u64) -> u64 {
+@total @span(tin, 20, tout, 20) fn dx_find_path(tin: u64, tout: u64) -> u64 {
     if hd_eq(tin, tout, 20) {
         return dx_rev(DXE_IDENTICAL);
     }
@@ -2544,9 +2663,9 @@ fn dx_find_path(tin: u64, tout: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let pin = dx_pbuf;
-    let pout = dx_pbuf + 32 * DX_PCAP;
-    let path = dx_pbuf + 64 * DX_PCAP;
+    let pin = mem_sl(dx_pbufb(), 128 * DX_PCAP, 0, 32 * DX_PCAP);
+    let pout = mem_sl(dx_pbufb(), 128 * DX_PCAP, 32 * DX_PCAP, 32 * DX_PCAP);
+    let path = mem_sl(dx_pbufb(), 128 * DX_PCAP, 64 * DX_PCAP, 64 * DX_PCAP);
     if hd_eq(qi, tout, 20) || hd_eq(qo, tin, 20) {
         hd_zero(path, 64);
         hd_copy(path, tin, 20);
@@ -2563,6 +2682,9 @@ fn dx_find_path(tin: u64, tout: u64) -> u64 {
         return r;
     }
     let nout = dx_u;
+    if nin > DX_PCAP || nout > DX_PCAP {
+        return np_uns(46);                      // unreachable: dx_path_root counts at most DX_PCAP
+    }
     // LCA: the first token of path_in that is on path_out. Both paths end
     // at pathUSD and each token has one quote token, so the tokens they
     // share are their common suffix: its first token is the LCA (the same
@@ -2570,7 +2692,7 @@ fn dx_find_path(tin: u64, tout: u64) -> u64 {
     let li = nin;
     let lo = nout;
     while li > 0 && lo > 0 fuel DX_PCAP {
-        if hd_eq(pin + 32 * (li - 1), pout + 32 * (lo - 1), 20) == 0 {
+        if hd_eq(mem_sl(pin, 32 * DX_PCAP, 32 * (li - 1), 32), mem_sl(pout, 32 * DX_PCAP, 32 * (lo - 1), 32), 20) == 0 {
             break;
         }
         li = li - 1;
@@ -2579,18 +2701,21 @@ fn dx_find_path(tin: u64, tout: u64) -> u64 {
     if li == nin {
         return dx_rev(DXE_PAIR_NONE);
     }
+    if li >= DX_PCAP {
+        return np_uns(46);                      // unreachable: li < nin <= DX_PCAP
+    }
     // token_in .. LCA, then path_out before the LCA, reversed
     let n = 0;
     let i = 0;
     while i <= li fuel DX_PCAP {
-        hd_copy(path + 32 * n, pin + 32 * i, 32);
+        hd_copy(mem_sl(path, 64 * DX_PCAP, 32 * n, 32), mem_sl(pin, 32 * DX_PCAP, 32 * i, 32), 32);
         n = n + 1;
         i = i + 1;
     }
     let m = lo;
     while m > 0 fuel DX_PCAP {
         m = m - 1;
-        hd_copy(path + 32 * n, pout + 32 * m, 32);
+        hd_copy(mem_sl(path, 64 * DX_PCAP, 32 * n, 32), mem_sl(pout, 32 * DX_PCAP, 32 * m, 32), 32);
         n = n + 1;
     }
     return dx_build_route(path, n);
@@ -2682,11 +2807,11 @@ fn dx_swap_out(sender20: u64, tin: u64, tout: u64, amt_out: u64, max_in: u64) ->
 
 // ---- quotes (T12+: per order, the swap's own walk without writes) ------------------
 
-@span(bk, 160, o, 224) fn dx_next_after(bk: u64, o: u64, is_bid: u64) -> u64 {
+@total @span(bk, 160, o, 224) fn dx_next_after(bk: u64, o: u64, is_bid: u64) -> u64 {
     let next = load64(o + 200);
     if next != 0 {
         dx_has = 1;
-        return dx_oread(o, next, bk + 96);
+        return dx_oread(o, next, bk + 96, 1);
     }
     let r = dx_next_tick(bk, load64(o + 16), is_bid);
     if r != NP_OK {
@@ -2701,7 +2826,7 @@ fn dx_swap_out(sender20: u64, tin: u64, tout: u64, amt_out: u64, max_in: u64) ->
         return r;
     }
     dx_has = 1;
-    return dx_oread(o, load64(lv), bk + 96);
+    return dx_oread(o, load64(lv), bk + 96, 1);
 }
 
 fn dx_quote_walk(out: u64, key32: u64, is_bid: u64, amount: u64, exact_in: u64) -> u64 {
@@ -2728,7 +2853,7 @@ fn dx_quote_walk(out: u64, key32: u64, is_bid: u64, amount: u64, exact_in: u64) 
         return r;
     }
     let o = dx_order_new();
-    r = dx_oread(o, load64(lv), key32);
+    r = dx_oread(o, load64(lv), key32, 1);
     if r != NP_OK {
         return r;
     }
@@ -2913,7 +3038,7 @@ fn dx_quote(tin: u64, tout: u64, amt: u64, exact_in: u64) -> u64 {
 }
 
 // unlink_neighbor_and_credit_maker(id, |s| orders[id].<field>().write(x)).
-fn dx_unlink(id: u64, f: u64, x: u64) -> u64 {
+@total fn dx_unlink(id: u64, f: u64, x: u64) -> u64 {
     let before = 0;
     let r = 0;
     if gas_tempo >= Fork.T7 {
@@ -2951,7 +3076,7 @@ fn dx_unlink(id: u64, f: u64, x: u64) -> u64 {
 
 fn dx_cancel(sender20: u64, id: u64) -> u64 {
     let o = dx_order_new();
-    let r = dx_oread(o, id, 0);
+    let r = dx_oread(o, id, o + 96, 0);
     if r != NP_OK {
         return r;
     }
@@ -2986,7 +3111,7 @@ fn dx_cancel(sender20: u64, id: u64) -> u64 {
     return tlg_storage_credits_do_end_budget(np_a_dex);
 }
 
-fn np_dex_wd_send(a: u64) -> u64 {
+@total @span(a, 256) fn np_dex_wd_send(a: u64) -> u64 {
     let b = np_tw(56);
     w_to_be(b, 0, a + 32);
     let tok = b + 12;
@@ -2995,14 +3120,14 @@ fn np_dex_wd_send(a: u64) -> u64 {
     }
     let u = np_tw(57);
     w_to_be(u, 0, a);
-    return np_t20_xfer(tok, np_a_dex, u + 12, a + 64);
+    return np_t20_xfer(tok, dx_npa(), u + 12, a + 64);
 }
 
 // The generated createPair's host steps (node abi create_pair witness key
 // = pair_key_at host np_dex_cp_key; node emit create_pair host
 // np_dex_cp_push), its base at a: preserve_storage_credits, then the checks
 // before the book; after the op, the element and the event.
-fn np_dex_cp_key(a: u64) -> u64 {
+@total fn np_dex_cp_key(a: u64) -> u64 {
     dx_init();
     dx_hp = 0;
     dx_cd_n = 0;
@@ -3021,7 +3146,7 @@ fn np_dex_cp_key(a: u64) -> u64 {
 // from_address (InvalidToken for an address outside the TIP-20 range), the
 // base's quote_token (slot 6, metered), then the book key into
 // level_key_at; the op reads the level and walks its orders.
-fn np_dex_lvl_key(a: u64) -> u64 {
+@total fn np_dex_lvl_key(a: u64) -> u64 {
     dx_init();
     dx_hp = 0;
     let b = np_tw(45);
@@ -3043,7 +3168,7 @@ fn np_dex_lvl_key(a: u64) -> u64 {
 // compute_book_key, keccak(token_a || token_b), into pair_key_of: token_b
 // at b + 32 first, then token_a's word over its leading zeros (np_tw(45)
 // and np_tw(46) are adjacent scratch words).
-fn np_dex_pk_key(a: u64) -> u64 {
+@total @span(a, 256) fn np_dex_pk_key(a: u64) -> u64 {
     let b = np_tw(45);
     w_to_be(b + 20, 0, a + 32);
     w_to_be(b, 0, a);
@@ -3057,7 +3182,7 @@ fn np_dex_pk_key(a: u64) -> u64 {
     return np_uns(47);                   // unreachable: 2^32 pairs
 }
 
-fn np_dex_cp_push(a: u64) -> u64 {
+@total fn np_dex_cp_push(a: u64) -> u64 {
     let b = np_tw(46);
     w_to_be(b, 0, a);
     return dx_cp_push(b + 12);
@@ -3068,26 +3193,26 @@ fn np_dex_cp_push(a: u64) -> u64 {
 // warmed, into book_key_at; zero at or past the length, where the
 // generated op's own metered reads revert first. The op reads the length
 // and the element metered and checks the element is the key.
-@grant(rawstate) fn np_dex_sbi_key(a: u64) -> u64 {
+@grant(rawstate) @total @span(a, 256) fn np_dex_sbi_key(a: u64) -> u64 {
     let k = np_tw(45);
     let v = np_tw(46);
     let d = bufaddr(tlg_stablecoin_dex_node_in_book_key_at);
     hd_zero(d, 32);
     hd_u64_32(k, DX_KEYS);
-    hd_peek(np_a_dex, k, v);
+    hd_peek(dx_npa(), k, v);
     let i = load64(a);
     if hd_iszero(v, 24) == 0 || i >= np_be(v + 24, 8) {
         return NP_OK;
     }
     keccak256(k, 32, v);
     np_slot_add(k, v, i);
-    hd_peek(np_a_dex, k, d);
+    hd_peek(dx_npa(), k, d);
     return NP_OK;
 }
 
 // getOrder of a record whose version byte is past 2 (node revert
 // UnknownOrderVersion = host): the reference's Fatal.
-fn np_dex_order_version() -> u64 {
+@total fn np_dex_order_version() -> u64 {
     return np_uns(42);                   // unreachable: only the DEX writes versions 0-2
 }
 
@@ -3212,7 +3337,7 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
 // is_authorized_for_token(token, user, role) -> tlg_tip403_registry_rd_auth_out: a policy lookup
 // error (is_policy_lookup_error: T2+ PolicyNotFound or InvalidPolicyType,
 // before T2 Panic(0x11)) reads as false; other reverts propagate.
-fn dx_auth_token(tok20: u64, user20: u64, role: u64) -> u64 {
+@total @span(tok20, 20) fn dx_auth_token(tok20: u64, user20: u64, role: u64) -> u64 {
     if np_is_tip20(tok20) == 0 {
         return dx_rev(E_INVALID_TOKEN_T20);
     }
@@ -3241,7 +3366,7 @@ fn dx_auth_token(tok20: u64, user20: u64, role: u64) -> u64 {
 
 fn dx_cancel_stale(id: u64) -> u64 {
     let o = dx_order_new();
-    let r = dx_oread(o, id, 0);
+    let r = dx_oread(o, id, o + 96, 0);
     if r != NP_OK {
         return r;
     }
