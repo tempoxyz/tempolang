@@ -1598,6 +1598,18 @@ intervals, which is more than a cheap change, so it is left out.
   (1,463,252 to 1,463,134 instructions, 120,725 to 120,722 trap jumps: the
   refinements and pax_own's slices). The @atomic, @mode, @zero_alloc
   attributes themselves change no code.
+- Behaviour with the annotations: tests/node/run.sh (node vectors) 4753
+  lines match; tests/node/ft/run.sh (the fast lanes' blocks imported by an
+  HD_FT=0 validator, three mixes) all_ok=1 each, and its difffuzz (3 seeds,
+  39 blocks, 701 transactions, modes seq, 2, 4, 8, builder, parx2, parx4,
+  evprof, ysenders and an HD_FT=0 follower) 0 divergences, so the parallel
+  replay through pax_own and the refined lane indexes agree with the
+  sequential path.
+- scripts/test.sh on the Hand (BUILD_JOBS=2): GROUP=drivers 1,278 passed,
+  0 failed (tests/modes, tests/gens, safety, units, tlc and the rest);
+  GROUP=core 303 passed, 0 failed (bootstrap, the build lists, the meter
+  at 53.7% checked, the tl0 programs) before the job hit the Hand's
+  two-hour limit in the DST mutants.
 - Kept loads (uniqueness): tests/modes/ok_unique_mac.tl's 4-word
   multiply-accumulate, 361 to 323 instructions per call (-10.5%), straight
   line; tests/modes/ok_unique.tl's addto 112 to 108. No node function is
