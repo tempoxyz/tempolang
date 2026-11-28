@@ -558,7 +558,10 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
         return v >= w;
     }
     if k == RG_PARAM {
-        if v > SF_ADDR_TOP || w > SF_ADDR_TOP {
+        // A requirement of 2^47 bytes or more is one no call can prove (no
+        // region is that long) and no entry check can test (p < 2^47 - m
+        // has no p): the access is not proven here and keeps its trap.
+        if v > SF_ADDR_TOP || w > SF_ADDR_TOP || v + w >= SF_ADDR_TOP {
             return 0;
         }
         rg_need(r, v + w);
