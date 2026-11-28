@@ -5,3 +5,4 @@ sum bump_open proven 1 trap 0
 sum add2 proven 0 trap 1
 sum main proven 3 trap 0
 sums proven 7 trap 2 region 0 entry 1
+loops proven 1 counter 1
