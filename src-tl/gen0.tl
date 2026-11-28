@@ -1073,11 +1073,11 @@ fn g0_block(s: u64) -> u64 {
             if g0_at_s_b(s) == g0_cs {
                 g0_cs = NIL;
             }
-            let gi1019 = g0_at_s_b(s);
-            if gi1019 >= MAX_STATES {
+            let sb = g0_at_s_b(s);
+            if sb >= MAX_STATES {
                 fail(K_LIMIT, 0);
             }
-            g0_ww[gi1019] = g0_add(g0_ww_at(g0_at_s_b(s)), 1);
+            g0_ww[sb] = g0_add(g0_ww[sb], 1);
             g0_ind();
             g0_pre();
             g0_f(19);
@@ -1922,7 +1922,7 @@ fn g0_n(k: u64) -> u64 {
         } else if g0_nt_at(p) == 96 {
             // P_rev's @total, left off when a revert is a host's (g0_rvh)
             if g0_rvh {
-                if p >= G0_BIG {
+                if p >= G0_HALF {
                     fail(K_LIMIT, 0);
                 }
                 p = p + 7;
@@ -1930,7 +1930,7 @@ fn g0_n(k: u64) -> u64 {
         } else {
             put(g0_nt_at(p));
         }
-        if p >= G0_BIG {
+        if p >= G0_HALF {
             fail(K_LIMIT, 0);
         }
         p = p + 1;
@@ -2282,7 +2282,7 @@ fn g0_wfrag(k: u64) -> u64 {
         } else {
             put(g0_wf_at(p));
         }
-        if p >= G0_BIG {
+        if p >= G0_HALF {
             fail(K_LIMIT, 0);
         }
         p = p + 1;
@@ -2356,7 +2356,7 @@ fn g0_bnames(o: u64, s: u64) -> u64 {
     let d = 0;
     while q < n_tok fuel MAX_TOKS {
         if tk_tag[q] == T_LBRACE {
-            if d >= G0_BIG {
+            if d >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             d = d + 1;
@@ -2396,7 +2396,7 @@ fn g0_hxfrag(k: u64) -> u64 {
         while p < 432 && g0_hx[p] != '~' fuel 432 {
             p = p + 1;
         }
-        if p >= G0_BIG {
+        if p >= G0_HALF {
             fail(K_LIMIT, 0);
         }
         p = p + 1;
@@ -2976,7 +2976,7 @@ fn g0_gxfrag(k: u64) -> u64 {
         while p < 60 && g0_gx[p] != '~' fuel 60 {
             p = p + 1;
         }
-        if p >= G0_BIG {
+        if p >= G0_HALF {
             fail(K_LIMIT, 0);
         }
         p = p + 1;
@@ -3243,7 +3243,7 @@ fn g0_cis(t: u64, k: u64) -> u64 {
         let fk2915 = 0;
         while fk2915 < 28 && g0_lkw_at(p) != '|' fuel 28 {
             fk2915 = fk2915 + 1;
-            if p >= G0_BIG {
+            if p >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             p = p + 1;
@@ -3253,7 +3253,7 @@ fn g0_cis(t: u64, k: u64) -> u64 {
                 fail(K_LIMIT, 0);
             }
         }
-        if p >= G0_BIG {
+        if p >= G0_HALF {
             fail(K_LIMIT, 0);
         }
         p = p + 1;
@@ -3794,7 +3794,7 @@ fn g0_lview(j: u64) -> u64 {
     let ci = 0;
     while ci < nc fuel 8 {
         let s = g0_nstate(q);
-        if q >= G0_BIG {
+        if q >= G0_HALF {
             fail(K_LIMIT, 0);
         }
         q = q + 1;
@@ -4134,7 +4134,7 @@ fn g0_qfi(i: u64) -> u64 {
     let j = 0;
     while j < MAX_STATES && j < i fuel MAX_STATES {
         if g0_qrc(j) && g0_qh[j] == 0 {
-            if n >= G0_BIG {
+            if n >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             n = n + 1;
@@ -4205,7 +4205,7 @@ fn g0_qcheck() -> u64 {
                     g0_nbad();
                 }
                 lastk = g0_qk[i];
-                if nf >= G0_BIG {
+                if nf >= G0_HALF {
                     fail(K_LIMIT, 0);
                 }
                 nf = nf + 1;
@@ -4225,7 +4225,7 @@ fn g0_qcheck() -> u64 {
             }
         } else if g0_qs[i] != 0 {
             if g0_qs[i] == 2 {
-                if nl >= G0_BIG {
+                if nl >= G0_HALF {
                     fail(K_LIMIT, 0);
                 }
                 nl = nl + 1;
@@ -5007,7 +5007,7 @@ fn g0_qops_rt() -> u64 {
             put('=');
             put(' ');
             g0_sname(i);
-            if nn >= G0_BIG {
+            if nn >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             nn = nn + 1;
@@ -5217,7 +5217,7 @@ fn g0_node() -> u64 {
                     fail(K_LIMIT, 0);
                 }
                 g0_sv[s] = ng;
-                if ng >= G0_BIG {
+                if ng >= G0_HALF {
                     fail(K_LIMIT, 0);
                 }
                 ng = ng + 1;
@@ -6177,7 +6177,7 @@ fn g0_entry(j: u64) -> u64 {
                     g0_n(34);
                 }
             }
-            if nx >= G0_BIG {
+            if nx >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             nx = nx + 1;
@@ -6754,7 +6754,7 @@ fn g0_abi(g: u64) -> u64 {
         i = 0;
         while i < MAX_PARAMS && i < g0_at_op_np(o) fuel MAX_PARAMS {
             if i != c && i != w && !(i < 32 && g0_afx_at(i) != NIL) && g0_at_pa_role(g0_at_op_p0(o) + i) < 2 {
-                if ncd >= G0_BIG {
+                if ncd >= G0_HALF {
                     fail(K_LIMIT, 0);
                 }
                 ncd = ncd + 1;
@@ -6812,13 +6812,13 @@ fn g0_abi(g: u64) -> u64 {
                 if i == c || i == w || (i < 32 && g0_afx_at(i) != NIL) || (ty != 0 && ty != 1 && ty != 3) || g0_at_pa_alen(g0_at_op_p0(o) + i) < 524288 {
                     g0_nbad();
                 }
-                if jj >= G0_BIG {
+                if jj >= G0_HALF {
                     fail(K_LIMIT, 0);
                 }
                 jj = jj + 1;
             } else if g0_bxj == g0_add(j, 1) && i == g0_bxp {
                 g0_bdo(i, c, w, jj, 0);
-                if jj >= G0_BIG {
+                if jj >= G0_HALF {
                     fail(K_LIMIT, 0);
                 }
                 jj = jj + 1;
@@ -6915,13 +6915,13 @@ fn g0_abi(g: u64) -> u64 {
                 g0_lf(26);
                 put_num(g0_at_pa_alen(g0_at_op_p0(o) + i));
                 g0_lf(27);
-                if jj >= G0_BIG {
+                if jj >= G0_HALF {
                     fail(K_LIMIT, 0);
                 }
                 jj = jj + 1;
             } else if g0_bxj == g0_add(j, 1) && i == g0_bxp {
                 g0_bdo(i, c, w, jj, 1);
-                if jj >= G0_BIG {
+                if jj >= G0_HALF {
                     fail(K_LIMIT, 0);
                 }
                 jj = jj + 1;
@@ -6952,7 +6952,7 @@ fn g0_abi(g: u64) -> u64 {
                 g0_cf(11);
                 g0_aoff(i);
                 g0_cf(12);
-                if jj >= G0_BIG {
+                if jj >= G0_HALF {
                     fail(K_LIMIT, 0);
                 }
                 jj = jj + 1;
@@ -7484,7 +7484,7 @@ fn g0_necnt(o: u64) -> u64 {
     while fk6651 < MAX_NODE && j != NIL fuel MAX_NODE {
         fk6651 = fk6651 + 1;
         if g0_nop(g0_at_nd_t(j) + 1) == o {
-            if n >= G0_BIG {
+            if n >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             n = n + 1;
@@ -7584,7 +7584,7 @@ fn g0_evlog(o: u64) -> u64 {
             if g0_ewp != NIL || g0_ewg != NIL {
                 g0_ef(20);
             }
-            if i >= G0_BIG {
+            if i >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             i = i + 1;
@@ -7667,7 +7667,7 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
             }
             g0_n(10);
         }
-        if p >= G0_BIG {
+        if p >= G0_HALF {
             fail(K_LIMIT, 0);
         }
         p = p + 1;
@@ -7686,14 +7686,14 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
             g0_n(33);
             put_num(32 - nb);
             g0_n(10);
-            if p >= G0_BIG {
+            if p >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             p = p + 1;
         }
         ntop = ntop + 1;
         if g0_at_tk_tag(p) == T_COMMA {
-            if p >= G0_BIG {
+            if p >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             p = p + 1;
@@ -7704,7 +7704,7 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
     }
-    if p >= G0_BIG {
+    if p >= G0_HALF {
         fail(K_LIMIT, 0);
     }
     p = p + 1;
@@ -8092,7 +8092,7 @@ fn g0_rdecls() -> u64 {
                         g0_nbad();
                     }
                     g0_rc[s] = 1;
-                    if n >= G0_BIG {
+                    if n >= G0_HALF {
                         fail(K_LIMIT, 0);
                     }
                     n = n + 1;
@@ -8304,7 +8304,7 @@ fn g0_rrt() -> u64 {
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_rc[i] {
-            if nc >= G0_BIG {
+            if nc >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             nc = nc + 1;
@@ -8354,7 +8354,7 @@ fn g0_rrt() -> u64 {
                 g0_rf(24);
                 put_num(b);
                 g0_rf(25);
-                b = g0_mul(b, 2);
+                b = g0_add(b, b);
             }
             i = i + 1;
         }
@@ -8378,7 +8378,7 @@ fn g0_rrt() -> u64 {
             put('=');
             put(' ');
             g0_sname(i);
-            if n >= G0_BIG {
+            if n >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             n = n + 1;
@@ -8543,7 +8543,7 @@ fn g0_fxcheck() -> u64 {
             if g0_qn == NIL || !src_eq(g0_at_tk_s(g0_sv_at(g0_qn)), g0_at_tk_e(g0_sv_at(g0_qn)), g0_at_tk_s(g0_sv_at(i)), g0_at_tk_e(g0_sv_at(i))) || g0_qw_at(i) != g0_qww || g0_hasvf == 0 {
                 g0_nbad();
             }
-            if n5 >= G0_BIG {
+            if n5 >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             n5 = n5 + 1;
@@ -8800,7 +8800,7 @@ fn g0_lvf(k: u64) -> u64 {
         } else {
             put(g0_lvx_at(p));
         }
-        if p >= G0_BIG {
+        if p >= G0_HALF {
             fail(K_LIMIT, 0);
         }
         p = p + 1;
@@ -9140,7 +9140,7 @@ fn g0_mvemit(o: u64, ind: u64, dry: u64) -> u64 {
             g0_mvf(4);
         }
         if ok {
-            if c >= G0_BIG {
+            if c >= G0_HALF {
                 fail(K_LIMIT, 0);
             }
             c = c + 1;
@@ -10192,13 +10192,15 @@ fn g0_at_tk_tag(i: u64) -> u64 {
     return tk_tag[i];
 }
 
-// ---- checked arithmetic (gen0's own counts, offsets and widths stay far
-// below 2^32 in any program the parser holds; past that gen0 stops, as the
-// trap on a wrap would) ----
+// ---- checked arithmetic: gen0 stops where the operation would wrap (a sum
+// past 2^64, a difference below 0, a division by 0), as the trap on it
+// would; its own counts, offsets and widths, which g0_mul multiplies, stay
+// far below 2^32 in any program the parser holds ----
 const G0_BIG = 4294967296;
+const G0_HALF = 9223372036854775808;
 
 fn g0_add(a: u64, b: u64) -> u64 {
-    if a >= G0_BIG || b >= G0_BIG {
+    if a >= G0_HALF || b >= G0_HALF {
         fail(K_LIMIT, 0);
     }
     return a + b;
