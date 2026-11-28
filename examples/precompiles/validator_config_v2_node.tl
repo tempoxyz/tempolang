@@ -419,6 +419,7 @@ op validator_by_public_key(key: bytes32) {
     at = idx1 - 1;
 }
 
+node checked;
 node account np_a_vc2;
 node slot owner = 0 field 12 20;
 node slot is_init = 0 field 11 1;
