@@ -20,6 +20,13 @@ def "main node-args" [
 ] {
     let filter = (supported-node-arg-filter $tempo_bin $E2E_LOCAL_RETH_ARGS)
     for r in $filter.removed { print -e $"REMOVED ($r)" }
+    # The faucet (tempo_fundAddress, which txgen's fund step calls for
+    # fixture presets such as public-mix) submits its mints to
+    # --faucet.node-address, default http://localhost:8545, not to this
+    # node's RPC on http-port: point it there (dropped like any other arg the
+    # binary lacks).
+    let faucet = (supported-node-arg-filter $tempo_bin ["--faucet.node-address" $"http://127.0.0.1:($http_port)"])
+    for r in $faucet.removed { print -e $"REMOVED ($r)" }
     let args = (build-base-args $genesis $datadir $log_dir "127.0.0.1" $http_port ($http_port + 2))
         | append [
             "--consensus.signing-key" $"($keys)/signing.key"
@@ -31,6 +38,7 @@ def "main node-args" [
             "--consensus.use-local-defaults" "--consensus.bypass-ip-check"
         ]
         | append $filter.supported
+        | append $faucet.supported
         | append (log-filter-args false)
         | append ["--builder.gaslimit" $E2E_GAS_LIMIT]
     # supported-node-arg-filter prints its own notes to stdout: the argv
