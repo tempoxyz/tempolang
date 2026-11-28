@@ -38,6 +38,7 @@ var xc_fa: [u64; 12];     // account touched this block
 var xc_fn: [u64; 12];     // its final nonce
 var xc_fb: [u8; 384];     // its final balance, XC_NA x 32
 var xc_bad: u64;
+var xd_q: u64;               // the shard ring (slots)
 
 fn xd_fail(what: u64, b: u64) -> u64 {
     mv_put('M'); mv_put(' '); mv_num(what); mv_put(' '); mv_num(b); mv_put(10);
@@ -155,24 +156,27 @@ fn xd_emit(b: u64) -> u64 {
         }
         a = a + 1;
     }
-    let t = xw_sl_open(0);
-    if t == 0 {
+    // the slots through the shard ring (this process plays both ends)
+    let p = xq_prod(xd_q, 1);
+    let f = xq_reserve(p, XC_NK);
+    if f == 0 {
         xw_end(w);
         return 1;
     }
+    let nf = xq_free_n(f);
+    let i = 0;
     let k = 0;
     while k < XC_NK fuel 96 {
-        if xc_fs[k] == 1 {
+        if xc_fs[k] == 1 && i < nf {
             let kid = xk_intern(o, xd_ap(k / XC_NS), xd_sp(k % XC_NS), XS_K_SLOT);
-            if kid != 0 {
-                xc_fill(o, kid, XS_K_SLOT, bufaddr(xc_o));
-                xw_sl_put(t, kid, XS_K_SLOT, xd_fvp(k), bufaddr(xc_o));
-            }
+            xc_fill(o, kid, XS_K_SLOT, bufaddr(xc_o));
+            xw_se_set(xq_slot(p, f, i, XS_SLE), kid, XS_K_SLOT, xd_fvp(k), bufaddr(xc_o));
+            i = i + 1;
         }
         k = k + 1;
     }
-    xw_sl_close(t);
-    xw_take(w, 0);
+    xq_pub(p, f, i);
+    xw_take(w, xq_cons(xd_q, 2), i);
     xw_end(w);
     return 0;
 }
@@ -187,12 +191,14 @@ fn main() -> u64 {
     }
     st_config(64, 4096, 4, 4096);
     st_init();
-    if xs_plan(1024, 4096, 1, 1024) != 0 || xm_open(XO_POP) != 0 {
+    if xs_plan(1024, 4096) != 0 || xm_open(XO_POP) != 0 {
         return 3;
     }
-    if xs_open(1024, 4096, 1, 1024) != 0 {
+    if xs_open(1024, 4096) != 0 {
         return 3;
     }
+    xd_q = xq_new(1024, XS_SLE, 1, 1, 0);
+    xq_set_role(1);
     kvr_seed(bufaddr(xc_rng), seed);
     let i = 0;
     while i < 240 fuel 240 {

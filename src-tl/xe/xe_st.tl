@@ -29,8 +29,8 @@
 // switch replays backwards). Each key has exactly one emitter per block (its
 // owner shard; fee accumulators and the cold tier on L), which emits only
 // the key's final value, so no reader orders or dedups entries. Shards
-// write their entries into their own slice (an SPSC ring, xw_sl_*); the
-// owner copies each slice into the block's range (xw_take). A block's
+// publish their entries on their own xq ring (xe_ring.tl, session XqBatch);
+// the owner copies each ring's entries into the block's range (xw_take). A block's
 // range is [off, off + n) of the ring's monotonic index (xw_end), and stays
 // until the owner releases it (xw_release) once the block is committed or
 // dropped.
@@ -58,7 +58,7 @@ const XS_WE = 40;
 const XS_W_KK = 0;        // kid (low 32 bits) | kind << 32
 const XS_W_VAL = 8;
 
-const XS_SE = 72;         // a slice entry: an XS_WE entry, then the old value 32 @40
+const XS_SE = 72;         // a shard entry: an XS_WE entry, then the old value 32 @40
 const XS_S_OLD = 40;
 
 const XS_K_SLOT = 0;
@@ -71,8 +71,7 @@ const XS_K_MAX = 5;
 
 // The control page, shared: committed watermark @0 (owner) | ring head @64
 // (owner) | ring tail @128 (owner) | interned @192 | reclaimed @256 |
-// revived @320. Slice s at XS_CTLB + s * (XS_SLH + slcap * XS_SE):
-// produced @0 (the shard) | taken @64 (the owner) | entries from XS_SLH.
+// revived @320.
 const XS_CTLB = 4096;
 const XS_C_DONE = 0;
 const XS_C_HEAD = 64;
@@ -80,8 +79,6 @@ const XS_C_TAIL = 128;
 const XS_C_NK = 192;
 const XS_C_NR = 256;
 const XS_C_NV = 320;
-const XS_SLH = 128;
-const XS_SMAX = 64;       // slices (one per shard)
 const XS_CAPMAX = 268435456;  // key table / ring / slice entries, at most 2^28
 
 var xs_kt: u64;           // key table, XS_KE * xs_kcap bytes (shared)
@@ -102,8 +99,6 @@ var xs_wo: u64;           // old values, 32 * xs_wcap (shared)
 @range(268435456) var xs_wcap: u64;
 var xs_ctl: u64;          // control page and slices (shared)
 var xs_ctlb: u64;
-@range(64) var xs_nsl: u64;
-@range(268435456) var xs_slcap: u64;
 var xs_wp0: u64;          // the owner's handle page (MADV_WIPEONFORK)
 var xs_boff: u64;         // the open block's first ring index
 var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
@@ -221,21 +216,6 @@ var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
     return xs_ctl;
 }
 
-// Slice s's header (produced @0, taken @64) and its entry k (masked).
-@trusted("xs_ctl is 0 or the shared region of XS_CTLB + xs_nsl * (XS_SLH + xs_slcap * XS_SE) bytes xs_open took from xe_mem's plan (xm_at); s is checked below xs_nsl (a halt otherwise); halts on 0") @span(return, XS_SLH) fn xw_slh(s: u64) -> u64 {
-    if xs_ctl == 0 || s >= xs_nsl {
-        exit(XS_HALT);
-    }
-    return xs_ctl + XS_CTLB + s * (XS_SLH + xs_slcap * XS_SE);
-}
-
-@trusted("as xw_slh, and k masked by xs_slcap - 1 (a power of two), so the entry lies inside slice s") @span(return, XS_SE) fn xw_sle(s: u64, k: u64) -> u64 {
-    if xs_ctl == 0 || s >= xs_nsl {
-        exit(XS_HALT);
-    }
-    return xs_ctl + XS_CTLB + s * (XS_SLH + xs_slcap * XS_SE) + XS_SLH + XS_SE * (k & (xs_slcap - 1));
-}
-
 @trusted("xs_wp0 is 0 or the 4096-byte private page xs_wof made in xs_open (its only assignment); halts on 0") @span(return, 4096) fn xs_wp() -> u64 {
     if xs_wp0 == 0 {
         exit(XS_HALT);
@@ -288,18 +268,15 @@ unit XsOwn = xs_own until fork;
 
 // Plan the shared regions in xe_mem's plan (src-tl/xe/xe_mem.tl), before
 // xm_open, for kcap keys (a power of two), wcap write-set entries (a power
-// of two) and nsl slices of slcap entries each (a power of two): the key table XM_R_KT, its index XM_R_KIX, the write-set ring
-// XM_R_WR and its old values XM_R_WO, the control page and slices
-// XM_R_CTL, each on its own 2 MiB pages. 0, or 1 (a size out of range, or
+// of two): the key table XM_R_KT, its index XM_R_KIX, the write-set ring
+// XM_R_WR and its old values XM_R_WO, the control page XM_R_CTL (the
+// shards' rings are xe_ring.tl's, xq_new), each on its own 2 MiB pages. 0, or 1 (a size out of range, or
 // xm_plan refused one).
-fn xs_plan(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
+fn xs_plan(kcap: u64, wcap: u64) -> u64 {
     if kcap < 16 || kcap > XS_CAPMAX || kcap & (kcap - 1) != 0 {
         return 1;
     }
     if wcap < 16 || wcap > XS_CAPMAX || wcap & (wcap - 1) != 0 {
-        return 1;
-    }
-    if nsl > XS_SMAX || slcap < 16 || slcap > XS_CAPMAX || slcap & (slcap - 1) != 0 {
         return 1;
     }
     if xm_plan(XM_R_KT, XS_KE * kcap, 2097152) != 0 {
@@ -314,7 +291,7 @@ fn xs_plan(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
     if xm_plan(XM_R_WO, 32 * wcap, 2097152) != 0 {
         return 1;
     }
-    if xm_plan(XM_R_CTL, XS_CTLB + nsl * (XS_SLH + slcap * XS_SE), 2097152) != 0 {
+    if xm_plan(XM_R_CTL, XS_CTLB, 2097152) != 0 {
         return 1;
     }
     return 0;
@@ -324,7 +301,7 @@ fn xs_plan(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
 // fork), with the same sizes. The caller becomes the owner. 0, or 1 (owner
 // already, a size out of range, the plan not open or planned with other
 // sizes; nothing taken).
-fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
+fn xs_open(kcap: u64, wcap: u64) -> u64 {
     if xs_wp0 != 0 || xm_isopen() == 0 {
         return 1;
     }
@@ -334,10 +311,7 @@ fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
     if wcap < 16 || wcap > XS_CAPMAX || wcap & (wcap - 1) != 0 {
         return 1;
     }
-    if nsl > XS_SMAX || slcap < 16 || slcap > XS_CAPMAX || slcap & (slcap - 1) != 0 {
-        return 1;
-    }
-    let ctlb = XS_CTLB + nsl * (XS_SLH + slcap * XS_SE);
+    let ctlb = XS_CTLB;
     if xm_len(XM_R_KT) != XS_KE * kcap || xm_len(XM_R_KIX) != 16 * kcap || xm_len(XM_R_WR) != XS_WE * wcap || xm_len(XM_R_WO) != 32 * wcap || xm_len(XM_R_CTL) != ctlb {
         return 1;
     }
@@ -358,8 +332,6 @@ fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
     xs_wcap = wcap;
     xs_ws = xm_at(XM_R_WR, XS_WE * wcap);
     xs_wo = xm_at(XM_R_WO, 32 * wcap);
-    xs_nsl = nsl;
-    xs_slcap = slcap;
     xs_ctlb = ctlb;
     xs_ctl = xm_at(XM_R_CTL, ctlb);
     xs_wp0 = xs_wof();
@@ -729,76 +701,54 @@ session XwBlock {
     return 0;
 }
 
-// ---- the shards' slices (SPSC: the shard produces, the owner takes) ----
+// ---- the shards' entries (on xq rings, src-tl/xe/xe_ring.tl) ----
+//
+// Each shard publishes its entries on its own SPSC ring, made before any
+// fork with xq_new(cap, XS_SLE, the shard's role, L's role, 0): the shard
+// reserves k slots (xq_reserve: session XqBatch), writes each with
+// xw_se_set(xq_slot(p, f, i, XS_SLE), kid, kind, val32, old32) and
+// publishes them at once (xq_pub); L copies them into the block's range
+// with xw_take. A slot holds an XS_SE-byte entry (the 40-byte entry, then
+// the old value at XS_S_OLD) in XS_SLE bytes, so no slot straddles a line.
+const XS_SLE = 128;
 
-// A shard's slice for one block: opened in the shard's own process (the
-// token is s + 1; 0 when s is not a slice), filled by xw_sl_put, closed by
-// xw_sl_close once the block's entries are in.
-session XwSlice {
-    -> XwSl by xw_sl_open;
-    XwSl: xw_sl_put;
-    XwSl -> by xw_sl_close;
-}
-
-@total fn xw_sl_open(s: u64) -> XwSl {
-    if s >= xs_nsl {
-        return 0;
-    }
-    return s + 1;
-}
-
-// Append one entry to slice t. 0, or 1 when the slice is full (the owner
-// has not taken it) or kid or kind is out of range.
-@total @span(val32, 32, old32, 32) fn xw_sl_put(t: XwSl, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
-    if t == 0 || t > xs_nsl || kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XS_K_MAX {
+// Write one shard entry into a ring slot. 0, or 1 when kid or kind is out
+// of range (the slot is then a no-op entry, kid 0, which xw_take skips; the
+// shard should not publish it).
+@total @span(e, XS_SLE, val32, 32, old32, 32) fn xw_se_set(e: u64, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
+    if kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XS_K_MAX {
+        store64(e + XS_W_KK, 0);
         return 1;
     }
-    let s = t - 1;
-    let h = xw_slh(s);
-    let p = load64(h);
-    if wsub(p, load64(h + 64)) >= xs_slcap {
-        return 1;
-    }
-    let e = xw_sle(s, p);
     store64(e + XS_W_KK, kid | (kind << 32));
     xs_cp32(e + XS_W_VAL, val32);
     xs_cp32(e + XS_S_OLD, old32);
-    // the entry before the count (x86 keeps stores in order)
-    store64(h, wadd(p, 1));
     return 0;
 }
 
-@total fn xw_sl_close(t: XwSl) -> u64 {
-    return 0;
-}
-
-// Entries shard s produced and the owner has not taken.
-@total fn xw_sl_pending(s: u64) -> u64 {
-    if s >= xs_nsl {
+// Copy up to max of c's published entries into the open range, in their
+// order, and release them. The entries copied; stops early when the
+// range's ring is full (the rest stay published for the next call). A kid
+// 0 entry is released and not copied.
+@total fn xw_take(b: XwOpen, c: XqC, max: u64) -> u64 {
+    let f = xq_peek(c, max);
+    if f == 0 {
         return 0;
     }
-    let h = xw_slh(s);
-    return wsub(load64(h), load64(h + 64));
-}
-
-// Copy slice s's pending entries into the open range. The entries copied;
-// stops early when the ring is full (the rest stay pending).
-@total fn xw_take(b: XwOpen, s: u64) -> u64 {
-    if s >= xs_nsl {
-        return 0;
-    }
-    let h = xw_slh(s);
-    let p = load64(h);
-    let k = load64(h + 64);
+    let n = xq_full_n(f);
     let got = 0;
-    while k < p && got < xs_slcap fuel 268435456 {
-        let e = xw_sle(s, k);
-        if xw_put(b, load64(e + XS_W_KK) & 4294967295, load64(e + XS_W_KK) >> 32, e + XS_W_VAL, e + XS_S_OLD) != 0 {
-            break;
+    let i = 0;
+    while i < n && i < 268435456 fuel 268435456 {
+        let e = xq_at(c, f, i, XS_SLE);
+        let kk = load64(e + XS_W_KK);
+        if kk != 0 {
+            if xw_put(b, kk & 4294967295, kk >> 32, e + XS_W_VAL, e + XS_S_OLD) != 0 {
+                break;
+            }
+            got = wadd(got, 1);
         }
-        k = k + 1;
-        got = got + 1;
+        i = i + 1;
     }
-    store64(h + 64, k);
+    xq_rel(c, f, i);
     return got;
 }

@@ -280,29 +280,55 @@ fn xt_keys(ops: u64) -> u64 {
     return v;
 }
 
-// Shard s's slice for block n: m entries (kid 1 + (s * 31 + j) % 1000,
-// value n * 1000000 + s * 1000 + j, old value its complement), in a forked
-// child; the parent takes them after the child exits.
-fn xt_shard(s: u64, n: u64, m: u64) -> u64 {
-    let t = xw_sl_open(s);
-    if t == 0 {
+// Shard s, a forked child with its own role (2 + s): for every block n of
+// blocks, m entries (kid 1 + (s * 31 + j) % 1000, value n * 1000000 + s *
+// 1000 + j, old value its complement) published as one batch on its ring
+// xt_q[s] (xe_ring.tl). The parent takes them block by block.
+var xt_q: [u64; 3];
+fn xt_shard(s: u64, blocks: u64) -> u64 {
+    if s >= 3 {
         return 1;
     }
-    let j = 0;
-    while j < m fuel 65536 {
-        xt_word(bufaddr(xt_v), wadd(wmul(n, 1000000), wadd(wmul(s, 1000), j)));
-        xt_word(bufaddr(xt_o), wsub(0, j));
-        if xw_sl_put(t, 1 + (wadd(wmul(s, 31), j)) % 1000, XS_K_SLOT, bufaddr(xt_v), bufaddr(xt_o)) != 0 {
-            xw_sl_close(t);
+    xq_set_role(2 + s);
+    let p = xq_prod(xt_q[s], 3);
+    let n = 1;
+    while n <= blocks && n < 1000 fuel 1000 {
+        let m = 5 + (n * 7 + s * 3) % 40;
+        let f = xq_reserve(p, m);
+        if f == 0 {
             return 1;
         }
-        j = j + 1;
+        if xq_free_n(f) < m {
+            xq_pub(p, f, 0);
+            return 1;
+        }
+        let j = 0;
+        while j < m fuel 64 {
+            xt_word(bufaddr(xt_v), wadd(wmul(n, 1000000), wadd(wmul(s, 1000), j)));
+            xt_word(bufaddr(xt_o), wsub(0, j));
+            xw_se_set(xq_slot(p, f, j, XS_SLE), 1 + (wadd(wmul(s, 31), j)) % 1000, XS_K_SLOT, bufaddr(xt_v), bufaddr(xt_o));
+            j = j + 1;
+        }
+        xq_pub(p, f, m);
+        n = n + 1;
     }
-    xw_sl_close(t);
     return 0;
 }
 
 fn xt_ws(blocks: u64) -> u64 {
+    // the shards run once, each publishing every block's batch
+    let s0 = 0;
+    while s0 < 3 fuel 3 {
+        let pid = xt_fork();
+        if pid == 0 {
+            exit(xt_shard(s0, blocks));
+        }
+        let st = xt_wait(pid);
+        if st != 0 {
+            xt_fail(22, 0, st);
+        }
+        s0 = s0 + 1;
+    }
     let n = 1;
     while n <= blocks fuel 1000 {
         let o = xs_own(4);
@@ -321,18 +347,11 @@ fn xt_ws(blocks: u64) -> u64 {
         let s = 0;
         while s < 3 fuel 3 {
             let m = 5 + (n * 7 + s * 3) % 40;
-            let pid = xt_fork();
-            if pid == 0 {
-                exit(xt_shard(s, n, m));
+            let c = xq_cons(xt_q[s], 4);
+            if xq_avail(c) < m {
+                xt_fail(23, n, xq_avail(c));
             }
-            let st = xt_wait(pid);
-            if st != 0 {
-                xt_fail(22, n, st);
-            }
-            if xw_sl_pending(s) != m {
-                xt_fail(23, n, xw_sl_pending(s));
-            }
-            if xw_take(b, s) != m {
+            if xw_take(b, c, m) != m {
                 xt_fail(24, n, s);
             }
             s = s + 1;
@@ -448,21 +467,27 @@ fn main() -> u64 {
         xt_slot[i] = kvr_next(bufaddr(xt_rng)) & 255;
         i = i + 1;
     }
-    if xs_open(XT_KCAP, 1024, 3, 64) == 0 {
+    if xs_open(XT_KCAP, 1024) == 0 {
         xt_fail(42, 0, 0);
     }
-    if xs_plan(XT_KCAP, 1024, 3, 64) != 0 || xm_open(XO_POP) != 0 {
+    if xs_plan(XT_KCAP, 1024) != 0 || xm_open(XO_POP) != 0 {
         xt_fail(43, 0, 0);
     }
-    if xs_open(XT_KCAP, 2048, 3, 64) == 0 {
+    if xs_open(XT_KCAP, 2048) == 0 {
         xt_fail(44, 0, 0);
     }
-    if xs_open(XT_KCAP, 1024, 3, 64) != 0 {
+    if xs_open(XT_KCAP, 1024) != 0 {
         xt_fail(40, 0, 0);
     }
-    if xs_open(XT_KCAP, 1024, 3, 64) == 0 {
+    if xs_open(XT_KCAP, 1024) == 0 {
         xt_fail(41, 0, 0);
     }
+    let r = 0;
+    while r < 3 fuel 3 {
+        xt_q[r] = xq_new(4096, XS_SLE, 2 + r, 1, 0);
+        r = r + 1;
+    }
+    xq_set_role(1);
     xt_keys(ops);
     xt_ws(60);
     xt_footprint();
