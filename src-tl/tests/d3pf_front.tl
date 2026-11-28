@@ -17,7 +17,7 @@
 // (node/state_disk3_pfb.tl's d3pf_admit_list) while this process waits; the
 // block then takes them (TL_V3_PF_BLK=1: its batch asks the side table
 // first; 0: no batch, the misses ask it).
-// Never linked into a node. @legacy like the backends it calls.
+// Never linked into a node.
 
 var dpf_rng: u64;
 var dpf_sl: [u8; 32];
@@ -25,6 +25,7 @@ var dpf_sp: u64;                  // TL_V3_PF_SPLIT; 2 once the child runs
 var dpf_sready: u64;
 var dpf_cp: u64;                  // shared: 0 request | 8 done | 16 seed
 var dpf_cpid: u64;                // the child's pid
+var dpf_wst: [u8; 16];            // its wait4 status (unused)
 var dpf_spk: [u8; 16] = "TL_V3_PF_SPLIT=";
 
 fn dpf_rand() -> u64 {
@@ -39,6 +40,23 @@ fn dpf_rand() -> u64 {
     return x;
 }
 
+// Word off of the shared page (dpf_cp, v2l_shm's 4096 bytes); nothing
+// before it is mapped.
+@pre(off <= 4088) fn dpf_ld(off: u64) -> u64 {
+    if dpf_cp == 0 {
+        return 0;
+    }
+    return load64(dpf_cp + off);
+}
+
+@pre(off <= 4088) fn dpf_st(off: u64, v: u64) -> u64 {
+    if dpf_cp == 0 {
+        return 0;
+    }
+    store64(dpf_cp + off, v);
+    return 0;
+}
+
 fn dpf_keys() -> u64 {
     dpf_list();
     return d3_prefetch();
@@ -48,12 +66,12 @@ fn dpf_keys() -> u64 {
 // until the parent is gone.
 fn dpf_child() -> u64 {
     st_fork_rd = 3;
-    let pp = syscall6(110, 0, 0, 0, 0, 0, 0);
+    let pp = nd_getppid();
     let it = 0;
     while it < 4000000000 fuel 4000000000 {
-        let rq = load64(dpf_cp);
-        if rq != load64(dpf_cp + 8) {
-            dpf_rng = load64(dpf_cp + 16);
+        let rq = dpf_ld(0);
+        if rq != dpf_ld(8) {
+            dpf_rng = dpf_ld(16);
             dpf_list();
             d3pf_admit_list();
             dpf_reads();
@@ -61,9 +79,9 @@ fn dpf_child() -> u64 {
             if (rq & 15) == 0 {
                 dpf_counts();
             }
-            store64(dpf_cp + 8, rq);
+            dpf_st(8, rq);
         } else {
-            if syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
+            if nd_getppid() != pp {
                 dpf_counts();
                 exit(0);
             }
@@ -111,7 +129,7 @@ fn dpf_counts() -> u64 {
             at = at + 1;
         }
         put(61);
-        at = at + 1;
+        at = wadd(at, 1);
         let id = k;
         if k >= 3 {
             id = k + 3;
@@ -144,16 +162,16 @@ fn dpf_split() -> u64 {
     if dpf_sp != 2 {
         return 0;
     }
-    store64(dpf_cp + 16, dpf_rng);
-    let rq = load64(dpf_cp) + 1;
-    store64(dpf_cp, rq);
+    dpf_st(16, dpf_rng);
+    let rq = wadd(dpf_ld(0), 1);
+    dpf_st(0, rq);
     let it = 0;
-    while load64(dpf_cp + 8) != rq && it < 100000000 fuel 100000000 {
+    while dpf_ld(8) != rq && it < 100000000 fuel 100000000 {
         v2wd_nap(10);
         it = it + 1;
         // the child gone (a check mode's halt, TL_D3R_CCHK): stop with it
         // rather than wait out the loop
-        if (it & 1023) == 0 && syscall6(61, dpf_cpid, 0, 1, 0, 0, 0) == dpf_cpid {
+        if (it & 1023) == 0 && syscall6(61, dpf_cpid, bufaddr(dpf_wst), 1, 0, 0, 0) == dpf_cpid {
             flush();
             exit(75);
         }
@@ -163,6 +181,10 @@ fn dpf_split() -> u64 {
 
 fn dpf_list() -> u64 {
     v3k_reset();
+    // the driver's pools (its callers only draw once d_addrs is set)
+    if d_addrs == 0 {
+        return v3k_n;
+    }
     let s = bufaddr(dpf_sl);
     let i = 0;
     while i < 48 fuel 48 {
@@ -172,7 +194,7 @@ fn dpf_list() -> u64 {
         while j < 32 fuel 32 { store8(s + j, 0); j = j + 1; }
         store8(s + 31, dpf_rand() % 64);
         v3k_add(2, a, s);
-        if d_gsn > 0 {
+        if d_gsn > 0 && d_gs != 0 {
             let g = d_gs + 52 * (dpf_rand() % d_gsn);
             v3k_add(2, g, g + 20);
         }
@@ -203,18 +225,17 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
 }
 fn state_commit() -> u64 { return bk_state_commit(); }
 fn state_abort() -> u64 { return bk_state_abort(); }
-fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 { return bk_state_account(addr20, bal32, codehash32); }
-fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 { return bk_state_set_account(addr20, nonce, bal32, codehash32); }
-fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return bk_state_sload(addr20, slot32, out32); }
-fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 { return bk_state_sstore(addr20, slot32, val32); }
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 { return bk_state_account(addr20, bal32, codehash32); }
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 { return bk_state_set_account(addr20, nonce, bal32, codehash32); }
+@span(addr20, 20, slot32, 32, out32, 32) fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return bk_state_sload(addr20, slot32, out32); }
+@span(addr20, 20, slot32, 32, val32, 32) fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 { return bk_state_sstore(addr20, slot32, val32); }
 
 // The write-back's trie-key offer (exec/tempo.tl tp_hk), to the backend.
 @total @span(k32, 32, h32, 32) fn state_hslot_offer(k32: u64, h32: u64) -> u64 { return bk_state_hslot_offer(k32, h32); }
-fn state_code(codehash32: u64) -> u64 { return bk_state_code(codehash32); }
-fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 { return bk_state_set_code(addr20, code, code_len); }
-fn state_config_commitment(addr20: u64, out32: u64) -> u64 { return bk_state_config_commitment(addr20, out32); }
-fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 { return bk_state_set_config_commitment(addr20, h32); }
-fn state_exists(addr20: u64) -> u64 { return bk_state_exists(addr20); }
-fn state_has_storage(addr20: u64) -> u64 { return bk_state_has_storage(addr20); }
-fn state_destroy(addr20: u64) -> u64 { return bk_state_destroy(addr20); }
-@legacy;
+@span(codehash32, 32) fn state_code(codehash32: u64) -> u64 { return bk_state_code(codehash32); }
+@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 { return bk_state_set_code(addr20, code, code_len); }
+@span(addr20, 20, out32, 32) fn state_config_commitment(addr20: u64, out32: u64) -> u64 { return bk_state_config_commitment(addr20, out32); }
+@span(addr20, 20, h32, 32) fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 { return bk_state_set_config_commitment(addr20, h32); }
+@span(addr20, 20) fn state_exists(addr20: u64) -> u64 { return bk_state_exists(addr20); }
+@span(addr20, 20) fn state_has_storage(addr20: u64) -> u64 { return bk_state_has_storage(addr20); }
+@span(addr20, 20) fn state_destroy(addr20: u64) -> u64 { return bk_state_destroy(addr20); }

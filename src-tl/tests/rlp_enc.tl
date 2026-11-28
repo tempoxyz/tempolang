@@ -15,10 +15,11 @@ const RE_CAP = 49152;
 
 var re_x: u64;
 var re_n: u64;
-var re_src: [u8; 4096];
+// 8192, twice the longest string: the reference rlp_put_uint_be passes
+// src + s with n - s bytes, which the checker bounds by s and n apart.
+var re_src: [u8; 8192];
 var re_ta: [u8; 49152];
 var re_tb: [u8; 49152];
-var re_arg: [u8; 16];
 var re_ok: [u8; 32] = "rlp_enc ok cases=";
 var re_bad: [u8; 32] = "rlp_enc MISMATCH case=";
 
@@ -27,9 +28,10 @@ fn re_rand() -> u64 {
     return re_x >> 11;
 }
 
-fn re_puts(s: u64) -> u64 {
+// The NUL-terminated string in the n bytes at s.
+@span(s, n) fn re_puts(s: u64, n: u64) -> u64 {
     let i = 0;
-    while load8(s + i) != 0 fuel 64 {
+    while i < n && i < 64 && load8(s + i) != 0 fuel 64 {
         put(load8(s + i));
         i = i + 1;
     }
@@ -37,7 +39,7 @@ fn re_puts(s: u64) -> u64 {
 }
 
 fn re_fail(what: u64) -> u64 {
-    re_puts(bufaddr(re_bad));
+    re_puts(bufaddr(re_bad), 32);
     put_num(re_n);
     put(32);
     put_num(what);
@@ -49,12 +51,12 @@ fn re_fail(what: u64) -> u64 {
 
 // Both buffers hold the same bytes over [0, RE_CAP), and the lengths agree.
 fn re_cmp(la: u64, lb: u64, what: u64) -> u64 {
-    re_n = re_n + 1;
+    re_n = wadd(re_n, 1);
     if la != lb {
         return re_fail(what);
     }
     let i = 0;
-    while i < 64 + la fuel 49153 {
+    while i < RE_CAP && i < 64 + la fuel 49152 {
         if re_ta[i] != re_tb[i] {
             return re_fail(what + 1000);
         }
@@ -66,7 +68,7 @@ fn re_cmp(la: u64, lb: u64, what: u64) -> u64 {
 // The first 64 + n bytes of both buffers set to the same random bytes.
 fn re_fill(n: u64) -> u64 {
     let i = 0;
-    while i < 64 + n fuel 49153 {
+    while i < RE_CAP && i < 64 + n fuel 49152 {
         let b = re_rand() & 0xff;
         re_ta[i] = b;
         re_tb[i] = b;
@@ -141,9 +143,13 @@ fn re_uint(n: u64) -> u64 {
 
 // A random item at region d, offset o, written the old way (mode 0, re_ta)
 // or the new way (mode 1, re_tb); the same seed draws the same item.
-fn re_item(mode: u64, d: u64, o: u64) -> u64 {
+// dep is 4 - d, the depth left (@rec): 0 exactly when d is 4.
+@rec(4) fn re_item(dep: u64, mode: u64, d: u64, o: u64) -> u64 {
     let r = re_rand() % 8;
-    if d >= 4 || r < 4 {
+    if o > RE_CAP - RE_REG {
+        return re_fail(10);
+    }
+    if dep == 0 || d >= 4 || r < 4 {
         let kind = re_rand() % 3;
         if kind == 0 {
             let v = re_rand() >> (re_rand() % 54);
@@ -176,7 +182,11 @@ fn re_item(mode: u64, d: u64, o: u64) -> u64 {
     let p = 0;
     let i = 0;
     while i < k fuel 5 {
-        p = p + re_item(mode, d + 1, o2 + p);
+        let q = re_item(dep - 1, mode, d + 1, o2 + p);
+        if q > 1024 || p > 2048 {
+            return re_fail(11);
+        }
+        p = p + q;
         i = i + 1;
     }
     let h = 0;
@@ -192,15 +202,15 @@ fn re_item(mode: u64, d: u64, o: u64) -> u64 {
 
 fn re_tree(seed: u64) -> u64 {
     re_x = seed;
-    let la = re_item(0, 0, 0);
+    let la = re_item(4, 0, 0, 0);
     re_x = seed;
-    let lb = re_item(1, 0, 0);
-    re_n = re_n + 1;
+    let lb = re_item(4, 1, 0, 0);
+    re_n = wadd(re_n, 1);
     if la != lb {
         return re_fail(7);
     }
     let i = 0;
-    while i < la fuel 49153 {
+    while i < la && i < RE_CAP fuel 49152 {
         if re_ta[i] != re_tb[i] {
             return re_fail(8);
         }
@@ -233,9 +243,12 @@ fn re_over(w: u64) -> u64 {
 
 fn main() -> u64 {
     if argc() > 1 {
-        let l = argv(1, re_arg, 0, 15);
-        if l == 5 {
-            re_over(re_arg[4] - 48);
+        let a = sys_argv(1);
+        if sys_n == 5 {
+            let c = load8(a + 4);
+            if c >= 48 {
+                re_over(c - 48);
+            }
         }
         return 2;
     }
@@ -326,7 +339,7 @@ fn main() -> u64 {
         re_tree(wadd(wmul(i, 2654435761), 12345));
         i = i + 1;
     }
-    re_puts(bufaddr(re_ok));
+    re_puts(bufaddr(re_ok), 32);
     put_num(re_n);
     put(10);
     flush();
@@ -338,8 +351,10 @@ fn main() -> u64 {
 
 fn rlp_wr_be(out: u64, v: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 8 {
-        store8(out + i, (v >> (8 * (n - 1 - i))) & 0xff);
+    let s = n;
+    while i < n && s > 0 fuel 8 {
+        s = s - 1;
+        store8(out + i, (v >> (8 * s)) & 0xff);
         i = i + 1;
     }
     return n;
@@ -375,13 +390,17 @@ fn rlp_put_bytes(out: u64, src: u64, n: u64) -> u64 {
 // (zero encodes as the empty string 0x80).
 fn rlp_put_uint_be(out: u64, src: u64, n: u64) -> u64 {
     let s = 0;
-    while s < n fuel 1099511627776 {
+    while s < n && s < 4096 fuel 4096 {
         if load8(src + s) != 0 {
             break;
         }
         s = s + 1;
     }
-    return rlp_put_bytes(out, src + s, n - s);
+    let m = 0;
+    if s < n {
+        m = n - s;
+    }
+    return rlp_put_bytes(out, src + s, m);
 }
 
 fn rlp_put_u64(out: u64, v: u64) -> u64 {
@@ -399,4 +418,3 @@ fn rlp_put_u64(out: u64, v: u64) -> u64 {
     return 1 + n;
 }
 
-@legacy;

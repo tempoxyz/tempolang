@@ -32,8 +32,7 @@
 //     words ignored) is stopped there while the builder fills the tables.
 // Every 8 views a "state_disk3: rd seen ..." counter line (d3rs_log) and
 // a "state_disk3: rd seen oracle checked <c> repinned <r> older <naps>" line. The child
-// exits when this process is gone. Never linked into a node. @legacy like
-// the front.
+// exits when this process is gone. Never linked into a node.
 
 var drs_on: u64;
 var drs_ready: u64;
@@ -86,7 +85,8 @@ fn drs_oracle(n: u64, b: u64, pe: u64, e0: u64) -> u64 {
     let h = b + 224;
     let i = pe;
     let found = 0;
-    while i < pp && i < pe + 1024 && found == 0 fuel 1024 {
+    let c = 0;
+    while i < pp && c < 1024 fuel 1024 {
         v3t_cp32(h, 32, 0, d3h_rv(i), 32, 0);
         if pf_r64(hd, 64, 0) != g {
             return 0;
@@ -95,11 +95,11 @@ fn drs_oracle(n: u64, b: u64, pe: u64, e0: u64) -> u64 {
             d3h_sslot(h, b + 256);
             if v3t_rd_s(n, b + 256, b + 288, e0) == 0 {
                 found = 1;
+                break;
             }
         }
-        if found == 0 {
-            i = i + 1;
-        }
+        i = i + 1;
+        c = c + 1;
     }
     if found == 0 {
         return 0;
@@ -107,10 +107,10 @@ fn drs_oracle(n: u64, b: u64, pe: u64, e0: u64) -> u64 {
     d_seen_note(b + 256);
     bk_state_sload(n, b + 256, b + 288);
     if d3r_ev != e0 {
-        drs_nor = drs_nor + 1;
+        drs_nor = wadd(drs_nor, 1);
         return 1;
     }
-    drs_noc = drs_noc + 1;
+    drs_noc = wadd(drs_noc, 1);
     if v3t_zero(b + 288) == 0 {
         d3h_puts(bufaddr(drs_m0), 48);
         put_num(e0);
@@ -129,12 +129,12 @@ fn drs_oracle(n: u64, b: u64, pe: u64, e0: u64) -> u64 {
 
 fn drs_child() -> u64 {
     st_fork_rd = 3;
-    let pp = syscall6(110, 0, 0, 0, 0, 0, 0);
+    let pp = nd_getppid();
     let n = bufaddr(d3h_naddr);
     let b = bufaddr(drs_b);
     let it = 0;
     while it < 100000000 fuel 100000000 {
-        if syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
+        if nd_getppid() != pp {
             exit(0);
         }
         bk_state_begin_block(0, 0);
@@ -163,15 +163,15 @@ fn drs_child() -> u64 {
         while q < qn fuel 100000000 {
             v2wd_nap(20000);
             let gone = 0;
-            if syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
+            if nd_getppid() != pp {
                 gone = 1;
             }
             if d3r_ev != e0 || drs_oracle(n, b, p, e0) == 1 {
-                q = qn;
+                break;
             } else {
-                drs_nos = drs_nos + 1;
+                drs_nos = wadd(drs_nos, 1);
                 if gone == 1 {
-                    q = qn;
+                    break;
                 }
             }
             q = q + 1;
@@ -182,7 +182,8 @@ fn drs_child() -> u64 {
             if (k & 1) == 0 && p > 0 {
                 let w = p;
                 if w > 32 { w = 32; }
-                i = p - 1 - drs_rand() % w;
+                // p - 1 - x with x < w <= p
+                i = wsub(wsub(p, 1), drs_rand() % w);
             }
             if i < D3H_CAP {
                 d3h_rslot(i, b + 64);
@@ -237,4 +238,3 @@ fn drs_tick() -> u64 {
     }
     return 0;
 }
-@legacy;

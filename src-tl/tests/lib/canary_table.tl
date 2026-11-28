@@ -1,12 +1,31 @@
 // The mutation canaries on examples/tip20_core.tl, as data for
 // src-tl/tests/canaries.tl (the same tables as tests/common/canaries.rs).
 // Each record is one byte string of NUL-terminated fields; cn_canary(i),
-// cn_more(i), cn_blind(i) and cn_bad(i) return record i's address, or 0
-// past the end.
+// cn_more(i), cn_blind(i) and cn_bad(i) copy record i into cn_rec (the rest
+// of it zeroed) and return 1, or return 0 past the end.
 //
 // CANARIES and MORE_CANARIES: name, find, replace, kind, op, invariant,
 // aliasing substring. CANARIES must be the only diagnostic; for
 // MORE_CANARIES the first diagnostic of op must match.
+
+
+// The record being run: at least as long as the longest record.
+const CN_REC = 512;
+var cn_rec: [u8; 512];
+
+// Copy the n-byte record r into cn_rec, zero the rest; 1.
+@span(r, n) fn cn_take(r: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n && i < CN_REC fuel CN_REC {
+        cn_rec[i] = load8(r + i);
+        i = i + 1;
+    }
+    while i < CN_REC fuel CN_REC {
+        cn_rec[i] = 0;
+        i = i + 1;
+    }
+    return 1;
+}
 
 var cn_c0: [u8; 264] = "transfer drops its balance require\0    require amount <= balance[from] else InsufficientBalance;\n    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop mint\0    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop mint\0underflow\0transfer\0\0from != to\0";
 var cn_c1: [u8; 176] = "transfer credits the recipient twice\0    balance[to] += amount;\n}\n\nop mint\0    balance[to] += amount;\n    balance[to] += amount;\n}\n\nop mint\0conservation\0transfer\0conserve\0\0";
@@ -23,40 +42,40 @@ var cn_c11: [u8; 136] = "set_supply_cap without the max_u128 bound\0    require 
 
 fn cn_canary(i: u64) -> u64 {
     if i == 0 {
-        return bufaddr(cn_c0);
+        return cn_take(bufaddr(cn_c0), 264);
     }
     if i == 1 {
-        return bufaddr(cn_c1);
+        return cn_take(bufaddr(cn_c1), 176);
     }
     if i == 2 {
-        return bufaddr(cn_c2);
+        return cn_take(bufaddr(cn_c2), 328);
     }
     if i == 3 {
-        return bufaddr(cn_c3);
+        return cn_take(bufaddr(cn_c3), 144);
     }
     if i == 4 {
-        return bufaddr(cn_c4);
+        return cn_take(bufaddr(cn_c4), 216);
     }
     if i == 5 {
-        return bufaddr(cn_c5);
+        return cn_take(bufaddr(cn_c5), 160);
     }
     if i == 6 {
-        return bufaddr(cn_c6);
+        return cn_take(bufaddr(cn_c6), 160);
     }
     if i == 7 {
-        return bufaddr(cn_c7);
+        return cn_take(bufaddr(cn_c7), 152);
     }
     if i == 8 {
-        return bufaddr(cn_c8);
+        return cn_take(bufaddr(cn_c8), 168);
     }
     if i == 9 {
-        return bufaddr(cn_c9);
+        return cn_take(bufaddr(cn_c9), 152);
     }
     if i == 10 {
-        return bufaddr(cn_c10);
+        return cn_take(bufaddr(cn_c10), 416);
     }
     if i == 11 {
-        return bufaddr(cn_c11);
+        return cn_take(bufaddr(cn_c11), 136);
     }
     return 0;
 }
@@ -80,52 +99,52 @@ var cn_m15: [u8; 128] = "supply bound dropped: mint's headroom can underflow\0in
 
 fn cn_more(i: u64) -> u64 {
     if i == 0 {
-        return bufaddr(cn_m0);
+        return cn_take(bufaddr(cn_m0), 352);
     }
     if i == 1 {
-        return bufaddr(cn_m1);
+        return cn_take(bufaddr(cn_m1), 368);
     }
     if i == 2 {
-        return bufaddr(cn_m2);
+        return cn_take(bufaddr(cn_m2), 312);
     }
     if i == 3 {
-        return bufaddr(cn_m3);
+        return cn_take(bufaddr(cn_m3), 216);
     }
     if i == 4 {
-        return bufaddr(cn_m4);
+        return cn_take(bufaddr(cn_m4), 192);
     }
     if i == 5 {
-        return bufaddr(cn_m5);
+        return cn_take(bufaddr(cn_m5), 144);
     }
     if i == 6 {
-        return bufaddr(cn_m6);
+        return cn_take(bufaddr(cn_m6), 152);
     }
     if i == 7 {
-        return bufaddr(cn_m7);
+        return cn_take(bufaddr(cn_m7), 336);
     }
     if i == 8 {
-        return bufaddr(cn_m8);
+        return cn_take(bufaddr(cn_m8), 160);
     }
     if i == 9 {
-        return bufaddr(cn_m9);
+        return cn_take(bufaddr(cn_m9), 128);
     }
     if i == 10 {
-        return bufaddr(cn_m10);
+        return cn_take(bufaddr(cn_m10), 192);
     }
     if i == 11 {
-        return bufaddr(cn_m11);
+        return cn_take(bufaddr(cn_m11), 232);
     }
     if i == 12 {
-        return bufaddr(cn_m12);
+        return cn_take(bufaddr(cn_m12), 136);
     }
     if i == 13 {
-        return bufaddr(cn_m13);
+        return cn_take(bufaddr(cn_m13), 152);
     }
     if i == 14 {
-        return bufaddr(cn_m14);
+        return cn_take(bufaddr(cn_m14), 144);
     }
     if i == 15 {
-        return bufaddr(cn_m15);
+        return cn_take(bufaddr(cn_m15), 128);
     }
     return 0;
 }
@@ -139,13 +158,13 @@ var cn_b2: [u8; 200] = "transfer_from credits the sender back\0    balance[from]
 
 fn cn_blind(i: u64) -> u64 {
     if i == 0 {
-        return bufaddr(cn_b0);
+        return cn_take(bufaddr(cn_b0), 136);
     }
     if i == 1 {
-        return bufaddr(cn_b1);
+        return cn_take(bufaddr(cn_b1), 104);
     }
     if i == 2 {
-        return bufaddr(cn_b2);
+        return cn_take(bufaddr(cn_b2), 200);
     }
     return 0;
 }
@@ -162,23 +181,22 @@ var cn_x5: [u8; 56] = "ledger x; state t: u256; invariant i: t >= 1;\0genesis\0"
 
 fn cn_bad(i: u64) -> u64 {
     if i == 0 {
-        return bufaddr(cn_x0);
+        return cn_take(bufaddr(cn_x0), 72);
     }
     if i == 1 {
-        return bufaddr(cn_x1);
+        return cn_take(bufaddr(cn_x1), 56);
     }
     if i == 2 {
-        return bufaddr(cn_x2);
+        return cn_take(bufaddr(cn_x2), 56);
     }
     if i == 3 {
-        return bufaddr(cn_x3);
+        return cn_take(bufaddr(cn_x3), 48);
     }
     if i == 4 {
-        return bufaddr(cn_x4);
+        return cn_take(bufaddr(cn_x4), 32);
     }
     if i == 5 {
-        return bufaddr(cn_x5);
+        return cn_take(bufaddr(cn_x5), 56);
     }
     return 0;
 }
-@legacy;

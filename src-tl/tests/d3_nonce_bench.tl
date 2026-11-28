@@ -1,8 +1,7 @@
 // d3_nonce_bench.tl: the expiring-nonce mark on STATE_FILES=disk3, timed
 // per block, for tests/node/state_disk3/nonce_bench.sh (built by
 // tests/node/state_disk/build.sh disk3 with DRIVER= this file in place of
-// drivers/node_state_disk.tl). Never linked into a node; @legacy as the
-// other drivers.
+// drivers/node_state_disk.tl). Never linked into a node.
 //
 //   d3_nonce_bench <blocks> <txs per block> <store> [warm blocks] < genesis lines
 //
@@ -25,11 +24,12 @@ var if_code: u64;
 var if_code_len: u64;
 // src-tl/tests/d3pf_front.tl's draw pool (unused here: TL_V3_PF stays off)
 const D_NADDR = 1;
+const D_NGS = 1;
 var d_addrs: u64;
 var d_gs: u64;
-var d_gsn: u64;
+@capacity(D_NGS, drop) var d_gsn: u64;
 var nb_ts: [u8; 16];
-var nb_ru: [u8; 144];
+var nb_ru: [u8; 1024];
 var nb_arg: [u8; 24];
 var nb_path: [u8; 4096];
 var nb_naddr: [u8; 32] = "NONCE";
@@ -49,13 +49,66 @@ fn nb_rand() -> u64 {
 
 fn nb_now_ns() -> u64 {
     syscall6(228, 1, bufaddr(nb_ts), 0, 0, 0, 0);
-    return load64(bufaddr(nb_ts)) * 1000000000 + load64(bufaddr(nb_ts) + 8);
+    return wadd(wmul(load64(bufaddr(nb_ts)), 1000000000), load64(bufaddr(nb_ts) + 8));
 }
 
-// ru_minflt of getrusage(RUSAGE_SELF).
+// The process's minor faults: field 10 (minflt) of /proc/self/stat, the
+// counter getrusage(RUSAGE_SELF)'s ru_minflt reports, read through sys.tl
+// (tests/node/state_disk/build.sh links it with a DRIVER).
+var nb_statp: [u8; 16] = "/proc/self/stat";
 fn nb_minflt() -> u64 {
-    syscall6(98, 0, bufaddr(nb_ru), 0, 0, 0, 0);
-    return load64(bufaddr(nb_ru) + 64);
+    let n = sys_read_file(bufaddr(nb_statp), bufaddr(nb_ru), 1024);
+    if n > 1024 {
+        return 0;
+    }
+    // after the last ')' (the end of comm): state ppid pgrp session tty_nr
+    // tpgid flags minflt
+    let i = 0;
+    let at = 0;
+    while i < n fuel 1024 {
+        if nb_ru[i] == ')' {
+            at = i + 1;
+        }
+        i = i + 1;
+    }
+    let f = 0;
+    while at < n && f < 8 fuel 1024 {
+        if nb_ru[at] == ' ' {
+            f = f + 1;
+        }
+        at = at + 1;
+    }
+    let v = 0;
+    while at < n fuel 1024 {
+        let c = nb_ru[at];
+        if c < '0' || c > '9' {
+            break;
+        }
+        v = wadd(wmul(v, 10), c - '0');
+        at = at + 1;
+    }
+    return v;
+}
+
+// Argument k into buf's first m bytes (sys.tl's copy in sys_arg).
+fn nb_argv_num(k: u64) -> u64 {
+    let l = sys_argv_raw(k);
+    let i = 0;
+    while i < l && i < 20 fuel 20 {
+        nb_arg[i] = sys_arg[i];
+        i = i + 1;
+    }
+    return l;
+}
+
+fn nb_argv_path(k: u64) -> u64 {
+    let l = sys_argv_raw(k);
+    let i = 0;
+    while i < l && i < 4000 fuel 4000 {
+        nb_path[i] = sys_arg[i];
+        i = i + 1;
+    }
+    return l;
 }
 
 // Word k of nb_w ('|' separated).
@@ -83,11 +136,15 @@ fn nb_arg_num(k: u64, dflt: u64) -> u64 {
         nb_arg[i] = 0;
         i = i + 1;
     }
-    argv(k, nb_arg, 0, 20);
+    nb_argv_num(k);
     let v = 0;
     i = 0;
-    while nb_arg[i] >= '0' && nb_arg[i] <= '9' fuel 20 {
-        v = v * 10 + nb_arg[i] - '0';
+    while i < 20 fuel 20 {
+        let c = nb_arg[i];
+        if c < '0' || c > '9' {
+            break;
+        }
+        v = wadd(wmul(v, 10), c - '0');
         i = i + 1;
     }
     return v;
@@ -164,7 +221,7 @@ fn nb_mark(num: u64) -> u64 {
     state_sstore(n, b + 128, h);
     nb_be(b + 288, num + 1000);
     state_sstore(n, b + 160, b + 288);
-    let q = p + 1;
+    let q = wadd(p, 1);
     if q >= 3000000 {
         q = 0;
     }
@@ -175,20 +232,22 @@ fn nb_mark(num: u64) -> u64 {
 
 fn main() -> u64 {
     read_in();
-    let pa = arena_alloc(64);
-    let pb = arena_alloc(64);
-    let pc = arena_alloc(1048576);
-    let head = arena_alloc(32);
-    let r = arena_alloc(32);
-    let dig = arena_alloc(32);
-    d_addrs = arena_alloc(32);
-    d_gs = arena_alloc(64);
+    let pa = rt_alloc(64);
+    let pb = rt_alloc(64);
+    let pc = rt_alloc(1048576);
+    let head = rt_alloc(32);
+    let r = rt_alloc(32);
+    let dig = rt_alloc(32);
+    d_addrs = rt_alloc(32);
+    d_gs = rt_alloc(64);
     let blocks = nb_arg_num(1, 40);
     let txs = nb_arg_num(2, 2000);
     let warm = nb_arg_num(4, 4);
     nb_rng = 0x9E3779B97F4A7C15;
     prestate_reset();
-    while 1 fuel 100000000 {
+    let it = 0;
+    while it < 100000000 fuel 100000000 {
+        it = it + 1;
         let tag = get_tag();
         if tag == 0 {
             break;
@@ -208,7 +267,7 @@ fn main() -> u64 {
             skip_line();
         }
     }
-    argv(3, nb_path, 0, 4000);
+    nb_argv_path(3);
     let e = prestate_load_file(bufaddr(nb_path));
     if e != 0 {
         put_num(e);
@@ -227,7 +286,7 @@ fn main() -> u64 {
     let cf = 0;
     let nb = 0;
     let s = 0;
-    while s < blocks fuel 1000000 {
+    while s < blocks && s < 1000000 fuel 1000000 {
         let num = s + 1;
         if ovl_open(0) != IF_OK {
             exit(4);
@@ -238,7 +297,7 @@ fn main() -> u64 {
         let f0 = nb_minflt();
         let t0 = nb_now_ns();
         let k = 0;
-        while k < txs fuel 1000000 {
+        while k < txs && k < 1000000 fuel 1000000 {
             nb_mark(num);
             k = k + 1;
         }
@@ -257,11 +316,11 @@ fn main() -> u64 {
         let t2 = nb_now_ns();
         let f2 = nb_minflt();
         if s >= warm {
-            ens = ens + (t1 - t0);
-            ef = ef + (f1 - f0);
-            cus = cus + (t2 - t1) / 1000;
-            cf = cf + (f2 - f1);
-            nb = nb + 1;
+            ens = wadd(ens, wsub(t1, t0));
+            ef = wadd(ef, wsub(f1, f0));
+            cus = wadd(cus, wsub(t2, t1) / 1000);
+            cf = wadd(cf, wsub(f2, f1));
+            nb = wadd(nb, 1);
         }
         s = s + 1;
     }
@@ -293,4 +352,3 @@ fn main() -> u64 {
     d3h_log(0);
     return 0;
 }
-@legacy;

@@ -61,6 +61,8 @@ var d_seal_us: u64;        // time in ovl_seal
 var d_addrs: u64;         // 20 per address pool entry
 const D_NADDR = 256;
 const D_NGS = 512;
+const D_ADDRB = 5120;         // 20 * D_NADDR: d_addrs's bytes (rt_alloc's span)
+const D_GSB = 26624;          // 52 * D_NGS: d_gs's bytes
 var d_words: [u8; 250] = "state_full genesis_accounts=| genesis_slots=| genesis_root=| load_us=| root_us=|state_full overlays steps=| sealed=| aborted=| dropped=| committed=| switches=| records=| applied=| checks=| mismatches=| canary=| us=| open_commit_us=| seal_us=|";
 var d_cps: [u64; 4];
 var d_full: u64;          // state_root_full every d_full checked steps (0: never)
@@ -602,7 +604,7 @@ fn main() -> u64 {
     d_root = arena_alloc(32 * SD_OV);
     d_dig = arena_alloc(32 * SD_OV);
     d_head_root = arena_alloc(32);
-    d_addrs = arena_alloc(20 * D_NADDR);
+    d_addrs = rt_alloc(D_ADDRB);
     let steps = d_arg_num(1, 2000);
     d_rng = 0x9E3779B97F4A7C15 ^ d_arg_num(2, 1);
     sf_canary = d_arg_num(3, 0);
@@ -613,7 +615,7 @@ fn main() -> u64 {
     d_pipe = d_arg_num(9, 0);
     d_nokill = d_arg_num(10, 0);
     d_stray = d_arg_num(11, 0);
-    d_gs = arena_alloc(52 * D_NGS);
+    d_gs = rt_alloc(D_GSB);
     d_lasta = arena_alloc(32);
     prestate_reset();
     let t0 = d_now_us();

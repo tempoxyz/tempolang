@@ -11,9 +11,10 @@ var fb_m_bad: [u8; 32] = "from_be FAIL checks=";
 var fb_m_mis: [u8; 16] = " mismatches=";
 var fb_rng: u64;
 
-fn fb_puts(p: u64) -> u64 {
+// The NUL-terminated string in the n bytes at p.
+@span(p, n) fn fb_puts(p: u64, n: u64) -> u64 {
     let i = 0;
-    while load8(p + i) != 0 fuel 32 {
+    while i < n && i < 32 && load8(p + i) != 0 fuel 32 {
         put(load8(p + i));
         i = i + 1;
     }
@@ -33,8 +34,9 @@ fn fb_ref(d: u64, buf: u64, off: u64, n: u64) -> u64 {
         k = k + 1;
     }
     let i = 0;
-    while i < n fuel 32 {
-        let p = n - 1 - i;
+    let p = n;
+    while i < n && p > 0 fuel 32 {
+        p = p - 1;
         let a = d + 8 * (p / 8);
         store64(a, load64(a) | (load8(buf + off + i) << ((p % 8) * 8)));
         i = i + 1;
@@ -55,8 +57,8 @@ fn fb_same(a: u64, b: u64) -> u64 {
 
 fn main() -> u64 {
     fb_rng = 20;
-    let buf = mmap(4096);
-    let a = mmap(4096);
+    let buf = rt_alloc(4096);
+    let a = rt_alloc(4096);
     let b = a + 64;
     let checks = 0;
     let bad = 0;
@@ -79,9 +81,9 @@ fn main() -> u64 {
                 fb_ref(a, buf, off, n);
                 w_from_be(b, buf, off, n);
                 if fb_same(a, b) == 0 {
-                    bad = bad + 1;
+                    bad = wadd(bad, 1);
                 }
-                checks = checks + 1;
+                checks = wadd(checks, 1);
                 n = n + 1;
             }
             off = off + 1;
@@ -96,19 +98,18 @@ fn main() -> u64 {
     }
     w_from_be(b, buf, 3, 20);
     if load64(b) != 0x0d0e0f1011121314 || load64(b + 8) != 0x05060708090a0b0c || load64(b + 16) != 0x01020304 || load64(b + 24) != 0 {
-        bad = bad + 1;
+        bad = wadd(bad, 1);
     }
-    checks = checks + 1;
+    checks = wadd(checks, 1);
     if bad == 0 {
-        fb_puts(bufaddr(fb_m_ok));
+        fb_puts(bufaddr(fb_m_ok), 32);
     } else {
-        fb_puts(bufaddr(fb_m_bad));
+        fb_puts(bufaddr(fb_m_bad), 32);
     }
     put_num(checks);
-    fb_puts(bufaddr(fb_m_mis));
+    fb_puts(bufaddr(fb_m_mis), 16);
     put_num(bad);
     put('\n');
     flush();
     return bad != 0;
 }
-@legacy;
