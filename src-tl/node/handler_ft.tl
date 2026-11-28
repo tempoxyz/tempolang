@@ -55,10 +55,7 @@ fn hd_ft_admit(sender20: u64, keychain: u64, has_ka: u64, expiring: u64) -> FtTx
     if HD_FT != 1 || px_rec != 0 || hd_rpc != 0 || gas_tempo < Fork.T12 || expiring != 1 || keychain != 0 || has_ka != 0 {
         return 0;
     }
-    if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 || hd_clen[0] != 68 {
-        return 0;
-    }
-    if hd_is_tip20(hd_cto_at(0)) == 0 || hd_get32be(hd_cdata_at(0, 4)) != 0xa9059cbb {
+    if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 || hd_clen[0] != 68 || hd_is_tip20(hd_cto_at(0)) == 0 || hd_get32be(hd_cdata_at(0, 4)) != 0xa9059cbb {
         return 0;
     }
     if hd_eq(hd_fpay(), sender20, 20) == 0 {

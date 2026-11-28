@@ -1693,18 +1693,12 @@ var imp_b_root_ins: u64;
 
 @total fn imp_ins_now() -> u64 {
     let f = imp_ins_fd;
-    if f == 0 {
-        return 0;
-    }
-    if syscall6(0, f - 1, bufaddr(imp_ins_v), 8, 0, 0, 0) != 8 {
+    if f == 0 || syscall6(0, f - 1, bufaddr(imp_ins_v), 8, 0, 0, 0) != 8 {
         return 0;
     }
     let v = 0;
-    let i = 0;
-    while i < 8 fuel 8 {
-        v = v | (imp_ins_v[i] << (8 * i));
-        i = i + 1;
-    }
+    let i = 8;
+    while i > 0 fuel 8 { i = i - 1; v = (v << 8) | imp_ins_v[i]; }   // little-endian
     return v;
 }
 
