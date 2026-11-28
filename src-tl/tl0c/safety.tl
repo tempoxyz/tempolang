@@ -3358,6 +3358,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
             ok = 1;
         }
         sf_sitek(ok, line, 2);
+        sf_pv_note(ok, 0);
         sf_rlo = 0;
         if alo >= bhi {
             sf_rlo = alo - bhi;

@@ -1606,6 +1606,8 @@ var t0_open_at: u64;
         asm_add_rax_rcx();
     } else if op == P_PLUS {
         asm_add_checked(t0_g_trap);
+    } else if op == P_MINUS && t0_nc {
+        asm_sub_rax_rcx();
     } else if op == P_MINUS {
         asm_sub_checked(t0_g_trap);
     } else if op == P_STAR {
@@ -1755,11 +1757,13 @@ var t0_open_at: u64;
     return 99;
 }
 
-// Proven sums (tl0c/safety.tl, sf_pv_final): 1 while the + being emitted
-// is one the checker proved cannot carry, so its jb trap is left out.
+// Proven sums and differences (tl0c/safety.tl, sf_pv_final): 1 while the
+// + or - being emitted is one the checker proved cannot carry or borrow,
+// so its jb trap is left out.
 var t0_nc: u64;
 
-// Whether the + at token t was proven not to carry (sf_pvs 4).
+// Whether the + or - at token t was proven not to carry or borrow
+// (sf_pvs 4).
 @total fn t0_pv(t: u64) -> u64 {
     if t >= MAX_TOK {
         return 0;
@@ -1770,7 +1774,7 @@ var t0_nc: u64;
 // After rax op= operand: the trap check or the comparison's setcc.
 @total fn t0_op_tail(op: u64) -> u64 {
     if op == P_PLUS || op == P_MINUS {
-        if op == P_MINUS || t0_nc == 0 {
+        if t0_nc == 0 {
             asm_jcc(CC_B, t0_g_trap);
         }
         return 0;
@@ -2454,7 +2458,7 @@ var r2_ot: u64;
         asm_mov_imm(RDX, v);
         asm_b3(0x48, t0_op_rm(op), 0xca);
     }
-    if op == P_MINUS || (op == P_PLUS && t0_pv(r2_ot) == 0) {
+    if (op == P_PLUS || op == P_MINUS) && t0_pv(r2_ot) == 0 {
         asm_jcc(CC_B, t0_g_trap);
     }
     tp = r2_end;
@@ -2726,7 +2730,7 @@ var r2_ot: u64;
                     t0_loc_mul(ld - 1);
                 } else if comm {
                     t0_loc_op(rm, ld - 1);
-                    t0_nc = op == P_PLUS && t0_pv(ot);
+                    t0_nc = (op == P_PLUS || op == P_MINUS) && t0_pv(ot);
                     t0_op_tail(op);
                     t0_nc = 0;
                 } else if cc != 99 {
@@ -2745,14 +2749,14 @@ var r2_ot: u64;
                 t0_ub_fin(op, lu, ru, 0);
             } else if sk == 0 && t0_rhs2(lv) {
                 t0_gen_rhs2();
-                t0_nc = op == P_PLUS && t0_pv(ot);
+                t0_nc = (op == P_PLUS || op == P_MINUS) && t0_pv(ot);
                 gen_op(op);
                 t0_nc = 0;
             } else if sk == 1 && op == P_PCT && t0_div_test(r_sym, min) {
                 // x % d == 0 or != 0: tp is past the 0
             } else if sk != 0 {
                 let v = r_sym;
-                t0_nc = op == P_PLUS && t0_pv(ot);
+                t0_nc = (op == P_PLUS || op == P_MINUS) && t0_pv(ot);
                 t0_gen_op_simple(op, sk, v, lu);
                 t0_nc = 0;
                 t0_adv();
@@ -2766,7 +2770,7 @@ var r2_ot: u64;
                 gen_value(gen_expr(dep - 1, lv + 1));
                 let ru = t0_ub_get();
                 asm_bin_operands();
-                t0_nc = op == P_PLUS && t0_pv(ot);
+                t0_nc = (op == P_PLUS || op == P_MINUS) && t0_pv(ot);
                 gen_op(op);
                 t0_nc = 0;
                 t0_ub_fin(op, lu, ru, 0);
@@ -4642,7 +4646,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         want_p(P_SEMI);
         t0_loc_rmw(rmw, d, 0);
     }
-    if op == P_MINUS || (op == P_PLUS && t0_pv(p + 1) == 0) {
+    if (op == P_PLUS || op == P_MINUS) && t0_pv(p + 1) == 0 {
         asm_jcc(CC_B, t0_g_trap);
     }
     return 1;
