@@ -22,12 +22,13 @@ set -eu
 TLC=$1; O=$2
 S=src-tl
 # STATE_FILES=disk3 (node/state_disk3.tl: the datadir v2 node,
-# docs/engine/disk3.md) or full, the default: the devnet
+# docs/engine/disk3.md), xe (full plus xe's files, docs/engine/xe_intake.md)
+# or full, the default: the devnet
 # (tl-validator-full.sh, val-input.sh) and every test that builds this
 # without STATE_FILES feed genesis A/S lines and fetched blocks with no
 # datadir, and a disk3 node without the F line stops (89). disk (datadir v1)
 # was deleted and disk2 is retired (sources.sh says so).
-case "${STATE_FILES:-}" in disk) echo "build-validator: STATE_FILES=disk (datadir v1) was deleted; use disk3" >&2; exit 2;; disk2) export STATE_FILES=disk2;; disk3) export STATE_FILES=disk3;; *) export STATE_FILES=full;; esac
+case "${STATE_FILES:-}" in disk) echo "build-validator: STATE_FILES=disk (datadir v1) was deleted; use disk3" >&2; exit 2;; disk2) export STATE_FILES=disk2;; disk3) export STATE_FILES=disk3;; xe) export STATE_FILES=xe;; *) export STATE_FILES=full;; esac
 . "$S/node/sources.sh" > /dev/null
 # the follower's JSON-RPC ("H <port>" on the node input; node/val_rpc.tl
 # joins it to the validator: its pool feeds the mempool, committed blocks
@@ -59,7 +60,7 @@ PST=${PIPE_ST-}
 SD2=$(mktemp -d)
 HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
-NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_hx.tl $S/node/pr_held.tl $S/node/vt_cert_none.tl"
+NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_hx.tl $S/node/pr_held.tl $S/node/vt_cert_none.tl $XE_FILES"
 # the validator's list, minus what the node already links and the stub hooks
 SX=""
 for x in $(cat "$S/tests/sx_validator.files"); do

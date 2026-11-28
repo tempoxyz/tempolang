@@ -1,0 +1,208 @@
+# xe intake, admission and block pipeline (B2, design v1, 2026-11-28)
+
+Status: design, being built. Part of xe, the in-memory execution engine (docs/EXEC_ENGINE.md). This note
+covers everything around execution: the HTTP request to a decoded record, admission, selection, block
+assembly, roots and seal off the serial path, finalization and pool maintenance, and the `STATE_FILES=xe`
+node mode. The kernel that executes a block (B1) and the interfaces and sessions (B3, src-tl/xe/xe_sess.tl,
+docs/engine/xe_state_iface.md) are specified elsewhere; this note fixes the record they consume.
+
+## 1. What today's node does per transaction
+
+From the code (main 61f3d50d, the in-memory node, one validator) a txgen tip20 transaction goes through:
+
+| Work | Times per tx today | Where |
+|---|---|---|
+| JSON parse | 2 | front worker staging, then its answer phase parses again |
+| RLP decode of the tx | 5 or more, plus one per warm worker, plus 2 whole-block decodes in the mempool process | front worker, pl_admit, the rcw one-tx block, pr_build's vt_decode, pr_seal's vt_decode, rpc_after_block |
+| whole-block RLP encode | 2 (more on retries) | pr_build, pr_seal |
+| signing payload encode + keccak | encode 2, keccak 3 | fw_sender, af_wpre, rcw_cls |
+| replay hash, seen slot | 3 each | af_wfin, rcw_cls (pr_cls_nonce), hd_ftk_block |
+| sig_parse | 7 or more | |
+| state checks (seen, fee token, balance) | 3 | af_admit, pr_try, execution |
+| raw-byte copies | ~12 | worker ring, pl_buf, pool, ready ring, pla_ring, spv_sb, mp_raw, rcw job, pr_buf, the child's shared map, block store, rs record |
+| per-block O(pool) scans | 1-2 | rpool_on_block over all 131,072 slots |
+
+Measured stage costs (docs/engine/microbench.md sections 6-7; hosted Hand unless marked): HTTP head 1.0 us,
+JSON 1.3, hex 1.6, tx hash 0.43, decode 0.6, signing hash 1.3, replay hash 0.65, answer 0.6, so ~7.5 us of
+byte loops; batched recovery 7.1 us on the bench box (8-lane IFMA, batch 256); syscalls ~2.5 us per request.
+Then admission (the af_admit fast path) ~2.4 us serial in the mempool process, then the consensus side
+classifies, selects, encodes, decodes and seals again. ENGINE.md section 4 puts intake plus admission at ~60 us
+of node CPU per tx; the target is ~8-10.
+
+## 1a. The in-memory node under load, by process (bench box, 2026-11-28)
+
+m4-metal-large (EPYC 9254, 4.06 GHz all-core on CPUs 0-7, performance governor), main 8e72567f,
+`STATE_FILES=full` bundle (scripts/harness/pack.sh), scripts/storage/load.sh tempolang@mem on bloat1gf,
+CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 60 s, txgen tip20 at 150k offered (TXGEN_PIPES=4,
+TXGEN_CPUS=8-23,32-47, `--max-pending 0`), N=3 per arm; CPU per process from scripts/engine/loadprof/psamp.py
+over the busy blocks (breakdown.py), per included transaction. Arm M is the binary's defaults
+(TL_RPC_HOLD=32768, TL_POOL_PENDING=50000); arm H raises them to disk3's front defaults (110000 / 120000).
+
+| Run arm | Included tx/s (runs) | Median | tx/block | Block p50 / p99 |
+|---|---|---|---|---|
+| M | 27,837 / 26,197 / 26,451 | 26,451 | ~8,300 | 308-312 / 428-433 ms |
+| H | 31,767 / 31,602 / 31,680 | 31,680 | ~10,650 | 346-347 / 428 ms |
+
+In M the RPC hold is set ~35 of the 60 s and the pool runs dry every fourth block (the serial thread is
+busy 78-82%); in H the serial thread is busy 96%, so ~31.7k is the in-memory node's ceiling here, and the
+pool refuses ~1.79M sends a phase ("txpool is full"), all of which the front workers still parse.
+
+| Process (role) | M: us/tx | M: cores | H: us/tx | H: cores |
+|---|---|---|---|---|
+| validator thread (consensus, select, execute, root, seal, finalize) | 28.3-28.4 (sys 2.0) | 0.78-0.81 | 29.2-29.4 | 0.95-0.96 |
+| front workers, 2 (node/rpc_fw.tl) | 40.2-41.2 (each user ~13.7, sys ~6.7) | 0.56-0.58 each | 53.1-53.6 (incl. ~0.9 refused sends per included tx) | 0.86-0.87 each |
+| mempool process (node/spv.tl) | 9.44-9.50 | 0.26-0.27 | 11.4-11.5 | 0.37 |
+| validator's recovery workers, 2 (rcw) | 7.2-7.5 | 0.10 each | 7.8-8.0 | 0.13 each |
+| mempool's recovery workers, 2 | ~0.8 | 0.01 each | ~0.8 | 0.01 each |
+| **intake + admission (all but the validator thread)** | **~58** | | **~73** | |
+| **node total** | **86.0-87.2** | **2.39-2.47** | **102.4-103.3** | **3.34-3.35** |
+
+The validator thread per included tx (P and F lines, M): execution less the root 10.1, state root 10.5 (keccak
+and store/mpt_mem.tl), selection 1.6 (classification 0.45, lane merge 0.75), seal 1.2, finalize 1.6, broadcast
+0.6, cadence wait 6.5-7.6 (H: 1.8). Where intake's time goes (perf without callchains, 499 Hz, 30 s of the
+busy phase; shares of each process's samples):
+
+- Front workers, M: kernel 32.5% (recvfrom/sendto/epoll: a third of their CPU is system time), generated code
+  22.4% (8-lane recovery and keccak), fw_hline 12% plus fw_hold 8.3% (the RPC hold's loop re-reading held
+  connections), fw_parse 6%, rq_hex 3.2%, JSON scanning (rq_skip_i, rq_get_i, rq_str_end_i) ~4.4%. H (no hold):
+  kernel 37%, generated code 33%, rq_hex 4.9%, JSON ~6.5%.
+- Mempool process, M: kernel 18.8%, st_ps (the state's probe) 16.9%, generated code 10.6%, decode
+  (dec_struct, dec_field, dec_listof, rlp_hdr) ~12%, pool (pl_afirst, pl_fields, pl_put) ~7%,
+  rpc_after_block 2.1%, enc_field 1.7%.
+- Validator's recovery workers: generated code 44-49% (they recover again what the front worker recovered,
+  on the fallback path), encoders ~15% (re-encoding the signing payload), decode 5-6%.
+
+What it says for xe: intake and admission are two thirds of the node's CPU (58 of 87 us/tx at the defaults)
+and the largest single item is the front workers' 40 us/tx, of which ~13 us is system time and ~9 us
+recovery. The 10 us target needs (1) far fewer syscalls per request (txgen sends one transaction per POST:
+read many requests per recvfrom, answer them with one send per connection per loop), (2) one recovery per
+transaction, never again on the consensus side, (3) no hold loop (admission answers "full" at once, from a
+counter), and (4) no decode, state probe or pool scan in a second process.
+
+## 2. Design
+
+```mermaid
+flowchart LR
+  C[txgen connections] --> F[front workers: HTTP, JSON, hex, RLP once, 4 keccaks 8-way, batched ecrecover]
+  F -- XR records + raw bytes, SPSC per worker --> A[admission: dedup by replay hash, seen, fee, balance vs committed columns]
+  A -- pool slot refs, SPSC --> L[leader: pop refs, hand the block to the kernel]
+  L --> K[kernel shards: phase A debits, phase B credits]
+  K -- per-tx status, gas, write set --> L
+  L -- refs + results --> S[sealer: tx root, receipts root, bloom, header, block bytes]
+  K -- write sets --> R[r3 root workers]
+  R -- state root --> S
+  S -- sealed block --> L
+  L -- included refs per finalized block --> A
+```
+
+Every stage is a long-lived process pinned to its core, forked once at startup after every shared table is
+mapped (MAP_HUGETLB where the host has reserved huge pages, else 4 KiB pages with MADV_HUGEPAGE and
+MADV_POPULATE_WRITE): no page fault, allocation or decode on the hot path. Processes hand work over in batches
+of 64-256 records through SPSC rings with one writer per word, and sleep on a futex only when idle.
+
+### 2.1 The decoded record (XR), 256 bytes
+
+Every transaction is decoded, hashed and recovered once, by a front worker, into one fixed-size record.
+Nothing downstream decodes or hashes it again; the block body is assembled from the kept raw bytes.
+
+Line 0 holds everything the kernel's hot loop reads (B1), so a transaction costs it one line, plus the seen
+slot's line for the nonce insert; admission prefetches it into the executing core's L2 ahead.
+
+| Line | Off | Size | Field | Written by |
+|---|---|---|---|---|
+| 0 | 0 | 4 | sender_idx: the account index (xe's address -> u32 table, xi_find_many), or 0xFFFFFFFF | A |
+| 0 | 4 | 4 | recip_idx: the recipient's account index, or 0xFFFFFFFF | A |
+| 0 | 8 | 2 | token_col: the hot TIP-20's balance column, or 0xFFFF (the general tier) | A |
+| 0 | 10 | 2 | fee_col: the fee token's column | A |
+| 0 | 12 | 4 | flags: bit 0 hot shape, bit 1 sender recovered, bit 2 admitted, bits 8-15 the refusal code | F, A |
+| 0 | 16 | 8 | gas_limit | F |
+| 0 | 24 | 8 | valid_before | F |
+| 0 | 32 | 8 | max_fee_per_gas (the hot shape requires < 2^64) | F |
+| 0 | 40 | 8 | max_priority_fee_per_gas (< 2^64) | F |
+| 0 | 48 | 16 | amount, u128 little-endian (the hot shape requires < 2^128) | F |
+| 1 | 64 | 8 | pos: the producer's ring position (arrival order within its producer) | F |
+| 1 | 72 | 4 | raw_len: the tx's EIP-2718 bytes | F |
+| 1 | 76 | 4 | intrinsic gas | F |
+| 1 | 80 | 8 | raw_ref: the raw bytes' offset in the record's raw arena | F |
+| 1 | 88 | 8 | valid_after | F |
+| 1 | 96 | 32 | tx hash: keccak(raw) | F |
+| 2 | 128 | 32 | replay hash: keccak(signing payload ‖ sender) (T1B+) | F |
+| 2 | 160 | 32 | seen slot: keccak(pad32(replay) ‖ pad32(1)), the NonceManager storage key | F |
+| 3 | 192 | 20 | sender | F |
+| 3 | 212 | 20 | recipient (calldata word 1) | F |
+| 3 | 232 | 20 | token: the call's target | F |
+| 3 | 252 | 4 | seen_kid: the seen key's id in xe's key table (xk_intern), so the kernel and the write-set emitter never probe the index | L |
+
+The kernel (B1: xe_par_block / xe_ser_block) takes a block as a u32 ref array into admission's pool slab
+(the record at base + 256 x ref) and writes a parallel result array, per tx {status u8, deferred bit,
+gas_used u32}. Accounts get their index from admission, the index's one writer (xi_insert: the key first,
+the index word last; insert-only within an epoch, so readers on other cores are safe); a new index's
+cells are filled by the leader from the cold tier before its first block, and a tx whose cells are not
+filled yet runs the general tier. Admission's reads of committed balances and the seen table race the
+kernel's writers and are advisory: the kernel checks everything again.
+
+The hot shape is the intersection of af_shape's (node/adm_fast.tl) and hd_ft_admit's (node/handler_ft.tl):
+a 0x76 transaction with the chain's id, one call to a TIP-20 address with 68 bytes of calldata starting with
+transfer's selector, value 0, no access list, no authorization list, no key authorization, no fee payer, fee
+token pathUSD, nonce key 2^256-1 (expiring), a plain secp256k1 signature, and fees and amount within the
+widths above. A transaction outside it keeps flags bit 0 clear and runs the general tier (today's exec path).
+
+### 2.2 Stages
+
+1. **Front workers (F, k processes; k = 2-3 at 100k).** One epoll loop each over many keep-alive
+   connections, every ready connection read once per loop. Per request: a fixed-shape fast path for
+   eth_sendRawTransaction (Content-Length and the body's `"params":["0x` found by one scan each, the hex
+   decoded 8 digits per step), the RLP decoded once straight into the record (no codec pool), the signing
+   payload sliced from the raw bytes (hd_ftp_sigpay's method, not re-encoded), the four keccaks (tx hash,
+   signing hash, replay hash, seen slot) 8-way with keccak256_many over the loop's batch, ecrecover batched
+   (srq_*, 8-lane IFMA, up to 256), and the answer written without a JSON parse. Anything else (other
+   methods, batches, WebSocket) goes to the existing path with its connection (rwp_sendfd), as today.
+2. **Admission (A, one process; sharded by sender only if one is not enough).** Consumes the workers' rings
+   in batches: dedup by replay hash in a pending table (pre-faulted open addressing), the seen check against
+   xe's committed seen table, the fee check against the head's facts (af_facts' per-head values), and the
+   conservative balance check against xe's committed balance column less the sender's pending debits in
+   this pool. Admitted records are copied once (256 B + raw) into A's pool slab; the worker's ring entry is
+   answered and freed at once. A publishes a slot ref (u32) per admitted tx into its ready ring.
+3. **Leader (L).** Selection is a ring pop: L takes refs in order up to the block's cap and passes the block
+   (a ref list) to the kernel; it never reads a raw byte. Execution is the kernel's (until it lands, today's
+   exec path behind the same interface, so nothing waits on it). A tx the kernel defers (it failed the
+   conservative debit check) goes back to the head of the ready queue for the next block.
+4. **Sealer (S).** From the block's refs and the kernel's per-tx results (status, gas used, the shape's
+   logs): the tx root over the kept raw bytes, the receipts (cumulative gas a prefix sum), the receipts root,
+   the bloom (an OR), the header with r3's state root, and the block bytes (the raw bytes under one list
+   header). The tx root and the receipts' encodings run while the block executes; only the receipts root
+   waits for the last result. Keccak 8-way throughout.
+5. **Finalize.** L posts each finalized block's ref list to A (one u32 per tx); A frees those slots and
+   their pending-table entries: O(block), no scan of the pool, no decode, no hash.
+
+### 2.3 Budgets (us of CPU per tx, bench box)
+
+| Stage | Today | xe target | Serial? |
+|---|---|---|---|
+| F: HTTP, JSON, hex, decode, answer | ~3.5 (box est. from the Hand's 7.5) | 1.5 | no |
+| F: 4 keccaks | ~1.4 | 0.35 (8-way) | no |
+| F: recovery | 7.1 | 7.1 | no |
+| F: syscalls | ~2.5 | 1.0 (more requests per read, one send per loop per connection) | no |
+| A: admission | ~2.4 serial, plus the mempool's per-block scans | 0.5 | per process |
+| L: selection | ~8 (s=; the lane merge 6.4 of it) | 0.3 | yes |
+| S: roots, receipts, seal | ~2-7.5 | 1.5 | no |
+| L: finalize and pool | ~5 | 0.2 | yes |
+| **Intake + admission** | **~60** | **~10** | |
+
+Each stage's function carries an `@budget` line with its target and a ratchet from the first box measurement.
+
+## 3. Node mode
+
+`STATE_FILES=xe` builds the validator with the full (in-memory) state files plus the xe files listed in
+src-tl/xe/xe.files (in link order), and xe's glue in place of node/val_glue_prop.tl
+(scripts/node-devnet/build-validator.sh, node/sources.sh); `STATE_FILES=xe scripts/harness/pack.sh OUT`
+packs it. The offline builder bench gets the same mode (scripts/node-build/bench.sh).
+
+## 4. Measurement
+
+- Offline intake bench (scripts/engine/xe_intake_bench.sh): txgen's tip20 bytes as HTTP requests through
+  the F stage, then F+A, ns/tx per stage, N=3 on the box.
+- X-M3: `STATE_FILES=xe` under scripts/storage/load.sh, bloat1gf, CPUS=0-7, 150k offered (TXGEN_PIPES=4,
+  `--max-pending 0`), N=3 interleaved against the current in-memory node and Rust tempo: landed tx/s, node
+  CPU us/tx by process (scripts/engine/loadprof/psamp.py), block time p50/p99.
+

@@ -1,0 +1,4 @@
+# The xe files of a STATE_FILES=xe validator (node/sources.sh), one path
+# under src-tl per line, in link order: tl0c inlines a function only into
+# callers compiled after it. Comments and blank lines are skipped.
+xe/xe_rec.tl

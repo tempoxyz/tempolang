@@ -14,7 +14,8 @@
 # when no ELF is given (run scripts/bootstrap.sh first), with its syms
 # (TL_SYMS=1) next to OUT as OUT.syms; a given ELF's ELF.syms is copied there.
 # STATE_FILES: disk3 by default (node/state_disk3.tl, the datadir v2 node),
-# or full (the in-memory node, v0 datadirs) when set. With an ELF and no
+# or full (the in-memory node, v0 datadirs) or xe (full plus xe's files,
+# docs/engine/xe_intake.md; v0 datadirs as full) when set. With an ELF and no
 # STATE_FILES, the ELF says: disk3 when it holds node/state_disk3.tl's
 # messages, else full.
 # PIPE_PROPOSE=1 builds the pipelined validator
@@ -30,7 +31,7 @@ if [ -z "${STATE_FILES:-}" ]; then
   STATE_FILES=disk3
   if [ -n "$ELF" ] && ! grep -aq 'state_disk3: no store (the F line) opened' "$ELF"; then STATE_FILES=full; fi
 fi
-case $STATE_FILES in disk3|full) ;; *) echo "pack.sh: STATE_FILES=$STATE_FILES: disk3 or full (disk2 is retired, disk was deleted)" >&2; exit 2;; esac
+case $STATE_FILES in disk3|full|xe) ;; *) echo "pack.sh: STATE_FILES=$STATE_FILES: disk3, full or xe (disk2 is retired, disk was deleted)" >&2; exit 2;; esac
 export STATE_FILES
 if [ -z "$ELF" ]; then
   ELF=$W/sx_validator_full

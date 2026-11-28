@@ -1,6 +1,6 @@
 #!/bin/sh
 # tlc check0 over the node builds: the follower (with the state stubs and
-# with STATE_FILES=full) and the validator. Each build script runs with this
+# with STATE_FILES=full) and the validator (as built and with STATE_FILES=xe). Each build script runs with this
 # file as its compiler, so check0 reads exactly the build's program; every
 # build must report no violation (a checked function that does what only
 # @trusted may, such as exit(8) in a stub, is a violation) but 78, which
@@ -22,12 +22,13 @@ case $TLC0 in /*) ;; *) TLC0=$PWD/$TLC0 ;; esac
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export C0_TLC=$TLC0
 n=0; f=0
-for b in follow follow_full validator; do
+for b in follow follow_full validator validator_xe; do
   export C0_OUT=$T/$b
   case $b in
     follow) sh scripts/node-follow/build.sh "$SELF" "$T/$b.bin" > /dev/null 2>&1 || : ;;
     follow_full) STATE_FILES=full sh scripts/node-follow/build.sh "$SELF" "$T/$b.bin" > /dev/null 2>&1 || : ;;
     validator) sh scripts/node-devnet/build-validator.sh "$SELF" "$T/$b.bin" > /dev/null 2>&1 || : ;;
+    validator_xe) STATE_FILES=xe sh scripts/node-devnet/build-validator.sh "$SELF" "$T/$b.bin" > /dev/null 2>&1 || : ;;
   esac
   n=$((n + 1))
   r=$(grep -c '^violation 78 ' "$T/$b.out" 2>/dev/null || :)

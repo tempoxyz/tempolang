@@ -127,6 +127,15 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
   fi
   STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/v3_rt.tl $T/r3_sys.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
 fi
+# STATE_FILES=xe: the in-memory (full) state files, plus xe's own files
+# (XE_FILES, src-tl/xe/xe.files in link order: docs/engine/xe_intake.md),
+# which the validator (scripts/node-devnet/build-validator.sh) and the
+# offline builder bench (scripts/node-build/build.sh) link after the node.
+XE_FILES=""
+if [ "${STATE_FILES:-}" = xe ]; then
+  XE_FILES=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | tr '\n' ' ')
+  STATE_FILES=full
+fi
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"
   # state_full.tl's bk_state_begin_block stacks pending blocks on tl-store's
