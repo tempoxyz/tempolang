@@ -10,10 +10,11 @@ TL0="${TL0:-tests/crypto/tlc.sh}"
 old="$1"; reps="${2:-3}"; n="${3:-200000}"; runs="${4:-41}"
 out=target/opbench-ab
 rm -rf "$out"; mkdir -p "$out/old/dst" "$out/new"
-srcs="rt u256 num lex parse x86 gen dst/store dst/native"
+srcs="rt u256 num lex parse x86 errs gen dst/store dst/native"
 fo=""; fn=""
 for f in $srcs; do
-    git show "$old:src-tl/$f.tl" > "$out/old/$f.tl"
+    # errs.tl is empty at an OLD from before it (its tables were in gen.tl)
+    git show "$old:src-tl/$f.tl" > "$out/old/$f.tl" 2> /dev/null || [ $f = errs ]
     fo="$fo $out/old/$f.tl"; fn="$fn src-tl/$f.tl"
 done
 "$TL0" build0 $fo src-tl/bench-backend/opbench.tl -o "$out/opbench-old"

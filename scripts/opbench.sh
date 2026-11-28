@@ -16,7 +16,7 @@ TL0="${TL0:-tests/crypto/tlc.sh}"
 OUT="${TL_OPBENCH_OUT:-target/opbench}"
 mkdir -p "$OUT"
 files=""
-for f in rt.tl u256.tl num.tl lex.tl parse.tl x86.tl gen.tl dst/store.tl dst/native.tl bench-backend/opbench.tl; do files="$files src-tl/$f"; done
+for f in rt.tl u256.tl num.tl lex.tl parse.tl x86.tl errs.tl gen.tl dst/store.tl dst/native.tl bench-backend/opbench.tl; do files="$files src-tl/$f"; done
 "$TL0" build0 $files -o "$OUT/opbench"
 n="${1:-200000}"; runs="${2:-41}"
 if [ $# -gt 2 ]; then shift 2; else set -- examples/tip20.tl examples/tip20_core.tl; fi

@@ -1,6 +1,6 @@
 // The oracle's live driver (built from rt.tl u256.tl lex.tl parse.tl num.tl
-// prover.tl check.tl interp.tl sys.tl x86.tl gen.tl oracle/native.tl
-// oracle/replay.tl oracle/live.tl oracle/gen_tip20.tl
+// prover.tl check.tl interp.tl sys.tl x86.tl errs.tl gen.tl
+// oracle/native.tl oracle/replay.tl oracle/live.tl oracle/gen_tip20.tl
 // oracle/gen_fee_manager.tl oracle/gen_tip403_registry.tl oracle/gen_nonce.tl
 // oracle/gen_validator_config.tl oracle/gen_stablecoin_dex.tl
 // oracle/gen_account_keychain.tl oracle/gen_tip20_factory.tl
