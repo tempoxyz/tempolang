@@ -18,7 +18,7 @@ fi
 cat crypto/*.tl "$here/required.tl" | "$out/ctlint" > "$out/src.txt" || { cat "$out/src.txt"; echo "ctlint: FAIL (src-tl/crypto)"; exit 1; }
 sum=$(tail -n 1 "$out/src.txt")
 # the machine code: ctx86 on its planted bugs and on the crypto programs
-"$tlc" build0 rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/capck.tl tl0c/effects.tl tl0c/after.tl tl0c/checked.tl tl0c/infer.tl tl0c/pure.tl tl0c/own.tl crypto/ctx86.tl -o "$out/ctx86" >/dev/null
+"$tlc" build0 rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/capck.tl tl0c/effects.tl tl0c/target_zen4.tl tl0c/cost.tl tl0c/after.tl tl0c/checked.tl tl0c/infer.tl tl0c/pure.tl tl0c/own.tl crypto/ctx86.tl -o "$out/ctx86" >/dev/null
 cd "$root"
 "$out/ctx86" tests/crypto/ctlint/x86bad.files > "$out/x86bad.txt" 2>&1 && { echo "ctx86: x86bad passed"; exit 1; }
 cmp -s "$out/x86bad.txt" "$here/x86bad.expected" || { diff "$out/x86bad.txt" "$here/x86bad.expected"; echo "ctx86: FAIL (x86bad)"; exit 1; }
