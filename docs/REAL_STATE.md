@@ -569,6 +569,39 @@ files per run and polls each run (e433ec7f).
   against 30.6k on one bench-box node. The Rust rows come from the 6-run
   matrix (3 rounds alternating disk3 and Rust, dispatched after this smoke).
 
+**6-run matrix, disk3 at 5a44c733 vs Rust 1.19.0** (2026-11-27, same setup;
+three rounds alternating which goes first; two phases per run, so 6 phases
+each). Runs: r1-disk3 [46108663798](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46108663798),
+r1-rust [46110575078](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46110575078),
+r2-rust [46115136508](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46115136508),
+r2-disk3 [46116713033](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46116713033),
+r3-disk3 [46118255475](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46118255475),
+r3-rust [46119761778](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46119761778); all succeeded.
+
+| Metric (median [min-max] over 6 phases) | Rust tempo | **disk3 5a44c733** |
+|---|---|---|
+| Included tx/s | 14,284 [12,987-14,387] | **12,881 [12,535-12,958]** (0.90x Rust) |
+| Sent in 90 s | 1,285,566 | 1,159,316 |
+| Send failed | 0 [0-117] | 0 [0-0] |
+| Inclusion failed | 0 [0-0] | 0 [0-1,459] |
+| RPC latency p50 / p99 | 0.79 / 75 ms | 1.24 / 172 ms |
+| Blocks in the phase | 337 [333-346] | 301 [289-320] |
+
+- **Networked, disk3 is 10% behind Rust**, where on one bench-box node it
+  is 27% ahead. Neither network takes the 50k offered: both include
+  13-14k tx/s with no send failures, so the offered rate is set by the send
+  path (2,000 concurrent requests over 4 validators) and the RPC's latency,
+  not the node's capacity: disk3's RPC answers in 1.24 ms p50 / 172 ms p99
+  against Rust's 0.79 / 75 ms, and makes 11% fewer blocks per phase. W2
+  (thread 45ae2df8) leads the profiling.
+- Each run's validator logs and metrics: the run artifact
+  `tempo-bench-e2e-multi-region-results/cloud-artifacts/us-east-1/validator-N/`
+  (tempo-node.log and the rest) and
+  `s3://tempo-benchmark-artifacts-934822761402-us-east-1/runs/bench-e2e-multi-region-<run id>-1/artifacts/validator-N/`;
+  txgen's per-second samples in `{baseline-1,feature-1}/txgen-report.samples.ndjson.gz`.
+  Rerun: `GO=1 ROUNDS=3 TL_REF=5a44c733b01b7a232d3228c634ef778b07ab2733 sh scripts/netbench/aws.sh`
+  (SMOKE=1 for one tempolang run; without GO it prints the workflow inputs).
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
