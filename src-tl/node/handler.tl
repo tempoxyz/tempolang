@@ -1704,7 +1704,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
 // unique_tx_identifier): keccak256(encode_for_signing || sender), the
 // expiring nonce hash for 0x76. Computed when the reserve's open first
 // reads it.
-fn hd_chctx_get() -> u64 {
+@span(return, 32) fn hd_chctx_get() -> u64 {
     if hd_chctx == 0 { exit(99); }
     let c = hd_chctx;
     if hd_ctx_ok == 0 {

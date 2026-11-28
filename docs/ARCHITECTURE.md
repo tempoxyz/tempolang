@@ -1665,7 +1665,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 68.8% of src-tl function lines.
 
-Ratchet: legacy files <= 218 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 212 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2687,7 +2687,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_validator_config_v2_node.tl` | `tlg_validator_config_v2_node_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_zone_factory.tl` | `tlg_zone_factory_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_zone_verifier.tl` | `tlg_zone_verifier_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_p384_jit.tl` | `p384j_b` | raw store of one emitted byte into the mmap code page; the fixed-size emitters keep p384j_pos below P384J_PAGE |
+| `src-tl/node/pc_p384_jit.tl` | `p384j_rd` | raw loads of p384v's first and last words at base = bufaddr(p384v_at) + 8, the address the layout puts p384v at |
 | `src-tl/node/pc_tip20.tl` | `np_tb` | word k of np_b, np_init: arena_alloc(4096); k <= 31 keeps the word in bytes 2048..3072; before the init np_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_tip20.tl` | `np_rx` | word k of np_rwa, allocated here on first use (nd_alloc(32 * 32)); k <= 31 |
 | `src-tl/node/pipe.tl` | `pp_xbegin` | node/propose.tl's pr_begin (@legacy, not checked yet) |

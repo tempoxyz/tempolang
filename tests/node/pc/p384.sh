@@ -14,8 +14,12 @@ TLC=${1:-${TLC:-$PWD/tests/crypto/tlc.sh}}
 S=src-tl
 O=${TMPDIR:-/tmp}/p384t.$$
 trap 'rm -f "$O"' EXIT
+<<<<<<< HEAD
 P384_DIFF="cases=6755 valid=926 .* dig=14820731529177838844$"
 "$TLC" build0 $S/rt.tl $S/node/pc_p384.tl $S/node/pc_p384_jit.tl $S/drivers/node_pc_p384.tl -o "$O"
+=======
+"$TLC" build0 $S/rt.tl $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/node/pc_p384.tl $S/node/pc_p384_jit.tl $S/drivers/p384_ref32.tl $S/drivers/node_pc_p384.tl -o "$O"
+>>>>>>> 03f63eff (refactor(node): drop @legacy from the ZoneVerifier, P-384 and channel reserve files)
 "$O" < tests/node/pc/p384_vectors.txt
 for m in diff diff0; do
   out=$("$O" $m < tests/node/pc/p384_vectors.txt)

@@ -78,7 +78,6 @@ const P384J_NOB = 0xffffffff;   // no b operand
 
 var p384j_tried: u64;
 var p384j_code: u64;
-@capacity(P384J_PAGE, trusted) var p384j_pos: u64;
 var p384j_base: u64;
 var p384j_cpu: [u8; 16];
 var p384j_t: [u64; 8];
@@ -92,10 +91,10 @@ var p384j_body: u64;    // the last generated kernel's body offset
 var p384j_epi: [u64; 8];
 var p384j_nepi: u64;
 
-@trusted("raw store of one emitted byte into the mmap code page; the fixed-size emitters keep p384j_pos below P384J_PAGE") fn p384j_b(x: u64) -> u64 {
-    store8(p384j_code + p384j_pos, x & 255);
-    p384j_pos = p384j_pos + 1;
-    return 0;
+// One emitted byte, through crypto/x86_jit.tl's emitter (xj_b at xj_pos in
+// the page xj_begin mapped).
+fn p384j_b(x: u64) -> u64 {
+    return xj_b(x);
 }
 
 @total fn p384j_d32(x: u64) -> u64 {
@@ -124,7 +123,7 @@ var p384j_nepi: u64;
 @total fn p384j_mem(reg: u64, base: u64, disp: u64) -> u64 {
     if base == P384J_RIP {
         p384j_b(0x05 | ((reg & 7) << 3));
-        return p384j_d32(wsub(disp, p384j_pos + 4));
+        return p384j_d32(wsub(disp, xj_pos + 4));
     }
     p384j_b(0x80 | ((reg & 7) << 3) | (base & 7));
     if (base & 7) == 4 {
@@ -330,24 +329,24 @@ fn p384j_alum(op: u64, dst: u64, base: u64, disp: u64) -> u64 {
 // call / jmp / jcc rel32 to a page offset.
 @total fn p384j_call(target: u64) -> u64 {
     p384j_b(0xe8);
-    return p384j_d32(wsub(target, p384j_pos + 4));
+    return p384j_d32(wsub(target, xj_pos + 4));
 }
 
 @total fn p384j_jmp(target: u64) -> u64 {
     p384j_b(0xe9);
-    return p384j_d32(wsub(target, p384j_pos + 4));
+    return p384j_d32(wsub(target, xj_pos + 4));
 }
 
 @total fn p384j_jcc(cc: u64, target: u64) -> u64 {
     p384j_b(0x0f);
     p384j_b(0x80 | cc);
-    return p384j_d32(wsub(target, p384j_pos + 4));
+    return p384j_d32(wsub(target, xj_pos + 4));
 }
 
 // Forward jmp / jcc rel32: returns the rel32's offset for p384j_patch.
 @total fn p384j_jmp_fwd() -> u64 {
     p384j_b(0xe9);
-    let at = p384j_pos;
+    let at = xj_pos;
     p384j_d32(0);
     return at;
 }
@@ -355,18 +354,18 @@ fn p384j_alum(op: u64, dst: u64, base: u64, disp: u64) -> u64 {
 @total fn p384j_jcc_fwd(cc: u64) -> u64 {
     p384j_b(0x0f);
     p384j_b(0x80 | cc);
-    let at = p384j_pos;
+    let at = xj_pos;
     p384j_d32(0);
     return at;
 }
 
 // Points the rel32 at offset at to the current position.
 fn p384j_patch(at: u64) -> u64 {
-    let rel = p384j_pos - (at + 4);
-    store8(p384j_code + at, rel & 255);
-    store8(p384j_code + at + 1, (rel >> 8) & 255);
-    store8(p384j_code + at + 2, (rel >> 16) & 255);
-    store8(p384j_code + at + 3, (rel >> 24) & 255);
+    let pos = xj_pos;
+    let rel = wsub(pos, wadd(at, 4));
+    xj_pos = at;
+    p384j_d32(rel);
+    xj_pos = pos;
     return 0;
 }
 
@@ -374,7 +373,7 @@ fn p384j_patch(at: u64) -> u64 {
 // (slot numbers); the body follows (its offset in p384j_body). Returns the
 // entry's address.
 @total fn p384j_entry() -> u64 {
-    let f = p384j_code + p384j_pos;
+    let f = p384j_code + xj_pos;
     p384j_movi(P384J_RAX, p384j_base);
     p384j_imuli(P384J_RBX, P384J_RDI, 48);
     p384j_alu(P384J_ADD, P384J_RBX, P384J_RAX);
@@ -386,7 +385,7 @@ fn p384j_patch(at: u64) -> u64 {
     p384j_andi(P384J_RSI, 0xffff);
     p384j_imuli(P384J_RSI, P384J_RSI, 48);
     p384j_alu(P384J_ADD, P384J_RSI, P384J_RAX);
-    p384j_body = p384j_pos;
+    p384j_body = xj_pos;
     return f;
 }
 
@@ -685,7 +684,7 @@ fn p384j_copy(d: u64, a: u64) -> u64 {
 
 // push rbp; rbp = p384v's address. Returns the entry's address.
 @total fn p384j_prologue() -> u64 {
-    let f = p384j_code + p384j_pos;
+    let f = p384j_code + xj_pos;
     p384j_push(P384J_RBP);
     p384j_movi(P384J_RBP, p384j_base);
     p384j_nepi = 0;
@@ -708,8 +707,12 @@ fn p384j_bail(h: u64) -> u64 {
     }
     let skip = p384j_jcc_fwd(P384J_CC_NZ);
     p384j_movi(P384J_RAX, 1);
-    p384j_epi[p384j_nepi] = p384j_jmp_fwd();
-    p384j_nepi = p384j_nepi + 1;
+    let e = p384j_nepi;
+    if e >= 8 {
+        rt_fatal(91);
+    }
+    p384j_epi[e] = p384j_jmp_fwd();
+    p384j_nepi = e + 1;
     return p384j_patch(skip);
 }
 
@@ -717,7 +720,7 @@ fn p384j_bail(h: u64) -> u64 {
 fn p384j_epilogue() -> u64 {
     p384j_alu(P384J_XOR, P384J_RAX, P384J_RAX);
     let i = 0;
-    while i < p384j_nepi fuel 8 {
+    while i < p384j_nepi && i < 8 fuel 8 {
         p384j_patch(p384j_epi[i]);
         i = i + 1;
     }
@@ -738,7 +741,7 @@ fn p384j_gen_dbl() -> u64 {
     let alpha = P384_PT + 3;
     let t = P384_PT + 4;
     let u = P384_PT + 5;
-    let top = p384j_pos;
+    let top = xj_pos;
     p384j_fsqr(delta, p + 2);
     p384j_fsqr(gamma, p + 1);
     p384j_fmul(beta, p, gamma);
@@ -952,7 +955,7 @@ fn p384j_rop6(op: u64, opc: u64, di: u64, si: u64) -> u64 {
 
 // binv(d, a) mod the modulus at slot m, (m + 1) / 2 at slot mh.
 fn p384j_gen_binv(m: u64, mh: u64) -> u64 {
-    let f = p384j_code + p384j_pos;
+    let f = p384j_code + xj_pos;
     let x1 = P384_PT + 16;
     let x2 = P384_PT + 17;
     p384j_q[0] = 8;
@@ -994,7 +997,7 @@ fn p384j_gen_binv(m: u64, mh: u64) -> u64 {
         p384j_st(P384J_RBX, p384j_ds(x2) + 8 * k, P384J_RDI);
         k = k + 1;
     }
-    let top = p384j_pos;
+    let top = xj_pos;
     // while u is even: u /= 2, x1 /= 2
     p384j_testi(p384j_q[0], 1);
     let uodd = p384j_jcc_fwd(P384J_CC_NZ);
@@ -1004,7 +1007,7 @@ fn p384j_gen_binv(m: u64, mh: u64) -> u64 {
     p384j_patch(uodd);
     p384j_isone6(0);
     let done1 = p384j_jcc_fwd(P384J_CC_Z);
-    let lv = p384j_pos;
+    let lv = xj_pos;
     p384j_testi(p384j_q[6], 1);
     let vodd = p384j_jcc_fwd(P384J_CC_NZ);
     p384j_shr6(6);
@@ -1046,42 +1049,37 @@ fn p384j_copyout(dst: u64, a: u64) -> u64 {
     return 0;
 }
 
-// cpuid leaf 7's ebx (0 when the CPU has no leaf 7), through a probe
-// written at the page start: f(leaf, out) stores eax ebx ecx edx at out.
+
+// p384v's address is p384v_at + 8 when the compiler laid them out in
+// declaration order: p384j_layout marks both ends of p384v and reads them
+// back through that address.
+@trusted("raw loads of p384v's first and last words at base = bufaddr(p384v_at) + 8, the address the layout puts p384v at") fn p384j_rd(base: u64, last: u64) -> u64 {
+    return load64(base) == 0x5a5a1234 && load64(base + last * 8) == 0xa5a54321;
+}
+
+fn p384j_layout(base: u64) -> u64 {
+    let last = P384_NSLOT * 6 - 1;
+    let k0 = p384v[0];
+    let k1 = p384v[last];
+    p384v[0] = 0x5a5a1234;
+    p384v[last] = 0xa5a54321;
+    let ok = p384j_rd(base, last);
+    p384v[0] = k0;
+    p384v[last] = k1;
+    return ok;
+}
+
+// cpuid leaf 7's ebx (0 when the CPU has no leaf 7), through x86_jit.tl's
+// probe f(leaf, out), which stores eax ebx ecx edx at out.
 fn p384j_cpuid7_ebx() -> u64 {
     let p = bufaddr(p384j_cpu);
-    p384j_pos = 0;
-    // push rbx; mov eax, edi; xor ecx, ecx; cpuid; mov [rsi], eax;
-    // mov [rsi + 4], ebx; mov [rsi + 8], ecx; mov [rsi + 12], edx;
-    // pop rbx; ret
-    p384j_b(0x53);
-    p384j_b(0x89);
-    p384j_b(0xf8);
-    p384j_b(0x31);
-    p384j_b(0xc9);
-    p384j_b(0x0f);
-    p384j_b(0xa2);
-    p384j_b(0x89);
-    p384j_b(0x06);
-    p384j_b(0x89);
-    p384j_b(0x5e);
-    p384j_b(0x04);
-    p384j_b(0x89);
-    p384j_b(0x4e);
-    p384j_b(0x08);
-    p384j_b(0x89);
-    p384j_b(0x56);
-    p384j_b(0x0c);
-    p384j_b(0x5b);
-    p384j_b(0xc3);
-    mprotect(p384j_code, P384J_PAGE, 5);
-    call2(p384j_code, 0, p);
+    let f = xjn_probe_build();
+    rt_call2(f, 0, p);
     let r = 0;
-    if load8(p) >= 7 || load8(p + 1) != 0 {
-        call2(p384j_code, 7, p);
-        r = load8(p + 4) | (load8(p + 5) << 8) | (load8(p + 6) << 16) | (load8(p + 7) << 24);
+    if p384j_cpu[0] >= 7 || p384j_cpu[1] != 0 {
+        rt_call2(f, 7, p);
+        r = p384j_cpu[4] | (p384j_cpu[5] << 8) | (p384j_cpu[6] << 16) | (p384j_cpu[7] << 24);
     }
-    mprotect(p384j_code, P384J_PAGE, 3);
     return r;
 }
 
@@ -1097,23 +1095,15 @@ fn p384j_cpuid7_ebx() -> u64 {
     // p384v's address: p384v_at + 8 when the compiler laid them out in
     // declaration order; check both ends of p384v through it, else stay off.
     p384j_base = bufaddr(p384v_at) + 8;
-    let last = P384_NSLOT * 6 - 1;
-    let k0 = p384v[0];
-    let k1 = p384v[last];
-    p384v[0] = 0x5a5a1234;
-    p384v[last] = 0xa5a54321;
-    let ok = load64(p384j_base) == 0x5a5a1234 && load64(p384j_base + last * 8) == 0xa5a54321;
-    p384v[0] = k0;
-    p384v[last] = k1;
-    if ok == 0 {
+    if p384j_layout(p384j_base) == 0 {
         return 0;
     }
-    p384j_code = mmap(P384J_PAGE);
     let b7 = p384j_cpuid7_ebx();
     if ((b7 >> 8) & 1) == 0 || ((b7 >> 19) & 1) == 0 {
         return 0;
     }
-    p384j_pos = 0;
+    // the code page: x86_jit.tl's xj_begin maps it (xj_pos 0), xj_end makes it read+exec
+    p384j_code = xj_begin();
     p384j_q64(P384_P0);
     p384j_q64(P384_P1);
     p384j_q64(P384_P2);
@@ -1129,7 +1119,7 @@ fn p384j_cpuid7_ebx() -> u64 {
     p384j_q64(0);
     p384j_q64(P384_P_N0);
     p384j_q64(P384_N_N0);
-    p384j_pos = P384J_CODE;
+    xj_pos = P384J_CODE;
     let fm = p384j_gen_mul(P384J_CP, P384J_CP0);
     p384j_bmul = p384j_body;
     let fnm = p384j_gen_mul(P384J_CN, P384J_CN0);
@@ -1146,10 +1136,10 @@ fn p384j_cpuid7_ebx() -> u64 {
     let fjan = p384j_gen_add(1, 1);
     let fbp = p384j_gen_binv(P384_P, P384_PH);
     let fbn = p384j_gen_binv(P384_N, P384_NH);
-    if p384j_pos > P384J_PAGE {
-        exit(91);
+    if xj_pos > P384J_PAGE {
+        rt_fatal(91);
     }
-    mprotect(p384j_code, P384J_PAGE, 5);
+    xj_end();
     p384j_mul = fm;
     p384j_nmul = fnm;
     p384j_add = fa;
@@ -1164,4 +1154,3 @@ fn p384j_cpuid7_ebx() -> u64 {
     p384j_binvn = fbn;
     return 1;
 }
-@legacy;

@@ -61,3 +61,4 @@ node abi close_grace_period = 0x956c8327 returns out word;
 node abi voucher_typehash = 0x94739e87 returns out word;
 node abi get_channel_state = 0xd18da8b1 returns out out_b out_c;
 node abi storage_credits_of = 0x4d65338b since T7 returns out word;
+node checked;

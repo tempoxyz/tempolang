@@ -73,6 +73,7 @@ op verify(sender: address, zone_id: u64, config: u64, proof: u64)
 // the configuration and proof flags, and runs the Nitro checks, charging
 // their gas, only when verify reads attested (the portal calls with the
 // Nitro configuration and a proof).
+node checked;
 node account np_a_zv;
 node ghost verdict;
 node input portal_of;

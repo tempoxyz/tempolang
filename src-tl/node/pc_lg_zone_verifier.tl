@@ -71,11 +71,12 @@ var tlg_zone_verifier_w: u64;
     return tlg_zone_verifier_w;
 }
 
-fn tlg_zone_verifier_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_zone_verifier_ws();
+@pre(c < 1) @span(return, 32) fn tlg_zone_verifier_const(c: u64) -> u64 {
+    let w = tlg_zone_verifier_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_zone_verifier_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_zone_verifier_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_zone_verifier_verify(a);
     }
@@ -86,6 +87,19 @@ fn tlg_zone_verifier_call(op: u64, a: u64) -> u64 {
 var tlg_zone_verifier_nb: u64;
 var tlg_zone_verifier_m: u64;
 var tlg_zone_verifier_err: u64;
+
+// The precompile's account (node account np_a_zv), set by np_init before any
+// call.
+var tlg_zone_verifier_a0: [u8; 32];
+
+@span(return, 20) fn tlg_zone_verifier_acct() -> u64 {
+    if np_a_zv != 0 {
+        return np_a_zv;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_zone_verifier_a0);
+}
 var tlg_zone_verifier_in_portal_of: [u8; 20];
 var tlg_zone_verifier_in_config_nitro: u64;
 var tlg_zone_verifier_in_config_no_proof: u64;
@@ -93,21 +107,26 @@ var tlg_zone_verifier_in_proof_empty: u64;
 var tlg_zone_verifier_in_attested: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_zone_verifier_nw() -> u64 {
-    if tlg_zone_verifier_nb == 0 {
-        tlg_zone_verifier_nb = nd_alloc(864);
-        hd_zero(tlg_zone_verifier_nb, 864);
+@once @span(return, 864) fn tlg_zone_verifier_nw() -> u64 {
+    if tlg_zone_verifier_nb != 0 {
+        return tlg_zone_verifier_nb;
     }
-    return tlg_zone_verifier_nb;
+    tlg_zone_verifier_nb = nd_alloc(864);
+    if tlg_zone_verifier_nb != 0 {
+        hd_zero(tlg_zone_verifier_nb, 864);
+        return tlg_zone_verifier_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_zone_verifier_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_zone_verifier_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_zone_verifier_nw();
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_zone_verifier_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_zone_verifier_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_zone_verifier_S_verdict {
         return lr_copy(d, tlg_zone_verifier_nw() + 640);
     }
@@ -132,18 +151,18 @@ fn tlg_zone_verifier_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_zone_verifier_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_a_zv, sl, sl + 32);
+        let r = np_sload(tlg_zone_verifier_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_zone_verifier_err = r;
             return 0;
         }
     } else {
-        hd_sload(np_a_zv, sl, sl + 32);
+        hd_sload(tlg_zone_verifier_acct(), sl, sl + 32);
     }
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_zone_verifier_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_zone_verifier_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_zone_verifier_S_verdict {
         return lr_copy(tlg_zone_verifier_nw() + 640, v);
     }
@@ -153,17 +172,17 @@ fn tlg_zone_verifier_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_zone_verifier_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_a_zv, sl, sl + 32);
+        let r = np_sstore(tlg_zone_verifier_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_zone_verifier_err = r;
         }
         return 0;
     }
-    return hd_sstore(np_a_zv, sl, sl + 32);
+    return hd_sstore(tlg_zone_verifier_acct(), sl, sl + 32);
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_zone_verifier_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_zone_verifier_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -175,11 +194,13 @@ fn tlg_zone_verifier_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_ZV, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_zone_verifier_nw() + 128;
+    let o = np_o();
+    let t = tlg_zone_verifier_nw() + 384;
     if sel == 0xebb2ddc9 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_zone_verifier_nw() + 128;
         w_from_be(a, c20, 0, 20);
         w_from_be(a + 32, np_arg(inp, 0), 24, 8);
         lr_set(a + 64, 0, 0, 0, 0);
@@ -202,7 +223,7 @@ fn tlg_zone_verifier_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-@total fn tlg_zone_verifier_rev(e: u64) -> u64 {
+fn tlg_zone_verifier_rev(e: u64) -> u64 {
     if tlg_zone_verifier_err != NP_OK {
         return tlg_zone_verifier_err;
     }
@@ -214,4 +235,3 @@ fn tlg_zone_verifier_abi(c20: u64, inp: u64, n: u64) -> u64 {
     return tlg_zone_verifier_err;
 }
 // ---- end of node bindings ----
-@legacy;

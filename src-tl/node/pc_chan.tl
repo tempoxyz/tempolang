@@ -33,16 +33,12 @@ const CH_E_INVALID_TOKEN = 0xc1ab6dc1;   // TIP20Error::InvalidToken()
 const CH_E_ROOT_RETIRED = 0x5eb7b977;    // RootKeyRetired(address)
 
 var ch_inited: u64;
-var ch_a: u64;           // 0x4d50.. (20 bytes): bufaddr(ch_ab)
-var ch_ab: [u8; 32];
-var ch_b: u64;           // 1024 scratch bytes
-var ch_b_buf: [u8; 1024];
-var ch_id: u64;          // channel id (32): bufaddr(ch_idb)
-var ch_idb: [u8; 32];
-var ch_sk: u64;          // channel state slot (32): bufaddr(ch_skb)
-var ch_skb: [u8; 32];
+var ch_a: u64;           // 0x4d50.. (20 of 32 bytes), for the generated module; this file names ch_ab
+var ch_ab: [u8; 32];     // the reserve's address
+var ch_b_buf: [u8; 1024]; // scratch words (ch_bw)
+var ch_idb: [u8; 32];    // channel id
+var ch_skb: [u8; 32];    // channel state slot
 var ch_cib: [u8; 288];   // compute_channel_id_inner's preimage
-var ch_st: u64;          // bufaddr(ch_stb): checked code names ch_stb itself
 var ch_stb: [u8; 32];    // channel state value
 var ch_tb: [u8; 192];    // event signatures, 32 each at CH_T_*
 const CH_T_TOPUP = 0;
@@ -55,8 +51,7 @@ var ch_evb: [u8; 128];   // an event's four topics
 var ch_db: [u8; 128];    // an event's data (up to 96 bytes)
 var ch_kb: [u8; 96];     // mainnet and testnet domain separators, the voucher typehash
 var ch_dgb: [u8; 96];    // ch_digest's preimages
-var ch_pt: u64;          // resolved payee of open / topUp (20): bufaddr(ch_ptb)
-var ch_ptb: [u8; 32];
+var ch_ptb: [u8; 32];    // resolved payee of open / topUp (20)
 var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
 
 @once @total fn ch_init() -> u64 {
@@ -64,14 +59,10 @@ var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
         return 0;
     }
     ch_inited = 1;
-    ch_a = bufaddr(ch_ab);
+    ch_a = np_c20(0x4d505000);
     store8(bufaddr(ch_ab), 0x4d);
     store8(bufaddr(ch_ab) + 1, 0x50);
     store8(bufaddr(ch_ab) + 2, 0x50);
-    ch_b = bufaddr(ch_b_buf);
-    ch_id = bufaddr(ch_idb);
-    ch_sk = bufaddr(ch_skb);
-    ch_st = bufaddr(ch_stb);
     np_put32(bufaddr(ch_tb) + 0, 0x2a96f534665f3150, 0x977dd4c35d91373c, 0x74030288edbb3cf8, 0x3c527dd25012364f);
     np_put32(bufaddr(ch_tb) + 32, 0x6bbcbc59913c43e5, 0x67847487b95410b0, 0xb65cf253531b1c65, 0x05b21f8359c838fe);
     np_put32(bufaddr(ch_tb) + 64, 0xf5a36fc00a96cbb9, 0xcf1f8f59299165e1, 0xd8ffffe94396d829, 0x04b4da524d16bbce);
@@ -80,10 +71,8 @@ var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
     np_put32(bufaddr(ch_tb) + 160, 0xdebaba36f0e9c797, 0x8f536fed432d9360, 0xb1f9646d7ca88531, 0xc34c3eae43f154a7);
     np_put32(bufaddr(ch_kb), 0x6465ffa0b0c1e7cf, 0xc1a894ba54d79615, 0xbc06fd7cc9cfec55, 0x8f3df82189d17367);
     np_put32(bufaddr(ch_kb) + 32, 0xa3aa475070603a80, 0x823360e5a4a0d3b4, 0xfe2cd4e82a109ee3, 0xc21a4640a199688d);
-    ch_ow = nd_alloc(416);
     np_put32(bufaddr(ch_kb) + 64, 0x4730b4b2fe8de522, 0x475e80e010877c5b, 0x58ad10eb07fd0436, 0x615ee123f743bbe8);
     // EIP712_DOMAIN_TYPEHASH, NAME_HASH ("TIP20 Channel Reserve"), VERSION_HASH ("1")
-    ch_pt = bufaddr(ch_ptb);
     np_put32(bufaddr(ch_domb), 0x8b73c3c69bb8fe3d, 0x512ecc4cf759cc79, 0x239f7b179b0ffaca, 0xa9a75d522b39400f);
     np_put32(bufaddr(ch_domb) + 32, 0x131992c67b15deae, 0x2fea2ee6e0448ff6, 0x217787c4722ce1b4, 0x6fba946132054433);
     np_put32(bufaddr(ch_domb) + 64, 0xc89efdaa54c0f20c, 0x7adf612882df0950, 0xf5a951637e0307cd, 0xcb4c672f298b8bc6);
@@ -97,10 +86,6 @@ var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
 
 // ---- descriptor (7 static words at argument 0) ------------------------------
 
-@total fn ch_d(inp: u64, i: u64) -> u64 {
-    return np_arg(inp, i);
-}
-
 @total @span(return, 20) fn ch_payer(inp: u64) -> u64 { return np_arg_addr(inp, 0); }
 @total @span(return, 20) fn ch_payee(inp: u64) -> u64 { return np_arg_addr(inp, 1); }
 @total @span(return, 20) fn ch_oper(inp: u64) -> u64 { return np_arg_addr(inp, 2); }
@@ -112,20 +97,10 @@ var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
 // channel-id preimage, the digest, events, storage and echoed descriptors.
 // The static head words of sel are copied to ch_cin with those high bytes
 // zeroed (bit i of am: address word i, of um: uint96 word i), so every
-// raw-word use reads the decoded value; dynamic bytes stay at ch_raw.
-var ch_cin: u64;
-var ch_raw: u64;
+// raw-word use reads the decoded value; dynamic bytes stay in the raw input.
+var ch_cin: [u8; 324];   // 4 + 32 * 10
 
-// ch_cin and the buffers made with it, on first use.
-@total @once fn ch_cin_once() -> u64 {
-    if ch_cin == 0 {
-        ch_cin = nd_alloc(4 + 32 * 10);
-    }
-    return 0;
-}
-
-fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
-    ch_raw = inp;
+@total @span(inp, n) fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
     let nw = 0;
     let am = 0;
     let um = 0;
@@ -146,23 +121,24 @@ fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
     if nw == 0 || gas_tempo >= Fork.T11 || n < 4 + 32 * nw {
         return inp;
     }
-    ch_cin_once();
-    hd_copy(ch_cin, inp, 4 + 32 * nw);
+    let c = bufaddr(ch_cin);
+    let len = 4 + 32 * nw;                 // nw <= 9: len <= 292
+    hd_copy(mem_sl(c, 324, 0, len), mem_sl(inp, n, 0, len), len);
     let i = 0;
     while i < nw fuel 10 {
         if (am >> i) & 1 {
-            hd_zero(ch_cin + 4 + 32 * i, 12);
+            hd_zero(c + 4 + 32 * i, 12);
         }
         if (um >> i) & 1 {
-            hd_zero(ch_cin + 4 + 32 * i, 20);
+            hd_zero(c + 4 + 32 * i, 20);
         }
         i = i + 1;
     }
-    return ch_cin;
+    return c;
 }
 
 // compute_channel_id_inner over the descriptor (7 words at argument 0 of
-// inp) into ch_id.
+// inp) into bufaddr(ch_idb).
 @total fn ch_compute_id(inp: u64) -> u64 {
     let b = bufaddr(ch_cib);
     let i = 0;
@@ -173,7 +149,7 @@ fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
     return ch_hash_id();
 }
 
-// compute_channel_id_inner over the 7 words already in ch_cib into ch_id.
+// compute_channel_id_inner over the 7 words already in ch_cib into bufaddr(ch_idb).
 @total fn ch_hash_id() -> u64 {
     let b = bufaddr(ch_cib);
     hd_zero(b + 224, 12);
@@ -183,7 +159,7 @@ fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
     return np_t20_keccak(b, 288, bufaddr(ch_idb));
 }
 
-// channel_states[ch_id] into ch_st (slot ch_sk).
+// channel_states[bufaddr(ch_idb)] into bufaddr(ch_stb) (slot bufaddr(ch_skb)).
 @total fn ch_load() -> u64 {
     hd_map(bufaddr(ch_skb), bufaddr(ch_idb), 32, 0);
     return np_sload(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
@@ -193,16 +169,16 @@ fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
     return hd_iszero(bufaddr(ch_stb) + 8, 12) == 0;
 }
 
-// Field words (u96 as a word) of ch_st.
+// Field words (u96 as a word) of bufaddr(ch_stb).
 @total fn ch_settled(d: u64) -> u64 {
     w_zero(d);
-    w_from_be(d, ch_st, 20, 12);
+    w_from_be(d, bufaddr(ch_stb), 20, 12);
     return 0;
 }
 
 @total fn ch_deposit(d: u64) -> u64 {
     w_zero(d);
-    w_from_be(d, ch_st, 8, 12);
+    w_from_be(d, bufaddr(ch_stb), 8, 12);
     return 0;
 }
 
@@ -210,7 +186,7 @@ fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
     return np_be(bufaddr(ch_stb) + 4, 4);
 }
 
-// Stores word w (< 2^96) into ch_st bytes off..off+12.
+// Stores word w (< 2^96) into bufaddr(ch_stb) bytes off..off+12.
 @total @pre(off <= 20) fn ch_put96(off: u64, w: u64) -> u64 {
     let t = ch_bw(24);
     w_to_be(t, 0, w);
@@ -229,7 +205,7 @@ fn ch_canon(inp: u64, n: u64, sel: u64) -> u64 {
     if gas_tempo < Fork.T7 {
         return NP_OK;
     }
-    return tlg_storage_credits_do_end_budget(ch_a);
+    return tlg_storage_credits_do_end_budget(bufaddr(ch_ab));
 }
 
 // ensure_transfer_authorized(from, to) (is_transfer_authorized).
@@ -301,7 +277,7 @@ fn ch_crt(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, rps20: u64) -> u6
 // Recipient::resolve(a20).target for the admission checks of open and
 // topUp (no transfer goes to it): the master of a registered virtual
 // address (copied out), else a20.
-@total fn ch_target(a20: u64) -> u64 {
+@total @span(a20, 20, return, 20) fn ch_target(a20: u64) -> u64 {
     if np_rv == 0 {
         return a20;
     }
@@ -311,20 +287,20 @@ fn ch_crt(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, rps20: u64) -> u6
 }
 
 // A T12 payout from the reserve: Recipient::resolve(to), with auth20
-// ensure_transfer_authorized(auth20, target), channel_reserve_transfer to
+// ensure_transfer_authorized(auth20, target) when ck, channel_reserve_transfer to
 // the target (its Transfer names a virtual to), then the forwarding
 // Transfer(virtual, master).
-fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64) -> u64 {
+fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck: u64) -> u64 {
     let r = np_t20_recipient(to20);
     if r != NP_OK {
         return r;
     }
     let t = np_t20_rto(to20);
-    if auth20 != 0 {
+    if ck != 0 {
         r = ch_xfer_auth(tok, auth20, t);
     }
     if r == NP_OK {
-        r = ch_crt(tok, ch_a, t, amount, rps20);
+        r = ch_crt(tok, bufaddr(ch_ab), t, amount, rps20);
     }
     if r == NP_OK {
         r = np_t20_hop(tok, amount);
@@ -333,15 +309,15 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64) ->
     return r;
 }
 
-// receive_policy_sender of ch_st for payer.
+// receive_policy_sender of bufaddr(ch_stb) for payer.
 @total fn ch_rps(payer20: u64) -> u64 {
     if load8(bufaddr(ch_stb) + 3) != 0 {
         return payer20;
     }
-    return ch_a;
+    return bufaddr(ch_ab);
 }
 
-// Event with topics (signature k, ch_id, payer, payee) and n data bytes at
+// Event with topics (signature k, bufaddr(ch_idb), payer, payee) and n data bytes at
 // data.
 @total @span(payer20, 20, payee20, 20, data, n) @pre(k <= CH_T_OPENED && n <= 192) fn ch_emit(k: u64, payer20: u64, payee20: u64, data: u64, n: u64) -> u64 {
     let tp = bufaddr(ch_evb);
@@ -372,7 +348,7 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64) ->
     return NP_OK;
 }
 
-// get_voucher_digest_inner(ch_id-like id32, cumulative word at cum32) into out32.
+// get_voucher_digest_inner(bufaddr(ch_idb)-like id32, cumulative word at cum32) into out32.
 @total @span(id32, 32, cum32, 32) fn ch_digest(id32: u64, cum32: u64, out32: u64) -> u64 {
     let b = bufaddr(ch_dgb);
     hd_copy(b, bufaddr(ch_kb) + 64, 32);
@@ -394,8 +370,8 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64) ->
 }
 
 // validate_voucher: the signature (bytes argument at head index si) over
-// (ch_id, cum32) must recover the expected signer. raw is the call input as
-// sent (ch_raw), inp its canonical head (ch_cin).
+// (bufaddr(ch_idb), cum32) must recover the expected signer. raw is the call input as
+// sent, inp its canonical head (ch_cin or raw).
 @total @span(raw, n, cum32, 32) fn ch_voucher(inp: u64, raw: u64, n: u64, si: u64, cum32: u64) -> u64 {
     let o = np_arg_boff(raw, n, si);
     let sl = np_dn;
@@ -429,6 +405,14 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64) ->
         return np_rev(CH_E_INVALID_SIG);
     }
     return NP_OK;
+}
+
+// The voucher signer: sg20, or dflt20 when sg20 is zero.
+@total @span(sg20, 20, dflt20, 20, return, 20) fn ch_signer_or(sg20: u64, dflt20: u64) -> u64 {
+    if hd_iszero(sg20, 20) {
+        return dflt20;
+    }
+    return sg20;
 }
 
 // ensure_payee_or_operator(caller).
@@ -466,7 +450,7 @@ fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
     let k = ch_bw(28);
     hd_map(k, payer20, 20, 1);
     let v = ch_bw(29);
-    let r = np_sload(ch_a, k, v);
+    let r = np_sload(bufaddr(ch_ab), k, v);
     if r != NP_OK {
         return r;
     }
@@ -482,28 +466,28 @@ fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
     hd_zero(v, 24);
     hd_put64be(v + 24, up);
     if cur != 0 {
-        return np_sstore(ch_a, k, v);
+        return np_sstore(bufaddr(ch_ab), k, v);
     }
     // with_budget(self, 1, write): Direct with budget 1, measure, back to Preserve
-    r = tlg_storage_credits_do_set_budget(ch_a, 1);
+    r = tlg_storage_credits_do_set_budget(bufaddr(ch_ab), 1);
     if r != NP_OK {
         return r;
     }
-    r = tlg_storage_credits_read_credits(ch_a);
+    r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
     if r != NP_OK {
         return r;
     }
     let before = tlg_storage_credits_rd_credits;
-    r = np_sstore(ch_a, k, v);
+    r = np_sstore(bufaddr(ch_ab), k, v);
     if r != NP_OK {
         return r;
     }
-    r = tlg_storage_credits_read_credits(ch_a);
+    r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
     if r != NP_OK {
         return r;
     }
     let after = tlg_storage_credits_rd_credits;
-    r = tlg_storage_credits_do_end_budget(ch_a);
+    r = tlg_storage_credits_do_end_budget(bufaddr(ch_ab));
     if r != NP_OK {
         return r;
     }
@@ -513,23 +497,23 @@ fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
     return NP_OK;
 }
 
-// delete_channel_state_and_credit_payer(ch_id, payer).
+// delete_channel_state_and_credit_payer(bufaddr(ch_idb), payer).
 fn ch_delete(payer20: u64) -> u64 {
     let z = ch_bw(30);
     hd_zero(z, 32);
     if gas_tempo < Fork.T7 {
-        return np_sstore(ch_a, ch_sk, z);
+        return np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), z);
     }
-    let r = tlg_storage_credits_read_credits(ch_a);
+    let r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
     if r != NP_OK {
         return r;
     }
     let before = tlg_storage_credits_rd_credits;
-    r = np_sstore(ch_a, ch_sk, z);
+    r = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), z);
     if r != NP_OK {
         return r;
     }
-    r = tlg_storage_credits_read_credits(ch_a);
+    r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
     if r != NP_OK {
         return r;
     }
@@ -563,7 +547,7 @@ fn ch_delete(payer20: u64) -> u64 {
 
 // TIP20 transfer(self, {to, amount}): the reserve sends amount word.
 fn ch_send(tok: Tip20Addr, to20: u64, amount: u64) -> u64 {
-    return np_t20_xfer(tok, ch_a, to20, amount);
+    return np_t20_xfer(tok, bufaddr(ch_ab), to20, amount);
 }
 
 // Common prologue: preserve, channel id, existing state.
@@ -606,10 +590,7 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
     ch_deposit(dep);
     if w_is_zero(add) == 0 {
         // ensure_voucher_signer_active(expected_signer(descriptor))
-        let sg = ch_signer(inp);
-        if hd_iszero(sg, 20) {
-            sg = payer;
-        }
+        let sg = ch_signer_or(ch_signer(inp), payer);
         r = np_retired_root(sg);
         if r != NP_OK {
             return r;
@@ -640,7 +621,7 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
             if r != NP_OK {
                 return r;
             }
-            r = ch_crt(tok, caller20, ch_a, add, caller20);
+            r = ch_crt(tok, caller20, bufaddr(ch_ab), add, caller20);
             if r != NP_OK {
                 return r;
             }
@@ -650,21 +631,21 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
                 return r;
             }
             // system_transfer_from(self, payer, additional)
-            r = np_t20_sys_move(tok, caller20, ch_a, add);
+            r = np_t20_sys_move(tok, caller20, bufaddr(ch_ab), add);
             if r != NP_OK {
                 return r;
             }
         }
     }
     if had {
-        hd_zero(ch_st + 4, 4);
+        hd_zero(bufaddr(ch_stb) + 4, 4);
     }
-    r = np_sstore(ch_a, ch_sk, ch_st);
+    r = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
     if r != NP_OK {
         return r;
     }
     if had {
-        r = ch_emit(CH_T_CANCEL, payer, ch_payee(inp), ch_b, 0);
+        r = ch_emit(CH_T_CANCEL, payer, ch_payee(inp), bufaddr(ch_b_buf), 0);
         if r != NP_OK {
             return r;
         }
@@ -693,28 +674,28 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
     if ch_close_at() != 0 {
         return NP_OK;
     }
-    let now = load64(np_env + BE_TIMESTAMP);
+    let now = np_now;
     let n32 = now;
     if n32 > 4294967295 {
         n32 = 4294967295;
     }
-    store8(ch_st + 4, (n32 >> 24) & 255);
-    store8(ch_st + 5, (n32 >> 16) & 255);
-    store8(ch_st + 6, (n32 >> 8) & 255);
-    store8(ch_st + 7, n32 & 255);
-    r = np_sstore(ch_a, ch_sk, ch_st);
+    store8(bufaddr(ch_stb) + 4, (n32 >> 24) & 255);
+    store8(bufaddr(ch_stb) + 5, (n32 >> 16) & 255);
+    store8(bufaddr(ch_stb) + 6, (n32 >> 8) & 255);
+    store8(bufaddr(ch_stb) + 7, n32 & 255);
+    r = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
     if r != NP_OK {
         return r;
     }
     let d = bufaddr(ch_db);
     hd_zero(d, 24);
-    hd_put64be(d + 24, now + CH_GRACE);
+    hd_put64be(d + 24, wadd(now, CH_GRACE));
     r = ch_emit(CH_T_CLOSEREQ, payer, ch_payee(inp), d, 32);
     np_out_len = 0;
     return r;
 }
 
-fn ch_settle(caller20: u64, inp: u64, n: u64) -> u64 {
+@span(raw, n) fn ch_settle(caller20: u64, inp: u64, raw: u64, n: u64) -> u64 {
     let r = ch_prologue(inp);
     if r != NP_OK {
         return r;
@@ -735,7 +716,7 @@ fn ch_settle(caller20: u64, inp: u64, n: u64) -> u64 {
     if w_gt(cum, set) == 0 {
         return np_rev(CH_E_NOT_INCREASING);
     }
-    r = ch_voucher(inp, ch_raw, n, 8, np_arg(inp, 7));
+    r = ch_voucher(inp, raw, n, 8, np_arg(inp, 7));
     if r != NP_OK {
         return r;
     }
@@ -748,12 +729,12 @@ fn ch_settle(caller20: u64, inp: u64, n: u64) -> u64 {
     let payer = ch_payer(inp);
     let payee = ch_payee(inp);
     if gas_tempo >= Fork.T12 {
-        r = ch_payout(tok, payee, delta, ch_rps(payer), payer);
+        r = ch_payout(tok, payee, delta, ch_rps(payer), payer, 1);
         if r != NP_OK {
             return r;
         }
         ch_put96(20, cum);
-        r = np_sstore(ch_a, ch_sk, ch_st);
+        r = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
         if r != NP_OK {
             return r;
         }
@@ -763,7 +744,7 @@ fn ch_settle(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         ch_put96(20, cum);
-        r = np_sstore(ch_a, ch_sk, ch_st);
+        r = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
         if r != NP_OK {
             return r;
         }
@@ -781,7 +762,7 @@ fn ch_settle(caller20: u64, inp: u64, n: u64) -> u64 {
     return r;
 }
 
-fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
+@span(raw, n) fn ch_close(caller20: u64, inp: u64, raw: u64, n: u64) -> u64 {
     let r = ch_prologue(inp);
     if r != NP_OK {
         return r;
@@ -805,7 +786,7 @@ fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(CH_E_EXCEEDS);
     }
     if w_gt(cap, set) {
-        r = ch_voucher(inp, ch_raw, n, 9, np_arg(inp, 7));
+        r = ch_voucher(inp, raw, n, 9, np_arg(inp, 7));
         if r != NP_OK {
             return r;
         }
@@ -847,13 +828,13 @@ fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_rev(CH_E_INVALID_TOKEN);
     }
     if w_is_zero(delta) == 0 {
-        r = ch_payout(tok, payee, delta, ch_rps(payer), payer);
+        r = ch_payout(tok, payee, delta, ch_rps(payer), payer, 1);
         if r != NP_OK {
             return r;
         }
     }
     if w_is_zero(refund) == 0 {
-        r = ch_payout(tok, payer, refund, ch_a, 0);
+        r = ch_payout(tok, payer, refund, bufaddr(ch_ab), bufaddr(ch_ab), 0);
         if r != NP_OK {
             return r;
         }
@@ -884,7 +865,7 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
         return np_rev(CH_E_NOT_PAYER);
     }
     let at = ch_close_at();
-    if at == 0 || load64(np_env + BE_TIMESTAMP) < at + CH_GRACE {
+    if at == 0 || np_now < wadd(at, CH_GRACE) {          // at < 2^32: no wrap
         return np_rev(CH_E_NOT_READY);
     }
     let dep = np_tw(51);
@@ -915,7 +896,7 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
         if np_is_tip20(tok) == 0 {
             return np_rev(CH_E_INVALID_TOKEN);
         }
-        r = ch_payout(tok, payer, refund, ch_a, 0);
+        r = ch_payout(tok, payer, refund, bufaddr(ch_ab), bufaddr(ch_ab), 0);
         if r != NP_OK {
             return r;
         }
@@ -927,7 +908,7 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
     return ch_closed_ev(payer, ch_payee(inp), set, refund);
 }
 
-// State words (settled, deposit, closeRequestedAt) of ch_st at out.
+// State words (settled, deposit, closeRequestedAt) of bufaddr(ch_stb) at out.
 @total @span(out, 96) fn ch_state_out(out: u64) -> u64 {
     hd_zero(out, 96);
     hd_copy(out + 20, bufaddr(ch_stb) + 20, 12);
@@ -949,17 +930,17 @@ const CH_E_NO_CTX = 0x102f04a9;
 const CH_E_EXISTS = 0x0ec0f149;
 const CH_CODEBUG = 0;     // 1: CO/COR lines per open (tests/node/chan)
 
-var ch_ow: u64;          // 7 id words (224) + event data (192)
+var ch_ow: [u8; 416];    // 7 id words (224) + event data (192)
 
-// write_channel_state_spending_credit(payer, ch_id slot ch_sk, ch_st).
+// write_channel_state_spending_credit(payer, bufaddr(ch_idb) slot bufaddr(ch_skb), bufaddr(ch_stb)).
 fn ch_write_spending(payer20: u64) -> u64 {
     if gas_tempo < Fork.T7 {
-        return np_sstore(ch_a, ch_sk, ch_st);
+        return np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
     }
     let k = ch_bw(18);
     hd_map(k, payer20, 20, 1);
     let v = ch_bw(19);
-    let r = np_sload(ch_a, k, v);
+    let r = np_sload(bufaddr(ch_ab), k, v);
     if r != NP_OK {
         return r;
     }
@@ -969,33 +950,33 @@ fn ch_write_spending(payer20: u64) -> u64 {
     }
     let cur = np_be(v + 24, 8);
     if cur == 0 {
-        return np_sstore(ch_a, ch_sk, ch_st);
+        return np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
     }
     hd_zero(v, 32);
-    r = np_sstore(ch_a, k, v);
+    r = np_sstore(bufaddr(ch_ab), k, v);
     if r != NP_OK {
         return r;
     }
     // with_budget(self, cur, write): Direct with budget cur, measure, Preserve
-    r = tlg_storage_credits_do_set_budget(ch_a, cur);
+    r = tlg_storage_credits_do_set_budget(bufaddr(ch_ab), cur);
     if r != NP_OK {
         return r;
     }
-    r = tlg_storage_credits_read_credits(ch_a);
+    r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
     if r != NP_OK {
         return r;
     }
     let before = tlg_storage_credits_rd_credits;
-    let wr = np_sstore(ch_a, ch_sk, ch_st);
+    let wr = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
     if wr == NP_OOG {
         return wr;
     }
-    r = tlg_storage_credits_read_credits(ch_a);
+    r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
     if r != NP_OK {
         return r;
     }
     let after = tlg_storage_credits_rd_credits;
-    r = tlg_storage_credits_do_end_budget(ch_a);
+    r = tlg_storage_credits_do_end_budget(bufaddr(ch_ab));
     if r != NP_OK {
         return r;
     }
@@ -1034,10 +1015,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
         return np_rev(CH_E_ZERO_DEPOSIT);
     }
     // ensure_voucher_signer_active(authorizedSigner, else msg_sender)
-    let sg = signer;
-    if hd_iszero(sg, 20) {
-        sg = caller20;
-    }
+    let sg = ch_signer_or(signer, caller20);
     r = np_retired_root(sg);
     if r != NP_OK {
         return r;
@@ -1054,7 +1032,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
     if hd_iszero(ctx, 32) {
         return np_rev(CH_E_NO_CTX);
     }
-    let w = ch_ow;
+    let w = bufaddr(ch_ow);
     hd_zero(w, 12);
     hd_copy(w + 12, caller20, 20);
     hd_copy(w + 32, np_arg(inp, 0), 32);
@@ -1079,18 +1057,18 @@ fn ch_write_spending(payer20: u64) -> u64 {
         np_bal_slot(bk, caller20);
         let bv = ch_bw(14);
         w_to_be(bv, 0, sx_ent(hd_ent(tok, bk)) + 40);
-        put(67); put(79); put(32); put_num(load64(np_env + BE_NUMBER)); put(32);
+        put(67); put(79); put(32); put_num(load64(hd_envp() + BE_NUMBER)); put(32);
         hd_phex(tok, 20); put(32); hd_phex(caller20, 20); put(32);
-        hd_phex(ch_sk, 32); put(32); hd_phex(bk, 32); put(32);
+        hd_phex(bufaddr(ch_skb), 32); put(32); hd_phex(bk, 32); put(32);
         hd_phex(np_arg(inp, 3), 32); put(32); hd_phex(bv, 32); put(10);
     }
     if ch_exists() {
         return np_rev(CH_E_EXISTS);
     }
     let tk = ch_bw(16);
-    hd_map(tk, ch_id, 32, 2);
+    hd_map(tk, bufaddr(ch_idb), 32, 2);
     let tv = ch_bw(17);
-    r = np_tload(ch_a, tk, tv);
+    r = np_tload(bufaddr(ch_ab), tk, tv);
     if r != NP_OK {
         return r;
     }
@@ -1111,7 +1089,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        r = ch_crt(tok, caller20, ch_a, dep, caller20);
+        r = ch_crt(tok, caller20, bufaddr(ch_ab), dep, caller20);
         if r != NP_OK {
             return r;
         }
@@ -1130,15 +1108,15 @@ fn ch_write_spending(payer20: u64) -> u64 {
         }
         // system_transfer_from(self, payer, deposit); the reserve is on the
         // T5+ implicit approval list
-        r = np_t20_sys_move(tok, caller20, ch_a, dep);
+        r = np_t20_sys_move(tok, caller20, bufaddr(ch_ab), dep);
         if r != NP_OK {
             return r;
         }
     }
-    hd_zero(ch_st, 32);
+    hd_zero(bufaddr(ch_stb), 32);
     ch_put96(8, dep);
     if gas_tempo >= Fork.T12 {
-        store8(ch_st + 3, 1);
+        store8(bufaddr(ch_stb) + 3, 1);
     }
     r = ch_write_spending(caller20);
     if r != NP_OK {
@@ -1146,12 +1124,12 @@ fn ch_write_spending(payer20: u64) -> u64 {
     }
     hd_zero(tv, 31);
     store8(tv + 31, 1);
-    r = np_tstore(ch_a, tk, tv);
+    r = np_tstore(bufaddr(ch_ab), tk, tv);
     if r != NP_OK {
         return r;
     }
     // ChannelOpened(id, payer, payee; operator, token, signer, salt, hash, deposit)
-    let d = ch_ow + 224;
+    let d = bufaddr(ch_ow) + 224;
     hd_copy(d, np_arg(inp, 1), 32);
     hd_copy(d + 32, np_arg(inp, 2), 32);
     hd_copy(d + 64, np_arg(inp, 5), 32);
@@ -1162,7 +1140,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    return np_ret32(ch_id);
+    return np_ret32(bufaddr(ch_idb));
 }
 
 // ---- dispatch ------------------------------------------------------------------
@@ -1171,10 +1149,11 @@ fn ch_write_spending(payer20: u64) -> u64 {
 // (pc_lg_tip20_channel_reserve_node.tl, examples/precompiles/
 // tip20_channel_reserve_node.tl) does not run: it has charged the input,
 // checked the selector's ABI and found sel none of its own.
-fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@span(caller20, 20, inp, n) fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     ch_init();
     let r = NP_OK;
-    inp = ch_canon(inp, n, sel);
+    let raw = inp;
+    let ci = ch_canon(raw, n, sel);
     if sel == 0xdc48471e || sel == 0x675402e5 || sel == 0x97fb5104 || sel == 0x73b57f74 || sel == 0x41e2c664 {
         let na = 7;
         if sel == 0xdc48471e { na = 8; }
@@ -1186,21 +1165,21 @@ fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         // the whole call decodes before anything runs: the voucher
         // signature's bytes (settle head 8, close head 9) too, even when
         // close skips the voucher
-        if sel == 0x97fb5104 && np_arg_bytes(ch_raw, n, 8) == 0 {
+        if sel == 0x97fb5104 && np_arg_bytes(raw, n, 8) == 0 {
             return np_rev_empty();
         }
-        if sel == 0x73b57f74 && np_arg_bytes(ch_raw, n, 9) == 0 {
+        if sel == 0x73b57f74 && np_arg_bytes(raw, n, 9) == 0 {
             return np_rev_empty();
         }
         let ms = np_mut();
         if ms != NP_OK {
             return ms;
         }
-        if sel == 0xdc48471e { return ch_top_up(caller20, inp); }
-        if sel == 0x675402e5 { return ch_request_close(caller20, inp); }
-        if sel == 0x97fb5104 { return ch_settle(caller20, inp, n); }
-        if sel == 0x73b57f74 { return ch_close(caller20, inp, n); }
-        return ch_withdraw(caller20, inp);
+        if sel == 0xdc48471e { return ch_top_up(caller20, ci); }
+        if sel == 0x675402e5 { return ch_request_close(caller20, ci); }
+        if sel == 0x97fb5104 { return ch_settle(caller20, ci, raw, n); }
+        if sel == 0x73b57f74 { return ch_close(caller20, ci, raw, n); }
+        return ch_withdraw(caller20, ci);
     }
     if sel == 0xedc53b00 {
         // open(payee, operator, token, deposit, salt, authorizedSigner), all forks
@@ -1211,10 +1190,10 @@ fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        r = ch_open(caller20, inp);
+        r = ch_open(caller20, ci);
         if CH_CODEBUG == 1 && r == NP_REV {
             // "COR <block> <revert selector>" (tests/node/chan)
-            put(67); put(79); put(82); put(32); put_num(load64(np_env + BE_NUMBER)); put(32);
+            put(67); put(79); put(82); put(32); put_num(load64(hd_envp() + BE_NUMBER)); put(32);
             hd_phex(np_o(), 4); put(10);
         }
         return r;
@@ -1224,7 +1203,7 @@ fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 7) == 0 {
             return np_rev_empty();
         }
-        r = ch_compute_id(inp);
+        r = ch_compute_id(ci);
         if r != NP_OK {
             return r;
         }
@@ -1233,7 +1212,11 @@ fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             return r;
         }
         let npo1 = np_o();
-        hd_copy(npo1, ch_d(inp, 0), 224);
+        let j = 0;
+        while j < 7 fuel 7 {
+            hd_copy(npo1 + 32 * j, np_arg(ci, j), 32);
+            j = j + 1;
+        }
         ch_state_out(npo1 + 224);
         np_out_len = 320;
         return NP_OK;
@@ -1243,11 +1226,11 @@ fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 7) == 0 {
             return np_rev_empty();
         }
-        r = ch_compute_id(inp);
+        r = ch_compute_id(ci);
         if r != NP_OK {
             return r;
         }
-        return np_ret32(ch_id);
+        return np_ret32(bufaddr(ch_idb));
     }
     if sel == 0xf698da25 {
         // domainSeparator()
@@ -1262,7 +1245,7 @@ fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        r = ch_digest(np_arg(inp, 0), np_arg(inp, 1), ch_bw(31));
+        r = ch_digest(np_arg(ci, 0), np_arg(ci, 1), ch_bw(31));
         if r != NP_OK {
             return r;
         }
@@ -1270,30 +1253,41 @@ fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0xd1f4cda2 {
         // getChannelStatesBatch(bytes32[]) -> ChannelState[] (3 words each)
-        if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+        if np_need(n, 1) == 0 || hd_iszero(np_arg(raw, 0), 24) == 0 {
             return np_rev_empty();
         }
-        let off = np_be(np_arg(inp, 0) + 24, 8);
-        if off > n - 4 || n - 4 - off < 32 || hd_iszero(inp + 4 + off, 24) == 0 {
+        if n < 36 {
+            return np_rev_empty();               // np_need(n, 1): n >= 36
+        }
+        let off = np_be(np_arg(raw, 0) + 24, 8);
+        if off > n - 4 {
             return np_rev_empty();
         }
-        let cnt = np_be(inp + 4 + off + 24, 8);
-        if cnt > (n - 4 - off - 32) / 32 {
+        let rem = wsub(n - 4, off);             // off <= n - 4: no wrap
+        if rem < 32 {
             return np_rev_empty();
         }
-        if 64 + 96 * cnt > NP_OUTCAP {
+        let ap = mem_sl(raw, n, 4 + off, 32);       // the array's length word
+        if hd_iszero(ap, 24) == 0 {
+            return np_rev_empty();
+        }
+        let cnt = np_be(ap + 24, 8);
+        if cnt > wsub(rem, 32) / 32 {
+            return np_rev_empty();
+        }
+        if cnt > (NP_OUTCAP - 64) / 96 {
             // past the output buffer: unreachable, 174763+ ids need ~5.6 MB
             // of calldata and 17M+ gas of warm SLOADs, above the per-tx gas cap
             return np_uns(88);
         }
         let i = 0;
         while i < cnt fuel 174763 {             // NP_OUTCAP / 96 + 1
-            hd_copy(ch_id, inp + 4 + off + 32 + 32 * i, 32);
+            hd_copy(bufaddr(ch_idb), mem_sl(raw, n, 4 + off + 32 + 32 * i, 32), 32);
             r = ch_load();
             if r != NP_OK {
                 return r;
             }
-            ch_state_out(np_o() + 64 + 96 * i);
+            ch_state_out(mem_sl(np_o(), NP_OUTCAP, 64 + 96 * i, 96));
             i = i + 1;
         }
         let npo2 = np_o();
@@ -1305,5 +1299,3 @@ fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     return np_unknown_sel(sel);
 }
-
-@legacy;
