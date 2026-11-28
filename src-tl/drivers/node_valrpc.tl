@@ -32,7 +32,7 @@
 // differs from the block after the first, the parent hash being in state
 // by EIP-2935) and one summary line.
 
-var wv: [u8; 512] = "valrpc blocks proposed propose_ok same_txs same_receipts same_state txs_input txs_built committed commit_fail rpc_sink rpc_del rpc_blocks mp_in mp_dup mp_inc mp_bad mp_seen mp_strike own_blocks extra_proposals rx_kept rx_again ";
+var wv: [u8; 512] = "valrpc blocks proposed propose_ok same_txs same_receipts same_state txs_input txs_built committed commit_fail rpc_sink rpc_del rpc_blocks mp_in mp_dup mp_inc mp_bad mp_seen mp_strike own_blocks extra_proposals rx_kept rx_again hx_keep hx_hit ";
 var vargs: [u8; 32];
 var mode: u64;
 var pout: u64;
@@ -88,6 +88,32 @@ fn put0x(a: u64, n: u64) -> u64 {
     return 0;
 }
 
+// The pool after block num finalized: "mp <num> live= seen= inc= lx="
+// (lx: the xor of its live entries' hash keys), which tests/node/val_rpc
+// compares with TL_FIN_HX on and off (node/pr_hx.tl).
+fn mp_state(num: u64) -> u64 {
+    let x = 0;
+    let s = 0;
+    while s < MP_N fuel MP_N {
+        if mp_st[s] != MP_FREE {
+            x = x ^ load64(mp_h + s * 32);
+        }
+        s = s + 1;
+    }
+    put('m'); put('p'); put(' ');
+    put_num(num);
+    put(' '); put('l'); put('i'); put('v'); put('e'); put('=');
+    put_num(mp_live);
+    put(' '); put('s'); put('e'); put('e'); put('n'); put('=');
+    put_num(mp_n_seen);
+    put(' '); put('i'); put('n'); put('c'); put('=');
+    put_num(mp_inc_n);
+    put(' '); put('l'); put('x'); put('=');
+    put_num(x);
+    put(10);
+    return 0;
+}
+
 // Commits the kept block with digest d (verified first). 1 when it is the tip.
 fn commit(d: u64, num: u64) -> u64 {
     if vt_node_verify(bufaddr(vt_tip), d) != 1 {
@@ -95,6 +121,7 @@ fn commit(d: u64, num: u64) -> u64 {
         return 0;
     }
     vt_node_finalized(d, 0, num, 0, 0);
+    mp_state(num);
     if mem_eq(bufaddr(vt_tip), d, 32) == 0 {
         n_cfail = n_cfail + 1;
         return 0;
@@ -386,6 +413,8 @@ fn main() -> u64 {
     kv(21, n_extra);
     kv(22, vt_n_rxhit);
     kv(23, vt_n_rx);
+    kv(24, vt_n_hxkeep);
+    kv(25, mp_n_hxhit);
     put(10);
     flush();
     return 0;
