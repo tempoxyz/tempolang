@@ -79,8 +79,8 @@ fn prestate_bloat_account(addr20: u64, nonce: u64, bal32: u64, ch32: u64, cc32: 
     if a != 0 {
         sf_bl_wipe(a);
     }
-    st_keccak256(addr20, 20, sf_tmp);
-    a = st_load_acct(addr20, sf_tmp, nonce, bal32, ch32);
+    st_keccak256(addr20, 20, bufaddr(sf_tmp));
+    a = st_load_acct(addr20, bufaddr(sf_tmp), nonce, bal32, ch32);
     if a == ST_FULL {
         return SB_E_FULL;
     }

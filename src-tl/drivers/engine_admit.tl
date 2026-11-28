@@ -163,7 +163,7 @@ const EA_PC = 1048576;
 @trusted("the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted)") fn eal_state_account(a20: u64, bal32: u64, ch32: u64) -> u64 { return state_account(a20, bal32, ch32); }
 @trusted("the state front's state_set_account of the 20 bytes at a20, the 32-byte bal32 and codehash32 (@legacy or trusted)") fn eal_state_set_account(a20: u64, nonce: Nonce, bal32: u64, ch32: u64) -> u64 { return state_set_account(a20, nonce, bal32, ch32); }
 @trusted("node/state_full.tl's state_root into the 32 bytes at out32 (@legacy, not checked yet)") fn eal_state_root(out32: u64) -> u64 { return state_root(out32); }
-@trusted("node/state_full.tl's prestate_reset (@legacy, not checked yet)") fn eal_prestate_reset() -> u64 { return prestate_reset(); }
+fn eal_prestate_reset() -> u64 { return prestate_reset(); }
 @trusted("node/state_full.tl's prestate_account of the 20 bytes at a20, the 32-byte bal32 and code_len bytes of code (@legacy, not checked yet)") fn eal_prestate_account(a20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 { return prestate_account(a20, bal32, nonce, code, code_len); }
 @trusted("node/state_full.tl's prestate_slot of the 20 bytes at a20 and 32-byte key32 and val32 (@legacy, not checked yet)") fn eal_prestate_slot(a20: u64, key32: u64, val32: u64) -> u64 { return prestate_slot(a20, key32, val32); }
 

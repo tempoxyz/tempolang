@@ -74,25 +74,27 @@ const SF_OV_MAX = 1024;
 const SF_REC = 240;           // kind, rec, before (nonce, exists, balance 32, code hash 32, commitment 32), after (same)
 const SF_SIDE = 112;          // one side of a record
 const SF_POOL = 4294967296;   // record pool bytes (mmap, touched as used)
+const SF_PREC = 17895697;     // records the pool holds: SF_POOL / SF_REC
 const SF_SET = 8388608;       // capture set cells (>= 2 * journal cap)
+const SF_SETB = 67108864;     // its bytes, of keys and of epochs: 8 * SF_SET
 
 var sf_ready: u64;
 var sf_gen: u64;              // 1 until the genesis alloc is sealed
 var sf_gen_n: u64;            // accounts loaded from it
-var sf_tmp: u64;
+var sf_tmp: [u8; 256];
 @range(140737488355328) var sf_pool: u64;
 var sf_pn: u64;               // records used
 var sf_ov_live: [u8; SF_OV_MAX];
 var sf_ov_par: [u64; SF_OV_MAX];
 var sf_ov_rs: [u64; SF_OV_MAX];
 var sf_ov_rn: [u64; SF_OV_MAX];
-var sf_ov_dig: u64;           // 32 per overlay
-var sf_path: [u64; SF_OV_MAX];
-var sf_depth: u64;
-var sf_tp: [u64; SF_OV_MAX];
+var sf_ov_dig: [u8; 32768];   // 32 per overlay (32 * SF_OV_MAX)
+@range(SF_OV_MAX - 1) var sf_path: [u64; SF_OV_MAX];
+@range(SF_OV_MAX) var sf_depth: u64;
+@range(SF_OV_MAX - 1) var sf_tp: [u64; SF_OV_MAX];
 var sf_open: u64;
 var sf_open_par: u64;
-var sf_head: u64;             // 32
+var sf_head: [u8; 32];
 var sf_set_key: u64;          // capture set: record pointers
 var sf_set_ep: u64;           // capture set: epoch of each cell
 var sf_epoch: u64;
@@ -120,30 +122,103 @@ var sf_n_tclean: u64;         // positionings that kept the root (stats)
 
 // Record i of the pool; past SF_POOL halts (92) like the filing that fills it.
 @total @span(return, SF_REC) fn sf_rec(i: u64) -> u64 {
-    if sf_pool == 0 || i >= SF_POOL / SF_REC {
+    if sf_pool == 0 || i >= SF_PREC {
         exit(92);
         return bufaddr(sfh_zrec);
     }
     return sf_pool + SF_REC * i;
 }
 
+// ---- store/state.tl (the store lane's, @legacy; not checked yet) ----
+// This file reaches state.tl's records, journal and dirty lists, and the
+// state.tl functions that are not checked, only through these @trusted
+// leaves; everything else here is checked.
+
+@trusted("e is a store/state.tl account record: a nonzero st_aget, st_amk or st_load_acct result (ST_FULL is 0), the record word of a kind-1 journal record or overlay record, or a slot record's ST_S_ACCT; ST_A_SIZE bytes of st_aslab's mapping, never unmapped") @span(return, ST_A_SIZE) fn sfa(e: u64) -> u64 { return e; }
+@trusted("e is a store/state.tl slot record: a nonzero st_smk, st_snew, st_load_slot or table cell result (ST_FULL is 0), a nonzero ST_A_SLOTS or ST_S_NEXT link, or the record word of a kind-2 journal record or overlay record; ST_S_SIZE bytes of st_sslab's mapping, never unmapped") @span(return, ST_S_SIZE) fn sfs(e: u64) -> u64 { return e; }
+@trusted("store/state.tl's journal record j: ST_J_REC bytes of st_j's mapping (ST_J_CAP records, never unmapped); halts unless j < st_jn <= ST_J_CAP") @span(return, ST_J_REC) fn sfj(j: u64) -> u64 {
+    if j >= st_jn || j >= ST_J_CAP {
+        exit(93);
+    }
+    return st_j + ST_J_REC * j;
+}
+@trusted("e is a nonzero st_cent result: a store/state.tl code entry, ST_C_SIZE bytes of its code entry slab, never unmapped") @span(return, ST_C_SIZE) fn sfc(e: u64) -> u64 { return e; }
+@trusted("ec is a code entry (sfc): word 32 points at its code, the word 40 bytes st_cnew_ent or st_load_code reserved for it in the code byte slab; halts unless len is word 40") @span(ec, ST_C_SIZE, return, len) fn sf_cdata(ec: u64, len: u64) -> u64 {
+    if load64(ec + 40) != len {
+        exit(93);
+    }
+    return load64(ec + 32);
+}
+@trusted("store/state.tl's st_init (@legacy, not checked yet)") fn sfx_init() -> u64 { return st_init(); }
+@trusted("store/state.tl's st_aget of the 20 bytes at addr20 (@legacy, not checked yet): 0 or the account record") fn sfx_aget(addr20: u64) -> u64 { return st_aget(addr20); }
+@trusted("store/state.tl's st_amk of the 20 bytes at addr20 (@legacy, not checked yet): the account record, 0 when the slab is full") fn sfx_amk(addr20: u64) -> u64 { return st_amk(addr20); }
+@trusted("store/state.tl's st_smk of account record a and the 32 bytes at slot32 (@legacy, not checked yet): the slot record, 0 when the slab is full") fn sfx_smk(a: u64, slot32: u64) -> u64 { return st_smk(a, slot32); }
+@trusted("store/state.tl's st_skey and st_sfind (@legacy, not checked yet): the slot table cell of account record a and the 32 bytes at key32, made when absent; the record it holds (0: none) stored at the 8-byte span out") @span(out, 8) fn sfx_scell(a: u64, key32: u64, out: u64) -> u64 {
+    let c = st_sfind(st_skey(a, key32), 1);
+    store64(out, load64(c));
+    return c;
+}
+@trusted("store/state.tl's st_snew of account record a, the 32 bytes at key32 and sfx_scell's cell c (@legacy, not checked yet): the new slot record, 0 when the slab is full") fn sfx_snew(a: u64, key32: u64, c: u64) -> u64 { return st_snew(a, key32, c); }
+@trusted("store/state.tl's st_probe of the code table (st_ctab's st_ccap words) for the 32 bytes at ch32 (@legacy, not checked yet): its cell index, for st_cent") fn sfx_cprobe(ch32: u64) -> u64 { return st_probe(st_ctab, st_ccap, ch32, 32); }
+@trusted("store/state.tl's st_cnew_ent of the 32 bytes at ch32, len and cell h (@legacy, not checked yet), its len code bytes copied from src: 0 when the code slabs are full") @span(ch32, 32, src, len) fn sfx_cnew(ch32: u64, len: u64, h: u64, src: u64) -> u64 {
+    let e = st_cnew_ent(ch32, len, h);
+    if e != ST_FULL {
+        rlp_copy(load64(e + 32), src, len);
+    }
+    return e;
+}
+@trusted("store/state.tl's st_dirty_a of account record a (@legacy, not checked yet)") fn sfx_dirty_a(a: u64) -> u64 { return st_dirty_a(a); }
+@trusted("store/state.tl's st_dirty_s of slot record s (@legacy, not checked yet)") fn sfx_dirty_s(s: u64) -> u64 { return st_dirty_s(s); }
+@trusted("store/state.tl's st_jacct of account record a (@legacy, not checked yet)") fn sfx_jacct(a: u64) -> u64 { return st_jacct(a); }
+@trusted("store/state.tl's st_jslot of slot record s (@legacy, not checked yet)") fn sfx_jslot(s: u64) -> u64 { return st_jslot(s); }
+@trusted("store/state.tl's bk_state_begin_block, linked as st_begin_one (@legacy, not checked yet): parent_root32 is 0 or 32 bytes") fn sfx_begin(number: u64, parent_root32: u64) -> u64 { return st_begin_one(number, parent_root32); }
+@trusted("store/state.tl's state_root into the 32 bytes at out32 (@legacy, not checked yet)") @span(out32, 32) fn sfx_root(out32: u64) -> u64 { return state_root(out32); }
+@trusted("store/state.tl's bk_state_commit, linked as st_commit_one (@legacy, not checked yet)") fn sfx_commit() -> u64 { return st_commit_one(); }
+@trusted("store/state.tl's bk_state_abort (@legacy, not checked yet)") fn sfx_abort() -> u64 { return bk_state_abort(); }
+@trusted("store/state.tl's st_eq of n bytes at a and b (@legacy, not checked yet); the callers pass 32-byte digests and roots, n <= 112") fn sfx_eq(a: u64, b: u64, n: u64) -> u64 { return st_eq(a, b, n); }
+@trusted("store/state.tl's st_load_acct of the 20 bytes at addr20 and the 32 bytes at hkey32, bal32 and ch32 (@legacy, not checked yet): the record, 0 when the slab is full") fn sfx_load_acct(addr20: u64, hkey32: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 { return st_load_acct(addr20, hkey32, nonce, bal32, ch32); }
+@trusted("store/state.tl's st_load_slot of account record a and the 32 bytes at slot32, hslot32 and val32 (@legacy, not checked yet): the record, 0 when the slab is full") fn sfx_load_slot(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 { return st_load_slot(a, slot32, hslot32, val32); }
+@trusted("store/state.tl's st_load_code for the 32 bytes at ch32 and len (@legacy, not checked yet), the len bytes at code copied to its entry: 0 when full") @span(ch32, 32, code, len) fn sfx_load_code(ch32: u64, len: u64, code: u64) -> u64 {
+    let d = st_load_code(ch32, len);
+    if d != 0 {
+        rlp_copy(d, code, len);
+    }
+    return d;
+}
+@trusted("store/state.tl's st_load_done (@legacy, not checked yet)") fn sfx_load_done(number: u64) -> u64 { return st_load_done(number); }
+@trusted("the store backend's st_back (drivers/state_kv_stub.tl, node/state_disk.tl or node/state_disk2.tl; @legacy in the disk builds, not checked yet)") fn sfx_back(op: u64, x: u64, y: u64, z: u64) -> u64 { return st_back(op, x, y, z); }
+@trusted("store/state.tl's st_ahead over the base mapping of cap bytes (@legacy, not checked yet)") fn sfx_ahead(base: u64, cap: u64, off: u64, pc: u64) -> u64 { return st_ahead(base, cap, off, pc); }
+@trusted("store/state.tl's st_pop_tabs (@legacy, not checked yet)") fn sfx_pop_tabs() -> u64 { return st_pop_tabs(); }
+@trusted("the build's sb_store_load of the NUL-terminated path (node/store_load_stub.tl, node/store_load.tl, node/state_disk.tl or node/state_disk2.tl; @legacy in most, not checked yet)") fn sfx_store_load(path: u64) -> u64 { return sb_store_load(path); }
+@trusted("store/state.tl's dirty lists: st_da and st_ds hold st_dan and st_dsn record pointers (st_dirty_a, st_dirty_s: account and slot records), whose ST_A_DIRTY and ST_S_DIRTY marks are cleared; then both lists are empty") fn state_dirty_drop() -> u64 {
+    let i = 0;
+    while i < st_dan fuel 1099511627776 {
+        store64(load64(st_da + 8 * i) + ST_A_DIRTY, 0);
+        i = i + 1;
+    }
+    st_dan = 0;
+    i = 0;
+    while i < st_dsn fuel 1099511627776 {
+        store64(load64(st_ds + 8 * i) + ST_S_DIRTY, 0);
+        i = i + 1;
+    }
+    st_dsn = 0;
+    return 0;
+}
+
 @once fn sf_init() -> u64 {
     if sf_ready == 1 {
         return 0;
     }
-    st_init();
-    sf_tmp = arena_alloc(256);
+    sfx_init();
     sf_pool = nd_mmap(SF_POOL);
-    sf_ov_dig = arena_alloc(32 * SF_OV_MAX);
-    sf_head = arena_alloc(32);
-    st_zero32(sf_head);
-    sf_set_key = mmap(8 * SF_SET);
-    sf_set_ep = mmap(8 * SF_SET);
+    sf_set_key = nd_mmap(SF_SETB);
+    sf_set_ep = nd_mmap(SF_SETB);
     // only the committer's bk_state_commit and ovl_seal touch the capture
     // set: the TL_PAR workers' forks leave it out, so its pages stay
     // writable (no copy-on-write fault per random cell)
-    mm_fork_add(sf_set_key, 8 * SF_SET);
-    mm_fork_add(sf_set_ep, 8 * SF_SET);
+    mm_fork_add(sf_set_key, SF_SETB);
+    mm_fork_add(sf_set_ep, SF_SETB);
     sf_gen = 1;
     sf_ready = 1;
     return 0;
@@ -156,11 +231,11 @@ fn prestate_reset() -> u64 {
     if st_in_block == 1 && sf_open == 0 {
         // a block the driver neither committed nor aborted (an unavailable
         // seam after bk_state_begin_block): drop it so the next can open
-        bk_state_abort();
+        sfx_abort();
     }
     if sf_gen == 1 && sf_gen_n > 0 {
         let t0 = sf_ms();
-        st_load_done(0);
+        sfx_load_done(0);
         sf_gen = 0;
         sf_al_seal();
         sf_bl_seal = wsub(sf_ms(), t0);
@@ -168,43 +243,44 @@ fn prestate_reset() -> u64 {
     return 0;
 }
 
-fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 {
     sf_init();
     if sf_gen == 0 {
         return 0;
     }
-    let hk = sf_tmp;
-    let ch = sf_tmp + 32;
+    let hk = bufaddr(sf_tmp);
+    let ch = hk + 32;
     st_keccak256(addr20, 20, hk);
     st_keccak256(code, code_len, ch);
-    if code_len > 0 {
-        let d = st_load_code(ch, code_len);
-        if d == 0 {
-            exit(90);
-        }
-        rlp_copy(d, code, code_len);
-    }
-    if st_load_acct(addr20, hk, nonce, bal32, ch) == 0 {
+    if code_len > 0 && sfx_load_code(ch, code_len, code) == 0 {
         exit(90);
     }
-    sf_gen_n = sf_gen_n + 1;
+    if sfx_load_acct(addr20, hk, nonce, bal32, ch) == 0 {
+        exit(90);
+    }
+    sf_gen_n = wadd(sf_gen_n, 1);
     return 0;
 }
 
-fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
+@span(addr20, 20, key32, 32, val32, 32) fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
     sf_init();
     if sf_gen == 0 {
         return 0;
     }
-    let a = st_aget(addr20);
+    let t = bufaddr(sf_tmp);
+    let a = sfx_aget(addr20);
     if a == 0 {
-        st_keccak256(addr20, 20, sf_tmp);
-        a = st_load_acct(addr20, sf_tmp, 0, sf_tmp + 64, st_kempty);
-        st_zero32(a + ST_A_BAL);
-        sf_gen_n = sf_gen_n + 1;
+        st_keccak256(addr20, 20, t);
+        let n = sfx_load_acct(addr20, t, 0, t + 64, st_kempty);
+        if n == 0 {
+            exit(90);
+        }
+        st_zero32(sfa(n) + ST_A_BAL);
+        sf_gen_n = wadd(sf_gen_n, 1);
+        a = n;
     }
-    st_keccak256(key32, 32, sf_tmp + 32);
-    if st_load_slot(a, key32, sf_tmp + 32, val32) == 0 {
+    st_keccak256(key32, 32, t + 32);
+    if sfx_load_slot(a, key32, t + 32, val32) == 0 {
         exit(90);
     }
     return 0;
@@ -235,43 +311,52 @@ fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
     let parent_root32 = sf_parent_root(number, parent_root32_in);
     if st_in_block == 0 {
         sf_blk_first = number;
-        return st_begin_one(number, parent_root32);
+        return sfx_begin(number, parent_root32);
     }
     if parent_root32 != 0 {
-        state_root(sf_tmp + 128);
-        if st_eq(sf_tmp + 128, parent_root32, 32) == 0 {
+        let t = bufaddr(sf_tmp) + 128;
+        sfx_root(t);
+        if sfx_eq(t, parent_root32, 32) == 0 {
             return IF_INVALID;
         }
     }
     st_number = number;
-    sf_stacked = sf_stacked + 1;
+    sf_stacked = wadd(sf_stacked, 1);
     return IF_OK;
 }
 
 // ---- existence ----
 
 fn bk_state_exists(addr20: u64) -> u64 {
-    let a = st_aget(addr20);
+    let a = sfx_aget(addr20);
     if a == 0 {
         return 0;
     }
-    return load64(a + ST_A_EXISTS);
+    let e = sfa(a);
+    return load64(e + ST_A_EXISTS);
 }
 
 fn bk_state_has_storage(addr20: u64) -> u64 {
-    let a = st_aget(addr20);
-    if a == 0 || load64(a + ST_A_EXISTS) == 0 {
+    let a0 = sfx_aget(addr20);
+    if a0 == 0 {
+        return 0;
+    }
+    let a = sfa(a0);
+    if load64(a + ST_A_EXISTS) == 0 {
         return 0;
     }
     if st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
-        st_back(ST_BK_LOADALL, a, 0, 0);
+        sfx_back(ST_BK_LOADALL, a, 0, 0);
     }
     let s = load64(a + ST_A_SLOTS);
-    while s != 0 fuel 1099511627776 {
-        if st_is_zero32(s + ST_S_VAL) == 0 {
+    let n = 0;
+    while s != 0 && n < 1099511627776 fuel 1099511627776 {
+        let r = sfs(s);
+        if st_is_zero32(r + ST_S_VAL) == 0 {
             return 1;
         }
-        s = load64(s + ST_S_NEXT);
+        s = load64(r + ST_S_NEXT);
+        n = n + 1;
     }
     return 0;
 }
@@ -281,7 +366,7 @@ fn bk_state_has_storage(addr20: u64) -> u64 {
 fn sf_find(d32: u64) -> u64 {
     let i = 0;
     while i < SF_OV_MAX fuel SF_OV_MAX {
-        if sf_ov_live[i] == 1 && st_eq(sf_ov_dig + 32 * i, d32, 32) == 1 {
+        if sf_ov_live[i] == 1 && sfx_eq(bufaddr(sf_ov_dig) + 32 * i, d32, 32) == 1 {
             return i;
         }
         i = i + 1;
@@ -291,36 +376,42 @@ fn sf_find(d32: u64) -> u64 {
 
 // Writes one side (0 before, 1 after) of record r back to its table record.
 @span(r, SF_REC) @pre(side <= 1) fn sf_put(r: u64, side: u64) -> u64 {
-    let e = load64(r + 8);
     let v = r + 16 + SF_SIDE * side;
     if load64(r) == 1 {
+        let e = sfa(load64(r + 8));
         store64(e + ST_A_NONCE, load64(v));
         store64(e + ST_A_EXISTS, load64(v + 8));
         st_cp32(e + ST_A_BAL, v + 16);
         st_cp32(e + ST_A_CH, v + 48);
         st_cp32(e + ST_A_CC, v + 80);
-        st_dirty_a(e);
+        sfx_dirty_a(e);
     } else {
-        st_cp32(e + ST_S_VAL, v + 16);
-        st_dirty_s(e);
+        let s = sfs(load64(r + 8));
+        st_cp32(s + ST_S_VAL, v + 16);
+        sfx_dirty_s(s);
     }
-    sf_applied = sf_applied + 1;
+    sf_applied = wadd(sf_applied, 1);
     return 0;
 }
 
-fn sf_unapply(i: u64) -> u64 {
+@pre(i < SF_OV_MAX) fn sf_unapply(i: u64) -> u64 {
     let k = sf_ov_rn[i];
-    while k > 0 fuel 1099511627776 {
+    let rs = sf_ov_rs[i];
+    let j = 0;
+    while k > 0 && j < SF_PREC fuel SF_PREC {
         k = k - 1;
-        sf_put(sf_rec(sf_ov_rs[i] + k), 0);
+        sf_put(sf_rec(wadd(rs, k)), 0);
+        j = j + 1;
     }
     return 0;
 }
 
-fn sf_apply(i: u64) -> u64 {
+@pre(i < SF_OV_MAX) fn sf_apply(i: u64) -> u64 {
+    let n = sf_ov_rn[i];
+    let rs = sf_ov_rs[i];
     let k = 0;
-    while k < sf_ov_rn[i] fuel 1099511627776 {
-        sf_put(sf_rec(sf_ov_rs[i] + k), 1);
+    while k < n && k < SF_PREC fuel SF_PREC {
+        sf_put(sf_rec(wadd(rs, k)), 1);
         k = k + 1;
     }
     return 0;
@@ -330,13 +421,13 @@ fn sf_apply(i: u64) -> u64 {
 fn sf_position(x: u64) -> u64 {
     let n = 0;
     let c = x;
-    while c != SF_NONE fuel SF_OV_MAX {
+    while c < SF_OV_MAX && n < SF_OV_MAX fuel SF_OV_MAX {
         n = n + 1;
         c = sf_ov_par[c];
     }
     c = x;
     let k = n;
-    while c != SF_NONE fuel SF_OV_MAX {
+    while c < SF_OV_MAX && k > 0 fuel SF_OV_MAX {
         k = k - 1;
         sf_tp[k] = c;
         c = sf_ov_par[c];
@@ -346,12 +437,20 @@ fn sf_position(x: u64) -> u64 {
         p = p + 1;
     }
     sf_tat();
-    while sf_depth > p fuel SF_OV_MAX {
+    let g = 0;
+    while sf_depth > p && g < SF_OV_MAX fuel SF_OV_MAX {
         sf_depth = sf_depth - 1; sf_unapply(sf_path[sf_depth]); sf_tat();
+        g = g + 1;
     }
-    while sf_depth < n fuel SF_OV_MAX {
-        sf_apply(sf_tp[sf_depth]); sf_path[sf_depth] = sf_tp[sf_depth];
-        sf_depth = sf_depth + 1; sf_tat();
+    g = 0;
+    while sf_depth < n && g < SF_OV_MAX fuel SF_OV_MAX {
+        let d = sf_depth;
+        if d >= SF_OV_MAX {
+            exit(95);
+        }
+        sf_apply(sf_tp[d]); sf_path[d] = sf_tp[d];
+        sf_depth = d + 1; sf_tat();
+        g = g + 1;
     }
     return 0;
 }
@@ -371,20 +470,9 @@ fn sf_tat() -> u64 {
 // The tables are at sf_tpos and the tries unchanged since: every dirty
 // record holds its trie leaf's value, so the marks go and the root stays.
 fn sf_tclean() -> u64 {
-    let i = 0;
-    while i < st_dan fuel 1099511627776 {
-        store64(load64(st_da + 8 * i) + ST_A_DIRTY, 0);
-        i = i + 1;
-    }
-    st_dan = 0;
-    i = 0;
-    while i < st_dsn fuel 1099511627776 {
-        store64(load64(st_ds + 8 * i) + ST_S_DIRTY, 0);
-        i = i + 1;
-    }
-    st_dsn = 0;
+    state_dirty_drop();
     st_root_ok = 1;
-    sf_n_tclean = sf_n_tclean + 1;
+    sf_n_tclean = wadd(sf_n_tclean, 1);
     return 0;
 }
 
@@ -396,24 +484,24 @@ fn sf_tclean() -> u64 {
     return 0;
 }
 
-fn ovl_head(d32: u64) -> u64 {
+@span(d32, 32) fn ovl_head(d32: u64) -> u64 {
     sf_init();
-    st_cp32(sf_head, d32);
+    st_cp32(bufaddr(sf_head), d32);
     return IF_OK;
 }
 
 fn ovl_open(d32: u64) -> u64 {
     sf_init();
     if sf_gen == 1 && sf_gen_n > 0 {
-        st_load_done(0);
+        sfx_load_done(0);
         sf_gen = 0;
     }
     if st_in_block == 1 {
-        bk_state_abort();
+        sfx_abort();
     }
     sf_open = 0;
     let x = SF_NONE;
-    if d32 != 0 && st_eq(d32, sf_head, 32) == 0 {
+    if d32 != 0 && sfx_eq(d32, bufaddr(sf_head), 32) == 0 {
         x = sf_find(d32);
         if x == SF_NONE {
             return IF_INVALID;
@@ -429,12 +517,17 @@ fn ovl_open(d32: u64) -> u64 {
 // power of two at least twice n (at least 4096, at most SF_SET), so a
 // block touches a few MB of the table rather than faulting in and missing
 // on all of it.
-var sf_set_m: u64;
+@range(SF_SET - 1) var sf_set_m: u64;
 fn sf_set_epoch(n: u64) -> u64 {
-    sf_epoch = sf_epoch + 1;
+    sf_epoch = wadd(sf_epoch, 1);
     let m = 4096;
-    while m < 2 * n && m < SF_SET fuel 64 {
+    let i = 0;
+    while m < SF_SET && m / 2 < n && i < 64 fuel 64 {
         m = m * 2;
+        i = i + 1;
+    }
+    if m > SF_SET {
+        m = SF_SET;
     }
     sf_set_m = m - 1;
     return 0;
@@ -442,6 +535,9 @@ fn sf_set_epoch(n: u64) -> u64 {
 
 // 1 when record pointer e is new to the capture set this epoch.
 fn sf_set_add(e: u64) -> u64 {
+    if sf_set_key == 0 || sf_set_ep == 0 {
+        exit(91);
+    }
     let m = sf_set_m;
     let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & m;
     let n = 0;
@@ -462,7 +558,51 @@ fn sf_set_add(e: u64) -> u64 {
     return 0;
 }
 
-fn ovl_seal(d32: u64) -> u64 {
+// Record r (SF_REC bytes: an overlay's or the history ring's) from journal
+// record j: its kind, table record, the value before (the journal entry:
+// the record's first this epoch) and after (the table's now). 1 when they
+// differ, so the caller keeps it.
+@span(r, SF_REC) fn sf_cap(r: u64, j: u64) -> u64 {
+    let jr = sfj(j);
+    let kind = load64(jr);
+    let e0 = load64(jr + 8);
+    store64(r, kind);
+    store64(r + 8, e0);
+    if kind == 1 {
+        let e = sfa(e0);
+        store64(r + 16, load64(jr + 16));
+        store64(r + 24, load64(jr + 24) & 1);
+        st_cp32(r + 32, jr + 32);
+        st_cp32(r + 64, jr + 64);
+        st_cp32(r + 96, jr + 96);
+        store64(r + 128, load64(e + ST_A_NONCE));
+        store64(r + 136, load64(e + ST_A_EXISTS));
+        st_cp32(r + 144, e + ST_A_BAL);
+        st_cp32(r + 176, e + ST_A_CH);
+        st_cp32(r + 208, e + ST_A_CC);
+        if sfx_eq(r + 16, r + 128, SF_SIDE) == 1 {
+            return 0;
+        }
+        return 1;
+    }
+    let s = sfs(e0);
+    st_cp32(r + 32, jr + 32);
+    st_cp32(r + 144, s + ST_S_VAL);
+    if sfx_eq(r + 32, r + 144, 32) == 1 {
+        return 0;
+    }
+    return 1;
+}
+
+// The digest of overlay x, or the committed head's when x is no slot.
+@span(return, 32) fn sf_dig(x: u64) -> u64 {
+    if x < SF_OV_MAX {
+        return bufaddr(sf_ov_dig) + 32 * x;
+    }
+    return bufaddr(sf_head);
+}
+
+@span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     sf_init();
     if sf_open == 0 || st_in_block == 0 || sf_find(d32) != SF_NONE {
         return IF_INVALID;
@@ -471,7 +611,7 @@ fn ovl_seal(d32: u64) -> u64 {
     while slot < SF_OV_MAX && sf_ov_live[slot] == 1 fuel SF_OV_MAX {
         slot = slot + 1;
     }
-    if slot == SF_OV_MAX {
+    if slot >= SF_OV_MAX || sf_depth >= SF_OV_MAX {
         return IF_INVALID;
     }
     // the tries hold the block's post-state when its root was the last
@@ -484,60 +624,37 @@ fn ovl_seal(d32: u64) -> u64 {
     let rs = sf_pn;
     let j = 0;
     while j < st_jn fuel 1099511627776 {
-        let jr = st_j + ST_J_REC * j;
-        let e = load64(jr + 8);
-        if sf_set_add(e) == 1 {
-            if SF_REC * (sf_pn + 1) > SF_POOL {
-                exit(92);
-            }
-            let r = sf_rec(sf_pn);
-            let kind = load64(jr);
-            store64(r, kind);
-            store64(r + 8, e);
-            if kind == 1 {
-                store64(r + 16, load64(jr + 16));
-                store64(r + 24, load64(jr + 24) & 1);
-                st_cp32(r + 32, jr + 32);
-                st_cp32(r + 64, jr + 64);
-                st_cp32(r + 96, jr + 96);
-                store64(r + 128, load64(e + ST_A_NONCE));
-                store64(r + 136, load64(e + ST_A_EXISTS));
-                st_cp32(r + 144, e + ST_A_BAL);
-                st_cp32(r + 176, e + ST_A_CH);
-                st_cp32(r + 208, e + ST_A_CC);
-                if st_eq(r + 16, r + 128, SF_SIDE) == 0 {
-                    sf_pn = sf_pn + 1;
-                }
-            } else {
-                st_cp32(r + 32, jr + 32);
-                st_cp32(r + 144, e + ST_S_VAL);
-                if st_eq(r + 32, r + 144, 32) == 0 {
-                    sf_pn = sf_pn + 1;
-                }
-            }
+        // sf_rec halts (92) past the pool
+        if sf_set_add(load64(sfj(j) + 8)) == 1 && sf_cap(sf_rec(sf_pn), j) == 1 {
+            sf_pn = wadd(sf_pn, 1);
         }
         j = j + 1;
     }
     if sf_canary == 1 && sf_pn > rs {
         sf_pn = sf_pn - 1;
     }
-    st_commit_one();
+    sfx_commit();
     sf_ov_live[slot] = 1;
     sf_ov_num[slot] = st_number;
     sf_ov_first[slot] = sf_blk_first;
     sf_ov_par[slot] = sf_open_par;
     sf_ov_rs[slot] = rs;
-    sf_ov_rn[slot] = sf_pn - rs;
-    st_cp32(sf_ov_dig + 32 * slot, d32);
-    sf_path[sf_depth] = slot;
-    sf_depth = sf_depth + 1;
+    sf_ov_rn[slot] = wsub(sf_pn, rs);
+    st_cp32(bufaddr(sf_ov_dig) + 32 * slot, d32);
+    let d = sf_depth;
+    if d >= SF_OV_MAX {
+        exit(95);
+    }
+    sf_path[d] = slot;
+    sf_depth = d + 1;
     sf_open = 0;
     // without a root the tries stay where they were (sf_tpos, still live)
     if tok == 1 { sf_tpos = slot + 2; sf_tgen = st_tgen; }
     if sf_ml != 0 {
-        let pd = sf_head;
-        if sf_open_par != SF_NONE {
-            pd = sf_ov_dig + 32 * sf_open_par;
+        let pd = sf_dig(sf_open_par);
+        if sf_mlbuf == 0 {
+            sf_mlbad = 1;
+            return IF_OK;
         }
         let wn = ovl_dump(d32, sf_mlbuf, SF_MLBUF);
         if wn == SF_WS_NONE {
@@ -552,11 +669,13 @@ fn ovl_seal(d32: u64) -> u64 {
 // 1 when overlay i is x or descends from it.
 fn sf_under(i: u64, x: u64) -> u64 {
     let c = i;
-    while c != SF_NONE fuel SF_OV_MAX {
+    let n = 0;
+    while c < SF_OV_MAX && n < SF_OV_MAX fuel SF_OV_MAX {
         if c == x {
             return 1;
         }
         c = sf_ov_par[c];
+        n = n + 1;
     }
     return 0;
 }
@@ -577,24 +696,26 @@ fn ovl_drop(d32: u64) -> u64 {
     sf_init();
     if d32 == 0 {
         if st_in_block == 1 {
-            bk_state_abort();
+            sfx_abort();
         }
         sf_open = 0;
         return IF_OK;
     }
     let x = sf_find(d32);
-    if x == SF_NONE || st_in_block == 1 {
+    if x >= SF_OV_MAX || st_in_block == 1 {
         return IF_INVALID;
     }
     let p = 0;
     while p < sf_depth && sf_path[p] != x fuel SF_OV_MAX {
         p = p + 1;
     }
-    while sf_depth > p fuel SF_OV_MAX {
+    let n = 0;
+    while sf_depth > p && n < SF_OV_MAX fuel SF_OV_MAX {
         sf_depth = sf_depth - 1;
         if sf_canary != 2 {
             sf_unapply(sf_path[sf_depth]);
         }
+        n = n + 1;
     }
     let i = 0;
     while i < SF_OV_MAX fuel SF_OV_MAX {
@@ -613,7 +734,9 @@ fn ovl_drop(d32: u64) -> u64 {
     sf_gc();
     sf_tfreed();
     if sf_ml != 0 {
-        sf_ml_op(3, d32, d32, 0, 0, 0);
+        // overlay x's digest (d32's bytes) stays in its freed slot
+        let d = sf_dig(x);
+        sf_ml_op(3, d, d, 0, 0, 0);
     }
     return IF_OK;
 }
@@ -621,27 +744,29 @@ fn ovl_drop(d32: u64) -> u64 {
 fn ovl_commit(d32: u64) -> u64 {
     sf_init();
     let x = sf_find(d32);
-    if x == SF_NONE || st_in_block == 1 {
+    if x >= SF_OV_MAX || st_in_block == 1 {
         return IF_INVALID;
     }
     sf_position(x);
     if st_fetch == 1 {
         // the disk store (node/state_disk.tl): the path is final
-        st_back(ST_BK_FINAL, sf_ov_num[x], 0, 0);
+        sfx_back(ST_BK_FINAL, sf_ov_num[x], 0, 0);
     }
     // the mempool process's stream: each overlay on the committed path,
     // oldest first, as a commit's write set (op 5)
     if sf_m2on() == 1 {
         let g = 0;
         while g < sf_depth fuel SF_OV_MAX {
-            sf_m2_ovl(sf_path[g]);
+            if sf_mlbuf != 0 {
+                sf_m2_ovl(sf_path[g], sf_mlbuf, SF_MLBUF);
+            }
             g = g + 1;
         }
     }
     let h = 0;
     while h < sf_depth fuel SF_OV_MAX {
         let o = sf_path[h];
-        sfh_file(sf_ov_first[o], sf_ov_num[o], sf_rec(sf_ov_rs[o]), sf_ov_rn[o]);
+        sfh_file(sf_ov_first[o], sf_ov_num[o], o);
         h = h + 1;
     }
     // live: 1 kept, 2 on the committed path, 3 a fork (dropped)
@@ -658,8 +783,9 @@ fn ovl_commit(d32: u64) -> u64 {
     }
     i = 0;
     while i < SF_OV_MAX fuel SF_OV_MAX {
-        if sf_ov_live[i] == 1 && sf_ov_par[i] != SF_NONE {
-            if sf_ov_live[sf_ov_par[i]] == 2 {
+        let par = sf_ov_par[i];
+        if sf_ov_live[i] == 1 && par < SF_OV_MAX {
+            if sf_ov_live[par] == 2 {
                 sf_ov_par[i] = SF_NONE;
             }
         }
@@ -673,7 +799,9 @@ fn ovl_commit(d32: u64) -> u64 {
         i = i + 1;
     }
     sf_depth = 0;
-    st_cp32(sf_head, d32);
+    // overlay x's digest (d32's bytes) stays in its freed slot
+    let d = sf_dig(x);
+    st_cp32(bufaddr(sf_head), d);
     // the tries at the committed overlay are at the head now; at the old
     // head, or at a freed overlay, they are not
     if sf_tpos == x + 2 {
@@ -685,9 +813,9 @@ fn ovl_commit(d32: u64) -> u64 {
     sf_gc();
     sf_compact();
     if sf_ml != 0 {
-        sf_ml_op(2, d32, d32, 0, 0, 0);
+        sf_ml_op(2, d, d, 0, 0, 0);
     }
-    if st_fetch == 1 { st_back(ST_BK_IDLE, 0, 0, 0); }
+    if st_fetch == 1 { sfx_back(ST_BK_IDLE, 0, 0, 0); }
     return IF_OK;
 }
 
@@ -698,7 +826,7 @@ fn ovl_commit(d32: u64) -> u64 {
 // Moves the live overlays' records to the front of the pool, in pool order
 // (each moves down, so a forward word copy is safe), and frees the rest.
 fn sf_compact() -> u64 {
-    sf_cgen = sf_cgen + 1;
+    sf_cgen = wadd(sf_cgen, 1);
     let to = 0;
     let r = 0;
     while r < SF_OV_MAX fuel SF_OV_MAX {
@@ -706,27 +834,26 @@ fn sf_compact() -> u64 {
         let m = SF_NONE;
         let i = 0;
         while i < SF_OV_MAX fuel SF_OV_MAX {
-            if sf_ov_live[i] == 1 && sf_cm[i] != sf_cgen && (m == SF_NONE || sf_ov_rs[i] < sf_ov_rs[m]) {
+            if sf_ov_live[i] == 1 && sf_cm[i] != sf_cgen && (m >= SF_OV_MAX || sf_ov_rs[i] < sf_ov_rs[m]) {
                 m = i;
             }
             i = i + 1;
         }
-        if m == SF_NONE {
+        if m >= SF_OV_MAX {
             break;
         }
         sf_cm[m] = sf_cgen;
-        if sf_ov_rs[m] != to {
-            let d = sf_rec(to);
-            let s = sf_rec(sf_ov_rs[m]);
-            let w = 0;
-            let nb = SF_REC * sf_ov_rn[m];
-            while w < nb fuel 1099511627776 {
-                store64(d + w, load64(s + w));
-                w = w + 8;
+        let rn = sf_ov_rn[m];
+        let from = sf_ov_rs[m];
+        if from != to {
+            let k = 0;
+            while k < rn && k < SF_PREC fuel SF_PREC {
+                mem_copy(sf_rec(wadd(to, k)), sf_rec(wadd(from, k)), SF_REC);
+                k = k + 1;
             }
             sf_ov_rs[m] = to;
         }
-        to = to + sf_ov_rn[m];
+        to = wadd(to, rn);
     }
     sf_pn = to;
     return 0;
@@ -742,24 +869,35 @@ fn ovl_has(d32: u64) -> u64 {
     return 1;
 }
 
+// Renames sealed overlay old32 to new32, its digest only, never its records
+// (node/pipe_st_sf.tl pp_st_rename): 1 when renamed, 0 when old32 is no
+// overlay or new32 is one already.
+@span(new32, 32) fn ovl_rename(old32: u64, new32: u64) -> u64 {
+    let x = sf_find(old32);
+    if x >= SF_OV_MAX || sf_find(new32) != SF_NONE {
+        return 0;
+    }
+    st_cp32(bufaddr(sf_ov_dig) + 32 * x, new32);
+    return 1;
+}
+
 @total fn ovl_max() -> u64 { return SF_OV_MAX; }
 
-// sf_ov_live is all 0 until sf_init allocates sf_ov_dig.
 @total fn ovl_nth(i: u64) -> u64 {
     if i >= SF_OV_MAX || sf_ov_live[i] != 1 {
         return 0;
     }
-    return wadd(sf_ov_dig, 32 * i);
+    return wadd(bufaddr(sf_ov_dig), 32 * i);
 }
 
 fn ovl_home() -> u64 {
     sf_init();
     if sf_gen == 1 && sf_gen_n > 0 {
-        st_load_done(0);
+        sfx_load_done(0);
         sf_gen = 0;
     }
     if st_in_block == 1 {
-        bk_state_abort();
+        sfx_abort();
     }
     sf_open = 0;
     sf_position(SF_NONE);
@@ -809,12 +947,19 @@ var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (T
 fn sfh_open(first: u64, n: u64) -> u64 {
     sfh_init();
     if sfh_top > first {
-        let m = first;
-        while m < sfh_top fuel SFH_N {
-            if sfh_num[m % SFH_N] == m + 1 {
+        // a chain never crosses a forgotten block: more than the ring's
+        // cells to forget halts, as the loop's fuel did
+        let cnt = sfh_top - first;
+        if cnt > SFH_N {
+            exit(94);
+        }
+        let k = 0;
+        while k < cnt fuel SFH_N {
+            let m = wadd(first, k);
+            if sfh_num[m % SFH_N] == wadd(m, 1) {
                 sfh_num[m % SFH_N] = 0;
             }
-            m = m + 1;
+            k = k + 1;
         }
     }
     let c = n % SFH_N;
@@ -828,75 +973,50 @@ fn sfh_open(first: u64, n: u64) -> u64 {
     return c;
 }
 
-fn sfh_close(c: u64, n: u64) -> u64 {
-    sfh_num[c] = n + 1;
-    sfh_top = n + 1;
+fn sfh_close(n: u64) -> u64 {
+    sfh_num[n % SFH_N] = wadd(n, 1);
+    sfh_top = wadd(n, 1);
     sfh_blocks = wadd(sfh_blocks, 1);
     return 0;
 }
 
-// Files blocks first..n from k records at r (an overlay's: before, after).
-fn sfh_file(first: u64, n: u64, r: u64, k: u64) -> u64 {
-    let c = sfh_open(first, n);
+
+// Files blocks first..n from overlay o's records (before, after).
+@pre(o < SF_OV_MAX) fn sfh_file(first: u64, n: u64, o: u64) -> u64 {
+    sfh_open(first, n);
+    let k = sf_ov_rn[o];
+    let rs = sf_ov_rs[o];
     let i = 0;
-    while i < k fuel 1099511627776 {
-        sfh_pc = st_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % sfh_cap) + SF_REC - 8, sfh_pc);
-        let d = sfh_rec(sfh_w);
-        let s = r + SF_REC * i;
-        let w = 0;
-        while w < SF_REC fuel SF_REC {
-            store64(d + w, load64(s + w));
-            w = w + 8;
-        }
-        sfh_w = sfh_w + 1;
+    while i < k && i < SF_PREC fuel SF_PREC {
+        sfh_pc = sfx_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % SFH_CAP) + SF_REC - 8, sfh_pc);
+        mem_copy(sfh_rec(sfh_w), sf_rec(wadd(rs, i)), SF_REC);
+        sfh_w = wadd(sfh_w, 1);
         i = i + 1;
     }
-    sfh_rn[c] = k;
-    return sfh_close(c, n);
+    sfh_rn[n % SFH_N] = k;
+    return sfh_close(n);
 }
 
 // Files the open journal (every block since the last commit) as ovl_seal
 // reads it: per table record its first journal entry (before) and its
 // current value (after), unchanged ones left out.
 fn sfh_file_journal() -> u64 {
-    let c = sfh_open(sf_blk_first, st_number);
+    let n = st_number;
+    let c = n % SFH_N;
+    sfh_open(sf_blk_first, n);
     sf_set_epoch(st_jn);
     let j = 0;
     while j < st_jn fuel 1099511627776 {
-        let jr = st_j + ST_J_REC * j;
-        let e = load64(jr + 8);
-        if sf_set_add(e) == 1 {
-            sfh_pc = st_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % sfh_cap) + SF_REC - 8, sfh_pc);
-            let r = sfh_rec(sfh_w);
-            let kind = load64(jr);
-            store64(r, kind);
-            store64(r + 8, e);
-            let keep = 0;
-            if kind == 1 {
-                store64(r + 16, load64(jr + 16));
-                store64(r + 24, load64(jr + 24) & 1);
-                st_cp32(r + 32, jr + 32);
-                st_cp32(r + 64, jr + 64);
-                st_cp32(r + 96, jr + 96);
-                store64(r + 128, load64(e + ST_A_NONCE));
-                store64(r + 136, load64(e + ST_A_EXISTS));
-                st_cp32(r + 144, e + ST_A_BAL);
-                st_cp32(r + 176, e + ST_A_CH);
-                st_cp32(r + 208, e + ST_A_CC);
-                keep = 1 - st_eq(r + 16, r + 128, SF_SIDE);
-            } else {
-                st_cp32(r + 32, jr + 32);
-                st_cp32(r + 144, e + ST_S_VAL);
-                keep = 1 - st_eq(r + 32, r + 144, 32);
-            }
-            if keep == 1 {
-                sfh_w = sfh_w + 1;
-                sfh_rn[c] = sfh_rn[c] + 1;
+        if sf_set_add(load64(sfj(j) + 8)) == 1 {
+            sfh_pc = sfx_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % SFH_CAP) + SF_REC - 8, sfh_pc);
+            if sf_cap(sfh_rec(sfh_w), j) == 1 {
+                sfh_w = wadd(sfh_w, 1);
+                sfh_rn[c] = wadd(sfh_rn[c], 1);
             }
         }
         j = j + 1;
     }
-    return sfh_close(c, st_number);
+    return sfh_close(n);
 }
 
 // STATE_FILES=disk (node/state_disk.tl): the last block committed into the
@@ -906,7 +1026,7 @@ fn sf_store_block() -> u64 {
     if st_fetch == 0 {
         return 0;
     }
-    return st_back(ST_BK_BLOCK, 0, 0, 0);
+    return sfx_back(ST_BK_BLOCK, 0, 0, 0);
 }
 
 fn bk_state_commit() -> u64 {
@@ -920,9 +1040,9 @@ fn bk_state_commit() -> u64 {
     sf_tpos = 0;
     if st_fetch == 1 && st_in_block == 1 {
         // the disk store (node/state_disk.tl): the block is final
-        st_back(ST_BK_FINAL, st_number, 0, 0);
+        sfx_back(ST_BK_FINAL, st_number, 0, 0);
     }
-    return st_commit_one();
+    return sfx_commit();
 }
 
 // Positions the committed state at block b (its tables and, after
@@ -1045,52 +1165,69 @@ var sf_ws_code: u64;
 
 // Overlay d32's write set at out (cap bytes): its length, SF_WS_NONE when it
 // does not fit or carries a code change.
-fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
+@span(out, cap) fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
     sf_init();
     let i = sf_find(d32);
-    if i == SF_NONE {
+    if i >= SF_OV_MAX {
         return SF_WS_NONE;
     }
+    let n = sf_ov_rn[i];
+    let rs = sf_ov_rs[i];
     let w = 0;
     let k = 0;
-    while k < sf_ov_rn[i] fuel 1099511627776 {
-        let r = sf_rec(sf_ov_rs[i] + k);
-        let e = load64(r + 8);
+    while k < n && k < SF_PREC fuel SF_PREC {
+        let r = sf_rec(wadd(rs, k));
         if load64(r) == 1 {
-            if w + SF_WS_A > cap || (sf_ws_code == 0 && st_eq(r + 64, r + 176, 32) == 0) {
+            if w > cap || cap - w < SF_WS_A || (sf_ws_code == 0 && sfx_eq(r + 64, r + 176, 32) == 0) {
                 return SF_WS_NONE;
             }
-            let p = out + w;
-            store64(p, 1);
-            st_zero(p + 8, 24);
-            rlp_copy(p + 8, e + ST_A_ADDR, 20);
-            store64(p + 32, load64(r + 128));
-            store64(p + 40, load64(r + 136));
-            st_cp32(p + 48, r + 144);
-            st_cp32(p + 80, r + 176);
-            st_cp32(p + 112, r + 208);
-            w = w + SF_WS_A;
+            w = w + sf_ws_acct(mem_sl(out, cap, w, SF_WS_A), r);
         } else {
-            if w + SF_WS_S > cap {
+            if w > cap || cap - w < SF_WS_S {
                 return SF_WS_NONE;
             }
-            let p = out + w;
-            store64(p, 2);
-            st_zero(p + 8, 24);
-            rlp_copy(p + 8, load64(e + ST_S_ACCT) + ST_A_ADDR, 20);
-            st_cp32(p + 32, e + ST_S_RAW);
-            st_cp32(p + 64, r + 144);
-            w = w + SF_WS_S;
+            w = w + sf_ws_slot(mem_sl(out, cap, w, SF_WS_S), load64(r + 8), r + 144);
         }
         k = k + 1;
     }
     return w;
 }
 
+// A write set's account record at p from overlay record r's after values.
+@span(p, SF_WS_A, r, SF_REC) fn sf_ws_acct(p: u64, r: u64) -> u64 {
+    let e = sfa(load64(r + 8));
+    store64(p, 1);
+    store64(p + 8, 0);
+    store64(p + 16, 0);
+    store64(p + 24, 0);
+    rlp_copy(p + 8, e + ST_A_ADDR, 20);
+    store64(p + 32, load64(r + 128));
+    store64(p + 40, load64(r + 136));
+    st_cp32(p + 48, r + 144);
+    st_cp32(p + 80, r + 176);
+    st_cp32(p + 112, r + 208);
+    return SF_WS_A;
+}
+
+// A write set's slot record at p: slot record s0's address and slot, the
+// value at v32.
+@span(p, SF_WS_S, v32, 32) fn sf_ws_slot(p: u64, s0: u64, v32: u64) -> u64 {
+    let s = sfs(s0);
+    let a = sfa(load64(s + ST_S_ACCT));
+    store64(p, 2);
+    store64(p + 8, 0);
+    store64(p + 16, 0);
+    store64(p + 24, 0);
+    rlp_copy(p + 8, a + ST_A_ADDR, 20);
+    st_cp32(p + 32, s + ST_S_RAW);
+    st_cp32(p + 64, v32);
+    return SF_WS_S;
+}
+
 // Applies a write set (ovl_dump's, n bytes at p) to the open block,
 // journaled as execution would: IF_OK, IF_INVALID on a bad record or a
 // full slab (the caller drops the open block).
-fn ovl_load(p: u64, n: u64) -> u64 {
+@span(p, n) fn ovl_load(p: u64, n: u64) -> u64 {
     sf_init();
     if sf_open == 0 {
         return IF_INVALID;
@@ -1100,52 +1237,65 @@ fn ovl_load(p: u64, n: u64) -> u64 {
 
 // A write set applied to the open block, positioned at the committed head
 // or an overlay (node/fpx.tl's workers replay the follower's commits so).
-fn ovl_ws_apply(p: u64, n: u64) -> u64 {
+@span(p, n) fn ovl_ws_apply(p: u64, n: u64) -> u64 {
     sf_init();
     if st_in_block == 0 {
         return IF_INVALID;
     }
     let w = 0;
-    while w < n fuel 1099511627776 {
-        let q = p + w;
-        let kind = load64(q);
-        if kind == 1 && w + SF_WS_A <= n {
-            let a = st_amk(q + 8);
-            if a == ST_FULL {
+    let it = 0;
+    while w < n && it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
+        let room = n - w;
+        if room < 8 {
+            return IF_INVALID;
+        }
+        let kind = load64(mem_sl(p, n, w, 8));
+        if kind == 1 && room >= SF_WS_A {
+            let q = mem_sl(p, n, w, SF_WS_A);
+            let a0 = sfx_amk(q + 8);
+            if a0 == ST_FULL {
                 return IF_INVALID;
             }
-            st_jacct(a);
+            let a = sfa(a0);
+            sfx_jacct(a);
             store64(a + ST_A_NONCE, load64(q + 32));
             store64(a + ST_A_EXISTS, load64(q + 40));
             st_cp32(a + ST_A_BAL, q + 48);
             st_cp32(a + ST_A_CH, q + 80);
             st_cp32(a + ST_A_CC, q + 112);
-            st_dirty_a(a);
-            w = w + SF_WS_A;
-        } else if kind == 2 && w + SF_WS_S <= n {
-            let a = st_amk(q + 8);
-            if a == ST_FULL {
+            sfx_dirty_a(a);
+            w = wadd(w, SF_WS_A);
+        } else if kind == 2 && room >= SF_WS_S {
+            let q2 = mem_sl(p, n, w, SF_WS_S);
+            let sa = sfx_amk(q2 + 8);
+            if sa == ST_FULL {
                 return IF_INVALID;
             }
-            let s = st_smk(a, q + 32);
-            if s == ST_FULL {
+            let s0 = sfx_smk(sa, q2 + 32);
+            if s0 == ST_FULL {
                 return IF_INVALID;
             }
-            st_jslot(s);
-            st_cp32(s + ST_S_VAL, q + 64);
-            st_dirty_s(s);
-            w = w + SF_WS_S;
-        } else if kind == 3 && w + SF_WS_C <= n && load64(q + 40) <= n && (load64(q + 40) + 7) / 8 * 8 <= n - w - SF_WS_C {
-            let len = load64(q + 40);
-            let h = st_probe(st_ctab, st_ccap, q + 8, 32);
-            if st_cent(h) == 0 {
-                let e = st_cnew_ent(q + 8, len, h);
-                if e == ST_FULL {
-                    return IF_INVALID;
-                }
-                rlp_copy(load64(e + 32), q + SF_WS_C, len);
+            let s = sfs(s0);
+            sfx_jslot(s);
+            st_cp32(s + ST_S_VAL, q2 + 64);
+            sfx_dirty_s(s);
+            w = wadd(w, SF_WS_S);
+        } else if kind == 3 && room >= SF_WS_C {
+            let q3 = mem_sl(p, n, w, SF_WS_C);
+            let len = load64(q3 + 40);
+            if len > n {
+                return IF_INVALID;
             }
-            w = w + SF_WS_C + (len + 7) / 8 * 8;
+            let n8 = (len + 7) / 8 * 8;
+            if n8 > room - SF_WS_C {
+                return IF_INVALID;
+            }
+            let h = sfx_cprobe(q3 + 8);
+            if st_cent(h) == 0 && sfx_cnew(q3 + 8, len, h, mem_sl(p, n, w + SF_WS_C, len)) == ST_FULL {
+                return IF_INVALID;
+            }
+            w = wadd(w, SF_WS_C + n8);
         } else {
             return IF_INVALID;
         }
@@ -1165,47 +1315,21 @@ fn ovl_ws_apply(p: u64, n: u64) -> u64 {
 fn state_par_settle() -> u64 {
     sf_init();
     if st_in_block == 1 {
-        st_commit_one();
+        sfx_commit();
     }
-    let i = 0;
-    while i < st_dan fuel 1099511627776 {
-        store64(load64(st_da + 8 * i) + ST_A_DIRTY, 0);
-        i = i + 1;
-    }
-    st_dan = 0;
-    i = 0;
-    while i < st_dsn fuel 1099511627776 {
-        store64(load64(st_ds + 8 * i) + ST_S_DIRTY, 0);
-        i = i + 1;
-    }
-    st_dsn = 0;
-    return 0;
+    return state_dirty_drop();
 }
 
 // A node/fpx.tl pool worker, once after its fork (state.tl st_pop_tabs).
 fn state_pool_prefault() -> u64 {
     sf_init();
-    return st_pop_tabs();
+    return sfx_pop_tabs();
 }
 
 // The pipelined builder's executor under deferred sealing (node/import.tl
-// imp_b_defer) never asks for a root: after each block its dirty marks go,
-// so they never fill (its tries lag its tables, as a TL_PARX worker's).
-fn state_dirty_drop() -> u64 {
-    let i = 0;
-    while i < st_dan fuel 1099511627776 {
-        store64(load64(st_da + 8 * i) + ST_A_DIRTY, 0);
-        i = i + 1;
-    }
-    st_dan = 0;
-    i = 0;
-    while i < st_dsn fuel 1099511627776 {
-        store64(load64(st_ds + 8 * i) + ST_S_DIRTY, 0);
-        i = i + 1;
-    }
-    st_dsn = 0;
-    return 0;
-}
+// imp_b_defer) never asks for a root: after each block its dirty marks go
+// (state_dirty_drop, above), so they never fill (its tries lag its tables,
+// as a TL_PARX worker's).
 
 // ---- mirror (node/vpx.tl) ----
 // While sf_ml is set (the validator's verifier, with persistent TL_PAR
@@ -1227,14 +1351,13 @@ var sf_mla: u64;
 var sf_mln: u64;
 var sf_mlbad: u64;
 var sf_mlbuf: u64;
-var sf_mlh: u64;              // an entry's header (SF_MLE bytes)
+var sf_mlh: [u8; 88];         // an entry's header (SF_MLE bytes)
 
 // The scratch logging needs (once, before ovl_mirror starts it).
 fn ovl_mirror_init() -> u64 {
     sf_init();
     if sf_mlbuf == 0 {
-        sf_mlbuf = mmap(SF_MLBUF);
-        sf_mlh = arena_alloc(SF_MLE);
+        sf_mlbuf = nd_mmap(SF_MLBUF);
     }
     return 0;
 }
@@ -1265,12 +1388,12 @@ fn ovl_mirror_init() -> u64 {
 // destroy in it cannot be carried (sf_mlbad).
 var sf_mlc: u64;
 var sf_mlpid: u64;
-fn ovl_mirror_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+@span(d32, 32, par32, 32) fn ovl_mirror_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
     return sf_ml_op(op, d32, par32, num, src, wn);
 }
 fn ovl_mirror_commits(on: u64) -> u64 {
     sf_mlc = on;
-    sf_mlpid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    sf_mlpid = nd_getpid();
     return 0;
 }
 
@@ -1279,29 +1402,40 @@ fn ovl_mirror_commits(on: u64) -> u64 {
 // account's record, so a contract deployed in the block reaches the
 // workers' code tables (ovl_ws_apply); the new w, sf_mlbad when the code is
 // not in the table or does not fit. The empty code needs no record.
-fn sf_ml_code(ch32: u64, w: u64) -> u64 {
-    if st_eq(ch32, st_kempty, 32) == 1 {
+// out is the write set's scratch (cap bytes).
+@span(ch32, 32, out, cap) fn sf_ml_code(ch32: u64, out: u64, cap: u64, w: u64) -> u64 {
+    if sfx_eq(ch32, st_kempty, 32) == 1 {
         return w;
     }
-    let e = st_cent(st_probe(st_ctab, st_ccap, ch32, 32));
-    if e == 0 {
+    let e0 = st_cent(sfx_cprobe(ch32));
+    if e0 == 0 {
         sf_mlbad = 1;
         return w;
     }
+    let e = sfc(e0);
     let len = load64(e + 40);
-    let n8 = (len + 7) / 8 * 8;
-    if len > SF_MLBUF || w + SF_WS_C + n8 > SF_MLBUF {
+    if len > cap || w > cap {
         sf_mlbad = 1;
         return w;
     }
-    let p = sf_mlbuf + w;
+    let room = cap - w;
+    if room < SF_WS_C {
+        sf_mlbad = 1;
+        return w;
+    }
+    let n8 = (len + 7) / 8 * 8;
+    if n8 > room - SF_WS_C {
+        sf_mlbad = 1;
+        return w;
+    }
+    let p = mem_sl(out, cap, w, SF_WS_C);
     store64(p, 3);
     st_cp32(p + 8, ch32);
     store64(p + 40, len);
-    if n8 > 0 {
-        store64(p + SF_WS_C + n8 - 8, 0);
+    if n8 >= 8 {
+        store64(mem_sl(out, cap, w + SF_WS_C + n8 - 8, 8), 0);
     }
-    rlp_copy(p + SF_WS_C, load64(e + 32), len);
+    rlp_copy(mem_sl(out, cap, w + SF_WS_C, len), sf_cdata(e, len), len);
     return w + SF_WS_C + n8;
 }
 
@@ -1310,7 +1444,7 @@ fn sf_ml_code(ch32: u64, w: u64) -> u64 {
 // changed code hash carries its code (sf_ml_code).
 fn sf_ml_commit() -> u64 {
     let r1 = 0;
-    if sf_ml != 0 && sf_mlc == 1 && sf_mlbad == 0 && syscall6(39, 0, 0, 0, 0, 0, 0) == sf_mlpid {
+    if sf_ml != 0 && sf_mlc == 1 && sf_mlbad == 0 && nd_getpid() == sf_mlpid {
         r1 = 1;
     }
     let r2 = sf_m2on();
@@ -1321,13 +1455,14 @@ fn sf_ml_commit() -> u64 {
         sf_m2why = 5;
         r2 = 0;
     }
-    if r1 == 0 && r2 == 0 {
+    // (both streams start only after ovl_mirror_init mapped sf_mlbuf)
+    if (r1 == 0 && r2 == 0) || sf_mlbuf == 0 {
         return 0;
     }
     // sf_mlbad marks a write set that cannot be carried, for both streams
     let bad0 = sf_mlbad;
     sf_mlbad = 0;
-    sf_ml_commit1();
+    sf_ml_commit1(sf_mlbuf, SF_MLBUF);
     if sf_mlbad == 1 {
         if r2 == 1 {
             sf_m2bad = 1;
@@ -1342,70 +1477,70 @@ fn sf_ml_commit() -> u64 {
         sf_mlbad = bad0;
     }
     if r1 == 1 {
-        sf_ml_put1(5, sf_head, sf_head, st_number, sf_mlbuf, sf_mlcw);
+        sf_ml_put1(5, bufaddr(sf_head), bufaddr(sf_head), st_number, sf_mlbuf, sf_mlcw);
     }
     if r2 == 1 {
-        sf_m2_op(5, sf_head, sf_head, st_number, sf_mlbuf, sf_mlcw);
+        sf_m2_op(5, bufaddr(sf_head), bufaddr(sf_head), st_number, sf_mlbuf, sf_mlcw);
     }
     return 0;
 }
 
 var sf_mlcw: u64;             // sf_ml_commit1's write set length
-fn sf_ml_commit1() -> u64 {
+@span(out, cap) fn sf_ml_commit1(out: u64, cap: u64) -> u64 {
     sf_set_epoch(st_jn);
     let w = 0;
     let j = 0;
     while j < st_jn fuel 1099511627776 {
-        let jr = st_j + ST_J_REC * j;
-        let e = load64(jr + 8);
-        if sf_set_add(e) == 1 {
+        let jr = sfj(j);
+        let e0 = load64(jr + 8);
+        if sf_set_add(e0) == 1 {
             if load64(jr) == 1 {
+                let e = sfa(e0);
                 if ((load64(jr + 24) >> 1) & 1) != (load64(e + ST_A_WIPED) & 1) {
                     sf_mlbad = 1;
                     return 0;
                 }
                 let chg = 0;
-                if st_eq(jr + 64, e + ST_A_CH, 32) == 0 {
+                if sfx_eq(jr + 64, e + ST_A_CH, 32) == 0 {
                     chg = 1;
-                    w = sf_ml_code(e + ST_A_CH, w);
+                    w = sf_ml_code(e + ST_A_CH, out, cap, w);
                     if sf_mlbad == 1 {
                         return 0;
                     }
                 }
                 let same = 0;
                 if chg == 0 && load64(jr + 16) == load64(e + ST_A_NONCE) && (load64(jr + 24) & 1) == load64(e + ST_A_EXISTS) {
-                    if st_eq(jr + 32, e + ST_A_BAL, 32) == 1 && st_eq(jr + 96, e + ST_A_CC, 32) == 1 {
+                    if sfx_eq(jr + 32, e + ST_A_BAL, 32) == 1 && sfx_eq(jr + 96, e + ST_A_CC, 32) == 1 {
                         same = 1;
                     }
                 }
                 if same == 0 {
-                    if w + SF_WS_A > SF_MLBUF {
+                    if w > cap || cap - w < SF_WS_A {
                         sf_mlbad = 1;
                         return 0;
                     }
-                    let p = sf_mlbuf + w;
+                    let p = mem_sl(out, cap, w, SF_WS_A);
                     store64(p, 1);
-                    st_zero(p + 8, 24);
+                    store64(p + 8, 0);
+                    store64(p + 16, 0);
+                    store64(p + 24, 0);
                     rlp_copy(p + 8, e + ST_A_ADDR, 20);
                     store64(p + 32, load64(e + ST_A_NONCE));
                     store64(p + 40, load64(e + ST_A_EXISTS));
                     st_cp32(p + 48, e + ST_A_BAL);
                     st_cp32(p + 80, e + ST_A_CH);
                     st_cp32(p + 112, e + ST_A_CC);
-                    w = w + SF_WS_A;
+                    w = wadd(w, SF_WS_A);
                 }
-            } else if st_eq(jr + 32, e + ST_S_VAL, 32) == 0 {
-                if w + SF_WS_S > SF_MLBUF {
-                    sf_mlbad = 1;
-                    return 0;
+            } else {
+                let s = sfs(e0);
+                if sfx_eq(jr + 32, s + ST_S_VAL, 32) == 0 {
+                    if w > cap || cap - w < SF_WS_S {
+                        sf_mlbad = 1;
+                        return 0;
+                    }
+                    w = wadd(w, sf_ws_slot(mem_sl(out, cap, w, SF_WS_S), s, s + ST_S_VAL));
                 }
-                let p = sf_mlbuf + w;
-                store64(p, 2);
-                st_zero(p + 8, 24);
-                rlp_copy(p + 8, load64(e + ST_S_ACCT) + ST_A_ADDR, 20);
-                st_cp32(p + 32, e + ST_S_RAW);
-                st_cp32(p + 64, e + ST_S_VAL);
-                w = w + SF_WS_S;
             }
         }
         j = j + 1;
@@ -1414,57 +1549,65 @@ fn sf_ml_commit1() -> u64 {
     return 0;
 }
 
-// n bytes at src into the ring at position p.
-fn sf_ml_put(p: u64, src: u64, n: u64) -> u64 {
-    let o = p % sf_mlcap;
-    let a = n;
-    if o + a > sf_mlcap {
-        a = sf_mlcap - o;
+// n bytes at src into a ring of cap bytes at base, at position p.
+@trusted("base maps cap bytes (the ring ovl_mirror or ovl_mirror2 was given: node/vpx.tl's, node/fpx.tl's or node/spv.tl's shared mapping, never unmapped while set) and src maps n bytes (the caller's header or write set); halts unless 0 < cap and n <= cap, so both copies stay in the ring") fn sf_ring_put(base: u64, cap: u64, p: u64, src: u64, n: u64) -> u64 {
+    if cap == 0 || n > cap {
+        exit(93);
     }
-    mem_copy(sf_ml + o, src, a);
+    let o = p % cap;
+    let a = n;
+    if o + a > cap {
+        a = cap - o;
+    }
+    mem_copy(base + o, src, a);
     if a < n {
-        mem_copy(sf_ml, src + a, n - a);
+        mem_copy(base, src + a, n - a);
     }
     return 0;
 }
 
+// A ring's shared word: its length logged, or a reader's length replayed.
+@trusted("w is a shared word ovl_mirror or ovl_mirror2 was given (the length word or a reader's word: 8 bytes of node/vpx.tl's, node/fpx.tl's or node/spv.tl's shared control mapping, never unmapped while set)") fn sf_shw(w: u64) -> u64 { return load64(w); }
+@trusted("w is the ring's length word ovl_mirror or ovl_mirror2 was given (8 bytes of node/vpx.tl's, node/fpx.tl's or node/spv.tl's shared control mapping, never unmapped while set)") fn sf_shw_set(w: u64, v: u64) -> u64 { store64(w, v); return 0; }
+
 // Logs an operation with wn payload bytes at src; 1 logged.
-fn sf_ml_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+@span(d32, 32, par32, 32) fn sf_ml_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
     if sf_ml == 0 {
         return 0;
     }
     return sf_ml_put1(op, d32, par32, num, src, wn);
 }
 
-fn sf_ml_put1(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+@span(d32, 32, par32, 32) fn sf_ml_put1(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
     if sf_mlbad == 1 {
         return 0;
     }
-    let w = load64(sf_mlw);
+    let w = sf_shw(sf_mlw);
     let lo = w;
     let i = 0;
-    while i < sf_mln fuel 64 {
-        let x = load64(sf_mla + 8 * i);
+    while i < sf_mln && i < 64 fuel 64 {
+        let x = sf_shw(wadd(sf_mla, 8 * i));
         if x < lo {
             lo = x;
         }
         i = i + 1;
     }
-    let len = SF_MLE + wn;
-    if w - lo + len > sf_mlcap {
+    let len = wadd(SF_MLE, wn);
+    if wadd(wsub(w, lo), len) > sf_mlcap {
         sf_mlbad = 1;                // the workers are that far behind
         return 0;
     }
-    store64(sf_mlh, len);
-    store64(sf_mlh + 8, op);
-    st_cp32(sf_mlh + 16, d32);
-    st_cp32(sf_mlh + 48, par32);
-    store64(sf_mlh + 80, num);
-    sf_ml_put(w, sf_mlh, SF_MLE);
+    let h = bufaddr(sf_mlh);
+    store64(h, len);
+    store64(h + 8, op);
+    st_cp32(h + 16, d32);
+    st_cp32(h + 48, par32);
+    store64(h + 80, num);
+    sf_ring_put(sf_ml, sf_mlcap, w, h, SF_MLE);
     if wn > 0 {
-        sf_ml_put(w + SF_MLE, src, wn);
+        sf_ring_put(sf_ml, sf_mlcap, wadd(w, SF_MLE), src, wn);
     }
-    store64(sf_mlw, w + len);
+    sf_shw_set(sf_mlw, wadd(w, len));
     return 1;
 }
 
@@ -1505,13 +1648,13 @@ var sf_m2why: u64;            // which check set sf_m2bad
     if sf_m2 == 0 || sf_m2bad == 1 {
         return 0;
     }
-    if syscall6(39, 0, 0, 0, 0, 0, 0) != sf_m2pid {
+    if nd_getpid() != sf_m2pid {
         return 0;
     }
     return 1;
 }
 
-fn ovl_mirror2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+@span(d32, 32, par32, 32) fn ovl_mirror2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
     if sf_m2on() == 0 {
         return 0;
     }
@@ -1520,44 +1663,30 @@ fn ovl_mirror2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) ->
 
 // Overlay o's records (their values after its block) as a commit's write
 // set on the stream, with any code its accounts changed to (sf_ml_code).
-fn sf_m2_ovl(o: u64) -> u64 {
+@pre(o < SF_OV_MAX) @span(out, cap) fn sf_m2_ovl(o: u64, out: u64, cap: u64) -> u64 {
     let bad0 = sf_mlbad;
     sf_mlbad = 0;
     let w = 0;
+    let n = sf_ov_rn[o];
+    let rs = sf_ov_rs[o];
     let k = 0;
-    while k < sf_ov_rn[o] fuel 1099511627776 {
-        let r = sf_rec(sf_ov_rs[o] + k);
-        let e = load64(r + 8);
+    while k < n && k < SF_PREC fuel SF_PREC {
+        let r = sf_rec(wadd(rs, k));
         if load64(r) == 1 {
-            if st_eq(r + 64, r + 176, 32) == 0 {
-                w = sf_ml_code(r + 176, w);
+            if sfx_eq(r + 64, r + 176, 32) == 0 {
+                w = sf_ml_code(r + 176, out, cap, w);
             }
-            if sf_mlbad == 1 || w + SF_WS_A > SF_MLBUF {
+            if sf_mlbad == 1 || w > cap || cap - w < SF_WS_A {
                 sf_mlbad = 1;
                 break;
             }
-            let p = sf_mlbuf + w;
-            store64(p, 1);
-            st_zero(p + 8, 24);
-            rlp_copy(p + 8, e + ST_A_ADDR, 20);
-            store64(p + 32, load64(r + 128));
-            store64(p + 40, load64(r + 136));
-            st_cp32(p + 48, r + 144);
-            st_cp32(p + 80, r + 176);
-            st_cp32(p + 112, r + 208);
-            w = w + SF_WS_A;
+            w = w + sf_ws_acct(mem_sl(out, cap, w, SF_WS_A), r);
         } else {
-            if w + SF_WS_S > SF_MLBUF {
+            if w > cap || cap - w < SF_WS_S {
                 sf_mlbad = 1;
                 break;
             }
-            let p = sf_mlbuf + w;
-            store64(p, 2);
-            st_zero(p + 8, 24);
-            rlp_copy(p + 8, load64(e + ST_S_ACCT) + ST_A_ADDR, 20);
-            st_cp32(p + 32, e + ST_S_RAW);
-            st_cp32(p + 64, r + 144);
-            w = w + SF_WS_S;
+            w = w + sf_ws_slot(mem_sl(out, cap, w, SF_WS_S), load64(r + 8), r + 144);
         }
         k = k + 1;
     }
@@ -1568,46 +1697,35 @@ fn sf_m2_ovl(o: u64) -> u64 {
         sf_m2why = 4;
         return 0;
     }
-    let d = sf_ov_dig + 32 * o;
-    return sf_m2_op(5, d, d, sf_ov_num[o], sf_mlbuf, w);
+    let d = sf_dig(o);
+    return sf_m2_op(5, d, d, sf_ov_num[o], out, w);
 }
 
-fn sf_m2_put(p: u64, src: u64, n: u64) -> u64 {
-    let o = p % sf_m2cap;
-    let a = n;
-    if o + a > sf_m2cap {
-        a = sf_m2cap - o;
-    }
-    mem_copy(sf_m2 + o, src, a);
-    if a < n {
-        mem_copy(sf_m2, src + a, n - a);
-    }
-    return 0;
-}
 
-fn sf_m2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+@span(d32, 32, par32, 32) fn sf_m2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
     if sf_m2bad == 1 {
         return 0;
     }
-    let w = load64(sf_m2w);
-    let lo = load64(sf_m2a);
-    let len = SF_MLE + ((wn + 7) & 18446744073709551608);
-    if w - lo + len > sf_m2cap {
+    let w = sf_shw(sf_m2w);
+    let lo = sf_shw(sf_m2a);
+    let len = wadd(SF_MLE, wadd(wn, 7) & 18446744073709551608);
+    if wadd(wsub(w, lo), len) > sf_m2cap {
         sf_m2bad = 1;
-            sf_m2why = 3;
+        sf_m2why = 3;
         return 0;
     }
-    store64(sf_mlh, len);
-    store64(sf_mlh + 8, op);
-    st_cp32(sf_mlh + 16, d32);
-    st_cp32(sf_mlh + 48, par32);
-    store64(sf_mlh + 80, num);
-    sf_m2_put(w, sf_mlh, SF_MLE);
+    let h = bufaddr(sf_mlh);
+    store64(h, len);
+    store64(h + 8, op);
+    st_cp32(h + 16, d32);
+    st_cp32(h + 48, par32);
+    store64(h + 80, num);
+    sf_ring_put(sf_m2, sf_m2cap, w, h, SF_MLE);
     if wn > 0 {
-        sf_m2_put(w + SF_MLE, src, wn);
+        sf_ring_put(sf_m2, sf_m2cap, wadd(w, SF_MLE), src, wn);
     }
-    store64(sf_m2w, w + len);
-    sf_m2n = sf_m2n + 1;
+    sf_shw_set(sf_m2w, wadd(w, len));
+    sf_m2n = wadd(sf_m2n, 1);
     return 1;
 }
 
@@ -1671,33 +1789,33 @@ const SB_E_SEALED = 11;
 const SB_E_FORMAT = 12;     // not a state-bloat dump (node/val_glue.tl dispatch)
 var sf_al_on: u64;            // 1: a dump was loaded, the alias is on
 var sf_al_sealed: u64;        // 1: sf_al_to set
-var sf_al_from: u64;          // 32: the alloc-only root (block 0's header)
-var sf_al_to: u64;            // 32: the bloated root (block 1's parent state)
+var sf_al_from: [u8; 32];     // the alloc-only root (block 0's header)
+var sf_al_to: [u8; 32];       // the bloated root (block 1's parent state)
 var sf_bl_n: u64;             // dump entries read (stats)
 
 // parent_root32 as the state block number must start from (the alias).
 fn sf_parent_root(number: u64, parent_root32: u64) -> u64 {
-    if parent_root32 != 0 && number == 1 && sf_al_sealed == 1 && st_eq(parent_root32, sf_al_from, 32) == 1 {
-        return sf_al_to;
+    if parent_root32 != 0 && number == 1 && sf_al_sealed == 1 && sfx_eq(parent_root32, bufaddr(sf_al_from), 32) == 1 {
+        return bufaddr(sf_al_to);
     }
     return parent_root32;
 }
 
 // The state root block 0's header carries: the alloc-only root when a dump
 // was loaded, else the state's.
-fn state_genesis_root(out32: u64) -> u64 {
+@span(out32, 32) fn state_genesis_root(out32: u64) -> u64 {
     if sf_al_on == 1 {
-        st_cp32(out32, sf_al_from);
+        st_cp32(out32, bufaddr(sf_al_from));
         return IF_OK;
     }
-    return state_root(out32);
+    return sfx_root(out32);
 }
 
 // Keeps the bloated root once the genesis load is sealed (prestate_reset).
 var sf_bl_seal: u64;          // ms the genesis load's seal took (stats)
 fn sf_al_seal() -> u64 {
     if sf_al_on == 1 && sf_al_sealed == 0 {
-        state_root(sf_al_to);
+        sfx_root(bufaddr(sf_al_to));
         sf_al_sealed = 1;
     }
     return 0;
@@ -1705,9 +1823,9 @@ fn sf_al_seal() -> u64 {
 
 // CLOCK_MONOTONIC in ms.
 fn sf_ms() -> u64 {
-    let ts = sf_tmp + 64;
+    let ts = bufaddr(sf_tmp) + 64;
     syscall6(228, 1, ts, 0, 0, 0, 0);
-    return load64(ts) * 1000 + load64(ts + 8) / 1000000;
+    return wadd(wmul(load64(ts), 1000), load64(ts + 8) / 1000000);
 }
 
 fn prestate_bloat_begin() -> u64 {
@@ -1716,21 +1834,17 @@ fn prestate_bloat_begin() -> u64 {
         return 1;
     }
     if sf_al_on == 0 {
-        if sf_al_from == 0 {
-            sf_al_from = arena_alloc(32);
-            sf_al_to = arena_alloc(32);
-        }
         // the alloc-only root: the tries over the alloc (small); the seal
         // of the whole load rebuilds them over alloc + dump
-        st_load_done(0);
-        state_root(sf_al_from);
+        sfx_load_done(0);
+        sfx_root(bufaddr(sf_al_from));
         sf_al_on = 1;
     }
     return 0;
 }
 
 // 1 when big-endian a > b (32 bytes).
-fn sf_gt32(a: u64, b: u64) -> u64 {
+@span(a, 32, b, 32) fn sf_gt32(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         let x = load8(a + i);
@@ -1746,34 +1860,40 @@ fn sf_gt32(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn sf_bl_slot_rec(a: u64, key32: u64, hkey32: u64, val32: u64) -> u64 {
-    let k = st_skey(a, key32);
-    let c = st_sfind(k, 1);
-    let e = load64(c);
-    if e != 0 {
+@span(key32, 32, hkey32, 32, val32, 32) fn sf_bl_slot_rec(a: u64, key32: u64, hkey32: u64, val32: u64) -> u64 {
+    let cell = bufaddr(sf_tmp) + 192;
+    let c = sfx_scell(a, key32, cell);
+    let e0 = load64(cell);
+    if e0 != 0 {
+        let e = sfs(e0);
         if sf_gt32(val32, e + ST_S_VAL) == 1 {
             st_cp32(e + ST_S_VAL, val32);
         }
         return 0;
     }
-    e = st_snew(a, key32, c);
-    if e == ST_FULL {
+    let n = sfx_snew(a, key32, c);
+    if n == ST_FULL {
         return SB_E_FULL;
     }
-    st_cp32(e + ST_S_HSLOT, hkey32);
-    st_cp32(e + ST_S_VAL, val32);
+    let f = sfs(n);
+    st_cp32(f + ST_S_HSLOT, hkey32);
+    st_cp32(f + ST_S_VAL, val32);
     return 0;
 }
 
-fn prestate_bloat_slot(addr20: u64, key32: u64, hkey32: u64, val32: u64) -> u64 {
+@span(key32, 32, hkey32, 32, val32, 32) fn prestate_bloat_slot(addr20: u64, key32: u64, hkey32: u64, val32: u64) -> u64 {
     if sf_gen == 0 {
         return SB_E_SEALED;
     }
-    let a = st_aget(addr20);
-    if a == 0 || load64(a + ST_A_EXISTS) == 0 {
+    let a0 = sfx_aget(addr20);
+    if a0 == 0 {
         return SB_E_ACCT;
     }
-    sf_bl_n = sf_bl_n + 1;
+    let a = sfa(a0);
+    if load64(a + ST_A_EXISTS) == 0 {
+        return SB_E_ACCT;
+    }
+    sf_bl_n = wadd(sf_bl_n, 1);
     if st_is_zero32(val32) == 1 {
         return 0;
     }
@@ -1782,9 +1902,11 @@ fn prestate_bloat_slot(addr20: u64, key32: u64, hkey32: u64, val32: u64) -> u64 
 
 // The dump reader: n bytes from fd into p, as many as there are; the bytes
 // read, or SF_NONE on a read error.
-fn sf_bl_read(fd: u64, p: u64, n: u64) -> u64 {
+@span(p, n) fn sf_bl_read(fd: u64, p: u64, n: u64) -> u64 {
     let got = 0;
-    while got < n fuel 1099511627776 {
+    let it = 0;
+    while got < n && it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
         let r = syscall6(0, fd, p + got, n - got, 0, 0, 0);
         if r == wsub(0, 4) {
             continue;
@@ -1795,12 +1917,16 @@ fn sf_bl_read(fd: u64, p: u64, n: u64) -> u64 {
         if r == 0 {
             break;
         }
+        // read(2) returns at most what it was asked for
+        if r > n - got {
+            return SF_NONE;
+        }
         got = got + r;
     }
     return got;
 }
 
-fn sf_be64(p: u64) -> u64 {
+@span(p, 8) fn sf_be64(p: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 8 fuel 8 {
@@ -1821,23 +1947,27 @@ var sf_bl_magic: [u8; 8] = "TEMPOSB";
 // magic, version or flags, a block of 0 pairs, an empty file; then an
 // account that is no genesis account. 0, or an SB_E_ code; on an error the
 // caller stops the node (the state is partly loaded).
+@trusted("open(2) of the NUL-terminated path at path, read-only: the kernel reads the string and writes nothing") fn sf_open_ro(path: u64) -> u64 { return syscall6(2, path, 0, 0, 0, 0, 0); }
+
 fn prestate_bloat_file(path: u64) -> u64 {
     if prestate_bloat_begin() != 0 {
         return SB_E_SEALED;
     }
-    let fd = syscall6(2, path, 0, 0, 0, 0, 0);
+    let fd = sf_open_ro(path);
     if slt(fd, 0) == 1 {
         return SB_E_OPEN;
     }
-    let buf = mmap(64 * SF_BL_CHUNK + 64);
-    let src = mmap(24 * SF_BL_CHUNK);
+    let buf = nd_mmap(64 * SF_BL_CHUNK + 64);
+    let src = nd_mmap(24 * SF_BL_CHUNK);
     let lens = src + 8 * SF_BL_CHUNK;
     let dst = lens + 8 * SF_BL_CHUNK;
-    let hk = mmap(32 * SF_BL_CHUNK);
+    let hk = nd_mmap(32 * SF_BL_CHUNK);
     let h = buf + 64 * SF_BL_CHUNK;
     let err = 0;
     let blocks = 0;
-    while err == 0 fuel 1099511627776 {
+    let it = 0;
+    while err == 0 && it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
         let g = sf_bl_read(fd, h, 40);
         if g == SF_NONE {
             err = SB_E_READ;
@@ -1853,7 +1983,7 @@ fn prestate_bloat_file(path: u64) -> u64 {
             err = SB_E_TRUNC;
             break;
         }
-        if st_eq(h, bufaddr(sf_bl_magic), 8) == 0 {
+        if mem_eq(h, bufaddr(sf_bl_magic), 8) == 0 {
             err = SB_E_MAGIC;
             break;
         }
@@ -1870,14 +2000,21 @@ fn prestate_bloat_file(path: u64) -> u64 {
             err = SB_E_EMPTYBLK;
             break;
         }
-        blocks = blocks + 1;
-        let a = st_aget(h + 12);
-        if a == 0 || load64(a + ST_A_EXISTS) == 0 {
+        blocks = wadd(blocks, 1);
+        let a0 = sfx_aget(h + 12);
+        if a0 == 0 {
+            err = SB_E_ACCT;
+            break;
+        }
+        let a = sfa(a0);
+        if load64(a + ST_A_EXISTS) == 0 {
             err = SB_E_ACCT;
             break;
         }
         let left = pairs;
-        while left > 0 && err == 0 fuel 1099511627776 {
+        let it2 = 0;
+        while left > 0 && err == 0 && it2 < 1099511627776 fuel 1099511627776 {
+            it2 = it2 + 1;
             let m = left;
             if m > SF_BL_CHUNK {
                 m = SF_BL_CHUNK;
@@ -1902,8 +2039,9 @@ fn prestate_bloat_file(path: u64) -> u64 {
             q = 0;
             while q < m fuel SF_BL_CHUNK {
                 // zero values are skipped, as the reference's import does
-                if st_is_zero32(buf + 64 * q + 32) == 0 {
-                    let r = sf_bl_slot_rec(a, buf + 64 * q, hk + 32 * q, buf + 64 * q + 32);
+                let v = buf + 64 * q;
+                if st_is_zero32(v + 32) == 0 {
+                    let r = sf_bl_slot_rec(a, v, hk + 32 * q, v + 32);
                     if r != 0 {
                         err = r;
                         break;
@@ -1911,14 +2049,12 @@ fn prestate_bloat_file(path: u64) -> u64 {
                 }
                 q = q + 1;
             }
-            sf_bl_n = sf_bl_n + m;
-            left = left - m;
+            sf_bl_n = wadd(sf_bl_n, m);
+            left = wsub(left, m);
         }
     }
     syscall6(3, fd, 0, 0, 0, 0, 0);
-    syscall6(11, buf, 64 * SF_BL_CHUNK + 64, 0, 0, 0, 0);
-    syscall6(11, src, 24 * SF_BL_CHUNK, 0, 0, 0, 0);
-    syscall6(11, hk, 32 * SF_BL_CHUNK, 0, 0, 0, 0);
+    // the buffers (8 MB, once per process) stay mapped
     return err;
 }
 
@@ -1950,7 +2086,7 @@ var sf_cfg_set: u64;
 }
 
 // The size of the file at path (NUL-terminated), 0 when there is none.
-fn sf_file_size(path: u64) -> u64 {
+@trusted("stat(2) of the NUL-terminated path at path into a 256-byte mapping (struct stat is 144 bytes, st_size at 48), unmapped after") fn sf_file_size(path: u64) -> u64 {
     let stb = mmap(256);
     let r = syscall6(4, path, stb, 0, 0, 0, 0);
     let n = 0;
@@ -1967,32 +2103,25 @@ fn sf_file_size(path: u64) -> u64 {
 // the stub when the build has no store_load.tl). Either way block 0 keeps
 // the alloc-only root (the alias above). 0, or the error.
 fn prestate_load_file(path: u64) -> u64 {
-    let fd = syscall6(2, path, 0, 0, 0, 0, 0);
+    let fd = sf_open_ro(path);
     if slt(fd, 0) == 1 {
         return SB_E_OPEN;
     }
-    let m = mmap(16);
+    let m = bufaddr(sf_tmp) + 200;
     let g = sf_bl_read(fd, m, 8);
     syscall6(3, fd, 0, 0, 0, 0, 0);
-    let dump = 0;
-    if g == 8 && st_eq(m, bufaddr(sf_bl_magic), 8) == 1 {
-        dump = 1;
-    }
-    syscall6(11, m, 16, 0, 0, 0, 0);
-    if dump == 1 {
+    if g == 8 && mem_eq(m, bufaddr(sf_bl_magic), 8) == 1 {
         return prestate_bloat_file(path);
     }
     if prestate_bloat_begin() != 0 {
         return SB_E_SEALED;
     }
-    return sb_store_load(path);
+    return sfx_store_load(path);
 }
 
 @total fn sf_bl_root() -> u64 {
     if sf_al_sealed == 0 {
         return 0;
     }
-    return sf_al_to;
+    return bufaddr(sf_al_to);
 }
-
-@legacy;
