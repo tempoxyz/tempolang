@@ -10,8 +10,8 @@
 #
 # kind key value
 max hand_written_lines 13946
-max trusted_lines 6768
-max trusted_fns 770
+max trusted_lines 6762
+max trusted_fns 768
 max forwarders 47
 max legacy_files 11
 max duplicates 11
@@ -20,7 +20,7 @@ max dup_renames 0
 max dup_bodies 11
 max spec_only 8
 max spec_only_twins 6
-min proven_lines 22534
+min proven_lines 22640
 
 # ---- the storage scorecard (scripts/scorecard.sh --storage; docs/ARCHITECTURE.md,
 # "Storage scorecard") ----
