@@ -134,6 +134,37 @@ Rust [46132044886](https://github.com/tempoxyz/tempo-multi-region-benchmark/acti
   sends into a deeper pool (TL_POOL_PENDING 120,000), not because blocks
   are slower to include them: the same rate drains a longer queue.
 
+## The RPC hold on a network
+
+The loop accounting (sx_validator.tl's stat line, "loop ms"; run
+46137105463, uncapped, all 4 validators, both phases) puts intake at ~4.3% of
+the validator thread: votes' handling (which runs verify, build and finalize)
+55.1%, waiting for a message 32.2%, blocks' handling 7.6%, node_intake 2.5%,
+node_idle (pump, gossip out) 0.8%, channel 6 gossip 1.0%. What intake did
+cost was verify's speed: uncapped, each validator accepted ~1.7M sends a
+phase and included ~1.24M, so the consensus process's mempool ring (MP_N
+131,072 positions, holes included) filled: validator 1 dropped 167,606 and
+refused 187,193 in a phase (0 and 0 under the 50k window), senders served
+from the mempool fell from 2.44M to 0.62M, and peers' blocks verified at
+28.8 us/tx instead of 18.7.
+
+The harness now holds the RPC earlier when the node has peers
+(--trusted-peers): TL_RPC_HOLD 64,000 and TL_POOL_PENDING 72,000 instead of
+110,000 and 120,000 (single-node loads keep those). A/B, uncapped, both
+phase orders, main 9eb42f08 + loop accounting + vxlog vs the same with the
+hold:
+
+| Run / phase | Arm | Included tx/s | Accepted | Inclusion p50 | RPC p99 | Verify us/tx | Interval p50 | Pool full / refused (v1) |
+|---|---|---|---|---|---|---|---|---|
+| 46138760593 ph1 | main | 13,688 | 1.70M | 9.3 s | 103 ms | 27.9 | 906 ms | 162,722 / 282,035 |
+| 46138760593 ph2 | **hold** | **14,702** | 1.38M | 4.2 s | 2,117 ms | 22.3 | 810 ms | 0 / 0 |
+| 46138792431 ph1 | **hold** | **14,179** | 1.31M | 4.3 s | 1,989 ms | 23.0 | 816 ms | 161 / 1,602 |
+| 46138792431 ph2 | main | 12,997 | 1.70M | 8.6 s | 100 ms | 29.0 | 923 ms | 173,437 / 211,716 |
+
++7.4% and +9.1%: the hold arm's median 14,441 is 1.08x the uncapped matrix's
+Rust (13,357). Sends now wait at the hold instead of being refused, so the
+RPC's p99 rises to ~2 s, as a pool at its cap does in Rust (which refuses).
+
 ## Next
 
 - A fresh 3-round matrix against Rust with the new default and
