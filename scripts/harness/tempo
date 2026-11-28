@@ -199,7 +199,7 @@ run_node() {
   local ws=0 wport= metrics= faucet=0 fkey= famount= fadds=() chain=
   local p2port= p2key= tpeers= devp2p=${TL_DEVP2P:-}
   local gossip=${TL_GOSSIP:-*} spec=${TL_SPEC:-} build_ms=${TL_BUILD_MS:-} block_ms=${TL_BLOCK_MS:-}
-  local recw=${TL_RECW:-} stream=${TL_STREAM:-} overlap=${TL_OVERLAP:-} bp=${TL_BP:-} vxlog=${TL_VXLOG:-} ring=${TL_RPC_RING:-0}
+  local recw=${TL_RECW:-} stream=${TL_STREAM:-} overlap=${TL_OVERLAP:-} bp=${TL_BP:-} vxlog=${TL_VXLOG:-1} ring=${TL_RPC_RING:-0}
   local tmo=${TL_TIMEOUT_MS:-2000} fetch=${TL_FETCH_MS:-300} alone=${TL_ALONE_MS:-20000} verbose=${TL_VERBOSE:-0}
   local dry=${TL_DRY_RUN:-0} ignored=() a v
   # boolean flags tempo and reth take (others take a value, or "--x=v")
@@ -432,6 +432,7 @@ run_node() {
   # on the default path)
   if [ -f "$H/bin/PIPE" ] && [ -z "${TL_PIPE:-}" ]; then export TL_PIPE=1; fi
   echo "tempo: shmem_enabled $(cat "$thp" 2> /dev/null)" >&2
+  if [ -z "${TL_STAGES:-}" ]; then export TL_STAGES=1; fi
   exec "${argv[@]}" < "$input"
 }
 
