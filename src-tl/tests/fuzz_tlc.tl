@@ -83,7 +83,7 @@
 
 var tf_buf: [u8; 4096];
 var tf_dir: u64;
-var tf_dn: u64;
+@range(4096) var tf_dn: u64;
 var tf_bin: [u64; 8];
 var tf_tlc: [u64; 8];
 var tf_ptl: u64;
@@ -99,6 +99,9 @@ var tf_ms: [u64; 32];
 var tf_me: [u64; 32];
 
 const TF_CAP = 16777216;
+// tg_p offsets are below TG_PCAP, a power of two: masks by TF_PM are
+// identities on them.
+const TF_PM = 2097151;
 const M_PROGRAMS = 0;
 const M_SLOW = 1;
 const M_REPAIRS = 2;
@@ -130,8 +133,11 @@ fn tf_init_msg() -> u64 {
     let i = 0;
     let k = 0;
     let st = 0;
-    while tf_msg[i] != 0 fuel 640 {
+    while i < 640 && tf_msg[i] != 0 fuel 640 {
         if tf_msg[i] == '|' {
+            if k >= 32 {
+                exit(6);
+            }
             tf_ms[k] = st;
             tf_me[k] = i;
             k = k + 1;
@@ -142,65 +148,75 @@ fn tf_init_msg() -> u64 {
     return 0;
 }
 
-fn tf_say(m: u64) -> u64 {
+@total fn tf_say(m: u64) -> u64 {
+    if m >= 32 {
+        exit(6);
+    }
     let i = tf_ms[m];
-    while i < tf_me[m] fuel 640 {
+    let e = tf_me[m];
+    while i < e && i < 640 fuel 640 {
         put(tf_msg[i]);
         i = i + 1;
     }
     return 0;
 }
 
-fn tf_count(m: u64, v: u64) -> u64 {
+@total fn tf_count(m: u64, v: u64) -> u64 {
     tf_say(m);
     put_num(v);
     put(' ');
     return 0;
 }
 
-fn tf_num(p: u64) -> u64 {
+// A number argument (sys_argv's string; 0x for hex), its digits valid.
+@total @span(p, 4097) fn tf_num(p: u64) -> u64 {
     let v = 0;
     let i = 0;
     if load8(p) == '0' && load8(p + 1) == 'x' {
         i = 2;
-        while load8(p + i) != 0 fuel 20 {
+        while i < 22 && load8(p + i) != 0 fuel 20 {
             let c = load8(p + i);
-            let d = c - '0';
+            let d = wsub(c, '0');
             if c >= 'a' {
                 d = c - 'a' + 10;
             }
-            v = v * 16 + d;
+            v = wadd(wmul(v, 16), d);
             i = i + 1;
         }
         return v;
     }
-    while load8(p + i) != 0 fuel 20 {
-        v = v * 10 + load8(p + i) - '0';
+    while i < 20 && load8(p + i) != 0 fuel 20 {
+        v = wsub(wadd(wmul(v, 10), load8(p + i)), '0');
         i = i + 1;
     }
     return v;
 }
 
 // DIR/name as a NUL-terminated string in the arena (name: up to 32 bytes
-// at tf_buf, n of them).
-fn tf_path(n: u64) -> u64 {
-    let p = arena_alloc(tf_dn + n + 2);
+// at tf_buf, n of them; DIR at most 4096).
+const TF_PATHCAP = 4136;
+@total fn tf_path(n: u64) -> u64 {
+    if n > 32 || tf_dir == 0 {
+        exit(4);
+    }
+    let dn = tf_dn;
+    let p = rt_alloc(TF_PATHCAP);
     let i = 0;
-    while i < tf_dn fuel 4096 {
+    while i < dn fuel 4096 {
         store8(p + i, load8(tf_dir + i));
         i = i + 1;
     }
-    store8(p + tf_dn, '/');
+    store8(p + dn, '/');
     i = 0;
     while i < n fuel 32 {
-        store8(p + tf_dn + 1 + i, tf_buf[i]);
+        store8(p + dn + 1 + i, tf_buf[i]);
         i = i + 1;
     }
-    store8(p + tf_dn + 1 + n, 0);
+    store8(p + dn + 1 + n, 0);
     return p;
 }
 
-fn tf_paths() -> u64 {
+@total fn tf_paths() -> u64 {
     tf_buf[0] = 'p';
     tf_buf[1] = '.';
     tf_buf[2] = 't';
@@ -227,12 +243,13 @@ fn tf_paths() -> u64 {
         tf_bin[k] = tf_path(6);
         k = k + 1;
     }
-    tf_null = arena_alloc(16);
-    store64(tf_null, 0x6c756e2f7665642f);
-    store64(tf_null + 8, 0x6c);
-    tf_got = arena_alloc(TF_CAP);
-    tf_ref = arena_alloc(TF_CAP);
-    tf_cmp = arena_alloc(TF_CAP);
+    let nl = rt_alloc(16);
+    store64(nl, 0x6c756e2f7665642f);
+    store64(nl + 8, 0x6c);
+    tf_null = nl;
+    tf_got = rt_alloc(TF_CAP);
+    tf_ref = rt_alloc(TF_CAP);
+    tf_cmp = rt_alloc(TF_CAP);
     return 0;
 }
 
@@ -247,6 +264,7 @@ var tf_stack: u64;
 // Spawn argv av with stdin from path ip, stdout to op (created 0755),
 // stderr to ep, killed by SIGALRM after secs; its status (128 + signal
 // when a signal ended it, with tf_sig set).
+@trusted("fork, open of the caller's NUL-terminated paths, dup2, alarm, setrlimit and execve of the caller-built argv av (a 0-terminated array of string addresses), wait4 into an 8-byte arena cell")
 fn tf_spawn(av: u64, ip: u64, op: u64, ep: u64, secs: u64) -> u64 {
     flush();
     let pid = syscall6(SYS_FORK, 0, 0, 0, 0, 0, 0);
@@ -286,8 +304,8 @@ fn tf_spawn(av: u64, ip: u64, op: u64, ep: u64, secs: u64) -> u64 {
     return 128 + (s & 127);
 }
 
-fn tf_av2(a: u64, b: u64) -> u64 {
-    let av = arena_alloc(24);
+@total fn tf_av2(a: u64, b: u64) -> u64 {
+    let av = rt_alloc(24);
     store64(av, a);
     store64(av + 8, b);
     store64(av + 16, 0);
@@ -296,9 +314,9 @@ fn tf_av2(a: u64, b: u64) -> u64 {
 
 var tf_build0: [u8; 8] = "build0";
 
-fn tf_compile(tlc: u64, k: u64) -> u64 {
+@total fn tf_compile(tlc: u64, k: u64) -> u64 {
     let av = tf_av2(tlc, bufaddr(tf_build0));
-    return tf_spawn(av, tf_ptl, tf_bin[k], tf_perr, 120);
+    return tf_spawn(av, tf_ptl, tf_bin[k & 7], tf_perr, 120);
 }
 
 // A tl0 program (not one starting "ledger") is written with the @legacy;
@@ -329,12 +347,13 @@ fn tf_write_prog() -> u64 {
     return 0;
 }
 
-fn tf_same(a: u64, na: u64, b: u64, nb: u64) -> u64 {
-    if na != nb {
+// 1 when the na bytes at a are the nb bytes at b (lengths at most TF_CAP).
+@total @span(a, na, b, nb) fn tf_same(a: u64, na: u64, b: u64, nb: u64) -> u64 {
+    if na != nb || na > TF_CAP {
         return 0;
     }
     let i = 0;
-    while i < na fuel TF_CAP {
+    while i < na && i < nb fuel TF_CAP {
         if load8(a + i) != load8(b + i) {
             return 0;
         }
@@ -344,8 +363,8 @@ fn tf_same(a: u64, na: u64, b: u64, nb: u64) -> u64 {
 }
 
 // Keep the failing program as DIR/fail-SEED.tl and say why.
-fn tf_keep(seed: u64, why: u64, v: u64) -> u64 {
-    tf_fail = tf_fail + 1;
+@total fn tf_keep(seed: u64, why: u64, v: u64) -> u64 {
+    tf_fail = wadd(tf_fail, 1);
     tf_say(M_FAIL);
     tf_say(M_SEED);
     put_num(seed);
@@ -360,14 +379,18 @@ fn tf_keep(seed: u64, why: u64, v: u64) -> u64 {
     tf_buf[3] = 'l';
     tf_buf[4] = '-';
     n = 5;
-    let p = 1;
-    while seed / p >= 10 fuel 19 {
-        p = p * 10;
+    let nd = tg_digits(seed);
+    if nd > 20 {
+        return 0;
     }
-    while p > 0 fuel 20 {
-        tf_buf[n] = '0' + seed / p % 10;
+    let j = 20 - nd;
+    while j < 20 && n < 32 fuel 20 {
+        tf_buf[n] = tg_db[j];
         n = n + 1;
-        p = p / 10;
+        j = j + 1;
+    }
+    if n > 25 {
+        return 0;
     }
     tf_buf[n] = '.';
     tf_buf[n + 1] = 't';
@@ -446,6 +469,9 @@ fn tf_gen(seed: u64) -> u64 {
 
 // Run program seed through every compiler and the first's ELF.
 fn tf_one(seed: u64, ntlc: u64, total: u64) -> u64 {
+    if tf_got == 0 || tf_ref == 0 {
+        exit(4);
+    }
     tf_write_prog();
     let k = 0;
     let nref = 0;
@@ -457,7 +483,11 @@ fn tf_one(seed: u64, ntlc: u64, total: u64) -> u64 {
             }
             return tf_keep(seed, M_CSTATUS, st) + 1;
         }
-        let n = sys_read_file(tf_bin[k], tf_got, TF_CAP);
+        let n = sys_read_file(tf_bin[k & 7], tf_got, TF_CAP);
+        // sys_read_file's n is below TF_CAP or U64_ALL (unreadable).
+        if n > TF_CAP {
+            return tf_keep(seed, M_ELF, k) + 1;
+        }
         if k == 0 {
             nref = n;
             let i = 0;
@@ -484,7 +514,7 @@ fn tf_one(seed: u64, ntlc: u64, total: u64) -> u64 {
         return 1;
     }
     let n = sys_read_file(tf_pout, tf_got, TF_CAP);
-    if tf_same(tf_got, n, bufaddr(tg_o), tg_on) == 0 {
+    if n > TF_CAP || tf_same(tf_got, n, bufaddr(tg_o), tg_on) == 0 {
         return tf_keep(seed, M_STDOUT, 0) + 1;
     }
     return 0;
@@ -495,7 +525,7 @@ fn tf_run(total: u64) -> u64 {
     tf_dn = sys_n;
     let seed = tf_num(sys_argv(3));
     let n = tf_num(sys_argv(4));
-    let ntlc = argc() - 5;
+    let ntlc = wsub(argc(), 5);
     if ntlc == 0 || ntlc > 8 || (total != 0 && ntlc != 1) {
         exit(2);
     }
@@ -510,14 +540,14 @@ fn tf_run(total: u64) -> u64 {
     let ok = 0;
     let rejected = 0;
     let i = 0;
-    while i < n fuel 100000000 {
-        if tg_program(seed + i) == 0 {
-            progs = progs + 1;
-            let r = tf_one(seed + i, ntlc, total);
+    while i < n && i < 100000000 fuel 100000000 {
+        if tg_program(wadd(seed, i)) == 0 {
+            progs = wadd(progs, 1);
+            let r = tf_one(wadd(seed, i), ntlc, total);
             if r == 0 {
-                ok = ok + 1;
+                ok = wadd(ok, 1);
             } else if r == 2 {
-                rejected = rejected + 1;
+                rejected = wadd(rejected, 1);
             }
         }
         i = i + 1;
@@ -528,7 +558,7 @@ fn tf_run(total: u64) -> u64 {
     tf_count(M_REPAIRS, tg_repairs);
     tf_count(M_TRAPS, tg_kept);
     if total != 0 {
-        tf_count(M_COMPILED, progs - rejected - tf_fail);
+        tf_count(M_COMPILED, wsub(wsub(progs, rejected), tf_fail));
         tf_count(M_REJECTED, rejected);
     }
     tf_count(M_FAIL, tf_fail);
@@ -540,62 +570,68 @@ fn tf_run(total: u64) -> u64 {
 var tf_alpha: [u8; 64] = "(){}[];,=+-*/%<>!&|^@0123456789xvfg \n'\"\\:._abcdeuwlt#~?$";
 
 fn tf_garble() -> u64 {
-    let edits = tg_below(4) + 1;
+    let edits = (tg_below(4) & 3) + 1;
     let e = 0;
     while e < edits fuel 4 {
         let kind = tg_below(5);
         let at = tg_below(tg_pn + 1);
         if kind == 0 && tg_pn > 0 {
-            let w = tg_below(8) + 1;
-            if at + w > tg_pn {
-                w = tg_pn - at;
+            let w = (tg_below(8) & 7) + 1;
+            if wadd(at, w) > tg_pn {
+                w = wsub(tg_pn, at);
             }
             let i = at;
-            while i + w < tg_pn fuel TG_PCAP {
-                tg_p[i] = tg_p[i + w];
-                i = i + 1;
+            let q = 0;
+            while q < TG_PCAP && wadd(i, w) < tg_pn fuel TG_PCAP {
+                tg_p[i & TF_PM] = tg_p[wadd(i, w) & TF_PM];
+                i = wadd(i, 1);
+                q = q + 1;
             }
-            tg_pn = tg_pn - w;
+            tg_pn = wsub(tg_pn, w);
         } else if kind == 1 && tg_pn + 1 < TG_PCAP {
             let i = tg_pn;
-            while i > at fuel TG_PCAP {
-                tg_p[i] = tg_p[i - 1];
+            let q = 0;
+            while q < TG_PCAP && i > at fuel TG_PCAP {
+                tg_p[i & TF_PM] = tg_p[(i - 1) & TF_PM];
                 i = i - 1;
+                q = q + 1;
             }
-            let c = tf_alpha[tg_below(57)];
+            let c = tf_alpha[tg_below(57) & 63];
             if tg_ch(1, 16) {
-                c = tg_below(256);
+                c = tg_below(256) & 255;
             }
-            tg_p[at] = c;
+            tg_p[at & TF_PM] = c;
             tg_pn = tg_pn + 1;
         } else if kind == 2 && at < tg_pn {
-            let c = tf_alpha[tg_below(57)];
+            let c = tf_alpha[tg_below(57) & 63];
             if tg_ch(1, 16) {
-                c = tg_below(256);
+                c = tg_below(256) & 255;
             }
-            tg_p[at] = c;
+            tg_p[at & TF_PM] = c;
         } else if kind == 3 && tg_pn > 0 {
             let from = tg_below(tg_pn);
-            let w = tg_below(64) + 1;
-            if from + w > tg_pn {
-                w = tg_pn - from;
+            let w = (tg_below(64) & 63) + 1;
+            if wadd(from, w) > tg_pn {
+                w = wsub(tg_pn, from);
             }
-            if tg_pn + w < TG_PCAP {
-                let i = tg_pn + w - 1;
-                while i >= at + w fuel TG_PCAP {
-                    tg_p[i] = tg_p[i - w];
-                    i = i - 1;
+            if wadd(tg_pn, w) < TG_PCAP {
+                let i = wsub(wadd(tg_pn, w), 1);
+                let q = 0;
+                while q < TG_PCAP && i >= wadd(at, w) fuel TG_PCAP {
+                    tg_p[i & TF_PM] = tg_p[wsub(i, w) & TF_PM];
+                    i = wsub(i, 1);
+                    q = q + 1;
                 }
                 let j = 0;
-                while j < w fuel 64 {
-                    let src_i = from + j;
+                while j < w && j < 64 fuel 64 {
+                    let src_i = wadd(from, j);
                     if src_i >= at {
-                        src_i = src_i + w;
+                        src_i = wadd(src_i, w);
                     }
-                    tg_p[at + j] = tg_p[src_i];
+                    tg_p[wadd(at, j) & TF_PM] = tg_p[src_i & TF_PM];
                     j = j + 1;
                 }
-                tg_pn = tg_pn + w;
+                tg_pn = wadd(tg_pn, w);
             }
         } else if kind == 4 && tg_ch(1, 4) {
             tg_pn = at;
@@ -618,28 +654,29 @@ fn tf_garble_run() -> u64 {
     let timeouts = 0;
     let odd = 0;
     let i = 0;
-    while i < n fuel 100000000 {
-        if tg_program(seed + i) == 0 {
-            progs = progs + 1;
+    while i < n && i < 100000000 fuel 100000000 {
+        let si = wadd(seed, i);
+        if tg_program(si) == 0 {
+            progs = wadd(progs, 1);
             tf_garble();
             tf_write_prog();
             let st = tf_compile(tlc, 0);
             if st == 1 {
-                rejected = rejected + 1;
+                rejected = wadd(rejected, 1);
             } else if st == 0 {
-                compiled = compiled + 1;
+                compiled = wadd(compiled, 1);
                 let av = tf_av2(tf_bin[0], 0);
                 let rs = tf_spawn(av, tf_null, tf_pout, tf_perr, 5);
                 if tf_sig == 1 && rs == 142 {
-                    timeouts = timeouts + 1;
+                    timeouts = wadd(timeouts, 1);
                 } else if tf_sig == 1 && rs != 132 {
-                    tf_keep(seed + i, M_RSTATUS, rs);
+                    tf_keep(si, M_RSTATUS, rs);
                 }
             } else if st >= 128 {
-                tf_keep(seed + i, M_CSTATUS, st);
+                tf_keep(si, M_CSTATUS, st);
             } else {
-                odd = odd + 1;
-                tf_keep(seed + i, M_ODD, st);
+                odd = wadd(odd, 1);
+                tf_keep(si, M_ODD, st);
             }
         }
         i = i + 1;
@@ -657,16 +694,17 @@ fn tf_garble_run() -> u64 {
 
 // A decimal string in the arena.
 fn tf_dstr(v: u64) -> u64 {
-    let p = arena_alloc(24);
-    let q = 1;
-    while v / q >= 10 fuel 19 {
-        q = q * 10;
+    let p = rt_alloc(24);
+    let nd = tg_digits(v);
+    if nd > 20 {
+        return p;
     }
+    let j = 20 - nd;
     let n = 0;
-    while q > 0 fuel 20 {
-        store8(p + n, '0' + v / q % 10);
+    while j < 20 && n < 20 fuel 20 {
+        store8(p + n, tg_db[j]);
         n = n + 1;
-        q = q / 10;
+        j = j + 1;
     }
     store8(p + n, 0);
     return p;
@@ -674,6 +712,16 @@ fn tf_dstr(v: u64) -> u64 {
 
 var tf_check: [u8; 8] = "check";
 var tf_dstw: [u8; 8] = "dst";
+
+// argv TLC check DIR/p.tl.
+@total fn tf_av_check(tlc: u64) -> u64 {
+    let av = rt_alloc(32);
+    store64(av, tlc);
+    store64(av + 8, bufaddr(tf_check));
+    store64(av + 16, tf_ptl);
+    store64(av + 24, 0);
+    return av;
+}
 
 // lgarble: tf_ledger garbles each program first (tf_garble).
 var tf_lgarble: u64;
@@ -686,48 +734,45 @@ fn tf_ledger() -> u64 {
     tf_paths();
     let tlc = sys_argv(5);
     tl_init();
+    if tf_got == 0 {
+        exit(4);
+    }
     let accepted = 0;
     let rejected = 0;
     let i = 0;
-    while i < n fuel 100000000 {
-        lg_program(seed + i);
+    while i < n && i < 100000000 fuel 100000000 {
+        let si = wadd(seed, i);
+        lg_program(si);
         if tf_lgarble != 0 {
             tf_garble();
         }
         tf_write_prog();
-        let av = arena_alloc(32);
-        store64(av, tlc);
-        store64(av + 8, bufaddr(tf_check));
-        store64(av + 16, tf_ptl);
-        store64(av + 24, 0);
+        let av = tf_av_check(tlc);
         let st = tf_spawn(av, tf_null, tf_pout, tf_perr, 120);
         if st == 1 {
-            rejected = rejected + 1;
+            rejected = wadd(rejected, 1);
             // Every diagnostic has a kind and a message: no "error[]", and
             // no parse error without its own text.
-            tf_gotn = sys_read_file(tf_perr, tf_got, TF_CAP);
-            if tf_gotn == U64_ALL {
-                tf_gotn = 0;
-            }
+            tf_gotn = tf_read_err();
             if tl_has(tf_got, tf_gotn, 5) || tl_has(tf_got, tf_gotn, 8) {
-                tf_keep(seed + i, M_NOMSG, st);
+                tf_keep(si, M_NOMSG, st);
             }
         } else if st != 0 {
-            tf_keep(seed + i, M_CKSTATUS, st);
+            tf_keep(si, M_CKSTATUS, st);
         } else {
-            accepted = accepted + 1;
-            let dv = arena_alloc(64);
+            accepted = wadd(accepted, 1);
+            let dv = rt_alloc(64);
             store64(dv, tlc);
             store64(dv + 8, bufaddr(tf_dstw));
             store64(dv + 16, tf_ptl);
-            store64(dv + 24, tf_dstr(seed + i));
+            store64(dv + 24, tf_dstr(si));
             store64(dv + 32, tf_dstr(2));
             store64(dv + 40, tf_dstr(2000));
             store64(dv + 48, tf_dstr(i % 4));
             store64(dv + 56, 0);
             let ds = tf_spawn(dv, tf_null, tf_pout, tf_perr, 300);
             if ds != 0 {
-                tf_keep(seed + i, M_DSTSTATUS, ds);
+                tf_keep(si, M_DSTSTATUS, ds);
             }
         }
         i = i + 1;
@@ -744,6 +789,9 @@ fn tf_ledger() -> u64 {
 // Whether TLC's build of the program in tg_p disagrees with the evaluator
 // (tg_o, tg_exit): its build fails, its status or its stdout differ.
 fn tf_bad(tlc: u64) -> u64 {
+    if tf_got == 0 {
+        exit(4);
+    }
     tf_write_prog();
     let st = tf_compile(tlc, 0);
     if st != 0 {
@@ -755,6 +803,9 @@ fn tf_bad(tlc: u64) -> u64 {
         return 1;
     }
     let n = sys_read_file(tf_pout, tf_got, TF_CAP);
+    if n > TF_CAP {
+        return 1;
+    }
     return tf_same(tf_got, n, bufaddr(tg_o), tg_on) == 0;
 }
 
@@ -771,7 +822,9 @@ fn tf_reduce() -> u64 {
     let tries = 0;
     let kept = 0;
     let g = tg_node(E_GLB, 0, 0, 0, 0);
-    while changed != 0 fuel 64 {
+    let rounds = 0;
+    while rounds < 64 && changed != 0 fuel 64 {
+        rounds = rounds + 1;
         changed = 0;
         let n = 1;
         let top = tg_n;
@@ -795,7 +848,7 @@ fn tf_reduce() -> u64 {
                 ok = 1;
             }
             if ok != 0 {
-                tries = tries + 1;
+                tries = wadd(tries, 1);
                 tv_main();
                 let good = 0;
                 if tv_trap == 0 {
@@ -803,7 +856,7 @@ fn tf_reduce() -> u64 {
                     good = tf_bad(tlc);
                 }
                 if good != 0 {
-                    kept = kept + 1;
+                    kept = wadd(kept, 1);
                     changed = 1;
                 } else {
                     tg_k[n] = k;
@@ -850,8 +903,11 @@ fn df_init() -> u64 {
     let i = 0;
     let k = 0;
     let st = 0;
-    while df_txt[i] != 0 fuel 4096 {
+    while i < 4096 && df_txt[i] != 0 fuel 4096 {
         if df_txt[i] == '|' {
+            if k >= 128 {
+                exit(6);
+            }
             df_s[k] = st;
             df_e[k] = i;
             k = k + 1;
@@ -863,15 +919,21 @@ fn df_init() -> u64 {
 }
 
 fn df_len(k: u64) -> u64 {
-    return df_e[k] - df_s[k];
+    if k >= 128 {
+        exit(6);
+    }
+    return wsub(df_e[k], df_s[k]) & 4095;
 }
 
 // Part k of df_txt onto the program.
 fn df_put(k: u64) -> u64 {
+    if k >= 128 {
+        exit(6);
+    }
     let i = df_s[k];
-    while i < df_e[k] fuel 4096 {
-        tg_p[tg_pn] = df_txt[i];
-        tg_pn = tg_pn + 1;
+    let e = df_e[k];
+    while i < e && i < 4096 fuel 4096 {
+        tg_c1(df_txt[i]);
         i = i + 1;
     }
     return 0;
@@ -884,19 +946,23 @@ fn df_program(seed: u64) -> u64 {
     tg_rs = seed;
     tg_pn = 0;
     let r = tg_below(4);
-    let d = tg_below(64) + 1;
+    let d = tg_below(64) % 64 + 1;
     if r == 1 {
-        d = tg_below(4000) + 1;
+        d = tg_below(4000) % 4000 + 1;
     } else if r == 2 {
-        d = tg_below(16000) + 1;
+        d = tg_below(16000) % 16000 + 1;
     } else if r == 3 {
-        d = tg_below(100000) + 1;
+        d = tg_below(100000) % 100000 + 1;
     }
     let b = seed % DF_SHAPES * 5;
     let per = df_len(b + 1) + df_len(b + 3);
     let fixed = df_len(b) + df_len(b + 2) + df_len(b + 4);
-    if fixed + d * per + 1 > TG_PCAP {
-        d = (TG_PCAP - fixed - 1) / per;
+    if per != 0 && fixed + d * per + 1 > TG_PCAP {
+        // always below d here
+        let nd = (TG_PCAP - fixed - 1) / per;
+        if nd < d {
+            d = nd;
+        }
     }
     df_put(b);
     let i = 0;
@@ -925,43 +991,38 @@ fn df_run() -> u64 {
     let compiled = 0;
     let rejected = 0;
     let i = 0;
-    while i < n fuel 100000000 {
-        let s = seed + i;
+    while i < n && i < 100000000 fuel 100000000 {
+        let s = wadd(seed, i);
         let d = df_program(s);
         tf_write_prog();
         if s % DF_SHAPES >= DF_TL0 {
-            let av = arena_alloc(32);
-            store64(av, tlc);
-            store64(av + 8, bufaddr(tf_check));
-            store64(av + 16, tf_ptl);
-            store64(av + 24, 0);
+            let av = tf_av_check(tlc);
             let cs = tf_spawn(av, tf_null, tf_pout, tf_perr, 120);
             if cs == 0 {
-                compiled = compiled + 1;
+                compiled = wadd(compiled, 1);
             } else if cs == 1 {
-                rejected = rejected + 1;
+                rejected = wadd(rejected, 1);
             } else {
                 tf_keep(s, M_CKSTATUS, cs);
             }
-            i = i + 1;
-            continue;
-        }
-        let st = tf_compile(tlc, 0);
-        if st == 1 && d > 512 {
-            rejected = rejected + 1;
-        } else if st == 0 {
-            compiled = compiled + 1;
-            let want = 1;
-            if s % DF_SHAPES == 1 && d % 2 == 1 {
-                want = 0;
-            }
-            let av = tf_av2(tf_bin[0], 0);
-            let rs = tf_spawn(av, tf_null, tf_pout, tf_perr, 20);
-            if rs != want {
-                tf_keep(s, M_RSTATUS, rs);
-            }
         } else {
-            tf_keep(s, M_CSTATUS, st);
+            let st = tf_compile(tlc, 0);
+            if st == 1 && d > 512 {
+                rejected = wadd(rejected, 1);
+            } else if st == 0 {
+                compiled = wadd(compiled, 1);
+                let want = 1;
+                if s % DF_SHAPES == 1 && d % 2 == 1 {
+                    want = 0;
+                }
+                let av = tf_av2(tf_bin[0], 0);
+                let rs = tf_spawn(av, tf_null, tf_pout, tf_perr, 20);
+                if rs != want {
+                    tf_keep(s, M_RSTATUS, rs);
+                }
+            } else {
+                tf_keep(s, M_CSTATUS, st);
+            }
         }
         i = i + 1;
     }
@@ -980,10 +1041,13 @@ var tl_s: [u64; 16];
 var tl_e: [u64; 16];
 
 fn tl_put(k: u64) -> u64 {
+    if k >= 16 {
+        exit(6);
+    }
     let i = tl_s[k];
-    while i < tl_e[k] fuel 512 {
-        tg_p[tg_pn] = tl_txt[i];
-        tg_pn = tg_pn + 1;
+    let e = tl_e[k];
+    while i < e && i < 512 fuel 512 {
+        tg_c1(tl_txt[i]);
         i = i + 1;
     }
     return 0;
@@ -997,20 +1061,19 @@ fn tl_prog(d: u64, open: u64, close: u64) -> u64 {
     tg_pn = 0;
     tl_put(0);
     let i = 0;
-    while i < d fuel 65536 {
+    while i < d && i < 65536 fuel 65536 {
         tl_put(open);
         i = i + 1;
     }
     tl_put(2);
     i = 0;
-    while i < d fuel 65536 {
+    while i < d && i < 65536 fuel 65536 {
         if close == 3 {
             tl_put(3);
         } else {
             let j = 0;
-            while tf_tail[close + j] != 0 fuel 16 {
-                tg_p[tg_pn] = tf_tail[close + j];
-                tg_pn = tg_pn + 1;
+            while j < 16 && tf_tail[wadd(close, j) & 15] != 0 fuel 16 {
+                tg_c1(tf_tail[wadd(close, j) & 15]);
                 j = j + 1;
             }
         }
@@ -1024,15 +1087,25 @@ fn tl_prog(d: u64, open: u64, close: u64) -> u64 {
 var tf_tail: [u8; 16] = " / b\0 + b\0";
 
 // 1 when the n bytes at a hold part k of tl_txt.
-fn tl_has(a: u64, n: u64, k: u64) -> u64 {
-    let m = tl_e[k] - tl_s[k];
+@span(a, n) fn tl_has(a: u64, n: u64, k: u64) -> u64 {
+    if k >= 16 || n > TF_CAP {
+        exit(6);
+    }
+    let st = tl_s[k];
+    let m = wsub(tl_e[k], st) & 511;
     let i = 0;
-    while i + m <= n fuel TF_CAP {
+    while i < TF_CAP && i + m <= n fuel TF_CAP {
         let j = 0;
-        while j < m && load8(a + i + j) == tl_txt[tl_s[k] + j] fuel 512 {
+        let same = 1;
+        while j < m && same != 0 fuel 512 {
+            let o = i + j;
+            // o < i + m <= n
+            if o >= n || load8(a + o) != tl_txt[wadd(st, j) & 511] {
+                same = 0;
+            }
             j = j + 1;
         }
-        if j == m {
+        if same != 0 {
             return 1;
         }
         i = i + 1;
@@ -1041,21 +1114,28 @@ fn tl_has(a: u64, n: u64, k: u64) -> u64 {
 }
 
 // TLC check on tg_p: its status, with its stderr in tf_got (tf_gotn bytes).
-var tf_gotn: u64;
+@range(TF_CAP) var tf_gotn: u64;
 var tl_runs: u64;
-fn tl_check(tlc: u64) -> u64 {
-    tl_runs = tl_runs + 1;
-    tf_write_prog();
-    let av = arena_alloc(32);
-    store64(av, tlc);
-    store64(av + 8, bufaddr(tf_check));
-    store64(av + 16, tf_ptl);
-    store64(av + 24, 0);
-    let st = tf_spawn(av, tf_null, tf_pout, tf_perr, 120);
-    tf_gotn = sys_read_file(tf_perr, tf_got, TF_CAP);
-    if tf_gotn == U64_ALL {
-        tf_gotn = 0;
+
+// The child's stderr (DIR/p.err) into tf_got: its length, 0 when it
+// can't be read (sys_read_file's U64_ALL).
+@total fn tf_read_err() -> u64 {
+    if tf_got == 0 {
+        exit(4);
     }
+    let n = sys_read_file(tf_perr, tf_got, TF_CAP);
+    if n > TF_CAP {
+        return 0;
+    }
+    return n;
+}
+
+fn tl_check(tlc: u64) -> u64 {
+    tl_runs = wadd(tl_runs, 1);
+    tf_write_prog();
+    let av = tf_av_check(tlc);
+    let st = tf_spawn(av, tf_null, tf_pout, tf_perr, 120);
+    tf_gotn = tf_read_err();
     return st;
 }
 
@@ -1069,7 +1149,9 @@ fn tl_min_stack(tlc: u64, d: u64) -> u64 {
     tl_prog(d, 1, 3);
     let lo = 4;
     let hi = TL_KIB + 1;
-    while lo < hi fuel 32 {
+    let q = 0;
+    while q < 32 && lo < hi fuel 32 {
+        q = q + 1;
         let mid = (lo + hi) / 2;
         tf_stack = mid * 1024;
         let s = tl_check(tlc);
@@ -1088,8 +1170,11 @@ fn tl_init() -> u64 {
     let i = 0;
     let k = 0;
     let st = 0;
-    while tl_txt[i] != 0 fuel 512 {
+    while i < 512 && tl_txt[i] != 0 fuel 512 {
         if tl_txt[i] == '|' {
+            if k >= 16 {
+                exit(6);
+            }
             tl_s[k] = st;
             tl_e[k] = i;
             k = k + 1;
@@ -1106,6 +1191,9 @@ fn tf_limits() -> u64 {
     tf_paths();
     let tlc = sys_argv(3);
     tl_init();
+    if tf_got == 0 {
+        exit(4);
+    }
     // The parser's own stack, calibrated rather than fixed, so a change to
     // tl's frame sizes moves the numbers but not the test: base is the
     // smallest stack a shallow program checks under; the nesting is the
@@ -1116,9 +1204,11 @@ fn tf_limits() -> u64 {
     let deep = 0;
     let need = 0;
     let d = 64;
-    while d <= 32768 && deep == 0 fuel 16 {
+    let q = 0;
+    while q < 16 && d <= 32768 && deep == 0 fuel 16 {
+        q = q + 1;
         need = tl_min_stack(tlc, d);
-        if need > base * 2 + 16 {
+        if need > wadd(wmul(base, 2), 16) {
             deep = d;
         }
         d = d * 2;
@@ -1136,15 +1226,15 @@ fn tf_limits() -> u64 {
         tl_prog(deep, 1, 3);
         let k = 0;
         while k < 4 fuel 4 {
-            let lo = base * 2 + 8;
-            let kib = lo + (need - lo) * k / 4;
-            tf_stack = kib * 1024;
+            let lo = wadd(wmul(base, 2), 8);
+            let kib = wadd(lo, wmul(wsub(need, lo), k) / 4);
+            tf_stack = wmul(kib, 1024);
             let s1 = tl_check(tlc);
             tf_stack = 0;
             if (s1 != 0 && s1 != 1) || tl_has(tf_got, tf_gotn, 5) {
                 tf_keep(kib, M_CKSTATUS, s1);
             }
-            reported = reported + tl_has(tf_got, tf_gotn, 6);
+            reported = wadd(reported, tl_has(tf_got, tf_gotn, 6));
             k = k + 1;
         }
         if reported == 0 {
@@ -1152,8 +1242,8 @@ fn tf_limits() -> u64 {
         }
         // With twice need it checks (a stack near need passes or fails
         // with where the kernel places it).
-        if need * 2 <= TL_KIB {
-            tf_stack = need * 2 * 1024;
+        if wmul(need, 2) <= TL_KIB {
+            tf_stack = wmul(wmul(need, 2), 1024);
             let s0 = tl_check(tlc);
             tf_stack = 0;
             if s0 != 0 {
