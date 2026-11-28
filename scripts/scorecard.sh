@@ -295,6 +295,9 @@ build_line() { # one build: its files, function lines and shares
     END { N = C + TT + L + G; printf "build %s files %d fn_lines %d checked %d (%.1f%%) hand_written %d trusted %d proven %d\n", b, nf, N, C, 100 * C / N, L, TT, G }' "$T/$1.files" "$T/raw"
 }
 echo "legacy_files $(grep -l '^@legacy;' $(awk 'NR == FNR { g[$1] = 1; next } !($0 in g)' "$T/gen0.ok" "$T/node.files") | wc -l)" >> "$T/sum"
+# @cost(N, "reason") assumptions (tl0c/cost.tl): instruction counts of
+# callees that @insns budgets take on trust, like @trusted
+echo "cost_assumed $(cat $(cat "$T/node.files") | grep -o '@cost(' | wc -l)" >> "$T/sum"
 
 # ---- duplicate definitions ----
 # (a) a name defined in more than one source file of a build
