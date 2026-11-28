@@ -174,3 +174,27 @@ RPC's p99 rises to ~2 s, as a pool at its cap does in Rust (which refuses).
   beyond execution; next-leader forwarding.
 - W2/W4: drop committed transactions from the pools at commit, not in
   selection.
+
+## Records in parts (W6)
+
+A block's CUPS record (channel 3, ~3.4 MB on AWS) used to be sealed whole
+before its first byte was written, once per peer on the validator thread,
+and read whole before it was opened. net/peers.tl now seals any message of
+64 KiB or more in 64 KiB parts, writing each part to the socket before
+sealing the next, and opens any record whose body is 64 KiB or more in
+4 KiB multiples as its bytes arrive, so after the last byte only the last
+part and the tag check remain (crypto/chacha20poly1305.tl's incremental
+AEAD, net/stream.tl's ns_seal_begin / ns_open_begin; the bytes on the wire
+are ns_seal's, so Rust tempo and zempo peers are unaffected). Nothing of a
+record reaches the handler before its tag checks; a bad tag drops the
+member as before. Peers are still served one after another: the first
+member gets its whole record before the second's is sealed, so with three
+peers the second (the one a quorum of four waits for) has its block after
+about two seals instead of three, as it would if the parts were
+interleaved.
+
+The validator's stat line ends with "rs sealed/opened/tail_us/tail_max_us":
+records sealed and opened in parts, and the microseconds from each opened
+record's last byte to its tag checked (sum since start; max since the last
+stat line). An AWS A/B reads the overlap from it against the base's
+whole-record open (W2's rx3 rd_us/q_us lines where both arms have them).
