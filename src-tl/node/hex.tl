@@ -26,8 +26,8 @@
 
 // Copies n bytes from s to d, front to back: a word at a time unless d
 // is less than 8 bytes past s (a forward copy that repeats the pattern).
-// A constant n of 32 or 20 (an inlined call's argument) folds to its
-// words and bytes in the same order.
+// A constant n of 32, 20, 64, 16 or 8 (an inlined call's argument) folds
+// to its words and bytes in the same order.
 @total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
     if n == 32 && (d <= s || d - s >= 8) {
         store64(d, load64(s));
@@ -43,6 +43,26 @@
         store8(d + 17, load8(s + 17));
         store8(d + 18, load8(s + 18));
         store8(d + 19, load8(s + 19));
+        return 0;
+    }
+    if n == 64 && (d <= s || d - s >= 8) {
+        store64(d, load64(s));
+        store64(d + 8, load64(s + 8));
+        store64(d + 16, load64(s + 16));
+        store64(d + 24, load64(s + 24));
+        store64(d + 32, load64(s + 32));
+        store64(d + 40, load64(s + 40));
+        store64(d + 48, load64(s + 48));
+        store64(d + 56, load64(s + 56));
+        return 0;
+    }
+    if n == 16 && (d <= s || d - s >= 8) {
+        store64(d, load64(s));
+        store64(d + 8, load64(s + 8));
+        return 0;
+    }
+    if n == 8 && (d <= s || d - s >= 8) {
+        store64(d, load64(s));
         return 0;
     }
     return hd_copy_n(d, s, n);
