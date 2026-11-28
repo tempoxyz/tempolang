@@ -896,7 +896,7 @@ store_blocked reads its nonce once) is charged once. "arg P word" passes
 a u256 argument as a pointer to its 32 big-endian bytes. `input CELL host
 FN metered` on a bytes32-valued map calls FN(k0, out32) for each read,
 which returns an NP status and writes the value's bytes (the guard's
-receipt_key: gd_key_at returns the key gd_store hashed). On a bool extern
+receipt_key: gd_key_at returns the key gd_store_m hashed). On a bool extern
 (scalar, map[address] bool, or in an unpacked program map[u64] bool, FN
 reading the key's word: tip20_node's policy_known) the same declaration is a lazy, ordered,
 metered verdict: FN(k0) runs where the op reads it, returns an NP status
@@ -9643,11 +9643,11 @@ hand-written path did, and the other selectors go to pc_guard.tl's
 np_guard_rest (`node abi_group PA_GUARD else np_guard_rest`), the cells
 only they use declared `node model`. TIP-20's store of a blocked inbound
 is gen0's too (`node entry store_blocked metered seed nonce arg amount
-word`): gd_store loads the nonce word (metered), raises Panic(0x11) at
+word`): gd_store_m loads the nonce word (metered), raises Panic(0x11) at
 2^64 - 1, hashes the receipt and calls
 tlg_receive_policy_guard_do_store_blocked with that word, which writes the
 next nonce and the receipt's balance (receipt_key is `node input
-receipt_key host gd_key_at metered`, escrowed a ghost); gd_store then
+receipt_key host gd_key_at metered`, escrowed a ghost); gd_store_m then
 emits TransferBlocked. tests/node/pcvec/guard_store.txt pins the path:
 first and later receipts, the last nonces, a dirty nonce word and gas
 sweeps across the guard's reads and writes.

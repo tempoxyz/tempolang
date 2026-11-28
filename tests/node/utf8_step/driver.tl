@@ -169,12 +169,6 @@ fn us_live(fork: Fork) -> u64 {
             us_eq(tf_spa[0] != tf_spa[1], 1); us_eq(tf_spa[0] != tf_spa[2], 1);
             us_eq(tf_spa[0] != tf_spa[6], 1); us_eq(tf_spa[1] != tf_spa[2], 1);
             us_eq(tf_spa[1] != tf_spa[6], 1); us_eq(tf_spa[2] != tf_spa[6], 1);
-            // Reusing ABI's shared lossy buffer must not touch these outputs.
-            us_eq(np_abi_lossy(us_in, 1) != 0, 1);
-            us_bytes(us_want, 0xefbfbd4100000000, 0, 4);
-            us_eq(hd_eq(tf_spa[0], us_want, 4), 1);
-            us_bytes(us_want, 0xefbfbd4400000000, 0, 4);
-            us_eq(hd_eq(tf_spa[6], us_want, 4), 1);
         } else {
             us_eq(tf_sla[0], 2); us_eq(tf_sla[1], 3); us_eq(tf_sla[2], 3); us_eq(tf_sla[6], 4);
             us_eq(tf_spa[0], us_p + 260); us_eq(tf_spa[6], us_p + 452);

@@ -27,10 +27,6 @@
 //       shim) and trail (trailing bytes allowed after a strict encoding; T12+).
 //   np_abi_bool(inp, i)   word i != 0 (bool before T11)
 //   np_abi_utf8(p, len)   1 when p[0..len) is valid UTF-8 (core::str::from_utf8)
-//   np_abi_lossy(p, len)  String::from_utf8_lossy of p[0..len): a buffer
-//                         (reused by the next call) holding the text with
-//                         each maximal invalid subsequence replaced by
-//                         EF BF BD; its length in np_abi_lossy_len
 //
 // The three precompile regimes (dispatch.rs):
 //   before T11  lax: values are truncated to their type when used (uintN
@@ -156,8 +152,6 @@ var pa_next: [u64; 20];   // its strict_next_offset
 var pa_start: [u64; 20];  // its start in its parent's buffer
 
 var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
-var np_abi_lossy_len: u64;
-var pa_lossy: u64;        // np_abi_lossy's buffer (mmap, 3 * PA_MEMLIMIT reserved)
 
 @once @total fn pa_init() -> u64 {
     if pa_inited == 1 {
@@ -1152,34 +1146,3 @@ var pa_lossy: u64;        // np_abi_lossy's buffer (mmap, 3 * PA_MEMLIMIT reserv
     }
     return 1;
 }
-
-@once @span(p, len) fn np_abi_lossy(p: u64, len: u64) -> u64 {
-    if pa_lossy == 0 {
-        pa_lossy = nd_mmap(3 * PA_MEMLIMIT);
-    }
-    np_abi_lossy_len = 0;
-    if len > PA_MEMLIMIT {
-        return 0;                               // longer than any decodable string
-    }
-    let o = 0;
-    let i = 0;
-    while i < len fuel PA_FUEL {
-        let r = pa_utf8_step(p, i, len);
-        if (r >> 63) != 0 {
-            store8(pa_lossy + o, 0xef);
-            store8(pa_lossy + o + 1, 0xbf);
-            store8(pa_lossy + o + 2, 0xbd);
-            o = o + 3;
-            i = r & ((1 << 63) - 1);
-        } else {
-            while i < r fuel 4 {
-                store8(pa_lossy + o, load8(p + i));
-                o = o + 1;
-                i = i + 1;
-            }
-        }
-    }
-    np_abi_lossy_len = o;
-    return pa_lossy;
-}
-@legacy;
