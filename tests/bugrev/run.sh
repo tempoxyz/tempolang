@@ -64,8 +64,14 @@ TL0C=${TL0C:-$ROOT/seed/tlc}
 case $TL0C in /*) ;; *) TL0C=$ROOT/$TL0C ;; esac
 D=$ROOT/tests/bugrev
 T=$(mktemp -d "${TMPDIR:-/tmp}/tlbugrev.XXXXXX")
-[ -n "${KEEP:-}" ] && echo "bugrev: work directory $T" || trap 'rm -rf "$T"' EXIT INT TERM
-fails=0
+[ -z "${KEEP:-}" ] || echo "bugrev: work directory $T"
+# Every selected case ends in one verdict line, printed by report even when
+# the run stops early (dash exits at a fork that fails: the EXIT trap still
+# reports, then removes the work directory unless KEEP=1).
+sel= reported= fails=0
+trap 'report; [ -n "${KEEP:-}" ] || rm -rf "$T"; [ "$fails" = 0 ] || exit 1' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 pass() { echo "PASS bugrev/$1${2:+ ($2)}"; }
 fail() { echo "FAIL bugrev/$1: $2"; }
 
@@ -190,20 +196,39 @@ one() {
 }
 
 if [ $# -gt 0 ]; then names=$*; else names=$(cd "$D" && ls -- *.rev | sed 's/\.rev$//'); fi
+# report: each selected case's output, in order. A case without exactly one
+# verdict line of its own (its subshell never started, was killed, or died
+# on a full disk) is a FAIL that says so, never a silent gap.
+report() {
+  [ -z "$reported" ] || return 0
+  reported=1
+  for n in $sel; do
+    r=$T/$n.res
+    if [ -f "$r" ] && [ "$(grep -Ec "^(PASS bugrev/$n( |$)|FAIL bugrev/$n:)" "$r")" = 1 ]; then
+      cat "$r"
+      grep -q '^FAIL ' "$r" && fails=$((fails + 1))
+    else
+      fail "$n" "no verdict (the case did not start or did not finish: a failed fork, a kill, a full disk): $(if [ -s "$r" ]; then tail -n 2 "$r" | tr '\n' ' ' | cut -c1-200; else echo no output; fi)"
+      fails=$((fails + 1))
+    fi
+  done
+}
+
 # The cases run at once, JOBS at a time (default nproc), printed in order.
+# Each case's work directory goes as soon as it finishes (unless KEEP=1), so
+# the disk holds JOBS copies of the tree at most, not one per case.
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
-running=0
 for n in $names; do
-  one "$n" > "$T/$n.res" 2>&1 &
+  case "bugrev/$n" in *"${ONLY:-}"*) sel="$sel $n" ;; esac
+done
+running=0
+for n in $sel; do
+  { one "$n"; [ -n "${KEEP:-}" ] || rm -rf "$T/$n"; } > "$T/$n.res" 2>&1 &
   running=$((running + 1))
   if [ "$running" -ge "$JOBS" ]; then wait; running=0; fi
 done
 wait
-for n in $names; do
-  [ -f "$T/$n.res" ] || continue
-  cat "$T/$n.res"
-  grep -q '^FAIL ' "$T/$n.res" && fails=$((fails + 1))
-done
+report
 
 if [ $# -eq 0 ]; then
   case "bugrev/table" in *"${ONLY:-}"*)
