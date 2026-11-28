@@ -3,7 +3,7 @@
 // executable and called through call2, as src/exec.rs's Native does. Each
 // op is f(cells, args) with SysV rdi = an array of pointers to its slots'
 // cells, rsi = its U256 arguments; it returns 0 or a 1-based error index.
-// Needs rt.tl, u256.tl, parse.tl, x86.tl, gen.tl and dst/store.tl.
+// Needs rt.tl, u256.tl, parse.tl, x86.tl, errs.tl, gen.tl and dst/store.tl.
 
 const DST_MAX_OPS = 64;
 const DST_MAX_SLOTS = 64;

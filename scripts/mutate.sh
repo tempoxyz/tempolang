@@ -599,7 +599,7 @@ case ${1:-} in
     OUT=${OUT:-${TMPDIR:-/tmp}/tlmut.ledger}
     rm -rf "$OUT"; mkdir -p "$OUT/traces" "$OUT/m"; MB=$OUT/bin; mkdir -p "$MB"
     S=$ROOT/src-tl
-    CORE="rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl sys.tl x86.tl gen.tl oracle/trc.tl oracle/native.tl oracle/replay.tl"
+    CORE="rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl sys.tl x86.tl errs.tl gen.tl oracle/trc.tl oracle/native.tl oracle/replay.tl"
     # shellcheck disable=SC2086
     for f in $CORE drivers/oracle_replay.tl; do cat "$S/$f"; echo; done > "$OUT/replay.src"
     "$TL0C" build0 < "$OUT/replay.src" > "$MB/replay" 2> "$OUT/replay.err" || { echo "mutate: build replay: $(head -c 300 "$OUT/replay.err")"; exit 1; }

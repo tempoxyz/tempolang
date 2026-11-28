@@ -1,5 +1,5 @@
 // The oracle's replay driver (built from rt.tl u256.tl lex.tl parse.tl
-// num.tl prover.tl check.tl interp.tl sys.tl x86.tl gen.tl
+// num.tl prover.tl check.tl interp.tl sys.tl x86.tl errs.tl gen.tl
 // oracle/native.tl oracle/replay.tl drivers/oracle_replay.tl):
 //
 //   oracle_replay PROGRAM.tl TRACE.trc

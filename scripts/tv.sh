@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 TL0C="${TL0C:-seed/tlc}"
 OUT="${TL_TV_OUT:-target/tv}"
 mkdir -p "$OUT"
-for f in rt.tl sys.tl u256.tl lex.tl parse.tl x86.tl gen.tl tv.tl drivers/tv.tl; do cat "src-tl/$f"; printf '\n\034'; done | "$TL0C" build0 > "$OUT/tv.tmp" || exit 1
+for f in rt.tl sys.tl u256.tl lex.tl parse.tl x86.tl errs.tl gen.tl tv.tl drivers/tv.tl; do cat "src-tl/$f"; printf '\n\034'; done | "$TL0C" build0 > "$OUT/tv.tmp" || exit 1
 chmod +x "$OUT/tv.tmp" && mv "$OUT/tv.tmp" "$OUT/tv"
 if [ $# = 0 ]; then
     set -- examples/*.tl tests/*.tl

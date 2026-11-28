@@ -1,6 +1,7 @@
 // Driver for translation validation (src-tl/tv.tl): reads a tl-ledger
 // program on stdin, compiles it with gen.tl and validates every op's code.
-// Built from rt.tl sys.tl u256.tl lex.tl parse.tl x86.tl gen.tl tv.tl drivers/tv.tl.
+// Built from rt.tl sys.tl u256.tl lex.tl parse.tl x86.tl errs.tl gen.tl tv.tl
+// drivers/tv.tl.
 // Prints "tv <op> ok cases=N paths=N" or "tv <op> FAIL why=W at=0xPOS" per
 // op, then "tv validated V/N ops cases=C paths=P" and exits 0 iff every op
 // validated. With the argument "mutate" it then mutates the code (each jcc
