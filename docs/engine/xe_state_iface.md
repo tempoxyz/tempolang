@@ -1,0 +1,83 @@
+# xe's state interface: the hot tier, the cold tier, one write set
+
+Status: 2026-11-28, B3 (xe interfaces). Agreed with disk3's W1 (the cold tier), r3's W2 (roots) and xe's B1 (the kernel). Code: [src-tl/xe/xe_st.tl](../../src-tl/xe/xe_st.tl) (layouts, key table, write set, slices, the owner), [src-tl/xe/xe_cold_mem.tl](../../src-tl/xe/xe_cold_mem.tl) (the cold tier over the node's in-memory store). Tests: src-tl/tests/xe_st.tl, src-tl/tests/xe_cold.tl (`GROUP=xe bash scripts/test.sh`). It builds on [exec_iface.md](exec_iface.md) items 1-5 and [disk3.md](disk3.md) sections 2-5.
+
+## Processes and ownership
+
+```mermaid
+flowchart LR
+  ADM[admission] -- key lists --> L
+  subgraph L[leader L: the owner]
+    KT[(key table)]
+    WS[(write-set ring + old values)]
+  end
+  S1[shard 1] -- slice: final values of its keys --> WS
+  S2[shard k] -- slice --> WS
+  L -- xc_fill: committed values --> ARENA[(xe arenas: hot tier)]
+  L -- r3_slot per entry, in block order --> R3[r3 workers]
+  L -- d3_block_ws: range off, n --> D3[disk3: v3_rt + stager]
+  D3 -- WAL + delta layer from ws range + key table --> V2[(datadir v2)]
+```
+
+- **One owner, L.** xe's leader process (the block-epoch owner) calls `xs_open` before any fork and is the only process that interns keys, opens a block's write-set range, copies the shards' slices into it, moves the committed watermark, owns disk3's v3_rt (its V3Own) and publishes to r3 (its R3Prod). Its handle lives on a MADV_WIPEONFORK page (`unit XsOwn = xs_own until fork`), so a forked shard, root worker or stager holds none: an owner call there halts (exit 93), and a token held across a fork is a compile error (118).
+- **Shards hold no store handles.** Everything a shard reads is in xe's arenas, which L fills from the cold tier before the tx is admitted. A shard needs no v2 reader slot.
+- **A cold miss is an event, not an impossibility.** System and precompile keys, a slice admission didn't prefetch, and the first block after a restart can miss. The tx goes to the cold/general tier on L (serial), and the miss is counted in the block line.
+
+## The key table
+
+Every key xe holds has a key id (kid, 1..cap-1; 0 is none) and one 128-byte entry in shared memory, written once when L interns the key:
+
+| bytes | field |
+|---|---|
+| 0..32 | keccak(addr): r3's hashed owner |
+| 32..64 | keccak(slot): r3's hashed slot (zero for an account) |
+| 64..96 | raw slot (the stager's key) |
+| 96..116 | raw address |
+| 116 | kind: XS_K_SLOT, or XS_K_ABAL for an account |
+| 120..128 | the block that freed it (0: live) |
+
+Nobody hashes a key again: exec, r3 and the stager resolve kid -> keys here. The index (addr, slot, kind) -> kid is open-addressed with linear probing and backward-shift deletion (no tombstones), 2x the table. Only L reads or writes it.
+
+**Reclaim (the epoch rule).** A kid freed in block f (its key left the hot tier) keeps its keys and its index cell until f is committed. `xk_reusable(kid, n)` is 1 iff f != 0 and f <= n. L publishes the committed watermark n = min(stager done, r3 closed) in the control page (`xs_set_committed`), then calls `xk_reclaim(n)`. The stager and r3 may assert `xk_reusable(kid, N) == 0` for every kid of a block N they hold. Interning a freed key that hasn't been reclaimed yet revives the same kid.
+
+## The write set
+
+One 40-byte entry per written key per block: `kid | kind << 32` (one word), then the value (a 32-byte big-endian word). It sits in a ring of power-of-two capacity, with a parallel ring of 32-byte old values: the key's committed value before the block, which is the undo log a fork switch replays backwards. Old values cost 32 bytes per write and replace any second copy of state.
+
+- **Exactly one emitter per key per block, emitting the final value.** Balance cells come from the account's owner shard; `ring[ptr + j]` from the shard that owns position j; `seen[h]` from the hash-partition owner, which applies an evict and insert of the same h in tx order; fee accumulators and every cold/general-tier write come from L. Nobody downstream orders or dedups entries (no sequence numbers), and r3's last-write-wins ring order holds trivially.
+- **When entries go out.** Expiring-nonce keys are final in phase A (their positions are known ahead), so their entries go out per slice while the block runs: about 3 of the ~5.75 writes per tx, and most of the trie churn, so r3 hashes ahead. Balances and fee accumulators are final only after phase B and after any serial segment on L, so they go out at close.
+- **Slices.** Each shard writes into its own SPSC slice in shared memory (`xw_sl_open / xw_sl_put / xw_sl_close`, session XwSlice: one per shard per block, opened in the shard's own process). L copies each slice into the block's range (`xw_take`). This is W2's "merge in front", at ~10 ns per 40-byte entry on L.
+- **A block's range** is `[off, off + n)` of the ring's monotonic index (session XwBlock: `xw_begin` -> `xw_put`/`xw_take` -> `xw_end`). L's own entries go first, so the cold tier's DEL of an owner precedes every slot write of that owner in the block (r3 applies records in ring order, and a delacct wipes the owner's storage). The range stays until `xw_release` once the block is committed or dropped.
+- **Kinds.** XS_K_SLOT is the hot shape's only kind. The general tier emits an account (one kid, interned as XS_K_ABAL) as ABAL, ANONCE (low 8 bytes), ACH (zero = absent), then ACC when its TIP-1108 commitment changed, and DEL ahead of the owner's other entries. A storage write by a contract the block creates comes with that account's group in the same block (r3 needs the account's leaf or an r3_acct in the block).
+
+## The cold tier (xc_)
+
+The seam the hot tier calls. disk3's xe backend (W1's file) defines the same names over v3_rt and datadir v2; xe_cold_mem.tl defines them over the node's bk_state_* backend, holding the tip only:
+
+| call | who | what |
+|---|---|---|
+| `xc_fill(o, kid, kind, out32)` | L | the committed value of kid's key: a slot's word or an account field (all zero for an absent account). disk3: v3_rt after `d3_fill_ahead` batched the block's keys (one io_uring batch); the entry is then marked xe-owned and pinned (never evicted) until xe releases the key |
+| `xc_block(o, off, n)` | L | block's range handed over. disk3: `d3_block_ws(d32, parent32, off, n)` records the range per overlay slot in O(1), with no probe or copy; the stub applies it to the backend |
+| `xc_undo(o, off, n)` | L | a fork switch: old values, last entry first. A range with a DEL is refused (the removed storage isn't in the write set; the cold tier re-positions from its own committed state). disk3: `d3_ws_of(d32)` returns what to re-apply after the undo |
+| commit | L | disk3: `d3_commit(N)`: the stager (which already owns v2) builds the WAL record and delta layer from the ws range plus the key table, so neither v2 nor L roots or hashes again |
+| release | L | after the key's last write is committed, L writes its final value back into the v3_rt entry and clears the xe-owned mark |
+
+**Candidates and fork switches.** xe's arenas hold the tip only. disk3 keeps, per overlay slot, only the block's ws range, digest and parent (not versions: a probe and insert per write would cost L 7-12 ms a block). The builder only ever extends its own tip. A switch undoes back to the common ancestor (old values), re-applies the other branch's ranges, and L streams the undone and re-applied values to r3 as d3s_sync does today. It's all off the hot path.
+
+**r3.** L streams each entry as `r3_slot(hown, hslot, value)` (accounts as `r3_acct`, DEL as `r3_delacct`) in block order, then `r3_close(N)`: one ring record per write, ~10 ns each. If that shows up in a profile, W2 can have r3's workers consume the ws ring plus the key table directly, partitioned by r3's nibble (an r3 API change; no ordering is needed, since entries are one per key).
+
+**Expiring nonce.** In xe mode, xe's flat ring and seen table are the hot tier and replace d3h's resident set. The invariant moves with them: the seen set names every nonzero seen slot, exact across eviction and ring wrap. The xe tests carry it (the property test's wraparound and eviction cases, and ports of the d3h checks).
+
+**Memory.** Every region is mapped by `xs_shm` before any fork: MAP_SHARED with MAP_HUGETLB from the reserved pool when the size is a multiple of 2 MiB and the pool has pages (those sit outside the memory cgroup and are reported separately), else 4 KiB pages with MAP_POPULATE, MADV_HUGEPAGE and MADV_POPULATE_WRITE, so the hot path takes no page fault. Shmem THP is off on the bench box (shmem_enabled=never), so a box run reserves huge pages first (vm.nr_hugepages).
+
+## Sizes at 100k tx/s
+
+- Key table: the ring's keys (fixed, hashed once at startup: ~0.2 s per million), live seen keys (~1M at 10 s windows and 100k tx/s), and hot balances: ~4-6M entries x 128 B = 0.5-0.8 GB, plus a 2x index of 8-byte cells.
+- Write set: ~5.75 entries per tx x 72 B (entry + old value) = ~410 B/tx, ~41 MB/s. A ring of 2^22 entries holds ~7 blocks of 100k-tx/s traffic at 300 ms.
+- L's cost per tx: intern (one probe; keccak only for new keys: ~1 new seen key per tx, ~0.2 us), slice copy ~6 x 10 ns, r3 publish ~6 x 10 ns. That's ~0.4 us/tx serial, inside the 10 us serial budget.
+
+## Tests
+
+- `tests/xe_st` (src-tl/tests/xe_st.tl): 200k random interns, frees, revivals and reclaims against a model. Kids stay stable until their free block is committed and are never shared by two live keys; the index finds exactly the live keys after any churn; hashed keys equal keccak. Write-set ranges come from L's entries and three forked shards' slices, in order and with old values. An owner call in a forked child halts. Two planted bugs (no backward shift on delete; reclaiming revived kids) are caught.
+- `tests/xe_cold` (src-tl/tests/xe_cold.tl): random blocks of storage writes, account changes and account creations over store/state.tl, applied directly (mode 1) or through the key table, write set and `xc_block` (mode 0), with every third block undone (root back to the parent's) and applied again. Both modes print the same 61 roots (tests/xe/cold_s1.txt). A planted undo bug is caught.
+- Next: the differential test of the same blocks through the current node's exec and xe (tests/xe/run.sh, once xe's kernel and the STATE_FILES=xe build land), and the parallel == sequential property test over adversarial TIP-20 blocks.

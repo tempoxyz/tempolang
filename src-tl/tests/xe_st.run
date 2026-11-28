@@ -1,0 +1,5 @@
+# The key table under random interns, frees, revivals and reclaims, and the
+# write set from the owner and forked shard slices, against a model
+# (src-tl/tests/xe_st.tl); an owner call in a forked child halts.
+1 200000
+2 200000

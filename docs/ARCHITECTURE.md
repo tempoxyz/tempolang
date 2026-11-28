@@ -3113,6 +3113,20 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |
 | `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: r10, which every prologue and epilogue keeps |
 | `src-tl/witness_fix/process.tl` | `wf_sys` | raw syscall gate: poll with no descriptors (a sleep), setpgid, kill, prctl, lseek, fcntl, fchmod, fsync and madvise(MADV_DONTNEED) take integers or the caller's own capture block; read takes at most WF_CAP bytes into that block; waitid, fstat, rt_sigaction, rt_sigprocmask, signalfd4 and getdents64 get fixed private buffers of their size here; memfd_create, unlink and rename read NUL-terminated strings, execve also 0-terminated argv/envp tables, the caller built; any other number exits 4 |
+| `src-tl/xe/xe_st.tl` | `xs_shm` | mmap(2) MAP_SHARED   MAP_ANONYMOUS   MAP_POPULATE (  MAP_HUGETLB when n is a multiple of 2 MiB) of n bytes; when the huge-page mapping fails, the same without MAP_HUGETLB, then madvise(2) MADV_HUGEPAGE and MADV_POPULATE_WRITE (hints; their failure leaves the mapping as is); halts when both mappings fail, so the result maps n zeroed bytes shared with later forks |
+| `src-tl/xe/xe_st.tl` | `xs_pmap` | mmap(2) MAP_PRIVATE   MAP_ANONYMOUS   MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes |
+| `src-tl/xe/xe_st.tl` | `xs_wof` | mmap(2) of one private page, then madvise(2) MADV_WIPEONFORK: every later fork's child sees it zero-filled; halts when either fails |
+| `src-tl/xe/xe_st.tl` | `xs_getpid` | raw syscall: getpid |
+| `src-tl/xe/xe_st.tl` | `xk_ent` | xs_kt is 0 or the XS_KE * xs_kcap-byte shared mapping xs_open made; kid is checked below xs_kcap (a halt otherwise), so the entry lies inside it; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xs_icell` | xs_ix is 0 or the 8 * xs_icap-byte shared mapping xs_open made (xs_icap a power of two); c is masked by xs_icap - 1; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xs_fqe` | xs_fq is 0 or the 16 * xs_kcap-byte private mapping xs_open made (xs_kcap a power of two); i is masked by xs_kcap - 1; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xs_fse` | xs_fs is 0 or the 8 * xs_kcap-byte private mapping xs_open made (xs_kcap a power of two); i is masked by xs_kcap - 1; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xw_ent` | xs_ws is 0 or the XS_WE * xs_wcap-byte shared mapping xs_open made (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xw_oldp` | xs_wo is 0 or the 32 * xs_wcap-byte shared mapping xs_open made (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xs_ctlp` | xs_ctl is 0 or the xs_ctlb-byte shared mapping xs_open made, xs_ctlb >= XS_CTLB; halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xw_slh` | xs_ctl is 0 or the shared mapping of XS_CTLB + xs_nsl * (XS_SLH + xs_slcap * XS_SE) bytes xs_open made; s is checked below xs_nsl (a halt otherwise); halts on 0 |
+| `src-tl/xe/xe_st.tl` | `xw_sle` | as xw_slh, and k masked by xs_slcap - 1 (a power of two), so the entry lies inside slice s |
+| `src-tl/xe/xe_st.tl` | `xs_wp` | xs_wp0 is 0 or the 4096-byte private page xs_wof made in xs_open (its only assignment); halts on 0 |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables

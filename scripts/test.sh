@@ -20,7 +20,9 @@
 #              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
-#              store, disk (the disk3 node against full),
+#              store, disk (the disk3 node against full), xe (the xe
+#              engine's drivers, src-tl/tests/xe_*, also in drivers, and
+#              tests/xe/run.sh when present),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
@@ -410,10 +412,12 @@ fi
 # a shard runs its drivers one after another, so their seconds add up.
 B=$T
 drivers=; i=0
-if grp drivers; then
+if grp drivers || grp xe; then
   for fl in src-tl/tests/*.files; do
     [ -f "$fl" ] || continue
     nm=$(basename "$fl" .files)
+    # GROUP=xe alone: only the xe engine's drivers (src-tl/tests/xe_*)
+    if ! grp drivers; then case $nm in xe_*) ;; *) continue ;; esac; fi
     want "tests/$nm" || continue
     i=$((i + 1)); echo "$i $nm"
   done > "$T/drivers.all"
@@ -858,6 +862,13 @@ fi
 if [ -f tests/node/v3_pf_keys/run.sh ] && grp disk && want v3_pf_keys && command -v jq > /dev/null; then
   if sh tests/node/v3_pf_keys/run.sh > "$T/v3_pf_keys.log" 2>&1; then ok "v3_pf_keys ($(tail -n 1 "$T/v3_pf_keys.log"))"; else bad v3_pf_keys "$(tail -n 3 "$T/v3_pf_keys.log" | tr '\n' ' ' | cut -c1-300)"; fi
   took v3_pf_keys
+fi
+
+# The xe engine's node-level checks (tests/xe/run.sh: differential runs of
+# the same blocks through the current node's exec and xe), when present.
+if [ -f tests/xe/run.sh ] && grp xe && want xe_node; then
+  if TL0C="$TL0C" sh tests/xe/run.sh > "$T/xe_node.log" 2>&1; then ok "xe_node ($(tail -n 1 "$T/xe_node.log"))"; else bad xe_node "$(tail -n 3 "$T/xe_node.log" | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_node
 fi
 
 echo "times:$times"
