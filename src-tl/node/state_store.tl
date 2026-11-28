@@ -13,11 +13,24 @@
 // leaf whose extension Tempo would not decode (malformed, or any before
 // T14) reads as missing and makes the block's root unavailable.
 // Build: STATE_FILES="node/witness.tl node/state_store.tl".
+//
+// Checked (no @legacy): the tables' byte columns are blocks sv_init and
+// ws_init allocate once (span globals), reached through getters that halt
+// (SV_HALT) on an index past the table; the bk_state_* calls take the same
+// spans as node/state_disk3.tl's (addr20 20 bytes, words 32). Leaf values
+// are read in place through witness.tl's wt_mem; the account and slot
+// leaves are written with rlp.tl's span writers.
 
 const SV_MAXA = 1048576;
 const SV_MAXS = 4194304;
 const SV_MAXJ = 4194304;
 const SV_NONE = 18446744073709551615;
+const SV_HALT = 93;           // an index past its table, or a leaf field longer than its word
+const SV_ADDRB = 20971520;    // SV_MAXA x 20
+const SV_W32B = 33554432;     // SV_MAXA x 32
+const SS_W32B = 134217728;    // SV_MAXS x 32
+const SJ_W32B = 134217728;    // SV_MAXJ x 32
+const WS_POSTB = 8388608;     // SV_MAXA x 8
 const SVJ_ACCT = 1;   // account fields changed: old values saved
 const SVJ_NEWA = 2;   // account appended
 const SVJ_SLOT = 3;   // slot changed: old value saved
@@ -66,21 +79,87 @@ fn sv_init() -> u64 {
     if sv_ready == 1 {
         return 0;
     }
-    sv_addr = arena_alloc(SV_MAXA * 20);
-    sv_bal = arena_alloc(SV_MAXA * 32);
-    sv_ch = arena_alloc(SV_MAXA * 32);
-    sv_cc = arena_alloc(SV_MAXA * 32);
-    ss_key = arena_alloc(SV_MAXS * 32);
-    ss_val = arena_alloc(SV_MAXS * 32);
-    sj_w1 = arena_alloc(SV_MAXJ * 32);
-    sj_w2 = arena_alloc(SV_MAXJ * 32);
-    sv_empty_ch = arena_alloc(32);
-    keccak256(sv_empty_ch, 0, sv_empty_ch);
+    sv_addr = rt_alloc(SV_ADDRB);
+    sv_bal = rt_alloc(SV_W32B);
+    sv_ch = rt_alloc(SV_W32B);
+    sv_cc = rt_alloc(SV_W32B);
+    ss_key = rt_alloc(SS_W32B);
+    ss_val = rt_alloc(SS_W32B);
+    sj_w1 = rt_alloc(SJ_W32B);
+    sj_w2 = rt_alloc(SJ_W32B);
+    sv_empty_ch = rt_alloc(32);
+    keccak256(sv_ecp(), 0, sv_ecp());
     sv_ready = 1;
     return 0;
 }
 
-fn sv_zero(a: u64, n: u64) -> u64 {
+// ---- the byte columns: each global's only assignment is sv_init's or
+// ws_init's block; the getters halt before it and past the table ----
+
+@total @span(return, 20) fn sv_ap(i: u64) -> u64 {
+    if sv_addr == 0 || i >= SV_MAXA {
+        exit(SV_HALT);
+    }
+    return sv_addr + 20 * i;
+}
+
+@total @span(return, 32) fn sv_bp(i: u64) -> u64 {
+    if sv_bal == 0 || i >= SV_MAXA {
+        exit(SV_HALT);
+    }
+    return sv_bal + 32 * i;
+}
+
+@total @span(return, 32) fn sv_hp(i: u64) -> u64 {
+    if sv_ch == 0 || i >= SV_MAXA {
+        exit(SV_HALT);
+    }
+    return sv_ch + 32 * i;
+}
+
+@total @span(return, 32) fn sv_cp(i: u64) -> u64 {
+    if sv_cc == 0 || i >= SV_MAXA {
+        exit(SV_HALT);
+    }
+    return sv_cc + 32 * i;
+}
+
+@total @span(return, 32) fn ss_kp(i: u64) -> u64 {
+    if ss_key == 0 || i >= SV_MAXS {
+        exit(SV_HALT);
+    }
+    return ss_key + 32 * i;
+}
+
+@total @span(return, 32) fn ss_vp(i: u64) -> u64 {
+    if ss_val == 0 || i >= SV_MAXS {
+        exit(SV_HALT);
+    }
+    return ss_val + 32 * i;
+}
+
+@total @span(return, 32) fn sj_1p(j: u64) -> u64 {
+    if sj_w1 == 0 || j >= SV_MAXJ {
+        exit(SV_HALT);
+    }
+    return sj_w1 + 32 * j;
+}
+
+@total @span(return, 32) fn sj_2p(j: u64) -> u64 {
+    if sj_w2 == 0 || j >= SV_MAXJ {
+        exit(SV_HALT);
+    }
+    return sj_w2 + 32 * j;
+}
+
+@total @span(return, 32) fn sv_ecp() -> u64 {
+    if sv_empty_ch == 0 {
+        exit(SV_HALT);
+    }
+    return sv_empty_ch;
+}
+
+@total @span(a, n) @pre(n <= 4096) fn sv_zero(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 4096 {
         store8(a + i, 0);
@@ -89,10 +168,10 @@ fn sv_zero(a: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn sv_find(addr20: u64) -> u64 {
+@span(addr20, 20) fn sv_find(addr20: u64) -> u64 {
     let i = 0;
     while i < sv_n fuel SV_MAXA {
-        if mem_eq(sv_addr + i * 20, addr20, 20) == 1 {
+        if mem_eq(sv_ap(i), addr20, 20) == 1 {
             return i;
         }
         i = i + 1;
@@ -109,25 +188,26 @@ fn sj_push(kind: u64, idx: u64) -> u64 {
         cap_hit(CAP_JOURNAL);
         sj_n = SV_MAXJ - 1;
     }
-    sj_kind[sj_n] = kind;
-    sj_idx[sj_n] = idx;
-    sj_n = sj_n + 1;
+    let j = sj_n;
+    sj_kind[j] = kind;
+    sj_idx[j] = idx;
+    sj_n = j + 1;
     if sj_n > st_jmax {
         st_jmax = sj_n;
     }
-    return sj_n - 1;
+    return j;
 }
 
-fn sv_add(addr20: u64) -> u64 {
+@span(addr20, 20) fn sv_add(addr20: u64) -> u64 {
     if sv_n >= SV_MAXA {
         // Account table full: the last entry is the sink (the block is U_CAP).
         cap_hit(CAP_ACCOUNTS);
         sv_n = SV_MAXA - 1;
     }
     let i = sv_n;
-    mem_copy(sv_addr + i * 20, addr20, 20);
-    sv_zero(sv_bal + i * 32, 32);
-    mem_copy(sv_ch + i * 32, sv_empty_ch, 32);
+    mem_copy(sv_ap(i), addr20, 20);
+    sv_zero(sv_bp(i), 32);
+    mem_copy(sv_hp(i), sv_ecp(), 32);
     sv_nonce[i] = 0;
     sv_code[i] = 0;
     sv_codelen[i] = 0;
@@ -135,12 +215,12 @@ fn sv_add(addr20: u64) -> u64 {
     sv_ccw[i] = 0;
     sv_st[i] = SVS_PARENT;
     sv_wiped[i] = 0;
-    sv_n = sv_n + 1;
+    sv_n = i + 1;
     sj_push(SVJ_NEWA, i);
     return i;
 }
 
-fn sv_get(addr20: u64) -> u64 {
+@span(addr20, 20) fn sv_get(addr20: u64) -> u64 {
     let i = sv_find(addr20);
     if i == SV_NONE && sv_loading == 0 && ws_live == 1 {
         i = ws_load(addr20);
@@ -156,23 +236,35 @@ fn sv_save(i: u64) -> u64 {
     if sv_loading == 1 {
         return 0;
     }
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
     let j = sj_push(SVJ_ACCT, i);
+    if j >= SV_MAXJ {
+        exit(SV_HALT);
+    }
     sj_nonce[j] = sv_nonce[i];
     sj_code[j] = sv_code[i];
     sj_codelen[j] = sv_codelen[i];
-    mem_copy(sj_w1 + j * 32, sv_bal + i * 32, 32);
-    mem_copy(sj_w2 + j * 32, sv_ch + i * 32, 32);
+    mem_copy(sj_1p(j), sv_bp(i), 32);
+    mem_copy(sj_2p(j), sv_hp(i), 32);
     return 0;
 }
 
 // Sets account i's existence flags (st: SVS_*, wiped: parent storage
 // discarded), journaled.
-fn sv_flag(i: u64, st: u64, wiped: u64) -> u64 {
+@pre(st <= 255 && wiped <= 255) fn sv_flag(i: u64, st: u64, wiped: u64) -> u64 {
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
     if sv_st[i] == st && sv_wiped[i] == wiped {
         return 0;
     }
     if sv_loading == 0 {
         let j = sj_push(SVJ_FLAG, i);
+        if j >= SV_MAXJ {
+            exit(SV_HALT);
+        }
         sj_nonce[j] = sv_st[i] | (sv_wiped[i] << 8) | (sv_set[i] << 16);
     }
     sv_st[i] = st;
@@ -182,32 +274,62 @@ fn sv_flag(i: u64, st: u64, wiped: u64) -> u64 {
 
 // A write recreates a destroyed account (empty storage) or marks it live.
 fn sv_live(i: u64) -> u64 {
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
     if sv_st[i] != SVS_LIVE {
         sv_flag(i, SVS_LIVE, sv_wiped[i]);
     }
     return 0;
 }
 
-fn ss_bucket(acct: u64, key32: u64) -> u64 {
+@total @span(key32, 32) fn ss_bucket(acct: u64, key32: u64) -> u64 {
     let x = load64(key32) ^ load64(key32 + 8) ^ load64(key32 + 16) ^ load64(key32 + 24);
     return wmul(wadd(x, wmul(acct, 0x9E3779B97F4A7C15)), 0x9E3779B97F4A7C15) >> 44;
 }
 
-fn ss_find(acct: u64, key32: u64) -> u64 {
-    let e = ss_head[ss_bucket(acct, key32)];
-    while e != 0 fuel SV_MAXS {
+// The bucket of (acct, key32), below SS_HN.
+@span(key32, 32) fn ss_bix(acct: u64, key32: u64) -> u64 {
+    let b = ss_bucket(acct, key32);
+    if b >= SS_HN {
+        exit(SV_HALT);
+    }
+    return b;
+}
+
+@span(key32, 32) fn ss_find(acct: u64, key32: u64) -> u64 {
+    let b = ss_bix(acct, key32);
+    if b >= SS_HN {
+        exit(SV_HALT);
+    }
+    let e = ss_head[b];
+    let it = 0;
+    while e != 0 && it < SV_MAXS fuel SV_MAXS {
         let i = e - 1;
-        if ss_acct[i] == acct && mem_eq(ss_key + i * 32, key32, 32) == 1 {
+        if i >= SV_MAXS {
+            exit(SV_HALT);
+        }
+        if ss_acct[i] == acct && mem_eq(ss_kp(i), key32, 32) == 1 {
             return i;
         }
         e = ss_next[i];
+        it = it + 1;
+    }
+    if e != 0 {
+        exit(SV_HALT);
     }
     return SV_NONE;
 }
 
 // Indexes slot i, just appended (the newest slot).
 fn ss_link(i: u64) -> u64 {
-    let b = ss_bucket(ss_acct[i], ss_key + i * 32);
+    if i >= SV_MAXS {
+        exit(SV_HALT);
+    }
+    let b = ss_bix(ss_acct[i], ss_kp(i));
+    if b >= SS_HN {
+        exit(SV_HALT);
+    }
     ss_next[i] = ss_head[b];
     ss_head[b] = i + 1;
     return 0;
@@ -215,13 +337,18 @@ fn ss_link(i: u64) -> u64 {
 
 // Drops slots n.. from the table, newest first, each off its bucket head.
 fn ss_trunc(n: u64) -> u64 {
-    while ss_n > n fuel SV_MAXS {
+    let it = 0;
+    while ss_n > n && it < SV_MAXS fuel SV_MAXS {
         ss_n = ss_n - 1;
         let i = ss_n;
-        let b = ss_bucket(ss_acct[i], ss_key + i * 32);
+        let b = ss_bix(ss_acct[i], ss_kp(i));
+        if b >= SS_HN {
+            exit(SV_HALT);
+        }
         if ss_head[b] == i + 1 {
             ss_head[b] = ss_next[i];
         }
+        it = it + 1;
     }
     return 0;
 }
@@ -230,7 +357,7 @@ fn ss_trunc(n: u64) -> u64 {
 
 fn prestate_reset() -> u64 {
     sv_init();
-    ws_gen = ws_gen + 1;
+    ws_gen = wadd(ws_gen, 1);
     sv_n = 0;
     ss_trunc(0);
     sj_n = 0;
@@ -243,27 +370,30 @@ fn prestate_reset() -> u64 {
 
 // The first appearance of an account in a block's trace is its state before
 // the block; later ones (after earlier txs) are ignored.
-fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 {
     sv_init();
     if sv_find(addr20) != SV_NONE {
         return 0;
     }
     sv_loading = 1;
     let i = sv_add(addr20);
-    mem_copy(sv_bal + i * 32, bal32, 32);
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
+    mem_copy(sv_bp(i), bal32, 32);
     sv_nonce[i] = nonce;
     if code_len > 0 {
-        let c = arena_alloc(code_len);
+        let c = rt_alloc(code_len);
         mem_copy(c, code, code_len);
         sv_code[i] = c;
         sv_codelen[i] = code_len;
-        keccak256(c, code_len, sv_ch + i * 32);
+        keccak256(c, code_len, sv_hp(i));
     }
     sv_loading = 0;
     return 0;
 }
 
-fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
+@span(addr20, 20, key32, 32, val32, 32) fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
     sv_init();
     sv_loading = 1;
     let a = sv_get(addr20);
@@ -274,12 +404,13 @@ fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
             ss_trunc(SV_MAXS - 1);   // the old sink leaves the index
             ss_n = SV_MAXS - 1;      // (ss_trunc's bound, for the capacity check)
         }
-        ss_acct[ss_n] = a;
-        ss_dirty[ss_n] = 0;
-        mem_copy(ss_key + ss_n * 32, key32, 32);
-        mem_copy(ss_val + ss_n * 32, val32, 32);
-        ss_link(ss_n);
-        ss_n = ss_n + 1;
+        let s = ss_n;
+        ss_acct[s] = a;
+        ss_dirty[s] = 0;
+        mem_copy(ss_kp(s), key32, 32);
+        mem_copy(ss_vp(s), val32, 32);
+        ss_link(s);
+        ss_n = s + 1;
     }
     sv_loading = 0;
     return 0;
@@ -319,9 +450,10 @@ fn bk_state_begin_block(number: u64, parent_root32: u64) -> u64 {
     // parent_root32 0 (no pointer: the RPC's simulations) reads as the zero root
     let pz = 1;
     if parent_root32 != 0 {
-        pz = ws_is_zero(parent_root32, 32);
+        mem_copy(ws_valp(), parent_root32, 32);
+        pz = ws_is_zero(ws_valp(), 32);
     }
-    if pz == 1 && ws_post_ok == 1 && ws_post_gen == ws_gen && number == ws_num + 1 {
+    if pz == 1 && ws_post_ok == 1 && ws_post_gen == ws_gen && number == wadd(ws_num, 1) {
         ws_sim = 1;
         ws_sim_n = wn_n;
         ws_sim_dp = wt_dp;
@@ -329,7 +461,7 @@ fn bk_state_begin_block(number: u64, parent_root32: u64) -> u64 {
         ws_sim_need = wt_need_n;
         ws_sim_num = ws_num;
     } else {
-        ws_gen = ws_gen + 1;
+        ws_gen = wadd(ws_gen, 1);
         wt_reset();
     }
     ws_num = number;
@@ -337,11 +469,11 @@ fn bk_state_begin_block(number: u64, parent_root32: u64) -> u64 {
     if pz == 1 && ws_have == 1 {
         mem_copy(ws_parent, ws_wroot, 32);
     } else if parent_root32 == 0 {
-        sv_zero(ws_parent, 32);
+        sv_zero(ws_parentp(), 32);
     } else {
         mem_copy(ws_parent, parent_root32, 32);
     }
-    ws_ptrie = wt_trie(ws_parent);
+    ws_ptrie = wt_trie(ws_parentp());
     ws_live = 1;
     ws_ext_bad_blk = 0;
     return IF_OK;
@@ -350,12 +482,18 @@ fn bk_state_begin_block(number: u64, parent_root32: u64) -> u64 {
 // Sets account i's commitment (journaled).
 fn sv_set_cc(i: u64, h32: u64) -> u64 {
     ws_init();
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
     if sv_loading == 0 {
         let j = sj_push(SVJ_CC, i);
-        mem_copy(sj_w1 + j * 32, sv_cc + i * 32, 32);
+        if j >= SV_MAXJ {
+            exit(SV_HALT);
+        }
+        mem_copy(sj_1p(j), sv_cp(i), 32);
         sj_nonce[j] = sv_ccw[i];
     }
-    mem_copy(sv_cc + i * 32, h32, 32);
+    mem_copy(sv_cp(i), h32, 32);
     sv_ccw[i] = 1;
     return 0;
 }
@@ -364,14 +502,17 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
 // (zero when absent; a missing witness node is unavailable, an extension
 // Tempo would reject invalid). Prestate lines carry no extension, so
 // without the witness a T14+ commitment is unknown.
-fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
+@span(addr20, 20, out32, 32) fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
     sv_init();
     ws_init();
     sv_zero(out32, 32);
     let i = sv_find(addr20);
     if i != SV_NONE {
+        if i >= SV_MAXA {
+            exit(SV_HALT);
+        }
         if sv_ccw[i] == 1 {
-            mem_copy(out32, sv_cc + i * 32, 32);
+            mem_copy(out32, sv_cp(i), 32);
             return IF_OK;
         }
         if sv_st[i] == SVS_GONE || sv_wiped[i] == 1 {
@@ -398,7 +539,7 @@ fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
     return IF_OK;
 }
 
-fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+@span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     sv_live(i);
@@ -406,7 +547,7 @@ fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     return IF_OK;
 }
 
-fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     sv_init();
     let i = sv_find(addr20);
     if i == SV_NONE && ws_live == 1 {
@@ -415,35 +556,44 @@ fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     if i == SV_NONE {
         if_nonce = 0;
         sv_zero(bal32, 32);
-        mem_copy(codehash32, sv_empty_ch, 32);
+        mem_copy(codehash32, sv_ecp(), 32);
         return IF_OK;
     }
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
     if_nonce = sv_nonce[i];
-    mem_copy(bal32, sv_bal + i * 32, 32);
-    mem_copy(codehash32, sv_ch + i * 32, 32);
+    mem_copy(bal32, sv_bp(i), 32);
+    mem_copy(codehash32, sv_hp(i), 32);
     return IF_OK;
 }
 
-fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
     sv_save(i);
     sv_live(i);
     sv_set[i] = 1;
     sv_nonce[i] = nonce;
-    mem_copy(sv_bal + i * 32, bal32, 32);
-    mem_copy(sv_ch + i * 32, codehash32, 32);
+    mem_copy(sv_bp(i), bal32, 32);
+    mem_copy(sv_hp(i), codehash32, 32);
     return IF_OK;
 }
 
-fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+@span(addr20, 20, slot32, 32, out32, 32) fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     sv_init();
     let a = sv_find(addr20);
     if a != SV_NONE {
         let s = ss_find(a, slot32);
         if s != SV_NONE {
-            mem_copy(out32, ss_val + s * 32, 32);
+            mem_copy(out32, ss_vp(s), 32);
             return IF_OK;
+        }
+        if a >= SV_MAXA {
+            exit(SV_HALT);
         }
         if sv_wiped[a] == 1 {
             // destroyed this block: the parent storage is gone
@@ -459,7 +609,7 @@ fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     return IF_OK;
 }
 
-fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+@span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     sv_init();
     let a = sv_get(addr20);
     sv_live(a);
@@ -471,19 +621,23 @@ fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
             ss_trunc(SV_MAXS - 1);   // the old sink leaves the index
             ss_n = SV_MAXS - 1;      // (ss_trunc's bound, for the capacity check)
         }
-        s = ss_n;
-        ss_acct[s] = a;
-        mem_copy(ss_key + s * 32, slot32, 32);
-        sv_zero(ss_val + s * 32, 32);
-        ss_link(s);
-        ss_n = ss_n + 1;
-        sj_push(SVJ_NEWS, s);
-        ss_dirty[s] = 0;
+        let ns = ss_n;
+        ss_acct[ns] = a;
+        mem_copy(ss_kp(ns), slot32, 32);
+        sv_zero(ss_vp(ns), 32);
+        ss_link(ns);
+        ss_n = ns + 1;
+        sj_push(SVJ_NEWS, ns);
+        ss_dirty[ns] = 0;
+        s = ns;
     } else {
         let j = sj_push(SVJ_SLOT, s);
-        mem_copy(sj_w1 + j * 32, ss_val + s * 32, 32);
+        mem_copy(sj_1p(j), ss_vp(s), 32);
     }
-    mem_copy(ss_val + s * 32, val32, 32);
+    mem_copy(ss_vp(s), val32, 32);
+    if s >= SV_MAXS {
+        exit(SV_HALT);
+    }
     ss_dirty[s] = 1;
     return IF_OK;
 }
@@ -494,16 +648,16 @@ fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     return 0;
 }
 
-fn bk_state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn bk_state_code(codehash32: u64) -> u64 {
     sv_init();
     if_code = 0;
     if_code_len = 0;
-    if mem_eq(codehash32, sv_empty_ch, 32) == 1 {
+    if mem_eq(codehash32, sv_ecp(), 32) == 1 {
         return IF_OK;
     }
     let i = 0;
     while i < sv_n fuel SV_MAXA {
-        if sv_codelen[i] > 0 && mem_eq(sv_ch + i * 32, codehash32, 32) == 1 {
+        if sv_codelen[i] > 0 && mem_eq(sv_hp(i), codehash32, 32) == 1 {
             if_code = sv_code[i];
             if_code_len = sv_codelen[i];
             return IF_OK;
@@ -513,19 +667,22 @@ fn bk_state_code(codehash32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
-fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
     sv_save(i);
     sv_live(i);
     sv_set[i] = 1;
     let c = 0;
     if code_len > 0 {
-        c = arena_alloc(code_len);
+        c = rt_alloc(code_len);
         mem_copy(c, code, code_len);
-        keccak256(c, code_len, sv_ch + i * 32);
+        keccak256(c, code_len, sv_hp(i));
     } else {
-        mem_copy(sv_ch + i * 32, sv_empty_ch, 32);
+        mem_copy(sv_hp(i), sv_ecp(), 32);
     }
     sv_code[i] = c;
     sv_codelen[i] = code_len;
@@ -537,33 +694,40 @@ fn state_checkpoint() -> u64 {
 }
 
 fn state_revert(cp: u64) -> u64 {
-    while sj_n > cp fuel SV_MAXJ {
+    let it = 0;
+    while sj_n > cp && it < SV_MAXJ fuel SV_MAXJ {
         sj_n = sj_n - 1;
         let j = sj_n;
         let k = sj_kind[j];
         let i = sj_idx[j];
-        if k == SVJ_ACCT {
-            sv_nonce[i] = sj_nonce[j];
-            sv_code[i] = sj_code[j];
-            sv_codelen[i] = sj_codelen[j];
-            mem_copy(sv_bal + i * 32, sj_w1 + j * 32, 32);
-            mem_copy(sv_ch + i * 32, sj_w2 + j * 32, 32);
-        } else if k == SVJ_NEWA {
+        it = it + 1;
+        if k == SVJ_NEWA {
             if i <= SV_MAXA {
                 sv_n = i;
             }
         } else if k == SVJ_SLOT {
-            mem_copy(ss_val + i * 32, sj_w1 + j * 32, 32);
-        } else if k == SVJ_FLAG {
-            sv_st[i] = sj_nonce[j] & 255;
-            sv_wiped[i] = (sj_nonce[j] >> 8) & 255;
-            sv_set[i] = (sj_nonce[j] >> 16) & 255;
-        } else if k == SVJ_CC {
-            mem_copy(sv_cc + i * 32, sj_w1 + j * 32, 32);
-            sv_ccw[i] = sj_nonce[j];
-        } else {
+            mem_copy(ss_vp(i), sj_1p(j), 32);
+        } else if k == SVJ_NEWS {
             if i <= SV_MAXS {
                 ss_trunc(i);
+            }
+        } else {
+            if i >= SV_MAXA {
+                exit(SV_HALT);
+            }
+            if k == SVJ_ACCT {
+                sv_nonce[i] = sj_nonce[j];
+                sv_code[i] = sj_code[j];
+                sv_codelen[i] = sj_codelen[j];
+                mem_copy(sv_bp(i), sj_1p(j), 32);
+                mem_copy(sv_hp(i), sj_2p(j), 32);
+            } else if k == SVJ_FLAG {
+                sv_st[i] = sj_nonce[j] & 255;
+                sv_wiped[i] = (sj_nonce[j] >> 8) & 255;
+                sv_set[i] = (sj_nonce[j] >> 16) & 255;
+            } else {
+                mem_copy(sv_cp(i), sj_1p(j), 32);
+                sv_ccw[i] = sj_nonce[j] & 255;
             }
         }
     }
@@ -602,7 +766,7 @@ fn bk_state_commit() -> u64 {
     sj_n = 0;
     if ws_sim == 1 {
         // committed without a root: the kept trie is no longer the state's
-        ws_gen = ws_gen + 1;
+        ws_gen = wadd(ws_gen, 1);
     }
     ws_sim = 0;
     return IF_OK;
@@ -622,7 +786,7 @@ fn bk_state_abort() -> u64 {
     } else if ws_sim == 2 {
         // its root replaced the kept trie: nothing to prove from now
         ws_post_ok = 0;
-        ws_gen = ws_gen + 1;
+        ws_gen = wadd(ws_gen, 1);
     }
     ws_sim = 0;
     return r;
@@ -659,33 +823,118 @@ var ws_zero32: u64;           // 32 zero bytes
 var ws_val: u64;              // 32
 var ws_trimmed: u64;
 var ws_missing_blocks: u64;
-var ws_live: u64;
+var ws_live: u64;             // the parent trie is open (bk_state_begin_block)
 var ws_num: u64;
 var ws_read_miss: u64;          // witness misses on reads (all blocks)
 const WS_DEBUG = 0;           // 1: print this block's write set (wx/wy) and misses
 var ws_need_acct: u64;        // index of the account whose trie missed a node
-var ws_need_storage: u64;     // 1: its storage trie, 0: the account trie              // the parent trie is open (bk_state_begin_block)
+var ws_need_storage: u64;     // 1: its storage trie, 0: the account trie
 
 fn ws_init() -> u64 {
     if ws_ready == 1 {
         return 0;
     }
     wt_init();
-    ws_wroot = arena_alloc(32);
-    ws_parent = arena_alloc(32);
-    ws_post_root = arena_alloc(32);
-    ws_key = arena_alloc(64);
-    ws_skey = arena_alloc(64);
-    ws_buf = arena_alloc(256);
-    ws_bal = arena_alloc(32);
-    ws_sroot = arena_alloc(32);
-    ws_ch = arena_alloc(32);
-    ws_cc = arena_alloc(32);
-    ws_zero32 = arena_alloc(32);
-    sv_zero(ws_zero32, 32);
-    ws_val = arena_alloc(32);
+    ws_wroot = rt_alloc(32);
+    ws_parent = rt_alloc(32);
+    ws_post_root = rt_alloc(32);
+    ws_key = rt_alloc(64);
+    ws_skey = rt_alloc(64);
+    ws_buf = rt_alloc(256);
+    ws_bal = rt_alloc(32);
+    ws_sroot = rt_alloc(32);
+    ws_ch = rt_alloc(32);
+    ws_cc = rt_alloc(32);
+    ws_zero32 = rt_alloc(32);
+    sv_zero(ws_zerop(), 32);
+    ws_val = rt_alloc(32);
     ws_ready = 1;
     return 0;
+}
+
+@total @span(return, 32) fn ws_parentp() -> u64 {
+    if ws_parent == 0 {
+        exit(SV_HALT);
+    }
+    return ws_parent;
+}
+
+@total @span(return, 64) fn ws_keyp() -> u64 {
+    if ws_key == 0 {
+        exit(SV_HALT);
+    }
+    return ws_key;
+}
+
+@total @span(return, 64) fn ws_skeyp() -> u64 {
+    if ws_skey == 0 {
+        exit(SV_HALT);
+    }
+    return ws_skey;
+}
+
+@total @span(return, 256) fn ws_bufp() -> u64 {
+    if ws_buf == 0 {
+        exit(SV_HALT);
+    }
+    return ws_buf;
+}
+
+@total @span(return, 32) fn ws_balp() -> u64 {
+    if ws_bal == 0 {
+        exit(SV_HALT);
+    }
+    return ws_bal;
+}
+
+@total @span(return, 32) fn ws_srootp() -> u64 {
+    if ws_sroot == 0 {
+        exit(SV_HALT);
+    }
+    return ws_sroot;
+}
+
+@total @span(return, 32) fn ws_chp() -> u64 {
+    if ws_ch == 0 {
+        exit(SV_HALT);
+    }
+    return ws_ch;
+}
+
+@total @span(return, 32) fn ws_ccp() -> u64 {
+    if ws_cc == 0 {
+        exit(SV_HALT);
+    }
+    return ws_cc;
+}
+
+@total @span(return, 32) fn ws_zerop() -> u64 {
+    if ws_zero32 == 0 {
+        exit(SV_HALT);
+    }
+    return ws_zero32;
+}
+
+@total @span(return, 32) fn ws_valp() -> u64 {
+    if ws_val == 0 {
+        exit(SV_HALT);
+    }
+    return ws_val;
+}
+
+@total @span(return, WS_POSTB) fn ws_postp() -> u64 {
+    if ws_post_st == 0 {
+        exit(SV_HALT);
+    }
+    return ws_post_st;
+}
+
+// a when sel is 1, else b.
+@total @span(a, 32, b, 32, return, 32) fn ws_pick(sel: u64, a: u64, b: u64) -> u64 {
+    if sel == 1 {
+        return a;
+    }
+    return b;
 }
 
 // A W vector line: one RLP trie node of the parent state.
@@ -714,21 +963,21 @@ fn witness_node(p: u64, n: u64) -> u64 {
 // Big-endian bytes (n <= 32 at p) right-aligned into out32.
 @total @span(out32, 32) @pre(n <= 32) fn ws_align(out32: u64, p: u64, n: u64) -> u64 {
     sv_zero(out32, 32);
-    mem_copy(out32 + 32 - n, p, n);
+    mem_copy(out32 + (32 - n), p, n);
     return 0;
 }
 
 // The parent trie's account leaf of addr20: 1 found (ws_nonce, ws_bal,
 // ws_sroot, ws_ch, ws_cc), 0 absent, 2 a node is missing from the witness
 // or the leaf's extension is one Tempo rejects (ws_leaf_bad = 1).
-fn ws_acct_leaf(addr20: u64) -> u64 {
+@span(addr20, 20) fn ws_acct_leaf(addr20: u64) -> u64 {
     ws_init();
     ws_leaf_bad = 0;
     if ws_ptrie == 0 && ws_have == 0 {
         return 2;
     }
-    wt_hkey(addr20, 20, ws_key);
-    let r = wt_get(ws_ptrie, ws_key, 64, 0);
+    wt_hkey(addr20, 20, ws_keyp());
+    let r = wt_get(ws_ptrie, ws_keyp(), 64, 0);
     if r == 2 && WS_DEBUG == 1 {
         put('m');
         put(' ');
@@ -741,22 +990,26 @@ fn ws_acct_leaf(addr20: u64) -> u64 {
     if r != 1 {
         return r;
     }
-    let e = wt_gv + wt_gvl;
-    wt_item(wt_gv, e);
+    wt_item(wt_gv, wadd(wt_gv, wt_gvl));
     let q = wt_ip;
-    let qe = wt_ip + wt_il;
+    let qe = wadd(wt_ip, wt_il);
     q = wt_item(q, qe);
-    ws_nonce = wt_be(wt_ip, wt_il);
+    let nl = wt_il;
+    ws_nonce = wt_be(wt_mem(wt_ip, nl), nl);
     q = wt_item(q, qe);
-    ws_align(ws_bal, wt_ip, wt_il);
+    let bl = wt_il;
+    if bl > 32 {
+        exit(SV_HALT);
+    }
+    ws_align(ws_balp(), wt_ip, bl);
     q = wt_item(q, qe);
     mem_copy(ws_sroot, wt_ip, 32);
     q = wt_item(q, qe);
     mem_copy(ws_ch, wt_ip, 32);
-    sv_zero(ws_cc, 32);
+    sv_zero(ws_ccp(), 32);
     if q < qe && ws_ext(q, qe) == 0 {
         ws_leaf_bad = 1;
-        ws_ext_bad = ws_ext_bad + 1;
+        ws_ext_bad = wadd(ws_ext_bad, 1);
         ws_ext_bad_blk = 1;
         return 2;
     }
@@ -768,40 +1021,48 @@ fn ws_acct_leaf(addr20: u64) -> u64 {
 // decode_config_commitment: T14+, tag 0x00, 33 bytes, non-zero hash), 0
 // otherwise. Only the canonical 0xa1 header carries a 33-byte string.
 fn ws_ext(q: u64, qe: u64) -> u64 {
-    if if_state_hf < IF_HF_T14 || q + 34 != qe || load8(q) != 0xa1 || load8(q + 1) != 0 {
+    if if_state_hf < IF_HF_T14 || wadd(q, 34) != qe {
         return 0;
     }
-    if ws_is_zero(q + 2, 32) == 1 {
+    let x = wt_mem(q, 34);
+    if load8(x) != 0xa1 || load8(x + 1) != 0 {
         return 0;
     }
-    mem_copy(ws_cc, q + 2, 32);
+    let h = mem_sl(x, 34, 2, 32);
+    if ws_is_zero(h, 32) == 1 {
+        return 0;
+    }
+    mem_copy(ws_cc, h, 32);
     return 1;
 }
 
 // Adds addr20 to the table from the witness; SV_NONE when absent there.
-fn ws_load(addr20: u64) -> u64 {
+@span(addr20, 20) fn ws_load(addr20: u64) -> u64 {
     if ws_acct_leaf(addr20) != 1 {
         return SV_NONE;
     }
     sv_loading = 1;
     let i = sv_add(addr20);
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
     sv_nonce[i] = ws_nonce;
-    mem_copy(sv_bal + i * 32, ws_bal, 32);
-    mem_copy(sv_ch + i * 32, ws_ch, 32);
+    mem_copy(sv_bp(i), ws_bal, 32);
+    mem_copy(sv_hp(i), ws_ch, 32);
     sv_loading = 0;
     return i;
 }
 
 // The parent storage word of addr20 at slot32 into out32 (zero when absent
 // or not witnessed).
-fn ws_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+@span(addr20, 20, slot32, 32, out32, 32) fn ws_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     sv_zero(out32, 32);
     if ws_acct_leaf(addr20) != 1 {
         return 0;
     }
-    let st = wt_trie(ws_sroot);
-    wt_hkey(slot32, 32, ws_skey);
-    let r = wt_get(st, ws_skey, 64, 0);
+    let st = wt_trie(ws_srootp());
+    wt_hkey(slot32, 32, ws_skeyp());
+    let r = wt_get(st, ws_skeyp(), 64, 0);
     if r == 2 && WS_DEBUG == 1 {
         put('n');
         put(' ');
@@ -816,51 +1077,32 @@ fn ws_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     if r != 1 {
         return 0;
     }
-    wt_item(wt_gv, wt_gv + wt_gvl);
-    if wt_il <= 32 {
-        ws_align(out32, wt_ip, wt_il);
+    wt_item(wt_gv, wadd(wt_gv, wt_gvl));
+    let il = wt_il;
+    if il <= 32 {
+        ws_align(out32, wt_ip, il);
     }
     return 1;
 }
 
-// RLP string of the 32-byte word with leading zeros dropped, at out.
-fn ws_word(out: u64, w32: u64) -> u64 {
-    let i = 0;
-    while i < 32 && load8(w32 + i) == 0 fuel 32 {
-        i = i + 1;
-    }
-    return wt_str(out, w32 + i, 32 - i);
-}
-
-fn ws_u64(out: u64, v: u64) -> u64 {
-    let b = ws_buf + 200;
-    let i = 0;
-    while i < 8 fuel 8 {
-        store8(b + i, (v >> (8 * (7 - i))) & 255);
-        i = i + 1;
-    }
-    let k = 0;
-    while k < 8 && load8(b + k) == 0 fuel 8 {
-        k = k + 1;
-    }
-    return wt_str(out, b + k, 8 - k);
-}
-
-fn bk_state_destroy(addr20: u64) -> u64 {
+@span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
     sv_save(i);
     sv_nonce[i] = 0;
-    sv_zero(sv_bal + i * 32, 32);
-    mem_copy(sv_ch + i * 32, sv_empty_ch, 32);
+    sv_zero(sv_bp(i), 32);
+    mem_copy(sv_hp(i), sv_ecp(), 32);
     sv_code[i] = 0;
     sv_codelen[i] = 0;
     let s = 0;
     while s < ss_n fuel SV_MAXS {
-        if ss_acct[s] == i && ws_is_zero(ss_val + s * 32, 32) == 0 {
+        if ss_acct[s] == i && ws_is_zero(ss_vp(s), 32) == 0 {
             let j = sj_push(SVJ_SLOT, s);
-            mem_copy(sj_w1 + j * 32, ss_val + s * 32, 32);
-            sv_zero(ss_val + s * 32, 32);
+            mem_copy(sj_1p(j), ss_vp(s), 32);
+            sv_zero(ss_vp(s), 32);
         }
         s = s + 1;
     }
@@ -873,7 +1115,7 @@ fn bk_state_destroy(addr20: u64) -> u64 {
 // 1 when addr20 exists: in the parent state (witness leaf; without the
 // witness node, a non-empty prestate entry) and not destroyed since, or
 // written / created this block.
-fn bk_state_exists(addr20: u64) -> u64 {
+@span(addr20, 20) fn bk_state_exists(addr20: u64) -> u64 {
     sv_init();
     let i = sv_find(addr20);
     if i == SV_NONE && ws_live == 1 {
@@ -884,6 +1126,9 @@ fn bk_state_exists(addr20: u64) -> u64 {
     }
     if i == SV_NONE {
         return 0;
+    }
+    if i >= SV_MAXA {
+        exit(SV_HALT);
     }
     if sv_st[i] == SVS_GONE {
         return 0;
@@ -900,7 +1145,7 @@ fn bk_state_exists(addr20: u64) -> u64 {
             return 0;
         }
     }
-    if sv_nonce[i] != 0 || ws_is_zero(sv_bal + i * 32, 32) == 0 || mem_eq(sv_ch + i * 32, sv_empty_ch, 32) == 0 {
+    if sv_nonce[i] != 0 || ws_is_zero(sv_bp(i), 32) == 0 || mem_eq(sv_hp(i), sv_ecp(), 32) == 0 {
         return 1;
     }
     return 0;
@@ -914,7 +1159,7 @@ fn bk_state_exists(addr20: u64) -> u64 {
 // vectors, or a fresh address the trace never touched) the answer is 0:
 // a derived CREATE address has no storage in practice, and the block's
 // state root check still catches a wrong answer.
-fn bk_state_has_storage(addr20: u64) -> u64 {
+@span(addr20, 20) fn bk_state_has_storage(addr20: u64) -> u64 {
     sv_init();
     let i = sv_find(addr20);
     if i == SV_NONE && ws_live == 1 {
@@ -922,16 +1167,19 @@ fn bk_state_has_storage(addr20: u64) -> u64 {
     }
     let dirty = 0;
     if i != SV_NONE {
+        if i >= SV_MAXA {
+            exit(SV_HALT);
+        }
         if sv_st[i] == SVS_GONE {
             return 0;
         }
         let s = 0;
         while s < ss_n fuel SV_MAXS {
             if ss_acct[s] == i {
-                if ws_is_zero(ss_val + s * 32, 32) == 0 {
+                if ws_is_zero(ss_vp(s), 32) == 0 {
                     return 1;
                 }
-                dirty = dirty + ss_dirty[s];
+                dirty = wadd(dirty, ss_dirty[s]);
             }
             s = s + 1;
         }
@@ -943,7 +1191,7 @@ fn bk_state_has_storage(addr20: u64) -> u64 {
         return 0;
     }
     let r = ws_acct_leaf(addr20);
-    if r != 1 || mem_eq(ws_sroot, wt_empty_root, 32) == 1 {
+    if r != 1 || mem_eq(ws_srootp(), wt_emptyp(), 32) == 1 {
         return 0;
     }
     if dirty == 0 {
@@ -952,12 +1200,12 @@ fn bk_state_has_storage(addr20: u64) -> u64 {
     // every slot of it in the table is zero now: delete the written ones
     let m0 = wt_missing;
     let n0 = wt_need_n;
-    let st = wt_trie(ws_sroot);
+    let st = wt_trie(ws_srootp());
     let s = 0;
     while s < ss_n fuel SV_MAXS {
         if ss_acct[s] == i && ss_dirty[s] == 1 {
-            wt_hkey(ss_key + s * 32, 32, ws_skey);
-            st = wt_del(st, ws_skey, 64, 0);
+            wt_hkey(ss_kp(s), 32, ws_skeyp());
+            st = wt_del(st, ws_skeyp(), 64, 0);
         }
         s = s + 1;
     }
@@ -965,7 +1213,7 @@ fn bk_state_has_storage(addr20: u64) -> u64 {
     if wt_missing > m0 || wt_need_n > n0 {
         return 1;
     }
-    if mem_eq(ws_val, wt_empty_root, 32) == 1 {
+    if mem_eq(ws_valp(), wt_emptyp(), 32) == 1 {
         return 0;
     }
     return 1;
@@ -982,6 +1230,54 @@ fn bk_state_has_storage(addr20: u64) -> u64 {
     return 0;
 }
 
+// Account i's leaf (its fields, written or the parent's) at v[0..192);
+// returns its length.
+@span(v, 192) fn ws_leaf(i: u64, f: u64, v: u64) -> u64 {
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
+    let fromw = 0;
+    if sv_set[i] == 0 && f == 1 {
+        fromw = 1;
+    }
+    let nonce = sv_nonce[i];
+    if fromw == 1 {
+        nonce = ws_nonce;
+    }
+    let bal = ws_pick(fromw, ws_balp(), sv_bp(i));
+    let ch = ws_pick(fromw, ws_chp(), sv_hp(i));
+    let pw = 0;
+    if f == 1 && sv_wiped[i] == 0 {
+        pw = 1;
+    }
+    let cw = 0;
+    if sv_ccw[i] == 1 {
+        cw = 1;
+    }
+    let cc = ws_pick(cw, sv_cp(i), ws_pick(pw, ws_ccp(), ws_zerop()));
+    if nonce == 0 && ws_is_zero(bal, 32) == 1 && mem_eq(ch, sv_ecp(), 32) == 1 && mem_eq(ws_srootp(), wt_emptyp(), 32) == 1 && ws_is_zero(cc, 32) == 1 {
+        return 0;
+    }
+    let b = ws_bufp();
+    let p = rlp_put_u64_s(b, 256, 0, nonce);
+    p = wadd(p, rlp_put_uint_be_s(b, 256, p, bal, 32));
+    p = wadd(p, rlp_put_bytes_s(b, 256, p, ws_srootp(), 32));
+    p = wadd(p, rlp_put_bytes_s(b, 256, p, ch, 32));
+    if ws_is_zero(cc, 32) == 0 {
+        // Tempo's extension item: 0x00 || commitment
+        if p > 200 {
+            exit(SV_HALT);
+        }
+        store8(b + p, 0xa1);
+        store8(b + p + 1, 0);
+        mem_copy(b + p + 2, cc, 32);
+        p = p + 34;
+    }
+    let h = rlp_put_hdr_s(v, 192, 0, 0xc0, p);
+    rlp_copy_from(v, 192, h, b, 256, 0, p);
+    return wadd(h, p);
+}
+
 fn ws_root(out32: u64) -> u64 {
     ws_init();
     // Reads during execution may miss witness nodes (precompile accounts
@@ -990,25 +1286,25 @@ fn ws_root(out32: u64) -> u64 {
     // check below catches any that mattered. Only nodes the write-back
     // needs make the root unavailable.
     let m_reads = wt_missing;
-    ws_read_miss = ws_read_miss + m_reads;
+    ws_read_miss = wadd(ws_read_miss, m_reads);
     let root = ws_ptrie;
     if ws_post_st == 0 {
-        ws_post_st = mmap(8 * SV_MAXA);
+        ws_post_st = rt_alloc(WS_POSTB);
     }
     ws_post_ok = 0;
     let i = 0;
     while i < sv_n fuel SV_MAXA {
-        store64(ws_post_st + 8 * i, 0);
+        store64(ws_postp() + 8 * i, 0);
         let dirty = sv_set[i] + sv_wiped[i] + sv_st[i] + sv_ccw[i];
         let s = 0;
         while s < ss_n fuel SV_MAXS {
             if ss_acct[s] == i && ss_dirty[s] == 1 {
-                dirty = dirty + 1;
+                dirty = wadd(dirty, 1);
             }
             s = s + 1;
         }
         if dirty > 0 {
-            let a20 = sv_addr + i * 20;
+            let a20 = sv_ap(i);
             let mm = wt_missing;
             let mm0 = wt_missing;
             let f = ws_acct_leaf(a20);
@@ -1016,34 +1312,34 @@ fn ws_root(out32: u64) -> u64 {
                 ws_need_acct = i;
                 ws_need_storage = 7;
             }
-            wt_hkey(a20, 20, ws_key);
+            wt_hkey(a20, 20, ws_keyp());
             if f != 1 || sv_wiped[i] == 1 {
                 // absent, or destroyed this block: storage starts empty
-                mem_copy(ws_sroot, wt_empty_root, 32);
+                mem_copy(ws_sroot, wt_emptyp(), 32);
             }
             if sv_st[i] == SVS_GONE {
                 let mg = wt_need_n;
-                root = wt_del(root, ws_key, 64, 0);
+                root = wt_del(root, ws_keyp(), 64, 0);
                 ws_tag_needs(mg, i * 2);
             } else {
-                let st = wt_trie(ws_sroot);
+                let st = wt_trie(ws_srootp());
                 let changed = 0;
                 let wiped = sv_wiped[i];
                 s = 0;
                 while s < ss_n fuel SV_MAXS {
-                    if ss_acct[s] == i && ss_dirty[s] == 1 && (wiped == 0 || ws_is_zero(ss_val + s * 32, 32) == 0) {
-                        wt_hkey(ss_key + s * 32, 32, ws_skey);
-                        if ws_is_zero(ss_val + s * 32, 32) == 1 {
+                    if ss_acct[s] == i && ss_dirty[s] == 1 && (wiped == 0 || ws_is_zero(ss_vp(s), 32) == 0) {
+                        wt_hkey(ss_kp(s), 32, ws_skeyp());
+                        if ws_is_zero(ss_vp(s), 32) == 1 {
                             let m0 = wt_need_n;
-                            st = wt_del(st, ws_skey, 64, 0);
+                            st = wt_del(st, ws_skeyp(), 64, 0);
                             if wt_need_n > m0 {
                                 ws_need_acct = i;
                                 ws_need_storage = 1;
                                 ws_tag_needs(m0, i * 2 + 1);
                             }
                         } else {
-                            let n = ws_word(ws_buf, ss_val + s * 32);
-                            st = wt_put(st, ws_skey, 64, 0, ws_buf, n);
+                            let n = rlp_put_uint_be_s(ws_bufp(), 256, 0, ss_vp(s), 32);
+                            st = wt_put(st, ws_skeyp(), 64, 0, ws_buf, n);
                         }
                         changed = 1;
                     }
@@ -1051,52 +1347,24 @@ fn ws_root(out32: u64) -> u64 {
                 }
                 if changed == 1 {
                     wt_root(st, ws_sroot);
-                    store64(ws_post_st + 8 * i, st + 1);
+                    store64(ws_postp() + 8 * i, wadd(st, 1));
                 }
                 if wt_missing > mm && ws_need_storage != 1 {
                     ws_need_acct = i;
                     ws_need_storage = 8;
                 }
-                let nonce = sv_nonce[i];
-                let bal = sv_bal + i * 32;
-                let ch = sv_ch + i * 32;
-                if sv_set[i] == 0 && f == 1 {
-                    nonce = ws_nonce;
-                    bal = ws_bal;
-                    ch = ws_ch;
-                }
-                let cc = ws_zero32;
-                if sv_ccw[i] == 1 {
-                    cc = sv_cc + i * 32;
-                } else if f == 1 && sv_wiped[i] == 0 {
-                    cc = ws_cc;
-                }
-                if nonce == 0 && ws_is_zero(bal, 32) == 1 && mem_eq(ch, sv_empty_ch, 32) == 1 && mem_eq(ws_sroot, wt_empty_root, 32) == 1 && ws_is_zero(cc, 32) == 1 {
+                let v = wt_alloc(192);
+                let vl = ws_leaf(i, f, v);
+                if vl == 0 {
                     let m1 = wt_need_n;
-                    root = wt_del(root, ws_key, 64, 0);
+                    root = wt_del(root, ws_keyp(), 64, 0);
                     if wt_need_n > m1 {
                         ws_need_acct = i;
                         ws_need_storage = 0;
                         ws_tag_needs(m1, i * 2);
                     }
                 } else {
-                    let pay = ws_buf + 4;
-                    let p = pay;
-                    p = p + ws_u64(p, nonce);
-                    p = p + ws_word(p, bal);
-                    p = p + wt_str(p, ws_sroot, 32);
-                    p = p + wt_str(p, ch, 32);
-                    if ws_is_zero(cc, 32) == 0 {
-                        // Tempo's extension item: 0x00 || commitment
-                        store8(p, 0xa1);
-                        store8(p + 1, 0);
-                        mem_copy(p + 2, cc, 32);
-                        p = p + 34;
-                    }
-                    let v = wt_alloc(192);
-                    let h = wt_hdr(v, 0xc0, p - pay);
-                    mem_copy(v + h, pay, p - pay);
-                    root = wt_put(root, ws_key, 64, 0, v, h + p - pay);
+                    root = wt_put(root, ws_keyp(), 64, 0, v, vl);
                 }
             }
             if WS_DEBUG == 1 || wt_missing > mm0 {
@@ -1107,11 +1375,11 @@ fn ws_root(out32: u64) -> u64 {
     }
     wt_root(root, out32);
     if ws_ext_bad_blk == 1 {
-        ws_missing_blocks = ws_missing_blocks + 1;
+        ws_missing_blocks = wadd(ws_missing_blocks, 1);
         return IF_UNAVAILABLE;
     }
     if wt_missing > m_reads {
-        ws_missing_blocks = ws_missing_blocks + 1;
+        ws_missing_blocks = wadd(ws_missing_blocks, 1);
         return IF_UNAVAILABLE;
     }
     ws_post = root;
@@ -1137,11 +1405,14 @@ fn ws_root(out32: u64) -> u64 {
 
 // Debug: one line per written account / slot of account i.
 fn ws_dbg_acct(i: u64, tag: u64, mm: u64) -> u64 {
+    if i >= SV_MAXA {
+        exit(SV_HALT);
+    }
     put(tag);
     put(' ');
     put_num(ws_num);
     put(' ');
-    ws_hex(sv_addr + i * 20, 20);
+    ws_hex(sv_ap(i), 20);
     put(' ');
     put_num(sv_set[i]);
     put(sv_st[i] + '0');
@@ -1149,11 +1420,11 @@ fn ws_dbg_acct(i: u64, tag: u64, mm: u64) -> u64 {
     put(' ');
     put_num(sv_nonce[i]);
     put(' ');
-    ws_hex(sv_bal + i * 32, 32);
+    ws_hex(sv_bp(i), 32);
     put(' ');
-    ws_hex(sv_ch + i * 32, 32);
+    ws_hex(sv_hp(i), 32);
     put(' ');
-    put_num(wt_missing - mm);
+    put_num(wsub(wt_missing, mm));
     put('\n');
     let s = 0;
     while s < ss_n fuel SV_MAXS {
@@ -1162,11 +1433,11 @@ fn ws_dbg_acct(i: u64, tag: u64, mm: u64) -> u64 {
             put(' ');
             put_num(ws_num);
             put(' ');
-            ws_hex(sv_addr + i * 20, 20);
+            ws_hex(sv_ap(i), 20);
             put(' ');
-            ws_hex(ss_key + s * 32, 32);
+            ws_hex(ss_kp(s), 32);
             put(' ');
-            ws_hex(ss_val + s * 32, 32);
+            ws_hex(ss_vp(s), 32);
             put('\n');
         }
         s = s + 1;
@@ -1205,7 +1476,6 @@ fn ovl_commit(d32: u64) -> u64 { return IF_INVALID; }
 @total fn state_nojr(v: u64) -> u64 { return 0; }
 fn state_par_settle() -> u64 { return 1; }
 fn state_dirty_drop() -> u64 { return 1; }
-@legacy;
 
 // No slots overlay table here (store/state.tl st_q_turn, st_q_step).
 fn st_q_turn() -> u64 {
