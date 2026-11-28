@@ -2416,6 +2416,19 @@ var t0_nc: u64;
         asm_b2(0x89, 0xc0);
         return 0;
     }
+    let al = asm_len;
+    if op == P_PLUS && t0_nc && v < 0x80000000 && t0_ad_end != 0 && t0_ad_end == al && al >= 6 && asm_bound_at != al + 1 && asm_code[al - 6] == 0x48 && asm_code[al - 5] == 0x05 {
+        // right after an add rax, imm32 with no trap (t0_ad_end): both sums
+        // proven or wrapping, so one add of the two immediates gives the
+        // same rax (u64 addition is associative)
+        let w = asm_code[al - 4] | (asm_code[al - 3] << 8) | (asm_code[al - 2] << 16) | (asm_code[al - 1] << 24);
+        if w < 0x80000000 && w + v < 0x80000000 {
+            asm_len = al - 4;
+            asm_u32(w + v);
+            t0_ad_end = asm_len;
+            return 0;
+        }
+    }
     if rm != 0 && v < 0x80000000 {
         // op rax, imm32: the rax-only opcode is rm + 2 (05 2d 25 0d 35 3d).
         asm_b2(0x48, rm + 2);
@@ -2539,7 +2552,7 @@ var r2_ot: u64;
         return 0;
     }
     let op = tok_val[t + 1];
-    if !(op == P_AMP || op == P_PIPE || op == P_CARET || op == P_PLUS || op == P_MINUS || op == P_SHL || op == P_SHR) {
+    if !(op == P_AMP || op == P_PIPE || op == P_CARET || op == P_PLUS || op == P_MINUS || op == P_SHL || op == P_SHR || op == P_STAR) {
         return 0;
     }
     if t0_simple_tok(t + 2) == 0 {
@@ -2548,6 +2561,9 @@ var r2_ot: u64;
     r2_k2 = sa_k;
     r2_v2 = sa_v;
     if (op == P_SHL || op == P_SHR) && (r2_k2 != 1 || r2_v2 > 63) {
+        return 0;
+    }
+    if op == P_STAR && t0_r2_mul_ok(t + 1) == 0 {
         return 0;
     }
     let e = t + 3;
@@ -2580,8 +2596,220 @@ var r2_ot: u64;
     return 0;
 }
 
+// A right operand x * y (the * at token ot) that t0_rhs2 takes: two
+// numbers or consts whose product fits (folded here: no multiply runs), or
+// a local times a power of two 2^k where the checker proved the product
+// does not overflow (tl0c/safety.tl sf_binop, sf_pvs 4 at the "*"), which
+// is then shl rcx, k with no trap, as gen_op's proven multiply would be.
+@total fn t0_r2_mul_ok(ot: u64) -> u64 {
+    if r2_k1 == 1 && r2_k2 == 1 {
+        return mulhi(r2_v1, r2_v2) == 0;
+    }
+    if t0_pv(ot) == 0 {
+        return 0;
+    }
+    if r2_k1 == 1 && r2_k2 == 2 {
+        return t0_log2(r2_v1) < 64;
+    }
+    if r2_k1 == 2 && r2_k2 == 1 {
+        return t0_log2(r2_v2) < 64;
+    }
+    return 0;
+}
+
+// Whether t0_rhs2's two numbers or consts fold at compile time: * when
+// the product fits, << and >> (t0_rhs2 took counts up to 63 only), & | ^.
+@total fn t0_r2_fold_ok() -> u64 {
+    let op = r2_op;
+    if op == P_STAR {
+        return mulhi(r2_v1, r2_v2) == 0;
+    }
+    return op == P_SHL || op == P_SHR || op == P_AMP || op == P_PIPE || op == P_CARET;
+}
+
+// Their value.
+@total fn t0_r2_fold() -> u64 {
+    let op = r2_op;
+    let a = r2_v1;
+    let b = r2_v2;
+    if op == P_STAR {
+        return wmul(a, b);
+    }
+    if b > 63 {
+        b = 63;
+    }
+    if op == P_SHL {
+        return a << b;
+    }
+    if op == P_SHR {
+        return a >> b;
+    }
+    if op == P_AMP {
+        return a & r2_v2;
+    }
+    if op == P_PIPE {
+        return a | r2_v2;
+    }
+    return a ^ r2_v2;
+}
+
+// rcx = the x * y t0_r2_mul_ok took.
+@total fn t0_gen_r2mul() -> u64 {
+    if r2_k1 == 1 && r2_k2 == 1 {
+        t0_rcx_simple(1, wmul(r2_v1, r2_v2));
+        return 0;
+    }
+    let pk = t0_log2(r2_v2);
+    let x = r2_v1;
+    if r2_k1 == 1 {
+        pk = t0_log2(r2_v1);
+        x = r2_v2;
+    }
+    t0_rcx_simple(2, x);
+    if pk != 0 && pk < 64 {
+        // shl rcx, imm8
+        asm_b3(0x48, 0xc1, 0xe1);
+        asm_byte(pk);
+    }
+    return 0;
+}
+
+// A right operand load64(x) / load8(x), or of x + C whose + the checker
+// proved (sf_pvs 4: no carry, so no jb), x a local: loaded straight into
+// rcx ([r + C] for a local in register r) instead of push rax / eval /
+// pop rcx. A load has no trap and the left operand is already in rax, so
+// the order of evaluation is unchanged. rl_* hold its parts.
+var rl_n: u64;
+var rl_d: u64;
+var rl_c: u64;
+var rl_end: u64;
+@total fn t0_rhs_ld(lv: u64) -> u64 {
+    let t = tp;
+    if t >= MAX_TOK - 8 {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] != TK_IDENT || !(tok_val[t] == S_LOAD64 || tok_val[t] == S_LOAD8) {
+        return 0;
+    }
+    if tok_kind[t + 1] != TK_P || tok_val[t + 1] != P_LP {
+        return 0;
+    }
+    if t0_simple_tok(t + 2) == 0 || sa_k != 2 {
+        return 0;
+    }
+    let d = sa_v;
+    let c = 0;
+    let e = t + 3;
+    if tok_kind[e] == TK_P && tok_val[e] == P_PLUS {
+        if t0_pv(e) == 0 || t0_simple_tok(e + 1) == 0 || sa_k != 1 || sa_v >= 0x80000000 {
+            return 0;
+        }
+        c = sa_v;
+        e = e + 2;
+    }
+    if tok_kind[e] != TK_P || tok_val[e] != P_RP {
+        return 0;
+    }
+    e = e + 1;
+    if t0_postfix_at(e) || t0_level_at(e) > lv {
+        return 0;
+    }
+    rl_n = tok_val[t];
+    rl_d = d;
+    rl_c = c;
+    rl_end = e;
+    return 1;
+}
+
+// store64 / store8's address, tokens [a, e): a local x, or x + C with
+// C a number or const below 2^31 and the + one the checker proved
+// (sf_pvs 4: no carry, no trap): st_d its displacement, st_c C.
+var st_d: u64;
+var st_c: u64;
+var st_n: u64;
+@total fn t0_st_loc(a: u64, e: u64) -> u64 {
+    if a >= MAX_TOK - 4 || e >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if a < 2 {
+        return 0;
+    }
+    if t0_simple_tok(a) == 0 || sa_k != 2 {
+        return 0;
+    }
+    st_d = sa_v;
+    st_c = 0;
+    st_n = tok_val[a - 2];
+    if tok_kind[a - 2] != TK_IDENT || !(st_n == S_STORE64 || st_n == S_STORE8) {
+        return 0;
+    }
+    if e == a + 1 {
+        return 1;
+    }
+    if e != a + 3 || tok_kind[a + 1] != TK_P || tok_val[a + 1] != P_PLUS || t0_pv(a + 1) == 0 {
+        return 0;
+    }
+    if t0_simple_tok(a + 2) == 0 || sa_k != 1 || sa_v >= 0x80000000 {
+        return 0;
+    }
+    st_c = sa_v;
+    return 1;
+}
+
+// The store t0_st_loc found, of rax (ck: store8's value check first):
+// mov [r + C], rax or mov [r + C], al, r the local's register (or rcx
+// loaded from its frame slot); rax keeps the value, the store's result.
+@total fn t0_st_emit(ck: u64) -> u64 {
+    if ck {
+        asm_cmp_rax_255();
+        asm_jcc(ASM_CC_A, t0_g_trap);
+    }
+    let r = rc_use(st_d);
+    let b = 1;
+    if r == 0 {
+        t0_loc_rcx(st_d);
+    } else {
+        b = r - 1;
+    }
+    if st_n == S_STORE8 {
+        asm_rex(0, 0, b);
+        asm_byte(0x88);
+    } else {
+        asm_rex(1, 0, b);
+        asm_byte(0x89);
+    }
+    t0_ad_mem(0, b, st_c);
+    return 0;
+}
+
+// rcx = the load t0_rhs_ld found; tp moves past it.
+@total fn t0_gen_rhs_ld() -> u64 {
+    let r = rc_use(rl_d);
+    let b = 1;
+    if r == 0 {
+        t0_loc_rcx(rl_d);
+    } else {
+        b = r - 1;
+    }
+    // mov rcx, [b + C] or movzx rcx, byte [b + C]
+    asm_rex(1, 1, b);
+    if rl_n == S_LOAD8 {
+        asm_b2(0x0f, 0xb6);
+    } else {
+        asm_byte(0x8b);
+    }
+    t0_ad_mem(1, b, rl_c);
+    tp = rl_end;
+    return 0;
+}
+
 // rcx = the right operand t0_rhs2 found; tp moves past it.
 @total fn t0_gen_rhs2() -> u64 {
+    if r2_op == P_STAR {
+        t0_gen_r2mul();
+        tp = r2_end;
+        return 0;
+    }
     t0_rcx_simple(r2_k1, r2_v1);
     let op = r2_op;
     let v = r2_v2;
@@ -2921,8 +3149,21 @@ var r2_ot: u64;
                     gen_op(op);
                 }
                 t0_ub_fin(op, lu, ru, 0);
+            } else if sk == 0 && t0_rhs2(lv) && r2_k1 == 1 && r2_k2 == 1 && t0_r2_fold_ok() {
+                // C1 op C2 folded (t0_r2_fold): an immediate
+                let v = t0_r2_fold();
+                t0_nc = t0_pvop(op) && t0_pv(ot);
+                t0_gen_op_simple(op, 1, v, lu);
+                t0_nc = 0;
+                tp = r2_end;
+                t0_ub_fin(op, lu, v, 1);
             } else if sk == 0 && t0_rhs2(lv) {
                 t0_gen_rhs2();
+                t0_nc = t0_pvop(op) && t0_pv(ot);
+                gen_op(op);
+                t0_nc = 0;
+            } else if sk == 0 && t0_rhs_ld(lv) {
+                t0_gen_rhs_ld();
                 t0_nc = t0_pvop(op) && t0_pv(ot);
                 gen_op(op);
                 t0_nc = 0;
@@ -4265,6 +4506,8 @@ const IL_KLVL = 4;
     let sdisp = 0;
     // wadd / wsub / wmul's immediate + 1, 0 for none (rcx)
     let wimm = 0;
+    // store64 / store8 at a local address (t0_st_loc): the address's end
+    let ste = 0;
     if kind == 2 || (kind == 5 && (n == S_ADC || n == S_SBB)) {
         let e0 = t0_arg_end(tp);
         if e0 >= MAX_TOK {
@@ -4272,7 +4515,20 @@ const IL_KLVL = 4;
         }
         if tok_kind[e0] == TK_P && tok_val[e0] == P_COMMA && e0 > tp {
             let a1 = e0 + 1;
-            if kind == 2 && t0_simple_at(a1, P_RP) {
+            if kind == 2 && (n == S_STORE64 || n == S_STORE8) && t0_simple_at(a1, P_RP) == 0 && t0_st_loc(tp, e0) {
+                // store64 / store8 at a local x or x + C (its + proven): the
+                // value first, in rax, then the store through x's register
+                // (t0_st_emit). Reading x cannot trap and the value cannot
+                // change a local, so this is the same store of the same
+                // value as address first, value second.
+                tp = a1;
+                gen_value(gen_expr(dep - 1, 1));
+                u1 = t0_ub_get();
+                want_p(P_RP);
+                na = 2;
+                fast = 9;
+                ste = e0;
+            } else if kind == 2 && t0_simple_at(a1, P_RP) {
                 gen_value(gen_expr(dep - 1, 1));
                 if n == S_STORE64 || n == S_STORE8 {
                     sdisp = t0_ad_take();
@@ -4479,6 +4735,12 @@ const IL_KLVL = 4;
             } else {
                 asm_b3(0x48, 0xd3, 0xc8);
             }
+        } else if fast == 9 {
+            // the value may have held other stores: the address again
+            if t0_st_loc(cs0, ste) == 0 {
+                fail_at(1, 0);
+            }
+            t0_st_emit(n == S_STORE8 && u1 > 255 && t0_pv_call(cs0) == 0);
         } else if n == S_STORE64 {
             // mov [rax], rcx; mov rax, rcx (xchg rax, rcx is 3 uops)
             if sdisp != 0 {
