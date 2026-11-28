@@ -2,3 +2,6 @@
 # under src-tl per line, in link order: tl0c inlines a function only into
 # callers compiled after it. Comments and blank lines are skipped.
 xe/xe_rec.tl
+xe/xe_sys.tl
+xe/xe_mem.tl
+xe/xe_aix.tl

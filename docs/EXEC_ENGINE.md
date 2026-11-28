@@ -64,7 +64,7 @@ Moving the expiry out of the cell halves the table (128 to 64 MiB) and cuts the 
 | 16M | 32 B | 117.8 | **26.4** | 29.5 |
 | 16M | 16 B | 140.2 (4 KiB) | - | 74.8 |
 
-32-byte cells with the full address win 2.9x prefetched: one line per lookup instead of two dependent ones. The production index (admission is its one writer, xi_find_many / xi_insert in batches with prefetch) is ALLOC's, as 32 B cells in XM_R_AIX.
+32-byte cells with the full address win 2.9x prefetched: one line per lookup instead of two dependent ones. The production index is [src-tl/xe/xe_aix.tl](../src-tl/xe/xe_aix.tl): 32 B cells (address, idx + 1) in XM_R_AIX, a keyed hash of the whole address as the home (so ground addresses that share bytes don't share homes), load at most 0.5, admission its one writer (xai_insert / xai_insert_many) and every forked process a reader (xai_find / xai_find_many, the home lines prefetched 8 ahead). tests/xe_aix checks it against a model, with ground addresses (0.44 extra cells per lookup at load 0.43) and a forked reader that takes no steady-state fault.
 
 **Balance columns** (xe_sys.sh bal, tl, u128 cells of 16 B, three cells read-modify-write per transfer): with hot senders (20,000 accounts of 16M), pf 8: 16.8 ns hugetlb vs 23.0 ns 4 KiB. Uniform over 16M accounts, pf 8: 62.6 vs 65.9.
 
@@ -72,4 +72,4 @@ Moving the expiry out of the cell halves the table (128 to 64 MiB) and cuts the 
 
 - At 100k tx/s the kernel's state is 1.5-1.9 DRAM lines per transaction on one core. Any stage that touches a cell a second time on another core adds a line transfer per touch, so cells are touched once per block by their owner shard and handed on by kid in the write set (xe_state_iface.md).
 - Page faults: 0 per steady-state block, enforced by tests/xe_mem. A new region, or a worker that forks without attaching, fails the test.
-- Next (ALLOC): the production account index on 32 B cells (xe_aix.tl); xe_st.tl's regions moved into the plan (with IFACE); the node's block line printing `xm_fault_bad`; the zero_alloc mode as the compile-time proof that hot functions don't allocate, adopted once it lands on main.
+- Next (ALLOC): xe_st.tl's regions moved into the plan (agreed with IFACE); the node's block line printing `xm_fault_bad`; the zero_alloc mode as the compile-time proof that hot functions don't allocate, adopted once it lands on main.
