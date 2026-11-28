@@ -6140,22 +6140,66 @@ to budget.py (--syms), so a bench checks the budgets of the binary it ran (the t
 Numbers are printed from the source (lex.tl keeps a number token's source offset in tok_len), so 0.05
 stays 0.05.
 
-Static checking (design, not built). A cost model from a machine description of the EPYC 9254 (per
-instruction class: issue cost and latency on the critical path; per memory access: an L1/L2/L3/DRAM
-cost by the access's region, a span or global array of known size against the cache sizes) gives each
-function an upper bound per call, computed bottom-up over the call graph as tl0c's @bound computes a
-step count: a straight-line block costs the sum of its instructions; a loop costs its body times its
-trip bound (a `fuel` constant, a counted loop's constant bound, or a `@range`/`@capacity` declared
-bound on its counter), and a loop with none makes the function unbounded (reported, as @bound reports
-it); a call costs the callee's bound, except that a callee carrying its own @budget, or `@trusted`, costs
-its declared budget (taken on trust as @trusted takes a property today) and a call2 through a pointer
-is unbounded unless its targets are declared. Per transaction: the function's bound divided by the
-per= count is not static, so a budget names its per-call transaction count bound instead (a constant
-or a `@range` global, such as the block's transaction capacity) and the check compares bound / txs
-with us_tx x clock (target mode, a report) or the ratchet (ratchet mode, a compile error). The first
-users would be the pipeline's stage functions, whose bodies are mostly calls into @legacy code: those
-callees need budgets of their own (or @trusted ones) before the check says anything, so it starts as a
-report of each stage's static bound beside its measured median.
+#### Static instruction budgets (@insns, @cost)
+
+`@insns(N)` on a function is a compile-time bound: its code, callees included, runs at most N x86-64
+instructions on its longest path, or the build stops (tl0c/cost.tl). `@cost(N, "reason")` on a function
+prices every call to it at N instructions, taken on trust like `@trusted` (its body is not walked for its
+callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratchet in docs/scorecard.txt).
+
+- **What is counted**: the code gen.tl emitted, not the source. As it compiles each function's second
+  pass (the first pass's code is rewound), gen records an event at the code position of each if's
+  condition and arms, each loop's body, each inlined body and each call of a function (cost.tl ic_ev,
+  ic_fn). The code between two events is straight-line; cost.tl ic_dec decodes it (the one-byte, 0f,
+  0f38 and 0f3a maps, VEX and EVEX: what tl0c and its JITs emit; an unknown byte counts as one
+  instruction) into instructions and their classes.
+- **Composition**: straight-line code is its instruction count; an if the larger of its arms (plus its
+  condition, once); a loop its body times its trip bound, plus the condition and fuel set-up once (a
+  `ct_` loop, whose condition is only at the top, its condition trip + 1 times); a call the callee's
+  bound, or its `@cost`; an inlined body its compiled code with its own ifs and loops, except an inlined
+  `@cost` function, which is its `@cost`. Bounds are computed callees first (cost.tl ic_need, an explicit
+  stack: a call back into an open function is recursion).
+- **Trip bounds** come from safety.tl's proof of the loop's condition (sf_iters: a conjunct `x < T` with
+  `x = x + K` the body's only assignment to x and hi(T) known from a literal, a const, a `@pre`, a
+  `@range` or an inferred precondition), recorded per loop from the real walks (sf_while,
+  cost.tl ic_trip_note: the largest over walks). A loop whose only bound is its `fuel` has none: fuel is a
+  safety stop, not a cost. A loop with no bound, recursion, or a call through a pointer (call2, decoded
+  as `call r/m`) on the way leaves the function without a bound.
+- **Errors**: over its budget is error 136, no bound at all 137, both at the function's line; build0
+  prints the function's insns line to stderr after the error's. `@insns` or `@cost` before a var, as a
+  module attribute, malformed or without `@cost`'s reason is 60. check0 runs build0's order (sf_check,
+  sf_pv_final, gen_program), so its bounds are the build's.
+- **Reports**: `tlc check0` prints one line per budget, `insns <fn> line L ins N budget B cycles C top
+  <a> N, <b> N, <c> N` (the three largest contributors: callees and loops, each weighted by the trip
+  bounds around it; `ins inf ... unbounded <why>` without a bound), and in a program with `@insns` or
+  `@cost` the summary `insns budgets N over M unbounded K cost_assumed A`. `tlc build0 insns` prints every
+  function's bound, `fn <name> line L ins N cyc C`.
+- **Cycles** are an issue-bound estimate beside the count: each instruction's class costs its reciprocal
+  throughput on the bench box (tl0c/target_zen4.tl, below), a `@cost` callee TZ_CPI_CC per instruction.
+  It is reported, not checked.
+
+Not counted: a runtime routine's body (arena_alloc, mmap and argv's shared code, reached by a call that
+records no event), a `rep` string op's iterations (one instruction, as instructions:u counts it) and the
+kernel side of a syscall. Tests: tests/tl0/insns (in budget, an assumed `@cost`), insns_over (136),
+insns_unbounded (137), insns_bad_cost and insns_on_var (60); tests/safety ok_insns, ok_insns_cost,
+reject_insns_over and reject_insns_unbounded with their reports, and ok_insns.insns
+(src-tl/tests/safety.run). The measured counterpart is tests/node/ft_budget (instructions:u of the
+builder's execution, per transaction).
+
+#### The machine description (tl0c/target_zen4.tl)
+
+The bench box CPU class, AMD EPYC 9254 (Zen 4), as data the compiler reads: clocks, dispatch and retire
+width, ALU, AGU and branch pipes, reorder buffer, AVX-512 (executed on 256-bit paths), L1D/L2/L3 sizes
+and latencies, DRAM latency, and per instruction class (TZ_K_*: ALU, LEA, shift, load, store, load-op,
+branches, call/ret, multiply, divide, vector, syscall, push/pop, indirect call, nop, rep string) an issue
+cost (reciprocal throughput) and a latency, each value cited in the file (AMD's Zen 4 optimization guide
+57647, uops.info's ZEN4 tables, Agner Fog's tables and microarchitecture guide, Chips and Cheese's Zen 4
+measurements, AMD's EPYC 9254 page). Users: cost.tl's cycle estimate (tz_cost), and gen.tl's choice of
+a multiply by the reciprocal for a division by a constant (t0_gen_op_simple, t0_magic_divmod) when that
+sequence's latency is below DIV's (tz_div_by_mul: 11 cycles against 18 here, so every constant divisor
+takes it, as before; the ELF is byte-identical). A backend choice that depends on the machine reads its
+number from here; one that changes the code lands only with a same-box
+replay A/B (docs/PERF.md).
 
 #### Pipelined building
 

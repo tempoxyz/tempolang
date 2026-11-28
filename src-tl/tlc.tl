@@ -1423,6 +1423,12 @@ fn tlc_sums_arg(a: u64) -> u64 {
     return load8(a) == 's' && load8(a + 1) == 'u' && load8(a + 2) == 'm' && load8(a + 3) == 's' && load8(a + 4) == 0;
 }
 
+// 1 if argument string a is "insns" (tlc build0 insns: tl0c/cost.tl's
+// tl0c_insns, every function's instruction bound instead of the ELF).
+fn tlc_insns_arg(a: u64) -> u64 {
+    return load8(a) == 'i' && load8(a + 1) == 'n' && load8(a + 2) == 's' && load8(a + 3) == 'n' && load8(a + 4) == 's' && load8(a + 5) == 0;
+}
+
 // 1 if argument string a is "cost".
 fn tlc_cost_cmd(a: u64) -> u64 {
     return load8(a) == 'c' && load8(a + 1) == 'o' && load8(a + 2) == 's' && load8(a + 3) == 't' && load8(a + 4) == 0;
@@ -1442,6 +1448,9 @@ fn main() -> u64 {
     }
     if tlc_is(cmd, TS_C_BUILD0) && argc() == 3 && tlc_sums_arg(sys_argv(2)) {
         return tl0c_sums();
+    }
+    if tlc_is(cmd, TS_C_BUILD0) && argc() == 3 && tlc_insns_arg(sys_argv(2)) {
+        return tl0c_insns();
     }
     if sf_is_check0(cmd) && argc() == 2 {
         return tl0c_check0();

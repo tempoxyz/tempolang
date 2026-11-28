@@ -53,6 +53,12 @@ limits $B $B/tlc
 # exits 0 or 1 with "tl0c: error N line L", never a signal or a hang.
 mutate $B 0x3a7a0000 3000 $B/tlc tests/tl0/*.tl
 mutate $B 0x3a7b0000 60 $B/tlc src-tl/tlc.files src-tl/tests/fuzz_tlc.files
+# The @insns rejections (136 over the budget, 137 unbounded) with stray
+# statements: the error line comes first, the function's insns line after
+# it (seed 981075225 is insns_unbounded.tl with two stray "0 ;"; tlc once
+# printed the insns line first, so the rejection had no message).
+mutate $B 981075225 1 $B/tlc tests/tl0/insns_unbounded.tl
+mutate $B 0x3a7e0000 300 $B/tlc tests/tl0/insns_over.tl tests/tl0/insns_unbounded.tl
 # tl0c past each of its fixed tables: error 45 naming the table, or
 # x86.tl's message for code past ASM_CAP, with exit 1: on the shipped tlc
 # (code limit 8 MiB; the remainder chains reach it with about 871K tokens)

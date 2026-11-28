@@ -20,6 +20,8 @@ fn tl0c_main() -> u64 {
     sf_check();
     sf_pv_final();
     gen_program();
+    // @insns budgets (tl0c/cost.tl) on the code just emitted
+    ic_check();
     if asm_len > ELF_CODE_CAP {
         t0_lim(12);
     }
