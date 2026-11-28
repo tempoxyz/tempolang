@@ -51,7 +51,9 @@ var g0_rs: u64;
 var g0_rk0: u64;
 var g0_rk1: u64;
 var g0_rl: u64;
-var g0_dep: u64;
+// g0_ind indents 4 columns a level, at most 1024.
+const G0_DMAX = 256;
+@capacity(G0_DMAX, fatal) var g0_dep: u64;
 // The persistent scalar an if's condition read first (state g0_cs, NIL:
 // none) and its temp g0_cl, reused in the if's branches until a write to
 // it, as the reference reads a getter once into a local; the branches'
@@ -73,13 +75,16 @@ var g0_ah_c: [u8; 1794] = "\n// lang3 array arguments: for the call np_abi_ok (n
 
 fn g0_ahelp() -> u64 {
     let i = 0;
-    while g0_ah[i] != 0 fuel 1794 {
+    while i < 1794 && g0_ah[i] != 0 fuel 1794 {
         if g0_ah[i] == '#' {
             g0_pre();
         } else {
             put(g0_ah[i]);
         }
         i = i + 1;
+    }
+    if i >= 1794 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -95,12 +100,15 @@ fn g0_ck(k: u64) -> u64 {
     if g0_ckk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_ckx[i] != 0 && n < 24 fuel 518 {
+        while i < 518 && g0_ckx[i] != 0 && n < 24 fuel 518 {
             if g0_ckx[i] == '~' {
                 g0_ckk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 518 {
+            fail(K_LIMIT, 0);
         }
         g0_ckk[0] = 1;
     }
@@ -108,13 +116,16 @@ fn g0_ck(k: u64) -> u64 {
     if k > 0 && k < 24 {
         p = g0_ckk[k];
     }
-    while g0_ckx[p] != '~' && g0_ckx[p] != 0 fuel 518 {
+    while p < 518 && g0_ckx[p] != '~' && g0_ckx[p] != 0 fuel 518 {
         if g0_ckx[p] == '$' {
             g0_pre();
         } else {
             put(g0_ckx[p]);
         }
         p = p + 1;
+    }
+    if p >= 518 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -129,12 +140,18 @@ fn g0_lf(k: u64) -> u64 {
     if g0_lk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_lx[i] != 0 fuel 512 {
+        while i < 512 && g0_lx[i] != 0 fuel 512 {
             if g0_lx[i] == '~' {
+                if n >= 40 {
+                    fail(K_LIMIT, 0);
+                }
                 g0_lk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 512 {
+            fail(K_LIMIT, 0);
         }
         g0_lk[0] = 1;
     }
@@ -142,9 +159,12 @@ fn g0_lf(k: u64) -> u64 {
     if k > 0 {
         p = g0_lk[k];
     }
-    while g0_lx[p] != '~' fuel 512 {
+    while p < 512 && g0_lx[p] != '~' fuel 512 {
         put(g0_lx[p]);
         p = p + 1;
+    }
+    if p >= 512 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -174,10 +194,18 @@ fn g0_sp(n: u64) -> u64 {
 // element of the array argument (P_an[arr] of them, the array at ABI word
 // P_aj[arr]: the abi branch's decode), the element into argument x.
 fn g0_for(s: u64) -> u64 {
+    return g0_for_d(ASM_MAX_DEPTH, s);
+}
+
+// g0_for with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_for_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let o = g0_cop;
-    let ep = s_a[s];
-    let ap = s_b[s];
-    let ty = pa_ty[op_p0[o] + ep];
+    let ep = g0_at_s_a(s);
+    let ap = g0_at_s_b(s);
+    let ty = g0_at_pa_ty(g0_at_op_p0(o) + ep);
     if ty != 0 && ty != 1 && ty != 3 {
         // elements of whole words alone (parse.tl): address, u256, bytes32
         g0_nbad();
@@ -198,14 +226,17 @@ fn g0_for(s: u64) -> u64 {
         g0_ck(0);
         put_num(s);
         g0_lf(3);
-        put_num(pa_alen[op_p0[o] + ap]);
+        put_num(g0_at_pa_alen(g0_add(g0_at_op_p0(o), ap)));
         g0_ck(2);
     } else {
         g0_lf(5);
     }
-    put_num(pa_alen[op_p0[o] + ap]);
+    put_num(g0_at_pa_alen(g0_add(g0_at_op_p0(o), ap)));
     g0_lf(6);
     g0_nl();
+    if g0_dep >= G0_DMAX {
+        fail(K_LIMIT, 0);
+    }
     g0_dep = g0_dep + 1;
     g0_ind();
     g0_lf(7);
@@ -228,7 +259,7 @@ fn g0_for(s: u64) -> u64 {
     g0_cs = NIL;
     g0_rl = 0;
     let tb0 = g0_tb;
-    g0_block(s_c[s]);
+    g0_block_d(dep - 1, g0_at_s_c(s));
     g0_tb = tb0;
     g0_cs = NIL;
     g0_rl = 0;
@@ -239,6 +270,9 @@ fn g0_for(s: u64) -> u64 {
     put_num(s);
     g0_lf(15);
     g0_nl();
+    if g0_dep == 0 {
+        fail(K_LIMIT, 0);
+    }
     g0_dep = g0_dep - 1;
     g0_ind();
     g0_lf(16);
@@ -254,12 +288,18 @@ fn g0_kf(k: u64) -> u64 {
     if g0_kk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_kx[i] != 0 fuel 141 {
+        while i < 141 && g0_kx[i] != 0 fuel 141 {
             if g0_kx[i] == '~' {
+                if n >= 16 {
+                    fail(K_LIMIT, 0);
+                }
                 g0_kk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 141 {
+            fail(K_LIMIT, 0);
         }
         g0_kk[0] = 1;
     }
@@ -267,9 +307,12 @@ fn g0_kf(k: u64) -> u64 {
     if k > 0 {
         p = g0_kk[k];
     }
-    while g0_kx[p] != '~' fuel 141 {
+    while p < 141 && g0_kx[p] != '~' fuel 141 {
         put(g0_kx[p]);
         p = p + 1;
+    }
+    if p >= 141 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -279,14 +322,22 @@ fn g0_kf(k: u64) -> u64 {
 // NEXT[cursor] (or the scalar NEXT the body set), each read metered (a cycle runs out of gas, as the
 // reference's walk does; past 2^24 links the loop stops).
 fn g0_walk(s: u64) -> u64 {
-    let ep = s_a[s];
+    return g0_walk_d(ASM_MAX_DEPTH, s);
+}
+
+// g0_walk with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_walk_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let ep = g0_at_s_a(s);
     let cur = G0_ARG + ep;
     g0_ind();
     g0_kf(0);
     put_num(s);
     g0_kf(1);
     g0_nl();
-    let h = g0_expr(s_wh[s]);
+    let h = g0_expr(g0_at_s_wh(s));
     g0_ind();
     g0_kf(2);
     g0_loc(cur);
@@ -301,24 +352,27 @@ fn g0_walk(s: u64) -> u64 {
     put_num(s);
     g0_kf(7);
     g0_nl();
+    if g0_dep >= G0_DMAX {
+        fail(K_LIMIT, 0);
+    }
     g0_dep = g0_dep + 1;
     // each link reads its cells afresh
     g0_cs = NIL;
     g0_rl = 0;
     let tb0 = g0_tb;
     g0_tb = g0_t;
-    g0_block(s_c[s]);
+    g0_block_d(dep - 1, g0_at_s_c(s));
     g0_t = g0_tb;
     g0_cs = NIL;
     g0_rl = 0;
     let n = 0;
-    if st_kind[s_wn[s]] == 0 {
+    if g0_at_st_kind(g0_at_s_wn(s)) == 0 {
         // a scalar NEXT the body set
         g0_xk(NO_KEY, NO_KEY);
-        n = g0_get(s_wn[s], 0, 0);
+        n = g0_get(g0_at_s_wn(s), 0, 0);
     } else {
         g0_xk(ep, NO_KEY);
-        n = g0_get(s_wn[s], cur, 0);
+        n = g0_get(g0_at_s_wn(s), cur, 0);
     }
     g0_ind();
     g0_kf(2);
@@ -335,6 +389,9 @@ fn g0_walk(s: u64) -> u64 {
     g0_kf(10);
     g0_nl();
     g0_tb = tb0;
+    if g0_dep == 0 {
+        fail(K_LIMIT, 0);
+    }
     g0_dep = g0_dep - 1;
     g0_ind();
     g0_kf(11);
@@ -347,12 +404,18 @@ fn g0_f(k: u64) -> u64 {
     if g0_fk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_tx[i] != 0 fuel 1536 {
+        while i < 1536 && g0_tx[i] != 0 fuel 1536 {
             if g0_tx[i] == '|' {
+                if n >= 128 {
+                    fail(K_LIMIT, 0);
+                }
                 g0_fk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 1536 {
+            fail(K_LIMIT, 0);
         }
         g0_fk[0] = 1;
     }
@@ -360,9 +423,12 @@ fn g0_f(k: u64) -> u64 {
     if k > 0 {
         p = g0_fk[k];
     }
-    while g0_tx[p] != '|' fuel 1536 {
+    while p < 1536 && g0_tx[p] != '|' fuel 1536 {
         put(g0_tx[p]);
         p = p + 1;
+    }
+    if p >= 1536 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -374,9 +440,14 @@ fn g0_f(k: u64) -> u64 {
 
 fn g0_ind() -> u64 {
     let i = 0;
-    while i < g0_dep * 4 fuel 1024 {
+    while i < 1024 && i < g0_dep * 4 fuel 1024 {
         put(' ');
         i = i + 1;
+    }
+    if i >= 1024 {
+        if i < g0_dep * 4 {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -384,9 +455,14 @@ fn g0_ind() -> u64 {
 // The NUL-terminated string at p.
 fn g0_z(p: u64) -> u64 {
     let i = 0;
-    while load8(p + i) != 0 fuel 4096 {
+    while i < 4096 && load8(p + i) != 0 fuel 4096 {
         put(load8(p + i));
         i = i + 1;
+    }
+    if i >= 4096 {
+        if load8(p + i) != 0 {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -407,7 +483,7 @@ fn g0_loc(l: u64) -> u64 {
     }
     if i != 0 {
         g0_f(44);
-        put_num(32 * i);
+        put_num(g0_mul(32, i));
     }
     return 0;
 }
@@ -417,7 +493,7 @@ fn g0_new() -> u64 {
     if t >= G0_MAXT {
         exit(3);
     }
-    g0_t = g0_t + 1;
+    g0_t = t + 1;
     if g0_t > g0_max {
         g0_max = g0_t;
     }
@@ -426,10 +502,16 @@ fn g0_new() -> u64 {
 
 // "}" closing a fault check: { return LR_FAULT; }
 fn g0_fault_close() -> u64 {
+    if g0_dep >= G0_DMAX {
+        fail(K_LIMIT, 0);
+    }
     g0_dep = g0_dep + 1;
     g0_ind();
     g0_f(22);
     g0_nl();
+    if g0_dep == 0 {
+        fail(K_LIMIT, 0);
+    }
     g0_dep = g0_dep - 1;
     g0_ind();
     g0_f(6);
@@ -455,6 +537,9 @@ fn g0_chk3(f: u64, x: u64, y: u64, z: u64) -> u64 {
 
 // lr_set(t, limbs of the u256 at limb slot q) into a new temp.
 fn g0_lit(q: u64) -> u64 {
+    if q >= PA_UWORDS {
+        fail(K_LIMIT, 0);
+    }
     if (limb[q * 4] | limb[q * 4 + 1] | limb[q * 4 + 2] | limb[q * 4 + 3]) == 0 {
         return 0;
     }
@@ -479,23 +564,36 @@ fn g0_lit(q: u64) -> u64 {
 // forget its word first (P_pforget), at most one CELL per op.
 fn g0_fresh() -> u64 {
     let i = g0_nfind(28, 0);
-    while i != NIL fuel MAX_NODE {
-        let fo = g0_nop(nd_t[i] + 1);
-        if nd_end[i] == nd_t[i] + 3 {
-            let fs = g0_nstate(nd_t[i] + 2);
-            if g0_fw[fo] != 0 || st_ext[fs] {
+    let fk498 = 0;
+    while fk498 < MAX_NODE && i != NIL fuel MAX_NODE {
+        fk498 = fk498 + 1;
+        let fo = g0_nop(g0_at_nd_t(i) + 1);
+        if g0_at_nd_end(i) == g0_at_nd_t(i) + 3 {
+            let fs = g0_nstate(g0_at_nd_t(i) + 2);
+            if g0_fw_at(fo) != 0 || g0_at_st_ext(fs) {
                 g0_nbad();
+            }
+            if fo >= MAX_OPS {
+                fail(K_LIMIT, 0);
             }
             g0_fw[fo] = fs + 1;
             g0_hasfw = 1;
         } else {
-            if g0_fr[fo] != 0 || nd_end[i] != nd_t[i] + 2 {
+            if g0_fr_at(fo) != 0 || g0_at_nd_end(i) != g0_at_nd_t(i) + 2 {
                 g0_nbad();
+            }
+            if fo >= MAX_OPS {
+                fail(K_LIMIT, 0);
             }
             g0_fr[fo] = 1;
             g0_hasf = 1;
         }
         i = g0_nfind(28, i + 1);
+    }
+    if fk498 >= MAX_NODE {
+        if i != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -505,19 +603,33 @@ fn g0_fresh() -> u64 {
 // g0_node binds the cells).
 fn g0_unpk(s: u64) -> u64 {
     let i = g0_nfind(1, 0);
-    while i != NIL fuel MAX_NODE {
-        let t = nd_t[i];
-        if tk_tag[t + 1] == T_IDENT && find_state(tk_s[t + 1], tk_e[t + 1]) == s {
+    let fk524 = 0;
+    while fk524 < MAX_NODE && i != NIL fuel MAX_NODE {
+        fk524 = fk524 + 1;
+        let t = g0_at_nd_t(i);
+        if g0_at_tk_tag(t + 1) == T_IDENT && find_state(g0_at_tk_s(t + 1), g0_at_tk_e(t + 1)) == s {
             let q = t + 2;
-            while q < nd_end[i] fuel 16 {
+            let fk528 = 0;
+            while fk528 < 16 && q < g0_at_nd_end(i) fuel 16 {
+                fk528 = fk528 + 1;
                 if g0_nis(q, 15) || g0_nis(q, 20) {
                     return 0;
                 }
                 q = q + 1;
             }
+            if fk528 >= 16 {
+                if q < g0_at_nd_end(i) {
+                    fail(K_LIMIT, 0);
+                }
+            }
             return 1;
         }
         i = g0_nfind(1, i + 1);
+    }
+    if fk524 >= MAX_NODE {
+        if i != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -554,7 +666,7 @@ fn g0_get(s: u64, k0: u64, k1: u64) -> u64 {
     }
     g0_xs = 0;
     g0_xf = 0;
-    if g0_fo != 0 && !st_ext[s] && g0_unpk(s) {
+    if g0_fo != 0 && !g0_at_st_ext(s) && g0_unpk(s) {
         g0_xf = 2;
         g0_ind();
         g0_pre();
@@ -574,7 +686,7 @@ fn g0_get(s: u64, k0: u64, k1: u64) -> u64 {
     g0_loc(k1);
     g0_f(39);
     g0_nl();
-    if st_bool[s] && !st_ext[s] {
+    if g0_at_st_bool(s) && !g0_at_st_ext(s) {
         // a bool cell is its stored word's != 0 (the reference's
         // FromWord for bool), whatever nonzero value the word holds: a
         // bare 'if CELL' compares with 1, which a word of 2 would fail
@@ -588,6 +700,14 @@ fn g0_get(s: u64, k0: u64, k1: u64) -> u64 {
 
 // The value of key code k (parse.tl's KeyRef), as interp.tl's key_val_at.
 fn g0_key(k: u64) -> u64 {
+    return g0_key_d(ASM_MAX_DEPTH, k);
+}
+
+// g0_key with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_key_d(dep: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if k == NO_KEY {
         return 0;
     }
@@ -613,25 +733,33 @@ fn g0_key(k: u64) -> u64 {
         return g0_get(k - KEY_SCALAR, 0, 0);
     }
     let n = k - KEY_NODE;
-    let a = g0_key(kn_k0[n]);
-    let b = g0_key(kn_k1[n]);
-    g0_xk(kn_k0[n], kn_k1[n]);
-    return g0_get(kn_st[n], a, b);
+    let a = g0_key_d(dep - 1, g0_at_kn_k0(n));
+    let b = g0_key_d(dep - 1, g0_at_kn_k1(n));
+    g0_xk(g0_at_kn_k0(n), g0_at_kn_k1(n));
+    return g0_get(g0_at_kn_st(n), a, b);
 }
 
 // Emit expression id; its location.
 fn g0_expr(id: u64) -> u64 {
-    let k = ek[id];
+    return g0_expr_d(ASM_MAX_DEPTH, id);
+}
+
+// g0_expr with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_expr_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let k = g0_at_ek(id);
     if k == 0 {
         return g0_lit(id);
     }
     if k == 1 {
-        return G0_ARG + e_a[id];
+        return g0_add(G0_ARG, g0_at_e_a(id));
     }
     if k == 2 {
-        return 1 + e_a[id];
+        return g0_add(1, g0_at_e_a(id));
     }
-    if k == 3 && e_a[id] == g0_cs {
+    if k == 3 && g0_at_e_a(id) == g0_cs {
         return g0_cl;
     }
     if k == 3 || k == 4 {
@@ -640,27 +768,27 @@ fn g0_expr(id: u64) -> u64 {
         let k0 = 0;
         let k1 = 0;
         if k == 4 {
-            k0 = g0_key(e_b[id]);
-            k1 = g0_key(e_c[id]);
-            g0_xk(e_b[id], e_c[id]);
+            k0 = g0_key(g0_at_e_b(id));
+            k1 = g0_key(g0_at_e_c(id));
+            g0_xk(g0_at_e_b(id), g0_at_e_c(id));
         } else {
             g0_xk(NO_KEY, NO_KEY);
         }
-        let t = g0_get(e_a[id], k0, k1);
-        if rq && !st_ext[e_a[id]] {
-            g0_rs = e_a[id];
+        let t = g0_get(g0_at_e_a(id), k0, k1);
+        if rq && !g0_at_st_ext(g0_at_e_a(id)) {
+            g0_rs = g0_at_e_a(id);
             g0_rk0 = NO_KEY;
             g0_rk1 = NO_KEY;
             if k == 4 {
-                g0_rk0 = e_b[id];
-                g0_rk1 = e_c[id];
+                g0_rk0 = g0_at_e_b(id);
+                g0_rk1 = g0_at_e_c(id);
             }
             g0_rl = t;
         }
         return t;
     }
     if k == 9 || k == 10 {
-        let l = g0_expr(e_a[id]);
+        let l = g0_expr_d(dep - 1, g0_at_e_a(id));
         let t = g0_new();
         g0_ind();
         if k == 9 {
@@ -673,7 +801,11 @@ fn g0_expr(id: u64) -> u64 {
         g0_f(20);
         g0_loc(l);
         g0_f(20);
-        put_num(limb[e_b[id] * 4]);
+        let lb = g0_at_e_b(id);
+        if lb >= PA_UWORDS {
+            fail(K_LIMIT, 0);
+        }
+        put_num(limb[lb * 4]);
         if k == 9 {
             g0_f(21);
             g0_nl();
@@ -687,8 +819,8 @@ fn g0_expr(id: u64) -> u64 {
     if k != 5 && k != 6 && k != 11 && k != 12 {
         exit(5);
     }
-    let l = g0_expr(e_a[id]);
-    let r = g0_expr(e_b[id]);
+    let l = g0_expr_d(dep - 1, g0_at_e_a(id));
+    let r = g0_expr_d(dep - 1, g0_at_e_b(id));
     let t = g0_new();
     if k == 5 {
         g0_chk3(8, t, l, r);
@@ -725,26 +857,28 @@ fn g0_cond(a0: u64, n: u64) -> u64 {
     g0_nl();
     let d0 = g0_dep;
     let k = a0;
-    while k < a0 + n fuel MAX_ATOMS {
+    let fk760 = 0;
+    while fk760 < MAX_ATOMS && k < g0_add(a0, n) fuel MAX_ATOMS {
+        fk760 = fk760 + 1;
         let x = 0;
         let y = 0;
         let rel = 0;
-        if ak[k] == 1 {
-            x = G0_ARG + a_y[k];
-            y = G0_ARG + a_z[k];
-            if a_x[k] == 1 {
+        if g0_at_ak(k) == 1 {
+            x = g0_add(G0_ARG, g0_at_a_y(k));
+            y = g0_add(G0_ARG, g0_at_a_z(k));
+            if g0_at_a_x(k) == 1 {
                 rel = 45;
             } else {
                 rel = 46;
             }
         } else {
-            x = g0_expr(a_y[k]);
+            x = g0_expr(g0_at_a_y(k));
             if k == a0 {
                 g0_c0 = x;
             }
             g0_rq = 0;
-            y = g0_expr(a_z[k]);
-            let op = a_x[k];
+            y = g0_expr(g0_at_a_z(k));
+            let op = g0_at_a_x(k);
             if op == 0 {
                 rel = 49;
             } else if op == 1 {
@@ -767,130 +901,164 @@ fn g0_cond(a0: u64, n: u64) -> u64 {
         g0_loc(y);
         g0_f(rel);
         g0_nl();
+        if g0_dep >= G0_DMAX {
+            fail(K_LIMIT, 0);
+        }
         g0_dep = g0_dep + 1;
         k = k + 1;
+    }
+    if fk760 >= MAX_ATOMS {
+        if k < g0_add(a0, n) {
+            fail(K_LIMIT, 0);
+        }
     }
     g0_ind();
     g0_f(24);
     g0_nl();
-    while g0_dep > d0 fuel MAX_ATOMS {
+    let fk808 = 0;
+    while fk808 < MAX_ATOMS && g0_dep > d0 fuel MAX_ATOMS {
+        fk808 = fk808 + 1;
+        if g0_dep == 0 {
+            fail(K_LIMIT, 0);
+        }
         g0_dep = g0_dep - 1;
         g0_ind();
         g0_f(6);
         g0_nl();
     }
+    if fk808 >= MAX_ATOMS {
+        if g0_dep > d0 {
+            fail(K_LIMIT, 0);
+        }
+    }
     return 0;
 }
 
 fn g0_block(s: u64) -> u64 {
-    while s != NIL fuel MAX_STMTS {
+    return g0_block_d(ASM_MAX_DEPTH, s);
+}
+
+// g0_block with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_block_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let fk826 = 0;
+    while fk826 < MAX_STMTS && s != NIL fuel MAX_STMTS {
+        fk826 = fk826 + 1;
         g0_t = g0_tb;
-        let k = sk[s];
+        let k = g0_at_sk(s);
         let rv = 0;
-        if k == 2 && g0_rl != 0 && s_e[s] == 0 {
-            let f = s_f[s];
-            if (ek[f] == 3 && e_a[f] == g0_rs && g0_rk0 == NO_KEY) || (ek[f] == 4 && e_a[f] == g0_rs && e_b[f] == g0_rk0 && e_c[f] == g0_rk1) {
+        if k == 2 && g0_rl != 0 && g0_at_s_e(s) == 0 {
+            let f = g0_at_s_f(s);
+            if (g0_at_ek(f) == 3 && g0_at_e_a(f) == g0_rs && g0_rk0 == NO_KEY) || (g0_at_ek(f) == 4 && g0_at_e_a(f) == g0_rs && g0_at_e_b(f) == g0_rk0 && g0_at_e_c(f) == g0_rk1) {
                 // the require just before read this cell: its temp
                 rv = g0_rl;
                 g0_t = g0_rl + 1;
             }
         }
         g0_rl = 0;
-        if k == 4 && s_b[s] == NIL {
+        if k == 4 && g0_at_s_b(s) == NIL {
             let lm = g0_lmask;
-            g0_walk(s);
+            g0_walk_d(dep - 1, s);
             g0_lmask = lm;
         } else if k == 4 {
             let lm = g0_lmask;
-            g0_for(s);
+            g0_for_d(dep - 1, s);
             g0_lmask = lm;
         } else if k == 0 {
             g0_rq = 1;
-            g0_cond(s_a[s], s_b[s]);
+            g0_cond(g0_at_s_a(s), g0_at_s_b(s));
             g0_rq = 0;
             g0_ind();
             g0_f(25);
             g0_nl();
+            if g0_dep >= G0_DMAX {
+                fail(K_LIMIT, 0);
+            }
             g0_dep = g0_dep + 1;
             g0_rvcopy(s);
             g0_ind();
             g0_f(41);
-            put_num(g_req_k[s]);
+            put_num(g0_at_g_req_k(s));
             g0_f(32);
             g0_nl();
+            if g0_dep == 0 {
+                fail(K_LIMIT, 0);
+            }
             g0_dep = g0_dep - 1;
             g0_ind();
             g0_f(6);
             g0_nl();
         } else if k == 1 {
             let l = 0;
-            let fe = s_b[s];
-            if g0_fw[g0_cop] != 0 && (ek[fe] == 3 || ek[fe] == 4) && e_a[fe] + 1 == g0_fw[g0_cop] {
+            let fe = g0_at_s_b(s);
+            if g0_fw_at(g0_cop) != 0 && (g0_at_ek(fe) == 3 || g0_at_ek(fe) == 4) && g0_add(g0_at_e_a(fe), 1) == g0_fw_at(g0_cop) {
                 // a fresh let (node fresh OP CELL): P_pforget(s, k0, k1)
                 // before the read, so its word loads again
                 let fk0 = 0;
                 let fk1 = 0;
-                if ek[fe] == 4 {
-                    fk0 = g0_key(e_b[fe]);
-                    fk1 = g0_key(e_c[fe]);
+                if g0_at_ek(fe) == 4 {
+                    fk0 = g0_key(g0_at_e_b(fe));
+                    fk1 = g0_key(g0_at_e_c(fe));
                 }
                 g0_ind();
                 g0_pre();
                 g0_n(185);
-                put_num(e_a[fe]);
+                put_num(g0_at_e_a(fe));
                 g0_f(20);
                 g0_loc(fk0);
                 g0_f(20);
                 g0_loc(fk1);
                 g0_f(39);
                 g0_nl();
-                if ek[fe] == 4 {
-                    g0_xk(e_b[fe], e_c[fe]);
+                if g0_at_ek(fe) == 4 {
+                    g0_xk(g0_at_e_b(fe), g0_at_e_c(fe));
                 } else {
                     g0_xk(NO_KEY, NO_KEY);
                 }
                 g0_xf = 1;
-                l = g0_get(e_a[fe], fk0, fk1);
+                l = g0_get(g0_at_e_a(fe), fk0, fk1);
             } else {
                 l = g0_expr(fe);
             }
             g0_ind();
             g0_f(14);
-            g0_loc(1 + s_a[s]);
+            g0_loc(1 + g0_at_s_a(s));
             g0_f(20);
             g0_loc(l);
             g0_f(39);
             g0_nl();
-            if s_a[s] < 64 {
-                g0_lmask = g0_lmask | (1 << s_a[s]);
+            if g0_at_s_a(s) < 64 {
+                g0_lmask = g0_lmask | (1 << g0_at_s_a(s));
             }
         } else if k == 2 {
             let v = rv;
             if rv == 0 {
-                v = g0_expr(s_f[s]);
+                v = g0_expr(g0_at_s_f(s));
             }
             let k0 = 0;
             let k1 = 0;
-            if s_a[s] != 0 {
-                k0 = g0_key(s_c[s]);
-                k1 = g0_key(s_d[s]);
+            if g0_at_s_a(s) != 0 {
+                k0 = g0_key(g0_at_s_c(s));
+                k1 = g0_key(g0_at_s_d(s));
             }
             let nv = v;
-            if s_e[s] != 0 {
-                if s_a[s] != 0 {
-                    g0_xk(s_c[s], s_d[s]);
+            if g0_at_s_e(s) != 0 {
+                if g0_at_s_a(s) != 0 {
+                    g0_xk(g0_at_s_c(s), g0_at_s_d(s));
                 } else {
                     g0_xk(NO_KEY, NO_KEY);
                 }
-                let cur = g0_get(s_b[s], k0, k1);
+                let cur = g0_get(g0_at_s_b(s), k0, k1);
                 nv = g0_new();
-                if s_e[s] == 1 {
+                if g0_at_s_e(s) == 1 {
                     g0_chk3(8, nv, cur, v);
                 } else {
                     g0_chk3(9, nv, cur, v);
                 }
             }
-            if st_u128[s_b[s]] {
+            if g0_at_st_u128(g0_at_s_b(s)) {
                 g0_ind();
                 g0_f(36);
                 g0_f(17);
@@ -899,14 +1067,18 @@ fn g0_block(s: u64) -> u64 {
                 g0_nl();
                 g0_fault_close();
             }
-            if s_b[s] == g0_cs {
+            if g0_at_s_b(s) == g0_cs {
                 g0_cs = NIL;
             }
-            g0_ww[s_b[s]] = g0_ww[s_b[s]] + 1;
+            let gi1019 = g0_at_s_b(s);
+            if gi1019 >= MAX_STATES {
+                fail(K_LIMIT, 0);
+            }
+            g0_ww[gi1019] = g0_add(g0_ww_at(g0_at_s_b(s)), 1);
             g0_ind();
             g0_pre();
             g0_f(19);
-            put_num(s_b[s]);
+            put_num(g0_at_s_b(s));
             g0_f(20);
             g0_loc(k0);
             g0_f(20);
@@ -917,17 +1089,17 @@ fn g0_block(s: u64) -> u64 {
             g0_nl();
         } else {
             g0_c0 = 0;
-            g0_cond(s_a[s], s_b[s]);
+            g0_cond(g0_at_s_a(s), g0_at_s_b(s));
             let cs0 = g0_cs;
             let cl0 = g0_cl;
             let w0 = 0;
             if cs0 != NIL {
-                w0 = g0_ww[cs0];
+                w0 = g0_ww_at(cs0);
             }
             let tb0 = g0_tb;
-            let f0 = s_a[s];
-            if ak[f0] != 1 && ek[a_y[f0]] == 3 && !st_ext[e_a[a_y[f0]]] && g0_c0 >= g0_tb && g0_c0 < G0_ARG {
-                g0_cs = e_a[a_y[f0]];
+            let f0 = g0_at_s_a(s);
+            if g0_at_ak(f0) != 1 && g0_at_ek(g0_at_a_y(f0)) == 3 && !g0_at_st_ext(g0_at_e_a(g0_at_a_y(f0))) && g0_c0 >= g0_tb && g0_c0 < G0_ARG {
+                g0_cs = g0_at_e_a(g0_at_a_y(f0));
                 g0_cl = g0_c0;
                 g0_tb = g0_c0 + 1;
             }
@@ -936,24 +1108,36 @@ fn g0_block(s: u64) -> u64 {
             g0_f(26);
             g0_nl();
             let lm0 = g0_lmask;
+            if g0_dep >= G0_DMAX {
+                fail(K_LIMIT, 0);
+            }
             g0_dep = g0_dep + 1;
-            g0_block(s_c[s]);
+            g0_block_d(dep - 1, g0_at_s_c(s));
+            if g0_dep == 0 {
+                fail(K_LIMIT, 0);
+            }
             g0_dep = g0_dep - 1;
             g0_lmask = lm0;
-            if s_d[s] != NIL {
+            if g0_at_s_d(s) != NIL {
                 g0_cs = cs1;
                 g0_ind();
                 g0_f(27);
                 g0_nl();
+                if g0_dep >= G0_DMAX {
+                    fail(K_LIMIT, 0);
+                }
                 g0_dep = g0_dep + 1;
-                g0_block(s_d[s]);
+                g0_block_d(dep - 1, g0_at_s_d(s));
+                if g0_dep == 0 {
+                    fail(K_LIMIT, 0);
+                }
                 g0_dep = g0_dep - 1;
                 g0_lmask = lm0;
             }
             g0_cs = cs0;
             g0_cl = cl0;
             g0_tb = tb0;
-            if cs0 != NIL && g0_ww[cs0] != w0 {
+            if cs0 != NIL && g0_ww_at(cs0) != w0 {
                 // a branch wrote the outer cached cell
                 g0_cs = NIL;
             }
@@ -964,7 +1148,12 @@ fn g0_block(s: u64) -> u64 {
             g0_f(6);
             g0_nl();
         }
-        s = s_next[s];
+        s = g0_at_s_next(s);
+    }
+    if fk826 >= MAX_STMTS {
+        if s != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -1006,7 +1195,7 @@ fn g0_oprsv(o: u64) -> u64 {
     }
     let i = 1;
     let j = 0;
-    while g0_rsv[i] != 0 fuel 345 {
+    while i < 345 && g0_rsv[i] != 0 fuel 345 {
         if g0_rsv[i] == '|' {
             if j == e - s {
                 n_out = 0;
@@ -1022,13 +1211,16 @@ fn g0_oprsv(o: u64) -> u64 {
             }
             j = 0;
         } else if j != NIL {
-            if j < e - s && src[s + j] == g0_rsv[i] {
+            if j < e - s && g0_at_src(g0_add(s, j)) == g0_rsv_at(i) {
                 j = j + 1;
             } else {
                 j = NIL;
             }
         }
         i = i + 1;
+    }
+    if i >= 345 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -1063,7 +1255,7 @@ fn gen0(px: u64, path: u64) -> u64 {
     // preconditions proven by tl0c), the account read through P_acct()
     let jc = g0_nfind(34, 0);
     if jc != NIL {
-        if nd_end[jc] != nd_t[jc] + 1 || g0_nfind(34, jc + 1) != NIL {
+        if g0_at_nd_end(jc) != g0_at_nd_t(jc) + 1 || g0_nfind(34, jc + 1) != NIL {
             g0_nbad();
         }
         g0_chk = 1;
@@ -1180,7 +1372,7 @@ fn gen0(px: u64, path: u64) -> u64 {
     g0_f(65);
     put('"');
     g0_f(66);
-    put_num(32 * g0_max);
+    put_num(g0_mul(32, g0_max));
     g0_f(58);
     put(' ');
     g0_f(0);
@@ -1197,7 +1389,7 @@ fn gen0(px: u64, path: u64) -> u64 {
     g0_ind();
     g0_pre();
     g0_f(38);
-    put_num(32 * g0_max);
+    put_num(g0_mul(32, g0_max));
     g0_f(39);
     g0_nl();
     g0_ind();
@@ -1615,12 +1807,15 @@ fn g0_xf(k: u64) -> u64 {
     if g0_xzk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_xz[i] != 0 && n < 4 fuel 420 {
+        while i < 420 && g0_xz[i] != 0 && n < 4 fuel 420 {
             if g0_xz[i] == '~' {
                 g0_xzk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 420 {
+            fail(K_LIMIT, 0);
         }
         g0_xzk[0] = 1;
     }
@@ -1628,13 +1823,16 @@ fn g0_xf(k: u64) -> u64 {
     if k > 0 {
         p = g0_xzk[k];
     }
-    while g0_xz[p] != '~' fuel 420 {
+    while p < 420 && g0_xz[p] != '~' fuel 420 {
         if g0_xz[p] == '$' {
             g0_pre();
         } else {
             put(g0_xz[p]);
         }
         p = p + 1;
+    }
+    if p >= 420 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -1645,11 +1843,18 @@ fn g0_x16scan() -> u64 {
     while i < n_nd fuel MAX_NODE {
         if g0_nis(nd_t[i], 8) {
             let t = nd_t[i] + 1;
-            while t < nd_end[i] fuel 256 {
+            let fk1688 = 0;
+            while fk1688 < 256 && t < nd_end[i] fuel 256 {
+                fk1688 = fk1688 + 1;
                 if g0_cis(t, 5) {
                     return 1;
                 }
                 t = t + 1;
+            }
+            if fk1688 >= 256 {
+                if t < nd_end[i] {
+                    fail(K_LIMIT, 0);
+                }
             }
         }
         i = i + 1;
@@ -1661,12 +1866,18 @@ fn g0_n(k: u64) -> u64 {
     if g0_nk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_nt[i] != 0 fuel 14797 {
+        while i < 14797 && g0_nt[i] != 0 fuel 14797 {
             if g0_nt[i] == '~' {
+                if n >= 205 {
+                    fail(K_LIMIT, 0);
+                }
                 g0_nk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 14797 {
+            fail(K_LIMIT, 0);
         }
         g0_nk[0] = 1;
     }
@@ -1674,29 +1885,49 @@ fn g0_n(k: u64) -> u64 {
     if k > 0 {
         p = g0_nk[k];
     }
-    while g0_nt[p] != '~' fuel 14797 {
-        if g0_nt[p] == '$' {
+    let fk1717 = 0;
+    while fk1717 < 14797 && g0_nt_at(p) != '~' fuel 14797 {
+        fk1717 = fk1717 + 1;
+        if g0_nt_at(p) == '$' {
             g0_pre();
-        } else if g0_nt[p] == '^' {
+        } else if g0_nt_at(p) == '^' {
             // a checked module with host cells: its get and put take sl at their top
             if g0_shoist() {
-                if g0_nt[p + 1] == ' ' {
-                    while p < 14796 && g0_nt[p] != 10 fuel 64 {
+                if g0_nt_at(g0_add(p, 1)) == ' ' {
+                    let fk1724 = 0;
+                    while fk1724 < 64 && p < 14796 && g0_nt[p] != 10 fuel 64 {
+                        fk1724 = fk1724 + 1;
                         p = p + 1;
+                    }
+                    if fk1724 >= 64 {
+                        if p < 14796 && g0_nt[p] != 10 {
+                            fail(K_LIMIT, 0);
+                        }
                     }
                 } else {
                     g0_ck(19);
                 }
             }
-        } else if g0_nt[p] == 96 {
+        } else if g0_nt_at(p) == 96 {
             // P_rev's @total, left off when a revert is a host's (g0_rvh)
             if g0_rvh {
+                if p >= G0_BIG {
+                    fail(K_LIMIT, 0);
+                }
                 p = p + 7;
             }
         } else {
-            put(g0_nt[p]);
+            put(g0_nt_at(p));
+        }
+        if p >= G0_BIG {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
+    }
+    if fk1717 >= 14797 {
+        if g0_nt_at(p) != '~' {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -1705,12 +1936,18 @@ fn g0_ef(k: u64) -> u64 {
     if g0_ek[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_ex[i] != 0 fuel 512 {
+        while i < 512 && g0_ex[i] != 0 fuel 512 {
             if g0_ex[i] == '~' {
+                if n >= 32 {
+                    fail(K_LIMIT, 0);
+                }
                 g0_ek[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 512 {
+            fail(K_LIMIT, 0);
         }
         g0_ek[0] = 1;
     }
@@ -1718,13 +1955,16 @@ fn g0_ef(k: u64) -> u64 {
     if k > 0 {
         p = g0_ek[k];
     }
-    while g0_ex[p] != '~' fuel 512 {
+    while p < 512 && g0_ex[p] != '~' fuel 512 {
         if g0_ex[p] == '$' {
             g0_pre();
         } else {
             put(g0_ex[p]);
         }
         p = p + 1;
+    }
+    if p >= 512 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -1739,19 +1979,25 @@ fn g0_af(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 3 {
-        while g0_ax[p] != '~' fuel 4096 {
+        while p < 4096 && g0_ax[p] != '~' fuel 4096 {
             p = p + 1;
+        }
+        if p >= 4096 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_ax[p] != '~' fuel 4096 {
+    while p < 4096 && g0_ax[p] != '~' fuel 4096 {
         if g0_ax[p] == '$' {
             g0_pre();
         } else {
             put(g0_ax[p]);
         }
         p = p + 1;
+    }
+    if p >= 4096 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -1765,19 +2011,25 @@ fn g0_uf(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 8 {
-        while g0_ux[p] != '~' fuel 1536 {
+        while p < 1536 && g0_ux[p] != '~' fuel 1536 {
             p = p + 1;
+        }
+        if p >= 1536 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_ux[p] != '~' fuel 1536 {
+    while p < 1536 && g0_ux[p] != '~' fuel 1536 {
         if g0_ux[p] == '$' {
             g0_pre();
         } else {
             put(g0_ux[p]);
         }
         p = p + 1;
+    }
+    if p >= 1536 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -1790,9 +2042,9 @@ fn g0_uf(k: u64) -> u64 {
 fn g0_narrow(g: u64) -> u64 {
     let i = 0;
     while i < n_stmts fuel MAX_STMTS {
-        if sk[i] == 2 && s_b[i] == g && (ek[s_f[i]] == 3 || ek[s_f[i]] == 4) {
-            let c = e_a[s_f[i]];
-            if g0_sb[c] == 1 && g0_sw[c] == 0 && g0_cw[c] == 0 && g0_st[c] == 0 && st_bool[c] == 0 && st_b32[c] == 0 && st_addr[c] == 0 {
+        if g0_at_sk(i) == 2 && g0_at_s_b(i) == g && (g0_at_ek(g0_at_s_f(i)) == 3 || g0_at_ek(g0_at_s_f(i)) == 4) {
+            let c = g0_at_e_a(g0_at_s_f(i));
+            if g0_sb_at(c) == 1 && g0_sw_at(c) == 0 && g0_cw_at(c) == 0 && g0_st_at(c) == 0 && g0_at_st_bool(c) == 0 && g0_at_st_b32(c) == 0 && g0_at_st_addr(c) == 0 {
                 g0_nbad();
             }
         }
@@ -1816,19 +2068,25 @@ fn g0_ifw(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 7 {
-        while g0_wx[p] != '~' fuel 400 {
+        while p < 400 && g0_wx[p] != '~' fuel 400 {
             p = p + 1;
+        }
+        if p >= 400 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_wx[p] != '~' fuel 400 {
+    while p < 400 && g0_wx[p] != '~' fuel 400 {
         if g0_wx[p] == '$' {
             g0_pre();
         } else {
             put(g0_wx[p]);
         }
         p = p + 1;
+    }
+    if p >= 400 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -1840,15 +2098,21 @@ fn g0_ifw(k: u64) -> u64 {
 fn g0_inw(s: u64, t: u64, e: u64) -> u64 {
     let bad = 0;
     if t + 2 < e {
-        if t + 3 != e || is_kw(t + 2, W_U64) == 0 || st_bool[s] != 0 || st_b32[s] != 0 || st_addr[s] != 0 || st_u128[s] == 2 {
+        if t + 3 != e || is_kw(t + 2, W_U64) == 0 || g0_at_st_bool(s) != 0 || g0_at_st_b32(s) != 0 || g0_at_st_addr(s) != 0 || g0_at_st_u128(s) == 2 {
             bad = 1;
         }
-    } else if st_addr[s] != 0 {
+    } else if g0_at_st_addr(s) != 0 {
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_iw[s] = 1;
-    } else if st_b32[s] != 0 {
+    } else if g0_at_st_b32(s) != 0 {
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_iw[s] = 2;
     } else {
-        if st_bool[s] == 0 && st_u128[s] != 2 {
+        if g0_at_st_bool(s) == 0 && g0_at_st_u128(s) != 2 {
             bad = 1;
         }
     }
@@ -1857,7 +2121,7 @@ fn g0_inw(s: u64, t: u64, e: u64) -> u64 {
         g0_ifw(5);
         put_num(line_at(t));
         g0_ifw(6);
-        put_src(st_s[s], st_e[s]);
+        put_src(g0_at_st_s(s), g0_at_st_e(s));
         g0_ifw(7);
         tlc_eflush();
         exit(4);
@@ -1869,19 +2133,25 @@ fn g0_ifrag(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 5 {
-        while g0_ix[p] != '~' fuel 1024 {
+        while p < 1024 && g0_ix[p] != '~' fuel 1024 {
             p = p + 1;
+        }
+        if p >= 1024 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_ix[p] != '~' fuel 1024 {
+    while p < 1024 && g0_ix[p] != '~' fuel 1024 {
         if g0_ix[p] == '$' {
             g0_pre();
         } else {
             put(g0_ix[p]);
         }
         p = p + 1;
+    }
+    if p >= 1024 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -1900,19 +2170,25 @@ fn g0_bfrag(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 6 {
-        while g0_bx[p] != '~' fuel 512 {
+        while p < 512 && g0_bx[p] != '~' fuel 512 {
             p = p + 1;
+        }
+        if p >= 512 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_bx[p] != '~' fuel 512 {
+    while p < 512 && g0_bx[p] != '~' fuel 512 {
         if g0_bx[p] == '$' {
             g0_pre();
         } else {
             put(g0_bx[p]);
         }
         p = p + 1;
+    }
+    if p >= 512 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -1928,13 +2204,18 @@ fn g0_bis(t: u64, k: u64) -> u64 {
     }
     let s = tk_s[t];
     let i = 0;
-    while g0_bw[p + i] != '|' fuel 8 {
-        if s + i >= tk_e[t] || src[s + i] != g0_bw[p + i] {
+    while i < 8 && g0_bw[p + i] != '|' fuel 8 {
+        if g0_add(s, i) >= g0_at_tk_e(t) || g0_at_src(g0_add(s, i)) != g0_bw_at(g0_add(p, i)) {
             return 0;
         }
         i = i + 1;
     }
-    return s + i == tk_e[t];
+    if i >= 8 {
+        if g0_bw[p + i] != '|' {
+            fail(K_LIMIT, 0);
+        }
+    }
+    return g0_add(s, i) == tk_e[t];
 }
 
 // Node bindings in a table of their own, so the older templates stay
@@ -1952,30 +2233,50 @@ fn g0_wfrag(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 16 {
-        while g0_wf[p] != '~' fuel 944 {
+        while p < 944 && g0_wf[p] != '~' fuel 944 {
             p = p + 1;
+        }
+        if p >= 944 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_wf[p] != '~' fuel 944 {
-        if g0_wf[p] == '$' {
+    let fk2001 = 0;
+    while fk2001 < 944 && g0_wf_at(p) != '~' fuel 944 {
+        fk2001 = fk2001 + 1;
+        if g0_wf_at(p) == '$' {
             g0_pre();
-        } else if g0_wf[p] == '^' {
+        } else if g0_wf_at(p) == '^' {
             // a checked module with host cells: its get and put take sl at their top
             if g0_shoist() {
-                if g0_wf[p + 1] == ' ' {
-                    while p < 943 && g0_wf[p] != 10 fuel 64 {
+                if g0_wf_at(g0_add(p, 1)) == ' ' {
+                    let fk2008 = 0;
+                    while fk2008 < 64 && p < 943 && g0_wf[p] != 10 fuel 64 {
+                        fk2008 = fk2008 + 1;
                         p = p + 1;
+                    }
+                    if fk2008 >= 64 {
+                        if p < 943 && g0_wf[p] != 10 {
+                            fail(K_LIMIT, 0);
+                        }
                     }
                 } else {
                     g0_ck(19);
                 }
             }
         } else {
-            put(g0_wf[p]);
+            put(g0_wf_at(p));
+        }
+        if p >= G0_BIG {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
+    }
+    if fk2001 >= 944 {
+        if g0_wf_at(p) != '~' {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -2012,15 +2313,22 @@ fn g0_seedscan() -> u64 {
         let t = nd_t[j];
         if g0_nis(t, 5) {
             let q = t + 2;
-            while q + 1 < nd_end[j] fuel MAX_TOKS {
+            let fk2055 = 0;
+            while fk2055 < MAX_TOKS && q + 1 < nd_end[j] fuel MAX_TOKS {
+                fk2055 = fk2055 + 1;
                 if g0_seedis(q) {
                     let c = g0_nstate(q + 1);
-                    if g0_sdn != 0 || g0_sb[c] != 1 || g0_sp[c] != 0 || st_kind[c] != 0 || g0_hasp || g0_hast {
+                    if g0_sdn != 0 || g0_sb_at(c) != 1 || g0_sp_at(c) != 0 || g0_at_st_kind(c) != 0 || g0_hasp || g0_hast {
                         g0_nbad();
                     }
                     g0_sdn = c + 1;
                 }
                 q = q + 1;
+            }
+            if fk2055 >= MAX_TOKS {
+                if q + 1 < nd_end[j] {
+                    fail(K_LIMIT, 0);
+                }
             }
         }
         j = j + 1;
@@ -2030,17 +2338,20 @@ fn g0_seedscan() -> u64 {
 
 // Whether op o's body names cell s (a token with its name).
 fn g0_bnames(o: u64, s: u64) -> u64 {
-    let q = op_bt[o];
+    let q = g0_at_op_bt(o);
     let d = 0;
     while q < n_tok fuel MAX_TOKS {
         if tk_tag[q] == T_LBRACE {
+            if d >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             d = d + 1;
         } else if tk_tag[q] == T_RBRACE {
             if d <= 1 {
                 return 0;
             }
             d = d - 1;
-        } else if tk_tag[q] == T_IDENT && src_eq(tk_s[q], tk_e[q], st_s[s], st_e[s]) {
+        } else if g0_at_tk_tag(q) == T_IDENT && src_eq(g0_at_tk_s(q), g0_at_tk_e(q), g0_at_st_s(s), g0_at_st_e(s)) {
             return 1;
         }
         q = q + 1;
@@ -2070,6 +2381,9 @@ fn g0_hxfrag(k: u64) -> u64 {
     while n < k && n < 11 fuel 11 {
         while p < 432 && g0_hx[p] != '~' fuel 432 {
             p = p + 1;
+        }
+        if p >= G0_BIG {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
@@ -2133,7 +2447,7 @@ fn g0_hook() -> u64 {
             let o = g0_nop(t + 1);
             let c = g0_nstate(t + 2);
             let f = g0_ntag(t + 4, T_IDENT);
-            if g0_nhk >= 8 || nd_end[i] != t + 5 || g0_nis(t + 3, 14) == 0 || g0_sb[c] != 2 || g0_nkw(f) || g0_nfor(8, o) == NIL {
+            if g0_nhk >= 8 || g0_at_nd_end(i) != t + 5 || g0_nis(t + 3, 14) == 0 || g0_sb_at(c) != 2 || g0_nkw(f) || g0_nfor(8, o) == NIL {
                 g0_nbad();
             }
             let j = 0;
@@ -2168,17 +2482,23 @@ fn g0_hook() -> u64 {
             // at once (g0_flx)
             let o = g0_nop(t + 1);
             let c = g0_nstate(t + 2);
-            if nd_end[i] != t + 3 || g0_nfl >= 8 || g0_flj[o] != 0 || g0_nfor(8, o) == NIL {
+            if g0_at_nd_end(i) != t + 3 || g0_nfl >= 8 || g0_flj_at(o) != 0 || g0_nfor(8, o) == NIL {
                 g0_nbad();
             }
             g0_flc[g0_nfl] = c;
             g0_nfl = g0_nfl + 1;
+            if o >= MAX_OPS {
+                fail(K_LIMIT, 0);
+            }
             g0_flj[o] = g0_nfl;
         } else if g0_qis(t, 5) {
             // "fields OP": OP's writes of rec cells are field writes (g0_fx)
             let o = g0_nop(t + 1);
-            if nd_end[i] != t + 2 || g0_vfo[o] != 0 || g0_nfor(8, o) == NIL {
+            if g0_at_nd_end(i) != t + 2 || g0_vfo_at(o) != 0 || g0_nfor(8, o) == NIL {
                 g0_nbad();
+            }
+            if o >= MAX_OPS {
+                fail(K_LIMIT, 0);
             }
             g0_vfo[o] = 1;
             g0_hasvf = 1;
@@ -2186,11 +2506,18 @@ fn g0_hook() -> u64 {
             // an abi declaration's "arg P string FN": the op record
             // runtime's string arguments (g0_sx)
             let q = t + 2;
-            while q + 2 < nd_end[i] fuel MAX_TOKS {
+            let fk2229 = 0;
+            while fk2229 < MAX_TOKS && q + 2 < nd_end[i] fuel MAX_TOKS {
+                fk2229 = fk2229 + 1;
                 if g0_nis(q, 17) && g0_nis(q + 2, 35) {
                     g0_hassa = 1;
                 }
                 q = q + 1;
+            }
+            if fk2229 >= MAX_TOKS {
+                if q + 2 < nd_end[i] {
+                    fail(K_LIMIT, 0);
+                }
             }
         }
         i = i + 1;
@@ -2300,17 +2627,22 @@ fn g0_hook_call(o: u64, at: u64) -> u64 {
 fn g0_model(i: u64) -> u64 {
     let t = nd_t[i];
     let s = g0_nstate(t + 1);
-    if g0_sb[s] != 0 || nd_end[i] != t + 2 {
+    if g0_sb_at(s) != 0 || g0_at_nd_end(i) != t + 2 {
         g0_nbad();
+    }
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
     }
     g0_sb[s] = 5;
     let j = 0;
     while j < n_nd fuel MAX_NODE {
         if j != i && g0_bis(nd_t[j], 1) == 0 {
             let q = nd_t[j] + 1;
-            while q < nd_end[j] fuel MAX_TOKS {
+            let fk2351 = 0;
+            while fk2351 < MAX_TOKS && q < nd_end[j] fuel MAX_TOKS {
+                fk2351 = fk2351 + 1;
                 if tk_tag[q] == T_IDENT {
-                    if src_eq(tk_s[q], tk_e[q], st_s[s], st_e[s]) {
+                    if src_eq(g0_at_tk_s(q), g0_at_tk_e(q), g0_at_st_s(s), g0_at_st_e(s)) {
                         g0_nbad();
                     }
                     let o = find_op(tk_s[q], tk_e[q]);
@@ -2319,6 +2651,11 @@ fn g0_model(i: u64) -> u64 {
                     }
                 }
                 q = q + 1;
+            }
+            if fk2351 >= MAX_TOKS {
+                if q < nd_end[j] {
+                    fail(K_LIMIT, 0);
+                }
             }
         }
         j = j + 1;
@@ -2349,7 +2686,7 @@ fn g0_model_br(wr: u64) -> u64 {
 fn g0_barg(j: u64, o: u64, p: u64) -> u64 {
     let ap = g0_nparam(o, p + 1);
     let f = g0_ntag(p + 3, T_IDENT);
-    if g0_bxj == j + 1 || ap >= 32 || pa_ty[op_p0[o] + ap] != 3 || pa_role[op_p0[o] + ap] != 0 || g0_nkw(f) || g0_bis(f, 0) || g0_bis(f, 1) {
+    if g0_bxj == j + 1 || ap >= 32 || g0_at_pa_ty(g0_at_op_p0(o) + ap) != 3 || g0_at_pa_role(g0_at_op_p0(o) + ap) != 0 || g0_nkw(f) || g0_bis(f, 0) || g0_bis(f, 1) {
         g0_nbad();
     }
     g0_bxj = j + 1;
@@ -2400,7 +2737,7 @@ fn g0_account_branch(s: u64, wr: u64) -> u64 {
 // passed to hd_u64_32 must fit u64. Use num.tl's reserved parse scratch.
 fn g0_slotnum(t: u64) -> u64 {
     g0_ntag(t, T_NUMBER);
-    if u_parse(U_TD, tk_s[t], tk_e[t]) == 0 {
+    if u_parse(U_TD, g0_at_tk_s(t), g0_at_tk_e(t)) == 0 {
         g0_nbad();
     }
     if limb[4 * U_TD + 1] != 0 || limb[4 * U_TD + 2] != 0 || limb[4 * U_TD + 3] != 0 {
@@ -2504,7 +2841,7 @@ fn g0_account_overlap(a: u64, b: u64) -> u64 {
 
 fn g0_nstate(t: u64) -> u64 {
     g0_ntag(t, T_IDENT);
-    let s = find_state(tk_s[t], tk_e[t]);
+    let s = find_state(g0_at_tk_s(t), g0_at_tk_e(t));
     if s == NIL {
         g0_nbad();
     }
@@ -2513,7 +2850,7 @@ fn g0_nstate(t: u64) -> u64 {
 
 fn g0_nop(t: u64) -> u64 {
     g0_ntag(t, T_IDENT);
-    let o = find_op(tk_s[t], tk_e[t]);
+    let o = find_op(g0_at_tk_s(t), g0_at_tk_e(t));
     if o == NIL {
         g0_nbad();
     }
@@ -2524,12 +2861,17 @@ fn g0_nop(t: u64) -> u64 {
 fn g0_nparam(o: u64, t: u64) -> u64 {
     g0_ntag(t, T_IDENT);
     let i = 0;
-    while i < op_np[o] fuel MAX_PARAMS {
-        let p = op_p0[o] + i;
-        if src_eq(pa_s[p], pa_e[p], tk_s[t], tk_e[t]) {
+    while i < MAX_PARAMS && i < g0_at_op_np(o) fuel MAX_PARAMS {
+        let p = g0_at_op_p0(o) + i;
+        if src_eq(g0_at_pa_s(p), g0_at_pa_e(p), g0_at_tk_s(t), g0_at_tk_e(t)) {
             return i;
         }
         i = i + 1;
+    }
+    if i >= MAX_PARAMS {
+        if i < g0_at_op_np(o) {
+            fail(K_LIMIT, 0);
+        }
     }
     g0_nbad();
     return 0;
@@ -2573,7 +2915,7 @@ fn g0_acct0() -> u64 {
     if j == NIL {
         g0_nbad();
     }
-    return g0_tok(g0_ntag(nd_t[j] + 1, T_IDENT));
+    return g0_tok(g0_ntag(g0_at_nd_t(j) + 1, T_IDENT));
 }
 
 fn g0_sname(s: u64) -> u64 {
@@ -2581,7 +2923,7 @@ fn g0_sname(s: u64) -> u64 {
     put('_');
     put('S');
     put('_');
-    return put_src(st_s[s], st_e[s]);
+    return put_src(g0_at_st_s(s), g0_at_st_e(s));
 }
 
 // The key bytes of a key of type ty in word b: "b + 12, 20" or "b, 32".
@@ -2599,7 +2941,7 @@ fn g0_nkey(ty: u64) -> u64 {
 fn g0_ghost(g: u64) -> u64 {
     if g >= 4 {
         g0_gxfrag(0);
-        return put_num(32 * (g - 4));
+        return put_num(g0_mul(32, g - 4));
     }
     g0_n(2);
     return put_num(640 + 32 * g);
@@ -2620,6 +2962,9 @@ fn g0_gxfrag(k: u64) -> u64 {
         while p < 60 && g0_gx[p] != '~' fuel 60 {
             p = p + 1;
         }
+        if p >= G0_BIG {
+            fail(K_LIMIT, 0);
+        }
         p = p + 1;
         n = n + 1;
     }
@@ -2638,12 +2983,18 @@ fn g0_pf(k: u64) -> u64 {
     if g0_pzk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_pz[i] != 0 fuel 1567 {
+        while i < 1567 && g0_pz[i] != 0 fuel 1567 {
             if g0_pz[i] == '~' {
+                if n >= 32 {
+                    fail(K_LIMIT, 0);
+                }
                 g0_pzk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 1567 {
+            fail(K_LIMIT, 0);
         }
         g0_pzk[0] = 1;
     }
@@ -2651,7 +3002,7 @@ fn g0_pf(k: u64) -> u64 {
     if k > 0 {
         p = g0_pzk[k];
     }
-    while g0_pz[p] != '~' fuel 1567 {
+    while p < 1567 && g0_pz[p] != '~' fuel 1567 {
         if g0_pz[p] == '$' {
             g0_pre();
         } else {
@@ -2659,12 +3010,15 @@ fn g0_pf(k: u64) -> u64 {
         }
         p = p + 1;
     }
+    if p >= 1567 {
+        fail(K_LIMIT, 0);
+    }
     return 0;
 }
 
 // Whether pad p lies in packed cell i's word (its slot token and word).
 fn g0_pon(p: u64, i: u64) -> u64 {
-    return g0_sp[i] != 0 && g0_sin[i] == 0 && g0_sk[i] == g0_pdk[p] && src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_pdv[p]], tk_e[g0_pdv[p]]);
+    return g0_sp_at(i) != 0 && g0_sin_at(i) == 0 && g0_sk_at(i) == g0_pdk_at(p) && src_eq(g0_at_tk_s(g0_sv_at(i)), g0_at_tk_e(g0_sv_at(i)), g0_at_tk_s(g0_pdv_at(p)), g0_at_tk_e(g0_pdv_at(p)));
 }
 
 // "node pad N [word K] field OFF WIDTH whole|kept;" (declaration j): bytes of
@@ -2674,11 +3028,11 @@ fn g0_pad(j: u64) -> u64 {
         g0_nbad();
     }
     let n = g0_npd;
-    let q = nd_t[j] + 1;
+    let q = g0_at_nd_t(j) + 1;
     g0_slotnum(q);
     g0_pdv[n] = q;
     q = q + 1;
-    if q < nd_end[j] && g0_nis(q, 25) {
+    if q < g0_at_nd_end(j) && g0_nis(q, 25) {
         g0_pdk[n] = g0_nnum(g0_ntag(q + 1, T_NUMBER));
         q = q + 2;
     }
@@ -2695,7 +3049,7 @@ fn g0_pad(j: u64) -> u64 {
     } else {
         g0_nbad();
     }
-    if q + 1 != nd_end[j] || g0_pdw[n] == 0 || g0_pdo[n] + g0_pdw[n] > 32 {
+    if g0_add(q, 1) != g0_at_nd_end(j) || g0_pdw_at(n) == 0 || g0_add(g0_pdo_at(n), g0_pdw_at(n)) > 32 {
         g0_nbad();
     }
     let found = 0;
@@ -2703,12 +3057,12 @@ fn g0_pad(j: u64) -> u64 {
     while i < n_states fuel MAX_STATES {
         if g0_pon(n, i) {
             found = 1;
-            if g0_pdo[n] < g0_sf[i] + g0_sw[i] && g0_sf[i] < g0_pdo[n] + g0_pdw[n] {
+            if g0_pdo[n] < g0_add(g0_sf[i], g0_sw[i]) && g0_sf[i] < g0_add(g0_pdo[n], g0_pdw[n]) {
                 n_out = 0;
                 g0_pf(20);
                 put_num(line_at(g0_pdv[n]));
                 g0_pf(21);
-                put_src(tk_s[g0_pdv[n]], tk_e[g0_pdv[n]]);
+                put_src(g0_at_tk_s(g0_pdv_at(n)), g0_at_tk_e(g0_pdv_at(n)));
                 g0_pf(22);
                 put_src(st_s[i], st_e[i]);
                 g0_pf(23);
@@ -2723,14 +3077,14 @@ fn g0_pad(j: u64) -> u64 {
         g0_pf(17);
         put_num(line_at(g0_pdv[n]));
         g0_pf(18);
-        put_src(tk_s[g0_pdv[n]], tk_e[g0_pdv[n]]);
+        put_src(g0_at_tk_s(g0_pdv_at(n)), g0_at_tk_e(g0_pdv_at(n)));
         g0_pf(19);
         tlc_eflush();
         exit(4);
     }
     i = 0;
     while i < n fuel G0_MAX_PADS {
-        if g0_pdk[i] == g0_pdk[n] && src_eq(tk_s[g0_pdv[i]], tk_e[g0_pdv[i]], tk_s[g0_pdv[n]], tk_e[g0_pdv[n]]) && g0_pdo[n] < g0_pdo[i] + g0_pdw[i] && g0_pdo[i] < g0_pdo[n] + g0_pdw[n] {
+        if g0_pdk_at(i) == g0_pdk_at(n) && src_eq(g0_at_tk_s(g0_pdv_at(i)), g0_at_tk_e(g0_pdv_at(i)), g0_at_tk_s(g0_pdv_at(n)), g0_at_tk_e(g0_pdv_at(n))) && g0_pdo_at(n) < g0_add(g0_pdo_at(i), g0_pdw_at(i)) && g0_pdo_at(i) < g0_add(g0_pdo_at(n), g0_pdw_at(n)) {
             g0_nbad();
         }
         i = i + 1;
@@ -2744,7 +3098,7 @@ fn g0_pad(j: u64) -> u64 {
 fn g0_pcast(i: u64) -> u64 {
     let j = 0;
     while j < n_states fuel MAX_STATES {
-        if g0_sp[j] != 0 && g0_scast[j] != 0 && g0_sk[j] == g0_sk[i] && g0_sin[j] == g0_sin[i] && src_eq(tk_s[g0_sv[j]], tk_e[g0_sv[j]], tk_s[g0_sv[i]], tk_e[g0_sv[i]]) {
+        if g0_sp_at(j) != 0 && g0_scast_at(j) != 0 && g0_sk_at(j) == g0_sk_at(i) && g0_sin_at(j) == g0_sin_at(i) && src_eq(g0_at_tk_s(g0_sv_at(j)), g0_at_tk_e(g0_sv_at(j)), g0_at_tk_s(g0_sv_at(i)), g0_at_tk_e(g0_sv_at(i))) {
             return 1;
         }
         j = j + 1;
@@ -2770,15 +3124,15 @@ fn g0_pcover(i: u64) -> u64 {
     let n = 0;
     let j = 0;
     while j < n_states fuel MAX_STATES {
-        if g0_sp[j] != 0 && g0_sk[j] == g0_sk[i] && g0_sin[j] == g0_sin[i] && src_eq(tk_s[g0_sv[j]], tk_e[g0_sv[j]], tk_s[g0_sv[i]], tk_e[g0_sv[i]]) {
-            n = n + g0_sw[j];
+        if g0_sp_at(j) != 0 && g0_sk_at(j) == g0_sk_at(i) && g0_sin_at(j) == g0_sin_at(i) && src_eq(g0_at_tk_s(g0_sv_at(j)), g0_at_tk_e(g0_sv_at(j)), g0_at_tk_s(g0_sv_at(i)), g0_at_tk_e(g0_sv_at(i))) {
+            n = g0_add(n, g0_sw[j]);
         }
         j = j + 1;
     }
     j = 0;
     while j < g0_npd fuel G0_MAX_PADS {
         if g0_pon(j, i) {
-            n = n + g0_pdw[j];
+            n = g0_add(n, g0_pdw[j]);
         }
         j = j + 1;
     }
@@ -2872,40 +3226,64 @@ fn g0_cis(t: u64, k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 5 {
-        while g0_lkw[p] != '|' fuel 28 {
+        let fk2915 = 0;
+        while fk2915 < 28 && g0_lkw_at(p) != '|' fuel 28 {
+            fk2915 = fk2915 + 1;
+            if p >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             p = p + 1;
+        }
+        if fk2915 >= 28 {
+            if g0_lkw_at(p) != '|' {
+                fail(K_LIMIT, 0);
+            }
+        }
+        if p >= G0_BIG {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
     let s = tk_s[t];
     let i = 0;
-    while g0_lkw[p + i] != '|' fuel 8 {
-        if s + i >= tk_e[t] || src[s + i] != g0_lkw[p + i] {
+    while i < 8 && g0_lkw_at(g0_add(p, i)) != '|' fuel 8 {
+        if g0_add(s, i) >= g0_at_tk_e(t) || g0_at_src(g0_add(s, i)) != g0_lkw_at(g0_add(p, i)) {
             return 0;
         }
         i = i + 1;
     }
-    return s + i == tk_e[t];
+    if i >= 8 {
+        if g0_lkw_at(g0_add(p, i)) != '|' {
+            fail(K_LIMIT, 0);
+        }
+    }
+    return g0_add(s, i) == tk_e[t];
 }
 
 fn g0_cf(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 44 {
-        while g0_cx[p] != '~' fuel 7699 {
+        while p < 7699 && g0_cx[p] != '~' fuel 7699 {
             p = p + 1;
+        }
+        if p >= 7699 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_cx[p] != '~' fuel 7699 {
+    while p < 7699 && g0_cx[p] != '~' fuel 7699 {
         if g0_cx[p] == '$' {
             g0_pre();
         } else {
             put(g0_cx[p]);
         }
         p = p + 1;
+    }
+    if p >= 7699 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -2920,17 +3298,25 @@ fn g0_luse(p: u64) -> u64 {
 }
 
 fn g0_lcell(c: u64) -> u64 {
-    if g0_slst[c] {
+    if g0_slst_at(c) {
         // a list cell's value is its id, which the module never reads
         g0_nbad();
     }
-    if g0_sb[c] == 1 {
+    if g0_sb_at(c) == 1 {
         g0_lrd[g0_lop] = 1;
     }
     return 0;
 }
 
 fn g0_lkey(k: u64) -> u64 {
+    return g0_lkey_d(ASM_MAX_DEPTH, k);
+}
+
+// g0_lkey with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_lkey_d(dep: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if k == NO_KEY || k == KEY_BOUND || k == KEY_BOUND2 {
         return 0;
     }
@@ -2948,30 +3334,38 @@ fn g0_lkey(k: u64) -> u64 {
         return g0_lcell(k - KEY_SCALAR);
     }
     let n = k - KEY_NODE;
-    g0_lcell(kn_st[n]);
-    g0_lkey(kn_k0[n]);
-    return g0_lkey(kn_k1[n]);
+    g0_lcell(g0_at_kn_st(n));
+    g0_lkey_d(dep - 1, g0_at_kn_k0(n));
+    return g0_lkey_d(dep - 1, g0_at_kn_k1(n));
 }
 
 fn g0_lexp(id: u64) -> u64 {
-    let k = ek[id];
+    return g0_lexp_d(ASM_MAX_DEPTH, id);
+}
+
+// g0_lexp with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_lexp_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let k = g0_at_ek(id);
     if k == 1 {
-        return g0_luse(e_a[id]);
+        return g0_luse(g0_at_e_a(id));
     }
     if k == 3 {
-        return g0_lcell(e_a[id]);
+        return g0_lcell(g0_at_e_a(id));
     }
     if k == 4 {
-        g0_lcell(e_a[id]);
-        g0_lkey(e_b[id]);
-        return g0_lkey(e_c[id]);
+        g0_lcell(g0_at_e_a(id));
+        g0_lkey(g0_at_e_b(id));
+        return g0_lkey(g0_at_e_c(id));
     }
     if k == 5 || k == 6 || k == 11 || k == 12 {
-        g0_lexp(e_a[id]);
-        return g0_lexp(e_b[id]);
+        g0_lexp_d(dep - 1, g0_at_e_a(id));
+        return g0_lexp_d(dep - 1, g0_at_e_b(id));
     }
     if k == 9 || k == 10 {
-        return g0_lexp(e_a[id]);
+        return g0_lexp_d(dep - 1, g0_at_e_a(id));
     }
     if k != 0 && k != 2 {
         g0_nbad();
@@ -2981,15 +3375,22 @@ fn g0_lexp(id: u64) -> u64 {
 
 fn g0_latoms(a0: u64, n: u64) -> u64 {
     let k = a0;
-    while k < a0 + n fuel MAX_ATOMS {
-        if ak[k] == 1 {
-            g0_luse(a_y[k]);
-            g0_luse(a_z[k]);
+    let fk3040 = 0;
+    while fk3040 < MAX_ATOMS && k < g0_add(a0, n) fuel MAX_ATOMS {
+        fk3040 = fk3040 + 1;
+        if g0_at_ak(k) == 1 {
+            g0_luse(g0_at_a_y(k));
+            g0_luse(g0_at_a_z(k));
         } else {
-            g0_lexp(a_y[k]);
-            g0_lexp(a_z[k]);
+            g0_lexp(g0_at_a_y(k));
+            g0_lexp(g0_at_a_z(k));
         }
         k = k + 1;
+    }
+    if fk3040 >= MAX_ATOMS {
+        if k < g0_add(a0, n) {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -2997,51 +3398,69 @@ fn g0_latoms(a0: u64, n: u64) -> u64 {
 // Op g0_lop's statements from s: pass 1 finds its list parameter (the
 // source of "CELL = P;", one per op), pass 2 rejects every other use of it.
 fn g0_lstm(s: u64) -> u64 {
-    while s != NIL fuel MAX_STMTS {
-        let k = sk[s];
+    return g0_lstm_d(ASM_MAX_DEPTH, s);
+}
+
+// g0_lstm with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_lstm_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let fk3064 = 0;
+    while fk3064 < MAX_STMTS && s != NIL fuel MAX_STMTS {
+        fk3064 = fk3064 + 1;
+        let k = g0_at_sk(s);
         if k == 0 {
-            g0_latoms(s_a[s], s_b[s]);
+            g0_latoms(g0_at_s_a(s), g0_at_s_b(s));
         } else if k == 1 {
-            g0_lexp(s_b[s]);
-        } else if k == 2 && g0_slst[s_b[s]] {
-            let f = s_f[s];
-            if s_a[s] != 0 || s_e[s] != 0 || ek[f] != 1 {
+            g0_lexp(g0_at_s_b(s));
+        } else if k == 2 && g0_slst_at(g0_at_s_b(s)) {
+            let f = g0_at_s_f(s);
+            if g0_at_s_a(s) != 0 || g0_at_s_e(s) != 0 || g0_at_ek(f) != 1 {
                 g0_nbad();
             }
             if g0_lph == 1 {
-                if g0_lpar[g0_lop] != 0 && g0_lpar[g0_lop] != e_a[f] + 1 {
+                if g0_lpar_at(g0_lop) != 0 && g0_lpar_at(g0_lop) != g0_add(g0_at_e_a(f), 1) {
                     g0_nbad();
                 }
-                g0_lpar[g0_lop] = e_a[f] + 1;
+                if g0_lop >= MAX_OPS {
+                    fail(K_LIMIT, 0);
+                }
+                g0_lpar[g0_lop] = g0_add(g0_at_e_a(f), 1);
             }
         } else if k == 2 {
-            if s_a[s] != 0 {
-                g0_lkey(s_c[s]);
-                g0_lkey(s_d[s]);
+            if g0_at_s_a(s) != 0 {
+                g0_lkey(g0_at_s_c(s));
+                g0_lkey(g0_at_s_d(s));
             }
-            if s_e[s] != 0 && g0_sb[s_b[s]] == 1 {
+            if g0_at_s_e(s) != 0 && g0_sb_at(g0_at_s_b(s)) == 1 {
                 g0_lrd[g0_lop] = 1;
             }
-            g0_lexp(s_f[s]);
+            g0_lexp(g0_at_s_f(s));
         } else if k == 3 {
-            g0_latoms(s_a[s], s_b[s]);
-            g0_lstm(s_c[s]);
-            g0_lstm(s_d[s]);
+            g0_latoms(g0_at_s_a(s), g0_at_s_b(s));
+            g0_lstm_d(dep - 1, g0_at_s_c(s));
+            g0_lstm_d(dep - 1, g0_at_s_d(s));
         } else if k == 4 {
-            if s_b[s] == NIL {
+            if g0_at_s_b(s) == NIL {
                 // a walk: its head cell's expression, and each link's NEXT
                 // read (at the cursor, unless the body sets a scalar NEXT)
-                g0_lexp(s_wh[s]);
-                g0_lcell(s_wn[s]);
-                if st_kind[s_wn[s]] != 0 {
-                    g0_luse(s_a[s]);
+                g0_lexp(g0_at_s_wh(s));
+                g0_lcell(g0_at_s_wn(s));
+                if g0_at_st_kind(g0_at_s_wn(s)) != 0 {
+                    g0_luse(g0_at_s_a(s));
                 }
             }
-            g0_lstm(s_c[s]);
+            g0_lstm_d(dep - 1, g0_at_s_c(s));
         } else {
             g0_nbad();
         }
-        s = s_next[s];
+        s = g0_at_s_next(s);
+    }
+    if fk3064 >= MAX_STMTS {
+        if s != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -3052,14 +3471,14 @@ fn g0_lname(t: u64, o: u64) -> u64 {
         return 0;
     }
     let s = find_state(tk_s[t], tk_e[t]);
-    if s != NIL && g0_slst[s] {
+    if s != NIL && g0_slst_at(s) {
         return 1;
     }
-    if o == NIL || g0_lpar[o] == 0 {
+    if o == NIL || g0_lpar_at(o) == 0 {
         return 0;
     }
-    let p = op_p0[o] + g0_lpar[o] - 1;
-    return src_eq(pa_s[p], pa_e[p], tk_s[t], tk_e[t]);
+    let p = g0_sub(g0_add(g0_at_op_p0(o), g0_lpar_at(o)), 1);
+    return src_eq(g0_at_pa_s(p), g0_at_pa_e(p), g0_at_tk_s(t), g0_at_tk_e(t));
 }
 
 // A program with list cells: plain word cells only (no packed, transient,
@@ -3082,13 +3501,15 @@ fn g0_lcheck() -> u64 {
     g0_lop = 0;
     g0_lph = 1;
     i = 0;
-    while i < n_exprs fuel MAX_EXPRS {
+    let fk3149 = 0;
+    while fk3149 < MAX_EXPRS && i < n_exprs fuel MAX_EXPRS {
+        fk3149 = fk3149 + 1;
         // a property's expressions (ensures, completes) are not code
         if e_prop[i] {
             i = i + 1;
             continue;
         }
-        if (ek[i] == 3 || ek[i] == 4) && g0_slst[e_a[i]] {
+        if (g0_at_ek(i) == 3 || g0_at_ek(i) == 4) && g0_slst_at(g0_at_e_a(i)) {
             g0_nbad();
         }
         if ek[i] == 4 {
@@ -3096,6 +3517,11 @@ fn g0_lcheck() -> u64 {
             g0_lkey(e_c[i]);
         }
         i = i + 1;
+    }
+    if fk3149 >= MAX_EXPRS {
+        if i < n_exprs {
+            fail(K_LIMIT, 0);
+        }
     }
     i = 0;
     while i < n_kn fuel MAX_KNODES {
@@ -3116,7 +3542,7 @@ fn g0_lcheck() -> u64 {
         while i < n_ops fuel MAX_OPS {
             g0_lop = i;
             g0_lstm(op_body[i]);
-            if ph == 2 && g0_lpar[i] != 0 && (has_for(op_body[i]) || pa_ty[op_p0[i] + g0_lpar[i] - 1] != 3 || pa_role[op_p0[i] + g0_lpar[i] - 1] != 0) {
+            if ph == 2 && g0_lpar_at(i) != 0 && (has_for(g0_at_op_body(i)) || g0_at_pa_ty(g0_sub(g0_add(g0_at_op_p0(i), g0_lpar_at(i)), 1)) != 3 || g0_at_pa_role(g0_sub(g0_add(g0_at_op_p0(i), g0_lpar_at(i)), 1)) != 0) {
                 g0_nbad();
             }
             i = i + 1;
@@ -3134,11 +3560,18 @@ fn g0_lcheck() -> u64 {
         if g0_nis(t, 1) || g0_nis(t, 21) {
             q = nd_end[j];
         }
-        while q < nd_end[j] fuel 64 {
-            if g0_lname(q, o) && !(g0_nis(t, 8) && g0_nis(q - 1, 17) && g0_cis(q + 1, 0)) {
+        let fk3201 = 0;
+        while fk3201 < 64 && q < nd_end[j] fuel 64 {
+            fk3201 = fk3201 + 1;
+            if g0_lname(q, o) && !(g0_nis(t, 8) && g0_nis(g0_sub(q, 1), 17) && g0_cis(q + 1, 0)) {
                 g0_nbad();
             }
             q = q + 1;
+        }
+        if fk3201 >= 64 {
+            if q < nd_end[j] {
+                fail(K_LIMIT, 0);
+            }
         }
         j = j + 1;
     }
@@ -3157,19 +3590,25 @@ fn g0_vf(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 16 {
-        while g0_vx[p] != '~' fuel 1280 {
+        while p < 1280 && g0_vx[p] != '~' fuel 1280 {
             p = p + 1;
+        }
+        if p >= 1280 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_vx[p] != '~' fuel 1280 {
+    while p < 1280 && g0_vx[p] != '~' fuel 1280 {
         if g0_vx[p] == '$' {
             g0_pre();
         } else {
             put(g0_vx[p]);
         }
         p = p + 1;
+    }
+    if p >= 1280 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -3178,8 +3617,11 @@ fn g0_vf(k: u64) -> u64 {
 // declaration's end): a vec cell, keyed by u64; returns the next token.
 fn g0_vparse(s: u64, q: u64, e: u64) -> u64 {
     if q < e && g0_cis(q, 3) {
-        if st_kind[s] != 1 || st_k0ty[s] != 2 {
+        if g0_at_st_kind(s) != 1 || g0_at_st_k0ty(s) != 2 {
             g0_nbad();
+        }
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
         }
         g0_svec[s] = 1;
         return q + 1;
@@ -3197,8 +3639,11 @@ var g0_scast: [u64; MAX_STATES];
 
 fn g0_wparse(s: u64, q: u64, e: u64) -> u64 {
     if q < e && g0_nis(q, 32) {
-        if g0_sf[s] + g0_sw[s] != 32 || g0_sd[s] != 0 {
+        if g0_add(g0_sf_at(s), g0_sw_at(s)) != 32 || g0_sd_at(s) != 0 {
             g0_nbad();
+        }
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
         }
         g0_swh[s] = 1;
         return q + 1;
@@ -3225,28 +3670,28 @@ fn g0_vpan(c: u64) -> u64 {
 // from_word: a checked value past its width is Panic(0x11), an address
 // field its low bytes.
 fn g0_vfix(s: u64, ci: u64) -> u64 {
-    let w = g0_cw[s];
-    if w == 0 && g0_ck[s] != 0 {
-        w = g0_sw[s];
+    let w = g0_cw_at(s);
+    if w == 0 && g0_ck_at(s) != 0 {
+        w = g0_sw_at(s);
     }
     if w != 0 {
         g0_vf(2);
         g0_aoff(ci);
         put(',');
         put(' ');
-        put_num(32 - w);
+        put_num(g0_sub(32, w));
         g0_vf(3);
         return g0_vpan(17);
     }
-    if g0_sw[s] != 0 {
-        if st_addr[s] == 0 {
+    if g0_sw_at(s) != 0 {
+        if g0_at_st_addr(s) == 0 {
             g0_nbad();
         }
         g0_vf(6);
         g0_aoff(ci);
         put(',');
         put(' ');
-        put_num(g0_sf[s]);
+        put_num(g0_sf_at(s));
         g0_vf(7);
     }
     return 0;
@@ -3256,10 +3701,10 @@ fn g0_vfix(s: u64, ci: u64) -> u64 {
 // returns element index as the reference's Vec getter does: an index past
 // u64 or the length is Panic(0x32), a length past u32 Panic(0x11).
 fn g0_vview(j: u64) -> u64 {
-    let t = nd_t[j];
+    let t = g0_at_nd_t(j);
     let s = g0_nstate(t + 1);
     g0_ntag(t + 2, T_ASSIGN);
-    if g0_sb[s] != 1 || t + 4 != nd_end[j] {
+    if g0_sb_at(s) != 1 || t + 4 != g0_at_nd_end(j) {
         g0_nbad();
     }
     g0_n(57);
@@ -3267,7 +3712,7 @@ fn g0_vview(j: u64) -> u64 {
     g0_vf(8);
     g0_vpan(50);
     g0_vf(9);
-    g0_tok(g0_sv[s]);
+    g0_tok(g0_sv_at(s));
     g0_vf(10);
     g0_acct();
     g0_vf(11);
@@ -3292,32 +3737,39 @@ fn g0_vview(j: u64) -> u64 {
 // u64) and at most one list cell (a bytes32[]), read metered in order; a list's length past u32 is Panic(0x11), and past
 // 65536 elements its reads cost more than a transaction's gas.
 fn g0_lview(j: u64) -> u64 {
-    let t = nd_t[j];
+    let t = g0_at_nd_t(j);
     let q = t + 1;
     let nc = 0;
     let li = NIL;
-    while q < nd_end[j] && tk_tag[q] != T_ASSIGN fuel 24 {
+    let fk3363 = 0;
+    while fk3363 < 24 && q < g0_at_nd_end(j) && g0_at_tk_tag(q) != T_ASSIGN fuel 24 {
+        fk3363 = fk3363 + 1;
         let s = g0_nstate(q);
-        if g0_sb[s] != 1 || st_kind[s] != 0 || g0_sa[s] != 0 || g0_sd[s] != 0 || g0_st[s] != 0 || (g0_sp[s] != 0 && g0_sw[s] == 0) || nc >= 8 {
+        if g0_sb_at(s) != 1 || g0_at_st_kind(s) != 0 || g0_sa_at(s) != 0 || g0_sd_at(s) != 0 || g0_st_at(s) != 0 || (g0_sp_at(s) != 0 && g0_sw_at(s) == 0) || nc >= 8 {
             g0_nbad();
         }
         q = q + 1;
-        if g0_sw[s] != 0 && (g0_slst[s] || (q < nd_end[j] && is_kw(q, W_U64))) {
+        if g0_sw_at(s) != 0 && (g0_slst_at(s) || (q < g0_at_nd_end(j) && is_kw(q, W_U64))) {
             // a field fits its width: no u64 check
             g0_nbad();
         }
-        if g0_slst[s] {
+        if g0_slst_at(s) {
             if li != NIL {
                 g0_nbad();
             }
             li = nc;
-        } else if q < nd_end[j] && is_kw(q, W_U64) {
+        } else if q < g0_at_nd_end(j) && is_kw(q, W_U64) {
             q = q + 1;
         }
         nc = nc + 1;
     }
+    if fk3363 >= 24 {
+        if q < g0_at_nd_end(j) && g0_at_tk_tag(q) != T_ASSIGN {
+            fail(K_LIMIT, 0);
+        }
+    }
     g0_ntag(q, T_ASSIGN);
-    if nc == 0 || q + 2 != nd_end[j] {
+    if nc == 0 || q + 2 != g0_at_nd_end(j) {
         g0_nbad();
     }
     g0_cf(22);
@@ -3328,8 +3780,11 @@ fn g0_lview(j: u64) -> u64 {
     let ci = 0;
     while ci < nc fuel 8 {
         let s = g0_nstate(q);
+        if q >= G0_BIG {
+            fail(K_LIMIT, 0);
+        }
         q = q + 1;
-        if g0_slst[s] {
+        if g0_slst_at(s) {
             g0_cf(30);
             g0_sname(s);
             g0_cf(31);
@@ -3357,21 +3812,21 @@ fn g0_lview(j: u64) -> u64 {
             g0_cf(26);
             g0_aoff(ci);
             g0_cf(27);
-            if g0_sw[s] != 0 && (g0_sf[s] + g0_sw[s] != 32 || st_addr[s] == 0) {
+            if g0_sw_at(s) != 0 && (g0_add(g0_sf_at(s), g0_sw_at(s)) != 32 || g0_at_st_addr(s) == 0) {
                 // a field cell: its bytes, right-aligned in the word
                 g0_cf(40);
                 g0_aoff(ci);
                 g0_cf(41);
-                put_num(g0_sf[s]);
+                put_num(g0_sf_at(s));
                 g0_cf(41);
-                put_num(g0_sw[s]);
+                put_num(g0_sw_at(s));
                 g0_cf(42);
                 g0_aoff(ci);
                 g0_cf(43);
             } else {
                 g0_vfix(s, ci);
             }
-            if q < nd_end[j] && is_kw(q, W_U64) {
+            if q < g0_at_nd_end(j) && is_kw(q, W_U64) {
                 g0_cf(28);
                 g0_aoff(ci);
                 g0_cf(29);
@@ -3437,21 +3892,29 @@ fn g0_qis(t: u64, k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 9 {
-        while g0_qkw[p] != '|' fuel 58 {
+        while p < 58 && g0_qkw[p] != '|' fuel 58 {
             p = p + 1;
+        }
+        if p >= 58 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
     let s = tk_s[t];
     let i = 0;
-    while g0_qkw[p + i] != '|' fuel 12 {
-        if s + i >= tk_e[t] || src[s + i] != g0_qkw[p + i] {
+    while i < 12 && g0_qkw_at(p + i) != '|' fuel 12 {
+        if g0_add(s, i) >= g0_at_tk_e(t) || g0_at_src(g0_add(s, i)) != g0_qkw_at(g0_add(p, i)) {
             return 0;
         }
         i = i + 1;
     }
-    return s + i == tk_e[t];
+    if i >= 12 {
+        if g0_qkw_at(p + i) != '|' {
+            fail(K_LIMIT, 0);
+        }
+    }
+    return g0_add(s, i) == tk_e[t];
 }
 
 // Fragment k of g0_qx ('~'-separated; '$' the prefix, '#' the account).
@@ -3459,13 +3922,16 @@ fn g0_qf(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 90 {
-        while g0_qx[p] != '~' fuel 15494 {
+        while p < 15494 && g0_qx[p] != '~' fuel 15494 {
             p = p + 1;
+        }
+        if p >= 15494 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_qx[p] != '~' fuel 15494 {
+    while p < 15494 && g0_qx[p] != '~' fuel 15494 {
         if g0_qx[p] == '$' {
             g0_pre();
         } else if g0_qx[p] == '#' {
@@ -3474,6 +3940,9 @@ fn g0_qf(k: u64) -> u64 {
             put(g0_qx[p]);
         }
         p = p + 1;
+    }
+    if p >= 15494 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -3487,12 +3956,21 @@ fn g0_qparse(s: u64, q: u64, e: u64) -> u64 {
         // the string's id), or a map by u64 of the strings at slots N + K,
         // read only by its view (view text C [K] = SEL)
         g0_ntag(q, T_NUMBER);
-        if (st_kind[s] != 0 && (st_kind[s] != 1 || st_k0ty[s] != 2)) || st_b32[s] == 0 || st_ext[s] {
+        if (g0_at_st_kind(s) != 0 && (g0_at_st_kind(s) != 1 || g0_at_st_k0ty(s) != 2)) || g0_at_st_b32(s) == 0 || g0_at_st_ext(s) {
             g0_nbad();
         }
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_sv[s] = q;
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_sb[s] = 6;
         g0_hasq = 1;
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_qs[s] = 3;
         return 1;
     }
@@ -3500,58 +3978,97 @@ fn g0_qparse(s: u64, q: u64, e: u64) -> u64 {
         return 0;
     }
     g0_ntag(q, T_NUMBER);
-    if st_kind[s] != 1 || st_k0ty[s] != 2 || st_ext[s] {
+    if g0_at_st_kind(s) != 1 || g0_at_st_k0ty(s) != 2 || g0_at_st_ext(s) {
         g0_nbad();
     }
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
     g0_sv[s] = q;
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
     g0_sb[s] = 6;
     g0_hasq = 1;
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
     g0_qw[s] = g0_nnum(g0_ntag(q + 2, T_NUMBER));
     if g0_qis(q + 1, 1) {
         // B-byte values, 32 / B to a slot
         if q + 5 == e && g0_qis(q + 3, 7) && g0_nnum(g0_ntag(q + 4, T_NUMBER)) == 1 {
+            if s >= MAX_STATES {
+                fail(K_LIMIT, 0);
+            }
             g0_qb[s] = 1;
         } else if q + 3 != e {
             g0_nbad();
         }
-        if g0_qw[s] == 0 || g0_qw[s] > 8 || 32 % g0_qw[s] != 0 {
+        if g0_qw_at(s) == 0 || g0_qw_at(s) > 8 || g0_mod(32, g0_qw_at(s)) != 0 {
             g0_nbad();
+        }
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
         }
         g0_qs[s] = 2;
         return 1;
+    }
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
     }
     g0_qs[s] = 1;
     let p = q + 3;
     if p + 1 >= e || g0_nis(p, 25) == 0 {
         g0_nbad();
     }
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
     g0_qk[s] = g0_nnum(g0_ntag(p + 1, T_NUMBER));
     p = p + 2;
     if p < e && g0_nis(p, 15) {
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_qo[s] = g0_nnum(g0_ntag(p + 1, T_NUMBER));
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_qd[s] = g0_nnum(g0_ntag(p + 2, T_NUMBER));
-        if g0_qd[s] == 0 || g0_qd[s] > 32 || g0_qo[s] + g0_qd[s] > 32 {
+        if g0_qd_at(s) == 0 || g0_qd_at(s) > 32 || g0_add(g0_qo_at(s), g0_qd_at(s)) > 32 {
             g0_nbad();
         }
         p = p + 3;
     } else if p < e && g0_nis(p, 35) {
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_qt[s] = 1;
         p = p + 1;
     }
     if p < e && g0_qis(p, 2) {
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_qh[s] = 1;
         p = p + 1;
     }
     if p + 2 == e && g0_qis(p, 7) && g0_nnum(g0_ntag(p + 1, T_NUMBER)) == 1 {
         // a field of the record keyed by 1-based index (g0_fx)
-        if g0_qd[s] == 0 || g0_qt[s] != 0 || g0_qh[s] != 0 {
+        if g0_qd_at(s) == 0 || g0_qt_at(s) != 0 || g0_qh_at(s) != 0 {
             g0_nbad();
         }
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_qs[s] = 5;
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_qb[s] = 1;
         p = e;
     }
-    if p != e || g0_qw[s] == 0 || g0_qw[s] > 64 || g0_qk[s] >= g0_qw[s] || (g0_qt[s] != 0 && g0_qh[s] != 0) {
+    if p != e || g0_qw_at(s) == 0 || g0_qw_at(s) > 64 || g0_qk_at(s) >= g0_qw_at(s) || (g0_qt_at(s) != 0 && g0_qh_at(s) != 0) {
         g0_nbad();
     }
     return 1;
@@ -3570,15 +4087,29 @@ fn g0_qparse(s: u64, q: u64, e: u64) -> u64 {
 // program (g0_qrm).
 fn g0_qret() -> u64 {
     let j = g0_nfind(8, 0);
-    while j != NIL fuel MAX_NODE {
-        let p = nd_t[j];
-        while p < nd_end[j] fuel 64 {
+    let fk3637 = 0;
+    while fk3637 < MAX_NODE && j != NIL fuel MAX_NODE {
+        fk3637 = fk3637 + 1;
+        let p = g0_at_nd_t(j);
+        let fk3639 = 0;
+        while fk3639 < 64 && p < g0_at_nd_end(j) fuel 64 {
+            fk3639 = fk3639 + 1;
             if g0_nis(p, 10) && g0_qis(p + 1, 0) {
                 return 1;
             }
             p = p + 1;
         }
+        if fk3639 >= 64 {
+            if p < g0_at_nd_end(j) {
+                fail(K_LIMIT, 0);
+            }
+        }
         j = g0_nfind(8, j + 1);
+    }
+    if fk3637 >= MAX_NODE {
+        if j != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -3587,11 +4118,19 @@ fn g0_qret() -> u64 {
 fn g0_qfi(i: u64) -> u64 {
     let n = 0;
     let j = 0;
-    while j < i fuel MAX_STATES {
+    while j < MAX_STATES && j < i fuel MAX_STATES {
         if g0_qrc(j) && g0_qh[j] == 0 {
+            if n >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             n = n + 1;
         }
         j = j + 1;
+    }
+    if j >= MAX_STATES {
+        if j < i {
+            fail(K_LIMIT, 0);
+        }
     }
     return n;
 }
@@ -3644,7 +4183,7 @@ fn g0_qcheck() -> u64 {
                 g0_qn = i;
                 g0_qww = g0_qw[i];
             }
-            if !src_eq(tk_s[g0_sv[g0_qn]], tk_e[g0_sv[g0_qn]], tk_s[g0_sv[i]], tk_e[g0_sv[i]]) || g0_qw[i] != g0_qww {
+            if !src_eq(g0_at_tk_s(g0_sv_at(g0_qn)), g0_at_tk_e(g0_sv_at(g0_qn)), g0_at_tk_s(g0_sv_at(i)), g0_at_tk_e(g0_sv_at(i))) || g0_qw_at(i) != g0_qww {
                 g0_nbad();
             }
             if g0_qh[i] == 0 {
@@ -3652,12 +4191,15 @@ fn g0_qcheck() -> u64 {
                     g0_nbad();
                 }
                 lastk = g0_qk[i];
+                if nf >= G0_BIG {
+                    fail(K_LIMIT, 0);
+                }
                 nf = nf + 1;
             }
             let j = 0;
             while j < i fuel MAX_STATES {
                 if g0_qrc(j) && g0_qk[j] == g0_qk[i] {
-                    if g0_qt[i] != 0 || g0_qt[j] != 0 || g0_qd[i] == 0 || g0_qd[j] == 0 || (g0_qo[i] < g0_qo[j] + g0_qd[j] && g0_qo[j] < g0_qo[i] + g0_qd[i]) {
+                    if g0_qt[i] != 0 || g0_qt[j] != 0 || g0_qd[i] == 0 || g0_qd[j] == 0 || (g0_qo[i] < g0_add(g0_qo[j], g0_qd[j]) && g0_qo[j] < g0_add(g0_qo[i], g0_qd[i])) {
                         g0_nbad();
                     }
                 }
@@ -3669,6 +4211,9 @@ fn g0_qcheck() -> u64 {
             }
         } else if g0_qs[i] != 0 {
             if g0_qs[i] == 2 {
+                if nl >= G0_BIG {
+                    fail(K_LIMIT, 0);
+                }
                 nl = nl + 1;
                 if g0_ww[i] != 0 {
                     // an op writes the list: its elements (g0_fx)
@@ -3701,11 +4246,11 @@ fn g0_qcheck() -> u64 {
     g0_qnf = nf;
     let r = 0;
     while r < g0_nrd fuel G0_MAX_RD {
-        if g0_qs[g0_rds[r]] == 1 {
+        if g0_qs_at(g0_rds_at(r)) == 1 {
             g0_qops = 1;
-        } else if g0_qs[g0_rds[r]] == 2 {
-            g0_hasl6 = g0_rds[r] + 1;
-        } else if g0_qs[g0_rds[r]] != 0 && g0_qs[g0_rds[r]] != 4 {
+        } else if g0_qs_at(g0_rds_at(r)) == 2 {
+            g0_hasl6 = g0_add(g0_rds[r], 1);
+        } else if g0_qs_at(g0_rds_at(r)) != 0 && g0_qs_at(g0_rds_at(r)) != 4 {
             g0_nbad();
         }
         r = r + 1;
@@ -3717,11 +4262,18 @@ fn g0_qcheck() -> u64 {
 // The first "view rec" declaration; NIL when none.
 fn g0_qvfind() -> u64 {
     let j = g0_nfind(21, 0);
-    while j != NIL fuel MAX_NODE {
-        if g0_qis(nd_t[j] + 1, 0) {
+    let fk3784 = 0;
+    while fk3784 < MAX_NODE && j != NIL fuel MAX_NODE {
+        fk3784 = fk3784 + 1;
+        if g0_qis(g0_at_nd_t(j) + 1, 0) {
             return j;
         }
         j = g0_nfind(21, j + 1);
+    }
+    if fk3784 >= MAX_NODE {
+        if j != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return NIL;
 }
@@ -3732,12 +4284,19 @@ fn g0_qvfind() -> u64 {
 fn g0_qrt() -> u64 {
     g0_qf(0);
     let i = 0;
-    while i < n_states fuel MAX_STATES {
+    let fk3799 = 0;
+    while fk3799 < MAX_STATES && i < n_states fuel MAX_STATES {
+        fk3799 = fk3799 + 1;
         if g0_qs[i] == 3 {
             g0_qf(31);
             i = n_states;
         } else {
             i = i + 1;
+        }
+    }
+    if fk3799 >= MAX_STATES {
+        if i < n_states {
+            fail(K_LIMIT, 0);
         }
     }
     if g0_qn == NIL {
@@ -3747,13 +4306,13 @@ fn g0_qrt() -> u64 {
         g0_qf(33);
         put_num(32 * g0_qnf);
         g0_qf(34);
-        g0_tok(g0_sv[g0_qn]);
+        g0_tok(g0_sv_at(g0_qn));
         g0_qf(35);
     } else {
         g0_qf(1);
         put_num(32 * g0_qnf);
         g0_qf(2);
-        g0_tok(g0_sv[g0_qn]);
+        g0_tok(g0_sv_at(g0_qn));
         g0_qf(3);
         put_num(g0_qww);
         g0_qf(4);
@@ -3765,7 +4324,7 @@ fn g0_qrt() -> u64 {
     let hs = 0;
     let hw = 0;
     let k = 0;
-    while k < g0_qww fuel 64 {
+    while k < 64 && k < g0_qww fuel 64 {
         let ss = 0;
         let i = 0;
         while i < n_states fuel MAX_STATES {
@@ -3780,6 +4339,11 @@ fn g0_qrt() -> u64 {
             hw = 1;
         }
         k = k + 1;
+    }
+    if k >= 64 {
+        if k < g0_qww {
+            fail(K_LIMIT, 0);
+        }
     }
     if hw != 0 {
         g0_qf(7);
@@ -3801,7 +4365,7 @@ fn g0_qrt() -> u64 {
         put_num(k);
         if ss != NIL {
             g0_qf(10);
-            put_num(32 * g0_qfi(ss));
+            put_num(g0_mul(32, g0_qfi(ss)));
             g0_qf(11);
         } else {
             g0_qf(12);
@@ -3809,11 +4373,11 @@ fn g0_qrt() -> u64 {
             while i < n_states fuel MAX_STATES {
                 if g0_qrc(i) && g0_qk[i] == k && g0_qh[i] == 0 && st_bool[i] != 0 {
                     // a bool: its bytes != 0, as the reference's FromWord
-                    let f = 32 * g0_qfi(i);
+                    let f = g0_mul(32, g0_qfi(i));
                     g0_qf(36);
                     put_num(f);
                     g0_qf(37);
-                    put_num(f + 31);
+                    put_num(g0_add(f, 31));
                     g0_qf(38);
                     put_num(g0_qo[i]);
                     g0_qf(14);
@@ -3824,7 +4388,7 @@ fn g0_qrt() -> u64 {
                     if wd == 0 {
                         wd = 32;
                     }
-                    let f = 32 * g0_qfi(i);
+                    let f = g0_mul(32, g0_qfi(i));
                     if wd < 32 {
                         g0_qf(13);
                         put_num(f);
@@ -3833,7 +4397,7 @@ fn g0_qrt() -> u64 {
                         g0_qf(15);
                     }
                     g0_qf(16);
-                    put_num(f + 32 - wd);
+                    put_num(g0_sub(g0_add(f, 32), wd));
                     g0_qf(17);
                     put_num(g0_qo[i]);
                     g0_qf(14);
@@ -3855,15 +4419,15 @@ fn g0_qrt() -> u64 {
         }
         if kf != NIL {
             g0_qf(40);
-            put_num(32 * g0_qfi(kf));
+            put_num(g0_mul(32, g0_qfi(kf)));
             g0_qf(41);
-            put_num(32 * g0_qfi(kf) + 12);
+            put_num(g0_add(g0_mul(32, g0_qfi(kf)), 12));
             g0_qf(42);
         }
         g0_qf(44);
         g0_qf(43);
         if j != NIL {
-            let t = nd_t[j];
+            let t = g0_at_nd_t(j);
             g0_ntag(t + 2, T_ASSIGN);
             g0_ntag(t + 3, T_NUMBER);
             if g0_nis(t + 4, 29) == 0 {
@@ -3871,13 +4435,13 @@ fn g0_qrt() -> u64 {
             }
             let l = g0_nstate(t + 5);
             let c = g0_nstate(t + 6);
-            if g0_sb[l] != 1 || g0_svec[l] == 0 || g0_sf[l] != 12 || g0_sw[l] != 20 || g0_sk[l] != 0 || g0_sb[c] != 1 || st_kind[c] != 0 || g0_cw[c] != 4 || g0_sd[c] != 0 || g0_st[c] != 0 || g0_sk[c] != 0 {
+            if g0_sb_at(l) != 1 || g0_svec_at(l) == 0 || g0_sf_at(l) != 12 || g0_sw_at(l) != 20 || g0_sk_at(l) != 0 || g0_sb_at(c) != 1 || g0_at_st_kind(c) != 0 || g0_cw_at(c) != 4 || g0_sd_at(c) != 0 || g0_st_at(c) != 0 || g0_sk_at(c) != 0 {
                 g0_nbad();
             }
             g0_qf(45);
-            g0_tok(g0_sv[c]);
+            g0_tok(g0_sv_at(c));
             g0_qf(46);
-            g0_tok(g0_sv[l]);
+            g0_tok(g0_sv_at(l));
             g0_qf(47);
             if kf != NIL {
                 put_num(1);
@@ -3894,30 +4458,30 @@ fn g0_qrt() -> u64 {
         g0_fxrt();
     }
     if j != NIL {
-        let t = nd_t[j];
+        let t = g0_at_nd_t(j);
         g0_ntag(t + 2, T_ASSIGN);
         g0_ntag(t + 3, T_NUMBER);
-        if g0_nis(t + 4, 29) == 0 || t + 7 != nd_end[j] || g0_qkey(j) != NIL {
+        if g0_nis(t + 4, 29) == 0 || t + 7 != g0_at_nd_end(j) || g0_qkey(j) != NIL {
             g0_nbad();
         }
         let l = g0_nstate(t + 5);
         let c = g0_nstate(t + 6);
-        if g0_qs[l] != 2 || g0_sb[c] != 1 || st_kind[c] != 0 || g0_cw[c] != 4 || g0_sd[c] != 0 || g0_st[c] != 0 || g0_sk[c] != 0 {
+        if g0_qs_at(l) != 2 || g0_sb_at(c) != 1 || g0_at_st_kind(c) != 0 || g0_cw_at(c) != 4 || g0_sd_at(c) != 0 || g0_st_at(c) != 0 || g0_sk_at(c) != 0 {
             g0_nbad();
         }
-        let bw = g0_qw[l];
+        let bw = g0_qw_at(l);
         g0_qf(23);
-        g0_tok(g0_sv[c]);
+        g0_tok(g0_sv_at(c));
         g0_qf(24);
-        g0_tok(g0_sv[l]);
+        g0_tok(g0_sv_at(l));
         g0_qf(25);
-        put_num(32 / bw);
+        put_num(g0_div(32, bw));
         g0_qf(26);
-        put_num(32 - bw);
+        put_num(g0_sub(32, bw));
         g0_qf(27);
         put_num(bw);
         g0_qf(28);
-        put_num(32 / bw);
+        put_num(g0_div(32, bw));
         g0_qf(29);
         put_num(bw);
         g0_qf(30);
@@ -3928,15 +4492,15 @@ fn g0_qrt() -> u64 {
 // The key F of "view rec = SEL each L C key F" (declaration j): a field
 // of the address record, a 20-byte address; NIL when none.
 fn g0_qkey(j: u64) -> u64 {
-    let t = nd_t[j];
-    if t + 7 == nd_end[j] {
+    let t = g0_at_nd_t(j);
+    if t + 7 == g0_at_nd_end(j) {
         return NIL;
     }
-    if t + 9 != nd_end[j] || g0_qis(t + 7, 4) == 0 || g0_qkt != 0 {
+    if t + 9 != g0_at_nd_end(j) || g0_qis(t + 7, 4) == 0 || g0_qkt != 0 {
         g0_nbad();
     }
     let f = g0_nstate(t + 8);
-    if g0_qrc(f) == 0 || g0_qh[f] != 0 || st_addr[f] == 0 || g0_qd[f] != 20 {
+    if g0_qrc(f) == 0 || g0_qh_at(f) != 0 || g0_at_st_addr(f) == 0 || g0_qd_at(f) != 20 {
         g0_nbad();
     }
     return f;
@@ -3946,7 +4510,7 @@ fn g0_qkey(j: u64) -> u64 {
 fn g0_qcov(k: u64, b: u64) -> u64 {
     let i = 0;
     while i < n_states fuel MAX_STATES {
-        if g0_qs[i] == 1 && g0_qk[i] == k && (g0_qd[i] == 0 || (b >= g0_qo[i] && b < g0_qo[i] + g0_qd[i])) {
+        if g0_qs[i] == 1 && g0_qk[i] == k && (g0_qd[i] == 0 || (b >= g0_qo[i] && b < g0_add(g0_qo[i], g0_qd[i]))) {
             return 1;
         }
         i = i + 1;
@@ -3982,19 +4546,25 @@ fn g0_rsxf(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 10 {
-        while g0_rsx[p] != '~' fuel 911 {
+        while p < 911 && g0_rsx[p] != '~' fuel 911 {
             p = p + 1;
+        }
+        if p >= 911 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_rsx[p] != '~' fuel 911 {
+    while p < 911 && g0_rsx[p] != '~' fuel 911 {
         if g0_rsx[p] == '$' {
             g0_pre();
         } else {
             put(g0_rsx[p]);
         }
         p = p + 1;
+    }
+    if p >= 911 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -4028,19 +4598,25 @@ fn g0_sxf(k: u64) -> u64 {
     let p = 0;
     let n = 0;
     while n < k fuel 10 {
-        while g0_sx[p] != '~' fuel 1639 {
+        while p < 1639 && g0_sx[p] != '~' fuel 1639 {
             p = p + 1;
+        }
+        if p >= 1639 {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_sx[p] != '~' fuel 1639 {
+    while p < 1639 && g0_sx[p] != '~' fuel 1639 {
         if g0_sx[p] == '$' {
             g0_pre();
         } else {
             put(g0_sx[p]);
         }
         p = p + 1;
+    }
+    if p >= 1639 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -4049,7 +4625,7 @@ fn g0_sxf(k: u64) -> u64 {
 fn g0_sxarg(j: u64, o: u64, p: u64) -> u64 {
     let ap = g0_nparam(o, p + 1);
     let f = g0_ntag(p + 3, T_IDENT);
-    if (g0_qops == 0 && g0_hasr == 0) || g0_nsa >= 4 || ap >= 32 || g0_ast[ap] != 0 || pa_ty[op_p0[o] + ap] != 3 || pa_role[op_p0[o] + ap] != 0 || g0_nkw(f) || g0_bis(f, 0) || g0_bis(f, 1) {
+    if (g0_qops == 0 && g0_hasr == 0) || g0_nsa >= 4 || ap >= 32 || g0_ast_at(ap) != 0 || g0_at_pa_ty(g0_at_op_p0(o) + ap) != 3 || g0_at_pa_role(g0_at_op_p0(o) + ap) != 0 || g0_nkw(f) || g0_bis(f, 0) || g0_bis(f, 1) {
         g0_nbad();
     }
     g0_ast[ap] = g0_nsa + 1;
@@ -4062,7 +4638,7 @@ fn g0_sxarg(j: u64, o: u64, p: u64) -> u64 {
 // string cell of the op's record.
 fn g0_sxuse(o: u64, m: u64) -> u64 {
     g0_xm = m;
-    return g0_sxstm(op_body[o]);
+    return g0_sxstm(g0_at_op_body(o));
 }
 
 fn g0_xuse(p: u64) -> u64 {
@@ -4073,6 +4649,14 @@ fn g0_xuse(p: u64) -> u64 {
 }
 
 fn g0_xkey(k: u64) -> u64 {
+    return g0_xkey_d(ASM_MAX_DEPTH, k);
+}
+
+// g0_xkey with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_xkey_d(dep: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if k == NO_KEY || k == KEY_BOUND || k == KEY_BOUND2 {
         return 0;
     }
@@ -4089,30 +4673,38 @@ fn g0_xkey(k: u64) -> u64 {
         return 0;
     }
     let n = k - KEY_NODE;
-    g0_xkey(kn_k0[n]);
-    return g0_xkey(kn_k1[n]);
+    g0_xkey_d(dep - 1, g0_at_kn_k0(n));
+    return g0_xkey_d(dep - 1, g0_at_kn_k1(n));
 }
 
 fn g0_xexp(id: u64) -> u64 {
-    let k = ek[id];
+    return g0_xexp_d(ASM_MAX_DEPTH, id);
+}
+
+// g0_xexp with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_xexp_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let k = g0_at_ek(id);
     if k == 1 {
-        return g0_xuse(e_a[id]);
+        return g0_xuse(g0_at_e_a(id));
     }
     if k == 4 {
-        if g0_hasr != 0 && g0_sb[e_a[id]] == 3 && g0_sv[e_a[id]] != 0 && g0_si[e_a[id]] == 0 && e_b[id] < KEY_CONST {
+        if g0_hasr != 0 && g0_sb_at(g0_at_e_a(id)) == 3 && g0_sv_at(g0_at_e_a(id)) != 0 && g0_si_at(g0_at_e_a(id)) == 0 && g0_at_e_b(id) < KEY_CONST {
             // a host input keyed by a string argument: the host reads the
             // argument through its marker
-            return g0_xkey(e_c[id]);
+            return g0_xkey(g0_at_e_c(id));
         }
-        g0_xkey(e_b[id]);
-        return g0_xkey(e_c[id]);
+        g0_xkey(g0_at_e_b(id));
+        return g0_xkey(g0_at_e_c(id));
     }
     if k == 5 || k == 6 || k == 11 || k == 12 {
-        g0_xexp(e_a[id]);
-        return g0_xexp(e_b[id]);
+        g0_xexp_d(dep - 1, g0_at_e_a(id));
+        return g0_xexp_d(dep - 1, g0_at_e_b(id));
     }
     if k == 9 || k == 10 {
-        return g0_xexp(e_a[id]);
+        return g0_xexp_d(dep - 1, g0_at_e_a(id));
     }
     if k != 0 && k != 2 && k != 3 {
         g0_nbad();
@@ -4122,53 +4714,75 @@ fn g0_xexp(id: u64) -> u64 {
 
 fn g0_xatoms(a0: u64, n: u64) -> u64 {
     let k = a0;
-    while k < a0 + n fuel MAX_ATOMS {
-        if ak[k] == 1 {
-            g0_xuse(a_y[k]);
-            g0_xuse(a_z[k]);
+    let fk4205 = 0;
+    while fk4205 < MAX_ATOMS && k < g0_add(a0, n) fuel MAX_ATOMS {
+        fk4205 = fk4205 + 1;
+        if g0_at_ak(k) == 1 {
+            g0_xuse(g0_at_a_y(k));
+            g0_xuse(g0_at_a_z(k));
         } else {
-            g0_xexp(a_y[k]);
-            g0_xexp(a_z[k]);
+            g0_xexp(g0_at_a_y(k));
+            g0_xexp(g0_at_a_z(k));
         }
         k = k + 1;
+    }
+    if fk4205 >= MAX_ATOMS {
+        if k < g0_add(a0, n) {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
 
 fn g0_sxstm(s: u64) -> u64 {
-    while s != NIL fuel MAX_STMTS {
-        let k = sk[s];
+    return g0_sxstm_d(ASM_MAX_DEPTH, s);
+}
+
+// g0_sxstm with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_sxstm_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let fk4227 = 0;
+    while fk4227 < MAX_STMTS && s != NIL fuel MAX_STMTS {
+        fk4227 = fk4227 + 1;
+        let k = g0_at_sk(s);
         if k == 0 {
-            g0_xatoms(s_a[s], s_b[s]);
+            g0_xatoms(g0_at_s_a(s), g0_at_s_b(s));
         } else if k == 1 {
-            g0_xexp(s_b[s]);
+            g0_xexp(g0_at_s_b(s));
         } else if k == 2 {
-            if s_a[s] != 0 {
-                g0_xkey(s_c[s]);
-                g0_xkey(s_d[s]);
+            if g0_at_s_a(s) != 0 {
+                g0_xkey(g0_at_s_c(s));
+                g0_xkey(g0_at_s_d(s));
             }
-            let f = s_f[s];
-            if s_a[s] == 0 || s_e[s] != 0 || ek[f] != 1 || ((g0_qs[s_b[s]] != 1 || g0_qt[s_b[s]] == 0) && g0_sstr[s_b[s]] == 0) {
+            let f = g0_at_s_f(s);
+            if g0_at_s_a(s) == 0 || g0_at_s_e(s) != 0 || g0_at_ek(f) != 1 || ((g0_qs_at(g0_at_s_b(s)) != 1 || g0_qt_at(g0_at_s_b(s)) == 0) && g0_sstr_at(g0_at_s_b(s)) == 0) {
                 g0_xexp(f);
             }
         } else if k == 3 {
-            g0_xatoms(s_a[s], s_b[s]);
-            g0_sxstm(s_c[s]);
-            g0_sxstm(s_d[s]);
+            g0_xatoms(g0_at_s_a(s), g0_at_s_b(s));
+            g0_sxstm_d(dep - 1, g0_at_s_c(s));
+            g0_sxstm_d(dep - 1, g0_at_s_d(s));
         } else if k == 4 {
-            if s_b[s] == NIL {
+            if g0_at_s_b(s) == NIL {
                 // a walk: its head cell's expression, and each link's NEXT
                 // read (at the cursor, unless the body sets a scalar NEXT)
-                g0_xexp(s_wh[s]);
-                if st_kind[s_wn[s]] != 0 {
-                    g0_xuse(s_a[s]);
+                g0_xexp(g0_at_s_wh(s));
+                if g0_at_st_kind(g0_at_s_wn(s)) != 0 {
+                    g0_xuse(g0_at_s_a(s));
                 }
             }
-            g0_sxstm(s_c[s]);
+            g0_sxstm_d(dep - 1, g0_at_s_c(s));
         } else {
             g0_nbad();
         }
-        s = s_next[s];
+        s = g0_at_s_next(s);
+    }
+    if fk4227 >= MAX_STMTS {
+        if s != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -4179,7 +4793,7 @@ fn g0_sxdo(i: u64, c: u64, w: u64, jj: u64, wr: u64) -> u64 {
     if i == c || i == w || g0_afx[i] != NIL || g0_abn[i] != 0 || g0_aen[i] != 0 || g0_abo[i] != 0 || g0_alst[i] != 0 {
         g0_nbad();
     }
-    let k = g0_ast[i] - 1;
+    let k = g0_sub(g0_ast[i], 1);
     if wr == 0 {
         g0_sxf(3);
         g0_tok(g0_asf[i]);
@@ -4204,18 +4818,18 @@ fn g0_sxdo(i: u64, c: u64, w: u64, jj: u64, wr: u64) -> u64 {
 // P_vput, P_vend and P_vis.
 fn g0_qops_rt() -> u64 {
     g0_qf(49);
-    put_num(32 * g0_qww + 64);
+    put_num(g0_add(g0_mul(32, g0_qww), 64));
     g0_qf(50);
-    put_num(65536 * g0_qww);
+    put_num(g0_mul(65536, g0_qww));
     g0_qf(51);
-    g0_tok(g0_sv[g0_qn]);
+    g0_tok(g0_sv_at(g0_qn));
     g0_qf(52);
     put_num(g0_qww);
     g0_qf(53);
     put_num(g0_qww);
     g0_qf(54);
     let k = 0;
-    while k < g0_qww fuel 64 {
+    while k < 64 && k < g0_qww fuel 64 {
         g0_qf(55);
         put_num(k);
         if g0_qwk(k) == 0 {
@@ -4232,6 +4846,11 @@ fn g0_qops_rt() -> u64 {
         }
         k = k + 1;
     }
+    if k >= 64 {
+        if k < g0_qww {
+            fail(K_LIMIT, 0);
+        }
+    }
     g0_qf(60);
     let i = 0;
     while i < n_states fuel MAX_STATES {
@@ -4243,7 +4862,7 @@ fn g0_qops_rt() -> u64 {
             g0_qf(61);
             g0_sname(i);
             g0_qf(62);
-            put_num(32 * g0_qk[i] + g0_qo[i]);
+            put_num(g0_add(g0_mul(32, g0_qk[i]), g0_qo[i]));
             put(',');
             put(' ');
             put_num(wd);
@@ -4260,7 +4879,7 @@ fn g0_qops_rt() -> u64 {
                 g0_qf(61);
                 g0_sname(i);
                 g0_sxf(1);
-                put_num(32 * g0_qk[i]);
+                put_num(g0_mul(32, g0_qk[i]));
                 put(',');
                 put(' ');
                 put('t');
@@ -4273,7 +4892,7 @@ fn g0_qops_rt() -> u64 {
             g0_sname(i);
             if g0_qt[i] != 0 {
                 g0_qf(65);
-                put_num(32 * g0_qk[i]);
+                put_num(g0_mul(32, g0_qk[i]));
                 g0_qf(66);
             } else {
                 let wd = g0_qd[i];
@@ -4281,9 +4900,9 @@ fn g0_qops_rt() -> u64 {
                     wd = 32;
                 }
                 g0_qf(67);
-                put_num(32 * g0_qk[i] + g0_qo[i]);
+                put_num(g0_add(g0_mul(32, g0_qk[i]), g0_qo[i]));
                 g0_qf(68);
-                put_num(32 - wd);
+                put_num(g0_sub(32, wd));
                 put(',');
                 put(' ');
                 put_num(wd);
@@ -4323,7 +4942,9 @@ fn g0_qops_rt() -> u64 {
             // from T4 the bytes no field holds are zero (the struct store
             // starts from a zero word)
             let b = 0;
-            while b < 32 fuel 33 {
+            let fk4414 = 0;
+            while fk4414 < 33 && b < 32 fuel 33 {
+                fk4414 = fk4414 + 1;
                 if g0_qcov(k, b) == 0 {
                     let e = b;
                     while e < 32 && g0_qcov(k, e) == 0 fuel 33 {
@@ -4333,11 +4954,16 @@ fn g0_qops_rt() -> u64 {
                     put_num(32 * k + b);
                     put(',');
                     put(' ');
-                    put_num(e - b);
+                    put_num(g0_sub(e, b));
                     g0_qf(76);
                     b = e;
                 } else {
                     b = b + 1;
+                }
+            }
+            if fk4414 >= 33 {
+                if b < 32 {
+                    fail(K_LIMIT, 0);
                 }
             }
             g0_qf(77);
@@ -4361,6 +4987,9 @@ fn g0_qops_rt() -> u64 {
             put('=');
             put(' ');
             g0_sname(i);
+            if nn >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             nn = nn + 1;
         }
         i = i + 1;
@@ -4378,7 +5007,7 @@ fn g0_qview(j: u64) -> u64 {
         g0_nbad();
     }
     g0_qf(21);
-    g0_tok(g0_ntag(nd_t[j] + 3, T_NUMBER));
+    g0_tok(g0_ntag(g0_at_nd_t(j) + 3, T_NUMBER));
     return g0_qf(22);
 }
 
@@ -4397,8 +5026,11 @@ fn g0_node() -> u64 {
         }
         if k < 5 {
             let s = g0_nstate(t + 1);
-            if g0_sb[s] != 0 || (k == 1 || k == 4) != (tk_tag[t + 2] == T_ASSIGN) {
+            if g0_sb_at(s) != 0 || (k == 1 || k == 4) != (g0_at_tk_tag(t + 2) == T_ASSIGN) {
                 g0_nbad();
+            }
+            if s >= MAX_STATES {
+                fail(K_LIMIT, 0);
             }
             g0_sb[s] = k;
             if k == 1 && g0_qparse(s, t + 3, nd_end[i]) {
@@ -4415,12 +5047,18 @@ fn g0_node() -> u64 {
                 // word is in transient storage (direct cells only)
                 let q = t + 3;
                 if g0_nis(q, 19) {
-                    if st_kind[s] != 1 || st_k0ty[s] != 0 {
+                    if g0_at_st_kind(s) != 1 || g0_at_st_k0ty(s) != 0 {
                         g0_nbad();
+                    }
+                    if s >= MAX_STATES {
+                        fail(K_LIMIT, 0);
                     }
                     g0_sd[s] = 1;
                 } else {
                     g0_ntag(q, T_NUMBER);
+                }
+                if s >= MAX_STATES {
+                    fail(K_LIMIT, 0);
                 }
                 g0_sv[s] = q;
                 q = g0_vparse(s, q + 1, nd_end[i]);
@@ -4428,23 +5066,35 @@ fn g0_node() -> u64 {
                     // "inner K" (a map2 cell): its second map's base is the
                     // first one's slot + K (a mapping K words into a struct
                     // a mapping holds, as an Orderbook's bids and asks)
-                    if st_kind[s] != 2 || g0_sd[s] != 0 {
+                    if g0_at_st_kind(s) != 2 || g0_sd_at(s) != 0 {
                         g0_nbad();
+                    }
+                    if s >= MAX_STATES {
+                        fail(K_LIMIT, 0);
                     }
                     g0_sin[s] = g0_nnum(g0_ntag(q + 1, T_NUMBER));
                     q = q + 2;
                 }
                 if q < nd_end[i] && g0_nis(q, 25) {
-                    if g0_sd[s] != 0 {
+                    if g0_sd_at(s) != 0 {
                         g0_nbad();
+                    }
+                    if s >= MAX_STATES {
+                        fail(K_LIMIT, 0);
                     }
                     g0_sk[s] = g0_nnum(g0_ntag(q + 1, T_NUMBER));
                     q = q + 2;
                 }
                 if q < nd_end[i] && g0_nis(q, 15) {
+                    if s >= MAX_STATES {
+                        fail(K_LIMIT, 0);
+                    }
                     g0_sf[s] = g0_nnum(g0_ntag(q + 1, T_NUMBER));
+                    if s >= MAX_STATES {
+                        fail(K_LIMIT, 0);
+                    }
                     g0_sw[s] = g0_nnum(g0_ntag(q + 2, T_NUMBER));
-                    if g0_sw[s] == 0 {
+                    if g0_sw_at(s) == 0 {
                         g0_nbad();
                     }
                     q = g0_wparse(s, q + 3, nd_end[i]);
@@ -4454,25 +5104,34 @@ fn g0_node() -> u64 {
                     // W bytes (the reference's u64 is "checked 8"); it is
                     // written whole and read as from_word does, Panic(0x11)
                     // when the stored word does not fit
+                    if s >= MAX_STATES {
+                        fail(K_LIMIT, 0);
+                    }
                     g0_cw[s] = g0_nnum(g0_ntag(q + 1, T_NUMBER));
-                    if g0_cw[s] == 0 || g0_cw[s] >= 32 || g0_sw[s] != 0 || st_bool[s] != 0 || st_b32[s] != 0 || st_addr[s] != 0 {
+                    if g0_cw_at(s) == 0 || g0_cw_at(s) >= 32 || g0_sw_at(s) != 0 || g0_at_st_bool(s) != 0 || g0_at_st_b32(s) != 0 || g0_at_st_addr(s) != 0 {
                         g0_nbad();
                     }
                     q = q + 2;
                 }
                 if q < nd_end[i] && g0_nis(q, 20) {
-                    if g0_cw[s] != 0 {
+                    if g0_cw_at(s) != 0 {
                         g0_nbad();
                     }
-                    if g0_sd[s] == 0 {
+                    if g0_sd_at(s) == 0 {
                         // "= N transient": a scalar's own transient word
                         // (the reference's t_read / t_write of a field
                         // after the persistent layout)
-                        if st_kind[s] != 0 || g0_sk[s] != 0 || g0_sw[s] != 0 || g0_sf[s] != 0 {
+                        if g0_at_st_kind(s) != 0 || g0_sk_at(s) != 0 || g0_sw_at(s) != 0 || g0_sf_at(s) != 0 {
                             g0_nbad();
+                        }
+                        if s >= MAX_STATES {
+                            fail(K_LIMIT, 0);
                         }
                         g0_stn[s] = 1;
                         g0_hastn = 1;
+                    }
+                    if s >= MAX_STATES {
+                        fail(K_LIMIT, 0);
                     }
                     g0_st[s] = 1;
                     g0_hast = 1;
@@ -4482,23 +5141,32 @@ fn g0_node() -> u64 {
                     // "account": an extern map by address, read only;
                     // "account mut": a state map by address. Both name
                     // slot N of the account the key names.
-                    if st_kind[s] != 1 || st_k0ty[s] != 0 || g0_sd[s] != 0 || g0_sk[s] != 0 || g0_cw[s] != 0 {
+                    if g0_at_st_kind(s) != 1 || g0_at_st_k0ty(s) != 0 || g0_sd_at(s) != 0 || g0_sk_at(s) != 0 || g0_cw_at(s) != 0 {
                         g0_nbad();
+                    }
+                    if s >= MAX_STATES {
+                        fail(K_LIMIT, 0);
                     }
                     g0_sa[s] = 1;
                     q = q + 1;
                     if q < nd_end[i] && g0_nis(q, 13) {
+                        if s >= MAX_STATES {
+                            fail(K_LIMIT, 0);
+                        }
                         g0_sa[s] = 2;
                         g0_hasaw = 1;
-                        g0_slotnum(g0_sv[s]);
+                        g0_slotnum(g0_sv_at(s));
                         q = q + 1;
                     }
                 }
                 if q < nd_end[i] && g0_cis(q, 0) {
                     // "list": a bytes32 cell standing for a Vec<bytes32>
                     // at slot N (its value is the list's id)
-                    if st_kind[s] != 0 || st_b32[s] == 0 || g0_sd[s] != 0 || g0_sk[s] != 0 || g0_sw[s] != 0 || g0_sa[s] != 0 {
+                    if g0_at_st_kind(s) != 0 || g0_at_st_b32(s) == 0 || g0_sd_at(s) != 0 || g0_sk_at(s) != 0 || g0_sw_at(s) != 0 || g0_sa_at(s) != 0 {
                         g0_nbad();
+                    }
+                    if s >= MAX_STATES {
+                        fail(K_LIMIT, 0);
                     }
                     g0_slst[s] = 1;
                     g0_hasl = 1;
@@ -4510,19 +5178,28 @@ fn g0_node() -> u64 {
                     // record (an order's words read as V1 or legacy): a
                     // whole word stays unpacked beside the slot's fields,
                     // a field packs with them (g0_pcast)
-                    if g0_sd[s] != 0 || g0_st[s] != 0 || g0_sa[s] != 0 || g0_cw[s] != 0 || g0_svec[s] != 0 || g0_slst[s] != 0 {
+                    if g0_sd_at(s) != 0 || g0_st_at(s) != 0 || g0_sa_at(s) != 0 || g0_cw_at(s) != 0 || g0_svec_at(s) != 0 || g0_slst_at(s) != 0 {
                         g0_nbad();
+                    }
+                    if s >= MAX_STATES {
+                        fail(K_LIMIT, 0);
                     }
                     g0_scast[s] = 1;
                     q = q + 1;
                 }
                 q = g0_rsparse(s, q, nd_end[i]);
                 q = g0_shparse(s, q, nd_end[i]);
-                if q != nd_end[i] || g0_sf[s] + g0_sw[s] > 32 || (g0_sw[s] != 0 && g0_st[s] == 0 && g0_sd[s] != 0 && g0_sf[s] + g0_sw[s] != 32) {
+                if q != g0_at_nd_end(i) || g0_add(g0_sf_at(s), g0_sw_at(s)) > 32 || (g0_sw_at(s) != 0 && g0_st_at(s) == 0 && g0_sd_at(s) != 0 && g0_add(g0_sf_at(s), g0_sw_at(s)) != 32) {
                     g0_nbad();
                 }
             } else if k == 2 {
+                if s >= MAX_STATES {
+                    fail(K_LIMIT, 0);
+                }
                 g0_sv[s] = ng;
+                if ng >= G0_BIG {
+                    fail(K_LIMIT, 0);
+                }
                 ng = ng + 1;
             } else if k == 3 {
                 // "host FN": the extern's value at a key is FN(k0), the
@@ -4530,11 +5207,17 @@ fn g0_node() -> u64 {
                 if t + 2 >= nd_end[i] || g0_nis(t + 2, 14) == 0 {
                     g0_inw(s, t, nd_end[i]);
                 } else {
+                    if s >= MAX_STATES {
+                        fail(K_LIMIT, 0);
+                    }
                     g0_sv[s] = g0_ntag(t + 3, T_IDENT);
                     let q = t + 4;
-                    if q < nd_end[i] && g0_nis(q, 24) && st_kind[s] == 1 && (st_b32[s] != 0 || (st_bool[s] == 0 && st_addr[s] == 0)) {
+                    if q < g0_at_nd_end(i) && g0_nis(q, 24) && g0_at_st_kind(s) == 1 && (g0_at_st_b32(s) != 0 || (g0_at_st_bool(s) == 0 && g0_at_st_addr(s) == 0)) {
                         // a bytes32 or numeric value: FN(k0, out) returns
                         // NP status and writes the value's 32 bytes at out
+                        if s >= MAX_STATES {
+                            fail(K_LIMIT, 0);
+                        }
                         g0_si[s] = 2;
                         g0_hasiw = 1;
                         q = q + 1;
@@ -4545,15 +5228,18 @@ fn g0_node() -> u64 {
                         // in an unpacked program one keyed by a u64 (FN
                         // reads the key's word at k0, such as whether a
                         // policy id is below the registry's counter).
-                        if st_bool[s] == 0 || (st_kind[s] != 0 && (st_kind[s] != 1 || (st_k0ty[s] != 0 && st_k0ty[s] != 2))) {
+                        if g0_at_st_bool(s) == 0 || (g0_at_st_kind(s) != 0 && (g0_at_st_kind(s) != 1 || (g0_at_st_k0ty(s) != 0 && g0_at_st_k0ty(s) != 2))) {
                             g0_nbad();
                         }
-                        if st_kind[s] == 1 && st_k0ty[s] == 2 {
+                        if g0_at_st_kind(s) == 1 && g0_at_st_k0ty(s) == 2 {
                             g0_hasiu = 1;
+                        }
+                        if s >= MAX_STATES {
+                            fail(K_LIMIT, 0);
                         }
                         g0_si[s] = 1;
                         g0_hasi = 1;
-                        if st_kind[s] == 0 {
+                        if g0_at_st_kind(s) == 0 {
                             g0_hasis = 1;
                         }
                         q = q + 1;
@@ -4563,13 +5249,16 @@ fn g0_node() -> u64 {
                     }
                 }
             } else if k == 4 {
+                if s >= MAX_STATES {
+                    fail(K_LIMIT, 0);
+                }
                 g0_sv[s] = g0_ntag(t + 3, T_IDENT);
             }
-            if g0_sa[s] != 0 {
-                if (g0_sa[s] == 1) != st_ext[s] {
+            if g0_sa_at(s) != 0 {
+                if (g0_sa_at(s) == 1) != g0_at_st_ext(s) {
                     g0_nbad();
                 }
-            } else if (k <= 2) == st_ext[s] {
+            } else if (k <= 2) == g0_at_st_ext(s) {
                 g0_nbad();
             }
         } else if g0_bis(t, 1) {
@@ -4614,10 +5303,10 @@ fn g0_node() -> u64 {
                 pk = 0;
             }
             let ov = 0;
-            if cpair == 0 && g0_sf[i] < g0_sf[j] + g0_sw[j] && g0_sf[j] < g0_sf[i] + g0_sw[i] {
+            if cpair == 0 && g0_sf[i] < g0_add(g0_sf[j], g0_sw[j]) && g0_sf[j] < g0_add(g0_sf[i], g0_sw[i]) {
                 ov = 1;
             }
-            if pk == 1 && g0_sb[i] == 1 && g0_sb[j] == 1 && g0_svec[i] == 0 && g0_svec[j] == 0 && g0_sa[i] == 0 && g0_sa[j] == 0 && g0_sd[i] == 0 && g0_sd[j] == 0 && g0_st[i] == 0 && g0_st[j] == 0 && g0_sk[i] == g0_sk[j] && g0_sin[i] == g0_sin[j] && src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_sv[j]], tk_e[g0_sv[j]]) {
+            if pk == 1 && g0_sb_at(i) == 1 && g0_sb_at(j) == 1 && g0_svec_at(i) == 0 && g0_svec_at(j) == 0 && g0_sa_at(i) == 0 && g0_sa_at(j) == 0 && g0_sd_at(i) == 0 && g0_sd_at(j) == 0 && g0_st_at(i) == 0 && g0_st_at(j) == 0 && g0_sk_at(i) == g0_sk_at(j) && g0_sin_at(i) == g0_sin_at(j) && src_eq(g0_at_tk_s(g0_sv_at(i)), g0_at_tk_e(g0_sv_at(i)), g0_at_tk_s(g0_sv_at(j)), g0_at_tk_e(g0_sv_at(j))) {
                 // two field cells of one slot pack into its word: the same
                 // kind and keys, their fields apart
                 if g0_sw[i] == 0 || g0_sw[j] == 0 || st_kind[i] != st_kind[j] || st_k0ty[i] != st_k0ty[j] || st_k1ty[i] != st_k1ty[j] || ov == 1 {
@@ -4628,7 +5317,7 @@ fn g0_node() -> u64 {
             }
             j = j + 1;
         }
-        if g0_sb[i] == 1 && g0_sa[i] == 0 && g0_sd[i] == 0 && g0_sw[i] != 0 && g0_sf[i] + g0_sw[i] != 32 {
+        if g0_sb[i] == 1 && g0_sa[i] == 0 && g0_sd[i] == 0 && g0_sw[i] != 0 && g0_add(g0_sf[i], g0_sw[i]) != 32 {
             g0_sp[i] = 1;
         }
         i = i + 1;
@@ -4638,7 +5327,7 @@ fn g0_node() -> u64 {
         if g0_sp[i] != 0 {
             g0_hasp = 1;
         }
-        if g0_sb[i] == 1 && g0_sa[i] == 0 && g0_st[i] == 0 && g0_sp[i] == 0 && g0_sw[i] != 0 && g0_sf[i] != 0 && g0_sf[i] + g0_sw[i] == 32 {
+        if g0_sb[i] == 1 && g0_sa[i] == 0 && g0_st[i] == 0 && g0_sp[i] == 0 && g0_sw[i] != 0 && g0_sf[i] != 0 && g0_add(g0_sf[i], g0_sw[i]) == 32 {
             // A value narrower than the word it has alone: the reference's
             // from_word. An unsigned one is checked (Panic(0x11) above its
             // width); an address or bytesN keeps its low bytes, as here; a
@@ -4659,9 +5348,16 @@ fn g0_node() -> u64 {
     }
     // every byte of a packed persistent word is a cell's or a pad's
     let pj = g0_nfind(31, 0);
-    while pj != NIL fuel MAX_NODE {
+    let fk4750 = 0;
+    while fk4750 < MAX_NODE && pj != NIL fuel MAX_NODE {
+        fk4750 = fk4750 + 1;
         g0_pad(pj);
         pj = g0_nfind(31, pj + 1);
+    }
+    if fk4750 >= MAX_NODE {
+        if pj != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     i = 0;
     while i < n_states fuel MAX_STATES {
@@ -4792,7 +5488,7 @@ fn g0_node() -> u64 {
             if st_kind[i] == 0 && st_b32[i] != 0 {
                 g0_n(196);
             } else if g0_iw[i] != 0 {
-                g0_ifw(g0_iw[i] - 1);
+                g0_ifw(g0_sub(g0_iw[i], 1));
             } else {
                 g0_n(5);
             }
@@ -4910,7 +5606,9 @@ fn g0_node() -> u64 {
     }
     g0_model_br(0);
     i = 0;
-    while i < n_states fuel MAX_STATES {
+    let fk5001 = 0;
+    while fk5001 < MAX_STATES && i < n_states fuel MAX_STATES {
+        fk5001 = fk5001 + 1;
         if g0_st[i] != 0 {
             let tw = g0_sw[i];
             if tw == 0 {
@@ -4933,6 +5631,11 @@ fn g0_node() -> u64 {
             g0_n(22);
         }
         i = i + 1;
+    }
+    if fk5001 >= MAX_STATES {
+        if i < n_states {
+            fail(K_LIMIT, 0);
+        }
     }
     i = 0;
     while i < n_states fuel MAX_STATES {
@@ -5005,7 +5708,7 @@ fn g0_node() -> u64 {
             g0_sname(i);
             g0_n(8);
             g0_uf(0);
-            put_num(32 - g0_cw[i]);
+            put_num(g0_sub(32, g0_cw[i]));
             g0_uf(1);
             g0_n(78);
             put_num(32);
@@ -5053,7 +5756,9 @@ fn g0_node() -> u64 {
     }
     g0_model_br(1);
     i = 0;
-    while i < n_states fuel MAX_STATES {
+    let fk5144 = 0;
+    while fk5144 < MAX_STATES && i < n_states fuel MAX_STATES {
+        fk5144 = fk5144 + 1;
         if g0_st[i] != 0 {
             let tw = g0_sw[i];
             if tw == 0 {
@@ -5072,12 +5777,17 @@ fn g0_node() -> u64 {
             g0_n(120);
             put_num(g0_sf[i]);
             g0_n(121);
-            put_num(32 - tw);
+            put_num(g0_sub(32, tw));
             g0_n(33);
             put_num(tw);
             g0_n(122);
         }
         i = i + 1;
+    }
+    if fk5144 >= MAX_STATES {
+        if i < n_states {
+            fail(K_LIMIT, 0);
+        }
     }
     i = 0;
     while i < n_states fuel MAX_STATES {
@@ -5092,7 +5802,7 @@ fn g0_node() -> u64 {
             } else {
                 g0_n(121);
             }
-            put_num(32 - g0_sw[i]);
+            put_num(g0_sub(32, g0_sw[i]));
             g0_n(33);
             put_num(g0_sw[i]);
             g0_pclear(i);
@@ -5176,7 +5886,7 @@ fn g0_node() -> u64 {
     // a fresh let's cell is a packed one (its word is P_pword's)
     i = 0;
     while i < n_ops fuel MAX_OPS {
-        if g0_fw[i] != 0 && g0_sp[g0_fw[i] - 1] == 0 {
+        if g0_fw_at(i) != 0 && g0_sp_at(g0_sub(g0_fw_at(i), 1)) == 0 {
             g0_nbad();
         }
         i = i + 1;
@@ -5187,51 +5897,65 @@ fn g0_node() -> u64 {
         g0_nbad();
     }
     i = g0_nfind(5, 0);
-    while i != NIL fuel MAX_NODE {
+    let fk5278 = 0;
+    while fk5278 < MAX_NODE && i != NIL fuel MAX_NODE {
+        fk5278 = fk5278 + 1;
         g0_entry(i);
         i = g0_nfind(5, i + 1);
+    }
+    if fk5278 >= MAX_NODE {
+        if i != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     // "read CELL;": keep the original address-keyed numeric read's bytes;
     // the u64-keyed address read has a separate, full-width output contract.
     i = g0_nfind(23, 0);
-    while i != NIL fuel MAX_NODE {
-        let t = nd_t[i];
+    let fk5285 = 0;
+    while fk5285 < MAX_NODE && i != NIL fuel MAX_NODE {
+        fk5285 = fk5285 + 1;
+        let t = g0_at_nd_t(i);
         let rs = g0_nstate(t + 1);
-        if g0_sb[rs] != 1 || g0_st[rs] != 0 || st_kind[rs] != 1 || t + 2 != nd_end[i] {
+        if g0_sb_at(rs) != 1 || g0_st_at(rs) != 0 || g0_at_st_kind(rs) != 1 || t + 2 != g0_at_nd_end(i) {
             g0_nbad();
         }
-        if st_k0ty[rs] == 2 && st_addr[rs] != 0 {
+        if g0_at_st_k0ty(rs) == 2 && g0_at_st_addr(rs) != 0 {
             // Only the registry's ordinary persistent address word. Packed,
             // direct and account cells have different read/cache contracts.
-            if g0_sp[rs] != 0 || g0_sd[rs] != 0 || g0_sa[rs] != 0 || g0_sf[rs] != 12 || g0_sw[rs] != 20 {
+            if g0_sp_at(rs) != 0 || g0_sd_at(rs) != 0 || g0_sa_at(rs) != 0 || g0_sf_at(rs) != 12 || g0_sw_at(rs) != 20 {
                 g0_nbad();
             }
             g0_read_addr(rs);
         } else {
             // The legacy numeric publication is load64: never silently
             // truncate an opaque value or a field wider than eight bytes.
-            if st_k0ty[rs] != 0 || st_addr[rs] != 0 || st_b32[rs] != 0 {
+            if g0_at_st_k0ty(rs) != 0 || g0_at_st_addr(rs) != 0 || g0_at_st_b32(rs) != 0 {
                 g0_nbad();
             }
-            if g0_sw[rs] == 0 || g0_sw[rs] > 8 {
+            if g0_sw_at(rs) == 0 || g0_sw_at(rs) > 8 {
                 g0_wview(t, rs);
             }
             g0_n(141);
-            put_src(st_s[rs], st_e[rs]);
+            put_src(g0_at_st_s(rs), g0_at_st_e(rs));
             g0_n(142);
-            put_src(st_s[rs], st_e[rs]);
+            put_src(g0_at_st_s(rs), g0_at_st_e(rs));
             g0_n(143);
             g0_sname(rs);
-            if g0_sp[rs] != 0 {
+            if g0_sp_at(rs) != 0 {
                 // the packed word was loaded for this read alone
                 g0_n(160);
             } else {
                 g0_n(144);
             }
-            put_src(st_s[rs], st_e[rs]);
+            put_src(g0_at_st_s(rs), g0_at_st_e(rs));
             g0_n(145);
         }
         i = g0_nfind(23, i + 1);
+    }
+    if fk5285 >= MAX_NODE {
+        if i != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     if g0_nfind(7, 0) != NIL {
         g0_abi(g0_nfind(7, 0));
@@ -5253,7 +5977,7 @@ var g0_ra: [u8; 768] = "\n// The numeric u64 key x0, read metered into out20 onl
 
 fn g0_read_addr(s: u64) -> u64 {
     let i = 0;
-    while g0_ra[i] != 0 fuel 768 {
+    while i < 768 && g0_ra[i] != 0 fuel 768 {
         if g0_ra[i] == '$' {
             g0_pre();
         } else if g0_ra[i] == '^' {
@@ -5261,11 +5985,14 @@ fn g0_read_addr(s: u64) -> u64 {
                 g0_ck(15);
             }
         } else if g0_ra[i] == '#' {
-            put_src(st_s[s], st_e[s]);
+            put_src(g0_at_st_s(s), g0_at_st_e(s));
         } else {
             put(g0_ra[i]);
         }
         i = i + 1;
+    }
+    if i >= 768 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -5274,15 +6001,15 @@ fn g0_read_addr(s: u64) -> u64 {
 fn g0_nopname(o: u64) -> u64 {
     g0_pre();
     put('_');
-    return put_src(op_s[o], op_e[o]);
+    return put_src(g0_at_op_s(o), g0_at_op_e(o));
 }
 
 // fn P_do_OP(x0, ..) -> u64 for declaration j ("entry OP [metered]
 // [W = CELL];").
 fn g0_entry(j: u64) -> u64 {
-    let t = nd_t[j];
+    let t = g0_at_nd_t(j);
     let o = g0_nop(t + 1);
-    if has_for(op_body[o]) {
+    if has_for(g0_at_op_body(o)) {
         // an entry's arguments are scalars (lang3 arrays come from calldata)
         g0_nbad();
     }
@@ -5294,13 +6021,13 @@ fn g0_entry(j: u64) -> u64 {
     if g0_cis(t + 2, 2) {
         // raw: a system write outside any transaction (a list program's;
         // its op reads no persistent cell)
-        if g0_hasl == 0 || g0_lrd[o] != 0 {
+        if g0_hasl == 0 || g0_lrd_at(o) != 0 {
             g0_nbad();
         }
         raw = 1;
         t = t + 1;
     }
-    if raw == 0 && g0_lpar[o] != 0 {
+    if raw == 0 && g0_lpar_at(o) != 0 {
         // a list parameter comes from the system's write
         g0_nbad();
     }
@@ -5316,10 +6043,10 @@ fn g0_entry(j: u64) -> u64 {
             g0_mgen = 1;
         }
         t = t + 1;
-        if t + 2 < nd_end[j] && g0_nis(t + 2, 10) {
+        if t + 2 < g0_at_nd_end(j) && g0_nis(t + 2, 10) {
             // returns CELL: a ghost the op writes, into var P_rd_CELL
             rc = g0_nstate(t + 3);
-            if g0_sb[rc] != 2 {
+            if g0_sb_at(rc) != 2 {
                 g0_nbad();
             }
             g0_narrow(rc);
@@ -5336,14 +6063,14 @@ fn g0_entry(j: u64) -> u64 {
     // seed CELL (me 2): the caller loaded CELL's word (metered); P_do_OP
     // takes it last (sd) and the op's reads of CELL use it (g0_seedscan)
     let sd = 0;
-    if me == 2 && t + 3 < nd_end[j] && g0_seedis(t + 2) {
+    if me == 2 && t + 3 < g0_at_nd_end(j) && g0_seedis(t + 2) {
         sd = 1;
         t = t + 2;
     }
     // arg P TYPE (last): P_do_OP's parameter for P has type TYPE, a unit
     // or sealed type the node declares (tl0c/units.tl), so a caller can
     // pass only what TYPE's maker made.
-    let ne = nd_end[j];
+    let ne = g0_at_nd_end(j);
     let ap = NIL;
     let at = 0;
     let aw = 0;
@@ -5353,7 +6080,7 @@ fn g0_entry(j: u64) -> u64 {
         ne = ne - 3;
         // "arg P word" (me 2): u256 P as a pointer to its 32 big-endian bytes
         if g0_nis(at, 25) {
-            if me != 2 || pa_ty[op_p0[o] + ap] != 1 {
+            if me != 2 || g0_at_pa_ty(g0_at_op_p0(o) + ap) != 1 {
                 g0_nbad();
             }
             aw = 1;
@@ -5370,27 +6097,30 @@ fn g0_entry(j: u64) -> u64 {
             g0_nbad();
         }
     }
-    if ap != NIL && (pa_ty[op_p0[o] + ap] == 0 || pa_ty[op_p0[o] + ap] == 3) {
+    if ap != NIL && (g0_at_pa_ty(g0_at_op_p0(o) + ap) == 0 || g0_at_pa_ty(g0_at_op_p0(o) + ap) == 3) {
         // a value (u64, u256), not an address's or bytes32's pointer
         g0_nbad();
     }
-    if rc != NIL && g0_rdv[rc] == 0 {
+    if rc != NIL && g0_rdv_at(rc) == 0 {
         // one var per ghost, however many entries return it
+        if rc >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         g0_rdv[rc] = 1;
         g0_n(141);
-        put_src(st_s[rc], st_e[rc]);
+        put_src(g0_at_st_s(rc), g0_at_st_e(rc));
         g0_n(176);
     }
     if sd {
         g0_wfrag(12);
     }
-    if g0_chk && g0_lpar[o] != 0 {
+    if g0_chk && g0_lpar_at(o) != 0 {
         // a checked raw entry's list: its count's words at its pointer;
         // and its seed word
         g0_ck(16);
-        put_num(g0_lpar[o] - 1);
+        put_num(g0_sub(g0_lpar_at(o), 1));
         g0_ck(17);
-        put_num(g0_lpar[o] - 1);
+        put_num(g0_sub(g0_lpar_at(o), 1));
         if sd {
             g0_ck(22);
             g0_ck(21);
@@ -5401,11 +6131,13 @@ fn g0_entry(j: u64) -> u64 {
         g0_ck(20);
     }
     g0_n(32);
-    put_src(op_s[o], op_e[o]);
+    put_src(g0_at_op_s(o), g0_at_op_e(o));
     put('(');
     let i = 0;
     let nx = 0;
-    while i < op_np[o] fuel MAX_PARAMS {
+    let fk5496 = 0;
+    while fk5496 < MAX_PARAMS && i < g0_at_op_np(o) fuel MAX_PARAMS {
+        fk5496 = fk5496 + 1;
         if i != w {
             if nx != 0 {
                 g0_n(33);
@@ -5418,19 +6150,27 @@ fn g0_entry(j: u64) -> u64 {
                 g0_tok(at);
             } else {
                 g0_n(34);
-                if g0_lpar[o] == i + 1 {
+                if g0_lpar_at(o) == i + 1 {
                     // a list: its elements' pointer and count
                     g0_cf(15);
                     put_num(i);
                     g0_n(34);
                 }
             }
+            if nx >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             nx = nx + 1;
         }
         i = i + 1;
     }
+    if fk5496 >= MAX_PARAMS {
+        if i < g0_at_op_np(o) {
+            fail(K_LIMIT, 0);
+        }
+    }
     if sd {
-        if op_np[o] != 0 {
+        if g0_at_op_np(o) != 0 {
             put(',');
             put(' ');
         }
@@ -5442,15 +6182,15 @@ fn g0_entry(j: u64) -> u64 {
         g0_uf(3);
     }
     i = 0;
-    while i < op_np[o] fuel MAX_PARAMS {
-        let ty = pa_ty[op_p0[o] + i];
+    while i < MAX_PARAMS && i < g0_at_op_np(o) fuel MAX_PARAMS {
+        let ty = g0_at_pa_ty(g0_at_op_p0(o) + i);
         if i == w {
             g0_n(36);
             g0_aoff(i);
             g0_n(33);
             g0_sname(wc);
             g0_n(37);
-        } else if g0_lpar[o] == i + 1 {
+        } else if g0_lpar_at(o) == i + 1 {
             g0_cf(16);
             put_num(i);
             g0_cf(17);
@@ -5478,6 +6218,11 @@ fn g0_entry(j: u64) -> u64 {
             }
         }
         i = i + 1;
+    }
+    if i >= MAX_PARAMS {
+        if i < g0_at_op_np(o) {
+            fail(K_LIMIT, 0);
+        }
     }
     let ev = g0_nfor(6, o);
     if me == 2 {
@@ -5517,7 +6262,7 @@ fn g0_entry(j: u64) -> u64 {
             g0_n(173);
             g0_sname(rc);
             g0_n(174);
-            put_src(st_s[rc], st_e[rc]);
+            put_src(g0_at_st_s(rc), g0_at_st_e(rc));
             g0_n(175);
             return 0;
         }
@@ -5584,7 +6329,7 @@ fn g0_entry(j: u64) -> u64 {
 fn g0_aoff(i: u64) -> u64 {
     if i != 0 {
         g0_n(47);
-        put_num(32 * i);
+        put_num(g0_mul(32, i));
     }
     return 0;
 }
@@ -5596,17 +6341,24 @@ fn g0_nuint(t: u64) -> u64 {
     }
     let s = tk_s[t];
     let e = tk_e[t];
-    if e - s < 5 || e - s > 7 || src[s] != 'u' || src[s + 1] != 'i' || src[s + 2] != 'n' || src[s + 3] != 't' {
+    if g0_sub(e, s) < 5 || g0_sub(e, s) > 7 || g0_at_src(s) != 'u' || g0_at_src(s + 1) != 'i' || g0_at_src(s + 2) != 'n' || g0_at_src(s + 3) != 't' {
         return 0;
     }
     let v = 0;
     let i = s + 4;
-    while i < e fuel 3 {
-        if src[i] < '0' || src[i] > '9' {
+    let fk5692 = 0;
+    while fk5692 < 3 && i < e fuel 3 {
+        fk5692 = fk5692 + 1;
+        if g0_at_src(i) < '0' || g0_at_src(i) > '9' {
             return 0;
         }
-        v = 10 * v + src[i] - '0';
+        v = g0_sub(g0_add(g0_mul(10, v), g0_at_src(i)), '0');
         i = i + 1;
+    }
+    if fk5692 >= 3 {
+        if i < e {
+            fail(K_LIMIT, 0);
+        }
     }
     if v == 0 || v >= 256 || v % 8 != 0 {
         return 0;
@@ -5621,17 +6373,24 @@ fn g0_nbytes(t: u64) -> u64 {
     }
     let s = tk_s[t];
     let e = tk_e[t];
-    if e - s < 6 || e - s > 7 || src[s] != 'b' || src[s + 1] != 'y' || src[s + 2] != 't' || src[s + 3] != 'e' || src[s + 4] != 's' {
+    if g0_sub(e, s) < 6 || g0_sub(e, s) > 7 || g0_at_src(s) != 'b' || g0_at_src(s + 1) != 'y' || g0_at_src(s + 2) != 't' || g0_at_src(s + 3) != 'e' || g0_at_src(s + 4) != 's' {
         return 0;
     }
     let v = 0;
     let i = s + 5;
-    while i < e fuel 2 {
-        if src[i] < '0' || src[i] > '9' {
+    let fk5717 = 0;
+    while fk5717 < 2 && i < e fuel 2 {
+        fk5717 = fk5717 + 1;
+        if g0_at_src(i) < '0' || g0_at_src(i) > '9' {
             return 0;
         }
-        v = 10 * v + src[i] - '0';
+        v = g0_sub(g0_add(g0_mul(10, v), g0_at_src(i)), '0');
         i = i + 1;
+    }
+    if fk5717 >= 2 {
+        if i < e {
+            fail(K_LIMIT, 0);
+        }
     }
     if v == 0 || v > 32 {
         return 0;
@@ -5642,13 +6401,20 @@ fn g0_nbytes(t: u64) -> u64 {
 // The value of a decimal number token t.
 fn g0_nnum(t: u64) -> u64 {
     let v = 0;
-    let i = tk_s[t];
-    while i < tk_e[t] fuel 8 {
-        if src[i] < '0' || src[i] > '9' {
+    let i = g0_at_tk_s(t);
+    let fk5734 = 0;
+    while fk5734 < 8 && i < g0_at_tk_e(t) fuel 8 {
+        fk5734 = fk5734 + 1;
+        if g0_at_src(i) < '0' || g0_at_src(i) > '9' {
             g0_nbad();
         }
-        v = 10 * v + src[i] - '0';
+        v = g0_sub(g0_add(g0_mul(10, v), g0_at_src(i)), '0');
         i = i + 1;
+    }
+    if fk5734 >= 8 {
+        if i < g0_at_tk_e(t) {
+            fail(K_LIMIT, 0);
+        }
     }
     return v;
 }
@@ -5659,12 +6425,17 @@ fn g0_npar(o: u64, t: u64) -> u64 {
         return NIL;
     }
     let i = 0;
-    while i < op_np[o] fuel MAX_PARAMS {
-        let p = op_p0[o] + i;
-        if src_eq(pa_s[p], pa_e[p], tk_s[t], tk_e[t]) {
+    while i < MAX_PARAMS && i < g0_at_op_np(o) fuel MAX_PARAMS {
+        let p = g0_at_op_p0(o) + i;
+        if src_eq(g0_at_pa_s(p), g0_at_pa_e(p), g0_at_tk_s(t), g0_at_tk_e(t)) {
             return i;
         }
         i = i + 1;
+    }
+    if i >= MAX_PARAMS {
+        if i < g0_at_op_np(o) {
+            fail(K_LIMIT, 0);
+        }
     }
     return NIL;
 }
@@ -5702,8 +6473,8 @@ fn g0_until() -> u64 {
 // the op (unmetered: the op's own read has paid for it). Selectors no abi
 // declares go to F(c20, inp, n, sel), else revert UnknownFunctionSelector.
 fn g0_abi(g: u64) -> u64 {
-    let gh = nd_t[g];
-    if gh + 6 == nd_end[g] && g0_nis(gh + 4, 14) {
+    let gh = g0_at_nd_t(g);
+    if gh + 6 == g0_at_nd_end(g) && g0_nis(gh + 4, 14) {
         // "abi_group G else F host H": H(c20, inp, n) after the input's
         // gas, before the selector: NP_OK goes on, any other status is the
         // call's
@@ -5713,11 +6484,13 @@ fn g0_abi(g: u64) -> u64 {
     } else {
         g0_n(55);
     }
-    g0_tok(g0_ntag(nd_t[g] + 1, T_IDENT));
+    g0_tok(g0_ntag(g0_at_nd_t(g) + 1, T_IDENT));
     g0_n(56);
     let j = g0_nfind(8, 0);
-    while j != NIL fuel MAX_NODE {
-        let t = nd_t[j];
+    let fk5807 = 0;
+    while fk5807 < MAX_NODE && j != NIL fuel MAX_NODE {
+        fk5807 = fk5807 + 1;
+        let t = g0_at_nd_t(j);
         let o = g0_nop(t + 1);
         g0_ntag(t + 2, T_ASSIGN);
         let c = NIL;
@@ -5742,7 +6515,9 @@ fn g0_abi(g: u64) -> u64 {
         }
         g0_nsa = 0;
         let p = t + 4;
-        while p < nd_end[j] && g0_nis(p, 10) == 0 fuel 16 {
+        let fk5833 = 0;
+        while fk5833 < 16 && p < g0_at_nd_end(j) && g0_nis(p, 10) == 0 fuel 16 {
+            fk5833 = fk5833 + 1;
             if g0_nis(p, 11) {
                 c = g0_nparam(o, p + 1);
                 p = p + 2;
@@ -5750,7 +6525,7 @@ fn g0_abi(g: u64) -> u64 {
                 w = g0_nparam(o, p + 1);
                 g0_ntag(p + 2, T_ASSIGN);
                 wc = g0_nstate(p + 3);
-                if g0_sb[wc] != 3 {
+                if g0_sb_at(wc) != 3 {
                     g0_nbad();
                 }
                 p = p + 4;
@@ -5760,14 +6535,14 @@ fn g0_abi(g: u64) -> u64 {
             } else if g0_nis(p, 14) {
                 ho = 1;
                 p = p + 1;
-                if p < nd_end[j] && tk_tag[p] == T_IDENT && g0_nkw(p) == 0 {
+                if p < g0_at_nd_end(j) && g0_at_tk_tag(p) == T_IDENT && g0_nkw(p) == 0 {
                     hn = p;
                     p = p + 1;
                 }
-            } else if g0_nis(p, 17) && p + 3 < nd_end[j] && tk_tag[p + 2] == T_ASSIGN {
+            } else if g0_nis(p, 17) && p + 3 < g0_at_nd_end(j) && g0_at_tk_tag(p + 2) == T_ASSIGN {
                 // arg P = N: a constant parameter (a fixed role), not in the calldata
                 let ap = g0_nparam(o, p + 1);
-                if ap >= 32 || pa_ty[op_p0[o] + ap] == 0 {
+                if ap >= 32 || g0_at_pa_ty(g0_at_op_p0(o) + ap) == 0 {
                     g0_nbad();
                 }
                 g0_afx[ap] = g0_ntag(p + 3, T_NUMBER);
@@ -5775,7 +6550,7 @@ fn g0_abi(g: u64) -> u64 {
             } else if g0_nis(p, 17) && g0_nis(p + 2, 22) {
                 let ap = g0_nparam(o, p + 1);
                 let ak = g0_nnum(g0_ntag(p + 3, T_NUMBER));
-                if ap >= 32 || ak == 0 || ak > 256 || pa_ty[op_p0[o] + ap] != 1 {
+                if ap >= 32 || ak == 0 || ak > 256 || g0_at_pa_ty(g0_at_op_p0(o) + ap) != 1 {
                     g0_nbad();
                 }
                 g0_aen[ap] = ak;
@@ -5786,7 +6561,7 @@ fn g0_abi(g: u64) -> u64 {
                 p = g0_sxarg(j, o, p);
             } else if g0_nis(p, 17) && g0_nis(p + 2, 26) {
                 let ap = g0_nparam(o, p + 1);
-                if ap >= 32 || pa_ty[op_p0[o] + ap] != 1 {
+                if ap >= 32 || g0_at_pa_ty(g0_at_op_p0(o) + ap) != 1 {
                     g0_nbad();
                 }
                 g0_abo[ap] = 1;
@@ -5795,7 +6570,7 @@ fn g0_abi(g: u64) -> u64 {
                 // arg P word N: P is calldata word N
                 let ap = g0_nparam(o, p + 1);
                 let an = g0_nnum(g0_ntag(p + 3, T_NUMBER));
-                if ap >= 32 || an >= 32 || g0_awd[ap] != 0 || pa_role[op_p0[o] + ap] != 0 {
+                if ap >= 32 || an >= 32 || g0_awd_at(ap) != 0 || g0_at_pa_role(g0_at_op_p0(o) + ap) != 0 {
                     g0_nbad();
                 }
                 g0_awd[ap] = an + 1;
@@ -5803,7 +6578,7 @@ fn g0_abi(g: u64) -> u64 {
             } else if g0_nis(p, 17) && g0_cis(p + 2, 0) {
                 // arg P list: the op's list parameter, an ABI bytes32[]
                 let ap = g0_nparam(o, p + 1);
-                if g0_lpar[o] != ap + 1 {
+                if g0_lpar_at(o) != ap + 1 {
                     g0_nbad();
                 }
                 g0_alst[ap] = 1;
@@ -5840,7 +6615,12 @@ fn g0_abi(g: u64) -> u64 {
                 g0_nbad();
             }
         }
-        if (g0_lpar[o] != 0 && g0_alst[g0_lpar[o] - 1] == 0) || (sy != NIL && (mu == 0 || c == NIL)) {
+        if fk5833 >= 16 {
+            if p < g0_at_nd_end(j) && g0_nis(p, 10) == 0 {
+                fail(K_LIMIT, 0);
+            }
+        }
+        if (g0_lpar_at(o) != 0 && g0_alst_at(g0_sub(g0_lpar_at(o), 1)) == 0) || (sy != NIL && (mu == 0 || c == NIL)) {
             g0_nbad();
         }
         if g0_nsa != 0 {
@@ -5858,12 +6638,12 @@ fn g0_abi(g: u64) -> u64 {
         let nore = 0;
         let rs = NIL;
         let rvg = NIL;
-        if p >= nd_end[j] {
+        if p >= g0_at_nd_end(j) {
             nore = 1;
         } else if g0_qis(p + 1, 0) {
             // "returns rec G": the record at ghost G (g0_qrt's P_vone)
             rvg = g0_nstate(p + 2);
-            if g0_hasq == 0 || g0_qn == NIL || g0_sb[rvg] != 2 || p + 3 != nd_end[j] || (g0_qkt == 0 && st_addr[rvg] == 0) {
+            if g0_hasq == 0 || g0_qn == NIL || g0_sb_at(rvg) != 2 || p + 3 != g0_at_nd_end(j) || (g0_qkt == 0 && g0_at_st_addr(rvg) == 0) {
                 g0_nbad();
             }
         } else {
@@ -5875,29 +6655,31 @@ fn g0_abi(g: u64) -> u64 {
         let nr = 0;
         // "returns G word": one ghost as a full ABI word (a u128 or u256,
         // or a sign-extended int), not a uint64
-        let qe = nd_end[j];
-        if nore == 0 && rs != NIL && p + 3 == qe && g0_nis(p + 2, 25) {
+        let qe = g0_at_nd_end(j);
+        if nore == 0 && rs != NIL && g0_add(p, 3) == qe && g0_nis(g0_add(p, 2), 25) {
             qe = p + 2;
         }
-        if nore == 0 && rs != NIL && (p + 2 != nd_end[j] || st_addr[rs]) {
+        if nore == 0 && rs != NIL && (g0_add(p, 2) != g0_at_nd_end(j) || g0_at_st_addr(rs)) {
             // a view's ghosts
-            let q = p + 1;
-            while q < qe fuel 48 {
+            let q = g0_add(p, 1);
+            let fk5973 = 0;
+            while fk5973 < 48 && q < qe fuel 48 {
+                fk5973 = fk5973 + 1;
                 let gs = g0_nstate(q);
                 if nr >= 16 {
                     g0_nbad();
                 }
                 g0_rg[nr] = gs;
                 g0_retk[nr] = NIL;
-                if q + 1 < nd_end[j] && tk_tag[q + 1] == T_LPAREN {
+                if q + 1 < g0_at_nd_end(j) && g0_at_tk_tag(q + 1) == T_LPAREN {
                     // a persistent map cell at parameter P, read after the op
                     g0_retk[nr] = g0_nparam(o, q + 2);
                     g0_ntag(q + 3, T_RPAREN);
-                    if g0_sb[gs] != 1 || g0_st[gs] != 0 || st_kind[gs] != 1 {
+                    if g0_sb_at(gs) != 1 || g0_st_at(gs) != 0 || g0_at_st_kind(gs) != 1 {
                         g0_nbad();
                     }
                     q = q + 3;
-                } else if g0_sb[gs] != 2 {
+                } else if g0_sb_at(gs) != 2 {
                     g0_nbad();
                 }
                 g0_rn[nr] = 0;
@@ -5923,27 +6705,40 @@ fn g0_abi(g: u64) -> u64 {
                 }
                 nr = nr + 1;
             }
+            if fk5973 >= 48 {
+                if q < qe {
+                    fail(K_LIMIT, 0);
+                }
+            }
             if q != qe {
                 g0_nbad();
             }
         } else if nore == 0 && rs != NIL {
-            if g0_sb[rs] != 2 {
+            if g0_sb_at(rs) != 2 {
                 g0_nbad();
             }
         } else if nore == 0 && rvg == NIL {
-            rp = g0_nparam(o, p + 1);
-            rn = g0_nbytes(p + 2);
-            if rn == 0 || p + 3 != nd_end[j] {
+            rp = g0_nparam(o, g0_add(p, 1));
+            rn = g0_nbytes(g0_add(p, 2));
+            if rn == 0 || g0_add(p, 3) != g0_at_nd_end(j) {
                 g0_nbad();
             }
         }
         let ncd = 0;
         i = 0;
-        while i < op_np[o] fuel MAX_PARAMS {
-            if i != c && i != w && !(i < 32 && g0_afx[i] != NIL) && pa_role[op_p0[o] + i] < 2 {
+        while i < MAX_PARAMS && i < g0_at_op_np(o) fuel MAX_PARAMS {
+            if i != c && i != w && !(i < 32 && g0_afx_at(i) != NIL) && g0_at_pa_role(g0_at_op_p0(o) + i) < 2 {
+                if ncd >= G0_BIG {
+                    fail(K_LIMIT, 0);
+                }
                 ncd = ncd + 1;
             }
             i = i + 1;
+        }
+        if i >= MAX_PARAMS {
+            if i < g0_at_op_np(o) {
+                fail(K_LIMIT, 0);
+            }
         }
         if sf != NIL {
             g0_n(57);
@@ -5968,17 +6763,17 @@ fn g0_abi(g: u64) -> u64 {
         let um = 0;
         let ua = 0;
         i = 0;
-        while i < op_np[o] fuel MAX_PARAMS {
-            let ty = pa_ty[op_p0[o] + i];
-            let role = pa_role[op_p0[o] + i];
+        while i < MAX_PARAMS && i < g0_at_op_np(o) fuel MAX_PARAMS {
+            let ty = g0_at_pa_ty(g0_at_op_p0(o) + i);
+            let role = g0_at_pa_role(g0_at_op_p0(o) + i);
             // the calldata word (jw), and whether it is the next one (jx)
             let jw = jj;
             let jx = 1;
             if i < 32 && g0_awd[i] != 0 {
-                jw = g0_awd[i] - 1;
+                jw = g0_sub(g0_awd[i], 1);
                 jx = 0;
                 ua = 1;
-                if i == c || i == w || g0_afx[i] != NIL || g0_alst[i] != 0 || (g0_bxj == j + 1 && i == g0_bxp) {
+                if i == c || i == w || g0_afx[i] != NIL || g0_alst[i] != 0 || (g0_bxj == g0_add(j, 1) && i == g0_bxp) {
                     g0_nbad();
                 }
             }
@@ -5988,17 +6783,23 @@ fn g0_abi(g: u64) -> u64 {
                 // an array (lang3): a dynamic T[] of 32-byte words at the
                 // offset in word jj (np_abi_ok checked it), at most N of
                 // them; N covers what 16 MB of calldata holds
-                if i == c || i == w || (i < 32 && g0_afx[i] != NIL) || (ty != 0 && ty != 1 && ty != 3) || pa_alen[op_p0[o] + i] < 524288 {
+                if i == c || i == w || (i < 32 && g0_afx_at(i) != NIL) || (ty != 0 && ty != 1 && ty != 3) || g0_at_pa_alen(g0_at_op_p0(o) + i) < 524288 {
                     g0_nbad();
                 }
+                if jj >= G0_BIG {
+                    fail(K_LIMIT, 0);
+                }
                 jj = jj + 1;
-            } else if g0_bxj == j + 1 && i == g0_bxp {
+            } else if g0_bxj == g0_add(j, 1) && i == g0_bxp {
                 g0_bdo(i, c, w, jj, 0);
+                if jj >= G0_BIG {
+                    fail(K_LIMIT, 0);
+                }
                 jj = jj + 1;
             } else if i < 32 && g0_ast[i] != 0 {
                 g0_sxdo(i, c, w, jw, 0);
                 um = um | (1 << jw);
-                jj = jj + jx;
+                jj = g0_add(jj, jx);
             } else if i == c {
                 if ty != 0 {
                     g0_nbad();
@@ -6017,9 +6818,14 @@ fn g0_abi(g: u64) -> u64 {
                     g0_nbad();
                 }
                 um = um | (1 << jw);
-                jj = jj + jx;
+                jj = g0_add(jj, jx);
             }
             i = i + 1;
+        }
+        if i >= MAX_PARAMS {
+            if i < g0_at_op_np(o) {
+                fail(K_LIMIT, 0);
+            }
         }
         if ua != 0 && (ncd >= 32 || um != (1 << ncd) - 1) {
             // arg P word N: the calldata words are not each read once
@@ -6036,12 +6842,12 @@ fn g0_abi(g: u64) -> u64 {
         }
         jj = 0;
         i = 0;
-        while i < op_np[o] fuel MAX_PARAMS {
-            let role = pa_role[op_p0[o] + i];
+        while i < MAX_PARAMS && i < g0_at_op_np(o) fuel MAX_PARAMS {
+            let role = g0_at_pa_role(g0_at_op_p0(o) + i);
             let jw = jj;
             let jx = 1;
             if i < 32 && g0_awd[i] != 0 {
-                jw = g0_awd[i] - 1;
+                jw = g0_sub(g0_awd[i], 1);
                 jx = 0;
             }
             if role >= 2 {
@@ -6075,15 +6881,21 @@ fn g0_abi(g: u64) -> u64 {
                 g0_lf(4);
                 put_num(i);
                 g0_lf(26);
-                put_num(pa_alen[op_p0[o] + i]);
+                put_num(g0_at_pa_alen(g0_at_op_p0(o) + i));
                 g0_lf(27);
+                if jj >= G0_BIG {
+                    fail(K_LIMIT, 0);
+                }
                 jj = jj + 1;
-            } else if g0_bxj == j + 1 && i == g0_bxp {
+            } else if g0_bxj == g0_add(j, 1) && i == g0_bxp {
                 g0_bdo(i, c, w, jj, 1);
+                if jj >= G0_BIG {
+                    fail(K_LIMIT, 0);
+                }
                 jj = jj + 1;
             } else if i < 32 && g0_ast[i] != 0 {
                 g0_sxdo(i, c, w, jw, 1);
-                jj = jj + jx;
+                jj = g0_add(jj, jx);
             } else if i == c {
                 g0_n(63);
                 g0_aoff(i);
@@ -6103,11 +6915,14 @@ fn g0_abi(g: u64) -> u64 {
                 g0_n(171);
                 put_num(jw);
                 g0_n(172);
-                jj = jj + jx;
+                jj = g0_add(jj, jx);
             } else if i < 32 && g0_alst[i] != 0 {
                 g0_cf(11);
                 g0_aoff(i);
                 g0_cf(12);
+                if jj >= G0_BIG {
+                    fail(K_LIMIT, 0);
+                }
                 jj = jj + 1;
             } else if i != w {
                 g0_n(63);
@@ -6122,26 +6937,31 @@ fn g0_abi(g: u64) -> u64 {
                     put_num(96 - g0_abn[i]);
                     put(',');
                     put(' ');
-                    put_num(g0_abn[i] - 64);
+                    put_num(g0_sub(g0_abn[i], 64));
                     g0_n(109);
                 } else if i < 32 && g0_abn[i] != 0 {
                     g0_n(108);
                     put_num(g0_abn[i]);
                     g0_n(109);
-                } else if pa_ty[op_p0[o] + i] == 0 {
+                } else if g0_at_pa_ty(g0_at_op_p0(o) + i) == 0 {
                     // an address: its low 20 bytes (before T11 the high 12
                     // need not be zero, and the reference drops them)
                     g0_n(118);
                 } else if i < 32 && g0_aen[i] != 0 {
                     g0_n(136);
-                } else if pa_ty[op_p0[o] + i] == 2 {
+                } else if g0_at_pa_ty(g0_at_op_p0(o) + i) == 2 {
                     g0_n(137);
                 } else {
                     g0_n(65);
                 }
-                jj = jj + jx;
+                jj = g0_add(jj, jx);
             }
             i = i + 1;
+        }
+        if i >= MAX_PARAMS {
+            if i < g0_at_op_np(o) {
+                fail(K_LIMIT, 0);
+            }
         }
         if hn != NIL {
             g0_n(110);
@@ -6149,7 +6969,7 @@ fn g0_abi(g: u64) -> u64 {
             g0_n(87);
         } else if ho != 0 {
             g0_n(86);
-            put_src(op_s[o], op_e[o]);
+            put_src(g0_at_op_s(o), g0_at_op_e(o));
             g0_n(87);
         }
         if w != NIL {
@@ -6160,17 +6980,17 @@ fn g0_abi(g: u64) -> u64 {
             g0_n(37);
         }
         g0_hook_call(o, 1);
-        if g0_flj[o] != 0 {
+        if g0_flj_at(o) != 0 {
             g0_flf(5);
-            put_num(g0_flj[o]);
+            put_num(g0_flj_at(o));
             g0_flf(6);
         }
-        if g0_vfo[o] {
+        if g0_vfo_at(o) {
             g0_fxf(22);
         }
         if g0_hasr {
-            g0_rstm(op_body[o]);
-            if g0_rpo[o] {
+            g0_rstm(g0_at_op_body(o));
+            if g0_rpo_at(o) {
                 g0_rf(40);
             }
         }
@@ -6178,10 +6998,10 @@ fn g0_abi(g: u64) -> u64 {
         g0_nopname(o);
         g0_n(67);
         g0_hook_call(o, 0);
-        if g0_flj[o] != 0 {
+        if g0_flj_at(o) != 0 {
             g0_flf(7);
         }
-        if g0_vfo[o] {
+        if g0_vfo_at(o) {
             g0_fxf(23);
         }
         if g0_hast {
@@ -6200,15 +7020,17 @@ fn g0_abi(g: u64) -> u64 {
             g0_qf(84);
         }
         let k = g0_nfind(9, 0);
-        while k != NIL fuel MAX_NODE {
-            let tk = nd_t[k];
-            if tk + 4 != nd_end[k] && g0_nis(tk + 3, 27) == 0 && g0_nis(tk + 3, 14) == 0 && g0_islet(tk + 5) {
+        let fk6291 = 0;
+        while fk6291 < MAX_NODE && k != NIL fuel MAX_NODE {
+            fk6291 = fk6291 + 1;
+            let tk = g0_at_nd_t(k);
+            if tk + 4 != g0_at_nd_end(k) && g0_nis(tk + 3, 27) == 0 && g0_nis(tk + 3, 14) == 0 && g0_islet(tk + 5) {
                 // "(let NAME)": the value P_rv holds, op o's let NAME at
                 // the require that reverted
                 g0_ntag(tk + 4, T_LPAREN);
                 g0_ntag(tk + 6, T_IDENT);
                 g0_ntag(tk + 7, T_RPAREN);
-                if tk + 8 != nd_end[k] {
+                if tk + 8 != g0_at_nd_end(k) {
                     g0_nbad();
                 }
                 if g0_lfind(o, tk + 6) != NIL {
@@ -6218,11 +7040,11 @@ fn g0_abi(g: u64) -> u64 {
                     g0_tok(g0_ntag(tk + 3, T_NUMBER));
                     g0_n(98);
                 }
-            } else if tk + 4 != nd_end[k] && g0_nis(tk + 3, 27) == 0 && g0_nis(tk + 3, 14) == 0 && g0_qis(tk + 3, 6) == 0 && g0_mvparse(k) == 0 {
+            } else if tk + 4 != g0_at_nd_end(k) && g0_nis(tk + 3, 27) == 0 && g0_nis(tk + 3, 14) == 0 && g0_qis(tk + 3, 6) == 0 && g0_mvparse(k) == 0 {
                 g0_ntag(tk + 4, T_LPAREN);
                 let cs = g0_nstate(tk + 5);
                 g0_ntag(tk + 7, T_RPAREN);
-                if g0_sb[cs] != 1 || g0_st[cs] != 0 || tk + 8 != nd_end[k] {
+                if g0_sb_at(cs) != 1 || g0_st_at(cs) != 0 || tk + 8 != g0_at_nd_end(k) {
                     g0_nbad();
                 }
                 let q = g0_npar(o, tk + 6);
@@ -6242,17 +7064,22 @@ fn g0_abi(g: u64) -> u64 {
             }
             k = g0_nfind(9, k + 1);
         }
+        if fk6291 >= MAX_NODE {
+            if k != NIL {
+                fail(K_LIMIT, 0);
+            }
+        }
         g0_mvemit(o, 8, 0);
         g0_n(75);
         if g0_nfor(6, o) != NIL {
             g0_n(89);
-            put_src(op_s[o], op_e[o]);
+            put_src(g0_at_op_s(o), g0_at_op_e(o));
             g0_n(87);
         }
         g0_hook_call(o, 2);
         if rvg != NIL {
             g0_qf(19);
-            g0_ghost(g0_sv[rvg]);
+            g0_ghost(g0_sv_at(rvg));
             g0_qf(20);
         } else if nore != 0 {
             g0_n(138);
@@ -6278,7 +7105,7 @@ fn g0_abi(g: u64) -> u64 {
                     g0_n(112);
                     put_num(off);
                     g0_n(33);
-                    g0_ghost(g0_sv[g0_rg[ri]]);
+                    g0_ghost(g0_sv_at(g0_rg_at(ri)));
                     g0_n(109);
                     if g0_ri16[ri] != 0 {
                         g0_xf(1);
@@ -6308,7 +7135,7 @@ fn g0_abi(g: u64) -> u64 {
         } else if rs != NIL {
             g0_narrow(rs);
             g0_n(76);
-            g0_ghost(g0_sv[rs]);
+            g0_ghost(g0_sv_at(rs));
             g0_n(68);
         } else {
             g0_n(90);
@@ -6323,17 +7150,24 @@ fn g0_abi(g: u64) -> u64 {
             put_num(32 - rn);
             g0_n(93);
         }
-        j = g0_nfind(8, j + 1);
+        j = g0_nfind(8, g0_add(j, 1));
+    }
+    if fk5807 >= MAX_NODE {
+        if j != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     // "view CELL = SEL;": SEL reads map cell CELL at its one address
     // argument (metered), returning it as a uint64
     j = g0_nfind(21, 0);
-    while j != NIL fuel MAX_NODE {
-        let t = nd_t[j];
+    let fk6419 = 0;
+    while fk6419 < MAX_NODE && j != NIL fuel MAX_NODE {
+        fk6419 = fk6419 + 1;
+        let t = g0_at_nd_t(j);
         if g0_qis(t + 1, 0) {
             // "view rec = SEL each L C" (g0_qview)
             g0_qview(j);
-            j = g0_nfind(21, j + 1);
+            j = g0_nfind(21, g0_add(j, 1));
             continue;
         }
         if g0_qis(t + 1, 3) {
@@ -6341,35 +7175,35 @@ fn g0_abi(g: u64) -> u64 {
             let ts = g0_nstate(t + 2);
             let tk = 0;
             let tq = t + 3;
-            if g0_qs[ts] == 3 && st_kind[ts] == 1 {
+            if g0_qs_at(ts) == 3 && g0_at_st_kind(ts) == 1 {
                 // a map's string K: slot N + K
                 tk = g0_nnum(g0_ntag(tq, T_NUMBER));
                 tq = tq + 1;
             }
             g0_ntag(tq, T_ASSIGN);
-            if g0_qs[ts] != 3 || tq + 2 != nd_end[j] {
+            if g0_qs_at(ts) != 3 || tq + 2 != g0_at_nd_end(j) {
                 g0_nbad();
             }
             g0_qf(21);
             g0_tok(g0_ntag(tq + 1, T_NUMBER));
             g0_qf(32);
-            put_num(g0_nnum(g0_sv[ts]) + tk);
+            put_num(g0_add(g0_nnum(g0_sv_at(ts)), tk));
             g0_qf(20);
-            j = g0_nfind(21, j + 1);
+            j = g0_nfind(21, g0_add(j, 1));
             continue;
         }
         let vs = g0_nstate(t + 1);
-        if st_kind[vs] == 0 {
+        if g0_at_st_kind(vs) == 0 {
             // "view CELL [u64] .. = SEL;": scalar cells
             g0_lview(j);
-        } else if g0_svec[vs] != 0 {
+        } else if g0_svec_at(vs) != 0 {
             g0_vview(j);
         } else {
             g0_ntag(t + 2, T_ASSIGN);
-            if g0_sb[vs] != 1 || st_kind[vs] != 1 || st_k0ty[vs] != 0 || t + 4 != nd_end[j] {
+            if g0_sb_at(vs) != 1 || g0_at_st_kind(vs) != 1 || g0_at_st_k0ty(vs) != 0 || t + 4 != g0_at_nd_end(j) {
                 g0_nbad();
             }
-            if !((g0_sw[vs] >= 1 && g0_sw[vs] <= 8) || (g0_cw[vs] >= 1 && g0_cw[vs] <= 8)) {
+            if !((g0_sw_at(vs) >= 1 && g0_sw_at(vs) <= 8) || (g0_cw_at(vs) >= 1 && g0_cw_at(vs) <= 8)) {
                 g0_wview(t, vs);
             }
             g0_n(57);
@@ -6388,11 +7222,16 @@ fn g0_abi(g: u64) -> u64 {
             }
             g0_n(131);
         }
-        j = g0_nfind(21, j + 1);
+        j = g0_nfind(21, g0_add(j, 1));
     }
-    let gt = nd_t[g];
-    if gt + 2 != nd_end[g] {
-        if g0_nis(gt + 2, 16) == 0 || (gt + 4 != nd_end[g] && (gt + 6 != nd_end[g] || g0_nis(gt + 4, 14) == 0)) {
+    if fk6419 >= MAX_NODE {
+        if j != NIL {
+            fail(K_LIMIT, 0);
+        }
+    }
+    let gt = g0_at_nd_t(g);
+    if gt + 2 != g0_at_nd_end(g) {
+        if g0_nis(gt + 2, 16) == 0 || (gt + 4 != g0_at_nd_end(g) && (gt + 6 != g0_at_nd_end(g) || g0_nis(gt + 4, 14) == 0)) {
             g0_nbad();
         }
         g0_n(100);
@@ -6403,17 +7242,31 @@ fn g0_abi(g: u64) -> u64 {
     }
     g0_revfn(0);
     j = g0_nfind(8, 0);
-    while j != NIL fuel MAX_NODE {
-        let o = g0_nop(nd_t[j] + 1);
+    let fk6494 = 0;
+    while fk6494 < MAX_NODE && j != NIL fuel MAX_NODE {
+        fk6494 = fk6494 + 1;
+        let o = g0_nop(g0_at_nd_t(j) + 1);
         // one P_log_OP per op: the first of its abi declarations emits it
         let f = g0_nfind(8, 0);
-        while f != NIL && g0_nop(nd_t[f] + 1) != o fuel MAX_NODE {
+        let fk6498 = 0;
+        while fk6498 < MAX_NODE && f != NIL && g0_nop(g0_at_nd_t(f) + 1) != o fuel MAX_NODE {
+            fk6498 = fk6498 + 1;
             f = g0_nfind(8, f + 1);
+        }
+        if fk6498 >= MAX_NODE {
+            if f != NIL && g0_nop(g0_at_nd_t(f) + 1) != o {
+                fail(K_LIMIT, 0);
+            }
         }
         if f == j && g0_nfor(6, o) != NIL {
             g0_evlog(o);
         }
         j = g0_nfind(8, j + 1);
+    }
+    if fk6494 >= MAX_NODE {
+        if j != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -6426,11 +7279,18 @@ var g0_rvh: u64;
 // alone for a program whose metered entries are its only calls.
 fn g0_revfn(alone: u64) -> u64 {
     let jh = g0_nfind(9, 0);
-    while jh != NIL fuel MAX_NODE {
-        if nd_t[jh] + 5 == nd_end[jh] && g0_nis(nd_t[jh] + 3, 14) {
+    let fk6517 = 0;
+    while fk6517 < MAX_NODE && jh != NIL fuel MAX_NODE {
+        fk6517 = fk6517 + 1;
+        if g0_at_nd_t(jh) + 5 == g0_at_nd_end(jh) && g0_nis(g0_at_nd_t(jh) + 3, 14) {
             g0_rvh = 1;
         }
         jh = g0_nfind(9, jh + 1);
+    }
+    if fk6517 >= MAX_NODE {
+        if jh != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     if alone {
         g0_mvf(23);
@@ -6441,16 +7301,18 @@ fn g0_revfn(alone: u64) -> u64 {
     // declared revert: the reference's ? returns it before the require.
     g0_ifrag(4);
     let j = g0_nfind(9, 0);
-    while j != NIL fuel MAX_NODE {
-        let t = nd_t[j];
+    let fk6532 = 0;
+    while fk6532 < MAX_NODE && j != NIL fuel MAX_NODE {
+        fk6532 = fk6532 + 1;
+        let t = g0_at_nd_t(j);
         let k = 0;
-        while k < g_n_errs && !src_eq(g_err_s[k], g_err_e[k], tk_s[t + 1], tk_e[t + 1]) fuel MAX_STMTS {
+        while k < g_n_errs && !src_eq(g0_at_g_err_s(k), g0_at_g_err_e(k), g0_at_tk_s(t + 1), g0_at_tk_e(t + 1)) fuel MAX_STMTS {
             k = k + 1;
         }
-        let pn = t + 5 == nd_end[j] && g0_nis(t + 3, 27);
-        let un = t + 5 == nd_end[j] && g0_qis(t + 3, 6);
-        let hr = t + 5 == nd_end[j] && g0_nis(t + 3, 14);
-        if k == g_n_errs || tk_tag[t + 2] != T_ASSIGN || (t + 4 != nd_end[j] && t + 8 != nd_end[j] && !pn && !un && !hr && g0_mvparse(j) == 0) {
+        let pn = t + 5 == g0_at_nd_end(j) && g0_nis(t + 3, 27);
+        let un = t + 5 == g0_at_nd_end(j) && g0_qis(t + 3, 6);
+        let hr = t + 5 == g0_at_nd_end(j) && g0_nis(t + 3, 14);
+        if k == g_n_errs || g0_at_tk_tag(t + 2) != T_ASSIGN || (t + 4 != g0_at_nd_end(j) && t + 8 != g0_at_nd_end(j) && !pn && !un && !hr && g0_mvparse(j) == 0) {
             g0_nbad();
         }
         g0_n(70);
@@ -6471,7 +7333,7 @@ fn g0_revfn(alone: u64) -> u64 {
             g0_n(168);
             g0_tok(g0_ntag(t + 4, T_NUMBER));
             g0_n(169);
-        } else if t + 4 == nd_end[j] {
+        } else if t + 4 == g0_at_nd_end(j) {
             g0_n(71);
             g0_tok(g0_ntag(t + 3, T_NUMBER));
             g0_n(22);
@@ -6480,6 +7342,11 @@ fn g0_revfn(alone: u64) -> u64 {
             g0_n(99);
         }
         j = g0_nfind(9, j + 1);
+    }
+    if fk6532 >= MAX_NODE {
+        if j != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     g0_n(72);
     return 0;
@@ -6495,20 +7362,36 @@ fn g0_evtail(ev: u64, o: u64) -> u64 {
     g0_ewp = NIL;
     g0_ewn = NIL;
     g0_ewg = NIL;
-    g0_eend = nd_end[ev];
-    let p = g0_ntag(nd_t[ev] + 4, T_LPAREN);
-    while p < nd_end[ev] && tk_tag[p] != T_RPAREN fuel 32 {
+    g0_eend = g0_at_nd_end(ev);
+    let p = g0_ntag(g0_at_nd_t(ev) + 4, T_LPAREN);
+    let fk6588 = 0;
+    while fk6588 < 32 && p < g0_at_nd_end(ev) && g0_at_tk_tag(p) != T_RPAREN fuel 32 {
+        fk6588 = fk6588 + 1;
         p = p + 1;
+    }
+    if fk6588 >= 32 {
+        if p < g0_at_nd_end(ev) && g0_at_tk_tag(p) != T_RPAREN {
+            fail(K_LIMIT, 0);
+        }
     }
     p = p + 1;
-    while p < nd_end[ev] && g0_nis(p, 29) == 0 && g0_nis(p, 30) == 0 fuel 32 {
+    let fk6592 = 0;
+    while fk6592 < 32 && p < g0_at_nd_end(ev) && g0_nis(p, 29) == 0 && g0_nis(p, 30) == 0 fuel 32 {
+        fk6592 = fk6592 + 1;
         p = p + 1;
     }
+    if fk6592 >= 32 {
+        if p < g0_at_nd_end(ev) && g0_nis(p, 29) == 0 && g0_nis(p, 30) == 0 {
+            fail(K_LIMIT, 0);
+        }
+    }
     g0_eend = p;
-    while p < nd_end[ev] fuel 8 {
+    let fk6596 = 0;
+    while fk6596 < 8 && p < g0_at_nd_end(ev) fuel 8 {
+        fk6596 = fk6596 + 1;
         if g0_nis(p, 29) {
             let q = g0_nparam(o, p + 1);
-            if pa_role[op_p0[o] + q] != 1 || g0_eeach != NIL {
+            if g0_at_pa_role(g0_at_op_p0(o) + q) != 1 || g0_eeach != NIL {
                 g0_nbad();
             }
             g0_eeach = q;
@@ -6519,13 +7402,13 @@ fn g0_evtail(ev: u64, o: u64) -> u64 {
             }
             g0_ntag(p + 1, T_IDENT);
             let ws = find_state(tk_s[p + 1], tk_e[p + 1]);
-            if ws != NIL && g0_sb[ws] == 2 {
+            if ws != NIL && g0_sb_at(ws) == 2 {
                 // "when G N": a ghost cell the op set, such as whether a
                 // setter changed its cell
                 g0_ewg = ws;
             } else {
                 g0_ewp = g0_nparam(o, p + 1);
-                if pa_role[op_p0[o] + g0_ewp] == 1 {
+                if g0_at_pa_role(g0_at_op_p0(o) + g0_ewp) == 1 {
                     g0_nbad();
                 }
             }
@@ -6535,13 +7418,18 @@ fn g0_evtail(ev: u64, o: u64) -> u64 {
             g0_nbad();
         }
     }
+    if fk6596 >= 8 {
+        if p < g0_at_nd_end(ev) {
+            fail(K_LIMIT, 0);
+        }
+    }
     return 0;
 }
 
 // The element of array parameter q of op o, the log's g0_eix-th loop, into
 // t + 224 (an address its low 20 bytes; any other type the whole word).
 fn g0_eelem(o: u64, q: u64) -> u64 {
-    let ty = pa_ty[op_p0[o] + q];
+    let ty = g0_at_pa_ty(g0_at_op_p0(o) + q);
     if ty == 0 {
         g0_ef(0);
         put_num(q);
@@ -6560,11 +7448,21 @@ fn g0_eelem(o: u64, q: u64) -> u64 {
 fn g0_necnt(o: u64) -> u64 {
     let n = 0;
     let j = g0_nfind(6, 0);
-    while j != NIL fuel MAX_NODE {
-        if g0_nop(nd_t[j] + 1) == o {
+    let fk6651 = 0;
+    while fk6651 < MAX_NODE && j != NIL fuel MAX_NODE {
+        fk6651 = fk6651 + 1;
+        if g0_nop(g0_at_nd_t(j) + 1) == o {
+            if n >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             n = n + 1;
         }
         j = g0_nfind(6, j + 1);
+    }
+    if fk6651 >= MAX_NODE {
+        if j != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return n;
 }
@@ -6575,7 +7473,7 @@ fn g0_necnt(o: u64) -> u64 {
 // "when P N" only when P is N, the first failure (out of gas) returned.
 fn g0_evlog(o: u64) -> u64 {
     g0_n(102);
-    put_src(op_s[o], op_e[o]);
+    put_src(g0_at_op_s(o), g0_at_op_e(o));
     g0_n(103);
     let ev = g0_nfor(6, o);
     g0_evtail(ev, o);
@@ -6593,8 +7491,10 @@ fn g0_evlog(o: u64) -> u64 {
     g0_ef(24);
     let i = 0;
     let j = ev;
-    while j != NIL fuel MAX_NODE {
-        if g0_nop(nd_t[j] + 1) == o {
+    let fk6684 = 0;
+    while fk6684 < MAX_NODE && j != NIL fuel MAX_NODE {
+        fk6684 = fk6684 + 1;
+        if g0_nop(g0_at_nd_t(j) + 1) == o {
             g0_eix = i;
             g0_evtail(j, o);
             if g0_ewp != NIL || g0_ewg != NIL {
@@ -6602,12 +7502,12 @@ fn g0_evlog(o: u64) -> u64 {
                 g0_tok(g0_ewn);
                 g0_ef(9);
                 if g0_ewg != NIL {
-                    if g0_sv[g0_ewg] >= 4 {
+                    if g0_sv_at(g0_ewg) >= 4 {
                         g0_gxfrag(2);
-                        g0_ghost(g0_sv[g0_ewg]);
+                        g0_ghost(g0_sv_at(g0_ewg));
                     } else {
                         g0_lvf(7);
-                        put_num(640 + 32 * g0_sv[g0_ewg]);
+                        put_num(g0_add(640, g0_mul(32, g0_sv_at(g0_ewg))));
                     }
                 } else {
                     g0_ef(10);
@@ -6626,12 +7526,12 @@ fn g0_evlog(o: u64) -> u64 {
                     g0_ck(1);
                     put_num(i);
                     g0_lf(3);
-                    put_num(pa_alen[op_p0[o] + g0_eeach]);
+                    put_num(g0_at_pa_alen(g0_at_op_p0(o) + g0_eeach));
                     g0_ck(2);
                 } else {
                     g0_ef(15);
                 }
-                put_num(pa_alen[op_p0[o] + g0_eeach]);
+                put_num(g0_at_pa_alen(g0_at_op_p0(o) + g0_eeach));
                 g0_ef(16);
             }
             g0_evbody(j, o);
@@ -6652,9 +7552,17 @@ fn g0_evlog(o: u64) -> u64 {
             if g0_ewp != NIL || g0_ewg != NIL {
                 g0_ef(20);
             }
+            if i >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             i = i + 1;
         }
         j = g0_nfind(6, j + 1);
+    }
+    if fk6684 >= MAX_NODE {
+        if j != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return g0_ef(25);
 }
@@ -6667,8 +7575,8 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
     g0_evtail(ev, o);
     // topic 0: the 64 hex digits of TOPIC as four big-endian u64s
     let i = 0;
-    let tt = g0_ntag(nd_t[ev] + 3, T_NUMBER);
-    if tk_e[tt] - tk_s[tt] != 66 {
+    let tt = g0_ntag(g0_at_nd_t(ev) + 3, T_NUMBER);
+    if g0_sub(tk_e[tt], tk_s[tt]) != 66 {
         g0_nbad();
     }
     while i < 4 fuel 4 {
@@ -6678,23 +7586,25 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
             put_num(8 * i);
         }
         g0_n(48);
-        put_src(tk_s[tt] + 2 + 16 * i, tk_s[tt] + 18 + 16 * i);
+        put_src(g0_add(g0_add(tk_s[tt], 2), 16 * i), g0_add(g0_add(tk_s[tt], 18), 16 * i));
         g0_n(10);
         i = i + 1;
     }
-    let p = g0_ntag(nd_t[ev] + 4, T_LPAREN) + 1;
+    let p = g0_ntag(g0_at_nd_t(ev) + 4, T_LPAREN) + 1;
     let ntop = 1;
     let k0 = 0;
     let k1 = 0;
-    while tk_tag[p] != T_RPAREN fuel 8 {
+    let fk6777 = 0;
+    while fk6777 < 8 && g0_at_tk_tag(p) != T_RPAREN fuel 8 {
+        fk6777 = fk6777 + 1;
         if ntop > 3 {
             g0_nbad();
         }
         // a ghost cell's word (such as the id an op made), else a parameter
         let gs = NIL;
         g0_ntag(p, T_IDENT);
-        let fs = find_state(tk_s[p], tk_e[p]);
-        if fs != NIL && g0_sb[fs] == 2 {
+        let fs = find_state(g0_at_tk_s(p), g0_at_tk_e(p));
+        if fs != NIL && g0_sb_at(fs) == 2 {
             gs = fs;
         }
         let q = NIL;
@@ -6712,7 +7622,7 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
             put_num(32 * ntop);
             g0_n(33);
             if gs != NIL {
-                g0_ghost(g0_sv[gs]);
+                g0_ghost(g0_sv_at(gs));
             } else {
                 if ntop == 1 {
                     k0 = q;
@@ -6724,6 +7634,9 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
                 g0_aoff(q);
             }
             g0_n(10);
+        }
+        if p >= G0_BIG {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
         // "P bytesN": the topic is P's low N bytes, left-aligned
@@ -6741,16 +7654,30 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
             g0_n(33);
             put_num(32 - nb);
             g0_n(10);
+            if p >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             p = p + 1;
         }
         ntop = ntop + 1;
-        if tk_tag[p] == T_COMMA {
+        if g0_at_tk_tag(p) == T_COMMA {
+            if p >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             p = p + 1;
         }
     }
+    if fk6777 >= 8 {
+        if g0_at_tk_tag(p) != T_RPAREN {
+            fail(K_LIMIT, 0);
+        }
+    }
+    if p >= G0_BIG {
+        fail(K_LIMIT, 0);
+    }
     p = p + 1;
     let nd = 0;
-    while p < g0_eend fuel 8 {
+    while nd < 8 && p < g0_eend fuel 8 {
         if nd > 2 {
             g0_nbad();
         }
@@ -6779,12 +7706,12 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
             put('a');
             g0_aoff(g0_nparam(o, p));
             g0_n(10);
-        } else if g0_sb[s] == 2 {
+        } else if g0_sb_at(s) == 2 {
             // a ghost cell's word (one the op set)
             g0_n(49);
             put_num(128 + 32 * nd);
             g0_n(33);
-            g0_ghost(g0_sv[s]);
+            g0_ghost(g0_sv_at(s));
             g0_n(10);
         } else {
             g0_n(50);
@@ -6804,6 +7731,11 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
         p = p + 1;
         if p < g0_eend && tk_tag[p] == T_COMMA {
             p = p + 1;
+        }
+    }
+    if nd >= 8 {
+        if p < g0_eend {
+            fail(K_LIMIT, 0);
         }
     }
     g0_entop = ntop;
@@ -6834,6 +7766,14 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
 // Whether key codes a and b name the same key: equal codes, or nested reads
 // (KEY_NODE) of the same cell at keys that are (depth d).
 fn g0_keq(a: u64, b: u64, d: u64) -> u64 {
+    return g0_keq_d(ASM_MAX_DEPTH, a, b, d);
+}
+
+// g0_keq with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_keq_d(dep: u64, a: u64, b: u64, d: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if a == b {
         return 1;
     }
@@ -6842,37 +7782,44 @@ fn g0_keq(a: u64, b: u64, d: u64) -> u64 {
     }
     let x = a - KEY_NODE;
     let y = b - KEY_NODE;
-    if kn_st[x] != kn_st[y] {
+    if g0_at_kn_st(x) != g0_at_kn_st(y) {
         return 0;
     }
-    return g0_keq(kn_k0[x], kn_k0[y], d - 1) && g0_keq(kn_k1[x], kn_k1[y], d - 1);
+    return g0_keq_d(dep - 1, g0_at_kn_k0(x), g0_at_kn_k0(y), d - 1) && g0_keq_d(dep - 1, g0_at_kn_k1(x), g0_at_kn_k1(y), d - 1);
 }
 
 // Whether packed cells i and j share a record word (slot token and word).
 fn g0_sameword(i: u64, j: u64) -> u64 {
-    if g0_sp[i] == 0 || g0_sp[j] == 0 || g0_sk[i] != g0_sk[j] || g0_sin[i] != g0_sin[j] {
+    if g0_sp_at(i) == 0 || g0_sp_at(j) == 0 || g0_sk_at(i) != g0_sk_at(j) || g0_sin_at(i) != g0_sin_at(j) {
         return 0;
     }
-    return src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_sv[j]], tk_e[g0_sv[j]]);
+    return src_eq(g0_at_tk_s(g0_sv_at(i)), g0_at_tk_e(g0_sv_at(i)), g0_at_tk_s(g0_sv_at(j)), g0_at_tk_e(g0_sv_at(j)));
 }
 
 // The declaration token of slot cell s ("node slot S = N ..."), else NIL.
 fn g0_dslot(s: u64) -> u64 {
     let i = g0_nfind(1, 0);
-    while i != NIL fuel MAX_NODE {
-        let t = nd_t[i];
-        if tk_tag[t + 1] == T_IDENT && find_state(tk_s[t + 1], tk_e[t + 1]) == s {
+    let fk6958 = 0;
+    while fk6958 < MAX_NODE && i != NIL fuel MAX_NODE {
+        fk6958 = fk6958 + 1;
+        let t = g0_at_nd_t(i);
+        if g0_at_tk_tag(t + 1) == T_IDENT && find_state(g0_at_tk_s(t + 1), g0_at_tk_e(t + 1)) == s {
             return i;
         }
         i = g0_nfind(1, i + 1);
+    }
+    if fk6958 >= MAX_NODE {
+        if i != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return NIL;
 }
 
 // The word index K of declaration i ("word K"), else 0.
 fn g0_dk(i: u64) -> u64 {
-    let q = nd_t[i] + 4;
-    if q + 1 < nd_end[i] && g0_nis(q, 25) {
+    let q = g0_at_nd_t(i) + 4;
+    if q + 1 < g0_at_nd_end(i) && g0_nis(q, 25) {
         return g0_nnum(q + 1);
     }
     return 0;
@@ -6889,9 +7836,9 @@ fn g0_dword(a: u64, b: u64) -> u64 {
     if x == NIL || y == NIL {
         return 0;
     }
-    let tx = nd_t[x] + 3;
-    let ty = nd_t[y] + 3;
-    return g0_dk(x) == g0_dk(y) && src_eq(tk_s[tx], tk_e[tx], tk_s[ty], tk_e[ty]);
+    let tx = g0_at_nd_t(x) + 3;
+    let ty = g0_at_nd_t(y) + 3;
+    return g0_dk(x) == g0_dk(y) && src_eq(g0_at_tk_s(tx), g0_at_tk_e(tx), g0_at_tk_s(ty), g0_at_tk_e(ty));
 }
 
 // Whether the current op read cell s's word at the next read's keys
@@ -6914,7 +7861,7 @@ fn g0_rseen(s: u64) -> u64 {
 
 // Whether read i's keys equal read j's.
 fn g0_rkeq(i: u64, j: u64) -> u64 {
-    return g0_keq(g0_rd0[i], g0_rd0[j], 4) && g0_keq(g0_rd1[i], g0_rd1[j], 4);
+    return g0_keq(g0_rd0_at(i), g0_rd0_at(j), 4) && g0_keq(g0_rd1_at(i), g0_rd1_at(j), 4);
 }
 
 // Each plain read i of a record word, in its op since the op last forgot
@@ -6926,7 +7873,7 @@ fn g0_stale() -> u64 {
     let i = 0;
     while i < g0_nrd fuel G0_MAX_RD {
         let s = g0_rds[i];
-        if g0_rdf[i] == 0 && g0_sp[s] != 0 {
+        if g0_rdf_at(i) == 0 && g0_sp_at(s) != 0 {
             let first = NIL;
             let ok = 0;
             let j = i;
@@ -6949,9 +7896,9 @@ fn g0_stale() -> u64 {
                 g0_pf(10);
                 put_num(op_line[g0_rdo[i]]);
                 g0_pf(11);
-                put_src(st_s[s], st_e[s]);
+                put_src(g0_at_st_s(s), g0_at_st_e(s));
                 g0_pf(12);
-                put_src(st_s[g0_rds[first]], st_e[g0_rds[first]]);
+                put_src(g0_at_st_s(g0_rds_at(first)), g0_at_st_e(g0_rds_at(first)));
                 g0_pf(13);
                 tlc_eflush();
                 exit(4);
@@ -6969,7 +7916,7 @@ fn g0_wview(t: u64, c: u64) -> u64 {
     g0_pf(14);
     put_num(line_at(t));
     g0_pf(15);
-    put_src(st_s[c], st_e[c]);
+    put_src(g0_at_st_s(c), g0_at_st_e(c));
     g0_pf(16);
     tlc_eflush();
     exit(4);
@@ -7012,12 +7959,15 @@ fn g0_rf(k: u64) -> u64 {
     if g0_rxk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_rx[i] != 0 && n < 64 fuel 6596 {
+        while i < 6596 && g0_rx[i] != 0 && n < 64 fuel 6596 {
             if g0_rx[i] == '~' {
                 g0_rxk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 6596 {
+            fail(K_LIMIT, 0);
         }
         g0_rxk[0] = 1;
     }
@@ -7025,13 +7975,16 @@ fn g0_rf(k: u64) -> u64 {
     if k > 0 && k < 64 {
         p = g0_rxk[k];
     }
-    while g0_rx[p] != '~' fuel 6596 {
+    while p < 6596 && g0_rx[p] != '~' fuel 6596 {
         if g0_rx[p] == '$' {
             g0_pre();
         } else {
             put(g0_rx[p]);
         }
         p = p + 1;
+    }
+    if p >= 6596 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -7041,7 +7994,7 @@ fn g0_roff(s: u64) -> u64 {
     if s >= MAX_STATES {
         return 0;
     }
-    return 32 * g0_sk[s] + g0_sf[s];
+    return g0_add(g0_mul(32, g0_sk[s]), g0_sf[s]);
 }
 
 @total fn g0_rwid(s: u64) -> u64 {
@@ -7055,23 +8008,26 @@ fn g0_roff(s: u64) -> u64 {
 // declaration's end); returns the next token.
 fn g0_rsparse(s: u64, q: u64, e: u64) -> u64 {
     if q < e && g0_nis(q, 35) {
-        if st_kind[s] != 1 || st_k0ty[s] != 0 || st_b32[s] == 0 || g0_sk[s] == 0 || g0_sw[s] != 0 || g0_sd[s] != 0 || g0_st[s] != 0 || g0_sa[s] != 0 || g0_cw[s] != 0 {
+        if g0_at_st_kind(s) != 1 || g0_at_st_k0ty(s) != 0 || g0_at_st_b32(s) == 0 || g0_sk_at(s) == 0 || g0_sw_at(s) != 0 || g0_sd_at(s) != 0 || g0_st_at(s) != 0 || g0_sa_at(s) != 0 || g0_cw_at(s) != 0 {
             g0_nbad();
+        }
+        if s >= MAX_STATES {
+            fail(K_LIMIT, 0);
         }
         g0_sstr[s] = 1;
         return q + 1;
     }
-    if q < e && g0_nis(q, 36) && g0_svec[s] == 0 {
+    if q < e && g0_nis(q, 36) && g0_svec_at(s) == 0 {
         // a once scalar (a whole word, checked or not): read once per
         // call, kept until a write outside the record
-        if st_kind[s] != 0 || g0_ronce2 != 0 || g0_sw[s] != 0 || g0_st[s] != 0 || g0_sa[s] != 0 {
+        if g0_at_st_kind(s) != 0 || g0_ronce2 != 0 || g0_sw_at(s) != 0 || g0_st_at(s) != 0 || g0_sa_at(s) != 0 {
             g0_nbad();
         }
         g0_ronce2 = s + 1;
         return q + 1;
     }
     if q < e && g0_nis(q, 36) {
-        if g0_svec[s] == 0 || g0_ronce != 0 || g0_cw[s] != 0 || g0_st[s] != 0 || g0_sa[s] != 0 {
+        if g0_svec_at(s) == 0 || g0_ronce != 0 || g0_cw_at(s) != 0 || g0_st_at(s) != 0 || g0_sa_at(s) != 0 {
             g0_nbad();
         }
         g0_ronce = s + 1;
@@ -7084,14 +8040,14 @@ fn g0_rsparse(s: u64, q: u64, e: u64) -> u64 {
 fn g0_rdecls() -> u64 {
     let i = g0_nfind(37, 0);
     if i != NIL {
-        let t = nd_t[i];
-        if (nd_end[i] != t + 4 && (nd_end[i] != t + 6 || g0_nis(t + 4, 39) == 0)) || g0_nfind(37, i + 1) != NIL {
+        let t = g0_at_nd_t(i);
+        if (g0_at_nd_end(i) != t + 4 && (g0_at_nd_end(i) != t + 6 || g0_nis(t + 4, 39) == 0)) || g0_nfind(37, i + 1) != NIL {
             g0_nbad();
         }
         g0_rsl = g0_ntag(t + 1, T_NUMBER);
         g0_rld = g0_ntag(t + 2, T_IDENT);
         g0_rst = g0_ntag(t + 3, T_IDENT);
-        if nd_end[i] == t + 6 {
+        if g0_at_nd_end(i) == t + 6 {
             g0_rdel = g0_ntag(t + 5, T_IDENT);
         }
         g0_hasr = 1;
@@ -7104,6 +8060,9 @@ fn g0_rdecls() -> u64 {
                         g0_nbad();
                     }
                     g0_rc[s] = 1;
+                    if n >= G0_BIG {
+                        fail(K_LIMIT, 0);
+                    }
                     n = n + 1;
                 }
             }
@@ -7114,16 +8073,26 @@ fn g0_rdecls() -> u64 {
         }
     }
     i = g0_nfind(38, 0);
-    while i != NIL fuel MAX_NODE {
-        if g0_hasr == 0 || nd_end[i] != nd_t[i] + 2 {
+    let fk7213 = 0;
+    while fk7213 < MAX_NODE && i != NIL fuel MAX_NODE {
+        fk7213 = fk7213 + 1;
+        if g0_hasr == 0 || g0_at_nd_end(i) != g0_at_nd_t(i) + 2 {
             g0_nbad();
         }
-        let o = g0_nop(nd_t[i] + 1);
-        if g0_rpo[o] != 0 {
+        let o = g0_nop(g0_at_nd_t(i) + 1);
+        if g0_rpo_at(o) != 0 {
             g0_nbad();
+        }
+        if o >= MAX_OPS {
+            fail(K_LIMIT, 0);
         }
         g0_rpo[o] = 1;
         i = g0_nfind(38, i + 1);
+    }
+    if fk7213 >= MAX_NODE {
+        if i != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     if (g0_ronce != 0 || g0_ronce2 != 0) && g0_hasr == 0 {
         g0_nbad();
@@ -7140,11 +8109,11 @@ fn g0_rdecls() -> u64 {
 
 // Whether statement s copies its string cell to itself: "C[k] = C[k];"
 fn g0_rcopy(s: u64) -> u64 {
-    let f = s_f[s];
-    if s_a[s] == 0 || s_e[s] != 0 || f >= n_exprs || ek[f] != 4 || e_a[f] != s_b[s] {
+    let f = g0_at_s_f(s);
+    if g0_at_s_a(s) == 0 || g0_at_s_e(s) != 0 || f >= n_exprs || g0_at_ek(f) != 4 || g0_at_e_a(f) != g0_at_s_b(s) {
         return 0;
     }
-    return g0_keq(s_c[s], e_b[f], 0) && g0_keq(s_d[s], e_c[f], 0);
+    return g0_keq(g0_at_s_c(s), g0_at_e_b(f), 0) && g0_keq(g0_at_s_d(s), g0_at_e_c(f), 0);
 }
 
 // A program with a record: no list cells or entries (a record is stored at
@@ -7156,7 +8125,7 @@ fn g0_rcheck() -> u64 {
     }
     let s = 0;
     while s < n_stmts fuel MAX_STMTS {
-        if sk[s] == 2 && g0_sstr[s_b[s]] && g0_rcopy(s) {
+        if g0_at_sk(s) == 2 && g0_sstr_at(g0_at_s_b(s)) && g0_rcopy(s) {
             g0_rok1(s_f[s]);
         }
         s = s + 1;
@@ -7171,7 +8140,7 @@ fn g0_rcheck() -> u64 {
     }
     let i = 0;
     while i < n_exprs fuel MAX_EXPRS {
-        if (ek[i] == 3 || ek[i] == 4) && g0_sstr[e_a[i]] {
+        if (g0_at_ek(i) == 3 || g0_at_ek(i) == 4) && g0_sstr_at(g0_at_e_a(i)) {
             let j = 0;
             while j < g0_nrok && g0_rok[j] != i fuel 256 {
                 j = j + 1;
@@ -7217,17 +8186,32 @@ fn g0_rprop(a: u64, n: u64) -> u64 {
 // A node abi op's statements from s: each write of a string cell copies it
 // to itself or writes one of the declaration's string arguments.
 fn g0_rstm(s: u64) -> u64 {
-    while s != NIL fuel MAX_STMTS {
-        if sk[s] == 2 && g0_sstr[s_b[s]] && g0_rcopy(s) == 0 && g0_rsarg(s) == 0 && g0_rzero(s) == 0 {
+    return g0_rstm_d(ASM_MAX_DEPTH, s);
+}
+
+// g0_rstm with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_rstm_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let fk7324 = 0;
+    while fk7324 < MAX_STMTS && s != NIL fuel MAX_STMTS {
+        fk7324 = fk7324 + 1;
+        if g0_at_sk(s) == 2 && g0_sstr_at(g0_at_s_b(s)) && g0_rcopy(s) == 0 && g0_rsarg(s) == 0 && g0_rzero(s) == 0 {
             g0_nbad();
         }
-        if sk[s] == 3 {
-            g0_rstm(s_c[s]);
-            g0_rstm(s_d[s]);
-        } else if sk[s] == 4 {
-            g0_rstm(s_c[s]);
+        if g0_at_sk(s) == 3 {
+            g0_rstm_d(dep - 1, g0_at_s_c(s));
+            g0_rstm_d(dep - 1, g0_at_s_d(s));
+        } else if g0_at_sk(s) == 4 {
+            g0_rstm_d(dep - 1, g0_at_s_c(s));
         }
-        s = s_next[s];
+        s = g0_at_s_next(s);
+    }
+    if fk7324 >= MAX_STMTS {
+        if s != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -7235,18 +8219,18 @@ fn g0_rstm(s: u64) -> u64 {
 // Whether statement s writes a string argument of the declaration: "C[k]
 // = P;"
 fn g0_rsarg(s: u64) -> u64 {
-    let f = s_f[s];
-    if s_a[s] == 0 || s_e[s] != 0 || f >= n_exprs || ek[f] != 1 || e_a[f] >= 32 {
+    let f = g0_at_s_f(s);
+    if g0_at_s_a(s) == 0 || g0_at_s_e(s) != 0 || f >= n_exprs || g0_at_ek(f) != 1 || g0_at_e_a(f) >= 32 {
         return 0;
     }
-    return g0_ast[e_a[f]] != 0;
+    return g0_ast_at(g0_at_e_a(f)) != 0;
 }
 
 // Whether statement s zeroes a string cell, "C[k] = 0;" (a constant 0),
 // in a program whose records a DEL deletes (node record .. delete DEL).
 fn g0_rzero(s: u64) -> u64 {
-    let f = s_f[s];
-    if g0_rdel == 0 || s_a[s] == 0 || s_e[s] != 0 || f >= n_exprs || ek[f] != 0 {
+    let f = g0_at_s_f(s);
+    if g0_rdel == 0 || g0_at_s_a(s) == 0 || g0_at_s_e(s) != 0 || f >= n_exprs || g0_at_ek(f) != 0 {
         return 0;
     }
     return u_is_zero(f);
@@ -7288,6 +8272,9 @@ fn g0_rrt() -> u64 {
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_rc[i] {
+            if nc >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             nc = nc + 1;
             g0_rf(4);
             g0_sname(i);
@@ -7310,7 +8297,7 @@ fn g0_rrt() -> u64 {
                 g0_rf(18);
                 put_num(g0_roff(i));
                 g0_rf(19);
-                put_num(32 - g0_rwid(i));
+                put_num(g0_sub(32, g0_rwid(i)));
                 g0_rf(6);
                 put_num(g0_rwid(i));
                 g0_rf(20);
@@ -7335,7 +8322,7 @@ fn g0_rrt() -> u64 {
                 g0_rf(24);
                 put_num(b);
                 g0_rf(25);
-                b = b * 2;
+                b = g0_mul(b, 2);
             }
             i = i + 1;
         }
@@ -7359,6 +8346,9 @@ fn g0_rrt() -> u64 {
             put('=');
             put(' ');
             g0_sname(i);
+            if n >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             n = n + 1;
         }
         i = i + 1;
@@ -7368,7 +8358,7 @@ fn g0_rrt() -> u64 {
         g0_rf(32);
         g0_acct();
         g0_rf(33);
-        put_num(32 + g0_roff(g0_ronce - 1));
+        put_num(g0_add(32, g0_roff(g0_ronce - 1)));
         g0_rf(6);
         put_num(g0_rwid(g0_ronce - 1));
         g0_rf(34);
@@ -7443,12 +8433,15 @@ fn g0_fxf(k: u64) -> u64 {
     if g0_fxk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_fx[i] != 0 && n < 32 fuel 4059 {
+        while i < 4059 && g0_fx[i] != 0 && n < 32 fuel 4059 {
             if g0_fx[i] == '~' {
                 g0_fxk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 4059 {
+            fail(K_LIMIT, 0);
         }
         g0_fxk[0] = 1;
     }
@@ -7456,7 +8449,7 @@ fn g0_fxf(k: u64) -> u64 {
     if k > 0 && k < 32 {
         p = g0_fxk[k];
     }
-    while g0_fx[p] != '~' fuel 4059 {
+    while p < 4059 && g0_fx[p] != '~' fuel 4059 {
         if g0_fx[p] == '$' {
             g0_pre();
         } else if g0_fx[p] == '#' {
@@ -7466,26 +8459,44 @@ fn g0_fxf(k: u64) -> u64 {
         }
         p = p + 1;
     }
+    if p >= 4059 {
+        fail(K_LIMIT, 0);
+    }
     return 0;
 }
 
 // Op statements from s (f: of a fields op): a fields op writes no string
 // cell, any other no base 1 record cell.
 fn g0_fxstm(s: u64, f: u64) -> u64 {
-    while s != NIL fuel MAX_STMTS {
-        if sk[s] == 2 && s_b[s] < MAX_STATES {
-            let c = s_b[s];
-            if (f != 0 && g0_qs[c] == 1 && g0_qt[c] != 0) || (f == 0 && g0_qs[c] == 5) {
+    return g0_fxstm_d(ASM_MAX_DEPTH, s, f);
+}
+
+// g0_fxstm with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_fxstm_d(dep: u64, s: u64, f: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let fk7587 = 0;
+    while fk7587 < MAX_STMTS && s != NIL fuel MAX_STMTS {
+        fk7587 = fk7587 + 1;
+        if g0_at_sk(s) == 2 && g0_at_s_b(s) < MAX_STATES {
+            let c = g0_at_s_b(s);
+            if (f != 0 && g0_qs_at(c) == 1 && g0_qt_at(c) != 0) || (f == 0 && g0_qs_at(c) == 5) {
                 g0_nbad();
             }
         }
-        if sk[s] == 3 {
-            g0_fxstm(s_c[s], f);
-            g0_fxstm(s_d[s], f);
-        } else if sk[s] == 4 {
-            g0_fxstm(s_c[s], f);
+        if g0_at_sk(s) == 3 {
+            g0_fxstm_d(dep - 1, g0_at_s_c(s), f);
+            g0_fxstm_d(dep - 1, g0_at_s_d(s), f);
+        } else if g0_at_sk(s) == 4 {
+            g0_fxstm_d(dep - 1, g0_at_s_c(s), f);
         }
-        s = s_next[s];
+        s = g0_at_s_next(s);
+    }
+    if fk7587 >= MAX_STMTS {
+        if s != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -7497,8 +8508,11 @@ fn g0_fxcheck() -> u64 {
     let n5 = 0;
     while i < n_states fuel MAX_STATES {
         if g0_qs[i] == 5 {
-            if g0_qn == NIL || !src_eq(tk_s[g0_sv[g0_qn]], tk_e[g0_sv[g0_qn]], tk_s[g0_sv[i]], tk_e[g0_sv[i]]) || g0_qw[i] != g0_qww || g0_hasvf == 0 {
+            if g0_qn == NIL || !src_eq(g0_at_tk_s(g0_sv_at(g0_qn)), g0_at_tk_e(g0_sv_at(g0_qn)), g0_at_tk_s(g0_sv_at(i)), g0_at_tk_e(g0_sv_at(i))) || g0_qw_at(i) != g0_qww || g0_hasvf == 0 {
                 g0_nbad();
+            }
+            if n5 >= G0_BIG {
+                fail(K_LIMIT, 0);
             }
             n5 = n5 + 1;
         }
@@ -7561,17 +8575,17 @@ fn g0_fxrt() -> u64 {
         g0_fxf(5);
     }
     if g0_hasl6 {
-        let l = g0_hasl6 - 1;
-        let b = g0_qw[l];
+        let l = g0_sub(g0_hasl6, 1);
+        let b = g0_qw_at(l);
         if b == 0 || b > 8 || 32 % b != 0 {
             g0_nbad();
         }
         g0_fxf(6);
-        put_num(g0_qb[l]);
+        put_num(g0_qb_at(l));
         g0_fxf(7);
-        put_num(g0_qb[l]);
+        put_num(g0_qb_at(l));
         g0_fxf(8);
-        g0_tok(g0_sv[l]);
+        g0_tok(g0_sv_at(l));
         g0_fxf(9);
         put_num(32 / b);
         g0_fxf(10);
@@ -7641,12 +8655,15 @@ fn g0_flf(k: u64) -> u64 {
     if g0_flk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_flx[i] != 0 && n < 16 fuel 768 {
+        while i < 768 && g0_flx[i] != 0 && n < 16 fuel 768 {
             if g0_flx[i] == '~' {
                 g0_flk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 768 {
+            fail(K_LIMIT, 0);
         }
         g0_flk[0] = 1;
     }
@@ -7654,7 +8671,7 @@ fn g0_flf(k: u64) -> u64 {
     if k > 0 && k < 16 {
         p = g0_flk[k];
     }
-    while g0_flx[p] != '~' fuel 768 {
+    while p < 768 && g0_flx[p] != '~' fuel 768 {
         if g0_flx[p] == '$' {
             g0_pre();
         } else if g0_flx[p] == '#' {
@@ -7663,6 +8680,9 @@ fn g0_flf(k: u64) -> u64 {
             put(g0_flx[p]);
         }
         p = p + 1;
+    }
+    if p >= 768 {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -7680,7 +8700,7 @@ fn g0_flput() -> u64 {
     let j = 0;
     while j < g0_nfl && j < 8 fuel 8 {
         let c = g0_flc[j];
-        if g0_sp[c] == 0 || g0_hasp == 0 {
+        if g0_sp_at(c) == 0 || g0_hasp == 0 {
             g0_nbad();
         }
         g0_flf(1);
@@ -7710,12 +8730,15 @@ fn g0_lvf(k: u64) -> u64 {
     if g0_lvk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_lvx[i] != 0 && n < 16 fuel 530 {
+        while i < 530 && g0_lvx[i] != 0 && n < 16 fuel 530 {
             if g0_lvx[i] == '~' {
                 g0_lvk[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 530 {
+            fail(K_LIMIT, 0);
         }
         g0_lvk[0] = 1;
     }
@@ -7723,31 +8746,48 @@ fn g0_lvf(k: u64) -> u64 {
     if k > 0 && k < 16 {
         p = g0_lvk[k];
     }
-    while g0_lvx[p] != '~' fuel 530 {
-        if g0_lvx[p] == '$' {
+    let fk7838 = 0;
+    while fk7838 < 530 && g0_lvx_at(p) != '~' fuel 530 {
+        fk7838 = fk7838 + 1;
+        if g0_lvx_at(p) == '$' {
             g0_pre();
-        } else if g0_lvx[p] == '^' {
+        } else if g0_lvx_at(p) == '^' {
             // a checked abi's t is its own (let t at its top): the line is left off
             if g0_chk {
-                while p < 529 && g0_lvx[p] != 10 fuel 64 {
+                let fk7844 = 0;
+                while fk7844 < 64 && p < 529 && g0_lvx[p] != 10 fuel 64 {
+                    fk7844 = fk7844 + 1;
                     p = p + 1;
+                }
+                if fk7844 >= 64 {
+                    if p < 529 && g0_lvx[p] != 10 {
+                        fail(K_LIMIT, 0);
+                    }
                 }
             }
         } else {
-            put(g0_lvx[p]);
+            put(g0_lvx_at(p));
+        }
+        if p >= G0_BIG {
+            fail(K_LIMIT, 0);
         }
         p = p + 1;
+    }
+    if fk7838 >= 530 {
+        if g0_lvx_at(p) != '~' {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
 
 // Whether token t is the word let.
 fn g0_islet(t: u64) -> u64 {
-    if t >= n_tok || tk_tag[t] != T_IDENT || tk_e[t] != tk_s[t] + 3 {
+    if t >= n_tok || tk_tag[t] != T_IDENT || tk_e[t] != g0_add(tk_s[t], 3) {
         return 0;
     }
     let s = tk_s[t];
-    return src[s] == 'l' && src[s + 1] == 'e' && src[s + 2] == 't';
+    return g0_at_src(s) == 'l' && g0_at_src(g0_add(s, 1)) == 'e' && g0_at_src(g0_add(s, 2)) == 't';
 }
 
 // The NAME token of error e1's (1-based) "(let NAME)" revert declaration,
@@ -7757,12 +8797,19 @@ fn g0_rvl(e1: u64) -> u64 {
         return NIL;
     }
     let j = g0_nfind(9, 0);
-    while j != NIL fuel MAX_NODE {
-        let t = nd_t[j];
-        if t + 8 == nd_end[j] && tk_tag[t + 4] == T_LPAREN && g0_islet(t + 5) && src_eq(g_err_s[e1 - 1], g_err_e[e1 - 1], tk_s[t + 1], tk_e[t + 1]) {
+    let fk7872 = 0;
+    while fk7872 < MAX_NODE && j != NIL fuel MAX_NODE {
+        fk7872 = fk7872 + 1;
+        let t = g0_at_nd_t(j);
+        if t + 8 == g0_at_nd_end(j) && g0_at_tk_tag(t + 4) == T_LPAREN && g0_islet(t + 5) && src_eq(g0_at_g_err_s(e1 - 1), g0_at_g_err_e(e1 - 1), g0_at_tk_s(t + 1), g0_at_tk_e(t + 1)) {
             return t + 6;
         }
         j = g0_nfind(9, j + 1);
+    }
+    if fk7872 >= MAX_NODE {
+        if j != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return NIL;
 }
@@ -7770,12 +8817,19 @@ fn g0_rvl(e1: u64) -> u64 {
 // Whether any revert is declared (let NAME).
 fn g0_hasrvl() -> u64 {
     let j = g0_nfind(9, 0);
-    while j != NIL fuel MAX_NODE {
-        let t = nd_t[j];
-        if t + 8 == nd_end[j] && tk_tag[t + 4] == T_LPAREN && g0_islet(t + 5) {
+    let fk7885 = 0;
+    while fk7885 < MAX_NODE && j != NIL fuel MAX_NODE {
+        fk7885 = fk7885 + 1;
+        let t = g0_at_nd_t(j);
+        if t + 8 == g0_at_nd_end(j) && g0_at_tk_tag(t + 4) == T_LPAREN && g0_islet(t + 5) {
             return 1;
         }
         j = g0_nfind(9, j + 1);
+    }
+    if fk7885 >= MAX_NODE {
+        if j != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -7783,12 +8837,17 @@ fn g0_hasrvl() -> u64 {
 // The index of op o's let named by token t, else NIL.
 fn g0_lfind(o: u64, t: u64) -> u64 {
     let j = 0;
-    while j < op_nl[o] fuel MAX_LOCALS {
-        let l = op_l0[o] + j;
-        if src_eq(la_s[l], la_e[l], tk_s[t], tk_e[t]) {
+    while j < MAX_LOCALS && j < g0_at_op_nl(o) fuel MAX_LOCALS {
+        let l = g0_at_op_l0(o) + j;
+        if src_eq(g0_at_la_s(l), g0_at_la_e(l), g0_at_tk_s(t), g0_at_tk_e(t)) {
             return j;
         }
         j = j + 1;
+    }
+    if j >= MAX_LOCALS {
+        if j < g0_at_op_nl(o) {
+            fail(K_LIMIT, 0);
+        }
     }
     return NIL;
 }
@@ -7797,7 +8856,7 @@ fn g0_lfind(o: u64, t: u64) -> u64 {
 // NAME), copy that let to P_rv, or stop with error[revert_let] when the
 // let is not set on every path here.
 fn g0_rvcopy(s: u64) -> u64 {
-    let t = g0_rvl(g_req_k[s]);
+    let t = g0_rvl(g0_at_g_req_k(s));
     if t == NIL {
         return 0;
     }
@@ -7805,7 +8864,7 @@ fn g0_rvcopy(s: u64) -> u64 {
     if j == NIL || j >= 64 || ((g0_lmask >> j) & 1) == 0 {
         n_out = 0;
         g0_lvf(3);
-        put_num(s_line[s]);
+        put_num(g0_at_s_line(s));
         g0_lvf(4);
         g0_tok(t - 5);
         g0_lvf(5);
@@ -7842,12 +8901,15 @@ fn g0_mvf(k: u64) -> u64 {
     if g0_mvo[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_mvx[i] != 0 && n < 26 fuel 384 {
+        while i < 384 && g0_mvx[i] != 0 && n < 26 fuel 384 {
             if g0_mvx[i] == '~' {
                 g0_mvo[n] = i + 1;
                 n = n + 1;
             }
             i = i + 1;
+        }
+        if i >= 384 {
+            fail(K_LIMIT, 0);
         }
         g0_mvo[0] = 1;
     }
@@ -7855,7 +8917,9 @@ fn g0_mvf(k: u64) -> u64 {
     if k > 0 && k < 26 {
         p = g0_mvo[k];
     }
-    while p < 384 && g0_mvx[p] != '~' fuel 384 {
+    let fk7970 = 0;
+    while fk7970 < 384 && p < 384 && g0_mvx[p] != '~' fuel 384 {
+        fk7970 = fk7970 + 1;
         if g0_mvx[p] == '$' {
             g0_pre();
         } else if g0_mvx[p] == 96 {
@@ -7868,6 +8932,11 @@ fn g0_mvf(k: u64) -> u64 {
         }
         p = p + 1;
     }
+    if fk7970 >= 384 {
+        if p < 384 && g0_mvx[p] != '~' {
+            fail(K_LIMIT, 0);
+        }
+    }
     return 0;
 }
 
@@ -7875,8 +8944,8 @@ fn g0_mvf(k: u64) -> u64 {
 // g0_mvk, g0_mvt and g0_mvp: their count, else 0 (no arguments, or the one
 // "(CELL P)" or "(let NAME)").
 fn g0_mvparse(k: u64) -> u64 {
-    let t = nd_t[k];
-    let e = nd_end[k];
+    let t = g0_at_nd_t(k);
+    let e = g0_at_nd_end(k);
     if t + 5 >= e || tk_tag[t + 4] != T_LPAREN || g0_nis(t + 3, 27) || g0_nis(t + 3, 14) || g0_qis(t + 3, 6) {
         return 0;
     }
@@ -7885,10 +8954,19 @@ fn g0_mvparse(k: u64) -> u64 {
     let comma = 0;
     let hasl = 0;
     let q = t + 5;
-    while q < e - 1 fuel 16 {
+    let fk8000 = 0;
+    while fk8000 < 16 && q < e - 1 fuel 16 {
+        fk8000 = fk8000 + 1;
         let s0 = q;
-        while q < e - 1 && tk_tag[q] != T_COMMA fuel 16 {
+        let fk8002 = 0;
+        while fk8002 < 16 && q < e - 1 && tk_tag[q] != T_COMMA fuel 16 {
+            fk8002 = fk8002 + 1;
             q = q + 1;
+        }
+        if fk8002 >= 16 {
+            if q < e - 1 && tk_tag[q] != T_COMMA {
+                fail(K_LIMIT, 0);
+            }
         }
         if n >= 3 || q == s0 || q > s0 + 2 {
             g0_nbad();
@@ -7914,6 +8992,11 @@ fn g0_mvparse(k: u64) -> u64 {
             }
         }
     }
+    if fk8000 >= 16 {
+        if q < e - 1 {
+            fail(K_LIMIT, 0);
+        }
+    }
     if comma == 0 && g0_mvk[0] == 1 {
         return 0;
     }
@@ -7928,14 +9011,16 @@ fn g0_mvparse(k: u64) -> u64 {
 fn g0_mvemit(o: u64, ind: u64, dry: u64) -> u64 {
     let c = 0;
     let k = g0_nfind(9, 0);
-    while k != NIL fuel MAX_NODE {
+    let fk8043 = 0;
+    while fk8043 < MAX_NODE && k != NIL fuel MAX_NODE {
+        fk8043 = fk8043 + 1;
         let n = g0_mvparse(k);
         let ok = n != 0;
         let i = 0;
         while i < n fuel 3 {
             if g0_mvk[i] == 1 {
                 let cs = g0_nstate(g0_mvt[i]);
-                if g0_sb[cs] != 1 || g0_st[cs] != 0 {
+                if g0_sb_at(cs) != 1 || g0_st_at(cs) != 0 {
                     g0_nbad();
                 }
                 if g0_npar(o, g0_mvp[i]) == NIL {
@@ -7947,7 +9032,7 @@ fn g0_mvemit(o: u64, ind: u64, dry: u64) -> u64 {
             i = i + 1;
         }
         if ok && dry == 0 {
-            let t = nd_t[k];
+            let t = g0_at_nd_t(k);
             g0_sp(ind);
             g0_mvf(0);
             g0_tok(t + 1);
@@ -8023,9 +9108,17 @@ fn g0_mvemit(o: u64, ind: u64, dry: u64) -> u64 {
             g0_mvf(4);
         }
         if ok {
+            if c >= G0_BIG {
+                fail(K_LIMIT, 0);
+            }
             c = c + 1;
         }
         k = g0_nfind(9, k + 1);
+    }
+    if fk8043 >= MAX_NODE {
+        if k != NIL {
+            fail(K_LIMIT, 0);
+        }
     }
     return c;
 }
@@ -8072,15 +9165,24 @@ fn g0_shf(k: u64) -> u64 {
         p = p + 1;
         n = n + 1;
     }
-    while p < 576 && g0_shx[p] != '~' fuel 576 {
+    let fk8187 = 0;
+    while fk8187 < 576 && p < 576 && g0_shx[p] != '~' fuel 576 {
+        fk8187 = fk8187 + 1;
         if g0_shx[p] == '$' {
             g0_pre();
         } else if g0_shx[p] == '^' {
             // a checked module with host cells: its get and put take sl at their top
             if g0_shoist() {
-                if g0_shx[p + 1] == ' ' {
-                    while p < 575 && g0_shx[p] != 10 fuel 64 {
+                if g0_shx_at(p + 1) == ' ' {
+                    let fk8194 = 0;
+                    while fk8194 < 64 && p < 575 && g0_shx[p] != 10 fuel 64 {
+                        fk8194 = fk8194 + 1;
                         p = p + 1;
+                    }
+                    if fk8194 >= 64 {
+                        if p < 575 && g0_shx[p] != 10 {
+                            fail(K_LIMIT, 0);
+                        }
                     }
                 } else {
                     g0_ck(19);
@@ -8091,6 +9193,11 @@ fn g0_shf(k: u64) -> u64 {
         }
         p = p + 1;
     }
+    if fk8187 >= 576 {
+        if p < 576 && g0_shx[p] != '~' {
+            fail(K_LIMIT, 0);
+        }
+    }
     return 0;
 }
 
@@ -8099,10 +9206,16 @@ fn g0_shparse(s: u64, q: u64, e: u64) -> u64 {
     if q >= e || g0_nis(q, 14) == 0 {
         return q;
     }
-    if g0_sw[s] != 0 || g0_st[s] != 0 || g0_sd[s] != 0 || g0_sa[s] != 0 || g0_cw[s] != 0 || g0_slst[s] != 0 || g0_sk[s] != 0 || q + 3 > e {
+    if g0_sw_at(s) != 0 || g0_st_at(s) != 0 || g0_sd_at(s) != 0 || g0_sa_at(s) != 0 || g0_cw_at(s) != 0 || g0_slst_at(s) != 0 || g0_sk_at(s) != 0 || q + 3 > e {
         g0_nbad();
     }
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
     g0_shl[s] = g0_ntag(q + 1, T_IDENT);
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
     g0_shs[s] = g0_ntag(q + 2, T_IDENT);
     return q + 3;
 }
@@ -8155,4 +9268,934 @@ fn g0_shbr(w: u64) -> u64 {
         i = i + 1;
     }
     return 0;
+}
+
+// ---- checked array reads (gen0.tl checks: every index proven) ----
+
+// a_x[i], i checked against its MAX_ATOMS elements.
+fn g0_at_a_x(i: u64) -> u64 {
+    if i >= MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
+    return a_x[i];
+}
+
+// a_y[i], i checked against its MAX_ATOMS elements.
+fn g0_at_a_y(i: u64) -> u64 {
+    if i >= MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
+    return a_y[i];
+}
+
+// a_z[i], i checked against its MAX_ATOMS elements.
+fn g0_at_a_z(i: u64) -> u64 {
+    if i >= MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
+    return a_z[i];
+}
+
+// ak[i], i checked against its MAX_ATOMS elements.
+fn g0_at_ak(i: u64) -> u64 {
+    if i >= MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
+    return ak[i];
+}
+
+// e_a[i], i checked against its MAX_EXPRS elements.
+fn g0_at_e_a(i: u64) -> u64 {
+    if i >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    return e_a[i];
+}
+
+// e_b[i], i checked against its MAX_EXPRS elements.
+fn g0_at_e_b(i: u64) -> u64 {
+    if i >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    return e_b[i];
+}
+
+// e_c[i], i checked against its MAX_EXPRS elements.
+fn g0_at_e_c(i: u64) -> u64 {
+    if i >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    return e_c[i];
+}
+
+// ek[i], i checked against its MAX_EXPRS elements.
+fn g0_at_ek(i: u64) -> u64 {
+    if i >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    return ek[i];
+}
+
+// g0_afx[i], i checked against its 32 elements.
+fn g0_afx_at(i: u64) -> u64 {
+    if i >= 32 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_afx[i];
+}
+
+// g0_alst[i], i checked against its 32 elements.
+fn g0_alst_at(i: u64) -> u64 {
+    if i >= 32 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_alst[i];
+}
+
+// g0_ast[i], i checked against its 32 elements.
+fn g0_ast_at(i: u64) -> u64 {
+    if i >= 32 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_ast[i];
+}
+
+// g0_awd[i], i checked against its 32 elements.
+fn g0_awd_at(i: u64) -> u64 {
+    if i >= 32 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_awd[i];
+}
+
+// g0_bw[i], i checked against its 16 elements.
+fn g0_bw_at(i: u64) -> u64 {
+    if i >= 16 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_bw[i];
+}
+
+// g0_ck[i], i checked against its MAX_STATES elements.
+fn g0_ck_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_ck[i];
+}
+
+// g0_cw[i], i checked against its MAX_STATES elements.
+fn g0_cw_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_cw[i];
+}
+
+// g0_flj[i], i checked against its MAX_OPS elements.
+fn g0_flj_at(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return g0_flj[i];
+}
+
+// g0_fr[i], i checked against its MAX_OPS elements.
+fn g0_fr_at(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return g0_fr[i];
+}
+
+// g0_fw[i], i checked against its MAX_OPS elements.
+fn g0_fw_at(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return g0_fw[i];
+}
+
+// g0_lkw[i], i checked against its 32 elements.
+fn g0_lkw_at(i: u64) -> u64 {
+    if i >= 32 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_lkw[i];
+}
+
+// g0_lpar[i], i checked against its MAX_OPS elements.
+fn g0_lpar_at(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return g0_lpar[i];
+}
+
+// g0_lrd[i], i checked against its MAX_OPS elements.
+fn g0_lrd_at(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return g0_lrd[i];
+}
+
+// g0_lvx[i], i checked against its 530 elements.
+fn g0_lvx_at(i: u64) -> u64 {
+    if i >= 530 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_lvx[i];
+}
+
+// g0_nt[i], i checked against its 14797 elements.
+fn g0_nt_at(i: u64) -> u64 {
+    if i >= 14797 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_nt[i];
+}
+
+// g0_pdk[i], i checked against its 8 elements.
+fn g0_pdk_at(i: u64) -> u64 {
+    if i >= 8 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_pdk[i];
+}
+
+// g0_pdo[i], i checked against its 8 elements.
+fn g0_pdo_at(i: u64) -> u64 {
+    if i >= 8 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_pdo[i];
+}
+
+// g0_pdv[i], i checked against its 8 elements.
+fn g0_pdv_at(i: u64) -> u64 {
+    if i >= 8 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_pdv[i];
+}
+
+// g0_pdw[i], i checked against its 8 elements.
+fn g0_pdw_at(i: u64) -> u64 {
+    if i >= 8 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_pdw[i];
+}
+
+// g0_qb[i], i checked against its MAX_STATES elements.
+fn g0_qb_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_qb[i];
+}
+
+// g0_qd[i], i checked against its MAX_STATES elements.
+fn g0_qd_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_qd[i];
+}
+
+// g0_qh[i], i checked against its MAX_STATES elements.
+fn g0_qh_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_qh[i];
+}
+
+// g0_qk[i], i checked against its MAX_STATES elements.
+fn g0_qk_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_qk[i];
+}
+
+// g0_qkw[i], i checked against its 58 elements.
+fn g0_qkw_at(i: u64) -> u64 {
+    if i >= 58 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_qkw[i];
+}
+
+// g0_qo[i], i checked against its MAX_STATES elements.
+fn g0_qo_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_qo[i];
+}
+
+// g0_qs[i], i checked against its MAX_STATES elements.
+fn g0_qs_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_qs[i];
+}
+
+// g0_qt[i], i checked against its MAX_STATES elements.
+fn g0_qt_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_qt[i];
+}
+
+// g0_qw[i], i checked against its MAX_STATES elements.
+fn g0_qw_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_qw[i];
+}
+
+// g0_rd0[i], i checked against its 8192 elements.
+fn g0_rd0_at(i: u64) -> u64 {
+    if i >= 8192 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_rd0[i];
+}
+
+// g0_rd1[i], i checked against its 8192 elements.
+fn g0_rd1_at(i: u64) -> u64 {
+    if i >= 8192 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_rd1[i];
+}
+
+// g0_rdf[i], i checked against its 8192 elements.
+fn g0_rdf_at(i: u64) -> u64 {
+    if i >= 8192 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_rdf[i];
+}
+
+// g0_rds[i], i checked against its 8192 elements.
+fn g0_rds_at(i: u64) -> u64 {
+    if i >= 8192 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_rds[i];
+}
+
+// g0_rdv[i], i checked against its MAX_STATES elements.
+fn g0_rdv_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_rdv[i];
+}
+
+// g0_rg[i], i checked against its 16 elements.
+fn g0_rg_at(i: u64) -> u64 {
+    if i >= 16 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_rg[i];
+}
+
+// g0_rpo[i], i checked against its MAX_OPS elements.
+fn g0_rpo_at(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return g0_rpo[i];
+}
+
+// g0_rsv[i], i checked against its 345 elements.
+fn g0_rsv_at(i: u64) -> u64 {
+    if i >= 345 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_rsv[i];
+}
+
+// g0_sa[i], i checked against its MAX_STATES elements.
+fn g0_sa_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_sa[i];
+}
+
+// g0_sb[i], i checked against its MAX_STATES elements.
+fn g0_sb_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_sb[i];
+}
+
+// g0_scast[i], i checked against its MAX_STATES elements.
+fn g0_scast_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_scast[i];
+}
+
+// g0_sd[i], i checked against its MAX_STATES elements.
+fn g0_sd_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_sd[i];
+}
+
+// g0_sf[i], i checked against its MAX_STATES elements.
+fn g0_sf_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_sf[i];
+}
+
+// g0_shx[i], i checked against its 576 elements.
+fn g0_shx_at(i: u64) -> u64 {
+    if i >= 576 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_shx[i];
+}
+
+// g0_si[i], i checked against its MAX_STATES elements.
+fn g0_si_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_si[i];
+}
+
+// g0_sin[i], i checked against its MAX_STATES elements.
+fn g0_sin_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_sin[i];
+}
+
+// g0_sk[i], i checked against its MAX_STATES elements.
+fn g0_sk_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_sk[i];
+}
+
+// g0_slst[i], i checked against its MAX_STATES elements.
+fn g0_slst_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_slst[i];
+}
+
+// g0_sp[i], i checked against its MAX_STATES elements.
+fn g0_sp_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_sp[i];
+}
+
+// g0_sstr[i], i checked against its MAX_STATES elements.
+fn g0_sstr_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_sstr[i];
+}
+
+// g0_st[i], i checked against its MAX_STATES elements.
+fn g0_st_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_st[i];
+}
+
+// g0_sv[i], i checked against its MAX_STATES elements.
+fn g0_sv_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_sv[i];
+}
+
+// g0_svec[i], i checked against its MAX_STATES elements.
+fn g0_svec_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_svec[i];
+}
+
+// g0_sw[i], i checked against its MAX_STATES elements.
+fn g0_sw_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_sw[i];
+}
+
+// g0_vfo[i], i checked against its MAX_OPS elements.
+fn g0_vfo_at(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return g0_vfo[i];
+}
+
+// g0_wf[i], i checked against its 944 elements.
+fn g0_wf_at(i: u64) -> u64 {
+    if i >= 944 {
+        fail(K_LIMIT, 0);
+    }
+    return g0_wf[i];
+}
+
+// g0_ww[i], i checked against its MAX_STATES elements.
+fn g0_ww_at(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return g0_ww[i];
+}
+
+// g_err_e[i], i checked against its MAX_STMTS elements.
+fn g0_at_g_err_e(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return g_err_e[i];
+}
+
+// g_err_s[i], i checked against its MAX_STMTS elements.
+fn g0_at_g_err_s(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return g_err_s[i];
+}
+
+// g_req_k[i], i checked against its MAX_STMTS elements.
+fn g0_at_g_req_k(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return g_req_k[i];
+}
+
+// kn_k0[i], i checked against its MAX_KNODES elements.
+fn g0_at_kn_k0(i: u64) -> u64 {
+    if i >= MAX_KNODES {
+        fail(K_LIMIT, 0);
+    }
+    return kn_k0[i];
+}
+
+// kn_k1[i], i checked against its MAX_KNODES elements.
+fn g0_at_kn_k1(i: u64) -> u64 {
+    if i >= MAX_KNODES {
+        fail(K_LIMIT, 0);
+    }
+    return kn_k1[i];
+}
+
+// kn_st[i], i checked against its MAX_KNODES elements.
+fn g0_at_kn_st(i: u64) -> u64 {
+    if i >= MAX_KNODES {
+        fail(K_LIMIT, 0);
+    }
+    return kn_st[i];
+}
+
+// la_e[i], i checked against its MAX_ALL_LOCALS elements.
+fn g0_at_la_e(i: u64) -> u64 {
+    if i >= MAX_ALL_LOCALS {
+        fail(K_LIMIT, 0);
+    }
+    return la_e[i];
+}
+
+// la_s[i], i checked against its MAX_ALL_LOCALS elements.
+fn g0_at_la_s(i: u64) -> u64 {
+    if i >= MAX_ALL_LOCALS {
+        fail(K_LIMIT, 0);
+    }
+    return la_s[i];
+}
+
+// limb[i], i checked against its U_LIMBS elements.
+fn g0_at_limb(i: u64) -> u64 {
+    if i >= U_LIMBS {
+        fail(K_LIMIT, 0);
+    }
+    return limb[i];
+}
+
+// nd_end[i], i checked against its MAX_NODE elements.
+fn g0_at_nd_end(i: u64) -> u64 {
+    if i >= MAX_NODE {
+        fail(K_LIMIT, 0);
+    }
+    return nd_end[i];
+}
+
+// nd_t[i], i checked against its MAX_NODE elements.
+fn g0_at_nd_t(i: u64) -> u64 {
+    if i >= MAX_NODE {
+        fail(K_LIMIT, 0);
+    }
+    return nd_t[i];
+}
+
+// op_body[i], i checked against its MAX_OPS elements.
+fn g0_at_op_body(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return op_body[i];
+}
+
+// op_bt[i], i checked against its MAX_OPS elements.
+fn g0_at_op_bt(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return op_bt[i];
+}
+
+// op_e[i], i checked against its MAX_OPS elements.
+fn g0_at_op_e(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return op_e[i];
+}
+
+// op_l0[i], i checked against its MAX_OPS elements.
+fn g0_at_op_l0(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return op_l0[i];
+}
+
+// op_nl[i], i checked against its MAX_OPS elements.
+fn g0_at_op_nl(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return op_nl[i];
+}
+
+// op_np[i], i checked against its MAX_OPS elements.
+fn g0_at_op_np(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return op_np[i];
+}
+
+// op_p0[i], i checked against its MAX_OPS elements.
+fn g0_at_op_p0(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return op_p0[i];
+}
+
+// op_s[i], i checked against its MAX_OPS elements.
+fn g0_at_op_s(i: u64) -> u64 {
+    if i >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return op_s[i];
+}
+
+// pa_alen[i], i checked against its MAX_ALL_PARAMS elements.
+fn g0_at_pa_alen(i: u64) -> u64 {
+    if i >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_alen[i];
+}
+
+// pa_e[i], i checked against its MAX_ALL_PARAMS elements.
+fn g0_at_pa_e(i: u64) -> u64 {
+    if i >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_e[i];
+}
+
+// pa_role[i], i checked against its MAX_ALL_PARAMS elements.
+fn g0_at_pa_role(i: u64) -> u64 {
+    if i >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_role[i];
+}
+
+// pa_s[i], i checked against its MAX_ALL_PARAMS elements.
+fn g0_at_pa_s(i: u64) -> u64 {
+    if i >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_s[i];
+}
+
+// pa_ty[i], i checked against its MAX_ALL_PARAMS elements.
+fn g0_at_pa_ty(i: u64) -> u64 {
+    if i >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_ty[i];
+}
+
+// s_a[i], i checked against its MAX_STMTS elements.
+fn g0_at_s_a(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return s_a[i];
+}
+
+// s_b[i], i checked against its MAX_STMTS elements.
+fn g0_at_s_b(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return s_b[i];
+}
+
+// s_c[i], i checked against its MAX_STMTS elements.
+fn g0_at_s_c(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return s_c[i];
+}
+
+// s_d[i], i checked against its MAX_STMTS elements.
+fn g0_at_s_d(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return s_d[i];
+}
+
+// s_e[i], i checked against its MAX_STMTS elements.
+fn g0_at_s_e(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return s_e[i];
+}
+
+// s_f[i], i checked against its MAX_STMTS elements.
+fn g0_at_s_f(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return s_f[i];
+}
+
+// s_line[i], i checked against its MAX_STMTS elements.
+fn g0_at_s_line(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return s_line[i];
+}
+
+// s_next[i], i checked against its MAX_STMTS elements.
+fn g0_at_s_next(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return s_next[i];
+}
+
+// s_wh[i], i checked against its MAX_STMTS elements.
+fn g0_at_s_wh(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return s_wh[i];
+}
+
+// s_wn[i], i checked against its MAX_STMTS elements.
+fn g0_at_s_wn(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return s_wn[i];
+}
+
+// sk[i], i checked against its MAX_STMTS elements.
+fn g0_at_sk(i: u64) -> u64 {
+    if i >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    return sk[i];
+}
+
+// src[i], i checked against its MAX_SRC elements.
+fn g0_at_src(i: u64) -> u64 {
+    if i >= MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
+    return src[i];
+}
+
+// st_addr[i], i checked against its MAX_STATES elements.
+fn g0_at_st_addr(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return st_addr[i];
+}
+
+// st_b32[i], i checked against its MAX_STATES elements.
+fn g0_at_st_b32(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return st_b32[i];
+}
+
+// st_bool[i], i checked against its MAX_STATES elements.
+fn g0_at_st_bool(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return st_bool[i];
+}
+
+// st_e[i], i checked against its MAX_STATES elements.
+fn g0_at_st_e(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return st_e[i];
+}
+
+// st_ext[i], i checked against its MAX_STATES elements.
+fn g0_at_st_ext(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return st_ext[i];
+}
+
+// st_k0ty[i], i checked against its MAX_STATES elements.
+fn g0_at_st_k0ty(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return st_k0ty[i];
+}
+
+// st_kind[i], i checked against its MAX_STATES elements.
+fn g0_at_st_kind(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return st_kind[i];
+}
+
+// st_s[i], i checked against its MAX_STATES elements.
+fn g0_at_st_s(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return st_s[i];
+}
+
+// st_u128[i], i checked against its MAX_STATES elements.
+fn g0_at_st_u128(i: u64) -> u64 {
+    if i >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return st_u128[i];
+}
+
+// tk_e[i], i checked against its MAX_TOKS elements.
+fn g0_at_tk_e(i: u64) -> u64 {
+    if i >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    return tk_e[i];
+}
+
+// tk_s[i], i checked against its MAX_TOKS elements.
+fn g0_at_tk_s(i: u64) -> u64 {
+    if i >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    return tk_s[i];
+}
+
+// tk_tag[i], i checked against its MAX_TOKS elements.
+fn g0_at_tk_tag(i: u64) -> u64 {
+    if i >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    return tk_tag[i];
+}
+
+// ---- checked arithmetic (gen0's own counts, offsets and widths stay far
+// below 2^32 in any program the parser holds; past that gen0 stops, as the
+// trap on a wrap would) ----
+const G0_BIG = 4294967296;
+
+fn g0_add(a: u64, b: u64) -> u64 {
+    if a >= G0_BIG || b >= G0_BIG {
+        fail(K_LIMIT, 0);
+    }
+    return a + b;
+}
+
+fn g0_sub(a: u64, b: u64) -> u64 {
+    if b > a {
+        fail(K_LIMIT, 0);
+    }
+    return a - b;
+}
+
+fn g0_mul(a: u64, b: u64) -> u64 {
+    if a >= G0_BIG || b >= G0_BIG {
+        fail(K_LIMIT, 0);
+    }
+    return a * b;
+}
+
+fn g0_div(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        fail(K_LIMIT, 0);
+    }
+    return a / b;
+}
+
+fn g0_mod(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        fail(K_LIMIT, 0);
+    }
+    return a % b;
 }
