@@ -3863,7 +3863,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
 @pre(s < VT_N) @span(parent, 32) fn pr_fx_load(s: u64, parent: u64) -> u64 {
     pr_fx_ps = 0;
     if vt_st[s] == VT_VALID { return 1; }
-    vtx_state_abort();
+    state_abort();
     let at = parent;
     if vt_have_tip == 1 && mem_eq(parent, bufaddr(vt_tip), 32) == 1 { at = bufaddr(vt_tip); }
     let h = pr_fxm();

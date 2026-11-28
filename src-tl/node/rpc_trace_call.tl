@@ -17,10 +17,6 @@
 var rn_dtCall: [u8; 16] = "debug_traceCall";
 var rn_trCall: [u8; 16] = "trace_call";
 
-// The callees in files that are not checked yet, wrapped one each.
-@trusted("node/rpc.tl's rh_goto (@legacy, not checked yet)") fn trcl_rh_goto(s: u64, b: u64) -> u64 { return rh_goto(s, b); }
-@trusted("node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0") fn trc_emsg_inv() -> u64 { return rq_eq(rpc_emsg, rpc_emsg_n, rm_inv); }
-
 // node/rpc_call.tl's hooks around a traced run.
 fn rc_tr_begin() -> u64 {
     trp_init();
@@ -80,7 +76,7 @@ fn trc_block(i: u64, nf: u64) -> u64 {
         return trc_nf(nf);
     }
     if rpc_sel_num != rs_head {
-        return trcl_rh_goto(s, rpc_sel_num);       // node/rpc.tl's historical state
+        return rh_goto(s, rpc_sel_num);       // node/rpc.tl's historical state
     }
     return 0;
 }
@@ -547,7 +543,7 @@ var trc_parse_only: u64;
     }
     if trc_parse_only == 1 {
         // the params' serde pass: the call object's own errors only
-        if rc_parse(co, cn) != 0 && rpc_ecode == 32602 && trc_emsg_inv() == 1 {
+        if rc_parse(co, cn) != 0 && rpc_ecode == 32602 && rpc_emsg_is_inv() == 1 {
             return 1;
         }
         return 0;

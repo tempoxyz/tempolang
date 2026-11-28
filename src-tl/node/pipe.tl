@@ -519,7 +519,7 @@ fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
         if pp_lc[q] == 0 {
             pp_st_drop(num);
         }
-        vtx_state_abort();
+        state_abort();
         vtx_ovl_drop(bufaddr(pp_dg) + 32 * q);
         pp_vt_forget(bufaddr(pp_dg) + 32 * q);
         vt_rewind();
@@ -559,7 +559,7 @@ fn pp_attach(p: Posted) -> Attached {
     }
     pp_last_wait_us = wsub(imp_now_us(), t0);
     if e != 0 {
-        vtx_state_abort();
+        state_abort();
         vtx_ovl_drop(bufaddr(pp_dg) + 32 * q);
         pp_vt_forget(bufaddr(pp_dg) + 32 * q);
         return 0;
@@ -611,7 +611,7 @@ fn pp_attach(p: Posted) -> Attached {
     }
     pp_last_seal_us = wsub(imp_now_us(), t0);
     if ok == 0 {
-        vtx_state_abort();
+        state_abort();
         vtx_ovl_drop(dq);
         pp_vt_forget(dq);
         return 0;
@@ -680,7 +680,7 @@ fn pp_drop_p(p: Posted) -> u64 {
     if pp_lc[q] == 0 {
         pp_st_drop(pp_nm[q]);
     }
-    vtx_state_abort();
+    state_abort();
     vtx_ovl_drop(d);
     pp_vt_forget(d);
     pp_n_drop = wadd(pp_n_drop, 1);

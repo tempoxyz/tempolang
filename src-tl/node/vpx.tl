@@ -470,7 +470,7 @@ fn vpx_idle() -> u64 {
     if nh > 0 {
         mem_copy(vpx_sl(py, VPX_BUF, 24 + pad, 21 * nh), imp_hint, 21 * nh);
     }
-    if vpl_sf_ml_op(4, d, pd, vt_num[s], py, pn) == 0 {
+    if sf_ml_op(4, d, pd, vt_num[s], py, pn) == 0 {
         vpx_stop();
         vpx_restarts = wadd(vpx_restarts, 1);
         return 0;
@@ -525,7 +525,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
         vtx_ovl_drop(0);
         return 1;
     }
-    if vpl_ovl_load(vpx_bufp(), wn) != IF_OK || vtx_ovl_seal(vpx_at(e, VPX_HDR, 16)) != IF_OK {
+    if ovl_load(vpx_bufp(), wn) != IF_OK || vtx_ovl_seal(vpx_at(e, VPX_HDR, 16)) != IF_OK {
         vtx_ovl_drop(0);
         return 1;
     }
@@ -779,8 +779,6 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
 }
 
 // ---- calls into files not checked yet ----
-@trusted("node/state_full.tl's ovl_load (@legacy, not checked yet)") fn vpl_ovl_load(p: u64, n: u64) -> u64 { return ovl_load(p, n); }
-@trusted("node/state_full.tl's state_begin_block (@legacy, not checked yet)") fn vpl_state_begin_block(number: u64, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
-@trusted("node/state_full.tl's sf_ml_op (@legacy, not checked yet)") fn vpl_sf_ml_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return sf_ml_op(op, d32, par32, num, src, wn); }
+@trusted("the state front's state_begin_block with parent root 0 (none), which its @span(parent_root32, 32) cannot state") fn vpl_state_begin_block(number: u64, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
 fn vpl_imp_px_pdone(w: u64) -> u64 { return imp_px_pdone(w); }
 fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }

@@ -40,7 +40,6 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
 @trusted("node/val_rpc.tl's spv_rput (@legacy, not checked yet)") fn spvl_spv_rput(base: u64, cap: u64, cw: u64, cr: u64, typ: u64, a: u64, an: u64, b: u64, bn: u64) -> u64 { return spv_rput(base, cap, cw, cr, typ, a, an, b, bn); }
 @trusted("node/val_rpc.tl's spv_rget (@legacy, not checked yet)") fn spvl_spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 { return spv_rget(base, cap, cw, cr, dst, dcap); }
 @trusted("node/val_rpc.tl's spv_take_block (@legacy, not checked yet)") fn spvl_spv_take_block(q: u64) -> u64 { return spv_take_block(q); }
-@trusted("node/state_full.tl's ovl_ws_apply (@legacy, not checked yet)") fn spvl_ovl_ws_apply(p: u64, n: u64) -> u64 { return ovl_ws_apply(p, n); }
 @trusted("node/rpc_workers.tl's rfr_start (@legacy, not checked yet)") fn spvl_rfr_start(k: u64) -> u64 { return rfr_start(k); }
 
 // The shared words, the record payload buffer and the state record header
@@ -275,7 +274,7 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
         af_gen = wadd(af_gen, 1);    // node/adm_fast.tl's per-head facts are stale
         if vpl_state_begin_block(load64(e + 80), 0) != IF_OK {
             bad = 1;
-        } else if spvl_ovl_ws_apply(spv_sb, pn) != IF_OK {
+        } else if ovl_ws_apply(mem_sl(spv_sbp(), SPV_SB, 0, pn), pn) != IF_OK {
             bad = 1;
         }
         state_par_settle();

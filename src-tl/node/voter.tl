@@ -237,8 +237,6 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 @total fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
 @trusted("node/val_rpc.tl's vt_committed (@legacy, not checked yet)") @effect(final) fn vtx_committed(s: u64) -> u64 { return vt_committed(s); }
-@trusted("the state front's state_abort: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build") fn vtx_state_abort() -> u64 { return state_abort(); }
-@trusted("the state front's state_commit: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build") fn vtx_state_commit() -> u64 { return state_commit(); }
 @trusted("the state backend's ovl_has for node/vpx.tl and node/pipe.tl: d32 is 32 bytes (vpx_vdig, vpx_vpar and pp_dg slot digests, which carry no span)") fn vtx_ovl_has(d32: u64) -> u64 { return ovl_has(d32); }
 @trusted("the state backend's ovl_open for node/vpx.tl: d32 is 0 (the committed head) or 32 bytes") fn vtx_ovl_open(d32: u64) -> u64 { return ovl_open(d32); }
 @trusted("the state backend's ovl_seal for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest)") fn vtx_ovl_seal(d32: u64) -> u64 { return ovl_seal(d32); }
@@ -875,7 +873,7 @@ fn vt_rewind_rec() -> u64 {
 }
 
 @grant(decode) fn vt_rewind_to(rec: u64) -> u64 {
-    vtx_state_abort();
+    state_abort();
     ovl_home();
     if vt_have_tip == 0 {
         imp_have_parent = 0;
@@ -1639,7 +1637,7 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
         while k > 0 && ovl_has(vt_dg(vt_link(k - 1))) == 0 fuel VT_DEPTH {
             k = k - 1;
         }
-        vtx_state_abort();
+        state_abort();
         q = vt_nv(2, q);
         let op = 0;
         if k > 0 {
@@ -1879,7 +1877,7 @@ fn vt_prune() -> u64 {
     vt_tip_ms = imp_ms(fld(0, 0));
     mem_copy(bufaddr(vt_tip), bufaddr(imp_hash), 32);
     vt_have_tip = 1;
-    vtx_state_commit();
+    state_commit();
     ovl_head(bufaddr(vt_tip));
     imp_advance(0);
     return 0;
@@ -2094,7 +2092,7 @@ var vt_rxh: [u8; 24];
         if kept == 0 && (rx == 1 || ovl_has(d) == 0) {
             // on the committed state: kept again when it had no overlay
             // (none was free), else executed for its receipts only
-            vtx_state_abort();
+            state_abort();
             if ovl_open(bufaddr(vt_tip)) != IF_OK {
                 e = U_CAP;
             } else {
@@ -2107,7 +2105,7 @@ var vt_rxh: [u8; 24];
             if e == 0 && ovl_has(d) == 0 && ovl_seal(d) != IF_OK {
                 e = U_CAP;
             }
-            vtx_state_abort();
+            state_abort();
         }
         if e == 0 && ovl_commit(d) != IF_OK {
             e = U_CAP;
@@ -2189,7 +2187,7 @@ var vt_rxh: [u8; 24];
         mp_tr_num = vt_num[c];
         mp_hx_for(bufaddr(vt_dig) + c * 32);
         mp_seen(0);
-        vtx_state_commit();
+        state_commit();
         vt_set_tip(c);
         vt_mark_ok(c);
         vt_n_final = wadd(vt_n_final, 1);

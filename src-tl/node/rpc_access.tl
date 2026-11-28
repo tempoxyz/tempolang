@@ -320,9 +320,6 @@ fn ra_write(used: u64, err: u64) -> u64 {
 var ra_m1: [u8; 48] = "ErrorObject { code: ServerError(3), message: ";
 var ra_m2: [u8; 32] = ", data: Some(RawValue(";
 var ra_m3: [u8; 8] = ")) }";
-// node/rpc.tl's head-state positioning, wrapped (not checked yet).
-@trusted("node/rpc.tl's rpc_head_state (@legacy, not checked yet): positions the state at request param i's block") fn rcl_head_state(i: u64) -> u64 { return rpc_head_state(i); }
-
 var ra_bufb: [u8; 65536];
 fn ra_err_msg(k: u64, gl: u64) -> u64 {
     if k != RC_REVERT {
@@ -461,7 +458,7 @@ fn m_create_access_list() -> u64 {
             return 1;
         }
     }
-    if rcl_head_state(1) != 0 {
+    if rpc_head_state(1) != 0 {
         return 1;
     }
     return rpc_create_access_list(rq_param(0, n0), n0);

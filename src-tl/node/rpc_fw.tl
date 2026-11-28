@@ -170,7 +170,7 @@ fn fw_nofile() -> u64 {
 // how many (rfr_main 1: the validator serves the request; rfr_again 1: the
 // ring had no room; rfr_ci its calls); ph 2 answers it into rj from the
 // entries from a on (b 1: every call was staged).
-fn fw_rpc(ph: u64, a: u64, b: u64, p: u64, n: u64) -> u64 {
+@span(p, n) fn fw_rpc(ph: u64, a: u64, b: u64, p: u64, n: u64) -> u64 {
     rfr_ph = ph;
     rfr_base = a;
     rfr_room = b;
@@ -180,7 +180,7 @@ fn fw_rpc(ph: u64, a: u64, b: u64, p: u64, n: u64) -> u64 {
     rfr_ci = 0;
     rfr_main = 0;
     rfr_again = 0;
-    rw_rpc_handle(p, n);
+    rpc_handle(p, n);
     rfr_ph = 0;
     return rfr_ns;
 }

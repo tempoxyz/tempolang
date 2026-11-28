@@ -39,6 +39,17 @@ const RS_NONE = 18446744073709551615;
 const RS_F_RCPT = 1;         // receipts recorded (executed)
 const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 
+// The calls into still-@legacy files, each a one-line audited forwarder:
+// node/rpc_pool.tl (the follower's pool), node/rpc_workers.tl (the front's
+// forwarded requests) and, in the validator build, node/val_rpc.tl.
+@trusted("node/rpc_pool.tl's rpool_on_block (@legacy, not checked yet): drops the pool's mined transactions after a stored block") fn rpl_on_block() -> u64 { return rpool_on_block(); }
+@trusted("node/rpc_pool.tl's rpool_tx_by_hash (@legacy, not checked yet): h32 is rs_tmp, 256 bytes") fn rpl_tx_by_hash(h32: u64) -> u64 { return rpool_tx_by_hash(h32); }
+@trusted("node/rpc_pool.tl's rpool_pending_nonce (@legacy, not checked yet): a20 is rpc_a20, 32 bytes") fn rpl_pending_nonce(a20: u64, n: u64) -> u64 { return rpool_pending_nonce(a20, n); }
+@trusted("node/rpc_pool.tl's rpool_prefetch (@legacy, not checked yet): a..e lies in the request rpc_handle was given") fn rpl_prefetch(a: u64, e: u64) -> u64 { return rpool_prefetch(a, e); }
+@trusted("node/rpc_pool.tl's rpc_pool dispatcher (@legacy, not checked yet): m is the request's method, mn <= 65536 bytes") fn rpl_pool(m: u64, mn: u64) -> u64 { return rpc_pool(m, mn); }
+@trusted("node/rpc_workers.tl's rfr_dispatch (@legacy, not checked yet): a validator's front worker; m is the request's method, mn <= 65536 bytes") fn rpl_rfr_dispatch(m: u64, mn: u64) -> u64 { return rfr_dispatch(m, mn); }
+@trusted("node/val_rpc.tl's pl_sink_more in the validator build (@legacy, not checked yet; node/rpc_sink_none.tl's elsewhere): m is the request's method, mn <= 65536 bytes") fn rpl_sink_more(m: u64, mn: u64) -> u64 { return pl_sink_more(m, mn); }
+
 var rs_mem: u64;
 var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size; at most RS_MAX)
 var rs_head_off: u64;        // next write offset
@@ -194,7 +205,7 @@ var rs_pn_save: u64;
 // After the follower imported (or failed) a block from raw..raw+n, with its
 // finalization certificate (cert, certlen; 0 when it came without one):
 // store it.
-fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
+@span(p, n, cert, certlen) fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     if rpc_on == 0 {
         return 0;
     }
@@ -207,9 +218,17 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     let hdr = fld(root, 0);
     let num = imp_u(hdr, I_NUMBER);
     let txs = fld(root, B_TXS);
+    if txs >= POOL {
+        rs_pool_release();
+        return 0; // never: fld gives a pool index
+    }
     let ntx = pl[txs];
+    if ntx > IMP_MAX_TX {
+        rs_pool_release();
+        return 0; // never: a decoded block holds at most IMP_MAX_TX transactions
+    }
     let rc = 0;
-    if imp_kept_num == num + 1 && imp_kept_n == ntx && imp_kept_over == 0 && imp_exec_reached >= 2 {
+    if imp_kept_num == wadd(num, 1) && imp_kept_n == ntx && imp_kept_over == 0 && imp_exec_reached >= 2 {
         rc = RS_F_RCPT;
         if imp_exec_reached == 3 {
             rc = RS_F_RCPT | RS_F_ROOTS;
@@ -219,15 +238,20 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     if rc != 0 {
         logs_n = imp_kept_used;
     }
+    if logs_n > IMP_KEPT_CAP || imp_kept == 0 || imp_kept_logs == 0 {
+        rs_pool_release();
+        return 0; // never: the kept logs fit IMP_KEPT_CAP, rpc_init maps both
+    }
     // the stored block again (a fetcher re-sending from an ancestor):
     // nothing changed, as reth sends nothing for a block already canonical
     imp_seal(root);
     let ss = num % RS_SLOTS;
-    if rs_have == 1 && num <= rs_head && rs_num[ss] == num + 1 && mem_eq(rs_rec(ss) + 32, bufaddr(imp_hash), 32) == 1 && (rc == 0 || (load64(rs_rec(ss) + 24) & RS_F_RCPT) != 0) {
+    if rs_have == 1 && num <= rs_head && rs_num[ss] == wadd(num, 1) && mem_eq(rs_rec(ss) + 32, bufaddr(imp_hash), 32) == 1 && (rc == 0 || (load64(rs_rec(ss) + 24) & RS_F_RCPT) != 0) {
         rs_pool_release();
         return 0;
     }
-    let total = RS_HDR + ntx * RS_TX + n + logs_n + certlen;
+    let lgo = RS_HDR + ntx * RS_TX + n;
+    let total = lgo + logs_n + certlen;
     let o = rs_alloc(total);
     if o == RS_NONE {
         rs_pool_release();
@@ -236,71 +260,89 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     // a reorg or a re-sent block: drop it and everything above it
     if rs_have == 1 && num <= rs_head {
         rws_on_reorg(num, rs_head);
-        rjm_reorgs = rjm_reorgs + 1;
+        rjm_reorgs = wadd(rjm_reorgs, 1);
         let m = num;
-        while m <= rs_head fuel RS_SLOTS {
+        let c = 0;
+        while m <= rs_head && c < RS_SLOTS fuel RS_SLOTS {
             let ds = m % RS_SLOTS;
-            if rs_num[ds] == m + 1 {
+            if rs_num[ds] == wadd(m, 1) {
                 rs_num[ds] = 0;
                 rjc_drop(ds);
             }
-            m = m + 1;
+            m = wadd(m, 1);
+            c = c + 1;
         }
     }
     let s = num % RS_SLOTS;
-    let rec = rs_mem + o;
+    if rs_mem == 0 {
+        rs_pool_release();
+        return 0; // never: rpc_init maps it
+    }
+    // the record: o..o + total of the ring (rs_alloc keeps it inside; halts otherwise)
+    let rec = mem_sl(rs_mem, RS_MAX, o, total);
     store64(rec, num);
     store64(rec + 8, ntx);
     store64(rec + 16, n);
     store64(rec + 24, rc);
     imp_seal(root);
     mem_copy(rec + 32, bufaddr(imp_hash), 32);
-    let raw2 = rec + RS_HDR + ntx * RS_TX;
+    let raw2 = mem_sl(rec, total, RS_HDR + ntx * RS_TX, n);
     mem_copy(raw2, p, n);
-    let lg = raw2 + n;
     if rc != 0 {
-        mem_copy(lg, imp_kept_logs, logs_n);
+        mem_copy(mem_sl(rec, total, lgo, logs_n), imp_kept_logs, logs_n);
     }
-    store64(rec + 64, (lg - rec) + logs_n);
+    store64(rec + 64, lgo + logs_n);
     store64(rec + 72, certlen);
     if certlen > 0 {
-        mem_copy(lg + logs_n, cert, certlen);
+        mem_copy(mem_sl(rec, total, lgo + logs_n, certlen), cert, certlen);
     }
     // decode again over the stored copy so spans point into the record
     rs_pool_release();
     rs_pool_mark();
     root = rs_decode(raw2, n);
     txs = fld(root, B_TXS);
+    if txs >= POOL {
+        rs_pool_release();
+        return 0; // never: the stored copy decodes as the block did
+    }
     let k = 0;
-    while k < ntx fuel IMP_MAX_TX {
-        let t = pv[txs] + k;
-        let e = rec + RS_HDR + k * RS_TX;
+    while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        let t = wadd(pv[txs], k);
+        if t >= POOL {
+            break; // never: the block's tx slots
+        }
+        let e = mem_sl(rec, total, RS_HDR + k * RS_TX, RS_TX);
         let i = 0;
         while i < RS_TX fuel RS_TX {
             store8(e + i, 0);
             i = i + 1;
         }
         rs_tx_hash(t, e + 32);
-        if rc != 0 {
+        if rc != 0 && imp_kept != 0 {
             // the follower recovered the senders while executing
+            let kr = mem_sl(imp_kept, IMP_MAX_TX * 32, k * 32, 32);
             mem_copy(e, imp_senders + k * 32, 20);
-            let kr = imp_kept + k * 32;
             store64(e + 88, load64(kr));
             store64(e + 96, load64(kr + 8));
             store64(e + 104, load64(kr + 16));
-            store64(e + 112, (lg - rec) + load64(kr + 24));
+            store64(e + 112, wadd(lgo, load64(kr + 24)));
             let le = logs_n;
             if k + 1 < ntx {
-                le = load64(kr + 32 + 24);
+                le = load64(mem_sl(imp_kept, IMP_MAX_TX * 32, (k + 1) * 32, 32) + 24);
             }
-            store64(e + 120, le - load64(kr + 24));
+            store64(e + 120, wsub(le, load64(kr + 24)));
         } else {
             recover_sender(t, e);
         }
         mem_copy(e + 64, e, 20);
-        if TxType(po[t]) == TxType.Tempo && pp[fld(pv[t], T_FEE_PAYER)] == 1 {
-            if tx_fee_payer_hash(t, e, rs_tmp) == 0 {
-                secp256k1_recover(rs_tmp, sh_recid, sh_r, sh_s, e + 64);
+        if TxType(po[t]) == TxType.Tempo {
+            let fp = fld(pv[t], T_FEE_PAYER);
+            if fp < POOL && pp[fp] == 1 {
+                if rs_tmp != 0 && tx_fee_payer_hash(t, e, rs_tmp) == 0 {
+                    if rs_tmp != 0 && sh_r != 0 && sh_s != 0 {
+                        secp256k1_recover(rs_tmp, sh_recid, sh_r, sh_s, e + 64);
+                    }
+                }
             }
         }
         rs_tx_put(e + 32, num, k);
@@ -308,15 +350,15 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     }
     rs_pool_release();
     rjc_drop(s);
-    rs_num[s] = num + 1;
+    rs_num[s] = wadd(num, 1);
     rs_off[s] = o;
     rs_len[s] = total;
     rs_fifo_push(s, o);
     rs_ht_put(rec + 32, num);
     rs_head = num;
     rs_have = 1;
-    rpc_n_blocks = rpc_n_blocks + 1;
-    rpool_on_block();
+    rpc_n_blocks = wadd(rpc_n_blocks, 1);
+    rpl_on_block();
     rws_on_block(s);
     return 0;
 }
@@ -339,6 +381,31 @@ const RPC_EDATA_CAP = 16777216;
         rpc_edata = nd_mmap(RPC_EDATA_CAP);
     }
     return 0;
+}
+
+// The error message and data buffers (rpc_err_init maps both before any
+// request; halts on 0).
+@total @span(return, 4096) fn rpc_emsg_mem() -> u64 {
+    if rpc_emsg == 0 {
+        rt_fatal(99);
+    }
+    return mem_sl(rpc_emsg, 4096, 0, 4096);
+}
+
+@total @span(return, RPC_EDATA_CAP) fn rpc_edata_mem() -> u64 {
+    if rpc_edata == 0 {
+        rt_fatal(99);
+    }
+    return mem_sl(rpc_edata, RPC_EDATA_CAP, 0, RPC_EDATA_CAP);
+}
+
+// Whether the error message is "Invalid params" (0 before any error).
+@total fn rpc_emsg_is_inv() -> u64 {
+    let en = rpc_emsg_n;
+    if rpc_emsg == 0 || en > 4096 {
+        return 0;
+    }
+    return rq_eq(mem_sl(rpc_emsg, 4096, 0, en), en, rm_inv);
 }
 
 @total @span(a, n) fn rpc_fail_buf(neg: u64, code: u64, a: u64, n: u64) -> u64 {
@@ -841,7 +908,7 @@ var rpc_to20b: [u8; 32];
     return rj_qty(load64(rs_rec(s) + 8));
 }
 
-fn m_uncles_by(by_hash: u64) -> u64 {
+@total fn m_uncles_by(by_hash: u64) -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
@@ -857,7 +924,12 @@ fn m_uncles_by(by_hash: u64) -> u64 {
         rs_pool_release();
         return rj_null();
     }
-    rj_qty(pl[fld(rpc_root, B_OMMERS)]);
+    let om = fld(rpc_root, B_OMMERS);
+    if om >= POOL {
+        rs_pool_release();
+        return rj_null(); // never: fld gives a pool index
+    }
+    rj_qty(pl[om]);
     rs_pool_release();
     return 0;
 }
@@ -882,12 +954,19 @@ fn m_tx_by_hash() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 32) != 32 {
+    if rs_tmp == 0 {
+        return rpc_inv(); // never: rpc_init maps it
+    }
+    let n0 = rpc_pl[0];
+    if rq_hex(rq_param(0, n0), n0, rs_tmp, 32) != 32 {
         return rpc_inv();
     }
-    let s = rs_tx_by_hash(rs_tmp);
+    if rs_tmp == 0 {
+        return rpc_inv(); // never: rpc_init maps it
+    }
+    let s = rs_tx_by_hash(mem_sl(rs_tmp, 256, 0, 32));
     if s == RS_NONE {
-        if rpool_tx_by_hash(rs_tmp) == 1 {
+        if rpl_tx_by_hash(rs_tmp) == 1 {
             return 0;
         }
         return rj_null();
@@ -895,7 +974,7 @@ fn m_tx_by_hash() -> u64 {
     return rpc_tx_at(s, rs_found_idx);
 }
 
-fn m_tx_by_idx(by_hash: u64) -> u64 {
+@total fn m_tx_by_idx(by_hash: u64) -> u64 {
     if rpc_np < 2 {
         return rpc_inv();
     }
@@ -903,7 +982,8 @@ fn m_tx_by_idx(by_hash: u64) -> u64 {
     if rpc_bad == 1 {
         return rpc_inv();
     }
-    let k = rq_qty(rq_param(1, rpc_pl[1]), rpc_pl[1]);
+    let n1 = rpc_pl[1];
+    let k = rq_qty(rq_param(1, n1), n1);
     if rq_bad == 1 {
         return rpc_inv();
     }
@@ -913,14 +993,21 @@ fn m_tx_by_idx(by_hash: u64) -> u64 {
     return rpc_tx_at(s, k);
 }
 
-fn m_receipt() -> u64 {
+@total fn m_receipt() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 32) != 32 {
+    if rs_tmp == 0 {
+        return rpc_inv(); // never: rpc_init maps it
+    }
+    let n0 = rpc_pl[0];
+    if rq_hex(rq_param(0, n0), n0, rs_tmp, 32) != 32 {
         return rpc_inv();
     }
-    let s = rs_tx_by_hash(rs_tmp);
+    if rs_tmp == 0 {
+        return rpc_inv(); // never: rpc_init maps it
+    }
+    let s = rs_tx_by_hash(mem_sl(rs_tmp, 256, 0, 32));
     if s == RS_NONE {
         return rj_null();
     }
@@ -941,16 +1028,17 @@ fn m_receipt() -> u64 {
     return 0;
 }
 
-fn m_block_receipts() -> u64 {
+@total fn m_block_receipts() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
     let s = 0;
-    if rpc_pl[0] == 68 && load8(rq_param(0, rpc_pl[0]) + 1) == '0' {
+    let n0 = rpc_pl[0];
+    if n0 == 68 && load8(rq_param(0, n0) + 1) == '0' {
         // a bare block hash
-        s = rpc_sel_hashv(rq_param(0, rpc_pl[0]), rpc_pl[0]);
+        s = rpc_sel_hashv(rq_param(0, n0), n0);
     } else {
-        s = rpc_sel_tag(rq_param(0, rpc_pl[0]), rpc_pl[0]);
+        s = rpc_sel_tag(rq_param(0, n0), n0);
     }
     if rpc_bad == 1 {
         return rpc_inv();
@@ -973,9 +1061,9 @@ fn m_block_receipts() -> u64 {
     let ntx = load64(rpc_hdr() + 8);
     let li = 0;
     let k = 0;
-    while k < ntx fuel IMP_MAX_TX {
+    while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
         rpc_receipt_json(k, li);
-        li = li + rpc_logs_of(k);
+        li = wadd(li, rpc_logs_of(k));
         k = k + 1;
     }
     rj_end_arr();
@@ -1291,17 +1379,22 @@ fn m_logs() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if load8(rq_param(0, rpc_pl[0])) != '{' {
+    let n0 = rpc_pl[0];
+    let o = rq_param(0, n0);
+    if n0 == 0 || load8(o) != '{' {
         return rpc_inv();
     }
-    let o = rq_param(0, rpc_pl[0]);
-    let oe = o + rpc_pl[0];
-    if rpc_filter(rq_param(0, rpc_pl[0]), rpc_pl[0]) != 0 {
+    if rpc_filter(o, n0) != 0 {
         return rpc_inv();
     }
     rjc_logs_begin();
-    if rq_get(o, oe - o, rk_blockHash) == 1 {
-        let s = rpc_sel_hashv(rq_vo, rq_vn);
+    if rq_get(o, n0, rk_blockHash) == 1 {
+        let ho = rq_voff;
+        let hn = rq_vn;
+        if ho > n0 || hn > n0 - ho {
+            return rpc_inv(); // never: rq_get's value lies in o
+        }
+        let s = rpc_sel_hashv(mem_sl(o, n0, ho, hn), hn);
         if rpc_bad == 1 {
             return rpc_inv();
         }
@@ -1322,15 +1415,25 @@ fn m_logs() -> u64 {
     }
     let from = rs_head;
     let to = rs_head;
-    if rq_get(o, oe - o, rk_fromBlock) == 1 {
-        rpc_sel_tag(rq_vo, rq_vn);
+    if rq_get(o, n0, rk_fromBlock) == 1 {
+        let fo = rq_voff;
+        let fln = rq_vn;
+        if fo > n0 || fln > n0 - fo {
+            return rpc_inv(); // never: rq_get's value lies in o
+        }
+        rpc_sel_tag(mem_sl(o, n0, fo, fln), fln);
         if rpc_bad == 1 {
             return rpc_inv();
         }
         from = rpc_sel_num;
     }
-    if rq_get(o, oe - o, rk_toBlock) == 1 {
-        rpc_sel_tag(rq_vo, rq_vn);
+    if rq_get(o, n0, rk_toBlock) == 1 {
+        let tof = rq_voff;
+        let tn = rq_vn;
+        if tof > n0 || tn > n0 - tof {
+            return rpc_inv(); // never: rq_get's value lies in o
+        }
+        rpc_sel_tag(mem_sl(o, n0, tof, tn), tn);
         if rpc_bad == 1 {
             return rpc_inv();
         }
@@ -1347,19 +1450,21 @@ fn m_logs() -> u64 {
         rj_end_arr();
         return 0;
     }
-    if to - from > RPC_MAX_RANGE {
+    if wsub(to, from) > RPC_MAX_RANGE {
         return rpc_fail(1, 32602, rm_badrange, 32);
     }
     rj_arr();
     let b = from;
-    while b <= to fuel 100001 {
+    let c = 0;
+    while b <= to && c <= RPC_MAX_RANGE fuel 100001 {
         let s = rs_slot(b);
         if s != RS_NONE {
             if rjc_logs(s) == 0 {
                 rpc_logs_block(s);
             }
         }
-        b = b + 1;
+        b = wadd(b, 1);
+        c = c + 1;
     }
     rj_end_arr();
     return 0;
@@ -1369,7 +1474,7 @@ fn m_logs() -> u64 {
 var rpc_native_dec: [u8; 80] = "4242424242424242424242424242424242424242424242424242424242424242424242424242";
 var rpc_nat_w: [u8; 32];
 var rpc_nat_ok: u64;
-fn rpc_native_word() -> u64 {
+@total fn rpc_native_word() -> u64 {
     if rpc_nat_ok == 1 {
         return 0;
     }
@@ -1379,17 +1484,22 @@ fn rpc_native_word() -> u64 {
         i = i + 1;
     }
     let k = 0;
-    while k < 80 && rpc_native_dec[k] >= '0' fuel 80 {
-        let carry = rpc_native_dec[k] - '0';
-        let j = 31;
-        while 1 fuel 33 {
+    while k < 80 fuel 80 {
+        let ch = rpc_native_dec[k];
+        if ch < '0' {
+            break;
+        }
+        let carry = ch - '0';
+        let t = 0;
+        while t < 32 fuel 32 {
+            let j = 31 - t;
+            if carry > 255 {
+                return 0; // never: a carry is at most 9
+            }
             let v = rpc_nat_w[j] * 10 + carry;
             rpc_nat_w[j] = v & 255;
             carry = v >> 8;
-            if j == 0 {
-                break;
-            }
-            j = j - 1;
+            t = t + 1;
         }
         k = k + 1;
     }
@@ -1397,15 +1507,20 @@ fn rpc_native_word() -> u64 {
     return 0;
 }
 
-fn m_balance() -> u64 {
+@total fn m_balance() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 20) != 20 {
+    if rs_tmp == 0 {
+        return rpc_inv(); // never: rpc_init maps it
+    }
+    let n0 = rpc_pl[0];
+    if rq_hex(rq_param(0, n0), n0, rs_tmp, 20) != 20 {
         return rpc_inv();
     }
     if rpc_np >= 2 {
-        rpc_sel_tag(rq_param(1, rpc_pl[1]), rpc_pl[1]);
+        let n1 = rpc_pl[1];
+        rpc_sel_tag(rq_param(1, n1), n1);
         if rpc_bad == 1 {
             return rpc_inv();
         }
@@ -1419,8 +1534,9 @@ fn rpc_head_state(i: u64) -> u64 {
     if rs_have == 0 {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
-    if i < rpc_np {
-        let s = rpc_sel_id(rq_param(i, rpc_pl[i]), rpc_pl[i]);
+    if i < rpc_np && i < 64 {
+        let ni = rpc_pl[i];
+        let s = rpc_sel_id(rq_param(i, ni), ni);
         if rpc_bad == 1 {
             return rpc_inv();
         }
@@ -1481,7 +1597,7 @@ fn rh_goto(s: u64, b: u64) -> u64 {
     }
     let hdr = fld(rpc_root, 0);
     let sr = fld(imp_inner(hdr), 3);
-    if pl[sr] != 32 || pf_ready() != 0 || pf_goto(b, po[sr]) != 0 {
+    if sr >= POOL || pl[sr] != 32 || pf_ready() != 0 || pf_goto(b, pool_span(sr, 32)) != 0 {
         pn = save;
         return rpc_fail(1, 32000, rm_hist, 32);
     }
@@ -1490,7 +1606,7 @@ fn rh_goto(s: u64, b: u64) -> u64 {
     imp_block_env(hdr);
     pn = save;
     rh_on = 1;
-    rpc_n_hist = rpc_n_hist + 1;
+    rpc_n_hist = wadd(rpc_n_hist, 1);
     return 0;
 }
 
@@ -1506,11 +1622,12 @@ fn rh_home() -> u64 {
 var rpc_a20: [u8; 32];
 var rpc_w1: [u8; 32];
 var rpc_w2: [u8; 32];
-fn rpc_addr0() -> u64 {
+@total fn rpc_addr0() -> u64 {
     if rpc_np < 1 {
         return 1;
     }
-    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], bufaddr(rpc_a20), 20) != 20 {
+    let n0 = rpc_pl[0];
+    if rq_hex(rq_param(0, n0), n0, bufaddr(rpc_a20), 20) != 20 {
         return 1;
     }
     return 0;
@@ -1532,14 +1649,23 @@ fn m_code() -> u64 {
     if state_code(bufaddr(rpc_w2)) != IF_OK {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
-    return rj_hex(if_code, if_code_len);
+    // the code (state_code's if_code_len bytes at if_code) through the
+    // error data buffer, which no answer uses
+    let cl = if_code_len;
+    if cl > RPC_EDATA_CAP {
+        return rpc_fail(1, 32000, rm_nostate, 32); // never: code is far smaller
+    }
+    let cb = rpc_edata_mem();
+    mem_copy(cb, if_code, cl);
+    return rj_hex(mem_sl(cb, RPC_EDATA_CAP, 0, cl), cl);
 }
 
 fn m_storage() -> u64 {
     if rpc_addr0() != 0 || rpc_np < 2 {
         return rpc_inv();
     }
-    if rq_word(rq_param(1, rpc_pl[1]), rpc_pl[1], bufaddr(rpc_w1)) != 0 {
+    let n1 = rpc_pl[1];
+    if rq_word(rq_param(1, n1), n1, bufaddr(rpc_w1)) != 0 {
         return rpc_inv();
     }
     if rpc_head_state(2) != 0 {
@@ -1567,8 +1693,9 @@ fn m_tx_count() -> u64 {
     if state_account(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IF_OK {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
-    if rpc_np >= 2 && rq_is_str(rq_param(1, rpc_pl[1]), rpc_pl[1], rt_pending) == 1 {
-        return rj_qty(rpool_pending_nonce(bufaddr(rpc_a20), if_nonce));
+    let n1 = rpc_pl[1];
+    if rpc_np >= 2 && rq_is_str(rq_param(1, n1), n1, rt_pending) == 1 {
+        return rj_qty(rpl_pending_nonce(bufaddr(rpc_a20), if_nonce));
     }
     return rj_qty(if_nonce);
 }
@@ -1577,65 +1704,85 @@ fn m_call(est: u64) -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if load8(rq_param(0, rpc_pl[0])) != '{' {
+    let n0 = rpc_pl[0];
+    let o = rq_param(0, n0);
+    if n0 == 0 || load8(o) != '{' {
         return rpc_inv();
     }
     // state and block overrides (node/rpc_override.tl)
-    if rpc_np > 2 && ro_parse_state(rq_param(2, rpc_pl[2]), rpc_pl[2], rq_param(2, rpc_pl[2])) != 0 {
-        return 1;
+    if rpc_np > 2 {
+        let n2 = rpc_pl[2];
+        if ro_parse_state(rq_param(2, n2), n2, rq_param(2, n2)) != 0 {
+            return 1;
+        }
     }
-    if rpc_np > 3 && ro_parse_block(rq_param(3, rpc_pl[3]), rpc_pl[3], rq_param(3, rpc_pl[3])) != 0 {
-        return 1;
+    if rpc_np > 3 {
+        let n3 = rpc_pl[3];
+        if ro_parse_block(rq_param(3, n3), n3, rq_param(3, n3)) != 0 {
+            return 1;
+        }
     }
     if rpc_head_state(1) != 0 {
         return 1;
     }
     if est == 1 {
-        return rpc_eth_estimate(rq_param(0, rpc_pl[0]), rpc_pl[0]);
+        return rpc_eth_estimate(o, n0);
     }
-    return rpc_eth_call(rq_param(0, rpc_pl[0]), rpc_pl[0]);
+    return rpc_eth_call(o, n0);
 }
 
-fn m_sha3() -> u64 {
+@total fn m_sha3() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    let n = rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rpc_edata, 65536);
+    if rs_tmp == 0 {
+        return rpc_inv(); // never: rpc_init maps it
+    }
+    let n0 = rpc_pl[0];
+    let d = rpc_edata_mem();
+    let n = rq_hex(rq_param(0, n0), n0, d, 65536);
     if n == 4294967295 {
         return rpc_inv();
     }
-    keccak256(rpc_edata, n, rs_tmp);
+    keccak256(d, n, rs_tmp);
+    if rs_tmp == 0 {
+        return rpc_inv(); // never: rpc_init maps it
+    }
     return rj_hex(rs_tmp, 32);
 }
 
 var rpc_dec: [u8; 24];
-fn m_net_version() -> u64 {
+@total fn m_net_version() -> u64 {
     let v = imp_chain;
     let k = 0;
     if v == 0 {
         rpc_dec[0] = '0';
         k = 1;
     }
-    while v > 0 fuel 24 {
+    while v > 0 && k < 24 fuel 24 {
         rpc_dec[k] = '0' + v % 10;
         v = v / 10;
         k = k + 1;
     }
     let i = 0;
-    while i < k / 2 fuel 12 {
-        let c = rpc_dec[i];
-        rpc_dec[i] = rpc_dec[k - 1 - i];
-        rpc_dec[k - 1 - i] = c;
+    while i < k / 2 && i < 12 fuel 12 {
+        let j = wsub(wsub(k, 1), i);
+        if j < 24 {
+            let c = rpc_dec[i];
+            rpc_dec[i] = rpc_dec[j];
+            rpc_dec[j] = c;
+        }
         i = i + 1;
     }
     return rj_str(bufaddr(rpc_dec), k);
 }
 
-fn m_raw_block(header_only: u64) -> u64 {
+@total fn m_raw_block(header_only: u64) -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    let s = rpc_sel_tag(rq_param(0, rpc_pl[0]), rpc_pl[0]);
+    let n0 = rpc_pl[0];
+    let s = rpc_sel_tag(rq_param(0, n0), n0);
     if rpc_bad == 1 {
         return rpc_inv();
     }
@@ -1648,6 +1795,9 @@ fn m_raw_block(header_only: u64) -> u64 {
     let rec = rs_rec(s);
     if header_only == 0 {
         let rn = load64(rec + 16);
+        if rn > 268435456 {
+            return rj_null(); // never: a stored block is far smaller
+        }
         return rj_hex(rs_raw(s, rn), rn);
     }
     rs_pool_mark();
@@ -1657,7 +1807,12 @@ fn m_raw_block(header_only: u64) -> u64 {
     }
     enc_init();
     enc_field(DEC_DEP, fld(rpc_root, 0));
-    rj_hex(wb, wp);
+    let n = wp;
+    if n > ENC_CAP {
+        rs_pool_release();
+        return rj_null(); // never: enc keeps wp <= ENC_CAP
+    }
+    rj_hex(enc_at(0, n), n);
     rs_pool_release();
     return 0;
 }
@@ -1666,10 +1821,17 @@ fn m_raw_block(header_only: u64) -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 32) != 32 {
+    if rs_tmp == 0 {
+        return rpc_inv(); // never: rpc_init maps it
+    }
+    let n0 = rpc_pl[0];
+    if rq_hex(rq_param(0, n0), n0, rs_tmp, 32) != 32 {
         return rpc_inv();
     }
-    let s = rs_tx_by_hash(rs_tmp);
+    if rs_tmp == 0 {
+        return rpc_inv(); // never: rpc_init maps it
+    }
+    let s = rs_tx_by_hash(mem_sl(rs_tmp, 256, 0, 32));
     if s == RS_NONE {
         return rj_null();
     }
@@ -1681,7 +1843,12 @@ fn m_raw_block(header_only: u64) -> u64 {
     }
     enc_init();
     enc_tx_2718(rpc_tx_slot(k));
-    rj_hex(wb, wp);
+    let n = wp;
+    if n > ENC_CAP {
+        rs_pool_release();
+        return rj_null(); // never: enc keeps wp <= ENC_CAP
+    }
+    rj_hex(enc_at(0, n), n);
     rs_pool_release();
     return 0;
 }
@@ -1758,24 +1925,32 @@ var rf_crc: u64;
 }
 
 // The word w of rf_names (from 0) as a string value.
-fn rf_name(w: u64) -> u64 {
+@total fn rf_name(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w fuel 80 {
-        while rf_names[i] != ' ' fuel 8 {
+    while k < w && k < 80 && i < 79 fuel 80 {
+        let u = 0;
+        while u < 8 && i < 79 && rf_names[i] != ' ' fuel 8 {
             i = i + 1;
+            u = u + 1;
         }
         i = i + 1;
         k = k + 1;
     }
     let j = i;
-    while rf_names[j] != ' ' fuel 8 {
+    let u2 = 0;
+    while u2 < 8 && j < 79 && rf_names[j] != ' ' fuel 8 {
         j = j + 1;
+        u2 = u2 + 1;
     }
-    return rj_str(bufaddr(rf_names) + i, j - i);
+    if i > j || j > 80 {
+        return rj_null(); // never: the names are words of rf_names
+    }
+    let len = j - i;
+    return rj_str(mem_sl(bufaddr(rf_names), 80, i, len), len);
 }
 
-fn m_fork_schedule() -> u64 {
+@total fn m_fork_schedule() -> u64 {
     let s0 = rs_slot(0);
     if s0 != RS_NONE {
         mem_copy(bufaddr(rf_gh), rs_rec(s0) + 32, 32);
@@ -1853,13 +2028,21 @@ var rm_nocert: [u8; 96] = "the consensus subservice was not available, but the r
 var rm_certw: [u8; 16] = "certificate";
 var rf_p: u64;
 
-fn rf_varint(lim: u64) -> u64 {
+// The varint at offset rf_p of the cl bytes at c (rf_p moves past it).
+@total @span(c, cl) fn rf_varint(c: u64, cl: u64) -> u64 {
     let v = 0;
     let sh = 0;
-    while rf_p < lim fuel 10 {
-        let b = load8(rf_p);
-        rf_p = rf_p + 1;
-        v = v | ((b & 127) << sh);
+    let q = rf_p;
+    let t = 0;
+    while q < cl && t < 10 fuel 10 {
+        let b = load8(c + q);
+        q = q + 1;
+        rf_p = q;
+        if sh < 57 {
+            v = v | ((b & 127) << sh);
+        } else {
+            v = v | ((b & 1) << 63);
+        }
         if (b & 128) == 0 {
             return v;
         }
@@ -1867,6 +2050,7 @@ fn rf_varint(lim: u64) -> u64 {
         if sh > 63 {
             return v;
         }
+        t = t + 1;
     }
     return v;
 }
@@ -1883,20 +2067,22 @@ fn rf_varint(lim: u64) -> u64 {
 }
 
 // The certified block object of slot s (it has a certificate).
-fn rpc_certified(s: u64) -> u64 {
+@total fn rpc_certified(s: u64) -> u64 {
     let rec = rs_rec(s);
-    let c = rec + load64(rec + 64);
+    let co = load64(rec + 64);
     let cl = load64(rec + 72);
-    rf_p = c;
-    let ep = rf_varint(c + cl);
-    let vw = rf_varint(c + cl);
-    rf_varint(c + cl);
+    let c = rs_at(s, co, cl);
+    rf_p = 0;
+    let ep = rf_varint(c, cl);
+    let vw = rf_varint(c, cl);
+    rf_varint(c, cl);
     rj_obj();
     rj_key(rk_epoch); rj_num(ep);
     rj_key(rk_view); rj_num(vw);
     rj_key(rk_digest);
-    if rf_p + 32 <= c + cl {
-        rj_hex(rf_p, 32);
+    let dp = rf_p;
+    if dp <= cl && cl - dp >= 32 {
+        rj_hex(mem_sl(c, cl, dp, 32), 32);
     } else {
         rj_hex(rec + 32, 32);
     }
@@ -1904,7 +2090,7 @@ fn rpc_certified(s: u64) -> u64 {
     rj_pre();
     rj_b('"');
     let i = 0;
-    while i < cl fuel 1048576 {
+    while i < cl && i < 1048576 fuel 1048576 {
         rj_nib(load8(c + i) >> 4);
         rj_nib(load8(c + i) & 15);
         i = i + 1;
@@ -1943,24 +2129,30 @@ fn rpc_certified(s: u64) -> u64 {
     return RS_NONE;
 }
 
-fn m_get_finalization() -> u64 {
+@total fn m_get_finalization() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    let a = rq_param(0, rpc_pl[0]);
     let n = rpc_pl[0];
+    let a = rq_param(0, n);
     let s = RS_NONE;
     if rq_is_str(a, n, rt_latest) == 1 {
         s = rpc_latest_cert();
-    } else if load8(a) == '{' && rq_get(a, n, rk_height) == 1 {
+    } else if n > 0 && load8(a) == '{' && rq_get(a, n, rk_height) == 1 {
+        let vo = rq_voff;
+        let vn = rq_vn;
+        if vo > n || vn > n - vo {
+            return rpc_inv(); // never: rq_get's value lies in a
+        }
+        let d = mem_sl(a, n, vo, vn);
         let v = 0;
         let i = 0;
-        while i < rq_vn fuel 24 {
-            let ch = load8(rq_vo + i);
-            if ch < '0' || ch > '9' {
+        while i < vn && i < 24 fuel 24 {
+            let ch = load8(d + i);
+            if ch < '0' || ch > '9' || v > 1844674407370955160 {
                 return rpc_inv();
             }
-            v = v * 10 + ch - '0';
+            v = v * 10 + (ch - '0');
             i = i + 1;
         }
         s = rs_slot(v);
@@ -1973,7 +2165,7 @@ fn m_get_finalization() -> u64 {
     return rpc_certified(s);
 }
 
-fn m_get_latest() -> u64 {
+@total fn m_get_latest() -> u64 {
     let s = rpc_latest_cert();
     rj_obj();
     rj_key(rk_finalized);
@@ -1990,7 +2182,7 @@ fn m_get_latest() -> u64 {
 // Tempo's own methods (rpc_extra: 1 when it handled m, rpc_extra_ret its
 // status).
 var rpc_extra_ret: u64;
-@roots(report) fn rpc_extra(m: u64, mn: u64) -> u64 {
+@roots(report) @span(m, mn) @pre(mn <= 65536) fn rpc_extra(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_forkSchedule) == 1 {
         rpc_extra_ret = m_fork_schedule();
         return 1;
@@ -2005,16 +2197,19 @@ var rpc_extra_ret: u64;
     }
     // a validator's own methods (node/val_rpc.tl; node/rpc_sink_none.tl's
     // answers none)
-    if mn <= 65536 && pl_sink_more(m, mn) == 1 {
+    if mn <= 65536 && rpl_sink_more(m, mn) == 1 {
         return 1;
     }
     return rpc_more(m, mn);
 }
 
 // ---- dispatch -----------------------------------------------------------------
-@roots(report) fn rpc_dispatch(m: u64, mn: u64) -> u64 {
+@roots(report) @span(m, mn) fn rpc_dispatch(m: u64, mn: u64) -> u64 {
+    if mn > 65536 {
+        return rpc_fail(1, 32601, rm_nometh, 24); // no method name is this long
+    }
     // a validator's front worker (node/rpc_workers.tl rfr_dispatch)
-    if rfr_ph != 0 { return rfr_dispatch(m, mn); }
+    if rfr_ph != 0 { return rpl_rfr_dispatch(m, mn); }
     if rq_eq(m, mn, rn_chainId) == 1 { return rj_qty(imp_chain); }
     if rq_eq(m, mn, rn_blockNumber) == 1 {
         if rs_have == 0 { return rj_qty(0); }
@@ -2047,7 +2242,7 @@ var rpc_extra_ret: u64;
     if rq_eq(m, mn, rn_rawHeader) == 1 { return m_raw_block(1); }
     if rq_eq(m, mn, rn_rawTx) == 1 { return m_raw_tx(); }
     if rpc_filters(m, mn) == 1 { return rpc_extra_ret; }
-    if rpc_pool(m, mn) == 1 { return rpc_extra_ret; }
+    if rpl_pool(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_ws_methods(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_gas_dispatch(m, mn) == 1 { return rpc_gas_ret; }
     if rpc_extra(m, mn) == 1 { return rpc_extra_ret; }
@@ -2057,46 +2252,65 @@ var rpc_extra_ret: u64;
 
 // One request object at a..ae, appended to the response.
 var rpc_null_id: [u8; 8] = "null";
-fn rpc_one(a: u64, ae: u64) -> u64 {
-    rpc_n_req = rpc_n_req + 1;
-    let ido = bufaddr(rpc_null_id);
-    let idn = 4;
-    let p = rq_ws(a, ae - a);
+@span(a, n) @pre(n <= 268435456) fn rpc_one(a: u64, n: u64) -> u64 {
+    rpc_n_req = wadd(rpc_n_req, 1);
+    let pi = rq_ws_i(a, n, 0);
     let ok = 0;
-    if p < ae && load8(p) == '{' {
+    if pi < n && load8(a + pi) == '{' {
         ok = 1;
-        if rq_get(a, ae - a, rk_id) == 1 {
-            ido = rq_vo;
-            idn = rq_vn;
-        }
     }
     rj_obj();
     rj_key(rk_jsonrpc); rj_strz(rk_v20);
-    rj_key(rk_id); rj_json(ido, idn);
+    rj_key(rk_id);
+    let idw = 0;
+    if ok == 1 && rq_get(a, n, rk_id) == 1 {
+        let io = rq_voff;
+        let il = rq_vn;
+        if io <= n && il <= n - io && il <= 67108864 {
+            rj_json(mem_sl(a, n, io, il), il);
+            idw = 1;
+        }
+    }
+    if idw == 0 {
+        rj_json(bufaddr(rpc_null_id), 4);
+    }
     let mark = rj_n;
     rpc_eneg = 0;
     rpc_ecode = 0;
     rpc_edata_on = 0;
     let r = 1;
-    if ok == 0 {
+    let mo = 0;
+    let mv = 0;
+    if ok == 1 && rq_get(a, n, rk_method) == 1 {
+        mo = rq_voff;
+        mv = rq_vn;
+    }
+    if ok == 0 || mv < 2 || mo > n || mv > n - mo {
         rpc_fail(1, 32600, rm_invreq, 24);
-    } else if rq_get(a, ae - a, rk_method) == 0 {
-        rpc_fail(1, 32600, rm_invreq, 24);
-    } else if load8(rq_vo) != '"' {
+    } else if mo >= n || load8(a + mo) != '"' {
         rpc_fail(1, 32600, rm_invreq, 24);
     } else {
-        let mo = rq_vo + 1;
-        let mn = rq_vn - 2;
+        let mn = mv - 2;
+        let m = mem_sl(a, n, mo + 1, mn);
         rpc_np = 0;
         let pok = 1;
-        let mpp = 0;
-        let mpn = 0;
-        if rq_get(a, ae - a, rk_params) == 1 {
-            mpp = rq_vo;
-            mpn = rq_vn;
-            if load8(rq_vo) == '[' {
-                pok = rpc_params(rq_vo, rq_vn);
-            } else if rq_vn != 4 || load8(rq_vo) != 'n' {
+        let po0 = 0;
+        let pn0 = 0;
+        if rq_get(a, n, rk_params) == 1 {
+            po0 = rq_voff;
+            pn0 = rq_vn;
+            if po0 > n || pn0 > n - po0 || pn0 == 0 {
+                pok = 0; // never: rq_get's value lies in a
+                po0 = 0;
+                pn0 = 0;
+            }
+        }
+        let pn = pn0;
+        let pp = mem_sl(a, n, po0, pn);
+        if pn > 0 {
+            if load8(pp) == '[' {
+                pok = rpc_params(pp, pn);
+            } else if pn != 4 || load8(pp) != 'n' {
                 pok = 0;
             }
         }
@@ -2106,11 +2320,11 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
             rj_key(rk_result);
             ro_reset();
             // node/rpc_memo.tl: a kept answer, else dispatch and keep it
-            if rjm_try(mo, mn, mpp, mpn) == 1 {
+            if rjm_try(m, mn, pp, pn) == 1 {
                 r = 0;
             } else {
                 let p0 = rj_n;
-                r = rpc_dispatch(mo, mn);
+                r = rpc_dispatch(m, mn);
                 if r == 0 {
                     rjm_put(p0);
                 }
@@ -2127,7 +2341,7 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
         rpc_edata_str = 1;
     }
     if r != 0 {
-        rpc_n_err = rpc_n_err + 1;
+        rpc_n_err = wadd(rpc_n_err, 1);
         rj_n = mark;
         rj_need = 1;
         rj_afterkey = 0;
@@ -2140,15 +2354,26 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
             rj_afterkey = 1;
         }
         rj_num(rpc_ecode);
-        rj_key(rk_message); rj_str(rpc_emsg, rpc_emsg_n);
+        let en = rpc_emsg_n;
+        if en > 4096 {
+            en = 4096; // never: rpc_fail_buf keeps 4096 at most
+        }
+        let em = en;
+        rj_key(rk_message); rj_str(mem_sl(rpc_emsg_mem(), 4096, 0, em), em);
         if rpc_edata_on == 1 {
+            let dn = rpc_edata_n;
+            if dn > RPC_EDATA_CAP {
+                dn = RPC_EDATA_CAP; // never: rpc_set_data keeps RPC_EDATA_CAP at most
+            }
+            let dl = dn;
+            let dd = mem_sl(rpc_edata_mem(), RPC_EDATA_CAP, 0, dl);
             rj_key(rk_data);
             if rpc_edata_str == 1 {
-                rj_str(rpc_edata, rpc_edata_n);
+                rj_str(dd, dl);
             } else if rpc_edata_str == 2 {
-                rj_json(rpc_edata, rpc_edata_n);
+                rj_json(dd, dl);
             } else {
-                rj_hex(rpc_edata, rpc_edata_n);
+                rj_hex(dd, dl);
             }
         }
         rj_end_obj();
@@ -2158,38 +2383,46 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
 }
 
 // A request body a..a+n (one object or a batch) into rj/rj_n.
-fn rpc_handle(a: u64, n: u64) -> u64 {
+@span(a, n) fn rpc_handle(a: u64, n: u64) -> u64 {
     rj_init();
     rpc_req_base = 0;
-    let ae = a + n;
-    let p = rq_ws(a, ae - a);
-    if p < ae && load8(p) == '[' {
-        let c = rq_elems(p, ae - p);
+    if n > 268435456 {
+        // never: a request body is far smaller (rh_serve's RH_BUF)
+        rpc_one(a, 0);
+        return 0;
+    }
+    let pi = rq_ws_i(a, n, 0);
+    if pi < n && load8(a + pi) == '[' {
+        let c = rq_elems(a + pi, n - pi);
         if c == 4294967295 || c == 0 {
-            rpc_one(p, p);
+            rpc_one(a + pi, 0);
             return 0;
         }
         // a batch's raw transactions go to the sender recovery workers
         // first (node/rpc_pool.tl rpool_prefetch)
-        rpool_prefetch(p, ae);
+        rpl_prefetch(a + pi, a + n);
         // rq_elems' arrays are reused by every request: walk the batch by
         // skipping value by value instead
         rj_arr();
-        let q = rq_ws(p + 1, ae - (p + 1));
+        let q = rq_ws_i(a, n, pi + 1);
         let i = 0;
-        while i < c fuel 1048576 {
-            let ve = rq_skip(q, ae - q);
-            rpc_one(q, ve);
-            q = rq_ws(ve, ae - ve);
-            if q < ae && load8(q) == ',' {
-                q = rq_ws(q + 1, ae - (q + 1));
+        while i < c && i < 1048576 fuel 1048576 {
+            let ve = rq_skip_i(a, n, q);
+            if ve < q || ve > n || q > n {
+                break; // never: rq_elems read every element
+            }
+            let vn = ve - q;
+            rpc_one(mem_sl(a, n, q, vn), vn);
+            q = rq_ws_i(a, n, ve);
+            if q < n && load8(a + q) == ',' {
+                q = rq_ws_i(a, n, q + 1);
             }
             i = i + 1;
         }
         rj_end_arr();
         return 0;
     }
-    rpc_one(a, ae);
+    rpc_one(a, n);
     return 0;
 }
 
@@ -2198,18 +2431,24 @@ fn rpc_line() -> u64 {
     rpc_init();
     skip_sp();
     let s = ip;
-    while ip < in_len && inb[ip] != '\n' fuel IN_CAP {
-        ip = ip + 1;
+    let e = s;
+    while e < in_len && e < IN_CAP && inb[e] != '\n' fuel IN_CAP {
+        e = e + 1;
     }
-    rpc_handle(bufaddr(inb) + s, ip - s);
+    ip = e;
+    if s > e {
+        return 0; // never: ip only moves forward
+    }
+    let len = e - s;
+    rpc_handle(mem_sl(bufaddr(inb), IN_CAP, s, len), len);
     put('r'); put('p'); put('c'); put(' ');
+    let m = rj_mem();
     let i = 0;
-    while i < rj_n fuel RJ_CAP {
-        put(load8(rj + i));
+    while i < rj_n && i < RJ_CAP fuel RJ_CAP {
+        put(load8(m + i));
         i = i + 1;
     }
     put('\n');
     flush();
     return 0;
 }
-@legacy;
