@@ -26,6 +26,47 @@ var hd_ft_b: u64;
     return hd_ft_b;
 }
 
+// ---- admission --------------------------------------------------------------
+// The shape every lane serves, decided once per transaction, in hd_aa after
+// its validity checks (AaChainOk, IntrOk, the signature, nonce key and
+// calls) and before the first lane (hd_ftf_resolve), with nothing written
+// yet. An FtTx comes only from hd_ft_admit (tl0c/units.tl: 115 elsewhere),
+// and hd_ftf_resolve, hd_ftn_mark, hd_ftf_pre, hd_ftt_call and hd_ftf_post
+// each take one, passed only under ft != 0 (116), so no lane runs on a
+// transaction outside it and none checks these conditions again:
+//  - plain block execution: no TL_PAR record (px_rec == 0: px_begin and
+//    px_end bracket whole transactions) and no RPC simulation (hd_rpc == 0,
+//    set before hd_aa), so the px_* windows are no-ops;
+//  - fork T12 or later (so T9 for the fee lane, T11 for the nonce window and
+//    the ring's size);
+//  - the expiring nonce key (hd_aa's expiring == 1);
+//  - no keychain signature and no key authorization: hd_kc_on is then 0
+//    for the whole transaction (hd_exec_tx clears it; only the keychain
+//    path and a same-transaction key authorization set it);
+//  - the payer is the sender (no fee payer);
+//  - one call, to a TIP-20 (the 12-byte 0x20c0 prefix, np_is_tip20), with
+//    68 bytes of calldata starting with transfer's selector 0xa9059cbb
+//    (hd_calls_of's records, written at hd_aa's start and by nothing else
+//    the transaction runs).
+// Anything else runs the generic path from the start, as before.
+sealed FtTx = hd_ft_admit;
+
+fn hd_ft_admit(sender20: u64, keychain: u64, has_ka: u64, expiring: u64) -> FtTx {
+    if HD_FT != 1 || px_rec != 0 || hd_rpc != 0 || gas_tempo < Fork.T12 || expiring != 1 || keychain != 0 || has_ka != 0 {
+        return 0;
+    }
+    if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 || hd_clen[0] != 68 {
+        return 0;
+    }
+    if hd_is_tip20(hd_cto_at(0)) == 0 || hd_get32be(hd_cdata_at(0, 4)) != 0xa9059cbb {
+        return 0;
+    }
+    if hd_eq(hd_fpay(), sender20, 20) == 0 {
+        return 0;                    // sponsored
+    }
+    return 1;
+}
+
 // ---- the entry cache ------------------------------------------------------
 // The lanes' slots whose key does not change from one transaction to the
 // next keep their state.tl entry (index + 1) here and skip hd_ent (hd_acct,
@@ -447,10 +488,9 @@ var hd_ftk_nmk: u64;           // stats: records made
 }
 
 // The ring slot of pointer ptr (below 2^32: hd_ftn_mark's ring pointer is a
-// u32) into out32: keccak256(pad32(ptr) || pad32(HD_RING)), hashed
-// HD_FTK_RN at a time.
-@span(out32, 32) fn hd_ftk_ring(ptr: u64, out32: u64) -> u64 {
-    if ptr >= 4294967296 { exit(99); }
+// u32, which it checks before the call) into out32: keccak256(pad32(ptr) ||
+// pad32(HD_RING)), hashed HD_FTK_RN at a time.
+@span(out32, 32) @pre(ptr < 4294967296) fn hd_ftk_ring(ptr: u64, out32: u64) -> u64 {
     let o = HD_FTK_RN;
     let b = hd_ftk_rb;
     if b != 0 {
@@ -529,7 +569,7 @@ var hd_ftk_nmk: u64;           // stats: records made
 // the same order, each slot looked up once. 0 when marked; otherwise
 // nonzero (the window, a replay, a full ring or a stored word that does
 // not fit its cell), with nothing written, as the generated op's errors.
-@grant(rawstate) @effect(txstate) @span(hh, 32) fn hd_ftn_mark(hh: u64, vb: u64, now: u64) -> u64 {
+@grant(rawstate) @effect(txstate) @span(hh, 32) fn hd_ftn_mark(ft: FtTx, hh: u64, vb: u64, now: u64) -> u64 {
     let b = hd_ftb();
     let k = b + 64;
     let w = b + 128;
@@ -544,18 +584,13 @@ var hd_ftk_nmk: u64;           // stats: records made
         hd_ftc_put(HD_FTC_RING, ep);
     }
     let pw = sx_ent(ep) + 40;
-    if w_fits64(pw) == 0 || w_low64(pw) >= 4294967296 {
+    let ptr = w_low64(pw);
+    if w_fits64(pw) == 0 || ptr >= 4294967296 {
         return 7;
     }
-    let ptr = w_low64(pw);
-    // the window: valid_before in (now, now + MAX_EXPIRY_SECS]
-    if vb <= now {
-        return 3;
-    }
-    if gas_tempo < Fork.T11 && vb - now > 30 {
-        return 3;
-    }
-    if vb - now > 300 {
+    // the window: valid_before in (now, now + MAX_EXPIRY_SECS], 300 s from
+    // T11 (an FtTx is T12+)
+    if vb <= now || vb - now > 300 {
         return 3;
     }
     // not live: expiring_nonce_seen[hash] <= now (a u64 in its word)
@@ -569,8 +604,6 @@ var hd_ftk_nmk: u64;           // stats: records made
         return 4;
     }
     // the ring slot at the pointer: expiring_nonce_ring[ptr]
-    hd_u64_32(b, ptr);
-    hd_u64_32(b + 32, HD_RING);
     hd_ftk_ring(ptr, k);
     let er = hd_ftn_ent(k);
     let old = b + 96;
@@ -593,12 +626,9 @@ var hd_ftk_nmk: u64;           // stats: records made
     hd_ftn_set(er, w);
     w_set64(w, vb);
     hd_ftn_set(es, w);
-    let cap = 3000000;
-    if gas_tempo < Fork.T11 {
-        cap = 300000;
-    }
-    let np = wadd(ptr, 1);
-    if np >= cap {
+    // the ring holds 3,000,000 from T11 (an FtTx is T12+)
+    let np = ptr + 1;
+    if np >= 3000000 {
         np = 0;
     }
     w_set64(w, np);
@@ -701,49 +731,37 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
     return 0;
 }
 
-// hd_resolve_token then hd_fee_check for tx signed by sender20, max_fee
-// maxw: 0 not taken (run both generically); 1 resolved and covered (both
-// IF_OK); 2 the payer's balance is below max_fee (hd_fee_check's
-// IF_INVALID, hd_fc_last 3).
-@grant(rawstate) @effect(txstate) fn hd_ftf_resolve(tx: u64, sender20: u64, maxw: AmountW) -> u64 {
+// hd_resolve_token then hd_fee_check for admitted tx (ft: its payer is the
+// sender, its one call a transfer into a TIP-20), max_fee maxw: 0 not taken
+// (run both generically); 1 resolved and covered (both IF_OK); 2 the
+// payer's balance is below max_fee (hd_fee_check's IF_INVALID, hd_fc_last
+// 3).
+@grant(rawstate) @effect(txstate) fn hd_ftf_resolve(ft: FtTx, tx: u64, maxw: AmountW) -> u64 {
     hd_ftf_on = 0;
-    if px_rec != 0 || hd_rpc != 0 || HD_FCDEBUG != 0 || gas_tempo < Fork.T9 {
+    if HD_FCDEBUG != 0 {
         return 0;
     }
     // a fee token the transaction names (txgen's tip20 preset: pathUSD) is
     // the fee token, with no other read (hd_resolve_token's first case);
     // hd_fee_check then reads its currency only when max_fee != 0
-    let ft = fld(pool_v(tx), T_FEE_TOKEN);
-    let named = pool_p(ft) != 0;
-    if named && (pool_l(ft) != 20 || w_is_zero(maxw)) {
+    let ftk = fld(pool_v(tx), T_FEE_TOKEN);
+    let named = pool_p(ftk) != 0;
+    if named && (pool_l(ftk) != 20 || w_is_zero(maxw)) {
         return 0;
     }
-    if hd_eq(hd_fpay(), sender20, 20) == 0 {
-        return 0;                    // sponsored
-    }
     hd_fr_n = 0;
-    hd_calls_of(tx);
     let b = hd_ftfb();
     let k = b + 64;
     let v = b + 96;
     let to = hd_ftc_named();
     if named {
-        hd_copy(to, pool_span(ft, 20), 20);
+        hd_copy(to, pool_span(ftk, 20), 20);
         if hd_is_tip20(to) == 0 {
             return 0;                // FeeTokenNotTip20: generically
         }
     } else {
-        if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 {
-            return 0;
-        }
-        let sel = hd_sel(0);
-        if sel != 0xa9059cbb && sel != 0x95777d59 {
-            return 0;                // not transfer / transferWithMemo
-        }
+        // the one call's token (a TIP-20, the call a transfer: ft)
         hd_copy(to, hd_cto_at(0), 20);
-        if hd_is_tip20(to) == 0 {
-            return 0;
-        }
         // the stored user preference: none
         hd_map(k, hd_fpay(), 20, HD_FM_USER);
         let eu = hd_ftf_ent(hd_afm(), k);
@@ -790,12 +808,12 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // hd_fee_pre(coll) after hd_ftf_resolve took the tx: 0 collected, 1 the
 // transaction is invalid (FeeTokenPaused, or the balance below coll), as
 // hd_fee_pre returns; 2 not taken (run hd_fee_pre).
-@grant(rawstate) @effect(txstate) fn hd_ftf_pre(cok: AaChainOk, coll: AmountW) -> u64 {
+@grant(rawstate) @effect(txstate) fn hd_ftf_pre(ft: FtTx, cok: AaChainOk, coll: AmountW) -> u64 {
     if hd_ftf_on != 1 {
         return 2;
     }
     hd_ftf_on = 0;
-    if w_is_zero(coll) || hd_kc_on != 0 || px_rec != 0 || px_fee != 0 {
+    if w_is_zero(coll) || px_fee != 0 {   // hd_kc_on and px_rec are 0 (ft)
         return 2;
     }
     hd_fp_init();
@@ -920,12 +938,12 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // 1 not taken (run hd_fee_post). The batch may have moved either balance;
 // each is read again from its entry, and the validator token must still be
 // the fee token.
-@grant(rawstate) @effect(txstate) @span(env, BE_SIZE) fn hd_ftf_post(actual: AmountW, coll: AmountW, env: u64) -> u64 {
+@grant(rawstate) @effect(txstate) @span(env, BE_SIZE) fn hd_ftf_post(ft: FtTx, actual: AmountW, coll: AmountW, env: u64) -> u64 {
     if hd_ftf_on != 2 {
         return 1;
     }
     hd_ftf_on = 0;
-    if hd_kc_on != 0 || px_rec != 0 || px_fee != 0 || w_is_zero(coll) {
+    if px_fee != 0 || w_is_zero(coll) {   // hd_kc_on and px_rec are 0 (ft)
         return 1;
     }
     let b = hd_ftfb();
@@ -1159,27 +1177,18 @@ fn hd_ftt_sld(e: u64) -> u64 {
     return 0;
 }
 
-// The call of sender si into account t with calldata d[0..n] and gas (env
-// and now: hd_aa's block env and timestamp): the frame status with ev_r_*
-// set as ev_precompile leaves them, or HD_FTT_NO with nothing done.
-@grant(rawstate) @effect(txstate) @span(d, n) fn hd_ftt_call(t: u64, si: u64, d: u64, n: u64, gas: Gas, env: u64, now: u64) -> u64 {
-    // ---- the shape and the context, from what is at hand
-    if n != 68 || t >= SX_MAXA || si >= SX_MAXA {
-        return HD_FTT_NO;
-    }
-    if gas_tempo < Fork.T12 || tr_on != 0 || px_rec != 0 || hd_rpc != 0 || hd_kc_on != 0 {
-        return HD_FTT_NO;
-    }
-    if ev_pc_static != 0 || ev_pc_delegate != 0 || np_inited != 1 {
-        return HD_FTT_NO;
-    }
-    if hd_get32be(d) != 0xa9059cbb {
+// The admitted transaction's one call (ft: transfer's selector, 68 bytes of
+// calldata d, into a TIP-20, T12+, no TL_PAR record, RPC simulation or
+// access key) of sender si into account t (hd_acct of the call's address)
+// with gas (env and now: hd_aa's block env and timestamp): the frame status
+// with ev_r_* set as ev_precompile leaves them, or HD_FTT_NO with nothing
+// done.
+@grant(rawstate) @effect(txstate) @span(d, 68) @pre(t < SX_MAXA && si < SX_MAXA) fn hd_ftt_call(ft: FtTx, t: u64, si: u64, d: u64, gas: Gas, env: u64, now: u64) -> u64 {
+    // ---- the context, from what is at hand
+    if tr_on != 0 || ev_pc_static != 0 || ev_pc_delegate != 0 || np_inited != 1 {
         return HD_FTT_NO;
     }
     let tw = acct_addr(t);
-    if w_ld(tw, 3) != 0 || w_ld(tw, 2) != 0x20c00000 || w_ld(tw, 1) != 0 {
-        return HD_FTT_NO;                    // not a TIP-20 (np_is_tip20)
-    }
     if acct_code_len(t) == 0 && tp_cmiss[t] != 1 {
         return HD_FTT_NO;                    // uninitialized: reverts
     }
@@ -1191,7 +1200,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
         hd_ftt_init(b);
     }
     let rw = b + 384;
-    w_from_be(rw, d, 4, 32);
+    w_from_be_s(rw, d + 4, 32);
     let r2 = w_ld(rw, 2);
     let r1 = w_ld(rw, 1);
     let r0 = w_ld(rw, 0);
@@ -1224,7 +1233,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
     w_to_be(aw, 0, rw);
     let to20 = b + 76;
     let amt = b + 96;
-    w_from_be(amt, d, 36, 32);
+    w_from_be_s(amt, d + 36, 32);
     let a20 = tp_addr20(tw, 0);
     let c20 = tp_addr20(acct_addr(si), 1);
     let r403 = b + 32;

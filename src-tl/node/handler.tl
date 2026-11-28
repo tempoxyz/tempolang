@@ -2611,9 +2611,12 @@ sealed IntrOk = hd_intr_ok;
         hd_rpc_mw_once();
         w_copy(hd_rpc_mw, maxw);
     }
+    // node/handler_ft.tl: the shape the fast lanes serve (0: none of them
+    // runs), then the fee lane
+    let ft = hd_ft_admit(sender, keychain, has_ka, expiring);
     let ftr = 0;
-    if HD_FT == 1 {
-        ftr = hd_ftf_resolve(tx, sender, maxw);   // node/handler_ft.tl: 0 not taken
+    if ft != 0 {
+        ftr = hd_ftf_resolve(ft, tx, maxw);   // 0 not taken
     }
     if ftr == 0 && hd_resolve_token(tx, sender, maxw) != IF_OK {
         return hd_tx_drop(txj, hd_inv(13));
@@ -2678,8 +2681,8 @@ sealed IntrOk = hd_intr_ok;
         }
         tlg_nonce_in_block_timestamp = now;
         let nm = 0;
-        if HD_FT == 1 {
-            nm = hd_ftn_mark(hh, vb, now);   // node/handler_ft.tl
+        if ft != 0 {
+            nm = hd_ftn_mark(ft, hh, vb, now);   // node/handler_ft.tl
         } else {
             nm = hdl_tlg_nonce_mark(hh, vb);
         }
@@ -2742,8 +2745,8 @@ sealed IntrOk = hd_intr_ok;
         w_zero(coll);
     }
     let ftc = 2;
-    if HD_FT == 1 {
-        ftc = hd_ftf_pre(cok, coll);          // node/handler_ft.tl: 2 not taken
+    if ft != 0 {
+        ftc = hd_ftf_pre(ft, cok, coll);      // node/handler_ft.tl: 2 not taken
     }
     if ftc == 2 {
         ftc = hd_aa_collect(cok, coll);
@@ -2882,8 +2885,9 @@ sealed IntrOk = hd_intr_ok;
                 if pre {
                     tp_caller = si + 1;
                     let fs = HD_FTT_NO;
-                    if HD_FT == 1 {
-                        fs = hd_ftt_call(t, si, d, dl, remaining, env, now);   // node/handler_ft.tl
+                    if ft != 0 {
+                        // node/handler_ft.tl: the one call, its 68 bytes
+                        fs = hd_ftt_call(ft, t, si, hd_cdata_at(0, 68), remaining, env, now);
                     }
                     if fs == HD_FTT_NO {
                         st = ev_precompile(t, d, dl, remaining);
@@ -2947,8 +2951,8 @@ sealed IntrOk = hd_intr_ok;
     let actual: AmountW = hd_xw(5);
     hd_spend(actual, used, price);
     let ftp = 1;
-    if HD_FT == 1 {
-        ftp = hd_ftf_post(actual, coll, env);   // node/handler_ft.tl: 1 not taken
+    if ft != 0 {
+        ftp = hd_ftf_post(ft, actual, coll, env);   // node/handler_ft.tl: 1 not taken
     }
     if ftp != 0 {
         hd_fee_post(actual, coll, env);
