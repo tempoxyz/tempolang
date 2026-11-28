@@ -613,12 +613,13 @@ fn gn_layout() -> u64 {
     return 0;
 }
 
-// gen.tl il_can: memoised functions and enders are never inlined.
+// gen.tl il_can: memoised functions are never inlined, nor an ender with
+// memos or caches to empty (a program with neither compiles as before).
 @total fn gn_noinline(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    return gn_maddr[s] != 0 || gn_is_ender(s);
+    return gn_maddr[s] != 0 || ((gn_nmemo != 0 || gn_ncache != 0) && gn_is_ender(s));
 }
 
 // ---- code (gen.tl) ----
