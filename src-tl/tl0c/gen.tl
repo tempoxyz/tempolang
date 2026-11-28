@@ -1638,8 +1638,36 @@ var t0_open_at: u64;
     return 0;
 }
 
+// The ops whose check the safety pass may prove away (sf_pvs at the op):
+// + - * (no carry), / % (a divisor of at least 1), << >> (a count of at
+// most 63).
+@total fn t0_pvop(op: u64) -> u64 {
+    return op == P_PLUS || op == P_MINUS || op == P_STAR || op == P_SLASH || op == P_PCT || op == P_SHL || op == P_SHR;
+}
+
+// Whether the intrinsic call whose "(" is just before token cs had its
+// argument check proven (sf_pvs at the "(": store8's value at most 255,
+// sar / rotl / rotr's count at most 63).
+@total fn t0_pv_call(cs: u64) -> u64 {
+    if cs < 1 || cs >= MAX_TOK {
+        return 0;
+    }
+    return tok_kind[cs - 1] == TK_P && tok_val[cs - 1] == P_LP && t0_pv(cs - 1);
+}
+
 @total fn gen_op(op: u64) -> u64 {
-    if op == P_PLUS && t0_nc {
+    if (op == P_SLASH || op == P_PCT) && t0_nc {
+        // proven divisor >= 1: xor edx, edx; div rcx (mov rax, rdx)
+        asm_xor_edx_edx();
+        asm_div_rcx();
+        if op == P_PCT {
+            asm_mov_rax_rdx();
+        }
+    } else if op == P_SHL && t0_nc {
+        asm_shl_rax_cl();
+    } else if op == P_SHR && t0_nc {
+        asm_shr_rax_cl();
+    } else if op == P_PLUS && t0_nc {
         asm_add_rax_rcx();
     } else if op == P_PLUS {
         asm_add_checked(t0_g_trap);
@@ -2876,7 +2904,7 @@ var r2_ot: u64;
                     t0_nc = 0;
                 } else if comm {
                     t0_loc_op(rm, ld - 1);
-                    t0_nc = (op == P_PLUS || op == P_MINUS || op == P_STAR) && t0_pv(ot);
+                    t0_nc = t0_pvop(op) && t0_pv(ot);
                     t0_op_tail(op);
                     t0_nc = 0;
                 } else if cc != 99 {
@@ -2895,14 +2923,14 @@ var r2_ot: u64;
                 t0_ub_fin(op, lu, ru, 0);
             } else if sk == 0 && t0_rhs2(lv) {
                 t0_gen_rhs2();
-                t0_nc = (op == P_PLUS || op == P_MINUS || op == P_STAR) && t0_pv(ot);
+                t0_nc = t0_pvop(op) && t0_pv(ot);
                 gen_op(op);
                 t0_nc = 0;
             } else if sk == 1 && op == P_PCT && t0_div_test(r_sym, min) {
                 // x % d == 0 or != 0: tp is past the 0
             } else if sk != 0 {
                 let v = r_sym;
-                t0_nc = (op == P_PLUS || op == P_MINUS || op == P_STAR) && t0_pv(ot);
+                t0_nc = t0_pvop(op) && t0_pv(ot);
                 t0_gen_op_simple(op, sk, v, lu);
                 t0_nc = 0;
                 t0_adv();
@@ -2925,7 +2953,7 @@ var r2_ot: u64;
                     asm_bin_operands();
                     op2 = op;
                 }
-                t0_nc = (op == P_PLUS || op == P_MINUS || op == P_STAR) && t0_pv(ot);
+                t0_nc = t0_pvop(op) && t0_pv(ot);
                 gen_op(op2);
                 t0_nc = 0;
                 t0_ub_fin(op, lu, ru, 0);
@@ -4185,6 +4213,8 @@ const IL_KLVL = 4;
     if il_can(n) || il_kcan(n) {
         return il_call(dep - 1, n);
     }
+    // the token after the call's "(" (t0_pv_call)
+    let cs0 = tp;
     // 0 a function, 1 one argument, 2 two (rax, rcx), 3 (x, buf, y, z), 4 argc,
     // 5 three pushed (mprotect, call2), 6 seven pushed (syscall6), 7 a buffer
     // (bufaddr).
@@ -4429,8 +4459,10 @@ const IL_KLVL = 4;
             asm_b2(0x48, 0x0f);
             asm_b2(0xaf, 0xc1);
         } else if n == S_SAR {
-            asm_cmp_rcx_63();
-            asm_jcc(ASM_CC_A, t0_g_trap);
+            if t0_pv_call(cs0) == 0 {
+                asm_cmp_rcx_63();
+                asm_jcc(ASM_CC_A, t0_g_trap);
+            }
             asm_b3(0x48, 0xd3, 0xf8);
         } else if n == S_SLT {
             asm_cmp_set(12);
@@ -4439,8 +4471,10 @@ const IL_KLVL = 4;
             asm_b3(0x48, 0xf7, 0xe1);
             asm_b3(0x48, 0x89, 0xd0);
         } else if n == S_ROTL || n == S_ROTR {
-            asm_cmp_rcx_63();
-            asm_jcc(ASM_CC_A, t0_g_trap);
+            if t0_pv_call(cs0) == 0 {
+                asm_cmp_rcx_63();
+                asm_jcc(ASM_CC_A, t0_g_trap);
+            }
             if n == S_ROTL {
                 asm_b3(0x48, 0xd3, 0xc0);
             } else {
@@ -4458,7 +4492,7 @@ const IL_KLVL = 4;
         } else {
             // cmp rcx, 255; ja trap (unless the value is known to be at
             // most 255); mov [rax], cl; mov rax, rcx
-            if u1 > 255 {
+            if u1 > 255 && t0_pv_call(cs0) == 0 {
                 asm_b3(0x48, 0x81, 0xf9);
                 asm_u32(255);
                 asm_jcc(ASM_CC_A, t0_g_trap);
