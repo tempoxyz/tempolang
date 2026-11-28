@@ -1,6 +1,7 @@
 // xe_sys.tl: the system leaves of the xe execution engine (prefix xo_):
-// shared memory mapped before any fork (2 MiB hugetlb pages when reserved,
-// else plain pages with a THP hint), prefaulting, fork, pinning one
+// shared memory mapped before any fork (1 GiB or 2 MiB hugetlb pages when
+// reserved, else plain pages with a THP hint), prefaulting, mlock, mbind,
+// the page-fault counter, fork, pinning one
 // process to one CPU, futex sleep and wake on single-writer words, clocks,
 // and three machine-code leaves tl0 has no instruction for (rdtsc, pause,
 // mfence), built once into a JIT page. Each raw syscall is an @trusted
@@ -22,12 +23,14 @@ const XO_HUGETLB = 2;       // MAP_HUGETLB with 2 MiB pages first; falls back wh
 const XO_THP = 4;           // madvise(MADV_HUGEPAGE) on a plain mapping (and on the hugetlb fallback)
 const XO_NOTHP = 8;         // madvise(MADV_NOHUGEPAGE): 4 KiB pages even when THP is always on
 const XO_POP = 16;          // prefault every page (MADV_POPULATE_WRITE, else a write per 4 KiB)
+const XO_HUGE1G = 32;       // with XO_HUGETLB: 1 GiB hugetlb pages first, then 2 MiB, then plain
 
 // What the last xo_map got (xo_got): its pages.
 const XO_GOT_PLAIN = 0;     // plain pages, no hint (shared memory with shmem THP off: 4 KiB)
 const XO_GOT_HUGETLB = 1;   // 2 MiB hugetlb pages
 const XO_GOT_THP = 2;       // plain pages with MADV_HUGEPAGE accepted (huge only if the kernel's THP mode allows)
 const XO_GOT_4K = 3;        // plain pages with MADV_NOHUGEPAGE accepted
+const XO_GOT_HUGE1G = 4;    // 1 GiB hugetlb pages
 const XO_MAXB = 1099511627776; // the largest mapping xo_map takes (1 TiB)
 var xo_got: u64;
 var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 0 when it fell back to touching
@@ -39,6 +42,11 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
 // n rounded up to a whole number of 2 MiB pages.
 @total @pre(n < XO_MAXB) fn xo_r2m(n: u64) -> u64 {
     return (n + 2097151) / 2097152 * 2097152;
+}
+
+// n rounded up to a whole number of 1 GiB pages.
+@total @pre(n < XO_MAXB) fn xo_r1g(n: u64) -> u64 {
+    return (n + 1073741823) / 1073741824 * 1073741824;
 }
 
 @trusted("raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a; when the kernel refuses it (before Linux 5.14) rewrites the byte at every 4 KiB step with its own value, which faults the zero-filled pages in unchanged; 1 when the madvise did it") @span(a, n) fn xo_populate(a: u64, n: u64) -> u64 {
@@ -59,7 +67,7 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
 // reserved, rather than SIGBUS at a later fault) and falls back to plain
 // pages with the THP hint. xo_got says what it got. Halts when no mapping
 // can be made.
-@trusted("raw syscalls: mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED or MAP_PRIVATE | MAP_ANONYMOUS, with MAP_HUGETLB | MAP_HUGE_2MB and len = n rounded up to 2 MiB first when asked, else MAP_NORESERVE and len = n), then madvise(MADV_HUGEPAGE or MADV_NOHUGEPAGE) on that mapping, then xo_populate when asked; halts when the plain mmap fails, so the result maps at least n bytes") @span(return, n) @pre(n < XO_MAXB) fn xo_map(n: u64, opt: u64) -> u64 {
+@trusted("raw syscalls: mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED or MAP_PRIVATE | MAP_ANONYMOUS, with MAP_HUGETLB | MAP_HUGE_2MB and len = n rounded up to 2 MiB first when asked, else MAP_NORESERVE and len = n), then madvise(MADV_HUGEPAGE or MADV_NOHUGEPAGE) on that mapping, then xo_populate when asked; with XO_HUGE1G and XO_HUGETLB first the same with MAP_HUGE_1GB and len = n rounded up to 1 GiB; halts when the plain mmap fails, so the result maps at least n bytes") @span(return, n) @pre(n < XO_MAXB) fn xo_map(n: u64, opt: u64) -> u64 {
     let share = 1;
     if (opt & XO_PRIV) != 0 {
         share = 2;
@@ -67,7 +75,15 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
     xo_got = XO_GOT_PLAIN;
     xo_popok = 0;
     let p = 0;
-    if (opt & XO_HUGETLB) != 0 {
+    if (opt & XO_HUGETLB) != 0 && (opt & XO_HUGE1G) != 0 {
+        // MAP_ANONYMOUS 0x20 | MAP_HUGETLB 0x40000 | MAP_HUGE_1GB (30 << 26)
+        let g = syscall6(9, 0, xo_r1g(n), 3, share | 32 | 262144 | 2013265920, 18446744073709551615, 0);
+        if xo_bad(g) == 0 {
+            p = g;
+            xo_got = XO_GOT_HUGE1G;
+        }
+    }
+    if p == 0 && (opt & XO_HUGETLB) != 0 {
         // MAP_ANONYMOUS 0x20 | MAP_HUGETLB 0x40000 | MAP_HUGE_2MB (21 << 26)
         let q = syscall6(9, 0, xo_r2m(n), 3, share | 32 | 262144 | 1409286144, 18446744073709551615, 0);
         if xo_bad(q) == 0 {
@@ -97,13 +113,42 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
     return p;
 }
 
-@trusted("raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB as xo_map rounded it when got says hugetlb; the caller drops its span") @span(a, n) @pre(n < XO_MAXB) fn xo_unmap(a: u64, n: u64, got: u64) -> u64 {
-    if got == XO_GOT_HUGETLB {
+@trusted("raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span") @span(a, n) @pre(n < XO_MAXB) fn xo_unmap(a: u64, n: u64, got: u64) -> u64 {
+    if got == XO_GOT_HUGE1G {
+        syscall6(11, a, xo_r1g(n), 0, 0, 0, 0);
+    } else if got == XO_GOT_HUGETLB {
         syscall6(11, a, xo_r2m(n), 0, 0, 0, 0);
     } else {
         syscall6(11, a, n, 0, 0, 0, 0);
     }
     return 0;
+}
+
+// mlock(2) of the caller's n bytes at a: kept resident (no reclaim, no
+// swap). 0, or a negative errno (EPERM / ENOMEM: RLIMIT_MEMLOCK too small
+// without CAP_IPC_LOCK); the pages stay mapped either way. Hugetlb pages
+// are never reclaimed, so it matters for the plain-page fallback.
+@trusted("raw syscall: mlock(a, n) on the caller's n-byte span at a; touches no bytes") @span(a, n) fn xo_mlock(a: u64, n: u64) -> u64 {
+    return syscall6(149, a, n, 0, 0, 0, 0);
+}
+
+// mbind(2) MPOL_PREFERRED of the caller's n bytes at a to NUMA node
+// (below 64), before its pages are faulted in: they come from that node
+// when it has memory. 0, or a negative errno (EINVAL on a one-node
+// machine without the node). The mask is its own 8-byte global.
+var xo_nmask: [u8; 8];
+@trusted("raw syscall: mbind(a, n, MPOL_PREFERRED, &xo_nmask, 64, 0) on the caller's n-byte span at a, the node mask in its own 8-byte global with bit node set alone (node < 64 by the precondition); touches no bytes of the span") @span(a, n) @pre(node < 64) fn xo_mbind(a: u64, n: u64, node: u64) -> u64 {
+    store64(bufaddr(xo_nmask), 1 << node);
+    return syscall6(237, a, n, 1, bufaddr(xo_nmask), 64, 0);
+}
+
+// This process's minor and major page faults so far (getrusage(2)
+// RUSAGE_SELF ru_minflt + ru_majflt): the fault meter's counter. A tl0
+// process is one thread, so SELF is the thread.
+var xo_ru: [u8; 144];
+@trusted("raw syscall: getrusage(RUSAGE_SELF) into its own 144-byte xo_ru (struct rusage), reading ru_minflt @64 and ru_majflt @72") fn xo_faults() -> u64 {
+    syscall6(98, 0, bufaddr(xo_ru), 0, 0, 0, 0);
+    return wadd(load64(bufaddr(xo_ru) + 64), load64(bufaddr(xo_ru) + 72));
 }
 
 // A fork wrapper as tl0c knows one (its body returns the fork's result), so
