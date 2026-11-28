@@ -108,7 +108,7 @@ fn get_num() -> u64 {
     return 0;
 }
 
-@trusted("lang3 array arguments are stored raw into the di_ab arena block (DI_AWORDS * 32 bytes), each count checked against DI_AWORDS before the stores; calls run_op") fn cmd_op() -> u64 {
+@trusted("lang3 array arguments are stored raw into the di_ab arena block (DI_AWORDS * 32 bytes), each count checked against DI_AWORDS before the stores") fn cmd_op() -> u64 {
     let op = get_num();
     if op >= n_ops {
         flush();
@@ -170,7 +170,7 @@ fn get_slot(d: u64) -> u64 {
 }
 
 // x S k0 k1 v: write one cell.
-@trusted("calls interp.tl's st_put, the @legacy differential-spec interpreter (compiler swarm); its slot indexes are G_K0, G_K1, G_V") fn cmd_put() -> u64 {
+fn cmd_put() -> u64 {
     let s = get_num();
     if s >= n_states {
         flush();
@@ -183,7 +183,7 @@ fn get_slot(d: u64) -> u64 {
 }
 
 // Run op on the arguments in IS_ARG.. and print its outcome line.
-@trusted("calls interp.tl's interp_call, st_count, st_hash and it_check_invariants, the @legacy differential-spec interpreter (compiler swarm)") fn run_op(op: u64) -> u64 {
+fn run_op(op: u64) -> u64 {
     let r = interp_call(op);
     if r == STOP_NONE {
         put('o');
@@ -231,7 +231,7 @@ fn get_slot(d: u64) -> u64 {
     return put('\n');
 }
 
-@trusted("reads interp.tl's state table through ent(i) (i < tab_cap and MAX_TAB), raw 112-byte entries of the @legacy interpreter") fn cmd_dump() -> u64 {
+fn cmd_dump() -> u64 {
     let i = 0;
     while i < tab_cap && i < MAX_TAB fuel MAX_TAB {
         let e = ent(i);
@@ -332,7 +332,7 @@ fn dom_at(t: u64, i: u64) -> u64 {
 }
 
 // Print and do x S k0 k1 v from limb slots.
-@trusted("calls interp.tl's st_put, the @legacy differential-spec interpreter (compiler swarm)") fn gen_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+fn gen_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     put('x');
     sp();
     put_num(s);
@@ -416,7 +416,7 @@ fn gen_env() -> u64 {
 
 // An amount into slot d: edge values, existing cells and their neighbours,
 // random words.
-@trusted("calls interp.tl's st_get, the @legacy differential-spec interpreter (compiler swarm)") fn ir_interesting(d: u64) -> u64 {
+fn ir_interesting(d: u64) -> u64 {
     let v = below(n_states);
     let r0 = below(6);
     if r0 >= 6 {
@@ -536,7 +536,7 @@ fn cmd_gen() -> u64 {
 // The commands after the program: src[0..len] holds the program, a 0 byte
 // and the commands (main reads them all from stdin; tlc run loads the
 // program from a file and appends stdin).
-@trusted("tlc run's entry: calls lex.tl's lex, parse.tl's program and interp.tl's interp_init and interp_reset, still @legacy compiler files") fn ir_go() -> u64 {
+fn ir_go() -> u64 {
     total_len = len;
     let z = 0;
     while z < total_len && z < MAX_SRC && src[z] != 0 fuel MAX_SRC {

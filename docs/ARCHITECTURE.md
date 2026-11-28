@@ -2234,13 +2234,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_decode.tl` | `dbx_epoll_ctl` | raw syscall: epoll_ctl(ep, op, fd) with its own 16-byte event dbx_ev |
 | `src-tl/drivers/engine_decode.tl` | `dbx_epoll_wait` | raw syscall: epoll_wait(ep) of one event into its own 16-byte dbx_ev, timeout 0 |
 | `src-tl/drivers/engine_decode.tl` | `dbx_futex_wake` | raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw |
-| `src-tl/drivers/interp.tl` | `cmd_op` | lang3 array arguments are stored raw into the di_ab arena block (DI_AWORDS * 32 bytes), each count checked against DI_AWORDS before the stores; calls run_op |
-| `src-tl/drivers/interp.tl` | `cmd_put` | calls interp.tl's st_put, the @legacy differential-spec interpreter (compiler swarm); its slot indexes are G_K0, G_K1, G_V |
-| `src-tl/drivers/interp.tl` | `run_op` | calls interp.tl's interp_call, st_count, st_hash and it_check_invariants, the @legacy differential-spec interpreter (compiler swarm) |
-| `src-tl/drivers/interp.tl` | `cmd_dump` | reads interp.tl's state table through ent(i) (i < tab_cap and MAX_TAB), raw 112-byte entries of the @legacy interpreter |
-| `src-tl/drivers/interp.tl` | `gen_put` | calls interp.tl's st_put, the @legacy differential-spec interpreter (compiler swarm) |
-| `src-tl/drivers/interp.tl` | `ir_interesting` | calls interp.tl's st_get, the @legacy differential-spec interpreter (compiler swarm) |
-| `src-tl/drivers/interp.tl` | `ir_go` | tlc run's entry: calls lex.tl's lex, parse.tl's program and interp.tl's interp_init and interp_reset, still @legacy compiler files |
+| `src-tl/drivers/interp.tl` | `cmd_op` | lang3 array arguments are stored raw into the di_ab arena block (DI_AWORDS * 32 bytes), each count checked against DI_AWORDS before the stores |
 | `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
