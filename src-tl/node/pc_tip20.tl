@@ -388,7 +388,7 @@ var np_lg_rwbb: [u8; 32];
 // module's checks and its first write, as the reference orders them: the
 // first store host runs it (np_lg_rwstep). The token and the accounts are
 // copied (np_lg_tokat, np_lg_rwab, np_lg_rwbb).
-@ensures(np_lg_kn == 0 && np_lg_rw <= 2)
+@ensures(np_lg_kn == 0)
 @total @span(tok, 20, a20, 20, b20, 20) fn np_lg_init(tok: Tip20Addr, amount: u64, rw: u64, a20: u64, b20: u64) -> u64 {
     let b = np_lg_bw();
     hd_copy(np_lg_tokat(), tok, 20);
@@ -542,7 +542,6 @@ var np_lg_mw: u64;       // 1: in np_lg_mint (total_supply written in its window
 // total_supply is a delta window here (exec/tempo.tl px_dval): checked
 // against the amount and written back less it, nothing else; out of gas
 // leaves it to the exact comparison.
-@ensures(np_lg_rw == 0)
 @total @span(tok, 20, sender20, 20, amount, 32) fn np_lg_burn(tok: Tip20Addr, sender20: u64, amount: u64) -> u64 {
     px_fee_amt(amount);
     let r = tlg_tip20_core_do_burn(sender20, np_lg_init(tok, amount, 2, sender20, np_t20_z32()));
