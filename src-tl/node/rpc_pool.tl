@@ -188,8 +188,8 @@ fn pl_init() -> u64 {
     pl_ready = 1;
     pl_cap_p = imp_env(bufaddr(pk_cap_p), 16, PL_CAP_P);
     pl_cap_q = imp_env(bufaddr(pk_cap_q), 15, PL_CAP_Q);
-    pl_capb_p = imp_env(bufaddr(pk_capb_p), 19, PL_CAPB_MB) * 1048576;
-    pl_capb_q = imp_env(bufaddr(pk_capb_q), 18, PL_CAPB_MB) * 1048576;
+    pl_capb_p = wmul(imp_env(bufaddr(pk_capb_p), 19, PL_CAPB_MB), 1048576);
+    pl_capb_q = wmul(imp_env(bufaddr(pk_capb_q), 18, PL_CAPB_MB), 1048576);
     pl_slots = imp_env(bufaddr(pk_slots), 14, PL_SLOTS);
     pl_aqmax = imp_env(bufaddr(pk_aqmax), 23, PL_AQMAX);
     pl_gpct = imp_env(bufaddr(pk_gpct), 19, PL_GPCT);
@@ -491,7 +491,12 @@ fn pl_decode(n: u64) -> u64 {
         return POOL;
     }
     codec_err = 0;
-    if dec_tx(DEC_DEP, t, mem_sl(x, PL_TXBN, s, tot), tot) != 0 {
+    if s > 16 || tot > PL_TXBN - s {
+        return POOL;                 // never: tot <= PL_BUFCAP + 15 from s <= 16
+    }
+    let tl = tot;
+    let tp = mem_sl(x, PL_TXBN, s, tl);
+    if dec_tx(DEC_DEP, t, tp, tl) != 0 {
         return POOL;
     }
     return t;
@@ -723,6 +728,14 @@ var pl_txerr: u64;
 var pl_inv: u64;
 var pl_bal: u64;                   // 32
 var pl_ch: u64;                    // 32
+@total @span(return, 32) fn pl_balp() -> u64 {
+    if pl_bal == 0 { exit(99); }
+    return pl_bal;
+}
+@total @span(return, 32) fn pl_chp() -> u64 {
+    if pl_ch == 0 { exit(99); }
+    return pl_ch;
+}
 
 // Checks the decoded tx t from a20 on a block opened over the head state
 // and drops it: handler.tl's checks before the calls (intrinsic gas, gas
@@ -740,7 +753,7 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     pl_inv = 0;
     // the common 0x76 shape: accepted without the block when node/adm_fast.tl can tell
     if af_admit(t, a20, pl_envp(), pl_xmode, pl_env_n, pl_env_h) == 1 { return IF_OK; }
-    if state_begin_block(wadd(pl_envw(BE_NUMBER), 1), 0) != IF_OK {
+    if state_begin_block(wadd(pl_envw(BE_NUMBER), 1), 0) != IF_OK {   // 0: no parent root to check (bk_state_begin_block)
         return IF_UNAVAILABLE;
     }
     mem_copy(pl_xenv, pl_env, BE_SIZE);
@@ -768,8 +781,8 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
         }
         state_sstore(pl_nonce_addr(), sl, v);
     } else if plf_kind == PL_KPROTO {
-        state_account(a20, pl_bal, pl_ch);
-        state_set_account(a20, plf_nonce, pl_bal, pl_ch);
+        state_account(a20, pl_balp(), pl_chp());
+        state_set_account(a20, plf_nonce, pl_balp(), pl_chp());
     }
     let q = if_txquiet;
     if_txquiet = 1;
@@ -796,7 +809,7 @@ var pm_fj3: [u8; 48] = "FeeTokenNotUsdError\",\"token\":\"";
 var pm_fj4: [u8; 4] = "\"}";
 
 // The pl_cs checksum form of a20 into the message.
-fn pl_m_cs(a20: u64) -> u64 {
+@span(a20, 20) fn pl_m_cs(a20: u64) -> u64 {
     pl_checksum(a20);
     let i = 0;
     while i < 42 fuel 42 {
@@ -814,7 +827,7 @@ fn pl_fee_err() -> u64 {
     pl_m_reset();
     if hd_fc_last == 1 || hd_fc_last == 2 {
         pl_m_lit(bufaddr(pm_ft1), 16);
-        pl_m_cs(hd_fee_token);
+        pl_m_cs(hd_ftok());
         if hd_fc_last == 1 {
             pl_m_lit(bufaddr(pm_ft2), 64);
         } else {
@@ -829,7 +842,7 @@ fn pl_fee_err() -> u64 {
             pl_m_lit(bufaddr(pm_fj2), 32);
             pl_m_lit(bufaddr(pm_fj3), 48);
         }
-        pl_m_cs(hd_fee_token);
+        pl_m_cs(hd_ftok());
         pl_m_lit(bufaddr(pm_fj4), 4);
         rpc_set_data_json(pl_msg, pl_mn);
         return 1;
@@ -849,7 +862,7 @@ fn pl_fee_err() -> u64 {
         store8(b + i, 0);
         i = i + 1;
     }
-    state_sload(hd_fee_token, pl_tw(12), b);
+    state_sload(hd_ftok(), pl_tw(12), b);
     // max_fee = ceil(gas * max_fee_per_gas / 10^12), in 32-byte words
     let g = pl_tw(5);
     let m = pl_tw(6);
@@ -1220,6 +1233,22 @@ var pl_gadm: u64;                  // 1 while rpool_gossip_in admits
 // origin: [2 * sub + loc]
 var pl_cn: [u64; 6];
 var pl_cb: [u64; 6];
+// Subpool sub's entries and raw bytes, both origins (sub <= PL_QUEUED).
+@total fn pl_scn(sub: u64) -> u64 {
+    if sub > PL_QUEUED { exit(99); }
+    return wadd(pl_cn[2 * sub], pl_cn[2 * sub + 1]);
+}
+@total fn pl_scb(sub: u64) -> u64 {
+    if sub > PL_QUEUED { exit(99); }
+    return wadd(pl_cb[2 * sub], pl_cb[2 * sub + 1]);
+}
+// The pending subpool is past its caps.
+@total fn pl_pover() -> u64 {
+    if pl_scn(PL_PENDING) > pl_cap_p || pl_scb(PL_PENDING) > pl_capb_p {
+        return 1;
+    }
+    return 0;
+}
 var pl_kk: [u64; PL_N];            // pl_trim: candidates' keys
 var pl_ks: [u64; PL_N];            // and slots
 var pl_nput: u64;                  // entries put
@@ -1518,19 +1547,23 @@ fn pl_rawp(i: u64) -> u64 {
     // linked second in the sender's list (its first stays the table's)
     pl_a64[i] = pl_akey(bufaddr(pl_from20));
     let f = pl_afirst(bufaddr(pl_from20));
-    if f != PL_NONE && f >= PL_N {
-        exit(99);                       // never: pl_afirst answers a slot
-    }
     pl_apv[i] = 0;
     pl_anx[i] = 0;
-    if f == PL_NONE {
+    if f >= PL_N {
+        if f != PL_NONE {
+            exit(99);                   // never: pl_afirst answers a slot
+        }
         pl_ix_put(2, i);
         pl_aq[i] = 0;
     } else {
-        pl_anx[i] = pl_anx[f];
+        let fx = pl_anx[f];
+        if fx > PL_N {
+            exit(99);                   // never: links are slots + 1
+        }
+        pl_anx[i] = fx;
         pl_apv[i] = f + 1;
-        if pl_anx[f] != 0 {
-            pl_apv[pl_anx[f] - 1] = i + 1;
+        if fx != 0 {
+            pl_apv[fx - 1] = i + 1;
         }
         pl_anx[f] = i + 1;
     }
@@ -1559,6 +1592,9 @@ fn pl_rawp(i: u64) -> u64 {
     }
     let p = pl_apv[i];
     let nx = pl_anx[i];
+    if p > PL_N || nx > PL_N {
+        exit(99);                  // never: links are slots + 1
+    }
     if pl_sub[i] == PL_QUEUED {
         pl_aqadd(i, p, 0);
     }
@@ -1652,10 +1688,10 @@ fn pl_walk(i: u64) -> u64 {
     while jt < PL_N fuel PL_N {
         jt = jt + 1;
         let j = pl_at(a, kind, k, n);
-        if j != PL_NONE && j >= PL_N {
-            exit(99);                   // never: pl_at answers a slot
+        if j >= PL_N {
+            break;                      // PL_NONE (pl_at answers a slot)
         }
-        if j == PL_NONE || pl_cc[j] == 1 {
+        if pl_cc[j] == 1 {
             break;
         }
         pl_cc[j] = 1;
@@ -1687,8 +1723,8 @@ fn pl_place(i: u64, sn: u64) -> u64 {
     if pl_kind[i] == PL_KEXP || pl_nonce[i] <= sn {
         cc = 1;
     } else {
-        let p = pl_at(pl_fromp(i), pl_kind[i], pl_nkp(i), pl_nonce[i] - 1);
-        if p != PL_NONE && pl_cc[p] == 1 {
+        let p = pl_at(pl_fromp(i), pl_kind[i], pl_nkp(i), wsub(pl_nonce[i], 1));
+        if p < PL_N && pl_cc[p] == 1 {
             cc = 1;
         }
     }
@@ -1705,8 +1741,8 @@ fn pl_place(i: u64, sn: u64) -> u64 {
 // from each lane's state nonce.
 @grant(lanegap) fn pl_sender_pass(a20: u64) -> u64 {
     let f = pl_afirst(a20);
-    if f == PL_NONE || pl_gen[f] == pl_blk {
-        return 0;
+    if f >= PL_N || pl_gen[f] == pl_blk {
+        return 0;                       // PL_NONE (a slot is below PL_N)
     }
     let pn = PL_NONE;               // the account nonce, read once
     let j = f;
@@ -1717,8 +1753,12 @@ fn pl_place(i: u64, sn: u64) -> u64 {
             exit(99);                   // never: links are slots + 1
         }
         let nx = PL_NONE;
-        if pl_anx[j] != 0 {
-            nx = pl_anx[j] - 1;
+        let jx = pl_anx[j];
+        if jx > PL_N {
+            exit(99);                   // never: links are slots + 1
+        }
+        if jx != 0 {
+            nx = jx - 1;
         }
         pl_gen[j] = pl_blk;
         if pl_kind[j] != PL_KEXP {
@@ -1754,10 +1794,11 @@ fn pl_place(i: u64, sn: u64) -> u64 {
             pl_resub(j);
             pl_walk(j);
         }
-        if pl_anx[j] == 0 {
+        let jx = pl_anx[j];
+        if jx == 0 || jx > PL_N {
             j = PL_NONE;
         } else {
-            j = pl_anx[j] - 1;
+            j = jx - 1;
         }
     }
     j = pl_afirst(a20);
@@ -1770,10 +1811,11 @@ fn pl_place(i: u64, sn: u64) -> u64 {
         if pl_kind[j] != PL_KEXP && pl_cc[j] == 0 {
             pl_resub(j);
         }
-        if pl_anx[j] == 0 {
+        let jx = pl_anx[j];
+        if jx == 0 || jx > PL_N {
             j = PL_NONE;
         } else {
-            j = pl_anx[j] - 1;
+            j = jx - 1;
         }
     }
     return 0;
@@ -1862,10 +1904,12 @@ fn pl_depth(i: u64) -> u64 {
     if i >= PL_N {
         exit(99);                  // never: slots are below PL_N
     }
-    if pl_kind[i] == PL_KEXP || pl_nonce[i] <= pl_tsn[i] {
+    let n = pl_nonce[i];
+    let t = pl_tsn[i];
+    if pl_kind[i] == PL_KEXP || n <= t {
         return 0;
     }
-    return pl_nonce[i] - pl_tsn[i];
+    return n - t;
 }
 
 // ---- dropped lanes -----------------------------------------------------------------
@@ -1993,9 +2037,21 @@ fn pl_kswap(a: u64, b: u64) -> u64 {
 fn pl_qsel(lo0: u64, hi0: u64, k: u64) -> u64 {
     let lo = lo0;
     let hi = hi0;
-    while hi - lo > 1 && k > lo && k < hi fuel 4096 {
+    if hi > PL_N {
+        hi = PL_N;                   // never: candidates are slots
+    }
+    let rounds = 0;
+    while lo < hi && hi - lo > 1 && k > lo && k < hi && rounds < 4096 fuel 4096 {
+        rounds = rounds + 1;
+        if hi > PL_N || lo >= hi {
+            exit(99);                // never: lo < hi <= PL_N
+        }
+        let mid = lo + (hi - lo) / 2;
+        if mid >= PL_N {
+            exit(99);                // never: mid < hi
+        }
         let a = pl_kk[lo];
-        let b = pl_kk[lo + (hi - lo) / 2];
+        let b = pl_kk[mid];
         let c = pl_kk[hi - 1];
         let pv = c;
         if (a <= b && b <= c) || (c <= b && b <= a) {
@@ -2006,11 +2062,13 @@ fn pl_qsel(lo0: u64, hi0: u64, k: u64) -> u64 {
         let lt = lo;
         let i = lo;
         let gt = hi;
-        while i < gt fuel PL_N {
+        let st = 0;                  // each step moves i up or gt down
+        while i < gt && gt <= PL_N && st < PL_N fuel PL_N {
+            st = st + 1;
             let x = pl_kk[i];
             if x < pv {
                 pl_kswap(lt, i);
-                lt = lt + 1;
+                lt = wadd(lt, 1);
                 i = i + 1;
             } else if x > pv {
                 gt = gt - 1;
@@ -2047,10 +2105,10 @@ fn pl_cut(i: u64) -> u64 {
     while jt < PL_N fuel PL_N {
         jt = jt + 1;
         let j = pl_at(a, kind, k, n);
-        if j != PL_NONE && j >= PL_N {
-            exit(99);                   // never: pl_at answers a slot
+        if j >= PL_N {
+            break;                      // PL_NONE (pl_at answers a slot)
         }
-        if j == PL_NONE || pl_cc[j] == 0 {
+        if pl_cc[j] == 0 {
             break;
         }
         pl_cc[j] = 0;
@@ -2097,9 +2155,12 @@ fn pl_evict(i: u64, sub: u64) -> u64 {
 // next block or 256 more entries, so a full subpool refuses the newcomers
 // no better than the one that failed without a scan each.
 fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) -> u64 {
+    if sub < PL_PENDING || sub > PL_QUEUED {
+        exit(99);                    // never: a subpool
+    }
     let mi = 2 * (sub - 1) + (gonly & 1);
     let cmp = lim;
-    if pl_tf_blk[mi] == pl_blk + 1 && pl_nput - pl_tf_put[mi] < 256 && cmp <= pl_tf_key[mi] {
+    if pl_tf_blk[mi] == wadd(pl_blk, 1) && wsub(pl_nput, pl_tf_put[mi]) < 256 && cmp <= pl_tf_key[mi] {
         return 0;
     }
     pl_n_trim = wadd(pl_n_trim, 1);
@@ -2109,17 +2170,17 @@ fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) 
     while i < PL_N fuel PL_N {
         if pl_used[i] == 1 && pl_sub[i] == sub && i != prot && (gonly == 0 || pl_loc[i] == 0) {
             let k = pl_key(i);
-            if k < lim {
+            if k < lim && m < PL_N {
                 pl_kk[m] = k;
                 pl_ks[m] = i;
                 m = m + 1;
-                cb = cb + pl_len[i];
+                cb = wadd(cb, pl_len[i]);
             }
         }
         i = i + 1;
     }
     if m == 0 || m < need_n || cb < need_b {
-        pl_tf_blk[mi] = pl_blk + 1;
+        pl_tf_blk[mi] = wadd(pl_blk, 1);
         pl_tf_put[mi] = pl_nput;
         pl_tf_key[mi] = cmp;
         return 0;
@@ -2132,9 +2193,13 @@ fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) 
     if sub == PL_QUEUED {
         slack = cap / 32;            // queued entries are gapped: make room for many at once
     }
-    let e = need_n + slack;
+    let e = wadd(need_n, slack);
     if need_b > 0 {
-        let eb = need_b / (cb / m + 1) + 1 + slack;
+        let avg = cb / m;
+        if avg > 1099511627776 {
+            avg = 1099511627776;     // never: bytes pooled
+        }
+        let eb = wadd(wadd(need_b / (avg + 1), 1), slack);
         if eb > e {
             e = eb;
         }
@@ -2144,19 +2209,25 @@ fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) 
     }
     let fb = 0;
     let j = 0;
-    while j < m && (j < e || fb < need_b) fuel PL_N {
+    let rt = 0;                      // each round evicts at least one
+    while j < m && (j < e || fb < need_b) && rt < PL_N fuel PL_N {
+        rt = rt + 1;
         // the next lowest keys: e at first, then slack more while bytes lack
         let hi = e;
         if j >= e {
-            hi = j + slack + 1;
+            hi = wadd(wadd(j, slack), 1);
             if hi > m {
                 hi = m;
             }
         }
         pl_qsel(j, m, hi);
-        while j < hi fuel PL_N {
-            fb = fb + pl_len[pl_ks[j]];
-            pl_evict(pl_ks[j], sub);
+        while j < hi && j < PL_N fuel PL_N {
+            let x = pl_ks[j];
+            if x >= PL_N {
+                exit(99);               // never: candidates are slots
+            }
+            fb = wadd(fb, pl_len[x]);
+            pl_evict(x, sub);
             j = j + 1;
         }
     }
@@ -2168,8 +2239,8 @@ fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) 
 // list, which a sender with thousands pooled made the admission's cost.
 fn pl_nqueued(a20: u64, lim: u64) -> u64 {
     let j = pl_afirst(a20);
-    if j == PL_NONE {
-        return 0;
+    if j >= PL_N {
+        return 0;                    // PL_NONE (a slot is below PL_N)
     }
     if pl_aq[j] < lim {
         return pl_aq[j];
@@ -2184,8 +2255,8 @@ fn pl_aqadd(i: u64, p: u64, up: u64) -> u64 {
     if p != 0 {
         f = pl_afirst(pl_fromp(i));
     }
-    if f == PL_NONE {
-        return 0;
+    if f >= PL_N {
+        return 0;                    // PL_NONE (a slot is below PL_N)
     }
     if up == 1 {
         pl_aq[f] = wadd(pl_aq[f], 1);
@@ -2205,31 +2276,36 @@ fn pl_room(sub: u64, n: u64, dep: u64) -> u64 {
         cap = pl_cap_q;
         capb = pl_capb_q;
     }
+    if sub > PL_QUEUED {
+        exit(99);                    // never: a subpool
+    }
     let g = 2 * sub;                 // gossiped; g + 1 sent here
-    let cnt = pl_cn[g] + pl_cn[g + 1];
-    let byt = pl_cb[g] + pl_cb[g + 1];
+    let cnt = wadd(pl_scn(sub), 1);
+    let byt = wadd(pl_scb(sub), n);
     let nn = 0;
     let nb = 0;
-    if cnt + 1 > cap {
-        nn = cnt + 1 - cap;
+    if cnt > cap {
+        nn = cnt - cap;
     }
-    if byt + n > capb {
-        nb = byt + n - capb;
+    if byt > capb {
+        nb = byt - capb;
     }
     if pl_gadm == 1 {
-        let gc = cap * pl_gpct / 100;
-        let gb = capb / 100 * pl_gpct;
-        if pl_cn[g] + 1 > gc && pl_cn[g] + 1 - gc > nn {
-            nn = pl_cn[g] + 1 - gc;
+        let gc = wmul(cap, pl_gpct) / 100;
+        let gb = wmul(capb / 100, pl_gpct);
+        let gn = wadd(pl_cn[g], 1);
+        let gnb = wadd(pl_cb[g], n);
+        if gn > gc && gn - gc > nn {
+            nn = gn - gc;
         }
-        if pl_cb[g] + n > gb && pl_cb[g] + n - gb > nb {
-            nb = pl_cb[g] + n - gb;
+        if gnb > gb && gnb - gb > nb {
+            nb = gnb - gb;
         }
     }
     if nn == 0 && nb == 0 {
         return 0;
     }
-    let lim = pl_mkkey(1 - pl_gadm, dep, plf_mf, sub, pl_seqn + 1);
+    let lim = pl_mkkey(1 - (pl_gadm & 1), dep, plf_mf, sub, wadd(pl_seqn, 1));
     if sub == PL_PENDING {
         // a pending entry goes only for a newcomer of a better class
         // (sent here over gossiped, within its sender's PL_SLOTS over past
@@ -2262,8 +2338,8 @@ fn pl_admit_room(n: u64) -> u64 {
     if plf_kind == PL_KEXP || plf_nonce <= pl_vsn {
         cc = 1;
     } else {
-        let p = pl_at(a, plf_kind, plf_nkp(), plf_nonce - 1);
-        if p != PL_NONE && pl_cc[p] == 1 {
+        let p = pl_at(a, plf_kind, plf_nkp(), wsub(plf_nonce, 1));
+        if p < PL_N && pl_cc[p] == 1 {
             cc = 1;
         }
     }
@@ -2296,10 +2372,10 @@ fn pl_fit(i: u64) -> u64 {
     if i >= PL_N {
         exit(99);                  // never: slots are below PL_N
     }
-    if pl_sub[i] == PL_PENDING && pl_kind[i] != PL_KEXP && (pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] > pl_cap_p || pl_cb[2 * PL_PENDING] + pl_cb[2 * PL_PENDING + 1] > pl_capb_p) {
+    if pl_sub[i] == PL_PENDING && pl_kind[i] != PL_KEXP && pl_pover() == 1 {
         // a dropped lane's backlog goes first, then i's own tail
-        let pc = pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1];
-        let pb = pl_cb[2 * PL_PENDING] + pl_cb[2 * PL_PENDING + 1];
+        let pc = pl_scn(PL_PENDING);
+        let pb = pl_scb(PL_PENDING);
         let xn = 0;
         let xb = 0;
         if pc > pl_cap_p {
@@ -2313,12 +2389,19 @@ fn pl_fit(i: u64) -> u64 {
         let k = pl_nkp(i);
         let kind = pl_kind[i];
         let n = pl_nonce[i];
-        while pl_at(a, kind, k, n + 1) != PL_NONE fuel PL_N {
+        let ft = 0;
+        while ft < PL_N && pl_at(a, kind, k, wadd(n, 1)) != PL_NONE fuel PL_N {
+            ft = ft + 1;
             n = wadd(n, 1);
         }
-        while n > pl_nonce[i] && (pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] > pl_cap_p || pl_cb[2 * PL_PENDING] + pl_cb[2 * PL_PENDING + 1] > pl_capb_p) fuel PL_N {
+        ft = 0;
+        while ft < PL_N && n > pl_nonce[i] && pl_pover() == 1 fuel PL_N {
+            ft = ft + 1;
             let j = pl_at(a, kind, k, n);
             if j != PL_NONE {
+                if j >= PL_N {
+                    exit(99);           // never: pl_at answers a slot
+                }
                 pl_evict(j, pl_sub[j]);
             }
             n = n - 1;
@@ -2332,8 +2415,8 @@ fn pl_fit(i: u64) -> u64 {
             cap = pl_cap_q;
             capb = pl_capb_q;
         }
-        let cnt = pl_cn[2 * sub] + pl_cn[2 * sub + 1];
-        let byt = pl_cb[2 * sub] + pl_cb[2 * sub + 1];
+        let cnt = pl_scn(sub);
+        let byt = pl_scb(sub);
         if cnt > cap || byt > capb {
             let nn = 0;
             let nb = 0;
@@ -2365,24 +2448,24 @@ fn pl_fit(i: u64) -> u64 {
         let rec = rs_rec(s);
         let ntx = load64(rec + 8);
         let k = 0;
-        while k < ntx fuel IMP_MAX_TX {
-            let j = pl_find_hash(rec + RS_HDR + k * RS_TX + 32);
+        while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
+            let j = pl_find_hash(rs_at(s, RS_HDR + k * RS_TX + 32, 32));
             if j != PL_NONE {
                 pl_remove(j);
             }
             k = k + 1;
         }
         k = 0;
-        while k < ntx fuel IMP_MAX_TX {
-            pl_sender_pass(rec + RS_HDR + k * RS_TX);
+        while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
+            pl_sender_pass(rs_at(s, RS_HDR + k * RS_TX, 20));
             k = k + 1;
         }
     }
     let ts = pl_envw(BE_TIMESTAMP);
     let all = 0;
-    if pl_bfset != pl_bf + 1 {
+    if pl_bfset != wadd(pl_bf, 1) {
         all = 1;
-        pl_bfset = pl_bf + 1;
+        pl_bfset = wadd(pl_bf, 1);
     }
     if all == 1 || pl_nexp > 0 {
         let i = 0;
@@ -2507,7 +2590,11 @@ fn m_send_raw() -> u64 {
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let n = rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], pl_buf, PL_BUFCAP);
+    let n0 = rpc_pl[0];
+    if n0 > 268435456 {
+        return rpc_inv();            // never: a param lies in a request body
+    }
+    let n = rq_hex(rq_param(0, n0), n0, pl_bufp(), PL_BUFCAP);
     if n == 4294967295 {
         return rpc_inv();
     }
@@ -2518,6 +2605,12 @@ fn m_send_raw() -> u64 {
         return 1;
     }
     return rj_hex(pl_tw(14), 32);
+}
+
+// node/rpc.tl's error message buffer (rpc_err_init's 4096 bytes).
+@total @span(return, 4096) fn pl_emsgp() -> u64 {
+    if rpc_emsg == 0 { exit(99); }
+    return rpc_emsg;
 }
 
 // A transaction a peer gossiped (node/val_rpc.tl): admitted as
@@ -2534,7 +2627,7 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     if r != 0 {
         if rpc_ecode == 32003 {
             pl_n_gfull = wadd(pl_n_gfull, 1);
-        } else if rpc_emsg_n >= 5 && load8(rpc_emsg) == 'n' && load8(rpc_emsg + 1) == 'o' {
+        } else if rpc_emsg_n >= 5 && load8(pl_emsgp()) == 'n' && load8(pl_emsgp() + 1) == 'o' {
             pl_n_glow = wadd(pl_n_glow, 1);
         } else {
             pl_n_gother = wadd(pl_n_gother, 1);
@@ -2671,70 +2764,87 @@ var pl_zero: [u8; 32];
 // The object at rj + at..rj_n in reth's pending form (fill_pending): null
 // block hash, number and index, no block timestamp, and no gasPrice for the
 // types without one of their own (keep_gp 0).
+@total @span(return, RJ_CAP) fn pl_tmpp() -> u64 {
+    if pl_tmp == 0 { exit(99); }
+    return pl_tmp;
+}
 @once fn pl_pending_form(at: u64, keep_gp: u64) -> u64 {
     if pl_tmp == 0 {
         pl_tmp = nd_mmap(RJ_CAP);
     }
-    let p = rj + at;
-    let e = rj + rj_n;
-    while p < e && load8(p) != '{' fuel 8 {
+    let t = pl_tmpp();
+    let b = rj_mem();
+    let e = rj_n;
+    if e > RJ_CAP || at > e {
+        return 0;                    // never: rj_n stays within RJ_CAP
+    }
+    let p = at;
+    let sk = 0;
+    while p < e && sk < 8 && load8(b + p) != '{' fuel 8 {
+        sk = sk + 1;
         p = p + 1;
     }
     if p >= e {
         return 0;
     }
-    store8(pl_tmp, '{');
+    store8(t, '{');
     let o = 1;
-    let q = rq_ws(p + 1, e - (p + 1));
+    let q = rq_ws_i(b, e, p + 1);
     let first = 1;
-    while q < e && load8(q) == '"' fuel 4096 {
-        let ke = rq_str_end(q, e - q);
-        if ke == 0 {
+    let nk = 0;
+    while q < e && nk < 4096 && load8(b + q) == '"' fuel 4096 {
+        nk = nk + 1;
+        let ke = rq_str_end_i(b, e, q);
+        if ke < q + 2 || ke > e {
             return 0;
         }
-        let kn = ke - q - 2;
-        let c = rq_ws(ke, e - ke);
-        let vs = rq_ws(c + 1, e - (c + 1));
-        let ve = rq_skip(vs, e - vs);
-        if ve == 0 {
+        let kn = wsub(wsub(ke, q), 2);
+        let c = rq_ws_i(b, e, ke);
+        if c >= e {
             return 0;
         }
-        let drop = rq_eq(q + 1, kn, pk_bt);
-        if keep_gp == 0 && rq_eq(q + 1, kn, pk_gp) == 1 {
+        let vs = rq_ws_i(b, e, c + 1);
+        let ve = rq_skip_i(b, e, vs);
+        if ve <= c || ve > e {
+            return 0;
+        }
+        let drop = rq_eq_at(b, e, q + 1, kn, pk_bt);
+        if keep_gp == 0 && rq_eq_at(b, e, q + 1, kn, pk_gp) == 1 {
             drop = 1;
         }
-        let nul = rq_eq(q + 1, kn, pk_bh) | rq_eq(q + 1, kn, pk_bn) | rq_eq(q + 1, kn, pk_ti);
+        let nul = rq_eq_at(b, e, q + 1, kn, pk_bh) | rq_eq_at(b, e, q + 1, kn, pk_bn) | rq_eq_at(b, e, q + 1, kn, pk_ti);
         if drop == 0 {
             if first == 0 {
-                store8(pl_tmp + o, ',');
-                o = o + 1;
+                store8(mem_sl(t, RJ_CAP, o, 1), ',');
+                o = wadd(o, 1);
             }
             if nul == 1 {
-                mem_copy(pl_tmp + o, q, c + 1 - q);
-                o = o + (c + 1 - q);
-                mem_copy(pl_tmp + o, bufaddr(rj_lnull), 4);
-                o = o + 4;
+                let kl = wsub(wadd(c, 1), q);
+                mem_copy(mem_sl(t, RJ_CAP, o, kl), mem_sl(b, RJ_CAP, q, kl), kl);
+                o = wadd(o, kl);
+                mem_copy(mem_sl(t, RJ_CAP, o, 4), bufaddr(rj_lnull), 4);
+                o = wadd(o, 4);
             } else {
-                mem_copy(pl_tmp + o, q, ve - q);
-                o = o + (ve - q);
+                let vl = wsub(ve, q);
+                mem_copy(mem_sl(t, RJ_CAP, o, vl), mem_sl(b, RJ_CAP, q, vl), vl);
+                o = wadd(o, vl);
             }
             first = 0;
         }
-        q = rq_ws(ve, e - ve);
-        if q < e && load8(q) == ',' {
-            q = rq_ws(q + 1, e - (q + 1));
+        q = rq_ws_i(b, e, ve);
+        if q < e && load8(b + q) == ',' {
+            q = rq_ws_i(b, e, q + 1);
         }
     }
-    store8(pl_tmp + o, '}');
-    o = o + 1;
-    let base = p - rj;
-    mem_copy(rj + base, pl_tmp, o);
-    rj_n = base + o;
+    store8(mem_sl(t, RJ_CAP, o, 1), '}');
+    o = wadd(o, 1);
+    mem_copy(mem_sl(b, RJ_CAP, p, o), mem_sl(t, RJ_CAP, 0, o), o);
+    rj_n = wadd(p, o);
     return 0;
 }
 
 // The n bytes at pl_buf as a pending transaction object.
-fn pl_tx_json_buf(n: u64, h32: u64, from20: u64) -> u64 {
+@span(h32, 32, from20, 20) fn pl_tx_json_buf(n: u64, h32: u64, from20: u64) -> u64 {
     rs_pool_mark();
     let t = pl_decode(n);
     if t >= POOL {
@@ -2811,7 +2921,7 @@ fn pl_announce(i: u64) -> u64 {
     pla_ring_once();
     let n = pl_len[i];
     if pla_pos % PL_ABYTES + n > PL_ABYTES {
-        pla_pos = (pla_pos / PL_ABYTES + 1) * PL_ABYTES;
+        pla_pos = wmul(wadd(pla_pos / PL_ABYTES, 1), PL_ABYTES);
     }
     let e = pla_seq % PL_AN;
     pla_off[e] = pla_pos;
@@ -2877,7 +2987,7 @@ fn pl_announce(i: u64) -> u64 {
 // eth_getTransactionCount at "pending" (node/rpc.tl): the account nonce n
 // past the sender's pooled transactions at n, n + 1, ... (reth's highest
 // consecutive transaction + 1).
-fn rpool_pending_nonce(a20: u64, n: u64) -> u64 {
+@span(a20, 20) fn rpool_pending_nonce(a20: u64, n: u64) -> u64 {
     if pl_ready == 0 || pl_count == 0 {
         return n;
     }
@@ -2887,7 +2997,9 @@ fn rpool_pending_nonce(a20: u64, n: u64) -> u64 {
         store8(z + i, 0);
         i = i + 1;
     }
-    while pl_has_nonce(a20, PL_KPROTO, z, n) == 1 fuel PL_N {
+    let k = 0;
+    while k < PL_N && pl_has_nonce(a20, PL_KPROTO, z, n) == 1 fuel PL_N {
+        k = k + 1;
         n = wadd(n, 1);
     }
     return n;
@@ -2896,7 +3008,7 @@ fn rpool_pending_nonce(a20: u64, n: u64) -> u64 {
 // A pooled transaction's raw bytes by hash: its length (rpool_rawp its
 // bytes), 0 when the pool does not hold it.
 var rpool_rawp: u64;
-fn rpool_raw(h32: u64) -> u64 {
+@span(h32, 32) fn rpool_raw(h32: u64) -> u64 {
     if pl_ready == 0 || pl_count == 0 {
         return 0;
     }
@@ -2909,7 +3021,7 @@ fn rpool_raw(h32: u64) -> u64 {
 }
 
 // eth_getTransactionByHash for a pooled transaction: 1 when written.
-fn rpool_tx_by_hash(h32: u64) -> u64 {
+@span(h32, 32) fn rpool_tx_by_hash(h32: u64) -> u64 {
     if pl_ready == 0 || pl_count == 0 {
         return 0;
     }
@@ -2928,15 +3040,17 @@ var pl_ordn: u64;
 var pl_ns1: [u8; 24];
 var pl_ns2: [u8; 24];
 
-fn pl_nstr(v: u64, b: u64) -> u64 {
+@total @span(b, 24) fn pl_nstr(v: u64, b: u64) -> u64 {
     let p = 1;
     let n = 0;
-    while v / p >= 10 fuel 19 {
+    let d = 0;
+    while d < 19 && p <= 1000000000000000000 && v / p >= 10 fuel 19 {
+        d = d + 1;
         p = p * 10;
     }
-    while p > 0 fuel 20 {
+    while p > 0 && n < 20 fuel 20 {
         store8(b + n, '0' + v / p % 10);
-        n = wadd(n, 1);
+        n = n + 1;
         p = p / 10;
     }
     return n;
@@ -2963,7 +3077,7 @@ fn pl_before(a: u64, b: u64) -> u64 {
     let n1 = pl_nstr(pl_nonce[a], bufaddr(pl_ns1));
     let n2 = pl_nstr(pl_nonce[b], bufaddr(pl_ns2));
     let j = 0;
-    while j < n1 && j < n2 fuel 24 {
+    while j < n1 && j < n2 && j < 24 fuel 24 {
         if pl_ns1[j] != pl_ns2[j] {
             return pl_ns1[j] < pl_ns2[j];
         }
@@ -2987,15 +3101,18 @@ fn pl_same_key(a: u64, b: u64) -> u64 {
 
 // The entries of subpool sub (and sender a20 when not 0), sorted, the later
 // of two at the same sender and nonce kept (a map insert).
-fn pl_collect(sub: u64, a20: u64) -> u64 {
+@span(a20, 20) fn pl_collect(sub: u64, one: u64, a20: u64) -> u64 {
     pl_ordn = 0;
     let i = 0;
     while i < PL_N fuel PL_N {
-        if pl_used[i] == 1 && pl_sub[i] == sub && (a20 == 0 || mem_eq(pl_fromp(i), a20, 20) == 1) {
+        if pl_used[i] == 1 && pl_sub[i] == sub && pl_ordn < PL_N && (one == 0 || mem_eq(pl_fromp(i), a20, 20) == 1) {
             let j = pl_ordn;
-            while j > 0 && pl_before(i, pl_ord[j - 1]) == 1 fuel PL_N {
+            while j > 0 && j < PL_N && pl_before(i, pl_ord[j - 1]) == 1 fuel PL_N {
                 pl_ord[j] = pl_ord[j - 1];
                 j = j - 1;
+            }
+            if j >= PL_N {
+                exit(99);               // never: j <= pl_ordn < PL_N
             }
             pl_ord[j] = i;
             pl_ordn = wadd(pl_ordn, 1);
@@ -3005,13 +3122,18 @@ fn pl_collect(sub: u64, a20: u64) -> u64 {
     // keep the last of each equal key
     let o = 0;
     let k = 0;
-    while k < pl_ordn fuel PL_N {
-        if k + 1 < pl_ordn && pl_same_key(pl_ord[k], pl_ord[k + 1]) == 1 {
-            k = k + 1;
-            continue;
+    while k < pl_ordn && k < PL_N fuel PL_N {
+        let dup = 0;
+        if k + 1 < pl_ordn && k + 1 < PL_N {
+            dup = pl_same_key(pl_ord[k], pl_ord[k + 1]);
         }
-        pl_ord[o] = pl_ord[k];
-        o = o + 1;
+        if dup != 1 {
+            if o > k {
+                exit(99);               // never: o counts the kept of k
+            }
+            pl_ord[o] = pl_ord[k];
+            o = o + 1;
+        }
         k = k + 1;
     }
     pl_ordn = o;
@@ -3021,7 +3143,7 @@ fn pl_collect(sub: u64, a20: u64) -> u64 {
 var pl_cs: [u8; 48];
 var pl_csh: [u8; 32];
 // The EIP-55 form of a20 into pl_cs (0x + 40).
-fn pl_checksum(a20: u64) -> u64 {
+@span(a20, 20) fn pl_checksum(a20: u64) -> u64 {
     let i = 0;
     while i < 20 fuel 20 {
         pl_cs[2 + 2 * i] = hex_nib(load8(a20 + i) >> 4);
@@ -3063,6 +3185,9 @@ fn pl_key_cs(a20: u64) -> u64 {
 
 fn pl_key_nonce(v: u64) -> u64 {
     let n = pl_nstr(v, bufaddr(pl_ns1));
+    if n > 24 {
+        exit(99);                    // never: pl_nstr writes at most 24
+    }
     if rj_need == 1 {
         rj_b(',');
     }
@@ -3106,7 +3231,7 @@ fn pl_inspect_one(i: u64) -> u64 {
             vf = fld(s, 6);
         }
         if tof != 0 && pool_l(tof) == 20 {
-            pl_m_hex(pool_o(tof), 20);
+            pl_m_hex(pool_span(tof, 20), 20);
         } else {
             pl_m_lit(bufaddr(pm_create), 24);
         }
@@ -3127,16 +3252,23 @@ fn pl_inspect_one(i: u64) -> u64 {
         pl_m_lit(bufaddr(pm_wei2), 8);
     }
     rs_pool_release();
-    return rj_str(pl_msg, pl_mn);
+    let n = pl_mn;
+    if n > 4096 {
+        n = 4096;
+    }
+    return rj_str(pl_msgp(), n);
 }
 
 // One subpool as {sender: {nonce: value}} (inspect: summaries).
 fn pl_sub_json(sub: u64, inspect: u64) -> u64 {
-    pl_collect(sub, 0);
+    pl_collect(sub, 0, bufaddr(pl_qa));
     rj_obj();
     let k = 0;
-    while k < pl_ordn fuel PL_N {
+    while k < pl_ordn && k < PL_N fuel PL_N {
         let i = pl_ord[k];
+        if i >= PL_N {
+            exit(99);                   // never: pl_collect sorts slots
+        }
         if k == 0 || mem_eq(pl_fromp(i), pl_fromp(pl_ord[k - 1]), 20) == 0 {
             if k > 0 {
                 rj_end_obj();
@@ -3172,8 +3304,11 @@ fn m_txpool(inspect: u64) -> u64 {
 
 fn m_txpool_status() -> u64 {
     pl_init();
-    let p = pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1];
-    let q = pl_count - p;
+    let p = pl_scn(PL_PENDING);
+    let q = 0;
+    if pl_count > p {
+        q = pl_count - p;
+    }
     rj_obj();
     rj_key(rk_pending_p);
     rj_qty(p);
@@ -3190,20 +3325,28 @@ fn m_txpool_from() -> u64 {
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let a = rq_param(0, rpc_pl[0]);
     let n = rpc_pl[0];
+    if n > 268435456 {
+        return rpc_inv();            // never: a param lies in a request body
+    }
+    let a = rq_param(0, n);
     if rq_hex(a, n, bufaddr(pl_qa), 20) != 20 {
-        if n >= 2 && load8(a) == '"' && load8(a + n - 1) == '"' && n != 44 {
+        if n >= 2 && load8(a) == '"' && load8(mem_sl(a, n, n - 1, 1)) == '"' && n != 44 {
             // serde's Address: a string of the wrong length
             pl_m_reset();
             pl_m_lit(bufaddr(pm_strlen), 48);
             let col = n;
-            if rpc_req_base != 0 && a + n > rpc_req_base {
-                col = a + n - rpc_req_base;
+            let ae = wadd(a, n);
+            if rpc_req_base != 0 && ae > rpc_req_base {
+                col = ae - rpc_req_base;
             }
             pl_m_dec(col);
             rpc_inv();
-            rpc_set_data(pl_msg, pl_mn);
+            let mn = pl_mn;
+            if mn > 4096 {
+                mn = 4096;
+            }
+            rpc_set_data(pl_msgp(), mn);
             rpc_edata_str = 1;
             return 1;
         }
@@ -3217,12 +3360,16 @@ fn m_txpool_from() -> u64 {
         } else {
             rj_key(rk_queued_p);
         }
-        pl_collect(sub, bufaddr(pl_qa));
+        pl_collect(sub, 1, bufaddr(pl_qa));
         rj_obj();
         let k = 0;
-        while k < pl_ordn fuel PL_N {
-            pl_key_nonce(pl_nonce[pl_ord[k]]);
-            pl_tx_json(pl_ord[k]);
+        while k < pl_ordn && k < PL_N fuel PL_N {
+            let i = pl_ord[k];
+            if i >= PL_N {
+                exit(99);               // never: pl_collect sorts slots
+            }
+            pl_key_nonce(pl_nonce[i]);
+            pl_tx_json(i);
             k = k + 1;
         }
         rj_end_obj();
@@ -3234,7 +3381,10 @@ fn m_txpool_from() -> u64 {
 
 // Called from rpc_dispatch (node/rpc.tl): 1 when m is a pool method, its
 // answer's return in rpc_extra_ret.
-@roots(report) fn rpc_pool(m: u64, mn: u64) -> u64 {
+@roots(report) @span(m, mn) fn rpc_pool(m: u64, mn: u64) -> u64 {
+    if mn > 65536 {
+        return 0;                   // no pool method's name
+    }
     if rq_eq(m, mn, rn_sendRaw) == 1 { rpc_extra_ret = m_send_raw(); return 1; }
     if rq_eq(m, mn, rn_txpStatus) == 1 { rpc_extra_ret = m_txpool_status(); return 1; }
     if rq_eq(m, mn, rn_txpContent) == 1 { rpc_extra_ret = m_txpool(0); return 1; }
@@ -3242,5 +3392,6 @@ fn m_txpool_from() -> u64 {
     if rq_eq(m, mn, rn_txpInspect) == 1 { rpc_extra_ret = m_txpool(1); return 1; }
     return 0;
 }
+
 
 @legacy;
