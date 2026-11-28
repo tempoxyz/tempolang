@@ -30,6 +30,8 @@ tl0c/units.tl
 tl0c/session.tl
 tl0c/capck.tl
 tl0c/effects.tl
+tl0c/target_zen4.tl
+tl0c/cost.tl
 tl0c/after.tl
 tl0c/checked.tl
 tl0c/infer.tl
