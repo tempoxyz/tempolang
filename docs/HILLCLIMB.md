@@ -1295,3 +1295,31 @@ into the validator's admission.
 - gen0's word id hashes the binding, so the same slot named through two
   bindings (a program's cell and another's account cell) gets two
   scheduler words: a missed join, never a wrong root.
+
+
+## Results on the integration branch (hillclimb/all)
+
+All four pieces merged (aara, facts, gens, footprint), seed rebuilt to a
+fixed point. Measured Nov 28 on bench boxes (box-server, FRA2):
+
+- Tests: scripts/test.sh on an m4-metal-large (BUILD_JOBS=24): 1,447 passed,
+  3 failed; the 3 (two build lists missing aara.tl / tl0c/gens.tl, and
+  bugc's tip20_reward_finalise golden whose line moved 41 lines with the
+  facts clauses) are fixed in the commit that adds this section and pass
+  rerun alone (mutant_check 2/0, gens 27/0, hillclimb_facts 43/0, aara
+  46/0). The hosted Hand cannot run the whole suite (ulimit -u 276).
+- Replay A/B (ab.sh MODES=replay, synth 200 x 16,000, 16 cores, TL_PARX=15),
+  base 8226266 vs hillclimb/all, N=4: every block all_ok in every run;
+  13,694 ±7 vs 13,603 ±12 Mgas/s, -0.66% (95% CI [-0.75%, -0.58%]), a loss.
+  hillclimb/all with TL_PX_FP=0 vs =1, N=3: +0.54% (CI [-0.03%, +1.1%],
+  noise): the generated phase-1 footprints account for most of it. The
+  win footprints are for (exact admission prefetch, conflict groups before
+  execution) is not in this replay, whose keys the hand-written phase 1
+  already predicts; TL_PX_FP should default to 0 until a workload shows a
+  gain.
+- Moderato sync from genesis (scripts/node-replay/run.sh NET=moderato, the
+  hillclimb build, f4-metal-small): every block through the last summary matched state root, receipts, bloom and gas (last=367999 rcpt_ok=367999 state_ok=367999 all_ok=368000 txs_total=9623502 wall_ms=3915944 boundary_ok=17 0). The public RPC limits it to
+  ~94 blocks/s, so the 46.3M-block chain needs a block archive, not RPC.
+- Not measured: the gens memoisation on the validator's landed path (the
+  builder bench in the gens section measured -0.036% instructions).
+
