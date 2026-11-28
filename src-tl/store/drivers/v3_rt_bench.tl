@@ -1,0 +1,270 @@
+// v3_rt_bench.tl: the record table's probe costs (store/v3_rt.tl), for
+// tests/store/v3_rt_bench.sh. Never linked into a node.
+//
+//   v3_rt_bench <slot keys N> <queries Q> [rounds R] [repeat distance D]
+//
+// Fills N slot entries of 16 accounts (random 32-byte slots, as TIP-20
+// balances: one token address, keccak'd holders), then times per op:
+//   fill  a key d3_slot's miss path makes (sfind miss, v3t_sfill),
+//   hit   v3t_sfind of a random resident key,
+//   hitg  the same plus v3t_sget (bk_state_sload's path),
+//   rep   half the probes of a key probed D (64) probes before,
+//   miss  v3t_sfind of an absent key,
+//   many  v3t_sfind_many over groups of 256 random resident keys,
+//   wb    a block's write-back: 32,768 keys probed again after 64 MiB of
+//         other writes,
+//   key   making the key alone (subtracted from the others).
+// Prints "R <r> N <n> fill .. key .. hit .. hitg .. rep .. miss .. many .. wb .. ns".
+
+const VB_TB = 67108864;            // the other writes between a read and its write-back
+var vb_ts: [u8; 16];
+var vb_arg: [u8; 64];
+var vb_addrs: [u8; 320];
+var vb_key: [u8; 52];
+var vb_val: [u8; 32];
+var vb_out: [u8; 32];
+var vb_keys: [u8; 13312];
+var vb_eo: [u8; 2048];
+var vb_ae: [u64; 16];
+var vb_sum: u64;
+
+@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; nanoseconds") fn vb_now() -> u64 {
+    syscall6(228, 1, bufaddr(vb_ts), 0, 0, 0, 0);
+    return load64(bufaddr(vb_ts)) * 1000000000 + load64(bufaddr(vb_ts) + 8);
+}
+
+@trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte vb_arg; its length") fn vb_argv(i: u64) -> u64 {
+    return argv(i, vb_arg, 0, 60);
+}
+
+fn vb_argn(i: u64, d: u64) -> u64 {
+    if argc() <= i {
+        return d;
+    }
+    let n = vb_argv(i);
+    let v = 0;
+    let j = 0;
+    while j < n && j < 60 fuel 60 {
+        let c = vb_arg[j];
+        if c >= '0' && c <= '9' && v < 100000000000000 {
+            v = v * 10 + c - '0';
+        }
+        j = j + 1;
+    }
+    return v;
+}
+
+// Key i (any u64) into the 52 bytes at k: the address of account i % 16,
+// slot words from i.
+@span(k, 52) fn vb_mk(i: u64, k: u64) -> u64 {
+    v3t_cp20(mpt_sl(k, 52, 0, 20), mpt_sl(bufaddr(vb_addrs), 320, (i % 16) * 20, 20));
+    let w = wmul(i, 4);
+    pf_w64(k, 52, 20, v3t_mix(wadd(w, 1)));
+    pf_w64(k, 52, 28, v3t_mix(wadd(w, 2)));
+    pf_w64(k, 52, 36, v3t_mix(wadd(w, 3)));
+    pf_w64(k, 52, 44, v3t_mix(wadd(w, 4)));
+    return 0;
+}
+
+@span(p, VB_TB) fn vb_thrash(p: u64) -> u64 {
+    let z = 0;
+    while z < VB_TB fuel 1048576 {
+        pf_w64(p, VB_TB, z, z);
+        z = z + 64;
+    }
+    return 0;
+}
+
+// (t - base) / q, 0 when the noise made t the smaller.
+@total fn vb_per(t: u64, base: u64, q: u64) -> u64 {
+    if t <= base || q == 0 {
+        return 0;
+    }
+    return (t - base) / q;
+}
+
+fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
+    put(' ');
+    put(a);
+    put(b);
+    if c != 0 {
+        put(c);
+    }
+    if d != 0 {
+        put(d);
+    }
+    put(' ');
+    return put_num(v);
+}
+
+// Round r of the timed probes over the n entries main filled (fill: its
+// time per key).
+@span(thr, VB_TB) fn vb_round(r: u64, n: u64, q: u64, dist: u64, thr: u64, fill: u64) -> u64 {
+    if n == 0 || q == 0 || dist == 0 {
+        return 0;
+    }
+    let k = bufaddr(vb_key);
+    let kp = mpt_sl(k, 52, 0, 20);
+    let ks = mpt_sl(k, 52, 20, 32);
+    let t0 = 0;
+    let i = 0;
+    let x = wadd(wmul(r, 1000003), 17);
+    t0 = vb_now();
+    i = 0;
+    while i < q fuel 18446744073709551615 {
+        vb_mk(v3t_mix(wadd(x, i)) % n, k);
+        vb_sum = wadd(vb_sum, pf_r64(k, 52, 20));
+        i = i + 1;
+    }
+    let tk = wsub(vb_now(), t0);
+    t0 = vb_now();
+    i = 0;
+    while i < q fuel 18446744073709551615 {
+        vb_mk(v3t_mix(wadd(x, i)) % n, k);
+        vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
+        i = i + 1;
+    }
+    let th = wsub(vb_now(), t0);
+    x = wadd(x, 5000011);
+    t0 = vb_now();
+    i = 0;
+    while i < q fuel 18446744073709551615 {
+        vb_mk(v3t_mix(wadd(x, i)) % n, k);
+        let s = v3t_sfind(kp, ks);
+        if s != 0 {
+            v3t_sget(s, bufaddr(vb_out));
+        }
+        vb_sum = wadd(vb_sum, pf_r64(bufaddr(vb_out), 32, 0));
+        i = i + 1;
+    }
+    let tg = wsub(vb_now(), t0);
+    x = wadd(x, 7000003);
+    t0 = vb_now();
+    i = 0;
+    while i < q fuel 18446744073709551615 {
+        let j = i;
+        if ((i / dist) & 1) == 1 && i >= dist {
+            j = i - dist;
+        }
+        vb_mk(v3t_mix(wadd(x, j)) % n, k);
+        vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
+        i = i + 1;
+    }
+    let tr = wsub(vb_now(), t0);
+    t0 = vb_now();
+    i = 0;
+    while i < q fuel 18446744073709551615 {
+        vb_mk(wadd(n, v3t_mix(wadd(x, i)) % n), k);
+        vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
+        i = i + 1;
+    }
+    let tm = wsub(vb_now(), t0);
+    x = wadd(x, 9000007);
+    t0 = vb_now();
+    i = 0;
+    while i < q fuel 18446744073709551615 {
+        let g = 0;
+        while g < 256 fuel 256 {
+            vb_mk(v3t_mix(wadd(x, wadd(i, g))) % n, mpt_sl(bufaddr(vb_keys), 13312, g * 52, 52));
+            g = g + 1;
+        }
+        vb_sum = wadd(vb_sum, v3t_sfind_many(bufaddr(vb_keys), 13312, bufaddr(vb_eo), 2048));
+        i = wadd(i, 256);
+    }
+    let tb = wsub(vb_now(), t0);
+    x = wadd(x, 11000027);
+    let tw = 0;
+    let nb = 0;
+    while nb < 8 fuel 8 {
+        i = 0;
+        while i < 32768 fuel 32768 {
+            vb_mk(v3t_mix(wadd(x, i)) % n, k);
+            vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
+            i = i + 1;
+        }
+        vb_thrash(thr);
+        t0 = vb_now();
+        i = 0;
+        while i < 32768 fuel 32768 {
+            vb_mk(v3t_mix(wadd(x, i)) % n, k);
+            vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
+            i = i + 1;
+        }
+        tw = wadd(tw, wsub(vb_now(), t0));
+        x = wadd(x, 40009);
+        nb = nb + 1;
+    }
+    let kq = vb_per(tk, 0, q);
+    put('R');
+    put(' ');
+    put_num(r);
+    put(' ');
+    put('N');
+    put(' ');
+    put_num(n);
+    vb_lab('f', 'i', 'l', 'l', fill);
+    vb_lab('k', 'e', 'y', 0, kq);
+    vb_lab('h', 'i', 't', 0, vb_per(th, tk, q));
+    vb_lab('h', 'i', 't', 'g', vb_per(tg, tk, q));
+    vb_lab('r', 'e', 'p', 0, vb_per(tr, tk, q));
+    vb_lab('m', 'i', 's', 's', vb_per(tm, tk, q));
+    vb_lab('m', 'a', 'n', 'y', vb_per(tb, tk, q));
+    vb_lab('w', 'b', 0, 0, vb_per(vb_per(tw, 0, 262144), kq, 1));
+    put(' ');
+    put('n');
+    put('s');
+    put(' ');
+    put('s');
+    put(' ');
+    put_num(vb_sum & 255);
+    put(10);
+    flush();
+    return 0;
+}
+
+fn main() -> u64 {
+    let n = vb_argn(1, 1000000);
+    let q = vb_argn(2, 1000000);
+    let rounds = vb_argn(3, 3);
+    let dist = vb_argn(4, 64);
+    if n < 1024 || n > 100000000 || q < 256 || dist == 0 {
+        return 1;
+    }
+    v3t_init(n / 4096 + 64);
+    let thr = v3t_shm(VB_TB);
+    let i = 0;
+    while i < 16 fuel 16 {
+        let a = mpt_sl(bufaddr(vb_addrs), 320, i * 20, 20);
+        pf_w64(a, 20, 0, v3t_mix(i + 77));
+        pf_w64(a, 20, 8, v3t_mix(i + 99));
+        pf_w32(a, 20, 16, v3t_mix(i + 111) & 0xFFFFFFFF);
+        vb_ae[i] = v3t_afill(v3t_own(1), a, 1, 1, bufaddr(vb_val), bufaddr(vb_val), bufaddr(vb_val), 2);
+        i = i + 1;
+    }
+    let k = bufaddr(vb_key);
+    let kp = mpt_sl(k, 52, 0, 20);
+    let ks = mpt_sl(k, 52, 20, 32);
+    pf_w64(bufaddr(vb_val), 32, 0, 7);
+    let t0 = vb_now();
+    i = 0;
+    while i < n fuel 18446744073709551615 {
+        vb_mk(i, k);
+        let s = v3t_sfind(kp, ks);
+        if s == 0 {
+            s = v3t_sfill(v3t_own(2), vb_ae[i % 16], kp, ks, bufaddr(vb_val));
+        }
+        vb_sum = wadd(vb_sum, s);
+        i = i + 1;
+        if (i & 65535) == 0 {
+            v3t_ahead();
+        }
+    }
+    let tf = wsub(vb_now(), t0);
+    v3t_ahead();
+    let r = 0;
+    while r < rounds && r < 1000 fuel 1000 {
+        vb_round(r, n, q, dist, thr, vb_per(tf, 0, n));
+        r = r + 1;
+    }
+    return 0;
+}

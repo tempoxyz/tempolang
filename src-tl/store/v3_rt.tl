@@ -179,7 +179,29 @@ var v3t_tip: u64;                        // the sealed slot the state stands on 
 var v3t_n_evict_a: u64;
 var v3t_n_evict_s: u64;
 var v3t_n_wscan: u64;
-var v3t_canary: u64;                     // tests only: 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 its sequence, 9 a lagging slot read ignores the last wipe
+var v3t_canary: u64;                     // tests only: 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 its sequence, 9 a lagging slot read ignores the last wipe, 10 a fill trusts a stale miss (another key's, or index cells changed since)
+// The last miss (v3t_sfind / v3t_afind, in the probing process's private
+// memory): the key a probe did not find, its hash, the empty cell that
+// ended the walk and the index's generation (v3t_ixg: one more at every
+// index cell written), so the fill that follows (v3t_sfill, v3t_sfill_h,
+// v3t_afill) neither probes again nor walks to the empty cell when the key
+// and generation are still the same: no cell changed since, so the key is
+// still absent and that cell is still the first empty one from its home.
+// (A direct-mapped memo of recent cells probed before the index was
+// measured and dropped: once a block's other work passed between a key's
+// read and its write-back, the memo's lines were as cold as the index's,
+// store/drivers/v3_rt_bench.tl's wb.)
+var v3t_ixg: u64;                        // index cells written (fills, deletes)
+var v3t_sm_ok: u64;                      // 1: the last slot miss below holds
+var v3t_sm_h: u64;
+var v3t_sm_c: u64;
+var v3t_sm_g: u64;
+var v3t_sm_k: [u8; 52];                  // its key: addr20 | slot32
+var v3t_am_ok: u64;
+var v3t_am_h: u64;
+var v3t_am_c: u64;
+var v3t_am_g: u64;
+var v3t_am_k: [u8; 20];
 // forked readers
 var v3t_hdr: u64;                        // V3T_HDB, shared
 var v3t_evlim: u64;                      // eviction's stamp limit (v3t_evict_lim; 0 none; published at 32)
@@ -698,6 +720,11 @@ fn v3t_ahead() -> u64 {
     while n < v3t_acap && n < V3T_AIXMAX fuel V3T_AIXMAX {
         let c = v3t_r(v3t_aixc(i), 8, 0);
         if c == 0 {
+            v3t_am_ok = 1;
+            v3t_am_h = h;
+            v3t_am_c = i;
+            v3t_am_g = v3t_ixg;
+            v3t_cp20(bufaddr(v3t_am_k), addr);
             return 0;
         }
         if (c >> 40) == tag {
@@ -711,6 +738,30 @@ fn v3t_ahead() -> u64 {
         n = n + 1;
     }
     return 0;
+}
+
+@total @span(d, 20, s, 20) fn v3t_cp20(d: u64, s: u64) -> u64 {
+    store64(d, load64(s));
+    store64(d + 8, load64(s + 8));
+    pf_w32(d, 20, 16, pf_r32(s, 20, 16));
+    return 0;
+}
+
+// 1 when the last account miss was addr's (hash h) and no index cell
+// changed since: addr is still absent and v3t_am_c is the first empty cell
+// from its home.
+@span(addr, 20) fn v3t_amiss_holds(addr: u64, h: u64) -> u64 {
+    if v3t_canary == 10 && v3t_am_ok == 1 {
+        return 1;
+    }
+    if v3t_am_ok != 1 || v3t_am_g != v3t_ixg || v3t_am_h != h {
+        return 0;
+    }
+    let k = bufaddr(v3t_am_k);
+    if load64(k) != load64(addr) || load64(k + 8) != load64(addr + 8) || pf_r32(k, 20, 16) != pf_r32(addr, 20, 16) {
+        return 0;
+    }
+    return 1;
 }
 
 @total fn v3t_halt_full() -> u64 {
@@ -761,12 +812,22 @@ fn v3t_aslot(h: u64) -> u64 {
 // ignored), or the entry already there unchanged. srne: 1 the stored
 // storage is empty, 2 it is not, 0 unknown.
 @span(addr, 20, bal, 32, ch, 32, cc, 32) fn v3t_afill(o: V3Own, addr: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, srne: u64) -> u64 {
-    let f = v3t_afind(addr);
-    if f != 0 {
-        return f;
-    }
     let h = v3t_ahash(addr);
-    let cell = v3t_aslot(h);
+    let cell = 0;
+    if v3t_amiss_holds(addr, h) == 1 {
+        // the probe that just missed it ended at this cell
+        cell = v3t_am_c;
+    } else {
+        let f = v3t_afind(addr);
+        if f != 0 {
+            return f;
+        }
+        cell = v3t_am_c;
+        if v3t_amiss_holds(addr, h) == 0 {
+            cell = v3t_aslot(h);
+        }
+    }
+    v3t_am_ok = 0;
     let e = v3t_anew(o);
     let p = v3t_a(e);
     let w0 = v3t_r(p, V3T_AE, 0);
@@ -784,6 +845,7 @@ fn v3t_aslot(h: u64) -> u64 {
     }
     v3t_sq_put(p, V3T_AE, w0, 3, v3t_fill_stamp());
     v3t_w(v3t_aixc(cell), 8, 0, ((h >> 40) << 40) | e);
+    v3t_ixg = wadd(v3t_ixg, 1);
     return e;
 }
 
@@ -831,6 +893,13 @@ fn v3t_anslots(e: u64) -> u64 {
     while n < v3t_scap && n < V3T_SIXMAX fuel V3T_SIXMAX {
         let c = v3t_r(v3t_sixc(i), 8, 0);
         if c == 0 {
+            v3t_sm_ok = 1;
+            v3t_sm_h = h;
+            v3t_sm_c = i;
+            v3t_sm_g = v3t_ixg;
+            let k = bufaddr(v3t_sm_k);
+            v3t_cp20(mpt_sl(k, 52, 0, 20), addr);
+            v3t_cp32(k, 52, 20, slot, 32, 0);
             return 0;
         }
         if (c >> 40) == tag {
@@ -844,6 +913,31 @@ fn v3t_anslots(e: u64) -> u64 {
         n = n + 1;
     }
     return 0;
+}
+
+// 1 when the last slot miss was (addr, slot) (hash h) and no index cell
+// changed since (v3t_amiss_holds' rule).
+@span(addr, 20, slot, 32) fn v3t_smiss_holds(addr: u64, slot: u64, h: u64) -> u64 {
+    if v3t_canary == 10 && v3t_sm_ok == 1 {
+        return 1;
+    }
+    if v3t_sm_ok != 1 || v3t_sm_g != v3t_ixg || v3t_sm_h != h {
+        return 0;
+    }
+    let k = bufaddr(v3t_sm_k);
+    if v3t_eq32(k, 52, 20, slot, 32, 0) == 0 || load64(k) != load64(addr) || load64(k + 8) != load64(addr + 8) || pf_r32(k, 52, 16) != pf_r32(addr, 20, 16) {
+        return 0;
+    }
+    return 1;
+}
+
+// The first empty index cell from h's home for (addr, slot), which is not
+// in the index: the last miss's cell when it holds, else a walk.
+@span(addr, 20, slot, 32) fn v3t_scell(addr: u64, slot: u64, h: u64) -> u64 {
+    if v3t_smiss_holds(addr, slot, h) == 1 {
+        return v3t_sm_c;
+    }
+    return v3t_sslot(h);
 }
 
 fn v3t_snew(o: V3Own) -> u64 {
@@ -884,9 +978,11 @@ fn v3t_sslot(h: u64) -> u64 {
 // The entry of (addr, slot) of account entry a with its committed value
 // (zero: absent), or the entry already there unchanged.
 @span(addr, 20, slot, 32, val, 32) fn v3t_sfill(o: V3Own, a: u64, addr: u64, slot: u64, val: u64) -> u64 {
-    let f = v3t_sfind(addr, slot);
-    if f != 0 {
-        return f;
+    if v3t_smiss_holds(addr, slot, v3t_shash(addr, slot)) == 0 {
+        let f = v3t_sfind(addr, slot);
+        if f != 0 {
+            return f;
+        }
     }
     return v3t_sfill1(o, a, addr, slot, val);
 }
@@ -895,9 +991,11 @@ fn v3t_sslot(h: u64) -> u64 {
 // node/state_disk3_hot.tl): the entry caches it, so staging and r3's
 // stream hash nothing. An entry already there is returned unchanged.
 @span(addr, 20, slot, 32, val, 32, hs, 32) fn v3t_sfill_h(o: V3Own, a: u64, addr: u64, slot: u64, val: u64, hs: u64) -> u64 {
-    let f = v3t_sfind(addr, slot);
-    if f != 0 {
-        return f;
+    if v3t_smiss_holds(addr, slot, v3t_shash(addr, slot)) == 0 {
+        let f = v3t_sfind(addr, slot);
+        if f != 0 {
+            return f;
+        }
     }
     let e = v3t_sfill1(o, a, addr, slot, val);
     let p = v3t_s(e);
@@ -914,7 +1012,8 @@ fn v3t_sslot(h: u64) -> u64 {
         return v3t_halt(V3T_HALT);
     }
     let h = v3t_shash(addr, slot);
-    let cell = v3t_sslot(h);
+    let cell = v3t_scell(addr, slot, h);
+    v3t_sm_ok = 0;
     let e = v3t_snew(o);
     let p = v3t_s(e);
     let w0 = v3t_r(p, V3T_SE, 0);
@@ -926,6 +1025,7 @@ fn v3t_sslot(h: u64) -> u64 {
     v3t_w(pa, V3T_AE, 200, wadd(v3t_r(pa, V3T_AE, 200), 1));
     v3t_sq_put(p, V3T_SE, w0, 3, v3t_fill_stamp());
     v3t_w(v3t_sixc(cell), 8, 0, ((h >> 40) << 40) | e);
+    v3t_ixg = wadd(v3t_ixg, 1);
     return e;
 }
 
@@ -1897,6 +1997,7 @@ fn v3t_ixr(six: u64, i: u64) -> u64 {
 }
 
 fn v3t_ixw(o: V3Own, six: u64, i: u64, c: u64) -> u64 {
+    v3t_ixg = wadd(v3t_ixg, 1);
     if six == 1 {
         return v3t_w(v3t_sixc(i), 8, 0, c);
     }
@@ -2093,6 +2194,24 @@ var v3t_bw: u64;                         // the warming loads' sum (kept, so no 
         k = k + 1;
     }
     v3t_bw = w;
+    return 0;
+}
+
+// Warming loads for a caller that knows its keys ahead (the nonce feeder's
+// adoption, node/state_disk3_hot.tl): v3t_shome loads the home index cell
+// of (addr, slot) and returns it, v3t_swent loads the first key word of
+// the entry a cell names. A caller loads the homes of a group of keys,
+// then their entries, then probes each (v3t_sfind), so the group's misses
+// are in flight together; no answer depends on them.
+@span(addr, 20, slot, 32) fn v3t_shome(addr: u64, slot: u64) -> u64 {
+    return v3t_r(v3t_sixc(v3t_shash(addr, slot)), 8, 0);
+}
+
+fn v3t_swent(c: u64) -> u64 {
+    let e = c & V3T_IDX;
+    if e != 0 && e <= V3T_SMAX {
+        v3t_bw = wadd(v3t_bw, v3t_r(v3t_s(e), V3T_SE, 64));
+    }
     return 0;
 }
 

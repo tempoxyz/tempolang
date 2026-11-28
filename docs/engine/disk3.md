@@ -72,6 +72,33 @@ V2 datadir tool imports for disk3 too.
   (tests/node/state_disk3/nonce_bench.sh, 100k-hash ring, 40 blocks of 2,000 marks, default budget, N=3
   interleaved): the validator's minor faults during the marks 3,973 per block -> 2, execution 22.1-31.0
   -> 16.1-16.2 µs per mark (the marks read seen[new] from the store here: no side table).
+- **A probe's cost** (store/drivers/v3_rt_bench.tl; this Hand, a VM whose TLB misses cost more than the
+  box's, 2-4M slot entries of 16 owners, ratios only): a hit is two dependent misses, the home index cell and
+  then the entry, 326-475 ns; a miss is one, 128-245 ns (the cell's 24-bit tag rejects every other key's cell
+  without touching its entry but once in 2^24); a batched hit (`v3t_sfind_many`, groups of 16) 118-188 ns; a
+  cached table (4,096 entries) 22-67 ns a hit, so the table's cost is its misses, not its code. A key cannot
+  be checked and read in one line: an entry's key and value are 84 bytes, and a fingerprint in the cell would
+  only be a hint, so a hit keeps its two misses unless its probe is batched (`v3t_sfind_many`,
+  `v3t_shome` / `v3t_swent`) or the cells are on huge pages (below).
+- **A fill probes once** (d3probe, 2026-11-28). A probe that misses records the key, its hash, the empty cell
+  that ended its walk and the index's generation (`v3t_ixg`, one more at every index cell written: fills and
+  eviction's deletes); `v3t_sfill`, `v3t_sfill_h`, `v3t_sfill1` and `v3t_afill` take that cell when the
+  key and generation are still the same (no cell changed since, so the key is still absent and the cell still
+  the first empty one from its home), and otherwise probe and walk as before. d3_slot's and d3_acct's miss
+  paths and the nonce feeder's inserts went from three walks of the key's cells to one. Bench fill (2M
+  entries, N=3 interleaved): 327-430 -> 334-377 ns. tests/store/v3_rt.sh fills after another key's probe a
+  quarter of the time, and canary 10 (a fill trusts a stale miss) is caught. A direct-mapped memo of
+  recent cells probed before the index was tried and dropped: once 64 MiB of other writes passed between a
+  key's read and its next probe (a block's write-back), its lines were as cold as the index's (bench wb:
+  373-402 ns against 384-423).
+- **Huge pages** would take the index's TLB misses away (docs/engine/microbench.md: 113-116 ns a dependent
+  miss on THP against 139-141 without), but shared anonymous memory is shmem, and the box runs with
+  shmem_enabled=never; this Hand has no hugetlb pool either (HugePages_Total 0). What a bundle would need:
+  `sysctl vm.nr_hugepages` of at least the indexes' cells x 8 bytes / 2 MiB before the node starts (512 at
+  the default budget's 1 GiB slot index, 64 for the account index) and the two indexes mapped
+  MAP_SHARED | MAP_ANONYMOUS | MAP_HUGETLB and populated whole at `v3t_init` (a populate that fails maps them
+  as now). hugetlb pages are not charged to the memory cgroup, so a MEM_CAP run would then hold ~1.1 GiB
+  outside its cap: the A/B has to say so. Not built.
 - Checked tl0: every region is a span global of constant size read through halting accessors; two
   `@trusted` functions (`v3t_shm`, the mapping; `v3t_madv_pop`, the populate).
 

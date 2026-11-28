@@ -23,7 +23,9 @@
 # runs) and 9 (the last committed wipe) must fail with it. Batched probes
 # (v3t_afind_many / v3t_sfind_many) of every key and some absent ones equal
 # the single probes at every full check; canary 6 (a group's first key
-# lost) must fail.
+# lost) must fail. The fill's use of the last miss (store/v3_rt.tl
+# v3t_sm_*): a fill sometimes follows another key's probe after its own
+# miss; canary 10 (a fill trusts a stale miss) must fail.
 # One writer (store/drivers/v3_rt_fork.tl, docs/engine/disk3.md "Fork
 # safety"): seeds 1..SEEDS of each mode: a forked reader holding the reader
 # slot reads only committed values (resident and missed) while the owner
@@ -142,12 +144,12 @@ for m in 0 1 2 3 4 5 6 7 8; do
     done
 done
 echo "v3_rt: one writer: $fk runs, last: $(echo "$out" | tail -n 1)"
-for c in 1 2 3 4 5 6 7 8 9; do
+for c in 1 2 3 4 5 6 7 8 9 10; do
     s=1; caught=0
     rd=0; st=$STEPS
-    [ $c -ge 4 ] && rd=1
+    [ $c -ge 4 ] && [ $c -le 9 ] && rd=1
     # 7-9: the lagging reader; 8 (a probe under eviction's shift) needs long runs
-    [ $c -ge 7 ] && rd=2
+    [ $c -ge 7 ] && [ $c -le 9 ] && rd=2
     [ $c -eq 8 ] && st=$((STEPS * 20))
     while [ $s -le 40 ] && [ $caught = 0 ]; do
         out=$(run "$T/v3_rt_dst" $s $st $c $rd 2>&1); rc=$?

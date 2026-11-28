@@ -381,8 +381,29 @@ fn rd_sentry(i: u64, j: u64) -> u64 {
     if e != 0 {
         return e;
     }
+    if rd_rand2() % 4 == 0 {
+        // between the miss and its fill another key is probed, so the
+        // table's last miss is that key's: the fill must not take its cell
+        // (canary 10). Its own generator: the run's draws stay the same.
+        let i2 = rd_rand2() % RD_NA;
+        let j2 = rd_rand2() % RD_NS;
+        v3t_sfind(rd_ap(i2), rd_sp(j2));
+    }
     rd_tobb(96, rd_sw(0, i, j));
     return v3t_sfill(v3t_own(0), a, rd_ap(i), rd_sp(j), bufaddr(rd_bb) + 96);
+}
+var rd_rng2: u64;
+
+fn rd_rand2() -> u64 {
+    let x = rd_rng2;
+    if x == 0 {
+        x = 88172645463325252;
+    }
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    rd_rng2 = x;
+    return x;
 }
 
 // --- reads --------------------------------------------------------------------------
