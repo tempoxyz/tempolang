@@ -7,14 +7,9 @@
 # never occurred.
 20000
 2000 0 0
-# Expected failures (exit 3: only the named deviation, nothing else) until
-# xe_kern.tl follows hd_aa's order of checks; then the line exits 0 and
-# becomes "2000 1" or "2000 2":
-# 1: valid_before == 0 is rejected as XE_INV_TIME before the fee check;
-#    hd_aa checks the fee first (node/handler.tl:2693, inv 31) and
-#    valid_before == 0 after it (2723, inv 16). Seed 0x6b70001 block 11.
-!3 2000 1
-# 2: a gas limit below intrinsic is rejected as XE_INV_GAS before
-#    now >= valid_before; hd_aa raises inv 4 (handler.tl:2304) before
-#    inv 10 (2525). Seed 0x6b70001 block 12.
-!3 2000 2
+# The two reject-reason orders the kernel once had wrong, now as hd_aa
+# (strict: a deviation is a mismatch): 1, valid_before == 0 after the fee
+# check (node/handler.tl:2693, 2723); 2, the gas caps, then an expired
+# valid_before, then intrinsic gas (handler.tl:2282, 2303, 2525).
+2000 1
+2000 2

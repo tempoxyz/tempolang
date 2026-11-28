@@ -491,7 +491,7 @@ fn xk_slot(k: u64) -> u64 {
     if c == 0 || c > XE_SCAP {
         return 0;
     }
-    return load64(m + XE_SEEN + 16 * (c - 1) + 8);
+    return xe_seen_exp(m, c - 1);
 }
 
 // Seen cells [lo, hi) zeroed (count 0) or the live ones counted (1).
@@ -503,14 +503,13 @@ fn xk_slot(k: u64) -> u64 {
     let n = 0;
     let i = lo;
     while i < hi fuel XE_SCAP {
-        let c = m + XE_SEEN + 16 * (i & XE_SMASK);
+        let c = m + XE_SEEN + 8 * (i & XE_SMASK);
         if count == 1 {
-            if load64(c + 8) != 0 {
+            if load64(c) != 0 {
                 n = wadd(n, 1);
             }
         } else {
             store64(c, 0);
-            store64(c + 8, 0);
         }
         i = i + 1;
     }

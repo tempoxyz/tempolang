@@ -357,13 +357,19 @@ const XE_U64 = 18446744073709551615;
         xe_none(m, r, XE_INV_PRICE);
         return wo;
     }
-    // hd_aa's order: an expired valid_before (vb != 0, now >= vb) before
-    // the gas limits; vb == 0 only after the fee check (below).
+    // hd_aa's order: the block's and the fork's gas caps (handler.tl:2282,
+    // 2286), then an expired valid_before (vb != 0, now >= vb: 2303), then
+    // intrinsic gas and the floor (2525); vb == 0 only after the fee check
+    // (below).
+    if gl > load64(mi + XM_GASLIM) || gl > XE_TXCAP {
+        xe_none(m, r, XE_INV_GAS);
+        return wo;
+    }
     if vb != 0 && vb <= now {
         xe_none(m, r, XE_INV_TIME);
         return wo;
     }
-    if gl > load64(mi + XM_GASLIM) || gl > XE_TXCAP || gl < intr || gl < floor {
+    if gl < intr || gl < floor {
         xe_none(m, r, XE_INV_GAS);
         return wo;
     }
