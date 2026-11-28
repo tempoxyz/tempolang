@@ -33,3 +33,4 @@ build0 < tests/modes/ok_contended.tl
 build0 < tests/modes/ok_once.tl
 build0 < tests/modes/ok_region.tl
 build0 < tests/modes/ok_unique.tl
+build0 < tests/modes/ok_unique_mac.tl

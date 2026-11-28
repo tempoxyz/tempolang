@@ -3434,7 +3434,13 @@ var t0_nret: u64;
             gen_push_local(tok_val[pt], il_sd[j]);
         }
         if il_sa[j] == 0 {
-            t0_bm_set(il_sd[j], il_su[j]);
+            // a refined parameter (tl0c/modes.tl) keeps its type's bound
+            let rh = md_ty_hi1(n, k);
+            if rh != 0 {
+                t0_bm_set(il_sd[j], t0_min(il_su[j], rh - 1));
+            } else {
+                t0_bm_set(il_sd[j], il_su[j]);
+            }
         }
         k = k + 1;
     }
