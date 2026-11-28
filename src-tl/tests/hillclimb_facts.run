@@ -35,6 +35,8 @@ check tests/hillclimb/facts_ok_holder_cap.tl => tests/hillclimb/facts/facts_ok_h
 facts tests/hillclimb/facts_ok_holder_cap.tl => tests/hillclimb/facts/facts_ok_holder_cap.out
 check tests/hillclimb/facts_ok_loops.tl => tests/hillclimb/facts/facts_ok_loops.check.out
 facts tests/hillclimb/facts_ok_loops.tl => tests/hillclimb/facts/facts_ok_loops.out
+check tests/hillclimb/facts_ok_shapes.tl => tests/hillclimb/facts/facts_ok_shapes.check.out
+facts tests/hillclimb/facts_ok_shapes.tl => tests/hillclimb/facts/facts_ok_shapes.out
 check tests/hillclimb/facts_ok_ring.tl => tests/hillclimb/facts/facts_ok_ring.check.out
 facts tests/hillclimb/facts_ok_ring.tl => tests/hillclimb/facts/facts_ok_ring.out
 # A clause the spec breaks is error[facts], naming the op, the cell and the access (stdout, then stderr).
