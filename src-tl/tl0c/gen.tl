@@ -3339,21 +3339,44 @@ var el_ka: u64;     // a constant index's address
                     t0_ub_fin(op, lu, t0_bm_get(v), 0);
                 }
             } else {
-                asm_push_rax();
+                // A left operand that is an imm32 just loaded (a number or
+                // const, no effects) is dropped and comes back after the
+                // right operand: no push and pop.
+                let al = asm_len;
+                let kl = 0;
+                if t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && asm_code[al - 5] == 0xb8 && t0_im_v < 0x80000000 {
+                    kl = t0_im_v + 1;
+                    asm_len = al - 5;
+                    t0_im_end = 0;
+                    t0_ub_end = 0;
+                } else {
+                    asm_push_rax();
+                }
                 gen_value(gen_expr(dep - 1, lv + 1));
                 let ru = t0_ub_get();
                 // rax = left, rcx = right; an op whose operands commute
                 // (a comparison swapped) takes them the other way round:
                 // pop rcx, one instruction for mov rcx, rax; pop rax
                 let op2 = t0_op_comm(op);
-                if op2 != 0 {
-                    asm_pop_rcx();
-                } else {
-                    asm_bin_operands();
-                    op2 = op;
-                }
                 t0_nc = t0_pvop(op) && t0_pv(ot);
-                gen_op(op2);
+                if kl != 0 && op2 != 0 {
+                    // rax = right op2 K (op K, imm32 or rcx)
+                    t0_gen_op_simple(op2, 1, kl - 1, ru);
+                } else if kl != 0 {
+                    // mov rcx, rax; mov eax, K
+                    asm_mov_rcx_rax();
+                    asm_byte(0xb8);
+                    asm_u32(kl - 1);
+                    gen_op(op);
+                } else {
+                    if op2 != 0 {
+                        asm_pop_rcx();
+                    } else {
+                        asm_bin_operands();
+                        op2 = op;
+                    }
+                    gen_op(op2);
+                }
                 t0_nc = 0;
                 t0_ub_fin(op, lu, ru, 0);
             }
