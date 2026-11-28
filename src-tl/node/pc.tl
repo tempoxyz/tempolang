@@ -721,7 +721,7 @@ unit Packed;
 
 // ---- the seam --------------------------------------------------------------
 
-fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
+@span(addr20, 20, caller20, 20, inp, n) fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     if np_is_tip20(addr20) {
         np_t20_a = addr20;                  // the module's account
         return tlg_tip20_node_abi(caller20, inp, n);
@@ -803,7 +803,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     return gas - left;
 }
 
-fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
+@span(addr20, 20, caller20, 20, value32, 32, inp, in_len, env, 64) fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
     np_init();
     np_env = env;
     np_now = load64(env + BE_TIMESTAMP);
