@@ -21,7 +21,6 @@ const FZ_S = 65594;
 const FZ_MAX = 65595;
 const FZ_ONE = 65596;
 
-var fz_abuf: [u8; 64];
 var fz_gen: [u8; 65536];
 var fz_gn: u64;
 var fz_hdr: u64;
@@ -35,28 +34,43 @@ fn fz_chance(a: u64, b: u64) -> u64 {
 
 // The next program of tests/lib/progs.tl into fz_gen, with each op's range
 // (an op starts at a line beginning "op ").
+
 fn fz_next_program() -> u64 {
     pg_gen();
-    fz_gn = len;
+    let n = len;
+    fz_gn = n;
     fz_nops = 0;
-    fz_hdr = len;
+    fz_hdr = n;
+    if n > 65536 {
+        rt_fatal(2);
+        return 0;
+    }
+    let nops = 0;
     let i = 0;
-    while i < len fuel MAX_SRC {
+    while i < n fuel 65536 {
         fz_gen[i] = src[i];
-        if (i == 0 || src[i - 1] == '
-') && src[i] == 'o' && src[i + 1] == 'p' && src[i + 2] == ' ' {
-            if fz_nops == 0 {
+        let bol = 1;
+        if i > 0 {
+            bol = src[i - 1] == 10;
+        }
+        if bol && src[i] == 'o' && src[i + 1] == 'p' && src[i + 2] == ' ' {
+            if nops >= 8 {
+                rt_fatal(2);
+                return 0;
+            }
+            if nops == 0 {
                 fz_hdr = i;
             } else {
-                fz_oe[fz_nops - 1] = i;
+                fz_oe[nops - 1] = i;
             }
-            fz_os[fz_nops] = i;
-            fz_nops = fz_nops + 1;
+            fz_os[nops] = i;
+            nops = nops + 1;
+            fz_nops = nops;
         }
         i = i + 1;
     }
-    if fz_nops > 0 {
-        fz_oe[fz_nops - 1] = len;
+    if nops > 0 {
+        fz_oe[nops - 1] = n;
     }
     return 0;
 }
@@ -65,12 +79,22 @@ fn fz_next_program() -> u64 {
 // fuzzer counts it as rejected without parsing it.
 fn fz_over_limit() -> u64 {
     let k = 0;
-    while k < fz_nops fuel 8 {
+    let no = fz_nops;
+    while k < no && k < 8 fuel 8 {
         let n = 0;
         let i = fz_os[k];
-        while i + 4 < fz_oe[k] fuel MAX_SRC {
+        let e = fz_oe[k];
+        if e > 65536 {
+            rt_fatal(2);
+            return 0;
+        }
+        let lim = 0;
+        if e > 4 {
+            lim = e - 4;
+        }
+        while i < lim fuel 65536 {
             if fz_gen[i] == ' ' && fz_gen[i + 1] == 'l' && fz_gen[i + 2] == 'e' && fz_gen[i + 3] == 't' && fz_gen[i + 4] == ' ' {
-                n = n + 1;
+                n = wadd(n, 1);
             }
             i = i + 1;
         }
@@ -78,6 +102,9 @@ fn fz_over_limit() -> u64 {
             return 1;
         }
         k = k + 1;
+    }
+    if k < no {
+        rt_fatal(2);
     }
     return 0;
 }
@@ -101,42 +128,93 @@ var fz_revs: u64;
 fn fz_word(n: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < n fuel 256 {
+    while k < n && i < 256 fuel 256 {
+        if i >= 256 {
+            rt_fatal(2);
+            return 0;
+        }
         if fz_words[i] == '|' {
             k = k + 1;
         }
         i = i + 1;
     }
-    while fz_words[i] != '|' fuel 256 {
-        put(fz_words[i]);
-        i = i + 1;
+    if k < n {
+        rt_fatal(2);
+        return 0;
+    }
+    let go = 1;
+    let it = 0;
+    while go && it < 256 fuel 256 {
+        it = it + 1;
+        if i >= 256 {
+            rt_fatal(2);
+            return 0;
+        }
+        let c = fz_words[i];
+        if c == '|' {
+            go = 0;
+        } else {
+            put(c);
+            i = i + 1;
+        }
+    }
+    if go {
+        rt_fatal(2);
     }
     return 0;
 }
 
+
 fn fz_arg(i: u64) -> u64 {
-    let n = argv(i, fz_abuf, 0, 64);
+    let n = dst_argv(i);
     let v = 0;
     let k = 0;
     let hex = 0;
-    if n > 2 && fz_abuf[0] == '0' && fz_abuf[1] == 'x' {
+    if n > 2 && dst_abuf[0] == '0' && dst_abuf[1] == 'x' {
         hex = 1;
         k = 2;
     }
-    while k < n fuel 64 {
-        let c = fz_abuf[k];
+    while k < n && k < 64 fuel 64 {
+        let c = dst_abuf[k];
         if c != '_' {
+            if c < '0' {
+                rt_fatal(2);
+                return 0;
+            }
             if hex {
                 let d = c - '0';
                 if c >= 'a' {
                     d = c - 'a' + 10;
                 }
-                v = v * 16 + d;
+                if v > U64_MAX / 16 {
+                    rt_fatal(2);
+                    return 0;
+                }
+                let t = v * 16;
+                let room = U64_MAX - t;
+                if d > room {
+                    rt_fatal(2);
+                    return 0;
+                }
+                v = wadd(t, d);
             } else {
-                v = v * 10 + c - '0';
+                if v > U64_MAX / 10 {
+                    rt_fatal(2);
+                    return 0;
+                }
+                let t = v * 10;
+                let room = U64_MAX - t;
+                if c > room {
+                    rt_fatal(2);
+                    return 0;
+                }
+                v = wadd(t, c - '0');
             }
         }
         k = k + 1;
+    }
+    if k < n {
+        rt_fatal(2);
     }
     return v;
 }
@@ -168,10 +246,16 @@ fn parse_reset() -> u64 {
 fn parse_gen(all: u64) -> u64 {
     len = 0;
     let i = 0;
-    while i < fz_gn fuel MAX_SRC {
+    let gn = fz_gn;
+    let no = fz_nops;
+    if gn > 65536 || no > 8 {
+        rt_fatal(2);
+        return 0;
+    }
+    while i < gn fuel 65536 {
         let keep = i < fz_hdr;
         let k = 0;
-        while k < fz_nops fuel 8 {
+        while k < no fuel 8 {
             if i >= fz_os[k] && i < fz_oe[k] && (all || fz_acc[k]) {
                 keep = 1;
             }
@@ -181,6 +265,7 @@ fn parse_gen(all: u64) -> u64 {
             let l = len;
             if l >= MAX_SRC {
                 fail(K_LIMIT, 0);
+                return 0;
             }
             src[l] = fz_gen[i];
             len = l + 1;
@@ -197,6 +282,7 @@ fn parse_gen(all: u64) -> u64 {
 
 // check() of check.tl, op by op: fz_acc[o] = 1 when op o has no
 // diagnostic; returns 1 when the genesis check fails (no op counts).
+
 fn check_ops() -> u64 {
     flush();
     ck_init();
@@ -206,11 +292,19 @@ fn check_ops() -> u64 {
         return 1;
     }
     let o = 0;
-    while o < n_ops fuel MAX_OPS {
+    let no = n_ops;
+    while o < no && o < MAX_OPS fuel MAX_OPS {
         let r = check_op(o);
+        if o >= 8 {
+            rt_fatal(2);
+            return 1;
+        }
         fz_acc[o] = r == 0 && n_out == 0;
         n_out = 0;
         o = o + 1;
+    }
+    if o < no {
+        rt_fatal(2);
     }
     return 0;
 }
@@ -253,7 +347,12 @@ fn extreme(d: u64) -> u64 {
     } else if c == 12 {
         u_set(d, U64_MAX, 0, 0, 0);
     } else {
-        u_set(d, 0, 1 << rng_below(64), 0, 0);
+        let sh = rng_below(64);
+        if sh >= 64 {
+            rt_fatal(2);
+            return 0;
+        }
+        u_set(d, 0, 1 << sh, 0, 0);
     }
     return 0;
 }
@@ -265,7 +364,12 @@ fn near(d: u64) -> u64 {
         u_set(FZ_ONE, 1, 0, 0, 0);
     } else if c <= 3 {
         u_zero(FZ_ONE);
-        limb[FZ_ONE * 4 + 1 + rng_below(3)] = 1;
+        let r = rng_below(3);
+        if r >= 3 {
+            rt_fatal(2);
+            return 0;
+        }
+        limb[FZ_ONE * 4 + 1 + r] = 1;
     } else {
         return 0;
     }
@@ -280,6 +384,10 @@ fn near(d: u64) -> u64 {
 }
 
 fn shape_a(v: u64) -> u64 {
+    if v >= MAX_STATES {
+        rt_fatal(2);
+        return 0;
+    }
     if st_kind[v] == 0 {
         return 1;
     }
@@ -287,6 +395,10 @@ fn shape_a(v: u64) -> u64 {
 }
 
 fn shape_b(v: u64) -> u64 {
+    if v >= MAX_STATES {
+        rt_fatal(2);
+        return 0;
+    }
     if st_kind[v] == 2 {
         return DST_ADDRS;
     }
@@ -309,9 +421,19 @@ fn store_to_interp() -> u64 {
     let v = 0;
     while v < n_states fuel MAX_STATES {
         let a = 0;
-        while a < shape_a(v) fuel DST_ADDRS {
+        let na = shape_a(v);
+        if na > DST_ADDRS {
+            rt_fatal(2);
+            return 0;
+        }
+        while a < na fuel DST_ADDRS {
             let b = 0;
-            while b < shape_b(v) fuel DST_ADDRS {
+            let nb = shape_b(v);
+            if nb > DST_ADDRS {
+                rt_fatal(2);
+                return 0;
+            }
+            while b < nb fuel DST_ADDRS {
                 cell_get(FZ_X, v, a, b);
                 st_put(v, key_slot(v, a, 1), key_slot(v, b, 0), FZ_X);
                 b = b + 1;
@@ -335,16 +457,35 @@ fn random_state() -> u64 {
         while v < n_states fuel MAX_STATES {
             let sparse = 0;
             if st_kind[v] != 0 {
-                sparse = 2 + rng_below(3);
+                let r = rng_below(3);
+                if r >= 3 {
+                    rt_fatal(2);
+                    return 0;
+                }
+                sparse = 2 + r;
             }
             let a = 0;
-            while a < shape_a(v) fuel DST_ADDRS {
+            let na = shape_a(v);
+            if na > DST_ADDRS {
+                rt_fatal(2);
+                return 0;
+            }
+            while a < na fuel DST_ADDRS {
                 let b = 0;
-                while b < shape_b(v) fuel DST_ADDRS {
+                let nb = shape_b(v);
+                if nb > DST_ADDRS {
+                    rt_fatal(2);
+                    return 0;
+                }
+                while b < nb fuel DST_ADDRS {
                     if rng_below(5) < sparse {
                         u_zero(FZ_X);
                     } else if ns > 0 && fz_chance(1, 4) {
                         let k = rng_below(ns);
+                        if k >= 256 {
+                            rt_fatal(2);
+                            return 0;
+                        }
                         cell_get(FZ_X, fz_seen_v[k], fz_seen_a[k], fz_seen_b[k]);
                         near(FZ_X);
                     } else if small {
@@ -372,9 +513,19 @@ fn random_state() -> u64 {
                 let m = inv_a[i];
                 u_zero(FZ_D);
                 let a = 0;
-                while a < shape_a(m) fuel DST_ADDRS {
+                let na = shape_a(m);
+                if na > DST_ADDRS {
+                    rt_fatal(2);
+                    return 0;
+                }
+                while a < na fuel DST_ADDRS {
                     let b = 0;
-                    while b < shape_b(m) fuel DST_ADDRS {
+                    let nb = shape_b(m);
+                    if nb > DST_ADDRS {
+                        rt_fatal(2);
+                        return 0;
+                    }
+                    while b < nb fuel DST_ADDRS {
                         cell_get(FZ_X, m, a, b);
                         if u_add(FZ_D, FZ_D, FZ_X) != 0 {
                             fits = 0;
@@ -410,10 +561,29 @@ fn fz_cell(d: u64) -> u64 {
 // args_for() of fuzz_native.rs into SL_ARG0.. and dst_argi.
 fn args_for(op: u64) -> u64 {
     let j = 0;
-    while j < op_np[op] fuel MAX_PARAMS {
+    if op >= MAX_OPS {
+        rt_fatal(2);
+        return 0;
+    }
+    let np = op_np[op];
+    let p0 = op_p0[op];
+    if np > MAX_PARAMS || p0 > MAX_ALL_PARAMS {
+        rt_fatal(2);
+        return 0;
+    }
+    while j < np fuel MAX_PARAMS {
         let d = SL_ARG0 + j;
-        if pa_ty[op_p0[op] + j] == 0 {
+        let pi = p0 + j;
+        if pi >= MAX_ALL_PARAMS {
+            rt_fatal(2);
+            return 0;
+        }
+        if pa_ty[pi] == 0 {
             let a = rng_below(DST_ADDRS);
+            if a >= DST_ADDRS {
+                rt_fatal(2);
+                return 0;
+            }
             dst_argi[j] = a;
             u_copy(d, SL_POOL + a);
         } else {
@@ -453,10 +623,19 @@ var fz_why: u64;
 fn fz_fail(w: u64, op: u64) -> u64 {
     fz_word(w);
     fz_word(12);
+    if op >= MAX_OPS {
+        rt_fatal(2);
+        return 0;
+    }
     put_src(op_s[op], op_e[op]);
     put('(');
     let j = 0;
-    while j < op_np[op] fuel MAX_PARAMS {
+    let np = op_np[op];
+    if np > MAX_PARAMS {
+        rt_fatal(2);
+        return 0;
+    }
+    while j < np fuel MAX_PARAMS {
         if j > 0 {
             put(',');
             put(' ');
@@ -481,9 +660,19 @@ fn cells_agree() -> u64 {
     let v = 0;
     while v < n_states fuel MAX_STATES {
         let a = 0;
-        while a < shape_a(v) fuel DST_ADDRS {
+        let na = shape_a(v);
+        if na > DST_ADDRS {
+            rt_fatal(2);
+            return 0;
+        }
+        while a < na fuel DST_ADDRS {
             let b = 0;
-            while b < shape_b(v) fuel DST_ADDRS {
+            let nb = shape_b(v);
+            if nb > DST_ADDRS {
+                rt_fatal(2);
+                return 0;
+            }
+            while b < nb fuel DST_ADDRS {
                 st_get(SL_CI, v, key_slot(v, a, 1), key_slot(v, b, 0));
                 cell_get(SL_CN, v, a, b);
                 if u_cmp(SL_CI, SL_CN) != 1 {
@@ -499,10 +688,10 @@ fn cells_agree() -> u64 {
 }
 
 fn fuzz_program(states: u64, calls: u64) -> u64 {
-    fz_fuzzed = fz_fuzzed + 1;
-    fz_ops = fz_ops + n_ops;
+    fz_fuzzed = wadd(fz_fuzzed, 1);
+    fz_ops = wadd(fz_ops, n_ops);
     let si = 0;
-    while si < states fuel 1000000 {
+    while si < states && si < 1000000 fuel 1000000 {
         let have = random_state();
         if !have && si == 0 {
             store_clear();
@@ -510,7 +699,7 @@ fn fuzz_program(states: u64, calls: u64) -> u64 {
             have = 1;
         }
         if have {
-            fz_states = fz_states + 1;
+            fz_states = wadd(fz_states, 1);
             if !cells_agree() {
                 fz_word(11);
                 nl();
@@ -518,11 +707,11 @@ fn fuzz_program(states: u64, calls: u64) -> u64 {
                 exit(1);
             }
             let c = 0;
-            while c < calls fuel 1000000 {
+            while c < calls && c < 1000000 fuel 1000000 {
                 let op = rng_below(n_ops);
                 args_for(op);
                 let want = interp_call(op);
-                fz_calls = fz_calls + 1;
+                fz_calls = wadd(fz_calls, 1);
                 if want >= 2 {
                     fz_fail(10, op);
                 }
@@ -534,22 +723,35 @@ fn fuzz_program(states: u64, calls: u64) -> u64 {
                     fz_fail(9, op);
                 }
                 fz_why = 2;
-                if want == 1 && !bytes_eq(stop_s, stop_e, dst_err_s[got - 1], dst_err_e[got - 1]) {
-                    fz_fail(9, op);
+                if want == 1 {
+                    if got == 0 || got > DST_MAX_ERRS {
+                        rt_fatal(2);
+                        return 0;
+                    }
+                    if !bytes_eq(stop_s, stop_e, dst_err_s[got - 1], dst_err_e[got - 1]) {
+                        fz_fail(9, op);
+                    }
                 }
                 fz_why = 3;
                 if !cells_agree() {
                     fz_fail(9, op);
                 }
                 if want == 0 {
-                    fz_oks = fz_oks + 1;
+                    fz_oks = wadd(fz_oks, 1);
                 } else {
-                    fz_revs = fz_revs + 1;
+                    fz_revs = wadd(fz_revs, 1);
                 }
                 c = c + 1;
             }
+            if c < calls {
+                rt_fatal(2);
+                return 0;
+            }
         }
         si = si + 1;
+    }
+    if si < states {
+        rt_fatal(2);
     }
     return 0;
 }
@@ -576,9 +778,9 @@ fn main() -> u64 {
     pg_seed(seed);
     rng_seed(seed ^ 0x5eed);
     let p = 0;
-    while p < programs fuel 100000000 {
+    while p < programs && p < 100000000 fuel 100000000 {
         fz_next_program();
-        fz_programs = fz_programs + 1;
+        fz_programs = wadd(fz_programs, 1);
         let any = 0;
         if !fz_over_limit() {
             parse_gen(1);
@@ -591,7 +793,7 @@ fn main() -> u64 {
             }
         }
         if !any {
-            fz_rejected = fz_rejected + 1;
+            fz_rejected = wadd(fz_rejected, 1);
         } else {
             parse_gen(0);
             let o = 0;
@@ -621,6 +823,10 @@ fn main() -> u64 {
         }
         p = p + 1;
     }
+    if p < programs {
+        rt_fatal(2);
+        return 0;
+    }
     fz_word(0);
     put_num(fz_programs);
     fz_word(1);
@@ -642,4 +848,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

@@ -45,6 +45,10 @@ fn rng_u256(d: u64) -> u64 {
 }
 
 fn rng_u128(d: u64) -> u64 {
+    if d >= U_POOL {
+        rt_fatal(2);
+        return 0;
+    }
     let l0 = rng_next();
     let l1 = rng_next();
     u_set(d, l0, l1, 0, 0);
@@ -110,4 +114,10 @@ fn tr_src(s: u64, e: u64) -> u64 {
     return 0;
 }
 
-@legacy;
+
+// Forwarders to the compiler swarm's unchecked functions (interp.tl,
+// parse.tl), one per callee, for every DST build (all have interp.tl).
+
+// Command-line argument i into dst_abuf (at most 64 bytes): its length.
+var dst_abuf: [u8; 64];
+@trusted("calls the argv builtin, which writes at most 64 bytes into dst_abuf ([u8; 64])") fn dst_argv(i: u64) -> u64 { return argv(i, dst_abuf, 0, 64); }

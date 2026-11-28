@@ -12,7 +12,6 @@
 // Output per seed: "seed 0x.. ops N ok N reverts N trace 0x..", then totals.
 // A failure prints "DST FAILURE seed=0x.. op#N: why" and exits 1.
 
-var dst_abuf: [u8; 64];
 var dst_ok: [u64; DST_MAX_OPS];
 var dst_rev: [u64; DST_MAX_OPS];
 var dst_n_ops_run: u64;
@@ -35,8 +34,9 @@ fn dst_bump(v: u64) -> u64 {
     return v + 1;
 }
 
+
 fn arg_num(i: u64) -> u64 {
-    let n = argv(i, dst_abuf, 0, 64);
+    let n = dst_argv(i);
     let v = 0;
     let k = 0;
     let hex = 0;
@@ -1139,7 +1139,7 @@ fn put_w(s: u64, e: u64) -> u64 {
 // listing) and src[z2 + 1..total] (the code); the seed arguments start
 // after argv[ab] (dst/stdin.tl reads all three from stdin, tlc dst makes
 // the listing and code with gen.tl).
-@trusted("the DST entry tlc.tl calls: lex.tl's lex, parse.tl's program and dst_run (dst/main.tl, @legacy until interp.tl, parse.tl and gen.tl are checked by the compiler swarm); z1 <= MAX_SRC checked") fn dst_main(z1: u64, z2: u64, total: u64, ab: u64) -> u64 {
+@total fn dst_main(z1: u64, z2: u64, total: u64, ab: u64) -> u64 {
     if z1 > MAX_SRC {
         fail(K_LIMIT, 0);
     }
@@ -1153,6 +1153,10 @@ fn put_w(s: u64, e: u64) -> u64 {
 
 // The DST on the parsed program (dst/hand.tl patches the tables first).
 fn dst_run(ab: u64) -> u64 {
+    if ab > MAX_SRC {
+        rt_fatal(2);
+        return 0;
+    }
     pool_init();
     interp_init();
     load_gen();
@@ -1419,4 +1423,3 @@ fn not_vacuous() -> u64 {
     return tm_k[j];
 }
 
-@legacy;

@@ -3,7 +3,7 @@
 // executable and called through call2, as src/exec.rs's Native does. Each
 // op is f(cells, args) with SysV rdi = an array of pointers to its slots'
 // cells, rsi = its U256 arguments; it returns 0 or a 1-based error index.
-// Needs rt.tl, u256.tl, parse.tl, x86.tl, errs.tl, gen.tl and dst/store.tl.
+// Needs rt.tl, u256.tl, parse.tl, x86.tl, gen.tl and dst/store.tl.
 
 const DST_MAX_OPS = 64;
 const DST_MAX_SLOTS = 64;
@@ -103,9 +103,10 @@ fn load_gen() -> u64 {
     return 0;
 }
 
+
 // Copy gen.tl's asm_code[0..asm_len] into fresh pages and make them
 // read-only and executable.
-fn map_code() -> u64 {
+@trusted("maps fresh pages (mmap), copies gen.tl's asm_code[0..asm_len] into them (asm_len <= ASM_CAP) and makes them read-only and executable (mprotect)") fn map_code() -> u64 {
     dst_code_len = asm_len;
     let n = (dst_code_len / 4096 + 1) * 4096;
     dst_code = mmap(n);
@@ -197,11 +198,7 @@ fn native_run(op: u64) -> u64 {
         }
         let a = native_key(dst_sl_k0[k]);
         let b = native_key(dst_sl_k1[k]);
-        let cp = dst_cellp;
-        if cp > 140737488355328 {
-            rt_fatal(2);
-        }
-        store64(cp + i * 8, cell_addr(dst_sl_st[k], a, b));
+        store64(bufaddr(dst_cellb) + i * 8, cell_addr(dst_sl_st[k], a, b));
         i = i + 1;
     }
     let j = 0;
@@ -209,14 +206,10 @@ fn native_run(op: u64) -> u64 {
         rt_fatal(2);
     }
     while j < op_np[op] * 4 && j < 48 fuel 48 {
-        let ap = dst_args;
-        if ap > 140737488355328 {
-            rt_fatal(2);
-        }
-        store64(ap + j * 8, limb[SL_ARG0 * 4 + j]);
+        store64(bufaddr(dst_argb) + j * 8, limb[SL_ARG0 * 4 + j]);
         j = j + 1;
     }
-    return call2(dst_code + dst_op_off[op], dst_cellp, dst_args);
+    return dst_call(dst_op_off[op], bufaddr(dst_cellb), bufaddr(dst_argb));
 }
 
 
@@ -225,20 +218,27 @@ fn native_run(op: u64) -> u64 {
 // arguments (32 bytes each); records are contiguous, dst_stride(op) apart.
 
 fn dst_stride(op: u64) -> u64 {
-    if op >= DST_MAX_OPS {
+    if op >= DST_MAX_OPS || op >= MAX_OPS {
         rt_fatal(2);
+        return 0;
     }
     return 8 * dst_op_ns[op] + 32 * op_np[op];
 }
 
 // Write op's record for the store and arguments SL_ARG0.. (as native_run
-// sets them up) at rec.
-fn native_fill(op: u64, rec: u64) -> u64 {
+// sets them up) at rec (at most DST_MAX_SLOTS pointers and 8 arguments).
+@span(rec, 768) fn native_fill(op: u64, rec: u64) -> u64 {
     let i = 0;
     if op >= DST_MAX_OPS {
         rt_fatal(2);
+        return 0;
     }
-    while i < dst_op_ns[op] && i < DST_MAX_SLOTS fuel DST_MAX_SLOTS {
+    let ns = dst_op_ns[op];
+    if ns > DST_MAX_SLOTS {
+        rt_fatal(2);
+        return 0;
+    }
+    while i < ns && i < DST_MAX_SLOTS fuel DST_MAX_SLOTS {
         let k = op * DST_MAX_SLOTS + i;
         if k >= 4096 {
             rt_fatal(2);
@@ -248,7 +248,7 @@ fn native_fill(op: u64, rec: u64) -> u64 {
         store64(rec + i * 8, cell_addr(dst_sl_st[k], a, b));
         i = i + 1;
     }
-    let ap = rec + 8 * dst_op_ns[op];
+    let ap = rec + 8 * ns;
     let j = 0;
     if op >= MAX_OPS {
         rt_fatal(2);
@@ -265,7 +265,12 @@ fn native_one(op: u64, rec: u64) -> u64 {
     if op >= DST_MAX_OPS {
         rt_fatal(2);
     }
-    return call2(dst_code + dst_op_off[op], rec, rec + 8 * dst_op_ns[op]);
+    let ns = dst_op_ns[op];
+    if ns > DST_MAX_SLOTS {
+        rt_fatal(2);
+        return 0;
+    }
+    return dst_call(dst_op_off[op], rec, wadd(rec, 8 * ns));
 }
 
 // n records at recs through op's batched entry: the index of the first
@@ -275,6 +280,10 @@ fn native_batch(op: u64, recs: u64, n: u64) -> u64 {
     if op >= DST_MAX_OPS {
         rt_fatal(2);
     }
-    return call2(dst_code + dst_op_boff[op], recs, n);
+    return dst_call(dst_op_boff[op], recs, n);
 }
-@legacy;
+
+// Call the generated code at dst_code + off with SysV rdi = a, rsi = b.
+@total fn dst_call(off: u64, a: u64, b: u64) -> u64 {
+    return rt_call2(wadd(dst_code, off), a, b);
+}
