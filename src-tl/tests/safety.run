@@ -638,3 +638,10 @@ build0 < tests/safety/ok_after.tl
 !1 check0 < tests/safety/reject_after_order.tl => tests/safety/reject_after_order.report
 !1 build0 < tests/safety/reject_after_name.tl => tests/safety/reject_after_name.out
 !1 check0 < tests/safety/reject_after_name.tl => tests/safety/reject_after_name.report
+# Proven sums (tl0c/safety.tl sf_pv_final): tlc build0 sums lists the +
+# sums compiled without their jb trap; pv_span_cut.tl is pv_sums.tl with
+# sum8's @span cut, whose p + i keeps its trap.
+check0 < tests/safety/pv_sums.tl => tests/safety/pv_sums.report
+build0 sums < tests/safety/pv_sums.tl => tests/safety/pv_sums.sums
+check0 < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.report
+build0 sums < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.sums

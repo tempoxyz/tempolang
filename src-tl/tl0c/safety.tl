@@ -320,6 +320,16 @@ var sf_bkk: u64;
 var sf_lwpm: [u64; SF_PM];
 // The + being checked stays inside a region (tl0c/region.tl).
 var sf_rgok: u64;
+// Proven sums for code generation: the + being checked's token (sf_opt),
+// whether its region proof is a requirement on a parameter (sf_rgdf), and
+// per + token over the real walks (sf_pvs): 0 not walked, 1 proven on
+// every walk, 2 unproven on some walk, 3 proven but on some walk only by
+// a parameter's requirement; sf_pv_final turns those code generation may
+// rely on into 4 (gen.tl t0_pv leaves out their jb trap).
+var sf_opt: u64;
+var sf_rgdf: u64;
+var sf_pvs: [u8; MAX_TOK];
+var sf_npvd: u64;
 var sf_inscc: u64;
 var sf_kmode: u64;
 var sf_unit: u64;
@@ -2135,6 +2145,114 @@ fn sf_reach() -> u64 {
     return 0;
 }
 
+// The + at sf_opt on a real walk: proven (ok), and only by a parameter's
+// region requirement (df).
+@total fn sf_pv_note(ok: u64, df: u64) -> u64 {
+    if sf_quiet || sf_infer {
+        return 0;
+    }
+    let t = sf_opt;
+    if t >= MAX_TOK {
+        return 0;
+    }
+    let v = sf_pvs[t];
+    if ok == 0 || v == 2 {
+        sf_pvs[t] = 2;
+    } else if df || v == 3 {
+        sf_pvs[t] = 3;
+    } else {
+        sf_pvs[t] = 1;
+    }
+    return 0;
+}
+
+// After sf_check, before gen_program: the sums whose proof holds whoever
+// calls (sf_pvs 4). A sum proven by a requirement on a parameter (3)
+// counts only in a function every caller of which is checked (not
+// rg_open: those callers prove the requirement, else 65); an open function
+// that carries a contract on its parameters (@pre, @span) keeps every trap,
+// since an unchecked caller need not meet it.
+fn sf_pv_final() -> u64 {
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        let fs = sf_fs(i);
+        let op = rg_open[i];
+        let keep = op && ((sf_attr[fs] & SF_A_PRE) != 0 || rg_spn[fs] != 0);
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        while t <= e && t < MAX_TOK fuel MAX_TOK {
+            let v = sf_pvs[t];
+            if keep == 0 && (v == 1 || (v == 3 && op == 0)) {
+                sf_pvs[t] = 4;
+                sf_npvd = sf_npvd + 1;
+            }
+            t = t + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// tlc build0 sums: per function with a +, "sum NAME proven P trap T" (P
+// compiled without their carry check, T with it), then the totals.
+var sf_pvtxt: [u8; 40] = "sum \0 proven \0 trap \0sums\0";
+
+@total fn sf_pvw(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 40 fuel 40 {
+        if sf_pvtxt[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 40 && sf_pvtxt[i] != 0 fuel 40 {
+        put(sf_pvtxt[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sf_pv_report() -> u64 {
+    let ap = 0;
+    let at = 0;
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        let np = 0;
+        let nt = 0;
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        while t <= e && t < MAX_TOK fuel MAX_TOK {
+            let v = sf_pvs[t];
+            if v == 4 {
+                np = np + 1;
+            } else if v != 0 || (tok_kind[t] == TK_P && tok_val[t] == P_PLUS) {
+                nt = nt + 1;
+            }
+            t = t + 1;
+        }
+        if np + nt != 0 {
+            sf_pvw(0);
+            sf_put_name(sf_fs(i));
+            sf_pvw(1);
+            put_num(np);
+            sf_pvw(2);
+            put_num(nt);
+            put(10);
+        }
+        ap = ap + np;
+        at = at + nt;
+        i = i + 1;
+    }
+    sf_pvw(3);
+    sf_pvw(1);
+    put_num(ap);
+    sf_pvw(2);
+    put_num(at);
+    put(10);
+    return 0;
+}
+
 // A trap site of kind k (1 + 2 - 3 * 4 / 5 % 6 << 7 >> 8 index 9 shift
 // count 10 carry 11 store8 12 syscall 13 u8 store 14 fuel 15 raw): unproven
 // ones are listed by tlc check0 as "site L kind K".
@@ -3225,7 +3343,10 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
 // symbols or SF_NONE.
 fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, line: u64) -> u64 {
     if op == P_PLUS {
-        sf_sitek(ahi <= T0_U64_MAX - bhi || sf_rgok || sf_fits(ls, rs, SF_FIT_SUM), line, 1);
+        let pi = ahi <= T0_U64_MAX - bhi;
+        let ok = pi || sf_rgok || sf_fits(ls, rs, SF_FIT_SUM);
+        sf_sitek(ok, line, 1);
+        sf_pv_note(ok, pi == 0 && sf_rgok && sf_rgdf);
         sf_rlo = sf_add64(alo, blo);
         sf_rhi = sf_add64(ahi, bhi);
         return 0;
@@ -3428,10 +3549,13 @@ fn sf_expr(min: u64) -> u64 {
                 rg_none();
             }
             if op == P_PLUS && ahi > T0_U64_MAX - sf_rhi {
+                sf_rgdf = rg_xk == RG_PARAM;
                 sf_rgok = rg_add_ok();
             }
+            sf_opt = opt;
             sf_binop(op, alo, ahi, sf_rlo, sf_rhi, ls, rs, line);
             sf_rgok = 0;
+            sf_rgdf = 0;
         }
         fk = rg_xk;
         fv = rg_xv;
