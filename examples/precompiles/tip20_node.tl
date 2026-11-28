@@ -124,6 +124,7 @@ state uri_bal: map[address] u256;
 // logo_uri 3; their ids), read only by their views
 state strings: map[u64] bytes32;
 extern pre_t8: bool;
+extern pre_t3: bool;
 
 op balance_of(who: address) {
     out = balances[who];
@@ -280,10 +281,35 @@ op transfer(from: address, to: address, amount: u256, memo: bytes32, kind: u64) 
 op mint(sender: address, to: address, amount: u256, memo: bytes32, kind: u64) {
 }
 
-// burn and burnWithMemo (kind 0, 1): the paused and ISSUER_ROLE checks and
-// the burn in the node's step after the op (np_t20_burn_em)
+// burn and burnWithMemo (kind 0, 1) (mod.rs _burn): from T3 a paused token
+// is ContractPaused (paused read as its word != 0), then the caller holds
+// ISSUER_ROLE; the burn itself (_transfer to zero and the total supply)
+// and its events in the node's step after the op (np_t20_burn_em)
 op burn(sender: address, amount: u256, memo: bytes32, kind: u64) {
+    if !pre_t3 {
+        require paused_word == 0 else Paused;
+    }
+    require roles[sender][ISSUER_ROLE] != 0 else Unauthorized;
     out = 0;
+}
+
+// burnBlocked(from, amount) and burnAt(from, amount) (kind 0, 1; mod.rs
+// burn_blocked with check_protected, burn_at, T12+): burnBlocked from T3,
+// burnAt always, reverts ContractPaused for a paused token, then the
+// caller holds BURN_BLOCKED_ROLE or BURN_AT_ROLE; the protected-address
+// check, burnBlocked's policy check (from must not be authorized as a
+// sender) or burnAt's keychain spending step, the burn and its event in
+// the node's step after the op (np_t20_bfrom_em)
+op burn_from(sender: address, from: address, amount: u256, kind: u64) {
+    if kind == 0 {
+        if !pre_t3 {
+            require paused_word == 0 else Paused;
+        }
+        require roles[sender][BURN_BLOCKED_ROLE] != 0 else Unauthorized;
+    } else {
+        require paused_word == 0 else Paused;
+        require roles[sender][BURN_AT_ROLE] != 0 else Unauthorized;
+    }
 }
 
 // grantRole(role, account) and revokeRole(role, account) (roles.rs
@@ -374,6 +400,7 @@ op set_next_quote(sender: address, q: address) {
     nq_set = q;
 }
 
+node checked;
 node account np_t20_a;
 node slot roles = 0;
 node slot role_admins = 1;
@@ -443,6 +470,11 @@ node emit mint host np_t20_mint_em;
 node abi burn = 0x42966c68 caller sender arg memo = 0 arg kind = 0 mut;
 node abi burn = 0x38f23b0b caller sender arg kind = 1 mut;
 node emit burn host np_t20_burn_em;
+node fork_before pre_t3 = T3;
+node revert Paused = 0xab35696f;
+node abi burn_from = 0xec0cf3dc caller sender arg kind = 0 mut;
+node abi burn_from = 0x9803f216 caller sender arg kind = 1 since T12 mut;
+node emit burn_from host np_t20_bfrom_em;
 node revert Unauthorized = 0x82b42900;
 node revert InvalidSupplyCap = 0xc0d76d92;
 node revert SupplyCapExceeded = 0xf58f733a;
