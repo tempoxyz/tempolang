@@ -1033,8 +1033,10 @@ fn t0_bm_lt(d: u64, op: u64, c: u64) -> u64 {
     return i;
 }
 
-// op reg, [base + idx * 2^sc + disp32]: opcode o1 (o2 != 0: o1 o2), REX.W
-// w; base and idx 16 for none (never rsp, rbp, r12 or r13 as base).
+// op reg, [base + idx * 2^sc + disp]: opcode o1 (o2 != 0: o1 o2), REX.W
+// w; base and idx 16 for none (idx never rsp; base never rsp). A disp
+// below 0x80 is a disp8 when there is a base; r12 as base takes a SIB and
+// rbp or r13 a displacement (mod 00 there means no base).
 @total fn t0_ea_emit(w: u64, o1: u64, o2: u64, reg: u64, b: u64, ix: u64, sc: u64, disp: u64) -> u64 {
     let rex = 0x40 | (w << 3) | ((reg >> 3) << 2);
     if ix != 16 {
@@ -1051,30 +1053,31 @@ fn t0_bm_lt(d: u64, op: u64, c: u64) -> u64 {
         asm_byte(o2);
     }
     let r3 = (reg & 7) << 3;
-    if ix == 16 && b != 16 {
-        if disp == 0 {
-            asm_byte(r3 | (b & 7));
-        } else {
-            asm_byte(0x80 | r3 | (b & 7));
-            asm_u32(disp);
-        }
-        return 0;
-    }
-    let xi = 4;
-    if ix != 16 {
-        xi = ix & 7;
-    }
-    let bb = 5;
+    // mod: 00 no displacement, 0x40 disp8, 0x80 disp32 (with a base).
     let md = 0;
-    if b != 16 {
-        bb = b & 7;
-        if disp != 0 {
-            md = 0x80;
+    if b != 16 && (disp != 0 || (b & 7) == 5) {
+        md = 0x80;
+        if disp < 0x80 {
+            md = 0x40;
         }
     }
-    asm_byte(md | r3 | 4);
-    asm_byte((sc << 6) | (xi << 3) | bb);
-    if b == 16 || disp != 0 {
+    if ix == 16 && b != 16 && (b & 7) != 4 {
+        asm_byte(md | r3 | (b & 7));
+    } else {
+        let xi = 4;
+        if ix != 16 {
+            xi = ix & 7;
+        }
+        let bb = 5;
+        if b != 16 {
+            bb = b & 7;
+        }
+        asm_byte(md | r3 | 4);
+        asm_byte((sc << 6) | (xi << 3) | bb);
+    }
+    if md == 0x40 {
+        asm_byte(disp);
+    } else if b == 16 || md != 0 {
         asm_u32(disp);
     }
     return 0;
@@ -1092,6 +1095,268 @@ fn t0_bm_lt(d: u64, op: u64, c: u64) -> u64 {
     t0_ea_i = ix;
     t0_ea_s = sc;
     t0_ea_d = disp;
+    return 0;
+}
+
+// ---- raw loads and stores through [base + index * 2^s + disp] ----
+// load64, load8, store64 and store8 whose address is a sum of terms, each a
+// number or const, a local, a local times 1, 2, 4 or 8 (either side) or
+// (local << k) for k <= 3, with at most two locals and at most one of them
+// scaled, address [base + index * 2^s + disp] directly, the locals read in
+// their registers (or from the frame into a scratch register), instead of
+// forming the address in rax. Taken only when no part of the sum can trap:
+// every + proven not to carry (t0_pv), every * by 2^k proven (t0_pv) or
+// bounded (the local's bound below 2^(64 - k)), and a shift by a constant
+// never traps. The sum is then exact, so its order does not matter and the
+// hardware's address arithmetic gives the same address; reading locals has
+// no effects, so a store may compute its value first.
+
+var t0_am_k: u64;
+var t0_am_v: u64;
+var t0_am_sh: u64;
+// The matched address: base and index locals (displacement + 1, 0 none),
+// the index's shift, the displacement and the token ending the address.
+var t0_am_b: u64;
+var t0_am_i: u64;
+var t0_am_s: u64;
+var t0_am_c: u64;
+var t0_am_e: u64;
+// The largest displacement: a disp32 is sign-extended.
+const T0_AM_LIM = 0x7fff0000;
+
+// The term at t: t0_am_k 1 a number or const t0_am_v, 2 a local at
+// displacement t0_am_v shifted left by t0_am_sh; the token after it, or 0.
+@total fn t0_am_term(t: u64) -> u64 {
+    if t >= MAX_TOK - 8 {
+        return 0;
+    }
+    let p = 0;
+    if tok_kind[t] == TK_P && tok_val[t] == P_LP {
+        p = 1;
+        t = t + 1;
+    }
+    if t0_simple_tok(t) == 0 {
+        return 0;
+    }
+    let k = sa_k;
+    let v = sa_v;
+    let sh = 0;
+    let o = t + 1;
+    if tok_kind[o] == TK_P && (tok_val[o] == P_STAR || tok_val[o] == P_SHL) {
+        let op = tok_val[o];
+        if t0_simple_tok(o + 1) == 0 {
+            return 0;
+        }
+        if op == P_SHL {
+            // (x << k): no trap, the bits above go as an address's do.
+            if p == 0 || k != 2 || sa_k != 1 || sa_v > 3 {
+                return 0;
+            }
+            sh = sa_v;
+        } else {
+            if k == sa_k {
+                return 0;
+            }
+            let c = sa_v;
+            if k == 1 {
+                c = v;
+                v = sa_v;
+            }
+            sh = t0_log2(c);
+            if sh > 3 {
+                return 0;
+            }
+            // As t0_shl_mul: no check when proven or bounded.
+            if sh != 0 && t0_pv(o) == 0 && (t0_bm_get(v) >> (64 - sh)) != 0 {
+                return 0;
+            }
+        }
+        k = 2;
+        o = o + 2;
+    }
+    if p {
+        if tok_kind[o] != TK_P || tok_val[o] != P_RP {
+            return 0;
+        }
+        o = o + 1;
+    }
+    t0_am_k = k;
+    t0_am_v = v;
+    t0_am_sh = sh;
+    return o;
+}
+
+// Whether the address at t, ended by the punctuation end at depth 0, is of
+// the form above (t0_am_b, t0_am_i, t0_am_s, t0_am_c, t0_am_e).
+@total fn t0_am_at(t: u64, end: u64) -> u64 {
+    let n = 0;
+    let d1 = 0;
+    let s1 = 0;
+    let d2 = 0;
+    let s2 = 0;
+    let c = 0;
+    let i = 0;
+    while i < 8 fuel 8 {
+        let o = t0_am_term(t);
+        if o == 0 || o >= MAX_TOK {
+            return 0;
+        }
+        if t0_am_k == 1 {
+            let v = t0_am_v;
+            if v >= T0_AM_LIM || c >= T0_AM_LIM - v {
+                return 0;
+            }
+            c = c + v;
+        } else if n == 0 {
+            d1 = t0_am_v;
+            s1 = t0_am_sh;
+            n = 1;
+        } else if n == 1 {
+            d2 = t0_am_v;
+            s2 = t0_am_sh;
+            n = 2;
+        } else {
+            return 0;
+        }
+        if tok_kind[o] != TK_P {
+            return 0;
+        }
+        if tok_val[o] == end {
+            // A frame displacement is a u32.
+            if n == 0 || (n == 2 && s1 != 0 && s2 != 0) || d1 > 0xffffffff || d2 > 0xffffffff {
+                return 0;
+            }
+            t0_am_b = 0;
+            t0_am_i = 0;
+            t0_am_s = 0;
+            if n == 2 && s1 != 0 {
+                t0_am_b = d2 + 1;
+                t0_am_i = d1 + 1;
+                t0_am_s = s1;
+            } else if n == 2 {
+                t0_am_b = d1 + 1;
+                t0_am_i = d2 + 1;
+                t0_am_s = s2;
+            } else if s1 == 0 {
+                t0_am_b = d1 + 1;
+            } else {
+                t0_am_i = d1 + 1;
+                t0_am_s = s1;
+            }
+            t0_am_c = c;
+            t0_am_e = o;
+            return 1;
+        }
+        if tok_val[o] != P_PLUS || t0_pv(o) == 0 {
+            return 0;
+        }
+        t = o + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The register holding the address's local d + 1 (0 none: 16): its own, or
+// scratch r (rax, rcx or rdx) loaded from the frame.
+@total fn t0_am_reg(d: u64, r: u64) -> u64 {
+    if d == 0 {
+        return 16;
+    }
+    let g = rc_use(d - 1);
+    if g != 0 {
+        return g - 1;
+    }
+    // mov r, [rbp + d]
+    asm_b3(0x48, 0x8b, 0x85 | (r << 3));
+    asm_u32(d - 1);
+    return r;
+}
+
+// load64 or load8 (n) of the matched address into rax: the one place this
+// path emits the load (base b, index ix as t0_ea_emit takes them, 16 none;
+// mov r64 or movzx r32 byte), started at asm_len after the address
+// registers are read.
+@total fn t0_am_load(n: u64) -> u64 {
+    let b = t0_am_reg(t0_am_b, 0);
+    let ix = t0_am_reg(t0_am_i, 1);
+    // Hook: a register-load note for this load goes here, with the start
+    // asm_len, the kind (1 mov r64, 4 movzx r32 byte), b, ix, t0_am_s and
+    // t0_am_c.
+    if n == S_LOAD64 {
+        t0_ea_emit(1, 0x8b, 0, 0, b, ix, t0_am_s, t0_am_c);
+    } else {
+        // movzx eax, byte [...]
+        t0_ea_emit(0, 0x0f, 0xb6, 0, b, ix, t0_am_s, t0_am_c);
+        t0_ub_set(255);
+    }
+    return 0;
+}
+
+// store64 or store8 (n) of the value at a1 (through ")") to the matched
+// address. A lone number, const or local value goes in rcx (the value left
+// in rax by mov rax, rcx, which a statement drops); any other is computed
+// first, into rax, and the address's locals are read after it.
+@rec(T0_DEPTH256) fn t0_am_store(dep: u64, n: u64, a1: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
+    // The value may hold raw loads of its own, which match again.
+    let ab = t0_am_b;
+    let ai = t0_am_i;
+    let as = t0_am_s;
+    let ac = t0_am_c;
+    let u = T0_NOB;
+    let vr = 0;
+    let rb = 1;
+    if t0_simple_at(a1, P_RP) {
+        if sa_k == 1 {
+            u = sa_v;
+        } else {
+            u = t0_bm_get(sa_v);
+        }
+        // A local in a register is stored from it (for store8 only one
+        // with a byte form without REX: bl, or r8b-r15b).
+        let g = 0;
+        if sa_k == 2 {
+            g = rc_use(sa_v);
+        }
+        if g != 0 && (n == S_STORE64 || g == 4 || g > 8) {
+            vr = g - 1;
+        } else {
+            t0_load_simple(a1, P_RP, 1);
+            vr = 1;
+        }
+        if a1 >= MAX_TOK - 2 {
+            fail_at(1, 0);
+        }
+        tp = a1 + 2;
+        rb = 0;
+    } else {
+        tp = a1;
+        gen_value(gen_expr(dep - 1, 1));
+        u = t0_ub_get();
+        want_p(P_RP);
+    }
+    if n == S_STORE8 && u > 255 {
+        // cmp the value, 255; ja trap
+        asm_rex(1, 0, vr);
+        asm_b2(0x81, 0xf8 | (vr & 7));
+        asm_u32(255);
+        asm_jcc(ASM_CC_A, t0_g_trap);
+    }
+    let b = t0_am_reg(ab, rb);
+    let ix = t0_am_reg(ai, 2);
+    if n == S_STORE64 {
+        t0_ea_emit(1, 0x89, 0, vr, b, ix, as, ac);
+    } else {
+        t0_ea_emit(0, 0x88, 0, vr, b, ix, as, ac);
+    }
+    if vr != 0 {
+        // mov rax, the value's register (a statement drops it)
+        asm_rex(1, vr, 0);
+        asm_b2(0x89, 0xc0 | ((vr & 7) << 3));
+        t0_sv_end = asm_len;
+    }
     return 0;
 }
 
@@ -4079,6 +4344,22 @@ const IL_KLVL = 4;
     } else if fn_def[n] == 0 {
         t0_fail(43);
     }
+    if (n == S_LOAD64 || n == S_LOAD8) && t0_am_at(tp, P_RP) {
+        t0_am_load(n);
+        let e = t0_am_e;
+        if e >= MAX_TOK - 1 {
+            fail_at(1, 0);
+        }
+        tp = e + 1;
+        return 0;
+    }
+    if (n == S_STORE64 || n == S_STORE8) && t0_am_at(tp, P_COMMA) {
+        let e = t0_am_e;
+        if e >= MAX_TOK - 1 {
+            fail_at(1, 0);
+        }
+        return t0_am_store(dep - 1, n, e + 1);
+    }
     let na = 0;
     let buf = 0;
     // The intrinsics that clobber r8-r11.
@@ -5107,9 +5388,9 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     gen_value(k);
     want_p(P_SEMI);
     // An expression statement drops its value: a store's trailing mov rax,
-    // rcx goes.
+    // rcx (or the register it stored from) goes.
     let al = asm_len;
-    if t0_sv_end != 0 && t0_sv_end == al && asm_bound_at != al + 1 && al >= 3 && asm_code[al - 3] == 0x48 && asm_code[al - 2] == 0x89 && asm_code[al - 1] == 0xc8 {
+    if t0_sv_end != 0 && t0_sv_end == al && asm_bound_at != al + 1 && al >= 3 && (asm_code[al - 3] | 4) == 0x4c && asm_code[al - 2] == 0x89 && (asm_code[al - 1] & 0xc7) == 0xc0 {
         asm_len = al - 3;
         t0_sv_end = 0;
         t0_st_end = 0;
