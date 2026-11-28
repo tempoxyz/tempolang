@@ -494,7 +494,7 @@ tl-ledger, over storage). `tlc cost` prints, after check.tl's worst-path line,
 each op's cost vector as a linear function of its list and walk sizes, and
 `tlc cost` and `tlc check` refuse a stated vector clause below it. The code
 is [src-tl/aara.tl](../src-tl/aara.tl) (checked by default: 54 functions,
-514 trap sites, all proven, none `@trusted`), called from tlc.tl's cost and
+520 trap sites, all proven, none `@trusted`), called from tlc.tl's cost and
 check commands; it changes no code generation.
 
 ### Syntax
@@ -611,8 +611,10 @@ suffices: tl-ledger loops are at an op's top level and never nest
   modules byte for byte from the edited parse.tl and the annotated
   tip403_registry.tl; the compiler reaches a fixed point (stage1 == stage2
   == stage3, 1,762,318 bytes); the validator and follower ELFs built by the
-  base and the new tlc are identical (sizes and hashes in the commit
-  message). tlc cost's time is the checker's: AARA adds tens of
+  base tlc and by this branch's tlc are identical: validator
+  (scripts/node-devnet/build-validator.sh) 7,377,661 bytes, sha256
+  10d7698d..fe0, follower (STATE_FILES=full scripts/node-follow/build.sh)
+  6,573,317 bytes, sha256 9a73ef6a..9e9. tlc cost's time is the checker's: AARA adds tens of
   milliseconds (FM certification) per program.
 
 ### Left out, and why
