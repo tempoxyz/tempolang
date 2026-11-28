@@ -1179,7 +1179,7 @@ fn tlc_load(path: u64) -> u64 {
         tlc_eflush();
         rt_fatal(1);
     }
-    let buf = arena_alloc(256);
+    let buf = rt_alloc(256);
     let pid = sys_fork_capture();
     if pid == 0 {
         pe_full = 1;
@@ -1467,4 +1467,3 @@ fn main() -> u64 {
     return tlc_usage();
 }
 
-@legacy;
