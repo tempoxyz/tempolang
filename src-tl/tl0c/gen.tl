@@ -3398,7 +3398,8 @@ var il_kb: u64;             // the first binding of the body being compiled
     if np > IL_STK {
         return 0;
     }
-    return il_on && fn_def[n] && il_cost[n] != 0 && (il_cost[n] <= IL_SMALL || n_loops != 0) && il_fi[n] <= il_cur && sn + np <= IL_STK;
+    // a memoised function or a generation's ender (tl0c/gens.tl) is called
+    return il_on && fn_def[n] && il_cost[n] != 0 && (il_cost[n] <= IL_SMALL || n_loops != 0) && il_fi[n] <= il_cur && sn + np <= IL_STK && gn_noinline(n) == 0;
 }
 
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
@@ -5286,7 +5287,12 @@ fn gen_func(i: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    asm_bind(fn_label[s]);
+    if gn_memo_on(s) {
+        // its memo, then its body (tl0c/gens.tl)
+        asm_bind(gn_emit_memo(s));
+    } else {
+        asm_bind(fn_label[s]);
+    }
     il_cur = i;
     // Pass 1 counts local accesses; its code is rewound.
     let a_len = asm_len;
@@ -5505,6 +5511,8 @@ fn gen_func_body(i: u64) -> u64 {
     gen_block(T0_DEPTH256);
     asm_mov_imm(RAX, 0);
     asm_bind(g_ret);
+    // a generation's ender empties its memos and caches (tl0c/gens.tl)
+    gn_emit_clear(s);
     j = 0;
     while j < rc_nused fuel 16 {
         rc_frame_reg(0, rc_used[j], asm_neg32(8 * (base + 1 + j)));

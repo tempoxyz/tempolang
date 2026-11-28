@@ -140,7 +140,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 160] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost ";
+var sf_words: [u8; 160] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ";
 // @roots per function symbol (1, or 2 for @roots(report)), the pending one,
 // and per function the strictest dispatcher that calls it (1 strict, 2
 // report, 0 none: not a root).
@@ -500,6 +500,7 @@ fn sf_attrs() -> u64 {
     sf_psl = 0;
     sf_proot = 0;
     cy_pn = 0;
+    gn_reset_p();
     let any = 0;
     let seen = 0;
     let tq = tp;
@@ -650,6 +651,9 @@ fn sf_attrs() -> u64 {
             ic_attr_insns();
         } else if w == 23 {
             ic_attr_cost();
+        } else if w >= 24 && w <= 26 {
+            // @pure_in(G, ...), @stage(...), @cache(G): tl0c/gens.tl
+            gn_attr(w - 24);
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -672,15 +676,19 @@ fn sf_attrs() -> u64 {
         }
         // @range alone before a var; the others before a fn.
         let want = S_FN;
-        if sf_pr != 0 || cy_pn != 0 {
+        if sf_pr != 0 || cy_pn != 0 || gn_pcache != 0 {
             if sf_pr != 0 && cy_pn != 0 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 {
                 tp = j;
                 t0_fail(60);
             }
+        }
+        // @stage alone may come before a var or a const (tl0c/gens.tl).
+        if want == S_FN && sf_pa == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && gn_want(j) != 0 {
+            want = sf_tv(j);
         }
         // @slots alone may also come before a const (tl0c/own.tl).
         let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0 && ic_pending() == 0;
@@ -6571,6 +6579,9 @@ fn sf_check() -> u64 {
         }
         i = i + 1;
     }
+    // generations and stages (tl0c/gens.tl), before the units pass reads
+    // which calls may reach an ender
+    gn_check();
     sf_passes();
     return 0;
 }
@@ -7078,6 +7089,7 @@ fn sf_report() -> u64 {
     sf_putw(24);
     ef_report();
     bg_report();
+    gn_report();
     af_report();
     sf_roots_report();
     cy_report();
