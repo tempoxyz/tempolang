@@ -828,7 +828,9 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   `d3x_pin_wait` and its RPC stalled 0.9-1.8 s at each of the stager's merge adoptions (every ~10 s),
   4.7-6.6 s of intake lost per 60 s phase against 1.9-3.4 s at 10 GiB. Tests: tests/store/v3_rt.sh's
   lagging reader (READER=2: a ring store finalized behind the table, the owner's eviction limit at a view
-  behind it; canaries 7-9 caught), tests/node/state_disk3/run.sh's stager runs with the split mempool
+  behind it; canaries 7 and 9 caught) and a directed lagging read (READER=3: the probe parks after its
+  first cell while an eviction pass shifts its key back past it, so canary 8, eviction's sequence
+  ignored, is caught on every run), tests/node/state_disk3/run.sh's stager runs with the split mempool
   process and TL_D3R_LAG=1.
 - **r3 does not restart** while the stager runs: a restart forks workers that read this process's
   summaries, which no longer follow the store. So no epoch restarts (the workers' generation pins hold

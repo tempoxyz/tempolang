@@ -213,6 +213,8 @@ var v3t_sepoch: u64;                     // the store's epoch (published at 8): 
 var v3t_nst: u64;                        // the stamp a commit gives what it changes
 var v3t_slow: u64;                       // tests only: spins inside each change, so readers meet it
 var v3t_slowx: u64;
+var v3t_gate: u64;                       // tests only (0 in the node): a 4096-byte page shared before fork, v3t_park's handshake
+var v3t_garm: u64;                       // tests only: 1, this process parks in its next v3t_spin (v3t_park)
 var v3t_ts: [u8; 16];                    // v3t_rd_nap's timespec
 var v3t_wof0: u64;                       // the owner's handle page (v3t_wof, in v3t_init)
 var v3t_m_own: [u8; 64] = "\nv3_rt: a write outside the table's owner (forked), site ";
@@ -612,8 +614,16 @@ fn v3t_ahead() -> u64 {
 
 // --- the entries' seqlock (word 0; forked readers above) ---------------------------
 
-// Tests only: v3t_slow spins, so a change lasts long enough for a reader.
+// Tests only: v3t_slow spins, so a change lasts long enough for a reader,
+// and a process armed with v3t_garm parks there (v3t_park). The node keeps
+// v3t_slow 0: one load and a branch, as before.
 @total fn v3t_spin() -> u64 {
+    if v3t_slow == 0 {
+        return 0;
+    }
+    if v3t_garm != 0 {
+        v3t_park();
+    }
     let i = 0;
     let x = v3t_slowx;
     while i < v3t_slow && i < 1000000 fuel 1000000 {
@@ -622,6 +632,37 @@ fn v3t_ahead() -> u64 {
     }
     v3t_slowx = x;
     return 0;
+}
+
+// Tests only (v3t_garm is never set in the node): the armed process parks
+// in its next v3t_spin, i.e. right after the index cell or entry word it
+// just read or wrote, so another process can change the table at exactly
+// that point (store/drivers/v3_rt_dst.tl READER 3: a lagging reader's probe
+// that straddles an eviction pass). It sets gate word 0 and sleeps until
+// gate word 8 is set (each word has one writer); disarmed first.
+@total fn v3t_park() -> u64 {
+    v3t_garm = 0;
+    let g = v3t_gatep();
+    v3t_w(g, 4096, 0, 1);
+    let it = 0;
+    while v3t_r(g, 4096, 8) == 0 && it < 1000000000 fuel 1000000000 {
+        v3t_rd_nap();
+        it = it + 1;
+    }
+    return 0;
+}
+
+// Tests only: v3t_park's page, mapped before the driver forks.
+fn v3t_gate_map() -> u64 {
+    v3t_gate = v3t_shm(4096);
+    return 0;
+}
+
+@span(return, 4096) fn v3t_gatep() -> u64 {
+    if v3t_gate == 0 {
+        exit(V3T_HALT);
+    }
+    return mpt_sl(v3t_gate, 4096, 0, 4096);
 }
 
 // A change of entry p's committed value (or of the entry itself) begins:

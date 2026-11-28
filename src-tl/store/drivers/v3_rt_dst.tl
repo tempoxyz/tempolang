@@ -65,7 +65,10 @@
 // each change (v3t_slow) so the reader meets them. The reader's counts
 // print as "rd reads= hits= misses= repins= torn= skipped= fails=" before
 // the last line; its fails count in fail=. READER 2: the same reader with a
-// store view that lags the table (see "READER 2" below).
+// store view that lags the table (see "READER 2" below). The owner waits for
+// the reader's first read before the run goes on, so every run has one.
+// READER 3: a directed lagging read whose probe straddles an eviction pass
+// on every run (see "READER 3" below; STEPS unused).
 //
 // The last line: "v3_rt_dst seed= steps= blocks= commits= drops= aborts=
 // reverts= evicted= wscans= reads= fail=N"; the first 8 mismatches before it with
@@ -1552,6 +1555,9 @@ fn rr_child() -> u64 {
     if rr_mode == 2 {
         return rr_child_lag();
     }
+    if rr_mode == 3 {
+        return rr_child_dir();
+    }
     let ev = v3t_rd_epoch();
     let left = 0;
     let n = 0;
@@ -1606,17 +1612,141 @@ fn rr_store_a_at(i: u64, d: u64) -> u64 {
 }
 
 fn rr_start() -> u64 {
+    rr_map();
+    rr_fork();
+    // the reader's first read before the run goes on, so every run has
+    // one ("rd reads=" at least 1) however the scheduler places the two
+    let it = 0;
+    while rr_c(2) == 0 && it < 100000000 fuel 100000000 {
+        v3t_rd_nap();
+        it = it + 1;
+    }
+    return 0;
+}
+
+// The ring and control page mapped (shared with the reader rr_fork makes),
+// the start state as epoch 0.
+fn rr_map() -> u64 {
     rr_ring = v3t_shm(RR_B);
     rr_ctl = v3t_shm(4096);
     rr_on = 1;
     v3t_slow = 64;
     rr_snap(0, 0);
+    return 0;
+}
+
+fn rr_fork() -> u64 {
     flush();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         rr_child();
     }
     rr_pid = pid;
+    return 0;
+}
+
+// --- READER 3: a lagging reader's probe that straddles an eviction pass -----------
+// Directed: every step is fixed (the seed only picks the addresses), so the
+// case canary 8 breaks happens on every run instead of when the scheduler
+// lets a random reader's probe overlap a pass that moves cells. Accounts 0
+// (E) and 1 (K) share their home cell in a 16-cell index: E fills it and K
+// the next. Both are filled at epoch 0, block 1 bumps K's nonce (1 -> 2),
+// eviction's limit is 1 (K, stamped 1, stays) and the reader's view is epoch
+// 0, which holds every block below the limit: only eviction's sequence
+// guards the miss below. The reader pins epoch 1 and probes K, parking
+// (store/v3_rt.tl v3t_park) right after it read E's cell; the owner then
+// runs an eviction pass, which drops E and shifts K back into E's cell, and
+// releases it: the probe's next cell is now empty, a miss of a resident key.
+// The sequence moved under the probe, so v3t_rd_lag_ok refuses the view's
+// answer (K's nonce 1) and the reader reads again and finds K (nonce 2):
+// one hit after at least one repin, no miss taken. Canary 8 takes the view's
+// answer, which the reader's check against the ring at epoch 1 catches.
+fn rd_dir() -> u64 {
+    v3t_acap = 16;
+    v3t_amaxn = 12;
+    let h0 = v3t_ahash(rd_ap(0)) & 15;
+    let t = 0;
+    while (v3t_ahash(rd_ap(1)) & 15) != h0 && t < 100000 fuel 100000 {
+        let a = rd_ap(1);
+        store64(a, rd_rand());
+        store64(a + 8, rd_rand());
+        store64(a + 16, rd_rand() & 0xFFFFFFFF);
+        t = t + 1;
+    }
+    if (v3t_ahash(rd_ap(1)) & 15) != h0 {
+        return pf_halt(RD_E_IDX);
+    }
+    let i = 0;
+    while i < 2 fuel 2 {
+        let b = rd_aw(0, i);
+        rd_ms(b, 1);
+        rd_ms(wadd(b, 1), 1);
+        rd_setw(wadd(b, 6), bufaddr(rd_che));
+        i = i + 1;
+    }
+    rr_map();
+    v3t_evict_lim(v3t_own(0), 1);
+    rd_aentry(0);
+    let ek = rd_aentry(1);
+    let x = v3t_begin();
+    if x >= RD_MB {
+        return pf_halt(RD_E_IDX);
+    }
+    rd_copy(x + 1, 0);
+    let bk = rd_aw(x + 1, 1);
+    rd_ms(wadd(bk, 1), 2);
+    rd_tobb(0, wadd(bk, 2));
+    rd_tobb(32, wadd(bk, 6));
+    rd_tobb(64, wadd(bk, 10));
+    v3t_aput(v3t_own(0), ek, 1, 2, rd_bbp(0), rd_bbp(32), rd_bbp(64));
+    let y = v3t_seal();
+    if y != x {
+        rd_bad(14, 0, 0, y, x);
+    }
+    v3t_store_ahead(v3t_own(0));
+    rr_snap(1, x + 1);
+    let res = v3t_commit1(v3t_own(0), x);
+    if res != 0 {
+        rd_bad(19, x, 0, res, 0);
+    }
+    rd_copy(0, x + 1);
+    rd_commits = 1;
+    rd_blocks = 1;
+    if v3t_rd_epoch() != 1 || v3t_stat(0) != 2 {
+        rd_bad(25, 0, 0, v3t_rd_epoch(), 1);
+    }
+    rr_cset(12, 0);
+    v3t_gate_map();
+    rr_fork();
+    let g = v3t_gatep();
+    let w = 0;
+    while v3t_r(g, 4096, 0) == 0 && w < 100000000 fuel 100000000 {
+        v3t_rd_nap();
+        w = w + 1;
+    }
+    if v3t_r(g, 4096, 0) == 0 {
+        rd_bad(26, 0, 0, 0, 1);
+    }
+    rd_evicted = v3t_evict(v3t_own(0), 1, 1000000);
+    if rd_evicted != 1 || v3t_stat(0) != 1 || v3t_stat(4) != 1 {
+        rd_bad(27, 0, 0, rd_evicted, 1);
+    }
+    v3t_w(g, 4096, 8, 1);
+    rr_finish();
+    if v3t_canary == 0 && (rr_c(3) != 1 || rr_c(4) != 0 || rr_c(5) == 0) {
+        rd_bad(28, rr_c(3), rr_c(4), rr_c(5), 1);
+    }
+    return 0;
+}
+
+// The reader of READER 3: one read of K at the table's epoch, armed to park
+// in its probe after the first cell.
+fn rr_child_dir() -> u64 {
+    rr_lagd = rr_c(12);
+    let ev = v3t_rd_epoch();
+    v3t_garm = 1;
+    rr_one_lag(1, 0, ev);
+    syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 
@@ -1707,6 +1837,11 @@ fn main() -> u64 {
         st_keccak256(p, 32, bufaddr(rd_hks) + 32 * i);
         i = i + 1;
     }
+    rr_mode = rd_argn(4, 0);
+    if rr_mode == 3 {
+        rd_dir();
+        return rd_report(seed, steps);
+    }
     // a committed state to start from: some accounts with storage
     i = 0;
     while i < RD_NA fuel 12 {
@@ -1730,7 +1865,6 @@ fn main() -> u64 {
         }
         i = i + 1;
     }
-    rr_mode = rd_argn(4, 0);
     if rr_mode == 1 || rr_mode == 2 {
         if rr_mode == 2 {
             v3t_evict_lim(v3t_own(0), 1);
@@ -1792,6 +1926,11 @@ fn main() -> u64 {
     }
     rd_full();
     rr_finish();
+    return rd_report(seed, steps);
+}
+
+// The last line (see the top); 1 when anything failed.
+fn rd_report(seed: u64, steps: u64) -> u64 {
     rd_saynum(0, seed);
     rd_saynum(1, steps);
     rd_saynum(2, rd_blocks);
