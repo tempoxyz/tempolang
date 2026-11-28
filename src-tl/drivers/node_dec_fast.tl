@@ -19,9 +19,9 @@ var df_second: [u64; 8];
 const DF_NK = 12;
 const DF_SENT = 0x5a5a5a5a5a5a5a5a;
 
-fn df_puts(p: u64) -> u64 {
+@span(p, n) @pre(n <= 32) fn df_puts(p: u64, n: u64) -> u64 {
     let i = 0;
-    while load8(p + i) != 0 fuel 32 {
+    while i < n && load8(p + i) != 0 fuel 32 {
         put(load8(p + i));
         i = i + 1;
     }
@@ -41,6 +41,9 @@ fn df_fill(i: u64) -> u64 {
 fn df_check(k: u64, lim: u64) -> u64 {
     let kind = df_kind[k];
     let arg = df_arg[k];
+    if df_buf == 0 || lim > 256 {
+        exit(1);
+    }
     pn = 3;
     df_fill(1);
     df_fill(2);
@@ -55,7 +58,7 @@ fn df_check(k: u64, lim: u64) -> u64 {
     codec_err_at = 0;
     rd_end = DF_SENT;
     let e2 = dec_field_strict(DEC_DEP, kind, arg, 2, df_buf, lim);
-    df_checks = df_checks + 1;
+    df_checks = wadd(df_checks, 1);
     let ok = 1;
     if e1 != e2 || c1 != codec_err || a1 != codec_err_at {
         ok = 0;
@@ -67,8 +70,8 @@ fn df_check(k: u64, lim: u64) -> u64 {
         ok = 0;
     }
     if ok == 0 {
-        df_bad = df_bad + 1;
-        df_puts(df_m3);
+        df_bad = wadd(df_bad, 1);
+        df_puts(df_m3, 16);
         put_num(k);
         put(' ');
         put_num(load8(df_buf));
@@ -82,7 +85,10 @@ fn df_check(k: u64, lim: u64) -> u64 {
 }
 
 fn main() -> u64 {
-    df_buf = arena_alloc(256);
+    df_buf = nd_alloc(256);
+    if df_buf == 0 {
+        exit(1);
+    }
     df_kind[0] = K_FIX; df_arg[0] = 2;
     df_kind[1] = K_FIX; df_arg[1] = 20;
     df_kind[2] = K_FIX; df_arg[2] = 32;
@@ -121,9 +127,9 @@ fn main() -> u64 {
         }
         b = b + 1;
     }
-    df_puts(df_m);
+    df_puts(df_m, 32);
     put_num(df_checks);
-    df_puts(df_m2);
+    df_puts(df_m2, 16);
     put_num(df_bad);
     put('\n');
     flush();
@@ -132,4 +138,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

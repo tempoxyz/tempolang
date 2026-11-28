@@ -11,18 +11,28 @@ var gr_slot: u64;
 var gr_h: u64;
 var gr_pre: [u8; 64];
 
-fn gr_hex(v: u64) -> u64 {
+@pre(v <= 255) fn gr_hex(v: u64) -> u64 {
     if v < 10 {
         return '0' + v;
     }
     return 'a' + v - 10;
 }
 
+// Input byte p (p < in_len <= IN_CAP).
+fn gr_ch(p: u64) -> u64 {
+    if p >= IN_CAP {
+        exit(5);
+    }
+    return inb[p];
+}
+
 fn main() -> u64 {
     read_in();
-    gr_slot = arena_alloc(32);
-    gr_h = arena_alloc(32);
-    while 1 fuel 1000000 {
+    gr_slot = nd_alloc(32);
+    gr_h = nd_alloc(32);
+    let lines = 0;
+    while lines < 1000000 fuel 1000000 {
+        lines = lines + 1;
         let tag = get_tag();
         if tag == 0 {
             break;
@@ -30,20 +40,36 @@ fn main() -> u64 {
         let num = get_dec();
         skip_sp();
         let a0 = ip;
-        while ip < in_len && inb[ip] != ' ' fuel 64 {
-            ip = ip + 1;
+        let al = 0;
+        while al < 64 && ip < in_len && gr_ch(ip) != ' ' fuel 64 {
+            ip = wadd(ip, 1);
+            al = al + 1;
+        }
+        if al == 64 && ip < in_len && gr_ch(ip) != ' ' {
+            exit(5);                 // an address over 64 characters
         }
         let a1 = ip;
         skip_sp();
         let pl = 0;
-        while ip < in_len && inb[ip] != '\n' && inb[ip] != ' ' fuel 64 {
-            gr_pre[pl] = hex_val(inb[ip]);
+        while pl < 64 && ip < in_len && gr_ch(ip) != '\n' && gr_ch(ip) != ' ' fuel 64 {
+            gr_pre[pl] = hex_val(gr_ch(ip));
             pl = pl + 1;
-            ip = ip + 1;
+            ip = wadd(ip, 1);
+        }
+        if pl == 64 && ip < in_len && gr_ch(ip) != '\n' && gr_ch(ip) != ' ' {
+            exit(5);                 // a prefix over 64 nibbles
+        }
+        if tag < 'G' || gr_slot == 0 || gr_h == 0 {
+            exit(5);
         }
         let i = (tag - 'G') << 40;
         let found = 0;
-        while found == 0 fuel 1099511627776 {
+        let tries = 0;
+        while found == 0 && tries < 1099511627776 fuel 1099511627776 {
+            tries = tries + 1;
+            if gr_slot == 0 {
+                exit(5);
+            }
             let k = 0;
             while k < 32 fuel 32 {
                 store8(gr_slot + k, 0);
@@ -55,6 +81,9 @@ fn main() -> u64 {
                 k = k + 1;
             }
             keccak256(gr_slot, 32, gr_h);
+            if gr_h == 0 {
+                exit(5);
+            }
             let ok = 1;
             let j = 0;
             while j < pl && ok == 1 fuel 64 {
@@ -71,17 +100,22 @@ fn main() -> u64 {
             if ok == 1 {
                 found = 1;
             } else {
-                i = i + 1;
+                i = wadd(i, 1);
             }
+        }
+        if found == 0 || gr_slot == 0 {
+            exit(5);
         }
         put('G');
         put(' ');
         put_num(num);
         put(' ');
         let q = a0;
-        while q < a1 fuel 64 {
-            put(inb[q]);
-            q = q + 1;
+        let c = 0;
+        while q < a1 && c < 64 fuel 64 {
+            put(gr_ch(q));
+            q = wadd(q, 1);
+            c = c + 1;
         }
         put(' ');
         let k = 0;
@@ -102,4 +136,3 @@ fn main() -> u64 {
     return 0;
 }
 
-@legacy;

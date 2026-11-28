@@ -12,7 +12,12 @@
 // ':' and the inner type), 5 configurable account. v is the y parity. For
 // each 0x76 signature it re-encodes the typed fields and compares bytes.
 
+const SH_TXH = 2097152;   // MAX_TX * 32: txh's bytes
+const SH_FRM = 1310720;   // MAX_TX * 20: frm's bytes
 var frm: u64;
+var sh_tmp: u64;          // 64 bytes: a hash
+var sh_rb: u64;           // 32 bytes: the printed r
+var sh_sb: u64;           // 32 bytes: the printed s
 var has_from: [u64; MAX_TX];
 
 var n_blocks: u64;
@@ -40,15 +45,18 @@ var n_auth_bad: u64;
 // One authorization's authority: prints 'auth|tauth <tx hash> <index>
 // <authority>' (or the error code) and counts it.
 fn put_auth(w: u64, k: u64, i: u64, e: u64) -> u64 {
+    if k >= MAX_TX || txh == 0 || snd2 == 0 {
+        exit(4);
+    }
     put_slbl(w);
     put_h(txh + k * 32, 32);
     put(' ');
     put_num(i);
     if e == 0 {
-        n_auth_ok = n_auth_ok + 1;
+        n_auth_ok = wadd(n_auth_ok, 1);
         put_h(snd2, 20);
     } else {
-        n_auth_bad = n_auth_bad + 1;
+        n_auth_bad = wadd(n_auth_bad, 1);
         put(' ');
         put('e');
         put_num(e);
@@ -61,34 +69,57 @@ fn put_auth(w: u64, k: u64, i: u64, e: u64) -> u64 {
 // Tempo authorization authorities, and the key authorization's signer, which
 // must be the tx's account (the root key authorizes the access key).
 fn do_auths(t: u64, k: u64) -> u64 {
-    let s = pv[t];
-    if TxType(po[t]) == TxType.Eip7702 {
+    if k >= MAX_TX {
+        exit(4);
+    }
+    let s = pool_v(t);
+    if TxType(pool_o(t)) == TxType.Eip7702 {
         let l = fld(s, 9);
+        let nl = pool_l(l);
+        if nl > 65536 || snd2 == 0 {
+            exit(4);
+        }
         let i = 0;
-        while i < pl[l] fuel 65536 {
-            n_a7702 = n_a7702 + 1;
-            put_auth(15, k, i, auth7702_authority(pv[l] + i, snd2));
+        while i < nl fuel 65536 {
+            n_a7702 = wadd(n_a7702, 1);
+            if snd2 == 0 {
+                exit(4);
+            }
+            put_auth(15, k, i, auth7702_authority(wadd(pool_v(l), i), snd2));
             i = i + 1;
         }
     }
-    if TxType(po[t]) != TxType.Tempo {
+    if TxType(pool_o(t)) != TxType.Tempo {
         return 0;
     }
     let l2 = fld(s, T_AUTHS);
+    let nl2 = pool_l(l2);
+    if nl2 > 65536 {
+        exit(4);
+    }
     let j = 0;
-    while j < pl[l2] fuel 65536 {
-        put_auth(16, k, j, tauth_authority(pv[l2] + j, snd2));
+    while j < nl2 fuel 65536 {
+        if snd2 == 0 {
+            exit(4);
+        }
+        put_auth(16, k, j, tauth_authority(wadd(pool_v(l2), j), snd2));
         j = j + 1;
     }
     let ka = fld(s, T_KEYAUTH);
-    if pp[ka] == 1 && has_from[k] == 1 {
+    if pool_p(ka) == 1 && has_from[k] == 1 {
+        if snd2 == 0 {
+            exit(4);
+        }
         let e = keyauth_signer(ka, snd2);
+        if snd2 == 0 || frm == 0 || txh == 0 {
+            exit(4);
+        }
         if e == 1 {
-            n_ka_unav = n_ka_unav + 1;
+            n_ka_unav = wadd(n_ka_unav, 1);
         } else if e == 0 && mem_eq(snd2, frm + k * 20, 20) == 1 {
-            n_ka_ok = n_ka_ok + 1;
+            n_ka_ok = wadd(n_ka_ok, 1);
         } else {
-            n_ka_bad = n_ka_bad + 1;
+            n_ka_bad = wadd(n_ka_bad, 1);
             put_slbl(13);
             put(' ');
             put_slbl(7);
@@ -105,20 +136,20 @@ var slbl: [u8; 256] = "sighash feepay blocks bad txs sig_reenc_ok sig_reenc_bad 
 
 fn put_slbl(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 256 {
+    while k > 0 && i < 256 fuel 256 {
         if slbl[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while slbl[i] != ' ' fuel 256 {
+    while i < 256 && slbl[i] != ' ' fuel 256 {
         put(slbl[i]);
         i = i + 1;
     }
     return 0;
 }
 
-fn put_h(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 32) fn put_h(a: u64, n: u64) -> u64 {
     put(' ');
     put('0');
     put('x');
@@ -134,11 +165,18 @@ fn kv(w: u64, v: u64) -> u64 {
 }
 
 fn do_tx(t: u64, k: u64) -> u64 {
-    let ty = TxType(po[t]);
-    let s = pv[t];
-    cnt_ty[ty] = cnt_ty[ty] + 1;
-    n_txs = n_txs + 1;
-    let e = tx_sighash(t, tmp);
+    if k >= MAX_TX {
+        exit(4);
+    }
+    let tyn = pool_o(t);
+    if tyn > 255 {
+        exit(4);
+    }
+    let ty = TxType(tyn);
+    let s = pool_v(t);
+    cnt_ty[tyn] = wadd(cnt_ty[tyn], 1);
+    n_txs = wadd(n_txs, 1);
+    let e = tx_sighash(t, sh_tmp);
     if e != 0 {
         put_slbl(12);
         put(' ');
@@ -148,11 +186,16 @@ fn do_tx(t: u64, k: u64) -> u64 {
     }
     let st = 0;
     let par = sh_recid;
-    let r = sh_r;
-    let ss = sh_s;
+    if sh_r == 0 || sh_s == 0 || sh_rb == 0 || sh_sb == 0 {
+        exit(4);
+    }
+    hd_copy(sh_rb, sh_r, 32);
+    hd_copy(sh_sb, sh_s, 32);
     if ty == TxType.Tempo {
         let f = fld(s, T_SIG);
-        e = sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO);
+        let fl = pool_l(f);
+        let fa = pool_span(f, fl);
+        e = sig_parse(DEC_DEP, fa, fl, SIGM_TEMPO);
         if e != 0 {
             put_slbl(12);
             put(' ');
@@ -161,31 +204,45 @@ fn do_tx(t: u64, k: u64) -> u64 {
             return 0;
         }
         st = sg_type;
-        cnt_sig[st] = cnt_sig[st] + 1;
+        if st >= 8 {
+            exit(4);
+        }
+        cnt_sig[st] = wadd(cnt_sig[st], 1);
         par = 0;
         if sg_prim == SG_SECP {
             par = sg_par;
         }
-        r = sg_r;
-        ss = sg_s;
-        let save = wp;
+        // r and s lie in the signature's bytes (sig_parse)
+        let ra = mem_sl(fa, fl, wsub(sg_r, fa), 32);
+        let sa = mem_sl(fa, fl, wsub(sg_s, fa), 32);
+        if sh_rb == 0 || sh_sb == 0 {
+            exit(4);
+        }
+        hd_copy(sh_rb, ra, 32);
+        hd_copy(sh_sb, sa, 32);
         enc_init();
-        sig_encode(po[f], pl[f]);
-        if wp == pl[f] && mem_eq(wb, po[f], wp) == 1 {
-            n_sig_reenc = n_sig_reenc + 1;
+        sig_encode(fa, fl);
+        if wb == 0 {
+            exit(4);
+        }
+        if wp == fl && fl <= ENC_CAP && mem_eq(wb, fa, fl) == 1 {
+            n_sig_reenc = wadd(n_sig_reenc, 1);
         } else {
-            n_sig_reenc_bad = n_sig_reenc_bad + 1;
+            n_sig_reenc_bad = wadd(n_sig_reenc_bad, 1);
         }
-        if pp[fld(s, T_KEYAUTH)] == 1 {
-            n_keyauth = n_keyauth + 1;
+        if pool_p(fld(s, T_KEYAUTH)) == 1 {
+            n_keyauth = wadd(n_keyauth, 1);
         }
-        n_auths = n_auths + pl[fld(s, T_AUTHS)];
+        n_auths = wadd(n_auths, pool_l(fld(s, T_AUTHS)));
+    }
+    if txh == 0 || sh_tmp == 0 {
+        exit(4);
     }
     put_slbl(0);
     put_h(txh + k * 32, 32);
     put(' ');
     put_num(ty);
-    put_h(tmp, 32);
+    put_h(sh_tmp, 32);
     put(' ');
     put_num(st);
     if st == SG_KEYCHAIN || st == SG_KEYCHAIN2 {
@@ -200,17 +257,26 @@ fn do_tx(t: u64, k: u64) -> u64 {
         put(' ');
         put('-');
     } else {
-        put_h(r, 32);
-        put_h(ss, 32);
+        if sh_rb == 0 || sh_sb == 0 {
+            exit(4);
+        }
+        put_h(sh_rb, 32);
+        put_h(sh_sb, 32);
     }
     put('\n');
-    if ty == TxType.Tempo && pp[fld(s, T_FEE_PAYER)] == 1 {
-        n_feepay = n_feepay + 1;
+    if ty == TxType.Tempo && pool_p(fld(s, T_FEE_PAYER)) == 1 {
+        n_feepay = wadd(n_feepay, 1);
         if has_from[k] == 1 {
-            tx_fee_payer_hash(t, frm + k * 20, tmp);
+            if frm == 0 {
+                exit(4);
+            }
+            tx_fee_payer_hash(t, frm + k * 20, sh_tmp);
+            if txh == 0 || sh_tmp == 0 || sh_r == 0 || sh_s == 0 {
+                exit(4);
+            }
             put_slbl(1);
             put_h(txh + k * 32, 32);
-            put_h(tmp, 32);
+            put_h(sh_tmp, 32);
             put(' ');
             put_num(sh_recid);
             put_h(sh_r, 32);
@@ -220,13 +286,19 @@ fn do_tx(t: u64, k: u64) -> u64 {
     }
     // Sender recovery against the RPC's from (F lines).
     if has_from[k] == 1 {
+        if snd == 0 {
+            exit(4);
+        }
         let rs = recover_sender(t, snd);
+        if snd == 0 || frm == 0 || txh == 0 {
+            exit(4);
+        }
         if rs == 1 {
-            snd_unav[ty] = snd_unav[ty] + 1;
+            snd_unav[tyn] = wadd(snd_unav[tyn], 1);
         } else if rs == 0 && mem_eq(snd, frm + k * 20, 20) == 1 {
-            snd_ok[ty] = snd_ok[ty] + 1;
+            snd_ok[tyn] = wadd(snd_ok[tyn], 1);
         } else {
-            snd_bad[ty] = snd_bad[ty] + 1;
+            snd_bad[tyn] = wadd(snd_bad[tyn], 1);
             put_slbl(13);
             put_h(txh + k * 32, 32);
             put(' ');
@@ -241,27 +313,37 @@ fn do_tx(t: u64, k: u64) -> u64 {
 }
 
 fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
-    n_blocks = n_blocks + 1;
+    n_blocks = wadd(n_blocks, 1);
     pn = 1;
     codec_err = 0;
     cap_full = 0;
+    if raw == 0 || rawlen > RAW_CAP {
+        exit(4);
+    }
     let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
-    if e != 0 || rd_end != raw + rawlen {
-        n_bad_blocks = n_bad_blocks + 1;
+    if e != 0 || rd_end != wadd(raw, rawlen) {
+        n_bad_blocks = wadd(n_bad_blocks, 1);
         put_slbl(12);
         put(' ');
         put_num(num);
         put(' ');
         put_num(codec_err);
         put(' ');
-        put_num(codec_err_at - raw);
+        put_num(wsub(codec_err_at, raw));
         put('\n');
         return 0;
     }
     let txs = fld(0, 1);
+    let m = pool_l(txs);
+    if ntx < m {
+        m = ntx;
+    }
+    if m > MAX_TX {
+        exit(4);
+    }
     let k = 0;
-    while k < pl[txs] && k < ntx fuel MAX_TX {
-        do_tx(pv[txs] + k, k);
+    while k < m fuel MAX_TX {
+        do_tx(wadd(pool_v(txs), k), k);
         flush();
         k = k + 1;
     }
@@ -271,18 +353,22 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
 fn main() -> u64 {
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
-    raw = arena_alloc(IN_CAP / 2);
-    tmp = arena_alloc(64);
-    bh = arena_alloc(64);
-    txh = arena_alloc(MAX_TX * 32);
-    frm = arena_alloc(MAX_TX * 20);
-    snd = arena_alloc(32);
-    snd2 = arena_alloc(32);
+    raw = nd_alloc(RAW_CAP);
+    sh_tmp = nd_alloc(64);
+    sh_rb = nd_alloc(32);
+    sh_sb = nd_alloc(32);
+    bh = nd_alloc(64);
+    txh = nd_alloc(SH_TXH);
+    frm = nd_alloc(SH_FRM);
+    snd = nd_alloc(32);
+    snd2 = nd_alloc(32);
     read_in();
     let num = 0;
     let ntx = 0;
     let nt = 0;
-    while 1 fuel 100000000 {
+    let lines = 0;
+    while lines < IN_CAP fuel IN_CAP {
+        lines = lines + 1;
         let tag = get_tag();
         if tag == 0 {
             break;
@@ -291,6 +377,9 @@ fn main() -> u64 {
             skip_line();
         } else if tag == 'B' {
             num = get_dec();
+            if bh == 0 {
+                exit(4);
+            }
             get_hex(bh, 64);
             ntx = get_dec();
             nt = 0;
@@ -298,10 +387,16 @@ fn main() -> u64 {
             if nt >= MAX_TX {
                 exit(6);
             }
+            if txh == 0 {
+                exit(4);
+            }
             get_hex(txh + nt * 32, 32);
             has_from[nt] = 0;
             nt = nt + 1;
         } else if tag == 'F' {
+            if nt > MAX_TX || frm == 0 {
+                exit(6);
+            }
             if nt > 0 {
                 get_hex(frm + (nt - 1) * 20, 20);
                 has_from[nt - 1] = 1;
@@ -309,7 +404,10 @@ fn main() -> u64 {
         } else if tag == 'A' || tag == 'S' || tag == 'W' || tag == 'H' || tag == 'X' || tag == 'Y' || tag == 'Z' {
             skip_line();
         } else if tag == 'R' {
-            let n = get_hex(raw, IN_CAP / 2);
+            if raw == 0 {
+                exit(4);
+            }
+            let n = get_hex(raw, RAW_CAP);
             do_block(num, ntx, n);
             flush();
         } else {
@@ -347,7 +445,7 @@ fn main() -> u64 {
     }
     t = 0;
     while t < 256 fuel 256 {
-        if snd_ok[t] + snd_bad[t] + snd_unav[t] != 0 {
+        if snd_ok[t] != 0 || snd_bad[t] != 0 || snd_unav[t] != 0 {
             put_slbl(14);
             put(' ');
             put_num(t);
@@ -376,4 +474,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

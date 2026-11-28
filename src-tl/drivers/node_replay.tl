@@ -22,7 +22,9 @@ var n_txs: u64;
 var n_tx_hash_ok: u64;
 var n_ctx: u64;
 var n_enc2: u64;
-var old: u64;       // arena: the last enc_field output, ENC_CAP bytes
+var rp_old: u64;
+const RP_TXH = 2097152;   // MAX_TX * 32: txh's bytes
+var rp_tmp: u64;    // arena: 64 bytes, a hash       // arena: the last enc_field output, ENC_CAP bytes
 var cnt_ty: [u64; 256];
 var bad_ty: [u64; 256];
 
@@ -40,16 +42,23 @@ fn report(num: u64, what: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
-// Copies the encoder's output aside (old) and returns its length.
+// Copies the encoder's output aside (rp_old) and returns its length.
 fn keep_old() -> u64 {
-    mem_copy(old, wb, wp);
-    return wp;
+    let n = wp;
+    if n > ENC_CAP {
+        exit(4);
+    }
+    mem_copy(rp_old, wb, n);
+    return n;
 }
 
 // The encoder's output against the n bytes kept by keep_old.
 fn enc2_cmp(num: u64, n: u64) -> u64 {
-    if wp == n && mem_eq(wb, old, n) == 1 {
-        n_enc2 = n_enc2 + 1;
+    if wb == 0 || rp_old == 0 || n > ENC_CAP {
+        exit(4);
+    }
+    if wp == n && mem_eq(wb, rp_old, n) == 1 {
+        n_enc2 = wadd(n_enc2, 1);
     } else {
         report(num, 15, wp, n);
     }
@@ -57,26 +66,32 @@ fn enc2_cmp(num: u64, n: u64) -> u64 {
 }
 
 fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
-    n_blocks = n_blocks + 1;
+    n_blocks = wadd(n_blocks, 1);
     pn = 1;
     codec_err = 0;
     cap_full = 0;
+    if raw == 0 || rawlen > RAW_CAP {
+        exit(4);
+    }
     let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
     if e != 0 {
-        report(num, 8, codec_err, codec_err_at - raw);
+        report(num, 8, codec_err, wsub(codec_err_at, raw));
         return 0;
     }
-    if rd_end != raw + rawlen {
-        report(num, 9, rd_end - raw, rawlen);
+    if rd_end != wadd(raw, rawlen) {
+        report(num, 9, wsub(rd_end, raw), rawlen);
         return 0;
     }
-    n_decoded = n_decoded + 1;
+    n_decoded = wadd(n_decoded, 1);
     // whole block
     enc_init();
     enc_field(DEC_DEP, 0);
     let no = keep_old();
+    if wb == 0 || raw == 0 || rawlen > RAW_CAP {
+        exit(4);
+    }
     if wp == rawlen && mem_eq(wb, raw, rawlen) == 1 {
-        n_identical = n_identical + 1;
+        n_identical = wadd(n_identical, 1);
     } else {
         report(num, 10, wp, rawlen);
     }
@@ -85,8 +100,11 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
     enc2_cmp(num, no);
     // header hash
     let hdr = fld(0, 0);
+    if hdr >= POOL {
+        exit(4);
+    }
     if pl[hdr] > H_CTX {
-        n_ctx = n_ctx + 1;
+        n_ctx = wadd(n_ctx, 1);
     }
     enc_init();
     enc_field(DEC_DEP, hdr);
@@ -94,35 +112,50 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
     enc_init();
     enc_field2(hdr);
     enc2_cmp(num, no);
-    keccak256(old, no, tmp);
-    if mem_eq(tmp, bh, 32) == 1 {
-        n_hash_ok = n_hash_ok + 1;
+    keccak256(rp_old, no, rp_tmp);
+    if rp_tmp == 0 || bh == 0 {
+        exit(4);
+    }
+    if mem_eq(rp_tmp, bh, 32) == 1 {
+        n_hash_ok = wadd(n_hash_ok, 1);
     } else {
         report(num, 11, wp, 0);
     }
     // transactions
     let txs = fld(0, 1);
+    if txs >= POOL || ntx > MAX_TX {
+        exit(4);
+    }
     if pl[txs] != ntx {
         report(num, 12, pl[txs], ntx);
         return 0;
     }
     let k = 0;
     while k < ntx fuel MAX_TX {
-        let t = pv[txs] + k;
+        let t = wadd(pv[txs], k);
+        if t >= POOL {
+            exit(4);
+        }
         let ty = po[t];
-        cnt_ty[ty] = cnt_ty[ty] + 1;
-        n_txs = n_txs + 1;
+        if ty > 255 {
+            exit(4);
+        }
+        cnt_ty[ty] = wadd(cnt_ty[ty], 1);
+        n_txs = wadd(n_txs, 1);
         enc_init();
         enc_tx_2718(t);
         no = keep_old();
         enc_init();
         enc_tx_2718_2(t);
         enc2_cmp(num, no);
-        keccak256(old, no, tmp);
-        if mem_eq(tmp, txh + k * 32, 32) == 1 {
-            n_tx_hash_ok = n_tx_hash_ok + 1;
+        keccak256(rp_old, no, rp_tmp);
+        if rp_tmp == 0 || txh == 0 {
+            exit(4);
+        }
+        if mem_eq(rp_tmp, txh + k * 32, 32) == 1 {
+            n_tx_hash_ok = wadd(n_tx_hash_ok, 1);
         } else {
-            bad_ty[ty] = bad_ty[ty] + 1;
+            bad_ty[ty] = wadd(bad_ty[ty], 1);
             report(num, 13, k, ty);
         }
         k = k + 1;
@@ -141,16 +174,18 @@ fn kv(w: u64, v: u64) -> u64 {
 fn main() -> u64 {
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
-    raw = arena_alloc(IN_CAP / 2);
-    tmp = arena_alloc(64);
-    bh = arena_alloc(64);
-    txh = arena_alloc(MAX_TX * 32);
-    old = arena_alloc(ENC_CAP);
+    raw = nd_alloc(RAW_CAP);
+    rp_tmp = nd_alloc(64);
+    bh = nd_alloc(64);
+    txh = nd_alloc(RP_TXH);
+    rp_old = nd_alloc(ENC_CAP);
     read_in();
     let num = 0;
     let ntx = 0;
     let nt = 0;
-    while 1 fuel 100000000 {
+    let lines = 0;
+    while lines < IN_CAP fuel IN_CAP {
+        lines = lines + 1;
         let tag = get_tag();
         if tag == 0 {
             break;
@@ -159,6 +194,9 @@ fn main() -> u64 {
             skip_line();
         } else if tag == 'B' {
             num = get_dec();
+            if bh == 0 {
+                exit(4);
+            }
             get_hex(bh, 64);
             ntx = get_dec();
             nt = 0;
@@ -166,14 +204,23 @@ fn main() -> u64 {
             if nt >= MAX_TX {
                 exit(6);
             }
+            if txh == 0 {
+                exit(4);
+            }
             get_hex(txh + nt * 32, 32);
             nt = nt + 1;
         } else if tag == 'F' {
-            get_hex(tmp, 64);
+            if rp_tmp == 0 {
+                exit(4);
+            }
+            get_hex(rp_tmp, 64);
         } else if tag == 'A' || tag == 'S' || tag == 'W' || tag == 'H' || tag == 'X' || tag == 'Y' || tag == 'Z' {
             skip_line();
         } else if tag == 'R' {
-            let n = get_hex(raw, IN_CAP / 2);
+            if raw == 0 {
+                exit(4);
+            }
+            let n = get_hex(raw, RAW_CAP);
             do_block(num, ntx, n);
             flush();
         } else {
@@ -208,4 +255,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

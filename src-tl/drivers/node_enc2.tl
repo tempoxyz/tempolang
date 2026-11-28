@@ -17,22 +17,25 @@ var eb_old: u64;     // arena: the reference encoding
 var eb_checks: u64;
 var eb_bad: u64;
 var eb_case: u64;
-var eb_len: [u64; 16];
+@range(65537) var eb_len: [u64; 16];
 var eb_txn: [u64; 16];
 const EB_NLEN = 13;
 const EB_DATA = 262144;
 
-fn eb_puts(p: u64) -> u64 {
+@span(p, n) @pre(n <= 32) fn eb_puts(p: u64, n: u64) -> u64 {
     let i = 0;
-    while load8(p + i) != 0 fuel 32 {
+    while i < n && load8(p + i) != 0 fuel 32 {
         put(load8(p + i));
         i = i + 1;
     }
     return 0;
 }
 
-fn eb_slot(kind: u64, v: u64, o: u64, l: u64, p: u64) -> u64 {
-    let s = pool_alloc(1);
+// Slot s's fields (a full pool, s = POOL, halts as the store trapped).
+fn eb_set(s: u64, kind: u64, v: u64, o: u64, l: u64, p: u64) -> u64 {
+    if s >= POOL {
+        exit(1);
+    }
     pk[s] = kind;
     pv[s] = v;
     po[s] = o;
@@ -41,16 +44,26 @@ fn eb_slot(kind: u64, v: u64, o: u64, l: u64, p: u64) -> u64 {
     return s;
 }
 
+fn eb_slot(kind: u64, v: u64, o: u64, l: u64, p: u64) -> u64 {
+    return eb_set(pool_alloc(1), kind, v, o, l, p);
+}
+
+fn eb_pv(s: u64) -> u64 {
+    if s >= POOL {
+        exit(1);
+    }
+    return pv[s];
+}
+
 // A list of n one-byte items (u64 values below 0x80): an n-byte payload.
 fn eb_list_n(n: u64) -> u64 {
     let c = pool_alloc(n);
+    if c >= POOL || n > POOL - c {
+        exit(1);
+    }
     let k = 0;
     while k < n fuel 1048576 {
-        pk[c + k] = K_U64;
-        pv[c + k] = 1 + k % 0x7f;
-        po[c + k] = 0;
-        pl[c + k] = 0;
-        pp[c + k] = 1;
+        eb_set(c + k, K_U64, 1 + k % 0x7f, 0, 0, 1);
         k = k + 1;
     }
     return eb_slot(K_STRUCT, c, 0, n, 1);
@@ -58,6 +71,9 @@ fn eb_list_n(n: u64) -> u64 {
 
 // A one-item list holding a copy of slot s.
 fn eb_wrap(s: u64) -> u64 {
+    if s >= POOL {
+        exit(1);
+    }
     let c = eb_slot(pk[s], pv[s], po[s], pl[s], pp[s]);
     return eb_slot(K_STRUCT, c, 0, 1, 1);
 }
@@ -71,6 +87,9 @@ fn eb_check(s: u64, form: u64) -> u64 {
         enc_field(DEC_DEP, s);
     }
     let n = wp;
+    if wb == 0 || eb_old == 0 || n > ENC_CAP {
+        exit(1);
+    }
     mem_copy(eb_old, wb, n);
     enc_init();
     if form == 1 {
@@ -78,8 +97,11 @@ fn eb_check(s: u64, form: u64) -> u64 {
     } else {
         enc_field2(s);
     }
-    eb_checks = eb_checks + 1;
+    eb_checks = wadd(eb_checks, 1);
     let ok = 1;
+    if wb == 0 || eb_old == 0 {
+        exit(1);
+    }
     if wp != n || mem_eq(wb, eb_old, n) == 0 {
         ok = 0;
     }
@@ -87,8 +109,8 @@ fn eb_check(s: u64, form: u64) -> u64 {
         ok = 0;
     }
     if ok == 0 {
-        eb_bad = eb_bad + 1;
-        eb_puts(eb_m3);
+        eb_bad = wadd(eb_bad, 1);
+        eb_puts(eb_m3, 16);
         put_num(eb_case);
         put(' ');
         put_num(n);
@@ -96,7 +118,7 @@ fn eb_check(s: u64, form: u64) -> u64 {
         put_num(wp);
         put('\n');
     }
-    eb_case = eb_case + 1;
+    eb_case = wadd(eb_case, 1);
     return ok;
 }
 
@@ -130,14 +152,14 @@ fn eb_leaves() -> u64 {
         // 2^(8b) - 1 and 2^(8b); 0x7f and 0x80 shifted by 7b bits
         let w = 0;
         while w < 4 fuel 4 {
-            if w == 0 && b == 8 {
-                v = 0xffffffffffffffff;
+            if w == 0 && b < 8 {
+                v = wsub(1 << (b * 8), 1);
             } else if w == 0 {
-                v = (1 << (b * 8)) - 1;
-            } else if w == 1 && b == 8 {
-                v = 0x8000000000000000;
-            } else if w == 1 {
+                v = 0xffffffffffffffff;
+            } else if w == 1 && b < 8 {
                 v = 1 << (b * 8);
+            } else if w == 1 {
+                v = 0x8000000000000000;
             } else if w == 2 {
                 v = 0x7f << (b * 7);
             } else {
@@ -173,10 +195,10 @@ fn eb_leaves() -> u64 {
     eb_check(eb_wrap(eb_slot(K_MAYBELIST, 0, 0, 0, 0)), 0);
     pn = 1;
     l = eb_list_n(56);
-    eb_check(eb_wrap(eb_slot(K_OPTSTRUCT, pv[l], 0, 56, 1)), 0);
+    eb_check(eb_wrap(eb_slot(K_OPTSTRUCT, eb_pv(l), 0, 56, 1)), 0);
     pn = 1;
     l = eb_list_n(55);
-    eb_check(eb_wrap(eb_slot(K_MAYBELIST, pv[l], 0, 55, 1)), 0);
+    eb_check(eb_wrap(eb_slot(K_MAYBELIST, eb_pv(l), 0, 55, 1)), 0);
     return 0;
 }
 
@@ -263,6 +285,9 @@ fn eb_trees() -> u64 {
         eb_check(eb_wrap(eb_slot(K_TREE, 0, eb_tree, tl, 1)), 0);
         n = n + 1;
     }
+    if eb_data == 0 {
+        exit(1);
+    }
     let j = 0;
     while j < EB_NLEN fuel 16 {
         enc_init();
@@ -277,9 +302,12 @@ fn eb_trees() -> u64 {
 }
 
 fn main() -> u64 {
-    eb_data = arena_alloc(EB_DATA);
-    eb_tree = arena_alloc(EB_DATA);
-    eb_old = arena_alloc(ENC_CAP);
+    eb_data = nd_alloc(EB_DATA);
+    eb_tree = nd_alloc(EB_DATA);
+    eb_old = nd_alloc(ENC_CAP);
+    if eb_data == 0 || eb_tree == 0 || eb_old == 0 {
+        exit(1);
+    }
     let i = 0;
     while i < EB_DATA fuel EB_DATA {
         store8(eb_data + i, (i * 31 + 7) & 255);
@@ -295,9 +323,9 @@ fn main() -> u64 {
     eb_lists();
     eb_txs();
     eb_trees();
-    eb_puts(eb_m);
+    eb_puts(eb_m, 32);
     put_num(eb_checks);
-    eb_puts(eb_m2);
+    eb_puts(eb_m2, 16);
     put_num(eb_bad);
     put('\n');
     flush();
@@ -306,4 +334,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

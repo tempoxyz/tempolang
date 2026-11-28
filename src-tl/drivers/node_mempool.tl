@@ -1,6 +1,6 @@
 // The mempool's hash tables (node/mempool.tl mp_ix, mp_incx) against a
 // plain scan of the ring, no input. Built from rt.tl node/hex.tl, the node's
-// crypto and codec, node/mempool.tl and this file (tests/node/mempool).
+// crypto and codec, sys.tl, node/mempool.tl and this file (tests/node/mempool).
 //  1. MP_N + 3616 distinct transactions added in order: the oldest 3616 are
 //     dropped for the full ring, and mp_find of every one agrees with a scan
 //     of the live ring (found exactly for the newest MP_N).
@@ -26,18 +26,18 @@ var tm_bad: u64;
 var tm_checks: u64;
 const TM_EXTRA = 3616;
 
-fn tm_puts(s: u64) -> u64 {
+@span(s, n) @pre(n <= 64) fn tm_puts(s: u64, n: u64) -> u64 {
     let i = 0;
-    while load8(s + i) != 0 fuel 64 {
+    while i < n && load8(s + i) != 0 fuel 64 {
         put(load8(s + i));
         i = i + 1;
     }
     return 0;
 }
 
-fn tm_kv(k: u64, v: u64) -> u64 {
+@span(k, 16) fn tm_kv(k: u64, v: u64) -> u64 {
     put(' ');
-    tm_puts(k);
+    tm_puts(k, 16);
     put('=');
     put_num(v);
     return 0;
@@ -45,9 +45,12 @@ fn tm_kv(k: u64, v: u64) -> u64 {
 
 // Transaction i's bytes (100 of them) into tm_buf; tag tells apart sets.
 fn tm_tx(i: u64, tag: u64) -> u64 {
+    if tm_buf == 0 {
+        exit(1);
+    }
     let k = 0;
     while k < 100 fuel 100 {
-        store8(tm_buf + k, (i * 31 + k * 7 + tag) & 255);
+        store8(tm_buf + k, wadd(wadd(wmul(i, 31), k * 7), tag) & 255);
         k = k + 1;
     }
     store64(tm_buf, i);
@@ -56,14 +59,20 @@ fn tm_tx(i: u64, tag: u64) -> u64 {
 }
 
 // The live slot with hash h32 by a scan of the ring, or MP_NONE.
-fn tm_scan(h32: u64) -> u64 {
+@span(h32, 32) fn tm_scan(h32: u64) -> u64 {
     let q = mp_head;
-    while q < mp_tail fuel MP_N {
+    // the ring holds at most MP_N positions
+    let c = 0;
+    while q < mp_tail && c < MP_N fuel MP_N {
         let s = mp_slot(q);
-        if mp_st[s] != MP_FREE && mem_eq(mp_h + s * 32, h32, 32) == 1 {
+        if s >= MP_N {
+            exit(1);
+        }
+        if mp_st[s] != MP_FREE && mem_eq(mp_hash_of(s), h32, 32) == 1 {
             return s;
         }
-        q = q + 1;
+        q = wadd(q, 1);
+        c = c + 1;
     }
     return MP_NONE;
 }
@@ -75,14 +84,20 @@ fn tm_check_all(n: u64) -> u64 {
     while i < n fuel 1048576 {
         tm_tx(i, 0);
         keccak256(tm_buf, 100, tm_h);
+        if tm_h == 0 {
+            exit(1);
+        }
         let a = mp_find(tm_h);
+        if tm_h == 0 {
+            exit(1);
+        }
         let b = tm_scan(tm_h);
-        tm_checks = tm_checks + 1;
+        tm_checks = wadd(tm_checks, 1);
         if a != b {
-            tm_bad = tm_bad + 1;
+            tm_bad = wadd(tm_bad, 1);
         }
         if a != MP_NONE {
-            found = found + 1;
+            found = wadd(found, 1);
         }
         i = i + 1;
     }
@@ -91,7 +106,7 @@ fn tm_check_all(n: u64) -> u64 {
 
 fn tm_fail(c: u64) -> u64 {
     if c == 0 {
-        tm_bad = tm_bad + 1;
+        tm_bad = wadd(tm_bad, 1);
     }
     return 0;
 }
@@ -112,7 +127,6 @@ var tm_kd: [u8; 16] = "refused";
 
 // A full index table (argument ix: mp_ix, inc: mp_incx): a put or a
 // lookup must halt with 97, never drop the insert or answer absent.
-var tm_mode: [u8; 8];
 fn tm_full(m: u64) -> u64 {
     let j = 0;
     while j < MP_IXN fuel MP_IXN {
@@ -129,7 +143,7 @@ fn tm_full(m: u64) -> u64 {
     } else {
         mp_incx_has(2);
     }
-    tm_puts(bufaddr(tm_knohalt));
+    tm_puts(bufaddr(tm_knohalt), 40);
     flush();
     exit(1);
     return 0;
@@ -137,17 +151,17 @@ fn tm_full(m: u64) -> u64 {
 
 fn main() -> u64 {
     if argc() > 1 {
-        argv(1, tm_mode, 0, 8);
-        tm_full(tm_mode[0]);
+        let a = sys_argv(1);       // src-tl/sys.tl
+        tm_full(load8(a));
     }
-    tm_buf = arena_alloc(128);
-    tm_h = arena_alloc(32);
+    tm_buf = nd_alloc(128);
+    tm_h = nd_alloc(32);
     mp_enable();
     let n = MP_N + TM_EXTRA;
     // 1. a full ring
     let i = 0;
     while i < n fuel 1048576 {
-        mp_now = 1000 + i;
+        mp_now = wadd(1000, i);
         tm_tx(i, 0);
         mp_add(tm_buf, 100);
         i = i + 1;
@@ -161,6 +175,9 @@ fn main() -> u64 {
     while i < TM_EXTRA fuel 1048576 {
         tm_tx(i, 0);
         keccak256(tm_buf, 100, tm_h);
+        if tm_h == 0 {
+            exit(1);
+        }
         tm_fail(mp_find(tm_h) == MP_NONE);
         i = i + 1;
     }
@@ -170,27 +187,30 @@ fn main() -> u64 {
     while i < n fuel 1048576 {
         tm_tx(i, 0);
         keccak256(tm_buf, 100, tm_h);
+        if tm_h == 0 {
+            exit(1);
+        }
         let s = mp_find(tm_h);
         if s != MP_NONE && i % 3 == 0 {
             mp_drop(s);
-            dropped = dropped + 1;
+            dropped = wadd(dropped, 1);
         }
         i = i + 1;
     }
-    tm_fail(mp_live == MP_N - dropped);
+    tm_fail(mp_live == wsub(MP_N, dropped));
     tm_check_all(n);
     let d0 = mp_n_dup;
     let a0 = mp_n_in;
     i = TM_EXTRA;
     while i < n fuel 1048576 {
-        mp_now = 1000 + n + i;
+        mp_now = wadd(wadd(1000, n), i);
         tm_tx(i, 0);
         mp_add(tm_buf, 100);
         i = i + 1;
     }
-    let dup = mp_n_dup - d0;
-    let readded = mp_n_in - a0;
-    tm_fail(dup == MP_N - dropped);
+    let dup = wsub(mp_n_dup, d0);
+    let readded = wsub(mp_n_in, a0);
+    tm_fail(dup == wsub(MP_N, dropped));
     tm_fail(readded == dropped);
     found = tm_check_all(n);
     // 3. included hashes
@@ -199,6 +219,9 @@ fn main() -> u64 {
     while i < ninc fuel 1048576 {
         tm_tx(i, 1);
         keccak256(tm_buf, 100, tm_h);
+        if tm_h == 0 {
+            exit(1);
+        }
         mp_include(tm_h);
         i = i + 1;
     }
@@ -207,8 +230,11 @@ fn main() -> u64 {
     while i < ninc fuel 1048576 {
         tm_tx(i, 1);
         keccak256(tm_buf, 100, tm_h);
+        if tm_h == 0 {
+            exit(1);
+        }
         let w = mp_was_included(tm_h);
-        inc = inc + w;
+        inc = wadd(inc, w);
         tm_fail(w == (i >= 4464));
         i = i + 1;
     }
@@ -218,17 +244,24 @@ fn main() -> u64 {
     while i < ninc fuel 1000 {
         tm_tx(i, 1);
         keccak256(tm_buf, 100, tm_h);
+        if tm_h == 0 {
+            exit(1);
+        }
         mp_unseen(tm_h);
         if mp_was_included(tm_h) == 0 {
-            forgotten = forgotten + 1;
+            forgotten = wadd(forgotten, 1);
         }
         i = i + 1;
     }
     tm_fail(forgotten == 1000);
     i = ninc - 1100;
-    while i < ninc - 1000 fuel 100 {
+    let lim = ninc - 1000;
+    while i < lim fuel 100 {
         tm_tx(i, 1);
         keccak256(tm_buf, 100, tm_h);
+        if tm_h == 0 {
+            exit(1);
+        }
         tm_fail(mp_was_included(tm_h) == 1);
         i = i + 1;
     }
@@ -236,26 +269,34 @@ fn main() -> u64 {
     let s0 = mp_n_seen;
     tm_tx(n - 1, 0);
     keccak256(tm_buf, 100, tm_h);
+    if tm_h == 0 {
+        exit(1);
+    }
     mp_include(tm_h);
     tm_fail(mp_find(tm_h) == MP_NONE);
-    tm_fail(mp_n_seen == s0 + 1);
+    tm_fail(mp_n_seen == wadd(s0, 1));
     tm_fail(mp_add(tm_buf, 100) == 0);
     tm_check_all(n);
     // 4. expiry: entries added at 1000 + i (phase 1) or 1000 + n + i (phase 2)
     let now = 1000 + n + TM_EXTRA + 5000 + MP_TTL_MS;
     let keep = 0;
     let q = mp_head;
-    while q < mp_tail fuel MP_N {
+    let c = 0;
+    while q < mp_tail && c < MP_N fuel MP_N {
         let s = mp_slot(q);
-        if mp_st[s] != MP_FREE && now <= mp_t[s] + MP_TTL_MS {
-            keep = keep + 1;
+        if s >= MP_N {
+            exit(1);
         }
-        q = q + 1;
+        if mp_st[s] != MP_FREE && now <= wadd(mp_t[s], MP_TTL_MS) {
+            keep = wadd(keep, 1);
+        }
+        q = wadd(q, 1);
+        c = c + 1;
     }
     let o0 = mp_n_old;
     mp_expire(now);
     tm_fail(mp_live == keep);
-    let expired = mp_n_old - o0;
+    let expired = wsub(mp_n_old, o0);
     tm_check_all(n);
     mp_expire(now + MP_TTL_MS + MP_N * 4);
     tm_fail(mp_live == 0);
@@ -277,23 +318,29 @@ fn main() -> u64 {
     let f0 = mp_n_full;
     tm_tx(MP_N, 2);
     tm_fail(mp_add(tm_buf, 100) == 0);
-    tm_fail(mp_n_refuse == r0 + 1);
+    tm_fail(mp_n_refuse == wadd(r0, 1));
     tm_fail(mp_live == MP_N);
     tm_tx(0, 2);
     keccak256(tm_buf, 100, tm_h);
+    if tm_h == 0 {
+        exit(1);
+    }
     tm_fail(mp_find(tm_h) != MP_NONE);
     mp_now = t5 + MP_HOLD_MS + 1;
     tm_tx(MP_N, 2);
     tm_fail(mp_add(tm_buf, 100) == 1);
-    tm_fail(mp_n_full == f0 + 1);
-    tm_fail(mp_n_refuse == r0 + 1);
+    tm_fail(mp_n_full == wadd(f0, 1));
+    tm_fail(mp_n_refuse == wadd(r0, 1));
     tm_tx(0, 2);
     keccak256(tm_buf, 100, tm_h);
+    if tm_h == 0 {
+        exit(1);
+    }
     tm_fail(mp_find(tm_h) == MP_NONE);
-    let refused = mp_n_refuse - r0;
+    let refused = wsub(mp_n_refuse, r0);
     mp_expire(t5 + MP_HOLD_MS + MP_TTL_MS + 2);
     tm_fail(mp_live == 0);
-    tm_puts(bufaddr(tm_m));
+    tm_puts(bufaddr(tm_m), 32);
     put_num(n);
     tm_kv(bufaddr(tm_k1), full);
     tm_kv(bufaddr(tm_k2), found);
@@ -318,14 +365,17 @@ fn main() -> u64 {
     while i < 256 fuel 256 {
         tm_tx(i, 3);
         keccak256(tm_buf, 100, tm_h);
+        if tm_h == 0 {
+            exit(1);
+        }
         if (load8(tm_h) & 3) == 0 {
-            traced = traced + 1;
+            traced = wadd(traced, 1);
         }
         tm_fail(mp_add(tm_buf, 100) == 1);
         i = i + 1;
     }
     mp_tr = 0;
-    tm_puts(bufaddr(tm_kt));
+    tm_puts(bufaddr(tm_kt), 32);
     put_num(traced);
     put('\n');
     flush();
@@ -334,4 +384,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
