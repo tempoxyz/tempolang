@@ -149,7 +149,9 @@ var hd_ftc_b: u64;
 // What hd_ent's lookup of an existing entry e does besides finding it:
 // state.tl's hooks for its account (sx_slot's tp_hit_acct) and for the
 // entry (sx_sfind_s's sx_h_hit_slot: a failed soft load retried, px_touch
-// under TL_PARX); e.
+// under TL_PARX); e. A hook is skipped only where its own first test
+// returns at once (exec/tempo.tl tp_hit_acct: tp_apend[i] == 0;
+// tp_hit_slot_pre: px_rec != 1 and tp_spend[e] == 0).
 fn hd_ftg_hit(e: SxEnt) -> SxEnt {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
@@ -158,8 +160,12 @@ fn hd_ftg_hit(e: SxEnt) -> SxEnt {
     if ai >= SX_MAXA {
         rt_fatal(95); return 0;
     }
-    tp_hit_acct(ai);
-    sx_h_hit_slot(e);
+    if tp_apend[ai] != 0 {
+        tp_hit_acct(ai);
+    }
+    if px_rec != 0 || tp_spend[e] != 0 {
+        sx_h_hit_slot(e);
+    }
     return e;
 }
 
