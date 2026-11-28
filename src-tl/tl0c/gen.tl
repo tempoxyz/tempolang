@@ -1003,8 +1003,8 @@ fn t0_bm_lt(d: u64, op: u64, c: u64) -> u64 {
         if end {
             // cs <= i + 1 <= b + 1 always; the first test lets the checker
             // see cs + 3 fit.
-            if cs < MAX_TOK && i == cs + 3 {
-                let d = t0_cmp3(cs);
+            if cs < MAX_TOK && i >= cs + 3 {
+                let d = t0_cmpx(cs, i);
                 if d != 0 {
                     t0_bm_lt(d, t0_cmp_op, t0_cmp_c);
                 }
@@ -1643,6 +1643,199 @@ var t0_open_at: u64;
     return 0;
 }
 
+// ---- constant chains ----
+// A chain of numbers and consts joined by + - * / % << >> & | ^ (and in
+// parentheses) is folded to one immediate where it is an operand, as the
+// parser folds a const's value (P::eval), but without failing: a fold that
+// would overflow, divide by zero or shift by more than 63 is left to the
+// code (which traps there as before). R3_PU - 16 is then cmp x, imm32,
+// not mov ecx, R3_PU; sub rcx, 16; jb trap; cmp rax, rcx.
+// t0_cx_d's result: 0 the first operand is no constant; 1 folded up to an
+// operator below min, or to a token that is no operator; 2 folded up to an
+// operator whose right operand is no constant, or does not fold (a prefix,
+// which is still the left operand of that operator, as climbing is left
+// to right). cx_v is the value and cx_t the token after the folded part.
+var cx_v: u64;
+var cx_t: u64;
+var cf_ok: u64;
+// The tokens of the simple right operand t0_simple_rhs found (1, or a
+// folded chain's).
+var t0_sr_n: u64;
+
+// a op b, with cf_ok 0 where the code would trap.
+@total fn t0_cfold(op: u64, a: u64, b: u64) -> u64 {
+    cf_ok = 0;
+    if op == P_PLUS {
+        if a > T0_U64_MAX - b {
+            return 0;
+        }
+        cf_ok = 1;
+        return a + b;
+    }
+    if op == P_MINUS {
+        if a < b {
+            return 0;
+        }
+        cf_ok = 1;
+        return a - b;
+    }
+    if op == P_STAR {
+        if b != 0 && a > T0_U64_MAX / b {
+            return 0;
+        }
+        cf_ok = 1;
+        // the product fits (checked above): wmul does not wrap
+        return wmul(a, b);
+    }
+    if op == P_SLASH || op == P_PCT {
+        if b == 0 {
+            return 0;
+        }
+        cf_ok = 1;
+        if op == P_SLASH {
+            return a / b;
+        }
+        return a % b;
+    }
+    if op == P_SHL || op == P_SHR {
+        if b > 63 {
+            return 0;
+        }
+        cf_ok = 1;
+        if op == P_SHL {
+            return a << b;
+        }
+        return a >> b;
+    }
+    cf_ok = 1;
+    if op == P_AMP {
+        return a & b;
+    }
+    if op == P_PIPE {
+        return a | b;
+    }
+    if op == P_CARET {
+        return a ^ b;
+    }
+    cf_ok = 0;
+    return 0;
+}
+
+// A constant operand at t (a number, a const that is not a local, or a
+// parenthesized chain), no postfix after it: 1 with cx_v and cx_t, or 0.
+@rec(T0_DEPTH256) @total fn t0_cx_opnd(dep: u64, t: u64) -> u64 {
+    if dep == 0 || t >= MAX_TOK - 2 {
+        return 0;
+    }
+    let v = t0_cval(t);
+    if t0_cv_ok {
+        if t0_postfix_at(t + 1) {
+            return 0;
+        }
+        cx_v = v;
+        cx_t = t + 1;
+        return 1;
+    }
+    if tok_kind[t] == TK_P && tok_val[t] == P_LP {
+        if t0_cx_d(dep - 1, t + 1, 1) != 1 {
+            return 0;
+        }
+        let e = cx_t;
+        if e >= MAX_TOK - 2 || tok_kind[e] != TK_P || tok_val[e] != P_RP || t0_postfix_at(e + 1) {
+            return 0;
+        }
+        cx_t = e + 1;
+        return 1;
+    }
+    return 0;
+}
+
+// Climb a constant chain from token t at level min (the result above).
+@rec(T0_DEPTH256) @total fn t0_cx_d(dep: u64, t: u64, min: u64) -> u64 {
+    if dep == 0 {
+        return 0;
+    }
+    if t0_cx_opnd(dep - 1, t) == 0 {
+        return 0;
+    }
+    let v = cx_v;
+    let e = cx_t;
+    let it = 0;
+    while it < MAX_TOK && e < MAX_TOK - 1 fuel MAX_TOK {
+        it = it + 1;
+        let lv = t0_level_at(e);
+        if lv == 0 || lv < min {
+            cx_v = v;
+            cx_t = e;
+            return 1;
+        }
+        if lv <= 3 {
+            cx_v = v;
+            cx_t = e;
+            return 2;
+        }
+        let op = tok_val[e];
+        if t0_cx_d(dep - 1, e + 1, lv + 1) != 1 {
+            cx_v = v;
+            cx_t = e;
+            return 2;
+        }
+        let w = t0_cfold(op, v, cx_v);
+        if cf_ok == 0 {
+            cx_v = v;
+            cx_t = e;
+            return 2;
+        }
+        v = w;
+        e = cx_t;
+    }
+    return 0;
+}
+
+// The constant chain at t, as a whole operand of an operator of level lv
+// (it ends at an operator of level lv or below, or at no operator) and
+// longer than one token: 1 with cx_v and cx_t, else 0.
+@total fn t0_cx_whole(t: u64, lv: u64) -> u64 {
+    if t >= MAX_TOK - 2 || t0_level_at(t + 1) <= lv {
+        return 0;
+    }
+    if lv >= T0_U64_MAX {
+        return 0;
+    }
+    if t0_cx_d(64, t, lv + 1) != 1 {
+        return 0;
+    }
+    return cx_t > t + 1;
+}
+
+// A constant chain at tp longer than one token that gen_expr(min) can
+// take as its first operand (folded at least that far): 1 with cx_v, cx_t.
+@total fn t0_cx_lead(min: u64) -> u64 {
+    let t = tp;
+    if t >= MAX_TOK - 2 {
+        fail_at(1, 0);
+    }
+    let lp = tok_kind[t] == TK_P && tok_val[t] == P_LP;
+    if lp == 0 && t0_level_at(t + 1) < 4 {
+        return 0;
+    }
+    if t0_cx_d(64, t, min) == 0 {
+        return 0;
+    }
+    return cx_t > t + 1;
+}
+
+// Past the simple right operand (its t0_sr_n tokens).
+@total fn t0_adv_sr() -> u64 {
+    let n = t0_sr_n;
+    let t = tp;
+    if n == 0 || n >= MAX_TOK || t >= MAX_TOK - n {
+        fail_at(1, 0);
+    }
+    tp = t + n;
+    return 0;
+}
+
 // ---- immediate / memory right operands ----
 // When a binary operator's right operand is a lone number, const or local
 // (no postfix, and no tighter operator follows), it is used in place: an
@@ -1672,7 +1865,18 @@ var t0_open_at: u64;
     let nk = tok_kind[p];
     let nv = tok_val[p];
     tp = save;
+    t0_sr_n = 1;
     if nlv > lv {
+        // a constant chain (R3_PU - 16) is one immediate
+        if t0_cx_whole(save, lv) {
+            let ct = cx_t;
+            if ct <= save {
+                fail_at(1, 0);
+            }
+            r_sym = cx_v;
+            t0_sr_n = ct - save;
+            return 1;
+        }
         return 0;
     }
     if nk == TK_P && (nv == P_LS || nv == P_DOT || nv == P_LP) {
@@ -1836,6 +2040,170 @@ var t0_open_at: u64;
     return 0;
 }
 
+// ---- conditions decided by bounds ----
+// Tokens [a, e) as x op C or C op x, x a local and C a number, const or
+// constant chain: x's displacement + 1 (0 if not), t0_cmp_c = C and
+// t0_cmp_op = op as if x were left (t0_cmp3 for three tokens).
+@total fn t0_cmpx(a: u64, e: u64) -> u64 {
+    if a >= MAX_TOK - 4 || e >= MAX_TOK || e < a + 3 {
+        return 0;
+    }
+    if e == a + 3 {
+        return t0_cmp3(a);
+    }
+    let op = 0;
+    let x = 0;
+    if tok_kind[a] == TK_IDENT && tok_val[a] > S_CONTINUE && gen_local(tok_val[a]) != 0 && tok_kind[a + 1] == TK_P {
+        op = tok_val[a + 1];
+        if t0_op_cc(op) == 99 {
+            return 0;
+        }
+        if t0_cx_d(64, a + 2, 4) != 1 || cx_t != e {
+            return 0;
+        }
+        x = a;
+    } else {
+        if t0_cx_d(64, a, 4) != 1 || cx_t + 2 != e {
+            return 0;
+        }
+        let o = cx_t;
+        if tok_kind[o] != TK_P {
+            return 0;
+        }
+        op = tok_val[o];
+        if t0_op_cc(op) == 99 {
+            return 0;
+        }
+        x = o + 1;
+        if op == P_LT {
+            op = P_GT;
+        } else if op == P_GT {
+            op = P_LT;
+        } else if op == P_LE {
+            op = P_GE;
+        } else if op == P_GE {
+            op = P_LE;
+        }
+    }
+    if x >= MAX_TOK || tok_kind[x] != TK_IDENT || tok_val[x] <= S_CONTINUE {
+        return 0;
+    }
+    let d = gen_local(tok_val[x]);
+    if d == 0 {
+        return 0;
+    }
+    t0_cmp_c = cx_v;
+    t0_cmp_op = op;
+    return d;
+}
+
+// Whether tokens [a, e) (a whole operand of || or && or a condition) are
+// x op C with x's bound deciding it: 1 false, 2 true, 0 not known.
+@total fn t0_cmp_known(a: u64, e: u64) -> u64 {
+    let d = t0_cmpx(a, e);
+    if d == 0 {
+        return 0;
+    }
+    let u = t0_bm_get(d - 1);
+    if u == T0_NOB {
+        return 0;
+    }
+    let c = t0_cmp_c;
+    let op = t0_cmp_op;
+    if op == P_GE || op == P_EQEQ {
+        if u < c {
+            return 1;
+        }
+    } else if op == P_GT {
+        if u <= c {
+            return 1;
+        }
+    } else if op == P_LT || op == P_NE {
+        if u < c {
+            return 2;
+        }
+    } else if op == P_LE {
+        if u <= c {
+            return 2;
+        }
+    }
+    return 0;
+}
+
+// The end of the operand at t of a chain of sep (P_OROR or P_ANDAND) in a
+// condition ending at ce: the next sep outside parentheses, or ce.
+@total fn t0_opnd_end(t: u64, ce: u64, sep: u64) -> u64 {
+    let i = t;
+    let depth = 0;
+    while i < ce && i < MAX_TOK fuel MAX_TOK {
+        if tok_kind[i] == TK_P {
+            let v = tok_val[i];
+            if v == P_LP || v == P_LS {
+                if depth >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                depth = depth + 1;
+            } else if v == P_RP || v == P_RS {
+                if depth == 0 {
+                    return i;
+                }
+                depth = depth - 1;
+            } else if v == sep && depth == 0 {
+                return i;
+            }
+        }
+        i = i + 1;
+    }
+    return i;
+}
+
+// Whether at least one operand of || follows token oe (a "||") before ce,
+// and every one is false by t0_cmp_known.
+@total fn t0_rest_false(oe: u64, ce: u64) -> u64 {
+    let t = oe;
+    let k = 0;
+    while t < ce && t < MAX_TOK - 1 && k < MAX_TOK fuel MAX_TOK {
+        k = k + 1;
+        if !(tok_kind[t] == TK_P && tok_val[t] == P_OROR) {
+            return 0;
+        }
+        let e = t0_opnd_end(t + 1, ce, P_OROR);
+        if t0_cmp_known(t + 1, e) != 1 {
+            return 0;
+        }
+        t = e;
+    }
+    return k != 0 && t == ce;
+}
+
+// After if A || B || ... { ... } whose block always leaves: every operand
+// is false, so x >= C gives x < C and x > C gives x <= C (tokens [a, b)).
+fn t0_or_exit_marks(a: u64, b: u64) -> u64 {
+    let cs = a;
+    let k = 0;
+    while cs < b && k < MAX_TOK fuel MAX_TOK {
+        k = k + 1;
+        let e = t0_opnd_end(cs, b, P_OROR);
+        if e < MAX_TOK && e < b && !(tok_kind[e] == TK_P && tok_val[e] == P_OROR) {
+            return 0;
+        }
+        let d = t0_cmpx(cs, e);
+        if d != 0 {
+            let op = t0_cmp_op;
+            if op == P_GE {
+                t0_bm_lt(d, P_LT, t0_cmp_c);
+            } else if op == P_GT {
+                t0_bm_lt(d, P_LE, t0_cmp_c);
+            }
+        }
+        if e >= MAX_TOK - 1 {
+            return 0;
+        }
+        cs = e + 1;
+    }
+    return 0;
+}
+
 // Jump to f when the condition at tp (an if's or a while's, ending at its
 // "{" or fuel) is false. A chain of && with no || (or of || with no &&)
 // outside parentheses jumps on each operand as it goes, in the same order
@@ -1880,13 +2248,26 @@ var t0_open_at: u64;
     // Bounds as gen_expr keeps them: an operand after the first may not
     // run, so what it learns ends with the condition; the conjuncts before
     // an && operand bound it (t0_cond_marks).
+    // An operand x op C whose truth x's bound decides (t0_cmp_known) is
+    // compiled as that truth: no code when it cannot change the outcome,
+    // else one jmp.
+    let ce = t;
     let bm0 = T0_NOB;
     if ands != 0 && ors == 0 {
         let cs = tp;
         let steps = 0;
         while steps < MAX_TOK fuel MAX_TOK {
-            gen_value(gen_expr(dep - 1, 3));
-            t0_jfalse(f);
+            let oe = t0_opnd_end(tp, ce, P_ANDAND);
+            let kn = t0_cmp_known(tp, oe);
+            if kn == 0 {
+                gen_value(gen_expr(dep - 1, 3));
+                t0_jfalse(f);
+            } else {
+                if kn == 1 {
+                    asm_jmp(f);
+                }
+                tp = oe;
+            }
             let e = tp;
             if eat_p(P_ANDAND) == 0 {
                 break;
@@ -1907,22 +2288,56 @@ var t0_open_at: u64;
         let tl = asm_label();
         let steps2 = 0;
         while steps2 < MAX_TOK fuel MAX_TOK {
-            gen_value(gen_expr(dep - 1, 2));
+            let oe = t0_opnd_end(tp, ce, P_OROR);
+            let kn = t0_cmp_known(tp, oe);
+            if kn == 0 && t0_rest_false(oe, ce) {
+                // the operands after this one are all false: it decides
+                gen_value(gen_expr(dep - 1, 2));
+                if bm0 == T0_NOB {
+                    bm0 = bm_n;
+                } else {
+                    bm_n = bm0;
+                }
+                t0_jfalse(f);
+                tp = ce;
+                break;
+            }
+            if kn == 0 {
+                gen_value(gen_expr(dep - 1, 2));
+            } else {
+                tp = oe;
+            }
             if bm0 == T0_NOB {
                 bm0 = bm_n;
             } else {
                 bm_n = bm0;
             }
             if eat_p(P_OROR) {
-                t0_jtrue(tl);
+                if kn == 0 {
+                    t0_jtrue(tl);
+                } else if kn == 2 {
+                    asm_jmp(tl);
+                }
             } else {
-                t0_jfalse(f);
+                if kn == 0 {
+                    t0_jfalse(f);
+                } else if kn == 1 {
+                    asm_jmp(f);
+                }
                 break;
             }
             steps2 = steps2 + 1;
         }
         bm_n = bm0;
         asm_bind(tl);
+        return 0;
+    }
+    let kn = t0_cmp_known(tp, ce);
+    if kn != 0 {
+        if kn == 1 {
+            asm_jmp(f);
+        }
+        tp = ce;
         return 0;
     }
     gen_value(gen_expr(dep - 1, 1));
@@ -2118,11 +2533,14 @@ var t0_open_at: u64;
         return 0;
     }
     tp = t + 2;
+    let srn = t0_sr_n;
     let sk = t0_simple_rhs(3);
     let z = r_sym;
+    let zn = t0_sr_n;
+    t0_sr_n = srn;
     tp = t;
     r_sym = d;
-    if sk != 1 || z != 0 {
+    if sk != 1 || z != 0 || zn != 1 {
         return 0;
     }
     let k = 0;
@@ -2578,6 +2996,10 @@ var r2_end: u64;
             fail_at(1, 0);
         }
         tp = rt + 11;
+    } else if t0_cx_lead(min) {
+        // a leading constant chain, folded
+        t0_imm(cx_v);
+        tp = cx_t;
     } else {
         k = gen_unary(dep - 1);
     }
@@ -2697,7 +3119,7 @@ var r2_end: u64;
                 t0_shl_mul(pk, ru);
                 t0_ub_fin(op, lu, ru, 0);
             } else if sk == 3 {
-                t0_adv();
+                t0_adv_sr();
             } else if ld != 0 {
                 gen_value(gen_expr(dep - 1, lv + 1));
                 let ru = t0_ub_get();
@@ -2725,12 +3147,12 @@ var r2_end: u64;
             } else if sk == 0 && t0_rhs2(lv) {
                 t0_gen_rhs2();
                 gen_op(op);
-            } else if sk == 1 && op == P_PCT && t0_div_test(r_sym, min) {
+            } else if sk == 1 && op == P_PCT && t0_sr_n == 1 && t0_div_test(r_sym, min) {
                 // x % d == 0 or != 0: tp is past the 0
             } else if sk != 0 {
                 let v = r_sym;
                 t0_gen_op_simple(op, sk, v, lu);
-                t0_adv();
+                t0_adv_sr();
                 if sk == 1 {
                     t0_ub_fin(op, lu, v, 1);
                 } else {
@@ -4075,17 +4497,9 @@ const T0_RA_MAX = 3;
             gen_block(dep - 1);
         }
         t0_bm_join(s2, s2);
-    } else if ex && c1 == c0 + 3 {
-        // if x >= C { ... return; } leaves x < C after it.
-        let d = t0_cmp3(c0);
-        if d != 0 {
-            let op = t0_cmp_op;
-            if op == P_GE {
-                t0_bm_lt(d, P_LT, t0_cmp_c);
-            } else if op == P_GT {
-                t0_bm_lt(d, P_LE, t0_cmp_c);
-            }
-        }
+    } else if ex {
+        // if x >= C || ... { ... return; } leaves x < C after it.
+        t0_or_exit_marks(c0, c1);
     }
     asm_bind(end);
     t0_cc_end = 0;
@@ -4285,12 +4699,13 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     } else {
         let te = tp;
         tp = c0;
+        let a0 = asm_len;
         t0_cond(dep - 1, end);
         tp = te;
         n_loops = nl2 - 1;
         let al = asm_len;
         let nf = asm_n_fixups;
-        if nf > 0 && al >= 6 && asm_fix_at[nf - 1] == al - 4 && asm_fix_label[nf - 1] == end && asm_bound_at != al + 1 && asm_code[al - 6] == 0x0f && (asm_code[al - 5] & 0xf0) == 0x80 {
+        if nf > 0 && al >= 6 && asm_fix_at[nf - 1] == al - 4 && al >= a0 + 6 && asm_fix_label[nf - 1] == end && asm_bound_at != al + 1 && asm_code[al - 6] == 0x0f && (asm_code[al - 5] & 0xf0) == 0x80 {
             asm_code[al - 5] = asm_code[al - 5] ^ 1;
             asm_fix_label[nf - 1] = body;
         } else {
