@@ -184,6 +184,10 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 
 @total @span(a, n) @pre(n <= 1048576) fn hd_zero_n(a: u64, n: u64) -> u64 {
     let i = 0;
+    while i < n && n - i >= 32 fuel 32768 {   // 32 bytes a step
+        vzero(a + i, 32);
+        i = i + 32;
+    }
     while i < n fuel 1048576 {
         if n - i < 8 {
             break;
@@ -249,6 +253,12 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 
 @total @span(a, n) @pre(n <= 1048576) fn hd_iszero_n(a: u64, n: u64) -> u64 {
     let i = 0;
+    while i < n && n - i >= 32 fuel 32768 {   // 32 bytes a step
+        if !viszero(a + i, 32) {
+            return 0;
+        }
+        i = i + 32;
+    }
     while i < n && n - i >= 8 fuel 131072 {   // a word at a time
         if load64(a + i) != 0 {
             return 0;
