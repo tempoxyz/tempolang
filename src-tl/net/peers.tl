@@ -1113,11 +1113,7 @@ var np_tx: u64;
         rt_fatal(70);
         return 0;
     }
-    let i = 0;
-    while i < n fuel 4294967296 {
-        mem_st8(p, NP_RCAP, k + i, mem_ld8(msg, n, i) & 255);
-        i = i + 1;
-    }
+    pp_cpy(mem_sl(p, NP_RCAP, k, n), n, msg, n);
     return pp_data_s(np_txbuf(), NP_RCAP, ch, p, k + n);
 }
 

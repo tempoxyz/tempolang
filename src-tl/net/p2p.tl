@@ -61,14 +61,20 @@ var pp_err: u64;
 
 // The n bytes at s into the dn bytes at d (halts when they do not fit).
 @span(d, dn, s, n) fn pp_cpy(d: u64, dn: u64, s: u64, n: u64) -> u64 {
+    if n > dn || n > 4294967296 {
+        // the frame does not fit in d
+        rt_fatal(70);
+        return 0;
+    }
+    // 8 bytes at a time (a block is megabytes), then the tail
     let i = 0;
+    while i < n && n - i >= 8 fuel 536870912 {
+        mem_st64(mem_sl(d, dn, i, 8), 1, 0, mem_ld64(mem_sl(s, n, i, 8), 1, 0));
+        i = i + 8;
+    }
     while i < n && i < dn fuel 4294967296 {
         mem_st8(d, dn, i, mem_ld8(s, n, i) & 255);
         i = i + 1;
-    }
-    if i < n {
-        // the frame does not fit in d
-        rt_fatal(70);
     }
     return 0;
 }
