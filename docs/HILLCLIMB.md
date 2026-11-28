@@ -611,3 +611,35 @@ memory is not tracked.
   agree.
 - scripts/mutate.sh gains a gens area (gens.tl mutated; tests/gens builds,
   runs and the fuzz).
+
+### Measured
+
+- Zero cost without memos: the compiler alone (1117e4e) builds the
+  validator, the follower and the offline builder byte for byte as the seed
+  does (sha256 10d7698d..., 5d945614..., 41fb177f...), and with exec/state.tl's
+  gen Sx and unit SxEnt@Sx (no memo, no cache) the validator and follower
+  are still those bytes. tlc builds itself to a fixed point (stage1 ==
+  stage2 == stage3); the analysis adds well under a second to the
+  validator's compile (phase timer: 0.4 s).
+- With the memos and caches: the validator is 7,373,605 bytes (7,377,661
+  before). Offline builder bench (scripts/node-build/bench.sh TXG=1
+  ACCOUNTS=1000 PER=48 FEED=4000 VALID=25 TASKSET=4, 48,000 transfers,
+  40,000 in blocks 2-11), under the shared lock on the Hand: whole-run
+  instructions:u 24,070.36M -> 24,061.64M (-8.7M, -0.036%, about -218 a
+  transaction; identical across 3 runs each); execution us/tx over blocks
+  2-11, interleaved: before 9.74, 10.50, 10.89 -> after 9.76, 10.28, 10.25
+  (noise: the Hand is shared). The first version, which always called both
+  hit hooks, cost +17.8M instructions (+444 a transaction); hd_ftg_hit now
+  calls a hook only when its own first test would not return at once.
+  The chains the two builders print are identical (CHECK runs).
+- tests/node/ft/run.sh (the lanes' blocks imported by an HD_FT=0
+  validator, three mixes: all_ok=1; difffuzz 6 seeds, 78 blocks, every
+  mode including TL_PARX: 0 divergences), tests/node/run.sh (node vectors:
+  4753 lines match), tests/node/check0 (validator and follower: 0
+  violations), bugrev/ftc_entry_kept and bugrev/table pass;
+  scripts/scorecard.sh --check is ok.
+- tests/gens/fuzz_memo.py: 0 differences over 90 programs (seed 1: 60, seed 2: 30).
+  Hand mutants of the memo code it kills: no ender clear of memos (9 of 40
+  differ), of caches (5 of 40), a wrong argument slot (2 of 40);
+  equivalent ones it cannot: keeping a 0 result (0 is the empty marker)
+  and dropping the alignment push (no tl0 code relies on stack alignment).
