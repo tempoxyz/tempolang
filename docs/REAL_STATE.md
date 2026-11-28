@@ -664,6 +664,34 @@ per phase), so the rows give **included** tx/s (txgen-report
   the thread that verifies, so intake competes with verification (W3).
   Analysis: [docs/engine/netbench_gap.md](https://github.com/tempoxyz/tempolang/blob/main/docs/engine/netbench_gap.md), "Uncapped matrix" (9eb42f08).
 
+**RPC hold A/B on a network** (2026-11-28, run by W2, thread 45ae2df8):
+main 9eb42f08 plus loop accounting and vxlog, against the same build with the
+RPC holding sends at 64,000 pending (pool cap 72,000). Matrix setup,
+uncapped (`--max-pending 0`), both phase orders; included tx/s:
+
+| Run | main (hold at 110,000 / cap 120,000) | **hold at 64,000 / cap 72,000** | Change |
+|---|---|---|---|
+| [46138760593](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46138760593) (main first) | 13,688 | **14,702** | +7.4% |
+| [46138792431](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46138792431) (hold first) | 12,997 | **14,179** | +9.1% |
+
+- The hold's median of 14,441 is **1.08x the uncapped matrix's Rust**
+  (13,357).
+- Why: at 110,000 each validator accepted ~1.70M sends per phase but
+  included ~1.24M. The consensus mempool ring (MP_N 131,072 positions,
+  holes included) filled up: validator 1 hit full 162-173k times and refused
+  212-282k per phase. So peers' transactions arriving later in blocks had
+  been refused locally, and verify had to recover their senders.
+- With the hold, full and refused fall to 0-161 and 0-1,602. Peer verify
+  drops to 22-23 us/tx (28-29 on main), arrival to verdict to 419-428 ms
+  (510-519), interval p50 to 810-816 ms (906-923), and inclusion p50 to 4.2 s
+  (9.0).
+- The cost: RPC p99 rises from ~0.1 s to ~2 s, because sends wait at the
+  hold instead of being refused.
+- `scripts/harness/tempo` uses 64,000 / 72,000 only with `--trusted-peers`,
+  so single-node loads keep 110,000 / 120,000. Analysis:
+  [docs/engine/netbench_gap.md](https://github.com/tempoxyz/tempolang/blob/main/docs/engine/netbench_gap.md),
+  "The RPC hold on a network".
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
