@@ -16,6 +16,7 @@ tl0c/effects.tl
 tl0c/target_zen4.tl
 tl0c/cost.tl
 tl0c/after.tl
+tl0c/ensures.tl
 tl0c/checked.tl
 tl0c/infer.tl
 tl0c/pure.tl

@@ -1,0 +1,1188 @@
+// tl0c two-state function specs (docs/PROPERTIES.md, "tl0 properties"):
+// what a function guarantees when it returns, and which globals it may
+// store, stated on the function and checked on every build.
+//
+//     @ensures(C)     at every return (and at a fall off the end), C holds.
+//                     C is conjuncts "a op b" joined by &&, op one of
+//                     < <= > >= == !=, each side one term: result (the
+//                     value returned), a parameter (its value on entry), a
+//                     scalar global (its value at the return), a number or
+//                     const, or old(x) with x a parameter or scalar global
+//                     (its value on entry). Proven at each return from the
+//                     walk's facts (safety.tl's intervals and relations;
+//                     a term whose value is unchanged since entry keeps its
+//                     relations, so g == old(g) holds when nothing stored
+//                     g), else 130. Checked in every function, @legacy and
+//                     @trusted ones included, so a caller may rely on it:
+//                     after a call, the result and the named globals are
+//                     narrowed to what the clause says (sf_call_d), a
+//                     relation between a global and an argument local is
+//                     kept, and a global the clause keeps (g == old(g))
+//                     keeps its facts across the call (sf_gh_call).
+//     @modifies(g, ...)  the function, and everything it calls, store no
+//                     global outside the list: a scalar global assigned,
+//                     an array or struct global stored through an index or
+//                     field, or any non-scalar global whose address is taken
+//                     (a bare mention, as in bufaddr(g) or an argument g,
+//                     lets raw stores reach it). A store outside the list,
+//                     or a call2 (an unknown callee), is 131 at the store,
+//                     naming the global and the function it is in. Span
+//                     parameters' bytes are the caller's regions
+//                     (tl0c/region.tl) and are not part of the frame.
+//
+// A term that is none of the above, old() of anything else, result in a
+// function without a return type, or a @modifies name that is no global is
+// 134 at the attribute. tlc check0 prints "ensures fns N returns M calls K"
+// and "modifies fns N reached M" when a program uses them.
+//
+// Bug class it stops: glue state that must be clear when a step ends (an
+// owed side step, a mode flag) left set on some path, and a helper that
+// grows a hidden write to state its callers believe it leaves alone.
+
+const ES_STK = 65536;      // the @modifies call-graph walk's stack (SF_FN)
+const ES_CG = 32;          // old(g) terms of one callee, saved before a call
+
+var es_ens: [u64; SYM_CAP];     // @ensures: its "(" token + 1 per function
+var es_mod: [u64; SYM_CAP];     // @modifies: its "(" token + 1
+var es_pe: u64;                 // pending, while pass 1 reads them
+var es_pm: u64;
+// The walked function's clause ("(" + 1, 0 none) and each named term's
+// interval and version on entry.
+var es_cur: u64;
+var es_slo: [u64; SYM_CAP];
+var es_shi: [u64; SYM_CAP];
+var es_sver: [u64; SYM_CAP];
+// A global's latest version known at least (es_gev) or at most (es_lev)
+// its value on entry, + 1: "g = g + e;" keeps g >= old(g), "g = g - e;"
+// keeps g <= old(g) (a + or - that would wrap traps).
+var es_gev: [u64; SYM_CAP];
+var es_lev: [u64; SYM_CAP];
+// A call's old(g) globals as they were before it (es_call_pre).
+var es_cg: [u64; ES_CG];
+var es_clo: [u64; ES_CG];
+var es_chi: [u64; ES_CG];
+@range(ES_CG) var es_ncg: u64;
+// One parsed term: kind (ES_K_*), symbol, parameter index, value.
+const ES_K_NUM = 1;
+const ES_K_RES = 2;
+const ES_K_PAR = 3;
+const ES_K_GLB = 4;
+const ES_K_OLDP = 5;
+const ES_K_OLDG = 6;
+var es_tk: u64;
+var es_tx: u64;
+var es_tpk: u64;
+var es_tv: u64;
+// A parsed conjunct: both sides and the operator.
+var es_ak: u64;
+var es_ax: u64;
+var es_apk: u64;
+var es_av: u64;
+var es_op: u64;
+var es_bk: u64;
+var es_bx: u64;
+var es_bpk: u64;
+var es_bv: u64;
+// A side's interval and symbol (SF_NONE: no relations).
+var es_lo: u64;
+var es_hi: u64;
+var es_sy: u64;
+// The @modifies walk's marks (an epoch per function) and stack.
+var es_vis: [u64; ES_STK];
+var es_stk: [u64; ES_STK];
+var es_ep: u64;
+// Counts for tlc check0.
+var es_nfn: u64;
+var es_nret: u64;
+var es_ncall: u64;
+var es_nmod: u64;
+var es_nreach: u64;
+
+var es_words: [u8; 16] = "result\0old\0";
+
+// ---- pass 1 ----
+
+// sf_attrs read @ensures (m 0) or @modifies (m 1); tp is at its "(".
+@total fn es_attr(m: u64) -> u64 {
+    if tk_is_p(P_LP) == 0 {
+        t0_fail(60);
+    }
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if m == 0 {
+        es_pe = t + 1;
+    } else {
+        es_pm = t + 1;
+    }
+    let e = sf_match(t);
+    if e >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    tp = e + 1;
+    return 0;
+}
+
+// decl_fn: function name's clauses.
+@total fn es_attr_fn(name: u64) -> u64 {
+    if name >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    es_ens[name] = es_pe;
+    es_mod[name] = es_pm;
+    if es_pe != 0 {
+        es_nfn = sf_add64(es_nfn, 1);
+    }
+    if es_pm != 0 {
+        es_nmod = sf_add64(es_nmod, 1);
+    }
+    es_pe = 0;
+    es_pm = 0;
+    return 0;
+}
+
+// ---- terms ----
+
+// Whether symbol s spells es_words' word w (0 result, 1 old).
+@total fn es_is(s: u64, w: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let i = 0;
+    let k = 0;
+    while k < w && i < 16 fuel 16 {
+        if es_words[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    let n = sym_len[s];
+    let st = sym_start[s];
+    let j = 0;
+    while j < n && j < 8 fuel 8 {
+        let q = i + j;
+        let p = st + j;
+        if q >= 16 || p >= POOL_CAP {
+            return 0;
+        }
+        if es_words[q] == 0 || sym_pool[p] != es_words[q] {
+            return 0;
+        }
+        j = j + 1;
+    }
+    let q = i + n;
+    return n < 8 && q < 16 && es_words[q] == 0;
+}
+
+// The term at t of function j's clause: es_tk (0 when it is no term),
+// es_tx, es_tpk, es_tv; returns the token after it.
+@total fn es_term(t: u64, j: u64) -> u64 {
+    es_tk = 0;
+    es_tx = SF_NONE;
+    es_tpk = SF_NONE;
+    es_tv = 0;
+    if t >= MAX_TOK - 4 {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] == TK_NUM {
+        es_tk = ES_K_NUM;
+        es_tv = tok_val[t];
+        return t + 1;
+    }
+    if tok_kind[t] != TK_IDENT {
+        return t;
+    }
+    let s = sf_ts(t);
+    if es_is(s, 1) && sf_isp(t + 1, P_LP) {
+        if tok_kind[t + 2] != TK_IDENT || !sf_isp(t + 3, P_RP) {
+            return t;
+        }
+        let x = sf_ts(t + 2);
+        let k = sf_pidx(j, x);
+        if k != SF_NONE {
+            es_tk = ES_K_OLDP;
+            es_tx = x;
+            es_tpk = k;
+        } else if sf_gscalar(x) {
+            es_tk = ES_K_OLDG;
+            es_tx = x;
+        }
+        return t + 4;
+    }
+    let k = sf_pidx(j, s);
+    if k != SF_NONE {
+        es_tk = ES_K_PAR;
+        es_tx = s;
+        es_tpk = k;
+    } else if es_is(s, 0) {
+        es_tk = ES_K_RES;
+    } else if sf_gscalar(s) {
+        es_tk = ES_K_GLB;
+        es_tx = s;
+    } else if cn_def[s] {
+        es_tk = ES_K_NUM;
+        es_tv = cn_val[s];
+    }
+    return t + 1;
+}
+
+// The conjunct at a of function j's clause ending at e (its ")"): both
+// sides and the operator in es_a*, es_op, es_b*; returns the token after
+// it (its && or e), or SF_NONE when it is malformed.
+@total fn es_conj(a: u64, e: u64, j: u64) -> u64 {
+    if e >= MAX_TOK - 8 || a > e {
+        fail_at(1, 0);
+    }
+    let t = es_term(a, j);
+    es_ak = es_tk;
+    es_ax = es_tx;
+    es_apk = es_tpk;
+    es_av = es_tv;
+    if es_ak == 0 || t >= e || tok_kind[t] != TK_P || !sf_cmp_op(tok_val[t]) {
+        return SF_NONE;
+    }
+    es_op = tok_val[t];
+    let u = es_term(t + 1, j);
+    es_bk = es_tk;
+    es_bx = es_tx;
+    es_bpk = es_tpk;
+    es_bv = es_tv;
+    if es_bk == 0 || u > e {
+        return SF_NONE;
+    }
+    if u != e && !sf_isp(u, P_ANDAND) {
+        return SF_NONE;
+    }
+    return u;
+}
+
+// A clause's "(" token from the stored + 1.
+@total fn es_open(c: u64) -> u64 {
+    if c == 0 || c > MAX_TOK {
+        fail_at(1, 0);
+    }
+    return c - 1;
+}
+
+// ---- messages ----
+
+var es_ptxt: [u8; 96] = "-> == != <= >= << >> && || ( ) { } [ ] ; : , . + - * / % & | ^ ! < > = @ ";
+var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0 does not list \0, stored in \0 reaches call2 in \0@ensures term is not result, a parameter, a scalar global, a number, a const or old(x)\0@modifies names no global\0";
+
+@total fn es_putw(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 256 fuel 256 {
+        if es_msg[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 192 && es_msg[i] != 0 fuel 192 {
+        err_put(es_msg[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+@total fn es_putsym(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let n = sym_len[s];
+    let st = sym_start[s];
+    let j = 0;
+    while j < n && j < 64 fuel 64 {
+        let p = st + j;
+        if p >= POOL_CAP {
+            return 0;
+        }
+        err_put(sym_pool[p]);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The source text of tokens a..e (exclusive), spaced around operators.
+@total fn es_puttoks(a: u64, e: u64) -> u64 {
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let t = a;
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        let k = tok_kind[t];
+        if k == TK_IDENT {
+            es_putsym(sf_ts(t));
+        } else if k == TK_NUM {
+            err_num(tok_val[t]);
+        } else if k == TK_P {
+            let v = tok_val[t];
+            let sp = v != P_LP && v != P_RP;
+            if sp {
+                err_put(' ');
+            }
+            let i = 0;
+            let w = 0;
+            while w < v && i < 96 fuel 96 {
+                if es_ptxt[i] == ' ' {
+                    w = w + 1;
+                }
+                i = i + 1;
+            }
+            while i < 96 && es_ptxt[i] != ' ' fuel 96 {
+                err_put(es_ptxt[i]);
+                i = i + 1;
+            }
+            if sp {
+                err_put(' ');
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// "tl0c: error CODE line LINE: " (then the message, es_end).
+@total fn es_head(code: u64, line: u64) -> u64 {
+    let i = 0;
+    while i < 12 fuel 12 {
+        err_put(err_head[i]);
+        i = i + 1;
+    }
+    err_num(code);
+    i = 0;
+    while i < 6 fuel 6 {
+        err_put(err_line[i]);
+        i = i + 1;
+    }
+    err_num(line);
+    err_put(':');
+    err_put(' ');
+    return 0;
+}
+
+@total fn es_end() -> u64 {
+    err_put('\n');
+    err_flush();
+    rt_fatal(1);
+    return 0;
+}
+
+// A violation in a quiet walk (dropped) or in tlc check0 (listed): 1;
+// 0 when it stops the build with its message.
+@total fn es_quiet(code: u64, line: u64) -> u64 {
+    if sf_quiet || sf_infer {
+        return 1;
+    }
+    if sf_rep {
+        sf_viol(code, line);
+        return 1;
+    }
+    return 0;
+}
+
+// 130: the conjunct a..u of the clause, not proven at a return on line.
+@total fn es_fail130(line: u64, a: u64, u: u64) -> u64 {
+    if es_quiet(130, line) {
+        return 0;
+    }
+    es_head(130, line);
+    es_putw(0);
+    es_puttoks(a, u);
+    es_putw(1);
+    return es_end();
+}
+
+// 131: function f's @modifies does not list global g, stored in function r
+// (or a call2 there when g is SF_NONE).
+@total fn es_fail131(line: u64, f: u64, g: u64, r: u64) -> u64 {
+    if es_quiet(131, line) {
+        return 0;
+    }
+    es_head(131, line);
+    es_putw(2);
+    es_putsym(f);
+    if g == SF_NONE {
+        es_putw(5);
+    } else {
+        es_putw(3);
+        es_putsym(g);
+        es_putw(4);
+    }
+    es_putsym(r);
+    return es_end();
+}
+
+// 134 at line: a malformed term (w 6) or @modifies name (w 7).
+@total fn es_fail134(line: u64, w: u64) -> u64 {
+    if es_quiet(134, line) {
+        return 0;
+    }
+    es_head(134, line);
+    es_putw(w);
+    return es_end();
+}
+
+// ---- checks before the walks ----
+
+// Every clause well formed (134), after sf_graph; then @modifies (131).
+@total fn es_check() -> u64 {
+    if es_nfn == 0 && es_nmod == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        let s = sf_fs(i);
+        if es_ens[s] != 0 {
+            es_valid(i, s);
+        }
+        if es_mod[s] != 0 {
+            es_mod_names(s);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_fl fuel SF_FN {
+        let s = sf_fs(i);
+        if es_mod[s] != 0 {
+            es_mod_fn(i, s);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Function i has a return type.
+@total fn es_has_ret(i: u64) -> u64 {
+    let t = sf_ft(i);
+    if t >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    let e = sf_match(t);
+    if e >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    return sf_isp(e + 1, P_ARROW);
+}
+
+@total fn es_valid(i: u64, s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let o = es_open(es_ens[s]);
+    let line = sf_tl(o);
+    let e = sf_match(o);
+    if e >= MAX_TOK - 8 || o >= e {
+        fail_at(1, 0);
+    }
+    let a = o + 1;
+    let ret = es_has_ret(i);
+    let it = 0;
+    while a < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        let u = es_conj(a, e, i);
+        if u == SF_NONE || u >= MAX_TOK - 8 {
+            return es_fail134(line, 6);
+        }
+        if ret == 0 && (es_ak == ES_K_RES || es_bk == ES_K_RES) {
+            return es_fail134(line, 6);
+        }
+        a = u + 1;
+    }
+    if a == o + 1 {
+        return es_fail134(line, 6);
+    }
+    return 0;
+}
+
+// Every @modifies name is a global: 134 otherwise.
+@total fn es_mod_names(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let o = es_open(es_mod[s]);
+    let line = sf_tl(o);
+    let e = sf_match(o);
+    if e >= MAX_TOK || o >= e {
+        fail_at(1, 0);
+    }
+    let t = o + 1;
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        if tok_kind[t] != TK_IDENT || gv_def[sf_ts(t)] == 0 {
+            return es_fail134(line, 7);
+        }
+        let u = t + 1;
+        if u >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        if u != e && !sf_isp(u, P_COMMA) {
+            return es_fail134(line, 7);
+        }
+        t = u + 1;
+    }
+    return 0;
+}
+
+// Whether function s's @modifies lists global g.
+@total fn es_lists(s: u64, g: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let o = es_open(es_mod[s]);
+    let e = sf_match(o);
+    if e >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let t = o + 1;
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        if tok_kind[t] == TK_IDENT && tok_val[t] == g {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Whether function r has a parameter or a let named s (which shadows a
+// global of that name).
+@total fn es_local(r: u64, s: u64) -> u64 {
+    if sf_pidx(r, s) != SF_NONE {
+        return 1;
+    }
+    if r >= SF_FN {
+        fail_at(1, 0);
+    }
+    let t = sf_bs[r];
+    let e = sf_be[r];
+    if e >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        if tok_kind[t] == TK_IDENT && tok_val[t] == S_LET && tok_kind[t + 1] == TK_IDENT && tok_val[t + 1] == s {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Whether the global g at token t is stored there (g, then [..] and .f
+// selectors, then =), or its address taken (a non-scalar global without
+// a selector).
+@total fn es_store_at(t: u64, g: u64) -> u64 {
+    if t >= MAX_TOK - 2 || g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let u = t + 1;
+    let sel = 0;
+    let steps = 0;
+    while steps < 64 fuel 64 {
+        steps = steps + 1;
+        if u >= MAX_TOK - 2 {
+            fail_at(1, 0);
+        }
+        if sf_isp(u, P_LS) {
+            let m = sf_match(u);
+            if m >= MAX_TOK - 2 {
+                fail_at(1, 0);
+            }
+            u = m + 1;
+            sel = 1;
+        } else if sf_isp(u, P_DOT) && tok_kind[u + 1] == TK_IDENT {
+            u = u + 2;
+            sel = 1;
+        } else {
+            break;
+        }
+    }
+    if sf_isp(u, P_EQ) {
+        return 1;
+    }
+    return sel == 0 && sf_gscalar(g) == 0;
+}
+
+// Function i (symbol s) with @modifies: every function it reaches stores
+// only listed globals (131).
+@total fn es_mod_fn(i: u64, s: u64) -> u64 {
+    es_ep = sf_add64(es_ep, 1);
+    let ep = es_ep;
+    if i >= ES_STK {
+        fail_at(1, 0);
+    }
+    es_vis[i] = ep;
+    es_stk[0] = i;
+    let n = 1;
+    let it = 0;
+    while n > 0 && it < ES_STK fuel ES_STK {
+        it = it + 1;
+        n = n - 1;
+        if n >= ES_STK {
+            fail_at(1, 0);
+        }
+        let r = es_stk[n];
+        if r >= SF_FN {
+            fail_at(1, 0);
+        }
+        es_nreach = sf_add64(es_nreach, 1);
+        es_mod_body(s, r);
+        let k = sf_ef[r];
+        let ke = sf_eend(r);
+        while k < ke fuel SF_MAXE {
+            let c = sf_edge[k];
+            if c >= ES_STK {
+                fail_at(1, 0);
+            }
+            if es_vis[c] != ep {
+                es_vis[c] = ep;
+                if n >= ES_STK {
+                    fail_at(1, 0);
+                }
+                es_stk[n] = c;
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+    }
+    return 0;
+}
+
+// Function r's body under function s's @modifies.
+@total fn es_mod_body(s: u64, r: u64) -> u64 {
+    if r >= SF_FN {
+        fail_at(1, 0);
+    }
+    let rs = sf_fs(r);
+    let t = sf_bs[r];
+    let e = sf_be[r];
+    if e >= MAX_TOK - 2 {
+        fail_at(1, 0);
+    }
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        if tok_kind[t] == TK_IDENT && t > 0 {
+            let g = tok_val[t];
+            if g >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if g == S_CALL2 && sf_isp(t + 1, P_LP) {
+                es_fail131(tok_line[t], s, SF_NONE, rs);
+            } else if gv_def[g] && !sf_isp(t - 1, P_DOT) && tok_val[t - 1] != S_LET {
+                if es_store_at(t, g) && es_lists(s, g) == 0 && es_local(r, g) == 0 {
+                    es_fail131(tok_line[t], s, g, rs);
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// ---- the walk ----
+
+// sf_walk of function i (symbol s) after its @pre: the clause's globals
+// are tracked from entry and every named term's entry state is kept.
+@total fn es_enter(i: u64, s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    es_cur = es_ens[s];
+    if es_cur == 0 {
+        return 0;
+    }
+    let o = es_open(es_cur);
+    let e = sf_match(o);
+    if e >= MAX_TOK - 8 {
+        fail_at(1, 0);
+    }
+    let t = o + 1;
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        let u = es_conj(t, e, i);
+        if u == SF_NONE || u >= MAX_TOK - 8 {
+            es_cur = 0;
+            return 0;
+        }
+        es_snap(es_ak, es_ax);
+        es_snap(es_bk, es_bx);
+        t = u + 1;
+    }
+    return 0;
+}
+
+@total fn es_snap(k: u64, x: u64) -> u64 {
+    if k == ES_K_GLB || k == ES_K_OLDG {
+        sf_gtrack(x);
+    }
+    if k == ES_K_GLB || k == ES_K_OLDG || k == ES_K_PAR || k == ES_K_OLDP {
+        if x >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        es_slo[x] = sf_vlo[x];
+        es_shi[x] = sf_vhi[x];
+        let v = sf_ver[x];
+        es_sver[x] = v;
+        if v >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        es_gev[x] = v + 1;
+        es_lev[x] = v + 1;
+    }
+    return 0;
+}
+
+// safety.tl stored scalar global g at statement s0, its version before
+// the store ov: "g = g + ..." and "g = g - ..." keep its order to entry.
+@total fn es_assigned(g: u64, s0: u64, ov: u64) -> u64 {
+    if es_cur == 0 || g >= SYM_CAP || s0 >= MAX_TOK - 4 || ov >= T0_U64_MAX {
+        return 0;
+    }
+    if !(tok_kind[s0] == TK_IDENT && tok_val[s0] == g && sf_isp(s0 + 1, P_EQ) && tok_kind[s0 + 2] == TK_IDENT && tok_val[s0 + 2] == g) {
+        return 0;
+    }
+    let v = sf_ver[g];
+    if v >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    if sf_isp(s0 + 3, P_PLUS) && es_gev[g] == ov + 1 {
+        es_gev[g] = v + 1;
+    }
+    if sf_isp(s0 + 3, P_MINUS) && es_lev[g] == ov + 1 {
+        es_lev[g] = v + 1;
+    }
+    return 0;
+}
+
+// "g op old(g)" from g's versions since entry, else 0 (the intervals
+// decide).
+@total fn es_order(g: u64, op: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let v = sf_ver[g];
+    if v >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    let same = v == es_sver[g] && sf_loc[g] != 0;
+    if op == P_EQEQ {
+        return same;
+    }
+    if op == P_GE {
+        return same || es_gev[g] == v + 1;
+    }
+    if op == P_LE {
+        return same || es_lev[g] == v + 1;
+    }
+    return 0;
+}
+
+// A side of the walked function's clause at a return whose value is in
+// [rlo, rhi] (rs: its bare local, or SF_NONE): es_lo, es_hi, es_sy.
+@total fn es_side(k: u64, x: u64, v: u64, rlo: u64, rhi: u64, rs: u64) -> u64 {
+    es_sy = SF_NONE;
+    es_lo = 0;
+    es_hi = T0_U64_MAX;
+    if k == ES_K_NUM {
+        es_lo = v;
+        es_hi = v;
+        return 0;
+    }
+    if k == ES_K_RES {
+        es_lo = rlo;
+        es_hi = rhi;
+        es_sy = rs;
+        return 0;
+    }
+    if x >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if k == ES_K_GLB {
+        if sf_loc[x] != 0 {
+            es_lo = sf_vlo[x];
+            es_hi = sf_vhi[x];
+            es_sy = x;
+        } else {
+            es_hi = sf_ghi(x);
+        }
+        return 0;
+    }
+    // A parameter or old(x): its entry state, live while x is unchanged.
+    if sf_ver[x] == es_sver[x] && sf_loc[x] != 0 {
+        es_lo = sf_vlo[x];
+        es_hi = sf_vhi[x];
+        es_sy = x;
+    } else {
+        es_lo = es_slo[x];
+        es_hi = es_shi[x];
+    }
+    return 0;
+}
+
+// a op b for the sides' intervals and symbols (the same unchanged symbol
+// on both sides is one value).
+@total fn es_holds(op: u64, alo: u64, ahi: u64, la: u64, blo: u64, bhi: u64, lb: u64) -> u64 {
+    if la != SF_NONE && la == lb {
+        return op == P_EQEQ || op == P_LE || op == P_GE;
+    }
+    return sf_pre_holds(op, alo, ahi, la, blo, bhi, lb);
+}
+
+// A return on line (or the fall off the end) with its value in
+// [rlo, rhi], rs its bare local or SF_NONE: every conjunct holds, else 130.
+@total fn es_ret(line: u64, rlo: u64, rhi: u64, rs: u64) -> u64 {
+    if es_cur == 0 || sf_quiet || sf_infer {
+        return 0;
+    }
+    let i = sf_cur;
+    let o = es_open(es_cur);
+    let e = sf_match(o);
+    if e >= MAX_TOK - 8 {
+        fail_at(1, 0);
+    }
+    es_nret = sf_add64(es_nret, 1);
+    let t = o + 1;
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        let u = es_conj(t, e, i);
+        if u == SF_NONE || u >= MAX_TOK - 8 {
+            return 0;
+        }
+        let op = es_op;
+        let bk = es_bk;
+        let bx = es_bx;
+        let bv = es_bv;
+        es_side(es_ak, es_ax, es_av, rlo, rhi, rs);
+        let alo = es_lo;
+        let ahi = es_hi;
+        let la = es_sy;
+        es_side(bk, bx, bv, rlo, rhi, rs);
+        let ord = 0;
+        if es_ak == ES_K_GLB && bk == ES_K_OLDG && es_ax == bx {
+            ord = es_order(bx, op);
+        } else if es_ak == ES_K_OLDG && bk == ES_K_GLB && es_ax == bx {
+            ord = es_order(bx, es_flip(op));
+        }
+        if ord == 0 && es_holds(op, alo, ahi, la, es_lo, es_hi, es_sy) == 0 {
+            es_fail130(line, t, u);
+        }
+        t = u + 1;
+    }
+    return 0;
+}
+
+// ---- call sites ----
+
+// Before a call of n (sf_call_d, before its stores put tracked globals
+// back to their range): the old(g) globals of n's clause as they are.
+@total fn es_call_pre(n: u64) -> u64 {
+    es_ncg = 0;
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if es_ens[n] == 0 || sf_fi[n] == 0 {
+        return 0;
+    }
+    let j = sf_fn_of(n);
+    let o = es_open(es_ens[n]);
+    let e = sf_match(o);
+    if e >= MAX_TOK - 8 {
+        fail_at(1, 0);
+    }
+    let t = o + 1;
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        let u = es_conj(t, e, j);
+        if u == SF_NONE || u >= MAX_TOK - 8 {
+            return 0;
+        }
+        if es_ak == ES_K_OLDG {
+            es_cg_put(es_ax);
+        }
+        if es_bk == ES_K_OLDG {
+            es_cg_put(es_bx);
+        }
+        t = u + 1;
+    }
+    return 0;
+}
+
+@total fn es_cg_put(g: u64) -> u64 {
+    if g >= SYM_CAP || es_ncg >= ES_CG {
+        return 0;
+    }
+    let k = es_ncg;
+    es_cg[k] = g;
+    if sf_loc[g] != 0 {
+        es_clo[k] = sf_vlo[g];
+        es_chi[k] = sf_vhi[g];
+    } else {
+        es_clo[k] = 0;
+        es_chi[k] = sf_ghi(g);
+    }
+    es_ncg = k + 1;
+    return 0;
+}
+
+// Whether callee j's clause keeps global g (a conjunct g == old(g)).
+@total fn es_keeps(j: u64, g: u64) -> u64 {
+    let s = sf_fs(j);
+    if es_ens[s] == 0 {
+        return 0;
+    }
+    let o = es_open(es_ens[s]);
+    let e = sf_match(o);
+    if e >= MAX_TOK - 8 {
+        fail_at(1, 0);
+    }
+    let t = o + 1;
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        let u = es_conj(t, e, j);
+        if u == SF_NONE || u >= MAX_TOK - 8 {
+            return 0;
+        }
+        if es_op == P_EQEQ && es_ax == g && es_bx == g && ((es_ak == ES_K_GLB && es_bk == ES_K_OLDG) || (es_ak == ES_K_OLDG && es_bk == ES_K_GLB)) {
+            return 1;
+        }
+        t = u + 1;
+    }
+    return 0;
+}
+
+// A caller-side side of callee j's conjunct (arguments at base, na of
+// them): es_lo, es_hi, es_sy; 0 when it is the result or a global (a
+// target, not a value).
+@total fn es_cside(k: u64, x: u64, pk: u64, v: u64, base: u64, na: u64) -> u64 {
+    es_sy = SF_NONE;
+    es_lo = 0;
+    es_hi = T0_U64_MAX;
+    if k == ES_K_NUM {
+        es_lo = v;
+        es_hi = v;
+        return 1;
+    }
+    if k == ES_K_PAR || k == ES_K_OLDP {
+        if pk < na && base < SF_ARGS && pk < SF_ARGS {
+            let ix = base + pk;
+            if ix >= SF_ARGS {
+                fail_at(1, 0);
+            }
+            es_lo = sf_asl[ix];
+            es_hi = sf_ash[ix];
+            let a = sf_ass[ix];
+            if a < SYM_CAP && sf_loc[a] != 0 {
+                es_sy = a;
+            }
+        }
+        return 1;
+    }
+    if k == ES_K_OLDG {
+        let i = 0;
+        while i < es_ncg fuel ES_CG {
+            if es_cg[i] == x {
+                es_lo = es_clo[i];
+                es_hi = es_chi[i];
+                return 1;
+            }
+            i = i + 1;
+        }
+        if x < SYM_CAP {
+            es_hi = sf_ghi(x);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+// [lo, hi] narrowed by "value op [blo, bhi]": es_lo, es_hi; 0 when the
+// result is empty (an infeasible path: left as it was).
+@total fn es_narrow(op: u64, lo: u64, hi: u64, blo: u64, bhi: u64) -> u64 {
+    let nlo = lo;
+    let nhi = hi;
+    if op == P_LT {
+        if bhi == 0 {
+            return 0;
+        }
+        nhi = sf_min(nhi, bhi - 1);
+    } else if op == P_LE {
+        nhi = sf_min(nhi, bhi);
+    } else if op == P_GT {
+        if blo == T0_U64_MAX {
+            return 0;
+        }
+        nlo = sf_max(nlo, blo + 1);
+    } else if op == P_GE {
+        nlo = sf_max(nlo, blo);
+    } else if op == P_EQEQ {
+        nlo = sf_max(nlo, blo);
+        nhi = sf_min(nhi, bhi);
+    } else if op == P_NE && blo == bhi {
+        if nlo == blo && nlo < T0_U64_MAX {
+            nlo = nlo + 1;
+        } else if nhi == blo && nhi > 0 {
+            nhi = nhi - 1;
+        }
+    }
+    if nlo > nhi {
+        return 0;
+    }
+    es_lo = nlo;
+    es_hi = nhi;
+    return 1;
+}
+
+// op with its sides swapped (a op b is b op' a).
+@total fn es_flip(op: u64) -> u64 {
+    if op == P_LT {
+        return P_GT;
+    }
+    if op == P_LE {
+        return P_GE;
+    }
+    if op == P_GT {
+        return P_LT;
+    }
+    if op == P_GE {
+        return P_LE;
+    }
+    return op;
+}
+
+// Global g after a call is "g op [blo, bhi]" (bs: that side's local, for a
+// relation).
+@total fn es_glob(g: u64, op: u64, blo: u64, bhi: u64, bs: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    sf_gtrack(g);
+    if es_narrow(op, sf_vlo[g], sf_vhi[g], blo, bhi) {
+        sf_set(g, sf_loc[g], es_lo, es_hi);
+    }
+    if bs != SF_NONE && bs < SYM_CAP && sf_loc[bs] != 0 && bs != g {
+        if op == P_LE || op == P_EQEQ {
+            sf_rel_add(g, bs, 0);
+        }
+        if op == P_LT {
+            sf_rel_add(g, bs, 1);
+        }
+        if op == P_GE || op == P_EQEQ {
+            sf_rel_add(bs, g, 0);
+        }
+        if op == P_GT {
+            sf_rel_add(bs, g, 1);
+        }
+    }
+    return 0;
+}
+
+// After a call of function j (arguments at base, na of them), its value
+// in sf_rlo / sf_rhi: the callee's clause narrows the value and the
+// globals it names.
+@total fn es_call_post(j: u64, base: u64, na: u64) -> u64 {
+    let s = sf_fs(j);
+    if es_ens[s] == 0 {
+        return 0;
+    }
+    let o = es_open(es_ens[s]);
+    let e = sf_match(o);
+    if e >= MAX_TOK - 8 {
+        fail_at(1, 0);
+    }
+    if sf_quiet == 0 && sf_infer == 0 {
+        es_ncall = sf_add64(es_ncall, 1);
+    }
+    let t = o + 1;
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        let u = es_conj(t, e, j);
+        if u == SF_NONE || u >= MAX_TOK - 8 {
+            return 0;
+        }
+        let op = es_op;
+        let ak = es_ak;
+        let ax = es_ax;
+        let bk = es_bk;
+        let bx = es_bx;
+        let bv = es_bv;
+        let bpk = es_bpk;
+        let av = es_av;
+        let apk = es_apk;
+        let bval = es_cside(bk, bx, bpk, bv, base, na);
+        let blo = es_lo;
+        let bhi = es_hi;
+        let bs = es_sy;
+        let aval = es_cside(ak, ax, apk, av, base, na);
+        if ak == ES_K_RES && bval {
+            if es_narrow(op, sf_rlo, sf_rhi, blo, bhi) {
+                sf_rlo = es_lo;
+                sf_rhi = es_hi;
+            }
+        } else if bk == ES_K_RES && aval {
+            if es_narrow(es_flip(op), sf_rlo, sf_rhi, es_lo, es_hi) {
+                sf_rlo = es_lo;
+                sf_rhi = es_hi;
+            }
+        } else if ak == ES_K_GLB && bval {
+            es_glob(ax, op, blo, bhi, bs);
+        } else if bk == ES_K_GLB && aval {
+            es_glob(bx, es_flip(op), es_lo, es_hi, es_sy);
+        }
+        t = u + 1;
+    }
+    return 0;
+}
+
+// ---- report ----
+
+var es_txt: [u8; 64] = "ensures fns \0 returns \0 calls \0modifies fns \0 reached \0";
+
+@total fn es_rputw(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 64 fuel 64 {
+        if es_txt[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 64 && es_txt[i] != 0 fuel 64 {
+        put(es_txt[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// tlc check0's lines for programs that use @ensures or @modifies.
+@total fn es_report() -> u64 {
+    if es_nfn != 0 {
+        es_rputw(0);
+        put_num(es_nfn);
+        es_rputw(1);
+        put_num(es_nret);
+        es_rputw(2);
+        put_num(es_ncall);
+        put('\n');
+    }
+    if es_nmod != 0 {
+        es_rputw(3);
+        put_num(es_nmod);
+        es_rputw(4);
+        put_num(es_nreach);
+        put('\n');
+    }
+    return 0;
+}
