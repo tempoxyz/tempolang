@@ -14,7 +14,7 @@
 // ended where interp.tl reverts it (DN_WALK + its statement, g0host.tl's
 // GH_WALK) reverts with the walk's token, as interp.tl names that revert:
 // the token joins the error table at its first such revert (dn_walk_e).
-// Needs rt.tl, sys.tl, u256.tl, parse.tl, x86.tl, errs.tl, gen0.tl and
+// Needs rt.tl, sys.tl, u256.tl, parse.tl, errs.tl, gen0.tl and
 // dst/store.tl; runs from the repository root (scripts/dst-host.sh,
 // src-tl and seed/tlc).
 
