@@ -181,6 +181,45 @@ var vd_cert_dup: u64;
 var vd_fin: u64;
 var vd_fin_mine: u64;
 var vd_ch3: u64;
+// "sx_validator: rx3 from=<member> bytes=<n> first=<wall ms> rd_us=<us>
+// q_us=<us>": a block's record began arriving (its first bytes read, wall
+// clock ms), took rd_us to read to its end and waited q_us more to be handled
+// (TL_RX3=1).
+var vd_rx3_on: u64;
+var vd_rx3_k: [u8; 8] = "TL_RX3=";
+var vd_m_rx3: [u8; 32] = "sx_validator: rx3 from=";
+var vd_m_rx3b: [u8; 8] = " bytes=";
+var vd_m_rx3f: [u8; 8] = " first=";
+var vd_m_rx3r: [u8; 8] = " rd_us=";
+var vd_m_rx3q: [u8; 8] = " q_us=";
+var vd_m_b3: [u8; 48] = " b3 sent/ahead_kb/max_kb/out_us/max_us ";
+@total fn vd_div(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        return 0;
+    }
+    return a / b;
+}
+fn vd_rx3(n: u64) -> u64 {
+    if vd_rx3_on == 0 {
+        return 0;
+    }
+    let now = sk_now_us();
+    let f = np_rx3_first;
+    let d = np_rx3_done;
+    na_eputs(bufaddr(vd_m_rx3), 23);
+    na_enum(np_from);
+    na_eputs(bufaddr(vd_m_rx3b), 7);
+    na_enum(n);
+    na_eputs(bufaddr(vd_m_rx3f), 7);
+    na_enum(f / 1000);
+    na_eputs(bufaddr(vd_m_rx3r), 7);
+    na_enum(wsub(d, f));
+    na_eputs(bufaddr(vd_m_rx3q), 6);
+    na_enum(wsub(now, d));
+    na_eput(10);
+    na_eflush();
+    return 0;
+}
 // The main loop's time (us), printed on the stat line as "loop ms": per
 // channel (0-6, 7 any other) the poll that returned its message and its
 // handling, then polls with no message (waits), node_intake, node_idle
@@ -2955,6 +2994,16 @@ fn vd_stats() -> u64 {
     na_enum(dk_n_logs);
     na_eput(47);
     na_enum(dk_n_logack);
+    na_eputs(bufaddr(vd_m_b3), 39);
+    na_enum(np_b3_done);
+    na_eput(47);
+    na_enum(vd_div(np_b3_ahead, np_b3_n) / 1024);
+    na_eput(47);
+    na_enum(np_b3_amax / 1024);
+    na_eput(47);
+    na_enum(vd_div(np_b3_out, np_b3_done));
+    na_eput(47);
+    na_enum(np_b3_omax);
     na_eputs(bufaddr(vd_m_lu), 59);
     let li = 0;
     while li < VD_LU fuel 21 {
@@ -3295,6 +3344,7 @@ fn main() -> u64 {
                 }
             } else if np_ch == 3 {
                 vd_ch3 = wadd(vd_ch3, 1);
+                vd_rx3(mn);
                 if vd_drop3 == 0 {
                     vd_on_block(now, m, mn);
                 }

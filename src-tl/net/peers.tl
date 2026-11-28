@@ -116,6 +116,22 @@ var np_msgs: u64;
 var np_bad: u64;
 var np_sent: u64;
 var np_qdrops: u64;
+// Channel 3 (blocks) timing, for the validator's stat and rx3 lines: per
+// member, bytes queued ahead of each block sent (np_b3_*), the bytes left to
+// write until its last byte leaves (np_b3_rem) and when it was queued; and
+// when the record being read began arriving (np_rfirst, us) and, for the
+// last channel 3 message read, its first and last read (np_rx3_*).
+var np_b3_n: u64;
+var np_b3_ahead: u64;
+var np_b3_amax: u64;
+var np_b3_out: u64;
+var np_b3_omax: u64;
+var np_b3_done: u64;
+var np_b3_rem: [u64; NP_MAX];
+var np_b3_t0: [u64; NP_MAX];
+var np_rfirst: [u64; NP_MAX];
+var np_rx3_first: u64;
+var np_rx3_done: u64;
 
 // keys maps NP_KEYB bytes (NP_MAX member keys; the caller may append keys
 // past n later, np_grow).
@@ -636,6 +652,44 @@ fn np_hexpire(now: u64) -> u64 {
 // --- outbound ---------------------------------------------------------------
 
 // Write what member i's socket takes now.
+// r more bytes of member i's queue written: a block whose last byte left
+// counts its time from queued to written.
+@pre(i < NP_MAX) fn np_b3_sent(i: u64, r: u64) -> u64 {
+    let rem = np_b3_rem[i];
+    if rem == 0 {
+        return 0;
+    }
+    if r < rem {
+        np_b3_rem[i] = rem - r;
+        return 0;
+    }
+    np_b3_rem[i] = 0;
+    let d = wsub(sk_now_us(), np_b3_t0[i]);
+    np_b3_out = wadd(np_b3_out, d);
+    np_b3_done = wadd(np_b3_done, 1);
+    if d > np_b3_omax {
+        np_b3_omax = d;
+    }
+    return 0;
+}
+
+// A block queued to member i behind ahead bytes, its own record now in the
+// queue's last need bytes.
+@pre(i < NP_MAX) fn np_b3_queued(i: u64, ahead: u64) -> u64 {
+    np_b3_n = wadd(np_b3_n, 1);
+    np_b3_ahead = wadd(np_b3_ahead, ahead);
+    if ahead > np_b3_amax {
+        np_b3_amax = ahead;
+    }
+    let t = np_ot[i];
+    let h = np_oh[i];
+    if h <= t {
+        np_b3_rem[i] = t - h;
+    }
+    np_b3_t0[i] = sk_now_us();
+    return 0;
+}
+
 @pre(i < NP_MAX) fn np_flush(i: u64, now: u64) -> u64 {
     if np_fd[i] == U64_ALL {
         return 0;
@@ -667,6 +721,7 @@ fn np_hexpire(now: u64) -> u64 {
         }
         np_oh[i] = h + r;
         np_oprog[i] = now;
+        np_b3_sent(i, r);
         s = s + 1;
     }
     if s == 64 && np_oh[i] < np_ot[i] {
@@ -869,6 +924,9 @@ fn np_total(fl: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
+    if rn == 0 && r > 0 {
+        np_rfirst[i] = sk_now_us();
+    }
     np_rn[i] = rn + r;
     if fl == NS_FAIL {
         fl = np_rlen(i);
@@ -902,6 +960,10 @@ fn np_total(fl: u64) -> u64 {
     }
     np_from = i;
     np_ch = pp_ch;
+    if pp_ch == 3 {
+        np_rx3_first = np_rfirst[i];
+        np_rx3_done = sk_now_us();
+    }
     np_msg = mem_add(np_buf, pp_off);
     np_len = pp_len;
     np_epoch = 0;
@@ -1081,7 +1143,19 @@ var np_tx: u64;
     let i = 0;
     while i < np_n fuel NP_MAX {
         if i != np_me && (i >= 64 || ((skip >> i) & 1) == 0) {
-            c = mem_add(c, np_send_framed(i, np_txbuf(), mn));
+            let ahead = 0;
+            if ch == 3 && i < NP_MAX {
+                let qt = np_ot[i];
+                let qh = np_oh[i];
+                if qt >= qh {
+                    ahead = qt - qh;
+                }
+            }
+            let sent = np_send_framed(i, np_txbuf(), mn);
+            if ch == 3 && sent == 1 && i < NP_MAX {
+                np_b3_queued(i, ahead);
+            }
+            c = mem_add(c, sent);
         }
         i = i + 1;
     }

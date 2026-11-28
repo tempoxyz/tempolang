@@ -658,6 +658,7 @@ fn vg_tr_init() -> u64 {
     mp_tr = t;
     vd_tr = t;
     vd_es_on = vgl_imp_px_getenv(b, n, bufaddr(vd_es_k), 6, 1);
+    vd_rx3_on = vgl_imp_px_getenv(b, n, bufaddr(vd_rx3_k), 7, 0);
     return 0;
 }
 
