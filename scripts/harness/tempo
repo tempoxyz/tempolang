@@ -50,7 +50,7 @@
 #   TL_GOSSIP_DEEP            defaults to 0 (every transaction gossiped; node/val_rpc.tl)
 #   TL_D3_STX                 defaults to 1 for a v2 bundle (disk3's stager owns datadir v2)
 #   TL_D3R_LAG                defaults to 1 for a v2 bundle (disk3's mempool reads a view behind the table)
-#   TL_RPC_HOLD, TL_POOL_PENDING  default to 110000 and 120000 for a v2 bundle (the RPC's
+#   TL_RPC_HOLD, TL_POOL_PENDING  default to 110000 and 120000 for a v2 bundle, 64000 and 72000 with --trusted-peers (the RPC's
 #                             hold and the pool's pending cap past what the pipeline has in flight)
 #   TL_V2_PREWRITE            defaults to 1 for a v2 bundle: a fresh WAL pre-written
 #   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
@@ -329,8 +329,20 @@ run_node() {
   # cap stopped arrivals while the builder waited for them, and txgen's
   # offered rate fell to the inclusion rate. Bench box, disk3 bloat10gf, 150k
   # offered: 22,301 -> 27,266 cold tx/s (docs/REAL_STATE.md, "The RPC hold").
-  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_RPC_HOLD:-}" ]; then export TL_RPC_HOLD=110000; fi
-  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_POOL_PENDING:-}" ]; then export TL_POOL_PENDING=120000; fi
+  # With peers (--trusted-peers: a network, where every pool also holds the
+  # others' gossip) the hold comes earlier, at 64,000 and 72,000: uncapped,
+  # 110,000 let each validator accept ~1.7M sends a phase it could not
+  # include (~1.24M), so the consensus process's mempool ring filled
+  # (MP_N, holes included), refused peers' transactions that then came in
+  # their blocks, and verify recovered those senders itself. AWS, 4 x
+  # c6id.8xlarge, txgen --max-pending 0, runs 46138760593 / 46138792431
+  # (both orders): 13,688 / 12,997 -> 14,702 / 14,179 included tx/s, peer
+  # verify 28-29 -> 22-23 us/tx, inclusion p50 9.0 -> 4.2 s, RPC p99 0.1 ->
+  # 2.0 s (sends wait at the hold instead of being refused; docs/engine/netbench_gap.md).
+  hold=110000 pend=120000
+  if [ -n "$tpeers" ]; then hold=64000 pend=72000; fi
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_RPC_HOLD:-}" ]; then export TL_RPC_HOLD=$hold; fi
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_POOL_PENDING:-}" ]; then export TL_POOL_PENDING=$pend; fi
   # every validator gossips every transaction it admits (TL_GOSSIP_DEEP=0;
   # the binary's default 16,384 stops gossiping its own clients' transactions
   # past that many pending, which spares admissions when four validators
