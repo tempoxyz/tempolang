@@ -3,7 +3,10 @@
 // that is a linear function of the sizes of its list parameters
 // ('xs: list[T; <= N]', or the older 'xs: T[N]') and of its walks, printed
 // by tlc cost and checked against a 'cost (RES C + K * len(xs), ..)' clause
-// by tlc cost and tlc check.
+// by tlc cost and tlc check. The forms, the clause's parser and the check
+// of a stated form against the inferred one are lin.tl's (built before
+// this file); this file maps the clause's words to resources and its
+// len(X) to the op's sizes.
 //
 // The resources, as check.tl's cost_stmt counts storage operations: sload
 // is a read of a non-extern cell (in an expression, a condition, a key, or
@@ -43,8 +46,9 @@
 // this rule set), and, where the op has at most 63 variables, prover.tl's
 // Fourier-Motzkin proves from the rows alone that every integer annotation
 // has v_entry and each P_x at least the solution's (aa_certify: it is the
-// least). A stated clause is checked with the same prover: S(n) - B(n) >= 0
-// for every 0 <= |x| <= N.
+// least). A stated clause is checked with the same prover (lin.tl ln_ge):
+// S(n) - B(n) >= 0 for every 0 <= |x| <= N. A clause entry is a resource
+// and terms N, K * len(X) or len(X), joined by + in any order.
 //
 // Diagnostics (error[cost]: E170..E178): 170 a malformed clause, 171 an
 // unknown resource, 172 len(X) of a name that is not a sized list or walk
@@ -60,11 +64,10 @@ const AA_MAXROW = 4096;
 const AA_MAXROW5 = 20480;
 const AA_MAXT = 8192;
 const AA_MAXS = 16;
-const AA_MAXS5 = 80;
 const AA_LV = 64;
 const AA_LV5 = 320;
 const AA_EDEP = 300;
-const AA_INF = 1099511627776;
+const AA_INF = LN_INF;
 const AA_TXT = 704;
 // Fourier-Motzkin certification: at most this many variables (prover.tl's
 // columns, one is the constant).
@@ -72,7 +75,6 @@ const AA_FMV = 63;
 const AA_LV1 = 63;
 const AA_TOKS1 = MAX_TOKS - 1;
 const AA_TOKS2 = MAX_TOKS - 2;
-const AA_TOKS8 = MAX_TOKS - 8;
 // Kleene passes: one per variable on the longest chain of rows, and one more.
 const AA_PASSES = 2050;
 
@@ -105,10 +107,12 @@ var aa_nl: u64;
 // 1 when the op has a loop or a walk; 1 when a host emits its logs.
 var aa_loops: u64;
 var aa_host: u64;
-// The stated clause: per resource whether stated, constant, size coefs.
+// The stated clause: per resource whether stated, and its form, lin.tl's
+// form AA_LS + k; the inferred bound's is AA_LB + k. lin.tl's box holds
+// the op's sizes (aa_box).
+const AA_LS = 0;
+const AA_LB = 5;
 var aa_cs: [u64; AA_NR];
-var aa_cc: [u64; AA_NR];
-var aa_ck: [u64; AA_MAXS5];
 // 1 when the Fourier-Motzkin certificate held for every resource.
 var aa_cert: u64;
 // Errors reported (tlc cost's and tlc check's exit status).
@@ -500,6 +504,35 @@ var aa_sl: u64;
         i = i + 1;
     }
     return NIL;
+}
+
+// The size named src[s..e], or NIL.
+@total fn aa_size_span(s: u64, e: u64) -> u64 {
+    let i = 0;
+    while i < aa_ns && i < AA_MAXS fuel AA_MAXS {
+        if src_eq(aa_ss[i], aa_se[i], s, e) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return NIL;
+}
+
+// lin.tl's box: the op's sizes, each list's bound N (a walk's unbounded)
+// and name.
+@total fn aa_box() -> u64 {
+    let n = aa_ns;
+    if n > AA_MAXS {
+        n = AA_MAXS;
+    }
+    ln_box(n);
+    let i = 0;
+    while i < n && i < AA_MAXS fuel AA_MAXS {
+        ln_bound(i, aa_sn[i]);
+        ln_name(i, aa_ss[i], aa_se[i]);
+        i = i + 1;
+    }
+    return 0;
 }
 
 // ---- the typing rules ----
@@ -903,50 +936,6 @@ var aa_ng: u64;
     return 1;
 }
 
-// The first slot of prover table 0's row r, zeroed (r below MAX_ROWS).
-@total fn aa_prow(r: u64) -> u64 {
-    if r >= MAX_ROWS {
-        fail(K_LIMIT, 0);
-    }
-    let b = p_row(0, r);
-    if b >= W_SLOTS - LW {
-        fail(K_LIMIT, 0);
-    }
-    p_zero_row(b);
-    return b;
-}
-
-// Prover value slot s = sign ? -m : m (m < 2^63).
-@total fn aa_ival(s: u64, m: u64, sign: u64) -> u64 {
-    if s >= W_SLOTS {
-        fail(K_LIMIT, 0);
-    }
-    i_zero(s);
-    w[s * 8] = m;
-    if sign {
-        if i_neg(s, s) {
-            fail(K_LIMIT, 0);
-        }
-    }
-    return 0;
-}
-
-// Prover slot s += sign ? -1 : 1 (a coefficient of a row).
-@total fn aa_ibump(s: u64, sign: u64) -> u64 {
-    if s >= W_SLOTS {
-        fail(K_LIMIT, 0);
-    }
-    if sign {
-        i_minus_one(I_T5);
-    } else {
-        aa_ival(I_T5, 1, 0);
-    }
-    if i_add(s, s, I_T5) {
-        fail(K_LIMIT, 0);
-    }
-    return 0;
-}
-
 // Load resource k's rows into prover table 0 (each v_head - terms - c >=
 // 0, then v >= 0 for every variable): their count.
 fn aa_fm_rows(k: u64) -> u64 {
@@ -956,13 +945,13 @@ fn aa_fm_rows(k: u64) -> u64 {
     let n = 0;
     let r = 0;
     while r < aa_nrow && r < AA_MAXROW fuel AA_MAXROW {
-        let b = aa_prow(n);
-        aa_ival(b, aa_rc[r * AA_NR + k], 1);
+        let b = ln_prow(n);
+        ln_ival(b, aa_rc[r * AA_NR + k], 1);
         let h = aa_rh[r];
         if h >= AA_FMV {
             fail(K_LIMIT, 0);
         }
-        aa_ibump(b + 1 + h, 0);
+        ln_ibump(b + 1 + h, 0);
         let t0 = aa_rt0[r];
         let nt = aa_rnt[r];
         let q = 0;
@@ -975,7 +964,7 @@ fn aa_fm_rows(k: u64) -> u64 {
             if tv >= AA_FMV {
                 fail(K_LIMIT, 0);
             }
-            aa_ibump(b + 1 + tv, 1);
+            ln_ibump(b + 1 + tv, 1);
             q = q + 1;
         }
         n = n + 1;
@@ -983,8 +972,8 @@ fn aa_fm_rows(k: u64) -> u64 {
     }
     let v = 0;
     while v < aa_nv && v < AA_FMV fuel AA_FMV {
-        let b = aa_prow(n);
-        aa_ibump(b + 1 + v, 0);
+        let b = ln_prow(n);
+        ln_ibump(b + 1 + v, 0);
         n = n + 1;
         v = v + 1;
     }
@@ -1000,9 +989,9 @@ fn aa_fm_least(k: u64, v: u64, m: u64) -> u64 {
         return 0;
     }
     let n = aa_fm_rows(k);
-    let g = aa_prow(n);
-    aa_ival(g, m, 1);
-    aa_ibump(g + 1 + v, 0);
+    let g = ln_prow(n);
+    ln_ival(g, m, 1);
+    ln_ibump(g + 1 + v, 0);
     let ok = prove_nonneg(n);
     p_over = 0;
     return ok;
@@ -1086,6 +1075,7 @@ var aa_err: u64;
         }
         i = i + 1;
     }
+    aa_box();
     if aa_over {
         aa_err = 176;
         return 0;
@@ -1095,26 +1085,39 @@ var aa_err: u64;
         return 0;
     }
     aa_certify();
+    // the bound as lin.tl forms
+    let k = 0;
+    while k < AA_NR fuel AA_NR {
+        let f = AA_LB + k;
+        ln_clear(f);
+        ln_add_c(f, aa_val[k]);
+        let j = 0;
+        while j < aa_ns && j < AA_MAXS fuel AA_MAXS {
+            let v = aa_sv[j];
+            if v >= AA_MAXV {
+                fail(K_LIMIT, 0);
+            }
+            ln_add_k(f, j, aa_val[v * AA_NR + k]);
+            j = j + 1;
+        }
+        k = k + 1;
+    }
     return 1;
 }
 
 // ---- printing ----
 
-// "RES C + K*|x| .." of the inferred bound for resource k.
-@total fn aa_put_bound(k: u64) -> u64 {
-    if k >= AA_NR {
+// "RES C + K*|x| .." of lin.tl's form f for resource k.
+@total fn aa_put_form(f: u64, k: u64) -> u64 {
+    if f >= LN_NF {
         fail(K_LIMIT, 0);
     }
     aa_s(k);
     put(' ');
-    put_num(aa_val[k]);
+    put_num(ln_c[f]);
     let i = 0;
     while i < aa_ns && i < AA_MAXS fuel AA_MAXS {
-        let v = aa_sv[i];
-        if v >= AA_MAXV {
-            fail(K_LIMIT, 0);
-        }
-        let c = aa_val[v * AA_NR + k];
+        let c = ln_k[f * LN_NS + i];
         if c != 0 {
             aa_s(8);
             put_num(c);
@@ -1124,33 +1127,27 @@ var aa_err: u64;
         }
         i = i + 1;
     }
+    return 0;
+}
+
+// The inferred bound for resource k.
+@total fn aa_put_bound(k: u64) -> u64 {
+    if k >= AA_NR {
+        fail(K_LIMIT, 0);
+    }
+    aa_put_form(AA_LB + k, k);
     if k == 3 && aa_host {
         aa_s(30);
     }
     return 0;
 }
 
-// The same of the stated clause (aa_cc, aa_ck).
+// The same of the stated clause.
 @total fn aa_put_stated(k: u64) -> u64 {
     if k >= AA_NR {
         fail(K_LIMIT, 0);
     }
-    aa_s(k);
-    put(' ');
-    put_num(aa_cc[k]);
-    let i = 0;
-    while i < aa_ns && i < AA_MAXS fuel AA_MAXS {
-        let c = aa_ck[k * AA_MAXS + i];
-        if c != 0 {
-            aa_s(8);
-            put_num(c);
-            aa_s(9);
-            put_src(aa_ss[i], aa_se[i]);
-            aa_s(10);
-        }
-        i = i + 1;
-    }
-    return 0;
+    return aa_put_form(AA_LS + k, k);
 }
 
 // "PATH:LINE: error[cost]: ENNN op 'NAME':"
@@ -1221,35 +1218,44 @@ var aa_err: u64;
     return NIL;
 }
 
-// The number at token t (below AA_INF), or NIL.
-@total fn aa_num(t: u64) -> u64 {
-    if t >= MAX_TOKS || tk_tag[t] != T_NUMBER {
-        return NIL;
+// The token that holds byte offset off, else the next one, from token t0
+// on (the clause's '('): lin.tl reports offsets, aara.tl's messages name
+// tokens.
+@total fn aa_off_tok(t0: u64, off: u64) -> u64 {
+    let t = t0;
+    while t < n_tok && t < AA_TOKS1 && tk_e[t] <= off fuel MAX_TOKS {
+        t = t + 1;
     }
-    let s = tk_s[t];
-    let e = tk_e[t];
-    if e < s || e - s > 12 || s >= MAX_SRC {
-        return NIL;
+    if t >= MAX_TOKS {
+        return MAX_TOKS - 1;
     }
-    let v = 0;
-    let n = e - s;
-    let q = 0;
-    while q < n && q < 12 fuel 12 {
-        let i = s + q;
-        if i >= MAX_SRC {
-            return NIL;
+    return t;
+}
+
+@total fn aa_off_line(t0: u64, off: u64) -> u64 {
+    return tk_line[aa_off_tok(t0, off)];
+}
+
+// 1 if src[s..e] is string n of aa_txt.
+@total fn aa_span_is(s: u64, e: u64, n: u64) -> u64 {
+    aa_sat(n);
+    let l = aa_sl;
+    if e < s || e - s != l || l > 64 || s >= MAX_SRC {
+        return 0;
+    }
+    let i = 0;
+    while i < l fuel 64 {
+        let a = s + i;
+        let b = aa_so + i;
+        if a >= MAX_SRC || b >= AA_TXT {
+            return 0;
         }
-        let c = src[i];
-        if c < '0' || c > '9' || v >= AA_INF {
-            return NIL;
+        if src[a] != aa_txt[b] {
+            return 0;
         }
-        v = v * 10 + (c - '0');
-        q = q + 1;
+        i = i + 1;
     }
-    if v >= AA_INF {
-        return NIL;
-    }
-    return v;
+    return 1;
 }
 
 @total fn aa_bad_clause(path: u64, o: u64, t: u64) -> u64 {
@@ -1264,148 +1270,119 @@ var aa_err: u64;
     return aa_error_end();
 }
 
-// Parse op o's clause at token t0 ('(') into aa_cs/aa_cc/aa_ck: 0, or 1
-// after printing its error.
+// Term ti of lin.tl's table into resource res's stated form: N, len(X) of
+// one of the op's sizes or N * len(X), else an error
+// printed (at its first problem in source order): 0, or 1 after it.
+@total fn aa_clause_term(path: u64, o: u64, t0: u64, res: u64, ti: u64) -> u64 {
+    if ti >= LN_MAXT || res >= AA_NR {
+        fail(K_LIMIT, 0);
+    }
+    let na = ln_tna[ti];
+    let ai = ti * LN_TA;
+    // a second number or a second atom: not this clause's syntax
+    let bad = ln_tn2[ti];
+    if na > 1 && ln_ao[ai + 1] < bad {
+        bad = ln_ao[ai + 1];
+    }
+    if na > 0 && ln_ao[ai] < bad {
+        if !ln_al[ai] {
+            return aa_bad_clause(path, o, aa_off_tok(t0, ln_ao[ai]));
+        }
+        let sz = aa_size_span(ln_as[ai], ln_ae[ai]);
+        if sz >= AA_MAXS {
+            aa_err_head(path, o, aa_off_line(t0, ln_ao[ai]), 172);
+            aa_s(17);
+            put_src(ln_as[ai], ln_ae[ai]);
+            aa_s(18);
+            return aa_error_end();
+        }
+        // len(X) ends its term: whatever follows is at its fifth token
+        let nf = ln_tnn[ti] + na;
+        let first = ln_to[ti] == ln_ao[ai];
+        if (first && nf > 1) || (!first && nf > 2) {
+            return aa_bad_clause(path, o, aa_off_tok(t0, ln_ao[ai]) + 4);
+        }
+    }
+    if bad != LN_NIL {
+        return aa_bad_clause(path, o, aa_off_tok(t0, bad));
+    }
+    if na == 0 {
+        ln_add_c(AA_LS + res, ln_tc[ti]);
+        return 0;
+    }
+    let sz = aa_size_span(ln_as[ai], ln_ae[ai]);
+    if sz >= AA_MAXS {
+        fail(K_LIMIT, 0);
+    }
+    ln_add_k(AA_LS + res, sz, ln_tc[ti]);
+    return 0;
+}
+
+// Parse op o's clause at token t0 ('(') into aa_cs and the stated forms:
+// lin.tl parses it, then each entry's resource and each term's len(X)
+// resolve in order, and lin.tl's error, if any, comes after them: 0, or 1
+// after printing the first error.
 @total fn aa_parse_clause(path: u64, o: u64, t0: u64) -> u64 {
     let k = 0;
     while k < AA_NR fuel AA_NR {
         aa_cs[k] = 0;
-        aa_cc[k] = 0;
+        ln_clear(AA_LS + k);
         k = k + 1;
     }
-    k = 0;
-    while k < AA_MAXS5 fuel AA_MAXS5 {
-        aa_ck[k] = 0;
-        k = k + 1;
+    if t0 >= MAX_TOKS {
+        fail(K_LIMIT, 0);
     }
-    let t = t0 + 1;
-    let fk = 0;
-    while fk < 64 && t < AA_TOKS8 fuel 64 {
-        // RESOURCE
+    let r = ln_parse_clause(tk_s[t0], len);
+    let q = 0;
+    while q < ln_ne && q < LN_MAXE fuel LN_MAXE {
+        let ws = ln_ews[q];
+        let we = ln_ewe[q];
         let res = NIL;
-        let q = 0;
-        while q < AA_NR fuel AA_NR {
-            if aa_tok_is(t, q) {
-                res = q;
+        let j = 0;
+        while j < AA_NR fuel AA_NR {
+            if aa_span_is(ws, we, j) {
+                res = j;
             }
-            q = q + 1;
+            j = j + 1;
         }
         if res >= AA_NR {
-            if tk_tag[t] == T_IDENT {
-                aa_err_head(path, o, tk_line[t], 171);
-                aa_s(15);
-                put_src(tk_s[t], tk_e[t]);
-                aa_s(16);
-                return aa_error_end();
-            }
-            return aa_bad_clause(path, o, t);
+            aa_err_head(path, o, aa_off_line(t0, ws), 171);
+            aa_s(15);
+            put_src(ws, we);
+            aa_s(16);
+            return aa_error_end();
         }
         if aa_cs[res] {
-            aa_err_head(path, o, tk_line[t], 174);
+            aa_err_head(path, o, aa_off_line(t0, ws), 174);
             aa_s(24);
             aa_s(res);
             return aa_error_end();
         }
         aa_cs[res] = 1;
-        t = t + 1;
-        // terms: N | N * len(X) | len(X), joined by +
-        let ft = 0;
-        let more = 1;
-        while more && ft < 32 && t < AA_TOKS8 fuel 32 {
-            let n = 1;
-            let num = aa_num(t);
-            let isl = 1;
-            if num != NIL {
-                n = num;
-                t = t + 1;
-                if tk_tag[t] == T_STAR {
-                    t = t + 1;
-                } else {
-                    aa_cc[res] = aa_sat_add(aa_cc[res], n);
-                    isl = 0;
-                }
+        let t = ln_et0[q];
+        let nt = ln_ent[q];
+        j = 0;
+        while j < nt && j < LN_MAXT fuel LN_MAXT {
+            if aa_clause_term(path, o, t0, res, t + j) {
+                return 1;
             }
-            if isl {
-                if !aa_tok_is(t, 38) || tk_tag[t + 1] != T_LPAREN || tk_tag[t + 2] != T_IDENT || tk_tag[t + 3] != T_RPAREN {
-                    return aa_bad_clause(path, o, t);
-                }
-                let sz = aa_size_named(t + 2);
-                if sz >= AA_MAXS {
-                    aa_err_head(path, o, tk_line[t], 172);
-                    aa_s(17);
-                    put_src(tk_s[t + 2], tk_e[t + 2]);
-                    aa_s(18);
-                    return aa_error_end();
-                }
-                let ci = res * AA_MAXS + sz;
-                aa_ck[ci] = aa_sat_add(aa_ck[ci], n);
-                t = t + 4;
-            }
-            if tk_tag[t] == T_PLUS {
-                t = t + 1;
-            } else {
-                more = 0;
-            }
-            ft = ft + 1;
+            j = j + 1;
         }
-        if tk_tag[t] == T_RPAREN {
-            return 0;
-        }
-        if tk_tag[t] != T_COMMA {
-            return aa_bad_clause(path, o, t);
-        }
-        t = t + 1;
-        fk = fk + 1;
+        q = q + 1;
     }
-    return aa_bad_clause(path, o, t);
+    if r != LN_OK {
+        return aa_bad_clause(path, o, aa_off_tok(t0, ln_eoff));
+    }
+    return 0;
 }
 
 // 1 if Fourier-Motzkin proves stated >= inferred for resource k at every
-// size in range (0 <= |x| <= N; a walk's 0 <= |v|).
+// size in range (0 <= |x| <= N; a walk's 0 <= |v|): lin.tl's ln_ge.
 fn aa_fm_clause(k: u64) -> u64 {
     if k >= AA_NR {
         fail(K_LIMIT, 0);
     }
-    let n = 0;
-    let i = 0;
-    while i < aa_ns && i < AA_MAXS && n < AA_MAXS5 fuel AA_MAXS {
-        let b = aa_prow(n);
-        aa_ibump(b + 1 + i, 0);
-        n = n + 1;
-        if aa_sn[i] < AA_INF {
-            b = aa_prow(n);
-            aa_ival(b, aa_sn[i], 0);
-            aa_ibump(b + 1 + i, 1);
-            n = n + 1;
-        }
-        i = i + 1;
-    }
-    let g = aa_prow(n);
-    let sc = aa_cc[k];
-    let bc = aa_val[k];
-    if sc >= bc {
-        aa_ival(g, sc - bc, 0);
-    } else {
-        aa_ival(g, bc - sc, 1);
-    }
-    i = 0;
-    while i < aa_ns && i < AA_MAXS fuel AA_MAXS {
-        let s = aa_ck[k * AA_MAXS + i];
-        let sv = aa_sv[i];
-        if sv >= AA_MAXV {
-            fail(K_LIMIT, 0);
-        }
-        let bb = aa_val[sv * AA_NR + k];
-        if s >= bb {
-            aa_ival(g + 1 + i, s - bb, 0);
-        } else {
-            aa_ival(g + 1 + i, bb - s, 1);
-        }
-        i = i + 1;
-    }
-    let ok = prove_nonneg(n);
-    p_over = 0;
-    return ok;
+    return ln_ge(AA_LS + k, AA_LB + k);
 }
 
 // The sizes where stated < inferred for resource k: each whose stated
@@ -1417,11 +1394,7 @@ fn aa_fm_clause(k: u64) -> u64 {
     let first = 1;
     let i = 0;
     while i < aa_ns && i < AA_MAXS fuel AA_MAXS {
-        let v = aa_sv[i];
-        if v >= AA_MAXV {
-            fail(K_LIMIT, 0);
-        }
-        if aa_ck[k * AA_MAXS + i] < aa_val[v * AA_NR + k] {
+        if ln_k[(AA_LS + k) * LN_NS + i] < ln_k[(AA_LB + k) * LN_NS + i] {
             if first {
                 aa_s(21);
             } else {
