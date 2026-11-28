@@ -2409,11 +2409,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_off` | pax_off is 0, pax_init's rt_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_bn` | pax_bn is 0 or pax_init's rt_alloc(8 * 65536) (its only assignment); halts on 0 |
-| `src-tl/exec/par_ahead.tl` | `pax_env_read` | open, read and close of /proc/self/environ into the caller's cap bytes at b |
 | `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the nd_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32), px_onote_a when the slot is 0 |
-| `src-tl/exec/par_ahead.tl` | `pax_getenv` | import.tl's imp_px_getenv: the decimal value of variable key (klen bytes) in the n environment bytes at e, else def |
 | `src-tl/exec/par_ahead.tl` | `pax_read` | open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable |
 | `src-tl/exec/par_ahead.tl` | `pax_affine` | sched_setaffinity(2) of this process to the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_affine_pid` | sched_setaffinity(2) of process pid to the 128-byte mask m |
@@ -2852,7 +2850,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_imp_px_getenv` | node/import.tl's imp_px_getenv (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_begin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_end` | node/propose.tl's pr_end (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_fork` | node/propose.tl's pr_fork (@legacy, not checked yet) |

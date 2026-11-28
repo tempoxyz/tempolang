@@ -629,36 +629,14 @@ fn vg_rpc_anchor() -> u64 {
 // result), f (finalization seen), c (committed)).
 var vg_tr_k: [u8; 16] = "TL_TRACE=";
 fn vg_tr_init() -> u64 {
-    let cap = 65536;
-    let b = nd_alloc(cap);
-    let n = 0;
-    let fd = sys_open(bufaddr(imp_px_env), 0, 0);
-    if slt(fd, 0) == 0 {
-        let it = 0;
-        while n < cap && it < 64 fuel 64 {
-            let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
-            if slt(r, 1) == 1 {
-                break;
-            }
-            if r > cap - n {
-                rt_fatal(70);
-            }
-            n = n + r;
-            it = it + 1;
-        }
-        if it == 64 && n < cap {
-            rt_fatal(99);   // the old loop's fuel ran out
-        }
-        syscall6(3, fd, 0, 0, 0, 0, 0);
-    }
-    let t = vgl_imp_px_getenv(b, n, bufaddr(vg_tr_k), 9, 0);
+    let t = imp_env(bufaddr(vg_tr_k), 9, 0);
     if t > 8 {
         t = 8;
     }
     mp_tr = t;
     vd_tr = t;
-    vd_es_on = vgl_imp_px_getenv(b, n, bufaddr(vd_es_k), 6, 1);
-    vd_rx3_on = vgl_imp_px_getenv(b, n, bufaddr(vd_rx3_k), 7, 0);
+    vd_es_on = imp_env(bufaddr(vd_es_k), 6, 1);
+    vd_rx3_on = imp_env(bufaddr(vd_rx3_k), 7, 0);
     return 0;
 }
 
@@ -4838,7 +4816,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     return 1;
 }
 @trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }
-@trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
 // node/propose.tl's build session, through these wrappers.
 session Build {
     -> Selected by vgl_pr_begin;

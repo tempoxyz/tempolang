@@ -1506,11 +1506,7 @@ fn ys_environ(b: u64) -> u64 {
 // The number after the environment's variable key (klen bytes with its
 // "="), 0 when it is not set.
 fn ys_envnum(key: u64, klen: u64) -> u64 {
-    let b = mmap(65536);
-    let n = ys_environ(b);
-    let v = imp_px_getenv(b, n, key, klen, 0);
-    syscall6(11, b, 65536, 0, 0, 0, 0);
-    return v;
+    return imp_env(key, klen, 0);
 }
 
 // A hex number at b[i..n) into ys_arg[0]; the index after it.
