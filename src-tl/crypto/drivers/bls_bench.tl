@@ -34,20 +34,39 @@ var bb_lt: u64;
 @slots(fe, 40) const BB_T = 13060;
 @slots(fe, 200) const BB_PJ = 13100;
 
-var bb_in: u64;
-var bb_pin: u64;
-var bb_g1in: u64;
-var bb_g2in: u64;
-var bb_out: u64;
+// EIP-2537 inputs and output (bb_setup): map_fp2_to_G2's 128 bytes, the
+// pairing check's 768, 128 G1 and 128 G2 MSM terms, one result.
+var bb_in: [u8; 128];
+var bb_pin: [u8; 768];
+var bb_g1in: [u8; 20480];
+var bb_g2in: [u8; 36864];
+var bb_out: [u8; 512];
+var bb_msk: [u8; 1] = "P";
 // The point counts of the eip2537_g1msm / g2msm ops 31..40.
 var bb_msmk: [u64; 5];
+
+// The little-endian word at bytes o..o+8 of bb_ts.
+@pre(o <= 8)
+fn bb_ts64(o: u64) -> u64 {
+    let v = 0;
+    let i = 8;
+    while i > 0 fuel 8 {
+        i = i - 1;
+        v = (v << 8) | bb_ts[o + i];
+    }
+    return v;
+}
 
 fn bb_now() -> u64 {
     if syscall6(228, 2, bufaddr(bb_ts), 0, 0, 0, 0) != 0 {
         exit(90);
     }
-    let p = bufaddr(bb_ts);
-    return load64(p) * 1000000000 + load64(p + 8);
+    return wadd(wmul(bb_ts64(0), 1000000000), bb_ts64(8));
+}
+
+@trusted("the argv intrinsic: at most 16 bytes of argument i into the 16-byte bb_arg; its length")
+fn bb_argv(i: u64) -> u64 {
+    return argv(i, bb_arg, 0, 16);
 }
 
 // splitmix64
@@ -75,13 +94,15 @@ fn bb_word(w: u64) -> u64 {
     let i = 0;
     let k = 0;
     while k < w fuel 64 {
-        while bb_names[i] != ' ' fuel 1024 {
+        while i < 1023 && bb_names[i] != ' ' fuel 1024 {
             i = i + 1;
         }
-        i = i + 1;
+        if i < 1023 {
+            i = i + 1;
+        }
         k = k + 1;
     }
-    while bb_names[i] != ' ' fuel 1024 {
+    while i < 1023 && bb_names[i] != ' ' fuel 1024 {
         put(bb_names[i]);
         i = i + 1;
     }
@@ -100,7 +121,7 @@ fn bb_die(code: u64) -> u64 {
 // The op under test, n times.
 fn bb_run(op: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 100000000 {
+    while i < n && i < 100000000 fuel 100000000 {
         if op == 0 { ct_fp_mul(BB_X, BB_X, BB_X + 1); }
         if op == 1 { ct_fp_sqr(BB_X, BB_X); }
         if op == 2 { ct_fp_inv(BB_X + 2, BB_X); }
@@ -114,7 +135,7 @@ fn bb_run(op: u64, n: u64) -> u64 {
         if op == 10 { g1_decompress(BB_PJ, BB_SIG); }
         if op == 11 { g2_decompress(BB_PJ, BB_PK); }
         if op == 12 { pairing(BB_Y, BB_P, BB_Q); }
-        if op == 13 { hash_to_g1(BB_PJ, bufaddr(bb_msg), 64, h2c_dstpop, 43); }
+        if op == 13 { hash_to_g1(BB_PJ, bb_msg, 64, bls_dst_pop, 43); }
         if op == 14 { minsig_verify(BB_SIG, BB_PK, BB_H); }
         if op == 15 {
             let c = 0;
@@ -124,7 +145,7 @@ fn bb_run(op: u64, n: u64) -> u64 {
             }
             minsig_verify(BB_SIG, BB_PK, BB_H);
         }
-        if op == 16 { minsig_verify_msg(BB_SIG, BB_PK, bufaddr(bb_msg), 64); }
+        if op == 16 { minsig_verify_msg(BB_SIG, BB_PK, bb_msg, 64); }
         if op == 17 { bls2537_call(15, bb_pin, 768, bb_out); }
         if op == 18 { bls2537_call(12, bb_g1in, 160, bb_out); }
         if op == 19 { bls2537_call(12, bb_g1in, 160 * 8, bb_out); }
@@ -146,7 +167,7 @@ fn bb_run(op: u64, n: u64) -> u64 {
         if op == 27 { ct_fp_add(BB_X, BB_X, BB_X + 1); }
         if op == 28 { ct_fp2_sqr(BB_X + 2, BB_X + 2); }
         if op == 29 { bls2537_call(16, bb_in, 64, bb_out); }
-        if op == 30 { hash_to_g2(BB_PJ, bufaddr(bb_msg), 64, h2c_dstpop, 43); }
+        if op == 30 { hash_to_g2(BB_PJ, bb_msg, 64, bls_dst_pop, 43); }
         if op >= 31 && op <= 35 { bls2537_call(12, bb_g1in, 160 * bb_msmk[op - 31], bb_out); }
         if op >= 36 && op <= 40 { bls2537_call(14, bb_g2in, 288 * bb_msmk[op - 36], bb_out); }
         i = i + 1;
@@ -170,17 +191,21 @@ fn bb_time(op: u64) -> u64 {
     while rep < 3 fuel 3 {
         let n = 1;
         let dt = 0;
-        while 1 fuel 40 {
+        let k = 0;
+        while k < 40 fuel 40 {
             let t0 = bb_now();
             bb_run(op, n);
-            dt = bb_now() - t0;
+            dt = wsub(bb_now(), t0);
             if dt >= bb_target {
                 break;
             }
-            n = n * 2;
+            if n < 1099511627776 {
+                n = n * 2;
+            }
+            k = k + 1;
         }
         // keep the lowest ns per call
-        if best == 0 || dt * bestn < best * n {
+        if best == 0 || wmul(dt, bestn) < wmul(best, n) {
             best = dt;
             bestn = n;
         }
@@ -189,6 +214,9 @@ fn bb_time(op: u64) -> u64 {
     put('b'); put('e'); put('n'); put('c'); put('h'); put(' ');
     bb_word(op);
     put(' ');
+    if best == 0 || bestn == 0 || bestn >= 184467440 {
+        bb_die(6);
+    }
     bb_putc(bestn * 100000000000 / best);
     put(' ');
     put_num(best / bestn);
@@ -200,17 +228,15 @@ fn bb_time(op: u64) -> u64 {
 // Inputs and self-checks.
 fn bb_setup() -> u64 {
     bb_seed = 2537;
-    let msk = arena_alloc(64);
     // P = hash_to_G1("P"), Q = k G2.
-    store8(msk, 'P');
-    hash_to_g1(BB_P, msk, 1, h2c_dstpop, 43);
+    hash_to_g1(BB_P, bb_msk, 1, bls_dst_pop, 43);
     bb_rand_raw(BB_K);
     ct_g2_from_affine(BB_PJ, S_G2GEN);
     ct_g2_mul(BB_PJ, BB_PJ, BB_K);
     ct_g2_to_affine(BB_Q, BB_PJ);
     // MinSig key and signature on bb_msg.
     bb_rand_raw(BB_SK);
-    hash_to_g1(BB_H, bufaddr(bb_msg), 64, h2c_dstpop, 43);
+    hash_to_g1(BB_H, bb_msg, 64, bls_dst_pop, 43);
     ct_g1_from_affine(BB_PJ, BB_H);
     ct_g1_mul(BB_PJ, BB_PJ, BB_SK);
     ct_g1_to_affine(BB_T, BB_PJ);
@@ -223,7 +249,7 @@ fn bb_setup() -> u64 {
         bb_die(1);
     }
     bb_lt = bls_pk_lines(BB_PK);
-    if minsig_verify_msg(BB_SIG, BB_PK, bufaddr(bb_msg), 64) != 1 {
+    if minsig_verify_msg(BB_SIG, BB_PK, bb_msg, 64) != 1 {
         bb_die(2);
     }
     // Field inputs.
@@ -233,36 +259,32 @@ fn bb_setup() -> u64 {
     pairing(BB_Y, BB_P, BB_Q);
     pairing(BB_T, BB_H, BB_Q);
     // EIP-2537: pairing check e(P, Q) e(-P, Q) == 1.
-    bb_pin = arena_alloc(768);
-    bb_out = arena_alloc(512);
     ct_g1_from_affine(BB_PJ, BB_P);
     ep_g1_out(bb_pin, BB_PJ);
     ct_g2_from_affine(BB_PJ, BB_Q);
-    ep_g2_out(bb_pin + 128, BB_PJ);
+    ep_g2_out(bufaddr(bb_pin) + 128, BB_PJ);
     ct_g1_from_affine(BB_PJ, BB_P);
     ct_g1_neg(BB_PJ, BB_PJ);
-    ep_g1_out(bb_pin + 384, BB_PJ);
+    ep_g1_out(bufaddr(bb_pin) + 384, BB_PJ);
     ct_g2_from_affine(BB_PJ, BB_Q);
-    ep_g2_out(bb_pin + 512, BB_PJ);
-    if bls2537_call(15, bb_pin, 768, bb_out) != 32 || load8(bb_out + 31) != 1 {
+    ep_g2_out(bufaddr(bb_pin) + 512, BB_PJ);
+    if bls2537_call(15, bb_pin, 768, bb_out) != 32 || bb_out[31] != 1 {
         bb_die(3);
     }
     // MSM inputs: 128 points P, 2P, ... (Q, 2Q, ...) with random scalars.
-    bb_g1in = arena_alloc(160 * 128);
-    bb_g2in = arena_alloc(288 * 128);
     ct_g1_from_affine(BB_PJ + 10, BB_P);
     ct_g1_copy(BB_PJ, BB_PJ + 10);
     ct_g2_from_affine(BB_PJ + 30, BB_Q);
     ct_g2_copy(BB_PJ + 20, BB_PJ + 30);
     let i = 0;
     while i < 128 fuel 128 {
-        ep_g1_out(bb_g1in + 160 * i, BB_PJ);
-        ep_g2_out(bb_g2in + 288 * i, BB_PJ + 20);
+        ep_g1_out(bufaddr(bb_g1in) + 160 * i, BB_PJ);
+        ep_g2_out(bufaddr(bb_g2in) + 288 * i, BB_PJ + 20);
         let j = 0;
         while j < 32 fuel 32 {
             let b = bb_rand() & 255;
-            store8(bb_g1in + 160 * i + 128 + j, b);
-            store8(bb_g2in + 288 * i + 256 + j, b);
+            bb_g1in[160 * i + 128 + j] = b;
+            bb_g2in[288 * i + 256 + j] = b;
             j = j + 1;
         }
         ct_g1_add(BB_PJ, BB_PJ, BB_PJ + 10);
@@ -273,10 +295,9 @@ fn bb_setup() -> u64 {
         bb_die(4);
     }
     // map_fp2_to_G2 input: the first two coordinates of Q.
-    bb_in = arena_alloc(128);
     i = 0;
     while i < 128 fuel 128 {
-        store8(bb_in + i, load8(bb_g2in + i));
+        bb_in[i] = bb_g2in[i];
         i = i + 1;
     }
     if bls2537_call(17, bb_in, 128, bb_out) != 256 || bls2537_call(16, bb_in, 64, bb_out) != 128 {
@@ -292,9 +313,9 @@ fn main() -> u64 {
     bls2537_init();
     bb_target = 300000000;
     if argc() > 1 {
-        let n1 = argv(1, bb_arg, 0, 16);
+        let n1 = bb_argv(1);
         let k1 = 0;
-        while k1 < n1 fuel 16 {
+        while k1 < n1 && k1 < 16 fuel 16 {
             if bb_arg[k1] == 'q' {
                 bb_target = 50000000;
             }
@@ -311,10 +332,10 @@ fn main() -> u64 {
     bb_msmk[4] = 64;
     bb_mask = 0;
     if argc() > 2 {
-        let n = argv(2, bb_arg, 0, 16);
+        let n = bb_argv(2);
         let k = 0;
-        while k < n fuel 16 {
-            bb_mask = bb_mask * 10 + bb_arg[k] - '0';
+        while k < n && k < 16 fuel 16 {
+            bb_mask = wsub(wadd(wmul(bb_mask, 10), bb_arg[k]), '0');
             k = k + 1;
         }
     }
@@ -328,4 +349,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

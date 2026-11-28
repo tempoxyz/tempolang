@@ -136,8 +136,8 @@ var bj_r_inv: u64;
 var bj_r_sqrt: u64;
 var bj_r_pm34: u64;
 var bj_cpu: [u8; 16];
-// The address of fe (bls12381_fp.tl's bfp_fe_at + 8, checked by bj_init).
-var bj_fe: u64;
+// The address of fe (bj_init).
+@range(0x7fffffffffff) var bj_fe: u64;
 // The running sum's registers t0..t6 (renamed by each reduction row) and
 // the six registers of a conditional subtraction.
 var bj_t: [u64; 8];
@@ -158,6 +158,7 @@ var bj_r_mladd: u64;
 var bj_f_mldbl: u64;
 var bj_f_mladd: u64;
 
+@trusted("stores one byte at bj_pos in the JIT page bj_code (the BJ_PAGE-byte page bj_init maps); bj_pos is that page's fill counter, @capacity(BJ_PAGE, trusted)")
 fn bj_b(x: u64) -> u64 {
     store8(bj_code + bj_pos, x & 255);
     bj_pos = bj_pos + 1;
@@ -419,7 +420,7 @@ fn bj_mont(np: u64, ar: u64, ad: u64, br: u64, bd: u64, cr: u64, cd: u64, er: u6
         bj_ld(BJ_RDX, br, bd + 8 * i);
         bj_chain(ar, ad);
         if np == 2 {
-            bj_ld(BJ_RDX, er, ed + 8 * i);
+            bj_ld(BJ_RDX, er, wadd(ed, 8 * i));
             bj_chain(cr, cd);
         }
         bj_redrow();
@@ -707,6 +708,7 @@ fn bj_pa(k: u64, sz: u64, i: u64) -> u64 {
     return BJ_PK * k + sz * i;
 }
 
+@pre(sz <= BJ_E12 && i < 64)
 fn bj_tt(sz: u64, i: u64) -> u64 {
     return BJ_TK + BJ_ST + sz * i;
 }
@@ -1003,7 +1005,7 @@ fn bj_fop(lvl: u64, op: u64, d: u64, a: u64, b: u64) -> u64 {
         if op == 2 { return bj_c3(bj_r_fp2sub, d, a, b); }
         if op == 3 { return bj_c3(bj_r_fp2sqr, d, a, 0); }
         bj_c3(bj_r_mul, d, a, b3);
-        bj_c3(bj_r_mul, d + BJ_E1, a + BJ_E1, b3);
+        bj_c3(bj_r_mul, wadd(d, BJ_E1), wadd(a, BJ_E1), b3);
         return bj_c3(bj_r_fp2xi, d, d, 0);
     }
     if op == 4 {
@@ -1132,6 +1134,9 @@ fn bj_gen_rpdbl(lvl: u64) -> u64 {
 var bj_ex: [u64; 6];
 
 fn bj_ebit(i: u64) -> u64 {
+    if i >= 384 {
+        return 0;
+    }
     return (bj_ex[i / 64] >> (i % 64)) & 1;
 }
 
@@ -1151,12 +1156,14 @@ fn bj_gen_rpow() -> u64 {
         k = k + 1;
     }
     let top = 383;
-    while bj_ebit(top) == 0 fuel 384 {
+    while top > 0 && bj_ebit(top) == 0 fuel 384 {
         top = top - 1;
     }
     let i = top + 1;
     let started = 0;
-    while i > 0 fuel 400 {
+    let n = 0;
+    while i > 0 && n < 400 fuel 400 {
+        n = n + 1;
         if bj_ebit(i - 1) == 0 {
             bj_c3(bj_r_sqrl, acc, acc, 0);
             i = i - 1;
@@ -1165,18 +1172,22 @@ fn bj_gen_rpow() -> u64 {
             if i > 5 {
                 j = i - 5;
             }
-            while bj_ebit(j) == 0 fuel 5 {
+            let c = 0;
+            while c < 5 && j < i && bj_ebit(j) == 0 fuel 5 {
                 j = j + 1;
+                c = c + 1;
             }
             let v = 0;
             let b = i;
-            while b > j fuel 5 {
-                v = v * 2 + bj_ebit(b - 1);
+            c = 0;
+            while c < 5 && b > j fuel 5 {
+                v = ((v * 2) | bj_ebit(b - 1)) & 31;
                 b = b - 1;
+                c = c + 1;
             }
             if started == 1 {
                 let s = 0;
-                while s < i - j fuel 5 {
+                while s < 5 && j + s < i fuel 5 {
                     bj_c3(bj_r_sqrl, acc, acc, 0);
                     s = s + 1;
                 }
@@ -1213,7 +1224,7 @@ fn bj_setex(kind: u64) -> u64 {
     }
     bj_ex[5] = bj_ex[5] >> 2;
     if kind == 2 {
-        bj_ex[0] = bj_ex[0] - 1;
+        bj_ex[0] = wsub(bj_ex[0], 1);
     }
     return 0;
 }
@@ -1995,6 +2006,13 @@ fn bj_entry(n: u64, r: u64) -> u64 {
     return f;
 }
 
+// bj_code's BJ_PAGE bytes become read+exec (prot 5) or read+write (3).
+@trusted("mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap")
+fn bj_prot(prot: u64) -> u64 {
+    mprotect(bj_code, BJ_PAGE, prot);
+    return 0;
+}
+
 // cpuid leaf 7's ebx (0 when the CPU has no leaf 7), through a probe
 // written at the page start: f(leaf, out) stores eax ebx ecx edx at out.
 fn bj_cpuid7_ebx() -> u64 {
@@ -2023,14 +2041,14 @@ fn bj_cpuid7_ebx() -> u64 {
     bj_b(0x0c);
     bj_b(0x5b);
     bj_b(0xc3);
-    mprotect(bj_code, BJ_PAGE, 5);
-    call2(bj_code, 0, p);
+    bj_prot(5);
+    rt_call2(bj_code, 0, p);
     let r = 0;
-    if load8(p) >= 7 || load8(p + 1) != 0 {
-        call2(bj_code, 7, p);
-        r = load8(p + 4) | (load8(p + 5) << 8) | (load8(p + 6) << 16) | (load8(p + 7) << 24);
+    if bj_cpu[0] >= 7 || bj_cpu[1] != 0 {
+        rt_call2(bj_code, 7, p);
+        r = bj_cpu[4] | (bj_cpu[5] << 8) | (bj_cpu[6] << 16) | (bj_cpu[7] << 24);
     }
-    mprotect(bj_code, BJ_PAGE, 3);
+    bj_prot(3);
     return r;
 }
 
@@ -2079,46 +2097,54 @@ fn bj_jm() -> u64 {
     jm_mark(bj_r_x2);
     jm_mark(bj_r_mldbl);
     jm_mark(bj_r_mladd);
-    jm_mark(bj_f_mul - bj_code);
-    jm_mark(bj_f_sqr - bj_code);
-    jm_mark(bj_f_mul2 - bj_code);
-    jm_mark(bj_f_add - bj_code);
-    jm_mark(bj_f_sub - bj_code);
-    jm_mark(bj_f_addnr - bj_code);
-    jm_mark(bj_f_fp2mul - bj_code);
-    jm_mark(bj_f_fp2sqr - bj_code);
-    jm_mark(bj_f_fp6mul - bj_code);
-    jm_mark(bj_f_fp12mul - bj_code);
-    jm_mark(bj_f_fp12sqr - bj_code);
-    jm_mark(bj_f_cycsqr - bj_code);
-    jm_mark(bj_f_mulline - bj_code);
-    jm_mark(bj_f_g1add - bj_code);
-    jm_mark(bj_f_g1dbl - bj_code);
-    jm_mark(bj_f_g2add - bj_code);
-    jm_mark(bj_f_g2dbl - bj_code);
-    jm_mark(bj_f_inv - bj_code);
-    jm_mark(bj_f_sqrt - bj_code);
-    jm_mark(bj_f_pm34 - bj_code);
-    jm_mark(bj_f_x2 - bj_code);
-    jm_mark(bj_f_mldbl - bj_code);
-    jm_mark(bj_f_mladd - bj_code);
+    jm_mark(wsub(bj_f_mul, bj_code));
+    jm_mark(wsub(bj_f_sqr, bj_code));
+    jm_mark(wsub(bj_f_mul2, bj_code));
+    jm_mark(wsub(bj_f_add, bj_code));
+    jm_mark(wsub(bj_f_sub, bj_code));
+    jm_mark(wsub(bj_f_addnr, bj_code));
+    jm_mark(wsub(bj_f_fp2mul, bj_code));
+    jm_mark(wsub(bj_f_fp2sqr, bj_code));
+    jm_mark(wsub(bj_f_fp6mul, bj_code));
+    jm_mark(wsub(bj_f_fp12mul, bj_code));
+    jm_mark(wsub(bj_f_fp12sqr, bj_code));
+    jm_mark(wsub(bj_f_cycsqr, bj_code));
+    jm_mark(wsub(bj_f_mulline, bj_code));
+    jm_mark(wsub(bj_f_g1add, bj_code));
+    jm_mark(wsub(bj_f_g1dbl, bj_code));
+    jm_mark(wsub(bj_f_g2add, bj_code));
+    jm_mark(wsub(bj_f_g2dbl, bj_code));
+    jm_mark(wsub(bj_f_inv, bj_code));
+    jm_mark(wsub(bj_f_sqrt, bj_code));
+    jm_mark(wsub(bj_f_pm34, bj_code));
+    jm_mark(wsub(bj_f_x2, bj_code));
+    jm_mark(wsub(bj_f_mldbl, bj_code));
+    jm_mark(wsub(bj_f_mladd, bj_code));
     jm_mark(bj_r_j2dbl);
     jm_mark(bj_r_j2madd);
     jm_mark(bj_r_xq);
-    jm_mark(bj_f_xq - bj_code);
+    jm_mark(wsub(bj_f_xq, bj_code));
     jm_mark(bj_r_hjdbl1);
     jm_mark(bj_r_hjdbl2);
     jm_mark(bj_r_hjadd1);
     jm_mark(bj_r_hjadd2);
     jm_mark(bj_r_hmul1);
     jm_mark(bj_r_hmul2);
-    jm_mark(bj_f_hmul1 - bj_code);
-    jm_mark(bj_f_hmul2 - bj_code);
+    jm_mark(wsub(bj_f_hmul1, bj_code));
+    jm_mark(wsub(bj_f_hmul2, bj_code));
     jm_mark(bj_r_lk1);
     jm_mark(bj_r_lk2);
-    jm_mark(bj_f_lk1 - bj_code);
-    jm_mark(bj_f_lk2 - bj_code);
+    jm_mark(wsub(bj_f_lk1, bj_code));
+    jm_mark(wsub(bj_f_lk2, bj_code));
+    if bj_code >= 0x800000000000 || bj_pos > 0xffffffff {
+        return 0;
+    }
     return jm_page(bj_code, bj_pos, bufaddr(bj_jm_names));
+}
+
+// The address of the global array a names.
+fn bj_addrof(a: u64) -> u64 {
+    return a;
 }
 
 // Writes the page once when the CPU has BMI2 (leaf 7 ebx bit 8) and ADX
@@ -2128,20 +2154,13 @@ fn bj_jm() -> u64 {
         return bj_on;
     }
     bj_tried = 1;
-    // fe's address: bfp_fe_at + 8 when the compiler laid them out in
-    // declaration order; check both ends of fe through it, else stay off.
-    bj_fe = bufaddr(bfp_fe_at) + 8;
-    let k0 = fe[0];
-    let k1 = fe[98303];
-    fe[0] = 0x5a5a1234;
-    fe[98303] = 0xa5a54321;
-    let ok = load64(bj_fe) == 0x5a5a1234 && load64(bj_fe + 98303 * 8) == 0xa5a54321;
-    fe[0] = k0;
-    fe[98303] = k1;
-    if ok == 0 {
+    // fe's address (a global array's name passes its address).
+    let fa = bj_addrof(fe);
+    if fa >= 0x7fffffffff00 {
         return 0;
     }
-    bj_code = mmap(BJ_PAGE);
+    bj_fe = fa;
+    bj_code = rt_mmap(BJ_PAGE);
     let b7 = bj_cpuid7_ebx();
     if ((b7 >> 8) & 1) == 0 || ((b7 >> 19) & 1) == 0 {
         return 0;
@@ -2229,7 +2248,7 @@ fn bj_jm() -> u64 {
     if jm_on() == 1 {
         bj_jm();
     }
-    mprotect(bj_code, BJ_PAGE, 5);
+    bj_prot(5);
     bj_on = 1;
     return 1;
 }
@@ -2533,13 +2552,12 @@ fn ct_g2_dbl(d: u64, p: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < NSLOT && a < NSLOT)
 fn ct_fp_inv(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
         // ct-trusted: this file's straight-line kernel (no branches, cmov)
-        call2(bj_f_inv, d, a);
+        rt_call2(bj_f_inv, d, a);
         j = j + 1;
     }
     while j < 1 fuel 1 {
@@ -2551,13 +2569,12 @@ fn ct_fp_inv(d: u64, a: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < NSLOT && a < NSLOT)
 fn ct_fp_sqrt_cand(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
         // ct-trusted: this file's straight-line kernel (no branches, cmov)
-        call2(bj_f_sqrt, d, a);
+        rt_call2(bj_f_sqrt, d, a);
         j = j + 1;
     }
     while j < 1 fuel 1 {
@@ -2570,20 +2587,19 @@ fn ct_fp_sqrt_cand(d: u64, a: u64) -> u64 {
 // fp_pow_pub (bls12381_fp.tl's fp_pow_pub_tl) for the three exponents with
 // generated chains: p - 2, (p + 1) / 4 and (p - 3) / 4.
 @slots(fe, d, a, e)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < NSLOT && a < NSLOT && e < NSLOT)
 fn fp_pow_pub(d: u64, a: u64, e: u64) -> u64 {
     if bj_on == 1 {
         if e == K_PM2 {
-            call2(bj_f_inv, d, a);
+            rt_call2(bj_f_inv, d, a);
             return 0;
         }
         if e == K_SQ {
-            call2(bj_f_sqrt, d, a);
+            rt_call2(bj_f_sqrt, d, a);
             return 0;
         }
         if e == S_PM34 {
-            call2(bj_f_pm34, d, a);
+            rt_call2(bj_f_pm34, d, a);
             return 0;
         }
     }
@@ -2596,9 +2612,10 @@ fn fp_pow_pub(d: u64, a: u64, e: u64) -> u64 {
 // form; returns 0 when an addition met acc = +-a (x_a Z^2 == X), else 1.
 // Temps t..t+6 for the tl0 body. Public inputs.
 @slots(fe, d, a, t)
+@pre(d < BFP_NS4 && a < BFP_NS3 && t < BFP_NS7)
 fn g1_mul_x2_jac(d: u64, a: u64, t: u64) -> u64 {
     if bj_on == 1 {
-        call2(bj_f_x2, d, a);
+        rt_call2(bj_f_x2, d, a);
         return fe[(d + 3) * NL] == 0;
     }
     return g1_mul_x2_jac_tl(d, a, t);
@@ -2608,18 +2625,20 @@ fn g1_mul_x2_jac(d: u64, a: u64, t: u64) -> u64 {
 // The Miller loop's steps with the line at P (bls12381_pairing.tl's
 // ml_dbl_tl, ml_add_tl).
 @slots(fe, t, l, p)
+@pre(t < BFP_NS6 && l < BFP_NS12 && p < BFP_NS2)
 fn ml_dbl(t: u64, l: u64, p: u64) -> u64 {
     if bj_on == 1 {
-        call2(bj_f_mldbl, t, l | (p << 16));
+        rt_call2(bj_f_mldbl, t, l | (p << 16));
         return 0;
     }
     return ml_dbl_tl(t, l, p);
 }
 
 @slots(fe, t, l, q, p)
+@pre(t < BFP_NS6 && l < BFP_NS12 && q < BFP_NS4 && p < BFP_NS2)
 fn ml_add(t: u64, l: u64, q: u64, p: u64) -> u64 {
     if bj_on == 1 {
-        call2(bj_f_mladd, t, l | (q << 16) | (p << 32));
+        rt_call2(bj_f_mladd, t, l | (q << 16) | (p << 32));
         return 0;
     }
     return ml_add_tl(t, l, q, p);
@@ -2771,9 +2790,10 @@ fn bj_gen_g2sg() -> u64 {
 // 1. Temps t..t+13 for the tl0 body; slot d + 6 holds the kernel's counter.
 // Public inputs.
 @slots(fe, d, a, t)
+@pre(d < BFP_NS7 && a < BFP_NS6 && t < BFP_NS14)
 fn g2_mul_absx_jac(d: u64, a: u64, t: u64) -> u64 {
     if bj_on == 1 {
-        call2(bj_f_xq, d, a);
+        rt_call2(bj_f_xq, d, a);
         return fe[(d + 6) * NL] == 0;
     }
     return g2_mul_absx_jac_tl(d, a, t);
@@ -2921,7 +2941,7 @@ fn bj_gen_rhjadd(lvl: u64) -> u64 {
     bj_ld(BJ_RDX, BJ_RSP, BJ_SD);
     bj_ld(BJ_RAX, BJ_RDX, z1);
     let i = 1;
-    while i < 6 * lvl fuel 11 {
+    while i < 6 * lvl && i < 12 fuel 11 {
         bj_alum(BJ_OR, BJ_RAX, BJ_RDX, z1 + 8 * i);
         i = i + 1;
     }
@@ -2956,7 +2976,7 @@ fn bj_gen_rhmul(lvl: u64, k: u64) -> u64 {
         add = bj_r_hjadd2;
     }
     let i = 63;
-    while ((k >> i) & 1) == 0 fuel 64 {
+    while i > 0 && ((k >> i) & 1) == 0 fuel 64 {
         i = i - 1;
     }
     while i > 0 fuel 64 {
@@ -2988,14 +3008,13 @@ fn bj_init_h2c() -> u64 {
 // count of exceptional additions in limb 0 of slot d + 3 lvl; returns 1
 // when there were none (bls12381_h2c.tl's h2c_mul_jac_tl). Public inputs.
 @slots(fe, d, b)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(lvl >= 1 && lvl <= 2 && d < BFP_NS7 && b < BFP_NS6)
 fn h2c_mul_jac(lvl: u64, d: u64, b: u64) -> u64 {
     if bj_on == 1 {
         if lvl == 1 {
-            call2(bj_f_hmul1, d, b);
+            rt_call2(bj_f_hmul1, d, b);
         } else {
-            call2(bj_f_hmul2, d, b);
+            rt_call2(bj_f_hmul2, d, b);
         }
         return fe[(d + 3 * lvl) * NL] == 0;
     }
@@ -3128,4 +3147,3 @@ fn ct_g2_lookup(d: u64, t: u64, b: u64) -> u64 {
     }
     return 0;
 }
-@legacy;
