@@ -44,6 +44,15 @@
 //     @effect(name) @grant(name)  effect capabilities (90), in effects.tl
 //     @after(A)       every call comes after A on every path (132, 134),
 //                     in after.tl
+//     @ensures(C) @modifies(g, ...)  two-state specs (130, 131, 134), in
+//                     ensures.tl: C proven at every return and assumed by
+//                     callers after the call; the stores of the function
+//                     and its callees kept to the listed globals.
+//                     es_check (before the walks) checks the clauses
+//                     (134) and @modifies (131); the walk calls es_enter,
+//                     es_assigned at each store, es_call_pre and
+//                     es_call_post around each call, and es_ret at each
+//                     return (130)
 //     @roots          a dispatcher (an RPC method switch, a block pipeline
 //                     driver): every function it calls directly is a root,
 //                     and a root must carry @bound(N) or be @roots itself

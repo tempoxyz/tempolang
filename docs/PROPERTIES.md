@@ -43,6 +43,7 @@ it does not build. Nothing here is a runtime assertion.
 | `@capacity(N, policy)` | tl0 | fill counter bound and full policy | capck.tl |
 | `@total`, `@bound(N)`, `@must`, `@roots` | tl0 | no trap, cost bound, result used, every root bounded | safety.tl |
 | `@effect(e)`, `@grant(e)` | tl0 | only granted callers reach e | effects.tl (90) |
+| `@ensures(C)`, `@modifies(g, ...)` | tl0 | postcondition with `old(x)`, frame over the call graph | ensures.tl (130, 131) |
 
 Missing, and added by this page: two-state postconditions (`old`), frame
 conditions, two-state (step) invariants, read-set and path properties,
@@ -50,7 +51,8 @@ and refinement against a reference model.
 
 Status: ledger `ensures`/`old`/`when`/`modifies`, `read(x)` and step
 invariants are implemented (ARCHITECTURE.md, tl-ledger, Properties), and tl0
-`@after` (132, 134, tl0c/after.tl); the rest is design.
+`@after` (132, 134, tl0c/after.tl) and `@ensures`/`@modifies` (130, 131,
+134, tl0c/ensures.tl); the rest is design.
 
 ## Ledger properties
 
@@ -206,22 +208,54 @@ the generated code is unchanged; the gen0 regeneration check guards that.
 
 ### `@ensures` and `@modifies`
 
+Implemented in src-tl/tl0c/ensures.tl, hooked into safety.tl's walk:
+
 ```
-@ensures(result <= old(n) && sx_n >= old(sx_n))
-@modifies(sx_n, sx_tab)
-fn sx_insert(n: u64) -> u64 { ... }
+@ensures(np_lg_mw == 0 && np_lg_rw == 0)
+fn np_lg_mint(...) -> u64 { ... }
+
+@ensures(count == old(count) + 1 && result <= 1)
+@modifies(count, tab)
+fn push(v: u64) -> u64 { ... }
 ```
 
-`@pre` is tl0's `@requires` (the name stays). `@ensures(C)`: at every
-`return`, C holds, where `result` is the returned value and `old(g)` a
-parameter or global at entry; safety.tl proves it with the same interval
-and relational facts it uses for `@pre` at call sites, and callers
-assume it after the call (error 130). `@modifies(g, ...)`: the function
-and everything it calls store no other global; checked against the
-per-function write summaries safety.tl already computes for
-`@capacity` (error 131). A caller's facts about every global outside a
-callee's `@modifies` survive the call, which makes guards on globals
-outlive calls without the span analysis.
+`@pre(...)` is tl0's precondition (the name stays). `@ensures(C)`: C is
+conjuncts `a op b` joined by `&&`, op one of `< <= > >= == !=`, each side
+one term: `result` (the returned value), a parameter (its value on entry), a
+scalar global (its value at the return), a number or const, or `old(x)`,
+`old(x) + K` or `old(x) - K` (x a parameter or scalar global on entry, K
+a number or const).
+
+- What is proven: C at every `return` and at a fall off the end, from the
+  walk's interval and relation facts (error 130, naming the clause). A
+  global nothing stored keeps `g == old(g)`; while every store to g is
+  `g = g + e;`, `g >= old(g)` holds (`g = g - e;`: `g <= old(g)`), and with
+  e a number or const the exact change is kept (`g == old(g) + 1` after one
+  `g = g + 1;`). Every function's clause is checked, `@trusted` and
+  `@legacy` ones included.
+- What callers assume: after the call, the result and the named globals
+  are narrowed to the clause, a relation between a global and an argument
+  is kept, and a global the clause keeps (`g == old(g)`) keeps the
+  caller's facts across the call.
+- `@modifies(g, ...)`: the function and everything it calls store no global
+  outside the list: a scalar assigned, an array or struct global stored
+  through an index or field, or a non-scalar global whose address is taken
+  (`bufaddr(g)`, or g passed bare). A store outside the list, or a
+  `call2` (unknown callee), is 131 at the store, naming the global and the
+  function it is in. A `@span` parameter's bytes are the caller's and are not
+  part of the frame.
+- 134 at the attribute: a term that is none of the above, `old()` of
+  anything else, `result` in a function without a return type, or a
+  `@modifies` name that is no global. `tlc check0` prints `ensures fns N
+  returns M calls K` and `modifies fns N reached M` when a program uses them.
+
+Tests: tests/safety/ok_ensures, ok_ensures_delta and
+reject_{ensures_path,ensures_old,ensures_delta,ensures_term,modifies,modifies_addr},
+tests/tl0/ensures and ensures_reject. On the node: np_lg_init
+(`np_lg_kn == 0`, and a `@modifies` of the glue state it sets) and np_lg_mint
+in node/pc_tip20.tl, and rpc_pool.tl's pl_free_slot, pl_put and pl_remove
+counters; bugrev/lg_mint_rw_owed (130) and bugrev/lg_init_hidden_store
+(131) put plausible bugs back into them.
 
 ### Path properties over the call graph
 
@@ -292,7 +326,7 @@ tl0c reserves 130 to 139 for properties:
 | 131 | `@modifies`: a store, or a callee's store, outside the list |
 | 132 | `@after(A)`: a call not preceded by A on some path |
 | 133 | `@not_after(A)`: a call reachable after A |
-| 134 | a malformed property (unknown function, `old` outside a postcondition) |
+| 134 | a malformed property (unknown function, a bad `@ensures` term, `old` of something other than a parameter or scalar global, a `@modifies` name that is no global) |
 | 135 | `@refines`: the function and the spec op differ |
 
 ## Bug classes and bugrev

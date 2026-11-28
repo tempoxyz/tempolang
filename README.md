@@ -24,9 +24,9 @@ flowchart LR
 
 - **tl-ledger**: the ledger language. Its checker proves no overflow, preserved
   invariants (such as conservation of supply) and atomic reverts. It has an
-  interpreter and a native x86-64 backend. (Two-state specs, ensures and
-  modifies clauses, were in the deleted Rust checker only; check.tl does not
-  have them yet.)
+  interpreter and a native x86-64 backend. Two-state specs: an op's ensures
+  (with old) and modifies clauses are proven by check.tl, and tl0 functions
+  state @ensures and @modifies, checked by tl0c (docs/PROPERTIES.md).
 - **TIP-20**: [examples/tip20.tl](examples/tip20.tl) holds the full token surface and
   [examples/tip20_core.tl](examples/tip20_core.tl) the core ledger.
 - **Self-hosted compiler**: tlc's lexer, parser, checker, prover, interpreter,
