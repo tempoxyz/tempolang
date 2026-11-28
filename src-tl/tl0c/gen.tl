@@ -1602,7 +1602,9 @@ var t0_open_at: u64;
 
 // rax = rax op rcx.
 @total fn gen_op(op: u64) -> u64 {
-    if op == P_PLUS {
+    if op == P_PLUS && t0_nc {
+        asm_add_rax_rcx();
+    } else if op == P_PLUS {
         asm_add_checked(t0_g_trap);
     } else if op == P_MINUS {
         asm_sub_checked(t0_g_trap);
@@ -1753,10 +1755,24 @@ var t0_open_at: u64;
     return 99;
 }
 
+// Proven sums (tl0c/safety.tl, sf_pv_final): 1 while the + being emitted
+// is one the checker proved cannot carry, so its jb trap is left out.
+var t0_nc: u64;
+
+// Whether the + at token t was proven not to carry (sf_pvs 4).
+@total fn t0_pv(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        return 0;
+    }
+    return sf_pvs[t] == 4;
+}
+
 // After rax op= operand: the trap check or the comparison's setcc.
 @total fn t0_op_tail(op: u64) -> u64 {
     if op == P_PLUS || op == P_MINUS {
-        asm_jcc(CC_B, t0_g_trap);
+        if op == P_MINUS || t0_nc == 0 {
+            asm_jcc(CC_B, t0_g_trap);
+        }
         return 0;
     }
     let cc = t0_op_cc(op);
@@ -2271,6 +2287,8 @@ var r2_op: u64;
 var r2_k2: u64;
 var r2_v2: u64;
 var r2_end: u64;
+// The token of r2_op.
+var r2_ot: u64;
 
 // Whether token t is a lone number, const or local (sa_k, sa_v as
 // t0_simple_at sets them), whatever follows it.
@@ -2369,6 +2387,7 @@ var r2_end: u64;
         return 0;
     }
     r2_op = op;
+    r2_ot = t + 1;
     r2_end = e;
     return 1;
 }
@@ -2435,7 +2454,7 @@ var r2_end: u64;
         asm_mov_imm(RDX, v);
         asm_b3(0x48, t0_op_rm(op), 0xca);
     }
-    if op == P_PLUS || op == P_MINUS {
+    if op == P_MINUS || (op == P_PLUS && t0_pv(r2_ot) == 0) {
         asm_jcc(CC_B, t0_g_trap);
     }
     tp = r2_end;
@@ -2707,7 +2726,9 @@ var r2_end: u64;
                     t0_loc_mul(ld - 1);
                 } else if comm {
                     t0_loc_op(rm, ld - 1);
+                    t0_nc = op == P_PLUS && t0_pv(ot);
                     t0_op_tail(op);
+                    t0_nc = 0;
                 } else if cc != 99 {
                     // cmp rax, the local: the operands swapped.
                     t0_loc_op(rm, ld - 1);
@@ -2724,12 +2745,16 @@ var r2_end: u64;
                 t0_ub_fin(op, lu, ru, 0);
             } else if sk == 0 && t0_rhs2(lv) {
                 t0_gen_rhs2();
+                t0_nc = op == P_PLUS && t0_pv(ot);
                 gen_op(op);
+                t0_nc = 0;
             } else if sk == 1 && op == P_PCT && t0_div_test(r_sym, min) {
                 // x % d == 0 or != 0: tp is past the 0
             } else if sk != 0 {
                 let v = r_sym;
+                t0_nc = op == P_PLUS && t0_pv(ot);
                 t0_gen_op_simple(op, sk, v, lu);
+                t0_nc = 0;
                 t0_adv();
                 if sk == 1 {
                     t0_ub_fin(op, lu, v, 1);
@@ -2741,7 +2766,9 @@ var r2_end: u64;
                 gen_value(gen_expr(dep - 1, lv + 1));
                 let ru = t0_ub_get();
                 asm_bin_operands();
+                t0_nc = op == P_PLUS && t0_pv(ot);
                 gen_op(op);
+                t0_nc = 0;
                 t0_ub_fin(op, lu, ru, 0);
             }
         }
@@ -4615,7 +4642,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         want_p(P_SEMI);
         t0_loc_rmw(rmw, d, 0);
     }
-    if op == P_PLUS || op == P_MINUS {
+    if op == P_MINUS || (op == P_PLUS && t0_pv(p + 1) == 0) {
         asm_jcc(CC_B, t0_g_trap);
     }
     return 1;

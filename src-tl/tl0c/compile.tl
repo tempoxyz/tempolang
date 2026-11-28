@@ -14,10 +14,12 @@ fn tl0c_main() -> u64 {
     t0_scope();
     decls();
     en_post();
-    gen_program();
-    // The attribute checks (tl0c/safety.tl), on a program pass 2 accepted.
-    // Units and sealed types (tl0c/units.tl) run from its sf_passes.
+    // The attribute checks (tl0c/safety.tl) first: units and sealed types
+    // (tl0c/units.tl) run from its sf_passes, and the sums they prove
+    // cannot carry (sf_pv_final) are compiled without their jb trap.
     sf_check();
+    sf_pv_final();
+    gen_program();
     if asm_len > ELF_CODE_CAP {
         t0_lim(12);
     }
@@ -48,8 +50,9 @@ fn tl0c_syms() -> u64 {
     t0_scope();
     decls();
     en_post();
-    gen_program();
     sf_check();
+    sf_pv_final();
+    gen_program();
     t0_sym_line(0, 0);
     let i = 0;
     while i < n_fl fuel MAX_FN {
@@ -64,6 +67,24 @@ fn tl0c_syms() -> u64 {
         t0_sym_line(asm_label_pos[lb], s + 1);
         i = i + 1;
     }
+    flush();
+    return 0;
+}
+
+// tl0c_sums: the same checks, then which sums compile without their carry
+// check (safety.tl sf_pv_report) instead of the ELF.
+fn tl0c_sums() -> u64 {
+    read_all();
+    asm_reset();
+    lx_init();
+    t0_lex();
+    t0_enum();
+    t0_scope();
+    decls();
+    en_post();
+    sf_check();
+    sf_pv_final();
+    sf_pv_report();
     flush();
     return 0;
 }

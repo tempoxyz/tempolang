@@ -15,6 +15,9 @@
 //                          its static x86-64 ELF on stdout
 //   tlc build0 syms        the same program's function addresses, one
 //                          "<hex address> <name>" line each
+//   tlc build0 sums        per function, its + sums the checker proved
+//                          cannot carry (compiled without the jb trap)
+//                          and the rest
 //   tlc check0             the same program's safety report (tl0c/safety.tl:
 //                          cost bounds, trap sites, allocation in run)
 //   tlc meter0             one tl0 file's function lines checked, @trusted
@@ -1414,6 +1417,11 @@ fn tlc_syms_arg(a: u64) -> u64 {
     return load8(a) == 's' && load8(a + 1) == 'y' && load8(a + 2) == 'm' && load8(a + 3) == 's' && load8(a + 4) == 0;
 }
 
+// 1 if argument string a is "sums" (tlc build0 sums: tl0c_sums).
+fn tlc_sums_arg(a: u64) -> u64 {
+    return load8(a) == 's' && load8(a + 1) == 'u' && load8(a + 2) == 'm' && load8(a + 3) == 's' && load8(a + 4) == 0;
+}
+
 // 1 if argument string a is "cost".
 fn tlc_cost_cmd(a: u64) -> u64 {
     return load8(a) == 'c' && load8(a + 1) == 'o' && load8(a + 2) == 's' && load8(a + 3) == 't' && load8(a + 4) == 0;
@@ -1430,6 +1438,9 @@ fn main() -> u64 {
     }
     if tlc_is(cmd, TS_C_BUILD0) && argc() == 3 && tlc_syms_arg(sys_argv(2)) {
         return tl0c_syms();
+    }
+    if tlc_is(cmd, TS_C_BUILD0) && argc() == 3 && tlc_sums_arg(sys_argv(2)) {
+        return tl0c_sums();
     }
     if sf_is_check0(cmd) && argc() == 2 {
         return tl0c_check0();
