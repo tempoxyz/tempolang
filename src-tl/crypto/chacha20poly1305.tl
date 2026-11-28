@@ -15,6 +15,25 @@
 //   cp_chacha20(key, nonce, counter, src, n, dst)  RFC 8439 2.4 stream
 //   cp_block(key, nonce, counter, dst)             one 64-byte block
 //   cp_poly1305(key, msg, n, dst)                  RFC 8439 2.5 MAC
+// Incremental (a record sealed or opened in parts while it is sent or
+// read; the same bytes as cp_seal / cp_open), the operation's state in
+// CP_ST bytes at st that the caller owns, so any number of operations may
+// be in flight at once (the module's globals only carry state within one
+// call):
+//   cp_aead_begin(st, key, nonce, aad, aad_n)   start a seal or an open
+//   cp_seal_part(st, pt, n, out) -> n           out[0..n] = ciphertext
+//   cp_open_part(st, ct, n, out) -> n           out[0..n] = plaintext, NOT
+//       authenticated until cp_open_end says so (ct is MACed first, so
+//       out may equal ct)
+//   cp_seal_end(st, total, tag) -> total + 16   tag[0..16]
+//   cp_open_end(st, total, tag) -> total, or CP_FAIL on a bad tag (the
+//       caller discards every part's output then)
+// Every part but the last is a multiple of 64 bytes (use multiples of 4096,
+// the generated kernels' group sizes all divide it); total is the sum of
+// the parts. A part after a part that was not a multiple of 64, or an end
+// whose total differs, returns CP_FAIL, and so does everything after it.
+// The JIT mode (cp_use_jit / cp_use_generic) may not change while an
+// operation is in flight.
 // Words are u64 holding 32-bit values (additions masked to 32 bits);
 // Poly1305 runs on five 26-bit limbs (no 64x64 multiply needed: products
 // stay below 2^60). Every ct_ function passes ctlint: no branches, loop
@@ -47,6 +66,21 @@ var cp_jks: [u8; 256];
 var cp_jz: [u8; 256];
 var cp_jpc: [u8; 64];
 var cp_jpb: [u8; 16];
+
+// The incremental state (cp_aead_begin): the ChaCha20 state, the one-time
+// key, both Poly1305 forms (26-bit limbs, and cp_jpc's h0 h1 h2 r0 r1 s1:
+// its bytes 0..48), the bytes done, the aad's length and a flag set by a
+// misused part or an end.
+const CP_ST = 352;
+const CP_S_IN = 0;
+const CP_S_OTK = 128;
+const CP_S_H = 160;
+const CP_S_R = 200;
+const CP_S_PADS = 240;
+const CP_S_JPC = 272;
+const CP_S_POS = 320;
+const CP_S_AADN = 328;
+const CP_S_BAD = 336;
 
 // ChaCha20 state from key (32 bytes), counter and nonce (12 bytes).
 // ct-public: key nonce ctr
@@ -565,6 +599,13 @@ fn cp_aead_tag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
     ct_cp_poly_init(bufaddr(cp_otk));
     cp_poly_feed(aad, aad_n, 0);
     cp_poly_feed(ct, n, 0);
+    return ct_cp_lenfin(aad_n, n);
+}
+
+// The AEAD's length block (aad_n, n) into the tl0 Poly1305, then the tag
+// into cp_tag.
+// ct-public: aad_n n
+fn ct_cp_lenfin(aad_n: u64, n: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
         cp_pb[k] = (aad_n >> (8 * k)) & 255;
@@ -611,6 +652,15 @@ fn cp_jfeed(a: u64, n: u64) -> u64 {
 // ct-public: aad aad_n ct n
 @span(aad, aad_n, ct, n)
 fn cp_jtag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
+    ct_cp_jpinit();
+    cp_jfeed(aad, aad_n);
+    cp_jfeed(ct, n);
+    return ct_cp_jfin(aad_n, n);
+}
+
+// The generated Poly1305's state in cp_jpc from the one-time key in cp_otk
+// (h = 0, r clamped, s1), and cp_pads for ct_cp_poly_finish.
+fn ct_cp_jpinit() -> u64 {
     let k = bufaddr(cp_otk);
     ct_cp_poly_init(k);
     let c = bufaddr(cp_jpc);
@@ -622,8 +672,14 @@ fn cp_jtag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
     store64(c + 24, r0);
     store64(c + 32, r1);
     store64(c + 40, r1 + (r1 >> 2));
-    cp_jfeed(aad, aad_n);
-    cp_jfeed(ct, n);
+    return 0;
+}
+
+// The length block (aad_n, n) into the generated Poly1305, then the tag
+// into cp_tag.
+// ct-public: aad_n n
+fn ct_cp_jfin(aad_n: u64, n: u64) -> u64 {
+    let c = bufaddr(cp_jpc);
     let pb = bufaddr(cp_jpb);
     store64(pb, aad_n);
     store64(pb + 8, n);
@@ -707,3 +763,220 @@ fn cp_open(key: u64, nonce: u64, aad: u64, aad_n: u64, ct: u64, m: u64, tag: u64
     }
     return m;
 }
+
+// --- incremental seal and open (see the header) ---------------------------
+
+// The Poly1305 of the current operation, from the one-time key in cp_otk.
+// ct-entry
+fn cp_tag_init() -> u64 {
+    if cp_jit_py != 0 {
+        return ct_cp_jpinit();
+    }
+    return ct_cp_poly_init(bufaddr(cp_otk));
+}
+
+// n bytes at a into it, the last partial block zero-padded (pad16).
+// ct-entry
+// ct-public: a n
+@span(a, n)
+fn cp_tag_feed(a: u64, n: u64) -> u64 {
+    if cp_jit_py != 0 {
+        return cp_jfeed(a, n);
+    }
+    return cp_poly_feed(a, n, 0);
+}
+
+// Its length block, then the tag into cp_tag.
+// ct-entry
+// ct-public: aad_n n
+fn cp_tag_fin(aad_n: u64, n: u64) -> u64 {
+    if cp_jit_py != 0 {
+        return ct_cp_jfin(aad_n, n);
+    }
+    return ct_cp_lenfin(aad_n, n);
+}
+
+// The globals an operation carries from one part to the next, into st.
+// ct-public: st
+@span(st, CP_ST)
+fn ct_cp_save(st: u64) -> u64 {
+    let i = 0;
+    while i < 16 fuel 16 {
+        store64(st + CP_S_IN + 8 * i, cp_in[i]);
+        i = i + 1;
+    }
+    let o = bufaddr(cp_otk);
+    let j = 0;
+    while j < 4 fuel 4 {
+        store64(st + CP_S_OTK + 8 * j, load64(o + 8 * j));
+        store64(st + CP_S_PADS + 8 * j, cp_pads[j]);
+        j = j + 1;
+    }
+    let k = 0;
+    while k < 5 fuel 5 {
+        store64(st + CP_S_H + 8 * k, cp_h[k]);
+        store64(st + CP_S_R + 8 * k, cp_r[k]);
+        k = k + 1;
+    }
+    let c = bufaddr(cp_jpc);
+    let q = 0;
+    while q < 6 fuel 6 {
+        store64(st + CP_S_JPC + 8 * q, load64(c + 8 * q));
+        q = q + 1;
+    }
+    return 0;
+}
+
+// ct_cp_save's globals back from st (the masks are the identity on a state
+// ct_cp_save wrote: they keep cp_h and cp_r in their ranges).
+// ct-public: st
+@span(st, CP_ST)
+fn ct_cp_load(st: u64) -> u64 {
+    let i = 0;
+    while i < 16 fuel 16 {
+        cp_in[i] = load64(st + CP_S_IN + 8 * i);
+        i = i + 1;
+    }
+    let o = bufaddr(cp_otk);
+    let j = 0;
+    while j < 4 fuel 4 {
+        store64(o + 8 * j, load64(st + CP_S_OTK + 8 * j));
+        cp_pads[j] = load64(st + CP_S_PADS + 8 * j) & CP_M32;
+        j = j + 1;
+    }
+    let k = 0;
+    while k < 5 fuel 5 {
+        cp_h[k] = load64(st + CP_S_H + 8 * k) & 134217727;
+        cp_r[k] = load64(st + CP_S_R + 8 * k) & CP_M26;
+        k = k + 1;
+    }
+    let c = bufaddr(cp_jpc);
+    let q = 0;
+    while q < 6 fuel 6 {
+        store64(c + 8 * q, load64(st + CP_S_JPC + 8 * q));
+        q = q + 1;
+    }
+    return 0;
+}
+
+// Start a seal or an open (key, nonce, the aad) in st.
+// ct-entry
+// ct-public: st key nonce aad aad_n
+@span(st, CP_ST, key, 32, nonce, 12, aad, aad_n)
+fn cp_aead_begin(st: u64, key: u64, nonce: u64, aad: u64, aad_n: u64) -> u64 {
+    ct_cp_setup(key, nonce, 0);
+    if cp_jit_cc != 0 {
+        ct_cp_jhead();
+    } else {
+        ct_cp_otk();
+    }
+    cp_tag_init();
+    cp_tag_feed(aad, aad_n);
+    ct_cp_save(st);
+    store64(st + CP_S_POS, 0);
+    store64(st + CP_S_AADN, aad_n);
+    store64(st + CP_S_BAD, 0);
+    return 0;
+}
+
+// The bytes st has done when a part may follow (none misused, a multiple
+// of 64), its globals loaded; CP_FAIL (st marked) otherwise.
+// ct-entry
+// ct-public: st
+@span(st, CP_ST)
+fn cp_part_at(st: u64) -> u64 {
+    // ct-declassify: the bytes done so far, a public length
+    let pos = load64(st + CP_S_POS);
+    // ct-declassify: the misuse flag, public
+    let bad = load64(st + CP_S_BAD);
+    if bad != 0 || (pos & 63) != 0 {
+        store64(st + CP_S_BAD, 1);
+        return CP_FAIL;
+    }
+    ct_cp_load(st);
+    return pos;
+}
+
+// ct-entry
+// ct-public: st pt n out
+@span(st, CP_ST, pt, n, out, n)
+fn cp_seal_part(st: u64, pt: u64, n: u64, out: u64) -> u64 {
+    // ct-declassify: cp_part_at's result is the public byte count
+    let pos = cp_part_at(st);
+    if pos == CP_FAIL {
+        return CP_FAIL;
+    }
+    cp_stream(1 + (pos >> 6), pt, n, out);
+    cp_tag_feed(out, n);
+    ct_cp_save(st);
+    store64(st + CP_S_POS, wadd(pos, n));
+    return n;
+}
+
+// ct-entry
+// ct-public: st ct n out
+@span(st, CP_ST, ct, n, out, n)
+fn cp_open_part(st: u64, ct: u64, n: u64, out: u64) -> u64 {
+    // ct-declassify: cp_part_at's result is the public byte count
+    let pos = cp_part_at(st);
+    if pos == CP_FAIL {
+        return CP_FAIL;
+    }
+    cp_tag_feed(ct, n);
+    cp_stream(1 + (pos >> 6), ct, n, out);
+    ct_cp_save(st);
+    store64(st + CP_S_POS, wadd(pos, n));
+    return n;
+}
+
+// The tag of st's operation into cp_tag when it may end with total bytes
+// (1), else 0; either way st takes no more parts.
+// ct-entry
+// ct-public: st total
+@span(st, CP_ST)
+fn cp_end_at(st: u64, total: u64) -> u64 {
+    // ct-declassify: the bytes done so far, a public length
+    let pos = load64(st + CP_S_POS);
+    // ct-declassify: the misuse flag, public
+    let bad = load64(st + CP_S_BAD);
+    // ct-declassify: the aad's length, public
+    let aad_n = load64(st + CP_S_AADN);
+    store64(st + CP_S_BAD, 1);
+    if bad != 0 || pos != total {
+        return 0;
+    }
+    ct_cp_load(st);
+    cp_tag_fin(aad_n, total);
+    return 1;
+}
+
+// ct-entry
+// ct-public: st total tag
+@span(st, CP_ST, tag, 16)
+fn cp_seal_end(st: u64, total: u64, tag: u64) -> u64 {
+    // ct-declassify: cp_end_at's verdict is public (lengths only)
+    let ok = cp_end_at(st, total);
+    if ok != 1 {
+        return CP_FAIL;
+    }
+    ct_cp_tagout(tag);
+    return wadd(total, 16);
+}
+
+// ct-entry
+// ct-public: st total tag
+@span(st, CP_ST, tag, 16)
+fn cp_open_end(st: u64, total: u64, tag: u64) -> u64 {
+    // ct-declassify: cp_end_at's verdict is public (lengths only)
+    let ok = cp_end_at(st, total);
+    if ok != 1 {
+        return CP_FAIL;
+    }
+    // ct-declassify: the tag check's verdict is the result
+    let eq = ct_cp_tag_eq(tag);
+    if eq != 1 {
+        return CP_FAIL;
+    }
+    return total;
+}
+

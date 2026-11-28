@@ -227,6 +227,11 @@ fn vd_rx3(n: u64) -> u64 {
 const VD_LU = 21;
 var vd_lu: [u64; 21];
 var vd_m_lu: [u8; 64] = " loop ms poll ch0-7/handle ch0-7/wait/intake/idle/rest/all ";
+// Records sealed and opened in parts (net/peers.tl: blocks), and the
+// microseconds from an opened one's last byte read to its tag checked (sum
+// since start, max since the last stat line): what is left of a block's
+// decryption once it has arrived.
+var vd_m_rs: [u8; 48] = " rs sealed/opened/tail_us/tail_max_us ";
 fn vd_lu_add(i: u64, d: u64) -> u64 {
     if i < VD_LU {
         vd_lu[i] = wadd(vd_lu[i], d);
@@ -3013,6 +3018,15 @@ fn vd_stats() -> u64 {
         na_enum(vd_lu[li] / 1000);
         li = li + 1;
     }
+    na_eputs(bufaddr(vd_m_rs), 38);
+    na_enum(np_sseal);
+    na_eput(47);
+    na_enum(np_sopen);
+    na_eput(47);
+    na_enum(np_stail);
+    na_eput(47);
+    na_enum(np_stmax);
+    np_stmax = 0;
     na_eput(10);
     na_eflush();
     return 0;

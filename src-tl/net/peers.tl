@@ -39,9 +39,18 @@
 //   nc_listen, as a state machine), for at most NP_HS_MS in all; a new
 //   connection with every slot taken evicts the oldest.
 //   Records: each member's CUPS V0 record (the listener always picks V0) is
-//   reassembled in its own buffer across polls.
+//   reassembled in its own buffer across polls. A large one (a body of at
+//   least NP_SMIN bytes, a block) is opened in parts as it arrives: its
+//   body is decrypted and MACed in place NP_SRD-multiples at a time, so
+//   when its last byte comes only that part and the tag check remain; its
+//   plaintext reaches np_msg only once the tag checks (a bad tag drops the
+//   member, as a whole record's does), and the buffer holding it then
+//   trades places with np_buf.
 //   Sends: sealed records go to the member's outbound buffer and are written
-//   as its socket takes them; a message that does not fit is dropped before
+//   as its socket takes them (a large message is sealed NP_SPART bytes at a
+//   time, each part written before the next is sealed, so its first bytes
+//   leave at once and sealing overlaps the socket's drain; members are
+//   served one after another, the first member's whole record first); a message that does not fit is dropped before
 //   it is sealed (the stream stays whole), and a member whose buffer made no
 //   progress for NP_STUCK_MS is dropped.
 // Memory is fixed per member index and pending slot (allocated when first
@@ -133,6 +142,30 @@ var np_rfirst: [u64; NP_MAX];
 var np_rx3_first: u64;
 var np_rx3_done: u64;
 
+// Records in parts: a message of at least NP_SMIN bytes is sealed NP_SPART
+// bytes at a time (np_seal_parts, the AEAD state in np_sastb: one seal in
+// flight, start to end inside np_seal_at), and a record whose body is at
+// least NP_SMIN bytes is opened NP_SRD-multiples at a time (np_sread, each
+// member's state in its CP_ST bytes of np_astb). np_sfl[i]: the body and
+// tag length of the record member i is opening in parts (0: none), whose
+// np_rn[i] bytes from rb's start are read and np_sdn[i] decrypted.
+// Counters for the validator's stat line: records sealed and opened in
+// parts, and the microseconds from each opened record's last byte read to
+// its tag checked (sum, max).
+const NP_SMIN = 65536;
+const NP_SPART = 65536;
+const NP_SRD = 4096;
+// NP_MAX * CP_ST
+const NP_ASTB = 5632;
+var np_sastb: [u8; CP_ST];
+var np_astb: [u8; NP_ASTB];
+var np_sfl: [u64; NP_MAX];
+var np_sdn: [u64; NP_MAX];
+var np_sseal: u64;
+var np_sopen: u64;
+var np_stail: u64;
+var np_stmax: u64;
+
 // keys maps NP_KEYB bytes (NP_MAX member keys; the caller may append keys
 // past n later, np_grow).
 @span(sk, 32, keys, NP_KEYB) fn npv_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
@@ -157,6 +190,8 @@ var np_rx3_done: u64;
             np_c[i] = mem_alloc8(NS_BYTES);
         }
         np_rn[i] = 0;
+        np_sfl[i] = 0;
+        np_sdn[i] = 0;
         np_oh[i] = 0;
         np_ot[i] = 0;
         i = i + 1;
@@ -188,7 +223,7 @@ const NP_HBB = 1280;
     return c;
 }
 
-@trusted("np_rb[i] is 0 or the NP_RCAP-byte mem_alloc8 block np_take made (its only assignment); halts on 0") @span(return, NP_RCAP) @pre(i < NP_MAX) fn np_g_rb(i: u64) -> u64 {
+@trusted("np_rb[i] is 0 or an NP_RCAP-byte mem_alloc8 block: np_take's, or np_buf's (npv_init's, NP_CAP + 64 = NP_RCAP bytes) after np_sdone traded them (the only assignments); halts on 0") @span(return, NP_RCAP) @pre(i < NP_MAX) fn np_g_rb(i: u64) -> u64 {
     let b = np_rb[i];
     if b == 0 {
         rt_fatal(70);
@@ -222,7 +257,7 @@ const NP_HBB = 1280;
     return np_hb;
 }
 
-@trusted("np_buf is 0 or the NP_CAP + 64-byte mem_alloc8 block npv_init made (its only assignment); halts on 0") @span(return, NP_RCAP) fn np_g_buf() -> u64 {
+@trusted("np_buf is 0 or an NP_CAP + 64-byte mem_alloc8 block: npv_init's, or a member's np_rb[i] (np_take's, NP_RCAP = NP_CAP + 64 bytes) after np_sdone traded them (the only assignments); halts on 0") @span(return, NP_RCAP) fn np_g_buf() -> u64 {
     if np_buf == 0 {
         rt_fatal(70);
         return 0;
@@ -364,6 +399,8 @@ fn np_listen(port: u64) -> u64 {
         np_drops = mem_inc(np_drops);
     }
     np_rn[i] = 0;
+    np_sfl[i] = 0;
+    np_sdn[i] = 0;
     np_oh[i] = 0;
     np_ot[i] = 0;
     return 0;
@@ -737,7 +774,7 @@ fn np_hexpire(now: u64) -> u64 {
 }
 
 // Seal plaintext m (mn bytes) to member i and start writing it; 1 queued.
-fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
+@span(m, mn) fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
     if i >= np_n || np_fd[i] == U64_ALL {
         return 0;
     }
@@ -771,7 +808,7 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
 
 // np_send_framed with member i's queued bytes at h..t: moves them to the
 // buffer's start when need bytes do not fit after them, then seals.
-@pre(i < NP_MAX && h <= t && t <= NP_OCAP) fn np_enqueue(i: u64, m: u64, mn: u64, need: u64, h: u64, t: u64, now: u64) -> u64 {
+@span(m, mn) @pre(i < NP_MAX && h <= t && t <= NP_OCAP) fn np_enqueue(i: u64, m: u64, mn: u64, need: u64, h: u64, t: u64, now: u64) -> u64 {
     if need > NP_OCAP - t {
         let ob = np_g_ob(i);
         let k = t - h;
@@ -792,11 +829,14 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
     return np_seal_at(i, m, mn, t, now);
 }
 
-@pre(i < NP_MAX && t <= NP_OCAP) fn np_seal_at(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
+@span(m, mn) @pre(i < NP_MAX && t <= NP_OCAP) fn np_seal_at(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
     if t > NP_OSEAL {
         // never: need (mn + 32) bytes were free after t
         rt_fatal(70);
         return 0;
+    }
+    if mn >= NP_SMIN {
+        return np_seal_parts(i, m, mn, t, now);
     }
     let z = ns_seal(np_g_c(i), m, mn, np_g_ob(i) + t);
     if z > NP_OCAP - t {
@@ -810,6 +850,68 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
     return 1;
 }
 
+// The next part of an mn-byte message from byte p: NP_SPART bytes, or
+// what is left.
+@total fn np_part(mn: u64, p: u64) -> u64 {
+    if p >= mn {
+        return 0;
+    }
+    if mn - p < NP_SPART {
+        return mn - p;
+    }
+    return NP_SPART;
+}
+
+// np_seal_at for a large message: the record's header at t, then its body
+// NP_SPART bytes at a time, each part written out (np_flush) before the
+// next is sealed, then the tag. The bytes are ns_seal's. They stay in
+// order and fit: mn + 32 bytes were free after t, and while the record is
+// sealed the queue's tail only grows by its bytes or goes back to 0 (when
+// np_flush emptied the queue). A member dropped by a write is left there.
+@span(m, mn) @pre(i < NP_MAX && t <= NP_OSEAL) fn np_seal_parts(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
+    let a = bufaddr(np_sastb);
+    let ob = np_g_ob(i);
+    let h = ns_seal_begin(np_g_c(i), a, mn, mem_sl(ob, NP_OCAP, t, 20));
+    if h > 20 {
+        // never: a header is at most 20 bytes
+        rt_fatal(70);
+        return 0;
+    }
+    np_ot[i] = t + h;
+    np_sent = mem_inc(np_sent);
+    np_sseal = mem_inc(np_sseal);
+    let p = 0;
+    let j = 0;
+    while p < mn && j < 4096 fuel 4096 {
+        j = j + 1;
+        let k = np_part(mn, p);
+        let w = np_ot[i];
+        if w > NP_OCAP || k > NP_OCAP - w {
+            // never: the record's bytes were free
+            rt_fatal(70);
+            return 0;
+        }
+        cp_seal_part(a, mem_sl(m, mn, p, k), k, mem_sl(ob, NP_OCAP, w, k));
+        np_ot[i] = w + k;
+        np_flush(i, now);
+        if np_fd[i] == U64_ALL {
+            return 1;
+        }
+        p = wadd(p, k);
+    }
+    let e = np_ot[i];
+    if p != mn || e > NP_OCAP - 16 {
+        // never: mn <= NP_CAP takes at most 256 parts, and the tag's 16
+        // bytes were free
+        rt_fatal(70);
+        return 0;
+    }
+    ns_seal_end(a, mn, mem_sl(ob, NP_OCAP, e, 16));
+    np_ot[i] = e + 16;
+    np_flush(i, now);
+    return 1;
+}
+
 fn np_ping_all(now: u64) -> u64 {
     if now < mem_add(np_lping, NP_PING) {
         return 0;
@@ -818,7 +920,11 @@ fn np_ping_all(now: u64) -> u64 {
     let i = 0;
     while i < np_n fuel NP_MAX {
         if np_fd[i] != U64_ALL {
-            np_send_framed(i, npv_out, pp_ping(np_g_out()));
+            let po = np_g_out();
+            let pn = pp_ping(po);
+            if pn <= NP_RCAP {
+                np_send_framed(i, po, pn);
+            }
         }
         i = i + 1;
     }
@@ -896,6 +1002,9 @@ fn np_total(fl: u64) -> u64 {
 // Bytes from member i: 1 when a whole record made a data message (np_*),
 // 0 otherwise (more to come, a ping, or nothing usable).
 @pre(i < NP_MAX) fn np_read(i: u64) -> u64 {
+    if np_sfl[i] != 0 {
+        return np_sread(i);
+    }
     let b = np_rb[i];
     // the V0 header is a varint of at most 5 bytes and a record has at
     // least 17, so 5 bytes never reach into the next record
@@ -905,6 +1014,9 @@ fn np_total(fl: u64) -> u64 {
         return 0;
     }
     if fl != NS_FAIL {
+        if fl >= NP_SMIN + 16 {
+            return np_sstart(i, fl);
+        }
         total = np_total(fl);
     }
     let rn = np_rn[i];
@@ -933,6 +1045,9 @@ fn np_total(fl: u64) -> u64 {
         if fl == 0 || fl == NS_FAIL {
             return 0;
         }
+        if fl >= NP_SMIN + 16 {
+            return np_sstart(i, fl);
+        }
         total = np_total(fl);
     }
     if np_rn[i] < total {
@@ -945,6 +1060,127 @@ fn np_total(fl: u64) -> u64 {
         np_drop(i);
         return 0;
     }
+    return np_deliver(i, n);
+}
+
+// Member i's record of fl bytes (body and tag, at least NP_SMIN + 16) past
+// its header of ns_vlen bytes (np_rlen's, just now) opens in parts from
+// here on: the body bytes read with the header move to rb's start, where
+// the rest is read (np_sread).
+@pre(i < NP_MAX) fn np_sstart(i: u64, fl: u64) -> u64 {
+    let vl = ns_vlen;
+    let rn = np_rn[i];
+    if vl > rn || rn > 5 || fl > NP_CAP + 16 || fl < 16 {
+        // never: the header was read 5 bytes at most at a time, and
+        // np_rlen dropped such a frame length
+        rt_fatal(70);
+        return 0;
+    }
+    let b = np_g_rb(i);
+    let j = 0;
+    while j < 5 && vl + j < rn fuel 5 {
+        mem_st8(b, NP_RCAP, j, mem_ld8(b, NP_RCAP, vl + j) & 255);
+        j = j + 1;
+    }
+    np_rn[i] = rn - vl;
+    np_sfl[i] = fl;
+    np_sdn[i] = 0;
+    np_sopen = mem_inc(np_sopen);
+    if ns_open_begin(np_g_c(i), np_ast(i), fl) == NS_FAIL {
+        np_bad = mem_inc(np_bad);
+        np_drop(i);
+    }
+    return 0;
+}
+
+// Member i's CP_ST bytes of AEAD state.
+@span(return, CP_ST) @pre(i < NP_MAX) fn np_ast(i: u64) -> u64 {
+    return mem_sl(bufaddr(np_astb), NP_ASTB, CP_ST * i, CP_ST);
+}
+
+// More of member i's record opening in parts: read, decrypt the whole
+// NP_SRD-multiples that arrived, and at its last byte the rest and the
+// tag (np_sdone).
+@pre(i < NP_MAX) fn np_sread(i: u64) -> u64 {
+    let fl = np_sfl[i];
+    let rn = np_rn[i];
+    let dn = np_sdn[i];
+    if fl > NP_CAP + 16 || fl < 16 || rn >= fl || dn > rn || dn > fl - 16 {
+        // never: np_sstart and np_sdone keep dn <= rn < fl while it opens
+        rt_fatal(70);
+        return 0;
+    }
+    let r = np_rd(np_fd[i], mem_at(np_g_rb(i), NP_RCAP, rn), fl - rn);
+    if r == U64_ALL {
+        np_drop(i);
+        return 0;
+    }
+    if r > fl - rn {
+        // recv never returns more than it was asked for
+        rt_fatal(70);
+        return 0;
+    }
+    let got = rn + r;
+    np_rn[i] = got;
+    if got == fl {
+        return np_sdone(i, fl, dn);
+    }
+    // the body's bytes in (the tag's are not), whole NP_SRD-multiples
+    let av = got;
+    if av > fl - 16 {
+        av = fl - 16;
+    }
+    if av < dn + NP_SRD {
+        return 0;
+    }
+    let q = (av - dn) / NP_SRD * NP_SRD;
+    let s = mem_sl(np_g_rb(i), NP_RCAP, dn, q);
+    cp_open_part(np_ast(i), s, q, s);
+    np_sdn[i] = wadd(dn, q);
+    return 0;
+}
+
+// Member i's record (fl bytes, dn of its body decrypted) is all in: the
+// rest of its body, then its tag. A bad tag drops the member, as a whole
+// record's does, and nothing of it is handed up; a good one makes rb's
+// plaintext np_buf (the two buffers trade places) and delivers it.
+@pre(i < NP_MAX) fn np_sdone(i: u64, fl: u64, dn: u64) -> u64 {
+    let t0 = sk_now_us();
+    if fl > NP_CAP + 16 || fl < 16 || dn > fl - 16 {
+        rt_fatal(70);
+        return 0;
+    }
+    let n = fl - 16;
+    if dn > n {
+        rt_fatal(70);
+        return 0;
+    }
+    let q = n - dn;
+    let b = np_g_rb(i);
+    let s = mem_sl(b, NP_RCAP, dn, q);
+    cp_open_part(np_ast(i), s, q, s);
+    let ok = ns_open_end(np_g_c(i), np_ast(i), n, mem_sl(b, NP_RCAP, n, 16));
+    np_rn[i] = 0;
+    np_sfl[i] = 0;
+    np_sdn[i] = 0;
+    if ok == NS_FAIL {
+        np_bad = mem_inc(np_bad);
+        np_drop(i);
+        return 0;
+    }
+    np_rb[i] = np_buf;
+    np_buf = b;
+    let d = wsub(sk_now_us(), t0);
+    np_stail = wadd(np_stail, d);
+    if d > np_stmax {
+        np_stmax = d;
+    }
+    return np_deliver(i, n);
+}
+
+// Member i's record opened: its n bytes of plaintext in np_buf; 1 when it
+// made a data message (np_*), as np_read says.
+@pre(i < NP_MAX) fn np_deliver(i: u64, n: u64) -> u64 {
     if n > NP_RCAP {
         // never: a record's plaintext is at most NP_CAP bytes
         rt_fatal(70);
@@ -1119,10 +1355,11 @@ var np_tx: u64;
 
 @span(msg, n) fn np_send(i: u64, ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
     let mn = np_build(ch, epoch, msg, n);
-    if mn == 0 {
+    let tb = np_txbuf();
+    if mn == 0 || mn > NP_RCAP {
         return 0;
     }
-    return np_send_framed(i, np_txbuf(), mn);
+    return np_send_framed(i, tb, mn);
 }
 
 @span(msg, n) fn np_bcast(ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
@@ -1132,7 +1369,8 @@ var np_tx: u64;
 // np_bcast to every member whose bit (1 << index) is clear in skip.
 @span(msg, n) fn np_bcast_skip(ch: u64, epoch: u64, msg: u64, n: u64, skip: u64) -> u64 {
     let mn = np_build(ch, epoch, msg, n);
-    if mn == 0 {
+    let tb = np_txbuf();
+    if mn == 0 || mn > NP_RCAP {
         return 0;
     }
     let c = 0;
@@ -1147,7 +1385,7 @@ var np_tx: u64;
                     ahead = qt - qh;
                 }
             }
-            let sent = np_send_framed(i, np_txbuf(), mn);
+            let sent = np_send_framed(i, tb, mn);
             if ch == 3 && sent == 1 && i < NP_MAX {
                 np_b3_queued(i, ahead);
             }

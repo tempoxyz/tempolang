@@ -11,7 +11,13 @@
 //     SAKE fails the Syn signature, mismatched CUPS fails the first record)
 //     and the rejections: timestamps outside the window, a forged SynAck
 //     signature, a wrong confirmation, a low-order ephemeral key, tampered,
-//     replayed and truncated records, malformed frames.
+//     replayed and truncated records, malformed frames;
+//  D. records in parts (ns_seal_begin, cp_seal_part, ns_seal_end and
+//     ns_open_begin, cp_open_part, ns_open_end): a 70000-byte message cut
+//     into parts of 64, 4096 and 65536 bytes seals to ns_seal's record
+//     byte for byte (V0 and V1), opens in parts (into another buffer and in
+//     place) and leaves the nonces where whole records continue; a tampered
+//     body or tag fails and kills the connection.
 
 var tn_f1: [u8; 64] = "tests/crypto/transcript/fixed.txt";
 var tn_f2: [u8; 64] = "tests/net/stream_vectors.txt";
@@ -648,10 +654,146 @@ fn tn_part_c() -> u64 {
     return 0;
 }
 
+const TN_BIG = 70000;
+
+@total fn tn_min(a: u64, b: u64) -> u64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+const TN_BIGR = 70100;
+var tn_ast: [u8; CP_ST];
+
+// The TN_BIG bytes at big sealed by the dialer in parts of ps bytes (the
+// last shorter) into rec: the record's length, 0 when a part failed.
+@span(big, TN_BIG, rec, TN_BIGR) fn tn_seal_parts(big: u64, rec: u64, ps: u64) -> u64 {
+    let a = bufaddr(tn_ast);
+    let h = ns_seal_begin(bufaddr(tn_cd), a, TN_BIG, rec);
+    if h > 20 {
+        return 0;
+    }
+    let p = 0;
+    let j = 0;
+    while p < TN_BIG && j < TN_BIG fuel 70000 {
+        j = j + 1;
+        let k = tn_min(TN_BIG - p, ps);
+        let src = mem_sl(big, TN_BIG, p, k);
+        let dst = mem_sl(rec, TN_BIGR, h + p, k);
+        if cp_seal_part(a, src, k, dst) != k {
+            return 0;
+        }
+        p = wadd(p, k);
+    }
+    ns_seal_end(a, TN_BIG, mem_sl(rec, TN_BIGR, h + TN_BIG, 16));
+    return h + TN_BIG + 16;
+}
+
+// The listener opens the n-byte record at rec in parts of ps bytes: into
+// out, or (inplace 1) over the ciphertext in rec; ns_open_end's result.
+@span(rec, TN_BIGR, out, TN_BIG) fn tn_open_parts(rec: u64, n: u64, out: u64, ps: u64, inplace: u64) -> u64 {
+    let c = bufaddr(tn_cl);
+    let a = bufaddr(tn_ast);
+    let h = 20;
+    let bl = 0;
+    if ns_ld(c, NS_CV) == 0 {
+        bl = ns_v0_len(rec, 8);
+        h = ns_vlen;
+    } else {
+        bl = ns_v1_open_hdr(c, rec);
+        if bl < TN_BIG + 1 {
+            bl = bl + 16;
+        }
+    }
+    if bl != TN_BIG + 16 || h + bl != n {
+        return NS_FAIL;
+    }
+    if ns_open_begin(c, a, bl) == NS_FAIL {
+        return NS_FAIL;
+    }
+    let p = 0;
+    let j = 0;
+    while p < TN_BIG && j < TN_BIG fuel 70000 {
+        j = j + 1;
+        let k = tn_min(TN_BIG - p, ps);
+        let src = mem_sl(rec, TN_BIGR, h + p, k);
+        if inplace == 0 {
+            cp_open_part(a, src, k, mem_sl(out, TN_BIG, p, k));
+        } else {
+            cp_open_part(a, src, k, src);
+        }
+        p = wadd(p, k);
+    }
+    return ns_open_end(c, a, TN_BIG, mem_sl(rec, TN_BIGR, h + TN_BIG, 16));
+}
+
+fn tn_part_d() -> u64 {
+    let T = 1762000000000;
+    let big = rt_alloc(TN_BIG);
+    let r1 = rt_alloc(TN_BIGR);
+    let r2 = rt_alloc(TN_BIGR);
+    let o = rt_alloc(TN_BIG);
+    let buf = rt_alloc(4096);
+    let out = rt_alloc(4096);
+    let q = 0;
+    while q < TN_BIG fuel 70000 {
+        store8(big + q, (q * 13 + 5) & 255);
+        q = q + 1;
+    }
+    let cvv = 0;
+    while cvv < 2 fuel 2 {
+        let s = 0;
+        while s < 3 fuel 3 {
+            let ps = 4096;
+            if s == 1 {
+                ps = 64;
+            }
+            if s == 2 {
+                ps = 65536;
+            }
+            let id = 700 + 20 * cvv + 5 * s;
+            tn_pair(0, cvv, 0, cvv, T, T, T + 5000, T + 3, T - 10000, T + 5000, 0);
+            let k1 = ns_seal(bufaddr(tn_cd), big, TN_BIG, r1);
+            tn_pair(0, cvv, 0, cvv, T, T, T + 5000, T + 3, T - 10000, T + 5000, 0);
+            let k2 = tn_seal_parts(big, r2, ps);
+            tn_check(k1 == k2 && k1 <= TN_BIGR && tn_eq(r1, r2, k1), id);
+            // opened in parts, then whole records go on in both directions
+            tn_check(tn_open_parts(r2, k2, o, ps, 0) == TN_BIG && tn_eq(o, big, TN_BIG), id + 1);
+            tn_check(tn_roundtrip(buf, out), id + 2);
+            // in place
+            tn_pair(0, cvv, 0, cvv, T, T, T + 5000, T + 3, T - 10000, T + 5000, 0);
+            k1 = ns_seal(bufaddr(tn_cd), big, TN_BIG, r1);
+            let h = 99;
+            if k1 >= TN_BIG + 16 {
+                h = k1 - TN_BIG - 16;
+            }
+            tn_check(h <= 20 && tn_open_parts(r1, k1, o, ps, 1) == TN_BIG && tn_eq(mem_sl(r1, TN_BIGR, h, TN_BIG), big, TN_BIG), id + 3);
+            // a flipped body bit, then a flipped tag bit: fails, and the
+            // connection is dead after it
+            tn_pair(0, cvv, 0, cvv, T, T, T + 5000, T + 3, T - 10000, T + 5000, 0);
+            k1 = ns_seal(bufaddr(tn_cd), big, TN_BIG, r1);
+            let x = 40000 + 4096 * s;
+            if s == 2 && k1 >= 1 {
+                x = k1 - 1;
+            }
+            if x < TN_BIGR {
+                store8(r1 + x, load8(r1 + x) ^ 1);
+            }
+            tn_check(tn_open_parts(r1, k1, o, ps, 0) == NS_FAIL, id + 4);
+            let k = ns_seal(bufaddr(tn_cd), bufaddr(tn_hello), 11, buf);
+            tn_check(tn_open(buf, k, out) == NS_FAIL, id + 4);
+            s = s + 1;
+        }
+        cvv = cvv + 1;
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     tn_part_a();
     tn_part_b();
     tn_part_c();
+    tn_part_d();
     tn_puts(bufaddr(tn_lab));
     put(' ');
     put_num(tn_pass);

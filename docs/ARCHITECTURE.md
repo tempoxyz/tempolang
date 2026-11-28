@@ -2654,11 +2654,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/p2p_fetch.tl` | `pf_boffg` | pf_boff is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0 |
 | `src-tl/net/p2p_fetch.tl` | `pf_bleng` | pf_blen is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_c` | np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
-| `src-tl/net/peers.tl` | `np_g_rb` | np_rb[i] is 0 or the NP_RCAP-byte mem_alloc8 block np_take made (its only assignment); halts on 0 |
+| `src-tl/net/peers.tl` | `np_g_rb` | np_rb[i] is 0 or an NP_RCAP-byte mem_alloc8 block: np_take's, or np_buf's (npv_init's, NP_CAP + 64 = NP_RCAP bytes) after np_sdone traded them (the only assignments); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_ob` | np_ob[i] is 0 or the NP_OCAP-byte mem_alloc8 block np_take made (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_hc` | np_hc is 0 or the NP_PEND * NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_hb` | np_hb is 0 or the NP_PEND * 160-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
-| `src-tl/net/peers.tl` | `np_g_buf` | np_buf is 0 or the NP_CAP + 64-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
+| `src-tl/net/peers.tl` | `np_g_buf` | np_buf is 0 or an NP_CAP + 64-byte mem_alloc8 block: npv_init's, or a member's np_rb[i] (np_take's, NP_RCAP = NP_CAP + 64 bytes) after np_sdone traded them (the only assignments); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_out` | npv_out is 0 or the NP_CAP + 64-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_sk` | np_sk is 0 or npv_init's sk, which npv_init's @span(sk, 32) proves maps 32 bytes (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_key` | np_keys is 0 or npv_init's keys, which npv_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise |

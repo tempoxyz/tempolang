@@ -10,9 +10,17 @@
 //            rest of the record later makes the whole message;
 //   growth   records of growing size (64 KiB steps up to 1 MiB) leave the
 //            arena where it was (each member's buffers are fixed);
+//   parts    a 300 KB record arriving in odd pieces opens in parts as they
+//            come (np_sopen): nothing reaches np_msg before its last
+//            byte, then the whole message does;
+//   send     a 300 KB message to a member is sealed in parts (np_sseal)
+//            and the member opens the bytes as one ns_seal record, after
+//            the pings queued before it;
 //   reader   a member that never reads: 48 sends of 1 MiB all return
 //            without waiting on it (the outbound buffer takes what fits and
 //            drops the rest) and the member stays connected;
+//   badtag   a 200 KB record with one body bit flipped (in the first part
+//            decrypted) drops the member and hands nothing up;
 //   frame    a record header past NP_CAP drops the member at once;
 //   flood    40 connections at once from one address: most are turned away
 //            before any handshake work (per-address rate), and a member
@@ -192,6 +200,97 @@ var tp_m_trickle: [u8; 8] = "trickle";
 var tp_m_growth: [u8; 8] = "growth";
 var tp_m_reader: [u8; 8] = "reader";
 var tp_m_frame: [u8; 8] = "frame";
+var tp_m_parts: [u8; 8] = "parts";
+var tp_m_send: [u8; 8] = "send";
+var tp_m_badtag: [u8; 8] = "badtag";
+
+// Write rec[0..k] from the dialer in pieces of at most 7777 bytes,
+// polling after each, all but its last byte; then the last byte. 1 when
+// the listener got no message before the last byte and (n, tag)'s once
+// after it.
+@span(rec, TP_RECN) fn tp_pieces(rec: u64, k: u64, n: u64, tag: u64) -> u64 {
+    if k < 2 || k > TP_RECN {
+        return 0;
+    }
+    let w = 0;
+    let early = 0;
+    let t = 0;
+    while w < k - 1 && t < 20000 fuel 20000 {
+        let left = k - 1 - w;
+        let p = 7777;
+        if left < p {
+            p = left;
+        }
+        let r = np_wr(tp_fd, mem_at(rec, TP_RECN, w), p);
+        if r != U64_ALL && r <= p {
+            w = w + r;
+        }
+        if np_poll(1) == 1 {
+            early = 1;
+        }
+        t = t + 1;
+    }
+    if w != k - 1 {
+        return 0;
+    }
+    np_wr(tp_fd, mem_at(rec, TP_RECN, w), 1);
+    let got = 0;
+    t = 0;
+    while got == 0 && t < 400 fuel 400 {
+        if np_poll(5) == 1 {
+            got = 1 + tp_same(n, tag);
+        }
+        t = t + 1;
+    }
+    return early == 0 && got == 2;
+}
+
+// ns_v0_len of the first have bytes at rec.
+@span(rec, TP_RECN) fn tp_v0(rec: u64, have: u64) -> u64 {
+    if have > TP_RECN {
+        return NS_FAIL;
+    }
+    return ns_v0_len(rec, have);
+}
+
+// The dialer (connection c, socket tp_fd) reads records while the listener
+// polls, opening each, until one's plaintext is the mn bytes at want: 1
+// then, 0 when none came.
+@span(c, NS_BYTES, rec, TP_RECN, out, TP_MSGN, want, mn) fn tp_recv_msg(c: u64, rec: u64, out: u64, want: u64, mn: u64) -> u64 {
+    let have = 0;
+    let t = 0;
+    while t < 20000 fuel 20000 {
+        t = t + 1;
+        np_poll(1);
+        // the header a byte at a time, then the rest of the record
+        let fl = tp_v0(rec, have);
+        let total = 1;
+        if fl != NS_FAIL {
+            total = wadd(ns_vlen, fl);
+        } else if have < 5 {
+            total = have + 1;
+        }
+        if total > TP_RECN || have >= total {
+            return 0;
+        }
+        let r = np_rd(tp_fd, mem_at(rec, TP_RECN, have), total - have);
+        if r == U64_ALL || r > total - have {
+            return 0;
+        }
+        have = have + r;
+        if fl != NS_FAIL && have == total {
+            let n = ns_open(c, rec, total, out);
+            have = 0;
+            if n == mn && mn <= TP_MSGN && mem_eq(out, want, mn) == 1 {
+                return 1;
+            }
+            if n == NS_FAIL {
+                return 0;
+            }
+        }
+    }
+    return 0;
+}
 var tp_m_flood: [u8; 8] = "flood";
 
 // Listen on 127.0.0.1 at a free port (getsockname is not a typed syscall):
@@ -307,9 +406,34 @@ fn tp_main() -> u64 {
     let grew = wsub(rt_alloc(8), a0);
     tp_report(bufaddr(tp_m_growth), g == 16 && grew < 65536);
 
+    // parts: a large record in odd pieces
+    let o0 = np_sopen;
+    let pk = tp_seal(c, msg, rec, 300001, 7);
+    let pok = tp_pieces(rec, pk, 300001, 7);
+    tp_report(bufaddr(tp_m_parts), pok == 1 && np_sopen == wadd(o0, 1));
+
+    // send: a large message to the member, sealed in parts
+    let m = rt_alloc(1048576);
+    let q = 0;
+    while q < 300000 fuel 300000 {
+        store8(m + q, (q * 11 + 3) & 255);
+        q = q + 1;
+    }
+    let s0 = np_sseal;
+    let mn = np_build(3, 0, m, 300000);
+    let tb = np_txbuf();
+    let sent = 0;
+    if mn > 0 && mn <= NP_RCAP {
+        sent = np_send_framed(1, tb, mn);
+    }
+    let rok = 0;
+    if mn > 0 && mn <= NP_RCAP {
+        rok = tp_recv_msg(c, rec, msg, tb, mn);
+    }
+    tp_report(bufaddr(tp_m_send), sent == 1 && rok == 1 && np_sseal == wadd(s0, 1));
+
     // reader: the member never reads; every send returns (a send that
     // waited on the peer would wait forever: the alarm)
-    let m = rt_alloc(1048576);
     s = 0;
     while s < 48 fuel 48 {
         np_send(1, 3, 0, m, 1048576);
@@ -317,6 +441,27 @@ fn tp_main() -> u64 {
         s = s + 1;
     }
     tp_report(bufaddr(tp_m_reader), np_qdrops > 0 && np_connected() == 1);
+
+    // badtag: one body bit flipped in a large record drops the member
+    let bb = np_bad;
+    let g0 = np_msgs;
+    let bk = tp_seal(c, msg, rec, 200000, 5);
+    if bk > 100 && bk <= TP_RECN {
+        store8(rec + 100, load8(rec + 100) ^ 1);
+    }
+    let bw = 0;
+    t = 0;
+    while np_fd[1] != U64_ALL && t < 4000 fuel 4000 {
+        if bw < bk && bk <= TP_RECN {
+            let r = np_wr(tp_fd, mem_at(rec, TP_RECN, bw), bk - bw);
+            if r != U64_ALL && r <= bk - bw {
+                bw = bw + r;
+            }
+        }
+        np_poll(1);
+        t = t + 1;
+    }
+    tp_report(bufaddr(tp_m_badtag), np_fd[1] == U64_ALL && np_bad == wadd(bb, 1) && np_msgs == g0);
 
     // frame: a header claiming more than NP_CAP
     sys_close(tp_fd);

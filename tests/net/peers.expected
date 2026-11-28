@@ -1,6 +1,9 @@
 silent ok
 trickle ok
 growth ok
+parts ok
+send ok
 reader ok
+badtag ok
 frame ok
 flood ok

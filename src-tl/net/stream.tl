@@ -46,6 +46,21 @@
 //   ns_open_body(c, body, n16, out) -> plaintext length or NS_FAIL (n16
 //     counts the tag)
 //   ns_open(c, rec, n, out) -> plaintext length or NS_FAIL (a whole record)
+// Records in parts (the same bytes on the wire; a large record's crypto
+// overlaps its transfer), the AEAD's state in CP_ST bytes at a that the
+// caller owns, one per record in flight (crypto/chacha20poly1305.tl's
+// incremental API; every part but the last a multiple of 64 bytes, best
+// of 4096):
+//   ns_seal_begin(c, a, n, out) -> header length (V0 varint(n + 16), V1 the
+//     20-byte sealed length) written at out; takes the body's nonce
+//   cp_seal_part(a, pt, k, out) -> k        each part's ciphertext
+//   ns_seal_end(a, n, tag) -> 16            the tag after the n bytes
+//   ns_open_begin(c, a, n16) -> 0 | NS_FAIL the next body (n16 bytes with
+//     its tag; after the V0 varint or ns_v1_open_hdr) takes its nonce
+//   cp_open_part(a, ct, k, out) -> k        each part's plaintext, not yet
+//     authenticated (out may equal ct)
+//   ns_open_end(c, a, n, tag) -> n | NS_FAIL  the tag after the n bytes; on
+//     NS_FAIL the caller discards every part's output
 // After any failed open the connection is dead (every later call fails),
 // as CUPS requires. Names ns_ / NS_.
 
@@ -627,3 +642,73 @@ fn ns_vfeed(b: u64) -> u64 {
     }
     return ns_open1(c, mem_at(rec, n, 20), n - 20, out);
 }
+
+// --- records in parts ---------------------------------------------------------
+
+// The next send nonce into ns_nonce and the AEAD of a sealed in parts
+// started with it.
+@span(c, NS_BYTES, a, CP_ST) fn ns_seal_start(c: u64, a: u64) -> u64 {
+    let ctr = ns_ld(c, NS_SCTR);
+    ns_st(c, NS_SCTR, mem_inc(ctr));
+    ns_mknonce(ctr);
+    return cp_aead_begin(a, mem_sl(c, NS_BYTES, NS_SKEY, 32), bufaddr(ns_nonce), bufaddr(ns_nonce), 0);
+}
+
+// The header of an n-byte record at out and its body's AEAD started in a;
+// the header's length. The body's parts (cp_seal_part) and its tag
+// (ns_seal_end) follow it, as ns_seal's bytes.
+@span(c, NS_BYTES, a, CP_ST, out, 20) fn ns_seal_begin(c: u64, a: u64, n: u64, out: u64) -> u64 {
+    if n > NS_MAXMSG {
+        // larger than a record (a u32 length with its tag)
+        rt_fatal(70);
+        return 0;
+    }
+    if ns_ld(c, NS_CV) == 0 {
+        let k = ns_varint(out, 20, n + 16);
+        ns_seal_start(c, a);
+        return k;
+    }
+    ns_put_be64(ns_be, n);
+    ns_seal1(c, mem_at(bufaddr(ns_be), 8, 4), 4, out);
+    ns_seal_start(c, a);
+    return 20;
+}
+
+// The tag of a's n bytes at tag: 16 (halts when the parts did not add up
+// to n or one broke the part rule: a caller's bug).
+@span(a, CP_ST, tag, 16) fn ns_seal_end(a: u64, n: u64, tag: u64) -> u64 {
+    if cp_seal_end(a, n, tag) == CP_FAIL {
+        rt_fatal(70);
+        return 0;
+    }
+    return 16;
+}
+
+// A body of n16 bytes (with its tag) opens in parts in a: 0, or NS_FAIL
+// (the connection dead) as ns_open1 fails.
+@span(c, NS_BYTES, a, CP_ST) fn ns_open_begin(c: u64, a: u64, n16: u64) -> u64 {
+    if ns_ld(c, NS_DEAD) != 0 || n16 < 16 {
+        ns_st(c, NS_DEAD, 1);
+        return NS_FAIL;
+    }
+    let ctr = ns_ld(c, NS_RCTR);
+    ns_st(c, NS_RCTR, mem_inc(ctr));
+    ns_mknonce(ctr);
+    cp_aead_begin(a, mem_sl(c, NS_BYTES, NS_RKEY, 32), bufaddr(ns_nonce), bufaddr(ns_nonce), 0);
+    return 0;
+}
+
+// The body's n bytes authenticated by the tag at tag: n, or NS_FAIL (the
+// connection dead; the parts' output is not to be used).
+@span(c, NS_BYTES, a, CP_ST, tag, 16) fn ns_open_end(c: u64, a: u64, n: u64, tag: u64) -> u64 {
+    if ns_ld(c, NS_DEAD) != 0 {
+        return NS_FAIL;
+    }
+    let r = cp_open_end(a, n, tag);
+    if r == CP_FAIL {
+        ns_st(c, NS_DEAD, 1);
+        return NS_FAIL;
+    }
+    return r;
+}
+
