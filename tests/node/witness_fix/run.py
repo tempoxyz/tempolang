@@ -114,9 +114,9 @@ def static_controls():
     assert ('    let off = entries * 8;\n'
             '    if off + 8 > cap { return 1; }\n'
             '    store64(env + off, 0);') in env_kernel
-    assert 'wfp_environment(p, n, wf_envp, (n + 1) * 8, bufaddr(wf_defaults))' in driver
+    assert 'wfp_environment(wf_mem(wf_env_data, n), n, envp, cap, bufaddr(wf_defaults))' in driver
     assert 'syscall6(11, p,' not in driver  # environment must outlive all execs
-    assert 'sys_read_file(bufaddr(wf_s0_fetch_witness_fix), p, WF_CAP)' in driver
+    assert 'sys_read_file(bufaddr(wf_s0_fetch_witness_fix), q, WF_CAP)' in driver
     # Known stage0 ABI lexical guard over ALL real production inputs, not a
     # TL parser/typecheck: bufaddr only supports byte arrays; syscall6 takes
     # seven scalar expressions. Aggregate addresses need an ordinary wrapper.

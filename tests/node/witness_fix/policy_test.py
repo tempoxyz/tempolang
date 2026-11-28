@@ -371,8 +371,9 @@ class PolicyModels(unittest.TestCase):
 
     def test_adapters_supply_real_owned_lengths_and_keep_failure_status(self):
         driver = (ROOT / 'src-tl/drivers/fetch_witness_fix.tl').read_text()
-        self.assertIn('wf_envp = rt_mmap((n + 1) * 8);', driver)
-        self.assertIn('wfp_environment(p, n, wf_envp, (n + 1) * 8, bufaddr(wf_defaults)) != 0 { wf_die(2); }', driver)
+        self.assertIn('let cap = (n + 1) * 8;', driver)
+        self.assertIn('let envp = rt_alloc(cap); wf_envp = envp;', driver)
+        self.assertIn('wfp_environment(wf_mem(wf_env_data, n), n, envp, cap, bufaddr(wf_defaults)) != 0 { wf_die(2); }', driver)
         rpc = (ROOT / 'src-tl/witness_fix/rpc.tl').read_text()
         self.assertIn('let status = wfp_word(wf_mem(p, n), n, bufaddr(wf_word_scratch));', rpc)
         self.assertIn('if status == 2 { wf_die(2); }', rpc)
