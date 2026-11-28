@@ -839,7 +839,17 @@ fn un_call(n: u64) -> u64 {
             let d = un_pu[q];
             if un_ispred(d) && a == 0 {
                 // A plain argument for a predicate-sealed parameter: a
-                // name its predicate was proved of (116).
+                // name its predicate was proved of (116). A checked site
+                // like un_into's.
+                let ns = un_sites;
+                let nc = un_csites;
+                if ns >= T0_U64_MAX || nc >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                un_sites = ns + 1;
+                if un_inck {
+                    un_csites = nc + 1;
+                }
                 let r = un_rname;
                 if r > SYM_CAP {
                     fail_at(1, 0);

@@ -1265,6 +1265,24 @@ each ok_X.tl the fixed one and must build):
 | a forked child of the disk3 validator read the state through bk_state_* and filled its misses into the shared record table (v3t_afill, v3t_sfill; the code cache's d3_cadd) and set seqlock bits on its hits, racing the owner's inserts and eviction | this change | store/v3_rt.tl: every insert (v3t_afill, v3t_sfill, v3t_sfill_h, and v3t_anew, v3t_snew, v3t_sfill1 under them), every write (v3t_aput, v3t_sput, v3t_akill, v3t_revert, v3t_abort, v3t_drop, v3t_commit1, v3t_evict, v3t_aset_srne, v3t_store_ahead and the helpers under them) and node/state_disk3.tl's d3_cadd take a `unit V3Own = v3t_own until fork`, so a token made before a fork and read after it is 118; v3t_own reads a MADV_WIPEONFORK handle, zero in every child (exit 92 there); d3_rd sends a forked process to the reader path only when it holds the reader slot (v3t_rdhold_set), else halts (92) | bugrev/v3_own_token, bugrev/v3_own_write (store/drivers/v3_rt_fork.tl) |
 | TL_PARX's dead-worker check walked imp_px_nk (up to 64 workers) with TL_PAR's fuel of 16 and trapped at its 17th | 48253325 | node/import.tl: `@range(PX_MAXK) var imp_px_nk`; a loop's fuel below its counter's declared bound is 119 | reject_fuel_range |
 
+Sealed types over shared memory (the TOCTOU rule). A predicate-sealed
+value can be minted in a checked function from words read through `@span`
+accessors (tests/units/ok_admok_ring: W4's `sealed AdmOk = adm_ok(i);` over a
+ready ring in a MAP_SHARED mapping, minted in the `@total` adm_admit; check0
+counts the argument as a checked site in a checked function, and
+reject_admok_unchecked is 116). The checker cannot tell memory another
+process writes from private memory, and a token states a fact about a value
+at the moment of its check: if the predicate reads the shared mapping, the
+writer can change the record between the check and the use, and the token
+then vouches for bytes nobody checked. So the rule, which review enforces
+and the compiler does not: copy the record out of the shared mapping into a
+private buffer first (each word read once), then run the predicate on the
+copy and mint a token that names the copy (its private index), never the
+ring slot; the AdmOk path reads only the copy. Since a predicate's argument
+is a u64 name, nothing stops a predicate from reading shared memory: keep
+predicates over private memory only. (Predicate-sealed arguments now count
+in check0's checked sites, as unit-typed ones did.)
+
 Applied in the node: the follower (scripts/node-follow/build.sh) has 9
 types (4 sealed), 66 annotations and 449 checked sites (211 before
 BlockNum, Timestamp and Gas on node/import.tl's parent header, fork
@@ -3181,6 +3199,16 @@ checks (the validator build must stop with error 90) and pinned by
 | a warm-build worker read the build generation itself after the fork and took the builder's first post as seen | #629 | `@effect(wmbox)` on node/vpx.tl vpx_boxp (the shared mailbox); `@grant(wmbox)` on vpx_start (reads the generation before the forks), vpx_gen_sync, vpx_gen_set, vpx_w_build and vpx_bpoll (the worker loop's poll); the worker body holds none | bugrev/vpx_bseen_629 |
 | the sharded commit's write buffer was emptied by probing each entry's key again, first entry first, so a slot emptied early ended a later entry's probe and left it in the table, which filled and trapped past 32,768 writes a block | #432 | `@effect(bwprobe)` on node/handler_par_tail.tl px_bw_sloth (the probe); `@grant(bwprobe)` on the lookups px_bw_findh and px_bw_putw; px_bw_putw records each entry's slot (at 136) and px_bw_clear empties those, no probe | bugrev/bw_clear_probe_432 |
 | a run's top finalization failed above a gap block: the base was asked again and the bad top held forever (catch-up stalled) | #192, #211 | model check, not an attribute: cons_fuzz part D over the real rv_sy_* code, every gap and failing-answer pattern; bugrev/sync_stall | 2,048 cases (992 stall with the fix reverted) |
+
+Keeping a path off a class of calls (W4's selection on admitted records):
+put `@effect(decode)` on the functions the path must never reach (vt_decode,
+enc_tx_2718, tx_sighash) and `@grant(decode)` on each place that legitimately
+calls them (admission's classification, the builder's encoder); the path's
+functions (selection, which takes an AdmOk) hold no grant, so a decode,
+encode or sighash call there, direct or through a helper that carries the
+effect, is 90. A function holds at most one `@grant`, so a caller that already
+grants another effect needs the call moved into a granted helper.
+tests/safety/ok_cap_decode and reject_cap_decode are the pattern.
 
 `tlc check0` prints `effects caps N grants N sites N`. A syscall6 whose number
 is a const (SYS_WRITE) no longer counts as allocation. `@run` (nothing
