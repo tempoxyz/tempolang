@@ -269,6 +269,20 @@ fn nb_arg(i: u64, d: u64) -> u64 {
     return v;
 }
 
+// The microsecond exec figures: " exec_us_f=v" on an nb line (w 0), or
+// " exec_tx_s_f=v" in RESULT (w 1).
+fn nb_usf(w: u64, v: u64) -> u64 {
+    put(' '); put('e'); put('x'); put('e'); put('c'); put('_');
+    if w == 0 {
+        put('u'); put('s');
+    } else {
+        put('t'); put('x'); put('_'); put('s');
+    }
+    put('_'); put('f'); put('=');
+    put_num(v);
+    return 0;
+}
+
 fn nb_kv(c0: u64, c1: u64, c2: u64, v: u64) -> u64 {
     put(' ');
     put(c0);
@@ -418,6 +432,7 @@ fn nb_fund(a20: u64) -> u64 {
     // nonce 1: an account that sent before (a first transaction pays for
     // the new account, 250k gas, which a devnet's warm senders do not)
     prestate_account(a20, nb_zero, 1, nb_zero, 0);
+    xe_seed(a20);                // src-tl/xe: the account indexed before the clock
     if nb_chain == 1 {
         put('A'); put(' '); nb_hex(a20, 20); put(' '); nb_hex(nb_zero, 32); put(' '); put('1'); put(' '); put('0'); put('x'); put('\n');
     }
@@ -1684,6 +1699,7 @@ fn main() -> u64 {
                 if vt_anchor(raw, n0) != 0 {
                     px_exit(60);
                 }
+                xe_init();
                 anchored = 1;
                 if nb_chain == 1 {
                     put('B'); put(' '); put('0'); put(' '); nb_hex(bufaddr(vt_tip), 32); put(' '); put('0'); put('\n');
@@ -1757,6 +1773,7 @@ fn main() -> u64 {
     let t_sbsum = 0;
     let t_sbuni = 0;
     let t_exec = 0;
+    let t_exec_f = 0;            // pr_us_exec: the exec time in us
     let t_root = 0;
     let t_seal = 0;
     let t_fin = 0;
@@ -1850,6 +1867,7 @@ fn main() -> u64 {
         t_lres = t_lres + pr_stg[PR_G_LRES];
         t_merge = t_merge + pr_stg[PR_G_MERGE];
         t_exec = t_exec + ex;
+        t_exec_f = t_exec_f + pr_us_exec;
         t_root = t_root + root;
         t_seal = t_seal + pr_stg[PR_G_SEAL];
         t_fin = t_fin + tf - te;
@@ -1879,6 +1897,7 @@ fn main() -> u64 {
             nb_kw(9, tf - te);
             nb_kw(10, mp_live);
             nb_kv('c', 'a', 'p', pr_selcap);
+            nb_usf(0, pr_us_exec);
             if ins == 1 {
                 nb_ins_kv(pr_ins_exec);
             }
@@ -1954,6 +1973,7 @@ fn main() -> u64 {
     nb_kw(29, vt_n_build_skip);
     nb_kw(30, vt_n_build_cut);
     nb_kw(31, nb_n - nb_used + mp_live);
+    nb_usf(1, ntx * 1000000 / (t_exec_f + 1));
     if ins == 1 {
         nb_ins_kv(nb_ins_tot);
         if imp_ins_fd != 0 {
@@ -1962,6 +1982,7 @@ fn main() -> u64 {
         }
     }
     imp_px_summary();
+    xe_summary();
     if nb_decoy > 0 {
         nb_kv('d', 'c', 'y', nb_ndecoy);
     }

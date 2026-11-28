@@ -132,6 +132,7 @@ var pr_t0: u64;                    // vt_node_propose's start (imp_now_ms)
 var pr_ms: u64;                    // the last build's time (ms)
 var pr_ms_sel: u64;                // of it: the first selection's (ms)
 var pr_ms_exec: u64;               // of it: build execution (imp_execute, ms)
+var pr_us_exec: u64;               // the same in us, the roots apart (imp_b_root_us)
 var pr_ins_exec: u64;              // the last build's execution without its roots, in instructions (node/import.tl imp_ins_now; 0 without the counter)
 var pr_ins_x0: u64;                // the counter at its start
 var pr_fx_kid: u64;                // 1 in the forked child (pr_fx_child)
@@ -2465,9 +2466,11 @@ var pr_rt_n: u64;
     imp_b_maxtx = vt_build_maxtx;
     imp_b_root_us = 0;
     let tx0 = pr_exec_t0();
+    let us0 = imp_now_us();
     imp_wm_hand(pr_buf, len);       // TL_WARM_BUILD: on the persistent workers
     e = imp_execute(0);
     imp_wm_done();
+    pr_us_exec = pr_us_exec + wsub(wsub(imp_now_us(), us0), imp_b_root_us);
     pr_ms_exec = pr_ms_exec + pr_build_took(tx0);
     pr_stg[PR_G_ROOT] = pr_stg[PR_G_ROOT] + imp_b_root_us;
     imp_build = 0;
@@ -2752,6 +2755,7 @@ fn pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected {
     pr_pid = pr_pid + 1;
     pr_nanc = n;
     pr_ms_exec = 0;
+    pr_us_exec = 0;
     pr_select(ts, view);
     pr_ms_sel = imp_now_ms() - pr_t0;
     pr_b_ts = ts;
@@ -2950,6 +2954,7 @@ fn pr_subblock1(parent: u64, view: u64, ts: u64) -> u64 {
     pr_pid = pr_pid + 1;
     pr_nanc = n;
     pr_ms_exec = 0;
+    pr_us_exec = 0;
     let tq = imp_now_ms();
     pr_select(ts, view);
     let tb = imp_now_ms();
@@ -3123,6 +3128,7 @@ fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pr_pid = pr_pid + 1;
     pr_nanc = n;
     pr_ms_exec = 0;
+    pr_us_exec = 0;
     pr_b_ts = ts;
     pr_b_n = n;
     if pr_dk != 0 {

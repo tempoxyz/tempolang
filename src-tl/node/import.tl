@@ -5980,6 +5980,11 @@ fn imp_st_root(out32: u64) -> u64 {
         }
     }
     imp_st_mark(ST_PRE);
+    let xok = 0;
+    if imp_build == 1 && imp_b_defer == 0 && imp_px_on == 0 && imp_sb_n == 0 && imp_sb_rec == 0 && imp_rq_on == 0 && imp_wm_cur == 0 && imp_wm_pend == 0 && imp_wb_tx == 0 {
+        xok = 1;                 // the plain build: xe may run admitted transactions
+    }
+    xe_block_begin(pool_v(txs), n, env, xok);
     let seen_sys = 0;
     let kk = 0;                  // the receipt's index (k less the skipped)
     let ran = 0;
@@ -6081,7 +6086,11 @@ fn imp_st_root(out32: u64) -> u64 {
                 if imp_sb_beg == 1 {
                     exec_par_sync();
                 }
-                s = exec_tx(t, imp_sender_at(k), env);
+                s = xe_run_tx(k, t, env);         // src-tl/xe: XE_PASS unless the xe kernel ran it
+                if s == XE_PASS {
+                    s = exec_tx(t, imp_sender_at(k), env);
+                    xe_after(k, s);
+                }
             }
             ran = wadd(ran, 1);
         }
@@ -6131,6 +6140,7 @@ fn imp_st_root(out32: u64) -> u64 {
     if_extra = pool_o(xf);
     if_extra_len = pool_l(xf);
     exec_par_sync();
+    xe_leave();                  // xe's pending writes into the node state, exec's cache dropped
     if exec_block_end(env) != IF_OK {
         return U_EXEC;
     }

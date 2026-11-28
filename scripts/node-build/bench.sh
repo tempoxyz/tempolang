@@ -49,7 +49,10 @@
 #      transfers' token pathUSD or AlphaUSD by signing group; MIX is then
 #      ignored), ZMIX (node_load's payments-mix call weights "wxfer wmemo
 #      wmint wburn", its Z line, e.g. "0 1 0 0": every call transferWithMemo
-#      (memo "tl" || the transaction's index); default none: transfers)
+#      (memo "tl" || the transaction's index); default none: transfers),
+#      XE (1: the builder runs with TL_XE=1, the xe kernel for the
+#      transactions it admits, src-tl/xe/xe_nb.tl; the CHECK validator
+#      never sees TL_XE)
 set -eu
 R=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$R"
@@ -61,7 +64,7 @@ MIX=${MIX:-1}; set -- $MIX 0 0 0 0 0 0; MIX6="$1 $2 $3 $4 $5 $6"; VALID=${VALID:
 [ "$TXG" = 1 ] && MIX6="0 0 0 0 0 0"
 ZMIX=${ZMIX:-}
 mkdir -p "$W"
-SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl | sha256sum | cut -c1-12)
+SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl | sha256sum | cut -c1-12)
 B=$W/bin-$SRC; mkdir -p "$B"
 one() { # one <out> <files under src-tl>
   o=$1; shift
@@ -122,6 +125,7 @@ if [ ! -s "$IN" ]; then
 fi
 TS=; [ -n "${TASKSET:-}" ] && TS="taskset -c $TASKSET"
 [ "$PAR" -gt 0 ] && TS="env TL_PAR=$PAR $TS"
+[ "${XE:-0}" != 0 ] && TS="env TL_XE=$XE $TS"
 $TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" 0 "$SEAL" "${SB:-0}" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
 [ "${VERBOSE:-0}" = 1 ] && grep '^nb ' "$W/out"
 grep '^nb fail' "$W/out" >&2 || :
@@ -148,7 +152,7 @@ if [ "$CHECK" = 1 ]; then
   VP=${VPAR:-$PAR}; VTS=; [ -n "${TASKSET:-}" ] && VTS="taskset -c $TASKSET"
   [ "$VP" -gt 0 ] && VTS="env TL_PAR=$VP $VTS"
   for t in 1 2 3; do
-    $VTS "$B/val" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
+    env -u TL_XE $VTS "$B/val" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
     grep -q 'sx_validator: fail 8$' "$W/check.err" || break
     PORT=$((PORT + 7))
   done
