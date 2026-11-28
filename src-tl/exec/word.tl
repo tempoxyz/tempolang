@@ -99,7 +99,7 @@ const W_CDR = 93;
 }
 
 @trusted("raw limb access: its word arguments are 32-byte cells") fn w_fits64(a: u64) -> u64 {
-    return (load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
+    return viszero(a + 8, 24);
 }
 
 @trusted("raw limb access: its word arguments are 32-byte cells") fn w_is_zero(a: u64) -> u64 {
