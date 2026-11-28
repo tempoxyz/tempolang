@@ -33,7 +33,7 @@ for M in 99 8 16; do
     sed -e "s/let err = xb_prun(t, tb, mask, a, ab, cell, q, qb, nq, mode);/let err = 0; if mode == $M { err = xb_prun(t, tb, mask, a, ab, cell, q, qb, nq, mode); }/" \
         -e "s/c = xb_brun128(tk, fe, cb, w, x, xb, nt, mode);/if mode == $M { c = xb_brun128(tk, fe, cb, w, x, xb, nt, mode); }/" \
         src-tl/xe/drivers/xe_sysbench.tl > "$T/sb$M.tl"
-    tlb "$T/tl$M" src-tl/rt.tl src-tl/xe/xe_sys.tl "$T/sb$M.tl"
+    tlb "$T/tl$M" src-tl/rt.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_ring.tl src-tl/xe/drivers/xe_ringbench.tl "$T/sb$M.tl"
     sed -e "s/u64 err = prun(t, mask, a, cell, q, nq, modes\[m\]);/u64 err = modes[m] != $M ? 0 : prun(t, mask, a, cell, q, nq, modes[m]);/" \
         -e "s/u64 c = w == 8 ? brun8(tk, fe, x, nt, modes\[m\]) : brun128(tk, fe, w, x, nt, modes\[m\]);/u64 c = modes[m] != $M ? 0 : w == 8 ? brun8(tk, fe, x, nt, modes[m]) : brun128(tk, fe, w, x, nt, modes[m]);/" \
         scripts/engine/xe_sys.c > "$T/c$M.c"
