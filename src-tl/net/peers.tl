@@ -259,7 +259,20 @@ const NP_NOCONN = 18446744073709551614;
         sys_close(fd);
         return NP_NOCONN;
     }
+    np_nodelay(fd);
     return fd;
+}
+
+// TCP_NODELAY (IPPROTO_TCP 6, option 1) on a member's connection: a
+// message written while the connection's earlier bytes are not acked yet
+// (the leader's notarize vote right after its block, a block's last
+// segment) goes out now instead of waiting for that ack, which the peer's
+// delayed ack held ~40 ms (Nagle): 38% of AWS's empty blocks reached
+// their verdict 40-49 ms after their bytes arrived.
+var np_one: [u8; 8];
+@total fn np_nodelay(fd: u64) -> u64 {
+    np_one[0] = 1;
+    return syscall6(54, fd, 6, 1, bufaddr(np_one), 4, 0);
 }
 
 // Member i's ed25519 key (keys holds at least np_n of them).
@@ -466,6 +479,7 @@ fn np_accept() -> u64 {
     if fd == U64_ALL {
         return 0;
     }
+    np_nodelay(fd);
     let now = sk_now_ms();
     if np_ip_ok(fd, now) == 0 {
         sys_close(fd);
