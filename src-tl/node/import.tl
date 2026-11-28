@@ -4287,6 +4287,7 @@ fn imp_px_rate(n: u64) -> u64 {
 
 fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL: a killed committer takes its workers
+    syscall6(157, 29, 1000, 0, 0, 0, 0);    // PR_SET_TIMERSLACK 1 us: a worker's pax_nap wakes within ~51 us, not ~100
     if_txquiet = 1;
     imp_px_fresh(w, n);
     if imp_px_aff == 1 {
