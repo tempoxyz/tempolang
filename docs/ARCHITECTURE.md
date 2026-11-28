@@ -453,7 +453,10 @@ decimals, quoteToken, nextQuoteToken, nonces (T2+), hasRole, getRoleAdmin,
 the five role constants (BURN_AT_ROLE T12+) and globalRewardPerToken, one
 metered SLOAD each over the called token's storage (a bool its stored word
 != 0, an address the word's low 20 bytes). pc.tl's np_dispatch sets the
-module's account np_t20_a to the token; its abi_group's host
+module's account np_t20_a to the token (through np_t20_acct, so np_t20_a
+is a span global and the module, which declares 'node checked', reads it
+through its checked accessor tlg_tip20_node_acct, as pc_tip20.tl does);
+its abi_group's host
 (gen0's "abi_group G else F host H": H(c20, inp, n) after the input's gas,
 before n < 4 and the selector) is pc_tip20.tl np_t20_pre, the token's
 initialized check and dispatch.rs's fork-gated selectors, and its else is
@@ -470,9 +473,15 @@ transferFrom, transferFromWithMemo, mint, mintWithMemo, burn and
 burnWithMemo: the abi decodes them (three ops behind eight selectors, the
 form a constant kind argument), and each op's emit host (np_t20_xfer_em,
 np_t20_mint_em, np_t20_burn_em) runs pc_tip20.tl's np_t20_transfer,
-np_t20_mint or np_t20_burn on its arguments after the op, which is still
-the hand-written body (validation, TIP-403, keychain, receive policy, the
-move through tip20_core.tl's module from T8, and the events);
+np_t20_mint or the burn (np_lg_burn and its events) on its arguments
+after the op, which is still the hand-written body (validation, TIP-403,
+keychain, receive policy, the move through tip20_core.tl's module from
+T8, and the events); burn's op itself is _burn's checks (ContractPaused
+from T3, then ISSUER_ROLE). burnBlocked and burnAt are one op, burn_from
+(kind 0 and 1): its checks are the program's (ContractPaused, from T3 for
+burnBlocked, then BURN_BLOCKED_ROLE or BURN_AT_ROLE), and its emit host
+np_t20_bfrom_em runs the protected-address check, burnBlocked's policy
+check or burnAt's keychain step, the burn and BurnBlocked or BurnAt;
 tests/node/pcvec/tip20_xfer pins the eight at T0 .. T15 (dirty words,
 short and extra calldata, zero, whole, past-balance and all-ones amounts,
 max allowances, cap edges, paused and policy-0 tokens). grantRole,
@@ -2760,8 +2769,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_zone_factory.tl` | `tlg_zone_factory_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_zone_verifier.tl` | `tlg_zone_verifier_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_rd` | raw loads of p384v's first and last words at base = bufaddr(p384v_at) + 8, the address the layout puts p384v at |
-| `src-tl/node/pc_tip20.tl` | `np_t20_kc_appr` | forwards to pc_sys.tl's @legacy np_kc_approve, which reads acct20 and tok20 (20 bytes) and the words old and new (32), the spans required here |
-| `src-tl/node/pc_tip20.tl` | `np_t20_tok` | np_t20_a is the called TIP-20's 20-byte address, which pc.tl np_dispatch (np_is_tip20(addr20)) and hd_ftt_call (handler_ft.tl) assign before any TIP-20 code runs; pc.tl's assignment from a parameter keeps it from being a span global |
 | `src-tl/node/pipe.tl` | `pp_xbegin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
 | `src-tl/node/pipe.tl` | `pp_xbuild` | node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound |
 | `src-tl/node/pipe.tl` | `pp_xseal` | node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0 |
