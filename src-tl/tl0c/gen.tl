@@ -280,7 +280,9 @@ var t0_im_v: u64;
         asm_byte(0xf7);
         asm_byte(0xe0 | (r & 7));
     }
-    asm_jcc(CC_B, t0_g_trap);
+    if t0_nc == 0 {
+        asm_jcc(CC_B, t0_g_trap);
+    }
     return 0;
 }
 
@@ -1503,7 +1505,7 @@ var t0_open_at: u64;
             } else {
                 ir = r - 1;
             }
-            if u >= n && t0_hoist(tp, v, d, 1, 0, n) == 0 {
+            if u >= n && t0_pv_ix(p) == 0 && t0_hoist(tp, v, d, 1, 0, n) == 0 {
                 t0_bounds_reg(ir, n);
                 t0_bm_learn(d, 1, 0, n);
             }
@@ -1526,7 +1528,8 @@ var t0_open_at: u64;
     let ad = t0_affine(tp);
     let am = t0_af_m;
     let ac = t0_af_c;
-    if ad != 0 && t0_ub_bound(ad, am, ac) >= n {
+    let pvx = t0_pv_ix(p);
+    if ad != 0 && pvx == 0 && t0_ub_bound(ad, am, ac) >= n {
         let h = tp;
         if h >= MAX_TOK {
             fail_at(1, 0);
@@ -1535,7 +1538,7 @@ var t0_open_at: u64;
     }
     gen_value(gen_expr(dep - 1, 1));
     want_p(P_RS);
-    if t0_ub_get() >= n {
+    if t0_ub_get() >= n && pvx == 0 {
         // Past the check, x * m + c < n bounds x.
         t0_bm_learn(ad, am, ac, n);
         if n < 0x80000000 {
@@ -1610,6 +1613,8 @@ var t0_open_at: u64;
         asm_sub_rax_rcx();
     } else if op == P_MINUS {
         asm_sub_checked(t0_g_trap);
+    } else if op == P_STAR && t0_nc {
+        asm_mul_rcx();
     } else if op == P_STAR {
         asm_mul_checked(t0_g_trap);
     } else if op == P_SLASH {
@@ -1769,6 +1774,15 @@ var t0_nc: u64;
         return 0;
     }
     return sf_pvs[t] == 4;
+}
+
+// Whether the index starting at token p (after its "[") was proven in
+// bounds (sf_pvs 4 at the "[").
+@total fn t0_pv_ix(p: u64) -> u64 {
+    if p == 0 {
+        return 0;
+    }
+    return t0_pv(p - 1);
 }
 
 // After rax op= operand: the trap check or the comparison's setcc.
@@ -1970,7 +1984,7 @@ var t0_nc: u64;
         return 0;
     }
     let s = 64 - k;
-    if (u >> s) != 0 {
+    if (u >> s) != 0 && t0_nc == 0 {
         if k == 1 {
             // add rax, rax; jc trap
             asm_b3(0x48, 0x01, 0xc0);
@@ -2216,7 +2230,9 @@ var t0_nc: u64;
             asm_b3(0x48, 0xf7, 0x24);
             asm_byte(0x25);
             asm_u32(v);
-            asm_jcc(CC_B, t0_g_trap);
+            if t0_nc == 0 {
+                asm_jcc(CC_B, t0_g_trap);
+            }
             return 0;
         }
         if sk == 4 && rm != 0 {
@@ -2717,7 +2733,9 @@ var r2_ot: u64;
             if pk < 64 {
                 gen_value(gen_expr(dep - 1, lv + 1));
                 let ru = t0_ub_get();
+                t0_nc = t0_pv(ot);
                 t0_shl_mul(pk, ru);
+                t0_nc = 0;
                 t0_ub_fin(op, lu, ru, 0);
             } else if sk == 3 {
                 t0_adv();
@@ -2727,10 +2745,12 @@ var r2_ot: u64;
                 let rm = t0_op_rm(op);
                 let cc = t0_op_cc(op);
                 if op == P_STAR {
+                    t0_nc = t0_pv(ot);
                     t0_loc_mul(ld - 1);
+                    t0_nc = 0;
                 } else if comm {
                     t0_loc_op(rm, ld - 1);
-                    t0_nc = (op == P_PLUS || op == P_MINUS) && t0_pv(ot);
+                    t0_nc = (op == P_PLUS || op == P_MINUS || op == P_STAR) && t0_pv(ot);
                     t0_op_tail(op);
                     t0_nc = 0;
                 } else if cc != 99 {
@@ -2749,14 +2769,14 @@ var r2_ot: u64;
                 t0_ub_fin(op, lu, ru, 0);
             } else if sk == 0 && t0_rhs2(lv) {
                 t0_gen_rhs2();
-                t0_nc = (op == P_PLUS || op == P_MINUS) && t0_pv(ot);
+                t0_nc = (op == P_PLUS || op == P_MINUS || op == P_STAR) && t0_pv(ot);
                 gen_op(op);
                 t0_nc = 0;
             } else if sk == 1 && op == P_PCT && t0_div_test(r_sym, min) {
                 // x % d == 0 or != 0: tp is past the 0
             } else if sk != 0 {
                 let v = r_sym;
-                t0_nc = (op == P_PLUS || op == P_MINUS) && t0_pv(ot);
+                t0_nc = (op == P_PLUS || op == P_MINUS || op == P_STAR) && t0_pv(ot);
                 t0_gen_op_simple(op, sk, v, lu);
                 t0_nc = 0;
                 t0_adv();
@@ -2770,7 +2790,7 @@ var r2_ot: u64;
                 gen_value(gen_expr(dep - 1, lv + 1));
                 let ru = t0_ub_get();
                 asm_bin_operands();
-                t0_nc = (op == P_PLUS || op == P_MINUS) && t0_pv(ot);
+                t0_nc = (op == P_PLUS || op == P_MINUS || op == P_STAR) && t0_pv(ot);
                 gen_op(op);
                 t0_nc = 0;
                 t0_ub_fin(op, lu, ru, 0);

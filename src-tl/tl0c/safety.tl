@@ -1,9 +1,10 @@
 // tl0c safety checks (docs/ARCHITECTURE.md, "tl0 safety: past bug classes
 // as compile errors"): the attributes a tl0 fn may carry and the checks
 // they turn on, run before code generation (tl0c/compile.tl). Their facts
-// change the code in two ways: a + or - they prove cannot carry or borrow
-// is compiled without its jb trap (sf_pv_final, gen.tl t0_pv; tlc build0
-// sums), and a @pre some call does not prove is checked on entry
+// change the code in two ways: a +, - or * they prove cannot overflow,
+// and an index they prove in bounds, is compiled without its trap check
+// (sf_pv_final, gen.tl t0_pv; tlc build0 sums), and a @pre some call does
+// not prove is checked on entry
 // (sf_pv_ck, gen.tl t0_pre_entry), so the facts drawn from it hold.
 //
 //     @init           an init-phase entry (allocation is allowed in what
@@ -3583,7 +3584,9 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         return 0;
     }
     if op == P_STAR {
-        sf_sitek(bhi == 0 || ahi <= T0_U64_MAX / bhi || sf_fits(ls, rs, SF_FIT_MUL), line, 3);
+        let okm = bhi == 0 || ahi <= T0_U64_MAX / bhi || sf_fits(ls, rs, SF_FIT_MUL);
+        sf_sitek(okm, line, 3);
+        sf_pv_note(okm, 0);
         sf_rlo = sf_mul64(alo, blo);
         sf_rhi = sf_mul64(ahi, bhi);
         return 0;
@@ -3861,7 +3864,12 @@ fn sf_unary() -> u64 {
             }
             sf_val(sf_expr_d(dep - 1, 1));
             want_p(P_RS);
-            sf_sitek(n != 0 && sf_rhi < n, line, 8);
+            let okx = n != 0 && sf_rhi < n;
+            sf_sitek(okx, line, 8);
+            // Proven on every real walk: gen.tl t0_index leaves out the
+            // bound check (sf_pvs at the "[").
+            sf_opt = c_tp;
+            sf_pv_note(okx, 0);
             k = SFK_PLACE;
             sf_rty = e;
             sf_prng = rg;
