@@ -2771,54 +2771,33 @@ fn tlg_stablecoin_dex_node_ovf(d: u64) -> u64 {
 // and 16; the binding's word id from bit 32) and the key words
 // (big-endian, at 64 and 96). tlg_stablecoin_dex_node_FPD_OP: the
 // depth (0 every key; d keys after d reads are left out; 255 no fixed depth).
+// Ops of one footprint share the first one's tlg_stablecoin_dex_node_fp_OP; one with none has none.
 @span(out, 128, c20, 20, k0, 32, k1, 32) fn tlg_stablecoin_dex_node_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {
-    if sl != 0 {
-        hd_copy(out, tlg_stablecoin_dex_node_slot(s, k0, k1), 32);
-    } else {
-        hd_zero(out, 32);
-    }
+    w_to_be(out, 64, k0);
+    w_to_be(out, 96, k1);
+    hd_zero(out, 32);
     hd_copy(out + 32, c20, 20);
     hd_zero(out + 52, 4);
     store64(out + 56, f);
-    w_to_be(out, 64, k0);
-    w_to_be(out, 96, k1);
+    if sl != 0 {
+        hd_copy(out, tlg_stablecoin_dex_node_slot(s, k0, k1), 32);
+    }
     return 0;
 }
 
 const tlg_stablecoin_dex_node_FPD_min_tick = 0;
-@span(c20, 20, a, 256) fn tlg_stablecoin_dex_node_fp_min_tick(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_stablecoin_dex_node_FPD_max_tick = 0;
-@span(c20, 20, a, 256) fn tlg_stablecoin_dex_node_fp_max_tick(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_stablecoin_dex_node_FPD_tick_spacing = 0;
-@span(c20, 20, a, 256) fn tlg_stablecoin_dex_node_fp_tick_spacing(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_stablecoin_dex_node_FPD_price_scale = 0;
-@span(c20, 20, a, 256) fn tlg_stablecoin_dex_node_fp_price_scale(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_stablecoin_dex_node_FPD_min_order_amount = 0;
-@span(c20, 20, a, 256) fn tlg_stablecoin_dex_node_fp_min_order_amount(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_stablecoin_dex_node_FPD_min_price = 0;
-@span(c20, 20, a, 256) fn tlg_stablecoin_dex_node_fp_min_price(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_stablecoin_dex_node_FPD_max_price = 0;
-@span(c20, 20, a, 256) fn tlg_stablecoin_dex_node_fp_max_price(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_stablecoin_dex_node_FPD_get_next_order_id = 0;
 @span(c20, 20, a, 256, out, 128) fn tlg_stablecoin_dex_node_fp_get_next_order_id(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -2851,9 +2830,6 @@ const tlg_stablecoin_dex_node_FPD_book_key_for_index = 0;
 }
 
 const tlg_stablecoin_dex_node_FPD_pair_key = 0;
-@span(c20, 20, a, 256) fn tlg_stablecoin_dex_node_fp_pair_key(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_stablecoin_dex_node_FPD_create_pair = 0;
 @span(c20, 20, a, 256, out, 512) fn tlg_stablecoin_dex_node_fp_create_pair(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -2877,23 +2853,10 @@ const tlg_stablecoin_dex_node_FPD_set_book_index = 0;
 }
 
 const tlg_stablecoin_dex_node_FPD_books = 0;
-@span(c20, 20, a, 256, out, 384) fn tlg_stablecoin_dex_node_fp_books(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    let w = tlg_stablecoin_dex_node_ws();
-    tlg_stablecoin_dex_node_fpk(out, c20, sl, 0, a, w, 0x344c358500000101);
-    tlg_stablecoin_dex_node_fpk(out + 128, c20, sl, 1, a, w, 0x344ba92400000101);
-    tlg_stablecoin_dex_node_fpk(out + 256, c20, sl, 2, a, w, 0x344a040100000101);
-    return 3;
-}
 
 const tlg_stablecoin_dex_node_FPD_tick_to_price = 0;
-@span(c20, 20, a, 256) fn tlg_stablecoin_dex_node_fp_tick_to_price(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_stablecoin_dex_node_FPD_price_to_tick = 0;
-@span(c20, 20, a, 256) fn tlg_stablecoin_dex_node_fp_price_to_tick(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_stablecoin_dex_node_FPD_storage_credits_of = 0;
 @span(c20, 20, a, 256, out, 128) fn tlg_stablecoin_dex_node_fp_storage_credits_of(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -2951,28 +2914,8 @@ const tlg_stablecoin_dex_node_FPD_withdraw = 0;
 
 const tlg_stablecoin_dex_node_FP_MAX = 24;
 
+// The footprint of op op (ops of one footprint share a function).
 @span(c20, 20, a, 256, out, 3072) fn tlg_stablecoin_dex_node_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    if op == 0 {
-        return tlg_stablecoin_dex_node_fp_min_tick(c20, a, out, sl);
-    }
-    if op == 1 {
-        return tlg_stablecoin_dex_node_fp_max_tick(c20, a, out, sl);
-    }
-    if op == 2 {
-        return tlg_stablecoin_dex_node_fp_tick_spacing(c20, a, out, sl);
-    }
-    if op == 3 {
-        return tlg_stablecoin_dex_node_fp_price_scale(c20, a, out, sl);
-    }
-    if op == 4 {
-        return tlg_stablecoin_dex_node_fp_min_order_amount(c20, a, out, sl);
-    }
-    if op == 5 {
-        return tlg_stablecoin_dex_node_fp_min_price(c20, a, out, sl);
-    }
-    if op == 6 {
-        return tlg_stablecoin_dex_node_fp_max_price(c20, a, out, sl);
-    }
     if op == 7 {
         return tlg_stablecoin_dex_node_fp_get_next_order_id(c20, a, out, sl);
     }
@@ -2985,9 +2928,6 @@ const tlg_stablecoin_dex_node_FP_MAX = 24;
     if op == 10 {
         return tlg_stablecoin_dex_node_fp_book_key_for_index(c20, a, out, sl);
     }
-    if op == 11 {
-        return tlg_stablecoin_dex_node_fp_pair_key(c20, a, out, sl);
-    }
     if op == 12 {
         return tlg_stablecoin_dex_node_fp_create_pair(c20, a, out, sl);
     }
@@ -2995,13 +2935,7 @@ const tlg_stablecoin_dex_node_FP_MAX = 24;
         return tlg_stablecoin_dex_node_fp_set_book_index(c20, a, out, sl);
     }
     if op == 14 {
-        return tlg_stablecoin_dex_node_fp_books(c20, a, out, sl);
-    }
-    if op == 15 {
-        return tlg_stablecoin_dex_node_fp_tick_to_price(c20, a, out, sl);
-    }
-    if op == 16 {
-        return tlg_stablecoin_dex_node_fp_price_to_tick(c20, a, out, sl);
+        return tlg_stablecoin_dex_node_fp_book_index_for_key(c20, a, out, sl);
     }
     if op == 17 {
         return tlg_stablecoin_dex_node_fp_storage_credits_of(c20, a, out, sl);

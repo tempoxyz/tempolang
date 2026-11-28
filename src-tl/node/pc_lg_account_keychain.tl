@@ -3144,17 +3144,17 @@ fn tlg_account_keychain_log_update_spending_limit(a: u64) -> u64 {
 // and 16; the binding's word id from bit 32) and the key words
 // (big-endian, at 64 and 96). tlg_account_keychain_FPD_OP: the
 // depth (0 every key; d keys after d reads are left out; 255 no fixed depth).
+// Ops of one footprint share the first one's tlg_account_keychain_fp_OP; one with none has none.
 @span(out, 128, c20, 20, k0, 32, k1, 32) fn tlg_account_keychain_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {
-    if sl != 0 {
-        hd_copy(out, tlg_account_keychain_slot(s, k0, k1), 32);
-    } else {
-        hd_zero(out, 32);
-    }
+    w_to_be(out, 64, k0);
+    w_to_be(out, 96, k1);
+    hd_zero(out, 32);
     hd_copy(out + 32, c20, 20);
     hd_zero(out + 52, 4);
     store64(out + 56, f);
-    w_to_be(out, 64, k0);
-    w_to_be(out, 96, k1);
+    if sl != 0 {
+        hd_copy(out, tlg_account_keychain_slot(s, k0, k1), 32);
+    }
     return 0;
 }
 
@@ -3180,9 +3180,6 @@ const tlg_account_keychain_FPD_authorize_key_with_witness = 1;
 }
 
 const tlg_account_keychain_FPD_get_transaction_key = 0;
-@span(c20, 20, a, 256) fn tlg_account_keychain_fp_get_transaction_key(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_account_keychain_FPD_is_admin_key = 0;
 @span(c20, 20, a, 256, out, 384) fn tlg_account_keychain_fp_is_admin_key(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -3199,14 +3196,8 @@ const tlg_account_keychain_FPD_is_key_authorization_witness_burned = 0;
 }
 
 const tlg_account_keychain_FPD_set_transaction_key = 0;
-@span(c20, 20, a, 256) fn tlg_account_keychain_fp_set_transaction_key(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_account_keychain_FPD_set_tx_origin = 0;
-@span(c20, 20, a, 256) fn tlg_account_keychain_fp_set_tx_origin(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_account_keychain_FPD_apply_limit = 0;
 @span(c20, 20, a, 256, out, 512) fn tlg_account_keychain_fp_apply_limit(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -3274,13 +3265,6 @@ const tlg_account_keychain_FPD_authorize_transfer = 1;
 }
 
 const tlg_account_keychain_FPD_authorize_approve = 1;
-@span(c20, 20, a, 256, out, 512) fn tlg_account_keychain_fp_authorize_approve(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    tlg_account_keychain_fpk(out, c20, sl, 12, a + 32, a + 64, 0x009b530700030281);
-    tlg_account_keychain_fpk(out + 128, c20, sl, 13, a + 32, a + 64, 0x009b53070003028b);
-    tlg_account_keychain_fpk(out + 256, c20, sl, 11, a + 32, a + 64, 0x009b530700030281);
-    tlg_account_keychain_fpk(out + 384, c20, sl, 10, a + 32, a + 64, 0x009ac6a60003028b);
-    return 4;
-}
 
 const tlg_account_keychain_FPD_refund_spending_limit = 1;
 @span(c20, 20, a, 256, out, 384) fn tlg_account_keychain_fp_refund_spending_limit(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -3312,6 +3296,7 @@ const tlg_account_keychain_FPD_get_remaining_limit = 0;
 
 const tlg_account_keychain_FP_MAX = 6;
 
+// The footprint of op op (ops of one footprint share a function).
 @span(c20, 20, a, 256, out, 768) fn tlg_account_keychain_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {
     if op == 0 {
         return tlg_account_keychain_fp_authorize_key(c20, a, out, sl);
@@ -3319,20 +3304,11 @@ const tlg_account_keychain_FP_MAX = 6;
     if op == 1 {
         return tlg_account_keychain_fp_authorize_key_with_witness(c20, a, out, sl);
     }
-    if op == 2 {
-        return tlg_account_keychain_fp_get_transaction_key(c20, a, out, sl);
-    }
     if op == 3 {
         return tlg_account_keychain_fp_is_admin_key(c20, a, out, sl);
     }
     if op == 4 {
         return tlg_account_keychain_fp_is_key_authorization_witness_burned(c20, a, out, sl);
-    }
-    if op == 5 {
-        return tlg_account_keychain_fp_set_transaction_key(c20, a, out, sl);
-    }
-    if op == 6 {
-        return tlg_account_keychain_fp_set_tx_origin(c20, a, out, sl);
     }
     if op == 7 {
         return tlg_account_keychain_fp_apply_limit(c20, a, out, sl);
@@ -3356,7 +3332,7 @@ const tlg_account_keychain_FP_MAX = 6;
         return tlg_account_keychain_fp_authorize_transfer(c20, a, out, sl);
     }
     if op == 14 {
-        return tlg_account_keychain_fp_authorize_approve(c20, a, out, sl);
+        return tlg_account_keychain_fp_authorize_transfer(c20, a, out, sl);
     }
     if op == 15 {
         return tlg_account_keychain_fp_refund_spending_limit(c20, a, out, sl);

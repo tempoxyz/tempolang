@@ -1644,17 +1644,17 @@ fn tlg_validator_config_ovf(d: u64) -> u64 {
 // and 16; the binding's word id from bit 32) and the key words
 // (big-endian, at 64 and 96). tlg_validator_config_FPD_OP: the
 // depth (0 every key; d keys after d reads are left out; 255 no fixed depth).
+// Ops of one footprint share the first one's tlg_validator_config_fp_OP; one with none has none.
 @span(out, 128, c20, 20, k0, 32, k1, 32) fn tlg_validator_config_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {
-    if sl != 0 {
-        hd_copy(out, tlg_validator_config_slot(s, k0, k1), 32);
-    } else {
-        hd_zero(out, 32);
-    }
+    w_to_be(out, 64, k0);
+    w_to_be(out, 96, k1);
+    hd_zero(out, 32);
     hd_copy(out + 32, c20, 20);
     hd_zero(out + 52, 4);
     store64(out + 56, f);
-    w_to_be(out, 64, k0);
-    w_to_be(out, 96, k1);
+    if sl != 0 {
+        hd_copy(out, tlg_validator_config_slot(s, k0, k1), 32);
+    }
     return 0;
 }
 
@@ -1674,9 +1674,6 @@ const tlg_validator_config_FPD_add_validator = 255;
 }
 
 const tlg_validator_config_FPD_update_validator = 255;
-@span(c20, 20, a, 256) fn tlg_validator_config_fp_update_validator(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_validator_config_FPD_change_validator_status = 255;
 @span(c20, 20, a, 256, out, 128) fn tlg_validator_config_fp_change_validator_status(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -1695,11 +1692,6 @@ const tlg_validator_config_FPD_change_validator_status_by_index = 255;
 }
 
 const tlg_validator_config_FPD_change_owner = 0;
-@span(c20, 20, a, 256, out, 128) fn tlg_validator_config_fp_change_owner(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    let w = tlg_validator_config_ws();
-    tlg_validator_config_fpk(out, c20, sl, 0, w, w, 0x3aff72e60000000b);
-    return 1;
-}
 
 const tlg_validator_config_FPD_set_next_full_dkg_ceremony = 0;
 @span(c20, 20, a, 256, out, 256) fn tlg_validator_config_fp_set_next_full_dkg_ceremony(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -1710,21 +1702,16 @@ const tlg_validator_config_FPD_set_next_full_dkg_ceremony = 0;
 }
 
 const tlg_validator_config_FPD_validators_of = 0;
-@span(c20, 20, a, 256) fn tlg_validator_config_fp_validators_of(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_validator_config_FP_MAX = 3;
 
+// The footprint of op op (ops of one footprint share a function).
 @span(c20, 20, a, 256, out, 384) fn tlg_validator_config_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {
     if op == 0 {
         return tlg_validator_config_fp_initialize(c20, a, out, sl);
     }
     if op == 1 {
         return tlg_validator_config_fp_add_validator(c20, a, out, sl);
-    }
-    if op == 2 {
-        return tlg_validator_config_fp_update_validator(c20, a, out, sl);
     }
     if op == 3 {
         return tlg_validator_config_fp_change_validator_status(c20, a, out, sl);
@@ -1733,13 +1720,10 @@ const tlg_validator_config_FP_MAX = 3;
         return tlg_validator_config_fp_change_validator_status_by_index(c20, a, out, sl);
     }
     if op == 5 {
-        return tlg_validator_config_fp_change_owner(c20, a, out, sl);
+        return tlg_validator_config_fp_initialize(c20, a, out, sl);
     }
     if op == 6 {
         return tlg_validator_config_fp_set_next_full_dkg_ceremony(c20, a, out, sl);
-    }
-    if op == 7 {
-        return tlg_validator_config_fp_validators_of(c20, a, out, sl);
     }
     return 0;
 }

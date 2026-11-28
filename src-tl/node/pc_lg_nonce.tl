@@ -478,17 +478,17 @@ fn tlg_nonce_ovf(d: u64) -> u64 {
 // and 16; the binding's word id from bit 32) and the key words
 // (big-endian, at 64 and 96). tlg_nonce_FPD_OP: the
 // depth (0 every key; d keys after d reads are left out; 255 no fixed depth).
+// Ops of one footprint share the first one's tlg_nonce_fp_OP; one with none has none.
 @span(out, 128, c20, 20, k0, 32, k1, 32) fn tlg_nonce_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {
-    if sl != 0 {
-        hd_copy(out, tlg_nonce_slot(s, k0, k1), 32);
-    } else {
-        hd_zero(out, 32);
-    }
+    w_to_be(out, 64, k0);
+    w_to_be(out, 96, k1);
+    hd_zero(out, 32);
     hd_copy(out + 32, c20, 20);
     hd_zero(out + 52, 4);
     store64(out + 56, f);
-    w_to_be(out, 64, k0);
-    w_to_be(out, 96, k1);
+    if sl != 0 {
+        hd_copy(out, tlg_nonce_slot(s, k0, k1), 32);
+    }
     return 0;
 }
 
@@ -515,6 +515,7 @@ const tlg_nonce_FPD_get_nonce = 0;
 
 const tlg_nonce_FP_MAX = 3;
 
+// The footprint of op op (ops of one footprint share a function).
 @span(c20, 20, a, 256, out, 384) fn tlg_nonce_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {
     if op == 0 {
         return tlg_nonce_fp_increment_nonce(c20, a, out, sl);

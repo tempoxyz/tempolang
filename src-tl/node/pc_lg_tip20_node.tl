@@ -2348,17 +2348,17 @@ fn tlg_tip20_node_ovf(d: u64) -> u64 {
 // and 16; the binding's word id from bit 32) and the key words
 // (big-endian, at 64 and 96). tlg_tip20_node_FPD_OP: the
 // depth (0 every key; d keys after d reads are left out; 255 no fixed depth).
+// Ops of one footprint share the first one's tlg_tip20_node_fp_OP; one with none has none.
 @span(out, 128, c20, 20, k0, 32, k1, 32) fn tlg_tip20_node_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {
-    if sl != 0 {
-        hd_copy(out, tlg_tip20_node_slot(s, k0, k1), 32);
-    } else {
-        hd_zero(out, 32);
-    }
+    w_to_be(out, 64, k0);
+    w_to_be(out, 96, k1);
+    hd_zero(out, 32);
     hd_copy(out + 32, c20, 20);
     hd_zero(out + 52, 4);
     store64(out + 56, f);
-    w_to_be(out, 64, k0);
-    w_to_be(out, 96, k1);
+    if sl != 0 {
+        hd_copy(out, tlg_tip20_node_slot(s, k0, k1), 32);
+    }
     return 0;
 }
 
@@ -2397,9 +2397,6 @@ const tlg_tip20_node_FPD_is_paused = 0;
 }
 
 const tlg_tip20_node_FPD_decimals = 0;
-@span(c20, 20, a, 256) fn tlg_tip20_node_fp_decimals(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_tip20_node_FPD_quote_token = 0;
 @span(c20, 20, a, 256, out, 128) fn tlg_tip20_node_fp_quote_token(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -2436,29 +2433,14 @@ const tlg_tip20_node_FPD_get_role_admin = 0;
 }
 
 const tlg_tip20_node_FPD_pause_role = 0;
-@span(c20, 20, a, 256) fn tlg_tip20_node_fp_pause_role(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_tip20_node_FPD_unpause_role = 0;
-@span(c20, 20, a, 256) fn tlg_tip20_node_fp_unpause_role(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_tip20_node_FPD_issuer_role = 0;
-@span(c20, 20, a, 256) fn tlg_tip20_node_fp_issuer_role(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_tip20_node_FPD_burn_blocked_role = 0;
-@span(c20, 20, a, 256) fn tlg_tip20_node_fp_burn_blocked_role(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_tip20_node_FPD_burn_at_role = 0;
-@span(c20, 20, a, 256) fn tlg_tip20_node_fp_burn_at_role(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_tip20_node_FPD_get_global_reward_per_token = 0;
 @span(c20, 20, a, 256, out, 128) fn tlg_tip20_node_fp_get_global_reward_per_token(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -2501,24 +2483,12 @@ const tlg_tip20_node_FPD_approve = 0;
 }
 
 const tlg_tip20_node_FPD_transfer_policy_id = 0;
-@span(c20, 20, a, 256) fn tlg_tip20_node_fp_transfer_policy_id(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_tip20_node_FPD_transfer = 0;
-@span(c20, 20, a, 256) fn tlg_tip20_node_fp_transfer(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_tip20_node_FPD_mint = 0;
-@span(c20, 20, a, 256) fn tlg_tip20_node_fp_mint(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_tip20_node_FPD_burn = 0;
-@span(c20, 20, a, 256) fn tlg_tip20_node_fp_burn(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_tip20_node_FPD_set_role = 1;
 @span(c20, 20, a, 256, out, 256) fn tlg_tip20_node_fp_set_role(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -2583,6 +2553,7 @@ const tlg_tip20_node_FPD_set_next_quote = 0;
 
 const tlg_tip20_node_FP_MAX = 5;
 
+// The footprint of op op (ops of one footprint share a function).
 @span(c20, 20, a, 256, out, 640) fn tlg_tip20_node_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {
     if op == 0 {
         return tlg_tip20_node_fp_balance_of(c20, a, out, sl);
@@ -2599,9 +2570,6 @@ const tlg_tip20_node_FP_MAX = 5;
     if op == 4 {
         return tlg_tip20_node_fp_is_paused(c20, a, out, sl);
     }
-    if op == 5 {
-        return tlg_tip20_node_fp_decimals(c20, a, out, sl);
-    }
     if op == 6 {
         return tlg_tip20_node_fp_quote_token(c20, a, out, sl);
     }
@@ -2617,21 +2585,6 @@ const tlg_tip20_node_FP_MAX = 5;
     if op == 10 {
         return tlg_tip20_node_fp_get_role_admin(c20, a, out, sl);
     }
-    if op == 11 {
-        return tlg_tip20_node_fp_pause_role(c20, a, out, sl);
-    }
-    if op == 12 {
-        return tlg_tip20_node_fp_unpause_role(c20, a, out, sl);
-    }
-    if op == 13 {
-        return tlg_tip20_node_fp_issuer_role(c20, a, out, sl);
-    }
-    if op == 14 {
-        return tlg_tip20_node_fp_burn_blocked_role(c20, a, out, sl);
-    }
-    if op == 15 {
-        return tlg_tip20_node_fp_burn_at_role(c20, a, out, sl);
-    }
     if op == 16 {
         return tlg_tip20_node_fp_get_global_reward_per_token(c20, a, out, sl);
     }
@@ -2646,18 +2599,6 @@ const tlg_tip20_node_FP_MAX = 5;
     }
     if op == 20 {
         return tlg_tip20_node_fp_approve(c20, a, out, sl);
-    }
-    if op == 21 {
-        return tlg_tip20_node_fp_transfer_policy_id(c20, a, out, sl);
-    }
-    if op == 22 {
-        return tlg_tip20_node_fp_transfer(c20, a, out, sl);
-    }
-    if op == 23 {
-        return tlg_tip20_node_fp_mint(c20, a, out, sl);
-    }
-    if op == 24 {
-        return tlg_tip20_node_fp_burn(c20, a, out, sl);
     }
     if op == 25 {
         return tlg_tip20_node_fp_set_role(c20, a, out, sl);

@@ -4673,31 +4673,26 @@ fn tlg_tip403_registry_ovf(d: u64) -> u64 {
 // and 16; the binding's word id from bit 32) and the key words
 // (big-endian, at 64 and 96). tlg_tip403_registry_FPD_OP: the
 // depth (0 every key; d keys after d reads are left out; 255 no fixed depth).
+// Ops of one footprint share the first one's tlg_tip403_registry_fp_OP; one with none has none.
 @span(out, 128, c20, 20, k0, 32, k1, 32) fn tlg_tip403_registry_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {
-    if sl != 0 {
-        hd_copy(out, tlg_tip403_registry_slot(s, k0, k1), 32);
-    } else {
-        hd_zero(out, 32);
-    }
+    w_to_be(out, 64, k0);
+    w_to_be(out, 96, k1);
+    hd_zero(out, 32);
     hd_copy(out + 32, c20, 20);
     hd_zero(out + 52, 4);
     store64(out + 56, f);
-    w_to_be(out, 64, k0);
-    w_to_be(out, 96, k1);
-    return 0;
-}
-
-// An account cell's entry: slot n of the account its key k0 names.
-@span(out, 128, k0, 32) fn tlg_tip403_registry_fpa(out: u64, sl: u64, n: u64, k0: u64, f: u64) -> u64 {
-    w_to_be(out, 64, k0);
-    hd_copy(out + 32, out + 76, 20);
-    hd_zero(out, 32);
-    if sl != 0 {
-        hd_u64_32(out, n);
+    if s == 16 {
+        // an account cell: slot N of the account its key names
+        hd_copy(out + 32, out + 76, 20);
+        hd_zero(out + 96, 32);
+        if sl != 0 {
+            hd_u64_32(out, 7);
+        }
+        return 0;
     }
-    hd_zero(out + 52, 4);
-    store64(out + 56, f);
-    hd_zero(out + 96, 32);
+    if sl != 0 {
+        hd_copy(out, tlg_tip403_registry_slot(s, k0, k1), 32);
+    }
     return 0;
 }
 
@@ -4711,13 +4706,6 @@ const tlg_tip403_registry_FPD_create_policy = 1;
 }
 
 const tlg_tip403_registry_FPD_create_policy_with_accounts = 255;
-@span(c20, 20, a, 256, out, 384) fn tlg_tip403_registry_fp_create_policy_with_accounts(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    let w = tlg_tip403_registry_ws();
-    tlg_tip403_registry_fpk(out, c20, sl, 0, w, w, 0x3aff72e60000000b);
-    tlg_tip403_registry_fpk(out + 128, c20, sl, 1, w + 576, w, 0x11b045850000000b);
-    tlg_tip403_registry_fpk(out + 256, c20, sl, 2, w + 576, w, 0x11b045850000000b);
-    return 3;
-}
 
 const tlg_tip403_registry_FPD_create_compound_policy = 1;
 @span(c20, 20, a, 256, out, 1536) fn tlg_tip403_registry_fp_create_compound_policy(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -4757,14 +4745,6 @@ const tlg_tip403_registry_FPD_modify_policy_whitelist = 0;
 }
 
 const tlg_tip403_registry_FPD_modify_policy_blacklist = 0;
-@span(c20, 20, a, 256, out, 512) fn tlg_tip403_registry_fp_modify_policy_blacklist(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    let w = tlg_tip403_registry_ws();
-    tlg_tip403_registry_fpk(out, c20, sl, 1, a + 32, w, 0x11b0458500000201);
-    tlg_tip403_registry_fpk(out + 128, c20, sl, 2, a + 32, w, 0x11b0458500000201);
-    tlg_tip403_registry_fpk(out + 256, c20, sl, 0, w, w, 0x3aff72e600000001);
-    tlg_tip403_registry_fpk(out + 384, c20, sl, 3, a + 32, a + 64, 0x0687dbe40003028b);
-    return 4;
-}
 
 const tlg_tip403_registry_FPD_set_receive_policy = 0;
 @span(c20, 20, a, 256, out, 1280) fn tlg_tip403_registry_fp_set_receive_policy(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -4806,15 +4786,12 @@ const tlg_tip403_registry_FPD_check_receive_policy = 1;
 }
 
 const tlg_tip403_registry_FPD_migrate_transfer_policy_ids = 255;
-@span(c20, 20, a, 256) fn tlg_tip403_registry_fp_migrate_transfer_policy_ids(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_tip403_registry_FPD_migrate_transfer_policy_id = 0;
 @span(c20, 20, a, 256, out, 384) fn tlg_tip403_registry_fp_migrate_transfer_policy_id(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     tlg_tip403_registry_fpk(out, c20, sl, 15, a + 32, w, 0x7ae758a20000024b);
-    tlg_tip403_registry_fpa(out + 128, sl, 7, a + 32, 0x4f9561220000024b);
+    tlg_tip403_registry_fpk(out + 128, c20, sl, 16, a + 32, w, 0x4f9561220000024b);
     tlg_tip403_registry_fpk(out + 256, c20, sl, 14, a + 32, w, 0x7ae758a20000024b);
     return 3;
 }
@@ -4832,18 +4809,11 @@ const tlg_tip403_registry_FPD_token_policy_id = 0;
     let w = tlg_tip403_registry_ws();
     tlg_tip403_registry_fpk(out, c20, sl, 15, a, w, 0x7ae758a200000141);
     tlg_tip403_registry_fpk(out + 128, c20, sl, 14, a, w, 0x7ae758a200000141);
-    tlg_tip403_registry_fpa(out + 256, sl, 7, a, 0x4f95612200000141);
+    tlg_tip403_registry_fpk(out + 256, c20, sl, 16, a, w, 0x4f95612200000141);
     return 3;
 }
 
 const tlg_tip403_registry_FPD_token_transfer_policy_id = 0;
-@span(c20, 20, a, 256, out, 384) fn tlg_tip403_registry_fp_token_transfer_policy_id(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    let w = tlg_tip403_registry_ws();
-    tlg_tip403_registry_fpk(out, c20, sl, 15, a, w, 0x7ae758a200000141);
-    tlg_tip403_registry_fpk(out + 128, c20, sl, 14, a, w, 0x7ae758a200000141);
-    tlg_tip403_registry_fpa(out + 256, sl, 7, a, 0x4f95612200000141);
-    return 3;
-}
 
 const tlg_tip403_registry_FPD_is_authorized_as = 1;
 @span(c20, 20, a, 256, out, 896) fn tlg_tip403_registry_fp_is_authorized_as(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -4866,11 +4836,6 @@ const tlg_tip403_registry_FPD_get_policy_id_counter = 0;
 }
 
 const tlg_tip403_registry_FPD_policy_exists = 0;
-@span(c20, 20, a, 256, out, 128) fn tlg_tip403_registry_fp_policy_exists(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    let w = tlg_tip403_registry_ws();
-    tlg_tip403_registry_fpk(out, c20, sl, 0, w, w, 0x3aff72e600000001);
-    return 1;
-}
 
 const tlg_tip403_registry_FPD_policy_data = 0;
 @span(c20, 20, a, 256, out, 384) fn tlg_tip403_registry_fp_policy_data(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -4893,12 +4858,13 @@ const tlg_tip403_registry_FPD_compound_policy_data = 0;
 
 const tlg_tip403_registry_FP_MAX = 12;
 
+// The footprint of op op (ops of one footprint share a function).
 @span(c20, 20, a, 256, out, 1536) fn tlg_tip403_registry_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {
     if op == 0 {
         return tlg_tip403_registry_fp_create_policy(c20, a, out, sl);
     }
     if op == 1 {
-        return tlg_tip403_registry_fp_create_policy_with_accounts(c20, a, out, sl);
+        return tlg_tip403_registry_fp_create_policy(c20, a, out, sl);
     }
     if op == 2 {
         return tlg_tip403_registry_fp_create_compound_policy(c20, a, out, sl);
@@ -4910,7 +4876,7 @@ const tlg_tip403_registry_FP_MAX = 12;
         return tlg_tip403_registry_fp_modify_policy_whitelist(c20, a, out, sl);
     }
     if op == 5 {
-        return tlg_tip403_registry_fp_modify_policy_blacklist(c20, a, out, sl);
+        return tlg_tip403_registry_fp_modify_policy_whitelist(c20, a, out, sl);
     }
     if op == 6 {
         return tlg_tip403_registry_fp_set_receive_policy(c20, a, out, sl);
@@ -4920,9 +4886,6 @@ const tlg_tip403_registry_FP_MAX = 12;
     }
     if op == 8 {
         return tlg_tip403_registry_fp_check_receive_policy(c20, a, out, sl);
-    }
-    if op == 9 {
-        return tlg_tip403_registry_fp_migrate_transfer_policy_ids(c20, a, out, sl);
     }
     if op == 10 {
         return tlg_tip403_registry_fp_migrate_transfer_policy_id(c20, a, out, sl);
@@ -4934,7 +4897,7 @@ const tlg_tip403_registry_FP_MAX = 12;
         return tlg_tip403_registry_fp_token_policy_id(c20, a, out, sl);
     }
     if op == 13 {
-        return tlg_tip403_registry_fp_token_transfer_policy_id(c20, a, out, sl);
+        return tlg_tip403_registry_fp_token_policy_id(c20, a, out, sl);
     }
     if op == 14 {
         return tlg_tip403_registry_fp_is_authorized_as(c20, a, out, sl);
@@ -4943,7 +4906,7 @@ const tlg_tip403_registry_FP_MAX = 12;
         return tlg_tip403_registry_fp_get_policy_id_counter(c20, a, out, sl);
     }
     if op == 16 {
-        return tlg_tip403_registry_fp_policy_exists(c20, a, out, sl);
+        return tlg_tip403_registry_fp_get_policy_id_counter(c20, a, out, sl);
     }
     if op == 17 {
         return tlg_tip403_registry_fp_policy_data(c20, a, out, sl);

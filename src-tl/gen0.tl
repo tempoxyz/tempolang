@@ -8208,7 +8208,7 @@ var g0_fpum: u64;
 // the require atom whose reads are being noted (NIL: none)
 var g0_fpat: u64;
 var g0_fpmx: u64;
-var g0_fpt: [u8; 1942] = "\n// ---- footprints (gen0, docs/HILLCLIMB.md 3.1): each op's depth-0 storage\n// keys, an entry of 128 bytes at out: the slot (32 bytes, zero unless sl),\n// the account (20), flags (a u64 at 56: class 1 read, 2 additive, 3 exact;\n// 4 and 32 a require's lower and upper window on it; 8 written; 16 through\n// a host; 64 and 128 an address key; each key's parameter + 1 at bits 8\n// and 16; the binding's word id from bit 32) and the key words\n// (big-endian, at 64 and 96). $_FPD_OP: the\n// depth (0 every key; d keys after d reads are left out; 255 no fixed depth).\n@span(out, 128, c20, 20, k0, 32, k1, 32) fn $_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {\n    if sl != 0 {\n        hd_copy(out, $_slot(s, k0, k1), 32);\n    } else {\n        hd_zero(out, 32);\n    }\n    hd_copy(out + 32, c20, 20);\n    hd_zero(out + 52, 4);\n    store64(out + 56, f);\n    w_to_be(out, 64, k0);\n    w_to_be(out, 96, k1);\n    return 0;\n}\n~\n// An account cell's entry: slot n of the account its key k0 names.\n@span(out, 128, k0, 32) fn $_fpa(out: u64, sl: u64, n: u64, k0: u64, f: u64) -> u64 {\n    w_to_be(out, 64, k0);\n    hd_copy(out + 32, out + 76, 20);\n    hd_zero(out, 32);\n    if sl != 0 {\n        hd_u64_32(out, n);\n    }\n    hd_zero(out + 52, 4);\n    store64(out + 56, f);\n    hd_zero(out + 96, 32);\n    return 0;\n}\n~\nconst $_FPD_~ = ~;\n@span(c20, 20, a, 256~, out, ~) fn $_fp_~(c20: u64, a: u64, out: u64, sl: u64) -> u64 {\n~    let w = $_ws();\n~    $_fpk(out~ + ~, c20, sl, ~);\n~    $_fpa(out~, sl, ~    return ~;\n}\n~\nconst $_FP_MAX = ~;\n\n@span(c20, 20, a, 256, out, ~) fn $_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {\n~    if op == ~ {\n        return $_fp_~(c20, a, out, sl);\n    }\n~    return 0;\n}\n\n@total fn $_fpd(op: u64) -> u64 {\n~ {\n        return $_FPD_~;\n    }\n~    return 255;\n}\n~gen0: line ~: op `~` is named as the footprint function of another op in the module it generates ($_fp_OP): rename it\n~";
+var g0_fpt: [u8; 1904] = "\n// ---- footprints (gen0, docs/HILLCLIMB.md 3.1): each op's depth-0 storage\n// keys, an entry of 128 bytes at out: the slot (32 bytes, zero unless sl),\n// the account (20), flags (a u64 at 56: class 1 read, 2 additive, 3 exact;\n// 4 and 32 a require's lower and upper window on it; 8 written; 16 through\n// a host; 64 and 128 an address key; each key's parameter + 1 at bits 8\n// and 16; the binding's word id from bit 32) and the key words\n// (big-endian, at 64 and 96). $_FPD_OP: the\n// depth (0 every key; d keys after d reads are left out; 255 no fixed depth).\n// Ops of one footprint share the first one's $_fp_OP; one with none has none.\n@span(out, 128, c20, 20, k0, 32, k1, 32) fn $_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {\n    w_to_be(out, 64, k0);\n    w_to_be(out, 96, k1);\n    hd_zero(out, 32);\n    hd_copy(out + 32, c20, 20);\n    hd_zero(out + 52, 4);\n    store64(out + 56, f);\n~    if s == ~ {\n        // an account cell: slot N of the account its key names\n        hd_copy(out + 32, out + 76, 20);\n        hd_zero(out + 96, 32);\n        if sl != 0 {\n            hd_u64_32(out, ~);\n        }\n        return 0;\n    }\n~    if sl != 0 {\n        hd_copy(out, $_slot(s, k0, k1), 32);\n    }\n    return 0;\n}\n~\nconst $_FPD_~ = ~;\n~@span(c20, 20, a, 256, out, ~) fn $_fp_~(c20: u64, a: u64, out: u64, sl: u64) -> u64 {\n~    let w = $_ws();\n~    $_fpk(out~ + ~, c20, sl, ~);\n~    return ~;\n}\n~\nconst $_FP_MAX = ~;\n\n// The footprint of op op (ops of one footprint share a function).\n@span(c20, 20, a, 256, out, ~) fn $_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {\n~    if op == ~ {\n        return $_fp_~(c20, a, out, sl);\n    }\n~    return 0;\n}\n\n@total fn $_fpd(op: u64) -> u64 {\n~ {\n        return $_FPD_~;\n    }\n~    return 255;\n}\n~gen0: line ~: op `~` is named as the footprint function of another op in the module it generates ($_fp_OP): rename it\n~";
 var g0_fptk: [u64; 32];
 
 // Fragment k of g0_fpt ('~'-separated, '$' the prefix).
@@ -8216,7 +8216,7 @@ fn g0_fpf(k: u64) -> u64 {
     if g0_fptk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_fpt[i] != 0 && n < 32 fuel 1942 {
+        while g0_fpt[i] != 0 && n < 32 fuel 1904 {
             if g0_fpt[i] == '~' {
                 g0_fptk[n] = i + 1;
                 n = n + 1;
@@ -8229,7 +8229,7 @@ fn g0_fpf(k: u64) -> u64 {
     if k > 0 {
         p = g0_fptk[k];
     }
-    while g0_fpt[p] != '~' && g0_fpt[p] != 0 fuel 1942 {
+    while g0_fpt[p] != '~' && g0_fpt[p] != 0 fuel 1904 {
         if g0_fpt[p] == '$' {
             g0_pre();
         } else {
@@ -8630,11 +8630,11 @@ fn g0_fpname(o: u64) -> u64 {
     let s = op_s[o];
     if op_e[o] > s + 3 && src[s] == 'f' && src[s + 1] == 'p' && src[s + 2] == '_' {
         n_out = 0;
-        g0_fpf(27);
-        put_num(op_line[o]);
         g0_fpf(28);
-        put_src(s, op_e[o]);
+        put_num(op_line[o]);
         g0_fpf(29);
+        put_src(s, op_e[o]);
+        g0_fpf(30);
         tlc_eflush();
         exit(4);
     }
@@ -8685,8 +8685,22 @@ fn g0_fphex(v: u64) -> u64 {
     return 0;
 }
 
-// Op o's footprint function.
-fn g0_fpop(o: u64) -> u64 {
+// Every op's entries (g0_fpcomp), in a pool: op o's are g0_fpb[o] ..
+// g0_fpb[o] + g0_fpk[o], its depth g0_fpdd[o]; g0_fpcn[o] the first op of
+// the same entries (whose function o shares).
+const G0_FPP = 8192;
+var g0_fpqs: [u64; 8192];
+var g0_fpq0: [u64; 8192];
+var g0_fpq1: [u64; 8192];
+var g0_fpqf: [u64; 8192];
+@capacity(G0_FPP, fatal) var g0_fpqn: u64;
+var g0_fpb: [u64; MAX_OPS];
+var g0_fpk: [u64; MAX_OPS];
+var g0_fpdd: [u64; MAX_OPS];
+var g0_fpcn: [u64; MAX_OPS];
+
+// Op o's entries and depth into the pool.
+fn g0_fpcomp(o: u64) -> u64 {
     g0_fpo = o;
     g0_fpn = 0;
     g0_fpd = 0;
@@ -8704,117 +8718,162 @@ fn g0_fpop(o: u64) -> u64 {
     if g0_fpx != 0 || d > 254 {
         d = 255;
     }
-    let n = g0_fpn;
-    if n > g0_fpmx {
-        g0_fpmx = n;
+    g0_fpdd[o] = d;
+    g0_fpb[o] = g0_fpqn;
+    g0_fpk[o] = g0_fpn;
+    if g0_fpn > g0_fpmx {
+        g0_fpmx = g0_fpn;
     }
-    g0_fpf(2);
-    put_src(op_s[o], op_e[o]);
-    g0_fpf(3);
-    put_num(d);
-    g0_fpf(4);
-    if n > 0 {
-        g0_fpf(5);
-        put_num(128 * n);
-    }
-    g0_fpf(6);
-    put_src(op_s[o], op_e[o]);
-    g0_fpf(7);
-    let uw = 0;
     i = 0;
+    while i < g0_fpn fuel 48 {
+        if g0_fpqn >= G0_FPP {
+            g0_nbad();
+        }
+        g0_fpqs[g0_fpqn] = g0_fps[i];
+        g0_fpq0[g0_fpqn] = g0_fp0[i];
+        g0_fpq1[g0_fpqn] = g0_fp1[i];
+        g0_fpqf[g0_fpqn] = g0_fpflags(i);
+        g0_fpqn = g0_fpqn + 1;
+        i = i + 1;
+    }
+    // the first op of the same entries
+    g0_fpcn[o] = o;
+    let p = 0;
+    while p < o && g0_fpn > 0 fuel MAX_OPS {
+        if g0_fpcn[p] == p && g0_fpsame(p, o) {
+            g0_fpcn[o] = p;
+            return 0;
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Whether ops p and o have the same entries.
+fn g0_fpsame(p: u64, o: u64) -> u64 {
+    if g0_fpk[p] != g0_fpk[o] {
+        return 0;
+    }
+    let i = 0;
+    while i < g0_fpk[o] fuel 48 {
+        let x = g0_fpb[p] + i;
+        let y = g0_fpb[o] + i;
+        if g0_fpqs[x] != g0_fpqs[y] || g0_fpq0[x] != g0_fpq0[y] || g0_fpq1[x] != g0_fpq1[y] || g0_fpqf[x] != g0_fpqf[y] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Op o's footprint function (o the first of its entries, which it has).
+fn g0_fpfun(o: u64) -> u64 {
+    let n = g0_fpk[o];
+    let b = g0_fpb[o];
+    g0_fpf(8);
+    put_num(128 * n);
+    g0_fpf(9);
+    put_src(op_s[o], op_e[o]);
+    g0_fpf(10);
+    let uw = 0;
+    let i = 0;
     while i < n fuel 48 {
-        if g0_fpw(g0_fp0[i]) || (g0_fpkind(g0_fps[i]) == 1 && g0_fpw(g0_fp1[i])) {
+        if g0_fpw(g0_fpq0[b + i]) || g0_fpw(g0_fpq1[b + i]) {
             uw = 1;
         }
         i = i + 1;
     }
     if uw {
-        g0_fpf(8);
+        g0_fpf(11);
     }
     i = 0;
     while i < n fuel 48 {
-        let s = g0_fps[i];
-        if g0_fpkind(s) == 2 {
-            g0_fpf(13);
-        } else {
-            g0_fpf(9);
-        }
+        g0_fpf(12);
         if i > 0 {
-            g0_fpf(10);
+            g0_fpf(13);
             put_num(128 * i);
         }
-        if g0_fpkind(s) == 2 {
-            g0_fpf(14);
-            put_num(g0_slotnum(g0_sv[s]));
-            put(',');
-            put(' ');
-            g0_fploc(g0_fp0[i]);
-        } else {
-            g0_fpf(11);
-            put_num(s);
-            put(',');
-            put(' ');
-            g0_fploc(g0_fp0[i]);
-            put(',');
-            put(' ');
-            g0_fploc(g0_fp1[i]);
-        }
+        g0_fpf(14);
+        put_num(g0_fpqs[b + i]);
         put(',');
         put(' ');
-        g0_fphex(g0_fpflags(i));
-        g0_fpf(12);
+        g0_fploc(g0_fpq0[b + i]);
+        put(',');
+        put(' ');
+        g0_fploc(g0_fpq1[b + i]);
+        put(',');
+        put(' ');
+        g0_fphex(g0_fpqf[b + i]);
+        g0_fpf(15);
         i = i + 1;
     }
-    g0_fpf(15);
-    put_num(n);
     g0_fpf(16);
+    put_num(n);
+    g0_fpf(17);
     return 0;
 }
 
 // The footprint functions (in the node bindings, after P_slot).
 fn g0_fpemit() -> u64 {
+    g0_fpmx = 1;
+    g0_fpqn = 0;
+    let o = 0;
+    while o < n_ops fuel MAX_OPS {
+        g0_fpcomp(o);
+        o = o + 1;
+    }
+    // P_fpk: an account cell's slot is N of its key's account
     g0_fpf(0);
-    let acct = 0;
     let i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_sa[i] != 0 {
-            acct = 1;
+            g0_fpf(1);
+            put_num(i);
+            g0_fpf(2);
+            put_num(g0_slotnum(g0_sv[i]));
+            g0_fpf(3);
         }
         i = i + 1;
     }
-    if acct != 0 {
-        g0_fpf(1);
-    }
-    g0_fpmx = 1;
-    let o = 0;
+    g0_fpf(4);
+    o = 0;
     while o < n_ops fuel MAX_OPS {
-        g0_fpop(o);
+        g0_fpf(5);
+        put_src(op_s[o], op_e[o]);
+        g0_fpf(6);
+        put_num(g0_fpdd[o]);
+        g0_fpf(7);
+        if g0_fpk[o] > 0 && g0_fpcn[o] == o {
+            g0_fpfun(o);
+        }
         o = o + 1;
     }
-    g0_fpf(17);
-    put_num(g0_fpmx);
     g0_fpf(18);
-    put_num(128 * g0_fpmx);
+    put_num(g0_fpmx);
     g0_fpf(19);
+    put_num(128 * g0_fpmx);
+    g0_fpf(20);
     o = 0;
     while o < n_ops fuel MAX_OPS {
-        g0_fpf(20);
-        put_num(o);
+        if g0_fpk[o] > 0 {
+            g0_fpf(21);
+            put_num(o);
+            g0_fpf(22);
+            put_src(op_s[g0_fpcn[o]], op_e[g0_fpcn[o]]);
+            g0_fpf(23);
+        }
+        o = o + 1;
+    }
+    g0_fpf(24);
+    o = 0;
+    while o < n_ops fuel MAX_OPS {
         g0_fpf(21);
-        put_src(op_s[o], op_e[o]);
-        g0_fpf(22);
-        o = o + 1;
-    }
-    g0_fpf(23);
-    o = 0;
-    while o < n_ops fuel MAX_OPS {
-        g0_fpf(20);
         put_num(o);
-        g0_fpf(24);
-        put_src(op_s[o], op_e[o]);
         g0_fpf(25);
+        put_src(op_s[o], op_e[o]);
+        g0_fpf(26);
         o = o + 1;
     }
-    g0_fpf(26);
+    g0_fpf(27);
     return 0;
 }

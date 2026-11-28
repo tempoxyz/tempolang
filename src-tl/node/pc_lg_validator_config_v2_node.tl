@@ -2742,31 +2742,26 @@ fn tlg_validator_config_v2_node_ovf(d: u64) -> u64 {
 // and 16; the binding's word id from bit 32) and the key words
 // (big-endian, at 64 and 96). tlg_validator_config_v2_node_FPD_OP: the
 // depth (0 every key; d keys after d reads are left out; 255 no fixed depth).
+// Ops of one footprint share the first one's tlg_validator_config_v2_node_fp_OP; one with none has none.
 @span(out, 128, c20, 20, k0, 32, k1, 32) fn tlg_validator_config_v2_node_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {
-    if sl != 0 {
-        hd_copy(out, tlg_validator_config_v2_node_slot(s, k0, k1), 32);
-    } else {
-        hd_zero(out, 32);
-    }
+    w_to_be(out, 64, k0);
+    w_to_be(out, 96, k1);
+    hd_zero(out, 32);
     hd_copy(out + 32, c20, 20);
     hd_zero(out + 52, 4);
     store64(out + 56, f);
-    w_to_be(out, 64, k0);
-    w_to_be(out, 96, k1);
-    return 0;
-}
-
-// An account cell's entry: slot n of the account its key k0 names.
-@span(out, 128, k0, 32) fn tlg_validator_config_v2_node_fpa(out: u64, sl: u64, n: u64, k0: u64, f: u64) -> u64 {
-    w_to_be(out, 64, k0);
-    hd_copy(out + 32, out + 76, 20);
-    hd_zero(out, 32);
-    if sl != 0 {
-        hd_u64_32(out, n);
+    if s == 29 {
+        // an account cell: slot N of the account its key names
+        hd_copy(out + 32, out + 76, 20);
+        hd_zero(out + 96, 32);
+        if sl != 0 {
+            hd_u64_32(out, 0);
+        }
+        return 0;
     }
-    hd_zero(out + 52, 4);
-    store64(out + 56, f);
-    hd_zero(out + 96, 32);
+    if sl != 0 {
+        hd_copy(out, tlg_validator_config_v2_node_slot(s, k0, k1), 32);
+    }
     return 0;
 }
 
@@ -2814,13 +2809,6 @@ const tlg_validator_config_v2_node_FPD_transfer_validator_ownership = 255;
 }
 
 const tlg_validator_config_v2_node_FPD_set_ip_addresses = 255;
-@span(c20, 20, a, 256, out, 384) fn tlg_validator_config_v2_node_fp_set_ip_addresses(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    let w = tlg_validator_config_v2_node_ws();
-    tlg_validator_config_v2_node_fpk(out, c20, sl, 5, w, w, 0x46ae340700000005);
-    tlg_validator_config_v2_node_fpk(out + 128, c20, sl, 1, w, w, 0x3aff72e600000001);
-    tlg_validator_config_v2_node_fpk(out + 256, c20, sl, 0, w, w, 0x3aff72e600000001);
-    return 3;
-}
 
 const tlg_validator_config_v2_node_FPD_rotate_validator = 255;
 @span(c20, 20, a, 256, out, 512) fn tlg_validator_config_v2_node_fp_rotate_validator(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -2856,7 +2844,7 @@ const tlg_validator_config_v2_node_FPD_initialize_if_migrated = 0;
     tlg_validator_config_v2_node_fpk(out, c20, sl, 1, w, w, 0x3aff72e60000000b);
     tlg_validator_config_v2_node_fpk(out + 128, c20, sl, 3, w, w, 0x3aff72e60000000b);
     tlg_validator_config_v2_node_fpk(out + 256, c20, sl, 0, w, w, 0x3aff72e60000000b);
-    tlg_validator_config_v2_node_fpa(out + 384, sl, 0, w + 576, 0x77f2fd0500000041);
+    tlg_validator_config_v2_node_fpk(out + 384, c20, sl, 29, w + 576, w, 0x77f2fd0500000041);
     tlg_validator_config_v2_node_fpk(out + 512, c20, sl, 4, w, w, 0x3aff72e60000000b);
     tlg_validator_config_v2_node_fpk(out + 640, c20, sl, 2, w, w, 0x3aff72e60000000b);
     tlg_validator_config_v2_node_fpk(out + 768, c20, sl, 5, w, w, 0x46ae340700000005);
@@ -2870,7 +2858,7 @@ const tlg_validator_config_v2_node_FPD_migrate_validator = 0;
     tlg_validator_config_v2_node_fpk(out, c20, sl, 1, w, w, 0x3aff72e60000000b);
     tlg_validator_config_v2_node_fpk(out + 128, c20, sl, 3, w, w, 0x3aff72e60000000b);
     tlg_validator_config_v2_node_fpk(out + 256, c20, sl, 0, w, w, 0x3aff72e60000000b);
-    tlg_validator_config_v2_node_fpa(out + 384, sl, 0, w + 576, 0x77f2fd0500000041);
+    tlg_validator_config_v2_node_fpk(out + 384, c20, sl, 29, w + 576, w, 0x77f2fd0500000041);
     tlg_validator_config_v2_node_fpk(out + 512, c20, sl, 4, w, w, 0x3aff72e60000000b);
     tlg_validator_config_v2_node_fpk(out + 640, c20, sl, 2, w, w, 0x3aff72e60000000b);
     tlg_validator_config_v2_node_fpk(out + 768, c20, sl, 5, w, w, 0x46ae340700000001);
@@ -2900,6 +2888,7 @@ const tlg_validator_config_v2_node_FPD_validator_by_public_key = 0;
 
 const tlg_validator_config_v2_node_FP_MAX = 8;
 
+// The footprint of op op (ops of one footprint share a function).
 @span(c20, 20, a, 256, out, 1024) fn tlg_validator_config_v2_node_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {
     if op == 0 {
         return tlg_validator_config_v2_node_fp_is_initialized(c20, a, out, sl);
@@ -2917,7 +2906,7 @@ const tlg_validator_config_v2_node_FP_MAX = 8;
         return tlg_validator_config_v2_node_fp_transfer_validator_ownership(c20, a, out, sl);
     }
     if op == 5 {
-        return tlg_validator_config_v2_node_fp_set_ip_addresses(c20, a, out, sl);
+        return tlg_validator_config_v2_node_fp_set_fee_recipient(c20, a, out, sl);
     }
     if op == 6 {
         return tlg_validator_config_v2_node_fp_rotate_validator(c20, a, out, sl);

@@ -1904,39 +1904,27 @@ fn tlg_fee_manager_node_log_set_validator_token(a: u64) -> u64 {
 // and 16; the binding's word id from bit 32) and the key words
 // (big-endian, at 64 and 96). tlg_fee_manager_node_FPD_OP: the
 // depth (0 every key; d keys after d reads are left out; 255 no fixed depth).
+// Ops of one footprint share the first one's tlg_fee_manager_node_fp_OP; one with none has none.
 @span(out, 128, c20, 20, k0, 32, k1, 32) fn tlg_fee_manager_node_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {
-    if sl != 0 {
-        hd_copy(out, tlg_fee_manager_node_slot(s, k0, k1), 32);
-    } else {
-        hd_zero(out, 32);
-    }
+    w_to_be(out, 64, k0);
+    w_to_be(out, 96, k1);
+    hd_zero(out, 32);
     hd_copy(out + 32, c20, 20);
     hd_zero(out + 52, 4);
     store64(out + 56, f);
-    w_to_be(out, 64, k0);
-    w_to_be(out, 96, k1);
+    if sl != 0 {
+        hd_copy(out, tlg_fee_manager_node_slot(s, k0, k1), 32);
+    }
     return 0;
 }
 
 const tlg_fee_manager_node_FPD_m = 0;
-@span(c20, 20, a, 256) fn tlg_fee_manager_node_fp_m(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_fee_manager_node_FPD_n = 0;
-@span(c20, 20, a, 256) fn tlg_fee_manager_node_fp_n(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_fee_manager_node_FPD_scale = 0;
-@span(c20, 20, a, 256) fn tlg_fee_manager_node_fp_scale(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_fee_manager_node_FPD_min_liquidity = 0;
-@span(c20, 20, a, 256) fn tlg_fee_manager_node_fp_min_liquidity(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_fee_manager_node_FPD_user_token = 0;
 @span(c20, 20, a, 256, out, 128) fn tlg_fee_manager_node_fp_user_token(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -1967,9 +1955,6 @@ const tlg_fee_manager_node_FPD_pool = 0;
 }
 
 const tlg_fee_manager_node_FPD_get_pool_id = 0;
-@span(c20, 20, a, 256) fn tlg_fee_manager_node_fp_get_pool_id(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    return 0;
-}
 
 const tlg_fee_manager_node_FPD_get_pool = 0;
 @span(c20, 20, a, 256, out, 256) fn tlg_fee_manager_node_fp_get_pool(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
@@ -2042,19 +2027,8 @@ const tlg_fee_manager_node_FPD_distribute_fees = 0;
 
 const tlg_fee_manager_node_FP_MAX = 4;
 
+// The footprint of op op (ops of one footprint share a function).
 @span(c20, 20, a, 256, out, 512) fn tlg_fee_manager_node_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {
-    if op == 0 {
-        return tlg_fee_manager_node_fp_m(c20, a, out, sl);
-    }
-    if op == 1 {
-        return tlg_fee_manager_node_fp_n(c20, a, out, sl);
-    }
-    if op == 2 {
-        return tlg_fee_manager_node_fp_scale(c20, a, out, sl);
-    }
-    if op == 3 {
-        return tlg_fee_manager_node_fp_min_liquidity(c20, a, out, sl);
-    }
     if op == 4 {
         return tlg_fee_manager_node_fp_user_token(c20, a, out, sl);
     }
@@ -2066,9 +2040,6 @@ const tlg_fee_manager_node_FP_MAX = 4;
     }
     if op == 7 {
         return tlg_fee_manager_node_fp_pool(c20, a, out, sl);
-    }
-    if op == 8 {
-        return tlg_fee_manager_node_fp_get_pool_id(c20, a, out, sl);
     }
     if op == 9 {
         return tlg_fee_manager_node_fp_get_pool(c20, a, out, sl);
