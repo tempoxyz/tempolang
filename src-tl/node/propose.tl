@@ -2644,7 +2644,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
             e = imp_body(0);         // (else its transactions root is pr_root's)
         }
         if e == 0 {
-            mem_copy(out, bufaddr(imp_hash), 32);
+            pr_hx_seal(out, imp_env(bufaddr(pr_hx_k), 10, 1));   // its digest at out, its hashes kept: node/pr_hx.tl
             vt_node_keep(out, pr_buf, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
             let s = vt_find(out);
             if s != VT_NONE && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {

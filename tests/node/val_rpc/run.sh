@@ -32,6 +32,14 @@
 #  5. older-block proofs: after 2, eth_getProof at every height 0..9 from
 #     the tl validator (its history filed by ovl_commit) equals the
 #     follower's over the same blocks (filed by state_commit), all results.
+#  6. own blocks' hashes kept at the seal (node/pr_hx.tl): in mode o every
+#     finalization takes its transactions out of the pool by the hashes
+#     pr_seal kept (hx_keep=9 hx_hit=9), and with TL_FIN_HX=0 (none kept,
+#     hx_hit=0: each block decoded and hashed again) the pool after every
+#     finalization is the same ("mp" lines: live and seen counts, included
+#     hashes, the xor of the live entries' hash keys). Canary: TL_FIN_HX=2
+#     keeps transaction 0's hash for transaction 1 as well, which must leave
+#     a pool that differs after some finalization (block 8, 4 txs).
 # usage: tests/node/val_rpc/run.sh <tlc>   (from the repository root)
 set -eu
 TLC=$1
@@ -120,4 +128,16 @@ np=$(grep -c '"result"' "$OUT/pv.tl" || true)
 echo "older-block proofs: $np results of 40, follower's $(grep -c '"result"' "$OUT/pf.tl" || true)"
 if [ "$np" = 40 ] && cmp -s "$OUT/pv.tl" "$OUT/pf.tl"; then r=ok; else r=bad; fi
 check "eth_getProof at every height: the validator's history equals the follower's" $r ""
+# 6
+TL_FIN_HX=0 "$OUT/vr" o < "$OUT/pool.in" > "$OUT/o0.log"
+TL_FIN_HX=2 "$OUT/vr" o < "$OUT/pool.in" > "$OUT/o2.log"
+hx() { grep '^valrpc ' "$1" | grep -o ' hx_keep=[0-9]* hx_hit=[0-9]*'; }
+grep '^mp ' "$OUT/o.log" > "$OUT/mp1"; grep '^mp ' "$OUT/o0.log" > "$OUT/mp0"; grep '^mp ' "$OUT/o2.log" > "$OUT/mp2"
+echo "kept:$(hx "$OUT/o.log") off:$(hx "$OUT/o0.log") finalizations: $(wc -l < "$OUT/mp1")"
+r=ok
+[ "$(hx "$OUT/o.log")" = " hx_keep=9 hx_hit=9" ] && [ "$(hx "$OUT/o0.log")" = " hx_keep=0 hx_hit=0" ] || r=bad
+[ "$(wc -l < "$OUT/mp1")" = 9 ] && cmp -s "$OUT/mp1" "$OUT/mp0" || r=bad
+check "own blocks finalized by the hashes their seal kept, the pool as without them" $r "($(diff "$OUT/mp1" "$OUT/mp0" | head -2 | tr '\n' ' '))"
+if [ "$(wc -l < "$OUT/mp2")" = 9 ] && ! cmp -s "$OUT/mp1" "$OUT/mp2"; then r=ok; else r=bad; fi
+check "canary: a wrong kept hash leaves the pool different ($(diff "$OUT/mp1" "$OUT/mp2" | sed -n 2p))" $r
 if [ $fail = 0 ]; then echo "val_rpc: ok"; else echo "val_rpc: FAIL"; exit 1; fi
