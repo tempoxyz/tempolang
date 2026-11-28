@@ -1297,8 +1297,10 @@ fn compile() -> u64 {
         g_errors(op_body[o]);
         o = o + 1;
     }
-    o = 0;
-    while o < n_ops fuel MAX_OPS {
+    let ko = 0;
+    while ko < n_ops fuel MAX_OPS {
+        o = ko;
+        ko = ko + 1;
         g_fail_op = o;
         g_op_skip[o] = 0;
         // for loops (lang3) are gen0's alone, and so is a rollback op's
@@ -1311,7 +1313,6 @@ fn compile() -> u64 {
                 g_op_len[o] = 0;
                 g_op_s0[o] = g_n_all;
                 g_op_ns[o] = 0;
-                o = o + 1;
                 continue;
             }
             g_fail = 3;
@@ -1357,7 +1358,6 @@ fn compile() -> u64 {
             g_n_all = g_n_all + 1;
             i = i + 1;
         }
-        o = o + 1;
     }
     if g_batch != 0 {
         o = 0;
@@ -1373,4 +1373,3 @@ fn compile() -> u64 {
     asm_finish();
     return 0;
 }
-@legacy;
