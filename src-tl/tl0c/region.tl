@@ -364,6 +364,7 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
         // A span global (rg_gspans) the interval prover knows nonzero.
         let k = rg_gsp[n];
         if k != 0 && sf_vlo[n] != 0 && k <= SF_ADDR_TOP {
+            sf_pv_gs();
             let c = rg_gcs[n];
             if c != 0 {
                 // K times the cap global's value (fixed before g is
@@ -809,7 +810,9 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
             if a >= SF_ARGS {
                 fail_at(1, 0);
             }
-            sf_sitek(rg_has(rg_ak[a], rg_av[a], rg_ar[a], q), line, 17);
+            let okq = rg_has(rg_ak[a], rg_av[a], rg_ar[a], q);
+            sf_pv_ur(j, okq);
+            sf_sitek(okq, line, 17);
         }
         let o = rg_ovf[j * RG_PMAX + k];
         if o != 0 {
@@ -820,7 +823,9 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 }
                 rg_ncall = ic2 + 1;
             }
-            sf_sitek(rg_ovf_ok(base + k, o), line, 18);
+            let oko = rg_ovf_ok(base + k, o);
+            sf_pv_ur(j, oko);
+            sf_sitek(oko, line, 18);
         }
         k = k + 1;
     }
@@ -1408,6 +1413,7 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 rg_nspan = nk + 1;
             }
         }
+        sf_pv_ur(j, ok);
         sf_sitek(ok, line, 19);
         let st = 4;
         if sw == 3 {

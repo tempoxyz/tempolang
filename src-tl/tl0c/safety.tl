@@ -1,8 +1,10 @@
 // tl0c safety checks (docs/ARCHITECTURE.md, "tl0 safety: past bug classes
 // as compile errors"): the attributes a tl0 fn may carry and the checks
 // they turn on, run before code generation (tl0c/compile.tl). Their facts
-// change the code in one way: a + they prove cannot carry is compiled
-// without its jb trap (sf_pv_final, gen.tl t0_pv; tlc build0 sums).
+// change the code in two ways: a + or - they prove cannot carry or borrow
+// is compiled without its jb trap (sf_pv_final, gen.tl t0_pv; tlc build0
+// sums), and a @pre some call does not prove is checked on entry
+// (sf_pv_ck, gen.tl t0_pre_entry), so the facts drawn from it hold.
 //
 //     @init           an init-phase entry (allocation is allowed in what
 //                     only init reaches)
@@ -331,6 +333,21 @@ var sf_opt: u64;
 var sf_rgdf: u64;
 var sf_pvs: [u8; MAX_TOK];
 var sf_npvd: u64;
+// What backs the facts a walk assumed (sf_pv_taint). Per function: a real
+// walk's call did not prove its @pre (sf_pvub: gen.tl then checks the
+// @pre on entry, sf_pv_ck) or one of its region contracts (sf_pvur: a
+// requirement on a parameter, a @span argument; an unchecked caller,
+// @trusted, compiles either way); a real walk used a span global's span
+// (sf_pvgs); its region facts may rest on a region contract nothing
+// backs (sf_pvtr). Per + token: some real walk proved it only by a region
+// fact (sf_pvrg).
+var sf_pvub: [u8; SF_FN];
+var sf_pvur: [u8; SF_FN];
+var sf_pvgs: [u8; SF_FN];
+var sf_pvtr: [u8; SF_FN];
+var sf_pvrg: [u8; MAX_TOK];
+var sf_npvr: u64;
+var sf_npvc: u64;
 var sf_inscc: u64;
 var sf_kmode: u64;
 var sf_unit: u64;
@@ -2167,25 +2184,195 @@ fn sf_reach() -> u64 {
     return 0;
 }
 
-// After sf_check, before gen_program: the sums whose proof holds whoever
-// calls (sf_pvs 4). A sum proven by a requirement on a parameter (3)
-// counts only in a function every caller of which is checked (not
-// rg_open: those callers prove the requirement, else 65); an open function
-// that carries a contract on its parameters (@pre, @span) keeps every trap,
-// since an unchecked caller need not meet it.
-fn sf_pv_final() -> u64 {
+// A real walk's call to function j proved its @pre there (ok) or not.
+@total fn sf_pv_ub(j: u64, ok: u64) -> u64 {
+    if sf_quiet || sf_infer || ok || j >= SF_FN {
+        return 0;
+    }
+    sf_pvub[j] = 1;
+    return 0;
+}
+
+// The same for one of j's region contracts.
+@total fn sf_pv_ur(j: u64, ok: u64) -> u64 {
+    if sf_quiet || sf_infer || ok || j >= SF_FN {
+        return 0;
+    }
+    sf_pvur[j] = 1;
+    return 0;
+}
+
+// A real walk of sf_cur used a span global's span.
+@total fn sf_pv_gs() -> u64 {
+    if sf_quiet || sf_infer || sf_cur >= SF_FN {
+        return 0;
+    }
+    sf_pvgs[sf_cur] = 1;
+    return 0;
+}
+
+// Whether gen.tl checks function i's @pre on entry: some call did not
+// prove it.
+@total fn sf_pv_ck(i: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    return (sf_attr[sf_fs(i)] & SF_A_PRE) != 0 && sf_pvub[i] != 0;
+}
+
+// Function i has a region contract: a @span, or a requirement on one of
+// its parameters (bytes mapped, room for an addend).
+@total fn sf_pv_rgc(i: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    if rg_spn[sf_fs(i)] != 0 || rg_nd[i] != 0 {
+        return 1;
+    }
+    let k = 0;
+    while k < RG_PMAX fuel RG_PMAX {
+        let x = i * RG_PMAX + k;
+        if x >= 524288 {
+            fail_at(1, 0);
+        }
+        if rg_req[x] != 0 || rg_ovf[x] != 0 {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Function i gives its callers' results a region: a summary of its
+// returns, or a @span(return, ...).
+@total fn sf_pv_rret(i: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    if rg_ret[i] != 0 {
+        return 1;
+    }
+    let t = rg_spn[sf_fs(i)];
+    if t == 0 {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    while t < e && t < MAX_TOK fuel MAX_TOK {
+        if sf_iskw(t, S_RETURN) {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// The functions whose region facts may rest on a contract nothing backs
+// (sf_pvtr). Every call is direct (tl0 has no function values), so a
+// fact a walk assumed holds when every call proved it. A @pre some call
+// did not prove is checked on entry (sf_pv_ck), so it holds wherever a
+// walk assumed it, and so does every interval, relation and summary
+// derived from it. A region contract cannot be checked so: a function
+// some call of which did not prove one has region facts nothing backs,
+// and so does, to a fixed point, a callee of a marked function with a
+// region contract (the marked caller's region facts proved it there), a
+// caller of a marked function that gives results a region, and, once a
+// marked function gives results a region (a span global may be assigned
+// one), every function that used a span global's span.
+fn sf_pv_taint() -> u64 {
     let i = 0;
     while i < n_fl fuel SF_FN {
-        let fs = sf_fs(i);
-        let op = rg_open[i];
-        let keep = op && ((sf_attr[fs] & SF_A_PRE) != 0 || rg_spn[fs] != 0);
+        sf_pvtr[i] = sf_pvur[i];
+        i = i + 1;
+    }
+    let gs = 0;
+    let ch = 1;
+    let r = 0;
+    while ch && r < SF_FN fuel SF_FN {
+        ch = 0;
+        i = 0;
+        while i < n_fl fuel SF_FN {
+            if sf_pvtr[i] == 0 && gs && sf_pvgs[i] {
+                sf_pvtr[i] = 1;
+                ch = 1;
+            }
+            if sf_pvtr[i] && gs == 0 && sf_pv_rret(i) {
+                gs = 1;
+                ch = 1;
+            }
+            let e0 = sf_ef[i];
+            let ne = sf_en[i];
+            if e0 > SF_MAXE || ne > SF_MAXE {
+                fail_at(1, 0);
+            }
+            let k = 0;
+            while k < ne fuel SF_MAXE {
+                let q = e0 + k;
+                if q >= SF_MAXE {
+                    fail_at(1, 0);
+                }
+                let j = sf_edge[q];
+                if j >= SF_FN {
+                    fail_at(1, 0);
+                }
+                if sf_pvtr[i] && sf_pvtr[j] == 0 && sf_pv_rgc(j) {
+                    sf_pvtr[j] = 1;
+                    ch = 1;
+                }
+                if sf_pvtr[j] && sf_pvtr[i] == 0 && sf_pv_rret(j) {
+                    sf_pvtr[i] = 1;
+                    ch = 1;
+                }
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+        r = r + 1;
+    }
+    sf_npvr = 0;
+    sf_npvc = 0;
+    i = 0;
+    while i < n_fl fuel SF_FN {
+        if sf_pvtr[i] {
+            let c_sf_npvr = sf_npvr;
+            if c_sf_npvr >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            sf_npvr = c_sf_npvr + 1;
+        }
+        if sf_pv_ck(i) {
+            let c_sf_npvc = sf_npvc;
+            if c_sf_npvc >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            sf_npvc = c_sf_npvc + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// After sf_check, before gen_program: the sums whose proof holds whoever
+// calls (sf_pvs 4): proven on every real walk (by intervals, relations or
+// regions, 1, or by a requirement on a parameter, 3), except, in a
+// function whose region facts sf_pv_taint marks, those a region fact
+// proved.
+fn sf_pv_final() -> u64 {
+    sf_pv_taint();
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        let kr = sf_pvtr[i];
         let t = sf_bs[i];
         let e = sf_be[i];
         while t <= e && t < MAX_TOK fuel MAX_TOK {
             let v = sf_pvs[t];
-            if keep == 0 && (v == 1 || (v == 3 && op == 0)) {
+            let rr = v == 3 || sf_pvrg[t] != 0;
+            if (v == 1 || v == 3) && (kr == 0 || rr == 0) {
                 sf_pvs[t] = 4;
-                sf_npvd = sf_npvd + 1;
+                let c_sf_npvd = sf_npvd;
+                if c_sf_npvd >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                sf_npvd = c_sf_npvd + 1;
             }
             t = t + 1;
         }
@@ -2195,19 +2382,21 @@ fn sf_pv_final() -> u64 {
 }
 
 // tlc build0 sums: per function with a +, "sum NAME proven P trap T" (P
-// compiled without their carry check, T with it), then the totals.
-var sf_pvtxt: [u8; 40] = "sum \0 proven \0 trap \0sums\0";
+// compiled without their carry check, T with it), then the totals, the
+// functions whose region facts sf_pv_taint marked and those whose @pre
+// is checked on entry.
+var sf_pvtxt: [u8; 64] = "sum \0 proven \0 trap \0sums\0 region \0 entry \0";
 
 @total fn sf_pvw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 40 fuel 40 {
+    while k < w && i < 64 fuel 64 {
         if sf_pvtxt[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 40 && sf_pvtxt[i] != 0 fuel 40 {
+    while i < 64 && sf_pvtxt[i] != 0 fuel 64 {
         put(sf_pvtxt[i]);
         i = i + 1;
     }
@@ -2226,13 +2415,21 @@ fn sf_pv_report() -> u64 {
         while t <= e && t < MAX_TOK fuel MAX_TOK {
             let v = sf_pvs[t];
             if v == 4 {
-                np = np + 1;
+                let c_np = np;
+                if c_np >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                np = c_np + 1;
             } else if v != 0 || (tok_kind[t] == TK_P && tok_val[t] == P_PLUS) {
-                nt = nt + 1;
+                let c_nt = nt;
+                if c_nt >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                nt = c_nt + 1;
             }
             t = t + 1;
         }
-        if np + nt != 0 {
+        if np != 0 || nt != 0 {
             sf_pvw(0);
             sf_put_name(sf_fs(i));
             sf_pvw(1);
@@ -2241,7 +2438,13 @@ fn sf_pv_report() -> u64 {
             put_num(nt);
             put(10);
         }
+        if ap > T0_U64_MAX - np {
+            fail_at(1, 0);
+        }
         ap = ap + np;
+        if at > T0_U64_MAX - nt {
+            fail_at(1, 0);
+        }
         at = at + nt;
         i = i + 1;
     }
@@ -2250,6 +2453,10 @@ fn sf_pv_report() -> u64 {
     put_num(ap);
     sf_pvw(2);
     put_num(at);
+    sf_pvw(4);
+    put_num(sf_npvr);
+    sf_pvw(5);
+    put_num(sf_npvc);
     put(10);
     return 0;
 }
@@ -3348,6 +3555,9 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         let ok = pi || sf_rgok || sf_fits(ls, rs, SF_FIT_SUM);
         sf_sitek(ok, line, 1);
         sf_pv_note(ok, pi == 0 && sf_rgok && sf_rgdf);
+        if pi == 0 && sf_rgok && sf_quiet == 0 && sf_infer == 0 && sf_opt < MAX_TOK {
+            sf_pvrg[sf_opt] = 1;
+        }
         sf_rlo = sf_add64(alo, blo);
         sf_rhi = sf_add64(ahi, bhi);
         return 0;
@@ -3359,6 +3569,9 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         }
         sf_sitek(ok, line, 2);
         sf_pv_note(ok, 0);
+        if alo < bhi && sf_rgok && sf_quiet == 0 && sf_infer == 0 && sf_opt < MAX_TOK {
+            sf_pvrg[sf_opt] = 1;
+        }
         sf_rlo = 0;
         if alo >= bhi {
             sf_rlo = alo - bhi;
@@ -4186,6 +4399,7 @@ fn sf_pre_site(j: u64, base: u64, na: u64, line: u64) -> u64 {
         }
         t = t + 1;
     }
+    sf_pv_ub(j, ok);
     if sf_quiet || sf_infer {
         return 0;
     }
