@@ -1617,6 +1617,27 @@ var t0_open_at: u64;
 }
 
 // rax = rax op rcx.
+// op itself when its operands commute (+ * & | ^ == !=), the comparison
+// with its operands swapped (< > <= >=), else 0.
+@total fn t0_op_comm(op: u64) -> u64 {
+    if op == P_PLUS || op == P_STAR || op == P_AMP || op == P_PIPE || op == P_CARET || op == P_EQEQ || op == P_NE {
+        return op;
+    }
+    if op == P_LT {
+        return P_GT;
+    }
+    if op == P_GT {
+        return P_LT;
+    }
+    if op == P_LE {
+        return P_GE;
+    }
+    if op == P_GE {
+        return P_LE;
+    }
+    return 0;
+}
+
 @total fn gen_op(op: u64) -> u64 {
     if op == P_PLUS && t0_nc {
         asm_add_rax_rcx();
@@ -2894,9 +2915,18 @@ var r2_ot: u64;
                 asm_push_rax();
                 gen_value(gen_expr(dep - 1, lv + 1));
                 let ru = t0_ub_get();
-                asm_bin_operands();
+                // rax = left, rcx = right; an op whose operands commute
+                // (a comparison swapped) takes them the other way round:
+                // pop rcx, one instruction for mov rcx, rax; pop rax
+                let op2 = t0_op_comm(op);
+                if op2 != 0 {
+                    asm_pop_rcx();
+                } else {
+                    asm_bin_operands();
+                    op2 = op;
+                }
                 t0_nc = (op == P_PLUS || op == P_MINUS || op == P_STAR) && t0_pv(ot);
-                gen_op(op);
+                gen_op(op2);
                 t0_nc = 0;
                 t0_ub_fin(op, lu, ru, 0);
             }
