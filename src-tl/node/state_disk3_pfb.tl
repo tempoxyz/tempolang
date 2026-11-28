@@ -25,7 +25,10 @@
 // filled zero), 9 its admission canary (the side table's rule not
 // applied). With TL_SPLITVAL=1 admission reads ahead too (below:
 // d3pf_admit). TL_V3_PF_BLK=0: no keys derived at block begin (the misses
-// ask the side table).
+// ask the side table). 4: the block-begin batch alone, with the stats
+// line (admission's prefetch off: no side table); 10 and 11 are 4 with
+// tests/node/state_disk3's stager checks (d3pf_run: a freed page met on
+// each batch's first try, or on every try).
 // Counters (d3pf_stat): blocks, keys derived, keys held, accounts and
 // slots filled, keys over a batch's capacity, slots whose owner was not
 // in the table; the execution-time misses are node/state_disk3.tl's
@@ -74,6 +77,7 @@ var d3pf_m11: [u8; 16] = " side batch ";
 var d3pf_m12: [u8; 32] = " refused miss/torn/stale/epoch ";
 var d3pf_m13: [u8; 16] = " batch reads ";
 var d3pf_m14: [u8; 16] = " store a/s ";
+var d3pf_m15: [u8; 16] = " again/drop ";
 // admission's prefetch (the split mempool process; d3pf_admit)
 var d3pf_sd: u64;                  // 1 (the validator): the side table is up, misses and batches ask it first
 var d3pf_blk: u64;                 // TL_V3_PF_BLK (default 1): 0 derives no keys at block begin
@@ -96,6 +100,9 @@ var d3pf_am1: [u8; 16] = " resident ";
 var d3pf_am2: [u8; 8] = " read ";
 var d3pf_am3: [u8; 8] = " puts ";
 var d3pf_am4: [u8; 8] = " bad ";
+var d3pf_inj: u64;                 // TL_V3_PF 10 / 11: tries of each batch that meet a freed page (tests)
+var d3pf_bagain: u64;              // block-begin batches run again (the stager's view, d3pf_run)
+var d3pf_bdrop: u64;               // of them dropped: nothing filled
 
 // Read once (the canary value 8 too).
 @once fn d3pf_init() -> u64 {
@@ -103,6 +110,13 @@ var d3pf_am4: [u8; 8] = " bad ";
         return 0;
     }
     d3pf_on = d3_env_num(bufaddr(d3pf_key), 9, 0, 0);
+    if d3pf_on == 10 || d3pf_on == 11 {
+        d3pf_inj = 1;
+        if d3pf_on == 11 {
+            d3pf_inj = SD2R_TRIES;
+        }
+        d3pf_on = 4;
+    }
     d3pf_blk = d3_env_num(bufaddr(d3pf_bkey), 13, 1, 0);
     d3pf_ready = 1;
     return 0;
@@ -205,7 +219,7 @@ fn d3pf_open() -> u64 {
     // the split mempool process admits (TL_SPLITVAL: its reader slot is
     // reserved): its prefetches reach this process through store/v3_pf.tl's
     // side table, mapped here before it forks, in a new epoch
-    if st_fork_rd != 0 && d3pf_on != 8 {
+    if st_fork_rd != 0 && d3pf_on != 8 && d3pf_on != 4 {
         v3p_side_init();
         v3p_open_epoch();
         v3p_sfirst = 1;
@@ -279,10 +293,9 @@ fn d3_prefetch() -> u64 {
         i = i + 1;
     }
     let m = v3p_count();
-    if m == 0 {
+    if m == 0 || d3pf_run() == 0 {
         return 0;
     }
-    v3p_run();
     let j = 0;
     while j < m && j < V3P_CAP fuel V3P_CAP {
         if v3p_kind(j) == V3P_ACCT {
@@ -323,6 +336,43 @@ fn d3_prefetch() -> u64 {
         j = j + 1;
     }
     return m;
+}
+
+// d3_prefetch's batch run: 1 when its answers hold, 0 when it met a page
+// freed under the view every try (nothing is filled from it; the misses
+// read as before). With the stager (node/state_disk3_stx.tl) this process
+// reads v2 as a forked reader at a view, so as d3_v2_slot's reads do
+// (node/state_disk2_rd.tl sd2r_slot): the view moved on after an adoption
+// first, and a batch that met a freed page (its keys read absent, V3P_BAD)
+// runs again whole after an advance. The table's rule holds at any view
+// read here: the table evicts no entry newer than the stager's view V
+// (v3t_evict_lim), so a key it lacks last changed at or before V, and the
+// view only moves past V.
+fn d3pf_run() -> u64 {
+    if d3x_on != 1 {
+        v3p_run();
+        return 1;
+    }
+    let t = 0;
+    while t < SD2R_TRIES fuel SD2R_TRIES {
+        if t > 0 {
+            v3p_again();
+        }
+        sd2r_begin();
+        v3p_run();
+        if t < d3pf_inj {
+            v2_corrupt(2);
+        }
+        if v2_rd_bad() == 0 {
+            return 1;
+        }
+        d3pf_bagain = wadd(d3pf_bagain, 1);
+        sd2r_advance();
+        v2_rd_clear();
+        t = t + 1;
+    }
+    d3pf_bdrop = wadd(d3pf_bdrop, 1);
+    return 0;
 }
 
 @trusted("senders is node/import.tl's imp_senders (arena_alloc(IMP_MAX_TX * 32), 32 bytes a tx) the seam passes, and k < n <= IMP_MAX_TX its transaction, so senders + 32 * k maps 32 bytes (the address in its first 20)") @span(return, 20) fn d3pf_snd(senders: u64, k: u64) -> u64 {
@@ -395,6 +445,13 @@ fn d3pf_line() -> u64 {
         put_num(v3p_sstat(4));
         d3_say(bufaddr(d3pf_m7), 8);
         put_num(v3p_sstat(5));
+    }
+    if d3x_on == 1 {
+        // with the stager: batches run again on a freed page, and dropped
+        d3_say(bufaddr(d3pf_m15), 16);
+        put_num(d3pf_bagain);
+        d3_say(bufaddr(d3pf_m7), 8);
+        put_num(d3pf_bdrop);
     }
     d3_say(bufaddr(d3pf_m8), 8);
     return 0;
@@ -590,7 +647,7 @@ fn d3pf_tick() -> u64 {
 fn d3pf_amay() -> u64 {
     d3_init();
     d3pf_init();
-    if d3pf_on == 0 || d3pf_on == 3 || d3pf_on == 8 || v3p_side == 0 {
+    if d3pf_on == 0 || d3pf_on == 3 || d3pf_on == 4 || d3pf_on == 8 || v3p_side == 0 {
         return 0;
     }
     return d3_rd();

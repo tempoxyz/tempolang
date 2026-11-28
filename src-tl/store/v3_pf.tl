@@ -200,6 +200,13 @@ fn v3p_st_or(i: u64, bits: u64) -> u64 {
 
 // An empty batch (the dedupe cells the last one used cleared).
 fn v3p_reset() -> u64 {
+    v3p_unpage();
+    v3p_nk = 0;
+    return 0;
+}
+
+// The batch's pages dropped (the dedupe cells they used cleared).
+fn v3p_unpage() -> u64 {
     v3p_init();
     if v3p_ht == 0 {
         return v3p_halt(V3P_HALT);
@@ -212,9 +219,24 @@ fn v3p_reset() -> u64 {
         }
         j = j + 1;
     }
-    v3p_nk = 0;
     v3p_np = 0;
     v3p_decs = 0;
+    return 0;
+}
+
+// The same keys again, as just added: their pages and answers dropped, for
+// a v3p_run that reads them anew (a reader's batch that met a page freed
+// under its view, node/state_disk3_pfb.tl d3pf_run).
+fn v3p_again() -> u64 {
+    v3p_unpage();
+    let i = 0;
+    while i < v3p_nk && i < V3P_CAP fuel V3P_CAP {
+        let e = v3p_kp(i);
+        pf_w64(e, V3P_KE, 8, 0);
+        pf_w64(e, V3P_KE, 16, 0);
+        pf_zero(mpt_sl(e, V3P_KE, 160, 136), 136);
+        i = i + 1;
+    }
     return 0;
 }
 

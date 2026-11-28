@@ -604,6 +604,37 @@ for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_
     else bad "stager $e seed $s: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"; fi
   done
 done
+# the block-begin prefetch alone with the stager (TL_V3_PF=4: admission's
+# prefetch off, no side table; node/state_disk3_pfb.tl d3pf_run): the
+# validator reads v2 at its view, so each batch begins as its misses do and
+# a batch that met a page freed under the view runs again whole. Alike
+# with full mode as is, with merges every block, the 1 MiB budget and the
+# split mempool process (no side table, no admission batches), filling
+# entries; with every batch's first try meeting a freed page (TL_V3_PF=10)
+# every batch runs again, alike; with every try (11) every batch is
+# dropped and nothing filled, alike.
+pfn() { pfline "$1" | sed -n "s/.* $2 \([0-9]*\)\/\([0-9]*\).*/\1 \2/p"; }
+for e in "TL_V3_PF=4" "TL_V3_PF=4 TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_V3_PF=4 TL_V3_RT_MIB=1" "TL_V3_PF=4 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1" "TL_V3_PF=10 TL_D3_MERGE_K=1" "TL_V3_PF=11"; do
+  for s in 1 2; do
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+    cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+    rx=0
+    # shellcheck disable=SC2086
+    env TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 $e "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+    t="stager $e seed $s"
+    pff=$(pfn "$W/x.out" "filled a\/s" || :); pfa=$(pfn "$W/x.out" "again\/drop" || :)
+    # shellcheck disable=SC2086
+    set -- ${pff:-x x} ${pfa:-x x}
+    case "$e" in
+      *=11*) want=$([ "$1/$2" = 0/0 ] && [ "$4" != x ] && [ "$4" -ge 1 ] && echo y || :) ;;
+      *=10*) want=$([ "$1" != x ] && [ "$3" != x ] && [ $(($1 + $2)) -gt 0 ] && [ "$3" -ge 1 ] && [ "$4" = 0 ] && echo y || :) ;;
+      *) want=$([ "$1" != x ] && [ "$4" = 0 ] && [ $(($1 + $2)) -gt 0 ] && echo y || :) ;;
+    esac
+    if [ "$rx" = 0 ] && [ -n "$(stx "$W/x.out" taken)" ] && [ -n "$want" ] && ! grep -q ' side a/s \|^state_disk3: adm pf txs ' "$W/x.out"; then
+      cmp_runs "$t (filled a/s $1/$2, again/drop $3/$4)" "$W/f.out" "$W/x.out"
+    else bad "$t: exit $rx [$(pfline "$W/x.out")] $(grep -m1 'state_disk3: [^p]' "$W/x.out")"; fi
+  done
+done
 caught=0
 for s in 1 2 3; do
   "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
