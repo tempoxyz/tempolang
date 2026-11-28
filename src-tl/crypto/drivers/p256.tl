@@ -11,12 +11,10 @@
 // as wa_digest returns it; for V the expected precompile output bytes, "-"
 // for empty). Lines starting with '#' and blank lines are
 // skipped. Prints one "bad <line> ..." per mismatch and a summary
-// "p256: <pass> / <total> passed"; exits 1 on any mismatch. With arguments
-// "bench N" it verifies the first P line N times.
+// "p256: <pass> / <total> passed"; exits 1 on any mismatch.
 
-var dv_pos: u64;
+@range(MAX_SRC) var dv_pos: u64;
 var dv_line: u64;
-var dv_arg: [u8; 16];
 var dv_lbl: [u8; 32] = "bad p256: / passed got";
 
 fn dv_hexv(c: u64) -> u64 {
@@ -33,30 +31,42 @@ fn dv_hexv(c: u64) -> u64 {
 }
 
 fn dv_skip() -> u64 {
-    while dv_pos < len && (src[dv_pos] == ' ' || src[dv_pos] == '\t' || src[dv_pos] == '\r') fuel MAX_SRC {
-        dv_pos = dv_pos + 1;
+    let p = dv_pos;
+    while p < len && (src[p] == ' ' || src[p] == '	' || src[p] == '
+') fuel MAX_SRC {
+        p = p + 1;
     }
+    dv_pos = p;
     return 0;
 }
 
-// Hex token -> bytes at dst; returns the byte count, or 1000000 if malformed.
-fn dv_hex(dst: u64) -> u64 {
+// Hex token -> bytes at dst (room for cap); returns the byte count, or
+// 1000000 if malformed or longer than cap.
+@span(dst, cap)
+fn dv_hex(dst: u64, cap: u64) -> u64 {
     dv_skip();
-    if dv_pos < len && src[dv_pos] == '-' {
-        dv_pos = dv_pos + 1;
+    let p = dv_pos;
+    if p < len && src[p] == '-' {
+        dv_pos = p + 1;
         return 0;
     }
-    let s = dv_pos;
-    while dv_pos < len && dv_hexv(src[dv_pos]) < 16 fuel MAX_SRC {
-        dv_pos = dv_pos + 1;
+    let s = p;
+    while p < len && dv_hexv(src[p]) < 16 fuel MAX_SRC {
+        p = p + 1;
     }
-    let n = dv_pos - s;
-    if n % 2 == 1 {
+    dv_pos = p;
+    let n = 0;
+    if p > s {
+        n = p - s;
+    }
+    if n % 2 == 1 || n / 2 > cap {
         return 1000000;
     }
     let i = 0;
-    while i < n / 2 fuel MAX_SRC {
-        store8(dst + i, dv_hexv(src[s + 2 * i]) * 16 + dv_hexv(src[s + 2 * i + 1]));
+    let q = s;
+    while i < n / 2 && i < cap && q < MAX_SRC - 1 fuel MAX_SRC {
+        store8(dst + i, (dv_hexv(src[q]) & 15) * 16 + (dv_hexv(src[q + 1]) & 15));
+        q = q + 2;
         i = i + 1;
     }
     return n / 2;
@@ -64,21 +74,33 @@ fn dv_hex(dst: u64) -> u64 {
 
 fn dv_num() -> u64 {
     dv_skip();
+    let p = dv_pos;
     let v = 0;
     let n = 0;
-    while n < 20 && dv_pos < len && src[dv_pos] >= '0' && src[dv_pos] <= '9' fuel 20 {
+    let go = 1;
+    while n < 20 fuel 20 {
         n = n + 1;
-        v = v * 10 + src[dv_pos] - '0';
-        dv_pos = dv_pos + 1;
+        if go == 1 && p < len && src[p] >= '0' && src[p] <= '9' {
+            v = wadd(wmul(v, 10), src[p] & 15);
+            p = p + 1;
+        } else {
+            go = 0;
+        }
     }
+    dv_pos = p;
     return v;
 }
 
 fn dv_eol() -> u64 {
-    while dv_pos < len && src[dv_pos] != '\n' fuel MAX_SRC {
-        dv_pos = dv_pos + 1;
+    let p = dv_pos;
+    while p < len && src[p] != '
+' fuel MAX_SRC {
+        p = p + 1;
     }
-    dv_pos = dv_pos + 1;
+    if p < len {
+        p = p + 1;
+    }
+    dv_pos = p;
     return 0;
 }
 
@@ -107,7 +129,7 @@ fn dv_bad(got: u64, exp: u64) -> u64 {
 
 fn p256_drv_main() -> u64 {
     read_all();
-    let m = arena_alloc(16384);
+    let m = rt_alloc(16384);
     let h = m;
     let r = m + 32;
     let s = m + 64;
@@ -115,50 +137,32 @@ fn p256_drv_main() -> u64 {
     let y = m + 128;
     let dg = m + 160;
     let wa = m + 256;
-    let nbench = 0;
-    if argc() >= 3 {
-        argv(2, dv_arg, 0, 16);
-        let j = 0;
-        while dv_arg[j] >= '0' && dv_arg[j] <= '9' fuel 16 {
-            nbench = nbench * 10 + dv_arg[j] - '0';
-            j = j + 1;
-        }
-    }
     let total = 0;
     let pass = 0;
-    while dv_pos < len fuel MAX_SRC {
-        dv_line = dv_line + 1;
+    let it = 0;
+    while it < MAX_SRC && dv_pos < len fuel MAX_SRC {
+        it = it + 1;
+        dv_line = it;
         dv_skip();
         let c = 0;
         if dv_pos < len {
             c = src[dv_pos];
+            dv_pos = dv_pos + 1;
         }
-        dv_pos = dv_pos + 1;
         let got = 0;
         let exp = 0;
         let ok = 0;
         if c == 'P' {
-            let k = dv_hex(h) + dv_hex(r) + dv_hex(s) + dv_hex(x) + dv_hex(y);
+            let k = dv_hex(h, 32) + dv_hex(r, 32) + dv_hex(s, 32) + dv_hex(x, 32) + dv_hex(y, 32);
             exp = dv_num();
             if k != 160 {
                 exit(5);
             }
-            if nbench > 0 {
-                let b = 0;
-                while b < nbench fuel 100000000 {
-                    p256_verify(h, r, s, x, y);
-                    b = b + 1;
-                }
-                put_num(p2_nver);
-                put('\n');
-                flush();
-                return 0;
-            }
             got = p256_verify(h, r, s, x, y);
             ok = 1;
         } else if c == 'W' {
-            let wl = dv_hex(wa);
-            let k2 = dv_hex(h) + dv_hex(r) + dv_hex(s) + dv_hex(x) + dv_hex(y);
+            let wl = dv_hex(wa, 8192);
+            let k2 = dv_hex(h, 32) + dv_hex(r, 32) + dv_hex(s, 32) + dv_hex(x, 32) + dv_hex(y, 32);
             exp = dv_num();
             if k2 != 160 || wl > 8192 {
                 exit(5);
@@ -169,8 +173,8 @@ fn p256_drv_main() -> u64 {
             let vin = m + 256;
             let vexp = m + 9000;
             let vout = m + 10000;
-            let vn = dv_hex(vin);
-            let ven = dv_hex(vexp);
+            let vn = dv_hex(vin, 4096);
+            let ven = dv_hex(vexp, 64);
             if vn > 4096 || ven > 64 {
                 exit(5);
             }
@@ -197,10 +201,10 @@ fn p256_drv_main() -> u64 {
             }
             ok = 1;
         } else if c == 'D' {
-            let wl2 = dv_hex(wa);
-            let k3 = dv_hex(h);
+            let wl2 = dv_hex(wa, 8192);
+            let k3 = dv_hex(h, 32);
             exp = dv_num();
-            let dn = dv_hex(dg);
+            let dn = dv_hex(dg, 32);
             if k3 != 32 || wl2 > 8192 {
                 exit(5);
             }
@@ -217,14 +221,16 @@ fn p256_drv_main() -> u64 {
             ok = 1;
         }
         if ok == 1 {
-            total = total + 1;
+            total = wadd(total, 1);
             if got == exp {
-                pass = pass + 1;
+                pass = wadd(pass, 1);
             } else {
                 dv_bad(got, exp);
             }
         }
-        dv_pos = dv_pos - 1;
+        if dv_pos > 0 {
+            dv_pos = dv_pos - 1;
+        }
         dv_eol();
     }
     dv_word(4, 9);
@@ -243,4 +249,3 @@ fn p256_drv_main() -> u64 {
     }
     return 0;
 }
-@legacy;

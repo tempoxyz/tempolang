@@ -28,7 +28,7 @@ build() { # out files...
 if [ "${1:-}" = bench ]; then
     TLC=${TLC:-$root/tests/crypto/tlc.sh}
     build "$OUT/bench" rt.tl crypto/sha256.tl crypto/p256.tl crypto/drivers/p256_bench.tl
-    "$OUT/bench" "${2:-2000}" < "$here/frozen/bench.txt"
+    { echo "N ${2:-2000}"; cat "$here/frozen/bench.txt"; } | "$OUT/bench"
     exit 0
 fi
 TLC=${1:-$root/tests/crypto/tlc.sh}

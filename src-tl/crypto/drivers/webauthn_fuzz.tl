@@ -1,7 +1,8 @@
 // WebAuthn clientDataJSON corpus generator (differential tests against
 // Tempo's verify_webauthn_data_internal, through tests/crypto/shim).
 // Build: rt.tl crypto/sha256.tl crypto/p256.tl crypto/webauthn.tl
-// crypto/drivers/webauthn_fuzz.tl. Usage: webauthn_fuzz N SEED (decimal).
+// crypto/drivers/webauthn_fuzz.tl. Usage: echo N SEED | webauthn_fuzz
+// (decimal, from stdin; 1000 and 1 when absent).
 //
 // Prints N lines "D <webauthn_data> <hash> <reason> <digest|->" (the p256
 // driver's digest-only format) with this tree's wa_digest verdicts. Each
@@ -44,9 +45,10 @@ var wf_off: [u64; 117];
 var wf_mut: [u8; 17] = "AB{}[],: u0CDEFG";
 var wf_flg: [u8; 8];
 var wf_s: u64;
-var wf_b: u64;
+var wf_b: [u8; 2464];   // WF_CAP + 64: authenticatorData then clientDataJSON
+var wf_h: [u8; 32];
 @capacity(WF_CAP, drop) var wf_n: u64;
-var wf_arg: [u8; 24];
+@range(MAX_SRC) var wf_pos: u64;
 
 fn wf_rnd() -> u64 {
     let x = wf_s;
@@ -58,12 +60,15 @@ fn wf_rnd() -> u64 {
 }
 
 fn wf_below(n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
     return wf_rnd() % n;
 }
 
 fn wf_put(c: u64) -> u64 {
     if wf_n < WF_CAP {
-        store8(wf_b + wf_n, c);
+        wf_b[wf_n] = c & 255;
         wf_n = wf_n + 1;
     }
     return 0;
@@ -99,8 +104,12 @@ fn wf_emit(c: u64) -> u64 {
 }
 
 fn wf_snip(k: u64) -> u64 {
+    if k >= WF_NSNIP {
+        return 0;
+    }
+    let e = wf_off[k + 1];
     let i = wf_off[k];
-    while i < wf_off[k + 1] - 1 fuel 2000 {
+    while i + 1 < e && i < 976 fuel 976 {
         wf_emit(wf_tab[i]);
         i = i + 1;
     }
@@ -132,7 +141,7 @@ fn wf_nest() -> u64 {
         o = '{';
     }
     let i = 0;
-    while i < d fuel 300 {
+    while i < d && i < 300 fuel 300 {
         if o == '[' {
             wf_put('[');
         } else {
@@ -143,7 +152,7 @@ fn wf_nest() -> u64 {
     }
     wf_put('1');
     i = 0;
-    while i < d fuel 300 {
+    while i < d && i < 300 fuel 300 {
         if o == '[' {
             wf_put(']');
         }
@@ -174,7 +183,7 @@ fn wf_object() -> u64 {
     let total = nt + nc + nx;
     wf_put('{');
     let k = 0;
-    while k < total fuel 16 {
+    while k < total && k < 16 fuel 16 {
         if k > 0 {
             wf_ws();
             wf_put(',');
@@ -188,7 +197,7 @@ fn wf_object() -> u64 {
             wf_put(':');
             wf_ws();
             wf_pick(WF_TV, WF_NTV);
-        } else if r < nt + nc {
+        } else if r < nt + nc && nc > 0 {
             nc = nc - 1;
             wf_pick(WF_CK, WF_NCK);
             wf_ws();
@@ -237,7 +246,7 @@ fn wf_mutate() -> u64 {
     }
     let p = 37 + wf_below(wf_n - 37);
     let op = wf_below(4);
-    let c = wf_mut[wf_below(17)];
+    let c = wf_mut[wf_rnd() % 17];
     if c == 'A' { c = 34; }
     if c == 'B' { c = 92; }
     if c == 'C' { c = 0; }
@@ -245,23 +254,33 @@ fn wf_mutate() -> u64 {
     if c == 'E' { c = 0x80; }
     if c == 'F' { c = 0xff; }
     if c == 'G' { c = 9; }
-    if op == 0 && wf_n < WF_CAP {
-        let i = wf_n;
-        while i > p fuel WF_CAP {
-            store8(wf_b + i, load8(wf_b + i - 1));
-            i = i - 1;
+    let n = wf_n;
+    if p >= n || n > WF_CAP {
+        // never: p < wf_n <= WF_CAP
+        return 0;
+    }
+    if op == 0 && n < WF_CAP {
+        let t = 0;
+        while t < n - p && t < WF_CAP fuel WF_CAP {
+            if t < n {
+                let i = n - t;
+                if i > 0 {
+                    wf_b[i] = wf_b[i - 1];
+                }
+            }
+            t = t + 1;
         }
-        store8(wf_b + p, c);
-        wf_n = wf_n + 1;
+        wf_b[p] = c & 255;
+        wf_n = n + 1;
     } else if op == 1 {
         let j = p;
-        while j + 1 < wf_n fuel WF_CAP {
-            store8(wf_b + j, load8(wf_b + j + 1));
+        while j + 1 < n && j < WF_CAP fuel WF_CAP {
+            wf_b[j] = wf_b[j + 1];
             j = j + 1;
         }
-        wf_n = wf_n - 1;
+        wf_n = n - 1;
     } else if op == 2 {
-        store8(wf_b + p, c);
+        wf_b[p] = c & 255;
     } else {
         if p < wf_n { wf_n = p; }
     }
@@ -276,29 +295,41 @@ fn wf_hexb(b: u64) -> u64 {
     return 0;
 }
 
-fn wf_argnum(i: u64, dflt: u64) -> u64 {
-    if argc() <= i {
-        return dflt;
+// The next decimal number on stdin, or dflt when there is none.
+fn wf_num(dflt: u64) -> u64 {
+    let p = wf_pos;
+    while p < len && (src[p] == ' ' || src[p] == '
+') fuel MAX_SRC {
+        p = p + 1;
     }
-    argv(i, wf_arg, 0, 24);
     let v = 0;
-    let j = 0;
-    while j < 24 && wf_arg[j] >= '0' && wf_arg[j] <= '9' fuel 24 {
-        v = v * 10 + wf_arg[j] - '0';
-        j = j + 1;
+    let n = 0;
+    let go = 1;
+    while n < 20 fuel 20 {
+        n = n + 1;
+        if go == 1 && p < len && src[p] >= '0' && src[p] <= '9' {
+            v = wadd(wmul(v, 10), src[p] & 15);
+            p = p + 1;
+        } else {
+            if n == 1 {
+                v = dflt;
+            }
+            go = 0;
+        }
     }
+    wf_pos = p;
     return v;
 }
 
 fn main() -> u64 {
-    let nvec = wf_argnum(1, 1000);
-    wf_s = 0x9e3779b97f4a7c15 ^ wf_argnum(2, 1);
-    wf_b = arena_alloc(WF_CAP + 64);
-    let h = arena_alloc(64);
+    read_all();
+    let nvec = wf_num(1000);
+    wf_s = 0x9e3779b97f4a7c15 ^ wf_num(1);
+    let h = bufaddr(wf_h);
     let k = 0;
     let i = 0;
     while i < 976 fuel 976 {
-        if wf_tab[i] == '|' {
+        if wf_tab[i] == '|' && k < WF_NSNIP {
             k = k + 1;
             wf_off[k] = i + 1;
         }
@@ -307,24 +338,24 @@ fn main() -> u64 {
     wf_flg[0] = 0x00; wf_flg[1] = 0x01; wf_flg[2] = 0x04; wf_flg[3] = 0x41;
     wf_flg[4] = 0x81; wf_flg[5] = 0x45; wf_flg[6] = 0xff; wf_flg[7] = 0x1d;
     let v = 0;
-    while v < nvec fuel 1000000 {
+    while v < nvec && v < 1000000 fuel 1000000 {
         i = 0;
         while i < 32 fuel 32 {
-            store8(h + i, wf_rnd() & 255);
-            store8(wf_b + i, wf_rnd() & 255);
+            wf_h[i] = wf_rnd() & 255;
+            wf_b[i] = wf_rnd() & 255;
             i = i + 1;
         }
         wa_b64url(h);
         let f = 5;
         if wf_below(10) == 0 {
-            f = wf_flg[wf_below(8)];
+            f = wf_flg[wf_rnd() % 8];
         } else if wf_below(3) == 0 {
-            f = 1 + 4 * wf_below(2) + 0x18 * wf_below(2);
+            f = 1 + 4 * (wf_rnd() % 2) + 0x18 * (wf_rnd() % 2);
         }
-        store8(wf_b + 32, f);
+        wf_b[32] = f;
         i = 33;
         while i < 37 fuel 4 {
-            store8(wf_b + i, wf_rnd() & 255);
+            wf_b[i] = wf_rnd() & 255;
             i = i + 1;
         }
         wf_n = 37;
@@ -343,24 +374,29 @@ fn main() -> u64 {
         }
         let m = 0;
         if wf_below(4) == 0 {
-            m = 1 + wf_below(3);
+            m = 1 + wf_rnd() % 3;
         }
-        while m > 0 fuel 3 {
+        let t = 0;
+        while t < m && t < 3 fuel 3 {
             wf_mutate();
-            m = m - 1;
+            t = t + 1;
         }
-        let r = wa_digest(wf_b, wf_n, h);
+        let wn = wf_n;
+        if wn > WF_CAP {
+            wn = WF_CAP;
+        }
+        let r = wa_digest(bufaddr(wf_b), wn, h);
         put('D');
         put(' ');
         i = 0;
-        while i < wf_n fuel WF_CAP {
-            wf_hexb(load8(wf_b + i));
+        while i < wn && i < WF_CAP fuel WF_CAP {
+            wf_hexb(wf_b[i]);
             i = i + 1;
         }
         put(' ');
         i = 0;
         while i < 32 fuel 32 {
-            wf_hexb(load8(h + i));
+            wf_hexb(wf_h[i]);
             i = i + 1;
         }
         put(' ');
@@ -381,4 +417,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

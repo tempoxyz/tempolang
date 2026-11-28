@@ -12,8 +12,9 @@ TLC=${1:-$(pwd)/tests/crypto/tlc.sh}
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 S=src-tl/crypto
-# drivers/eip2537.tl has no main (src-tl/tests/crypto_eip2537.tl links it too)
-printf 'fn main() -> u64 { return eip2537_drv_main(); }\n@legacy;\n' > "$OUT/main.tl"
+# drivers/eip2537.tl has no main (src-tl/tests/crypto_eip2537.tl links it
+# too); its first input line is the op (0 for the RFC 9380 format)
+printf 'fn main() -> u64 { return eip2537_drv_main(); }\n' > "$OUT/main.tl"
 $TLC build0 src-tl/rt.tl $S/sha256.tl $S/bls12381_consts.tl $S/bls12381_h2c_consts.tl \
   $S/bls12381_fp.tl $S/bls12381_fpmul.tl $S/jit_map.tl $S/bls12381_jit.tl $S/bls12381_tower.tl $S/bls12381_curve.tl $S/bls12381_codec.tl \
   $S/bls12381_pairing.tl $S/bls12381_h2c.tl $S/bls12381_fr.tl $S/bls12381_h2c_g2_consts.tl \
@@ -30,12 +31,12 @@ for f in tests/crypto/eip2537/*.json tests/crypto/eip2537/*.json.gz tests/crypto
     *pairing*|*blsPairing*) op=15 ;;
     *map_fp_to_G1*|*blsMapG1*) op=16 ;;
     *map_fp2_to_G2*|*blsMapG2*) op=17 ;;
-    rfc9380_g2.txt) op=rfc ;;
+    rfc9380_g2.txt) op=0 ;;
     *) echo "eip2537: no op for $b"; exit 1 ;;
   esac
   case $b in
-    *.gz) r=$(gzip -dc "$f" | "$OUT/eip2537" $op) || true ;;
-    *) r=$("$OUT/eip2537" $op < "$f") || true ;;
+    *.gz) r=$({ echo $op; gzip -dc "$f"; } | "$OUT/eip2537") || true ;;
+    *) r=$({ echo $op; cat "$f"; } | "$OUT/eip2537") || true ;;
   esac
   echo "$r" | grep '^fail ' | sed "s|^|eip2537: $b: |" || true
   p=$(echo "$r" | sed -n 's/^pass \([0-9]*\) fail \([0-9]*\)$/\1/p')
