@@ -346,3 +346,74 @@ precompile's trie in r3's workers' idle time and never touches the root block, s
 it: TL_D3_WARM_BG=1 posts it and goes on, and d3_idle logs "r3 warm-up done (background) ms N" once it is
 done. Default unchanged until the box A/B: it keeps the warm-up's gain only if the warm-up ends before the
 first loaded blocks, which the bench's idle gap after ready gives it.
+
+## The serial thread at ~30k, shipped config (2026-11-28)
+
+The shipped config is main 5a44c733: non-pipelined, stager on, admission prefetch off, one admission
+process. Box m4-metal-large FRA, EPYC 9254 at 4.15 GHz, bloat10gf, CPUS=0-7, 4 txgen pipes, 150k
+offered with --max-pending 0, 60 s phases. scripts/engine/loadprof covers both the /proc sampler and
+perf on the validator thread (g1: perf -g at 499 Hz for 40 s; f1: without callchains on the wall
+clock, for stages.py).
+
+| Run | Offered cold | Included cold / warm |
+|---|---|---|
+| u1 | 66,932 | 29,217 / 31,598 |
+| g1 (perf -g) | 66,660 | 29,828 / 31,324 |
+| f1 (perf) | 66,382 | 29,894 / 30,966 |
+
+Intake now outruns inclusion about twofold, so the serial thread is the cap.
+- **Cold (u1, from the node's blocks):** about 10,000 transactions a block, every 329 ms. That is
+  32.9 us of wall time per transaction, of which the thread is on CPU for 28.1 us (85.5%).
+- **Off CPU:** waiting in np_poll 6.0%, on r3's root 5.6%, and on I/O 0.7%.
+- **Warm:** 25.7 us/tx of CPU, 84% busy.
+
+Per transaction, from the P and F lines (cold, u1):
+
+| Stage | us/tx | ms/block |
+|---|---|---|
+| execution (incl. receipts and state root) | 17.5 | 175 |
+| selection (lane merge 3.0, classify 0.5) | 3.9 | 39 |
+| root (r3 wait + receipts/tx roots) | 2.8 | 28 |
+| seal | 2.5 | 25 |
+| finalize (fin_us) | 3.2 | 32 |
+| cadence wait (pace_ms) | 2.7 | 27 |
+| broadcast | 0.7 | 7 |
+
+On-CPU shares of the thread (perf -g, g1, cold):
+
+| Part | Share | Largest pieces |
+|---|---|---|
+| propose: execution | 51.9% | the handler's lanes 34.8 (expiring-nonce mark 14.1, TIP-20 6.9, fee lanes 5.1, logs 1.9), the write-back 8.2, receipts/tx roots (trie_root) 2.4 |
+| propose: selection | 14.1% | pr_lstep 10.9: pr_seen 9.0 (the seen slot's store read 6.6, its keccak 2.3), classify 1.4 |
+| finalize | 13.2% | record-table commit 8.1 (the nonce feeder's inserts d3hf_step 4.2, d3_commit1 1.9, the stager's view tick 1.1, v3t_ahead 1.0), vt_committed 1.5, decode 1.3, mempool 1.2, preclassify 0.7 |
+| propose: seal | 7.9% | ovl_seal 4.9 (the stager's entry d3x_build), the block decoded again 1.2, rewind 1.1 |
+| propose: other | 4.2% | pr_at_parent 1.1, ... |
+| propose: build, other (roots, receipts) | 3.0% | |
+| consensus | 2.9% | vote persistence (vd_flush -> cct_vote: bs_put, bs_sum) 2.5, BLS signing and verification 0.3 |
+| intake pump (spv_pump) | 1.0% | |
+
+By function across all stages:
+- **v3t_sfind 14.0%,** the record table's probe:
+  - execution's slot reads 4.8 and the write-back's 4.3;
+  - the feeder's adopt 3.2;
+  - pr_seen 2.1;
+  - pr_fee_ok 0.5.
+- **keccak 9.3%.**
+- **Kernel 6.7%.**
+- **sx_slookup 3.8%,** exec's state cache.
+- **d3_slot misses:** d3h_answer 5.6% (pr_seen 3.8, execution 1.8). Reads of the stager's v2 view on
+  the validator thread (sd2r_slot) are 4.3%, from execution's cold slot reads (tp_miss_slot) and the
+  EIP-2935 write. They are back on the thread now that the admission prefetch is off.
+
+**Top three costs on the serial thread:**
+1. **Store lookups:**
+   - d3_slot is 22.5% of the thread: the record-table probe 11.7, the nonce tables 5.6, the v2 view 4.3.
+   - The feeder's inserts add 4.2% at finalize.
+   - Most of it is the expiring-nonce mark (hd_ftn_ent -> hd_ent 11.8%) and TIP-20 balances.
+   - Owner: W1 (store/v3_rt.tl, state_disk3*.tl).
+2. **Selection's seen-slot check (pr_seen):** 9.0% of the thread, the same slot execution's nonce mark
+   reads again. W4/W5's area.
+3. **Finalize:** 13.2% in all, 8.1% of it the record table's commit and the feeder (W1). Consensus is
+   2.9% and pacing 2.7 us/tx, so neither dominates: blocks already hold ~10k transactions, so fewer,
+   larger blocks would only shave the per-block fixed costs (r3's wait 5.6%, the cadence wait).
+
