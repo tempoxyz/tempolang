@@ -24,7 +24,11 @@
 #      max-concurrent-requests, spread over the validators; the repository's
 #      AGENTS.md asks for at most ~500 per validator), PRESET (tip20),
 #      HARDFORK (T13: tempolang runs up to T13, so Rust runs T13 too),
-#      PAIRS (1: run-pairs per run), OUT (default results/netbench-<utc>)
+#      PAIRS (1: run-pairs per run), OUT (default results/netbench-<utc>),
+#      SEND_ARGS (bench send options through the workflow's bench-args, both arms
+#      alike; the test branch routes --max-pending since c27e7b5. Unset, txgen
+#      keeps --max-pending 50000, which caps tx/s at 50,000 / inclusion latency:
+#      SEND_ARGS="--max-pending 0" measures the nodes, as the bench box does)
 # Needs gh logged in with workflow dispatch on that repository; nothing else
 # local: the workflow assumes its AWS role through OIDC and fetches a
 # tempoxyz/tempolang token through STS.
@@ -43,7 +47,7 @@ dispatch() { # name ref
   set -- gh workflow run "$WF" -R "$R" --ref "$BR" -f cloud=aws -f baseline="$2" -f feature="$2" \
     -f baseline-hardfork="$HARDFORK" -f feature-hardfork="$HARDFORK" -f preset="$PRESET" -f duration="$DURATION" \
     -f bloat="$BLOAT" -f validator-count="$VALIDATORS" -f regions="$REGIONS" -f tps="$TPS" -f accounts="$ACCOUNTS" \
-    -f max-concurrent-requests="$MCR" -f run-pairs="$PAIRS"
+    -f max-concurrent-requests="$MCR" -f run-pairs="$PAIRS" ${SEND_ARGS:+-f bench-args="$SEND_ARGS"}
   if [ "${GO:-0}" != 1 ]; then echo "$*"; return 0; fi
   t0=$(date -u +%Y-%m-%dT%H:%M:%SZ); "$@"
   id=; i=0

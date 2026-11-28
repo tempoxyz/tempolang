@@ -594,6 +594,16 @@ r3-rust [46119761778](https://github.com/tempoxyz/tempo-multi-region-benchmark/a
   not the node's capacity: disk3's RPC answers in 1.24 ms p50 / 172 ms p99
   against Rust's 0.79 / 75 ms, and makes 11% fewer blocks per phase. W2
   (thread 45ae2df8) leads the profiling.
+- **Correction (W2, thread 45ae2df8): the matrix measured the harness, not
+  the nodes.** txgen's `bench send` keeps `--max-pending 50000` by default,
+  and a slot frees only when its transaction is seen in a block, so tx/s =
+  50,000 / inclusion latency on both arms (3.95 s disk3, 3.78 s Rust: 12.7k
+  and 13.2k). The 50k offered was never reached. The 0.90x is a ratio of
+  inclusion latencies, not of capacity. The next networked matrix runs with
+  `SEND_ARGS="--max-pending 0"` on both arms (aws.sh, and the test branch's
+  c27e7b5 routes it to `bench send`), as every bench-box row already does,
+  after W2's gossip A/B lands.
+
 - Each run's validator logs and metrics: the run artifact
   `tempo-bench-e2e-multi-region-results/cloud-artifacts/us-east-1/validator-N/`
   (tempo-node.log and the rest) and
