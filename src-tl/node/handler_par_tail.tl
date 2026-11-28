@@ -28,7 +28,7 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
 // wrong guess is refused there and the tx runs on the committer as before.
 // The Moderato replay had about 6% of all transactions refused on their
 // worker this way (TXERR_NONCE), each then run on the committer.
-@span(rec, cap) fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
+@span(sender, 20, rec, cap) fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     if cap < 8192 || cap >= PX_NMAX || rec >= PX_RMAX || tx >= POOL {
         return 0;
     }
@@ -1588,7 +1588,7 @@ var px_spec_on: u64;
 var px_spec_nochk: u64;
 var px_nspec: u64;            // committer: speculated-nonce records offered, refused
 var px_nspecbad: u64;
-var px_nsb: u64;              // px_nonce_set's scratch: balance 32, code hash 32
+var px_nsb: [u8; 64];         // px_nonce_set's scratch: balance 32, code hash 32
 
 @total fn exec_par_smode(m: u64, wk: u64) -> u64 {
     if wk == 1 {
@@ -1607,29 +1607,19 @@ var px_nsb: u64;              // px_nonce_set's scratch: balance 32, code hash 3
 
 // The sender's nonce in this worker's state set to the failed tx's (exec
 // tx.tl left it at TX_NONCE) when that is above it: 1 when set.
-fn px_nonce_set(sender: u64) -> u64 {
+@span(sender, 20) fn px_nonce_set(sender: u64) -> u64 {
     let tn = tz_f(TX_NONCE);
     if w_fits64(tn) == 0 {
         return 0;
     }
     let want = w_low64(tn);
-    if px_nsb == 0 {
-        px_nsb = nd_alloc(64);
-    }
-    if px_nsb == 0 {
-        return 0;
-    }
-    let b = px_nsb;
+    let b = bufaddr(px_nsb);
     if tp_if_account(sender, b, b + 32) != IF_OK {
         return 0;
     }
     if if_nonce >= want {
         return 0;
     }
-    if px_nsb == 0 {
-        return 0;
-    }
-    b = px_nsb;
     if tp_if_set_account(sender, want, b, b + 32) != IF_OK {
         return 0;
     }

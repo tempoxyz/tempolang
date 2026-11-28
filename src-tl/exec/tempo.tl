@@ -246,13 +246,13 @@ var tp_bh_hit: u64;
     return 0;
 }
 
-@trusted("node state interface: the embedder's state_account") fn tp_if_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) @trusted("node state interface: the embedder's state_account") fn tp_if_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     if tp_bh_guard == 1 {
         tp_bh_acct(addr20);
     }
     return state_account(addr20, bal32, codehash32);
 }
-@trusted("node state interface: the embedder's state_sload") fn tp_if_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+@span(addr20, 20, slot32, 32, out32, 32) @trusted("node state interface: the embedder's state_sload") fn tp_if_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     return state_sload(addr20, slot32, out32);
 }
 @trusted("node state interface: the embedder's state_code") fn tp_if_code(codehash32: u64) -> u64 {
