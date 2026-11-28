@@ -1,17 +1,19 @@
 // Native-code soundness in tl0: tests/fuzz_native.rs , parse.tl parses it,
 // check.tl checks each op, and the accepted ops form a program that is
-// parsed and checked again (it must pass) and compiled by gen.tl. Then from
-// random and extreme states that satisfy every invariant (values equal to
-// or one off other cells, max_u256 and max_u128 edges, limb boundaries,
-// conservation sums), random calls run through interp.tl and the native
-// code: the outcome (ok, or the same revert) and every cell must agree
-// after every call.
+// parsed and checked again (it must pass) and compiled by gen0 into the
+// module the node would link, run in a module host per program
+// (dst/native_g0.tl). Then from random and extreme states that satisfy
+// every invariant (values equal to or one off other cells, max_u256 and
+// max_u128 edges, limb boundaries, conservation sums), random calls run
+// through interp.tl and the module: the outcome (ok, or the same revert)
+// and every cell must agree after every call.
 //
 // argv: [seed [programs [states [calls]]]]. Prints totals; a mismatch prints
 // "MISCOMPILE" (or "CHECKER FAULT" for an interpreter fault on an accepted
 // op), the call and the program, and exits 1.
-// Build: rt u256 num lex parse prover check interp x86 gen dst/rng
-// dst/store dst/native tests/lib/progs dst/fuzz.
+// Build: rt u256 num lex parse prover check interp sys x86 errs gen0
+// dst/rng dst/store dst/native_g0 tests/lib/progs dst/fuzz; run from the
+// repository root (scripts/dst-host.sh builds each module host).
 
 const FZ_X = 65590;
 const FZ_D = 65591;

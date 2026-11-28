@@ -1,5 +1,5 @@
 // main for the DST: the program on stdin (anything after a 0 byte, such as
-// an old listing and code, is ignored: dst/native.tl compiles with gen.tl);
+// an old listing and code, is ignored: dst/native_g0.tl runs gen0's module);
 // seeds from argv (see dst/main.tl's dst_main).
 
 fn main() -> u64 {

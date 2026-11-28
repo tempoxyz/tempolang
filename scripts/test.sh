@@ -83,7 +83,7 @@ x86_asm    rt.tl x86.tl drivers/x86_asm.tl
 x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
-dst        rt.tl u256.tl num.tl lex.tl parse.tl interp.tl x86.tl errs.tl gen.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
+dst        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl interp.tl x86.tl errs.tl gen0.tl dst/rng.tl dst/store.tl dst/native_g0.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
 tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/capck.tl tl0c/effects.tl tl0c/target_zen4.tl tl0c/cost.tl tl0c/after.tl tl0c/ensures.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl sys.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
@@ -544,16 +544,16 @@ fi
 
 if grp core; then
 
-# DST mutants (tests/dst.rs's): the DST must catch a code generator bug.
-# Each builds src-tl/tests/dst.files with gen.tl edited (perl -0pe EXPR) and
-# needs exit 1 with PATTERN in stdout.
+# DST mutants: the DST must catch a code generator bug in gen0, whose
+# modules it runs. Each builds src-tl/tests/dst.files with gen0.tl edited
+# (perl -0pe EXPR) and needs exit 1 with PATTERN in stdout.
 mutant() { # name expr args input pattern
   want "mutant/$1" || return 0
-  perl -0pe "$2" src-tl/gen.tl > "$T/gen_$1.tl"
-  cmp -s src-tl/gen.tl "$T/gen_$1.tl" && { bad "mutant/$1" "edit did not apply"; return; }
+  perl -0pe "$2" src-tl/gen0.tl > "$T/gen0_$1.tl"
+  cmp -s src-tl/gen0.tl "$T/gen0_$1.tl" && { bad "mutant/$1" "edit did not apply"; return; }
   local nm=$1 args=$3 inp=$4 pat=$5 f
   set --; for f in $(bash scripts/list.sh src-tl/tests/dst.files); do
-    if [ "$f" = gen.tl ]; then set -- "$@" "$T/gen_$nm.tl"; else set -- "$@" "src-tl/$f"; fi
+    if [ "$f" = gen0.tl ]; then set -- "$@" "$T/gen0_$nm.tl"; else set -- "$@" "src-tl/$f"; fi
   done
   build "m_$nm" "$@" || { bad "mutant/$nm" "build: $(head -c 200 "$T/m_$nm.err")"; return; }
   # shellcheck disable=SC2086
@@ -562,14 +562,11 @@ mutant() { # name expr args input pattern
   if [ $code = 1 ] && grep -q "$pat" "$T/m_$nm.out"; then ok "mutant/$nm"; else bad "mutant/$nm" "exit $code: $(head -c 200 "$T/m_$nm.out")"; fi
 }
 if [ -f src-tl/tests/dst.files ]; then
-  # Frame slots not zeroed: a let in a skipped branch reads stale stack.
-  mutant stale 's/    if op_nl\[o\] != 0 \{
-        asm_xor_eax_eax\(\);/    if 0 {
-        asm_xor_eax_eax();/' "1 1 5000" tests/dst/stale.tl "cells differ after op f"
-  # Only three of four limbs copied back.
-  mutant limbs 's/while i < 4 fuel 4 \{
-        if kind == G_FRAME \{/while i < 3 fuel 4 {
-        if kind == G_FRAME {/' "0x5eed0001 1 1000" examples/tip20_core.tl "^DST FAILURE seed=0x5eed0001 op#"
+  # Lets declared in a branch not zeroed at the op's entry: a let in a
+  # skipped branch reads the word another op or call left there.
+  mutant stale 's/        g0_zlets\(o\);\n//' "1 1 5000" tests/dst/stale.tl "cells differ after op f"
+  # A literal's top limb dropped (max_u256 loses its high 64 bits).
+  mutant limbs 's/        g0_f\(20\);\n        put_num\(limb\[q \* 4 \+ j\]\);/        g0_f(20);\n        if j < 3 {\n            put_num(limb[q * 4 + j]);\n        } else {\n            put_num(0);\n        }/' "0x5eed0001 1 1000" examples/tip20_core.tl "^DST FAILURE seed=0x5eed0001 op#"
 fi
 
 took mutants
