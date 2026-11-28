@@ -140,11 +140,13 @@ const AFE_PMAX = 4044;        // RFR_EDATA - AFE_PB - 20
 const AF_PUB = 62;
 
 // 1 when the 20 bytes at a are pathUSD (0x20c0 and 18 zero bytes).
+@ensures(result <= 1)
 @total @span(a, 20) fn af_is_path(a: u64) -> u64 {
     return load8(a) == 0x20 && load8(a + 1) == 0xc0 && hd_iszero(a + 2, 18);
 }
 
 // out32 = keccak256(pad32(key[0..klen]) || pad32(slot)): a mapping's slot.
+@ensures(result == 0)
 @span(out32, 32, key, klen) @pre(klen <= 32) fn af_map(out32: u64, key: u64, klen: u64, slot: u64) -> u64 {
     let b = bufaddr(af_mb);
     hd_zero(b, 64);
@@ -155,6 +157,7 @@ const AF_PUB = 62;
 }
 
 // The four system addresses (20 bytes, zero padded) and keccak("").
+@ensures(result == 0)
 @total fn af_addrs() -> u64 {
     let p = bufaddr(af_path);
     hd_zero(p, 32);
@@ -182,6 +185,8 @@ const AF_PUB = 62;
 // The pl_exec flags before exec_tx (moved from node/rpc_pool.tl): no
 // simulation, validation only unless TL_POOL_EXEC=1 (xmode), the halt and
 // return state cleared.
+@ensures(result == 0 && hd_rpc == 0 && tz_rpc == 0 && hd_inv_last == 0 && ev_halt_set == 0 && ev_halt_create == 0 && ev_r_out == 0 && ev_r_len == 0 && na_txerr == 0 && hd_fc_last == 0)
+@modifies(hd_rpc, tz_rpc, hd_inv_last, hd_vonly, tz_vonly, ev_halt_set, ev_halt_create, ev_r_out, ev_r_len, na_txerr, hd_fc_last)
 fn af_pre(xmode: u64) -> u64 {
     hd_rpc = 0;
     tz_rpc = 0;
@@ -201,6 +206,7 @@ fn af_pre(xmode: u64) -> u64 {
 
 // The shape's stateless checks of decoded tx t: 1 when they pass (af_tok,
 // af_gl, af_vb and af_mw, max_fee, set), else 0.
+@ensures(result <= 1)
 fn af_shape(t: u64) -> u64 {
     if t >= POOL || TxType(pool_o(t)) != TxType.Tempo || dec_txl(t) != 0 {
         return 0;
@@ -291,6 +297,7 @@ fn af_shape(t: u64) -> u64 {
 }
 
 // The per-head facts for env (header above): 1 when they all hold.
+@ensures(result <= 1)
 @span(env, BE_SIZE) fn af_facts(env: u64) -> u64 {
     let hf = load64(env + BE_HARDFORK);
     let fk = na_tempo(hf);
@@ -372,6 +379,7 @@ fn af_shape(t: u64) -> u64 {
 // Sender a20 at the key: 0 when it has code (or a read failed), else 1
 // with its pathUSD balance in v (32 bytes BE), from the sender cache or the
 // state (sl: scratch).
+@ensures(result <= 1)
 @span(a20, 20, sl, 32, v, 32) fn af_sender(a20: u64, sl: u64, v: u64) -> u64 {
     let i = wmul(load64(a20 + 12), 0x9e3779b97f4a7c15) >> 50;   // AF_SC = 2^14 buckets
     let e = bufaddr(af_sc) + 64 * i;
@@ -395,6 +403,7 @@ fn af_shape(t: u64) -> u64 {
 // af_admit's checks of decoded tx t (af_shape ran: af_tok, af_gl, af_vb)
 // against a head's chain id, gas limit, timestamp and gas constants: 1
 // when they pass.
+@ensures(result <= 1)
 fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor: u64, gcap: u64) -> u64 {
     if t >= POOL {
         return 0;
@@ -426,6 +435,7 @@ fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor:
 
 // The mempool process: the head env's stamp values published for the
 // front workers (ok 1), or none (ok 0); written only when they change.
+@ensures(result == 0)
 @span(env, BE_SIZE) fn af_pub(env: u64, ok: u64) -> u64 {
     if fw_ring == 0 {
         return 0;
@@ -464,6 +474,7 @@ fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor:
 // published head, the stamp and af_shape's values, the payload kept for
 // af_wfin. Flags 1 when all of it passed, else 0 (the validator then
 // computes it, its own verdict either way).
+@ensures(result == 0)
 @span(e, RFR_ES) fn af_wpre(t: u64, e: u64) -> u64 {
     store64(e + AFE_FL, 0);
     if fw_ring == 0 {
@@ -513,6 +524,7 @@ fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor:
 // A front worker: entry e's sender (at +48) is known: the replay hash
 // (hd_aa, T1B+: keccak(signing payload || sender)) and its seen slot
 // (flags 3).
+@ensures(result == 0)
 @span(e, RFR_ES) fn af_wfin(e: u64) -> u64 {
     let wn = load64(e + AFE_PN);
     if load64(e + AFE_FL) != 1 || wn == 0 || wn > AFE_PMAX {
@@ -530,6 +542,7 @@ fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor:
 // its flags (0: none, or no precompute), its values into af_sv, af_tok,
 // af_gl, af_vb, af_mw and, with flags 3, its seen slot and sender into
 // af_sk, af_snd.
+@ensures(result <= 3 && af_pf <= 3)
 fn af_take() -> u64 {
     af_pf = 0;
     let p = vr_fr_e;
@@ -574,6 +587,7 @@ fn af_take() -> u64 {
 // (pl_exec accepts it), 0 unknown. A front worker's entry (af_take) stands
 // in for af_shape, for af_hchk when its stamp is this head's, and for the
 // replay hash and its seen slot when its sender is a20.
+@ensures(result <= 1)
 @grant(decode) @span(a20, 20, env, BE_SIZE) fn af_admit(t: u64, a20: u64, env: u64, xmode: u64, kn: u64, kh: u64) -> u64 {
     if af_on == 0 || xmode != 0 {
         return 0;
