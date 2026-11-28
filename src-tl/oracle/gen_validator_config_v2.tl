@@ -54,34 +54,58 @@ var gw_st_holder: u64;
 var gw_st_cfg: u64;
 var gw_st_v1: u64;
 var gw_st_aidx: u64;
-var gw_owner: u64;
-var gw_kw: u64;
+var gw_owner_b: [u8; 32];
+
+// gw_pick[lv_below(n)]: one of its first n entries (n <= LV_MAX_U).
+fn gw_pick_draw(n: u64) -> u64 {
+    let x = lv_below(n);
+    if x >= LV_MAX_U {
+        lv_die(2);
+        return 0;
+    }
+    return gw_pick[x];
+}
+
+@span(return, 32) fn gw_ownerw() -> u64 {
+    return bufaddr(gw_owner_b);
+}
+var gw_kw_b: [u8; 32];
+
+@span(return, 32) fn gw_kww() -> u64 {
+    return bufaddr(gw_kw_b);
+}
 var gw_block: u64;
 var gw_pick: [u64; LV_MAX_U];
 
 // The name word gw_msgs[o..o + n] at w (a name word holds 32 bytes: longer
 // names are their first 32, as the drivers and tl-ref match them).
-fn gw_name(w: u64, o: u64, n: u64) -> u64 {
+@span(w, 32) @pre(o <= GW_MSG_LEN) fn gw_name(w: u64, o: u64, n: u64) -> u64 {
     lv_wzero(w);
     let i = 0;
     while i < n && i < 32 fuel 32 {
-        store8(w + i, gw_msgs[o + i]);
+        let j = o + i;
+        if j >= GW_MSG_LEN {
+            // past the end of gw_msgs: the old index trapped here
+            lv_die(2);
+            return 0;
+        }
+        store8(w + i, gw_msgs[j]);
         i = i + 1;
     }
     return 0;
 }
 
 fn gw_opn(k: u64, o: u64, n: u64, wi: u64, wm: u64) -> u64 {
-    gw_name(rq_w, o, n);
-    gw_op[k] = lv_need_op_w(rq_w);
+    gw_name(lv_rqw(0), o, n);
+    gw_op[k] = lv_need_op_w(lv_rqw(0));
     gw_wt_init[k] = wi;
     gw_wt_mig[k] = wm;
     return 0;
 }
 
 fn gw_st(o: u64, n: u64) -> u64 {
-    gw_name(rq_w, o, n);
-    return lv_need_state_w(rq_w);
+    gw_name(lv_rqw(0), o, n);
+    return lv_need_state_w(lv_rqw(0));
 }
 
 fn gen_validator_config_v2_init() -> u64 {
@@ -106,26 +130,24 @@ fn gen_validator_config_v2_init() -> u64 {
     gw_st_cfg = gw_st(282, 3);
     gw_st_v1 = gw_st(285, 9);
     gw_st_aidx = gw_st(294, 10);
-    gw_owner = arena_alloc(32);
-    gw_kw = arena_alloc(32);
     return 0;
 }
 
 fn gw_block_env() -> u64 {
-    gw_name(rq_w, 311, 5);
-    lv_wsmall(rq_w + 32, gw_block);
-    lv_wzero(rq_w + 64);
-    lv_wzero(rq_w + 96);
+    gw_name(lv_rqw(0), 311, 5);
+    lv_wsmall(lv_rqw(1), gw_block);
+    lv_wzero(lv_rqw(2));
+    lv_wzero(lv_rqw(3));
     lv_env4();
     lv_cells();
     return 0;
 }
 
 fn gw_genesis(n: u64) -> u64 {
-    gw_name(rq_w, 304, 7);
-    lv_wsmall(rq_w + 32, n);
-    lv_wsmall(rq_w + 64, lv_next());
-    lv_wzero(rq_w + 96);
+    gw_name(lv_rqw(0), 304, 7);
+    lv_wsmall(lv_rqw(1), n);
+    lv_wsmall(lv_rqw(2), lv_next());
+    lv_wzero(lv_rqw(3));
     lv_env4();
     lv_cells();
     return 0;
@@ -176,7 +198,7 @@ fn gw_empty_migration() -> u64 {
 
 // The low limb of the tl side's cell (state s, key word k).
 fn gw_get(s: u64, k: u64) -> u64 {
-    lv_get(LV_X, s, k, lv_zw);
+    lv_get(LV_X, s, k, lv_zww());
     if limb[LV_X * 4 + 1] != 0 || limb[LV_X * 4 + 2] != 0 || limb[LV_X * 4 + 3] != 0 {
         return U64_MAX;
     }
@@ -184,16 +206,16 @@ fn gw_get(s: u64, k: u64) -> u64 {
 }
 
 fn gw_getn(s: u64, n: u64) -> u64 {
-    lv_wsmall(gw_kw, n);
-    return gw_get(s, gw_kw);
+    lv_wsmall(gw_kww(), n);
+    return gw_get(s, gw_kww());
 }
 
 fn gw_addr(i: u64) -> u64 {
-    return lv_addr + i * 32;
+    return lv_addrw(i);
 }
 
 fn gw_word(i: u64) -> u64 {
-    return lv_b32 + i * 32;
+    return lv_b32w(i);
 }
 
 fn gw_any() -> u64 {
@@ -206,8 +228,8 @@ fn gw_nonzero() -> u64 {
 }
 
 fn gw_owner_or_any() -> u64 {
-    if lv_below(2) == 0 && !lv_wsame(gw_owner, lv_zw) {
-        return gw_owner;
+    if lv_below(2) == 0 && !lv_wsame(gw_ownerw(), lv_zww()) {
+        return gw_ownerw();
     }
     return gw_nonzero();
 }
@@ -215,24 +237,24 @@ fn gw_owner_or_any() -> u64 {
 // The address whose addr_index is idx + 1 (the record's own), else 0.
 fn gw_holder_of(idx: u64) -> u64 {
     let i = 0;
-    while i < lv_naddr fuel LV_MAX_U {
+    while i < lv_naddr && i < LV_MAX_U fuel LV_MAX_U {
         let v = gw_get(gw_st_aidx, gw_addr(i));
         if v != 0 && v - 1 == idx {
             return gw_addr(i);
         }
         i = i + 1;
     }
-    return lv_zw;
+    return lv_zww();
 }
 
 fn gw_idx_sender(idx: u64) -> u64 {
     let r = lv_below(3);
-    if r == 0 && !lv_wsame(gw_owner, lv_zw) {
-        return gw_owner;
+    if r == 0 && !lv_wsame(gw_ownerw(), lv_zww()) {
+        return gw_ownerw();
     }
     if r == 1 {
         let a = gw_holder_of(idx);
-        if !lv_wsame(a, lv_zw) {
+        if !lv_wsame(a, lv_zww()) {
             return a;
         }
     }
@@ -247,20 +269,22 @@ fn gw_idx(count: u64) -> u64 {
         let i = 0;
         while i < count && i < LV_MAX_U fuel LV_MAX_U {
             if gw_getn(gw_st_live, i) != 0 {
-                gw_pick[n] = i;
-                n = n + 1;
+                if n < LV_MAX_U {
+                    gw_pick[n] = i;
+                    n = n + 1;
+                }
             }
             i = i + 1;
         }
         if n > 0 && r < 5 {
-            return gw_pick[lv_below(n)];
+            return gw_pick_draw(n);
         }
         return lv_below(count);
     }
     if r == 6 {
         return count;
     }
-    return load64(lv_pol + lv_below(lv_npol) * 32);
+    return load64(lv_polw(lv_below(lv_npol)));
 }
 
 fn gw_pk(w: u64) -> u64 {
@@ -269,13 +293,15 @@ fn gw_pk(w: u64) -> u64 {
         let i = 0;
         while i < GW_GOOD fuel 16 {
             if gw_get(gw_st_pkidx, gw_word(GW_PK + i)) == 0 {
-                gw_pick[n] = GW_PK + i;
-                n = n + 1;
+                if n < LV_MAX_U {
+                    gw_pick[n] = GW_PK + i;
+                    n = n + 1;
+                }
             }
             i = i + 1;
         }
         if n > 0 {
-            return lv_wcopy(w, gw_word(gw_pick[lv_below(n)]));
+            return lv_wcopy(w, gw_word(gw_pick_draw(n)));
         }
     }
     return lv_wcopy(w, gw_word(lv_below(GW_ING)));
@@ -290,19 +316,21 @@ fn gw_endpoints(w: u64, e: u64) -> u64 {
         let i = 0;
         while i < GW_ING_OK fuel 16 {
             if gw_get(gw_st_holder, gw_word(GW_ING + i)) == 0 {
-                gw_pick[n] = i;
-                n = n + 1;
+                if n < LV_MAX_U {
+                    gw_pick[n] = i;
+                    n = n + 1;
+                }
             }
             i = i + 1;
         }
         if n > 0 {
-            k = gw_pick[lv_below(n)];
+            k = gw_pick_draw(n);
         }
     } else if r == 2 {
         k = lv_below(GW_ING_N);
     }
-    lv_wcopy(w, gw_word(GW_ING + k));
-    let g = GW_EGR + lv_below(3);
+    lv_wcopy(w, gw_word(wadd(GW_ING, k)));
+    let g = wadd(GW_EGR, lv_below(3));
     if k == GW_ING_OK {
         g = GW_EGR + 3;
     } else if k == GW_ING_OK + 1 {
@@ -316,15 +344,17 @@ fn gw_new_addr(w: u64) -> u64 {
     if lv_below(3) != 0 {
         let n = 0;
         let i = 0;
-        while i < lv_na fuel LV_MAX_U {
+        while i < lv_na && i < LV_MAX_U fuel LV_MAX_U {
             if gw_get(gw_st_aactive, gw_addr(i)) == 0 {
-                gw_pick[n] = i;
-                n = n + 1;
+                if n < LV_MAX_U {
+                    gw_pick[n] = i;
+                    n = n + 1;
+                }
             }
             i = i + 1;
         }
         if n > 0 {
-            return lv_wcopy(w, gw_addr(gw_pick[lv_below(n)]));
+            return lv_wcopy(w, gw_addr(gw_pick_draw(n)));
         }
     }
     return lv_wcopy(w, gw_any());
@@ -338,17 +368,17 @@ fn gw_epoch() -> u64 {
     if r == 1 {
         return U64_MAX;
     }
-    return lv_next() >> lv_below(64);
+    return lv_next() >> (lv_below(64) & 63);
 }
 
 fn gen_validator_config_v2_step(step: u64) -> u64 {
     if step == 0 {
         gw_empty_migration();
-        gw_genesis(1 + lv_below(6));
+        gw_genesis(wadd(1, lv_below(6)));
         return 0;
     }
-    let count = gw_get(gw_st_count, lv_zw);
-    let init = gw_get(gw_st_init, lv_zw);
+    let count = gw_get(gw_st_count, lv_zww());
+    let init = gw_get(gw_st_init, lv_zww());
     let fresh = count >= GW_CAP;
     if init == 0 && lv_below(100) == 0 {
         fresh = 1;
@@ -359,7 +389,7 @@ fn gen_validator_config_v2_step(step: u64) -> u64 {
     if fresh {
         let n = 0;
         if lv_below(3) != 0 {
-            n = 1 + lv_below(6);
+            n = wadd(1, lv_below(6));
         }
         gw_genesis(n);
         if n == 0 {
@@ -373,23 +403,23 @@ fn gen_validator_config_v2_step(step: u64) -> u64 {
             lv_cells();
             return 0;
         }
-        count = gw_get(gw_st_count, lv_zw);
-        init = gw_get(gw_st_init, lv_zw);
+        count = gw_get(gw_st_count, lv_zww());
+        init = gw_get(gw_st_init, lv_zww());
     }
     if lv_below(4) == 0 {
-        gw_block = gw_block + 1 + lv_below(3);
+        gw_block = wadd(gw_block, wadd(1, lv_below(3)));
         gw_block_env();
     }
     lv_externs2(gw_op[0], 0);
-    lv_get(LV_X, gw_st_owner, lv_zw, lv_zw);
-    lv_wslot(gw_owner, LV_X);
+    lv_get(LV_X, gw_st_owner, lv_zww(), lv_zww());
+    lv_wslot(gw_ownerw(), LV_X);
     let total = 0;
     let i = 0;
     while i < GW_NOPS fuel GW_NOPS {
         if init != 0 {
-            total = total + gw_wt_init[i];
+            total = wadd(total, gw_wt_init[i]);
         } else {
-            total = total + gw_wt_mig[i];
+            total = wadd(total, gw_wt_mig[i]);
         }
         i = i + 1;
     }
@@ -405,6 +435,11 @@ fn gen_validator_config_v2_step(step: u64) -> u64 {
         }
         x = x - wt;
         k = k + 1;
+    }
+    if k >= GW_NOPS {
+        // unreachable: the draw is below the weights' total
+        lv_die(2);
+        return 0;
     }
     gw_zero_args();
     let wit = 1;
@@ -442,18 +477,18 @@ fn gen_validator_config_v2_step(step: u64) -> u64 {
         }
         let v1 = gw_getn(gw_st_v1, 0);
         let skipped = gw_getn(gw_st_cfg, 3);
-        if init == 0 && lv_wsame(gw_owner, lv_zw) == 0 {
+        if init == 0 && lv_wsame(gw_ownerw(), lv_zww()) == 0 {
             v1 = gw_getn(gw_st_cfg, 0);
         }
         let idx = 0;
-        if v1 > count + skipped {
-            idx = v1 - count - skipped - 1;
+        if v1 > wadd(count, skipped) {
+            idx = wsub(wsub(wsub(v1, count), skipped), 1);
         }
         let r = lv_below(8);
         if r == 0 {
-            idx = idx + 1;
+            idx = wadd(idx, 1);
         } else if r == 1 {
-            idx = load64(lv_pol + lv_below(lv_npol) * 32);
+            idx = load64(lv_polw(lv_below(lv_npol)));
         }
         lv_wsmall(lv_arg(1), idx);
     } else if k == 10 {
@@ -490,4 +525,3 @@ fn gen_validator_config_v2_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
-@legacy;

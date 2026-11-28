@@ -28,28 +28,37 @@ var gz_create: u64;
 var gz_transfer: u64;
 var gz_st_owner: u64;
 var gz_st_next: u64;
-var gz_owner: u64;
+var gz_owner_b: [u8; 32];
 
-fn gz_name(w: u64, o: u64, n: u64) -> u64 {
+@span(return, 32) fn gz_ownerw() -> u64 {
+    return bufaddr(gz_owner_b);
+}
+
+@span(w, 32) @pre(n <= 32 && o <= GZ_MSG_LEN) fn gz_name(w: u64, o: u64, n: u64) -> u64 {
     lv_wzero(w);
     let i = 0;
-    while i < n fuel 32 {
-        store8(w + i, gz_msgs[o + i]);
+    while i < n && i < 32 fuel 32 {
+        let j = o + i;
+        if j >= GZ_MSG_LEN {
+            // past the end of gz_msgs: the old index trapped here
+            lv_die(2);
+            return 0;
+        }
+        store8(w + i, gz_msgs[j]);
         i = i + 1;
     }
     return 0;
 }
 
 fn gen_zone_factory_init() -> u64 {
-    gz_name(rq_w, 0, 11);
-    gz_create = lv_need_op_w(rq_w);
-    gz_name(rq_w, 11, 18);
-    gz_transfer = lv_need_op_w(rq_w);
-    gz_name(rq_w, 29, 5);
-    gz_st_owner = lv_need_state_w(rq_w);
-    gz_name(rq_w, 34, 12);
-    gz_st_next = lv_need_state_w(rq_w);
-    gz_owner = arena_alloc(32);
+    gz_name(lv_rqw(0), 0, 11);
+    gz_create = lv_need_op_w(lv_rqw(0));
+    gz_name(lv_rqw(0), 11, 18);
+    gz_transfer = lv_need_op_w(lv_rqw(0));
+    gz_name(lv_rqw(0), 29, 5);
+    gz_st_owner = lv_need_state_w(lv_rqw(0));
+    gz_name(lv_rqw(0), 34, 12);
+    gz_st_next = lv_need_state_w(lv_rqw(0));
     return 0;
 }
 
@@ -59,17 +68,17 @@ fn gen_zone_factory_start(seed: u64) -> u64 {
 }
 
 fn gz_next() -> u64 {
-    lv_get(LV_X, gz_st_next, lv_zw, lv_zw);
+    lv_get(LV_X, gz_st_next, lv_zww(), lv_zww());
     return limb[LV_X * 4];
 }
 
-fn gz_any() -> u64 {
-    return lv_addr + lv_below(lv_naddr) * 32;
+@span(return, 32) fn gz_any() -> u64 {
+    return lv_addrw(lv_below(lv_naddr));
 }
 
-fn gz_sender() -> u64 {
+@span(return, 32) fn gz_sender() -> u64 {
     if lv_below(4) != 0 {
-        return gz_owner;
+        return gz_ownerw();
     }
     return gz_any();
 }
@@ -77,23 +86,23 @@ fn gz_sender() -> u64 {
 fn gen_zone_factory_step(step: u64) -> u64 {
     let next = gz_next();
     if next > GZ_CAP && (next < GZ_TOP - 3 || lv_below(8) == 0) {
-        gz_name(rq_w, 46, 7);
-        lv_wzero(rq_w + 32);
-        lv_wzero(rq_w + 64);
-        lv_wzero(rq_w + 96);
+        gz_name(lv_rqw(0), 46, 7);
+        lv_wzero(lv_rqw(1));
+        lv_wzero(lv_rqw(2));
+        lv_wzero(lv_rqw(3));
         lv_env4();
         lv_cells();
     }
     if gz_next() <= GZ_CAP && lv_below(40) == 0 {
-        gz_name(rq_w, 53, 12);
-        lv_wsmall(rq_w + 32, GZ_TOP - lv_below(3));
-        lv_wzero(rq_w + 64);
-        lv_wzero(rq_w + 96);
+        gz_name(lv_rqw(0), 53, 12);
+        lv_wsmall(lv_rqw(1), wsub(GZ_TOP, lv_below(3)));
+        lv_wzero(lv_rqw(2));
+        lv_wzero(lv_rqw(3));
         lv_env4();
         lv_cells();
     }
-    lv_get(LV_X, gz_st_owner, lv_zw, lv_zw);
-    lv_wslot(gz_owner, LV_X);
+    lv_get(LV_X, gz_st_owner, lv_zww(), lv_zww());
+    lv_wslot(gz_ownerw(), LV_X);
     let j = 0;
     while j < 8 fuel 8 {
         lv_wzero(lv_arg(j));
@@ -103,14 +112,14 @@ fn gen_zone_factory_step(step: u64) -> u64 {
         // create_zone(sender, token, config)
         lv_wcopy(lv_arg(0), gz_sender());
         if lv_below(2) == 0 {
-            lv_wcopy(lv_arg(1), lv_addr + 4 * 32);
+            lv_wcopy(lv_arg(1), lv_addrw(4));
         } else {
             lv_wcopy(lv_arg(1), gz_any());
         }
         if lv_below(2) == 0 {
-            lv_wcopy(lv_arg(2), lv_b32 + lv_below(3) * 32);
+            lv_wcopy(lv_arg(2), lv_b32w(lv_below(3)));
         } else {
-            lv_wcopy(lv_arg(2), lv_b32 + lv_below(lv_nb32) * 32);
+            lv_wcopy(lv_arg(2), lv_b32w(lv_below(lv_nb32)));
         }
         lv_externs2(gz_create, 0);
         lv_op(gz_create, 0);
@@ -120,7 +129,7 @@ fn gen_zone_factory_step(step: u64) -> u64 {
         if lv_below(8) == 0 {
             lv_wcopy(lv_arg(1), gz_any());
         } else {
-            lv_wcopy(lv_arg(1), lv_addr + lv_below(lv_na) * 32);
+            lv_wcopy(lv_arg(1), lv_addrw(lv_below(lv_na)));
         }
         lv_externs2(gz_transfer, 0);
         lv_op(gz_transfer, 0);
@@ -128,4 +137,3 @@ fn gen_zone_factory_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
-@legacy;

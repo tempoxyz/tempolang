@@ -67,66 +67,82 @@ var gcr_st_held: u64;
 var gcr_st_rbal: u64;
 var gcr_ts0: u64;
 
-fn gcr_name(w: u64, o: u64, n: u64) -> u64 {
+// gcr_cand[lv_below(n)]: one of its first n entries (n <= LV_MAX_U).
+fn gcr_cand_draw(n: u64) -> u64 {
+    let x = lv_below(n);
+    if x >= LV_MAX_U {
+        lv_die(2);
+        return 0;
+    }
+    return gcr_cand[x];
+}
+
+@span(w, 32) @pre(n <= 32 && o <= GCR_MSG_LEN) fn gcr_name(w: u64, o: u64, n: u64) -> u64 {
     lv_wzero(w);
     let i = 0;
-    while i < n fuel 32 {
-        store8(w + i, gcr_msgs[o + i]);
+    while i < n && i < 32 fuel 32 {
+        let j = o + i;
+        if j >= GCR_MSG_LEN {
+            // past the end of gcr_msgs: the old index trapped here
+            lv_die(2);
+            return 0;
+        }
+        store8(w + i, gcr_msgs[j]);
         i = i + 1;
     }
     return 0;
 }
 
 fn gen_tip20_channel_reserve_init() -> u64 {
-    gcr_name(rq_w, 0, 4);
-    gcr_op[0] = lv_need_op_w(rq_w);
+    gcr_name(lv_rqw(0), 0, 4);
+    gcr_op[0] = lv_need_op_w(lv_rqw(0));
     gcr_wt[0] = 3;
-    gcr_name(rq_w, 4, 4);
-    gcr_op[1] = lv_need_op_w(rq_w);
+    gcr_name(lv_rqw(0), 4, 4);
+    gcr_op[1] = lv_need_op_w(lv_rqw(0));
     gcr_wt[1] = 6;
-    gcr_name(rq_w, 8, 6);
-    gcr_op[2] = lv_need_op_w(rq_w);
+    gcr_name(lv_rqw(0), 8, 6);
+    gcr_op[2] = lv_need_op_w(lv_rqw(0));
     gcr_wt[2] = 5;
-    gcr_name(rq_w, 14, 6);
-    gcr_op[3] = lv_need_op_w(rq_w);
+    gcr_name(lv_rqw(0), 14, 6);
+    gcr_op[3] = lv_need_op_w(lv_rqw(0));
     gcr_wt[3] = 3;
-    gcr_name(rq_w, 20, 13);
-    gcr_op[4] = lv_need_op_w(rq_w);
+    gcr_name(lv_rqw(0), 20, 13);
+    gcr_op[4] = lv_need_op_w(lv_rqw(0));
     gcr_wt[4] = 3;
-    gcr_name(rq_w, 33, 5);
-    gcr_op[5] = lv_need_op_w(rq_w);
+    gcr_name(lv_rqw(0), 33, 5);
+    gcr_op[5] = lv_need_op_w(lv_rqw(0));
     gcr_wt[5] = 4;
-    gcr_name(rq_w, 38, 8);
-    gcr_op[6] = lv_need_op_w(rq_w);
+    gcr_name(lv_rqw(0), 38, 8);
+    gcr_op[6] = lv_need_op_w(lv_rqw(0));
     gcr_wt[6] = 3;
-    gcr_name(rq_w, 46, 7);
-    gcr_st_open = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 53, 7);
-    gcr_st_set = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 60, 6);
-    gcr_st_esc = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 66, 8);
-    gcr_st_head = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 74, 7);
-    gcr_st_bal = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 133, 18);
-    gcr_st_cra = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 151, 14);
-    gcr_st_otx = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 165, 14);
-    gcr_st_ret = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 179, 18);
-    gcr_st_unset = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 197, 18);
-    gcr_st_tf = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 215, 15);
-    gcr_st_rb = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 230, 13);
-    gcr_st_ip = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 243, 4);
-    gcr_st_held = lv_need_state_w(rq_w);
-    gcr_name(rq_w, 247, 15);
-    gcr_st_rbal = lv_need_state_w(rq_w);
+    gcr_name(lv_rqw(0), 46, 7);
+    gcr_st_open = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 53, 7);
+    gcr_st_set = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 60, 6);
+    gcr_st_esc = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 66, 8);
+    gcr_st_head = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 74, 7);
+    gcr_st_bal = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 133, 18);
+    gcr_st_cra = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 151, 14);
+    gcr_st_otx = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 165, 14);
+    gcr_st_ret = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 179, 18);
+    gcr_st_unset = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 197, 18);
+    gcr_st_tf = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 215, 15);
+    gcr_st_rb = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 230, 13);
+    gcr_st_ip = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 243, 4);
+    gcr_st_held = lv_need_state_w(lv_rqw(0));
+    gcr_name(lv_rqw(0), 247, 15);
+    gcr_st_rbal = lv_need_state_w(lv_rqw(0));
     return 0;
 }
 
@@ -140,11 +156,11 @@ fn gen_tip20_channel_reserve_start(seed: u64) -> u64 {
 }
 
 fn gcr_addr(i: u64) -> u64 {
-    return lv_addr + i * 32;
+    return lv_addrw(i);
 }
 
 fn gcr_ch(i: u64) -> u64 {
-    return lv_b32 + i * 32;
+    return lv_b32w(i);
 }
 
 // Channel i's descriptor fields, as universe address indexes.
@@ -194,7 +210,7 @@ fn gcr_signer(i: u64) -> u64 {
 
 // Whether channel i is open (tl's ch_open, the reference's after CELLS).
 fn gcr_is_open(i: u64) -> u64 {
-    lv_get(LV_X, gcr_st_open, gcr_ch(i), lv_zw);
+    lv_get(LV_X, gcr_st_open, gcr_ch(i), lv_zww());
     return !u_is_zero(LV_X);
 }
 
@@ -202,7 +218,7 @@ fn gcr_is_open(i: u64) -> u64 {
 // (the tl side holds the last EXTERNS2's verdicts).
 fn gcr_ext(s: u64, a: u64, b: u64) -> u64 {
     if b == NIL {
-        lv_get(LV_X, s, gcr_addr(a), lv_zw);
+        lv_get(LV_X, s, gcr_addr(a), lv_zww());
     } else {
         lv_get(LV_X, s, gcr_addr(a), gcr_addr(b));
     }
@@ -216,7 +232,7 @@ fn gcr_openable(i: u64) -> u64 {
     if gcr_is_open(i) {
         return 0;
     }
-    lv_get(LV_X, gcr_st_otx, gcr_ch(i), lv_zw);
+    lv_get(LV_X, gcr_st_otx, gcr_ch(i), lv_zww());
     if !u_is_zero(LV_X) {
         return 0;
     }
@@ -236,7 +252,7 @@ fn gcr_openable(i: u64) -> u64 {
 fn gcr_cands(want: u64) -> u64 {
     let n = 0;
     let i = 0;
-    while i < lv_nb32 fuel LV_MAX_U {
+    while i < lv_nb32 && i < LV_MAX_U fuel LV_MAX_U {
         let ok = 0;
         if want {
             ok = gcr_is_open(i);
@@ -244,8 +260,10 @@ fn gcr_cands(want: u64) -> u64 {
             ok = gcr_openable(i);
         }
         if ok {
-            gcr_cand[n] = i;
-            n = n + 1;
+            if n < LV_MAX_U {
+                gcr_cand[n] = i;
+                n = n + 1;
+            }
         }
         i = i + 1;
     }
@@ -253,10 +271,10 @@ fn gcr_cands(want: u64) -> u64 {
 }
 
 // A channel: mostly one of the candidates of want, else any.
-fn gcr_pick(want: u64) -> u64 {
+fn gcr_draw(want: u64) -> u64 {
     let n = gcr_cands(want);
     if n > 0 && lv_below(10) != 0 {
-        return gcr_cand[lv_below(n)];
+        return gcr_cand_draw(n);
     }
     return lv_below(lv_nb32);
 }
@@ -268,9 +286,34 @@ fn gcr_consts() -> u64 {
     return 0;
 }
 
+// Slot d = slot a / k, 0 < k < 2^32 (interp.tl's u_div64 for these k):
+// long division by 32-bit halves from the top limb (d may be a).
+@pre(d < U_POOL && a < U_POOL) fn gcr_div(d: u64, a: u64, k: u64) -> u64 {
+    if k == 0 || k > 4294967295 {
+        // unreachable: gcr_part divides by 2..21
+        lv_die(2);
+        return 0;
+    }
+    let rem = 0;
+    let i = 4;
+    while i > 0 fuel 4 {
+        i = i - 1;
+        let x = limb[a * 4 + i];
+        let hi = (rem << 32) | (x >> 32);
+        let qh = hi / k;
+        rem = hi % k;
+        let lo = (rem << 32) | (x & 4294967295);
+        let ql = lo / k;
+        rem = lo % k;
+        // qh, ql < 2^32: rem < k < 2^32 before each step
+        limb[d * 4 + i] = ((qh & 4294967295) << 32) | (ql & 4294967295);
+    }
+    return 0;
+}
+
 // Slot d = a part of slot a: a / (2 + k), at least 1 when a > 0.
 fn gcr_part(d: u64, a: u64) -> u64 {
-    u_div64(d, a, 2 + lv_below(20));
+    gcr_div(d, a, wadd(2, lv_below(20)));
     if u_is_zero(d) && !u_is_zero(a) {
         u_set(d, 1, 0, 0, 0);
     }
@@ -280,14 +323,14 @@ fn gcr_part(d: u64, a: u64) -> u64 {
 // ENV kind (gcr_msgs[o..o + n]) with words a (an address index or NIL for
 // the small value av), b, c, then CELLS.
 fn gcr_env(o: u64, n: u64, a: u64, av: u64, b: u64, c: u64) -> u64 {
-    gcr_name(rq_w, o, n);
+    gcr_name(lv_rqw(0), o, n);
     if a == NIL {
-        lv_wsmall(rq_w + 32, av);
+        lv_wsmall(lv_rqw(1), av);
     } else {
-        lv_wcopy(rq_w + 32, gcr_addr(a));
+        lv_wcopy(lv_rqw(1), gcr_addr(a));
     }
-    lv_wsmall(rq_w + 64, b);
-    lv_wsmall(rq_w + 96, c);
+    lv_wsmall(lv_rqw(2), b);
+    lv_wsmall(lv_rqw(3), c);
     lv_env4();
     lv_cells();
     return 0;
@@ -405,7 +448,7 @@ fn gcr_opening(step: u64) -> u64 {
         u_copy(LV_CAP, LV_SUP);
         return gcr_by_payer(3, 4);
     }
-    lv_get(LV_CAP, gcr_st_bal, gcr_addr(1), lv_zw);
+    lv_get(LV_CAP, gcr_st_bal, gcr_addr(1), lv_zww());
     return gcr_by_payer(3, 4);
 }
 
@@ -418,9 +461,9 @@ fn gcr_mint_cap() -> u64 {
     gcr_clear_args();
     lv_wcopy(lv_arg(0), gcr_addr(8));
     u_set(LV_CAP, U64_MAX, U64_MAX, 0, 0);
-    lv_get(LV_X, gcr_st_held, lv_zw, lv_zw);
+    lv_get(LV_X, gcr_st_held, lv_zww(), lv_zww());
     u_sub(LV_CAP, LV_CAP, LV_X);
-    lv_get(LV_X, gcr_st_rbal, lv_zw, lv_zw);
+    lv_get(LV_X, gcr_st_rbal, lv_zww(), lv_zww());
     u_sub(LV_CAP, LV_CAP, LV_X);
     lv_wslot(lv_arg(1), LV_CAP);
     return gcr_run(0);
@@ -436,13 +479,13 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
     }
     let ts = lv_ts;
     if lv_below(3) == 0 {
-        lv_ts = lv_ts + lv_below(61);
+        lv_ts = wadd(lv_ts, lv_below(61));
     }
     if lv_below(25) == 0 {
-        lv_ts = lv_ts + 900 + lv_below(101);
+        lv_ts = wadd(lv_ts, wadd(900, lv_below(101)));
     }
     if lv_below(600) == 0 && lv_ts < 4294967296 {
-        lv_ts = 4294967296 - 400 + lv_below(800);
+        lv_ts = wadd(4294967296 - 400, lv_below(800));
     }
     if lv_ts != ts {
         lv_time();
@@ -477,7 +520,7 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
     let total = 0;
     let i = 0;
     while i < GCR_NOPS fuel GCR_NOPS {
-        total = total + gcr_wt[i];
+        total = wadd(total, gcr_wt[i]);
         i = i + 1;
     }
     let x = lv_below(total);
@@ -486,8 +529,13 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
         if x < gcr_wt[k] {
             break;
         }
-        x = x - gcr_wt[k];
+        x = wsub(x, gcr_wt[k]);
         k = k + 1;
+    }
+    if k >= GCR_NOPS {
+        // unreachable: the draw is below the weights' total
+        lv_die(2);
+        return 0;
     }
     // Ops on open channels with none open open one instead, mostly.
     if k >= 2 && gcr_cands(1) == 0 && lv_below(8) != 0 {
@@ -516,9 +564,9 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
         } else if a == 2 {
             u_set(LV_X, 0, 4294967296, 0, 0);
         } else if a == 3 {
-            u_set(LV_X, lv_next(), 1 + lv_below(1000), 0, 0);
+            u_set(LV_X, lv_next(), wadd(1, lv_below(1000)), 0, 0);
         } else {
-            u_set(LV_X, 1 + lv_below(1000000000000), 0, 0, 0);
+            u_set(LV_X, wadd(1, lv_below(1000000000000)), 0, 0, 0);
         }
         lv_wslot(lv_arg(1), LV_X);
         lv_externs2(gcr_op[0], 1);
@@ -528,13 +576,13 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
     }
     let c = 0;
     if k == 1 {
-        c = gcr_pick(0);
+        c = gcr_draw(0);
     } else {
-        c = gcr_pick(1);
+        c = gcr_draw(1);
     }
     let payer = c / 4;
-    lv_get(LV_R0, gcr_st_set, gcr_ch(c), lv_zw);
-    lv_get(LV_R1, gcr_st_esc, gcr_ch(c), lv_zw);
+    lv_get(LV_R0, gcr_st_set, gcr_ch(c), lv_zww());
+    lv_get(LV_R1, gcr_st_esc, gcr_ch(c), lv_zww());
     if k == 1 {
         // open(sender = payer, payee, operator, signer, channel, deposit)
         lv_wcopy(lv_arg(0), gcr_addr(payer));
@@ -542,7 +590,7 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
         lv_wcopy(lv_arg(2), gcr_addr(gcr_oper(c)));
         lv_wcopy(lv_arg(3), gcr_addr(gcr_signer(c)));
         lv_wcopy(lv_arg(4), gcr_ch(c));
-        lv_get(LV_X, gcr_st_bal, gcr_addr(payer), lv_zw);
+        lv_get(LV_X, gcr_st_bal, gcr_addr(payer), lv_zww());
         let r = lv_below(12);
         if r == 0 {
             u_zero(LV_CAP);
@@ -600,10 +648,10 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
             } else if u_cmp(LV_X, LV_SUP) == 0 {
                 u_add(LV_X, LV_X, LV_ONE);
             }
-            gcr_name(rq_w, 126, 7);
-            lv_wzero(rq_w + 32);
-            lv_wslot(rq_w + 64, LV_X);
-            lv_wsmall(rq_w + 96, 1);
+            gcr_name(lv_rqw(0), 126, 7);
+            lv_wzero(lv_rqw(1));
+            lv_wslot(lv_rqw(2), LV_X);
+            lv_wsmall(lv_rqw(3), 1);
             lv_env4();
             lv_cells();
         }
@@ -615,8 +663,8 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
         lv_wcopy(lv_arg(2), gcr_addr(gcr_payee(c)));
         lv_wcopy(lv_arg(3), gcr_addr(gcr_signer(c)));
         lv_wcopy(lv_arg(4), gcr_ch(c));
-        lv_get(LV_X, gcr_st_bal, gcr_addr(s), lv_zw);
-        lv_get(LV_R0, gcr_st_head, gcr_ch(c), lv_zw);
+        lv_get(LV_X, gcr_st_bal, gcr_addr(s), lv_zww());
+        lv_get(LV_R0, gcr_st_head, gcr_ch(c), lv_zww());
         let r = lv_below(12);
         if r < 2 {
             u_zero(LV_CAP);
@@ -643,7 +691,7 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
         // a close request moves the clock to exactly the grace period's end,
         // one time in four a second before it (never backwards).
         if k == 6 {
-            lv_get(LV_X, gcr_st_cra, gcr_ch(c), lv_zw);
+            lv_get(LV_X, gcr_st_cra, gcr_ch(c), lv_zww());
             let cra = limb[LV_X * 4];
             if cra > 0 && cra < 4294967295 {
                 let at = cra + 900;
@@ -665,4 +713,3 @@ fn gen_tip20_channel_reserve_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
-@legacy;
