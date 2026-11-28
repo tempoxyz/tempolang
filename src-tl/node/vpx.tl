@@ -373,7 +373,7 @@ fn vpx_idle() -> u64 {
 // Hands block slot s (its parent the committed head or a kept overlay, at
 // least TL_PAR_MIN transactions) to the workers; 1 handed (now or before).
 // early 1: from node_block.
-fn vpx_hand(s: u64, early: u64) -> u64 {
+@grant(decode) fn vpx_hand(s: u64, early: u64) -> u64 {
     if imp_px_w == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || s == VT_NONE {
         return 0;
     }
@@ -536,7 +536,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
 }
 
 // Its part of a handed block: 0 done, 1 stopped short.
-fn vpx_w_exec(w: u64) -> u64 {
+@grant(decode) fn vpx_w_exec(w: u64) -> u64 {
     let p = vpx_bufp();
     let rl = vpx_ld64(p, VPX_BUF / 8, 1);
     let nh = vpx_ld64(p, VPX_BUF / 8, 2);
@@ -592,6 +592,12 @@ fn vpx_w_exec(w: u64) -> u64 {
     return 1;
 }
 
+// vpx_w_build's decode of the warm build's payload, under the decode
+// effect's grant (vpx_w_build holds wmbox's).
+@grant(decode) fn vpx_w_decode(p: u64, n: u64) -> u64 {
+    return vt_decode(p, n);
+}
+
 // Its part of a warm build (imp_wm_pay): 0 done, 1 stopped short.
 @grant(wmbox) fn vpx_w_build(w: u64) -> u64 {
     let t0 = imp_now_us();
@@ -606,7 +612,7 @@ fn vpx_w_exec(w: u64) -> u64 {
     if vtx_ovl_open(vpx_at(p, WM_PAY, 40)) != IF_OK {
         return 1;
     }
-    if vt_decode(vpx_at(p, WM_PAY, WM_RAW), rl) != 0 {
+    if vpx_w_decode(vpx_at(p, WM_PAY, WM_RAW), rl) != 0 {
         vtx_ovl_drop(0);
         return 1;
     }

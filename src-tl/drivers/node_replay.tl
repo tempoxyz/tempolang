@@ -56,7 +56,7 @@ fn enc2_cmp(num: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
+@grant(decode) fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
     n_blocks = n_blocks + 1;
     pn = 1;
     codec_err = 0;

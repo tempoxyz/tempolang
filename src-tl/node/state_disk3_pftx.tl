@@ -80,7 +80,7 @@ fn d3pf_block() -> u64 {
 // encoder's buffer as recovering tx's sender does; the handler makes them
 // again for every transaction it runs (tests/node/v3_pf_keys/run.sh
 // compares this hash with the handler's for every transaction).
-@span(snd, 20, out, 32) fn v3k_exph(tx: u64, snd: u64, out: u64) -> u64 {
+@grant(decode) @span(snd, 20, out, 32) fn v3k_exph(tx: u64, snd: u64, out: u64) -> u64 {
     if tx_sighash(tx, out) != 0 || wp + 20 > ENC_CAP {
         pf_zero(out, 32);
         return 0;

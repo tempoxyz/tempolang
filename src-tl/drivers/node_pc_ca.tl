@@ -203,7 +203,7 @@ fn cd_dec_tx() -> u64 {
     return t;
 }
 
-fn cd_sighash() -> u64 {
+@grant(decode) fn cd_sighash() -> u64 {
     let t = cd_dec_tx();
     put(72); put(32);
     if t == 0 || tx_sighash(t, cd_c) != 0 {

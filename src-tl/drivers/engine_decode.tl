@@ -891,7 +891,7 @@ fn dbx_drain() -> u64 {
 }
 
 // Request i of the pipeline: stages 1-7 (recovery queued).
-fn dbx_pipe1(i: u64) -> u64 {
+@grant(decode) fn dbx_pipe1(i: u64) -> u64 {
     if i >= DBX_MAXN {
         return dbx_bad(16);
     }
@@ -1034,7 +1034,7 @@ fn dbx_st_decode() -> u64 {
     return 0;
 }
 
-fn dbx_st_sighash() -> u64 {
+@grant(decode) fn dbx_st_sighash() -> u64 {
     let i = 0;
     while i < dbx_n fuel DBX_MAXN {
         tx_sighash(dbx_t[i], dbx_shp(i));
@@ -1101,7 +1101,7 @@ fn dbx_st_replay() -> u64 {
     return 0;
 }
 
-fn dbx_st_replay_hd() -> u64 {
+@grant(decode) fn dbx_st_replay_hd() -> u64 {
     let i = 0;
     while i < dbx_n fuel DBX_MAXN {
         tx_sighash(dbx_t[i], dbx_shp(i));
@@ -1427,7 +1427,7 @@ fn dbx_arg_num(i: u64, d: u64) -> u64 {
 }
 
 // Tx i's reference results through stages 1-7 (its decode kept), checked.
-fn dbx_ref(i: u64) -> u64 {
+@grant(decode) fn dbx_ref(i: u64) -> u64 {
     if i >= DBX_MAXN {
         return dbx_bad(31);
     }

@@ -63,7 +63,7 @@ fn eb_wrap(s: u64) -> u64 {
 }
 
 // Slot s both ways; form 1 compares the EIP-2718 tx forms.
-fn eb_check(s: u64, form: u64) -> u64 {
+@grant(decode) fn eb_check(s: u64, form: u64) -> u64 {
     enc_init();
     if form == 1 {
         enc_tx_2718(s);

@@ -1528,7 +1528,7 @@ fn hd_ftp_sigpay(tx: u64) -> u64 {
 }
 
 // HD_FTDBG: the payload hd_ftp_sigpay wrote against tx_sigenc's.
-fn hd_ftp_check(tx: u64) -> u64 {
+@grant(decode) fn hd_ftp_check(tx: u64) -> u64 {
     let a = wp;
     if a > 16777216 { exit(99); }
     hd_copy(hd_bufp(), enc_at(0, a), a);

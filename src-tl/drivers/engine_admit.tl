@@ -612,7 +612,7 @@ fn ea_nline() -> u64 {
 // Q <tx index> <value, 64 hex>: the nonce precompile's
 // expiring_nonce_seen[replay hash of X line <tx index>] := value, the hash
 // as handler.tl hd_aa makes it (keccak of the signing payload || sender).
-fn ea_qline() -> u64 {
+@grant(decode) fn ea_qline() -> u64 {
     let i = get_dec();
     let pc = bufaddr(ea_qs);
     hd_zero(pc, 32);

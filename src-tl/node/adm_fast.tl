@@ -574,7 +574,7 @@ fn af_take() -> u64 {
 // (pl_exec accepts it), 0 unknown. A front worker's entry (af_take) stands
 // in for af_shape, for af_hchk when its stamp is this head's, and for the
 // replay hash and its seen slot when its sender is a20.
-@span(a20, 20, env, BE_SIZE) fn af_admit(t: u64, a20: u64, env: u64, xmode: u64, kn: u64, kh: u64) -> u64 {
+@grant(decode) @span(a20, 20, env, BE_SIZE) fn af_admit(t: u64, a20: u64, env: u64, xmode: u64, kn: u64, kh: u64) -> u64 {
     if af_on == 0 || xmode != 0 {
         return 0;
     }

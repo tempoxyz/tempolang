@@ -184,7 +184,7 @@ var rs_pn_save: u64;
 }
 
 // Tx hash of tx slot t into out32 (keccak of its EIP-2718 bytes).
-@total fn rs_tx_hash(t: u64, out32: u64) -> u64 {
+@grant(decode) @total fn rs_tx_hash(t: u64, out32: u64) -> u64 {
     enc_init();
     enc_tx_2718(t);
     keccak256(wb, wp, out32);
@@ -1660,7 +1660,7 @@ fn m_raw_block(header_only: u64) -> u64 {
     return 0;
 }
 
-fn m_raw_tx() -> u64 {
+@grant(decode) fn m_raw_tx() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }

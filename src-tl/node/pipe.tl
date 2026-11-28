@@ -574,7 +574,7 @@ fn pp_attach(p: Posted) -> Attached {
 // BLOCKHASH ring. Sealed, else 0 with the block dropped (and any open
 // block aborted).
 // @budget(stage=seal, us_tx=1.0, ratchet=0.55, field=P.seal_us, per=P.t)
-@span(out, 32) fn pp_seal(ro: Attached, view: u64, out: u64) -> Sealed {
+@grant(decode) @span(out, 32) fn pp_seal(ro: Attached, view: u64, out: u64) -> Sealed {
     let q = pp_slot(ro + 0);
     let t0 = imp_now_us();
     let dq = bufaddr(pp_dg) + 32 * q;

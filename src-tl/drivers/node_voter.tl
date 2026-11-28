@@ -186,7 +186,7 @@ fn kv(k: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn do_block(num: u64, len: u64) -> u64 {
+@grant(decode) fn do_block(num: u64, len: u64) -> u64 {
     n_blocks = n_blocks + 1;
     if anchored == 0 {
         if vt_anchor(raw, len) == 0 {

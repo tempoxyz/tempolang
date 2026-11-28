@@ -89,7 +89,7 @@ fn enc_tempo_tail(s: u64) -> u64 {
 // The hash the sender signs for tx slot t into out (32 bytes). Returns 0, or
 // 2 for a legacy v the reference rejects. Sets sh_recid, sh_chain, sh_r, sh_s
 // (secp256k1 types; for 0x76 r/s come from sig_parse).
-fn tx_sighash(t: u64, out: u64) -> u64 {
+@effect(decode) fn tx_sighash(t: u64, out: u64) -> u64 {
     let r = tx_sigenc(t);
     if r != 0 {
         return r;
@@ -100,7 +100,7 @@ fn tx_sighash(t: u64, out: u64) -> u64 {
 
 // tx_sighash's payload: the bytes it hashes, encoded from wb (wp bytes),
 // with its return value and the same sh_* fields set.
-fn tx_sigenc(t: u64) -> u64 {
+@effect(decode) fn tx_sigenc(t: u64) -> u64 {
     sh_init();
     if sh_r == 0 || sh_s == 0 {
         return 2;
@@ -372,7 +372,7 @@ fn sh_rs_empty(t: u64) -> u64 {
 // user_address (written even while verification is unavailable); the access
 // key signs the hash itself (V1) or keccak256(0x04 || hash || user) (V2).
 // The access key id goes to sh_buf + 64.
-@span(out20, 20) fn recover_sender(t: u64, out20: u64) -> u64 {
+@grant(decode) @span(out20, 20) fn recover_sender(t: u64, out20: u64) -> u64 {
     if dec_txl(t) != 0 {
         return 2;                // kept as its bytes (codec.tl dec_lazy), not decoding
     }
@@ -480,7 +480,7 @@ fn tx_direct_secp(t: u64) -> u64 {
 // account (V2 only). 1 when known; 0 for any other tx or signature.
 var tk_h: [u8; 32];     // the signing hash
 var tk_h2: [u8; 32];    // the V2 hash
-@span(out20, 20) fn tx_keyid(t: u64, out20: u64) -> u64 {
+@grant(decode) @span(out20, 20) fn tx_keyid(t: u64, out20: u64) -> u64 {
     if TxType(pool_o(t)) != TxType.Tempo {
         return 0;
     }

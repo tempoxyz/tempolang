@@ -1705,7 +1705,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
 // unique_tx_identifier): keccak256(encode_for_signing || sender), the
 // expiring nonce hash for 0x76. Computed when the reserve's open first
 // reads it.
-fn hd_chctx_get() -> u64 {
+@grant(decode) fn hd_chctx_get() -> u64 {
     if hd_chctx == 0 { exit(99); }
     let c = hd_chctx;
     if hd_ctx_ok == 0 {
@@ -2144,6 +2144,21 @@ sealed IntrOk = hd_intr_ok;
 @total @pre(intr <= 4611686018427387904 && ng <= 4611686018427387904) fn hd_intr_total(ok: IntrOk, intr: Gas, ng: NonceGas) -> Gas {
     let n: u64 = ng;
     return intr + n;
+}
+
+// hd_aa's encodes of tx, under the decode effect's grant (hd_aa holds
+// txstate's): k 0 its signing payload (tx_sigenc), 1 that payload hashed
+// into hh (tx_sighash), 2 its EIP-2718 bytes (enc_tx_2718), each in the
+// encoder's buffer.
+@grant(decode) fn hd_aa_enc(tx: u64, k: u64, hh: u64) -> u64 {
+    if k == 0 {
+        return tx_sigenc(tx);
+    }
+    if k == 1 {
+        return tx_sighash(tx, hh);
+    }
+    enc_init();
+    return enc_tx_2718(tx);
 }
 
 @grant(txstate) fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
@@ -2658,22 +2673,21 @@ sealed IntrOk = hd_intr_ok;
             // sender, hashed once in the encoder's buffer
             if hd_ftk_hh(tx, sender, hh) == 0 {   // node/handler_ft.tl
                 if hd_ftp_sigpay(tx) == 0 {
-                    tx_sigenc(tx);
+                    hd_aa_enc(tx, 0, hh);
                 }
                 enc_copy(sender, 20);
                 let wq = wp;
                 keccak256(enc_at(0, wq), wq, hh);
             }
         } else if gas_tempo >= Fork.T1B {
-            tx_sighash(tx, hh);
+            hd_aa_enc(tx, 1, hh);
             let wn = wp; if wn > 16777216 { exit(99); }   // a signing payload fits hd_buf (HD_BUFN) with the sender
             hd_copy(hd_bufp(), enc_at(0, wn), wn);
             hd_copy(mem_sl(hd_bufp(), HD_BUFN, wn, 20), sender, 20);
             keccak256(hd_buf, wp + 20, hh);
         } else {
             // pre-T1B replay hash: the transaction hash (envelope.tx_hash)
-            enc_init();
-            enc_tx_2718(tx);
+            hd_aa_enc(tx, 2, hh);
             keccak256(wb, wp, hh);
         }
         tlg_nonce_in_block_timestamp = now;

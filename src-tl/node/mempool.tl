@@ -773,7 +773,7 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
     return 0;
 }
 
-fn mp_txh(blk: u64) -> u64 {
+@grant(decode) fn mp_txh(blk: u64) -> u64 {
     // fld(blk, B_TXS), with its traps as halts
     if blk >= POOL {
         rt_fatal(99);

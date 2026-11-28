@@ -716,7 +716,7 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
 // the check, and for an expiring nonce the replay hash at pr_xh (handler.tl
 // hd_aa: from T1B keccak(signing payload || sender snd), before it the tx
 // hash h32), for a 2D one the nonce key at pr_nkey.
-fn pr_cls_nonce(t: u64, s: u64, hf: u64, snd: u64, h32: u64) -> u64 {
+@grant(decode) fn pr_cls_nonce(t: u64, s: u64, hf: u64, snd: u64, h32: u64) -> u64 {
     let ty = TxType(po[t]);
     let c = pv[t];
     pr_va[s] = 0;
@@ -762,12 +762,12 @@ fn pr_cls_nonce(t: u64, s: u64, hf: u64, snd: u64, h32: u64) -> u64 {
     return 0;
 }
 
-fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
+@grant(decode) fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     if mp_st[s] == MP_OK && pr_hf[s] == hf + 1 {
         return 1;
     }
     pr_unlink(s);
-    if rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK && load64(rcw_res + RCW_C_HF) == hf + 1 {
+    if rcw_state(s) == 1 && ak_admit(s, hf) == 1 {
         return rcw_take_cls(s, hf);
     }
     // inside a one-transaction block (pr_block), as before 45b7866f: decoded alone
@@ -1865,7 +1865,7 @@ fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
 
 // Worker: decodes job j's transaction, recovers its sender (or queues it:
 // srq_arm) and classifies it; the job's code, not its done word.
-fn rcw_one(j: u64) -> u64 {
+@grant(decode) fn rcw_one(j: u64) -> u64 {
     let len = load64(j + 16);
     mp_raw[0] = j + RCW_HDR;
     mp_cap[0] = len;                 // the job holds len bytes there (mp_raw_of)
@@ -1917,7 +1917,7 @@ fn rcw_one(j: u64) -> u64 {
 // srq_flush), or tx_sbn. Its own copies of slot 0's pr_* entries are the
 // scratch.
 var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worker)
-fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
+@grant(decode) fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
     let hf1 = load64(rcw_ctl);
     let aa = TxType(po[t]) == TxType.Tempo;
     if hf1 == 0 || (aa && (load8(j + 56) != 0 || srq_n > rcw_qpos || tx_sbn(t) == 1 || pp[fld(pv[t], T_FEE_PAYER)] != 0)) { return 0; }
@@ -1948,40 +1948,9 @@ fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
     return 0;
 }
 
-// pr_classify of entry s from its worker's classification (rcw_res, done
-// under fork hf: rcw_cls), the sender recovered: 1.
+// pr_classify of entry s taken from its worker's classification (node/
+// admok.tl ak_admit filled it from its own copy of the job): linked, 1.
 fn rcw_take_cls(s: u64, hf: u64) -> u64 {
-    let j = rcw_res;
-    mem_copy(pr_from + s * 32, j + 32, 20);
-    sc_put(mp_h + s * 32, j + 32, 0, 0, j + 64);
-    pr_g[s] = load64(j + 136);
-    pr_mf[s] = load64(j + 144);
-    pr_bfc[s] = 0;
-    pr_pay[s] = load64(j + 152);
-    pr_hf[s] = hf + 1;
-    pr_hs[s] = 1;
-    pr_nchk[s] = load64(j + 168);
-    pr_non[s] = load64(j + 160);
-    pr_kc[s] = PR_K_NONE;
-    pr_va[s] = 0;
-    pr_vb[s] = 0;
-    pr_gapc[s] = 0;
-    pr_feec[s] = 0;
-    pr_timec[s] = 0;
-    mem_copy(pr_payer + s * 32, j + 32, 20);
-    if load64(j + RCW_A_ON) == 1 {
-        pr_va[s] = load64(j + RCW_A_VA); pr_vb[s] = load64(j + RCW_A_VB);
-        mem_copy(pr_payer + s * 32, j + RCW_A_PAY, 20);
-        // the replay hash or the nonce key: each read only under its check
-        mem_copy(pr_xh + s * 32, j + RCW_A_H, 32); mem_copy(pr_nkey + s * 32, j + RCW_A_H, 32);
-    }
-    pr_fk[s] = load64(j + 176);
-    mem_copy(pr_ftok + s * 32, j + 184, 20);
-    mem_copy(pr_maxw + s * 32, j + 216, 32);
-    rcw_jp[s] = 0;
-    vt_n_rcw_hit = vt_n_rcw_hit + 1;
-    vt_n_rcw_cls = vt_n_rcw_cls + 1;
-    mp_st[s] = MP_OK;
     if pr_lhf == hf + 1 {
         pr_link(s);
     }
@@ -2461,7 +2430,7 @@ var pr_rt_n: u64;
 // transaction that does not import and, after the deadline, the rest:
 // 0 with pr_sel the transactions that executed and the roots in pr_*,
 // else the import code.
-@roots(report) fn pr_build(ts: u64, view: u64) -> u64 {
+@grant(decode) @roots(report) fn pr_build(ts: u64, view: u64) -> u64 {
     pr_skipped = 0;
     let len = pr_block(ts, view, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
     let e = vt_decode(pr_buf, len);
@@ -2574,7 +2543,7 @@ var pr_rt_n: u64;
 // The fallback: executes the block of pr_sel in build mode until it
 // imports, leaving out each transaction that does not, each time executing
 // again. 0 with the roots in pr_*, else the import code (the state rewound).
-fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
+@grant(decode) fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
     let tries = 0;
     while 1 fuel PR_FUEL {
         let e = pr_root(ts, view);
@@ -2632,7 +2601,7 @@ fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
 // the full state, the open block becomes its overlay), and vt_node_verify
 // of it checks the consensus context only. Else it is verified as a
 // peer's.
-fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+@grant(decode) fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
     let len = pr_block(ts, view, pr_sr, pr_txroot, pr_rr, pr_bl, pr_gas);
     if pr_skipped == 0 && vt_self_check == 0 && vt_decode(pr_buf, len) == 0 {
         let hdr = fld(0, 0);

@@ -556,7 +556,7 @@ fn imp_header_parent(hdr: u64) -> u64 {
 // Ordered-list root through the trie hooks for list slot lst, items
 // encoded by enc_tx_2718_2 (txs) or enc_field2 (others). IF_* status; the root
 // goes to out32.
-fn imp_list_root(lst: u64, is_tx: u64, out32: u64) -> u64 {
+@grant(decode) fn imp_list_root(lst: u64, is_tx: u64, out32: u64) -> u64 {
     let s = trie_begin();
     if s != IF_OK {
         return s;
