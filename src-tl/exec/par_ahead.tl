@@ -168,6 +168,9 @@ var pax_k15: [u8; 16] = "TL_PX_EARLY=";
 var pax_k16: [u8; 16] = "TL_PX_EARLY_S=";
 var pax_k17: [u8; 16] = "TL_PX_W0CUT=";
 var pax_k18: [u8; 16] = "TL_PX_RHELP=";
+var pax_k19: [u8; 16] = "TL_PARX_RNEAR=";
+var pax_rnear: u64;          // TL_PARX_RNEAR (default 0): the root processes on the cores right after the committer's (pax_place)
+var pax_k20: [u8; 16] = "TL_PARX_SPIN=";
 var pax_lbl7: [u8; 16] = " parx_early=";
 // TL_PX_EARLY=e (default 3, 0 off): with e window blocks left the committer
 // stages the next window (pax_stage, into the staging buffer of its
@@ -495,6 +498,18 @@ fn pax_zero(m: u64) -> u64 {
     // roots are a third of the committer's time). TL_PARX_D=k (k >= 2)
     // splits each root between k processes (store/trie_async.tl pv_): the
     // last workers' cores go to them until k are free or two workers are left
+    // TL_PARX_RNEAR=1: the first workers' cores go to the roots instead,
+    // the cores right after the committer's (on its L3, beside the rings
+    // it writes them), and the workers take the last ones
+    while pax_rnear == 1 && pax_d != 0 && pax_dwant == 1 && n >= 3 && pax_nfree() < pax_d fuel PAX_MAXW {
+        let i = 0;
+        while i + 1 < n && i < 63 fuel PAX_MAXW {
+            pax_cpu[i] = pax_cpu[i + 1];
+            i = i + 1;
+        }
+        n = n - 1;
+        pax_cmask(n);
+    }
     while pax_d != 0 && pax_dwant == 1 && n >= 3 && pax_nfree() < pax_d fuel PAX_MAXW {
         n = n - 1;
         pax_cmask(n);
@@ -657,6 +672,8 @@ fn pax_init() -> u64 {
     pax_es = pax_getenv(b, n, bufaddr(pax_k16), 14, 2);
     let cut = pax_getenv(b, n, bufaddr(pax_k17), 12, 100);
     pax_rh = pax_getenv(b, n, bufaddr(pax_k18), 12, 1);
+    pax_rnear = pax_getenv(b, n, bufaddr(pax_k19), 14, 0);
+    imp_pa_spin = pax_getenv(b, n, bufaddr(pax_k20), 13, 0);
     exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;

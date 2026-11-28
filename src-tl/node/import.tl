@@ -1945,6 +1945,7 @@ var imp_pa_gen: u64;
 var imp_pa_bi: u64;          // the block's place in its window
 var imp_pa_n: u64;
 var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose record is not in (recovering its sender when that is not in either)
+var imp_pa_spin: u64;        // TL_PARX_SPIN=1: waiting on a core of its own (imp_pa_wait), the committer spins without sched_yield
 // Window owners (TL_PARX_OWN; node/handler.tl exec_par_own): window
 // transactions the committer ran itself before their worker did (late or
 // self), which that worker may still run with its writes kept in its state;
@@ -4927,7 +4928,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             i = 0;
         } else if nap == 1 {
             imp_px_nap(h);
-        } else {
+        } else if imp_pa_spin == 0 || imp_px_on != 2 || imp_pa_wait == 0 {
             syscall6(24, 0, 0, 0, 0, 0, 0);
         }
     }
