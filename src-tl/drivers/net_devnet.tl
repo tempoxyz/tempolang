@@ -40,96 +40,155 @@ var nd_h4: [u8; 64] = "Content-Length: ";
 var nd_num: [u8; 16] = "\"number\":\"0x";
 var nd_lab: [u8; 16] = "net_devnet";
 
-var nd_buf: u64;
-var nd_n: u64;
-var nd_p: u64;
-var nd_e: u64;
+// The input: a file (nd_load) or stdin (nd_check), both in rt.tl's src,
+// nd_n bytes; the current line is [nd_p, nd_e).
+@range(16777216) var nd_n: u64;
+@range(16777216) var nd_p: u64;
+@range(16777216) var nd_e: u64;
 
-fn nd_puts(a: u64) -> u64 {
+// Byte i of the input buffer (0 past its end).
+fn nd_c(i: u64) -> u64 {
+    if i < MAX_SRC {
+        return src[i];
+    }
+    return 0;
+}
+
+// The NUL-terminated string in the n bytes at a.
+@span(a, n) fn nd_puts(a: u64, n: u64) -> u64 {
     let i = 0;
-    while load8(a + i) != 0 fuel 4096 {
-        put(load8(a + i));
+    while i < n && mem_ld8(a, n, i) != 0 fuel 4096 {
+        put(mem_ld8(a, n, i));
         i = i + 1;
     }
     return 0;
 }
 
-fn nd_puthex(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 32) fn nd_puthex(a: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 1048576 {
-        put(nd_hexd[load8(a + i) >> 4]);
-        put(nd_hexd[load8(a + i) & 15]);
+    while i < n fuel 32 {
+        let b = mem_ld8(a, n, i);
+        put(nd_hexd[(b >> 4) & 15]);
+        put(nd_hexd[b & 15]);
         i = i + 1;
     }
     return 0;
 }
 
 fn nd_line() -> u64 {
-    if nd_e >= nd_n {
+    let n = nd_n;
+    let e = nd_e;
+    let p = nd_p;
+    if e >= n {
         return 0;
     }
-    if nd_e > 0 || nd_p > 0 {
-        nd_p = nd_e + 1;
+    if e > 0 || p > 0 {
+        p = e + 1;
     }
-    if nd_p >= nd_n {
-        nd_e = nd_n;
+    if p >= n {
+        nd_p = p;
+        nd_e = n;
         return 0;
     }
-    nd_e = nd_p;
-    while nd_e < nd_n && load8(nd_buf + nd_e) != 10 fuel 16777216 {
-        nd_e = nd_e + 1;
+    e = p;
+    while e < n && nd_c(e) != 10 fuel 16777216 {
+        e = e + 1;
     }
+    nd_p = p;
+    nd_e = e;
     return 1;
 }
 
+// The value of hex digit c (a byte); halts below '0'.
 fn nd_nib(c: u64) -> u64 {
-    if c >= 97 {
-        return c - 87;
+    let d = c & 255;
+    if d >= 97 {
+        return d - 87;
     }
-    if c >= 65 {
-        return c - 55;
+    if d >= 65 {
+        return d - 55;
     }
-    return c - 48;
+    if d < 48 {
+        mem_bad();
+        return 0;
+    }
+    return d - 48;
 }
 
-// hex at s (n chars) into dst; returns bytes
-fn nd_unhex(s: u64, n: u64, dst: u64) -> u64 {
+// The byte the hex digits a, b spell.
+fn nd_hx(a: u64, b: u64) -> u64 {
+    let h = nd_nib(a) & 255;
+    let l = nd_nib(b) & 255;
+    return h * 16 + l;
+}
+
+// The n hex digits at offset s of the span (b, bn) into dst (dn bytes);
+// returns n / 2 (halts when they do not fit).
+@span(b, bn, dst, dn) @pre(dn <= 1048576) fn nd_unhex(b: u64, bn: u64, s: u64, n: u64, dst: u64, dn: u64) -> u64 {
+    let h = n / 2;
+    if h > dn {
+        mem_bad();
+        return 0;
+    }
     let k = 0;
-    while k < n / 2 fuel 1048576 {
-        store8(dst + k, nd_nib(load8(s + 2 * k)) * 16 + nd_nib(load8(s + 2 * k + 1)));
+    while k < h && k < dn fuel 1048576 {
+        let q = wadd(s, 2 * k);
+        if q >= bn {
+            mem_bad();
+            return 0;
+        }
+        let q1 = q + 1;
+        if q1 >= bn {
+            mem_bad();
+            return 0;
+        }
+        mem_st8(dst, dn, k, nd_hx(mem_ld8(b, bn, q), mem_ld8(b, bn, q1)) & 255);
         k = k + 1;
     }
-    return n / 2;
+    return h;
 }
 
-// the line's second token (after one space): address in nd_ts, length nd_tl
+// The current line's second token (after one space): offset nd_ts in src,
+// length nd_tl.
 var nd_ts: u64;
 var nd_tl: u64;
 fn nd_tok2() -> u64 {
+    let e = nd_e;
     let q = nd_p;
-    while q < nd_e && load8(nd_buf + q) != 32 fuel 16777216 {
+    while q < e && nd_c(q) != 32 fuel 16777216 {
         q = q + 1;
     }
     q = q + 1;
     let s = q;
-    while q < nd_e && load8(nd_buf + q) != 32 fuel 16777216 {
+    while q < e && nd_c(q) != 32 fuel 16777216 {
         q = q + 1;
     }
-    nd_ts = nd_buf + s;
-    nd_tl = q - s;
+    nd_ts = s;
+    nd_tl = wsub(q, s);
     return 0;
 }
 
-// first offset of the NUL-terminated literal lit in buf[0..n] at or after from, or U64_ALL
-fn nd_find(buf: u64, n: u64, from: u64, lit: u64) -> u64 {
+// The current token as hex into dst (dn bytes); returns the bytes.
+@span(dst, dn) @pre(dn <= 1048576) fn nd_tokhex(dst: u64, dn: u64) -> u64 {
+    nd_tok2();
+    return nd_unhex(bufaddr(src), MAX_SRC, nd_ts, nd_tl, dst, dn);
+}
+
+// First offset of the NUL-terminated literal in lit (ln bytes) in buf[0..n]
+// at or after from, or U64_ALL.
+@span(buf, n, lit, ln) @pre(n <= 16777216 && ln <= 256) fn nd_find(buf: u64, n: u64, from: u64, lit: u64, ln: u64) -> u64 {
     let m = 0;
-    while load8(lit + m) != 0 fuel 256 {
+    while m < ln && mem_ld8(lit, ln, m) != 0 fuel 256 {
         m = m + 1;
     }
     let i = from;
-    while i + m <= n fuel 16777216 {
+    while i < n && m <= n - i fuel 16777216 {
         let j = 0;
-        while j < m && load8(buf + i + j) == load8(lit + j) fuel 256 {
+        while j < m && j < ln fuel 256 {
+            let ij = i + j;
+            if ij >= n || mem_ld8(buf, n, ij) != mem_ld8(lit, ln, j) {
+                break;
+            }
             j = j + 1;
         }
         if j == m {
@@ -140,58 +199,81 @@ fn nd_find(buf: u64, n: u64, from: u64, lit: u64) -> u64 {
     return U64_ALL;
 }
 
-fn nd_load(path: u64) -> u64 {
-    nd_buf = arena_alloc(16777216);
-    nd_n = sys_read_file(path, nd_buf, 16777216);
-    if nd_n == U64_ALL {
+// The file at path into src.
+@span(path, 4097) fn nd_load(path: u64) -> u64 {
+    let n = sys_read_file(path, bufaddr(src), MAX_SRC);
+    if n > MAX_SRC {
         exit(2);
+        return 0;
     }
+    nd_n = n;
     nd_p = 0;
     nd_e = 0;
     return 0;
 }
 
-fn nd_ident(path: u64) -> u64 {
-    nd_load(path);
-    let k = nd_find(nd_buf, nd_n, 0, bufaddr(nd_ex));
+// The offset of genesis extraData's hex digits (after "0x") in src, or
+// U64_ALL.
+fn nd_extra() -> u64 {
+    let k = nd_find(bufaddr(src), nd_n, 0, bufaddr(nd_ex), 16);
     if k == U64_ALL {
-        return 1;
+        return U64_ALL;
     }
     // "extraData": "0x...
-    k = nd_find(nd_buf, nd_n, k, bufaddr(nd_0x));
+    k = nd_find(bufaddr(src), nd_n, k, bufaddr(nd_0x), 8);
     if k == U64_ALL {
-        return 1;
+        return U64_ALL;
     }
-    let x = nd_buf + k + 2;
-    put('I');
-    put(' ');
-    let i = 78;
-    while i < 78 + 192 fuel 192 {
-        put(load8(x + i));
+    return wadd(k, 2);
+}
+
+// The byte the two hex digits at src offset o spell.
+fn nd_hb(o: u64) -> u64 {
+    return nd_hx(nd_c(o), nd_c(wadd(o, 1)));
+}
+
+// Input bytes [x, x + n) to stdout.
+@pre(n <= 16384) fn nd_putr(x: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 16384 {
+        put(nd_c(wadd(x, i)));
         i = i + 1;
     }
+    return 0;
+}
+
+@span(path, 4097) fn nd_ident(path: u64) -> u64 {
+    nd_load(path);
+    let x = nd_extra();
+    if x == U64_ALL {
+        return 1;
+    }
+    put('I');
+    put(' ');
+    nd_putr(wadd(x, 78), 192);
     put(10);
     // "P <coefficients>": the whole public polynomial (byte 38 counts its
     // coefficients), then "K <keys>": the players' ed25519 keys (a count
     // byte after the polynomial, 32 bytes each, sorted)
-    let t = nd_nib(load8(x + 76)) * 16 + nd_nib(load8(x + 77));
+    let t = nd_hb(wadd(x, 76));
     put('P');
     put(' ');
-    i = 78;
-    while i < 78 + 192 * t fuel 16384 {
-        put(load8(x + i));
-        i = i + 1;
+    // more than 16384 digits ran out of the loop's fuel
+    if t > 85 {
+        mem_bad();
+        return 1;
     }
+    nd_putr(wadd(x, 78), 192 * t);
     put(10);
     let kp = 78 + 192 * t;
-    let n = nd_nib(load8(x + kp)) * 16 + nd_nib(load8(x + kp + 1));
+    let n = nd_hb(wadd(x, kp));
     put('K');
     put(' ');
-    i = kp + 2;
-    while i < kp + 2 + 64 * n fuel 16384 {
-        put(load8(x + i));
-        i = i + 1;
+    if n > 256 {
+        mem_bad();
+        return 1;
     }
+    nd_putr(wadd(x, kp + 2), 64 * n);
     put(10);
     flush();
     return 0;
@@ -200,19 +282,23 @@ fn nd_ident(path: u64) -> u64 {
 // --- check: JSON-RPC over HTTP/1.0 -------------------------------------------
 
 var nd_req: [u8; 1024];
-var nd_rn: u64;
-fn nd_add(lit: u64) -> u64 {
-    let i = 0;
-    while load8(lit + i) != 0 fuel 1024 {
-        nd_req[nd_rn] = load8(lit + i);
-        nd_rn = nd_rn + 1;
-        i = i + 1;
+@range(1024) var nd_rn: u64;
+@pre(c <= 255) fn nd_addc(c: u64) -> u64 {
+    let r = nd_rn;
+    if r >= 1024 {
+        mem_bad();
+        return 0;
     }
+    nd_req[r] = c;
+    nd_rn = r + 1;
     return 0;
 }
-fn nd_addc(c: u64) -> u64 {
-    nd_req[nd_rn] = c;
-    nd_rn = nd_rn + 1;
+@span(lit, ln) fn nd_add(lit: u64, ln: u64) -> u64 {
+    let i = 0;
+    while i < ln && mem_ld8(lit, ln, i) != 0 fuel 1024 {
+        nd_addc(mem_ld8(lit, ln, i) & 255);
+        i = i + 1;
+    }
     return 0;
 }
 fn nd_crlf() -> u64 {
@@ -222,21 +308,35 @@ fn nd_crlf() -> u64 {
 }
 
 var nd_body: [u8; 512];
-var nd_resp: u64;
+var nd_resp: [u8; 1048576];
 
-// The block height of digest (32 bytes at d), or U64_ALL when the node has no such block.
-fn nd_height(port: u64, d: u64) -> u64 {
+// read(2) from fd into bytes [n, cap) of buf (cap bytes): the raw result.
+@span(buf, cap) fn nd_rd(fd: u64, buf: u64, cap: u64, n: u64) -> u64 {
+    if n > cap || cap > 1099511627776 || buf > 140737488355328 {
+        mem_bad();
+        return U64_ALL;
+    }
+    return syscall6(SYS_READ, fd, buf + n, cap - n, 0, 0, 0);
+}
+
+// The block height of digest d, or U64_ALL when the node has no such block.
+@span(d, 32) fn nd_height(port: u64, d: u64) -> u64 {
     // body
     nd_rn = 0;
-    nd_add(bufaddr(nd_req1));
+    nd_add(bufaddr(nd_req1), 128);
     let i = 0;
     while i < 32 fuel 32 {
-        nd_addc(nd_hexd[load8(d + i) >> 4]);
-        nd_addc(nd_hexd[load8(d + i) & 15]);
+        let b = mem_ld8(d, 32, i);
+        nd_addc(nd_hexd[(b >> 4) & 15]);
+        nd_addc(nd_hexd[b & 15]);
         i = i + 1;
     }
-    nd_add(bufaddr(nd_req2));
+    nd_add(bufaddr(nd_req2), 16);
     let bn = nd_rn;
+    if bn > 512 {
+        mem_bad();
+        return U64_ALL;
+    }
     i = 0;
     while i < bn fuel 512 {
         nd_body[i] = nd_req[i];
@@ -244,13 +344,13 @@ fn nd_height(port: u64, d: u64) -> u64 {
     }
     // head + body
     nd_rn = 0;
-    nd_add(bufaddr(nd_h1));
+    nd_add(bufaddr(nd_h1), 64);
     nd_crlf();
-    nd_add(bufaddr(nd_h2));
+    nd_add(bufaddr(nd_h2), 64);
     nd_crlf();
-    nd_add(bufaddr(nd_h3));
+    nd_add(bufaddr(nd_h3), 64);
     nd_crlf();
-    nd_add(bufaddr(nd_h4));
+    nd_add(bufaddr(nd_h4), 64);
     if bn >= 100 {
         nd_addc(48 + bn / 100);
     }
@@ -268,59 +368,89 @@ fn nd_height(port: u64, d: u64) -> u64 {
         exit(3);
     }
     sk_write_all(fd, bufaddr(nd_req), nd_rn);
-    if nd_resp == 0 {
-        nd_resp = arena_alloc(1048576);
-    }
     let n = 0;
-    while n < 1048576 fuel 100000 {
+    let it = 0;
+    while it < 100000 && n < 1048576 fuel 100000 {
+        it = it + 1;
         if sk_wait(fd, 10000) != 1 {
             break;
         }
-        let r = syscall6(SYS_READ, fd, nd_resp + n, 1048576 - n, 0, 0, 0);
+        let r = nd_rd(fd, bufaddr(nd_resp), 1048576, n);
         if sk_bad(r) || r == 0 {
             break;
         }
+        if r > 1048576 - n {
+            mem_bad();
+            return U64_ALL;
+        }
         n = n + r;
     }
+    // out of the loop's fuel
+    if it >= 100000 && n < 1048576 {
+        mem_bad();
+        return U64_ALL;
+    }
     sys_close(fd);
-    let k = nd_find(nd_resp, n, 0, bufaddr(nd_num));
+    if n > 1048576 {
+        mem_bad();
+        return U64_ALL;
+    }
+    let k = nd_find(bufaddr(nd_resp), n, 0, bufaddr(nd_num), 16);
     if k == U64_ALL {
         return U64_ALL;
     }
-    k = k + 12;
+    k = wadd(k, 12);
     let h = 0;
-    while k < n && load8(nd_resp + k) != 34 fuel 16 {
-        h = h * 16 + nd_nib(load8(nd_resp + k));
+    let jt = 0;
+    while jt < 16 && k < n && nd_resp[k] != 34 fuel 16 {
+        jt = jt + 1;
+        if h > 1152921504606846975 {
+            mem_bad();
+            return U64_ALL;
+        }
+        h = mem_add(h * 16, nd_nib(nd_resp[k]));
         k = k + 1;
+    }
+    // a 17th digit ran out of the loop's fuel
+    if jt >= 16 && k < n && nd_resp[k] != 34 {
+        mem_bad();
+        return U64_ALL;
     }
     return h;
 }
 
+var nd_msg: [u8; 1048576];
+
 fn nd_check(port: u64) -> u64 {
     read_all();
-    nd_buf = bufaddr(src);
     nd_n = len;
-    let msg = arena_alloc(1048576);
+    nd_p = 0;
+    nd_e = 0;
     let fins = 0;
     let bad = 0;
-    while nd_line() == 1 fuel 16777216 {
-        if nd_e - nd_p < 3 || load8(nd_buf + nd_p) != 49 {
+    let ln = 0;
+    while ln < 16777216 && nd_line() == 1 fuel 16777216 {
+        ln = ln + 1;
+        if wsub(nd_e, nd_p) < 3 || nd_c(nd_p) != 49 {
             continue;
         }
-        nd_tok2();
-        let mn = nd_unhex(nd_ts, nd_tl, msg);
-        if cw_decode_cert(msg, mn) == 0 || cw_kind != VoteKind.Finalize {
+        let mn = nd_tokhex(bufaddr(nd_msg), 1048576);
+        if mn > 1048576 {
+            mem_bad();
+            return 1;
+        }
+        if cw_decode_cert(bufaddr(nd_msg), mn) == 0 || cw_kind != VoteKind.Finalize {
             continue;
         }
-        let h = nd_height(port, cw_payload);
-        fins = fins + 1;
+        let h = nd_height(port, cw_payload_s());
+        fins = mem_inc(fins);
         if h == U64_ALL {
-            bad = bad + 1;
+            bad = mem_inc(bad);
             continue;
         }
         put_num(cw_view);
         put(' ');
-        nd_puthex(cw_payload, 32);
+        nd_puthex(cw_payload_s(), 32);
         put(' ');
         put_num(h);
         put(10);
@@ -341,44 +471,49 @@ fn nd_check(port: u64) -> u64 {
 
 // --- replay gate ---------------------------------------------------------------
 
-var nd_exp: u64;
-var nd_expn: u64;
+// The expected file after a leading newline (for anchoring), nd_expn bytes.
+var nd_exp: [u8; 1048584];
+@range(1048577) var nd_expn: u64;
+var nd_lb: [u8; 128];
+var nd_dg: [u8; 24];
 
 // 1 when "<view> <digest hex>" starts a line of the expected file.
-fn nd_expected(view: u64, d: u64) -> u64 {
-    let line = arena_alloc(128);
-    let k = 0;
+@span(d, 32) fn nd_expected(view: u64, d: u64) -> u64 {
     let v = view;
-    let digits = arena_alloc(24);
     let nd = 0;
     if v == 0 {
-        store8(digits, 48);
+        nd_dg[0] = 48;
         nd = 1;
     }
-    while v > 0 fuel 24 {
-        store8(digits + nd, 48 + v % 10);
+    while v > 0 && nd < 24 fuel 24 {
+        nd_dg[nd] = 48 + v % 10;
         v = v / 10;
         nd = nd + 1;
     }
     // newline-anchored: "\n<view> <hex>"
-    store8(line, 10);
-    k = 1;
-    while nd > 0 fuel 24 {
+    nd_lb[0] = 10;
+    let k = 1;
+    while nd > 0 && k < 32 fuel 24 {
         nd = nd - 1;
-        store8(line + k, load8(digits + nd));
+        nd_lb[k] = nd_dg[nd];
         k = k + 1;
     }
-    store8(line + k, 32);
+    nd_lb[k] = 32;
     k = k + 1;
     let i = 0;
     while i < 32 fuel 32 {
-        store8(line + k, nd_hexd[load8(d + i) >> 4]);
-        store8(line + k + 1, nd_hexd[load8(d + i) & 15]);
+        let b = mem_ld8(d, 32, i);
+        if k < 126 {
+            nd_lb[k] = nd_hexd[(b >> 4) & 15];
+            nd_lb[k + 1] = nd_hexd[b & 15];
+        }
         k = k + 2;
         i = i + 1;
     }
-    store8(line + k, 0);
-    return nd_find(nd_exp, nd_expn, 0, line) != U64_ALL;
+    if k < 128 {
+        nd_lb[k] = 0;
+    }
+    return nd_find(bufaddr(nd_exp), nd_expn, 0, bufaddr(nd_lb), 128) != U64_ALL;
 }
 
 var nd_m_sum: [u8; 64] = "net_devnet replay: certs verified ";
@@ -389,83 +524,78 @@ var nd_m_sh: [u8; 8] = "share ";
 var nd_m_ok: [u8; 8] = " ok";
 var nd_m_bad: [u8; 8] = " BAD";
 
+var nd_poly: [u8; 16384];
+var nd_shb: [u8; 256];
+var nd_raw: [u8; 40];
+var nd_pa: [u8; 96];
+var nd_pb: [u8; 96];
+
 // share GENESIS SHAREFILE: the share's key from the polynomial == scalar * G2.
-fn nd_share(gpath: u64, spath: u64) -> u64 {
+@span(gpath, 4097, spath, 4097) fn nd_share(gpath: u64, spath: u64) -> u64 {
     nd_load(gpath);
-    let k = nd_find(nd_buf, nd_n, 0, bufaddr(nd_ex));
-    if k == U64_ALL {
+    let x = nd_extra();
+    if x == U64_ALL {
         return 1;
     }
-    k = nd_find(nd_buf, nd_n, k, bufaddr(nd_0x));
-    if k == U64_ALL {
+    let t = nd_hb(wadd(x, 76));
+    // cws_poly takes at most 65 coefficients
+    if t > 85 {
+        mem_bad();
         return 1;
     }
-    let x = nd_buf + k + 2;
-    let t = nd_nib(load8(x + 76)) * 16 + nd_nib(load8(x + 77));
-    let poly = arena_alloc(96 * t + 8);
-    nd_unhex(x + 78, 192 * t, poly);
-    let sh = arena_alloc(256);
-    let sn = sys_read_file(spath, sh, 255);
+    nd_unhex(bufaddr(src), MAX_SRC, wadd(x, 78), 192 * t, bufaddr(nd_poly), 16384);
+    let sn = sys_read_file(spath, bufaddr(nd_shb), 255);
     if sn == U64_ALL || sn < 68 {
         return 2;
     }
-    let raw = arena_alloc(40);
-    nd_unhex(sh + 2, 66, raw);
-    let idx = load8(raw);
-    let nsb = arena_alloc(8);
-    let i = 0;
-    while i < 5 fuel 5 {
-        store8(nsb + i, nd_ns[i]);
-        i = i + 1;
-    }
-    cwv_init(nsb, 5);
-    cws_poly(poly, 96 * t, t);
-    let a = arena_alloc(96);
-    let b = arena_alloc(96);
-    cws_share_pk(idx, a);
-    cws_set_share(raw + 1);
-    cws_my_pk(b);
-    nd_puts(bufaddr(nd_m_sh));
+    nd_unhex(bufaddr(nd_shb), 256, 2, 66, bufaddr(nd_raw), 40);
+    let idx = nd_raw[0];
+    cwv_init(bufaddr(nd_ns), 5);
+    cws_poly(bufaddr(nd_poly), 96 * t, t);
+    cws_share_pk(idx, bufaddr(nd_pa));
+    cws_set_share(mem_sl(bufaddr(nd_raw), 40, 1, 32));
+    cws_my_pk(bufaddr(nd_pb));
+    nd_puts(bufaddr(nd_m_sh), 8);
     put_num(idx);
     let ok = 1;
-    i = 0;
+    let i = 0;
     while i < 96 fuel 96 {
-        if load8(a + i) != load8(b + i) {
+        if nd_pa[i] != nd_pb[i] {
             ok = 0;
         }
         i = i + 1;
     }
     if ok == 1 {
-        nd_puts(bufaddr(nd_m_ok));
+        nd_puts(bufaddr(nd_m_ok), 8);
     } else {
-        nd_puts(bufaddr(nd_m_bad));
+        nd_puts(bufaddr(nd_m_bad), 8);
     }
     put(10);
     flush();
     return 1 - ok;
 }
 
-fn nd_replay(cap: u64, expf: u64) -> u64 {
+var nd_id: [u8; 96];
+var nd_spk: [u8; 1536];
+var nd_spk_ok: [u8; 16];
+var nd_mine: [u8; 96];
+var nd_out: [u8; 512];
+
+@span(cap, 4097, expf, 4097) fn nd_replay(cap: u64, expf: u64) -> u64 {
     // the expected file, with a leading newline for anchoring
-    let e = arena_alloc(1048577);
-    store8(e, 10);
-    let en = sys_read_file(expf, e + 1, 1048576);
+    nd_exp[0] = 10;
+    let en = sys_read_file(expf, mem_sl(bufaddr(nd_exp), 1048584, 1, 1048576), 1048576);
     if en == U64_ALL {
         exit(2);
     }
-    nd_exp = e;
+    if en >= 1048576 {
+        mem_bad();
+        return 1;
+    }
     nd_expn = en + 1;
     nd_load(cap);
-    let ident = arena_alloc(96);
     let have_ident = 0;
-    let nsb = arena_alloc(8);
-    let i = 0;
-    while i < 5 fuel 5 {
-        store8(nsb + i, nd_ns[i]);
-        i = i + 1;
-    }
-    cwv_init(nsb, 5);
-    let msg = arena_alloc(1048576);
+    cwv_init(bufaddr(nd_ns), 5);
     let certs = 0;
     let certs_ok = 0;
     let fins = 0;
@@ -473,92 +603,101 @@ fn nd_replay(cap: u64, expf: u64) -> u64 {
     let votes = 0;
     let votes_ok = 0;
     let tampered = 0;
-    let poly = arena_alloc(16384);
     let have_poly = 0;
-    let spk = arena_alloc(96 * 16);
-    let spk_ok = arena_alloc(16);
     let vsig_ok = 0;
     let vtamper = 0;
     let signed = 0;
-    let mine = arena_alloc(96);
-    let out = arena_alloc(512);
-    i = 0;
+    let i = 0;
     while i < 32 fuel 32 {
-        store8(out + i, (17 * i + 3) & 255);
+        nd_out[i] = (17 * i + 3) & 255;
         i = i + 1;
     }
-    store8(out, 0);
-    cws_set_share(out);
-    cws_my_pk(mine);
-    while nd_line() == 1 fuel 16777216 {
-        let t = load8(nd_buf + nd_p);
+    nd_out[0] = 0;
+    cws_set_share(bufaddr(nd_out));
+    cws_my_pk(bufaddr(nd_mine));
+    let ln = 0;
+    while ln < 16777216 && nd_line() == 1 fuel 16777216 {
+        ln = ln + 1;
+        let t = nd_c(nd_p);
         if t == 73 {
-            nd_tok2();
-            nd_unhex(nd_ts, nd_tl, ident);
+            nd_tokhex(bufaddr(nd_id), 96);
             have_ident = 1;
             continue;
         }
         if t == 80 {
-            nd_tok2();
-            let pn = nd_unhex(nd_ts, nd_tl, poly);
-            cws_poly(poly, 96 * (pn / 96), pn / 96);
+            let pn = nd_tokhex(bufaddr(nd_poly), 16384);
+            if pn > 16384 {
+                mem_bad();
+                return 1;
+            }
+            cws_poly(bufaddr(nd_poly), 96 * (pn / 96), pn / 96);
             have_poly = 1;
             continue;
         }
         if t != 48 && t != 49 {
             continue;
         }
-        nd_tok2();
-        let mn = nd_unhex(nd_ts, nd_tl, msg);
+        let mn = nd_tokhex(bufaddr(nd_msg), 1048576);
+        if mn > 1048576 {
+            mem_bad();
+            return 1;
+        }
         if t == 48 {
-            votes = votes + 1;
-            let dv = cw_decode_vote(msg, mn);
-            votes_ok = votes_ok + dv;
-            if dv == 1 && have_poly == 1 && cw_signer < 16 {
-                let pk = spk + 96 * cw_signer;
-                if load8(spk_ok + cw_signer) == 0 {
-                    cws_share_pk(cw_signer, pk);
-                    store8(spk_ok + cw_signer, 1);
+            votes = mem_inc(votes);
+            let dv = cw_decode_vote(bufaddr(nd_msg), mn);
+            votes_ok = mem_add(votes_ok, dv);
+            let sg = cw_signer;
+            if dv == 1 && have_poly == 1 && sg < 16 {
+                let pk = mem_sl(bufaddr(nd_spk), 1536, 96 * sg, 96);
+                if nd_spk_ok[sg] == 0 {
+                    cws_share_pk(sg, pk);
+                    nd_spk_ok[sg] = 1;
                 }
                 let sv = cwv_vote(pk);
-                vsig_ok = vsig_ok + sv;
+                vsig_ok = mem_add(vsig_ok, sv);
                 if sv == 1 && vtamper == 0 {
-                    store8(cw_ssig + 11, load8(cw_ssig + 11) ^ 4);
+                    let ss = cw_ssig_s();
+                    mem_st8(ss, 48, 11, (mem_ld8(ss, 48, 11) ^ 4) & 255);
                     if cwv_vote(pk) == 0 {
                         vtamper = 1;
                     } else {
                         vtamper = 2;
                     }
                     // sign the same vote under the test share
-                    let sl = cws_vote(out, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload, 9);
-                    if cw_decode_vote(out, sl) == 1 && cw_signer == 9 {
-                        signed = cwv_vote(mine);
+                    let sl = cws_vote(bufaddr(nd_out), cw_kind, cw_epoch, cw_view, cw_parent, cw_payload_s(), 9);
+                    if sl > 512 {
+                        mem_bad();
+                        return 1;
+                    }
+                    if cw_decode_vote(bufaddr(nd_out), sl) == 1 && cw_signer == 9 {
+                        signed = cwv_vote(bufaddr(nd_mine));
                     }
                 }
             }
             continue;
         }
-        certs = certs + 1;
-        if cw_decode_cert(msg, mn) == 0 || have_ident == 0 {
+        certs = mem_inc(certs);
+        if cw_decode_cert(bufaddr(nd_msg), mn) == 0 || have_ident == 0 {
             continue;
         }
-        let ok = cwv_cert(ident);
-        certs_ok = certs_ok + ok;
+        let ok = cwv_cert(bufaddr(nd_id));
+        certs_ok = mem_add(certs_ok, ok);
         if cw_kind == VoteKind.Finalize {
-            fins = fins + 1;
-            fins_ok = fins_ok + nd_expected(cw_view, cw_payload);
+            fins = mem_inc(fins);
+            fins_ok = mem_add(fins_ok, nd_expected(cw_view, cw_payload_s()));
         }
         if tampered == 0 && ok == 1 {
             // one flipped bit in the vote signature must fail
-            store8(cw_vsig + 7, load8(cw_vsig + 7) ^ 1);
-            if cwv_cert(ident) == 0 {
+            let vs = cw_vsig_s();
+            mem_st8(vs, 48, 7, (mem_ld8(vs, 48, 7) ^ 1) & 255);
+            if cwv_cert(bufaddr(nd_id)) == 0 {
                 tampered = 1;
             } else {
                 tampered = 2;
             }
         }
     }
-    nd_puts(bufaddr(nd_m_sum));
+    nd_puts(bufaddr(nd_m_sum), 64);
     put_num(certs_ok);
     put('/');
     put_num(certs);
@@ -583,13 +722,13 @@ fn nd_replay(cap: u64, expf: u64) -> u64 {
     put('/');
     put_num(votes);
     if have_poly == 1 {
-        nd_puts(bufaddr(nd_m_vs));
+        nd_puts(bufaddr(nd_m_vs), 16);
         put_num(vsig_ok);
         put('/');
         put_num(votes);
-        nd_puts(bufaddr(nd_m_sg));
+        nd_puts(bufaddr(nd_m_sg), 16);
         put_num(signed);
-        nd_puts(bufaddr(nd_m_vt));
+        nd_puts(bufaddr(nd_m_vt), 16);
         put_num(vtamper);
     }
     put(',');
@@ -614,17 +753,17 @@ fn nd_replay(cap: u64, expf: u64) -> u64 {
 }
 
 fn main() -> u64 {
-    let n = argv(1, na_a, 0, 4095);
+    na_arg(1);
     let c = na_a[0];
     if c == 105 {
-        let p = sys_argv(2);
-        return nd_ident(p);
+        return nd_ident(sys_argv(2));
     }
     if c == 99 {
         return nd_check(na_num(2));
     }
     if c == 115 {
-        return nd_share(sys_argv(2), sys_argv(3));
+        let g = sys_argv(2);
+        return nd_share(g, sys_argv(3));
     }
     if c == 114 {
         let cp = sys_argv(2);
@@ -633,4 +772,3 @@ fn main() -> u64 {
     }
     return 2;
 }
-@legacy;

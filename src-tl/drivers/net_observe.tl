@@ -4,10 +4,10 @@
 // (lookup appends _STREAM to the configured namespace); the validator accepts
 // only keys in its tracked peer set, so SK must belong to a tracked peer),
 // answers nothing but pings, and prints what arrives on votes (0) and
-// certificates (1) in drivers/simplex_observe.tl's capture format
+// certificates (1) as capture lines
 //   0 <vote hex> / 1 <certificate hex>
 // (the epoch muxer's subchannel prefix stripped; "E <epoch>" when it
-// changes), so 'net_observe ... | simplex_observe' follows finality live.
+// changes): the capture format net_devnet check and replay read.
 // Each message is also decoded with consensus/codec.tl; a summary goes to
 // stderr.
 //   net_observe IP PORT SK PEERPK [SECONDS [COUNT [NS|- [hello]]]]
@@ -33,6 +33,7 @@ var no_other: [u8; 16] = " other ";
 var no_bye: [u8; 8] = "bye";
 var no_hello: [u8; 8] = "hello";
 var no_hexd: [u8; 16] = "0123456789abcdef";
+var no_nsb: [u8; 4096];
 
 fn no_die(code: u64) -> u64 {
     na_eputs(bufaddr(no_fail), 32);
@@ -43,22 +44,31 @@ fn no_die(code: u64) -> u64 {
     return 0;
 }
 
-fn no_puthex(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 16777216) fn no_puthex(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 4294967296 {
-        let b = load8(a + i);
-        put(no_hexd[b >> 4]);
+        let b = mem_ld8(a, n, i);
+        put(no_hexd[(b >> 4) & 15]);
         put(no_hexd[b & 15]);
         i = i + 1;
     }
     return 0;
 }
 
+// secs in ms (halts where it would wrap).
+fn no_ms(secs: u64) -> u64 {
+    if secs > 18446744073709551 {
+        mem_bad();
+        return 0;
+    }
+    return secs * 1000;
+}
+
 fn main() -> u64 {
     let ip = na_ip(1);
     let port = na_num(2);
-    let sk = arena_alloc(32);
-    let peer = arena_alloc(32);
+    let sk = mem_alloc8(32);
+    let peer = mem_alloc8(32);
     na_hex_s(3, sk, 32);
     na_hex_s(4, peer, 32);
     let secs = 30;
@@ -91,15 +101,15 @@ fn main() -> u64 {
     no_ns[16] = 77;
     let nsn = 17;
     if argc() > 7 {
-        if argv(7, na_a, 0, 4095) != 1 {
-            ns = arena_alloc(4096);
-            nsn = na_hex_s(7, ns, 2048);
+        if na_arg(7) != 1 {
+            ns = bufaddr(no_nsb);
+            nsn = na_hex_s(7, bufaddr(no_nsb), 2048);
         }
     }
-    let c = arena_alloc(NS_BYTES);
+    let c = mem_alloc8(NS_BYTES);
     let fd = U64_ALL;
     let r = 0;
-    if argv(1, na_a, 0, 4095) == 6 && na_a[0] == 108 {
+    if na_arg(1) == 6 && na_a[0] == 108 {
         // listen PORT: wait for the validator to dial us (lookup dials every
         // tracked peer at its registered address); accept only PEERPK
         let lfd = sk_listen(0, port);
@@ -109,7 +119,7 @@ fn main() -> u64 {
         let tries = 0;
         r = 1;
         while r != 0 && tries < 50 fuel 50 {
-            if sk_wait(lfd, secs * 1000) != 1 {
+            if sk_wait(lfd, no_ms(secs)) != 1 {
                 no_die(4);
             }
             fd = sk_accept(lfd);
@@ -146,13 +156,13 @@ fn main() -> u64 {
     if argc() > 8 {
         // HELLO: announce ourselves on channel 0 (net-shim p2p starts
         // sending once it hears from us; a real validator would drop it)
-        let hf = arena_alloc(64);
+        let hf = mem_alloc8(64);
         let hk = pp_data_s(hf, 64, 0, bufaddr(no_hello), 5);
         nc_send(c, fd, hf, hk);
     }
     let cap = 16777216;
-    let buf = arena_alloc(cap);
-    let out = arena_alloc(64);
+    let buf = mem_alloc8(16777216);
+    let out = mem_alloc8(64);
     let start = sk_now_ms();
     let last_ping = start;
     let msgs = 0;
@@ -162,9 +172,11 @@ fn main() -> u64 {
     let pings = 0;
     let other = 0;
     let epoch = 0;
-    while msgs < count && sk_now_ms() < start + secs * 1000 fuel 4294967296 {
+    let it = 0;
+    while it < 4294967296 && msgs < count && sk_now_ms() < mem_add(start, no_ms(secs)) fuel 4294967296 {
+        it = it + 1;
         let now = sk_now_ms();
-        if now >= last_ping + 5000 {
+        if now >= mem_add(last_ping, 5000) {
             nc_send(c, fd, out, pp_ping(out));
             last_ping = now;
         }
@@ -175,21 +187,27 @@ fn main() -> u64 {
         if n == NS_FAIL {
             no_die(2);
         }
+        // nc_recv returns at most cap bytes
+        if n > 16777216 {
+            mem_bad();
+            return 1;
+        }
         if pp_decode(buf, n, cap) == 0 {
             no_die(3);
         }
         if pp_kind == 1 {
-            pings = pings + 1;
+            pings = mem_inc(pings);
             continue;
         }
         if pp_ch > 1 {
-            other = other + 1;
+            other = mem_inc(other);
             continue;
         }
         let ch = pp_ch;
-        let p = buf + pp_off;
-        if pp_mux(p, pp_len) == 0 {
-            bad = bad + 1;
+        let pl = pp_len;
+        let p = mem_sl(buf, n, pp_off, pl);
+        if pp_mux(p, pl) == 0 {
+            bad = mem_inc(bad);
             continue;
         }
         if pp_sub != epoch {
@@ -199,28 +217,32 @@ fn main() -> u64 {
             put_num(epoch);
             put(10);
         }
-        let m = p + pp_off;
         let mn = pp_len;
+        let m = mem_sl(p, pl, pp_off, mn);
+        if mn > 16777216 {
+            mem_bad();
+            return 1;
+        }
         let ok = 0;
         if ch == 0 {
             ok = cw_decode_vote(m, mn);
-            votes = votes + ok;
+            votes = mem_add(votes, ok);
         } else {
             ok = cw_decode_cert(m, mn);
-            certs = certs + ok;
+            certs = mem_add(certs, ok);
         }
         if ok == 0 {
-            bad = bad + 1;
+            bad = mem_inc(bad);
         }
         put('0' + ch);
         put(' ');
         no_puthex(m, mn);
         put(10);
         flush();
-        msgs = msgs + 1;
+        msgs = mem_inc(msgs);
     }
     // tell the peer we are done (net-shim p2p stops on it)
-    let fr = arena_alloc(64);
+    let fr = mem_alloc8(64);
     let k = pp_data_s(fr, 64, 0, bufaddr(no_bye), 3);
     nc_send(c, fd, fr, k);
     na_eputs(bufaddr(no_sum), 32);
@@ -243,4 +265,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

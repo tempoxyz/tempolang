@@ -28,19 +28,31 @@ fn ne_die(code: u64) -> u64 {
 }
 
 var ne_hexd: [u8; 16] = "0123456789abcdef";
+var ne_s: [u8; 32];
+var ne_p: [u8; 32];
+
+// "echo:" + the n bytes of buf into msg (both 1 MiB): its length; halts on a message
+// the reply cannot hold (nc_recv takes at most cap).
+@span(msg, 1048576, buf, 1048576) fn ne_reply(msg: u64, buf: u64, n: u64) -> u64 {
+    if n > 1048571 {
+        mem_bad();
+        return 0;
+    }
+    ns_copy(msg, bufaddr(ne_echo), 5);
+    ns_copy(mem_sl(msg, 1048576, 5, n), buf, n);
+    return n + 5;
+}
 
 fn main() -> u64 {
-    let mode = argv(1, na_a, 0, 4095);
+    let mode = na_arg(1);
     if mode == 2 && na_a[0] == 112 {
         // pk SK: the ed25519 public key
-        let s = arena_alloc(32);
-        let p = arena_alloc(32);
-        na_hex_s(2, s, 32);
-        ed25519_pubkey(s, p);
+        na_hex_s(2, bufaddr(ne_s), 32);
+        ed25519_pubkey(bufaddr(ne_s), bufaddr(ne_p));
         let i = 0;
         while i < 32 fuel 32 {
-            put(ne_hexd[load8(p + i) >> 4]);
-            put(ne_hexd[load8(p + i) & 15]);
+            put(ne_hexd[ne_p[i] >> 4]);
+            put(ne_hexd[ne_p[i] & 15]);
             i = i + 1;
         }
         put(10);
@@ -52,15 +64,15 @@ fn main() -> u64 {
     let port = na_num(3);
     let sv = na_num(4);
     let cv = na_num(5);
-    let sk = arena_alloc(32);
-    let peer = arena_alloc(32);
-    let ns = arena_alloc(4096);
+    let sk = mem_alloc8(32);
+    let peer = mem_alloc8(32);
+    let ns = mem_alloc8(4096);
     na_hex_s(6, sk, 32);
     na_hex_s(7, peer, 32);
     let nsn = na_hex_s(8, ns, 2048);
-    let c = arena_alloc(NS_BYTES);
-    let buf = arena_alloc(1 << 20);
-    let msg = arena_alloc(1 << 20);
+    let c = mem_alloc8(NS_BYTES);
+    let buf = mem_alloc8(1048576);
+    let msg = mem_alloc8(1048576);
     let fd = 0;
     if dial {
         let tries = 0;
@@ -88,7 +100,7 @@ fn main() -> u64 {
                 ne_die(2);
             }
             let n = nc_recv(c, fd, buf, 1 << 20, 10000);
-            if n != 10 || ns_eq(buf, bufaddr(ne_echo), 5) == 0 || ns_eq(buf + 5, bufaddr(ne_ping), 5) == 0 {
+            if n != 10 || ns_eq(buf, bufaddr(ne_echo), 5) == 0 || ns_eq(mem_sl(buf, 1048576, 5, 5), bufaddr(ne_ping), 5) == 0 {
                 ne_die(3);
             }
             i = i + 1;
@@ -134,9 +146,8 @@ fn main() -> u64 {
                 nc_send(c, fd, bufaddr(ne_bye), 3);
                 break;
             }
-            ns_copy(msg, bufaddr(ne_echo), 5);
-            ns_copy(msg + 5, buf, n);
-            if nc_send(c, fd, msg, n + 5) != 0 {
+            let rn = ne_reply(msg, buf, n);
+            if nc_send(c, fd, msg, rn) != 0 {
                 ne_die(6);
             }
             k = k + 1;
@@ -146,4 +157,3 @@ fn main() -> u64 {
     na_eflush();
     return 0;
 }
-@legacy;
