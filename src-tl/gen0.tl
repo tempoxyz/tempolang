@@ -6017,6 +6017,54 @@ fn g0_read_addr(s: u64) -> u64 {
     return 0;
 }
 
+// An op with property clauses (ensures, completes, modifies: parse.tl
+// op_props) proven by the checker gives its metered unpacked entry the tl0
+// clause of the glue state it leaves: "@ensures(P_m == 0)", and with a seed
+// "&& P_sd == 0" (tl0c/ensures.tl proves it at each return of P_do_OP; its
+// callers assume it). The program's own clauses name storage cells, which
+// are no tl0 terms. An op without them keeps its entry byte for byte, and
+// so does an entry with argument reverts (g0_mvemit): their P_get after
+// P_m = 0 reaches the node's loads, whose store summary in a large program
+// is every global (safety.tl sf_mods, past SF_NG), so the clause would not
+// prove there.
+var g0_esx: [u8; 40] = "\n@ensures($_m == 0~ && $_sd == 0~)~";
+
+fn g0_props(o: u64) -> u64 {
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    return op_pen[o] != 0 || op_pmn[o] != NIL;
+}
+
+// The fragment k of g0_esx, '$' the module's prefix.
+fn g0_esf(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k && p < 40 fuel 40 {
+        if g0_esx[p] == '~' {
+            n = n + 1;
+        }
+        p = p + 1;
+    }
+    while p < 40 && g0_esx[p] != '~' && g0_esx[p] != 0 fuel 40 {
+        if g0_esx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_esx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+fn g0_ens(sd: u64) -> u64 {
+    g0_esf(0);
+    if sd {
+        g0_esf(1);
+    }
+    return g0_esf(2);
+}
+
 // P_<op>
 fn g0_nopname(o: u64) -> u64 {
     g0_pre();
@@ -6149,6 +6197,9 @@ fn g0_entry(j: u64) -> u64 {
         }
     } else if g0_chk && sd {
         g0_ck(20);
+    }
+    if me == 2 && g0_props(o) && g0_mvemit(o, 4, 1) == 0 {
+        g0_ens(sd);
     }
     g0_n(32);
     put_src(g0_at_op_s(o), g0_at_op_e(o));
