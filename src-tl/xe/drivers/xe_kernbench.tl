@@ -1,0 +1,581 @@
+// xe_kernbench.tl: the X-M0 kernel microbenchmark and check for
+// src-tl/xe/xe_kern.tl (scripts/engine/xe_kern.sh builds and runs it).
+//
+//   xe_kernbench 0 T A PF PARTS HUGE TOKS SEED FILL   time T transactions over A
+//       accounts on one core, PF records ahead prefetched (0: none), PARTS
+//       the XP_* parts on (7: all), HUGE 1 to ask for 2 MiB pages, TOKS 0
+//       every transfer in pathUSD (the fee token), 1 alternating pathUSD and
+//       AlphaUSD (node-build/bench.sh's signing groups), 2 all AlphaUSD;
+//       FILL 1 (default) starts from a full ring of expired hashes (the
+//       steady state: every transaction evicts one), 0 from an empty one
+//   xe_kernbench 1                               the correctness check
+//   xe_kernbench 2 T                             keccak of the slot keys
+//
+// The state is the steady state at load: the 3,000,000-slot ring full of
+// expired hashes (each transaction evicts one), balances in tokens 0
+// (pathUSD, the fee token) and 1 for every account. Records are generated
+// first (random sender, recipient, replay hash), then timed in batches of
+// XE_BATCH with the block's timestamp advanced one second per 100,000.
+// Prints one line: xe_kern bench=kernel accounts= txs= pf= parts= toks=
+// huge= ns_tx= ok= revert= slow= inv=.
+
+const XB_TMAX = 4193792;          // records at most (2^22 - 2 * XE_BATCH)
+const XB_RB = 536870912;          // 2^22 * XE_REC
+const XB_TPS = 100000;            // simulated transactions a second
+const XB_NOW0 = 1800000000;
+const XB_GL = 100000;
+const XB_MAXF = 20000000000;      // 20 gwei: 2,000 token units of max fee at XB_GL
+const XB_BF = 10000000000;
+
+var xb_arg: [u8; 64];
+var xb_rng: u64;
+var xb_fail: u64;
+var xb_ws: [u8; 49152];          // XE_WSB
+var xb_tmp: [u8; 64];
+
+@trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length") fn xb_argv(i: u64) -> u64 {
+    return argv(i, xb_arg, 0, 60);
+}
+
+fn xb_num(i: u64, def: u64) -> u64 {
+    if argc() <= i {
+        return def;
+    }
+    let n = xb_argv(i);
+    let v = 0;
+    let j = 0;
+    while j < n && j < 60 fuel 60 {
+        let c = xb_arg[j];
+        if c >= '0' && c <= '9' && v < 100000000000000 {
+            v = v * 10 + c - '0';
+        }
+        j = j + 1;
+    }
+    return v;
+}
+
+// splitmix64
+@total fn xb_next() -> u64 {
+    xb_rng = wadd(xb_rng, 0x9e3779b97f4a7c15);
+    let z = xb_rng;
+    z = wmul(z ^ (z >> 30), 0xbf58476d1ce4e5b9);
+    z = wmul(z ^ (z >> 27), 0x94d049bb133111eb);
+    return z ^ (z >> 31);
+}
+
+var xb_words: [u8; 512] = "xe_kern bench=kernel accounts=| txs=| pf=| parts=| toks=| huge=| ns_tx=| ok=| revert=| slow=| inv=|xe_kern bench=keccak set=| way=| k64=| k32=|xe_kern check fail=| pass=|xe_kern check FAIL |slot|seen|root|";
+
+@total fn xb_word(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 512 && w < k fuel 512 {
+        if xb_words[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 512 && xb_words[i] != '|' fuel 512 {
+        put(xb_words[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// x / 100 with two decimals
+@total fn xb_put2(x: u64) -> u64 {
+    put_num(x / 100);
+    put('.');
+    let f = x % 100;
+    if f < 10 {
+        put('0');
+    }
+    put_num(f);
+    return 0;
+}
+
+// Calldata tokens of transfer(to, amount) with an amount below 2^64 (EIP-7623
+// tokens: a zero byte 1, any other 4): the selector's 4 bytes, the address
+// word's 12 zero bytes and 20 nonzero ones (the generator's addresses have
+// no zero byte), the amount word's.
+@total fn xb_tokens(amount: u64) -> u64 {
+    let nz = 0;
+    let x = amount;
+    let i = 0;
+    while i < 8 fuel 8 {
+        if (x & 255) != 0 && nz < 8 {
+            nz = nz + 1;
+        }
+        x = x >> 8;
+        i = i + 1;
+    }
+    return 16 + 12 + 80 + (32 - nz) + 4 * nz;
+}
+
+// The state's misc words, its token config and fee manager.
+@total @span(m, XE_BYTES) @pre(fm < XE_MAXA) fn xb_misc(m: u64, fm: u64, parts: u64) -> u64 {
+    let mi = m + XE_MISC;
+    store64(mi + XM_PTR, 0);
+    store64(mi + XM_NOW, XB_NOW0);
+    store64(mi + XM_BASEFEE, XB_BF);
+    store64(mi + XM_GASLIM, 500000000);
+    store64(mi + XM_FM, fm);
+    store64(mi + XM_PARTS, parts);
+    store64(mi + XM_CFG, XC_PLAIN | XC_FEE);
+    store64(mi + XM_CFG + 8, XC_PLAIN);
+    store64(mi + XM_CFG + 16, XC_PLAIN);
+    store64(mi + XM_CFG + 24, XC_PLAIN);
+    store8(m + XE_FLG + fm, XF_SLOW);
+    return 0;
+}
+
+@total @span(m, XE_BYTES) @pre(tok < XE_NTOK && a < XE_MAXA) fn xb_setbal(m: u64, tok: u64, a: u64, lo: u64) -> u64 {
+    let b = m + XE_COLB * tok + 16 * a;
+    store64(b, lo);
+    store64(b + 8, 0);
+    return 0;
+}
+
+@total @span(m, XE_BYTES) @pre(tok < XE_NTOK && a < XE_MAXA) fn xb_bal(m: u64, tok: u64, a: u64) -> u64 {
+    return load64(m + XE_COLB * tok + 16 * a);
+}
+
+// Ring slot p holds a fresh random hash seen until ex.
+@total @span(m, XE_BYTES) @pre(p < XE_RN) fn xb_ring_fill(m: u64, p: u64, ex: u64) -> u64 {
+    let h = m + XE_RING + 32 * p;
+    store64(h, xb_next());
+    store64(h + 8, xb_next());
+    store64(h + 16, xb_next());
+    store64(h + 24, xb_next());
+    xe_seen_put(m, h, p, ex);
+    return 0;
+}
+
+// Record k of the n at recs.
+@total @span(recs, XB_RB) @pre(k < XB_TMAX) fn xb_rec(recs: u64, k: u64, s: u64, t: u64, tok: u64, amount: u64, now: u64) -> u64 {
+    let r = recs + XE_REC * k;
+    store64(r, s | (t << 32));
+    store64(r + 8, tok);         // fee token 0 (pathUSD)
+    store64(r + 16, amount);
+    store64(r + 24, 0);
+    store64(r + 32, XB_GL);
+    store64(r + 40, XB_MAXF);
+    store64(r + 48, XB_MAXF);    // txgen's tip20 preset: priority fee = max fee
+    store64(r + 56, wadd(now, 10));
+    let tk = xb_tokens(amount);
+    if tk > 256 {
+        tk = 256;
+    }
+    store64(r + 64, 21000 + 4 * tk + 13000);
+    store64(r + 72, 21000 + 10 * tk);
+    store64(r + 80, xb_next());
+    store64(r + 88, xb_next());
+    store64(r + 96, xb_next());
+    store64(r + 104, xb_next());
+    store64(r + 112, 0);
+    store64(r + 120, 0);
+    return 0;
+}
+
+@total @span(m, XE_BYTES) @pre(st < XE_NSTAT) fn xb_stat(m: u64, st: u64) -> u64 {
+    return load64(m + XE_MISC + XM_STAT + 8 * st);
+}
+
+// Touch every 4 KiB page of the state (when MADV_POPULATE_WRITE is refused).
+fn xb_bench() -> u64 {
+    let n = xb_num(2, 1000000);
+    let na = xb_num(3, 20000);
+    let pf = xb_num(4, 8);
+    let parts = xb_num(5, 7);
+    let huge = xb_num(6, 1);
+    let toks = xb_num(7, 1);
+    xb_rng = xb_num(8, 1);
+    if n == 0 || n > XB_TMAX || na < 2 || na >= XE_MAXA - 1 || pf > 64 || parts > 7 {
+        return 2;
+    }
+    let mopt = XS_POP;
+    if huge == 1 {
+        mopt = XS_HUGETLB | XS_POP;
+    }
+    let m = xs_map(XE_BYTES, mopt);
+    xb_hg = 0;
+    if xs_got == XS_GOT_HUGETLB {
+        xb_hg = 1;
+    }
+    xb_misc(m, na, parts);
+    let a = 0;
+    while a < na && a < XE_MAXA fuel XE_MAXA {
+        xb_setbal(m, 0, a, 1000000000000000 + a);
+        xb_setbal(m, 1, a, 1000000000000000 + a);
+        a = a + 1;
+    }
+    // the ring full of expired hashes
+    let fill = xb_num(9, 1);
+    let p = 0;
+    while p < XE_RN && fill == 1 fuel XE_RN {
+        xb_ring_fill(m, p, XB_NOW0 - 1);
+        p = p + 1;
+    }
+    let recs = xs_map(XB_RB, XS_PRIV);
+    let k = 0;
+    while k < n && k < XB_TMAX fuel XB_TMAX {
+        let s = xb_next() % na;
+        let t = xb_next() % (na - 1);
+        if t >= s {
+            t = t + 1;
+        }
+        let tok = 0;
+        if toks == 2 || (toks == 1 && (k & 1) == 1) {
+            tok = 1;
+        }
+        xb_rec(recs, k, s, t, tok, 1 + k % 1000, XB_NOW0 + k / XB_TPS);
+        k = k + 1;
+    }
+    let t0 = xs_now();
+    let b = 0;
+    while b < n && b < XB_TMAX fuel XB_TMAX {
+        store64(m + XE_MISC + XM_NOW, XB_NOW0 + b / XB_TPS);
+        let c = n - b;
+        if c > XE_BATCH {
+            c = XE_BATCH;
+        }
+        let nla = n - b;
+        if nla > c + pf {
+            nla = c + pf;
+        }
+        xe_batch(m, recs + XE_REC * b, c, nla, bufaddr(xb_ws), pf);
+        b = b + XE_BATCH;
+    }
+    let t1 = xs_now();
+    let ns = wsub(t1, t0);
+    xb_word(0); put_num(na); xb_word(1); put_num(n); xb_word(2); put_num(pf); xb_word(3); put_num(parts);
+    xb_word(4); put_num(toks); xb_word(5); put_num(xb_hg); xb_word(6); xb_put2(wmul(ns, 100) / n);
+    let inv = 0;
+    let st = XE_INV_PRICE;
+    while st <= XE_INV_RING fuel 8 {
+        inv = wadd(inv, xb_stat(m, st));
+        st = st + 1;
+    }
+    xb_word(7); put_num(xb_stat(m, XE_OK)); xb_word(8); put_num(xb_stat(m, XE_REVERT));
+    xb_word(9); put_num(xb_stat(m, XE_SLOW)); xb_word(10); put_num(inv);
+    put(10);
+    flush();
+    return 0;
+}
+
+// ---- keccak of the slot keys -------------------------------------------
+// Per transaction the hashes the design still needs where nothing caches
+// them: set slot, the 64-byte mapping preimages (seen[h], seen[old],
+// ring[ptr], balances[from], balances[to]: keccak(key . slot)); set seen,
+// the one of them nothing can cache (seen[h], new every transaction); set
+// root, the 32-byte secure-trie paths r3 hashes for each written slot
+// (keccak(slot key): balances from, to and the payer's fee balance or the
+// fee manager's, seen[h], seen[old], ring[ptr]). way 1: keccak256 one at a
+// time; 8: keccak256_many over XE_BATCH transactions' messages.
+const XB_KM = 1536;               // messages a batch: XE_BATCH * 6
+var xb_kmsg: [u8; 98304];         // XB_KM * 64
+var xb_kdst: [u8; 49152];         // XB_KM * 32
+var xb_ksrc: [u8; 12288];         // XB_KM * 8
+var xb_klen: [u8; 12288];
+var xb_kdsa: [u8; 12288];
+
+@total fn xb_kfill() -> u64 {
+    let i = 0;
+    while i < 12288 fuel 12288 {
+        xb_kmsg[i] = xb_next() & 255;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// keccak256 of messages of len bytes, per tx per transaction, n transactions:
+// ns per transaction * 100.
+@pre(per <= 6 && len <= 64) fn xb_kset(n: u64, per: u64, len: u64, way: u64) -> u64 {
+    let src = bufaddr(xb_ksrc);
+    let lns = bufaddr(xb_klen);
+    let dsa = bufaddr(xb_kdsa);
+    let i = 0;
+    while i < XB_KM fuel XB_KM {
+        store64(src + 8 * i, bufaddr(xb_kmsg) + 64 * i);
+        store64(lns + 8 * i, len);
+        store64(dsa + 8 * i, bufaddr(xb_kdst) + 32 * i);
+        i = i + 1;
+    }
+    let t0 = xs_now();
+    let done = 0;
+    let it = 0;
+    while done < n && it < 16777216 fuel 16777216 {
+        it = it + 1;
+        let c = n - done;
+        if c > XE_BATCH {
+            c = XE_BATCH;
+        }
+        let cnt = wmul(c, per);
+        if way == 8 {
+            keccak256_many(cnt, src, lns, dsa);
+        } else {
+            let j = 0;
+            while j < cnt && j < XB_KM fuel XB_KM {
+                keccak256(bufaddr(xb_kmsg) + 64 * j, len, bufaddr(xb_kdst) + 32 * j);
+                j = j + 1;
+            }
+        }
+        done = wadd(done, c);
+    }
+    let t1 = xs_now();
+    if n == 0 {
+        return 0;
+    }
+    return wmul(wsub(t1, t0), 100) / n;
+}
+
+@pre(set < 3 && way <= 8) fn xb_kline(n: u64, set: u64, k64: u64, k32: u64, way: u64) -> u64 {
+    let v = 0;
+    if k64 != 0 && k64 <= 6 {
+        v = wadd(v, xb_kset(n, k64, 64, way));
+    }
+    if k32 != 0 && k32 <= 6 {
+        v = wadd(v, xb_kset(n, k32, 32, way));
+    }
+    xb_word(11); xb_word(18 + set); xb_word(12); put_num(way); xb_word(13); put_num(k64); xb_word(14); put_num(k32);
+    xb_word(6); xb_put2(v); put(10);
+    flush();
+    return 0;
+}
+
+fn xb_keccak() -> u64 {
+    let n = xb_num(2, 1000000);
+    xb_rng = 7;
+    keccak_use_jit();
+    xb_kfill();
+    let way = 1;
+    while way <= 8 fuel 2 {
+        xb_kline(n, 0, 5, 0, way);
+        xb_kline(n, 1, 1, 0, way);
+        xb_kline(n, 2, 0, 6, way);
+        way = way + 7;
+    }
+    return 0;
+}
+
+// ---- the correctness check -----------------------------------------------
+// Hand-built transactions on a small state, each outcome, gas, fee, balance,
+// nonce cell and write-set entry checked against values worked out from
+// node/handler_ft.tl's rules (docs/engine/xe_kernel_shape.md).
+
+@total fn xb_ck(ok: u64, id: u64) -> u64 {
+    if ok == 0 {
+        xb_fail = wadd(xb_fail, 1);
+        xb_word(17); put_num(id); put(10);
+    }
+    return 0;
+}
+
+@total @span(r, XE_REC) fn xb_hrec(r: u64, s: u64, t: u64, tok: u64, amount: u64, vb: u64, hseed: u64) -> u64 {
+    store64(r, s | (t << 32));
+    store64(r + 8, tok);
+    store64(r + 16, amount);
+    store64(r + 24, 0);
+    store64(r + 32, XB_GL);
+    store64(r + 40, XB_MAXF);
+    store64(r + 48, XB_MAXF);
+    store64(r + 56, vb);
+    store64(r + 64, 34584);      // 21000 + 4 * 146 + 13000: xb_tokens(amount) is 146 for amounts below 2^16
+    store64(r + 72, 22460);      // 21000 + 10 * 146
+    store64(r + 80, wmul(hseed, 0x9e3779b97f4a7c15));
+    store64(r + 88, hseed);
+    store64(r + 96, 0);
+    store64(r + 104, 0);
+    return 0;
+}
+
+@total @span(r, XE_REC) fn xb_st(r: u64) -> u64 {
+    return load64(r + 112) & 255;
+}
+
+@total @span(r, XE_REC) fn xb_gas(r: u64) -> u64 {
+    return load64(r + 112) >> 8;
+}
+
+@total @span(r, XE_REC) fn xb_fee(r: u64) -> u64 {
+    return load64(r + 120);
+}
+
+@total @span(m, XE_BYTES) fn xb_ptr(m: u64) -> u64 {
+    return load64(m + XE_MISC + XM_PTR);
+}
+
+@total @span(m, XE_BYTES) @pre(t < XE_NTOK) fn xb_coll(m: u64, t: u64) -> u64 {
+    return load64(m + XE_MISC + XM_COLL + 16 * t);
+}
+
+// seen[h of record r]: its expiry, 0 when absent.
+@total @span(m, XE_BYTES, h, 32) fn xb_seen(m: u64, h: u64) -> u64 {
+    let c = xe_seen_find(m, h);
+    if c == 0 || c > XE_SCAP {
+        return 0;
+    }
+    return load64(m + XE_SEEN + 16 * (c - 1) + 8);
+}
+
+@total @span(w, XE_WSB) @pre(o <= XE_WSL_E) fn xb_wsw(w: u64, o: u64, k: u64) -> u64 {
+    return load64(w + o + 8 * (k & 3));
+}
+
+// One transaction alone (a batch of one): the write set's length.
+@total @span(m, XE_BYTES, r, XE_RECS2) fn xb_one(m: u64, r: u64) -> u64 {
+    return xe_batch(m, r, 1, 1, bufaddr(xb_ws), 0);
+}
+
+var xb_hg: u64;                  // 1 when the state got hugetlb pages
+var xb_recs: [u8; 65536];        // XE_RECS2: the check's records, one at a time at the front
+
+fn xb_check() -> u64 {
+    let m = xs_map(XE_BYTES, 0);
+    let fm = 15;
+    xb_misc(m, fm, 7);
+    let now = XB_NOW0;
+    let i = 0;
+    while i < 15 fuel 15 {
+        xb_setbal(m, 0, i, 1000000000);
+        xb_setbal(m, 1, i, 1000000);
+        i = i + 1;
+    }
+    store8(m + XE_FLG + 5, XF_POLICY);
+    let r = bufaddr(xb_recs);
+    let w = bufaddr(xb_ws);
+    // 1: pathUSD 0 -> 1, the fee token's own transfer: call gas 9,646, used
+    // 34,584 + 9,646 = 44,230, fee ceil(44,230 * 2e10 / 1e12) = 885
+    xb_setbal(m, 0, 1, 500);
+    xb_hrec(r, 0, 1, 0, 1000, now + 10, 1);
+    let n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK, 101);
+    xb_ck(xb_gas(r) == 44230, 102);
+    xb_ck(xb_fee(r) == 885, 103);
+    xb_ck(xb_bal(m, 0, 0) == 1000000000 - 885 - 1000, 104);
+    xb_ck(xb_bal(m, 0, 1) == 1500, 105);
+    xb_ck(xb_bal(m, 0, fm) == 885 && xb_coll(m, 0) == 885, 106);
+    xb_ck(xb_ptr(m) == 1 && xb_seen(m, r + 80) == now + 10, 107);
+    xb_ck(n == 128, 108);
+    xb_ck(xb_wsw(w, 0, 0) == XW_NONCE && xb_wsw(w, 0, 1) == now + 10 && xb_wsw(w, 32, 0) == load64(r + 80), 109);
+    xb_ck(xb_wsw(w, 64, 0) == (XW_BAL | (1 << 32)) && xb_wsw(w, 64, 1) == 1500, 110);
+    xb_ck(xb_wsw(w, 96, 0) == XW_BAL && xb_wsw(w, 96, 1) == 1000000000 - 1885, 111);
+    let h1a = load64(r + 80);
+    let h1b = load64(r + 88);
+    // 2: AlphaUSD 2 -> 3, fee in pathUSD: call gas 20,446, used 55,030, fee 1,101
+    xb_setbal(m, 1, 2, 100);
+    xb_setbal(m, 1, 3, 50);
+    xb_hrec(r, 2, 3, 1, 7, now + 10, 2);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 55030 && xb_fee(r) == 1101, 201);
+    xb_ck(xb_bal(m, 1, 2) == 93 && xb_bal(m, 1, 3) == 57 && xb_bal(m, 0, 2) == 1000000000 - 1101, 202);
+    xb_ck(xb_bal(m, 0, fm) == 1986 && xb_coll(m, 0) == 1986 && xb_ptr(m) == 2, 203);
+    xb_ck(n == 160 && xb_wsw(w, 64, 0) == (XW_BAL | (1 << 8) | (2 << 32)) && xb_wsw(w, 96, 0) == (XW_BAL | (1 << 8) | (3 << 32)) && xb_wsw(w, 128, 0) == (XW_BAL | (2 << 32)), 204);
+    // 3: a failing debit (InsufficientBalance): the call reverts after
+    // 2,790 gas, used 37,374, fee 748; the nonce is marked, the fee taken
+    xb_setbal(m, 0, 4, 5000000);
+    xb_hrec(r, 4, 1, 0, 10000000, now + 10, 3);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_REVERT && xb_gas(r) == 37374 && xb_fee(r) == 748, 301);
+    xb_ck(xb_bal(m, 0, 4) == 5000000 - 748 && xb_bal(m, 0, 1) == 1500 && xb_bal(m, 0, fm) == 2734 && xb_ptr(m) == 3, 302);
+    xb_ck(n == 96 && xb_wsw(w, 64, 0) == (XW_BAL | (4 << 32)), 303);
+    // 4: a replay of 1's hash while it lives: invalid, nothing written
+    xb_hrec(r, 6, 7, 0, 5, now + 10, 1);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_INV_REPLAY && n == 0 && xb_ptr(m) == 3 && xb_bal(m, 0, 6) == 1000000000, 401);
+    // 5: the payer's balance below max fee (2,000): invalid
+    xb_setbal(m, 0, 6, 1999);
+    xb_hrec(r, 6, 7, 0, 5, now + 10, 5);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_INV_FEE && n == 0 && xb_ptr(m) == 3 && xb_bal(m, 0, 6) == 1999 && xb_seen(m, r + 80) == 0, 501);
+    // 6: a recipient with a receive policy: the generic path, nothing written
+    xb_hrec(r, 7, 5, 0, 5, now + 10, 6);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_SLOW && n == 0 && xb_ptr(m) == 3 && xb_bal(m, 0, 7) == 1000000000 && xb_seen(m, r + 80) == 0, 601);
+    // 7: the sender's balance to exactly 0 (a TIP-1060 credit): generic
+    xb_setbal(m, 0, 7, 2000 + 5);
+    xb_hrec(r, 7, 8, 0, 5, now + 10, 7);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_SLOW && n == 0 && xb_bal(m, 0, 7) == 2005 && xb_bal(m, 0, 8) == 1000000000, 701);
+    // 8: a full ring at its last slot holding an expired hash: evicted,
+    // the pointer wraps to 0
+    store64(m + XE_MISC + XM_PTR, XE_RN - 1);
+    xb_ring_fill(m, XE_RN - 1, now);
+    let oh = bufaddr(xb_tmp);
+    store64(oh, load64(m + XE_RING + 32 * (XE_RN - 1)));
+    store64(oh + 8, load64(m + XE_RING + 32 * (XE_RN - 1) + 8));
+    store64(oh + 16, load64(m + XE_RING + 32 * (XE_RN - 1) + 16));
+    store64(oh + 24, load64(m + XE_RING + 32 * (XE_RN - 1) + 24));
+    xb_ck(xb_seen(m, oh) == now, 800);
+    xb_hrec(r, 8, 9, 0, 1, now + 10, 8);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK && xb_ptr(m) == 0 && xb_gas(r) == 44230 && xb_fee(r) == 885, 801);
+    xb_ck(xb_seen(m, oh) == 0 && xb_seen(m, r + 80) == now + 10, 802);
+    xb_ck(load64(m + XE_RING + 32 * (XE_RN - 1)) == load64(r + 80), 803);
+    xb_ck(n == 160 && xb_wsw(w, 0, 0) == (XW_NONCE | (1 << 8) | ((XE_RN - 1) << 32)) && xb_wsw(w, 64, 0) == load64(oh) && xb_wsw(w, 64, 3) == load64(oh + 24), 804);
+    // 9: the pointer at slot 0, which holds 1's live hash: the ring is full
+    xb_hrec(r, 10, 11, 0, 1, now + 10, 9);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_INV_RING && n == 0 && xb_ptr(m) == 0 && xb_bal(m, 0, 10) == 1000000000, 901);
+    // 10: past 1's expiry the same transaction evicts it
+    now = now + 20;
+    store64(m + XE_MISC + XM_NOW, now);
+    xb_hrec(r, 10, 11, 0, 1, now + 10, 10);
+    n = xb_one(m, r);
+    store64(oh, h1a);
+    store64(oh + 8, h1b);
+    store64(oh + 16, 0);
+    store64(oh + 24, 0);
+    xb_ck(xb_st(r) == XE_OK && xb_ptr(m) == 1 && xb_seen(m, oh) == 0 && xb_seen(m, r + 80) == now + 10, 1001);
+    // 11: valid_before past the 300 s window, or not after now: invalid
+    xb_hrec(r, 10, 11, 0, 1, now + 301, 11);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_INV_TIME && n == 0, 1101);
+    xb_hrec(r, 10, 11, 0, 1, now, 12);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_INV_TIME && n == 0 && xb_ptr(m) == 1, 1102);
+    // 12: colliding seen cells (one home, different hashes): deleting the
+    // first keeps the others findable (backward shift)
+    let hx = bufaddr(xb_tmp);
+    let k = 0;
+    while k < 3 fuel 3 {
+        let q = m + XE_RING + 32 * (100 + k);
+        store64(q, (k + 1) << 50);   // equal bits 22..44: one home cell
+        store64(q + 8, k + 7);
+        store64(q + 16, 0);
+        store64(q + 24, 0);
+        xe_seen_put(m, q, 100 + k, now + 100 + k);
+        k = k + 1;
+    }
+    let c0 = xe_seen_find(m, m + XE_RING + 3200);
+    xb_ck(c0 != 0 && xb_seen(m, m + XE_RING + 3232) == now + 101 && xb_seen(m, m + XE_RING + 3264) == now + 102, 1201);
+    if c0 != 0 && c0 <= XE_SCAP {
+        xe_seen_del(m, c0 - 1);
+    }
+    xb_ck(xb_seen(m, m + XE_RING + 3200) == 0 && xb_seen(m, m + XE_RING + 3232) == now + 101 && xb_seen(m, m + XE_RING + 3264) == now + 102, 1202);
+    store64(hx, 1 << 50);
+    store64(hx + 8, 99);
+    store64(hx + 16, 0);
+    store64(hx + 24, 0);
+    xb_ck(xb_seen(m, hx) == 0, 1203);   // the tag matches, the hash does not
+    // 13: the block close: the fee manager's pathUSD balance, collected fees, pointer
+    let cw = xe_close(m, w, 0);
+    xb_ck(cw == 96 && xb_wsw(w, 0, 0) == (XW_BAL | (fm << 32)) && xb_wsw(w, 32, 0) == XW_COLL && xb_wsw(w, 64, 0) == XW_PTR && xb_wsw(w, 64, 1) == 1, 1301);
+    xb_ck(xb_wsw(w, 32, 1) == xb_bal(m, 0, fm) && xb_bal(m, 0, fm) == 2734 + 885 + 885 && xb_coll(m, 0) == 1986 + 748 + 885 + 885, 1302);
+    xb_word(15); put_num(xb_fail); xb_word(16); put_num(xb_fail == 0); put(10);
+    flush();
+    if xb_fail != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn main() -> u64 {
+    let mode = xb_num(1, 0);
+    if mode == 1 {
+        return xb_check();
+    }
+    if mode == 2 {
+        return xb_keccak();
+    }
+    return xb_bench();
+}

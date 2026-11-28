@@ -3112,6 +3112,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |
 | `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: r10, which every prologue and epilogue keeps |
 | `src-tl/witness_fix/process.tl` | `wf_sys` | raw syscall gate: poll with no descriptors (a sleep), setpgid, kill, prctl, lseek, fcntl, fchmod, fsync and madvise(MADV_DONTNEED) take integers or the caller's own capture block; read takes at most WF_CAP bytes into that block; waitid, fstat, rt_sigaction, rt_sigprocmask, signalfd4 and getdents64 get fixed private buffers of their size here; memfd_create, unlink and rename read NUL-terminated strings, execve also 0-terminated argv/envp tables, the caller built; any other number exits 4 |
+| `src-tl/xe/drivers/xe_kernbench.tl` | `xb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length |
+| `src-tl/xe/drivers/xe_sysbench.tl` | `xb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length |
+| `src-tl/xe/drivers/xe_sysbench.tl` | `xb_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
+| `src-tl/xe/drivers/xe_sysbench.tl` | `xb_ps` | load8 of s[0..n): s names a global byte array of at least n bytes (each caller passes one with its declared size) |
+| `src-tl/xe/drivers/xe_sysbench.tl` | `xb_sm_read` | open, read and close of /proc/self/smaps_rollup into the 8192-byte global xb_sm; its length, at most 8191 |
 | `src-tl/xe/xe_st.tl` | `xs_shm` | mmap(2) MAP_SHARED   MAP_ANONYMOUS   MAP_POPULATE (  MAP_HUGETLB when n is a multiple of 2 MiB) of n bytes; when the huge-page mapping fails, the same without MAP_HUGETLB, then madvise(2) MADV_HUGEPAGE and MADV_POPULATE_WRITE (hints; their failure leaves the mapping as is); halts when both mappings fail, so the result maps n zeroed bytes shared with later forks |
 | `src-tl/xe/xe_st.tl` | `xs_pmap` | mmap(2) MAP_PRIVATE   MAP_ANONYMOUS   MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes |
 | `src-tl/xe/xe_st.tl` | `xs_wof` | mmap(2) of one private page, then madvise(2) MADV_WIPEONFORK: every later fork's child sees it zero-filled; halts when either fails |
@@ -3126,6 +3131,22 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_st.tl` | `xw_slh` | xs_ctl is 0 or the shared mapping of XS_CTLB + xs_nsl * (XS_SLH + xs_slcap * XS_SE) bytes xs_open made; s is checked below xs_nsl (a halt otherwise); halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xw_sle` | as xw_slh, and k masked by xs_slcap - 1 (a power of two), so the entry lies inside slice s |
 | `src-tl/xe/xe_st.tl` | `xs_wp` | xs_wp0 is 0 or the 4096-byte private page xs_wof made in xs_open (its only assignment); halts on 0 |
+| `src-tl/xe/xe_sys.tl` | `xs_populate` | raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a; when the kernel refuses it (before Linux 5.14) rewrites the byte at every 4 KiB step with its own value, which faults the zero-filled pages in unchanged; 1 when the madvise did it |
+| `src-tl/xe/xe_sys.tl` | `xs_map` | raw syscalls: mmap(NULL, len, PROT_READ   PROT_WRITE, MAP_SHARED or MAP_PRIVATE   MAP_ANONYMOUS, with MAP_HUGETLB   MAP_HUGE_2MB and len = n rounded up to 2 MiB first when asked, else MAP_NORESERVE and len = n), then madvise(MADV_HUGEPAGE or MADV_NOHUGEPAGE) on that mapping, then xs_populate when asked; halts when the plain mmap fails, so the result maps at least n bytes |
+| `src-tl/xe/xe_sys.tl` | `xs_unmap` | raw syscall: munmap(a, len) of a mapping xs_map made with this n, len rounded to 2 MiB as xs_map rounded it when got says hugetlb; the caller drops its span |
+| `src-tl/xe/xe_sys.tl` | `xs_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails |
+| `src-tl/xe/xe_sys.tl` | `xs_getpid` | raw syscall: getpid |
+| `src-tl/xe/xe_sys.tl` | `xs_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a forked worker dies with the process that forked it, and exits at once if that one is already gone |
+| `src-tl/xe/xe_sys.tl` | `xs_reap` | raw syscall: wait4(pid, NULL, 0, NULL): no buffers; the pid reaped or a negative errno |
+| `src-tl/xe/xe_sys.tl` | `xs_pin` | raw syscall: sched_setaffinity(0, 128, xs_mask), the 128-byte mask in its own global array with bit cpu set alone (cpu < 1024 by the precondition) |
+| `src-tl/xe/xe_sys.tl` | `xs_wait` | raw syscall: futex(a, FUTEX_WAIT, v, timeout) on the 8-byte word at a (its declared span), the relative timeout in its own 16-byte xs_ws |
+| `src-tl/xe/xe_sys.tl` | `xs_wake` | raw syscall: futex(a, FUTEX_WAKE, n) on the 8-byte word at a (its declared span) |
+| `src-tl/xe/xe_sys.tl` | `xs_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte xs_ts; nanoseconds |
+| `src-tl/xe/xe_sys.tl` | `xs_cpu` | raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte xs_cs; this process's CPU time in nanoseconds |
+| `src-tl/xe/xe_sys.tl` | `xs_jit_init` | raw mmap(2) of one 4096-byte private page, 48 constant code bytes stored into its first 48, then mprotect(2) to read+exec; the page's address goes to xs_jit, which only this function sets |
+| `src-tl/xe/xe_sys.tl` | `xs_tsc` | call2 into xs_jit_init's read+exec page at offset 0: lfence; rdtsc; shl rdx, 32; or rax, rdx; ret, which touches no memory |
+| `src-tl/xe/xe_sys.tl` | `xs_pause` | call2 into xs_jit_init's read+exec page at offset 16: pause; ret, which touches no memory |
+| `src-tl/xe/xe_sys.tl` | `xs_fence` | call2 into xs_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
