@@ -1665,6 +1665,12 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 47.0% of src-tl function lines.
 
+Determinism ratchet: deterministic >= 23889 function lines (tl0c/det.tl:
+functions of `@deterministic` files and functions; docs/HILLCLIMB.md,
+"Implemented: determinism"; set when consensus/, proto/, net/ but
+p2p_fetch.tl, node/mempool.tl, world/sim.tl and drivers/vopr.tl were
+marked).
+
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
 and addValidator became generated (164,279 of 349,896 function lines,
