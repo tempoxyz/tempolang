@@ -1,11 +1,11 @@
 #!/bin/sh
 # The 100 GiB stage of docs/DISK_NODE.md (§9, step 7): bloat100gf imported,
-# opened and loaded by Rust tempo and the disk2 node with the docs/REAL_STATE.md
+# opened and loaded by Rust tempo and the disk3 node with the docs/REAL_STATE.md
 # method, on a box with the disk space dev-georgios lacks (bloat100gf's dump is
 # ~107 GB, Rust's datadir ~280 GB (est.) and its load copy as much again).
 #
 #   sh scripts/storage/stage100.sh prep           packages, the data disk at $SD,
-#                                                 the binaries, the disk2 bundle
+#                                                 the binaries, the disk3 bundle
 #   sh scripts/storage/stage100.sh data           the dataset ($DS, setup.sh)
 #   sh scripts/storage/stage100.sh import IMPL... import and disk ($AXES)
 #   sh scripts/storage/stage100.sh load IMPL...   the cold and warm load
@@ -13,10 +13,10 @@
 #                                                 cold-heavy one, done apart)
 #   sh scripts/storage/stage100.sh startup IMPL... startup (and rss)
 #   sh scripts/storage/stage100.sh all IMPL...    all five in turn
-# startup comes after the load: a disk2 node that ran on the imported
+# startup comes after the load: a disk3 node that ran on the imported
 # datadir leaves its state ahead of the block store the load's copy starts
 # from ("disk state ahead of the block store", sx_validator fail 64).
-# IMPL is reth or tempolang@disk2 (default: both, Rust first). Run it as root
+# IMPL is reth or tempolang@disk3 (default: both, Rust first). Run it as root
 # (sudo -E) from the root of a tempolang checkout, on Linux x86-64 with apt.
 # Every step skips what is already there (a binary in $SD/bin, a mounted /data,
 # the dump, an axis listed in $SD/results/$GROUP.done), so a rerun after a
@@ -46,7 +46,7 @@
 #   after its RPC answers, sample the validator thread's state and wait
 #   channel every 10 ms for PROFILE_S s (30), plus a perf cpu-clock and
 #   sched_switch record of it: $SD/results/$GROUP.prof.*; PROFILE_PERF=0
-#   skips perf, which halves disk2's rate; PROFILE_IV the state sampling
+#   skips perf, which halved disk2's rate; PROFILE_IV the state sampling
 #   interval, default 0.01 s), ACCT (1: the load's
 #   node runs under strace of its mmaps and scripts/storage/memacct.py
 #   writes its resident memory per allocation and process every 5 s to
@@ -58,7 +58,7 @@ export SIZE_MIB=${SIZE_MIB:-102400} BLOAT_BALANCE=${BLOAT_BALANCE:-16777215}
 export CPUS=${CPUS:-0-7} MEM_CAP=${MEM_CAP-24G} COLD=${COLD:-1}
 export TEMPO_VERSION=${TEMPO_VERSION:-1.19.0} TL_DATADIR_V1=${TL_DATADIR_V1:-1}
 export TXGEN_TEMPO_BIN=${TXGEN_TEMPO_BIN:-$SD/bin/txgen-tempo} TXGEN_BENCH_BIN=${TXGEN_BENCH_BIN:-$SD/bin/bench}
-export TL_FRONT_DISK2=${TL_FRONT_DISK2:-$SD/bundle/tl-disk2}
+export TL_FRONT_DISK3=${TL_FRONT_DISK3:-$SD/bundle/tl-disk3}
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"
 GROUP=${GROUP:-s100-$(hostname -s)}
 NU_VERSION=${NU_VERSION:-0.117.0}; TXGEN_REF=${TXGEN_REF:-ca43732}
@@ -66,7 +66,7 @@ SUDO=; [ "$(id -u)" = 0 ] || SUDO=sudo
 log() { echo "stage100 $(date -u +%H:%M:%S): $*" >&2; }
 die() { log "$*"; exit 1; }
 step=${1:-}; [ $# -eq 0 ] || shift
-impls=${*:-reth tempolang@disk2}
+impls=${*:-reth tempolang@disk3}
 
 free_disks() { # whole NVMe disks with nothing on them
   for d in /dev/nvme*n1; do
@@ -145,15 +145,15 @@ prep_bins() {
       CARGO_TARGET_DIR=$SD/target-txgen cargo build --locked -q --release -p txgen-tempo -p bench-cli)
     cp "$SD/target-txgen/release/txgen-tempo" "$SD/target-txgen/release/bench" "$SD/bin/"
   fi
-  if [ ! -x "$TL_FRONT_DISK2" ]; then
-    log "packing the disk2 bundle at $(git rev-parse --short=12 HEAD)"
-    mkdir -p "$(dirname "$TL_FRONT_DISK2")"
-    STATE_FILES=disk2 sh scripts/harness/pack.sh "$TL_FRONT_DISK2" > "$SD/logs/pack-disk2.log" 2>&1 ||
-      { tail -n 5 "$SD/logs/pack-disk2.log" >&2; die "pack failed"; }
+  if [ ! -x "$TL_FRONT_DISK3" ]; then
+    log "packing the disk3 bundle at $(git rev-parse --short=12 HEAD)"
+    mkdir -p "$(dirname "$TL_FRONT_DISK3")"
+    STATE_FILES=disk3 sh scripts/harness/pack.sh "$TL_FRONT_DISK3" > "$SD/logs/pack-disk3.log" 2>&1 ||
+      { tail -n 5 "$SD/logs/pack-disk3.log" >&2; die "pack failed"; }
   fi
   for b in tempo-reth tempo-xtask txgen-tempo bench; do log "$b: sha256 $(sha256sum "$SD/bin/$b" | cut -c1-16)"; done
   log "tempo-reth: $("$SD/bin/tempo-reth" --version 2> /dev/null | head -n 1)"
-  log "disk2 bundle: $("$TL_FRONT_DISK2" --version 2> /dev/null | head -n 1)"
+  log "disk3 bundle: $("$TL_FRONT_DISK3" --version 2> /dev/null | head -n 1)"
 }
 
 host_line() {
@@ -196,7 +196,7 @@ profile() { # impl
     sleep "$at"
     pid=$(pgrep -o -f sx_validator_full || :); [ -n "$pid" ] || exit 0
     log "profile: validator thread $pid for $s s"
-    # PROFILE_PERF=0: no perf (attaching perf -g halves disk2's rate on
+    # PROFILE_PERF=0: no perf (attaching perf -g halved disk2's rate on
     # bloat10gf, so the thread then mostly waits for work); the /proc
     # samples below cost nothing measurable
     if [ "${PROFILE_PERF:-1}" = 1 ] && command -v perf > /dev/null; then
@@ -235,11 +235,11 @@ profile() { # impl
   ) &
 }
 
-# ACCT=1: the disk2 node under strace (mmap, munmap, mremap) and memacct.py
+# ACCT=1: the disk3 node under strace (mmap, munmap, mremap) and memacct.py
 acct() {
   w=$SD/bundle/tl-acct; d=$SD/results/$GROUP.strace; rm -rf "$d"; mkdir -p "$d"
-  printf '#!/bin/sh\nif [ "${1:-}" = node ]; then exec strace -f -qq --seccomp-bpf -e trace=mmap,munmap,mremap -o %s/node.$$ %s "$@"; fi\nexec %s "$@"\n' "$d" "$TL_FRONT_DISK2" "$TL_FRONT_DISK2" > "$w"
-  chmod +x "$w"; export TL_FRONT_DISK2=$w
+  printf '#!/bin/sh\nif [ "${1:-}" = node ]; then exec strace -f -qq --seccomp-bpf -e trace=mmap,munmap,mremap -o %s/node.$$ %s "$@"; fi\nexec %s "$@"\n' "$d" "$TL_FRONT_DISK3" "$TL_FRONT_DISK3" > "$w"
+  chmod +x "$w"; export TL_FRONT_DISK3=$w
   python3 -I scripts/storage/memacct.py "$d" "$SD/results/$GROUP.acct" 5 > "$SD/results/$GROUP.acct.log" 2>&1 &
 }
 
@@ -256,5 +256,5 @@ all)
   for i in $impls; do profile "$i"; axis load "$i" DURATION="${DURATION:-90}" TPS="${TPS:-50000}" READY_TIMEOUT="${READY_TIMEOUT:-3600}"; done
   for i in $impls; do axis startup "$i"; done
   host_line ;;
-*) die "usage: scripts/storage/stage100.sh prep|data|import|load|startup|all [reth|tempolang@disk2 ...]" ;;
+*) die "usage: scripts/storage/stage100.sh prep|data|import|load|startup|all [reth|tempolang@disk3 ...]" ;;
 esac

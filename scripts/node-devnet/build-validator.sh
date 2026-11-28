@@ -21,8 +21,12 @@
 set -eu
 TLC=$1; O=$2
 S=src-tl
-# STATE_FILES=disk (node/state_disk.tl: the state in a datadir v1 store) or full
-# or disk3 (node/state_disk3.tl: the backend at layer 2, docs/engine/disk3.md)
+# STATE_FILES=disk3 (node/state_disk3.tl: the datadir v2 node, docs/engine/disk3.md),
+# disk (node/state_disk.tl: the state in a datadir v1 store) or full, the
+# default: the devnet (tl-validator-full.sh, val-input.sh) and every test
+# that builds this without STATE_FILES feed genesis A/S lines and fetched
+# blocks with no datadir, and a disk3 node without the F line stops (89).
+# disk2 is retired (sources.sh says so).
 case "${STATE_FILES:-}" in disk) export STATE_FILES=disk;; disk2) export STATE_FILES=disk2;; disk3) export STATE_FILES=disk3;; *) export STATE_FILES=full;; esac
 . "$S/node/sources.sh" > /dev/null
 # the follower's JSON-RPC ("H <port>" on the node input; node/val_rpc.tl
@@ -43,12 +47,11 @@ done
 SNAP=$S/node/snap.tl
 case " $ST " in *"/state_full.tl "*) ;; *) SNAP="$S/node/snap_stub.tl";; esac
 VGP="$S/node/val_glue_prop.tl"
-# the store interface: the in-memory fake for STATE_FILES=full only; a disk
-# store (sources.sh SF_DISK != 0) links its own pp_st_* (disk2:
-# node/state_disk2.tl and state_disk2_pipe.tl; disk3:
-# node/state_disk3_pipe.tl), so the fake would clash. The overlay rename
-# (pp_st_rename) is node/pipe_st_sf.tl's over node/state_full.tl for full
-# and disk2, disk3's own in node/state_disk3_pipe.tl.
+# the store interface: the in-memory fake for STATE_FILES=full only; disk3
+# (sources.sh SF_DISK=3) links its own pp_st_* (node/state_disk3_pipe.tl),
+# so the fake would clash. The overlay rename (pp_st_rename) is
+# node/pipe_st_sf.tl's over node/state_full.tl for full, disk3's own in
+# node/state_disk3_pipe.tl.
 PST=${PIPE_ST-}
 [ -n "$PST" ] || [ "${SF_DISK:-0}" != 0 ] || PST="$S/node/pipe_st_full.tl"
 [ "${SF_DISK:-0}" = 3 ] || PST="$PST $S/node/pipe_st_sf.tl"

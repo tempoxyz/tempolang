@@ -28,7 +28,7 @@ ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
 bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
 eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2' want '$3'"; fi; }
 V2=${DATADIR_V2:-0} SF=state.kv FMT=2
-if [ "$V2" = 1 ]; then SF=state.v2 FMT=3; export TL_DATADIR_V2=1 TL_V2_PREIMAGES=1; fi
+if [ "$V2" = 1 ]; then SF=state.v2 FMT=3; export TL_DATADIR_V2=1 TL_V2_PREIMAGES=1; else export TL_DATADIR_V2=0; fi
 # v1eq: a check of what only datadir v1 has (store_load.tl, collision counts)
 v1eq() { if [ "$V2" = 0 ]; then eq "$@"; fi; }
 
@@ -266,6 +266,8 @@ eq "run-dir refuses a datadir that is not initialized" "$rc" 2
 # yet); TL_DATADIR_V1=0 makes v0, and an existing v0 datadir stays v0
 # without TL_DATADIR_V1
 v1eq "store-format without TL_DATADIR_V1" "$(TL_DATADIR_V1= $H store-format)" 1
+# from the repository, new datadirs are v2 unless TL_DATADIR_V2=0
+eq "store-format from the repository without TL_DATADIR_V2" "$(env -u TL_DATADIR_V2 TL_DATADIR_V1= $H store-format)" 3
 eq "store-format with TL_DATADIR_V1=0" "$(TL_DATADIR_V1=0 $H store-format)" 1
 D0=$W/datadir0
 TL_DATADIR_V1=0 $H init --chain "$G" --datadir "$D0" > /dev/null

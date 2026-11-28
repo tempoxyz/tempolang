@@ -2,7 +2,7 @@
 # Packs scripts/harness into ONE self-contained file for the benchmark
 # harness (uploaded as s3://.../tempolang/<sha>/tempo): a bash stub with a
 # tar.gz of the front, tl-datadir and its datadir tool (bin/datadir_tool,
-# for Store Format 2 datadirs, or 3 with STATE_FILES=disk2 or disk3), genesis.sh/forks.sh and the static
+# for Store Format 3 datadirs, or 2 with STATE_FILES=full or disk), genesis.sh/forks.sh and the static
 # sx_validator_full ELF appended. On first run the stub unpacks next to
 # itself (bin/.tempolang/<id>), or under $HOME/.cache/tempolang or
 # $TMPDIR/tempolang-<uid> when that is not writable, and execs the front.
@@ -11,8 +11,12 @@
 #
 #   sh scripts/harness/pack.sh OUT [VALIDATOR_ELF]
 # builds the validator from seed/tlc (scripts/node-devnet/build-validator.sh)
-# when no ELF is given (run scripts/bootstrap.sh first).
-# PIPE_PROPOSE=1 (with STATE_FILES=disk2) builds the pipelined validator
+# when no ELF is given (run scripts/bootstrap.sh first), with STATE_FILES:
+# disk3 by default (node/state_disk3.tl, the datadir v2 node), full (the
+# in-memory node, v0 datadirs) or disk (datadir v1) when set. With an ELF
+# and no STATE_FILES, the ELF says: disk3 when it holds node/state_disk3.tl's
+# messages, else full.
+# PIPE_PROPOSE=1 builds the pipelined validator
 # (node/pipe.tl; build-validator.sh) and marks the bundle (bin/PIPE), so the
 # front runs it with TL_PIPE=1 unless TL_PIPE is set; with an ELF given,
 # PIPE_PROPOSE=1 only marks it.
@@ -21,16 +25,21 @@ OUT=$1; ELF=${2:-}
 R=$(cd "$(dirname "$0")/../.." && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 B=$W/b; mkdir -p "$B/bin" "$B/node"
+if [ -z "${STATE_FILES:-}" ]; then
+  STATE_FILES=disk3
+  if [ -n "$ELF" ] && ! grep -aq 'state_disk3: no store (the F line) opened' "$ELF"; then STATE_FILES=full; fi
+fi
+case $STATE_FILES in disk3|full|disk) ;; *) echo "pack.sh: STATE_FILES=$STATE_FILES: disk3, full or disk (disk2 is retired)" >&2; exit 2;; esac
+export STATE_FILES
 if [ -z "$ELF" ]; then
   ELF=$W/sx_validator_full
   (cd "$R" && PIPE_PROPOSE=${PIPE_PROPOSE:-0} sh scripts/node-devnet/build-validator.sh seed/tlc "$ELF")
 fi
 cp "$ELF" "$B/bin/sx_validator_full"
 [ "${PIPE_PROPOSE:-0}" != 1 ] || echo 1 > "$B/bin/PIPE"
-# STATE_FILES=disk2 or disk3: the node opens datadir v2, so the tool is
-# v2's and tl-datadir makes v2 datadirs (bin/DATADIR_V2; a disk3 node never
-# forks the split mempool process TL_SPLITVAL asks for, node/val_rpc.tl)
-if [ "${STATE_FILES:-}" = disk2 ] || [ "${STATE_FILES:-}" = disk3 ]; then
+# STATE_FILES=disk3: the node opens datadir v2, so the tool is v2's and
+# tl-datadir makes v2 datadirs (bin/DATADIR_V2)
+if [ "$STATE_FILES" = disk3 ]; then
   (cd "$R" && V2=1 sh scripts/harness/build-datadir.sh "$B/bin/datadir_tool")
   echo 3 > "$B/bin/DATADIR_V2"
 else
