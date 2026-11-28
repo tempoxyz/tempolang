@@ -7,9 +7,9 @@ below is built and checked on the hosted Hand; the box session is only runs.
 - wip/lane3-model-check (on wip/a145-insns): scripts/bench-box/model-check.sh,
   class-mix.sh, zen4-model.awk; ARCHITECTURE.md note under "The machine description".
 - A/B arms, all on wip/lane3-md-consts (3ff34e00, byte-identical code to a145):
-  - wip/lane3-ab-loopw  (ad7b2b02): rc_use weight per loop = min(trip bound, 2^TZ_LOOP_W_DERIVED),
+  - wip/lane3-ab-loopw  (0e3ef463): rc_use weight per loop = min(trip bound, 2^TZ_LOOP_W_DERIVED),
     2^5 without a proven bound (gen.tl rc_loop_sh from cost.tl ic_trip). Seed rebuilt, bootstrap ok.
-  - wip/lane3-ab-loopw5 (8c3856a3): control, flat TZ_LOOP_W_LOG2 = TZ_LOOP_W_DERIVED (5). Seed rebuilt, bootstrap ok.
+  - wip/lane3-ab-loopw5 (b6e473d1): control, flat TZ_LOOP_W_LOG2 = TZ_LOOP_W_DERIVED (5). Seed rebuilt, bootstrap ok.
   - wip/lane3-ab-pfdist (95787a4b): PXS_PF_AHEAD 2 (was 8) in node/import.tl, PAX_PFB 256 (was 1024)
     in exec/par_ahead.tl, from ceil(TZ_DRAM_LAT / body cycles). Node-only change.
   - wip/lane3-ab-tripweight (e2bf0765): superseded by wip/lane3-ab-loopw (older base).
@@ -38,4 +38,8 @@ ALU 0.60, CALL 3.28, SHIFT 1.40, JCC/STORE/PUSH ~1.2-1.3. Memory-bound outliers:
 CPI 20.7 (L1D 304 misses/kins), rlp_hdr 2.45, bk_state_sload 3.80; the model prices none of these.
 
 ## Gates
-bash ~/gates80.sh ad7b2b02 ~/gates-l3loopw (started on the Hand for the loopw arm).
+bash ~/gates80.sh ad7b2b02 ~/gates-l3loopw on the Hand (loopw's code; 0e3ef463 adds only the
+golden below): 11 of 22 groups done after 35 min, all exit=0 except ctlint, whose only diff was
+tests/crypto/ctlint/x86bad.expected's planted-branch offset (ct_while_break+81 -> +70, 647 -> 649 B):
+the deliberately bad fixture's code moved under the new register weights; updated on loopw and
+loopw5 (b6e473d1), tests/crypto/ctlint/run.sh passes on both. Rest of the run: ~/gates-l3loopw/done.
