@@ -56,7 +56,8 @@
 // default 4), TL_D3_R3_FLUSH (writes per worker between hash-ahead passes,
 // default 4096; 0: hash only at the close), TL_D3_R3_EPOCH, TL_D3_R3_STATS (an r3: line
 // of root timings every N roots), TL_D3_R3_WARM (the warm-up's wait at open in
-// ms, default 30000; 0: no warm-up; d3s_warm).
+// ms, default 30000; 0: no warm-up; d3s_warm), TL_D3_WARM_BG (1: the open
+// posts the warm-up and goes on; default 0).
 // Exits: 74 an r3 call failed (a worker died or halted), 73 a root r3 gave
 // differs from v2's for the same finalized block, 95 the capture is full.
 
@@ -105,6 +106,12 @@ var d3s_k_wm: [u8; 16] = "TL_D3_R3_WARM=";
 var d3s_wm: u64;                   // the warm-up: 0 off, else ms the store's open waits for it (TL_D3_R3_WARM)
 var d3s_wo: [u8; 32];              // the Nonce precompile's hashed address
 var d3s_wok: u64;                  // stats: 1 the open's warm-up finished in time
+var d3s_k_wbg: [u8; 16] = "TL_D3_WARM_BG=";
+var d3s_wbg: u64;                  // 1: the open posts the warm-up and does not wait (TL_D3_WARM_BG)
+var d3s_wpend: u64;                // 1: a background warm-up not seen done yet (d3s_warm_poll)
+var d3s_wt0: u64;                  // when it was posted (ns)
+var d3s_m_wbg: [u8; 48] = "state_disk3: r3 warm-up in the background\n";
+var d3s_m_wbd: [u8; 48] = "state_disk3: r3 warm-up done (background) ms ";
 var d3s_m_wm: [u8; 40] = "state_disk3: r3 warm-up done ms ";
 var d3s_m_on: [u8; 40] = "state_disk3: r3 roots, workers ";
 var d3s_m_err: [u8; 40] = "\nstate_disk3: r3 failed, error ";
@@ -127,9 +134,19 @@ var d3s_cbn: u64;                  // that close's number
 var d3s_m_sr: [u8; 80] = "\nstate_disk3: r3's storage roots disagree with the store at block ";
 
 // The number after key (kn bytes, its '=' included) in the environment
-// d3_env_read left in d3_envb (n bytes), else def.
+// d3_env_read left in d3_envb (n bytes), else def. A kn that does not end
+// the key at its '=' (past 16 bytes, or a miscount) halts (exit 99) rather
+// than read the knob as unset.
 @span(key, 16) fn d3s_env(key: u64, kn: u64, n: u64, def: u64) -> u64 {
-    if n > D3_ENVB || kn > 16 || kn == 0 {
+    if kn > 16 || kn == 0 {
+        exit(99);
+        return def;
+    }
+    if load8(key + kn - 1) != '=' {
+        exit(99);
+        return def;
+    }
+    if n > D3_ENVB {
         return def;
     }
     let i = 0;
@@ -225,6 +242,17 @@ fn d3s_warm(wait: u64) -> u64 {
     }
     st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3s_wo));
     r3_warm(r3_prod(D3S_P_WARM), bufaddr(d3s_wo));
+    if wait == 1 && d3s_wbg == 1 {
+        // TL_D3_WARM_BG=1: the open goes on; the workers warm in their
+        // idle time between records (it never touches the root block, so
+        // the first closes need not wait for it) and d3s_warm_poll says when
+        // it finished
+        d3s_wt0 = r3s_now();
+        d3s_wpend = 1;
+        d3_say(bufaddr(d3s_m_wbg), 42);
+        flush();
+        return 0;
+    }
     if wait == 1 {
         let t0 = r3s_now();
         d3s_wok = r3_warm_wait(d3s_wm);
@@ -234,6 +262,23 @@ fn d3s_warm(wait: u64) -> u64 {
         flush();
     }
     return 0;
+}
+
+// Between blocks (state_disk3.tl d3_idle): a background warm-up's end
+// reported once (its time from the open's post).
+fn d3s_warm_poll() -> u64 {
+    if d3s_wpend != 1 || d3s_up != 1 {
+        return 0;
+    }
+    if r3_warm_done() == 0 {
+        return 0;
+    }
+    d3s_wpend = 0;
+    d3s_wok = 1;
+    d3_say(bufaddr(d3s_m_wbd), 46);
+    put_num(wsub(r3s_now(), d3s_wt0) / 1000000);
+    put(10);
+    return flush();
 }
 
 // r3 started at store open (r3_start: its mapping and the JIT keccak).
@@ -302,6 +347,8 @@ fn d3s_start() -> u64 {
     r3_stat_every = d3s_env(bufaddr(d3s_k_st), 15, n, 0);
     // the warm-up's wait at open, ms (0: no warm-up)
     d3s_wm = d3s_env(bufaddr(d3s_k_wm), 14, n, 30000);
+    // 1: the open does not wait for it (default 0 until a box A/B)
+    d3s_wbg = d3s_env(bufaddr(d3s_k_wbg), 14, n, 0);
     // given roots: every layer merged (pages and summaries agree), v2 roots
     // nothing from here on
     d3_rc(v2_given_settle(), 8);

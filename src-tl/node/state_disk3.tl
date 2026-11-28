@@ -1539,6 +1539,7 @@ fn d3_idle() -> u64 {
     v3t_ahead();
     d3_evict_idle();
     d3hf_step();
+    d3s_warm_poll();
     return 0;
 }
 

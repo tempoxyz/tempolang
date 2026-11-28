@@ -358,6 +358,17 @@ for s in $(seq 1 "$SEEDS"); do
   done
 done
 [ "$RB" -ge 1 ] && ok "r3: $RB accounts rebuilt after an undone wipe" || bad "r3: no undone wipe was rebuilt"
+# r3's warm-up in the background (TL_D3_WARM_BG=1: the open posts it and does
+# not wait, node/state_disk3_r3.tl d3s_warm): alike, and the open said so
+"$W/sf" "$STEPS" 1 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
+for R in 1 4; do
+  cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
+  rr=0
+  TL_D3_R3=1 TL_D3_R3_W=$R TL_D3_WARM_BG=1 "$W/s3" "$STEPS" 1 0 16 "$W/r.v2" 1 < "$W/g.lines" > "$W/r.out" 2>&1 || rr=$?
+  if [ "$rr" = 0 ] && grep -q '^state_disk3: r3 warm-up in the background' "$W/r.out" && ! grep -q '^state_disk3: r3 warm-up done ms' "$W/r.out"; then
+    cmp_runs "r3 R=$R warm-up in the background ($(grep -c 'warm-up done (background)' "$W/r.out") done lines)" "$W/f.out" "$W/r.out"
+  else bad "r3 R=$R warm-up in the background: exit $rr $(grep -m2 'warm-up' "$W/r.out" | tr '\n' ' ')"; fi
+done
 cp --sparse=always "$W/a.v2" "$W/r.v2"; rm -f "$W/r.v2.wal"
 "$W/sf" "$STEPS" 2 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
 rr=0
