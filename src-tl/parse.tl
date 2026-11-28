@@ -40,6 +40,9 @@ const CN_SLOT = 65600;
 const MAX_PARAMS = 12;
 const MAX_LOCALS = 8;
 const MAX_OPS = 4096;
+// Recursion depth budget of the parser's recursive descent (block, stmt, expr, ...): the
+// call-depth trap (10,000 frames, x86.tl's ASM_MAX_DEPTH) stops it first.
+const PS_REC = 10000;
 const MAX_INVS = 4096;
 const MAX_ALL_PARAMS = 49152;
 const MAX_ALL_LOCALS = 32768;
@@ -260,7 +263,7 @@ const MAX_ALEN = 1048576;
 var la_hid: [u64; MAX_ALL_LOCALS];
 // 1 while a for body parses; the block depth (an op's body is 1).
 var in_for: u64;
-var blk_depth: u64;
+@capacity(PS_REC, fatal) var blk_depth: u64;
 var la_s: [u64; MAX_ALL_LOCALS];
 var la_e: [u64; MAX_ALL_LOCALS];
 @capacity(MAX_ALL_LOCALS, fatal) var n_la: u64;
@@ -1885,6 +1888,9 @@ fn op_props(nt: u64) -> u64 {
                 prp_te[c] = tk_e[pos - 1];
             }
             prp_ea[c] = a0;
+            if n_atoms < a0 {
+                fail(K_LIMIT, 0);
+            }
             prp_en[c] = n_atoms - a0;
             prp_wa[c] = n_atoms;
             prp_wn[c] = 0;
@@ -2145,13 +2151,24 @@ fn op() -> u64 {
 
 // A block's statements: the first, linked by s_next, or NIL.
 fn block() -> u64 {
+    return block_d(PS_REC);
+}
+
+// block with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(PS_REC) fn block_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     expect(T_LBRACE);
+    if blk_depth >= PS_REC {
+        fail(K_LIMIT, 0);
+    }
     blk_depth = blk_depth + 1;
     let first = NIL;
     let last = NIL;
     let fk1439 = 0;
     while fk1439 < MAX_TOKS && tk_tag[pos] != T_RBRACE fuel MAX_TOKS {
-        let s = stmt();
+        let s = stmt_d(dep - 1);
         if first == NIL {
             first = s;
         } else {
@@ -2169,6 +2186,9 @@ fn block() -> u64 {
         }
     }
     expect(T_RBRACE);
+    if blk_depth == 0 {
+        fail(K_LIMIT, 0);
+    }
     blk_depth = blk_depth - 1;
     return first;
 }
@@ -2295,6 +2315,14 @@ var pc_walk: [u8; 16] = "walkfromnext";
 // s_b the array's, s_c the body, s_d 1 if the body holds a require, s_e
 // the states it writes (op_wmask), s_f the for token.
 fn for_stmt(first: u64, line: u64) -> u64 {
+    return for_stmt_d(PS_REC, first, line);
+}
+
+// for_stmt with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(PS_REC) fn for_stmt_d(dep: u64, first: u64, line: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if in_for || blk_depth != 1 {
         fail_m(K_TYPE, line, 69, first, 0);
     }
@@ -2319,6 +2347,9 @@ fn for_stmt(first: u64, line: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     let ak = cur_p0 + ap;
+    if ak >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
     let ek = n_pa;
     pa_s[ek] = tk_s[et];
     pa_e[ek] = tk_e[et];
@@ -2332,32 +2363,37 @@ fn for_stmt(first: u64, line: u64) -> u64 {
     let nl0 = cur_nl;
     let i = 0;
     while i < nl0 fuel MAX_LOCALS {
-        if cur_l0 + i >= MAX_ALL_LOCALS {
+        let li = cur_l0 + i;
+        if li >= MAX_ALL_LOCALS {
             fail(K_LIMIT, 0);
         }
-        if la_hid[cur_l0 + i] == 0 {
-            la_hid[cur_l0 + i] = 2;
+        if la_hid[li] == 0 {
+            la_hid[li] = 2;
         }
         i = i + 1;
     }
     let head_end = tk_s[pos];
     in_for = 1;
-    let body = block();
+    let body = block_d(dep - 1);
     in_for = 0;
     i = 0;
     while i < cur_nl fuel MAX_LOCALS {
-        if cur_l0 + i >= MAX_ALL_LOCALS {
+        let li = cur_l0 + i;
+        if li >= MAX_ALL_LOCALS {
             fail(K_LIMIT, 0);
         }
-        if i < nl0 && la_hid[cur_l0 + i] == 2 {
-            la_hid[cur_l0 + i] = 0;
+        if i < nl0 && la_hid[li] == 2 {
+            la_hid[li] = 0;
         }
         if i >= nl0 {
-            la_hid[cur_l0 + i] = 1;
+            la_hid[li] = 1;
         }
         i = i + 1;
     }
     pa_role[ek] = 3;
+    if first >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
     let s = add_stmt(4, line, tk_s[first], trim_end(tk_s[first], head_end));
     s_a[s] = ep;
     s_b[s] = ap;
@@ -2379,6 +2415,14 @@ fn for_stmt(first: u64, line: u64) -> u64 {
 // the invariants admit, as a for loop's). Statement kind 4 as a for loop's,
 // with s_b NIL, s_wh CELL's expression and s_wn NEXT.
 fn walk_stmt(first: u64, line: u64) -> u64 {
+    return walk_stmt_d(PS_REC, first, line);
+}
+
+// walk_stmt with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(PS_REC) fn walk_stmt_d(dep: u64, first: u64, line: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if in_for || blk_depth != 1 {
         fail_m(K_TYPE, line, 69, first, 0);
     }
@@ -2396,7 +2440,11 @@ fn walk_stmt(first: u64, line: u64) -> u64 {
     if (ek[h] != 3 && ek[h] != 4) || e_a[h] >= MAX_STATES {
         fail_m(K_TYPE, tk_line[ht], 81, ht, 0);
     }
-    if st_u128[e_a[h]] != 1 || st_ext[e_a[h]] {
+    let hs = e_a[h];
+    if hs >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if st_u128[hs] != 1 || st_ext[hs] {
         fail_m(K_TYPE, tk_line[ht], 81, ht, 0);
     }
     if !tok_is_walk(pos, 2) {
@@ -2436,32 +2484,37 @@ fn walk_stmt(first: u64, line: u64) -> u64 {
     let nl0 = cur_nl;
     let i = 0;
     while i < nl0 fuel MAX_LOCALS {
-        if cur_l0 + i >= MAX_ALL_LOCALS {
+        let li = cur_l0 + i;
+        if li >= MAX_ALL_LOCALS {
             fail(K_LIMIT, 0);
         }
-        if la_hid[cur_l0 + i] == 0 {
-            la_hid[cur_l0 + i] = 2;
+        if la_hid[li] == 0 {
+            la_hid[li] = 2;
         }
         i = i + 1;
     }
     let head_end = tk_s[pos];
     in_for = 1;
-    let body = block();
+    let body = block_d(dep - 1);
     in_for = 0;
     i = 0;
     while i < cur_nl fuel MAX_LOCALS {
-        if cur_l0 + i >= MAX_ALL_LOCALS {
+        let li = cur_l0 + i;
+        if li >= MAX_ALL_LOCALS {
             fail(K_LIMIT, 0);
         }
-        if i < nl0 && la_hid[cur_l0 + i] == 2 {
-            la_hid[cur_l0 + i] = 0;
+        if i < nl0 && la_hid[li] == 2 {
+            la_hid[li] = 0;
         }
         if i >= nl0 {
-            la_hid[cur_l0 + i] = 1;
+            la_hid[li] = 1;
         }
         i = i + 1;
     }
     pa_role[ek2] = 3;
+    if first >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
     let s = add_stmt(4, line, tk_s[first], trim_end(tk_s[first], head_end));
     s_a[s] = ep;
     s_b[s] = NIL;
@@ -2475,6 +2528,14 @@ fn walk_stmt(first: u64, line: u64) -> u64 {
 }
 
 fn stmt() -> u64 {
+    return stmt_d(PS_REC);
+}
+
+// stmt with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(PS_REC) fn stmt_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let first = pos;
     if first >= MAX_TOKS {
         fail(K_LIMIT, 0);
@@ -2527,10 +2588,10 @@ fn stmt() -> u64 {
         return s;
     }
     if tok_is_for(first, 0) && tk_tag[peek_at(1)] == T_IDENT && tok_is_for(peek_at(2), 1) {
-        return for_stmt(first, line);
+        return for_stmt_d(dep - 1, first, line);
     }
     if tok_is_walk(first, 0) && tk_tag[peek_at(1)] == T_IDENT && tok_is_walk(peek_at(2), 1) {
-        return walk_stmt(first, line);
+        return walk_stmt_d(dep - 1, first, line);
     }
     if is_kw(first, W_IF) {
         pa_next();
@@ -2542,14 +2603,14 @@ fn stmt() -> u64 {
         }
         let na = na0 - a0;
         let head_end = tk_s[pos];
-        let th = block();
+        let th = block_d(dep - 1);
         let el = NIL;
         if is_kw(pos, W_ELSE) {
             pa_next();
             if is_kw(pos, W_IF) {
-                el = stmt();
+                el = stmt_d(dep - 1);
             } else {
-                el = block();
+                el = block_d(dep - 1);
             }
         }
         let s = add_stmt(3, line, tk_s[first], trim_end(tk_s[first], head_end));
@@ -2779,6 +2840,14 @@ fn map_keys(st: u64) -> u64 {
 // cell (KEY_NODE + n) or, in a keyed invariant, its bound variable
 // (KEY_BOUND).
 fn key(ty: u64) -> u64 {
+    return key_d(PS_REC, ty);
+}
+
+// key with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(PS_REC) fn key_d(dep: u64, ty: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     expect(T_LBRACKET);
     let t = expect(T_IDENT);
     if t >= MAX_TOKS {
@@ -2788,7 +2857,7 @@ fn key(ty: u64) -> u64 {
     let e = tk_e[t];
     let k = 0;
     if tk_tag[pos] == T_LBRACKET {
-        k = cell_key(t, ty);
+        k = cell_key_d(dep - 1, t, ty);
     } else if kb_on && src_eq(kb_s, kb_e, s, e) {
         if kb_ty != ty {
             if t >= MAX_TOKS {
@@ -2896,6 +2965,14 @@ fn key(ty: u64) -> u64 {
 
 // A map cell m[..] read as a key of type ty (t its name token, at '[').
 fn cell_key(t: u64, ty: u64) -> u64 {
+    return cell_key_d(PS_REC, t, ty);
+}
+
+// cell_key with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(PS_REC) fn cell_key_d(dep: u64, t: u64, ty: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
@@ -2913,10 +2990,10 @@ fn cell_key(t: u64, ty: u64) -> u64 {
         fail_m(K_LIMIT, tk_line[t], 53, t, 0);
     }
     kdepth = kdepth + 1;
-    let k0 = key(st_k0ty[st]);
+    let k0 = key_d(dep - 1, st_k0ty[st]);
     let k1 = NO_KEY;
     if st_kind[st] == 2 {
-        k1 = key(st_k1ty[st]);
+        k1 = key_d(dep - 1, st_k1ty[st]);
     }
     if kdepth == 0 {
         fail(K_LIMIT, 0);
@@ -3121,9 +3198,17 @@ fn opaque_operand() -> u64 {
 }
 
 fn atom() -> u64 {
+    return atom_d(PS_REC);
+}
+
+// atom with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(PS_REC) fn atom_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if fl_wraps_atom() {
         pa_skip(2);
-        let w = atom();
+        let w = atom_d(dep - 1);
         expect(T_RPAREN);
         return w;
     }
@@ -3285,7 +3370,15 @@ fn atom() -> u64 {
 }
 
 fn expr() -> u64 {
-    let l = factor();
+    return expr_d(PS_REC);
+}
+
+// expr with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(PS_REC) fn expr_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let l = factor_d(dep - 1);
     let fk2138 = 0;
     while fk2138 < MAX_TOKS && (tk_tag[pos] == T_PLUS || tk_tag[pos] == T_MINUS) fuel MAX_TOKS {
         let kind = 6;
@@ -3293,7 +3386,7 @@ fn expr() -> u64 {
             kind = 5;
         }
         pa_next();
-        let r = factor();
+        let r = factor_d(dep - 1);
         l = add_bin(kind, l, r);
         fk2138 = fk2138 + 1;
     }
@@ -3312,7 +3405,15 @@ fn expr() -> u64 {
 // DivV (ek 12), e_b the right operand's expression; the checker discharges
 // its overflow or nonzero-divisor obligation.
 fn factor() -> u64 {
-    let l = term();
+    return factor_d(PS_REC);
+}
+
+// factor with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(PS_REC) fn factor_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let l = term_d(dep - 1);
     let fk2158 = 0;
     while fk2158 < MAX_TOKS && (tk_tag[pos] == T_STAR || tk_tag[pos] == T_SLASH) fuel MAX_TOKS {
         let kind = 10;
@@ -3321,7 +3422,7 @@ fn factor() -> u64 {
         }
         pa_next();
         if in_op && !scale_operand(pos) {
-            let r = term();
+            let r = term_d(dep - 1);
             l = add_bin(kind + 2, l, r);
         } else {
             let r = scale_const();
@@ -3461,6 +3562,14 @@ fn ksum_term(t: u64) -> u64 {
 }
 
 fn term() -> u64 {
+    return term_d(PS_REC);
+}
+
+// term with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(PS_REC) fn term_d(dep: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let t = pos;
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
@@ -3478,13 +3587,13 @@ fn term() -> u64 {
     }
     if tag == T_LPAREN {
         pa_next();
-        let e = expr();
+        let e = expr_d(dep - 1);
         expect(T_RPAREN);
         return e;
     }
     if tag == T_IDENT && old_at(t) {
         old_open(t);
-        let oe = expr();
+        let oe = expr_d(dep - 1);
         old_close();
         return oe;
     }
@@ -3497,7 +3606,7 @@ fn term() -> u64 {
         // declassify(e): e itself; flow.tl checks where it may appear.
         fl_used = 1;
         pa_skip(2);
-        let d = expr();
+        let d = expr_d(dep - 1);
         expect(T_RPAREN);
         return d;
     }
@@ -4255,4 +4364,3 @@ var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
     fl_used = 1;
     return 1;
 }
-@legacy;
