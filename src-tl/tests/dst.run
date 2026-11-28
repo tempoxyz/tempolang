@@ -19,7 +19,8 @@
 # A let in a skipped branch reads 0 (tempolang#1), in native code as in the interpreter.
 1 4 5000 < tests/dst/stale.tl
 # A cell pointer cached in rdx survives the u64-immediate div and mul chains
-# (they use rdx; it once died on SIGSEGV), in every generator mode.
+# (they used rdx in gen.tl's code; it once died on SIGSEGV), in every
+# generator mode; an ordinary DST program since the DST runs gen0's module.
 7 2 2000 0 < tests/dst/imm_rdx_ptr.tl
 7 2 2000 1 < tests/dst/imm_rdx_ptr.tl
 7 2 2000 2 < tests/dst/imm_rdx_ptr.tl

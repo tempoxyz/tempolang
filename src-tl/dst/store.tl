@@ -34,6 +34,15 @@ const DW_LIMBS = 6;
 const DW_SLOTS = 64;
 
 var dst_cells: u64;
+// The cells the DST writes itself (cell_set) since dst/native_g0.tl's last
+// call, which sends them to the module host first: (v, a, b) each, all of
+// them once more than DST_DIRTY were written (dst_dirty_all), and
+// dst_reset after store_clear (the pool and a zeroed store).
+const DST_DIRTY = 4096;
+var dst_dirty: [u64; 12288];
+@capacity(DST_DIRTY, drop) var dst_ndirty: u64;
+var dst_dirty_all: u64;
+var dst_reset: u64;
 var dst_wide: [u64; 384];
 @capacity(DW_SLOTS, fatal) var dst_wsp: u64;
 
@@ -53,6 +62,9 @@ fn dst_cells_fresh() -> u64 {
     }
     let w = ns * pl * pl * 4;
     let p = bufaddr(dst_cellmem);
+    dst_reset = 1;
+    dst_ndirty = 0;
+    dst_dirty_all = 0;
     if p > 140737488355328 {
         rt_fatal(2);
     }
@@ -117,6 +129,9 @@ fn pool_find(u: u64) -> u64 {
 
 fn store_clear() -> u64 {
     let i = 0;
+    dst_reset = 1;
+    dst_ndirty = 0;
+    dst_dirty_all = 0;
     let base = bufaddr(dst_cellmem);
     if base > 140737488355328 {
         rt_fatal(2);
@@ -150,6 +165,15 @@ fn cell_get(d: u64, v: u64, a: u64, b: u64) -> u64 {
 // Cell (v, a, b) = limb slot s.
 fn cell_set(v: u64, a: u64, b: u64, s: u64) -> u64 {
     let p = cell_addr(v, a, b);
+    let d = dst_ndirty;
+    if d < DST_DIRTY {
+        dst_dirty[d * 3] = v;
+        dst_dirty[d * 3 + 1] = a;
+        dst_dirty[d * 3 + 2] = b;
+        dst_ndirty = d + 1;
+    } else {
+        dst_dirty_all = 1;
+    }
     if p > 140737488355328 {
         rt_fatal(2);
     }
