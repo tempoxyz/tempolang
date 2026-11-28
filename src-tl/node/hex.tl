@@ -136,10 +136,10 @@
 // ---- keyed hashing (tl0c/det.tl's @keyed tables) ----
 
 // SipHash-1-3 (Rust's std hasher) of the one 8-byte message m, little-endian,
-// under the key (k0, k1): the home of a key in a table an attacker cannot
-// grind (the mempool's and the RPC pool's indexes hashed a transaction
-// hash's own low bits, which a sender grinds for free; Mitten's fixed bucket
-// table had the same hole). tests/node/keyed checks it against the
+// under the key (k0, k1): the home of a key in a keyed table, so the layout
+// is not a fixed function of the key's own bits (the mempool's and the RPC
+// pool's indexes used a transaction hash's low bits, so keys with equal low
+// bits shared one probe chain). tests/node/keyed checks it against the
 // reference's vectors.
 @total fn nd_sip13(k0: u64, k1: u64, m: u64) -> u64 {
     let v0 = k0 ^ 0x736f6d6570736575;

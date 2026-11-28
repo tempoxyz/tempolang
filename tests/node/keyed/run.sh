@@ -1,6 +1,6 @@
 #!/bin/sh
 # Keyed tables (drivers/node_keyed.tl over node/hex.tl and node/mempool.tl):
-# SipHash-1-3 vectors, and a collision-grinding input that chains a fixed-hash
+# SipHash-1-3 vectors, and a clustered input that chains a fixed-hash
 # table quadratically (20,000 keys: 199,990,000 probe steps) but leaves the
 # mempool's keyed table flat, for the random key and for two fixed keys (one
 # process, three rounds).

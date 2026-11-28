@@ -1,6 +1,6 @@
 // Keyed tables (tl0c/det.tl's @keyed; node/hex.tl nd_sip13, nd_khome;
 // node/mempool.tl's mp_incx): SipHash-1-3 against the reference's values,
-// then a collision-grinding input: NK_K keys whose home under the old fixed
+// then a clustered input: NK_K keys whose home under the old fixed
 // hash ((k ^ (k >> 29)) & mask) is one cell. Inserted into a table probed
 // with the old hash, the probe displacements grow quadratically; inserted
 // into the mempool's real included-keys table (mp_incx_put, keyed by mp_hk
@@ -69,7 +69,7 @@ fn nk_head() -> u64 {
     return 0;
 }
 
-// One round: both tables emptied, the ground keys inserted; 0 when the
+// One round: both tables emptied, the clustered keys inserted; 0 when the
 // keyed table stayed flat and found every key.
 fn nk_round() -> u64 {
     let x = 0;
@@ -78,7 +78,7 @@ fn nk_round() -> u64 {
         mp_incx[x] = 0;
         x = x + 1;
     }
-    // the grinding: (j << 47) | c has the old home c for every j
+    // the cluster: (j << 47) | c has the old home c for every j
     let c = 12345;
     let bad = 0;
     let so = 0;

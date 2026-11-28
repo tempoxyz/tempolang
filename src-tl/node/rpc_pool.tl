@@ -1148,8 +1148,8 @@ var pl_lfp: [u64; PL_LN];          // dropped lanes: pl_lfpk (0: none)
 var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropped
 
 // A key's home in the index tables: keyed (SipHash-1-3 under pl_hk, drawn
-// once at pl_init), since hashes and sender addresses are attacker-chosen
-// (tl0c/det.tl's @keyed; tests/node/keyed).
+// once at pl_init), so the layout is not a fixed function of hashes and
+// sender addresses (tl0c/det.tl's @keyed; tests/node/keyed).
 @keyed(pl_hk) @total fn pl_home(k: u64) -> u64 {
     return nd_khome(pl_hk, k, PL_HN);
 }

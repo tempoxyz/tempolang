@@ -25,9 +25,8 @@
 // slot, mp_incx holds the included ring's keys. Before, each lookup walked
 // the whole ring (6% of a validator's samples at 800 tx/s). A key's home is
 // SipHash-1-3 of it under mp_hk, 64 random bits drawn once at mp_init (the
-// world's rand; tl0c/det.tl's @keyed): a sender who grinds transaction
-// hashes into one home (their low bits were the home before) no longer
-// chains the probes. Only the @keyed functions read mp_hk or walk the
+// world's rand; tl0c/det.tl's @keyed): keys whose low bits agree (their low
+// bits were the home before) no longer share one probe chain. Only the @keyed functions read mp_hk or walk the
 // tables, so no result depends on the key (tests/node/keyed).
 
 const MP_N = 131072;              // a power of two (mp_slot); 18 s of a 7,000 tx/s feed
@@ -90,8 +89,8 @@ var mp_n_old: u64;                // dropped: older than MP_TTL_MS
 var mp_n_full: u64;               // dropped: the ring was full, the oldest past MP_HOLD_MS
 var mp_n_refuse: u64;             // refused: the ring was full of entries younger than that
 
-// The table index a key starts its probe at: keyed, since a key's bytes
-// are as attacker-chosen as the transaction they hash.
+// The table index a key starts its probe at: keyed, so it is not a fixed
+// function of the key's bytes.
 @keyed(mp_hk) @pre(n >= 1) @total fn mp_home(k: u64, n: u64) -> u64 {
     return nd_khome(mp_hk, k, n);
 }

@@ -1460,8 +1460,8 @@ Reading the key elsewhere is 188.
 
 Applied: node/mempool.tl's mp_ix and mp_incx and node/rpc_pool.tl's pl_hx,
 pl_sx and pl_ax homed a key at (k ^ (k >> 29)) & mask of a transaction
-hash's or address's own bits, which a sender grinds for free (Mitten's
-fixed bucket table, hankie's docs/fees-and-nonces.md, had the same hole).
+hash's or address's own bits, so keys with equal low bits shared one probe
+chain.
 Their home is now SipHash-1-3 (node/hex.tl nd_sip13, checked against the
 reference's vectors) under a 64-bit key drawn once at init from the world's
 rand (nd_random64: getrandom in production; a simulation derives it from
@@ -1469,7 +1469,7 @@ the seed, so every seed also explores another bucket layout). mempool.tl
 is @deterministic, so its tables' rule is enforced; rpc_pool.tl is still
 @legacy and not a root (its @keyed annotations are in place).
 
-tests/node/keyed (scripts/test.sh's node group): 20,000 keys ground to one
+tests/node/keyed (scripts/test.sh's node group): 20,000 keys with one
 home under the old hash cost 199,990,000 probe steps in a table using it
 (n(n-1)/2) and 1,737, 1,712 and 1,748 in the mempool's real mp_incx under
 the random key and the fixed keys 1 and 99991 (0.09 a key);
