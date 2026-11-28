@@ -1577,7 +1577,7 @@ fn en_match(i: u64, depth: u64) -> u64 {
 
 // Error 89 when s..e is a folded variant E.V.
 fn en_fold(s: u64, e: u64) -> u64 {
-    if e != s + 3 || s >= EN_TOK2 || en_enum_at(s) == 0 || en_p(s + 1, P_DOT) == 0 {
+    if s >= EN_TOK2 || e != s + 3 || en_enum_at(s) == 0 || en_p(s + 1, P_DOT) == 0 {
         return 0;
     }
     let m = en_member(s);
@@ -1985,4 +1985,3 @@ fn t0_enum() -> u64 {
     }
     return 0;
 }
-@legacy;
