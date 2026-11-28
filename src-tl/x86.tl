@@ -357,9 +357,8 @@ var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error
 // Gen's condition codes beyond CC_B..CC_NE (jcc and setcc).
 const ASM_CC_BE = 6;
 const ASM_CC_A = 7;
-// Gen's DEPTH_ADDR (DATA_BASE) and MAX_DEPTH.
+// Gen's DEPTH_ADDR (DATA_BASE); the depth limit is rt.tl's ASM_MAX_DEPTH.
 const ASM_DEPTH_ADDR = 0x10000000;
-const ASM_MAX_DEPTH = 10000;
 const ASM_SYS_READ = 0;
 const ASM_SYS_WRITE = 1;
 const ASM_SYS_EXIT = 60;

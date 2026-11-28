@@ -3,8 +3,8 @@
 // same parse.tl, check.tl and flow.tl as tlc check) and only when every
 // obligation holds prints the module this file emits, so the code the node
 // links is the program the checker proved. Built after rt.tl sys.tl u256.tl
-// num.tl lex.tl parse.tl prover.tl check.tl x86.tl flow.tl errs.tl (errs.tl's
-// g_errors numbers the errors as the native backend does).
+// num.tl lex.tl parse.tl prover.tl check.tl flow.tl errs.tl (errs.tl's
+// g_errors numbers the errors).
 //
 // The module, for prefix P (the tl0 names it defines start with P_):
 //   const P_E_<error> = k      the 1-based index of each require's error,
