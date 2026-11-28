@@ -19,7 +19,7 @@ const MT_TOKS = 262144;
 const MT_EDITS = 4;
 
 var mt_base: [u8; TG_PCAP];
-var mt_bn: u64;
+@range(TG_PCAP) var mt_bn: u64;
 var mt_ts: [u64; MT_TOKS];
 var mt_te: [u64; MT_TOKS];
 var mt_tk: [u8; MT_TOKS];
@@ -45,11 +45,16 @@ var mt_pe: [u64; MT_POOLN];
 @capacity(MT_POOLN, fatal) var mt_np: u64;
 
 // Edits of the current program: before token at, drop skip tokens and
-// emit the two texts (addr, len; len 0 for none).
+// emit the two texts (source, offset, len; len 0 for none; source MT_SBASE
+// is mt_base, MT_SPOOL mt_pool).
+const MT_SBASE = 0;
+const MT_SPOOL = 1;
 var mt_at: [u64; MT_EDITS];
 var mt_skip: [u64; MT_EDITS];
+var mt_s1: [u64; MT_EDITS];
 var mt_a1: [u64; MT_EDITS];
 var mt_n1: [u64; MT_EDITS];
+var mt_s2: [u64; MT_EDITS];
 var mt_a2: [u64; MT_EDITS];
 var mt_n2: [u64; MT_EDITS];
 @capacity(MT_EDITS, fatal) var mt_ne: u64;
@@ -61,16 +66,18 @@ var mt_we: [u64; 8];
 fn mt_init() -> u64 {
     let i = 0;
     let st = 0;
-    while mt_pool[i] != 0 fuel 1024 {
-        if mt_pool[i] == '|' {
-            if mt_np == MT_POOLN {
+    while i < 1024 && mt_pool[i] != 0 fuel 1024 {
+        let c = mt_pool[i];
+        if c == '|' {
+            let np = mt_np;
+            if np >= MT_POOLN {
                 exit(5);
             }
-            mt_ps[mt_np] = st;
-            mt_pe[mt_np] = i;
-            mt_np = mt_np + 1;
+            mt_ps[np] = st;
+            mt_pe[np] = i;
+            mt_np = np + 1;
             st = i + 1;
-        } else if mt_pool[i] == '~' {
+        } else if c == '~' {
             mt_pool[i] = 28;
         }
         i = i + 1;
@@ -78,7 +85,7 @@ fn mt_init() -> u64 {
     i = 0;
     st = 0;
     let k = 0;
-    while mt_words[i] != 0 fuel 128 {
+    while i < 128 && k < 8 && mt_words[i] != 0 fuel 128 {
         if mt_words[i] == '|' {
             mt_ws[k] = st;
             mt_we[k] = i;
@@ -90,9 +97,10 @@ fn mt_init() -> u64 {
     return 0;
 }
 
-fn mt_say(m: u64, v: u64) -> u64 {
+@pre(m < 8) fn mt_say(m: u64, v: u64) -> u64 {
     let i = mt_ws[m];
-    while i < mt_we[m] fuel 128 {
+    let e = mt_we[m];
+    while i < e && i < 128 fuel 128 {
         put(mt_words[i]);
         i = i + 1;
     }
@@ -105,9 +113,9 @@ var mt_dotfiles: [u8; 8] = ".files";
 var mt_srcdir: [u8; 8] = "src-tl/";
 var mt_path: [u8; 4096];
 
-// 1 when the n bytes at p end with ".files".
-fn mt_is_list(p: u64, n: u64) -> u64 {
-    if n < 6 {
+// 1 when the n bytes at p (an argument: at most 4096) end with ".files".
+@span(p, 4097) fn mt_is_list(p: u64, n: u64) -> u64 {
+    if n < 6 || n > 4096 {
         return 0;
     }
     let i = 0;
@@ -122,44 +130,58 @@ fn mt_is_list(p: u64, n: u64) -> u64 {
 
 // Append file p (NUL-terminated) to mt_base, then a newline and, when sep,
 // the file separator.
+// (sys_read_file exits 3 when the file fills what is left, so the text
+// and its two bytes stay below TG_PCAP.)
 fn mt_add_file(p: u64, sep: u64) -> u64 {
-    if mt_bn + 4 >= TG_PCAP {
+    let b = mt_bn;
+    if b + 4 >= TG_PCAP {
         exit(3);
     }
-    let n = sys_read_file(p, bufaddr(mt_base) + mt_bn, TG_PCAP - mt_bn - 4);
+    let base = bufaddr(mt_base);
+    let lim = TG_PCAP - 4;
+    let n = sys_read_file(p, base + b, lim - b);
     if n == U64_ALL {
         exit(2);
     }
-    mt_bn = mt_bn + n;
-    mt_base[mt_bn] = 10;
-    mt_bn = mt_bn + 1;
-    if sep {
-        mt_base[mt_bn] = 28;
-        mt_bn = mt_bn + 1;
+    if n >= lim - b {
+        exit(3);
     }
+    let e = b + n;
+    if e >= lim {
+        exit(3);
+    }
+    mt_base[e] = 10;
+    e = e + 1;
+    if sep {
+        mt_base[e] = 28;
+        e = e + 1;
+    }
+    mt_bn = e;
     return 0;
 }
 
 // Load BASE p (n bytes): a .tl program or a .files build list.
-fn mt_load(p: u64, n: u64) -> u64 {
+@span(p, 4097) fn mt_load(p: u64, n: u64) -> u64 {
     mt_bn = 0;
     if mt_is_list(p, n) == 0 {
         mt_add_file(p, 0);
         return 0;
     }
-    let lst = arena_alloc(65536);
+    let lst = rt_alloc(65536);
     let ln = sys_read_file(p, lst, 65536);
     if ln == U64_ALL {
         exit(2);
     }
     let i = 0;
-    while i < ln fuel 65536 {
+    let q = 0;
+    while i < ln && i < 65536 && q < 65536 fuel 65536 {
+        q = q + 1;
         let k = 0;
         while k < 7 fuel 8 {
             mt_path[k] = mt_srcdir[k];
             k = k + 1;
         }
-        while i < ln && load8(lst + i) != 10 && k < 4095 fuel 65536 {
+        while i < ln && i < 65536 && load8(lst + i) != 10 && k < 4095 fuel 65536 {
             mt_path[k] = load8(lst + i);
             k = k + 1;
             i = i + 1;
@@ -188,58 +210,63 @@ fn mt_pair(c: u64, d: u64) -> u64 {
 }
 
 // Split mt_base into tokens (comments and white space between them).
+// (Each pass steps i by at least one, so the step count q stays below bn.)
 fn mt_tokens() -> u64 {
-    mt_nt = 0;
+    let bn = mt_bn;
+    let nt = 0;
     let i = 0;
-    while i < mt_bn && mt_nt < MT_TOKS fuel TG_PCAP {
+    let q = 0;
+    while i < bn && nt < MT_TOKS && q < TG_PCAP fuel TG_PCAP {
+        q = q + 1;
         let c = mt_base[i];
         let s = i;
         let k = MK_PUNCT;
         if c == ' ' || c == 9 || c == 10 || c == 13 {
             i = i + 1;
-            continue;
-        }
-        if c == '/' && i + 1 < mt_bn && mt_base[i + 1] == '/' {
-            while i < mt_bn && mt_base[i] != 10 fuel TG_PCAP {
-                i = i + 1;
-            }
-            continue;
-        }
-        if c == '"' || c == 39 {
-            k = MK_STR;
-            i = i + 1;
-            while i < mt_bn && mt_base[i] != c && mt_base[i] != 10 fuel TG_PCAP {
-                if mt_base[i] == 92 {
-                    i = i + 1;
-                }
-                i = i + 1;
-            }
-            i = i + 1;
-        } else if c == '@' || mt_isname(c) {
-            k = MK_NAME;
-            if c == '@' {
-                k = MK_ATTR;
-            } else if c >= '0' && c <= '9' {
-                k = MK_NUM;
-            }
-            i = i + 1;
-            while i < mt_bn && mt_isname(mt_base[i]) fuel TG_PCAP {
+        } else if c == '/' && i + 1 < bn && mt_base[i + 1] == '/' {
+            while i < bn && mt_base[i] != 10 fuel TG_PCAP {
                 i = i + 1;
             }
         } else {
-            i = i + 1;
-            if i < mt_bn && mt_pair(c, mt_base[i]) {
+            if c == '"' || c == 39 {
+                k = MK_STR;
                 i = i + 1;
+                let r = 0;
+                while i < bn && r < TG_PCAP && mt_base[i] != c && mt_base[i] != 10 fuel TG_PCAP {
+                    r = r + 1;
+                    if mt_base[i] == 92 {
+                        i = i + 1;
+                    }
+                    i = i + 1;
+                }
+                i = i + 1;
+            } else if c == '@' || mt_isname(c) {
+                k = MK_NAME;
+                if c == '@' {
+                    k = MK_ATTR;
+                } else if c >= '0' && c <= '9' {
+                    k = MK_NUM;
+                }
+                i = i + 1;
+                while i < bn && mt_isname(mt_base[i]) fuel TG_PCAP {
+                    i = i + 1;
+                }
+            } else {
+                i = i + 1;
+                if i < bn && mt_pair(c, mt_base[i]) {
+                    i = i + 1;
+                }
             }
+            if i > bn {
+                i = bn;
+            }
+            mt_ts[nt] = s;
+            mt_te[nt] = i;
+            mt_tk[nt] = k;
+            nt = nt + 1;
         }
-        if i > mt_bn {
-            i = mt_bn;
-        }
-        mt_ts[mt_nt] = s;
-        mt_te[mt_nt] = i;
-        mt_tk[mt_nt] = k;
-        mt_nt = mt_nt + 1;
     }
+    mt_nt = nt;
     return 0;
 }
 
@@ -256,31 +283,39 @@ fn mt_edit(at: u64, skip: u64) -> u64 {
     return e;
 }
 
-// Edit e's first (which 1) or second text: token t of the source.
-fn mt_tok_text(e: u64, which: u64, t: u64) -> u64 {
-    let a = bufaddr(mt_base) + mt_ts[t];
-    let n = mt_te[t] - mt_ts[t];
+// Edit e's first (which 1) or second text: n bytes of source src from a.
+@pre(e < MT_EDITS && a <= TG_PCAP && n <= TG_PCAP) fn mt_text(e: u64, which: u64, src: u64, a: u64, n: u64) -> u64 {
     if which == 1 {
+        mt_s1[e] = src;
         mt_a1[e] = a;
         mt_n1[e] = n;
     } else {
+        mt_s2[e] = src;
         mt_a2[e] = a;
         mt_n2[e] = n;
     }
     return 0;
 }
 
-// Edit e's first or second text: pool item j.
-fn mt_pool_text(e: u64, which: u64, j: u64) -> u64 {
-    let a = bufaddr(mt_pool) + mt_ps[j];
-    let n = mt_pe[j] - mt_ps[j];
-    if which == 1 {
-        mt_a1[e] = a;
-        mt_n1[e] = n;
-    } else {
-        mt_a2[e] = a;
-        mt_n2[e] = n;
+// Token t of the source (a token ends at or after its start).
+@pre(e < MT_EDITS && t < MT_TOKS) fn mt_tok_text(e: u64, which: u64, t: u64) -> u64 {
+    let a = mt_ts[t];
+    let z = mt_te[t];
+    if z < a {
+        exit(5);
     }
+    mt_text(e, which, MT_SBASE, a, z - a);
+    return 0;
+}
+
+// Pool item j.
+@pre(e < MT_EDITS && j < MT_POOLN) fn mt_pool_text(e: u64, which: u64, j: u64) -> u64 {
+    let a = mt_ps[j];
+    let z = mt_pe[j];
+    if z < a {
+        exit(5);
+    }
+    mt_text(e, which, MT_SPOOL, a, z - a);
     return 0;
 }
 
@@ -300,7 +335,7 @@ fn mt_find_kind(t: u64, k: u64) -> u64 {
 // near).
 fn mt_find_stmt(t: u64) -> u64 {
     let i = t;
-    while i + 1 < mt_nt && i < t + 4096 fuel MT_TOKS {
+    while i < MT_TOKS && i + 1 < mt_nt && i < t + 4096 fuel MT_TOKS {
         if mt_tk[i] == MK_PUNCT && mt_te[i] == mt_ts[i] + 1 {
             let c = mt_base[mt_ts[i]];
             if c == ';' || c == '{' || c == '}' {
@@ -312,9 +347,12 @@ fn mt_find_stmt(t: u64) -> u64 {
     return t;
 }
 
-// One random edit.
+// One random edit. (tg_below(n) is below n, or 0 for n 0, so the masks
+// below change no value: mt_nt is at most MT_TOKS, mt_np at most
+// MT_POOLN, and the other bounds are powers of two above the draw.)
 fn mt_pick() -> u64 {
-    let t = tg_below(mt_nt);
+    let nt = mt_nt;
+    let t = tg_below(nt) & (MT_TOKS - 1);
     let kind = tg_below(12);
     if kind <= 2 {
         // A stray statement: one of the pool's, or a name or number of the
@@ -322,9 +360,9 @@ fn mt_pick() -> u64 {
         let e = mt_edit(mt_find_stmt(t), 0);
         let v = tg_below(4);
         if v <= 1 {
-            mt_pool_text(e, 1, tg_below(MT_STRAY));
+            mt_pool_text(e, 1, tg_below(MT_STRAY) & (MT_STRAY - 1));
         } else {
-            mt_tok_text(e, 1, mt_find_kind(tg_below(mt_nt), tg_below(2)));
+            mt_tok_text(e, 1, mt_find_kind(tg_below(nt) & (MT_TOKS - 1), tg_below(2)) & (MT_TOKS - 1));
             if v == 3 {
                 mt_pool_text(e, 2, 2);
             } else {
@@ -336,88 +374,123 @@ fn mt_pick() -> u64 {
     } else if kind == 4 {
         let e = mt_edit(t, 0);
         mt_tok_text(e, 1, t);
-    } else if kind == 5 && t + 1 < mt_nt {
+    } else if kind == 5 && t + 1 < nt {
         let e = mt_edit(t, 2);
         mt_tok_text(e, 1, t + 1);
         mt_tok_text(e, 2, t);
     } else if kind == 6 {
         let e = mt_edit(t, 1);
-        let o = tg_below(mt_nt);
+        let o = tg_below(nt) & (MT_TOKS - 1);
         if tg_ch(1, 2) {
-            o = mt_find_kind(o, mt_tk[t]);
+            o = mt_find_kind(o, mt_tk[t]) & (MT_TOKS - 1);
         }
         mt_tok_text(e, 1, o);
     } else if kind == 7 {
         let e = mt_edit(mt_find_kind(t, MK_NUM), 1);
-        mt_pool_text(e, 1, MT_EDGE + tg_below(MT_NEDGE));
+        mt_pool_text(e, 1, MT_EDGE + (tg_below(MT_NEDGE) & 7));
     } else if kind == 8 {
         let e = mt_edit(t, tg_below(2));
-        mt_pool_text(e, 1, tg_below(mt_np));
+        mt_pool_text(e, 1, tg_below(mt_np) & (MT_POOLN - 1));
     } else if kind == 9 {
-        let w = tg_below(40) + 1;
-        if t + w > mt_nt {
-            w = mt_nt - t;
+        // t is below nt (both 0 when nt is).
+        let w = (tg_below(40) & 63) + 1;
+        if t + w > nt {
+            w = wsub(nt, t);
         }
         mt_edit(t, w);
     } else {
-        let s = tg_below(mt_nt);
-        let w = tg_below(40);
-        if s + w >= mt_nt {
-            w = mt_nt - s - 1;
+        // A run of w + 1 tokens from s, inside the source.
+        let s = tg_below(nt) & (MT_TOKS - 1);
+        let w = tg_below(40) & 63;
+        if s + w >= nt {
+            w = wsub(wsub(nt, s), 1) & (MT_TOKS - 1);
         }
         let e = mt_edit(t, 0);
-        mt_a1[e] = bufaddr(mt_base) + mt_ts[s];
-        mt_n1[e] = mt_te[s + w] - mt_ts[s];
+        let a = mt_ts[s];
+        let z = mt_te[(s + w) & (MT_TOKS - 1)];
+        if z < a {
+            exit(5);
+        }
+        mt_text(e, 1, MT_SBASE, a, z - a);
     }
     return 0;
 }
 
-// Append n bytes at a to tg_p (dropped past its capacity).
-fn mt_raw(a: u64, n: u64) -> u64 {
-    if tg_pn + n + 2 >= TG_PCAP {
+// Append n bytes of source src from a to tg_p (dropped past its
+// capacity). The texts lie inside their source, so the masks change no
+// index: a + i is below mt_bn (at most TG_PCAP) or inside mt_pool, and
+// tg_pn + i below TG_PCAP by the check.
+fn mt_raw(src: u64, a: u64, n: u64) -> u64 {
+    let pn = tg_pn;
+    if n >= TG_PCAP || pn + n + 2 >= TG_PCAP {
         return 0;
     }
     let i = 0;
     while i < n fuel TG_PCAP {
-        tg_p[tg_pn + i] = load8(a + i);
+        let j = a + i;
+        let c = 0;
+        if src == MT_SBASE {
+            c = mt_base[j & (TG_PCAP - 1)];
+        } else {
+            c = mt_pool[j & 1023];
+        }
+        tg_p[(pn + i) & (TG_PCAP - 1)] = c;
         i = i + 1;
     }
-    tg_pn = tg_pn + n;
+    tg_pn = pn + n;
     return 0;
 }
 
-var mt_sp: [u8; 8] = " ";
+// Append one space (dropped as mt_raw drops it).
+fn mt_space() -> u64 {
+    let pn = tg_pn;
+    if pn + 3 >= TG_PCAP {
+        return 0;
+    }
+    tg_p[pn] = ' ';
+    tg_pn = pn + 1;
+    return 0;
+}
 
 // tg_p: mt_base with mt_pick's edits, each inserted text set off by spaces.
+// (Each mt_pick adds one edit, and tokens neither overlap nor end past
+// mt_bn.)
 fn mt_build() -> u64 {
     mt_ne = 0;
-    let edits = tg_below(3) + 1;
-    while mt_ne < edits fuel MT_EDITS {
+    let edits = (tg_below(3) & 3) + 1;
+    let q = 0;
+    while mt_ne < edits && q < MT_EDITS fuel MT_EDITS {
+        q = q + 1;
         mt_pick();
     }
     tg_pn = 0;
+    let nt = mt_nt;
+    let ne = mt_ne;
     let pos = 0;
     let t = 0;
     let drop = 0;
-    while t <= mt_nt fuel TG_PCAP {
+    while t <= nt fuel TG_PCAP {
         let st = mt_bn;
-        if t < mt_nt {
+        if t < nt {
             st = mt_ts[t];
         }
+        if st < pos {
+            exit(5);
+        }
         if drop == 0 {
-            mt_raw(bufaddr(mt_base) + pos, st - pos);
+            mt_raw(MT_SBASE, pos, st - pos);
         }
         let e = 0;
-        while e < mt_ne fuel MT_EDITS {
+        while e < ne fuel MT_EDITS {
             if mt_at[e] == t {
                 if mt_n1[e] != 0 {
-                    mt_raw(bufaddr(mt_sp), 1);
-                    mt_raw(mt_a1[e], mt_n1[e]);
-                    mt_raw(bufaddr(mt_sp), 1);
+                    mt_space();
+                    mt_raw(mt_s1[e], mt_a1[e], mt_n1[e]);
+                    mt_space();
                 }
                 if mt_n2[e] != 0 {
-                    mt_raw(mt_a2[e], mt_n2[e]);
-                    mt_raw(bufaddr(mt_sp), 1);
+                    mt_raw(mt_s2[e], mt_a2[e], mt_n2[e]);
+                    mt_space();
                 }
                 if mt_skip[e] > drop {
                     drop = mt_skip[e];
@@ -425,15 +498,20 @@ fn mt_build() -> u64 {
             }
             e = e + 1;
         }
-        if t == mt_nt {
+        if t >= nt {
             break;
+        }
+        let a = mt_ts[t];
+        let z = mt_te[t];
+        if z < a {
+            exit(5);
         }
         if drop > 0 {
             drop = drop - 1;
         } else {
-            mt_raw(bufaddr(mt_base) + mt_ts[t], mt_te[t] - mt_ts[t]);
+            mt_raw(MT_SBASE, a, z - a);
         }
-        pos = mt_te[t];
+        pos = z;
         t = t + 1;
     }
     return 0;
@@ -443,19 +521,21 @@ var mt_errpfx: [u8; 16] = "tl0c: error ";
 
 // 1 when DIR/p.err starts "tl0c: error " and a digit.
 fn mt_has_msg() -> u64 {
-    let b = tf_got;
-    let n = sys_read_file(tf_perr, b, TF_CAP);
+    if tf_got == 0 {
+        return 0;
+    }
+    let n = sys_read_file(tf_perr, tf_got, TF_CAP);
     if n == U64_ALL || n < 13 {
         return 0;
     }
     let i = 0;
     while i < 12 fuel 16 {
-        if load8(b + i) != mt_errpfx[i] {
+        if load8(tf_got + i) != mt_errpfx[i] {
             return 0;
         }
         i = i + 1;
     }
-    return load8(b + 12) >= '0' && load8(b + 12) <= '9';
+    return load8(tf_got + 12) >= '0' && load8(tf_got + 12) <= '9';
 }
 
 fn mt_run() -> u64 {
@@ -466,7 +546,11 @@ fn mt_run() -> u64 {
     let n = tf_num(sys_argv(4));
     tf_paths();
     let tlc = sys_argv(5);
-    let nb = argc() - 6;
+    let ac = argc();
+    if ac <= 6 {
+        exit(2);
+    }
+    let nb = ac - 6;
     let progs = 0;
     let rejected = 0;
     let compiled = 0;
@@ -474,7 +558,7 @@ fn mt_run() -> u64 {
     let nomsg = 0;
     let loaded = U64_ALL;
     let i = 0;
-    while i < n fuel 100000000 {
+    while i < n && i < 100000000 fuel 100000000 {
         let b = i % nb;
         if b != loaded {
             let p = sys_argv(6 + b);
@@ -482,27 +566,30 @@ fn mt_run() -> u64 {
             mt_tokens();
             loaded = b;
         }
-        tg_rs = seed + i;
+        // The counts stay below the fuel and seeds are small: wadd never
+        // wraps here.
+        let sd = wadd(seed, i);
+        tg_rs = sd;
         mt_build();
         if sys_write_file(tf_ptl, bufaddr(tg_p), tg_pn) != 0 {
             exit(4);
         }
-        progs = progs + 1;
+        progs = wadd(progs, 1);
         let av = tf_av2(tlc, bufaddr(tf_build0));
         let st = tf_spawn(av, tf_ptl, tf_bin[0], tf_perr, 60);
         if st == 1 {
-            rejected = rejected + 1;
+            rejected = wadd(rejected, 1);
             if mt_has_msg() == 0 {
-                nomsg = nomsg + 1;
-                tf_keep(seed + i, M_NOMSG, st);
+                nomsg = wadd(nomsg, 1);
+                tf_keep(sd, M_NOMSG, st);
             }
         } else if st == 0 {
-            compiled = compiled + 1;
+            compiled = wadd(compiled, 1);
         } else if tf_sig == 1 && st == 142 {
-            timeouts = timeouts + 1;
-            tf_keep(seed + i, M_TIMEOUTS, st);
+            timeouts = wadd(timeouts, 1);
+            tf_keep(sd, M_TIMEOUTS, st);
         } else {
-            tf_keep(seed + i, M_CSTATUS, st);
+            tf_keep(sd, M_CSTATUS, st);
         }
         i = i + 1;
     }
@@ -545,18 +632,29 @@ fn ml_put(c: u64) -> u64 {
     return 0;
 }
 
+// v in decimal, most significant digit first (p is a power of ten at most
+// v, so it stays at most 10^19).
 fn ml_num(v: u64) -> u64 {
-    if v >= 10 {
-        ml_num(v / 10);
+    let p = 1;
+    let q = 0;
+    while q < 19 && p <= 1000000000000000000 && v / p >= 10 fuel 19 {
+        q = q + 1;
+        p = p * 10;
     }
-    ml_put('0' + v % 10);
+    q = 0;
+    while q < 20 && p > 0 fuel 20 {
+        q = q + 1;
+        ml_put('0' + v / p % 10);
+        p = p / 10;
+    }
     return 0;
 }
 
 // Item k of ml_txt, its '~' spelled as the number v.
-fn ml_item(k: u64, v: u64) -> u64 {
+@pre(k < 32) fn ml_item(k: u64, v: u64) -> u64 {
     let i = ml_s[k];
-    while i < ml_e[k] fuel 1024 {
+    let e = ml_e[k];
+    while i < e && i < 1024 fuel 1024 {
         if ml_txt[i] == '~' {
             ml_num(v);
         } else {
@@ -567,7 +665,7 @@ fn ml_item(k: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn ml_rep(k: u64, n: u64) -> u64 {
+@pre(k < 32 && n <= ML_CAP) fn ml_rep(k: u64, n: u64) -> u64 {
     let v = 0;
     while v < n fuel ML_CAP {
         ml_item(k, v);
@@ -635,13 +733,19 @@ fn ml_prog(t: u64) -> u64 {
     return 0;
 }
 
-// 1 when the n bytes at b hold ml_txt's item k.
-fn ml_has(b: u64, n: u64, k: u64) -> u64 {
-    let w = ml_e[k] - ml_s[k];
+// 1 when the n bytes at b hold ml_txt's item k (at most 64 bytes; the
+// masks change no index: i + j is below n, s + j below the item's end).
+@span(b, TF_CAP) @pre(k < 32 && n < TF_CAP) fn ml_has(b: u64, n: u64, k: u64) -> u64 {
+    let s = ml_s[k];
+    let z = ml_e[k];
+    if z < s {
+        exit(5);
+    }
+    let w = z - s;
     let i = 0;
-    while i + w <= n fuel TF_CAP {
+    while i + w <= n && i < TF_CAP fuel TF_CAP {
         let j = 0;
-        while j < w && load8(b + i + j) == ml_txt[ml_s[k] + j] fuel 64 {
+        while j < w && j < 64 && load8(b + ((i + j) & (TF_CAP - 1))) == ml_txt[(s + j) & 1023] fuel 64 {
             j = j + 1;
         }
         if j == w {
@@ -657,7 +761,7 @@ fn ml_run() -> u64 {
     let i = 0;
     let k = 0;
     let st = 0;
-    while ml_txt[i] != 0 fuel 1024 {
+    while i < 1024 && k < 32 && ml_txt[i] != 0 fuel 1024 {
         if ml_txt[i] == '|' {
             ml_s[k] = st;
             ml_e[k] = i;
@@ -679,17 +783,22 @@ fn ml_run() -> u64 {
         }
         let av = tf_av2(tlc, bufaddr(tf_build0));
         let s = tf_spawn(av, tf_ptl, tf_bin[0], tf_perr, 120);
+        if tf_got == 0 {
+            exit(2);
+        }
         let n = sys_read_file(tf_perr, tf_got, TF_CAP);
-        let ok = s == 1 && tf_sig == 0 && n != U64_ALL && ml_has(tf_got, n, 14 + t);
+        let ok = 0;
+        if s == 1 && tf_sig == 0 && n != U64_ALL && n < TF_CAP {
+            ok = ml_has(tf_got, n, 14 + t);
+        }
         mt_say(5, ok == 0);
         put_num(t);
         put(' ');
         put_num(s);
         put(10);
-        bad = bad + (ok == 0);
+        bad = bad | (ok == 0);
         t = t + 1;
     }
     flush();
     return bad != 0;
 }
-@legacy;
