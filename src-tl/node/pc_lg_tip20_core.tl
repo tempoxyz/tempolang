@@ -449,6 +449,7 @@ fn tlg_tip20_core_do_transfer(x0: u64, x1: u64, x2: u64) -> u64 {
 var tlg_tip20_core_sd: u64;
 
 @span(sd, 32)
+@ensures(tlg_tip20_core_m == 0 && tlg_tip20_core_sd == 0)
 fn tlg_tip20_core_do_mint(x0: u64, x1: u64, sd: u64) -> u64 {
     let a = tlg_tip20_core_nw() + 128;
     w_from_be(a, x0, 0, 20);
