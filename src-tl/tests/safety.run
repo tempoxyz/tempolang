@@ -676,3 +676,9 @@ check0 < tests/safety/ok_insns.tl => tests/safety/ok_insns.report
 build0 < tests/safety/ok_insns_cost.tl
 check0 < tests/safety/ok_insns_cost.tl => tests/safety/ok_insns_cost.report
 build0 insns < tests/safety/ok_insns.tl => tests/safety/ok_insns.insns
+!1 build0 < tests/safety/reject_span_let_shadow.tl => tests/safety/reject_span_let_shadow.out
+!1 check0 < tests/safety/reject_span_let_shadow.tl => tests/safety/reject_span_let_shadow.report
+!1 build0 < tests/safety/reject_span_let_noform.tl => tests/safety/reject_span_let_noform.out
+!1 check0 < tests/safety/reject_span_let_noform.tl => tests/safety/reject_span_let_noform.report
+build0 < tests/safety/ok_span_let_sibling.tl
+check0 < tests/safety/ok_span_let_sibling.tl => tests/safety/ok_span_let_sibling.report
