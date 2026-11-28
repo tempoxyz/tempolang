@@ -1665,7 +1665,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 64.8% of src-tl function lines.
 
-Ratchet: legacy files <= 276 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 275 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2923,13 +2923,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/r3_dst.tl` | `d_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte d_arg; its length |
 | `src-tl/store/drivers/r3_fork.tl` | `f_argv` | the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length |
 | `src-tl/store/drivers/r3_lines.tl` | `l_argv` | the argv intrinsic: at most 76 bytes of argument i into the 80-byte l_arg; its length |
-| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_use_arg` | simdisk.tl or filedisk.tl's sd_use_arg (@legacy): program argument i, when given, is the device's path |
-| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_init` | the device's sd_init (@legacy): a fresh, zeroed device of size bytes |
-| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_write` | the device's sd_write (@legacy): n bytes of the n-byte span src at the sector-aligned off, off + n <= SBD_SIZE |
-| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_fsync` | the device's sd_fsync (@legacy) |
-| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_crash` | the device's sd_crash (@legacy): power loss on simdisk, a process crash (close and reopen) on filedisk |
-| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_read` | the device's sd_read (@legacy): n bytes at off into the n-byte span dst, off + n <= SBD_SIZE |
-| `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_batch` | the device's sd_get_batch: 4096 bytes at offs[i] into bufs[i] for i < n; every bufs[i] here is a 4096-byte page of sbd_a |
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_argv` | argv(i) into its own 40-byte sbd_arg, at most 32 bytes |
 | `src-tl/store/drivers/trie_vec.tl` | `tv_argv1` | argv: copies argument 1 into tv_arg[0..64) |
 | `src-tl/store/drivers/uring_test.tl` | `ut_open` | raw syscall: open(ut_path, O_RDONLY); ut_path is NUL-terminated within its 4096 bytes (ut_path_arg) |
@@ -2982,7 +2975,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3_sys.tl` | `r3s_huge` | raw syscall: madvise(a, n, MADV_HUGEPAGE) on the caller's n-byte span at a: a hint that changes no contents |
 | `src-tl/store/r3_sys.tl` | `r3s_populate` | raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a: faults the pages in (zero, as they were); its result is ignored |
 | `src-tl/store/r3_sys.tl` | `r3s_cpu` | raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte r3s_cs; this process's CPU time in nanoseconds |
-| `src-tl/store/simdisk.tl` | `sd_bread` | simdisk.tl's sd_read (@legacy): SD_BPAGE bytes at off into the caller's buffer p; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes |
+| `src-tl/store/simdisk.tl` | `sd_alloc` | arena_alloc halts when the arena is full, and gives n zeroed bytes |
+| `src-tl/store/simdisk.tl` | `sd_at` | sd_mem maps sd_memsz bytes once sd_init set both (sd_alloc's n-byte span, never freed); sd_mem != 0, off <= sd_memsz and k <= sd_memsz - off are checked (halts otherwise), so sd_mem + off maps k bytes |
+| `src-tl/store/simdisk.tl` | `sd_bread` | p is a raw page address from the caller's bufs word array; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_take` | read(2) of a 16-byte token into ta_tmp, bounded to the ring; a shared-page store |
@@ -3058,11 +3053,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_root.tl` | `v2r_pair` | raw syscall: socketpair(AF_UNIX, SOCK_SEQPACKET   SOCK_CLOEXEC, 0, sv) into its own 16-byte v2r_ms; the two fds into v2r_ch at 2w (the parent's end) and 2w + 1 (the worker's; w < V2R_WMAX checked); 1 when it fails |
 | `src-tl/store/v2_root.tl` | `v2r_hash` | keccak256_many over the caller arrays v2r_ks, v2r_kl and v2r_kd (V2R_CH words each, v2r_bsetup mapped them), whose first cnt <= V2R_CH entries v2r_kset filled: messages inside v2r_mg, 32-byte digests inside v2r_lref, v2r_br or the result region |
 | `src-tl/store/v2_root.tl` | `v2r_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2R_ENVB-byte v2r_envb, close; returns the bytes read |
-| `src-tl/store/v2_sim.tl` | `v2d_size` | simdisk.tl's sd_size (@legacy): the simulated device's bytes |
-| `src-tl/store/v2_sim.tl` | `v2d_read` | simdisk.tl's sd_read (@legacy) writes dst's n bytes from the device's current image; off and n are 512-byte aligned (v2.tl writes whole pages) |
-| `src-tl/store/v2_sim.tl` | `v2d_write` | simdisk.tl's sd_write (@legacy) buffers src's n bytes at off (512-byte aligned; a crash may drop, tear or reorder it) |
-| `src-tl/store/v2_sim.tl` | `v2d_sync` | simdisk.tl's sd_fsync (@legacy): every buffered write durable, in order (unless the driver set a crash or a lying fsync) |
-| `src-tl/store/v2_sim.tl` | `v2d_crashed` | simdisk.tl's sd_crashed (@legacy) |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_open_fd` | raw syscalls: open(O_RDWR   O_CLOEXEC, with O_CREAT when create is 1) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes; fstat into its own 256-byte v2wd_st (st_size at +48); close on failure |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_grow_fd` | raw syscalls: fallocate(fd, 0, 0, size), or ftruncate(fd, size) when the filesystem refuses fallocate, on the open WAL file |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_pread1` | raw syscall: pread64 of at most n bytes at off of the WAL file into the n-byte span dst |
@@ -3079,10 +3069,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_wal_file.tl` | `v2wd_exit` | raw syscall: exit_group(code), without flushing the output buffer the forking process still owns |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts (78) when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_nap` | raw syscall: nanosleep of us microseconds (below 1 s) on its own 16-byte v2wd_ts |
-| `src-tl/store/v2_wal_sim.tl` | `v2wd_dev` | simdisk.tl's sd_size (@legacy): the simulated device's bytes |
-| `src-tl/store/v2_wal_sim.tl` | `v2wd_read` | simdisk.tl's sd_read (@legacy) of n bytes at the region's offset off into dst; off and n are 512-byte aligned (v2_wal.tl reads whole sectors) and within the region |
-| `src-tl/store/v2_wal_sim.tl` | `v2wd_write` | simdisk.tl's sd_write (@legacy) buffers src's n bytes at the region's offset off (512-byte aligned; a crash may drop, tear or reorder it) |
-| `src-tl/store/v2_wal_sim.tl` | `v2wd_sync` | simdisk.tl's sd_fsync (@legacy): every buffered write durable, in order (the simulated device has one cache for the state and the WAL) |
 | `src-tl/store/v3_rt.tl` | `v3t_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
 | `src-tl/store/v3_rt.tl` | `v3t_wp` | v3t_wof0 is 0 or the 4096-byte private page v3t_wof made in v3t_init (its only assignment); halts on 0 |
 | `src-tl/store/v3_rt.tl` | `v3t_shm` | raw syscalls: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails, so the result maps n bytes shared with the processes forked after it; then madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored |

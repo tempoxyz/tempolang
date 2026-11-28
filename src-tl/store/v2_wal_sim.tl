@@ -6,7 +6,7 @@
 var v2wd_isopen: u64;
 var v2wd_ctr: u64;
 
-@trusted("simdisk.tl's sd_size (@legacy): the simulated device's bytes") fn v2wd_dev() -> u64 {
+@total fn v2wd_dev() -> u64 {
     return sd_size;
 }
 
@@ -41,23 +41,23 @@ var v2wd_ctr: u64;
     return 0;
 }
 
-@trusted("simdisk.tl's sd_read (@legacy) of n bytes at the region's offset off into dst; off and n are 512-byte aligned (v2_wal.tl reads whole sectors) and within the region") @span(dst, n) fn v2wd_read(off: u64, dst: u64, n: u64) -> u64 {
+@total @span(dst, n) fn v2wd_read(off: u64, dst: u64, n: u64) -> u64 {
     if off > v2d_resv || n > v2d_resv - off || v2d_resv > sd_size {
         return 1;
     }
-    sd_read(sd_size - v2d_resv + off, dst, n);
+    sd_read(wadd(sd_size - v2d_resv, off), dst, n);
     return 0;
 }
 
-@trusted("simdisk.tl's sd_write (@legacy) buffers src's n bytes at the region's offset off (512-byte aligned; a crash may drop, tear or reorder it)") @span(src, n) fn v2wd_write(off: u64, src: u64, n: u64) -> u64 {
+@total @span(src, n) fn v2wd_write(off: u64, src: u64, n: u64) -> u64 {
     if off > v2d_resv || n > v2d_resv - off || v2d_resv > sd_size {
         return 1;
     }
-    sd_write(sd_size - v2d_resv + off, src, n);
+    sd_write(wadd(sd_size - v2d_resv, off), src, n);
     return 0;
 }
 
-@trusted("simdisk.tl's sd_fsync (@legacy): every buffered write durable, in order (the simulated device has one cache for the state and the WAL)") fn v2wd_sync() -> u64 {
+@total fn v2wd_sync() -> u64 {
     sd_fsync();
     return 0;
 }

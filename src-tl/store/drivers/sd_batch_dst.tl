@@ -6,7 +6,7 @@
 // returns for the same offsets in that state: unsynced writes (read your
 // writes), after an fsync, and after a crash.
 //
-//   sd_batch_dst seed ops [path]
+//   sd_batch_dst seed ops
 //
 // Prints "sd_batch seed=... ops=... batches=... items=... writes=...
 // fsyncs=... crashes=... mismatches=0"; exits 1 on a mismatch.
@@ -22,40 +22,6 @@ var sbd_offs: [u8; 512];       // 64 words
 var sbd_bufs: [u8; 512];       // 64 words
 var sbd_arg: [u8; 40];
 var sbd_rng: u64;
-
-@trusted("simdisk.tl or filedisk.tl's sd_use_arg (@legacy): program argument i, when given, is the device's path") fn sbd_use_arg(i: u64) -> u64 {
-    sd_use_arg(i);
-    return 0;
-}
-
-@trusted("the device's sd_init (@legacy): a fresh, zeroed device of size bytes") fn sbd_init(size: u64, seed: u64) -> u64 {
-    sd_init(size, seed);
-    return 0;
-}
-
-@trusted("the device's sd_write (@legacy): n bytes of the n-byte span src at the sector-aligned off, off + n <= SBD_SIZE") @span(src, n) fn sbd_write(off: u64, src: u64, n: u64) -> u64 {
-    sd_write(off, src, n);
-    return 0;
-}
-
-@trusted("the device's sd_fsync (@legacy)") fn sbd_fsync() -> u64 {
-    sd_fsync();
-    return 0;
-}
-
-@trusted("the device's sd_crash (@legacy): power loss on simdisk, a process crash (close and reopen) on filedisk") fn sbd_crash() -> u64 {
-    sd_crash();
-    return 0;
-}
-
-@trusted("the device's sd_read (@legacy): n bytes at off into the n-byte span dst, off + n <= SBD_SIZE") @span(dst, n) fn sbd_read(off: u64, dst: u64, n: u64) -> u64 {
-    sd_read(off, dst, n);
-    return 0;
-}
-
-@trusted("the device's sd_get_batch: 4096 bytes at offs[i] into bufs[i] for i < n; every bufs[i] here is a 4096-byte page of sbd_a") @span(offs, n * 8, bufs, n * 8) fn sbd_batch(offs: u64, bufs: u64, n: u64) -> u64 {
-    return sd_get_batch(offs, bufs, n);
-}
 
 @trusted("argv(i) into its own 40-byte sbd_arg, at most 32 bytes") fn sbd_argv(i: u64) -> u64 {
     return argv(i, sbd_arg, 0, 32);
@@ -113,7 +79,7 @@ fn sbd_rand(m: u64) -> u64 {
         }
         i = i + 1;
     }
-    if sbd_batch(bufaddr(sbd_offs), bufaddr(sbd_bufs), n) != 0 {
+    if sd_get_batch(bufaddr(sbd_offs), bufaddr(sbd_bufs), n) != 0 {
         return 1;
     }
     let bad = 0;
@@ -123,7 +89,7 @@ fn sbd_rand(m: u64) -> u64 {
         if off > SBD_SIZE - 4096 {
             exit(70);
         }
-        sbd_read(off, bufaddr(sbd_b) + i * 4096, 4096);
+        sd_read(off, bufaddr(sbd_b) + i * 4096, 4096);
         let k = 0;
         while k < 512 fuel 513 {
             if load64(bufaddr(sbd_a) + i * 4096 + k * 8) != load64(bufaddr(sbd_b) + i * 4096 + k * 8) {
@@ -139,9 +105,8 @@ fn sbd_rand(m: u64) -> u64 {
 fn main() -> u64 {
     let seed = sbd_num(1, 1);
     let ops = sbd_num(2, 2000);
-    sbd_use_arg(3);
     sbd_rng = wadd(wmul(seed, 2654435761), 1);
-    sbd_init(SBD_SIZE, seed);
+    sd_init(SBD_SIZE, seed);
     let batches = 0;
     let items = 0;
     let writes = 0;
@@ -161,13 +126,13 @@ fn main() -> u64 {
                 store64(bufaddr(sbd_w) + k * 8, wadd(wmul(sbd_rand(4294967296), 4294967296), op));
                 k = k + 1;
             }
-            sbd_write(off, bufaddr(sbd_w), ns * 512);
+            sd_write(off, bufaddr(sbd_w), ns * 512);
             writes = wadd(writes, 1);
         } else if r < 60 {
-            sbd_fsync();
+            sd_fsync();
             fsyncs = wadd(fsyncs, 1);
         } else if r < 63 {
-            sbd_crash();
+            sd_crash();
             crashes = wadd(crashes, 1);
         } else {
             let n = 1 + (sbd_rand(SBD_MAXB) & 63);

@@ -1,27 +1,26 @@
-// simdisk.tl: a simulated block device for crash-consistency DST.
+// simdisk.tl: a simulated block device for crash-consistency DST (the
+// device of store/v2_sim.tl, store/v2_wal_sim.tl and drivers/sd_batch_dst.tl).
 //
-// The device is sd_size bytes of 512-byte sectors held in arena memory as
-// two images: sd_dur, what survives a power loss, and sd_cur, what reads
-// see (durable bytes plus every buffered write, in order). sd_write(off,
-// src, n) takes sector-aligned off and n and buffers the write in a
-// volatile cache (a pending list with a copy of the data); sd_fsync()
-// makes every buffered write durable, in order; sd_read(off, dst, n) reads
-// sd_cur (read-your-writes).
+// The device is sd_size bytes of 512-byte sectors held in one arena block
+// (sd_mem) as two images, the cache's data and a map: the durable image at
+// 0, what survives a power loss; the current image at sd_size, what reads
+// see (durable bytes plus every buffered write, in order); the pending
+// writes' data (SD_PEND_BYTES) at 2 sd_size; and one byte per sector after
+// it, 1 once a write landed there. sd_write(off, src, n) takes
+// sector-aligned off and n and buffers the write in a volatile cache (a
+// pending list with a copy of the data); sd_fsync() makes every buffered
+// write durable, in order; sd_read(off, dst, n) reads the current image
+// (read-your-writes).
 //
-// Crash points. Every sd_write and sd_fsync is one disk op (sd_ops); writes
-// and fsyncs are also counted apart (sd_writes, sd_fsyncs). Power is lost
-// at the first op that reaches one of three targets (0 = unset):
-// sd_crash_at (an op number), sd_crash_wr (a write number) or sd_crash_fs
-// (an fsync number), so a driver can aim a crash at "the 2nd fsync from
-// now" (the end of a checkpoint) as well as at a uniform op. sd_crashed is
-// then set, that op and every later write and fsync are dropped (the
-// process is dead; the caller's code keeps running but nothing reaches the
-// disk). The driver then calls sd_crash(), which applies the fault model
-// and resets sd_cur to the durable image.
+// Crash points. Every sd_write and sd_fsync is one disk op (sd_ops). Power
+// is lost at the first op that reaches sd_crash_at (an op number; 0 =
+// unset): sd_crashed is then set, that op and every later write and fsync
+// are dropped (the process is dead; the caller's code keeps running but
+// nothing reaches the disk). The driver then calls sd_crash(), which
+// applies the fault model and resets the current image to the durable one.
 //
 // Fault model (all draws from the seeded RNG sd_rng). Fault classes, the
-// index of each in the per-class counters (sd_ev: events, sd_cx: crashes
-// that exercised the class, sd_fl: this crash):
+// index of each in sd_fl (set when this crash exercised it):
 //   0 lost       a pending write never reaches the media (35%)
 //   1 applied    a pending write lands whole (35%)
 //   2 torn       a pending write lands partly (30%): half the time a
@@ -32,339 +31,322 @@
 //   4 reordered  the crash left a non-prefix outcome: a later-issued write
 //                landed (in part) while an earlier one did not land whole.
 //                Pending writes drain in a random order.
-//   5 lying      the crash hit writes that a lying fsync had acknowledged
-//                (sd_lie, a percentage of fsyncs that return success and
-//                do nothing). A canary: no store can keep its promise.
 //   6 bitrot     with sd_rot_pct per crash, 1..4 random bits flip in
 //                durable sectors that were written before (half from the
 //                64 most recently written sectors, half from all of them)
 //   7 misdir     with sd_mis_pct per crash, one pending write lands whole
 //                at a wrong, previously written sector instead of its own
-//   8 partial    with sd_partial_pct, the write the crash interrupts got
-//                a prefix of its sectors (1..n-1 of n, or its only one)
-//                to the device: they land, at their place in the drain
 //   9 scatter    the subset kind of torn write
-//  10 stale      (driver-aimed, sd_stale) a durable write of n bytes
-//                reverts to what it overwrote: a stale but once valid
-//                page or superblock at the right address (a lost acked
-//                write); needs sd_hist_on, which keeps the old contents of
-//                the last SD_HIST overwrites of up to SD_HE bytes
-//  11 sbfall     (driver-aimed) the newest superblock is reverted or
-//                damaged, so recovery would fall back to an older one
-//  12 logrot     (driver-aimed) rot in the newest acknowledged commit
-// Classes 10..12 are applied by the driver after sd_crash() through
-// sd_stale, sd_flip and sd_note; the store must detect them (or recover
-// exactly), never roll back silently.
 // Durable sectors not covered by a landed write, a flip or a misdirected
 // write never change. Bitrot and misdirected writes damage acknowledged
-// data, so a store can only detect them: sd_fl[6] | sd_fl[7] tells the
+// data, so a store can only detect them: sd_flag(6) | sd_flag(7) tells the
 // driver this crash corrupted media. sd_faults = 0 turns every fault off
 // (a clean power cycle: pending writes are lost, nothing else).
 //
 // When the pending list or its data store fills up (only possible when
-// the caller skips fsyncs or the device lies), the oldest writes are
-// written back in order, as a real cache evicts dirty blocks.
+// the caller skips fsyncs), the oldest writes are written back in order, as
+// a real cache evicts dirty blocks.
 
 const SD_SECTOR = 512;
 const SD_PEND_MAX = 2048;
 const SD_PEND_BYTES = 8388608;
-const SD_FUEL = 1073741824;
-const SD_PE = 32;
-const SD_NCLASS = 13;
+const SD_NCLASS = 10;
 const SD_RING = 64;
-const SD_HIST = 128;
-const SD_HE = 4096;
-const SD_HIST1 = 129;
+const SD_MAXSIZE = 1099511627776;
 
 var sd_size: u64;
-var sd_dur: u64;
-var sd_cur: u64;
-var sd_pend: u64;
-var sd_data: u64;
-var sd_perm: u64;
-var sd_outc: u64;
-var sd_wmap: u64;
-var sd_ring: u64;
+var sd_mem: u64;
+var sd_memsz: u64;
+var sd_p_off: [u64; SD_PEND_MAX];
+var sd_p_len: [u64; SD_PEND_MAX];
+var sd_p_dat: [u64; SD_PEND_MAX];
+var sd_perm: [u64; SD_PEND_MAX];
+var sd_outc: [u64; SD_PEND_MAX];
+var sd_ring: [u64; SD_RING];
 var sd_ring_n: u64;
-var sd_ev: u64;
-var sd_cx: u64;
-var sd_fl: u64;
-@capacity(SD_PEND_MAX, fatal) var sd_n_pend: u64;
-var sd_data_used: u64;
-var sd_rng: u64;
+var sd_fl: [u64; SD_NCLASS];
+var sd_rngw: [u8; 8];
+@range(SD_PEND_MAX) var sd_n_pend: u64;
+@range(SD_PEND_BYTES) var sd_data_used: u64;
 var sd_ops: u64;
-var sd_writes: u64;
-var sd_fsyncs: u64;
 var sd_crash_at: u64;
-var sd_crash_wr: u64;
-var sd_crash_fs: u64;
 var sd_crashed: u64;
 var sd_faults: u64;
-var sd_lie: u64;
-var sd_lied_pend: u64;
 var sd_rot_pct: u64;
 var sd_mis_pct: u64;
-var sd_partial_pct: u64;
-var sd_n_crashes: u64;
-var sd_n_lies: u64;
-// kv.tl kv_reader_on's flag (filedisk.tl refuses a reader's writes; no
-// simulated disk has a reader).
-var sd_ro: u64;
-var sd_n_lost: u64;
-var sd_n_torn: u64;
-var sd_n_garbage: u64;
 var sd_dropped: u64;
-var sd_n_applied: u64;
-var sd_hist_on: u64;
-var sd_hist: u64;
-var sd_hent: u64;
-var sd_hist_n: u64;
 
-fn sd_copy(dst: u64, src: u64, n: u64) -> u64 {
+@trusted("arena_alloc halts when the arena is full, and gives n zeroed bytes") @span(return, n) fn sd_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
+}
+
+// sd_mem[off..off + k): sd_mem maps sd_memsz bytes (sd_alloc, set once
+// with sd_memsz); halts (74) unless off + k <= sd_memsz.
+@trusted("sd_mem maps sd_memsz bytes once sd_init set both (sd_alloc's n-byte span, never freed); sd_mem != 0, off <= sd_memsz and k <= sd_memsz - off are checked (halts otherwise), so sd_mem + off maps k bytes") @span(return, k) fn sd_at(off: u64, k: u64) -> u64 {
+    if sd_mem == 0 || off > sd_memsz || k > sd_memsz - off {
+        exit(74);
+    }
+    return sd_mem + off;
+}
+
+// The durable image's bytes off..off + k (halts past the device).
+@total @span(return, k) fn sd_durp(off: u64, k: u64) -> u64 {
+    let sz = sd_size;
+    if off > sz || k > sz - off {
+        exit(74);
+        return sd_at(0, k);
+    }
+    return sd_at(off, k);
+}
+
+// The current image's bytes off..off + k (halts past the device).
+@total @span(return, k) fn sd_curp(off: u64, k: u64) -> u64 {
+    let sz = sd_size;
+    if off > sz || k > sz - off || sz > SD_MAXSIZE {
+        exit(74);
+        return sd_at(0, k);
+    }
+    return sd_at(sz + off, k);
+}
+
+// The written mark of sector s (the map after the cache's data).
+@total fn sd_wget(s: u64) -> u64 {
+    let sz = sd_size;
+    if sz > SD_MAXSIZE || s > sz {
+        exit(74);
+        return 0;
+    }
+    let p = sd_at(2 * sz + SD_PEND_BYTES + s, 1);
+    return load8(p);
+}
+
+@total fn sd_wset(s: u64) -> u64 {
+    let sz = sd_size;
+    if sz > SD_MAXSIZE || s > sz {
+        exit(74);
+        return 0;
+    }
+    let p = sd_at(2 * sz + SD_PEND_BYTES + s, 1);
+    store8(p, 1);
+    return 0;
+}
+
+// The pending data's bytes off..off + k (halts past the cache).
+@total @span(return, k) fn sd_datp(off: u64, k: u64) -> u64 {
+    let sz = sd_size;
+    if off > SD_PEND_BYTES || k > SD_PEND_BYTES - off || sz > SD_MAXSIZE {
+        exit(74);
+        return sd_at(0, k);
+    }
+    return sd_at(2 * sz + off, k);
+}
+
+@total @span(dst, n, src, n) fn sd_copy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     if ((dst | src | n) & 7) == 0 {
-        while i < n fuel SD_FUEL {
+        while i + 8 <= n && i < SD_MAXSIZE fuel SD_MAXSIZE {
             store64(dst + i, load64(src + i));
             i = i + 8;
         }
         return 0;
     }
-    while i < n fuel SD_FUEL {
+    while i < n && i < SD_MAXSIZE fuel SD_MAXSIZE {
         store8(dst + i, load8(src + i));
         i = i + 1;
     }
     return 0;
 }
 
-fn sd_zero(dst: u64, n: u64) -> u64 {
+@total @span(dst, n) fn sd_zero(dst: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel SD_FUEL {
+    while i + 8 <= n && i < SD_MAXSIZE fuel SD_MAXSIZE {
         store64(dst + i, 0);
         i = i + 8;
     }
-    return 0;
-}
-
-// filedisk.tl takes program argument i as its file; the simulated disk
-// has none.
-@total fn sd_use_arg(i: u64) -> u64 {
+    while i < n && i < SD_MAXSIZE fuel SD_MAXSIZE {
+        store8(dst + i, 0);
+        i = i + 1;
+    }
     return 0;
 }
 
 // A fresh, zeroed device of size bytes whose faults follow seed. Fault
-// settings (sd_lie, sd_rot_pct, ...) and the class counters persist.
-fn sd_init(size: u64, seed: u64) -> u64 {
-    if size % SD_SECTOR != 0 {
+// settings (sd_rot_pct, sd_mis_pct, sd_faults) persist.
+@total fn sd_init(size: u64, seed: u64) -> u64 {
+    if size % SD_SECTOR != 0 || size > SD_MAXSIZE {
         exit(71);
+        return 0;
     }
-    if sd_dur == 0 {
-        sd_dur = arena_alloc(size);
-        sd_cur = arena_alloc(size);
-        sd_wmap = arena_alloc(size / SD_SECTOR + 8);
-        sd_pend = arena_alloc(SD_PEND_MAX * SD_PE);
-        sd_perm = arena_alloc(SD_PEND_MAX * 8);
-        sd_outc = arena_alloc(SD_PEND_MAX * 8);
-        sd_data = arena_alloc(SD_PEND_BYTES);
-        sd_ring = arena_alloc(SD_RING * 8);
-        sd_ev = arena_alloc(SD_NCLASS * 8);
-        sd_cx = arena_alloc(SD_NCLASS * 8);
-        sd_fl = arena_alloc(SD_NCLASS * 8);
-        sd_rng = arena_alloc(8);
-        sd_hist = arena_alloc(SD_HIST * SD_HE);
-        sd_hent = arena_alloc(SD_HIST * 16);
+    let total = 2 * size + SD_PEND_BYTES + size / SD_SECTOR + 8;
+    if sd_mem == 0 {
+        sd_mem = sd_alloc(total);
+        sd_memsz = total;
         sd_size = size;
         sd_faults = 1;
     } else {
-        if size != sd_size {
+        if size != sd_size || total != sd_memsz {
             exit(72);
+            return 0;
         }
-        sd_zero(sd_dur, size);
-        sd_zero(sd_cur, size);
-        sd_zero(sd_wmap, size / SD_SECTOR + 8);
+        sd_zero(sd_at(0, total), total);
     }
-    kvr_seed(sd_rng, seed);
+    kvr_seed(bufaddr(sd_rngw), seed);
     sd_ring_n = 0;
-    sd_hist_n = 0;
     sd_n_pend = 0;
     sd_data_used = 0;
     sd_ops = 0;
-    sd_writes = 0;
-    sd_fsyncs = 0;
     sd_crash_at = 0;
-    sd_crash_wr = 0;
-    sd_crash_fs = 0;
     sd_crashed = 0;
-    sd_lied_pend = 0;
     return 0;
 }
 
-@total fn sd_clear_targets() -> u64 {
-    sd_crash_at = 0;
-    sd_crash_wr = 0;
-    sd_crash_fs = 0;
-    return 0;
-}
-
-// Counts a disk op of kind (0 write, 1 fsync); 1 when it must be dropped.
-fn sd_tick(kind: u64) -> u64 {
+// Counts a disk op; 1 when it must be dropped.
+@total fn sd_tick() -> u64 {
     if sd_crashed == 1 {
         return 1;
     }
-    sd_ops = sd_ops + 1;
-    let hit = 0;
-    if kind == 0 {
-        sd_writes = sd_writes + 1;
-        hit = sd_crash_wr != 0 && sd_writes >= sd_crash_wr;
-    } else {
-        sd_fsyncs = sd_fsyncs + 1;
-        hit = sd_crash_fs != 0 && sd_fsyncs >= sd_crash_fs;
-    }
-    if hit == 1 || (sd_crash_at != 0 && sd_ops >= sd_crash_at) {
+    sd_ops = wadd(sd_ops, 1);
+    if sd_crash_at != 0 && sd_ops >= sd_crash_at {
         sd_crashed = 1;
         return 1;
     }
     return 0;
 }
 
-fn sd_p_off(i: u64) -> u64 { return load64(sd_pend + i * SD_PE); }
-fn sd_p_len(i: u64) -> u64 { return load64(sd_pend + i * SD_PE + 8); }
-fn sd_p_dat(i: u64) -> u64 { return load64(sd_pend + i * SD_PE + 16); }
-fn sd_p_forced(i: u64) -> u64 { return load64(sd_pend + i * SD_PE + 24); }
-
-fn sd_event(c: u64) -> u64 {
-    store64(sd_ev + c * 8, load64(sd_ev + c * 8) + 1);
-    store64(sd_fl + c * 8, 1);
+@total @pre(c < SD_NCLASS) fn sd_event(c: u64) -> u64 {
+    sd_fl[c] = 1;
     return 0;
 }
 
-fn sd_flag(c: u64) -> u64 { return load64(sd_fl + c * 8); }
-fn sd_events(c: u64) -> u64 { return load64(sd_ev + c * 8); }
-fn sd_crashes_with(c: u64) -> u64 { return load64(sd_cx + c * 8); }
-
-// Keeps what a durable write of n bytes at off is about to overwrite.
-fn sd_hist_save(off: u64, n: u64) -> u64 {
-    let i = sd_hist_n % SD_HIST;
-    store64(sd_hent + i * 16, off);
-    store64(sd_hent + i * 16 + 8, n);
-    sd_copy(sd_hist + i * SD_HE, sd_dur + off, n);
-    sd_hist_n = sd_hist_n + 1;
-    return 0;
+// 1 when the last crash exercised fault class c.
+@total fn sd_flag(c: u64) -> u64 {
+    if c >= SD_NCLASS {
+        return 0;
+    }
+    return sd_fl[c];
 }
 
 // n bytes of src reach the durable image at off; marks them written.
-fn sd_land(off: u64, src: u64, n: u64) -> u64 {
-    if sd_hist_on == 1 && n <= SD_HE && load8(sd_wmap + off / SD_SECTOR) == 1 {
-        sd_hist_save(off, n);
+@total @span(src, n) fn sd_land(off: u64, src: u64, n: u64) -> u64 {
+    if off > SD_MAXSIZE || n > SD_MAXSIZE {
+        exit(74);
+        return 0;
     }
-    sd_copy(sd_dur + off, src, n);
+    sd_copy(sd_durp(off, n), src, n);
     let s = off / SD_SECTOR;
-    while s < (off + n) / SD_SECTOR fuel SD_FUEL {
-        store8(sd_wmap + s, 1);
-        store64(sd_ring + (sd_ring_n % SD_RING) * 8, s);
-        sd_ring_n = sd_ring_n + 1;
+    let e = (off + n) / SD_SECTOR;
+    while s < e && s < SD_MAXSIZE fuel SD_MAXSIZE {
+        sd_wset(s);
+        sd_ring[sd_ring_n % SD_RING] = s;
+        sd_ring_n = wadd(sd_ring_n, 1);
         s = s + 1;
     }
     return 0;
 }
 
+// Pending write i lands whole.
+@total @pre(i < SD_PEND_MAX) fn sd_land_p(i: u64) -> u64 {
+    let n = sd_p_len[i];
+    let d = sd_datp(sd_p_dat[i], n);
+    sd_land(sd_p_off[i], d, n);
+    return 0;
+}
+
 // Writes every pending write back to the durable image, in order.
-fn sd_writeback() -> u64 {
+@total fn sd_writeback() -> u64 {
+    let n = sd_n_pend;
     let i = 0;
-    while i < sd_n_pend fuel SD_PEND_MAX {
-        sd_land(sd_p_off(i), sd_p_dat(i), sd_p_len(i));
+    while i < n && i < SD_PEND_MAX fuel SD_PEND_MAX {
+        sd_land_p(i);
         i = i + 1;
     }
     sd_n_pend = 0;
     sd_data_used = 0;
-    sd_lied_pend = 0;
     return 0;
 }
 
-fn sd_push(off: u64, src: u64, n: u64, forced: u64) -> u64 {
-    if sd_n_pend == SD_PEND_MAX || sd_data_used + n > SD_PEND_BYTES {
+@total @span(src, n) fn sd_push(off: u64, src: u64, n: u64) -> u64 {
+    if n > SD_PEND_BYTES {
+        exit(75);
+        return 0;
+    }
+    if sd_n_pend >= SD_PEND_MAX || n > SD_PEND_BYTES - sd_data_used {
         sd_writeback();
     }
-    if sd_n_pend == SD_PEND_MAX {
+    let k = sd_n_pend;
+    let u = sd_data_used;
+    if k >= SD_PEND_MAX || n > SD_PEND_BYTES - u {
         exit(75);
+        return 0;
     }
-    let d = sd_data + sd_data_used;
-    sd_copy(d, src, n);
-    sd_data_used = sd_data_used + n;
-    let e = sd_pend + sd_n_pend * SD_PE;
-    store64(e, off);
-    store64(e + 8, n);
-    store64(e + 16, d);
-    store64(e + 24, forced);
-    sd_n_pend = sd_n_pend + 1;
+    sd_copy(sd_datp(u, n), src, n);
+    sd_p_off[k] = off;
+    sd_p_len[k] = n;
+    sd_p_dat[k] = u;
+    let nu = n + u;
+    if nu > SD_PEND_BYTES {
+        exit(75);
+        return 0;
+    }
+    sd_data_used = nu;
+    sd_n_pend = k + 1;
     return 0;
 }
 
-fn sd_write(off: u64, src: u64, n: u64) -> u64 {
-    if off % SD_SECTOR != 0 || n % SD_SECTOR != 0 || n == 0 || off + n > sd_size {
+@total @span(src, n) fn sd_write(off: u64, src: u64, n: u64) -> u64 {
+    if off % SD_SECTOR != 0 || n % SD_SECTOR != 0 || n == 0 || off > sd_size || n > sd_size - off {
         exit(73);
+        return 0;
     }
-    let was = sd_crashed;
-    if sd_tick(0) == 1 {
-        if was == 0 && sd_faults == 1 && sd_partial_pct != 0 && kvr_below(sd_rng, 100) < sd_partial_pct {
-            // Power failed during this write: a prefix of it got out.
-            let nsec = n / SD_SECTOR;
-            let k = 1;
-            if nsec > 1 {
-                k = 1 + kvr_below(sd_rng, nsec - 1);
-            }
-            sd_push(off, src, k * SD_SECTOR, 1);
-        }
+    if sd_tick() == 1 {
         // The dying process still reads what it wrote (its page cache);
         // sd_crash() resets every byte to the durable image.
-        sd_copy(sd_cur + off, src, n);
+        sd_copy(sd_curp(off, n), src, n);
         sd_dropped = 1;
         return 0;
     }
-    sd_copy(sd_cur + off, src, n);
-    sd_push(off, src, n, 0);
+    sd_copy(sd_curp(off, n), src, n);
+    sd_push(off, src, n);
     return 1;
 }
 
-fn sd_fsync() -> u64 {
-    if sd_tick(1) == 1 {
+@total fn sd_fsync() -> u64 {
+    if sd_tick() == 1 {
         return 0;
-    }
-    if sd_lie != 0 && kvr_below(sd_rng, 100) < sd_lie {
-        sd_n_lies = sd_n_lies + 1;
-        if sd_n_pend != 0 {
-            sd_lied_pend = 1;
-        }
-        return 1;
     }
     sd_writeback();
     return 1;
 }
 
-// filedisk's read hint: the simulated device has no cache to fill.
-fn sd_willneed(off: u64, n: u64) -> u64 { return 0; }
-
-fn sd_read(off: u64, dst: u64, n: u64) -> u64 {
-    if off + n > sd_size {
+@total @span(dst, n) fn sd_read(off: u64, dst: u64, n: u64) -> u64 {
+    if off > sd_size || n > sd_size - off {
         exit(74);
+        return 0;
     }
-    sd_copy(dst, sd_cur + off, n);
+    sd_copy(dst, sd_curp(off, n), n);
     return n;
 }
 
 // A random previously written sector, or sd_size / SD_SECTOR when none.
-fn sd_pick_sector() -> u64 {
+@total fn sd_pick_sector() -> u64 {
+    let rng = bufaddr(sd_rngw);
     let ns = sd_size / SD_SECTOR;
-    if sd_ring_n != 0 && kvr_below(sd_rng, 2) == 0 {
-        let m = sd_ring_n;
+    let rn = sd_ring_n;
+    if rn != 0 && kvr_next(rng) % 2 == 0 {
+        let m = rn;
         if m > SD_RING {
             m = SD_RING;
         }
-        return load64(sd_ring + ((sd_ring_n - 1 - kvr_below(sd_rng, m)) % SD_RING) * 8);
+        let back = kvr_next(rng) % m;
+        return sd_ring[wsub(wsub(rn, 1), back) % SD_RING];
+    }
+    if ns == 0 {
+        return ns;
     }
     let t = 0;
     while t < 64 fuel 65 {
-        let s = kvr_below(sd_rng, ns);
-        if load8(sd_wmap + s) == 1 {
+        let s = kvr_next(rng) % ns;
+        if sd_wget(s) == 1 {
             return s;
         }
         t = t + 1;
@@ -372,73 +354,60 @@ fn sd_pick_sector() -> u64 {
     return ns;
 }
 
-// One pending write p lands per the fault model; returns its outcome:
-// bit 0 some sector landed, bit 1 it did not land whole.
-fn sd_drain_one(p: u64, mis: u64) -> u64 {
-    let off = sd_p_off(p);
-    let ln = sd_p_len(p);
-    let dat = sd_p_dat(p);
+// Torn write p: a prefix of its sectors, then half the time a garbage
+// sector after it (3); outcome bits as sd_drain_one's.
+@total @pre(p < SD_PEND_MAX) fn sd_torn(p: u64) -> u64 {
+    let rng = bufaddr(sd_rngw);
+    let off = sd_p_off[p];
+    let ln = sd_p_len[p];
+    if ln > SD_PEND_BYTES || off > SD_MAXSIZE {
+        exit(75);
+        return 0;
+    }
     let nsec = ln / SD_SECTOR;
-    if mis == 1 {
-        // Misdirected: lands whole somewhere it was not meant to go.
-        let t = sd_pick_sector() * SD_SECTOR;
-        sd_event(7);
-        if t != off && t + ln <= sd_size {
-            sd_land(t, dat, ln);
-        }
+    if nsec == 0 {
         return 2;
     }
-    if sd_p_forced(p) == 1 {
-        sd_land(off, dat, ln);
-        return 1;
+    let k = kvr_next(rng) % nsec;
+    let kb = k * SD_SECTOR;
+    if k != 0 {
+        let d = sd_datp(sd_p_dat[p], kb);
+        sd_land(off, d, kb);
     }
-    if sd_faults == 0 {
-        sd_event(0);
-        sd_n_lost = sd_n_lost + 1;
-        return 2;
-    }
-    let r = kvr_below(sd_rng, 100);
-    if r < 35 {
-        sd_event(0);
-        sd_n_lost = sd_n_lost + 1;
-        return 2;
-    }
-    if r < 70 {
-        sd_land(off, dat, ln);
-        sd_event(1);
-        sd_n_applied = sd_n_applied + 1;
-        return 1;
-    }
-    sd_event(2);
-    sd_n_torn = sd_n_torn + 1;
-    if kvr_below(sd_rng, 2) == 0 {
-        let k = kvr_below(sd_rng, nsec);
-        if k != 0 {
-            sd_land(off, dat, k * SD_SECTOR);
+    if kvr_next(rng) % 2 == 0 {
+        let g = sd_durp(off + kb, SD_SECTOR);
+        let w = 0;
+        while w < 64 fuel 64 {
+            store64(g + 8 * w, kvr_next(rng));
+            w = w + 1;
         }
-        if kvr_below(sd_rng, 2) == 0 {
-            let g = sd_dur + off + k * SD_SECTOR;
-            let w = 0;
-            while w < SD_SECTOR fuel SD_SECTOR {
-                store64(g + w, kvr_next(sd_rng));
-                w = w + 8;
-            }
-            store8(sd_wmap + off / SD_SECTOR + k, 1);
-            sd_event(3);
-            sd_n_garbage = sd_n_garbage + 1;
-            return 3;
-        }
-        if k != 0 {
-            return 3;
-        }
-        return 2;
+        sd_wset(off / SD_SECTOR + k);
+        sd_event(3);
+        return 3;
     }
-    sd_event(9);
+    if k != 0 {
+        return 3;
+    }
+    return 2;
+}
+
+// Scattered write p: each of its sectors lands or not.
+@total @pre(p < SD_PEND_MAX) fn sd_scatter(p: u64) -> u64 {
+    let rng = bufaddr(sd_rngw);
+    let off = sd_p_off[p];
+    let dat = sd_p_dat[p];
+    let ln = sd_p_len[p];
+    if ln > SD_PEND_BYTES || off > SD_MAXSIZE || dat > SD_PEND_BYTES {
+        exit(75);
+        return 0;
+    }
+    let nsec = ln / SD_SECTOR;
     let any = 0;
     let s = 0;
-    while s < nsec fuel SD_FUEL {
-        if kvr_below(sd_rng, 2) == 0 {
-            sd_land(off + s * SD_SECTOR, dat + s * SD_SECTOR, SD_SECTOR);
+    while s < nsec && s < SD_PEND_BYTES fuel SD_PEND_BYTES {
+        if kvr_next(rng) % 2 == 0 {
+            let d = sd_datp(dat + s * SD_SECTOR, SD_SECTOR);
+            sd_land(off + s * SD_SECTOR, d, SD_SECTOR);
             any = 1;
         }
         s = s + 1;
@@ -446,189 +415,162 @@ fn sd_drain_one(p: u64, mis: u64) -> u64 {
     return any | 2;
 }
 
+// One pending write p lands per the fault model; returns its outcome:
+// bit 0 some sector landed, bit 1 it did not land whole.
+@total @pre(p < SD_PEND_MAX) fn sd_drain_one(p: u64, mis: u64) -> u64 {
+    let rng = bufaddr(sd_rngw);
+    let off = sd_p_off[p];
+    let ln = sd_p_len[p];
+    if mis == 1 {
+        // Misdirected: lands whole somewhere it was not meant to go.
+        let ps = sd_pick_sector();
+        if ps > SD_MAXSIZE / SD_SECTOR {
+            return 2;
+        }
+        let t = ps * SD_SECTOR;
+        sd_event(7);
+        if t != off && t <= sd_size && ln <= sd_size - t {
+            let d = sd_datp(sd_p_dat[p], ln);
+            sd_land(t, d, ln);
+        }
+        return 2;
+    }
+    if sd_faults == 0 {
+        sd_event(0);
+        return 2;
+    }
+    let r = kvr_next(rng) % 100;
+    if r < 35 {
+        sd_event(0);
+        return 2;
+    }
+    if r < 70 {
+        sd_land_p(p);
+        sd_event(1);
+        return 1;
+    }
+    sd_event(2);
+    if kvr_next(rng) % 2 == 0 {
+        return sd_torn(p);
+    }
+    sd_event(9);
+    return sd_scatter(p);
+}
+
+// Bitrot: 1..4 random bits flip in written durable sectors; 1 when one did.
+@total fn sd_rot() -> u64 {
+    let rng = bufaddr(sd_rngw);
+    let full = 0;
+    let f = 1 + kvr_next(rng) % 4;
+    while f > 0 fuel 5 {
+        let s = sd_pick_sector();
+        if s < sd_size / SD_SECTOR {
+            let bit = kvr_next(rng) % (SD_SECTOR * 8);
+            let a = sd_durp(s * SD_SECTOR + bit / 8, 1);
+            store8(a, (load8(a) ^ (1 << (bit % 8))) & 255);
+            sd_event(6);
+            full = 1;
+        }
+        f = f - 1;
+    }
+    return full;
+}
+
 // Power loss: applies the fault model to the pending writes, then the
-// device restarts with sd_cur equal to what is durable. Returns how many
-// writes were pending.
-fn sd_crash() -> u64 {
+// device restarts with the current image equal to what is durable. Returns
+// how many writes were pending.
+@total fn sd_crash() -> u64 {
+    let rng = bufaddr(sd_rngw);
     let n = sd_n_pend;
     let i = 0;
     while i < SD_NCLASS fuel SD_NCLASS {
-        store64(sd_fl + i * 8, 0);
+        sd_fl[i] = 0;
         i = i + 1;
     }
-    sd_n_crashes = sd_n_crashes + 1;
-    if sd_lied_pend == 1 && n != 0 {
-        sd_event(5);
-    }
-    if sd_faults == 1 {
-        i = 0;
-        while i < n fuel SD_PEND_MAX {
-            if sd_p_forced(i) == 1 {
-                sd_event(8);
-            }
-            i = i + 1;
-        }
-    }
     i = 0;
-    while i < n fuel SD_PEND_MAX {
-        store64(sd_perm + i * 8, i);
+    while i < n && i < SD_PEND_MAX fuel SD_PEND_MAX {
+        sd_perm[i] = i;
         i = i + 1;
     }
     // Fisher-Yates: the order the cache happened to drain in.
     i = n;
-    while i > 1 fuel SD_PEND_MAX {
-        let j = kvr_below(sd_rng, i);
-        let a = load64(sd_perm + (i - 1) * 8);
-        store64(sd_perm + (i - 1) * 8, load64(sd_perm + j * 8));
-        store64(sd_perm + j * 8, a);
+    while i > 1 && i <= SD_PEND_MAX fuel SD_PEND_MAX {
+        let j = kvr_next(rng) % i;
+        let a = sd_perm[i - 1];
+        sd_perm[i - 1] = sd_perm[j];
+        sd_perm[j] = a;
         i = i - 1;
     }
     let mis = n;
-    if sd_faults == 1 && n != 0 && sd_mis_pct != 0 && kvr_below(sd_rng, 100) < sd_mis_pct {
-        mis = kvr_below(sd_rng, n);
+    if sd_faults == 1 && n != 0 && sd_mis_pct != 0 && kvr_next(rng) % 100 < sd_mis_pct {
+        mis = kvr_next(rng) % n;
     }
     i = 0;
-    while i < n fuel SD_PEND_MAX {
-        let p = load64(sd_perm + i * 8);
-        store64(sd_outc + p * 8, sd_drain_one(p, p == mis));
+    while i < n && i < SD_PEND_MAX fuel SD_PEND_MAX {
+        let p = sd_perm[i];
+        if p < SD_PEND_MAX {
+            sd_outc[p] = sd_drain_one(p, p == mis);
+        }
         i = i + 1;
     }
     // Reordering: in issue order, a write landed after one that did not.
     let gap = 0;
+    let more = 1;
     i = 0;
-    while i < n fuel SD_PEND_MAX {
-        let o = load64(sd_outc + i * 8);
+    let it = 0;
+    while more == 1 && i < n && i < SD_PEND_MAX && it < SD_PEND_MAX fuel SD_PEND_MAX {
+        it = it + 1;
+        let o = sd_outc[i];
         if gap == 1 && (o & 1) == 1 {
             sd_event(4);
-            break;
+            more = 0;
+        } else {
+            if (o & 2) == 2 {
+                gap = 1;
+            }
+            i = i + 1;
         }
-        if (o & 2) == 2 {
-            gap = 1;
-        }
-        i = i + 1;
     }
     let full = mis != n;
-    if sd_faults == 1 && sd_rot_pct != 0 && kvr_below(sd_rng, 100) < sd_rot_pct {
-        let f = 1 + kvr_below(sd_rng, 4);
-        while f > 0 fuel 5 {
-            let s = sd_pick_sector();
-            if s < sd_size / SD_SECTOR {
-                let bit = kvr_below(sd_rng, SD_SECTOR * 8);
-                let a = sd_dur + s * SD_SECTOR + bit / 8;
-                store8(a, load8(a) ^ (1 << (bit % 8)));
-                sd_event(6);
-                full = 1;
-            }
-            f = f - 1;
+    if sd_faults == 1 && sd_rot_pct != 0 && kvr_next(rng) % 100 < sd_rot_pct {
+        if sd_rot() == 1 {
+            full = 1;
         }
     }
     if sd_dropped == 1 {
         full = 1;
         sd_dropped = 0;
     }
+    let sz = sd_size;
     if full == 1 {
-        sd_copy(sd_cur, sd_dur, sd_size);
+        sd_copy(sd_curp(0, sz), sd_durp(0, sz), sz);
     } else {
-        // sd_cur differed from sd_dur only where writes were pending.
+        // the current image differed from the durable one only where
+        // writes were pending
         i = 0;
-        while i < n fuel SD_PEND_MAX {
-            sd_copy(sd_cur + sd_p_off(i), sd_dur + sd_p_off(i), sd_p_len(i));
+        while i < n && i < SD_PEND_MAX fuel SD_PEND_MAX {
+            let o = sd_p_off[i];
+            let l = sd_p_len[i];
+            sd_copy(sd_curp(o, l), sd_durp(o, l), l);
             i = i + 1;
         }
     }
-    i = 0;
-    while i < SD_NCLASS fuel SD_NCLASS {
-        store64(sd_cx + i * 8, load64(sd_cx + i * 8) + load64(sd_fl + i * 8));
-        i = i + 1;
-    }
     sd_n_pend = 0;
     sd_data_used = 0;
-    sd_lied_pend = 0;
     sd_crashed = 0;
-    sd_clear_targets();
+    sd_crash_at = 0;
     return n;
 }
 
-// Counts a driver-aimed fault of class c as an event and a crash with it.
-fn sd_note(c: u64) -> u64 {
-    sd_event(c);
-    store64(sd_cx + c * 8, load64(sd_cx + c * 8) + 1);
-    return 0;
-}
-
-// Flips bit (0..7) of byte off on the device (durable and read images).
-fn sd_flip(off: u64, bit: u64) -> u64 {
-    store8(sd_dur + off, load8(sd_dur + off) ^ (1 << (bit & 7)));
-    store8(sd_cur + off, load8(sd_dur + off));
-    return 0;
-}
-
-// Between crashes (nothing pending): a random kept overwrite of exactly n
-// bytes at an offset in [lo, hi) reverts to the old contents (class 10
-// when c = 10; the caller passes its own class otherwise). 1 when one did.
-fn sd_stale(lo: u64, hi: u64, n: u64, c: u64) -> u64 {
-    let m = sd_hist_n;
-    if m > SD_HIST {
-        m = SD_HIST;
-    }
-    let cnt = 0;
-    let j = 0;
-    while j < m fuel SD_HIST1 {
-        let i = (sd_hist_n - m + j) % SD_HIST;
-        let o = load64(sd_hent + i * 16);
-        if load64(sd_hent + i * 16 + 8) == n && o >= lo && o < hi {
-            cnt = cnt + 1;
-        }
-        j = j + 1;
-    }
-    if cnt == 0 || sd_n_pend != 0 {
-        return 0;
-    }
-    // Half the time one of the 8 newest matches (likelier still live).
-    let pick = kvr_below(sd_rng, cnt);
-    if cnt > 8 && kvr_below(sd_rng, 2) == 0 {
-        pick = cnt - 1 - kvr_below(sd_rng, 8);
-    }
-    j = 0;
-    while j < m fuel SD_HIST1 {
-        let i = (sd_hist_n - m + j) % SD_HIST;
-        let o = load64(sd_hent + i * 16);
-        if load64(sd_hent + i * 16 + 8) == n && o >= lo && o < hi {
-            if pick == 0 {
-                sd_copy(sd_dur + o, sd_hist + i * SD_HE, n);
-                sd_copy(sd_cur + o, sd_hist + i * SD_HE, n);
-                store64(sd_hent + i * 16 + 8, 0);
-                sd_note(c);
-                return 1;
-            }
-            pick = pick - 1;
-        }
-        j = j + 1;
-    }
-    return 0;
-}
-
-// 1 when this crash damaged media beyond its pending writes.
-fn sd_corrupted() -> u64 {
-    return sd_flag(6) | sd_flag(7);
-}
-// The syncer of filedisk.tl's deferred checkpoint tails: none here (kv.tl
-// runs a deferred tail itself when it ends the checkpoint).
-@total fn sd_syncer_start() -> u64 { return 0; }
-@total fn sd_tail_send(sboff: u64, sb: u64, mkoff: u64, mk: u64) -> u64 { return 0; }
-@total fn sd_tail_wait() -> u64 { return 0; }
-@total fn sd_sync_send() -> u64 { return 0; }
-
-// The batched page read (store/uring.tl's ur_get_batch on a real file,
-// store/filedisk_batch.tl): SD_BPAGE bytes at offs[i] into bufs[i] for
-// each i < n (n-word arrays), each exactly what sd_read returns (sd_cur:
-// read-your-writes, the durable image after sd_crash), so the crash DSTs
-// see the same bytes a batch reads. A read past the device halts (74), as
-// sd_read does. Returns the items not read whole: 0 here. Checked
-// (@total in this @legacy file), through one @trusted read per item.
+// The batched page read (store/uring.tl's ur_get_batch on a real file):
+// SD_BPAGE bytes at offs[i] into bufs[i] for each i < n (n-word arrays),
+// each exactly what sd_read returns (the current image: read-your-writes,
+// the durable image after sd_crash), so the crash DSTs see the same bytes a
+// batch reads. A read past the device halts (74), as sd_read does. Returns
+// the items not read whole: 0 here.
 const SD_BPAGE = 4096;
 var sd_batches: u64;
-@trusted("simdisk.tl's sd_read (@legacy): SD_BPAGE bytes at off into the caller's buffer p; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes") fn sd_bread(off: u64, p: u64) -> u64 {
+@trusted("p is a raw page address from the caller's bufs word array; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes") fn sd_bread(off: u64, p: u64) -> u64 {
     sd_read(off, p, SD_BPAGE);
     return 0;
 }
@@ -645,5 +587,3 @@ var sd_batches: u64;
     }
     return 0;
 }
-
-@legacy;
