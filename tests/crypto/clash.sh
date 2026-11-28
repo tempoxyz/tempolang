@@ -21,7 +21,7 @@ printf 'fn main() -> u64 {\n    return 0;\n}\n' > "$out/main.tl"
 names() { awk 'match($0,/^(var|const|fn|struct) +[A-Za-z_][A-Za-z0-9_]*/){s=substr($0,RSTART,RLENGTH); sub(/^(var|const|fn|struct) +/,"",s); print s}' "$@"; }
 names $libs | sort -u > "$out/crypto"
 bad=0
-for f in $(find . -name '*.tl' -not -path './crypto/*' -not -path '*/drivers/*' -not -path '*/tests/*' -not -name 'crypto_stub*' -not -path './node/keccak.tl' -not -path './bench-backend*' | sort); do
+for f in $(find . -name '*.tl' -not -path './crypto/*' -not -path '*/drivers/*' -not -path '*/tests/*' -not -name 'crypto_stub*' -not -path './bench-backend*' | sort); do
   grep -q '^fn main()' "$f" && continue
   names "$f" | sort -u | comm -12 - "$out/crypto" > "$out/hit"
   if [ -s "$out/hit" ]; then

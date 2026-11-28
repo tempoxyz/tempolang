@@ -2,10 +2,8 @@
 # Builds the node drivers with stage0 and runs them over fetched vectors.
 # usage: src-tl/node/check.sh <tlc> <contiguous vector files...> [--strided <files...>]
 # (the import driver checks parent links, so it runs on contiguous ranges only)
-# Crypto comes from src-tl/crypto (keccak, secp256k1 hooks; P256/WebAuthn
-# when crypto/p256.tl is there) when that lane is in the tree, otherwise
-# node/keccak.tl and node/crypto_stub*.tl stand in; tries from src-tl/store.
-# CRYPTO_DIR / STORE_DIR point elsewhere.
+# Crypto comes from src-tl/crypto (keccak, secp256k1 hooks, P256/WebAuthn)
+# and tries from src-tl/store. CRYPTO_DIR / STORE_DIR point elsewhere.
 # Every summary line printed is a measured count; the run fails on any
 # fail, reject, accepted-mutant or sender_bad line.
 set -eu

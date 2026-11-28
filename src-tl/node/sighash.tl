@@ -184,8 +184,8 @@ fn enc_tempo_tail(s: u64) -> u64 {
 
 // Recovery hooks (secp256k1_recover, sha256, p256_verify,
 // webauthn_verify; 0 ok, 1 unavailable, 2 invalid) come from the crypto
-// lane's src-tl/crypto/hooks.tl, or from node/crypto_stub.tl and
-// node/crypto_stub_p256.tl while a primitive is missing.
+// lane's src-tl/crypto/hooks.tl (node/crypto_stub_p256.tl while P256 is
+// missing).
 
 // derive_p256_address: keccak256(x || y)[12..].
 @span(x32, 32, y32, 32, out20, 20) fn p256_address(x32: u64, y32: u64, out20: u64) -> u64 {

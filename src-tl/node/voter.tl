@@ -215,13 +215,7 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 // one-line forwarders below, and the raw memory it reads through the
 // accessors after them.
 
-@trusted("node/import.tl's imp_advance (@legacy, not checked yet)") fn vtx_advance0() -> u64 {
-    imp_advance(0);
-    return 0;
-}
 @total fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
-@trusted("node/import.tl's imp_header_alone (@legacy, not checked yet)") fn vtx_imp_header_alone(hdr: u64) -> u64 { return imp_header_alone(hdr); }
-@trusted("node/import.tl's imp_header_parent (@legacy, not checked yet)") fn vtx_imp_header_parent(hdr: u64) -> u64 { return imp_header_parent(hdr); }
 @trusted("node/import.tl's imp_body (@legacy, not checked yet)") fn vtx_imp_body(blk: u64) -> u64 { return imp_body(blk); }
 @trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vtx_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
 @trusted("node/propose.tl's rcw_state (@legacy, not checked yet)") fn vtx_rcw_state(s: u64) -> u64 { return rcw_state(s); }
@@ -552,7 +546,7 @@ fn vt_rewind_rec() -> u64 {
         imp_have_parent = 0;
         return 0;
     }
-    vtx_advance0();
+    imp_advance(0);
     vt_ad_save();
     return 0;
 }
@@ -608,12 +602,12 @@ fn vt_ctx_ok() -> u64 {
     if check_ctx == 1 && vt_ctx_ok() == 0 {
         return E_EXTRA;
     }
-    e = vtx_imp_header_alone(hdr);
+    e = imp_header_alone(hdr);
     if e != 0 {
         return e;
     }
     if imp_have_parent == 1 {
-        e = vtx_imp_header_parent(hdr);
+        e = imp_header_parent(hdr);
         if e != 0 {
             return e;
         }
@@ -629,7 +623,7 @@ fn vt_ctx_ok() -> u64 {
     if e != 0 {
         return e;
     }
-    vtx_advance0();
+    imp_advance(0);
     vt_ad_save();
     imp_st_mark(ST_COMMIT);
     return 0;
@@ -828,7 +822,7 @@ var vt_ad_bu: [u64; VT_ADN];
 var vt_ad_next: u64;
 var vt_n_adhit: u64;             // vt_parent_at calls that decoded nothing
 
-// After vtx_advance0: keeps the parent record it set.
+// After imp_advance(0): keeps the parent record it set.
 fn vt_ad_save() -> u64 {
     let i = vt_ad_next % VT_ADN;
     vt_ad_next = wadd(vt_ad_next, 1);
@@ -847,7 +841,7 @@ fn vt_ad_save() -> u64 {
 }
 
 // The parent record of the block with hash d32 made current as
-// vtx_advance0 would after decoding it: 1, else 0 (not kept).
+// imp_advance(0) would after decoding it: 1, else 0 (not kept).
 @span(d32, 32) fn vt_ad_take(d32: u64) -> u64 {
     let i = 0;
     while i < VT_ADN fuel VT_ADN {
@@ -904,7 +898,7 @@ fn vt_ad_save() -> u64 {
     if e != 0 {
         return e;
     }
-    vtx_advance0();
+    imp_advance(0);
     vt_ad_save();
     return 0;
 }
@@ -1158,7 +1152,7 @@ fn vt_prune() -> u64 {
     vt_have_tip = 1;
     vtx_state_commit();
     ovl_head(bufaddr(vt_tip));
-    vtx_advance0();
+    imp_advance(0);
     return 0;
 }
 

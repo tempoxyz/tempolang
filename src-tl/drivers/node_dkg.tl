@@ -76,6 +76,12 @@ fn nd_kv(k: u64, v: u64) -> u64 {
     return 0;
 }
 
+// node/dkg.tl reads state through exec/tempo.tl's tp_if_sload, which this
+// build does not link.
+@trusted("the test driver's stand-in for exec/tempo.tl's tp_if_sload: this file's state_sload over the vector's slot table") fn tp_if_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    return state_sload(addr20, slot32, out32);
+}
+
 fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     let i = 0;
     while i < nd_ns fuel ND_MAXS {

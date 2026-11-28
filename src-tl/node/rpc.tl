@@ -93,7 +93,7 @@ var rpc_n_blocks: u64;
     rs_tx_idx = nd_mmap(rs_txht * 8);
     rs_tmp = nd_alloc(256);
     rs_bloom = nd_alloc(256);
-    imp_kept = nd_mmap(IMP_MAX_TX * 32);
+    imp_kept = nd_mmap(IMP_KEPT_REC);
     imp_kept_logs = nd_mmap(IMP_KEPT_CAP);
     imp_keep = 1;
     rj_init();

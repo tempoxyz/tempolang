@@ -596,9 +596,9 @@ fn pp_attach(p: Posted) -> Attached {
         }
         if de == 0 {
             let hdr = fld(0, 0);
-            let e = vtx_imp_header_alone(hdr);
+            let e = imp_header_alone(hdr);
             if e == 0 && imp_have_parent == 1 {
-                e = vtx_imp_header_parent(hdr);
+                e = imp_header_parent(hdr);
             }
             if e == 0 && vt_find(bufaddr(imp_hash)) >= VT_N && pp_st_rename(dq, bufaddr(imp_hash)) == 1 {
                 mem_copy(out, bufaddr(imp_hash), 32);

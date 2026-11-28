@@ -87,29 +87,27 @@ var dkg_np_at: u64;      // offset of their first key
 var dkg_full: u64;
 var dkg_full_at: u64;
 // The expected outcome.
-var dkg_exp_n: u64;      // next players (keys at dkg_keys)
+@capacity(DKG_MAXV, drop) var dkg_exp_n: u64;      // next players (keys at dkg_keys)
 var dkg_exp_full: u64;
 var dkg_next_full: u64;  // next_network_identity_rotation_epoch
 var dkg_active: u64;     // getActiveValidators length
 
 var dkg_inited: u64;
-var dkg_a: u64;          // 0xcccccccc00..01
-var dkg_b: u64;          // scratch words dkg_b + 32 k, k < 16
-var dkg_vbase: u64;      // keccak(pad(1))
-var dkg_ibase: u64;      // keccak(pad(6))
-var dkg_keys: u64;       // expected keys, 32 bytes each
-var dkg_pk: u64;         // a record's public key
-var dkg_in: u64;         // its ingress
+var dkg_a: [u8; 32];             // 0xcccccccc00..01
+var dkg_b: [u8; 224];            // scratch words dkg_w(k), k <= 6
+var dkg_vbase: [u8; 32];         // keccak(pad(1))
+var dkg_ibase: [u8; 32];         // keccak(pad(6))
+var dkg_keys: [u8; 131104];      // expected keys, 32 bytes each (DKG_MAXV + 1)
+var dkg_pk: [u8; 32];            // a record's public key
+var dkg_in: [u8; 4128];          // its ingress (DKG_STRCAP + 32)
 var dkg_inl: u64;
-var dkg_eg: u64;         // its egress
+var dkg_eg: [u8; 4128];          // its egress
 var dkg_egl: u64;
 var dkg_sl: u64;         // dkg_load_str: length
 var dkg_n: u64;          // dkg_num: the number read
 var dkg_gn: u64;         // dkg_groups: groups read
 var dkg_g4: u64;         // dkg_groups: ended with an embedded IPv4
-var dkg_buf: u64;        // decoder: extra data
-var dkg_cp: u64;         // decoder: position
-var dkg_ce: u64;         // decoder: end
+var dkg_cp: u64;         // decoder: position in the extra data
 var dkg_cerr: u64;       // decoder: 1 after an error
 var dkg_set_at: u64;     // dkg_set: offset of the first key
 
@@ -118,36 +116,33 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
         return 0;
     }
     dkg_inited = 1;
-    dkg_a = arena_alloc(32);
-    store8(dkg_a, 204);
-    store8(dkg_a + 1, 204);
-    store8(dkg_a + 2, 204);
-    store8(dkg_a + 3, 204);
-    store8(dkg_a + 19, 1);
-    dkg_b = arena_alloc(32 * 16);
-    dkg_vbase = arena_alloc(32);
-    dkg_ibase = arena_alloc(32);
+    dkg_a[0] = 204;
+    dkg_a[1] = 204;
+    dkg_a[2] = 204;
+    dkg_a[3] = 204;
+    dkg_a[19] = 1;
     dkg_u64_32(dkg_w(0), 1);
-    keccak256(dkg_w(0), 32, dkg_vbase);
+    keccak256(dkg_w(0), 32, bufaddr(dkg_vbase));
     dkg_u64_32(dkg_w(0), 6);
-    keccak256(dkg_w(0), 32, dkg_ibase);
-    dkg_keys = arena_alloc(32 * DKG_MAXV + 32);
-    dkg_pk = arena_alloc(32);
-    dkg_in = arena_alloc(DKG_STRCAP + 32);
-    dkg_eg = arena_alloc(DKG_STRCAP + 32);
+    keccak256(dkg_w(0), 32, bufaddr(dkg_ibase));
     bls_init();
     curve_init();
     ed_setup();
     return 0;
 }
 
-@total @pre(k <= 6) fn dkg_w(k: u64) -> u64 {
-    return dkg_b + 32 * k;
+@total @pre(k <= 6) @span(return, 32) fn dkg_w(k: u64) -> u64 {
+    return bufaddr(dkg_b) + 32 * k;
+}
+
+// Expected key k (k <= DKG_MAXV).
+@total @pre(k <= DKG_MAXV) @span(return, 32) fn dkg_key(k: u64) -> u64 {
+    return bufaddr(dkg_keys) + 32 * k;
 }
 
 // ---- words ---------------------------------------------------------------
 
-fn dkg_u64_32(out32: u64, v: u64) -> u64 {
+@span(out32, 32) fn dkg_u64_32(out32: u64, v: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         store8(out32 + i, 0);
@@ -162,7 +157,7 @@ fn dkg_u64_32(out32: u64, v: u64) -> u64 {
 }
 
 // out32 = base32 + k (mod 2^256), big-endian; out32 may be base32.
-fn dkg_add(out32: u64, base32: u64, k: u64) -> u64 {
+@span(out32, 32, base32, 32) fn dkg_add(out32: u64, base32: u64, k: u64) -> u64 {
     let c = k;
     let i = 0;
     while i < 32 fuel 32 {
@@ -205,66 +200,74 @@ fn dkg_add(out32: u64, base32: u64, k: u64) -> u64 {
 // ---- state ---------------------------------------------------------------
 
 // ValidatorConfigV2 slot s32 into out32: 0, or DKG_UNAVAILABLE.
-fn dkg_sload(s32: u64, out32: u64) -> u64 {
-    if state_sload(dkg_a, s32, out32) != IF_OK {
+// exec/tempo.tl's tp_if_sload: the node state interface's state_sload,
+// @trusted while the state backends are @legacy.
+@span(s32, 32, out32, 32) fn dkg_sload(s32: u64, out32: u64) -> u64 {
+    if tp_if_sload(bufaddr(dkg_a), s32, out32) != IF_OK {
         return DKG_UNAVAILABLE;
     }
     return 0;
 }
 
 // std's String::from_utf8: 1 when p[0..l] is valid UTF-8.
-fn dkg_utf8(p: u64, l: u64) -> u64 {
+@span(p, l) @pre(l <= DKG_STRCAP) fn dkg_utf8(p: u64, l: u64) -> u64 {
     let i = 0;
-    while i < l fuel 16777216 {
+    let steps = 0;
+    while i < l && steps < 4096 fuel 4096 {
+        steps = steps + 1;
         let c = load8(p + i);
         if c < 128 {
             i = i + 1;
-            continue;
-        }
-        let n = 0;
-        let v = 0;
-        let lo = 0;
-        if c >= 194 && c <= 223 {
-            n = 1;
-            v = c & 31;
-            lo = 128;
-        } else if c >= 224 && c <= 239 {
-            n = 2;
-            v = c & 15;
-            lo = 2048;
-        } else if c >= 240 && c <= 244 {
-            n = 3;
-            v = c & 7;
-            lo = 65536;
         } else {
-            return 0;
-        }
-        if i + n >= l {
-            return 0;
-        }
-        let k = 1;
-        while k <= n fuel 3 {
-            let d = load8(p + i + k);
-            if (d & 192) != 128 {
+            let n = 0;
+            let v = 0;
+            let lo = 0;
+            if c >= 194 && c <= 223 {
+                n = 1;
+                v = c & 31;
+                lo = 128;
+            } else if c >= 224 && c <= 239 {
+                n = 2;
+                v = c & 15;
+                lo = 2048;
+            } else if c >= 240 && c <= 244 {
+                n = 3;
+                v = c & 7;
+                lo = 65536;
+            } else {
                 return 0;
             }
-            v = (v << 6) | (d & 63);
-            k = k + 1;
+            if i + n >= l {
+                return 0;
+            }
+            let k = 1;
+            while k <= n fuel 3 {
+                let q = i + k;
+                if q >= l {
+                    return 0;
+                }
+                let d = load8(p + q);
+                if (d & 192) != 128 {
+                    return 0;
+                }
+                v = (v << 6) | (d & 63);
+                k = k + 1;
+            }
+            if v < lo || v > 1114111 {
+                return 0;
+            }
+            if v >= 55296 && v <= 57343 {
+                return 0;
+            }
+            i = i + n + 1;
         }
-        if v < lo || v > 1114111 {
-            return 0;
-        }
-        if v >= 55296 && v <= 57343 {
-            return 0;
-        }
-        i = i + n + 1;
     }
     return 1;
 }
 
 // The Solidity string at slot s32 into dst (dkg_sl its length): 0,
 // DKG_REJECT (a state error, dkg_reason set) or DKG_UNAVAILABLE.
-fn dkg_load_str(s32: u64, dst: u64) -> u64 {
+@span(s32, 32, dst, 4128) fn dkg_load_str(s32: u64, dst: u64) -> u64 {
     let v = dkg_w(4);
     let r = dkg_sload(s32, v);
     if r != 0 {
@@ -297,19 +300,19 @@ fn dkg_load_str(s32: u64, dst: u64) -> u64 {
         let ds = dkg_w(5);
         let ck = dkg_w(6);
         keccak256(s32, 32, ds);
-        let i = 0;
-        while i * 32 < l fuel 129 {
-            dkg_add(ck, ds, i);
+        let off = 0;
+        while off < l && off < DKG_STRCAP fuel 129 {
+            dkg_add(ck, ds, off / 32);
             r = dkg_sload(ck, v);
             if r != 0 {
                 return r;
             }
-            let c = l - i * 32;
+            let c = l - off;
             if c > 32 {
                 c = 32;
             }
-            hd_copy(dst + i * 32, v, c);
-            i = i + 1;
+            hd_copy(dst + off, v, c);
+            off = off + 32;
         }
     }
     if dkg_utf8(dst, l) == 0 {
@@ -341,10 +344,11 @@ fn dkg_load_str(s32: u64, dst: u64) -> u64 {
 // whose largest value is maxv, at p[i..l]: the index past it (dkg_n the
 // value), or DKG_FAIL. It takes every digit there is: a digit past
 // max_digits or an overflow fails the whole number.
-fn dkg_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, zero_ok: u64, maxv: u64) -> u64 {
+@span(p, l) @pre(l <= DKG_STRCAP && radix >= 2 && radix <= 16 && maxv <= 4294967295) fn dkg_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, zero_ok: u64, maxv: u64) -> u64 {
     let st = i;
+    let nd = 0;
     let v = 0;
-    while i < l fuel 16777216 {
+    while i < l fuel 4096 {
         let d = dkg_digit(load8(p + i), radix);
         if d >= radix {
             break;
@@ -354,15 +358,18 @@ fn dkg_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, zero_ok: u64, maxv: u6
             return DKG_FAIL;
         }
         i = i + 1;
-        if maxd != 0 && i - st > maxd {
+        nd = nd + 1;
+        if maxd != 0 && nd > maxd {
             return DKG_FAIL;
         }
     }
-    if i == st {
+    if nd == 0 {
         return DKG_FAIL;
     }
-    if zero_ok == 0 && load8(p + st) == 48 && i - st > 1 {
-        return DKG_FAIL;
+    if zero_ok == 0 && nd > 1 && st < l {
+        if load8(p + st) == 48 {
+            return DKG_FAIL;
+        }
     }
     dkg_n = v;
     return i;
@@ -370,7 +377,7 @@ fn dkg_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, zero_ok: u64, maxv: u6
 
 // read_ipv4_addr at p[i..l]: four decimal octets (at most three digits, no
 // leading zero), dot separated.
-@span(p, l) fn dkg_v4(p: u64, i: u64, l: u64) -> u64 {
+@span(p, l) @pre(l <= DKG_STRCAP) fn dkg_v4(p: u64, i: u64, l: u64) -> u64 {
     let g = 0;
     while g < 4 fuel 4 {
         if g > 0 {
@@ -394,7 +401,7 @@ fn dkg_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, zero_ok: u64, maxv: u6
 // read_ipv6_addr's read_groups at p[i..l] with room for limit groups: the
 // index past them, dkg_gn groups read, dkg_g4 = 1 when an embedded IPv4
 // (two groups, tried while at least two are left) ended them.
-@span(p, l) @pre(limit <= 8) fn dkg_groups(p: u64, i: u64, l: u64, limit: u64) -> u64 {
+@span(p, l) @pre(limit <= 8 && l <= DKG_STRCAP) fn dkg_groups(p: u64, i: u64, l: u64, limit: u64) -> u64 {
     dkg_g4 = 0;
     let n = 0;
     while n < limit fuel 8 {
@@ -433,7 +440,7 @@ fn dkg_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, zero_ok: u64, maxv: u6
     return i;
 }
 
-fn dkg_v6(p: u64, i: u64, l: u64) -> u64 {
+@span(p, l) @pre(l <= DKG_STRCAP) fn dkg_v6(p: u64, i: u64, l: u64) -> u64 {
     i = dkg_groups(p, i, l, 8);
     let head = dkg_gn;
     if head == 8 {
@@ -442,17 +449,21 @@ fn dkg_v6(p: u64, i: u64, l: u64) -> u64 {
     if dkg_g4 == 1 {
         return DKG_FAIL;
     }
-    if i + 2 > l {
+    if i >= l || l - i < 2 {
         return DKG_FAIL;
     }
-    if load8(p + i) != 58 || load8(p + i + 1) != 58 {
+    let j = i + 1;
+    if j >= l {
+        return DKG_FAIL;
+    }
+    if load8(p + i) != 58 || load8(p + j) != 58 {
         return DKG_FAIL;
     }
     return dkg_groups(p, i + 2, l, 7 - head);
 }
 
 // IpAddr::from_str: 1 when p[0..l] is an IPv4 or IPv6 address.
-fn dkg_ip_ok(p: u64, l: u64) -> u64 {
+@span(p, l) @pre(l <= DKG_STRCAP) fn dkg_ip_ok(p: u64, l: u64) -> u64 {
     let k = dkg_v4(p, 0, l);
     if k != DKG_FAIL {
         return k == l;
@@ -465,7 +476,7 @@ fn dkg_ip_ok(p: u64, l: u64) -> u64 {
 }
 
 // ':' then a u16 port (any number of digits, leading zeros allowed).
-@span(p, l) fn dkg_port(p: u64, i: u64, l: u64) -> u64 {
+@span(p, l) @pre(l <= DKG_STRCAP) fn dkg_port(p: u64, i: u64, l: u64) -> u64 {
     if i >= l {
         return DKG_FAIL;
     }
@@ -477,7 +488,7 @@ fn dkg_ip_ok(p: u64, l: u64) -> u64 {
 
 // SocketAddr::from_str: 1 when p[0..l] is <ipv4>:<port> or
 // [<ipv6>[%<u32 scope id>]]:<port>.
-@span(p, l) fn dkg_sock_ok(p: u64, l: u64) -> u64 {
+@span(p, l) @pre(l <= DKG_STRCAP) fn dkg_sock_ok(p: u64, l: u64) -> u64 {
     let k = dkg_v4(p, 0, l);
     if k != DKG_FAIL {
         k = dkg_port(p, k, l);
@@ -560,37 +571,39 @@ fn dkg_config(number: u64) -> u64 {
     let b = dkg_w(2);
     let i = 0;
     while i < cnt fuel DKG_MAXV {
-        dkg_add(s, dkg_ibase, i / 4);
+        dkg_add(s, bufaddr(dkg_ibase), i / 4);
         r = dkg_sload(s, v);
         if r != 0 {
             return r;
         }
-        let idx1 = np_be(v + 24 - 8 * (i % 4), 8);
+        let idx1 = np_be(v + (24 - 8 * (i % 4)), 8);
         if idx1 == 0 || idx1 > 4294967296 {
             dkg_reason = DKG_R_STATE;
             return DKG_REJECT;
         }
-        dkg_add(b, dkg_vbase, 6 * (idx1 - 1));
-        r = dkg_sload(b, dkg_pk);
+        dkg_add(b, bufaddr(dkg_vbase), 6 * (idx1 - 1));
+        r = dkg_sload(b, bufaddr(dkg_pk));
         if r != 0 {
             return r;
         }
         dkg_add(s, b, 2);
-        r = dkg_load_str(s, dkg_in);
+        r = dkg_load_str(s, bufaddr(dkg_in));
         if r != 0 {
             return r;
         }
         dkg_inl = dkg_sl;
         dkg_add(s, b, 3);
-        r = dkg_load_str(s, dkg_eg);
+        r = dkg_load_str(s, bufaddr(dkg_eg));
         if r != 0 {
             return r;
         }
         dkg_egl = dkg_sl;
-        if dkg_sock_ok(dkg_in, dkg_inl) == 1 && dkg_ip_ok(dkg_eg, dkg_egl) == 1 {
-            if ed_decode(ED_PA, dkg_pk) == 1 {
-                hd_copy(dkg_keys + 32 * dkg_exp_n, dkg_pk, 32);
-                dkg_exp_n = dkg_exp_n + 1;
+        if dkg_inl <= DKG_STRCAP && dkg_egl <= DKG_STRCAP {
+            if dkg_sock_ok(bufaddr(dkg_in), dkg_inl) == 1 && dkg_ip_ok(bufaddr(dkg_eg), dkg_egl) == 1 {
+                if ed_decode(ED_PA, bufaddr(dkg_pk)) == 1 && dkg_exp_n < DKG_MAXV {
+                    hd_copy(dkg_key(dkg_exp_n), bufaddr(dkg_pk), 32);
+                    dkg_exp_n = dkg_exp_n + 1;
+                }
             }
         }
         i = i + 1;
@@ -614,31 +627,31 @@ fn dkg_config(number: u64) -> u64 {
 fn dkg_sort() -> u64 {
     let t = dkg_w(3);
     let i = 1;
-    while i < dkg_exp_n fuel DKG_MAXV {
-        hd_copy(t, dkg_keys + 32 * i, 32);
+    while i < dkg_exp_n && i < DKG_MAXV fuel DKG_MAXV {
+        hd_copy(t, dkg_key(i), 32);
         let j = i;
         while j > 0 fuel DKG_MAXV {
-            if dkg_cmp(dkg_keys + 32 * (j - 1), t) != 2 {
+            if dkg_cmp(dkg_key(j - 1), t) != 2 {
                 break;
             }
-            hd_copy(dkg_keys + 32 * j, dkg_keys + 32 * (j - 1), 32);
+            hd_copy(dkg_key(j), dkg_key(j - 1), 32);
             j = j - 1;
         }
-        hd_copy(dkg_keys + 32 * j, t, 32);
+        hd_copy(dkg_key(j), t, 32);
         i = i + 1;
     }
     let n = 0;
     i = 0;
-    while i < dkg_exp_n fuel DKG_MAXV {
+    while i < dkg_exp_n && i < DKG_MAXV fuel DKG_MAXV {
         let keep = 1;
-        if n > 0 {
-            if dkg_cmp(dkg_keys + 32 * (n - 1), dkg_keys + 32 * i) == 1 {
+        if n > 0 && n <= i {
+            if dkg_cmp(dkg_key(n - 1), dkg_key(i)) == 1 {
                 keep = 0;
             }
         }
-        if keep == 1 {
+        if keep == 1 && n <= i {
             if n != i {
-                hd_copy(dkg_keys + 32 * n, dkg_keys + 32 * i, 32);
+                hd_copy(dkg_key(n), dkg_key(i), 32);
             }
             n = n + 1;
         }
@@ -659,29 +672,30 @@ fn dkg_sort() -> u64 {
     return n;
 }
 
-// commonware UInt<u{bits}> (canonical LEB128) at dkg_cp.
-fn dkg_uint(bits: u64) -> u64 {
+// commonware UInt<u{bits}> (canonical LEB128) at b[dkg_cp..n].
+@span(b, n) @pre(bits <= 64) fn dkg_uint(b: u64, n: u64, bits: u64) -> u64 {
     let v = 0;
     let sh = 0;
-    while 1 fuel 10 {
-        if dkg_cp >= dkg_ce {
+    while sh < bits fuel 10 {
+        let cp = dkg_cp;
+        if cp >= n {
             dkg_cerr = 1;
             return 0;
         }
-        let b = load8(dkg_buf + dkg_cp);
-        dkg_cp = dkg_cp + 1;
-        if sh > 0 && b == 0 {
+        let x = load8(b + cp);
+        dkg_cp = cp + 1;
+        if sh > 0 && x == 0 {
             dkg_cerr = 1;
             return 0;
         }
         if bits - sh <= 7 {
-            if dkg_bitlen(b) > bits - sh {
+            if dkg_bitlen(x) > bits - sh {
                 dkg_cerr = 1;
                 return 0;
             }
         }
-        v = v | ((b & 127) << sh);
-        if (b & 128) == 0 {
+        v = v | ((x & 127) << sh);
+        if (x & 128) == 0 {
             return v;
         }
         sh = sh + 7;
@@ -691,7 +705,7 @@ fn dkg_uint(bits: u64) -> u64 {
 }
 
 // Raw fe slot d from the 48 big-endian bytes at a.
-@slots(fe, d)
+@slots(fe, d) @span(a, 48)
 fn dkg_rawload(d: u64, a: u64) -> u64 {
     fp_zero_raw(d);
     let i = 0;
@@ -706,7 +720,7 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
 
 // G2::read: 1 when the 96 bytes at a are a compressed point of G2 other
 // than infinity (blst_p2_uncompress, then is_inf and in_g2).
-fn dkg_g2(a: u64) -> u64 {
+@span(a, 96) fn dkg_g2(a: u64) -> u64 {
     dkg_rawload(DKG_RAW, a);
     dkg_rawload(DKG_RAW + 1, a + 48);
     if g2_decompress(DKG_AFF, DKG_RAW) != 1 {
@@ -716,128 +730,146 @@ fn dkg_g2(a: u64) -> u64 {
     return g2_in_subgroup(DKG_PJ);
 }
 
-// ordered::Set<ed25519::PublicKey> with a length in minlen..=65535: its
-// length (first key at dkg_set_at).
-fn dkg_set(minlen: u64) -> u64 {
-    let n = dkg_uint(32);
+// ordered::Set<ed25519::PublicKey> with a length in minlen..=65535 at
+// b[dkg_cp..n]: its length (first key at dkg_set_at).
+@span(b, n) fn dkg_set(b: u64, n: u64, minlen: u64) -> u64 {
+    let c = dkg_uint(b, n, 32);
     if dkg_cerr != 0 {
         return 0;
     }
-    if n < minlen || n > DKG_MAXP {
+    if c < minlen || c > DKG_MAXP {
         dkg_cerr = 1;
         return 0;
     }
-    if dkg_ce - dkg_cp < 32 * n {
+    let cp = dkg_cp;
+    if cp > n || c > (n - cp) / 32 {
         dkg_cerr = 1;
         return 0;
     }
-    dkg_set_at = dkg_cp;
+    dkg_set_at = cp;
     let i = 0;
-    while i < n fuel 65535 {
-        let k = dkg_buf + dkg_cp + 32 * i;
-        if ed_decode(ED_PA, k) == 0 {
+    while i < c fuel 65535 {
+        let off = cp + 32 * i;
+        if off >= n || n - off < 32 {
+            dkg_cerr = 1;
+            return 0;
+        }
+        if ed_decode(ED_PA, b + off) == 0 {
             dkg_cerr = 1;
             return 0;
         }
         if i > 0 {
-            if dkg_cmp(k - 32, k) != 0 {
+            let pk = cp + 32 * (i - 1);
+            if pk >= n || n - pk < 32 {
+                dkg_cerr = 1;
+                return 0;
+            }
+            if dkg_cmp(b + pk, b + off) != 0 {
                 dkg_cerr = 1;
                 return 0;
             }
         }
         i = i + 1;
     }
-    dkg_cp = dkg_cp + 32 * n;
-    return n;
+    dkg_cp = cp + 32 * c;
+    return c;
 }
 
 // OnchainDkgOutcome::decode of extra[0..len]: 0, or 1 on any error.
-fn dkg_decode(extra: u64, len: u64) -> u64 {
+@span(extra, len) fn dkg_decode(extra: u64, len: u64) -> u64 {
     dkg_init();
-    dkg_buf = extra;
     dkg_cp = 0;
-    dkg_ce = len;
     dkg_cerr = 0;
     dkg_epoch = 0;
     dkg_np = 0;
     dkg_full = 0;
-    let e = dkg_uint(64);
+    let e = dkg_uint(extra, len, 64);
     if dkg_cerr != 0 {
         return 1;
     }
     dkg_epoch = e;
     dkg_ep_len = dkg_cp;
     // Output: summary, then the Sharing (mode, total, poly).
-    if dkg_ce - dkg_cp < 32 + 1 + 4 {
+    let cp = dkg_cp;
+    if cp >= len || len - cp < 37 {
         return 1;
     }
-    dkg_cp = dkg_cp + 32;
-    if load8(dkg_buf + dkg_cp) != 0 {
+    let mp = cp + 32;
+    let tp = cp + 33;
+    if mp >= len || tp >= len || len - tp < 4 {
         return 1;
     }
-    dkg_cp = dkg_cp + 1;
-    let total = np_be(dkg_buf + dkg_cp, 4);
+    if load8(extra + mp) != 0 {
+        return 1;
+    }
+    let total = np_be(extra + tp, 4);
     if total == 0 || total > DKG_MAXP {
         return 1;
     }
-    dkg_cp = dkg_cp + 4;
-    let c = dkg_uint(32);
+    dkg_cp = cp + 37;
+    let c = dkg_uint(extra, len, 32);
     if dkg_cerr != 0 {
         return 1;
     }
     if c == 0 || c > DKG_MAXP {
         return 1;
     }
-    if dkg_ce - dkg_cp < 96 * c {
+    cp = dkg_cp;
+    if cp > len || c > (len - cp) / 96 {
         return 1;
     }
     let j = 0;
     while j < c fuel 65535 {
-        if dkg_g2(dkg_buf + dkg_cp) == 0 {
+        if cp >= len || len - cp < 96 {
             return 1;
         }
-        dkg_cp = dkg_cp + 96;
+        if dkg_g2(extra + cp) == 0 {
+            return 1;
+        }
+        cp = cp + 96;
         j = j + 1;
     }
+    dkg_cp = cp;
     // dealers, players, revealed
-    dkg_set(1);
+    dkg_set(extra, len, 1);
     if dkg_cerr != 0 {
         return 1;
     }
-    dkg_set(1);
+    dkg_set(extra, len, 1);
     if dkg_cerr != 0 {
         return 1;
     }
-    dkg_set(0);
+    dkg_set(extra, len, 0);
     if dkg_cerr != 0 {
         return 1;
     }
     dkg_np_cnt_at = dkg_cp;
-    let np = dkg_set(1);
+    let np = dkg_set(extra, len, 1);
     if dkg_cerr != 0 {
         return 1;
     }
     dkg_np = np;
     dkg_np_at = dkg_set_at;
-    if dkg_cp >= dkg_ce {
+    cp = dkg_cp;
+    if cp >= len {
         return 1;
     }
-    let f = load8(dkg_buf + dkg_cp);
+    let f = load8(extra + cp);
     if f > 1 {
         return 1;
     }
     dkg_full = f;
-    dkg_full_at = dkg_cp;
-    dkg_cp = dkg_cp + 1;
-    if dkg_cp != dkg_ce {
+    dkg_full_at = cp;
+    if cp + 1 != len {
         return 1;
     }
+    dkg_cp = cp + 1;
     return 0;
 }
 
 // ---- the check -------------------------------------------------------------
 
-fn dkg_boundary_check(number: u64, epoch_len: u64, extra: u64, extra_len: u64) -> u64 {
+@span(extra, extra_len) fn dkg_boundary_check(number: u64, epoch_len: u64, extra: u64, extra_len: u64) -> u64 {
     dkg_init();
     dkg_reason = 0;
     dkg_ran = 0;
@@ -870,7 +902,7 @@ fn dkg_boundary_check(number: u64, epoch_len: u64, extra: u64, extra_len: u64) -
         dkg_reason = DKG_R_DECODE;
         return DKG_REJECT;
     }
-    let next = number / epoch_len + 1;
+    let next = wadd(number / epoch_len, 1);
     dkg_exp_full = dkg_next_full == next;
     if dkg_epoch != next {
         dkg_reason = DKG_R_EPOCH;
@@ -881,8 +913,14 @@ fn dkg_boundary_check(number: u64, epoch_len: u64, extra: u64, extra_len: u64) -
         return DKG_REJECT;
     }
     let i = 0;
-    while i < dkg_np fuel 65535 {
-        if dkg_cmp(extra + dkg_np_at + 32 * i, dkg_keys + 32 * i) != 1 {
+    let at = dkg_np_at;
+    while i < dkg_np && i < DKG_MAXV fuel 65535 {
+        let off = at + 32 * i;
+        if off > extra_len || extra_len - off < 32 {
+            dkg_reason = DKG_R_PLAYERS;
+            return DKG_REJECT;
+        }
+        if dkg_cmp(extra + off, dkg_key(i)) != 1 {
             dkg_reason = DKG_R_PLAYERS;
             return DKG_REJECT;
         }
@@ -894,4 +932,3 @@ fn dkg_boundary_check(number: u64, epoch_len: u64, extra: u64, extra_len: u64) -
     }
     return DKG_OK;
 }
-@legacy;

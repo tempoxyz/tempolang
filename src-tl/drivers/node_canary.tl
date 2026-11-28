@@ -1,4 +1,4 @@
-// Canonicality canaries (built from rt.tl node/hex.tl node/keccak.tl
+// Canonicality canaries (built from rt.tl node/hex.tl crypto/keccak.tl
 // node/rlp.tl node/codec.tl node/tempo.tl node/vectors.tl
 // drivers/node_canary.tl). For each real block on stdin: decode it, then
 // re-encode it once per header/integer position k with the k-th one written

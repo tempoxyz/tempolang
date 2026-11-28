@@ -1,4 +1,4 @@
-// Replay harness, decode stage (built from rt.tl node/hex.tl node/keccak.tl
+// Replay harness, decode stage (built from rt.tl node/hex.tl crypto/keccak.tl
 // node/rlp.tl node/codec.tl node/tempo.tl node/vectors.tl
 // drivers/node_replay.tl). Reads
 // vectors fetched from a Tempo RPC on stdin:

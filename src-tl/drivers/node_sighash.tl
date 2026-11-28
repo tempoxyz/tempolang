@@ -1,4 +1,4 @@
-// Sighash driver (built from rt.tl node/hex.tl node/keccak.tl node/rlp.tl
+// Sighash driver (built from rt.tl node/hex.tl crypto/keccak.tl node/rlp.tl
 // node/codec.tl node/tempo.tl node/sig.tl node/sighash.tl
 // node/vectors.tl drivers/node_sighash.tl). Reads the replay vectors on stdin (B / T / R
 // lines, see node_replay.tl), optionally with "F <sender address>" after a T

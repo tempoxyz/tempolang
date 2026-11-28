@@ -38,7 +38,7 @@ const BE_SIZE = 200;
 // signature type; fee payer is separate) and writes its 20-byte address to
 // out20. IF_INVALID for a bad signature.
 // Implemented by node/sighash.tl (built in after node/sig.tl), with the
-// crypto primitives from src-tl/crypto/hooks.tl or node/crypto_stub*.tl;
+// crypto primitives from src-tl/crypto/hooks.tl;
 // it answers with the same 0 / 1 unavailable / 2 invalid convention.
 
 // --- execution (lane tl-exec, agent 44) -----------------------------------

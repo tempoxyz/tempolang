@@ -1752,7 +1752,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 84.4% of src-tl function lines.
 
-Ratchet: legacy files <= 121 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 117 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 81.7% when crypto/secp256k1_jit.tl and its drivers secp256k1_jit_check.tl, ecrecover_bench.tl and ecrecover_batch_bench.tl dropped @legacy (285,401 of 349,099 function lines, 81.75%). Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2209,7 +2209,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_admit.tl` | `eal_spv_sink` | node/val_rpc.tl's spv_sink of the n bytes at p and the 32 bytes at h32 (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_pr_init` | node/propose.tl's pr_init (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_imp_v_line` | node/import.tl's imp_v_line (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_begin_block` | the state front's state_begin_block (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_abort` | the state front's state_abort (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_account` | the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted) |
@@ -2241,6 +2240,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_decode.tl` | `dbx_futex_wake` | raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw |
 | `src-tl/drivers/interp.tl` | `cmd_op` | lang3 array arguments are stored raw into the di_ab arena block (DI_AWORDS * 32 bytes), each count checked against DI_AWORDS before the stores |
 | `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
+| `src-tl/drivers/node_dkg.tl` | `tp_if_sload` | the test driver's stand-in for exec/tempo.tl's tp_if_sload: this file's state_sload over the vector's slot table |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
 | `src-tl/dst/main.tl` | `dst_main` | the DST entry tlc.tl calls: lex.tl's lex, parse.tl's program and dst_run (dst/main.tl, @legacy until interp.tl, parse.tl and gen.tl are checked by the compiler swarm); z1 <= MAX_SRC checked |
@@ -2882,9 +2882,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_has` | node/val_rpc.tl's vr_pool_has (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
 | `src-tl/node/val_glue_prop.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_advance0` | node/import.tl's imp_advance (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_imp_header_alone` | node/import.tl's imp_header_alone (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_imp_header_parent` | node/import.tl's imp_header_parent (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_body` | node/import.tl's imp_body (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_execute` | node/import.tl's imp_execute (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_rcw_state` | node/propose.tl's rcw_state (@legacy, not checked yet) |
@@ -5187,8 +5184,7 @@ moderato boundary blocks with their ValidatorConfigV2 slots at N - 1, plus
 extra data, V2 state and SocketAddr / IpAddr canaries, and mainnet block
 48859199 through the importer with T15 scheduled by `K` lines, where the
 real outcome passes and mutated ones reject as `dkg_outcome`). import.tl
-runs the check before a T15 block's txs; `sources.sh` links `dkg.tl` with
-real exec and `dkg_stub.tl` (unavailable) otherwise. Set
+runs the check before a T15 block's txs; `sources.sh` links `dkg.tl`. Set
 `WS_DEBUG = 1` in `state_store.tl` to print a block's write set and witness
 misses when a root differs.
 

@@ -1,4 +1,4 @@
-// Block import driver (built from rt.tl node/hex.tl node/keccak.tl
+// Block import driver (built from rt.tl node/hex.tl crypto/keccak.tl
 // node/rlp.tl node/codec.tl node/tempo.tl node/vectors.tl node/iface.tl,
 // then tl-store's store/keccak.tl
 // store/rlp.tl store/mpt.tl store/trie_iface.tl (real ordered-list roots),

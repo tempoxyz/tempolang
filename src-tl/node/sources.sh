@@ -7,24 +7,17 @@ C=${CRYPTO_DIR:-$S/crypto}
 T=${STORE_DIR:-$S/store}
 # BLS12-381 MinSig files, in link order, for FIN=1 (see the end).
 FIN_BLS="bls12381_consts bls12381_h2c_consts bls12381_fp bls12381_fpmul jit_map bls12381_jit bls12381_tower bls12381_curve bls12381_codec bls12381_pairing bls12381_h2c bls12381_fr"
-if [ -f "$C/hooks.tl" ]; then
-  CRYPTO="$C/keccak.tl $C/keccak_f.tl $C/sha256.tl $C/secp256k1.tl $C/ecrecover.tl"
-  if [ -f "$C/p256.tl" ]; then CRYPTO="$CRYPTO $C/p256.tl"; fi
-  if [ -f "$C/webauthn.tl" ]; then CRYPTO="$CRYPTO $C/webauthn.tl"; fi
-  # ed25519 (Validator Config V2 signatures, node/pc_vc2.tl)
-  if [ -f "$C/ed25519.tl" ]; then CRYPTO="$CRYPTO $C/sha512.tl $C/ed25519.tl"; fi
-  CRYPTO="$CRYPTO $C/hooks.tl"
-  # Generated x86-64 keccak-f[1600] and sha256 (crypto/hash_jit.tl's
-  # hash_use_jit, which the node drivers call at start-up).
-  if [ -f "$C/hash_jit.tl" ]; then CRYPTO="$CRYPTO $C/jit_map.tl $C/x86_jit.tl $C/keccak_jit.tl $C/sha256_shani.tl $C/hash_jit.tl"; fi
-  grep -q '^fn p256_verify' $CRYPTO || CRYPTO="$CRYPTO $S/node/crypto_stub_p256.tl"
-  echo "crypto: $C"
-else
-  CRYPTO="$S/node/keccak.tl $S/node/crypto_stub.tl $S/node/crypto_stub_p256.tl"
-  HJ=$(mktemp -d); echo 'fn hash_use_jit() -> u64 { return 0; }' > "$HJ/hash_jit_stub.tl"
-  CRYPTO="$CRYPTO $HJ/hash_jit_stub.tl"
-  echo "crypto: stubs"
-fi
+CRYPTO="$C/keccak.tl $C/keccak_f.tl $C/sha256.tl $C/secp256k1.tl $C/ecrecover.tl"
+if [ -f "$C/p256.tl" ]; then CRYPTO="$CRYPTO $C/p256.tl"; fi
+if [ -f "$C/webauthn.tl" ]; then CRYPTO="$CRYPTO $C/webauthn.tl"; fi
+# ed25519 (Validator Config V2 signatures, node/pc_vc2.tl)
+if [ -f "$C/ed25519.tl" ]; then CRYPTO="$CRYPTO $C/sha512.tl $C/ed25519.tl"; fi
+CRYPTO="$CRYPTO $C/hooks.tl"
+# Generated x86-64 keccak-f[1600] and sha256 (crypto/hash_jit.tl's
+# hash_use_jit, which the node drivers call at start-up).
+if [ -f "$C/hash_jit.tl" ]; then CRYPTO="$CRYPTO $C/jit_map.tl $C/x86_jit.tl $C/keccak_jit.tl $C/sha256_shani.tl $C/hash_jit.tl"; fi
+grep -q '^fn p256_verify' $CRYPTO || CRYPTO="$CRYPTO $S/node/crypto_stub_p256.tl"
+echo "crypto: $C"
 # RLP is the shared src-tl/rlp.tl, which the codec list links (node builds
 # name "$S/rlp.tl $S/node/rlp.tl").
 TRIE="$T/mpt.tl $T/trie_iface.tl"
@@ -187,16 +180,11 @@ if [ "$SF_DISK" = 3 ]; then
   esac
 fi
 # The T15 boundary DKG check (node/dkg.tl) needs ed25519 and the BLS12-381
-# files exec links; without them node/dkg_stub.tl answers unavailable.
-DKG="$S/node/dkg_stub.tl"
-case " $EXEC " in *"/bls12381_pairing.tl "*)
-  if [ -f "$C/ed25519.tl" ] && [ -f "$C/sha512.tl" ]; then
-    DKG="$S/node/dkg.tl"
-    case " $CRYPTO $EXEC " in *"/sha512.tl "*) ;; *) DKG="$C/sha512.tl $DKG";; esac
-    case " $CRYPTO $EXEC " in *"/ed25519.tl "*) ;; *) DKG="$C/ed25519.tl $DKG";; esac
-    DKG=$(echo "$DKG" | sed "s|$C/ed25519.tl $C/sha512.tl|$C/sha512.tl $C/ed25519.tl|")
-  fi;;
-esac
+# files exec links.
+DKG="$S/node/dkg.tl"
+case " $CRYPTO $EXEC " in *"/sha512.tl "*) ;; *) DKG="$C/sha512.tl $DKG";; esac
+case " $CRYPTO $EXEC " in *"/ed25519.tl "*) ;; *) DKG="$C/ed25519.tl $DKG";; esac
+DKG=$(echo "$DKG" | sed "s|$C/ed25519.tl $C/sha512.tl|$C/sha512.tl $C/ed25519.tl|")
 # The node/iface.tl state calls: node/state_api.tl forwards them to the
 # backend's bk_state_* (every backend above defines those, none state_*).
 # It links ahead of the precompiles and exec so the forwarders inline. A
