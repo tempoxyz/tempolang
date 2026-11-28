@@ -51,6 +51,7 @@ const PL_LN = 65536;               // a power of two: dropped nonce lanes rememb
 const PL_SHEDK = 8589934592;       // pl_key: below it only entries of a dropped lane
 const PL_MAXIN = 131072;           // reth DEFAULT_MAX_TX_INPUT_BYTES
 const PL_BUFCAP = 1048576;
+const PL_TXBN = 1048608;           // PL_BUFCAP + 32
 const PL_PENDING = 1;
 const PL_QUEUED = 2;
 const PL_KPROTO = 0;
@@ -212,21 +213,21 @@ fn pl_init() -> u64 {
         pl_gpct = 100;
     }
     pl_raw = nd_mmap(PL_N * PL_SMALL);
-    pl_hx = nd_mmap(PL_HN * 8);
-    pl_sx = nd_mmap(PL_HN * 8);
-    pl_ax = nd_mmap(PL_HN * 8);
+    pl_hx = nd_mmap(PL_HB);
+    pl_sx = nd_mmap(PL_HB);
+    pl_ax = nd_mmap(PL_HB);
     let f = 0;
     while f < PL_N fuel PL_N {
         pl_fr[f] = PL_N - 1 - f;
         f = f + 1;
     }
     pl_nfr = PL_N;
-    pl_hash = nd_mmap(PL_N * 32);
-    pl_from = nd_mmap(PL_N * 32);
-    pl_nk = nd_mmap(PL_N * 32);
+    pl_hash = nd_mmap(PL_N32);
+    pl_from = nd_mmap(PL_N32);
+    pl_nk = nd_mmap(PL_N32);
     pl_buf = nd_mmap(PL_BUFCAP);
-    pl_txb = nd_mmap(PL_BUFCAP + 32);
-    pl_w = nd_alloc(32 * 16);
+    pl_txb = nd_mmap(PL_TXBN);
+    pl_w = nd_alloc(512);
     pl_env = nd_alloc(BE_SIZE);
     pl_xenv = nd_alloc(BE_SIZE);
     pl_msg = nd_alloc(4096);
@@ -234,19 +235,75 @@ fn pl_init() -> u64 {
     return 0;
 }
 
+// The pool's buffers as spans (pl_init maps each once; 0 before it halts).
+@total @span(return, 512) fn pl_wp() -> u64 {
+    if pl_w == 0 { exit(99); }
+    return pl_w;
+}
+@total @span(return, 4096) fn pl_msgp() -> u64 {
+    if pl_msg == 0 { exit(99); }
+    return pl_msg;
+}
+@total @span(return, PL_TXBN) fn pl_txbp() -> u64 {
+    if pl_txb == 0 { exit(99); }
+    return pl_txb;
+}
+@total @span(return, PL_BUFCAP) fn pl_bufp() -> u64 {
+    if pl_buf == 0 { exit(99); }
+    return pl_buf;
+}
 @total @span(return, BE_SIZE) fn pl_envp() -> u64 {
     if pl_env == 0 { exit(99); }
     return pl_env;
 }
-
-// Word off of the head block's env (pl_env).
+@total @span(return, BE_SIZE) fn pl_xenvp() -> u64 {
+    if pl_xenv == 0 { exit(99); }
+    return pl_xenv;
+}
+@total @span(return, 32) fn plf_nkp() -> u64 {
+    if plf_nk == 0 { exit(99); }
+    return plf_nk;
+}
+// Word off of the head block's env (pl_env), and of the validation env.
 @total fn pl_envw(off: u64) -> u64 {
     if off > BE_SIZE - 8 { exit(99); }
     return load64(mem_sl(pl_envp(), BE_SIZE, off, 8));
 }
+@total fn pl_xenv_set(off: u64, v: u64) -> u64 {
+    if off > BE_SIZE - 8 { exit(99); }
+    store64(mem_sl(pl_xenvp(), BE_SIZE, off, 8), v);
+    return 0;
+}
+// Entry i's hash, sender (32, 20 used) and nonce key (i < PL_N, else a halt).
+const PL_N32 = 4194304;            // PL_N x 32
+@total @span(return, 32) fn pl_hashp(i: u64) -> u64 {
+    if pl_hash == 0 || i >= PL_N { exit(99); }
+    return mem_sl(pl_hash, PL_N32, 32 * i, 32);
+}
+@total @span(return, 32) fn pl_fromp(i: u64) -> u64 {
+    if pl_from == 0 || i >= PL_N { exit(99); }
+    return mem_sl(pl_from, PL_N32, 32 * i, 32);
+}
+@total @span(return, 32) fn pl_nkp(i: u64) -> u64 {
+    if pl_nk == 0 || i >= PL_N { exit(99); }
+    return mem_sl(pl_nk, PL_N32, 32 * i, 32);
+}
+// Cell i of key table w (0 pl_hx, 1 pl_sx, 2 pl_ax; PL_HN cells each).
+const PL_HB = 2097152;             // PL_HN x 8
+@total fn pl_cell(w: u64, i: u64) -> u64 {
+    let t = pl_tab(w);
+    if t == 0 || i >= PL_HN { exit(99); }
+    return load64(mem_sl(t, PL_HB, 8 * i, 8));
+}
+@total fn pl_cell_set(w: u64, i: u64, v: u64) -> u64 {
+    let t = pl_tab(w);
+    if t == 0 || i >= PL_HN { exit(99); }
+    store64(mem_sl(t, PL_HB, 8 * i, 8), v);
+    return 0;
+}
 
-@total @pre(k <= 15) fn pl_tw(k: u64) -> u64 {
-    return pl_w + 32 * k;
+@total @span(return, 32) @pre(k <= 15) fn pl_tw(k: u64) -> u64 {
+    return mem_sl(pl_wp(), 512, 32 * k, 32);
 }
 
 // The head block's env into pl_env (the Rust pool validates in the tip
@@ -264,7 +321,7 @@ var pl_env_h: u64;
         return 1;
     }
     // the same head as last time: its env is pl_env already
-    if pl_env_n == rpc_n_blocks + 1 && pl_env_h == rs_head + 1 {
+    if pl_env_n == wadd(rpc_n_blocks, 1) && pl_env_h == wadd(rs_head, 1) {
         return 0;
     }
     rs_pool_mark();
@@ -279,8 +336,8 @@ var pl_env_h: u64;
     mem_copy(imp_env, pl_envsave, BE_SIZE);
     if_state_hf = hf;
     rs_pool_release();
-    pl_env_n = rpc_n_blocks + 1;
-    pl_env_h = rs_head + 1;
+    pl_env_n = wadd(rpc_n_blocks, 1);
+    pl_env_h = wadd(rs_head, 1);
     return 0;
 }
 
@@ -290,18 +347,19 @@ var pl_env_h: u64;
     return 0;
 }
 
-fn pl_m_b(c: u64) -> u64 {
+@total fn pl_m_b(c: u64) -> u64 {
     let n = pl_mn;
     if n < 4096 {
-        store8(pl_msg + n, c);
+        store8(mem_sl(pl_msgp(), 4096, n, 1), c & 255);
         pl_mn = n + 1;
     }
     return 0;
 }
 
-fn pl_m_lit(s: u64) -> u64 {
+// The zero-terminated literal s (sn bytes at most).
+@total @span(s, sn) fn pl_m_lit(s: u64, sn: u64) -> u64 {
     let i = 0;
-    while load8(s + i) != 0 fuel 4096 {
+    while i < sn && i < 4096 && load8(s + i) != 0 fuel 4096 {
         pl_m_b(load8(s + i));
         i = i + 1;
     }
@@ -376,7 +434,11 @@ fn pl_m_dec256(p: u64) -> u64 {
 
 // -32000 (neg code) with the message buffer.
 fn pl_fail_msg(code: u64) -> u64 {
-    return rpc_fail_buf(1, code, pl_msg, pl_mn);
+    let n = pl_mn;
+    if n > 4096 {
+        n = 4096;
+    }
+    return rpc_fail_buf(1, code, pl_msgp(), n);
 }
 
 // ---- decoding ------------------------------------------------------------------
@@ -387,31 +449,39 @@ fn pl_decode(n: u64) -> u64 {
     if n == 0 {
         return POOL;
     }
-    let b0 = load8(pl_buf);
+    if n > PL_BUFCAP {
+        return POOL;
+    }
+    let b = pl_bufp();
+    let x = pl_txbp();
+    let b0 = load8(b);
     let s = 16;
     let tot = n;
     if b0 >= 0xc0 {
-        if rlp_list(pl_buf, pl_buf + n) != 0 || rd_end != pl_buf + n {
+        if rlp_list(b, wadd(b, n)) != 0 || rd_end != wadd(b, n) {
             return POOL;
         }
-        mem_copy(pl_txb + 16, pl_buf, n);
+        mem_copy(mem_sl(x, PL_TXBN, 16, n), b, n);
     } else {
         if b0 >= 0x80 || n < 2 {
             return POOL;
         }
-        if rlp_list(pl_buf + 1, pl_buf + n) != 0 || rd_end != pl_buf + n {
+        if rlp_list(wadd(b, 1), wadd(b, n)) != 0 || rd_end != wadd(b, n) {
             return POOL;
         }
-        mem_copy(pl_txb + 16, pl_buf, n);
+        mem_copy(mem_sl(x, PL_TXBN, 16, n), b, n);
         if n <= 55 {
-            store8(pl_txb + 15, 0x80 + n);
+            store8(mem_sl(x, PL_TXBN, 15, 1), 0x80 + n);
             s = 15;
         } else {
             let nl = be_len(n);
-            store8(pl_txb + 15 - nl, 0x80 + 55 + nl);
+            if nl > 8 || nl == 0 {
+                return POOL;                // never: n < 2^64 takes 1..8 bytes
+            }
+            store8(mem_sl(x, PL_TXBN, 15 - nl, 1), 0x80 + 55 + nl);
             let k = 0;
             while k < nl fuel 8 {
-                store8(pl_txb + 16 - nl + k, (n >> (8 * (nl - 1 - k))) & 255);
+                store8(mem_sl(x, PL_TXBN, 16 - nl + k, 1), (n >> (8 * (nl - 1 - k))) & 255);
                 k = k + 1;
             }
             s = 15 - nl;
@@ -423,7 +493,7 @@ fn pl_decode(n: u64) -> u64 {
         return POOL;
     }
     codec_err = 0;
-    if dec_tx(DEC_DEP, t, pl_txb + s, tot) != 0 {
+    if dec_tx(DEC_DEP, t, mem_sl(x, PL_TXBN, s, tot), tot) != 0 {
         return POOL;
     }
     return t;
@@ -431,8 +501,11 @@ fn pl_decode(n: u64) -> u64 {
 
 fn pl_u64f(f: u64) -> u64 {
     // a K_UINT field as u64, saturated
-    let n = pl[f];
-    let p = po[f];
+    let n = pool_l(f);
+    if n > 32 {
+        return 18446744073709551615;    // never: a K_UINT field is at most 32 bytes
+    }
+    let p = pool_span(f, n);
     let v = 0;
     let i = 0;
     while i < n fuel 32 {
@@ -526,8 +599,8 @@ fn pl_u64f(f: u64) -> u64 {
 
 // Fields of the decoded transaction t into plf_*.
 fn pl_fields(t: u64) -> u64 {
-    let s = pv[t];
-    let ty = TxType(po[t]);
+    let s = pool_v(t);
+    let ty = TxType(pool_o(t));
     plf_kind = PL_KPROTO;
     plf_vb = 0;
     plf_va = 0;
@@ -536,22 +609,22 @@ fn pl_fields(t: u64) -> u64 {
     plf_mp = 0;
     pl_has_value = 0;
     if ty == TxType.Legacy {
-        pl_has_value = pl[fld(s, 4)] != 0;
+        pl_has_value = pool_l(fld(s, 4)) != 0;
     } else if ty == TxType.Eip2930 {
-        pl_has_value = pl[fld(s, 5)] != 0;
+        pl_has_value = pool_l(fld(s, 5)) != 0;
     } else if ty != TxType.Tempo {
-        pl_has_value = pl[fld(s, 6)] != 0;
+        pl_has_value = pool_l(fld(s, 6)) != 0;
     }
     let i = 0;
     while i < 32 fuel 32 {
-        store8(plf_nk + i, 0);
+        store8(mem_sl(plf_nkp(), 32, i, 1), 0);
         i = i + 1;
     }
     if ty == TxType.Legacy {
-        plf_nonce = pv[fld(s, 0)];
+        plf_nonce = pool_v(fld(s, 0));
         plf_mf = pl_u64f(fld(s, 1));
-        plf_gas = pv[fld(s, 2)];
-        let v = pv[fld(s, 6)];
+        plf_gas = pool_v(fld(s, 2));
+        let v = pool_v(fld(s, 6));
         plf_has_chain = 0;
         if v >= 35 {
             plf_has_chain = 1;
@@ -559,30 +632,30 @@ fn pl_fields(t: u64) -> u64 {
         }
         return 0;
     }
-    plf_chain = pv[fld(s, 0)];
+    plf_chain = pool_v(fld(s, 0));
     if ty == TxType.Eip2930 {
-        plf_nonce = pv[fld(s, 1)];
+        plf_nonce = pool_v(fld(s, 1));
         plf_mf = pl_u64f(fld(s, 2));
-        plf_gas = pv[fld(s, 3)];
+        plf_gas = pool_v(fld(s, 3));
         return 0;
     }
     if ty == TxType.Tempo {
         plf_mp = pl_u64f(fld(s, 1));
         plf_mf = pl_u64f(fld(s, 2));
-        plf_gas = pv[fld(s, 3)];
-        plf_ncalls = pl[fld(s, 4)];
-        pad32(fld(s, 6), plf_nk);
-        plf_nonce = pv[fld(s, 7)];
-        plf_vb = pv[fld(s, 8)];
-        plf_va = pv[fld(s, 9)];
+        plf_gas = pool_v(fld(s, 3));
+        plf_ncalls = pool_l(fld(s, 4));
+        pad32(fld(s, 6), plf_nkp());
+        plf_nonce = pool_v(fld(s, 7));
+        plf_vb = pool_v(fld(s, 8));
+        plf_va = pool_v(fld(s, 9));
         let z = 1;
         let all = 1;
         i = 0;
         while i < 32 fuel 32 {
-            if load8(plf_nk + i) != 0 {
+            if load8(mem_sl(plf_nkp(), 32, i, 1)) != 0 {
                 z = 0;
             }
-            if load8(plf_nk + i) != 255 {
+            if load8(mem_sl(plf_nkp(), 32, i, 1)) != 255 {
                 all = 0;
             }
             i = i + 1;
@@ -595,10 +668,10 @@ fn pl_fields(t: u64) -> u64 {
         return 0;
     }
     // 1559, 7702
-    plf_nonce = pv[fld(s, 1)];
+    plf_nonce = pool_v(fld(s, 1));
     plf_mp = pl_u64f(fld(s, 2));
     plf_mf = pl_u64f(fld(s, 3));
-    plf_gas = pv[fld(s, 4)];
+    plf_gas = pool_v(fld(s, 4));
     return 0;
 }
 
@@ -668,17 +741,17 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     pl_txerr = 0;
     pl_inv = 0;
     // the common 0x76 shape: accepted without the block when node/adm_fast.tl can tell
-    if af_admit(t, a20, pl_env, pl_xmode, pl_env_n, pl_env_h) == 1 { return IF_OK; }
-    if state_begin_block(load64(pl_env + BE_NUMBER) + 1, 0) != IF_OK {
+    if af_admit(t, a20, pl_envp(), pl_xmode, pl_env_n, pl_env_h) == 1 { return IF_OK; }
+    if state_begin_block(wadd(pl_envw(BE_NUMBER), 1), 0) != IF_OK {
         return IF_UNAVAILABLE;
     }
     mem_copy(pl_xenv, pl_env, BE_SIZE);
-    store64(pl_xenv + BE_BASE_FEE, 0);
-    if exec_block_begin(pl_xenv) != IF_OK {
+    pl_xenv_set(BE_BASE_FEE, 0);
+    if exec_block_begin(pl_xenvp()) != IF_OK {
         state_abort();
         return IF_UNAVAILABLE;
     }
-    gas_set_fork(FORK_OSAKA, na_tempo(load64(pl_xenv + BE_HARDFORK)));
+    gas_set_fork(FORK_OSAKA, na_tempo(load64(mem_sl(pl_xenvp(), BE_SIZE, BE_HARDFORK, 8))));
     // the transaction's nonce stands in for the state's (the pool takes
     // nonce gaps, and nonce too low is checked after)
     if plf_kind == PL_K2D {
@@ -705,7 +778,7 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     // validation only unless TL_POOL_EXEC=1: the checks up to the fee
     // collection and the nonce, not the calls (the block builder runs them)
     af_pre(pl_xmode);
-    let r = exec_tx(t, a20, pl_xenv);
+    let r = exec_tx(t, a20, pl_xenvp());
     hd_vonly = 0;
     tz_vonly = 0;
     if_txquiet = q;
@@ -742,24 +815,24 @@ fn pl_m_cs(a20: u64) -> u64 {
 fn pl_fee_err() -> u64 {
     pl_m_reset();
     if hd_fc_last == 1 || hd_fc_last == 2 {
-        pl_m_lit(bufaddr(pm_ft1));
+        pl_m_lit(bufaddr(pm_ft1), 16);
         pl_m_cs(hd_fee_token);
         if hd_fc_last == 1 {
-            pl_m_lit(bufaddr(pm_ft2));
+            pl_m_lit(bufaddr(pm_ft2), 64);
         } else {
-            pl_m_lit(bufaddr(pm_ft3));
-            pl_m_lit(bufaddr(pm_ft4));
+            pl_m_lit(bufaddr(pm_ft3), 24);
+            pl_m_lit(bufaddr(pm_ft4), 64);
         }
         pl_fail_msg(32003);
         pl_m_reset();
         if hd_fc_last == 1 {
-            pl_m_lit(bufaddr(pm_fj1));
+            pl_m_lit(bufaddr(pm_fj1), 48);
         } else {
-            pl_m_lit(bufaddr(pm_fj2));
-            pl_m_lit(bufaddr(pm_fj3));
+            pl_m_lit(bufaddr(pm_fj2), 32);
+            pl_m_lit(bufaddr(pm_fj3), 48);
         }
         pl_m_cs(hd_fee_token);
-        pl_m_lit(bufaddr(pm_fj4));
+        pl_m_lit(bufaddr(pm_fj4), 4);
         rpc_set_data_json(pl_msg, pl_mn);
         return 1;
     }
@@ -791,9 +864,9 @@ fn pl_fee_err() -> u64 {
     w_set64(g, 1000000000000);
     w_div(p, p, g);
     w_to_be(pl_tw(8), 0, p);
-    pl_m_lit(bufaddr(pm_funds1));
+    pl_m_lit(bufaddr(pm_funds1), 64);
     pl_m_dec256(b);
-    pl_m_lit(bufaddr(pm_funds2));
+    pl_m_lit(bufaddr(pm_funds2), 8);
     pl_m_dec256(pl_tw(8));
     return pl_fail_msg(32003);
 }
@@ -812,31 +885,31 @@ var pm_replay: [u8; 48] = "expiring nonce transaction already included";
 // handler.rs check_and_mark_expiring_nonce's errors at the head block's
 // timestamp (a 30 s window before T11, 300 s from it).
 fn pl_fail_expiring() -> u64 {
-    let now = load64(pl_env + BE_TIMESTAMP);
+    let now = pl_envw(BE_TIMESTAMP);
     let maxs = 30;
-    if na_tempo(load64(pl_env + BE_HARDFORK)) >= Fork.T11 {
+    if na_tempo(pl_envw(BE_HARDFORK)) >= Fork.T11 {
         maxs = 300;
     }
     pl_m_reset();
     if plf_vb <= now {
-        pl_m_lit(bufaddr(pm_ex0));
-        pl_m_lit(bufaddr(pm_ex1));
+        pl_m_lit(bufaddr(pm_ex0), 24);
+        pl_m_lit(bufaddr(pm_ex1), 56);
         pl_m_dec(plf_vb);
-        pl_m_lit(bufaddr(pm_ex2));
+        pl_m_lit(bufaddr(pm_ex2), 32);
         pl_m_dec(now);
         pl_m_b(')');
-    } else if plf_vb > now + maxs {
-        pl_m_lit(bufaddr(pm_ex0));
-        pl_m_lit(bufaddr(pm_ex3));
+    } else if plf_vb > wadd(now, maxs) {
+        pl_m_lit(bufaddr(pm_ex0), 24);
+        pl_m_lit(bufaddr(pm_ex3), 32);
         pl_m_dec(plf_vb);
-        pl_m_lit(bufaddr(pm_ex4));
+        pl_m_lit(bufaddr(pm_ex4), 48);
         pl_m_dec(maxs);
-        pl_m_lit(bufaddr(pm_ex5));
+        pl_m_lit(bufaddr(pm_ex5), 32);
         pl_m_dec(now);
-        pl_m_lit(bufaddr(pm_ex6));
-        pl_m_dec(now + maxs);
+        pl_m_lit(bufaddr(pm_ex6), 24);
+        pl_m_dec(wadd(now, maxs));
     } else {
-        pl_m_lit(bufaddr(pm_replay));
+        pl_m_lit(bufaddr(pm_replay), 48);
     }
     return pl_fail_msg(32000);
 }
@@ -844,71 +917,71 @@ fn pl_fail_expiring() -> u64 {
 // The error of an invalid execution, as the Rust pool words it.
 fn pl_exec_err() -> u64 {
     pl_m_reset();
-    if TxType(po[pl_t]) == TxType.Tempo {
+    if TxType(pool_o(pl_t)) == TxType.Tempo {
         if pl_inv == 31 || pl_inv == 13 {
             return pl_fee_err();
         }
         if pl_inv == 10 {
-            pl_m_lit(bufaddr(pm_intr));
+            pl_m_lit(bufaddr(pm_intr), 40);
             pl_m_dec(hd_intr_req);
-            pl_m_lit(bufaddr(pm_got));
+            pl_m_lit(bufaddr(pm_got), 8);
             pl_m_dec(plf_gas);
             return pl_fail_msg(32000);
         }
         if pl_inv == 7 {
-            pl_m_lit(bufaddr(pm_aavalue));
+            pl_m_lit(bufaddr(pm_aavalue), 56);
             return pl_fail_msg(32000);
         }
         if pl_inv == 16 {
-            pl_m_lit(bufaddr(pm_vbreq));
+            pl_m_lit(bufaddr(pm_vbreq), 64);
             return pl_fail_msg(32000);
         }
         if pl_inv == 17 {
             return pl_fail_expiring();
         }
-        pl_m_lit(bufaddr(pm_rejected));
+        pl_m_lit(bufaddr(pm_rejected), 24);
         return pl_fail_msg(32000);
     }
     if pl_txerr == TXERR_INTRINSIC_GAS {
         if pl_ireq > plf_gas {
-            pl_m_lit(bufaddr(pm_intr));
+            pl_m_lit(bufaddr(pm_intr), 40);
             pl_m_dec(pl_ireq);
         } else {
-            pl_m_lit(bufaddr(pm_floor));
+            pl_m_lit(bufaddr(pm_floor), 40);
             pl_m_dec(pl_freq);
         }
-        pl_m_lit(bufaddr(pm_got));
+        pl_m_lit(bufaddr(pm_got), 8);
         pl_m_dec(plf_gas);
         return pl_fail_msg(32000);
     }
     if pl_txerr == TXERR_GASLIMIT {
-        pl_m_lit(bufaddr(pm_cap));
+        pl_m_lit(bufaddr(pm_cap), 32);
         pl_m_dec(plf_gas);
-        if plf_gas > load64(pl_env + BE_GAS_LIMIT) && gp(GP_TX_GAS_CAP) == 0 {
-            pl_m_lit(bufaddr(pm_blk));
-            pl_m_dec(load64(pl_env + BE_GAS_LIMIT));
+        if plf_gas > pl_envw(BE_GAS_LIMIT) && gp(GP_TX_GAS_CAP) == 0 {
+            pl_m_lit(bufaddr(pm_blk), 32);
+            pl_m_dec(pl_envw(BE_GAS_LIMIT));
         } else {
-            pl_m_lit(bufaddr(pm_capb));
+            pl_m_lit(bufaddr(pm_capb), 16);
             pl_m_dec(gp(GP_TX_GAS_CAP));
         }
         return pl_fail_msg(32000);
     }
     if pl_txerr == TXERR_FEE {
-        pl_m_lit(bufaddr(pm_tip));
+        pl_m_lit(bufaddr(pm_tip), 40);
         return pl_fail_msg(32000);
     }
     if pl_txerr == TXERR_SENDER_CODE {
-        pl_m_lit(bufaddr(pm_eoa));
+        pl_m_lit(bufaddr(pm_eoa), 24);
         return pl_fail_msg(32000);
     }
     if pl_txerr == TXERR_OTHER && pl_has_value == 1 {
-        pl_m_lit(bufaddr(pm_value));
+        pl_m_lit(bufaddr(pm_value), 32);
         return pl_fail_msg(32000);
     }
     if hd_fc_last != 0 {
         return pl_fee_err();
     }
-    pl_m_lit(bufaddr(pm_rejected));
+    pl_m_lit(bufaddr(pm_rejected), 24);
     return pl_fail_msg(32003);
 }
 
@@ -937,83 +1010,83 @@ var pm_alkey: [u8; 48] = "Too many storage keys in access list entry ";
 var pm_altot: [u8; 56] = "Too many total storage keys in access list: ";
 var pm_va1: [u8; 16] = "'valid_after' ";
 var pm_va2: [u8; 48] = " is too far in the future (max allowed: ";
-fn pl_lim_msg(a: u64, count: u64, mx: u64) -> u64 {
+@span(a, an) fn pl_lim_msg(a: u64, an: u64, count: u64, mx: u64) -> u64 {
     pl_m_reset();
-    pl_m_lit(a);
+    pl_m_lit(a, an);
     pl_m_dec(count);
-    pl_m_lit(bufaddr(pm_exceeds));
+    pl_m_lit(bufaddr(pm_exceeds), 32);
     pl_m_dec(mx);
     return 1;
 }
 
 fn pl_aa_limits(s: u64) -> u64 {
-    let na = pl[fld(s, T_AUTHS)];
+    let na = pool_l(fld(s, T_AUTHS));
     if na > PL_MAX_AUTHS {
-        return pl_lim_msg(bufaddr(pm_auths), na, PL_MAX_AUTHS);
+        return pl_lim_msg(bufaddr(pm_auths), 48, na, PL_MAX_AUTHS);
     }
     let calls = fld(s, 4);
-    let nc = pl[calls];
+    let nc = pool_l(calls);
     if nc > PL_MAX_CALLS {
-        return pl_lim_msg(bufaddr(pm_calls), nc, PL_MAX_CALLS);
+        return pl_lim_msg(bufaddr(pm_calls), 40, nc, PL_MAX_CALLS);
     }
     let k = 0;
     while k < nc fuel PL_MAX_CALLS {
-        let ci = pl[fld(fld(calls, k), 2)];
+        let ci = pool_l(fld(fld(calls, k), 2));
         if ci > PL_MAX_CALL_IN {
             pl_m_reset();
-            pl_m_lit(bufaddr(pm_cin));
+            pl_m_lit(bufaddr(pm_cin), 24);
             pl_m_dec(ci);
-            pl_m_lit(bufaddr(pm_exceeds));
+            pl_m_lit(bufaddr(pm_exceeds), 32);
             pl_m_dec(PL_MAX_CALL_IN);
-            pl_m_lit(bufaddr(pm_cin2));
+            pl_m_lit(bufaddr(pm_cin2), 24);
             pl_m_dec(k);
-            pl_m_lit(bufaddr(pm_close));
+            pl_m_lit(bufaddr(pm_close), 4);
             return 1;
         }
         k = k + 1;
     }
     let al = fld(s, 5);
-    let nal = pl[al];
+    let nal = pool_l(al);
     if nal > PL_MAX_AL {
-        return pl_lim_msg(bufaddr(pm_alacc), nal, PL_MAX_AL);
+        return pl_lim_msg(bufaddr(pm_alacc), 40, nal, PL_MAX_AL);
     }
     let tot = 0;
     k = 0;
     while k < nal fuel PL_MAX_AL {
-        let nk = pl[fld(fld(al, k), 1)];
+        let nk = pool_l(fld(fld(al, k), 1));
         if nk > PL_MAX_AL_KEYS {
             pl_m_reset();
-            pl_m_lit(bufaddr(pm_alkey));
+            pl_m_lit(bufaddr(pm_alkey), 48);
             pl_m_dec(k);
             pl_m_b(':');
             pl_m_b(' ');
             pl_m_dec(nk);
-            pl_m_lit(bufaddr(pm_exceeds));
+            pl_m_lit(bufaddr(pm_exceeds), 32);
             pl_m_dec(PL_MAX_AL_KEYS);
             return 1;
         }
-        tot = tot + nk;
+        tot = wadd(tot, nk);
         k = k + 1;
     }
     if tot > PL_MAX_AL_TOTAL {
-        return pl_lim_msg(bufaddr(pm_altot), tot, PL_MAX_AL_TOTAL);
+        return pl_lim_msg(bufaddr(pm_altot), 56, tot, PL_MAX_AL_TOTAL);
     }
     return 0;
 }
 
 fn pl_validate(n: u64) -> u64 {
     let t = pl_t;
-    let s = pv[t];
-    let ty = TxType(po[t]);
+    let s = pool_v(t);
+    let ty = TxType(pool_o(t));
     pl_fields(t);
-    if ty == TxType.Legacy && pl[fld(s, 7)] == 0 && pl[fld(s, 8)] == 0 {
+    if ty == TxType.Legacy && pool_l(fld(s, 7)) == 0 && pool_l(fld(s, 8)) == 0 {
         return rpc_fail(1, 32003, pm_type, 32);
     }
     if n > PL_MAXIN {
         pl_m_reset();
-        pl_m_lit(bufaddr(pm_over));
+        pl_m_lit(bufaddr(pm_over), 40);
         pl_m_dec(n);
-        pl_m_lit(bufaddr(pm_limit));
+        pl_m_lit(bufaddr(pm_limit), 16);
         pl_m_dec(PL_MAXIN);
         return pl_fail_msg(32000);
     }
@@ -1021,14 +1094,14 @@ fn pl_validate(n: u64) -> u64 {
         return pl_fail_msg(32000);
     }
     if ty == TxType.Tempo && plf_vb != 0 {
-        let ts = load64(pl_env + BE_TIMESTAMP);
-        if plf_vb <= ts + 3 {
+        let ts = pl_envw(BE_TIMESTAMP);
+        if plf_vb <= wadd(ts, 3) {
             pl_m_reset();
-            pl_m_lit(bufaddr(pm_vb1));
+            pl_m_lit(bufaddr(pm_vb1), 16);
             pl_m_dec(plf_vb);
-            pl_m_lit(bufaddr(pm_vb2));
-            pl_m_dec(ts + 3);
-            pl_m_lit(bufaddr(pm_close));
+            pl_m_lit(bufaddr(pm_vb2), 64);
+            pl_m_dec(wadd(ts, 3));
+            pl_m_lit(bufaddr(pm_close), 4);
             return pl_fail_msg(32000);
         }
     }
@@ -1038,35 +1111,35 @@ fn pl_validate(n: u64) -> u64 {
         let mx = fol_now_us() / 1000000 + PL_VA_MAX;
         if plf_va > mx {
             pl_m_reset();
-            pl_m_lit(bufaddr(pm_va1));
+            pl_m_lit(bufaddr(pm_va1), 16);
             pl_m_dec(plf_va);
-            pl_m_lit(bufaddr(pm_va2));
+            pl_m_lit(bufaddr(pm_va2), 48);
             pl_m_dec(mx);
-            pl_m_lit(bufaddr(pm_close));
+            pl_m_lit(bufaddr(pm_close), 4);
             return pl_fail_msg(32000);
         }
     }
-    if plf_has_chain == 1 && plf_chain != load64(pl_env + BE_CHAIN_ID) {
+    if plf_has_chain == 1 && plf_chain != pl_envw(BE_CHAIN_ID) {
         pl_m_reset();
-        pl_m_lit(bufaddr(pm_chain));
-        pl_m_dec(load64(pl_env + BE_CHAIN_ID));
-        pl_m_lit(bufaddr(pm_got));
+        pl_m_lit(bufaddr(pm_chain), 40);
+        pl_m_dec(pl_envw(BE_CHAIN_ID));
+        pl_m_lit(bufaddr(pm_got), 8);
         pl_m_dec(plf_chain);
         return pl_fail_msg(32000);
     }
     if ty != TxType.Tempo {
-        gas_set_fork(FORK_OSAKA, na_tempo(load64(pl_env + BE_HARDFORK)));
+        gas_set_fork(FORK_OSAKA, na_tempo(pl_envw(BE_HARDFORK)));
         pl_intrinsic(t);
         if plf_gas < pl_ireq || plf_gas < pl_freq {
             pl_m_reset();
             if plf_gas < pl_ireq {
-                pl_m_lit(bufaddr(pm_intr));
+                pl_m_lit(bufaddr(pm_intr), 40);
                 pl_m_dec(pl_ireq);
             } else {
-                pl_m_lit(bufaddr(pm_floor));
+                pl_m_lit(bufaddr(pm_floor), 40);
                 pl_m_dec(pl_freq);
             }
-            pl_m_lit(bufaddr(pm_got));
+            pl_m_lit(bufaddr(pm_got), 8);
             pl_m_dec(plf_gas);
             return pl_fail_msg(32000);
         }
@@ -1084,9 +1157,9 @@ fn pl_validate(n: u64) -> u64 {
         pl_vsn = sn;
         if plf_nonce < sn {
             pl_m_reset();
-            pl_m_lit(bufaddr(pm_low));
+            pl_m_lit(bufaddr(pm_low), 32);
             pl_m_dec(sn);
-            pl_m_lit(bufaddr(pm_txn));
+            pl_m_lit(bufaddr(pm_txn), 16);
             pl_m_dec(plf_nonce);
             return pl_fail_msg(32000);
         }
@@ -1206,10 +1279,15 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
 fn pl_ix_put(w: u64, s: u64) -> u64 {
     let t = pl_tab(w);
     let i = pl_home(pl_skey(w, s));
-    while load64(t + 8 * i) != 0 fuel PL_HN {
+    let it = 0;
+    while it < PL_HN && pl_cell(w, i) != 0 fuel PL_HN {
         i = (i + 1) & (PL_HN - 1);
+        it = it + 1;
     }
-    store64(t + 8 * i, s + 1);
+    if it >= PL_HN || s >= PL_N {
+        exit(99);                       // never: the table holds at most PL_N of its PL_HN cells
+    }
+    pl_cell_set(w, i, s + 1);
     return 0;
 }
 
@@ -1219,19 +1297,21 @@ fn pl_ix_hole(w: u64, i0: u64) -> u64 {
     let t = pl_tab(w);
     let i = i0;
     let j = i;
-    while 1 fuel PL_HN {
+    let it = 0;
+    while it < PL_HN fuel PL_HN {
+        it = it + 1;
         j = (j + 1) & (PL_HN - 1);
-        let v = load64(t + 8 * j);
+        let v = pl_cell(w, j);
         if v == 0 {
             break;
         }
         let k = pl_home(pl_skey(w, v - 1));
         if (i <= j && (k <= i || k > j)) || (i > j && k <= i && k > j) {
-            store64(t + 8 * i, v);
+            pl_cell_set(w, i, v);
             i = j;
         }
     }
-    store64(t + 8 * i, 0);
+    pl_cell_set(w, i, 0);
     return 0;
 }
 
@@ -1239,11 +1319,13 @@ fn pl_ix_hole(w: u64, i0: u64) -> u64 {
 fn pl_ix_cell(w: u64, s: u64) -> u64 {
     let t = pl_tab(w);
     let i = pl_home(pl_skey(w, s));
-    while load64(t + 8 * i) != 0 fuel PL_HN {
-        if load64(t + 8 * i) == s + 1 {
+    let it = 0;
+    while it < PL_HN && pl_cell(w, i) != 0 fuel PL_HN {
+        if pl_cell(w, i) == wadd(s, 1) {
             return i;
         }
         i = (i + 1) & (PL_HN - 1);
+        it = it + 1;
     }
     return PL_NONE;
 }
@@ -1262,9 +1344,14 @@ fn pl_find_hash(h32: u64) -> u64 {
     }
     let k = load64(h32);
     let i = pl_home(k);
-    while load64(pl_hx + 8 * i) != 0 fuel PL_HN {
-        let s = load64(pl_hx + 8 * i) - 1;
-        if pl_h64[s] == k && mem_eq(pl_hash + s * 32, h32, 32) == 1 {
+    let it = 0;
+    while it < PL_HN && pl_cell(0, i) != 0 fuel PL_HN {
+        it = it + 1;
+        let s = pl_cell(0, i) - 1;
+        if s >= PL_N {
+            exit(99);                   // never: cells hold slot + 1
+        }
+        if pl_h64[s] == k && mem_eq(pl_hashp(s), h32, 32) == 1 {
             return s;
         }
         i = (i + 1) & (PL_HN - 1);
@@ -1280,9 +1367,14 @@ fn pl_at(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
     }
     let k = pl_lkey(a20, kind, key32, n);
     let i = pl_home(k);
-    while load64(pl_sx + 8 * i) != 0 fuel PL_HN {
-        let s = load64(pl_sx + 8 * i) - 1;
-        if pl_k64[s] == k && pl_kind[s] == kind && pl_nonce[s] == n && mem_eq(pl_from + s * 32, a20, 20) == 1 && mem_eq(pl_nk + s * 32, key32, 32) == 1 {
+    let it = 0;
+    while it < PL_HN && pl_cell(1, i) != 0 fuel PL_HN {
+        it = it + 1;
+        let s = pl_cell(1, i) - 1;
+        if s >= PL_N {
+            exit(99);                   // never: cells hold slot + 1
+        }
+        if pl_k64[s] == k && pl_kind[s] == kind && pl_nonce[s] == n && mem_eq(pl_fromp(s), a20, 20) == 1 && mem_eq(pl_nkp(s), key32, 32) == 1 {
             return s;
         }
         i = (i + 1) & (PL_HN - 1);
@@ -1304,9 +1396,14 @@ fn pl_has_nonce(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
 fn pl_afirst(a20: u64) -> u64 {
     let k = pl_akey(a20);
     let i = pl_home(k);
-    while load64(pl_ax + 8 * i) != 0 fuel PL_HN {
-        let s = load64(pl_ax + 8 * i) - 1;
-        if pl_a64[s] == k && mem_eq(pl_from + s * 32, a20, 20) == 1 {
+    let it = 0;
+    while it < PL_HN && pl_cell(2, i) != 0 fuel PL_HN {
+        it = it + 1;
+        let s = pl_cell(2, i) - 1;
+        if s >= PL_N {
+            exit(99);                   // never: cells hold slot + 1
+        }
+        if pl_a64[s] == k && mem_eq(pl_fromp(s), a20, 20) == 1 {
             return s;
         }
         i = (i + 1) & (PL_HN - 1);
@@ -1349,17 +1446,23 @@ fn pl_afirst(a20: u64) -> u64 {
 // Entry i's raw bytes: in its PL_SMALL slot, or a buffer of its own when
 // longer.
 fn pl_rawp(i: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     if pl_len[i] > PL_SMALL {
         return pl_big[i];
     }
-    return pl_raw + i * PL_SMALL;
+    return wadd(pl_raw, wmul(i, PL_SMALL));
 }
 
 @ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1) fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     if n > PL_SMALL {
         if pl_big[i] == 0 || pl_bcap[i] < n {
             let c = n + 64;
-            pl_big[i] = arena_alloc(c);
+            pl_big[i] = nd_alloc(c);
             pl_bcap[i] = c;
         }
     }
@@ -1367,15 +1470,15 @@ fn pl_rawp(i: u64) -> u64 {
     pl_used[i] = 1;
     pl_len[i] = n;
     mem_copy(pl_rawp(i), pl_buf, n);
-    mem_copy(pl_hash + i * 32, h32, 32);
-    mem_copy(pl_from + i * 32, bufaddr(pl_from20), 20);
-    mem_copy(pl_nk + i * 32, plf_nk, 32);
+    mem_copy(pl_hashp(i), h32, 32);
+    mem_copy(pl_fromp(i), bufaddr(pl_from20), 20);
+    mem_copy(pl_nkp(i), plf_nk, 32);
     pl_kind[i] = plf_kind;
     pl_nonce[i] = plf_nonce;
     pl_mf[i] = plf_mf;
     pl_mp[i] = plf_mp;
     pl_gas[i] = plf_gas;
-    pl_ty[i] = po[pl_t];
+    pl_ty[i] = pool_o(pl_t);
     pl_vb[i] = plf_vb;
     pl_seqn = pl_seqn + 1;
     pl_seq[i] = pl_seqn;
@@ -1393,7 +1496,7 @@ fn pl_rawp(i: u64) -> u64 {
     pl_ix_put(0, i);
     pl_l64[i] = 0;
     if plf_kind == PL_KEXP {
-        pl_nexp = pl_nexp + 1;
+        pl_nexp = wadd(pl_nexp, 1);
     } else {
         pl_k64[i] = pl_lkey(bufaddr(pl_from20), plf_kind, plf_nk, plf_nonce);
         pl_l64[i] = pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nk);
@@ -1426,12 +1529,15 @@ fn pl_rawp(i: u64) -> u64 {
 // lane), replaced at its nonce (pl_admit), every entry at once (val_rpc
 // pl_sink_more).
 @ensures(pl_count <= old(pl_count) && pl_nfr >= old(pl_nfr)) @effect(lanegap) fn pl_remove(i: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     if pl_used[i] == 0 {
         return 0;
     }
     pl_ix_del(0, i);
     if pl_kind[i] == PL_KEXP {
-        pl_nexp = pl_nexp - 1;
+        pl_nexp = wsub(pl_nexp, 1);
     } else {
         pl_ix_del(1, i);
     }
@@ -1458,16 +1564,19 @@ fn pl_rawp(i: u64) -> u64 {
             // the next entry, of the same sender (the same key), is first now
             pl_apv[nx - 1] = 0;
             if c != PL_NONE {
-                store64(pl_ax + 8 * c, nx);
+                pl_cell_set(2, c, nx);
             }
         }
     }
     let cx = 2 * pl_sub[i] + pl_loc[i];
-    pl_cn[cx] = pl_cn[cx] - 1;
-    pl_cb[cx] = pl_cb[cx] - pl_len[i];
+    pl_cn[cx] = wsub(pl_cn[cx], 1);
+    pl_cb[cx] = wsub(pl_cb[cx], pl_len[i]);
     pl_used[i] = 0;
     pl_new[i] = 0;
     pl_count = pl_count - 1;
+    if pl_nfr >= PL_N {
+        exit(99);                       // never: a removed slot was taken from the free list
+    }
     pl_fr[pl_nfr] = i;
     pl_nfr = pl_nfr + 1;
     return 0;
@@ -1477,12 +1586,18 @@ fn pl_rawp(i: u64) -> u64 {
 // complete nonce chain and a fee cap at the base fee, else queued; one that
 // turns pending is listed for pl_announce_new.
 fn pl_resub(i: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     let sub = PL_QUEUED;
     if pl_cc[i] == 1 && pl_mf[i] >= pl_bf {
         sub = PL_PENDING;
     }
     if sub == PL_PENDING && pl_sub[i] != PL_PENDING && pl_new[i] == 0 {
         pl_new[i] = 1;
+        if pl_nln >= PL_N {
+            exit(99);                   // never: each slot is listed once until announced
+        }
         pl_nl[pl_nln] = i;
         pl_nln = pl_nln + 1;
     }
@@ -1497,11 +1612,11 @@ fn pl_resub(i: u64) -> u64 {
             pl_aqadd(i, 1, 1);
         }
         let c = 2 * pl_sub[i] + pl_loc[i];
-        pl_cn[c] = pl_cn[c] - 1;
-        pl_cb[c] = pl_cb[c] - pl_len[i];
+        pl_cn[c] = wsub(pl_cn[c], 1);
+        pl_cb[c] = wsub(pl_cb[c], pl_len[i]);
         c = 2 * sub + pl_loc[i];
-        pl_cn[c] = pl_cn[c] + 1;
-        pl_cb[c] = pl_cb[c] + pl_len[i];
+        pl_cn[c] = wadd(pl_cn[c], 1);
+        pl_cb[c] = wadd(pl_cb[c], pl_len[i]);
     }
     pl_sub[i] = sub;
     return 0;
@@ -1510,8 +1625,11 @@ fn pl_resub(i: u64) -> u64 {
 // Entry i's chain is complete: so is each pooled one after it in its nonce
 // lane, up to the first gap.
 fn pl_walk(i: u64) -> u64 {
-    let a = pl_from + i * 32;
-    let k = pl_nk + i * 32;
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
+    let a = pl_fromp(i);
+    let k = pl_nkp(i);
     let kind = pl_kind[i];
     let n = pl_nonce[i] + 1;
     while 1 fuel PL_N {
@@ -1530,7 +1648,7 @@ fn pl_walk(i: u64) -> u64 {
 fn pl_head_bf() -> u64 {
     pl_bf = 0;
     if pl_head_env() == 0 {
-        pl_bf = load64(pl_env + BE_BASE_FEE);
+        pl_bf = pl_envw(BE_BASE_FEE);
     }
     return 0;
 }
@@ -1539,13 +1657,16 @@ fn pl_head_bf() -> u64 {
 // chain is complete at sn or after a complete entry at its nonce - 1, and
 // then it completes the ones after it.
 fn pl_place(i: u64, sn: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     pl_head_bf();
     pl_tsn[i] = sn;
     let cc = 0;
     if pl_kind[i] == PL_KEXP || pl_nonce[i] <= sn {
         cc = 1;
     } else {
-        let p = pl_at(pl_from + i * 32, pl_kind[i], pl_nk + i * 32, pl_nonce[i] - 1);
+        let p = pl_at(pl_fromp(i), pl_kind[i], pl_nkp(i), pl_nonce[i] - 1);
         if p != PL_NONE && pl_cc[p] == 1 {
             cc = 1;
         }
@@ -1578,11 +1699,11 @@ fn pl_place(i: u64, sn: u64) -> u64 {
             let sn = 0;
             if pl_kind[j] == PL_KPROTO {
                 if pn == PL_NONE {
-                    pn = pl_state_nonce(a20, PL_KPROTO, pl_nk + j * 32);
+                    pn = pl_state_nonce(a20, PL_KPROTO, pl_nkp(j));
                 }
                 sn = pn;
             } else {
-                sn = pl_state_nonce(a20, pl_kind[j], pl_nk + j * 32);
+                sn = pl_state_nonce(a20, pl_kind[j], pl_nkp(j));
             }
             if pl_nonce[j] < sn {
                 pl_remove(j);
@@ -1702,6 +1823,9 @@ fn pl_announce_new() -> u64 {
 // Entry i's place in its nonce lane past the state nonce (0 for an
 // expiring nonce).
 fn pl_depth(i: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     if pl_kind[i] == PL_KEXP || pl_nonce[i] <= pl_tsn[i] {
         return 0;
     }
@@ -1793,6 +1917,9 @@ fn pl_shed_new() -> u64 {
 }
 
 fn pl_key(i: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     if pl_l64[i] != 0 {
         let m = pl_lost_get(pl_l64[i]);
         if m != PL_NONE && m >= pl_tsn[i] && pl_nonce[i] != m {
@@ -1810,6 +1937,12 @@ fn pl_key(i: u64) -> u64 {
 }
 
 fn pl_kswap(a: u64, b: u64) -> u64 {
+    if a >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
+    if b >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     let k = pl_kk[a];
     pl_kk[a] = pl_kk[b];
     pl_kk[b] = k;
@@ -1864,11 +1997,14 @@ fn pl_qsel(lo0: u64, hi0: u64, k: u64) -> u64 {
 // Pending entry i leaves: the entries after it in its nonce lane, whose
 // chain it completed, turn queued and leave the block builder.
 fn pl_cut(i: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     if pl_kind[i] == PL_KEXP {
         return 0;
     }
-    let a = pl_from + i * 32;
-    let k = pl_nk + i * 32;
+    let a = pl_fromp(i);
+    let k = pl_nkp(i);
     let kind = pl_kind[i];
     let n = pl_nonce[i] + 1;
     while 1 fuel PL_N {
@@ -1878,8 +2014,8 @@ fn pl_cut(i: u64) -> u64 {
         }
         pl_cc[j] = 0;
         pl_resub(j);
-        pl_sink_del(pl_hash + j * 32);
-        pl_n_cut = pl_n_cut + 1;
+        pl_sink_del(pl_hashp(j));
+        pl_n_cut = wadd(pl_n_cut, 1);
         n = n + 1;
     }
     return 0;
@@ -1887,25 +2023,28 @@ fn pl_cut(i: u64) -> u64 {
 
 // Entry i dropped for room: its lane remembers the nonce it lost
 // (pl_lost_note) and the block builder's copy goes too.
-@grant(lanegap) fn pl_lost_remove(i: u64) -> u64 { pl_lost_note(pl_l64[i], pl_nonce[i]); pl_sink_del(pl_hash + i * 32); return pl_remove(i); }
+@grant(lanegap) fn pl_lost_remove(i: u64) -> u64 { pl_lost_note(pl_l64[i], pl_nonce[i]); pl_sink_del(pl_hashp(i)); return pl_remove(i); }
 
 // Evicts entry i, which pl_trim chose from subpool sub (a pending one an
 // eviction before it in the same trim demoted is counted as pending).
 // Through pl_lost_remove: a plain pl_remove here is error 90
 // (bugrev/evict_gap_549).
 fn pl_evict(i: u64, sub: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     if pl_used[i] == 0 {
         return 0;
     }
     if pl_sub[i] == PL_PENDING {
         pl_cut(i);
     } else if sub == PL_PENDING && pl_n_cut > 0 {
-        pl_n_cut = pl_n_cut - 1;
+        pl_n_cut = wsub(pl_n_cut, 1);
     }
     if sub == PL_PENDING {
-        pl_n_evp = pl_n_evp + 1;
+        pl_n_evp = wadd(pl_n_evp, 1);
     } else {
-        pl_n_evq = pl_n_evq + 1;
+        pl_n_evq = wadd(pl_n_evq, 1);
     }
     return pl_lost_remove(i);
 }
@@ -1922,7 +2061,7 @@ fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) 
     if pl_tf_blk[mi] == pl_blk + 1 && pl_nput - pl_tf_put[mi] < 256 && cmp <= pl_tf_key[mi] {
         return 0;
     }
-    pl_n_trim = pl_n_trim + 1;
+    pl_n_trim = wadd(pl_n_trim, 1);
     let m = 0;
     let cb = 0;
     let i = 0;
@@ -2002,15 +2141,15 @@ fn pl_nqueued(a20: u64, lim: u64) -> u64 {
 fn pl_aqadd(i: u64, p: u64, up: u64) -> u64 {
     let f = i;
     if p != 0 {
-        f = pl_afirst(pl_from + i * 32);
+        f = pl_afirst(pl_fromp(i));
     }
     if f == PL_NONE {
         return 0;
     }
     if up == 1 {
-        pl_aq[f] = pl_aq[f] + 1;
+        pl_aq[f] = wadd(pl_aq[f], 1);
     } else if pl_aq[f] != 0 {
-        pl_aq[f] = pl_aq[f] - 1;
+        pl_aq[f] = wsub(pl_aq[f], 1);
     }
     return 0;
 }
@@ -2096,12 +2235,12 @@ fn pl_admit_room(n: u64) -> u64 {
         dep = plf_nonce - pl_vsn;
     }
     if sub == PL_QUEUED && pl_nqueued(a, pl_aqmax) >= pl_aqmax {
-        pl_n_acct = pl_n_acct + 1;
+        pl_n_acct = wadd(pl_n_acct, 1);
         pl_lost_newcomer();
         return 1;
     }
     if pl_room(sub, n, dep) != 0 {
-        pl_n_full = pl_n_full + 1;
+        pl_n_full = wadd(pl_n_full, 1);
         pl_lost_newcomer();
         return 1;
     }
@@ -2113,6 +2252,9 @@ fn pl_admit_room(n: u64) -> u64 {
 // itself kept), and a queued subpool past its cap evicts its worst entries
 // (a gossiped newcomer's only gossiped ones).
 fn pl_fit(i: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     if pl_sub[i] == PL_PENDING && pl_kind[i] != PL_KEXP && (pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] > pl_cap_p || pl_cb[2 * PL_PENDING] + pl_cb[2 * PL_PENDING + 1] > pl_capb_p) {
         // a dropped lane's backlog goes first, then i's own tail
         let pc = pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1];
@@ -2126,8 +2268,8 @@ fn pl_fit(i: u64) -> u64 {
             xb = pb - pl_capb_p;
         }
         pl_trim(PL_PENDING, xn, xb, pl_gadm, PL_SHEDK, i);
-        let a = pl_from + i * 32;
-        let k = pl_nk + i * 32;
+        let a = pl_fromp(i);
+        let k = pl_nkp(i);
         let kind = pl_kind[i];
         let n = pl_nonce[i];
         while pl_at(a, kind, k, n + 1) != PL_NONE fuel PL_N {
@@ -2175,7 +2317,7 @@ fn pl_fit(i: u64) -> u64 {
     if pl_count == 0 {
         return 0;
     }
-    pl_blk = pl_blk + 1;
+    pl_blk = wadd(pl_blk, 1);
     pl_head_bf();
     let s = rs_slot(rs_head);
     if s != RS_NONE {
@@ -2195,7 +2337,7 @@ fn pl_fit(i: u64) -> u64 {
             k = k + 1;
         }
     }
-    let ts = load64(pl_env + BE_TIMESTAMP);
+    let ts = pl_envw(BE_TIMESTAMP);
     let all = 0;
     if pl_bfset != pl_bf + 1 {
         all = 1;
@@ -2225,7 +2367,7 @@ fn pl_fit(i: u64) -> u64 {
             if pl_used[j2] == 1 && pl_sub[j2] == PL_PENDING {
                 pl_sink_new = 1 - pl_gsp[j2];
                 pl_sink_miss = 0;
-                pl_sink_add(pl_rawp(j2), pl_len[j2], pl_hash + j2 * 32);
+                pl_sink_add(pl_rawp(j2), pl_len[j2], pl_hashp(j2));
                 if pl_sink_miss == 0 {
                     pl_gsp[j2] = 1;
                 }
@@ -2313,7 +2455,7 @@ fn rpool_prefetch(a: u64, e: u64) -> u64 {
             if pl_rec_post(pl_pfb, n, bufaddr(pl_pfh)) == 0 {
                 break;
             }
-            pl_n_pf = pl_n_pf + 1;
+            pl_n_pf = wadd(pl_n_pf, 1);
         }
     }
     return 0;
@@ -2350,11 +2492,11 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     pl_gadm = 0;
     if r != 0 {
         if rpc_ecode == 32003 {
-            pl_n_gfull = pl_n_gfull + 1;
+            pl_n_gfull = wadd(pl_n_gfull, 1);
         } else if rpc_emsg_n >= 5 && load8(rpc_emsg) == 'n' && load8(rpc_emsg + 1) == 'o' {
-            pl_n_glow = pl_n_glow + 1;
+            pl_n_glow = wadd(pl_n_glow, 1);
         } else {
-            pl_n_gother = pl_n_gother + 1;
+            pl_n_gother = wadd(pl_n_gother, 1);
         }
         return 0;
     }
@@ -2378,7 +2520,7 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     // a peer's copy of a pooled transaction (the RPC or another peer
     // brought it first) is known before any recovery or validation
     if pl_gadm == 1 && pl_find_hash(h) != PL_NONE {
-        pl_n_gknown = pl_n_gknown + 1;
+        pl_n_gknown = wadd(pl_n_gknown, 1);
         return rs_refuse(32000, pm_known, 16);
     }
     // a full pool refuses before the sender's recovery, the admission's
@@ -2386,7 +2528,7 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     // full pool was recovered only to be refused); a replacement waits
     // until an entry leaves
     if pl_nfr == 0 {
-        pl_n_full = pl_n_full + 1;
+        pl_n_full = wadd(pl_n_full, 1);
         return rs_refuse(32003, pm_full, 16);
     }
     // the sender the builder's sender cache holds for these bytes, a
@@ -2395,7 +2537,7 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     // secp256k1 signature: sighash.tl tx_direct_secp), else recovered here
     // (a keychain one's key id); a sender found here goes to the cache
     let rc = 99;
-    if TxType(po[pl_t]) != TxType.Tempo {
+    if TxType(pool_o(pl_t)) != TxType.Tempo {
         rc = pl_sc_take(h, bufaddr(pl_from20));
         // a peer's transaction: the sender the peer's pool recovered
         // (node/val_rpc.tl pl_claim_take; never noted in the cache)
@@ -2424,7 +2566,7 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     // a lane this pool dropped a nonce of: refused before its execution
     pl_fields(pl_t);
     if pl_shed_new() == 1 && pl_find_slot(bufaddr(pl_from20)) == PL_NONE {
-        pl_n_shed = pl_n_shed + 1;
+        pl_n_shed = wadd(pl_n_shed, 1);
         return rs_refuse(32003, pm_shed, 64);
     }
     if pl_validate(n) != 0 {
@@ -2440,7 +2582,7 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
             return rs_refuse(32000, pm_repl, 40);
         }
         // the replaced transaction leaves the block builder too
-        pl_sink_del(pl_hash + i * 32);
+        pl_sink_del(pl_hashp(i));
         pl_remove(i);
     } else if pl_admit_room(n) != 0 {
         return rs_refuse(32003, pm_full, 16);
@@ -2448,7 +2590,7 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     i = pl_free_slot();
     if i == PL_NONE {
         rs_pool_release();
-        pl_n_full = pl_n_full + 1;
+        pl_n_full = wadd(pl_n_full, 1);
         pl_lost_newcomer();
         return rpc_fail(1, 32003, pm_full, 16);
     }
@@ -2470,6 +2612,9 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
 
 // Decodes entry i (rs_pool_mark first); its slot or POOL.
 fn pl_open(i: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     mem_copy(pl_buf, pl_rawp(i), pl_len[i]);
     return pl_decode(pl_len[i]);
 }
@@ -2567,8 +2712,11 @@ fn pl_tx_json_buf(n: u64, h32: u64, from20: u64) -> u64 {
 
 // Entry i as a pending transaction object.
 fn pl_tx_json(i: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     mem_copy(pl_buf, pl_rawp(i), pl_len[i]);
-    return pl_tx_json_buf(pl_len[i], pl_hash + i * 32, pl_from + i * 32);
+    return pl_tx_json_buf(pl_len[i], pl_hashp(i), pl_fromp(i));
 }
 
 // Announcements: each transaction that entered pending, kept (bytes, hash,
@@ -2600,12 +2748,15 @@ var pl_direct: u64;                // the entry m_send_raw just added + 1
 }
 
 fn pl_announce(i: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     pl_sink_new = 1 - pl_gsp[i];
     pl_gsp[i] = 1;
-    pl_sink_from = pl_from + i * 32;
+    pl_sink_from = pl_fromp(i);
     pl_sink_miss = 0;
     pl_sink_peer = pl_gadm == 1 && pl_direct == i + 1;   // the entries it promoted still go out
-    pl_sink_add(pl_rawp(i), pl_len[i], pl_hash + i * 32);
+    pl_sink_add(pl_rawp(i), pl_len[i], pl_hashp(i));
     if pl_sink_miss == 1 && pl_sink_new == 1 {
         pl_gsp[i] = 0;
     }
@@ -2613,7 +2764,7 @@ fn pl_announce(i: u64) -> u64 {
     pl_sink_from = 0;
     pl_sink_peer = 0;
     if pl_direct != i + 1 {
-        rpc_pending_add(pl_hash + i * 32, 0);
+        rpc_pending_add(pl_hashp(i), 0);
         return 0;
     }
     pla_ring_once();
@@ -2625,11 +2776,11 @@ fn pl_announce(i: u64) -> u64 {
     pla_off[e] = pla_pos;
     pla_len[e] = n;
     mem_copy(pla_ring + pla_pos % PL_ABYTES, pl_rawp(i), n);
-    mem_copy(pla_hash + e * 32, pl_hash + i * 32, 32);
-    mem_copy(pla_from + e * 32, pl_from + i * 32, 20);
-    pla_pos = pla_pos + n;
-    pla_seq = pla_seq + 1;
-    rpc_pending_add(pl_hash + i * 32, pla_seq);
+    mem_copy(pla_hash + e * 32, pl_hashp(i), 32);
+    mem_copy(pla_from + e * 32, pl_fromp(i), 20);
+    pla_pos = wadd(pla_pos, n);
+    pla_seq = wadd(pla_seq, 1);
+    rpc_pending_add(pl_hashp(i), pla_seq);
     return 0;
 }
 
@@ -2753,10 +2904,16 @@ fn pl_nstr(v: u64, b: u64) -> u64 {
 // Entry a sorts before entry b: sender bytes, then the nonce as a string
 // (reth's BTreeMap<Address, BTreeMap<String, _>>); equal keys by arrival.
 fn pl_before(a: u64, b: u64) -> u64 {
+    if a >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
+    if b >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     let k = 0;
     while k < 20 fuel 20 {
-        let x = load8(pl_from + a * 32 + k);
-        let y = load8(pl_from + b * 32 + k);
+        let x = load8(pl_fromp(a) + k);
+        let y = load8(pl_fromp(b) + k);
         if x != y {
             return x < y;
         }
@@ -2778,7 +2935,13 @@ fn pl_before(a: u64, b: u64) -> u64 {
 }
 
 fn pl_same_key(a: u64, b: u64) -> u64 {
-    return mem_eq(pl_from + a * 32, pl_from + b * 32, 20) == 1 && pl_nonce[a] == pl_nonce[b];
+    if a >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
+    if b >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
+    return mem_eq(pl_fromp(a), pl_fromp(b), 20) == 1 && pl_nonce[a] == pl_nonce[b];
 }
 
 // The entries of subpool sub (and sender a20 when not 0), sorted, the later
@@ -2787,14 +2950,14 @@ fn pl_collect(sub: u64, a20: u64) -> u64 {
     pl_ordn = 0;
     let i = 0;
     while i < PL_N fuel PL_N {
-        if pl_used[i] == 1 && pl_sub[i] == sub && (a20 == 0 || mem_eq(pl_from + i * 32, a20, 20) == 1) {
+        if pl_used[i] == 1 && pl_sub[i] == sub && (a20 == 0 || mem_eq(pl_fromp(i), a20, 20) == 1) {
             let j = pl_ordn;
             while j > 0 && pl_before(i, pl_ord[j - 1]) == 1 fuel PL_N {
                 pl_ord[j] = pl_ord[j - 1];
                 j = j - 1;
             }
             pl_ord[j] = i;
-            pl_ordn = pl_ordn + 1;
+            pl_ordn = wadd(pl_ordn, 1);
         }
         i = i + 1;
     }
@@ -2873,12 +3036,15 @@ fn pl_key_nonce(v: u64) -> u64 {
 
 // The summary of entry i: "<to>: <value> wei + <gas> gas × <price> wei".
 fn pl_inspect_one(i: u64) -> u64 {
+    if i >= PL_N {
+        exit(99);                  // never: slots are below PL_N
+    }
     rs_pool_mark();
     let t = pl_open(i);
     pl_m_reset();
     if t < POOL {
-        let s = pv[t];
-        let ty = TxType(po[t]);
+        let s = pool_v(t);
+        let ty = TxType(pool_o(t));
         let tof = 0;
         let vf = 0;
         if ty == TxType.Legacy {
@@ -2889,8 +3055,8 @@ fn pl_inspect_one(i: u64) -> u64 {
             vf = fld(s, 5);
         } else if ty == TxType.Tempo {
             let cl = fld(s, 4);
-            if pl[cl] > 0 {
-                let c0 = pv[cl];
+            if pool_l(cl) > 0 {
+                let c0 = pool_v(cl);
                 tof = fld(c0, 0);
                 vf = fld(c0, 1);
             }
@@ -2898,12 +3064,12 @@ fn pl_inspect_one(i: u64) -> u64 {
             tof = fld(s, 5);
             vf = fld(s, 6);
         }
-        if tof != 0 && pl[tof] == 20 {
-            pl_m_hex(po[tof], 20);
+        if tof != 0 && pool_l(tof) == 20 {
+            pl_m_hex(pool_o(tof), 20);
         } else {
-            pl_m_lit(bufaddr(pm_create));
+            pl_m_lit(bufaddr(pm_create), 24);
         }
-        pl_m_lit(bufaddr(pm_arrow));
+        pl_m_lit(bufaddr(pm_arrow), 8);
         let z = 0;
         while z < 32 fuel 32 {
             store8(pl_tw(9) + z, 0);
@@ -2913,11 +3079,11 @@ fn pl_inspect_one(i: u64) -> u64 {
             pad32(vf, pl_tw(9));
         }
         pl_m_dec256(pl_tw(9));
-        pl_m_lit(bufaddr(pm_wei));
+        pl_m_lit(bufaddr(pm_wei), 16);
         pl_m_dec(pl_gas[i]);
-        pl_m_lit(bufaddr(pm_gasx));
+        pl_m_lit(bufaddr(pm_gasx), 16);
         pl_m_dec(pl_mf[i]);
-        pl_m_lit(bufaddr(pm_wei2));
+        pl_m_lit(bufaddr(pm_wei2), 8);
     }
     rs_pool_release();
     return rj_str(pl_msg, pl_mn);
@@ -2930,11 +3096,11 @@ fn pl_sub_json(sub: u64, inspect: u64) -> u64 {
     let k = 0;
     while k < pl_ordn fuel PL_N {
         let i = pl_ord[k];
-        if k == 0 || mem_eq(pl_from + i * 32, pl_from + pl_ord[k - 1] * 32, 20) == 0 {
+        if k == 0 || mem_eq(pl_fromp(i), pl_fromp(pl_ord[k - 1]), 20) == 0 {
             if k > 0 {
                 rj_end_obj();
             }
-            pl_key_cs(pl_from + i * 32);
+            pl_key_cs(pl_fromp(i));
             rj_obj();
         }
         pl_key_nonce(pl_nonce[i]);
@@ -2989,7 +3155,7 @@ fn m_txpool_from() -> u64 {
         if n >= 2 && load8(a) == '"' && load8(a + n - 1) == '"' && n != 44 {
             // serde's Address: a string of the wrong length
             pl_m_reset();
-            pl_m_lit(bufaddr(pm_strlen));
+            pl_m_lit(bufaddr(pm_strlen), 48);
             let col = n;
             if rpc_req_base != 0 && a + n > rpc_req_base {
                 col = a + n - rpc_req_base;
