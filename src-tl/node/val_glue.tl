@@ -1290,6 +1290,8 @@ fn node_start(gen: u64) -> u64 {
     vg_recw = VG_RECW;
     vg_spec = VG_SPEC;
     vg_ex_on = vgl_imp_env(bufaddr(vg_ex_k), 6, 1);   // TL_EX: 0 off, 1 early children, 2 with their selection after the verification
+    vg_ex_f = vg_ex_on / 16;                          // plus 16 f: tests/node/tlnet/ex_fault.sh's write-set fault f (vg_ex_fault)
+    vg_ex_on = vg_ex_on % 16;
     pr_ex_sel = vg_ex_on / 2;
     vg_build_ms = VG_BUILD_MS;
     vg_sel_ms = VG_SEL_MS;
@@ -3517,7 +3519,56 @@ var vg_m_ex: [u8; 40] = " early sent/in/fork/kept/bad/ok ";
         return 0;
     }
     vg_n_ex_sent = wadd(vg_n_ex_sent, 1);
+    if vg_ex_f != 0 {
+        return vg_ex_fault(i, m, mn, view);
+    }
     return vg_send_one(i, m, mn);
+}
+
+// Tests only (TL_EX=16 f + 1, tests/node/tlnet/ex_fault.sh): the write set
+// (mn bytes at m, its header first) sent to peer i with fault f, then the
+// leader's own mapping restored (its deferred load reads the write set):
+//   1  one byte of the write set changed (at the view modulo its length)
+//   2  the parent digest flipped    3  the block digest flipped
+//   4  a length field one past the bytes (dropped as it arrives)
+//   5  the first half of the write set alone, its length field matching
+// The next leader must load no other state than its verification's: its
+// early child is dropped (vg_n_ex_bad, or never forked) and the serial
+// build runs, so the network finalizes the same blocks.
+var vg_ex_f: u64;
+@span(m, mn) fn vg_ex_fault(i: u64, m: u64, mn: u64, view: u64) -> u64 {
+    if mn <= VG_EX_HDR {
+        return 0;
+    }
+    let w = mn - VG_EX_HDR;
+    let r = 0;
+    let o = VG_EX_HDR + view % w;
+    if vg_ex_f == 1 && o < mn {
+        let b = mem_ld8(m, mn, o);
+        if b <= 254 {
+            mem_st8(m, mn, o, b + 1);
+            r = vg_send_one(i, m, mn);
+        } else {
+            mem_st8(m, mn, o, 0);
+            r = vg_send_one(i, m, mn);
+        }
+        mem_st8(m, mn, o, b);
+    } else if vg_ex_f == 2 || vg_ex_f == 3 {
+        let d = 58;
+        if vg_ex_f == 3 {
+            d = 26;
+        }
+        mem_st8(m, mn, d, mem_ld8(m, mn, d) ^ 1);
+        r = vg_send_one(i, m, mn);
+    } else if vg_ex_f == 4 {
+        store64(m + 90, w + 1);
+        r = vg_send_one(i, m, mn);
+    } else if vg_ex_f == 5 && w >= 2 {
+        store64(m + 90, w / 2);
+        let k = VG_EX_HDR + w / 2;
+        r = vg_send_one(i, mem_sl(m, mn, 0, k), k);
+    }
+    return r;
 }
 
 // The peer index of view v's leader when its seed named another validator
