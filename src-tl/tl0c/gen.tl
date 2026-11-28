@@ -3720,6 +3720,7 @@ var il_kb: u64;             // the first binding of the body being compiled
     il_kdo(kn0, il_kn);
     il_sn = st;
     il_cur = fi;
+    ic_ev(IC_INL, n);
     t0_pre_entry(dep - 1, fi, at);
     tp = t0_find_lb(fl_tok[fi]);
     want_p(P_LB);
@@ -3775,6 +3776,7 @@ var il_kb: u64;             // the first binding of the body being compiled
         t0_ub_end = 0;
         t0_ea_end = 0;
     }
+    ic_ev(IC_LNI, n);
     t0_nret = r0;
     il_kundo(kn0, il_kn);
     il_kn = kn0;
@@ -3906,6 +3908,7 @@ const T0_RA_MAX = 3;
     }
     t0_ncall = 1;
     asm_call(fn_label[n]);
+    ic_ev(IC_CALL, n);
     if il_lvl != 0 {
         il_bump(5, il_lvl);
     }
@@ -4615,6 +4618,7 @@ const IL_KLVL = 4;
         }
         t0_ncall = 1;
         asm_call_args(fn_label[n], na);
+        ic_ev(IC_CALL, n);
         if il_lvl != 0 {
             il_bump(5, il_lvl);
         }
@@ -4862,6 +4866,7 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
     }
     t0_stmt_tp = tp;
     t0_cond(dep - 1, f);
+    ic_ev(IC_IF, 0);
     let c1 = tp;
     // The then block runs with the condition's bounds; what it changes
     // loses its bound after it.
@@ -4877,6 +4882,7 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
         asm_jmp(end);
     }
     asm_bind(f);
+    ic_ev(IC_ARM, 0);
     // a join (with no jump before it, the then block's last code is right
     // before it): no peephole looks back past it
     t0_cc_end = 0;
@@ -4909,6 +4915,7 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
         }
     }
     asm_bind(end);
+    ic_ev(IC_FI, 0);
     t0_cc_end = 0;
     t0_ub_end = 0;
     t0_ea_end = 0;
@@ -5087,6 +5094,11 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     }
     t0_bm_loop(c0, t0_block_end(j + 2));
     let s0 = bm_n;
+    // tl0c/cost.tl: a ct_ loop's condition runs trip + 1 times at the top
+    let ct = t0_ct_fn();
+    if ct {
+        ic_ev(IC_LOOPC, c0);
+    }
     asm_bind(head);
     t0_stmt_tp = tp;
     // The condition and the fuel step run every iteration: their locals
@@ -5100,6 +5112,9 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     t0_adv();
     let body = asm_label();
     asm_bind(body);
+    if ct == 0 {
+        ic_ev(IC_LOOP, c0);
+    }
     if counted == 0 {
         t0_loc_fuel(fd);
     }
@@ -5142,6 +5157,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
             asm_jmp(body);
         }
     }
+    ic_ev(IC_POOL, 0);
     asm_bind(end);
     bm_n = s0;
     t0_exit = 0;
@@ -5501,7 +5517,9 @@ fn gen_func(i: u64) -> u64 {
     rc_mode = 0;
     rc_assign();
     rc_save_base = slots;
+    ic_fn(i, 1);
     gen_func_body(i);
+    ic_fn(i, 0);
     if max_slots != slots {
         t0_fail(45);
     }
