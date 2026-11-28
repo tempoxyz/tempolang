@@ -18,59 +18,76 @@ const SL_ALL = 135168;  // SL_N + SL_NEW
 
 var sl_n: u64;
 var sl_bad: u64;
-var sl_ab: u64;         // 20 per account
-var sl_w: u64;          // 32-byte scratch words
+var sl_ab: [u8; 80];    // 20 per account
+var sl_k: [u8; 32];     // the slot key
+var sl_v: [u8; 32];     // the value written
+var sl_o: [u8; 32];     // the value read
+var sl_zero: [u8; 32];  // the zero parent root
 
-fn sl_a(k: u64) -> u64 {
-    return sl_ab + 20 * k;
+@span(return, 20) @pre(k < SL_NA) fn sl_a(k: u64) -> u64 {
+    return mem_sl(bufaddr(sl_ab), 80, 20 * k, 20);
 }
 
-// Slot key number i as a 32-byte word: small keys (as Solidity's fixed
-// slots) and spread ones (as mapping slots, keccak outputs) alternate.
-fn sl_key(p: u64, i: u64) -> u64 {
+// Slot key number i as the 32-byte word sl_k: small keys (as Solidity's
+// fixed slots) and spread ones (as mapping slots, keccak outputs) alternate.
+fn sl_key(i: u64) -> u64 {
     let j = 0;
     while j < 32 fuel 32 {
-        store8(p + j, 0);
+        sl_k[j] = 0;
         j = j + 1;
     }
+    let lo = i;
     if i % 2 == 0 {
-        store64(p + 24, i);
-    } else {
-        store64(p, wmul(i, 0x9E3779B97F4A7C15));
-        store64(p + 16, i);
+        lo = 0;
     }
-    return p;
+    let hi = wmul(i, 0x9E3779B97F4A7C15);
+    if i % 2 == 0 {
+        hi = 0;
+    }
+    let lo24 = i;
+    if i % 2 == 1 {
+        lo24 = 0;
+    }
+    // little-endian u64s at bytes 0 (hi), 16 (lo) and 24 (lo24)
+    j = 0;
+    while j < 8 fuel 8 {
+        sl_k[j] = (hi >> (8 * j)) & 255;
+        sl_k[16 + j] = (lo >> (8 * j)) & 255;
+        sl_k[24 + j] = (lo24 >> (8 * j)) & 255;
+        j = j + 1;
+    }
+    return bufaddr(sl_k);
 }
 
-// The 32-byte big-endian word v at p.
-fn sl_word(p: u64, v: u64) -> u64 {
+// The 32-byte big-endian word v in sl_v.
+fn sl_word(v: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
-        store8(p + i, 0);
+        sl_v[i] = 0;
         i = i + 1;
     }
     let j = 0;
     while j < 8 fuel 8 {
-        store8(p + 31 - j, (v >> (8 * j)) & 255);
+        sl_v[31 - j] = (v >> (8 * j)) & 255;
         j = j + 1;
     }
-    return p;
+    return bufaddr(sl_v);
 }
 
-fn sl_val(p: u64) -> u64 {
+fn sl_val() -> u64 {
     let v = 0;
     let j = 24;
     while j < 32 fuel 8 {
-        v = (v << 8) | load8(p + j);
+        v = (v << 8) | sl_o[j];
         j = j + 1;
     }
     return v;
 }
 
 fn ck(id: u64, got: u64, want: u64) -> u64 {
-    sl_n = sl_n + 1;
+    sl_n = wadd(sl_n, 1);
     if got != want {
-        sl_bad = sl_bad + 1;
+        sl_bad = wadd(sl_bad, 1);
         put('f'); put('a'); put('i'); put('l'); put(' ');
         put_num(id);
         put(' '); put('g'); put('o'); put('t'); put(' ');
@@ -85,23 +102,30 @@ fn ck(id: u64, got: u64, want: u64) -> u64 {
 
 // Slot i of the test lives in account i % SL_NA.
 fn sload(i: u64) -> u64 {
-    state_sload(sl_a(i % SL_NA), sl_key(sl_w, i), sl_w + 32);
-    return sl_val(sl_w + 32);
+    sl_key(i);
+    state_sload(sl_a(i % SL_NA), bufaddr(sl_k), bufaddr(sl_o));
+    return sl_val();
 }
 
 fn sstore(i: u64, v: u64) -> u64 {
-    return state_sstore(sl_a(i % SL_NA), sl_key(sl_w, i), sl_word(sl_w + 64, v));
+    sl_key(i);
+    sl_word(v);
+    return state_sstore(sl_a(i % SL_NA), bufaddr(sl_k), bufaddr(sl_v));
 }
 
 fn sl_load(n: u64, base: u64) -> u64 {
     prestate_reset();
     let i = 0;
     while i < n fuel SL_N {
-        prestate_slot(sl_a(i % SL_NA), sl_key(sl_w, i), sl_word(sl_w + 64, base + i));
+        sl_key(i);
+        sl_word(wadd(base, i));
+        prestate_slot(sl_a(i % SL_NA), bufaddr(sl_k), bufaddr(sl_v));
         i = i + 1;
     }
     // a repeated prestate line is ignored (the first is the state before the block)
-    prestate_slot(sl_a(0), sl_key(sl_w, 0), sl_word(sl_w + 64, 7));
+    sl_key(0);
+    sl_word(7);
+    prestate_slot(sl_a(0), bufaddr(sl_k), bufaddr(sl_v));
     return 0;
 }
 
@@ -113,19 +137,19 @@ fn sl_ck_range(id: u64, lo: u64, hi: u64, base: u64) -> u64 {
     while i < hi fuel SL_ALL {
         let want = 0;
         if base != 0 {
-            want = base + i;
+            want = wadd(base, i);
         }
         if sload(i) != want {
             if bad == 0 {
                 first = i;
             }
-            bad = bad + 1;
+            bad = wadd(bad, 1);
         }
         i = i + 1;
     }
     ck(id, bad, 0);
     if bad > 0 {
-        ck(id + 1, first, hi);
+        ck(wadd(id, 1), first, hi);
     }
     return 0;
 }
@@ -134,13 +158,13 @@ var sl_txt: [u8; 32] = "state_slots checks=| failed=|";
 
 fn sl_say(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 32 {
+    while k > 0 && i < 32 fuel 32 {
         if sl_txt[i] == '|' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while sl_txt[i] != '|' fuel 32 {
+    while i < 32 && sl_txt[i] != '|' fuel 32 {
         put(sl_txt[i]);
         i = i + 1;
     }
@@ -149,19 +173,17 @@ fn sl_say(k: u64) -> u64 {
 
 fn main() -> u64 {
     sr_init();
-    sl_ab = arena_alloc(20 * SL_NA);
-    sl_w = arena_alloc(32 * 4);
     let k = 0;
     while k < SL_NA fuel SL_NA {
         let i = 0;
         while i < 20 fuel 20 {
-            store8(sl_a(k) + i, (0x10 * (k + 1) + i) & 255);
+            sl_ab[20 * k + i] = (0x10 * (k + 1) + i) & 255;
             i = i + 1;
         }
         k = k + 1;
     }
     sl_load(SL_N, 1000);
-    state_begin_block(2, 0);
+    state_begin_block(2, bufaddr(sl_zero));
     sl_ck_range(10, 0, SL_N, 1000);
     // new slots and overwrites at a checkpoint, then reverted
     let cp = state_checkpoint();
@@ -187,7 +209,7 @@ fn main() -> u64 {
     // a new block over a smaller prestate: nothing of the old table is found
     state_abort();
     sl_load(SL_NEW, 2000);
-    state_begin_block(3, 0);
+    state_begin_block(3, bufaddr(sl_zero));
     sl_ck_range(80, 0, SL_NEW, 2000);
     sl_ck_range(90, SL_NEW, SL_N + SL_NEW, 0);
     sl_say(0);
@@ -201,4 +223,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

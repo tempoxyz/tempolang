@@ -20,21 +20,25 @@
 
 var cc_n: u64;
 var cc_bad: u64;
-var cc_ab: u64;        // 20 per account, 16 accounts
-var cc_w: u64;         // 32-byte scratch words
-var cc_ef: u64;        // keccak([0xef])
-var cc_ech: u64;       // keccak("")
-var cc_h: u64;         // 32 per commitment: 0 zero, 1 0x11.., 2 0x22.., 3 0x33.., 4 0x11.. with the last byte ^ 1
-var cc_buf: u64;
-var cc_key: u64;
-var cc_got: u64;
-var cc_exp: u64;
-var cc_gold_b: u64;    // 32 per gold root: 0 P, 1 PNOX, 2 PMUT, 3 F1
-var cc_root_p: u64;    // the witness parent P
-var cc_root_m: u64;    // the witness parent with the malformed leaves
+const CC_AB = 320;
+const CC_W = 512;
+const CC_BUF = 8192;
+const CC_E = 4096;        // the extension bytes in cc_buf
+var cc_ab: [u8; CC_AB];   // 20 per account, 16 accounts
+var cc_w: [u8; CC_W];     // 32-byte scratch words
+var cc_ef: [u8; 32];      // keccak([0xef])
+var cc_ech: [u8; 32];     // keccak("")
+var cc_h: [u8; 160];      // 32 per commitment: 0 zero, 1 0x11.., 2 0x22.., 3 0x33.., 4 0x11.. with the last byte ^ 1
+var cc_buf: [u8; CC_BUF];
+var cc_key: [u8; 64];
+var cc_got: [u8; 32];
+var cc_exp: [u8; 32];
+var cc_gold_b: [u8; 128]; // 32 per gold root: 0 P, 1 PNOX, 2 PMUT, 3 F1
+var cc_root_p: [u8; 32];  // the witness parent P
+var cc_root_m: [u8; 32];  // the witness parent with the malformed leaves
 var cc_atrie: u64;
 var cc_strie: u64;
-var cc_one: u64;       // the 1-byte code 0xef
+var cc_one: [u8; 8];      // the 1-byte code 0xef
 
 const CA = 0;
 const CB = 1;
@@ -46,47 +50,52 @@ const CM = 4;          // malformed leaves: CM + 0 .. CM + 7
 // PNOX, PMUT and F1 (state_root_unhashed over TrieAccount::with_extension).
 var cc_gold: [u8; 260] = "9957089e90c108bda27dfa27c4a966ac59486569303ce3396979896068d707b7f5a59b2c5bc34abb33c44a146b338e147e203a03981f9e6e1f8313035c094a39edb243b8476515c95f18d7d54d8c7cf5e783366b0366af93ab545d97c1a2231f2a4a12356a6fe3856164ce099ee447aa48fa47b2400e40321cc4e639fd1c20a8";
 
-fn cc_a(k: u64) -> u64 {
-    return cc_ab + 20 * k;
+@span(return, 20) @pre(k < 16) fn cc_a(k: u64) -> u64 {
+    return mem_sl(bufaddr(cc_ab), CC_AB, 20 * k, 20);
 }
 
-fn cc_hh(k: u64) -> u64 {
-    return cc_h + 32 * k;
+@span(return, 32) @pre(k < 5) fn cc_hh(k: u64) -> u64 {
+    return mem_sl(bufaddr(cc_h), 160, 32 * k, 32);
 }
 
-fn cc_g(k: u64) -> u64 {
-    return cc_gold_b + 32 * k;
+@span(return, 32) @pre(k < 4) fn cc_g(k: u64) -> u64 {
+    return mem_sl(bufaddr(cc_gold_b), 128, 32 * k, 32);
 }
 
-fn cc_word(k: u64, v: u64) -> u64 {
-    let p = cc_w + 32 * k;
+// Scratch word k (32 bytes).
+@span(return, 32) @pre(k < 16) fn cc_wp(k: u64) -> u64 {
+    return mem_sl(bufaddr(cc_w), CC_W, 32 * k, 32);
+}
+
+@span(return, 32) @pre(k < 16) fn cc_word(k: u64, v: u64) -> u64 {
+    let p = cc_wp(k);
     let i = 0;
     while i < 32 fuel 32 {
-        store8(p + i, 0);
+        mem_st8(p, 32, i, 0);
         i = i + 1;
     }
     let j = 0;
     while j < 8 fuel 8 {
-        store8(p + 31 - j, (v >> (8 * j)) & 255);
+        mem_st8(p, 32, 31 - j, (v >> (8 * j)) & 255);
         j = j + 1;
     }
     return p;
 }
 
-fn cc_val(p: u64) -> u64 {
+@span(p, 32) fn cc_val(p: u64) -> u64 {
     let v = 0;
     let j = 24;
     while j < 32 fuel 8 {
-        v = (v << 8) | load8(p + j);
+        v = (v << 8) | mem_ld8(p, 32, j);
         j = j + 1;
     }
     return v;
 }
 
 fn ck(id: u64, got: u64, want: u64) -> u64 {
-    cc_n = cc_n + 1;
+    cc_n = wadd(cc_n, 1);
     if got != want {
-        cc_bad = cc_bad + 1;
+        cc_bad = wadd(cc_bad, 1);
         put('f'); put('a'); put('i'); put('l'); put(' ');
         put_num(id);
         put(' '); put('g'); put('o'); put('t'); put(' ');
@@ -100,33 +109,39 @@ fn ck(id: u64, got: u64, want: u64) -> u64 {
 }
 
 // The commitment of account k equals commitment j (status IF_OK).
-fn ck_cc(id: u64, k: u64, j: u64) -> u64 {
-    ck(id, state_config_commitment(cc_a(k), cc_got), IF_OK);
-    ck(id + 1, mem_eq(cc_got, cc_hh(j), 32), 1);
+@pre(k < 16 && j < 5) fn ck_cc(id: u64, k: u64, j: u64) -> u64 {
+    ck(id, state_config_commitment(cc_a(k), bufaddr(cc_got)), IF_OK);
+    ck(wadd(id, 1), mem_eq(bufaddr(cc_got), cc_hh(j), 32), 1);
     return 0;
 }
 
-fn ck_root(id: u64, g: u64) -> u64 {
-    ck(id, state_root(cc_got), IF_OK);
-    ck(id + 1, mem_eq(cc_got, cc_g(g), 32), 1);
+@pre(g < 4) fn ck_root(id: u64, g: u64) -> u64 {
+    ck(id, state_root(bufaddr(cc_got)), IF_OK);
+    ck(wadd(id, 1), mem_eq(bufaddr(cc_got), cc_g(g), 32), 1);
     return 0;
 }
 
 // ---- the parent witness: hand-encoded leaves ----
 
-fn cc_dump(id: u64) -> u64 {
+// Adds every node of trie id to the witness table (d: the depth budget).
+@rec(WT_REC) fn cc_dump(d: u64, id: u64) -> u64 {
+    if id >= WT_MAXN || d == 0 {
+        exit(90);
+        return 0;
+    }
     let k = wn_kind[id];
     if k != WK_LEAF && k != WK_EXT && k != WK_BRANCH {
         return 0;
     }
-    let n = wt_enc(id, cc_buf);
-    wt_add(cc_buf, n);
+    let n = wt_enc(id, bufaddr(cc_buf));
+    wt_add(bufaddr(cc_buf), n);
     if k == WK_EXT {
-        cc_dump(wn_c[id]);
+        cc_dump(d - 1, wn_c[id]);
     } else if k == WK_BRANCH {
+        let ch = wt_mem(wn_a[id], 128);
         let j = 0;
         while j < 16 fuel 16 {
-            cc_dump(load64(wn_a[id] + 8 * j));
+            cc_dump(d - 1, wt_chld(ch, j));
             j = j + 1;
         }
     }
@@ -134,80 +149,85 @@ fn cc_dump(id: u64) -> u64 {
 }
 
 fn cc_slot(slot: u64, v: u64) -> u64 {
-    wt_hkey(cc_word(10, slot), 32, cc_key);
-    let n = rlp_put_uint_be_s(cc_buf, 8192, 0, cc_word(11, v), 32);
-    cc_strie = wt_put(cc_strie, cc_key, 64, 0, cc_buf, n);
+    wt_hkey(cc_word(10, slot), 32, bufaddr(cc_key));
+    let n = rlp_put_uint_be_s(bufaddr(cc_buf), CC_BUF, 0, cc_word(11, v), 32);
+    cc_strie = wt_put(cc_strie, bufaddr(cc_key), 64, 0, bufaddr(cc_buf), n);
     return 0;
 }
 
 // Ends account k's storage (cc_slot calls since cc_strie = 0) and puts its
 // leaf: rlp([nonce, balance, storage root, code hash]) followed, inside
-// the list, by the ext bytes (elen bytes at ext; 0: none), written as they
-// are, so malformed extensions can be built too.
-fn cc_leaf(k: u64, nonce: u64, bal: u64, ef: u64, ext: u64, elen: u64) -> u64 {
-    let sroot = cc_w + 32 * 9;
+// the list, by the ext bytes (elen bytes at cc_buf + CC_E; 0: none),
+// written as they are, so malformed extensions can be built too.
+@pre(k < 16) fn cc_leaf(k: u64, nonce: u64, bal: u64, ef: u64, elen: u64) -> u64 {
+    let sroot = cc_wp(9);
     wt_root(cc_strie, sroot);
-    cc_dump(cc_strie);
-    let pay = cc_buf + 2048;
-    let p = pay;
-    p = p + rlp_put_uint_be_s(pay, 1024, p - pay, cc_word(10, nonce), 32);
-    p = p + rlp_put_uint_be_s(pay, 1024, p - pay, cc_word(11, bal), 32);
-    p = p + rlp_put_bytes_s(pay, 1024, p - pay, sroot, 32);
+    cc_dump(WT_REC, cc_strie);
+    let pay = mem_sl(bufaddr(cc_buf), CC_BUF, 2048, 1024);
+    let o = 0;
+    o = wadd(o, rlp_put_uint_be_s(pay, 1024, o, cc_word(10, nonce), 32));
+    o = wadd(o, rlp_put_uint_be_s(pay, 1024, o, cc_word(11, bal), 32));
+    o = wadd(o, rlp_put_bytes_s(pay, 1024, o, sroot, 32));
     if ef == 1 {
-        p = p + rlp_put_bytes_s(pay, 1024, p - pay, cc_ef, 32);
+        o = wadd(o, rlp_put_bytes_s(pay, 1024, o, bufaddr(cc_ef), 32));
     } else {
-        p = p + rlp_put_bytes_s(pay, 1024, p - pay, cc_ech, 32);
+        o = wadd(o, rlp_put_bytes_s(pay, 1024, o, bufaddr(cc_ech), 32));
     }
-    mem_copy(p, ext, elen);
-    p = p + elen;
-    let v = cc_buf + 3072;
-    let l = mpt_wrap_s(v, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
-    wt_hkey(cc_a(k), 20, cc_key);
-    cc_atrie = wt_put(cc_atrie, cc_key, 64, 0, v, l);
+    rlp_copy_from(pay, 1024, o, bufaddr(cc_buf), CC_BUF, CC_E, elen);
+    o = wadd(o, elen);
+    if o > 1024 {
+        exit(90);
+        return 0;
+    }
+    let vn = wadd(rlp_hlen(o), o);
+    let v = mem_sl(bufaddr(cc_buf), CC_BUF, 3072, vn);
+    let l = mpt_wrap_s(v, vn, 0, pay, o);
+    wt_hkey(cc_a(k), 20, bufaddr(cc_key));
+    cc_atrie = wt_put(cc_atrie, bufaddr(cc_key), 64, 0, v, l);
     cc_strie = 0;
     return 0;
 }
 
-// The extension item of commitment j (0xa1, 0x00, hash) at cc_buf + 4096.
-fn cc_ext(j: u64) -> u64 {
-    let e = cc_buf + 4096;
-    store8(e, 0xa1);
-    store8(e + 1, 0);
-    mem_copy(e + 2, cc_hh(j), 32);
-    return e;
+// The extension item of commitment j (0xa1, 0x00, hash) at cc_buf + CC_E.
+@pre(j < 5) fn cc_ext(j: u64) -> u64 {
+    cc_buf[CC_E] = 0xa1;
+    cc_buf[CC_E + 1] = 0;
+    rlp_copy_from(bufaddr(cc_buf), CC_BUF, CC_E + 2, cc_hh(j), 32, 0, 32);
+    return 0;
 }
 
 // The parent's accounts A, B, C: their leaves.
 fn cc_parent_abc() -> u64 {
     cc_strie = 0;
     cc_slot(1, 5);
-    cc_leaf(CA, 1, 100, 1, cc_ext(1), 34);
-    cc_leaf(CB, 0, 50, 0, 0, 0);
+    cc_ext(1);
+    cc_leaf(CA, 1, 100, 1, 34);
+    cc_leaf(CB, 0, 50, 0, 0);
     cc_slot(3, 9);
-    cc_leaf(CC, 2, 10, 1, cc_ext(2), 34);
+    cc_ext(2);
+    cc_leaf(CC, 2, 10, 1, 34);
     return 0;
 }
 
-// Malformed extension k (0..7) at cc_buf + 4096; returns its length.
+// Malformed extension k (0..7) at cc_buf + CC_E; returns its length.
 //   0 an empty string (alloy-trie: "empty account extension must be omitted")
 //   1 tag 0x01 (unsupported format)          2 a 32-byte payload (0x00 + 31)
 //   3 an explicit zero hash                  4 a list instead of a string
 //   5 a valid extension then a sixth item    6 the 33 bytes behind a long-form header (0xb8 0x21)
 //   7 a 34-byte payload (0x00 + hash + 1 byte)
 fn cc_bad_ext(k: u64) -> u64 {
-    let e = cc_buf + 4096;
     if k == 0 {
-        store8(e, 0x80);
+        cc_buf[CC_E] = 0x80;
         return 1;
     }
     if k == 1 {
         cc_ext(1);
-        store8(e + 1, 1);
+        cc_buf[CC_E + 1] = 1;
         return 34;
     }
     if k == 2 {
         cc_ext(1);
-        store8(e, 0xa0);
+        cc_buf[CC_E] = 0xa0;
         return 33;
     }
     if k == 3 {
@@ -216,41 +236,41 @@ fn cc_bad_ext(k: u64) -> u64 {
     }
     if k == 4 {
         cc_ext(1);
-        store8(e, 0xe1);
+        cc_buf[CC_E] = 0xe1;
         return 34;
     }
     if k == 5 {
         cc_ext(1);
-        store8(e + 34, 0x01);
+        cc_buf[CC_E + 34] = 0x01;
         return 35;
     }
     if k == 6 {
-        store8(e, 0xb8);
-        store8(e + 1, 0x21);
-        store8(e + 2, 0);
-        mem_copy(e + 3, cc_hh(1), 32);
+        cc_buf[CC_E] = 0xb8;
+        cc_buf[CC_E + 1] = 0x21;
+        cc_buf[CC_E + 2] = 0;
+        rlp_copy_from(bufaddr(cc_buf), CC_BUF, CC_E + 3, cc_hh(1), 32, 0, 32);
         return 35;
     }
     cc_ext(1);
-    store8(e, 0xa2);
-    store8(e + 34, 0x07);
+    cc_buf[CC_E] = 0xa2;
+    cc_buf[CC_E + 34] = 0x07;
     return 35;
 }
 
 fn cc_parents() -> u64 {
     cc_atrie = 0;
     cc_parent_abc();
-    wt_root(cc_atrie, cc_root_p);
-    cc_dump(cc_atrie);
+    wt_root(cc_atrie, bufaddr(cc_root_p));
+    cc_dump(WT_REC, cc_atrie);
     // P plus the malformed leaves
     let k = 0;
     while k < 8 fuel 8 {
         let n = cc_bad_ext(k);
-        cc_leaf(CM + k, 0, 1, 1, cc_buf + 4096, n);
+        cc_leaf(CM + k, 0, 1, 1, n);
         k = k + 1;
     }
-    wt_root(cc_atrie, cc_root_m);
-    cc_dump(cc_atrie);
+    wt_root(cc_atrie, bufaddr(cc_root_m));
+    cc_dump(WT_REC, cc_atrie);
     return 0;
 }
 
@@ -259,29 +279,29 @@ fn cc_parents() -> u64 {
 // (c = 1) or not; ext = 0 leaves every extension out.
 fn cc_sr_abc(abal: u64, acc: u64, b: u64, c: u64, ext: u64) -> u64 {
     sr_begin();
-    sr_account(cc_a(CA), 1, cc_word(0, abal), cc_ef);
+    sr_account(cc_a(CA), 1, cc_word(0, abal), bufaddr(cc_ef));
     if ext == 1 {
         sr_account_ext(cc_hh(acc));
     }
     sr_slot(cc_word(1, 1), cc_word(2, 5));
     if b == 0 {
-        sr_account(cc_a(CB), 0, cc_word(0, 50), cc_ech);
+        sr_account(cc_a(CB), 0, cc_word(0, 50), bufaddr(cc_ech));
     } else {
-        sr_account(cc_a(CB), 0, cc_word(0, 50), cc_ef);
+        sr_account(cc_a(CB), 0, cc_word(0, 50), bufaddr(cc_ef));
         sr_account_ext(cc_hh(3));
     }
     if c == 1 {
-        sr_account(cc_a(CC), 2, cc_word(0, 10), cc_ef);
+        sr_account(cc_a(CC), 2, cc_word(0, 10), bufaddr(cc_ef));
         if ext == 1 {
             sr_account_ext(cc_hh(2));
         }
         sr_slot(cc_word(1, 3), cc_word(2, 9));
     }
-    sr_root(cc_exp);
+    sr_root(bufaddr(cc_exp));
     return 0;
 }
 
-fn cc_begin(hf: u64, root: u64) -> u64 {
+@span(root, 32) fn cc_begin(hf: u64, root: u64) -> u64 {
     prestate_reset();
     if_state_hf = hf;
     return state_begin_block(2, root);
@@ -289,28 +309,28 @@ fn cc_begin(hf: u64, root: u64) -> u64 {
 
 fn cc_witness_blocks() -> u64 {
     // the parent root: hand-encoded leaves, alloy-trie's and tl-store's
-    ck(1, mem_eq(cc_root_p, cc_g(0), 32), 1);
+    ck(1, mem_eq(bufaddr(cc_root_p), cc_g(0), 32), 1);
     cc_sr_abc(100, 1, 0, 1, 1);
-    ck(2, mem_eq(cc_exp, cc_g(0), 32), 1);
+    ck(2, mem_eq(bufaddr(cc_exp), cc_g(0), 32), 1);
     cc_sr_abc(100, 1, 0, 1, 0);
-    ck(3, mem_eq(cc_exp, cc_g(1), 32), 1);       // without the extensions: PNOX
+    ck(3, mem_eq(bufaddr(cc_exp), cc_g(1), 32), 1);       // without the extensions: PNOX
     cc_sr_abc(100, 4, 0, 1, 1);
-    ck(4, mem_eq(cc_exp, cc_g(2), 32), 1);       // a mutated commitment: PMUT
+    ck(4, mem_eq(bufaddr(cc_exp), cc_g(2), 32), 1);       // a mutated commitment: PMUT
     ck(5, mem_eq(cc_g(0), cc_g(2), 32), 0);      // canary: it changes the root
     ck(6, mem_eq(cc_g(0), cc_g(1), 32), 0);
 
     // block 1 (T14): decode, re-encode identically, write
-    ck(10, cc_begin(IF_HF_T14, cc_root_p), IF_OK);
+    ck(10, cc_begin(IF_HF_T14, bufaddr(cc_root_p)), IF_OK);
     ck_cc(11, CA, 1);
     ck_cc(13, CB, 0);
     ck_cc(15, CC, 2);
     ck_cc(17, CE, 0);
     ck_root(19, 0);                              // nothing written: P
-    state_account(cc_a(CA), cc_w + 32 * 5, cc_w + 32 * 6);
+    state_account(cc_a(CA), cc_wp(5), cc_wp(6));
     ck(21, if_nonce, 1);
-    ck(22, cc_val(cc_w + 32 * 5), 100);
-    ck(23, mem_eq(cc_w + 32 * 6, cc_ef, 32), 1);
-    state_set_account(cc_a(CA), 1, cc_word(5, 100), cc_ef);   // rewritten as it was
+    ck(22, cc_val(cc_wp(5)), 100);
+    ck(23, mem_eq(cc_wp(6), bufaddr(cc_ef), 32), 1);
+    state_set_account(cc_a(CA), 1, cc_word(5, 100), bufaddr(cc_ef));   // rewritten as it was
     ck_root(24, 0);
     let cp = state_checkpoint();
     state_set_config_commitment(cc_a(CA), cc_hh(4));
@@ -319,8 +339,8 @@ fn cc_witness_blocks() -> u64 {
     state_revert(cp);
     ck_cc(30, CA, 1);
     ck_root(32, 0);
-    state_set_account(cc_a(CA), 1, cc_word(5, 70), cc_ef);
-    state_set_code(cc_a(CB), cc_one, 1);
+    state_set_account(cc_a(CA), 1, cc_word(5, 70), bufaddr(cc_ef));
+    state_set_code(cc_a(CB), bufaddr(cc_one), 1);
     state_set_config_commitment(cc_a(CB), cc_hh(3));
     let cp2 = state_checkpoint();
     state_destroy(cc_a(CC));
@@ -333,30 +353,30 @@ fn cc_witness_blocks() -> u64 {
     ck_cc(42, CA, 1);
     ck_root(44, 3);                              // F1
     cc_sr_abc(70, 1, 1, 0, 1);
-    ck(46, mem_eq(cc_exp, cc_g(3), 32), 1);
+    ck(46, mem_eq(bufaddr(cc_exp), cc_g(3), 32), 1);
     state_abort();
 
     // block 2 (T13): an extension before T14 is rejected
-    ck(50, cc_begin(IF_HF_T14 - 1, cc_root_p), IF_OK);
-    ck(51, state_config_commitment(cc_a(CA), cc_got), IF_INVALID);
+    ck(50, cc_begin(IF_HF_T14 - 1, bufaddr(cc_root_p)), IF_OK);
+    ck(51, state_config_commitment(cc_a(CA), bufaddr(cc_got)), IF_INVALID);
     ck_cc(52, CB, 0);
-    ck(54, state_root(cc_got), IF_UNAVAILABLE);
+    ck(54, state_root(bufaddr(cc_got)), IF_UNAVAILABLE);
     state_abort();
 
     // block 3 (T14): malformed extensions are rejected; the good ones read
-    ck(60, cc_begin(IF_HF_T14, cc_root_m), IF_OK);
+    ck(60, cc_begin(IF_HF_T14, bufaddr(cc_root_m)), IF_OK);
     ck_cc(61, CA, 1);
-    ck(63, state_root(cc_got), IF_OK);
-    ck(64, mem_eq(cc_got, cc_root_m, 32), 1);
+    ck(63, state_root(bufaddr(cc_got)), IF_OK);
+    ck(64, mem_eq(bufaddr(cc_got), bufaddr(cc_root_m), 32), 1);
     state_abort();
-    ck(65, cc_begin(IF_HF_T14, cc_root_m), IF_OK);
+    ck(65, cc_begin(IF_HF_T14, bufaddr(cc_root_m)), IF_OK);
     let k = 0;
     while k < 8 fuel 8 {
-        ck(70 + k, state_config_commitment(cc_a(CM + k), cc_got), IF_INVALID);
+        ck(wadd(70, k), state_config_commitment(cc_a(CM + k), bufaddr(cc_got)), IF_INVALID);
         k = k + 1;
     }
     ck_cc(80, CA, 1);
-    ck(82, state_root(cc_got), IF_UNAVAILABLE);
+    ck(82, state_root(bufaddr(cc_got)), IF_UNAVAILABLE);
     state_abort();
     return 0;
 }
@@ -365,13 +385,13 @@ var cc_txt: [u8; 64] = "config_commitment |vec|witness| checks=| failed=|";
 
 fn cc_say(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 64 {
+    while k > 0 && i < 64 fuel 64 {
         if cc_txt[i] == '|' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while cc_txt[i] != '|' fuel 64 {
+    while i < 64 && cc_txt[i] != '|' fuel 64 {
         put(cc_txt[i]);
         i = i + 1;
     }
@@ -380,48 +400,29 @@ fn cc_say(k: u64) -> u64 {
 
 fn main() -> u64 {
     sr_init();
-    cc_ab = arena_alloc(20 * 16);
-    cc_w = arena_alloc(32 * 16);
-    cc_ef = arena_alloc(32);
-    cc_ech = arena_alloc(32);
-    cc_h = arena_alloc(32 * 5);
-    cc_buf = arena_alloc(8192);
-    cc_key = arena_alloc(64);
-    cc_got = arena_alloc(32);
-    cc_exp = arena_alloc(32);
-    cc_gold_b = arena_alloc(32 * 4);
-    cc_root_p = arena_alloc(32);
-    cc_root_m = arena_alloc(32);
-    cc_one = arena_alloc(8);
     let k = 0;
     while k < 16 fuel 16 {
         let i = 0;
         while i < 20 fuel 20 {
-            store8(cc_a(k) + i, (0x10 * (k + 1) + i % 16) & 255);
+            cc_ab[20 * k + i] = (0x10 * (k + 1) + i % 16) & 255;
             i = i + 1;
         }
         k = k + 1;
     }
     let i = 0;
     while i < 32 fuel 32 {
-        store8(cc_hh(0) + i, 0);
-        store8(cc_hh(1) + i, 0x11);
-        store8(cc_hh(2) + i, 0x22);
-        store8(cc_hh(3) + i, 0x33);
-        store8(cc_hh(4) + i, 0x11);
+        cc_h[i] = 0;
+        cc_h[32 + i] = 0x11;
+        cc_h[64 + i] = 0x22;
+        cc_h[96 + i] = 0x33;
+        cc_h[128 + i] = 0x11;
         i = i + 1;
     }
-    store8(cc_hh(4) + 31, 0x10);
-    let t = cc_buf;
-    i = 0;
-    while i < 256 fuel 256 {
-        store8(t + i, cc_gold[i]);
-        i = i + 1;
-    }
-    hex_decode(t, 256, cc_gold_b, 128);
-    store8(cc_one, 0xef);
-    keccak256(cc_one, 1, cc_ef);
-    keccak256(cc_one, 0, cc_ech);
+    cc_h[128 + 31] = 0x10;
+    hex_decode(bufaddr(cc_gold), 256, bufaddr(cc_gold_b), 128);
+    cc_one[0] = 0xef;
+    keccak256(bufaddr(cc_one), 1, bufaddr(cc_ef));
+    keccak256(bufaddr(cc_one), 0, bufaddr(cc_ech));
     prestate_reset();
     wt_init();
     cc_parents();
@@ -439,4 +440,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
