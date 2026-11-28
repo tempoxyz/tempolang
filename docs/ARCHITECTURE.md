@@ -1099,6 +1099,19 @@ allocation). Their facts change the machine code in one way, proven sums
   (`@bound(TX_COST * MAX_TXS)`, each loop on the path fuelled by such a
   const), so a loop over the block nested in the transaction loop costs
   MAX_TXS^2 and is 62; a giant fuel on the path blows the bound the same way.
+- `@ensures(C)` and `@modifies(g, ...)`, two-state specs
+  (`src-tl/tl0c/ensures.tl`, hooked into safety.tl's walk;
+  docs/PROPERTIES.md has the grammar): C, over `result`, parameters, scalar
+  globals, numbers, consts and `old(x)` (plus or minus K), is proven at every
+  return from the walk's facts (130) and assumed by callers after the call;
+  `@modifies` keeps the function's and its callees' global stores (an
+  assignment, an indexed or field store, a non-scalar global's address
+  taken) to the list (131 at the store; a `call2` is 131 too); a bad term
+  or name is 134. Both run on every function, `@trusted` and `@legacy`
+  included, and emit no code. The node states them on node/pc_tip20.tl's
+  glue state (np_lg_init, np_lg_mint) and rpc_pool.tl's counters;
+  bugrev/lg_mint_rw_owed and bugrev/lg_init_hidden_store plant bugs they
+  catch.
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
 3,343 of 18,108 (18.5%) of function lines are checked and 736 are `@trusted`:
