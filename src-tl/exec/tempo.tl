@@ -258,28 +258,28 @@ var tp_bh_hit: u64;
 @trusted("node state interface: the embedder's state_code") fn tp_if_code(codehash32: u64) -> u64 {
     return state_code(codehash32);
 }
-@trusted("node state interface: the embedder's state_config_commitment") fn tp_if_cc(addr20: u64, out32: u64) -> u64 {
+@span(addr20, 20, out32, 32) @trusted("node state interface: the embedder's state_config_commitment") fn tp_if_cc(addr20: u64, out32: u64) -> u64 {
     return state_config_commitment(addr20, out32);
 }
-@trusted("node state interface: the embedder's state_exists") fn tp_if_exists(addr20: u64) -> u64 {
+@span(addr20, 20) @trusted("node state interface: the embedder's state_exists") fn tp_if_exists(addr20: u64) -> u64 {
     return state_exists(addr20);
 }
-@trusted("node state interface: the embedder's state_has_storage") fn tp_if_has_storage(addr20: u64) -> u64 {
+@span(addr20, 20) @trusted("node state interface: the embedder's state_has_storage") fn tp_if_has_storage(addr20: u64) -> u64 {
     return state_has_storage(addr20);
 }
-@trusted("node state interface: the embedder's state_destroy") fn tp_if_destroy(addr20: u64) -> u64 {
+@span(addr20, 20) @trusted("node state interface: the embedder's state_destroy") fn tp_if_destroy(addr20: u64) -> u64 {
     return state_destroy(addr20);
 }
 @trusted("node state interface: the embedder's state_set_code") fn tp_if_set_code(addr20: u64, code: u64, n: u64) -> u64 {
     return state_set_code(addr20, code, n);
 }
-@trusted("node state interface: the embedder's state_set_account") fn tp_if_set_account(addr20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, ch32, 32) @trusted("node state interface: the embedder's state_set_account") fn tp_if_set_account(addr20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
     return state_set_account(addr20, nonce, bal32, ch32);
 }
-@trusted("node state interface: the embedder's state_set_config_commitment") fn tp_if_set_cc(addr20: u64, h32: u64) -> u64 {
+@span(addr20, 20, h32, 32) @trusted("node state interface: the embedder's state_set_config_commitment") fn tp_if_set_cc(addr20: u64, h32: u64) -> u64 {
     return state_set_config_commitment(addr20, h32);
 }
-@trusted("node state interface: the embedder's state_sstore") fn tp_if_sstore(addr20: u64, k32: u64, v32: u64) -> u64 {
+@span(addr20, 20, k32, 32, v32, 32) @trusted("node state interface: the embedder's state_sstore") fn tp_if_sstore(addr20: u64, k32: u64, v32: u64) -> u64 {
     return state_sstore(addr20, k32, v32);
 }
 @trusted("node seam: the embedder's tempo_precompile_call") fn tp_if_precompile_call(a20: u64, c20: u64, v32: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {

@@ -1033,7 +1033,11 @@ fn px_fd_flush() -> u64 {
                     state_hint_set(load64(q15 + 96));
                     px_hoff = wadd(px_hoff, 1);
                 }
-                tp_if_sstore(q15 + 8, q15 + 32, v);
+                if dl == 1 {
+                    tp_if_sstore(q15 + 8, q15 + 32, t);     // v is t
+                } else {
+                    tp_if_sstore(q15 + 8, q15 + 32, q15 + 64);
+                }
             }
             px_ocur = ocs;
         }
